@@ -242,7 +242,7 @@ const cases: [file: string, code: string, blocked: boolean][] = [
 ];
 it.each(cases)('%s: %s', async (file, code, blocked) => {
   const [r] = await eslint.lintText(code, { filePath: file });
-  const hit = r.messages.some((m) => /no-restricted-(imports|globals|properties)/.test(m.ruleId ?? ''));
+  const hit = r.messages.some((m) => /no-restricted-(imports|globals|properties|syntax)/.test(m.ruleId ?? ''));
   expect(hit).toBe(blocked);
 });
 ```
@@ -399,7 +399,7 @@ export class DuplicateSceneError extends Error { readonly id: string; readonly p
 export function collectScenes(roots: SceneRoot[]): SceneScan;   // 동기. 없는 뿌리는 빈 것. id 순으로 정렬. 경로는 realpath
 // vite/scenes/plugin.ts
 export class SceneImportError extends Error {}   // 메시지는 '장면 import 거절: <장면 id>: <import 이름> — <까닭>'
-export function scenesPlugin(o: { roots: SceneRoot[]; hubRoot: string }): import('vite').Plugin;   // enforce: 'pre'
+export function scenesPlugin(o: { roots: SceneRoot[]; hubRoot: string }): import('vite').Plugin;   // name 'presentation-hub:scenes', enforce: 'pre'
 ```
 
 ```ts
@@ -479,8 +479,10 @@ it('adds decks, media and library of the content folder');
 //   build: vite.build({ configFile: false, plugins: [svelte(), scenesPlugin(…)], build: { write: false,
 //          rolldownOptions: { input: <scenes 의 component() 를 모두 부르는 진입 모듈> } } })
 //   dev:   startHub({ content }) 뒤 server.transformRequest(<장면 Scene.svelte 의 /@fs 주소>)
-// 막는 대상은 모두 실제로 있는 파일이라, 플러그인이 없으면 풀린다. 그래서 단언은 플러그인의 메시지만 받는다.
-const refused = /^장면 import 거절:/m;
+// 거절은 플러그인의 오류로만 인정한다. 다른 해석 실패와 섞이지 않게 두 길에서 이렇게 읽는다:
+//   build: 던진 오류의 errors[] 가운데 plugin === 'presentation-hub:scenes' 이고 message 에 '장면 import 거절:' 이 든 항목이 있다
+//          (바깥 메시지는 Rolldown이 'Error:' 따위를 앞에 붙이므로 보지 않는다)
+//   dev:   transformRequest 가 던진 오류의 message 에 '장면 import 거절:' 이 들어 있다
 describe.each(['build', 'dev'])('%s', (path) => {
   it('resolves @presentation-hub/scene-kit and valibot from an external scene');
   it.each([
@@ -488,9 +490,12 @@ describe.each(['build', 'dev'])('%s', (path) => {
     "import './link-out/x.ts'",                             // 장면 뿌리 안의 링크가 밖의 파일을 가리킨다
     "import { defineScene } from '#lib/scene-kit/index.ts'",
     "import { page } from '$app/state'",                    // dev 에서는 별칭이 바꾼 절대 경로로 들어온다
-    "import { x } from 'left-pad-not-installed'",           // 허브 package.json 에 없는 이름
-  ])('rejects %s with the plugin error', …);               // 오류 메시지가 refused 에 맞는다
+    "import { x } from 'left-pad-not-installed'",           // 허브 package.json 에 없는 이름(이름으로 먼저 거절)
+  ])('rejects %s with the plugin error', …);
 });
+// 대조(build 길만): 앞의 셋은 플러그인을 뺀 같은 빌드에서 풀린다. 그래서 위 거절이 플러그인 덕이다.
+it.each(["import '../../outside.ts'", "import './link-out/x.ts'", "import { defineScene } from '#lib/scene-kit/index.ts'"])(
+  'without scenesPlugin, %s resolves', …);
 ```
 
 ```ts
@@ -522,7 +527,7 @@ export default defineConfig({
 - [ ] **Step 6: 커밋한다**
 
 ```bash
-git add vite src/types src/scenes examples tests vite.config.ts .github/workflows/ci.yml
+git add vite src/types src/scenes examples tests vite.config.ts playwright.config.ts .github/workflows/ci.yml
 git commit -m "feat: 장면 목록 플러그인과 내용 경로·파일 경계를 둔다"
 ```
 
@@ -587,7 +592,8 @@ it('refuses to start when a content scene id duplicates a builtin one', …);
 it('configured fs.allow is exactly hub root, content scenes and content themes', …);
   // fsBoundary() 의 결과
 it('effective fs.allow has nothing outside the hub root, content scenes and content themes', …);
-  // hub.server.config.server.fs.allow 의 모든 항목이 hubRoot 아래이거나 c.scenes·c.themes
+  // hub.server.config.server.fs.allow 의 모든 항목이 hubRoot 아래이거나 c.scenes·c.themes.
+  // isFileLoadingAllowed 가 allow 와 따로 통과시키는 server.environments.client.config.safeModulePaths 도 모두 hubRoot 아래다
 ```
 
 - [ ] **Step 2: 실패를 본다** — Run: `pnpm test:integration fs-boundary-server` 와 `pnpm test:e2e scene-list` 를 따로 / Expected: FAIL
@@ -599,7 +605,7 @@ it('effective fs.allow has nothing outside the hub root, content scenes and cont
 - [ ] **Step 5: 커밋한다**
 
 ```bash
-git add src/lib/engine/SceneView.svelte src/routes/scenes vite tests
+git add src/lib/engine/SceneView.svelte src/routes/scenes src/types vite tests
 git commit -m "feat: /scenes/ 페이지가 바깥 장면 폴더의 변경을 다시 띄우지 않고 따라간다"
 ```
 
@@ -647,7 +653,7 @@ export type BakeOptions = {
   videoAs?: 'data-url' | 'blob-url';     // inline 일 때 영상의 주소 꼴. 없으면 DEFAULT_VIDEO_AS
   outDir: string;                        // 리포 밖이어야 한다
 };
-export const DEFAULT_VIDEO_AS: 'data-url' | 'blob-url';   // 작업 8이 잠정으로, 작업 9가 최종으로 정한다
+export const DEFAULT_VIDEO_AS: 'data-url' | 'blob-url';   // 처음 값은 'blob-url'. 작업 8이 잠정으로, 작업 9가 최종으로 실측에 따라 고친다
 export type BakeOutput = { dir: string; index: string; mediaFiles: string[]; bytes: number };
 export class BakeInlineError extends Error { readonly leftovers: string[] }
 export class BakeOutDirError extends Error {}
@@ -675,7 +681,7 @@ declare module 'virtual:bake-scenes' {
 3. `vite.build({ configFile: false, root: <리포 밖 작업 폴더>, logLevel: 'warn', plugins: [svelte(), scenesPlugin(…), bakeScenes(sceneIds)], build: { write: false, cssCodeSplit: false, rolldownOptions: { input: 'virtual:bake-main', output: { codeSplitting: false } } } })`.
    - `virtual:bake-scenes`: `collectScenes(sceneRoots(hubRoot, content))` 에서 `sceneIds` 만 정적 import한다. 목록에 없는 id는 `UnknownSceneError`.
    - `virtual:bake-main`: `shell` 을 import한다.
-4. `assemble.ts` 가 빌드 결과를 검사한다. 결과는 `RolldownOutput` 하나여야 한다(배열이면 거절). 진입 청크가 정확히 하나이고, 그 청크의 `imports`·`dynamicImports` 와 `viteMetadata.importedAssets` 가 비었고, `viteMetadata.importedCss` 와 CSS 자산이 하나 이하이며, 그 밖의 청크·자산(JS, 워커, 그림 등)이 없어야 한다. 하나라도 어기면 `BakeInlineError(leftovers)`. 이름을 계산하는 `import()` 는 이 검사로 잡히지 않을 수 있다. 장면에서는 lint가 막고(작업 2), 작업 8의 요청 관찰이 마지막으로 잡는다.
+4. `assemble.ts` 가 빌드 결과를 검사한다. 결과는 `RolldownOutput` 하나여야 한다(배열이면 거절). 진입 청크가 정확히 하나이고, 그 청크의 `imports`·`dynamicImports` 와 `viteMetadata.importedAssets` 가 비었고, `viteMetadata.importedCss` 와 CSS 자산이 하나 이하이며, 그 밖의 청크·자산(JS, 워커, 그림 등)이 없어야 한다. 하나라도 어기면 `BakeInlineError(leftovers)`. 이름을 계산하는 `import()` 는 이 검사로 잡히지 않을 수 있다. 이 리포의 장면에서는 lint가 막고(작업 2), 내용 리포의 장면에는 2단계의 `check:scenes` 가 같은 규칙을 건다. 작업 8의 요청 관찰이 마지막으로 잡는다.
 5. 매체 표를 만든다. `embed` 는 `b64` 로, `file` 은 `outDir/media/<sha256>.<확장자>` 로 복사하고 상대 주소를 적는다.
 6. `index.html` 을 조립한다: `<meta charset="utf-8">`, `<title>`, `<style>`(CSS), `<script type="application/json" id="ph-data">`(`data`), `<script type="application/json" id="ph-media">`(`BakedMediaPayload`), `<script type="module">`(JS). 넣는 글은 '계획에서 정한 것'의 가리기 규칙대로 바꾼다.
 7. `outDir` 에는 `index.html` 과 `media/` 밖에 아무것도 없어야 한다. 쓴 뒤에 목록을 다시 확인한다.
@@ -700,6 +706,7 @@ it('createBakedMediaResolver returns data URLs for images and one blob URL per v
 
 ```ts
 // readJsonScript(html, id): 이 시험 파일 안의 도우미. <script type="application/json" id=…> 의 내용을 JSON.parse 한다
+// scriptBodies(html): 같은 파일의 도우미. 모든 <script …>…</script> 의 본문을 돌려준다
 const tricky = '</script><!--<script>alert(1)</script>';
 it('inline: writes only index.html with no external script, stylesheet or modulepreload', async () => {
   const out = await bake({ …, sceneIds: ['media-card'], mode: 'inline', data: { title: tricky } });
@@ -708,7 +715,7 @@ it('inline: writes only index.html with no external script, stylesheet or module
   expect(html).not.toMatch(/<link[^>]+rel="(stylesheet|modulepreload)"/);
   expect(html.match(/<\/script>/g)).toHaveLength(3);          // 우리가 연 script 셋만 닫힌다
   expect(html.match(/<\/style>/g)).toHaveLength(1);           // 우리가 연 style 하나만 닫힌다
-  expect(html).not.toContain('<!--');                          // JS·JSON 안의 <!-- 도 가려졌다
+  for (const body of scriptBodies(html)) expect(body).not.toContain('<!--');   // script 안의 <!-- 만 가린다. style 안의 것은 그대로 둔다
   expect(readJsonScript(html, 'ph-data')).toEqual({ title: tricky });
   expect(readJsonScript(html, 'ph-media').videoAs).toBe(DEFAULT_VIDEO_AS);
 });
@@ -720,6 +727,9 @@ it('bundles listed scenes and leaves out the rest', async () => {
 it('dev server and bake see the same scene list', …);
   // startHub 의 server.ssrLoadModule('virtual:scenes') 의 id 목록 === collectScenes(sceneRoots(…)) 의 id 목록
   // 그 목록 전부로 bake 하면 성공하고, 구운 HTML에 내용 쪽 장면 sample-card 의 'SAMPLE-CARD-MARKER' 가 있다
+it('bakes a scene added and then edited while the dev server runs', …);
+  // 서버를 띄운 채 scenes/added-card/ 를 만들고 문구를 '고침' 으로 고친다 → 서버의 virtual:scenes 에 added-card 가 나타난다
+  // → 같은 내용 폴더로 bake({ sceneIds: ['added-card'] }) 한 HTML에 '고침' 이 있다
 it('fails with BakeInlineError when a worker would be emitted', …);   // new Worker(new URL('./w.ts', import.meta.url))
 it('fails with BakeInlineError when an asset file would be emitted', …);
   // 시험이 만든 8 KiB PNG를 new URL('./big.png', import.meta.url) 로 부른다. Vite의 기본 인라인 한도(4 KiB)를 넘어 파일로 나오는 경우다
@@ -845,9 +855,9 @@ git commit -m "feat: 발표자 연결의 메시지 약속과 file:// 운반을 �
 - Consumes: `bake`, `createBakedMediaResolver`, `readBakedPayload`(작업 6), presenter-link 전부(작업 7), `SceneView`(작업 5)
 - Produces:
   - `bakeProbe(o: { outParent: string; content: string }): Promise<{ variants: Record<'inline-data' | 'inline-blob' | 'folder', string /* index.html 의 경로 */>; cleanup(): Promise<void> }>` — `tests/helpers/bake-probe.ts`. `content` 는 `copyFixtureContent()` 가 준 폴더다. 데이터의 `title` 에 Review Focus 4의 글을 넣는다. 작업 9의 Vitest는 이 함수를 직접 부른다.
-  - `tests/e2e/global-setup.ts`: `copyFixtureContent()` 와 `bakeProbe()` 를 부르고, `{ variants }` 를 리포 밖 JSON 파일에 써서 그 경로를 `process.env.PROBE_BAKE_MANIFEST` 에 둔다(Playwright 작업자는 이 환경을 물려받는다). 두 `cleanup` 을 부르는 함수를 돌려주면 Playwright가 끝에 정리로 부른다. 시험 파일은 그 JSON을 읽는다.
+  - `tests/e2e/global-setup.ts`: `copyFixtureContent()` 와 `bakeProbe()` 를 부르고, 굽기가 끝나면 **바로** 내용 쪽 `cleanup` 을 불러 fixture를 되돌리고 잠금을 푼다(구운 파일은 내용 폴더 밖에 있다). `{ variants }` 를 리포 밖 JSON 파일에 써서 그 경로를 `process.env.PROBE_BAKE_MANIFEST` 에 둔다(Playwright 작업자는 이 환경을 물려받는다). 굽기 쪽 `cleanup` 을 부르는 함수를 돌려주면 Playwright가 끝에 정리로 부른다. 시험 파일은 그 JSON을 읽는다.
   - 탐침 정지 자리: `[{ time: 0.5 }, { time: 1.5 }, { time: 2.5 }]`, 진행도는 `at / 2`
-  - `window.__probe`: `{ state(): { at: number; ready: boolean; link: 'none' | 'connecting' | 'open'; restart: string }; dropLink(o?: { refuseMs?: number }): void; playCheck(): Promise<PlayResult>; lastPlay(): PlayResult | null }`, `type PlayResult = { advanced: boolean; frames: number }` — `src/types/test-globals.d.ts` 에 선언한다. `dropLink` 는 연결을 닫고 `refuseMs` 동안 새 제안을 받지 않는다
+  - `window.__probe`: `{ state(): { at: number; ready: boolean; link: 'none' | 'connecting' | 'open'; restart: string }; dropLink(): void; allowLink(): void; playCheck(): Promise<PlayResult>; lastPlay(): PlayResult | null }`, `type PlayResult = { advanced: boolean; frames: number }` — `src/types/test-globals.d.ts` 에 선언한다. `dropLink` 는 연결을 닫고 `allowLink` 가 불릴 때까지 새 제안을 받지 않는다
   - `window.__presenter.state(): { link: 'connecting' | 'open'; at: number | null; restart: string | null; rev: number; opens: number }` — `opens` 는 연결이 열린 횟수다
   - `classify(rgb: [number, number, number]): 'red' | 'green' | 'blue' | 'magenta' | 'cyan' | 'other'` — 150 이상을 켜짐, 100 이하를 꺼짐으로 본다
   - `sampleColor(png: Buffer, rect: { x: number; y: number; w: number; h: number }): 'red' | …` — `tests/helpers/png.ts`. 사각형 안 5×5 점의 채널별 중앙값을 `classify` 한다
@@ -881,8 +891,8 @@ for (const v of ['inline-data', 'inline-blob', 'folder'] as const) {
     const urls: string[] = []; context.on('request', (r) => urls.push(r.url()));
     await page.goto(pathToFileURL(variants[v]).href);
     await expect.poll(() => page.evaluate(() => window.__probe.state().ready)).toBe(true);
-    await expect(page.getByText(tricky)).toBeVisible();          // Review Focus 4: JSON에 넣은 글이 그대로 보인다
-    await expect(page.getByText('</script><!--<script>')).toBeVisible();   // JS에 넣은 글(PROBE_JS_TEXT)
+    await expect(page.getByText(tricky, { exact: true })).toBeVisible();   // Review Focus 4: JSON에 넣은 글이 그대로 보인다
+    await expect(page.getByText('</script><!--<script>', { exact: true })).toBeVisible();   // JS에 넣은 글(PROBE_JS_TEXT)
     expect(await page.locator('.probe-css').evaluate((e) => getComputedStyle(e, '::after').content)).toBe('"</style><!--"');
     expect(await videoColor(page)).toBe('red');
     for (const [key, at, color] of [['ArrowRight', 1, 'green'], ['ArrowRight', 2, 'blue'], ['ArrowLeft', 1, 'green'], ['Home', 0, 'red'], ['End', 2, 'blue']] as const) {
@@ -911,9 +921,9 @@ for (const v of ['<고른 inline>', 'folder']) {
     // 새 창 수를 context.on('page') 로 센 채 다시 'p' → 1초 동안 0, presenter.isClosed() === false
     // presenter.reload() → open, '지금 3 / 3'
     // page.reload() → at === 2(해시), presenter 가 다시 open 되고 restart 가 바뀐 상태를 받는다, presenter '이전' → at === 1
-    // __probe.dropLink({ refuseMs: 3000 }) → presenter 의 data-link 가 connecting 이 될 때까지 기다림
-    //   → presenter '다음' 클릭 → 바로 data-link 가 아직 connecting 인지 본다(끊긴 동안 누른 것이다)
-    //   → opens 가 하나 늘 때까지 기다림(다시 이어짐) → 그 뒤에도 발표 화면 at === 1
+    // __probe.dropLink() → presenter 의 data-link 가 connecting 이 될 때까지 기다림(quietMs 뒤)
+    //   → presenter '다음' 클릭 → data-link 가 아직 connecting 이다(끊긴 동안 누른 것이다)
+    //   → __probe.allowLink() → opens 가 하나 늘 때까지 기다림(다시 이어짐) → 그 뒤에도 발표 화면 at === 1
     // 끝에 urls.filter((u) => !allowed(v, u)) 가 빈 배열(발표자 창의 요청까지)
   });
 }
@@ -971,7 +981,7 @@ Expected: 오류 없이 끝난다. 암호가 필요하면 소유자에게 받는
 - [ ] **Step 3: 돌린다**
 
 Run: `pnpm test:safari`
-Expected: 세 판정이 모두 통과. 결과를 셋 가운데 하나로 적는다.
+Expected: 세 판정이 모두 통과. 결과를 넷 가운데 하나로 적는다.
 - (가) 모두 통과.
 - (나) 2가 실패한다. Safari가 WebDriver로 `file://` 을 열지 않는다. 기기 경로를 지운 오류 문구를 적는다. 3을 `127.0.0.1` 의 정적 서버로 돌려 나머지를 확인하고, `file://` 로만 볼 수 있는 항목은 Step 5의 손 점검이 맡는다. `test:safari` 는 이 경우 정적 서버 판으로 돈다.
 - (다) 3의 어느 항목이 `folder` 에서, 또는 두 `inline` 꼴 모두에서 실패한다. 18절대로 그 부분의 설계부터 다시 정한다. 2단계로 넘어가지 않고 소유자에게 알린다.
@@ -979,11 +989,11 @@ Expected: 세 판정이 모두 통과. 결과를 셋 가운데 하나로 적는�
 
 - [ ] **Step 4: 세 엔진의 결과로 `videoAs` 를 최종으로 고른다**
 
-`docs/checks/inline-video.md` 의 표에 실제 Safari의 `inline-data`·`inline-blob` 결과를 더한다. Chrome·WebKit·실제 Safari 셋에서 모두 통과한 쪽만 고를 수 있고, 둘 다 되면 `blob-url` 이다. 잠정 선택과 다르면 `DEFAULT_VIDEO_AS` 와 `@observe` 꼬리표를 바꾸고 작업 8의 Step 5를 다시 돌린다. 셋에서 모두 통과한 쪽이 없으면 멈추고 소유자에게 알린다(18절).
+`docs/checks/inline-video.md` 의 표에 실제 Safari의 `inline-data`·`inline-blob` 결과를 더한다. Chrome·WebKit·실제 Safari 셋에서 모두 통과한 쪽만 고를 수 있고, 둘 다 되면 `blob-url` 이다. 잠정 선택과 다르면 `DEFAULT_VIDEO_AS` 와 `@observe` 꼬리표를 바꾸고 작업 8의 Step 5를 다시 돌린다. 셋에서 모두 통과한 쪽이 없으면 멈추고 소유자에게 알린다(18절). Step 3이 (나)였다면 실제 Safari 칸은 정적 서버 결과라 `file://` 를 대신하지 못한다. 이때는 Step 5에서 `inline-data` 와 `inline-blob` 을 둘 다 `file://` 로 손 점검하고, 그 결과로 Safari 칸을 채운 뒤 고른다.
 
 - [ ] **Step 5: 발표하는 기기에서 손으로 점검하고 기록한다**
 
-`docs/checks/safari-manual.md` 를 쓰고 그대로 한다. 바깥 네트워크를 끈 채(Wi-Fi 끄기) 최종으로 고른 `inline` 과 `folder` 를 각각 Safari로 연다. 키로 1에서 끝까지 갔다가 돌아오기, 영상 색이 정지 자리마다 맞음, 재생 확인, 텍스처 색, 클리커, 전체화면, `P` 로 발표자 창 열기, 두 창을 각각 다시 불러온 뒤 다시 이어지는지 본다. 발표 화면과 발표자 창 모두 Web Inspector의 네트워크 탭에서 `file:`·`data:`·`blob:` 밖의 요청이 없는지도 본다. 줄마다 결과, 날짜, macOS 판, Safari 판을 적는다.
+`docs/checks/safari-manual.md` 를 쓰고 그대로 한다. 바깥 네트워크를 끈 채(Wi-Fi 끄기) 최종으로 고른 `inline` 과 `folder` 를 각각 Safari로 연다. Step 3이 (나)나 (라)였다면 두 `inline` 꼴을 모두 연다. 키로 1에서 끝까지 갔다가 돌아오기, 영상 색이 정지 자리마다 맞음, 재생 확인, 텍스처 색, 클리커, 전체화면, `P` 로 발표자 창 열기, 두 창을 각각 다시 불러온 뒤 다시 이어지는지 본다. 발표 화면과 발표자 창 모두 Web Inspector의 네트워크 탭에서 `file:`·`data:`·`blob:` 밖의 요청이 없는지도 본다. 줄마다 결과, 날짜, macOS 판, Safari 판을 적는다.
 
 - [ ] **Step 6: GitHub의 macOS 호스트 러너에서 돌려 본다**
 
@@ -1046,7 +1056,7 @@ Expected: 모두 PASS. 시험은 `copyFixtureContent()` 로 그 워크트리에 
 - [ ] **Step 4: 전체 검사를 돌린다**
 
 Run: `pnpm check && pnpm lint && pnpm test:unit && pnpm test:integration && pnpm test:e2e --grep-invert @observe && pnpm build && pnpm test:safari`
-Expected: 모두 PASS. CI의 모든 잡이 초록이다. 작업 9가 (나)였다면 `test:safari` 는 정적 서버 판으로 통과하고, `file://` 항목은 손 점검 기록이 대신한다.
+Expected: 모두 PASS. CI의 모든 잡이 초록이다. 작업 9가 (나)였다면 `test:safari` 는 정적 서버 판으로 통과하고, `file://` 항목은 손 점검 기록이 대신한다. 작업 9가 (라)였고 소유자가 손 점검으로 넘어가기로 했다면 `test:safari` 를 빼고 돌리며, 손 점검 기록과 그 결정을 진행 기록에 적는다.
 
 - [ ] **Step 5: 커밋한다**
 
