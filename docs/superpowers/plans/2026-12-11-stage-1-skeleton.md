@@ -15,7 +15,8 @@
 - 이 리포는 공개다. 비공개 발표 내용, 모은 참고 자료, 다른 곳의 발표 자료를 넣지 않는다. 커밋 메시지와 문서에 작업 기록(대화 원문, 기기의 작업 경로, 생성 비용)을 적지 않는다. 비공개 내용 리포의 이름도 이 리포에 적지 않는다. 시험 오류 원문을 문서에 옮길 때는 기기 경로와 비공개 리포의 식별자를 지운다(4절).
 - 판: SvelteKit 3.5.2 이상, Svelte 5.60 이상, Vite 8.4 이상, Node 22.17 이상(`engines.node` 는 `>=22.17`), TypeScript는 6.0대(`~6.0.3`). 7.0은 SvelteKit과 typescript-eslint의 지원 범위 밖이다. 쓰는 판은 `pnpm-lock.yaml` 로 고정한다(5.5절).
 - SvelteKit 3 방식: 설정은 `vite.config.ts` 의 `sveltekit()` 에 둔다. `src/lib` 는 `package.json` 의 `imports` 로 선언한 `#lib/*` 로 부른다. 페이지 상태는 `$app/state` 로 읽는다. 서버 전용 코드는 `src/lib/server/` 와 `.server.ts` 에 둔다. 원격 함수는 쓰지 않는다. 3.5.2에서 폐기 예정인 `alias` 설정은 쓰지 않는다(5.5절).
-- Node 쪽 코드(`vite/`, `scripts/`, `tests/helpers/`)와 그것이 부르는 모듈은 `.ts` 확장자를 붙인 상대 경로로 import한다. `#lib/*` 는 확장자 없이 Vite만 푼다. 4단계에서 명령을 Node로 바로 돌릴 길을 열어 두려는 것이다.
+- import에는 언제나 확장자를 붙인다. Node 쪽 코드(`vite/`, `scripts/`, `tests/helpers/`)와 그것이 부르는 모듈은 `.ts` 를 붙인 상대 경로로 부른다. `#lib/*` 도 `#lib/scene-kit/index.ts`, `#lib/engine/SceneView.svelte` 처럼 부른다. TypeScript는 `imports` 가 가리키는 경로에 확장자를 채우지 않는다. 4단계에서 명령을 Node로 바로 돌릴 길도 이렇게 열어 둔다.
+- 시험 명령에서 파일 거르개는 `--` 없이 넘긴다(`pnpm test:unit lint-boundaries`). Vitest는 `--` 뒤의 이름을 거르개로 받지 않는다.
 - 장면은 `@presentation-hub/scene-kit` 과 이 리포의 의존성만 import한다. 장면은 매체를 `fetch` 로 읽지 않고, `Math.random` 을 쓰지 않으며, 넘김 키를 처리하지 않는다. 장면 안에서 `vw`·`vh`·`rem`·`em` 을 쓰지 않는다(6.3절, 7.1절).
 - 논리 캔버스는 폭 1280, 높이 720 또는 800이다(6.3절).
 - 영상은 무음으로 재생한다(3절).
@@ -40,27 +41,28 @@
 
 | 자리 | 정한 것 | 까닭 |
 |---|---|---|
-| `@presentation-hub/scene-kit` 을 푸는 법 | `src/lib/scene-kit/` 에 `package.json`(이름 `@presentation-hub/scene-kit`, `exports` 는 `./index.ts`)을 두고 pnpm 작업 공간 패키지로 잇는다. 루트는 `workspace:*` 로 받는다 | Node, Vite, TypeScript가 별칭 없이 같은 파일로 푼다. SvelteKit의 `alias` 는 폐기 예정이다. `#lib/scene-kit` 과 같은 실제 파일이라 모듈이 한 벌이고, Svelte 컨텍스트도 하나다 |
+| `@presentation-hub/scene-kit` 을 푸는 법 | `src/lib/scene-kit/` 에 `package.json`(이름 `@presentation-hub/scene-kit`, `exports` 는 `./index.ts`)을 두고 pnpm 작업 공간 패키지로 잇는다. 루트는 `workspace:*` 로 받는다 | Node, Vite, TypeScript가 별칭 없이 같은 파일로 푼다. SvelteKit의 `alias` 는 폐기 예정이다. `#lib/scene-kit/index.ts` 와 같은 실제 파일이라 모듈이 한 벌이고, Svelte 컨텍스트도 하나다 |
+| 바깥 장면의 타입 검사 | 허브가 내용 리포의 장면만 담는 tsconfig를 `.svelte-kit/` 아래에 만들고 `svelte-check --tsconfig` 로 돌린다. 공개 이름과 맨 이름은 그 tsconfig의 `paths` 로 허브의 파일과 `node_modules` 를 가리킨다 | 내용 리포에는 `node_modules` 가 없다. 개발 서버·굽기·타입 검사가 같은 파일로 풀려야 한다(5.5절) |
 | 어댑터 | `@sveltejs/adapter-node`. `pnpm build` 는 컴파일 검사로만 쓴다 | 허브는 개발 서버로 돈다(15.1절). 빌드가 서버·브라우저 경계 위반을 잡는다 |
 | Chromium 쪽 시험 | 모두 Playwright의 Chrome 채널(`channel: 'chrome'`)로 돈다 | H.264 영상이 드는 시험이 있다(5.5절). 채널을 하나로 두면 기준이 하나다 |
 | WebKit 쪽 시험 | macOS 호스트 러너에서 돈다 | Linux WebKit은 H.264를 재생하지 못할 수 있다 |
 | 장면 id | 폴더 이름이 id다. `scene.ts` 의 `id` 가 폴더 이름과 다르면 검사에서 걸린다 | 목록을 만들 때 장면 코드를 돌리지 않아도 된다 |
 | 무시하는 폴더 | `.` 나 `_` 로 시작하는 항목은 조용히 건너뛴다 | 운영체제 파일과 쓰다 만 폴더를 목록에서 뺀다 |
 | 실행 중에 겹친 id | 시작할 때는 허브가 뜨지 않는다(7.2절). 실행 중에 겹친 폴더가 생기면 오류를 알리고 먼저 있던 장면을 유지한다 | 에이전트가 폴더 하나를 잘못 놓아도 발표 중인 허브가 죽지 않는다 |
-| 장면 import 검사의 자리 | 장면 플러그인의 `resolveId` 를 `enforce: 'pre'` 로 Vite 기본 해석기보다 앞에 둔다. 상대 경로는 `this.resolve(…, { skipSelf: true })` 로 맡긴 뒤 돌아온 파일의 실제 경로를 본다 | 일반 플러그인으로 두면 기본 해석기가 상대 경로를 먼저 풀어 검사가 건너뛰어진다 |
-| 링크로 돌아가는 읽기 | 개발 서버의 미들웨어 하나가 `/@fs/` 와 뿌리 기준 주소의 실제 경로를 다시 본다. 실제 경로가 차단 폴더 안이거나 허용 폴더 밖이면 403이다 | Vite의 허용·차단 비교는 요청한 경로로 한다. 허용 폴더 안의 링크가 덱 파일을 가리켜도 그대로는 막히지 않는다 |
+| 장면 import 검사의 자리 | 장면 플러그인의 `resolveId` 를 `enforce: 'pre'` 로 Vite 기본 해석기보다 앞에 둔다. 이름이 아니라 풀린 파일의 실제 경로로 판정한다. 맨 이름은 허브 `package.json` 에 선언된 패키지인지도 본다 | 일반 플러그인으로 두면 기본 해석기가 상대 경로를 먼저 풀어 검사가 건너뛰어진다. 별칭(`$app` 등)은 이 훅보다 먼저 바뀌어 들어오므로 이름만으로는 막을 수 없다 |
+| 링크로 돌아가는 읽기 | 개발 서버의 미들웨어 하나가 `/@fs/` 와 뿌리 기준 주소를 파일 경로로 풀어 실제 경로를 구하고, 그 경로를 Vite의 `isFileLoadingAllowed(실제 설정, 실제 경로)` 로 다시 본다. 통과하지 못하면 403이다 | Vite의 허용·차단 비교는 요청한 경로로 한다. 허용 폴더 안의 링크가 덱 파일을 가리켜도 그대로는 막히지 않는다. Vite의 판정 함수를 그대로 쓰면 기본 차단 목록과 SvelteKit이 더한 허용 경로가 미들웨어와 어긋나지 않는다 |
 | 준비됨 알림 | 장면은 `move` 값과 `ready(move)`·`fail(move, 까닭)` 함수를 받는다 | 6.3절의 "이동 번호로 준비됨을 알린다"를 그대로 옮긴다 |
 | 장면의 매체 주소 | 장면은 초기화 때 `useMedia()` 로 해석기를 받아 `media:<sha256>` 을 주소로 바꾼다 | 개발 서버(`/media/…`)와 구운 파일(data·blob·상대 주소)이 같은 장면 코드를 쓴다 |
 | 매체 목록의 줄 | `{ sha256, size, type, name, at, of?, role? }` | 12절의 항목(해시, 크기, 형식, 원래 이름, 넣은 시각, `of`, `role`)에 이름을 붙였다 |
-| 굽기의 출력 | `vite.build({ write: false })` 로 결과를 받고, 청크·자산을 검사한 뒤 HTML을 직접 조립해 쓴다 | 넣지 못한 산출물을 모든 출력 훅이 끝난 뒤에 셀 수 있고, 소스 폴더와 출력 폴더에 중간 파일이 남지 않는다 |
-| 넣는 글 가리기 | JSON은 `<` 를 `\u003c` 로, JS는 `</script` 를 `<\/script` 로, CSS는 `</style` 을 `<\/style` 로 바꾼다 | 세 경우 모두 언어 안에서 값이 같고, HTML 파서가 요소를 일찍 닫지 않는다 |
-| `inline` 의 영상 주소 | data URL과 blob URL을 둘 다 굽고, Chrome·WebKit·실제 Safari에서 탐색과 재생이 되는 쪽을 기본으로 정한다(작업 8·9). 고른 쪽과 `folder` 는 모든 엔진에서 반드시 통과해야 하고, 고르지 않은 쪽은 관찰 시험으로 남긴다 | Safari가 data URL 영상을 탐색하는지는 돌려 봐야 안다. 어느 쪽이든 매체는 한 파일 안에 있다 |
+| 굽기의 출력 | `vite.build({ build: { write: false } })` 로 결과를 받고, 청크·자산을 검사한 뒤 HTML을 직접 조립해 쓴다 | 넣지 못한 산출물을 모든 출력 훅이 끝난 뒤에 셀 수 있고, 소스 폴더와 출력 폴더에 중간 파일이 남지 않는다 |
+| 넣는 글 가리기 | JSON은 `<` 를 `\u003c` 로, JS는 `</script` 를 `<\/script` 로, `<!--` 를 `\x3C!--` 로, CSS는 `</style` 을 `<\/style` 로 바꾼다 | 세 경우 모두 언어 안에서 값이 같고, HTML 파서가 요소를 일찍 닫지 않는다. `<script>` 안의 `<!--` 는 파서를 이스케이프 상태로 보내 닫는 태그를 놓치게 할 수 있어 함께 가린다. `<style>` 은 그런 상태가 없다 |
+| `inline` 의 영상 주소 | data URL과 blob URL을 둘 다 굽는다. 작업 8이 Chrome·WebKit 결과로 잠정 선택을 하고, 작업 9가 실제 Safari 결과까지 모은 표로 최종 선택을 한다. 세 엔진 모두에서 통과한 쪽만 고를 수 있고, 둘 다 통과하면 blob URL이다. 고른 쪽과 `folder` 는 모든 엔진에서 반드시 통과해야 하고, 고르지 않은 쪽은 관찰 시험으로 남긴다 | Safari가 data URL 영상을 탐색하는지는 돌려 봐야 안다. 어느 쪽이든 매체는 한 파일 안에 있다 |
 | 토큰 | `crypto.getRandomValues` 로 만든다 | `crypto.randomUUID` 는 보안 컨텍스트를 요구한다. 그 API에 기대지 않아도 된다 |
-| 연결 유지 | 연결이 열리면 발표 화면이 바로 상태를 보내고, 그 뒤로는 바뀔 때마다와 1초마다 보낸다. 발표자 보기는 3초 동안 상태를 못 받으면 끊긴 것으로 보고, 연결되지 않은 동안 1초마다 다시 제안한다 | 쉬고 있는 연결과 끊긴 연결을 가를 수 있다 |
+| 연결 유지 | 서로 `ack` 를 주고받으면 발표 화면이 바로 상태를 보낸다. 발표자 보기는 그 첫 상태를 받아야 연결이 열린 것으로 보고 명령을 보낸다(명령에 넣을 `restart` 를 그때 안다). 그 뒤로 발표 화면은 바뀔 때마다와 1초마다 상태를 보낸다. 발표자 보기는 3초 동안 상태를 못 받으면 끊긴 것으로 보고, 연결되지 않은 동안 1초마다 다시 제안한다 | 쉬고 있는 연결과 끊긴 연결을 가를 수 있다 |
 | 발표자 창 이름 | `ph-presenter-<토큰>` | 두 번 열어도 같은 창을 다시 쓴다 |
 | 명령 재전송 | 하지 않는다. 연결이 열렸을 때만 보내고, 끊긴 동안 누른 것은 버린다 | 9.1절의 "답을 받지 못한 명령을 버린다"를 가장 단순하게 지킨다 |
 | 맨 이름 import 시험 | 바깥 장면이 `valibot` 을 import한다 | 1단계에서 three.js를 들이지 않으려는 것이다. 탐침 장면은 WebGL을 직접 쓴다 |
-| 시험용 내용 | `tests/fixtures/content/` 를 시험마다 리포 밖 임시 폴더로 복사해 쓴다. `HUB_TEST_CONTENT` 가 있으면 그 폴더를 내용 뿌리로 바로 쓰고, 시험이 넣은 것만 끝에 지운다 | 평소에는 리포를 더럽히지 않고, 작업 10에서는 실제 내용 리포의 체크아웃으로 같은 시험을 돈다 |
+| 시험용 내용 | 내용이 필요한 모든 시험은 `copyFixtureContent()` 하나로 내용 뿌리를 얻는다. 평소에는 `tests/fixtures/content/` 를 시험마다 리포 밖 임시 폴더로 복사한다. `HUB_TEST_CONTENT` 가 있으면 그 폴더를 내용 뿌리로 쓰고, 잠금을 잡은 뒤 fixture를 그 안에 넣고, 끝에 원래 있던 파일은 되돌리고 새로 넣은 것만 지운다. 이때 Playwright는 작업자 하나로 돈다 | 평소에는 리포를 더럽히지 않고, 작업 10에서는 실제 내용 리포의 체크아웃으로 같은 시험을 돈다 |
 | `/scenes/` 페이지 | 이 단계에서는 목록과 미리보기만 있는 최소판이다. Tailwind·shadcn-svelte는 2단계의 허브 틀에서 들인다 | 화면을 꾸미는 일은 허브 틀과 함께 한다 |
 
 ## 파일 구조
@@ -72,6 +74,7 @@ eslint/boundaries.js                 // import 경계 규칙. 2단계의 내용 
 vite/
   paths.ts                           // HUB_ROOT
   content.ts                         // PRESENTATION_CONTENT → 내용 경로, 장면 뿌리
+  content-tsconfig.ts                // 내용 리포 장면의 타입 검사용 tsconfig
   fs-boundary.ts                     // server.fs 의 allow·deny, 실제 경로 미들웨어
   scenes/collect.ts                  // 장면 폴더 훑기(순수 fs)
   scenes/plugin.ts                   // virtual:scenes, import 해석 규칙, 감시
@@ -214,7 +217,7 @@ git add -A && git commit -m "feat: SvelteKit 3 골격과 검사 명령을 세운
 | 대상 파일 | 막는 것 | 받는 것 |
 |---|---|---|
 | `src/lib/deck/**`, `src/lib/timeline/**` | `svelte`, `svelte/*`, `$app/*`, `node:*`, `*.svelte`, `#lib/{engine,editor,server,library,requests,hub,transitions}/*` | `#lib/deck/*`, `#lib/timeline/*`, `valibot`, `#lib/scene-kit/*` 의 타입 import(`allowTypeImports: true`) |
-| 장면 파일 | `#lib/*`, `$lib/*`, `$app/*`, 절대 경로, 허브의 `src/` 로 가는 상대 경로. `fetch`·`XMLHttpRequest`(`no-restricted-globals`), `Math.random`(`no-restricted-properties`) | `@presentation-hub/scene-kit`, 맨 이름 패키지, 장면 뿌리 안의 상대 경로 |
+| 장면 파일 | `#lib/*`, `$lib/*`, `$app/*`, 절대 경로, 허브의 `src/` 로 가는 상대 경로. `fetch`·`XMLHttpRequest`(`no-restricted-globals`), `Math.random`(`no-restricted-properties`), 이름을 계산하는 `import()`(`no-restricted-syntax`: `ImportExpression[source.type!='Literal']`) | `@presentation-hub/scene-kit`, 맨 이름 패키지, 장면 뿌리 안의 상대 경로, 글자 그대로의 `import('./x.ts')` |
 | 서버 밖의 `src/**`(`src/lib/server/**`, `**/*.server.ts`, `src/routes/**/+server.ts`, `src/hooks.server.ts` 제외) | `#lib/server/*` | 나머지 |
 
 - [ ] **Step 1: 실패하는 시험을 쓴다**
@@ -222,18 +225,20 @@ git add -A && git commit -m "feat: SvelteKit 3 골격과 검사 명령을 세운
 ```ts
 // tests/unit/lint-boundaries.test.ts — new ESLint({ cwd: hubRoot }).lintText(code, { filePath })
 const cases: [file: string, code: string, blocked: boolean][] = [
-  ['src/lib/deck/ops.ts', "import { x } from '#lib/engine/stage';", true],
-  ['src/lib/deck/ops.ts', "import { y } from '#lib/timeline/flatten';", false],
-  ['src/lib/deck/ops.ts', "import type { SceneDef } from '#lib/scene-kit/types';", false],
+  ['src/lib/deck/ops.ts', "import { x } from '#lib/engine/stage.ts';", true],
+  ['src/lib/deck/ops.ts', "import { y } from '#lib/timeline/flatten.ts';", false],
+  ['src/lib/deck/ops.ts', "import type { SceneDef } from '#lib/scene-kit/types.ts';", false],
   ['src/lib/timeline/flatten.ts', "import { readFile } from 'node:fs/promises';", true],
-  ['src/scenes/x/Scene.svelte', '<script lang="ts">import { s } from "#lib/engine/stage";</script>', true],
+  ['src/scenes/x/Scene.svelte', '<script lang="ts">import { s } from "#lib/engine/stage.ts";</script>', true],
   ['src/scenes/x/scene.ts', "import { defineScene } from '@presentation-hub/scene-kit';", false],
   ['src/scenes/x/scene.ts', "import * as v from 'valibot';", false],
   ['src/scenes/x/scene.ts', "import { a } from '/etc/passwd';", true],
   ['src/scenes/x/scene.ts', 'export const r = Math.random();', true],
   ['src/scenes/x/scene.ts', "export const p = fetch('/media/a');", true],
-  ['src/routes/decks/+page.svelte', '<script lang="ts">import { w } from "#lib/server/write";</script>', true],
-  ['src/routes/api/decks/+server.ts', "import { w } from '#lib/server/write';", false],
+  ['src/scenes/x/scene.ts', 'export const m = (n: string) => import(`./${n}.ts`);', true],
+  ['src/scenes/x/scene.ts', "export const m = () => import('./part.ts');", false],
+  ['src/routes/decks/+page.svelte', '<script lang="ts">import { w } from "#lib/server/write.ts";</script>', true],
+  ['src/routes/api/decks/+server.ts', "import { w } from '#lib/server/write.ts';", false],
 ];
 it.each(cases)('%s: %s', async (file, code, blocked) => {
   const [r] = await eslint.lintText(code, { filePath: file });
@@ -242,11 +247,11 @@ it.each(cases)('%s: %s', async (file, code, blocked) => {
 });
 ```
 
-- [ ] **Step 2: 실패를 본다** — Run: `pnpm test:unit -- lint-boundaries` / Expected: `blocked: true` 인 줄들이 FAIL.
+- [ ] **Step 2: 실패를 본다** — Run: `pnpm test:unit lint-boundaries` / Expected: `blocked: true` 인 줄들이 FAIL.
 
 - [ ] **Step 3: `boundaryConfigs` 를 짓고 `eslint.config.js` 에서 펼친다**
 
-- [ ] **Step 4: 통과를 본다** — Run: `pnpm test:unit -- lint-boundaries && pnpm lint` / Expected: PASS. 리포 전체의 lint 오류 0.
+- [ ] **Step 4: 통과를 본다** — Run: `pnpm test:unit lint-boundaries && pnpm lint` / Expected: PASS. 리포 전체의 lint 오류 0.
 
 - [ ] **Step 5: 커밋한다**
 
@@ -264,7 +269,7 @@ git commit -m "feat: deck·timeline·장면·서버의 import 경계를 ESLint�
 - Modify: `pnpm-workspace.yaml`(`packages: ['src/lib/scene-kit']`), `package.json`(`"@presentation-hub/scene-kit": "workspace:*"`)
 
 **Interfaces:**
-- Produces(`@presentation-hub/scene-kit` 와 `#lib/scene-kit/index` 가 같은 파일이다):
+- Produces(`@presentation-hub/scene-kit` 와 `#lib/scene-kit/index.ts` 가 같은 파일이다):
 
 ```ts
 export type Canvas = { w: 1280; h: 720 | 800 };
@@ -314,13 +319,21 @@ it.each([
 it('media() keeps the pixels flag', () => expect(media({ label: 't', pixels: true }).pixels).toBe(true));
 
 // tests/unit/scene-kit-identity.test.ts
-it('the public name and #lib resolve to the same file', async () => {
+import * as pub from '@presentation-hub/scene-kit';
+import * as internal from '#lib/scene-kit/index.ts';
+it('the public name resolves to the scene-kit file', () => {
   const a = realpathSync(fileURLToPath(import.meta.resolve('@presentation-hub/scene-kit')));
   expect(a).toBe(realpathSync(join(hubRoot, 'src/lib/scene-kit/index.ts')));
 });
+it('the public name and #lib give the same module instance', () => {
+  expect(pub.defineScene).toBe(internal.defineScene);
+  expect(pub.useMedia).toBe(internal.useMedia);
+});
 ```
 
-- [ ] **Step 2: 실패를 본다** — Run: `pnpm test:unit -- define-scene scene-kit-identity` / Expected: FAIL(모듈 없음)
+이 시험 파일은 `pnpm check` 도 읽으므로, 두 이름이 TypeScript에서 풀리지 않으면 타입 검사가 실패한다.
+
+- [ ] **Step 2: 실패를 본다** — Run: `pnpm test:unit define-scene scene-kit-identity` / Expected: FAIL(모듈 없음)
 
 - [ ] **Step 3: scene-kit을 짓고 작업 공간 패키지로 잇는다.** `beats` 는 0보다 크고 1 이하이며 늘어나기만 한다. `pnpm install` 로 링크를 만든다.
 
@@ -338,11 +351,11 @@ git commit -m "feat: scene-kit 최소판을 @presentation-hub/scene-kit 으로 �
 ### Task 4: 장면 목록 플러그인과 내용 경로
 
 **Files:**
-- Create: `vite/paths.ts`, `vite/content.ts`, `vite/fs-boundary.ts`, `vite/scenes/collect.ts`, `vite/scenes/plugin.ts`, `src/types/virtual-scenes.d.ts`
+- Create: `vite/paths.ts`, `vite/content.ts`, `vite/content-tsconfig.ts`, `vite/fs-boundary.ts`, `vite/scenes/collect.ts`, `vite/scenes/plugin.ts`, `src/types/virtual-scenes.d.ts`
 - Create: `src/scenes/title/{scene.ts,Scene.svelte,preview.json}`, `examples/content/scenes/sample-card/{scene.ts,Scene.svelte,preview.json}`, `examples/content/decks/demo/deck.json`, `examples/content/media/manifest.jsonl`, `examples/content/library/items/site-sample.json`, `examples/content/themes/.gitkeep`
 - Create: `tests/fixtures/content/scenes/sample-card/…`, `tests/fixtures/content/decks/demo/deck.json`, `tests/fixtures/content/library/items/site-sample.json`, `tests/fixtures/content/media/manifest.jsonl`(빈 파일), `tests/helpers/content.ts`
-- Test: `tests/unit/collect-scenes.test.ts`, `tests/unit/content-paths.test.ts`, `tests/unit/fs-boundary.test.ts`, `tests/integration/scene-resolve.test.ts`
-- Modify: `vite.config.ts`, `.github/workflows/ci.yml`(`check` 잡에 `pnpm test:integration`)
+- Test: `tests/unit/collect-scenes.test.ts`, `tests/unit/content-paths.test.ts`, `tests/unit/fs-boundary.test.ts`, `tests/integration/scene-resolve.test.ts`, `tests/integration/scene-types.test.ts`
+- Modify: `vite.config.ts`, `playwright.config.ts`(`workers: process.env.HUB_TEST_CONTENT ? 1 : undefined`), `.github/workflows/ci.yml`(`check` 잡에 `pnpm test:integration`)
 
 덱·참고 항목 파일은 이 단계에서 차단 시험의 대상일 뿐이다. 내용은 최소한의 JSON이고, 2단계와 6단계가 형식을 채운다.
 
@@ -361,15 +374,22 @@ export function resolveContentPaths(value: string | undefined, hubRoot: string, 
 export function sceneRoots(hubRoot: string, c: ContentPaths): SceneRoot[];
 //   [{ dir: <hubRoot>/src/scenes, origin: 'builtin' }, { dir: c.scenes, origin: 'content' }]
 //   개발 서버와 굽기가 이 함수 하나로 뿌리를 얻는다.
+// vite/content-tsconfig.ts
+export function writeContentTsconfig(hubRoot: string, c: ContentPaths): string;   // 쓴 파일의 경로
+//   <hubRoot>/.svelte-kit/ph-content-tsconfig.json 을 쓴다. 허브의 tsconfig를 extends 하고,
+//   include = [c.scenes 의 **/*.ts, **/*.svelte],
+//   paths = { '@presentation-hub/scene-kit': [<hubRoot>/src/lib/scene-kit/index.ts], '*': [<hubRoot>/node_modules/*] }.
+//   2단계의 check:scenes 가 이 파일로 svelte-check 를 돌린다.
 // vite/fs-boundary.ts
 export const VITE_DEFAULT_DENY: readonly string[];
 //   Vite 8.4의 기본값: ['.env', '.env.*', '*.{crt,pem,key,p12,pfx,cer,der}', '.npmrc', '.yarnrc.yml', '**/.git/**']
 export function fsBoundary(hubRoot: string, c: ContentPaths): { allow: string[]; deny: string[] };
 //   allow = [hubRoot, c.scenes, c.themes]
 //   deny  = [...VITE_DEFAULT_DENY, `${c.decks}/**`, `${c.media}/**`, `${c.library}/**`]
-export function realpathGuard(hubRoot: string, c: ContentPaths): import('vite').Plugin;
-//   configureServer 의 미들웨어. /@fs/<경로> 와 뿌리 기준 주소를 파일 경로로 풀고 realpath 를 본다.
-//   실제 경로가 c.decks·c.media·c.library 안이거나, hubRoot·c.scenes·c.themes 어느 것의 안도 아니면 403.
+export function realpathGuard(hubRoot: string): import('vite').Plugin;
+//   configureServer 의 미들웨어. /@fs/<경로> 와 뿌리 기준 주소를 파일 경로로 풀고(퍼센트 풀기, 질의 떼기) realpath 를 구한다.
+//   isFileLoadingAllowed(server.environments.client.config, realpath) 가 false 면 403.
+//   그래서 실제 설정의 allow·deny(Vite 기본 차단 목록, 내용의 decks·media·library, SvelteKit이 더한 허용 경로)가 실제 경로에 그대로 걸린다.
 //   파일이 없으면 다음 미들웨어로 넘긴다.
 // vite/scenes/collect.ts
 export type SceneRoot = { dir: string; origin: 'builtin' | 'content' };
@@ -378,7 +398,7 @@ export type SceneScan = { scenes: SceneFolder[]; skipped: { path: string; reason
 export class DuplicateSceneError extends Error { readonly id: string; readonly paths: [string, string] }
 export function collectScenes(roots: SceneRoot[]): SceneScan;   // 동기. 없는 뿌리는 빈 것. id 순으로 정렬. 경로는 realpath
 // vite/scenes/plugin.ts
-export class SceneImportError extends Error {}
+export class SceneImportError extends Error {}   // 메시지는 '장면 import 거절: <장면 id>: <import 이름> — <까닭>'
 export function scenesPlugin(o: { roots: SceneRoot[]; hubRoot: string }): import('vite').Plugin;   // enforce: 'pre'
 ```
 
@@ -390,18 +410,20 @@ declare module 'virtual:scenes' {
   export type SceneEntry = {
     id: string; origin: 'builtin' | 'content';
     def: () => Promise<SceneDef>;
-    component: () => Promise<Component<SceneComponentProps>>;
+    component: (bust?: number) => Promise<Component<SceneComponentProps>>;   // bust 는 개발 서버에서만 쓴다
     preview: () => Promise<Record<string, unknown> | null>;
   };
   export const scenes: readonly SceneEntry[];
 }
 ```
 
-플러그인의 import 규칙(7.2절). importer가 장면 뿌리 안의 파일일 때만 적용한다.
-- `@presentation-hub/scene-kit` 과 그 밖의 맨 이름 → 허브 뿌리를 importer로 삼아 다시 푼다(`this.resolve(id, join(hubRoot, 'package.json'), { skipSelf: true })`). 허브의 의존성에 없어 풀리지 않으면 `SceneImportError`("허브 의존성에 없는 패키지")
-- `#lib/*`, `$lib/*`, `$app/*`, 절대 파일 경로, `/@fs/` → `SceneImportError`
-- 상대 경로 → `this.resolve(…, { skipSelf: true })` 로 맡긴 뒤, 돌아온 파일의 실제 경로가 그 장면이 있는 장면 뿌리 밖이면 `SceneImportError`(장면 id와 경로)
-- 개발 서버에서는 두 뿌리를 감시한다. 장면 폴더나 `scene.ts`·`Scene.svelte` 가 생기거나 지워지면 `virtual:scenes` 를 무효로 하고 다시 불러오게 한다. 장면 파일의 내용이 바뀌면 보통의 HMR에 맡긴다. 실행 중에 겹친 id가 생기면 로거로 오류를 알리고 먼저 있던 장면을 유지한다
+플러그인의 import 규칙(7.2절). importer가 장면 뿌리 안의 파일일 때만 적용한다. Vite는 `resolve.alias`(SvelteKit의 `$app` 등)를 이 훅보다 먼저 바꾸므로, 이름만 보지 않고 풀린 파일의 실제 경로로 판정한다. 아래를 차례로 본다.
+1. `\0` 으로 시작하는 id(플러그인의 가상 모듈)와 `/@vite/`·`/@id/` 로 시작하는 id는 그대로 넘긴다.
+2. 이름으로 막는다: `#` 로 시작하는 이름(허브의 `imports`), `$lib`·`$app` 으로 시작하는 이름(별칭이 바꾸지 않은 채 들어온 경우), `/@fs/` 로 시작하는 이름.
+3. 맨 이름: 패키지 이름(`@scope/name` 또는 `name`)이 허브 `package.json` 의 `dependencies`·`devDependencies` 에 있어야 한다. 있으면 허브 뿌리를 importer로 삼아 다시 푼다(`this.resolve(id, join(hubRoot, 'package.json'), { skipSelf: true })`). 풀린 실제 경로는 허브 뿌리 안이어야 하고, `@presentation-hub/scene-kit` 은 `src/lib/scene-kit/` 안이어야 한다.
+4. 그 밖(상대 경로, 절대 경로, 별칭이 바꾼 경로): `this.resolve(…, { skipSelf: true })` 로 맡기고, 질의를 뗀 실제 경로가 그 장면이 있는 장면 뿌리 안이어야 한다.
+5. 어기면 `SceneImportError` 를 던진다. 다른 해석 실패와 가르도록 메시지는 늘 `장면 import 거절:` 로 시작한다.
+- 개발 서버에서는 두 뿌리를 감시한다. 장면 폴더나 `scene.ts`·`Scene.svelte` 가 생기거나 지워지면 `virtual:scenes` 를 무효로 하고 다시 불러오게 한다. 장면 파일의 내용이 바뀌면 보통의 HMR에 맡기고, 그와 함께 사용자 이벤트 `ph:scene-changed`(`{ id }`)를 보낸다. 불러오기에 실패한 장면을 고쳤을 때 화면이 다시 불러오는 계기다(작업 5). 실행 중에 겹친 id가 생기면 로거로 오류를 알리고 먼저 있던 장면을 유지한다
 
 `tests/fixtures/content` 의 `sample-card` 는 `@presentation-hub/scene-kit` 과 `valibot` 을 둘 다 import한다(제목을 `v.parse(v.string(), …)` 로 읽는다). 화면에는 문구 `SAMPLE-CARD-MARKER` 와 제목, 그리고 `useMedia()` 로 만든 주소를 `data-media-src` 속성에 단다. `title` 과 예제 `sample-card` 는 `text` 칸 하나를 그리는 최소판이다.
 
@@ -409,10 +431,15 @@ declare module 'virtual:scenes' {
 
 ```ts
 export function copyFixtureContent(): Promise<{ dir: string; cleanup(): Promise<void> }>;
-//   HUB_TEST_CONTENT 가 없으면: tests/fixtures/content 를 os.tmpdir() 아래 새 폴더로 복사한다.
-//   있으면: 그 폴더를 그대로 쓰고, fixture 의 scenes·decks·library·media 항목을 그 안에 복사한다.
-//          cleanup 은 시험이 넣은 경로만 지운다. 그 폴더에 원래 있던 것은 건드리지 않는다.
+//   HUB_TEST_CONTENT 가 없으면: tests/fixtures/content 를 os.tmpdir() 아래 새 폴더로 복사한다. cleanup 은 그 폴더를 지운다.
+//   있으면: 그 폴더(실제 내용 리포의 워크트리)를 그대로 쓴다.
+//     1. <그 폴더>/.hub-test.lock 을 mkdir 로 잡는다. 이미 있으면 기다리지 않고 실패한다(동시 실행을 잡아낸다).
+//     2. fixture 의 파일마다, 같은 자리에 파일이 있으면 내용을 기억해 두고 덮어쓴다(예: media/manifest.jsonl).
+//     3. cleanup 은 기억한 파일을 되돌리고, 새로 만든 파일과 폴더만 지운 뒤 잠금을 푼다.
+//   시험이 끝나면 그 워크트리의 git status --porcelain 이 비어 있어야 한다(작업 10).
 ```
+
+내용이 필요한 시험은 모두 이 함수로 내용 뿌리를 얻는다. `scene-resolve`, `scene-types`, `fs-boundary-server`, `bake`, `scene-list`, 작업 8의 `bakeProbe` 가 그렇다.
 
 - [ ] **Step 1: 실패하는 단위 시험을 쓴다**
 
@@ -437,6 +464,8 @@ it('throws ContentPathError naming the path when it does not exist');
 
 // tests/unit/fs-boundary.test.ts
 it('allows exactly the hub root, content scenes and content themes');
+it('realpathGuard answers 403 for a symlinked path whose realpath fails isFileLoadingAllowed', …);
+  // 가짜 설정과 요청으로 미들웨어만 시험한다. 링크가 .env 파일을 가리켜도 403(기본 차단 목록이 실제 경로에 걸린다)
 it('keeps every Vite default deny entry', async () => {
   const { server } = await resolveConfig({ configFile: false, logLevel: 'silent' }, 'serve');
   expect(VITE_DEFAULT_DENY).toEqual(server.fs.deny);      // Vite를 올려 기본값이 바뀌면 여기서 걸린다
@@ -446,31 +475,41 @@ it('adds decks, media and library of the content folder');
 
 ```ts
 // tests/integration/scene-resolve.test.ts
-// 리포 밖 임시 내용 폴더에 장면을 쓰고 두 길로 확인한다:
+// copyFixtureContent() 로 얻은 내용 폴더에 장면을 쓰고 두 길로 확인한다:
 //   build: vite.build({ configFile: false, plugins: [svelte(), scenesPlugin(…)], build: { write: false,
 //          rolldownOptions: { input: <scenes 의 component() 를 모두 부르는 진입 모듈> } } })
 //   dev:   startHub({ content }) 뒤 server.transformRequest(<장면 Scene.svelte 의 /@fs 주소>)
+// 막는 대상은 모두 실제로 있는 파일이라, 플러그인이 없으면 풀린다. 그래서 단언은 플러그인의 메시지만 받는다.
+const refused = /^장면 import 거절:/m;
 describe.each(['build', 'dev'])('%s', (path) => {
   it('resolves @presentation-hub/scene-kit and valibot from an external scene');
   it.each([
-    ["import '../../outside.ts'", /scene root/],
-    ["import './link-out/x.ts'", /scene root/],            // 장면 뿌리 안의 링크가 밖을 가리킨다
-    ["import { a } from '#lib/engine/x'", /SceneImportError|#lib/],
-    ["import { a } from '$app/state'", /SceneImportError|\$app/],
-    ["import { a } from 'left-pad-not-installed'", /허브 의존성/],
-  ])('rejects %s', …);
+    "import '../../outside.ts'",                            // 내용 폴더에 만든 파일
+    "import './link-out/x.ts'",                             // 장면 뿌리 안의 링크가 밖의 파일을 가리킨다
+    "import { defineScene } from '#lib/scene-kit/index.ts'",
+    "import { page } from '$app/state'",                    // dev 에서는 별칭이 바꾼 절대 경로로 들어온다
+    "import { x } from 'left-pad-not-installed'",           // 허브 package.json 에 없는 이름
+  ])('rejects %s with the plugin error', …);               // 오류 메시지가 refused 에 맞는다
 });
+```
+
+```ts
+// tests/integration/scene-types.test.ts — copyFixtureContent() 의 내용 폴더
+it('type-checks an external scene that imports the public name and valibot', …);
+  // svelte-check --tsconfig <writeContentTsconfig(…)> --output machine 의 오류 0
+it('reports a type error in an external scene at that file', …);
+  // scene.ts 에 defineScene({ id: 1 }) 을 넣으면 오류가 그 파일에 있고, "Cannot find module" 은 없다
 ```
 
 - [ ] **Step 2: 실패를 본다** — Run: `pnpm test:unit` 와 `pnpm test:integration` 을 따로 / Expected: 새 시험 FAIL
 
-- [ ] **Step 3: `paths.ts` · `content.ts` · `fs-boundary.ts` · `collect.ts` · `plugin.ts` 를 짓고 `vite.config.ts` 에 잇는다**
+- [ ] **Step 3: `paths.ts` · `content.ts` · `content-tsconfig.ts` · `fs-boundary.ts` · `collect.ts` · `plugin.ts` 를 짓고 `vite.config.ts` 에 잇는다**
 
 ```ts
 // vite.config.ts 의 골자
 const content = resolveContentPaths(process.env.PRESENTATION_CONTENT, HUB_ROOT);
 export default defineConfig({
-  plugins: [scenesPlugin({ roots: sceneRoots(HUB_ROOT, content), hubRoot: HUB_ROOT }), realpathGuard(HUB_ROOT, content),
+  plugins: [scenesPlugin({ roots: sceneRoots(HUB_ROOT, content), hubRoot: HUB_ROOT }), realpathGuard(HUB_ROOT),
     sveltekit({ adapter: adapter(), compilerOptions: { runes: … } })],
   server: { fs: fsBoundary(HUB_ROOT, content) },
 });
@@ -492,7 +531,7 @@ git commit -m "feat: 장면 목록 플러그인과 내용 경로·파일 경계�
 ### Task 5: `/scenes/` 페이지와 바깥 장면 따라가기
 
 **Files:**
-- Create: `src/lib/engine/SceneView.svelte`, `src/routes/scenes/+page.svelte`, `tests/e2e/scene-list.spec.ts`, `tests/integration/fs-boundary-server.test.ts`
+- Create: `src/lib/engine/SceneView.svelte`, `src/routes/scenes/+page.svelte`, `src/types/test-globals.d.ts`(`window.__loadMarker?: string`), `tests/e2e/scene-list.spec.ts`, `tests/integration/fs-boundary-server.test.ts`
 - Modify: `vite/scenes/plugin.ts`(감시를 시험에 맞춰 고칠 때)
 
 **Interfaces:**
@@ -500,7 +539,7 @@ git commit -m "feat: 장면 목록 플러그인과 내용 경로·파일 경계�
 - Produces:
   - `SceneView.svelte` 의 props: `{ entry: SceneEntry; props: Record<string, unknown>; progress: number; time: number; seed: number; phase?: Phase /* 기본 'active' */; mode: Mode; canvas: Canvas; width: number; move?: number; onready?: (move: number) => void; onfail?: (move: number, reason: string) => void }`. 논리 캔버스를 `transform: scale(width / 1280)` 로 줄인다.
     - 장면 코드를 불러오지 못하면(동적 import 거절, 컴파일 오류) 그 칸에 `장면을 그리지 못했습니다: <id>` 와 까닭을 보이고 `onfail` 을 부른다. 그리는 중의 오류는 `<svelte:boundary>` 로 그 칸에 가둔다.
-    - 같은 `entry` 가 바뀌면(HMR이나 목록 갱신) 다시 불러온다. 그래서 파일을 고치면 그 칸이 돌아온다.
+    - 불러오기에 실패한 칸은 `import.meta.hot.on('ph:scene-changed')` 로 그 id의 변경을 기다렸다가 `entry.component(Date.now())` 로 다시 불러온다. 숫자를 주면 생성된 코드가 주소에 `?t=<그 수>` 를 붙여 브라우저의 실패 기록을 비켜 간다. 목록 갱신으로 `entry` 가 바뀌어도 다시 불러온다.
   - `/scenes/`: 장면마다 `data-scene-id`, `data-origin` 을 단 칸에 진행도 0을 그린다. 내용은 `preview()` 의 값, 그것이 `null` 이면 `{}` 다. 장면은 빠진 칸을 빈 것으로 그린다. 매체 해석기는 `ref => '/media/' + 해시` 다.
 
 - [ ] **Step 1: 실패하는 e2e와 통합 시험을 쓴다**
@@ -520,7 +559,8 @@ test('follows add, edit, rename and delete without restarting the server', async
 });
 test('lists a folder only after both scene.ts and Scene.svelte exist', …);
 test('a broken Scene.svelte keeps the server up and other scenes visible, and recovers when fixed', …);
-  // 깨뜨린 칸에 '장면을 그리지 못했습니다: sample-card', 다른 칸은 그대로. 고치면 SAMPLE-CARD-MARKER 가 돌아온다
+  // 깨뜨린 칸에 '장면을 그리지 못했습니다: sample-card', 다른 칸은 그대로. 고치면 SAMPLE-CARD-MARKER 가 돌아오고
+  // window.__loadMarker 가 그대로다(전체 새로고침이 아니라 그 칸만 다시 불러왔다)
 test('a duplicate id added at runtime keeps the hub up and keeps the earlier scene', …);
   // 기본 장면과 같은 id 'title' 을 내용 쪽에 만든다 → 'title' 칸은 기본 장면의 문구를 그대로 그린다
 test('works when PRESENTATION_CONTENT is a symlink to the content folder', …);
@@ -528,7 +568,7 @@ test('works when PRESENTATION_CONTENT is a symlink to the content folder', …);
 
 ```ts
 // tests/integration/fs-boundary-server.test.ts
-// contents: { label, given, real }[] 셋 — 기본 예제, 리포 밖 복사본, 그 복사본을 가리키는 심볼릭 링크.
+// contents: { label, given, real }[] 셋 — 기본 예제, copyFixtureContent() 의 폴더, 그 폴더를 가리키는 심볼릭 링크.
 // given 을 PRESENTATION_CONTENT 로 넘기고, real 은 그 realpath 다. 주소의 경로 조각은 encodeURI 한다.
 it.each(contents)('blocks direct reads of decks, media and library (%s)', async (c) => {
   for (const p of ['decks/demo/deck.json', 'media/manifest.jsonl', 'library/items/site-sample.json'])
@@ -550,7 +590,7 @@ it('effective fs.allow has nothing outside the hub root, content scenes and cont
   // hub.server.config.server.fs.allow 의 모든 항목이 hubRoot 아래이거나 c.scenes·c.themes
 ```
 
-- [ ] **Step 2: 실패를 본다** — Run: `pnpm test:integration -- fs-boundary-server` 와 `pnpm test:e2e scene-list` 를 따로 / Expected: FAIL
+- [ ] **Step 2: 실패를 본다** — Run: `pnpm test:integration fs-boundary-server` 와 `pnpm test:e2e scene-list` 를 따로 / Expected: FAIL
 
 - [ ] **Step 3: `SceneView.svelte` 와 `/scenes/` 를 짓고, 플러그인의 감시가 시험을 통과할 때까지 고친다**
 
@@ -604,9 +644,10 @@ export type BakeOptions = {
   data: unknown;                         // 셸에 넘기는 JSON
   mediaRefs: { ref: MediaRef; pixels: boolean }[];
   mode: BakeMode;
-  videoAs: 'data-url' | 'blob-url';      // inline 일 때 영상의 주소 꼴
+  videoAs?: 'data-url' | 'blob-url';     // inline 일 때 영상의 주소 꼴. 없으면 DEFAULT_VIDEO_AS
   outDir: string;                        // 리포 밖이어야 한다
 };
+export const DEFAULT_VIDEO_AS: 'data-url' | 'blob-url';   // 작업 8이 잠정으로, 작업 9가 최종으로 정한다
 export type BakeOutput = { dir: string; index: string; mediaFiles: string[]; bytes: number };
 export class BakeInlineError extends Error { readonly leftovers: string[] }
 export class BakeOutDirError extends Error {}
@@ -615,7 +656,8 @@ export function bake(o: BakeOptions): Promise<BakeOutput>;
 
 // src/lib/engine/baked-media.ts
 export type BakedMediaTable = Record<string, { type: string; b64?: string; url?: string }>;
-export function readBakedPayload(doc: Document): { data: unknown; media: BakedMediaTable; videoAs: 'data-url' | 'blob-url' };
+export type BakedMediaPayload = { videoAs: 'data-url' | 'blob-url'; table: BakedMediaTable };   // ph-media 의 내용
+export function readBakedPayload(doc: Document): { data: unknown; media: BakedMediaPayload };
 export function createBakedMediaResolver(t: BakedMediaTable, o: { videoAs: 'data-url' | 'blob-url' }): (ref: MediaRef) => string;
 //   url 이 있으면 그대로. b64 면 그림은 data URL, 영상은 videoAs 에 따라 data URL 또는 Blob으로 만든 blob URL(해시마다 한 번)
 ```
@@ -627,15 +669,16 @@ declare module 'virtual:bake-scenes' {
 }
 ```
 
-굽기의 차례:
+굽기의 차례. 매체를 먼저 정하고 확인한 뒤 빌드하고, HTML에 넣을 값은 마지막에 한 번만 직렬화한다.
 1. `outDir` 이 허브 뿌리나 내용 뿌리 안이면 `BakeOutDirError`.
-2. `vite.build({ configFile: false, root: <리포 밖 작업 폴더>, logLevel: 'warn', plugins: [svelte(), scenesPlugin(…), bakeScenes(sceneIds)], build: { write: false, cssCodeSplit: false, rolldownOptions: { input: 'virtual:bake-main', output: { codeSplitting: false } } } })`.
+2. 매체 목록을 읽고 `planMedia` 로 넣을 자리를 정한다. 계획에 든 파일이 디스크에 없으면 모아서 `BakeMediaError(missingFiles)`. 빌드보다 먼저 한다.
+3. `vite.build({ configFile: false, root: <리포 밖 작업 폴더>, logLevel: 'warn', plugins: [svelte(), scenesPlugin(…), bakeScenes(sceneIds)], build: { write: false, cssCodeSplit: false, rolldownOptions: { input: 'virtual:bake-main', output: { codeSplitting: false } } } })`.
    - `virtual:bake-scenes`: `collectScenes(sceneRoots(hubRoot, content))` 에서 `sceneIds` 만 정적 import한다. 목록에 없는 id는 `UnknownSceneError`.
    - `virtual:bake-main`: `shell` 을 import한다.
-3. `assemble.ts` 가 빌드 결과를 검사한다. 진입 청크가 정확히 하나이고, 그 청크의 `imports`·`dynamicImports` 가 비었고, CSS 자산이 하나 이하이며, 그 밖의 청크·자산(JS, 워커, 그림 등)이 없어야 한다. 하나라도 어기면 `BakeInlineError(leftovers)`.
-4. `index.html` 을 조립한다: `<meta charset="utf-8">`, `<title>`, `<style>`(CSS), `<script type="application/json" id="ph-data">`, `<script type="application/json" id="ph-media">`, `<script type="module">`(JS). 넣는 글은 '계획에서 정한 것'의 가리기 규칙대로 바꾼다.
-5. `planMedia` 대로 매체를 넣는다. `embed` 는 표에 `b64` 로, `file` 은 `outDir/media/<sha256>.<확장자>` 로 복사하고 표에 상대 주소를 적는다. 파일이 없는 해시는 모아서 `BakeMediaError(missingFiles)`.
-6. `outDir` 에는 `index.html` 과 `media/` 밖에 아무것도 없어야 한다. 쓴 뒤에 목록을 다시 확인한다.
+4. `assemble.ts` 가 빌드 결과를 검사한다. 결과는 `RolldownOutput` 하나여야 한다(배열이면 거절). 진입 청크가 정확히 하나이고, 그 청크의 `imports`·`dynamicImports` 와 `viteMetadata.importedAssets` 가 비었고, `viteMetadata.importedCss` 와 CSS 자산이 하나 이하이며, 그 밖의 청크·자산(JS, 워커, 그림 등)이 없어야 한다. 하나라도 어기면 `BakeInlineError(leftovers)`. 이름을 계산하는 `import()` 는 이 검사로 잡히지 않을 수 있다. 장면에서는 lint가 막고(작업 2), 작업 8의 요청 관찰이 마지막으로 잡는다.
+5. 매체 표를 만든다. `embed` 는 `b64` 로, `file` 은 `outDir/media/<sha256>.<확장자>` 로 복사하고 상대 주소를 적는다.
+6. `index.html` 을 조립한다: `<meta charset="utf-8">`, `<title>`, `<style>`(CSS), `<script type="application/json" id="ph-data">`(`data`), `<script type="application/json" id="ph-media">`(`BakedMediaPayload`), `<script type="module">`(JS). 넣는 글은 '계획에서 정한 것'의 가리기 규칙대로 바꾼다.
+7. `outDir` 에는 `index.html` 과 `media/` 밖에 아무것도 없어야 한다. 쓴 뒤에 목록을 다시 확인한다.
 
 - [ ] **Step 1: 시험 매체를 만들고 목록에 적는다**
 
@@ -653,7 +696,7 @@ it('planMedia lists unknown hashes in BakeMediaError.notInManifest', …);
 it('createBakedMediaResolver returns data URLs for images and one blob URL per video hash when videoAs is blob-url', …);
 ```
 
-- [ ] **Step 3: 실패하는 통합 시험을 쓴다** — `tests/fixtures/content` 를 리포 밖에 복사해 쓴다
+- [ ] **Step 3: 실패하는 통합 시험을 쓴다** — 내용 폴더는 `copyFixtureContent()` 로 얻는다. 최소 셸(`tests/fixtures/probe-shell/main.ts`)에는 JS 상수 `PROBE_JS_TEXT = '</script><!--<script>'` 를 글로 그리는 줄과, CSS 규칙 `.probe-css::after { content: "</style><!--" }` 를 둔다. 값이 그대로 남는지는 작업 8이 브라우저에서 본다
 
 ```ts
 // readJsonScript(html, id): 이 시험 파일 안의 도우미. <script type="application/json" id=…> 의 내용을 JSON.parse 한다
@@ -664,7 +707,10 @@ it('inline: writes only index.html with no external script, stylesheet or module
   expect(html).not.toMatch(/<script[^>]+\bsrc=/);
   expect(html).not.toMatch(/<link[^>]+rel="(stylesheet|modulepreload)"/);
   expect(html.match(/<\/script>/g)).toHaveLength(3);          // 우리가 연 script 셋만 닫힌다
+  expect(html.match(/<\/style>/g)).toHaveLength(1);           // 우리가 연 style 하나만 닫힌다
+  expect(html).not.toContain('<!--');                          // JS·JSON 안의 <!-- 도 가려졌다
   expect(readJsonScript(html, 'ph-data')).toEqual({ title: tricky });
+  expect(readJsonScript(html, 'ph-media').videoAs).toBe(DEFAULT_VIDEO_AS);
 });
 it('folder: copies the video next to index.html and keeps the pixels:true image embedded', …);
 it('bundles listed scenes and leaves out the rest', async () => {
@@ -673,15 +719,16 @@ it('bundles listed scenes and leaves out the rest', async () => {
 });
 it('dev server and bake see the same scene list', …);
   // startHub 의 server.ssrLoadModule('virtual:scenes') 의 id 목록 === collectScenes(sceneRoots(…)) 의 id 목록
-  // 그 목록 전부로 bake 하면 성공한다
+  // 그 목록 전부로 bake 하면 성공하고, 구운 HTML에 내용 쪽 장면 sample-card 의 'SAMPLE-CARD-MARKER' 가 있다
 it('fails with BakeInlineError when a worker would be emitted', …);   // new Worker(new URL('./w.ts', import.meta.url))
-it('fails with BakeInlineError when an asset file would be emitted', …);   // new URL('./x.png', import.meta.url)
+it('fails with BakeInlineError when an asset file would be emitted', …);
+  // 시험이 만든 8 KiB PNG를 new URL('./big.png', import.meta.url) 로 부른다. Vite의 기본 인라인 한도(4 KiB)를 넘어 파일로 나오는 경우다
 it('rejects an outDir inside the repo with BakeOutDirError', …);
 it('rejects an unknown scene id with UnknownSceneError', …);
 it('fails with BakeMediaError.missingFiles when a listed media file is missing on disk', …);
 ```
 
-- [ ] **Step 4: 실패를 본다** — Run: `pnpm test:unit` 와 `pnpm test:integration -- bake` 를 따로 / Expected: FAIL
+- [ ] **Step 4: 실패를 본다** — Run: `pnpm test:unit` 와 `pnpm test:integration bake` 를 따로 / Expected: FAIL
 
 - [ ] **Step 5: 굽기를 짓는다**
 
@@ -722,16 +769,17 @@ export type LinkMessage = { t: 'ack' } | { t: 'state'; state: PresenterState } |
 export type OpenerOffer = { ph: 'presenter-link'; v: 1; token: string };   // event.ports[0] 와 함께 온다
 export function isOpenerOffer(data: unknown, token: string): data is OpenerOffer;
 export function isLinkMessage(data: unknown): data is LinkMessage;
-export const LINK_TIMING: { heartbeatMs: 1000; quietMs: 3000; retryMs: 1000 };
+export type LinkTiming = { heartbeatMs: number; quietMs: number; retryMs: number };
+export const LINK_TIMING: LinkTiming;   // { heartbeatMs: 1000, quietMs: 3000, retryMs: 1000 }
 // gate.ts — 발표 화면이 명령을 거른다
 export function createCommandGate(): { accept(cmd: Command, restart: string): boolean };
 //   같은 (win, seq)는 한 번만. restart 가 지금과 다르면 받지 않는다
 // opener.ts
 export type Link = { send(m: LinkMessage): void; close(): void; readonly open: boolean };
 export function acceptPresenter(win: Window, token: string,
-  on: { link(l: Link): void; message(m: LinkMessage): void }, t?: Partial<typeof LINK_TIMING>): () => void;   // 발표 화면 쪽
+  on: { link(l: Link): void; message(m: LinkMessage): void }, t?: Partial<LinkTiming>): () => void;   // 발표 화면 쪽
 export function connectToOpener(win: Window, token: string,
-  on: { open(l: Link): void; message(m: LinkMessage): void; lost(): void }, t?: Partial<typeof LINK_TIMING>): () => void;   // 발표자 보기 쪽
+  on: { open(l: Link, first: PresenterState): void; message(m: LinkMessage): void; lost(): void }, t?: Partial<LinkTiming>): () => void;   // 발표자 보기 쪽
 // keys.ts
 export type KeyCommand = 'next' | 'prev' | 'first' | 'last' | 'presenter';
 export function commandForKey(e: { key: string; code: string }): KeyCommand | null;
@@ -739,7 +787,7 @@ export function commandForKey(e: { key: string; code: string }): KeyCommand | nu
 
 약속(9.1절):
 - **수명.** 발표 화면의 `restart` 와 발표자 보기의 `win` 은 문서를 열 때마다 `randomToken()` 으로 새로 만든다. 세션 토큰은 해시에 있어 다시 불러와도 같다.
-- **잇기.** 발표자 보기가 `MessageChannel` 을 만들어 `win.opener.postMessage({ ph: 'presenter-link', v: 1, token }, '*', [port2])` 로 보낸다. 발표 화면은 `isOpenerOffer` 가 맞을 때만 포트를 받는다. `event.source` 는 대조하지 않는다. 그다음 차례는 ① 발표 화면이 포트로 `ack` ② 발표자 보기가 `ack` ③ 발표 화면이 바로 `state` 다. ②를 받기 전에는 어느 쪽도 상태나 명령을 보내지 않는다. 새 제안이 오면 앞 연결을 닫고 바꾼다.
+- **잇기.** 발표자 보기가 `MessageChannel` 을 만들어 `win.opener.postMessage({ ph: 'presenter-link', v: 1, token }, '*', [port2])` 로 보낸다. 발표 화면은 `isOpenerOffer` 가 맞을 때만 포트를 받는다. `event.source` 는 대조하지 않는다. 그다음 차례는 ① 발표 화면이 포트로 `ack` ② 발표자 보기가 `ack` ③ 발표 화면이 바로 `state` 다. ②를 받기 전에는 발표 화면이 상태를 보내지 않는다. 발표자 보기는 ③을 받아야 연결이 열린 것으로 보고 `open(link, 첫 상태)` 을 부른다. 그 전에는 명령을 보내지 않는다. 새 제안이 오면 발표 화면은 앞 연결을 닫고 바꾼다.
 - **유지.** 연결된 동안 발표 화면은 상태가 바뀔 때마다와 `heartbeatMs` 마다 상태를 보낸다. 발표자 보기는 `quietMs` 동안 상태를 못 받으면 연결을 버리고 `lost()` 를 부른다. 연결되지 않은 동안에는 `retryMs` 마다 새 채널로 다시 제안한다.
 - **명령.** 발표자 보기는 연결이 열렸을 때만 명령을 보낸다. 끊긴 동안 누른 것은 버린다.
 - **키.** `commandForKey` 는 `code` 를 먼저 본다: `ArrowRight`·`ArrowDown`·`Space`·`PageDown` → next, `ArrowLeft`·`ArrowUp`·`PageUp` → prev, `Home` → first, `End` → last, `KeyP` → presenter.
@@ -751,11 +799,14 @@ it('round-trips present and presenter hashes', …);
 it('parses a missing or non-numeric at as null', …);
 it('randomToken returns 32 hex chars and never calls crypto.randomUUID', …);
   // vi.spyOn(crypto, 'randomUUID') 이 불리지 않았음을 본다. 스파이는 시험 뒤 되돌린다
+it('randomToken works when crypto.randomUUID does not exist', …);
+  // vi.stubGlobal('crypto', { getRandomValues: <진짜 함수를 묶은 것> }) 로 randomUUID 가 없는 환경을 만든다. 끝에 vi.unstubAllGlobals()
 it('gate accepts a command once per (win, seq)', …);
 it('gate rejects a command carrying an old restart', …);
 it('isOpenerOffer rejects a wrong token, a wrong version and extra shapes', …);
 // opener 시험: 가짜 창 둘(EventTarget + postMessage 가 MessageEvent 를 ports 와 함께 보낸다), 진짜 MessageChannel, 가짜 시계
 it('handshake runs ack → ack → state, and nothing flows before the second ack', …);
+it('the presenter side calls open only after the first state, and sends no command before it', …);
 it('ignores an offer with the wrong token', …);
 it('replaces the old link when a new offer arrives', …);
 it('an idle link stays open for 10 s of fake time without re-offering', …);
@@ -767,11 +818,11 @@ it.each([
 ])('commandForKey(%o) is %s', …);
 ```
 
-- [ ] **Step 2: 실패를 본다** — Run: `pnpm test:unit -- presenter-link` / Expected: FAIL
+- [ ] **Step 2: 실패를 본다** — Run: `pnpm test:unit presenter-link` / Expected: FAIL
 
 - [ ] **Step 3: 모듈을 짓는다**
 
-- [ ] **Step 4: 통과를 본다** — Run: `pnpm test:unit -- presenter-link && pnpm check && pnpm lint` / Expected: PASS
+- [ ] **Step 4: 통과를 본다** — Run: `pnpm test:unit presenter-link && pnpm check && pnpm lint` / Expected: PASS
 
 - [ ] **Step 5: 커밋한다**
 
@@ -786,34 +837,36 @@ git commit -m "feat: 발표자 연결의 메시지 약속과 file:// 운반을 �
 
 **Files:**
 - Create: `tests/fixtures/content/scenes/probe-media/{scene.ts,Scene.svelte}`
-- Modify: `tests/fixtures/probe-shell/main.ts`; Create: `tests/fixtures/probe-shell/{ProbeApp.svelte,PresenterApp.svelte,probe-data.ts}`, `src/types/test-globals.d.ts`
+- Modify: `tests/fixtures/probe-shell/main.ts`, `src/types/test-globals.d.ts`; Create: `tests/fixtures/probe-shell/{ProbeApp.svelte,PresenterApp.svelte,probe-data.ts}`, `docs/checks/inline-video.md`
 - Create: `tests/helpers/{color.ts,png.ts,bake-probe.ts}`, `tests/unit/color.test.ts`, `tests/e2e/offline.spec.ts`, `tests/e2e/global-setup.ts`
 - Modify: `playwright.config.ts`(`globalSetup`)
 
 **Interfaces:**
 - Consumes: `bake`, `createBakedMediaResolver`, `readBakedPayload`(작업 6), presenter-link 전부(작업 7), `SceneView`(작업 5)
 - Produces:
-  - `bakeProbe(o: { outParent: string }): Promise<{ variants: Record<'inline-data' | 'inline-blob' | 'folder', string /* index.html 의 경로 */>; cleanup(): Promise<void> }>` — `tests/helpers/bake-probe.ts`. Playwright의 `globalSetup` 과 작업 9의 Vitest가 각자 부른다. 데이터의 `title` 에 Review Focus 4의 글을 넣는다.
+  - `bakeProbe(o: { outParent: string; content: string }): Promise<{ variants: Record<'inline-data' | 'inline-blob' | 'folder', string /* index.html 의 경로 */>; cleanup(): Promise<void> }>` — `tests/helpers/bake-probe.ts`. `content` 는 `copyFixtureContent()` 가 준 폴더다. 데이터의 `title` 에 Review Focus 4의 글을 넣는다. 작업 9의 Vitest는 이 함수를 직접 부른다.
+  - `tests/e2e/global-setup.ts`: `copyFixtureContent()` 와 `bakeProbe()` 를 부르고, `{ variants }` 를 리포 밖 JSON 파일에 써서 그 경로를 `process.env.PROBE_BAKE_MANIFEST` 에 둔다(Playwright 작업자는 이 환경을 물려받는다). 두 `cleanup` 을 부르는 함수를 돌려주면 Playwright가 끝에 정리로 부른다. 시험 파일은 그 JSON을 읽는다.
   - 탐침 정지 자리: `[{ time: 0.5 }, { time: 1.5 }, { time: 2.5 }]`, 진행도는 `at / 2`
-  - `window.__probe`: `{ state(): { at: number; ready: boolean; link: 'none' | 'connecting' | 'open'; restart: string }; dropLink(): void; playCheck(): Promise<{ advanced: boolean; frames: number }> }` — `src/types/test-globals.d.ts` 에 선언한다
-  - `window.__presenter.state(): { link: 'connecting' | 'open'; at: number | null; restart: string | null; rev: number }`
+  - `window.__probe`: `{ state(): { at: number; ready: boolean; link: 'none' | 'connecting' | 'open'; restart: string }; dropLink(o?: { refuseMs?: number }): void; playCheck(): Promise<PlayResult>; lastPlay(): PlayResult | null }`, `type PlayResult = { advanced: boolean; frames: number }` — `src/types/test-globals.d.ts` 에 선언한다. `dropLink` 는 연결을 닫고 `refuseMs` 동안 새 제안을 받지 않는다
+  - `window.__presenter.state(): { link: 'connecting' | 'open'; at: number | null; restart: string | null; rev: number; opens: number }` — `opens` 는 연결이 열린 횟수다
   - `classify(rgb: [number, number, number]): 'red' | 'green' | 'blue' | 'magenta' | 'cyan' | 'other'` — 150 이상을 켜짐, 100 이하를 꺼짐으로 본다
   - `sampleColor(png: Buffer, rect: { x: number; y: number; w: number; h: number }): 'red' | …` — `tests/helpers/png.ts`. 사각형 안 5×5 점의 채널별 중앙값을 `classify` 한다
 
 탐침 장면(`probe-media`):
 - `props: { clip: media({ label: '영상' }), texture: media({ label: '텍스처', pixels: true }) }`
 - 왼쪽 640×360에 `<video muted playsinline preload="auto">`, 오른쪽 640×360에 WebGL2 캔버스.
-- **영상 탐색(이동마다).** 지난 이동의 기다림을 취소한다. `readyState` 가 `HAVE_CURRENT_DATA` 미만이면 `loadeddata` 를 기다린다. `seeked` 수신기와 `requestVideoFrameCallback` 을 **먼저** 걸고 `currentTime = time` 을 정한다. `seeked` 가 오고, 프레임 콜백의 `mediaTime` 이 목표에서 한 프레임(1/24초) 안이면 끝이다. 콜백이 250ms 안에 오지 않으면 `requestAnimationFrame` 두 번으로 대신한다. 3초 안에 끝나지 않으면 `fail(move, 'video seek timeout')`.
+- **영상 탐색(이동마다).** 지난 이동의 기다림을 취소한다. `readyState` 가 `HAVE_CURRENT_DATA` 미만이면 `loadeddata` 를 기다린다. 이미 목표 시각(한 프레임 안)에 멈춰 있고 `seeking` 이 아니면 탐색하지 않고 끝낸다. 아니면 `seeked` 수신기와 `requestVideoFrameCallback` 을 **먼저** 걸고 `currentTime = time` 을 정한다. 이 이동이 건 `seeked` 가 오고, 프레임 콜백의 `mediaTime` 이 목표에서 한 프레임(1/24초) 안이면 끝이다. 프레임 콜백이 `seeked` 뒤 250ms 안에 오지 않으면 `requestAnimationFrame` 두 번을 기다리고, 그때 `currentTime` 이 목표에서 한 프레임 안이면 끝으로 본다. 이 대체 경로는 화면에 그 프레임이 그려졌음을 보장하지 않으므로, 시험은 늘 화면 색으로도 확인한다. 3초 안에 끝나지 않으면 `fail(move, 'video seek timeout')`.
 - **텍스처.** 그림을 `img.decode()` 한 뒤 텍스처로 올리고 사각형 하나를 한 번 그린다. 내려갈 때 `WEBGL_lose_context` 로 컨텍스트를 놓는다.
 - 그 이동의 영상과 텍스처가 모두 끝나면 `ready(move)`.
-- **재생 확인.** `playCheck()` 는 사용자 입력 안에서 부르는 시험용 함수다. `play()` 한 뒤 1.5초 안에 `currentTime` 이 앞으로 가고 프레임 콜백이 두 번 이상 오는지 재고, 멈춘 뒤 그 자리의 기준 시각으로 되돌린다.
+- **재생 확인.** `playCheck()` 는 탐침 셸의 '재생 확인' 버튼이 부르는 시험용 함수다. `play()` 한 뒤 1.5초 동안 `currentTime` 이 앞으로 갔는지(`advanced`)와 프레임 콜백 수(`frames`)를 재고, 멈춘 뒤 그 자리의 기준 시각으로 되돌린다. 끝나면 결과를 `lastPlay()` 로 읽을 수 있게 둔다.
 
 탐침 셸:
 - 해시가 `presenter` 면 `PresenterApp`, 아니면 `ProbeApp`. 토큰이 없으면 `randomToken()` 으로 만든다. 자리가 바뀔 때마다 `history.replaceState` 로 `presentHash` 를 쓴다.
+- 셸은 `PROBE_JS_TEXT`(작업 6)를 글로 보이고, `.probe-css` 요소를 하나 둔다.
 - `ProbeApp` 은 문서를 열 때 토큰을 정하고 `acceptPresenter` 를 건다. `keydown` 을 `commandForKey` 로 바꾸고, `presenter` 면 **그 처리기 안에서 바로** `window.open(<문서 주소> + presenterHash(token), 'ph-presenter-' + token)` 을 부른다. `null` 이 오면 '발표자 보기 열기' 버튼을 보인다. 명령은 `createCommandGate` 로 거른다. 화면에 지금 정지 자리 번호(`data-at`)와 `ph-data` 의 `title` 을 글로 보인다.
 - `PresenterApp` 은 `지금 {at + 1} / {total}`, '이전'·'다음' 버튼, `data-link` 를 보인다.
 
-시험의 받는 주소: `data:`, `blob:`, 문서 자신(`pathToFileURL(index)`), `folder` 에서는 `media/<sha256>.mp4` 도. 그 밖의 요청이 하나라도 있으면 실패다.
+시험의 받는 주소: `data:`, `blob:`, 문서 자신(`pathToFileURL(index)`, 해시 포함), `folder` 에서는 `media/<sha256>.mp4` 도. 요청은 `context.on('request')` 로 모으므로 발표자 창의 요청도 들어간다. 그 밖의 요청이 하나라도 있으면 실패다.
 
 - [ ] **Step 1: 실패하는 단위 시험과 e2e를 쓴다**
 
@@ -828,7 +881,9 @@ for (const v of ['inline-data', 'inline-blob', 'folder'] as const) {
     const urls: string[] = []; context.on('request', (r) => urls.push(r.url()));
     await page.goto(pathToFileURL(variants[v]).href);
     await expect.poll(() => page.evaluate(() => window.__probe.state().ready)).toBe(true);
-    await expect(page.getByText(tricky)).toBeVisible();          // Review Focus 4: 글이 그대로 보인다
+    await expect(page.getByText(tricky)).toBeVisible();          // Review Focus 4: JSON에 넣은 글이 그대로 보인다
+    await expect(page.getByText('</script><!--<script>')).toBeVisible();   // JS에 넣은 글(PROBE_JS_TEXT)
+    expect(await page.locator('.probe-css').evaluate((e) => getComputedStyle(e, '::after').content)).toBe('"</style><!--"');
     expect(await videoColor(page)).toBe('red');
     for (const [key, at, color] of [['ArrowRight', 1, 'green'], ['ArrowRight', 2, 'blue'], ['ArrowLeft', 1, 'green'], ['Home', 0, 'red'], ['End', 2, 'blue']] as const) {
       await page.keyboard.press(key);
@@ -837,13 +892,17 @@ for (const v of ['inline-data', 'inline-blob', 'folder'] as const) {
     }
     expect(await textureColors(page)).toEqual({ left: 'magenta', right: 'cyan' });
     await page.getByRole('button', { name: '재생 확인' }).click();   // 탐침 셸의 버튼이 playCheck 를 부른다
-    expect(await page.evaluate(() => window.__probeLastPlay)).toMatchObject({ advanced: true });
+    await expect.poll(() => page.evaluate(() => window.__probe.lastPlay())).not.toBeNull();
+    const play = await page.evaluate(() => window.__probe.lastPlay());
+    expect(play!.advanced).toBe(true);
+    expect(play!.frames).toBeGreaterThanOrEqual(2);
     expect(urls.filter((u) => !allowed(v, u))).toEqual([]);
   });
 }
 for (const v of ['<고른 inline>', 'folder']) {
   test(`${v}: presenter opens on KeyP, links over the opener port, and survives reloads`, async ({ page, context }) => {
     await context.setOffline(true);
+    const urls: string[] = []; context.on('request', (r) => urls.push(r.url()));
     await page.goto(pathToFileURL(variants[v]).href);
     const [presenter] = await Promise.all([page.waitForEvent('popup'), page.keyboard.press('p')]);
     // presenter 의 data-link 가 open, '지금 1 / 3'
@@ -852,25 +911,29 @@ for (const v of ['<고른 inline>', 'folder']) {
     // 새 창 수를 context.on('page') 로 센 채 다시 'p' → 1초 동안 0, presenter.isClosed() === false
     // presenter.reload() → open, '지금 3 / 3'
     // page.reload() → at === 2(해시), presenter 가 다시 open 되고 restart 가 바뀐 상태를 받는다, presenter '이전' → at === 1
-    // __probe.dropLink() → presenter 의 data-link 가 connecting 이 될 때까지 기다림 → presenter '다음'
-    //   → 다시 open 되고 rev 가 오른 상태를 받은 뒤에도 at === 1
+    // __probe.dropLink({ refuseMs: 3000 }) → presenter 의 data-link 가 connecting 이 될 때까지 기다림
+    //   → presenter '다음' 클릭 → 바로 data-link 가 아직 connecting 인지 본다(끊긴 동안 누른 것이다)
+    //   → opens 가 하나 늘 때까지 기다림(다시 이어짐) → 그 뒤에도 발표 화면 at === 1
+    // 끝에 urls.filter((u) => !allowed(v, u)) 가 빈 배열(발표자 창의 요청까지)
   });
 }
-test('a blocked popup shows the open button, which opens and links', async ({ page }) => {
-  // addInitScript: 첫 window.open 만 null 을 돌려준다
+test('a blocked popup shows the open button, which opens and links', async ({ page, context }) => {
+  // 시작: 오프라인, pathToFileURL(<고른 inline>) 를 해시 없이 연다(발표 모드)
+  // addInitScript: 첫 window.open 만 null 을 돌려준다 → 'p' → '발표자 보기 열기' 버튼이 보인다
+  // 버튼 클릭 → popup 이벤트 → 그 창의 data-link 가 open
 });
 ```
 
-`videoColor`·`textureColors` 는 `page.screenshot()` 의 PNG에서 요소 사각형(텍스처는 왼쪽 4분의 1과 오른쪽 4분의 1)을 `sampleColor` 한다. `'<고른 inline>'` 은 Step 4에서 정한 값으로 바꾼다.
+`videoColor`·`textureColors` 는 `page.screenshot()` 의 PNG에서 요소 사각형(텍스처는 왼쪽 4분의 1과 오른쪽 4분의 1)을 `sampleColor` 한다. `'<고른 inline>'` 은 `DEFAULT_VIDEO_AS` 에 맞는 변형 이름(`inline-data` 또는 `inline-blob`)으로 읽는다.
 
-- [ ] **Step 2: 실패를 본다** — Run: `pnpm test:unit -- color` 와 `pnpm test:e2e offline` 을 따로 / Expected: FAIL
+- [ ] **Step 2: 실패를 본다** — Run: `pnpm test:unit color` 와 `pnpm test:e2e offline` 을 따로 / Expected: FAIL
 
 - [ ] **Step 3: 탐침 장면과 셸을 짓는다**
 
-- [ ] **Step 4: 두 엔진에서 돌려 `videoAs` 를 고른다**
+- [ ] **Step 4: 두 엔진에서 돌려 `videoAs` 를 잠정으로 고른다**
 
 Run: `pnpm test:e2e offline --project=chrome; pnpm test:e2e offline --project=webkit`
-Expected: `folder` 는 두 엔진에서 PASS. `inline-data` 와 `inline-blob` 가운데 두 엔진에서 모두 통과한 쪽을 고른다. 둘 다 통과하면 `blob-url` 을 고른다. 큰 영상을 수 MB짜리 문자열 주소로 미디어 요소에 넘기지 않아도 되기 때문이다. 둘 다 실패하면 멈추고 알린다(18절). 고른 값을 `bake` 의 기본값으로 둔다. 고르지 않은 쪽의 시험에는 `@observe` 꼬리표를 붙이고, CI는 `--grep-invert @observe` 로 돈다. 작업 9의 실제 Safari 결과가 선택을 뒤집으면 여기로 돌아온다.
+Expected: `folder` 는 두 엔진에서 PASS. 결과를 `docs/checks/inline-video.md` 의 표(엔진 × `inline-data`·`inline-blob` × 통과·실패)에 적는다. 두 엔진에서 모두 통과한 쪽을 잠정으로 고르고, 둘 다 통과하면 `blob-url` 이다. 큰 영상을 수 MB짜리 문자열 주소로 미디어 요소에 넘기지 않아도 되기 때문이다. 둘 다 실패하면 멈추고 알린다(18절). 고른 값을 `DEFAULT_VIDEO_AS` 에 둔다. 고르지 않은 쪽의 시험에는 `@observe` 꼬리표를 붙이고, CI는 `--grep-invert @observe` 로 돈다. 최종 선택은 작업 9가 실제 Safari 결과를 같은 표에 더해 한다.
 
 - [ ] **Step 5: 통과를 본다** — Run: `pnpm test:e2e --grep-invert @observe` / Expected: Chrome·WebKit 모두 PASS
 
@@ -896,38 +959,43 @@ git commit -m "test: 구운 최소판을 오프라인 file:// 로 열어 넘김�
 시험은 세 판정을 따로 낸다. 앞이 실패하면 뒤는 '건너뜀'으로 적는다.
 1. **세션.** 드라이버 세션이 열리는가. `capabilities()` 의 Safari 판을 기록한다.
 2. **`file://` 열기.** 구운 파일을 `file://` 로 열 수 있는가.
-3. **제품.** 작업 8의 두 e2e와 같은 확인(키, 영상 탐색과 재생 확인, 텍스처, 발표자 열기·잇기·두 창 다시 불러오기). 키는 Actions API로 보낸다. 팝업이 막히면 '발표자 보기 열기' 버튼을 누른다. 그것도 실제 사용 경로다. 네트워크는 끌 수 없으므로 여기서는 바깥 요청이 없다고 판정하지 않는다. 그것은 Step 4의 손 점검이 맡는다.
+3. **제품.** 작업 8의 두 e2e와 같은 확인(키, 영상 탐색과 재생 확인, 텍스처, 발표자 열기·잇기·두 창 다시 불러오기). 키는 Actions API로 보낸다. 팝업이 막히면 '발표자 보기 열기' 버튼을 누른다. 그것도 실제 사용 경로다. 네트워크는 끌 수 없으므로 여기서는 바깥 요청이 없다고 판정하지 않는다. 그것은 Step 5의 손 점검이 맡는다.
 
 - [ ] **Step 1: 이 기기에서 Safari 자동화를 켠다**
 
 Run: `safaridriver --enable` (거절되면 `sudo safaridriver --enable`)
 Expected: 오류 없이 끝난다. 암호가 필요하면 소유자에게 받는다.
 
-- [ ] **Step 2: 시험을 쓴다** — 위 세 판정. `bakeProbe` 를 `beforeAll` 에서 부르고 `afterAll` 에서 지운다. 선택한 `inline` 과 `folder` 는 필수, 고르지 않은 `inline` 은 관찰로 결과만 적는다.
+- [ ] **Step 2: 시험을 쓴다** — 위 세 판정. `beforeAll` 에서 `copyFixtureContent()` 와 `bakeProbe()` 를 부르고 `afterAll` 에서 둘을 정리한다. `folder` 는 필수다. `inline-data` 와 `inline-blob` 은 둘 다 돌려 결과를 낸다. 어느 쪽이 필수인지는 Step 4에서 정한다.
 
 - [ ] **Step 3: 돌린다**
 
 Run: `pnpm test:safari`
 Expected: 세 판정이 모두 통과. 결과를 셋 가운데 하나로 적는다.
 - (가) 모두 통과.
-- (나) 2가 실패한다. Safari가 WebDriver로 `file://` 을 열지 않는다. 기기 경로를 지운 오류 문구를 적는다. 3을 `127.0.0.1` 의 정적 서버로 돌려 나머지를 확인하고, `file://` 로만 볼 수 있는 항목은 Step 4의 손 점검이 맡는다. `test:safari` 는 이 경우 정적 서버 판으로 돈다.
-- (다) 3의 어느 항목이 실패한다. 18절대로 그 부분의 설계부터 다시 정한다. 2단계로 넘어가지 않고 소유자에게 알린다.
+- (나) 2가 실패한다. Safari가 WebDriver로 `file://` 을 열지 않는다. 기기 경로를 지운 오류 문구를 적는다. 3을 `127.0.0.1` 의 정적 서버로 돌려 나머지를 확인하고, `file://` 로만 볼 수 있는 항목은 Step 5의 손 점검이 맡는다. `test:safari` 는 이 경우 정적 서버 판으로 돈다.
+- (다) 3의 어느 항목이 `folder` 에서, 또는 두 `inline` 꼴 모두에서 실패한다. 18절대로 그 부분의 설계부터 다시 정한다. 2단계로 넘어가지 않고 소유자에게 알린다.
+- (라) 1이 실패한다. 이 기기에서도 세션이 열리지 않는다. Safari 설정의 원격 자동화 허용과 `safaridriver --enable` 을 다시 확인한 뒤에도 열리지 않으면 멈추고 소유자에게 알린다. 자동화 없이 손 점검만으로 넘어갈지는 소유자가 정한다.
 
-- [ ] **Step 4: 발표하는 기기에서 손으로 점검하고 기록한다**
+- [ ] **Step 4: 세 엔진의 결과로 `videoAs` 를 최종으로 고른다**
 
-`docs/checks/safari-manual.md` 를 쓰고 그대로 한다. 바깥 네트워크를 끈 채(Wi-Fi 끄기) 선택한 `inline` 과 `folder` 를 각각 Safari로 연다. 키로 1에서 끝까지 갔다가 돌아오기, 영상 색이 정지 자리마다 맞음, 재생 확인, 텍스처 색, 클리커, 전체화면, `P` 로 발표자 창 열기, 두 창을 각각 다시 불러온 뒤 다시 이어지는지 본다. 줄마다 결과, 날짜, macOS 판, Safari 판을 적는다.
+`docs/checks/inline-video.md` 의 표에 실제 Safari의 `inline-data`·`inline-blob` 결과를 더한다. Chrome·WebKit·실제 Safari 셋에서 모두 통과한 쪽만 고를 수 있고, 둘 다 되면 `blob-url` 이다. 잠정 선택과 다르면 `DEFAULT_VIDEO_AS` 와 `@observe` 꼬리표를 바꾸고 작업 8의 Step 5를 다시 돌린다. 셋에서 모두 통과한 쪽이 없으면 멈추고 소유자에게 알린다(18절).
 
-- [ ] **Step 5: GitHub의 macOS 호스트 러너에서 돌려 본다**
+- [ ] **Step 5: 발표하는 기기에서 손으로 점검하고 기록한다**
+
+`docs/checks/safari-manual.md` 를 쓰고 그대로 한다. 바깥 네트워크를 끈 채(Wi-Fi 끄기) 최종으로 고른 `inline` 과 `folder` 를 각각 Safari로 연다. 키로 1에서 끝까지 갔다가 돌아오기, 영상 색이 정지 자리마다 맞음, 재생 확인, 텍스처 색, 클리커, 전체화면, `P` 로 발표자 창 열기, 두 창을 각각 다시 불러온 뒤 다시 이어지는지 본다. 발표 화면과 발표자 창 모두 Web Inspector의 네트워크 탭에서 `file:`·`data:`·`blob:` 밖의 요청이 없는지도 본다. 줄마다 결과, 날짜, macOS 판, Safari 판을 적는다.
+
+- [ ] **Step 6: GitHub의 macOS 호스트 러너에서 돌려 본다**
 
 `ci.yml` 에 잡 `safari`(`macos-latest`)를 더한다: `sudo safaridriver --enable`, `pnpm test:safari`. 러너 이미지 판(`ImageOS`·`ImageVersion`)과 Safari 판을 로그에 찍는다. PR에서 돌려 본다.
 Expected: 세 판정이 통과하면 잡을 남긴다. 세션이나 `file://` 열기에서 막히면 잡을 지우고, 발표하는 기기에서 `pnpm test:safari` 를 돌리는 것을 `AGENTS.md` 의 병합 전 검사에 적는다(작업 11). 어느 판정에서 막혔는지와 러너·Safari 판을 로드맵의 진행 기록에 적는다.
 
-- [ ] **Step 6: 선택이 data URL이 아니면 설계 문구를 맞춘다** — 설계 10.1절의 "`inline`(기본): 매체까지 모두 한 파일에 넣는다(data URL)" 를 실제로 고른 꼴에 맞게 고친다.
+- [ ] **Step 7: 선택이 data URL이 아니면 설계 문구를 맞춘다** — 설계 10.1절의 "`inline`(기본): 매체까지 모두 한 파일에 넣는다(data URL)" 를 실제로 고른 꼴에 맞게 고친다.
 
-- [ ] **Step 7: 커밋한다**
+- [ ] **Step 8: 커밋한다**
 
 ```bash
-git add tests/safari docs vitest.config.ts package.json .github/workflows/ci.yml
+git add tests/safari docs scripts/bake tests/e2e vitest.config.ts package.json .github/workflows/ci.yml
 git commit -m "test: 실제 Safari에서 구운 최소판을 safaridriver와 손 점검으로 확인한다"
 ```
 
@@ -954,8 +1022,8 @@ Expected: `PRIVATE`
 
 - [ ] **Step 3: 라이브 체크아웃이 아닌 워크트리를 내용 뿌리로 써서 같은 시험을 돈다**
 
-Run: `git -C <라이브 체크아웃> worktree add --detach <같은 부모 폴더>/<임시 이름>`, 그다음 `export HUB_TEST_CONTENT=<같은 부모 폴더>/<임시 이름>` 뒤에 `pnpm test:integration -- fs-boundary-server scene-resolve bake` 와 `pnpm test:e2e scene-list offline --grep-invert @observe`
-Expected: 모두 PASS. 시험은 fixture를 그 워크트리 안에 넣어 쓰고, 끝에 넣은 것만 지운다. 그래서 개발 서버와 굽기가 실제 내용 리포 체크아웃의 장면을 찾고, 더하기·고치기·이름 바꾸기·지우기를 따라가며, 두 체크아웃이 같은 부모 폴더 아래 있어도 부모 폴더가 열리지 않는 것을 본다. 시험 뒤 `git -C <워크트리> status --porcelain` 이 비어 있다.
+Run: `git -C <라이브 체크아웃> worktree add --detach <같은 부모 폴더>/<임시 이름>`, 그다음 `export HUB_TEST_CONTENT=<같은 부모 폴더>/<임시 이름>` 뒤에 `pnpm test:integration fs-boundary-server scene-resolve scene-types bake` 와 `pnpm test:e2e scene-list offline --grep-invert @observe`
+Expected: 모두 PASS. 시험은 `copyFixtureContent()` 로 그 워크트리에 잠금을 잡고 fixture를 넣어 쓰며, 끝에 덮어쓴 파일은 되돌리고 새로 넣은 것만 지운다. Playwright는 `HUB_TEST_CONTENT` 가 있으면 작업자 하나로 돈다. 그래서 개발 서버와 굽기가 실제 내용 리포 체크아웃의 장면을 찾고, 더하기·고치기·이름 바꾸기·지우기를 따라가며, 두 체크아웃이 같은 부모 폴더 아래 있어도 부모 폴더가 열리지 않는 것을 본다. 시험 뒤 `git -C <워크트리> status --porcelain` 이 비어 있다.
 
 - [ ] **Step 4: 워크트리를 지운다** — Run: `git -C <라이브 체크아웃> worktree remove <같은 부모 폴더>/<임시 이름>` / Expected: 라이브 체크아웃의 `git status` 가 깨끗하다.
 
@@ -974,7 +1042,7 @@ Expected: 모두 PASS. 시험은 fixture를 그 워크트리 안에 넣어 쓰�
   - 검사 명령과 병합 전에 돌릴 것(작업 9의 결과에 따라 `pnpm test:safari` 를 발표하는 기기에서 돌리는지)
   - 화면 규칙 세 가지(Global Constraints)
 - [ ] **Step 2: `README.md` 의 현재 상태를 고친다** — 골격과 두 확인이 끝났다는 것, 검사 명령.
-- [ ] **Step 3: 로드맵의 진행 기록에 1단계 결과를 적는다** — 두 확인의 결과, `videoAs` 기본값과 그 까닭, Safari 자동화의 세 판정 결과와 (가)·(나)·(다), 손 점검 결과, macOS 러너에서 Safari 잡이 도는지와 러너·Safari 판, 설계를 바꾼 곳. 오류 원문은 기기 경로와 비공개 리포 식별자를 지우고 옮긴다.
+- [ ] **Step 3: 로드맵의 진행 기록에 1단계 결과를 적는다** — 두 확인의 결과, `videoAs` 기본값과 그 까닭(`docs/checks/inline-video.md` 의 표), Safari 자동화의 세 판정 결과와 (가)–(라), 손 점검 결과, macOS 러너에서 Safari 잡이 도는지와 러너·Safari 판, 설계를 바꾼 곳. 오류 원문은 기기 경로와 비공개 리포 식별자를 지우고 옮긴다.
 - [ ] **Step 4: 전체 검사를 돌린다**
 
 Run: `pnpm check && pnpm lint && pnpm test:unit && pnpm test:integration && pnpm test:e2e --grep-invert @observe && pnpm build && pnpm test:safari`
