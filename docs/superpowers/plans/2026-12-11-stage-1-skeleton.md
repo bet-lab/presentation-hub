@@ -593,7 +593,8 @@ it('configured fs.allow is exactly hub root, content scenes and content themes',
   // fsBoundary() 의 결과
 it('effective fs.allow has nothing outside the hub root, content scenes and content themes', …);
   // hub.server.config.server.fs.allow 의 모든 항목이 hubRoot 아래이거나 c.scenes·c.themes.
-  // isFileLoadingAllowed 가 allow 와 따로 통과시키는 server.environments.client.config.safeModulePaths 도 모두 hubRoot 아래다
+  // isFileLoadingAllowed 가 allow 와 따로 통과시키는 safeModulePaths 도 본다: 바깥 장면을 /scenes/ 로 한 번 띄운 뒤
+  // server.environments.client.config.safeModulePaths 의 모든 항목의 실제 경로가 hubRoot·c.scenes·c.themes 가운데 하나의 안이다
 ```
 
 - [ ] **Step 2: 실패를 본다** — Run: `pnpm test:integration fs-boundary-server` 와 `pnpm test:e2e scene-list` 를 따로 / Expected: FAIL
@@ -989,7 +990,7 @@ Expected: 세 판정이 모두 통과. 결과를 넷 가운데 하나로 적는�
 
 - [ ] **Step 4: 세 엔진의 결과로 `videoAs` 를 최종으로 고른다**
 
-`docs/checks/inline-video.md` 의 표에 실제 Safari의 `inline-data`·`inline-blob` 결과를 더한다. Chrome·WebKit·실제 Safari 셋에서 모두 통과한 쪽만 고를 수 있고, 둘 다 되면 `blob-url` 이다. 잠정 선택과 다르면 `DEFAULT_VIDEO_AS` 와 `@observe` 꼬리표를 바꾸고 작업 8의 Step 5를 다시 돌린다. 셋에서 모두 통과한 쪽이 없으면 멈추고 소유자에게 알린다(18절). Step 3이 (나)였다면 실제 Safari 칸은 정적 서버 결과라 `file://` 를 대신하지 못한다. 이때는 Step 5에서 `inline-data` 와 `inline-blob` 을 둘 다 `file://` 로 손 점검하고, 그 결과로 Safari 칸을 채운 뒤 고른다.
+`docs/checks/inline-video.md` 의 표에 실제 Safari의 `inline-data`·`inline-blob` 결과를 더한다. Chrome·WebKit·실제 Safari 셋에서 모두 통과한 쪽만 고를 수 있고, 둘 다 되면 `blob-url` 이다. 잠정 선택과 다르면 `DEFAULT_VIDEO_AS` 와 `@observe` 꼬리표를 바꾸고 작업 8의 Step 5를 다시 돌린다. 셋에서 모두 통과한 쪽이 없으면 멈추고 소유자에게 알린다(18절). Step 3이 (나)였다면 실제 Safari 칸은 정적 서버 결과라 `file://` 를 대신하지 못하고, (라)였다면 칸이 비어 있다. 두 경우 모두 Step 5에서 `inline-data` 와 `inline-blob` 을 둘 다 `file://` 로 손 점검하고, 그 결과로 Safari 칸을 채운 뒤 고른다.
 
 - [ ] **Step 5: 발표하는 기기에서 손으로 점검하고 기록한다**
 
