@@ -3,6 +3,13 @@
 
 const ENGINE_SIDE = 'engine|editor|server|library|requests|hub|transitions';
 
+// 글자 그대로의 import('…') 도 정적 import 와 같은 패턴으로 막는다.
+// no-restricted-syntax 는 뒤의 설정이 앞의 것을 통째로 덮으므로 그룹마다 한 번에 만든다.
+const literalImport = ({ regex, message }) => ({
+	selector: `ImportExpression[source.type='Literal'][source.value=/${regex.replaceAll('/', '\\/')}/]`,
+	message
+});
+
 const deckRule = {
 	paths: [{ name: 'svelte', message: 'deck·timeline 은 Svelte 에 기대지 않는다.' }],
 	patterns: [
@@ -18,6 +25,11 @@ const deckRule = {
 		}
 	]
 };
+
+const deckDynamic = [
+	{ regex: '^svelte$', message: 'deck·timeline 은 Svelte 에 기대지 않는다.' },
+	...deckRule.patterns.filter((p) => !p.allowTypeImports)
+].map(literalImport);
 
 const sceneRule = {
 	patterns: [
@@ -57,7 +69,10 @@ export function boundaryConfigs(o) {
 		{
 			name: 'boundaries/deck-timeline',
 			files: ['src/lib/deck/**', 'src/lib/timeline/**'],
-			rules: { '@typescript-eslint/no-restricted-imports': ['error', deckRule] }
+			rules: {
+				'@typescript-eslint/no-restricted-imports': ['error', deckRule],
+				'no-restricted-syntax': ['error', ...deckDynamic]
+			}
 		},
 		{
 			name: 'boundaries/scenes',
@@ -75,6 +90,7 @@ export function boundaryConfigs(o) {
 				],
 				'no-restricted-syntax': [
 					'error',
+					...sceneRule.patterns.map(literalImport),
 					{
 						selector: "ImportExpression[source.type!='Literal']",
 						message: '이름을 계산하는 import() 는 쓰지 않는다. 글자 그대로의 경로만 쓴다.'
