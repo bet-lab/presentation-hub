@@ -1,3 +1,4 @@
+import { realpathSync } from 'node:fs';
 import { readFile, mkdir, mkdtemp, rm, rmdir, stat, symlink, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { svelte } from '@sveltejs/vite-plugin-svelte';
@@ -21,7 +22,10 @@ const REJECTED: [string, string | null][] = [
 	["import { x } from 'pngjs/../../examples/content/decks/demo/deck.json'", '. 이나 .. 마디'],
 	["import { x } from 'pngjs/../../AGENTS.md?raw'", '. 이나 .. 마디'],
 	["import { x } from 'globals/../../src/lib/server/media/manifest.ts'", '. 이나 .. 마디'],
-	["import { x } from 'pngjs/./package.json?raw'", '. 이나 .. 마디'] // 패키지 안으로 풀리지만 . 마디다
+	["import { x } from 'pngjs/./package.json?raw'", '. 이나 .. 마디'], // 패키지 안으로 풀리지만 . 마디다
+	// Vite 내부 주소의 머리. 정확한 이름(/@vite/client 등)만 넘긴다.
+	["import { x } from '/@vite/../../decks/demo/deck.json'", 'Vite 내부 주소(/@vite/·/@id/)'],
+	["import { x } from '/@id/../../decks/demo/deck.json'", 'Vite 내부 주소(/@vite/·/@id/)']
 ];
 
 // 선언된 패키지 안의 깊은 경로는 풀린다. [이름, 탐침, 풀린 모듈의 id 가 맞을 꼴]
@@ -316,9 +320,17 @@ describe.each(['build', 'dev'] as const)('%s', (path) => {
 			'serves a worker made by %s that imports only its own folder, scene-kit and valibot',
 			async (_form, p, i) => {
 				await withProbe(`probe-dev-worker-ok-${i}`, { ...p, files: WORKER_OK_FILES }, async (scene) => {
-					const worker = scene.replace(/Scene\.svelte$/, 'w.js');
-					const code = (await hub!.server.transformRequest(`/@fs${worker}?worker_file&type=module`))?.code ?? '';
-					expect(code).toContain('helper.js');
+					// 브라우저처럼 HTTP 로 받는다. 허용 경로는 실제 경로로 적혀 있다.
+					const worker = realpathSync(scene.replace(/Scene\.svelte$/, 'w.js'));
+					const served = await fetch(new URL(`/@fs${worker}?worker_file&type=module`, hub!.url));
+					const code = await served.text();
+					expect(served.status, code).toBe(200);
+					// worker 가 부르는 자기 폴더의 파일을 따라가 그 내용이 오는지 본다.
+					const helper = /["']([^"']*\/helper\.js[^"']*)["']/.exec(code)?.[1];
+					expect(helper, code).toBeDefined();
+					const helperRes = await fetch(new URL(helper!, hub!.url));
+					expect(helperRes.status).toBe(200);
+					expect(await helperRes.text()).toContain('WORKER-OK-MARKER');
 				});
 			}
 		);

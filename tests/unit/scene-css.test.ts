@@ -62,6 +62,9 @@ describe('refuses', () => {
 		['an @import out', '@import "../../decks/demo/deck.json";', '장면 폴더 밖의 파일이다'],
 		['an unreadable @import', '@import foo;', '읽을 수 없다'],
 		['a commented @import', '@import /* x */ "../../decks/demo/deck.json";', '장면 폴더 밖의 파일이다'],
+		// 파일이 아니라 따라가 볼 곳이 없다.
+		['a data: @import', '@import "data:text/css,p{color:red}";', '@import 로 data:'],
+		['a data: @import in url()', '@import url(data:text/css;base64,cHt9);', '@import 로 data:'],
 		['a /* inside an unquoted url', 'p { background: url(./img/*x*/../../../decks/demo/deck.json); } /* */', '장면 폴더 밖의 파일이다']
 	])('%s', async (_name, css, why) => {
 		expect((await check(css))?.why).toContain(why);

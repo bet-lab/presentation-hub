@@ -24,7 +24,9 @@ export async function assetRefusal(
 	hashResolves: HashResolves
 ): Promise<string | null> {
 	if (v === '') return kind === 'url' ? null : '빈 주소다';
-	if (DATA_RE.test(v)) return null;
+	// data: 는 파일을 부르지 않는다. 다만 @import 한 data: 는 스타일 글이고, 따라가 읽을 파일이 없으며 base64 로
+	// 가려지면 그 안의 url() 도 볼 수 없다. 그래서 @import 의 data: 는 받지 않는다.
+	if (DATA_RE.test(v)) return kind === 'import' ? '@import 로 data: 주소를 부르지 않는다. 장면 폴더 안의 ./ 파일을 쓴다' : null;
 	// var() 같은 CSS 함수 값은 Vite 가 풀지 않고 그대로 둔다.
 	if (kind === 'url' && FUNCTION_CALL_RE.test(v)) return null;
 	if (v.startsWith('#')) {

@@ -86,7 +86,13 @@ export function boundaryConfigs(o) {
 				],
 				'no-restricted-properties': [
 					'error',
-					{ object: 'Math', property: 'random', message: '장면은 Math.random 을 쓰지 않는다. 같은 입력이 같은 화면을 내야 한다.' }
+					{ object: 'Math', property: 'random', message: '장면은 Math.random 을 쓰지 않는다. 같은 입력이 같은 화면을 내야 한다.' },
+					// no-restricted-globals 는 맨 이름 fetch 만 잡는다. 전역 객체를 거쳐 부르는 꼴도 막는다.
+					...['globalThis', 'window', 'self'].map((object) => ({
+						object,
+						property: 'fetch',
+						message: '장면은 매체를 fetch 로 읽지 않는다. useMedia() 를 쓴다.'
+					}))
 				],
 				'no-restricted-syntax': [
 					'error',

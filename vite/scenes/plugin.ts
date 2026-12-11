@@ -291,13 +291,20 @@ function sceneModule(list: SceneFolder[], dev: boolean): string {
 	const rows = list.map((s) => {
 		const load = (file: string) => `import(${q(file)}).then((m) => m.default)`;
 		const component = dev
-			? `(bust) => (bust === undefined ? import(${q(s.component)}) : import(/* @vite-ignore */ ${q(`/@fs${encodeURI(s.component)}?t=`)} + bust)).then((m) => m.default)`
+			? `(bust) => (bust === undefined ? import(${q(s.component)}) : import(/* @vite-ignore */ ${q(`${fsUrl(s.component)}?t=`)} + bust)).then((m) => m.default)`
 			: `() => ${load(s.component)}`;
 		const preview = s.preview ? `() => ${load(s.preview)}` : '() => Promise.resolve(null)';
 		const dir = dev ? `, dir: ${q(normalizePath(s.dir))}` : '';
 		return `\t{ id: ${q(s.id)}, origin: ${q(s.origin)}, def: () => ${load(s.def)}, component: ${component}, preview: ${preview}${dir} }`;
 	});
 	return `export const scenes = [\n${rows.join(',\n')}\n];\n`;
+}
+
+// 개발 서버에서 파일을 부르는 /@fs 주소. 경로의 # 와 ? 도 가려 주소의 조각이나 질의로 읽히지 않게 한다(encodeURI 는
+// 둘을 그대로 둔다). 다만 Vite 8 의 개발 서버는 이렇게 가린 주소도 그 파일로 풀지 못한다(요청 주소를 decodeURI 로 풀어
+// %23·%3F 가 그대로 남는다). 경로에 # 나 ? 가 든 내용 폴더는 개발 서버에서 쓸 수 없고, 여기서는 주소의 꼴만 바로 둔다.
+export function fsUrl(file: string): string {
+	return `/@fs${encodeURI(file).replace(/[?#]/g, encodeURIComponent)}`;
 }
 
 // chokidar 는 fs.watch 로 볼 때(리눅스의 inotify 등) 한 파일의 change 를 알린 뒤 50ms 안에 온 change 를 버리고,
@@ -362,7 +369,7 @@ function watchRoots(
 				if (scene) server.environments.client.hot.send({ type: 'custom', event: 'ph:scene-changed', data: { id: scene.id } });
 			}
 		} catch (e) {
-			logger.error(`장면 목록을 다시 만들지 못했다: ${e instanceof Error ? e.message : String(e)}`, { timestamp: true });
+			logger.error(`장면 목록을 다시 만들지 못했다: ${errorText(e)}`, { timestamp: true });
 		}
 	});
 }
@@ -403,7 +410,7 @@ function reloadSceneList(server: ViteDevServer): void {
 		if (!mod) continue;
 		if (env.name === 'client')
 			env.reloadModule(mod).catch((e: unknown) =>
-				server.config.logger.error(`장면 목록을 다시 보내지 못했다: ${e instanceof Error ? e.message : String(e)}`)
+				server.config.logger.error(`장면 목록을 다시 보내지 못했다: ${errorText(e)}`)
 			);
 		else env.moduleGraph.invalidateModule(mod);
 	}
@@ -426,6 +433,11 @@ function tagErrors(server: ViteDevServer, inRoots: (file: string) => boolean, sc
 		}
 		return send(...args);
 	}) as typeof hot.send;
+}
+
+// 로그에 남길 오류 글. 어디서 났는지 알 수 있게 스택을 함께 싣는다(스택의 첫 줄이 메시지다).
+function errorText(e: unknown): string {
+	return e instanceof Error ? (e.stack ?? e.message) : String(e);
 }
 
 function declaredPackages(packageJson: string): Set<string> {
