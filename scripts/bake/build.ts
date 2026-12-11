@@ -76,7 +76,7 @@ async function bakeNow(o: BakeOptions): Promise<BakeOutput> {
 	});
 	const missingFiles = plan.filter((p) => !isFile(p.file)).map((p) => p.file);
 	if (missingFiles.length) throw new BakeMediaError({ missingFiles });
-	// 읽고 복사하는 것은 확인한 실제 경로의 파일이다.
+	// 읽고 복사하는 것은 확인한 실제 경로의 파일이다. HTML 에 넣을 매체는 여기서 읽어 해시를 잰 바이트를 그대로 넣는다.
 	const source = await checkMediaFiles(plan, o.content.media);
 
 	// 3–4. 빌드하고 결과를 검사한다.
@@ -85,14 +85,15 @@ async function bakeNow(o: BakeOptions): Promise<BakeOutput> {
 
 	// 5–6. 매체 표를 만들고 HTML 을 조립한다.
 	const table: BakedMediaTable = {};
-	const copies: { from: string; name: string }[] = [];
+	const copies: Copy[] = [];
 	for (const p of plan) {
+		const checked = source.get(p.file)!;
 		if (p.place === 'embed') {
-			table[p.sha256] = { type: p.type, b64: (await readFile(source.get(p.file)!)).toString('base64') };
+			table[p.sha256] = { type: p.type, b64: checked.bytes!.toString('base64') };
 		} else {
 			// <sha256>.<확장자>. 매체 목록이 정한 파일의 이름과 같다.
 			const name = basename(p.file);
-			copies.push({ from: source.get(p.file)!, name });
+			copies.push({ from: checked.real, name, file: p.file, sha256: p.sha256 });
 			table[p.sha256] = { type: p.type, url: `media/${name}` };
 		}
 	}
@@ -133,19 +134,30 @@ function assertOutside(outDir: string, roots: string[]): void {
 			throw new BakeOutDirError(`굽기의 출력 폴더는 허브와 내용 폴더 밖이어야 한다: ${outDir}`);
 }
 
+// 복사할 매체 하나. file 과 sha256 은 매체 목록의 경로와 해시다(복사한 것을 다시 재어 견준다).
+type Copy = { from: string; name: string; file: string; sha256: string };
+// 확인한 매체 하나. real 은 실제 경로, bytes 는 HTML 에 넣을 매체를 읽어 해시를 잰 바이트다.
+type CheckedMedia = { real: string; bytes?: Buffer };
+
 // 매체 파일마다 실제 경로가 내용의 매체 폴더 안이고 바이트의 sha256 이 매체 목록의 해시와 같은지 본다. 해시 이름의
 // 파일이 매체 폴더 밖의 파일로 가는 링크이면 그 파일이 구운 파일에 들어간다. 무엇이든 쓰기 전에 본다.
-// 돌려주는 표는 목록의 경로에서 확인한 실제 경로로 간다.
-async function checkMediaFiles(plan: MediaPlanEntry[], mediaDir: string): Promise<Map<string, string>> {
+// 확인한 뒤 빌드하는 사이에 파일이 바뀔 수 있다. 그래서 HTML 에 넣을 매체는 한 번 읽은 바이트를 재고 그 바이트를
+// 넣는다. 복사할 매체는 여기서 미리 재고(빌드 전에 멈추려고), 복사한 것을 writeOutput 이 다시 잰다.
+async function checkMediaFiles(plan: MediaPlanEntry[], mediaDir: string): Promise<Map<string, CheckedMedia>> {
 	const store = realPath(mediaDir);
-	const source = new Map<string, string>();
+	const source = new Map<string, CheckedMedia>();
 	const outsideStore: string[] = [];
 	const hashMismatch: string[] = [];
 	for (const p of plan) {
 		const real = realPath(p.file);
-		if (!isInside(store, real)) outsideStore.push(p.file);
-		else if ((await sha256Of(real)) !== p.sha256) hashMismatch.push(p.file);
-		else source.set(p.file, real);
+		if (!isInside(store, real)) {
+			outsideStore.push(p.file);
+			continue;
+		}
+		const bytes = p.place === 'embed' ? await readFile(real) : undefined;
+		const hash = bytes ? createHash('sha256').update(bytes).digest('hex') : await sha256Of(real);
+		if (hash !== p.sha256) hashMismatch.push(p.file);
+		else source.set(p.file, { real, bytes });
 	}
 	if (outsideStore.length || hashMismatch.length) throw new BakeMediaError({ outsideStore, hashMismatch });
 	return source;
@@ -263,13 +275,14 @@ function titleOf(data: unknown): string {
 	return typeof title === 'string' ? title : '';
 }
 
-async function writeOutput(outDir: string, html: string, copies: { from: string; name: string }[]): Promise<BakeOutput> {
+async function writeOutput(outDir: string, html: string, copies: Copy[]): Promise<BakeOutput> {
 	const index = join(outDir, 'index.html');
 	const mediaDir = join(outDir, 'media');
 	const mediaFiles = copies.map((c) => join(mediaDir, c.name));
 	// 실패하면 이 굽기가 만든 것만 지운다. 하나를 만들 때마다 표시하고, 표시한 것만 만든 반대 순서로 지운다.
 	// 검사한 뒤 그사이 다른 것이 같은 이름을 만들었으면(EEXIST) 그것은 남의 것이라 건드리지 않는다.
-	// 마지막 목록 검사와 바이트 세기도 이 범위 안에서 한다. 검사가 실패해도 이 굽기가 쓴 것은 지워 다시 구울 수 있게 한다.
+	// 복사한 매체의 해시, 마지막 목록 검사와 바이트 세기도 이 범위 안에서 한다. 검사가 실패해도 이 굽기가 쓴 것은 지워
+	// 다시 구울 수 있게 한다.
 	const madeDirs: string[] = [];
 	const madeFiles: string[] = [];
 	// 쓰다 만 파일을 이 굽기의 것으로 보는 것은 쓰기가 이미 있는 이름을 덮지 않을 때만 맞다. 그래서 복사는
@@ -296,8 +309,11 @@ async function writeOutput(outDir: string, html: string, copies: { from: string;
 			await mkdir(mediaDir);
 			madeDirs.unshift(mediaDir);
 		}
-		for (const [i, c] of copies.entries())
+		for (const [i, c] of copies.entries()) {
 			await writeNew(mediaFiles[i]!, () => copyFile(c.from, mediaFiles[i]!, constants.COPYFILE_EXCL));
+			// 내놓는 것은 복사한 바이트다. 확인한 뒤 원본이 바뀌었으면 매체 목록의 해시와 다르다.
+			if ((await sha256Of(mediaFiles[i]!)) !== c.sha256) throw new BakeMediaError({ hashMismatch: [c.file] });
+		}
 		await writeNew(index, () => writeFile(index, html, { flag: 'wx' }));
 
 		const names = (await readdir(outDir)).toSorted();

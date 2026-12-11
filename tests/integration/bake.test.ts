@@ -490,6 +490,30 @@ describe('refusals', () => {
 			expect(await exists(o.outDir)).toBe(false);
 		});
 
+		// 확인한 뒤 빌드하는 사이에 영상 파일의 바이트가 바뀐다. 넣는 것은 해시를 잰 바로 그 바이트다.
+		it('inline: embeds the bytes it hashed even if the file changes during the build', async () => {
+			const media = await mediaStore('store');
+			const o = options({ content: { ...content, media } });
+			afterScan.once = () => writeFileSync(objectPath(media, VIDEO), 'swapped');
+			const out = await bake(o);
+			expect(afterScan.once).toBeUndefined();
+			const { table } = readJsonScript(await readFile(out.index, 'utf8'), 'ph-media') as BakedMediaPayload;
+			const embedded = Buffer.from(table[VIDEO.sha256]!.b64!, 'base64');
+			expect(embedded.equals(await readFile(objectPath(FIXTURE_MEDIA, VIDEO)))).toBe(true);
+		});
+
+		// 복사한 것을 다시 재어 매체 목록의 해시와 다르면 거절하고, 이 굽기가 쓴 것을 지운다.
+		it('folder: refuses a copy whose bytes changed after the check, and leaves nothing behind', async () => {
+			const media = await mediaStore('store');
+			const o = options({ content: { ...content, media }, mode: 'folder', outDir: join(outParent, 'deep', 'out') });
+			afterScan.once = () => writeFileSync(objectPath(media, VIDEO), 'swapped');
+			const err = await caught(bake(o));
+			expect(afterScan.once).toBeUndefined();
+			expect(err, String(err)).toBeInstanceOf(BakeMediaError);
+			expect((err as BakeMediaError).hashMismatch).toEqual([objectPath(media, VIDEO)]);
+			expect(await readdir(outParent)).toEqual(['store']);
+		});
+
 		it.each(['inline', 'folder'] as const)('refuses a media object whose bytes do not match its hash (%s)', async (mode) => {
 			const media = await mediaStore('store');
 			await writeFile(objectPath(media, VIDEO), await readFile(objectPath(content.media, IMAGE)));
