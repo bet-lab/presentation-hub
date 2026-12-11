@@ -1,7 +1,7 @@
 import { readFileSync, realpathSync, statSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { isAbsolute, join, posix, relative, sep } from 'node:path';
-import { isCSSRequest, normalizePath, type Logger, type Plugin, type ViteDevServer } from 'vite';
+import { isCSSRequest, normalizePath, type EnvironmentModuleNode, type Logger, type Plugin, type ViteDevServer } from 'vite';
 import { collectScenes, scanSceneFolders, type SceneFolder, type SceneRoot } from './collect.ts';
 import { cssRefusal } from './css.ts';
 import { metaUrlRefusal } from './meta-url.ts';
@@ -59,6 +59,21 @@ function createScenesPlugin(o: ScenesOptions, inWorker: boolean): Plugin {
 
 	// 장면 뿌리 안이지만 지금 목록의 어느 장면 폴더에도 들지 않는 파일인가. 목록의 폴더는 실제 경로다.
 	const unlisted = (file: string): boolean => inRoots(file) && !scenes.some((s) => isInside(s.dir, realFile(file)));
+
+	// 모듈에서 importer 를 거슬러 올라가 살아 있는 모듈에 닿는가(그 모듈 자신도 센다). 살아 있는 모듈은 파일이 없거나
+	// (가상 모듈), 장면 뿌리 밖이거나, 목록의 장면 폴더 안의 것이다. 장면 뿌리 안의 공용 파일은 그것을 부르는 장면으로,
+	// worker 가 부르는 파일은 장면 폴더 안의 worker 첫 파일로 닿는다.
+	const reachesLive = (start: EnvironmentModuleNode): boolean => {
+		const seen = new Set<EnvironmentModuleNode>();
+		const stack = [start];
+		for (let m = stack.pop(); m; m = stack.pop()) {
+			if (seen.has(m)) continue;
+			seen.add(m);
+			if (!m.file || !unlisted(m.file)) return true;
+			stack.push(...m.importers);
+		}
+		return false;
+	};
 
 	// importer 가 장면 뿌리 안의 파일이면 그 뿌리와 장면 id 를 돌려준다.
 	const sceneOf = (importer: string): { root: string; id: string } | null => {
@@ -175,12 +190,17 @@ function createScenesPlugin(o: ScenesOptions, inWorker: boolean): Plugin {
 		// 목록에서 빠진 장면의 모듈은 어디서도 부르지 않는 채로 모듈 그래프에 남는다. 그 파일의 알림이 목록을 다시
 		// 만든 뒤에 오면 Vite 는 받아 줄 곳 없는 모듈로 보고 페이지를 통째로 다시 불러온다. 리눅스의 chokidar 는
 		// 폴더가 지워졌다는 알림을 먼저 내고 그 안 파일의 알림은 100ms 늦게 내므로, 장면 폴더의 이름을 바꾸거나
-		// 지우면 이 차례가 된다. 목록에 없는 장면 폴더의 모듈은 갱신에서 뺀다. 목록은 watchRoots 가 따로 다시 보낸다.
-		// 그래프로 닿는지는 보지 않는다. worker 주소는 import 가 아닌 글자라 목록에 있는 장면의 worker 모듈도 닿지
-		// 않는데, 그 모듈은 Vite 에 맡겨야 고친 worker 가 돈다(지금은 페이지를 다시 불러온다).
+		// 지우면 이 차례가 된다. 그래서 살아 있는 모듈에 닿지 않는 모듈만 갱신에서 뺀다. 목록은 watchRoots 가 따로
+		// 다시 보낸다. 폴더만 보면 장면이 부르는 공용 파일을 빼고, import 로 닿는지만 보면 worker 를 뺀다(worker
+		// 주소는 import 가 아닌 글자다). 그래서 둘을 함께 본다.
 		hotUpdate(options) {
 			if (!inRoots(options.file)) return;
-			const kept = options.modules.filter((m) => !m.file || !unlisted(m.file));
+			const kept = options.modules.filter(reachesLive);
+			// 지운 파일을 부르던 모듈은 Vite 가 변환 결과를 그대로 두고 import 주소만 새로 쓴다(soft invalidation).
+			// 그러면 브라우저는 지워진 파일을 404 로 받고 오류는 어디에도 알려지지 않아, 장면의 칸이 앞 코드로 남는다.
+			// 그 모듈을 다시 변환하게 해 import 를 풀지 못했다는 오류가 vite:error 로 그 장면의 칸에 닿게 한다.
+			if (options.type === 'delete')
+				for (const m of kept) for (const importer of m.importers) this.environment.moduleGraph.invalidateModule(importer);
 			return kept.length === options.modules.length ? undefined : kept;
 		},
 

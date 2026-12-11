@@ -90,9 +90,34 @@ function workerSceneSvelte(form: 'new URL' | '?worker'): string {
 	);
 }
 
-// worker 의 첫 파일과, worker 가 부르는 파일
-const workerJs = (word: string) => `import { said } from './said.js';\nself.postMessage('${word}:' + said);\n`;
+// worker 의 첫 파일과, worker 가 부르는 파일. saidFrom 은 worker 가 said.js 를 부르는 상대 경로다.
+const workerJs = (word: string, saidFrom: string) => `import { said } from '${saidFrom}';\nself.postMessage('${word}:' + said);\n`;
 const saidJs = (word: string) => `export const said = '${word}';\n`;
+
+// 장면 뿌리 안에 두는 공용 폴더. '_' 로 시작하므로 장면 목록에 들지 않는다. 장면은 장면 뿌리 안의 파일을 부를 수 있다.
+const SHARED = '_e2e-shared';
+
+// 공용 폴더를 만든다. 없던 경로만 쓴다.
+async function sharedFolder(content: string): Promise<string> {
+	const dir = await claim(join(content, 'scenes', SHARED));
+	await mkdir(dir);
+	return dir;
+}
+
+// 다른 파일이 내보낸 word 를 보이는 장면. from 은 Scene.svelte 가 그 파일을 부르는 상대 경로다.
+function importingSceneSvelte(from: string): string {
+	return (
+		'<script lang="ts">\n' +
+		"\timport type { SceneComponentProps } from '@presentation-hub/scene-kit';\n" +
+		`\timport { word } from '${from}';\n\n` +
+		'\tlet { move, ready }: SceneComponentProps = $props();\n\n' +
+		'\t$effect(() => ready(move));\n' +
+		'</script>\n\n' +
+		'<p>{word}</p>\n'
+	);
+}
+
+const wordTs = (word: string) => `export const word = '${word}';\n`;
 
 // 장면 폴더 하나를 만든다. 쓰는 차례는 scene.ts, Scene.svelte 다.
 async function writeScene(dir: string, id: string, words: string): Promise<void> {
@@ -278,29 +303,90 @@ test('a broken Scene.svelte keeps the server up and other scenes visible, and re
 
 // worker 주소는 import 가 아니라 글자로 바뀌므로, Vite 의 모듈 그래프에서 worker 쪽 모듈은 장면 목록이 부르는
 // 모듈에 이어지지 않는다. 그래도 목록에 있는 장면의 worker 코드를 고치면 화면이 고친 worker 를 따라야 한다.
-// 페이지를 통째로 다시 불러와 따라가도 된다.
-const WORKER_EDITS: { form: 'new URL' | '?worker'; edit: 'w.js' | 'said.js'; shows: string }[] = [
-	{ form: 'new URL', edit: 'w.js', shows: 'W2:S1' },
-	{ form: 'new URL', edit: 'said.js', shows: 'W1:S2' },
-	{ form: '?worker', edit: 'said.js', shows: 'W1:S2' }
+// 페이지를 통째로 다시 불러와 따라가도 된다. said 가 'shared' 이면 said.js 를 공용 폴더에 두고 worker 만 그것을 부른다.
+const WORKER_EDITS: { form: 'new URL' | '?worker'; edit: 'w.js' | 'said.js'; said: 'own' | 'shared'; shows: string }[] = [
+	{ form: 'new URL', edit: 'w.js', said: 'own', shows: 'W2:S1' },
+	{ form: 'new URL', edit: 'said.js', said: 'own', shows: 'W1:S2' },
+	{ form: '?worker', edit: 'w.js', said: 'own', shows: 'W2:S1' },
+	{ form: '?worker', edit: 'said.js', said: 'own', shows: 'W1:S2' },
+	{ form: 'new URL', edit: 'said.js', said: 'shared', shows: 'W1:S2' },
+	{ form: '?worker', edit: 'said.js', said: 'shared', shows: 'W1:S2' }
 ];
 
 for (const c of WORKER_EDITS) {
-	test(`a listed scene follows an edit to its worker code (${c.form}, ${c.edit})`, async ({ page }) => {
+	const edited = c.said === 'shared' && c.edit === 'said.js' ? `${SHARED}/said.js` : c.edit;
+	test(`a listed scene follows an edit to its worker code (${c.form}, ${edited})`, async ({ page }) => {
 		const content = await fixtureContent();
 		const dir = await claim(join(content, 'scenes', 'worker-card'));
+		const saidDir = c.said === 'shared' ? await sharedFolder(content) : dir;
+		const saidFrom = c.said === 'shared' ? `../${SHARED}/said.js` : './said.js';
 		await mkdir(dir);
-		await writeFile(join(dir, 'w.js'), workerJs('W1'));
-		await writeFile(join(dir, 'said.js'), saidJs('S1'));
-		await writeFile(join(dir, 'scene.ts'), sceneTs('worker-card'));
-		await writeFile(join(dir, 'Scene.svelte'), workerSceneSvelte(c.form));
+		await writeFile(join(dir, 'w.js'), workerJs('W1', saidFrom), { flag: 'wx' });
+		await writeFile(join(saidDir, 'said.js'), saidJs('S1'), { flag: 'wx' });
+		await writeFile(join(dir, 'scene.ts'), sceneTs('worker-card'), { flag: 'wx' });
+		await writeFile(join(dir, 'Scene.svelte'), workerSceneSvelte(c.form), { flag: 'wx' });
 		const hub = await hubFor(content);
 
 		await openScenes(page, hub);
 		await expect(cell(page, 'worker-card')).toContainText('W1:S1', FOLLOW);
 
-		await writeFile(join(dir, c.edit), c.edit === 'w.js' ? workerJs('W2') : saidJs('S2'));
+		if (c.edit === 'w.js') await writeFile(join(dir, 'w.js'), workerJs('W2', saidFrom));
+		else await writeFile(join(saidDir, 'said.js'), saidJs('S2'));
 		await expect(cell(page, 'worker-card')).toContainText(c.shows, FOLLOW);
+		expect(hub.restarts()).toBe(0);
+	});
+}
+
+// 장면은 자기 폴더 밖이라도 장면 뿌리 안의 파일을 부를 수 있다(공용 폴더 등). 그 파일은 어느 장면 폴더에도 들지
+// 않지만, 고치면 그것을 부르는 장면이 따라가야 한다.
+test('a listed scene follows an edit to a shared file it imports from outside its folder', async ({ page }) => {
+	const content = await fixtureContent();
+	const shared = await sharedFolder(content);
+	const dir = await claim(join(content, 'scenes', 'shared-card'));
+	await writeFile(join(shared, 'word.ts'), wordTs('SHARED-1'), { flag: 'wx' });
+	await mkdir(dir);
+	await writeFile(join(dir, 'scene.ts'), sceneTs('shared-card'), { flag: 'wx' });
+	await writeFile(join(dir, 'Scene.svelte'), importingSceneSvelte(`../${SHARED}/word.ts`), { flag: 'wx' });
+	const hub = await hubFor(content);
+
+	await openScenes(page, hub);
+	await expect(cell(page, 'shared-card')).toContainText('SHARED-1', FOLLOW);
+	const marker = await plantMarker(page);
+
+	await writeFile(join(shared, 'word.ts'), wordTs('SHARED-2'));
+	await expect(cell(page, 'shared-card')).toContainText('SHARED-2', FOLLOW);
+	expect(await markerOf(page)).toBe(marker);
+	expect(hub.restarts()).toBe(0);
+});
+
+// 목록에 있는 장면이 아직 부르는 파일을 지우면 그 장면의 칸이 실패를 알린다. 파일이 장면 폴더 안이든 공용 폴더든 같다.
+const HELPER_PLACES: { place: 'own' | 'shared'; label: string }[] = [
+	{ place: 'own', label: 'its own folder' },
+	{ place: 'shared', label: 'a shared folder' }
+];
+
+for (const h of HELPER_PLACES) {
+	test(`deleting a helper a listed scene still imports from ${h.label} fails that scene's cell`, async ({ page }) => {
+		const content = await fixtureContent();
+		const dir = await claim(join(content, 'scenes', 'helper-card'));
+		const helperDir = h.place === 'shared' ? await sharedFolder(content) : dir;
+		const from = h.place === 'shared' ? `../${SHARED}/helper.ts` : './helper.ts';
+		await mkdir(dir);
+		await writeFile(join(helperDir, 'helper.ts'), wordTs('HELPER-1'), { flag: 'wx' });
+		await writeFile(join(dir, 'scene.ts'), sceneTs('helper-card'), { flag: 'wx' });
+		await writeFile(join(dir, 'Scene.svelte'), importingSceneSvelte(from), { flag: 'wx' });
+		const hub = await hubFor(content);
+
+		await openScenes(page, hub);
+		await expect(cell(page, 'helper-card')).toContainText('HELPER-1', FOLLOW);
+		await expect(cell(page, 'helper-card')).toHaveAttribute('data-status', 'ready');
+		const marker = await plantMarker(page);
+
+		await rm(join(helperDir, 'helper.ts'));
+		await expect(cell(page, 'helper-card')).toContainText('장면을 그리지 못했습니다: helper-card', FOLLOW);
+		await expect(cell(page, 'helper-card')).toHaveAttribute('data-status', 'failed');
+		await expect(cell(page, 'title')).toContainText('발표 허브');
+		expect(await markerOf(page)).toBe(marker);
 		expect(hub.restarts()).toBe(0);
 	});
 }
