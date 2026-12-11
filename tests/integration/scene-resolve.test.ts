@@ -38,6 +38,71 @@ const ALLOWED: [string, Probe, RegExp][] = [
 	['pngjs/package.json?raw', { line: "import pkg from 'pngjs/package.json?raw'", markup: '<p>{pkg.length}</p>' }, /pngjs[/\\]package\.json/]
 ];
 
+// 장면 import 의 허용 목록(AGENTS.md 「장면 규칙」). 이름으로 거절하는 꼴: [import 줄, 장면 폴더에 둘 파일, 까닭의 토막].
+// 파일은 있어서, 거절이 '없는 파일' 때문이 아님을 본다.
+const ONE = 'export default 1;\n';
+const REFUSED_FORMS: [string, Record<string, string>, string][] = [
+	["import x from './part.js#section'", { 'part.js': ONE }, '조각(#)'],
+	["import x from './helper.js?x.css'", { 'helper.js': ONE }, '질의'],
+	["import x from './helper.js?worker-x'", { 'helper.js': ONE }, '질의'],
+	// Vite 와 Svelte 가 장면에서 스스로 내는 import 에 ?import&raw 는 없다(시험 전체의 resolveId 기록)
+	["import x from './helper.js?import&raw'", { 'helper.js': ONE }, '질의'],
+	["import x from './w.js?worker&inline'", { 'w.js': ONE }, '질의'],
+	// Svelte 의 가상 스타일 질의는 그 .svelte 파일 자신이 부를 때만이다
+	["import x from './helper.js?svelte&type=style&lang.css'", { 'helper.js': ONE }, '질의'],
+	["import x from './Other.svelte?svelte&type=style&lang.css'", { 'Other.svelte': '<p>o</p>\n' }, '질의'],
+	["import x from './x.mdx'", { 'x.mdx': ONE }, '확장자 .mdx'],
+	["import x from './helper'", { helper: ONE }, '확장자 없음'],
+	["import x from './x.cjs'", { 'x.cjs': ONE }, '확장자 .cjs'],
+	["import x from './shader.glsl?raw'", { 'shader.glsl': 'void main() {}\n' }, '확장자 .glsl'],
+	["import x from 'pngjs/package.json?import'", {}, '질의'],
+	["import x from 'pngjs/package.json#x'", {}, '조각(#)']
+];
+
+// 허용 목록의 모든 종류를 한 장면이 부른다. 파일 이름과 내용. 그림·영상·소리·글꼴은 바이트를 보지 않으므로 아무 글이나 둔다.
+const ALLOWED_FILES: Record<string, string> = {
+	'h.ts': 'export const t = 1;\n',
+	'h.js': "export const j = 'ALLOWED-KINDS-MARKER';\n",
+	'h.mjs': 'export const m = 3;\n',
+	'Part.svelte': '<b>part</b>\n',
+	's.css': 'p { color: red; }\n',
+	'd.json': '{"d":4}\n',
+	'w.js': 'self.postMessage(1);\n',
+	'sw.js': 'self.onconnect = () => {};\n',
+	...Object.fromEntries(
+		['png', 'jpg', 'jpeg', 'gif', 'webp', 'avif', 'svg', 'mp4', 'webm', 'mov', 'mp3', 'wav', 'ogg', 'm4a', 'woff', 'woff2', 'ttf', 'otf'].map(
+			(ext) => [`a.${ext}`, ext === 'svg' ? '<svg xmlns="http://www.w3.org/2000/svg"/>' : 'x']
+		)
+	)
+};
+const ALLOWED_IMPORTS = [
+	"import { defineScene } from '@presentation-hub/scene-kit'",
+	"import { t } from './h.ts'",
+	"import { j } from './h.js'",
+	"import { m } from './h.mjs'",
+	"import Part from './Part.svelte'",
+	"import './s.css'",
+	"import inlineCss from './s.css?inline'",
+	"import d from './d.json'",
+	"import W from './w.js?worker'",
+	"import SW from './sw.js?sharedworker'",
+	"import svgText from './a.svg?raw'",
+	"import pngUrl from './a.png?url'",
+	"import pngInline from './a.png?inline'",
+	...['png', 'jpg', 'jpeg', 'gif', 'webp', 'avif', 'svg', 'mp4', 'webm', 'mov', 'mp3', 'wav', 'ogg', 'm4a', 'woff', 'woff2', 'ttf', 'otf'].map(
+		(ext) => `import ${ext}File from './a.${ext}'`
+	)
+];
+const ALLOWED_USES =
+	'[defineScene, t, j, m, inlineCss, d, W, SW, svgText, pngUrl, pngInline, ' +
+	['png', 'jpg', 'jpeg', 'gif', 'webp', 'avif', 'svg', 'mp4', 'webm', 'mov', 'mp3', 'wav', 'ogg', 'm4a', 'woff', 'woff2', 'ttf', 'otf']
+		.map((ext) => `${ext}File`)
+		.join(', ') +
+	']';
+const ALLOWED_SCENE =
+	`<script lang="ts">\n\t${ALLOWED_IMPORTS.join(';\n\t')};\n\tconst all = ${ALLOWED_USES};\n</script>\n\n` +
+	'<p>{all.length}</p>\n<Part />\n\n<style>\n\tp { color: blue; }\n</style>\n';
+
 // 장면 스타일이 장면 폴더 밖을 부른다. 장면 폴더에서 ../../ 는 내용 뿌리다.
 const DECK_URL = 'p { background: url(../../decks/demo/deck.json); }';
 // 장면이 worker 를 만드는 두 꼴과, worker 가 장면 폴더 밖에 닿는 두 길
@@ -74,8 +139,8 @@ const SOURCE_MAP_FORMS: [string, string, string, string][] = [
 	['an inline //# map in a worker file', 'w.js', `export const m = 1;\n//# sourceMappingURL=data:application/json;base64,${base64(OUTSIDE_SOURCE_MAP)}\n`, '?worker_file&type=module'],
 	// 맨 svelte 질의는 vite-plugin-svelte 의 가상 스타일(?svelte&type=style&lang.css)이 아니다. Vite 가 파일을 읽는다.
 	['an inline //# map with a bare ?svelte query', 'm.js', `export const m = 1;\n//# sourceMappingURL=data:application/json;base64,${base64(OUTSIDE_SOURCE_MAP)}\n`, '?svelte'],
-	// Vite 는 확장자가 없는 파일을 JavaScript 로 읽는다
-	['an inline //# map in an extensionless file', 'helper', `export const m = 1;\n//# sourceMappingURL=data:application/json;base64,${base64(OUTSIDE_SOURCE_MAP)}\n`, ''],
+	// 대조: JSON 을 모듈로 부를 때(?import)도 장면 밖의 글이 나가지 않는다.
+	['an inline //# map in a JSON file', 'm.json', `{"m":1}\n//# sourceMappingURL=data:application/json;base64,${base64(OUTSIDE_SOURCE_MAP)}\n`, '?import'],
 	// 스타일시트의 맵은 지금 Vite 가 내보내는 맵에 넣지 않는다. 주석을 지워도 스타일시트가 그대로 나가는지 함께 본다.
 	['an inline /*# */ map in a stylesheet', 'm.css', `p { color: red; }\n/*# sourceMappingURL=data:application/json;base64,${base64(OUTSIDE_SOURCE_MAP)} */\n`, '']
 ];
@@ -177,7 +242,8 @@ class Made {
 	}
 }
 
-type Probe = { line?: string; markup?: string; style?: string; files?: Record<string, string> };
+// scene 이 있으면 Scene.svelte 를 그 글 그대로 쓴다.
+type Probe = { line?: string; markup?: string; style?: string; files?: Record<string, string>; scene?: string };
 
 // 장면 폴더 하나를 만든다. import 한 줄을 Scene.svelte 에 담고, 가져온 이름은 한 번 써서 남긴다.
 // link-out 은 내용 뿌리의 linked/ 를 가리킨다.
@@ -192,7 +258,7 @@ async function writeProbe(made: Made, scenes: string, id: string, p: Probe): Pro
 	const keep = names ? `\tconst keep = [${names}];\n\tvoid keep;\n` : '';
 	const script = p.line ? `<script lang="ts">\n\t${p.line};\n${keep}</script>\n\n` : '';
 	const style = p.style ? `\n<style>\n\t${p.style}\n</style>\n` : '';
-	await made.file(join(dir, 'Scene.svelte'), `${script}${p.markup ?? `<p>${id}</p>`}\n${style}`);
+	await made.file(join(dir, 'Scene.svelte'), p.scene ?? `${script}${p.markup ?? `<p>${id}</p>`}\n${style}`);
 	for (const [name, body] of Object.entries(p.files ?? {})) await made.file(join(dir, name), body);
 	await made.link(join(scenes, '..', 'linked'), join(dir, 'link-out'));
 	return join(dir, 'Scene.svelte');
@@ -293,22 +359,38 @@ describe.each(['build', 'dev'] as const)('%s', (path) => {
 		});
 	});
 
-	// Vite 는 확장자가 없는 파일을 JavaScript 로 묶는다. 그 안의 import.meta.glob 도 장면 코드로 본다.
-	it('rejects import.meta.glob in an extensionless helper', async () => {
-		const p = {
-			line: "import names from './helper'",
-			markup: '<p>{String(names)}</p>',
-			files: { helper: "export default Object.keys(import.meta.glob('../../decks/*/deck.json'));\n" }
-		};
-		await withProbe(`probe-${path}-glob-noext`, p, async (scene) => {
+	// 허용 목록 밖의 조각·질의·확장자는 import 이름으로 거절한다. 파일을 읽기 전이다.
+	it.each(REFUSED_FORMS.map(([line, files, why], i) => [line, files, why, i] as const))(
+		'refuses %s by name',
+		async (line, files, why, i) => {
+			await withProbe(`probe-${path}-form-${i}`, { line, markup: '<p>{String(x)}</p>', files }, async (scene) => {
+				if (path === 'build') {
+					const err = await buildError({ content, scenes: true, code: ALL_SCENES });
+					expect(err, '빌드가 통과했다').toBeDefined();
+					const message = pluginRejection(err);
+					expect(message, String(err)).toContain(`장면 import 거절: probe-${path}-form-${i}: ${line.split("'")[1]} — `);
+					expect(message).toContain(why);
+				} else {
+					const transformed = hub!.server.transformRequest(`/@fs${scene}`);
+					await expect(transformed).rejects.toThrow(`장면 import 거절: probe-${path}-form-${i}: ${line.split("'")[1]} — `);
+					await expect(transformed).rejects.toThrow(why);
+				}
+			});
+		}
+	);
+
+	// 대조: 허용 목록의 모든 종류(코드·스타일·JSON·그림·영상·소리·글꼴, ?raw·?url·?worker·?sharedworker·?inline,
+	// Svelte 의 <style>, scene-kit)는 부를 수 있다.
+	it('allows every kind on the allowlist', async () => {
+		await withProbe(`probe-${path}-allowed`, { scene: ALLOWED_SCENE, files: ALLOWED_FILES }, async (scene) => {
 			if (path === 'build') {
-				const err = await buildError({ content, scenes: true, code: ALL_SCENES });
-				expect(err, '빌드가 통과했다').toBeDefined();
-				expect(pluginRejection(err), String(err)).toContain('import.meta.glob');
+				const out = await buildWith({ content, scenes: true, code: ALL_SCENES });
+				expect(outputText(out)).toContain('ALLOWED-KINDS-MARKER');
 			} else {
-				const transformed = hub!.server.transformRequest(`/@fs${realpathSync(scene.replace(/Scene\.svelte$/, 'helper'))}`);
-				await expect(transformed).rejects.toThrow('장면 import 거절:');
-				await expect(transformed).rejects.toThrow('import.meta.glob');
+				const code = (await hub!.server.transformRequest(`/@fs${scene}`))?.code ?? '';
+				expect(code).toContain('?svelte&type=style&lang.css');
+				const style = await hub!.server.transformRequest(`/@fs${scene}?svelte&type=style&lang.css`);
+				expect(style?.code).toContain('color: blue');
 			}
 		});
 	});
@@ -426,7 +508,77 @@ describe.each(['build', 'dev'] as const)('%s', (path) => {
 		);
 	}
 
+	if (path === 'dev') {
+		// import 는 이름으로 막히지만, 개발 서버에는 주소로 바로 요청할 수 있다. Vite 가 코드로 읽는 종류(.mdx, 확장자 없는
+		// 파일)라도 장면이 쓰지 않는 것이면 읽기 전에 거절한다. 맵 주석이 장면 밖을 가리켜도 그 글은 나가지 않는다.
+		it.each([
+			['an .mdx file', 'x.mdx'],
+			['an extensionless file', 'helper']
+		])('refuses a direct request for %s in a scene folder', async (_form, name) => {
+			const decks = new Made();
+			try {
+				const dir = await decks.dir(join(content.decks, MAP_DIR));
+				await decks.file(join(dir, 'secret.txt'), `${MAP_MARKER}\n`);
+				const body = `export const m = 1;\n//# sourceMappingURL=data:application/json;base64,${base64(OUTSIDE_SOURCE_MAP)}\n`;
+				await withProbe(`probe-dev-direct-${name.replace('.', '-')}`, { files: { [name]: body } }, async (scene) => {
+					const file = realpathSync(scene.replace(/Scene\.svelte$/, name));
+					const res = await fetch(new URL(`/@fs${file}`, hub!.url));
+					const text = await res.text();
+					expect(res.status, text).not.toBe(200);
+					expect(text).not.toContain(MAP_MARKER);
+					const maps = [...text.matchAll(/sourceMappingURL=data:application\/json;(?:charset=[^;,]+;)?base64,([A-Za-z0-9+/=]+)/g)];
+					for (const [, b64] of maps) expect(Buffer.from(b64!, 'base64').toString('utf8')).not.toContain(MAP_MARKER);
+					await expect(hub!.server.transformRequest(`/@fs${file}`)).rejects.toThrow('장면 import 거절:');
+				});
+			} finally {
+				await decks.undo();
+			}
+		});
+
+		// 컴포넌트를 컴파일하기 전에 스타일 모듈을 먼저 부르면 vite-plugin-svelte 는 CSS 를 찾지 못해 아무것도 내지 않고,
+		// Vite 가 .svelte 파일을 읽어 맵 주석을 따라간다. 맵 주석이 든 컴포넌트의 스타일 모듈은 거절한다.
+		it('refuses a cold Svelte style request when the component carries a map comment', async () => {
+			const decks = new Made();
+			try {
+				const dir = await decks.dir(join(content.decks, MAP_DIR));
+				await decks.file(join(dir, 'secret.txt'), `${MAP_MARKER}\n`);
+				const scene =
+					`<script>\n//# sourceMappingURL=data:application/json;base64,${base64(OUTSIDE_SOURCE_MAP)}\n</script>\n\n` +
+					'<p>cold</p>\n\n<style>\n\tp { color: red; }\n</style>\n';
+				await withProbe('probe-dev-cold-style', { scene }, async (file) => {
+					const style = `/@fs${realpathSync(file)}?svelte&type=style&lang.css`;
+					const res = await fetch(new URL(style, hub!.url));
+					const text = await res.text();
+					expect(res.status, text).not.toBe(200);
+					expect(text).not.toContain(MAP_MARKER);
+					await expect(hub!.server.transformRequest(style)).rejects.toThrow('장면 import 거절: probe-dev-cold-style: Scene.svelte?svelte&type=style&lang.css');
+				});
+			} finally {
+				await decks.undo();
+			}
+		});
+	}
+
 	if (path === 'build') {
+		// 이 플러그인이 맡는 장면 코드와 스타일은 그 글을 돌려준다. 뒤의 로더(와 Vite 의 파일 읽기)는 그 파일을 다시 읽지
+		// 않는다. 다시 읽으면 두 읽기 사이에 바뀐 파일이 검사 없이 들어갈 수 있다.
+		it('serves scene code and styles from its own read', async () => {
+			const seen: string[] = [];
+			const recorder: Plugin = {
+				name: 'test-load-recorder',
+				load(id) {
+					if (id.startsWith(content.scenes) || id.startsWith(realpathSync(content.scenes))) seen.push(id);
+					return null;
+				}
+			};
+			const files = { 'h.ts': 'export const t = 1;\n', 'h.js': 'export const j = 2;\n', 's.css': 'p { color: red; }\n' };
+			const p = { line: "import { t } from './h.ts';\n\timport { j } from './h.js';\n\timport './s.css'", markup: '<p>{t + j}</p>', files };
+			await withProbe('probe-build-own-read', p, async () => {
+				await buildWith({ content, scenes: true, code: ALL_SCENES, extra: [recorder] });
+				expect(seen.filter((id) => /\.(?:ts|js|mjs|svelte|css)(?:\?|$)/.test(id) && !id.includes('?svelte&type=style'))).toEqual([]);
+			});
+		});
+
 		// 개발 서버만 장면 폴더의 경로(dir)를 목록에 싣는다. 구운 장면 목록에는 이 기기의 경로가 남지 않는다.
 		// 장면 코드의 조각은 보지 않는다. 시험 환경의 Svelte 는 개발용으로 컴파일해 파일 이름을 넣는다.
 		it('keeps scene folder paths out of the built scene list', async () => {

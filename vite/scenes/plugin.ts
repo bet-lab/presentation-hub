@@ -2,6 +2,7 @@ import { readFileSync, realpathSync, statSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { isAbsolute, join, posix, relative, sep } from 'node:path';
 import {
+	isCSSRequest,
 	normalizePath,
 	type EnvironmentModuleNode,
 	type ErrorPayload,
@@ -12,7 +13,16 @@ import {
 import { collectScenes, scanSceneFolders, type SceneFolder, type SceneRoot } from './collect.ts';
 import { cssRefusal } from './css.ts';
 import { metaUrlRefusal } from './meta-url.ts';
-import { CSS_SKIP_QUERY_RE, loadedByOthers, moduleKind, SCRIPT_SKIP_QUERY_RE } from './module-kind.ts';
+import {
+	cleanId,
+	CSS_SKIP_QUERY_RE,
+	extensionRefusal,
+	isSvelteStyle,
+	loadedByOthers,
+	moduleKind,
+	nameRefusal,
+	SCRIPT_SKIP_QUERY_RE
+} from './module-kind.ts';
 import { isInside, realFile, stripQuery } from './real-path.ts';
 import { stripSourceMapComments } from './source-map.ts';
 
@@ -49,6 +59,17 @@ function createScenesPlugin(o: ScenesOptions, inWorker: boolean): Plugin {
 	const realRoots = new Map<string, string>();
 	let scenes: SceneFolder[] = [];
 	let dev = false;
+	// load 가 읽어 낸 .svelte 의 글. transform 이 디스크를 다시 읽지 않고 이 글로 본다(그사이 파일이 바뀔 수 있다).
+	// 환경(client·ssr)마다 따로 쥐고, transform 이 꺼내면 지운다.
+	const loaded = new Map<string, string>();
+	const loadedKey = (env: { name: string } | undefined, id: string) => `${env?.name ?? ''}\0${id}`;
+	const keepLoaded = (env: { name: string } | undefined, id: string, code: string) => loaded.set(loadedKey(env, id), code);
+	const takeLoaded = (env: { name: string } | undefined, id: string): string | undefined => {
+		const key = loadedKey(env, id);
+		const code = loaded.get(key);
+		loaded.delete(key);
+		return code;
+	};
 
 	// 뿌리의 실제 경로. 아직 없는 뿌리는 주어진 경로를 그대로 쓰고, 생기면 다시 구한다.
 	const realRoot = (dir: string): string => {
@@ -171,6 +192,11 @@ function createScenesPlugin(o: ScenesOptions, inWorker: boolean): Plugin {
 			if (id.startsWith('$lib') || id.startsWith('$app')) reject('SvelteKit 별칭($lib·$app)은 부르지 않는다');
 			if (id.startsWith('/@fs/')) reject('/@fs/ 주소는 부르지 않는다');
 			if (id.startsWith('/@vite/') || id.startsWith('/@id/')) reject('Vite 내부 주소(/@vite/·/@id/)는 부르지 않는다');
+			// 조각(#)은 쓰지 않고, 질의는 허용 목록의 것만 그 꼴 그대로 쓴다(module-kind.ts). Vite 는 질의로 그 파일을 무엇으로
+			// 읽을지 정하므로(?x.css 는 스타일, ?import&raw 는 글) 목록 밖의 질의는 아래 검사가 본 꼴과 다른 처리로 이어진다.
+			// vite-plugin-svelte 가 .svelte 의 컴파일 결과에 넣는 그 파일 자신의 스타일 모듈은 받는다.
+			const nameWhy = nameRefusal(id, stripQuery(importer));
+			if (nameWhy) reject(nameWhy);
 
 			// 3. 맨 이름은 허브 package.json 에 선언된 패키지여야 하고, 허브 뿌리에서 푼다. 풀린 실제 경로는 그 패키지의
 			//    실제 폴더 안이어야 한다(scene-kit 은 src/lib/scene-kit). exports 가 없는 패키지는 'pngjs/../../AGENTS.md'
@@ -198,28 +224,33 @@ function createScenesPlugin(o: ScenesOptions, inWorker: boolean): Plugin {
 				return resolved;
 			}
 
-			// 4. 그 밖(상대 경로, 절대 경로, 별칭이 바꾼 경로)은 실제 경로가 그 장면 뿌리 안이어야 한다.
+			// 4. 그 밖(상대 경로, 절대 경로, 별칭이 바꾼 경로)은 실제 경로가 그 장면 뿌리 안이어야 하고, 그 파일의 확장자가
+			//    허용 목록에 있어야 한다(확장자가 없는 파일은 받지 않는다).
 			const resolved = await resolveFrom(importer);
 			if (!resolved) return null;
 			if (resolved.external) reject('바깥 주소는 부르지 않는다');
 			const real = realFile(resolved.id);
 			if (!isInside(scene.root, real)) reject(`장면 뿌리 밖의 파일이다: ${real}`);
+			const kindWhy = extensionRefusal(stripQuery(resolved.id)) ?? extensionRefusal(real);
+			if (kindWhy) reject(kindWhy);
 			return resolved;
 		},
 
 		// 장면 스타일(Scene.svelte 의 <style>, 장면이 부르는 .css)의 url()·@import 와
-		// 장면 코드(.ts·.js·.svelte, 확장자가 없는 파일)의 new URL(<주소>, import.meta.url)·import.meta.glob 을 본다.
-		// 부르는 파일은 그 장면 폴더 안의 것만이다. 스타일인지 코드인지는 질의를 뗀 파일로 정한다(module-kind.ts).
+		// 장면 코드(.ts·.js·.mjs·.svelte)의 new URL(<주소>, import.meta.url)·import.meta.glob 을 본다.
+		// 부르는 파일은 그 장면 폴더 안의 것만이다. 코드인지는 질의와 조각을 뗀 파일로 정한다(module-kind.ts).
+		// 스타일로는 그 파일이 스타일인 것에 더해, Vite 의 css 플러그인처럼 id 전체가 스타일인 것(helper.js?x.css)도 본다.
 		// Vite 의 css·asset 플러그인이 풀기 전에 본다(enforce: 'pre').
 		async transform(code, id) {
 			if (id.startsWith('\0')) return null;
-			const kind = moduleKind(id);
-			if (!kind) return null;
-			const css = kind === 'style';
-			if ((css ? CSS_SKIP_QUERY_RE : SCRIPT_SKIP_QUERY_RE).test(id)) return null;
-			const file = realFile(id);
 			const scene = sceneOf(id);
 			if (!scene) return null;
+			const kind = moduleKind(id);
+			const asCss = (kind === 'style' || isCSSRequest(id)) && !CSS_SKIP_QUERY_RE.test(id);
+			const asScript = kind === 'script' && !SCRIPT_SKIP_QUERY_RE.test(id);
+			const svelteSource = takeLoaded(this.environment, id);
+			if (!asCss && !asScript) return null;
+			const file = realFile(cleanId(id));
 			const hashResolves = async (value: string, from: string) => {
 				try {
 					return (await this.resolve(value, from, { skipSelf: true })) !== null;
@@ -229,31 +260,48 @@ function createScenesPlugin(o: ScenesOptions, inWorker: boolean): Plugin {
 				}
 			};
 			const folder = join(scene.root, scene.id);
-			const found = css
-				? await cssRefusal(code, file, folder, hashResolves)
-				: await metaUrlRefusal(code, file, folder, hashResolves);
+			const found =
+				(asCss ? await cssRefusal(code, file, folder, hashResolves) : null) ??
+				(asScript ? await metaUrlRefusal(code, file, folder, hashResolves, svelteSource) : null);
 			if (found) throw new SceneImportError(`장면 import 거절: ${scene.id}: ${found.ref} — ${found.why}`);
 			return null;
 		},
 
-		// 장면 파일이 단 원본 맵 주석(sourceMappingURL)은 Vite 가 읽기 전에 지운다. Vite 는 파일을 읽으며 그 주석을 따라
-		// 맵 파일을 읽고, 맵이 이름 댄 원본 파일의 글을 내보내는 맵에 넣는다. 그 파일이 장면 밖(decks/ 등)이어도 읽는다
-		// (패키지 밖을 막는 검사는 node_modules 안의 파일에만 건다). 질의가 붙은 id 도 본다(worker 의 첫 파일은
-		// ?worker_file 로 오고, 맨 ?svelte 질의도 Vite 가 파일을 읽는다). 다른 로더가 코드를 내는 id(loadedByOthers)는
-		// 건드리지 않고, 맵 주석이 없는 파일도 Vite 에 맡긴다. 확장자가 없는 파일도 Vite 는 JavaScript 로 읽으므로 본다.
+		// 장면의 코드와 스타일 파일은 이 플러그인이 읽어 낸다. 읽은 글을 그대로 내므로 Vite 가 파일을 다시 읽지 않고,
+		// 위 transform 이 본 글과 컴파일되는 글이 같다(.svelte 는 읽은 글을 transform 까지 쥐고 있다). 그 글에서 원본 맵
+		// 주석(sourceMappingURL)은 지운다. Vite 는 파일을 읽으며 그 주석을 따라 맵 파일을 읽고, 맵이 이름 댄 원본 파일의
+		// 글을 내보내는 맵에 넣는다. 그 파일이 장면 밖(decks/ 등)이어도 읽는다(패키지 밖을 막는 검사는 node_modules 안의
+		// 파일에만 건다). 질의가 붙은 id 도 낸다(worker 의 첫 파일은 ?worker_file 로 오고, ?t= 는 개발 서버의 갱신이다).
+		// 다른 로더가 코드를 내는 id(loadedByOthers)와 그 밖의 파일(그림·JSON 등)은 건드리지 않는다.
+		// Vite 가 코드나 스타일로 읽지만 장면이 쓰지 않는 종류(.mdx, 확장자 없는 파일 등)는 거절한다. import 는 resolveId 가
+		// 막지만, 개발 서버에 주소로 바로 한 요청과 new Worker(new URL()) 의 첫 파일은 resolveId 를 거치지 않는다.
 		load(id) {
 			if (id === RESOLVED_ID) return sceneModule(scenes, dev);
-			if (id.startsWith('\0') || loadedByOthers(id) || !moduleKind(id)) return null;
-			const file = stripQuery(id);
-			if (!sceneOf(file)) return null;
-			let text: string;
-			try {
-				text = readFileSync(file, 'utf8');
-			} catch {
+			if (id.startsWith('\0')) return null;
+			const file = cleanId(id);
+			const scene = sceneOf(file);
+			if (!scene) return null;
+			const refuse = (why: string): never => {
+				throw new SceneImportError(`장면 import 거절: ${scene.id}: ${relative(join(scene.root, scene.id), id)} — ${why}`);
+			};
+			// .svelte 의 스타일 모듈은 vite-plugin-svelte 가 컴파일한 CSS 로 낸다. 컴포넌트를 컴파일하기 전이면 그 플러그인은
+			// 아무것도 내지 않고, Vite 가 .svelte 파일을 읽으며 맵 주석을 따라간다. 장면의 .svelte 는 맵 주석을 달지 않으므로
+			// 맵 주석이 있으면 거절한다.
+			if (isSvelteStyle(id)) {
+				const text = readText(file);
+				if (text !== null && stripSourceMapComments(text) !== text)
+					refuse('.svelte 파일에 원본 맵 주석(sourceMappingURL)이 있다. 장면의 .svelte 는 맵 주석을 달지 않는다');
 				return null;
 			}
+			if (loadedByOthers(id)) return null;
+			const kind = moduleKind(id);
+			if (!kind) return null;
+			if (kind === 'refused') return refuse(extensionRefusal(file) ?? '장면이 부를 수 있는 파일 종류가 아니다');
+			const text = readText(file);
+			if (text === null) return null;
 			const code = stripSourceMapComments(text);
-			return code === text ? null : { code, map: null };
+			if (file.endsWith('.svelte')) keepLoaded(this.environment, id, code);
+			return { code, map: null };
 		},
 
 		// 목록에서 빠진 장면의 모듈은 어디서도 부르지 않는 채로 모듈 그래프에 남는다. 그 파일의 알림이 목록을 다시
@@ -449,6 +497,15 @@ function tagErrors(server: ViteDevServer, inRoots: (file: string) => boolean, sc
 		}
 		return send(...args);
 	}) as typeof hot.send;
+}
+
+// 파일의 글. 읽을 수 없으면(없는 파일, 폴더) null 이고, 그때는 Vite 가 제 오류를 낸다.
+function readText(file: string): string | null {
+	try {
+		return readFileSync(file, 'utf8');
+	} catch {
+		return null;
+	}
 }
 
 // 로그에 남길 오류 글. 어디서 났는지 알 수 있게 스택을 함께 싣는다(스택의 첫 줄이 메시지다).

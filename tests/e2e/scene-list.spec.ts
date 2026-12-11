@@ -372,6 +372,48 @@ test('a listed scene follows an edit to a shared file it imports from outside it
 	expect(hub.restarts()).toBe(0);
 });
 
+// 장면 스타일은 두 길로 온다. Scene.svelte 의 <style> 은 vite-plugin-svelte 가 넣는 그 파일 자신의 스타일 모듈
+// (Scene.svelte?svelte&type=style&lang.css)로, 장면이 부르는 .css 는 그 파일로 온다. 장면 import 의 허용 목록이
+// 두 길을 다 받아, 고치면 다시 불러오지 않고 따라간다.
+function styledSceneSvelte(color: string): string {
+	return (
+		'<script lang="ts">\n' +
+		"\timport type { SceneComponentProps } from '@presentation-hub/scene-kit';\n" +
+		"\timport './s.css';\n\n" +
+		'\tlet { move, ready }: SceneComponentProps = $props();\n\n' +
+		'\t$effect(() => ready(move));\n' +
+		'</script>\n\n' +
+		'<p class="own">OWN</p>\n<p class="sheet">SHEET</p>\n\n' +
+		`<style>\n\t.own {\n\t\tcolor: ${color};\n\t}\n</style>\n`
+	);
+}
+
+const sheetCss = (color: string) => `.sheet {\n\tcolor: ${color};\n}\n`;
+
+test('a listed scene follows an edit to its <style> and to a .css it imports', async ({ page }) => {
+	const content = await fixtureContent();
+	const dir = await claim(join(content, 'scenes', 'styled-card'));
+	await mkdir(dir);
+	await writeFile(join(dir, 's.css'), sheetCss('rgb(0, 0, 1)'), { flag: 'wx' });
+	await writeFile(join(dir, 'scene.ts'), sceneTs('styled-card'), { flag: 'wx' });
+	await writeFile(join(dir, 'Scene.svelte'), styledSceneSvelte('rgb(0, 0, 2)'), { flag: 'wx' });
+	const hub = await hubFor(content);
+
+	await openScenes(page, hub);
+	const own = cell(page, 'styled-card').locator('.own');
+	const sheet = cell(page, 'styled-card').locator('.sheet');
+	await expect(own).toHaveCSS('color', 'rgb(0, 0, 2)', FOLLOW);
+	await expect(sheet).toHaveCSS('color', 'rgb(0, 0, 1)', FOLLOW);
+	const marker = await plantMarker(page);
+
+	await writeFile(join(dir, 'Scene.svelte'), styledSceneSvelte('rgb(0, 0, 3)'));
+	await expect(own).toHaveCSS('color', 'rgb(0, 0, 3)', FOLLOW);
+	await writeFile(join(dir, 's.css'), sheetCss('rgb(0, 0, 4)'));
+	await expect(sheet).toHaveCSS('color', 'rgb(0, 0, 4)', FOLLOW);
+	expect(await markerOf(page)).toBe(marker);
+	expect(hub.restarts()).toBe(0);
+});
+
 // 공용 파일이 깨지면 그것을 부르는 장면의 칸이 장면 파일이 깨졌을 때처럼 실패를 알리고, 고치면 다시 불러오지 않고 돌아온다.
 // 공용 파일은 모듈(.ts)과 컴포넌트(.svelte) 두 가지로 본다.
 type SharedKind = { kind: string; file: string; good: (w: string) => string; broken: string; scene: (from: string) => string };

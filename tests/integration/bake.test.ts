@@ -558,11 +558,11 @@ describe('refusals', () => {
 		}
 	});
 
-	// Vite 의 worker 로더는 ?worker 를 정확한 꼴로만 알아본다. ?worker-x 는 보통 JS 로 묶이므로 그 안의
-	// new URL(…, import.meta.url) 도 장면 폴더로 묶여야 한다. ?raw·?url 도 Vite 가 정확한 꼴만 글이나 주소로 바꾼다.
-	// 질의 끝의 .css 는 파일을 스타일로 만들지 않는다. 스크립트인지는 질의를 뗀 파일로 정한다.
+	// Vite 의 worker 로더는 ?worker 를 정확한 꼴로만 알아보고, ?worker-x 같은 질의의 파일은 보통 JS 로 묶어 그 안의
+	// new URL(…, import.meta.url) 도 푼다. 질의 끝의 .css 는 Vite 의 css 플러그인을 부른다. 장면 import 의 질의는
+	// 허용 목록의 꼴 그대로만이므로, 이런 질의는 파일을 읽기 전에 이름으로 거절한다.
 	it.each(['?worker-x', '?worker.x', '?sharedworker-x', '?raw-x', '?url-x', '?x.css', '?worker-x.css'])(
-		'refuses a helper imported with %s that reaches outside its folder by new URL',
+		'refuses by name a helper imported with %s that reaches outside its folder by new URL',
 		async (query) => {
 			const deckDir = await made.dir(join(content.decks, 'probe-query'));
 			await made.file(join(deckDir, 'deck.json'), JSON.stringify({ id: 'probe-query', marker: 'QUERY-BOUNDARY-MARKER' }));
@@ -572,22 +572,35 @@ describe('refusals', () => {
 			});
 			const o = options({ sceneIds: ['probe-bake-query'], mediaRefs: [] });
 			const err = await caught(bake(o));
-			expect(sceneRejection(err), String(err)).toContain(
-				"장면 import 거절: probe-bake-query: new URL('../../decks/probe-query/deck.json', import.meta.url)"
-			);
+			expect(sceneRejection(err), String(err)).toContain(`장면 import 거절: probe-bake-query: ./helper.js${query} — 질의는`);
 			expect(await exists(o.outDir)).toBe(false);
 		}
 	);
 
-	// Vite 는 확장자가 없는 파일을 JavaScript 로 묶는다.
-	it('refuses import.meta.glob in an extensionless helper', async () => {
+	// Vite 는 확장자가 없는 파일을 JavaScript 로 묶는다. 장면은 확장자가 없는 파일을 부르지 않는다.
+	it('refuses by name an extensionless helper (one that uses import.meta.glob)', async () => {
 		await writeScene('probe-bake-glob-noext', {
 			'Scene.svelte': "<script lang=\"ts\">\n\timport names from './helper';\n</script>\n\n<p>{String(names)}</p>\n",
 			helper: "export default Object.keys(import.meta.glob('../../decks/*/deck.json'));\n"
 		});
 		const o = options({ sceneIds: ['probe-bake-glob-noext'], mediaRefs: [] });
 		const err = await caught(bake(o));
-		expect(sceneRejection(err), String(err)).toContain('장면 import 거절: probe-bake-glob-noext: import.meta.glob');
+		expect(sceneRejection(err), String(err)).toContain('장면 import 거절: probe-bake-glob-noext: ./helper — ');
+		expect(sceneRejection(err)).toContain('확장자 없음');
+		expect(await exists(o.outDir)).toBe(false);
+	});
+
+	// new Worker(new URL()) 의 첫 파일은 import 가 아니라 resolveId 를 거치지 않는다. Vite 는 질의를 뗀 그 파일을 worker 로
+	// 따로 굽는다. 장면이 쓰지 않는 종류의 파일이면 훅이 거절한다.
+	it('refuses an extensionless worker made by new Worker(new URL())', async () => {
+		await writeScene('probe-bake-worker-noext', {
+			'Scene.svelte':
+				"<script lang=\"ts\">\n\tconst w = new Worker(new URL('./helper', import.meta.url), { type: 'module' });\n</script>\n\n<p>{String(w)}</p>\n",
+			helper: "self.postMessage(Object.keys(import.meta.glob('../../decks/*/deck.json')));\n"
+		});
+		const o = options({ sceneIds: ['probe-bake-worker-noext'], mediaRefs: [] });
+		const err = await caught(bake(o));
+		expect(sceneRejection(err), String(err)).toContain('장면 import 거절: probe-bake-worker-noext: helper');
 		expect(await exists(o.outDir)).toBe(false);
 	});
 

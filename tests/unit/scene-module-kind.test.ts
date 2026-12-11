@@ -15,9 +15,9 @@ describe('moduleKind', () => {
 		[`${dir}/Scene.svelte`, 'script'],
 		[`${dir}/scene.ts`, 'script'],
 		[`${dir}/w.js?worker_file&type=module`, 'script'],
-		// Vite 처럼 확장자가 없는 파일은 JavaScript 다
-		[`${dir}/helper`, 'script'],
-		[`${dir}/helper?import`, 'script'],
+		[`${dir}/helper.mjs`, 'script'],
+		// 조각(#)도 질의처럼 떼고 본다(Vite 의 cleanUrl)
+		[`${dir}/part.js#section`, 'script'],
 		[`${dir}/s.css`, 'style'],
 		[`${dir}/s.css?inline`, 'style'],
 		[`${dir}/s.css?x.js`, 'style'],
@@ -26,8 +26,19 @@ describe('moduleKind', () => {
 		// 맨 svelte 질의나 .svelte 가 아닌 파일의 같은 꼴은 그 가상 모듈이 아니다
 		[`${dir}/Scene.svelte?svelte`, 'script'],
 		[`${dir}/helper.js?svelte&type=style&lang.css`, 'script'],
-		// 스크립트도 스타일도 아닌 것은 보지 않는다
+		// Vite 가 코드나 스타일로 읽지만 장면이 쓰지 않는 종류는 거절한다. 확장자가 없는 파일도 Vite 는 코드로 읽는다.
+		[`${dir}/helper`, 'refused'],
+		[`${dir}/helper?import`, 'refused'],
+		[`${dir}/x.mdx`, 'refused'],
+		[`${dir}/x.cjs`, 'refused'],
+		[`${dir}/x.tsx`, 'refused'],
+		[`${dir}/x.jsx`, 'refused'],
+		[`${dir}/x.vue`, 'refused'],
+		[`${dir}/s.scss`, 'refused'],
+		[`${dir}/s.less`, 'refused'],
+		// 스크립트도 스타일도 아닌 것(그림·JSON·글꼴 등)은 보지 않는다
 		[`${dir}/bg.png`, null],
+		[`${dir}/shader.glsl`, null],
 		[`${dir}/deck.json`, null],
 		[`${dir}/font.woff2`, null]
 	])('%s is %s', (id, kind) => {
@@ -49,7 +60,8 @@ describe('loadedByOthers', () => {
 		[`${dir}/helper.js?svelte&type=style&lang.css`, false],
 		[`${dir}/w.js?worker_file&type=module`, false],
 		[`${dir}/m.js?raw-x`, false],
-		[`${dir}/helper`, false]
+		[`${dir}/helper`, false],
+		[`${dir}/a.png?inline`, false]
 	])('%s is %s', (id, others) => {
 		expect(loadedByOthers(id)).toBe(others);
 	});

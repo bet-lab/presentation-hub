@@ -19,15 +19,17 @@ const NO_GLOB = '장면은 import.meta.glob 을 쓰지 않는다. 찾은 파일�
 // 감싸기만 하는 식(괄호, 타입 단언, ?.)은 벗겨서 본다.
 const WRAPPERS = new Set(['ParenthesizedExpression', 'ChainExpression', 'TSAsExpression', 'TSSatisfiesExpression', 'TSNonNullExpression']);
 
-// 장면 파일 하나를 본다. .svelte 는 다른 플러그인이 먼저 컴파일했을 수 있으므로 디스크의 원본을 Svelte 로 읽는다.
+// 장면 파일 하나를 본다. .svelte 는 다른 플러그인이 먼저 컴파일했을 수 있으므로 원본을 Svelte 로 읽는다. 원본은
+// 장면 플러그인의 load 가 읽어 컴파일러에 넘긴 글(svelteSource)이고, 없으면 디스크에서 읽는다.
 // 읽을 수 없는 코드는 넘긴다(같은 파서를 쓰는 Vite·Svelte 가 그 오류를 낸다).
 export async function metaUrlRefusal(
 	code: string,
 	file: string,
 	folder: string,
-	hashResolves: HashResolves
+	hashResolves: HashResolves,
+	svelteSource?: string
 ): Promise<MetaUrlRefusal | null> {
-	const source = file.endsWith('.svelte') ? readFileSync(file, 'utf8') : code;
+	const source = file.endsWith('.svelte') ? (svelteSource ?? readFileSync(file, 'utf8')) : code;
 	// import.meta 의 meta 는 이스케이프로 쓸 수 없다. 없으면 볼 것이 없다.
 	if (!source.includes('meta')) return null;
 	const root = parse(source, file);
