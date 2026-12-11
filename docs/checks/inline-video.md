@@ -5,7 +5,7 @@
 - `data-url`: `data:video/mp4;base64,…` 문자열을 그대로 `src` 에 둔다.
 - `blob-url`: base64를 풀어 `Blob` 을 만들고 `URL.createObjectURL` 의 주소를 `src` 에 둔다.
 
-어느 꼴로 넘길지는 `scripts/bake/build.ts` 의 `DEFAULT_VIDEO_AS` 가 정한다. Chrome, WebKit, 실제 Safari 셋에서 모두 통과한 꼴만 고를 수 있다. 둘 다 통과하면 `blob-url` 을 고른다. 큰 영상을 수 MB짜리 문자열 주소로 미디어 요소에 넘기지 않아도 되기 때문이다.
+어느 꼴로 넘길지는 `scripts/bake/video-as.ts` 의 `DEFAULT_VIDEO_AS` 가 정한다. Chrome, WebKit, 실제 Safari 셋에서 모두 통과한 꼴만 고를 수 있다. 둘 다 통과하면 `blob-url` 을 고른다. 큰 영상을 수 MB짜리 문자열 주소로 미디어 요소에 넘기지 않아도 되기 때문이다.
 
 ## 무엇을 보는가
 

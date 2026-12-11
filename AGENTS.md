@@ -14,7 +14,9 @@ HTML로 발표자료를 만들고 발표하는 허브다(SvelteKit 3). 장면을
 
 ## SvelteKit 3 방식
 
-- 설정은 `vite.config.ts` 의 `sveltekit()` 에 둔다. `alias` 설정은 쓰지 않는다. SvelteKit 2 예제를 그대로 옮기지 않는다.
+- 설정은 `vite.config.ts` 의 `sveltekit()` 에 둔다.
+- `alias` 설정은 쓰지 않는다.
+- SvelteKit 2 예제를 그대로 옮기지 않는다.
 - `src/lib` 는 `package.json` 의 `imports` 로 선언한 `#lib/*` 로 부른다.
 - 페이지 상태는 `$app/state` 로 읽는다.
 - 서버 전용 코드는 `src/lib/server/` 와 `.server.ts` 에 둔다. 원격 함수는 쓰지 않는다.
@@ -42,6 +44,8 @@ Vite 플러그인(`vite/scenes/plugin.ts`)이 두 뿌리를 훑어 `virtual:scen
   `#lib/`, `$lib/`, `$app/`, 절대 경로, 장면 뿌리 밖의 허브 파일(`src`·`vite`·`scripts`·`tests`·`node_modules` 등)과 `decks/`·`media/`·`library/` 는 부르지 못한다.
   이름을 계산하는 `import()` 는 쓰지 않는다. 장면 스타일의 `url()`·`@import` 와 `new URL(…, import.meta.url)` 는 그 장면 폴더 안의 파일만 가리킨다.
   편집할 때는 lint 가 알리고, 실제로는 플러그인이 `장면 import 거절:` 오류로 막는다.
+- **개발 서버는 받지만 굽기는 거절하는 것.** Vite 의 인라인 한도(4 KiB)를 넘는 자산 파일(`new URL('./큰 그림.png', import.meta.url)` 등)과
+  `new Worker(new URL(…, import.meta.url))` 는 개발 서버에서는 돌지만, 굽기는 HTML 밖에 파일이 따로 나온다며 `BakeInlineError` 로 멈춘다.
 - **금지.** 장면은 `fetch`·`XMLHttpRequest` 를 쓰지 않고, `Math.random` 을 쓰지 않는다(같은 입력이 같은 화면을 내야 한다).
 - **넘김 키와 상대 단위.** 장면은 넘김 키를 처리하지 않고, `vw`·`vh`·`rem`·`em` 을 쓰지 않는다. 지켜야 하는 규칙이지만 아직 기계 검사는 없다(2단계 `check:scenes` 가 더한다).
 
@@ -60,7 +64,9 @@ Vite 플러그인(`vite/scenes/plugin.ts`)이 두 뿌리를 훑어 `virtual:scen
 
 - Vitest 파일 거르개는 `--` 없이 넘긴다(`pnpm test:unit lint-boundaries`).
 - Vitest 의 `safari` 프로젝트는 `test:unit`·`test:integration` 에 들지 않는다. `pnpm test:safari` 로만 돈다.
-- `HUB_TEST_CONTENT=<내용 체크아웃>` 을 주면 내용이 필요한 시험이 그 폴더를 내용 뿌리로 쓰고, 끝에 시험이 넣은 것만 지운다. 이때 Playwright 는 작업자 하나로 돈다.
+- `HUB_TEST_CONTENT=<내용 체크아웃>` 을 주면 내용이 필요한 시험이 그 폴더를 내용 뿌리로 쓴다. 이때 Playwright 는 작업자 하나로 돈다.
+  쓰는 중인 내용 체크아웃을 주지 않는다. 내용 리포의 분리된(detached) 워크트리를 따로 만들어 준다.
+  시험은 fixture 와 이름이 같은 파일을 도는 동안 바꿔 넣고 끝에 되돌리며, 시험이 넣은 것만 지운다.
 - 허브를 띄우는 시험은 끝에 `closeAllHubs()`(`tests/helpers/hub.ts`)를 부른다.
 
 ### 병합 전에 돌릴 것
@@ -74,7 +80,8 @@ pnpm check && pnpm lint && pnpm test:unit && pnpm test:integration && pnpm test:
 `--grep-invert @observe` 는 CI 와 같다. `@observe` 는 `inline` 에서 고르지 않은 영상 꼴을 보기만 하는 시험이다.
 
 CI 에는 실제 Safari 잡이 없다. GitHub 의 macOS 러너에서 Safari 가 `file://` 을 열지 않고 캡처의 색 공간도 달라서 지웠다(로드맵의 진행 기록).
-그래서 **발표하는 Mac 에서 `pnpm test:safari` 를 병합 전 검사로 돌린다.** 오프라인 발표, 장면 계약, 구운 파일, 발표자 보기를 건드린 변경이 대상이다.
+그래서 **발표하는 Mac 에서 `pnpm test:safari --tagsFilter '!observe'` 를 병합 전 검사로 돌린다.** 오프라인 발표, 장면 계약, 구운 파일, 발표자 보기를 건드린 변경이 대상이다.
+`--tagsFilter '!observe'` 는 위 `--grep-invert @observe` 와 같은 거르개다. 거르개 없이 돌리면 고르지 않은 영상 꼴의 결과도 함께 적는다.
 
 - 평소 쓰는 Safari 를 종료한 채 돌린다. 시험이 자동화용 Safari 를 따로 띄우는데, 떠 있는 Safari 가 있으면 그것이 세션을 가로챈다.
 - 처음 한 번 `sudo safaridriver --enable` 이 필요하다.
@@ -82,7 +89,7 @@ CI 에는 실제 Safari 잡이 없다. GitHub 의 macOS 러너에서 Safari 가 
 
 ## 굽기
 
-`scripts/bake/build.ts` 의 `bake()` 가 장면을 HTML 로 굽는다(1단계에는 명령줄 진입점이 없다). `inline` 은 JS·CSS·데이터를 HTML 안에 넣고, `folder` 는 영상을 `media/` 에 둔다.
+`scripts/bake/build.ts` 의 `bake()` 가 장면을 HTML 로 굽는다(1단계에는 명령줄 진입점이 없다). `inline` 은 JS·CSS·데이터를 HTML 안에 넣고, `folder` 는 `pixels: true` 가 아닌 매체(영상과 그림 모두)를 `media/` 에 둔다.
 구운 HTML 은 바깥 모듈이나 스타일시트를 요청하지 않는다. 넣는 글의 `</script>`·`<!--`·`</style>` 은 가려서 넣는다.
 `inline` 에서 영상 주소 꼴은 `DEFAULT_VIDEO_AS` 가 정한다. 근거는 `docs/checks/inline-video.md`.
 
