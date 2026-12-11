@@ -19,7 +19,16 @@ const QUIT_LIMIT_MS = 5_000;
 // navigate 의 페이지 불러오기로, 보통 몇 초다. 시험의 스크립트는 모두 바로 값을 돌려주고(execute/sync), 시험이 기다리는
 // 가장 긴 것(발표자 연결을 30 초 동안 보기, 문서가 뜨기를 15 초까지 기다리기)은 짧은 명령을 되풀이하는 것이지 명령 하나가
 // 아니다. 그래서 그보다 넉넉히 60 초로 둔다. 이 시간이 지나도 답이 없으면 Safari 나 드라이버가 멈춘 것으로 보고 실패한다.
-const COMMAND_LIMIT_MS = 60_000;
+export const COMMAND_LIMIT_MS = 60_000;
+// 세션을 여는 POST /session 만 따로 둔다. 이 Mac 에서 처음 자동화할 때 macOS 가 원격 자동화를 허락할지 묻는 창을 띄우고,
+// 사람이 답할 때까지 이 요청이 돌아오지 않는다. 그래서 60 초보다 길게 3 분을 준다. vitest.config.ts 의 safari
+// 프로젝트가 시험에 주는 5 분보다는 짧아, 끝내 답이 없으면 시험의 시간 초과가 아니라 이 요청의 실패로 알린다.
+export const SESSION_LIMIT_MS = 180_000;
+
+// 명령 하나에 답을 기다리는 시간
+export function commandLimit(method: string, path: string): number {
+	return method === 'POST' && path === '/session' ? SESSION_LIMIT_MS : COMMAND_LIMIT_MS;
+}
 // 자동화 전용 Safari 의 명령줄(pgrep -f 의 정규식)
 const AUTOMATION_SAFARI = String.raw`Safari\.app/Contents/MacOS/Safari .*--automation`;
 
@@ -184,7 +193,7 @@ async function call(base: string, method: string, path: string, body?: unknown):
 		method,
 		headers: body === undefined ? undefined : { 'content-type': 'application/json' },
 		body: body === undefined ? undefined : JSON.stringify(body),
-		signal: AbortSignal.timeout(COMMAND_LIMIT_MS)
+		signal: AbortSignal.timeout(commandLimit(method, path))
 	});
 	const text = await res.text();
 	let parsed: { value?: unknown };
