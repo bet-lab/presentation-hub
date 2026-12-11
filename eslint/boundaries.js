@@ -101,8 +101,9 @@ export function boundaryConfigs(o) {
 						selector: "ImportExpression[source.type!='Literal']",
 						message: '이름을 계산하는 import() 는 쓰지 않는다. 글자 그대로의 경로만 쓴다.'
 					},
+					// 이름은 glob 하나다. glob 으로 시작하기만 하는 다른 이름(import.meta.globalSettings 등)은 막지 않는다.
 					{
-						selector: "MemberExpression[object.type='MetaProperty'][object.meta.name='import'][property.name=/^glob/]",
+						selector: "MemberExpression[object.type='MetaProperty'][object.meta.name='import'][property.name='glob']",
 						message: '장면은 import.meta.glob 을 쓰지 않는다. 찾은 파일의 이름은 import 검사를 거치지 않는다.'
 					}
 				]

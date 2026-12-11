@@ -41,6 +41,8 @@ const cases: [file: string, code: string, blocked: boolean][] = [
 	['src/scenes/x/scene.ts', "export const names = Object.keys(import.meta.glob('../../decks/*/deck.json'));", true],
 	['src/scenes/x/scene.ts', "export const mods = import.meta.glob('./*.ts', { eager: true });", true],
 	['src/scenes/x/scene.ts', 'export const u = new URL(\'./a.png\', import.meta.url).href;', false],
+	// glob 으로 시작하기만 하는 다른 이름은 막지 않는다
+	['src/scenes/x/scene.ts', 'export const s = import.meta.globalSettings;', false],
 	['examples/content/scenes/y/scene.ts', "import { a } from '#lib/engine/stage.ts';", true],
 	['tests/fixtures/content/scenes/y/scene.ts', 'export const r = Math.random();', true],
 	['src/routes/decks/+page.svelte', '<script lang="ts">import { w } from "#lib/server/write.ts";</script>', true],

@@ -72,6 +72,10 @@ const SOURCE_MAP_FORMS: [string, string, string, string][] = [
 	['an inline //# map in TypeScript', 'm.ts', `export const m = 1;\n//# sourceMappingURL=data:application/json;base64,${base64(OUTSIDE_SOURCE_MAP)}\n`, ''],
 	// 개발 서버는 worker 의 첫 파일을 이 질의로 부른다
 	['an inline //# map in a worker file', 'w.js', `export const m = 1;\n//# sourceMappingURL=data:application/json;base64,${base64(OUTSIDE_SOURCE_MAP)}\n`, '?worker_file&type=module'],
+	// 맨 svelte 질의는 vite-plugin-svelte 의 가상 스타일(?svelte&type=style&lang.css)이 아니다. Vite 가 파일을 읽는다.
+	['an inline //# map with a bare ?svelte query', 'm.js', `export const m = 1;\n//# sourceMappingURL=data:application/json;base64,${base64(OUTSIDE_SOURCE_MAP)}\n`, '?svelte'],
+	// Vite 는 확장자가 없는 파일을 JavaScript 로 읽는다
+	['an inline //# map in an extensionless file', 'helper', `export const m = 1;\n//# sourceMappingURL=data:application/json;base64,${base64(OUTSIDE_SOURCE_MAP)}\n`, ''],
 	// 스타일시트의 맵은 지금 Vite 가 내보내는 맵에 넣지 않는다. 주석을 지워도 스타일시트가 그대로 나가는지 함께 본다.
 	['an inline /*# */ map in a stylesheet', 'm.css', `p { color: red; }\n/*# sourceMappingURL=data:application/json;base64,${base64(OUTSIDE_SOURCE_MAP)} */\n`, '']
 ];
@@ -285,6 +289,39 @@ describe.each(['build', 'dev'] as const)('%s', (path) => {
 				const transformed = hub!.server.transformRequest(`/@fs${scene}`);
 				await expect(transformed).rejects.toThrow('장면 import 거절:');
 				if (why) await expect(transformed).rejects.toThrow(why);
+			}
+		});
+	});
+
+	// Vite 는 확장자가 없는 파일을 JavaScript 로 묶는다. 그 안의 import.meta.glob 도 장면 코드로 본다.
+	it('rejects import.meta.glob in an extensionless helper', async () => {
+		const p = {
+			line: "import names from './helper'",
+			markup: '<p>{String(names)}</p>',
+			files: { helper: "export default Object.keys(import.meta.glob('../../decks/*/deck.json'));\n" }
+		};
+		await withProbe(`probe-${path}-glob-noext`, p, async (scene) => {
+			if (path === 'build') {
+				const err = await buildError({ content, scenes: true, code: ALL_SCENES });
+				expect(err, '빌드가 통과했다').toBeDefined();
+				expect(pluginRejection(err), String(err)).toContain('import.meta.glob');
+			} else {
+				const transformed = hub!.server.transformRequest(`/@fs${realpathSync(scene.replace(/Scene\.svelte$/, 'helper'))}`);
+				await expect(transformed).rejects.toThrow('장면 import 거절:');
+				await expect(transformed).rejects.toThrow('import.meta.glob');
+			}
+		});
+	});
+
+	// 대조: 장면이 부르는 보통 .css 는 질의 없이도 스타일로 본다.
+	it('rejects a url() into decks/ in a plain .css the scene imports', async () => {
+		await withProbe(`probe-${path}-plain-css`, { line: "import './s.css'", files: { 's.css': DECK_URL } }, async (scene) => {
+			if (path === 'build') {
+				const err = await buildError({ content, scenes: true, code: ALL_SCENES });
+				expect(pluginRejection(err), String(err)).toContain('url(../../decks/demo/deck.json)');
+			} else {
+				const css = `/@fs${realpathSync(scene.replace(/Scene\.svelte$/, 's.css'))}`;
+				await expect(hub!.server.transformRequest(css)).rejects.toThrow('url(../../decks/demo/deck.json)');
 			}
 		});
 	});

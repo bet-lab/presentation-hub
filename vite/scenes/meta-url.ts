@@ -84,14 +84,15 @@ function isImportMetaUrl(node: Node): boolean {
 	return isUrl && object.type === 'MetaProperty' && (object['meta'] as Node)['name'] === 'import';
 }
 
-// import.meta.glob(import.meta['glob'] 와 glob 으로 시작하는 다른 이름도 본다)
+// import.meta.glob(import.meta['glob'] 도 본다). 이름은 glob 하나다. glob 으로 시작하기만 하는 다른 이름
+// (import.meta.globalSettings 등)은 Vite 의 glob 플러그인이 건드리지 않는다.
 function isImportMetaGlob(node: Node): boolean {
 	const n = unwrap(node);
 	if (n.type !== 'MemberExpression') return false;
 	const object = unwrap(n['object'] as Node);
 	const property = n['property'] as Node;
 	const name = n['computed'] ? (property.type === 'Literal' ? property['value'] : null) : property['name'];
-	return typeof name === 'string' && name.startsWith('glob') && object.type === 'MetaProperty' && (object['meta'] as Node)['name'] === 'import';
+	return name === 'glob' && object.type === 'MetaProperty' && (object['meta'] as Node)['name'] === 'import';
 }
 
 function unwrap(node: Node): Node {

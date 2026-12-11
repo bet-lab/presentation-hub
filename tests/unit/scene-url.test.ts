@@ -40,7 +40,10 @@ describe('accepts', () => {
 		"const u: string = new URL('./shader.glsl', import.meta.url).href;",
 		"const u = new URL('../../decks/demo/deck.json', location.href);", // import.meta.url 이 아니면 Vite 가 풀지 않는다
 		"const here = new URL(import.meta.url);",
-		"// new URL('../../decks/demo/deck.json', import.meta.url)\nconst s = \"new URL('../../decks/demo/deck.json', import.meta.url)\";"
+		"// new URL('../../decks/demo/deck.json', import.meta.url)\nconst s = \"new URL('../../decks/demo/deck.json', import.meta.url)\";",
+		// glob 으로 시작하기만 하는 다른 이름은 Vite 의 glob 플러그인이 건드리지 않는다
+		'const s = import.meta.globalSettings;',
+		"const s = import.meta['globalSettings'];"
 	])('%s', async (code) => {
 		expect(await checkTs(code)).toBeNull();
 	});
@@ -59,9 +62,19 @@ describe('refuses', () => {
 		['a variable', 'const name = "a";\nnew URL(name, import.meta.url);', '글자 그대로가 아니라'],
 		['a template with ${}', 'const n = 1;\nnew URL(`./gl/${n}.glsl`, import.meta.url);', '글자 그대로가 아니라'],
 		['a cast base', "new URL('../../decks/demo/deck.json', import.meta.url as string);", '장면 폴더 밖의 파일이다'],
-		['import.meta["url"]', "new URL('../../decks/demo/deck.json', import.meta['url']);", '장면 폴더 밖의 파일이다']
+		['import.meta["url"]', "new URL('../../decks/demo/deck.json', import.meta['url']);", '장면 폴더 밖의 파일이다'],
+		['import.meta.glob', "const names = Object.keys(import.meta.glob('../../decks/*/deck.json'));", 'import.meta.glob'],
+		["import.meta['glob']", "const names = Object.keys(import.meta['glob']('../../decks/*/deck.json'));", 'import.meta.glob']
 	])('%s', async (_name, code, why) => {
 		expect((await checkTs(code))?.why).toContain(why);
+	});
+
+	// Vite 는 확장자가 없는 파일을 JavaScript 로 읽는다. 장면 검사도 그렇게 읽어야 그 안의 glob·new URL 을 본다.
+	it('reads an extensionless helper as JavaScript', async () => {
+		const code = "export default Object.keys(import.meta.glob('../../decks/*/deck.json'));\n";
+		expect((await metaUrlRefusal(code, join(folder, 'helper'), folder, noHash))?.why).toContain('import.meta.glob');
+		const url = "export default new URL('../../decks/demo/deck.json', import.meta.url).href;\n";
+		expect((await metaUrlRefusal(url, join(folder, 'helper'), folder, noHash))?.why).toContain('장면 폴더 밖의 파일이다');
 	});
 
 	it('refuses a link inside the folder that points out', async () => {
