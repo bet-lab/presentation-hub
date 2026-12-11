@@ -15,7 +15,7 @@
 - 이 리포는 공개다. 비공개 발표 내용, 모은 참고 자료, 다른 곳의 발표 자료를 넣지 않는다. 커밋 메시지와 문서에 작업 기록(대화 원문, 기기의 작업 경로, 생성 비용)을 적지 않는다. 비공개 내용 리포의 이름도 이 리포에 적지 않는다. 시험 오류 원문을 문서에 옮길 때는 기기 경로와 비공개 리포의 식별자를 지운다(4절).
 - 판: SvelteKit 3.5.2 이상, Svelte 5.60 이상, Vite 8.4 이상, Node 22.17 이상(`engines.node` 는 `>=22.17`), TypeScript는 6.0대(`~6.0.3`). 7.0은 SvelteKit과 typescript-eslint의 지원 범위 밖이다. 쓰는 판은 `pnpm-lock.yaml` 로 고정한다(5.5절).
 - SvelteKit 3 방식: 설정은 `vite.config.ts` 의 `sveltekit()` 에 둔다. `src/lib` 는 `package.json` 의 `imports` 로 선언한 `#lib/*` 로 부른다. 페이지 상태는 `$app/state` 로 읽는다. 서버 전용 코드는 `src/lib/server/` 와 `.server.ts` 에 둔다. 원격 함수는 쓰지 않는다. 3.5.2에서 폐기 예정인 `alias` 설정은 쓰지 않는다(5.5절).
-- import에는 언제나 확장자를 붙인다. Node 쪽 코드(`vite/`, `scripts/`, `tests/helpers/`)와 그것이 부르는 모듈은 `.ts` 를 붙인 상대 경로로 부른다. `#lib/*` 도 `#lib/scene-kit/index.ts`, `#lib/engine/SceneView.svelte` 처럼 부른다. TypeScript는 `imports` 가 가리키는 경로에 확장자를 채우지 않는다. 4단계에서 명령을 Node로 바로 돌릴 길도 이렇게 열어 둔다.
+- import에는 언제나 확장자를 붙인다. Node 쪽 코드(`vite/`, `scripts/`, `tests/helpers/`)와 그것이 부르는 모듈은 `.ts` 를 붙인 상대 경로로 부른다. `#lib/*` 도 `#lib/scene-kit/index.ts`, `#lib/engine/SceneView.svelte` 처럼 부른다. TypeScript는 `imports` 가 가리키는 경로에 확장자를 채우지 않는다. 5단계에서 명령을 Node로 바로 돌릴 길도 이렇게 열어 둔다.
 - 시험 명령에서 파일 거르개는 `--` 없이 넘긴다(`pnpm test:unit lint-boundaries`). Vitest는 `--` 뒤의 이름을 거르개로 받지 않는다.
 - 장면은 `@presentation-hub/scene-kit` 과 이 리포의 의존성만 import한다. 장면은 매체를 `fetch` 로 읽지 않고, `Math.random` 을 쓰지 않으며, 넘김 키를 처리하지 않는다. 장면 안에서 `vw`·`vh`·`rem`·`em` 을 쓰지 않는다(6.3절, 7.1절).
 - 논리 캔버스는 폭 1280, 높이 720 또는 800이다(6.3절).
@@ -357,7 +357,7 @@ git commit -m "feat: scene-kit 최소판을 @presentation-hub/scene-kit 으로 �
 - Test: `tests/unit/collect-scenes.test.ts`, `tests/unit/content-paths.test.ts`, `tests/unit/fs-boundary.test.ts`, `tests/integration/scene-resolve.test.ts`, `tests/integration/scene-types.test.ts`
 - Modify: `vite.config.ts`, `playwright.config.ts`(`workers: process.env.HUB_TEST_CONTENT ? 1 : undefined`), `.github/workflows/ci.yml`(`check` 잡에 `pnpm test:integration`)
 
-덱·참고 항목 파일은 이 단계에서 차단 시험의 대상일 뿐이다. 내용은 최소한의 JSON이고, 2단계와 6단계가 형식을 채운다.
+덱·참고 항목 파일은 이 단계에서 차단 시험의 대상일 뿐이다. 내용은 최소한의 JSON이고, 2단계와 3단계가 형식을 채운다.
 
 **Interfaces:**
 - Consumes: `SCENE_ID`(작업 3)
@@ -646,7 +646,7 @@ export function planMedia(i: { refs: { ref: MediaRef; pixels: boolean }[]; manif
 // scripts/bake/build.ts
 export type BakeOptions = {
   hubRoot: string; content: ContentPaths;
-  shell: string;                         // 진입 모듈의 경로. 1단계는 탐침 셸, 4단계부터 발표 앱
+  shell: string;                         // 진입 모듈의 경로. 1단계는 탐침 셸, 5단계부터 발표 앱
   sceneIds: string[];                    // 넣을 장면. collectScenes(sceneRoots(…)) 의 결과에서만 찾는다
   data: unknown;                         // 셸에 넘기는 JSON
   mediaRefs: { ref: MediaRef; pixels: boolean }[];

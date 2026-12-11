@@ -4,7 +4,7 @@ export type PresenterState = {
 	rev: number;
 	at: number;
 	// 지금은 앱이 이 상태를 보낸 시각이다(발표 화면의 Date.now(), ms). 박동이 같은 상태를 다시 보낼 때는 바뀌지 않는다.
-	// 받는 쪽은 아직 읽지 않는다. 설계 9.1절의 기준 시각(장면의 시각)은 3단계가 따로 더한다.
+	// 받는 쪽은 아직 읽지 않는다. 설계 9.1절의 기준 시각(장면의 시각)은 4단계가 따로 더한다.
 	time: number;
 	elapsedMs: number;
 	total: number;

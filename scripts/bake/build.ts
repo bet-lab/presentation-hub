@@ -22,7 +22,7 @@ export { BakeInlineError } from './assemble.ts';
 export type BakeOptions = {
 	hubRoot: string;
 	content: ContentPaths;
-	// 진입 모듈의 경로(상대 경로면 hubRoot 기준). 1단계는 탐침 셸, 4단계부터 발표 앱
+	// 진입 모듈의 경로(상대 경로면 hubRoot 기준). 1단계는 탐침 셸, 5단계부터 발표 앱
 	shell: string;
 	// 넣을 장면. collectScenes(sceneRoots(…)) 의 결과에서만 찾는다
 	sceneIds: string[];
