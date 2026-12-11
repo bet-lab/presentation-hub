@@ -196,7 +196,7 @@
 
 - 장면 목록과 파일 경계: 시험이 기본 예제 폴더, 리포 밖 복사본, 심볼릭 링크, 반쯤 쓰인 폴더, 문법이 깨진 장면에서 통과한다. 개발 서버와 굽기가 같은 장면 목록을 얻는다.
 - 오프라인 발표의 최소판: 구운 HTML을 네트워크를 끈 채 `file://` 로 열어 키 넘김, 영상 탐색, 재생, WebGL 텍스처, 발표자 보기가 Chrome 158과 WebKit 27.2(Playwright)에서 통과한다. 실제 Safari 27.2(safaridriver)는 `127.0.0.1` 정적 서버로 연 같은 파일에서 통과한다.
-- 실제 비공개 내용 리포: 그 리포의 떼어 낸 워크트리를 `HUB_TEST_CONTENT` 로 준 경계 시험이 통과한다. 통합 시험 `fs-boundary-server`·`scene-resolve`·`scene-types`·`bake` 4개 파일 82개, e2e `scene-list`·`offline`(`--grep-invert @observe`, 작업자 하나) 62개다. 실행 뒤 워크트리의 `git status` 는 깨끗하다.
+- 실제 비공개 내용 리포: 그 리포의 떼어 낸 워크트리를 `HUB_TEST_CONTENT` 로 준 경계 시험이 통과한다. 통합 시험 `fs-boundary-server`·`scene-resolve`·`scene-types`·`bake` 4개 파일 82개, e2e `scene-list`·`offline`(`--grep-invert @observe`, 작업자 하나) 62개다.
 
 **`inline` 영상 주소(`videoAs`).** `DEFAULT_VIDEO_AS` 는 잠정으로 `blob-url` 이다. `data-url`·`blob-url`·`folder` 세 꼴이 Chrome과 WebKit에서 모두 통과했다. 실제 Safari 자동 시험(`127.0.0.1`)도 세 꼴 모두 통과했다. 두 `inline` 꼴이 모두 통과하면 `blob-url` 을 고른다는 규칙을 따랐다. 표와 근거는 `docs/checks/inline-video.md`. **최종 선택은 기다린다(기다림).** 실제 Safari에서 `file://` 로 연 손 점검의 결과가 있어야 하고, `data-url` 이 거기서 실패해도 `blob-url` 은 그대로다. `blob-url` 이 실패하면 `data-url` 로 바꾸고 `@observe` 꼬리표를 서로 바꾼다.
 
@@ -225,6 +225,7 @@
 - **장면 스타일 검사의 문맥(2단계 `check:scenes`).** 스타일 검사는 따옴표 안의 `@import`·`url(` 도 참조로 본다. `content: "@import"` 같은 글이 거절된다. 막는 쪽으로 틀리므로 새는 것은 없다. at-rule 과 URL 값을 문법의 자리에서 읽게 고친다.
 - **굽기의 출력을 따로 된 폴더에서 짓기(4단계).** 굽기가 실패하면 이 굽기가 만든 이름의 파일을 지운다. 그사이 남이 그 이름의 파일을 바꿔 넣었으면 남의 파일이 지워진다. 복사가 대상 파일을 만들기 전에 실패해도 그 이름을 이 굽기의 것으로 친다. 지금은 출력 폴더가 비어 있어야 하고 굽는 동안 다른 것이 쓰지 않는다는 약속에 기댄다(`AGENTS.md`). 따로 된 임시 폴더에 지은 뒤 이름을 바꿔 옮겨, 지우는 것이 그 임시 폴더뿐이게 한다.
 - **원본 맵 주석은 주석만 지우기(2단계).** 장면 파일의 `sourceMappingURL` 을 지우는 것은 줄의 꼴만 본다. 그래서 템플릿 글자나 Svelte `<pre>` 안의 같은 꼴 줄도 빈 줄이 된다(Vite 가 맵을 읽을 때도 같다). 파서로 실제 주석 토큰만 지우고, 그 결과를 Vite 의 맵 읽기 없이 내준다.
+- **장면 import 허용 목록의 확장자(2단계 `check:scenes`).** 장면 import 는 정해진 확장자만 받는다(`AGENTS.md` 의 「import 허용 목록」). 목록 밖의 자산(`.glsl`·`.txt` 등)과 대문자 확장자(`.PNG`)는 `?raw`·`?url` 로도 부를 수 없다. `new URL(…, import.meta.url)` 와 CSS `url()` 은 확장자를 보지 않는다. 새 종류가 필요해지면 목록에 더하고 시험 줄을 함께 단다.
 - **경로에 `#`·`?` 가 든 내용 폴더.** Vite 8 의 개발 서버는 경로에 `#` 나 `?` 가 든 내용 폴더의 장면 파일을 404 로 답한다. 퍼센트로 가린 주소도 같다. 그런 폴더는 개발 서버에서 쓸 수 없고, 장면 뿌리를 훑을 때 그런 이름을 알리는 일은 아직 없다.
 
 ### 1단계: 실제 Safari를 CI에서 돌려 본 결과

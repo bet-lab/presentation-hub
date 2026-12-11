@@ -44,8 +44,20 @@ Vite 플러그인(`vite/scenes/plugin.ts`)이 두 뿌리를 훑어 `virtual:scen
   `#lib/`, `$lib/`, `$app/`, 절대 경로, 장면 뿌리 밖의 허브 파일(`src`·`vite`·`scripts`·`tests`·`node_modules` 등)과 `decks/`·`media/`·`library/` 는 부르지 못한다.
   이름을 계산하는 `import()` 와 `import.meta.glob` 은 쓰지 않는다(찾은 파일의 이름은 import 검사를 거치지 않는다).
   장면 스타일의 `url()`·`@import` 와 `new URL(…, import.meta.url)` 는 그 장면 폴더 안의 파일만 가리킨다.
-  스타일인지 코드인지는 질의를 뗀 파일로 정하고(`helper.js?x.css` 는 코드다), 확장자가 없는 파일은 Vite 처럼 코드로 본다.
   편집할 때는 lint 가 알리고, 실제로는 플러그인이 `장면 import 거절:` 오류로 막는다.
+- **import 허용 목록.** 장면의 import 는 이름부터 이 목록으로 거른다(`vite/scenes/module-kind.ts`). 목록 밖은 모두 거절한다.
+  - 조각(`#`)은 쓰지 않는다(`./part.js#section` 은 거절).
+  - 질의는 없거나 `?raw`·`?url`·`?worker`·`?sharedworker`·`?inline` 가운데 하나를 그 꼴 그대로 쓴다.
+    `?x.css`·`?worker-x`·`?import&raw`·`?worker&inline` 은 거절한다. 패키지 이름에도 같다.
+    vite-plugin-svelte 가 `.svelte` 의 컴파일 결과에 넣는 그 파일 자신의 스타일 모듈(`<그 파일>?svelte&type=style&lang.css`)만 따로 받는다.
+  - 장면 뿌리 안의 파일은 확장자가 이 목록에 있어야 한다. 대소문자를 가린다. 확장자가 없는 파일과 `.mdx`·`.cjs`·`.tsx`·`.scss` 등은 거절한다.
+    - 코드: `.ts` `.js` `.mjs` `.svelte`
+    - 스타일·데이터: `.css` `.json`
+    - 그림: `.png` `.jpg` `.jpeg` `.gif` `.webp` `.avif` `.svg`
+    - 영상·소리: `.mp4` `.webm` `.mov` `.mp3` `.wav` `.ogg` `.m4a`
+    - 글꼴: `.woff` `.woff2` `.ttf` `.otf`
+  - import 를 거치지 않고 닿는 것(개발 서버에 주소로 바로 한 요청, `new Worker(new URL(…))` 의 첫 파일)도 Vite 가 코드나
+    스타일로 읽는 종류이면 같은 목록으로 거절한다.
 - **원본 맵 주석은 지워진다(알려진 한계).** 개발 서버와 굽기는 장면 파일을 읽을 때 `sourceMappingURL` 주석 꼴의 줄을 빈 줄로 바꾼다.
   장면 밖의 맵과 원본 파일을 읽지 않게 하려는 것이다. 줄의 꼴만 보므로 템플릿 글자나 `<pre>` 안의 같은 꼴 줄도 빈 줄이 된다
   (Vite 도 맵을 읽을 때 그 줄을 같은 방식으로 지운다). 그런 줄을 화면에 보여야 하면 글자를 나눠 이어 붙인다.
