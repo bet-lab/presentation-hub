@@ -25,7 +25,10 @@ const REJECTED: [string, string | null][] = [
 	["import { x } from 'pngjs/./package.json?raw'", '. 이나 .. 마디'], // 패키지 안으로 풀리지만 . 마디다
 	// Vite 내부 주소의 머리. 정확한 이름(/@vite/client 등)만 넘긴다.
 	["import { x } from '/@vite/../../decks/demo/deck.json'", 'Vite 내부 주소(/@vite/·/@id/)'],
-	["import { x } from '/@id/../../decks/demo/deck.json'", 'Vite 내부 주소(/@vite/·/@id/)']
+	["import { x } from '/@id/../../decks/demo/deck.json'", 'Vite 내부 주소(/@vite/·/@id/)'],
+	// import.meta.glob 은 장면에서 쓰지 않는다. 키만 쓰는 꼴은 import 없이 파일 이름의 글자로 바뀐다.
+	["const names = Object.keys(import.meta.glob('../../decks/*/deck.json'))", 'import.meta.glob'],
+	["const mods = import.meta.glob('./*.ts', { eager: true })", 'import.meta.glob']
 ];
 
 // 선언된 패키지 안의 깊은 경로는 풀린다. [이름, 탐침, 풀린 모듈의 id 가 맞을 꼴]
@@ -54,6 +57,24 @@ const WORKER_OK_FILES = {
 		'self.postMessage([mark, v.parse(v.string(), String(MEDIA_REF))]);\n',
 	'helper.js': "export const mark = 'WORKER-OK-MARKER';\n"
 };
+
+// 장면 파일의 원본 맵이 장면 밖의 파일을 가리킨다. 개발 서버가 그 맵을 읽어 원본 글을 내보내면 안 된다.
+const MAP_MARKER = 'SOURCE-MAP-BOUNDARY-MARKER';
+const MAP_DIR = 'probe-map';
+const base64 = (o: unknown) => Buffer.from(JSON.stringify(o)).toString('base64');
+// 장면 폴더(scenes/<id>/)에서 ../../ 는 내용 뿌리다.
+const OUTSIDE_SOURCE_MAP = { version: 3, sources: [`../../decks/${MAP_DIR}/secret.txt`], names: [], mappings: 'AAAA' };
+// [꼴, 파일 이름, 파일의 글, 요청에 붙일 질의]
+const SOURCE_MAP_FORMS: [string, string, string, string][] = [
+	['an inline //# map', 'm.js', `export const m = 1;\n//# sourceMappingURL=data:application/json;base64,${base64(OUTSIDE_SOURCE_MAP)}\n`, ''],
+	['an inline /*# */ map', 'm.js', `export const m = 1;\n/*# sourceMappingURL=data:application/json;base64,${base64(OUTSIDE_SOURCE_MAP)} */\n`, ''],
+	['a //# map file outside the scene', 'm.js', `export const m = 1;\n//# sourceMappingURL=../../decks/${MAP_DIR}/m.js.map\n`, ''],
+	['an inline //# map in TypeScript', 'm.ts', `export const m = 1;\n//# sourceMappingURL=data:application/json;base64,${base64(OUTSIDE_SOURCE_MAP)}\n`, ''],
+	// 개발 서버는 worker 의 첫 파일을 이 질의로 부른다
+	['an inline //# map in a worker file', 'w.js', `export const m = 1;\n//# sourceMappingURL=data:application/json;base64,${base64(OUTSIDE_SOURCE_MAP)}\n`, '?worker_file&type=module'],
+	// 스타일시트의 맵은 지금 Vite 가 내보내는 맵에 넣지 않는다. 주석을 지워도 스타일시트가 그대로 나가는지 함께 본다.
+	['an inline /*# */ map in a stylesheet', 'm.css', `p { color: red; }\n/*# sourceMappingURL=data:application/json;base64,${base64(OUTSIDE_SOURCE_MAP)} */\n`, '']
+];
 
 // 장면 코드가 import.meta.url 로 장면 폴더 밖을 부른다. 화면에 써서 남긴다.
 const DECK_NEW_URL = { line: "const u = new URL('../../decks/demo/deck.json', import.meta.url).href", markup: '<p>{u}</p>' };
@@ -332,6 +353,38 @@ describe.each(['build', 'dev'] as const)('%s', (path) => {
 					expect(helperRes.status).toBe(200);
 					expect(await helperRes.text()).toContain('WORKER-OK-MARKER');
 				});
+			}
+		);
+	}
+
+	if (path === 'dev') {
+		// 개발 서버는 파일의 sourceMappingURL 을 따라 맵을 읽고, 맵이 이름 댄 원본 파일의 글을 맵에 넣어 내보낸다.
+		// 그 원본이 장면 밖(decks/ 등)이어도 읽는다. 장면 파일이 단 맵 주석은 Vite 가 읽기 전에 지워야 한다.
+		it.each(SOURCE_MAP_FORMS.map(([form, name, body, query], i) => [form, name, body, query, i] as const))(
+			'serves a scene file with %s without the outside source text',
+			async (_form, name, body, query, i) => {
+				const decks = new Made();
+				try {
+					const dir = await decks.dir(join(content.decks, MAP_DIR));
+					await decks.file(join(dir, 'secret.txt'), `${MAP_MARKER}\n`);
+					await decks.file(
+						join(dir, 'm.js.map'),
+						JSON.stringify({ version: 3, sources: ['secret.txt'], sourcesContent: [MAP_MARKER], names: [], mappings: 'AAAA' })
+					);
+					await withProbe(`probe-dev-map-${i}`, { files: { [name]: body } }, async (scene) => {
+						const file = realpathSync(scene.replace(/Scene\.svelte$/, name));
+						const res = await fetch(new URL(`/@fs${file}${query}`, hub!.url));
+						const code = await res.text();
+						expect(res.status, code).toBe(200);
+						expect(code).not.toContain(MAP_MARKER);
+						const maps = [...code.matchAll(/sourceMappingURL=data:application\/json;(?:charset=[^;,]+;)?base64,([A-Za-z0-9+/=]+)/g)];
+						for (const [, b64] of maps) expect(Buffer.from(b64!, 'base64').toString('utf8')).not.toContain(MAP_MARKER);
+						const result = await hub!.server.transformRequest(`/@fs${file}${query}`);
+						expect(JSON.stringify(result?.map ?? null)).not.toContain(MAP_MARKER);
+					});
+				} finally {
+					await decks.undo();
+				}
 			}
 		);
 	}

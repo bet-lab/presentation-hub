@@ -438,6 +438,39 @@ describe('refusals', () => {
 		expect(await readdir(outParent)).toEqual(['media-copy']);
 	});
 
+	// Vite 의 worker 로더는 ?worker 를 정확한 꼴로만 알아본다. ?worker-x 는 보통 JS 로 묶이므로 그 안의
+	// new URL(…, import.meta.url) 도 장면 폴더로 묶여야 한다. ?raw·?url 도 Vite 가 정확한 꼴만 글이나 주소로 바꾼다.
+	it.each(['?worker-x', '?worker.x', '?sharedworker-x', '?raw-x', '?url-x'])(
+		'refuses a helper imported with %s that reaches outside its folder by new URL',
+		async (query) => {
+			const deckDir = await made.dir(join(content.decks, 'probe-query'));
+			await made.file(join(deckDir, 'deck.json'), JSON.stringify({ id: 'probe-query', marker: 'QUERY-BOUNDARY-MARKER' }));
+			await writeScene('probe-bake-query', {
+				'Scene.svelte': `<script lang="ts">\n\timport u from './helper.js${query}';\n</script>\n\n<p>{String(u)}</p>\n`,
+				'helper.js': "export default new URL('../../decks/probe-query/deck.json', import.meta.url).href;\n"
+			});
+			const o = options({ sceneIds: ['probe-bake-query'], mediaRefs: [] });
+			const err = await caught(bake(o));
+			expect(sceneRejection(err), String(err)).toContain(
+				"장면 import 거절: probe-bake-query: new URL('../../decks/probe-query/deck.json', import.meta.url)"
+			);
+			expect(await exists(o.outDir)).toBe(false);
+		}
+	);
+
+	// Vite 는 키만 쓰는 import.meta.glob 을 import 없이 파일 이름의 글자로 바꾼다. 그러면 resolveId 가 그 이름을
+	// 보지 못해 장면 뿌리 밖의 파일 이름이 구운 파일에 남는다.
+	it('refuses import.meta.glob, including the keys-only form', async () => {
+		await writeScene('probe-bake-glob', {
+			'Scene.svelte':
+				"<script lang=\"ts\">\n\tconst names = Object.keys(import.meta.glob('../../decks/*/deck.json'));\n</script>\n\n<p>{names.join(',')}</p>\n"
+		});
+		const o = options({ sceneIds: ['probe-bake-glob'], mediaRefs: [] });
+		const err = await caught(bake(o));
+		expect(sceneRejection(err), String(err)).toContain('장면 import 거절: probe-bake-glob: import.meta.glob');
+		expect(await exists(o.outDir)).toBe(false);
+	});
+
 	it('fails with BakeMediaError.notInManifest when a reference is not in the media list', async () => {
 		const missing = `media:${'0'.repeat(64)}` as MediaRef;
 		const err = await caught(bake(options({ mediaRefs: [...MEDIA_REFS, { ref: missing, pixels: false }] })));

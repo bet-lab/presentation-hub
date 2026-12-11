@@ -7,12 +7,15 @@ import { assetRefusal, type HashResolves } from './asset-ref.ts';
 // Vite 의 asset-import-meta-url·worker-import-meta-url 플러그인은 이 주소를 제 해석기로 풀어 파일을
 // 굽기 결과에 넣는다(작은 파일은 data: 로 코드 안에). 그래서 Vite 가 손대기 전에 구문 나무에서 찾아 본다.
 // 첫 인자가 글자 그대로가 아니면 확인할 수 없으므로 거절한다.
+// import.meta.glob 은 패턴과 옵션을 가리지 않고 거절한다. Vite 는 키만 쓰는 꼴을 import 없이 찾은 파일 이름의 글자로
+// 바꾸므로, 그 이름은 resolveId 의 검사를 거치지 않고 장면 뿌리 밖의 파일 이름까지 코드에 남는다.
 
 export type MetaUrlRefusal = { ref: string; why: string };
 
 type Node = { type: string; start: number; end: number; [key: string]: unknown };
 
 const NOT_LITERAL = 'new URL(…, import.meta.url) 의 첫 인자가 글자 그대로가 아니라 확인할 수 없다';
+const NO_GLOB = '장면은 import.meta.glob 을 쓰지 않는다. 찾은 파일의 이름은 import 검사를 거치지 않는다';
 // 감싸기만 하는 식(괄호, 타입 단언, ?.)은 벗겨서 본다.
 const WRAPPERS = new Set(['ParenthesizedExpression', 'ChainExpression', 'TSAsExpression', 'TSSatisfiesExpression', 'TSNonNullExpression']);
 
@@ -30,9 +33,17 @@ export async function metaUrlRefusal(
 	const root = parse(source, file);
 	if (!root) return null;
 	const found: Node[] = [];
+	const globs: Node[] = [];
+	const globCallees = new Set<Node>();
 	walk(root, (n) => {
 		if (n.type === 'NewExpression' && isUrlWithMetaBase(n)) found.push(n);
+		// 부르는 꼴이면 부른 식 전체를 알린다. 이 식이 먼저 돌므로 그 안의 import.meta.glob 은 다시 세지 않는다.
+		if (n.type === 'CallExpression' && isImportMetaGlob(n['callee'] as Node)) {
+			globs.push(n);
+			globCallees.add(unwrap(n['callee'] as Node));
+		} else if (n.type === 'MemberExpression' && isImportMetaGlob(n) && !globCallees.has(n)) globs.push(n);
 	});
+	if (globs[0]) return { ref: source.slice(globs[0].start, globs[0].end), why: NO_GLOB };
 	for (const n of found) {
 		const ref = source.slice(n.start, n.end);
 		const values = literalValues((n['arguments'] as Node[])[0]!, source);
@@ -71,6 +82,16 @@ function isImportMetaUrl(node: Node): boolean {
 	const property = n['property'] as Node;
 	const isUrl = n['computed'] ? property.type === 'Literal' && property['value'] === 'url' : property['name'] === 'url';
 	return isUrl && object.type === 'MetaProperty' && (object['meta'] as Node)['name'] === 'import';
+}
+
+// import.meta.glob(import.meta['glob'] 와 glob 으로 시작하는 다른 이름도 본다)
+function isImportMetaGlob(node: Node): boolean {
+	const n = unwrap(node);
+	if (n.type !== 'MemberExpression') return false;
+	const object = unwrap(n['object'] as Node);
+	const property = n['property'] as Node;
+	const name = n['computed'] ? (property.type === 'Literal' ? property['value'] : null) : property['name'];
+	return typeof name === 'string' && name.startsWith('glob') && object.type === 'MetaProperty' && (object['meta'] as Node)['name'] === 'import';
 }
 
 function unwrap(node: Node): Node {

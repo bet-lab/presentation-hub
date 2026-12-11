@@ -14,6 +14,7 @@ import { collectScenes, scanSceneFolders, type SceneFolder, type SceneRoot } fro
 import { cssRefusal } from './css.ts';
 import { metaUrlRefusal } from './meta-url.ts';
 import { isInside, realFile, stripQuery } from './real-path.ts';
+import { stripSourceMapComments } from './source-map.ts';
 
 export class SceneImportError extends Error {
 	override name = 'SceneImportError';
@@ -24,8 +25,16 @@ const RESOLVED_ID = '\0virtual:scenes';
 const SCENE_KIT = '@presentation-hub/scene-kit';
 // Vite가 맨 이름(패키지 이름)으로 보는 꼴과 같다.
 const BARE_RE = /^(?![a-zA-Z]:)[\w@](?!.*:\/\/)/;
-// Vite 의 css 플러그인이 건너뛰는 질의와 같다. ?raw 같은 것은 글을 풀지 않는다.
-const SPECIAL_QUERY_RE = /[?&](?:worker|sharedworker|raw|url)\b/;
+// 장면 스타일에서 건너뛰는 질의. Vite 의 css 플러그인이 건너뛰는 질의(SPECIAL_QUERY_RE)와 같아, 이 질의의 CSS 는
+// css 플러그인이 url()·@import 를 풀지 않는다.
+const CSS_SKIP_QUERY_RE = /[?&](?:worker|sharedworker|raw|url)\b/;
+// 장면 코드에서 건너뛰는 질의. Vite 가 그 파일을 JS 로 묶지 않고 다른 것으로 바꾸는 꼴만 건너뛴다. Vite 의 worker 로더
+// (workerOrSharedWorkerRE)와 asset 로더(rawRE·urlRE)가 알아보는 정확한 꼴이다. ?worker-x·?raw.x 처럼 비슷하기만 한
+// 질의는 Vite 가 보통 JS 로 묶으므로(그 안의 new URL(…, import.meta.url) 도 풀린다) 건너뛰지 않고 본다.
+const SCRIPT_SKIP_QUERY_RE = /[?&](?:worker|sharedworker|raw|url)(?:&|$)/;
+// 다른 플러그인이 그 id 의 코드를 직접 내는 질의. 원본 맵 주석을 지울 때 이 id 는 건드리지 않는다. Vite 의 worker·asset
+// 로더(위의 정확한 꼴)와 vite-plugin-svelte 의 가상 모듈(?svelte&type=style 등)이다.
+const LOADED_BY_OTHERS_RE = /[?&](?:worker|sharedworker|raw|url|svelte)(?:&|$)/;
 // new URL(…, import.meta.url) 을 볼 장면 코드
 const SCRIPT_RE = /\.(?:[cm]?[jt]sx?|svelte)$/;
 // 그대로 넘기는 Vite 내부 주소. 머리(/@vite/·/@id/)만 보고 넘기면 '/@vite/../…' 처럼 덱 파일로 풀리는 주소가
@@ -214,9 +223,10 @@ function createScenesPlugin(o: ScenesOptions, inWorker: boolean): Plugin {
 		// 장면 코드(.ts·.js·.svelte)의 new URL(<주소>, import.meta.url) 은 그 장면 폴더 안의 파일만 부른다.
 		// Vite 의 css·asset 플러그인이 풀기 전에 본다(enforce: 'pre').
 		async transform(code, id) {
-			if (id.startsWith('\0') || SPECIAL_QUERY_RE.test(id)) return null;
-			const file = realFile(id);
+			if (id.startsWith('\0')) return null;
 			const css = isCSSRequest(id);
+			if ((css ? CSS_SKIP_QUERY_RE : SCRIPT_SKIP_QUERY_RE).test(id)) return null;
+			const file = realFile(id);
 			if (!css && !SCRIPT_RE.test(file)) return null;
 			const scene = sceneOf(id);
 			if (!scene) return null;
@@ -236,8 +246,24 @@ function createScenesPlugin(o: ScenesOptions, inWorker: boolean): Plugin {
 			return null;
 		},
 
+		// 장면 파일이 단 원본 맵 주석(sourceMappingURL)은 Vite 가 읽기 전에 지운다. Vite 는 파일을 읽으며 그 주석을 따라
+		// 맵 파일을 읽고, 맵이 이름 댄 원본 파일의 글을 내보내는 맵에 넣는다. 그 파일이 장면 밖(decks/ 등)이어도 읽는다
+		// (패키지 밖을 막는 검사는 node_modules 안의 파일에만 건다). 질의가 붙은 id 도 본다(worker 의 첫 파일은
+		// ?worker_file 로 온다). 다른 플러그인이 코드를 내는 질의는 건드리지 않고, 맵 주석이 없는 파일도 Vite 에 맡긴다.
 		load(id) {
 			if (id === RESOLVED_ID) return sceneModule(scenes, dev);
+			if (id.startsWith('\0') || LOADED_BY_OTHERS_RE.test(id)) return null;
+			const file = stripQuery(id);
+			if (!SCRIPT_RE.test(file) && !isCSSRequest(id)) return null;
+			if (!sceneOf(file)) return null;
+			let text: string;
+			try {
+				text = readFileSync(file, 'utf8');
+			} catch {
+				return null;
+			}
+			const code = stripSourceMapComments(text);
+			return code === text ? null : { code, map: null };
 		},
 
 		// 목록에서 빠진 장면의 모듈은 어디서도 부르지 않는 채로 모듈 그래프에 남는다. 그 파일의 알림이 목록을 다시
