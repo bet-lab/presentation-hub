@@ -16,4 +16,10 @@ describe('hash', () => {
 		expect(parseHash('#s=abc&at=-1')).toEqual({ role: 'present', token: 'abc', at: null });
 		expect(parseHash('')).toEqual({ role: 'present', token: null, at: null });
 	});
+
+	// 토큰 없는 발표자 주소는 발표자 보기가 아니다. 토큰이 없으면 이을 발표 화면을 가리지 못한다.
+	it('parses a presenter hash without a token as present with no token', () => {
+		expect(parseHash('#presenter')).toEqual({ role: 'present', token: null, at: null });
+		expect(parseHash('#presenter&s=')).toEqual({ role: 'present', token: null, at: null });
+	});
 });

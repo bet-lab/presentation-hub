@@ -15,22 +15,28 @@ import { promisify } from 'node:util';
 const ELEMENT = 'element-6066-11e4-a52e-4f735466cecf';
 const START_LIMIT_MS = 15_000;
 const QUIT_LIMIT_MS = 5_000;
+// WebDriver 명령 하나에 답을 기다리는 시간. 명령 하나가 기다리는 가장 긴 일은 세션을 열 때 Safari 를 띄우는 것과
+// navigate 의 페이지 불러오기로, 보통 몇 초다. 시험의 스크립트는 모두 바로 값을 돌려주고(execute/sync), 시험이 기다리는
+// 가장 긴 것(발표자 연결을 30 초 동안 보기, 문서가 뜨기를 15 초까지 기다리기)은 짧은 명령을 되풀이하는 것이지 명령 하나가
+// 아니다. 그래서 그보다 넉넉히 60 초로 둔다. 이 시간이 지나도 답이 없으면 Safari 나 드라이버가 멈춘 것으로 보고 실패한다.
+const COMMAND_LIMIT_MS = 60_000;
 // 자동화 전용 Safari 의 명령줄(pgrep -f 의 정규식)
 const AUTOMATION_SAFARI = String.raw`Safari\.app/Contents/MacOS/Safari .*--automation`;
 
 const execFileP = promisify(execFile);
 
 // KeyboardEvent.code 이름을 WebDriver 의 키 값으로 바꾼다. 글자 키(KeyA–KeyZ)는 소문자 글자다.
+// 특수 키의 값은 W3C WebDriver 키 표의 사용자 영역 문자(U+E000–)다. 보이지 않는 글자라 \u 로 적는다.
 const SPECIAL_KEYS: Readonly<Record<string, string>> = {
-	ArrowLeft: '',
-	ArrowUp: '',
-	ArrowRight: '',
-	ArrowDown: '',
-	Home: '',
-	End: '',
-	PageUp: '',
-	PageDown: '',
-	Space: ''
+	ArrowLeft: '\uE012',
+	ArrowUp: '\uE013',
+	ArrowRight: '\uE014',
+	ArrowDown: '\uE015',
+	Home: '\uE011',
+	End: '\uE010',
+	PageUp: '\uE00E',
+	PageDown: '\uE00F',
+	Space: '\uE00D'
 };
 
 function keyValue(code: string): string {
@@ -177,7 +183,8 @@ async function call(base: string, method: string, path: string, body?: unknown):
 	const res = await fetch(base + path, {
 		method,
 		headers: body === undefined ? undefined : { 'content-type': 'application/json' },
-		body: body === undefined ? undefined : JSON.stringify(body)
+		body: body === undefined ? undefined : JSON.stringify(body),
+		signal: AbortSignal.timeout(COMMAND_LIMIT_MS)
 	});
 	const text = await res.text();
 	let parsed: { value?: unknown };
@@ -201,7 +208,8 @@ async function waitReady(base: string, driver: ChildProcess, stderr: () => strin
 		if (driver.exitCode !== null || driver.signalCode !== null || driver.pid === undefined)
 			throw new Error(`safaridriver 가 돌지 않는다(${driver.exitCode ?? driver.signalCode ?? '띄우지 못함'}): ${stderr().trim()}`);
 		try {
-			const res = await fetch(`${base}/status`);
+			// 물음 하나도 시작을 기다리는 남은 시간을 넘기지 않는다.
+			const res = await fetch(`${base}/status`, { signal: AbortSignal.timeout(Math.max(until - Date.now(), 1)) });
 			if (res.ok) return;
 		} catch {
 			// 아직 듣지 않는다

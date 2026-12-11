@@ -14,10 +14,18 @@ export type Link = { send(m: LinkMessage): void; close(): void; readonly open: b
 
 // 발표 화면 쪽. 제안을 받아 포트를 잡고, 둘째 ack 를 받으면 link 를 내준다.
 // 상태는 link.send 로 앱이 보낸다. 마지막으로 보낸 상태를 heartbeatMs 마다 다시 보낸다.
+//
+// 앱이 지킬 것: on.link 에서 곧바로 link.send({ t: 'state', state }) 로 지금 상태를 보낸다. 발표자 보기는 첫 상태를
+// 받아야 열리므로(connectToOpener 의 open), 보내지 않으면 보기가 끝내 열리지 않는다. 상태는 바뀌지 않는 값으로 보낸다
+// (보낼 때마다 새로 만든 평범한 객체나 $state.snapshot 의 결과). 박동이 마지막으로 보낸 그 객체를 그대로 다시 보낸다.
 export function acceptPresenter(
 	win: Window,
 	token: string,
-	on: { link(l: Link): void; message(m: LinkMessage): void },
+	on: {
+		// 연결이 열렸다. 여기서 곧바로 지금 상태를 l.send 로 보낸다(위 '앱이 지킬 것').
+		link(l: Link): void;
+		message(m: LinkMessage): void;
+	},
 	t: Partial<LinkTiming> = {}
 ): () => void {
 	const timing = { ...LINK_TIMING, ...t };
