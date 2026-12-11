@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { lstat, mkdir, mkdtemp, readFile, rename, rm, symlink, writeFile } from 'node:fs/promises';
+import { lstat, mkdir, mkdtemp, readFile, realpath, rename, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { expect, test, type Page } from '@playwright/test';
@@ -96,6 +96,16 @@ async function plantMarker(page: Page): Promise<string> {
 
 const markerOf = (page: Page) => page.evaluate(() => window.__loadMarker);
 
+// 리눅스의 chokidar 는 폴더가 옮겨지거나 지워졌다는 알림을 먼저 내고, 그 안 파일의 unlink 는 100ms 늦게 낸다.
+// 그 사이에 장면 목록이 다시 그려지면 늦은 unlink 는 목록에서 빠진 장면의 파일을 가리킨다. 어느 체제에서든 그
+// 차례를 만들려고 감시자가 낼 알림을 그대로 다시 낸다.
+function lateUnlink(hub: Hub, files: string[]): void {
+	for (const file of files) {
+		hub.server.watcher.emit('unlink', file);
+		hub.server.watcher.emit('all', 'unlink', file);
+	}
+}
+
 // 허브가 서버 기록에 남긴 오류를 모은다.
 function captureErrors(hub: Hub): string[] {
 	const logger = hub.server.config.logger;
@@ -155,6 +165,8 @@ test('follows add, edit, rename and delete without restarting the server', async
 	await writeFile(join(renamed, 'scene.ts'), sceneTs('renamed-card'));
 	await expect(cell(page, 'added-card')).toHaveCount(0, FOLLOW);
 	await expect(cell(page, 'renamed-card')).toContainText('고침', FOLLOW);
+	const oldDir = join(await realpath(scenes), 'added-card');
+	lateUnlink(hub, [join(oldDir, 'scene.ts'), join(oldDir, 'Scene.svelte')]);
 	expect(await markerOf(page)).toBe(marker);
 
 	// 지우기

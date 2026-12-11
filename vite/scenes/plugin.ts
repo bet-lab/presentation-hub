@@ -1,6 +1,6 @@
-import { readFileSync, realpathSync } from 'node:fs';
+import { readFileSync, realpathSync, statSync } from 'node:fs';
 import { isAbsolute, join, relative, sep } from 'node:path';
-import { isCSSRequest, normalizePath, type Logger, type Plugin, type ViteDevServer } from 'vite';
+import { isCSSRequest, normalizePath, type EnvironmentModuleNode, type Logger, type Plugin, type ViteDevServer } from 'vite';
 import { collectScenes, scanSceneFolders, type SceneFolder, type SceneRoot } from './collect.ts';
 import { cssRefusal } from './css.ts';
 import { metaUrlRefusal } from './meta-url.ts';
@@ -49,6 +49,21 @@ function createScenesPlugin(o: ScenesOptions, inWorker: boolean): Plugin {
 		} catch {
 			return dir;
 		}
+	};
+
+	const inRoots = (file: string): boolean => o.roots.some((r) => isInside(r.dir, file) || isInside(realRoot(r.dir), file));
+
+	// 장면 뿌리 밖의 모듈(장면 목록, 페이지)이 import 로 닿는 모듈인가. importer 를 거슬러 올라가며 본다.
+	const reachable = (mod: EnvironmentModuleNode): boolean => {
+		const seen = new Set<EnvironmentModuleNode>();
+		const stack = [mod];
+		for (let m = stack.pop(); m; m = stack.pop()) {
+			if (seen.has(m)) continue;
+			seen.add(m);
+			if (!m.file || !inRoots(m.file)) return true;
+			stack.push(...m.importers);
+		}
+		return false;
 	};
 
 	// importer 가 장면 뿌리 안의 파일이면 그 뿌리와 장면 id 를 돌려준다.
@@ -163,13 +178,23 @@ function createScenesPlugin(o: ScenesOptions, inWorker: boolean): Plugin {
 			if (id === RESOLVED_ID) return sceneModule(scenes, dev);
 		},
 
+		// 목록에서 빠진 장면의 모듈은 어디서도 부르지 않는 채로 모듈 그래프에 남는다. 그 파일의 알림이 목록을 다시
+		// 만든 뒤에 오면 Vite 는 받아 줄 곳 없는 모듈로 보고 페이지를 통째로 다시 불러온다. 리눅스의 chokidar 는
+		// 폴더가 지워졌다는 알림을 먼저 내고 그 안 파일의 알림은 100ms 늦게 내므로, 장면 폴더의 이름을 바꾸거나
+		// 지우면 이 차례가 된다. 페이지가 닿지 않는 모듈은 갱신에서 뺀다. 목록은 watchRoots 가 따로 다시 보낸다.
+		hotUpdate(options) {
+			if (!inRoots(options.file)) return;
+			const live = options.modules.filter(reachable);
+			return live.length === options.modules.length ? undefined : live;
+		},
+
 		configureServer(server) {
 			const current = () => scenes;
 			const replace = (next: SceneFolder[]) => {
 				scenes = next;
 				reloadSceneList(server);
 			};
-			watchRoots(server, o.roots, realRoot, current, replace);
+			watchRoots(server, o.roots, inRoots, current, replace);
 		}
 	};
 }
@@ -191,23 +216,60 @@ function sceneModule(list: SceneFolder[], dev: boolean): string {
 	return `export const scenes = [\n${rows.join(',\n')}\n];\n`;
 }
 
+// chokidar 는 fs.watch 로 볼 때(리눅스의 inotify 등) 한 파일의 change 를 알린 뒤 50ms 안에 온 change 를 버리고,
+// 나중에도 알리지 않는다. 그 사이에 같은 파일을 다시 쓰면(저장한 뒤 곧바로 서식을 맞추는 편집기 등) 나중 내용이
+// 개발 서버에 닿지 않는다. 그래서 장면 뿌리 안 파일의 change·add 마다 그 창이 지난 뒤 파일을 다시 보고, 그사이
+// 바뀌었으면 change 를 대신 알린다.
+const RECHECK_MS = 75;
+
+// 파일의 지금 상태. 없거나 볼 수 없으면 null. 타이머 안에서도 부르므로 던지지 않는다(던지면 개발 서버가 죽는다).
+function fileState(file: string): string | null {
+	try {
+		const s = statSync(file, { throwIfNoEntry: false });
+		return s ? `${s.ino}:${s.size}:${s.mtimeMs}:${s.ctimeMs}` : null;
+	} catch {
+		return null;
+	}
+}
+
 // 장면 뿌리 둘을 감시한다. 장면 폴더나 scene.ts·Scene.svelte 가 생기거나 지워지면 목록을 다시 만들고,
 // 장면 파일의 내용이 바뀌면 보통의 HMR에 맡기면서 ph:scene-changed 를 보낸다.
 function watchRoots(
 	server: ViteDevServer,
 	roots: SceneRoot[],
-	realRoot: (dir: string) => string,
+	inRoots: (file: string) => boolean,
 	current: () => SceneFolder[],
 	replace: (next: SceneFolder[]) => void
 ): void {
 	const logger = server.config.logger;
 	const reported = new Set<string>();
-	server.watcher.add(roots.map((r) => r.dir));
+	const watcher = server.watcher;
+	watcher.add(roots.map((r) => r.dir));
 
-	server.watcher.on('all', (event, file) => {
-		if (!roots.some((r) => isInside(r.dir, file) || isInside(realRoot(r.dir), file))) return;
+	// 파일마다 하나의 다시 보기만 둔다. 새 알림이 오면 그때부터 다시 잰다.
+	const rechecks = new Map<string, ReturnType<typeof setTimeout>>();
+	const recheck = (file: string) => {
+		clearTimeout(rechecks.get(file));
+		const seen = fileState(file);
+		const timer = setTimeout(() => {
+			rechecks.delete(file);
+			// 닫힌 감시자로는 알리지 않는다(chokidar 는 close 를 부르면 closed 를 바로 세운다).
+			if ((watcher as { closed?: boolean }).closed) return;
+			const now = fileState(file);
+			if (now === null || now === seen) return;
+			// chokidar 가 알리는 꼴 그대로: 그 이벤트와 'all'
+			watcher.emit('change', file);
+			watcher.emit('all', 'change', file);
+		}, RECHECK_MS);
+		timer.unref();
+		rechecks.set(file, timer);
+	};
+
+	watcher.on('all', (event, file) => {
+		if (!inRoots(file)) return;
 		// 감시자 안에서 던지면 개발 서버가 죽는다. 훑기가 실패하면 알리고 지금 목록을 유지한다.
 		try {
+			if (event === 'change' || event === 'add') recheck(file);
 			const next = settleDuplicates(roots, current(), logger, reported);
 			if (!sameList(current(), next)) replace(next);
 

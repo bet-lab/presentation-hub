@@ -5,6 +5,8 @@ import { setTimeout as sleep } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
 import { createServer, type ViteDevServer } from 'vite';
 
+type DepsOptimizer = NonNullable<ViteDevServer['environments'][string]['depsOptimizer']>;
+
 const HUB_ROOT = fileURLToPath(new URL('../../', import.meta.url));
 const MODULES = join(HUB_ROOT, 'node_modules');
 const START_LOCK = join(MODULES, '.hub-start.lock');
@@ -18,6 +20,8 @@ const STALE_LOCK_MS = 15_000;
 // 잠금을 기다리는 시간. 허브를 띄우는 시험 도구의 제한 시간(vitest.config.ts 의 integration hookTimeout,
 // playwright.config.ts 의 timeout)이 이보다 길어야 한다.
 const LOCK_WAIT_MS = 30_000;
+// 닫기 전에 의존성 최적화가 끝나기를 기다리는 시간의 상한. 보통은 1~2 초 안에 끝난다.
+const SETTLE_MS = 30_000;
 
 export type Hub = {
 	url: string;
@@ -102,7 +106,7 @@ async function launch(o: { content?: string }, mine: number): Promise<Hub> {
 				if (!local) throw new Error('허브 서버 주소를 얻지 못했다');
 				return { server: s, url: local };
 			} catch (e) {
-				await s.close();
+				await closeServer(s);
 				throw e;
 			}
 		}));
@@ -120,7 +124,7 @@ async function launch(o: { content?: string }, mine: number): Promise<Hub> {
 			(closed ??= (async () => {
 				open.delete(hub);
 				try {
-					await server.close();
+					await closeServer(server);
 				} finally {
 					await release();
 				}
@@ -128,6 +132,33 @@ async function launch(o: { content?: string }, mine: number): Promise<Hub> {
 	};
 	open.add(hub);
 	return hub;
+}
+
+// Vite 의 의존성 최적화는 서버가 뜬 뒤 뒤에서 돌며, 묶은 파일을 캐시 폴더의 deps_temp_* 에 쓴다. server.close() 는
+// 진행 중인 묶음에 취소를 걸 뿐 쓰기가 끝나기를 기다리지 않고, 닫는 사이에 훑기가 끝나 새로 시작한 묶음은 취소하지도
+// 않는다. 그래서 막 띄운 허브를 바로 닫으면 닫은 뒤에도 캐시에 파일이 써져, 지운 캐시 폴더가 되살아나거나 지우는 중에
+// ENOTEMPTY 가 난다(느린 기계에서 잘 드러난다). 닫기 전에 환경마다 진행 중인 최적화가 끝나기를 기다린다.
+async function closeServer(server: ViteDevServer): Promise<void> {
+	// 기다림이 실패해도 서버는 닫는다.
+	const settled = Promise.all(Object.values(server.environments).map((env) => settleOptimizer(env.depsOptimizer))).catch(() => {});
+	await Promise.race([settled, sleep(SETTLE_MS, undefined, { ref: false })]);
+	await server.close();
+}
+
+// 훑기가 끝나고, 찾은 의존성마다 걸린 처리(processing)가 모두 끝날 때까지 기다린다. 처리는 묶은 파일을 쓰고 캐시에
+// 옮긴 뒤에 끝난다. 기다리는 사이에 새 의존성이 생기면 그것도 기다린다.
+async function settleOptimizer(optimizer: DepsOptimizer | undefined): Promise<void> {
+	if (!optimizer) return;
+	const awaited = new Set<Promise<void>>();
+	for (;;) {
+		await optimizer.scanProcessing;
+		const pending = Object.values(optimizer.metadata.discovered).flatMap((dep) =>
+			dep.processing && !awaited.has(dep.processing) ? [dep.processing] : []
+		);
+		if (pending.length === 0) return;
+		for (const p of pending) awaited.add(p);
+		await Promise.all(pending);
+	}
 }
 
 // SvelteKit 은 개발 서버가 뜰 때 .svelte-kit/types/route_meta_data.json 을 읽고 잠금 없이 다시 쓴다.
