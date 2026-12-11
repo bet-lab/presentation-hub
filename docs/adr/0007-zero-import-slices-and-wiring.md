@@ -52,7 +52,7 @@ src/
 | 단계 | 슬라이스 |
 | --- | --- |
 | 1 | `scene-catalog`(장면 탐색과 목록), `stage-build`(플레이어와 장면 빌드), `bake`(단일 HTML 조립), `presenter-link`(두 창 통신 프로토콜) |
-| 2 | `timeline`(정지 지점과 기준 시각), `playback`(재생 상태 전이), `stage`(장면 mount, 준비 신호, 전환), `deck-catalog`(덱 목록과 열기) |
+| 2 | `timeline`(정지 지점과 기준 시각), `playback`(재생 상태 전이), `stage`(장면 mount, 준비 신호, 전환), `deck-catalog`(덱 목록과 열기), `workspaces`(작업 공간 목록, 시작, 버리기, [ADR-0015](0015-workspaces-and-data-homes.md)) |
 | 3 | `content-landing`(반영과 동기화), `media`, `references`, `taste`(세트와 취향 진술), `themes` |
 | 4~7 | `presenter-view`, `capture`(썸네일과 PDF), `deck-editing`(편집 연산, 쓰기 검증, 편집기 화면), `requests` |
 
@@ -100,7 +100,7 @@ src/
 
 - 같은 개념(덱 id, 구간 id, 진행도)을 슬라이스마다 따로 정의한다. 값 클래스와 parser가 중복된다.
 - 덱 파일을 여러 슬라이스가 각자 parse하므로, 한 슬라이스는 받아들인 덱을 다른 슬라이스가 거절할 위험이 있다. 계약 테스트와 "쓰기 검증은 한 슬라이스만 소유한다"는 규칙으로 막는다.
-- 슬라이스가 17개라 `index.ts`, `ports.ts` 같은 보일러플레이트가 늘어난다.
+- 슬라이스가 18개라 `index.ts`, `ports.ts` 같은 보일러플레이트가 늘어난다.
 - 배선 파일에 분기를 둘 수 없으므로, HTTP 응답 코드 매핑 같은 분기는 모두 슬라이스의 핸들러로 들어간다.
 
 ## 대안
