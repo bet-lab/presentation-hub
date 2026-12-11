@@ -42,6 +42,7 @@ Vite 플러그인(`vite/scenes/plugin.ts`)이 두 뿌리를 훑어 `virtual:scen
   이름을 계산하는 `import()` 는 쓰지 않는다. 장면 스타일의 `url()`·`@import` 와 `new URL(…, import.meta.url)` 는 그 장면 폴더 안의 파일만 가리킨다.
   편집할 때는 lint 가 알리고, 실제로는 플러그인이 `장면 import 거절:` 오류로 막는다.
 - **금지.** 장면은 `fetch`·`XMLHttpRequest` 를 쓰지 않고, `Math.random` 을 쓰지 않는다(같은 입력이 같은 화면을 내야 한다).
+- **넘김 키와 상대 단위.** 장면은 넘김 키를 처리하지 않고, `vw`·`vh`·`rem`·`em` 을 쓰지 않는다. 지켜야 하는 규칙이지만 아직 기계 검사는 없다(2단계 `check:scenes` 가 더한다).
 
 ## 명령
 
