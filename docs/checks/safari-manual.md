@@ -12,7 +12,7 @@
 
 1. 판을 읽는다. 터미널에서 `sw_vers -productVersion` 이 macOS 판, `defaults read /Applications/Safari.app/Contents/Info CFBundleShortVersionString` 이 Safari 판이다.
 2. Safari 설정 > 고급에서 "웹 개발자를 위한 기능 보기"를 켠다. 메뉴 막대에 개발자용 메뉴가 생긴다.
-3. 리포 뿌리에서 탐침을 굽는다. 폴더 자리에는 리포 밖 폴더를 준다(예: 바탕화면의 새 폴더). Node는 리포의 `.node-version` 이 정한 24 판으로 돌린다. 먼저 `node --version` 이 `v24.` 로 시작하는지 본다.
+3. 리포 뿌리에서 탐침을 굽는다. 폴더 자리에는 리포 밖 폴더를 준다(예: 바탕화면의 새 폴더). 이 스크립트는 TypeScript 파일을 Node로 바로 돌리므로 Node 22.18 이상이 필요하다(리포의 `.node-version` 은 24). 먼저 `node --version` 이 22.18 이상인지 본다.
 
    ```sh
    node --version
