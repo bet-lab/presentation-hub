@@ -392,6 +392,19 @@ describe('refusals', () => {
 		expect(await exists(o.outDir)).toBe(false);
 	});
 
+	// 선언된 패키지 이름 뒤에 .. 마디를 달면 exports 가 없는 패키지(pngjs)는 그 패키지 밖의 허브 파일로 풀린다.
+	// 막지 않으면 허브 뿌리의 파일이 구운 파일에 글 그대로 들어간다.
+	it('refuses a declared package import that climbs out of the package and writes nothing', async () => {
+		await writeScene('probe-bake-climb', {
+			'Scene.svelte': "<script lang=\"ts\">\n\timport text from 'pngjs/../../AGENTS.md?raw';\n</script>\n\n<p>{text}</p>\n"
+		});
+		const o = options({ sceneIds: ['probe-bake-climb'], mediaRefs: [] });
+		const err = await caught(bake(o));
+		expect(sceneRejection(err), String(err)).toContain('장면 import 거절: probe-bake-climb: pngjs/../../AGENTS.md?raw');
+		expect(await exists(o.outDir)).toBe(false);
+		expect(await readdir(outParent)).toEqual([]);
+	});
+
 	it('fails with BakeMediaError.notInManifest when a reference is not in the media list', async () => {
 		const missing = `media:${'0'.repeat(64)}` as MediaRef;
 		const err = await caught(bake(options({ mediaRefs: [...MEDIA_REFS, { ref: missing, pixels: false }] })));

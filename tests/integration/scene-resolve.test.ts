@@ -16,7 +16,19 @@ const REJECTED: [string, string | null][] = [
 	["import { defineScene } from '#lib/scene-kit/index.ts'", '허브 내부 이름(#)'],
 	["import { page } from '$app/state'", null], // dev 에서는 별칭이 바꾼 절대 경로로 들어온다
 	["import { x } from 'left-pad-not-installed'", '선언된 패키지가 아니다'], // 허브 package.json 에 없는 이름
-	["import { scenes } from 'virtual:scenes'", '장면 목록(virtual:scenes)'] // 허브의 장면 목록
+	["import { scenes } from 'virtual:scenes'", '장면 목록(virtual:scenes)'], // 허브의 장면 목록
+	// 선언된 패키지 이름 뒤의 . 이나 .. 마디. exports 가 없는 패키지는 그 패키지 밖의 허브 파일로 풀린다.
+	["import { x } from 'pngjs/../../examples/content/decks/demo/deck.json'", '. 이나 .. 마디'],
+	["import { x } from 'pngjs/../../AGENTS.md?raw'", '. 이나 .. 마디'],
+	["import { x } from 'globals/../../src/lib/server/media/manifest.ts'", '. 이나 .. 마디'],
+	["import { x } from 'pngjs/./package.json?raw'", '. 이나 .. 마디'] // 패키지 안으로 풀리지만 . 마디다
+];
+
+// 선언된 패키지 안의 깊은 경로는 풀린다. [이름, 탐침, 풀린 모듈의 id 가 맞을 꼴]
+const ALLOWED: [string, Probe, RegExp][] = [
+	['svelte/easing', { line: "import { cubicOut } from 'svelte/easing'", markup: '<p>{cubicOut(0.5)}</p>' }, /easing/],
+	// exports 가 없는 패키지 안의 파일
+	['pngjs/package.json?raw', { line: "import pkg from 'pngjs/package.json?raw'", markup: '<p>{pkg.length}</p>' }, /pngjs[/\\]package\.json/]
 ];
 
 // 장면 스타일이 장면 폴더 밖을 부른다. 장면 폴더에서 ../../ 는 내용 뿌리다.
@@ -216,11 +228,27 @@ describe.each(['build', 'dev'] as const)('%s', (path) => {
 		} else {
 			const svelteCode = (await hub!.server.transformRequest(`/@fs${card}/Scene.svelte`))?.code ?? '';
 			expect(svelteCode).toContain('/src/lib/scene-kit/index.ts');
-			expect(svelteCode).toMatch(/valibot/);
+			// 개발 서버는 valibot 을 Vite 가 미리 묶은 의존성 캐시(deps)의 파일로 푼다. 패키지 폴더 밖이지만 받는다.
+			expect(svelteCode).toMatch(/\/deps\/valibot\.js/);
 			const defCode = (await hub!.server.transformRequest(`/@fs${card}/scene.ts`))?.code ?? '';
 			expect(defCode).toContain('/src/lib/scene-kit/index.ts');
 		}
 	});
+
+	it.each(ALLOWED.map(([name, p, form], i) => [name, p, form, i] as const))(
+		'resolves the deep package import %s',
+		async (_name, p, form, i) => {
+			await withProbe(`probe-${path}-deep-${i}`, p, async (scene) => {
+				if (path === 'build') {
+					const out = await buildWith({ content, scenes: true, code: ALL_SCENES });
+					expect(moduleIds(out).some((id) => form.test(id))).toBe(true);
+				} else {
+					const code = (await hub!.server.transformRequest(`/@fs${scene}`))?.code ?? '';
+					expect(code).toMatch(form);
+				}
+			});
+		}
+	);
 
 	it.each(REJECTED.map(([line, why], i) => [line, why, i] as const))('rejects %s with the plugin error', async (line, why, i) => {
 		await withProbe(`probe-${path}-${i}`, { line }, async (scene) => {

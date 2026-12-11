@@ -66,6 +66,15 @@ function createScenesPlugin(o: ScenesOptions, inWorker: boolean): Plugin {
 		}
 	};
 
+	// 선언된 패키지의 실제 폴더. pnpm 은 직접 의존성을 허브의 node_modules/<이름> 에 링크로 둔다. 없으면 null.
+	const packageDir = (pkg: string): string | null => {
+		try {
+			return realpathSync(join(o.hubRoot, 'node_modules', pkg));
+		} catch {
+			return null;
+		}
+	};
+
 	const inRoots = (file: string): boolean => o.roots.some((r) => isInside(r.dir, file) || isInside(realRoot(r.dir), file));
 
 	// 파일이 든 목록의 장면 폴더. 목록의 폴더는 실제 경로다.
@@ -166,17 +175,29 @@ function createScenesPlugin(o: ScenesOptions, inWorker: boolean): Plugin {
 			if (id.startsWith('/@fs/')) reject('/@fs/ 주소는 부르지 않는다');
 			if (id.startsWith('/@vite/') || id.startsWith('/@id/')) reject('Vite 내부 주소(/@vite/·/@id/)는 부르지 않는다');
 
-			// 3. 맨 이름은 허브 package.json 에 선언된 패키지여야 하고, 허브 뿌리에서 푼다.
+			// 3. 맨 이름은 허브 package.json 에 선언된 패키지여야 하고, 허브 뿌리에서 푼다. 풀린 실제 경로는 그 패키지의
+			//    실제 폴더 안이어야 한다(scene-kit 은 src/lib/scene-kit). exports 가 없는 패키지는 'pngjs/../../AGENTS.md'
+			//    처럼 그 패키지 밖의 허브 파일로 풀리고, 굽기에는 fs.deny 가 없어 그 파일이 구운 파일에 들어간다. 그래서
+			//    패키지 이름 뒤의 경로에 . 이나 .. 마디가 있으면 풀기 전에 막고, 풀린 경로도 패키지 폴더로 묶는다.
 			const pkg = packageName(id);
 			if (pkg !== null) {
 				if (!declared.has(pkg)) reject('허브 package.json 에 선언된 패키지가 아니다');
+				if (subPathSegments(id, pkg).some((s) => s === '.' || s === '..'))
+					reject('패키지 이름 뒤의 경로에 . 이나 .. 마디를 쓰지 않는다');
 				const resolved = await resolveFrom(hubPackage);
 				if (!resolved) return reject('허브 뿌리에서 풀리지 않는다');
 				// 서버 쪽에서 바깥 모듈로 남긴 패키지는 경로 없이 이름으로 온다.
 				if (resolved.external && !isAbsolute(stripQuery(resolved.id))) return resolved;
 				const real = realFile(resolved.id);
 				if (!isInside(o.hubRoot, real)) reject(`허브 뿌리 밖으로 풀렸다: ${real}`);
-				if (pkg === SCENE_KIT && !isInside(sceneKitDir, real)) reject(`src/lib/scene-kit 밖으로 풀렸다: ${real}`);
+				if (pkg === SCENE_KIT) {
+					if (!isInside(sceneKitDir, real)) reject(`src/lib/scene-kit 밖으로 풀렸다: ${real}`);
+				} else {
+					// 개발 서버는 맨 이름을 Vite 가 미리 묶은 의존성 캐시의 파일로 풀기도 한다. 그 캐시는 개발 서버에서만 받는다.
+					const home = packageDir(pkg);
+					const inPackage = home !== null && isInside(home, real);
+					if (!inPackage && !(dev && isInside(depsDir(this.environment), real))) reject(`패키지 ${pkg} 의 폴더 밖으로 풀렸다: ${real}`);
+				}
 				return resolved;
 			}
 
@@ -413,6 +434,16 @@ function declaredPackages(packageJson: string): Set<string> {
 		devDependencies?: Record<string, string>;
 	};
 	return new Set([...Object.keys(pkg.dependencies ?? {}), ...Object.keys(pkg.devDependencies ?? {})]);
+}
+
+// 맨 이름에서 패키지 이름 뒤의 경로 마디. 질의는 뗀다.
+function subPathSegments(id: string, pkg: string): string[] {
+	return stripQuery(id).split('/').slice(pkg.split('/').length);
+}
+
+// Vite 가 미리 묶은 의존성을 두는 폴더의 실제 경로. Vite 의 getDepsCacheDir 와 같게 환경마다 정한다.
+function depsDir(env: { name: string; config: { cacheDir: string } }): string {
+	return realFile(join(env.config.cacheDir, env.name === 'client' ? 'deps' : `deps_${env.name}`));
 }
 
 // 맨 이름이면 패키지 이름('@scope/name' 또는 'name')을, 아니면 null 을 돌려준다.
