@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { lstat, mkdir, mkdtemp, readFile, realpath, rename, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { expect, test, type Page } from '@playwright/test';
 import { copyFixtureContent } from '../helpers/content.ts';
 import { closeAllHubs, startHub, type Hub } from '../helpers/hub.ts';
@@ -118,6 +118,19 @@ function importingSceneSvelte(from: string): string {
 }
 
 const wordTs = (word: string) => `export const word = '${word}';\n`;
+
+// 다른 컴포넌트를 그리는 장면. from 은 Scene.svelte 가 그 컴포넌트를 부르는 상대 경로다.
+function componentSceneSvelte(from: string): string {
+	return (
+		'<script lang="ts">\n' +
+		"\timport type { SceneComponentProps } from '@presentation-hub/scene-kit';\n" +
+		`\timport Word from '${from}';\n\n` +
+		'\tlet { move, ready }: SceneComponentProps = $props();\n\n' +
+		'\t$effect(() => ready(move));\n' +
+		'</script>\n\n' +
+		'<Word />\n'
+	);
+}
 
 // 장면 폴더 하나를 만든다. 쓰는 차례는 scene.ts, Scene.svelte 다.
 async function writeScene(dir: string, id: string, words: string): Promise<void> {
@@ -358,6 +371,122 @@ test('a listed scene follows an edit to a shared file it imports from outside it
 	expect(await markerOf(page)).toBe(marker);
 	expect(hub.restarts()).toBe(0);
 });
+
+// 공용 파일이 깨지면 그것을 부르는 장면의 칸이 장면 파일이 깨졌을 때처럼 실패를 알리고, 고치면 다시 불러오지 않고 돌아온다.
+// 공용 파일은 모듈(.ts)과 컴포넌트(.svelte) 두 가지로 본다.
+type SharedKind = { kind: string; file: string; good: (w: string) => string; broken: string; scene: (from: string) => string };
+const SHARED_KINDS: SharedKind[] = [
+	{ kind: 'module', file: 'word.ts', good: wordTs, broken: 'export const word = ;\n', scene: importingSceneSvelte },
+	{ kind: 'component', file: 'Word.svelte', good: (w) => `<p>${w}</p>\n`, broken: '<p>{</p>\n', scene: componentSceneSvelte }
+];
+
+// 공용 폴더에 file 을 body 로 만들고, 그것을 부르는 shared-card 장면을 만든다. 공용 파일의 경로를 돌려준다.
+async function sharedScene(content: string, k: SharedKind, body: string): Promise<string> {
+	const shared = await sharedFolder(content);
+	const dir = await claim(join(content, 'scenes', 'shared-card'));
+	await writeFile(join(shared, k.file), body, { flag: 'wx' });
+	await mkdir(dir);
+	await writeFile(join(dir, 'scene.ts'), sceneTs('shared-card'), { flag: 'wx' });
+	await writeFile(join(dir, 'Scene.svelte'), k.scene(`../${SHARED}/${k.file}`), { flag: 'wx' });
+	return join(shared, k.file);
+}
+
+for (const k of SHARED_KINDS) {
+	test(`a shared ${k.kind} a listed scene imports, broken while open, fails that cell and recovers when fixed`, async ({ page }) => {
+		const content = await fixtureContent();
+		const file = await sharedScene(content, k, k.good('SHARED-1'));
+		const hub = await hubFor(content);
+
+		await openScenes(page, hub);
+		await expect(cell(page, 'shared-card')).toContainText('SHARED-1', FOLLOW);
+		const marker = await plantMarker(page);
+
+		await writeFile(file, k.broken);
+		await expect(cell(page, 'shared-card')).toContainText('장면을 그리지 못했습니다: shared-card', FOLLOW);
+		await expect(cell(page, 'shared-card')).toHaveAttribute('data-status', 'failed');
+		await expect(cell(page, 'title')).toContainText('발표 허브');
+
+		await writeFile(file, k.good('SHARED-FIXED'));
+		await expect(cell(page, 'shared-card')).toContainText('SHARED-FIXED', FOLLOW);
+		await expect(cell(page, 'shared-card')).toHaveAttribute('data-status', 'ready');
+		await expect(cell(page, 'shared-card')).not.toContainText('장면을 그리지 못했습니다');
+		expect(await markerOf(page)).toBe(marker);
+		expect(hub.restarts()).toBe(0);
+	});
+
+	test(`a scene opened while a shared ${k.kind} it imports is broken fails, and recovers without a reload when fixed`, async ({ page }) => {
+		const content = await fixtureContent();
+		const file = await sharedScene(content, k, k.broken);
+		const hub = await hubFor(content);
+
+		await openScenes(page, hub);
+		await expect(cell(page, 'shared-card')).toContainText('장면을 그리지 못했습니다: shared-card', FOLLOW);
+		await expect(cell(page, 'shared-card')).toHaveAttribute('data-status', 'failed');
+		await expect(cell(page, 'title')).toContainText('발표 허브');
+		const marker = await plantMarker(page);
+
+		await writeFile(file, k.good('SHARED-FIXED'));
+		await expect(cell(page, 'shared-card')).toContainText('SHARED-FIXED', FOLLOW);
+		await expect(cell(page, 'shared-card')).toHaveAttribute('data-status', 'ready');
+		expect(await markerOf(page)).toBe(marker);
+		expect(hub.restarts()).toBe(0);
+	});
+}
+
+// 공용 컴포넌트가 부르는 파일이 깨져 실패한 칸을, 그 파일 대신 컴포넌트를 고쳐 되살린다. 다시 불러오는 칸이 받는 장면
+// 코드는 컴포넌트를 새 주소로 불러야 한다. 깨졌을 때의 주소는 브라우저가 실패로 기억한다.
+test("a cell failed by a shared component's import recovers when the component is fixed", async ({ page }) => {
+	const content = await fixtureContent();
+	const component = SHARED_KINDS.find((k) => k.kind === 'component')!;
+	const word = await sharedScene(content, component, "<script lang=\"ts\">\n\timport { word } from './dep.ts';\n</script>\n\n<p>{word}</p>\n");
+	const dep = join(dirname(word), 'dep.ts');
+	await writeFile(dep, wordTs('SHARED-1'), { flag: 'wx' });
+	const hub = await hubFor(content);
+
+	await openScenes(page, hub);
+	await expect(cell(page, 'shared-card')).toContainText('SHARED-1', FOLLOW);
+	const marker = await plantMarker(page);
+
+	await writeFile(dep, 'export const word = ;\n');
+	await expect(cell(page, 'shared-card')).toContainText('장면을 그리지 못했습니다: shared-card', FOLLOW);
+	await expect(cell(page, 'shared-card')).toHaveAttribute('data-status', 'failed');
+
+	await writeFile(word, component.good('SHARED-FIXED'));
+	await expect(cell(page, 'shared-card')).toContainText('SHARED-FIXED', FOLLOW);
+	await expect(cell(page, 'shared-card')).toHaveAttribute('data-status', 'ready');
+	expect(await markerOf(page)).toBe(marker);
+	expect(hub.restarts()).toBe(0);
+});
+
+// worker 만 부르는 공용 파일이 깨져도 그 장면의 칸이 실패를 알린다. worker 코드를 고치면 페이지를 다시 불러와도 된다.
+// 서버가 깨진 것을 아는 파일(여기서는 .ts)이어야 한다. 서버는 .js 를 컴파일하지 않으므로 .js 의 문법 오류는 브라우저의
+// worker 안에서만 드러난다(장면 폴더 안의 파일도 같다).
+for (const form of ['new URL', '?worker'] as const) {
+	test(`a shared file only a listed scene's worker imports, broken while open, fails that cell (${form})`, async ({ page }) => {
+		const content = await fixtureContent();
+		const dir = await claim(join(content, 'scenes', 'worker-card'));
+		const shared = await sharedFolder(content);
+		const saidFrom = `../${SHARED}/said.ts`;
+		await mkdir(dir);
+		await writeFile(join(dir, 'w.js'), workerJs('W1', saidFrom), { flag: 'wx' });
+		await writeFile(join(shared, 'said.ts'), saidJs('S1'), { flag: 'wx' });
+		await writeFile(join(dir, 'scene.ts'), sceneTs('worker-card'), { flag: 'wx' });
+		await writeFile(join(dir, 'Scene.svelte'), workerSceneSvelte(form), { flag: 'wx' });
+		const hub = await hubFor(content);
+
+		await openScenes(page, hub);
+		await expect(cell(page, 'worker-card')).toContainText('W1:S1', FOLLOW);
+
+		await writeFile(join(shared, 'said.ts'), 'export const said: string = ;\n');
+		await expect(cell(page, 'worker-card')).toContainText('장면을 그리지 못했습니다: worker-card', FOLLOW);
+		await expect(cell(page, 'worker-card')).toHaveAttribute('data-status', 'failed');
+
+		await writeFile(join(shared, 'said.ts'), saidJs('S3'));
+		await expect(cell(page, 'worker-card')).toContainText('W1:S3', FOLLOW);
+		await expect(cell(page, 'worker-card')).toHaveAttribute('data-status', 'ready');
+		expect(hub.restarts()).toBe(0);
+	});
+}
 
 // 목록에 있는 장면이 아직 부르는 파일을 지우면 그 장면의 칸이 실패를 알린다. 파일이 장면 폴더 안이든 공용 폴더든 같다.
 const HELPER_PLACES: { place: 'own' | 'shared'; label: string }[] = [

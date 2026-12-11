@@ -1,7 +1,15 @@
 import { readFileSync, realpathSync, statSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { isAbsolute, join, posix, relative, sep } from 'node:path';
-import { isCSSRequest, normalizePath, type EnvironmentModuleNode, type Logger, type Plugin, type ViteDevServer } from 'vite';
+import {
+	isCSSRequest,
+	normalizePath,
+	type EnvironmentModuleNode,
+	type ErrorPayload,
+	type Logger,
+	type Plugin,
+	type ViteDevServer
+} from 'vite';
 import { collectScenes, scanSceneFolders, type SceneFolder, type SceneRoot } from './collect.ts';
 import { cssRefusal } from './css.ts';
 import { metaUrlRefusal } from './meta-url.ts';
@@ -57,8 +65,28 @@ function createScenesPlugin(o: ScenesOptions, inWorker: boolean): Plugin {
 
 	const inRoots = (file: string): boolean => o.roots.some((r) => isInside(r.dir, file) || isInside(realRoot(r.dir), file));
 
-	// 장면 뿌리 안이지만 지금 목록의 어느 장면 폴더에도 들지 않는 파일인가. 목록의 폴더는 실제 경로다.
-	const unlisted = (file: string): boolean => inRoots(file) && !scenes.some((s) => isInside(s.dir, realFile(file)));
+	// 파일이 든 목록의 장면 폴더. 목록의 폴더는 실제 경로다.
+	const sceneAt = (file: string): SceneFolder | undefined => scenes.find((s) => isInside(s.dir, realFile(file)));
+
+	// 장면 뿌리 안이지만 지금 목록의 어느 장면 폴더에도 들지 않는 파일인가.
+	const unlisted = (file: string): boolean => inRoots(file) && !sceneAt(file);
+
+	// 모듈들을 부르는 목록의 장면 id. importer 를 거슬러 올라가며 목록의 장면 폴더 안의 모듈을 찾는다(그 모듈 자신도 센다).
+	// 장면 뿌리 밖의 모듈(허브 쪽)에서는 더 올라가지 않는다. worker 가 부르는 파일은 장면 폴더 안의 worker 첫 파일로 닿는다.
+	const scenesUsing = (start: Iterable<EnvironmentModuleNode>): Set<string> => {
+		const ids = new Set<string>();
+		const seen = new Set<EnvironmentModuleNode>();
+		const stack = [...start];
+		for (let m = stack.pop(); m; m = stack.pop()) {
+			if (seen.has(m)) continue;
+			seen.add(m);
+			if (!m.file || !inRoots(m.file)) continue;
+			const scene = sceneAt(m.file);
+			if (scene) ids.add(scene.id);
+			stack.push(...m.importers);
+		}
+		return ids;
+	};
 
 	// 모듈에서 importer 를 거슬러 올라가 살아 있는 모듈에 닿는가(그 모듈 자신도 센다). 살아 있는 모듈은 파일이 없거나
 	// (가상 모듈), 장면 뿌리 밖이거나, 목록의 장면 폴더 안의 것이다. 장면 뿌리 안의 공용 파일은 그것을 부르는 장면으로,
@@ -196,11 +224,25 @@ function createScenesPlugin(o: ScenesOptions, inWorker: boolean): Plugin {
 		hotUpdate(options) {
 			if (!inRoots(options.file)) return;
 			const kept = options.modules.filter(reachesLive);
+			const graph = this.environment.moduleGraph;
 			// 지운 파일을 부르던 모듈은 Vite 가 변환 결과를 그대로 두고 import 주소만 새로 쓴다(soft invalidation).
 			// 그러면 브라우저는 지워진 파일을 404 로 받고 오류는 어디에도 알려지지 않아, 장면의 칸이 앞 코드로 남는다.
 			// 그 모듈을 다시 변환하게 해 import 를 풀지 못했다는 오류가 vite:error 로 그 장면의 칸에 닿게 한다.
-			if (options.type === 'delete')
-				for (const m of kept) for (const importer of m.importers) this.environment.moduleGraph.invalidateModule(importer);
+			if (options.type === 'delete') for (const m of kept) for (const importer of m.importers) graph.invalidateModule(importer);
+			else if (this.environment.name === 'client') {
+				// 장면 폴더 밖의 파일(공용 파일 등)이 바뀌면 그것을 부르는 장면에도 ph:scene-changed 를 보낸다. 그래야
+				// 그 파일 때문에 실패한 칸이 다시 불러온다. 파일이 든 폴더의 장면에는 watchRoots 가 보낸다.
+				const own = sceneAt(options.file)?.id;
+				const ids = [...scenesUsing(kept)].filter((id) => id !== own);
+				if (ids.length) {
+					// 다시 불러오는 칸이 받는 장면 코드가 이 파일을 새 주소(?t=)로 부르도록, 알리기 전에 이 갱신의 시각을
+					// 매긴다. 앞 주소는 브라우저가 실패로 기억하고 있다. Vite 도 같은 시각을 매기지만 뒤의 hotUpdate 가 다
+					// 끝난 다음이고, .svelte 파일이면 vite-plugin-svelte 의 hotUpdate 가 컴파일을 기다리는 사이에 칸이
+					// 먼저 다시 불러올 수 있다.
+					for (const m of kept) graph.invalidateModule(m, new Set(), options.timestamp, true);
+					for (const id of ids) this.environment.hot.send({ type: 'custom', event: 'ph:scene-changed', data: { id } });
+				}
+			}
 			return kept.length === options.modules.length ? undefined : kept;
 		},
 
@@ -211,6 +253,7 @@ function createScenesPlugin(o: ScenesOptions, inWorker: boolean): Plugin {
 				reloadSceneList(server);
 			};
 			watchRoots(server, o.roots, inRoots, current, replace);
+			tagErrors(server, inRoots, (file) => scenesUsing(server.environments.client.moduleGraph.getModulesByFile(file) ?? []));
 		}
 	};
 }
@@ -339,6 +382,25 @@ function reloadSceneList(server: ViteDevServer): void {
 			);
 		else env.moduleGraph.invalidateModule(mod);
 	}
+}
+
+// 브라우저로 가는 오류 가운데 장면 뿌리 안 파일의 것에, 그 파일을 부르는 목록의 장면 id 를 err.sceneIds 로 붙인다.
+// 장면 폴더 밖의 공용 파일이 깨져도 그것을 부르는 장면의 칸이 실패를 안다(SceneView 의 vite:error). Vite 는 오류를
+// 내보내는 자리에 훅을 두지 않는다. 요청을 변환하다 난 오류와 HMR 을 처리하다 난 오류가 모두 이 채널의 send 로
+// 나가므로 send 를 감싼다. 붙이는 것만 하고 오류 자체는 그대로 보낸다(클라이언트가 없을 때 Vite 가 미뤄 두는 것도 같다).
+function tagErrors(server: ViteDevServer, inRoots: (file: string) => boolean, scenesUsing: (file: string) => Set<string>): void {
+	const hot = server.environments.client.hot;
+	const send = hot.send.bind(hot) as (...args: unknown[]) => void;
+	const isError = (p: unknown): p is ErrorPayload => typeof p === 'object' && p !== null && (p as { type?: unknown }).type === 'error';
+	hot.send = ((...args: unknown[]) => {
+		const [payload] = args;
+		if (isError(payload) && typeof payload.err.id === 'string') {
+			const file = normalizePath(stripQuery(payload.err.id));
+			const sceneIds = inRoots(file) ? [...scenesUsing(file)] : [];
+			if (sceneIds.length) return send({ ...payload, err: { ...payload.err, sceneIds } });
+		}
+		return send(...args);
+	}) as typeof hot.send;
 }
 
 function declaredPackages(packageJson: string): Set<string> {
