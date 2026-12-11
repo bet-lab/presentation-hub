@@ -106,7 +106,8 @@
 				});
 				// seeked 수신기와 프레임 콜백을 먼저 걸고 currentTime 을 정한다.
 				listen(v, 'seeked', () => {
-					// 앞 탐색이 남긴 seeked 는 이 이동의 것이 아니다. 이 이동의 탐색이 끝났을 때는 seeking 이 거짓이다.
+					// 앞 탐색이 남긴 seeked 는 이 이동의 것이 아니다. currentTime 을 정한 때부터 이 탐색이 끝날 때까지 seeking 은
+					// 참이므로 그동안 온 seeked 는 버린다. seeking 이 거짓인 seeked 는 이 탐색이 끝난 뒤의 것이다.
 					if (seeked || v.seeking) return;
 					seeked = true;
 					if (framed) return finish();
@@ -122,7 +123,10 @@
 				v.currentTime = t;
 			};
 
-			if (v.readyState < HTMLMediaElement.HAVE_CURRENT_DATA) listen(v, 'loadeddata', seek);
+			// 아직 첫 프레임이 없으면 loadeddata 를 기다린다. 앞 탐색이 도는 중이면 기다리지 않고 바로 탐색한다. Chrome 은
+			// 탐색하는 동안 readyState 를 HAVE_METADATA 로 낮추는데, loadeddata 는 한 번 불러올 때 한 번만 오기 때문이다.
+			// 새 탐색이 앞 탐색을 대신한다.
+			if (v.readyState < HTMLMediaElement.HAVE_CURRENT_DATA && !v.seeking) listen(v, 'loadeddata', seek);
 			else seek();
 		});
 	}

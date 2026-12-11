@@ -111,6 +111,39 @@ for (const v of ['inline-data', 'inline-blob', 'folder'] as const) {
 	);
 }
 
+// 앞 이동의 탐색이 아직 도는 동안 다음 이동이 오면, 새 탐색이 앞 탐색을 대신하고 다음 이동의 자리에서 끝난다.
+for (const v of ['inline-data', 'inline-blob', 'folder'] as const) {
+	test(
+		`${v}: a move that starts during the previous seek lands on its own stop`,
+		{ tag: v === OBSERVED ? ['@observe'] : [] },
+		async ({ page, context }) => {
+			await context.setOffline(true);
+			await page.goto(docUrl(v));
+			await expect.poll(async () => (await probe(page))?.ready).toBe(true);
+			await expectVideo(page, 'red');
+
+			// 첫 키의 탐색이 시작되면(seeking) 그 이벤트 안에서 다음 키를 보낸다. 두 키를 한 번에 보내면 한 이동으로 묶인다.
+			await page.evaluate(() => {
+				const video = document.querySelector('video')!;
+				video.addEventListener(
+					'seeking',
+					() => {
+						window.__seekOverlap = { seeking: video.seeking, readyState: video.readyState };
+						window.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', code: 'ArrowRight' }));
+					},
+					{ once: true }
+				);
+			});
+			await page.keyboard.press('ArrowRight');
+			await expect.poll(() => probe(page)).toMatchObject({ at: 2, ready: true });
+			// 다음 키는 앞 탐색이 도는 동안 왔다
+			expect(await page.evaluate(() => window.__seekOverlap)).toMatchObject({ seeking: true });
+			await expectVideo(page, 'blue');
+			await expect(page.getByRole('alert')).toHaveCount(0);
+		}
+	);
+}
+
 for (const v of [PICKED, 'folder'] as const) {
 	test(`${v}: presenter opens on KeyP, links over the opener port, and survives reloads`, async ({ page, context }) => {
 		await context.setOffline(true);

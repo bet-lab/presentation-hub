@@ -6,6 +6,8 @@ declare global {
 	interface Window {
 		// 시험이 첫 렌더 뒤 한 번 심는다. 값이 그대로면 그사이 전체 새로고침이 없었다.
 		__loadMarker?: string;
+		// 시험이 앞 탐색 도중 다음 키를 보낸 순간의 영상 상태
+		__seekOverlap?: { seeking: boolean; readyState: number };
 		// 구운 탐침의 발표 화면
 		__probe: {
 			state(): { at: number; ready: boolean; link: 'none' | 'connecting' | 'open'; restart: string };
