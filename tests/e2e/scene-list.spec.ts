@@ -1,0 +1,302 @@
+import { randomUUID } from 'node:crypto';
+import { lstat, mkdir, mkdtemp, readFile, realpath, rename, rm, symlink, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { expect, test, type Page } from '@playwright/test';
+import { copyFixtureContent } from '../helpers/content.ts';
+import { startHub, type Hub } from '../helpers/hub.ts';
+
+// 바깥 변경을 따라가기를 기다리는 시간
+const FOLLOW = { timeout: 10_000 };
+// 겹친 id 를 알리는 서버 오류의 첫머리(vite/scenes/plugin.ts)
+const DUPLICATE_LOG = '장면 id 가 두 곳에 있다: title';
+
+// 시험마다 만든 것을 거꾸로 치운다. 앞 단계가 실패해도 뒤 단계를 마저 돌린다.
+let cleanups: (() => Promise<unknown>)[] = [];
+
+test.afterEach(async () => {
+	const steps = cleanups.toReversed();
+	cleanups = [];
+	let first: unknown;
+	for (const step of steps) {
+		try {
+			await step();
+		} catch (e) {
+			first ??= e;
+		}
+	}
+	if (first) throw first;
+});
+
+async function fixtureContent(): Promise<string> {
+	const content = await copyFixtureContent();
+	cleanups.push(() => content.cleanup());
+	return content.dir;
+}
+
+async function hubFor(content?: string): Promise<Hub> {
+	const hub = await startHub(content === undefined ? {} : { content });
+	cleanups.push(() => hub.close());
+	return hub;
+}
+
+// 내용 폴더는 실제 내용 리포일 수 있다(HUB_TEST_CONTENT). 시험은 없던 경로만 쓰고, 끝나면 그것만 지운다.
+async function claim(path: string): Promise<string> {
+	const found = await lstat(path).then(
+		() => true,
+		() => false
+	);
+	if (found) throw new Error(`시험이 쓸 경로가 이미 있다: ${path}`);
+	cleanups.push(() => rm(path, { recursive: true, force: true }));
+	return path;
+}
+
+function sceneTs(id: string): string {
+	return (
+		"import { defineScene, text } from '@presentation-hub/scene-kit';\n\n" +
+		`export default defineScene({ id: '${id}', version: 1, name: '${id}', kind: 'slide', props: { title: text({ label: '제목' }) } });\n`
+	);
+}
+
+function sceneSvelte(words: string): string {
+	return (
+		'<script lang="ts">\n' +
+		"\timport type { SceneComponentProps } from '@presentation-hub/scene-kit';\n\n" +
+		'\tlet { move, ready }: SceneComponentProps = $props();\n\n' +
+		'\t$effect(() => ready(move));\n' +
+		'</script>\n\n' +
+		`<p>${words}</p>\n`
+	);
+}
+
+// 장면 폴더 하나를 만든다. 쓰는 차례는 scene.ts, Scene.svelte 다.
+async function writeScene(dir: string, id: string, words: string): Promise<void> {
+	await mkdir(dir);
+	await writeFile(join(dir, 'scene.ts'), sceneTs(id));
+	await writeFile(join(dir, 'Scene.svelte'), sceneSvelte(words));
+}
+
+const cell = (page: Page, id: string) => page.locator(`[data-scene-id="${id}"]`);
+
+const listedIds = (page: Page) => page.locator('[data-scene-id]').evaluateAll((els) => els.map((e) => e.getAttribute('data-scene-id')));
+
+async function openScenes(page: Page, hub: Hub): Promise<void> {
+	await page.goto(new URL('/scenes/', hub.url).href);
+}
+
+// 첫 렌더 뒤 창에 무작위 값을 한 번 심는다. 전체 새로고침이 있으면 사라진다.
+async function plantMarker(page: Page): Promise<string> {
+	const marker = randomUUID();
+	await page.evaluate((m) => {
+		window.__loadMarker = m;
+	}, marker);
+	return marker;
+}
+
+const markerOf = (page: Page) => page.evaluate(() => window.__loadMarker);
+
+// 허브가 서버 기록에 남긴 오류를 모은다.
+function captureErrors(hub: Hub): string[] {
+	const logger = hub.server.config.logger;
+	const errors: string[] = [];
+	const error = logger.error.bind(logger);
+	logger.error = (msg, options) => {
+		errors.push(msg);
+		error(msg, options);
+	};
+	return errors;
+}
+
+test('default content lists builtin title and example sample-card', async ({ page }) => {
+	const hub = await hubFor();
+	await openScenes(page, hub);
+	await expect(cell(page, 'title')).toContainText('발표 허브');
+	await expect(cell(page, 'title')).toHaveAttribute('data-origin', 'builtin');
+	await expect(cell(page, 'sample-card')).toContainText('에너지와 공간');
+	await expect(cell(page, 'sample-card')).toHaveAttribute('data-origin', 'content');
+	expect(await listedIds(page)).toEqual(['sample-card', 'title']);
+});
+
+test('scene-kit is one module: the scene sees the media resolver the page provided', async ({ page }) => {
+	const hub = await hubFor(await fixtureContent());
+	await openScenes(page, hub);
+	// 시험 내용의 sample-card 미리보기는 그림 칸에 media:<sha256> 을 둔다. 장면은 useMedia() 로 그 주소를 얻는다.
+	await expect(cell(page, 'sample-card').locator('[data-media-src]')).toHaveAttribute(
+		'data-media-src',
+		'/media/e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855'
+	);
+});
+
+test('follows add, edit, rename and delete without restarting the server', async ({ page }) => {
+	test.setTimeout(90_000);
+	const content = await fixtureContent();
+	const hub = await hubFor(content);
+	const scenes = join(content, 'scenes');
+	const added = await claim(join(scenes, 'added-card'));
+	const renamed = await claim(join(scenes, 'renamed-card'));
+
+	await openScenes(page, hub);
+	await expect(cell(page, 'sample-card')).toContainText('SAMPLE-CARD-MARKER');
+	const marker = await plantMarker(page);
+
+	// 더하기
+	await writeScene(added, 'added-card', '추가됨');
+	await expect(cell(page, 'added-card')).toContainText('추가됨', FOLLOW);
+	expect(await markerOf(page)).toBe(marker);
+
+	// 고치기
+	await writeFile(join(added, 'Scene.svelte'), sceneSvelte('고침'));
+	await expect(cell(page, 'added-card')).toContainText('고침', FOLLOW);
+	expect(await markerOf(page)).toBe(marker);
+
+	// 이름 바꾸기: 폴더 이름과 scene.ts 의 id 를 함께 바꾼다
+	await rename(added, renamed);
+	await writeFile(join(renamed, 'scene.ts'), sceneTs('renamed-card'));
+	await expect(cell(page, 'added-card')).toHaveCount(0, FOLLOW);
+	await expect(cell(page, 'renamed-card')).toContainText('고침', FOLLOW);
+	expect(await markerOf(page)).toBe(marker);
+
+	// 지우기
+	await rm(renamed, { recursive: true });
+	await expect(cell(page, 'renamed-card')).toHaveCount(0, FOLLOW);
+	await expect(cell(page, 'sample-card')).toContainText('SAMPLE-CARD-MARKER');
+
+	expect(await markerOf(page)).toBe(marker);
+	expect(hub.restarts()).toBe(0);
+});
+
+test('lists a folder only after both scene.ts and Scene.svelte exist', async ({ page }) => {
+	const content = await fixtureContent();
+	const hub = await hubFor(content);
+	const scenes = join(content, 'scenes');
+	const half = await claim(join(scenes, 'half-card'));
+	const probe = await claim(join(scenes, 'probe-card'));
+
+	await openScenes(page, hub);
+	await expect(cell(page, 'sample-card')).toContainText('SAMPLE-CARD-MARKER');
+	const marker = await plantMarker(page);
+
+	// scene.ts 만 있는 폴더. 운영체제 파일과 편집기 임시 파일도 둔다.
+	await mkdir(half);
+	await writeFile(join(half, 'scene.ts'), sceneTs('half-card'));
+	await writeFile(join(half, '.DS_Store'), '');
+	await writeFile(join(half, '.Scene.svelte.swp'), '');
+	await writeFile(join(half, 'Scene.svelte~'), sceneSvelte('편집기 사본'));
+	// 이름 규칙에 맞지 않는 폴더(대문자·공백·한글)와 '_' 로 시작하는 폴더. 두 파일을 다 갖춰도 목록에 들지 않는다.
+	for (const name of ['Upper-Card', 'has space', '한글-장면', '_draft-card'])
+		await writeScene(await claim(join(scenes, name)), 'ignored-card', '들지 않는 장면');
+
+	// 감시는 받은 차례대로 처리한다. 뒤에 더한 완전한 폴더가 보이면 앞의 항목도 처리된 뒤다.
+	await writeScene(probe, 'probe-card', '차례 확인');
+	await expect(cell(page, 'probe-card')).toContainText('차례 확인', FOLLOW);
+	expect(await listedIds(page)).toEqual(['probe-card', 'sample-card', 'title']);
+	await expect(page.getByText('들지 않는 장면')).toHaveCount(0);
+
+	// 두 파일이 다 갖춰지면 그때 나타난다
+	await writeFile(join(half, 'Scene.svelte'), sceneSvelte('반쪽이 채워짐'));
+	await expect(cell(page, 'half-card')).toContainText('반쪽이 채워짐', FOLLOW);
+	expect(await listedIds(page)).toEqual(['half-card', 'probe-card', 'sample-card', 'title']);
+
+	expect(await markerOf(page)).toBe(marker);
+	expect(hub.restarts()).toBe(0);
+});
+
+test('a broken Scene.svelte keeps the server up and other scenes visible, and recovers when fixed', async ({ page }) => {
+	test.setTimeout(60_000);
+	const content = await fixtureContent();
+	const hub = await hubFor(content);
+	// copyFixtureContent 의 cleanup 이 이 파일을 원래대로 되돌린다.
+	const file = join(content, 'scenes/sample-card/Scene.svelte');
+	const good = await readFile(file, 'utf8');
+	const broken = `${good}\n<p>{</p>\n`;
+
+	// 깨진 채로 연다: 그 칸만 실패를 알리고 다른 칸은 그대로 그린다
+	await writeFile(file, broken);
+	await openScenes(page, hub);
+	await expect(cell(page, 'sample-card')).toContainText('장면을 그리지 못했습니다: sample-card');
+	await expect(cell(page, 'sample-card')).toHaveAttribute('data-status', 'failed');
+	await expect(cell(page, 'title')).toContainText('발표 허브');
+	const marker = await plantMarker(page);
+
+	// 고치면 그 칸만 다시 불러온다
+	await writeFile(file, good);
+	await expect(cell(page, 'sample-card')).toContainText('SAMPLE-CARD-MARKER', FOLLOW);
+	expect(await markerOf(page)).toBe(marker);
+
+	// 연 채로 다시 깨뜨린다. 서버가 깨진 파일을 본 뒤에도 서버와 다른 칸은 그대로다.
+	// 서버는 허용·차단을 실제 경로로 보므로 주소도 실제 경로로 만든다.
+	await writeFile(file, broken);
+	const moduleUrl = new URL(`/@fs${encodeURI(await realpath(file))}`, hub.url);
+	await expect.poll(async () => (await fetch(moduleUrl)).status, FOLLOW).toBe(500);
+	await expect(cell(page, 'title')).toContainText('발표 허브');
+	// 고치면 고친 내용이 보인다
+	await writeFile(file, good.replace('SAMPLE-CARD-MARKER', 'SAMPLE-CARD-FIXED'));
+	await expect(cell(page, 'sample-card')).toContainText('SAMPLE-CARD-FIXED', FOLLOW);
+	await expect(cell(page, 'title')).toContainText('발표 허브');
+
+	expect(await markerOf(page)).toBe(marker);
+	expect(hub.restarts()).toBe(0);
+});
+
+test('a duplicate id added at runtime keeps the hub up and keeps the earlier scene', async ({ page }) => {
+	const content = await fixtureContent();
+	const hub = await hubFor(content);
+	const errors = captureErrors(hub);
+	const scenes = join(content, 'scenes');
+	const duplicate = await claim(join(scenes, 'title'));
+	const later = await claim(join(scenes, 'later-card'));
+
+	await openScenes(page, hub);
+	await expect(cell(page, 'title')).toContainText('발표 허브');
+	const marker = await plantMarker(page);
+
+	// 기본 장면과 같은 id 를 내용 쪽에 만든다
+	await writeScene(duplicate, 'title', '겹친 장면');
+	// 뒤에 더한 폴더가 보이면 겹친 폴더도 처리된 뒤다
+	await writeScene(later, 'later-card', '뒤에 더함');
+	await expect(cell(page, 'later-card')).toContainText('뒤에 더함', FOLLOW);
+
+	await expect(cell(page, 'title')).toHaveCount(1);
+	await expect(cell(page, 'title')).toHaveAttribute('data-origin', 'builtin');
+	await expect(cell(page, 'title')).toContainText('발표 허브');
+	await expect(page.getByText('겹친 장면')).toHaveCount(0);
+	expect(errors.some((e) => e.startsWith(DUPLICATE_LOG))).toBe(true);
+
+	expect(await markerOf(page)).toBe(marker);
+	expect(hub.restarts()).toBe(0);
+});
+
+test('works when PRESENTATION_CONTENT is a symlink to the content folder', async ({ page }) => {
+	const content = await fixtureContent();
+	const parent = await mkdtemp(join(tmpdir(), 'ph-link-'));
+	cleanups.push(() => rm(parent, { recursive: true, force: true }));
+	const link = join(parent, 'content');
+	await symlink(content, link);
+	const hub = await hubFor(link);
+	await claim(join(content, 'scenes', 'linked-card'));
+
+	await openScenes(page, hub);
+	await expect(cell(page, 'sample-card')).toContainText('SAMPLE-CARD-MARKER');
+	await expect(cell(page, 'sample-card')).toHaveAttribute('data-origin', 'content');
+
+	// 링크 쪽 경로로 쓴 장면도 따라간다
+	await writeScene(join(link, 'scenes', 'linked-card'), 'linked-card', '링크로 더함');
+	await expect(cell(page, 'linked-card')).toContainText('링크로 더함', FOLLOW);
+	expect(hub.restarts()).toBe(0);
+});
+
+test('a scene whose scene.ts id differs from its folder name fails to load and names both ids', async ({ page }) => {
+	const content = await fixtureContent();
+	const hub = await hubFor(content);
+	await writeScene(await claim(join(content, 'scenes', 'folder-name')), 'other-name', '그려지면 안 됨');
+
+	await openScenes(page, hub);
+	const failed = cell(page, 'folder-name');
+	await expect(failed).toContainText('장면을 그리지 못했습니다: folder-name');
+	await expect(failed.getByRole('alert')).toContainText('other-name');
+	await expect(failed.getByRole('alert')).toContainText('폴더는 folder-name');
+	// 페이지는 SceneView 의 onfail 을 받아 칸에 적는다
+	await expect(failed).toHaveAttribute('data-status', 'failed');
+	await expect(page.getByText('그려지면 안 됨')).toHaveCount(0);
+	await expect(cell(page, 'sample-card')).toHaveAttribute('data-status', 'ready');
+});

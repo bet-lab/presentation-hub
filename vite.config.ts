@@ -23,5 +23,10 @@ export default defineConfig({
 			adapter: adapter()
 		})
 	],
-	server: { fs: fsBoundary(HUB_ROOT, content) }
+	server: {
+		fs: fsBoundary(HUB_ROOT, content),
+		// 장면의 오류는 그 장면의 칸에 보인다. Vite 의 오류 덮개는 페이지 전체를 가리고, 덮개가 떠 있는 채로
+		// 첫 HMR 갱신이 오면 페이지를 통째로 다시 불러온다. 바깥 장면 하나가 깨져도 허브가 새로 뜨지 않게 끈다.
+		hmr: { overlay: false }
+	}
 });
