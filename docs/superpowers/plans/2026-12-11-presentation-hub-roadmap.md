@@ -196,3 +196,4 @@
 - 세션은 열렸다. **`file://` 열기에서 막혔다.** Safari가 구운 파일을 "“Ignoring request to load this main resource because it is outside the sandbox” (WebKitInternal:0)" 라며 열지 않았다. 로컬 Mac(같은 macOS·Safari 판)에서도 같다. 그래서 잡을 지웠다.
 - 같은 파일을 `127.0.0.1` 정적 서버로 연 제품 판정도 러너에서는 실패했다. 하나는 화면 캡처가 `cICP` 없이 ICC 프로필만 단 PNG라 색 공간을 정하지 못한 것이다. 다른 하나는 발표자 보기 탭이 앞에 있는 동안 뒤에 놓인 발표 화면 탭과 10초 안에 이어지지 않은 것이다. 로컬 Mac에서는 둘 다 통과했다.
 - 실제 Safari 확인은 발표하는 기기에서 한다. 병합 전에 `pnpm test:safari` 를 돌리고, `file://` 과 네트워크를 끈 확인은 `docs/checks/safari-manual.md` 의 손 점검으로 한다. 이것을 `AGENTS.md` 의 병합 전 검사에 적는다(1단계 작업 11).
+- 발표자 연결의 박동(1초마다)과 끊김 판정(3초 조용함)은 한쪽 창이 가려져 Safari가 그 창의 시계를 늦추면(16–40초) 버티지 못한다. 가려진 쪽이 있어도 연결을 지키는 방법은 3단계에서 정한다.
