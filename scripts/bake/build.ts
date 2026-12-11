@@ -1,4 +1,5 @@
-import { constants } from 'node:fs';
+import { createHash } from 'node:crypto';
+import { constants, createReadStream } from 'node:fs';
 import { copyFile, mkdir, mkdtemp, readdir, readFile, rm, rmdir, stat, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { basename, dirname, join, resolve } from 'node:path';
@@ -10,10 +11,10 @@ import { parseManifest, type MediaRecord } from '../../src/lib/server/media/mani
 import { sceneRoots, type ContentPaths } from '../../vite/content.ts';
 import { collectScenes, type SceneFolder } from '../../vite/scenes/collect.ts';
 import { scenesPlugin } from '../../vite/scenes/plugin.ts';
-import { isFile, isInside, realFile } from '../../vite/scenes/real-path.ts';
+import { isFile, isInside, realFile, realPath } from '../../vite/scenes/real-path.ts';
 import { svelteCompilerOptions } from '../../vite/svelte-options.ts';
 import { assembleHtml, takeBuildOutput } from './assemble.ts';
-import { BakeMediaError, planMedia, type BakeMode } from './media-plan.ts';
+import { BakeMediaError, planMedia, type BakeMode, type MediaPlanEntry } from './media-plan.ts';
 import { DEFAULT_VIDEO_AS, type VideoAs } from './video-as.ts';
 
 export { BakeInlineError } from './assemble.ts';
@@ -63,7 +64,8 @@ export function bake(o: BakeOptions): Promise<BakeOutput> {
 async function bakeNow(o: BakeOptions): Promise<BakeOutput> {
 	// 1. 출력 폴더
 	const outDir = resolve(o.outDir);
-	await checkOutDir(outDir, [o.hubRoot, o.content.root]);
+	const protectedRoots = [o.hubRoot, o.content.root];
+	await checkOutDir(outDir, protectedRoots);
 
 	// 2. 매체를 넣을 자리를 정하고 파일이 있는지 본다. 빌드보다 먼저 한다.
 	const plan = planMedia({
@@ -74,6 +76,8 @@ async function bakeNow(o: BakeOptions): Promise<BakeOutput> {
 	});
 	const missingFiles = plan.filter((p) => !isFile(p.file)).map((p) => p.file);
 	if (missingFiles.length) throw new BakeMediaError({ missingFiles });
+	// 읽고 복사하는 것은 확인한 실제 경로의 파일이다.
+	const source = await checkMediaFiles(plan, o.content.media);
 
 	// 3–4. 빌드하고 결과를 검사한다.
 	const scenes = pickScenes(o);
@@ -84,11 +88,11 @@ async function bakeNow(o: BakeOptions): Promise<BakeOutput> {
 	const copies: { from: string; name: string }[] = [];
 	for (const p of plan) {
 		if (p.place === 'embed') {
-			table[p.sha256] = { type: p.type, b64: (await readFile(p.file)).toString('base64') };
+			table[p.sha256] = { type: p.type, b64: (await readFile(source.get(p.file)!)).toString('base64') };
 		} else {
-			// <sha256>.<확장자>. 원본 파일의 이름과 같다.
+			// <sha256>.<확장자>. 매체 목록이 정한 파일의 이름과 같다.
 			const name = basename(p.file);
-			copies.push({ from: p.file, name });
+			copies.push({ from: source.get(p.file)!, name });
 			table[p.sha256] = { type: p.type, url: `media/${name}` };
 		}
 	}
@@ -100,17 +104,16 @@ async function bakeNow(o: BakeOptions): Promise<BakeOutput> {
 		media: { videoAs: o.videoAs ?? DEFAULT_VIDEO_AS, table }
 	});
 
-	// 7. 쓰고, 출력 폴더에 index.html 과 media/ 밖에 아무것도 없는지 다시 본다.
+	// 7. 쓰고, 출력 폴더에 index.html 과 media/ 밖에 아무것도 없는지 다시 본다. 빌드하는 사이에 출력 폴더의 경로가
+	//    링크로 바뀌었을 수 있으므로 쓰기 바로 앞에서 자리를 한 번 더 본다.
+	assertOutside(outDir, protectedRoots);
 	return writeOutput(outDir, html, copies);
 }
 
 // 출력 폴더는 허브 뿌리와 내용 뿌리 밖이어야 하고(소스 폴더에는 아무것도 쓰지 않는다), 없거나 비어 있어야 한다.
 // 비어 있지 않은 폴더는 지우지 않고 거절한다.
 async function checkOutDir(outDir: string, roots: string[]): Promise<void> {
-	const real = realFile(outDir);
-	for (const root of roots.map(realFile))
-		if (real === root || isInside(root, real))
-			throw new BakeOutDirError(`굽기의 출력 폴더는 허브와 내용 폴더 밖이어야 한다: ${outDir}`);
+	assertOutside(outDir, roots);
 	let entries: string[];
 	try {
 		entries = await readdir(outDir);
@@ -119,6 +122,39 @@ async function checkOutDir(outDir: string, roots: string[]): Promise<void> {
 		throw new BakeOutDirError(`굽기의 출력 폴더를 읽지 못했다: ${outDir}`, { cause: e });
 	}
 	if (entries.length) throw new BakeOutDirError(`굽기의 출력 폴더가 비어 있지 않다: ${outDir}`);
+}
+
+// 실제 경로로 본다. 경로의 ? 와 # 는 이름의 글자다(Vite 의 질의를 떼는 realFile 을 쓰면 '링크?q' 가 '링크' 로 끊긴다).
+// 아직 없는 경로는 있는 가장 가까운 조상의 실제 경로로 본다.
+function assertOutside(outDir: string, roots: string[]): void {
+	const real = realPath(outDir);
+	for (const root of roots.map(realPath))
+		if (real === root || isInside(root, real))
+			throw new BakeOutDirError(`굽기의 출력 폴더는 허브와 내용 폴더 밖이어야 한다: ${outDir}`);
+}
+
+// 매체 파일마다 실제 경로가 내용의 매체 폴더 안이고 바이트의 sha256 이 매체 목록의 해시와 같은지 본다. 해시 이름의
+// 파일이 매체 폴더 밖의 파일로 가는 링크이면 그 파일이 구운 파일에 들어간다. 무엇이든 쓰기 전에 본다.
+// 돌려주는 표는 목록의 경로에서 확인한 실제 경로로 간다.
+async function checkMediaFiles(plan: MediaPlanEntry[], mediaDir: string): Promise<Map<string, string>> {
+	const store = realPath(mediaDir);
+	const source = new Map<string, string>();
+	const outsideStore: string[] = [];
+	const hashMismatch: string[] = [];
+	for (const p of plan) {
+		const real = realPath(p.file);
+		if (!isInside(store, real)) outsideStore.push(p.file);
+		else if ((await sha256Of(real)) !== p.sha256) hashMismatch.push(p.file);
+		else source.set(p.file, real);
+	}
+	if (outsideStore.length || hashMismatch.length) throw new BakeMediaError({ outsideStore, hashMismatch });
+	return source;
+}
+
+async function sha256Of(file: string): Promise<string> {
+	const hash = createHash('sha256');
+	for await (const chunk of createReadStream(file)) hash.update(chunk as Buffer);
+	return hash.digest('hex');
 }
 
 // 매체 목록이 없으면 빈 목록으로 본다(가리키는 매체가 있으면 planMedia 가 목록에 없다고 알린다).
@@ -233,8 +269,11 @@ async function writeOutput(outDir: string, html: string, copies: { from: string;
 	const mediaFiles = copies.map((c) => join(mediaDir, c.name));
 	// 실패하면 이 굽기가 만든 것만 지운다. 하나를 만들 때마다 표시하고, 표시한 것만 만든 반대 순서로 지운다.
 	// 검사한 뒤 그사이 다른 것이 같은 이름을 만들었으면(EEXIST) 그것은 남의 것이라 건드리지 않는다.
+	// 마지막 목록 검사와 바이트 세기도 이 범위 안에서 한다. 검사가 실패해도 이 굽기가 쓴 것은 지워 다시 구울 수 있게 한다.
 	const madeDirs: string[] = [];
 	const madeFiles: string[] = [];
+	// 쓰다 만 파일을 이 굽기의 것으로 보는 것은 쓰기가 이미 있는 이름을 덮지 않을 때만 맞다. 그래서 복사는
+	// COPYFILE_EXCL, 쓰기는 'wx' 로 한다. 이 둘이 없으면 EEXIST 가 오지 않고 남의 파일을 덮은 뒤 지우게 된다.
 	const writeNew = async (file: string, write: () => Promise<void>) => {
 		try {
 			await write();
@@ -260,21 +299,21 @@ async function writeOutput(outDir: string, html: string, copies: { from: string;
 		for (const [i, c] of copies.entries())
 			await writeNew(mediaFiles[i]!, () => copyFile(c.from, mediaFiles[i]!, constants.COPYFILE_EXCL));
 		await writeNew(index, () => writeFile(index, html, { flag: 'wx' }));
+
+		const names = (await readdir(outDir)).toSorted();
+		const expected = copies.length ? ['index.html', 'media'] : ['index.html'];
+		const media = copies.length ? (await readdir(mediaDir)).toSorted() : [];
+		const expectedMedia = copies.map((c) => c.name).toSorted();
+		if (names.join('\0') !== expected.join('\0') || media.join('\0') !== expectedMedia.join('\0'))
+			throw new BakeOutDirError(`굽기의 출력 폴더에 index.html 과 media/ 밖의 것이 있다: ${outDir}`);
+
+		let bytes = Buffer.byteLength(html);
+		for (const f of mediaFiles) bytes += (await stat(f)).size;
+		return { dir: outDir, index, mediaFiles, bytes };
 	} catch (e) {
 		for (const f of madeFiles.toReversed()) await rm(f, { force: true });
 		// 폴더는 비어 있을 때만 지운다(rmdir). 그사이 남이 넣은 것이 있으면 폴더째 남는다.
 		for (const d of madeDirs) await rmdir(d).catch(() => undefined);
 		throw e;
 	}
-
-	const names = (await readdir(outDir)).toSorted();
-	const expected = copies.length ? ['index.html', 'media'] : ['index.html'];
-	const media = copies.length ? (await readdir(mediaDir)).toSorted() : [];
-	const expectedMedia = copies.map((c) => c.name).toSorted();
-	if (names.join('\0') !== expected.join('\0') || media.join('\0') !== expectedMedia.join('\0'))
-		throw new BakeOutDirError(`굽기의 출력 폴더에 index.html 과 media/ 밖의 것이 있다: ${outDir}`);
-
-	let bytes = Buffer.byteLength(html);
-	for (const f of mediaFiles) bytes += (await stat(f)).size;
-	return { dir: outDir, index, mediaFiles, bytes };
 }

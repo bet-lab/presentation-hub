@@ -1,5 +1,5 @@
 import { mkdirSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
-import { mkdir, mkdtemp, readdir, readFile, realpath, rm, rmdir, stat, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readdir, readFile, realpath, rm, rmdir, stat, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { basename, dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -33,6 +33,24 @@ vi.mock('../../vite/scenes/collect.ts', async (importOriginal) => {
 			return scan;
 		}
 	};
+});
+
+// 굽기가 출력 폴더에 쓴 뒤 그 폴더를 다시 읽는 바로 그때 한 번 부를 함수. 그사이 다른 것(Finder 의 .DS_Store 등)이
+// 폴더에 무언가를 넣는 때를 만든다. index.html 이 있는 폴더를 읽을 때만 부른다.
+const beforeVerify = vi.hoisted(() => ({ once: undefined as ((dir: string) => void) | undefined }));
+vi.mock('node:fs/promises', async (importOriginal) => {
+	const real = await importOriginal<typeof import('node:fs/promises')>();
+	const { existsSync } = await import('node:fs');
+	const { join: joinPath } = await import('node:path');
+	const readdir = ((path: unknown, ...rest: unknown[]) => {
+		const f = beforeVerify.once;
+		if (f && typeof path === 'string' && existsSync(joinPath(path, 'index.html'))) {
+			beforeVerify.once = undefined;
+			f(path);
+		}
+		return (real.readdir as (...a: unknown[]) => unknown)(path, ...rest);
+	}) as typeof real.readdir;
+	return { ...real, readdir, default: { ...real, readdir } };
 });
 
 const SHELL = fileURLToPath(new URL('../fixtures/probe-shell/main.ts', import.meta.url));
@@ -195,6 +213,18 @@ async function writeScene(id: string, files: Record<string, string | Buffer>): P
 	const dir = await made.dir(join(content.scenes, id));
 	await made.file(join(dir, 'scene.ts'), sceneTs(id));
 	for (const [name, body] of Object.entries(files)) await made.file(join(dir, name), body);
+}
+
+// 내용 폴더에는 쓰지 않는다. 목록과 두 매체를 그대로 옮긴 매체 폴더를 출력 부모 아래에 따로 만든다.
+async function mediaStore(name: string): Promise<string> {
+	const media = join(outParent, name);
+	await mkdir(media);
+	await writeFile(join(media, 'manifest.jsonl'), await readFile(join(content.media, 'manifest.jsonl')));
+	for (const r of [IMAGE, VIDEO]) {
+		await mkdir(dirname(objectPath(media, r)), { recursive: true });
+		await writeFile(objectPath(media, r), await readFile(objectPath(content.media, r)));
+	}
+	return media;
 }
 
 async function devSceneIds(hub: Hub): Promise<string[]> {
@@ -422,20 +452,86 @@ describe('refusals', () => {
 	});
 
 	it('removes the folders it made, parents included, when a copy fails', async () => {
-		// 내용 폴더에는 쓰지 않는다. 목록과 두 매체만 든 매체 폴더를 따로 만들고, 훑은 뒤 영상 파일을 지운다.
-		const media = join(outParent, 'media-copy');
-		await mkdir(media);
-		await writeFile(join(media, 'manifest.jsonl'), await readFile(join(content.media, 'manifest.jsonl')));
-		for (const r of [IMAGE, VIDEO]) {
-			await mkdir(join(media, 'objects', r.sha256.slice(0, 2)), { recursive: true });
-			await writeFile(objectPath(media, r), await readFile(objectPath(content.media, r)));
-		}
+		// 따로 만든 매체 폴더에서 훑은 뒤 영상 파일을 지운다.
+		const media = await mediaStore('media-copy');
 		const o = options({ content: { ...content, media }, mode: 'folder', outDir: join(outParent, 'deep', 'out') });
 		afterScan.once = () => rmSync(objectPath(media, VIDEO));
 		const err = await caught(bake(o));
 		expect(afterScan.once).toBeUndefined();
 		expect((err as NodeJS.ErrnoException).code, String(err)).toBe('ENOENT');
 		expect(await readdir(outParent)).toEqual(['media-copy']);
+	});
+
+	// 쓴 뒤 출력 폴더를 다시 읽을 때 남의 것이 들어와 있으면 굽기는 실패한다. 그때도 이 굽기가 쓴 것만 지우고
+	// 남의 것은 둔다. 그래야 같은 폴더로 다시 구울 수 있다.
+	it('removes what it wrote when the final listing finds a stranger, and leaves the stranger', async () => {
+		const o = options({ mode: 'folder' });
+		beforeVerify.once = (dir) => writeFileSync(join(dir, '.DS_Store'), 'theirs');
+		const err = await caught(bake(o));
+		expect(beforeVerify.once).toBeUndefined();
+		expect(err, String(err)).toBeInstanceOf(BakeOutDirError);
+		expect(await readdir(o.outDir)).toEqual(['.DS_Store']);
+		expect(await readFile(join(o.outDir, '.DS_Store'), 'utf8')).toBe('theirs');
+	});
+
+	describe('media files', () => {
+		// 매체 목록의 해시 이름 파일이 매체 폴더 밖을 가리키는 링크다. 링크가 가리키는 파일은 바이트가 같아 해시는 맞는다.
+		it.each(['inline', 'folder'] as const)('refuses a media object that links out of the media store (%s)', async (mode) => {
+			const media = await mediaStore('store');
+			const elsewhere = join(outParent, 'elsewhere.mp4');
+			await writeFile(elsewhere, await readFile(objectPath(content.media, VIDEO)));
+			await rm(objectPath(media, VIDEO));
+			await symlink(elsewhere, objectPath(media, VIDEO));
+			const o = options({ content: { ...content, media }, mode });
+			const err = await caught(bake(o));
+			expect(err, String(err)).toBeInstanceOf(BakeMediaError);
+			expect((err as BakeMediaError).outsideStore).toEqual([objectPath(media, VIDEO)]);
+			expect((err as BakeMediaError).hashMismatch).toEqual([]);
+			expect(await exists(o.outDir)).toBe(false);
+		});
+
+		it.each(['inline', 'folder'] as const)('refuses a media object whose bytes do not match its hash (%s)', async (mode) => {
+			const media = await mediaStore('store');
+			await writeFile(objectPath(media, VIDEO), await readFile(objectPath(content.media, IMAGE)));
+			const o = options({ content: { ...content, media }, mode });
+			const err = await caught(bake(o));
+			expect(err, String(err)).toBeInstanceOf(BakeMediaError);
+			expect((err as BakeMediaError).hashMismatch).toEqual([objectPath(media, VIDEO)]);
+			expect((err as BakeMediaError).outsideStore).toEqual([]);
+			expect(await exists(o.outDir)).toBe(false);
+		});
+	});
+
+	// 출력 폴더의 경로에 ? 가 든 링크가 있다. 질의를 떼는 경로 풀기로 보면 링크 앞에서 끊겨 허브 밖으로 보인다.
+	it.each([
+		['the link itself', (link: string) => link],
+		['a folder that does not exist yet under the link', (link: string) => join(link, 'out')]
+	])('refuses an outDir that is %s whose name has ? and points into the hub', async (_where, outDir) => {
+		const target = await mkdtemp(join(HUB_ROOT, '.svelte-kit', 'ph-bake-probe-'));
+		try {
+			const link = join(outParent, 'into-hub?q');
+			await symlink(target, link);
+			const err = await caught(bake(options({ outDir: outDir(link) })));
+			expect(err, String(err)).toBeInstanceOf(BakeOutDirError);
+			expect(await readdir(target)).toEqual([]);
+		} finally {
+			await rm(target, { recursive: true, force: true });
+		}
+	});
+
+	// 검사한 뒤 빌드하는 사이에 출력 폴더의 자리가 허브로 가는 링크로 바뀐다. 쓰기 바로 앞에서 다시 본다.
+	it('refuses an outDir that becomes a link into the hub after the check', async () => {
+		const target = await mkdtemp(join(HUB_ROOT, '.svelte-kit', 'ph-bake-probe-'));
+		try {
+			const o = options();
+			afterScan.once = () => symlinkSync(target, o.outDir);
+			const err = await caught(bake(o));
+			expect(afterScan.once).toBeUndefined();
+			expect(err, String(err)).toBeInstanceOf(BakeOutDirError);
+			expect(await readdir(target)).toEqual([]);
+		} finally {
+			await rm(target, { recursive: true, force: true });
+		}
 	});
 
 	// Vite 의 worker 로더는 ?worker 를 정확한 꼴로만 알아본다. ?worker-x 는 보통 JS 로 묶이므로 그 안의

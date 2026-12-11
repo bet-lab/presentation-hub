@@ -12,17 +12,27 @@ export class BakeMediaError extends Error {
 	readonly notInManifest: string[];
 	// 목록에는 있는데 디스크에 없는 파일의 경로
 	readonly missingFiles: string[];
+	// 실제 경로가 내용의 매체 폴더 밖인 파일(밖을 가리키는 링크 등)의 경로
+	readonly outsideStore: string[];
+	// 바이트의 sha256 이 매체 목록의 해시와 다른 파일의 경로
+	readonly hashMismatch: string[];
 
-	constructor(o: { notInManifest?: string[]; missingFiles?: string[] }) {
+	constructor(o: { notInManifest?: string[]; missingFiles?: string[]; outsideStore?: string[]; hashMismatch?: string[] }) {
 		const notInManifest = o.notInManifest ?? [];
 		const missingFiles = o.missingFiles ?? [];
+		const outsideStore = o.outsideStore ?? [];
+		const hashMismatch = o.hashMismatch ?? [];
 		const lines = [
 			...notInManifest.map((x) => `  매체 목록에 없다: ${x}`),
-			...missingFiles.map((x) => `  파일이 없다: ${x}`)
+			...missingFiles.map((x) => `  파일이 없다: ${x}`),
+			...outsideStore.map((x) => `  매체 폴더 밖의 파일로 풀린다: ${x}`),
+			...hashMismatch.map((x) => `  내용이 매체 목록의 해시와 다르다: ${x}`)
 		];
 		super(`구울 매체를 준비하지 못했다\n${lines.join('\n')}`);
 		this.notInManifest = notInManifest;
 		this.missingFiles = missingFiles;
+		this.outsideStore = outsideStore;
+		this.hashMismatch = hashMismatch;
 	}
 }
 
