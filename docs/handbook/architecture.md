@@ -4,7 +4,7 @@
 
 > **한눈에**
 >
-> 지금 main에는 코드가 없다. 이 topic의 구조는 모두 채택한 목표다. 그 가운데 1단계가 고정하는 다섯 구조는 PR #3에서 짓는 중이고, 맨 아래 「1단계가 고정하는 다섯 구조」에 따로 모았다. 덱·장면·전환 같은 말의 뜻은 [도메인 모델](domain.md)에 있다.
+> 지금 main에는 1단계 골격의 코드가 있다. 맨 아래 「1단계가 고정하는 다섯 구조」가 현재 실재이고, 그 밖의 구조는 2단계부터의 채택한 목표다. 덱·장면·전환 같은 말의 뜻은 [도메인 모델](domain.md)에 있다.
 
 ## 1차 구조: 바뀌는 까닭이 같은 것끼리 묶은 기능
 
@@ -178,14 +178,14 @@
 
 ## 1단계가 고정하는 다섯 구조
 
-1단계 골격은 PR #3에서 짓는 중이고, 아직 main에 없다. 아래 다섯 구조는 PR #3이 고정하는 채택한 목표다. 구현 위치는 PR #3 브랜치의 경로다. PR #3이 머지되면 이 절은 현재 실재가 된다.
+아래 다섯 구조는 1단계 골격이 지은 현재 실재다. 뒤 단계는 이 위에 짓는다. 장면 계약의 세부(폴더 규칙, import 허용 목록의 확장자와 질의, 굽기의 거절 조건)는 `AGENTS.md` 의 「장면 폴더 계약」과 「굽기」가 정본이다.
 
-| 구조 | 무엇을 고정하는가 | 구현 위치(PR #3) | 출처 |
+| 구조 | 무엇을 고정하는가 | 구현 위치 | 출처 |
 | --- | --- | --- | --- |
 | 장면 폴더 계약과 `virtual:scenes` | 폴더 이름이 장면 id다. `scene.ts` 와 `Scene.svelte` 가 갖춰져야 목록에 나온다. 두 뿌리를 훑은 목록을 개발 서버와 굽기가 함께 쓴다 | `vite/scenes/`, `src/lib/scene-kit/` | [ADR-0003](../adr/0003-scenes-through-dev-server-hmr.md) 「결정」 |
 | 장면 import 허용 목록 | 장면의 import를 이름부터 목록으로 거른다. 목록 밖의 확장자, 질의, 조각은 모두 거절한다. 이름을 계산하는 `import()` 와 `import.meta.glob` 은 쓰지 않는다. 찾은 파일의 이름은 import 검사를 거치지 않기 때문이다 | `vite/scenes/plugin.ts`, `vite/scenes/module-kind.ts`, `eslint/boundaries.js` | [ADR-0003](../adr/0003-scenes-through-dev-server-hmr.md) 「결정」 |
-| 굽기의 두 꼴 | `inline` 은 매체까지 한 파일에, `folder` 는 매체만 옆 폴더에 둔다. HTML 밖에 실행 코드가 남으면 굽기를 실패로 끝낸다. 매체는 해시가 맞는 바이트만 내놓는다 | `scripts/bake/` | [ADR-0006](../adr/0006-bake-inline-and-folder.md) 「결정」 |
+| 굽기의 두 꼴 | `inline` 은 매체까지 한 파일에, `folder` 는 매체만 옆 폴더에 둔다. `inline` 에서 그림은 data URL로 넘기고, 영상은 base64로 넣었다가 발표할 때 blob URL로 넘긴다(`DEFAULT_VIDEO_AS`). 큰 영상을 수 MB짜리 문자열 주소로 미디어 요소에 넘기지 않으려는 것이고, 두 꼴이 Chrome·WebKit·실제 Safari의 `file://` 에서 모두 통과한 뒤 골랐다. HTML 밖에 실행 코드가 남으면 굽기를 실패로 끝낸다. 매체는 해시가 맞는 바이트만 내놓는다 | `scripts/bake/` | [ADR-0006](../adr/0006-bake-inline-and-folder.md) 「결정」. 영상 주소 꼴은 설계 문서 10.1절과 `docs/checks/inline-video.md` |
 | 발표자 창 연결 | 세션 토큰과 재시작 번호로 두 창을 잇는 약속과, 구운 파일(`file://`)에서 쓰는 운반이다. 구운 파일에서는 발표자 보기가 넘긴 전용 포트로 주고받는다. 허브에서 쓰는 `BroadcastChannel` 운반은 4단계가 더한다 | `src/lib/engine/presenter-link/` | [ADR-0005](../adr/0005-two-window-presenter-protocol.md) 「결정」 |
 | 비공개 내용 리포 분리 | `PRESENTATION_CONTENT` 로 내용 폴더를 받고, 없으면 `examples/content` 를 쓴다. 파일 허용·차단 목록이 내용 파일을 파일 주소로 내보내지 않게 막는다 | `vite/content.ts`, `vite/fs-boundary.ts`, `examples/content/` | [ADR-0004](../adr/0004-private-content-repo.md) 「결정」 |
 
-1단계는 이 가운데 두 가지를 가장 먼저 실제로 확인한다. 하나는 장면 목록과 파일 경계이고, 다른 하나는 오프라인 발표의 최소판이다. 둘 중 하나라도 되지 않으면 그 부분의 설계부터 다시 정한다. 확인 절차는 [검증](verification.md#1단계-관문)에 있다.
+1단계는 이 가운데 두 가지를 실제로 확인했다. 하나는 장면 목록과 파일 경계이고, 다른 하나는 오프라인 발표의 최소판이다. 뒤 단계의 구조가 이 둘에 기대므로, 둘 중 하나라도 깨지는 변경은 그 부분의 설계부터 다시 정한다. 확인 절차는 [검증](verification.md#1단계-관문)에 있다.

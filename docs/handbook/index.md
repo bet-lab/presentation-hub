@@ -9,7 +9,7 @@ catalog_schema: 1
 
 > **한눈에**
 >
-> 지금 main에는 문서만 있다. 1단계 골격은 PR #3에서 짓는 중이고 아직 main에 없다. 그래서 이 Handbook이 설명하는 구조와 검사는 거의 모두 채택한 목표다. 어디까지가 현재 실재인지는 [목적과 진실 소스](purpose.md#지금-어디까지-왔나)가 정한다.
+> 지금 main에는 1단계 골격까지 있다. 장면 폴더 계약과 장면 목록, 장면 import 허용 목록, 굽기의 두 꼴, 발표자 창 연결, 내용 리포 분리와 그 관문이 현재 실재다. 2단계부터의 구조와 검사는 채택한 목표다. 어디까지가 현재 실재인지는 [목적과 진실 소스](purpose.md#지금-어디까지-왔나)가 정한다.
 
 ## Catalog
 
@@ -29,7 +29,7 @@ catalog_schema: 1
 
 ## 파일 지도
 
-아래 경로 가운데 `docs/` 아래와 `AGENTS.md`·`README.md` 만 지금 main에 있다. 나머지는 1단계(PR #3)부터 생기는 채택한 목표의 자리다.
+아래 경로 가운데 지금 main에 있는 것은 `docs/` 아래, `AGENTS.md`·`README.md`, 그리고 1단계가 지은 `src/lib/engine/**`(장면 보기와 발표자 창 연결)·`src/lib/scene-kit/**`·`src/lib/server/**`(매체 찾기)·`src/routes/scenes/**`·`src/scenes/*/`·`vite/**`·`eslint/**`·`scripts/**`(굽기)·`examples/content/**`·`tests/**`·`.github/workflows/**`·`docs/checks/**` 다. 나머지는 2단계부터 생기는 채택한 목표의 자리다.
 
 <!-- handbook-filemap:start -->
 | 경로 패턴 | 책임 | 수정 trigger | 갱신 주체 |
@@ -40,10 +40,12 @@ catalog_schema: 1
 | `src/lib/server/**` | 서버 전용. 내용 리포 읽기·쓰기, 쓰기 잠금, 저장 기록, 커밋, 매체 찾기 | 저장·복구·커밋, 서버의 쓰기 경계가 바뀔 때 | 그 단계의 코드 PR |
 | `src/lib/editor/**`, `src/lib/library/**`, `src/lib/requests/**`, `src/lib/hub/**` | 편집기, 참고 라이브러리와 테마 견주기, 요청과 요청 대상 해석기, 허브 틀 | 해당 기능이 바뀔 때 | 그 단계의 코드 PR |
 | `src/routes/(hub)/**`, `src/routes/(stage)/**` | 허브 화면(도구 UI 스택)과 엔진 화면(발표, 발표자 보기, 캡처) | 화면 주소나 화면 갈래가 바뀔 때 | 그 단계의 코드 PR |
+| `src/routes/scenes/**` | 장면 목록과 미리보기 화면(`/scenes/`). 1단계가 장면 탐색을 눈으로 확인하려고 둔 화면이다 | 장면 목록의 모양이나 미리보기가 바뀔 때 | 그 단계의 코드 PR |
 | `src/scenes/*/`, `src/themes/default/` | 공개해도 되는 기본 장면, 중립 기본 테마 | 기본 장면을 더하거나 `themeContract` 의 이름이 바뀔 때 | 그 단계의 코드 PR |
 | `vite/**`, `eslint/**` | 장면 목록 가상 모듈, 장면 import 허용 목록, 개발 서버의 파일 허용·차단 목록, 바깥 변경 감시, 편집할 때 알리는 import 경계 규칙 | 장면 탐색, import 경계, 파일 접근 경계가 바뀔 때 | 그 단계의 코드 PR |
 | `scripts/**` | 굽기, PDF, 썸네일, 참고 모으기·재기·가져오기, 매체 주고받기, 합치기·동기화, 검사 명령 | 내보내기, 내용 쓰기 명령, 검사가 바뀔 때 | 그 단계의 코드 PR |
 | `examples/content/**` | 공개해도 되는 예제 내용(예제 덱, 장면, 매체, 참고). CI와 시험의 기본 내용 폴더 | 예제 덱이나 시험 자료가 바뀔 때 | 그 단계의 코드 PR |
+| `tests/**` | 단위·통합·브라우저 시험, 실제 Safari 시험, 시험용 탐침 셸과 fixture | 관문의 시험이 바뀔 때. 관문 자체가 바뀌면 같은 PR에서 검증 topic도 고친다 | 그 단계의 코드 PR |
 | `ops/**` | 허브를 서비스로 띄우는 정의와 설치 스크립트 | 서비스 설치·복구 방법이 바뀔 때 | 2단계부터의 코드 PR |
 | `.github/workflows/**` | CI 잡 | 관문이 바뀔 때. 같은 PR에서 검증 topic도 고친다 | 코드 PR |
 | `docs/checks/**` | 손 점검표와 확인 근거 기록 | 손으로 보는 확인이 바뀔 때 | 코드 PR |
