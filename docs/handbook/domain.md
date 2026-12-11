@@ -4,7 +4,7 @@
 
 > **한눈에**
 >
-> 장면 계약 가운데 1단계가 지은 부분(폴더 규칙, `defineScene`·`text`·`media`, 장면이 받는 값, 준비됨과 실패 알림)은 현재 실재이고, `scene-kit` 모듈과 `AGENTS.md` 의 「장면 폴더 계약」이 정본이다. 그 밖의 모델은 채택한 목표다. 아직 구현하지 않은 타입과 세부 규칙은 승인된 설계 문서(`docs/superpowers/specs/2026-12-11-presentation-hub-design.md`) 6–13절이 정본이고, 구현되면 `deck`·`timeline` 모듈과 그 스키마가 정본이 된다. 이 topic은 각 칸의 뜻과 규칙의 이유를 설명한다.
+> 1단계가 지은 두 부분은 현재 실재다. 장면 계약 가운데 폴더 규칙, `defineScene`·`text`·`media`, 장면이 받는 값, 준비됨과 실패 알림은 `scene-kit` 모듈과 `AGENTS.md` 의 「장면 폴더 계약」이 정본이다. 두 창의 약속 가운데 구운 파일의 운반(세션 토큰, 재시작 번호, 명령의 차례, 다시 잇기, `MessageChannel`)은 `src/lib/engine/presenter-link/` 가 정본이다. 허브의 `BroadcastChannel` 운반과 발표자 보기의 내용(노트, 경과 시간, 다음 화면)은 4단계의 몫이다. 그 밖의 모델은 채택한 목표다. 아직 구현하지 않은 타입과 세부 규칙은 승인된 설계 문서(`docs/superpowers/specs/2026-12-11-presentation-hub-design.md`) 6–13절이 정본이고, 구현되면 `deck`·`timeline` 모듈과 그 스키마가 정본이 된다. 이 topic은 각 칸의 뜻과 규칙의 이유를 설명한다.
 
 ## 말
 

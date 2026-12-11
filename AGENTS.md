@@ -110,7 +110,7 @@ CI 에는 실제 Safari 잡이 없다. GitHub 의 macOS 러너에서 Safari 가 
 
 - 평소 쓰는 Safari 를 종료한 채 돌린다. 시험이 자동화용 Safari 를 따로 띄우는데, 떠 있는 Safari 가 있으면 그것이 세션을 가로챈다.
 - 처음 한 번 `sudo safaridriver --enable` 이 필요하다.
-- Safari 는 자동화한 `file://` 을 열지 않으므로 이 시험은 `127.0.0.1` 정적 서버로 연다. `file://` 과 네트워크를 끈 확인은 `docs/checks/safari-manual.md` 의 손 점검이 맡는다.
+- Safari 는 safaridriver 로 여는 `file://` 문서를 열지 않으므로 이 시험은 `127.0.0.1` 정적 서버로 연다. `file://` 과 네트워크를 끈 확인은 `docs/checks/safari-manual.md` 의 손 점검이 맡는다.
 
 ## 굽기
 

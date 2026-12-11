@@ -32,7 +32,7 @@
 
 SvelteKit은 최신 안정판으로 가고 계속 따라간다. 판이 크게 벌어지면 옮기는 일이 한꺼번에 커지기 때문이다. 의존성 판 올리기는 Dependabot이 묶어 PR로 내고, 그 PR도 같은 관문을 통과해야 들어간다. 판 올리기 PR은 단계 사이에 쌓아 두지 않는다. Dependabot 설정은 `.github/dependabot.yml` 에 있다.
 
-TypeScript는 6에 둔다. SvelteKit 3.5는 TypeScript 6 또는 7.1 이상을 받고, typescript-eslint는 6.1 미만까지만 지원하기 때문이다. 둘이 함께 받는 7이 나오면 올린다. 쓰는 판은 매니페스트와 잠금 파일로 고정하고, Node와 pnpm의 판도 `package.json` 과 CI에 같이 적는다.
+TypeScript는 6에 둔다. SvelteKit 3.5는 TypeScript 6 또는 7.1 이상을 받고, typescript-eslint는 6.1 미만까지만 지원하기 때문이다. 둘이 함께 받는 7이 나오면 올린다. 패키지의 판은 `pnpm-lock.yaml` 이 고정한다. pnpm의 판은 `package.json` 의 `packageManager` 가 고정한다. Node는 `package.json` 의 `engines` 가 하한(22.17 이상)을 정하고, `.node-version`(24)이 CI와 로컬에서 쓰는 판을 정한다.
 
 ## 공개 리포 위생
 
@@ -44,7 +44,7 @@ TypeScript는 6에 둔다. SvelteKit 3.5는 TypeScript 6 또는 7.1 이상을 �
 
 공개해도 되는 예제 내용은 `examples/content/` 에 둔다. 예제 매체는 직접 만들었거나 공개 라이선스가 분명한 작은 파일만 두고, 출처를 매체 목록에 적는다.
 
-테마의 출처와 재해석 표에는 참고의 이름과 주소가 들어간다. 그래서 테마 폴더의 `theme.json` 과 허브 토큰의 출처 파일 `library/hub-tokens.json` 은 내용 리포에 두고, 굽기와 PDF는 `theme.json` 을 읽지 않는다. 허브 토큰의 값 자체는 이 리포에 있다.
+테마의 출처와 재해석 표에는 참고의 이름과 주소가 들어간다. 그래서 테마 폴더의 `theme.json` 과 허브 토큰의 출처 파일 `library/hub-tokens.json` 은 내용 리포에 두고, 굽기와 PDF는 `theme.json` 을 읽지 않는다. 허브 토큰의 값 자체는 이 리포에 둔다(2단계부터).
 
 커밋 메시지는 `<종류>: <한국어 요약>` 꼴이다(`feat:`, `fix:`, `test:`, `chore:`, `docs:`, `ci:`).
 

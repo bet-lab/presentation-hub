@@ -50,7 +50,7 @@ main에는 1단계 골격의 코드와 CI가 있다. 코드를 바꾸는 PR에�
 
 ## 1단계 관문
 
-1단계 관문은 모든 코드 PR에 걸린다. 명령은 `package.json`, 잡은 `.github/workflows/ci.yml` 이 정본이고, `AGENTS.md` 의 「병합 전에 돌릴 것」이 같은 차례를 적는다.
+1단계 관문은 모든 코드 PR에 걸린다. 명령은 `package.json`, 잡은 `.github/workflows/ci.yml` 이 정본이다. `AGENTS.md` 의 「병합 전에 돌릴 것」은 CI의 세 잡이 보는 검사와 거르개를 로컬 명령 한 줄로 적는다.
 
 ### 정적 검사와 시험
 

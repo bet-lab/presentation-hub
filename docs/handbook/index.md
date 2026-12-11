@@ -36,7 +36,7 @@ catalog_schema: 1
 | --- | --- | --- | --- |
 | `src/lib/deck/**`, `src/lib/timeline/**` | 덱 타입·검사·편집 연산·판 옮기기, 정지 자리 펴기·기준 시각·보간. 순수 함수만 둔다 | 덱 파일 형식, 편집 연산, 재생 계산이 바뀔 때 | 그 단계의 코드 PR |
 | `src/lib/engine/**`, `src/lib/transitions/**` | 무대, 재생 시계, 입력, 장면 수명, 발표자 창 연결, 기본 전환 | 재생 규칙, 두 창의 약속, 전환이 바뀔 때 | 그 단계의 코드 PR |
-| `src/lib/scene-kit/**` | 장면이 부를 수 있는 유일한 허브 모듈(`@presentation-hub/scene-kit`). 장면 계약과 `themeContract` | 장면 계약이 바뀔 때. 같은 PR에서 `AGENTS.md` 와 도메인 topic도 고친다 | 그 단계의 코드 PR |
+| `src/lib/scene-kit/**` | 장면이 부를 수 있는 유일한 허브 모듈(`@presentation-hub/scene-kit`). 장면 계약과, 2단계부터 `themeContract` | 장면 계약이 바뀔 때. 같은 PR에서 `AGENTS.md` 와 도메인 topic도 고친다 | 그 단계의 코드 PR |
 | `src/lib/server/**` | 서버 전용. 내용 리포 읽기·쓰기, 쓰기 잠금, 저장 기록, 커밋, 매체 찾기 | 저장·복구·커밋, 서버의 쓰기 경계가 바뀔 때 | 그 단계의 코드 PR |
 | `src/lib/editor/**`, `src/lib/library/**`, `src/lib/requests/**`, `src/lib/hub/**` | 편집기, 참고 라이브러리와 테마 견주기, 요청과 요청 대상 해석기, 허브 틀 | 해당 기능이 바뀔 때 | 그 단계의 코드 PR |
 | `src/routes/(hub)/**`, `src/routes/(stage)/**` | 허브 화면(도구 UI 스택)과 엔진 화면(발표, 발표자 보기, 캡처) | 화면 주소나 화면 갈래가 바뀔 때 | 그 단계의 코드 PR |
