@@ -85,10 +85,16 @@ export function scanSceneFolders(roots: SceneRoot[]): { folders: SceneFolder[]; 
 const OUTSIDE = Symbol('outside');
 
 // 폴더 안 파일의 실제 경로. 없으면 null, 실제 경로가 폴더 밖이면 OUTSIDE.
+// 훑는 사이에 지워진 파일(stat 은 되었는데 realpath 가 실패)도 없는 것으로 본다. 감시자 안에서 던지면 서버가 죽는다.
 function realFileIn(dir: string, name: string): string | null | typeof OUTSIDE {
 	const path = join(dir, name);
 	if (!isFile(path)) return null;
-	const real = realpathSync(path);
+	let real: string;
+	try {
+		real = realpathSync(path);
+	} catch {
+		return null;
+	}
 	return isInside(dir, real) ? real : OUTSIDE;
 }
 

@@ -1,8 +1,22 @@
 import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { collectScenes, DuplicateSceneError, type SceneRoot } from '../../vite/scenes/collect.ts';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { collectScenes, DuplicateSceneError, scanSceneFolders, type SceneRoot } from '../../vite/scenes/collect.ts';
+
+// 훑는 사이에 파일이 지워지는 경우를 흉내 낸다. vanish 에 든 경로는 stat 은 되지만 realpath 는 ENOENT 로 실패한다.
+const race = vi.hoisted(() => ({ vanish: new Set<string>() }));
+vi.mock('node:fs', async (importOriginal) => {
+	const fs = await importOriginal<typeof import('node:fs')>();
+	const realpathSync = Object.assign(
+		(path: import('node:fs').PathLike, options?: unknown) => {
+			if (race.vanish.has(String(path))) throw Object.assign(new Error(`ENOENT: ${String(path)}`), { code: 'ENOENT' });
+			return fs.realpathSync(path, options as never);
+		},
+		{ native: fs.realpathSync.native }
+	);
+	return { ...fs, realpathSync };
+});
 
 let tmp: string;
 let builtin: string;
@@ -21,7 +35,10 @@ beforeEach(() => {
 	];
 });
 
-afterEach(() => rmSync(tmp, { recursive: true, force: true }));
+afterEach(() => {
+	race.vanish.clear();
+	rmSync(tmp, { recursive: true, force: true });
+});
 
 // 장면 폴더를 만들고 그 실제 경로를 돌려준다.
 function folder(root: string, name: string, files = ['scene.ts', 'Scene.svelte']): string {
@@ -130,5 +147,26 @@ describe('links that leave the scene folder', () => {
 		const dir = folder(content, 'card', ['scene.ts', 'impl.svelte']);
 		symlinkSync(join(dir, 'impl.svelte'), join(dir, 'Scene.svelte'));
 		expect(collectScenes(roots).scenes.map((s) => s.component)).toEqual([join(dir, 'impl.svelte')]);
+	});
+});
+
+describe('files that vanish during the scan', () => {
+	it.each(['scene.ts', 'Scene.svelte'])('treats a %s that stats but fails realpath as missing, without throwing', (name) => {
+		const dir = folder(content, 'card', ['scene.ts', 'Scene.svelte', 'preview.json']);
+		race.vanish.add(join(dir, name));
+		expect(() => scanSceneFolders(roots)).not.toThrow();
+		expect(scanSceneFolders(roots)).toEqual({ folders: [], skipped: [{ path: dir, reason: 'incomplete' }] });
+	});
+
+	it('lists the scene without a preview when preview.json vanishes', () => {
+		const dir = folder(content, 'card', ['scene.ts', 'Scene.svelte', 'preview.json']);
+		race.vanish.add(join(dir, 'preview.json'));
+		expect(scanSceneFolders(roots).folders.map((f) => [f.id, f.preview])).toEqual([['card', null]]);
+	});
+
+	it('skips a folder that vanishes between the listing and the realpath', () => {
+		folder(content, 'card');
+		race.vanish.add(join(realpathSync(content), 'card'));
+		expect(scanSceneFolders(roots)).toEqual({ folders: [], skipped: [] });
 	});
 });

@@ -20,9 +20,17 @@ const SPECIAL_QUERY_RE = /[?&](?:worker|sharedworker|raw|url)\b/;
 // new URL(…, import.meta.url) 을 볼 장면 코드
 const SCRIPT_RE = /\.(?:[cm]?[jt]sx?|svelte)$/;
 
+export type ScenesOptions = { roots: SceneRoot[]; hubRoot: string };
+
 // 두 장면 뿌리를 훑어 virtual:scenes 를 만들고, 장면 파일의 import 를 7.2절의 규칙으로 판정한다.
-// 개발 서버와 굽기가 이 플러그인을 함께 쓴다.
-export function scenesPlugin(o: { roots: SceneRoot[]; hubRoot: string }): Plugin {
+// 개발 서버와 굽기가 이 플러그인을 함께 쓴다. 장면이 만드는 worker 는 따로 굽히므로(Vite 는 그 굽기에
+// worker.plugins 만 넣는다) 이 플러그인이 config 훅에서 worker.plugins 에도 자신을 넣는다.
+// 그래서 이 플러그인을 넣은 설정이면 어디서든 worker 굽기에도 같은 규칙이 걸린다.
+export function scenesPlugin(o: ScenesOptions): Plugin {
+	return createScenesPlugin(o, false);
+}
+
+function createScenesPlugin(o: ScenesOptions, inWorker: boolean): Plugin {
 	const hubPackage = join(o.hubRoot, 'package.json');
 	const declared = declaredPackages(hubPackage);
 	const sceneKitDir = join(o.hubRoot, 'src/lib/scene-kit');
@@ -57,6 +65,12 @@ export function scenesPlugin(o: { roots: SceneRoot[]; hubRoot: string }): Plugin
 	return {
 		name: 'presentation-hub:scenes',
 		enforce: 'pre',
+
+		// Vite 는 worker.plugins 를 사용자 값 뒤에 이어 붙인다. worker 굽기 안의 인스턴스는 더 넣지 않는다.
+		config() {
+			if (inWorker) return;
+			return { worker: { plugins: () => [createScenesPlugin(o, true)] } };
+		},
 
 		configResolved(config) {
 			dev = config.command === 'serve';
@@ -190,13 +204,17 @@ function watchRoots(
 
 	server.watcher.on('all', (event, file) => {
 		if (!roots.some((r) => isInside(r.dir, file) || isInside(realRoot(r.dir), file))) return;
+		// 감시자 안에서 던지면 개발 서버가 죽는다. 훑기가 실패하면 알리고 지금 목록을 유지한다.
+		try {
+			const next = settleDuplicates(roots, current(), logger, reported);
+			if (!sameList(current(), next)) replace(next);
 
-		const next = settleDuplicates(roots, current(), logger, reported);
-		if (!sameList(current(), next)) replace(next);
-
-		if (event === 'change' || event === 'add') {
-			const scene = current().find((s) => isInside(s.dir, file));
-			if (scene) server.environments.client.hot.send({ type: 'custom', event: 'ph:scene-changed', data: { id: scene.id } });
+			if (event === 'change' || event === 'add') {
+				const scene = current().find((s) => isInside(s.dir, file));
+				if (scene) server.environments.client.hot.send({ type: 'custom', event: 'ph:scene-changed', data: { id: scene.id } });
+			}
+		} catch (e) {
+			logger.error(`장면 목록을 다시 만들지 못했다: ${e instanceof Error ? e.message : String(e)}`, { timestamp: true });
 		}
 	});
 }
@@ -235,7 +253,10 @@ function reloadSceneList(server: ViteDevServer): void {
 	for (const env of Object.values(server.environments)) {
 		const mod = env.moduleGraph.getModuleById(RESOLVED_ID);
 		if (!mod) continue;
-		if (env.name === 'client') void env.reloadModule(mod);
+		if (env.name === 'client')
+			env.reloadModule(mod).catch((e: unknown) =>
+				server.config.logger.error(`장면 목록을 다시 보내지 못했다: ${e instanceof Error ? e.message : String(e)}`)
+			);
 		else env.moduleGraph.invalidateModule(mod);
 	}
 }

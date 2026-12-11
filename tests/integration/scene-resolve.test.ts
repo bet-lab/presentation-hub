@@ -1,7 +1,7 @@
 import { readFile, mkdir, mkdtemp, rm, rmdir, stat, symlink, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { svelte } from '@sveltejs/vite-plugin-svelte';
-import { build, type Plugin, type Rolldown } from 'vite';
+import { build, resolveConfig, type Plugin, type Rolldown } from 'vite';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { resolveContentPaths, sceneRoots, type ContentPaths } from '../../vite/content.ts';
 import { HUB_ROOT } from '../../vite/paths.ts';
@@ -21,6 +21,16 @@ const REJECTED: [string, string | null][] = [
 
 // 장면 스타일이 장면 폴더 밖을 부른다. 장면 폴더에서 ../../ 는 내용 뿌리다.
 const DECK_URL = 'p { background: url(../../decks/demo/deck.json); }';
+// 장면이 worker 를 만드는 두 꼴과, worker 가 장면 폴더 밖에 닿는 두 길
+const WORKER_FORMS: [string, Probe][] = [
+	['new Worker(new URL())', { line: "const w = new Worker(new URL('./w.js', import.meta.url), { type: 'module' })", markup: '<p>{String(w)}</p>' }],
+	['?worker', { line: "import W from './w.js?worker'", markup: '<p>{String(W)}</p>' }]
+];
+const WORKER_REACHES: [string, string][] = [
+	['import', "import deck from '../../decks/demo/deck.json';\nself.postMessage(deck);\n"],
+	['new URL', "self.postMessage(new URL('../../decks/demo/deck.json', import.meta.url).href);\n"]
+];
+
 // 장면 코드가 import.meta.url 로 장면 폴더 밖을 부른다. 화면에 써서 남긴다.
 const DECK_NEW_URL = { line: "const u = new URL('../../decks/demo/deck.json', import.meta.url).href", markup: '<p>{u}</p>' };
 
@@ -60,6 +70,16 @@ function buildError(o: Parameters<typeof buildWith>[0]): Promise<unknown> {
 function pluginRejection(e: unknown): string | undefined {
 	const errors = (e as { errors?: { plugin?: string; message?: string }[] }).errors ?? [];
 	return errors.find((x) => x.plugin === 'presentation-hub:scenes' && x.message?.includes('장면 import 거절:'))?.message;
+}
+
+// worker 는 따로 굽히므로 그 안의 거절은 worker 플러그인의 오류 안에 [plugin presentation-hub:scenes] 로 실려 온다.
+function workerRejection(e: unknown): string | undefined {
+	const errors = (e as { errors?: { message?: string }[] }).errors ?? [];
+	return errors.find((x) => x.message?.includes('[plugin presentation-hub:scenes]') && x.message.includes('장면 import 거절:'))?.message;
+}
+
+function outputText(out: Rolldown.RolldownOutput): string {
+	return out.output.map((o) => (o.type === 'chunk' ? o.code : String(o.source))).join('\n');
 }
 
 function moduleIds(out: Rolldown.RolldownOutput): string[] {
@@ -236,7 +256,39 @@ describe.each(['build', 'dev'] as const)('%s', (path) => {
 		});
 	});
 
+	it.each(WORKER_FORMS.flatMap(([form, p], i) => WORKER_REACHES.map(([reach, w], j) => [form, reach, p, w, i * 2 + j] as const)))(
+		'rejects a worker made by %s that reaches decks/ by %s',
+		async (_form, _reach, p, w, n) => {
+			await withProbe(`probe-${path}-worker-${n}`, { ...p, files: { 'w.js': w } }, async (scene) => {
+				if (path === 'build') {
+					const err = await buildError({ content, scenes: true, code: ALL_SCENES });
+					expect(workerRejection(err), String(err)).toBeDefined();
+				} else {
+					// 개발 서버는 worker 를 따로 굽지 않고 보통 모듈처럼 내준다.
+					const worker = scene.replace(/Scene\.svelte$/, 'w.js');
+					await expect(hub!.server.transformRequest(`/@fs${worker}?worker_file&type=module`)).rejects.toThrow('장면 import 거절:');
+				}
+			});
+		}
+	);
+
 	if (path === 'build') {
+		it.each(WORKER_FORMS.map(([form, p], i) => [form, p, i] as const))(
+			'builds a worker made by %s that imports only its own folder, scene-kit and valibot',
+			async (_form, p, i) => {
+				const files = {
+					'w.js':
+						"import { MEDIA_REF } from '@presentation-hub/scene-kit';\nimport * as v from 'valibot';\nimport { mark } from './helper.js';\n" +
+						'self.postMessage([mark, v.parse(v.string(), String(MEDIA_REF))]);\n',
+					'helper.js': "export const mark = 'WORKER-OK-MARKER';\n"
+				};
+				await withProbe(`probe-build-worker-ok-${i}`, { ...p, files }, async () => {
+					const out = await buildWith({ content, scenes: true, code: ALL_SCENES });
+					expect(outputText(out)).toContain('WORKER-OK-MARKER');
+				});
+			}
+		);
+
 		it('builds new URL(…, import.meta.url) to a file in its own folder', async () => {
 			const shader = 'void main() { gl_FragColor = vec4(1.0); }';
 			const p = { line: "const u = new URL('./shader.glsl', import.meta.url).href", markup: '<p>{u}</p>', files: { 'shader.glsl': shader } };
@@ -373,5 +425,21 @@ describe('without scenesPlugin', () => {
 		} finally {
 			await made.undo();
 		}
+	});
+});
+
+// 허브 설정(vite.config.ts)의 worker 굽기에도 장면 플러그인이 들어간다. 플러그인이 config 훅에서 스스로 넣는다.
+describe('worker builds', () => {
+	it('carry presentation-hub:scenes in the hub config', async () => {
+		const config = await resolveConfig({ configFile: join(HUB_ROOT, 'vite.config.ts'), logLevel: 'silent' }, 'build');
+		const worker = await config.worker.plugins([]);
+		expect(worker.plugins.map((p) => p.name)).toContain('presentation-hub:scenes');
+	});
+
+	it('carry presentation-hub:scenes in a config that only lists the plugin', async () => {
+		const plugin = scenesPlugin({ roots: [], hubRoot: HUB_ROOT });
+		const config = await resolveConfig({ configFile: false, logLevel: 'silent', plugins: [plugin] }, 'build');
+		const worker = await config.worker.plugins([]);
+		expect(worker.plugins.filter((p) => p.name === 'presentation-hub:scenes')).toHaveLength(1);
 	});
 });
