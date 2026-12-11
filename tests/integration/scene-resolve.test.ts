@@ -1,4 +1,4 @@
-import { mkdir, mkdtemp, rm, symlink, writeFile } from 'node:fs/promises';
+import { readFile, mkdir, mkdtemp, rm, rmdir, stat, symlink, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { svelte } from '@sveltejs/vite-plugin-svelte';
 import { build, type Plugin, type Rolldown } from 'vite';
@@ -9,16 +9,23 @@ import { scenesPlugin } from '../../vite/scenes/plugin.ts';
 import { copyFixtureContent, type FixtureContent } from '../helpers/content.ts';
 import { startHub, type Hub } from '../helpers/hub.ts';
 
-const REJECTED = [
-	"import '../../outside.ts'", // 내용 폴더에 만든 파일
-	"import './link-out/x.ts'", // 장면 뿌리 안의 링크가 밖의 파일을 가리킨다
-	"import { defineScene } from '#lib/scene-kit/index.ts'",
-	"import { page } from '$app/state'", // dev 에서는 별칭이 바꾼 절대 경로로 들어온다
-	"import { x } from 'left-pad-not-installed'" // 허브 package.json 에 없는 이름(이름으로 먼저 거절)
+// [import 줄, 거절 까닭의 한 토막]. 까닭이 길마다 다르면 null 로 두고 거절만 본다.
+const REJECTED: [string, string | null][] = [
+	["import '../../outside.ts'", '장면 뿌리 밖의 파일이다'], // 내용 폴더에 만든 파일
+	["import './link-out/x.ts'", '장면 뿌리 밖의 파일이다'], // 장면 뿌리 안의 링크가 밖의 파일을 가리킨다
+	["import { defineScene } from '#lib/scene-kit/index.ts'", '허브 내부 이름(#)'],
+	["import { page } from '$app/state'", null], // dev 에서는 별칭이 바꾼 절대 경로로 들어온다
+	["import { x } from 'left-pad-not-installed'", '선언된 패키지가 아니다'], // 허브 package.json 에 없는 이름
+	["import { scenes } from 'virtual:scenes'", '장면 목록(virtual:scenes)'] // 허브의 장면 목록
 ];
 
+// 장면 스타일이 장면 폴더 밖을 부른다. 장면 폴더에서 ../../ 는 내용 뿌리다.
+const DECK_URL = 'p { background: url(../../decks/demo/deck.json); }';
+
 const ENTRY = 'virtual:test-entry';
-const ALL_SCENES = "import { scenes } from 'virtual:scenes';\nexport default Promise.all(scenes.map((s) => s.component()));\n";
+const ALL_SCENES =
+	"import { scenes } from 'virtual:scenes';\n" +
+	'export default Promise.all(scenes.flatMap((s) => [s.def(), s.component(), s.preview()]));\n';
 
 // 진입 모듈을 가상 모듈로 넘긴다.
 function entry(code: string): Plugin {
@@ -29,8 +36,8 @@ function entry(code: string): Plugin {
 	};
 }
 
-function buildWith(o: { content: ContentPaths; scenes: boolean; code: string }): Promise<Rolldown.RolldownOutput> {
-	const plugins = [svelte(), entry(o.code)];
+function buildWith(o: { content: ContentPaths; scenes: boolean; code: string; extra?: Plugin[] }): Promise<Rolldown.RolldownOutput> {
+	const plugins = [svelte(), entry(o.code), ...(o.extra ?? [])];
 	if (o.scenes) plugins.push(scenesPlugin({ roots: sceneRoots(HUB_ROOT, o.content), hubRoot: HUB_ROOT }));
 	return build({
 		configFile: false,
@@ -40,58 +47,131 @@ function buildWith(o: { content: ContentPaths; scenes: boolean; code: string }):
 	}) as Promise<Rolldown.RolldownOutput>;
 }
 
+function buildError(o: Parameters<typeof buildWith>[0]): Promise<unknown> {
+	return buildWith(o).then(
+		() => undefined,
+		(e: unknown) => e
+	);
+}
+
 // 거절은 플러그인의 오류로만 인정한다. 바깥 메시지는 Rolldown이 앞에 무언가를 붙이므로 보지 않는다.
 function pluginRejection(e: unknown): string | undefined {
 	const errors = (e as { errors?: { plugin?: string; message?: string }[] }).errors ?? [];
 	return errors.find((x) => x.plugin === 'presentation-hub:scenes' && x.message?.includes('장면 import 거절:'))?.message;
 }
 
-// import 한 줄을 Scene.svelte 에 담은 장면 폴더를 만든다. 가져온 이름은 한 번 써서 남긴다.
-async function writeProbe(scenes: string, id: string, line: string): Promise<string> {
-	const dir = join(scenes, id);
-	await mkdir(dir, { recursive: true });
-	await writeFile(
+function moduleIds(out: Rolldown.RolldownOutput): string[] {
+	return out.output.flatMap((o) => (o.type === 'chunk' ? o.moduleIds : []));
+}
+
+// 이 실행이 만든 것만 적어 두고 거꾸로 지운다. 내용 뿌리는 실제 내용 리포일 수 있으므로(HUB_TEST_CONTENT)
+// 있는 이름은 덮지 않고 실패한다(쓰기는 wx, 폴더는 재귀 없는 mkdir).
+class Made {
+	private paths: { path: string; dir: boolean }[] = [];
+
+	async dir(path: string): Promise<string> {
+		await mkdir(path);
+		this.paths.push({ path, dir: true });
+		return path;
+	}
+
+	async tempDir(prefix: string): Promise<string> {
+		const path = await mkdtemp(prefix);
+		this.paths.push({ path, dir: true });
+		return path;
+	}
+
+	async file(path: string, body: string): Promise<string> {
+		await writeFile(path, body, { flag: 'wx' });
+		this.paths.push({ path, dir: false });
+		return path;
+	}
+
+	async link(target: string, path: string): Promise<void> {
+		await symlink(target, path);
+		this.paths.push({ path, dir: false });
+	}
+
+	// 폴더는 빈 것만 지운다(rmdir). 남이 넣은 것이 있으면 지우지 않고 실패한다.
+	async undo(): Promise<void> {
+		let first: unknown;
+		for (const p of this.paths.splice(0).toReversed()) {
+			try {
+				await (p.dir ? rmdir(p.path) : rm(p.path, { force: true }));
+			} catch (e) {
+				if ((e as NodeJS.ErrnoException).code !== 'ENOENT') first ??= e;
+			}
+		}
+		if (first) throw first;
+	}
+}
+
+type Probe = { line?: string; style?: string; files?: Record<string, string> };
+
+// 장면 폴더 하나를 만든다. import 한 줄을 Scene.svelte 에 담고, 가져온 이름은 한 번 써서 남긴다.
+// link-out 은 내용 뿌리의 linked/ 를 가리킨다.
+async function writeProbe(made: Made, scenes: string, id: string, p: Probe): Promise<string> {
+	const dir = await made.dir(join(scenes, id));
+	await made.file(
 		join(dir, 'scene.ts'),
 		`import { defineScene, text } from '@presentation-hub/scene-kit';\n` +
 			`export default defineScene({ id: '${id}', version: 1, name: '${id}', kind: 'slide', props: { t: text({ label: 't' }) } });\n`
 	);
-	const names = /\{\s*(\w+)\s*\}/.exec(line)?.[1];
+	const names = p.line ? /\{\s*(\w+)\s*\}/.exec(p.line)?.[1] : undefined;
 	const keep = names ? `\tconst keep = [${names}];\n\tvoid keep;\n` : '';
-	await writeFile(join(dir, 'Scene.svelte'), `<script lang="ts">\n\t${line};\n${keep}</script>\n\n<p>${id}</p>\n`);
-	await symlink(join(scenes, '..', 'linked'), join(dir, 'link-out'));
+	const script = p.line ? `<script lang="ts">\n\t${p.line};\n${keep}</script>\n\n` : '';
+	const style = p.style ? `\n<style>\n\t${p.style}\n</style>\n` : '';
+	await made.file(join(dir, 'Scene.svelte'), `${script}<p>${id}</p>\n${style}`);
+	for (const [name, body] of Object.entries(p.files ?? {})) await made.file(join(dir, name), body);
+	await made.link(join(scenes, '..', 'linked'), join(dir, 'link-out'));
 	return join(dir, 'Scene.svelte');
 }
 
 // 내용 뿌리에 장면 뿌리 밖의 파일 둘을 둔다. 묶였는지 볼 수 있게 부수 효과를 하나 둔다.
-async function writeOutside(root: string): Promise<() => Promise<void>> {
+async function writeOutside(made: Made, root: string): Promise<void> {
 	const body = (name: string) => `export const ${name} = 1;\n(globalThis as Record<string, unknown>).${name} = ${name};\n`;
-	await writeFile(join(root, 'outside.ts'), body('outside'));
-	await mkdir(join(root, 'linked'));
-	await writeFile(join(root, 'linked/x.ts'), body('x'));
-	return async () => {
-		await rm(join(root, 'outside.ts'), { force: true });
-		await rm(join(root, 'linked'), { recursive: true, force: true });
-	};
+	await made.file(join(root, 'outside.ts'), body('outside'));
+	await made.dir(join(root, 'linked'));
+	await made.file(join(root, 'linked/x.ts'), body('x'));
+}
+
+async function closeAll(steps: (() => Promise<void> | undefined)[]): Promise<void> {
+	let first: unknown;
+	for (const step of steps) {
+		try {
+			await step();
+		} catch (e) {
+			first ??= e;
+		}
+	}
+	if (first) throw first;
 }
 
 describe.each(['build', 'dev'] as const)('%s', (path) => {
-	let fixture: FixtureContent;
+	let fixture: FixtureContent | undefined;
 	let content: ContentPaths;
-	let removeOutside: () => Promise<void>;
+	let outside: Made | undefined;
 	let hub: Hub | undefined;
 
 	beforeAll(async () => {
 		fixture = await copyFixtureContent();
 		content = resolveContentPaths(fixture.dir, HUB_ROOT);
-		removeOutside = await writeOutside(content.root);
+		outside = new Made();
+		await writeOutside(outside, content.root);
 		if (path === 'dev') hub = await startHub({ content: fixture.dir });
 	});
 
-	afterAll(async () => {
-		await hub?.close();
-		await removeOutside?.();
-		await fixture?.cleanup();
-	});
+	afterAll(() => closeAll([() => hub?.close(), () => outside?.undo(), () => fixture?.cleanup()]));
+
+	// 장면 폴더를 만들어 body 를 돌리고, 무슨 일이 있어도 만든 것을 지운다.
+	async function withProbe(id: string, p: Probe, body: (scene: string) => Promise<void>): Promise<void> {
+		const made = new Made();
+		try {
+			await body(await writeProbe(made, content.scenes, id, p));
+		} finally {
+			await made.undo();
+		}
+	}
 
 	it('resolves @presentation-hub/scene-kit and valibot from an external scene', async () => {
 		const card = join(content.scenes, 'sample-card');
@@ -112,68 +192,144 @@ describe.each(['build', 'dev'] as const)('%s', (path) => {
 		}
 	});
 
-	it.each(REJECTED.map((line, i) => [line, i] as const))('rejects %s with the plugin error', async (line, i) => {
-		const scene = await writeProbe(content.scenes, `probe-${path}-${i}`, line);
-		try {
+	it.each(REJECTED.map(([line, why], i) => [line, why, i] as const))('rejects %s with the plugin error', async (line, why, i) => {
+		await withProbe(`probe-${path}-${i}`, { line }, async (scene) => {
 			if (path === 'build') {
-				const err = await buildWith({ content, scenes: true, code: ALL_SCENES }).then(
-					() => undefined,
-					(e: unknown) => e
-				);
+				const err = await buildError({ content, scenes: true, code: ALL_SCENES });
 				expect(err, '빌드가 통과했다').toBeDefined();
-				expect(pluginRejection(err), String(err)).toBeDefined();
+				expect(pluginRejection(err), String(err)).toContain(why ?? '장면 import 거절:');
 			} else {
-				await expect(hub!.server.transformRequest(`/@fs${scene}`)).rejects.toThrow('장면 import 거절:');
+				const transformed = hub!.server.transformRequest(`/@fs${scene}`);
+				await expect(transformed).rejects.toThrow('장면 import 거절:');
+				if (why) await expect(transformed).rejects.toThrow(why);
 			}
-		} finally {
-			await rm(join(content.scenes, `probe-${path}-${i}`), { recursive: true, force: true });
-		}
+		});
 	});
+
+	it('rejects a scene style url() into decks/ with the plugin error', async () => {
+		await withProbe(`probe-${path}-css`, { style: DECK_URL }, async (scene) => {
+			if (path === 'build') {
+				const err = await buildError({ content, scenes: true, code: ALL_SCENES });
+				expect(pluginRejection(err), String(err)).toContain('url(../../decks/demo/deck.json)');
+			} else {
+				// 장면을 한 번 컴파일해야 그 <style> 모듈을 부를 수 있다.
+				await hub!.server.transformRequest(`/@fs${scene}`);
+				await expect(hub!.server.transformRequest(`/@fs${scene}?svelte&type=style&lang.css`)).rejects.toThrow(
+					'장면 import 거절:'
+				);
+			}
+		});
+	});
+
+	if (path === 'build') {
+		it('builds a scene style url() to a file in its own folder', async () => {
+			await withProbe('probe-build-css-ok', { style: 'p { background: url(./bg.png); }', files: { 'bg.png': 'png' } }, async () => {
+				const out = await buildWith({ content, scenes: true, code: ALL_SCENES });
+				const css = out.output.filter((o) => o.type === 'asset' && o.fileName.endsWith('.css'));
+				expect(css.map((a) => String((a as Rolldown.OutputAsset).source)).join('\n')).toContain(
+					`data:image/png;base64,${Buffer.from('png').toString('base64')}`
+				);
+			});
+		});
+
+		it('rejects a url() into decks/ reached through @import', async () => {
+			const files = { 'inner.css': DECK_URL };
+			await withProbe('probe-build-css-import', { style: '@import "./inner.css";', files }, async () => {
+				const err = await buildError({ content, scenes: true, code: ALL_SCENES });
+				expect(pluginRejection(err), String(err)).toContain('url(../../decks/demo/deck.json)');
+			});
+		});
+
+		it('leaves out a scene whose preview.json links to the deck', async () => {
+			const made = new Made();
+			try {
+				await writeProbe(made, content.scenes, 'probe-build-preview', {});
+				const deck = join(content.decks, 'demo/deck.json');
+				await made.link(deck, join(content.scenes, 'probe-build-preview/preview.json'));
+				const out = await buildWith({ content, scenes: true, code: ALL_SCENES });
+				const ids = moduleIds(out);
+				expect(ids.some((id) => id.includes('probe-build-preview'))).toBe(false);
+				expect(ids.some((id) => id.endsWith('deck.json'))).toBe(false);
+			} finally {
+				await made.undo();
+			}
+		});
+
+		it('rejects a listed file that becomes a link out after the scan', async () => {
+			await withProbe('probe-build-swap', { files: { 'preview.json': '{}' } }, async () => {
+				const preview = join(content.scenes, 'probe-build-swap/preview.json');
+				// 목록은 configResolved 에서 만들어진다. 그 뒤 굽기가 시작될 때 파일을 덱으로 가는 링크로 바꾼다.
+				const swap: Plugin = {
+					name: 'test-swap',
+					async buildStart() {
+						await rm(preview);
+						await symlink(join(content.decks, 'demo/deck.json'), preview);
+					}
+				};
+				const err = await buildError({ content, scenes: true, code: ALL_SCENES, extra: [swap] });
+				expect(pluginRejection(err), String(err)).toContain('virtual:scenes');
+			});
+		});
+	}
 });
 
 // 대조(build 길만): 플러그인을 뺀 같은 빌드에서는 풀린다. 그래서 위 거절이 플러그인 덕이다.
 describe('without scenesPlugin', () => {
-	let fixture: FixtureContent;
+	let fixture: FixtureContent | undefined;
 	let content: ContentPaths;
-	let removeOutside: () => Promise<void>;
-	let inHub: string;
+	let outside: Made | undefined;
 
 	beforeAll(async () => {
 		fixture = await copyFixtureContent();
 		content = resolveContentPaths(fixture.dir, HUB_ROOT);
-		removeOutside = await writeOutside(content.root);
-		// #lib 은 가장 가까운 package.json 이 허브의 것일 때만 풀린다(Node의 imports 규칙).
-		// 허브 밖 체크아웃에서는 플러그인이 없어도 풀리지 않으므로, 기본 예제(examples/content)처럼
-		// 허브 안에 있는 내용 폴더로 대조한다. .svelte-kit 은 git이 무시하는 자리다.
-		await mkdir(join(HUB_ROOT, '.svelte-kit'), { recursive: true });
-		inHub = await mkdtemp(join(HUB_ROOT, '.svelte-kit', 'ph-probe-'));
-		await mkdir(join(inHub, 'scenes'));
-		await writeOutside(inHub);
+		outside = new Made();
+		await writeOutside(outside, content.root);
 	});
 
-	afterAll(async () => {
-		await removeOutside?.();
-		await fixture?.cleanup();
-		if (inHub) await rm(inHub, { recursive: true, force: true });
-	});
+	afterAll(() => closeAll([() => outside?.undo(), () => fixture?.cleanup()]));
 
-	it.each(REJECTED.slice(0, 3).map((line, i) => [line, i] as const))('without scenesPlugin, %s resolves', async (line, i) => {
-		const root = line.includes('#lib') ? resolveContentPaths(inHub, HUB_ROOT) : content;
-		const scene = await writeProbe(root.scenes, `probe-control-${i}`, line);
-		// 장면 뿌리 밖의 이 파일이 실제로 묶였는지 본다
-		const target = [join(root.root, 'outside.ts'), join(root.root, 'linked/x.ts'), join(HUB_ROOT, 'src/lib/scene-kit/index.ts')][i];
+	it.each(REJECTED.slice(0, 3).map(([line], i) => [line, i] as const))('without scenesPlugin, %s resolves', async (line, i) => {
+		const made = new Made();
 		try {
+			let root = content;
+			if (line.includes('#lib')) {
+				// #lib 은 가장 가까운 package.json 이 허브의 것일 때만 풀린다(Node의 imports 규칙).
+				// 허브 밖 체크아웃에서는 플러그인이 없어도 풀리지 않으므로, 기본 예제(examples/content)처럼
+				// 허브 안에 있는 내용 폴더로 대조한다. .svelte-kit 은 git이 무시하는 자리다.
+				const kit = join(HUB_ROOT, '.svelte-kit');
+				if (!(await stat(kit).catch(() => null))) await made.dir(kit);
+				const inHub = await made.tempDir(join(kit, 'ph-probe-'));
+				await made.dir(join(inHub, 'scenes'));
+				root = resolveContentPaths(inHub, HUB_ROOT);
+			}
+			const scene = await writeProbe(made, root.scenes, `probe-control-${i}`, { line });
+			// 장면 뿌리 밖의 이 파일이 실제로 묶였는지 본다
+			const target = [join(root.root, 'outside.ts'), join(root.root, 'linked/x.ts'), join(HUB_ROOT, 'src/lib/scene-kit/index.ts')][i];
 			const out = await buildWith({ content: root, scenes: false, code: `import ${JSON.stringify(scene)};\n` });
-			const ids = out.output.flatMap((o) => (o.type === 'chunk' ? o.moduleIds : []));
-			expect(ids).toContain(target);
+			expect(moduleIds(out)).toContain(target);
 			// 같은 자리에서 플러그인을 넣으면 거절된다
-			const err = await buildWith({ content: root, scenes: true, code: ALL_SCENES }).then(
-				() => undefined,
-				(e: unknown) => e
-			);
+			const err = await buildError({ content: root, scenes: true, code: ALL_SCENES });
 			expect(pluginRejection(err), String(err)).toBeDefined();
 		} finally {
-			await rm(join(root.scenes, `probe-control-${i}`), { recursive: true, force: true });
+			await made.undo();
+		}
+	});
+
+	it('without scenesPlugin, a style url() into decks/ puts the deck into the build', async () => {
+		const made = new Made();
+		try {
+			const scene = await writeProbe(made, content.scenes, 'probe-control-css', { style: DECK_URL });
+			const out = await buildWith({ content, scenes: false, code: `import ${JSON.stringify(scene)};\n` });
+			const deck = await readFile(join(content.decks, 'demo/deck.json'));
+			const assets = out.output.filter((o): o is Rolldown.OutputAsset => o.type === 'asset');
+			const embedded = assets.some(
+				(a) => String(a.source).includes(deck.toString('base64')) || a.originalFileNames.some((f) => f.endsWith('deck.json'))
+			);
+			expect(embedded).toBe(true);
+			const err = await buildError({ content, scenes: true, code: ALL_SCENES });
+			expect(pluginRejection(err), String(err)).toBeDefined();
+		} finally {
+			await made.undo();
 		}
 	});
 });

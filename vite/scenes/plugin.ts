@@ -1,7 +1,9 @@
 import { readFileSync, realpathSync } from 'node:fs';
-import { basename, dirname, isAbsolute, join, relative, sep } from 'node:path';
-import type { Logger, Plugin, ViteDevServer } from 'vite';
+import { isAbsolute, join, relative, sep } from 'node:path';
+import { isCSSRequest, type Logger, type Plugin, type ViteDevServer } from 'vite';
 import { collectScenes, scanSceneFolders, type SceneFolder, type SceneRoot } from './collect.ts';
+import { cssRefusal } from './css.ts';
+import { isInside, realFile, stripQuery } from './real-path.ts';
 
 export class SceneImportError extends Error {
 	override name = 'SceneImportError';
@@ -12,6 +14,8 @@ const RESOLVED_ID = '\0virtual:scenes';
 const SCENE_KIT = '@presentation-hub/scene-kit';
 // Vite가 맨 이름(패키지 이름)으로 보는 꼴과 같다.
 const BARE_RE = /^(?![a-zA-Z]:)[\w@](?!.*:\/\/)/;
+// Vite 의 css 플러그인이 건너뛰는 질의와 같다. ?raw 같은 것은 글을 풀지 않는다.
+const SPECIAL_QUERY_RE = /[?&](?:worker|sharedworker|raw|url)\b/;
 
 // 두 장면 뿌리를 훑어 virtual:scenes 를 만들고, 장면 파일의 import 를 7.2절의 규칙으로 판정한다.
 // 개발 서버와 굽기가 이 플러그인을 함께 쓴다.
@@ -58,14 +62,28 @@ export function scenesPlugin(o: { roots: SceneRoot[]; hubRoot: string }): Plugin
 		},
 
 		async resolveId(id, importer, options) {
-			if (id === VIRTUAL_ID) return RESOLVED_ID;
+			// 장면 목록이 부르는 파일은 장면 뿌리 안이어야 한다. 훑은 뒤 링크로 바뀐 파일을 여기서 한 번 더 막는다.
+			if (importer === RESOLVED_ID) {
+				if (id.startsWith('\0') || id.startsWith('/@vite/')) return null;
+				const resolved = await this.resolve(id, importer, { ...options, skipSelf: true });
+				if (!resolved) return null;
+				const real = realFile(resolved.id);
+				if (resolved.external || !o.roots.some((r) => isInside(realRoot(r.dir), real)))
+					throw new SceneImportError(`장면 import 거절: ${VIRTUAL_ID}: ${id} — 장면 뿌리 밖의 파일이다: ${real}`);
+				return resolved;
+			}
+
 			const scene = importer ? sceneOf(importer) : null;
-			if (!importer || !scene) return null;
+			if (!importer || !scene) return id === VIRTUAL_ID ? RESOLVED_ID : null;
 
 			const reject = (why: string): never => {
 				throw new SceneImportError(`장면 import 거절: ${scene.id}: ${id} — ${why}`);
 			};
 			const resolveFrom = (from: string) => this.resolve(id, from, { ...options, skipSelf: true });
+
+			// 0. 장면은 허브의 장면 목록을 부르지 않는다. 장면끼리는 서로 모른다.
+			const plain = stripQuery(id).replace(/^\/@id\//, '').replace(/^__x00__/, '\0');
+			if (plain === VIRTUAL_ID || plain === RESOLVED_ID) reject(`허브의 장면 목록(${VIRTUAL_ID})은 부르지 않는다`);
 
 			// 1. 플러그인의 가상 모듈과 Vite 내부 주소는 그대로 넘긴다.
 			if (id.startsWith('\0') || id.startsWith('/@vite/') || id.startsWith('/@id/')) return null;
@@ -96,6 +114,25 @@ export function scenesPlugin(o: { roots: SceneRoot[]; hubRoot: string }): Plugin
 			const real = realFile(resolved.id);
 			if (!isInside(scene.root, real)) reject(`장면 뿌리 밖의 파일이다: ${real}`);
 			return resolved;
+		},
+
+		// 장면 스타일(Scene.svelte 의 <style>, 장면이 부르는 .css)의 url()·@import 는 그 장면 폴더 안만 부른다.
+		// Vite 의 css 플러그인이 풀기 전에 본다(enforce: 'pre').
+		async transform(code, id) {
+			if (id.startsWith('\0') || !isCSSRequest(id) || SPECIAL_QUERY_RE.test(id)) return null;
+			const scene = sceneOf(id);
+			if (!scene) return null;
+			const hashResolves = async (value: string, from: string) => {
+				try {
+					return (await this.resolve(value, from, { skipSelf: true })) !== null;
+				} catch {
+					// 패키지 imports 에 없는 이름이다(Vite 도 이때 그대로 둔다).
+					return false;
+				}
+			};
+			const found = await cssRefusal(code, realFile(id), join(scene.root, scene.id), hashResolves);
+			if (found) throw new SceneImportError(`장면 import 거절: ${scene.id}: ${found.ref} — ${found.why}`);
+			return null;
 		},
 
 		load(id) {
@@ -206,33 +243,4 @@ function packageName(id: string): string | null {
 	if (!BARE_RE.test(id)) return null;
 	const parts = stripQuery(id).split('/');
 	return id.startsWith('@') ? parts.slice(0, 2).join('/') : parts[0]!;
-}
-
-function stripQuery(id: string): string {
-	return id.split('?', 1)[0]!;
-}
-
-// 질의를 뗀 실제 경로. 파일이 아직 없으면(예: 최적화 중인 의존성) 있는 가장 가까운 조상의 실제 경로에 잇는다.
-function realFile(id: string): string {
-	const file = stripQuery(id);
-	if (!isAbsolute(file)) return file;
-	const rest: string[] = [];
-	let cur = file;
-	for (;;) {
-		try {
-			return join(realpathSync(cur), ...rest.toReversed());
-		} catch {
-			const parent = dirname(cur);
-			if (parent === cur) return file;
-			rest.push(basename(cur));
-			cur = parent;
-		}
-	}
-}
-
-// file 이 dir 안의 절대 경로인가. 가상 모듈 id 처럼 경로가 아닌 것은 밖으로 본다.
-function isInside(dir: string, file: string): boolean {
-	if (!isAbsolute(file)) return false;
-	const rel = relative(dir, file);
-	return rel !== '' && rel !== '..' && !rel.startsWith(`..${sep}`) && !isAbsolute(rel);
 }

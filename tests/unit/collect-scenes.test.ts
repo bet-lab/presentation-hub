@@ -1,7 +1,7 @@
-import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { afterEach, beforeEach, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { collectScenes, DuplicateSceneError, type SceneRoot } from '../../vite/scenes/collect.ts';
 
 let tmp: string;
@@ -97,4 +97,38 @@ it('throws DuplicateSceneError naming both paths when an id is in both roots', (
 
 it('treats a missing root as empty', () => {
 	expect(collectScenes([{ dir: join(tmp, 'nowhere/scenes'), origin: 'content' }])).toEqual({ scenes: [], skipped: [] });
+});
+
+describe('links that leave the scene folder', () => {
+	let decks: string;
+
+	beforeEach(() => {
+		// 내용 리포의 decks/ 에 장면처럼 생긴 폴더와 덱 파일을 둔다.
+		decks = join(tmp, 'content/decks/demo');
+		mkdirSync(decks, { recursive: true });
+		for (const f of ['scene.ts', 'Scene.svelte', 'deck.json']) writeFileSync(join(decks, f), '');
+	});
+
+	it('skips a scene folder that links to decks/ as outside-root', () => {
+		symlinkSync(decks, join(content, 'linked'));
+		expect(collectScenes(roots)).toEqual({
+			scenes: [],
+			skipped: [{ path: join(realpathSync(content), 'linked'), reason: 'outside-root' }]
+		});
+	});
+
+	it.each([
+		['Scene.svelte', 'Scene.svelte'],
+		['preview.json', 'deck.json']
+	])('skips a folder whose %s links to decks/ as outside-root', (name, target) => {
+		const dir = folder(content, 'card', ['scene.ts', 'Scene.svelte'].filter((f) => f !== name));
+		symlinkSync(join(decks, target), join(dir, name));
+		expect(collectScenes(roots)).toEqual({ scenes: [], skipped: [{ path: dir, reason: 'outside-root' }] });
+	});
+
+	it('lists a folder whose file links to another file in the same folder, by its real path', () => {
+		const dir = folder(content, 'card', ['scene.ts', 'impl.svelte']);
+		symlinkSync(join(dir, 'impl.svelte'), join(dir, 'Scene.svelte'));
+		expect(collectScenes(roots).scenes.map((s) => s.component)).toEqual([join(dir, 'impl.svelte')]);
+	});
 });
