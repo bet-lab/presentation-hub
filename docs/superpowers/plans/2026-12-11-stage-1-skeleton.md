@@ -420,7 +420,7 @@ declare module 'virtual:scenes' {
 플러그인의 import 규칙(7.2절). importer가 장면 뿌리 안의 파일일 때만 적용한다. Vite는 `resolve.alias`(SvelteKit의 `$app` 등)를 이 훅보다 먼저 바꾸므로, 이름만 보지 않고 풀린 파일의 실제 경로로 판정한다. 아래를 차례로 본다.
 1. `\0` 으로 시작하는 id(플러그인의 가상 모듈)와 `/@vite/`·`/@id/` 로 시작하는 id는 그대로 넘긴다.
 2. 이름으로 막는다: `#` 로 시작하는 이름(허브의 `imports`), `$lib`·`$app` 으로 시작하는 이름(별칭이 바꾸지 않은 채 들어온 경우), `/@fs/` 로 시작하는 이름.
-3. 맨 이름: 패키지 이름(`@scope/name` 또는 `name`)이 허브 `package.json` 의 `dependencies`·`devDependencies` 에 있어야 한다. 있으면 허브 뿌리를 importer로 삼아 다시 푼다(`this.resolve(id, join(hubRoot, 'package.json'), { skipSelf: true })`). 풀린 실제 경로는 허브 뿌리 안이어야 하고, `@presentation-hub/scene-kit` 은 `src/lib/scene-kit/` 안이어야 한다.
+3. 맨 이름: 패키지 이름(`@scope/name` 또는 `name`)이 허브 `package.json` 의 `dependencies`·`devDependencies` 에 있어야 하고, 패키지 이름 뒤의 경로(질의를 뗀 것)에 `.`·`..` 마디가 없어야 한다. 그러면 허브 뿌리를 importer로 삼아 다시 푼다(`this.resolve(id, join(hubRoot, 'package.json'), { skipSelf: true })`). 풀린 실제 경로는 그 패키지의 실제 폴더(허브 `node_modules/<이름>` 의 실제 경로) 안이어야 하고, `@presentation-hub/scene-kit` 은 `src/lib/scene-kit/` 안이어야 한다. 개발 서버에서만 Vite가 미리 묶은 의존성 캐시(`cacheDir` 의 `deps`) 안의 파일도 받는다. 허브 뿌리 안인지만 보면 `exports` 가 없는 패키지(`pngjs` 등)에 `..` 를 단 이름(`pngjs/../../AGENTS.md?raw`)이 허브 뿌리의 아무 파일로 풀리고, 굽기에는 `fs.deny` 가 없어 그 파일이 구운 파일에 들어간다.
 4. 그 밖(상대 경로, 절대 경로, 별칭이 바꾼 경로): `this.resolve(…, { skipSelf: true })` 로 맡기고, 질의를 뗀 실제 경로가 그 장면이 있는 장면 뿌리 안이어야 한다.
 5. 어기면 `SceneImportError` 를 던진다. 다른 해석 실패와 가르도록 메시지는 늘 `장면 import 거절:` 로 시작한다.
 - 개발 서버에서는 두 뿌리를 감시한다. 장면 폴더나 `scene.ts`·`Scene.svelte` 가 생기거나 지워지면 `virtual:scenes` 를 무효로 하고 다시 불러오게 한다. 장면 파일의 내용이 바뀌면 보통의 HMR에 맡기고, 그와 함께 사용자 이벤트 `ph:scene-changed`(`{ id }`)를 보낸다. 불러오기에 실패한 장면을 고쳤을 때 화면이 다시 불러오는 계기다(작업 5). 실행 중에 겹친 id가 생기면 로거로 오류를 알리고 먼저 있던 장면을 유지한다

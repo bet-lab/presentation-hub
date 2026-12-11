@@ -38,6 +38,7 @@ Vite 플러그인(`vite/scenes/plugin.ts`)이 두 뿌리를 훑어 `virtual:scen
   개발 서버와 구운 파일이 같은 장면 코드를 쓴다.
 - **논리 캔버스는 폭 1280, 높이 720 또는 800이다.**
 - **import 경계.** 장면은 `@presentation-hub/scene-kit` 과 허브 `package.json` 에 선언된 패키지, 장면 뿌리 안의 파일만 부른다.
+  패키지는 그 패키지 폴더 안의 파일로만 풀려야 하고, 패키지 이름 뒤의 경로에 `.`·`..` 마디를 쓰지 않는다(`pngjs/../../x` 는 거절).
   `#lib/`, `$lib/`, `$app/`, 절대 경로, 장면 뿌리 밖의 허브 파일(`src`·`vite`·`scripts`·`tests`·`node_modules` 등)과 `decks/`·`media/`·`library/` 는 부르지 못한다.
   이름을 계산하는 `import()` 는 쓰지 않는다. 장면 스타일의 `url()`·`@import` 와 `new URL(…, import.meta.url)` 는 그 장면 폴더 안의 파일만 가리킨다.
   편집할 때는 lint 가 알리고, 실제로는 플러그인이 `장면 import 거절:` 오류로 막는다.
