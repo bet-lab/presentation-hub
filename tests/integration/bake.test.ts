@@ -617,24 +617,36 @@ describe('refusals', () => {
 		expect(await exists(o.outDir)).toBe(false);
 	});
 
-	// CSS Modules 의 composes … from 은 Vite 의 CSS Modules 가 그 파일을 장면 검사 없이 읽어 구운 스타일에 넣는다.
+	// CSS Modules 파일(*.module.css)은 장면에서 쓰지 않는다. Vite 의 CSS Modules 는 composes … from 의 파일을 장면 검사 없이
+	// 읽어 구운 스타일에 넣는다. @value 를 먼저 펼치므로 글만 보는 검사로는 막을 수 없는 꼴도 있다(둘째 줄).
 	it.each([
-		['an outside file', '../../decks/probe-bake-composes/outside.css'],
-		['a local module', './local.module.css']
-	])('refuses CSS Modules composes from %s and bakes nothing', async (_form, from) => {
+		['composes from an outside file', ".a {\n\tcomposes: x from '../../decks/probe-bake-composes/outside.css';\n}\n"],
+		['an @value that expands into a file import', '@value f: from;\n.a {\n\tcomposes: x f "../../decks/probe-bake-composes/outside.css";\n}\n']
+	])('refuses a CSS Modules file with %s and bakes nothing', async (_form, body) => {
 		const MARKER = 'BAKE-COMPOSES-MARKER';
-		const composed = `.x {\n\tfont-family: "${MARKER}";\n}\n`;
 		const deckDir = await made.dir(join(content.decks, 'probe-bake-composes'));
-		await made.file(join(deckDir, 'outside.css'), composed);
+		await made.file(join(deckDir, 'outside.css'), `.x {\n\tfont-family: "${MARKER}";\n}\n`);
 		await writeScene('probe-bake-composes', {
 			'Scene.svelte': "<script lang=\"ts\">\n\timport m from './m.module.css';\n</script>\n\n<p class={m.a}>c</p>\n",
-			'm.module.css': `.a {\n\tcomposes: x from '${from}';\n}\n`,
-			'local.module.css': composed
+			'm.module.css': body
 		});
 		const o = options({ sceneIds: ['probe-bake-composes'], mediaRefs: [] });
 		const err = await caught(bake(o));
 		if (!err) expect(await readFile(join(o.outDir, 'index.html'), 'utf8')).not.toContain(MARKER);
-		expect(sceneRejection(err), String(err)).toContain(`장면 import 거절: probe-bake-composes: composes: x from '${from}'`);
+		expect(sceneRejection(err), String(err)).toContain('장면 import 거절: probe-bake-composes: ./m.module.css — CSS Modules 파일');
+		expect(await exists(o.outDir)).toBe(false);
+	});
+
+	// .css?url 은 개발 서버에서는 돌지만, 굽기는 HTML 밖에 스타일시트가 따로 나오므로 거절한다(AGENTS.md).
+	it('fails with BakeInlineError when a stylesheet is imported with ?url', async () => {
+		await writeScene('probe-bake-css-url', {
+			'Scene.svelte': "<script lang=\"ts\">\n\timport u from './u.css?url';\n</script>\n\n<p>{u}</p>\n",
+			'u.css': '.u {\n\tcolor: red;\n}\n'
+		});
+		const o = options({ sceneIds: ['probe-bake-css-url'], mediaRefs: [] });
+		const err = await caught(bake(o));
+		expect(err, String(err)).toBeInstanceOf(BakeInlineError);
+		expect((err as BakeInlineError).leftovers.some((f) => f.endsWith('.css'))).toBe(true);
 		expect(await exists(o.outDir)).toBe(false);
 	});
 

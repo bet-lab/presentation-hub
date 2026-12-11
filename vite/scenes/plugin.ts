@@ -15,6 +15,8 @@ import { cssRefusal } from './css.ts';
 import { metaUrlRefusal } from './meta-url.ts';
 import {
 	cleanId,
+	CSS_MODULE_RE,
+	CSS_MODULE_WHY,
 	CSS_SKIP_QUERY_RE,
 	extensionRefusal,
 	isSvelteStyle,
@@ -306,7 +308,8 @@ function createScenesPlugin(o: ScenesOptions, inWorker: boolean): Plugin {
 			}
 			// 허용 목록 밖의 확장자는 거절한다. Vite 는 Sec-Fetch-Dest: script 나 ?import 가 붙은 요청이면 파일 이름과
 			// 상관없이 모듈로 읽고, 그 파일의 맵 주석을 따라간다. 목록의 그림·영상·소리·글꼴·JSON 은 Vite 의 로더에 맡긴다.
-			const kindWhy = extensionRefusal(file);
+			// CSS Modules 는 Vite 가 질의까지 본 id 전체로 정하므로(helper.js?x.module.css) id 전체로도 본다.
+			const kindWhy = CSS_MODULE_RE.test(id) ? CSS_MODULE_WHY : extensionRefusal(file);
 			if (kindWhy) return refuse(kindWhy);
 			const kind = moduleKind(id);
 			// worker 의 첫 파일은 코드여야 한다. 개발 서버는 그 파일을 ?worker_file 로 부른다(굽기는 resolveId 에서 본다).

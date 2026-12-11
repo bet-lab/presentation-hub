@@ -103,6 +103,15 @@ describe('load', () => {
 		}
 	);
 
+	// CSS Modules 파일. Vite 는 질의까지 본 id 전체로 CSS Modules 인지 정한다.
+	it.each(['x.module.css', 'x.module.css?inline', 'helper.js?x.module.css', 'a.png?x.module.css'])(
+		'refuses a CSS Modules id: %s',
+		(name) => {
+			write(name.split('?')[0]!, '.a { color: red; }\n');
+			expect(() => load(join(card, name))).toThrow(`장면 import 거절: card: ${name} — CSS Modules 파일`);
+		}
+	);
+
 	// worker 의 첫 파일은 코드여야 한다. 개발 서버는 그 파일을 ?worker_file 로 부른다.
 	it.each(['a.png?worker_file&type=module', 'data.json?worker_file&type=module'])('refuses a worker entry that is not code: %s', (name) => {
 		write(name.split('?')[0]!, name.includes('.json') ? '{}' : 'x');

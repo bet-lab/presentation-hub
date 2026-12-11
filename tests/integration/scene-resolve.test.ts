@@ -54,6 +54,9 @@ const REFUSED_FORMS: [string, Record<string, string>, string][] = [
 	// Vite 가 .css?url 을 구울 때 그 파일 자신에게 넣는 ?transform-only 는 그때만이다
 	["import x from './s.css?transform-only'", { 's.css': 'p { color: red; }\n' }, '질의'],
 	["import x from './x.mdx'", { 'x.mdx': ONE }, '확장자 .mdx'],
+	// CSS Modules 파일은 쓰지 않는다. 질의를 붙여도 Vite 는 CSS Modules 로 읽는다.
+	["import x from './x.module.css'", { 'x.module.css': '.a { color: red; }\n' }, 'CSS Modules 파일'],
+	["import x from './x.module.css?inline'", { 'x.module.css': '.a { color: red; }\n' }, 'CSS Modules 파일'],
 	["import x from './helper'", { helper: ONE }, '확장자 없음'],
 	["import x from './x.cjs'", { 'x.cjs': ONE }, '확장자 .cjs'],
 	["import x from './shader.glsl?raw'", { 'shader.glsl': 'void main() {}\n' }, '확장자 .glsl'],
@@ -418,49 +421,33 @@ describe.each(['build', 'dev'] as const)('%s', (path) => {
 		});
 	});
 
-	// CSS Modules 의 composes … from 은 Vite 의 CSS Modules 가 제 해석기로 그 파일을 읽어 결과에 넣는다. 장면 플러그인의
-	// resolveId·load 를 거치지 않으므로, 다른 파일을 가져오는 꼴은 장면 폴더 안의 것이어도 거절한다.
+	// CSS Modules 파일은 이름으로 거절한다(위 REFUSED_FORMS). 둘째 겹으로, 보통 .css 의 composes … from 도 스타일 검사가
+	// 거절한다. 보통 .css 에서 composes 는 아무 일도 하지 않지만, 그 꼴은 받지 않는다.
 	it.each([
 		['an outside file', (dir: string) => `../../decks/${dir}/outside.css`],
 		['a local module', () => './local.module.css']
-	])('rejects CSS Modules composes from %s', async (form, from) => {
+	])('rejects composes from %s in a plain .css', async (form, from) => {
 		const decks = new Made();
 		try {
 			const dirName = `probe-composes-${path}-${form.replaceAll(' ', '-')}`;
 			const dir = await decks.dir(join(content.decks, dirName));
 			await decks.file(join(dir, 'outside.css'), COMPOSED_CSS);
-			const files = { 'm.module.css': `.a {\n\tcomposes: x from '${from(dirName)}';\n}\n`, 'local.module.css': COMPOSED_CSS };
-			const probe = { line: "import m from './m.module.css'", markup: '<p class={m.a}>c</p>', files };
-			await withProbe(`probe-${path}-${dirName}`, probe, async (scene) => {
+			const files = { 's.css': `.a {\n\tcomposes: x from '${from(dirName)}';\n}\n`, 'local.module.css': COMPOSED_CSS };
+			await withProbe(`probe-${path}-${dirName}`, { line: "import './s.css'", files }, async (scene) => {
 				if (path === 'build') {
 					const err = await buildError({ content, scenes: true, code: ALL_SCENES });
 					expect(err, '빌드가 통과했다').toBeDefined();
 					const message = pluginRejection(err);
 					expect(message, String(err)).toContain(`composes: x from '${from(dirName)}'`);
-					expect(message).toContain('CSS Modules');
+					expect(message).toContain('CSS Modules 로 다른 파일을 가져오지 않는다');
 				} else {
-					const css = `/@fs${realpathSync(scene.replace(/Scene\.svelte$/, 'm.module.css'))}`;
-					await expect(hub!.server.transformRequest(css)).rejects.toThrow('CSS Modules');
+					const css = `/@fs${realpathSync(scene.replace(/Scene\.svelte$/, 's.css'))}`;
+					await expect(hub!.server.transformRequest(css)).rejects.toThrow('CSS Modules 로 다른 파일을 가져오지 않는다');
 				}
 			});
 		} finally {
 			await decks.undo();
 		}
-	});
-
-	// 대조: 같은 파일 안의 composes 는 다른 파일을 읽지 않으므로 받는다.
-	it('builds CSS Modules composes within the same file', async () => {
-		const files = { 'm.module.css': '.y {\n\tfont-family: "LOCAL-COMPOSES-MARKER";\n}\n.a {\n\tcomposes: y;\n}\n' };
-		const probe = { line: "import m from './m.module.css'", markup: '<p class={m.a}>c</p>', files };
-		await withProbe(`probe-${path}-composes-local`, probe, async (scene) => {
-			if (path === 'build') {
-				const out = await buildWith({ content, scenes: true, code: ALL_SCENES });
-				expect(outputText(out)).toContain('LOCAL-COMPOSES-MARKER');
-			} else {
-				const css = `/@fs${realpathSync(scene.replace(/Scene\.svelte$/, 'm.module.css'))}`;
-				expect((await hub!.server.transformRequest(css))?.code).toContain('LOCAL-COMPOSES-MARKER');
-			}
-		});
 	});
 
 	it('rejects a scene style url() into decks/ with the plugin error', async () => {
@@ -572,7 +559,8 @@ describe.each(['build', 'dev'] as const)('%s', (path) => {
 			['an .mdx file', 'x.mdx', '', {}],
 			['an extensionless file', 'helper', '', {}],
 			['an unlisted suffix requested as a script', 'helper.gen', '', { 'Sec-Fetch-Dest': 'script' }],
-			['an unlisted suffix requested as an import', 'helper.gen', '?import', {}]
+			['an unlisted suffix requested as an import', 'helper.gen', '?import', {}],
+			['a CSS Modules file', 'x.module.css', '', {}]
 		] as const)('refuses a direct request for %s in a scene folder', async (_form, name, query, headers) => {
 			const decks = new Made();
 			try {

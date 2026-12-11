@@ -2,7 +2,7 @@ import { readFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { dirname, join } from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { loadedByOthers, moduleKind, nameRefusal, SVELTE_STYLE_ID_RE } from '../../vite/scenes/module-kind.ts';
+import { extensionRefusal, loadedByOthers, moduleKind, nameRefusal, SVELTE_STYLE_ID_RE } from '../../vite/scenes/module-kind.ts';
 
 const dir = '/content/scenes/card';
 
@@ -95,6 +95,24 @@ describe('nameRefusal', () => {
 		['./a.css?transform-only', `${dir}/a.css?url`, '질의']
 	])('%s from %s', (id, importer, why) => {
 		const found = nameRefusal(id, importer);
+		if (why === null) expect(found).toBeNull();
+		else expect(found).toContain(why);
+	});
+});
+
+describe('extensionRefusal', () => {
+	it.each([
+		[`${dir}/s.css`, null],
+		[`${dir}/a.png`, null],
+		[`${dir}/x.mdx`, '확장자 .mdx'],
+		[`${dir}/helper`, '확장자 없음'],
+		// Vite 의 cssModuleRE 와 같은 꼴(대소문자를 가린다)
+		[`${dir}/x.module.css`, 'CSS Modules 파일'],
+		[`${dir}/x.module.scss`, 'CSS Modules 파일'],
+		[`${dir}/x.MODULE.css`, null],
+		[`${dir}/module.css`, null]
+	])('%s', (file, why) => {
+		const found = extensionRefusal(file);
 		if (why === null) expect(found).toBeNull();
 		else expect(found).toContain(why);
 	});

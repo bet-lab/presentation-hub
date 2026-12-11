@@ -33,6 +33,11 @@ export const SCRIPT_SKIP_QUERY_RE = /[?&](?:worker|sharedworker|raw|url)(?:&|$)/
 // vite-plugin-svelte 가 .svelte 의 <style> 을 내는 가상 모듈의 id. 그 플러그인의 SVELTE_VIRTUAL_STYLE_ID_REGEX 와 같은
 // 꼴이다(같은지는 단위 시험이 본다). 그 플러그인은 이 꼴의 id 만 따로 불러 컴파일한 CSS 를 낸다.
 export const SVELTE_STYLE_ID_RE = /[?&]svelte&type=style&lang.css$/;
+// CSS Modules 파일. Vite 의 cssModuleRE 와 같은 꼴이다(대소문자를 가리고, 질의까지 본 id 전체에 건다). Vite 는 이 파일만
+// CSS Modules(postcss-modules)로 읽는데, composes … from 의 파일을 장면 검사 없이 읽어 결과에 넣고, 그 전에 @value 를
+// 펼치므로 글만 보는 검사로는 다 막을 수 없다. 장면은 Svelte <style> 이 이미 장면 범위로 묶이므로 이 파일을 쓰지 않는다.
+export const CSS_MODULE_RE = /\.module\.(css|less|sass|scss|styl|stylus|pcss|postcss|sss)(?:$|\?)/;
+export const CSS_MODULE_WHY = 'CSS Modules 파일(*.module.css 등)은 장면에서 쓰지 않는다. 장면 스타일은 Svelte <style> 이나 보통 .css 로 쓴다';
 // Vite·Rolldown 이 코드로 읽는 확장자(Vite 의 knownJsSrcRE 에 .cjs·.cts 등을 더한 것). 확장자가 없는 파일도 Vite 는
 // 코드로 읽는다(isJSRequest).
 const CODE_LIKE_RE = /\.(?:[cm]?[jt]sx?|vue|marko|svelte|astro|imba|mdx)$/;
@@ -87,8 +92,9 @@ export function nameRefusal(id: string, importer: string): string | null {
 	return `질의는 ?raw·?url·?worker·?sharedworker·?inline 가운데 하나를 그 꼴 그대로만 쓴다: ?${query}`;
 }
 
-// 풀린 실제 파일의 확장자를 본다.
-export function extensionRefusal(real: string): string | null {
-	const ext = extname(real);
+// 파일 경로로 종류를 본다. CSS Modules 파일이 아니고 확장자가 허용 목록에 있어야 한다.
+export function extensionRefusal(file: string): string | null {
+	if (CSS_MODULE_RE.test(file)) return CSS_MODULE_WHY;
+	const ext = extname(file);
 	return SCENE_EXTENSIONS.has(ext) ? null : `장면이 부를 수 있는 파일 종류가 아니다(확장자 ${ext || '없음'})`;
 }
