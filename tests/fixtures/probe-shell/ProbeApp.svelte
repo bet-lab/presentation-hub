@@ -12,6 +12,7 @@
 	import { randomToken } from '#lib/engine/presenter-link/token.ts';
 	import { provideMedia, type Canvas } from '#lib/scene-kit/index.ts';
 	import { LAST, STOPS, clampAt, progressAt } from './probe-data.ts';
+	import { presenterFeaturesHere } from './presenter-window.ts';
 
 	let { data, media, jsText }: { data: unknown; media: BakedMediaPayload; jsText: string } = $props();
 
@@ -151,10 +152,11 @@
 	});
 
 	// 사용자의 키 입력이나 클릭 안에서 바로 부른다. 막히면 '발표자 보기 열기' 버튼을 보인다.
-	// 같은 이름의 창이 있으면 새 창을 띄우지 않고 그 창을 다시 쓴다.
+	// 탭이 아니라 따로 된 창을 발표 화면 창 옆에 청한다(presenter-window.ts). 같은 이름의 창이 있으면 새 창을 띄우지 않고
+	// 그 창을 다시 쓴다(기능 문자열은 새 창을 만들 때만 쓰인다).
 	function openPresenter(): void {
 		const url = location.href.split('#', 1)[0] + presenterHash(token);
-		const win = window.open(url, `ph-presenter-${token}`);
+		const win = window.open(url, `ph-presenter-${token}`, presenterFeaturesHere());
 		blocked = win === null;
 		if (!win) return;
 		presenterWindow = win;

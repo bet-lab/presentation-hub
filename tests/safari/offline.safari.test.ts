@@ -4,6 +4,7 @@ import { pathToFileURL } from 'node:url';
 import { PNG } from 'pngjs';
 import { afterAll, beforeAll, describe, expect, test, type TestContext } from 'vitest';
 import { DEFAULT_VIDEO_AS } from '../../scripts/bake/build.ts';
+import type { Box } from '../fixtures/probe-shell/presenter-window.ts';
 import { PROBE_JS_TEXT, TRICKY_TITLE } from '../fixtures/probe-shell/probe-strings.ts';
 import { bakeProbe, type ProbeVariant } from '../helpers/bake-probe.ts';
 import type { ColorName } from '../helpers/color.ts';
@@ -35,6 +36,8 @@ const LINK_WAIT = { timeout: 10_000, interval: 200 };
 const STATE_WAIT = { timeout: 5_000, interval: 100 };
 // 영상 색이 그 정지 자리의 색이 되기를 기다리는 시간(tests/e2e/offline.spec.ts 와 같다)
 const PAINT_WAIT_MS = 5_000;
+// 두 창이 다 보이는 채로 발표자 연결이 끊기지 않는지 보는 시간. 연결은 운반 방식과 상관없어 고른 꼴 하나에서만 본다.
+const HOLD_MS = 30_000;
 
 type Verdict = '통과' | '실패' | '건너뜀';
 type Transport = 'file' | 'http';
@@ -55,7 +58,9 @@ const results = {
 	open: {} as Partial<Record<ProbeVariant, { verdict: Verdict; transport?: Transport; refused?: string }>>,
 	product: {} as Partial<Record<ProbeVariant, Verdict>>,
 	// 준비됨 뒤 영상 색이 바로 그 자리의 색이 아니었던 때(자리, 걸린 ms)
-	late: {} as Partial<Record<ProbeVariant, string[]>>
+	late: {} as Partial<Record<ProbeVariant, string[]>>,
+	// 발표자 창과 발표 화면 창의 자리, 연결 유지
+	presenter: {} as Partial<Record<ProbeVariant, string>>
 };
 
 beforeAll(async () => {
@@ -89,6 +94,7 @@ function summary(): string {
 		const late = results.late[v]?.length ? ` · 늦게 그린 영상 ${results.late[v]!.join(', ')}` : '';
 		lines.push(`${v}: 열기 ${open?.verdict ?? '건너뜀'}${how} · 제품 ${results.product[v] ?? '건너뜀'}${late}`);
 		if (open?.refused) lines.push(`  file:// 거절: ${open.refused}`);
+		if (results.presenter[v]) lines.push(`  발표자 창: ${results.presenter[v]}`);
 	}
 	return lines.join('\n');
 }
@@ -115,6 +121,17 @@ const textVisible = (d: WebDriver, text: string) =>
 	);
 
 const button = (name: string) => `//button[normalize-space()='${name}']`;
+
+// 지금 창의 화면 자리(바깥 크기)
+const windowBox = (d: WebDriver) => d.execute<Box>('return { x: screenX, y: screenY, w: outerWidth, h: outerHeight }');
+const overlaps = (a: Box, b: Box) => a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.h && b.y < a.y + a.h;
+const boxText = (b: Box) => `${b.w}×${b.h} @ (${b.x}, ${b.y})`;
+
+// 발표 화면이 가려진(hidden) 횟수를 센다. 다시 불러오면 처음부터 센다.
+const WATCH_HIDDEN = `window.__hidden = 0;
+	document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden') window.__hidden++; });`;
+const shown = (d: WebDriver) =>
+	d.execute<{ state: string; hidden: number }>('return { state: document.visibilityState, hidden: window.__hidden }');
 
 // 요소의 화면 사각형을 캡처의 픽셀로 바꾼다. 캡처는 기기 배율(devicePixelRatio)대로 찍히고, 색은 화면의 색 공간이다
 // (screen-color.ts 가 sRGB 로 옮겨 가른다).
@@ -299,6 +316,7 @@ describe('실제 Safari', () => {
 			const d = opened(ctx);
 			ctx.onTestFailed(fail);
 			await openFresh(d, v);
+			await d.execute(WATCH_HIDDEN);
 			const before = await d.handles();
 			await d.keys('KeyP');
 			let view = await newHandle(d, before);
@@ -315,6 +333,38 @@ describe('실제 Safari', () => {
 				await d.switchTo(presenterWin);
 				await expect.poll(() => dataLink(d), LINK_WAIT).toBe('open');
 				await expect.poll(() => textVisible(d, '지금 1 / 3'), STATE_WAIT).toBe(true);
+
+				// 발표자 보기는 탭이 아니라 따로 된 창이다(팝업 창에는 도구 막대가 없다). 발표 화면 창과 겹치지 않고, 발표 화면은
+				// 한 번도 가려지지 않았다.
+				expect(await d.execute<boolean>('return window.toolbar.visible'), '발표자 창의 도구 막대').toBe(false);
+				const viewBox = await windowBox(d);
+				await d.switchTo(main);
+				const mainBox = await windowBox(d);
+				const where = `발표자 창 ${boxText(viewBox)} · 발표 화면 창 ${boxText(mainBox)}`;
+				expect(overlaps(viewBox, mainBox), where).toBe(false);
+				expect(await shown(d)).toEqual({ state: 'visible', hidden: 0 });
+				results.presenter[v] = `따로 된 창, 겹치지 않음 (${where})`;
+				await ctx.annotate(where);
+
+				// 두 창이 다 보이는 채로 HOLD_MS 동안 1 초마다 본다. 연결이 끊기거나 다시 이어지면(opens 가 늘면) 실패다.
+				if (v === PICKED) {
+					await d.switchTo(presenterWin);
+					const { opens: first } = (await presenter(d))!;
+					let samples = 0;
+					for (const until = Date.now() + HOLD_MS; Date.now() < until; samples++) {
+						await new Promise((r) => setTimeout(r, 1000));
+						const s = await d.execute<{ link: string; opens: number; state: string }>(
+							'const s = window.__presenter.state(); return { link: s.link, opens: s.opens, state: document.visibilityState }'
+						);
+						expect(s, `연결 유지 ${samples + 1} 번째`).toEqual({ link: 'open', opens: first, state: 'visible' });
+					}
+					await d.switchTo(main);
+					expect(await shown(d)).toEqual({ state: 'visible', hidden: 0 });
+					expect((await probe(d))!.link).toBe('open');
+					results.presenter[v] += `, ${HOLD_MS / 1000} 초 동안 ${samples} 번 보아 연결 유지(opens ${first})`;
+					await ctx.annotate(`${HOLD_MS / 1000} 초 동안 ${samples} 번 보아 연결이 끊기지 않았다`);
+				}
+				await d.switchTo(presenterWin);
 
 				// 발표자 보기의 명령으로 발표 화면이 움직이고, 그 상태가 발표자 보기로 돌아온다
 				await d.click(button('다음'));
