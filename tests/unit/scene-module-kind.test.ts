@@ -2,7 +2,7 @@ import { readFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { dirname, join } from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { loadedByOthers, moduleKind, SVELTE_STYLE_ID_RE } from '../../vite/scenes/module-kind.ts';
+import { loadedByOthers, moduleKind, nameRefusal, SVELTE_STYLE_ID_RE } from '../../vite/scenes/module-kind.ts';
 
 const dir = '/content/scenes/card';
 
@@ -72,5 +72,30 @@ describe('loadedByOthers', () => {
 		const constants = readFileSync(join(dirname(entry), 'utils/constants.js'), 'utf8');
 		const m = /SVELTE_VIRTUAL_STYLE_ID_REGEX = (\/.+\/[a-z]*);/.exec(constants);
 		expect(m?.[1]).toBe(String(SVELTE_STYLE_ID_RE));
+	});
+});
+
+describe('nameRefusal', () => {
+	it.each([
+		// 장면이 쓰는 꼴
+		['./a.css', `${dir}/Scene.svelte`, null],
+		['./a.css?url', `${dir}/Scene.svelte`, null],
+		// vite-plugin-svelte 가 .svelte 의 컴파일 결과에 넣는 그 파일 자신의 스타일 모듈
+		[`${dir}/Scene.svelte?svelte&type=style&lang.css`, `${dir}/Scene.svelte`, null],
+		[`${dir}/Other.svelte?svelte&type=style&lang.css`, `${dir}/Scene.svelte`, '질의'],
+		// Vite 가 .css?url 을 구울 때 그 파일 자신에게 넣는 import. 그 짝만 받는다.
+		[`${dir}/a.css?transform-only`, `${dir}/a.css?url`, null],
+		[`${dir}/a.css?transform-only`, `${dir}/b.css?url`, '질의'],
+		[`${dir}/a.css?transform-only`, `${dir}/a.css`, '질의'],
+		[`${dir}/a.css?transform-only`, `${dir}/a.css?inline`, '질의'],
+		[`${dir}/a.css?transform-only`, `${dir}/a.css?url&inline`, '질의'],
+		[`${dir}/a.css?transform-only`, `${dir}/Scene.svelte`, '질의'],
+		[`${dir}/a.js?transform-only`, `${dir}/a.js?url`, '질의'],
+		[`${dir}/a.css?transform-only&x`, `${dir}/a.css?url`, '질의'],
+		['./a.css?transform-only', `${dir}/a.css?url`, '질의']
+	])('%s from %s', (id, importer, why) => {
+		const found = nameRefusal(id, importer);
+		if (why === null) expect(found).toBeNull();
+		else expect(found).toContain(why);
 	});
 });

@@ -7,7 +7,8 @@ import { assetRefusal, pathPart, type HashResolves } from './asset-ref.ts';
 // 그 파일을 굽기 결과에 넣는다. 그래서 Vite 가 손대기 전에 글을 읽어 같은 범위(또는 더 넓게)를 본다.
 // 아래 정규식은 Vite 8.4 의 css 플러그인이 쓰는 것과 같은 범위를 잡도록 옮겨 왔다.
 
-export type CssRef = { kind: 'url' | 'import'; raw: string; value: string | null };
+// module 은 CSS Modules 가 다른 파일을 가져오는 자리다(composes … from, @value … from, :import, @icss-import).
+export type CssRef = { kind: 'url' | 'import' | 'module'; raw: string; value: string | null };
 export type CssRefusal = { ref: string; why: string };
 
 // Vite 의 cssUrlRE·cssDataUriRE 와 같다. 대소문자를 가리지 않고 @import 뒤의 url() 도 잡아 더 넓다.
@@ -22,6 +23,17 @@ const IMPORT_PARAMS_RE = /^\s*(?:url\(\s*(?:"([^"]*)"|'([^']*)'|([^'"()\s]*))\s*
 // 따옴표 없는 url( 의 시작과, 그 앞에 오면 url 이 이름의 일부가 되는 글자
 const BARE_URL_START_RE = /^url\([^\s'"]/i;
 const IDENT_CHAR_RE = /[\w\-\u0080-\uffff]/;
+// CSS Modules(Vite 가 쓰는 postcss-modules)가 다른 파일을 가져오는 꼴. 그 파일은 Vite 가 제 해석기로 풀어 장면 플러그인의
+// 검사 없이 읽고, 그 글을 결과 스타일에 넣는다. 그래서 장면 폴더 안의 파일이어도 다른 파일을 가져오는 꼴은 모두 거절한다.
+// - composes: <이름…> from <곳>. 곳이 global 이면 파일이 아니다. 쉼표로 여럿을 쓸 수 있다.
+// - @value <이름…> from <곳>. 그 플러그인은 이름에 value 가 든 at-rule 을 모두 본다. 곳은 앞서 정한 값의 이름이어도 된다.
+// - :import(<곳>) 규칙과 @icss-import <곳>(ICSS).
+const COMPOSES_RE = /(?<![\w-])composes\s*:([^;{}]*)/gi;
+const VALUE_RULE_RE = /@[\w-]*value[\w-]*(?![\w-])([^;{}]*)/gi;
+const FROM_RE = /\sfrom\s+(\S[\s\S]*)$/i;
+const ICSS_IMPORT_RE = /:import\(|@icss-import(?![\w-])/gi;
+const MODULE_IMPORT_WHY =
+	'CSS Modules 로 다른 파일을 가져오지 않는다(composes … from, @value … from, :import, @icss-import). 그 파일은 Vite 가 장면 검사 없이 읽는다';
 
 // 장면 스타일 하나를 본다. @import 한 파일은 그 파일의 자리에서 다시 본다(Vite 가 그 글을 한 덩어리로 넣는다).
 // 처음 걸린 것을 돌려주고, 없으면 null.
@@ -33,6 +45,7 @@ export async function cssRefusal(
 	seen = new Set<string>()
 ): Promise<CssRefusal | null> {
 	for (const ref of cssReferences(css)) {
+		if (ref.kind === 'module') return { ref: ref.raw, why: MODULE_IMPORT_WHY };
 		const why = ref.value === null ? '@import 의 대상을 읽을 수 없다' : await assetRefusal(ref.kind, ref.value, file, folder, hashResolves);
 		if (why) return { ref: ref.raw, why };
 		if (ref.kind !== 'import' || !ref.value) continue;
@@ -62,6 +75,17 @@ export function cssReferences(css: string): CssRef[] {
 		const value = params ? (params[1] ?? params[2] ?? params[3] ?? params[4] ?? params[5] ?? '') : null;
 		refs.push({ kind: 'import', raw: params ? `@import${params[0]}` : '@import', value });
 	}
+	for (const m of text.matchAll(COMPOSES_RE)) {
+		for (const part of m[1]!.split(',')) {
+			const from = FROM_RE.exec(part.trim())?.[1]?.trim();
+			if (from !== undefined && from !== 'global') refs.push({ kind: 'module', raw: m[0].trim(), value: unquote(from) });
+		}
+	}
+	for (const m of text.matchAll(VALUE_RULE_RE)) {
+		const from = FROM_RE.exec(m[1]!.trim())?.[1]?.trim();
+		if (from !== undefined) refs.push({ kind: 'module', raw: m[0].trim(), value: unquote(from) });
+	}
+	for (const m of text.matchAll(ICSS_IMPORT_RE)) refs.push({ kind: 'module', raw: m[0], value: null });
 	return refs;
 }
 

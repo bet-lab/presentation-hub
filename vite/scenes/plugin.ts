@@ -38,6 +38,9 @@ const BARE_RE = /^(?![a-zA-Z]:)[\w@](?!.*:\/\/)/;
 // 그대로 넘기는 Vite 내부 주소. 머리(/@vite/·/@id/)만 보고 넘기면 '/@vite/../…' 처럼 덱 파일로 풀리는 주소가
 // 실제 경로 검사를 건너뛴다. 그래서 정확한 이름만 넘기고, 그 밖의 내부 주소는 이름으로 막는다.
 const VITE_INTERNAL = new Set(['/@vite/env', '/@vite/client']);
+// 개발 서버가 worker 의 첫 파일을 부를 때 붙이는 질의(Vite 의 workerFileRE 를 덮는다)
+const WORKER_FILE_RE = /[?&]worker_file(?:&|$)/;
+const WORKER_ENTRY_WHY = 'worker 의 첫 파일은 장면 코드(.ts·.js·.mjs·.svelte)여야 한다';
 
 export type ScenesOptions = { roots: SceneRoot[]; hubRoot: string };
 
@@ -172,6 +175,14 @@ function createScenesPlugin(o: ScenesOptions, inWorker: boolean): Plugin {
 				return resolved;
 			}
 
+			// worker 굽기의 첫 파일(new Worker(new URL(…)) 이 가리킨 파일)은 import 가 아니어서 importer 가 없다. Vite 는
+			// 질의를 뗀 그 파일을 따로 굽는다. 장면 뿌리 안의 것이면 코드여야 한다.
+			if (inWorker && !importer && options.isEntry) {
+				const entry = sceneOf(id);
+				if (entry && moduleKind(id) !== 'script')
+					throw new SceneImportError(`장면 import 거절: ${entry.id}: ${relative(join(entry.root, entry.id), id)} — ${WORKER_ENTRY_WHY}`);
+			}
+
 			const scene = importer ? sceneOf(importer) : null;
 			if (!importer || !scene) return id === VIRTUAL_ID ? RESOLVED_ID : null;
 
@@ -195,7 +206,7 @@ function createScenesPlugin(o: ScenesOptions, inWorker: boolean): Plugin {
 			// 조각(#)은 쓰지 않고, 질의는 허용 목록의 것만 그 꼴 그대로 쓴다(module-kind.ts). Vite 는 질의로 그 파일을 무엇으로
 			// 읽을지 정하므로(?x.css 는 스타일, ?import&raw 는 글) 목록 밖의 질의는 아래 검사가 본 꼴과 다른 처리로 이어진다.
 			// vite-plugin-svelte 가 .svelte 의 컴파일 결과에 넣는 그 파일 자신의 스타일 모듈은 받는다.
-			const nameWhy = nameRefusal(id, stripQuery(importer));
+			const nameWhy = nameRefusal(id, importer);
 			if (nameWhy) reject(nameWhy);
 
 			// 3. 맨 이름은 허브 package.json 에 선언된 패키지여야 하고, 허브 뿌리에서 푼다. 풀린 실제 경로는 그 패키지의
@@ -293,10 +304,14 @@ function createScenesPlugin(o: ScenesOptions, inWorker: boolean): Plugin {
 					refuse('.svelte 파일에 원본 맵 주석(sourceMappingURL)이 있다. 장면의 .svelte 는 맵 주석을 달지 않는다');
 				return null;
 			}
-			if (loadedByOthers(id)) return null;
+			// 허용 목록 밖의 확장자는 거절한다. Vite 는 Sec-Fetch-Dest: script 나 ?import 가 붙은 요청이면 파일 이름과
+			// 상관없이 모듈로 읽고, 그 파일의 맵 주석을 따라간다. 목록의 그림·영상·소리·글꼴·JSON 은 Vite 의 로더에 맡긴다.
+			const kindWhy = extensionRefusal(file);
+			if (kindWhy) return refuse(kindWhy);
 			const kind = moduleKind(id);
-			if (!kind) return null;
-			if (kind === 'refused') return refuse(extensionRefusal(file) ?? '장면이 부를 수 있는 파일 종류가 아니다');
+			// worker 의 첫 파일은 코드여야 한다. 개발 서버는 그 파일을 ?worker_file 로 부른다(굽기는 resolveId 에서 본다).
+			if (WORKER_FILE_RE.test(id) && kind !== 'script') return refuse(WORKER_ENTRY_WHY);
+			if (loadedByOthers(id) || (kind !== 'script' && kind !== 'style')) return null;
 			const text = readText(file);
 			if (text === null) return null;
 			const code = stripSourceMapComments(text);

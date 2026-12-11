@@ -51,6 +51,8 @@ const REFUSED_FORMS: [string, Record<string, string>, string][] = [
 	// Svelte 의 가상 스타일 질의는 그 .svelte 파일 자신이 부를 때만이다
 	["import x from './helper.js?svelte&type=style&lang.css'", { 'helper.js': ONE }, '질의'],
 	["import x from './Other.svelte?svelte&type=style&lang.css'", { 'Other.svelte': '<p>o</p>\n' }, '질의'],
+	// Vite 가 .css?url 을 구울 때 그 파일 자신에게 넣는 ?transform-only 는 그때만이다
+	["import x from './s.css?transform-only'", { 's.css': 'p { color: red; }\n' }, '질의'],
 	["import x from './x.mdx'", { 'x.mdx': ONE }, '확장자 .mdx'],
 	["import x from './helper'", { helper: ONE }, '확장자 없음'],
 	["import x from './x.cjs'", { 'x.cjs': ONE }, '확장자 .cjs'],
@@ -66,6 +68,7 @@ const ALLOWED_FILES: Record<string, string> = {
 	'h.mjs': 'export const m = 3;\n',
 	'Part.svelte': '<b>part</b>\n',
 	's.css': 'p { color: red; }\n',
+	'u.css': '.css-url-marker { color: red; }\n',
 	'd.json': '{"d":4}\n',
 	'w.js': 'self.postMessage(1);\n',
 	'sw.js': 'self.onconnect = () => {};\n',
@@ -83,6 +86,7 @@ const ALLOWED_IMPORTS = [
 	"import Part from './Part.svelte'",
 	"import './s.css'",
 	"import inlineCss from './s.css?inline'",
+	"import cssUrl from './u.css?url'",
 	"import d from './d.json'",
 	"import W from './w.js?worker'",
 	"import SW from './sw.js?sharedworker'",
@@ -94,7 +98,7 @@ const ALLOWED_IMPORTS = [
 	)
 ];
 const ALLOWED_USES =
-	'[defineScene, t, j, m, inlineCss, d, W, SW, svgText, pngUrl, pngInline, ' +
+	'[defineScene, t, j, m, inlineCss, cssUrl, d, W, SW, svgText, pngUrl, pngInline, ' +
 	['png', 'jpg', 'jpeg', 'gif', 'webp', 'avif', 'svg', 'mp4', 'webm', 'mov', 'mp3', 'wav', 'ogg', 'm4a', 'woff', 'woff2', 'ttf', 'otf']
 		.map((ext) => `${ext}File`)
 		.join(', ') +
@@ -105,6 +109,8 @@ const ALLOWED_SCENE =
 
 // 장면 스타일이 장면 폴더 밖을 부른다. 장면 폴더에서 ../../ 는 내용 뿌리다.
 const DECK_URL = 'p { background: url(../../decks/demo/deck.json); }';
+// CSS Modules 가 composes … from 으로 가져오는 파일. 글꼴 이름은 줄이기를 거쳐도 남는다.
+const COMPOSED_CSS = '.x {\n\tfont-family: "COMPOSES-BOUNDARY-MARKER";\n}\n';
 // 장면이 worker 를 만드는 두 꼴과, worker 가 장면 폴더 밖에 닿는 두 길
 const WORKER_FORMS: [string, Probe][] = [
 	['new Worker(new URL())', { line: "const w = new Worker(new URL('./w.js', import.meta.url), { type: 'module' })", markup: '<p>{String(w)}</p>' }],
@@ -386,6 +392,10 @@ describe.each(['build', 'dev'] as const)('%s', (path) => {
 			if (path === 'build') {
 				const out = await buildWith({ content, scenes: true, code: ALL_SCENES });
 				expect(outputText(out)).toContain('ALLOWED-KINDS-MARKER');
+				// .css?url 은 그 스타일시트를 따로 내고 그 주소를 준다
+				const sheet = out.output.find((o) => o.type === 'asset' && o.fileName.endsWith('.css') && String(o.source).includes('css-url-marker'));
+				expect(sheet, '.css?url 의 스타일시트가 나오지 않았다').toBeDefined();
+				expect(outputText(out)).toContain(sheet!.fileName);
 			} else {
 				const code = (await hub!.server.transformRequest(`/@fs${scene}`))?.code ?? '';
 				expect(code).toContain('?svelte&type=style&lang.css');
@@ -404,6 +414,51 @@ describe.each(['build', 'dev'] as const)('%s', (path) => {
 			} else {
 				const css = `/@fs${realpathSync(scene.replace(/Scene\.svelte$/, 's.css'))}`;
 				await expect(hub!.server.transformRequest(css)).rejects.toThrow('url(../../decks/demo/deck.json)');
+			}
+		});
+	});
+
+	// CSS Modules 의 composes … from 은 Vite 의 CSS Modules 가 제 해석기로 그 파일을 읽어 결과에 넣는다. 장면 플러그인의
+	// resolveId·load 를 거치지 않으므로, 다른 파일을 가져오는 꼴은 장면 폴더 안의 것이어도 거절한다.
+	it.each([
+		['an outside file', (dir: string) => `../../decks/${dir}/outside.css`],
+		['a local module', () => './local.module.css']
+	])('rejects CSS Modules composes from %s', async (form, from) => {
+		const decks = new Made();
+		try {
+			const dirName = `probe-composes-${path}-${form.replaceAll(' ', '-')}`;
+			const dir = await decks.dir(join(content.decks, dirName));
+			await decks.file(join(dir, 'outside.css'), COMPOSED_CSS);
+			const files = { 'm.module.css': `.a {\n\tcomposes: x from '${from(dirName)}';\n}\n`, 'local.module.css': COMPOSED_CSS };
+			const probe = { line: "import m from './m.module.css'", markup: '<p class={m.a}>c</p>', files };
+			await withProbe(`probe-${path}-${dirName}`, probe, async (scene) => {
+				if (path === 'build') {
+					const err = await buildError({ content, scenes: true, code: ALL_SCENES });
+					expect(err, '빌드가 통과했다').toBeDefined();
+					const message = pluginRejection(err);
+					expect(message, String(err)).toContain(`composes: x from '${from(dirName)}'`);
+					expect(message).toContain('CSS Modules');
+				} else {
+					const css = `/@fs${realpathSync(scene.replace(/Scene\.svelte$/, 'm.module.css'))}`;
+					await expect(hub!.server.transformRequest(css)).rejects.toThrow('CSS Modules');
+				}
+			});
+		} finally {
+			await decks.undo();
+		}
+	});
+
+	// 대조: 같은 파일 안의 composes 는 다른 파일을 읽지 않으므로 받는다.
+	it('builds CSS Modules composes within the same file', async () => {
+		const files = { 'm.module.css': '.y {\n\tfont-family: "LOCAL-COMPOSES-MARKER";\n}\n.a {\n\tcomposes: y;\n}\n' };
+		const probe = { line: "import m from './m.module.css'", markup: '<p class={m.a}>c</p>', files };
+		await withProbe(`probe-${path}-composes-local`, probe, async (scene) => {
+			if (path === 'build') {
+				const out = await buildWith({ content, scenes: true, code: ALL_SCENES });
+				expect(outputText(out)).toContain('LOCAL-COMPOSES-MARKER');
+			} else {
+				const css = `/@fs${realpathSync(scene.replace(/Scene\.svelte$/, 'm.module.css'))}`;
+				expect((await hub!.server.transformRequest(css))?.code).toContain('LOCAL-COMPOSES-MARKER');
 			}
 		});
 	});
@@ -511,24 +566,28 @@ describe.each(['build', 'dev'] as const)('%s', (path) => {
 	if (path === 'dev') {
 		// import 는 이름으로 막히지만, 개발 서버에는 주소로 바로 요청할 수 있다. Vite 가 코드로 읽는 종류(.mdx, 확장자 없는
 		// 파일)라도 장면이 쓰지 않는 것이면 읽기 전에 거절한다. 맵 주석이 장면 밖을 가리켜도 그 글은 나가지 않는다.
+		// Vite 는 Sec-Fetch-Dest: script 나 ?import 가 붙은 요청이면 파일 이름과 상관없이 모듈로 읽는다. 허용 목록 밖의
+		// 확장자(helper.gen)도 그렇게 닿으므로 거절한다.
 		it.each([
-			['an .mdx file', 'x.mdx'],
-			['an extensionless file', 'helper']
-		])('refuses a direct request for %s in a scene folder', async (_form, name) => {
+			['an .mdx file', 'x.mdx', '', {}],
+			['an extensionless file', 'helper', '', {}],
+			['an unlisted suffix requested as a script', 'helper.gen', '', { 'Sec-Fetch-Dest': 'script' }],
+			['an unlisted suffix requested as an import', 'helper.gen', '?import', {}]
+		] as const)('refuses a direct request for %s in a scene folder', async (_form, name, query, headers) => {
 			const decks = new Made();
 			try {
 				const dir = await decks.dir(join(content.decks, MAP_DIR));
 				await decks.file(join(dir, 'secret.txt'), `${MAP_MARKER}\n`);
 				const body = `export const m = 1;\n//# sourceMappingURL=data:application/json;base64,${base64(OUTSIDE_SOURCE_MAP)}\n`;
-				await withProbe(`probe-dev-direct-${name.replace('.', '-')}`, { files: { [name]: body } }, async (scene) => {
+				await withProbe(`probe-dev-direct-${name.replace('.', '-')}${query ? '-import' : ''}`, { files: { [name]: body } }, async (scene) => {
 					const file = realpathSync(scene.replace(/Scene\.svelte$/, name));
-					const res = await fetch(new URL(`/@fs${file}`, hub!.url));
+					const res = await fetch(new URL(`/@fs${file}${query}`, hub!.url), { headers });
 					const text = await res.text();
 					expect(res.status, text).not.toBe(200);
 					expect(text).not.toContain(MAP_MARKER);
 					const maps = [...text.matchAll(/sourceMappingURL=data:application\/json;(?:charset=[^;,]+;)?base64,([A-Za-z0-9+/=]+)/g)];
 					for (const [, b64] of maps) expect(Buffer.from(b64!, 'base64').toString('utf8')).not.toContain(MAP_MARKER);
-					await expect(hub!.server.transformRequest(`/@fs${file}`)).rejects.toThrow('장면 import 거절:');
+					await expect(hub!.server.transformRequest(`/@fs${file}${query}`)).rejects.toThrow('장면 import 거절:');
 				});
 			} finally {
 				await decks.undo();

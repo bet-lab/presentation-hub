@@ -21,6 +21,8 @@ export const SCENE_EXTENSIONS: ReadonlySet<string> = new Set([
 export const SCENE_QUERIES: ReadonlySet<string> = new Set(['raw', 'url', 'worker', 'sharedworker', 'inline']);
 // vite-plugin-svelte 가 .svelte 파일의 컴파일 결과에 스스로 넣는 import 의 질의. 그 파일 자신의 <style> 가상 모듈이다.
 export const SVELTE_STYLE_QUERY = 'svelte&type=style&lang.css';
+// Vite 가 .css?url 을 구울 때 그 파일 자신에게 넣는 import 의 질의(css 플러그인의 load: removeUrlQuery 뒤 injectQuery).
+export const CSS_TRANSFORM_ONLY_QUERY = 'transform-only';
 
 // 장면 스타일에서 건너뛰는 질의. Vite 의 css 플러그인이 건너뛰는 질의(SPECIAL_QUERY_RE)와 같아, 이 질의의 CSS 는
 // css 플러그인이 url()·@import 를 풀지 않는다.
@@ -67,15 +69,21 @@ export function isSvelteStyle(id: string): boolean {
 	return SVELTE_STYLE_ID_RE.test(id) && stripQuery(id).endsWith('.svelte');
 }
 
-// 장면 import 의 이름(조각과 질의)을 본다. 풀기 전에 본다. importer 는 그 import 를 담은 파일(질의를 뗀 것)이다.
-// Svelte 의 가상 스타일 질의는 .svelte 파일이 자기 자신을 절대 경로로 부를 때만 받는다(vite-plugin-svelte 가 넣는 꼴).
+// 장면 import 의 이름(조각과 질의)을 본다. 풀기 전에 본다. importer 는 그 import 를 담은 모듈의 id 다.
+// Vite 와 Svelte 가 스스로 넣는 import 둘은 그 짝일 때만 받는다. 둘 다 그 파일이 자기 자신을 절대 경로로 부른다.
+// - vite-plugin-svelte: X.svelte 가 X.svelte?svelte&type=style&lang.css 를 부른다.
+// - Vite 굽기: X.css?url 이 X.css?transform-only 를 부른다.
 export function nameRefusal(id: string, importer: string): string | null {
 	if (id.includes('#')) return '조각(#)이 붙은 주소는 부르지 않는다';
 	const q = id.indexOf('?');
 	if (q === -1) return null;
 	const query = id.slice(q + 1);
 	if (SCENE_QUERIES.has(query)) return null;
-	if (query === SVELTE_STYLE_QUERY && importer.endsWith('.svelte') && id.slice(0, q) === importer) return null;
+	const importerFile = stripQuery(importer);
+	const importerQuery = importer.slice(importerFile.length + 1);
+	const self = id.slice(0, q) === importerFile;
+	if (self && query === SVELTE_STYLE_QUERY && importerFile.endsWith('.svelte')) return null;
+	if (self && query === CSS_TRANSFORM_ONLY_QUERY && importerQuery === 'url' && importerFile.endsWith('.css')) return null;
 	return `질의는 ?raw·?url·?worker·?sharedworker·?inline 가운데 하나를 그 꼴 그대로만 쓴다: ?${query}`;
 }
 

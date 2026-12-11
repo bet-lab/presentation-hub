@@ -94,6 +94,21 @@ describe('load', () => {
 		expect(() => load(file)).toThrow(`장면 import 거절: card: ${name}`);
 	});
 
+	// 허용 목록 밖의 확장자. Vite 는 Sec-Fetch-Dest: script 나 ?import 가 붙은 요청이면 이런 파일도 모듈로 읽는다.
+	it.each(['helper.gen', 'notes.txt', 'shader.glsl', 'a.PNG', 'notes.txt?raw'])(
+		'refuses a scene file whose extension is not on the allowlist: %s',
+		(name) => {
+			write(name.split('?')[0]!, 'export default 1;\n');
+			expect(() => load(join(card, name))).toThrow(`장면 import 거절: card: ${name}`);
+		}
+	);
+
+	// worker 의 첫 파일은 코드여야 한다. 개발 서버는 그 파일을 ?worker_file 로 부른다.
+	it.each(['a.png?worker_file&type=module', 'data.json?worker_file&type=module'])('refuses a worker entry that is not code: %s', (name) => {
+		write(name.split('?')[0]!, name.includes('.json') ? '{}' : 'x');
+		expect(() => load(join(card, name))).toThrow(`장면 import 거절: card: ${name}`);
+	});
+
 	it('reads the file without its fragment', () => {
 		const file = write('part.js', 'export const p = 1;\n');
 		expect(load(`${file}#section`)).toEqual({ code: 'export const p = 1;\n', map: null });

@@ -604,6 +604,40 @@ describe('refusals', () => {
 		expect(await exists(o.outDir)).toBe(false);
 	});
 
+	// worker 의 첫 파일은 코드여야 한다. 그림 파일을 worker 로 부르면 Vite 는 그 그림의 주소를 내보내는 모듈을 짓는다.
+	it('refuses a worker entry that is not code', async () => {
+		await writeScene('probe-bake-worker-png', {
+			'Scene.svelte':
+				"<script lang=\"ts\">\n\tconst w = new Worker(new URL('./a.png', import.meta.url), { type: 'module' });\n</script>\n\n<p>{String(w)}</p>\n",
+			'a.png': Buffer.from('89504e470d0a1a0a', 'hex')
+		});
+		const o = options({ sceneIds: ['probe-bake-worker-png'], mediaRefs: [] });
+		const err = await caught(bake(o));
+		expect(sceneRejection(err), String(err)).toContain('장면 import 거절: probe-bake-worker-png: a.png');
+		expect(await exists(o.outDir)).toBe(false);
+	});
+
+	// CSS Modules 의 composes … from 은 Vite 의 CSS Modules 가 그 파일을 장면 검사 없이 읽어 구운 스타일에 넣는다.
+	it.each([
+		['an outside file', '../../decks/probe-bake-composes/outside.css'],
+		['a local module', './local.module.css']
+	])('refuses CSS Modules composes from %s and bakes nothing', async (_form, from) => {
+		const MARKER = 'BAKE-COMPOSES-MARKER';
+		const composed = `.x {\n\tfont-family: "${MARKER}";\n}\n`;
+		const deckDir = await made.dir(join(content.decks, 'probe-bake-composes'));
+		await made.file(join(deckDir, 'outside.css'), composed);
+		await writeScene('probe-bake-composes', {
+			'Scene.svelte': "<script lang=\"ts\">\n\timport m from './m.module.css';\n</script>\n\n<p class={m.a}>c</p>\n",
+			'm.module.css': `.a {\n\tcomposes: x from '${from}';\n}\n`,
+			'local.module.css': composed
+		});
+		const o = options({ sceneIds: ['probe-bake-composes'], mediaRefs: [] });
+		const err = await caught(bake(o));
+		if (!err) expect(await readFile(join(o.outDir, 'index.html'), 'utf8')).not.toContain(MARKER);
+		expect(sceneRejection(err), String(err)).toContain(`장면 import 거절: probe-bake-composes: composes: x from '${from}'`);
+		expect(await exists(o.outDir)).toBe(false);
+	});
+
 	// Vite 는 키만 쓰는 import.meta.glob 을 import 없이 파일 이름의 글자로 바꾼다. 그러면 resolveId 가 그 이름을
 	// 보지 못해 장면 뿌리 밖의 파일 이름이 구운 파일에 남는다.
 	it('refuses import.meta.glob, including the keys-only form', async () => {

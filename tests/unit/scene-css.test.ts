@@ -36,7 +36,14 @@ describe('accepts', () => {
 		'p { background: image-set("./bg.png" 1x, "./img/a b.png" type("image/png") 2x); }',
 		'p { background: linear-gradient(red, blue); }',
 		'/* url(../../decks/demo/deck.json) @import "https://x.test/a.css"; */ p { color: red; }',
-		'p::after { content: "/*"; background: url(./bg.png); } /* */'
+		'p::after { content: "/*"; background: url(./bg.png); } /* */',
+		// CSS Modules 의 같은 파일 안 composes 와 global 은 다른 파일을 읽지 않는다.
+		'.a { composes: y; } .y { color: red; }',
+		'.a { composes: y z; }',
+		'.a { composes: y from global; }',
+		'.a { composes: y from global, z; }',
+		'@value c: red; .a { color: c; }',
+		'/* .a { composes: x from "../../decks/demo/x.css"; } */ p { color: red; }'
 	])('%s', async (css) => {
 		expect(await check(css)).toBeNull();
 	});
@@ -65,7 +72,16 @@ describe('refuses', () => {
 		// 파일이 아니라 따라가 볼 곳이 없다.
 		['a data: @import', '@import "data:text/css,p{color:red}";', '@import 로 data:'],
 		['a data: @import in url()', '@import url(data:text/css;base64,cHt9);', '@import 로 data:'],
-		['a /* inside an unquoted url', 'p { background: url(./img/*x*/../../../decks/demo/deck.json); } /* */', '장면 폴더 밖의 파일이다']
+		['a /* inside an unquoted url', 'p { background: url(./img/*x*/../../../decks/demo/deck.json); } /* */', '장면 폴더 밖의 파일이다'],
+		// CSS Modules 가 다른 파일을 가져오는 꼴. Vite 의 CSS Modules 는 그 파일을 장면 검사 없이 읽어 굽기에 넣는다.
+		['composes from an outside file', ".a { composes: x from '../../decks/demo/x.css'; }", 'CSS Modules'],
+		['composes from a local module', '.a { composes: x from "./local.module.css"; }', 'CSS Modules'],
+		['composes from, after a global part', '.a { composes: y from global, x z from "./l.css"; }', 'CSS Modules'],
+		['upper-case COMPOSES', '.a { COMPOSES: x from "./l.css"; }', 'CSS Modules'],
+		['@value from a file', '@value c from "./colors.css";', 'CSS Modules'],
+		['@value from a named path', '@value colors: "./colors.css"; @value c from colors;', 'CSS Modules'],
+		[':import()', ':import("./colors.css") { c: c; }', 'CSS Modules'],
+		['@icss-import', '@icss-import "./colors.css";', 'CSS Modules']
 	])('%s', async (_name, css, why) => {
 		expect((await check(css))?.why).toContain(why);
 	});
@@ -86,5 +102,10 @@ describe('refuses', () => {
 		expect(found?.ref).toBe('url(../../decks/demo/deck.json)');
 		writeFileSync(join(folder, 'inner.css'), '@import url(./inner.css);\np { background: url(./bg.png); }');
 		expect(await check("@import url('./inner.css') screen;")).toBeNull();
+	});
+
+	it('refuses CSS Modules composes … from in an @import-ed file', async () => {
+		writeFileSync(join(folder, 'inner.css'), '.a { composes: x from "./other.module.css"; }');
+		expect((await check('@import "./inner.css";'))?.why).toContain('CSS Modules');
 	});
 });
