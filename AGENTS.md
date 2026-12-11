@@ -60,13 +60,17 @@ Vite 플러그인(`vite/scenes/plugin.ts`)이 두 뿌리를 훑어 `virtual:scen
   - import 를 거치지 않고 닿는 것(개발 서버에 주소로 바로 한 요청, `new Worker(new URL(…))` 의 첫 파일)도 같은 목록으로 거절한다.
     Vite 는 `Sec-Fetch-Dest: script` 나 `?import` 가 붙은 요청이면 파일 이름과 상관없이 모듈로 읽기 때문이다.
     worker 의 첫 파일은 목록의 코드여야 한다.
-  - 장면 스타일은 CSS Modules 로 다른 파일을 가져오지 않는다(`composes: x from './a.css'`, `@value x from …`, `:import(…)`, `@icss-import`).
-    Vite 의 CSS Modules 는 그 파일을 장면 검사 없이 읽어 결과에 넣는다. 같은 파일 안의 `composes: y` 와 `from global` 은 쓴다.
+  - CSS Modules 파일(`*.module.css` 등, Vite 의 CSS Modules 꼴)은 쓰지 않는다. import 도, 개발 서버에 바로 한 요청도 거절한다.
+    Vite 의 CSS Modules 는 `composes … from` 의 파일을 장면 검사 없이 읽어 결과에 넣고, 그 전에 `@value` 를 펼친다.
+    장면 스타일은 이미 장면 범위로 묶이는 Svelte `<style>` 이나 보통 `.css` 로 쓴다.
+  - 둘째 겹으로, 장면 스타일에 CSS Modules 의 다른 파일 가져오기 꼴(`composes: x from './a.css'`, `@value x from …`, `:import(…)`,
+    `@icss-import`)이 있으면 거절한다. 같은 파일 안의 `composes: y` 와 `from global` 은 거절하지 않는다.
 - **원본 맵 주석은 지워진다(알려진 한계).** 개발 서버와 굽기는 장면 파일을 읽을 때 `sourceMappingURL` 주석 꼴의 줄을 빈 줄로 바꾼다.
   장면 밖의 맵과 원본 파일을 읽지 않게 하려는 것이다. 줄의 꼴만 보므로 템플릿 글자나 `<pre>` 안의 같은 꼴 줄도 빈 줄이 된다
   (Vite 도 맵을 읽을 때 그 줄을 같은 방식으로 지운다). 그런 줄을 화면에 보여야 하면 글자를 나눠 이어 붙인다.
-- **개발 서버는 받지만 굽기는 거절하는 것.** Vite 의 인라인 한도(4 KiB)를 넘는 자산 파일(`new URL('./큰 그림.png', import.meta.url)` 등)과
-  `new Worker(new URL(…, import.meta.url))` 는 개발 서버에서는 돌지만, 굽기는 HTML 밖에 파일이 따로 나온다며 `BakeInlineError` 로 멈춘다.
+- **개발 서버는 받지만 굽기는 거절하는 것.** Vite 의 인라인 한도(4 KiB)를 넘는 자산 파일(`new URL('./큰 그림.png', import.meta.url)` 등),
+  `new Worker(new URL(…, import.meta.url))`, `?url` 로 부른 스타일시트(`import u from './a.css?url'`, 작아도 따로 나온다)는
+  개발 서버에서는 돌지만, 굽기는 HTML 밖에 파일이 따로 나온다며 `BakeInlineError` 로 멈춘다.
 - **금지.** 장면은 `fetch`·`XMLHttpRequest` 를 쓰지 않고, `Math.random` 을 쓰지 않는다(같은 입력이 같은 화면을 내야 한다).
 - **넘김 키와 상대 단위.** 장면은 넘김 키를 처리하지 않고, `vw`·`vh`·`rem`·`em` 을 쓰지 않는다. 지켜야 하는 규칙이지만 아직 기계 검사는 없다(2단계 `check:scenes` 가 더한다).
 
