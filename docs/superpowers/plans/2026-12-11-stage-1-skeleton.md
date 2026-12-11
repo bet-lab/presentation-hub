@@ -217,7 +217,7 @@ git add -A && git commit -m "feat: SvelteKit 3 골격과 검사 명령을 세운
 | 대상 파일 | 막는 것 | 받는 것 |
 |---|---|---|
 | `src/lib/deck/**`, `src/lib/timeline/**` | `svelte`, `svelte/*`, `$app/*`, `node:*`, `*.svelte`, `#lib/{engine,editor,server,library,requests,hub,transitions}/*` | `#lib/deck/*`, `#lib/timeline/*`, `valibot`, `#lib/scene-kit/*` 의 타입 import(`allowTypeImports: true`) |
-| 장면 파일 | `#lib/*`, `$lib/*`, `$app/*`, 절대 경로, 허브의 `src/` 로 가는 상대 경로. `fetch`·`XMLHttpRequest`(`no-restricted-globals`), `Math.random`(`no-restricted-properties`), 이름을 계산하는 `import()`(`no-restricted-syntax`: `ImportExpression[source.type!='Literal']`) | `@presentation-hub/scene-kit`, 맨 이름 패키지, 장면 뿌리 안의 상대 경로, 글자 그대로의 `import('./x.ts')` |
+| 장면 파일 | `#lib/*`, `$lib/*`, `$app/*`, 절대 경로, 허브의 `src/` 로 가는 상대 경로. `fetch`·`XMLHttpRequest`(`no-restricted-globals`), `Math.random`(`no-restricted-properties`), 이름을 계산하는 `import()`(`no-restricted-syntax`: `ImportExpression[source.type!='Literal']`), `import.meta.glob`(`no-restricted-syntax`) | `@presentation-hub/scene-kit`, 맨 이름 패키지, 장면 뿌리 안의 상대 경로, 글자 그대로의 `import('./x.ts')` |
 | 서버 밖의 `src/**`(`src/lib/server/**`, `**/*.server.ts`, `src/routes/**/+server.ts`, `src/hooks.server.ts` 제외) | `#lib/server/*` | 나머지 |
 
 - [ ] **Step 1: 실패하는 시험을 쓴다**
