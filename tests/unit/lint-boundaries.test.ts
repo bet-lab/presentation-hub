@@ -43,6 +43,9 @@ const cases: [file: string, code: string, blocked: boolean][] = [
 	['src/scenes/x/scene.ts', 'export const u = new URL(\'./a.png\', import.meta.url).href;', false],
 	// glob 으로 시작하기만 하는 다른 이름은 막지 않는다
 	['src/scenes/x/scene.ts', 'export const s = import.meta.globalSettings;', false],
+	// 계산한 이름: 글자 그대로의 'glob' 은 막고, 변수 glob 은 막지 않는다(장면 플러그인의 검사와 같다)
+	['src/scenes/x/scene.ts', 'export const g = import.meta["glob"](\'./*.ts\');', true],
+	['src/scenes/x/scene.ts', "const glob = 'url';\nexport const u = import.meta[glob];", false],
 	['examples/content/scenes/y/scene.ts', "import { a } from '#lib/engine/stage.ts';", true],
 	['tests/fixtures/content/scenes/y/scene.ts', 'export const r = Math.random();', true],
 	['src/routes/decks/+page.svelte', '<script lang="ts">import { w } from "#lib/server/write.ts";</script>', true],

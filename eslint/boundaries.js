@@ -102,10 +102,15 @@ export function boundaryConfigs(o) {
 						message: '이름을 계산하는 import() 는 쓰지 않는다. 글자 그대로의 경로만 쓴다.'
 					},
 					// 이름은 glob 하나다. glob 으로 시작하기만 하는 다른 이름(import.meta.globalSettings 등)은 막지 않는다.
-					{
-						selector: "MemberExpression[object.type='MetaProperty'][object.meta.name='import'][property.name='glob']",
+					// 장면 플러그인의 검사(meta-url.ts)와 같은 꼴만 막는다. import.meta.glob 과 import.meta['glob'] 은 막고,
+					// 변수로 계산하는 import.meta[glob] 은 막지 않는다.
+					...[
+						"[computed=false][property.name='glob']",
+						"[computed=true][property.type='Literal'][property.value='glob']"
+					].map((property) => ({
+						selector: `MemberExpression[object.type='MetaProperty'][object.meta.name='import']${property}`,
 						message: '장면은 import.meta.glob 을 쓰지 않는다. 찾은 파일의 이름은 import 검사를 거치지 않는다.'
-					}
+					}))
 				]
 			}
 		}
