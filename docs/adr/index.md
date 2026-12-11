@@ -11,4 +11,4 @@
 | [ADR-0003](0003-scenes-through-dev-server-hmr.md) | 장면 코드는 Vite 개발 서버의 HMR로 띄운다 | 장면은 Vite 플러그인이 만드는 목록과 개발 서버의 HMR로 띄우고, 브라우저 안에서 컴파일하지 않는다 | 제안 | — | — |
 | [ADR-0004](0004-private-content-repo.md) | 내용은 따로 둔 비공개 내용 리포 하나에 둔다 | 이 리포는 공개로 두고, 덱·장면·테마·참고는 따로 둔 비공개 내용 리포 하나의 파일과 git에 둔다 | 제안 | — | — |
 | [ADR-0005](0005-two-window-presenter-protocol.md) | 발표 화면과 발표자 보기는 한 약속을 두 운반으로 나른다 | 발표 화면을 정본으로 두고, 세션 토큰과 재시작 번호의 약속을 허브에서는 `BroadcastChannel`, 구운 파일에서는 전용 포트로 나른다 | 제안 | — | — |
-| [ADR-0006](0006-bake-inline-and-folder.md) | 덱은 실행 코드를 모두 품은 HTML로 굽고, 매체는 두 꼴로 넣는다 | 구운 HTML은 실행 코드를 모두 안에 담아 바깥 요청이 없고, 매체는 `inline` 또는 `folder` 로 넣는다 | 제안 | — | — |
+| [ADR-0006](0006-bake-inline-and-folder.md) | 덱은 실행 코드를 모두 품은 HTML로 굽고, 매체는 두 꼴로 넣는다 | 구운 HTML은 실행 코드를 모두 안에 담아 네트워크 요청이 없고, 매체는 `inline` 또는 `folder` 로 넣는다 | 제안 | — | — |

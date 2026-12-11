@@ -19,7 +19,7 @@
 
 ## 결정
 
-이 리포는 공개 `bet-lab/presentation-hub` 로 두고, 내용은 따로 둔 비공개 내용 리포 하나에 둔다. 덱, 그 내용에서만 쓰는 장면, 브랜드 테마와 글꼴, 참고 항목·묶음·취향 진술, 요청을 git으로 관리한다. 큰 매체 파일은 git 밖 매체 저장소에 두고, 매체 목록 `media/manifest.jsonl` 만 git이 추적한다.
+이 리포는 공개 `bet-lab/presentation-hub` 로 두고, 내용은 따로 둔 비공개 내용 리포 하나에 둔다. 덱, 그 내용에서만 쓰는 장면, 브랜드 테마와 글꼴, 참고 항목·묶음·취향 진술, 요청을 git으로 관리한다. 큰 매체 파일은 git 밖 매체 저장소에 두고, 매체 목록 `media/manifest.jsonl` 은 git이 추적한다. 매체 파일 자체를 git이 무시할지 Git LFS로 추적할지는 매체 저장소와 함께 정한다.
 
 - 허브는 환경 변수 `PRESENTATION_CONTENT` 로 내용 리포의 경로를 받는다. 값이 없으면 이 리포의 공개 예제 `examples/content` 를 쓴다.
 - 개발 서버의 파일 허용 목록에는 이 리포의 뿌리와 내용 리포의 `scenes/`·`themes/` 만 정확한 경로로 적는다. 쓰는 내용 폴더의 `decks/`·`media/`·`library/` 는 차단 목록에 더하고, 덱 파일과 매체는 서버 API와 `/media/` 주소로만 내보낸다.
