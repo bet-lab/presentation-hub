@@ -1,0 +1,28 @@
+version = 2
+
+# A repo given by name alone is resolved from the skm catalog; its remote is not named in this public repository.
+
+[[repo]]
+name = "agent-orchestration"
+
+[[repo]]
+name = "architecting"
+
+[[repo]]
+name = "coding"
+
+[[repo]]
+name = "korean-writing"
+remote = "git@github.com:dartworklabs/skills-korean-writing.git"
+
+[[repo]]
+name = "refero"
+
+[[repo]]
+name = "svelte-deck"
+
+[[repo]]
+name = "ui-review"
+
+[[repo]]
+name = "web-design"
