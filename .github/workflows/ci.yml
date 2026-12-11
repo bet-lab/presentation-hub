@@ -36,7 +36,7 @@ jobs:
           cache: pnpm
       - run: pnpm install --frozen-lockfile
       - run: pnpm exec playwright install --with-deps chrome
-      - run: pnpm test:e2e --project=chrome
+      - run: pnpm test:e2e --project=chrome --grep-invert @observe
       - uses: actions/upload-artifact@v7
         if: failure()
         with:
@@ -56,7 +56,7 @@ jobs:
           cache: pnpm
       - run: pnpm install --frozen-lockfile
       - run: pnpm exec playwright install webkit
-      - run: pnpm test:e2e --project=webkit
+      - run: pnpm test:e2e --project=webkit --grep-invert @observe
       - uses: actions/upload-artifact@v7
         if: failure()
         with:

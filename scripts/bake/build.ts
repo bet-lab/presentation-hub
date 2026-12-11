@@ -33,7 +33,9 @@ export type BakeOptions = {
 	outDir: string;
 };
 
-// 처음 값은 'blob-url'. 작업 8이 잠정으로, 작업 9가 최종으로 실측에 따라 고친다.
+// 잠정 선택: Chrome·WebKit 에서 두 꼴 모두 file:// 오프라인 시험을 통과해, 큰 영상을 긴 문자열 주소로 넘기지 않는
+// 'blob-url' 을 골랐다(docs/checks/inline-video.md). 최종 선택은 실제 Safari 결과를 같은 표에 더해 정한다.
+// tests/e2e/offline.spec.ts 는 이 값으로 필수 꼴을 정하고, 다른 꼴의 시험에 @observe 꼬리표를 단다.
 export const DEFAULT_VIDEO_AS: 'data-url' | 'blob-url' = 'blob-url';
 
 // dir 은 출력 폴더, index 는 index.html, mediaFiles 는 media/ 에 복사한 파일의 경로, bytes 는 쓴 바이트의 합이다.
