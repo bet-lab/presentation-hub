@@ -72,7 +72,7 @@
 
 ## 4단계 내보내기
 
-1. **캡처 주소.** `/decks/<id>/capture`: 틀 없이, 논리 캔버스 크기, `print-color-adjust: exact`. 엔진 화면이라 허브 CSS를 싣지 않는다.
+1. **캡처 주소.** `/decks/<id>/capture`: 틀 없이, 논리 캔버스 크기, `print-color-adjust: exact`. 엔진 화면이라 `hub.css` 와 경계 파일을 싣지 않고 허브 토큰 변수 파일 `tokens.css` 만 읽는다(허브 화면 계획 2절).
 2. **썸네일과 미리보기 그림.** 같은 경로로 정지 자리마다 그림을 만든다. 장면 라이브러리(`/scenes/`)의 미리보기 그림도 같은 경로로 만든다(10.2절). 구간 내용과 장면 판이 같으면 다시 찍지 않는다(git이 무시하는 캐시).
 3. **PDF.** `pnpm pdf <덱 id>`: 정지 자리마다 `window.__deck.seek(n)` 뒤 `window.__deck.ready()` 를 기다리고, 정해진 시간 안에 준비되지 않으면 그 정지 자리 번호와 함께 실패한다(덜 그려진 쪽을 찍지 않는다). Chromium의 `page.pdf` 로 정지 자리마다 한 쪽(쪽 크기 = 논리 캔버스, 여백 0, 배율 1, 배경 인쇄, `emulateMedia({ media: 'screen' })`), 한 쪽인지 확인한 뒤 pdf-lib으로 묶는다. 글꼴은 리포의 파일로 고정하고 `document.fonts.ready` 를 기다린다. WebKit은 화면 캡처로 만든 그림 PDF를 대조용으로만 만든다.
 4. **덱 굽기.** `pnpm bake <덱 id> [--mode inline|folder]`: 1단계의 굽기를 발표 앱 셸로 넓힌다. 그 덱의 장면과 전환만, 테마를 안에, 쓴 글자만 남긴 글꼴, 매체 파생본 고르기(목록의 `of`·`role`), 크기 기준을 넘으면 `folder` 권하기와 경고, `folder` 의 zip, 한 번에 하나만 도는 잠금, 같은 파일이 발표 화면과 발표자 보기를 겸한다. 명령을 돌리는 방식(Vite `runnerImport` 나 Node의 타입 지우기)을 여기서 정한다.
