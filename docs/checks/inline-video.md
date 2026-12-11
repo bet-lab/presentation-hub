@@ -5,7 +5,7 @@
 - `data-url`: `data:video/mp4;base64,…` 문자열을 그대로 `src` 에 둔다.
 - `blob-url`: base64를 풀어 `Blob` 을 만들고 `URL.createObjectURL` 의 주소를 `src` 에 둔다.
 
-어느 꼴로 넘길지는 `scripts/bake/build.ts` 의 `DEFAULT_VIDEO_AS` 가 정한다. 두 엔진에서 모두 통과한 꼴만 고를 수 있다. 둘 다 통과하면 `blob-url` 을 고른다. 큰 영상을 수 MB짜리 문자열 주소로 미디어 요소에 넘기지 않아도 되기 때문이다.
+어느 꼴로 넘길지는 `scripts/bake/build.ts` 의 `DEFAULT_VIDEO_AS` 가 정한다. Chrome, WebKit, 실제 Safari 셋에서 모두 통과한 꼴만 고를 수 있다. 둘 다 통과하면 `blob-url` 을 고른다. 큰 영상을 수 MB짜리 문자열 주소로 미디어 요소에 넘기지 않아도 되기 때문이다.
 
 ## 무엇을 보는가
 
@@ -19,6 +19,8 @@
 - **요청.** `data:`, `blob:`, 문서 자신, `folder` 에서는 `media/<sha256>.mp4` 밖의 요청이 하나라도 있으면 실패다.
 - **발표자 보기**는 고른 `inline` 꼴과 `folder` 에서 본다(영상 꼴과 무관한 부분이다).
 
+실제 Safari는 `tests/safari/offline.safari.test.ts` 가 safaridriver(W3C WebDriver)로 같은 것을 본다(`pnpm test:safari`). 다만 Safari는 WebDriver로 여는 `file://` 문서를 열지 않으므로, 같은 파일을 `127.0.0.1` 정적 서버로 연다. 네트워크를 끄지 못하므로 요청은 보지 않는다. 세 벌 모두에서 발표자 보기와 막힌 팝업의 버튼까지 본다. `file://` 에서만 생기는 일과 바깥 요청은 `docs/checks/safari-manual.md` 의 손 점검이 맡는다.
+
 ## 결과
 
 2026-12-11, macOS 26.7, Playwright 1.65.2. Chrome은 Playwright의 `chrome` 채널(설치된 Google Chrome)이고, WebKit은 Playwright의 WebKit 빌드다.
@@ -27,9 +29,12 @@
 |---|---|---|---|
 | Chrome 158.0.8127.108 | 통과 | 통과 | 통과 |
 | WebKit 27.2 (Playwright) | 통과 | 통과 | 통과 |
-| 실제 Safari | 아직 재지 않았다 | 아직 재지 않았다 | 아직 재지 않았다 |
+| 실제 Safari 27.2, safaridriver, `127.0.0.1` 정적 서버 | 통과 | 통과 | 통과 |
+| 실제 Safari, `file://` 손 점검 | 아직 재지 않았다 | 아직 재지 않았다 | 아직 재지 않았다 |
 
-**잠정 선택: `blob-url`.** 두 엔진에서 두 꼴이 모두 통과했으므로 정한 규칙대로 `blob-url` 을 골랐다. `inline-data` 의 시험에는 `@observe` 꼬리표를 달고, CI는 `--grep-invert @observe` 로 돈다. 최종 선택은 실제 Safari의 결과를 이 표에 더한 뒤 한다.
+실제 Safari의 safaridriver 줄은 macOS 26.7.3에서 네 번 돌려 네 번 모두 통과한 결과다.
+
+**잠정 선택: `blob-url`.** Chrome과 WebKit에서 두 꼴이 모두 통과했으므로 정한 규칙대로 `blob-url` 을 골랐다. `inline-data` 의 시험에는 `@observe` 꼬리표(Vitest에서는 `observe` 꼬리표)를 달고, CI는 그 시험을 빼고 돈다. 실제 Safari의 자동 시험은 정적 서버로 연 결과라 `file://` 을 대신하지 못한다. 최종 선택은 손 점검(`docs/checks/safari-manual.md`)에서 두 `inline` 꼴을 `file://` 로 연 결과를 마지막 줄에 채운 뒤 한다.
 
 ## 돌리며 본 것
 
@@ -58,4 +63,19 @@
 
 - 이 시험은 화면 없이 돈다. 발표 화면과 발표자 창이 둘 다 `visibilityState` 가 `"visible"` 이고 `hasFocus()` 가 참이었다. 다른 창을 앞으로 가져와도 같았다.
 - 연결한 채 12초씩 두 번 쉬는 동안 두 엔진 모두 발표자 보기의 연결이 한 번도 끊기지 않았다(연결이 열린 횟수 1).
-- 그래서 이 시험으로는 가려지거나 최소화된 창에서 1초 박동과 3초 조용함 시간이 밀리는지 알 수 없다. 이것은 화면 하나로 하는 리허설과 실제 Safari의 손 점검에서 본다.
+- 그래서 이 시험으로는 가려지거나 최소화된 창에서 1초 박동과 3초 조용함 시간이 밀리는지 알 수 없다. 실제 Safari에서 탭으로 가려 본 결과는 아래 "실제 Safari" 에 있다.
+
+### 실제 Safari(safaridriver)
+
+2026-12-11, macOS 26.7.3, Safari 27.2.
+
+- **`file://` 을 열지 않는다.** safaridriver로 구운 파일의 `file://` 주소로 가면 Safari가 오류 화면을 띄운다. 오류 글은 "‘Ignoring request to load this main resource because it is outside the sandbox’(WebKitInternal:0)" 이다. 리포 밖 임시 폴더와 홈 폴더 아래의 파일 모두 같았다. 그래서 자동 시험은 같은 파일을 `127.0.0.1` 정적 서버로 연다. Safari의 `<video>` 는 범위 요청에 206으로 답하는 서버에서만 재생하므로 정적 서버는 `Range` 를 받는다(`tests/safari/static-server.ts`).
+- **캡처의 색 공간.** WebDriver의 화면 캡처는 화면의 색 공간인 Display P3로 찍히고, PNG의 `cICP` 덩어리에 그것을 적는다(원색 12, 전달 함수 13). sRGB의 초록 (0, 255, 0) 은 (117, 251, 76) 으로, 청록 (0, 255, 255) 은 (117, 251, 253) 으로 찍혀 그대로는 어느 색으로도 갈리지 않는다. 그래서 잴 사각형을 sRGB로 옮긴 뒤 가른다(`tests/safari/screen-color.ts`). 캡처는 기기 배율 2로 찍힌다(800×600 창이 1600×1200).
+- **키.** Actions API로 보낸 키는 `isTrusted` 가 참이고 `code` 가 맞다(`ArrowRight`, `KeyP`).
+- **영상.** 네 번 돌리는 동안 영상 색을 108번 쟀고, 모두 처음 잰 색이 그 자리의 색이었다. Chrome처럼 늦게 그린 적이 없다. 재생 확인, 텍스처, 넣은 글, 앞 탐색 중의 이동도 세 벌 모두 통과했다.
+- **발표자 보기.** 키 처리기 안의 `window.open` 이 막히지 않았다. Safari는 발표자 보기를 새 창이 아니라 **같은 창의 새 탭**으로 연다. 그래서 발표자 보기가 앞에 오면 발표 화면 탭의 `visibilityState` 가 `"hidden"` 이 된다. WebDriver로 창을 바꾸면 그 탭이 앞으로 온다. 같은 이름으로 다시 열어도 새 탭이 생기지 않았다. 두 창을 다시 불러온 뒤 다시 잇기, 연결을 끊은 동안 누른 명령 버리기, 막힌 팝업의 '발표자 보기 열기' 버튼도 세 벌 모두 통과했다. 이것은 `http:` 출처에서 본 것이고, `file://` 의 출처 `"null"` 에서는 손 점검이 본다.
+- **가려진 탭의 시계.** 두 창을 한 창의 두 탭(`P` 로 연 그대로)으로 둔 채 이은 뒤 한쪽을 5분씩 뒤에 두었다.
+  - 발표 화면이 뒤에 있는 동안: 발표 화면의 1초 `setInterval` 이 첫 1분에 최대 16초, 둘째 1분에 32초, 그 뒤로 40초 간격까지 밀렸다. 박동이 3초 넘게 오지 않으니, 앞에 있는 발표자 보기는 약 10초마다 끊긴 것으로 보고(`connecting`) 1초 안에 다시 이었다. 5분 동안 연결이 열린 횟수가 1에서 31이 됐다. 다시 제안하는 메시지는 뒤에 있는 탭에도 바로 닿아 다시 잇기는 늦지 않았다. 끊겨 있는 약 1초 동안 발표자 보기에서 누른 명령은 버려진다.
+  - 발표자 보기가 뒤에 있는 동안: 발표자 보기의 1초 시계도 16–40초로 밀렸지만 연결은 한 번도 끊기지 않았다(열린 횟수 31 그대로). 상태 메시지는 뒤에 있는 탭에도 제때 닿고, 그때마다 조용함 시계를 다시 건다.
+  - 앞에 있는 탭의 1초 `setInterval` 도 두 단계 모두 약 2초 간격으로 돌았다. 자동화하는 동안 Safari가 맨 앞 앱이 아니었던 것과 관계가 있는지는 가리지 않았다.
+  - 두 창을 따로 띄워 둘 다 보이게 둔 경우와 창을 최소화한 경우는 WebDriver로 만들지 못해 손 점검에서 본다.

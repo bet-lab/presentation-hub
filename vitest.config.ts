@@ -22,6 +22,19 @@ export default defineConfig({
 					hookTimeout: 120_000,
 					fileParallelism: false
 				}
+			},
+			{
+				// 실제 Safari(safaridriver). `pnpm test:safari` 로만 돈다. Safari 는 자동화 세션을 하나만 열므로 차례로 돈다.
+				test: {
+					name: 'safari',
+					environment: 'node',
+					include: ['tests/safari/**/*.test.ts'],
+					testTimeout: 300_000,
+					// beforeAll 이 탐침을 굽는다
+					hookTimeout: 300_000,
+					fileParallelism: false,
+					tags: [{ name: 'observe', description: 'inline 에서 고르지 않은 영상 꼴. 결과를 보기만 한다' }]
+				}
 			}
 		]
 	}

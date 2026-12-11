@@ -15,6 +15,7 @@
 		"lint": "eslint .",
 		"test:unit": "vitest run --project unit",
 		"test:integration": "vitest run --project integration",
+		"test:safari": "vitest run --project safari",
 		"test:e2e": "playwright test"
 	},
 	"dependencies": {

@@ -64,3 +64,23 @@ jobs:
           path: |
             playwright-report/
             test-results/
+
+  # 실제 Safari 를 safaridriver 로 움직인다(tests/safari)
+  safari:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: pnpm/action-setup@v6
+      - uses: actions/setup-node@v7
+        with:
+          node-version-file: .node-version
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - name: 러너와 Safari 판
+        run: |
+          echo "ImageOS=$ImageOS ImageVersion=$ImageVersion"
+          sw_vers
+          echo "Safari $(defaults read /Applications/Safari.app/Contents/Info CFBundleShortVersionString)"
+          safaridriver --version
+      - run: sudo safaridriver --enable
+      - run: pnpm test:safari --tagsFilter '!observe' --reporter=verbose
