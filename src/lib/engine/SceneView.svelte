@@ -3,6 +3,7 @@
 	// 장면 코드를 불러오지 못하거나 그리다 오류가 나면 이 칸에만 알린다. 개발 서버에서는 그 장면의
 	// 파일이 바뀌기를 기다렸다가 다시 불러온다.
 	import { untrack, type Component } from 'svelte';
+	import type { ErrorPayload } from 'vite';
 	import type { SceneEntry } from 'virtual:scenes';
 	import type { Canvas, Mode, Phase, SceneComponentProps } from '#lib/scene-kit/index.ts';
 
@@ -77,6 +78,26 @@
 		return () => {
 			attempt++;
 		};
+	});
+
+	// 개발 서버에서, 이 장면 폴더의 파일을 서버가 변환하지 못하면(연 채로 고치다 컴파일 오류를 낸 경우 등) 이 칸을
+	// 실패로 둔다. 브라우저는 앞서 받은 코드로 계속 그리고 오류 덮개는 꺼 두었으므로, 이 칸이 유일한 알림이다.
+	// 오류는 서버가 바뀐 파일을 HMR로 처리할 때와 이 칸이 장면 코드를 받을 때 모두 vite:error 로 온다.
+	$effect(() => {
+		const hot = import.meta.hot;
+		const dir = entry.dir;
+		if (!hot || !dir) return;
+		const broke = (payload: ErrorPayload) => {
+			const file = payload.err.id?.split('?', 1)[0];
+			if (!file?.startsWith(`${dir}/`)) return;
+			// 그사이 끝나는 불러오기의 결과로 이 실패를 덮지 않는다. 다시 불러오기는 아래 파일 변경이 맡는다.
+			attempt++;
+			// 이미 실패한 칸이면 까닭만 서버의 것으로 바꾸고 onfail 은 다시 부르지 않는다.
+			if (status.kind === 'failed') status = { kind: 'failed', reason: payload.err.message };
+			else fail(payload.err.message);
+		};
+		hot.on('vite:error', broke);
+		return () => hot.off('vite:error', broke);
 	});
 
 	// 개발 서버에서, 실패한 칸은 그 장면의 파일이 바뀌기를 기다렸다가 다시 불러온다.

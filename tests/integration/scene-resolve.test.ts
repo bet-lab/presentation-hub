@@ -273,6 +273,18 @@ describe.each(['build', 'dev'] as const)('%s', (path) => {
 	);
 
 	if (path === 'build') {
+		// 개발 서버만 장면 폴더의 경로(dir)를 목록에 싣는다. 구운 장면 목록에는 이 기기의 경로가 남지 않는다.
+		// 장면 코드의 조각은 보지 않는다. 시험 환경의 Svelte 는 개발용으로 컴파일해 파일 이름을 넣는다.
+		it('keeps scene folder paths out of the built scene list', async () => {
+			const code = "import { scenes } from 'virtual:scenes';\nexport default scenes.map((s) => [s.id, s.dir]);\n";
+			const out = await buildWith({ content, scenes: true, code });
+			const list = out.output.find((o) => o.type === 'chunk' && o.isEntry);
+			const text = list?.type === 'chunk' ? list.code : '';
+			expect(text).toContain('sample-card');
+			expect(text).not.toContain(content.scenes);
+			expect(text).not.toContain(join(HUB_ROOT, 'src', 'scenes'));
+		});
+
 		it.each(WORKER_FORMS.map(([form, p], i) => [form, p, i] as const))(
 			'builds a worker made by %s that imports only its own folder, scene-kit and valibot',
 			async (_form, p, i) => {

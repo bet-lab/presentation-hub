@@ -16,7 +16,10 @@ export default defineConfig({
 					name: 'integration',
 					environment: 'node',
 					include: ['tests/integration/**/*.test.ts'],
+					setupFiles: ['tests/helpers/integration-setup.ts'],
 					testTimeout: 120_000,
+					// 허브는 beforeAll 에서 띄운다. 다른 프로세스의 허브가 뜨기를 기다릴 수 있다(tests/helpers/hub.ts 의 잠금).
+					hookTimeout: 120_000,
 					fileParallelism: false
 				}
 			}

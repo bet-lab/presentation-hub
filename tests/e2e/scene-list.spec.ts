@@ -1,10 +1,10 @@
 import { randomUUID } from 'node:crypto';
-import { lstat, mkdir, mkdtemp, readFile, realpath, rename, rm, symlink, writeFile } from 'node:fs/promises';
+import { lstat, mkdir, mkdtemp, readFile, rename, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { expect, test, type Page } from '@playwright/test';
 import { copyFixtureContent } from '../helpers/content.ts';
-import { startHub, type Hub } from '../helpers/hub.ts';
+import { closeAllHubs, startHub, type Hub } from '../helpers/hub.ts';
 
 // 바깥 변경을 따라가기를 기다리는 시간
 const FOLLOW = { timeout: 10_000 };
@@ -12,10 +12,11 @@ const FOLLOW = { timeout: 10_000 };
 const DUPLICATE_LOG = '장면 id 가 두 곳에 있다: title';
 
 // 시험마다 만든 것을 거꾸로 치운다. 앞 단계가 실패해도 뒤 단계를 마저 돌린다.
+// 허브는 내용 폴더보다 먼저 닫는다. 띄우다 제한 시간에 걸려 cleanups 에 오르지 못한 허브도 함께 닫는다.
 let cleanups: (() => Promise<unknown>)[] = [];
 
 test.afterEach(async () => {
-	const steps = cleanups.toReversed();
+	const steps = [closeAllHubs, ...cleanups.toReversed()];
 	cleanups = [];
 	let first: unknown;
 	for (const step of steps) {
@@ -202,7 +203,6 @@ test('lists a folder only after both scene.ts and Scene.svelte exist', async ({ 
 });
 
 test('a broken Scene.svelte keeps the server up and other scenes visible, and recovers when fixed', async ({ page }) => {
-	test.setTimeout(60_000);
 	const content = await fixtureContent();
 	const hub = await hubFor(content);
 	// copyFixtureContent 의 cleanup 이 이 파일을 원래대로 되돌린다.
@@ -221,17 +221,19 @@ test('a broken Scene.svelte keeps the server up and other scenes visible, and re
 	// 고치면 그 칸만 다시 불러온다
 	await writeFile(file, good);
 	await expect(cell(page, 'sample-card')).toContainText('SAMPLE-CARD-MARKER', FOLLOW);
+	await expect(cell(page, 'sample-card')).toHaveAttribute('data-status', 'ready');
 	expect(await markerOf(page)).toBe(marker);
 
-	// 연 채로 다시 깨뜨린다. 서버가 깨진 파일을 본 뒤에도 서버와 다른 칸은 그대로다.
-	// 서버는 허용·차단을 실제 경로로 보므로 주소도 실제 경로로 만든다.
+	// 연 채로 다시 깨뜨린다. 오류 덮개가 없으므로 그 칸이 실패를 알린다. 서버와 다른 칸은 그대로다.
 	await writeFile(file, broken);
-	const moduleUrl = new URL(`/@fs${encodeURI(await realpath(file))}`, hub.url);
-	await expect.poll(async () => (await fetch(moduleUrl)).status, FOLLOW).toBe(500);
+	await expect(cell(page, 'sample-card')).toContainText('장면을 그리지 못했습니다: sample-card', FOLLOW);
+	await expect(cell(page, 'sample-card')).toHaveAttribute('data-status', 'failed');
 	await expect(cell(page, 'title')).toContainText('발표 허브');
-	// 고치면 고친 내용이 보인다
+	// 고치면 실패가 걷히고 고친 내용이 보인다
 	await writeFile(file, good.replace('SAMPLE-CARD-MARKER', 'SAMPLE-CARD-FIXED'));
 	await expect(cell(page, 'sample-card')).toContainText('SAMPLE-CARD-FIXED', FOLLOW);
+	await expect(cell(page, 'sample-card')).toHaveAttribute('data-status', 'ready');
+	await expect(cell(page, 'sample-card')).not.toContainText('장면을 그리지 못했습니다');
 	await expect(cell(page, 'title')).toContainText('발표 허브');
 
 	expect(await markerOf(page)).toBe(marker);

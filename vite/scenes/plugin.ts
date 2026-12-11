@@ -1,6 +1,6 @@
 import { readFileSync, realpathSync } from 'node:fs';
 import { isAbsolute, join, relative, sep } from 'node:path';
-import { isCSSRequest, type Logger, type Plugin, type ViteDevServer } from 'vite';
+import { isCSSRequest, normalizePath, type Logger, type Plugin, type ViteDevServer } from 'vite';
 import { collectScenes, scanSceneFolders, type SceneFolder, type SceneRoot } from './collect.ts';
 import { cssRefusal } from './css.ts';
 import { metaUrlRefusal } from './meta-url.ts';
@@ -176,6 +176,7 @@ function createScenesPlugin(o: ScenesOptions, inWorker: boolean): Plugin {
 
 // virtual:scenes 의 코드. 장면 코드는 부를 때 불러온다.
 // 개발 서버에서는 component(bust) 가 주소에 ?t=<bust> 를 붙여 브라우저의 실패 기록을 비켜 간다.
+// 개발 서버에서만 dir(장면 폴더의 실제 경로)을 넣는다. 오류 알림의 파일이 어느 장면 것인지 브라우저가 가린다.
 function sceneModule(list: SceneFolder[], dev: boolean): string {
 	const q = (s: string) => JSON.stringify(s);
 	const rows = list.map((s) => {
@@ -184,7 +185,8 @@ function sceneModule(list: SceneFolder[], dev: boolean): string {
 			? `(bust) => (bust === undefined ? import(${q(s.component)}) : import(/* @vite-ignore */ ${q(`/@fs${encodeURI(s.component)}?t=`)} + bust)).then((m) => m.default)`
 			: `() => ${load(s.component)}`;
 		const preview = s.preview ? `() => ${load(s.preview)}` : '() => Promise.resolve(null)';
-		return `\t{ id: ${q(s.id)}, origin: ${q(s.origin)}, def: () => ${load(s.def)}, component: ${component}, preview: ${preview} }`;
+		const dir = dev ? `, dir: ${q(normalizePath(s.dir))}` : '';
+		return `\t{ id: ${q(s.id)}, origin: ${q(s.origin)}, def: () => ${load(s.def)}, component: ${component}, preview: ${preview}${dir} }`;
 	});
 	return `export const scenes = [\n${rows.join(',\n')}\n];\n`;
 }
