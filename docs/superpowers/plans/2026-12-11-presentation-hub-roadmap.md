@@ -47,7 +47,7 @@
 6. **발표 주소와 캡처 창구.** `/decks/<id>/present`, 표준 전체화면 API와 Safari 접두어 대체, `:fullscreen`·`::backdrop` 색, 1단계의 해시 모듈로 `#s=…&at=…`. `window.__deck.seek(정지 자리)`·`window.__deck.ready()`.
 7. **기본 장면 셋과 예제 덱.** 제목, 2단 장표, 패닝 보드. `examples/content/decks/demo/deck.json` 을 2절의 아홉 정지 자리 덱으로 채운다. 예제 매체(직접 만든 것)를 커밋하고, 서버의 `/media/<sha256>` 이 내용 리포의 매체를 내보낸다.
 8. **허브 틀과 테마.** 허브 화면 계획대로 두 PR로 나눈다. 들어가기 전에 설계 19절의 열린 질문 4(허브 토큰의 원천)를 소유자가 정한다.
-   - 8a **허브 스택과 격리.** Tailwind CSS v4 + shadcn-svelte + bits-ui를 들이고, `init` 대신 `components.json` 전체와 `cn` 도움 파일을 손으로 쓴다(허브 화면 계획 8절). 초기화와 유틸리티를 `@scope (.ph-ui) to (.ph-stage)` 로 거는 `hub.css`, `scripts/scope-preflight.ts` 가 만드는 `preflight.scoped.css`, 허브 토큰 두 파일, `body.ph-ui` 와 무대 뿌리 초기화·경계(`stage-boundary.css`), `(hub)`·`(stage)` 라우트 묶음, mode-watcher 설정과 토스트를 묶은 `HubProviders.svelte`(시험용 페이지가 띄우고 8b의 레이아웃이 같은 것을 쓴다). 기본 테마(`theme.css` 와 `tokens.ts` 가운데 하나를 정본으로 두고 다른 쪽을 만든다)와 `themeContract`. 내용 리포의 `themes/` 에서 테마와 글꼴을 읽어, 덱이 고른 테마를 그 덱의 테마 뿌리(무대 뿌리 바로 아래)에 건다(13절). 화면은 아직 짓지 않는다.
+   - 8a **허브 스택과 격리.** Tailwind CSS v4 + shadcn-svelte + bits-ui를 들이고, `init` 대신 `components.json` 전체와 `cn` 도움 파일을 손으로 쓴다(허브 화면 계획 8절). 초기화와 유틸리티를 `@scope (.ph-ui) to (.ph-stage)` 로 거는 `hub.css`, `scripts/scope-preflight.ts` 가 만드는 `preflight.scoped.css`, 허브 토큰 두 파일, `body.ph-ui` 와 무대 뿌리 초기화·경계(`stage-boundary.css`), `(hub)`·`(stage)` 라우트 묶음, mode-watcher 설정과 토스트를 묶은 `HubProviders.svelte`(시험용 페이지가 띄우고 8b의 레이아웃이 같은 것을 쓴다). 기본 테마(`theme.css` 와 `tokens.ts` 가운데 하나를 정본으로 두고 다른 쪽을 만든다)와 `themeContract`. 내용 리포의 `themes/` 에서 테마와 글꼴을 읽어, 덱이 고른 테마를 그 덱의 테마 뿌리(무대 뿌리 바로 아래)에 건다(13절). 읽을 때 허브 화면 계획 4.2절의 테마 정적 검사를 돌려, 통과하지 못한 테마는 걸지 않고 오류로 보인다. 화면은 아직 짓지 않는다.
    - **P1 시안.** 허브 틀, `/decks/`, 예제 덱을 띄운 편집기 세 칸(움직이지 않는 판)으로 시각 방향 후보 둘이나 셋을 지어 소유자가 고른다.
    - 8b **허브 틀과 `/decks/`.** P1에서 고른 스타일 프리셋으로 부품을 다시 만들고(8a는 기본 프리셋으로 짓는다), 그 방향으로 사이드바(페이지 목록은 데이터 한 파일), 머리줄, 명령 팔레트, 단축키 표, 토스트 문구와 쓰는 자리, 어두운 모드 전환 단추(mode-watcher 설정과 토스트는 8a의 `HubProviders.svelte` 를 쓴다), `/decks/` 목록을 짓고 `/scenes/` 를 틀 안으로 옮긴다. `/decks/` 는 이 단계에서 읽기만 하고, 덱을 고르면 발표 화면을 새 창으로 연다. 새 덱과 덱 복제, 덱을 고르면 편집기로 가는 것은 쓰기 API·편집기와 함께 5단계에서 연다.
 9. **`pnpm check:scenes`.** 칸 선언과 미리보기 내용 검사, `scene.ts` 의 id = 폴더 이름, 진행도 0·0.5·1을 두 캔버스에서 그리기, 다른 진행도를 거친 뒤 같은 값을 다시 그려 픽셀이 같은지(되감기 불변식), 캔버스 밖으로 넘친 요소, 장면 스타일의 `vw`·`vh`·`rem`·`em`, 1단계의 import 경계 규칙을 내용 리포 장면에도 적용.
@@ -150,7 +150,7 @@
 | 5.5절 끌어 놓기(`@dnd-kit/svelte`) | 5 |
 | 9절 엔진 화면(허브 UI 스택 없음) | 2(라우트 묶음), 3(발표자 보기), 4(굽기 확인) |
 | 13절 무대 뿌리의 경계, 테마는 테마 뿌리에만, `themeContract` | 2 |
-| 17절 무대 격리, 테마 범위 | 2(공개 CI), 5(합치기 명령의 테마 정적 검사) |
+| 17절 무대 격리, 테마 범위 | 2(공개 CI, 허브가 테마를 읽을 때의 정적 검사), 5(합치기 명령의 테마 정적 검사) |
 | 17절 허브 화면 검사(기준 이미지, axe, 키보드, 디자인 규칙 린트) | 2에서 시작해 화면이 생기는 단계마다 |
 | 허브 화면 계획의 시안 지점 P1·P3·P5·P6·P7 | 2·3·5·6·7(허브 화면 계획) |
 | 6.2절 덱 파일, 16절 판 옮기기 | 2 |
