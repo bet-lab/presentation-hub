@@ -96,15 +96,19 @@ for (const v of ['inline-data', 'inline-blob', 'folder'] as const) {
 			}
 			expect(await textureColors(page)).toEqual({ left: 'magenta', right: 'cyan' });
 
-			// 탐침 셸의 버튼이 playCheck 를 부른다
+			// 탐침 셸의 버튼이 playCheck 를 부른다. 영상이 2.5 초 남는 첫 정지 자리에서 한다(마지막 자리는 0.5 초만 남는다).
+			await page.keyboard.press('Home');
+			await expect.poll(() => probe(page)).toMatchObject({ at: 0, ready: true });
+			await expectVideo(page, 'red', '재생 앞');
 			await page.getByRole('button', { name: '재생 확인' }).click();
 			await expect.poll(() => page.evaluate(() => window.__probe.lastPlay())).not.toBeNull();
 			const play = await page.evaluate(() => window.__probe.lastPlay());
 			expect(play!.advanced).toBe(true);
 			expect(play!.frames).toBeGreaterThanOrEqual(2);
 			// 재생한 뒤 그 자리의 기준 시각으로 돌아와 있다
-			await expect.poll(() => probe(page)).toMatchObject({ at: 2, ready: true });
-			await expectVideo(page, 'blue');
+			await expect.poll(() => probe(page)).toMatchObject({ at: 0, ready: true });
+			await expectVideo(page, 'red', '재생 뒤');
+			await expect(page.getByRole('alert')).toHaveCount(0);
 
 			expect(urls.filter((u) => !allowed(v, u))).toEqual([]);
 		}

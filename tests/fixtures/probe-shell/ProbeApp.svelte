@@ -17,7 +17,7 @@
 
 	const CANVAS: Canvas = { w: 1280, h: 720 };
 	const WIDTH = 640;
-	// 재생 확인에서 재생하는 시간
+	// 재생 확인에서 재생하는 시간. 영상은 되풀이하지 않으므로 재생을 시작하는 자리 뒤에 이만큼 남아 있어야 한다.
 	const PLAY_MS = 1500;
 
 	// 장면 아래 트리에 매체 해석기를 건다. 구운 파일의 매체 표는 바뀌지 않으므로 해석기도 하나다.
@@ -188,29 +188,36 @@
 
 	// 영상을 PLAY_MS 동안 재생하며 currentTime 이 앞으로 갔는지와 프레임 콜백 수를 잰다. 멈춘 뒤 같은 자리의 새 이동으로
 	// 장면이 그 자리의 기준 시각으로 다시 탐색하게 하고, 그 이동이 끝나면 결과를 둔다.
+	// 남은 영상이 PLAY_MS 보다 짧으면 재지 않고 실패로 둔다. 영상이 끝에 닿으면 남은 시간에는 프레임이 오지 않아, 재생이 늦게
+	// 시작하는 기기에서 프레임 수가 우연히 모자란다(마지막 정지 자리는 0.5 초만 남는다).
 	async function runPlayCheck(): Promise<PlayResult> {
 		const video = stage?.querySelector('video');
 		if (!video) throw new Error('구운 장면에 영상이 없다');
 		lastPlay = null;
 		const from = video.currentTime;
+		const left = video.duration - from;
 		let frames = 0;
-		let frame: number | null = null;
-		const count = () => {
-			frame = video.requestVideoFrameCallback(() => {
-				frames++;
-				count();
-			});
-		};
-		if (typeof video.requestVideoFrameCallback === 'function') count();
 		let playError: string | null = null;
-		try {
-			await video.play();
-			await new Promise((r) => setTimeout(r, PLAY_MS));
-		} catch (e) {
-			playError = `재생하지 못했다: ${e instanceof Error ? e.message : String(e)}`;
+		if (!(left * 1000 >= PLAY_MS)) {
+			playError = `남은 영상(${left.toFixed(2)}초)이 재생 확인 시간(${PLAY_MS / 1000}초)보다 짧다`;
+		} else {
+			let frame: number | null = null;
+			const count = () => {
+				frame = video.requestVideoFrameCallback(() => {
+					frames++;
+					count();
+				});
+			};
+			if (typeof video.requestVideoFrameCallback === 'function') count();
+			try {
+				await video.play();
+				await new Promise((r) => setTimeout(r, PLAY_MS));
+			} catch (e) {
+				playError = `재생하지 못했다: ${e instanceof Error ? e.message : String(e)}`;
+			}
+			video.pause();
+			if (frame !== null) video.cancelVideoFrameCallback(frame);
 		}
-		video.pause();
-		if (frame !== null) video.cancelVideoFrameCallback(frame);
 		const result: PlayResult = { advanced: playError === null && video.currentTime > from, frames };
 		startMove();
 		await settled();

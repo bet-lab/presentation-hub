@@ -267,20 +267,21 @@ describe('실제 Safari', () => {
 			}
 			expect(await textureColors(d)).toEqual({ left: 'magenta', right: 'cyan' });
 
-			// 탐침 셸의 버튼이 playCheck 를 부른다
+			// 탐침 셸의 버튼이 playCheck 를 부른다. 영상이 2.5 초 남는 첫 정지 자리에서 한다(마지막 자리는 0.5 초만 남는다).
+			await d.keys('Home');
+			await expect.poll(() => probe(d), STATE_WAIT).toMatchObject({ at: 0, ready: true });
+			await expectVideo(d, v, 'red', '재생 앞');
 			await d.click(button('재생 확인'));
 			await expect.poll(() => d.execute<PlayResult | null>('return window.__probe.lastPlay()'), STATE_WAIT).not.toBeNull();
 			const play = (await d.execute<PlayResult | null>('return window.__probe.lastPlay()'))!;
 			expect(play.advanced).toBe(true);
 			expect(play.frames).toBeGreaterThanOrEqual(2);
 			// 재생한 뒤 그 자리의 기준 시각으로 돌아와 있다
-			await expect.poll(() => probe(d), STATE_WAIT).toMatchObject({ at: 2, ready: true });
-			await expectVideo(d, v, 'blue', '재생 뒤');
-
-			// 앞 이동의 탐색이 도는 동안 다음 이동이 오면 새 탐색이 앞 탐색을 대신하고 다음 이동의 자리에서 끝난다
-			await d.keys('Home');
 			await expect.poll(() => probe(d), STATE_WAIT).toMatchObject({ at: 0, ready: true });
-			await expectVideo(d, v, 'red', '겹친 이동 앞');
+			await expectVideo(d, v, 'red', '재생 뒤');
+
+			// 앞 이동의 탐색이 도는 동안 다음 이동이 오면 새 탐색이 앞 탐색을 대신하고 다음 이동의 자리에서 끝난다.
+			// 첫 정지 자리(빨강)에서 시작한다.
 			await d.execute(`const video = document.querySelector('video');
 				video.addEventListener('seeking', () => {
 					window.__seekOverlap = { seeking: video.seeking, readyState: video.readyState };
