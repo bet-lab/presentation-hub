@@ -1,0 +1,412 @@
+import { rmSync, symlinkSync } from 'node:fs';
+import { mkdir, mkdtemp, readdir, readFile, realpath, rm, rmdir, stat, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { basename, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { PNG } from 'pngjs';
+import { normalizePath } from 'vite';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import {
+	bake,
+	BakeInlineError,
+	BakeOutDirError,
+	DEFAULT_VIDEO_AS,
+	UnknownSceneError,
+	type BakeOptions
+} from '../../scripts/bake/build.ts';
+import { BakeMediaError } from '../../scripts/bake/media-plan.ts';
+import type { BakedMediaPayload } from '../../src/lib/engine/baked-media.ts';
+import type { MediaRef } from '../../src/lib/scene-kit/types.ts';
+import { objectPath, parseManifest, type MediaRecord } from '../../src/lib/server/media/manifest.ts';
+import { resolveContentPaths, sceneRoots, type ContentPaths } from '../../vite/content.ts';
+import { HUB_ROOT } from '../../vite/paths.ts';
+import { collectScenes } from '../../vite/scenes/collect.ts';
+import { PROBE_JS_TEXT, TRICKY_TITLE } from '../fixtures/probe-shell/probe-strings.ts';
+import { copyFixtureContent, type FixtureContent } from '../helpers/content.ts';
+import { closeAllHubs, startHub, type Hub } from '../helpers/hub.ts';
+
+// 장면 목록을 훑은 바로 뒤에 한 번 부를 함수. 훑은 뒤 장면 파일이 링크로 바뀌는 때를 만든다.
+const afterScan = vi.hoisted(() => ({ once: undefined as (() => void) | undefined }));
+vi.mock('../../vite/scenes/collect.ts', async (importOriginal) => {
+	const real = await importOriginal<typeof import('../../vite/scenes/collect.ts')>();
+	return {
+		...real,
+		collectScenes: (...args: Parameters<typeof real.collectScenes>) => {
+			const scan = real.collectScenes(...args);
+			const f = afterScan.once;
+			afterScan.once = undefined;
+			f?.();
+			return scan;
+		}
+	};
+});
+
+const SHELL = fileURLToPath(new URL('../fixtures/probe-shell/main.ts', import.meta.url));
+const FIXTURE_MEDIA = fileURLToPath(new URL('../fixtures/content/media/', import.meta.url));
+const RECORDS = parseManifest(await readFile(join(FIXTURE_MEDIA, 'manifest.jsonl'), 'utf8'));
+const VIDEO = record('video/mp4');
+const IMAGE = record('image/png');
+const ref = (r: MediaRecord) => `media:${r.sha256}` as MediaRef;
+// media-card 의 그림은 pixels:true 다.
+const MEDIA_REFS = [
+	{ ref: ref(IMAGE), pixels: true },
+	{ ref: ref(VIDEO), pixels: false }
+];
+
+function record(type: string): MediaRecord {
+	const found = RECORDS.find((r) => r.type === type);
+	if (!found) throw new Error(`시험 매체 목록에 ${type} 가 없다`);
+	return found;
+}
+
+// <script type="application/json" id=…> 의 내용을 JSON.parse 한다.
+function readJsonScript(html: string, id: string): unknown {
+	const m = new RegExp(`<script type="application/json" id="${id}">([\\s\\S]*?)</script>`).exec(html);
+	if (!m) throw new Error(`#${id} 가 없다`);
+	return JSON.parse(m[1]!);
+}
+
+// 모든 <script …>…</script> 의 본문
+function scriptBodies(html: string): string[] {
+	return [...html.matchAll(/<script\b[^>]*>([\s\S]*?)<\/script>/g)].map((m) => m[1]!);
+}
+
+function styleBody(html: string): string {
+	return /<style>([\s\S]*?)<\/style>/.exec(html)?.[1] ?? '';
+}
+
+function caught(p: Promise<unknown>): Promise<unknown> {
+	return p.then(
+		() => undefined,
+		(e: unknown) => e
+	);
+}
+
+// 장면 플러그인의 거절. worker 굽기 안의 거절은 다른 플러그인의 오류에 실려 오므로 메시지의 머리로 가린다.
+function sceneRejection(e: unknown): string | undefined {
+	const errors = (e as { errors?: { message?: string }[] } | undefined)?.errors ?? [];
+	const messages = [(e as Error | undefined)?.message, ...errors.map((x) => x.message)];
+	return messages.find((m) => m?.includes('장면 import 거절:'));
+}
+
+async function exists(path: string): Promise<boolean> {
+	return (await stat(path).catch(() => null)) !== null;
+}
+
+// 이 시험이 만든 것만 적어 두고 거꾸로 지운다. 내용 뿌리는 실제 내용 리포일 수 있으므로(HUB_TEST_CONTENT)
+// 있는 이름은 덮지 않고 실패한다(쓰기는 wx, 폴더는 재귀 없는 mkdir).
+class Made {
+	private paths: { path: string; dir: boolean }[] = [];
+
+	async dir(path: string): Promise<string> {
+		await mkdir(path);
+		this.paths.push({ path, dir: true });
+		return path;
+	}
+
+	async file(path: string, body: string | Buffer): Promise<string> {
+		await writeFile(path, body, { flag: 'wx' });
+		this.paths.push({ path, dir: false });
+		return path;
+	}
+
+	// 폴더는 빈 것만 지운다(rmdir). 남이 넣은 것이 있으면 지우지 않고 실패한다.
+	async undo(): Promise<void> {
+		let first: unknown;
+		for (const p of this.paths.splice(0).toReversed()) {
+			try {
+				await (p.dir ? rmdir(p.path) : rm(p.path, { force: true }));
+			} catch (e) {
+				if ((e as NodeJS.ErrnoException).code !== 'ENOENT') first ??= e;
+			}
+		}
+		if (first) throw first;
+	}
+}
+
+const sceneTs = (id: string) =>
+	`import { defineScene, text } from '@presentation-hub/scene-kit';\n\n` +
+	`export default defineScene({ id: '${id}', version: 1, name: '${id}', kind: 'slide', props: { title: text({ label: '제목' }) } });\n`;
+
+// 8 KiB 를 넘는 PNG. Vite 의 기본 인라인 한도(4 KiB)를 넘어 따로 파일로 나온다.
+function bigPng(): Buffer {
+	const png = new PNG({ width: 64, height: 64 });
+	let x = 1;
+	for (let i = 0; i < png.data.length; i++) {
+		x = (x * 1103515245 + 12345) >>> 0;
+		png.data[i] = x >>> 24;
+	}
+	return PNG.sync.write(png);
+}
+
+let fixture: FixtureContent | undefined;
+let content: ContentPaths;
+let outParent: string;
+let made: Made;
+
+beforeEach(async () => {
+	fixture = await copyFixtureContent();
+	content = resolveContentPaths(fixture.dir, HUB_ROOT);
+	outParent = await mkdtemp(join(tmpdir(), 'ph-bake-out-'));
+	made = new Made();
+});
+
+afterEach(async () => {
+	// 허브가 내용 폴더를 보고 있으므로 먼저 닫고, 만든 것을 지운 뒤 내용 폴더를 되돌린다.
+	try {
+		await closeAllHubs();
+	} finally {
+		try {
+			await made.undo();
+		} finally {
+			await rm(outParent, { recursive: true, force: true });
+			await fixture?.cleanup();
+		}
+	}
+});
+
+function options(o: Partial<BakeOptions> = {}): BakeOptions {
+	return {
+		hubRoot: HUB_ROOT,
+		content,
+		shell: SHELL,
+		sceneIds: ['media-card'],
+		data: { title: '열과 빛', image: ref(IMAGE), clip: ref(VIDEO) },
+		mediaRefs: MEDIA_REFS,
+		mode: 'inline',
+		outDir: join(outParent, 'out'),
+		...o
+	};
+}
+
+// 장면 폴더 하나를 내용의 scenes/ 에 만든다.
+async function writeScene(id: string, files: Record<string, string | Buffer>): Promise<void> {
+	const dir = await made.dir(join(content.scenes, id));
+	await made.file(join(dir, 'scene.ts'), sceneTs(id));
+	for (const [name, body] of Object.entries(files)) await made.file(join(dir, name), body);
+}
+
+async function devSceneIds(hub: Hub): Promise<string[]> {
+	const mod = (await hub.server.ssrLoadModule('virtual:scenes')) as typeof import('virtual:scenes');
+	return mod.scenes.map((s) => s.id);
+}
+
+describe('output', () => {
+	it('inline: writes only index.html with no external script, stylesheet or modulepreload', async () => {
+		const out = await bake(options({ data: { title: TRICKY_TITLE } }));
+		expect(out.dir).toBe(join(outParent, 'out'));
+		expect(await readdir(out.dir)).toEqual(['index.html']);
+		expect(out.index).toBe(join(out.dir, 'index.html'));
+		expect(out.mediaFiles).toEqual([]);
+		const html = await readFile(out.index, 'utf8');
+		expect(out.bytes).toBe(Buffer.byteLength(html));
+
+		expect(html).not.toMatch(/<script[^>]+\bsrc=/);
+		expect(html).not.toMatch(/<link[^>]+rel="(stylesheet|modulepreload)"/);
+		expect(html.match(/<\/script>/g)).toHaveLength(3); // 우리가 연 script 셋만 닫힌다
+		expect(html.match(/<\/style>/g)).toHaveLength(1); // 우리가 연 style 하나만 닫힌다
+		for (const body of scriptBodies(html)) expect(body).not.toContain('<!--'); // script 안의 <!-- 만 가린다
+		expect(readJsonScript(html, 'ph-data')).toEqual({ title: TRICKY_TITLE });
+		const media = readJsonScript(html, 'ph-media') as BakedMediaPayload;
+		expect(media.videoAs).toBe(DEFAULT_VIDEO_AS);
+
+		// 넣은 글은 가린 꼴로 남는다. 값이 그대로인지는 작업 8이 브라우저에서 본다.
+		expect(html).toContain(`<title>${TRICKY_TITLE.replaceAll('<', '&lt;').replaceAll('>', '&gt;')}</title>`);
+		expect(styleBody(html)).toContain('<\\/style><!--');
+		expect(scriptBodies(html).at(-1)).toContain(PROBE_JS_TEXT.replace('</script', '<\\/script').replace('<!--', '\\x3C!--'));
+
+		// 두 매체 모두 HTML 안에 같은 바이트로 들어간다.
+		for (const r of [VIDEO, IMAGE]) {
+			const entry = media.table[r.sha256]!;
+			expect(entry.type).toBe(r.type);
+			expect(entry.url).toBeUndefined();
+			expect(Buffer.from(entry.b64!, 'base64').equals(await readFile(objectPath(FIXTURE_MEDIA, r)))).toBe(true);
+		}
+	});
+
+	it('honours videoAs and leaves no machine paths in the baked HTML', async () => {
+		const nodeEnv = process.env.NODE_ENV;
+		const out = await bake(options({ videoAs: 'data-url', sceneIds: ['media-card', 'sample-card', 'title'] }));
+		// 굽는 동안만 배포용(NODE_ENV=production)으로 두고 되돌린다.
+		expect(process.env.NODE_ENV).toBe(nodeEnv);
+		const html = await readFile(out.index, 'utf8');
+		expect((readJsonScript(html, 'ph-media') as BakedMediaPayload).videoAs).toBe('data-url');
+		// Svelte 를 배포용으로 컴파일한다. 개발용 컴파일은 장면 파일의 이름과 경로를 코드에 넣는다.
+		expect(html).not.toMatch(/\bScene\.svelte\b/);
+		const tmp = tmpdir();
+		const paths = [HUB_ROOT, basename(HUB_ROOT), content.root, basename(content.root), tmp, await realpath(tmp), 'ph-bake-'];
+		for (const p of paths) expect(html.includes(p), p).toBe(false);
+	});
+
+	it('folder: copies the video next to index.html and keeps the pixels:true image embedded', async () => {
+		const out = await bake(options({ mode: 'folder' }));
+		expect((await readdir(out.dir)).toSorted()).toEqual(['index.html', 'media']);
+		const name = `${VIDEO.sha256}.mp4`;
+		expect(await readdir(join(out.dir, 'media'))).toEqual([name]);
+		expect(out.mediaFiles).toEqual([join(out.dir, 'media', name)]);
+		const copied = await readFile(join(out.dir, 'media', name));
+		expect(copied.equals(await readFile(objectPath(FIXTURE_MEDIA, VIDEO)))).toBe(true);
+
+		const html = await readFile(out.index, 'utf8');
+		expect(out.bytes).toBe(Buffer.byteLength(html) + copied.length);
+		const { table } = readJsonScript(html, 'ph-media') as BakedMediaPayload;
+		expect(table[VIDEO.sha256]).toEqual({ type: 'video/mp4', url: `media/${name}` });
+		expect(table[IMAGE.sha256]!.url).toBeUndefined();
+		expect(Buffer.from(table[IMAGE.sha256]!.b64!, 'base64').equals(await readFile(objectPath(FIXTURE_MEDIA, IMAGE)))).toBe(true);
+	});
+
+	it('bundles listed scenes and leaves out the rest', async () => {
+		const withCard = await bake(options({ sceneIds: ['media-card', 'sample-card'], outDir: join(outParent, 'with') }));
+		expect(await readFile(withCard.index, 'utf8')).toContain('SAMPLE-CARD-MARKER');
+		const without = await bake(options({ sceneIds: ['media-card'], outDir: join(outParent, 'without') }));
+		expect(await readFile(without.index, 'utf8')).not.toContain('SAMPLE-CARD-MARKER');
+	});
+});
+
+describe('with the dev server', () => {
+	it('dev server and bake see the same scene list', async () => {
+		const hub = await startHub({ content: fixture!.dir });
+		const ids = collectScenes(sceneRoots(HUB_ROOT, content)).scenes.map((s) => s.id);
+		expect(await devSceneIds(hub)).toEqual(ids);
+		expect(ids).toEqual(expect.arrayContaining(['media-card', 'sample-card', 'title']));
+
+		const out = await bake(options({ sceneIds: ids }));
+		expect(await readFile(out.index, 'utf8')).toContain('SAMPLE-CARD-MARKER');
+	});
+
+	it('bakes a scene added and then edited while the dev server runs', async () => {
+		const hub = await startHub({ content: fixture!.dir });
+		await writeScene('added-card', { 'Scene.svelte': '<p>처음</p>\n' });
+		await expect.poll(() => devSceneIds(hub), { timeout: 15_000 }).toContain('added-card');
+
+		const component = join(content.scenes, 'added-card', 'Scene.svelte');
+		await writeFile(component, '<p>고침</p>\n');
+		const served = async () => (await hub.server.transformRequest(`/@fs${normalizePath(component)}`))?.code ?? '';
+		await expect.poll(served, { timeout: 15_000 }).toContain('고침');
+
+		const out = await bake(options({ sceneIds: ['added-card'], mediaRefs: [] }));
+		const html = await readFile(out.index, 'utf8');
+		expect(html).toContain('고침');
+		expect(html).not.toContain('처음');
+	});
+});
+
+describe('refusals', () => {
+	it('fails with BakeInlineError when a worker would be emitted', async () => {
+		await writeScene('probe-bake-worker', {
+			'Scene.svelte':
+				"<script lang=\"ts\">\n\tconst w = new Worker(new URL('./w.ts', import.meta.url), { type: 'module' });\n</script>\n\n<p>{String(w)}</p>\n",
+			'w.ts': "self.postMessage('WORKER-MARKER');\n"
+		});
+		const o = options({ sceneIds: ['probe-bake-worker'], mediaRefs: [] });
+		const err = await caught(bake(o));
+		expect(err, String(err)).toBeInstanceOf(BakeInlineError);
+		expect((err as BakeInlineError).leftovers.some((f) => f.endsWith('.js'))).toBe(true);
+		expect(await exists(o.outDir)).toBe(false);
+	});
+
+	it('fails with BakeInlineError when an asset file would be emitted', async () => {
+		const png = bigPng();
+		expect(png.length).toBeGreaterThan(8 * 1024);
+		await writeScene('probe-bake-asset', {
+			'Scene.svelte':
+				"<script lang=\"ts\">\n\tconst u = new URL('./big.png', import.meta.url).href;\n</script>\n\n<img src={u} alt=\"\" />\n",
+			'big.png': png
+		});
+		const o = options({ sceneIds: ['probe-bake-asset'], mediaRefs: [] });
+		const err = await caught(bake(o));
+		expect(err, String(err)).toBeInstanceOf(BakeInlineError);
+		expect((err as BakeInlineError).leftovers.some((f) => f.endsWith('.png'))).toBe(true);
+		expect(await exists(o.outDir)).toBe(false);
+	});
+
+	it.each([
+		['the hub', () => join(HUB_ROOT, '.svelte-kit', 'bake-out')],
+		['the content folder', () => join(content.root, 'bake-out')],
+		['the hub root itself', () => HUB_ROOT]
+	])('rejects an outDir inside %s with BakeOutDirError', async (_where, outDir) => {
+		const o = options({ outDir: outDir() });
+		const before = await exists(o.outDir);
+		await expect(bake(o)).rejects.toBeInstanceOf(BakeOutDirError);
+		expect(await exists(o.outDir)).toBe(before);
+	});
+
+	it('rejects an outDir that already holds files with BakeOutDirError', async () => {
+		const outDir = join(outParent, 'used');
+		await mkdir(outDir);
+		await writeFile(join(outDir, 'keep.txt'), 'keep');
+		await expect(bake(options({ outDir }))).rejects.toBeInstanceOf(BakeOutDirError);
+		expect(await readdir(outDir)).toEqual(['keep.txt']);
+	});
+
+	it('rejects an unknown scene id with UnknownSceneError', async () => {
+		const o = options({ sceneIds: ['media-card', 'no-such-scene'] });
+		const err = await caught(bake(o));
+		expect(err).toBeInstanceOf(UnknownSceneError);
+		expect(String(err)).toContain('no-such-scene');
+		expect(await exists(o.outDir)).toBe(false);
+	});
+
+	it('fails with BakeMediaError.missingFiles when a listed media file is missing on disk', async () => {
+		// 내용 폴더에는 쓰지 않는다. 목록은 같고 영상 파일만 없는 매체 폴더를 따로 만든다.
+		const media = join(outParent, 'media-without-video');
+		await mkdir(media);
+		await writeFile(join(media, 'manifest.jsonl'), await readFile(join(content.media, 'manifest.jsonl')));
+		await mkdir(join(media, 'objects', IMAGE.sha256.slice(0, 2)), { recursive: true });
+		await writeFile(objectPath(media, IMAGE), await readFile(objectPath(content.media, IMAGE)));
+
+		const o = options({ content: { ...content, media } });
+		const err = await caught(bake(o));
+		expect(err).toBeInstanceOf(BakeMediaError);
+		expect((err as BakeMediaError).missingFiles).toEqual([objectPath(media, VIDEO)]);
+		expect((err as BakeMediaError).notInManifest).toEqual([]);
+		expect(await exists(o.outDir)).toBe(false);
+	});
+
+	it('refuses a listed scene file that becomes a link out after the scan', async () => {
+		await writeScene('probe-bake-swap', { 'Scene.svelte': '<p>swap</p>\n', 'preview.json': '{}' });
+		const preview = join(content.scenes, 'probe-bake-swap', 'preview.json');
+		// 굽기가 장면을 고른 뒤, 빌드가 그 파일을 읽기 전에 덱으로 가는 링크로 바꾼다(이 시험이 만든 파일이다).
+		afterScan.once = () => {
+			rmSync(preview);
+			symlinkSync(join(content.decks, 'demo', 'deck.json'), preview);
+		};
+		const o = options({ sceneIds: ['probe-bake-swap'], mediaRefs: [] });
+		const err = await caught(bake(o));
+		expect(afterScan.once).toBeUndefined();
+		expect(sceneRejection(err), String(err)).toContain('virtual:bake-scenes');
+		expect(await exists(o.outDir)).toBe(false);
+	});
+
+	it('fails with BakeMediaError.notInManifest when a reference is not in the media list', async () => {
+		const missing = `media:${'0'.repeat(64)}` as MediaRef;
+		const err = await caught(bake(options({ mediaRefs: [...MEDIA_REFS, { ref: missing, pixels: false }] })));
+		expect(err).toBeInstanceOf(BakeMediaError);
+		expect((err as BakeMediaError).notInManifest).toEqual(['0'.repeat(64)]);
+	});
+
+	// 장면 플러그인은 Vite 내부 주소(/@vite/·/@id/)를 이름으로 거른다. 그 머리를 단 주소가 덱 파일로 풀리면
+	// 실제 경로 검사를 건너뛰어 덱이 구운 파일에 들어간다.
+	describe('Vite internal prefixes', () => {
+		const MARKER = 'DECK-BOUNDARY-MARKER';
+		// 굽기의 뿌리가 어디든 파일 시스템의 뿌리까지 올라간 뒤 덱 파일로 내려가는 상대 경로
+		const climb = (file: string) => `${'../'.repeat(64)}${file.slice(1)}`;
+
+		it.each([
+			['/@vite/ climbing to decks/', (deck: string) => `/@vite/${climb(deck)}`],
+			['/@id/ with the absolute path of a decks/ file', (deck: string) => `/@id/${deck}`],
+			['/@id/ climbing to decks/', (deck: string) => `/@id/${climb(deck)}`]
+		])('refuses a scene import through %s and puts no deck content in any output', async (_form, spec) => {
+			const deckDir = await made.dir(join(content.decks, 'probe-boundary'));
+			const deck = await made.file(join(deckDir, 'deck.json'), JSON.stringify({ id: 'probe-boundary', marker: MARKER }));
+			await writeScene('probe-bake-prefix', {
+				'Scene.svelte': `<script lang="ts">\n\timport deck from ${JSON.stringify(spec(deck))};\n</script>\n\n<p>{JSON.stringify(deck)}</p>\n`
+			});
+			const o = options({ sceneIds: ['probe-bake-prefix'], mediaRefs: [] });
+			const err = await caught(bake(o));
+			expect(sceneRejection(err), String(err)).toBeDefined();
+			expect(await exists(o.outDir)).toBe(false);
+			expect(await readdir(outParent)).toEqual([]);
+		});
+	});
+});

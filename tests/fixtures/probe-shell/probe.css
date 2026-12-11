@@ -1,0 +1,5 @@
+/* 구운 파일의 <style> 에 넣는 글을 가리는지 본다(Review Focus 4). 값이 그대로 남는지는 작업 8이 브라우저에서 본다.
+   .svelte 파일의 <style> 에는 두지 않는다. svelte-check 와 eslint 의 Svelte 파서가 문자열 안의 닫는 태그에서 블록을 닫는다. */
+.probe-css::after {
+	content: "</style><!--";
+}

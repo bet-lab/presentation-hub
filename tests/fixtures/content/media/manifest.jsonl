@@ -1,0 +1,2 @@
+{"sha256":"566c9ec8b6b95d4e7902eb5dbca0d6062e328ff436e98ed3d03987a7fdf8ef2f","size":4081,"type":"video/mp4","name":"probe-rgb.mp4 — 직접 만듦(scripts/fixtures/make-probe-media.sh, ffmpeg 단색 영상)","at":"2026-12-11T06:00:09Z"}
+{"sha256":"910c2b0747a82c0000ecaecb0ebaf1a40c6618e54340467bf30eb0d90f61022f","size":178,"type":"image/png","name":"probe-texture.png — 직접 만듦(scripts/fixtures/make-probe-media.sh, ffmpeg 단색 그림)","at":"2026-12-11T06:00:09Z"}

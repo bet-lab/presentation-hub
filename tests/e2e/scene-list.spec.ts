@@ -264,13 +264,13 @@ test('lists a folder only after both scene.ts and Scene.svelte exist', async ({ 
 	// 감시는 받은 차례대로 처리한다. 뒤에 더한 완전한 폴더가 보이면 앞의 항목도 처리된 뒤다.
 	await writeScene(probe, 'probe-card', '차례 확인');
 	await expect(cell(page, 'probe-card')).toContainText('차례 확인', FOLLOW);
-	expect(await listedIds(page)).toEqual(['probe-card', 'sample-card', 'title']);
+	expect(await listedIds(page)).toEqual(['media-card', 'probe-card', 'sample-card', 'title']);
 	await expect(page.getByText('들지 않는 장면')).toHaveCount(0);
 
 	// 두 파일이 다 갖춰지면 그때 나타난다
 	await writeFile(join(half, 'Scene.svelte'), sceneSvelte('반쪽이 채워짐'));
 	await expect(cell(page, 'half-card')).toContainText('반쪽이 채워짐', FOLLOW);
-	expect(await listedIds(page)).toEqual(['half-card', 'probe-card', 'sample-card', 'title']);
+	expect(await listedIds(page)).toEqual(['half-card', 'media-card', 'probe-card', 'sample-card', 'title']);
 
 	expect(await markerOf(page)).toBe(marker);
 	expect(hub.restarts()).toBe(0);

@@ -28,6 +28,9 @@ const BARE_RE = /^(?![a-zA-Z]:)[\w@](?!.*:\/\/)/;
 const SPECIAL_QUERY_RE = /[?&](?:worker|sharedworker|raw|url)\b/;
 // new URL(…, import.meta.url) 을 볼 장면 코드
 const SCRIPT_RE = /\.(?:[cm]?[jt]sx?|svelte)$/;
+// 그대로 넘기는 Vite 내부 주소. 머리(/@vite/·/@id/)만 보고 넘기면 '/@vite/../…' 처럼 덱 파일로 풀리는 주소가
+// 실제 경로 검사를 건너뛴다. 그래서 정확한 이름만 넘기고, 그 밖의 내부 주소는 이름으로 막는다.
+const VITE_INTERNAL = new Set(['/@vite/env', '/@vite/client']);
 
 export type ScenesOptions = { roots: SceneRoot[]; hubRoot: string };
 
@@ -154,13 +157,14 @@ function createScenesPlugin(o: ScenesOptions, inWorker: boolean): Plugin {
 			const plain = stripQuery(id).replace(/^\/@id\//, '').replace(/^__x00__/, '\0');
 			if (plain === VIRTUAL_ID || plain === RESOLVED_ID) reject(`허브의 장면 목록(${VIRTUAL_ID})은 부르지 않는다`);
 
-			// 1. 플러그인의 가상 모듈과 Vite 내부 주소는 그대로 넘긴다.
-			if (id.startsWith('\0') || id.startsWith('/@vite/') || id.startsWith('/@id/') || id === viteEnvId) return null;
+			// 1. 플러그인의 가상 모듈과 Vite 내부 주소(정확한 이름)는 그대로 넘긴다.
+			if (id.startsWith('\0') || VITE_INTERNAL.has(id) || id === viteEnvId) return null;
 
 			// 2. 이름으로 막는다.
 			if (id.startsWith('#')) reject(`허브 내부 이름(#)은 부르지 않는다. ${SCENE_KIT} 을 쓴다`);
 			if (id.startsWith('$lib') || id.startsWith('$app')) reject('SvelteKit 별칭($lib·$app)은 부르지 않는다');
 			if (id.startsWith('/@fs/')) reject('/@fs/ 주소는 부르지 않는다');
+			if (id.startsWith('/@vite/') || id.startsWith('/@id/')) reject('Vite 내부 주소(/@vite/·/@id/)는 부르지 않는다');
 
 			// 3. 맨 이름은 허브 package.json 에 선언된 패키지여야 하고, 허브 뿌리에서 푼다.
 			const pkg = packageName(id);
