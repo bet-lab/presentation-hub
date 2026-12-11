@@ -1,14 +1,24 @@
-import { spawn, type ChildProcess } from 'node:child_process';
+import { execFile, execFileSync, spawn, type ChildProcess } from 'node:child_process';
 import { once } from 'node:events';
 import { createServer } from 'node:net';
+import { promisify } from 'node:util';
 
 // safaridriver 를 띄우고 W3C WebDriver 의 HTTP 창구만으로 실제 Safari 를 움직인다.
 // Safari 는 한 번에 자동화 세션 하나만 연다. 시험은 세션 하나를 열고 끝에 quit() 로 세션과 드라이버를 함께 닫는다.
+//
+// 세션은 자동화 전용 Safari(--automation 으로 뜬 것)에서 돈다. 이 Safari 는 세션을 닫아도 내려가지 않고 남아, 다음 세션이
+// 새로 띄우는 대신 그것을 다시 쓰기도 한다. 그래서 세션이 어느 자동화 Safari 에서 돌았는지 가릴 수 없다. 다른 세션이 없을
+// 때만 시작하고(다른 safaridriver 가 돌면 시작하지 않는다), 끝낼 때 드라이버와 함께 자동화 Safari 를 모두 내린다.
+// 사용자가 띄운 Safari(--automation 이 없는 것)는 건드리지 않는다.
 
 // W3C 의 요소 식별자 키
 const ELEMENT = 'element-6066-11e4-a52e-4f735466cecf';
 const START_LIMIT_MS = 15_000;
 const QUIT_LIMIT_MS = 5_000;
+// 자동화 전용 Safari 의 명령줄(pgrep -f 의 정규식)
+const AUTOMATION_SAFARI = String.raw`Safari\.app/Contents/MacOS/Safari .*--automation`;
+
+const execFileP = promisify(execFile);
 
 // KeyboardEvent.code 이름을 WebDriver 의 키 값으로 바꾼다. 글자 키(KeyA–KeyZ)는 소문자 글자다.
 const SPECIAL_KEYS: Readonly<Record<string, string>> = {
@@ -42,35 +52,48 @@ export class WebDriver {
 	readonly #driver: ChildProcess;
 	readonly #session: string;
 	readonly #caps: Record<string, unknown>;
+	readonly #killOnExit: () => void;
 
-	private constructor(base: string, driver: ChildProcess, session: string, caps: Record<string, unknown>) {
+	private constructor(
+		base: string,
+		driver: ChildProcess,
+		session: string,
+		caps: Record<string, unknown>,
+		killOnExit: () => void
+	) {
 		this.#base = base;
 		this.#driver = driver;
 		this.#session = session;
 		this.#caps = caps;
+		this.#killOnExit = killOnExit;
 	}
 
-	// safaridriver 를 port(없으면 빈 포트)에 띄우고 새 세션을 연다. 세션을 열지 못하면 드라이버를 닫고 W3C 오류를 던진다.
+	// safaridriver 를 port(없으면 빈 포트)에 띄우고 새 세션을 연다. 다른 safaridriver 가 돌고 있으면 시작하지 않는다.
+	// 세션을 열지 못하면 드라이버와 자동화 Safari 를 내리고 W3C 오류를 던진다.
 	static async start(port?: number): Promise<WebDriver> {
+		const others = await pgrep('-x', 'safaridriver');
+		if (others.length > 0) throw new Error(`다른 safaridriver 가 돌고 있다(pid ${others.join(', ')}). 세션은 한 번에 하나다`);
 		const p = port ?? (await freePort());
 		const driver = spawn('safaridriver', ['--port', String(p)], { stdio: ['ignore', 'ignore', 'pipe'] });
 		let stderr = '';
 		driver.stderr?.setEncoding('utf8').on('data', (s: string) => (stderr += s));
 		// 띄우지 못한 것(명령이 없는 기기 등)은 오류 글로 남긴다
 		driver.once('error', (e) => (stderr += `${e.message}\n`));
-		// 시험이 도중에 죽어도 드라이버가 남지 않게 한다
-		const killOnExit = () => driver.kill('SIGKILL');
+		// 시험이 도중에 죽어도 드라이버와 자동화 Safari 가 남지 않게 한다
+		const killOnExit = () => {
+			driver.kill('SIGKILL');
+			for (const pid of pgrepSync('-f', AUTOMATION_SAFARI)) signal(pid, 'SIGTERM');
+		};
 		process.once('exit', killOnExit);
-		driver.once('exit', () => process.off('exit', killOnExit));
 
 		const base = `http://127.0.0.1:${p}`;
 		try {
 			await waitReady(base, driver, () => stderr);
 			const res = await call(base, 'POST', '/session', { capabilities: { alwaysMatch: { browserName: 'safari' } } });
 			const value = res as { sessionId: string; capabilities: Record<string, unknown> };
-			return new WebDriver(base, driver, value.sessionId, value.capabilities);
+			return new WebDriver(base, driver, value.sessionId, value.capabilities, killOnExit);
 		} catch (e) {
-			await stopDriver(driver);
+			await stopAll(driver, killOnExit);
 			throw e;
 		}
 	}
@@ -136,12 +159,12 @@ export class WebDriver {
 		await this.#cmd('POST', '/refresh', {});
 	}
 
-	// 세션을 닫고 드라이버를 내린다. 세션 닫기가 실패해도 드라이버는 내린다.
+	// 세션을 닫고 드라이버와 자동화 Safari 를 내린다. 세션 닫기가 실패해도 둘 다 내린다.
 	async quit(): Promise<void> {
 		try {
 			await this.#cmd('DELETE', '');
 		} finally {
-			await stopDriver(this.#driver);
+			await stopAll(this.#driver, this.#killOnExit);
 		}
 	}
 
@@ -185,6 +208,63 @@ async function waitReady(base: string, driver: ChildProcess, stderr: () => strin
 		}
 	}
 	throw new Error(`safaridriver 가 ${START_LIMIT_MS}ms 안에 답하지 않았다: ${stderr().trim()}`);
+}
+
+// 드라이버를 내린 뒤 자동화 Safari 를 내리고, 끝나면 종료 때의 정리를 뗀다
+async function stopAll(driver: ChildProcess, killOnExit: () => void): Promise<void> {
+	try {
+		await stopDriver(driver);
+	} finally {
+		await stopAutomationSafari();
+		process.off('exit', killOnExit);
+	}
+}
+
+// 자동화 Safari 를 모두 SIGTERM 으로 내리고, 시간 안에 내려가지 않은 것은 SIGKILL 한다
+async function stopAutomationSafari(): Promise<void> {
+	const pids = await pgrep('-f', AUTOMATION_SAFARI);
+	for (const pid of pids) signal(pid, 'SIGTERM');
+	let left = pids;
+	const until = Date.now() + QUIT_LIMIT_MS;
+	while (left.length > 0 && Date.now() < until) {
+		await new Promise((r) => setTimeout(r, 100));
+		const now = await pgrep('-f', AUTOMATION_SAFARI);
+		left = left.filter((pid) => now.includes(pid));
+	}
+	for (const pid of left) signal(pid, 'SIGKILL');
+}
+
+function signal(pid: number, sig: NodeJS.Signals): void {
+	try {
+		process.kill(pid, sig);
+	} catch {
+		// 이미 내려갔다
+	}
+}
+
+// pgrep 이 찾은 pid. 없으면(종료 코드 1) 빈 목록이다.
+async function pgrep(...args: string[]): Promise<number[]> {
+	try {
+		return pids((await execFileP('pgrep', args)).stdout);
+	} catch (e) {
+		if ((e as { code?: unknown }).code === 1) return [];
+		throw e;
+	}
+}
+
+function pgrepSync(...args: string[]): number[] {
+	try {
+		return pids(execFileSync('pgrep', args, { encoding: 'utf8' }));
+	} catch {
+		return [];
+	}
+}
+
+function pids(stdout: string): number[] {
+	return stdout
+		.split('\n')
+		.filter((l) => l.trim() !== '')
+		.map(Number);
 }
 
 async function stopDriver(driver: ChildProcess): Promise<void> {
