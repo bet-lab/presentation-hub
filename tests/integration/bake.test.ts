@@ -1,7 +1,7 @@
 import { rmSync, symlinkSync } from 'node:fs';
 import { mkdir, mkdtemp, readdir, readFile, realpath, rm, rmdir, stat, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { basename, join } from 'node:path';
+import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { PNG } from 'pngjs';
 import { normalizePath } from 'vite';
@@ -73,6 +73,22 @@ function scriptBodies(html: string): string[] {
 
 function styleBody(html: string): string {
 	return /<style>([\s\S]*?)<\/style>/.exec(html)?.[1] ?? '';
+}
+
+// 굽은 HTML 에 남으면 안 되는 이 기계의 경로들. 폴더 이름만으로는 재지 않는다. 체크아웃 폴더의 이름은
+// 기계마다 다르고(CI 에서는 presentation-hub), 코드에 든 낱말(Symbol.for('presentation-hub.media'))과 겹친다.
+async function machinePaths(): Promise<string[]> {
+	const forms = new Set<string>();
+	const real = async (p: string) => [p, await realpath(p)].map((q) => normalizePath(q).replace(/\/+$/, ''));
+	// 허브와 내용의 뿌리: 준 그대로와 실제 경로(macOS 의 /var 와 /private/var). 다른 폴더에서 ../ 로
+	// 거슬러 오른 상대 경로도 끝이 '/' + 뿌리 경로이므로 여기에 걸린다.
+	for (const root of [HUB_ROOT, content.root]) for (const p of await real(root)) forms.add(p);
+	// 임시 폴더: os.tmpdir() 와 /tmp, 각각 준 그대로와 실제 경로. 굽기의 빌드 뿌리는 tmpdir() 아래의
+	// ph-bake-XXXXXX 이므로 이 둘에 든다. /tmp 는 짧은 낱말이라 뒤에 / 를 붙여 그 아래의 경로만 본다.
+	for (const dir of [tmpdir(), '/tmp']) for (const p of await real(dir)) forms.add(`${p}/`);
+	// 빌드 뿌리의 이름 머리. 우리 코드가 정한 이름이라 체크아웃 폴더의 이름과 무관하다.
+	forms.add('ph-bake-');
+	return [...forms];
 }
 
 function caught(p: Promise<unknown>): Promise<unknown> {
@@ -233,9 +249,7 @@ describe('output', () => {
 		expect((readJsonScript(html, 'ph-media') as BakedMediaPayload).videoAs).toBe('data-url');
 		// Svelte 를 배포용으로 컴파일한다. 개발용 컴파일은 장면 파일의 이름과 경로를 코드에 넣는다.
 		expect(html).not.toMatch(/\bScene\.svelte\b/);
-		const tmp = tmpdir();
-		const paths = [HUB_ROOT, basename(HUB_ROOT), content.root, basename(content.root), tmp, await realpath(tmp), 'ph-bake-'];
-		for (const p of paths) expect(html.includes(p), p).toBe(false);
+		for (const p of await machinePaths()) expect(html.includes(p), p).toBe(false);
 	});
 
 	it('folder: copies the video next to index.html and keeps the pixels:true image embedded', async () => {
