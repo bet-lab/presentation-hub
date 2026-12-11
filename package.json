@@ -17,6 +17,9 @@
 		"test:integration": "vitest run --project integration",
 		"test:e2e": "playwright test"
 	},
+	"dependencies": {
+		"@presentation-hub/scene-kit": "workspace:*"
+	},
 	"devDependencies": {
 		"@eslint/js": "^10.0.1",
 		"@playwright/test": "^1.65.2",

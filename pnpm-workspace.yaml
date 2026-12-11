@@ -1,3 +1,5 @@
+packages:
+  - 'src/lib/scene-kit'
 engineStrict: true
 allowBuilds:
   esbuild: true
