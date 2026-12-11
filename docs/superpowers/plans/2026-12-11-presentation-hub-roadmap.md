@@ -202,7 +202,7 @@
 
 | 단계 | 상태 | 결과와 바뀐 것 |
 |---|---|---|
-| 1 | 코드 끝, 실제 Safari `file://` 손 점검 기다림 | 아래 「1단계 결과」. `videoAs` 최종 선택과 설계 10.1절 고침은 손 점검 뒤 |
+| 1 | 코드와 손 점검 끝, 병합 전 | 아래 「1단계 결과」. `videoAs` 는 `blob-url` 로 확정했고 설계 9.1·10.1·17절을 고쳤다 |
 | 2–7 | 시작 전 | |
 
 ### 1단계 결과
@@ -213,16 +213,17 @@
 - 오프라인 발표의 최소판: 구운 HTML을 네트워크를 끈 채 `file://` 로 열어 키 넘김, 영상 탐색, 재생, WebGL 텍스처, 발표자 보기가 Chrome 158과 WebKit 27.2(Playwright)에서 통과한다. 실제 Safari 27.2(safaridriver)는 `127.0.0.1` 정적 서버로 연 같은 파일에서 통과한다.
 - 실제 비공개 내용 리포: 그 리포의 떼어 낸 워크트리를 `HUB_TEST_CONTENT` 로 준 경계 시험이 통과한다. 통합 시험 `fs-boundary-server`·`scene-resolve`·`scene-types`·`bake` 4개 파일 82개, e2e `scene-list`·`offline`(`--grep-invert @observe`, 작업자 하나) 62개다.
 
-**`inline` 영상 주소(`videoAs`).** `DEFAULT_VIDEO_AS` 는 잠정으로 `blob-url` 이다. `data-url`·`blob-url`·`folder` 세 꼴이 Chrome과 WebKit에서 모두 통과했다. 실제 Safari 자동 시험(`127.0.0.1`)도 세 꼴 모두 통과했다. 두 `inline` 꼴이 모두 통과하면 `blob-url` 을 고른다는 규칙을 따랐다. 표와 근거는 `docs/checks/inline-video.md`. **최종 선택은 기다린다(기다림).** 실제 Safari에서 `file://` 로 연 손 점검의 결과가 있어야 하고, `data-url` 이 거기서 실패해도 `blob-url` 은 그대로다. `blob-url` 이 실패하면 `data-url` 로 바꾸고 `@observe` 꼬리표를 서로 바꾼다.
+**`inline` 영상 주소(`videoAs`).** `DEFAULT_VIDEO_AS` 는 `blob-url` 이다. `data-url`·`blob-url`·`folder` 세 꼴이 Chrome과 WebKit에서 모두 통과했고, 실제 Safari 자동 시험(`127.0.0.1`)과 실제 Safari에서 `file://` 로 연 손 점검(2026-12-12)에서도 세 꼴 모두 통과했다. 두 `inline` 꼴이 모두 통과하면 `blob-url` 을 고른다는 규칙을 따랐다. 잠정 선택과 같으므로 `@observe` 꼬리표는 그대로다. 표와 근거는 `docs/checks/inline-video.md`.
 
 **실제 Safari 자동화의 판정.** 세션은 열렸고, `file://` 열기에서 막혔다. Safari는 WebDriver로 여는 `file://` 문서를 "샌드박스 밖"이라며 열지 않는다. 판정은 (나)다. 그래서 `pnpm test:safari` 는 같은 파일을 `127.0.0.1` 정적 서버로 연다. 이 시험은 네트워크를 끄지 못하므로 요청은 보지 않는다. 같은 것을 macOS 러너에서 돌린 결과는 아래 「실제 Safari를 CI에서 돌려 본 결과」에 있다. 러너에서는 `file://` 이 열리지 않고 제품 판정도 둘 실패해 잡을 지웠다. 로컬 Mac에서는 통과한다. 실제 Safari 확인은 발표하는 Mac에서 병합 전에 `pnpm test:safari` 로 한다(`AGENTS.md`).
 
-**손 점검(기다림).** `docs/checks/safari-manual.md` 의 점검(`file://` 에서 창 열기와 포트 넘기기, `folder` 의 상대 주소 영상, 네트워크를 끈 요청, 가려진 창의 시계)은 아직 하지 않았다. 결과가 나오면 점검표와 `docs/checks/inline-video.md` 의 마지막 줄을 채우고, `videoAs` 를 확정하고, 설계 10.1절에 결과를 적는 고침을 따로 낸다. 1단계의 병합은 그것을 기다린다.
+**손 점검.** 2026-12-12, macOS 26.7.3, Safari 27.2에서 `docs/checks/safari-manual.md` 의 점검을 손 대신 자동화로 했다. 결과는 그 점검표에 있다. 세 꼴 모두 13개 항목이 통과했다(`file://` 에서 창 열기와 포트 넘기기, `folder` 의 상대 주소 영상, 요청 목록). 점검표와 다른 곳은 셋이다. Wi-Fi를 끄는 대신 웹 인스펙터의 요청 목록을 주소로 걸러 셌고, 클리커는 그것이 보내는 키로 대신했다. 가려진 창은 `inline-blob` 으로 5분씩 봤다. 발표 화면 창을 최소화하면 연결이 약 10초마다 끊겼다 이어진다(4단계 과제, 아래 「1단계에서 이어 가는 것」). 나머지 두 경우는 끊기지 않았다.
 
-**설계를 바꾼 곳.** 설계 문서는 아직 고치지 않았다. 손 점검 뒤 10.1절을 고칠 때 아래를 함께 본다.
+**설계를 바꾼 곳.** 손 점검 뒤 설계 문서를 고쳤다.
 
-- 실제 Safari는 `file://` 을 자동화로 열지 못한다. 설계가 실제 Safari의 `file://` 자동 확인을 전제했다면 손 점검으로 바뀐다.
-- 발표자 보기는 `window.open` 에 기능 문자열을 줘서 연다. 기능 문자열이 없으면 Safari는 같은 창의 새 탭으로 열고, 그러면 발표 화면 탭이 가려져 시계가 늦어진다.
+- 10.1절: `inline` 은 그림을 data URL로, 영상을 blob URL로 넘긴다.
+- 9.1절: 발표자 보기는 `window.open` 에 `popup` 과 자리·크기를 줘서 연다. 기능 문자열이 없으면 Safari는 같은 창의 새 탭으로 열고, 그러면 발표 화면 탭이 가려져 시계가 늦어진다.
+- 17절: 실제 Safari는 `file://` 을 자동화로 열지 못한다. 자동 시험은 정적 서버로 열고, `file://` 과 요청 확인은 점검표로 한다.
 
 ### 1단계에서 이어 가는 것
 
