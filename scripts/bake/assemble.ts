@@ -45,7 +45,9 @@ function text(source: string | Uint8Array): string {
 	return typeof source === 'string' ? source : new TextDecoder().decode(source);
 }
 
-// 넣는 글 가리기('계획에서 정한 것'). 세 경우 모두 그 언어 안에서 값은 같고, HTML 파서가 요소를 일찍 닫지 않는다.
+// 넣는 글 가리기('계획에서 정한 것'). 가린 뒤에도 HTML 파서가 요소를 일찍 닫지 않는다. 값이 같은 범위는 언어마다 다르다.
+// JSON 은 언제나 같다(< 는 문자열 안에만 있다). JS 는 문자열·정규식·태그 없는 템플릿 안에서 같고, 태그 붙은 템플릿의
+// .raw(String.raw 등)는 넣은 \ 까지 본다. CSS 는 문자열 안에서 같다.
 // <script> 안의 <!-- 는 파서를 이스케이프 상태로 보내 닫는 태그를 놓치게 할 수 있어 함께 가린다. <style> 은 그런 상태가 없다.
 
 // JSON: < 를 < 로. JSON 의 < 는 모두 문자열 안에 있다.

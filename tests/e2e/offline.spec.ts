@@ -1,7 +1,7 @@
 import { readFile } from 'node:fs/promises';
 import { pathToFileURL } from 'node:url';
 import { expect, test, type Page } from '@playwright/test';
-import { DEFAULT_VIDEO_AS } from '../../scripts/bake/build.ts';
+import { DEFAULT_VIDEO_AS } from '../../scripts/bake/video-as.ts';
 import { PROBE_JS_TEXT, TRICKY_TITLE } from '../fixtures/probe-shell/probe-strings.ts';
 import type { ProbeVariant } from '../helpers/bake-probe.ts';
 import { sampleColor, type Rect } from '../helpers/png.ts';

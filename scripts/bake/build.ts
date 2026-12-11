@@ -1,7 +1,7 @@
 import { constants } from 'node:fs';
 import { copyFile, mkdir, mkdtemp, readdir, readFile, rm, rmdir, stat, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { basename, join, resolve } from 'node:path';
+import { basename, dirname, join, resolve } from 'node:path';
 import { svelte } from '@sveltejs/vite-plugin-svelte';
 import { build, type Plugin } from 'vite';
 import type { BakedMediaTable } from '../../src/lib/engine/baked-media.ts';
@@ -11,8 +11,10 @@ import { sceneRoots, type ContentPaths } from '../../vite/content.ts';
 import { collectScenes, type SceneFolder } from '../../vite/scenes/collect.ts';
 import { scenesPlugin } from '../../vite/scenes/plugin.ts';
 import { isFile, isInside, realFile } from '../../vite/scenes/real-path.ts';
+import { svelteCompilerOptions } from '../../vite/svelte-options.ts';
 import { assembleHtml, takeBuildOutput } from './assemble.ts';
 import { BakeMediaError, planMedia, type BakeMode } from './media-plan.ts';
+import { DEFAULT_VIDEO_AS, type VideoAs } from './video-as.ts';
 
 export { BakeInlineError } from './assemble.ts';
 
@@ -27,16 +29,11 @@ export type BakeOptions = {
 	data: unknown;
 	mediaRefs: { ref: MediaRef; pixels: boolean }[];
 	mode: BakeMode;
-	// inline 일 때 영상의 주소 꼴. 없으면 DEFAULT_VIDEO_AS
-	videoAs?: 'data-url' | 'blob-url';
+	// inline 일 때 영상의 주소 꼴. 없으면 DEFAULT_VIDEO_AS(./video-as.ts)
+	videoAs?: VideoAs;
 	// 허브와 내용 폴더 밖이어야 하고, 없거나 비어 있어야 한다
 	outDir: string;
 };
-
-// 잠정 선택: Chrome·WebKit 에서 두 꼴 모두 file:// 오프라인 시험을 통과해, 큰 영상을 긴 문자열 주소로 넘기지 않는
-// 'blob-url' 을 골랐다(docs/checks/inline-video.md). 최종 선택은 실제 Safari 결과를 같은 표에 더해 정한다.
-// tests/e2e/offline.spec.ts 는 이 값으로 필수 꼴을 정하고, 다른 꼴의 시험에 @observe 꼬리표를 단다.
-export const DEFAULT_VIDEO_AS: 'data-url' | 'blob-url' = 'blob-url';
 
 // dir 은 출력 폴더, index 는 index.html, mediaFiles 는 media/ 에 복사한 파일의 경로, bytes 는 쓴 바이트의 합이다.
 export type BakeOutput = { dir: string; index: string; mediaFiles: string[]; bytes: number };
@@ -162,13 +159,8 @@ async function buildBundle(o: BakeOptions, scenes: SceneFolder[]): Promise<unkno
 			publicDir: false,
 			envDir: false,
 			plugins: [
-				svelte({
-					configFile: false,
-					// vite.config.ts 의 sveltekit() 와 같다. 라이브러리 밖의 파일은 runes 모드로 컴파일한다.
-					compilerOptions: {
-						runes: ({ filename }) => (filename.split(/[/\\]/).includes('node_modules') ? undefined : true)
-					}
-				}),
+				// 컴파일 옵션은 vite.config.ts 의 sveltekit() 와 같은 것을 쓴다.
+				svelte({ configFile: false, compilerOptions: svelteCompilerOptions() }),
 				// 장면의 import 규칙. worker 굽기에는 이 플러그인이 스스로 들어간다.
 				scenesPlugin({ roots: sceneRoots(o.hubRoot, o.content), hubRoot: o.hubRoot }),
 				bakeEntries(scenes, resolve(o.hubRoot, o.shell))
@@ -236,20 +228,42 @@ function titleOf(data: unknown): string {
 }
 
 async function writeOutput(outDir: string, html: string, copies: { from: string; name: string }[]): Promise<BakeOutput> {
-	const createdDir = !(await stat(outDir).catch(() => null));
 	const index = join(outDir, 'index.html');
 	const mediaDir = join(outDir, 'media');
 	const mediaFiles = copies.map((c) => join(mediaDir, c.name));
+	// 실패하면 이 굽기가 만든 것만 지운다. 하나를 만들 때마다 표시하고, 표시한 것만 만든 반대 순서로 지운다.
+	// 검사한 뒤 그사이 다른 것이 같은 이름을 만들었으면(EEXIST) 그것은 남의 것이라 건드리지 않는다.
+	const madeDirs: string[] = [];
+	const madeFiles: string[] = [];
+	const writeNew = async (file: string, write: () => Promise<void>) => {
+		try {
+			await write();
+		} catch (e) {
+			// 열고 나서 실패했으면 쓰다 만 파일이 남는다. 그 파일도 이 굽기의 것이다.
+			if ((e as NodeJS.ErrnoException).code !== 'EEXIST') madeFiles.push(file);
+			throw e;
+		}
+		madeFiles.push(file);
+	};
 	try {
-		await mkdir(outDir, { recursive: true });
-		if (copies.length) await mkdir(mediaDir);
-		for (const [i, c] of copies.entries()) await copyFile(c.from, mediaFiles[i]!, constants.COPYFILE_EXCL);
-		await writeFile(index, html, { flag: 'wx' });
+		// 처음 만든 폴더를 돌려준다. 그 아래로 outDir 까지가 이 굽기가 만든 폴더다.
+		const first = await mkdir(outDir, { recursive: true });
+		if (first !== undefined)
+			for (let d = outDir; ; d = dirname(d)) {
+				madeDirs.push(d);
+				if (d === first || d === dirname(d)) break;
+			}
+		if (copies.length) {
+			await mkdir(mediaDir);
+			madeDirs.unshift(mediaDir);
+		}
+		for (const [i, c] of copies.entries())
+			await writeNew(mediaFiles[i]!, () => copyFile(c.from, mediaFiles[i]!, constants.COPYFILE_EXCL));
+		await writeNew(index, () => writeFile(index, html, { flag: 'wx' }));
 	} catch (e) {
-		// 비어 있던(또는 없던) 출력 폴더에 이 굽기가 쓴 것만 지운다.
-		await rm(index, { force: true });
-		await rm(mediaDir, { recursive: true, force: true });
-		if (createdDir) await rmdir(outDir).catch(() => undefined);
+		for (const f of madeFiles.toReversed()) await rm(f, { force: true });
+		// 폴더는 비어 있을 때만 지운다(rmdir). 그사이 남이 넣은 것이 있으면 폴더째 남는다.
+		for (const d of madeDirs) await rmdir(d).catch(() => undefined);
 		throw e;
 	}
 

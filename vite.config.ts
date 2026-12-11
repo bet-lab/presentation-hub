@@ -5,6 +5,7 @@ import { resolveContentPaths, sceneRoots } from './vite/content.ts';
 import { fsBoundary, realpathGuard } from './vite/fs-boundary.ts';
 import { HUB_ROOT } from './vite/paths.ts';
 import { scenesPlugin } from './vite/scenes/plugin.ts';
+import { svelteCompilerOptions } from './vite/svelte-options.ts';
 
 // 내용 리포의 경로. 값이 없으면 examples/content 를 쓴다(7.2절).
 const content = resolveContentPaths(process.env.PRESENTATION_CONTENT, HUB_ROOT);
@@ -14,12 +15,8 @@ export default defineConfig({
 		scenesPlugin({ roots: sceneRoots(HUB_ROOT, content), hubRoot: HUB_ROOT }),
 		realpathGuard(HUB_ROOT),
 		sveltekit({
-			compilerOptions: {
-				// Force runes mode for the project, except for libraries. Can be removed in svelte 6.
-				runes: ({ filename }) =>
-					filename.split(/[/\\]/).includes('node_modules') ? undefined : true
-			},
-
+			// 굽기(scripts/bake/build.ts)도 같은 옵션을 쓴다.
+			compilerOptions: svelteCompilerOptions(),
 			adapter: adapter()
 		})
 	],

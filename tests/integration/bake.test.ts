@@ -1,20 +1,14 @@
-import { rmSync, symlinkSync } from 'node:fs';
+import { mkdirSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { mkdir, mkdtemp, readdir, readFile, realpath, rm, rmdir, stat, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { basename, dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { PNG } from 'pngjs';
 import { normalizePath } from 'vite';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import {
-	bake,
-	BakeInlineError,
-	BakeOutDirError,
-	DEFAULT_VIDEO_AS,
-	UnknownSceneError,
-	type BakeOptions
-} from '../../scripts/bake/build.ts';
+import { bake, BakeInlineError, BakeOutDirError, UnknownSceneError, type BakeOptions } from '../../scripts/bake/build.ts';
 import { BakeMediaError } from '../../scripts/bake/media-plan.ts';
+import { DEFAULT_VIDEO_AS } from '../../scripts/bake/video-as.ts';
 import type { BakedMediaPayload } from '../../src/lib/engine/baked-media.ts';
 import type { MediaRef } from '../../src/lib/scene-kit/types.ts';
 import { objectPath, parseManifest, type MediaRecord } from '../../src/lib/server/media/manifest.ts';
@@ -80,8 +74,9 @@ function styleBody(html: string): string {
 async function machinePaths(): Promise<string[]> {
 	const forms = new Set<string>();
 	const real = async (p: string) => [p, await realpath(p)].map((q) => normalizePath(q).replace(/\/+$/, ''));
-	// 허브와 내용의 뿌리: 준 그대로와 실제 경로(macOS 의 /var 와 /private/var). 다른 폴더에서 ../ 로
-	// 거슬러 오른 상대 경로도 끝이 '/' + 뿌리 경로이므로 여기에 걸린다.
+	// 허브와 내용의 뿌리: 준 그대로와 실제 경로(macOS 의 /var 와 /private/var). 다른 폴더에서 ../ 로 거슬러 오른
+	// 상대 경로는 그 폴더와 뿌리가 / 아래에서 갈라질 때만(기본의 임시 내용 폴더처럼) 끝이 '/' + 뿌리 경로라 여기에 걸린다.
+	// 허브 옆에 둔 내용 체크아웃(HUB_TEST_CONTENT)처럼 가까운 조상을 함께 쓰면 '../<폴더 이름>/…' 꼴은 여기서 걸리지 않는다.
 	for (const root of [HUB_ROOT, content.root]) for (const p of await real(root)) forms.add(p);
 	// 임시 폴더: os.tmpdir() 와 /tmp, 각각 준 그대로와 실제 경로. 굽기의 빌드 뿌리는 tmpdir() 아래의
 	// ph-bake-XXXXXX 이므로 이 둘에 든다. /tmp 는 짧은 낱말이라 뒤에 / 를 붙여 그 아래의 경로만 본다.
@@ -403,6 +398,44 @@ describe('refusals', () => {
 		expect(sceneRejection(err), String(err)).toContain('장면 import 거절: probe-bake-climb: pngjs/../../AGENTS.md?raw');
 		expect(await exists(o.outDir)).toBe(false);
 		expect(await readdir(outParent)).toEqual([]);
+	});
+
+	// 출력 폴더를 검사한 뒤 쓰기 전에 다른 것이 같은 이름을 만들면 굽기는 실패한다. 그때 지우는 것은 이 굽기가
+	// 만든 것뿐이어야 한다. 장면 목록을 훑은 때는 검사 뒤, 쓰기 전이다.
+	it.each([
+		['an index.html', 'index.html', ['index.html']],
+		['a media/ folder with a file in it', join('media', 'keep.txt'), ['media']]
+	])('keeps %s that appears in the output folder after the check, and removes only what it wrote', async (_what, theirs, left) => {
+		// folder 라 영상을 media/ 에 복사한다. index.html 이 막히면 굽기는 media/ 와 복사본을 이미 만든 뒤다.
+		const o = options({ mode: 'folder' });
+		const file = join(o.outDir, theirs);
+		afterScan.once = () => {
+			mkdirSync(dirname(file), { recursive: true });
+			writeFileSync(file, 'theirs');
+		};
+		const err = await caught(bake(o));
+		expect(afterScan.once).toBeUndefined();
+		expect((err as NodeJS.ErrnoException).code, String(err)).toBe('EEXIST');
+		expect(await readdir(o.outDir)).toEqual(left);
+		expect(await readFile(file, 'utf8')).toBe('theirs');
+		expect(await readdir(dirname(file))).toEqual([basename(file)]);
+	});
+
+	it('removes the folders it made, parents included, when a copy fails', async () => {
+		// 내용 폴더에는 쓰지 않는다. 목록과 두 매체만 든 매체 폴더를 따로 만들고, 훑은 뒤 영상 파일을 지운다.
+		const media = join(outParent, 'media-copy');
+		await mkdir(media);
+		await writeFile(join(media, 'manifest.jsonl'), await readFile(join(content.media, 'manifest.jsonl')));
+		for (const r of [IMAGE, VIDEO]) {
+			await mkdir(join(media, 'objects', r.sha256.slice(0, 2)), { recursive: true });
+			await writeFile(objectPath(media, r), await readFile(objectPath(content.media, r)));
+		}
+		const o = options({ content: { ...content, media }, mode: 'folder', outDir: join(outParent, 'deep', 'out') });
+		afterScan.once = () => rmSync(objectPath(media, VIDEO));
+		const err = await caught(bake(o));
+		expect(afterScan.once).toBeUndefined();
+		expect((err as NodeJS.ErrnoException).code, String(err)).toBe('ENOENT');
+		expect(await readdir(outParent)).toEqual(['media-copy']);
 	});
 
 	it('fails with BakeMediaError.notInManifest when a reference is not in the media list', async () => {

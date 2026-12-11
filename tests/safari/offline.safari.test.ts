@@ -3,7 +3,7 @@ import { dirname, relative, sep } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { PNG } from 'pngjs';
 import { afterAll, beforeAll, describe, expect, test, type TestContext } from 'vitest';
-import { DEFAULT_VIDEO_AS } from '../../scripts/bake/build.ts';
+import { DEFAULT_VIDEO_AS } from '../../scripts/bake/video-as.ts';
 import type { Box } from '../fixtures/probe-shell/presenter-window.ts';
 import { PROBE_JS_TEXT, TRICKY_TITLE } from '../fixtures/probe-shell/probe-strings.ts';
 import { bakeProbe, type ProbeVariant } from '../helpers/bake-probe.ts';
@@ -210,12 +210,13 @@ function scrub(text: string): string {
 describe('실제 Safari', () => {
 	test('1. 세션: safaridriver 가 W3C 세션을 연다', async ({ annotate }) => {
 		driver = await WebDriver.start();
-		results.session = '통과';
 		main = await driver.handle();
 		const caps = driver.capabilities();
 		results.browser = `Safari ${String(caps.browserVersion)}, ${String(caps.platformName)} ${String(caps['safari:platformVersion'])}`;
 		await annotate(results.browser);
 		expect(caps.browserName).toBe('Safari');
+		// 확인이 모두 통과한 뒤에만 통과로 적는다. 끝의 요약이 실패한 실행을 통과로 찍지 않게 한다.
+		results.session = '통과';
 	});
 
 	for (const v of VARIANTS) {
