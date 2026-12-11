@@ -21,6 +21,8 @@ const REJECTED: [string, string | null][] = [
 
 // 장면 스타일이 장면 폴더 밖을 부른다. 장면 폴더에서 ../../ 는 내용 뿌리다.
 const DECK_URL = 'p { background: url(../../decks/demo/deck.json); }';
+// 장면 코드가 import.meta.url 로 장면 폴더 밖을 부른다. 화면에 써서 남긴다.
+const DECK_NEW_URL = { line: "const u = new URL('../../decks/demo/deck.json', import.meta.url).href", markup: '<p>{u}</p>' };
 
 const ENTRY = 'virtual:test-entry';
 const ALL_SCENES =
@@ -106,7 +108,7 @@ class Made {
 	}
 }
 
-type Probe = { line?: string; style?: string; files?: Record<string, string> };
+type Probe = { line?: string; markup?: string; style?: string; files?: Record<string, string> };
 
 // 장면 폴더 하나를 만든다. import 한 줄을 Scene.svelte 에 담고, 가져온 이름은 한 번 써서 남긴다.
 // link-out 은 내용 뿌리의 linked/ 를 가리킨다.
@@ -121,7 +123,7 @@ async function writeProbe(made: Made, scenes: string, id: string, p: Probe): Pro
 	const keep = names ? `\tconst keep = [${names}];\n\tvoid keep;\n` : '';
 	const script = p.line ? `<script lang="ts">\n\t${p.line};\n${keep}</script>\n\n` : '';
 	const style = p.style ? `\n<style>\n\t${p.style}\n</style>\n` : '';
-	await made.file(join(dir, 'Scene.svelte'), `${script}<p>${id}</p>\n${style}`);
+	await made.file(join(dir, 'Scene.svelte'), `${script}${p.markup ?? `<p>${id}</p>`}\n${style}`);
 	for (const [name, body] of Object.entries(p.files ?? {})) await made.file(join(dir, name), body);
 	await made.link(join(scenes, '..', 'linked'), join(dir, 'link-out'));
 	return join(dir, 'Scene.svelte');
@@ -221,7 +223,31 @@ describe.each(['build', 'dev'] as const)('%s', (path) => {
 		});
 	});
 
+	it('rejects new URL(…, import.meta.url) into decks/ with the plugin error', async () => {
+		await withProbe(`probe-${path}-url`, DECK_NEW_URL, async (scene) => {
+			if (path === 'build') {
+				const err = await buildError({ content, scenes: true, code: ALL_SCENES });
+				expect(pluginRejection(err), String(err)).toContain("new URL('../../decks/demo/deck.json', import.meta.url)");
+			} else {
+				await expect(hub!.server.transformRequest(`/@fs${scene}`)).rejects.toThrow(
+					`장면 import 거절: probe-dev-url: new URL('../../decks/demo/deck.json', import.meta.url) — 장면 폴더 밖의 파일이다`
+				);
+			}
+		});
+	});
+
 	if (path === 'build') {
+		it('builds new URL(…, import.meta.url) to a file in its own folder', async () => {
+			const shader = 'void main() { gl_FragColor = vec4(1.0); }';
+			const p = { line: "const u = new URL('./shader.glsl', import.meta.url).href", markup: '<p>{u}</p>', files: { 'shader.glsl': shader } };
+			await withProbe('probe-build-url-ok', p, async () => {
+				const out = await buildWith({ content, scenes: true, code: ALL_SCENES });
+				const inCode = out.output.some((o) => o.type === 'chunk' && o.code.includes(Buffer.from(shader).toString('base64')));
+				const asAsset = out.output.some((o) => o.type === 'asset' && o.originalFileNames.some((f) => f.endsWith('shader.glsl')));
+				expect(inCode || asAsset).toBe(true);
+			});
+		});
+
 		it('builds a scene style url() to a file in its own folder', async () => {
 			await withProbe('probe-build-css-ok', { style: 'p { background: url(./bg.png); }', files: { 'bg.png': 'png' } }, async () => {
 				const out = await buildWith({ content, scenes: true, code: ALL_SCENES });
@@ -309,6 +335,22 @@ describe('without scenesPlugin', () => {
 			expect(moduleIds(out)).toContain(target);
 			// 같은 자리에서 플러그인을 넣으면 거절된다
 			const err = await buildError({ content: root, scenes: true, code: ALL_SCENES });
+			expect(pluginRejection(err), String(err)).toBeDefined();
+		} finally {
+			await made.undo();
+		}
+	});
+
+	it('without scenesPlugin, new URL(…, import.meta.url) into decks/ puts the deck into the build', async () => {
+		const made = new Made();
+		try {
+			const scene = await writeProbe(made, content.scenes, 'probe-control-url', DECK_NEW_URL);
+			const out = await buildWith({ content, scenes: false, code: `import ${JSON.stringify(scene)};\n` });
+			const deck = (await readFile(join(content.decks, 'demo/deck.json'))).toString('base64');
+			const inCode = out.output.some((o) => o.type === 'chunk' && o.code.includes(deck));
+			const asAsset = out.output.some((o) => o.type === 'asset' && o.originalFileNames.some((f) => f.endsWith('deck.json')));
+			expect(inCode || asAsset).toBe(true);
+			const err = await buildError({ content, scenes: true, code: ALL_SCENES });
 			expect(pluginRejection(err), String(err)).toBeDefined();
 		} finally {
 			await made.undo();

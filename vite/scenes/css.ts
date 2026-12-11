@@ -1,6 +1,6 @@
 import { readFileSync, realpathSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
-import { isFile, isInside, realFile } from './real-path.ts';
+import { assetRefusal, pathPart, type HashResolves } from './asset-ref.ts';
 
 // 장면 스타일이 부르는 파일을 그 장면 폴더 안으로 묶는다(7.2절).
 // Vite 는 CSS 의 url()·image-set()·@import 를 플러그인 resolveId 를 거치지 않고 제 해석기로 풀어
@@ -9,8 +9,6 @@ import { isFile, isInside, realFile } from './real-path.ts';
 
 export type CssRef = { kind: 'url' | 'import'; raw: string; value: string | null };
 export type CssRefusal = { ref: string; why: string };
-// '#이름' 이 모듈로 풀리는가(패키지 imports). 풀리지 않으면 SVG 조각 주소로 본다.
-export type HashResolves = (value: string, importer: string) => Promise<boolean>;
 
 // Vite 의 cssUrlRE·cssDataUriRE 와 같다. 대소문자를 가리지 않고 @import 뒤의 url() 도 잡아 더 넓다.
 const URL_RE = /(?<=^|[^\w\-\u0080-\uffff])(?:url|data-uri)\((\s*('[^']+'|"[^"]+")\s*|(?:\\.|[^'")\\])+)\)/gi;
@@ -21,10 +19,6 @@ const IMAGE_CANDIDATE_RE = /(?:^|\s|(?<=,))(?<url>[\w-]+\([^)]*\)|"[^"]*"|'[^']*
 const NOT_PROCESSED_RE = /(?:gradient|element|cross-fade|image)\(/;
 const IMPORT_RE = /@import(?![\w-])/gi;
 const IMPORT_PARAMS_RE = /^\s*(?:url\(\s*(?:"([^"]*)"|'([^']*)'|([^'"()\s]*))\s*\)|"([^"]*)"|'([^']*)')/i;
-// Vite 가 풀지 않고 그대로 두는 값: var() 같은 함수 호출
-const FUNCTION_CALL_RE = /^[A-Z_][.\w-]*\(/i;
-const DATA_RE = /^\s*data:/i;
-const SCHEME_RE = /^[a-z][a-z\d+.-]*:/i;
 // 따옴표 없는 url( 의 시작과, 그 앞에 오면 url 이 이름의 일부가 되는 글자
 const BARE_URL_START_RE = /^url\([^\s'"]/i;
 const IDENT_CHAR_RE = /[\w\-\u0080-\uffff]/;
@@ -39,7 +33,7 @@ export async function cssRefusal(
 	seen = new Set<string>()
 ): Promise<CssRefusal | null> {
 	for (const ref of cssReferences(css)) {
-		const why = await refusal(ref, file, folder, hashResolves);
+		const why = ref.value === null ? '@import 의 대상을 읽을 수 없다' : await assetRefusal(ref.kind, ref.value, file, folder, hashResolves);
 		if (why) return { ref: ref.raw, why };
 		if (ref.kind !== 'import' || !ref.value) continue;
 		const target = realpathSync(resolve(dirname(file), pathPart(ref.value)));
@@ -69,35 +63,6 @@ export function cssReferences(css: string): CssRef[] {
 		refs.push({ kind: 'import', raw: params ? `@import${params[0]}` : '@import', value });
 	}
 	return refs;
-}
-
-// 거절하는 까닭을, 받아들이면 null 을 돌려준다.
-async function refusal(ref: CssRef, file: string, folder: string, hashResolves: HashResolves): Promise<string | null> {
-	const v = ref.value;
-	if (v === null) return '@import 의 대상을 읽을 수 없다';
-	if (v === '') return ref.kind === 'import' ? '빈 @import 다' : null;
-	if (DATA_RE.test(v)) return null;
-	if (ref.kind === 'url' && FUNCTION_CALL_RE.test(v)) return null;
-	if (v.startsWith('#')) {
-		if (ref.kind === 'import') return '# 이름은 부르지 않는다. 장면 폴더 안의 ./ 상대 경로를 쓴다';
-		// SVG 조각(url(#grad))은 받는다. 패키지 imports 로 풀리면 파일을 부르는 것이다.
-		return (await hashResolves(v, file)) ? '# 이름은 부르지 않는다. 장면 폴더 안의 ./ 상대 경로를 쓴다' : null;
-	}
-	if (v.includes('\\')) return '역슬래시(\\)가 든 주소는 쓰지 않는다';
-	if (SCHEME_RE.test(v) || v.startsWith('//')) return '바깥 주소는 부르지 않는다';
-	if (v.startsWith('/')) return '절대 경로는 부르지 않는다. 장면 폴더 안의 ./ 상대 경로를 쓴다';
-	if (!v.startsWith('./') && !v.startsWith('../')) return '상대 경로는 ./ 나 ../ 로 시작한다';
-	// Vite 는 url() 을 decodeURI 한 뒤 풀고, @import 는 그대로 푼다. 폴더 안인지는 두 꼴을 다 본다.
-	const raw = pathPart(v);
-	const used = ref.kind === 'url' ? decode(raw) : raw;
-	for (const p of new Set([raw, used])) {
-		const real = realFile(resolve(dirname(file), p));
-		if (!isInside(folder, real)) return `장면 폴더 밖의 파일이다: ${real}`;
-	}
-	// 없는 파일은 Vite 가 다른 이름(확장자, index, package.json)으로 찾아 나설 수 있어 받지 않는다.
-	const real = realFile(resolve(dirname(file), used));
-	if (!isFile(real)) return `장면 폴더 안에 그런 파일이 없다: ${real}`;
-	return null;
 }
 
 // 주석을 같은 길이의 빈칸으로 바꾼다. 문자열과 따옴표 없는 url(...) 안의 /* 는 주석이 아니다(PostCSS 와 같다).
@@ -163,16 +128,4 @@ function imageCandidates(list: string): string[] {
 function unquote(v: string): string {
 	const q = v[0];
 	return (q === '"' || q === "'") && v.endsWith(q) && v.length >= 2 ? v.slice(1, -1) : v;
-}
-
-function pathPart(v: string): string {
-	return v.split(/[?#]/, 1)[0]!;
-}
-
-function decode(p: string): string {
-	try {
-		return decodeURI(p);
-	} catch {
-		return p;
-	}
 }

@@ -3,6 +3,7 @@ import { isAbsolute, join, relative, sep } from 'node:path';
 import { isCSSRequest, type Logger, type Plugin, type ViteDevServer } from 'vite';
 import { collectScenes, scanSceneFolders, type SceneFolder, type SceneRoot } from './collect.ts';
 import { cssRefusal } from './css.ts';
+import { metaUrlRefusal } from './meta-url.ts';
 import { isInside, realFile, stripQuery } from './real-path.ts';
 
 export class SceneImportError extends Error {
@@ -16,6 +17,8 @@ const SCENE_KIT = '@presentation-hub/scene-kit';
 const BARE_RE = /^(?![a-zA-Z]:)[\w@](?!.*:\/\/)/;
 // Vite 의 css 플러그인이 건너뛰는 질의와 같다. ?raw 같은 것은 글을 풀지 않는다.
 const SPECIAL_QUERY_RE = /[?&](?:worker|sharedworker|raw|url)\b/;
+// new URL(…, import.meta.url) 을 볼 장면 코드
+const SCRIPT_RE = /\.(?:[cm]?[jt]sx?|svelte)$/;
 
 // 두 장면 뿌리를 훑어 virtual:scenes 를 만들고, 장면 파일의 import 를 7.2절의 규칙으로 판정한다.
 // 개발 서버와 굽기가 이 플러그인을 함께 쓴다.
@@ -116,10 +119,14 @@ export function scenesPlugin(o: { roots: SceneRoot[]; hubRoot: string }): Plugin
 			return resolved;
 		},
 
-		// 장면 스타일(Scene.svelte 의 <style>, 장면이 부르는 .css)의 url()·@import 는 그 장면 폴더 안만 부른다.
-		// Vite 의 css 플러그인이 풀기 전에 본다(enforce: 'pre').
+		// 장면 스타일(Scene.svelte 의 <style>, 장면이 부르는 .css)의 url()·@import 와
+		// 장면 코드(.ts·.js·.svelte)의 new URL(<주소>, import.meta.url) 은 그 장면 폴더 안의 파일만 부른다.
+		// Vite 의 css·asset 플러그인이 풀기 전에 본다(enforce: 'pre').
 		async transform(code, id) {
-			if (id.startsWith('\0') || !isCSSRequest(id) || SPECIAL_QUERY_RE.test(id)) return null;
+			if (id.startsWith('\0') || SPECIAL_QUERY_RE.test(id)) return null;
+			const file = realFile(id);
+			const css = isCSSRequest(id);
+			if (!css && !SCRIPT_RE.test(file)) return null;
 			const scene = sceneOf(id);
 			if (!scene) return null;
 			const hashResolves = async (value: string, from: string) => {
@@ -130,7 +137,10 @@ export function scenesPlugin(o: { roots: SceneRoot[]; hubRoot: string }): Plugin
 					return false;
 				}
 			};
-			const found = await cssRefusal(code, realFile(id), join(scene.root, scene.id), hashResolves);
+			const folder = join(scene.root, scene.id);
+			const found = css
+				? await cssRefusal(code, file, folder, hashResolves)
+				: await metaUrlRefusal(code, file, folder, hashResolves);
 			if (found) throw new SceneImportError(`장면 import 거절: ${scene.id}: ${found.ref} — ${found.why}`);
 			return null;
 		},
