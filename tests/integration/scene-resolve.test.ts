@@ -31,6 +31,14 @@ const WORKER_REACHES: [string, string][] = [
 	['new URL', "self.postMessage(new URL('../../decks/demo/deck.json', import.meta.url).href);\n"]
 ];
 
+// 자기 폴더와 scene-kit·valibot 만 부르는 worker
+const WORKER_OK_FILES = {
+	'w.js':
+		"import { MEDIA_REF } from '@presentation-hub/scene-kit';\nimport * as v from 'valibot';\nimport { mark } from './helper.js';\n" +
+		'self.postMessage([mark, v.parse(v.string(), String(MEDIA_REF))]);\n',
+	'helper.js': "export const mark = 'WORKER-OK-MARKER';\n"
+};
+
 // 장면 코드가 import.meta.url 로 장면 폴더 밖을 부른다. 화면에 써서 남긴다.
 const DECK_NEW_URL = { line: "const u = new URL('../../decks/demo/deck.json', import.meta.url).href", markup: '<p>{u}</p>' };
 
@@ -264,13 +272,29 @@ describe.each(['build', 'dev'] as const)('%s', (path) => {
 					const err = await buildError({ content, scenes: true, code: ALL_SCENES });
 					expect(workerRejection(err), String(err)).toBeDefined();
 				} else {
-					// 개발 서버는 worker 를 따로 굽지 않고 보통 모듈처럼 내준다.
+					// 개발 서버는 worker 를 따로 굽지 않고 보통 모듈처럼 내준다. 거절의 까닭이 decks/ 여야 한다.
 					const worker = scene.replace(/Scene\.svelte$/, 'w.js');
-					await expect(hub!.server.transformRequest(`/@fs${worker}?worker_file&type=module`)).rejects.toThrow('장면 import 거절:');
+					await expect(hub!.server.transformRequest(`/@fs${worker}?worker_file&type=module`)).rejects.toThrow(
+						/장면 import 거절:.*decks\/demo\/deck\.json/
+					);
 				}
 			});
 		}
 	);
+
+	if (path === 'dev') {
+		// 개발 서버는 worker 의 첫 파일 앞에 Vite 의 env 모듈 import 를 넣는다. 장면이 쓴 import 가 아니다.
+		it.each(WORKER_FORMS.map(([form, p], i) => [form, p, i] as const))(
+			'serves a worker made by %s that imports only its own folder, scene-kit and valibot',
+			async (_form, p, i) => {
+				await withProbe(`probe-dev-worker-ok-${i}`, { ...p, files: WORKER_OK_FILES }, async (scene) => {
+					const worker = scene.replace(/Scene\.svelte$/, 'w.js');
+					const code = (await hub!.server.transformRequest(`/@fs${worker}?worker_file&type=module`))?.code ?? '';
+					expect(code).toContain('helper.js');
+				});
+			}
+		);
+	}
 
 	if (path === 'build') {
 		// 개발 서버만 장면 폴더의 경로(dir)를 목록에 싣는다. 구운 장면 목록에는 이 기기의 경로가 남지 않는다.
@@ -288,13 +312,7 @@ describe.each(['build', 'dev'] as const)('%s', (path) => {
 		it.each(WORKER_FORMS.map(([form, p], i) => [form, p, i] as const))(
 			'builds a worker made by %s that imports only its own folder, scene-kit and valibot',
 			async (_form, p, i) => {
-				const files = {
-					'w.js':
-						"import { MEDIA_REF } from '@presentation-hub/scene-kit';\nimport * as v from 'valibot';\nimport { mark } from './helper.js';\n" +
-						'self.postMessage([mark, v.parse(v.string(), String(MEDIA_REF))]);\n',
-					'helper.js': "export const mark = 'WORKER-OK-MARKER';\n"
-				};
-				await withProbe(`probe-build-worker-ok-${i}`, { ...p, files }, async () => {
+				await withProbe(`probe-build-worker-ok-${i}`, { ...p, files: WORKER_OK_FILES }, async () => {
 					const out = await buildWith({ content, scenes: true, code: ALL_SCENES });
 					expect(outputText(out)).toContain('WORKER-OK-MARKER');
 				});

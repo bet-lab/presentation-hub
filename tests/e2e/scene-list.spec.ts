@@ -70,6 +70,30 @@ function sceneSvelte(words: string): string {
 	);
 }
 
+// worker 를 띄워 그 worker 가 보낸 말을 보이는 장면. form 은 장면이 worker 를 만드는 두 꼴이다.
+function workerSceneSvelte(form: 'new URL' | '?worker'): string {
+	const make = form === 'new URL' ? "new Worker(new URL('./w.js', import.meta.url), { type: 'module' })" : 'new W()';
+	return (
+		'<script lang="ts">\n' +
+		"\timport type { SceneComponentProps } from '@presentation-hub/scene-kit';\n" +
+		(form === '?worker' ? "\timport W from './w.js?worker';\n" : '') +
+		'\n\tlet { move, ready }: SceneComponentProps = $props();\n' +
+		"\tlet said = $state('');\n\n" +
+		'\t$effect(() => ready(move));\n' +
+		'\t$effect(() => {\n' +
+		`\t\tconst w = ${make};\n` +
+		'\t\tw.onmessage = (e) => (said = String(e.data));\n' +
+		'\t\treturn () => w.terminate();\n' +
+		'\t});\n' +
+		'</script>\n\n' +
+		'<p>{said}</p>\n'
+	);
+}
+
+// worker 의 첫 파일과, worker 가 부르는 파일
+const workerJs = (word: string) => `import { said } from './said.js';\nself.postMessage('${word}:' + said);\n`;
+const saidJs = (word: string) => `export const said = '${word}';\n`;
+
 // 장면 폴더 하나를 만든다. 쓰는 차례는 scene.ts, Scene.svelte 다.
 async function writeScene(dir: string, id: string, words: string): Promise<void> {
 	await mkdir(dir);
@@ -251,6 +275,35 @@ test('a broken Scene.svelte keeps the server up and other scenes visible, and re
 	expect(await markerOf(page)).toBe(marker);
 	expect(hub.restarts()).toBe(0);
 });
+
+// worker 주소는 import 가 아니라 글자로 바뀌므로, Vite 의 모듈 그래프에서 worker 쪽 모듈은 장면 목록이 부르는
+// 모듈에 이어지지 않는다. 그래도 목록에 있는 장면의 worker 코드를 고치면 화면이 고친 worker 를 따라야 한다.
+// 페이지를 통째로 다시 불러와 따라가도 된다.
+const WORKER_EDITS: { form: 'new URL' | '?worker'; edit: 'w.js' | 'said.js'; shows: string }[] = [
+	{ form: 'new URL', edit: 'w.js', shows: 'W2:S1' },
+	{ form: 'new URL', edit: 'said.js', shows: 'W1:S2' },
+	{ form: '?worker', edit: 'said.js', shows: 'W1:S2' }
+];
+
+for (const c of WORKER_EDITS) {
+	test(`a listed scene follows an edit to its worker code (${c.form}, ${c.edit})`, async ({ page }) => {
+		const content = await fixtureContent();
+		const dir = await claim(join(content, 'scenes', 'worker-card'));
+		await mkdir(dir);
+		await writeFile(join(dir, 'w.js'), workerJs('W1'));
+		await writeFile(join(dir, 'said.js'), saidJs('S1'));
+		await writeFile(join(dir, 'scene.ts'), sceneTs('worker-card'));
+		await writeFile(join(dir, 'Scene.svelte'), workerSceneSvelte(c.form));
+		const hub = await hubFor(content);
+
+		await openScenes(page, hub);
+		await expect(cell(page, 'worker-card')).toContainText('W1:S1', FOLLOW);
+
+		await writeFile(join(dir, c.edit), c.edit === 'w.js' ? workerJs('W2') : saidJs('S2'));
+		await expect(cell(page, 'worker-card')).toContainText(c.shows, FOLLOW);
+		expect(hub.restarts()).toBe(0);
+	});
+}
 
 test('a duplicate id added at runtime keeps the hub up and keeps the earlier scene', async ({ page }) => {
 	const content = await fixtureContent();

@@ -1,6 +1,7 @@
 import { readFileSync, realpathSync, statSync } from 'node:fs';
-import { isAbsolute, join, relative, sep } from 'node:path';
-import { isCSSRequest, normalizePath, type EnvironmentModuleNode, type Logger, type Plugin, type ViteDevServer } from 'vite';
+import { createRequire } from 'node:module';
+import { isAbsolute, join, posix, relative, sep } from 'node:path';
+import { isCSSRequest, normalizePath, type Logger, type Plugin, type ViteDevServer } from 'vite';
 import { collectScenes, scanSceneFolders, type SceneFolder, type SceneRoot } from './collect.ts';
 import { cssRefusal } from './css.ts';
 import { metaUrlRefusal } from './meta-url.ts';
@@ -34,6 +35,9 @@ function createScenesPlugin(o: ScenesOptions, inWorker: boolean): Plugin {
 	const hubPackage = join(o.hubRoot, 'package.json');
 	const declared = declaredPackages(hubPackage);
 	const sceneKitDir = join(o.hubRoot, 'src/lib/scene-kit');
+	// 개발 서버는 worker 의 첫 파일 앞에 import '/@vite/env' 를 넣고, 별칭이 그것을 이 주소로 바꾼다.
+	// 장면이 쓴 import 가 아니므로 막지 않는다.
+	const viteEnvId = posix.join('/@fs/', normalizePath(createRequire(hubPackage).resolve('vite/dist/client/env.mjs')));
 	const realRoots = new Map<string, string>();
 	let scenes: SceneFolder[] = [];
 	let dev = false;
@@ -53,18 +57,8 @@ function createScenesPlugin(o: ScenesOptions, inWorker: boolean): Plugin {
 
 	const inRoots = (file: string): boolean => o.roots.some((r) => isInside(r.dir, file) || isInside(realRoot(r.dir), file));
 
-	// 장면 뿌리 밖의 모듈(장면 목록, 페이지)이 import 로 닿는 모듈인가. importer 를 거슬러 올라가며 본다.
-	const reachable = (mod: EnvironmentModuleNode): boolean => {
-		const seen = new Set<EnvironmentModuleNode>();
-		const stack = [mod];
-		for (let m = stack.pop(); m; m = stack.pop()) {
-			if (seen.has(m)) continue;
-			seen.add(m);
-			if (!m.file || !inRoots(m.file)) return true;
-			stack.push(...m.importers);
-		}
-		return false;
-	};
+	// 장면 뿌리 안이지만 지금 목록의 어느 장면 폴더에도 들지 않는 파일인가. 목록의 폴더는 실제 경로다.
+	const unlisted = (file: string): boolean => inRoots(file) && !scenes.some((s) => isInside(s.dir, realFile(file)));
 
 	// importer 가 장면 뿌리 안의 파일이면 그 뿌리와 장면 id 를 돌려준다.
 	const sceneOf = (importer: string): { root: string; id: string } | null => {
@@ -118,7 +112,7 @@ function createScenesPlugin(o: ScenesOptions, inWorker: boolean): Plugin {
 			if (plain === VIRTUAL_ID || plain === RESOLVED_ID) reject(`허브의 장면 목록(${VIRTUAL_ID})은 부르지 않는다`);
 
 			// 1. 플러그인의 가상 모듈과 Vite 내부 주소는 그대로 넘긴다.
-			if (id.startsWith('\0') || id.startsWith('/@vite/') || id.startsWith('/@id/')) return null;
+			if (id.startsWith('\0') || id.startsWith('/@vite/') || id.startsWith('/@id/') || id === viteEnvId) return null;
 
 			// 2. 이름으로 막는다.
 			if (id.startsWith('#')) reject(`허브 내부 이름(#)은 부르지 않는다. ${SCENE_KIT} 을 쓴다`);
@@ -181,11 +175,13 @@ function createScenesPlugin(o: ScenesOptions, inWorker: boolean): Plugin {
 		// 목록에서 빠진 장면의 모듈은 어디서도 부르지 않는 채로 모듈 그래프에 남는다. 그 파일의 알림이 목록을 다시
 		// 만든 뒤에 오면 Vite 는 받아 줄 곳 없는 모듈로 보고 페이지를 통째로 다시 불러온다. 리눅스의 chokidar 는
 		// 폴더가 지워졌다는 알림을 먼저 내고 그 안 파일의 알림은 100ms 늦게 내므로, 장면 폴더의 이름을 바꾸거나
-		// 지우면 이 차례가 된다. 페이지가 닿지 않는 모듈은 갱신에서 뺀다. 목록은 watchRoots 가 따로 다시 보낸다.
+		// 지우면 이 차례가 된다. 목록에 없는 장면 폴더의 모듈은 갱신에서 뺀다. 목록은 watchRoots 가 따로 다시 보낸다.
+		// 그래프로 닿는지는 보지 않는다. worker 주소는 import 가 아닌 글자라 목록에 있는 장면의 worker 모듈도 닿지
+		// 않는데, 그 모듈은 Vite 에 맡겨야 고친 worker 가 돈다(지금은 페이지를 다시 불러온다).
 		hotUpdate(options) {
 			if (!inRoots(options.file)) return;
-			const live = options.modules.filter(reachable);
-			return live.length === options.modules.length ? undefined : live;
+			const kept = options.modules.filter((m) => !m.file || !unlisted(m.file));
+			return kept.length === options.modules.length ? undefined : kept;
 		},
 
 		configureServer(server) {

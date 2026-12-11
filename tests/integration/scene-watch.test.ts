@@ -15,8 +15,11 @@ let hub: Hub | undefined;
 
 beforeAll(async () => {
 	fixture = await copyFixtureContent();
-	probe = join(fixture.dir, 'scenes', 'sample-card', PROBE);
-	await writeFile(probe, body('first-A'));
+	// 내용 폴더는 실제 내용 리포일 수 있다(HUB_TEST_CONTENT). 같은 이름의 파일이 있으면 덮지 않고 실패한다.
+	// 만든 뒤에만 probe 에 적어, afterAll 이 남의 파일을 지우지 않게 한다.
+	const file = join(fixture.dir, 'scenes', 'sample-card', PROBE);
+	await writeFile(file, body('first-A'), { flag: 'wx' });
+	probe = file;
 	hub = await startHub({ content: fixture.dir });
 });
 
