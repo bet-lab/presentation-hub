@@ -34,7 +34,7 @@
 
 실제 Safari의 safaridriver 줄은 macOS 26.7.3에서 네 번 돌려 네 번 모두 통과한 결과다.
 
-**잠정 선택: `blob-url`.** Chrome과 WebKit에서 두 꼴이 모두 통과했으므로 정한 규칙대로 `blob-url` 을 골랐다. `inline-data` 의 시험에는 `@observe` 꼬리표(Vitest에서는 `observe` 꼬리표)를 달고, CI는 그 시험을 빼고 돈다. 실제 Safari의 자동 시험은 정적 서버로 연 결과라 `file://` 을 대신하지 못한다. 최종 선택은 손 점검(`docs/checks/safari-manual.md`)에서 두 `inline` 꼴을 `file://` 로 연 결과를 마지막 줄에 채운 뒤 한다.
+**잠정 선택: `blob-url`.** Chrome과 WebKit에서 두 꼴이 모두 통과했으므로 정한 규칙대로 `blob-url` 을 골랐다. `inline-data` 의 시험에는 Playwright에서 `@observe`, 실제 Safari의 Vitest에서 `observe` 꼬리표를 단다. CI는 `--grep-invert @observe` 로 돌고, 실제 Safari에서는 `pnpm test:safari --tagsFilter '!observe'` 로 뺄 수 있다. 실제 Safari의 자동 시험은 정적 서버로 연 결과라 `file://` 을 대신하지 못한다. 최종 선택은 손 점검(`docs/checks/safari-manual.md`)에서 두 `inline` 꼴을 `file://` 로 연 결과를 마지막 줄에 채운 뒤 한다.
 
 ## 돌리며 본 것
 
