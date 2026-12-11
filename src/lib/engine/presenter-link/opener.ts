@@ -115,39 +115,45 @@ export function connectToOpener(
 		const ch = new MessageChannel();
 		const mine = ch.port1;
 		port = mine;
+		// 이 포트에서 발표 화면의 첫 ack 를 받아 답했는가. 그 전에 온 상태와 명령은 버린다. 상태로 열리는 것도,
+		// 명령이 오가는 것도 ack 를 주고받은 뒤다(설계 9.1절).
+		let acked = false;
 		mine.onmessage = (ev: MessageEvent) => {
 			if (stopped || port !== mine || !isLinkMessage(ev.data)) return;
 			const m = ev.data;
 			if (m.t === 'ack') {
-				if (!link) mine.postMessage({ t: 'ack' } satisfies LinkMessage);
+				if (!link) {
+					mine.postMessage({ t: 'ack' } satisfies LinkMessage);
+					acked = true;
+				}
 				return;
 			}
-			if (m.t === 'state') {
-				if (!link) {
-					let alive = true;
-					const l = {
-						get open() {
-							return alive;
-						},
-						send(msg: LinkMessage) {
-							if (alive) mine.postMessage(msg);
-						},
-						// 부탁해서 닫는 것은 잃은 것이 아니다. 포트·조용함 시계·link 를 놓아 다시 제안하는 길을 연다.
-						close() {
-							if (link === l) release();
-							alive = false;
-						},
-						kill() {
-							alive = false;
-						}
-					};
-					link = l;
-					armQuiet();
-					on.open(l, m.state);
-					return;
-				}
+			if (!link) {
+				// 열리기 전에는 ack 를 주고받은 뒤에 온 상태만 받는다. 그 밖의 것(먼저 온 상태, 명령)은 버린다.
+				if (m.t !== 'state' || !acked) return;
+				let alive = true;
+				const l = {
+					get open() {
+						return alive;
+					},
+					send(msg: LinkMessage) {
+						if (alive) mine.postMessage(msg);
+					},
+					// 부탁해서 닫는 것은 잃은 것이 아니다. 포트·조용함 시계·link 를 놓아 다시 제안하는 길을 연다.
+					close() {
+						if (link === l) release();
+						alive = false;
+					},
+					kill() {
+						alive = false;
+					}
+				};
+				link = l;
 				armQuiet();
+				on.open(l, m.state);
+				return;
 			}
+			if (m.t === 'state') armQuiet();
 			on.message(m);
 		};
 		const opener = win.opener as Window | null;

@@ -111,6 +111,55 @@ describe('presenter link', () => {
 		expect(log.presentMsgs).toEqual([cmd(1)]);
 	});
 
+	// 설계 9.1절: 그 포트에서 ack 를 주고받은 뒤에만 상태와 명령이 오간다. 발표자 보기는 첫 ack 를 받아 답하기 전에 온
+	// 상태로 열리지 않는다.
+	it('the presenter side ignores a state that comes before the opening ack, and opens after the handshake', async () => {
+		const presentation = fakeWindow();
+		const presenter = fakeWindow();
+		presenter.opener = presentation;
+		// 발표 화면 쪽을 손으로 흉내 내 제안의 포트를 잡는다
+		const ports: MessagePort[] = [];
+		presentation.addEventListener('message', (e) => {
+			const port = (e as MessageEvent).ports[0];
+			if (port) ports.push(port);
+		});
+		teardown.push(() => {
+			for (const p of ports) p.close();
+		});
+		const opens: PresenterState[] = [];
+		const messages: LinkMessage[] = [];
+		teardown.push(
+			connectToOpener(presenter, TOKEN, {
+				open: (_l, first) => opens.push(first),
+				message: (m) => messages.push(m),
+				lost: () => {}
+			})
+		);
+		await settle();
+		expect(ports).toHaveLength(1);
+		const port = ports[0]!;
+		const received: LinkMessage[] = [];
+		port.onmessage = (e) => received.push(e.data as LinkMessage);
+
+		port.postMessage({ t: 'state', state: state(1) } satisfies LinkMessage);
+		port.postMessage(cmd(1));
+		await settle();
+		expect(opens).toEqual([]);
+		expect(messages).toEqual([]);
+		expect(received).toEqual([]);
+
+		port.postMessage({ t: 'ack' } satisfies LinkMessage);
+		await settle();
+		expect(received).toEqual([{ t: 'ack' }]);
+		expect(opens).toEqual([]);
+		// ack 를 주고받았어도 열리기 전의 명령은 받지 않는다
+		port.postMessage(cmd(2));
+		port.postMessage({ t: 'state', state: state(2) } satisfies LinkMessage);
+		await settle();
+		expect(opens.map((s) => s.rev)).toEqual([2]);
+		expect(messages).toEqual([]);
+	});
+
 	it('ignores an offer with the wrong token', async () => {
 		const presentation = fakeWindow();
 		const presenter = fakeWindow();
