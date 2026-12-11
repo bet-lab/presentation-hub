@@ -44,7 +44,11 @@ Vite 플러그인(`vite/scenes/plugin.ts`)이 두 뿌리를 훑어 `virtual:scen
   `#lib/`, `$lib/`, `$app/`, 절대 경로, 장면 뿌리 밖의 허브 파일(`src`·`vite`·`scripts`·`tests`·`node_modules` 등)과 `decks/`·`media/`·`library/` 는 부르지 못한다.
   이름을 계산하는 `import()` 와 `import.meta.glob` 은 쓰지 않는다(찾은 파일의 이름은 import 검사를 거치지 않는다).
   장면 스타일의 `url()`·`@import` 와 `new URL(…, import.meta.url)` 는 그 장면 폴더 안의 파일만 가리킨다.
+  스타일인지 코드인지는 질의를 뗀 파일로 정하고(`helper.js?x.css` 는 코드다), 확장자가 없는 파일은 Vite 처럼 코드로 본다.
   편집할 때는 lint 가 알리고, 실제로는 플러그인이 `장면 import 거절:` 오류로 막는다.
+- **원본 맵 주석은 지워진다(알려진 한계).** 개발 서버와 굽기는 장면 파일을 읽을 때 `sourceMappingURL` 주석 꼴의 줄을 빈 줄로 바꾼다.
+  장면 밖의 맵과 원본 파일을 읽지 않게 하려는 것이다. 줄의 꼴만 보므로 템플릿 글자나 `<pre>` 안의 같은 꼴 줄도 빈 줄이 된다
+  (Vite 도 맵을 읽을 때 그 줄을 같은 방식으로 지운다). 그런 줄을 화면에 보여야 하면 글자를 나눠 이어 붙인다.
 - **개발 서버는 받지만 굽기는 거절하는 것.** Vite 의 인라인 한도(4 KiB)를 넘는 자산 파일(`new URL('./큰 그림.png', import.meta.url)` 등)과
   `new Worker(new URL(…, import.meta.url))` 는 개발 서버에서는 돌지만, 굽기는 HTML 밖에 파일이 따로 나온다며 `BakeInlineError` 로 멈춘다.
 - **금지.** 장면은 `fetch`·`XMLHttpRequest` 를 쓰지 않고, `Math.random` 을 쓰지 않는다(같은 입력이 같은 화면을 내야 한다).
@@ -93,6 +97,8 @@ CI 에는 실제 Safari 잡이 없다. GitHub 의 macOS 러너에서 Safari 가 
 `scripts/bake/build.ts` 의 `bake()` 가 장면을 HTML 로 굽는다(1단계에는 명령줄 진입점이 없다). `inline` 은 JS·CSS·데이터를 HTML 안에 넣고, `folder` 는 `pixels: true` 가 아닌 매체(영상과 그림 모두)를 `media/` 에 둔다.
 구운 HTML 은 바깥 모듈이나 스타일시트를 요청하지 않는다. 넣는 글의 `</script>`·`<!--`·`</style>` 은 가려서 넣는다.
 매체 파일은 실제 경로가 내용의 매체 폴더 안이고 바이트의 sha256 이 매체 목록의 해시와 같아야 한다. 밖을 가리키는 링크나 내용이 다른 파일은 `BakeMediaError` 로 거절한다.
+내놓는 것은 해시를 잰 바이트다. HTML 에 넣는 매체는 한 번 읽어 잰 바이트를 그대로 넣고, `media/` 에 복사한 파일은 복사한 뒤 다시 재어 다르면 거절하고 쓴 것을 지운다.
+출력 폴더에는 굽는 동안 다른 것이 쓰지 않는다. 굽기가 실패하면 이 굽기가 만든 이름의 파일을 지우므로, 그사이 같은 이름으로 바꿔 넣은 남의 파일도 지워진다.
 `inline` 에서 영상 주소 꼴은 `DEFAULT_VIDEO_AS` 가 정한다. 근거는 `docs/checks/inline-video.md`.
 
 ## 화면 규칙
