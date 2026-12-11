@@ -124,7 +124,9 @@ export function connectToOpener(
 						send(msg: LinkMessage) {
 							if (alive) mine.postMessage(msg);
 						},
+						// 부탁해서 닫는 것은 잃은 것이 아니다. 포트·조용함 시계·link 를 놓아 다시 제안하는 길을 연다.
 						close() {
+							if (link === l) release();
 							alive = false;
 						},
 						kill() {
@@ -142,6 +144,14 @@ export function connectToOpener(
 		};
 		const opener = win.opener as Window | null;
 		opener?.postMessage({ ph: 'presenter-link', v: 1, token } satisfies OpenerOffer, '*', [ch.port2]);
+	};
+
+	const release = () => {
+		clearQuiet();
+		link?.kill();
+		link = null;
+		port?.close();
+		port = null;
 	};
 
 	const armQuiet = () => {

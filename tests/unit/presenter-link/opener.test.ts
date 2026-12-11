@@ -195,4 +195,31 @@ describe('presenter link', () => {
 		await settle();
 		expect(log.presentMsgs).toEqual([cmd(2)]);
 	});
+	it('link.close() on the presenter side releases the port and re-offers without declaring a loss', async () => {
+		const { log, startPresenter } = setup();
+		startPresenter();
+		await settle();
+		log.links[0].send({ t: 'state', state: state(1) });
+		await settle();
+		const old = log.opens[0].l;
+		const before = log.presenterMsgs.length;
+		old.close();
+		expect(old.open).toBe(false);
+		// 옛 포트에서는 더 이상 아무것도 닿지 않는다(심장박동이 계속 와도)
+		log.links[0].send({ t: 'state', state: state(2) });
+		await vi.advanceTimersByTimeAsync(500);
+		await settle();
+		expect(log.presenterMsgs.length).toBe(before);
+		// retryMs 안에 새 채널로 다시 제안하고, 새 link 가 열린다
+		await vi.advanceTimersByTimeAsync(1000);
+		await settle();
+		expect(log.links).toHaveLength(2);
+		log.links[1].send({ t: 'state', state: state(3) });
+		await settle();
+		expect(log.opens).toHaveLength(2);
+		expect(log.opens[1].l.open).toBe(true);
+		// 부탁해서 닫은 것은 잃은 것이 아니다
+		await vi.advanceTimersByTimeAsync(10_000);
+		expect(log.lost).toBe(0);
+	});
 });
