@@ -49,15 +49,19 @@ Vite 플러그인(`vite/scenes/plugin.ts`)이 두 뿌리를 훑어 `virtual:scen
   - 조각(`#`)은 쓰지 않는다(`./part.js#section` 은 거절).
   - 질의는 없거나 `?raw`·`?url`·`?worker`·`?sharedworker`·`?inline` 가운데 하나를 그 꼴 그대로 쓴다.
     `?x.css`·`?worker-x`·`?import&raw`·`?worker&inline` 은 거절한다. 패키지 이름에도 같다.
-    vite-plugin-svelte 가 `.svelte` 의 컴파일 결과에 넣는 그 파일 자신의 스타일 모듈(`<그 파일>?svelte&type=style&lang.css`)만 따로 받는다.
+    Vite 와 Svelte 가 스스로 넣는 import 둘만 그 짝일 때 따로 받는다. vite-plugin-svelte 가 `.svelte` 에 넣는 그 파일 자신의 스타일 모듈
+    (`<그 파일>?svelte&type=style&lang.css`)과, Vite 굽기가 `X.css?url` 에 넣는 `X.css?transform-only` 다.
   - 장면 뿌리 안의 파일은 확장자가 이 목록에 있어야 한다. 대소문자를 가린다. 확장자가 없는 파일과 `.mdx`·`.cjs`·`.tsx`·`.scss` 등은 거절한다.
     - 코드: `.ts` `.js` `.mjs` `.svelte`
     - 스타일·데이터: `.css` `.json`
     - 그림: `.png` `.jpg` `.jpeg` `.gif` `.webp` `.avif` `.svg`
     - 영상·소리: `.mp4` `.webm` `.mov` `.mp3` `.wav` `.ogg` `.m4a`
     - 글꼴: `.woff` `.woff2` `.ttf` `.otf`
-  - import 를 거치지 않고 닿는 것(개발 서버에 주소로 바로 한 요청, `new Worker(new URL(…))` 의 첫 파일)도 Vite 가 코드나
-    스타일로 읽는 종류이면 같은 목록으로 거절한다.
+  - import 를 거치지 않고 닿는 것(개발 서버에 주소로 바로 한 요청, `new Worker(new URL(…))` 의 첫 파일)도 같은 목록으로 거절한다.
+    Vite 는 `Sec-Fetch-Dest: script` 나 `?import` 가 붙은 요청이면 파일 이름과 상관없이 모듈로 읽기 때문이다.
+    worker 의 첫 파일은 목록의 코드여야 한다.
+  - 장면 스타일은 CSS Modules 로 다른 파일을 가져오지 않는다(`composes: x from './a.css'`, `@value x from …`, `:import(…)`, `@icss-import`).
+    Vite 의 CSS Modules 는 그 파일을 장면 검사 없이 읽어 결과에 넣는다. 같은 파일 안의 `composes: y` 와 `from global` 은 쓴다.
 - **원본 맵 주석은 지워진다(알려진 한계).** 개발 서버와 굽기는 장면 파일을 읽을 때 `sourceMappingURL` 주석 꼴의 줄을 빈 줄로 바꾼다.
   장면 밖의 맵과 원본 파일을 읽지 않게 하려는 것이다. 줄의 꼴만 보므로 템플릿 글자나 `<pre>` 안의 같은 꼴 줄도 빈 줄이 된다
   (Vite 도 맵을 읽을 때 그 줄을 같은 방식으로 지운다). 그런 줄을 화면에 보여야 하면 글자를 나눠 이어 붙인다.
@@ -110,6 +114,7 @@ CI 에는 실제 Safari 잡이 없다. GitHub 의 macOS 러너에서 Safari 가 
 구운 HTML 은 바깥 모듈이나 스타일시트를 요청하지 않는다. 넣는 글의 `</script>`·`<!--`·`</style>` 은 가려서 넣는다.
 매체 파일은 실제 경로가 내용의 매체 폴더 안이고 바이트의 sha256 이 매체 목록의 해시와 같아야 한다. 밖을 가리키는 링크나 내용이 다른 파일은 `BakeMediaError` 로 거절한다.
 내놓는 것은 해시를 잰 바이트다. HTML 에 넣는 매체는 한 번 읽어 잰 바이트를 그대로 넣고, `media/` 에 복사한 파일은 복사한 뒤 다시 재어 다르면 거절하고 쓴 것을 지운다.
+굽는 동안 내용 폴더의 파일(장면·덱·매체)을 고치지 않는다. 장면 검사가 읽은 뒤 Vite 가 같은 파일을 다시 읽는 자리가 남아 있다.
 출력 폴더에는 굽는 동안 다른 것이 쓰지 않는다. 굽기가 실패하면 이 굽기가 만든 이름의 파일을 지우므로, 그사이 같은 이름으로 바꿔 넣은 남의 파일도 지워진다.
 `inline` 에서 영상 주소 꼴은 `DEFAULT_VIDEO_AS` 가 정한다. 근거는 `docs/checks/inline-video.md`.
 
