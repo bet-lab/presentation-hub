@@ -38,6 +38,13 @@ const definition = `${card}/scene.ts`;
 const entry = `${card}/Scene.svelte`;
 const kit = "import { defineScene } from '@presentation-hub/scene-kit';\n";
 
+/** 실제로 묶인 장면에서 링크를 따라 읽은 값을 확인한다. */
+async function cardCode({ dir, manifest }: Extract<BuildJson, { ok: true }>) {
+	const scene = manifest.scenes['sample-card'];
+	if (!scene) throw new Error('sample-card 장면이 없다.');
+	return readFile(join(dir, scene.js), 'utf8');
+}
+
 describe('세대를 만드는 동안의 입력', () => {
 	it('목록을 읽은 직후 원본이 바뀌어도 검사와 빌드가 같은 장면 파일을 본다', async (ctx) => {
 		const { req, put, cold } = await fixture(ctx);
@@ -101,6 +108,53 @@ describe('세대를 만드는 동안의 입력', () => {
 		expect(warm.manifest.id).not.toBe(first.manifest.id);
 		expect(warm.manifest.id).toBe(fresh.manifest.id);
 		expect(Object.keys(warm.manifest.scenes)).toEqual(['title']);
+	});
+
+	it('순환 링크의 대상을 바꾸고 지울 때 캐시와 새 빌드가 같은 코드를 묶고 함께 거절한다', async (ctx) => {
+		const { build, cold, path, put } = await fixture(ctx);
+		await put(entry, "<script>import { label } from './sub/back/label.ts';</script><p>{label}</p>");
+		await put(`${card}/sub/label.ts`, "export const label = 'ALPHA';");
+		await put(`${card}/label.ts`, "export const label = 'BRAVO';");
+		const back = path(`${card}/sub/back`);
+		await symlink('.', back);
+		const first = success(await build());
+		expect(await cardCode(first)).toContain('ALPHA');
+
+		await unlink(back);
+		await symlink('..', back);
+		const warm = success(await build());
+		const fresh = success(await cold());
+		expect.soft(warm.manifest.id).not.toBe(first.manifest.id);
+		expect.soft(warm.manifest).toEqual(fresh.manifest);
+		expect.soft((await cardCode(warm)).includes('BRAVO')).toBe(true);
+		expect((await cardCode(fresh)).includes('BRAVO')).toBe(true);
+
+		await unlink(back);
+		const missing = await cold();
+		expect(missing).toMatchObject({ ok: false, errors: [{ rule: 'import-outside-scene-root' }] });
+		expect(await build()).toEqual(missing);
+	});
+
+	it('쓰지 않는 순환 링크도 현재 폴더, 부모 폴더, 삭제의 세대 키가 모두 다르다', async (ctx) => {
+		const { build, path } = await fixture(ctx);
+		const back = path(`${card}/sub/back`);
+		await mkdir(dirname(back));
+		await symlink('.', back);
+		const here = success(await build());
+		await unlink(back);
+		await symlink('..', back);
+		const parent = success(await build());
+		await unlink(back);
+		const gone = success(await build());
+		expect(new Set([here, parent, gone].map((result) => result.manifest.id)).size).toBe(3);
+	});
+
+	it('장면 뿌리 자체를 가리키는 링크로 공통 파일을 불러온다', async (ctx) => {
+		const { build, path, put } = await fixture(ctx);
+		await put(entry, "<script>import { label } from './root/_common/label.ts';</script><p>{label}</p>");
+		await put('scenes/_common/label.ts', "export const label = 'COMMON';");
+		await symlink('..', path(`${card}/root`));
+		expect(await cardCode(success(await build()))).toContain('COMMON');
 	});
 
 	it('같은 내용의 다른 폴더로 링크를 바꿔도 세대 키가 달라진다', async (ctx) => {

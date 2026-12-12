@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import { constants } from 'node:fs';
+import { constants, type Stats } from 'node:fs';
 import { lstat, mkdir, open, readdir, readFile, realpath, stat, symlink, writeFile } from 'node:fs/promises';
 import { dirname, isAbsolute, join, relative, sep } from 'node:path';
 import type * as Ts from 'typescript';
@@ -26,6 +26,8 @@ import {
 
 /** path 는 논리 경로, target 은 같은 뿌리에서 링크를 푼 경로다. */
 export type TrackedFile = { path: TrackedPath; target?: string; bytes: Uint8Array };
+/** 파일 링크에는 대상의 바이트도 있다. 폴더 링크는 빈 파일과 구별해 경로 쌍만 기록한다. */
+type GenerationInput = TrackedFile | { path: TrackedPath; target: string; bytes: null };
 
 const roleLabel = (root: TrackedRoot): string => {
 	if (root instanceof HubScenes) return 'hub-scenes';
@@ -41,7 +43,7 @@ const roleLabel = (root: TrackedRoot): string => {
  * 허브 판과 파일들을 합쳐 sha256 한 앞 16자. 파일마다 뿌리의 역할, 뿌리 기준의 논리 경로와 실제 경로, 길이, 바이트를 경로 차례로 넣는다.
  * 기기의 절대 경로는 넣지 않는다. 길이를 넣어 앞 파일의 끝이 뒤 파일로 옮겨 간 두 목록이 섞이지 않게 한다.
  */
-export function generationId(hubVersion: string, files: readonly TrackedFile[]): string {
+export function generationId(hubVersion: string, files: readonly GenerationInput[]): string {
 	const keyed = files.map(({ path, target, bytes }) => ({
 		key: `${roleLabel(path.root)}\0${path.path}\0${target ?? path.path}`,
 		bytes
@@ -50,8 +52,8 @@ export function generationId(hubVersion: string, files: readonly TrackedFile[]):
 	const hash = createHash('sha256');
 	hash.update(`hub\0${hubVersion}\0`);
 	for (const file of keyed) {
-		hash.update(`${file.key}\0${file.bytes.length}\0`);
-		hash.update(file.bytes);
+		hash.update(`${file.key}\0${file.bytes?.length ?? 'link'}\0`);
+		if (file.bytes !== null) hash.update(file.bytes);
 	}
 	return hash.digest('hex').slice(0, 16);
 }
@@ -61,7 +63,7 @@ export type SourceSnapshot = {
 	hub: string;
 	content: string;
 	sources: ReadonlyMap<string, Buffer>;
-	files: readonly TrackedFile[];
+	files: readonly GenerationInput[];
 };
 
 /** 없는 최상위 폴더나 패키지 파일만 빈 것으로 본다. 권한 오류는 그대로 알린다. */
@@ -114,7 +116,7 @@ async function captureTree(
 				const real = await realpath(path).catch(() => null);
 				const target = real === null ? null : relative(root, real);
 				if (
-					!target ||
+					target === null ||
 					isAbsolute(target) ||
 					target === '..' ||
 					target.startsWith(`..${sep}`) ||
@@ -145,17 +147,17 @@ async function captureTree(
 	return copyDir(root);
 }
 
-/** 부모 경로에 같은 실제 폴더가 있을 때만 순환을 끊는다. 다른 가지가 같은 대상을 부르면 둘 다 키에 남긴다. */
-async function walk(dir: string, visit: (file: string, real: string) => void, parents = new Set<string>()): Promise<void> {
+/** 링크는 순환을 끊기 전에 기록한다. 다른 가지가 같은 대상을 부르면 둘 다 키에 남긴다. */
+async function walk(dir: string, visit: (file: string, real: string, info: Stats) => void, parents = new Set<string>()): Promise<void> {
 	const parent = await realpath(dir);
 	if (parents.has(parent)) return;
 	const ancestors = new Set(parents).add(parent);
-	for (const name of await readdir(dir)) {
-		const file = join(dir, name);
+	for (const entry of await readdir(dir, { withFileTypes: true })) {
+		const file = join(dir, entry.name);
 		const real = await realpath(file);
 		const info = await stat(real);
+		if (entry.isSymbolicLink() || info.isFile()) visit(file, real, info);
 		if (info.isDirectory()) await walk(file, visit, ancestors);
-		else if (info.isFile()) visit(file, real);
 	}
 }
 
@@ -164,7 +166,7 @@ export async function captureSources(dir: string, hubRoot: string, contentRoot: 
 	const hub = join(dir, 'hub');
 	const content = join(dir, 'content');
 	const sources = new Map<string, Buffer>();
-	const files: TrackedFile[] = [];
+	const files: GenerationInput[] = [];
 	for (const [base, source, copy] of [
 		['hub-src', join(hubRoot, 'src'), join(hub, 'src')],
 		['content', contentRoot, content]
@@ -173,10 +175,10 @@ export async function captureSources(dir: string, hubRoot: string, contentRoot: 
 			const root = join(copy, top);
 			const failure = await captureTree(base, top, join(source, top), root, sources);
 			if (failure) return failure;
-			await walk(root, (file, real) => {
+			await walk(root, (file, real, info) => {
 				const path = TrackedPath.parse(base, relative(copy, file));
-				const bytes = sources.get(real);
-				if (path === null || !bytes) throw new Error('스냅샷에 없는 파일이다.');
+				const bytes = info.isDirectory() ? null : sources.get(real);
+				if (path === null || bytes === undefined) throw new Error('스냅샷에 없는 파일이다.');
 				files.push({ path, target: relative(root, real).split(sep).join('/'), bytes });
 			});
 		}
