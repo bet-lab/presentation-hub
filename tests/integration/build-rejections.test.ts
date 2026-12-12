@@ -1,11 +1,11 @@
 import { existsSync } from 'node:fs';
-import { mkdir, readdir, readFile, symlink, writeFile } from 'node:fs/promises';
-import { join } from 'node:path';
-import { afterAll, describe, expect, it } from 'vitest';
+import { cp, mkdir, readdir, readFile, symlink, writeFile } from 'node:fs/promises';
+import { dirname, join } from 'node:path';
+import { afterAll, describe, expect, it, vi } from 'vitest';
 import { scanScenes } from '../../src/slices/scene-catalog/index.server.ts';
 import { buildGeneration, type BuildJson } from '../../src/slices/stage-build/index.server.ts';
-import { HUB, tempDir } from '../helpers/build.ts';
-import { copyFixtureContent } from '../helpers/content.ts';
+import { FIXTURE_CONTENT, HUB, quietLog, tempDir } from '../helpers/build.ts';
+import { copyFixtureContent, install } from '../helpers/content.ts';
 
 const cleanups: (() => Promise<void>)[] = [];
 afterAll(async () => {
@@ -26,12 +26,27 @@ const addScene = async (root: string, script: string, markup = '<p>x</p>', id = 
 	await writeFile(join(dir, 'Scene.svelte'), `<script lang="ts">\n${script}\n</script>\n\n${markup}\n`);
 };
 
+// 장면 폴더 안에 파일 하나를 둔다
+const addFile = async (root: string, rel: string, text: string): Promise<void> => {
+	const file = join(root, 'scenes', BAD, rel);
+	await mkdir(dirname(file), { recursive: true });
+	await writeFile(file, text);
+};
+
+// Svelte 없이 mount.ts 로 그리는 장면
+const addModuleScene = async (root: string, mount: string): Promise<void> => {
+	await addFile(root, 'scene.ts', sceneTs(BAD));
+	await addFile(root, 'mount.ts', mount);
+};
+
 const editPackage = async (root: string, edit: (pkg: { dependencies: Record<string, string> }) => void): Promise<void> => {
 	const path = join(root, 'package.json');
 	const pkg = JSON.parse(await readFile(path, 'utf8'));
 	edit(pkg);
 	await writeFile(path, `${JSON.stringify(pkg, null, '\t')}\n`);
 };
+
+const TIMER = 'export const t = () => setTimeout(() => {}, 0);\n';
 
 type Setup = (root: string) => Promise<void>;
 
@@ -55,6 +70,52 @@ const CASES: [string, string, Setup][] = [
 		}
 	],
 	[
+		'뿌리 밖을 가리키는 링크를 #조각을 붙여 import',
+		'import-outside-scene-root',
+		async (root) => {
+			await writeFile(join(root, 'outside.ts'), "export const secret = '비공개';\n");
+			await addScene(root, "\timport { secret } from './link.ts#x';", '<p>{secret}</p>');
+			await symlink(join(root, 'outside.ts'), join(root, 'scenes', BAD, 'link.ts'));
+		}
+	],
+	[
+		'장면이 \\0 으로 시작하는 가상 모듈 이름을 import',
+		'import-outside-scene-root',
+		(root) => addScene(root, "\timport secret from '\\0secret';", '<p>{secret}</p>')
+	],
+	[
+		'장면이 .lib/ 폴더의 파일을 import',
+		'import-outside-scene-root',
+		async (root) => {
+			await addFile(root, '.lib/t.ts', TIMER);
+			await addScene(root, "\timport { t } from './.lib/t.ts';\n\tt();");
+		}
+	],
+	[
+		'장면이 장면 폴더 안 node_modules 의 파일을 import',
+		'import-outside-scene-root',
+		async (root) => {
+			await addFile(root, 'node_modules/t.js', TIMER);
+			await addScene(root, "\timport { t } from './node_modules/t.js';\n\tt();");
+		}
+	],
+	[
+		'장면이 setTimeout 을 쓰는 .jsx 파일을 import',
+		'forbidden-api',
+		async (root) => {
+			await addFile(root, 't.jsx', TIMER);
+			await addScene(root, "\timport { t } from './t.jsx';\n\tt();");
+		}
+	],
+	[
+		'장면이 setTimeout 을 쓰는 .cjs 파일을 import',
+		'forbidden-api',
+		async (root) => {
+			await addFile(root, 't.cjs', 'exports.t = () => setTimeout(() => {}, 0);\n');
+			await addScene(root, "\timport { t } from './t.cjs';\n\tt();");
+		}
+	],
+	[
 		'장면이 $app/state 를 import',
 		'hub-internal-import',
 		(root) => addScene(root, "\timport { page } from '$app/state';", '<p>{page.url}</p>')
@@ -72,6 +133,42 @@ const CASES: [string, string, Setup][] = [
 		(root) => addScene(root, '\tconst raf = window.requestAnimationFrame;\n\traf(() => {});')
 	],
 	['장면이 globalThis.setTimeout 을 부름', 'forbidden-api', (root) => addScene(root, '\tglobalThis.setTimeout(() => {}, 0);')],
+	[
+		'장면이 const M = Math 로 객체의 별칭을 만들어 M.random() 을 부름',
+		'forbidden-api',
+		(root) => addScene(root, '\tconst M = Math;\n\tconst r = M.random();', '<p>{r}</p>')
+	],
+	[
+		'장면의 .ts 도움 파일이 const D = Date 로 별칭을 만들어 D.now() 를 부름',
+		'forbidden-api',
+		async (root) => {
+			await addFile(root, 'clock.ts', 'const D = Date;\nexport const now = (): number => D.now();\n');
+			await addScene(root, "\timport { now } from './clock.ts';", '<p>{now()}</p>');
+		}
+	],
+	[
+		'모듈 장면의 mount.ts 가 Date.now() 를 부름',
+		'forbidden-api',
+		(root) =>
+			addModuleScene(
+				root,
+				'export function mount(target: HTMLElement) {\n\ttarget.textContent = String(Date.now());\n' +
+					'\treturn { update() {}, destroy() {} };\n}\n'
+			)
+	],
+	[
+		'장면의 .ts 도움 파일이 const { random } = Math 로 구조 분해',
+		'forbidden-api',
+		async (root) => {
+			await addFile(root, 'noise.ts', 'const { random } = Math;\nexport const noise = (): number => random();\n');
+			await addScene(root, "\timport { noise } from './noise.ts';", '<p>{noise()}</p>');
+		}
+	],
+	[
+		'Scene.svelte 의 템플릿 식이 setTimeout 을 부름',
+		'forbidden-api',
+		(root) => addScene(root, '', '<button onclick={() => setTimeout(() => {}, 0)}>x</button>')
+	],
 	[
 		'장면이 svelte/motion 의 spring 을 import',
 		'forbidden-api',
@@ -97,34 +194,91 @@ const CASES: [string, string, Setup][] = [
 	]
 ];
 
+const SCENE_RULES = ['import-outside-scene-root', 'hub-internal-import', 'forbidden-api', 'scene-id-mismatch'];
+
+const build = async (contentRoot: string): Promise<{ result: BuildJson; cacheDir: string }> => {
+	const cache = await tempDir('ph-cache-');
+	cleanups.push(cache.cleanup);
+	const result = await buildGeneration({ hubRoot: HUB, contentRoot, cacheDir: cache.dir }, scanScenes, quietLog);
+	return { result, cacheDir: cache.dir };
+};
+
 const rejected = async (setup: Setup): Promise<{ result: BuildJson; cacheDir: string }> => {
 	const content = await copyFixtureContent();
 	cleanups.push(content.cleanup);
-	const cache = await tempDir('ph-cache-');
-	cleanups.push(cache.cleanup);
 	await setup(content.root);
-	const result = await buildGeneration({ hubRoot: HUB, contentRoot: content.root, cacheDir: cache.dir }, scanScenes);
-	return { result, cacheDir: cache.dir };
+	return build(content.root);
+};
+
+// 거절이 그 규칙 하나뿐이고, 장면에서 난 거절이면 그 장면을 가리킨다
+const expectRejected = (result: BuildJson, rule: string): void => {
+	expect(result.ok).toBe(false);
+	if (result.ok) return;
+	expect(result.errors.map((e) => e.rule), JSON.stringify(result.errors)).toEqual([rule]);
+	const [error] = result.errors;
+	if (SCENE_RULES.includes(rule)) expect(error?.scene).toBe(BAD);
+	expect(error?.message).not.toBe('');
 };
 
 describe('buildGeneration 의 거절', () => {
 	it.each(CASES)('%s → %s', async (_name, rule, setup) => {
 		const { result } = await rejected(setup);
-		expect(result.ok).toBe(false);
-		if (result.ok) return;
-		expect(result.errors.map((e) => e.rule)).toEqual([rule]);
-		const [error] = result.errors;
-		// 장면에서 난 거절은 그 장면을 가리킨다
-		if (['import-outside-scene-root', 'hub-internal-import', 'forbidden-api', 'scene-id-mismatch'].includes(rule)) {
-			expect(error?.scene).toBe(BAD);
+		expectRejected(result, rule);
+	});
+
+	it('내용 폴더의 부모 node_modules 에만 있는 패키지를 import 하면 import-outside-scene-root 로 거절된다', async () => {
+		// 내용 폴더를 제 node_modules 를 가진 부모 폴더 아래에 둔다. Node 의 해석은 부모의 node_modules 로 올라간다
+		const parent = await tempDir('ph-parent-');
+		cleanups.push(parent.cleanup);
+		const root = join(parent.dir, 'content');
+		await cp(FIXTURE_CONTENT, root, { recursive: true, filter: (from) => !from.split(/[/\\]/).includes('node_modules') });
+		const leaky = join(parent.dir, 'node_modules/leaky');
+		await mkdir(leaky, { recursive: true });
+		await writeFile(join(leaky, 'package.json'), '{"name":"leaky","version":"1.0.0","type":"module","main":"index.js"}\n');
+		await writeFile(join(leaky, 'index.js'), "export const leak = 'leaky-package-body';\n");
+		await addScene(root, "\timport { leak } from 'leaky';", '<p>{leak}</p>');
+		expectRejected((await build(root)).result, 'import-outside-scene-root');
+	});
+
+	it('link: 의존성이 허브 src 안을 가리키면 그 패키지의 import 가 hub-internal-import 로 거절된다', async () => {
+		const content = await copyFixtureContent();
+		cleanups.push(content.cleanup);
+		await editPackage(content.root, (pkg) => {
+			pkg.dependencies['hub-inside'] = `link:${join(HUB, 'src/slices/stage-build')}`;
+		});
+		// 잠금 파일에 링크를 적는다. 빌더는 잠금 파일대로만 설치한다
+		await install(content.root, ['--no-frozen-lockfile']);
+		await addScene(content.root, "\timport { buildGeneration } from 'hub-inside/index.server.ts';", '<p>{String(buildGeneration)}</p>');
+		expectRejected((await build(content.root)).result, 'hub-internal-import');
+	});
+
+	it('시험 안에서 도는 빌드는 설치와 Vite 의 기록을 받은 기록처로만 쓰고 표준 오류에 쓰지 않는다', async () => {
+		const content = await copyFixtureContent();
+		cleanups.push(content.cleanup);
+		await addScene(content.root, '', '<p>{</p>');
+		const cache = await tempDir('ph-cache-');
+		cleanups.push(cache.cleanup);
+		let logged = '';
+		const stderr = vi.spyOn(process.stderr, 'write');
+		try {
+			const result = await buildGeneration({ hubRoot: HUB, contentRoot: content.root, cacheDir: cache.dir }, scanScenes, (text) => {
+				logged += text;
+			});
+			expectRejected(result, 'compile-failed');
+			expect(stderr).not.toHaveBeenCalled();
+		} finally {
+			stderr.mockRestore();
 		}
-		expect(error?.message).not.toBe('');
+		// 설치가 돌았고(표식이 없는 사본), Vite 가 실패를 기록했다
+		expect(logged).not.toBe('');
 	});
 
 	it('거절된 빌드는 세대 폴더를 남기지 않는다', async () => {
 		// Vite 가 도는 중에 거절되는 경우와 그 앞에서 거절되는 경우
-		for (const setup of [CASES[0]?.[2], CASES[3]?.[2]]) {
-			if (setup === undefined) throw new Error('시험의 경우가 없다');
+		const byName = new Map(CASES.map(([name, , setup]) => [name, setup]));
+		for (const name of ['장면이 ../../decks/demo/deck.json 을 import', '장면이 setTimeout 을 부름']) {
+			const setup = byName.get(name);
+			if (setup === undefined) throw new Error(`시험의 경우가 없다: ${name}`);
 			const { result, cacheDir } = await rejected(setup);
 			expect(result.ok).toBe(false);
 			const gens = join(cacheDir, 'generations');

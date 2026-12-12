@@ -47,6 +47,13 @@ import { checkSceneIds, findForbiddenApis, generationId, readTrackedFiles } from
 // 맨 위에서 불러오면 서버 프로세스에 vite 가 실린다.
 
 type SceneJson = SceneListJson['scenes'][number];
+
+/** 설치와 Vite 의 기록을 받는 곳. 빌더 프로세스에서는 표준 오류이고, 시험은 제 버퍼를 준다 */
+export type BuildLog = (text: string) => void;
+
+const stderrLog: BuildLog = (text) => {
+	process.stderr.write(text);
+};
 type ThemeFile = { id: string; file: string };
 
 /** 빌드 전 검사를 모두 통과한 소스 */
@@ -117,13 +124,13 @@ const readPreview = async (path: string): Promise<{ value: unknown } | { error: 
  * 차례: 내용 package.json 검사 → 설치(표식이 낡았으면) → 장면 목록 → 테마 → 장면 파일의 AST 검사.
  * 거절은 단계 안에서 모두 모은다. 앞 단계가 거절되면 뒤 단계는 돌리지 않는다(설치 없이 목록을 만들어도 뜻이 없다).
  */
-async function prepare(req: BuildRequestJson, listScenes: ListScenes): Promise<Prepared | BuildRejected> {
+async function prepare(req: BuildRequestJson, listScenes: ListScenes, log: BuildLog): Promise<Prepared | BuildRejected> {
 	const hubRoot = await realOrSame(req.hubRoot);
 	const contentRoot = await realOrSame(req.contentRoot);
 
 	const declared = await checkContentPackage(contentRoot);
 	if (declared.length > 0) return new BuildRejected(declared);
-	const installed = await ensureInstalled(contentRoot);
+	const installed = await ensureInstalled(contentRoot, log);
 	if (installed !== null) return new BuildRejected([installed]);
 
 	const hubScenes = join(hubRoot, 'src', 'scenes');
@@ -169,9 +176,10 @@ async function prepare(req: BuildRequestJson, listScenes: ListScenes): Promise<P
 		scenes,
 		previews,
 		themes: [...hubThemes, ...contentThemes],
+		// 맨 이름이 풀려 닿아도 되는 설치 폴더. 링크를 푼 실제 경로로 견준다
 		roots: [
-			{ sceneRoot: hubSceneRoot, packageDir: hubRoot },
-			{ sceneRoot: contentSceneRoot, packageDir: contentRoot }
+			{ sceneRoot: hubSceneRoot, packageDir: hubRoot, install: await realOrSame(join(hubRoot, 'node_modules')) },
+			{ sceneRoot: contentSceneRoot, packageDir: contentRoot, install: await realOrSame(join(contentRoot, 'node_modules')) }
 		]
 	};
 }
@@ -199,12 +207,12 @@ async function hubVersion(hubRoot: string): Promise<string> {
 
 // ---------- Vite ----------
 
-// Vite 의 기록은 표준 오류로 보낸다. 빌더의 표준 출력에는 답 한 줄만 쓴다.
+// Vite 의 기록은 기록처(빌더 프로세스에서는 표준 오류)로 보낸다. 빌더의 표준 출력에는 답 한 줄만 쓴다.
 // 진행 기록(info)은 싣지 않는다. 실패의 까닭은 답의 errors 에 실린다.
-const stderrLogger = (): Logger => {
+const viteLogger = (log: BuildLog): Logger => {
 	const warned = new Set<string>();
 	const write = (msg: string): void => {
-		process.stderr.write(`${msg}\n`);
+		log(`${msg}\n`);
 	};
 	const logger: Logger = {
 		hasWarned: false,
@@ -225,7 +233,12 @@ const stderrLogger = (): Logger => {
 	return logger;
 };
 
-type ViteContext = { prepared: Prepared; cacheDir: string; single?: { entry: string; sceneIds: string[] } };
+type ViteContext = {
+	prepared: Prepared;
+	cacheDir: string;
+	log: BuildLog;
+	single?: { entry: string; sceneIds: string[] };
+};
 
 /**
  * 세대 빌드와 굽기가 함께 쓰는 설정. 허브의 Vite 설정을 읽지 않는다(configFile: false).
@@ -245,11 +258,16 @@ async function viteConfig(ctx: ViteContext, rejected: Rejection[]): Promise<Inli
 		cacheDir: join(ctx.cacheDir, 'vite'),
 		mode: 'production',
 		logLevel: 'warn',
-		customLogger: stderrLogger(),
+		customLogger: viteLogger(ctx.log),
 		clearScreen: false,
 		plugins: [
 			resolvePlugin({
-				hub: { root: hubRoot, src: join(hubRoot, 'src') },
+				hub: {
+					root: hubRoot,
+					src: join(hubRoot, 'src'),
+					install: await realOrSame(join(hubRoot, 'node_modules')),
+					sceneKit: await realOrSame(join(hubRoot, 'node_modules', '@presentation-hub', 'scene-kit'))
+				},
 				roots,
 				scenes: scenes.map((s) => ({ id: s.id, dir: s.dir, entry: s.entry })),
 				single: ctx.single,
@@ -314,14 +332,19 @@ const built = (id: string, dir: string, manifest: ManifestJson): Built | BuildRe
 };
 
 /** 세대를 만들어 임시 폴더에 쓴 뒤 세대 폴더로 이름을 바꾼다. 실패하면 임시 폴더를 지운다. */
-async function writeGeneration(prepared: Prepared, id: string, cacheDir: string): Promise<Built | BuildRejected> {
+async function writeGeneration(
+	prepared: Prepared,
+	id: string,
+	cacheDir: string,
+	log: BuildLog
+): Promise<Built | BuildRejected> {
 	const vite = await import('vite');
 	const gens = generationsDir(cacheDir);
 	await mkdir(gens, { recursive: true });
 	const tmp = await mkdtemp(join(gens, `.tmp-${id}-`));
 	try {
 		const rejected: Rejection[] = [];
-		const base = await viteConfig({ prepared, cacheDir }, rejected);
+		const base = await viteConfig({ prepared, cacheDir, log }, rejected);
 		const playerHtml = await realOrSame(join(prepared.hubRoot, PLAYER_DIR, PLAYER_HTML));
 		const collected: Collected = { player: null, scenes: new Map() };
 		const input: Record<string, string> = { [PLAYER_INPUT]: playerHtml };
@@ -396,15 +419,19 @@ async function writeGeneration(prepared: Prepared, id: string, cacheDir: string)
  * 세대를 만든다. 검사를 모두 통과한 뒤 세대 id 를 계산하고 캐시를 찾는다. 그래서 캐시가 거절될 소스에 앞 성공을 내주지 않는다.
  * 실패한 빌드는 세대 폴더를 남기지 않는다.
  */
-export async function buildGeneration(req: BuildRequestJson, listScenes: ListScenes): Promise<BuildJson> {
-	const prepared = await prepare(req, listScenes);
+export async function buildGeneration(
+	req: BuildRequestJson,
+	listScenes: ListScenes,
+	log: BuildLog = stderrLog
+): Promise<BuildJson> {
+	const prepared = await prepare(req, listScenes, log);
 	if (prepared instanceof BuildRejected) return toBuildJson(prepared);
 	const files = await readTrackedFiles(prepared.hubRoot, prepared.contentRoot);
 	const id = generationId(await hubVersion(prepared.hubRoot), files);
 	const dir = join(generationsDir(req.cacheDir), id);
 	const cached = await readManifest(dir);
 	if (cached !== null) return toBuildJson(built(id, dir, cached));
-	return toBuildJson(await writeGeneration(prepared, id, req.cacheDir));
+	return toBuildJson(await writeGeneration(prepared, id, req.cacheDir, log));
 }
 
 export type SingleFileJson =
@@ -418,9 +445,10 @@ export type SingleFileJson =
  */
 export async function buildSingleFile(
 	req: BuildRequestJson & { entry: string; sceneIds: string[] },
-	listScenes: ListScenes
+	listScenes: ListScenes,
+	log: BuildLog = stderrLog
 ): Promise<SingleFileJson> {
-	const prepared = await prepare(req, listScenes);
+	const prepared = await prepare(req, listScenes, log);
 	if (prepared instanceof BuildRejected) return { ok: false, errors: rejectionsJson(prepared.rejections) };
 	const missing = req.sceneIds.filter((id) => !prepared.scenes.some((s) => s.id === id));
 	if (missing.length > 0) {
@@ -429,7 +457,7 @@ export async function buildSingleFile(
 	}
 	const vite = await import('vite');
 	const rejected: Rejection[] = [];
-	const base = await viteConfig({ prepared, cacheDir: req.cacheDir, single: req }, rejected);
+	const base = await viteConfig({ prepared, cacheDir: req.cacheDir, log, single: req }, rejected);
 	let result: Awaited<ReturnType<typeof vite.build>>;
 	try {
 		result = await vite.build({

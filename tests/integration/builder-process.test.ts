@@ -5,11 +5,9 @@ import { join } from 'node:path';
 import { afterAll, describe, expect, it } from 'vitest';
 import { scanScenes } from '../../src/slices/scene-catalog/index.server.ts';
 import { buildGeneration, runBuilderProcess } from '../../src/slices/stage-build/index.server.ts';
-import { HUB, tempDir } from '../helpers/build.ts';
+import { BUILDER, HUB, quietLog, tempDir } from '../helpers/build.ts';
 import { copyFixtureContent } from '../helpers/content.ts';
 
-// 관문 명령에서 pnpm build 가 통합 시험보다 앞이다. 그 산출물을 쓴다
-const BUILDER = join(HUB, 'build/builder.js');
 const LIMIT = 120_000;
 
 const cleanups: (() => Promise<void>)[] = [];
@@ -44,7 +42,7 @@ describe('빌더 프로세스', () => {
 		const content = await copyFixtureContent();
 		cleanups.push(content.cleanup);
 		// 캐시를 따로 두어 두 쪽이 저마다 빌드한다
-		const inProcess = await buildGeneration({ hubRoot: HUB, contentRoot: content.root, cacheDir: await newCache() }, scanScenes);
+		const inProcess = await buildGeneration({ hubRoot: HUB, contentRoot: content.root, cacheDir: await newCache() }, scanScenes, quietLog);
 		const viaProcess = await runBuilderProcess(
 			{ hubRoot: HUB, contentRoot: content.root, cacheDir: await newCache() },
 			{ builderJs: BUILDER, timeoutMs: LIMIT }
@@ -90,11 +88,13 @@ describe('빌더 프로세스', () => {
 		const tmp = await tempDir('ph-crash-');
 		cleanups.push(tmp.cleanup);
 		const crash = join(tmp.dir, 'crash.mjs');
-		await writeFile(crash, "process.stdout.write('{\"ok\":');\nprocess.exit(3);\n");
+		await writeFile(crash, "process.stderr.write('crash-detail-mark\\n');\nprocess.stdout.write('{\"ok\":');\nprocess.exit(3);\n");
 		const result = await runBuilderProcess(
 			{ hubRoot: HUB, contentRoot: tmp.dir, cacheDir: tmp.dir },
 			{ builderJs: crash, timeoutMs: LIMIT }
 		);
 		expect(result).toMatchObject({ ok: false, errors: [{ rule: 'compile-failed' }] });
+		// 자식의 표준 오류는 이 프로세스로 흘리지 않고, 끝부분을 실패의 까닭에 싣는다
+		expect(result.ok || result.errors[0]?.message).toContain('crash-detail-mark');
 	});
 });

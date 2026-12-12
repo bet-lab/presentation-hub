@@ -33,16 +33,22 @@ export function realContentRoot(): string | undefined {
 	return value === undefined || value === '' ? undefined : value;
 }
 
-// 설치의 출력은 표준 오류로 보낸다. 시험의 표준 출력(보고서)을 어지럽히지 않는다.
-function install(dir: string): Promise<void> {
+// 설치의 출력은 모아 두었다가 실패할 때만 오류에 싣는다. 시험 출력을 어지럽히지 않는다.
+export function install(dir: string, args: string[] = ['--frozen-lockfile']): Promise<void> {
 	return new Promise((resolve, reject) => {
-		const child = spawn('pnpm', ['install', '--frozen-lockfile', '--ignore-workspace', '--dir', dir], {
-			stdio: ['ignore', 2, 2]
+		const child = spawn('pnpm', ['install', ...args, '--ignore-workspace', '--dir', dir], {
+			stdio: ['ignore', 'pipe', 'pipe']
 		});
+		let output = '';
+		const keep = (chunk: Buffer): void => {
+			output += chunk.toString('utf8');
+		};
+		child.stdout.on('data', keep);
+		child.stderr.on('data', keep);
 		child.on('error', reject);
 		child.on('close', (code) => {
 			if (code === 0) resolve();
-			else reject(new Error(`시험용 내용의 의존성 설치가 실패했다(종료 코드 ${code}): ${dir}`));
+			else reject(new Error(`시험용 내용의 의존성 설치가 실패했다(종료 코드 ${code}): ${dir}\n${output}`));
 		});
 	});
 }

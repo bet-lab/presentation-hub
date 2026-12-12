@@ -6,6 +6,12 @@ import { fileURLToPath } from 'node:url';
 // 세대 빌드 시험이 함께 쓰는 도움 함수. 시험이 만드는 것은 모두 리포 밖 임시 폴더에 둔다.
 
 export const HUB = await realpath(fileURLToPath(new URL('../..', import.meta.url)));
+export const FIXTURE_CONTENT = fileURLToPath(new URL('../fixtures/content/', import.meta.url));
+/** 빌더 프로세스. 관문 명령에서 pnpm build 가 통합 시험보다 앞이다 */
+export const BUILDER = join(HUB, 'build/builder.js');
+
+/** 시험 안에서 도는 빌드의 기록을 받는 곳. 시험 출력에 섞지 않는다 */
+export const quietLog = (): void => {};
 
 /** 임시 폴더 하나. 실제 경로로 둔다(macOS 의 /var 는 /private/var 로 풀린다). */
 export async function tempDir(prefix: string): Promise<{ dir: string; cleanup(): Promise<void> }> {

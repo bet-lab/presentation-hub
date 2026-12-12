@@ -54,15 +54,16 @@ const installHash = (pkg: Buffer, lock: Buffer | null): string =>
 		.update(lock ?? 'no-lockfile')
 		.digest('hex');
 
-// 설치의 출력은 표준 오류로 잇는다. 빌더의 표준 출력에는 답 한 줄만 쓴다. 실패의 까닭에 싣도록 끝부분을 남긴다.
-const install = (dir: string): Promise<{ code: number | null; tail: string }> =>
+// 설치의 출력은 기록처(빌더 프로세스에서는 표준 오류)로 잇는다. 빌더의 표준 출력에는 답 한 줄만 쓴다.
+// 실패의 까닭에 싣도록 끝부분을 남긴다.
+const install = (dir: string, log: (text: string) => void): Promise<{ code: number | null; tail: string }> =>
 	new Promise((resolve) => {
 		const child = spawn('pnpm', ['install', '--frozen-lockfile', '--ignore-workspace', '--dir', dir], {
 			stdio: ['ignore', 'pipe', 'pipe']
 		});
 		let tail = '';
 		const keep = (chunk: Buffer): void => {
-			process.stderr.write(chunk);
+			log(chunk.toString('utf8'));
 			tail = (tail + chunk.toString('utf8')).slice(-DETAIL_LIMIT);
 		};
 		child.stdout.on('data', keep);
@@ -75,7 +76,7 @@ const install = (dir: string): Promise<{ code: number | null; tail: string }> =>
  * package.json 이나 잠금 파일이 지난 설치 뒤로 바뀌었으면 잠금 파일대로 다시 설치한다. 설치 표식이 맞으면 건너뛴다.
  * 표식은 두 파일을 합친 해시라서, 잠금 파일은 그대로 두고 package.json 만 고쳐도 다시 설치해 어긋남이 드러난다.
  */
-export async function ensureInstalled(contentRoot: string): Promise<InstallFailed | null> {
+export async function ensureInstalled(contentRoot: string, log: (text: string) => void): Promise<InstallFailed | null> {
 	const pkg = await readOrNull(join(contentRoot, 'package.json'));
 	if (pkg === null) return new InstallFailed(Detail.of(`내용 폴더에 package.json 이 없다: ${contentRoot}`));
 	const lock = await readOrNull(join(contentRoot, LOCKFILE));
@@ -86,7 +87,7 @@ export async function ensureInstalled(contentRoot: string): Promise<InstallFaile
 
 	// 설치가 도중에 실패하면 node_modules 가 어느 쪽과도 맞지 않을 수 있다. 표식을 먼저 지워 다음 빌드가 다시 설치하게 한다
 	await rm(mark, { force: true });
-	const result = await install(contentRoot);
+	const result = await install(contentRoot, log);
 	if (result.code !== 0) {
 		return new InstallFailed(
 			Detail.of(`내용 폴더의 의존성을 잠금 파일대로 설치하지 못했다(종료 코드 ${result.code}).\n${result.tail.trim()}`)

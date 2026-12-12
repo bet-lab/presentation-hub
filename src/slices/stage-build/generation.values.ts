@@ -103,6 +103,15 @@ export class FsPath {
 		const sep = dir.text.includes('\\') && !dir.text.includes('/') ? '\\' : '/';
 		return this.text.startsWith(dir.text + sep);
 	}
+
+	/** dir 아래이고, dir 에서 이 경로까지의 마디에 . 으로 시작하는 것이나 node_modules 가 있다. 세대 id 가 보지 않는 자리다. */
+	isSkippedBelow(dir: FsPath): boolean {
+		if (!this.isInside(dir)) return false;
+		return this.text
+			.slice(dir.text.length + 1)
+			.split(/[/\\]/)
+			.some(isSkipped);
+	}
 }
 
 /** 세대 폴더의 manifest.json 꼴. 경로는 세대 폴더 기준의 상대 경로다. */

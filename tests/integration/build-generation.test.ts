@@ -5,9 +5,18 @@ import { pathToFileURL } from 'node:url';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { builtinEnvironments } from 'vitest/runtime';
 import { scanScenes } from '../../src/slices/scene-catalog/index.server.ts';
-import { buildGeneration, type BuildJson } from '../../src/slices/stage-build/index.server.ts';
+import { buildGeneration, runBuilderProcess, type BuildJson } from '../../src/slices/stage-build/index.server.ts';
 import { copyFixtureContent, type FixtureContent } from '../helpers/content.ts';
-import { copyExampleContent, fakeHub, HUB, importClosure, listFiles, tempDir } from '../helpers/build.ts';
+import {
+	BUILDER,
+	copyExampleContent,
+	fakeHub,
+	HUB,
+	importClosure,
+	listFiles,
+	quietLog,
+	tempDir
+} from '../helpers/build.ts';
 
 type Built = Extract<BuildJson, { ok: true }>;
 
@@ -29,7 +38,7 @@ const newContent = async (): Promise<FixtureContent> => {
 };
 
 const build = (contentRoot: string, cacheDir: string, hubRoot = HUB): Promise<BuildJson> =>
-	buildGeneration({ hubRoot, contentRoot, cacheDir }, scanScenes);
+	buildGeneration({ hubRoot, contentRoot, cacheDir }, scanScenes, quietLog);
 
 const mustBuild = async (contentRoot: string, cacheDir: string, hubRoot = HUB): Promise<Built> => {
 	const result = await build(contentRoot, cacheDir, hubRoot);
@@ -266,8 +275,14 @@ describe('buildGeneration', () => {
 		const example = await copyExampleContent();
 		cleanups.push(example.cleanup);
 		const cache = await newCache();
-		const one = await mustBuild(example.root, cache);
-		const two = await mustBuild(shared.root, cache);
+		// 빌더 진입점(build/builder.js)을 프로세스로 띄워 두 번 요청한다
+		const viaBuilder = async (contentRoot: string): Promise<Built> => {
+			const result = await runBuilderProcess({ hubRoot: HUB, contentRoot, cacheDir: cache }, { builderJs: BUILDER, timeoutMs: 120_000 });
+			if (!result.ok) throw new Error(`빌드가 거절됐다: ${JSON.stringify(result.errors, null, 2)}`);
+			return result;
+		};
+		const one = await viaBuilder(example.root);
+		const two = await viaBuilder(shared.root);
 		expect(Object.keys(one.manifest.scenes).sort()).toEqual(['sample-card', 'title']);
 		expect(Object.keys(two.manifest.scenes).sort()).toEqual(['lerp-card', 'raw-canvas', 'sample-card', 'title']);
 		expect(one.manifest.id).not.toBe(two.manifest.id);

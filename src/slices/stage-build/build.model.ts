@@ -112,22 +112,31 @@ export type BuildOutcome = Built | BuildRejected;
 
 // ---------- import 해석 ----------
 
-/** 허브의 자리. 허브 패키지(svelte, scene-kit)는 root 에서 풀고, src 안은 허브 내부다. */
+/**
+ * 허브의 자리. 허브 패키지(svelte, scene-kit)는 root 에서 풀고, src 안은 허브 내부다.
+ * install 과 sceneKit 은 허브 패키지가 풀려 닿아도 되는 실제 경로다(허브의 node_modules, scene-kit 폴더).
+ */
 export class HubPlaces {
 	declare private readonly nominal: void;
 	constructor(
 		readonly root: FsPath,
-		readonly src: FsPath
+		readonly src: FsPath,
+		readonly install: FsPath,
+		readonly sceneKit: FsPath
 	) {}
 }
 
-/** import 를 적은 장면 파일이 속한 곳. packageDir 는 그 장면 뿌리의 의존성을 푸는 패키지 폴더다. */
+/**
+ * import 를 적은 장면 파일이 속한 곳. packageDir 는 그 장면 뿌리의 의존성을 푸는 패키지 폴더이고,
+ * install 은 그 의존성이 풀려 닿아도 되는 실제 경로(그 패키지의 node_modules)다.
+ */
 export class SceneImporter {
 	declare private readonly nominal: void;
 	constructor(
 		readonly scene: SceneName,
 		readonly sceneRoot: FsPath,
-		readonly packageDir: FsPath
+		readonly packageDir: FsPath,
+		readonly install: FsPath
 	) {}
 }
 

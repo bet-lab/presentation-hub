@@ -130,9 +130,14 @@ const CLOCK_MEMBERS = new Map([
 ]);
 const FORBIDDEN_MODULES = new Set(['svelte/motion']);
 
-const SCRIPT_FILE = /\.(?:ts|mts|js|mjs)$/;
+/** 검사하는 코드 파일. Vite 가 JS 로 묶는 확장자 모두와 Svelte 다. 묶이는 장면 파일은 모두 이 검사를 거친다 */
+export const CODE_FILE = /\.(?:[cm]?[jt]sx?|svelte)$/;
 
-type Finding = { file: string; api: string };
+// 이름 → 그 이름이 가리키는 시계·난수 객체(const M = Math). 이름의 범위는 가리지 않는다: 같은 이름이면 막는 쪽으로 본다
+type Aliases = Map<string, string>;
+
+const objectOf = (aliases: Aliases, name: string | null): string | null =>
+	name === null ? null : (aliases.get(name) ?? name);
 
 const memberApi = (object: string | null, member: string | null): string | null => {
 	if (object === null || member === null) return null;
@@ -140,15 +145,76 @@ const memberApi = (object: string | null, member: string | null): string | null 
 	return null;
 };
 
-// TypeScript 파일. 별칭(const raf = window.requestAnimationFrame)도 이름이 나타나는 자리에서 잡힌다.
+// 별칭은 별칭의 별칭(const N = M)까지 따라가도록 바뀌지 않을 때까지 다시 모은다. 한 번에 하나는 늘므로 이름 수만큼이면 끝난다
+const learnAliases = (learn: (aliases: Aliases) => boolean): Aliases => {
+	const aliases: Aliases = new Map();
+	for (let round = 0; round <= CLOCK_MEMBERS.size + 8 && learn(aliases); round++);
+	return aliases;
+};
+
+const addAlias = (aliases: Aliases, alias: string, object: string | null): boolean => {
+	if (object === null || !CLOCK_MEMBERS.has(object) || aliases.get(alias) === object) return false;
+	aliases.set(alias, object);
+	return true;
+};
+
+const scriptKind = (ts: typeof Ts, file: string): Ts.ScriptKind => {
+	if (file.endsWith('.tsx')) return ts.ScriptKind.TSX;
+	if (file.endsWith('.jsx')) return ts.ScriptKind.JSX;
+	if (/\.[cm]?ts$/.test(file)) return ts.ScriptKind.TS;
+	return ts.ScriptKind.JS;
+};
+
+// TypeScript·JavaScript 파일. 별칭(const raf = window.requestAnimationFrame)도 이름이 나타나는 자리에서 잡힌다.
 const scanTs = (ts: typeof Ts, text: string, file: string): string[] => {
-	const sf = ts.createSourceFile(file, text, ts.ScriptTarget.Latest, true, ts.ScriptKind.TS);
+	const sf = ts.createSourceFile(file, text, ts.ScriptTarget.Latest, true, scriptKind(ts, file));
 	const found: string[] = [];
-	const lastName = (node: Ts.Node): string | null => {
+	const unwrap = (node: Ts.Node): Ts.Node =>
+		ts.isParenthesizedExpression(node) ||
+		ts.isAsExpression(node) ||
+		ts.isNonNullExpression(node) ||
+		ts.isSatisfiesExpression(node) ||
+		ts.isTypeAssertionExpression(node)
+			? unwrap(node.expression)
+			: node;
+	const lastName = (raw: Ts.Node): string | null => {
+		const node = unwrap(raw);
 		if (ts.isIdentifier(node)) return node.text;
 		if (ts.isPropertyAccessExpression(node)) return node.name.text;
+		if (ts.isElementAccessExpression(node) && ts.isStringLiteralLike(node.argumentExpression)) {
+			return node.argumentExpression.text;
+		}
 		return null;
 	};
+	// const M = Math, M = Math, const { Math: M } = window
+	const aliases = learnAliases((known) => {
+		let changed = false;
+		const visit = (node: Ts.Node): void => {
+			if (ts.isVariableDeclaration(node) && node.initializer !== undefined) {
+				if (ts.isIdentifier(node.name)) {
+					changed = addAlias(known, node.name.text, objectOf(known, lastName(node.initializer))) || changed;
+				} else if (ts.isObjectBindingPattern(node.name)) {
+					for (const element of node.name.elements) {
+						const key = element.propertyName ?? element.name;
+						if (ts.isIdentifier(key) && ts.isIdentifier(element.name)) {
+							changed = addAlias(known, element.name.text, key.text) || changed;
+						}
+					}
+				}
+			}
+			if (
+				ts.isBinaryExpression(node) &&
+				node.operatorToken.kind === ts.SyntaxKind.EqualsToken &&
+				ts.isIdentifier(node.left)
+			) {
+				changed = addAlias(known, node.left.text, objectOf(known, lastName(node.right))) || changed;
+			}
+			ts.forEachChild(node, visit);
+		};
+		visit(sf);
+		return changed;
+	});
+	const objectName = (node: Ts.Node): string | null => objectOf(aliases, lastName(node));
 	// 객체 리터럴의 열쇠와 클래스·타입의 멤버 이름은 부르는 것이 아니다
 	const isDeclaredName = (node: Ts.Identifier): boolean => {
 		const parent = node.parent;
@@ -166,18 +232,18 @@ const scanTs = (ts: typeof Ts, text: string, file: string): string[] => {
 	const visit = (node: Ts.Node): void => {
 		if (ts.isIdentifier(node) && FORBIDDEN_GLOBALS.has(node.text) && !isDeclaredName(node)) found.push(node.text);
 		if (ts.isPropertyAccessExpression(node)) {
-			const api = memberApi(lastName(node.expression), node.name.text);
+			const api = memberApi(objectName(node.expression), node.name.text);
 			if (api !== null) found.push(api);
 		}
 		if (ts.isElementAccessExpression(node) && ts.isStringLiteralLike(node.argumentExpression)) {
 			const member = node.argumentExpression.text;
 			if (FORBIDDEN_GLOBALS.has(member)) found.push(member);
-			const api = memberApi(lastName(node.expression), member);
+			const api = memberApi(objectName(node.expression), member);
 			if (api !== null) found.push(api);
 		}
-		// const { now } = Date, const { random: r } = window.Math
+		// const { now } = Date, const { random: r } = window.Math, const { random } = M
 		if (ts.isVariableDeclaration(node) && ts.isObjectBindingPattern(node.name) && node.initializer !== undefined) {
-			const object = lastName(node.initializer);
+			const object = objectName(node.initializer);
 			for (const element of node.name.elements) {
 				const key = element.propertyName ?? element.name;
 				const api = ts.isIdentifier(key) ? memberApi(object, key.text) : null;
@@ -208,18 +274,64 @@ type EsNode = { type: string; [key: string]: unknown };
 const isEsNode = (value: unknown): value is EsNode =>
 	typeof value === 'object' && value !== null && 'type' in value && typeof value.type === 'string';
 
-const esName = (node: unknown): string | null => {
-	if (!isEsNode(node)) return null;
-	if (node.type === 'Identifier' && typeof node.name === 'string') return node.name;
-	if (node.type === 'MemberExpression' && node.computed !== true) return esName(node.property);
-	return null;
-};
+const ES_WRAPPERS = new Set(['TSAsExpression', 'TSNonNullExpression', 'TSSatisfiesExpression', 'TSTypeAssertion', 'ChainExpression']);
+
+const esUnwrap = (node: unknown): unknown =>
+	isEsNode(node) && ES_WRAPPERS.has(node.type) ? esUnwrap(node.expression) : node;
 
 const esString = (node: unknown): string | null =>
 	isEsNode(node) && node.type === 'Literal' && typeof node.value === 'string' ? node.value : null;
 
+const esName = (raw: unknown): string | null => {
+	const node = esUnwrap(raw);
+	if (!isEsNode(node)) return null;
+	if (node.type === 'Identifier' && typeof node.name === 'string') return node.name;
+	if (node.type === 'MemberExpression') return node.computed === true ? esString(node.property) : esName(node.property);
+	return null;
+};
+
+// AST 의 모든 마디를 한 번씩
+const eachEsNode = (root: unknown, visit: (node: EsNode) => void): void => {
+	const seen = new Set<unknown>();
+	const go = (value: unknown): void => {
+		if (typeof value !== 'object' || value === null || seen.has(value)) return;
+		seen.add(value);
+		if (Array.isArray(value)) {
+			for (const item of value) go(item);
+			return;
+		}
+		if (isEsNode(value)) visit(value);
+		for (const child of Object.values(value)) go(child);
+	};
+	go(root);
+};
+
 const scanSvelteAst = (root: unknown): string[] => {
 	const found: string[] = [];
+	const aliases = learnAliases((known) => {
+		let changed = false;
+		eachEsNode(root, (node) => {
+			if (node.type === 'VariableDeclarator' && isEsNode(node.id) && node.init !== undefined && node.init !== null) {
+				if (node.id.type === 'Identifier' && typeof node.id.name === 'string') {
+					changed = addAlias(known, node.id.name, objectOf(known, esName(node.init))) || changed;
+				} else if (node.id.type === 'ObjectPattern' && Array.isArray(node.id.properties)) {
+					for (const property of node.id.properties) {
+						if (!isEsNode(property) || property.type !== 'Property') continue;
+						const key = esName(property.key);
+						const name = esName(property.value);
+						if (key !== null && name !== null) changed = addAlias(known, name, key) || changed;
+					}
+				}
+			}
+			if (node.type === 'AssignmentExpression' && node.operator === '=' && isEsNode(node.left)) {
+				const name = node.left.type === 'Identifier' ? esName(node.left) : null;
+				if (name !== null) changed = addAlias(known, name, objectOf(known, esName(node.right))) || changed;
+			}
+		});
+		return changed;
+	});
+	const objectName = (node: unknown): string | null => objectOf(aliases, esName(node));
+
 	const seen = new Set<unknown>();
 	const visit = (value: unknown, parent: EsNode | null, grand: EsNode | null, key: string): void => {
 		if (typeof value !== 'object' || value === null || seen.has(value)) return;
@@ -244,11 +356,11 @@ const scanSvelteAst = (root: unknown): string[] => {
 		if (node.type === 'MemberExpression') {
 			const member = node.computed === true ? esString(node.property) : esName(node.property);
 			if (member !== null && node.computed === true && FORBIDDEN_GLOBALS.has(member)) found.push(member);
-			const api = memberApi(esName(node.object), member);
+			const api = memberApi(objectName(node.object), member);
 			if (api !== null) found.push(api);
 		}
 		if (node.type === 'VariableDeclarator' && isEsNode(node.id) && node.id.type === 'ObjectPattern') {
-			const object = esName(node.init);
+			const object = objectName(node.init);
 			const properties = Array.isArray(node.id.properties) ? node.id.properties : [];
 			for (const property of properties) {
 				const api = isEsNode(property) && property.type === 'Property' ? memberApi(object, esName(property.key)) : null;
@@ -269,6 +381,38 @@ const scanSvelteAst = (root: unknown): string[] => {
 	return found;
 };
 
+type Compilers = { ts: typeof Ts; parse: (typeof import('svelte/compiler'))['parse'] };
+let compilers: Promise<Compilers> | null = null;
+
+// 쓸 때 한 번 불러온다
+const loadCompilers = (): Promise<Compilers> => {
+	compilers ??= (async () => ({
+		ts: (await import('typescript')).default,
+		parse: (await import('svelte/compiler')).parse
+	}))();
+	return compilers;
+};
+
+/** 코드 파일 하나에서 찾은 금지 API 의 이름(겹침 없이). Svelte 파일을 읽지 못하면 그 까닭이다. */
+export type FileScan = { apis: string[] } | { unreadable: string };
+
+export async function scanCodeFile(file: string, text: string): Promise<FileScan> {
+	const { ts, parse } = await loadCompilers();
+	let found: string[];
+	if (file.endsWith('.svelte')) {
+		let ast: unknown;
+		try {
+			ast = parse(text, { modern: true, filename: file });
+		} catch (error) {
+			return { unreadable: error instanceof Error ? error.message : String(error) };
+		}
+		found = scanSvelteAst(ast);
+	} else {
+		found = scanTs(ts, text, file);
+	}
+	return { apis: [...new Set(found)] };
+}
+
 // 뿌리 아래 장면 코드 파일. 장면끼리 함께 쓰는 폴더(_shared 등)도 본다.
 const sceneCodeFiles = async (root: string): Promise<string[]> => {
 	const all: string[] = [];
@@ -276,7 +420,7 @@ const sceneCodeFiles = async (root: string): Promise<string[]> => {
 	return all.filter((rel) => {
 		const parts = rel.split('/');
 		if (parts.length < 2 || parts.some((p) => p.startsWith('.') || p === 'node_modules')) return false;
-		return SCRIPT_FILE.test(rel) || rel.endsWith('.svelte');
+		return CODE_FILE.test(rel);
 	});
 };
 
@@ -284,34 +428,21 @@ const sceneCodeFiles = async (root: string): Promise<string[]> => {
  * 두 장면 뿌리의 코드 파일에서 금지한 API 를 찾는다. 장면 폴더가 직접 부르는 것, 별칭으로 부르는 것,
  * window.·globalThis. 를 거쳐 부르는 것을 본다. import한 패키지의 안쪽은 장면 계약 검사(픽셀 대조)가 맡는다.
  * Svelte 파일을 읽지 못하면 그 글을 돌려준다(컴파일 실패로 알린다).
+ * 빌드 중에도 묶이는 장면 파일마다 같은 검사를 다시 한다(resolve-plugin). 이 훑기는 거절을 한 번에 모두 알리려는 것이다.
  */
 export async function findForbiddenApis(roots: string[]): Promise<{ rejections: ForbiddenApi[]; unreadable: string[] }> {
-	const ts = (await import('typescript')).default;
-	const { parse } = await import('svelte/compiler');
 	const rejections: ForbiddenApi[] = [];
 	const unreadable: string[] = [];
 	for (const root of roots) {
 		for (const rel of await sceneCodeFiles(root)) {
-			const text = await readFile(join(root, rel), 'utf8');
-			let found: Finding[];
-			if (rel.endsWith('.svelte')) {
-				let ast: unknown;
-				try {
-					ast = parse(text, { modern: true, filename: rel });
-				} catch (error) {
-					unreadable.push(`${rel}: ${error instanceof Error ? error.message : String(error)}`);
-					continue;
-				}
-				found = scanSvelteAst(ast).map((api) => ({ file: rel, api }));
-			} else {
-				found = scanTs(ts, text, rel).map((api) => ({ file: rel, api }));
+			const scanned = await scanCodeFile(rel, await readFile(join(root, rel), 'utf8'));
+			if ('unreadable' in scanned) {
+				unreadable.push(`${rel}: ${scanned.unreadable}`);
+				continue;
 			}
 			const scene = rel.split('/')[0] ?? rel;
-			const reported = new Set<string>();
-			for (const f of found) {
-				if (reported.has(f.api)) continue;
-				reported.add(f.api);
-				rejections.push(new ForbiddenApi(SceneName.of(scene), SourcePath.of(f.file), ApiName.of(f.api)));
+			for (const api of scanned.apis) {
+				rejections.push(new ForbiddenApi(SceneName.of(scene), SourcePath.of(rel), ApiName.of(api)));
 			}
 		}
 	}

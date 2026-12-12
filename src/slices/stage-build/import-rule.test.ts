@@ -9,7 +9,7 @@ import {
 	SceneImporter
 } from './build.model.ts';
 import { FsPath, ImportSpec, SceneName } from './generation.values.ts';
-import { judgeTarget, routeImport } from './import-rule.decide.ts';
+import { judgePackageTarget, judgeTarget, routeImport } from './import-rule.decide.ts';
 
 const path = (raw: string): FsPath => {
 	const parsed = FsPath.parse(raw);
@@ -17,13 +17,20 @@ const path = (raw: string): FsPath => {
 	return parsed;
 };
 
-const hub = new HubPlaces(path('/hub'), path('/hub/src'));
-const content = new SceneImporter(SceneName.of('lerp-card'), path('/content/scenes'), path('/content'));
-const hubScene = new SceneImporter(SceneName.of('title'), path('/hub/src/scenes'), path('/hub'));
+const hub = new HubPlaces(path('/hub'), path('/hub/src'), path('/hub/node_modules'), path('/hub/src/scene-kit'));
+const content = new SceneImporter(
+	SceneName.of('lerp-card'),
+	path('/content/scenes'),
+	path('/content'),
+	path('/content/node_modules')
+);
+const hubScene = new SceneImporter(SceneName.of('title'), path('/hub/src/scenes'), path('/hub'), path('/hub/node_modules'));
 
 const route = (spec: string, importer = content) => routeImport(ImportSpec.of(spec), importer, hub);
 const judge = (target: string, spec: string, importer = content) =>
 	judgeTarget(path(target), ImportSpec.of(spec), importer, hub);
+const judgePackage = (target: string, spec: string, importer = content) =>
+	judgePackageTarget(path(target), ImportSpec.of(spec), importer, hub);
 
 describe('routeImport, judgeTarget', () => {
 	it('svelte 와 @presentation-hub/scene-kit 은 허브의 것으로 푼다', () => {
@@ -76,5 +83,39 @@ describe('routeImport, judgeTarget', () => {
 		expect(judge('/hub/src/slices/stage/index.ts', '/hub/src/slices/stage/index.ts')).toBeInstanceOf(HubInternalImport);
 		// 허브 장면이 제 뿌리 안을 부르는 것은 받는다
 		expect(judge('/hub/src/scenes/title/part.ts', './part.ts', hubScene)).toBeInstanceOf(Accepted);
+	});
+
+	it('장면 뿌리 안이어도 . 으로 시작하는 폴더와 node_modules 아래 파일은 ImportOutsideSceneRoot 다', () => {
+		// 세대 id 와 금지 API 검사가 보지 않는 자리다
+		expect(judge('/content/scenes/lerp-card/.lib/t.ts', './.lib/t.ts')).toBeInstanceOf(ImportOutsideSceneRoot);
+		expect(judge('/content/scenes/.shared/t.ts', '../.shared/t.ts')).toBeInstanceOf(ImportOutsideSceneRoot);
+		expect(judge('/content/scenes/lerp-card/node_modules/t.js', './node_modules/t.js')).toBeInstanceOf(
+			ImportOutsideSceneRoot
+		);
+		expect(judge('/content/scenes/lerp-card/.x', './.x')).toBeInstanceOf(ImportOutsideSceneRoot);
+		// 뿌리 위쪽의 마디는 보지 않는다
+		const dotted = new SceneImporter(SceneName.of('a'), path('/x/.cache/scenes'), path('/x/.cache'), path('/x/.cache/node_modules'));
+		expect(judge('/x/.cache/scenes/a/b.ts', './b.ts', dotted)).toBeInstanceOf(Accepted);
+	});
+
+	it('맨 이름이 풀린 실제 경로: 내용 패키지는 그 뿌리의 node_modules 안, 허브 패키지는 허브의 node_modules 나 src/scene-kit 안이어야 한다', () => {
+		expect(judgePackage('/content/node_modules/.pnpm/d3@1/node_modules/d3/index.js', 'd3')).toBeInstanceOf(Accepted);
+		// 부모 폴더의 node_modules 로 올라간 해석은 뿌리 밖이다
+		expect(judgePackage('/node_modules/leaky/index.js', 'leaky')).toBeInstanceOf(ImportOutsideSceneRoot);
+		// 내용 장면이 허브의 의존성을 적지 않고 쓰는 것도 뿌리 밖이다
+		expect(judgePackage('/hub/node_modules/valibot/index.js', 'valibot')).toBeInstanceOf(ImportOutsideSceneRoot);
+		// link: 로 허브 src 안을 가리키면 허브 내부다
+		expect(judgePackage('/hub/src/slices/stage-build/index.server.ts', 'hub-inside/index.server.ts')).toBeInstanceOf(
+			HubInternalImport
+		);
+		// 허브 패키지
+		expect(judgePackage('/hub/node_modules/.pnpm/svelte@5/node_modules/svelte/src/index.js', 'svelte')).toBeInstanceOf(
+			Accepted
+		);
+		expect(judgePackage('/hub/src/scene-kit/index.ts', '@presentation-hub/scene-kit')).toBeInstanceOf(Accepted);
+		expect(judgePackage('/content/node_modules/svelte/src/index.js', 'svelte')).toBeInstanceOf(ImportOutsideSceneRoot);
+		expect(judgePackage('/hub/src/slices/x.ts', '@presentation-hub/scene-kit')).toBeInstanceOf(HubInternalImport);
+		// 허브 장면의 다른 패키지는 허브의 node_modules 안이다
+		expect(judgePackage('/hub/node_modules/valibot/index.js', 'valibot', hubScene)).toBeInstanceOf(Accepted);
 	});
 });

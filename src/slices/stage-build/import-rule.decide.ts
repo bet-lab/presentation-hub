@@ -29,14 +29,37 @@ export function routeImport(
 	return new ResolveAsPath();
 }
 
-/** 상대·절대 경로가 풀린 실제 경로. 그 장면 뿌리 안이어야 한다. */
+/**
+ * 상대·절대 경로가 풀린 실제 경로. 그 장면 뿌리 안이어야 한다.
+ * 뿌리 안이어도 . 으로 시작하는 폴더나 node_modules 아래는 받지 않는다. 세대 id 와 금지 API 검사가 보지 않는 자리라서,
+ * 받으면 검사하지 않은 코드가 묶이고 고쳐도 앞 세대가 그대로 쓰인다.
+ */
 export function judgeTarget(
 	target: FsPath,
 	spec: ImportSpec,
 	importer: SceneImporter,
 	hub: HubPlaces
 ): Accepted | ImportOutsideSceneRoot | HubInternalImport {
-	if (target.isInside(importer.sceneRoot)) return new Accepted();
+	if (target.isInside(importer.sceneRoot)) {
+		return target.isSkippedBelow(importer.sceneRoot) ? new ImportOutsideSceneRoot(importer.scene, spec) : new Accepted();
+	}
+	if (target.isInside(hub.src)) return new HubInternalImport(importer.scene, spec);
+	return new ImportOutsideSceneRoot(importer.scene, spec);
+}
+
+/**
+ * 맨 이름이 풀린 실제 경로. Node 의 해석은 부모 폴더의 node_modules 로 올라가고 link: 의존성은 아무 데나 가리킬 수 있어,
+ * 적힌 이름만으로는 그 장면 뿌리의 의존성인지 알 수 없다(설계 7.2절 규칙 2).
+ * 허브 패키지는 허브의 설치나 scene-kit 폴더 안, 그 밖의 패키지는 그 장면 뿌리의 설치 안이어야 한다.
+ */
+export function judgePackageTarget(
+	target: FsPath,
+	spec: ImportSpec,
+	importer: SceneImporter,
+	hub: HubPlaces
+): Accepted | ImportOutsideSceneRoot | HubInternalImport {
+	const places = spec.isHubPackage() ? [hub.install, hub.sceneKit] : [importer.install];
+	if (places.some((place) => target.isInside(place))) return new Accepted();
 	if (target.isInside(hub.src)) return new HubInternalImport(importer.scene, spec);
 	return new ImportOutsideSceneRoot(importer.scene, spec);
 }
