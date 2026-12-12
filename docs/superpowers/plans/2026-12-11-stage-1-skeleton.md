@@ -10,7 +10,7 @@
 
 **Spec:** `docs/superpowers/specs/2026-12-11-presentation-hub-design.md` 의 18절 1단계. 구조는 5.2절·6.3절·7절·9.1절·10.1절, 검사는 17절이다. 단계 전체의 순서는 `docs/superpowers/plans/2026-12-11-presentation-hub-roadmap.md` 에 있다.
 
-**승인 근거:** 설계 문서의 '승인' 절(재설계의 고침, 2026-12-12). 이 계획은 2026-12-12에 다시 썼다. 재설계보다 먼저 쓴 옛 판과 그 초안 구현(PR #3, 브랜치 `feat/stage-1-skeleton`)은 머지하지 않는다. 작업마다 '옮길 원본'에 적은 PR #3의 파일을 새 구조로 옮겨 쓴다. 원본은 `git show origin/feat/stage-1-skeleton:<경로>` 로 읽는다.
+**승인 근거:** 설계 문서의 '승인' 절(재설계의 고침, 2026-12-12). 이 계획은 2026-12-12에 다시 썼다. 재설계보다 먼저 쓴 옛 판과 그 초안 구현(PR #3, 브랜치 `feat/stage-1-skeleton`)은 머지하지 않는다. PR #3의 코드는 참고 자료다. 작업마다 '참고할 원본'에 같은 일을 하던 파일을 적었다. 옮겨 쓸지 새로 쓸지는 짓는 쪽이 파일마다 정한다. 원본은 `git show origin/feat/stage-1-skeleton:<경로>` 로 읽는다.
 
 ## 넘겨받는 사람에게
 
@@ -21,6 +21,7 @@
 - **바꿔도 되는 것.** 「계획에서 정한 것」의 값, 파일 이름과 쪼갬, 함수 시그니처, 작업의 차례다. 지으면서 더 나은 길이 보이면 바꾸고, 바꾼 것을 그 PR의 설명과 이 표에 적는다.
 - **합격 기준.** 「1단계를 마치는 기준」과 Handbook의 「1단계 관문」이다. 작업마다의 시험 목록은 그 기준에 닿는 한 가지 길이다.
 - **시작하는 곳.** `main` 에서 새 브랜치를 딴다. PR #3의 브랜치 위에 쌓지 않는다.
+- **PR #3의 코드.** 살려야 하는 것이 아니다. 그대로 쓸 만한 것은 실제 Safari 시험의 하네스(`tests/safari/`), 굽기의 글 가리기와 매체 계획, 발표자 연결의 판정과 시험 목록이다. 개발 서버에 맞춘 Vite 플러그인(`vite/scenes/`)은 새 빌더와 구조가 달라 옮길 것이 적다.
 
 ## Handbook에서 이어받는 것
 
@@ -164,7 +165,7 @@ AGENTS.md
 - Create: `.github/workflows/ci.yml`, `.github/dependabot.yml`
 - Test: `tests/integration/package-policy.test.ts`, `tests/e2e/home.spec.ts`
 
-옮길 원본: PR #3의 `package.json`, `playwright.config.ts`, `.github/`, `tests/unit/package-policy.test.ts`, `tests/e2e/home.spec.ts`.
+참고할 원본: PR #3의 `package.json`, `playwright.config.ts`, `.github/`, `tests/unit/package-policy.test.ts`, `tests/e2e/home.spec.ts`.
 
 **Interfaces:**
 - Produces: `package.json` 의 스크립트. 뒤 작업이 이 이름으로 부른다.
@@ -301,7 +302,7 @@ git add -A && git commit -m "test: 슬라이스 구조와 타입 규칙의 아�
 - Modify: `package.json`(의존성에 `@presentation-hub/scene-kit: workspace:*`), `pnpm-workspace.yaml`
 - Test: `src/scene-kit/define.test.ts`, `src/scene-kit/svelte-scene.test.ts`, `src/scene-kit/media.test.ts`
 
-옮길 원본: PR #3의 `src/lib/scene-kit/{define,fields,media,types}.ts`, `src/scenes/title/`, `tests/unit/define-scene.test.ts`.
+참고할 원본: PR #3의 `src/lib/scene-kit/{define,fields,media,types}.ts`, `src/scenes/title/`, `tests/unit/define-scene.test.ts`.
 
 **Interfaces:**
 - Produces:
@@ -384,7 +385,7 @@ git add -A && git commit -m "feat: 장면 계약과 scene-kit 최소판을 더�
 - Create: `tests/fixtures/content/…`(`scenes/sample-card/`), `tests/helpers/content.ts`
 - Test: `src/slices/scene-catalog/{scene-id,collect,catalog}.test.ts`, `tests/integration/scene-scan.test.ts`, `tests/integration/settings.test.ts`
 
-옮길 원본: PR #3의 `vite/scenes/collect.ts`, `vite/content.ts`, `vite/scenes/real-path.ts`, `tests/unit/{collect-scenes,content-paths}.test.ts`, `tests/helpers/content.ts`, `examples/content/`.
+참고할 원본: PR #3의 `vite/scenes/collect.ts`, `vite/content.ts`, `vite/scenes/real-path.ts`, `tests/unit/{collect-scenes,content-paths}.test.ts`, `tests/helpers/content.ts`, `examples/content/`.
 
 **Interfaces:**
 - Produces:
@@ -462,7 +463,7 @@ git add -A && git commit -m "feat: 두 장면 뿌리를 훑어 장면 목록을 
 - Create: `tests/fixtures/content/{package.json,pnpm-lock.yaml,scenes/lerp-card/,scenes/raw-canvas/}`
 - Test: `src/slices/stage-build/{import-rule,generation}.test.ts`, `tests/integration/{build-generation,build-rejections,builder-process}.test.ts`
 
-옮길 원본: PR #3의 `vite/scenes/{plugin,module-kind,real-path,css,asset-ref}.ts`, `vite/svelte-options.ts`, `tests/integration/scene-resolve.test.ts`, `tests/unit/scene-plugin-hooks.test.ts`.
+참고할 원본: PR #3의 `vite/scenes/{plugin,module-kind,real-path,css,asset-ref}.ts`, `vite/svelte-options.ts`, `tests/integration/scene-resolve.test.ts`, `tests/unit/scene-plugin-hooks.test.ts`.
 
 **Interfaces:**
 - Consumes: 작업 4의 `SceneListJson`. `ports.ts` 의 `ListScenes = () => Promise<ScanResult 와 같은 JSON 꼴>` 로 받는다.
@@ -570,7 +571,7 @@ git add -A && git commit -m "feat: 플레이어와 장면을 세대로 묶는 �
 - Create: `tests/helpers/hub.ts`
 - Test: `src/slices/stage/{fit,message}.test.ts`, `tests/integration/watch.test.ts`, `tests/e2e/scene-list.spec.ts`, `tests/e2e/scene-watch.spec.ts`
 
-옮길 원본: PR #3의 `src/lib/engine/SceneView.svelte`(배율 계산), `tests/helpers/hub.ts`, `tests/integration/scene-watch.test.ts`, `tests/e2e/scene-list.spec.ts`.
+참고할 원본: PR #3의 `src/lib/engine/SceneView.svelte`(배율 계산), `tests/helpers/hub.ts`, `tests/integration/scene-watch.test.ts`, `tests/e2e/scene-list.spec.ts`.
 
 **Interfaces:**
 - Consumes: 작업 4의 `scanScenes`, 작업 5의 `runBuilderProcess`·`ManifestJson`.
@@ -655,7 +656,7 @@ git add -A && git commit -m "feat: 감시 빌드가 만든 세대를 플레이�
 - Create: `tests/fixtures/content/media/{meta,objects}/…`, `scripts/fixtures/make-probe-media.sh`
 - Test: `src/slices/bake/{media-plan,html}.test.ts`, `tests/integration/bake.test.ts`
 
-옮길 원본: PR #3의 `scripts/bake/{assemble,build,media-plan,video-as}.ts`, `tests/unit/{bake-escape,media-plan}.test.ts`, `tests/integration/bake.test.ts`, `tests/helpers/bake-probe.ts`, `scripts/fixtures/make-probe-media.sh`.
+참고할 원본: PR #3의 `scripts/bake/{assemble,build,media-plan,video-as}.ts`, `tests/unit/{bake-escape,media-plan}.test.ts`, `tests/integration/bake.test.ts`, `tests/helpers/bake-probe.ts`, `scripts/fixtures/make-probe-media.sh`.
 
 **Interfaces:**
 - Consumes: 작업 5의 `buildSingleFile`. `ports.ts` 가 함수 타입으로 받는다.
@@ -737,7 +738,7 @@ git add -A && git commit -m "feat: 실행 코드를 모두 품은 HTML로 굽는
 - Create: `src/slices/presenter-link/{session.values.ts,command.model.ts,message.model.ts,gate.decide.ts,link.wire.ts,port-transport.client.ts,opener.client.ts,index.ts}`
 - Test: `src/slices/presenter-link/{session,gate,link,opener,port-transport}.test.ts`
 
-옮길 원본: PR #3의 `src/lib/engine/presenter-link/{hash,token,protocol,gate,opener,keys}.ts` 와 `tests/unit/presenter-link/*.test.ts`. 원본의 `kind` 필드 union은 경우별 클래스로, 문자열·숫자는 값 클래스로 바꾼다.
+참고할 원본: PR #3의 `src/lib/engine/presenter-link/{hash,token,protocol,gate,opener,keys}.ts` 와 `tests/unit/presenter-link/*.test.ts`. 원본의 `kind` 필드 union은 경우별 클래스로, 문자열·숫자는 값 클래스로 바꾼다.
 
 **Interfaces:**
 - Produces:
@@ -827,7 +828,7 @@ git add -A && git commit -m "feat: 발표 화면과 발표자 보기를 잇는 �
 - Create: `tests/helpers/{color.ts,png.ts}`, `docs/checks/inline-video.md`
 - Test: `tests/e2e/offline.spec.ts`
 
-옮길 원본: PR #3의 `tests/fixtures/probe-shell/*`, `tests/fixtures/content/scenes/probe-media/`, `tests/e2e/offline.spec.ts`, `tests/helpers/{color,png}.ts`.
+참고할 원본: PR #3의 `tests/fixtures/probe-shell/*`, `tests/fixtures/content/scenes/probe-media/`, `tests/e2e/offline.spec.ts`, `tests/helpers/{color,png}.ts`.
 
 **Interfaces:**
 - Consumes: 작업 6의 `mountSceneModule`·`useMediaResolver`·`bakedMediaResolver`, 작업 7의 `bakeProbe`, 작업 8의 `startStageLink`·`startPresenterLink`.
@@ -897,7 +898,7 @@ git add -A && git commit -m "test: 오프라인 발표의 최소판을 두 엔�
 - Create: `docs/checks/safari-manual.md`
 - Modify: `docs/checks/inline-video.md`
 
-옮길 원본: PR #3의 `tests/safari/*`, `tests/unit/{static-server,webdriver-limits,screen-color}.test.ts`.
+참고할 원본: PR #3의 `tests/safari/*`, `tests/unit/{static-server,webdriver-limits,screen-color}.test.ts`.
 
 **Interfaces:**
 - Consumes: 작업 7의 `bakeProbe`, 작업 9의 표식.
