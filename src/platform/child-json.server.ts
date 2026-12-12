@@ -14,16 +14,51 @@ export type ChildJsonRequest = {
 	/** 멈추라는 신호가 오면 자식을 끝내고, 자식이 끝난 뒤 실패로 돌려준다 */
 	signal?: AbortSignal;
 	/**
-	 * 자식을 제 프로세스 그룹에서 띄우고, 끝낼 때 그룹째 끝낸다(POSIX). 자식이 띄운 프로세스(설치의 pnpm 등)도 함께 끝난다.
-	 * 윈도에서는 자식 하나만 끝낸다
+	 * 자식을 제 프로세스 그룹에서 띄운다(POSIX). 자식이 어떻게 끝나든(정상, 실패, 신호, 끝내기) 그 그룹에 남은 프로세스
+	 * (설치의 pnpm 등 자식이 띄운 것)를 끝내고, 그룹이 빈 뒤에 돌려준다. 윈도에서는 자식 하나만 끝낸다
 	 */
 	ownGroup?: boolean;
 };
 
 // 실패의 까닭에 싣는 자식 표준 오류의 끝부분
 const STDERR_TAIL = 4000;
+// 끝낸 그룹을 운영체제가 다 거두기를 기다리는 한도와 다시 보는 간격
+const GROUP_GONE_MS = 5000;
+const GROUP_POLL_MS = 10;
 
 const isGone = (error: unknown): boolean => error instanceof Error && 'code' in error && error.code === 'ESRCH';
+const sleep = (ms: number): Promise<void> => new Promise((r) => setTimeout(r, ms));
+
+/** 그룹에 남은 프로세스를 끝낸다. 그룹이 이미 비었으면(ESRCH) 할 일이 없다. 끝낼 것이 있었으면 true */
+const killGroup = (pid: number): boolean => {
+	try {
+		process.kill(-pid, 'SIGKILL');
+		return true;
+	} catch (error) {
+		if (!isGone(error)) console.error('프로세스 그룹을 끝내지 못했다', error);
+		return false;
+	}
+};
+
+/** 그룹이 빌 때까지 기다린다. 신호를 보낼 수 없으면(ESRCH) 빈 것이다 */
+const groupGone = async (pid: number): Promise<void> => {
+	const deadline = Date.now() + GROUP_GONE_MS;
+	for (;;) {
+		try {
+			process.kill(-pid, 0);
+		} catch (error) {
+			if (isGone(error)) return;
+			console.error('프로세스 그룹이 비었는지 알 수 없다', error);
+			return;
+		}
+		if (Date.now() > deadline) {
+			console.error(`프로세스 그룹이 ${GROUP_GONE_MS}ms 안에 비지 않았다: ${pid}`);
+			return;
+		}
+		killGroup(pid);
+		await sleep(GROUP_POLL_MS);
+	}
+};
 
 export function runJsonChild(req: ChildJsonRequest): Promise<ChildJsonResult> {
 	return new Promise((resolve) => {
@@ -46,22 +81,24 @@ export function runJsonChild(req: ChildJsonRequest): Promise<ChildJsonResult> {
 		const child = spawn(req.command, req.args, { cwd: req.cwd, stdio: ['pipe', 'pipe', 'pipe'], detached: group });
 		const kill = (): void => {
 			const pid = child.pid;
-			if (group && pid !== undefined) {
-				try {
-					process.kill(-pid, 'SIGKILL');
-					return;
-				} catch (error) {
-					// 그룹이 이미 없으면(ESRCH) 자식 하나만 끝낸다. 다른 까닭이면 적어 두고 같이 자식 하나를 끝낸다
-					if (!isGone(error)) console.error('프로세스 그룹을 끝내지 못했다', error);
-				}
-			}
+			// 그룹이 이미 없으면 자식 하나만 끝낸다
+			if (group && pid !== undefined && killGroup(pid)) return;
 			child.kill('SIGKILL');
 		};
+		// 자식이 끝나면(exit) 그룹에 남은 것을 끝내고 그룹이 비기를 기다린다. 돌려주는 일은 모두 이것이 끝난 뒤다
+		let groupEnded: Promise<void> | null = null;
+		const endGroup = async (): Promise<void> => {
+			const pid = child.pid;
+			if (!group || pid === undefined) return;
+			killGroup(pid);
+			await groupGone(pid);
+		};
+
 		// 멈춘 자식은 끝낸다. 까닭을 적어 두고, 자식이 끝났다는 알림(exit)이 오면 그 까닭으로 돌려준다.
-		// 늦게 온 답은 버린다
+		// 늦게 온 답은 버린다. 자식이 이미 끝났으면 끝낼 것이 없다
 		let stopped: string | null = null;
 		const stop = (reason: string): void => {
-			if (stopped !== null || settled) return;
+			if (stopped !== null || settled || groupEnded !== null) return;
 			stopped = reason;
 			kill();
 		};
@@ -70,7 +107,9 @@ export function runJsonChild(req: ChildJsonRequest): Promise<ChildJsonResult> {
 		if (req.signal?.aborted === true) abort();
 		else req.signal?.addEventListener('abort', abort, { once: true });
 		child.on('exit', () => {
-			if (stopped !== null) fail(stopped);
+			groupEnded = endGroup();
+			const reason = stopped;
+			if (reason !== null) void groupEnded.then(() => fail(reason));
 		});
 
 		let stdout = '';
@@ -86,7 +125,7 @@ export function runJsonChild(req: ChildJsonRequest): Promise<ChildJsonResult> {
 		child.on('error', (error) => {
 			if (child.pid === undefined) fail(`프로세스를 띄우지 못했다: ${error.message}`);
 		});
-		child.on('close', (code, signal) => {
+		const finish = (code: number | null, signal: NodeJS.Signals | null): void => {
 			if (stopped !== null) {
 				fail(stopped);
 				return;
@@ -105,6 +144,10 @@ export function runJsonChild(req: ChildJsonRequest): Promise<ChildJsonResult> {
 			} catch {
 				fail('프로세스의 표준 출력을 JSON 으로 읽지 못했다');
 			}
+		};
+		// close 는 exit 뒤에 온다. 그룹이 빈 뒤에 답을 읽어 돌려준다
+		child.on('close', (code, signal) => {
+			void (groupEnded ?? Promise.resolve()).then(() => finish(code, signal));
 		});
 
 		// 자식이 요청을 읽기 전에 죽으면 쓰기가 EPIPE 로 실패한다. 그 실패는 close 가 알린다

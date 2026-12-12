@@ -1,6 +1,6 @@
 import { spawn } from 'node:child_process';
 import { existsSync } from 'node:fs';
-import { mkdir, writeFile } from 'node:fs/promises';
+import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { afterAll, describe, expect, it } from 'vitest';
 import { scanScenes } from '../../src/slices/scene-catalog/index.server.ts';
@@ -19,6 +19,16 @@ const newCache = async (): Promise<string> => {
 	const tmp = await tempDir('ph-cache-');
 	cleanups.push(tmp.cleanup);
 	return tmp.dir;
+};
+
+/** 프로세스에 신호 0 을 보낸 결과. 보낼 수 있으면 'sent', 아니면 오류 코드 */
+const probe = (pid: number): string => {
+	try {
+		process.kill(pid, 0);
+		return 'sent';
+	} catch (error) {
+		return error instanceof Error && 'code' in error ? String(error.code) : 'unknown';
+	}
 };
 
 const sceneTs = (id: string): string =>
@@ -115,6 +125,45 @@ describe('빌더 프로세스', () => {
 		expect(result).toMatchObject({ ok: false, errors: [{ rule: 'compile-failed' }] });
 		expect(Date.now() - started).toBeLessThan(10_000);
 	});
+
+	// 빌더가 제 그룹에 자식(설치처럼)을 띄워 둔 채 스스로 끝난다. 끝나는 방식은 종료 코드 3 과 답을 쓴 뒤의 정상 종료다
+	for (const exit of [
+		{ name: '종료 코드 3 으로', code: 3, reply: '' },
+		{ name: '답을 쓰고 정상으로', code: 0, reply: '{"ok":false,"errors":[]}' }
+	]) {
+		it(`빌더가 띄운 자식이 도는 채로 빌더가 ${exit.name} 끝나도, 돌려받을 때 그 자식은 이미 끝났다`, async () => {
+			const tmp = await tempDir('ph-orphan-');
+			cleanups.push(tmp.cleanup);
+			const pidFile = join(tmp.dir, 'grandchild.pid');
+			const builder = join(tmp.dir, 'builder.mjs');
+			await writeFile(
+				builder,
+				[
+					"import { spawn } from 'node:child_process';",
+					"import { writeFileSync } from 'node:fs';",
+					"const child = spawn(process.execPath, ['-e', 'setInterval(() => {}, 1000)'], { stdio: 'ignore' });",
+					`writeFileSync(${JSON.stringify(pidFile)}, String(child.pid));`,
+					`process.stdout.write(${JSON.stringify(exit.reply === '' ? '' : `${exit.reply}\n`)}, () => process.exit(${exit.code}));`,
+					''
+				].join('\n')
+			);
+			let grandchild = 0;
+			try {
+				const result = await runBuilderProcess(
+					{ hubRoot: HUB, contentRoot: tmp.dir, cacheDir: tmp.dir },
+					{ builderJs: builder, timeoutMs: LIMIT }
+				);
+				grandchild = Number(await readFile(pidFile, 'utf8'));
+				expect(grandchild).toBeGreaterThan(0);
+				expect(result.ok).toBe(false);
+				// 끝나고 거둔 프로세스에는 신호를 보낼 수 없다(ESRCH)
+				expect(probe(grandchild)).toBe('ESRCH');
+			} finally {
+				// 시험이 실패해도 띄운 자식이 남지 않게, 적힌 pid 하나만 끝낸다
+				if (grandchild > 0 && probe(grandchild) === 'sent') process.kill(grandchild, 'SIGKILL');
+			}
+		});
+	}
 
 	it('빌더 프로세스가 죽어도 부른 쪽은 던지지 않고 ok: false 를 받는다', async () => {
 		const tmp = await tempDir('ph-crash-');
