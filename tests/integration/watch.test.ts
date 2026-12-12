@@ -1,0 +1,362 @@
+import { cp, mkdir, readFile, rename, rm, symlink, writeFile } from 'node:fs/promises';
+import { join } from 'node:path';
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { createGenerations, type BuildEventJson } from '../../src/slices/stage-build/index.server.ts';
+import { BUILDER, fakeHub, HUB, tempDir } from '../helpers/build.ts';
+import { copyFixtureContent } from '../helpers/content.ts';
+
+// 서버 없이 감시와 빌드만 본다. 내용은 리포 밖 복사본이고, 세대 캐시도 시험마다 새 임시 폴더다.
+
+type Generations = ReturnType<typeof createGenerations>;
+type Watch = {
+	gens: Generations;
+	events: BuildEventJson[];
+	/** 지금까지 온 알림의 수. 바꾸기 전에 적어 두고, 그 뒤에 온 알림만 본다 */
+	mark(): number;
+	/** from 뒤에 온 알림 가운데 조건에 맞는 첫 알림 */
+	next(from: number, match?: (e: BuildEventJson) => boolean): Promise<BuildEventJson>;
+	/** 알림이 quietMs 동안 오지 않을 때까지 기다린다 */
+	quiet(quietMs?: number): Promise<void>;
+	close(): Promise<void>;
+};
+
+const WAIT_MS = 45_000;
+const sleep = (ms: number): Promise<void> => new Promise((r) => setTimeout(r, ms));
+
+async function watch(o: { contentRoot: string; hubRoot?: string }): Promise<Watch> {
+	const cache = await tempDir('ph-watch-cache-');
+	const events: BuildEventJson[] = [];
+	const gens = createGenerations({
+		settings: { hubRoot: o.hubRoot ?? HUB, contentRoot: o.contentRoot, cacheDir: cache.dir },
+		builderJs: BUILDER,
+		onBuild: (event) => events.push(event)
+	});
+	const next = async (from: number, match: (e: BuildEventJson) => boolean = () => true): Promise<BuildEventJson> => {
+		const deadline = Date.now() + WAIT_MS;
+		for (;;) {
+			const found = events.slice(from).find(match);
+			if (found !== undefined) return found;
+			if (Date.now() > deadline) throw new Error(`알림을 기다리다 시간이 지났다: ${JSON.stringify(events.slice(from))}`);
+			await sleep(50);
+		}
+	};
+	const quiet = async (quietMs = 1500): Promise<void> => {
+		let seen = events.length;
+		let since = Date.now();
+		while (Date.now() - since < quietMs) {
+			await sleep(50);
+			if (events.length !== seen) {
+				seen = events.length;
+				since = Date.now();
+			}
+		}
+	};
+	return {
+		gens,
+		events,
+		mark: () => events.length,
+		next,
+		quiet,
+		close: async () => {
+			await gens.close();
+			await cache.cleanup();
+		}
+	};
+}
+
+const okId = (event: BuildEventJson): string => {
+	if (!event.ok) throw new Error(`빌드가 거절됐다: ${JSON.stringify(event.errors)}`);
+	return event.generation;
+};
+
+const currentId = async (gens: Generations): Promise<string | null> =>
+	(await gens.current()).generation?.manifest.id ?? null;
+
+const SAMPLE = 'scenes/sample-card/Scene.svelte';
+
+describe('감시 빌드', () => {
+	let content: { root: string; cleanup(): Promise<void> };
+	let w: Watch;
+	let first: string;
+
+	beforeAll(async () => {
+		content = await copyFixtureContent();
+		w = await watch({ contentRoot: content.root });
+		const current = await w.gens.current();
+		first = current.generation?.manifest.id ?? '';
+		expect(current.lastBuild).toEqual({ ok: true, generation: first });
+		await w.quiet();
+	}, 120_000);
+
+	afterAll(async () => {
+		await w?.close();
+		await content?.cleanup();
+	});
+
+	const file = (rel: string): string => join(content.root, rel);
+
+	it('장면 파일을 고치면 onBuild 가 ok:true 와 새 세대 id 로 한 번 불린다', async () => {
+		const before = await currentId(w.gens);
+		const mark = w.mark();
+		const original = await readFile(file(SAMPLE), 'utf8');
+		await writeFile(file(SAMPLE), original.replace('<h2>{title}</h2>', '<h2>고침 {title}</h2>'));
+		const event = await w.next(mark);
+		expect(event.ok).toBe(true);
+		expect(okId(event)).not.toBe(before);
+		await w.quiet();
+		expect(w.events.slice(mark)).toEqual([event]);
+		expect(await currentId(w.gens)).toBe(okId(event));
+	});
+
+	it('문법이 깨진 장면을 저장하면 onBuild 가 ok:false 로 불리고, current().generation 은 앞 세대 그대로이며 그 파일을 내준다', async () => {
+		const before = await currentId(w.gens);
+		if (before === null) throw new Error('앞 세대가 없다');
+		const mark = w.mark();
+		await writeFile(file(SAMPLE), '<p>깨짐</p>\n</div>\n');
+		const event = await w.next(mark);
+		if (event.ok) throw new Error('깨진 장면이 빌드됐다');
+		expect(event.errors.map((e) => e.rule)).toContain('compile-failed');
+		const text = event.errors.map((e) => e.message).join('\n');
+		// 오류의 태그 글은 그대로이고, 경로는 내용 뿌리 기준이다. 임시 폴더의 절대 경로는 없다
+		expect(text).toContain('</div>');
+		expect(text).toContain('scenes/sample-card/Scene.svelte');
+		expect(JSON.stringify(event)).not.toContain(content.root);
+
+		const current = await w.gens.current();
+		expect(current.generation?.manifest.id).toBe(before);
+		expect(current.lastBuild).toEqual(event);
+		const served = await w.gens.file(before, 'player.html');
+		expect(served.status).toBe(200);
+		expect(await served.text()).toContain('<script');
+	});
+
+	it('고치면 onBuild 가 ok:true 로 다시 불린다', async () => {
+		const mark = w.mark();
+		await writeFile(file(SAMPLE), '<script lang="ts">\n\tlet { props } = $props();\n</script>\n\n<h2>{props.title}</h2>\n');
+		const event = await w.next(mark);
+		expect(event.ok).toBe(true);
+		expect((await w.gens.current()).lastBuild).toEqual(event);
+	});
+
+	it('세대 파일은 세대 폴더 안의 것만 내주고, 밖으로 나가는 경로와 틀린 세대 id 는 404 다', async () => {
+		const id = await currentId(w.gens);
+		if (id === null) throw new Error('세대가 없다');
+		const manifest = await w.gens.file(id, 'manifest.json');
+		expect(manifest.status).toBe(200);
+		expect(manifest.headers.get('content-type')).toMatch(/^application\/json/);
+		const html = await w.gens.file(id, 'player.html');
+		expect(html.headers.get('content-type')).toMatch(/^text\/html/);
+		for (const [gen, path] of [
+			[id, '../manifest.json'],
+			[id, 'scenes/../../x'],
+			[id, '/etc/passwd'],
+			[id, 'missing.js'],
+			[id, ''],
+			[id, 'scenes'],
+			['../generations', 'manifest.json'],
+			['ZZZZ', 'player.html']
+		] as const) {
+			expect((await w.gens.file(gen, path)).status, `${gen} ${path}`).toBe(404);
+		}
+	});
+
+	it('빌드가 도는 동안 온 변화는 끝난 뒤 한 번 더 빌드한다', async () => {
+		const preview = file('scenes/sample-card/preview.json');
+		const mark = w.mark();
+		await writeFile(preview, '{ "title": "첫째" }\n');
+		// 첫 빌드가 시작한 뒤(150ms 를 넘겨) 다시 바꾼다
+		await sleep(600);
+		await writeFile(preview, '{ "title": "둘째" }\n');
+		await w.next(mark, (e) => e.ok);
+		const deadline = Date.now() + WAIT_MS;
+		for (;;) {
+			const scene = (await w.gens.current()).generation?.manifest.scenes['sample-card'];
+			if (JSON.stringify(scene?.preview) === JSON.stringify({ title: '둘째' })) break;
+			if (Date.now() > deadline) throw new Error(`마지막 변화가 빌드되지 않았다: ${JSON.stringify(w.events.slice(mark))}`);
+			await sleep(100);
+		}
+		await w.quiet();
+		expect(w.events.slice(mark).length).toBeGreaterThanOrEqual(2);
+	});
+
+	it('node_modules 안의 변화로는 빌드가 돌지 않는다', async () => {
+		await w.quiet();
+		const mark = w.mark();
+		await writeFile(file('node_modules/ph-watch-probe.txt'), 'x');
+		await mkdir(file('scenes/sample-card/node_modules'), { recursive: true });
+		await writeFile(file('scenes/sample-card/node_modules/probe.txt'), 'x');
+		await writeFile(file('scenes/.ph-hidden.txt'), 'x');
+		await sleep(1500);
+		expect(w.events.slice(mark)).toEqual([]);
+		await rm(file('scenes/sample-card/node_modules'), { recursive: true, force: true });
+		await rm(file('scenes/.ph-hidden.txt'), { force: true });
+		await rm(file('node_modules/ph-watch-probe.txt'), { force: true });
+		await w.quiet();
+	});
+
+	it('내용에 themes 폴더가 없다가 생겨 theme.css 가 들어오면 onBuild 가 새 세대 id 로 불린다', async () => {
+		const saved = await readFile(file('themes/plain/theme.css'), 'utf8');
+		let mark = w.mark();
+		await rm(file('themes'), { recursive: true, force: true });
+		const without = okId(await w.next(mark, (e) => e.ok));
+		await w.quiet();
+
+		mark = w.mark();
+		await mkdir(file('themes/plain'), { recursive: true });
+		await writeFile(file('themes/plain/theme.css'), saved);
+		const event = await w.next(mark, (e) => e.ok && e.generation !== without);
+		expect(okId(event)).not.toBe(without);
+		expect((await w.gens.current()).generation?.manifest.themes).toHaveProperty('plain');
+		await w.quiet();
+	});
+
+	it('themes 폴더를 통째로 지웠다가 다시 만들어도 그때마다 빌드가 돈다', async () => {
+		const saved = join(content.root, '..', `themes-${Date.now()}`);
+		await cp(file('themes'), saved, { recursive: true });
+		const withThemes = await currentId(w.gens);
+		for (let round = 0; round < 2; round++) {
+			let mark = w.mark();
+			await rm(file('themes'), { recursive: true, force: true });
+			const gone = okId(await w.next(mark, (e) => e.ok && e.generation !== withThemes));
+			expect((await w.gens.current()).generation?.manifest.themes).toEqual({});
+			await w.quiet();
+
+			mark = w.mark();
+			await cp(saved, file('themes'), { recursive: true });
+			const back = okId(await w.next(mark, (e) => e.ok && e.generation !== gone));
+			expect(back).toBe(withThemes);
+			await w.quiet();
+		}
+		await rm(saved, { recursive: true, force: true });
+	});
+
+	it('폴더 이름만 바꾸고 scene.ts 의 id 를 그대로 두면 ok:false(scene-id-mismatch) 이고 앞 세대가 남는다', async () => {
+		const before = await currentId(w.gens);
+		let mark = w.mark();
+		await rename(file('scenes/sample-card'), file('scenes/sample-card-moved'));
+		const event = await w.next(mark, (e) => !e.ok);
+		expect(!event.ok && event.errors.map((e) => [e.rule, e.scene])).toContainEqual([
+			'scene-id-mismatch',
+			'sample-card-moved'
+		]);
+		expect(JSON.stringify(event)).not.toContain(content.root);
+		expect(await currentId(w.gens)).toBe(before);
+
+		mark = w.mark();
+		await rename(file('scenes/sample-card-moved'), file('scenes/sample-card'));
+		expect(okId(await w.next(mark, (e) => e.ok))).toBe(before);
+		await w.quiet();
+	});
+
+	it('package.json 을 임시 파일의 이름을 바꾸는 식으로 두 번 저장해도 두 번 다 빌드가 돈다', async () => {
+		const pkg = file('package.json');
+		const original = await readFile(pkg, 'utf8');
+		const saveByRename = async (text: string): Promise<void> => {
+			const tmp = file(`.package.json.${Date.now()}.tmp`);
+			await writeFile(tmp, text);
+			await rename(tmp, pkg);
+		};
+		const before = await currentId(w.gens);
+
+		// 허브가 주는 패키지를 적으면 거절한다
+		let mark = w.mark();
+		const parsed: unknown = JSON.parse(original);
+		const wrong = { ...(typeof parsed === 'object' && parsed !== null ? parsed : {}), devDependencies: { svelte: '5.0.0' } };
+		await saveByRename(`${JSON.stringify(wrong, null, '\t')}\n`);
+		const rejected = await w.next(mark);
+		expect(!rejected.ok && rejected.errors.map((e) => e.rule)).toEqual(['content-declares-hub-package']);
+
+		mark = w.mark();
+		await saveByRename(original);
+		expect(okId(await w.next(mark))).toBe(before);
+		await w.quiet();
+	});
+
+	it('내용 package.json 의 의존성만 잘못 고치면 onBuild 가 ok:false(install-failed) 로 불리고, 되돌리면 ok:true 로 불린다', async () => {
+		const pkg = file('package.json');
+		const original = await readFile(pkg, 'utf8');
+		const before = await currentId(w.gens);
+
+		let mark = w.mark();
+		await writeFile(pkg, original.replace('"d3-interpolate": "3.0.1"', '"d3-interpolate": "3.0.0"'));
+		const failed = await w.next(mark);
+		expect(!failed.ok && failed.errors.map((e) => e.rule)).toEqual(['install-failed']);
+		expect(JSON.stringify(failed)).not.toContain(content.root);
+
+		mark = w.mark();
+		await writeFile(pkg, original);
+		expect(okId(await w.next(mark, (e) => e.ok))).toBe(before);
+		await w.quiet();
+	});
+
+	it('close() 뒤에는 바꿔도 빌드하지 않는다', async () => {
+		const other = await watch({ contentRoot: content.root });
+		await other.gens.current();
+		await other.close();
+		await w.quiet();
+		const mark = other.mark();
+		const shared = w.mark();
+		await writeFile(file('scenes/sample-card/preview.json'), '{ "title": "닫은 뒤" }\n');
+		// 열려 있는 감시는 빌드하고, 닫은 감시는 빌드하지 않는다
+		expect((await w.next(shared)).ok).toBe(true);
+		await w.quiet();
+		expect(other.events.slice(mark)).toEqual([]);
+	});
+});
+
+describe('감시 빌드의 시작과 뿌리', () => {
+	it('처음부터 깨진 내용으로 시작하면 current().generation 이 null 이고 lastBuild 가 ok:false 다', async () => {
+		const content = await copyFixtureContent();
+		await writeFile(join(content.root, SAMPLE), '<p>{</p>\n');
+		const w = await watch({ contentRoot: content.root });
+		try {
+			const current = await w.gens.current();
+			expect(current.generation).toBeNull();
+			expect(current.lastBuild?.ok).toBe(false);
+			expect(JSON.stringify(current)).not.toContain(content.root);
+		} finally {
+			await w.close();
+			await content.cleanup();
+		}
+	});
+
+	it('내용 경로가 복사본을 가리키는 심볼릭 링크여도 감시가 돈다', async () => {
+		const content = await copyFixtureContent();
+		const links = await tempDir('ph-watch-link-');
+		const link = join(links.dir, 'content');
+		await symlink(content.root, link);
+		const w = await watch({ contentRoot: link });
+		try {
+			const first = await currentId(w.gens);
+			await w.quiet();
+			const mark = w.mark();
+			await writeFile(join(link, 'scenes/sample-card/preview.json'), '{ "title": "링크" }\n');
+			const event = await w.next(mark);
+			expect(okId(event)).not.toBe(first);
+		} finally {
+			await w.close();
+			await links.cleanup();
+			await content.cleanup();
+		}
+	});
+
+	it('허브의 테마 파일만 고쳐도 onBuild 가 새 세대 id 로 불린다', async () => {
+		const content = await copyFixtureContent();
+		const hub = await fakeHub({ 'hub-plain': ':root { --ph-hub: 1; }\n' });
+		const w = await watch({ contentRoot: content.root, hubRoot: hub.root });
+		try {
+			const first = await currentId(w.gens);
+			expect(first).not.toBeNull();
+			await w.quiet();
+			const mark = w.mark();
+			await writeFile(join(hub.root, 'src/themes/hub-plain/theme.css'), ':root { --ph-hub: 2; }\n');
+			const event = await w.next(mark);
+			expect(okId(event)).not.toBe(first);
+			expect((await w.gens.current()).generation?.manifest.themes).toHaveProperty('hub-plain');
+		} finally {
+			await w.close();
+			await hub.cleanup();
+			await content.cleanup();
+		}
+	});
+});

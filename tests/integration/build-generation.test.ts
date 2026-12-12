@@ -284,7 +284,13 @@ describe('buildGeneration', () => {
 		const one = await viaBuilder(example.root);
 		const two = await viaBuilder(shared.root);
 		expect(Object.keys(one.manifest.scenes).sort()).toEqual(['sample-card', 'title']);
-		expect(Object.keys(two.manifest.scenes).sort()).toEqual(['lerp-card', 'raw-canvas', 'sample-card', 'title']);
+		expect(Object.keys(two.manifest.scenes).sort()).toEqual([
+			'lerp-card',
+			'media-card',
+			'raw-canvas',
+			'sample-card',
+			'title'
+		]);
 		expect(one.manifest.id).not.toBe(two.manifest.id);
 	});
 

@@ -331,7 +331,8 @@ const collectPlugin = (playerHtml: string, into: Collected): Plugin => ({
 
 const hashName = (bytes: Buffer): string => createHash('sha256').update(bytes).digest('hex').slice(0, 8);
 
-const generationsDir = (cacheDir: string): string => join(cacheDir, 'generations');
+/** 세대 폴더들이 놓이는 곳. 세대 파일을 내주는 serve.server.ts 도 같은 자리를 본다 */
+export const generationsDir = (cacheDir: string): string => join(cacheDir, 'generations');
 
 const readManifest = async (dir: string): Promise<ManifestJson | null> => {
 	try {

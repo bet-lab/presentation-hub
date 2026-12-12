@@ -1,5 +1,14 @@
 import { describe, expect, it } from 'vitest';
-import { ContentPackage, ContentScenes, ContentThemes, HubScenes, HubThemes, TrackedPath } from './generation.values.ts';
+import {
+	ContentPackage,
+	ContentScenes,
+	ContentThemes,
+	HubScenes,
+	HubThemes,
+	TrackedPath,
+	type ManifestJson
+} from './generation.values.ts';
+import { buildMessage, stageScreen } from './generation.wire.ts';
 import { generationId } from './scene-source.server.ts';
 
 const tracked = (base: 'hub-src' | 'content', relative: string): TrackedPath => {
@@ -81,5 +90,108 @@ describe('generationId', () => {
 			{ path: tracked('content', 'scenes/c/b.ts'), bytes: bytes('bc') }
 		];
 		expect(generationId('v1', a)).not.toBe(generationId('v1', b));
+	});
+});
+
+describe('buildMessage', () => {
+	const hub = '/Users/someone/work/presentation-hub';
+	const content = '/private/var/folders/xy/T/ph-content-abc';
+	const roots = { hubRoot: hub, contentRoot: content };
+
+	it('Svelte 의 "attempted to close an element" 오류는 꼬리표와 주소를 그대로 두고 경로만 내용 뿌리 기준으로 바꾼다', () => {
+		const text = [
+			`[plugin vite-plugin-svelte:compile] ${content}/scenes/broken/Scene.svelte:3:0 \`</div>\` attempted to close an element that was not open`,
+			'https://svelte.dev/e/element_invalid_closing_tag',
+			'1: <p>안녕</p>',
+			'3: </div>',
+			'   ^'
+		].join('\n');
+		expect(buildMessage(text, roots)).toBe(
+			[
+				'[plugin vite-plugin-svelte:compile] scenes/broken/Scene.svelte:3:0 `</div>` attempted to close an element that was not open',
+				'https://svelte.dev/e/element_invalid_closing_tag',
+				'1: <p>안녕</p>',
+				'3: </div>',
+				'   ^'
+			].join('\n')
+		);
+	});
+
+	it('TypeScript 의 코드 조각은 줄을 그대로 두고, 소스에 적힌 상대 경로와 정규식도 건드리지 않는다', () => {
+		const line = " 3 │ const re = /a\\/b/g; const x = 1 2; import '../x.css'; const p = '/a/b';";
+		const frame = [
+			'[PARSE_ERROR] Expected `;` but found `Identifier`',
+			`   ╭─[ ${content}/scenes/a/scene.ts:3:9 ]`,
+			line,
+			'   │           ┬'
+		].join('\n');
+		const out = buildMessage(frame, roots);
+		expect(out).toContain('   ╭─[ scenes/a/scene.ts:3:9 ]');
+		expect(out).toContain(line);
+		expect(out).not.toContain(content);
+	});
+
+	it('두 뿌리 밖의 절대 경로는 짧은 자리표로 바꾸고, 겹친 뿌리는 긴 쪽부터 뗀다', () => {
+		const inside = { hubRoot: hub, contentRoot: `${hub}/examples/content` };
+		const text = [
+			`${hub}/examples/content/scenes/a/Scene.svelte`,
+			`${hub}/src/scenes/title/Scene.svelte`,
+			`file://${hub}/src/scenes/title/scene.ts`,
+			`${hub}/examples/content-other/scenes/b/c.ts`,
+			'/Users/someone/Library/pnpm/store/v10/files/ab/cd:4:2',
+			'C:\\Users\\someone\\AppData\\Local\\x.js',
+			`at ${hub}`
+		].join('\n');
+		const out = buildMessage(text, inside);
+		expect(out.split('\n')).toEqual([
+			'scenes/a/Scene.svelte',
+			'src/scenes/title/Scene.svelte',
+			'src/scenes/title/scene.ts',
+			'examples/content-other/scenes/b/c.ts',
+			'(바깥 경로):4:2',
+			'(바깥 경로)',
+			'at .'
+		]);
+		expect(out).not.toContain('/Users/someone');
+		// 이미 바꾼 글을 다시 넣어도 같다. 빌더와 서버가 두 번 거친다
+		expect(buildMessage(out, inside)).toBe(out);
+	});
+
+	it('뿌리와 이름 앞부분만 같은 이웃 폴더는 뿌리로 보지 않는다', () => {
+		const out = buildMessage(`${content}-other/scenes/b/c.ts 와 ${content}/scenes/b/c.ts`, roots);
+		expect(out).toBe('(바깥 경로) 와 scenes/b/c.ts');
+	});
+});
+
+describe('stageScreen', () => {
+	const manifest: ManifestJson = {
+		id: '0123456789abcdef',
+		player: { html: 'player.html', js: 'assets/player-a.js', css: [] },
+		scenes: {
+			title: { js: 'scenes/title-b.js', css: ['scenes/title-c.css'], preview: { title: '제목' } },
+			'sample-card': { js: 'scenes/sample-card-d.js', css: [], preview: null }
+		},
+		themes: {}
+	};
+
+	it('장면을 id 순으로 싣고, 세대 폴더의 경로 없이 /g/<세대 id>/ 아래 주소만 준다', () => {
+		const screen = stageScreen({ generation: { dir: '/somewhere/generations/0123456789abcdef', manifest }, lastBuild: null });
+		expect(screen.generation?.scenes.map((s) => s.id)).toEqual(['sample-card', 'title']);
+		expect(screen.generation?.player).toBe('/g/0123456789abcdef/player.html');
+		expect(screen.generation?.scenes[1]).toEqual({
+			id: 'title',
+			js: '/g/0123456789abcdef/scenes/title-b.js',
+			css: ['/g/0123456789abcdef/scenes/title-c.css'],
+			preview: { title: '제목' }
+		});
+		expect(JSON.stringify(screen)).not.toContain('/somewhere');
+	});
+
+	it('성공한 세대가 없으면 generation 이 null 이고 마지막 시도의 거절을 그대로 싣는다', () => {
+		const lastBuild = {
+			ok: false as const,
+			errors: [{ rule: 'compile-failed', scene: 'a', message: 'scenes/a/Scene.svelte:1:1' }]
+		};
+		expect(stageScreen({ generation: null, lastBuild })).toEqual({ generation: null, lastBuild });
 	});
 });

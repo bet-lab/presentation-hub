@@ -136,22 +136,39 @@ const errorJson = (rejection: Rejection): BuildErrorJson => {
 	return unreachable;
 };
 
+// 경로 한 마디에 드는 글자
+const SEGMENT = String.raw`[\w.@~+%-]+`;
+const escapeRegExp = (text: string): string => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+
+/** 두 뿌리 밖의 절대 경로가 있던 자리 */
+export const OUTSIDE_PATH = '(바깥 경로)';
+
+// 뿌리 밖의 절대 경로. 앞이 낱말, <, :, ., /, \ 이면 경로의 시작이 아니다(닫는 태그, 주소, 상대 경로).
+// 유닉스 경로는 세 마디 이상일 때만 본다. /a/b 처럼 짧은 것은 소스의 글이나 정규식일 수 있다.
+const OUTSIDE = new RegExp(
+	String.raw`(?<![\w<>:./\\-])(?:file:\/\/)?(?:\/${SEGMENT}){3,}\/?|(?<![\w])[A-Za-z]:[\\/](?:${SEGMENT}[\\/]?)*`,
+	'g'
+);
+
 /**
- * 화면으로 보낼 진단에는 두 프로젝트 안의 상대 경로만 남긴다. 예제 콘텐츠처럼 두 뿌리가 겹치면
- * 긴 쪽부터 뗀다. 컴파일러·설치·자식 프로세스의 글에도 다른 절대 경로나 임시 폴더가 섞일 수 있다.
+ * 화면으로 보낼 진단에서 기기의 경로를 지운다. 두 뿌리(실제 경로) 아래의 경로는 그 뿌리 기준의 상대 경로로 바꾸고,
+ * 예제 내용처럼 두 뿌리가 겹치면 긴 쪽부터 뗀다. 그 밖의 절대 경로는 짧은 자리표로 바꾼다.
+ * 닫는 태그(</div>), 주소(https://…), 소스에 적은 상대 경로(../x.css), 코드 조각의 줄은 그대로 둔다.
+ * 이미 바꾼 글을 다시 넣어도 같다.
  */
-export function buildMessage(text: string, req: BuildRequestJson): string {
-	const slash = (path: string): string => path.replaceAll('\\', '/');
-	const roots = [req.contentRoot, req.hubRoot].map((dir) => slash(dir).replace(/\/+$/, ''));
-	let message = slash(text).replaceAll('file://', '');
-	for (const root of roots.sort((a, b) => b.length - a.length)) {
-		if (root) message = message.replaceAll(root + '/', '').replaceAll(root, '.');
+export function buildMessage(text: string, roots: { hubRoot: string; contentRoot: string }): string {
+	const variants = [roots.contentRoot, roots.hubRoot]
+		.flatMap((root) => [root, root.replaceAll('\\', '/')])
+		.map((root) => root.replace(/[\\/]+$/, ''))
+		.filter((root, i, all) => root !== '' && all.indexOf(root) === i)
+		.sort((a, b) => b.length - a.length);
+	let message = text;
+	for (const root of variants) {
+		// 뿌리 뒤에 구분자가 오면 함께 떼고, 경로가 끝나면 '.' 로 둔다. 이름 앞부분만 같은 이웃 폴더는 건드리지 않는다
+		const pattern = new RegExp(String.raw`(?<![\w.@~+%-])(?:file:\/\/)?${escapeRegExp(root)}(?:[\\/]+|(?![\w.@~+%-]))`, 'g');
+		message = message.replace(pattern, (found) => (/[\\/]$/.test(found) ? '' : '.'));
 	}
-	// Vite 는 작업 폴더 밖의 파일을 ../../… 로 쓰기도 한다. 외부 파일은 이름만 보인다.
-	return message.replace(/(?<![\w.@+-])(?:[A-Za-z]:)?(?:\/+|(?:\.\.\/)+)[^\s'"`()[\]<>]+/g, (path) => {
-		const leaf = path.slice(path.lastIndexOf('/') + 1);
-		return leaf.includes('.') && !leaf.startsWith('.tmp-') ? leaf : '(외부 경로)';
-	});
+	return message.replace(OUTSIDE, OUTSIDE_PATH);
 }
 
 /** 거절마다 원래 규칙과 장면은 보존하고 경로를 요청한 뿌리 기준으로 표시한다. */
@@ -175,4 +192,69 @@ export function toBuildJson(outcome: BuildOutcome, req: BuildRequestJson): Build
 /** 요청을 읽지 못했을 때의 답 */
 export function invalidRequestJson(message: string): BuildJson {
 	return { ok: false, errors: [{ rule: 'invalid-request', scene: null, message }] };
+}
+
+// ---------- 감시 빌드의 알림과 화면 ----------
+
+/** 빌드 한 번의 결과. 성공은 새 세대의 id 만, 실패는 거절을 담는다. 브라우저로 그대로 간다 */
+export type BuildEventJson = { ok: true; generation: string } | { ok: false; errors: BuildErrorJson[] };
+
+/** 마지막으로 성공한 세대와 마지막 빌드 시도의 결과 */
+export type GenerationsJson = { generation: BuiltGenerationJson | null; lastBuild: BuildEventJson | null };
+
+/** 세대의 파일을 내주는 주소의 앞부분. 라우트 src/routes/g/[generation]/[...path] 와 맞춘다 */
+const GENERATION_ROUTE = '/g';
+
+/** 화면이 쓰는 세대. 기기의 경로 없이 세대 id 와 세대 파일의 주소만 싣는다 */
+export type StageScreenJson = {
+	generation: {
+		id: string;
+		player: string;
+		scenes: { id: string; js: string; css: string[]; preview: unknown }[];
+	} | null;
+	lastBuild: BuildEventJson | null;
+};
+
+/** SSE 로 보내는 알림 하나 */
+export type BuildNoticeJson = { event: 'build'; data: BuildEventJson };
+
+export function buildEventOf(reply: BuildJson): BuildEventJson {
+	return reply.ok ? { ok: true, generation: reply.manifest.id } : { ok: false, errors: reply.errors };
+}
+
+export function stageScreen(current: GenerationsJson): StageScreenJson {
+	const generation = current.generation;
+	if (generation === null) return { generation: null, lastBuild: current.lastBuild };
+	const id = generation.manifest.id;
+	const url = (path: string): string => `${GENERATION_ROUTE}/${id}/${path}`;
+	return {
+		generation: {
+			id,
+			player: url(generation.manifest.player.html),
+			// 목록의 차례는 빌더의 사정에 기대지 않고 id 순으로 정한다
+			scenes: Object.entries(generation.manifest.scenes)
+				.toSorted(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
+				.map(([scene, files]) => ({
+					id: scene,
+					js: url(files.js),
+					css: files.css.map(url),
+					preview: files.preview
+				}))
+		},
+		lastBuild: current.lastBuild
+	};
+}
+
+export function buildNotice(event: BuildEventJson): BuildNoticeJson {
+	return { event: 'build', data: event };
+}
+
+/** 새로 붙은 화면에 보낼 알림. 마지막 세대를 먼저, 마지막 시도가 실패였으면 그 실패를 뒤에 보낸다 */
+export function greeting(current: GenerationsJson): BuildNoticeJson[] {
+	const notices: BuildNoticeJson[] = [];
+	if (current.generation !== null) {
+		notices.push(buildNotice({ ok: true, generation: current.generation.manifest.id }));
+	}
+	if (current.lastBuild !== null && !current.lastBuild.ok) notices.push(buildNotice(current.lastBuild));
+	return notices;
 }

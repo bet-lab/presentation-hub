@@ -11,6 +11,8 @@ export type ChildJsonRequest = {
 	input: unknown;
 	timeoutMs: number;
 	cwd?: string;
+	/** 멈추라는 신호가 오면 자식을 끝내고 실패로 돌려준다 */
+	signal?: AbortSignal;
 };
 
 // 실패의 까닭에 싣는 자식 표준 오류의 끝부분
@@ -24,6 +26,7 @@ export function runJsonChild(req: ChildJsonRequest): Promise<ChildJsonResult> {
 			if (settled) return;
 			settled = true;
 			clearTimeout(timer);
+			req.signal?.removeEventListener('abort', abort);
 			resolve(result);
 		};
 		const fail = (message: string): void => {
@@ -37,6 +40,12 @@ export function runJsonChild(req: ChildJsonRequest): Promise<ChildJsonResult> {
 			child.kill('SIGKILL');
 			fail(`제한 시간 ${req.timeoutMs}ms 를 넘겨 프로세스를 끝냈다`);
 		}, req.timeoutMs);
+		const abort = (): void => {
+			child.kill('SIGKILL');
+			fail('멈추라는 신호를 받아 프로세스를 끝냈다');
+		};
+		if (req.signal?.aborted === true) abort();
+		else req.signal?.addEventListener('abort', abort, { once: true });
 
 		let stdout = '';
 		child.stdout.setEncoding('utf8');
