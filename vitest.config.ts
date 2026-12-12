@@ -40,6 +40,17 @@ export default defineConfig({
 				}
 			},
 			{
+				// 실제 내용 워크트리(HUB_TEST_CONTENT). 없으면 건너뛴다. 감시가 파일을 고치므로 차례로 돈다
+				test: {
+					name: 'real-content',
+					environment: 'node',
+					include: ['tests/real-content/**/*.test.ts'],
+					testTimeout: 300_000,
+					hookTimeout: 300_000,
+					fileParallelism: false
+				}
+			},
+			{
 				// 실제 Safari(safaridriver). `pnpm test:safari` 로만 돈다. 자동화 세션이 하나뿐이라 차례로 돈다.
 				test: {
 					name: 'safari',
