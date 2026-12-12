@@ -1,4 +1,5 @@
 /** 같은 세대 키에는 탐색·검사 때 읽은 장면과 테마만 들어가야 한다. */
+import { spawnSync } from 'node:child_process';
 import { cp, mkdir, readdir, readFile, rename, symlink, unlink, writeFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import { describe, expect, it, type TestContext } from 'vitest';
@@ -46,6 +47,36 @@ async function cardCode({ dir, manifest }: Extract<BuildJson, { ok: true }>) {
 }
 
 describe('세대를 만드는 동안의 입력', () => {
+	it('복사 뒤 강제 종료된 빌더의 사본만 다음 빌드가 캐시 적중 때도 지운다', async (ctx) => {
+		const { build, req, path } = await fixture(ctx);
+		const first = success(await build());
+		// 목록을 읽으러 왔을 때는 복사와 설치가 모두 끝났다. 자식 빌더만 그 자리에서 끝낸다.
+		const script = `
+			import { runnerImport } from 'vite';
+			const { module: { buildGeneration } } = await runnerImport('./src/slices/stage-build/index.server.ts');
+			await buildGeneration(JSON.parse(process.argv[1]), async () => process.kill(process.pid, 'SIGKILL'));
+		`;
+		const child = spawnSync(process.execPath, ['--input-type=module', '-e', script, JSON.stringify(req)], {
+			cwd: HUB, encoding: 'utf8', timeout: 30_000
+		});
+		expect(child.signal, child.stderr).toBe('SIGKILL');
+		const leftovers = (await readdir(req.cacheDir)).filter((name) => name.startsWith('.sources-'));
+		expect(leftovers).toHaveLength(1);
+		const leftover = leftovers[0];
+		expect.soft(leftover.startsWith(`.sources-${child.pid}-`)).toBe(true);
+		expect(await readFile(join(req.cacheDir, leftover, 'content', entry))).toEqual(await readFile(path(entry)));
+
+		const keep = [`.sources-${process.pid}-active`, '.sources-unknown', '.sources-99999999999999999999-unknown'];
+		for (const name of keep) await mkdir(join(req.cacheDir, name));
+		const file = `.sources-${child.pid}-file`;
+		const alias = `.sources-${child.pid}-alias`;
+		await writeFile(join(req.cacheDir, file), '');
+		await symlink(req.contentRoot, join(req.cacheDir, alias));
+		expect(success(await build()).manifest).toEqual(first.manifest);
+		const remaining = (await readdir(req.cacheDir)).filter((name) => name.startsWith('.sources-'));
+		expect(remaining.sort()).toEqual([...keep, file, alias].sort());
+	});
+
 	it('목록을 읽은 직후 원본이 바뀌어도 검사와 빌드가 같은 장면 파일을 본다', async (ctx) => {
 		const { req, put, cold } = await fixture(ctx);
 		const expected = success(await cold());

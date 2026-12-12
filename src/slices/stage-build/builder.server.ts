@@ -513,6 +513,24 @@ function snapshotScope(req: BuildRequestJson, dir: string, realDir: string): Pat
 	return { ...scope, roots: [...scope.roots, ...roots, ...roots.map((root) => relative(cwd, root))] };
 }
 
+/** 강제 종료로 남은 사본만 걷는다. PID 가 재사용됐거나 권한 등으로 확인하지 못하면 그대로 둔다. */
+async function sweepSnapshots(cacheDir: string): Promise<void> {
+	for (const entry of await readdir(cacheDir, { withFileTypes: true })) {
+		if (!entry.isDirectory()) continue;
+		const match = /^\.sources-([1-9]\d*)-.+$/.exec(entry.name);
+		if (!match) continue;
+		const pid = Number(match[1]);
+		if (!Number.isSafeInteger(pid) || pid > 0x7fffffff) continue;
+		try {
+			process.kill(pid, 0);
+		} catch (error) {
+			if (error instanceof Error && 'code' in error && error.code === 'ESRCH') {
+				await rm(join(cacheDir, entry.name), { recursive: true, force: true });
+			}
+		}
+	}
+}
+
 /** 세대 빌드와 굽기가 같은 스냅샷 절차를 거친다. 캐시 적중과 거절을 포함해 매번 사본을 지운다. */
 async function withSources<T>(
 	req: BuildRequestJson,
@@ -523,7 +541,8 @@ async function withSources<T>(
 	const hubRoot = await realOrSame(req.hubRoot);
 	const contentRoot = await realOrSame(req.contentRoot);
 	await mkdir(req.cacheDir, { recursive: true });
-	const dir = await mkdtemp(join(req.cacheDir, '.sources-'));
+	await sweepSnapshots(req.cacheDir);
+	const dir = await mkdtemp(join(req.cacheDir, `.sources-${process.pid}-`));
 	try {
 		const realDir = await realpath(dir);
 		const paths = snapshotScope(req, dir, realDir);
