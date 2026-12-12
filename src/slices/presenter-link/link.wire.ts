@@ -118,7 +118,9 @@ const commandWire = (c: Command): CommandWire => {
 	if (action instanceof Next) return { ...base, kind: 'next' };
 	if (action instanceof Prev) return { ...base, kind: 'prev' };
 	if (action instanceof GoTo) return { ...base, kind: 'goto', at: action.at.value };
-	return { ...base, kind: 'resetClock' };
+	if (action instanceof ResetClock) return { ...base, kind: 'resetClock' };
+	const unreachable: never = action;
+	return unreachable;
 };
 
 export function serializeMessage(m: Ack | StateMessage | CommandMessage): unknown {

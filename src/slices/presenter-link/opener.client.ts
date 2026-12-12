@@ -66,7 +66,9 @@ const orderOf = (action: Command['action']): StageOrder => {
 	if (action instanceof Next) return { action: 'next' };
 	if (action instanceof Prev) return { action: 'prev' };
 	if (action instanceof GoTo) return { action: 'goto', at: action.at.value };
-	return { action: 'resetClock' };
+	if (action instanceof ResetClock) return { action: 'resetClock' };
+	const unreachable: never = action;
+	return unreachable;
 };
 
 const withoutHash = (href: string): string => {
