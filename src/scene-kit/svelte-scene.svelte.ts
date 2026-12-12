@@ -38,6 +38,26 @@ function release(app: ReturnType<typeof mountComponent>): void {
 	unmount(app).catch(() => {});
 }
 
+// 내려가다 던지면 Svelte 가 노드를 못 지우고 멈춘다. 그때 장면이 mount 때 target 에 넣은
+// 맨 앞부터 맨 뒤 노드까지(양끝 포함)만 지운다. 그 사이에는 Svelte 가 나중에 블록 안에 넣은
+// 노드가 들어 있고, 범위 밖(앞에 있던 것, 뒤에 붙은 오버레이나 다른 장면)은 건드리지 않는다.
+// 양끝 가운데 하나라도 target 에 없으면 범위를 믿을 수 없으니 기록한 노드 가운데 남은 것만 지운다
+function removeOwned(target: HTMLElement, owned: readonly ChildNode[]): void {
+	const first = owned[0];
+	const last = owned[owned.length - 1];
+	if (first === undefined || last === undefined) return;
+	if (first.parentNode === target && last.parentNode === target) {
+		let node: ChildNode | null = first;
+		while (node !== null) {
+			const next: ChildNode | null = node === last ? null : node.nextSibling;
+			node.remove();
+			node = next;
+		}
+		return;
+	}
+	for (const node of owned) if (node.parentNode === target) node.remove();
+}
+
 export function svelteScene<P>(component: Component<SceneInput<P>>): Mount<P> {
 	return (target, input): MountedScene<P> => {
 		const registry: HoldRegistry = { open: false, pending: [] };
@@ -65,11 +85,9 @@ export function svelteScene<P>(component: Component<SceneInput<P>>): Mount<P> {
 		};
 
 		let app: ReturnType<typeof mountComponent> | undefined;
+		// mount 가 도는 동안은 이 장면만 target 을 고치니, 앞뒤 차이가 곧 이 장면이 넣은 노드다
 		const before = [...target.childNodes];
-		// 내려가다 던지면 Svelte 가 노드를 못 지우고 멈추므로, 장면이 더한 노드를 직접 치운다
-		const sweep = () => {
-			for (const node of [...target.childNodes]) if (!before.includes(node)) node.remove();
-		};
+		const inserted = () => [...target.childNodes].filter((node) => !before.includes(node));
 		let first: Promise<void> | undefined;
 		try {
 			first = render(() => {
@@ -83,15 +101,18 @@ export function svelteScene<P>(component: Component<SceneInput<P>>): Mount<P> {
 			});
 		} catch (e) {
 			// 돌려줄 손잡이가 없으니 반쯤 그려진 장면을 여기서 치운다
+			const partial = inserted();
 			try {
 				if (app !== undefined) release(app);
 				flushSync();
 			} catch {
 				// 치우다 던져도 처음 오류를 알린다
 			}
-			sweep();
+			for (const node of partial) if (node.parentNode === target) node.remove();
 			throw e;
 		}
+		// 내려가다 던질 때 지울 범위의 양끝을 정한다
+		const owned = inserted();
 
 		return {
 			ready: first ?? Promise.resolve(),
@@ -121,7 +142,9 @@ export function svelteScene<P>(component: Component<SceneInput<P>>): Mount<P> {
 				app = undefined;
 				release(mounted);
 				flushSync();
-				sweep();
+				// 제대로 내려갔으면 Svelte 가 기록한 노드를 모두 지웠으니 손대지 않는다.
+				// 하나라도 target 에 남았으면 정리가 던져 멈춘 것이다
+				if (owned.some((node) => node.parentNode === target)) removeOwned(target, owned);
 			}
 		};
 	};

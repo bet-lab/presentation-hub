@@ -276,4 +276,65 @@ describe('svelteScene', () => {
 			expect(target.childNodes.length).toBe(0);
 		});
 	});
+
+	describe('내릴 때 남의 노드', () => {
+		const failing = () => input({ props: { failDestroy: true } });
+
+		it('mount 뒤에 target 에 붙인 노드는 destroy 뒤에도 남는다', () => {
+			const scene = svelteScene(Probe)(target, input());
+			const overlay = document.createElement('aside');
+			target.append(overlay);
+			scene.destroy();
+			expect([...target.childNodes]).toEqual([overlay]);
+		});
+
+		it('mount 뒤에 target 에 붙인 노드는 내려가다 던져도 남는다', async () => {
+			const scene = svelteScene(TeardownProbe)(target, failing());
+			const overlay = document.createElement('aside');
+			target.append(overlay);
+			scene.destroy();
+			await new Promise((r) => setTimeout(r, 0));
+			expect([...target.childNodes]).toEqual([overlay]);
+		});
+
+		it('mount 전부터 target 에 있던 노드는 destroy 와 내려가다 던지는 destroy 뒤에도 남는다', () => {
+			const keep = document.createElement('span');
+			target.append(keep);
+			svelteScene(Probe)(target, input()).destroy();
+			expect([...target.childNodes]).toEqual([keep]);
+			svelteScene(TeardownProbe)(target, failing()).destroy();
+			expect([...target.childNodes]).toEqual([keep]);
+		});
+
+		it('같은 target 의 두 장면에서 앞 장면을 내려도 뒤 장면의 DOM 은 남는다', () => {
+			const first = svelteScene(HoldProbe)(target, holdInput({ label: 'A' }));
+			const second = svelteScene(HoldProbe)(target, holdInput({ label: 'B' }));
+			first.destroy();
+			expect(target.textContent).toBe('B');
+			second.update(holdInput({ label: 'C' }));
+			expect(target.textContent).toBe('C');
+			second.destroy();
+			expect(target.childNodes.length).toBe(0);
+		});
+
+		it('같은 target 의 두 장면에서 앞 장면이 내려가다 던져도 뒤 장면의 DOM 은 남는다', () => {
+			const first = svelteScene(TeardownProbe)(target, failing());
+			const second = svelteScene(HoldProbe)(target, holdInput({ label: 'B' }));
+			first.destroy();
+			expect(target.textContent).toBe('B');
+			second.update(holdInput({ label: 'C' }));
+			expect(target.textContent).toBe('C');
+			second.destroy();
+			expect(target.childNodes.length).toBe(0);
+		});
+
+		it('destroy 를 두 번 불러도 두 번째는 아무것도 하지 않는다', () => {
+			const scene = svelteScene(TeardownProbe)(target, failing());
+			scene.destroy();
+			const overlay = document.createElement('aside');
+			target.append(overlay);
+			expect(() => scene.destroy()).not.toThrow();
+			expect([...target.childNodes]).toEqual([overlay]);
+		});
+	});
 });
