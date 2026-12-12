@@ -47,8 +47,21 @@ describe('명령 관문', () => {
 
 	it('StaleRestart 는 본 것으로 치지 않는다', () => {
 		const current = restart('r1');
-		decide(Gate.empty(), command('w', 1, 'old'), current);
-		expect(decide(Gate.empty(), command('w', 1, 'r1'), current)).toBeInstanceOf(Accepted);
+		// 이미 하나를 받은 관문에 같은 (win, seq) 의 옛 restart 명령을 넣는다
+		const first = decide(Gate.empty(), command('w', 0, 'r1'), current);
+		if (!(first instanceof Accepted)) throw new Error('받아야 한다');
+		const gate = first.gate;
+		expect(decide(gate, command('w', 1, 'old'), current)).toBeInstanceOf(StaleRestart);
+		// 관문은 그대로이고, 같은 (win, seq) 의 지금 restart 명령은 새 명령으로 받는다
+		expect(gate.seen).toHaveLength(1);
+		expect(decide(gate, command('w', 1, 'r1'), current)).toBeInstanceOf(Accepted);
+	});
+
+	it('이미 받은 (win, seq) 라도 옛 restart 의 명령은 Duplicate 가 아니라 StaleRestart 다', () => {
+		const current = restart('r1');
+		const first = decide(Gate.empty(), command('w', 1, 'r1'), current);
+		if (!(first instanceof Accepted)) throw new Error('받아야 한다');
+		expect(decide(first.gate, command('w', 1, 'old'), current)).toBeInstanceOf(StaleRestart);
 	});
 
 	it('받은 뒤의 Gate 는 새 값이고 앞의 Gate 는 바뀌지 않는다', () => {

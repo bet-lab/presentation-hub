@@ -9,9 +9,9 @@ type FakeWindow = {
 	opener: LinkWindow['opener'];
 	location: { href: string; hash: string };
 	history: { replaceState(data: null, unused: string, url: string): void };
-	opens: { url: string; name: string }[];
+	opens: { url: string; name: string; features: string }[];
 	blockOpen: boolean;
-	open(url: string, name: string): unknown;
+	open(url: string, name: string, features: string): unknown;
 	postMessage(data: unknown, targetOrigin: string, transfer: MessagePort[]): void;
 	addEventListener(type: 'message', listener: (e: OfferEvent) => void): void;
 	removeEventListener(type: 'message', listener: (e: OfferEvent) => void): void;
@@ -31,8 +31,8 @@ function fakeWindow(hash = ''): FakeWindow {
 		},
 		opens: [],
 		blockOpen: false,
-		open: (url, name) => {
-			win.opens.push({ url, name });
+		open: (url, name, features) => {
+			win.opens.push({ url, name, features });
 			return win.blockOpen ? null : {};
 		},
 		postMessage: (data, _targetOrigin, transfer) => {
@@ -81,6 +81,17 @@ describe('발표자 보기 열기', () => {
 		expect(win.opens[0]?.name).toBe(`ph-presenter-${link.token}`);
 		expect(win.opens[1]?.name).toBe(win.opens[0]?.name);
 		expect(win.opens[0]?.url).toBe(`file:///deck/index.html#presenter&s=${link.token}`);
+	});
+
+	it('발표자 보기는 탭이 아니라 별도 창(popup)으로, 크기를 정해 연다', () => {
+		const win = fakeWindow();
+		const link = startStageLink(win, source());
+		teardown.push(link.close);
+		link.openPresenter();
+		const features = win.opens[0]?.features ?? '';
+		expect(features.split(',')).toContain('popup');
+		expect(features).toMatch(/(^|,)width=\d+(,|$)/);
+		expect(features).toMatch(/(^|,)height=\d+(,|$)/);
 	});
 
 	it('주소에 이미 해시가 있어도 발표자 보기 주소는 해시만 바뀐다', () => {

@@ -29,7 +29,7 @@ export type LinkWindow = TransportWindow & {
 	readonly location: { readonly href: string; readonly hash: string };
 	readonly history: { replaceState(data: null, unused: string, url: string): void };
 	// 팝업이 막히면 null 이다
-	open(url: string, target: string): unknown;
+	open(url: string, target: string, features: string): unknown;
 };
 
 export type Action = 'next' | 'prev' | 'goto' | 'resetClock';
@@ -137,12 +137,15 @@ export function startStageLink(win: LinkWindow, o: StageSource): StageHandle {
 	});
 
 	const name = `ph-presenter-${token.value}`;
+	// features 가 없으면 Chromium·Safari 는 탭으로 연다. 탭이면 발표 화면이 가려지거나 전체 화면에서 밀려나고,
+	// 가려진 쪽은 타이머가 크게 느려져 박동이 quietMs 를 넘긴다. 그래서 popup 으로 별도 창을 연다.
+	const features = 'popup,width=1100,height=760';
 	return {
 		token: token.value,
 		initialAt,
 		openPresenter() {
 			// 같은 이름이라 이미 열린 발표자 보기가 있으면 새 창을 더 만들지 않고 그 창을 쓴다
-			const opened = win.open(withoutHash(win.location.href) + presenterHash(token), name);
+			const opened = win.open(withoutHash(win.location.href) + presenterHash(token), name, features);
 			return opened === null || opened === undefined ? 'blocked' : 'opened';
 		},
 		publish,
