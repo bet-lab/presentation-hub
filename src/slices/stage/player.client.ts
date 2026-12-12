@@ -13,7 +13,7 @@ import {
 import { createStageFrame, mountSceneModule, type MountedSceneModule, type StageFrame } from './mount.client.ts';
 
 // 플레이어. 부모 창(허브 화면)이 보낸 load 를 받아 장면 청크를 불러오고, 스타일을 건 뒤 무대에 mount 한다.
-// 가장 큰 seq 의 load 만 화면에 올리고, 늦게 끝난 앞 load 의 결과는 버린다.
+// 가장 큰 seq 의 load 만 화면에 올리고, 늦게 끝난 앞 load 의 결과는 버린다. 닫은 뒤에는 아무것도 올리지 않고 답하지 않는다.
 
 export type PlayerMessageEvent = { readonly data: unknown; readonly origin: string; readonly source: unknown };
 
@@ -40,16 +40,29 @@ export type PlayerOptions = {
 };
 
 type Shown = { mounted: MountedSceneModule; frame: StageFrame; links: HTMLLinkElement[] };
+/** 걸었지만 아직 다 읽히지 않은 스타일. 그 스타일을 건 load 가 가진다 */
+type Staging = { links: HTMLLinkElement[]; cancel(): void };
 
 export function createPlayer(o: PlayerOptions): { close(): void } {
 	const doc = o.root.ownerDocument;
 	let latest: LoadSeq | null = null;
 	let shown: Shown | null = null;
+	let staging: Staging | null = null;
+	let closed = false;
 
 	const reply = (message: PlayerReplyJson): void => o.win.parent.postMessage(message, o.win.location.origin);
-	const isLatest = (load: Load): boolean => latest === null || !latest.isAfter(load.seq);
+	/** 이 load 를 이어서 올려도 된다. 닫았거나 더 새 load 가 왔으면 아니다 */
+	const live = (load: Load): boolean => !closed && (latest === null || !latest.isAfter(load.seq));
 	const detach = (links: readonly HTMLLinkElement[]): void => {
 		for (const link of links) link.remove();
+	};
+	// 앞 load 가 기다리던 스타일은 다음 load 가 오거나 닫을 때 바로 뗀다
+	const dropStaging = (): void => {
+		if (staging === null) return;
+		const last = staging;
+		staging = null;
+		detach(last.links);
+		last.cancel();
 	};
 
 	// 장면의 destroy 는 플레이어가 건 스타일을 지우지 않으므로 여기서 뗀다
@@ -65,7 +78,8 @@ export function createPlayer(o: PlayerOptions): { close(): void } {
 		}
 	};
 
-	const attachStyles = async (load: Load): Promise<HTMLLinkElement[]> => {
+	/** 스타일을 걸고 다 읽히기를 기다린다. 기다리는 동안 다음 load 가 오거나 닫으면 떼고 null 을 돌려준다 */
+	const attachStyles = async (load: Load): Promise<HTMLLinkElement[] | null> => {
 		const links = load.scene.css.map((url) => {
 			const link = doc.createElement('link');
 			link.rel = 'stylesheet';
@@ -74,13 +88,20 @@ export function createPlayer(o: PlayerOptions): { close(): void } {
 			doc.head.append(link);
 			return link;
 		});
+		let cancel = (): void => {};
+		const cancelled = new Promise<null>((resolve) => {
+			cancel = () => resolve(null);
+		});
+		const mine: Staging = { links, cancel };
+		staging = mine;
 		try {
-			await Promise.all(links.map((link) => o.styleLoaded(link)));
+			return await Promise.race([Promise.all(links.map((link) => o.styleLoaded(link))).then(() => links), cancelled]);
 		} catch (error) {
 			detach(links);
 			throw error;
+		} finally {
+			if (staging === mine) staging = null;
 		}
-		return links;
 	};
 
 	const show = async (load: Load): Promise<void> => {
@@ -89,10 +110,12 @@ export function createPlayer(o: PlayerOptions): { close(): void } {
 		let mine: Shown | null = null;
 		try {
 			const module = readSceneModule(await o.importChunk(load.scene.js.href));
+			if (!live(load)) return;
 			if (module === null) throw new Error('장면 청크가 mount 와 configureMedia 함수를 내보내지 않는다');
-			if (!isLatest(load)) return;
-			links = await attachStyles(load);
-			if (!isLatest(load)) {
+			const attached = await attachStyles(load);
+			if (attached === null) return;
+			links = attached;
+			if (!live(load)) {
 				detach(links);
 				return;
 			}
@@ -103,16 +126,16 @@ export function createPlayer(o: PlayerOptions): { close(): void } {
 			mine = { mounted, frame, links };
 			shown = mine;
 			await mounted.ready;
-			if (isLatest(load)) reply(mountedJson(load.target()));
+			if (live(load)) reply(mountedJson(load.target()));
 		} catch (error) {
-			// 이 load 가 올린 것은 거둔다. 더 새 load 가 이미 갈아 끼웠으면 둘 다 할 일이 없다
+			// 이 load 가 올린 것은 거둔다. 더 새 load 가 이미 갈아 끼웠거나 닫았으면 둘 다 할 일이 없다
 			if (mine === null) {
 				frame?.remove();
 				detach(links);
 			} else if (shown === mine) {
 				clear();
 			}
-			if (isLatest(load)) reply(failedJson(load.target(), errorMessage(error)));
+			if (live(load)) reply(failedJson(load.target(), errorMessage(error)));
 		}
 	};
 
@@ -123,12 +146,14 @@ export function createPlayer(o: PlayerOptions): { close(): void } {
 			const target = read.replyTo;
 			if (target instanceof ReplyTarget && (latest === null || target.seq.isAfter(latest))) {
 				latest = target.seq;
+				dropStaging();
 				reply(failedJson(target, rejectionMessage(read)));
 			}
 			return;
 		}
 		if (latest !== null && !read.seq.isAfter(latest)) return;
 		latest = read.seq;
+		dropStaging();
 		void show(read);
 	};
 
@@ -138,8 +163,10 @@ export function createPlayer(o: PlayerOptions): { close(): void } {
 	o.win.addEventListener('resize', onResize);
 	return {
 		close: () => {
+			closed = true;
 			o.win.removeEventListener('message', onMessage);
 			o.win.removeEventListener('resize', onResize);
+			dropStaging();
 			clear();
 		}
 	};

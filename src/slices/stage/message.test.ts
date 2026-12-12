@@ -193,7 +193,10 @@ afterEach(() => {
 	document.body.replaceChildren();
 });
 
-function startFake(chunks: Record<string, Promise<unknown> | unknown>): FakeWindow & { root: HTMLElement; imported: string[] } {
+function startFake(
+	chunks: Record<string, Promise<unknown> | unknown>,
+	styleLoaded: (link: HTMLLinkElement) => Promise<void> = async () => {}
+): FakeWindow & { root: HTMLElement; imported: string[]; close(): void } {
 	const fake = fakeWindow();
 	const root = document.createElement('div');
 	document.body.append(root);
@@ -207,10 +210,10 @@ function startFake(chunks: Record<string, Promise<unknown> | unknown>): FakeWind
 			const chunk = chunks[url];
 			return chunk === undefined ? Promise.reject(new Error(`없는 청크: ${url}`)) : Promise.resolve(chunk);
 		},
-		styleLoaded: async () => {}
+		styleLoaded
 	});
 	cleanup.push(player.close);
-	return { ...fake, root, imported };
+	return { ...fake, root, imported, close: player.close };
 }
 
 describe('플레이어', () => {
@@ -259,6 +262,83 @@ describe('플레이어', () => {
 			{ type: 'mounted', seq: 1, scene: 'a' },
 			{ type: 'mounted', seq: 2, scene: 'a' }
 		]);
+	});
+
+	it('앞 load 의 스타일 하나가 아직 읽히는 중에 다음 load 를 올리면, 앞 load 가 건 스타일 노드는 그때 문서에 없다', async () => {
+		const held = deferred<void>();
+		const player = startFake(
+			{
+				[`${ORIGIN}${GEN}/scenes/a.js`]: fakeScene('a'),
+				[`${ORIGIN}${GEN}/scenes/b.js`]: fakeScene('b')
+			},
+			(link) => (link.href.endsWith('/a2.css') ? held.promise : Promise.resolve())
+		);
+		player.send(loadMessage(1, 'a', `${GEN}/scenes/a.js`, { css: [`${GEN}/assets/a1.css`, `${GEN}/assets/a2.css`] }));
+		await settle();
+		expect(stylesheets()).toEqual([`${ORIGIN}${GEN}/assets/a1.css`, `${ORIGIN}${GEN}/assets/a2.css`]);
+
+		player.send(loadMessage(2, 'b', `${GEN}/scenes/b.js`, { css: [`${GEN}/assets/b.css`] }));
+		await settle();
+		expect(player.root.textContent).toBe('b:제목');
+		expect(stylesheets()).toEqual([`${ORIGIN}${GEN}/assets/b.css`]);
+		expect(player.replies).toEqual([{ type: 'mounted', seq: 2, scene: 'b' }]);
+
+		// 앞 스타일이 늦게 읽혀도 아무것도 바뀌지 않는다
+		held.resolve();
+		await settle();
+		expect(stylesheets()).toEqual([`${ORIGIN}${GEN}/assets/b.css`]);
+		expect(player.root.textContent).toBe('b:제목');
+		expect(player.replies).toEqual([{ type: 'mounted', seq: 2, scene: 'b' }]);
+	});
+
+	it('close() 뒤에는 청크나 스타일이 늦게 와도 mount 하지 않고 답하지 않으며, 건 스타일 노드도 없다', async () => {
+		// 청크를 기다리는 중에 닫는다
+		const chunk = deferred<unknown>();
+		const log: string[] = [];
+		const first = startFake({ [`${ORIGIN}${GEN}/scenes/a.js`]: chunk.promise });
+		first.send(loadMessage(1, 'a', `${GEN}/scenes/a.js`));
+		await settle();
+		first.close();
+		chunk.resolve(fakeScene('a', log));
+		await settle();
+		expect(log).toEqual([]);
+		expect(first.root.textContent).toBe('');
+		expect(first.replies).toEqual([]);
+
+		// 스타일을 기다리는 중에 닫는다
+		const style = deferred<void>();
+		const second = startFake({ [`${ORIGIN}${GEN}/scenes/b.js`]: fakeScene('b', log) }, () => style.promise);
+		second.send(loadMessage(1, 'b', `${GEN}/scenes/b.js`, { css: [`${GEN}/assets/b.css`] }));
+		await settle();
+		expect(stylesheets()).toEqual([`${ORIGIN}${GEN}/assets/b.css`]);
+		second.close();
+		expect(stylesheets()).toEqual([]);
+		style.resolve();
+		await settle();
+		expect(log).toEqual([]);
+		expect(second.root.textContent).toBe('');
+		expect(second.replies).toEqual([]);
+		expect(stylesheets()).toEqual([]);
+
+		// 장면이 준비되기를 기다리는 중에 닫는다
+		const ready = deferred<void>();
+		const slow = {
+			...fakeScene('c', log),
+			mount: (target: HTMLElement) => {
+				log.push('mount c');
+				target.textContent = 'c';
+				return { ready: ready.promise, update: () => {}, destroy: () => log.push('destroy c') };
+			}
+		};
+		const third = startFake({ [`${ORIGIN}${GEN}/scenes/c.js`]: slow });
+		third.send(loadMessage(1, 'c', `${GEN}/scenes/c.js`));
+		await settle();
+		third.close();
+		ready.resolve();
+		await settle();
+		expect(log).toEqual(['configureMedia c', 'mount c', 'destroy c']);
+		expect(third.root.textContent).toBe('');
+		expect(third.replies).toEqual([]);
 	});
 
 	it('load 의 scene.js 나 css 가 같은 출처의 /g/<세대 id>/ 아래 주소가 아니면 불러오지 않고 failed 로 답한다', async () => {
