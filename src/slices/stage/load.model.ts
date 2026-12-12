@@ -1,0 +1,75 @@
+import type {
+	ChunkUrl,
+	FieldName,
+	LoadSeq,
+	LogicalCanvas,
+	Mode,
+	Phase,
+	Progress,
+	SceneName,
+	SceneProps,
+	SceneTime,
+	Seed
+} from './canvas.values.ts';
+
+// 허브 화면이 플레이어에 보내는 load 하나와, 읽지 못한 load 의 거절.
+
+/** 장면 청크 하나와 그 청크가 거는 스타일 */
+export class SceneChunks {
+	declare private readonly nominal: void;
+	constructor(
+		readonly name: SceneName,
+		readonly js: ChunkUrl,
+		readonly css: readonly ChunkUrl[]
+	) {}
+}
+
+/** 장면의 mount 에 넘기는 입력 */
+export class StageInput {
+	declare private readonly nominal: void;
+	constructor(
+		readonly progress: Progress,
+		readonly time: SceneTime,
+		readonly props: SceneProps,
+		readonly phase: Phase,
+		readonly mode: Mode,
+		readonly seed: Seed,
+		readonly canvas: LogicalCanvas
+	) {}
+}
+
+/** 답을 보낼 곳: 그 load 의 번호와 장면 */
+export class ReplyTarget {
+	declare private readonly nominal: void;
+	constructor(
+		readonly seq: LoadSeq,
+		readonly scene: SceneName
+	) {}
+}
+
+/** 번호나 장면을 읽지 못해 답할 곳이 없다. load 가 아닌 메시지(플레이어 자신의 답 등)도 여기다. */
+export class NoReplyTarget {
+	declare private readonly nominal: void;
+}
+
+export class Load {
+	declare private readonly nominal: void;
+	constructor(
+		readonly seq: LoadSeq,
+		readonly scene: SceneChunks,
+		readonly input: StageInput
+	) {}
+
+	target(): ReplyTarget {
+		return new ReplyTarget(this.seq, this.scene.name);
+	}
+}
+
+/** 틀린 칸을 모두 담는다 */
+export class LoadRejected {
+	declare private readonly nominal: void;
+	constructor(
+		readonly fields: readonly FieldName[],
+		readonly replyTo: ReplyTarget | NoReplyTarget
+	) {}
+}
