@@ -1,0 +1,168 @@
+import {
+	BakeOrder,
+	BuildFailed,
+	EmbedBlobUrl,
+	EmbedDataUrl,
+	FolderMode,
+	InlineMode,
+	LeftoverAsset,
+	MediaHashMismatch,
+	MediaMissing,
+	MediaTypeInvalid,
+	MediaUse,
+	OutDirNotEmpty,
+	ReadsPixels,
+	RequestInvalid,
+	UnsafeScript,
+	UnsafeStyle,
+	UnsafeTemplate,
+	UrlOnly,
+	type PlannedMedia,
+	type Rejection
+} from './bake.model.ts';
+import { FieldName, InvalidValue, MediaHash, OutDir, type MediaType } from './bake.values.ts';
+
+// 굽기의 JSON 꼴. 요청을 읽고, 구운 HTML 의 ph-data 와 답을 만든다.
+
+export type BakeRequestJson = {
+	/** boot(scenes) 를 내보내는 모듈의 절대 경로 */
+	entry: string;
+	sceneIds: string[];
+	mode: 'inline' | 'folder';
+	inlineVideo: 'data' | 'blob';
+	/** 굽는 장면들이 쓰는 매체. pixels 는 그 매체의 픽셀을 읽는지다 */
+	media: { ref: string; pixels: boolean }[];
+	/** ph-data 의 data 에 그대로 싣는 JSON 값 */
+	data: unknown;
+	/** 구운 파일을 둘 폴더의 절대 경로. 없거나 비어 있어야 한다 */
+	outDir: string;
+};
+export type BakeErrorJson = { rule: string; message: string };
+/** html 과 files 는 outDir 기준의 상대 경로다 */
+export type BakeJson = { ok: true; html: string; files: string[] } | { ok: false; errors: BakeErrorJson[] };
+/** 구운 HTML 의 ph-data.media. 열쇠는 매체의 sha256 이다. stage 의 같은 이름 타입과 꼴이 같다 */
+export type BakedMediaJson = Record<string, { url: string } | { type: string; base64: string }>;
+export type PhDataJson = { data: unknown; media: BakedMediaJson };
+
+export const HTML_FILE = 'index.html';
+
+const isRecord = (value: unknown): value is Record<string, unknown> => typeof value === 'object' && value !== null;
+
+/** JSON 으로 쓰고 다시 읽었을 때 같은 값이다. 함수, undefined, NaN, Date 같은 객체, 순환은 받지 않는다 */
+function isJsonValue(value: unknown, path: readonly unknown[] = []): boolean {
+	if (value === null || typeof value === 'string' || typeof value === 'boolean') return true;
+	if (typeof value === 'number') return Number.isFinite(value);
+	if (!isRecord(value) || path.includes(value)) return false;
+	const inside = [...path, value];
+	if (Array.isArray(value)) return value.every((item) => isJsonValue(item, inside));
+	const proto = Object.getPrototypeOf(value);
+	if (proto !== Object.prototype && proto !== null) return false;
+	return Object.values(value).every((item) => isJsonValue(item, inside));
+}
+
+/** 굽기 요청을 읽는다. 틀린 칸을 모두 모아 거절한다 */
+export function readBakeRequest(data: unknown): BakeOrder | RequestInvalid {
+	const bad: string[] = [];
+	const req: Record<string, unknown> = isRecord(data) ? data : {};
+	if (typeof req.entry !== 'string' || req.entry === '') bad.push('entry');
+	const ids = req.sceneIds;
+	if (!Array.isArray(ids) || ids.length === 0 || !ids.every((id) => typeof id === 'string' && id !== '')) {
+		bad.push('sceneIds');
+	}
+	const mode = req.mode === 'inline' ? new InlineMode() : req.mode === 'folder' ? new FolderMode() : null;
+	if (mode === null) bad.push('mode');
+	const embed =
+		req.inlineVideo === 'data' ? new EmbedDataUrl() : req.inlineVideo === 'blob' ? new EmbedBlobUrl() : null;
+	if (embed === null) bad.push('inlineVideo');
+	const uses: MediaUse[] = [];
+	if (Array.isArray(req.media)) {
+		req.media.forEach((item: unknown, n) => {
+			const ref = isRecord(item) && typeof item.ref === 'string' ? MediaHash.parseRef(item.ref) : null;
+			if (ref === null || ref instanceof InvalidValue) bad.push(`media[${n}].ref`);
+			const pixels = isRecord(item) ? item.pixels : undefined;
+			if (typeof pixels !== 'boolean') bad.push(`media[${n}].pixels`);
+			if (ref instanceof MediaHash && typeof pixels === 'boolean') {
+				uses.push(new MediaUse(ref, pixels ? new ReadsPixels() : new UrlOnly()));
+			}
+		});
+	} else bad.push('media');
+	if (!('data' in req) || !isJsonValue(req.data)) bad.push('data');
+	const outDir = typeof req.outDir === 'string' ? OutDir.parse(req.outDir) : null;
+	if (outDir === null || outDir instanceof InvalidValue) bad.push('outDir');
+	if (bad.length > 0 || mode === null || embed === null || !(outDir instanceof OutDir)) {
+		return new RequestInvalid(bad.map((name) => FieldName.of(name)));
+	}
+	return new BakeOrder(mode, embed, uses, outDir);
+}
+
+/** folder 로 구운 옆 파일의 경로(outDir 기준) */
+export const sideFilePath = (hash: MediaHash, mime: MediaType): string => `media/${hash.hex}.${mime.extension}`;
+
+/**
+ * ph-data 의 매체 표. data URL 과 옆 파일은 주소로, blob 은 형식과 바이트로 든다.
+ * blob URL 은 HTML 에 적지 않는다. 창이 열릴 때 바이트로 만들고 그 창이 닫히면 사라진다.
+ * base64 는 HTML 안에 넣는 매체의 바이트다. 옆 파일이면 쓰지 않는다.
+ */
+export function bakedMediaJson(
+	items: readonly { planned: PlannedMedia; mime: MediaType; base64: string }[]
+): BakedMediaJson {
+	const table: BakedMediaJson = {};
+	for (const { planned, mime, base64 } of items) {
+		const { hash, placement } = planned;
+		if (placement instanceof EmbedBlobUrl) table[hash.hex] = { type: mime.mime, base64 };
+		else if (placement instanceof EmbedDataUrl) table[hash.hex] = { url: `data:${mime.mime};base64,${base64}` };
+		else table[hash.hex] = { url: sideFilePath(hash, mime) };
+	}
+	return table;
+}
+
+export const phDataJson = (data: unknown, media: BakedMediaJson): PhDataJson => ({ data, media });
+
+export const bakedJson = (files: readonly string[]): BakeJson => ({ ok: true, html: HTML_FILE, files: [...files] });
+
+const ref = (hash: MediaHash): string => `media:${hash.hex}`;
+
+function errorJson(rejection: Rejection): BakeErrorJson {
+	if (rejection instanceof LeftoverAsset) {
+		const names = rejection.names.map((n) => n.name).join(', ');
+		return {
+			rule: 'leftover-asset',
+			message: `HTML 안에 넣지 못한 빌드 산출물이 있다(장면은 import.meta.url 과 워커를 쓰지 않는다): ${names}`
+		};
+	}
+	if (rejection instanceof MediaMissing) {
+		return { rule: 'media-missing', message: `매체를 찾지 못했다: ${ref(rejection.hash)}` };
+	}
+	if (rejection instanceof MediaHashMismatch) {
+		return { rule: 'media-hash-mismatch', message: `매체 바이트의 sha256 이 참조와 다르다: ${ref(rejection.hash)}` };
+	}
+	if (rejection instanceof MediaTypeInvalid) {
+		return { rule: 'media-type-invalid', message: `매체 형식이 type/subtype 꼴이 아니다: ${ref(rejection.hash)}` };
+	}
+	if (rejection instanceof BuildFailed) return { rule: rejection.detail.rule, message: rejection.detail.message };
+	if (rejection instanceof UnsafeScript) {
+		return { rule: 'unsafe-script', message: `가린 JS 를 HTML 에 넣을 수 없다: ${rejection.detail.text}` };
+	}
+	if (rejection instanceof UnsafeTemplate) {
+		return {
+			rule: 'unsafe-template',
+			message: '꼬리표 붙은 템플릿 안에 </script 나 <!-- 가 있다. 날것 값이 달라지므로 가리지 않는다'
+		};
+	}
+	if (rejection instanceof UnsafeStyle) {
+		return { rule: 'unsafe-style', message: 'CSS 사용자 정의 속성의 값에 </style 이 있다. 가리면 값이 달라진다' };
+	}
+	if (rejection instanceof RequestInvalid) {
+		return { rule: 'request-invalid', message: `굽기 요청의 칸이 틀렸다: ${rejection.fields.map((f) => f.name).join(', ')}` };
+	}
+	if (rejection instanceof OutDirNotEmpty) {
+		return { rule: 'out-dir-not-empty', message: '출력 폴더가 비어 있지 않다. 없는 폴더나 빈 폴더를 준다' };
+	}
+	const never: never = rejection;
+	return never;
+}
+
+export const rejectedJson = (rejections: readonly Rejection[]): BakeJson => ({
+	ok: false,
+	errors: rejections.map(errorJson)
+});

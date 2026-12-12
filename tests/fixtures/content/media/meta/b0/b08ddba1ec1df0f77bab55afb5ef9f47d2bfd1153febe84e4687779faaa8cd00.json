@@ -1,0 +1,6 @@
+{
+	"sha256": "b08ddba1ec1df0f77bab55afb5ef9f47d2bfd1153febe84e4687779faaa8cd00",
+	"size": 4909,
+	"type": "video/mp4",
+	"source": "직접 만든 것. scripts/fixtures/make-probe-media.sh 가 ffmpeg 로 만든 단색 영상"
+}
