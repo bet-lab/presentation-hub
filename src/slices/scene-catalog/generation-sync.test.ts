@@ -7,6 +7,8 @@ const harness = (start: string | null): {
 	sync: ReturnType<typeof createGenerationSync>;
 	/** 지금까지 시작한 다시 읽기의 수 */
 	refreshes(): number;
+	/** 화면이 지금 그리는 세대 */
+	rendered(): string | null;
 	/** 가장 먼저 시작해 아직 안 끝난 다시 읽기를 끝낸다. 끝난 화면은 그 세대를 그린다 */
 	finish(rendered: string | null): Promise<void>;
 } => {
@@ -23,6 +25,7 @@ const harness = (start: string | null): {
 	return {
 		sync,
 		refreshes: () => count,
+		rendered: () => rendered,
 		finish: async (next) => {
 			rendered = next;
 			pending.shift()?.();
@@ -61,6 +64,21 @@ describe('createGenerationSync', () => {
 		expect(h.refreshes()).toBe(2);
 		await h.finish('D');
 		expect(h.refreshes()).toBe(2);
+	});
+
+	it('A 를 그리며 B 를 읽는 동안 A 와 B 가 차례로 오고 읽기가 A 로 끝나면, 한 번 더 읽어 B 를 그린다', async () => {
+		const h = harness('A');
+		h.sync.built('B');
+		expect(h.refreshes()).toBe(1);
+		// 도는 다시 읽기가 서버에서 A 를 읽은 사이에 B 가 다시 빌드됐다
+		h.sync.built('A');
+		h.sync.built('B');
+		expect(h.refreshes()).toBe(1);
+		await h.finish('A');
+		expect(h.refreshes()).toBe(2);
+		await h.finish('B');
+		expect(h.refreshes()).toBe(2);
+		expect(h.rendered()).toBe('B');
 	});
 
 	it('다시 읽어도 그리는 세대가 그대로면 다음 알림까지 다시 읽지 않는다', async () => {
