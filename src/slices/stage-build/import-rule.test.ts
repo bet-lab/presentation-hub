@@ -11,10 +11,10 @@ import {
 } from './build.model.ts';
 import { FsPath, ImportSpec, PackageName, SceneName } from './generation.values.ts';
 import {
-	judgeBundledFile,
 	judgeDependencyTarget,
 	judgePackageTarget,
 	judgeTarget,
+	judgeUntracedFile,
 	routeDependencyImport,
 	routeImport
 } from './import-rule.decide.ts';
@@ -176,21 +176,14 @@ describe('routeImport, judgeTarget', () => {
 		expect(dep('/elsewhere/x.js', '/elsewhere/x.js')).toBeInstanceOf(ImportOutsideSceneRoot);
 	});
 
-	it('빌드가 읽은 파일: 그 장면 뿌리(건너뛰는 마디 밖), 그 뿌리의 설치, 허브의 설치와 scene-kit 만 받는다', () => {
-		const file = (target: string, importer = content) =>
-			judgeBundledFile(path(target), ImportSpec.of(target), importer, hub);
-		expect(file('/content/scenes/lerp-card/main.css')).toBeInstanceOf(Accepted);
-		expect(file('/content/scenes/_shared/x.svg')).toBeInstanceOf(Accepted);
-		expect(file('/content/node_modules/.pnpm/katex@1/node_modules/katex/katex.css')).toBeInstanceOf(Accepted);
+	it('판정을 지나지 않은 파일: 허브의 설치와 scene-kit 만 받는다. 장면 뿌리와 내용 설치도 판정 없이는 받지 않는다', () => {
+		const file = (target: string) => judgeUntracedFile(path(target), ImportSpec.of(target), SceneName.of('lerp-card'), hub);
 		expect(file('/hub/node_modules/.pnpm/svelte@5/node_modules/svelte/src/index.js')).toBeInstanceOf(Accepted);
 		expect(file('/hub/src/scene-kit/media.ts')).toBeInstanceOf(Accepted);
-		expect(file('/content/scenes/lerp-card/.lib/x.css')).toBeInstanceOf(ImportOutsideSceneRoot);
-		expect(file('/content/scenes/lerp-card/node_modules/x.css')).toBeInstanceOf(ImportOutsideSceneRoot);
+		expect(file('/content/scenes/lerp-card/main.css')).toBeInstanceOf(ImportOutsideSceneRoot);
+		expect(file('/content/node_modules/.pnpm/katex@1/node_modules/katex/katex.css')).toBeInstanceOf(ImportOutsideSceneRoot);
 		expect(file('/content/outside.css')).toBeInstanceOf(ImportOutsideSceneRoot);
 		expect(file('/hub/src/slices/x.ts')).toBeInstanceOf(HubInternalImport);
-		expect(file('/hub/src/apps/player/main.ts')).toBeInstanceOf(HubInternalImport);
-		// 내용 장면에게 허브 장면 뿌리는 허브 내부다
 		expect(file('/hub/src/scenes/title/Scene.svelte')).toBeInstanceOf(HubInternalImport);
-		expect(file('/hub/src/scenes/title/Scene.svelte', hubScene)).toBeInstanceOf(Accepted);
 	});
 });

@@ -50,12 +50,14 @@ export async function checkContentPackage(contentRoot: string): Promise<(Content
 // 설치 명령. 빌더는 패키지가 실제로 <내용 폴더>/node_modules 아래에 있다고 보고 풀린 실제 경로를 견준다.
 // pnpm 의 전역 가상 저장소나 node_modules 밖의 가상 저장소를 쓰면 패키지가 그 밖에 놓여 모든 맨 이름 import 가 거절되므로,
 // 사용자 설정(환경 변수 포함)과 무관하게 둘을 끈다. 가상 저장소의 자리는 --dir 이 아니라 작업 폴더 기준이라 절대 경로로 준다.
+// 다른 방식으로 깔린 node_modules 는 pnpm 이 지우기 전에 확인을 묻는다. 빌더에는 터미널이 없어 묻지 않고 지우게 한다.
 const installArgs = (dir: string): string[] => [
 	'install',
 	'--frozen-lockfile',
 	'--ignore-workspace',
 	'--config.enable-global-virtual-store=false',
 	`--virtual-store-dir=${join(dir, 'node_modules', '.pnpm')}`,
+	'--config.confirm-modules-purge=false',
 	'--dir',
 	dir
 ];

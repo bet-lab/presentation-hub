@@ -118,7 +118,7 @@ export async function readTrackedFiles(hubRoot: string, contentRoot: string): Pr
 	return [...hub, ...content];
 }
 
-// ---------- 금지한 시계·난수 API ----------
+// ---------- 금지한 시계·난수 API, 파일을 import 밖에서 읽는 API ----------
 
 // 이름으로 막는 전역 함수. 한 번 부르는 rAF 와 루프를 가를 수 없어 이름을 막는다(scene-kit 의 nextFrame 을 쓴다)
 const FORBIDDEN_GLOBALS = new Set(['setTimeout', 'setInterval', 'requestAnimationFrame']);
@@ -129,6 +129,25 @@ const CLOCK_MEMBERS = new Map([
 	['Math', new Set(['random'])]
 ]);
 const FORBIDDEN_MODULES = new Set(['svelte/motion']);
+// 파일을 import 해석 밖에서 읽는 것. new URL(…, import.meta.url) 의 자산과 워커의 묶음은 Vite 가 디스크에서 바로 읽어
+// 장면 뿌리 규칙과 세대 id 를 지나지 않는다. 자산은 import 로, 매체는 configureMedia 로 부른다
+const IMPORT_META_URL = 'import.meta.url';
+const WORKER_CLASSES = new Set(['Worker', 'SharedWorker']);
+
+/** 워커를 만드는 import 꼴(?worker, ?sharedworker, ?worker&url). 아니면 null */
+const workerQuery = (spec: string): string | null => {
+	const at = spec.indexOf('?');
+	if (at === -1) return null;
+	const params = new URLSearchParams(spec.slice(at + 1));
+	if (params.has('sharedworker')) return '?sharedworker';
+	if (params.has('worker')) return params.has('url') ? '?worker&url' : '?worker';
+	return null;
+};
+
+const moduleApis = (name: string): string[] => {
+	const worker = workerQuery(name);
+	return [...(FORBIDDEN_MODULES.has(name) ? [name] : []), ...(worker === null ? [] : [worker])];
+};
 
 /** 검사하는 코드 파일. Vite 가 JS 로 묶는 확장자 모두와 Svelte 다. 묶이는 장면 파일은 모두 이 검사를 거친다 */
 export const CODE_FILE = /\.(?:[cm]?[jt]sx?|svelte)$/;
@@ -215,6 +234,10 @@ const scanTs = (ts: typeof Ts, text: string, file: string): string[] => {
 		return changed;
 	});
 	const objectName = (node: Ts.Node): string | null => objectOf(aliases, lastName(node));
+	const isImportMeta = (raw: Ts.Node): boolean => {
+		const node = unwrap(raw);
+		return ts.isMetaProperty(node) && node.keywordToken === ts.SyntaxKind.ImportKeyword && node.name.text === 'meta';
+	};
 	// 객체 리터럴의 열쇠와 클래스·타입의 멤버 이름은 부르는 것이 아니다
 	const isDeclaredName = (node: Ts.Identifier): boolean => {
 		const parent = node.parent;
@@ -234,21 +257,29 @@ const scanTs = (ts: typeof Ts, text: string, file: string): string[] => {
 		if (ts.isPropertyAccessExpression(node)) {
 			const api = memberApi(objectName(node.expression), node.name.text);
 			if (api !== null) found.push(api);
+			if (node.name.text === 'url' && isImportMeta(node.expression)) found.push(IMPORT_META_URL);
 		}
 		if (ts.isElementAccessExpression(node) && ts.isStringLiteralLike(node.argumentExpression)) {
 			const member = node.argumentExpression.text;
 			if (FORBIDDEN_GLOBALS.has(member)) found.push(member);
 			const api = memberApi(objectName(node.expression), member);
 			if (api !== null) found.push(api);
+			if (member === 'url' && isImportMeta(node.expression)) found.push(IMPORT_META_URL);
 		}
-		// const { now } = Date, const { random: r } = window.Math, const { random } = M
+		// const { now } = Date, const { random: r } = window.Math, const { random } = M, const { url } = import.meta
 		if (ts.isVariableDeclaration(node) && ts.isObjectBindingPattern(node.name) && node.initializer !== undefined) {
 			const object = objectName(node.initializer);
+			const meta = isImportMeta(node.initializer);
 			for (const element of node.name.elements) {
 				const key = element.propertyName ?? element.name;
 				const api = ts.isIdentifier(key) ? memberApi(object, key.text) : null;
 				if (api !== null) found.push(api);
+				if (meta && ts.isIdentifier(key) && key.text === 'url') found.push(IMPORT_META_URL);
 			}
+		}
+		if (ts.isNewExpression(node)) {
+			const name = lastName(node.expression);
+			if (name !== null && WORKER_CLASSES.has(name)) found.push(`new ${name}`);
 		}
 		const moduleName =
 			(ts.isImportDeclaration(node) || ts.isExportDeclaration(node)) &&
@@ -261,7 +292,7 @@ const scanTs = (ts: typeof Ts, text: string, file: string): string[] => {
 					  ts.isStringLiteralLike(node.arguments[0])
 					? node.arguments[0].text
 					: null;
-		if (moduleName !== null && FORBIDDEN_MODULES.has(moduleName)) found.push(moduleName);
+		if (moduleName !== null) found.push(...moduleApis(moduleName));
 		ts.forEachChild(node, visit);
 	};
 	visit(sf);
@@ -281,6 +312,18 @@ const esUnwrap = (node: unknown): unknown =>
 
 const esString = (node: unknown): string | null =>
 	isEsNode(node) && node.type === 'Literal' && typeof node.value === 'string' ? node.value : null;
+
+const isEsImportMeta = (raw: unknown): boolean => {
+	const node = esUnwrap(raw);
+	return (
+		isEsNode(node) &&
+		node.type === 'MetaProperty' &&
+		isEsNode(node.meta) &&
+		node.meta.name === 'import' &&
+		isEsNode(node.property) &&
+		node.property.name === 'meta'
+	);
+};
 
 const esName = (raw: unknown): string | null => {
 	const node = esUnwrap(raw);
@@ -358,14 +401,22 @@ const scanSvelteAst = (root: unknown): string[] => {
 			if (member !== null && node.computed === true && FORBIDDEN_GLOBALS.has(member)) found.push(member);
 			const api = memberApi(objectName(node.object), member);
 			if (api !== null) found.push(api);
+			if (member === 'url' && isEsImportMeta(node.object)) found.push(IMPORT_META_URL);
 		}
 		if (node.type === 'VariableDeclarator' && isEsNode(node.id) && node.id.type === 'ObjectPattern') {
 			const object = objectName(node.init);
+			const meta = isEsImportMeta(node.init);
 			const properties = Array.isArray(node.id.properties) ? node.id.properties : [];
 			for (const property of properties) {
-				const api = isEsNode(property) && property.type === 'Property' ? memberApi(object, esName(property.key)) : null;
+				const key = isEsNode(property) && property.type === 'Property' ? esName(property.key) : null;
+				const api = memberApi(object, key);
 				if (api !== null) found.push(api);
+				if (meta && key === 'url') found.push(IMPORT_META_URL);
 			}
+		}
+		if (node.type === 'NewExpression') {
+			const name = esName(node.callee);
+			if (name !== null && WORKER_CLASSES.has(name)) found.push(`new ${name}`);
 		}
 		const moduleName =
 			node.type === 'ImportDeclaration' ||
@@ -374,7 +425,7 @@ const scanSvelteAst = (root: unknown): string[] => {
 			node.type === 'ImportExpression'
 				? esString(node.source)
 				: null;
-		if (moduleName !== null && FORBIDDEN_MODULES.has(moduleName)) found.push(moduleName);
+		if (moduleName !== null) found.push(...moduleApis(moduleName));
 		for (const [k, v] of Object.entries(node)) visit(v, node, parent, k);
 	};
 	visit(root, null, null, '');

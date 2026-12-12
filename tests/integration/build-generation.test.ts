@@ -6,7 +6,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { builtinEnvironments } from 'vitest/runtime';
 import { scanScenes } from '../../src/slices/scene-catalog/index.server.ts';
 import { buildGeneration, runBuilderProcess, type BuildJson } from '../../src/slices/stage-build/index.server.ts';
-import { copyFixtureContent, type FixtureContent } from '../helpers/content.ts';
+import { copyFixtureContent, install, type FixtureContent } from '../helpers/content.ts';
 import {
 	BUILDER,
 	copyExampleContent,
@@ -300,6 +300,19 @@ describe('buildGeneration', () => {
 			if (before === undefined) delete process.env[key];
 			else process.env[key] = before;
 		}
+		const real = await realpath(join(content.root, 'node_modules/d3-interpolate'));
+		expect(real.startsWith(join(content.root, 'node_modules') + sep)).toBe(true);
+	});
+
+	it('전역 가상 저장소로 깔린 node_modules 가 있어도 터미널 없이 다시 깔아 빌드된다', async () => {
+		const content = await newContent();
+		// 사용자가 전역 가상 저장소를 켠 채 손으로 깐 상태. pnpm 은 이 node_modules 를 지우기 전에 확인을 묻는다
+		await rm(join(content.root, 'node_modules'), { recursive: true, force: true });
+		await install(content.root, ['--frozen-lockfile', '--config.enable-global-virtual-store=true']);
+		const before = await realpath(join(content.root, 'node_modules/d3-interpolate'));
+		expect(before.startsWith(join(content.root, 'node_modules') + sep)).toBe(false);
+		const result = await mustBuild(content.root, await newCache());
+		expect(Object.keys(result.manifest.scenes)).toContain('lerp-card');
 		const real = await realpath(join(content.root, 'node_modules/d3-interpolate'));
 		expect(real.startsWith(join(content.root, 'node_modules') + sep)).toBe(true);
 	});

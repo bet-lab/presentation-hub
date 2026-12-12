@@ -1,5 +1,6 @@
 // 장면의 import 해석 규칙 넷(설계 7.2절). 적힌 이름으로 어디서 풀지 정하고, 풀린 실제 경로를 판정한다.
-// 묶이는 파일은 어느 길로 들어왔든(장면의 import, 패키지 안의 import, CSS 의 @import·url()) 이 판정을 지난다.
+// JS 의 import 와 CSS 의 @import·url()·composes 가 같은 함수를 지난다. 장면 파일의 상대 경로는 judgeTarget,
+// 맨 이름은 routeImport 와 judgePackageTarget, 내용 패키지 안의 것은 judgeDependencyTarget 이다.
 import {
 	Accepted,
 	HubInternalImport,
@@ -10,7 +11,7 @@ import {
 	type PackageImporter,
 	type SceneImporter
 } from './build.model.ts';
-import type { FsPath, ImportSpec } from './generation.values.ts';
+import type { FsPath, ImportSpec, SceneName } from './generation.values.ts';
 
 /** 풀기 전에 적힌 이름만 본다 */
 export function routeImport(
@@ -91,20 +92,17 @@ export function judgeDependencyTarget(
 }
 
 /**
- * 장면 쪽 빌드가 실제로 읽은 파일 하나(묶인 모듈, CSS 가 @import 로 넣은 파일, url() 의 자산).
- * 넷 가운데 한 곳이어야 한다: 그 장면 뿌리(건너뛰는 마디 밖, 그래서 세대 id 에 든다), 그 뿌리의 설치,
- * 허브의 설치(svelte 와 Vite 가 넣는 도움 코드), scene-kit 폴더. 그 밖에 허브 src 안이면 허브 내부다.
+ * 빌드가 읽었는데 위 판정을 지난 적이 없는 파일(장면이 묶은 모듈이나 세대에 나가는 자산).
+ * 받는 것은 허브의 것뿐이다: 허브의 설치(svelte 의 안쪽과 Vite 가 넣는 도움 코드)와 scene-kit 폴더. 허브 판이 덮는다.
+ * 장면 뿌리와 내용 설치의 파일도 판정 없이 들어왔으면 받지 않는다. 어떤 길로 들어왔는지 모르면 규칙을 적용할 수 없다.
  */
-export function judgeBundledFile(
+export function judgeUntracedFile(
 	target: FsPath,
 	spec: ImportSpec,
-	owner: SceneImporter,
+	scene: SceneName,
 	hub: HubPlaces
 ): Accepted | ImportOutsideSceneRoot | HubInternalImport {
-	if (target.isInside(owner.sceneRoot)) {
-		return target.isSkippedBelow(owner.sceneRoot) ? new ImportOutsideSceneRoot(owner.scene, spec) : new Accepted();
-	}
-	if ([owner.install, hub.install, hub.sceneKit].some((place) => target.isInside(place))) return new Accepted();
-	if (target.isInside(hub.src)) return new HubInternalImport(owner.scene, spec);
-	return new ImportOutsideSceneRoot(owner.scene, spec);
+	if (target.isInside(hub.install) || target.isInside(hub.sceneKit)) return new Accepted();
+	if (target.isInside(hub.src)) return new HubInternalImport(scene, spec);
+	return new ImportOutsideSceneRoot(scene, spec);
 }
