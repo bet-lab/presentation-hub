@@ -1,4 +1,5 @@
 // 장면의 import 해석 규칙 넷(설계 7.2절). 적힌 이름으로 어디서 풀지 정하고, 풀린 실제 경로를 판정한다.
+// 묶이는 파일은 어느 길로 들어왔든(장면의 import, 패키지 안의 import, CSS 의 @import·url()) 이 판정을 지난다.
 import {
 	Accepted,
 	HubInternalImport,
@@ -6,6 +7,7 @@ import {
 	ResolveAsPath,
 	ResolveFrom,
 	type HubPlaces,
+	type PackageImporter,
 	type SceneImporter
 } from './build.model.ts';
 import type { FsPath, ImportSpec } from './generation.values.ts';
@@ -23,8 +25,11 @@ export function routeImport(
 	if (spec.isBare()) {
 		// 패키지 이름 뒤의 . 이나 .. 마디는 그 패키지 밖의 파일로 풀릴 수 있다
 		if (spec.hasDotSegments()) return new ImportOutsideSceneRoot(importer.scene, spec);
-		// svelte 와 scene-kit 은 허브의 것 하나다. 그 밖의 패키지는 장면이 속한 뿌리의 의존성이다
-		return new ResolveFrom(spec.isHubPackage() ? hub.root : importer.packageDir);
+		// svelte 와 scene-kit 은 허브의 것 하나다
+		if (spec.isHubPackage()) return new ResolveFrom(hub.root);
+		// 그 밖의 패키지는 장면이 속한 뿌리의 package.json 에 적은 의존성이다. 설치 폴더에 있다는 것만으로는 받지 않는다
+		if (!spec.isDeclaredIn(importer.declared)) return new ImportOutsideSceneRoot(importer.scene, spec);
+		return new ResolveFrom(importer.packageDir);
 	}
 	return new ResolveAsPath();
 }
@@ -62,4 +67,44 @@ export function judgePackageTarget(
 	if (places.some((place) => target.isInside(place))) return new Accepted();
 	if (target.isInside(hub.src)) return new HubInternalImport(importer.scene, spec);
 	return new ImportOutsideSceneRoot(importer.scene, spec);
+}
+
+/** 내용 패키지 안의 import. 그 패키지의 의존성은 보통대로 풀되, svelte 와 scene-kit 은 장면과 같이 허브의 것 하나로 푼다 */
+export function routeDependencyImport(spec: ImportSpec, hub: HubPlaces): ResolveFrom | ResolveAsPath {
+	return spec.isBare() && spec.isHubPackage() ? new ResolveFrom(hub.root) : new ResolveAsPath();
+}
+
+/**
+ * 내용 패키지 안의 import 가 풀린 실제 경로. 패키지의 코드는 그 설치 안에 머문다(설계 7.2절 규칙 4).
+ * 밖으로 나가도 되는 것은 허브의 svelte 와 scene-kit 뿐이다.
+ */
+export function judgeDependencyTarget(
+	target: FsPath,
+	spec: ImportSpec,
+	importer: PackageImporter,
+	hub: HubPlaces
+): Accepted | ImportOutsideSceneRoot | HubInternalImport {
+	if (target.isInside(importer.install)) return new Accepted();
+	if (spec.isHubPackage() && (target.isInside(hub.install) || target.isInside(hub.sceneKit))) return new Accepted();
+	if (target.isInside(hub.src)) return new HubInternalImport(importer.scene, spec);
+	return new ImportOutsideSceneRoot(importer.scene, spec);
+}
+
+/**
+ * 장면 쪽 빌드가 실제로 읽은 파일 하나(묶인 모듈, CSS 가 @import 로 넣은 파일, url() 의 자산).
+ * 넷 가운데 한 곳이어야 한다: 그 장면 뿌리(건너뛰는 마디 밖, 그래서 세대 id 에 든다), 그 뿌리의 설치,
+ * 허브의 설치(svelte 와 Vite 가 넣는 도움 코드), scene-kit 폴더. 그 밖에 허브 src 안이면 허브 내부다.
+ */
+export function judgeBundledFile(
+	target: FsPath,
+	spec: ImportSpec,
+	owner: SceneImporter,
+	hub: HubPlaces
+): Accepted | ImportOutsideSceneRoot | HubInternalImport {
+	if (target.isInside(owner.sceneRoot)) {
+		return target.isSkippedBelow(owner.sceneRoot) ? new ImportOutsideSceneRoot(owner.scene, spec) : new Accepted();
+	}
+	if ([owner.install, hub.install, hub.sceneKit].some((place) => target.isInside(place))) return new Accepted();
+	if (target.isInside(hub.src)) return new HubInternalImport(owner.scene, spec);
+	return new ImportOutsideSceneRoot(owner.scene, spec);
 }

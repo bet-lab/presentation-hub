@@ -47,8 +47,47 @@ export async function checkContentPackage(contentRoot: string): Promise<(Content
 	return [...declared].map((name) => new ContentDeclaresHubPackage(PackageName.of(name)));
 }
 
+// 설치 명령. 빌더는 패키지가 실제로 <내용 폴더>/node_modules 아래에 있다고 보고 풀린 실제 경로를 견준다.
+// pnpm 의 전역 가상 저장소나 node_modules 밖의 가상 저장소를 쓰면 패키지가 그 밖에 놓여 모든 맨 이름 import 가 거절되므로,
+// 사용자 설정(환경 변수 포함)과 무관하게 둘을 끈다. 가상 저장소의 자리는 --dir 이 아니라 작업 폴더 기준이라 절대 경로로 준다.
+const installArgs = (dir: string): string[] => [
+	'install',
+	'--frozen-lockfile',
+	'--ignore-workspace',
+	'--config.enable-global-virtual-store=false',
+	`--virtual-store-dir=${join(dir, 'node_modules', '.pnpm')}`,
+	'--dir',
+	dir
+];
+
+// 표식에는 설치 방식의 판도 넣는다. 방식이 바뀌면 앞 방식으로 깐 node_modules 를 다시 깐다
+const INSTALL_LAYOUT = 'layout:local-virtual-store';
+
+/**
+ * package.json 에 적은 패키지 이름. 장면은 여기 적은 패키지만 맨 이름으로 부른다(설계 7.2절 규칙 2).
+ * 읽지 못하면 빈 목록이다(내용 폴더라면 앞의 검사가 이미 거절했다).
+ */
+export async function declaredPackages(packageDir: string): Promise<string[]> {
+	const bytes = await readOrNull(join(packageDir, 'package.json'));
+	if (bytes === null) return [];
+	let pkg: unknown;
+	try {
+		pkg = JSON.parse(bytes.toString('utf8'));
+	} catch {
+		return [];
+	}
+	if (!isRecord(pkg)) return [];
+	const names = new Set<string>();
+	for (const field of DEPENDENCY_FIELDS) {
+		const deps = pkg[field];
+		if (isRecord(deps)) for (const name of Object.keys(deps)) names.add(name);
+	}
+	return [...names].sort();
+}
+
 const installHash = (pkg: Buffer, lock: Buffer | null): string =>
 	createHash('sha256')
+		.update(`${INSTALL_LAYOUT}\0`)
 		.update(pkg)
 		.update('\0')
 		.update(lock ?? 'no-lockfile')
@@ -58,7 +97,7 @@ const installHash = (pkg: Buffer, lock: Buffer | null): string =>
 // 실패의 까닭에 싣도록 끝부분을 남긴다.
 const install = (dir: string, log: (text: string) => void): Promise<{ code: number | null; tail: string }> =>
 	new Promise((resolve) => {
-		const child = spawn('pnpm', ['install', '--frozen-lockfile', '--ignore-workspace', '--dir', dir], {
+		const child = spawn('pnpm', installArgs(dir), {
 			stdio: ['ignore', 'pipe', 'pipe']
 		});
 		let tail = '';

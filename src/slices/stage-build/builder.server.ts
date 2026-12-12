@@ -13,7 +13,7 @@ import {
 	Generation,
 	type Rejection
 } from './build.model.ts';
-import { checkContentPackage, ensureInstalled } from './content-package.server.ts';
+import { checkContentPackage, declaredPackages, ensureInstalled } from './content-package.server.ts';
 import {
 	Detail,
 	FsPath,
@@ -33,13 +33,7 @@ import {
 	type BuildRequestJson
 } from './generation.wire.ts';
 import type { ListScenes, SceneListJson } from './ports.ts';
-import {
-	resolvePlugin,
-	sceneEntryId,
-	sceneIdOfFacade,
-	SINGLE_ENTRY,
-	type SceneRootJson
-} from './resolve-plugin.server.ts';
+import { sceneEntryId, sceneGuard, sceneIdOfFacade, SINGLE_ENTRY, type SceneRootJson } from './resolve-plugin.server.ts';
 import { checkSceneIds, findForbiddenApis, generationId, readTrackedFiles } from './scene-source.server.ts';
 
 // 플레이어와 모든 장면·테마를 프로덕션 조건으로 묶어 세대를 만든다(설계 5.2절).
@@ -178,8 +172,18 @@ async function prepare(req: BuildRequestJson, listScenes: ListScenes, log: Build
 		themes: [...hubThemes, ...contentThemes],
 		// 맨 이름이 풀려 닿아도 되는 설치 폴더. 링크를 푼 실제 경로로 견준다
 		roots: [
-			{ sceneRoot: hubSceneRoot, packageDir: hubRoot, install: await realOrSame(join(hubRoot, 'node_modules')) },
-			{ sceneRoot: contentSceneRoot, packageDir: contentRoot, install: await realOrSame(join(contentRoot, 'node_modules')) }
+			{
+				sceneRoot: hubSceneRoot,
+				packageDir: hubRoot,
+				install: await realOrSame(join(hubRoot, 'node_modules')),
+				declared: await declaredPackages(hubRoot)
+			},
+			{
+				sceneRoot: contentSceneRoot,
+				packageDir: contentRoot,
+				install: await realOrSame(join(contentRoot, 'node_modules')),
+				declared: await declaredPackages(contentRoot)
+			}
 		]
 	};
 }
@@ -247,6 +251,18 @@ type ViteContext = {
 async function viteConfig(ctx: ViteContext, rejected: Rejection[]): Promise<InlineConfig> {
 	const { svelte } = await import('@sveltejs/vite-plugin-svelte');
 	const { hubRoot, scenes, roots } = ctx.prepared;
+	const guard = sceneGuard({
+		hub: {
+			root: hubRoot,
+			src: join(hubRoot, 'src'),
+			install: await realOrSame(join(hubRoot, 'node_modules')),
+			sceneKit: await realOrSame(join(hubRoot, 'node_modules', '@presentation-hub', 'scene-kit'))
+		},
+		roots,
+		scenes: scenes.map((s) => ({ id: s.id, dir: s.dir, entry: s.entry })),
+		single: ctx.single,
+		rejected
+	});
 	return {
 		configFile: false,
 		envDir: false,
@@ -260,19 +276,10 @@ async function viteConfig(ctx: ViteContext, rejected: Rejection[]): Promise<Inli
 		logLevel: 'warn',
 		customLogger: viteLogger(ctx.log),
 		clearScreen: false,
+		// 허브나 내용 폴더의 PostCSS 설정 파일은 읽지 않는다. CSS 가 읽는 파일을 판정하는 플러그인 하나만 건다
+		css: { postcss: { plugins: [guard.postcss] } },
 		plugins: [
-			resolvePlugin({
-				hub: {
-					root: hubRoot,
-					src: join(hubRoot, 'src'),
-					install: await realOrSame(join(hubRoot, 'node_modules')),
-					sceneKit: await realOrSame(join(hubRoot, 'node_modules', '@presentation-hub', 'scene-kit'))
-				},
-				roots,
-				scenes: scenes.map((s) => ({ id: s.id, dir: s.dir, entry: s.entry })),
-				single: ctx.single,
-				rejected
-			}),
+			guard.vite,
 			svelte({
 				configFile: false,
 				// 라이브러리(node_modules) 밖의 파일은 runes 모드로 컴파일한다

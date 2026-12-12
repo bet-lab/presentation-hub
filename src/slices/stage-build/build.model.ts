@@ -128,7 +128,7 @@ export class HubPlaces {
 
 /**
  * import 를 적은 장면 파일이 속한 곳. packageDir 는 그 장면 뿌리의 의존성을 푸는 패키지 폴더이고,
- * install 은 그 의존성이 풀려 닿아도 되는 실제 경로(그 패키지의 node_modules)다.
+ * install 은 그 의존성이 풀려 닿아도 되는 실제 경로(그 패키지의 node_modules)다. declared 는 그 package.json 에 적은 패키지다.
  */
 export class SceneImporter {
 	declare private readonly nominal: void;
@@ -136,6 +136,16 @@ export class SceneImporter {
 		readonly scene: SceneName,
 		readonly sceneRoot: FsPath,
 		readonly packageDir: FsPath,
+		readonly install: FsPath,
+		readonly declared: readonly PackageName[]
+	) {}
+}
+
+/** 내용 뿌리의 설치 안에 있는 패키지 파일. scene 은 그 파일까지 import 를 따라 온 장면이다 */
+export class PackageImporter {
+	declare private readonly nominal: void;
+	constructor(
+		readonly scene: SceneName,
 		readonly install: FsPath
 	) {}
 }

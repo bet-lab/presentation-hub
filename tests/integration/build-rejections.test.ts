@@ -47,6 +47,23 @@ const editPackage = async (root: string, edit: (pkg: { dependencies: Record<stri
 };
 
 const TIMER = 'export const t = () => setTimeout(() => {}, 0);\n';
+const SVG = '<svg xmlns="http://www.w3.org/2000/svg" width="1" height="1"><rect width="1" height="1" fill="#abcdef"/></svg>\n';
+
+// 스타일 블록을 가진 Scene.svelte
+const addStyledScene = (root: string, style: string): Promise<void> =>
+	addScene(root, '', `<p class="p">x</p>\n\n<style>\n${style}\n</style>`);
+
+// 내용 뿌리 아래에 패키지 폴더를 두고 file: 의존성으로 적은 뒤 잠금 파일을 고친다
+const addFilePackage = async (root: string, name: string, indexJs: string): Promise<void> => {
+	const dir = join(root, 'packages', name);
+	await mkdir(dir, { recursive: true });
+	await writeFile(join(dir, 'package.json'), `{"name":"${name}","version":"1.0.0","type":"module","main":"index.js"}\n`);
+	await writeFile(join(dir, 'index.js'), indexJs);
+	await editPackage(root, (pkg) => {
+		pkg.dependencies[name] = `file:./packages/${name}`;
+	});
+	await install(root, ['--no-frozen-lockfile']);
+};
 
 type Setup = (root: string) => Promise<void>;
 
@@ -97,6 +114,66 @@ const CASES: [string, string, Setup][] = [
 		async (root) => {
 			await addFile(root, 'node_modules/t.js', TIMER);
 			await addScene(root, "\timport { t } from './node_modules/t.js';\n\tt();");
+		}
+	],
+	[
+		'<style> 의 @import 가 ./.lib/ 의 CSS 를 부름',
+		'import-outside-scene-root',
+		async (root) => {
+			await addFile(root, '.lib/x.css', '.p { color: #123456; }\n');
+			await addStyledScene(root, "\t@import './.lib/x.css';");
+		}
+	],
+	[
+		'<style> 의 url() 이 ./.lib/ 의 그림을 가리킴',
+		'import-outside-scene-root',
+		async (root) => {
+			await addFile(root, '.lib/i.svg', SVG);
+			await addStyledScene(root, "\t.p { background: url('./.lib/i.svg'); }");
+		}
+	],
+	[
+		'장면이 import 한 main.css 가 ./.lib/ 의 CSS 를 @import',
+		'import-outside-scene-root',
+		async (root) => {
+			await addFile(root, '.lib/x.css', '.p { color: #123456; }\n');
+			await addFile(root, 'main.css', "@import './.lib/x.css';\n");
+			await addScene(root, "\timport './main.css';", '<p class="p">x</p>');
+		}
+	],
+	[
+		'장면이 import 한 main.css 의 url() 이 ./.lib/ 의 그림을 가리킴',
+		'import-outside-scene-root',
+		async (root) => {
+			await addFile(root, '.lib/i.svg', SVG);
+			await addFile(root, 'main.css', ".p { background: url('./.lib/i.svg'); }\n");
+			await addScene(root, "\timport './main.css';", '<p class="p">x</p>');
+		}
+	],
+	[
+		'장면이 import 한 main.css 가 뿌리 밖 ../../outside.css 를 @import',
+		'import-outside-scene-root',
+		async (root) => {
+			await writeFile(join(root, 'outside.css'), '.p { color: #fedcba; }\n');
+			await addFile(root, 'main.css', "@import '../../outside.css';\n");
+			await addScene(root, "\timport './main.css';", '<p class="p">x</p>');
+		}
+	],
+	[
+		'<style> 의 url() 이 뿌리 밖 ../../secret.svg 를 가리킴',
+		'import-outside-scene-root',
+		async (root) => {
+			await writeFile(join(root, 'secret.svg'), SVG);
+			await addStyledScene(root, "\t.p { background: url('../../secret.svg'); }");
+		}
+	],
+	[
+		'내용 패키지가 허브 src/slices 의 파일을 절대 경로로 다시 내보냄',
+		'hub-internal-import',
+		async (root) => {
+			const target = join(HUB, 'src/slices/stage-build/generation.values.ts');
+			await addFilePackage(root, 'hub-reexport', `export { FsPath } from ${JSON.stringify(target)};\n`);
+			await addScene(root, "\timport { FsPath } from 'hub-reexport';", '<p>{String(FsPath)}</p>');
 		}
 	],
 	[
@@ -271,6 +348,35 @@ describe('buildGeneration 의 거절', () => {
 		}
 		// 설치가 돌았고(표식이 없는 사본), Vite 가 실패를 기록했다
 		expect(logged).not.toBe('');
+	});
+
+	it('내용 package.json 에 적지 않은 패키지가 node_modules 에 있어도 장면의 import 는 import-outside-scene-root 로 거절된다', async () => {
+		const content = await copyFixtureContent();
+		cleanups.push(content.cleanup);
+		// 한 번 빌드해 설치 표식을 남긴다. 다음 빌드는 설치를 건너뛰므로 손으로 넣은 패키지가 남는다
+		expect((await build(content.root)).result.ok).toBe(true);
+		const sneaky = join(content.root, 'node_modules/sneaky');
+		await mkdir(sneaky, { recursive: true });
+		await writeFile(join(sneaky, 'package.json'), '{"name":"sneaky","version":"1.0.0","type":"module","main":"index.js"}\n');
+		await writeFile(join(sneaky, 'index.js'), "export const sneaky = 'sneaky-package-body';\n");
+		await addScene(content.root, "\timport { sneaky } from 'sneaky';", '<p>{sneaky}</p>');
+		expectRejected((await build(content.root)).result, 'import-outside-scene-root');
+	});
+
+	it('CSS 가 뿌리 밖 파일을 부르는 빌드는 그 파일을 어디에도 내놓지 않는다', async () => {
+		const byName = new Map(CASES.map(([name, , setup]) => [name, setup]));
+		for (const name of [
+			'장면이 import 한 main.css 가 뿌리 밖 ../../outside.css 를 @import',
+			'<style> 의 url() 이 뿌리 밖 ../../secret.svg 를 가리킴'
+		]) {
+			const setup = byName.get(name);
+			if (setup === undefined) throw new Error(`시험의 경우가 없다: ${name}`);
+			const { result, cacheDir } = await rejected(setup);
+			expect(result.ok, name).toBe(false);
+			// 세대 폴더도 임시 폴더도 남지 않는다
+			const gens = join(cacheDir, 'generations');
+			expect(existsSync(gens) ? await readdir(gens) : [], name).toEqual([]);
+		}
 	});
 
 	it('거절된 빌드는 세대 폴더를 남기지 않는다', async () => {

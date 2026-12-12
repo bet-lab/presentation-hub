@@ -166,6 +166,12 @@ export class ImportSpec {
 		return this.packageName() !== null;
 	}
 
+	/** 맨 이름이고 그 패키지 이름이 names 가운데 있다 */
+	isDeclaredIn(names: readonly PackageName[]): boolean {
+		const name = this.packageName();
+		return name !== null && names.some((declared) => declared.text === name);
+	}
+
 	/** svelte 와 scene-kit(하위 경로 포함)은 허브의 것 하나로 푼다 */
 	isHubPackage(): boolean {
 		return HUB_PACKAGES.includes(this.packageName() ?? '');

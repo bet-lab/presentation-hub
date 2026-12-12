@@ -1,6 +1,6 @@
 import { existsSync } from 'node:fs';
-import { cp, readdir, readFile, rename, rm, writeFile } from 'node:fs/promises';
-import { join, relative } from 'node:path';
+import { cp, readdir, readFile, realpath, rename, rm, writeFile } from 'node:fs/promises';
+import { join, relative, sep } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { builtinEnvironments } from 'vitest/runtime';
@@ -286,6 +286,22 @@ describe('buildGeneration', () => {
 		expect(Object.keys(one.manifest.scenes).sort()).toEqual(['sample-card', 'title']);
 		expect(Object.keys(two.manifest.scenes).sort()).toEqual(['lerp-card', 'raw-canvas', 'sample-card', 'title']);
 		expect(one.manifest.id).not.toBe(two.manifest.id);
+	});
+
+	it('pnpm 의 전역 가상 저장소를 켠 환경에서도 내용 의존성이 내용 폴더의 node_modules 에 깔려 빌드된다', async () => {
+		const content = await newContent();
+		const key = 'pnpm_config_enable_global_virtual_store';
+		const before = process.env[key];
+		process.env[key] = 'true';
+		try {
+			const result = await mustBuild(content.root, await newCache());
+			expect(Object.keys(result.manifest.scenes)).toContain('lerp-card');
+		} finally {
+			if (before === undefined) delete process.env[key];
+			else process.env[key] = before;
+		}
+		const real = await realpath(join(content.root, 'node_modules/d3-interpolate'));
+		expect(real.startsWith(join(content.root, 'node_modules') + sep)).toBe(true);
 	});
 
 	it('세대 폴더가 cacheDir 아래에 있고 내용 폴더에는 node_modules 밖에 새 파일이 없다', async () => {

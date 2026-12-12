@@ -4,12 +4,20 @@ import {
 	HubInternalImport,
 	HubPlaces,
 	ImportOutsideSceneRoot,
+	PackageImporter,
 	ResolveAsPath,
 	ResolveFrom,
 	SceneImporter
 } from './build.model.ts';
-import { FsPath, ImportSpec, SceneName } from './generation.values.ts';
-import { judgePackageTarget, judgeTarget, routeImport } from './import-rule.decide.ts';
+import { FsPath, ImportSpec, PackageName, SceneName } from './generation.values.ts';
+import {
+	judgeBundledFile,
+	judgeDependencyTarget,
+	judgePackageTarget,
+	judgeTarget,
+	routeDependencyImport,
+	routeImport
+} from './import-rule.decide.ts';
 
 const path = (raw: string): FsPath => {
 	const parsed = FsPath.parse(raw);
@@ -18,13 +26,22 @@ const path = (raw: string): FsPath => {
 };
 
 const hub = new HubPlaces(path('/hub'), path('/hub/src'), path('/hub/node_modules'), path('/hub/src/scene-kit'));
+const names = (...raw: string[]): PackageName[] => raw.map((name) => PackageName.of(name));
 const content = new SceneImporter(
 	SceneName.of('lerp-card'),
 	path('/content/scenes'),
 	path('/content'),
-	path('/content/node_modules')
+	path('/content/node_modules'),
+	names('d3-interpolate', '@types/d3-interpolate')
 );
-const hubScene = new SceneImporter(SceneName.of('title'), path('/hub/src/scenes'), path('/hub'), path('/hub/node_modules'));
+const hubScene = new SceneImporter(
+	SceneName.of('title'),
+	path('/hub/src/scenes'),
+	path('/hub'),
+	path('/hub/node_modules'),
+	names('valibot')
+);
+const contentPackage = new PackageImporter(SceneName.of('lerp-card'), path('/content/node_modules'));
 
 const route = (spec: string, importer = content) => routeImport(ImportSpec.of(spec), importer, hub);
 const judge = (target: string, spec: string, importer = content) =>
@@ -94,7 +111,13 @@ describe('routeImport, judgeTarget', () => {
 		);
 		expect(judge('/content/scenes/lerp-card/.x', './.x')).toBeInstanceOf(ImportOutsideSceneRoot);
 		// 뿌리 위쪽의 마디는 보지 않는다
-		const dotted = new SceneImporter(SceneName.of('a'), path('/x/.cache/scenes'), path('/x/.cache'), path('/x/.cache/node_modules'));
+		const dotted = new SceneImporter(
+			SceneName.of('a'),
+			path('/x/.cache/scenes'),
+			path('/x/.cache'),
+			path('/x/.cache/node_modules'),
+			names()
+		);
 		expect(judge('/x/.cache/scenes/a/b.ts', './b.ts', dotted)).toBeInstanceOf(Accepted);
 	});
 
@@ -117,5 +140,57 @@ describe('routeImport, judgeTarget', () => {
 		expect(judgePackage('/hub/src/slices/x.ts', '@presentation-hub/scene-kit')).toBeInstanceOf(HubInternalImport);
 		// 허브 장면의 다른 패키지는 허브의 node_modules 안이다
 		expect(judgePackage('/hub/node_modules/valibot/index.js', 'valibot', hubScene)).toBeInstanceOf(Accepted);
+	});
+
+	it('장면이 그 뿌리의 package.json 에 적지 않은 패키지를 맨 이름으로 부르면 ImportOutsideSceneRoot 다', () => {
+		// 설치 폴더에 있어도 적지 않은 패키지는 그 뿌리의 의존성이 아니다(설계 7.2절 규칙 2)
+		expect(route('d3-color')).toBeInstanceOf(ImportOutsideSceneRoot);
+		expect(route('sneaky/index.js')).toBeInstanceOf(ImportOutsideSceneRoot);
+		expect(route('d3-interpolate/src/rgb.js')).toBeInstanceOf(ResolveFrom);
+		// 허브 장면은 허브의 package.json 으로 본다
+		expect(route('d3-interpolate', hubScene)).toBeInstanceOf(ImportOutsideSceneRoot);
+		// 허브 패키지는 적지 않는다(적으면 거절이다)
+		expect(route('svelte')).toBeInstanceOf(ResolveFrom);
+	});
+
+	it('내용 패키지 안의 import: 허브 패키지는 허브에서 풀고, 풀린 실제 경로는 그 설치 안이어야 한다', () => {
+		const routed = routeDependencyImport(ImportSpec.of('svelte/internal/client'), hub);
+		expect(routed).toBeInstanceOf(ResolveFrom);
+		if (routed instanceof ResolveFrom) expect(routed.dir.text).toBe('/hub');
+		expect(routeDependencyImport(ImportSpec.of('d3-color'), hub)).toBeInstanceOf(ResolveAsPath);
+		expect(routeDependencyImport(ImportSpec.of('./src/index.js'), hub)).toBeInstanceOf(ResolveAsPath);
+
+		const dep = (target: string, spec: string) =>
+			judgeDependencyTarget(path(target), ImportSpec.of(spec), contentPackage, hub);
+		expect(dep('/content/node_modules/.pnpm/d3-color@3/node_modules/d3-color/index.js', 'd3-color')).toBeInstanceOf(Accepted);
+		expect(dep('/hub/node_modules/.pnpm/svelte@5/node_modules/svelte/src/index.js', 'svelte')).toBeInstanceOf(Accepted);
+		expect(dep('/hub/src/scene-kit/index.ts', '@presentation-hub/scene-kit')).toBeInstanceOf(Accepted);
+		// 허브 src 안의 다른 파일, 허브 설치의 다른 패키지, 그 밖은 받지 않는다
+		expect(dep('/hub/src/slices/stage-build/generation.values.ts', '/hub/src/slices/stage-build/generation.values.ts')).toBeInstanceOf(
+			HubInternalImport
+		);
+		expect(dep('/hub/node_modules/valibot/index.js', 'valibot')).toBeInstanceOf(ImportOutsideSceneRoot);
+		expect(dep('/content/scenes/lerp-card/Scene.svelte', '../../scenes/lerp-card/Scene.svelte')).toBeInstanceOf(
+			ImportOutsideSceneRoot
+		);
+		expect(dep('/elsewhere/x.js', '/elsewhere/x.js')).toBeInstanceOf(ImportOutsideSceneRoot);
+	});
+
+	it('빌드가 읽은 파일: 그 장면 뿌리(건너뛰는 마디 밖), 그 뿌리의 설치, 허브의 설치와 scene-kit 만 받는다', () => {
+		const file = (target: string, importer = content) =>
+			judgeBundledFile(path(target), ImportSpec.of(target), importer, hub);
+		expect(file('/content/scenes/lerp-card/main.css')).toBeInstanceOf(Accepted);
+		expect(file('/content/scenes/_shared/x.svg')).toBeInstanceOf(Accepted);
+		expect(file('/content/node_modules/.pnpm/katex@1/node_modules/katex/katex.css')).toBeInstanceOf(Accepted);
+		expect(file('/hub/node_modules/.pnpm/svelte@5/node_modules/svelte/src/index.js')).toBeInstanceOf(Accepted);
+		expect(file('/hub/src/scene-kit/media.ts')).toBeInstanceOf(Accepted);
+		expect(file('/content/scenes/lerp-card/.lib/x.css')).toBeInstanceOf(ImportOutsideSceneRoot);
+		expect(file('/content/scenes/lerp-card/node_modules/x.css')).toBeInstanceOf(ImportOutsideSceneRoot);
+		expect(file('/content/outside.css')).toBeInstanceOf(ImportOutsideSceneRoot);
+		expect(file('/hub/src/slices/x.ts')).toBeInstanceOf(HubInternalImport);
+		expect(file('/hub/src/apps/player/main.ts')).toBeInstanceOf(HubInternalImport);
+		// 내용 장면에게 허브 장면 뿌리는 허브 내부다
+		expect(file('/hub/src/scenes/title/Scene.svelte')).toBeInstanceOf(HubInternalImport);
+		expect(file('/hub/src/scenes/title/Scene.svelte', hubScene)).toBeInstanceOf(Accepted);
 	});
 });
