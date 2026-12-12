@@ -109,12 +109,12 @@ const markedLines = (dir: string): { file: string; line: number }[] =>
 	);
 
 describe('nominal-class 의 타입 시험', () => {
-	it('구조가 같은 두 클래스의 대입이 TS2322 다. 빈 클래스 둘과 비공개 static 만 가진 둘은 진단이 없어 bad 다', () => {
+	it('구조가 같은 두 클래스의 대입이 TS2322 다. 빈 클래스 둘, 비공개 static 만 가진 둘, 비공개 생성자만 가진 둘은 진단이 없어 bad 다', () => {
 		const marked = markedLines('nominal-class/good');
 		expect(marked.length).toBeGreaterThan(0);
 		expect(assignmentErrors('nominal-class/good')).toEqual(marked);
 
-		for (const dir of ['nominal-class/bad-empty', 'nominal-class/bad-static']) {
+		for (const dir of ['nominal-class/bad-empty', 'nominal-class/bad-static', 'nominal-class/bad-private-constructor']) {
 			expect(assignmentErrors(dir), dir).toEqual([]);
 			expect(RULES['nominal-class'](load(dir)).length, dir).toBeGreaterThan(0);
 		}

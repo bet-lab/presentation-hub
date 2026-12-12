@@ -195,10 +195,17 @@ const wiringLogic: Rule = (files) => {
 			ts.forEachChild(node, visit);
 		};
 		visit(sf);
+		// 템플릿의 분기: {#if}, {#each}, {#await}, 식 안의 삼항 연산. 스크립트의 삼항은 위에서 본다.
+		const blocks = new Map([
+			['IfBlock', '{#if}'],
+			['EachBlock', '{#each}'],
+			['AwaitBlock', '{#await}'],
+			['ConditionalExpression', '삼항 연산']
+		]);
 		walkSvelte(a.svelteTemplate(p), (node) => {
-			if (node.type === 'IfBlock' || node.type === 'EachBlock') {
+			const what = blocks.get(node.type);
+			if (what !== undefined) {
 				const line = sf.getLineAndCharacterOfPosition(node.start).line + 1;
-				const what = node.type === 'IfBlock' ? '{#if}' : '{#each}';
 				out.push({ rule: 'wiring-logic', path: p, line, message: `배선 .svelte 에 로직이 있다: ${what}` });
 			}
 		});
@@ -584,13 +591,13 @@ const nominalClass: Rule = (files) => {
 	const out: Violation[] = [];
 	const ownPrivate = (node: ts.ClassLikeDeclaration): boolean =>
 		node.members.some((member) => {
+			// 비공개 생성자는 정적 쪽만 바꾼다. 인스턴스 타입은 구조로 견주므로 생성자의 비공개 매개변수 필드만 센다.
+			if (ts.isConstructorDeclaration(member)) {
+				return member.parameters.some((param) => hasModifier(param, ts.SyntaxKind.PrivateKeyword));
+			}
 			if (hasModifier(member, ts.SyntaxKind.StaticKeyword)) return false;
 			if (hasModifier(member, ts.SyntaxKind.PrivateKeyword)) return true;
-			if (member.name !== undefined && ts.isPrivateIdentifier(member.name)) return true;
-			return (
-				ts.isConstructorDeclaration(member) &&
-				member.parameters.some((param) => hasModifier(param, ts.SyntaxKind.PrivateKeyword))
-			);
+			return member.name !== undefined && ts.isPrivateIdentifier(member.name);
 		});
 	for (const p of sliceCode(a)) {
 		const sf = a.parsed(p);

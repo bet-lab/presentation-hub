@@ -1,0 +1,4 @@
+[
+	{ "rule": "nominal-class", "path": "src/slices/a/id.values.ts", "line": 1 },
+	{ "rule": "nominal-class", "path": "src/slices/a/id.values.ts", "line": 9 }
+]
