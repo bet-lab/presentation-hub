@@ -376,20 +376,6 @@ function checkAsyncCss(failures: AsyncCss[]): Plugin {
 	};
 }
 
-/** 빌더가 파일 트리와 최종 청크에서 발견한 오류를 경로가 없는 진단으로 보낸다. */
-function inputFailure(issue: AsyncCss | ThemeOutsideRoot): Extract<BuildJson, { ok: false }> {
-	if (issue instanceof AsyncCss) {
-		const message = '동적으로 불러오는 청크에 CSS 가 있다. 장면에서 스타일을 정적으로 import한다.';
-		return { ok: false, errors: [{ rule: 'async-css', scene: issue.scene.text, message }] };
-	}
-	if (issue instanceof ThemeOutsideRoot) {
-		const message = `${issue.theme.text} 테마의 링크가 같은 테마 뿌리 안의 파일이나 폴더를 가리키는지 확인한다.`;
-		return { ok: false, errors: [{ rule: 'theme-outside-root', scene: null, message }] };
-	}
-	const unreachable: never = issue;
-	return unreachable;
-}
-
 type Collected = { player: ManifestJson['player'] | null; scenes: Map<string, { js: string; css: string[] }> };
 
 // 출력 묶음에서 플레이어와 장면마다의 파일 이름을 모은다
@@ -533,7 +519,7 @@ async function withSources<T>(
 			new BuildRejected([new CompileFailed(Detail.of(`빌드 입력을 읽지 못했다. ${errorText(error)}`))])
 		);
 		if (snapshot instanceof BuildRejected) return { ok: false, errors: rejectionsJson(snapshot.rejections, scope) };
-		if (snapshot instanceof ThemeOutsideRoot) return inputFailure(snapshot);
+		if (snapshot instanceof ThemeOutsideRoot) return { ok: false, errors: rejectionsJson([snapshot], scope) };
 		const paths = { ...scope, roots: [snapshot.hub, snapshot.content, ...scope.roots] };
 		const prepared = await prepare(hubRoot, contentRoot, snapshot, listScenes, log);
 		if (prepared instanceof BuildRejected) return { ok: false, errors: rejectionsJson(prepared.rejections, paths) };
@@ -560,7 +546,7 @@ export async function buildGeneration(
 		const cached = await readManifest(dir);
 		if (cached !== null) return toBuildJson(built(id, dir, cached), scope);
 		const result = await writeGeneration(prepared, id, req.cacheDir, log);
-		return result instanceof AsyncCss ? inputFailure(result) : toBuildJson(result, scope);
+		return result instanceof AsyncCss ? { ok: false, errors: rejectionsJson([result], scope) } : toBuildJson(result, scope);
 	});
 }
 

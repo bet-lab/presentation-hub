@@ -110,6 +110,8 @@ export type Rejection =
 	| ContentDeclaresHubPackage
 	| SceneIdMismatch
 	| DuplicateThemeId
+	| ThemeOutsideRoot
+	| AsyncCss
 	| InstallFailed
 	| CompileFailed
 	| CatalogInvalid;

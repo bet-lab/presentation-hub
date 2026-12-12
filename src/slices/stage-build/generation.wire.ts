@@ -1,6 +1,7 @@
 // 경계. 빌더의 요청과 답을 JSON 한 줄로 읽고 쓰며, 거절을 JSON 의 rule 글자로 바꾼다.
 import * as v from 'valibot';
 import {
+	AsyncCss,
 	Built,
 	BuildRejected,
 	CatalogInvalid,
@@ -12,6 +13,7 @@ import {
 	ImportOutsideSceneRoot,
 	InstallFailed,
 	SceneIdMismatch,
+	ThemeOutsideRoot,
 	type BuildOutcome,
 	type Rejection
 } from './build.model.ts';
@@ -159,6 +161,20 @@ const errorJson = (rejection: Rejection, scope: PathScopeJson): BuildErrorJson =
 			rule: 'duplicate-theme-id',
 			scene: null,
 			message: `테마 id 가 허브와 내용 두 곳에 있다: ${rejection.theme.text}`
+		};
+	}
+	if (rejection instanceof ThemeOutsideRoot) {
+		return {
+			rule: 'theme-outside-root',
+			scene: null,
+			message: `${rejection.theme.text} 테마의 링크가 같은 테마 뿌리 안의 파일이나 폴더를 가리키는지 확인한다.`
+		};
+	}
+	if (rejection instanceof AsyncCss) {
+		return {
+			rule: 'async-css',
+			scene: rejection.scene.text,
+			message: '동적으로 불러오는 청크에 CSS 가 있다. 장면에서 스타일을 정적으로 import한다.'
 		};
 	}
 	if (rejection instanceof InstallFailed) {
