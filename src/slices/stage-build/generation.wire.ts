@@ -31,11 +31,19 @@ const RequestShape = v.object({ hubRoot: AbsolutePath, contentRoot: AbsolutePath
 
 const ErrorShape = v.object({ rule: v.string(), scene: v.nullable(v.string()), message: v.string() });
 
+// 장면·테마 id 를 열쇠로 둔 표. valibot 의 record 는 constructor·prototype·__proto__ 열쇠를 버리므로,
+// 표는 객체인지만 보고 항목은 readTable 이 하나씩 읽는다
+const TableShape = v.custom<Record<string, unknown>>(
+	(input) => typeof input === 'object' && input !== null && !Array.isArray(input)
+);
+const SceneFilesShape = v.object({ js: v.string(), css: v.array(v.string()), preview: v.unknown() });
+const ThemeFilesShape = v.object({ css: v.string() });
+
 const ManifestShape = v.object({
 	id: v.string(),
 	player: v.object({ html: v.string(), js: v.string(), css: v.array(v.string()) }),
-	scenes: v.record(v.string(), v.object({ js: v.string(), css: v.array(v.string()), preview: v.unknown() })),
-	themes: v.record(v.string(), v.object({ css: v.string() }))
+	scenes: TableShape,
+	themes: TableShape
 });
 
 const BuildShape = v.variant('ok', [
@@ -49,13 +57,41 @@ export function readBuildRequest(data: unknown): BuildRequestJson | null {
 	return result.success ? result.output : null;
 }
 
-// preview 는 unknown 이라 valibot 이 선택 칸으로 추론한다. 목록의 꼴에서는 늘 있는 칸이다
-const manifestOf = (out: v.InferOutput<typeof ManifestShape>): ManifestJson => {
-	const scenes: ManifestJson['scenes'] = {};
-	for (const [id, scene] of Object.entries(out.scenes)) {
-		scenes[id] = { js: scene.js, css: scene.css, preview: scene.preview ?? null };
+/**
+ * id 를 열쇠로 둔 표를 항목마다 읽어 프로토타입 없는 표로 다시 만든다. 열쇠는 그 표 자기 것만 보고(Object.entries),
+ * id 꼴에 맞는 열쇠는 객체의 이름(constructor, __proto__ 등)과 겹쳐도 그대로 둔다. 항목 하나라도 읽지 못하면 null.
+ * 표를 찾아 읽는 쪽도 자기 열쇠만 본다(Object.hasOwn).
+ */
+const readTable = <T>(raw: Record<string, unknown>, read: (entry: unknown) => T | null): Record<string, T> | null => {
+	const entries: [string, T][] = [];
+	for (const [key, value] of Object.entries(raw)) {
+		const entry = read(value);
+		if (entry === null) return null;
+		entries.push([key, entry]);
 	}
-	return { ...out, scenes };
+	// fromEntries 는 __proto__ 열쇠도 자기 칸으로 만든다. 그 뒤 프로토타입을 떼어 물려받은 이름이 보이지 않게 한다
+	const table = Object.fromEntries(entries);
+	Object.setPrototypeOf(table, null);
+	return table;
+};
+
+// preview 는 unknown 이라 valibot 이 선택 칸으로 추론한다. 목록의 꼴에서는 늘 있는 칸이다
+const sceneFiles = (raw: unknown): ManifestJson['scenes'][string] | null => {
+	const result = v.safeParse(SceneFilesShape, raw);
+	if (!result.success) return null;
+	return { js: result.output.js, css: result.output.css, preview: result.output.preview ?? null };
+};
+
+const themeFiles = (raw: unknown): ManifestJson['themes'][string] | null => {
+	const result = v.safeParse(ThemeFilesShape, raw);
+	return result.success ? { css: result.output.css } : null;
+};
+
+const manifestOf = (out: v.InferOutput<typeof ManifestShape>): ManifestJson | null => {
+	const scenes = readTable(out.scenes, sceneFiles);
+	const themes = readTable(out.themes, themeFiles);
+	if (scenes === null || themes === null) return null;
+	return { id: out.id, player: out.player, scenes, themes };
 };
 
 /** 세대 폴더의 manifest.json. 꼴이 맞지 않으면 null. */
@@ -69,8 +105,9 @@ export function readBuildJson(data: unknown): BuildJson | null {
 	const result = v.safeParse(BuildShape, data);
 	if (!result.success) return null;
 	const out = result.output;
-	if (out.ok) return { ok: true, dir: out.dir, manifest: manifestOf(out.manifest) };
-	return out;
+	if (!out.ok) return out;
+	const manifest = manifestOf(out.manifest);
+	return manifest === null ? null : { ok: true, dir: out.dir, manifest };
 }
 
 // ---------- 거절을 JSON 으로 ----------

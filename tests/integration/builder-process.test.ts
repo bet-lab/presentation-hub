@@ -1,10 +1,10 @@
 import { spawn } from 'node:child_process';
 import { existsSync } from 'node:fs';
-import { writeFile } from 'node:fs/promises';
+import { mkdir, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { afterAll, describe, expect, it } from 'vitest';
 import { scanScenes } from '../../src/slices/scene-catalog/index.server.ts';
-import { buildGeneration, runBuilderProcess } from '../../src/slices/stage-build/index.server.ts';
+import { buildGeneration, runBuilderProcess, stageScreen } from '../../src/slices/stage-build/index.server.ts';
 import { BUILDER, HUB, quietLog, tempDir } from '../helpers/build.ts';
 import { copyFixtureContent } from '../helpers/content.ts';
 
@@ -20,6 +20,14 @@ const newCache = async (): Promise<string> => {
 	cleanups.push(tmp.cleanup);
 	return tmp.dir;
 };
+
+const sceneTs = (id: string): string =>
+	[
+		"import { defineScene } from '@presentation-hub/scene-kit';",
+		'',
+		`export default defineScene({ id: '${id}', version: 1, name: '${id}', kind: 'slide', props: {} });`,
+		''
+	].join('\n');
 
 // 빌더를 직접 띄워 표준 출력 전체를 받는다
 const runRaw = (input: string): Promise<{ code: number | null; stdout: string }> =>
@@ -72,6 +80,30 @@ describe('빌더 프로세스', () => {
 		expect(code).toBe(0);
 		expect(stdout.slice(0, -1).split('\n')).toHaveLength(1);
 		expect(JSON.parse(stdout)).toMatchObject({ ok: false, errors: [{ rule: 'invalid-request' }] });
+	});
+
+	it('장면과 테마의 id 가 constructor·prototype 이어도 빌더의 답, 캐시의 manifest, 장면 화면의 세대에 남는다', async () => {
+		const content = await copyFixtureContent();
+		cleanups.push(content.cleanup);
+		for (const id of ['constructor', 'prototype']) {
+			await mkdir(join(content.root, 'scenes', id), { recursive: true });
+			await writeFile(join(content.root, 'scenes', id, 'scene.ts'), sceneTs(id));
+			await writeFile(join(content.root, 'scenes', id, 'Scene.svelte'), `<p>${id}</p>\n`);
+			await mkdir(join(content.root, 'themes', id), { recursive: true });
+			await writeFile(join(content.root, 'themes', id, 'theme.css'), `:root { --${id}: 1; }\n`);
+		}
+		const req = { hubRoot: HUB, contentRoot: content.root, cacheDir: await newCache() };
+		// 처음은 빌더가 세대를 만들고, 다음은 같은 캐시의 manifest.json 을 읽어 답한다
+		for (const round of ['빌드', '캐시']) {
+			const reply = await runBuilderProcess(req, { builderJs: BUILDER, timeoutMs: LIMIT });
+			if (!reply.ok) throw new Error(`${round}: ${JSON.stringify(reply.errors)}`);
+			for (const id of ['constructor', 'prototype']) {
+				expect(Object.hasOwn(reply.manifest.scenes, id), `${round} 장면 ${id}`).toBe(true);
+				expect(Object.hasOwn(reply.manifest.themes, id), `${round} 테마 ${id}`).toBe(true);
+			}
+			const screen = stageScreen({ generation: reply, lastBuild: null });
+			expect(screen.generation?.scenes.map((s) => s.id)).toEqual(expect.arrayContaining(['constructor', 'prototype']));
+		}
 	});
 
 	it('빌더가 제한 시간을 넘기면 프로세스를 끝내고 compile-failed 를 돌려준다', async () => {

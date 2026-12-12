@@ -14,7 +14,7 @@ import {
 	TrackedPath,
 	type ManifestJson
 } from './generation.values.ts';
-import { buildMessage, rejectionsJson, stageScreen } from './generation.wire.ts';
+import { buildMessage, readBuildJson, readManifestJson, rejectionsJson, stageScreen } from './generation.wire.ts';
 import { generationId } from './scene-source.server.ts';
 
 const tracked = (base: 'hub-src' | 'content', relative: string): TrackedPath => {
@@ -330,6 +330,70 @@ describe('rejectionsJson', () => {
 			['hub-internal-import', 'a'],
 			['hub-internal-import', 'a']
 		]);
+	});
+});
+
+describe('id 를 열쇠로 둔 표', () => {
+	// id 꼴에 맞는 모든 글자를 열쇠로 받는다. 객체의 이름과 겹치는 열쇠도 그렇다
+	const IDS = ['constructor', 'prototype', '__proto__', 'title'];
+	// JSON 글로 쓴다. 객체 글자로 쓰면 __proto__ 가 열쇠가 아니라 프로토타입이 된다
+	const manifestText = (ids: readonly string[]): string =>
+		[
+			'{"id":"0123456789abcdef","player":{"html":"player.html","js":"assets/player-a.js","css":[]},',
+			`"scenes":{${ids.map((id) => `"${id}":{"js":"scenes/${id}-b.js","css":["scenes/${id}-c.css"],"preview":{"title":"${id}"}}`).join(',')}},`,
+			`"themes":{${ids.map((id) => `"${id}":{"css":"themes/${id}-d.css"}`).join(',')}}}`
+		].join('');
+	const own = (table: object, key: string): unknown => Object.getOwnPropertyDescriptor(table, key)?.value;
+
+	const expectAllIds = (manifest: ManifestJson | null): void => {
+		expect(manifest).not.toBeNull();
+		if (manifest === null) return;
+		expect(Object.keys(manifest.scenes)).toEqual(IDS);
+		expect(Object.keys(manifest.themes)).toEqual(IDS);
+		for (const id of IDS) {
+			expect(Object.hasOwn(manifest.scenes, id), id).toBe(true);
+			expect(own(manifest.scenes, id)).toEqual({
+				js: `scenes/${id}-b.js`,
+				css: [`scenes/${id}-c.css`],
+				preview: { title: id }
+			});
+			expect(own(manifest.themes, id)).toEqual({ css: `themes/${id}-d.css` });
+		}
+		// 다시 만든 표는 프로토타입이 없어, 없는 id 를 찾아도 객체의 이름이 나오지 않는다
+		expect(Object.getPrototypeOf(manifest.scenes)).toBeNull();
+		expect(Object.getPrototypeOf(manifest.themes)).toBeNull();
+	};
+
+	it('캐시의 manifest.json 을 읽을 때 constructor·prototype·__proto__ 장면과 테마가 남는다', () => {
+		expectAllIds(readManifestJson(JSON.parse(manifestText(IDS))));
+	});
+
+	it('빌더 프로세스의 답을 읽을 때도 남는다', () => {
+		const reply = readBuildJson(JSON.parse(`{"ok":true,"dir":"/somewhere/generations/0123456789abcdef","manifest":${manifestText(IDS)}}`));
+		expect(reply?.ok).toBe(true);
+		expectAllIds(reply !== null && reply.ok ? reply.manifest : null);
+	});
+
+	it('장면 화면이 받는 세대에도 남는다', () => {
+		const manifest = readManifestJson(JSON.parse(manifestText(IDS)));
+		if (manifest === null) throw new Error('manifest 를 읽지 못했다');
+		const screen = stageScreen({ generation: { dir: '/somewhere/generations/0123456789abcdef', manifest }, lastBuild: null });
+		expect(screen.generation?.scenes.map((s) => s.id)).toEqual(['__proto__', 'constructor', 'prototype', 'title']);
+		expect(screen.generation?.scenes[0]).toEqual({
+			id: '__proto__',
+			js: '/g/0123456789abcdef/scenes/__proto__-b.js',
+			css: ['/g/0123456789abcdef/scenes/__proto__-c.css'],
+			preview: { title: '__proto__' }
+		});
+	});
+
+	it('항목 하나라도 꼴이 틀리면 표 전체를 읽지 않는다', () => {
+		const good = JSON.parse(manifestText(['title']));
+		expect(readManifestJson(good)).not.toBeNull();
+		expect(readManifestJson({ ...good, scenes: { title: { js: 1, css: [], preview: null } } })).toBeNull();
+		expect(readManifestJson({ ...good, themes: { plain: { css: null } } })).toBeNull();
+		expect(readManifestJson({ ...good, scenes: [] })).toBeNull();
+		expect(readManifestJson({ ...good, themes: null })).toBeNull();
 	});
 });
 
