@@ -25,7 +25,14 @@ async function openSite(kind: 'fixture' | 'example' | 'real'): Promise<Site> {
 			: kind === 'example'
 				? await copyExampleContent()
 				: await copyFixtureContent();
-	const hub = await startHub({ content: content.root });
+	// 허브가 뜨지 못하면 방금 만든 내용 사본을 치우고 던진다. 뜨면 close() 가 함께 치운다
+	let hub: Hub;
+	try {
+		hub = await startHub({ content: content.root });
+	} catch (error) {
+		await content.cleanup();
+		throw error;
+	}
 	return {
 		hub,
 		root: content.root,
