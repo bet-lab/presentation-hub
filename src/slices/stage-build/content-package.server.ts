@@ -3,14 +3,14 @@ import { createHash } from 'node:crypto';
 import { mkdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { ContentDeclaresHubPackage, InstallFailed } from './build.model.ts';
-import { Detail, PackageName } from './generation.values.ts';
+import { CONTENT_LOCKFILE, CONTENT_PACKAGE_JSON, Detail, PackageName } from './generation.values.ts';
 
-// 내용 폴더는 제 package.json 과 잠금 파일을 가진 패키지다(설계 7.2절).
+// 내용 폴더는 제 package.json 과 잠금 파일을 가진 패키지다(설계 7.2절). 두 파일의 이름과 어느 해시에 드는지는
+// generation.values.ts 의 INSTALL_INPUTS·GENERATION_PACKAGE_INPUTS 한 곳에 있다.
 
 const HUB_PACKAGES = ['svelte', '@presentation-hub/scene-kit'];
 const DEPENDENCY_FIELDS = ['dependencies', 'devDependencies', 'peerDependencies', 'optionalDependencies'];
-const LOCKFILE = 'pnpm-lock.yaml';
-// 설치를 마친 package.json 과 잠금 파일의 해시. node_modules 안에 두어 내용 폴더에 다른 파일을 만들지 않는다
+// 설치를 마친 package.json 과 잠금 파일(INSTALL_INPUTS)의 해시. node_modules 안에 두어 내용 폴더에 다른 파일을 만들지 않는다
 const INSTALL_MARK = join('node_modules', '.hub-install-hash');
 // 실패한 설치의 출력 가운데 오류에 실을 끝부분
 const DETAIL_LIMIT = 4000;
@@ -29,7 +29,7 @@ const isRecord = (value: unknown): value is Record<string, unknown> =>
 
 /** svelte 와 scene-kit 은 허브의 것 하나로 푼다. 내용 package.json 이 이 둘을 적으면 거절한다. */
 export async function checkContentPackage(contentRoot: string): Promise<(ContentDeclaresHubPackage | InstallFailed)[]> {
-	const bytes = await readOrNull(join(contentRoot, 'package.json'));
+	const bytes = await readOrNull(join(contentRoot, CONTENT_PACKAGE_JSON));
 	if (bytes === null) return [new InstallFailed(Detail.of('내용 폴더에 package.json 이 없다.'))];
 	let pkg: unknown;
 	try {
@@ -118,9 +118,9 @@ const install = (dir: string, log: (text: string) => void): Promise<{ code: numb
  * 표식은 두 파일을 합친 해시라서, 잠금 파일은 그대로 두고 package.json 만 고쳐도 다시 설치해 어긋남이 드러난다.
  */
 export async function ensureInstalled(contentRoot: string, log: (text: string) => void): Promise<InstallFailed | null> {
-	const pkg = await readOrNull(join(contentRoot, 'package.json'));
+	const pkg = await readOrNull(join(contentRoot, CONTENT_PACKAGE_JSON));
 	if (pkg === null) return new InstallFailed(Detail.of('내용 폴더에 package.json 이 없다.'));
-	const lock = await readOrNull(join(contentRoot, LOCKFILE));
+	const lock = await readOrNull(join(contentRoot, CONTENT_LOCKFILE));
 	const wanted = installHash(pkg, lock);
 	const mark = join(contentRoot, INSTALL_MARK);
 	const done = await readOrNull(mark);

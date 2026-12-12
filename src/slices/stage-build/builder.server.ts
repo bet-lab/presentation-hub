@@ -33,6 +33,7 @@ import {
 	type BuildRequestJson
 } from './generation.wire.ts';
 import type { ListScenes, SceneListJson } from './ports.ts';
+import { pathScopeOf } from './path-scope.server.ts';
 import { sceneEntryId, sceneGuard, sceneIdOfFacade, SINGLE_ENTRY, type SceneRootJson } from './resolve-plugin.server.ts';
 import { checkSceneIds, findForbiddenApis, generationId, readTrackedFiles } from './scene-source.server.ts';
 
@@ -445,14 +446,16 @@ export async function buildGeneration(
 	listScenes: ListScenes,
 	log: BuildLog = stderrLog
 ): Promise<BuildJson> {
+	// 진단의 경로를 바꿀 폴더는 빌드마다 한 번 푼다
+	const scope = pathScopeOf(req);
 	const prepared = await prepare(req, listScenes, log);
-	if (prepared instanceof BuildRejected) return toBuildJson(prepared, req);
+	if (prepared instanceof BuildRejected) return toBuildJson(prepared, scope);
 	const files = await readTrackedFiles(prepared.hubRoot, prepared.contentRoot);
 	const id = generationId(await hubVersion(prepared.hubRoot), files);
 	const dir = join(generationsDir(req.cacheDir), id);
 	const cached = await readManifest(dir);
-	if (cached !== null) return toBuildJson(built(id, dir, cached), req);
-	return toBuildJson(await writeGeneration(prepared, id, req.cacheDir, log), req);
+	if (cached !== null) return toBuildJson(built(id, dir, cached), scope);
+	return toBuildJson(await writeGeneration(prepared, id, req.cacheDir, log), scope);
 }
 
 export type SingleFileJson =
@@ -469,12 +472,13 @@ export async function buildSingleFile(
 	listScenes: ListScenes,
 	log: BuildLog = stderrLog
 ): Promise<SingleFileJson> {
+	const scope = pathScopeOf(req);
 	const prepared = await prepare(req, listScenes, log);
-	if (prepared instanceof BuildRejected) return { ok: false, errors: rejectionsJson(prepared.rejections, req) };
+	if (prepared instanceof BuildRejected) return { ok: false, errors: rejectionsJson(prepared.rejections, scope) };
 	const missing = req.sceneIds.filter((id) => !prepared.scenes.some((s) => s.id === id));
 	if (missing.length > 0) {
 		const unknown = missing.map((id) => new CatalogInvalid(Detail.of(`목록에 없는 장면이다: ${id}`)));
-		return { ok: false, errors: rejectionsJson(unknown, req) };
+		return { ok: false, errors: rejectionsJson(unknown, scope) };
 	}
 	const vite = await import('vite');
 	const rejected: Rejection[] = [];
@@ -496,7 +500,7 @@ export async function buildSingleFile(
 		});
 	} catch (error) {
 		const why = rejected.length > 0 ? rejected : [new CompileFailed(Detail.of(errorText(error)))];
-		return { ok: false, errors: rejectionsJson(why, req) };
+		return { ok: false, errors: rejectionsJson(why, scope) };
 	}
 	const outputs = Array.isArray(result) ? result : 'output' in result ? [result] : [];
 	let js = '';

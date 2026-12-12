@@ -75,31 +75,32 @@ export function readBuildJson(data: unknown): BuildJson | null {
 
 // ---------- 거절을 JSON 으로 ----------
 
-/** 빌드 거절을 규칙과 장면 이름, 작성자가 고칠 수 있는 안내로 바꾼다. */
-const errorJson = (rejection: Rejection): BuildErrorJson => {
+/** 빌드 거절을 규칙과 장면 이름, 작성자가 고칠 수 있는 안내로 바꾼다. 거절이 가리키는 경로는 locationText 로 싣는다. */
+const errorJson = (rejection: Rejection, scope: PathScopeJson): BuildErrorJson => {
 	if (rejection instanceof ImportOutsideSceneRoot) {
 		return {
 			rule: 'import-outside-scene-root',
 			scene: rejection.scene.text,
-			message: `장면 뿌리 밖의 파일을 import한다: ${rejection.importPath.text}`
+			message: `장면 뿌리 밖의 파일을 import한다: ${locationText(rejection.importPath.text, scope)}`
 		};
 	}
 	if (rejection instanceof HubInternalImport) {
 		return {
 			rule: 'hub-internal-import',
 			scene: rejection.scene.text,
-			message: `허브 내부 모듈을 import한다. @presentation-hub/scene-kit 을 쓴다: ${rejection.importPath.text}`
+			message: `허브 내부 모듈을 import한다. @presentation-hub/scene-kit 을 쓴다: ${locationText(rejection.importPath.text, scope)}`
 		};
 	}
 	if (rejection instanceof ForbiddenApi) {
 		const api = rejection.api.text;
+		const file = locationText(rejection.file.text, scope);
 		const fileApi = api === 'import.meta.url' || api === 'new Worker' || api === 'new SharedWorker' || api.startsWith('?');
 		return {
 			rule: 'forbidden-api',
 			scene: rejection.scene.text,
 			message: fileApi
-				? `${rejection.file.text}에서 ${api} 사용을 금지한다. 자산은 import로 불러오고 매체는 configureMedia로 받는다.`
-				: `장면이 쓰지 않는 시계·난수 API 를 쓴다(${rejection.file.text}): ${api}. 시각은 time 과 progress 로, 난수는 seed 로, 한 프레임 기다리기는 nextFrame() 으로 한다`
+				? `${file}에서 ${api} 사용을 금지한다. 자산은 import로 불러오고 매체는 configureMedia로 받는다.`
+				: `장면이 쓰지 않는 시계·난수 API 를 쓴다(${file}): ${api}. 시각은 time 과 progress 로, 난수는 seed 로, 한 프레임 기다리기는 nextFrame() 으로 한다`
 		};
 	}
 	if (rejection instanceof ContentDeclaresHubPackage) {
@@ -136,55 +137,84 @@ const errorJson = (rejection: Rejection): BuildErrorJson => {
 	return unreachable;
 };
 
-// 경로 한 마디에 드는 글자
-const SEGMENT = String.raw`[\w.@~+%-]+`;
-const escapeRegExp = (text: string): string => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+/**
+ * 진단의 경로를 바꿀 때 쓰는 폴더들. 경로는 주어진 꼴과 실제 경로 두 꼴을 함께 둔다.
+ * roots 는 이 허브의 뿌리(내용 뿌리, 허브 뿌리, 세대 캐시)이고, outside 는 기기의 홈과 임시 폴더다.
+ * 서버는 감시를 시작할 때, 빌더는 빌드를 시작할 때 한 번 푼다.
+ */
+export type PathScopeJson = { roots: readonly string[]; outside: readonly string[] };
 
-/** 두 뿌리 밖의 절대 경로가 있던 자리 */
+/** 뿌리 밖, 기기의 경로가 있던 자리 */
 export const OUTSIDE_PATH = '(바깥 경로)';
 
-// 뿌리 밖의 절대 경로. 앞이 낱말, <, :, ., /, \ 이면 경로의 시작이 아니다(닫는 태그, 주소, 상대 경로).
-// 유닉스 경로는 세 마디 이상일 때만 본다. /a/b 처럼 짧은 것은 소스의 글이나 정규식일 수 있다.
-const OUTSIDE = new RegExp(
-	String.raw`(?<![\w<>:./\\-])(?:file:\/\/)?(?:\/${SEGMENT}){3,}\/?|(?<![\w])[A-Za-z]:[\\/](?:${SEGMENT}[\\/]?)*`,
-	'g'
-);
+// 경로 한 마디에 드는 글자. 이 글자가 앞에 붙거나 뒤에 이어지면 그 폴더의 경로가 아니다(이웃 폴더, 주소의 일부)
+const NAME = String.raw`[\w.@~+%-]`;
+const escapeRegExp = (text: string): string => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+
+/** 끝의 구분자를 떼고, 윈도 경로는 / 꼴도 더하고, 긴 것부터 둔다 */
+const variantsOf = (paths: readonly string[]): string[] =>
+	paths
+		.flatMap((path) => [path, path.replaceAll('\\', '/')])
+		.map((path) => path.replace(/[\\/]+$/, ''))
+		.filter((path, i, all) => path !== '' && all.indexOf(path) === i)
+		.toSorted((a, b) => b.length - a.length);
 
 /**
- * 화면으로 보낼 진단에서 기기의 경로를 지운다. 두 뿌리(실제 경로) 아래의 경로는 그 뿌리 기준의 상대 경로로 바꾸고,
- * 예제 내용처럼 두 뿌리가 겹치면 긴 쪽부터 뗀다. 그 밖의 절대 경로는 짧은 자리표로 바꾼다.
- * 닫는 태그(</div>), 주소(https://…), 소스에 적은 상대 경로(../x.css), 코드 조각의 줄은 그대로 둔다.
+ * 화면으로 보낼 진단에서 기기의 경로를 지운다. 규칙은 둘뿐이다.
+ * - 뿌리 아래의 경로는 그 뿌리 기준의 상대 경로로 바꾼다. 뿌리가 겹치면 긴 쪽부터 뗀다. 뿌리 자체는 '.' 이다.
+ * - 그 밖에 홈이나 임시 폴더로 시작하는 경로 조각은 통째로 (바깥 경로)로 바꾼다. 조각은 빈칸, 따옴표, 백틱, ')',
+ *   ':숫자'(줄과 칸) 앞에서 끝난다.
+ * 다른 짐작은 하지 않는다. 코드 조각의 '/api/v1/items', 주소와 쿼리(?next=/docs/…), 닫는 태그(</div>)는 바이트 그대로다.
  * 이미 바꾼 글을 다시 넣어도 같다.
  */
-export function buildMessage(text: string, roots: { hubRoot: string; contentRoot: string }): string {
-	const variants = [roots.contentRoot, roots.hubRoot]
-		.flatMap((root) => [root, root.replaceAll('\\', '/')])
-		.map((root) => root.replace(/[\\/]+$/, ''))
-		.filter((root, i, all) => root !== '' && all.indexOf(root) === i)
-		.sort((a, b) => b.length - a.length);
+export function buildMessage(text: string, scope: PathScopeJson): string {
 	let message = text;
-	for (const root of variants) {
+	for (const root of variantsOf(scope.roots)) {
 		// 뿌리 뒤에 구분자가 오면 함께 떼고, 경로가 끝나면 '.' 로 둔다. 이름 앞부분만 같은 이웃 폴더는 건드리지 않는다
-		const pattern = new RegExp(String.raw`(?<![\w.@~+%-])(?:file:\/\/)?${escapeRegExp(root)}(?:[\\/]+|(?![\w.@~+%-]))`, 'g');
+		const pattern = new RegExp(String.raw`(?<!${NAME})(?:file:\/\/)?${escapeRegExp(root)}(?:[\\/]+|(?!${NAME}))`, 'g');
 		message = message.replace(pattern, (found) => (/[\\/]$/.test(found) ? '' : '.'));
 	}
-	return message.replace(OUTSIDE, OUTSIDE_PATH);
+	for (const prefix of variantsOf(scope.outside)) {
+		const pattern = new RegExp(
+			String.raw`(?<!${NAME})(?:file:\/\/)?${escapeRegExp(prefix)}(?!${NAME})(?:[^\s'"\`):]|:(?!\d))*`,
+			'g'
+		);
+		message = message.replace(pattern, OUTSIDE_PATH);
+	}
+	return message;
 }
 
-/** 거절마다 원래 규칙과 장면은 보존하고 경로를 요청한 뿌리 기준으로 표시한다. */
-export function rejectionsJson(rejections: readonly Rejection[], req: BuildRequestJson): BuildErrorJson[] {
+const ABSOLUTE = /^(?:file:\/\/|[A-Za-z]:[\\/]|[\\/])/;
+
+/**
+ * 거절이 가리키는 파일이나 import 경로. 절대 경로면 뿌리 기준 상대 경로이거나 (바깥 경로)이고, 절대 경로로 두지 않는다.
+ * 적힌 그대로의 지정자(../x.css, 패키지 이름, 주소)는 그대로 둔다.
+ */
+export function locationText(path: string, scope: PathScopeJson): string {
+	if (!ABSOLUTE.test(path)) return path;
+	const bare = path.replace(/^file:\/\//, '');
+	for (const root of variantsOf(scope.roots)) {
+		if (bare === root) return '.';
+		const rest = bare.slice(root.length);
+		if (bare.startsWith(root) && /^[\\/]/.test(rest)) return rest.replace(/^[\\/]+/, '');
+	}
+	return OUTSIDE_PATH;
+}
+
+/** 거절마다 원래 규칙과 장면은 보존하고 경로를 뿌리 기준으로 표시한다. */
+export function rejectionsJson(rejections: readonly Rejection[], scope: PathScopeJson): BuildErrorJson[] {
 	return rejections.map((rejection) => {
-		const error = errorJson(rejection);
-		return { ...error, message: buildMessage(error.message, req) };
+		const error = errorJson(rejection, scope);
+		return { ...error, message: buildMessage(error.message, scope) };
 	});
 }
 
 /** 성공한 세대의 경로는 호출자가 쓰므로 그대로 반환하고, 거절의 진단만 화면용으로 바꾼다. */
-export function toBuildJson(outcome: BuildOutcome, req: BuildRequestJson): BuildJson {
+export function toBuildJson(outcome: BuildOutcome, scope: PathScopeJson): BuildJson {
 	if (outcome instanceof Built) {
 		return { ok: true, dir: outcome.generation.dir.text, manifest: outcome.generation.manifest.json };
 	}
-	if (outcome instanceof BuildRejected) return { ok: false, errors: rejectionsJson(outcome.rejections, req) };
+	if (outcome instanceof BuildRejected) return { ok: false, errors: rejectionsJson(outcome.rejections, scope) };
 	const unreachable: never = outcome;
 	return unreachable;
 }

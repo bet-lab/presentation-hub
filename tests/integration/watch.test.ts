@@ -23,12 +23,12 @@ type Watch = {
 const WAIT_MS = 45_000;
 const sleep = (ms: number): Promise<void> => new Promise((r) => setTimeout(r, ms));
 
-async function watch(o: { contentRoot: string; hubRoot?: string }): Promise<Watch> {
+async function watch(o: { contentRoot: string; hubRoot?: string; builderJs?: string; cacheDir?: string }): Promise<Watch> {
 	const cache = await tempDir('ph-watch-cache-');
 	const events: BuildEventJson[] = [];
 	const gens = createGenerations({
-		settings: { hubRoot: o.hubRoot ?? HUB, contentRoot: o.contentRoot, cacheDir: cache.dir },
-		builderJs: BUILDER,
+		settings: { hubRoot: o.hubRoot ?? HUB, contentRoot: o.contentRoot, cacheDir: o.cacheDir ?? cache.dir },
+		builderJs: o.builderJs ?? BUILDER,
 		onBuild: (event) => events.push(event)
 	});
 	const next = async (from: number, match: (e: BuildEventJson) => boolean = () => true): Promise<BuildEventJson> => {
@@ -73,6 +73,16 @@ const currentId = async (gens: Generations): Promise<string | null> =>
 	(await gens.current()).generation?.manifest.id ?? null;
 
 const SAMPLE = 'scenes/sample-card/Scene.svelte';
+
+/** 프로세스에 신호 0 을 보낸 결과. 보낼 수 있으면 'sent', 아니면 오류 코드 */
+const probe = (pid: number): string => {
+	try {
+		process.kill(pid, 0);
+		return 'sent';
+	} catch (error) {
+		return error instanceof Error && 'code' in error ? String(error.code) : 'unknown';
+	}
+};
 
 describe('감시 빌드', () => {
 	let content: { root: string; cleanup(): Promise<void> };
@@ -160,7 +170,8 @@ describe('감시 빌드', () => {
 		}
 	});
 
-	it('빌드가 도는 동안 온 변화는 끝난 뒤 한 번 더 빌드한다', async () => {
+	// 몇 번, 언제 빌드하는지는 build-queue.test.ts 가 시계를 쥐고 본다. 여기서는 마지막 변화가 실제로 빌드되는지만 본다
+	it('빌드가 도는 동안 온 변화도 끝난 뒤에 빌드된다', async () => {
 		const preview = file('scenes/sample-card/preview.json');
 		const mark = w.mark();
 		await writeFile(preview, '{ "title": "첫째" }\n');
@@ -176,7 +187,6 @@ describe('감시 빌드', () => {
 			await sleep(100);
 		}
 		await w.quiet();
-		expect(w.events.slice(mark).length).toBeGreaterThanOrEqual(2);
 	});
 
 	it('node_modules 안의 변화로는 빌드가 돌지 않는다', async () => {
@@ -337,6 +347,46 @@ describe('감시 빌드의 시작과 뿌리', () => {
 			await w.close();
 			await links.cleanup();
 			await content.cleanup();
+		}
+	});
+
+	it('빌드가 도는 동안 close() 하면 빌더 프로세스가 끝난 뒤에 풀린다', async () => {
+		const tmp = await tempDir('ph-watch-hang-');
+		// 요청을 읽으면 제 pid 를 적고 답하지 않은 채 머문다
+		const hang = join(tmp.dir, 'hang.mjs');
+		await writeFile(
+			hang,
+			[
+				"import { writeFileSync } from 'node:fs';",
+				"import { join } from 'node:path';",
+				"let input = '';",
+				"process.stdin.setEncoding('utf8');",
+				"process.stdin.on('data', (chunk) => {",
+				'\tinput += chunk;',
+				"\tif (!input.includes('\\n')) return;",
+				"\twriteFileSync(join(JSON.parse(input).cacheDir, 'builder.pid'), String(process.pid));",
+				'});',
+				'setInterval(() => {}, 1000);',
+				''
+			].join('\n')
+		);
+		const w = await watch({ contentRoot: tmp.dir, builderJs: hang, cacheDir: tmp.dir });
+		try {
+			const pidFile = join(tmp.dir, 'builder.pid');
+			const deadline = Date.now() + WAIT_MS;
+			let pid = 0;
+			while (pid === 0) {
+				pid = Number(await readFile(pidFile, 'utf8').catch(() => '0'));
+				if (Date.now() > deadline) throw new Error('빌더가 요청을 읽지 않았다');
+				if (pid === 0) await sleep(20);
+			}
+			await w.gens.close();
+			// 끝나고 거둔 프로세스에는 신호를 보낼 수 없다(ESRCH). 아직 살아 있거나 거두지 않았으면 보낼 수 있다
+			expect(probe(pid)).toBe('ESRCH');
+			expect(w.events).toEqual([]);
+		} finally {
+			await w.close();
+			await tmp.cleanup();
 		}
 	});
 

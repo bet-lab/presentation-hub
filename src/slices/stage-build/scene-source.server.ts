@@ -8,6 +8,7 @@ import {
 	ContentPackage,
 	ContentScenes,
 	ContentThemes,
+	GENERATION_PACKAGE_INPUTS,
 	HubScenes,
 	HubThemes,
 	SceneName,
@@ -110,11 +111,10 @@ const readUnder = async (base: string, kind: 'hub-src' | 'content', tops: string
 	return files;
 };
 
-/** 세대 id 에 드는 파일: 두 장면 뿌리, 두 테마 뿌리, 내용의 잠금 파일 */
+/** 세대 id 에 드는 파일: 두 장면 뿌리, 두 테마 뿌리, 내용 패키지 파일 가운데 GENERATION_PACKAGE_INPUTS */
 export async function readTrackedFiles(hubRoot: string, contentRoot: string): Promise<TrackedFile[]> {
 	const hub = await readUnder(join(hubRoot, 'src'), 'hub-src', ['scenes', 'themes']);
-	// package.json 은 설치 표식이 따로 본다. 세대에는 잠금 파일만 넣는다
-	const content = await readUnder(contentRoot, 'content', ['scenes', 'themes', 'pnpm-lock.yaml']);
+	const content = await readUnder(contentRoot, 'content', ['scenes', 'themes', ...GENERATION_PACKAGE_INPUTS]);
 	return [...hub, ...content];
 }
 

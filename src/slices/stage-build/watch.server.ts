@@ -1,7 +1,9 @@
-import { realpathSync, watch, type FSWatcher } from 'node:fs';
+import { watch, type FSWatcher } from 'node:fs';
 import { join } from 'node:path';
+import { createBuildQueue } from './build-queue.server.ts';
 import { runBuilderProcess } from './builder-process.server.ts';
 import { TrackedPath } from './generation.values.ts';
+import { pathScopeOf, realOrSame } from './path-scope.server.ts';
 import {
 	buildEventOf,
 	type BuildEventJson,
@@ -29,38 +31,29 @@ export type Generations = {
 	close(): Promise<void>;
 };
 
-const realOrSame = (path: string): string => {
-	try {
-		return realpathSync(path);
-	} catch {
-		return path;
-	}
-};
-
 export function createGenerations(o: {
 	settings: BuildRequestJson;
 	builderJs: string;
 	onBuild(event: BuildEventJson): void;
 }): Generations {
-	// 경로는 한 번 실제 경로로 푼다. 빌더도 같은 뿌리로 오류의 경로를 상대 경로로 바꾼다
+	// 경로는 여기서 한 번 푼다. 빌더에는 실제 경로를 보내고, 진단의 경로는 주어진 꼴과 실제 경로 둘 다로 바꾼다
 	const request: BuildRequestJson = {
 		hubRoot: realOrSame(o.settings.hubRoot),
 		contentRoot: realOrSame(o.settings.contentRoot),
 		cacheDir: o.settings.cacheDir
 	};
+	const scope = pathScopeOf(o.settings);
 	let generation: BuiltGenerationJson | null = null;
 	let lastBuild: BuildEventJson | null = null;
 	let closed = false;
-	let timer: NodeJS.Timeout | undefined;
-	let running: Promise<void> | null = null;
-	let again = false;
 	const stop = new AbortController();
 
 	const buildOnce = async (): Promise<void> => {
 		const reply = await runBuilderProcess(request, {
 			builderJs: o.builderJs,
 			timeoutMs: BUILD_TIMEOUT_MS,
-			signal: stop.signal
+			signal: stop.signal,
+			scope
 		});
 		if (closed) return;
 		const event = buildEventOf(reply);
@@ -73,30 +66,14 @@ export function createGenerations(o: {
 		}
 	};
 
-	// 빌드는 한 번에 하나만 돈다. 도는 동안 온 변화는 끝난 뒤 한 번 더 빌드한다
-	const start = (): Promise<void> => {
-		if (running !== null) {
-			again = true;
-			return running;
-		}
-		const loop = async (): Promise<void> => {
-			do {
-				again = false;
-				await buildOnce();
-			} while (again && !closed);
-		};
-		running = loop().finally(() => {
-			running = null;
-		});
-		return running;
-	};
+	// 첫 빌드는 바로 시작한다. 그 뒤의 차례는 build-queue 가 정한다
+	const queue = createBuildQueue({ settleMs: SETTLE_MS, run: buildOnce });
 
 	const changed = (base: 'hub-src' | 'content', filename: string | null): void => {
 		if (closed) return;
 		// 이름 없이 오는 알림은 무엇이 바뀌었는지 모르므로 빌드한다
 		if (filename !== null && TrackedPath.parse(base, filename) === null) return;
-		clearTimeout(timer);
-		timer = setTimeout(() => void start(), SETTLE_MS);
+		queue.changed();
 	};
 
 	const watchers: FSWatcher[] = [];
@@ -112,20 +89,18 @@ export function createGenerations(o: {
 	watchRoot('hub-src', join(request.hubRoot, 'src'));
 	watchRoot('content', request.contentRoot);
 
-	const first = start();
-
 	return {
 		current: async () => {
-			await first;
+			await queue.ready;
 			return { generation, lastBuild };
 		},
 		file: (id, path) => serveGenerationFile(request.cacheDir, id, path),
 		close: async () => {
 			closed = true;
-			clearTimeout(timer);
 			for (const watcher of watchers) watcher.close();
+			// 도는 빌더는 끝내고, 그 프로세스가 끝날 때까지 기다린다
 			stop.abort();
-			await running;
+			await queue.close();
 		}
 	};
 }

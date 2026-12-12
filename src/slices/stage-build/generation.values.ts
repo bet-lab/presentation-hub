@@ -29,7 +29,17 @@ export class ContentPackage {
 
 export type TrackedRoot = HubScenes | ContentScenes | HubThemes | ContentThemes | ContentPackage;
 
-const PACKAGE_FILES = ['package.json', 'pnpm-lock.yaml'];
+// 내용 패키지 파일의 목록은 여기 한 곳에 둔다. 세대 id 와 설치 해시는 서로 다른 목록이다
+/** 내용 패키지의 선언 */
+export const CONTENT_PACKAGE_JSON = 'package.json';
+/** 내용 패키지의 잠금 파일 */
+export const CONTENT_LOCKFILE = 'pnpm-lock.yaml';
+/** 세대 id 에 드는 내용 패키지 파일. package.json 은 들지 않는다(설치 해시가 본다) */
+export const GENERATION_PACKAGE_INPUTS = [CONTENT_LOCKFILE] as const;
+/** 설치 해시에 드는 내용 패키지 파일. 바뀌면 잠금 파일대로 다시 설치한다 */
+export const INSTALL_INPUTS = [CONTENT_PACKAGE_JSON, CONTENT_LOCKFILE] as const;
+/** 감시가 보는 내용 패키지 파일. 세대 id 나 설치 해시에 드는 것이다 */
+const PACKAGE_FILES: readonly string[] = [...new Set<string>([...GENERATION_PACKAGE_INPUTS, ...INSTALL_INPUTS])];
 
 // 운영체제 파일, 편집기 임시 파일, 설치 폴더는 세대에 넣지 않는다
 const isSkipped = (segment: string): boolean => segment.startsWith('.') || segment === 'node_modules';
