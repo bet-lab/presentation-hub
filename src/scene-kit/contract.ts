@@ -1,8 +1,9 @@
 // 플러그인 경계의 꼴이라 값 클래스가 아니라 원시값이다.
 export type Canvas = { width: 1280; height: 720 | 800 };
 
-// props 와 canvas 는 값이다. 바뀌면 호출하는 쪽이 새 객체로 넘겨야 하고, scene-kit 은 참조로 비교한다.
-// 같은 객체를 제자리에서 고쳐 다시 넘기면 바뀐 것으로 보지 않는다(지원하지 않는다).
+// props 와 canvas 는 값이다. 바뀌면 호출하는 쪽이 새 객체로 넘긴다.
+// scene-kit 은 props 를 참조로, canvas 를 width·height 값으로 비교한다.
+// 같은 props 를 제자리에서 고쳐 다시 넘기면 바뀐 것으로 보지 않는다. Readonly 는 얕으니 안쪽 값도 고치지 않는다.
 export type SceneInput<P = Record<string, unknown>> = {
 	progress: number;
 	time: number;

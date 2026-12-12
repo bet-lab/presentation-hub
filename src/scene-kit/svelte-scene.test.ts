@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import type { SceneInput } from './contract.ts';
 import EffectProbe from './__fixtures__/effect-probe.svelte';
 import HoldProbe from './__fixtures__/hold-probe.svelte';
+import TeardownProbe from './__fixtures__/teardown-probe.svelte';
 import Probe from './__fixtures__/probe.svelte';
 import { svelteScene } from './svelte-scene.svelte.ts';
 
@@ -249,6 +250,30 @@ describe('svelteScene', () => {
 			target.append(keep);
 			expect(() => svelteScene(HoldProbe)(target, holdInput({ fail: true }))).toThrow();
 			expect([...target.childNodes]).toEqual([keep]);
+		});
+
+		it('첫 그리기가 던지고 내려가다도 던져도 처음 오류만 알리고 처리되지 않은 거절이 나지 않는다', async () => {
+			let error: unknown;
+			const seen = await unhandled(() => {
+				try {
+					svelteScene(TeardownProbe)(
+						target,
+						input({ props: { failEffect: true, failDestroy: true } })
+					);
+				} catch (e) {
+					error = e;
+				}
+			});
+			expect(String(error)).toContain('효과가 던졌다');
+			expect(seen).toEqual([]);
+			expect(target.childNodes.length).toBe(0);
+		});
+
+		it('destroy 중 onDestroy 가 던져도 처리되지 않은 거절이 나지 않는다', async () => {
+			const scene = svelteScene(TeardownProbe)(target, input({ props: { failDestroy: true } }));
+			const seen = await unhandled(() => scene.destroy());
+			expect(seen).toEqual([]);
+			expect(target.childNodes.length).toBe(0);
 		});
 	});
 });

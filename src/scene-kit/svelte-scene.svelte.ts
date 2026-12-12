@@ -32,6 +32,12 @@ function collect(registry: HoldRegistry): Promise<void> | undefined {
 // 입력 상태는 안에서만 고치므로 readonly 를 벗긴다
 type Writable<T> = { -readonly [K in keyof T]: T[K] };
 
+// unmount 의 약속은 내려가다 던지면 나중에 거절된다. destroy 는 void 계약이고 이미 DOM 은
+// 치워졌으니, 거절을 여기서 거두어 처리되지 않은 거절로 새지 않게 한다(호출한 쪽이 할 일이 없다)
+function release(app: ReturnType<typeof mountComponent>): void {
+	unmount(app).catch(() => {});
+}
+
 export function svelteScene<P>(component: Component<SceneInput<P>>): Mount<P> {
 	return (target, input): MountedScene<P> => {
 		const registry: HoldRegistry = { open: false, pending: [] };
@@ -60,6 +66,10 @@ export function svelteScene<P>(component: Component<SceneInput<P>>): Mount<P> {
 
 		let app: ReturnType<typeof mountComponent> | undefined;
 		const before = [...target.childNodes];
+		// 내려가다 던지면 Svelte 가 노드를 못 지우고 멈추므로, 장면이 더한 노드를 직접 치운다
+		const sweep = () => {
+			for (const node of [...target.childNodes]) if (!before.includes(node)) node.remove();
+		};
 		let first: Promise<void> | undefined;
 		try {
 			first = render(() => {
@@ -74,12 +84,12 @@ export function svelteScene<P>(component: Component<SceneInput<P>>): Mount<P> {
 		} catch (e) {
 			// 돌려줄 손잡이가 없으니 반쯤 그려진 장면을 여기서 치운다
 			try {
-				if (app !== undefined) void unmount(app);
+				if (app !== undefined) release(app);
 				flushSync();
 			} catch {
 				// 치우다 던져도 처음 오류를 알린다
 			}
-			for (const node of [...target.childNodes]) if (!before.includes(node)) node.remove();
+			sweep();
 			throw e;
 		}
 
@@ -109,8 +119,9 @@ export function svelteScene<P>(component: Component<SceneInput<P>>): Mount<P> {
 				if (app === undefined) return;
 				const mounted = app;
 				app = undefined;
-				void unmount(mounted);
+				release(mounted);
 				flushSync();
+				sweep();
 			}
 		};
 	};
