@@ -50,12 +50,23 @@ export function probeRequest(o: ProbeOptions, outDir: string): BakeRequestJson {
 /** dir 는 구운 폴더, html 은 구운 HTML 의 절대 경로다. cleanup 이 구운 폴더를 지운다 */
 export type BakedProbe = { dir: string; html: string; cleanup(): Promise<void> };
 
-/** 시험용 내용을 리포 밖에 복사해 시험용 셸을 굽는다. 내용 복사본과 빌드 캐시는 굽고 나서 지운다 */
+/**
+ * 시험용 내용을 리포 밖에 복사해 시험용 셸을 굽는다. 임시 폴더는 만든 바로 뒤에 지울 목록에 넣는다.
+ * 내용 복사본과 빌드 캐시는 굽고 나서 늘 지우고, 구운 폴더는 굽기가 실패했을 때만 지운다(성공하면 cleanup 이 지운다).
+ */
 export async function bakeProbe(o: ProbeOptions): Promise<BakedProbe> {
-	const content = await copyFixtureContent();
-	const cache = await tempDir('ph-bake-cache-');
-	const out = await tempDir('ph-bake-out-');
+	const always: (() => Promise<void>)[] = [];
+	const onFailure: (() => Promise<void>)[] = [];
+	const run = async (cleanups: (() => Promise<void>)[]): Promise<void> => {
+		for (const cleanup of cleanups.reverse()) await cleanup();
+	};
 	try {
+		const content = await copyFixtureContent();
+		always.push(content.cleanup);
+		const cache = await tempDir('ph-bake-cache-');
+		always.push(cache.cleanup);
+		const out = await tempDir('ph-bake-out-');
+		onFailure.push(out.cleanup);
 		const dir = join(out.dir, 'baked');
 		const result = await bake(probeRequest(o, dir), {
 			build: buildPort({ hubRoot: HUB, contentRoot: content.root, cacheDir: cache.dir }),
@@ -64,10 +75,9 @@ export async function bakeProbe(o: ProbeOptions): Promise<BakedProbe> {
 		if (!result.ok) throw new Error(`굽기가 실패했다: ${JSON.stringify(result.errors)}`);
 		return { dir, html: join(dir, result.html), cleanup: out.cleanup };
 	} catch (error) {
-		await out.cleanup();
+		await run(onFailure);
 		throw error;
 	} finally {
-		await cache.cleanup();
-		await content.cleanup();
+		await run(always);
 	}
 }

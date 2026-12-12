@@ -16,7 +16,9 @@ test('sceneIds 와 data.scene 을 sample-card 로 구운 inline HTML 을 file://
 	test.setTimeout(120_000);
 	baked = await bakeProbe({ mode: 'inline', inlineVideo: 'blob', scene: 'sample-card' });
 	await page.goto(pathToFileURL(baked.html).href);
-	await expect(page.locator('article.card h2')).toHaveText(PROBE_TITLE);
+	const title = page.locator('article.card h2');
+	await expect(title).toBeVisible();
+	await expect(title).toHaveText(PROBE_TITLE);
 	await expect(page.getByTestId('boot-error')).toHaveCount(0);
 });
 
@@ -24,7 +26,9 @@ test('sceneIds 를 sample-card 와 title 로, data.scene 을 title 로 구우면
 	test.setTimeout(120_000);
 	baked = await bakeProbe({ mode: 'inline', inlineVideo: 'data', scene: 'title', sceneIds: ['sample-card', 'title'] });
 	await page.goto(pathToFileURL(baked.html).href);
-	await expect(page.locator('.title h1')).toHaveText(PROBE_TITLE);
+	const title = page.locator('.title h1');
+	await expect(title).toBeVisible();
+	await expect(title).toHaveText(PROBE_TITLE);
 	await expect(page.locator('article.card')).toHaveCount(0);
 	await expect(page.getByTestId('boot-error')).toHaveCount(0);
 });
@@ -34,7 +38,9 @@ test('data.scene 이 sceneIds 에 없는 id(no-such-scene, constructor)면 까�
 	for (const scene of ['no-such-scene', 'constructor']) {
 		baked = await bakeProbe({ mode: 'inline', inlineVideo: 'data', scene, sceneIds: ['sample-card'] });
 		await page.goto(pathToFileURL(baked.html).href);
-		await expect(page.getByTestId('boot-error')).toContainText(scene);
+		const error = page.getByTestId('boot-error');
+		await expect(error).toBeVisible();
+		await expect(error).toContainText(scene);
 		await expect(page.locator('article.card')).toHaveCount(0);
 		await expect(page.locator('[data-testid="probe-stage"] > *')).toHaveCount(0);
 		await baked.cleanup();
