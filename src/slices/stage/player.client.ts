@@ -65,13 +65,16 @@ export function createPlayer(o: PlayerOptions): { close(): void } {
 		last.cancel();
 	};
 
-	// 장면의 destroy 는 플레이어가 건 스타일을 지우지 않으므로 여기서 뗀다
+	// 장면의 destroy 는 플레이어가 건 스타일을 지우지 않으므로 여기서 뗀다.
+	// destroy 가 던져도 거두기는 끝까지 하고 그 오류는 적어 두기만 한다. 부른 쪽의 답(실패의 까닭, 다음 장면)을 바꾸지 않는다
 	const clear = (): void => {
 		if (shown === null) return;
 		const last = shown;
 		shown = null;
 		try {
 			last.mounted.destroy();
+		} catch (error) {
+			console.error('장면의 destroy 가 실패했다', error);
 		} finally {
 			last.frame.remove();
 			detach(last.links);

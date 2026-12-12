@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { Load, LoadRejected, NoReplyTarget, ReplyTarget } from './load.model.ts';
 import { readLoad } from './message.wire.ts';
 import { createPlayer, type PlayerMessageEvent, type PlayerWindow } from './player.client.ts';
@@ -367,6 +367,80 @@ describe('플레이어', () => {
 		await settle();
 		expect(player.root.textContent).toBe('a:다시');
 		expect(player.replies.at(-1)).toEqual({ type: 'mounted', seq: 2, scene: 'a' });
+	});
+
+	it('장면의 준비가 실패한 뒤 그 장면의 destroy 가 던져도, 준비의 실패로 한 번 답하고 올린 것을 거둔다', async () => {
+		const errors = vi.spyOn(console, 'error').mockImplementation(() => {});
+		cleanup.push(() => errors.mockRestore());
+		const broken = {
+			scene: {},
+			configureMedia: () => {},
+			mount: (target: HTMLElement) => {
+				target.textContent = 'a';
+				return {
+					ready: Promise.reject(new Error('준비하지 못했다')),
+					update: () => {},
+					destroy: () => {
+						throw new Error('destroy 가 던졌다');
+					}
+				};
+			}
+		};
+		const player = startFake({
+			[`${ORIGIN}${GEN}/scenes/a.js`]: broken,
+			[`${ORIGIN}${GEN}/scenes/b.js`]: fakeScene('b')
+		});
+		player.send(loadMessage(1, 'a', `${GEN}/scenes/a.js`, { css: [`${GEN}/assets/a.css`] }));
+		await settle();
+		expect(player.replies).toEqual([
+			{ type: 'failed', seq: 1, scene: 'a', message: expect.stringContaining('준비하지 못했다') }
+		]);
+		expect(player.root.textContent).toBe('');
+		expect(stylesheets()).toEqual([]);
+		// 거두다 난 오류는 적어 두기만 한다
+		expect(errors).toHaveBeenCalledWith(expect.any(String), expect.objectContaining({ message: 'destroy 가 던졌다' }));
+
+		player.send(loadMessage(2, 'b', `${GEN}/scenes/b.js`));
+		await settle();
+		expect(player.root.textContent).toBe('b:제목');
+		expect(player.replies.at(-1)).toEqual({ type: 'mounted', seq: 2, scene: 'b' });
+	});
+
+	it('그리던 장면의 destroy 가 던져도 다음 장면을 올리고, close() 도 던지지 않는다', async () => {
+		const errors = vi.spyOn(console, 'error').mockImplementation(() => {});
+		cleanup.push(() => errors.mockRestore());
+		const throwing = (label: string) => {
+			const scene = fakeScene(label);
+			return {
+				...scene,
+				mount: (target: HTMLElement, input: FakeInput) => ({
+					...scene.mount(target, input),
+					destroy: () => {
+						target.replaceChildren();
+						throw new Error(`destroy ${label} 가 던졌다`);
+					}
+				})
+			};
+		};
+		const player = startFake({
+			[`${ORIGIN}${GEN}/scenes/a.js`]: throwing('a'),
+			[`${ORIGIN}${GEN}/scenes/b.js`]: throwing('b')
+		});
+		player.send(loadMessage(1, 'a', `${GEN}/scenes/a.js`, { css: [`${GEN}/assets/a.css`] }));
+		await settle();
+		player.send(loadMessage(2, 'b', `${GEN}/scenes/b.js`, { css: [`${GEN}/assets/b.css`] }));
+		await settle();
+		expect(player.root.textContent).toBe('b:제목');
+		expect(stylesheets()).toEqual([`${ORIGIN}${GEN}/assets/b.css`]);
+		expect(player.replies).toEqual([
+			{ type: 'mounted', seq: 1, scene: 'a' },
+			{ type: 'mounted', seq: 2, scene: 'b' }
+		]);
+
+		expect(() => player.close()).not.toThrow();
+		expect(player.root.textContent).toBe('');
+		expect(stylesheets()).toEqual([]);
+		expect(errors).toHaveBeenCalledTimes(2);
 	});
 
 	it('장면 청크를 읽지 못하거나 mount 를 내보내지 않으면 failed 로 답하고 그리던 장면은 그대로 둔다', async () => {
