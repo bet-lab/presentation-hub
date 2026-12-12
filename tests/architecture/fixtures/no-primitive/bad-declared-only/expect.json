@@ -1,0 +1,6 @@
+[
+	{ "rule": "no-primitive", "path": "src/slices/a/limits.model.ts", "line": 1 },
+	{ "rule": "no-primitive", "path": "src/slices/a/limits.model.ts", "line": 2 },
+	{ "rule": "no-primitive", "path": "src/slices/a/frame.decide.ts", "line": 1 },
+	{ "rule": "no-primitive", "path": "src/slices/a/frame.decide.ts", "line": 2 }
+]

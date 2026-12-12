@@ -340,17 +340,75 @@ const scriptSpan = (script: unknown): [number, number] | null => {
 	return typeof start === 'number' && typeof end === 'number' ? [start, end] : null;
 };
 
-// require(…) 와 module.require(…). 지역에서 같은 이름을 새로 묶은 경우는 가리지 않고 모두 간선으로 본다.
-const isRequireCall = (node: ts.CallExpression): boolean => {
-	const callee = node.expression;
-	if (ts.isIdentifier(callee)) return callee.text === 'require';
-	return (
-		ts.isPropertyAccessExpression(callee) &&
-		ts.isIdentifier(callee.expression) &&
-		callee.expression.text === 'module' &&
-		callee.name.text === 'require'
-	);
+/**
+ * 부르는 쪽의 식에서 괄호, 쉼표 식의 앞부분, TypeScript 의 타입 표기(as, satisfies, !, <T>x, f<T>)를 벗긴다.
+ * 번들러는 타입 표기가 지워진 `(require)(…)`·`(0, require)(…)` 도 CommonJS require 로 묶는다.
+ */
+const unwrapExpression = (node: ts.Expression): ts.Expression => {
+	let current = node;
+	for (;;) {
+		if (
+			ts.isParenthesizedExpression(current) ||
+			ts.isAsExpression(current) ||
+			ts.isSatisfiesExpression(current) ||
+			ts.isNonNullExpression(current) ||
+			ts.isTypeAssertionExpression(current) ||
+			ts.isExpressionWithTypeArguments(current)
+		) {
+			current = current.expression;
+		} else if (ts.isBinaryExpression(current) && current.operatorToken.kind === ts.SyntaxKind.CommaToken) {
+			current = current.right;
+		} else {
+			return current;
+		}
+	}
 };
+
+// require 를 속성으로 가진 전역 값. module.require 와 globalThis.require 같은 꼴도 require 로 본다.
+const REQUIRE_HOLDERS = ['module', 'globalThis', 'global', 'window', 'self'];
+
+// 이 자리의 식별자는 값을 가리키지 않는다(선언의 이름, 속성 이름, 이름표)
+const isNamePosition = (node: ts.Identifier): boolean => {
+	const parent = node.parent;
+	if (ts.isShorthandPropertyAssignment(parent)) return false;
+	if (ts.isQualifiedName(parent)) return true;
+	return ['name', 'propertyName', 'label'].some((key) => Reflect.get(parent, key) === node);
+};
+
+// 값의 이름을 새로 묶는 선언. JS 파일에서 CommonJS 의 module 처럼 타입 검사기가 지어낸 선언(식별자, 대입식)은 아니다.
+const isBinding = (node: ts.Node): boolean =>
+	ts.isVariableDeclaration(node) ||
+	ts.isParameter(node) ||
+	ts.isBindingElement(node) ||
+	ts.isFunctionDeclaration(node) ||
+	ts.isFunctionExpression(node) ||
+	ts.isClassDeclaration(node) ||
+	ts.isClassExpression(node) ||
+	ts.isEnumDeclaration(node) ||
+	ts.isModuleDeclaration(node) ||
+	ts.isImportClause(node) ||
+	ts.isImportSpecifier(node) ||
+	ts.isNamespaceImport(node) ||
+	ts.isImportEqualsDeclaration(node);
+
+// declare 로만 적은 선언(그 자신이나 감싼 문장·`declare global`·`declare module` 블록, .d.ts)은 실행 때 이름을 묶지 않는다
+const isAmbient = (node: ts.Node): boolean => {
+	if (node.getSourceFile().isDeclarationFile) return true;
+	for (let current: ts.Node | undefined = node; current !== undefined; current = current.parent) {
+		const modifiers = ts.canHaveModifiers(current) ? (ts.getModifiers(current) ?? []) : [];
+		if (modifiers.some((m) => m.kind === ts.SyntaxKind.DeclareKeyword)) return true;
+	}
+	return false;
+};
+
+// `typeof require` 는 불러오지 않는다
+const isTypeofOperand = (node: ts.Node): boolean => {
+	let current = node;
+	while (ts.isParenthesizedExpression(current.parent)) current = current.parent;
+	return ts.isTypeOfExpression(current.parent);
+};
+
+export type Computed = { line: number; kind: 'import' | 'require' | 'require-value' };
 
 export class Analysis {
 	readonly files: Map<string, string>;
@@ -360,7 +418,7 @@ export class Analysis {
 	private readonly parsedFiles = new Map<string, ts.SourceFile>();
 	private readonly svelteTemplates = new Map<string, unknown>();
 	private readonly edgeMap = new Map<string, Edge[]>();
-	private readonly computedMap = new Map<string, number[]>();
+	private readonly computedMap = new Map<string, Computed[]>();
 	private programValue: ts.Program | undefined;
 	private kitNames: Set<string> | undefined;
 	private workspaceValue: Map<string, string> | undefined;
@@ -389,6 +447,10 @@ export class Analysis {
 		// 모든 파일을 먼저 읽고 나서 import 를 푼다. 푸는 중에 $app/* 를 찾으려 타입 프로그램을 만들면
 		// 그 프로그램은 그때까지 읽은 .svelte 만 담고 남기 때문이다(파일 순서에 따라 판정이 달라졌다).
 		for (const p of this.code) this.scan(p);
+		// require 는 이름이 아니라 묶인 자리로 가르므로 타입 검사기가 필요하다. 모든 파일을 읽은 뒤에 본다.
+		for (const p of this.code) {
+			if (this.parsed(p).text.includes('require')) this.scanRequires(p);
+		}
 		for (const p of this.code) {
 			for (const edge of this.edges(p)) edge.target = this.resolve(p, edge.spec);
 		}
@@ -498,7 +560,7 @@ export class Analysis {
 		this.parsedFiles.set(p, sf);
 
 		const edges: Edge[] = [];
-		const computed: number[] = [];
+		const computed: Computed[] = [];
 		const line = (node: ts.Node): number => sf.getLineAndCharacterOfPosition(node.getStart(sf)).line + 1;
 		const add = (spec: string, node: ts.Node): void => {
 			edges.push({ from: p, spec, line: line(node), target: { kind: 'unresolved', reason: '' } });
@@ -514,14 +576,11 @@ export class Analysis {
 				ts.isStringLiteral(node.moduleReference.expression)
 			) {
 				add(node.moduleReference.expression.text, node);
-			} else if (
-				ts.isCallExpression(node) &&
-				(node.expression.kind === ts.SyntaxKind.ImportKeyword || isRequireCall(node))
-			) {
-				// import() 와 CommonJS require(): 번들러가 둘 다 따라가 묶으므로 그래프의 간선이다
+			} else if (ts.isCallExpression(node) && node.expression.kind === ts.SyntaxKind.ImportKeyword) {
+				// import(): 번들러가 따라가 묶으므로 그래프의 간선이다. CommonJS require() 는 scanRequires 가 본다.
 				const arg = node.arguments[0];
 				if (arg !== undefined && ts.isStringLiteralLike(arg)) add(arg.text, node);
-				else computed.push(line(node));
+				else computed.push({ line: line(node), kind: 'import' });
 			} else if (
 				ts.isImportTypeNode(node) &&
 				ts.isLiteralTypeNode(node.argument) &&
@@ -534,6 +593,66 @@ export class Analysis {
 		visit(sf);
 		this.edgeMap.set(p, edges);
 		this.computedMap.set(p, computed);
+	}
+
+	/**
+	 * CommonJS require. 번들러처럼 괄호·쉼표 식·타입 표기를 벗긴 callee 가 전역 require(또는 module·globalThis
+	 * 같은 전역 값의 require 속성)이면 그 호출을 import 처럼 간선으로 넣는다. 그 파일에서 require 라는 이름을
+	 * 새로 묶었으면(지역 함수, 변수, 매개변수, import) CommonJS 가 아니다. 이 구분은 타입 검사기의 이름 풀이로 한다.
+	 * 전역 require 를 부르지 않고 값으로 넘기면(`const r = require`) 그래프가 따라가지 못하므로 따로 적는다.
+	 */
+	private scanRequires(p: string): void {
+		const sf = this.programFile(p);
+		if (sf === undefined) throw new Error(`타입 프로그램에 없는 코드 파일이다: ${p}`);
+		const checker = this.checker();
+		const edges = this.edgeMap.get(p) ?? [];
+		const computed = this.computedMap.get(p) ?? [];
+		const line = (node: ts.Node): number => sf.getLineAndCharacterOfPosition(node.getStart(sf)).line + 1;
+		// 리포의 파일이 값으로 새로 묶은 이름이 아니면 전역이다. 리포 밖(lib, @types/node)의 선언, ambient
+		// 선언(declare), JS 파일의 CommonJS module 처럼 검사기가 지어낸 선언, 묶인 곳이 없는 이름이 그렇다.
+		const isGlobal = (id: ts.Identifier): boolean => {
+			const symbol = ts.isShorthandPropertyAssignment(id.parent)
+				? checker.getShorthandAssignmentValueSymbol(id.parent)
+				: checker.getSymbolAtLocation(id);
+			return !(symbol?.declarations ?? []).some(
+				(d) => this.pathOf(d.getSourceFile()) !== null && isBinding(d) && !isAmbient(d)
+			);
+		};
+		const isRequire = (node: ts.Node): boolean => {
+			if (ts.isIdentifier(node)) return node.text === 'require' && !isNamePosition(node) && isGlobal(node);
+			const holder = (expression: ts.Expression): boolean => {
+				const inner = unwrapExpression(expression);
+				return ts.isIdentifier(inner) && REQUIRE_HOLDERS.includes(inner.text) && isGlobal(inner);
+			};
+			if (ts.isPropertyAccessExpression(node)) return node.name.text === 'require' && holder(node.expression);
+			if (ts.isElementAccessExpression(node)) {
+				const key = node.argumentExpression;
+				return ts.isStringLiteralLike(key) && key.text === 'require' && holder(node.expression);
+			}
+			return false;
+		};
+		const callees = new Set<ts.Node>();
+		const visit = (node: ts.Node): void => {
+			if (ts.isPartOfTypeNode(node)) return;
+			if (ts.isCallExpression(node)) {
+				const callee = unwrapExpression(node.expression);
+				if (isRequire(callee)) {
+					callees.add(callee);
+					const arg = node.arguments[0];
+					if (arg !== undefined && ts.isStringLiteralLike(arg)) {
+						edges.push({ from: p, spec: arg.text, line: line(node), target: { kind: 'unresolved', reason: '' } });
+					} else {
+						computed.push({ line: line(node), kind: 'require' });
+					}
+				}
+			} else if (!callees.has(node) && isRequire(node) && !isTypeofOperand(node)) {
+				computed.push({ line: line(node), kind: 'require-value' });
+			}
+			ts.forEachChild(node, visit);
+		};
+		visit(sf);
+		this.edgeMap.set(p, edges);
+		this.computedMap.set(p, [...computed].sort((x, y) => x.line - y.line));
 	}
 
 	/** 그 파일의 TypeScript 구문 트리. .svelte 는 스크립트만 남긴 것이다. */
@@ -551,7 +670,8 @@ export class Analysis {
 		return this.edgeMap.get(p) ?? [];
 	}
 
-	computedImports(p: string): number[] {
+	/** 계산한 주소의 import()·require() 와 값으로 넘긴 require. 파일 안의 순서대로다. */
+	computedImports(p: string): Computed[] {
 		return this.computedMap.get(p) ?? [];
 	}
 

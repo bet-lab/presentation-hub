@@ -21,3 +21,22 @@ export type Bytes = Uint8Array;
 export type Get = (ref: Ref) => Bytes;
 export type Split = (lines: Lines) => Lines;
 export type Media = { read: Get } | { stream: () => ReadableStream<Uint8Array> };
+export type ReadOnlyMedia = Readonly<{ read: Get; list?: () => Promise<Lines> }>;
+export type ByName = Record<'get' | 'split', Get | Split>;
+export type SomePorts = Partial<ReadOnlyMedia>;
+export type AllPorts = Required<SomePorts> & Pick<ByName, 'get'>;
+export interface Wrapped extends Readonly<{ read: Get }> {}
+export interface Keyed extends Record<'get', Get> {}
+export type Handlers = Record<string, (lines: Lines) => Promise<void>>;
+export type Grouped = { media: { read: Get }; scenes: ListScenes };
+export type FrozenBytes = Readonly<Uint8Array>;
+export type Buffer = ArrayBuffer;
+export type Text = ReadonlyArray<string>;
+export type Row = Readonly<{ name: string; tags: readonly string[] }>;
+export interface Tree<T> {
+	value: T;
+	kids?: Tree<readonly T[]>;
+}
+export type GetTree = () => Promise<Tree<string>>;
+export type Outline<T> = { title: T; parts?: Outline<readonly T[]> };
+export type GetOutline = (outline: Outline<number>) => Outline<string>;

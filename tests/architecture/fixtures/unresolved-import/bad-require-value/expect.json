@@ -1,0 +1,4 @@
+[
+	{ "rule": "unresolved-import", "path": "src/apps/player/bridge.cjs", "line": 1 },
+	{ "rule": "unresolved-import", "path": "src/apps/player/bridge.cjs", "line": 2 }
+]

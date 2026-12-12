@@ -438,29 +438,115 @@ const DISCRIMINANTS = ['status', 'kind', 'type', 'reason', 'code'];
 const isContainer = (node: ts.Node): boolean =>
 	ts.isClassLike(node) || ts.isInterfaceDeclaration(node) || ts.isTypeLiteralNode(node);
 
+// ---------- 타입을 따라 내려가는 길 ----------
+
+/** 길이 이보다 길면 판정하지 못한 것이다. 통과로 두지 않고 위반으로 알린다. */
+const MAX_TYPE_DEPTH = 100;
+/** 같은 선언이 인자를 키우며 이만큼 펼쳐졌으면 그 너머로는 내려가지 않는다(TypeScript 의 isDeeplyNestedType 과 같은 수) */
+const MAX_EXPANSION = 3;
+const TOO_DEEP = `타입이 ${MAX_TYPE_DEPTH}단계 넘게 이어져 판정하지 못했다`;
+
+class TypeTooDeep extends Error {}
+
+type Walk = { seen: Set<number>; path: ts.Type[] };
+const newWalk = (): Walk => ({ seen: new Set(), path: [] });
+
+const typeId = (t: ts.Type): number => {
+	const id: unknown = Reflect.get(t, 'id');
+	return typeof id === 'number' ? id : -1;
+};
+
+// 그 타입을 만든 선언: 별칭, interface, 타입 리터럴, 매핑 타입. 배열과 튜플은 모두 같은 lib 선언을 가지므로
+// 재귀하는 별칭 안에서 미뤄 만든 것(`type Deep<T> = readonly Deep<readonly T[]>[]`)만 그 자리의 구문으로 센다.
+const originOf = (checker: ts.TypeChecker, t: ts.Type): ts.Symbol | ts.Node | undefined => {
+	if (checker.isArrayType(t) || checker.isTupleType(t)) return isTypeReference(t) ? t.node : undefined;
+	return t.aliasSymbol ?? t.getSymbol();
+};
+
+/**
+ * 객체 타입 t 로 내려가도 되는지 본다. 이미 본 타입이면 'seen' 이다. `interface Step<T> { tail?: Step<readonly T[]> }`
+ * 처럼 같은 선언이 인자를 키우며 다시 펼쳐지면 타입이 끝없이 새로 생기므로, 길에 MAX_EXPANSION 번 쌓인 뒤로는
+ * 'nested' 로 멈춘다. 적힌 대로 겹친 `Wrap<Wrap<number>>` 는 안으로 갈수록 작아지므로 멈추지 않는다.
+ * 'enter' 면 길에 넣으므로 다 본 뒤 path 에서 뺀다. 길이 MAX_TYPE_DEPTH 를 넘으면 TypeTooDeep 을 던진다.
+ */
+const enterType = (checker: ts.TypeChecker, walk: Walk, t: ts.Type): 'seen' | 'nested' | 'enter' => {
+	const id = typeId(t);
+	if (walk.seen.has(id)) return 'seen';
+	if (walk.path.length >= MAX_TYPE_DEPTH) throw new TypeTooDeep(checker.typeToString(t));
+	const origin = originOf(checker, t);
+	if (origin !== undefined) {
+		const same = walk.path.filter((s) => originOf(checker, s) === origin).slice(-MAX_EXPANSION);
+		if (same.length === MAX_EXPANSION) {
+			const size = (s: ts.Type): number => checker.typeToString(s, undefined, ts.TypeFormatFlags.NoTruncation).length;
+			const sizes = [...same, t].map(size);
+			if (sizes.every((n, i) => i === 0 || n > (sizes[i - 1] ?? n))) return 'nested';
+		}
+	}
+	walk.seen.add(id);
+	walk.path.push(t);
+	return 'enter';
+};
+
+/** 판정이 깊이 한도에 걸렸으면 'too-deep' 이다 */
+const verdict = (check: () => boolean): 'yes' | 'no' | 'too-deep' => {
+	try {
+		return check() ? 'yes' : 'no';
+	} catch (error) {
+		if (error instanceof TypeTooDeep) return 'too-deep';
+		throw error;
+	}
+};
+
+// 선언 안에 적힌 속성. 그 줄은 파일을 훑는 쪽이 따로 보므로 선언 전체를 볼 때는 건너뛴다.
+const declaredInside = (prop: ts.Symbol, container: ts.Node): boolean =>
+	(prop.declarations ?? []).some(
+		(d) =>
+			ts.isPropertySignature(d) &&
+			d.getSourceFile() === container.getSourceFile() &&
+			d.pos >= container.pos &&
+			d.end <= container.end
+	);
+
+// interface 와 타입 별칭의 선언된 타입
+const declaredType = (checker: ts.TypeChecker, node: ts.InterfaceDeclaration | ts.TypeAliasDeclaration): ts.Type => {
+	const symbol = checker.getSymbolAtLocation(node.name);
+	return symbol === undefined ? checker.getTypeAtLocation(node.name) : checker.getDeclaredTypeOfSymbol(symbol);
+};
+
 /**
  * 선언 없이 생긴 객체 타입(추론한 객체 리터럴, Record 같은 매핑 타입)인지.
  * 클래스 인스턴스와 이름 붙은 interface 는 제 선언에서 따로 보므로 들어가지 않는다.
  */
 const isStructuralObject = (t: ts.Type): t is ts.ObjectType => {
-	if ((t.flags & ts.TypeFlags.Object) === 0) return false;
-	const flags = (t as ts.ObjectType).objectFlags;
-	const anonymous = ts.ObjectFlags.Anonymous | ts.ObjectFlags.Mapped | ts.ObjectFlags.ObjectLiteral | ts.ObjectFlags.ReverseMapped;
-	if ((flags & anonymous) === 0 || (flags & ts.ObjectFlags.Class) !== 0) return false;
+	if (!isObjectType(t)) return false;
+	if ((t.objectFlags & STRUCTURAL) === 0 || (t.objectFlags & ts.ObjectFlags.Class) !== 0) return false;
 	return t.getCallSignatures().length === 0 && t.getConstructSignatures().length === 0;
 };
 
+const isObjectType = (t: ts.Type): t is ts.ObjectType => (t.flags & ts.TypeFlags.Object) !== 0;
+
+// 선언된 이름 없이 생긴 객체 타입의 표지: 타입 리터럴, 매핑 타입, 추론한 객체 리터럴
+const STRUCTURAL = ts.ObjectFlags.Anonymous | ts.ObjectFlags.Mapped | ts.ObjectFlags.ObjectLiteral | ts.ObjectFlags.ReverseMapped;
+
 /** 타입 안에서 만나는 익명 객체 타입. union·배열·튜플·익명 객체의 속성을 따라 내려간다. */
-const structuralObjects = (checker: ts.TypeChecker, t: ts.Type, seen = new Set<ts.Type>()): ts.ObjectType[] => {
-	if (seen.has(t)) return [];
-	seen.add(t);
-	if (t.isUnionOrIntersection()) return t.types.flatMap((m) => structuralObjects(checker, m, seen));
+const structuralObjects = (checker: ts.TypeChecker, t: ts.Type, walk = newWalk()): ts.ObjectType[] => {
+	if (t.isUnionOrIntersection()) return t.types.flatMap((m) => structuralObjects(checker, m, walk));
+	const descend = (look: () => ts.ObjectType[]): ts.ObjectType[] => {
+		if (enterType(checker, walk, t) !== 'enter') return [];
+		try {
+			return look();
+		} finally {
+			walk.path.pop();
+		}
+	};
 	if (checker.isArrayType(t) || checker.isTupleType(t)) {
-		return typeArgs(checker, t).flatMap((m) => structuralObjects(checker, m, seen));
+		return descend(() => typeArgs(checker, t).flatMap((m) => structuralObjects(checker, m, walk)));
 	}
 	if (!isStructuralObject(t)) return [];
-	const inner = checker.getPropertiesOfType(t).flatMap((prop) => structuralObjects(checker, checker.getTypeOfSymbol(prop), seen));
-	return [t, ...inner];
+	return descend(() => [
+		t,
+		...checker.getPropertiesOfType(t).flatMap((prop) => structuralObjects(checker, checker.getTypeOfSymbol(prop), walk))
+	]);
 };
 
 /** 모듈과 클래스 수준의 시그니처(함수 몸체 안의 지역 콜백은 빼고). 매개변수와 반환의 타입을 돌려준다. */
@@ -493,9 +579,18 @@ const noDiscriminant: Rule = (files) => {
 		const bad = (node: ts.Node, message: string): void => {
 			out.push({ rule: 'no-discriminant', path: p, line: lineOf(sf, node), message });
 		};
+		const objectsIn = (node: ts.Node, type: ts.Type): ts.ObjectType[] => {
+			try {
+				return structuralObjects(checker, type);
+			} catch (error) {
+				if (!(error instanceof TypeTooDeep)) throw error;
+				bad(node, TOO_DEEP);
+				return [];
+			}
+		};
 		// 추론한 익명 객체의 판별 필드. 속성 선언이 이 파일에 있으면 그 줄, 아니면 시그니처의 줄에 단다.
 		for (const { node, type } of signatureTypes(checker, sf)) {
-			for (const object of structuralObjects(checker, type)) {
+			for (const object of objectsIn(node, type)) {
 				for (const prop of checker.getPropertiesOfType(object)) {
 					if (!DISCRIMINANTS.includes(prop.getName())) continue;
 					const own = (prop.declarations ?? []).find((d) => d.getSourceFile() === sf);
@@ -503,8 +598,25 @@ const noDiscriminant: Rule = (files) => {
 				}
 			}
 		}
+		// 선언이 물려받거나 매핑으로 만든 필드(`interface X extends Record<'kind', …> {}`). 시그니처에 쓰이지 않아도 본다.
+		// 선언 안에 적힌 필드는 아래에서 그 줄로 본다.
+		const inherited = (node: ts.InterfaceDeclaration | ts.TypeAliasDeclaration): void => {
+			const type = declaredType(checker, node);
+			const objects = ts.isInterfaceDeclaration(node) ? [type] : objectsIn(node.name, type);
+			for (const object of objects) {
+				const props = checker.getPropertiesOfType(object);
+				for (const prop of props.filter((q) => !declaredInside(q, node))) {
+					const t = checker.getTypeOfSymbol(prop);
+					const alone = values && props.length === 1;
+					if (DISCRIMINANTS.includes(prop.getName())) bad(node.name, `판별 필드가 있다: ${prop.getName()}`);
+					else if (isStringLiteralUnion(t) && !alone) bad(node.name, `문자열 리터럴 union 필드가 있다: ${prop.getName()}`);
+					else if (isBooleanType(t) && !alone) bad(node.name, `boolean 필드가 있다: ${prop.getName()}`);
+				}
+			}
+		};
 		const visit = (node: ts.Node): void => {
 			if (ts.isEnumDeclaration(node)) bad(node, `enum 을 쓴다: ${node.name.text}`);
+			if (ts.isInterfaceDeclaration(node) || ts.isTypeAliasDeclaration(node)) inherited(node);
 			if (isContainer(node)) {
 				const fields = dataFields(node);
 				for (const field of fields) {
@@ -548,33 +660,49 @@ const PRIMITIVE =
 	ts.TypeFlags.TemplateLiteral |
 	ts.TypeFlags.StringMapping;
 
-/** string·number·boolean·Date 와 그 배열·Record·Map·Set */
-const containsPrimitive = (a: Analysis, t: ts.Type, seen = new Set<ts.Type>()): boolean => {
+/**
+ * string·number·boolean·Date 와 그 배열·Record·Map·Set. skip 이 참인 속성은 건너뛴다.
+ * 타입이 MAX_TYPE_DEPTH 넘게 이어지면 TypeTooDeep 을 던진다.
+ */
+const containsPrimitive = (a: Analysis, root: ts.Type, skip: (prop: ts.Symbol) => boolean = () => false): boolean => {
 	const checker = a.checker();
-	if ((t.flags & PRIMITIVE) !== 0) return true;
-	if (t.isUnionOrIntersection()) return t.types.some((m) => containsPrimitive(a, m, seen));
-	if ((t.flags & ts.TypeFlags.Object) === 0 || seen.has(t)) return false;
-	seen.add(t);
-	const symbol = t.getSymbol();
-	const name = symbol?.getName() ?? '';
-	const outside = isOutsideSymbol(a, symbol);
-	if (name === 'Date' && outside) return true;
-	if (checker.isArrayType(t) || checker.isTupleType(t)) return typeArgs(checker, t).some((m) => containsPrimitive(a, m, seen));
-	const properties = (): boolean =>
-		checker.getPropertiesOfType(t).some((prop) => containsPrimitive(a, checker.getTypeOfSymbol(prop), seen));
-	// 유한 매핑 타입(Record<'a' | 'b', number>)과 추론한 객체 리터럴은 선언이 lib 에 있어도 속성으로 내려간다
-	if (isStructuralObject(t)) return checker.getIndexInfosOfType(t).length > 0 || properties();
-	// lib 과 패키지의 제네릭(Map, Set, Iterable, Promise, …): 멤버로 들어가지 않고 타입 인자만 본다
-	if (outside) {
-		if (typeArgs(checker, t).some((m) => containsPrimitive(a, m, seen))) return true;
-		return checker.getIndexInfosOfType(t).length > 0;
-	}
-	// Record 와 인덱스 시그니처: 열쇠가 원시 타입이다
-	if (checker.getIndexInfosOfType(t).length > 0) return true;
-	// 리포의 클래스 인스턴스(값 클래스, 경우마다 하나인 클래스)는 제 선언에서 보므로 들어가지 않는다
-	if (symbol !== undefined && (symbol.flags & ts.SymbolFlags.Class) !== 0) return false;
-	// 리포의 interface 는 속성으로 내려간다. 상속한 필드와 Envelope<number> 처럼 타입 인자를 채운 필드를 포함한다.
-	return symbol !== undefined && (symbol.flags & ts.SymbolFlags.Interface) !== 0 && properties();
+	const walk = newWalk();
+	const visit = (t: ts.Type): boolean => {
+		if ((t.flags & PRIMITIVE) !== 0) return true;
+		if (t.isUnionOrIntersection()) return t.types.some(visit);
+		if ((t.flags & ts.TypeFlags.Object) === 0) return false;
+		if (enterType(checker, walk, t) !== 'enter') return false;
+		try {
+			return inside(t);
+		} finally {
+			walk.path.pop();
+		}
+	};
+	const inside = (t: ts.Type): boolean => {
+		const symbol = t.getSymbol();
+		const name = symbol?.getName() ?? '';
+		const outside = isOutsideSymbol(a, symbol);
+		if (name === 'Date' && outside) return true;
+		if (checker.isArrayType(t) || checker.isTupleType(t)) return typeArgs(checker, t).some(visit);
+		const properties = (): boolean =>
+			checker
+				.getPropertiesOfType(t)
+				.some((prop) => !skip(prop) && visit(checker.getTypeOfSymbol(prop)));
+		// 유한 매핑 타입(Record<'a' | 'b', number>)과 추론한 객체 리터럴은 선언이 lib 에 있어도 속성으로 내려간다
+		if (isStructuralObject(t)) return checker.getIndexInfosOfType(t).length > 0 || properties();
+		// lib 과 패키지의 제네릭(Map, Set, Iterable, Promise, …): 멤버로 들어가지 않고 타입 인자만 본다
+		if (outside) {
+			if (typeArgs(checker, t).some(visit)) return true;
+			return checker.getIndexInfosOfType(t).length > 0;
+		}
+		// Record 와 인덱스 시그니처: 열쇠가 원시 타입이다
+		if (checker.getIndexInfosOfType(t).length > 0) return true;
+		// 리포의 클래스 인스턴스(값 클래스, 경우마다 하나인 클래스)는 제 선언에서 보므로 들어가지 않는다
+		if (symbol !== undefined && (symbol.flags & ts.SymbolFlags.Class) !== 0) return false;
+		// 리포의 interface 는 속성으로 내려간다. 상속한 필드와 Envelope<number> 처럼 타입 인자를 채운 필드를 포함한다.
+		return symbol !== undefined && (symbol.flags & ts.SymbolFlags.Interface) !== 0 && properties();
+	};
+	return visit(root);
 };
 
 const noPrimitive: Rule = (files) => {
@@ -585,24 +713,33 @@ const noPrimitive: Rule = (files) => {
 		const bad = (node: ts.Node, message: string): void => {
 			out.push({ rule: 'no-primitive', path: p, line: lineOf(sf, node), message });
 		};
+		const check = (node: ts.Node, type: ts.Type, message: string, skip?: (prop: ts.Symbol) => boolean): void => {
+			const found = verdict(() => containsPrimitive(a, type, skip));
+			if (found === 'yes') bad(node, message);
+			if (found === 'too-deep') bad(node, TOO_DEEP);
+		};
 		const checkSignature = (decl: ts.SignatureDeclaration): void => {
 			for (const param of decl.parameters) {
 				// 생성자 매개변수 필드는 필드로 이미 본다
 				if (ts.isConstructorDeclaration(decl) && ts.isParameterPropertyDeclaration(param, decl)) continue;
-				if (containsPrimitive(a, checker.getTypeAtLocation(param))) bad(param, '원시 타입을 받는다');
+				check(param, checker.getTypeAtLocation(param), '원시 타입을 받는다');
 			}
 			if (ts.isConstructorDeclaration(decl) || ts.isSetAccessorDeclaration(decl)) return;
 			const signature = checker.getSignatureFromDeclaration(decl);
-			if (signature !== undefined && containsPrimitive(a, checker.getReturnTypeOfSignature(signature))) {
-				bad(decl, '원시 타입을 돌려준다');
-			}
+			if (signature !== undefined) check(decl, checker.getReturnTypeOfSignature(signature), '원시 타입을 돌려준다');
 		};
 		// 함수 몸체 안의 지역 콜백은 시그니처가 아니므로 들어가지 않는다
 		const visit = (node: ts.Node): void => {
 			if (isContainer(node)) {
-				for (const field of dataFields(node)) {
-					if (containsPrimitive(a, fieldType(checker, field))) bad(field.node, `원시 타입 필드: ${field.name}`);
-				}
+				for (const field of dataFields(node)) check(field.node, fieldType(checker, field), `원시 타입 필드: ${field.name}`);
+			}
+			// 시그니처에 쓰이지 않고 내보내기만 한 선언도 본다. 물려받은 필드(`extends Record<'lo', number>`)와
+			// 매핑으로 만든 필드, 인덱스 시그니처, 원시 타입의 별칭이다. 선언 안에 적힌 필드는 위에서 그 줄로 본다.
+			if (ts.isInterfaceDeclaration(node) || ts.isTypeAliasDeclaration(node)) {
+				const what = ts.isInterfaceDeclaration(node) ? 'interface' : '타입 별칭';
+				check(node.name, declaredType(checker, node), `원시 타입을 담은 ${what}: ${node.name.text}`, (prop) =>
+					declaredInside(prop, node)
+				);
 			}
 			if (ts.isFunctionLike(node)) {
 				checkSignature(node);
@@ -633,15 +770,13 @@ const valueConstruction: Rule = (files) => {
 		if (sf === undefined) continue;
 		const visit = (node: ts.Node): void => {
 			if (ts.isNewExpression(node) && isValueClass(node)) {
-				const args = node.arguments ?? [];
-				if (args.some((arg) => containsPrimitive(a, checker.getTypeAtLocation(arg)))) {
-					out.push({
-						rule: 'value-construction',
-						path: p,
-						line: lineOf(sf, node),
-						message: `값 클래스의 생성자에 원시 타입을 넘긴다. parser 로 만든다: ${node.expression.getText(sf)}`
-					});
-				}
+				const found = (node.arguments ?? []).map((arg) => verdict(() => containsPrimitive(a, checker.getTypeAtLocation(arg))));
+				const callee = node.expression.getText(sf);
+				const report = (message: string): void => {
+					out.push({ rule: 'value-construction', path: p, line: lineOf(sf, node), message });
+				};
+				if (found.includes('yes')) report(`값 클래스의 생성자에 원시 타입을 넘긴다. parser 로 만든다: ${callee}`);
+				else if (found.includes('too-deep')) report(`${TOO_DEEP}: ${callee}`);
 			}
 			ts.forEachChild(node, visit);
 		};
@@ -747,8 +882,15 @@ const unresolvedImport: Rule = (files) => {
 			}
 		}
 		const computed = a.computedImports(p);
-		for (const line of p === DYNAMIC_LOADER ? computed.slice(1) : computed) {
-			out.push({ rule: 'unresolved-import', path: p, line, message: '계산한 주소의 import()·require() 다' });
+		// 통과하는 것은 그 파일의 첫 계산한 import() 하나다. require() 는 어디서든 걸린다.
+		const loader = p === DYNAMIC_LOADER ? computed.find((c) => c.kind === 'import') : undefined;
+		const messages = {
+			import: '계산한 주소의 import() 다',
+			require: '계산한 주소의 require() 다',
+			'require-value': 'require 를 부르지 않고 값으로 넘긴다. 그래프가 따라가지 못한다'
+		};
+		for (const entry of computed) {
+			if (entry !== loader) out.push({ rule: 'unresolved-import', path: p, line: entry.line, message: messages[entry.kind] });
 		}
 	}
 	return uniq(out);
@@ -770,28 +912,41 @@ const PLAIN_SCALAR =
 	ts.TypeFlags.Void |
 	ts.TypeFlags.Never;
 
-/** JSON 꼴의 값, Uint8Array, 바이트 스트림, 필드가 이것들뿐인 평범한 객체(ADR-0019 「포트로 오가는 값」) */
-const isPortData = (a: Analysis, t: ts.Type, seen = new Set<ts.Type>()): boolean => {
+/**
+ * JSON 꼴의 값, Uint8Array, 바이트 스트림, 필드가 이것들뿐인 평범한 객체(ADR-0019 「포트로 오가는 값」).
+ * 타입이 MAX_TYPE_DEPTH 넘게 이어지면 TypeTooDeep 을 던진다.
+ */
+const isPortData = (a: Analysis, root: ts.Type): boolean => {
 	const checker = a.checker();
-	if ((t.flags & PLAIN_SCALAR) !== 0) return true;
-	if (t.isUnionOrIntersection()) return t.types.every((m) => isPortData(a, m, seen));
-	if ((t.flags & ts.TypeFlags.Object) === 0) return false; // any, unknown, bigint, symbol, object, 타입 매개변수
-	if (seen.has(t)) return true;
-	seen.add(t);
-	if (t.getCallSignatures().length > 0 || t.getConstructSignatures().length > 0) return false;
-	if (checker.isArrayType(t) || checker.isTupleType(t)) return typeArgs(checker, t).every((m) => isPortData(a, m, seen));
-	const symbol = t.getSymbol();
-	const name = symbol?.getName() ?? '';
-	const outside = isOutsideSymbol(a, symbol);
-	if (outside && name === 'Uint8Array') return true;
-	if (outside && name === 'ReadableStream') {
-		return typeArgs(checker, t).every((m) => m.getSymbol()?.getName() === 'Uint8Array');
-	}
-	if (symbol !== undefined && (symbol.flags & ts.SymbolFlags.Class) !== 0) return false;
-	// Date, Map, Set, Promise 같은 lib 과 패키지의 이름 있는 타입은 평범한 객체가 아니다
-	if (symbol !== undefined && outside && (symbol.flags & ts.SymbolFlags.Interface) !== 0) return false;
-	const props = checker.getPropertiesOfType(t).every((prop) => isPortData(a, checker.getTypeOfSymbol(prop), seen));
-	return props && checker.getIndexInfosOfType(t).every((info) => isPortData(a, info.type, seen));
+	const walk = newWalk();
+	const visit = (t: ts.Type): boolean => {
+		if ((t.flags & PLAIN_SCALAR) !== 0) return true;
+		if (t.isUnionOrIntersection()) return t.types.every(visit);
+		if ((t.flags & ts.TypeFlags.Object) === 0) return false; // any, unknown, bigint, symbol, object, 타입 매개변수
+		if (enterType(checker, walk, t) !== 'enter') return true;
+		try {
+			return inside(t);
+		} finally {
+			walk.path.pop();
+		}
+	};
+	const inside = (t: ts.Type): boolean => {
+		if (t.getCallSignatures().length > 0 || t.getConstructSignatures().length > 0) return false;
+		if (checker.isArrayType(t) || checker.isTupleType(t)) return typeArgs(checker, t).every(visit);
+		const symbol = t.getSymbol();
+		const name = symbol?.getName() ?? '';
+		const outside = isOutsideSymbol(a, symbol);
+		if (outside && name === 'Uint8Array') return true;
+		if (outside && name === 'ReadableStream') {
+			return typeArgs(checker, t).every((m) => m.getSymbol()?.getName() === 'Uint8Array');
+		}
+		if (symbol !== undefined && (symbol.flags & ts.SymbolFlags.Class) !== 0) return false;
+		// Date, Map, Set, Promise 같은 lib 과 패키지의 이름 있는 타입은 평범한 객체가 아니다
+		if (symbol !== undefined && outside && (symbol.flags & ts.SymbolFlags.Interface) !== 0) return false;
+		const props = checker.getPropertiesOfType(t).every((prop) => visit(checker.getTypeOfSymbol(prop)));
+		return props && checker.getIndexInfosOfType(t).every((info) => visit(info.type));
+	};
+	return visit(root);
 };
 
 const unwrapPromise = (a: Analysis, t: ts.Type): ts.Type => {
@@ -805,16 +960,19 @@ const portData: Rule = (files) => {
 	const out: Violation[] = [];
 	for (const { path: p, sf } of typeFiles(a, ['ports'])) {
 		const checker = a.checker();
+		const bad = (at: ts.Node, label: string, message: string): void => {
+			out.push({ rule: 'port-data', path: p, line: lineOf(sf, at), message: `${label}: ${message}` });
+		};
+		const checkData = (t: ts.Type, at: ts.Node, label: string, what: string): void => {
+			const found = verdict(() => !isPortData(a, t));
+			if (found === 'yes') bad(at, label, `${what} 포트로 오갈 수 없는 값이다`);
+			if (found === 'too-deep') bad(at, label, `${what}: ${TOO_DEEP}`);
+		};
 		const checkSignature = (signature: ts.Signature, at: ts.Node, label: string): void => {
-			const bad = (message: string): void => {
-				out.push({ rule: 'port-data', path: p, line: lineOf(sf, at), message: `${label}: ${message}` });
-			};
 			for (const param of signature.getParameters()) {
-				if (!isPortData(a, checker.getTypeOfSymbolAtLocation(param, at))) bad(`인자 ${param.getName()} 가 포트로 오갈 수 없는 값이다`);
+				checkData(checker.getTypeOfSymbolAtLocation(param, at), at, label, `인자 ${param.getName()} 가`);
 			}
-			if (!isPortData(a, unwrapPromise(a, checker.getReturnTypeOfSignature(signature)))) {
-				bad('돌려주는 값이 포트로 오갈 수 없는 값이다');
-			}
+			checkData(unwrapPromise(a, checker.getReturnTypeOfSignature(signature)), at, label, '돌려주는 값이');
 		};
 		// `read?: () => …` 처럼 undefined 와 묶인 것은 벗기고, union 은 갈래마다 따로 본다.
 		// 갈래들의 공통 속성만 보면 `{ read } | { save }` 의 포트를 놓친다.
@@ -822,29 +980,54 @@ const portData: Rule = (files) => {
 			const defined = checker.getNonNullableType(t);
 			return defined.isUnion() ? defined.types : [defined];
 		};
-		// 포트 객체로 읽을 갈래: 객체와 교차 타입. 문자열·수·템플릿 리터럴, 배열, Uint8Array·Promise 같은
-		// lib 의 이름 있는 타입은 값이지 포트 묶음이 아니므로 그 메서드(split, map, …)로 들어가지 않는다.
+		// 포트를 담는 묶음으로 읽을 갈래: 교차 타입, 타입 리터럴, `Readonly<…>`·`Partial<…>`·`Record<…>` 같은 매핑 타입,
+		// 리포의 interface. 문자열·수·템플릿 리터럴, 클래스 인스턴스, Uint8Array·ArrayBuffer·Promise 같은
+		// lib 의 이름 있는 타입은 값이지 포트 묶음이 아니므로 그 메서드(split, map, then, …)로 들어가지 않는다.
 		const isPortBundle = (t: ts.Type): boolean => {
 			if (t.isIntersection()) return true;
-			if ((t.flags & ts.TypeFlags.Object) === 0) return false;
-			if (checker.isArrayType(t) || checker.isTupleType(t)) return false;
-			return !isOutsideSymbol(a, t.getSymbol());
+			if (!isObjectType(t)) return false;
+			const symbol = t.getSymbol();
+			if (symbol !== undefined && (symbol.flags & ts.SymbolFlags.Class) !== 0) return false;
+			if ((t.objectFlags & STRUCTURAL) !== 0) return true;
+			return !isOutsideSymbol(a, symbol);
 		};
-		const inRepo = (prop: ts.Symbol): boolean =>
-			(prop.declarations ?? []).some((d) => a.pathOf(d.getSourceFile()) !== null);
+		// 리포에서 선언한 속성과 매핑 타입이 열쇠마다 새로 만든 속성(`Record<'read', …>`)만 포트다.
+		// lib 이 선언한 속성(교차 타입에 섞이거나 `Readonly<Uint8Array>` 로 옮겨 온 메서드)은 보지 않는다.
+		const isPortProperty = (prop: ts.Symbol): boolean => {
+			const declarations = prop.declarations ?? [];
+			return declarations.length === 0 || declarations.some((d) => a.pathOf(d.getSourceFile()) !== null);
+		};
 		for (const statement of sf.statements) {
 			if (!ts.isTypeAliasDeclaration(statement) && !ts.isInterfaceDeclaration(statement)) continue;
-			const name = statement.name.text;
-			for (const branch of branches(checker.getTypeAtLocation(statement.name))) {
-				for (const signature of branch.getCallSignatures()) checkSignature(signature, statement, name);
-				if (!isPortBundle(branch)) continue;
-				// 리포에서 선언한 속성만 포트다. 교차 타입에 섞인 lib 의 메서드는 보지 않는다.
-				for (const prop of checker.getPropertiesOfType(branch).filter(inRepo)) {
-					const at = prop.declarations?.[0] ?? statement;
-					for (const member of branches(checker.getTypeOfSymbolAtLocation(prop, at))) {
-						for (const signature of member.getCallSignatures()) checkSignature(signature, at, `${name}.${prop.getName()}`);
+			const walk = newWalk();
+			// 포트를 찾아 내려간다. 묶음의 속성, 인덱스 시그니처의 값, 배열의 원소에 든 함수 타입도 포트다.
+			// 줄은 이 선언 안에 적힌 속성이면 그 줄, 아니면(다른 선언에서 매핑해 온 속성) 이 선언의 줄이다.
+			const visitPorts = (t: ts.Type, at: ts.Node, label: string): void => {
+				for (const branch of branches(t)) {
+					for (const signature of branch.getCallSignatures()) checkSignature(signature, at, label);
+					const list = checker.isArrayType(branch) || checker.isTupleType(branch);
+					if (!list && !isPortBundle(branch)) continue;
+					if (enterType(checker, walk, branch) !== 'enter') continue;
+					try {
+						if (list) {
+							for (const element of typeArgs(checker, branch)) visitPorts(element, at, `${label}[]`);
+							continue;
+						}
+						for (const prop of checker.getPropertiesOfType(branch).filter(isPortProperty)) {
+							const own = (prop.declarations ?? []).find((d) => d.getSourceFile() === sf && d.pos >= statement.pos && d.end <= statement.end);
+							visitPorts(checker.getTypeOfSymbol(prop), own ?? at, `${label}.${prop.getName()}`);
+						}
+						for (const info of checker.getIndexInfosOfType(branch)) visitPorts(info.type, at, `${label}[${checker.typeToString(info.keyType)}]`);
+					} finally {
+						walk.path.pop();
 					}
 				}
+			};
+			try {
+				visitPorts(checker.getTypeAtLocation(statement.name), statement, statement.name.text);
+			} catch (error) {
+				if (!(error instanceof TypeTooDeep)) throw error;
+				bad(statement, statement.name.text, TOO_DEEP);
 			}
 		}
 	}
