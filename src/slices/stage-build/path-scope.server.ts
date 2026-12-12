@@ -28,15 +28,10 @@ export function pathScopeOf(req: BuildRequestJson): PathScopeJson {
 }
 
 /**
- * 뿌리를 작업 폴더 기준 상대 꼴로도 둔다. 컴파일러가 진단 본문에 상대 경로로 적는 파일명이 있어서다.
- * 한 마디뿐인 꼴(cache)과 위로 오르기만 하는 꼴(.., ../..)은 넣지 않는다. 진단의 낱말이나 적힌 지정자(../../x.css)와
- * 겹치고, 기기의 폴더 구성을 드러내지도 않는다.
+ * 빌드 입력 사본의 뿌리를 더한다. 절대 꼴과 함께 작업 폴더 기준 상대 꼴도 둔다. 컴파일러가 진단 본문에 상대 경로로 적는
+ * 파일명이 있어서다. 상대 꼴은 사본의 뿌리에만 둔다. 사본 폴더의 이름(.sources-<pid>-<임의 글자>)이 들어 있어 작성자가
+ * 쓴 글과 겹치지 않는다. 캐시나 다른 뿌리의 상대 꼴(../cache, api/v1)은 적힌 지정자나 코드 조각과 겹치므로 두지 않는다.
  */
-export function relativeRoots(roots: readonly string[], cwd: string): string[] {
-	return roots
-		.map((root) => relative(cwd, root))
-		.filter((path) => {
-			const parts = path.split(/[\\/]/);
-			return parts.length > 1 && parts.some((part) => part !== '..');
-		});
+export function withSnapshotRoots(scope: PathScopeJson, snapshotRoots: readonly string[], cwd: string): PathScopeJson {
+	return { ...scope, roots: [...scope.roots, ...snapshotRoots, ...snapshotRoots.map((root) => relative(cwd, root))] };
 }

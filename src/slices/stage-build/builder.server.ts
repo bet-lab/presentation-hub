@@ -37,7 +37,7 @@ import {
 	type BuildRequestJson
 } from './generation.wire.ts';
 import type { ListScenes, SceneListJson } from './ports.ts';
-import { pathScopeOf, relativeRoots } from './path-scope.server.ts';
+import { pathScopeOf, withSnapshotRoots } from './path-scope.server.ts';
 import { sceneEntryId, sceneGuard, sceneIdOfFacade, SINGLE_ENTRY, type SceneRootJson } from './resolve-plugin.server.ts';
 import { captureSources, checkSceneIds, findForbiddenApis, generationId, snapshotRoots, type SourceSnapshot } from './scene-source.server.ts';
 
@@ -504,17 +504,20 @@ async function writeGeneration(
 
 /** Rolldown 이 진단 본문에만 적는 두 번째 파일명도 작업 폴더 기준일 수 있다. */
 function snapshotScope(req: BuildRequestJson, dir: string, realDir: string): PathScopeJson {
-	const scope = pathScopeOf(req);
-	const roots = [dir, realDir].flatMap((base) => {
-		const { hub, content } = snapshotRoots(base);
-		return [hub, content, dirname(base)];
-	});
-	return { ...scope, roots: [...scope.roots, ...roots, ...relativeRoots(roots, process.cwd())] };
+	const roots = [dir, realDir].flatMap((base) => Object.values(snapshotRoots(base)));
+	return withSnapshotRoots(pathScopeOf(req), roots, process.cwd());
 }
 
-/** 강제 종료로 남은 사본만 걷는다. PID 가 재사용됐거나 권한 등으로 확인하지 못하면 그대로 둔다. */
-async function sweepSnapshots(cacheDir: string): Promise<void> {
-	for (const entry of await readdir(cacheDir, { withFileTypes: true })) {
+/**
+ * 강제 종료로 남은 사본만 걷는다. PID 가 재사용됐거나 권한 등으로 확인하지 못하면 그대로 둔다.
+ * 걷기는 빌드를 막지 않는다. 읽거나 지우지 못하면 적어 두고 다음 빌드에서 다시 걷는다.
+ */
+async function sweepSnapshots(cacheDir: string, log: BuildLog): Promise<void> {
+	const entries = await readdir(cacheDir, { withFileTypes: true }).catch((error: unknown) => {
+		log(`남은 입력 사본을 찾지 못했다. ${errorText(error)}\n`);
+		return [];
+	});
+	for (const entry of entries) {
 		if (!entry.isDirectory()) continue;
 		const match = /^\.sources-([1-9]\d*)-.+$/.exec(entry.name);
 		if (!match) continue;
@@ -524,7 +527,9 @@ async function sweepSnapshots(cacheDir: string): Promise<void> {
 			process.kill(pid, 0);
 		} catch (error) {
 			if (error instanceof Error && 'code' in error && error.code === 'ESRCH') {
-				await rm(join(cacheDir, entry.name), { recursive: true, force: true });
+				await rm(join(cacheDir, entry.name), { recursive: true, force: true }).catch((failure: unknown) => {
+					log(`남은 입력 사본을 지우지 못했다. 다음 빌드에서 다시 지운다. ${errorText(failure)}\n`);
+				});
 			}
 		}
 	}
@@ -540,7 +545,7 @@ async function withSources<T>(
 	const hubRoot = await realOrSame(req.hubRoot);
 	const contentRoot = await realOrSame(req.contentRoot);
 	await mkdir(req.cacheDir, { recursive: true });
-	await sweepSnapshots(req.cacheDir);
+	await sweepSnapshots(req.cacheDir, log);
 	const dir = await mkdtemp(join(req.cacheDir, `.sources-${process.pid}-`));
 	try {
 		const realDir = await realpath(dir);

@@ -111,6 +111,10 @@ async function captureTree(
 			const path = join(dir, item.name);
 			const rel = relative(root, path);
 			if (TrackedPath.parse(base, join(top, rel)) === null) continue;
+			// POSIX 에서 백슬래시는 이름의 글자지만, 세대 키와 감시는 경로 구분자로 읽는다. 다른 이름이 같은 키를 갖지 않게 막는다
+			if (sep === '/' && item.name.includes('\\')) {
+				throw new Error(`이름에 백슬래시가 든 항목은 빌드 입력에 넣지 않는다: ${join(top, rel)}. 이름에서 백슬래시를 뺀다`);
+			}
 			const dest = join(copy, rel);
 			if (item.isSymbolicLink()) {
 				const real = await realpath(path).catch(() => null);

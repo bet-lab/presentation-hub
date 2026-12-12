@@ -1,6 +1,6 @@
 /** 같은 세대 키에는 탐색·검사 때 읽은 장면과 테마만 들어가야 한다. */
 import { spawnSync } from 'node:child_process';
-import { cp, mkdir, readdir, readFile, rename, symlink, unlink, writeFile } from 'node:fs/promises';
+import { chmod, cp, mkdir, readdir, readFile, rename, symlink, unlink, writeFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import { describe, expect, it, type TestContext } from 'vitest';
 import { scanScenes } from '../../src/slices/scene-catalog/index.server.ts';
@@ -75,6 +75,39 @@ describe('세대를 만드는 동안의 입력', () => {
 		expect(success(await build()).manifest).toEqual(first.manifest);
 		const remaining = (await readdir(req.cacheDir)).filter((name) => name.startsWith('.sources-'));
 		expect(remaining.sort()).toEqual([...keep, file, alias].sort());
+	});
+
+	it('죽은 빌더의 사본을 지우지 못해도 빌드와 캐시 적중은 그대로 되고, 사본은 다음에 다시 지운다', async (ctx) => {
+		const { build, req } = await fixture(ctx);
+		const first = success(await build());
+		// 끝난 프로세스의 PID 를 빌려 죽은 빌더의 사본을 흉내 낸다. 안쪽 폴더를 읽기 전용으로 두어 지우기가 실패하게 한다
+		const dead = spawnSync(process.execPath, ['-e', '']).pid;
+		const stuck = join(req.cacheDir, `.sources-${dead}-stuck`, 'content');
+		await mkdir(stuck, { recursive: true });
+		await writeFile(join(stuck, 'file.txt'), '');
+		await chmod(stuck, 0o500);
+		try {
+			expect(success(await build()).manifest).toEqual(first.manifest);
+			expect(await readdir(req.cacheDir)).toContain(`.sources-${dead}-stuck`);
+		} finally {
+			await chmod(stuck, 0o700);
+		}
+		expect(success(await build()).manifest).toEqual(first.manifest);
+		expect(await readdir(req.cacheDir)).not.toContain(`.sources-${dead}-stuck`);
+	});
+
+	it('이름에 백슬래시가 든 링크는 세대에 넣지 않고, 캐시와 새 빌드가 함께 거절한다', async (ctx) => {
+		const { build, cold, path, put } = await fixture(ctx);
+		await put(entry, "<script>import { label } from './back/label.ts';</script><p>{label}</p>");
+		await put(`${card}/label.ts`, "export const label = 'ALPHA';");
+		await symlink('.', path(`${card}/back`));
+		success(await build());
+		// POSIX 에서 back\ 는 back 과 다른 이름이지만, 다른 기기에서는 경로 구분자로 읽힌다
+		await rename(path(`${card}/back`), path(`${card}/back\\`));
+		const fresh = await cold();
+		expect(fresh).toMatchObject({ ok: false, errors: [{ rule: 'compile-failed' }] });
+		expect(JSON.stringify(fresh)).toContain('백슬래시');
+		expect(await build()).toEqual(fresh);
 	});
 
 	it('목록을 읽은 직후 원본이 바뀌어도 검사와 빌드가 같은 장면 파일을 본다', async (ctx) => {

@@ -141,6 +141,8 @@ export function runJsonChild(req: ChildJsonRequest): Promise<ChildJsonResult> {
 			const pid = child.pid;
 			console.error(message);
 			release();
+			// 남은 그룹은 부른 쪽(lingering.gone)이 맡는다. 끝나지 않는 자식이 이 프로세스의 종료를 붙잡지 않게 놓는다
+			child.unref();
 			settle({ ok: false, message: withStderr(message), lingering: group && pid !== undefined ? lingeringGroup(pid) : null });
 		};
 		const kill = (): void => {
