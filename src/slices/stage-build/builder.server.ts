@@ -321,8 +321,9 @@ async function viteConfig(ctx: ViteContext, rejected: Rejection[]): Promise<Inli
 			guard.vite,
 			svelte({
 				configFile: false,
-				// 컴포넌트의 CSS 해시에 매번 다른 스냅샷 폴더 이름을 넣지 않는다.
-				compilerOptions: { rootDir: dirname(ctx.prepared.snapshot.hub) },
+				// 둘러싼 NODE_ENV(시험은 test)와 상관없이 운영판으로 컴파일한다. 개발판은 컴포넌트 파일의 절대 경로를
+				// 코드에 실어, 그 경로가 플레이어와 구운 HTML 에 닿는다. 컴포넌트의 CSS 해시에는 매번 다른 스냅샷 폴더 이름을 넣지 않는다.
+				compilerOptions: { dev: false, rootDir: dirname(ctx.prepared.snapshot.hub) },
 				// 라이브러리(node_modules) 밖의 파일은 runes 모드로 컴파일한다
 				dynamicCompileOptions: ({ filename }) =>
 					filename.split(/[/\\]/).includes('node_modules') ? undefined : { runes: true }
