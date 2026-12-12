@@ -7,6 +7,10 @@ settings:
 importers:
 
   .:
+    dependencies:
+      '@presentation-hub/scene-kit':
+        specifier: workspace:*
+        version: link:src/scene-kit
     devDependencies:
       '@eslint/js':
         specifier: ^10.0.1
@@ -56,6 +60,8 @@ importers:
       vitest:
         specifier: ^5.1.2
         version: 5.1.2(@types/node@22.20.8)(jsdom@27.4.0)(vite@8.4.2(@types/node@22.20.8))
+
+  src/scene-kit: {}
 
 packages:
 
