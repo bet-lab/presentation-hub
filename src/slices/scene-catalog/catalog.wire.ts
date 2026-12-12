@@ -160,7 +160,8 @@ const isRecord = (value: unknown): value is Record<string, unknown> =>
 	typeof value === 'object' && value !== null && !Array.isArray(value);
 
 /**
- * 플레이어에 보내는 load. props 는 preview.json 을 그대로 넘긴다(없으면 빈 객체). 맞는지는 장면이 본다.
+ * 플레이어에 보내는 load. props 는 preview.json 이 객체이면 그대로, 없거나 객체가 아니면(배열, 수, 글, null) 빈 객체다.
+ * 맞는지는 장면이 본다.
  * 장면 화면은 편집하는 자리이므로 mode 는 edit, 장면은 다 들어온 상태(active)로 그린다.
  */
 export function loadMessage(seq: number, scene: ScreenSceneJson) {
