@@ -15,6 +15,7 @@ src/
   slices/<슬라이스>/   기능. 다른 슬라이스를 import하지 않는다
   platform/            비즈니스를 모르는 기반(git 쓰기, HTTP, 알림, 설정). 슬라이스를 import하지 않는다
   scene-kit/           장면 계약. 공개 패키지 `@presentation-hub/scene-kit`
+  hub-ui/              허브 화면의 공용 부품과 토큰. 도메인을 모르고 슬라이스를 import하지 않는다
   apps/                배선. 허브 서버 조립, 플레이어 진입점, CLI 진입점
   routes/              배선. SvelteKit이 경로로 라우트를 찾으므로 이 자리에 둔다
   scenes/, themes/     기본 장면과 기본 테마
@@ -22,10 +23,11 @@ src/
 
 이렇게 나누는 이유는 한 기능을 바꾸는 요청이 한 슬라이스 안에서 끝나게 하기 위해서다. 슬라이스 사이의 의존은 배선 파일에만 나타나므로, 새 의존이 생기면 배선의 diff에서 드러난다.
 
-슬라이스 밖에는 두 영역만 둔다.
+슬라이스 밖에는 세 영역만 둔다.
 
 - **`platform`.** git 쓰기, HTTP, 알림, 설정처럼 비즈니스 규칙을 모르는 기반이다. 어떤 덱이 유효한지, 어떤 요청이 열려 있는지 같은 판단은 슬라이스에 남는다.
 - **`scene-kit`.** 장면 작성자에게 공개하는 패키지다. 허브 안에서는 장면을 mount하는 `stage` 슬라이스만 import한다.
+- **`hub-ui`.** 허브 화면의 공용 부품(`ui/`, `parts/`)과 허브 토큰(`styles/`)이다. 도메인을 모르는 표현 부품만 둔다. 엔진이 아닌 슬라이스의 화면 파일과 `src/routes/`의 `.svelte`만 import한다. 플레이어 문서는 `styles/tokens.css` 하나만 싣는다. 사이드바, 헤더, 명령 팔레트 같은 허브 틀은 2단계에 만드는 `hub-shell` 슬라이스가 가진다. 출처: [ADR-0017](../adr/0017-hub-ui-base.md).
 
 슬라이스들이 함께 쓰는 공유 도메인 모듈은 두지 않는다. 덱 모델이나 id 타입도 공유하지 않는다. 공유 모듈은 모든 슬라이스의 변경 이유를 끌어모으기 때문이다. 어느 슬라이스에 둘지 애매한 코드는 나눈다.
 
@@ -34,7 +36,7 @@ src/
 슬라이스가 서로를 import하지 않으므로 협력은 네 규칙을 따른다.
 
 - **포트.** 슬라이스는 밖에서 받아야 할 기능을 자기 `ports.ts`에 함수 타입으로 선언한다. 배선이 다른 슬라이스의 공개 함수를 그 자리에 넣는다. 예를 들어 `requests`는 "이 구간이 있는가"를 묻는 함수 타입만 알고, 그 함수가 어느 슬라이스에서 오는지 모른다.
-- **JSON.** 슬라이스 사이에는 JSON 형식의 값만 오간다. 받는 슬라이스가 자기 `.wire.ts`에서 자기 도메인 타입으로 parse한다.
+- **JSON과 바이트.** 슬라이스 사이에는 JSON 형식의 값과 바이트(`Uint8Array`, 바이트 스트림, 필드 값이 이 둘뿐인 평범한 객체)만 오간다. 도메인 클래스의 인스턴스와 함수는 오가지 않는다([ADR-0019](../adr/0019-structure-rule-details.md)). 받는 슬라이스가 자기 `.wire.ts`에서 자기 도메인 타입으로 parse한다.
 - **단일 소유.** 같은 사실을 계산하는 코드는 한 슬라이스만 가진다. 덱의 쓰기 검증은 `deck-editing`만, 정지 지점과 기준 시각 계산은 `timeline`만 소유한다. 다른 슬라이스는 배선이 넘겨준 결과를 받는다. 이 계산이 둘로 갈리면 썸네일과 재생 화면이 달라진다.
 - **화면.** 두 슬라이스의 화면이 한 페이지에서 만날 때는 라우트 파일이 두 컴포넌트를 배치만 한다.
 
@@ -47,13 +49,13 @@ src/
 | 단계 | 슬라이스 |
 | --- | --- |
 | 1 | `scene-catalog`(장면 탐색과 목록), `stage-build`(플레이어와 장면 빌드), `bake`(단일 HTML 조립), `presenter-link`(두 창 통신 프로토콜), `stage`의 최소판(장면 mount와 캔버스 배율) |
-| 2 | `timeline`(정지 지점과 기준 시각), `playback`(재생 상태 전이), `stage`(준비 신호와 전환을 더한다), `deck-catalog`(덱 목록과 열기), `workspaces`(작업 공간 목록, 시작, 버리기) |
+| 2 | `timeline`(정지 지점과 기준 시각), `playback`(재생 상태 전이), `stage`(준비 신호와 전환을 더한다), `deck-catalog`(덱 목록과 열기), `workspaces`(작업 공간 목록, 시작, 버리기), `hub-shell`(사이드바, 헤더, 명령 팔레트 같은 허브 틀) |
 | 3 | `content-landing`(반영과 동기화), `media`, `references`, `taste`(세트와 취향 진술), `themes` |
 | 4~7 | `presenter-view`, `capture`(썸네일과 PDF), `deck-editing`(편집 연산, 쓰기 검증, 편집기 화면), `requests` |
 
 `stage`의 최소판을 1단계로 당긴 것은 1단계 세부 계획의 조정이다. `scene-kit`을 import할 수 있는 슬라이스가 `stage`뿐이어서, 1단계가 실증하는 장면 띄우기에 이 슬라이스가 필요하다.
 
-출처: [ADR-0007](../adr/0007-zero-import-slices-and-wiring.md) 「결정」, 1단계 세부 계획(`docs/superpowers/plans/2026-12-11-stage-1-skeleton.md`) 「계획에서 정한 것」.
+출처: [ADR-0007](../adr/0007-zero-import-slices-and-wiring.md) 「결정」, [ADR-0017](../adr/0017-hub-ui-base.md) 「결정」, 1단계 세부 계획(`docs/superpowers/plans/2026-12-11-stage-1-skeleton.md`) 「계획에서 정한 것」.
 
 ## 파일 역할과 타입 모델링
 
@@ -69,12 +71,13 @@ src/
 | `.wire.ts` | 파일·HTTP·메시지 형식과 도메인 타입 사이의 변환 | 위 셋과 스키마 라이브러리 |
 | `.server.ts` | 서버 쪽 입출력과 HTTP 핸들러 | 같은 슬라이스의 서버·공용 파일, `platform` |
 | `.client.ts` | 브라우저 쪽 입출력(API 호출, DOM, 타이머) | 같은 슬라이스의 브라우저·공용 파일 |
-| `.svelte`, `.svelte.ts` | 화면 | 같은 슬라이스의 브라우저·공용 파일 |
+| `.svelte`, `.svelte.ts` | 화면 | 같은 슬라이스의 브라우저·공용 파일, `hub-ui`(엔진 슬라이스는 제외) |
 | `ports.ts` | 밖에서 받을 함수 타입 | 같은 슬라이스의 `.model`, `.values` |
-| `index.ts` | 배선에 공개하는 면 | 같은 슬라이스의 파일 |
+| `index.ts` | 배선에 공개하는 면 가운데 브라우저에 실릴 수 있는 것 | 같은 슬라이스의 브라우저·공용 파일 |
+| `index.server.ts` | 배선에 공개하는 서버 면 | 같은 슬라이스의 파일 |
 | `.test.ts` | 테스트 | 같은 슬라이스의 파일 |
 
-`.values.ts`, `.model.ts`, `.decide.ts`가 순수 코어다. 파일 시스템, 네트워크, DOM, 시스템 시계에 접근하지 않으므로 브라우저나 파일 시스템 없이 단위 테스트로 검증한다. 배선 파일(`src/apps/**`, `src/routes/**`)은 슬라이스의 `index.ts`만 import하고, 분기·반복·예외 처리·클래스 선언을 두지 않는다.
+`.values.ts`, `.model.ts`, `.decide.ts`가 순수 코어다. 파일 시스템, 네트워크, DOM, 시스템 시계에 접근하지 않으므로 브라우저나 파일 시스템 없이 단위 테스트로 검증한다. 배선 파일(`src/apps/**`, `src/routes/**`, SvelteKit이 자리를 정한 `src/hooks.server.ts` 등)은 슬라이스에서 공개 면(`index.ts`, `index.server.ts`)만 import하고, 분기·반복·예외 처리·클래스 선언을 두지 않는다. 다른 배선 파일과 패키지는 import할 수 있고, 서버에서만 도는 배선은 `platform`도 import할 수 있다. `index.ts`에서 서버 코드로 닿는 import 경로가 없고, 브라우저에 실리는 배선에서 `index.server.ts`로 닿는 경로가 없다. 출처: [ADR-0019](../adr/0019-structure-rule-details.md) 「공개 면 둘」, 「배선이 import할 수 있는 것」.
 
 출처: [ADR-0007](../adr/0007-zero-import-slices-and-wiring.md) 「파일명」, 「아키텍처 테스트」.
 
@@ -87,7 +90,7 @@ src/
 3. **매칭은 빠짐없이 한다.** `instanceof`로 좁히고, 마지막 `else`에서 남은 값을 `never`에 대입한다. 경우가 늘면 빠뜨린 자리에서 컴파일이 실패한다.
 4. **예상된 실패는 값이다.** 결정 함수와 parser는 성공 또는 거절 타입을 돌려준다. `throw`는 결함과 인프라 장애에만 쓴다.
 5. **경계에서 한 번 parse한다.** 파일, HTTP, 창 사이 메시지의 `kind`·`status` 문자열은 `.wire.ts`에서만 읽어 도메인 클래스로 바꾸고, 내보낼 때만 다시 문자열로 쓴다. 필드 오류는 모아서 한 번에 돌려준다.
-6. **탈출구를 쓰지 않는다.** 도메인 코드에 `as` 단언, `any`, `!` 단언, `@ts-ignore`, `@ts-expect-error`가 없다.
+6. **탈출구를 쓰지 않는다.** 도메인 코드에 `as` 단언, `any`, `!` 단언, `@ts-ignore`, `@ts-expect-error`가 없다. `as const`는 타입을 바꾸는 단언이 아니므로 해당하지 않는다. 값 클래스와 경우별 클래스는 그 클래스만의 비공개 멤버를 가져, 구조가 같아도 서로 대입되지 않는다([ADR-0019](../adr/0019-structure-rule-details.md)).
 
 JSON 파일 형식은 이 규칙의 대상이 아니다. 파일에는 `kind`나 `status` 문자열이 그대로 있고, 도메인 타입만 경우별 클래스다. 바뀌는 타입의 목록은 [도메인 모델](domain.md#파일-형식과-도메인-타입)에 있다.
 
@@ -179,11 +182,12 @@ iframe은 별도 문서라서 입력이 부모와 끊긴다. 그대로 두면 �
 ## 의존 방향
 
 ```text
-배선 (src/apps, src/routes) ──> 슬라이스의 index.ts
+배선 (src/apps, src/routes) ──> 슬라이스의 공개 면(index.ts, index.server.ts), 다른 배선, platform(서버 배선만)
+슬라이스의 화면 파일, src/routes의 .svelte ──> hub-ui
 슬라이스 ──> 같은 슬라이스의 파일, platform (서버 파일만)
 stage 슬라이스 ──> scene-kit
 장면 ──> scene-kit, svelte(허브의 것), 자기 리포지토리의 의존성, 같은 장면 루트의 파일
-platform, scene-kit ──> 슬라이스를 import하지 않는다
+platform, scene-kit, hub-ui ──> 슬라이스를 import하지 않는다
 ```
 
 위 화살표를 거스르는 import는 허용하지 않는다. `tests/architecture/`의 아키텍처 테스트가 TypeScript 컴파일러 API와 Svelte 파서로 소스의 AST를 읽어 강제한다.
@@ -192,7 +196,10 @@ platform, scene-kit ──> 슬라이스를 import하지 않는다
 | --- | --- |
 | 슬라이스에서 다른 슬라이스로 가는 import 경로는 0이다. `platform`이나 `scene-kit`을 거치는 경로도 센다 | 한 기능의 변경이 다른 슬라이스로 번지고, 의존이 배선 밖에 숨는다 |
 | `platform`과 `scene-kit`은 슬라이스를 import하지 않는다 | 기반이 비즈니스 규칙에 묶인다 |
-| 배선 파일은 슬라이스의 `index.ts`만 import하고 분기·반복·예외 처리·클래스 선언을 두지 않는다 | 도메인 로직이 배선에 흩어져 어느 슬라이스의 규칙인지 알 수 없게 된다 |
+| 배선 파일은 슬라이스에서 공개 면만 import하고 분기·반복·예외 처리·클래스 선언을 두지 않는다 | 도메인 로직이 배선에 흩어져 어느 슬라이스의 규칙인지 알 수 없게 된다 |
+| `index.ts`에서 서버 코드로 닿는 import 경로가 없고, 브라우저에 실리는 배선에서 `index.server.ts`로 닿는 경로가 없다 | 서버 코드가 브라우저 번들에 들어간다. 따로 빌드하는 플레이어에는 SvelteKit의 서버 전용 검사가 없어 이 테스트가 유일한 검사다 |
+| 값 클래스와 경우별 클래스는 그 클래스만의 비공개 멤버를 가진다 | 구조가 같은 경우가 서로 대입되어, 빠짐없는 매칭이 경우를 가르지 못한다 |
+| `hub-ui`는 슬라이스·`platform`·`scene-kit`을 import하지 않고, 엔진이 아닌 슬라이스의 화면 파일과 `src/routes/`의 `.svelte`만 `hub-ui`를 import한다 | 표현 부품이 도메인에 묶이거나, 허브의 스타일이 플레이어와 장면에 섞인다 |
 | 슬라이스 안의 모든 파일은 역할 접미사를 가지고, 접미사가 허용한 대상만 import한다 | 순수 코어가 입출력에 결합되어 단위 테스트로 검증할 수 없게 된다 |
 | `scene-kit`을 import하는 슬라이스는 `stage`뿐이다 | 장면 계약의 변경이 여러 슬라이스로 번진다 |
 | 엔진 슬라이스에는 `.svelte` 파일이 없고 `svelte`를 import하지 않는다 | 발표 실행이 Svelte에 묶여, Svelte를 올릴 때 엔진과 덱이 영향을 받는다 |
