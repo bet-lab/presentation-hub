@@ -436,8 +436,8 @@ presentation-hub/
 | 3 | `content-landing`(합치기와 동기화), `media`, `references`, `taste`(묶음과 취향 진술), `themes` |
 | 4–7 | `presenter-view`, `capture`(썸네일과 PDF), `deck-editing`(편집 연산, 쓰기 검사, 편집기 화면), `requests` |
 
-- **패키지.** 접미사 표가 거는 것은 이 리포 안의 대상이다. 바깥 패키지와 Node 내장 모듈은 역할마다 따로 건다. 순수 코어(`.values.ts`, `.model.ts`, `.decide.ts`)와 `ports.ts`, `index.ts` 는 바깥 패키지를 import하지 않는다. `.wire.ts` 는 스키마 라이브러리만, `.test.ts` 는 시험 도구만 import한다. `.server.ts` 는 Node 내장 모듈과 패키지를, `.client.ts` 와 화면 파일은 Node 내장 모듈을 뺀 패키지를 import한다(ADR-0021).
-- **강제.** 이 경계는 `tests/architecture/` 의 아키텍처 시험이 소스의 AST를 읽어 막는다(17절). 슬라이스 사이의 import 경로가 0인지(`platform`·`scene-kit` 을 거치는 길도 센다), 배선이 규칙을 지키는지, 파일마다 접미사가 허락한 대상만 import하는지, 엔진 슬라이스(`timeline`·`playback`·`stage`·`presenter-link`)가 `svelte` 를 import하지 않고 `.svelte.ts` 파일을 두지 않는지, 7.3절의 타입 규칙을 지키는지 본다.
+- **패키지.** 접미사 표가 거는 것은 이 리포 안의 대상이다. 바깥 패키지와 Node 내장 모듈은 역할마다 따로 건다. 순수 코어(`.values.ts`, `.model.ts`, `.decide.ts`)와 `ports.ts`, `index.ts` 는 바깥 패키지를 import하지 않는다. `.wire.ts` 는 스키마 라이브러리만, `.test.ts` 는 시험 도구만 import한다. `.server.ts` 와 `index.server.ts` 는 Node 내장 모듈과 패키지를, `.client.ts` 와 화면 파일은 Node 내장 모듈을 뺀 패키지를 import한다(ADR-0021).
+- **강제.** 이 경계는 `tests/architecture/` 의 아키텍처 시험이 소스의 AST를 읽어 막는다(17절). 슬라이스 사이의 import 경로가 0인지(`platform`·`scene-kit` 을 거치는 길도 센다), 배선이 규칙을 지키는지, 파일마다 접미사가 허락한 대상만 import하는지, 엔진 슬라이스(`timeline`·`playback`·`stage`·`presenter-link`)가 `.svelte` 파일과 `.svelte.ts` 파일을 두지 않고 `svelte` 와 `svelte/*` 를 import하지 않는지, 7.3절의 타입 규칙을 지키는지 본다.
 - **치르는 값.** 같은 개념(덱 id, 구간 id, 진행도)을 슬라이스마다 따로 정의하므로 값 클래스와 해석 코드가 겹친다. 덱 파일을 여러 슬라이스가 각자 읽으므로 한 슬라이스가 받은 덱을 다른 슬라이스가 거절할 수 있다. 이것은 계약 시험(`tests/contract/`)과 한 슬라이스만 갖는 규칙으로 막는다.
 
 ### 7.2 비공개 내용 리포
