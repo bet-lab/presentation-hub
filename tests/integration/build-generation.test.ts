@@ -1,0 +1,287 @@
+import { existsSync } from 'node:fs';
+import { cp, readdir, readFile, rename, rm, writeFile } from 'node:fs/promises';
+import { join, relative } from 'node:path';
+import { pathToFileURL } from 'node:url';
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { builtinEnvironments } from 'vitest/runtime';
+import { scanScenes } from '../../src/slices/scene-catalog/index.server.ts';
+import { buildGeneration, type BuildJson } from '../../src/slices/stage-build/index.server.ts';
+import { copyFixtureContent, type FixtureContent } from '../helpers/content.ts';
+import { copyExampleContent, fakeHub, HUB, importClosure, listFiles, tempDir } from '../helpers/build.ts';
+
+type Built = Extract<BuildJson, { ok: true }>;
+
+const cleanups: (() => Promise<void>)[] = [];
+afterAll(async () => {
+	for (const cleanup of cleanups.toReversed()) await cleanup();
+});
+
+const newCache = async (): Promise<string> => {
+	const tmp = await tempDir('ph-cache-');
+	cleanups.push(tmp.cleanup);
+	return tmp.dir;
+};
+
+const newContent = async (): Promise<FixtureContent> => {
+	const content = await copyFixtureContent();
+	cleanups.push(content.cleanup);
+	return content;
+};
+
+const build = (contentRoot: string, cacheDir: string, hubRoot = HUB): Promise<BuildJson> =>
+	buildGeneration({ hubRoot, contentRoot, cacheDir }, scanScenes);
+
+const mustBuild = async (contentRoot: string, cacheDir: string, hubRoot = HUB): Promise<Built> => {
+	const result = await build(contentRoot, cacheDir, hubRoot);
+	if (!result.ok) throw new Error(`빌드가 거절됐다: ${JSON.stringify(result.errors, null, 2)}`);
+	return result;
+};
+
+const rules = (result: BuildJson): string[] => (result.ok ? [] : result.errors.map((e) => e.rule));
+
+// 세대 폴더의 모든 JS
+const allJs = async (dir: string): Promise<string> => {
+	const files = (await listFiles(dir)).filter((f) => f.endsWith('.js'));
+	const texts = await Promise.all(files.map((f) => readFile(join(dir, f), 'utf8')));
+	return texts.join('\n');
+};
+
+// Svelte 클라이언트 런타임 한 벌에 한 번 드는 글. 효과를 돌리는 차례가 끝나지 않을 때 던지는 오류의 주소다
+const SVELTE_RUNTIME_MARK = 'svelte.dev/e/effect_update_depth_exceeded';
+
+// 세대의 장면 청크는 브라우저 모듈이다. Svelte 런타임은 불러올 때 DOM 의 원형을 읽으므로 그동안만 jsdom 전역을 건다
+const withDom = async <T>(run: () => Promise<T>): Promise<T> => {
+	const env = await builtinEnvironments.jsdom.setup(globalThis, { jsdom: { console: false } });
+	try {
+		return await run();
+	} finally {
+		await env.teardown(globalThis);
+	}
+};
+
+const count = (text: string, mark: string): number => text.split(mark).length - 1;
+
+// 시험용 내용 사본 하나를 여러 시험이 읽기만 한다. 고치는 시험은 제 사본을 쓴다
+let shared: FixtureContent;
+let sharedCache: string;
+let sharedBuild: Built;
+
+beforeAll(async () => {
+	shared = await newContent();
+	sharedCache = await newCache();
+	sharedBuild = await mustBuild(shared.root, sharedCache);
+});
+
+describe('buildGeneration', () => {
+	it('기본 예제 폴더를 빌드하면 manifest 에 title 과 sample-card 가 있다', async () => {
+		const example = await copyExampleContent();
+		cleanups.push(example.cleanup);
+		const result = await mustBuild(example.root, await newCache());
+		expect(Object.keys(result.manifest.scenes).sort()).toEqual(['sample-card', 'title']);
+		expect(result.manifest.scenes.title?.preview).toEqual({ title: '발표 허브' });
+		expect(result.manifest.id).toMatch(/^[0-9a-f]{16}$/);
+	});
+
+	it('리포 밖 복사본에서 lerp-card 의 d3-interpolate 가 내용 폴더의 node_modules 에서 풀린다', async () => {
+		// 허브는 이 패키지에 의존하지 않는다
+		expect(existsSync(join(HUB, 'node_modules/d3-interpolate'))).toBe(false);
+		expect(relative(HUB, shared.root).startsWith('..')).toBe(true);
+		const lerp = sharedBuild.manifest.scenes['lerp-card'];
+		expect(lerp).toBeDefined();
+		const closure = await importClosure(sharedBuild.dir, lerp?.js ?? '');
+		const code = (await Promise.all(closure.map((f) => readFile(join(sharedBuild.dir, f), 'utf8')))).join('\n');
+		// d3-color 의 이름 붙은 색 표. d3-interpolate 의 interpolateRgb 가 부른다
+		expect(code).toContain('aliceblue');
+	});
+
+	it('세대의 JS 에 svelte 런타임이 한 벌만 든다', async () => {
+		expect(count(await allJs(sharedBuild.dir), SVELTE_RUNTIME_MARK)).toBe(1);
+	});
+
+	it('raw-canvas 의 장면 청크는 svelte 를 import 하지 않는다', async () => {
+		const raw = sharedBuild.manifest.scenes['raw-canvas'];
+		expect(raw).toBeDefined();
+		const closure = await importClosure(sharedBuild.dir, raw?.js ?? '');
+		const code = (await Promise.all(closure.map((f) => readFile(join(sharedBuild.dir, f), 'utf8')))).join('\n');
+		expect(count(code, SVELTE_RUNTIME_MARK)).toBe(0);
+		// Svelte 장면은 런타임에 닿는다(표식이 맞는 것을 함께 본다)
+		const lerp = await importClosure(sharedBuild.dir, sharedBuild.manifest.scenes['lerp-card']?.js ?? '');
+		const lerpCode = (await Promise.all(lerp.map((f) => readFile(join(sharedBuild.dir, f), 'utf8')))).join('\n');
+		expect(count(lerpCode, SVELTE_RUNTIME_MARK)).toBe(1);
+	});
+
+	it('같은 소스를 두 번 빌드하면 세대 id 가 같고, 장면 파일을 고치면 달라진다', async () => {
+		const content = await newContent();
+		const cache = await newCache();
+		const first = await mustBuild(content.root, cache);
+		const again = await mustBuild(content.root, cache);
+		expect(again.manifest.id).toBe(first.manifest.id);
+		expect(again.dir).toBe(first.dir);
+
+		const file = join(content.root, 'scenes/sample-card/Scene.svelte');
+		await writeFile(file, (await readFile(file, 'utf8')).replace('56px', '60px'));
+		const edited = await mustBuild(content.root, cache);
+		expect(edited.manifest.id).not.toBe(first.manifest.id);
+		expect(edited.dir).not.toBe(first.dir);
+	});
+
+	it('테마 파일만 고쳐도 세대 id 가 달라지고, 새 세대의 manifest.themes.plain.css 가 가리키는 파일에 고친 값이 있다', async () => {
+		const content = await newContent();
+		const cache = await newCache();
+		const first = await mustBuild(content.root, cache);
+		expect(first.manifest.themes.plain?.css).toMatch(/^themes\/plain-[0-9a-f]+\.css$/);
+
+		await writeFile(join(content.root, 'themes/plain/theme.css'), ':root {\n\t--stage-background: #102030;\n}\n');
+		const edited = await mustBuild(content.root, cache);
+		expect(edited.manifest.id).not.toBe(first.manifest.id);
+		const css = await readFile(join(edited.dir, edited.manifest.themes.plain?.css ?? ''), 'utf8');
+		expect(css).toContain('#102030');
+	});
+
+	it('세대를 만든 뒤 장면 폴더의 이름만 바꾸면(scene.ts 의 id 는 그대로) scene-id-mismatch 로 거절되고 앞 세대 폴더가 남는다', async () => {
+		const content = await newContent();
+		const cache = await newCache();
+		const first = await mustBuild(content.root, cache);
+		await rename(join(content.root, 'scenes/sample-card'), join(content.root, 'scenes/sample-card-2'));
+		const result = await build(content.root, cache);
+		expect(rules(result)).toEqual(['scene-id-mismatch']);
+		expect(result.ok || result.errors[0]?.scene).toBe('sample-card-2');
+		expect(existsSync(join(first.dir, 'manifest.json'))).toBe(true);
+	});
+
+	it('허브와 내용의 테마 뿌리에 같은 id 가 있으면 duplicate-theme-id 로 거절된다', async () => {
+		const hub = await fakeHub({ plain: ':root { --x: 1; }\n' });
+		cleanups.push(hub.cleanup);
+		const result = await build(shared.root, await newCache(), hub.root);
+		expect(rules(result)).toEqual(['duplicate-theme-id']);
+		expect(result.ok || result.errors[0]?.message).toContain('plain');
+	});
+
+	it('장면 뿌리 아래 .으로 시작하는 폴더와 node_modules 의 파일을 고쳐도 세대 id 가 같다', async () => {
+		const content = await newContent();
+		const cache = await newCache();
+		const first = await mustBuild(content.root, cache);
+		for (const rel of ['scenes/.cache/x.txt', 'scenes/sample-card/.DS_Store', 'scenes/sample-card/node_modules/y.js']) {
+			const file = join(content.root, rel);
+			await cp(join(content.root, 'package.json'), file);
+		}
+		const again = await mustBuild(content.root, cache);
+		expect(again.manifest.id).toBe(first.manifest.id);
+	});
+
+	it('허브 테마 뿌리나 내용의 themes 폴더가 없어도 빌드된다', async () => {
+		const content = await newContent();
+		await rm(join(content.root, 'themes'), { recursive: true });
+		const hub = await fakeHub({});
+		cleanups.push(hub.cleanup);
+		expect(existsSync(join(hub.root, 'src/themes'))).toBe(false);
+		const result = await mustBuild(content.root, await newCache(), hub.root);
+		expect(result.manifest.themes).toEqual({});
+		expect(Object.keys(result.manifest.scenes)).toContain('raw-canvas');
+	});
+
+	it('세대 폴더의 맨 위에 player.html 이 있고 허브의 .svelte-kit/ 와 build/ 에 새 파일이 없다', async () => {
+		const content = await newContent();
+		const before = {
+			kit: await listFiles(join(HUB, '.svelte-kit')),
+			build: await listFiles(join(HUB, 'build'))
+		};
+		const result = await mustBuild(content.root, await newCache());
+		expect(result.manifest.player.html).toBe('player.html');
+		expect(existsSync(join(result.dir, 'player.html'))).toBe(true);
+		expect(existsSync(join(result.dir, result.manifest.player.js))).toBe(true);
+		expect(await listFiles(join(HUB, '.svelte-kit'))).toEqual(before.kit);
+		expect(await listFiles(join(HUB, 'build'))).toEqual(before.build);
+	});
+
+	it('설치를 한 번 한 뒤 package.json 의 의존성만 고치면(잠금 파일은 그대로) install-failed 로 거절된다', async () => {
+		const content = await newContent();
+		const cache = await newCache();
+		await mustBuild(content.root, cache);
+		expect(existsSync(join(content.root, 'node_modules/.hub-install-hash'))).toBe(true);
+
+		const pkgPath = join(content.root, 'package.json');
+		const pkg = JSON.parse(await readFile(pkgPath, 'utf8'));
+		pkg.dependencies['d3-ease'] = '3.0.1';
+		await writeFile(pkgPath, `${JSON.stringify(pkg, null, '\t')}\n`);
+		expect(rules(await build(content.root, cache))).toEqual(['install-failed']);
+	});
+
+	it('빌드된 장면 청크를 import 하면 mount, scene, configureMedia 가 있다', async () => {
+		for (const id of ['raw-canvas', 'lerp-card']) {
+			const file = join(sharedBuild.dir, sharedBuild.manifest.scenes[id]?.js ?? '');
+			const mod = await withDom(() => import(pathToFileURL(file).href));
+			expect(typeof mod.mount, id).toBe('function');
+			expect(typeof mod.configureMedia, id).toBe('function');
+			expect(mod.scene?.id, id).toBe(id);
+		}
+	});
+
+	it('한 세대의 출력을 서로 다른 두 주소로 불러 저마다 해석기를 걸면 같은 장면이 저마다의 주소를 낸다', async () => {
+		// 세대가 바뀌면 주소가 달라져 scene-kit 청크가 다른 모듈 인스턴스가 된다. 두 폴더로 복사해 그 경우를 만든다
+		const places = await Promise.all(['a', 'b'].map(async (name) => {
+			const tmp = await tempDir(`ph-gen-${name}-`);
+			cleanups.push(tmp.cleanup);
+			await cp(sharedBuild.dir, tmp.dir, { recursive: true });
+			return tmp.dir;
+		}));
+		const js = sharedBuild.manifest.scenes['raw-canvas']?.js ?? '';
+		const [a, b] = await Promise.all(places.map((dir) => import(pathToFileURL(join(dir, js)).href)));
+		a.configureMedia((ref: string) => `/a/${ref.slice('media:'.length)}`);
+		b.configureMedia((ref: string) => `/b/${ref.slice('media:'.length)}`);
+
+		const ref = `media:${'0'.repeat(64)}`;
+		const input = {
+			progress: 0.5,
+			time: 0,
+			props: { background: ref },
+			phase: 'active',
+			mode: 'present',
+			seed: 1,
+			canvas: { width: 1280, height: 720 }
+		};
+		const urls = await withDom(async () =>
+			[a, b].map((mod) => {
+				const target = document.createElement('div');
+				document.body.append(target);
+				const mounted = mod.mount(target, input);
+				// jsdom 은 그림을 읽지 않는다. 준비 신호는 보지 않는다
+				mounted.ready?.catch(() => {});
+				return target.querySelector('canvas')?.dataset.background;
+			})
+		);
+		expect(urls).toEqual([`/a/${'0'.repeat(64)}`, `/b/${'0'.repeat(64)}`]);
+	});
+
+	it('플레이어 HTML 의 script 와 link 주소가 ./ 로 시작한다', async () => {
+		const html = await readFile(join(sharedBuild.dir, 'player.html'), 'utf8');
+		const refs = [...html.matchAll(/<(?:script|link)\b[^>]*\s(?:src|href)="([^"]+)"/g)].map((m) => m[1] ?? '');
+		// data: 로 넣은 아이콘은 세대의 파일이 아니다
+		const files = refs.filter((r) => !r.startsWith('data:'));
+		expect(files.length).toBeGreaterThan(0);
+		for (const ref of files) expect(ref).toMatch(/^\.\//);
+	});
+
+	it('서로 다른 내용 뿌리 둘을 차례로 요청해도 같은 빌더 진입점이 저마다의 장면 목록을 낸다', async () => {
+		const example = await copyExampleContent();
+		cleanups.push(example.cleanup);
+		const cache = await newCache();
+		const one = await mustBuild(example.root, cache);
+		const two = await mustBuild(shared.root, cache);
+		expect(Object.keys(one.manifest.scenes).sort()).toEqual(['sample-card', 'title']);
+		expect(Object.keys(two.manifest.scenes).sort()).toEqual(['lerp-card', 'raw-canvas', 'sample-card', 'title']);
+		expect(one.manifest.id).not.toBe(two.manifest.id);
+	});
+
+	it('세대 폴더가 cacheDir 아래에 있고 내용 폴더에는 node_modules 밖에 새 파일이 없다', async () => {
+		const content = await newContent();
+		const cache = await newCache();
+		const outsideModules = (rel: string): boolean => rel.split(/[/\\]/)[0] === 'node_modules';
+		const before = await listFiles(content.root, outsideModules);
+		const result = await mustBuild(content.root, cache);
+		expect(result.dir).toBe(join(cache, 'generations', result.manifest.id));
+		expect(await listFiles(content.root, outsideModules)).toEqual(before);
+		// 다 만든 세대 말고는 임시 폴더가 남지 않는다
+		expect(await readdir(join(cache, 'generations'))).toEqual([result.manifest.id]);
+	});
+});

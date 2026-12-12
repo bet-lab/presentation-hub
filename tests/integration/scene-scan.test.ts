@@ -99,7 +99,7 @@ describe('scanScenes', () => {
 		const content = await copyFixtureContent();
 		try {
 			const result = await scan({ PRESENTATION_CONTENT: content.root });
-			expect(result.ok && result.list.scenes.map((s) => s.id)).toEqual(['sample-card', 'title']);
+			expect(result.ok && result.list.scenes.map((s) => s.id)).toEqual(['lerp-card', 'raw-canvas', 'sample-card', 'title']);
 			// 허브의 작업 공간이 아니라 이 폴더의 잠금 파일로 깔렸다
 			expect(existsSync(join(content.root, 'node_modules/d3-interpolate/package.json'))).toBe(true);
 			expect(existsSync(join(content.root, 'node_modules/@types/d3-interpolate/package.json'))).toBe(true);

@@ -34,11 +34,6 @@ it('pnpm 작업 공간은 src/scene-kit 하나만 담는다', () => {
 	expect(existsSync('examples/content/pnpm-lock.yaml')).toBe(true);
 });
 
-it('dependencies 에 vite 가 없다', () => {
-	// 빌더가 쓰는 vite 는 작업 5에서 예외로 옮긴다
-	expect(pkg.dependencies ?? {}).not.toHaveProperty('vite');
-});
-
 it('.node-version, CI 의 node-version, packageManager 가 정확한 판 하나씩이고 서로 맞는다', () => {
 	const nodeVersion = readFileSync('.node-version', 'utf8').trim();
 	expect(nodeVersion).toMatch(EXACT);

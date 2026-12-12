@@ -1,13 +1,5 @@
-// 작업 5가 진짜 빌더로 바꾼다. 지금은 요청 한 줄을 읽고 같은 꼴의 거절 한 줄을 쓰고 끝낸다.
-import { once } from 'node:events';
-import { createInterface } from 'node:readline';
+// 빌더 프로세스의 진입점. 요청 한 줄을 읽어 세대를 빌드하고 결과 한 줄을 쓴다. 어느 뿌리를 훑을지는 요청이 정한다.
+import { scanScenes } from '../../slices/scene-catalog/index.server.ts';
+import { builderMain } from '../../slices/stage-build/index.server.ts';
 
-const lines = createInterface({ input: process.stdin });
-await once(lines, 'line');
-lines.close();
-
-const reply = {
-	ok: false,
-	errors: [{ rule: 'not-implemented', scene: null, message: '빌더는 아직 구현되지 않았다' }]
-};
-process.stdout.write(`${JSON.stringify(reply)}\n`);
+await builderMain(process.stdin, process.stdout, scanScenes);

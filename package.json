@@ -16,14 +16,15 @@
 	},
 	"dependencies": {
 		"@presentation-hub/scene-kit": "workspace:*",
-		"valibot": "^1.6.0"
+		"@sveltejs/vite-plugin-svelte": "^7.3.3",
+		"valibot": "^1.6.0",
+		"vite": "^8.4.2"
 	},
 	"devDependencies": {
 		"@eslint/js": "^10.0.1",
 		"@playwright/test": "^1.65.2",
 		"@sveltejs/adapter-node": "^6.0.7",
 		"@sveltejs/kit": "^3.5.2",
-		"@sveltejs/vite-plugin-svelte": "^7.3.3",
 		"@types/node": "^22.17.0",
 		"eslint": "^10.16.0",
 		"eslint-plugin-svelte": "^3.24.1",
@@ -33,7 +34,6 @@
 		"svelte-check": "^4.7.9",
 		"typescript": "~6.0.3",
 		"typescript-eslint": "^8.75.0",
-		"vite": "^8.4.2",
 		"vitest": "^5.1.2"
 	},
 	"engines": {

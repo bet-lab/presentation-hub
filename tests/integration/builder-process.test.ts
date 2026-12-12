@@ -1,0 +1,100 @@
+import { spawn } from 'node:child_process';
+import { existsSync } from 'node:fs';
+import { writeFile } from 'node:fs/promises';
+import { join } from 'node:path';
+import { afterAll, describe, expect, it } from 'vitest';
+import { scanScenes } from '../../src/slices/scene-catalog/index.server.ts';
+import { buildGeneration, runBuilderProcess } from '../../src/slices/stage-build/index.server.ts';
+import { HUB, tempDir } from '../helpers/build.ts';
+import { copyFixtureContent } from '../helpers/content.ts';
+
+// 관문 명령에서 pnpm build 가 통합 시험보다 앞이다. 그 산출물을 쓴다
+const BUILDER = join(HUB, 'build/builder.js');
+const LIMIT = 120_000;
+
+const cleanups: (() => Promise<void>)[] = [];
+afterAll(async () => {
+	for (const cleanup of cleanups.toReversed()) await cleanup();
+});
+
+const newCache = async (): Promise<string> => {
+	const tmp = await tempDir('ph-cache-');
+	cleanups.push(tmp.cleanup);
+	return tmp.dir;
+};
+
+// 빌더를 직접 띄워 표준 출력 전체를 받는다
+const runRaw = (input: string): Promise<{ code: number | null; stdout: string }> =>
+	new Promise((resolve, reject) => {
+		const child = spawn(process.execPath, [BUILDER], { stdio: ['pipe', 'pipe', 'ignore'] });
+		let stdout = '';
+		child.stdout.setEncoding('utf8');
+		child.stdout.on('data', (chunk: string) => (stdout += chunk));
+		child.on('error', reject);
+		child.on('close', (code) => resolve({ code, stdout }));
+		child.stdin.end(input);
+	});
+
+describe('빌더 프로세스', () => {
+	it('build/builder.js 가 있다', () => {
+		expect(existsSync(BUILDER)).toBe(true);
+	});
+
+	it('빌더 프로세스가 같은 manifest 를 돌려준다', async () => {
+		const content = await copyFixtureContent();
+		cleanups.push(content.cleanup);
+		// 캐시를 따로 두어 두 쪽이 저마다 빌드한다
+		const inProcess = await buildGeneration({ hubRoot: HUB, contentRoot: content.root, cacheDir: await newCache() }, scanScenes);
+		const viaProcess = await runBuilderProcess(
+			{ hubRoot: HUB, contentRoot: content.root, cacheDir: await newCache() },
+			{ builderJs: BUILDER, timeoutMs: LIMIT }
+		);
+		expect(inProcess.ok).toBe(true);
+		expect(viaProcess.ok).toBe(true);
+		if (!inProcess.ok || !viaProcess.ok) return;
+		expect(viaProcess.manifest).toEqual(inProcess.manifest);
+	});
+
+	it('설치가 도는 빌드에서도 빌더의 표준 출력 전체가 JSON 한 줄이다', async () => {
+		// 사본에는 설치 표식이 없어 빌더가 설치부터 한다
+		const content = await copyFixtureContent();
+		cleanups.push(content.cleanup);
+		expect(existsSync(join(content.root, 'node_modules/.hub-install-hash'))).toBe(false);
+		const req = { hubRoot: HUB, contentRoot: content.root, cacheDir: await newCache() };
+		const { code, stdout } = await runRaw(`${JSON.stringify(req)}\n`);
+		expect(code).toBe(0);
+		expect(existsSync(join(content.root, 'node_modules/.hub-install-hash'))).toBe(true);
+		expect(stdout.endsWith('\n')).toBe(true);
+		expect(stdout.slice(0, -1).split('\n')).toHaveLength(1);
+		expect(JSON.parse(stdout)).toMatchObject({ ok: true });
+	});
+
+	it('JSON 이 아닌 요청에는 ok: false 한 줄로 답한다', async () => {
+		const { code, stdout } = await runRaw('이것은 JSON 이 아니다\n');
+		expect(code).toBe(0);
+		expect(stdout.slice(0, -1).split('\n')).toHaveLength(1);
+		expect(JSON.parse(stdout)).toMatchObject({ ok: false, errors: [{ rule: 'invalid-request' }] });
+	});
+
+	it('빌더가 제한 시간을 넘기면 프로세스를 끝내고 compile-failed 를 돌려준다', async () => {
+		const started = Date.now();
+		const result = await runBuilderProcess(
+			{ hubRoot: HUB, contentRoot: await newCache(), cacheDir: await newCache() },
+			{ builderJs: BUILDER, timeoutMs: 1 }
+		);
+		expect(result).toMatchObject({ ok: false, errors: [{ rule: 'compile-failed' }] });
+		expect(Date.now() - started).toBeLessThan(10_000);
+	});
+
+	it('빌더 프로세스가 죽어도 부른 쪽은 던지지 않고 ok: false 를 받는다', async () => {
+		const tmp = await tempDir('ph-crash-');
+		cleanups.push(tmp.cleanup);
+		const crash = join(tmp.dir, 'crash.mjs');
+		await writeFile(crash, "process.stdout.write('{\"ok\":');\nprocess.exit(3);\n");
+		const result = await runBuilderProcess(
+			{ hubRoot: HUB, contentRoot: tmp.dir, cacheDir: tmp.dir },
+			{ builderJs: crash, timeoutMs: LIMIT }
+		);
+		expect(result).toMatchObject({ ok: false, errors: [{ rule: 'compile-failed' }] });
+	});
+});

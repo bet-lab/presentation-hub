@@ -1,0 +1,59 @@
+import { spawn } from 'node:child_process';
+
+// 자식 프로세스와 JSON 한 줄씩 주고받는다. 요청 한 줄을 쓰고, 자식이 표준 출력에 쓴 한 줄을 답으로 읽는다.
+// 자식이 멈추거나 죽어도 부른 쪽은 던지지 않고 실패를 값으로 받는다. 자식의 표준 오류는 이 프로세스의 표준 오류로 잇는다.
+export type ChildJsonResult = { ok: true; value: unknown } | { ok: false; message: string };
+
+export type ChildJsonRequest = {
+	command: string;
+	args: string[];
+	input: unknown;
+	timeoutMs: number;
+	cwd?: string;
+};
+
+export function runJsonChild(req: ChildJsonRequest): Promise<ChildJsonResult> {
+	return new Promise((resolve) => {
+		let settled = false;
+		const settle = (result: ChildJsonResult): void => {
+			if (settled) return;
+			settled = true;
+			clearTimeout(timer);
+			resolve(result);
+		};
+
+		const child = spawn(req.command, req.args, { cwd: req.cwd, stdio: ['pipe', 'pipe', 'inherit'] });
+		// 멈춘 자식은 끝낸다. 늦게 온 답은 버린다
+		const timer = setTimeout(() => {
+			child.kill('SIGKILL');
+			settle({ ok: false, message: `제한 시간 ${req.timeoutMs}ms 를 넘겨 프로세스를 끝냈다` });
+		}, req.timeoutMs);
+
+		let stdout = '';
+		child.stdout.setEncoding('utf8');
+		child.stdout.on('data', (chunk: string) => {
+			stdout += chunk;
+		});
+		child.on('error', (error) => settle({ ok: false, message: `프로세스를 띄우지 못했다: ${error.message}` }));
+		child.on('close', (code, signal) => {
+			if (code !== 0) {
+				settle({ ok: false, message: `프로세스가 실패로 끝났다(종료 코드 ${code}, 신호 ${signal})` });
+				return;
+			}
+			const lines = stdout.endsWith('\n') ? stdout.slice(0, -1).split('\n') : [stdout];
+			if (lines.length !== 1 || lines[0] === '') {
+				settle({ ok: false, message: '프로세스의 표준 출력이 JSON 한 줄이 아니다' });
+				return;
+			}
+			try {
+				settle({ ok: true, value: JSON.parse(lines[0] ?? '') });
+			} catch {
+				settle({ ok: false, message: '프로세스의 표준 출력을 JSON 으로 읽지 못했다' });
+			}
+		});
+
+		// 자식이 요청을 읽기 전에 죽으면 쓰기가 EPIPE 로 실패한다. 그 실패는 close 가 알린다
+		child.stdin.on('error', () => {});
+		child.stdin.end(`${JSON.stringify(req.input)}\n`);
+	});
+}
