@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import type { SceneInput } from './contract.ts';
+import EffectProbe from './__fixtures__/effect-probe.svelte';
 import HoldProbe from './__fixtures__/hold-probe.svelte';
 import Probe from './__fixtures__/probe.svelte';
 import { svelteScene } from './svelte-scene.svelte.ts';
@@ -21,6 +22,7 @@ type HoldProps = {
 	label: string;
 	holds: Promise<void>[];
 	onHold?: (hold: (pending: Promise<void>) => void) => void;
+	fail?: boolean;
 };
 const holdInput = (props: Partial<HoldProps> = {}) =>
 	input<HoldProps>({ props: { label: 'x', holds: [], ...props } });
@@ -156,6 +158,45 @@ describe('svelteScene', () => {
 		expect(() => hold(Promise.resolve())).toThrow();
 		scene.update(holdInput({ label: 'y' }));
 		expect(() => hold(Promise.resolve())).toThrow();
+		scene.destroy();
+	});
+
+	it('같은 props 객체로 진행도만 바꾸는 update 는 props 를 읽는 효과를 다시 돌리지 않는다', () => {
+		let runs = 0;
+		const props = { src: 'a.mp4', onRun: () => runs++ };
+		const scene = svelteScene(EffectProbe)(target, input({ props }));
+		expect(runs).toBe(1);
+		scene.update(input({ progress: 0.25, props }));
+		scene.update(input({ progress: 0.5, props }));
+		expect(runs).toBe(1);
+		expect(target.textContent).toBe('0.5');
+
+		// 새 props 객체면 다시 돈다
+		scene.update(input({ progress: 0.5, props: { ...props, src: 'b.mp4' } }));
+		expect(runs).toBe(2);
+		scene.destroy();
+	});
+
+	it('같은 값의 canvas 를 새 객체로 넘겨도 효과를 다시 돌리지 않는다', () => {
+		let runs = 0;
+		const props = { src: 'a.mp4', onRun: () => runs++ };
+		const scene = svelteScene(EffectProbe)(target, input({ props }));
+		scene.update(input({ progress: 0.5, props, canvas: { width: 1280, height: 720 } }));
+		expect(runs).toBe(1);
+		scene.destroy();
+	});
+
+	it('효과가 던져 update 가 던진 뒤, 다음 update 는 앞의 약속을 이어받지 않는다', async () => {
+		const scene = svelteScene(HoldProbe)(target, holdInput());
+		const never = new Promise<void>(() => {});
+		expect(() => scene.update(holdInput({ holds: [never], fail: true }))).toThrow();
+
+		expect(scene.update(holdInput({ label: 'ok' }))).toBeUndefined();
+
+		const d = deferred();
+		const done = scene.update(holdInput({ label: 'own', holds: [d.promise] })) as Promise<void>;
+		d.resolve();
+		await expect(done).resolves.toBeUndefined();
 		scene.destroy();
 	});
 });

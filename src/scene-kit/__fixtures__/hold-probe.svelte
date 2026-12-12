@@ -6,6 +6,7 @@
 		label: string;
 		holds: Promise<void>[];
 		onHold?: (hold: (pending: Promise<void>) => void) => void;
+		fail?: boolean;
 	};
 
 	// 시험용 장면: 입력이 바뀔 때마다 효과 안에서 props.holds 를 등록한다
@@ -17,6 +18,7 @@
 
 	$effect(() => {
 		for (const pending of input.props.holds) hold(pending);
+		if (input.props.fail) throw new Error('효과가 던졌다');
 	});
 </script>
 

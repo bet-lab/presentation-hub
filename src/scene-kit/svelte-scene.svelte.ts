@@ -33,6 +33,9 @@ export function svelteScene<P>(component: Component<SceneInput<P>>): Mount<P> {
 	return (target, input): MountedScene<P> => {
 		const registry: HoldRegistry = { open: false, pending: [] };
 		const state = $state<SceneInput<P>>({ ...input });
+		// $state 는 객체를 넣을 때마다 새 프록시로 감싸 바뀐 것으로 센다. 같은 객체면 넣지 않아야
+		// props·canvas 를 읽는 효과(영상 src, 텍스처 올리기)가 프레임마다 다시 돌지 않는다
+		let lastProps = input.props;
 
 		// 입력을 넣고 효과까지 흘려 DOM 을 맞추는 동안만 등록을 연다
 		const render = (run: () => void): Promise<void> | undefined => {
@@ -40,6 +43,10 @@ export function svelteScene<P>(component: Component<SceneInput<P>>): Mount<P> {
 			try {
 				run();
 				flushSync();
+			} catch (e) {
+				// 던진 update 가 등록한 약속을 다음 update 가 이어받지 않게 한다
+				registry.pending = [];
+				throw e;
 			} finally {
 				registry.open = false;
 			}
@@ -64,11 +71,19 @@ export function svelteScene<P>(component: Component<SceneInput<P>>): Mount<P> {
 				return render(() => {
 					state.progress = next.progress;
 					state.time = next.time;
-					state.props = next.props;
+					if (next.props !== lastProps) {
+						lastProps = next.props;
+						state.props = next.props;
+					}
 					state.phase = next.phase;
 					state.mode = next.mode;
 					state.seed = next.seed;
-					state.canvas = next.canvas;
+					if (
+						next.canvas.width !== state.canvas.width ||
+						next.canvas.height !== state.canvas.height
+					) {
+						state.canvas = next.canvas;
+					}
 				});
 			},
 			destroy() {
