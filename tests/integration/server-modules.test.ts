@@ -1,0 +1,97 @@
+import { readFile, writeFile } from 'node:fs/promises';
+import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { describe, expect, it } from 'vitest';
+import { copyExampleContent, tempDir } from '../helpers/build.ts';
+import { copyFixtureContent } from '../helpers/content.ts';
+import { startHub } from '../helpers/hub.ts';
+
+// 운영하는 서버 프로세스는 vite 를 불러오지 않는다(설계 5.2절). 진입 파일의 글만 봐서는 청크에 남은 import 가
+// 드러나지 않으므로, 서버를 모듈 해석을 적는 훅과 함께 띄워 실제로 푼 모듈을 본다.
+const MODULE_LOG = fileURLToPath(new URL('../helpers/module-log.ts', import.meta.url));
+
+/** SSE 응답에서 조건에 맞는 build 이벤트의 data 글이 올 때까지 읽는다 */
+async function readBuildEvent(url: string, match: (data: string) => boolean): Promise<string> {
+	const controller = new AbortController();
+	const timer = setTimeout(() => controller.abort(), 30_000);
+	try {
+		const res = await fetch(url, { signal: controller.signal });
+		expect(res.headers.get('content-type')).toMatch(/^text\/event-stream/);
+		const reader = res.body?.pipeThrough(new TextDecoderStream()).getReader();
+		if (reader === undefined) throw new Error('응답 몸이 없다');
+		let text = '';
+		for (;;) {
+			const { value, done } = await reader.read();
+			if (done) throw new Error(`이벤트가 오기 전에 끝났다: ${text}`);
+			text += value;
+			for (const block of text.split('\n\n')) {
+				const data = block
+					.split('\n')
+					.filter((line) => line.startsWith('data:'))
+					.map((line) => line.slice('data:'.length).trim())
+					.join('\n');
+				if (block.includes('event: build') && match(data)) {
+					await reader.cancel();
+					return data;
+				}
+			}
+		}
+	} finally {
+		clearTimeout(timer);
+		controller.abort();
+	}
+}
+
+describe('서버 프로세스', () => {
+	it('/scenes/ 가 200 이고 빌더 자식이 세대를 만든 뒤에도, 서버 프로세스가 푼 모듈 이름에 vite 가 없다', async () => {
+		const content = await copyExampleContent();
+		const logs = await tempDir('ph-modules-');
+		const log = join(logs.dir, 'modules.log');
+		const hub = await startHub({
+			content: content.root,
+			nodeArgs: ['--import', MODULE_LOG],
+			env: { PH_MODULE_LOG: log }
+		});
+		try {
+			const res = await fetch(`${hub.url}/scenes/`);
+			expect(res.status).toBe(200);
+			const html = await res.text();
+			// 페이지는 첫 빌드를 기다려 그 세대의 플레이어 주소를 싣는다
+			const player = /\/g\/([0-9a-f]{16})\/player\.html/.exec(html);
+			expect(player, hub.output()).not.toBeNull();
+			const served = await fetch(`${hub.url}/g/${player?.[1] ?? ''}/player.html`);
+			expect(served.status).toBe(200);
+
+			const modules = (await readFile(log, 'utf8')).split('\n').filter((line) => line !== '');
+			expect(modules.some((m) => m.endsWith('/build/index.js'))).toBe(true);
+			expect(modules.filter((m) => /vite/i.test(m))).toEqual([]);
+		} finally {
+			await hub.close();
+			await logs.cleanup();
+			await content.cleanup();
+		}
+	});
+});
+
+describe('서버가 브라우저로 보내는 글', () => {
+	it('/scenes/ 의 HTML 과 /events 의 빌드 거절에는 내용 폴더의 절대 경로가 없다', async () => {
+		const content = await copyFixtureContent();
+		await writeFile(join(content.root, 'scenes/sample-card/Scene.svelte'), '<p>깨짐</p>\n</div>\n');
+		const hub = await startHub({ content: content.root });
+		try {
+			const html = await (await fetch(`${hub.url}/scenes/`)).text();
+			expect(html).toContain('data-testid="build-error"');
+			expect(html).toContain('compile-failed');
+			expect(html).toContain('scenes/sample-card/Scene.svelte');
+			expect(html).not.toContain(content.root);
+
+			const data = await readBuildEvent(`${hub.url}/events`, (d) => d.includes('"ok":false'));
+			expect(JSON.parse(data)).toMatchObject({ ok: false, errors: [{ rule: 'compile-failed' }] });
+			expect(data).toContain('</div>');
+			expect(data).not.toContain(content.root);
+		} finally {
+			await hub.close();
+			await content.cleanup();
+		}
+	});
+});

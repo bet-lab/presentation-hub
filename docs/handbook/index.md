@@ -9,7 +9,7 @@ catalog_schema: 1
 
 > **한눈에**
 >
-> 현재 `main` 브랜치에는 1단계의 첫 부분(리포 골격과 CI, 아키텍처 테스트, `scene-kit` 최소판)과 문서가 있다. 1단계는 다시 쓴 세부 계획(`docs/superpowers/plans/2026-12-11-stage-1-skeleton.md`)을 PR 셋으로 나눠 구현하는 중이며, 슬라이스, 빌더, 플레이어, 굽기는 아직 없다. 따라서 이 Handbook이 설명하는 구조와 검증 절차는 대부분 채택한 목표에 해당한다. 현재 실재 범위는 [목적과 진실 소스](purpose.md#지금-어디까지-왔나)에서 확인한다.
+> 현재 `main` 브랜치에는 1단계의 앞 두 PR과 문서가 있다. 첫 PR은 리포 골격과 CI, 아키텍처 테스트, `scene-kit` 최소판이고, 둘째 PR은 장면 목록, 세대 빌더와 감시 빌드, 플레이어 최소판과 장면 화면(`/scenes/`), 발표자 연결의 약속이다. 1단계는 다시 쓴 세부 계획(`docs/superpowers/plans/2026-12-11-stage-1-skeleton.md`)을 PR 셋으로 나눠 구현하는 중이며, 굽기와 오프라인 발표 최소 검증판은 아직 없다. 따라서 이 Handbook이 설명하는 구조와 검증 절차는 대부분 채택한 목표에 해당한다. 현재 실재 범위는 [목적과 진실 소스](purpose.md#지금-어디까지-왔나)에서 확인한다.
 
 ## Catalog
 
@@ -29,7 +29,7 @@ catalog_schema: 1
 
 ## 파일 지도
 
-아래 경로 중 현재 `main`에 존재하는 것은 `src/scene-kit/`, `src/scenes/`(기본 장면 `title`), `src/apps/`와 `src/routes/`의 최소 배선, `tests/architecture/`, `.github/workflows/`, `docs/`, `AGENTS.md`, `README.md`다. 나머지 경로는 1단계의 다음 PR부터 생성되는 채택한 목표 구조다. 슬라이스 안의 파일 구성은 [구조와 불변식](architecture.md#역할-접미사)의 역할 접미사를 따른다.
+아래 경로 중 현재 `main`에 존재하는 것은 `src/slices/`(슬라이스 넷: `scene-catalog`, `stage-build`, `stage`, `presenter-link`), `src/platform/`, `src/scene-kit/`, `src/scenes/`(기본 장면 `title`), `src/apps/`와 `src/routes/`의 배선, `examples/content/`, `tests/architecture/`, `.github/workflows/`, `docs/`, `AGENTS.md`, `README.md`다. 나머지 경로는 1단계의 셋째 PR이나 그 뒤 단계에서 생성되는 채택한 목표 구조다. 슬라이스 안의 파일 구성은 [구조와 불변식](architecture.md#역할-접미사)의 역할 접미사를 따른다.
 
 <!-- handbook-filemap:start -->
 | 경로 패턴 | 책임 | 수정 trigger | 갱신 주체 |

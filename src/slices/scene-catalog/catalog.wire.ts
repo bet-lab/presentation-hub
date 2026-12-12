@@ -1,4 +1,6 @@
 // 경계. 훑은 글자(폴더·파일 이름과 경로)를 도메인 값으로 읽고, 목록과 거절을 브라우저로 가는 JSON 과 글로 쓴다.
+// 장면 화면(/scenes/)이 받는 세대의 꼴, 빌드 알림, 플레이어와 주고받는 메시지도 여기서 읽고 쓴다.
+import * as v from 'valibot';
 import {
 	AmbiguousEntry,
 	Catalog,
@@ -101,6 +103,82 @@ const rejectionText = (rejection: Rejection): string => {
 	const unreachable: never = rejection;
 	return unreachable;
 };
+
+// ---------- 장면 화면 ----------
+
+/** 빌드 거절 하나. 경로는 서버가 내용 뿌리 기준으로 바꿔 보낸다 */
+export type ScreenErrorJson = { rule: string; scene: string | null; message: string };
+/** 빌드 한 번의 결과(SSE 의 build 이벤트) */
+export type ScreenBuildJson = { ok: true; generation: string } | { ok: false; errors: ScreenErrorJson[] };
+/** 세대 안의 장면 하나. js·css 는 /g/<세대 id>/ 아래 주소다 */
+export type ScreenSceneJson = { id: string; js: string; css: string[]; preview: unknown };
+/** 장면 화면이 그리는 세대. 마지막으로 성공한 세대와 마지막 빌드 시도의 결과다 */
+export type SceneScreenJson = {
+	generation: { id: string; player: string; scenes: ScreenSceneJson[] } | null;
+	lastBuild: ScreenBuildJson | null;
+};
+
+const ErrorShape = v.object({ rule: v.string(), scene: v.nullable(v.string()), message: v.string() });
+const BuildShape = v.variant('ok', [
+	v.object({ ok: v.literal(true), generation: v.string() }),
+	v.object({ ok: v.literal(false), errors: v.array(ErrorShape) })
+]);
+
+/** SSE 의 build 이벤트 글. 꼴이 맞지 않으면 null 이다 */
+export function readBuildEvent(text: string): ScreenBuildJson | null {
+	let data: unknown;
+	try {
+		data = JSON.parse(text);
+	} catch {
+		return null;
+	}
+	const result = v.safeParse(BuildShape, data);
+	return result.success ? result.output : null;
+}
+
+/** 화면에 적을 거절. 성공이거나 결과가 없으면 비어 있다 */
+export function buildErrors(build: ScreenBuildJson | null): ScreenErrorJson[] {
+	return build === null || build.ok ? [] : build.errors;
+}
+
+export type PlayerReplyJson =
+	| { type: 'mounted'; seq: number; scene: string }
+	| { type: 'failed'; seq: number; scene: string; message: string };
+
+const ReplyShape = v.variant('type', [
+	v.object({ type: v.literal('mounted'), seq: v.number(), scene: v.string() }),
+	v.object({ type: v.literal('failed'), seq: v.number(), scene: v.string(), message: v.string() })
+]);
+
+/** 플레이어의 답. 꼴이 맞지 않으면 null 이다 */
+export function readPlayerReply(data: unknown): PlayerReplyJson | null {
+	const result = v.safeParse(ReplyShape, data);
+	return result.success ? result.output : null;
+}
+
+const isRecord = (value: unknown): value is Record<string, unknown> =>
+	typeof value === 'object' && value !== null && !Array.isArray(value);
+
+/**
+ * 플레이어에 보내는 load. props 는 preview.json 을 그대로 넘긴다(없으면 빈 객체). 맞는지는 장면이 본다.
+ * 장면 화면은 편집하는 자리이므로 mode 는 edit, 장면은 다 들어온 상태(active)로 그린다.
+ */
+export function loadMessage(seq: number, scene: ScreenSceneJson) {
+	return {
+		type: 'load',
+		seq,
+		scene: { id: scene.id, js: scene.js, css: scene.css },
+		input: {
+			progress: 0,
+			time: 0,
+			props: isRecord(scene.preview) ? scene.preview : {},
+			phase: 'active',
+			mode: 'edit',
+			seed: 0,
+			canvas: { width: 1280, height: 720 }
+		}
+	} as const;
+}
 
 /** 훑은 결과를 목록 JSON 으로, 거절이면 모든 거절을 글로 돌려준다. */
 export function toScanResult(raw: RawListing): ScanResult {

@@ -1,0 +1,252 @@
+<script lang="ts">
+	import { onMount } from 'svelte';
+	import { invalidateAll } from '$app/navigation';
+	import {
+		buildErrors,
+		loadMessage,
+		readBuildEvent,
+		readPlayerReply,
+		type SceneScreenJson,
+		type ScreenBuildJson
+	} from './catalog.wire.ts';
+
+	// 장면 목록과 플레이어. 서버의 build 알림(SSE)을 받아 새 세대면 목록을 다시 읽고 load 를 다시 보낸다.
+	// 실패면 거절을 보이고 화면은 그대로 둔다. 플레이어 문서는 처음 연 것을 계속 쓴다.
+
+	let { stage }: { stage: SceneScreenJson } = $props();
+
+	let selected = $state<string | null>(null);
+	let live = $state<ScreenBuildJson | null>(null);
+	let frame = $state<HTMLIFrameElement | null>(null);
+	// 플레이어 문서가 다 읽힌 횟수. 문서가 새로 뜨면 지금 장면을 다시 보낸다
+	let documents = $state(0);
+	let mounted = $state<string | null>(null);
+	let failure = $state<string | null>(null);
+
+	// 처음 받은 세대의 플레이어 문서를 고정한다. 새 세대의 장면도 그 문서가 /g/<새 id>/ 에서 불러온다
+	let pinned: string | null = null;
+	const playerSrc = $derived.by(() => {
+		pinned ??= stage.generation?.player ?? null;
+		return pinned;
+	});
+	const scenes = $derived(stage.generation?.scenes ?? []);
+	const current = $derived(scenes.find((s) => s.id === selected) ?? scenes[0] ?? null);
+	const errors = $derived(buildErrors(live ?? stage.lastBuild));
+
+	let seq = 0;
+	let sent = 0;
+
+	// src 가 없을 때 뜨는 빈 문서(about:blank)는 플레이어가 아니다
+	const notePlayerDocument = (): void => {
+		const doc = frame?.contentDocument;
+		if (doc === null || doc === undefined || doc.URL === 'about:blank' || doc.readyState !== 'complete') return;
+		documents += 1;
+	};
+
+	$effect(() => {
+		const target = frame?.contentWindow;
+		if (documents === 0 || target === null || target === undefined || current === null) return;
+		seq += 1;
+		sent = seq;
+		failure = null;
+		target.postMessage(loadMessage(seq, current), location.origin);
+	});
+
+	onMount(() => {
+		// 하이드레이션 전에 플레이어 문서가 이미 다 읽혔으면 load 이벤트를 놓쳤다
+		notePlayerDocument();
+
+		const onMessage = (event: MessageEvent): void => {
+			if (event.source !== frame?.contentWindow || event.origin !== location.origin) return;
+			const reply = readPlayerReply(event.data);
+			if (reply === null || reply.seq !== sent) return;
+			if (reply.type === 'mounted') {
+				mounted = reply.scene;
+				failure = null;
+			} else {
+				mounted = null;
+				failure = `${reply.scene}: ${reply.message}`;
+			}
+		};
+		addEventListener('message', onMessage);
+
+		const events = new EventSource('/events');
+		events.addEventListener('build', (event: MessageEvent<string>) => {
+			const build = readBuildEvent(event.data);
+			if (build === null) return;
+			live = build;
+			if (build.ok && build.generation !== stage.generation?.id) void invalidateAll();
+		});
+
+		return () => {
+			removeEventListener('message', onMessage);
+			events.close();
+		};
+	});
+</script>
+
+<main class="scenes">
+	<section class="list" data-testid="scene-list" data-generation={stage.generation?.id ?? ''}>
+		<h1>장면</h1>
+		<ul>
+			{#each scenes as scene (scene.id)}
+				<li>
+					<button
+						type="button"
+						data-testid="scene-item"
+						data-scene-id={scene.id}
+						aria-pressed={scene.id === current?.id}
+						onclick={() => (selected = scene.id)}>{scene.id}</button
+					>
+				</li>
+			{:else}
+				<li class="empty">장면이 없다</li>
+			{/each}
+		</ul>
+	</section>
+
+	<section class="view">
+		{#if errors.length > 0}
+			<div class="build-error" data-testid="build-error" role="alert">
+				<h2>빌드가 거절됐다</h2>
+				<ul>
+					{#each errors as error, i (i)}
+						<li>
+							<p class="where">
+								<code>{error.rule}</code>
+								{#if error.scene !== null}<span>{error.scene}</span>{/if}
+							</p>
+							<pre>{error.message}</pre>
+						</li>
+					{/each}
+				</ul>
+			</div>
+		{/if}
+
+		<div class="player">
+			<iframe
+				bind:this={frame}
+				title="장면"
+				src={playerSrc}
+				data-testid="scene-player"
+				data-mounted={mounted ?? undefined}
+				onload={notePlayerDocument}
+			></iframe>
+		</div>
+
+		{#if failure !== null}
+			<p class="failure" data-testid="scene-failure" role="status">장면을 그리지 못했다. {failure}</p>
+		{/if}
+	</section>
+</main>
+
+<style>
+	.scenes {
+		display: grid;
+		grid-template-columns: 220px minmax(0, 1fr);
+		gap: 32px;
+		padding: 32px;
+		font-family: system-ui, -apple-system, 'Apple SD Gothic Neo', 'Noto Sans KR', sans-serif;
+		color: #1b1b1b;
+	}
+
+	h1 {
+		margin: 0 0 16px;
+		font-size: 20px;
+	}
+
+	ul {
+		margin: 0;
+		padding: 0;
+		list-style: none;
+	}
+
+	.list ul {
+		display: grid;
+		gap: 4px;
+	}
+
+	button {
+		width: 100%;
+		padding: 8px 12px;
+		border: 1px solid #d4d4d4;
+		background: #fff;
+		color: inherit;
+		font: inherit;
+		font-size: 14px;
+		text-align: left;
+		cursor: pointer;
+	}
+
+	button:hover {
+		background: #f3f3f3;
+	}
+
+	button[aria-pressed='true'] {
+		border-color: #1b1b1b;
+		background: #1b1b1b;
+		color: #fff;
+	}
+
+	.empty {
+		color: #666;
+		font-size: 14px;
+	}
+
+	.view {
+		display: grid;
+		gap: 16px;
+		align-content: start;
+	}
+
+	/* 흰 장면이 흰 화면에 묻히지 않게 무대의 가장자리를 사방 같은 선으로 보인다 */
+	.player {
+		aspect-ratio: 16 / 9;
+		border: 1px solid #d4d4d4;
+		background: #111;
+	}
+
+	iframe {
+		display: block;
+		width: 100%;
+		height: 100%;
+		border: 0;
+	}
+
+	.build-error {
+		padding: 16px 20px;
+		border: 1px solid #b3261e;
+		background: #fdf0ef;
+		color: #5c1410;
+	}
+
+	.build-error h2 {
+		margin: 0 0 8px;
+		font-size: 16px;
+	}
+
+	.build-error li + li {
+		margin-top: 12px;
+	}
+
+	.where {
+		display: flex;
+		gap: 12px;
+		margin: 0;
+		font-size: 14px;
+	}
+
+	pre {
+		margin: 4px 0 0;
+		font-family: ui-monospace, 'SF Mono', Menlo, monospace;
+		font-size: 13px;
+		white-space: pre-wrap;
+		overflow-wrap: anywhere;
+	}
+
+	.failure {
+		margin: 0;
+		font-size: 14px;
+		color: #5c1410;
+	}
+</style>
