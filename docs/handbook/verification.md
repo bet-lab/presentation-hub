@@ -73,6 +73,7 @@
   - `index.ts`에서 `.server.ts`나 `platform`으로 닿는 import 경로가 없고, 브라우저에 실리는 배선에서 `index.server.ts`로 닿는 경로가 없다. `.svelte`를 거치는 경로, 재수출, 타입만 가져오는 import도 센다.
   - 값 클래스와 경우별 클래스가 그 클래스만의 비공개 멤버를 가진다.
   - 풀 수 없는 import가 하나라도 있으면 실패한다.
+  - `ports.ts`의 함수 타입으로 오가는 값에 함수, 클래스 인스턴스, `unknown`이 없다. JSON 형식의 값과 바이트만 통과한다.
   - 배선 파일이 슬라이스에서 공개 면(`index.ts`, `index.server.ts`)만 import하고, `if`, `switch`, 삼항 연산, 반복문, `try`, 클래스 선언이 없다. 배선 `.svelte` 파일에 `{#if}`와 `{#each}` 블록이 없다.
   - 슬라이스 안의 모든 파일이 역할 접미사 가운데 하나에 해당하고, 접미사가 허용한 대상만 import한다.
   - `scene-kit`을 import하는 슬라이스가 `stage`뿐이다.
