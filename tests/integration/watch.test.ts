@@ -390,6 +390,51 @@ describe('감시 빌드의 시작과 뿌리', () => {
 		}
 	});
 
+	it('빌더가 띄운 자식(설치처럼)이 도는 중에 close() 하면 그 자식도 함께 끝난다', async () => {
+		const tmp = await tempDir('ph-watch-tree-');
+		// 요청을 읽으면 표준 입출력을 잇는 자식을 하나 띄우고(설치의 pnpm 처럼), 두 pid 를 적은 뒤 머문다
+		const tree = join(tmp.dir, 'tree.mjs');
+		await writeFile(
+			tree,
+			[
+				"import { spawn } from 'node:child_process';",
+				"import { writeFileSync } from 'node:fs';",
+				"import { join } from 'node:path';",
+				"let input = '';",
+				'let started = false;',
+				"process.stdin.setEncoding('utf8');",
+				"process.stdin.on('data', (chunk) => {",
+				'\tinput += chunk;',
+				"\tif (started || !input.includes('\\n')) return;",
+				'\tstarted = true;',
+				"\tconst child = spawn(process.execPath, ['-e', 'setInterval(() => {}, 1000)'], { stdio: ['ignore', 'pipe', 'pipe'] });",
+				"\twriteFileSync(join(JSON.parse(input).cacheDir, 'builder.pids'), JSON.stringify([process.pid, child.pid]));",
+				'});',
+				'setInterval(() => {}, 1000);',
+				''
+			].join('\n')
+		);
+		const w = await watch({ contentRoot: tmp.dir, builderJs: tree, cacheDir: tmp.dir });
+		let pids: number[] = [];
+		try {
+			const deadline = Date.now() + WAIT_MS;
+			while (pids.length === 0) {
+				const text = await readFile(join(tmp.dir, 'builder.pids'), 'utf8').catch(() => '');
+				if (text !== '') pids = JSON.parse(text);
+				if (Date.now() > deadline) throw new Error('빌더가 요청을 읽지 않았다');
+				if (pids.length === 0) await sleep(20);
+			}
+			expect(pids.map(probe)).toEqual(['sent', 'sent']);
+			await w.gens.close();
+			expect(pids.map(probe)).toEqual(['ESRCH', 'ESRCH']);
+		} finally {
+			// 시험이 실패해도 띄운 자식이 남지 않게, 적힌 pid 만 끝낸다
+			for (const pid of pids) if (probe(pid) === 'sent') process.kill(pid, 'SIGKILL');
+			await w.close();
+			await tmp.cleanup();
+		}
+	});
+
 	it('허브의 테마 파일만 고쳐도 onBuild 가 새 세대 id 로 불린다', async () => {
 		const content = await copyFixtureContent();
 		const hub = await fakeHub({ 'hub-plain': ':root { --ph-hub: 1; }\n' });

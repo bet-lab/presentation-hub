@@ -13,10 +13,17 @@ export type ChildJsonRequest = {
 	cwd?: string;
 	/** 멈추라는 신호가 오면 자식을 끝내고, 자식이 끝난 뒤 실패로 돌려준다 */
 	signal?: AbortSignal;
+	/**
+	 * 자식을 제 프로세스 그룹에서 띄우고, 끝낼 때 그룹째 끝낸다(POSIX). 자식이 띄운 프로세스(설치의 pnpm 등)도 함께 끝난다.
+	 * 윈도에서는 자식 하나만 끝낸다
+	 */
+	ownGroup?: boolean;
 };
 
 // 실패의 까닭에 싣는 자식 표준 오류의 끝부분
 const STDERR_TAIL = 4000;
+
+const isGone = (error: unknown): boolean => error instanceof Error && 'code' in error && error.code === 'ESRCH';
 
 export function runJsonChild(req: ChildJsonRequest): Promise<ChildJsonResult> {
 	return new Promise((resolve) => {
@@ -34,14 +41,29 @@ export function runJsonChild(req: ChildJsonRequest): Promise<ChildJsonResult> {
 			settle({ ok: false, message: tail === '' ? message : `${message}\n자식의 표준 오류 끝부분:\n${tail}` });
 		};
 
-		const child = spawn(req.command, req.args, { cwd: req.cwd, stdio: ['pipe', 'pipe', 'pipe'] });
+		// 그룹은 떼어 띄우되(detached) unref 하지 않는다. 자식이 끝날 때까지 기다리고 그 답을 읽는다
+		const group = req.ownGroup === true && process.platform !== 'win32';
+		const child = spawn(req.command, req.args, { cwd: req.cwd, stdio: ['pipe', 'pipe', 'pipe'], detached: group });
+		const kill = (): void => {
+			const pid = child.pid;
+			if (group && pid !== undefined) {
+				try {
+					process.kill(-pid, 'SIGKILL');
+					return;
+				} catch (error) {
+					// 그룹이 이미 없으면(ESRCH) 자식 하나만 끝낸다. 다른 까닭이면 적어 두고 같이 자식 하나를 끝낸다
+					if (!isGone(error)) console.error('프로세스 그룹을 끝내지 못했다', error);
+				}
+			}
+			child.kill('SIGKILL');
+		};
 		// 멈춘 자식은 끝낸다. 까닭을 적어 두고, 자식이 끝났다는 알림(exit)이 오면 그 까닭으로 돌려준다.
 		// 늦게 온 답은 버린다
 		let stopped: string | null = null;
 		const stop = (reason: string): void => {
 			if (stopped !== null || settled) return;
 			stopped = reason;
-			child.kill('SIGKILL');
+			kill();
 		};
 		const timer = setTimeout(() => stop(`제한 시간 ${req.timeoutMs}ms 를 넘겨 프로세스를 끝냈다`), req.timeoutMs);
 		const abort = (): void => stop('멈추라는 신호를 받아 프로세스를 끝냈다');

@@ -37,7 +37,9 @@ export async function runBuilderProcess(
 		args: [o.builderJs],
 		input: req,
 		timeoutMs: o.timeoutMs,
-		signal: o.signal
+		signal: o.signal,
+		// 빌더가 띄운 설치(pnpm)도 함께 끝내야, 다음 빌드의 설치가 남은 설치와 겹치지 않는다
+		ownGroup: true
 	});
 	if (!result.ok) return failed(buildMessage(`빌더 프로세스가 답하지 못했다: ${result.message}`, scope));
 	const reply = readBuildJson(result.value);
