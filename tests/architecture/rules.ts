@@ -560,16 +560,21 @@ const containsPrimitive = (a: Analysis, t: ts.Type, seen = new Set<ts.Type>()): 
 	const outside = isOutsideSymbol(a, symbol);
 	if (name === 'Date' && outside) return true;
 	if (checker.isArrayType(t) || checker.isTupleType(t)) return typeArgs(checker, t).some((m) => containsPrimitive(a, m, seen));
-	if (['Map', 'Set', 'ReadonlyMap', 'ReadonlySet'].includes(name) && outside) {
-		return typeArgs(checker, t).some((m) => containsPrimitive(a, m, seen));
+	const properties = (): boolean =>
+		checker.getPropertiesOfType(t).some((prop) => containsPrimitive(a, checker.getTypeOfSymbol(prop), seen));
+	// 유한 매핑 타입(Record<'a' | 'b', number>)과 추론한 객체 리터럴은 선언이 lib 에 있어도 속성으로 내려간다
+	if (isStructuralObject(t)) return checker.getIndexInfosOfType(t).length > 0 || properties();
+	// lib 과 패키지의 제네릭(Map, Set, Iterable, Promise, …): 멤버로 들어가지 않고 타입 인자만 본다
+	if (outside) {
+		if (typeArgs(checker, t).some((m) => containsPrimitive(a, m, seen))) return true;
+		return checker.getIndexInfosOfType(t).length > 0;
 	}
 	// Record 와 인덱스 시그니처: 열쇠가 원시 타입이다
 	if (checker.getIndexInfosOfType(t).length > 0) return true;
-	// Record<'a' | 'b', number> 같은 유한 매핑 타입과 추론한 객체 리터럴: 속성으로 내려간다. 클래스 인스턴스는 제 선언에서 본다.
-	if (isStructuralObject(t)) {
-		return checker.getPropertiesOfType(t).some((prop) => containsPrimitive(a, checker.getTypeOfSymbol(prop), seen));
-	}
-	return false;
+	// 리포의 클래스 인스턴스(값 클래스, 경우마다 하나인 클래스)는 제 선언에서 보므로 들어가지 않는다
+	if (symbol !== undefined && (symbol.flags & ts.SymbolFlags.Class) !== 0) return false;
+	// 리포의 interface 는 속성으로 내려간다. 상속한 필드와 Envelope<number> 처럼 타입 인자를 채운 필드를 포함한다.
+	return symbol !== undefined && (symbol.flags & ts.SymbolFlags.Interface) !== 0 && properties();
 };
 
 const noPrimitive: Rule = (files) => {
@@ -743,7 +748,7 @@ const unresolvedImport: Rule = (files) => {
 		}
 		const computed = a.computedImports(p);
 		for (const line of p === DYNAMIC_LOADER ? computed.slice(1) : computed) {
-			out.push({ rule: 'unresolved-import', path: p, line, message: '계산한 주소의 import() 다' });
+			out.push({ rule: 'unresolved-import', path: p, line, message: '계산한 주소의 import()·require() 다' });
 		}
 	}
 	return uniq(out);
@@ -811,19 +816,34 @@ const portData: Rule = (files) => {
 				bad('돌려주는 값이 포트로 오갈 수 없는 값이다');
 			}
 		};
-		// `read?: () => …` 처럼 undefined 와 묶인 함수도 포트다. union 의 각 갈래에서 시그니처를 모은다.
-		const callSignatures = (t: ts.Type): readonly ts.Signature[] => {
+		// `read?: () => …` 처럼 undefined 와 묶인 것은 벗기고, union 은 갈래마다 따로 본다.
+		// 갈래들의 공통 속성만 보면 `{ read } | { save }` 의 포트를 놓친다.
+		const branches = (t: ts.Type): readonly ts.Type[] => {
 			const defined = checker.getNonNullableType(t);
-			return defined.isUnion() ? defined.types.flatMap((m) => m.getCallSignatures()) : defined.getCallSignatures();
+			return defined.isUnion() ? defined.types : [defined];
 		};
+		// 포트 객체로 읽을 갈래: 객체와 교차 타입. 문자열·수·템플릿 리터럴, 배열, Uint8Array·Promise 같은
+		// lib 의 이름 있는 타입은 값이지 포트 묶음이 아니므로 그 메서드(split, map, …)로 들어가지 않는다.
+		const isPortBundle = (t: ts.Type): boolean => {
+			if (t.isIntersection()) return true;
+			if ((t.flags & ts.TypeFlags.Object) === 0) return false;
+			if (checker.isArrayType(t) || checker.isTupleType(t)) return false;
+			return !isOutsideSymbol(a, t.getSymbol());
+		};
+		const inRepo = (prop: ts.Symbol): boolean =>
+			(prop.declarations ?? []).some((d) => a.pathOf(d.getSourceFile()) !== null);
 		for (const statement of sf.statements) {
 			if (!ts.isTypeAliasDeclaration(statement) && !ts.isInterfaceDeclaration(statement)) continue;
-			const t = checker.getTypeAtLocation(statement.name);
-			for (const signature of callSignatures(t)) checkSignature(signature, statement, statement.name.text);
-			for (const prop of checker.getPropertiesOfType(checker.getNonNullableType(t))) {
-				const at = prop.declarations?.[0] ?? statement;
-				for (const signature of callSignatures(checker.getTypeOfSymbolAtLocation(prop, at))) {
-					checkSignature(signature, at, `${statement.name.text}.${prop.getName()}`);
+			const name = statement.name.text;
+			for (const branch of branches(checker.getTypeAtLocation(statement.name))) {
+				for (const signature of branch.getCallSignatures()) checkSignature(signature, statement, name);
+				if (!isPortBundle(branch)) continue;
+				// 리포에서 선언한 속성만 포트다. 교차 타입에 섞인 lib 의 메서드는 보지 않는다.
+				for (const prop of checker.getPropertiesOfType(branch).filter(inRepo)) {
+					const at = prop.declarations?.[0] ?? statement;
+					for (const member of branches(checker.getTypeOfSymbolAtLocation(prop, at))) {
+						for (const signature of member.getCallSignatures()) checkSignature(signature, at, `${name}.${prop.getName()}`);
+					}
 				}
 			}
 		}

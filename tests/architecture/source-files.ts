@@ -340,6 +340,18 @@ const scriptSpan = (script: unknown): [number, number] | null => {
 	return typeof start === 'number' && typeof end === 'number' ? [start, end] : null;
 };
 
+// require(…) 와 module.require(…). 지역에서 같은 이름을 새로 묶은 경우는 가리지 않고 모두 간선으로 본다.
+const isRequireCall = (node: ts.CallExpression): boolean => {
+	const callee = node.expression;
+	if (ts.isIdentifier(callee)) return callee.text === 'require';
+	return (
+		ts.isPropertyAccessExpression(callee) &&
+		ts.isIdentifier(callee.expression) &&
+		callee.expression.text === 'module' &&
+		callee.name.text === 'require'
+	);
+};
+
 export class Analysis {
 	readonly files: Map<string, string>;
 	readonly code: string[];
@@ -374,7 +386,12 @@ export class Analysis {
 		};
 		this.code = [...this.files.keys()].filter(isCodeFile);
 		this.kit = this.readKit();
+		// 모든 파일을 먼저 읽고 나서 import 를 푼다. 푸는 중에 $app/* 를 찾으려 타입 프로그램을 만들면
+		// 그 프로그램은 그때까지 읽은 .svelte 만 담고 남기 때문이다(파일 순서에 따라 판정이 달라졌다).
 		for (const p of this.code) this.scan(p);
+		for (const p of this.code) {
+			for (const edge of this.edges(p)) edge.target = this.resolve(p, edge.spec);
+		}
 	}
 
 	// 리포 뿌리 밖, node_modules, .svelte-kit 만 실제 디스크다
@@ -497,7 +514,11 @@ export class Analysis {
 				ts.isStringLiteral(node.moduleReference.expression)
 			) {
 				add(node.moduleReference.expression.text, node);
-			} else if (ts.isCallExpression(node) && node.expression.kind === ts.SyntaxKind.ImportKeyword) {
+			} else if (
+				ts.isCallExpression(node) &&
+				(node.expression.kind === ts.SyntaxKind.ImportKeyword || isRequireCall(node))
+			) {
+				// import() 와 CommonJS require(): 번들러가 둘 다 따라가 묶으므로 그래프의 간선이다
 				const arg = node.arguments[0];
 				if (arg !== undefined && ts.isStringLiteralLike(arg)) add(arg.text, node);
 				else computed.push(line(node));
@@ -511,7 +532,6 @@ export class Analysis {
 			ts.forEachChild(node, visit);
 		};
 		visit(sf);
-		for (const edge of edges) edge.target = this.resolve(p, edge.spec);
 		this.edgeMap.set(p, edges);
 		this.computedMap.set(p, computed);
 	}
@@ -732,6 +752,24 @@ export class Analysis {
 		if (!fileName.endsWith(SVELTE_SCRIPT)) return null;
 		const p = this.rel(fileName.slice(0, -SVELTE_SCRIPT.length));
 		return p.endsWith('.svelte') && this.parsedFiles.has(p) ? p : null;
+	}
+
+	/**
+	 * 가상 트리의 .ts·.js 파일에 나는 TypeScript 진단. .svelte 의 가상 파일은 템플릿 식을 문장으로 떼어 놓아
+	 * 마크업의 문맥(컴포넌트 이름, each 의 변수)을 모르므로 빼고, svelte-check 의 몫으로 둔다.
+	 */
+	typeErrors(): { path: string; line: number; code: number; message: string }[] {
+		const program = this.program();
+		return program.getSourceFiles().flatMap((sf) => {
+			const p = this.pathOf(sf);
+			if (p === null || p.endsWith('.svelte')) return [];
+			return [...program.getSyntacticDiagnostics(sf), ...program.getSemanticDiagnostics(sf)].map((d) => ({
+				path: p,
+				line: sf.getLineAndCharacterOfPosition(d.start ?? 0).line + 1,
+				code: d.code,
+				message: ts.flattenDiagnosticMessageText(d.messageText, ' ')
+			}));
+		});
 	}
 
 	/** 프로그램 안의 그 파일. .svelte 는 스크립트와 템플릿 식을 담은 가상 파일이다. */

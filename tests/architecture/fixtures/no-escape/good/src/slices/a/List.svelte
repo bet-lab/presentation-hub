@@ -1,4 +1,6 @@
 <script lang="ts">
+	import Panel from './Panel.svelte';
+
 	let { items, onpick }: { items: readonly string[]; onpick: (item: string) => void } = $props();
 	const sizes = [1, 2] as const;
 </script>

@@ -1,1 +1,1 @@
-export {};
+<p>view</p>

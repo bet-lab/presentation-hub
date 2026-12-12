@@ -3,7 +3,7 @@ import { join } from 'node:path';
 import ts from 'typescript';
 import { describe, expect, it } from 'vitest';
 import { RULES } from './rules.ts';
-import { loadTree, type SourceFile } from './source-files.ts';
+import { analyze, loadTree, type SourceFile } from './source-files.ts';
 
 const RULE_IDS = [
 	'slice-imports',
@@ -118,5 +118,18 @@ describe('nominal-class 의 타입 시험', () => {
 			expect(assignmentErrors(dir), dir).toEqual([]);
 			expect(RULES['nominal-class'](load(dir)).length, dir).toBeGreaterThan(0);
 		}
+	});
+});
+
+describe('good fixtures 의 타입', () => {
+	// good 이 컴파일되지 않으면 규칙이 통과한 까닭이 타입 오류(any 로 무너진 타입)일 수 있다.
+	// nominal-class/good 의 `// TS2322` 줄은 일부러 낸 오류다. .svelte 의 템플릿 진단은 svelte-check 의 몫으로 둔다.
+	it.each(RULE_IDS)('%s/good 의 .ts 에 TypeScript 진단이 없다', (id) => {
+		const dir = `${id}/good`;
+		const marked = new Set(markedLines(dir).map((entry) => `${entry.file}:${entry.line}`));
+		const errors = analyze(load(dir))
+			.typeErrors()
+			.filter((error) => !(error.code === 2322 && marked.has(`${error.path}:${error.line}`)));
+		expect(errors).toEqual([]);
 	});
 });

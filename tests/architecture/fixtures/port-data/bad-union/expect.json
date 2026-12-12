@@ -1,0 +1,4 @@
+[
+	{ "rule": "port-data", "path": "src/slices/a/ports.ts", "line": 2 },
+	{ "rule": "port-data", "path": "src/slices/a/ports.ts", "line": 4 }
+]

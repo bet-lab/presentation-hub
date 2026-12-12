@@ -1,3 +1,3 @@
-import { Hidden, Shown, type Step } from './step.model.ts';
+import { Finished, Holding, type Step } from './step.model.ts';
 
-export const hide = (step: Step): Step => (step instanceof Shown ? new Hidden() : step);
+export const finish = (step: Step): Step => (step instanceof Holding ? new Finished(step.scene) : step);

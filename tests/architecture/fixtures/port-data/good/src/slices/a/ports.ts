@@ -15,3 +15,9 @@ export type Bake = (mode: 'inline' | 'folder', out: Uppercase<string>) => Promis
 export interface OptionalPorts {
 	notify?: (note: string) => void;
 }
+export type Ref = `media:${string}`;
+export type Lines = readonly string[];
+export type Bytes = Uint8Array;
+export type Get = (ref: Ref) => Bytes;
+export type Split = (lines: Lines) => Lines;
+export type Media = { read: Get } | { stream: () => ReadableStream<Uint8Array> };
