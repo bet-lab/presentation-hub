@@ -9,7 +9,7 @@ catalog_schema: 1
 
 > **한눈에**
 >
-> 현재 `main` 브랜치에는 1단계의 앞 두 PR과 문서가 있다. 첫 PR은 리포 골격과 CI, 아키텍처 테스트, `scene-kit` 최소판이고, 둘째 PR은 장면 목록, 세대 빌더와 감시 빌드, 플레이어 최소판과 장면 화면(`/scenes/`), 발표자 연결의 약속이다. 1단계는 다시 쓴 세부 계획(`docs/superpowers/plans/2026-12-11-stage-1-skeleton.md`)을 PR 셋으로 나눠 구현하는 중이며, 굽기와 오프라인 발표 최소 검증판은 아직 없다. 따라서 이 Handbook이 설명하는 구조와 검증 절차는 대부분 채택한 목표에 해당한다. 현재 실재 범위는 [목적과 진실 소스](purpose.md#지금-어디까지-왔나)에서 확인한다.
+> 현재 `main` 브랜치에는 1단계의 앞 두 PR과 문서가 있다. 첫 PR은 리포 골격과 CI, 아키텍처 테스트, `scene-kit` 최소판이고, 둘째 PR은 장면 목록, 세대 빌더와 감시 빌드, 플레이어 최소판과 장면 화면(`/scenes/`), 발표자 연결의 약속이다. 1단계는 다시 쓴 세부 계획(`docs/superpowers/plans/2026-12-11-stage-1-skeleton.md`)을 PR 셋으로 나눠 구현하는 중이며, 굽기는 시험용 셸을 굽는 최소판만 있고 오프라인 발표 최소 검증판은 아직 없다. 따라서 이 Handbook이 설명하는 구조와 검증 절차는 대부분 채택한 목표에 해당한다. 현재 실재 범위는 [목적과 진실 소스](purpose.md#지금-어디까지-왔나)에서 확인한다.
 
 ## Catalog
 
@@ -29,7 +29,7 @@ catalog_schema: 1
 
 ## 파일 지도
 
-아래 경로 중 현재 `main`에 존재하는 것은 `src/slices/`(슬라이스 넷: `scene-catalog`, `stage-build`, `stage`, `presenter-link`), `src/platform/`, `src/scene-kit/`, `src/scenes/`(기본 장면 `title`), `src/apps/`와 `src/routes/`의 배선, SvelteKit이 자리를 정한 배선 `src/hooks.server.ts`, `examples/content/`, `tests/architecture/`, `.github/workflows/`, `docs/`, `AGENTS.md`, `README.md`다. 나머지 경로는 1단계의 셋째 PR이나 그 뒤 단계에서 생성되는 채택한 목표 구조다. 슬라이스 안의 파일 구성은 [구조와 불변식](architecture.md#역할-접미사)의 역할 접미사를 따른다.
+아래 경로 중 현재 `main`에 존재하는 것은 `src/slices/`(슬라이스 다섯: `scene-catalog`, `stage-build`, `stage`, `presenter-link`, `bake`), `src/platform/`, `src/scene-kit/`, `src/scenes/`(기본 장면 `title`), `src/apps/`와 `src/routes/`의 배선, SvelteKit이 자리를 정한 배선 `src/hooks.server.ts`, `examples/content/`, `tests/architecture/`, `scripts/fixtures/`, `.github/workflows/`, `docs/`, `AGENTS.md`, `README.md`다. 나머지 경로는 1단계의 셋째 PR이나 그 뒤 단계에서 생성되는 채택한 목표 구조다. 슬라이스 안의 파일 구성은 [구조와 불변식](architecture.md#역할-접미사)의 역할 접미사를 따른다.
 
 <!-- handbook-filemap:start -->
 | 경로 패턴 | 책임 | 수정 trigger | 갱신 주체 |
@@ -43,6 +43,7 @@ catalog_schema: 1
 | `skills/**` | 허브를 쓰는 에이전트 스킬(덱 작성, 장면 작성, 테마 흡수, 콘텐츠 반영과 요청 응답). 허브의 사용 계약이다 | 장면 계약, 명령, 파일 형식이 바뀔 때. 같은 PR에서 수정한다 | 해당 변경의 PR |
 | `examples/content/**` | 공개 가능한 예제 콘텐츠(예제 덱, 장면, 미디어, 레퍼런스)와 그 `package.json`·잠금 파일. CI와 테스트의 기본 콘텐츠 폴더 | 예제 덱이나 테스트 데이터가 바뀔 때 | 해당 단계의 코드 PR |
 | `ops/**` | 허브 서비스 정의와 설치 스크립트 | 서비스 설치·갱신·복구 절차가 바뀔 때 | 2단계부터의 코드 PR |
+| `scripts/fixtures/**` | 시험 자료를 다시 만드는 스크립트(시험용 매체를 `ffmpeg`로 만드는 `make-probe-media.sh`) | 시험 자료를 만드는 법이 바뀔 때. 만든 자료와 같은 PR에서 수정한다 | 해당 변경의 PR |
 | `.github/workflows/**` | CI 워크플로 | 관문이 바뀔 때. 같은 PR에서 검증 topic도 함께 수정한다 | 코드 PR |
 | `docs/checks/**` | 수동 체크리스트와 확인 근거 기록 | 수동 점검 절차가 바뀔 때 | 코드 PR |
 | `docs/superpowers/specs/*.md` | 승인된 설계 문서 | 설계를 변경할 때 | 설계 PR(소유자 승인) |
