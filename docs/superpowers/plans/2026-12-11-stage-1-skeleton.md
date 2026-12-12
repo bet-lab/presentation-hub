@@ -1,5 +1,7 @@
 # 1단계 골격 Implementation Plan
 
+> **이 계획으로 짓지 않는다(2026-12-12).** 재설계(결정 기록 ADR-0007–ADR-0015)보다 먼저 쓴 판이다. Vite 플러그인과 개발 서버, `src/lib` 구조를 전제로 하며 지금 설계와 맞지 않는다. 고친 설계는 2026-12-12 승인됐고, 이 계획은 그에 맞춰 다시 쓴다. 다시 쓸 범위는 로드맵의 1단계 절에 있다. 이 계획의 초안 구현(PR #3)은 머지하지 않고 새 구조로 옮겨 쓴다.
+
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
 **Goal:** SvelteKit 3 리포의 골격을 세우고, 설계가 가장 먼저 확인하라고 한 두 가지를 실제로 돌려 본다. 하나는 장면 목록과 파일 경계이고, 다른 하나는 오프라인 발표의 최소판이다.
