@@ -35,8 +35,8 @@ export type Text = ReadonlyArray<string>;
 export type Row = Readonly<{ name: string; tags: readonly string[] }>;
 export interface Tree<T> {
 	value: T;
-	kids?: Tree<readonly T[]>;
+	kids?: readonly Tree<T>[];
 }
 export type GetTree = () => Promise<Tree<string>>;
-export type Outline<T> = { title: T; parts?: Outline<readonly T[]> };
+export type Outline<T> = { title: T; parts?: Outline<T> };
 export type GetOutline = (outline: Outline<number>) => Outline<string>;

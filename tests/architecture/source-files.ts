@@ -375,7 +375,7 @@ const isNamePosition = (node: ts.Identifier): boolean => {
 	return ['name', 'propertyName', 'label'].some((key) => Reflect.get(parent, key) === node);
 };
 
-// 값의 이름을 새로 묶는 선언. JS 파일에서 CommonJS 의 module 처럼 타입 검사기가 지어낸 선언(식별자, 대입식)은 아니다.
+/** 타입 전용 import와 검사기가 만든 CommonJS 선언은 실행 때 지역 이름을 묶지 않는다. */
 const isBinding = (node: ts.Node): boolean =>
 	ts.isVariableDeclaration(node) ||
 	ts.isParameter(node) ||
@@ -386,10 +386,10 @@ const isBinding = (node: ts.Node): boolean =>
 	ts.isClassExpression(node) ||
 	ts.isEnumDeclaration(node) ||
 	ts.isModuleDeclaration(node) ||
-	ts.isImportClause(node) ||
-	ts.isImportSpecifier(node) ||
-	ts.isNamespaceImport(node) ||
-	ts.isImportEqualsDeclaration(node);
+	(ts.isImportClause(node) && !node.isTypeOnly) ||
+	(ts.isImportSpecifier(node) && !node.isTypeOnly && !node.parent.parent.isTypeOnly) ||
+	(ts.isNamespaceImport(node) && !node.parent.isTypeOnly) ||
+	(ts.isImportEqualsDeclaration(node) && !node.isTypeOnly);
 
 // declare 로만 적은 선언(그 자신이나 감싼 문장·`declare global`·`declare module` 블록, .d.ts)은 실행 때 이름을 묶지 않는다
 const isAmbient = (node: ts.Node): boolean => {
@@ -408,7 +408,7 @@ const isTypeofOperand = (node: ts.Node): boolean => {
 	return ts.isTypeOfExpression(current.parent);
 };
 
-export type Computed = { line: number; kind: 'import' | 'require' | 'require-value' };
+export type Computed = { line: number; kind: 'import' | 'require' | 'require-value' | 'unknown' };
 
 export class Analysis {
 	readonly files: Map<string, string>;
@@ -417,6 +417,7 @@ export class Analysis {
 	private readonly dirs = new Set<string>(['']);
 	private readonly parsedFiles = new Map<string, ts.SourceFile>();
 	private readonly svelteTemplates = new Map<string, unknown>();
+	private readonly requireFiles = new Map<string, { outer: ts.SourceFile; inner: ts.SourceFile } | null>();
 	private readonly edgeMap = new Map<string, Edge[]>();
 	private readonly computedMap = new Map<string, Computed[]>();
 	private programValue: ts.Program | undefined;
@@ -424,6 +425,7 @@ export class Analysis {
 	private workspaceValue: Map<string, string> | undefined;
 	private readonly host: ts.ModuleResolutionHost;
 
+	/** 파일을 모두 파싱한 뒤에만 타입 검사기를 만들어 파일 순서와 무관하게 이름과 경로를 푼다. */
 	constructor(list: SourceFile[]) {
 		this.files = new Map(list.map((file) => [file.path, file.text]));
 		for (const file of list) {
@@ -448,8 +450,13 @@ export class Analysis {
 		// 그 프로그램은 그때까지 읽은 .svelte 만 담고 남기 때문이다(파일 순서에 따라 판정이 달라졌다).
 		for (const p of this.code) this.scan(p);
 		// require 는 이름이 아니라 묶인 자리로 가르므로 타입 검사기가 필요하다. 모든 파일을 읽은 뒤에 본다.
-		for (const p of this.code) {
-			if (this.parsed(p).text.includes('require')) this.scanRequires(p);
+		for (const [p, scopes] of this.requireFiles) {
+			if (scopes) {
+				this.scanRequires(p, scopes.outer);
+				this.scanRequires(p, scopes.inner, scopes.outer);
+			} else {
+				this.scanRequires(p, this.programFile(p));
+			}
 		}
 		for (const p of this.code) {
 			for (const edge of this.edges(p)) edge.target = this.resolve(p, edge.spec);
@@ -540,16 +547,21 @@ export class Analysis {
 
 	// ---------- 파싱 ----------
 
+	/** 정적 간선을 모으고, 디코딩한 이름이 require인 파일만 이름 풀이 대상으로 남긴다. */
 	private scan(p: string): void {
 		const text = this.files.get(p) ?? '';
 		let source = text;
+		let module: Span | undefined;
+		const spans: Span[] = [];
 		if (p.endsWith('.svelte')) {
 			const ast = parseSvelte(text, { modern: true, filename: p });
 			// 스크립트와 템플릿의 식을 TypeScript 로 읽는다. 템플릿의 import(), as, 삼항도 규칙이 본다.
-			const spans: Span[] = [];
 			for (const script of [ast.module, ast.instance]) {
 				const span = scriptSpan(script);
-				if (span !== null) spans.push({ start: span[0], end: span[1], kind: 'script' });
+				if (span === null) continue;
+				const part: Span = { start: span[0], end: span[1], kind: 'script' };
+				if (script === ast.module) module = part;
+				spans.push(part);
 			}
 			templateSpans(ast.fragment, spans);
 			source = maskSvelte(text, spans);
@@ -561,36 +573,48 @@ export class Analysis {
 
 		const edges: Edge[] = [];
 		const computed: Computed[] = [];
-		const line = (node: ts.Node): number => sf.getLineAndCharacterOfPosition(node.getStart(sf)).line + 1;
+		let needsBindings = false;
+		const line = (node: ts.Node): number => sf.getLineAndCharacterOfPosition(node.getStart()).line + 1;
 		const add = (spec: string, node: ts.Node): void => {
 			edges.push({ from: p, spec, line: line(node), target: { kind: 'unresolved', reason: '' } });
 		};
+		/** import의 노드 종류별로 정적 경로 또는 해석하지 못한 이유를 기록한다. */
 		const visit = (node: ts.Node): void => {
-			if (ts.isImportDeclaration(node) && ts.isStringLiteral(node.moduleSpecifier)) {
-				add(node.moduleSpecifier.text, node);
-			} else if (ts.isExportDeclaration(node) && node.moduleSpecifier && ts.isStringLiteral(node.moduleSpecifier)) {
-				add(node.moduleSpecifier.text, node);
-			} else if (
-				ts.isImportEqualsDeclaration(node) &&
-				ts.isExternalModuleReference(node.moduleReference) &&
-				ts.isStringLiteral(node.moduleReference.expression)
-			) {
-				add(node.moduleReference.expression.text, node);
+			if ((ts.isIdentifier(node) || ts.isStringLiteralLike(node)) && node.text === 'require') needsBindings = true;
+			if (ts.isImportDeclaration(node) || (ts.isExportDeclaration(node) && node.moduleSpecifier)) {
+				if (node.moduleSpecifier && ts.isStringLiteralLike(node.moduleSpecifier)) add(node.moduleSpecifier.text, node);
+				else computed.push({ line: line(node), kind: 'unknown' });
+			} else if (ts.isImportEqualsDeclaration(node) && ts.isExternalModuleReference(node.moduleReference)) {
+				if (ts.isStringLiteralLike(node.moduleReference.expression)) add(node.moduleReference.expression.text, node);
+				else computed.push({ line: line(node), kind: 'unknown' });
 			} else if (ts.isCallExpression(node) && node.expression.kind === ts.SyntaxKind.ImportKeyword) {
 				// import(): 번들러가 따라가 묶으므로 그래프의 간선이다. CommonJS require() 는 scanRequires 가 본다.
 				const arg = node.arguments[0];
 				if (arg !== undefined && ts.isStringLiteralLike(arg)) add(arg.text, node);
 				else computed.push({ line: line(node), kind: 'import' });
-			} else if (
-				ts.isImportTypeNode(node) &&
-				ts.isLiteralTypeNode(node.argument) &&
-				ts.isStringLiteral(node.argument.literal)
-			) {
-				add(node.argument.literal.text, node);
+			} else if (ts.isImportTypeNode(node)) {
+				if (ts.isLiteralTypeNode(node.argument) && ts.isStringLiteralLike(node.argument.literal)) {
+					add(node.argument.literal.text, node);
+				} else computed.push({ line: line(node), kind: 'unknown' });
 			}
 			ts.forEachChild(node, visit);
 		};
-		visit(sf);
+		if (module && spans.length > 1) {
+			/** 한 스크립트의 줄 주석이나 선언이 다른 스크립트에 섞이지 않도록 위치만 보존해 따로 읽는다. */
+			const scope = (suffix: string, parts: Span[]): ts.SourceFile => {
+				const name = this.abs(p) + suffix;
+				const body = maskSvelte(text, parts) + '\nexport {};';
+				return ts.createSourceFile(name, body, ts.ScriptTarget.Latest, true);
+			};
+			const outer = scope('.__module.ts', [module]);
+			const inner = scope('.__instance.ts', spans.filter((part) => part !== module));
+			visit(outer);
+			visit(inner);
+			if (needsBindings) this.requireFiles.set(p, { outer, inner });
+		} else {
+			visit(sf);
+			if (needsBindings) this.requireFiles.set(p, null);
+		}
 		this.edgeMap.set(p, edges);
 		this.computedMap.set(p, computed);
 	}
@@ -601,22 +625,22 @@ export class Analysis {
 	 * 새로 묶었으면(지역 함수, 변수, 매개변수, import) CommonJS 가 아니다. 이 구분은 타입 검사기의 이름 풀이로 한다.
 	 * 전역 require 를 부르지 않고 값으로 넘기면(`const r = require`) 그래프가 따라가지 못하므로 따로 적는다.
 	 */
-	private scanRequires(p: string): void {
-		const sf = this.programFile(p);
+	private scanRequires(p: string, sf: ts.SourceFile | undefined, outer?: ts.SourceFile): void {
 		if (sf === undefined) throw new Error(`타입 프로그램에 없는 코드 파일이다: ${p}`);
 		const checker = this.checker();
 		const edges = this.edgeMap.get(p) ?? [];
 		const computed = this.computedMap.get(p) ?? [];
 		const line = (node: ts.Node): number => sf.getLineAndCharacterOfPosition(node.getStart(sf)).line + 1;
-		// 리포의 파일이 값으로 새로 묶은 이름이 아니면 전역이다. 리포 밖(lib, @types/node)의 선언, ambient
-		// 선언(declare), JS 파일의 CommonJS module 처럼 검사기가 지어낸 선언, 묶인 곳이 없는 이름이 그렇다.
+		/** 실행 때 이 스크립트에 실제로 생기는 이름만 전역 require를 가린다. */
+		const local = (symbol: ts.Symbol | undefined, scope: ts.SourceFile): boolean =>
+			(symbol?.declarations ?? []).some((d) => d.getSourceFile() === scope && isBinding(d) && !isAmbient(d));
+		/** 인스턴스에서 찾지 못한 이름은 모듈로 올려 찾는다. 반대 방향으로는 보지 않는다. */
 		const isGlobal = (id: ts.Identifier): boolean => {
 			const symbol = ts.isShorthandPropertyAssignment(id.parent)
 				? checker.getShorthandAssignmentValueSymbol(id.parent)
 				: checker.getSymbolAtLocation(id);
-			return !(symbol?.declarations ?? []).some(
-				(d) => this.pathOf(d.getSourceFile()) !== null && isBinding(d) && !isAmbient(d)
-			);
+			if (local(symbol, sf)) return false;
+			return !outer || !local(checker.resolveName(id.text, outer, ts.SymbolFlags.Value | ts.SymbolFlags.Alias, true), outer);
 		};
 		const isRequire = (node: ts.Node): boolean => {
 			if (ts.isIdentifier(node)) return node.text === 'require' && !isNamePosition(node) && isGlobal(node);
@@ -829,19 +853,28 @@ export class Analysis {
 
 	// ---------- 타입 검사기 ----------
 
+	/** 리포와 Svelte의 가상 스크립트를 한 번만 바인딩한다. */
 	program(): ts.Program {
 		if (this.programValue !== undefined) return this.programValue;
 		const opts = options();
 		const base = ts.createCompilerHost(opts, true);
+		const scopes = new Map<string, ts.SourceFile>();
+		for (const pair of this.requireFiles.values()) {
+			if (!pair) continue;
+			for (const sf of [pair.outer, pair.inner]) scopes.set(sf.fileName, sf);
+		}
 		const host: ts.CompilerHost = {
 			...base,
-			fileExists: (abs) => (abs.endsWith(SVELTE_SCRIPT) ? this.svelteOf(abs) !== null : this.host.fileExists(abs)),
+			fileExists: (abs) =>
+				scopes.has(abs) || (abs.endsWith(SVELTE_SCRIPT) ? this.svelteOf(abs) !== null : this.host.fileExists(abs)),
 			readFile: this.host.readFile,
 			directoryExists: this.host.directoryExists,
 			getDirectories: this.host.getDirectories,
 			realpath: this.host.realpath,
 			getCurrentDirectory: () => REPO_ROOT,
 			getSourceFile: (fileName, language) => {
+				const scope = scopes.get(fileName);
+				if (scope) return scope;
 				const svelte = this.svelteOf(fileName);
 				if (svelte !== null) return ts.createSourceFile(fileName, this.parsed(svelte).text, language, true);
 				if (!this.isReal(fileName)) {
@@ -855,7 +888,7 @@ export class Analysis {
 		const roots = [...this.files.keys()]
 			.filter((p) => isCodeFile(p) || p.endsWith('.d.ts'))
 			.map((p) => this.programName(p));
-		this.programValue = ts.createProgram(roots, opts, host);
+		this.programValue = ts.createProgram([...roots, ...scopes.keys()], opts, host);
 		return this.programValue;
 	}
 
