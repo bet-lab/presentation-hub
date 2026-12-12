@@ -37,7 +37,7 @@ import {
 	type BuildRequestJson
 } from './generation.wire.ts';
 import type { ListScenes, SceneListJson } from './ports.ts';
-import { pathScopeOf } from './path-scope.server.ts';
+import { pathScopeOf, relativeRoots } from './path-scope.server.ts';
 import { sceneEntryId, sceneGuard, sceneIdOfFacade, SINGLE_ENTRY, type SceneRootJson } from './resolve-plugin.server.ts';
 import { captureSources, checkSceneIds, findForbiddenApis, generationId, snapshotRoots, type SourceSnapshot } from './scene-source.server.ts';
 
@@ -509,8 +509,7 @@ function snapshotScope(req: BuildRequestJson, dir: string, realDir: string): Pat
 		const { hub, content } = snapshotRoots(base);
 		return [hub, content, dirname(base)];
 	});
-	const cwd = process.cwd();
-	return { ...scope, roots: [...scope.roots, ...roots, ...roots.map((root) => relative(cwd, root))] };
+	return { ...scope, roots: [...scope.roots, ...roots, ...relativeRoots(roots, process.cwd())] };
 }
 
 /** 강제 종료로 남은 사본만 걷는다. PID 가 재사용됐거나 권한 등으로 확인하지 못하면 그대로 둔다. */
