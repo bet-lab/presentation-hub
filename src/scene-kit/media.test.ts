@@ -39,4 +39,11 @@ describe('media', () => {
 		const { mediaUrl } = await load();
 		expect(() => mediaUrl(REF)).toThrow(/configureMedia/);
 	});
+
+	it('문자열이 아닌 값은 문자열로 바뀌어 통과하지 않고 던진다', async () => {
+		const { configureMedia, mediaUrl } = await load();
+		configureMedia((r) => r);
+		expect(() => mediaUrl([REF] as never)).toThrow();
+		expect(() => mediaUrl({ toString: () => REF } as never)).toThrow();
+	});
 });

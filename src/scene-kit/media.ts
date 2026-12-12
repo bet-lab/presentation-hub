@@ -12,7 +12,8 @@ export function configureMedia(next: MediaResolver): void {
 }
 
 export function mediaUrl(ref: string): string {
-	if (!MEDIA_REF.test(ref)) throw new Error(`매체 참조 꼴이 맞지 않는다: ${ref}`);
+	// test 는 인자를 문자열로 바꾸므로 형을 먼저 본다
+	if (typeof ref !== 'string' || !MEDIA_REF.test(ref)) throw new Error(`매체 참조 꼴이 맞지 않는다: ${ref}`);
 	if (resolver === undefined) throw new Error('configureMedia 로 해석기를 걸기 전에는 mediaUrl 을 쓸 수 없다');
 	return resolver(ref);
 }

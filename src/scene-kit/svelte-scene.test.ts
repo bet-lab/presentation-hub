@@ -199,4 +199,56 @@ describe('svelteScene', () => {
 		await expect(done).resolves.toBeUndefined();
 		scene.destroy();
 	});
+
+	it('새 props 객체로 제목을 바꾸면 DOM 이 새 값을 보인다', () => {
+		const scene = svelteScene(HoldProbe)(target, holdInput({ label: 'first' }));
+		expect(target.textContent).toBe('first');
+		scene.update(holdInput({ label: 'second' }));
+		expect(target.textContent).toBe('second');
+		scene.destroy();
+	});
+
+	describe('던질 때', () => {
+		// 버려진 약속의 거절이 처리되지 않은 거절로 새지 않는지 한 턴 흘려 본다
+		async function unhandled(run: () => void): Promise<unknown[]> {
+			const seen: unknown[] = [];
+			const on = (reason: unknown) => seen.push(reason);
+			process.on('unhandledRejection', on);
+			try {
+				run();
+				await new Promise((r) => setTimeout(r, 20));
+			} finally {
+				process.off('unhandledRejection', on);
+			}
+			return seen;
+		}
+
+		it('던진 update 가 버린 약속이 거절돼도 처리되지 않은 거절이 나지 않는다', async () => {
+			const scene = svelteScene(HoldProbe)(target, holdInput());
+			const seen = await unhandled(() => {
+				const rejected = Promise.reject(new Error('버려진 약속'));
+				expect(() => scene.update(holdInput({ holds: [rejected], fail: true }))).toThrow();
+			});
+			expect(seen).toEqual([]);
+			scene.destroy();
+		});
+
+		it('첫 그리기가 던지면 target 을 비우고 약속의 거절도 새지 않는다', async () => {
+			const seen = await unhandled(() => {
+				const rejected = Promise.reject(new Error('버려진 약속'));
+				expect(() =>
+					svelteScene(HoldProbe)(target, holdInput({ holds: [rejected], fail: true }))
+				).toThrow();
+			});
+			expect(seen).toEqual([]);
+			expect(target.childNodes.length).toBe(0);
+		});
+
+		it('target 에 있던 다른 노드는 첫 그리기가 던져도 남긴다', () => {
+			const keep = document.createElement('span');
+			target.append(keep);
+			expect(() => svelteScene(HoldProbe)(target, holdInput({ fail: true }))).toThrow();
+			expect([...target.childNodes]).toEqual([keep]);
+		});
+	});
 });

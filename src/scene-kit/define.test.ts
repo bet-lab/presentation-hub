@@ -70,4 +70,13 @@ describe('defineScene', () => {
 		expect(() => defineScene({ ...base, props: { a: { kind: 'text' } } } as never)).toThrow();
 		expect(() => defineScene({ ...base, props: { a: { kind: 'nope', label: 'x' } } } as never)).toThrow();
 	});
+
+	it('숫자가 아닌 beats 와 유한하지 않은 beatDur 는 던진다', () => {
+		expect(() => defineScene({ ...base, beats: ['0.5', 1] } as never)).toThrow();
+		expect(() => defineScene({ ...base, beats: [0.5, Infinity] })).toThrow();
+		expect(() => defineScene({ ...base, beats: [Number.NaN, 1] })).toThrow();
+		expect(() => defineScene({ ...base, beats: 'x' } as never)).toThrow();
+		expect(() => defineScene({ ...base, beatDur: Infinity })).toThrow();
+		expect(() => defineScene({ ...base, beatDur: '600' } as never)).toThrow();
+	});
 });

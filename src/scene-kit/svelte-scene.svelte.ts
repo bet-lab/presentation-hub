@@ -29,10 +29,13 @@ function collect(registry: HoldRegistry): Promise<void> | undefined {
 	return all;
 }
 
+// 입력 상태는 안에서만 고치므로 readonly 를 벗긴다
+type Writable<T> = { -readonly [K in keyof T]: T[K] };
+
 export function svelteScene<P>(component: Component<SceneInput<P>>): Mount<P> {
 	return (target, input): MountedScene<P> => {
 		const registry: HoldRegistry = { open: false, pending: [] };
-		const state = $state<SceneInput<P>>({ ...input });
+		const state = $state<Writable<SceneInput<P>>>({ ...input });
 		// $state 는 객체를 넣을 때마다 새 프록시로 감싸 바뀐 것으로 센다. 같은 객체면 넣지 않아야
 		// props·canvas 를 읽는 효과(영상 src, 텍스처 올리기)가 프레임마다 다시 돌지 않는다
 		let lastProps = input.props;
@@ -44,7 +47,9 @@ export function svelteScene<P>(component: Component<SceneInput<P>>): Mount<P> {
 				run();
 				flushSync();
 			} catch (e) {
-				// 던진 update 가 등록한 약속을 다음 update 가 이어받지 않게 한다
+				// 던진 update 가 등록한 약속을 다음 update 가 이어받지 않게 하고,
+				// 버린 약속이 나중에 거절돼도 처리되지 않은 거절로 새지 않게 한다
+				for (const abandoned of registry.pending) abandoned.catch(() => {});
 				registry.pending = [];
 				throw e;
 			} finally {
@@ -54,15 +59,29 @@ export function svelteScene<P>(component: Component<SceneInput<P>>): Mount<P> {
 		};
 
 		let app: ReturnType<typeof mountComponent> | undefined;
-		const first = render(() => {
-			app = mountComponent(component, {
-				target,
-				props: state,
-				// mount 가 받는 context 는 일반 Map 이고 반응형일 이유가 없다
-				// eslint-disable-next-line svelte/prefer-svelte-reactivity
-				context: new Map([[HOLD, registry]])
+		const before = [...target.childNodes];
+		let first: Promise<void> | undefined;
+		try {
+			first = render(() => {
+				app = mountComponent(component, {
+					target,
+					props: state,
+					// mount 가 받는 context 는 일반 Map 이고 반응형일 이유가 없다
+					// eslint-disable-next-line svelte/prefer-svelte-reactivity
+					context: new Map([[HOLD, registry]])
+				});
 			});
-		});
+		} catch (e) {
+			// 돌려줄 손잡이가 없으니 반쯤 그려진 장면을 여기서 치운다
+			try {
+				if (app !== undefined) void unmount(app);
+				flushSync();
+			} catch {
+				// 치우다 던져도 처음 오류를 알린다
+			}
+			for (const node of [...target.childNodes]) if (!before.includes(node)) node.remove();
+			throw e;
+		}
 
 		return {
 			ready: first ?? Promise.resolve(),

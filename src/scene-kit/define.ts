@@ -38,9 +38,10 @@ function checkField(name: string, field: Field): void {
 }
 
 function checkBeats(beats: number[]): void {
+	if (!Array.isArray(beats)) throw new Error('장면 정의가 올바르지 않다: beats 는 배열이다');
 	let prev = 0;
 	for (const b of beats) {
-		if (!(b > prev) || b > 1) {
+		if (typeof b !== 'number' || !Number.isFinite(b) || !(b > prev) || b > 1) {
 			throw new Error('장면 정의가 올바르지 않다: beats 는 0 초과 1 이하로 늘어나야 한다');
 		}
 		prev = b;
@@ -62,7 +63,12 @@ export function defineScene<F extends Fields>(def: SceneDef<F>): SceneDef<F> {
 	if (def.kind !== 'continuous' && def.kind !== 'slide') fail('kind 는 continuous 나 slide 다');
 	for (const [name, field] of Object.entries(def.props)) checkField(name, field);
 	if (def.beats !== undefined) checkBeats(def.beats);
-	if (def.beatDur !== undefined && !(def.beatDur > 0)) fail('beatDur 는 0 보다 커야 한다');
+	if (
+		def.beatDur !== undefined &&
+		(typeof def.beatDur !== 'number' || !Number.isFinite(def.beatDur) || !(def.beatDur > 0))
+	) {
+		fail('beatDur 는 0 보다 큰 유한한 수다');
+	}
 
 	// 변형 id 와 variantOf 는 함께 있고 앞부분이 같아야 한다
 	const sep = def.id.indexOf('--');
