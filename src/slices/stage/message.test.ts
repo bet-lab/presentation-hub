@@ -236,6 +236,20 @@ describe('플레이어', () => {
 		});
 	});
 
+	it('장면의 CSS 를 기다리는 사이 scene.id 가 바뀌면 mount 하지 않고 건 <link> 를 떼고 failed 로 답한다', async () => {
+		const chunk = { ...fakeScene('a'), scene: { id: 'a' } };
+		const player = startFake({ [`${ORIGIN}${GEN}/scenes/a.js`]: chunk }, async () => {
+			chunk.scene.id = 'other';
+		});
+		player.send(loadMessage(1, 'a', `${GEN}/scenes/a.js`, { css: [`${GEN}/assets/a.css`] }));
+		await settle();
+		expect(player.root.textContent).toBe('');
+		expect(stylesheets()).toEqual([]);
+		expect(player.replies).toEqual([
+			{ type: 'failed', seq: 1, scene: 'a', message: '장면 청크의 scene.id(other)가 불러온 장면(a)과 다르다' }
+		]);
+	});
+
 	it('seq 가 작은 load 의 결과가 늦게 와도 화면에 올리지 않는다', async () => {
 		const slow = deferred<unknown>();
 		const player = startFake({
