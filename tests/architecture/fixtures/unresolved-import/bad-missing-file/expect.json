@@ -1,0 +1,5 @@
+[
+	{ "rule": "unresolved-import", "path": "src/slices/a/fit.decide.ts", "line": 1 },
+	{ "rule": "unresolved-import", "path": "src/slices/a/fit.decide.ts", "line": 2 },
+	{ "rule": "unresolved-import", "path": "src/slices/a/fit.decide.ts", "line": 3 }
+]

@@ -1,5 +1,5 @@
 import { svelte } from '@sveltejs/vite-plugin-svelte';
-import { defineConfig } from 'vitest/config';
+import { configDefaults, defineConfig } from 'vitest/config';
 
 // 빈 프로젝트는 실패로 둔다. passWithNoTests 를 켜지 않는다.
 export default defineConfig({
@@ -20,7 +20,11 @@ export default defineConfig({
 				test: {
 					name: 'architecture',
 					environment: 'node',
-					include: ['tests/architecture/**/*.test.ts']
+					include: ['tests/architecture/**/*.test.ts'],
+					// 예시 트리 안의 .test.ts 는 규칙이 읽는 자료이고, 돌릴 시험이 아니다
+					exclude: [...configDefaults.exclude, 'tests/architecture/fixtures/**'],
+					// 예시마다 타입 검사기를 만들어 느리다
+					testTimeout: 60_000
 				}
 			},
 			{

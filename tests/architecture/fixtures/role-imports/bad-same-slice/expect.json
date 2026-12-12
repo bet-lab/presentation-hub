@@ -1,0 +1,7 @@
+[
+	{ "rule": "role-imports", "path": "src/slices/a/deck-id.values.ts" },
+	{ "rule": "role-imports", "path": "src/slices/a/deck.model.ts" },
+	{ "rule": "role-imports", "path": "src/slices/a/pick.decide.ts" },
+	{ "rule": "role-imports", "path": "src/slices/a/load.server.ts" },
+	{ "rule": "role-imports", "path": "src/slices/a/show.client.ts" }
+]

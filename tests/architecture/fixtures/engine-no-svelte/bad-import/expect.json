@@ -1,0 +1,5 @@
+[
+	{ "rule": "engine-no-svelte", "path": "src/slices/presenter-link/channel.client.ts" },
+	{ "rule": "engine-no-svelte", "path": "src/slices/timeline/stops.client.ts" },
+	{ "rule": "engine-no-svelte", "path": "src/slices/playback/state.client.ts" }
+]

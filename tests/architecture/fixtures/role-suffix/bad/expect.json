@@ -1,0 +1,5 @@
+[
+	{ "rule": "role-suffix", "path": "src/slices/a/helpers.ts" },
+	{ "rule": "role-suffix", "path": "src/slices/a/part/format.js" },
+	{ "rule": "role-suffix", "path": "src/slices/a/notes.md" }
+]
