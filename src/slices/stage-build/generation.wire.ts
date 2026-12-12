@@ -159,11 +159,16 @@ const variantsOf = (paths: readonly string[]): string[] =>
 		.filter((path, i, all) => path !== '' && all.indexOf(path) === i)
 		.toSorted((a, b) => b.length - a.length);
 
+// 경로 앞에 붙는 것. Vite 의 /@fs 는 앞 글자와 상관없이 바로 뒤가 경로다(주소의 포트 뒤에도 온다).
+// 그 밖에는 앞이 경로 이름의 글자가 아니어야 하고, file:// 이 붙을 수 있다
+const LEAD = String.raw`(?:\/@fs\/?|(?<!${NAME})(?:file:\/\/)?)`;
+
 /**
  * 화면으로 보낼 진단에서 기기의 경로를 지운다. 규칙은 둘뿐이다.
  * - 뿌리 아래의 경로는 그 뿌리 기준의 상대 경로로 바꾼다. 뿌리가 겹치면 긴 쪽부터 뗀다. 뿌리 자체는 '.' 이다.
  * - 그 밖에 홈이나 임시 폴더로 시작하는 경로 조각은 통째로 (바깥 경로)로 바꾼다. 조각은 빈칸, 따옴표, 백틱, ')',
  *   ':숫자'(줄과 칸) 앞에서 끝난다.
+ * 경로 바로 앞의 file:// 과 Vite 의 /@fs 는 경로와 함께 바꾼다.
  * 다른 짐작은 하지 않는다. 코드 조각의 '/api/v1/items', 주소와 쿼리(?next=/docs/…), 닫는 태그(</div>)는 바이트 그대로다.
  * 이미 바꾼 글을 다시 넣어도 같다.
  */
@@ -171,20 +176,19 @@ export function buildMessage(text: string, scope: PathScopeJson): string {
 	let message = text;
 	for (const root of variantsOf(scope.roots)) {
 		// 뿌리 뒤에 구분자가 오면 함께 떼고, 경로가 끝나면 '.' 로 둔다. 이름 앞부분만 같은 이웃 폴더는 건드리지 않는다
-		const pattern = new RegExp(String.raw`(?<!${NAME})(?:file:\/\/)?${escapeRegExp(root)}(?:[\\/]+|(?!${NAME}))`, 'g');
+		const pattern = new RegExp(String.raw`${LEAD}${escapeRegExp(root)}(?:[\\/]+|(?!${NAME}))`, 'g');
 		message = message.replace(pattern, (found) => (/[\\/]$/.test(found) ? '' : '.'));
 	}
 	for (const prefix of variantsOf(scope.outside)) {
-		const pattern = new RegExp(
-			String.raw`(?<!${NAME})(?:file:\/\/)?${escapeRegExp(prefix)}(?!${NAME})(?:[^\s'"\`):]|:(?!\d))*`,
-			'g'
-		);
+		const pattern = new RegExp(String.raw`${LEAD}${escapeRegExp(prefix)}(?!${NAME})(?:[^\s'"\`):]|:(?!\d))*`, 'g');
 		message = message.replace(pattern, OUTSIDE_PATH);
 	}
 	return message;
 }
 
 const ABSOLUTE = /^(?:file:\/\/|[A-Za-z]:[\\/]|[\\/])/;
+// 절대 경로 앞에 붙은 file:// 이나 /@fs(윈도 경로면 /@fs/)
+const LEAD_OF_PATH = /^(?:file:\/\/|\/@fs(?=\/)(?:\/(?=[A-Za-z]:))?)/;
 
 /**
  * 거절이 가리키는 파일이나 import 경로. 절대 경로면 뿌리 기준 상대 경로이거나 (바깥 경로)이고, 절대 경로로 두지 않는다.
@@ -192,7 +196,7 @@ const ABSOLUTE = /^(?:file:\/\/|[A-Za-z]:[\\/]|[\\/])/;
  */
 export function locationText(path: string, scope: PathScopeJson): string {
 	if (!ABSOLUTE.test(path)) return path;
-	const bare = path.replace(/^file:\/\//, '');
+	const bare = path.replace(LEAD_OF_PATH, '');
 	for (const root of variantsOf(scope.roots)) {
 		if (bare === root) return '.';
 		const rest = bare.slice(root.length);

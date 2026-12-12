@@ -3,13 +3,12 @@ import { ForbiddenApi, HubInternalImport, ImportOutsideSceneRoot } from './build
 import {
 	ApiName,
 	ContentPackage,
+	ContentPackageFile,
 	ContentScenes,
 	ContentThemes,
-	GENERATION_PACKAGE_INPUTS,
 	HubScenes,
 	HubThemes,
 	ImportSpec,
-	INSTALL_INPUTS,
 	SceneName,
 	SourcePath,
 	TrackedPath,
@@ -58,10 +57,11 @@ describe('TrackedPath.parse', () => {
 	});
 
 	it('내용 패키지 파일의 목록은 한 곳에 있다. 세대 id 에는 잠금 파일만, 설치 해시에는 둘 다 들고, 감시는 둘을 합쳐 본다', () => {
-		expect(GENERATION_PACKAGE_INPUTS).toEqual(['pnpm-lock.yaml']);
-		expect(INSTALL_INPUTS).toEqual(['package.json', 'pnpm-lock.yaml']);
-		for (const file of [...GENERATION_PACKAGE_INPUTS, ...INSTALL_INPUTS]) {
-			expect(TrackedPath.parse('content', file)?.root).toBeInstanceOf(ContentPackage);
+		const names = (files: readonly ContentPackageFile[]): string[] => files.map((file) => file.name);
+		expect(names(ContentPackageFile.GENERATION_INPUTS)).toEqual(['pnpm-lock.yaml']);
+		expect(names(ContentPackageFile.INSTALL_INPUTS)).toEqual(['package.json', 'pnpm-lock.yaml']);
+		for (const file of [...ContentPackageFile.GENERATION_INPUTS, ...ContentPackageFile.INSTALL_INPUTS]) {
+			expect(TrackedPath.parse('content', file.name)?.root).toBeInstanceOf(ContentPackage);
 		}
 		expect(TrackedPath.parse('content', 'package-lock.json')).toBeNull();
 	});
@@ -116,7 +116,7 @@ const REAL_TMP = '/private/var/folders/xy/T';
 const HUB_ROOT = `${HOME}/work/presentation-hub`;
 const CONTENT_ROOT = `${REAL_TMP}/ph-content-abc`;
 const CACHE_DIR = `${HOME}/.cache/presentation-hub`;
-const SCOPE = { roots: [HUB_ROOT, CONTENT_ROOT, CACHE_DIR], outside: [HOME, TMP, REAL_TMP] };
+const SCOPE = { roots: [HUB_ROOT, CONTENT_ROOT, CACHE_DIR], outside: [HOME, TMP, REAL_TMP, '/tmp', '/private/tmp'] };
 
 describe('buildMessage', () => {
 	const hub = HUB_ROOT;
@@ -219,6 +219,42 @@ describe('buildMessage', () => {
 		expect(buildMessage(out, inside)).toBe(out);
 	});
 
+	it('Vite 의 /@fs 바로 뒤의 경로도 같은 규칙이다. 뿌리 아래는 /@fs 를 떼고 상대 경로로, 홈과 임시 폴더는 자리표로 바꾼다', () => {
+		const text = [
+			`/@fs${HOME}/x.js`,
+			`/@fs${hub}/src/scenes/a.ts:3:1`,
+			`http://localhost:5173/@fs${HOME}/y.js 를 불러오지 못했다`,
+			`(/@fs${REAL_TMP}/ph-other/z.js:4:2)`,
+			`/@fs/opt/elsewhere/w.js`
+		].join('\n');
+		const out = buildMessage(text, roots);
+		expect(out.split('\n')).toEqual([
+			'(바깥 경로)',
+			'src/scenes/a.ts:3:1',
+			'http://localhost:5173(바깥 경로) 를 불러오지 못했다',
+			'((바깥 경로):4:2)',
+			'/@fs/opt/elsewhere/w.js'
+		]);
+		expect(buildMessage(out, roots)).toBe(out);
+		const win = { roots: ['C:\\work\\hub'], outside: ['C:\\Users\\someone'] };
+		expect(buildMessage('/@fs/C:/Users/someone/x.js 와 /@fs/C:/work/hub/src/a.ts', win)).toBe('(바깥 경로) 와 src/a.ts');
+	});
+
+	it('시스템 임시 폴더 /tmp 와 그 실제 경로 아래도 자리표로 바꾸고, 이름 앞부분만 같은 폴더와 주소의 /tmp 는 둔다', () => {
+		const text = [
+			'/tmp/ph-x/a.js:3:1',
+			"'/private/tmp/ph-x/b.js'",
+			'/tmpfiles/c.js',
+			'https://example.org/tmp/d.js'
+		].join('\n');
+		expect(buildMessage(text, roots).split('\n')).toEqual([
+			'(바깥 경로):3:1',
+			"'(바깥 경로)'",
+			'/tmpfiles/c.js',
+			'https://example.org/tmp/d.js'
+		]);
+	});
+
 	it('뿌리와 이름 앞부분만 같은 이웃 폴더는 뿌리로 보지 않는다', () => {
 		const out = buildMessage(`${content}-other/scenes/b/c.ts 와 ${content}/scenes/b/c.ts`, roots);
 		expect(out).toBe('(바깥 경로) 와 scenes/b/c.ts');
@@ -242,7 +278,8 @@ describe('rejectionsJson', () => {
 				new ImportOutsideSceneRoot(scene, ImportSpec.of('/opt/elsewhere/secret.ts')),
 				new ImportOutsideSceneRoot(scene, ImportSpec.of('../../decks/demo/deck.json')),
 				new ImportOutsideSceneRoot(scene, ImportSpec.of('https://example.com/x.js')),
-				new HubInternalImport(scene, ImportSpec.of(`${HUB_ROOT}/src/slices/stage/index.ts`))
+				new HubInternalImport(scene, ImportSpec.of(`${HUB_ROOT}/src/slices/stage/index.ts`)),
+				new HubInternalImport(scene, ImportSpec.of(`/@fs${HUB_ROOT}/src/slices/stage/model.ts`))
 			],
 			SCOPE
 		);
@@ -254,7 +291,8 @@ describe('rejectionsJson', () => {
 		expect(messages[4]).toMatch(/: \.\.\/\.\.\/decks\/demo\/deck\.json$/);
 		expect(messages[5]).toMatch(/: https:\/\/example\.com\/x\.js$/);
 		expect(messages[6]).toMatch(/: src\/slices\/stage\/index\.ts$/);
-		expect(messages.join('\n')).not.toMatch(/\/opt\/|\/Users\/|\/var\//);
+		expect(messages[7]).toMatch(/: src\/slices\/stage\/model\.ts$/);
+		expect(messages.join('\n')).not.toMatch(/\/opt\/|\/Users\/|\/var\/|\/@fs/);
 		expect(errors.map((e) => [e.rule, e.scene])).toEqual([
 			['forbidden-api', 'a'],
 			['forbidden-api', 'a'],
@@ -262,6 +300,7 @@ describe('rejectionsJson', () => {
 			['import-outside-scene-root', 'a'],
 			['import-outside-scene-root', 'a'],
 			['import-outside-scene-root', 'a'],
+			['hub-internal-import', 'a'],
 			['hub-internal-import', 'a']
 		]);
 	});

@@ -6,9 +6,9 @@ import { ForbiddenApi, SceneIdMismatch } from './build.model.ts';
 import {
 	ApiName,
 	ContentPackage,
+	ContentPackageFile,
 	ContentScenes,
 	ContentThemes,
-	GENERATION_PACKAGE_INPUTS,
 	HubScenes,
 	HubThemes,
 	SceneName,
@@ -111,10 +111,11 @@ const readUnder = async (base: string, kind: 'hub-src' | 'content', tops: string
 	return files;
 };
 
-/** 세대 id 에 드는 파일: 두 장면 뿌리, 두 테마 뿌리, 내용 패키지 파일 가운데 GENERATION_PACKAGE_INPUTS */
+/** 세대 id 에 드는 파일: 두 장면 뿌리, 두 테마 뿌리, 내용 패키지 파일 가운데 ContentPackageFile.GENERATION_INPUTS */
 export async function readTrackedFiles(hubRoot: string, contentRoot: string): Promise<TrackedFile[]> {
 	const hub = await readUnder(join(hubRoot, 'src'), 'hub-src', ['scenes', 'themes']);
-	const content = await readUnder(contentRoot, 'content', ['scenes', 'themes', ...GENERATION_PACKAGE_INPUTS]);
+	const packageFiles = ContentPackageFile.GENERATION_INPUTS.map((file) => file.name);
+	const content = await readUnder(contentRoot, 'content', ['scenes', 'themes', ...packageFiles]);
 	return [...hub, ...content];
 }
 

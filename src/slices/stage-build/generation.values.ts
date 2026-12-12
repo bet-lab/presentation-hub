@@ -29,17 +29,30 @@ export class ContentPackage {
 
 export type TrackedRoot = HubScenes | ContentScenes | HubThemes | ContentThemes | ContentPackage;
 
-// 내용 패키지 파일의 목록은 여기 한 곳에 둔다. 세대 id 와 설치 해시는 서로 다른 목록이다
-/** 내용 패키지의 선언 */
-export const CONTENT_PACKAGE_JSON = 'package.json';
-/** 내용 패키지의 잠금 파일 */
-export const CONTENT_LOCKFILE = 'pnpm-lock.yaml';
-/** 세대 id 에 드는 내용 패키지 파일. package.json 은 들지 않는다(설치 해시가 본다) */
-export const GENERATION_PACKAGE_INPUTS = [CONTENT_LOCKFILE] as const;
-/** 설치 해시에 드는 내용 패키지 파일. 바뀌면 잠금 파일대로 다시 설치한다 */
-export const INSTALL_INPUTS = [CONTENT_PACKAGE_JSON, CONTENT_LOCKFILE] as const;
-/** 감시가 보는 내용 패키지 파일. 세대 id 나 설치 해시에 드는 것이다 */
-const PACKAGE_FILES: readonly string[] = [...new Set<string>([...GENERATION_PACKAGE_INPUTS, ...INSTALL_INPUTS])];
+/**
+ * 내용 뿌리의 패키지 파일 하나. 어떤 파일이 있고 세대 id 와 설치 해시 가운데 어디에 드는지는 여기 한 곳에 둔다.
+ * 세대 id 와 설치 해시는 서로 다른 목록이다.
+ */
+export class ContentPackageFile {
+	declare private readonly nominal: void;
+	/** 내용 패키지의 선언 */
+	static readonly MANIFEST = new ContentPackageFile('package.json');
+	/** 내용 패키지의 잠금 파일 */
+	static readonly LOCKFILE = new ContentPackageFile('pnpm-lock.yaml');
+	/** 세대 id 에 드는 파일. package.json 은 들지 않는다(설치 해시가 본다) */
+	static readonly GENERATION_INPUTS: readonly ContentPackageFile[] = [ContentPackageFile.LOCKFILE];
+	/** 설치 해시에 드는 파일. 이 차례대로 해시에 넣고, 바뀌면 잠금 파일대로 다시 설치한다 */
+	static readonly INSTALL_INPUTS: readonly ContentPackageFile[] = [ContentPackageFile.MANIFEST, ContentPackageFile.LOCKFILE];
+	/** 감시가 보는 파일. 세대 id 나 설치 해시에 드는 것이다 */
+	static readonly WATCHED: readonly ContentPackageFile[] = [
+		...new Set([...ContentPackageFile.GENERATION_INPUTS, ...ContentPackageFile.INSTALL_INPUTS])
+	];
+
+	private constructor(
+		/** 내용 뿌리 기준의 파일 이름 */
+		readonly name: string
+	) {}
+}
 
 // 운영체제 파일, 편집기 임시 파일, 설치 폴더는 세대에 넣지 않는다
 const isSkipped = (segment: string): boolean => segment.startsWith('.') || segment === 'node_modules';
@@ -63,7 +76,7 @@ export class TrackedPath {
 		if (segments.length === 0 || segments.some((s) => s === '..' || isSkipped(s))) return null;
 		const [head, ...rest] = segments;
 		const below = rest.join('/');
-		if (base === 'content' && segments.length === 1 && PACKAGE_FILES.includes(head ?? '')) {
+		if (base === 'content' && segments.length === 1 && ContentPackageFile.WATCHED.some((file) => file.name === head)) {
 			return new TrackedPath(new ContentPackage(), head ?? '');
 		}
 		if (head === 'scenes') return new TrackedPath(base === 'content' ? new ContentScenes() : new HubScenes(), below);
