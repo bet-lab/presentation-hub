@@ -49,13 +49,20 @@ export const HTML_FILE = 'index.html';
 
 const isRecord = (value: unknown): value is Record<string, unknown> => typeof value === 'object' && value !== null;
 
-/** JSON 으로 쓰고 다시 읽었을 때 같은 값이다. 함수, undefined, NaN, Date 같은 객체, 순환은 받지 않는다 */
+/**
+ * JSON 으로 쓰고 다시 읽었을 때 같은 값이다. 함수, undefined, NaN, -0(0 이 된다), 빈 칸이 있는 배열(null 이 된다),
+ * Date 같은 객체, 순환은 받지 않는다
+ */
 function isJsonValue(value: unknown, path: readonly unknown[] = []): boolean {
 	if (value === null || typeof value === 'string' || typeof value === 'boolean') return true;
-	if (typeof value === 'number') return Number.isFinite(value);
+	if (typeof value === 'number') return Number.isFinite(value) && !Object.is(value, -0);
 	if (!isRecord(value) || path.includes(value)) return false;
 	const inside = [...path, value];
-	if (Array.isArray(value)) return value.every((item) => isJsonValue(item, inside));
+	if (Array.isArray(value)) {
+		// every 는 빈 칸을 건너뛰므로 자리마다 본다
+		for (let i = 0; i < value.length; i += 1) if (!(i in value) || !isJsonValue(value[i], inside)) return false;
+		return true;
+	}
 	const proto = Object.getPrototypeOf(value);
 	if (proto !== Object.prototype && proto !== null) return false;
 	return Object.values(value).every((item) => isJsonValue(item, inside));
@@ -156,7 +163,7 @@ function errorJson(rejection: Rejection): BakeErrorJson {
 		};
 	}
 	if (rejection instanceof UnsafeStyle) {
-		return { rule: 'unsafe-style', message: 'CSS 사용자 정의 속성의 값에 </style 이 있다. 가리면 값이 달라진다' };
+		return { rule: 'unsafe-style', message: `CSS 를 <style> 에 넣을 수 없다: ${rejection.detail.text}` };
 	}
 	if (rejection instanceof RequestInvalid) {
 		return { rule: 'request-invalid', message: `굽기 요청의 칸이 틀렸다: ${rejection.fields.map((f) => f.name).join(', ')}` };

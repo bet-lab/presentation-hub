@@ -9,13 +9,26 @@ import {
 	UnsafeTemplate
 } from './bake.model.ts';
 import { InvalidValue, MediaHash, MediaType } from './bake.values.ts';
-import { bakedMediaJson, phDataJson } from './html.wire.ts';
+import { bakedMediaJson, phDataJson, rejectedJson, type BakeJson } from './html.wire.ts';
 import { cssForStyle, htmlDocument, jsForScript, jsonForScript } from './inline-code.server.ts';
 
 // 구운 HTML 에 넣는 글 가리기(Review Focus 4). 가린 글에 요소를 일찍 닫는 글이 남지 않고, 그 언어 안에서 값이 같은지 본다.
 // JS 의 값은 실제로 돌려 견준다. 시험의 코드는 모듈로도 스크립트로도 같은 값이 되게 쓴다.
 
 const DANGER = /<\/script|<!--/i;
+
+const NUL = String.fromCharCode(0);
+const HIGH = String.fromCharCode(0xd800);
+const LOW = String.fromCharCode(0xdc00);
+
+/** 거절. 가린 글이 나오면 시험이 실패한다 */
+const rejectionOf = <T>(out: string | T): T => {
+	if (typeof out === 'string') throw new Error(`거절하지 않고 가렸다: ${JSON.stringify(out)}`);
+	return out;
+};
+
+/** 거절을 옮긴 응답의 첫 말 */
+const firstMessage = (json: BakeJson): string => (json.ok ? '' : (json.errors[0]?.message ?? ''));
 
 /** 가린 JS. 가리지 못하면 시험이 실패한다 */
 const hidden = (code: string): string => {
@@ -203,6 +216,32 @@ describe('jsForScript', () => {
 		}
 		expect(jsForScript('export const a = await Promise.resolve(1);')).toBe('export const a = await Promise.resolve(1);');
 	});
+
+	it('가린 JS 에 날것 U+0000 이나 짝 없는 서로게이트가 남으면 unsafe-script 이고, 이스케이프로 적으라고 알린다', () => {
+		// HTML 파서는 script 안의 U+0000 을 U+FFFD 로, UTF-8 쓰기는 짝 없는 서로게이트를 U+FFFD 로 바꾼다
+		const cases = [
+			// S10: 가릴 것이 있는 문자열 옆의 날것 U+0000
+			`globalThis.p = ["a${NUL}b</script>".length, "c${NUL}d".charCodeAt(1)];`,
+			// S10b: 가릴 것이 없는 템플릿과 문자열의 날것 U+0000
+			`globalThis.p = [\`x${NUL}y\`.charCodeAt(1), "p${NUL}q".charCodeAt(1)];`,
+			// S11: 날것 상위 서로게이트 하나, 날것 하위 서로게이트 하나
+			`globalThis.p = "${HIGH}".charCodeAt(0);`,
+			`globalThis.p = "${LOW}x".charCodeAt(0);`,
+			// 주석과 정규식 안
+			`// ${NUL}\nglobalThis.p = 1;`,
+			`globalThis.p = /${HIGH}/.source;`
+		];
+		for (const code of cases) {
+			const out = jsForScript(code);
+			expect(out, JSON.stringify(code)).toBeInstanceOf(UnsafeScript);
+			expect(firstMessage(rejectedJson([rejectionOf(out)]))).toMatch(/U\+0000.*\\u0000/);
+		}
+		// 가릴 것이 있어 다시 쓴 문자열은 이스케이프로 적히므로 받는다(S11b). 짝이 맞는 서로게이트도 받는다
+		const rewritten = `["a${NUL}b</script>", "${HIGH}</script>", "😀"]`;
+		const out = hidden(rewritten);
+		expect(out).not.toContain(NUL);
+		expect(run(out)).toEqual(run(rewritten));
+	});
 });
 
 describe('cssForStyle', () => {
@@ -217,6 +256,72 @@ describe('cssForStyle', () => {
 		expect(cssForStyle(':root { --x: </style><b>; }')).toBeInstanceOf(UnsafeStyle);
 		expect(cssForStyle('.a { color: red; --label: "</StYlE>"; }')).toBeInstanceOf(UnsafeStyle);
 		expect(cssForStyle('@media (min-width: 1px) { .a { --x: { </style> } } }')).toBeInstanceOf(UnsafeStyle);
+	});
+
+	it('일반 속성과 선택자의 문자열, 주석, 따옴표 없는 url() 안의 </style 만 가린다', () => {
+		const cases: [string, string][] = [
+			['.a{content:"</style>"} .b{content:\'</STYLE >\'}', '.a{content:"<\\/style>"} .b{content:\'<\\/STYLE >\'}'],
+			['/* </style> */ .a{color:red /* </Style */}', '/* <\\/style> */ .a{color:red /* <\\/Style */}'],
+			['.a{background:url(</style>.png) no-repeat} .b{background:URL( </style> )}', '.a{background:url(<\\/style>.png) no-repeat} .b{background:URL( <\\/style> )}'],
+			['.a{background:url("</style>.png")}', '.a{background:url("<\\/style>.png")}'],
+			['@import "</style>.css";\n.a{color:red}', '@import "<\\/style>.css";\n.a{color:red}'],
+			['[title="</style>"]{color:red} .a::after{content:"\\</style>"}', '[title="<\\/style>"]{color:red} .a::after{content:"\\<\\/style>"}'],
+			['@font-face{font-family:x;src:url("</style>")}', '@font-face{font-family:x;src:url("<\\/style>")}'],
+			['@media screen{.a{grid-template-areas:"</style>"; font-family:"</style>", serif}}', '@media screen{.a{grid-template-areas:"<\\/style>"; font-family:"<\\/style>", serif}}'],
+			['.a{ &:hover{ content:"</style>" } }', '.a{ &:hover{ content:"<\\/style>" } }']
+		];
+		for (const [css, expected] of cases) expect(cssForStyle(css), css).toBe(expected);
+	});
+
+	it('</style 이 문자열·주석·url() 밖에 있거나, 브라우저가 쓴 글 그대로 두는 자리에 있으면 unsafe-style 이다', () => {
+		const cases = [
+			// K09, K10: 이스케이프로 쓴 사용자 정의 속성 이름
+			':root{\\2d\\2d x: </style>} .k9::after{content:var(--x)}',
+			':root{\\-\\-y: a</style>b}',
+			// K11, K12, K20: @property, @container style(), @supports
+			'@property --z { syntax: "*"; inherits: false; initial-value: </style>; }',
+			'@container style(--q: </style>) { .a { color: red } }',
+			'@supports (--x: </style>) { .a{color:red} }',
+			// K21: 이스케이프한 선택자. 가리면 버려지던 규칙이 살아난다
+			'.\\</style{color:red} .x{content:"</style"}',
+			// 브라우저(Chrome)가 쓴 글을 그대로 두는 자리의 문자열, 주석, url(): 가리면 CSSOM 의 글이 달라진다
+			':root{--x:"</style>"}',
+			':root{--x: a /* </style> */ b}',
+			':root{--x: url(</style>.png)}',
+			'.a{ &:hover{ --x: "</style>" } }',
+			'.a{content: var(--q, "</style>")}',
+			'.a{content: env(x, "</style>")}',
+			'@supports (content: "</style>") { .a{color:red} }',
+			'@container style(--q: "</style>") { .a{color:red} }',
+			'@property --z { syntax: "*"; inherits: false; initial-value: "</style>"; }'
+		];
+		for (const css of cases) expect(cssForStyle(css), css).toBeInstanceOf(UnsafeStyle);
+	});
+
+	it('unsafe-style 의 말은 까닭을 적는다: 읽지 못한 CSS(K16)와 문자열·주석·url() 밖의 </style', () => {
+		const message = (css: string): string => firstMessage(rejectedJson([rejectionOf(cssForStyle(css))]));
+		// K16: 문자열은 닫혔고 블록이 닫히지 않았다. 사용자 정의 속성 탓으로 적지 않는다
+		const unclosed = message('a{content:"</style>"');
+		expect(unclosed).toMatch(/CSS 를 읽지 못했다/);
+		expect(unclosed).toContain('Unclosed block');
+		expect(unclosed).not.toContain('사용자 정의 속성');
+		// 닫히지 않은 문자열·주석·url(, 짝 없는 } 도 읽지 못한 CSS 다. 가릴 것이 없어도 넣지 않는다
+		expect(message('a{content:"</style>')).toContain('Unclosed string');
+		expect(message('a{content:"x')).toContain('Unclosed string');
+		expect(message('a{color:red} /* x')).toContain('Unclosed comment');
+		expect(message('a{background:url(x.png}')).toContain('Unclosed bracket');
+		expect(message('a{color:red}}')).toContain('Unexpected }');
+		expect(message(':root{--x: </style>}')).toMatch(/문자열.*밖에 있다.*문자열 안으로 옮긴다/);
+		expect(message(':root{--x: "</style>"}')).toMatch(/쓴 글 그대로/);
+	});
+
+	it('CSS 에 날것 U+0000 이나 짝 없는 서로게이트가 있으면 unsafe-style 이고, 이스케이프로 적으라고 알린다', () => {
+		for (const css of [`.a{content:"x${NUL}y"}`, `.a{content:"${HIGH}"}`, `/* ${LOW} */ .a{color:red}`]) {
+			const out = cssForStyle(css);
+			expect(out, JSON.stringify(css)).toBeInstanceOf(UnsafeStyle);
+			expect(firstMessage(rejectedJson([rejectionOf(out)]))).toMatch(/U\+0000.*\\fffd/);
+		}
+		expect(cssForStyle('.a{content:"😀"}')).toBe('.a{content:"😀"}');
 	});
 });
 

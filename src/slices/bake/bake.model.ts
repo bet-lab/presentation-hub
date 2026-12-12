@@ -152,9 +152,13 @@ export class UnsafeTemplate {
 	declare private readonly nominal: void;
 }
 
-/** CSS 사용자 정의 속성의 값에 </style 이 있다. 가리면 값의 글자가 달라진다 */
+/**
+ * CSS 를 <style> 에 넣을 수 없다. 토큰으로 나누지 못했거나, 가릴 수 없는 자리에 </style 이 있거나,
+ * 날것 U+0000·짝 없는 서로게이트가 있다. detail 이 그 까닭이다
+ */
 export class UnsafeStyle {
 	declare private readonly nominal: void;
+	constructor(readonly detail: Detail) {}
 }
 
 /** 굽기 요청의 칸이 틀렸다 */
