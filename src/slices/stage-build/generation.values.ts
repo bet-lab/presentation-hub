@@ -198,7 +198,7 @@ export class ImportSpec {
 	}
 }
 
-/** 장면 뿌리 기준의 파일 경로(오류를 알릴 때 쓴다) */
+/** 금지한 API 를 쓴 파일. 오류 응답에서는 콘텐츠나 허브 뿌리 기준으로 보인다. */
 export class SourcePath {
 	declare private readonly nominal: void;
 	private constructor(readonly text: string) {}

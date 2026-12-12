@@ -2,7 +2,7 @@ import { once } from 'node:events';
 import { createInterface } from 'node:readline';
 import { runJsonChild } from '../../platform/child-json.server.ts';
 import { buildGeneration } from './builder.server.ts';
-import { invalidRequestJson, readBuildJson, readBuildRequest, type BuildJson, type BuildRequestJson } from './generation.wire.ts';
+import { buildMessage, invalidRequestJson, readBuildJson, readBuildRequest, type BuildJson, type BuildRequestJson } from './generation.wire.ts';
 import type { ListScenes } from './ports.ts';
 
 // 빌드는 서버가 띄운 따로 된 프로세스에서 돈다. 컴파일이 실패하거나 멈춰도 서버는 계속 돈다(설계 5.2절).
@@ -27,8 +27,11 @@ export async function runBuilderProcess(
 		input: req,
 		timeoutMs: o.timeoutMs
 	});
-	if (!result.ok) return failed(`빌더 프로세스가 답하지 못했다: ${result.message}`);
-	return readBuildJson(result.value) ?? failed('빌더 프로세스의 답을 읽을 수 없다');
+	if (!result.ok) return failed(buildMessage(`빌더 프로세스가 답하지 못했다: ${result.message}`, req));
+	const reply = readBuildJson(result.value);
+	if (reply === null) return failed('빌더 프로세스의 답을 읽을 수 없다');
+	if (reply.ok) return reply;
+	return { ok: false, errors: reply.errors.map((e) => ({ ...e, message: buildMessage(e.message, req) })) };
 }
 
 // 요청은 줄바꿈이나 입력의 끝으로 끝나는 한 줄이다
@@ -79,7 +82,8 @@ export async function builderMain(
 		reply = await buildGeneration(req, listScenes);
 	} catch (error) {
 		// 결함이나 인프라 장애. 부른 쪽이 기다리지 않게 답은 쓴다
-		reply = failed(`빌드가 예기치 않게 멈췄다: ${error instanceof Error ? (error.stack ?? error.message) : String(error)}`);
+		console.error(error);
+		reply = failed('빌드가 예기치 않게 멈췄다. 빌더의 오류 기록을 확인한다.');
 	}
 	await writeLine(stdout, reply);
 }

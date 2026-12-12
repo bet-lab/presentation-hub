@@ -1,7 +1,7 @@
 /**
  * Vite 8.4.2 의 node_modules/vite/dist/node/chunks/node.js 에서 cssUrlRE, cssImageSetRE,
  * imageCandidateRegex 와 parseSrcset 을 따른다. 대소문자도 함께 본다.
- * 문자열 안과 연산자 뒤도 Vite 가 바꾸므로 원문 전체와 PostCSS 가 정리한 선언 값 모두에서 찾는다.
+ * 문자열 안과 연산자 뒤도 Vite 가 바꾸므로 PostCSS 선언 값 하나를 통째로 본다.
  */
 const CSS_URL = /(?<!@import\s+)(?<=^|[^\w\-\u0080-\uffff])url\((\s*('[^']+'|"[^"]+")\s*|(?:\\.|[^'")\\])+)\)/gi;
 const IMAGE_SET = /(?<=image-set\()((?:[\w-]{1,256}\([^)]*\)|[^)])*)(?=\))/gi;
@@ -24,12 +24,29 @@ function imageSetRefs(value: string, refs: Set<string>): void {
 	}
 }
 
-/** url() 과 접두사에 관계없이 image-set() 이 참조한 주소를 찾는다. */
-export function valueRefs(value: string): string[] {
+/**
+ * Vite 8.4.2 assetToDataURL 의 텍스트 분기(svgToDataURL). 나머지는 모두 base64 다.
+ * 공백과 따옴표 등이 바뀐 뒤의 글을 써야 image-set 의 선택지와 CSS 주소가 Vite 와 일치한다.
+ */
+export function inlineSvgText(content: string): string | null {
+	if (content.includes('<text') || content.includes('<foreignObject') || /"[^"']*'[^"]*"|'[^'"]*"[^']*'/.test(content)) return null;
+	return 'data:image/svg+xml,' + content.trim().replace(/>\s+</g, '><').replaceAll('"', "'")
+		.replaceAll('%', '%25').replaceAll('#', '%23').replaceAll('<', '%3c').replaceAll('>', '%3e').replace(/\s+/g, '%20');
+}
+
+/** 선언 값의 url() 과 image-set() 을 찾는다. Vite 가 먼저 끼워 넣을 텍스트가 있으면 바뀐 값에서도 찾는다. */
+export function valueRefs(value: string, inline?: ReadonlyMap<string, string>): string[] {
 	const refs = new Set<string>();
-	const rewritten = value.replace(CSS_URL, (_match, raw: string) => {
-		refs.add(unquote(raw.trim()));
-		return 'url()';
+	const rewritten = value.replace(CSS_URL, (match, raw: string) => {
+		const ref = unquote(raw.trim());
+		refs.add(ref);
+		if (ref.startsWith('data:') || ref.startsWith('#')) return match;
+		const data = inline?.get(ref);
+		if (data === undefined) return 'url()';
+		// doUrlReplace 는 따옴표가 겹치거나 주소에 닫는 괄호가 있으면 큰따옴표로 감싼다.
+		const quote = raw.trim()[0];
+		const wrap = quote === "'" && !data.includes("'") ? "'" : '"';
+		return `url(${wrap}${data}${wrap})`;
 	});
 	// Vite 는 url() 을 먼저 바꾸고 image-set() 을 읽는다. 주소 안의 괄호가 다음 선택지를 가릴 수 있다.
 	imageSetRefs(value, refs);
@@ -37,18 +54,22 @@ export function valueRefs(value: string): string[] {
 	return [...refs];
 }
 
-// Vite 의 importCssRE 는 .css 로 끝나는 주소만 찾는다. postcss-import 는 패키지 이름과 확장자 없는 경로도 푼다.
-const IMPORT = /@import(?:\s|\/\*[\s\S]*?\*\/)*(?:url\(\s*)?('[^']+'|"[^"]+"|[^'"\s);]+)/gi;
-
-/** PostCSS 가 @import 를 없애기 전에 원문에서 불러올 파일을 찾는다. */
-export function importRefs(text: string): string[] {
-	return Array.from(text.matchAll(IMPORT), (match) => unquote(match[1] ?? ''));
+/** Vite 의 chunks/postcss-import.js parseStatements 처럼 주석과 문자열은 빼고 실제 규칙의 인자만 읽는다. */
+export async function importRefs(text: string): Promise<string[]> {
+	const { parse } = await import('postcss');
+	const refs: string[] = [];
+	parse(text).walkAtRules(/^import$/i, (rule) => {
+		const ref = importSource(rule.params);
+		if (ref !== null) refs.push(ref);
+	});
+	return refs;
 }
 
 /** @import 의 대상. 첫 문자열이나 url() 이다. 읽을 수 없으면 null */
 export function importSource(params: string): string | null {
-	if (!/^\s*(?:url\(|['"])/i.test(params)) return null;
-	return importRefs(`@import ${params}`)[0] ?? null;
+	const match = /^\s*(?:url\(\s*('[^']+'|"[^"]+"|[^'"\s);]+)|('[^']+'|"[^"]+"))/i.exec(params);
+	const ref = match?.[1] ?? match?.[2];
+	return ref === undefined ? null : unquote(ref);
 }
 
 /** CSS 모듈의 composes 값에서 from 뒤의 파일. from 이 없거나 from global 이면 null */

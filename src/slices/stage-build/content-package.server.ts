@@ -30,7 +30,7 @@ const isRecord = (value: unknown): value is Record<string, unknown> =>
 /** svelte 와 scene-kit 은 허브의 것 하나로 푼다. 내용 package.json 이 이 둘을 적으면 거절한다. */
 export async function checkContentPackage(contentRoot: string): Promise<(ContentDeclaresHubPackage | InstallFailed)[]> {
 	const bytes = await readOrNull(join(contentRoot, 'package.json'));
-	if (bytes === null) return [new InstallFailed(Detail.of(`내용 폴더에 package.json 이 없다: ${contentRoot}`))];
+	if (bytes === null) return [new InstallFailed(Detail.of('내용 폴더에 package.json 이 없다.'))];
 	let pkg: unknown;
 	try {
 		pkg = JSON.parse(bytes.toString('utf8'));
@@ -119,7 +119,7 @@ const install = (dir: string, log: (text: string) => void): Promise<{ code: numb
  */
 export async function ensureInstalled(contentRoot: string, log: (text: string) => void): Promise<InstallFailed | null> {
 	const pkg = await readOrNull(join(contentRoot, 'package.json'));
-	if (pkg === null) return new InstallFailed(Detail.of(`내용 폴더에 package.json 이 없다: ${contentRoot}`));
+	if (pkg === null) return new InstallFailed(Detail.of('내용 폴더에 package.json 이 없다.'));
 	const lock = await readOrNull(join(contentRoot, LOCKFILE));
 	const wanted = installHash(pkg, lock);
 	const mark = join(contentRoot, INSTALL_MARK);

@@ -24,7 +24,7 @@ import {
 	routeImport
 } from './import-rule.decide.ts';
 import { CODE_FILE, scanCodeFile, workerQuery } from './scene-source.server.ts';
-import { composesSource, importRefs, importSource, refCandidates, valueRefs } from './style-refs.server.ts';
+import { composesSource, importRefs, importSource, inlineSvgText, refCandidates, valueRefs } from './style-refs.server.ts';
 
 // 장면 코드와 CSS 가 부르는 파일의 실제 경로를 설계 7.2절의 규칙으로 판정한다.
 // 빌드 끝에는 장면 모듈과 별도 파일로 나가는 자산의 출처를 다시 본다.
@@ -41,6 +41,9 @@ const VITE_HELPERS = new Set([
 ]);
 // 패키지가 Node 내장 모듈을 부르면 Vite 가 빈 대리 모듈로 바꾼다. 디스크의 코드가 아니다
 const BROWSER_EXTERNAL = '__vite-browser-external';
+// Vite 8.4.2 dist/node/chunks/node.js assetImportMetaUrlPlugin 의 assetImportMetaUrlRE.
+// 첫 인자가 변수이면 Vite 도 파일을 읽지 않는다. 식이 들어간 템플릿은 glob 으로 바뀌므로 따로 거절한다.
+const ASSET_URL = /\bnew\s+URL\s*\(\s*('[^']+'|"[^"]+"|`[^`]+`)\s*,\s*import\.meta\.url\s*(?:,\s*)?\)/dg;
 
 export type SceneEntryJson = { id: string; dir: string; entry: 'svelte' | 'module' };
 /** 장면 뿌리와 그 의존성을 푸는 패키지 폴더, 그 설치 폴더(모두 실제 경로), 그 package.json 에 적은 패키지 */
@@ -65,6 +68,8 @@ type InlineLimit = (file: string, content: Buffer) => boolean | undefined;
 export type SceneGuard = {
 	/** 장면 진입 모듈, import 판정. 다른 플러그인보다 앞에 둔다 */
 	vite: Plugin;
+	/** Svelte·TypeScript 변환 뒤, vite:asset-import-meta-url 앞에서 모든 모듈의 파일 주소를 검사한다. */
+	urls: Plugin;
 	/** 묶은 결과의 확인. 다른 플러그인보다 뒤에 둔다 */
 	output: Plugin;
 	/** CSS 가 읽는 파일의 판정 */
@@ -139,8 +144,8 @@ const fsPath = (raw: string): FsPath | null => {
 	return parsed instanceof InvalidPath ? null : parsed;
 };
 
-/** Vite 8.4.2 dist/node/chunks/node.js 의 createCSSResolvers().css 와 cssPlugin 의 urlResolver 설정. */
-async function styleResolvers(environment: Environment) {
+/** Vite 8.4.2 의 createCSSResolvers().css, cssPlugin 과 assetImportMetaUrlPlugin 의 서로 다른 해석 조건. */
+async function fileResolvers(environment: Environment) {
 	const { createIdResolver, isCSSRequest } = await import('vite');
 	const config = environment.getTopLevelConfig();
 	const sheet = createIdResolver(config, {
@@ -152,10 +157,12 @@ async function styleResolvers(environment: Environment) {
 		noExternal: [/./]
 	});
 	const asset = createIdResolver(config, { extensions: [], tryIndex: false, preferRelative: true });
+	const url = createIdResolver(config, { extensions: [], mainFields: [], tryIndex: false, preferRelative: true });
 	return {
 		isCSSRequest,
 		sheet: (id: string, file: string) => sheet(environment, id, file),
-		asset: (id: string, file: string) => asset(environment, id, file)
+		asset: (id: string, file: string) => asset(environment, id, file),
+		url: (id: string, file: string) => url(environment, id, file)
 	};
 }
 
@@ -164,6 +171,14 @@ type Refused = HubInternalImport | ImportOutsideSceneRoot;
 
 const refused = (value: unknown): value is Refused =>
 	value instanceof HubInternalImport || value instanceof ImportOutsideSceneRoot;
+
+/** 해석이 끝난 경우 진단에는 상위 폴더를 거슬러 가는 원래 이름 대신 실제 도착지를 넘긴다. */
+const atTarget = (error: Refused, target: FsPath): Refused => {
+	const path = ImportSpec.of(target.text);
+	return error instanceof HubInternalImport
+		? new HubInternalImport(error.scene, path)
+		: new ImportOutsideSceneRoot(error.scene, path);
+};
 
 const rejectionText = (rejection: Refused | ForbiddenApi): string => {
 	if (rejection instanceof ForbiddenApi) {
@@ -259,7 +274,7 @@ export function sceneGuard(o: SceneGuardOptions): SceneGuard {
 		let found = scanned.get(real);
 		if (found === undefined) {
 			found = (async () => {
-				const rel = relative(importer.sceneRoot.text, real).split(sep).join('/');
+				const rel = relative(importer.packageDir.text, real).split(sep).join('/');
 				const result = await scanCodeFile(real, await readFile(real, 'utf8'));
 				// 읽지 못한 Svelte 파일은 컴파일러가 알린다
 				if ('unreadable' in result) return [];
@@ -287,12 +302,53 @@ export function sceneGuard(o: SceneGuardOptions): SceneGuard {
 		return root === null ? null : { kind: 'package', importer: new PackageImporter(scene, root.install) };
 	};
 
-	let css: Awaited<ReturnType<typeof styleResolvers>>;
+	let resolvers: Awaited<ReturnType<typeof fileResolvers>>;
 
-	/** CSS 처리 중의 거절을 빌더에 남기고 Vite 에 해당 빌드의 중단을 알린다. */
-	const failStyle = (rejection: Refused | CompileFailed): never => {
+	/** 해석을 거치지 않는 URL 이나 CSS 의 거절을 빌더에 남기고 해당 빌드를 멈춘다. */
+	const stopBuild = (rejection: Refused | CompileFailed | ForbiddenApi): never => {
 		o.rejected.push(rejection);
 		throw new Error(rejection instanceof CompileFailed ? rejection.detail.text : rejectionText(rejection));
+	};
+
+	// Vite 의 normalPlugins 는 Svelte·Oxc 뒤, workerImportMetaUrlPlugin 과 assetImportMetaUrlPlugin 앞이다.
+	// 이미 JS 로 변환된 코드에서 Vite 와 같은 stripLiteral 과 위치를 써서 주석·문자열 속 예문은 빼고 본다.
+	const urls: Plugin = {
+		name: 'presentation-hub:asset-urls',
+		async transform(code, id) {
+			if (!code.includes('import.meta.url') || !code.includes('URL')) return;
+			const { stripLiteral } = await import('strip-literal');
+			for (const match of stripLiteral(code).matchAll(ASSET_URL)) {
+				const range = match.indices?.[1];
+				if (range === undefined) throw new Error('자산 주소의 위치를 읽을 수 없다.');
+				if (/\/\*\s*@vite-ignore\s*\*\//.test(code.slice(match.index, range[0]))) continue;
+				const literal = code.slice(range[0], range[1]);
+				const ref = literal.slice(1, -1);
+				const file = fileOf(id);
+				const source = sceneFileOf(file);
+				if (source !== null) {
+					return stopBuild(new ForbiddenApi(source.importer.scene, SourcePath.of(file), ApiName.of('import.meta.url')));
+				}
+				const scene = sceneOfModule(id);
+				const outside = new ImportOutsideSceneRoot(scene, ImportSpec.of(file));
+				if (literal.startsWith('`') && literal.includes('${')) return stopBuild(outside);
+				if (/^\s*data:/i.test(ref)) continue;
+				if (!isAbsolute(file) || isAbsolute(ref) || /^[a-z][\w+.-]*:/i.test(ref)) return stopBuild(outside);
+				// 점으로 시작하면 Vite 는 tryFsResolve 를 쓴다. 파일이 명확하지 않으면 확장자나 index 를 추측하지 않는다.
+				const resolved = ref.startsWith('.') ? undefined : await resolvers.url(ref, id).catch(() => stopBuild(outside));
+				const real = realFile(fileOf(resolved ?? resolve(dirname(id), ref)));
+				const target = real === null ? null : fsPath(real);
+				if (target === null) return stopBuild(outside);
+				const root = installRootOf(file);
+				const spec = ImportSpec.of(target.text);
+				const result = root !== null
+					? judgeDependencyTarget(target, spec, new PackageImporter(scene, root.install), hub)
+					: isInside(playerRoot, file) && isInside(playerRoot, target.text)
+						? new Accepted()
+						: judgeUntracedFile(target, spec, scene, hub);
+				if (refused(result)) return stopBuild(result);
+				judged.add(target.text);
+			}
+		}
 	};
 
 	/**
@@ -309,40 +365,76 @@ export function sceneGuard(o: SceneGuardOptions): SceneGuard {
 		const spec = ImportSpec.of(ref);
 		const outside = new ImportOutsideSceneRoot(scene, spec);
 		if (ref === '' || ref.startsWith('data:') || ref.startsWith('#')) return [];
-		if (/^[a-zA-Z][\w+.-]*:/.test(ref) || ref.startsWith('/') || ref.startsWith('\\')) return failStyle(outside);
+		if (/^[a-zA-Z][\w+.-]*:/.test(ref) || ref.startsWith('/') || ref.startsWith('\\')) return stopBuild(outside);
 		const candidates = refCandidates(ref);
 		const files = new Set<string>();
 		for (const candidate of candidates) {
 			const path = resolve(dirname(cssFile), candidate);
 			const local = realFile(path) ?? (usage === 'sheet' ? realFile(`${path}.css`) : null);
 			const bare = ImportSpec.of(candidate);
-			const byName = local === null && bare.isBare();
+			// Vite 의 cssPlugin 은 ./ 가 없어도 먼저 상대 파일을 찾는다. url() 이 패키지로
+			// 풀리지도 않았다면 자산을 찾지 못한 것이지 패키지의 CSS 내보내기 오류가 아니다.
+			const resolved = await resolvers[usage](candidate, cssFile).catch(() => undefined);
+			const actual = resolved === undefined ? null : realFile(fileOf(resolved));
+			const byName = local === null && bare.isBare() && (usage === 'sheet' || actual !== null);
 			if (byName && from.kind === 'scene') {
 				const route = routeImport(bare, from.importer, hub);
-				if (refused(route)) return failStyle(route);
+				if (refused(route)) return stopBuild(route);
 			}
-			// Vite 와 같은 파일에서 출발해야 가까운 node_modules 나 exports 가 고른 실제 도착지도 검사한다.
-			const resolved = await css[usage](candidate, cssFile).catch(() => undefined);
-			const actual = resolved === undefined ? null : realFile(fileOf(resolved));
-			if (actual === null && byName) {
-				return failStyle(new CompileFailed(Detail.of(`패키지 ${candidate}의 CSS 내보내기 경로를 해석할 수 없다.`)));
+			if (actual === null && byName && usage === 'sheet') {
+				return stopBuild(new CompileFailed(Detail.of(`패키지 ${candidate}의 CSS 내보내기 경로를 해석할 수 없다.`)));
 			}
 			for (const real of new Set([local, actual])) {
 				if (real === null) continue;
 				const target = fsPath(real);
-				if (target === null) return failStyle(outside);
+				if (target === null) return stopBuild(outside);
 				const result = from.kind === 'package'
 					? judgeDependencyTarget(target, bare, from.importer, hub)
 					: byName
 						? judgePackageTarget(target, bare, from.importer, hub)
 						: judgeTarget(target, spec, from.importer, hub);
-				if (refused(result)) return failStyle(result);
+				if (refused(result)) return stopBuild(atTarget(result, target));
 				files.add(real);
 			}
 		}
-		if (files.size === 0) return failStyle(outside);
+		if (files.size === 0 && usage === 'asset') {
+			return stopBuild(new CompileFailed(Detail.of(`${cssFile}에서 참조한 자산을 찾을 수 없다. ${ref}`)));
+		}
+		if (files.size === 0) return stopBuild(outside);
 		for (const file of files) judged.add(file);
 		return [...files];
+	};
+
+	/**
+	 * Vite 8.4.2 UrlRewritePostcssPlugin 은 url() 변환 결과에서 다시 image-set() 을 읽는다.
+	 * 그때 보이는 SVG 본문도 같은 CSS 파일 기준으로 검사한다. 새로 찾은 SVG 는 검사할 값에
+	 * 추가하고 같은 주소는 한 번만 풀어 순환을 끊는다. 이 과정에서 원래 선언은 고치지 않는다.
+	 */
+	const checkValues = async (values: Set<string>, cssFile: string, from: StyleFrom): Promise<void> => {
+		const checked = new Set<string>();
+		const inline = new Map<string, string>();
+		/** 주소마다 한 번만 검사하고, 텍스트로 들어갈 수 있는 SVG 는 다음 검사 대상에 더한다. */
+		const check = async (ref: string): Promise<void> => {
+			if (checked.has(ref)) return;
+			checked.add(ref);
+			for (const file of await checkStyleRef(ref, cssFile, from, 'asset')) {
+				if (!file.endsWith('.svg')) continue;
+				// ?inline 은 크기 한도를 건너뛴다. 크기로 대상에서 빼지 않는다.
+				const svg = await readFile(file, 'utf8');
+				const data = inlineSvgText(svg);
+				if (data === null) continue;
+				inline.set(ref, data);
+				// url(#id) 같은 문서 조각은 원문에서 판별하고 image-set 은 인코딩 뒤의 선택지도 본다.
+				values.add(svg);
+				if (data.includes('image-set(')) values.add(data);
+			}
+		};
+		for (const value of values) {
+			for (const ref of valueRefs(value)) await check(ref);
+			if (inline.size && value.includes('image-set(')) {
+				for (const ref of valueRefs(value, inline)) await check(ref);
+			}
+		}
 	};
 
 	/**
@@ -350,7 +442,7 @@ export function sceneGuard(o: SceneGuardOptions): SceneGuard {
 	 * 해석해 선언한 패키지의 CSS 내보내기 오류와 장면 경계 위반을 구분한다.
 	 */
 	const checkImports = async (file: string, text: string, from: StyleFrom, seen: Set<string>): Promise<void> => {
-		for (const ref of importRefs(text)) {
+		for (const ref of await importRefs(text)) {
 			for (const target of await checkStyleRef(ref, file, from, 'sheet')) {
 				if (seen.has(target)) continue;
 				seen.add(target);
@@ -366,11 +458,11 @@ export function sceneGuard(o: SceneGuardOptions): SceneGuard {
 
 		async buildStart() {
 			moduleInfo = (id) => this.getModuleInfo(id);
-			css = await styleResolvers(this.environment);
+			resolvers = await fileResolvers(this.environment);
 		},
 
 		async transform(code, id) {
-			if (!css.isCSSRequest(id) || !/@import/i.test(code)) return;
+			if (!resolvers.isCSSRequest(id) || !/@import/i.test(code)) return;
 			const file = fileOf(id);
 			const from = styleFrom(file, sceneOfModule(id));
 			if (from !== null) await checkImports(file, code, from, new Set([file]));
@@ -388,7 +480,7 @@ export function sceneGuard(o: SceneGuardOptions): SceneGuard {
 				const file = fileOf(source);
 				const from = sceneFileOf(file)?.importer;
 				const scene = from?.scene ?? sceneOfModule(source);
-				const base = from?.sceneRoot.text ?? installRootOf(file)?.installDir;
+				const base = from?.packageDir.text ?? installRootOf(file)?.packageDir.text;
 				const shown = base === undefined ? basename(file) : relative(base, file);
 				return reject(new ForbiddenApi(scene, SourcePath.of(shown), ApiName.of(worker)));
 			}
@@ -424,7 +516,7 @@ export function sceneGuard(o: SceneGuardOptions): SceneGuard {
 				if (target === null) return reject(new ImportOutsideSceneRoot(from.scene, spec));
 				const result =
 					route instanceof ResolveFrom ? judgePackageTarget(target, spec, from, hub) : judgeTarget(target, spec, from, hub);
-				if (refused(result)) return reject(result);
+				if (refused(result)) return reject(atTarget(result, target));
 				judged.add(target.text);
 				reachedBy.set(resolved.id, from.scene);
 				return resolved;
@@ -445,7 +537,7 @@ export function sceneGuard(o: SceneGuardOptions): SceneGuard {
 			const target = targetOf(resolved.id, resolved.external);
 			if (target === null) return reject(new ImportOutsideSceneRoot(owner.scene, spec));
 			const result = judgeDependencyTarget(target, spec, owner, hub);
-			if (refused(result)) return reject(result);
+			if (refused(result)) return reject(atTarget(result, target));
 			judged.add(target.text);
 			reachedBy.set(resolved.id, owner.scene);
 			return resolved;
@@ -467,7 +559,7 @@ export function sceneGuard(o: SceneGuardOptions): SceneGuard {
 				return this.error(rejectionText(rejection));
 			};
 			const target = found.real === null ? null : fsPath(found.real);
-			const asSpec = ImportSpec.of(relative(found.importer.sceneRoot.text, file).split(sep).join('/'));
+			const asSpec = ImportSpec.of(relative(found.importer.packageDir.text, file).split(sep).join('/'));
 			if (target === null || target.isSkippedBelow(found.importer.sceneRoot)) {
 				return reject(new ImportOutsideSceneRoot(found.importer.scene, asSpec));
 			}
@@ -557,10 +649,7 @@ export function sceneGuard(o: SceneGuardOptions): SceneGuard {
 				if (item.originalFileNames.length === 0) failures.push(new ImportOutsideSceneRoot(scene, ImportSpec.of(item.fileName)));
 				for (const name of item.originalFileNames) {
 					const real = realOrNull(resolve(playerRoot, name));
-					// 장면 뿌리 안이면 그 뿌리 기준으로 보인다. originalFileNames 는 플레이어 폴더 기준이라 읽기 어렵다
-					const inScene = real === null ? null : sceneFileOf(real);
-					const shown =
-						real === null ? name : inScene === null ? real : relative(inScene.importer.sceneRoot.text, real).split(sep).join('/');
+					const shown = real ?? name;
 					const result =
 						real === null ? new ImportOutsideSceneRoot(scene, ImportSpec.of(shown)) : judgeUntraced(real, shown, scene);
 					if (refused(result)) failures.push(result);
@@ -590,30 +679,32 @@ export function sceneGuard(o: SceneGuardOptions): SceneGuard {
 			const originReal = realOrNull(originFile);
 			if (originReal !== null) sheetFiles.add(originReal);
 
-			// Vite 의 URL 변환 플러그인이 바로 다음에 읽을 선언이다. 모듈 처리로 원문과 달라진 값도 포함한다.
-			const finalRefs = new Map<string, Set<string>>();
+			// Vite 8.4.2 chunks/node.js 의 UrlRewritePostcssPlugin.OnceExit 도 walkDecls 로 선언 값만 본다.
+			const finalValues = new Map<string, Set<string>>();
 			root.walkDecls((decl) => {
 				const file = fileOf(decl.source?.input.file ?? origin);
-				const refs = finalRefs.get(file) ?? new Set<string>();
-				for (const ref of valueRefs(decl.value)) refs.add(ref);
-				finalRefs.set(file, refs);
+				const values = finalValues.get(file) ?? new Set<string>();
+				values.add(decl.value);
+				finalValues.set(file, values);
 			});
 
 			/** CSS 원문과 PostCSS 가 정리한 값 양쪽을 본다. 각 참조는 그 글을 적은 파일 기준으로 푼다. */
 			const audit = async (cssFile: string, text: string, from: StyleFrom): Promise<void> => {
 				const sheet = helpers.parse(text, { from: cssFile });
-				const assets = new Set([...valueRefs(text), ...(finalRefs.get(cssFile) ?? [])]);
+				const values = new Set(finalValues.get(cssFile));
 				const imports = new Set<string>();
 				sheet.walkAtRules(/^import$/i, (rule) => {
 					const source = importSource(rule.params);
-					if (source === null) return failStyle(new ImportOutsideSceneRoot(scene, ImportSpec.of(rule.params)));
+					if (source === null) return stopBuild(new ImportOutsideSceneRoot(scene, ImportSpec.of(rule.params)));
 					imports.add(source);
 				});
-				sheet.walkDecls(/^compose(?:s|-with)$/i, (decl) => {
+				sheet.walkDecls((decl) => {
+					values.add(decl.value);
+					if (!/^compose(?:s|-with)$/i.test(decl.prop)) return;
 					const source = composesSource(decl.value);
 					if (source !== null) imports.add(source);
 				});
-				for (const ref of assets) await checkStyleRef(ref, cssFile, from, 'asset');
+				await checkValues(values, cssFile, from);
 				for (const ref of imports) {
 					for (const file of await checkStyleRef(ref, cssFile, from, 'sheet')) {
 						if (sheetFiles.has(file)) continue;
@@ -630,7 +721,7 @@ export function sceneGuard(o: SceneGuardOptions): SceneGuard {
 				const real = realOrNull(fileOf(file));
 				if (real !== null && sheetFiles.has(real)) return;
 				const result = real === null ? new ImportOutsideSceneRoot(scene, ImportSpec.of(file)) : judgeUntraced(real, file, scene);
-				if (refused(result)) failStyle(result);
+				if (refused(result)) stopBuild(result);
 			};
 			for (const message of helpers.result.messages) {
 				const file: unknown = message['file'];
@@ -641,7 +732,7 @@ export function sceneGuard(o: SceneGuardOptions): SceneGuard {
 				if (file !== undefined) traced(file);
 			});
 			// 끌어넣지 않고 남은 @import 는 실행 중에 바깥 스타일시트를 부른다(설계 10.1절)
-			root.walkAtRules(/^import$/i, (rule) => failStyle(new ImportOutsideSceneRoot(scene, ImportSpec.of(rule.params))));
+			root.walkAtRules(/^import$/i, (rule) => stopBuild(new ImportOutsideSceneRoot(scene, ImportSpec.of(rule.params))));
 		}
 	};
 
@@ -651,5 +742,5 @@ export function sceneGuard(o: SceneGuardOptions): SceneGuard {
 		return real !== null && !refused(judgeUntraced(real, file, SceneName.of(''))) ? undefined : false;
 	};
 
-	return { vite, output, postcss, inlineLimit };
+	return { vite, urls, output, postcss, inlineLimit };
 }

@@ -490,12 +490,12 @@ export async function findForbiddenApis(roots: string[]): Promise<{ rejections: 
 		for (const rel of await sceneCodeFiles(root)) {
 			const scanned = await scanCodeFile(rel, await readFile(join(root, rel), 'utf8'));
 			if ('unreadable' in scanned) {
-				unreadable.push(`${rel}: ${scanned.unreadable}`);
+				unreadable.push(`${join(root, rel)}: ${scanned.unreadable}`);
 				continue;
 			}
 			const scene = rel.split('/')[0] ?? rel;
 			for (const api of scanned.apis) {
-				rejections.push(new ForbiddenApi(SceneName.of(scene), SourcePath.of(rel), ApiName.of(api)));
+				rejections.push(new ForbiddenApi(SceneName.of(scene), SourcePath.of(join(root, rel)), ApiName.of(api)));
 			}
 		}
 	}

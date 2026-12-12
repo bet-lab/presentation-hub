@@ -17,6 +17,8 @@
 	"dependencies": {
 		"@presentation-hub/scene-kit": "workspace:*",
 		"@sveltejs/vite-plugin-svelte": "^7.3.3",
+		"postcss": "8.5.34",
+		"strip-literal": "4.0.0",
 		"svelte": "^5.60.2",
 		"typescript": "~6.0.3",
 		"valibot": "^1.6.0",

@@ -296,6 +296,7 @@ async function viteConfig(ctx: ViteContext, rejected: Rejection[]): Promise<Inli
 				dynamicCompileOptions: ({ filename }) =>
 					filename.split(/[/\\]/).includes('node_modules') ? undefined : { runes: true }
 			}),
+			guard.urls,
 			guard.output
 		]
 	};
@@ -444,13 +445,13 @@ export async function buildGeneration(
 	log: BuildLog = stderrLog
 ): Promise<BuildJson> {
 	const prepared = await prepare(req, listScenes, log);
-	if (prepared instanceof BuildRejected) return toBuildJson(prepared);
+	if (prepared instanceof BuildRejected) return toBuildJson(prepared, req);
 	const files = await readTrackedFiles(prepared.hubRoot, prepared.contentRoot);
 	const id = generationId(await hubVersion(prepared.hubRoot), files);
 	const dir = join(generationsDir(req.cacheDir), id);
 	const cached = await readManifest(dir);
-	if (cached !== null) return toBuildJson(built(id, dir, cached));
-	return toBuildJson(await writeGeneration(prepared, id, req.cacheDir, log));
+	if (cached !== null) return toBuildJson(built(id, dir, cached), req);
+	return toBuildJson(await writeGeneration(prepared, id, req.cacheDir, log), req);
 }
 
 export type SingleFileJson =
@@ -468,11 +469,11 @@ export async function buildSingleFile(
 	log: BuildLog = stderrLog
 ): Promise<SingleFileJson> {
 	const prepared = await prepare(req, listScenes, log);
-	if (prepared instanceof BuildRejected) return { ok: false, errors: rejectionsJson(prepared.rejections) };
+	if (prepared instanceof BuildRejected) return { ok: false, errors: rejectionsJson(prepared.rejections, req) };
 	const missing = req.sceneIds.filter((id) => !prepared.scenes.some((s) => s.id === id));
 	if (missing.length > 0) {
 		const unknown = missing.map((id) => new CatalogInvalid(Detail.of(`목록에 없는 장면이다: ${id}`)));
-		return { ok: false, errors: rejectionsJson(unknown) };
+		return { ok: false, errors: rejectionsJson(unknown, req) };
 	}
 	const vite = await import('vite');
 	const rejected: Rejection[] = [];
@@ -494,7 +495,7 @@ export async function buildSingleFile(
 		});
 	} catch (error) {
 		const why = rejected.length > 0 ? rejected : [new CompileFailed(Detail.of(errorText(error)))];
-		return { ok: false, errors: rejectionsJson(why) };
+		return { ok: false, errors: rejectionsJson(why, req) };
 	}
 	const outputs = Array.isArray(result) ? result : 'output' in result ? [result] : [];
 	let js = '';

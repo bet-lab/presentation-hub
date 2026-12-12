@@ -39,7 +39,7 @@ describe('CSS 값에서 파일 주소 찾기', () => {
 			}
 		}
 		expect(valueRefs('"url(./i.png?inline)"')).toContain('./i.png?inline');
-		expect(valueRefs("/* url('./a.svg') */ red")).toContain('./a.svg');
+		expect(valueRefs('"see url(x)"')).toEqual(['x']);
 	});
 
 	it('어떤 접두사든 image-set() 의 모든 선택지를 문자열 안에서도 찾는다', () => {
@@ -54,9 +54,23 @@ describe('CSS 값에서 파일 주소 찾기', () => {
 		expect(valueRefs(text)).toEqual(['./a(1).png', './b.png?inline']);
 	});
 
-	it('원문의 @import 에서 주석을 건너뛰고 패키지 이름과 경로를 찾는다', () => {
-		expect(importRefs(`@import /* theme */ 'styled'; @import url("styled/x.css") screen;`))
+	it('url() 을 데이터 주소로 바꾼 뒤 드러난 image-set 선택지도 읽는다', () => {
+		const value = "url('./i.svg'), image-set('./a.png' 1x)";
+		const inline = new Map([['./i.svg', 'data:image/svg+xml,%3cdesc%3eimage-set(./b.png?inline)%3c/desc%3e']]);
+		expect(valueRefs(value, inline)).toEqual(['./i.svg', './a.png', './b.png?inline']);
+	});
+
+	it('원문의 @import 에서 주석을 건너뛰고 패키지 이름과 경로를 찾는다', async () => {
+		expect(await importRefs(`@import /* theme */ 'styled'; @import url("styled/x.css") screen;`))
 			.toEqual(['styled', 'styled/x.css']);
+	});
+
+	it('주석이나 선언의 문자열에 쓴 @import 는 스타일시트를 읽지 않는다', async () => {
+		for (const name of ['old', '.lib/old', '../../old', 'theme one']) {
+			const text = `/* @import './${name}.css'; */ .p { content: "@import 'old.css'"; } `;
+			expect(await importRefs(text), name).toEqual([]);
+			expect(await importRefs(text + "@import './real.css';"), name).toEqual(['./real.css']);
+		}
 	});
 
 	it('@import 의 대상은 첫 문자열이나 url() 이다', () => {

@@ -1,9 +1,9 @@
 import { existsSync } from 'node:fs';
-import { mkdir, readdir, readFile, writeFile } from 'node:fs/promises';
-import { dirname, join } from 'node:path';
+import { mkdir, readdir, readFile, realpath, writeFile } from 'node:fs/promises';
+import { dirname, join, relative } from 'node:path';
 import { afterAll, describe, expect, it } from 'vitest';
 import { scanScenes } from '../../src/slices/scene-catalog/index.server.ts';
-import { buildGeneration, type BuildJson } from '../../src/slices/stage-build/index.server.ts';
+import { buildGeneration, buildSingleFile, type BuildJson } from '../../src/slices/stage-build/index.server.ts';
 import { HUB, listFiles, quietLog, tempDir } from '../helpers/build.ts';
 import { copyFixtureContent, install } from '../helpers/content.ts';
 
@@ -366,6 +366,122 @@ const filesWith = async (dir: string, mark: string): Promise<string[]> => {
 	return out;
 };
 
+/** 장면의 모듈과 스타일을 실제로 쓰는 굽기 진입점으로 같은 입력을 다시 묶는다. */
+const bake = async (contentRoot: string, cacheDir: string) => {
+	const entry = join(cacheDir, 'boot.js');
+	await writeFile(entry, 'export function boot(scenes) { globalThis.scenes = scenes; }');
+	return buildSingleFile({ hubRoot: HUB, contentRoot, cacheDir, entry, sceneIds: [BAD] }, scanScenes, quietLog);
+};
+
+describe('패키지와 SVG 에서 참조한 파일', () => {
+	it.each(['.lib', 'outside'] as const)('패키지의 new URL 이 %s 파일을 끼워 넣으면 세대와 굽기 모두 거절한다', async (where) => {
+		const root = await content();
+		await addDeclaredPackage(root, 'assetpkg', { 'index.js': 'export const u = "";' });
+		await addScene(root, "import { u } from 'assetpkg';", '<p>{u}</p>');
+		const first = await build(root);
+		expect(first.result.ok).toBe(true);
+		const pkg = await realpath(join(root, 'node_modules/assetpkg'));
+		const target = where === '.lib' ? join(root, S('.lib/i.svg')) : join(first.cacheDir, 'outside.svg');
+		await mkdir(dirname(target), { recursive: true });
+		await writeFile(target, svg(MARK));
+		const ref = relative(pkg, target).split('\\').join('/');
+		await writeFile(join(pkg, 'index.js'), `export const u = new URL('${ref}?inline', import.meta.url).href;`);
+		const { result, cacheDir } = await build(root);
+		for (const output of [result, await bake(root, cacheDir)]) {
+			expect(output.ok).toBe(false);
+			if (output.ok) continue;
+			expect(output.errors).toContainEqual(expect.objectContaining({ scene: BAD, rule: 'import-outside-scene-root' }));
+			expect(output.errors[0]?.message).not.toContain(first.cacheDir);
+		}
+		expect(await readdir(join(cacheDir, 'generations'))).toEqual([]);
+	});
+
+	it('패키지에서 경로가 정해지지 않은 URL 템플릿은 거절한다', async () => {
+		const root = await content();
+		await addDeclaredPackage(root, 'assetpkg', {
+			'index.js': 'export const u = name => new URL(`./img/${name}.svg`, import.meta.url);',
+			'img/a.svg': svg(MARK)
+		});
+		await addScene(root, "import { u } from 'assetpkg';", '<p>{u("a").href}</p>');
+		const { result } = await build(root);
+		expect(result).toMatchObject({ ok: false, errors: [{ scene: BAD, rule: 'import-outside-scene-root' }] });
+	});
+
+	it('굽기에서도 패키지 CSS 의 상대 SVG 와 format() 이 붙은 글꼴은 데이터 주소로 남는다', async () => {
+		const root = await content();
+		await addDeclaredPackage(root, 'styled', {
+			'x.css': `@font-face { font-family: Test; src: url(fonts/f.woff2) format("woff2"); }
+				.x { font-family: Test; background: url(images/i.svg?inline), image-set('./a.png' 1x); }`,
+			'images/i.svg': svg(MARK),
+			'fonts/f.woff2': 'font-bytes',
+			'a.png': 'PNG'
+		});
+		await withMainCss(root, "@import 'styled/x.css';");
+		const { result, cacheDir } = await build(root);
+		if (!result.ok) throw new Error(JSON.stringify(result.errors));
+		const output = await bake(root, cacheDir);
+		if (!output.ok) throw new Error(JSON.stringify(output.errors));
+		expect(output.leftovers).toEqual([]);
+		expect(output.css).toContain(MARK);
+		expect(output.css).toContain(Buffer.from('font-bytes').toString('base64'));
+	});
+
+	it.each([
+		['./.lib/x.png', '?inline'],
+		['../../outside.png', '']
+	] as const)('SVG 안의 image-set 이 부른 %s 도 CSS 를 기준으로 세대와 굽기에서 거절한다', async (ref, query) => {
+		const root = await content();
+		await put(root, S(ref), bin(MARK));
+		await put(root, S('img/ok.svg'), `<svg><desc>image-set(${ref}?inline)</desc></svg>`);
+		await put(root, S('img/a.png'), 'PNG');
+		const css = `.p { background: url('./img/ok.svg${query}'), image-set('./img/a.png' 1x); }`;
+		if (query) await withMainCss(root, css);
+		else await addStyled(root, css);
+		const { result, cacheDir } = await build(root);
+		for (const output of [result, await bake(root, cacheDir)]) {
+			expect(output.ok).toBe(false);
+			if (output.ok) continue;
+			expect(output.errors).toContainEqual(expect.objectContaining({ scene: BAD, rule: 'import-outside-scene-root' }));
+			expect(output.errors[0]?.message).toContain(relative(root, join(root, S(ref))));
+		}
+		expect(await readdir(join(cacheDir, 'generations'))).toEqual([]);
+	});
+
+	it('패키지 CSS 에서 찾지 못한 상대 그림은 파일과 주소를 알리고 내보내기 오류로 보고하지 않는다', async () => {
+		const root = await content();
+		await addDeclaredPackage(root, 'styled', { 'x.css': '.x { background: url(images/missing.png); }' });
+		await withMainCss(root, "@import 'styled/x.css';");
+		const { result } = await build(root);
+		expect(result.ok).toBe(false);
+		if (result.ok) return;
+		const message = result.errors.map((e) => e.message).join('\n');
+		expect(message).toContain('images/missing.png');
+		expect(message).not.toMatch(/내보내기|export/);
+		expect(message).toContain('styled/x.css');
+		expect(message).not.toContain(root);
+	});
+
+	it('장면·허브·설치 오류의 메시지에는 절대 경로나 임시 폴더가 나오지 않는다', async () => {
+		const root = await content();
+		await put(root, S('.lib/y.css'), '.b { color: red; }');
+		await put(root, S('x.module.css'), ':import("./.lib/y.css") { i_b: b; } .a { color: red; }');
+		await addScene(root, "import s from './x.module.css';", '<p class={s.a}>x</p>');
+		const icss = await build(root);
+		await addScene(root, `import '${join(HUB, 'src/apps/player/main.ts')}';`);
+		const hub = await build(root);
+		const missing = await build(icss.cacheDir);
+		for (const [{ result }, expected] of [
+			[icss, S('.lib/y.css')], [hub, 'src/apps/player/main.ts'], [missing, 'package.json']
+		] as const) {
+			expect(result.ok).toBe(false);
+			if (result.ok) continue;
+			const messages = result.errors.map((e) => e.message).join('\n');
+			expect.soft(messages).toContain(expected);
+			for (const path of [root, HUB, icss.cacheDir, dirname(root)]) expect.soft(messages).not.toContain(path);
+		}
+	});
+});
+
 describe('장면이 파일을 부르는 모든 길', () => {
 	it.each(REJECTED.map((c) => [c.name, c.rule, c] as const))('%s → %s, 아무것도 내놓지 않는다', async (_name, rule, c) => {
 		const root = await content();
@@ -451,6 +567,36 @@ describe('장면이 파일을 부르는 모든 길', () => {
 	});
 
 	const LEGIT: [string, (root: string) => Promise<string[]>][] = [
+		[
+			'패키지 안에서 new URL 로 읽은 그림과 주석에만 적은 주소',
+			async (root) => {
+				await addDeclaredPackage(root, 'assetpkg', {
+					'index.js': `/* new URL('./old.svg', import.meta.url) */
+						export const u = new URL(\`./ok.svg?inline\`, import.meta.url,).href;`,
+					'ok.svg': svg(MARK)
+				});
+				await addScene(root, "import { u } from 'assetpkg';", '<p>{u}</p>');
+				return [MARK];
+			}
+		],
+		[
+			'주석 안에서만 지운 스타일시트와 그림을 가리키는 장면 CSS',
+			async (root) => {
+				await withMainCss(root, `/* @import './old.css'; */\n/* url(./.lib/old.png) */\n${css(MARK)}`);
+				return [MARK];
+			}
+		],
+		[
+			'주석 안의 url() 과 ./ 로 시작하지 않는 상대 그림이 있는 패키지 CSS',
+			async (root) => {
+				await addDeclaredPackage(root, 'styled', {
+					'x.css': '/* url(images/missing.png) */ .x { background: url(images/ok.svg); }',
+					'images/ok.svg': svg(MARK)
+				});
+				await withMainCss(root, "@import 'styled/x.css';");
+				return [MARK];
+			}
+		],
 		[
 			'변수가 있는 동적 import 의 장면 파일 두 개',
 			async (root) => {

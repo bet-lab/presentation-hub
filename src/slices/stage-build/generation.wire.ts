@@ -136,15 +136,38 @@ const errorJson = (rejection: Rejection): BuildErrorJson => {
 	return unreachable;
 };
 
-export function rejectionsJson(rejections: readonly Rejection[]): BuildErrorJson[] {
-	return rejections.map(errorJson);
+/**
+ * 화면으로 보낼 진단에는 두 프로젝트 안의 상대 경로만 남긴다. 예제 콘텐츠처럼 두 뿌리가 겹치면
+ * 긴 쪽부터 뗀다. 컴파일러·설치·자식 프로세스의 글에도 다른 절대 경로나 임시 폴더가 섞일 수 있다.
+ */
+export function buildMessage(text: string, req: BuildRequestJson): string {
+	const slash = (path: string): string => path.replaceAll('\\', '/');
+	const roots = [req.contentRoot, req.hubRoot].map((dir) => slash(dir).replace(/\/+$/, ''));
+	let message = slash(text).replaceAll('file://', '');
+	for (const root of roots.sort((a, b) => b.length - a.length)) {
+		if (root) message = message.replaceAll(root + '/', '').replaceAll(root, '.');
+	}
+	// Vite 는 작업 폴더 밖의 파일을 ../../… 로 쓰기도 한다. 외부 파일은 이름만 보인다.
+	return message.replace(/(?<![\w.@+-])(?:[A-Za-z]:)?(?:\/+|(?:\.\.\/)+)[^\s'"`()[\]<>]+/g, (path) => {
+		const leaf = path.slice(path.lastIndexOf('/') + 1);
+		return leaf.includes('.') && !leaf.startsWith('.tmp-') ? leaf : '(외부 경로)';
+	});
 }
 
-export function toBuildJson(outcome: BuildOutcome): BuildJson {
+/** 거절마다 원래 규칙과 장면은 보존하고 경로를 요청한 뿌리 기준으로 표시한다. */
+export function rejectionsJson(rejections: readonly Rejection[], req: BuildRequestJson): BuildErrorJson[] {
+	return rejections.map((rejection) => {
+		const error = errorJson(rejection);
+		return { ...error, message: buildMessage(error.message, req) };
+	});
+}
+
+/** 성공한 세대의 경로는 호출자가 쓰므로 그대로 반환하고, 거절의 진단만 화면용으로 바꾼다. */
+export function toBuildJson(outcome: BuildOutcome, req: BuildRequestJson): BuildJson {
 	if (outcome instanceof Built) {
 		return { ok: true, dir: outcome.generation.dir.text, manifest: outcome.generation.manifest.json };
 	}
-	if (outcome instanceof BuildRejected) return { ok: false, errors: rejectionsJson(outcome.rejections) };
+	if (outcome instanceof BuildRejected) return { ok: false, errors: rejectionsJson(outcome.rejections, req) };
 	const unreachable: never = outcome;
 	return unreachable;
 }
