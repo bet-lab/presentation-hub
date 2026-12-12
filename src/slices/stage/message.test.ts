@@ -217,6 +217,25 @@ function startFake(
 }
 
 describe('플레이어', () => {
+	it('장면 청크의 scene.id 가 load 의 장면과 다르면 mount 하지 않고 failed 로 답한다', async () => {
+		// 정적 검사는 defineScene 의 id 만 본다. 선언 뒤에 scene.id 를 바꾼 청크는 여기서 걸린다
+		const player = startFake({
+			[`${ORIGIN}${GEN}/scenes/a.js`]: { ...fakeScene('a'), scene: { id: 'other' } },
+			[`${ORIGIN}${GEN}/scenes/b.js`]: { ...fakeScene('b'), scene: null }
+		});
+		player.send(loadMessage(1, 'a', `${GEN}/scenes/a.js`));
+		await settle();
+		expect(player.root.textContent).toBe('');
+		expect(player.replies).toEqual([
+			{ type: 'failed', seq: 1, scene: 'a', message: '장면 청크의 scene.id(other)가 불러온 장면(a)과 다르다' }
+		]);
+		player.send(loadMessage(2, 'b', `${GEN}/scenes/b.js`));
+		await settle();
+		expect(player.replies.at(-1)).toEqual({
+			type: 'failed', seq: 2, scene: 'b', message: '장면 청크의 scene.id(없음)가 불러온 장면(b)과 다르다'
+		});
+	});
+
 	it('seq 가 작은 load 의 결과가 늦게 와도 화면에 올리지 않는다', async () => {
 		const slow = deferred<unknown>();
 		const player = startFake({
@@ -244,7 +263,8 @@ describe('플레이어', () => {
 		const log: string[] = [];
 		const player = startFake({
 			[`${ORIGIN}${GEN}/scenes/a.js`]: fakeScene('a', log),
-			[`${ORIGIN}/g/fedcba9876543210/scenes/a.js`]: fakeScene('a2', log)
+			// 같은 장면 a 의 새 세대 청크다. 그리는 글만 a2 로 구별한다
+			[`${ORIGIN}/g/fedcba9876543210/scenes/a.js`]: { ...fakeScene('a2', log), scene: { id: 'a' } }
 		});
 		player.send(loadMessage(1, 'a', `${GEN}/scenes/a.js`, { css: [`${GEN}/assets/a.css`] }));
 		await settle();
@@ -373,7 +393,7 @@ describe('플레이어', () => {
 		const errors = vi.spyOn(console, 'error').mockImplementation(() => {});
 		cleanup.push(() => errors.mockRestore());
 		const broken = {
-			scene: {},
+			scene: { id: 'a' },
 			configureMedia: () => {},
 			mount: (target: HTMLElement) => {
 				target.textContent = 'a';
@@ -476,7 +496,7 @@ describe('플레이어', () => {
 		// 장면 청크마다 scene-kit 사본이 따로 있어, 해석기도 그 청크의 것에 건다
 		let resolver: ((ref: string) => string) | null = null;
 		const scene = {
-			scene: {},
+			scene: { id: 'a' },
 			configureMedia: (next: (ref: string) => string) => {
 				resolver = next;
 			},

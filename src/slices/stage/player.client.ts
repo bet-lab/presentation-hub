@@ -6,6 +6,7 @@ import {
 	mountedJson,
 	readLoad,
 	readSceneModule,
+	sceneIdOfModule,
 	rejectionMessage,
 	sceneInputJson,
 	type PlayerReplyJson
@@ -115,6 +116,10 @@ export function createPlayer(o: PlayerOptions): { close(): void } {
 			const module = readSceneModule(await o.importChunk(load.scene.js.href));
 			if (!live(load)) return;
 			if (module === null) throw new Error('장면 청크가 mount 와 configureMedia 함수를 내보내지 않는다');
+			const id = sceneIdOfModule(module);
+			if (id !== load.scene.name.text) {
+				throw new Error(`장면 청크의 scene.id(${id ?? '없음'})가 불러온 장면(${load.scene.name.text})과 다르다`);
+			}
 			const attached = await attachStyles(load);
 			if (attached === null) return;
 			links = attached;
