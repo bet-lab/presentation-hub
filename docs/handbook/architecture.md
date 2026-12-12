@@ -90,7 +90,7 @@ src/
 
 스키마가 아닌 패키지(파서, 인코더 등)가 필요한 변환은 입출력 역할에 둔다. 테스트 도구 밖의 패키지나 Node 내장 모듈이 필요한 테스트는 슬라이스 밖(`tests/integration/`)에 둔다. 엔진 슬라이스에는 `.svelte` 파일과 `.svelte.ts` 파일을 두지 않고 `svelte`와 `svelte/*`를 import하지 않는다. `.svelte.ts`는 import 문이 없어도 컴파일하면 Svelte 런타임에 기대기 때문이다. 출처: [ADR-0021](../adr/0021-role-table-scope-and-browser-wiring.md) 「역할 표가 거는 범위」.
 
-`.values.ts`, `.model.ts`, `.decide.ts`가 순수 코어다. 파일 시스템, 네트워크, DOM, 시스템 시계에 접근하지 않으므로 브라우저나 파일 시스템 없이 단위 테스트로 검증한다. 배선 파일(`src/apps/**`, `src/routes/**`, SvelteKit이 자리를 정한 `src/hooks.server.ts` 등)은 슬라이스에서 공개 면(`index.ts`, `index.server.ts`)만 import하고, 분기·반복·예외 처리·클래스 선언을 두지 않는다. 다른 배선 파일과 패키지는 import할 수 있고, 서버에서만 도는 배선은 `platform`도 import할 수 있다. `index.ts`에서 서버 코드로 닿는 import 경로가 없고, 브라우저에 실리는 배선에서 `index.server.ts`나 `platform`으로 닿는 경로가 없다. 브라우저에 실리는 배선은 브라우저 번들의 진입점에서 닿는 배선이다. 진입점은 라우트의 page·layout·error 컴포넌트, `+page.ts`, `+layout.ts`, `src/hooks.client.ts`, `src/hooks.ts`, 매처 파일(기본 자리 `src/params`), `src/service-worker`, 따로 빌드하는 플레이어(`src/apps/player/**`)와 굽기에 넘기는 셸이다. 출처: [ADR-0021](../adr/0021-role-table-scope-and-browser-wiring.md) 「브라우저에 실리는 배선」, [ADR-0019](../adr/0019-structure-rule-details.md) 「공개 면 둘」, 「배선이 import할 수 있는 것」.
+`.values.ts`, `.model.ts`, `.decide.ts`가 순수 코어다. 파일 시스템, 네트워크, DOM, 시스템 시계에 접근하지 않으므로 브라우저나 파일 시스템 없이 단위 테스트로 검증한다. 배선 파일(`src/apps/**`, `src/routes/**`, SvelteKit이 자리를 정한 `src/hooks.server.ts` 등)은 슬라이스에서 공개 면(`index.ts`, `index.server.ts`)만 import하고, 분기·반복·예외 처리·클래스 선언을 두지 않는다. 다른 배선 파일, 패키지, SvelteKit이 내주는 모듈(`$app/*`)은 import할 수 있고, 서버에서만 도는 배선은 `platform`도 import할 수 있다. 라우트 파일은 `svelte-kit sync`가 라우트마다 만드는 `./$types`도 확장자 없이 import할 수 있다. 지금 쓰는 SvelteKit 3.5는 `$env/*` 모듈을 선언하지 않으며, 환경 값은 `$app/env/public`과 `$app/env/private`로 읽는다. `index.ts`에서 서버 코드로 닿는 import 경로가 없고, 브라우저에 실리는 배선에서 `index.server.ts`나 `platform`으로 닿는 경로가 없다. 브라우저에 실리는 배선은 브라우저 번들의 진입점에서 닿는 배선이다. 진입점은 라우트의 page·layout·error 컴포넌트, `+page.ts`, `+layout.ts`, `src/hooks.client.ts`, `src/hooks.ts`, 매처 파일(기본 자리 `src/params`), `src/service-worker`, 따로 빌드하는 플레이어(`src/apps/player/**`)와 굽기에 넘기는 셸이다. 출처: [ADR-0021](../adr/0021-role-table-scope-and-browser-wiring.md) 「브라우저에 실리는 배선」, [ADR-0019](../adr/0019-structure-rule-details.md) 「공개 면 둘」, 「배선이 import할 수 있는 것」.
 
 출처: [ADR-0007](../adr/0007-zero-import-slices-and-wiring.md) 「파일명」, 「아키텍처 테스트」.
 
@@ -344,7 +344,7 @@ platform ──> 배선을 import하지 않는다
 
 ## 1단계가 고정하는 구조
 
-1단계 골격은 아직 `main`에 없다. 초안인 PR #3은 이 문서와 다른 구조로 작성되어 머지하지 않으며, 그 코드는 참고 자료이며, 옮겨 쓸지 새로 쓸지는 구현하는 쪽이 정한다. 아래 구조는 1단계가 고정하는 채택한 목표다.
+1단계는 PR 셋으로 `main`에 들어온다. 지금 `main`에 있는 것은 첫 줄의 아키텍처 테스트(규칙 열여섯과 규칙마다의 위반 픽스처)와, 표 밖의 기반인 `scene-kit`의 최소판(장면 계약, `defineScene`, 필드, `mediaUrl`, Svelte 어댑터)이다. 슬라이스는 아직 없으므로 첫 줄의 폴더 구성은 다음 PR부터 실재가 된다. 나머지 줄은 1단계가 고정하는 채택한 목표다. 초안인 PR #3은 이 문서와 다른 구조로 작성되어 머지하지 않았고, 그 코드는 참고 자료로만 쓴다.
 
 | 구조 | 고정하는 계약 | 맡는 자리 | 출처 |
 | --- | --- | --- | --- |
