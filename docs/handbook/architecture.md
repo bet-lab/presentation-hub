@@ -46,12 +46,14 @@ src/
 
 | 단계 | 슬라이스 |
 | --- | --- |
-| 1 | `scene-catalog`(장면 탐색과 목록), `stage-build`(플레이어와 장면 빌드), `bake`(단일 HTML 조립), `presenter-link`(두 창 통신 프로토콜) |
-| 2 | `timeline`(정지 지점과 기준 시각), `playback`(재생 상태 전이), `stage`(장면 mount, 준비 신호, 전환), `deck-catalog`(덱 목록과 열기), `workspaces`(작업 공간 목록, 시작, 버리기) |
+| 1 | `scene-catalog`(장면 탐색과 목록), `stage-build`(플레이어와 장면 빌드), `bake`(단일 HTML 조립), `presenter-link`(두 창 통신 프로토콜), `stage`의 최소판(장면 mount와 캔버스 배율) |
+| 2 | `timeline`(정지 지점과 기준 시각), `playback`(재생 상태 전이), `stage`(준비 신호와 전환을 더한다), `deck-catalog`(덱 목록과 열기), `workspaces`(작업 공간 목록, 시작, 버리기) |
 | 3 | `content-landing`(반영과 동기화), `media`, `references`, `taste`(세트와 취향 진술), `themes` |
 | 4~7 | `presenter-view`, `capture`(썸네일과 PDF), `deck-editing`(편집 연산, 쓰기 검증, 편집기 화면), `requests` |
 
-출처: [ADR-0007](../adr/0007-zero-import-slices-and-wiring.md) 「결정」.
+`stage`의 최소판을 1단계로 당긴 것은 1단계 세부 계획의 조정이다. `scene-kit`을 import할 수 있는 슬라이스가 `stage`뿐이어서, 1단계가 실증하는 장면 띄우기에 이 슬라이스가 필요하다.
+
+출처: [ADR-0007](../adr/0007-zero-import-slices-and-wiring.md) 「결정」, 1단계 세부 계획(`docs/superpowers/plans/2026-12-11-stage-1-skeleton.md`) 「계획에서 정한 것」.
 
 ## 파일 역할과 타입 모델링
 
@@ -321,7 +323,7 @@ platform, scene-kit ──> 슬라이스를 import하지 않는다
 
 ## 1단계가 고정하는 구조
 
-1단계 골격은 아직 `main`에 없다. 초안인 PR #3은 이 문서와 다른 구조로 작성되어 머지하지 않으며, 그 코드는 1단계 세부 계획을 다시 쓴 뒤 아래 구조로 옮겨 재사용한다. 아래 구조는 1단계가 고정하는 채택한 목표다.
+1단계 골격은 아직 `main`에 없다. 초안인 PR #3은 이 문서와 다른 구조로 작성되어 머지하지 않으며, 그 코드는 다시 쓴 1단계 세부 계획에 따라 아래 구조로 옮겨 재사용한다. 아래 구조는 1단계가 고정하는 채택한 목표다.
 
 | 구조 | 고정하는 계약 | 맡는 자리 | 출처 |
 | --- | --- | --- | --- |
