@@ -20,7 +20,7 @@
 - **바꿀 수 없는 것.** 「Global Constraints」와 Handbook의 불변식이다. 이것과 부딪히면 구현을 멈추고 소유자에게 알린다. 결정을 바꾸려면 새 결정 기록이 필요하다.
 - **바꿔도 되는 것.** 「계획에서 정한 것」의 값, 파일 이름과 쪼갬, 함수 시그니처, 작업의 차례다. 지으면서 더 나은 길이 보이면 바꾸고, 바꾼 것을 그 PR의 설명과 이 표에 적는다.
 - **합격 기준.** 「1단계를 마치는 기준」과 Handbook의 「1단계 관문」이다. 작업마다의 시험 목록은 그 기준에 닿는 한 가지 길이다.
-- **시작하는 조건.** 이 계획과 그것이 전제하는 문서(PR #8–#11)가 `main` 에 머지된 뒤에 작업 1을 시작한다. 이 계획이 따르는 결정 기록 ADR-0019(구조 규칙의 세부: 공개 면 둘, 배선이 import할 수 있는 것, 이름으로 구분되는 클래스)는 2026-12-12 승인됐다. 역할 표가 패키지에 거는 범위와 브라우저에 실리는 배선의 범위를 적은 ADR-0021은 제안 상태다. 작업 1은 그대로 시작할 수 있고, 작업 2는 ADR-0021이 `승인됨` 이 된 뒤에 시작한다.
+- **시작하는 조건.** 이 계획과 그것이 전제하는 문서(PR #8–#11)가 `main` 에 머지된 뒤에 작업 1을 시작한다. 이 계획이 따르는 결정 기록 ADR-0019(구조 규칙의 세부: 공개 면 둘, 배선이 import할 수 있는 것, 이름으로 구분되는 클래스)는 2026-12-12 승인됐다. 역할 표가 패키지에 거는 범위와 브라우저에 실리는 배선의 범위를 적은 ADR-0021도 같은 날 승인됐다.
 - **시작하는 곳.** 위 조건이 맞은 `main` 에서 새 브랜치를 딴다. PR #3의 브랜치 위에 쌓지 않는다.
 - **PR #3의 코드.** 살려야 하는 것이 아니다. 그대로 쓸 만한 것은 실제 Safari 시험의 하네스(`tests/safari/`), 굽기의 글 가리기와 매체 계획, 발표자 연결의 판정과 시험 목록이다. 개발 서버에 맞춘 Vite 플러그인(`vite/scenes/`)은 새 빌더와 구조가 달라 옮길 것이 적다.
 
@@ -38,9 +38,9 @@
 - SvelteKit의 설정은 `vite.config.ts` 의 `sveltekit()` 에 둔다. SvelteKit 3은 `svelte.config.js` 를 읽지 않는다(설계 5.5절).
 - 운영하는 서버 프로세스에 Vite 개발 서버가 없고, 서버 프로세스는 `vite` 모듈을 불러오지 않는다. `vite` 는 빌더 프로세스만 불러온다. 브라우저 시험은 `pnpm build` 가 만든 프로덕션 빌드를 `node` 로 띄워 돈다(설계 5.2절).
 - 슬라이스는 다른 슬라이스를 import하지 않는다. `platform` 이나 `scene-kit` 을 거치는 길도 센다. 배선 파일은 슬라이스에서 공개 면(`index.ts`, `index.server.ts`)만 import하고 `if`, `switch`, 삼항 연산, 반복문, `try`, 클래스 선언이 없다. 배선 `.svelte` 에는 `{#if}` 와 `{#each}` 가 없다(설계 7.1절).
-- 슬라이스 안의 모든 파일은 역할 접미사를 가진다. `.values.ts` `.model.ts` `.decide.ts` `.wire.ts` `.server.ts` `.client.ts` `.svelte` `.svelte.ts` `ports.ts` `index.ts` `index.server.ts` `.test.ts`(설계 7.1절, ADR-0019). 접미사마다 import할 수 있는 리포 안의 대상은 Handbook 「역할 접미사」 표가, 패키지와 Node 내장 모듈은 ADR-0021의 표가 정한다. `.values.ts` `.model.ts` `.decide.ts` `ports.ts` `index.ts` 는 패키지를 import하지 않는다.
+- 슬라이스 안의 모든 파일은 역할 접미사를 가진다. `.values.ts` `.model.ts` `.decide.ts` `.wire.ts` `.server.ts` `.client.ts` `.svelte` `.svelte.ts` `ports.ts` `index.ts` `index.server.ts` `.test.ts`(설계 7.1절, ADR-0019). 접미사마다 import할 수 있는 리포 안의 대상은 Handbook 「역할 접미사」 표가, 패키지와 Node 내장 모듈은 ADR-0021의 표가 정한다. `.values.ts` `.model.ts` `.decide.ts` `ports.ts` `index.ts` 는 바깥 패키지를 import하지 않고, `.wire.ts` 는 Valibot만, `.test.ts` 는 `vitest` 만 import한다. `scene-kit` 은 리포 안의 기반이라 이 표가 아니라 `scene-kit-user` 규칙을 따른다.
 - 도메인 타입에 `status`, `kind`, `type`, `reason`, `code` 필드와 상태를 가르는 enum·boolean을 두지 않는다. `.model.ts` 와 `.decide.ts` 는 원시 타입을 받지도 돌려주지도 않는다. 예상된 실패는 값으로 돌려준다. `as`(`as const` 는 뺀다), `any`, `!`, `@ts-ignore`, `@ts-expect-error` 를 쓰지 않는다. 값 클래스와 경우별 클래스는 그 클래스만의 비공개 멤버를 가져 구조가 같아도 서로 대입되지 않는다(설계 7.3절, ADR-0019).
-- 엔진 슬라이스(`stage`, `presenter-link`)에는 `.svelte` 파일이 없고 `svelte` 를 import하지 않는다. `scene-kit` 을 import하는 슬라이스는 `stage` 뿐이다.
+- 엔진 슬라이스(`stage`, `presenter-link`)에는 `.svelte` 파일과 `.svelte.ts` 파일이 없고 `svelte` 와 `svelte/*` 를 import하지 않는다(ADR-0021). `scene-kit` 을 import하는 슬라이스는 `stage` 뿐이다.
 - 상대 경로 import에는 언제나 확장자를 붙인다(`./scene-id.values.ts`). 패키지 이름과 SvelteKit이 내주는 모듈(`$app/state`)에는 붙이지 않는다.
 - 장면은 `mount(target, input)` 을 내보내는 모듈이다. 장면은 `setTimeout`, `setInterval`, `requestAnimationFrame`, `Date.now`, `performance.now`, `Math.random`, `svelte/motion` 의 `tweened`·`spring` 을 쓰지 않는다. 한 번만 부르는 것과 별칭이나 `window.`·`globalThis.` 를 거쳐 부르는 것도 같다. 한 프레임을 기다려야 하면 `scene-kit` 의 `nextFrame()` 을 쓴다. 매체를 `fetch` 로 읽지 않고, 넘김 키를 처리하지 않으며, `vw`·`vh`·`rem`·`em` 을 쓰지 않는다(설계 6.3절).
 - `@presentation-hub/scene-kit` 과 `svelte` 는 허브의 것 하나로 푼다. 내용 폴더의 `package.json` 이 이 둘을 적으면 거절한다(설계 7.2절).
@@ -75,21 +75,21 @@
 | Svelte 없이 쓰는 장면의 파일 | `mount.ts` 가 `mount` 를 내보낸다. `Scene.svelte` 와 `mount.ts` 가 함께 있으면 거절한다 | 설계 6.3절은 '`mount` 모듈을 둔다'까지만 정했다 |
 | 장면 id | 폴더 이름이 id다. 꼴은 `^[a-z0-9]+(?:-[a-z0-9]+)*(?:--[a-z0-9]+(?:-[a-z0-9]+)*)?$` 다. `scene.ts` 의 `id` 가 폴더 이름과 다르면 빌드가 거절한다 | 목록을 만들 때 장면 코드를 돌리지 않아도 된다. `--` 는 변형이다(설계 6.3절) |
 | 무시하는 폴더 | `.` 나 `_` 로 시작하는 항목과 `node_modules` 는 조용히 건너뛴다. `scene.ts` 가 없거나 그리는 파일이 없는 폴더도 건너뛴다 | 운영체제 파일과 쓰다 만 폴더를 목록에서 뺀다 |
-| 세대의 자리와 id | `<HUB_CACHE_DIR>/generations/<세대 id>/`. `HUB_CACHE_DIR` 이 없으면 운영체제의 사용자 캐시 폴더 아래 `presentation-hub/` 다. 세대 id는 허브 판(허브 체크아웃의 커밋, 없으면 `package.json` 의 판), 두 장면 뿌리와 두 테마 뿌리(`src/themes/`, 내용 폴더의 `themes/`)의 파일, 내용 폴더의 잠금 파일을 합쳐 sha256한 앞 16자다. 파일마다 뿌리의 역할(허브 장면, 내용 장면, 허브 테마, 내용 테마), 뿌리 기준의 상대 경로, 길이, 바이트를 경로 차례로 넣는다. 기기의 절대 경로는 넣지 않는다. 없는 뿌리는 빈 것으로 본다. 설치가 맞는지는 세대를 찾기 전에 따로 본다(아래 '내용 폴더의 설치') | 설계 5.2절. 같은 소스는 같은 세대다. 경로를 넣지 않으면 폴더 이름만 바꾼 변화가 같은 id가 되어, 앞 세대가 그대로 나가고 id 검사가 돌지 않는다 |
-| 세대의 목록 파일 | `manifest.json`: `{ "id", "player": { "html", "js", "css" }, "scenes": { "<장면 id>": { "js", "css": [], "preview": <preview.json 의 내용 또는 null> } }, "themes": { "<테마 id>": { "css" } } }`. 경로는 세대 폴더 기준의 상대 경로다. 세대 빌드는 허브의 Vite 설정을 읽지 않는다(`configFile: false`). `root` 는 플레이어 HTML이 있는 폴더(`src/apps/player/`)이고 장면 진입점은 절대 경로로 준다. `base: './'` 를 주어 플레이어 HTML과 CSS가 세대 폴더 기준으로 자산을 찾게 한다. 그래서 `player.html` 이 세대 폴더의 맨 위에 놓인다. 두 테마 뿌리의 `<테마 id>/theme.css` 는 해시 이름으로 세대에 싣고 목록에 적는다. 테마를 골라 무대에 거는 일과 두 뿌리의 테마 id가 겹칠 때의 처리는 테마가 들어오는 단계에 정한다. 허브 화면은 `load` 를 보낼 때 장면의 `js`·`css` 를 그 세대의 절대 주소(`/g/<세대 id>/…`)로 바꿔 보낸다 | 허브 화면과 굽기가 이 파일 하나로 장면을 찾는다. 열려 있는 플레이어 문서가 앞 세대의 것이어도 새 세대의 파일을 찾는다 |
+| 세대의 자리와 id | `<HUB_CACHE_DIR>/generations/<세대 id>/`. `HUB_CACHE_DIR` 이 없으면 운영체제의 사용자 캐시 폴더 아래 `presentation-hub/` 다. 세대 id는 허브 판(허브 체크아웃의 커밋, 없으면 `package.json` 의 판), 두 장면 뿌리와 두 테마 뿌리(`src/themes/`, 내용 폴더의 `themes/`)의 파일, 내용 폴더의 잠금 파일을 합쳐 sha256한 앞 16자다. 파일마다 뿌리의 역할(허브 장면, 내용 장면, 허브 테마, 내용 테마), 뿌리 기준의 상대 경로, 길이, 바이트를 경로 차례로 넣는다. 기기의 절대 경로는 넣지 않는다. 없는 뿌리는 빈 것으로 본다. 뿌리 아래에서 `.` 으로 시작하는 항목과 `node_modules` 는 넣지 않는다. 무엇을 넣는지는 함수 하나(`build.model.ts`)가 정하고 세대 id와 감시가 그 함수를 함께 쓴다. 설치가 맞는지는 세대를 찾기 전에 따로 본다(아래 '내용 폴더의 설치') | 설계 5.2절. 같은 소스는 같은 세대다. 경로를 넣지 않으면 폴더 이름만 바꾼 변화가 같은 id가 되어, 앞 세대가 그대로 나가고 id 검사가 돌지 않는다 |
+| 세대의 목록 파일 | `manifest.json`: `{ "id", "player": { "html", "js", "css" }, "scenes": { "<장면 id>": { "js", "css": [], "preview": <preview.json 의 내용 또는 null> } }, "themes": { "<테마 id>": { "css" } } }`. 경로는 세대 폴더 기준의 상대 경로다. 세대 빌드는 허브의 Vite 설정을 읽지 않는다(`configFile: false`). `root` 는 플레이어 HTML이 있는 폴더(`src/apps/player/`)이고 장면 진입점은 절대 경로로 준다. `base: './'` 를 주어 플레이어 HTML과 CSS가 세대 폴더 기준으로 자산을 찾게 한다. 그래서 `player.html` 이 세대 폴더의 맨 위에 놓인다. 두 테마 뿌리의 `<테마 id>/theme.css` 는 해시 이름으로 세대에 싣고 목록에 적는다. 두 뿌리에 같은 테마 id가 있으면 장면과 같이 빌드를 거절한다(`duplicate-theme-id`). 목록의 열쇠가 하나라 둘을 함께 실을 수 없다. 테마를 골라 무대에 거는 일은 테마가 들어오는 단계에 정한다. 허브 화면은 `load` 를 보낼 때 장면의 `js`·`css` 를 그 세대의 절대 주소(`/g/<세대 id>/…`)로 바꿔 보낸다 | 허브 화면과 굽기가 이 파일 하나로 장면을 찾는다. 열려 있는 플레이어 문서가 앞 세대의 것이어도 새 세대의 파일을 찾는다 |
 | 장면 진입 모듈 | 빌더가 장면마다 가상 진입 모듈을 만든다. Svelte 장면은 `export const mount = svelteScene(Scene)`, 모듈 장면은 `export { mount } from './mount.ts'` 이고, 둘 다 `export { default as scene } from './scene.ts'` 와 `export { configureMedia } from '@presentation-hub/scene-kit'` 를 더한다. 세대 빌드는 `build.rolldownOptions.preserveEntrySignatures: 'strict'` 를 준다 | 플레이어가 장면을 쓰는 법이 한 가지다. `configureMedia` 는 그 장면 청크가 실제로 묶인 `scene-kit` 인스턴스의 것이다. 플레이어는 장면 모듈을 주소로 불러오므로 묶는 쪽이 보기에 쓰는 곳이 없다. 이 옵션이 없으면 진입점의 export가 지워진다 |
 | 빌더 프로세스 | `src/apps/builder/main.ts` 를 `pnpm build` 가 `build/builder.js` 로 함께 빌드한다. 서버는 `process.execPath` 로 이 파일을 자식 프로세스로 띄우고, 요청과 결과를 표준 입출력의 JSON 한 줄씩으로 주고받는다. 요청은 줄바꿈이나 입력의 끝으로 끝나는 한 줄이고, 빌더는 결과 한 줄을 쓰고 끝난다. 표준 출력에는 그 한 줄만 쓴다. Vite의 기록과 설치 명령의 출력은 표준 오류로 보낸다. 제한 시간은 120초다. 서버가 import하는 `builder-process.server.ts` 는 `vite` 를 import하지 않고, `vite` 와 Svelte 플러그인은 빌드 함수 안에서 `import()` 로 불러온다 | 컴파일이 실패하거나 멈춰도 서버가 계속 돈다(설계 5.2절). 운영 프로세스가 TypeScript 소스를 직접 돌리지 않는다. 공개 면 한 파일이 빌드 함수와 프로세스를 띄우는 함수를 함께 내보내므로, 맨 위에서 `vite` 를 import하면 서버 번들에 그 import가 남는다 |
-| 1단계의 감시 | 서버는 가리키는 내용 폴더 하나를 감시해 다시 빌드한다. 변화가 멈춘 지 150ms 뒤에 빌드한다. 감시는 늘 있는 위쪽 폴더(허브의 `src/`, 내용 뿌리)에 걸고, 바뀐 경로가 세대 id와 설치 표식에 드는 것(`scenes/`, `themes/`, `package.json`, 잠금 파일)일 때만 빌드한다. `node_modules` 와 `.` 으로 시작하는 폴더의 변화는 버린다 | 작업 공간은 2단계에 들어온다. 설계 5.2절의 '서버를 워크트리 하나만 가리키게 띄운다'에 해당한다. 아직 없는 폴더에는 감시를 걸 수 없고, 파일 하나에 건 감시는 편집기가 임시 파일의 이름을 바꿔 저장하면 두 번째 저장부터 놓친다 |
+| 1단계의 감시 | 서버는 가리키는 내용 폴더 하나를 감시해 다시 빌드한다. 변화가 멈춘 지 150ms 뒤에 빌드한다. 감시는 늘 있는 위쪽 폴더(허브의 `src/`, 내용 뿌리)에 걸고, 바뀐 경로가 세대 id와 설치 표식에 드는 것(`scenes/`, `themes/`, `package.json`, 잠금 파일)일 때만 빌드한다. 폴더째 지우거나 다시 만들면 바뀐 경로가 `themes` 나 `scenes` 그 자체로 오므로 그것도 받는다. `node_modules` 와 `.` 으로 시작하는 폴더의 변화는 버린다. 세대 id가 넣지 않는 것과 같다 | 작업 공간은 2단계에 들어온다. 설계 5.2절의 '서버를 워크트리 하나만 가리키게 띄운다'에 해당한다. 아직 없는 폴더에는 감시를 걸 수 없고, 파일 하나에 건 감시는 편집기가 임시 파일의 이름을 바꿔 저장하면 두 번째 저장부터 놓친다 |
 | 빌드 알림 | `GET /events` 가 SSE로 `build` 이벤트를 보낸다. 성공은 `{ "ok": true, "generation": "<id>" }`, 실패는 `{ "ok": false, "errors": [...] }` 다. 서버는 마지막으로 성공한 세대와 마지막 빌드 시도의 결과를 따로 갖고, 새로 붙은 화면에 둘 다 보낸다 | 실패한 빌드는 새 세대를 만들지 않으므로, 실패와 복구를 따로 알려야 열려 있는 화면이 오류를 보이고 지운다 |
 | 허브 화면과 플레이어의 메시지 | 허브 → 플레이어: `{ "type": "load", "seq": <n>, "scene": { "id", "js", "css": [] }, "input": { … } }`. 플레이어 → 허브: `{ "type": "mounted", "seq", "scene": "<id>" }`, `{ "type": "failed", "seq", "scene": "<id>", "message" }`. `seq` 는 허브 화면이 보낼 때마다 올린다. 플레이어는 가장 큰 `seq` 의 `load` 만 화면에 올리고, 늦게 끝난 앞 `load` 의 결과는 버린다. 새 `load` 를 화면에 올릴 때 앞 `load` 가 건 장면 스타일(`<link>`)을 문서에서 뗀다. 플레이어는 `event.source === window.parent` 이고 출처가 같은 메시지만 받는다 | 설계 9.2절. 덮개는 2단계다 |
 | 장면의 매체 주소 | 장면은 `scene-kit` 의 `mediaUrl('media:<sha256>')` 로 주소를 얻는다. `stage` 는 장면을 mount하기 전마다 그 장면 모듈이 내보낸 `configureMedia` 로 해석기를 건다. 허브에서는 `/media/<sha256>`, 구운 파일에서는 HTML에 넣은 표다 | `mount(target, input)` 의 인자를 늘리지 않고, Svelte 장면과 모듈 장면이 같은 함수를 쓴다. 세대가 바뀌면 `scene-kit` 청크의 주소가 달라져 다른 모듈 인스턴스가 될 수 있으므로, 문서에 한 번 거는 것으로는 부족하다. 장면은 `mediaUrl()` 을 `mount` 가 불린 뒤에만 부른다. 모듈을 평가하는 동안 부르면 해석기가 아직 없어 던진다. `/media/` 주소를 내주는 서버 쪽은 2단계다 |
 | 굽기 최소판이 굽는 것 | 시험용 셸(`tests/fixtures/probe-shell/`)을 진입점으로 받아 굽는다. 발표 앱 셸과 `pnpm bake` 명령은 5단계다 | 재생 엔진이 2단계에 들어온다. 이 단계는 굽는 경로와 두 꼴만 확인한다 |
-| 구운 셸이 장면을 얻는 법 | 셸의 진입 모듈은 `boot(scenes)` 를 내보낸다. `buildSingleFile` 은 가상 진입점 하나를 만들어 묶는다. 그 진입점은 셸의 `boot` 와 `sceneIds` 의 장면 진입 모듈을 정적으로 import하고 `boot({ '<장면 id>': <장면 모듈>, … })` 를 부른다. 장면 모듈의 꼴은 세대의 장면 청크와 같다(`mount`, `scene`, `configureMedia`) | 청크를 하나로 합치는 빌드는 진입점을 하나만 받는다. 셸만 진입점으로 주면 셸이 import하지 않은 장면 코드가 빠진다 |
+| 구운 셸이 장면을 얻는 법 | 셸의 진입 모듈은 `boot(scenes)` 를 내보낸다. 어느 장면을 그릴지는 셸이 `ph-data` 의 `data.scene`(장면 id)에서 읽는다. 굽는 쪽이 `sceneIds` 와 함께 준다. `buildSingleFile` 은 가상 진입점 하나를 만들어 묶는다. 그 진입점은 셸의 `boot` 와 `sceneIds` 의 장면 진입 모듈을 정적으로 import하고 `boot({ '<장면 id>': <장면 모듈>, … })` 를 부른다. 장면 모듈의 꼴은 세대의 장면 청크와 같다(`mount`, `scene`, `configureMedia`). 구운 HTML은 묶은 코드를 `<script type="module">` 하나로 넣는다 | 청크를 하나로 합치는 빌드는 진입점을 하나만 받는다. 셸만 진입점으로 주면 셸이 import하지 않은 장면 코드가 빠진다. 셸이 장면 id를 제 코드에 박으면 다른 장면을 굽는 시험이 같은 셸을 쓸 수 없다 |
 | 굽기의 매체 읽기 | `bake` 는 `ReadMedia` 포트로 해시의 바이트를 받고 sha256을 다시 계산해 견준다. 이 단계의 구현은 시험 도움 파일이 `media/objects/<앞 두 자>/<sha256>` 에서 읽는 것이다 | 기기의 매체 폴더를 읽는 `media` 슬라이스는 3단계다 |
-| 넣는 글 가리기 | JSON은 글자 `<` 를 여섯 글자 `\u003c` 로, JS는 파서(`acorn`)의 토큰으로 문맥을 갈라 바꾼다. 문자열은 파서가 읽은 값에서 다시 쓰고 `<` 를 `\x3C` 로 적는다. 정규식과 꼬리표 없는 템플릿 안의 `</script`(대소문자를 가리지 않는다)와 `<!--` 는 `<` 를 `\x3C` 로 바꾼다. 그 `<` 앞에 백슬래시가 홀수 개면 이미 가린 `\<` 이므로 백슬래시까지 함께 `\x3C` 로 바꾼다. 주석 안의 `</script` 는 `<\/script` 로, `<!--` 는 `< !--` 로 바꾼다. 연산자 `<` 바로 뒤에 `/script` 로 시작하는 정규식이나 `!--` 가 오면 `<` 뒤에 빈칸을 넣는다. 꼬리표 붙은 템플릿 안에 있으면 굽기가 실패한다. CSS는 `</style`(대소문자를 가리지 않는다)을 `<\/style` 로 바꾼다 | 글자만 보고 바꾸면 `0</script/.test(x)` 같은 유효한 코드가 깨진다. 원문의 일부만 바꾸면 `"\<!--"` 처럼 앞에 백슬래시가 있는 글의 값이 달라진다. 문맥을 가르면 값이 같고 HTML 파서가 요소를 일찍 닫지 않는다. 꼬리표 붙은 템플릿은 날것 값(`String.raw`)이 달라져 바꾸지 않고 막는다 |
+| 넣는 글 가리기 | JSON은 글자 `<` 를 여섯 글자 `\u003c` 로, JS는 파서(`acorn`, 모듈 모드)의 토큰으로 문맥을 갈라 바꾼다. 날것 글에 `</script`(대소문자를 가리지 않는다)나 `<!--` 가 든 토큰만 바꾸고 나머지는 그대로 둔다. 문자열은 파서가 읽은 값에서 다시 쓰고 `<` 를 `\x3C` 로 적는다. 꼬리표 없는 템플릿과 정규식에서는 그 `<` 를 `\x3C` 로 바꾼다. `<` 앞에 백슬래시가 홀수 개면 이미 가린 `\<` 이므로 백슬래시까지 함께 `\x3C` 로 바꾼다. 정규식의 `<` 가 `(?<` 의 일부면(뒤돌아보기, 이름 붙은 그룹) 문법 기호이므로 그대로 두고, 바로 뒤 `!--` 의 첫 `-` 를 `\x2D` 로 바꾼다. 주석 안에서는 `</script` 를 `<\/script` 로, `<!--` 를 `<\!--` 로 바꾼다. 연산자 `<` 바로 뒤에 `/script` 로 시작하는 정규식이나 `!--` 가 오면 `<` 뒤에 빈칸을 넣는다. 꼬리표 붙은 템플릿 안에 있으면 굽기가 실패한다. CSS는 `</style`(대소문자를 가리지 않는다)을 `<\/style` 로 바꾼다 | 글자만 보고 바꾸면 `0</script/.test(x)` 같은 유효한 코드가 깨진다. 원문의 일부만 바꾸면 `"\<!--"` 처럼 앞에 백슬래시가 있는 글의 값이 달라진다. 모든 문자열을 다시 쓰면 `"\x75se strict"` 같은 글이 지시문으로 바뀌므로 필요한 토큰만 바꾼다. 묶은 코드는 모듈이라 HTML식 주석(`<!--` 로 여는 줄 주석)이 올 수 없다. 남는 차이는 `RegExp.source` 와 함수의 `toString()` 이 내는 글자이고, 값과 일치 결과는 같다. CSS에서 사용자 정의 속성의 날것 값에 든 `</style` 은 글자가 달라지는데, 장면 CSS에 그런 값이 있으면 굽기가 `unsafe-style` 로 실패한다. 문맥을 가르면 값이 같고 HTML 파서가 요소를 일찍 닫지 않는다. 꼬리표 붙은 템플릿은 날것 값(`String.raw`)이 달라져 바꾸지 않고 막는다 |
 | `inline` 의 영상 주소 | data URL과 blob URL을 둘 다 굽는다. blob 쪽은 HTML에 바이트(base64)와 형식을 담고, 창이 열릴 때마다 그 창이 blob URL을 만든다. 작업 9와 작업 10은 두 꼴을 세 엔진에서 따로 돌려 결과를 모두 적고, 작업 10이 그 표로 고른다. 세 엔진 모두에서 통과한 쪽만 고를 수 있고, 둘 다 통과하면 blob URL이다. 고른 뒤에 고르지 않은 쪽을 `@observe` 시험으로 남긴다 | Safari가 data URL 영상을 탐색하는지는 돌려 봐야 안다 |
 | 토큰 | `crypto.getRandomValues` 로 만든 128비트를 16진수 32자로 적는다 | `crypto.randomUUID` 는 보안 컨텍스트를 요구한다 |
-| 연결 유지 | 서로 `ack` 를 주고받으면 발표 화면이 바로 상태를 보낸다. 발표자 보기는 그 첫 상태를 받아야 연결이 열린 것으로 보고 명령을 보낸다. 발표 화면은 바뀔 때마다와 1초마다 상태를 보낸다. 발표자 보기는 3초 동안 상태를 못 받으면 끊긴 것으로 보고, 끊긴 동안 1초마다 다시 제안한다 | 쉬고 있는 연결과 끊긴 연결을 가른다 |
+| 연결 유지 | 서로 `ack` 를 주고받으면 발표 화면이 바로 상태를 보낸다. 다만 셸이 `publish()` 를 처음 부르기 전에는 이 첫 상태와 1초마다의 상태를 모두 보내지 않는다. 발표자 보기는 그 첫 상태를 받아야 연결이 열린 것으로 보고 명령을 보낸다. 발표 화면은 바뀔 때마다와 1초마다 상태를 보낸다. 발표자 보기는 3초 동안 상태를 못 받으면 끊긴 것으로 보고, 끊긴 동안 1초마다 다시 제안한다 | 쉬고 있는 연결과 끊긴 연결을 가른다 |
 | 발표자 창 이름 | `ph-presenter-<토큰>` | 두 번 열어도 같은 창을 다시 쓴다 |
 | 명령 재전송 | 하지 않는다. 연결이 열렸을 때만 보내고, 끊긴 동안 누른 것은 버린다 | 설계 9.1절 |
 | 맨 이름 import 시험 | 시험용 내용의 장면이 `d3-interpolate` 를 import한다. 허브는 이 패키지에 의존하지 않는다 | 내용 폴더의 의존성에서 풀리는지가 드러난다 |
@@ -127,7 +127,7 @@ src/
       mount.client.ts · media.client.ts · player.client.ts · index.ts · *.test.ts
     bake/                                          // HTML 한 파일 조립
       bake.values.ts · bake.model.ts · media-plan.decide.ts · html.wire.ts
-      bake.server.ts · ports.ts · index.server.ts · *.test.ts
+      inline-code.server.ts · bake.server.ts · ports.ts · index.server.ts · *.test.ts
     presenter-link/                                // 두 창의 약속과 file:// 운반
       session.values.ts · command.model.ts · message.model.ts · gate.model.ts · gate.decide.ts
       link.wire.ts · port-transport.client.ts · opener.client.ts · index.ts · *.test.ts
@@ -256,23 +256,23 @@ git add -A && git commit -m "chore: 리포 골격과 검사 명령을 세운다"
   | `slice-imports` | 슬라이스에서 다른 슬라이스로 가는 import. `platform`·`scene-kit` 을 거쳐 닿는 길도 센다 |
   | `base-imports` | `src/platform/`·`src/scene-kit/` 이 슬라이스를 import |
   | `wiring-imports` | 배선(`src/apps/**`, `src/routes/**`, `src/hooks.server.ts`, `src/hooks.client.ts`, `src/hooks.ts`)이 슬라이스에서 공개 면(`index.ts`, `index.server.ts`)이 아닌 파일을 import. 다시 내보내기(`export … from`)와 타입만 가져오는 import도 센다. 배선은 다른 배선 파일과 패키지를 import할 수 있고, 서버 쪽 배선은 `platform` 도 import할 수 있다 |
-  | `public-face` | `index.ts` 에서 `.server.ts` 나 `platform` 으로 닿는 import 경로. 브라우저 진입점(`src/routes/**` 의 `.svelte` 전부, `+page.ts`, `+layout.ts`, `src/hooks.client.ts`, `src/hooks.ts`, `src/apps/player/**`)에서 `index.server.ts` 나 `platform` 으로 닿는 import 경로. 다른 배선을 거치는 경로도 센다(ADR-0021). 따로 빌드하는 플레이어에는 SvelteKit의 서버 전용 검사가 없어 이 규칙이 유일한 검사다 |
+  | `public-face` | `index.ts` 에서 `.server.ts` 나 `platform` 으로 닿는 import 경로. 브라우저 진입점에서. 진입점은 라우트의 page·layout·error 컴포넌트(`+page@…` 꼴 포함), `+page.ts`, `+layout.ts`, `src/hooks.client.ts`, `src/hooks.ts`, `src/params/` 의 매처, `src/service-worker`, `src/apps/player/**`, 굽기에 넘기는 셸(`tests/fixtures/probe-shell/main.ts`)이다. 라우트 폴더의 그 밖의 `.svelte` 는 진입점에서 닿을 때 본다. 이 진입점에서 `index.server.ts` 나 `platform` 으로 닿는 import 경로. 다른 배선을 거치는 경로도 센다(ADR-0021). 따로 빌드하는 플레이어에는 SvelteKit의 서버 전용 검사가 없어 이 규칙이 유일한 검사다 |
   | `wiring-logic` | 배선의 `if`, `switch`, 삼항 연산, 반복문, `try`, 클래스 선언. 배선 `.svelte` 의 `{#if}`, `{#each}` |
   | `role-suffix` | 슬라이스 안에서 접미사가 없는 파일 |
   | `role-imports` | 접미사가 허락하지 않은 import. 리포 안의 대상은 Handbook 「역할 접미사」 표로, 패키지와 Node 내장 모듈은 ADR-0021의 표로 본다. `.server.ts` 와 `index.server.ts` 만 `platform` 을 import한다. `stage` 의 `scene-kit` import는 이 규칙이 아니라 `scene-kit-user` 가 본다 |
   | `scene-kit-user` | `stage` 가 아닌 슬라이스가 `scene-kit` 을 import |
-  | `engine-no-svelte` | 엔진 슬라이스(`timeline`, `playback`, `stage`, `presenter-link`)의 `.svelte` 파일과 `svelte` import |
-  | `no-discriminant` | `.values.ts`·`.model.ts`·`.decide.ts` 의 `status`·`kind`·`type`·`reason`·`code` 필드, 문자열 리터럴 union 필드, enum. `.model.ts`·`.decide.ts` 의 boolean 필드. `.values.ts` 에서는 필드가 boolean 하나뿐인 클래스만 통과하고, 다른 필드와 함께 있는 boolean은 걸린다. 고를 수 있는 값은 문자열 union이 아니라 경우별 클래스로 쓴다 |
+  | `engine-no-svelte` | 엔진 슬라이스(`timeline`, `playback`, `stage`, `presenter-link`)의 `.svelte` 파일, `.svelte.ts` 파일, `svelte` 와 `svelte/*` import. 슬라이스 밖의 `src/scene-kit/svelte-scene.svelte.ts` 는 걸리지 않는다 |
+  | `no-discriminant` | `.values.ts`·`.model.ts`·`.decide.ts` 의 `status`·`kind`·`type`·`reason`·`code` 필드, 문자열 리터럴 union 필드, enum. `.model.ts`·`.decide.ts` 의 boolean 필드. `.values.ts` 에서는 데이터 필드가 boolean 하나이거나 문자열 리터럴 union 하나뿐인 클래스가 통과한다. 값의 범위를 감싼 것이기 때문이다. 다른 데이터 필드와 함께 있으면 걸린다. 데이터 필드를 셀 때 `nominal-class` 의 비공개 멤버는 뺀다. `.model.ts`·`.decide.ts` 에서 경우를 가를 때는 문자열 union이 아니라 경우별 클래스를 쓴다 |
   | `no-primitive` | `.model.ts`·`.decide.ts` 의 시그니처와 필드에 든 `string`·`number`·`boolean`·`Date` 와 그 배열·`Record`·`Map`·`Set` |
   | `value-construction` | `.values.ts`·`.wire.ts` 밖에서 값 클래스(`.values.ts` 에 선언한 클래스)의 생성자에 원시 타입의 인자를 넘기는 `new`. 인자가 리터럴이든 변수든 같고, 인자의 타입은 타입 검사기로 읽는다. 값 객체만 받아 조합하는 `new` 와 `.model.ts` 클래스의 `new` 는 걸리지 않는다. 시험도 parser로 값을 만든다 |
   | `nominal-class` | `.values.ts`·`.model.ts` 의 클래스에 그 클래스가 직접 선언한 비공개 인스턴스 멤버가 없음. `static` 멤버와 물려받은 멤버는 세지 않는다. 클래스 선언이 `.values.ts`·`.model.ts` 밖의 슬라이스 파일에 있으면 그것도 걸린다 |
   | `no-escape` | 슬라이스의 `as`(`as const` 제외), `any`, `!` 단언, `@ts-ignore`, `@ts-expect-error` |
-  | `unresolved-import` | 풀리지 않는 import. 확장자가 없는 상대 경로, 없는 파일, 없는 패키지, SvelteKit이 내주지 않는 `$app/*`·`$env/*` 이름 |
+  | `unresolved-import` | 풀리지 않는 import. 확장자가 없는 상대 경로, 없는 파일, 없는 패키지, SvelteKit이 내주지 않는 `$app/*`·`$env/*` 이름. 글자로 적은 `import('vite')` 도 푼다. 계산한 주소의 `import()` 는 세대의 장면 청크를 불러오는 `stage` 의 `player.client.ts` 한 곳만 통과하고 다른 곳에서는 걸린다 |
   | `port-data` | `ports.ts` 의 함수 타입에서 인자와 돌려주는 값(`Promise` 는 벗긴다)에 든 함수, 클래스 인스턴스, `unknown`, `any`. JSON 꼴의 값, `Uint8Array`, 바이트 스트림, 필드가 이것들뿐인 평범한 객체만 통과한다(ADR-0019 「포트로 오가는 값」) |
 
 - [ ] **Step 1: 규칙마다 위반 예시와 통과 예시를 둔다**
 
-`tests/architecture/fixtures/<규칙 id>/bad/` 와 `good/` 에 가짜 `src/` 트리를 둔다. 예: `slice-imports/bad/src/slices/a/x.server.ts` 가 `../b/index.ts` 를 import한다. `slice-imports/bad-via-platform/` 은 `a` 가 `platform/p.server.ts` 를, 그 파일이 `slices/b/` 를 import한다. `slice-imports/bad-via-alias/` 는 `package.json` 의 `imports` 별칭으로, `wiring-imports/bad-reexport/` 는 `export … from` 으로, `value-construction/bad-variable/` 은 변수를 넘긴 `new` 로 어긴다. `nominal-class/` 에는 타입 시험도 둔다. 구조가 같은 두 클래스 사이의 대입이 컴파일되지 않아야 한다. `public-face/bad-via-svelte/` 는 `index.ts → X.svelte → y.server.ts` 로, `public-face/bad-via-wiring/` 는 `apps/player/main.ts → 다른 배선 → index.server.ts` 로, `slice-imports/bad-svelte-reexport/` 는 `.svelte` 의 모듈 스크립트가 다른 슬라이스를 다시 내보내 어긴다. `public-face/bad-hooks-universal/` 은 `src/hooks.ts` 에서, `public-face/bad-error-page/` 는 `+error.svelte` 에서 `index.server.ts` 로 닿고, `public-face/bad-wiring-platform/` 은 `apps/player/main.ts → 다른 배선 → platform` 으로 닿는다. `role-imports/good/` 에는 `stage` 의 `.client.ts` 가 `scene-kit` 을, `.server.ts` 가 `node:fs` 와 패키지를, `.test.ts` 가 `vitest` 를 import하는 예를 두고, `bad-core-package/` 는 `.model.ts` 가 패키지를, `bad-client-node/` 는 `.client.ts` 가 `node:fs` 를 import한다. `no-escape/good/` 에는 `as const` 를 둔다. `no-discriminant/` 에는 boolean 하나를 감싼 값 클래스(good)와 수치와 boolean을 함께 가진 값 클래스(bad)를, `value-construction/good/` 에는 값 객체만 받아 조합하는 `new` 를 둔다. `port-data/bad/` 는 `errors: unknown[]` 과 함수를 담은 객체를 돌려주는 포트다. `unresolved-import/` 는 짝을 둔다. `$app/state` 는 통과하고, 없는 `$app/stat`, 없는 패키지 이름, 확장자가 없는 상대 경로는 걸린다.
+`tests/architecture/fixtures/<규칙 id>/bad/` 와 `good/` 에 가짜 `src/` 트리를 둔다. 예: `slice-imports/bad/src/slices/a/x.server.ts` 가 `../b/index.ts` 를 import한다. `slice-imports/bad-via-platform/` 은 `a` 가 `platform/p.server.ts` 를, 그 파일이 `slices/b/` 를 import한다. `slice-imports/bad-via-alias/` 는 `package.json` 의 `imports` 별칭으로, `wiring-imports/bad-reexport/` 는 `export … from` 으로, `value-construction/bad-variable/` 은 변수를 넘긴 `new` 로 어긴다. `nominal-class/` 에는 타입 시험도 둔다. 구조가 같은 두 클래스 사이의 대입이 컴파일되지 않아야 한다. `public-face/bad-via-svelte/` 는 `index.ts → X.svelte → y.server.ts` 로, `public-face/bad-via-wiring/` 는 `apps/player/main.ts → 다른 배선 → index.server.ts` 로, `slice-imports/bad-svelte-reexport/` 는 `.svelte` 의 모듈 스크립트가 다른 슬라이스를 다시 내보내 어긴다. `public-face/bad-hooks-universal/` 은 `src/hooks.ts` 에서, `public-face/bad-error-page/` 는 `+error.svelte` 에서 `index.server.ts` 로 닿고, `public-face/bad-wiring-platform/` 은 `apps/player/main.ts → 다른 배선 → platform` 으로 닿는다. `role-imports/good/` 에는 `stage` 의 `.client.ts` 가 `scene-kit` 을, `.server.ts` 가 `node:fs` 와 패키지를, `.test.ts` 가 `vitest` 를 import하는 예를 두고, `bad-core-package/` 는 `.model.ts` 가 패키지를, `bad-client-node/` 는 `.client.ts` 가 `node:fs` 를 import한다. `no-escape/good/` 에는 `as const` 를 둔다. `no-discriminant/` 에는 비공개 멤버와 boolean 하나를 가진 값 클래스(good. `nominal-class` 도 통과한다), 문자열 union 하나를 감싼 값 클래스(good), 비공개 멤버와 수치와 boolean을 함께 가진 값 클래스(bad)를, `value-construction/good/` 에는 값 객체만 받아 조합하는 `new` 를 둔다. `port-data/bad/` 는 `errors: unknown[]` 과 함수를 담은 객체를 돌려주는 포트다. `unresolved-import/` 는 짝을 둔다. `$app/state` 와 글자로 적은 `import('vite')` 는 통과하고, 없는 `$app/stat`, 그 이름을 리포 안의 `.d.ts` 에 선언한 경우, 없는 패키지 이름, 확장자가 없는 상대 경로, `player.client.ts` 밖의 계산한 `import()` 는 걸린다. `engine-no-svelte/bad-rune/` 은 `stage/counter.svelte.ts` 다. `public-face/` 에는 매처(`src/params/`)와 서비스 워커에서 `index.server.ts` 로 닿는 bad와, 라우트 폴더에 있지만 어느 진입점에서도 닿지 않는 `.svelte` 가 서버 면을 import해도 이 규칙에 걸리지 않는 good을 더한다. `role-imports/` 에는 `index.ts` 가 `scene-kit` 의 타입을 다시 내보내는 good(`stage`)과 바깥 패키지의 타입을 다시 내보내는 bad, `.test.ts` 가 `node:fs` 를 import하는 bad, `.client.ts` 가 접두사 없는 `fs/promises` 를 import하는 bad를 더한다.
 
 bad 폴더마다 `expect.json` 에 걸려야 할 것을 적는다(`[{ "rule": "<규칙 id>", "path": "src/…" }]`). 컴파일되지 않아야 하는 타입 시험은 그 폴더만으로 `ts.Program` 을 따로 만들어 기대한 파일과 줄에서 진단(TS2322)이 나는지 본다. 이 폴더들은 리포의 `tsconfig.json` 과 ESLint에 들어가지 않는다(작업 1).
 
@@ -300,7 +300,7 @@ Expected: FAIL(`RULES` 가 없다)
 
 - [ ] **Step 4: 규칙을 짓는다**
 
-`.ts` 는 TypeScript 컴파일러 API로, `.svelte` 는 `svelte/compiler` 의 `parse` 로 AST를 읽는다. import 그래프는 TypeScript의 모듈 해석(`ts.resolveModuleName`, 이 리포의 `tsconfig.json`)으로 만든다. 상대 경로, `package.json` 의 `imports` 별칭, 작업 공간 패키지 이름이 모두 같은 파일로 풀린다. `.svelte` 파일을 가리키는 import는 TypeScript가 풀지 못하므로 그래프를 만드는 코드가 실제 파일로 직접 푼다. `.svelte` 파일 안의 import(인스턴스 스크립트와 모듈 스크립트, 다시 내보내기, 타입만 가져오는 것)도 간선으로 넣는다. import는 넷으로 가른다. 상대 경로(확장자가 있어야 하고 파일이 있어야 한다), `package.json` 의 `imports` 별칭과 작업 공간 패키지(리포 안의 파일로 풀려야 한다), 설치된 패키지와 Node 내장 모듈, SvelteKit이 내주는 모듈(`$app/*`, `$env/*`)이다. 마지막 것은 `ts.resolveModuleName` 이 풀지 못하므로, 타입 검사기가 아는 ambient 모듈 선언(`checker.getAmbientModules()`)에 그 이름이 있는지로 본다. 넷 어디에도 풀리지 않는 import는 리포 안팎을 가리지 않고 `unresolved-import` 로 실패한다. `slice-imports` 와 `public-face` 는 그 그래프에서 닿는 파일을 따라간다. `no-primitive` 는 타입 검사기(`ts.TypeChecker`)로 시그니처의 타입을 읽는다.
+`.ts` 는 TypeScript 컴파일러 API로, `.svelte` 는 `svelte/compiler` 의 `parse` 로 AST를 읽는다. import 그래프는 TypeScript의 모듈 해석(`ts.resolveModuleName`, 이 리포의 `tsconfig.json`)으로 만든다. 상대 경로, `package.json` 의 `imports` 별칭, 작업 공간 패키지 이름이 모두 같은 파일로 풀린다. `.svelte` 파일을 가리키는 import는 TypeScript가 풀지 못하므로 그래프를 만드는 코드가 실제 파일로 직접 푼다. `.svelte` 파일 안의 import(인스턴스 스크립트와 모듈 스크립트, 다시 내보내기, 타입만 가져오는 것)도 간선으로 넣는다. import는 넷으로 가른다. 상대 경로(확장자가 있어야 하고 파일이 있어야 한다), `package.json` 의 `imports` 별칭과 작업 공간 패키지(리포 안의 파일로 풀려야 한다), 설치된 패키지와 Node 내장 모듈, SvelteKit이 내주는 모듈(`$app/*`, `$env/*`)이다. 마지막 것은 `ts.resolveModuleName` 이 풀지 못하므로, 타입 검사기가 아는 ambient 모듈 선언(`checker.getAmbientModules()`)에 그 이름이 있고, 그 선언의 원본 파일이 설치된 `@sveltejs/kit` 이나 `svelte-kit sync` 의 산출물(`.svelte-kit/`)인지로 본다. 리포가 제 `.d.ts` 에 적은 이름은 세지 않는다. 넷 어디에도 풀리지 않는 import는 리포 안팎을 가리지 않고 `unresolved-import` 로 실패한다. `slice-imports` 와 `public-face` 는 그 그래프에서 닿는 파일을 따라간다. `no-primitive` 는 타입 검사기(`ts.TypeChecker`)로 시그니처의 타입을 읽는다.
 
 - [ ] **Step 5: 시험이 통과하는지 본다**
 
@@ -518,6 +518,7 @@ git add -A && git commit -m "feat: 두 장면 뿌리를 훑어 장면 목록을 
   export class ForbiddenApi { scene; file; api }                 // 금지한 시계·난수 API
   export class ContentDeclaresHubPackage { packageName }         // svelte, @presentation-hub/scene-kit
   export class SceneIdMismatch { scene }                         // scene.ts 의 id 가 폴더 이름과 다르다
+  export class DuplicateThemeId { theme }                        // 두 테마 뿌리에 같은 id
   export class InstallFailed { detail }  export class CompileFailed { detail }
   export class CatalogInvalid { detail }                         // 작업 4의 거절
   export type BuildOutcome = Built | BuildRejected;              // BuildRejected 는 위 거절들의 목록
@@ -556,7 +557,9 @@ it('세대의 JS 에 svelte 런타임이 한 벌만 든다', …);            //
 it('raw-canvas 의 장면 청크는 svelte 를 import 하지 않는다', …);
 it('같은 소스를 두 번 빌드하면 세대 id 가 같고, 장면 파일을 고치면 달라진다', …);
 it('테마 파일만 고쳐도 세대 id 가 달라지고, 새 세대의 manifest.themes.plain.css 가 가리키는 파일에 고친 값이 있다', …);
-it('세대를 만든 뒤 장면 폴더의 이름만 바꾸면(scene.ts 의 id 는 그대로) 세대 id 가 달라지고 scene-id-mismatch 로 거절된다', …);   // 캐시가 앞 성공을 내주지 않는다
+it('세대를 만든 뒤 장면 폴더의 이름만 바꾸면(scene.ts 의 id 는 그대로) scene-id-mismatch 로 거절되고 앞 세대 폴더가 남는다', …);   // 캐시가 앞 성공을 내주지 않는다. 세대 id 가 달라지는 것은 generation.test.ts 가 본다
+it('허브와 내용의 테마 뿌리에 같은 id 가 있으면 duplicate-theme-id 로 거절된다', …);
+it('장면 뿌리 아래 .으로 시작하는 폴더와 node_modules 의 파일을 고쳐도 세대 id 가 같다', …);
 it('허브 테마 뿌리나 내용의 themes 폴더가 없어도 빌드된다', …);
 it('세대 폴더의 맨 위에 player.html 이 있고 허브의 .svelte-kit/ 와 build/ 에 새 파일이 없다', …);   // 허브의 Vite 설정을 읽지 않는다
 it('설치를 한 번 한 뒤 package.json 의 의존성만 고치면(잠금 파일은 그대로) install-failed 로 거절된다', …);   // 설치 표식이 낡은 것을 믿지 않는다
@@ -601,11 +604,12 @@ Expected: FAIL
 
 차례는 이렇다. 내용 폴더의 `package.json` 검사 → `package.json` 이나 잠금 파일이 바뀌었으면 설치(`node_modules/.hub-install-hash` 에 적어 둔, 두 파일을 합친 해시와 견준다) → 장면 목록 → 장면 파일의 AST에서 금지 API 찾기(`scene-source.server.ts`. TypeScript 컴파일러 API와 `svelte/compiler`) → Vite `build()`. Vite에는 `@sveltejs/vite-plugin-svelte`, `enforce: 'pre'` 인 해석 플러그인(`resolve-plugin.server.ts`. 판정은 `import-rule.decide.ts`), 장면 진입 가상 모듈을 건다. `configFile: false`, `root`(플레이어 HTML의 폴더), `base: './'`, `build.rolldownOptions.preserveEntrySignatures: 'strict'` 를 주고, 기록은 표준 오류로 가는 `customLogger` 로 보낸다. 자식으로 띄우는 설치 명령의 출력도 표준 오류로 잇는다. 테마 뿌리의 `theme.css` 는 해시 이름으로 `themes/` 에 내고 목록에 적는다. 세대 id는 '계획에서 정한 것'대로 역할, 상대 경로, 길이, 바이트로 계산하고, 캐시를 찾는 것은 그 뒤다. 출력 이름은 `scenes/[name]-[hash].js` 이고 임시 폴더에 쓴 뒤 세대 폴더로 이름을 바꾼다. `buildSingleFile` 은 같은 플러그인과 같은 Svelte 옵션을 쓰고 `write: false`, `build.rolldownOptions.output.codeSplitting: false` 로 청크 하나를 돌려준다. 진입점은 빌더가 만든 가상 모듈 하나다. `import { boot } from '<entry>'`, `sceneIds` 마다 `import * as s<n> from '<그 장면의 진입 가상 모듈>'`, 끝에 `boot({ '<장면 id>': s<n>, … })` 로 이루어진다. 진입점을 둘 이상 주면 이 설정의 빌드가 거절된다. `apps/builder/main.ts` 는 `builderMain(process.stdin, process.stdout, scanScenes)` 한 줄이다. 어느 뿌리를 훑을지는 `builderMain` 이 요청을 읽은 뒤 `scanScenes` 에 넘긴다.
 
-`vite` 와 `@sveltejs/vite-plugin-svelte` 는 빌더가 실행 중에 쓰므로 `dependencies` 로 옮긴다. `builder.server.ts` 는 이 둘을 파일 맨 위에서 import하지 않고 빌드 함수 안에서 `await import('vite')` 로 불러온다. 서버가 쓰는 `builder-process.server.ts` 와 같은 공개 면에서 나가기 때문이다. 작업 1의 `package-policy` 시험은 '서버 프로세스가 `vite` 를 불러오지 않는다'로 바꾼다. `node --import <모듈 해석을 적는 훅> build/index.js` 로 서버를 띄우고(`node:module` 의 `registerHooks`), `/` 와 이 작업이 더한 서버 경로를 부른 뒤, 풀린 모듈 이름에 `vite` 가 없는지 본다. 진입 파일의 글만 봐서는 청크에 남은 import가 드러나지 않는다. 빌더 프로세스가 `vite` 를 불러오는 것은 통과다.
+`vite` 와 `@sveltejs/vite-plugin-svelte` 는 빌더가 실행 중에 쓰므로 `dependencies` 로 옮긴다. `builder.server.ts` 는 이 둘을 파일 맨 위에서 import하지 않고 빌드 함수 안에서 `await import('vite')` 로 불러온다. 서버가 쓰는 `builder-process.server.ts` 와 같은 공개 면에서 나가기 때문이다. 세대 빌드와 굽기는 Vite 설정을 만드는 함수 하나를 함께 쓴다(`configFile: false`, 플러그인, 기록을 보내는 곳). 작업 1의 `package-policy` 에서 'dependencies 에 vite 가 없다'는 지운다. 서버 프로세스가 `vite` 를 불러오지 않는지는 서버가 이 슬라이스를 쓰기 시작하는 작업 6의 `server-modules` 시험이 본다. 이 작업에서는 서버 번들에 이 슬라이스가 아직 없다.
 
 - [ ] **Step 5: 시험과 검사가 통과하는지 본다**
 
 Run: `pnpm test:unit stage-build && pnpm build && pnpm test:integration build- builder-process package-policy && pnpm check`
+(`generation.test.ts` 에는 '폴더 이름만 다른 두 목록의 세대 id 가 다르다'를 둔다.)
 Expected: PASS
 
 - [ ] **Step 6: 커밋한다**
@@ -626,7 +630,7 @@ git add -A && git commit -m "feat: 플레이어와 장면을 세대로 묶는 �
 - Modify: `src/apps/player/{player.html,main.ts}`
 - Create: `src/routes/scenes/{+page.server.ts,+page.svelte}`, `src/routes/events/+server.ts`, `src/routes/g/[generation]/[...path]/+server.ts`
 - Create: `tests/helpers/hub.ts`, `tests/fixtures/content/scenes/media-card/`, `tests/fixtures/media/dot.png`
-- Test: `src/slices/stage/{fit,message}.test.ts`, `tests/integration/watch.test.ts`, `tests/e2e/scene-list.spec.ts`, `tests/e2e/scene-watch.spec.ts`
+- Test: `src/slices/stage/{fit,message}.test.ts`, `tests/integration/watch.test.ts`, `tests/integration/server-modules.test.ts`, `tests/e2e/scene-list.spec.ts`, `tests/e2e/scene-watch.spec.ts`
 
 참고할 원본: PR #3의 `src/lib/engine/SceneView.svelte`(배율 계산), `tests/helpers/hub.ts`, `tests/integration/scene-watch.test.ts`, `tests/e2e/scene-list.spec.ts`.
 
@@ -642,8 +646,11 @@ git add -A && git commit -m "feat: 플레이어와 장면을 세대로 묶는 �
   export function bakedMediaResolver(table: BakedMediaJson): (ref: string) => string;   // message.wire.ts 로 읽는다. base64 는 처음 쓰일 때 그 창의 blob URL 로 바꾸고, 같은 해시에는 같은 주소를 준다. pagehide 에서 푼다. 작업 7·9
   export type SceneModule = { mount: Mount; scene: unknown; configureMedia(resolver: (ref: string) => string): void };   // 세대의 장면 청크와 구운 셸의 boot 가 받는 장면의 꼴
   export type BootScenes = Record<string, SceneModule>;                      // 구운 셸의 boot(scenes) 인자. 열쇠는 장면 id
-  export function mountSceneModule(root: HTMLElement, module: SceneModule, input: unknown, resolver: (ref: string) => string):
-  	{ ready?: Promise<void>; update(input: unknown): void | Promise<void>; destroy(): void };   // mount 전에 module.configureMedia(resolver) 를 부른다. 장면이 돌려준 약속을 그대로 넘긴다. 작업 9의 시험용 셸이 쓴다
+  // SceneInput 과 Mount 는 scene-kit 의 것을 다시 내보낸다(props 는 Record<string, unknown>). 장면 청크는 빌더가 만든 JS라 타입 검사를 받지 않고,
+  // 플레이어는 import() 한 값의 mount·configureMedia 가 함수인지 message.wire.ts 로 확인해 SceneModule 로 읽는다. props 가 그 장면의 칸에 맞는지는
+  // 덱을 읽는 쪽이 보고(2단계), 1단계의 화면과 셸은 preview.json 이나 시험이 준 props 를 그대로 넘긴다. 구체 props 타입의 Mount<P> 를 SceneModule 에 넣는 코드는 두지 않는다
+  export function mountSceneModule(root: HTMLElement, module: SceneModule, input: SceneInput, resolver: (ref: string) => string):
+  	{ ready?: Promise<void>; update(input: SceneInput): void | Promise<void>; destroy(): void };   // mount 전에 module.configureMedia(resolver) 를 부른다. 장면이 돌려준 약속을 그대로 넘긴다. 작업 9의 시험용 셸이 쓴다
   // stage-build/index.server.ts 에 더한다
   export type BuildEventJson = { ok: true; generation: string } | { ok: false; errors: BuildErrorJson[] };
   export function createGenerations(o: { settings: BuildRequestJson; builderJs: string; onBuild(event: BuildEventJson): void }):
@@ -674,6 +681,10 @@ it('처음부터 깨진 내용으로 시작하면 current().generation 이 null 
 it('내용에 themes 폴더가 없다가 생겨 theme.css 가 들어오면 onBuild 가 새 세대 id 로 불린다', …);
 it('package.json 을 임시 파일의 이름을 바꾸는 식으로 두 번 저장해도 두 번 다 빌드가 돈다', …);   // 잘못 고친 뒤 되돌리기
 it('node_modules 안의 변화로는 빌드가 돌지 않는다', …);
+it('themes 폴더를 통째로 지웠다가 다시 만들어도 그때마다 빌드가 돈다', …);
+
+// tests/integration/server-modules.test.ts — node --import <모듈 해석을 적는 훅> build/index.js 로 서버를 띄운다(node:module 의 registerHooks)
+it('/scenes/ 가 200 이고 빌더 자식이 세대를 만든 뒤에도, 서버 프로세스가 푼 모듈 이름에 vite 가 없다', …);   // 진입 파일의 글만 봐서는 청크에 남은 import 가 드러나지 않는다. 빌더 자식이 vite 를 불러오는 것은 통과다
 it('폴더 이름만 바꾸고 scene.ts 의 id 를 그대로 두면 ok:false(scene-id-mismatch) 이고 앞 세대가 남는다', …);
 it('내용 경로가 복사본을 가리키는 심볼릭 링크여도 감시가 돈다', …);     // Review Focus 3
 it('허브의 테마 파일만 고쳐도 onBuild 가 새 세대 id 로 불린다', …);     // 시험은 허브 테마 뿌리를 임시 폴더로 준다
@@ -695,7 +706,7 @@ test('매체를 쓰는 장면(media-card)의 글을 고쳐 새 세대가 와도 
 // 시험이 /media/<해시> 요청에 작은 PNG(tests/fixtures/media/dot.png)로 답한다. /media/ 를 내주는 서버 쪽은 2단계다. 문서가 그대로인지는 iframe 창에 심은 표식으로 본다
 test('그때 장면의 JS·CSS 는 새 세대의 주소(/g/<새 id>/…)에서 받는다', …);
 test('장면 CSS 에서 색 규칙을 지워 저장하면 같은 플레이어 문서에서 그 요소의 계산된 색이 바뀐다', …);   // 앞 세대의 스타일이 남지 않는다
-test('저장에서 화면까지 걸린 시간을 test-results/watch-latency.json 에 적는다', …);      // 재기만 하고 막지 않는다
+test('저장에서 화면까지 걸린 시간을 reports/watch-latency.json 에 적는다', …);      // 재기만 하고 막지 않는다
 ```
 
 - [ ] **Step 2: 시험이 실패하는지 본다**
@@ -713,8 +724,8 @@ Expected: FAIL
 
 - [ ] **Step 5: 시험과 검사가 통과하는지 본다**
 
-Run: `pnpm build && pnpm test:unit stage && pnpm test:integration watch && pnpm test:e2e --project=chrome scene- && pnpm check`
-Expected: PASS. `test-results/watch-latency.json` 에 더하기·고치기·이름 바꾸기·지우기의 ms가 있다. 재는 내용은 기본 예제 내용의 복사본과 시험용 내용의 복사본 둘이다. 값은 내용마다 다른 열쇠(`example`, `fixture`, 작업 11의 `real`)에 적어 서로 덮어쓰지 않는다.
+Run: `pnpm build && pnpm test:unit stage && pnpm test:integration watch server-modules && pnpm test:e2e --project=chrome scene- && pnpm check`
+Expected: PASS. `reports/watch-latency.json` 에 더하기·고치기·이름 바꾸기·지우기의 ms가 있다. Playwright는 돌 때마다 제 출력 폴더(`test-results/`)를 비우므로 그 밖에 적는다. `reports/` 는 git이 무시한다. 있는 파일에 제 열쇠만 고쳐 쓴다. 재는 내용은 기본 예제 내용의 복사본과 시험용 내용의 복사본 둘이다. 값은 내용마다 다른 열쇠(`example`, `fixture`, 작업 11의 `real`)에 적어 서로 덮어쓰지 않는다.
 
 - [ ] **Step 6: 커밋한다**
 
@@ -727,10 +738,10 @@ git add -A && git commit -m "feat: 감시 빌드가 만든 세대를 플레이�
 ### Task 7: 굽기 최소판(`bake`)
 
 **Files:**
-- Create: `src/slices/bake/{bake.values.ts,bake.model.ts,media-plan.decide.ts,html.wire.ts,bake.server.ts,ports.ts,index.server.ts}`
-- Create: `tests/helpers/{media.ts,bake-probe.ts}`, `tests/fixtures/probe-shell/main.ts`(이 작업에서는 `boot(scenes)` 가 받은 첫 장면을 `mountSceneModule` 로 그리는 진입점)
+- Create: `src/slices/bake/{bake.values.ts,bake.model.ts,media-plan.decide.ts,html.wire.ts,inline-code.server.ts,bake.server.ts,ports.ts,index.server.ts}`
+- Create: `tests/helpers/{media.ts,bake-probe.ts}`, `tests/fixtures/probe-shell/main.ts`(이 작업에서는 `boot(scenes)` 가 `ph-data` 의 `data.scene` 이 가리키는 장면을 `mountSceneModule` 로 그리는 진입점)
 - Create: `tests/fixtures/content/media/{meta,objects}/…`, `scripts/fixtures/make-probe-media.sh`
-- Test: `src/slices/bake/{media-plan,html}.test.ts`, `tests/integration/bake.test.ts`
+- Test: `src/slices/bake/{media-plan,inline-code}.test.ts`, `tests/integration/bake.test.ts`, `tests/e2e/bake-mount.spec.ts`
 
 참고할 원본: PR #3의 `scripts/bake/{assemble,build,media-plan,video-as}.ts`, `tests/unit/{bake-escape,media-plan}.test.ts`, `tests/integration/bake.test.ts`, `tests/helpers/bake-probe.ts`, `scripts/fixtures/make-probe-media.sh`.
 
@@ -758,6 +769,7 @@ git add -A && git commit -m "feat: 감시 빌드가 만든 세대를 플레이�
   	media: { ref: string; pixels: boolean }[]; data: unknown; outDir: string };
   export type BakeJson = { ok: true; html: string; files: string[] } | { ok: false; errors: { rule: string; message: string }[] };
   export function bake(req: BakeRequestJson, ports: { build: BuildSingleFile; readMedia: ReadMedia }): Promise<BakeJson>;
+  export type { BuildSingleFile, ReadMedia } from './ports.ts';   // 포트를 채우는 쪽이 이 이름으로 쓴다
   ```
 
   구운 HTML은 `<script type="application/json" id="ph-data">` 에 `{ data, media }` 를 담는다. `media` 의 값은 넣는 법마다 다르다. data URL과 옆 파일은 `{ "url": "<주소>" }`(`folder` 의 주소는 `media/<sha256>.<확장자>`), blob은 `{ "type": "video/mp4", "base64": "…" }` 다. blob URL은 HTML에 적지 않는다. 창이 열릴 때 `bakedMediaResolver` 가 바이트로 만들고, 그 창이 닫히면 사라진다.
@@ -770,17 +782,20 @@ it('inline 은 모든 매체를 넣는다', …);
 it('folder 는 pixels:true 인 매체만 넣고 나머지는 옆 파일로 둔다', …);
 it('같은 해시가 한 곳에서라도 pixels:true 면 넣는다', …);
 it('같은 해시는 처음 나온 차례로 한 번만 둔다', …);
-// html.test.ts — Review Focus 4
+// inline-code.test.ts — Review Focus 4. 가리는 코드는 acorn 을 쓰므로 inline-code.server.ts 에 둔다. html.wire.ts 는 ph-data 의 꼴만 맡는다
 it('JSON 의 < 는 \\u003c 가 된다', …);
-it('JS 의 </script 는 <\\/script, <!-- 는 \\x3C!-- 가 된다', …);
+it('가린 JS 의 글에 </script 와 <!-- 가(대소문자를 가리지 않고) 남지 않는다', …);          // 철자가 아니라 남지 않음을 본다
 it('CSS 의 </style 은 <\\/style 이 된다', …);
 it('가린 글을 다시 풀면 원래 값과 같다', …);
 it('JS 의 꼬리표 붙은 템플릿 안에 </script 나 <!-- 가 있으면 unsafe-template 으로 실패한다', …);
 it('0</script/.test("script") 처럼 연산자 뒤에 정규식이 오는 코드를 가려도 실행한 값이 같다', …);
-it('문자열 안의 </ScRiPt> 도 가린다', …);
+it('</ScRiPt> 가 든 문자열을 가려도 실행한 값이 같고, HTML 로 파싱하면 뒤에 둔 요소가 남는다', …);
 it('가린 JS 를 넣은 HTML 을 파싱하면 script 요소가 하나이고, 그 글을 실행한 값이 원본과 같다', …);
 it('원문이 "\\<!--" 인 문자열을 가려도 실행한 값이 <!-- 다', …);            // 앞에 백슬래시가 있는 글
 it('템플릿과 정규식 안의 \\</script 도 가린 뒤 값과 일치 결과가 같다', …);
+it('/(?<!--)x/.test("x") 를 가려도 문법 오류가 없고 결과가 true 다', …);     // (?< 의 < 는 문법 기호다
+it('가릴 것이 없는 토큰은 글자 그대로다("\\x75se strict" 가 지시문으로 바뀌지 않는다)', …);
+it('CSS 의 사용자 정의 속성 값에 </style 이 있으면 unsafe-style 로 실패한다', …);
 it('blob 으로 넣은 매체는 ph-data 에 type 과 base64 로 들고 blob: 주소가 없다', …);
 // tests/integration/bake.test.ts
 it('inline: 결과가 HTML 한 파일이고 <script src>, <link rel=stylesheet>, import( 주소가 없다', …);
@@ -791,8 +806,10 @@ it('ReadMedia 가 null 을 주면 media-missing 이다', …);
 it('data 에 </script><!-- 가 들어도 ph-data 를 JSON.parse 한 값이 원래와 같다', …);
 it('구운 뒤 소스 폴더와 내용 폴더에 새 파일이 없다', …);
 it('굽기가 받은 장면 목록이 같은 내용 폴더로 빌드한 세대 manifest 의 장면 목록과 같다', …);
-it('sceneIds 로 준 sample-card 를 구운 inline HTML 을 jsdom(스크립트 실행)으로 열면 그 장면이 그린 글이 있다', …);   // 셸이 장면을 받아 mount 한다
+it('구운 HTML 의 실행 코드는 <script type="module"> 하나에 있다', …);
 it('sceneIds 에 없는 장면의 코드는 구운 HTML 에 없다', …);
+// tests/e2e/bake-mount.spec.ts — jsdom 은 모듈 스크립트를 돌리지 않으므로 실제 브라우저로 연다
+test('sceneIds 와 data.scene 을 sample-card 로 구운 inline HTML 을 file:// 로 열면 그 장면이 그린 글이 보인다', …);   // 셸이 장면을 받아 mount 한다
 ```
 
 - [ ] **Step 2: 시험이 실패하는지 본다**
@@ -802,11 +819,11 @@ Expected: FAIL
 
 - [ ] **Step 3: 슬라이스와 시험 도움 파일을 짓는다**
 
-`tests/helpers/media.ts` 의 `readFixtureMedia(contentRoot): ReadMedia` 는 `media/meta/<앞 두 자>/<sha256>.json` 에서 형식을, `media/objects/<앞 두 자>/<sha256>` 에서 바이트를 읽는다. `tests/helpers/bake-probe.ts` 의 `bakeProbe(o: { mode; inlineVideo }): Promise<{ dir: string; html: string }>` 는 `scanScenes`, `buildSingleFile`, `bake` 를 이어 시험용 셸을 굽는다. 작업 5의 두 인자 함수를 포트의 한 인자 함수로 묶는 자리가 여기다. `const build: BuildSingleFile = (req) => buildSingleFile({ ...settings, ...req }, scanScenes)` 이고 `settings` 는 시험용 내용 뿌리를 가리키는 `BuildRequestJson` 이다. 시험용 셸의 `main.ts` 는 `export function boot(scenes: BootScenes): void` 를 내보낸다. 시험 매체(4초 H.264 무음 영상 하나. 1초마다 화면 전체가 다른 단색이다. 색 칸 넷으로 된 PNG 하나)는 `make-probe-media.sh` 로 만들어 커밋하고, 메타 파일에 직접 만든 것임을 적는다.
+`tests/helpers/media.ts` 의 `readFixtureMedia(contentRoot): ReadMedia` 는 `media/meta/<앞 두 자>/<sha256>.json` 에서 형식을, `media/objects/<앞 두 자>/<sha256>` 에서 바이트를 읽는다. `tests/helpers/bake-probe.ts` 의 `bakeProbe(o: { mode; inlineVideo; scene?: string }): Promise<{ dir: string; html: string }>` 는 `scanScenes`, `buildSingleFile`, `bake` 를 이어 시험용 셸을 굽는다. 작업 5의 두 인자 함수를 포트의 한 인자 함수로 묶는 자리가 여기다. `const build: BuildSingleFile = (req) => buildSingleFile({ ...settings, ...req }, scanScenes)` 이고 `settings` 는 시험용 내용 뿌리를 가리키는 `BuildRequestJson` 이다. 시험용 셸의 `main.ts` 는 `export function boot(scenes: BootScenes): void` 를 내보낸다. `boot` 는 `ph-data` 의 `data.scene` 을 읽고, 그 id가 `scenes` 에 없으면 까닭을 화면에 적고 멈춘다. `bakeProbe` 는 `o.scene`(기본값 `sample-card`)을 `sceneIds` 와 `data.scene` 에 함께 넣는다. 시험 매체(4초 H.264 무음 영상 하나. 1초마다 화면 전체가 다른 단색이다. 색 칸 넷으로 된 PNG 하나)는 `make-probe-media.sh` 로 만들어 커밋하고, 메타 파일에 직접 만든 것임을 적는다.
 
 - [ ] **Step 4: 시험과 검사가 통과하는지 본다**
 
-Run: `pnpm test:unit bake && pnpm test:integration bake && pnpm check`
+Run: `pnpm test:unit bake && pnpm build && pnpm test:integration bake && pnpm test:e2e --project=chrome bake-mount && pnpm check`
 Expected: PASS. `slice-imports` 위반이 없다(`bake` 는 `stage-build` 를 import하지 않고 포트로 받는다).
 
 - [ ] **Step 5: 커밋한다**
@@ -840,7 +857,7 @@ git add -A && git commit -m "feat: 실행 코드를 모두 품은 HTML로 굽는
   export class Ack {}  export class StateMessage { state: PresenterState }  export class CommandMessage { command: Command }
   export class PresenterState { restart: RestartId; rev: Revision; at: StopIndex; total: StopIndex; time: SceneTime; elapsed: Elapsed }
   export class StageRole { token; at }  export class PresenterRole { token }  export class NoRole {}     // 주소 해시가 가리키는 역할
-  // gate.model.ts — 결과와 거절은 .model.ts 에 둔다. .decide.ts 의 클래스는 nominal-class 검사 밖이다
+  // gate.model.ts — 결과와 거절은 .model.ts 에 둔다. .decide.ts 에 클래스를 선언하면 nominal-class 위반이다
   export class Gate {}                                           // 본 (win, seq) 를 담는다
   export class Accepted { gate: Gate }  export class Duplicate {}  export class StaleRestart {}
   // gate.decide.ts
@@ -971,7 +988,7 @@ Expected: FAIL(셸이 표식을 그리지 않는다)
 
 - [ ] **Step 3: 시험용 셸과 탐침 장면을 짓는다**
 
-`probe-media` 는 `mount.ts` 로 쓴 모듈 장면이다. `<video muted playsinline>` 하나와 WebGL 캔버스 하나를 만들고, 그림을 텍스처로 올려 그린다. 주소는 `mediaUrl()` 로 얻는다. 셸은 슬라이스의 `index.ts` 만 import한다. 셸의 `boot(scenes)` 는 `readRole(location.hash)` 로 어느 쪽인지 고르고, 발표 화면이면 `scenes['probe-media']` 를 `mountSceneModule` 로 그린다. `startStageLink` 가 돌려준 `initialAt` 이 있으면 그 자리를 화면과 영상에 먼저 적용하고 나서 `publish()` 를 부른다.
+`probe-media` 는 `mount.ts` 로 쓴 모듈 장면이다. `<video muted playsinline>` 하나와 WebGL 캔버스 하나를 만들고, 그림을 텍스처로 올려 그린다. 주소는 `mediaUrl()` 로 얻는다. 셸은 슬라이스의 `index.ts` 만 import한다. 셸의 `boot(scenes)` 는 `readRole(location.hash)` 로 어느 쪽인지 고르고, 발표 화면이면 작업 7과 같이 `data.scene` 이 가리키는 장면을 `mountSceneModule` 로 그린다. 이 작업의 시험은 `bakeProbe({ …, scene: 'probe-media' })` 로 굽는다. 영상과 텍스처의 표식은 그 장면이 그릴 때만 나타나고, 작업 7의 `sample-card` 시험은 그대로 통과한다. `startStageLink` 가 돌려준 `initialAt` 이 있으면 그 자리를 화면과 영상에 먼저 적용하고 나서 `publish()` 를 부른다.
 
 - [ ] **Step 4: 두 엔진에서 따로 돌리고 결과를 적는다**
 
@@ -980,8 +997,8 @@ Expected: `folder` 와 `inline` 의 한쪽 이상이 두 엔진에서 통과한�
 
 - [ ] **Step 5: 검사가 통과하는지 본다**
 
-Run: `pnpm check`
-Expected: PASS. e2e의 관문 명령(`--grep-invert @observe`)은 작업 10에서 고른 뒤에 통과한다.
+Run: `pnpm check && pnpm test:integration bake && pnpm test:e2e --project=chrome bake-mount`
+Expected: PASS. 셸을 고친 뒤에도 작업 7의 시험이 통과한다. e2e의 관문 명령(`--grep-invert @observe`)은 작업 10에서 고른 뒤에 통과한다.
 
 - [ ] **Step 6: 커밋한다**
 
@@ -1035,7 +1052,7 @@ git add -A && git commit -m "test: 구운 최소판을 실제 Safari에서 확�
 - Modify: `vitest.config.ts`(`real-content` 프로젝트), `tests/helpers/content.ts`(필요할 때만)
 - Create: `docs/checks/watch-latency.md`
 
-비공개 내용 리포는 이 계획이 만들지 않는다. 소유자가 만든 리포의 경로를 받아 쓴다. 리포가 아직 없으면 이 작업은 '소유자의 입력을 기다림'으로 두고 작업 12의 Step 1–3(스킬과 `content:link`)만 먼저 한다. 작업 12의 Step 4 가운데 감시 반영 시간의 합격 기준과 1단계를 마쳤다는 기록은 이 작업이 끝난 뒤에 적는다. 이 리포의 문서와 커밋에는 그 리포의 이름과 경로를 적지 않는다.
+비공개 내용 리포는 이 계획이 만들지 않는다. 소유자가 만든 리포의 경로를 받아 쓴다. 리포가 아직 없으면 이 작업은 '소유자의 입력을 기다림'으로 두고 작업 12의 Step 1–3(스킬과 `content:link`)만 먼저 하고 그것만 따로 커밋한다. 작업 12의 Step 4 가운데 감시 반영 시간의 합격 기준과 1단계를 마쳤다는 기록은 이 작업이 끝난 뒤에 적는다. 이 리포의 문서와 커밋에는 그 리포의 이름과 경로를 적지 않는다.
 
 - [ ] **Step 1: 분리된 워크트리를 만든다**
 
@@ -1055,13 +1072,13 @@ Expected: 출력이 없다.
 
 - [ ] **Step 4: 잰 시간을 적는다**
 
-`docs/checks/watch-latency.md` 에 `test-results/watch-latency.json` 의 값(더하기, 고치기, 이름 바꾸기, 지우기. 예제 폴더와 실제 워크트리 각각)과 장면 수를 적는다. 경로와 리포 이름은 적지 않는다. 합격 기준으로 삼을 값을 소유자에게 묻고, 답을 작업 12에서 Handbook에 적는다.
+`docs/checks/watch-latency.md` 에 `reports/watch-latency.json` 의 값(더하기, 고치기, 이름 바꾸기, 지우기. 예제 폴더와 실제 워크트리 각각)과 장면 수를 적는다. 경로와 리포 이름은 적지 않는다. 합격 기준으로 삼을 값을 소유자에게 묻고, 답을 작업 12에서 Handbook에 적는다.
 
 - [ ] **Step 5: 워크트리를 지우고 커밋한다**
 
 ```bash
 git -C <내용 리포> worktree remove <워크트리 경로>
-git add -A && git commit -m "test: 실제 내용 워크트리에서 감시 빌드를 확인하고 걸린 시간을 적는다"
+git add tests/real-content vitest.config.ts tests/helpers/content.ts docs/checks/watch-latency.md && git commit -m "test: 실제 내용 워크트리에서 감시 빌드를 확인하고 걸린 시간을 적는다"
 ```
 
 ---

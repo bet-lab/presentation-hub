@@ -88,11 +88,10 @@ Handbook은 현재 규칙과 그 이유, 제약의 정본이다. 아직 구현�
 
 따라서 [구조와 불변식](architecture.md), [도메인 모델](domain.md), [검증](verification.md)에 서술된 구조와 검증 절차는 대부분 채택한 목표다. 각 topic은 현재 실재와 채택한 목표를 구분해 적는다. 1단계가 머지되면 1단계가 고정하는 구조가 현재 실재로 바뀌며, 그때 이 표와 관련 topic을 함께 갱신한다. 출처: [ADR-0007](../adr/0007-zero-import-slices-and-wiring.md) 「결과」, [ADR-0009](../adr/0009-production-build-and-stage-generations.md) 「결과」.
 
-아직 결정하지 않은 열린 질문이 3가지 있다. 화면 공용 코드의 자리, 충돌을 푸는 절차, 구조 규칙의 세부, 쓰기가 끊기거나 겹칠 때의 상태는 2026-12-12에 [ADR-0017](../adr/0017-hub-ui-base.md), [ADR-0018](../adr/0018-catch-up-in-experiment.md), [ADR-0019](../adr/0019-structure-rule-details.md), [ADR-0020](../adr/0020-interrupted-write-boundaries.md)으로 정했다.
+아직 결정하지 않은 열린 질문이 2가지 있다. 화면 공용 코드의 자리, 충돌을 푸는 절차, 구조 규칙의 세부, 쓰기가 끊기거나 겹칠 때의 상태, 역할 표가 패키지에 거는 범위는 2026-12-12에 [ADR-0017](../adr/0017-hub-ui-base.md), [ADR-0018](../adr/0018-catch-up-in-experiment.md), [ADR-0019](../adr/0019-structure-rule-details.md), [ADR-0020](../adr/0020-interrupted-write-boundaries.md), [ADR-0021](../adr/0021-role-table-scope-and-browser-wiring.md)로 정했다.
 
 | 질문 | 결정 시점 | 영향 범위 |
 | --- | --- | --- |
-| 역할 접미사 표가 패키지 import에 거는 범위와, 브라우저에 실리는 배선의 범위 | 1단계 작업 2 전 | 승인된 표와 목록을 글자 그대로 옮기면 입출력 역할이 패키지를 쓸 수 없고, 서버 코드가 브라우저에 실리는 경로 일부가 검사에서 빠진다. [ADR-0021](../adr/0021-role-table-scope-and-browser-wiring.md)이 제안했고, 아직 승인되지 않았다 |
 | 이 리포지토리의 라이선스 | 외부 기여를 받기 전 | 공개 리포지토리의 사용 조건 |
 | 웹페이지 제작 허브와 이 허브를 향후 통합할지 여부 | 특정 단계의 선행 조건은 아니다 | 현재는 그 허브의 레퍼런스 목록을 단방향으로 가져오기만 한다. 가져오기가 잦아지거나 두 허브에서 같은 레퍼런스를 중복 평가하게 되면 재검토한다 |
 

@@ -70,14 +70,14 @@
 - **측정 대상.** 구조 규칙과 모델링 규칙이다. 규칙의 내용과 이유는 [구조와 불변식](architecture.md#의존-방향)에 있다.
   - 슬라이스에서 다른 슬라이스로 가는 import 경로가 0이다. `platform`이나 `scene-kit`을 거치는 경로도 센다.
   - `platform`, `scene-kit`, `hub-ui`가 슬라이스를 import하지 않는다. `hub-ui`를 import하는 파일은 엔진이 아닌 슬라이스의 화면 파일과 `src/routes/`의 `.svelte`뿐이다(2단계부터).
-  - `index.ts`에서 `.server.ts`나 `platform`으로 닿는 import 경로가 없고, 브라우저에 실리는 배선에서 `index.server.ts`로 닿는 경로가 없다. `.svelte`를 거치는 경로, 재수출, 타입만 가져오는 import도 센다.
+  - `index.ts`에서 `.server.ts`나 `platform`으로 닿는 import 경로가 없고, 브라우저 진입점(라우트의 page·layout·error 컴포넌트와 universal 모듈, client·universal hooks, 매처, 서비스 워커, 플레이어, 굽기에 넘기는 셸)에서 `index.server.ts`나 `platform`으로 닿는 경로가 없다. `.svelte`를 거치는 경로, 다른 배선을 거치는 경로, 재수출, 타입만 가져오는 import도 센다.
   - 값 클래스와 경우별 클래스가 그 클래스만의 비공개 멤버를 가진다.
   - 풀 수 없는 import가 하나라도 있으면 실패한다.
   - `ports.ts`의 함수 타입으로 오가는 값에 함수, 클래스 인스턴스, `unknown`이 없다. JSON 형식의 값과 바이트만 통과한다.
   - 배선 파일이 슬라이스에서 공개 면(`index.ts`, `index.server.ts`)만 import하고, `if`, `switch`, 삼항 연산, 반복문, `try`, 클래스 선언이 없다. 배선 `.svelte` 파일에 `{#if}`와 `{#each}` 블록이 없다.
-  - 슬라이스 안의 모든 파일이 역할 접미사 가운데 하나에 해당하고, 접미사가 허용한 대상만 import한다.
+  - 슬라이스 안의 모든 파일이 역할 접미사 가운데 하나에 해당하고, 접미사가 허용한 리포 안의 대상과 바깥 패키지만 import한다. 순수 코어와 `index.ts`는 바깥 패키지를 import하지 않고, `.wire.ts`는 스키마 라이브러리만, `.test.ts`는 테스트 도구만, `.client.ts`와 화면 파일은 Node 내장 모듈을 뺀 패키지만 import한다.
   - `scene-kit`을 import하는 슬라이스가 `stage`뿐이다.
-  - 엔진 슬라이스(`timeline`, `playback`, `stage`, `presenter-link`)에 `.svelte` 파일이 없고 `svelte`를 import하지 않는다.
+  - 엔진 슬라이스(`timeline`, `playback`, `stage`, `presenter-link`)에 `.svelte` 파일과 `.svelte.ts` 파일이 없고 `svelte`와 `svelte/*`를 import하지 않는다.
   - `.values.ts`, `.model.ts`, `.decide.ts`에 판별 필드(`status`, `kind`, `type`, `reason`, `code`)와 상태를 가르는 리터럴 union·enum·boolean 필드가 없다. `.model.ts`와 `.decide.ts`의 시그니처와 필드에 원시 타입이 없다. `.values.ts`와 `.wire.ts` 밖에서 원시값으로 값 클래스를 직접 만들지 않는다. `as`, `any`, `!`, `@ts-ignore`, `@ts-expect-error`가 없다.
   - 덱을 읽는 모든 슬라이스의 parser가 쓰기 검증을 통과하는 예제 덱 모음을 받아들인다(계약 테스트).
 - **적용 조건.** 모든 코드 PR. 계약 테스트는 덱을 읽는 슬라이스가 생기는 2단계부터 적용한다.
@@ -85,7 +85,7 @@
 - **합격 기준.** 소스의 위반이 0건이고, 모든 픽스처가 해당 규칙에서 실패한다. 계약 테스트의 모든 parser가 예제 덱 모음을 받아들인다.
 - **보장 범위.** AST로 읽을 수 있는 구조만 보장한다. 배선에 도메인 판단이 함수 호출의 형태로 숨는 경우는 리뷰가 잡는다.
 
-출처: [ADR-0007](../adr/0007-zero-import-slices-and-wiring.md) 「아키텍처 테스트」, [ADR-0008](../adr/0008-full-type-driven-functional-ddd.md) 「강제 수단」, [ADR-0019](../adr/0019-structure-rule-details.md) 「결정」, [ADR-0017](../adr/0017-hub-ui-base.md) 「아키텍처 테스트」.
+출처: [ADR-0007](../adr/0007-zero-import-slices-and-wiring.md) 「아키텍처 테스트」, [ADR-0008](../adr/0008-full-type-driven-functional-ddd.md) 「강제 수단」, [ADR-0019](../adr/0019-structure-rule-details.md) 「결정」, [ADR-0017](../adr/0017-hub-ui-base.md) 「아키텍처 테스트」, [ADR-0021](../adr/0021-role-table-scope-and-browser-wiring.md) 「결정」.
 
 ### 브라우저 테스트
 

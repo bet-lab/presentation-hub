@@ -77,7 +77,20 @@ src/
 | `index.server.ts` | 배선에 공개하는 서버 면 | 같은 슬라이스의 파일 |
 | `.test.ts` | 테스트 | 같은 슬라이스의 파일 |
 
-`.values.ts`, `.model.ts`, `.decide.ts`가 순수 코어다. 파일 시스템, 네트워크, DOM, 시스템 시계에 접근하지 않으므로 브라우저나 파일 시스템 없이 단위 테스트로 검증한다. 배선 파일(`src/apps/**`, `src/routes/**`, SvelteKit이 자리를 정한 `src/hooks.server.ts` 등)은 슬라이스에서 공개 면(`index.ts`, `index.server.ts`)만 import하고, 분기·반복·예외 처리·클래스 선언을 두지 않는다. 다른 배선 파일과 패키지는 import할 수 있고, 서버에서만 도는 배선은 `platform`도 import할 수 있다. `index.ts`에서 서버 코드로 닿는 import 경로가 없고, 브라우저에 실리는 배선에서 `index.server.ts`로 닿는 경로가 없다. 출처: [ADR-0019](../adr/0019-structure-rule-details.md) 「공개 면 둘」, 「배선이 import할 수 있는 것」.
+위 표는 리포 안의 대상에 대한 것이다. import의 대상은 적힌 이름이 아니라 풀린 경로로 가르므로, 작업 공간 패키지 `@presentation-hub/scene-kit`은 리포 안의 기반이다. 슬라이스 가운데 `stage`만 `scene-kit`을 import한다. 바깥 패키지와 Node 내장 모듈은 역할마다 아래처럼 건다.
+
+| 접미사 | import할 수 있는 바깥 패키지와 내장 모듈 |
+| --- | --- |
+| `.values.ts`, `.model.ts`, `.decide.ts`, `ports.ts`, `index.ts` | 없다. 타입만 가져오는 import와 재수출도 없다 |
+| `.wire.ts` | 경계의 스키마 라이브러리(Valibot) |
+| `.server.ts`, `index.server.ts` | Node 내장 모듈과 패키지 |
+| `.client.ts` | 패키지. Node 내장 모듈은 안 된다 |
+| `.svelte`, `.svelte.ts` | `svelte`와 패키지. Node 내장 모듈은 안 된다 |
+| `.test.ts` | 테스트 도구(`vitest`)뿐이다 |
+
+스키마가 아닌 패키지(파서, 인코더 등)가 필요한 변환은 입출력 역할에 둔다. 테스트 도구 밖의 패키지나 Node 내장 모듈이 필요한 테스트는 슬라이스 밖(`tests/integration/`)에 둔다. 엔진 슬라이스에는 `.svelte` 파일과 `.svelte.ts` 파일을 두지 않고 `svelte`와 `svelte/*`를 import하지 않는다. `.svelte.ts`는 import 문이 없어도 컴파일하면 Svelte 런타임에 기대기 때문이다. 출처: [ADR-0021](../adr/0021-role-table-scope-and-browser-wiring.md) 「역할 표가 거는 범위」.
+
+`.values.ts`, `.model.ts`, `.decide.ts`가 순수 코어다. 파일 시스템, 네트워크, DOM, 시스템 시계에 접근하지 않으므로 브라우저나 파일 시스템 없이 단위 테스트로 검증한다. 배선 파일(`src/apps/**`, `src/routes/**`, SvelteKit이 자리를 정한 `src/hooks.server.ts` 등)은 슬라이스에서 공개 면(`index.ts`, `index.server.ts`)만 import하고, 분기·반복·예외 처리·클래스 선언을 두지 않는다. 다른 배선 파일과 패키지는 import할 수 있고, 서버에서만 도는 배선은 `platform`도 import할 수 있다. `index.ts`에서 서버 코드로 닿는 import 경로가 없고, 브라우저에 실리는 배선에서 `index.server.ts`나 `platform`으로 닿는 경로가 없다. 브라우저에 실리는 배선은 브라우저 번들의 진입점에서 닿는 배선이다. 진입점은 라우트의 page·layout·error 컴포넌트, `+page.ts`, `+layout.ts`, `src/hooks.client.ts`, `src/hooks.ts`, `src/params/`의 매처, `src/service-worker`, 따로 빌드하는 플레이어(`src/apps/player/**`)와 굽기에 넘기는 셸이다. 출처: [ADR-0021](../adr/0021-role-table-scope-and-browser-wiring.md) 「브라우저에 실리는 배선」, [ADR-0019](../adr/0019-structure-rule-details.md) 「공개 면 둘」, 「배선이 import할 수 있는 것」.
 
 출처: [ADR-0007](../adr/0007-zero-import-slices-and-wiring.md) 「파일명」, 「아키텍처 테스트」.
 
@@ -197,12 +210,12 @@ platform, scene-kit, hub-ui ──> 슬라이스를 import하지 않는다
 | 슬라이스에서 다른 슬라이스로 가는 import 경로는 0이다. `platform`이나 `scene-kit`을 거치는 경로도 센다 | 한 기능의 변경이 다른 슬라이스로 번지고, 의존이 배선 밖에 숨는다 |
 | `platform`과 `scene-kit`은 슬라이스를 import하지 않는다 | 기반이 비즈니스 규칙에 묶인다 |
 | 배선 파일은 슬라이스에서 공개 면만 import하고 분기·반복·예외 처리·클래스 선언을 두지 않는다 | 도메인 로직이 배선에 흩어져 어느 슬라이스의 규칙인지 알 수 없게 된다 |
-| `index.ts`에서 서버 코드로 닿는 import 경로가 없고, 브라우저에 실리는 배선에서 `index.server.ts`로 닿는 경로가 없다 | 서버 코드가 브라우저 번들에 들어간다. 따로 빌드하는 플레이어에는 SvelteKit의 서버 전용 검사가 없어 이 테스트가 유일한 검사다 |
+| `index.ts`에서 서버 코드로 닿는 import 경로가 없고, 브라우저 진입점에서 `index.server.ts`나 `platform`으로 닿는 경로가 없다 | 서버 코드가 브라우저 번들에 들어간다. 따로 빌드하는 플레이어에는 SvelteKit의 서버 전용 검사가 없어 이 테스트가 유일한 검사다 |
 | 값 클래스와 경우별 클래스는 그 클래스만의 비공개 멤버를 가진다 | 구조가 같은 경우가 서로 대입되어, 빠짐없는 매칭이 경우를 가르지 못한다 |
 | `hub-ui`는 슬라이스·`platform`·`scene-kit`을 import하지 않고, 엔진이 아닌 슬라이스의 화면 파일과 `src/routes/`의 `.svelte`만 `hub-ui`를 import한다 | 표현 부품이 도메인에 묶이거나, 허브의 스타일이 플레이어와 장면에 섞인다 |
-| 슬라이스 안의 모든 파일은 역할 접미사를 가지고, 접미사가 허용한 대상만 import한다 | 순수 코어가 입출력에 결합되어 단위 테스트로 검증할 수 없게 된다 |
+| 슬라이스 안의 모든 파일은 역할 접미사를 가지고, 접미사가 허용한 리포 안의 대상과 바깥 패키지만 import한다 | 순수 코어가 입출력에 결합되어 단위 테스트로 검증할 수 없게 된다 |
 | `scene-kit`을 import하는 슬라이스는 `stage`뿐이다 | 장면 계약의 변경이 여러 슬라이스로 번진다 |
-| 엔진 슬라이스에는 `.svelte` 파일이 없고 `svelte`를 import하지 않는다 | 발표 실행이 Svelte에 묶여, Svelte를 올릴 때 엔진과 덱이 영향을 받는다 |
+| 엔진 슬라이스에는 `.svelte` 파일과 `.svelte.ts` 파일이 없고 `svelte`와 `svelte/*`를 import하지 않는다 | 발표 실행이 Svelte에 묶여, Svelte를 올릴 때 엔진과 덱이 영향을 받는다 |
 | 장면은 허브 내부 모듈을 import하지 않고, 금지한 시계·난수 API를 쓰지 않는다 | 빌드가 실패하거나 반영이 거절된다 |
 
 슬라이스 사이의 JSON 형식이 어긋나지 않는지는 계약 테스트(`tests/contract/`)가 확인한다. 관문의 절차와 합격 기준은 [검증](verification.md#1단계-관문)에 있다.
