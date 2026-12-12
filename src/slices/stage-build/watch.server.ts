@@ -22,6 +22,12 @@ const SETTLE_MS = 150;
 /** 빌더 프로세스의 제한 시간 */
 const BUILD_TIMEOUT_MS = 120_000;
 
+/**
+ * 감시가 받은 변화 하나. path 는 감시를 건 폴더(허브의 src/, 내용 뿌리) 기준의 상대 경로이고, 이름 없이 온 알림은 null 이다.
+ * build 는 그 변화로 빌드를 부르는지다
+ */
+export type WatchChangeJson = { base: 'hub-src' | 'content'; path: string | null; build: boolean };
+
 export type Generations = {
 	/** 첫 빌드가 끝날 때까지 기다린 뒤, 마지막으로 성공한 세대와 마지막 빌드 시도의 결과를 준다 */
 	current(): Promise<GenerationsJson>;
@@ -35,6 +41,8 @@ export function createGenerations(o: {
 	settings: BuildRequestJson;
 	builderJs: string;
 	onBuild(event: BuildEventJson): void;
+	/** 감시가 변화를 받을 때마다 받은 차례대로 부른다. 시험이 감시의 판단을 본다. 서버는 쓰지 않는다 */
+	onChange?(change: WatchChangeJson): void;
 }): Generations {
 	// 경로는 여기서 한 번 푼다. 빌더에는 실제 경로를 보내고, 진단의 경로는 주어진 꼴과 실제 경로 둘 다로 바꾼다
 	const request: BuildRequestJson = {
@@ -72,8 +80,13 @@ export function createGenerations(o: {
 	const changed = (base: 'hub-src' | 'content', filename: string | null): void => {
 		if (closed) return;
 		// 이름 없이 오는 알림은 무엇이 바뀌었는지 모르므로 빌드한다
-		if (filename !== null && TrackedPath.parse(base, filename) === null) return;
-		queue.changed();
+		const build = filename === null || TrackedPath.parse(base, filename) !== null;
+		try {
+			o.onChange?.({ base, path: filename, build });
+		} catch (error) {
+			console.error('감시의 변화를 알리다 실패했다', error);
+		}
+		if (build) queue.changed();
 	};
 
 	const watchers: FSWatcher[] = [];

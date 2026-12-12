@@ -14,4 +14,4 @@ export type {
 	StageScreenJson
 } from './generation.wire.ts';
 export type { ListScenes, ListScenesResult, SceneListJson } from './ports.ts';
-export { createGenerations, type Generations } from './watch.server.ts';
+export { createGenerations, type Generations, type WatchChangeJson } from './watch.server.ts';

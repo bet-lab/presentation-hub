@@ -1,8 +1,13 @@
 import { cp, mkdir, readFile, rename, rm, symlink, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { createGenerations, type BuildEventJson } from '../../src/slices/stage-build/index.server.ts';
+import {
+	createGenerations,
+	type BuildEventJson,
+	type WatchChangeJson
+} from '../../src/slices/stage-build/index.server.ts';
 import { BUILDER, fakeHub, HUB, tempDir } from '../helpers/build.ts';
+import { builderBarrier, type BuilderBarrier } from '../helpers/builder-barrier.ts';
 import { copyFixtureContent } from '../helpers/content.ts';
 
 // 서버 없이 감시와 빌드만 본다. 내용은 리포 밖 복사본이고, 세대 캐시도 시험마다 새 임시 폴더다.
@@ -11,10 +16,17 @@ type Generations = ReturnType<typeof createGenerations>;
 type Watch = {
 	gens: Generations;
 	events: BuildEventJson[];
+	/** 감시가 받은 변화와 그 판단. 받은 차례대로다 */
+	changes: WatchChangeJson[];
 	/** 지금까지 온 알림의 수. 바꾸기 전에 적어 두고, 그 뒤에 온 알림만 본다 */
 	mark(): number;
 	/** from 뒤에 온 알림 가운데 조건에 맞는 첫 알림 */
 	next(from: number, match?: (e: BuildEventJson) => boolean): Promise<BuildEventJson>;
+	/**
+	 * 빌드를 부르지 않는 파일(내용 뿌리의 . 으로 시작하는 파일)을 하나 쓰고, 감시가 그 변화를 받을 때까지 기다린다.
+	 * 감시는 변화를 일어난 차례대로 받으므로, 돌아오면 그 앞의 변화도 다 받았다
+	 */
+	fence(): Promise<void>;
 	/** 알림이 quietMs 동안 오지 않을 때까지 기다린다 */
 	quiet(quietMs?: number): Promise<void>;
 	close(): Promise<void>;
@@ -26,19 +38,38 @@ const sleep = (ms: number): Promise<void> => new Promise((r) => setTimeout(r, ms
 async function watch(o: { contentRoot: string; hubRoot?: string; builderJs?: string; cacheDir?: string }): Promise<Watch> {
 	const cache = await tempDir('ph-watch-cache-');
 	const events: BuildEventJson[] = [];
-	const gens = createGenerations({
-		settings: { hubRoot: o.hubRoot ?? HUB, contentRoot: o.contentRoot, cacheDir: o.cacheDir ?? cache.dir },
-		builderJs: o.builderJs ?? BUILDER,
-		onBuild: (event) => events.push(event)
-	});
-	const next = async (from: number, match: (e: BuildEventJson) => boolean = () => true): Promise<BuildEventJson> => {
+	const changes: WatchChangeJson[] = [];
+	let gens: Generations;
+	try {
+		gens = createGenerations({
+			settings: { hubRoot: o.hubRoot ?? HUB, contentRoot: o.contentRoot, cacheDir: o.cacheDir ?? cache.dir },
+			builderJs: o.builderJs ?? BUILDER,
+			onBuild: (event) => events.push(event),
+			onChange: (change) => changes.push(change)
+		});
+	} catch (error) {
+		await cache.cleanup();
+		throw error;
+	}
+	const until = async <T>(what: string, find: () => T | undefined): Promise<T> => {
 		const deadline = Date.now() + WAIT_MS;
 		for (;;) {
-			const found = events.slice(from).find(match);
+			const found = find();
 			if (found !== undefined) return found;
-			if (Date.now() > deadline) throw new Error(`알림을 기다리다 시간이 지났다: ${JSON.stringify(events.slice(from))}`);
-			await sleep(50);
+			if (Date.now() > deadline) throw new Error(`${what}을 기다리다 시간이 지났다`);
+			await sleep(20);
 		}
+	};
+	const next = (from: number, match: (e: BuildEventJson) => boolean = () => true): Promise<BuildEventJson> =>
+		until(`알림(${JSON.stringify(events.slice(from))} 뒤)`, () => events.slice(from).find(match));
+	let fences = 0;
+	const fence = async (): Promise<void> => {
+		fences += 1;
+		const name = `.ph-fence-${fences}`;
+		const from = changes.length;
+		await writeFile(join(o.contentRoot, name), '');
+		await until(`감시가 ${name} 을 받기`, () => changes.slice(from).find((c) => c.path === name));
+		await rm(join(o.contentRoot, name), { force: true });
 	};
 	const quiet = async (quietMs = 1500): Promise<void> => {
 		let seen = events.length;
@@ -54,8 +85,10 @@ async function watch(o: { contentRoot: string; hubRoot?: string; builderJs?: str
 	return {
 		gens,
 		events,
+		changes,
 		mark: () => events.length,
 		next,
+		fence,
 		quiet,
 		close: async () => {
 			await gens.close();
@@ -86,12 +119,15 @@ const probe = (pid: number): string => {
 
 describe('감시 빌드', () => {
 	let content: { root: string; cleanup(): Promise<void> };
+	// 시험이 쥐는 빌더. 평소에는 막지 않고, 빌드가 도는 동안을 보는 시험만 막는다
+	let barrier: BuilderBarrier;
 	let w: Watch;
 	let first: string;
 
 	beforeAll(async () => {
+		barrier = await builderBarrier();
 		content = await copyFixtureContent();
-		w = await watch({ contentRoot: content.root });
+		w = await watch({ contentRoot: content.root, builderJs: barrier.builderJs });
 		const current = await w.gens.current();
 		first = current.generation?.manifest.id ?? '';
 		expect(current.lastBuild).toEqual({ ok: true, generation: first });
@@ -101,6 +137,7 @@ describe('감시 빌드', () => {
 	afterAll(async () => {
 		await w?.close();
 		await content?.cleanup();
+		await barrier?.cleanup();
 	});
 
 	const file = (rel: string): string => join(content.root, rel);
@@ -170,38 +207,64 @@ describe('감시 빌드', () => {
 		}
 	});
 
-	// 몇 번, 언제 빌드하는지는 build-queue.test.ts 가 시계를 쥐고 본다. 여기서는 마지막 변화가 실제로 빌드되는지만 본다
-	it('빌드가 도는 동안 온 변화도 끝난 뒤에 빌드된다', async () => {
-		const preview = file('scenes/sample-card/preview.json');
-		const mark = w.mark();
-		await writeFile(preview, '{ "title": "첫째" }\n');
-		// 첫 빌드가 시작한 뒤(150ms 를 넘겨) 다시 바꾼다
-		await sleep(600);
-		await writeFile(preview, '{ "title": "둘째" }\n');
-		await w.next(mark, (e) => e.ok);
-		const deadline = Date.now() + WAIT_MS;
-		for (;;) {
-			const scene = (await w.gens.current()).generation?.manifest.scenes['sample-card'];
-			if (JSON.stringify(scene?.preview) === JSON.stringify({ title: '둘째' })) break;
-			if (Date.now() > deadline) throw new Error(`마지막 변화가 빌드되지 않았다: ${JSON.stringify(w.events.slice(mark))}`);
-			await sleep(100);
-		}
+	// 몇 번, 언제 빌드하는지는 build-queue.test.ts 가 시계를 쥐고 본다. 여기서는 시험이 빌더를 쥐고, 빌드가 도는 동안에 바꾼다
+	it('빌드가 도는 동안 온 변화는 모아 두었다가, 그 빌드가 끝난 뒤 한 번만 더 빌드한다', async () => {
 		await w.quiet();
+		const preview = file('scenes/sample-card/preview.json');
+		const base = await barrier.starts();
+		const mark = w.mark();
+		await barrier.hold();
+		try {
+			await writeFile(preview, '{ "title": "첫째" }\n');
+			// 첫째 변화로 빌드가 시작해 막혀 있다
+			await barrier.started(base + 1);
+			const from = w.changes.length;
+			await writeFile(preview, '{ "title": "둘째" }\n');
+			await writeFile(preview, '{ "title": "셋째" }\n');
+			// 감시가 두 변화를 다 받았다. 빌드는 한 번에 하나만 돌므로 아직 둘째 빌드는 없다
+			await w.fence();
+			const fenced = w.changes.length;
+			expect(w.changes.slice(from, fenced).some((c) => c.build)).toBe(true);
+			expect(await barrier.starts()).toBe(base + 1);
+			expect(w.events.slice(mark)).toEqual([]);
+
+			// 첫 빌드를 풀면, 도는 동안 모인 변화로 빌드가 한 번 더 시작한다
+			await barrier.release(base + 1);
+			await barrier.started(base + 2);
+			await barrier.release(base + 2);
+			await w.next(mark + 1);
+
+			// 울타리 뒤로 빌드를 부르는 변화가 없었으니 기다리는 빌드도 없다
+			await w.fence();
+			expect(w.changes.slice(fenced).filter((c) => c.build)).toEqual([]);
+			expect(await barrier.starts()).toBe(base + 2);
+		} finally {
+			await barrier.open();
+		}
+		expect(w.events.slice(mark).map((e) => e.ok)).toEqual([true, true]);
+		const scene = (await w.gens.current()).generation?.manifest.scenes['sample-card'];
+		expect(scene?.preview).toEqual({ title: '셋째' });
 	});
 
-	it('node_modules 안의 변화로는 빌드가 돌지 않는다', async () => {
+	it('node_modules 안과 . 으로 시작하는 자리의 변화는 빌드를 부르지 않는다', async () => {
 		await w.quiet();
+		const base = await barrier.starts();
 		const mark = w.mark();
+		const from = w.changes.length;
 		await writeFile(file('node_modules/ph-watch-probe.txt'), 'x');
 		await mkdir(file('scenes/sample-card/node_modules'), { recursive: true });
 		await writeFile(file('scenes/sample-card/node_modules/probe.txt'), 'x');
 		await writeFile(file('scenes/.ph-hidden.txt'), 'x');
-		await sleep(1500);
-		expect(w.events.slice(mark)).toEqual([]);
 		await rm(file('scenes/sample-card/node_modules'), { recursive: true, force: true });
 		await rm(file('scenes/.ph-hidden.txt'), { force: true });
 		await rm(file('node_modules/ph-watch-probe.txt'), { force: true });
-		await w.quiet();
+		// 감시가 이 변화들을 다 받은 뒤에 판단을 본다
+		await w.fence();
+		const seen = w.changes.slice(from);
+		expect(seen.map((c) => c.path)).toContain('scenes/.ph-hidden.txt');
+		expect(seen.filter((c) => c.build)).toEqual([]);
+		expect(await barrier.starts()).toBe(base);
+		expect(w.events.slice(mark)).toEqual([]);
 	});
 
 	it('내용에 themes 폴더가 없다가 생겨 theme.css 가 들어오면 onBuild 가 새 세대 id 로 불린다', async () => {
