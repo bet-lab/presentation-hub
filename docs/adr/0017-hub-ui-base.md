@@ -7,7 +7,8 @@
 | **상태** | 제안 |
 | **결정일** | 2026-12-12 |
 | **결정자** | 리포 소유자 |
-| **명료화** | ADR-0007 「폴더」와 「파일명」에서 슬라이스의 화면 파일이 import할 수 있는 것 |
+| **부분 대체** | ADR-0007 「파일명」에서 화면 파일(`.svelte`, `.svelte.ts`)이 같은 슬라이스의 파일만 import한다는 행. 화면 파일은 `hub-ui` 도 import할 수 있다 |
+| **명료화** | ADR-0007 「폴더」의 기반 목록 |
 | **출처** | 허브 화면 계획 8절의 '부품과 토큰의 자리 — 정할 것', 설계 문서 19절의 열린 질문 3 |
 
 ## 맥락
@@ -28,6 +29,7 @@
 src/hub-ui/
   ui/                shadcn-svelte CLI가 만든 부품. 손으로 고치지 않는다
   parts/             감싼 부품과 직접 지은 표현 부품
+  hooks/             CLI가 만든 부품이 쓰는 rune 모듈
   cn.ts              클래스를 합치는 도움 함수
   styles/tokens.css  허브 토큰(CSS 변수)
   styles/theme.css   토큰을 Tailwind 테마 이름에 잇는 파일
@@ -37,8 +39,8 @@ src/hub-ui/
 
 - `hub-ui` 는 도메인을 모른다. 덱, 장면, 구간, 요청 같은 말이 이름과 props에 나오지 않는다. 값은 props로만 받는다.
 - 부품을 `hub-ui` 에 두는 조건은 둘이다. 도메인을 모르고, 둘 이상의 슬라이스가 쓴다. 애매하면 슬라이스에 둔다.
-- SvelteKit 별칭 `$hub-ui` 가 이 폴더를 가리킨다. `components.json` 의 별칭은 `ui` 가 `$hub-ui/ui`, `components` 가 `$hub-ui/parts`, `utils` 가 `$hub-ui/cn`, `lib` 가 `$hub-ui` 다. CLI가 만든 부품의 import 꼴은 그대로 둔다.
-- `ui/` 의 부품을 고쳐야 하면 `parts/` 에 감싼 부품을 둔다. `ui/` 는 CLI로 다시 만들 수 있어야 한다.
+- SvelteKit 별칭 `$hub-ui` 가 이 폴더를 가리킨다. `components.json` 의 별칭은 `ui` 가 `$hub-ui/ui`, `components` 가 `$hub-ui/parts`, `utils` 가 `$hub-ui/cn`, `hooks` 가 `$hub-ui/hooks`, `lib` 가 `$hub-ui` 다. CLI가 만든 부품의 import 꼴은 그대로 둔다.
+- `ui/` 의 부품을 고쳐야 하면 `parts/` 에 감싼 부품을 둔다. `ui/` 는 CLI로 다시 만들 수 있어야 한다. 2단계에서 부품 하나를 CLI로 다시 만들어 차이가 없는지 확인한다.
 
 ### 허브 틀
 
@@ -49,8 +51,8 @@ src/hub-ui/
 ### 아키텍처 테스트에 더하는 규칙
 
 1. `hub-ui` 는 슬라이스, `platform`, `scene-kit`, `$app/*`, `$env/*` 를 import하지 않는다. `fetch`, `EventSource`, `WebSocket`, `BroadcastChannel` 을 쓰지 않는다.
-2. `hub-ui` 를 import할 수 있는 파일은 엔진 슬라이스가 아닌 슬라이스의 `.svelte`·`.svelte.ts` 와 `src/routes/**` 의 `.svelte` 뿐이다.
-3. 플레이어 진입점(`src/apps/player/**`), `scene-kit`, 기본 장면과 기본 테마는 `hub-ui` 의 부품과 `theme.css`·`hub.css` 를 싣지 않는다. 플레이어 문서가 실을 수 있는 것은 `styles/tokens.css` 한 파일이다.
+2. `hub-ui` 밖에서 `hub-ui` 를 import할 수 있는 파일은 엔진 슬라이스가 아닌 슬라이스의 `.svelte`·`.svelte.ts` 와 `src/routes/**` 의 `.svelte` 뿐이다. `hub-ui` 안의 파일끼리는 서로 import할 수 있다. `ui/` 의 부품이 `cn.ts` 와 `hooks/` 를 쓰고, `parts/` 가 `ui/` 를 감싼다.
+3. 플레이어 진입점(`src/apps/player/**`), `scene-kit`, 기본 장면과 기본 테마는 `hub-ui` 의 부품과 `theme.css`·`hub.css` 를 싣지 않는다. 플레이어 문서가 실을 수 있는 것은 `styles/tokens.css` 한 파일이다. 이 한 파일은 규칙 2의 예외다.
 4. `src/hub-ui/ui/**` 는 디자인 린트와 확장자 규칙에서 뺀다. 그 밖의 `hub-ui` 파일은 허브 화면과 같은 린트를 받는다.
 
 ## Trade-off
