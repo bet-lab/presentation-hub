@@ -194,15 +194,16 @@ test.describe('제 이름으로 더한 장면', () => {
 		{ tag: '@real' },
 		async ({ page }) => {
 			const id = own();
+			// 다른 장면도 시험이 더한다. 무엇을 그리는지 알아야 그대로 그려져 있는지 볼 수 있다
+			const otherId = own();
 			await writeScene(site.root, id, '정상');
+			await writeScene(site.root, otherId, '다른');
 			await openScenes(page, site);
 			await expect(item(page, id)).toBeVisible({ timeout: WAIT });
-			// 시험이 더하지 않은 장면 하나
-			const other = page.locator('[data-testid="scene-item"]:not([data-scene-id^="hub-test-"])').first();
-			const otherId = (await other.getAttribute('data-scene-id')) ?? '';
-			expect(otherId).not.toBe(id);
-			await other.click();
+			await item(page, otherId).click({ timeout: WAIT });
 			await expect(playerElement(page)).toHaveAttribute('data-mounted', otherId);
+			const otherProbe = player(page).locator('.probe');
+			await expect(otherProbe).toHaveText('다른 미리보기');
 			const mark = await markDocument(page);
 
 			await writeFile(join(sceneDir(site.root, id), 'Scene.svelte'), BROKEN);
@@ -214,7 +215,7 @@ test.describe('제 이름으로 더한 장면', () => {
 			expect(await error.textContent()).not.toContain(site.root);
 			// 다른 장면은 그대로 그려져 있고, 같은 문서다
 			await expect(playerElement(page)).toHaveAttribute('data-mounted', otherId);
-			expect(await (await playerFrame(page)).evaluate(() => document.body.innerText.trim().length)).toBeGreaterThan(0);
+			await expect(otherProbe).toHaveText('다른 미리보기');
 			expect(await documentMark(page)).toBe(mark);
 
 			await writeFile(join(sceneDir(site.root, id), 'Scene.svelte'), sceneSvelte('고침'));

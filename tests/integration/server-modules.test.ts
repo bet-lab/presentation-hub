@@ -10,6 +10,30 @@ import { startHub } from '../helpers/hub.ts';
 // 드러나지 않으므로, 서버를 모듈 해석을 적는 훅과 함께 띄워 실제로 푼 모듈을 본다.
 const MODULE_LOG = fileURLToPath(new URL('../helpers/module-log.ts', import.meta.url));
 
+/** 모듈 주소가 vite 패키지의 파일이다. 리포를 둔 폴더 이름처럼 주소의 다른 자리에 든 글자로는 가르지 않는다 */
+const isViteModule = (url: string): boolean => /\/node_modules\/vite\/|\/\.pnpm\/vite@/.test(url);
+
+describe('isViteModule', () => {
+	it('vite 패키지 폴더의 파일만 vite 로 본다. 주소의 다른 자리에 든 vite 글자는 보지 않는다', () => {
+		for (const url of [
+			'file:///work/hub/node_modules/vite/dist/node/index.js',
+			'file:///work/hub/node_modules/.pnpm/vite@8.4.0_@types+node@26.0.0/node_modules/vite/dist/node/chunks/a.js',
+			'file:///work/hub/node_modules/.pnpm/vite@8.4.0/node_modules/rolldown/dist/index.mjs',
+			'file:///C:/work/hub/node_modules/vite/dist/node/index.js'
+		]) {
+			expect(isViteModule(url), url).toBe(true);
+		}
+		for (const url of [
+			'file:///work/vite-projects/hub/build/index.js',
+			'file:///work/hub/node_modules/vitest/dist/index.js',
+			'file:///work/hub/build/server/chunks/invite.js',
+			'node:fs'
+		]) {
+			expect(isViteModule(url), url).toBe(false);
+		}
+	});
+});
+
 /** SSE 응답에서 조건에 맞는 build 이벤트의 data 글이 올 때까지 읽는다 */
 async function readBuildEvent(url: string, match: (data: string) => boolean): Promise<string> {
 	const controller = new AbortController();
@@ -64,7 +88,7 @@ describe('서버 프로세스', () => {
 
 			const modules = (await readFile(log, 'utf8')).split('\n').filter((line) => line !== '');
 			expect(modules.some((m) => m.endsWith('/build/index.js'))).toBe(true);
-			expect(modules.filter((m) => /vite/i.test(m))).toEqual([]);
+			expect(modules.filter(isViteModule)).toEqual([]);
 		} finally {
 			await hub.close();
 			await logs.cleanup();
