@@ -1,6 +1,6 @@
 import { cp, mkdir, readFile, rename, rm, symlink, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import {
 	createGenerations,
 	type BuildEventJson,
@@ -116,6 +116,79 @@ const probe = (pid: number): string => {
 		return error instanceof Error && 'code' in error ? String(error.code) : 'unknown';
 	}
 };
+
+// 빌더가 끝난 뒤(또는 끝내라고 한 뒤) 그 프로세스 그룹이 비어야 하는 기한. child-json.server.ts 와 같다
+const GROUP_DEADLINE_MS = 5000;
+
+type Lingering = {
+	w: Watch;
+	/** 감시하는 내용 뿌리 */
+	content: string;
+	/** 빌더가 시작한 때들 */
+	starts(): Promise<number[]>;
+	/** 이제부터 그룹이 비었다고 답한다 */
+	release(): void;
+	/** 지금까지 프로세스 그룹에 신호 0 을 보낸 수 */
+	probes(): number;
+	cleanup(): Promise<void>;
+};
+
+/**
+ * 그룹을 늦게 거두는 운영체제를 흉내 낸다. release() 전까지는 프로세스 그룹에 보낸 신호 0 에 '아직 있다' 로 답하고,
+ * 그 밖의 신호는 그대로 보낸다. 빌더는 요청을 다 읽으면 시작한 때를 적고 빈 거절로 답한 뒤 바로 끝나므로 실제 그룹은 비어 있다
+ */
+async function lingeringSetup(): Promise<Lingering> {
+	const content = await tempDir('ph-watch-linger-');
+	const ctl = await tempDir('ph-watch-linger-ctl-');
+	const startsFile = join(ctl.dir, 'starts');
+	const builder = join(ctl.dir, 'builder.mjs');
+	let held = true;
+	const kill = process.kill.bind(process);
+	const spy = vi
+		.spyOn(process, 'kill')
+		.mockImplementation((pid: number, signal?: string | number) => (held && pid < 0 && signal === 0 ? true : kill(pid, signal)));
+	const undo = async (): Promise<void> => {
+		spy.mockRestore();
+		await ctl.cleanup();
+		await content.cleanup();
+	};
+	let w: Watch;
+	try {
+		await writeFile(
+			builder,
+			[
+				"import { appendFileSync } from 'node:fs';",
+				'process.stdin.resume();',
+				"process.stdin.on('end', () => {",
+				`\tappendFileSync(${JSON.stringify(startsFile)}, \`\${Date.now()}\\n\`);`,
+				"\tprocess.stdout.write('{\"ok\":false,\"errors\":[]}\\n', () => process.exit(0));",
+				'});',
+				''
+			].join('\n')
+		);
+		w = await watch({ contentRoot: content.dir, builderJs: builder });
+	} catch (error) {
+		await undo();
+		throw error;
+	}
+	return {
+		w,
+		content: content.dir,
+		starts: async () =>
+			(await readFile(startsFile, 'utf8').catch(() => ''))
+				.split('\n')
+				.filter((line) => line !== '')
+				.map(Number),
+		release: () => {
+			held = false;
+		},
+		probes: () => spy.mock.calls.filter(([pid, signal]) => pid < 0 && signal === 0).length,
+		cleanup: async () => {
+			await w.close();
+			await undo();
+		}
+	};
+}
 
 describe('감시 빌드', () => {
 	let content: { root: string; cleanup(): Promise<void> };
@@ -495,6 +568,70 @@ describe('감시 빌드의 시작과 뿌리', () => {
 			for (const pid of pids) if (probe(pid) === 'sent') process.kill(pid, 'SIGKILL');
 			await w.close();
 			await tmp.cleanup();
+		}
+	});
+
+	it('빌더의 그룹이 기한 안에 비지 않으면 builder-cleanup-failed 를 알리고, 그룹이 빈 뒤에야 기다리던 빌드를 시작한다', async () => {
+		const linger = await lingeringSetup();
+		try {
+			// 첫 빌드는 그룹의 기한(5초)이 지나 치우지 못했다고 알린다. 준비는 그 알림으로 끝나고 막힘을 기다리지 않는다
+			const current = await linger.w.gens.current();
+			expect(current.lastBuild).toMatchObject({ ok: false, errors: [{ rule: 'builder-cleanup-failed', scene: null }] });
+			expect(await linger.starts()).toHaveLength(1);
+
+			// 막힌 동안 빌드를 부르는 변화가 오면, 기다리는 빌드로 남는다
+			const mark = linger.w.mark();
+			await writeFile(join(linger.content, 'package.json'), '{}\n');
+			await linger.w.fence();
+			expect(linger.w.changes.some((c) => c.path === 'package.json' && c.build)).toBe(true);
+			// 변화가 멈춘 뒤 빌드를 시작하기까지(150ms)를 한참 넘겨도 시작하지 않는다
+			await sleep(1500);
+			expect(await linger.starts()).toHaveLength(1);
+			expect(linger.w.events.slice(mark)).toEqual([]);
+
+			// 그룹이 비면 기다리던 빌드가 시작한다. 그 빌드의 그룹은 바로 빈다
+			const released = Date.now();
+			linger.release();
+			expect(await linger.w.next(mark)).toEqual({ ok: false, errors: [] });
+			const starts = await linger.starts();
+			expect(starts).toHaveLength(2);
+			expect(starts[1]).toBeGreaterThanOrEqual(released);
+		} finally {
+			await linger.cleanup();
+		}
+	});
+
+	it('그룹이 비기를 기다리며 막힌 동안 close() 하면 기다리지 않고 풀리고, 남은 그룹을 더 보지 않는다', async () => {
+		const linger = await lingeringSetup();
+		try {
+			expect((await linger.w.gens.current()).lastBuild).toMatchObject({ errors: [{ rule: 'builder-cleanup-failed' }] });
+			const closing = Date.now();
+			await linger.w.gens.close();
+			expect(Date.now() - closing).toBeLessThan(1000);
+			// 다시 보는 간격은 2초를 넘지 않으므로, 그보다 오래 그룹에 묻지 않으면 그만둔 것이다
+			const asked = linger.probes();
+			await sleep(2500);
+			expect(linger.probes()).toBe(asked);
+		} finally {
+			await linger.cleanup();
+		}
+	});
+
+	it('빌더가 끝나고 그룹이 비기를 기다리는 동안 close() 하면 그룹의 기한 안에 풀리고 알리지 않는다', async () => {
+		const linger = await lingeringSetup();
+		try {
+			// 빌더가 시작해 답을 쓰고 끝날 때까지 기다린 뒤 닫는다
+			const deadline = Date.now() + WAIT_MS;
+			while ((await linger.starts()).length === 0) {
+				if (Date.now() > deadline) throw new Error('빌드가 시작하지 않았다');
+				await sleep(20);
+			}
+			const closing = Date.now();
+			await linger.w.gens.close();
+			expect(Date.now() - closing).toBeLessThan(GROUP_DEADLINE_MS + 1000);
+			expect(linger.w.events).toEqual([]);
+		} finally {
+			await linger.cleanup();
 		}
 	});
 

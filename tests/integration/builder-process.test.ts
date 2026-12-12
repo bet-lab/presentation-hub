@@ -2,13 +2,32 @@ import { spawn } from 'node:child_process';
 import { existsSync } from 'node:fs';
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
-import { afterAll, describe, expect, it } from 'vitest';
+import { afterAll, describe, expect, it, vi } from 'vitest';
 import { scanScenes } from '../../src/slices/scene-catalog/index.server.ts';
-import { buildGeneration, runBuilderProcess, stageScreen } from '../../src/slices/stage-build/index.server.ts';
+import { buildGeneration, runBuilder, runBuilderProcess, stageScreen } from '../../src/slices/stage-build/index.server.ts';
 import { BUILDER, HUB, quietLog, tempDir } from '../helpers/build.ts';
 import { copyFixtureContent } from '../helpers/content.ts';
 
 const LIMIT = 120_000;
+// 빌더가 끝난 뒤(또는 끝내라고 한 뒤) 그 프로세스 그룹이 비어야 하는 기한. child-json.server.ts 와 같다
+const GROUP_DEADLINE_MS = 5000;
+
+const sleep = (ms: number): Promise<void> => new Promise((r) => setTimeout(r, ms));
+
+/** ms 안에 풀리면 그 값, 아니면 'pending' */
+const within = async <T>(promise: Promise<T>, ms: number): Promise<T | 'pending'> => {
+	let timer: ReturnType<typeof setTimeout> | undefined;
+	try {
+		return await Promise.race([
+			promise,
+			new Promise<'pending'>((resolve) => {
+				timer = setTimeout(() => resolve('pending'), ms);
+			})
+		]);
+	} finally {
+		clearTimeout(timer);
+	}
+};
 
 const cleanups: (() => Promise<void>)[] = [];
 afterAll(async () => {
@@ -149,21 +168,151 @@ describe('빌더 프로세스', () => {
 			);
 			let grandchild = 0;
 			try {
-				const result = await runBuilderProcess(
+				const run = await runBuilder(
 					{ hubRoot: HUB, contentRoot: tmp.dir, cacheDir: tmp.dir },
 					{ builderJs: builder, timeoutMs: LIMIT }
 				);
 				grandchild = Number(await readFile(pidFile, 'utf8'));
 				expect(grandchild).toBeGreaterThan(0);
-				expect(result.ok).toBe(false);
+				expect(run.reply.ok).toBe(false);
 				// 끝나고 거둔 프로세스에는 신호를 보낼 수 없다(ESRCH)
 				expect(probe(grandchild)).toBe('ESRCH');
+				// 그룹이 기한 안에 비었으니 남은 그룹도, 치우지 못했다는 거절도 없다
+				expect(run.lingering).toBeNull();
+				expect(JSON.stringify(run.reply)).not.toContain('builder-cleanup-failed');
 			} finally {
 				// 시험이 실패해도 띄운 자식이 남지 않게, 적힌 pid 하나만 끝낸다
 				if (grandchild > 0 && probe(grandchild) === 'sent') process.kill(grandchild, 'SIGKILL');
 			}
 		});
 	}
+
+	// 빌더가 그룹 밖(새 세션)으로 자식을 띄워 제 표준 출력을 물려준 뒤 바로 끝난다. 빌더는 끝났지만 표준 출력은 그 자식이
+	// 쥐고 있어 닫히지 않는다. 그래도 제한 시간과 멈추라는 신호는 그룹의 기한 안에 돌려준다
+	const escapingBuilder = async (): Promise<{ builder: string; dir: string; read(): Promise<{ builder: number; holder: number }> }> => {
+		const tmp = await tempDir('ph-holder-');
+		cleanups.push(tmp.cleanup);
+		const pids = join(tmp.dir, 'pids.json');
+		const builder = join(tmp.dir, 'builder.mjs');
+		await writeFile(
+			builder,
+			[
+				"import { spawn } from 'node:child_process';",
+				"import { writeFileSync } from 'node:fs';",
+				"const holder = spawn(process.execPath, ['-e', 'setInterval(() => {}, 1000)'], { detached: true, stdio: ['ignore', 'inherit', 'ignore'] });",
+				`writeFileSync(${JSON.stringify(pids)}, JSON.stringify({ builder: process.pid, holder: holder.pid }));`,
+				'holder.unref();',
+				'process.exit(0);',
+				''
+			].join('\n')
+		);
+		const read = async (): Promise<{ builder: number; holder: number }> => {
+			const deadline = Date.now() + 30_000;
+			for (;;) {
+				const text = await readFile(pids, 'utf8').catch(() => '');
+				if (text !== '') return JSON.parse(text);
+				if (Date.now() > deadline) throw new Error('빌더가 pid 를 적지 않았다');
+				await sleep(20);
+			}
+		};
+		return { builder, dir: tmp.dir, read };
+	};
+
+	it('빌더가 끝난 뒤 그룹 밖의 자식이 표준 출력을 쥐고 있어도, 제한 시간에 compile-failed 로 돌려준다', async () => {
+		const { builder, dir, read } = await escapingBuilder();
+		let holder = 0;
+		try {
+			const started = Date.now();
+			const running = runBuilderProcess({ hubRoot: HUB, contentRoot: dir, cacheDir: dir }, { builderJs: builder, timeoutMs: 1000 });
+			holder = (await read()).holder;
+			const result = await within(running, 1000 + GROUP_DEADLINE_MS + 1000);
+			expect(result).not.toBe('pending');
+			expect(result).toMatchObject({ ok: false, errors: [{ rule: 'compile-failed' }] });
+			expect(JSON.stringify(result)).toContain('제한 시간');
+			expect(Date.now() - started).toBeLessThan(1000 + GROUP_DEADLINE_MS);
+			// 돌려받을 때 표준 출력을 쥔 자식은 아직 살아 있었다
+			expect(probe(holder)).toBe('sent');
+		} finally {
+			// 그룹 밖의 자식은 그룹째 끝나지 않으므로, 적힌 pid 하나만 끝낸다
+			if (holder > 0 && probe(holder) === 'sent') process.kill(holder, 'SIGKILL');
+		}
+	});
+
+	it('빌더가 끝난 뒤 그룹 밖의 자식이 표준 출력을 쥐고 있어도, 멈추라는 신호에 그룹의 기한 안에 돌려준다', async () => {
+		const { builder, dir, read } = await escapingBuilder();
+		let holder = 0;
+		try {
+			const stop = new AbortController();
+			const running = runBuilderProcess(
+				{ hubRoot: HUB, contentRoot: dir, cacheDir: dir },
+				{ builderJs: builder, timeoutMs: LIMIT, signal: stop.signal }
+			);
+			const written = await read();
+			holder = written.holder;
+			// 빌더가 끝나 거둬진 뒤에 멈춘다
+			const deadline = Date.now() + 30_000;
+			while (probe(written.builder) === 'sent') {
+				if (Date.now() > deadline) throw new Error('빌더가 끝나지 않았다');
+				await sleep(20);
+			}
+			const aborted = Date.now();
+			stop.abort();
+			const result = await within(running, GROUP_DEADLINE_MS + 1000);
+			expect(result).not.toBe('pending');
+			expect(result).toMatchObject({ ok: false, errors: [{ rule: 'compile-failed' }] });
+			expect(JSON.stringify(result)).toContain('멈추라는 신호');
+			expect(Date.now() - aborted).toBeLessThan(GROUP_DEADLINE_MS);
+			expect(probe(holder)).toBe('sent');
+		} finally {
+			if (holder > 0 && probe(holder) === 'sent') process.kill(holder, 'SIGKILL');
+		}
+	});
+
+	// 운영체제가 그룹을 늦게 거두는 것을 흉내 낸다. held 인 동안 그룹에 보낸 신호 0 에 '아직 있다' 로 답하고, 그 밖의 신호는
+	// 그대로 보낸다. 빌더는 답을 쓰고 바로 끝나므로 실제 그룹은 비어 있다
+	it('빌더의 그룹이 기한 안에 비지 않으면 builder-cleanup-failed 로 돌려주고, 남은 그룹은 빈 뒤에야 비었다고 한다', async () => {
+		const tmp = await tempDir('ph-linger-');
+		cleanups.push(tmp.cleanup);
+		const builder = join(tmp.dir, 'builder.mjs');
+		await writeFile(builder, 'process.stdout.write(\'{"ok":false,"errors":[]}\\n\', () => process.exit(0));\n');
+		let held = true;
+		const kill = process.kill.bind(process);
+		const spy = vi
+			.spyOn(process, 'kill')
+			.mockImplementation((pid: number, signal?: string | number) => (held && pid < 0 && signal === 0 ? true : kill(pid, signal)));
+		try {
+			const started = Date.now();
+			const run = await runBuilder({ hubRoot: HUB, contentRoot: tmp.dir, cacheDir: tmp.dir }, { builderJs: builder, timeoutMs: LIMIT });
+			const took = Date.now() - started;
+			expect(run.reply).toMatchObject({ ok: false, errors: [{ rule: 'builder-cleanup-failed', scene: null }] });
+			expect(JSON.stringify(run.reply)).toContain('끝내지 못했다');
+			expect(took).toBeGreaterThanOrEqual(GROUP_DEADLINE_MS);
+			expect(took).toBeLessThan(GROUP_DEADLINE_MS + 2000);
+			const lingering = run.lingering;
+			if (lingering === null) throw new Error('남은 그룹을 돌려주지 않았다');
+
+			// 그만두라는 신호가 오면 기다리기를 그만둔다
+			const quit = new AbortController();
+			const quitting = lingering.gone(quit.signal);
+			quit.abort();
+			expect(await within(quitting, 500)).toBe(false);
+
+			let gone: boolean | null = null;
+			const waiting = lingering.gone().then((result) => {
+				gone = result;
+			});
+			await sleep(1000);
+			expect(gone).toBeNull();
+			const released = Date.now();
+			held = false;
+			await waiting;
+			expect(gone).toBe(true);
+			// 다시 보는 간격은 늘어나도 2초를 넘지 않는다
+			expect(Date.now() - released).toBeLessThan(2500);
+		} finally {
+			spy.mockRestore();
+		}
+	});
 
 	it('빌더 프로세스가 죽어도 부른 쪽은 던지지 않고 ok: false 를 받는다', async () => {
 		const tmp = await tempDir('ph-crash-');

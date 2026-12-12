@@ -1,6 +1,6 @@
 export { buildGeneration, buildSingleFile } from './builder.server.ts';
 export type { BuildLog, SingleFileJson } from './builder.server.ts';
-export { builderMain, runBuilderProcess } from './builder-process.server.ts';
+export { builderMain, runBuilder, runBuilderProcess, type BuilderRun } from './builder-process.server.ts';
 export type { ManifestJson } from './generation.values.ts';
 export { buildNotice, greeting, stageScreen } from './generation.wire.ts';
 export type {

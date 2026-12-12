@@ -1,7 +1,7 @@
 import { watch, type FSWatcher } from 'node:fs';
 import { join } from 'node:path';
 import { createBuildQueue } from './build-queue.server.ts';
-import { runBuilderProcess } from './builder-process.server.ts';
+import { runBuilder } from './builder-process.server.ts';
 import { TrackedPath } from './generation.values.ts';
 import { pathScopeOf, realOrSame } from './path-scope.server.ts';
 import {
@@ -57,13 +57,16 @@ export function createGenerations(o: {
 	const stop = new AbortController();
 
 	const buildOnce = async (): Promise<void> => {
-		const reply = await runBuilderProcess(request, {
+		const { reply, lingering } = await runBuilder(request, {
 			builderJs: o.builderJs,
 			timeoutMs: BUILD_TIMEOUT_MS,
 			signal: stop.signal,
 			scope
 		});
 		if (closed) return;
+		// 빌더의 그룹이 기한 안에 비지 않았다. 그 그룹이 빌 때까지 다음 빌드를 시작하지 않는다(닫으면 기다리기를 그만둔다).
+		// 막힘은 이 빌드를 마치기 전에 건다. 그래야 기다리던 빌드가 이 빌드를 마친 때에 시작하지 않는다
+		if (lingering !== null) queue.block(lingering.gone(stop.signal).then(() => undefined));
 		const event = buildEventOf(reply);
 		if (reply.ok) generation = { dir: reply.dir, manifest: reply.manifest };
 		lastBuild = event;
