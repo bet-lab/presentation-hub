@@ -27,6 +27,11 @@ describe('Svelte 스크립트별 이름 풀이', () => {
 		expect(RULES['public-face']([server, { path: component, text }])).toMatchObject([{ path: component }]);
 	});
 
+	it.each([instance('// 끝 */'), module('// 끝 */')])('%s 뒤의 템플릿과 다음 줄의 원래 위치를 보존한다', (script) => {
+		const text = script + '{ok ? a : b}\n{ok ? c : d}';
+		expect(RULES['wiring-logic']([{ path: component, text }]).map((v) => v.line)).toEqual([1, 2]);
+	});
+
 	it.each([
 		module(local) + instance('require(true);'),
 		instance(local + ' require(true);'),
@@ -34,6 +39,78 @@ describe('Svelte 스크립트별 이름 풀이', () => {
 		module(local) + '{require(true)}'
 	])('자기 선언과 모듈에서 가져온 이름은 지역 호출이다 %s', (text) => {
 		expect(RULES['unresolved-import']([{ path: component, text }])).toEqual([]);
+	});
+});
+
+describe('정적인 import 경로', () => {
+	it('glob의 대상만 간선이 되며 경로를 제외하면 순서와 무관하게 빠진다', () => {
+		const client = 'src/slices/a/index.ts';
+		const patterns = ["'/src/slices/**/index*.ts'", "'!/src/**/*.server.ts'"];
+		for (const order of [patterns, [...patterns].reverse()]) {
+			const text = `import.meta.glob([${order.join(', ')}]);`;
+			const files = [server, { path: client, text: '' }, { path: player, text }];
+			expect(analyze(files).edges(player).map((edge) => edge.target)).toEqual([{ kind: 'repo', path: client }]);
+			expect(RULES['unresolved-import'](files)).toEqual([]);
+		}
+	});
+
+	it('glob은 호출 파일을 빼고 base, 대소문자, 숨김 파일 옵션을 적용한다', () => {
+		const text = [
+			"import.meta.glob('./*.ts');",
+			"import.meta.glob('./*.TS', { base: '/src/apps/player', exhaustive: true, caseSensitive: false });"
+		].join('\n');
+		const visible = 'src/apps/player/card.ts';
+		const hidden = 'src/apps/player/.data.ts';
+		const files = [{ path: player, text }, { path: visible, text: '' }, { path: hidden, text: '' }];
+		const edges = analyze(files).edges(player);
+		expect(edges.map((e) => [e.line, e.target])).toEqual(expect.arrayContaining([
+			[1, { kind: 'repo', path: visible }],
+			[2, { kind: 'repo', path: hidden }],
+			[2, { kind: 'repo', path: visible }]
+		]));
+		expect(edges).toHaveLength(3);
+	});
+
+	it('라우트 폴더 이름과 깊이가 달라도 상대 glob은 같은 파일을 직접 import한 것과 같다', () => {
+		const names = ['(app)', '[id]', 'deck', '[[page]]', '[...path]'];
+		for (const name of names) {
+			for (const next of names) {
+				const dir = `src/routes/${name}/${next}`;
+				const path = `${dir}/+page.svelte`;
+				const files = [`${dir}/one.server.ts`, `${dir}/nested/two.server.ts`, `src/routes/${name}/three.server.ts`]
+					.map((path) => ({ path, text: 'export {};' }));
+				/** 같은 가상 트리에서 각 식이 가져오는 경로를 비교한다. */
+				const imports = (code: string) => analyze([...files, { path, text: `<script>${code}</script>` }])
+					.edges(path).map((e) => e.target.kind === 'repo' ? e.target.path : e.target.kind).sort();
+				const direct = imports("import './one.server.ts'; import './nested/two.server.ts'; import '../three.server.ts';");
+				expect(imports("import.meta.glob(['./**/*.server.ts', '../*.server.ts']);"), dir).toEqual(direct);
+			}
+		}
+	});
+
+	it.each(["'@alias/*.ts'", "'./*.ts', options", "'./*.ts', { base: root }"])('glob의 범위를 풀 수 없으면 실패한다 %s', (args) => {
+		const text = `import.meta.glob(${args});`;
+		expect(RULES['unresolved-import']([{ path: player, text }])).toMatchObject([
+			{ message: expect.stringContaining('import.meta.glob') }
+		]);
+	});
+
+	it('createRequire를 가져오면 그래프와 번들 양쪽의 한계를 알리고 다른 이름은 허용한다', () => {
+		const text = "import { isBuiltin } from 'node:module';\nimport { createRequire as make } from 'module';";
+		expect(RULES['unresolved-import']([{ path: player, text }])).toMatchObject([
+			{ line: 2, message: expect.stringMatching(/createRequire.*그래프.*Vite.*번들/) }
+		]);
+	});
+
+	it.each([
+		"import Module from 'node:module';",
+		"export * from 'module';",
+		"const { createRequire } = await import('node:module');",
+		"const { createRequire } = require('module');"
+	])('createRequire가 딸려 오는 모듈 전체를 가져오면 실패한다 %s', (text) => {
+		expect(RULES['unresolved-import']([{ path: player, text }])).toMatchObject([
+			{ message: expect.stringContaining('createRequire') }
+		]);
 	});
 });
 
@@ -109,6 +186,23 @@ describe('상속·매핑한 타입의 실제 필드', () => {
 	const size = { path: 'src/slices/a/size.values.ts', text: 'export class Size { declare private nominal: void; }' };
 	const fromSize = "import type { Size } from './size.values.ts';\n";
 
+	it('제네릭 클래스의 비공개 필드에 실제로 보관하는 타입만 판정한다', () => {
+		const text = fromSize + [
+			'class Box<T> { #item?: T }',
+			'class Tag<T> { declare private nominal: T }',
+			'export type Good = Box<Size> | Tag<number>;',
+			'export type Bad = Box<readonly number[]>;'
+		].join('\n');
+		const files = [size, { path: model, text }];
+		expect(analyze(files).typeErrors()).toEqual([]);
+		expect(RULES['no-primitive'](files)).toMatchObject([{ path: model, line: 5 }]);
+	});
+
+	it('시그니처에서 제약을 선언만 해도 원시 타입을 잡는다', () => {
+		const text = 'export type Reset<T extends number> = () => void;\nexport function clear<T extends string>(): void {}';
+		expect(RULES['no-primitive']([{ path: model, text }]).map((v) => v.line)).toEqual([1, 2]);
+	});
+
 	it('열쇠의 원래 타입이 Size여도 물려받은 값이 number면 내보낸 선언에서 잡는다', () => {
 		const text = fromSize + 'type Numeric<T> = { [K in keyof T]: number };\n' +
 			'export interface Limits extends Numeric<{ lo: Size; hi: Size }> {}';
@@ -157,6 +251,44 @@ describe('상속·매핑한 타입의 실제 필드', () => {
 		const files = [{ path: ports, text }];
 		expect(analyze(files).typeErrors()).toEqual([]);
 		expect(RULES['port-data'](files)).toEqual([]);
+	});
+
+	it('여러 번 다시 내보낸 포트는 ports.ts의 해당 export 줄에서 보고한다', () => {
+		const files = [
+			{ path: model, text: 'export type Load = () => Promise<Date>;\nexport default interface Hidden { read(): unknown }' },
+			{ path: 'src/slices/a/api.model.ts', text: "export type { Load as Read } from './step.model.ts';" },
+			{ path: ports, text: "export type Save = () => void;\nexport * from './api.model.ts';" }
+		];
+		expect(analyze(files).typeErrors()).toEqual([]);
+		expect(RULES['port-data'](files)).toMatchObject([
+			{ path: ports, line: 2, message: expect.stringMatching(/Read.*돌려주는 값/) }
+		]);
+	});
+
+	it('순환하는 네임스페이스를 한 번만 따라가 타입으로만 있는 포트도 검사한다', () => {
+		const files = [
+			{ path: model, text: "export * as Again from './ports.ts';\nexport type Load = () => unknown;" },
+			{ path: ports, text: "export * as Media from './step.model.ts';" }
+		];
+		expect(analyze(files).typeErrors()).toEqual([]);
+		expect(RULES['port-data'](files)).toMatchObject([
+			{ path: ports, line: 1, message: expect.stringMatching(/Media\.Load.*돌려주는 값/) }
+		]);
+	});
+
+	it('Promise 별칭은 메서드 대신 반환 데이터만 보고 인자에서는 허용하지 않는다', () => {
+		const text = [
+			'type Reply<T> = Promise<{ data: T }>;',
+			'export type Load = () => Reply<string>;',
+			'export type Read = () => Reply<Date>;',
+			'export type Save = (input: Reply<string>) => void;'
+		].join('\n');
+		const files = [{ path: ports, text }];
+		expect(analyze(files).typeErrors()).toEqual([]);
+		expect(RULES['port-data'](files)).toMatchObject([
+			{ line: 3, message: expect.stringMatching(/Read.*돌려주는 값/) },
+			{ line: 4, message: expect.stringMatching(/Save.*인자 input/) }
+		]);
 	});
 
 	it('재귀하는 JSON과 바이트를 담은 객체, 바이트 스트림, 문자열만 다루는 lib 포트가 통과한다', () => {

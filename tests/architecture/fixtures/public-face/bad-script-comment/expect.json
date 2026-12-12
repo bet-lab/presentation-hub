@@ -1,0 +1,4 @@
+[
+	{ "rule": "public-face", "path": "src/apps/player/Instance.svelte", "line": 1 },
+	{ "rule": "public-face", "path": "src/apps/player/Module.svelte", "line": 1 }
+]

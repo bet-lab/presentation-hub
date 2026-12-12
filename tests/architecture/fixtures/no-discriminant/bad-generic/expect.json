@@ -1,0 +1,5 @@
+[
+	{ "rule": "no-discriminant", "path": "src/slices/a/box.model.ts", "line": 4 },
+	{ "rule": "no-discriminant", "path": "src/slices/a/box.model.ts", "line": 5 },
+	{ "rule": "no-discriminant", "path": "src/slices/a/box.model.ts", "line": 6 }
+]

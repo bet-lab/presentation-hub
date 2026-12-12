@@ -6,6 +6,7 @@ import { isBuiltin } from 'node:module';
 import path from 'node:path';
 import { parse as parseSvelte } from 'svelte/compiler';
 import ts from 'typescript';
+import { createFilter } from 'vite';
 
 export type SourceFile = { path: string; text: string }; // 리포 뿌리 기준 경로
 
@@ -408,7 +409,96 @@ const isTypeofOperand = (node: ts.Node): boolean => {
 	return ts.isTypeOfExpression(current.parent);
 };
 
-export type Computed = { line: number; kind: 'import' | 'require' | 'require-value' | 'unknown' };
+/** 모듈 전체(default·namespace·동적 import·require)도 createRequire를 내준다. */
+const importsCreateRequire = (spec: string, node: ts.Node): boolean => {
+	if (spec !== 'module' && spec !== 'node:module') return false;
+	const exposes = (item: ts.ImportSpecifier | ts.ExportSpecifier): boolean =>
+		['createRequire', 'default', 'Module'].includes((item.propertyName ?? item.name).text);
+	if (ts.isImportDeclaration(node)) {
+		const clause = node.importClause;
+		if (!clause) return false;
+		const bindings = clause.namedBindings;
+		return !!clause.name || !!bindings && (ts.isNamespaceImport(bindings) || bindings.elements.some(exposes));
+	}
+	if (ts.isExportDeclaration(node)) {
+		const clause = node.exportClause;
+		return !clause || ts.isNamespaceExport(clause) || clause.elements.some(exposes);
+	}
+	if (ts.isImportTypeNode(node) && node.qualifier) {
+		let name = node.qualifier;
+		while (ts.isQualifiedName(name)) name = name.left;
+		return ['createRequire', 'default', 'Module'].includes(name.text);
+	}
+	return true;
+};
+
+const isGlobCall = (call: ts.CallExpression): boolean => {
+	const callee = unwrapExpression(call.expression);
+	if (!ts.isPropertyAccessExpression(callee) || callee.name.text !== 'glob') return false;
+	const meta = unwrapExpression(callee.expression);
+	return ts.isMetaProperty(meta) && meta.keywordToken === ts.SyntaxKind.ImportKeyword && meta.name.text === 'meta';
+};
+
+/** 디스크가 아니라 분석 중인 트리에서 고른다. 빈 결과와 정적으로 풀 수 없는 패턴을 구분한다. */
+const globTargets = (call: ts.CallExpression, from: string, files: Iterable<string>): string[] | undefined => {
+	const [arg, options] = call.arguments;
+	if (!arg || call.arguments.length > 2) return undefined;
+	const patterns = ts.isArrayLiteralExpression(arg) ? arg.elements : [arg];
+	let base = posix.dirname(from);
+	let exhaustive = false;
+	let caseSensitive = true;
+	if (options) {
+		if (!ts.isObjectLiteralExpression(options)) return undefined;
+		for (const prop of options.properties) {
+			if (!ts.isPropertyAssignment(prop) || !(ts.isIdentifier(prop.name) || ts.isStringLiteral(prop.name))) return undefined;
+			const key = prop.name.text;
+			const value = prop.initializer;
+			if (key === 'base') {
+				if (!ts.isStringLiteralLike(value)) return undefined;
+				base = value.text.startsWith('/') ? posix.normalize(value.text).slice(1) : posix.join(posix.dirname(from), value.text);
+				if (base === '..' || base.startsWith('../')) return undefined;
+			} else if (key === 'caseSensitive' || key === 'exhaustive') {
+				if (value.kind !== ts.SyntaxKind.TrueKeyword && value.kind !== ts.SyntaxKind.FalseKeyword) return undefined;
+				if (key === 'caseSensitive') caseSensitive = value.kind === ts.SyntaxKind.TrueKeyword;
+				else exhaustive = value.kind === ts.SyntaxKind.TrueKeyword;
+			}
+		}
+	}
+	const normalize = (s: string): string => caseSensitive ? s : s.toLowerCase();
+	const include: ((name: string) => boolean)[] = [];
+	const exclude: ((name: string) => boolean)[] = [];
+	for (const literal of patterns) {
+		if (!ts.isStringLiteralLike(literal)) return undefined;
+		const negative = literal.text.startsWith('!');
+		const spec = negative ? literal.text.slice(1) : literal.text;
+		if (!/^(?:\.\.?\/|\/|\*\*)/.test(spec)) return undefined;
+		// (app)·[id] 같은 기준 폴더 이름이 패턴 문법으로 읽히지 않게 경로와 패턴을 따로 비교한다.
+		let dir = spec.startsWith('.') ? base : '.';
+		let pattern = normalize(posix.normalize(spec.replace(/^\//, '')));
+		while (pattern.startsWith('../')) {
+			if (dir === '.' || dir === '') return undefined;
+			dir = posix.dirname(dir);
+			pattern = pattern.slice(3);
+		}
+		const prefix = dir && dir !== '.' ? normalize(dir.replace(/\/$/, '') + '/') : '';
+		const match = createFilter(pattern, undefined, { resolve: false });
+		const matches = negative ? exclude : include;
+		matches.push((name) => {
+			if (!name.startsWith(prefix)) return false;
+			const relative = name.slice(prefix.length);
+			// Vite의 필터는 숨김 파일도 고른다. 기본 모드에서는 점을 명시한 경로만 고른다.
+			return match(relative) && (exhaustive || !/(^|\/)\./.test(relative) || posix.matchesGlob(relative, pattern));
+		});
+	}
+	return [...files].filter((file) => {
+		if (file === from) return false;
+		const name = normalize(file);
+		if (!exhaustive && name.split('/').includes('node_modules')) return false;
+		return include.some((match) => match(name)) && !exclude.some((match) => match(name));
+	}).sort();
+};
+
+export type Computed = { line: number; kind: 'import' | 'require' | 'require-value' | 'create-require' | 'glob' | 'unknown' };
 
 export class Analysis {
 	readonly files: Map<string, string>;
@@ -549,7 +639,7 @@ export class Analysis {
 
 	/** 정적 간선을 모으고, 디코딩한 이름이 require인 파일만 이름 풀이 대상으로 남긴다. */
 	private scan(p: string): void {
-		const text = this.files.get(p) ?? '';
+		let text = this.files.get(p) ?? '';
 		let source = text;
 		let module: Span | undefined;
 		const spans: Span[] = [];
@@ -560,6 +650,13 @@ export class Analysis {
 				const span = scriptSpan(script);
 				if (span === null) continue;
 				const part: Span = { start: span[0], end: span[1], kind: 'script' };
+				// 같은 줄의 다음 식을 삼키지 않게 끝의 줄 주석만 닫는다. </script> 두 자리를
+				// 빌리면 원래 줄·위치와 @ts-ignore 같은 주석 내용도 그대로 검사할 수 있다.
+				const tail = ast.comments.find((c) => c.type === 'Line' && c.end === part.end);
+				if (tail) {
+					part.end += 2;
+					text = text.slice(0, tail.start) + '/*' + tail.value.replaceAll('*/', '* ') + '*/' + text.slice(part.end);
+				}
 				if (script === ast.module) module = part;
 				spans.push(part);
 			}
@@ -577,6 +674,9 @@ export class Analysis {
 		const line = (node: ts.Node): number => sf.getLineAndCharacterOfPosition(node.getStart()).line + 1;
 		const add = (spec: string, node: ts.Node): void => {
 			edges.push({ from: p, spec, line: line(node), target: { kind: 'unresolved', reason: '' } });
+			if (p.startsWith('src/') && importsCreateRequire(spec, node)) {
+				computed.push({ line: line(node), kind: 'create-require' });
+			}
 		};
 		/** import의 노드 종류별로 정적 경로 또는 해석하지 못한 이유를 기록한다. */
 		const visit = (node: ts.Node): void => {
@@ -592,6 +692,13 @@ export class Analysis {
 				const arg = node.arguments[0];
 				if (arg !== undefined && ts.isStringLiteralLike(arg)) add(arg.text, node);
 				else computed.push({ line: line(node), kind: 'import' });
+			} else if (ts.isCallExpression(node) && isGlobCall(node)) {
+				const targets = globTargets(node, p, this.files.keys());
+				if (!targets) computed.push({ line: line(node), kind: 'glob' });
+				else for (const target of targets) {
+					const relative = posix.relative(posix.dirname(p), target);
+					add(relative.startsWith('../') ? relative : './' + relative, node);
+				}
 			} else if (ts.isImportTypeNode(node)) {
 				if (ts.isLiteralTypeNode(node.argument) && ts.isStringLiteralLike(node.argument.literal)) {
 					add(node.argument.literal.text, node);
@@ -665,6 +772,9 @@ export class Analysis {
 					const arg = node.arguments[0];
 					if (arg !== undefined && ts.isStringLiteralLike(arg)) {
 						edges.push({ from: p, spec: arg.text, line: line(node), target: { kind: 'unresolved', reason: '' } });
+						if (p.startsWith('src/') && importsCreateRequire(arg.text, node)) {
+							computed.push({ line: line(node), kind: 'create-require' });
+						}
 					} else {
 						computed.push({ line: line(node), kind: 'require' });
 					}

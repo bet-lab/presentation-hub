@@ -59,13 +59,17 @@ describe('아키텍처 규칙', () => {
 		}
 	});
 
-	it.each(RULE_IDS)('%s: bad 에서 기대한 것이 걸리고 good 에서 통과한다', (id) => {
+	it.each(RULE_IDS)('%s/good 에서 통과한다', (id) => {
 		expect(RULES[id](load(`${id}/good`))).toEqual([]);
-		for (const bad of badDirs(id)) {
+	});
+
+	// 같은 규칙의 다른 픽스처가 먼저 실패해도 각 경로의 결과를 따로 남긴다.
+	for (const id of RULE_IDS) {
+		it.each(badDirs(id))('%s 에서 기대한 위반이 걸린다', (bad) => {
 			const found = RULES[id](load(bad));
 			expect(found, bad).toEqual(expect.arrayContaining(expected(bad).map((e) => expect.objectContaining(e))));
-		}
-	});
+		});
+	}
 
 	it('no-discriminant/good 의 값 클래스는 nominal-class 도 통과한다', () => {
 		// 위 루프는 폴더의 규칙 하나만 돌린다

@@ -1,0 +1,6 @@
+[
+	{ "rule": "no-primitive", "path": "src/slices/a/box.model.ts", "line": 4 },
+	{ "rule": "no-primitive", "path": "src/slices/a/box.model.ts", "line": 5 },
+	{ "rule": "no-primitive", "path": "src/slices/a/box.model.ts", "line": 6 },
+	{ "rule": "no-primitive", "path": "src/slices/a/read.decide.ts", "line": 2 }
+]

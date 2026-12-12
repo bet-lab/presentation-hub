@@ -380,6 +380,14 @@ const hasModifier = (node: ts.Node, kind: ts.SyntaxKind): boolean =>
 
 type Field = { node: ts.Node; name: string };
 
+/** 실제로 보관하는 값만 센다. 타입 구분을 위해 declare로 둔 비공개 표식은 빼고 본다. */
+const isInstanceField = (node: ts.Declaration): boolean => {
+	if (ts.isParameter(node)) return ts.isConstructorDeclaration(node.parent) && ts.isParameterPropertyDeclaration(node, node.parent);
+	if (!ts.isPropertyDeclaration(node) || hasModifier(node, ts.SyntaxKind.StaticKeyword)) return false;
+	return !(hasModifier(node, ts.SyntaxKind.DeclareKeyword) && hasModifier(node, ts.SyntaxKind.PrivateKeyword) &&
+		node.initializer === undefined);
+};
+
 /** 데이터 필드. 값 없이 declare 로만 선언한 비공개 표식은 빼고, 생성자 매개변수 필드는 넣는다. */
 const dataFields = (container: ts.Node): Field[] => {
 	const nameOf = (name: ts.PropertyName | ts.BindingName): string =>
@@ -389,16 +397,12 @@ const dataFields = (container: ts.Node): Field[] => {
 	if (ts.isClassLike(container)) {
 		const fields: Field[] = [];
 		for (const member of container.members) {
-			if (ts.isPropertyDeclaration(member) && !hasModifier(member, ts.SyntaxKind.StaticKeyword)) {
-				const marker =
-					hasModifier(member, ts.SyntaxKind.DeclareKeyword) &&
-					hasModifier(member, ts.SyntaxKind.PrivateKeyword) &&
-					member.initializer === undefined;
-				if (!marker) fields.push({ node: member, name: nameOf(member.name) });
+			if (ts.isPropertyDeclaration(member) && isInstanceField(member)) {
+				fields.push({ node: member, name: nameOf(member.name) });
 			}
 			if (ts.isConstructorDeclaration(member)) {
 				for (const param of member.parameters) {
-					if (ts.isParameterPropertyDeclaration(param, member)) fields.push({ node: param, name: nameOf(param.name) });
+					if (isInstanceField(param)) fields.push({ node: param, name: nameOf(param.name) });
 				}
 			}
 		}
@@ -454,7 +458,7 @@ type Site = { node: ts.Node; label: string };
 
 /** 규칙은 끝값과 컨테이너의 구분, 필드에 적용할 조건만 정한다. */
 type Inspector = {
-	step: (type: ts.Type, site: Site) => 'leaf' | 'arguments' | 'members';
+	step: (type: ts.Type, site: Site) => 'leaf' | 'arguments' | 'members' | 'fields' | 'constraint';
 	field?: (prop: ts.Symbol, value: ts.Type, count: number, site: Site) => void;
 	signature?: (signature: ts.Signature, site: Site) => void;
 };
@@ -487,7 +491,7 @@ const inspectType = (
 	const active: ts.Type[] = [];
 	const done = new Map<ts.Node, Set<ts.Type>>();
 	/** 속성 이름의 원래 선언은 보고 위치에만 쓴다. 타입은 항상 현재 인스턴스에서 읽는다. */
-	const members = (type: ts.Type, site: Site): void => {
+	const members = (type: ts.Type, site: Site, fieldsOnly: boolean): void => {
 		// 상속·매핑한 메서드도 인자를 대입한 뒤의 시그니처를 본다. 포트는 이 자리에서 데이터 규칙으로 바꾼다.
 		for (const signature of [...type.getCallSignatures(), ...type.getConstructSignatures()]) {
 			if (inspector.signature) inspector.signature(signature, site);
@@ -496,7 +500,9 @@ const inspectType = (
 				visit(signature.getReturnType(), site);
 			}
 		}
-		const props = checker.getPropertiesOfType(type);
+		const all = checker.getPropertiesOfType(type);
+		const props = fieldsOnly ? all.filter((prop) => prop.declarations?.some((d) =>
+			isInstanceField(d) && !d.getSourceFile().fileName.endsWith('.values.ts'))) : all;
 		for (const prop of props) {
 			const value = checker.getTypeOfSymbol(prop);
 			const own = prop.declarations?.find((d) => d.getSourceFile() === start.node.getSourceFile() &&
@@ -523,9 +529,12 @@ const inspectType = (
 			const step = inspector.step(type, site);
 			if (step === 'arguments') {
 				for (const arg of typeArgs(checker, type)) visit(arg, site);
-			} else if (step === 'members') {
+			} else if (step === 'constraint') {
+				const constraint = type.getConstraint();
+				if (constraint) visit(constraint, site);
+			} else if (step === 'members' || step === 'fields') {
 				if (!isObjectType(type)) throw new InspectionFailure(`타입을 판정하지 못했다: ${checker.typeToString(type)}`);
-				members(type, site);
+				members(type, site, step === 'fields');
 			}
 		}
 		active.pop();
@@ -560,12 +569,16 @@ const declaredType = (
 
 const isObjectType = (t: ts.Type): t is ts.ObjectType => (t.flags & ts.TypeFlags.Object) !== 0;
 
-/** 값·경우 클래스는 제 선언에서 본다. lib 인터페이스의 메서드 대신 타입 인자를 보되 매핑한 필드는 직접 본다. */
-const domainStep = (a: Analysis, t: ts.Type): 'leaf' | 'arguments' | 'members' => {
+/** 값 클래스는 제 선언에서만 본다. 제네릭 경우 클래스는 인자를 대입한 필드도 본다. */
+const domainStep = (a: Analysis, t: ts.Type): ReturnType<Inspector['step']> => {
+	if (t.flags & ts.TypeFlags.TypeParameter) return 'constraint';
 	if (t.flags & (PRIMITIVE | ts.TypeFlags.Null | ts.TypeFlags.Undefined | ts.TypeFlags.Void |
-		ts.TypeFlags.Never | ts.TypeFlags.TypeParameter | ts.TypeFlags.ESSymbolLike)) return 'leaf';
+		ts.TypeFlags.Never | ts.TypeFlags.ESSymbolLike)) return 'leaf';
 	const symbol = t.getSymbol();
-	if (symbol && (symbol.flags & ts.SymbolFlags.Class)) return 'leaf';
+	if (symbol && (symbol.flags & ts.SymbolFlags.Class)) {
+		if (!isTypeReference(t) || !t.target.typeParameters?.length || isOutsideSymbol(a, symbol)) return 'leaf';
+		return symbol.declarations?.some((d) => d.getSourceFile().fileName.endsWith('.values.ts')) ? 'leaf' : 'fields';
+	}
 	if (symbol && (symbol.flags & ts.SymbolFlags.Interface) && isOutsideSymbol(a, symbol)) return 'arguments';
 	return 'members';
 };
@@ -605,8 +618,9 @@ const noDiscriminant: Rule = (files) => {
 		const field = (at: ts.Node, name: string, type: ts.Type, count: number): void => {
 			if (DISCRIMINANTS.includes(name)) bad(at, `판별 필드가 있다: ${name}`);
 			else if (!values || count !== 1) {
-				if (isStringLiteralUnion(type)) bad(at, `문자열 리터럴 union 필드가 있다: ${name}`);
-				else if (isBooleanType(type)) bad(at, `boolean 필드가 있다: ${name}`);
+				const resolved = checker.getBaseConstraintOfType(type) ?? type;
+				if (isStringLiteralUnion(resolved)) bad(at, `문자열 리터럴 union 필드가 있다: ${name}`);
+				else if (isBooleanType(resolved)) bad(at, `boolean 필드가 있다: ${name}`);
 			}
 		};
 		/** unknown에는 읽을 수 있는 필드가 없다. 풀리지 않은 이름의 오류 타입(any)은 순회가 거절한다. */
@@ -622,6 +636,12 @@ const noDiscriminant: Rule = (files) => {
 		const visit = (node: ts.Node): void => {
 			if (ts.isEnumDeclaration(node)) bad(node, `enum 을 쓴다: ${node.name.text}`);
 			if (ts.isInterfaceDeclaration(node) || ts.isTypeAliasDeclaration(node)) check(node, declaredType(checker, node));
+			if (ts.isHeritageClause(node) && ts.isClassLike(node.parent)) {
+				for (const base of node.types) check(base, checker.getTypeAtLocation(base));
+			}
+			if (ts.isTypeParameterDeclaration(node) && node.constraint && !ts.isMappedTypeNode(node.parent)) {
+				check(node, checker.getTypeAtLocation(node.constraint));
+			}
 			if (isContainer(node)) {
 				const fields = dataFields(node);
 				for (const f of fields) field(f.node, f.name, fieldType(checker, f), fields.length);
@@ -698,12 +718,19 @@ const noPrimitive: Rule = (files) => {
 			if (isContainer(node)) {
 				for (const field of dataFields(node)) check(field.node, fieldType(checker, field), `원시 타입 필드: ${field.name}`);
 			}
+			if (ts.isHeritageClause(node) && ts.isClassLike(node.parent)) {
+				for (const base of node.types) check(base, checker.getTypeAtLocation(base), '원시 타입 필드를 물려받는다');
+			}
+			if (ts.isTypeParameterDeclaration(node) && node.constraint && !ts.isMappedTypeNode(node.parent)) {
+				check(node, checker.getTypeAtLocation(node.constraint), `원시 타입 제약: ${node.name.text}`);
+			}
 			if (ts.isInterfaceDeclaration(node) || ts.isTypeAliasDeclaration(node)) {
 				const what = ts.isInterfaceDeclaration(node) ? 'interface' : '타입 별칭';
 				check(node.name, declaredType(checker, node), `원시 타입을 담은 ${what}: ${node.name.text}`);
 			}
 			if (ts.isFunctionLike(node)) {
 				checkSignature(node);
+				for (const param of node.typeParameters ?? []) visit(param);
 				for (const param of node.parameters) if (param.type !== undefined) visit(param.type);
 				if (node.type !== undefined) visit(node.type);
 				return;
@@ -849,6 +876,8 @@ const unresolvedImport: Rule = (files) => {
 		const loader = p === DYNAMIC_LOADER ? computed.find((c) => c.kind === 'import') : undefined;
 		const messages = {
 			import: '계산한 주소의 import() 다',
+			glob: 'import.meta.glob의 패턴이나 탐색 범위를 정적으로 풀 수 없다',
+			'create-require': 'createRequire는 import 그래프를 우회하고 Vite가 그 대상을 번들에 넣지 않는다',
 			unknown: 'import 대상의 구문을 해석하지 못했다',
 			require: '계산한 주소의 require() 다',
 			'require-value': 'require 를 부르지 않고 값으로 넘긴다. 그래프가 따라가지 못한다'
@@ -922,6 +951,55 @@ const unwrapPromise = (a: Analysis, t: ts.Type): ts.Type => {
 	return t;
 };
 
+type PortRoot = { type: ts.Type | undefined; site: Site; alias?: ts.TypeAliasDeclaration };
+
+/** 파일 안의 선언은 비공개여도 검사한다. 재수출은 실제로 내보낸 이름만 ports.ts의 위치에 연결한다. */
+const portRoots = (checker: ts.TypeChecker, sf: ts.SourceFile): PortRoot[] => {
+	const roots: PortRoot[] = [];
+	const stars = new Map<ts.Symbol, ts.ExportDeclaration>();
+	for (const statement of sf.statements) {
+		if (ts.isTypeAliasDeclaration(statement) || ts.isInterfaceDeclaration(statement)) {
+			roots.push({
+				type: declaredType(checker, statement),
+				site: { node: statement, label: statement.name.text },
+				alias: ts.isTypeAliasDeclaration(statement) ? statement : undefined
+			});
+		} else if (ts.isExportDeclaration(statement) && !statement.exportClause && statement.moduleSpecifier) {
+			// export *가 내보낸 심벌의 선언은 원본 파일에 있다.
+			const source = checker.getSymbolAtLocation(statement.moduleSpecifier);
+			if (source) for (const item of checker.getExportsOfModule(source)) stars.set(item, statement);
+		}
+	}
+	const module = checker.getSymbolAtLocation(sf);
+	if (!module) return roots;
+	const active = new Set([module]);
+	/** export * as 이름은 런타임 객체에서 빠지는 타입 선언까지 모듈의 내보내기 목록에서 찾는다. */
+	const collect = (item: ts.Symbol, site: Site): void => {
+		const target = item.flags & ts.SymbolFlags.Alias ? checker.getAliasedSymbol(item) : item;
+		if (target.flags & ts.SymbolFlags.Module) {
+			if (active.has(target)) return;
+			active.add(target);
+			for (const child of checker.getExportsOfModule(target)) {
+				collect(child, { node: site.node, label: `${site.label}.${child.getName()}` });
+			}
+			active.delete(target);
+			if (!(target.flags & ts.SymbolFlags.Function)) return;
+		}
+		const declaration = target.declarations?.find((d) => ts.isTypeAliasDeclaration(d) || ts.isInterfaceDeclaration(d));
+		roots.push({
+			type: declaration ? declaredType(checker, declaration) : checker.getTypeOfSymbol(target),
+			site,
+			alias: declaration && ts.isTypeAliasDeclaration(declaration) ? declaration : undefined
+		});
+	};
+	for (const item of checker.getExportsOfModule(module)) {
+		const node = item.declarations?.find((d) => d.getSourceFile() === sf) ?? stars.get(item);
+		if (node && (ts.isTypeAliasDeclaration(node) || ts.isInterfaceDeclaration(node))) continue;
+		collect(item, { node: node ?? sf, label: item.getName() });
+	}
+	return roots;
+};
+
 /** 포트 자체의 멤버는 lib에서 상속·매핑해 온 것도 포함한다. 인자와 반환만 데이터로 판정한다. */
 const portData: Rule = (files) => {
 	const a = analyze(files);
@@ -936,17 +1014,21 @@ const portData: Rule = (files) => {
 			const failure = portValueFailure(a, t, site);
 			if (failure) bad(site, `${what} ${failure}`);
 		};
-		for (const statement of sf.statements) {
-			if (!ts.isTypeAliasDeclaration(statement) && !ts.isInterfaceDeclaration(statement)) continue;
-			const root = declaredType(checker, statement);
-			const start = { node: statement, label: statement.name.text };
+		for (const { type: root, site: start, alias } of portRoots(checker, sf)) {
 			const failure = inspectType(checker, root, start, {
 				step: (t, site) => {
 					if (t.flags & (PLAIN_SCALAR | ts.TypeFlags.TypeParameter)) return 'leaf';
 					if (isByteValue(a, t)) return 'leaf';
-					// 독립된 ArrayBuffer 별칭은 포트가 아니다. 인자·반환으로 쓰면 데이터 규칙이 거절한다.
-					if (t === root && ts.isTypeAliasDeclaration(statement) &&
-						t.getSymbol()?.getName() === 'ArrayBuffer' && isOutsideSymbol(a, t.getSymbol())) return 'leaf';
+					if (t === root && alias) {
+						// Promise의 then·catch는 포트가 아니다. 제네릭 별칭은 반환 자리에서 구체화한 뒤 검사한다.
+						const result = unwrapPromise(a, t);
+						if (result !== t) {
+							if (!alias.typeParameters?.length) checkData(result, site, '돌려주는 값이');
+							return 'leaf';
+						}
+						// 독립된 ArrayBuffer 별칭은 포트가 아니다. 인자·반환으로 쓰면 데이터 규칙이 거절한다.
+						if (t.getSymbol()?.getName() === 'ArrayBuffer' && isOutsideSymbol(a, t.getSymbol())) return 'leaf';
+					}
 					if (t.getConstructSignatures().length) bad(site, '생성자 시그니처는 포트가 아니다');
 					return 'members';
 				},
