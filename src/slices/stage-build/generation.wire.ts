@@ -162,28 +162,46 @@ const variantsOf = (paths: readonly string[]): string[] =>
 // 경로 앞에 붙는 것. Vite 의 /@fs 는 앞 글자와 상관없이 바로 뒤가 경로다(주소의 포트 뒤에도 온다).
 // 그 밖에는 앞이 경로 이름의 글자가 아니어야 하고, file:// 이 붙을 수 있다
 const LEAD = String.raw`(?:\/@fs\/?|(?<!${NAME})(?:file:\/\/)?)`;
+// http·https 주소 안에서는 /@fs 바로 뒤만 경로다
+const FS_LEAD = String.raw`\/@fs\/?`;
+
+// http·https 주소 한 덩이. 빈칸, 따옴표, 백틱, 꺾쇠, ')' 앞에서 끝난다. 경로 이름의 글자 바로 뒤에서는 시작하지 않는다
+const URL_SPAN = new RegExp(String.raw`(?<!${NAME})https?:\/\/[^\s'"\`<>)]*`, 'g');
+
+/** 경로의 두 규칙을 lead(경로 앞에 붙을 수 있는 것)로 찾아 바꾼다 */
+const replacePaths = (text: string, scope: PathScopeJson, lead: string): string => {
+	let message = text;
+	for (const root of variantsOf(scope.roots)) {
+		// 뿌리 뒤에 구분자가 오면 함께 떼고, 경로가 끝나면 '.' 로 둔다. 이름 앞부분만 같은 이웃 폴더는 건드리지 않는다
+		const pattern = new RegExp(String.raw`${lead}${escapeRegExp(root)}(?:[\\/]+|(?!${NAME}))`, 'g');
+		message = message.replace(pattern, (found) => (/[\\/]$/.test(found) ? '' : '.'));
+	}
+	for (const prefix of variantsOf(scope.outside)) {
+		const pattern = new RegExp(String.raw`${lead}${escapeRegExp(prefix)}(?!${NAME})(?:[^\s'"\`):]|:(?!\d))*`, 'g');
+		message = message.replace(pattern, OUTSIDE_PATH);
+	}
+	return message;
+};
 
 /**
  * 화면으로 보낼 진단에서 기기의 경로를 지운다. 규칙은 둘뿐이다.
  * - 뿌리 아래의 경로는 그 뿌리 기준의 상대 경로로 바꾼다. 뿌리가 겹치면 긴 쪽부터 뗀다. 뿌리 자체는 '.' 이다.
  * - 그 밖에 홈이나 임시 폴더로 시작하는 경로 조각은 통째로 (바깥 경로)로 바꾼다. 조각은 빈칸, 따옴표, 백틱, ')',
  *   ':숫자'(줄과 칸) 앞에서 끝난다.
- * 경로 바로 앞의 file:// 과 Vite 의 /@fs 는 경로와 함께 바꾼다.
- * 다른 짐작은 하지 않는다. 코드 조각의 '/api/v1/items', 주소와 쿼리(?next=/docs/…), 닫는 태그(</div>)는 바이트 그대로다.
+ * 경로 바로 앞의 file:// 과 Vite 의 /@fs 는 경로와 함께 바꾼다. file:// 주소는 경로다.
+ * http·https 주소는 그 안의 /@fs 뒤의 경로만 바꾸고, 나머지(주소의 경로와 쿼리)는 바이트 그대로 둔다.
+ * 다른 짐작은 하지 않는다. 코드 조각의 '/api/v1/items', 닫는 태그(</div>)는 바이트 그대로다.
  * 이미 바꾼 글을 다시 넣어도 같다.
  */
 export function buildMessage(text: string, scope: PathScopeJson): string {
-	let message = text;
-	for (const root of variantsOf(scope.roots)) {
-		// 뿌리 뒤에 구분자가 오면 함께 떼고, 경로가 끝나면 '.' 로 둔다. 이름 앞부분만 같은 이웃 폴더는 건드리지 않는다
-		const pattern = new RegExp(String.raw`${LEAD}${escapeRegExp(root)}(?:[\\/]+|(?!${NAME}))`, 'g');
-		message = message.replace(pattern, (found) => (/[\\/]$/.test(found) ? '' : '.'));
+	let message = '';
+	let last = 0;
+	for (const url of text.matchAll(URL_SPAN)) {
+		message += replacePaths(text.slice(last, url.index), scope, LEAD);
+		message += replacePaths(url[0], scope, FS_LEAD);
+		last = url.index + url[0].length;
 	}
-	for (const prefix of variantsOf(scope.outside)) {
-		const pattern = new RegExp(String.raw`${LEAD}${escapeRegExp(prefix)}(?!${NAME})(?:[^\s'"\`):]|:(?!\d))*`, 'g');
-		message = message.replace(pattern, OUTSIDE_PATH);
-	}
-	return message;
+	return message + replacePaths(text.slice(last), scope, LEAD);
 }
 
 const ABSOLUTE = /^(?:file:\/\/|[A-Za-z]:[\\/]|[\\/])/;

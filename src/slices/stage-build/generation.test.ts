@@ -240,6 +240,33 @@ describe('buildMessage', () => {
 		expect(buildMessage('/@fs/C:/Users/someone/x.js 와 /@fs/C:/work/hub/src/a.ts', win)).toBe('(바깥 경로) 와 src/a.ts');
 	});
 
+	it('http·https 주소는 그 안의 /@fs 경로만 바꾸고 나머지는 바이트 그대로 둔다. file:// 은 경로로 본다', () => {
+		const kept = [
+			'https://example.org/ko/문서/tmp/path',
+			`https://example.org/ko/문서${HOME}/x`,
+			`https://example.org/search?next=/tmp/x&from=${HOME}/y`,
+			`http://127.0.0.1:5173/문서${REAL_TMP}/ph-other/a.js`
+		];
+		for (const text of kept) expect(buildMessage(text, roots), text).toBe(text);
+
+		const text = [
+			`http://localhost:5173/@fs${HOME}/y.js 를 불러오지 못했다`,
+			`(https://svelte.dev/e/x) ${HOME}/a.js`,
+			`https://example.org/ko/문서/tmp/path '${TMP}/b.js'`,
+			`file://${HOME}/z.js`,
+			`file:///tmp/ph-x/c.js:3:1`
+		].join('\n');
+		const out = buildMessage(text, roots);
+		expect(out.split('\n')).toEqual([
+			'http://localhost:5173(바깥 경로) 를 불러오지 못했다',
+			'(https://svelte.dev/e/x) (바깥 경로)',
+			"https://example.org/ko/문서/tmp/path '(바깥 경로)'",
+			'(바깥 경로)',
+			'(바깥 경로):3:1'
+		]);
+		expect(buildMessage(out, roots)).toBe(out);
+	});
+
 	it('시스템 임시 폴더 /tmp 와 그 실제 경로 아래도 자리표로 바꾸고, 이름 앞부분만 같은 폴더와 주소의 /tmp 는 둔다', () => {
 		const text = [
 			'/tmp/ph-x/a.js:3:1',
