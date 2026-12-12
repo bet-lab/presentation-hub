@@ -1,0 +1,46 @@
+import { rm } from 'node:fs/promises';
+import { join } from 'node:path';
+import { afterEach, expect, it, vi } from 'vitest';
+import { HUB, tempDir } from '../helpers/build.ts';
+import { isE2eCache } from '../helpers/e2e-server.ts';
+
+// 브라우저 시험이 함께 쓰는 서버의 환경. 셸에서 물려받은 내용 폴더와 캐시 폴더를 쓰지 않는지 설정을 읽어 본다.
+// Playwright 는 서버의 환경을 { ...process.env, ...webServer.env } 로 만든다.
+
+const cleanups: (() => Promise<void>)[] = [];
+afterEach(async () => {
+	vi.unstubAllEnvs();
+	vi.resetModules();
+	for (const cleanup of cleanups.splice(0).toReversed()) await cleanup();
+});
+
+it('셸이 다른 PRESENTATION_CONTENT·HUB_CACHE_DIR 를 물려줘도, 공유 서버는 예제 내용과 시험이 만든 캐시를 쓴다', async () => {
+	// 설정이 실행기에서 처음 읽힐 때 만드는 값은 시험이 미리 정해 둔다. 설정이 새 임시 폴더를 만들지 않게 한다
+	const cache = await tempDir('ph-e2e-cache-');
+	cleanups.push(cache.cleanup);
+	vi.stubEnv('PH_E2E_CACHE', cache.dir);
+	vi.stubEnv('PH_E2E_PORT', '4321');
+	vi.stubEnv('PRESENTATION_CONTENT', '/Users/someone/private-content');
+	vi.stubEnv('HUB_CACHE_DIR', '/Users/someone/Library/Caches/presentation-hub');
+
+	const { default: config } = await import('../../playwright.config.ts');
+	const server = Array.isArray(config.webServer) ? config.webServer[0] : config.webServer;
+	const env = { ...process.env, ...server?.env };
+	expect(env.PRESENTATION_CONTENT).toBe(join(HUB, 'examples/content'));
+	expect(env.HUB_CACHE_DIR).toBe(cache.dir);
+	expect(env.PORT).toBe('4321');
+	expect(env.HOST).toBe('127.0.0.1');
+});
+
+it('물려받은 캐시 값이 시험이 만든 폴더가 아니면 OS 임시 폴더 아래에 새로 만든 캐시를 쓴다', async () => {
+	vi.stubEnv('PH_E2E_CACHE', '/Users/someone/Library/Caches/presentation-hub');
+	vi.stubEnv('PH_E2E_PORT', '4321');
+
+	const { default: config } = await import('../../playwright.config.ts');
+	const made = process.env.PH_E2E_CACHE;
+	if (made !== undefined && isE2eCache(made)) cleanups.push(() => rm(made, { recursive: true, force: true }));
+	const server = Array.isArray(config.webServer) ? config.webServer[0] : config.webServer;
+	expect(made).not.toBe('/Users/someone/Library/Caches/presentation-hub');
+	expect(isE2eCache(made)).toBe(true);
+	expect(server?.env?.HUB_CACHE_DIR).toBe(made);
+});
