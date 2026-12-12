@@ -39,7 +39,7 @@ import {
 import type { ListScenes, SceneListJson } from './ports.ts';
 import { pathScopeOf } from './path-scope.server.ts';
 import { sceneEntryId, sceneGuard, sceneIdOfFacade, SINGLE_ENTRY, type SceneRootJson } from './resolve-plugin.server.ts';
-import { captureSources, checkSceneIds, findForbiddenApis, generationId, type SourceSnapshot } from './scene-source.server.ts';
+import { captureSources, checkSceneIds, findForbiddenApis, generationId, snapshotRoots, type SourceSnapshot } from './scene-source.server.ts';
 
 // 플레이어와 모든 장면·테마를 프로덕션 조건으로 묶어 세대를 만든다(설계 5.2절).
 // vite 와 Svelte 플러그인은 빌드 함수 안에서 불러온다. 서버가 쓰는 builder-process.server.ts 와 같은 공개 면에서 나가므로,
@@ -502,6 +502,17 @@ async function writeGeneration(
 	}
 }
 
+/** Rolldown 이 진단 본문에만 적는 두 번째 파일명도 작업 폴더 기준일 수 있다. */
+function snapshotScope(req: BuildRequestJson, dir: string, realDir: string): PathScopeJson {
+	const scope = pathScopeOf(req);
+	const roots = [dir, realDir].flatMap((base) => {
+		const { hub, content } = snapshotRoots(base);
+		return [hub, content, dirname(base)];
+	});
+	const cwd = process.cwd();
+	return { ...scope, roots: [...scope.roots, ...roots, ...roots.map((root) => relative(cwd, root))] };
+}
+
 /** 세대 빌드와 굽기가 같은 스냅샷 절차를 거친다. 캐시 적중과 거절을 포함해 매번 사본을 지운다. */
 async function withSources<T>(
 	req: BuildRequestJson,
@@ -509,18 +520,18 @@ async function withSources<T>(
 	log: BuildLog,
 	run: (prepared: Prepared, scope: PathScopeJson) => Promise<T>
 ): Promise<T | Extract<BuildJson, { ok: false }>> {
-	const scope = pathScopeOf(req);
 	const hubRoot = await realOrSame(req.hubRoot);
 	const contentRoot = await realOrSame(req.contentRoot);
 	await mkdir(req.cacheDir, { recursive: true });
 	const dir = await mkdtemp(join(req.cacheDir, '.sources-'));
 	try {
-		const snapshot = await captureSources(await realpath(dir), hubRoot, contentRoot).catch((error: unknown) =>
+		const realDir = await realpath(dir);
+		const paths = snapshotScope(req, dir, realDir);
+		const snapshot = await captureSources(realDir, hubRoot, contentRoot).catch((error: unknown) =>
 			new BuildRejected([new CompileFailed(Detail.of(`빌드 입력을 읽지 못했다. ${errorText(error)}`))])
 		);
-		if (snapshot instanceof BuildRejected) return { ok: false, errors: rejectionsJson(snapshot.rejections, scope) };
-		if (snapshot instanceof ThemeOutsideRoot) return { ok: false, errors: rejectionsJson([snapshot], scope) };
-		const paths = { ...scope, roots: [snapshot.hub, snapshot.content, ...scope.roots] };
+		if (snapshot instanceof BuildRejected) return { ok: false, errors: rejectionsJson(snapshot.rejections, paths) };
+		if (snapshot instanceof ThemeOutsideRoot) return { ok: false, errors: rejectionsJson([snapshot], paths) };
 		const prepared = await prepare(hubRoot, contentRoot, snapshot, listScenes, log);
 		if (prepared instanceof BuildRejected) return { ok: false, errors: rejectionsJson(prepared.rejections, paths) };
 		return await run(prepared, paths);

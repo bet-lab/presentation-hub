@@ -103,6 +103,39 @@ describe('서버 프로세스', () => {
 });
 
 describe('서버가 브라우저로 보내는 글', () => {
+	it('내보내지 않은 이름을 가져오면 HTML 과 빌드 알림에 두 파일의 장면 경로만 남는다', async ({ onTestFinished }) => {
+		const content = await copyExampleContent();
+		onTestFinished(content.cleanup);
+		const cache = await tempDir('ph-missing-export-');
+		onTestFinished(cache.cleanup);
+		const card = 'scenes/sample-card';
+		await writeFile(join(content.root, card, 'label.ts'), "export const other = 'Card';");
+		await writeFile(join(content.root, card, 'scene.ts'), `
+			import { defineScene } from '@presentation-hub/scene-kit';
+			import { label } from './label.ts';
+			export default defineScene({ id: 'sample-card', name: label, version: 1, kind: 'slide', props: {} });
+		`);
+		const hub = await startHub({ content: content.root, cacheDir: cache.dir });
+		onTestFinished(hub.close);
+
+		const html = await (await fetch(`${hub.url}/scenes/`)).text();
+		const data = await readBuildEvent(`${hub.url}/events`, (d) => d.includes('"ok":false'));
+		expect(html).toContain('data-testid="build-error"');
+		expect(JSON.parse(data)).toMatchObject({ ok: false, errors: [{ rule: 'compile-failed' }] });
+		const prefixes = [
+			'.sources-', basename(cache.dir), basename(join(content.root, '..')),
+			homedir(), await realpath(homedir()), tmpdir(), await realpath(tmpdir()), '/tmp/', '/private/tmp/'
+		];
+		for (const text of [html, data]) {
+			expect(text).toContain('compile-failed');
+			expect(text).toContain('MISSING_EXPORT');
+			expect(text).toContain(`${card}/scene.ts`);
+			expect(text).toContain(`${card}/label.ts`);
+			expect.soft(text).not.toContain(`content/${card}/`);
+			for (const prefix of prefixes) expect.soft(text.includes(prefix), prefix).toBe(false);
+		}
+	});
+
 	it('scene.ts 구문 오류의 HTML 과 빌드 알림에 장면 경로만 남고 홈과 임시 폴더가 없다', async ({ onTestFinished }) => {
 		const content = await copyExampleContent();
 		onTestFinished(content.cleanup);

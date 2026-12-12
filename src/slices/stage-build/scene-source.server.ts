@@ -161,10 +161,14 @@ async function walk(dir: string, visit: (file: string, real: string, info: Stats
 	}
 }
 
+/** 사본을 만드는 곳과 진단에서 경로를 떼는 곳이 같은 두 뿌리를 쓴다. */
+export function snapshotRoots(dir: string) {
+	return { hub: join(dir, 'hub'), content: join(dir, 'content') };
+}
+
 /** 빈 전용 폴더에 검사·컴파일 입력을 고정한다. 패키지 선언은 설치 해시에만, 잠금 파일은 세대 키에도 들어간다. */
 export async function captureSources(dir: string, hubRoot: string, contentRoot: string): Promise<SourceSnapshot | ThemeOutsideRoot> {
-	const hub = join(dir, 'hub');
-	const content = join(dir, 'content');
+	const { hub, content } = snapshotRoots(dir);
 	const sources = new Map<string, Buffer>();
 	const files: GenerationInput[] = [];
 	for (const [base, source, copy] of [
