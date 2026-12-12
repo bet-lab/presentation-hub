@@ -1,12 +1,16 @@
 // 감시 빌드의 차례. 빌드는 한 번에 하나만 돈다.
 // 기다리는 빌드는 많아야 하나다. 그 빌드는 마지막 변화에서 settleMs 가 지난 뒤, 도는 빌드가 끝난 뒤에 시작한다.
+// 빌드는 막힘을 걸 수 있다(앞 빌드의 프로세스가 아직 남아 있을 때). 막힌 동안은 새 빌드를 시작하지 않고, 그 사이의 변화는
+// 기다리는 빌드로 남는다. 걸린 막힘이 모두 풀리면 기다리는 빌드가 위와 같은 때에 시작한다.
 
 export type BuildQueue = {
-	/** 첫 빌드가 끝나면 풀린다. 뒤따르는 빌드는 기다리지 않는다 */
+	/** 첫 빌드가 끝나면 풀린다. 뒤따르는 빌드와 막힘은 기다리지 않는다 */
 	readonly ready: Promise<void>;
 	/** 세대에 드는 파일이 바뀌었다 */
 	changed(): void;
-	/** 차례를 멈추고, 도는 빌드가 끝날 때까지 기다린다 */
+	/** until 이 풀릴 때까지(거절돼도 풀린 것으로 본다) 새 빌드를 시작하지 않는다 */
+	block(until: Promise<void>): void;
+	/** 차례를 멈추고, 도는 빌드가 끝날 때까지 기다린다. 막힘은 기다리지 않는다 */
 	close(): Promise<void>;
 };
 
@@ -14,9 +18,14 @@ export function createBuildQueue(o: { settleMs: number; run(): Promise<void> }):
 	let closed = false;
 	let timer: ReturnType<typeof setTimeout> | undefined;
 	let running: Promise<void> | null = null;
+	/** 풀리지 않은 막힘의 수 */
+	let blocks = 0;
 	/** 마지막 빌드가 시작한 뒤로 변화가 있었다 */
 	let pending = false;
 	let lastChange = 0;
+
+	/** 새 빌드를 시작할 수 있다. 도는 빌드도 막힘도 없다 */
+	const free = (): boolean => running === null && blocks === 0;
 
 	const run = (): Promise<void> => {
 		pending = false;
@@ -25,7 +34,7 @@ export function createBuildQueue(o: { settleMs: number; run(): Promise<void> }):
 			.catch((error: unknown) => console.error('빌드가 예기치 않게 멈췄다', error))
 			.finally(() => {
 				running = null;
-				if (pending) arm();
+				if (pending && free()) arm();
 			});
 		running = done;
 		return done;
@@ -39,7 +48,7 @@ export function createBuildQueue(o: { settleMs: number; run(): Promise<void> }):
 	};
 	const fire = (): void => {
 		timer = undefined;
-		if (closed || running !== null || !pending) return;
+		if (closed || !free() || !pending) return;
 		if (Date.now() < lastChange + o.settleMs) {
 			arm();
 			return;
@@ -55,8 +64,17 @@ export function createBuildQueue(o: { settleMs: number; run(): Promise<void> }):
 			if (closed) return;
 			pending = true;
 			lastChange = Date.now();
-			// 도는 빌드가 있으면 그 빌드가 끝날 때 맞춘다
-			if (running === null) arm();
+			// 도는 빌드나 막힘이 있으면 그것이 끝날 때 맞춘다
+			if (free()) arm();
+		},
+		block: (until) => {
+			blocks += 1;
+			void until
+				.catch((error: unknown) => console.error('빌드의 막힘을 기다리다 실패했다', error))
+				.finally(() => {
+					blocks -= 1;
+					if (pending && free()) arm();
+				});
 		},
 		close: async () => {
 			closed = true;

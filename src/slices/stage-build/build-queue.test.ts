@@ -127,3 +127,107 @@ describe('createBuildQueue', () => {
 		expect(starts).toEqual([0]);
 	});
 });
+
+// 앞 빌드의 프로세스가 남으면 빌드는 막힘을 건다. 막힘은 시험이 쥔 약속이 풀릴 때 풀린다
+describe('createBuildQueue 의 막힘', () => {
+	beforeEach(() => {
+		vi.useFakeTimers();
+		vi.setSystemTime(0);
+	});
+	afterEach(() => {
+		vi.useRealTimers();
+	});
+
+	const blocker = (): { until: Promise<void>; lift(): void } => {
+		let lift = (): void => {};
+		const until = new Promise<void>((resolve) => {
+			lift = resolve;
+		});
+		return { until, lift };
+	};
+
+	it('막힌 동안 온 변화는 기다리는 빌드로 남고, 막힘이 풀린 뒤에야 빌드한다', async () => {
+		const { q, starts, finish, readyAt } = queue();
+		const block = blocker();
+		await at(100);
+		// 첫 빌드가 답을 내기 전에 막힘을 건다(감시 빌드는 빌더가 돌려준 뒤 알리기 전에 건다)
+		q.block(block.until);
+		finish();
+		await at(100);
+		// 첫 빌드가 답을 냈으므로 준비는 된다. 막힘을 기다리지 않는다
+		expect(readyAt()).toBe(100);
+		q.changed();
+		await at(200);
+		q.changed();
+		// 마지막 변화(200)에서 150ms 가 한참 지나도 막힌 동안은 시작하지 않는다
+		await at(5000);
+		expect(starts).toEqual([0]);
+		block.lift();
+		await at(5000);
+		expect(starts).toEqual([0, 5000]);
+		finish();
+		await at(9000);
+		expect(starts).toEqual([0, 5000]);
+		await q.close();
+	});
+
+	it('막힘이 풀릴 때 마지막 변화에서 150ms 가 지나지 않았으면 그때까지 기다린다', async () => {
+		const { q, starts, finish } = queue();
+		const block = blocker();
+		q.block(block.until);
+		finish();
+		await at(1000);
+		q.changed();
+		await at(1050);
+		block.lift();
+		await at(1149);
+		expect(starts).toEqual([0]);
+		await at(1150);
+		expect(starts).toEqual([0, 1150]);
+		finish();
+		await q.close();
+	});
+
+	it('막힘이 둘이면 둘 다 풀려야 빌드한다. 막힘의 약속이 거절돼도 풀린 것으로 본다', async () => {
+		const { q, starts, finish } = queue();
+		const first = blocker();
+		let fail = (): void => {};
+		const second = new Promise<void>((_resolve, reject) => {
+			fail = () => reject(new Error('막힘을 기다리다 실패했다'));
+		});
+		q.block(first.until);
+		q.block(second);
+		finish();
+		q.changed();
+		await at(1000);
+		first.lift();
+		await at(2000);
+		expect(starts).toEqual([0]);
+		const errors = vi.spyOn(console, 'error').mockImplementation(() => {});
+		fail();
+		await at(2000);
+		expect(starts).toEqual([0, 2000]);
+		expect(errors).toHaveBeenCalled();
+		errors.mockRestore();
+		finish();
+		await q.close();
+	});
+
+	it('닫기는 막힘을 기다리지 않는다. 닫은 뒤에는 막힘이 풀려도 빌드하지 않는다', async () => {
+		const { q, starts, finish } = queue();
+		const block = blocker();
+		q.block(block.until);
+		finish();
+		q.changed();
+		await at(500);
+		let closed = false;
+		void q.close().then(() => {
+			closed = true;
+		});
+		await at(500);
+		expect(closed).toBe(true);
+		block.lift();
+		await at(3000);
+		expect(starts).toEqual([0]);
+	});
+});
