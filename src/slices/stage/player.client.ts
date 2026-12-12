@@ -124,8 +124,9 @@ export function createPlayer(o: PlayerOptions): { close(): void } {
 			const module = readSceneModule(await o.importChunk(load.scene.js.href));
 			if (!live(load)) return;
 			if (module === null) throw new Error('장면 청크가 mount 와 configureMedia 함수를 내보내지 않는다');
-			// 스타일을 걸기 전에 한 번, 스타일을 기다린 뒤 mount 바로 앞에서 한 번 더 본다.
-			// 장면 코드는 기다리는 사이에도 돌 수 있어서 scene.id 를 바꿀 수 있다
+			// scene.id 는 세 번 본다. 장면 코드(앞 장면의 destroy, configureMedia, 기다리는 사이에 도는 코드)가
+			// 그 값을 바꿀 수 있어서다. 스타일을 걸기 전, 스타일을 기다린 뒤 앞 장면을 거두기 전(바뀌었으면 그리던
+			// 장면을 그대로 둔다), 그리고 mount 를 부르기 바로 앞이다
 			sameSceneOrThrow(module, load);
 			const attached = await attachStyles(load);
 			if (attached === null) return;
@@ -138,7 +139,9 @@ export function createPlayer(o: PlayerOptions): { close(): void } {
 			// 같은 장면이어도 앞의 것을 destroy 하고 새 청크로 다시 mount 한다
 			clear();
 			frame = createStageFrame(o.root, o.win, load.input.canvas);
-			const mounted = mountSceneModule(frame.target, module, sceneInputJson(load.input), o.resolver);
+			const mounted = mountSceneModule(frame.target, module, sceneInputJson(load.input), o.resolver, (m) =>
+				sameSceneOrThrow(m, load)
+			);
 			mine = { mounted, frame, links };
 			shown = mine;
 			await mounted.ready;

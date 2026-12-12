@@ -19,9 +19,12 @@ export function mountSceneModule(
 	root: HTMLElement,
 	module: SceneModule,
 	input: SceneInput,
-	resolver: (ref: string) => string
+	resolver: (ref: string) => string,
+	/** mount 를 부르기 바로 앞에서 모듈을 본다. 던지면 mount 하지 않는다 */
+	beforeMount: (module: SceneModule) => void = () => {}
 ): MountedSceneModule {
 	module.configureMedia(resolver);
+	beforeMount(module);
 	return module.mount(root, input);
 }
 

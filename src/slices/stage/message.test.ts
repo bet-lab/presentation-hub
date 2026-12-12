@@ -250,6 +250,60 @@ describe('플레이어', () => {
 		]);
 	});
 
+	it('같은 청크를 다시 불러올 때 앞 장면의 destroy 가 scene.id 를 바꾸면 mount 하지 않고 failed 로 답한다', async () => {
+		const log: string[] = [];
+		const base = fakeScene('a', log);
+		const chunk = {
+			...base,
+			scene: { id: 'a' },
+			mount: (target: HTMLElement, input: FakeInput) => {
+				const mounted = base.mount(target, input);
+				return {
+					update: mounted.update,
+					destroy: () => {
+						mounted.destroy();
+						chunk.scene.id = 'other';
+					}
+				};
+			}
+		};
+		const player = startFake({ [`${ORIGIN}${GEN}/scenes/a.js`]: chunk });
+		player.send(loadMessage(1, 'a', `${GEN}/scenes/a.js`));
+		await settle();
+		player.send(loadMessage(2, 'a', `${GEN}/scenes/a.js`, { css: [`${GEN}/assets/a.css`] }));
+		await settle();
+		expect(log).toEqual(['configureMedia a', 'mount a', 'destroy a', 'configureMedia a']);
+		expect(player.root.textContent).toBe('');
+		expect(stylesheets()).toEqual([]);
+		expect(player.replies).toEqual([
+			{ type: 'mounted', seq: 1, scene: 'a' },
+			{ type: 'failed', seq: 2, scene: 'a', message: '장면 청크의 scene.id(other)가 불러온 장면(a)과 다르다' }
+		]);
+	});
+
+	it('장면의 configureMedia 가 scene.id 를 바꾸면 mount 를 부르지 않고 failed 로 답한다', async () => {
+		const log: string[] = [];
+		const base = fakeScene('a', log);
+		const chunk = {
+			...base,
+			scene: { id: 'a' },
+			configureMedia: () => {
+				base.configureMedia();
+				chunk.scene.id = 'other';
+			}
+		};
+		const player = startFake({ [`${ORIGIN}${GEN}/scenes/a.js`]: chunk });
+		player.send(loadMessage(1, 'a', `${GEN}/scenes/a.js`, { css: [`${GEN}/assets/a.css`] }));
+		await settle();
+		expect(log).toEqual(['configureMedia a']);
+		expect(player.root.textContent).toBe('');
+		expect(player.root.children).toHaveLength(0);
+		expect(stylesheets()).toEqual([]);
+		expect(player.replies).toEqual([
+			{ type: 'failed', seq: 1, scene: 'a', message: '장면 청크의 scene.id(other)가 불러온 장면(a)과 다르다' }
+		]);
+	});
+
 	it('seq 가 작은 load 의 결과가 늦게 와도 화면에 올리지 않는다', async () => {
 		const slow = deferred<unknown>();
 		const player = startFake({
