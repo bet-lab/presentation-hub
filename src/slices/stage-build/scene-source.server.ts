@@ -16,7 +16,7 @@ import {
 	type TrackedRoot
 } from './generation.values.ts';
 
-// 장면·테마 뿌리의 소스를 읽는다. 세대 id 를 계산하고, 장면 파일의 AST 에서 금지한 시계·난수 API 를 찾는다.
+// 장면·테마 뿌리의 소스를 읽는다. 세대 id 를 계산하고, 장면 파일의 AST 에서 금지한 API 를 찾는다.
 // typescript 와 svelte/compiler 는 쓸 때 불러온다. 서버가 이 슬라이스의 공개 면을 불러와도 이 둘을 싣지 않는다.
 
 // ---------- 세대 id ----------
@@ -129,16 +129,18 @@ const CLOCK_MEMBERS = new Map([
 	['Math', new Set(['random'])]
 ]);
 const FORBIDDEN_MODULES = new Set(['svelte/motion']);
-// 파일을 import 해석 밖에서 읽는 것. new URL(…, import.meta.url) 의 자산과 워커의 묶음은 Vite 가 디스크에서 바로 읽어
-// 장면 뿌리 규칙과 세대 id 를 지나지 않는다. 자산은 import 로, 매체는 configureMedia 로 부른다
+// import.meta.url 은 자산을 바로 읽을 수 있고, 워커의 import 는 별도 빌드로 넘어간다.
 const IMPORT_META_URL = 'import.meta.url';
 const WORKER_CLASSES = new Set(['Worker', 'SharedWorker']);
 
-/** 워커를 만드는 import 꼴(?worker, ?sharedworker, ?worker&url). 아니면 null */
-const workerQuery = (spec: string): string | null => {
-	const at = spec.indexOf('?');
+/**
+ * 원문과 glob 확장 뒤의 모듈 id 에서 같은 워커 쿼리를 찾는다. 없으면 null.
+ * Vite 의 workerOrSharedWorkerRE 는 ? 와 & 뒤를 모두 보고, glob 의 객체 쿼리는 worker=true 꼴로도 온다.
+ */
+export const workerQuery = (spec: string): string | null => {
+	const at = spec.search(/[?&]/);
 	if (at === -1) return null;
-	const params = new URLSearchParams(spec.slice(at + 1));
+	const params = new URLSearchParams(spec.slice(at + 1).replace(/[?#]/g, '&'));
 	if (params.has('sharedworker')) return '?sharedworker';
 	if (params.has('worker')) return params.has('url') ? '?worker&url' : '?worker';
 	return null;

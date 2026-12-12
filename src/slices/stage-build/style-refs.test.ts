@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { composesSource, importSource, refCandidates, valueRefs } from './style-refs.server.ts';
+import { composesSource, importRefs, importSource, refCandidates, valueRefs } from './style-refs.server.ts';
 
 describe('CSS 값에서 파일 주소 찾기', () => {
 	it('url() 은 따옴표가 있든 없든, 대소문자와 무관하게 주소 하나다', () => {
@@ -24,12 +24,39 @@ describe('CSS 값에서 파일 주소 찾기', () => {
 		expect(valueRefs("image-set('./a.avif' type('image/avif') 1x, './a.png' 1x)")).toEqual(['./a.avif', './a.png']);
 	});
 
-	it('다른 함수 안의 url() 도 찾고, 이름이 url 로 끝나는 함수와 주석은 주소가 아니다', () => {
+	it('다른 함수 안의 url() 도 찾고, my-url() 은 건너뛴다', () => {
 		expect(valueRefs("linear-gradient(red, blue), url('./a.svg')")).toEqual(['./a.svg']);
 		expect(valueRefs("var(--x, url('./a.svg'))")).toEqual(['./a.svg']);
 		expect(valueRefs("my-url('./a.svg')")).toEqual([]);
-		expect(valueRefs("/* url('./a.svg') */ red")).toEqual([]);
 		expect(valueRefs("'./a.svg'")).toEqual([]);
+	});
+
+	it('Vite 가 url() 을 읽는 모든 ASCII 구분자 뒤와 문자열 안에서 주소를 찾는다', () => {
+		for (const separator of ' !"#$%&\'()*+,./:;<=>?@[\\]`{|}~\t\n') {
+			for (const quote of ['', "'", '"']) {
+				const value = `${separator}url(${quote}./i.svg?inline${quote})`;
+				expect(valueRefs(value), value).toContain('./i.svg?inline');
+			}
+		}
+		expect(valueRefs('"url(./i.png?inline)"')).toContain('./i.png?inline');
+		expect(valueRefs("/* url('./a.svg') */ red")).toContain('./a.svg');
+	});
+
+	it('어떤 접두사든 image-set() 의 모든 선택지를 문자열 안에서도 찾는다', () => {
+		for (const prefix of ['', '-moz-', '-webkit-', 'x', '1+']) {
+			const text = `"${prefix}image-set('./a.png' type('image/png') 1x, ./b.png?inline 2x)"`;
+			expect(valueRefs(text)).toEqual(['./a.png', './b.png?inline']);
+		}
+	});
+
+	it('첫 url() 안에 괄호가 있어도 그 뒤의 image-set 선택지를 놓치지 않는다', () => {
+		const text = `image-set(url('./a(1).png') 1x, './b.png?inline' 2x)`;
+		expect(valueRefs(text)).toEqual(['./a(1).png', './b.png?inline']);
+	});
+
+	it('원문의 @import 에서 주석을 건너뛰고 패키지 이름과 경로를 찾는다', () => {
+		expect(importRefs(`@import /* theme */ 'styled'; @import url("styled/x.css") screen;`))
+			.toEqual(['styled', 'styled/x.css']);
 	});
 
 	it('@import 의 대상은 첫 문자열이나 url() 이다', () => {

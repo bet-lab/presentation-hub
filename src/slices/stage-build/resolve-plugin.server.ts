@@ -1,9 +1,10 @@
-import { readFileSync, realpathSync, statSync } from 'node:fs';
+import { realpathSync, statSync } from 'node:fs';
 import { readFile } from 'node:fs/promises';
-import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
-import type { InlineConfig, Plugin, Rolldown } from 'vite';
+import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
+import type { Environment, InlineConfig, Plugin, Rolldown } from 'vite';
 import {
 	Accepted,
+	CompileFailed,
 	ForbiddenApi,
 	HubInternalImport,
 	HubPlaces,
@@ -13,7 +14,7 @@ import {
 	SceneImporter,
 	type Rejection
 } from './build.model.ts';
-import { ApiName, FsPath, ImportSpec, InvalidPath, PackageName, SceneName, SourcePath } from './generation.values.ts';
+import { ApiName, Detail, FsPath, ImportSpec, InvalidPath, PackageName, SceneName, SourcePath } from './generation.values.ts';
 import {
 	judgeDependencyTarget,
 	judgePackageTarget,
@@ -22,19 +23,22 @@ import {
 	routeDependencyImport,
 	routeImport
 } from './import-rule.decide.ts';
-import { CODE_FILE, scanCodeFile } from './scene-source.server.ts';
-import { composesSource, importSource, refCandidates, valueRefs } from './style-refs.server.ts';
+import { CODE_FILE, scanCodeFile, workerQuery } from './scene-source.server.ts';
+import { composesSource, importRefs, importSource, refCandidates, valueRefs } from './style-refs.server.ts';
 
-// 장면 진입 가상 모듈을 만들고, 장면 쪽 빌드가 읽는 파일을 모두 설계 7.2절의 규칙(import-rule.decide.ts)으로 판정한다.
-// 판정하는 길은 셋이다: 장면 파일과 내용 패키지의 import(resolveId·load), CSS 의 @import·url()·image-set()·composes(PostCSS 플러그인).
-// 판정을 지난 파일의 실제 경로를 모두 적어 두고, 빌드 끝에 묶인 모듈과 세대에 나가는 자산이 모두 그 가운데 하나(또는 허브의 것)인지 본다.
-// 그래서 Vite 가 다른 길로 디스크의 파일을 읽어도 세대에 실리기 전에 거절된다. 판정할 수 없는 것은 받지 않는다.
+// 장면 코드와 CSS 가 부르는 파일의 실제 경로를 설계 7.2절의 규칙으로 판정한다.
+// 빌드 끝에는 장면 모듈과 별도 파일로 나가는 자산의 출처를 다시 본다.
+// 청크나 CSS 안에 들어간 바이트는 이때 출처가 남지 않으므로 묶기 전에 찾아야 한다.
 
 const SCENE_PREFIX = 'ph-scene:';
 const SINGLE_ID = 'ph-single-entry';
 const SCENE_KIT = '@presentation-hub/scene-kit';
 // 장면 파일에 Vite 가 넣는 도움 모듈. 동적 import 를 묶을 때 쓴다
-const VITE_HELPERS = new Set(['\0vite/preload-helper.js', '\0vite/dynamic-import-helper.js']);
+const VITE_HELPERS = new Set([
+	'\0vite/preload-helper.js',
+	'\0vite/dynamic-import-helper.js',
+	'\0rolldown_dynamic_import_helper.js'
+]);
 // 패키지가 Node 내장 모듈을 부르면 Vite 가 빈 대리 모듈로 바꾼다. 디스크의 코드가 아니다
 const BROWSER_EXTERNAL = '__vite-browser-external';
 
@@ -65,7 +69,7 @@ export type SceneGuard = {
 	output: Plugin;
 	/** CSS 가 읽는 파일의 판정 */
 	postcss: PostcssPlugin;
-	/** 판정을 지나지 않은 파일은 데이터 주소로 묶지 않는다. 파일로 나가 output 의 확인에 걸린다 */
+	/** Vite 가 크기 한도를 묻는 경우 판정 전 파일을 별도 파일로 내보내 출처를 확인한다. */
 	inlineLimit: InlineLimit;
 };
 
@@ -135,31 +139,25 @@ const fsPath = (raw: string): FsPath | null => {
 	return parsed instanceof InvalidPath ? null : parsed;
 };
 
-/**
- * CSS 의 맨 이름을 dir/node_modules 에서 푼다. Vite 의 CSS 해석처럼 하위 경로는 그 파일(없으면 .css 를 붙여),
- * 패키지 이름만이면 package.json 의 style 이다. Vite 가 다른 파일을 고르면 그 파일은 판정을 지나지 않았으므로 빌드 끝 확인에 걸린다.
- */
-const resolveBare = (dir: string, text: string): string | null => {
-	const name = text.startsWith('@') ? text.split('/').slice(0, 2).join('/') : (text.split('/')[0] ?? text);
-	const pkgDir = join(dir, 'node_modules', name);
-	const sub = text.slice(name.length).replace(/^\/+/, '');
-	if (sub !== '') return realFile(join(pkgDir, sub)) ?? realFile(`${join(pkgDir, sub)}.css`);
-	try {
-		const pkg: unknown = JSON.parse(readFileSync(join(pkgDir, 'package.json'), 'utf8'));
-		const style = typeof pkg === 'object' && pkg !== null && 'style' in pkg ? pkg.style : null;
-		return typeof style === 'string' ? realFile(join(pkgDir, style)) : null;
-	} catch {
-		return null;
-	}
-};
-
-// 패키지 안의 맨 이름은 Node 처럼 위 폴더의 node_modules 로 올라가며 찾는다
-const resolveBareUp = (dir: string, text: string): string | null => {
-	for (let current = dir; ; current = dirname(current)) {
-		const found = resolveBare(current, text);
-		if (found !== null || dirname(current) === current) return found;
-	}
-};
+/** Vite 8.4.2 dist/node/chunks/node.js 의 createCSSResolvers().css 와 cssPlugin 의 urlResolver 설정. */
+async function styleResolvers(environment: Environment) {
+	const { createIdResolver, isCSSRequest } = await import('vite');
+	const config = environment.getTopLevelConfig();
+	const sheet = createIdResolver(config, {
+		extensions: ['.css'],
+		mainFields: ['style'],
+		conditions: ['style', 'development|production'],
+		tryIndex: false,
+		preferRelative: true,
+		noExternal: [/./]
+	});
+	const asset = createIdResolver(config, { extensions: [], tryIndex: false, preferRelative: true });
+	return {
+		isCSSRequest,
+		sheet: (id: string, file: string) => sheet(environment, id, file),
+		asset: (id: string, file: string) => asset(environment, id, file)
+	};
+}
 
 type Judged = Accepted | HubInternalImport | ImportOutsideSceneRoot;
 type Refused = HubInternalImport | ImportOutsideSceneRoot;
@@ -183,6 +181,7 @@ type ModuleInfoLike = { importers: readonly string[]; dynamicImporters: readonly
 /** CSS 파일 하나의 주인. 장면 파일이면 그 뿌리의 규칙, 내용 패키지의 파일이면 그 설치의 규칙을 따른다 */
 type StyleFrom = { kind: 'scene'; importer: SceneImporter } | { kind: 'package'; importer: PackageImporter };
 
+/** 빌드마다 별도 판정 기록을 공유하는 Vite·PostCSS 플러그인을 만든다. 거절은 o.rejected 에 남긴다. */
 export function sceneGuard(o: SceneGuardOptions): SceneGuard {
 	const place = (raw: string): FsPath => {
 		const parsed = fsPath(raw);
@@ -288,66 +287,111 @@ export function sceneGuard(o: SceneGuardOptions): SceneGuard {
 		return root === null ? null : { kind: 'package', importer: new PackageImporter(scene, root.install) };
 	};
 
+	let css: Awaited<ReturnType<typeof styleResolvers>>;
+
+	/** CSS 처리 중의 거절을 빌더에 남기고 Vite 에 해당 빌드의 중단을 알린다. */
+	const failStyle = (rejection: Refused | CompileFailed): never => {
+		o.rejected.push(rejection);
+		throw new Error(rejection instanceof CompileFailed ? rejection.detail.text : rejectionText(rejection));
+	};
+
 	/**
-	 * CSS 가 적은 주소 하나(@import, url(), image-set(), composes). JS 의 import 와 같은 판정을 지난다.
-	 * 상대 경로로 있는 파일이면 상대 경로의 규칙, 없으면 Vite 처럼 맨 이름으로 다시 풀어 맨 이름의 규칙이다.
-	 * data: 와 문서 안 조각(#…)은 파일이 아니다. 바깥 주소와 / 로 시작하는 주소는 장면 뿌리 밖이다.
+	 * CSS 파일에서 찾은 모든 실제 경로를 JS 와 같은 규칙으로 판정한다.
+	 * 상대 파일을 우선하되 맨 이름이면 선언과 실제 설치 위치를 모두 확인한다.
 	 */
-	const judgeStyleRef = (ref: string, cssFile: string, from: StyleFrom): { judged: Judged; files: string[] } => {
+	const checkStyleRef = async (
+		ref: string,
+		cssFile: string,
+		from: StyleFrom,
+		usage: 'sheet' | 'asset'
+	): Promise<string[]> => {
 		const scene = from.importer.scene;
 		const spec = ImportSpec.of(ref);
-		const outside = { judged: new ImportOutsideSceneRoot(scene, spec), files: [] };
-		if (ref === '' || ref.startsWith('data:') || ref.startsWith('#')) return { judged: new Accepted(), files: [] };
-		if (/^[a-zA-Z][\w+.-]*:/.test(ref) || ref.startsWith('/') || ref.startsWith('\\')) return outside;
+		const outside = new ImportOutsideSceneRoot(scene, spec);
+		if (ref === '' || ref.startsWith('data:') || ref.startsWith('#')) return [];
+		if (/^[a-zA-Z][\w+.-]*:/.test(ref) || ref.startsWith('/') || ref.startsWith('\\')) return failStyle(outside);
 		const candidates = refCandidates(ref);
-		const reals = [...new Set(candidates.map((c) => realOrNull(resolve(dirname(cssFile), c))).filter((r) => r !== null))];
-		const judgeAt = (real: string, judge: (target: FsPath) => Judged): Judged => {
-			const target = fsPath(real);
-			return target === null ? outside.judged : judge(target);
-		};
-		if (reals.length > 0) {
-			for (const real of reals) {
-				const result = judgeAt(real, (target) =>
-					from.kind === 'scene'
-						? judgeTarget(target, spec, from.importer, hub)
-						: judgeDependencyTarget(target, spec, from.importer, hub)
-				);
-				if (refused(result)) return { judged: result, files: [] };
+		const files = new Set<string>();
+		for (const candidate of candidates) {
+			const path = resolve(dirname(cssFile), candidate);
+			const local = realFile(path) ?? (usage === 'sheet' ? realFile(`${path}.css`) : null);
+			const bare = ImportSpec.of(candidate);
+			const byName = local === null && bare.isBare();
+			if (byName && from.kind === 'scene') {
+				const route = routeImport(bare, from.importer, hub);
+				if (refused(route)) return failStyle(route);
 			}
-			return { judged: new Accepted(), files: reals };
+			// Vite 와 같은 파일에서 출발해야 가까운 node_modules 나 exports 가 고른 실제 도착지도 검사한다.
+			const resolved = await css[usage](candidate, cssFile).catch(() => undefined);
+			const actual = resolved === undefined ? null : realFile(fileOf(resolved));
+			if (actual === null && byName) {
+				return failStyle(new CompileFailed(Detail.of(`패키지 ${candidate}의 CSS 내보내기 경로를 해석할 수 없다.`)));
+			}
+			for (const real of new Set([local, actual])) {
+				if (real === null) continue;
+				const target = fsPath(real);
+				if (target === null) return failStyle(outside);
+				const result = from.kind === 'package'
+					? judgeDependencyTarget(target, bare, from.importer, hub)
+					: byName
+						? judgePackageTarget(target, bare, from.importer, hub)
+						: judgeTarget(target, spec, from.importer, hub);
+				if (refused(result)) return failStyle(result);
+				files.add(real);
+			}
 		}
-		const bareText = candidates[0] ?? ref;
-		const bare = ImportSpec.of(bareText);
-		if (!bare.isBare()) return outside;
-		let real: string | null;
-		if (from.kind === 'scene') {
-			const route = routeImport(bare, from.importer, hub);
-			if (refused(route)) return { judged: route, files: [] };
-			if (!(route instanceof ResolveFrom)) return outside;
-			real = resolveBare(route.dir.text, bareText);
-		} else {
-			const route = routeDependencyImport(bare, hub);
-			real = route instanceof ResolveFrom ? resolveBare(route.dir.text, bareText) : resolveBareUp(dirname(cssFile), bareText);
+		if (files.size === 0) return failStyle(outside);
+		for (const file of files) judged.add(file);
+		return [...files];
+	};
+
+	/**
+	 * postcss-import 가 먼저 실패하면 OnceExit 까지 오지 않는다. 원문의 @import 는 그 전에 재귀적으로
+	 * 해석해 선언한 패키지의 CSS 내보내기 오류와 장면 경계 위반을 구분한다.
+	 */
+	const checkImports = async (file: string, text: string, from: StyleFrom, seen: Set<string>): Promise<void> => {
+		for (const ref of importRefs(text)) {
+			for (const target of await checkStyleRef(ref, file, from, 'sheet')) {
+				if (seen.has(target)) continue;
+				seen.add(target);
+				const next = styleFrom(target, from.importer.scene);
+				if (next !== null) await checkImports(target, await readFile(target, 'utf8'), next, seen);
+			}
 		}
-		if (real === null) return outside;
-		const found = real;
-		const result = judgeAt(found, (target) =>
-			from.kind === 'scene'
-				? judgePackageTarget(target, bare, from.importer, hub)
-				: judgeDependencyTarget(target, bare, from.importer, hub)
-		);
-		return refused(result) ? { judged: result, files: [] } : { judged: result, files: [found] };
 	};
 
 	const vite: Plugin = {
 		name: 'presentation-hub:stage-build',
 		enforce: 'pre',
 
-		buildStart() {
+		async buildStart() {
 			moduleInfo = (id) => this.getModuleInfo(id);
+			css = await styleResolvers(this.environment);
+		},
+
+		async transform(code, id) {
+			if (!css.isCSSRequest(id) || !/@import/i.test(code)) return;
+			const file = fileOf(id);
+			const from = styleFrom(file, sceneOfModule(id));
+			if (from !== null) await checkImports(file, code, from, new Set([file]));
 		},
 
 		async resolveId(id, importer, options) {
+			const reject = (rejection: Refused | ForbiddenApi): never => {
+				o.rejected.push(rejection);
+				return this.error(rejectionText(rejection));
+			};
+			// glob 과 동적 import 가 만든 쿼리도 본다. 패키지·가상 모듈 등 호출자에 따른 분기보다 먼저 거절한다.
+			const worker = workerQuery(id);
+			if (worker !== null) {
+				const source = importer ?? id;
+				const file = fileOf(source);
+				const from = sceneFileOf(file)?.importer;
+				const scene = from?.scene ?? sceneOfModule(source);
+				const base = from?.sceneRoot.text ?? installRootOf(file)?.installDir;
+				const shown = base === undefined ? basename(file) : relative(base, file);
+				return reject(new ForbiddenApi(scene, SourcePath.of(shown), ApiName.of(worker)));
+			}
 			if (id.startsWith(SCENE_PREFIX) && byId.has(id.slice(SCENE_PREFIX.length))) return `\0${id}`;
 			if (id === SINGLE_ID && o.single !== undefined) return `\0${id}`;
 			if (importer === undefined) return null;
@@ -358,10 +402,6 @@ export function sceneGuard(o: SceneGuardOptions): SceneGuard {
 			if (importer.startsWith('\0')) return null;
 
 			const spec = ImportSpec.of(id);
-			const reject = (rejection: Refused): never => {
-				o.rejected.push(rejection);
-				return this.error(rejectionText(rejection));
-			};
 			// 풀린 것의 실제 경로. 묶이지 않는 것(바깥 모듈), 가상 모듈, 실제 파일이 없는 것은 null 이다
 			const targetOf = (resolvedId: string, external: unknown): FsPath | null => {
 				const real = external === false && !resolvedId.startsWith('\0') ? realOrNull(fileOf(resolvedId)) : null;
@@ -494,8 +534,7 @@ export function sceneGuard(o: SceneGuardOptions): SceneGuard {
 		return SceneName.of('');
 	};
 
-	// 보증: 세대에 나가는 자산은 모두 판정을 지난 파일에서 왔다. Vite 가 어떤 길로 디스크를 읽었든
-	// (new URL(…, import.meta.url), 워커 묶음, 앞으로 생길 길) 판정 밖의 파일이면 세대를 쓰지 않는다
+	// 별도 파일로 나가는 자산의 출처를 확인한다. 청크나 CSS 안에 이미 들어간 데이터는 여기서 볼 수 없다.
 	const output: Plugin = {
 		name: 'presentation-hub:stage-output',
 		enforce: 'post',
@@ -539,60 +578,59 @@ export function sceneGuard(o: SceneGuardOptions): SceneGuard {
 	// Vite 가 실제로 끌어넣은 파일과 남은 @import 가 그 판정과 맞는지 본다
 	const postcss: PostcssPlugin = {
 		postcssPlugin: 'presentation-hub:scene-style',
-		OnceExit(root, helpers) {
+		async OnceExit(root, helpers) {
 			const origin = helpers.result.opts.from;
 			if (origin === undefined) return;
 			const originFile = fileOf(origin);
 			const start = styleFrom(originFile, sceneOfModule(origin));
 			if (start === null) return;
 			const scene = start.importer.scene;
-			const fail = (rejection: Refused): never => {
-				o.rejected.push(rejection);
-				throw new Error(rejectionText(rejection));
-			};
 			// 이 스타일시트에 글이 들어간 CSS 파일(실제 경로)
 			const sheetFiles = new Set<string>();
 			const originReal = realOrNull(originFile);
 			if (originReal !== null) sheetFiles.add(originReal);
 
-			const audit = (cssFile: string, text: string, from: StyleFrom): void => {
+			// Vite 의 URL 변환 플러그인이 바로 다음에 읽을 선언이다. 모듈 처리로 원문과 달라진 값도 포함한다.
+			const finalRefs = new Map<string, Set<string>>();
+			root.walkDecls((decl) => {
+				const file = fileOf(decl.source?.input.file ?? origin);
+				const refs = finalRefs.get(file) ?? new Set<string>();
+				for (const ref of valueRefs(decl.value)) refs.add(ref);
+				finalRefs.set(file, refs);
+			});
+
+			/** CSS 원문과 PostCSS 가 정리한 값 양쪽을 본다. 각 참조는 그 글을 적은 파일 기준으로 푼다. */
+			const audit = async (cssFile: string, text: string, from: StyleFrom): Promise<void> => {
 				const sheet = helpers.parse(text, { from: cssFile });
-				const judgeRef = (ref: string): string[] => {
-					const { judged: result, files } = judgeStyleRef(ref, cssFile, from);
-					if (refused(result)) return fail(result);
-					for (const file of files) judged.add(file);
-					return files;
-				};
-				// 끌어넣는 CSS 는 그 글도 같은 판정을 지난다
-				const follow = (ref: string): void => {
-					for (const file of judgeRef(ref)) {
+				const assets = new Set([...valueRefs(text), ...(finalRefs.get(cssFile) ?? [])]);
+				const imports = new Set<string>();
+				sheet.walkAtRules(/^import$/i, (rule) => {
+					const source = importSource(rule.params);
+					if (source === null) return failStyle(new ImportOutsideSceneRoot(scene, ImportSpec.of(rule.params)));
+					imports.add(source);
+				});
+				sheet.walkDecls(/^compose(?:s|-with)$/i, (decl) => {
+					const source = composesSource(decl.value);
+					if (source !== null) imports.add(source);
+				});
+				for (const ref of assets) await checkStyleRef(ref, cssFile, from, 'asset');
+				for (const ref of imports) {
+					for (const file of await checkStyleRef(ref, cssFile, from, 'sheet')) {
 						if (sheetFiles.has(file)) continue;
 						sheetFiles.add(file);
 						const next = styleFrom(file, scene);
-						if (next !== null) audit(file, readFileSync(file, 'utf8'), next);
+						if (next !== null) await audit(file, await readFile(file, 'utf8'), next);
 					}
-				};
-				sheet.walkAtRules(/^import$/i, (rule) => {
-					const source = importSource(rule.params);
-					if (source === null) return fail(new ImportOutsideSceneRoot(scene, ImportSpec.of(rule.params)));
-					follow(source);
-				});
-				sheet.walkDecls((decl) => {
-					if (/^compose(?:s|-with)$/i.test(decl.prop)) {
-						const source = composesSource(decl.value);
-						if (source !== null) follow(source);
-					}
-					for (const ref of valueRefs(decl.value)) judgeRef(ref);
-				});
+				}
 			};
-			audit(fileOf(root.source?.input.file ?? origin), root.source?.input.css ?? '', start);
+			await audit(fileOf(root.source?.input.file ?? origin), root.source?.input.css ?? '', start);
 
 			// Vite 가 끌어넣은 파일은 모두 위에서 판정한 것이어야 한다
 			const traced = (file: string): void => {
 				const real = realOrNull(fileOf(file));
 				if (real !== null && sheetFiles.has(real)) return;
 				const result = real === null ? new ImportOutsideSceneRoot(scene, ImportSpec.of(file)) : judgeUntraced(real, file, scene);
-				if (refused(result)) fail(result);
+				if (refused(result)) failStyle(result);
 			};
 			for (const message of helpers.result.messages) {
 				const file: unknown = message['file'];
@@ -603,11 +641,11 @@ export function sceneGuard(o: SceneGuardOptions): SceneGuard {
 				if (file !== undefined) traced(file);
 			});
 			// 끌어넣지 않고 남은 @import 는 실행 중에 바깥 스타일시트를 부른다(설계 10.1절)
-			root.walkAtRules(/^import$/i, (rule) => fail(new ImportOutsideSceneRoot(scene, ImportSpec.of(rule.params))));
+			root.walkAtRules(/^import$/i, (rule) => failStyle(new ImportOutsideSceneRoot(scene, ImportSpec.of(rule.params))));
 		}
 	};
 
-	// 판정을 지난 파일과 허브의 것만 데이터 주소로 묶는다. 나머지는 파일로 나가 output 의 확인에 걸린다
+	// Vite 가 한도를 묻는 자산만 이 설정을 거친다. ?inline 은 한도를 건너뛰므로 앞에서 별도로 판정한다.
 	const inlineLimit: InlineLimit = (file) => {
 		const real = realOrNull(file);
 		return real !== null && !refused(judgeUntraced(real, file, SceneName.of(''))) ? undefined : false;

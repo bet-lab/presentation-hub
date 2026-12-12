@@ -75,6 +75,7 @@ export function readBuildJson(data: unknown): BuildJson | null {
 
 // ---------- 거절을 JSON 으로 ----------
 
+/** 빌드 거절을 규칙과 장면 이름, 작성자가 고칠 수 있는 안내로 바꾼다. */
 const errorJson = (rejection: Rejection): BuildErrorJson => {
 	if (rejection instanceof ImportOutsideSceneRoot) {
 		return {
@@ -91,10 +92,14 @@ const errorJson = (rejection: Rejection): BuildErrorJson => {
 		};
 	}
 	if (rejection instanceof ForbiddenApi) {
+		const api = rejection.api.text;
+		const fileApi = api === 'import.meta.url' || api === 'new Worker' || api === 'new SharedWorker' || api.startsWith('?');
 		return {
 			rule: 'forbidden-api',
 			scene: rejection.scene.text,
-			message: `장면이 쓰지 않는 시계·난수 API 를 쓴다(${rejection.file.text}): ${rejection.api.text}. 시각은 time 과 progress 로, 난수는 seed 로, 한 프레임 기다리기는 nextFrame() 으로 한다`
+			message: fileApi
+				? `${rejection.file.text}에서 ${api} 사용을 금지한다. 자산은 import로 불러오고 매체는 configureMedia로 받는다.`
+				: `장면이 쓰지 않는 시계·난수 API 를 쓴다(${rejection.file.text}): ${api}. 시각은 time 과 progress 로, 난수는 seed 로, 한 프레임 기다리기는 nextFrame() 으로 한다`
 		};
 	}
 	if (rejection instanceof ContentDeclaresHubPackage) {

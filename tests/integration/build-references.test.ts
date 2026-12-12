@@ -56,9 +56,14 @@ const addSneaky = async (root: string, rel: string, text: string): Promise<void>
 	await put(root, `node_modules/sneaky/${rel}`, text);
 };
 
-// 내용 뿌리의 packages/ 아래 패키지를 file: 의존성으로 적고 잠금 파일을 고친다
-const addDeclaredPackage = async (root: string, name: string, files: Record<string, string>): Promise<void> => {
-	await put(root, `packages/${name}/package.json`, `{"name":"${name}","version":"1.0.0"}\n`);
+/** 지정한 파일과 내보내기 규칙을 가진 file: 의존성을 선언하고 잠금 파일을 고친다. */
+const addDeclaredPackage = async (
+	root: string,
+	name: string,
+	files: Record<string, string>,
+	fields: Record<string, unknown> = {}
+): Promise<void> => {
+	await put(root, `packages/${name}/package.json`, JSON.stringify({ name, version: '1.0.0', ...fields }));
 	for (const [rel, text] of Object.entries(files)) await put(root, `packages/${name}/${rel}`, text);
 	const path = join(root, 'package.json');
 	const pkg = JSON.parse(await readFile(path, 'utf8'));
@@ -73,11 +78,85 @@ type Case = {
 	setup: (root: string) => Promise<void>;
 	/** 한 번 빌드해 설치 표식을 남긴 뒤 고친다. 다음 빌드가 설치를 건너뛰어 손으로 넣은 패키지가 남는다 */
 	afterFirstBuild?: true;
+	/** 도우미가 아니라 실제 후보를 거절했는지 확인한다. */
+	rejectedFile?: string;
 };
 
 const MARK = 'MARK-reference-body';
 
+/** 런타임에 정한 이름으로 불러도 묶을 때는 모든 후보 파일을 검사해야 한다. */
+const importPart = (dir: string): string =>
+	mountWith(`const n = target.dataset.part;\n\tvoid import(\`${dir}/\${n}.ts\`).then(m => { target.textContent = m.mark; });`);
+
+const GLOB = "const g = import.meta.glob('./w.ts', { query: '?worker&inline', import: 'default', eager: true });";
+
 const REJECTED: Case[] = [
+	...['./.lib', '../../outside'].flatMap((dir) =>
+		[
+			['main.css', `background: -moz-image-set(${dir}/i.png?inline 1x)`],
+			['<style>', `background: -moz-image-set('${dir}/i.png?inline' 1x)`],
+			['main.css', `background: 1+url('${dir}/i.svg?inline')`],
+			['main.css', `background: x/url('${dir}/i.svg?inline')`],
+			['main.css', `content: "url(${dir}/i.png?inline)"`]
+		].map(([where, value]) => ({
+			name: `${where} 의 ${value}`,
+			rule: 'import-outside-scene-root',
+			setup: async (root: string) => {
+				await put(root, S(`${dir}/i.png`), bin(MARK));
+				await put(root, S(`${dir}/i.svg`), svg(MARK));
+				const rule = `.p { ${value}; }`;
+				if (where === 'main.css') await withMainCss(root, rule);
+				else await addStyled(root, rule);
+			}
+		}))
+	),
+	...['./.lib/t.ts', '../../outside.ts'].flatMap((ref) =>
+		[
+			['<script> glob', GLOB],
+			['mount.ts glob', GLOB],
+			['<script> import', 'const g = () => import(`./w.ts?worker&inline`);']
+		].map(([where = '', script = '']) => ({
+			name: `${where} 으로 끼워 넣은 워커가 ${ref} 를 부름`,
+			rule: 'forbidden-api',
+			setup: async (root: string) => {
+				await put(root, S(ref), `export const t = () => '${MARK}';`);
+				await put(root, S('w.ts'), `import { t } from '${ref}';\nself.postMessage(t());`);
+				if (where === 'mount.ts glob') {
+					await addModuleScene(root, `${script}\n${mountWith('target.textContent = String(Object.keys(g).length);')}`);
+				} else {
+					await addScene(root, script, '<p>{Object.keys(g).length}</p>');
+				}
+			}
+		}))
+	),
+	...["'?url&sharedworker'", "'?inline&worker'", '{ worker: true, inline: true }'].map((query) => ({
+		name: `glob 의 쿼리 ${query}`,
+		rule: 'forbidden-api',
+		setup: async (root: string) => {
+			await put(root, S('w.ts'), `self.postMessage('${MARK}');`);
+			await addScene(root, GLOB.replace("'?worker&inline'", query), '<p>{Object.keys(g).length}</p>');
+		}
+	})),
+	...['./.lib', '../../outside'].map((dir) => ({
+		name: `변수가 있는 동적 import 가 ${dir} 의 파일을 부름`,
+		rejectedFile: 'a.ts',
+		rule: 'import-outside-scene-root',
+		setup: async (root: string) => {
+			await put(root, S(`${dir}/a.ts`), `export const mark = '${MARK}';`);
+			await addModuleScene(root, importPart(dir));
+		}
+	})),
+	{
+		name: '내용 패키지에서 워커 쿼리를 import함',
+		rule: 'forbidden-api',
+		setup: async (root) => {
+			await addDeclaredPackage(root, 'workers', {
+				'index.js': "export { default } from './w.js?worker&inline';",
+				'w.js': `self.postMessage('${MARK}');`
+			});
+			await addScene(root, "import W from 'workers/index.js';", '<p>{typeof W}</p>');
+		}
+	},
 	// import.meta.url 로 부르는 자산은 import 해석을 지나지 않는다
 	...[
 		['./.lib/i.svg', S('.lib/i.svg')],
@@ -297,12 +376,90 @@ describe('장면이 파일을 부르는 모든 길', () => {
 		if (result.ok) return;
 		expect(new Set(result.errors.map((e) => e.rule)), JSON.stringify(result.errors)).toEqual(new Set([rule]));
 		expect(result.errors.map((e) => e.scene)).toContain(BAD);
+		if (rule === 'forbidden-api') {
+			for (const { message } of result.errors) {
+				expect(message).toMatch(/자산.*import.*configureMedia/);
+				expect(message).not.toMatch(/시계|난수|nextFrame/);
+			}
+		}
+		if (c.rejectedFile !== undefined) expect(result.errors.map((e) => e.message).join('\n')).toContain(c.rejectedFile);
 		// 세대 폴더도 임시 폴더도 남지 않는다
 		const gens = join(cacheDir, 'generations');
 		expect(existsSync(gens) ? await readdir(gens) : []).toEqual([]);
 	});
 
+	it('패키지의 new Worker 가 따로 시작한 빌드도 멈추고 세대를 쓰지 않는다', async () => {
+		const root = await content();
+		await addDeclaredPackage(root, 'workers', {
+			'index.js': "export default () => new Worker(new URL('./w.js', import.meta.url));",
+			'w.js': `self.postMessage('${MARK}');`
+		});
+		await addScene(root, "import make from 'workers/index.js';", '<p>{typeof make}</p>');
+		const { result, cacheDir } = await build(root);
+		expect(result.ok).toBe(false);
+		if (result.ok) return;
+		expect(result.errors[0]?.message).toMatch(/워커.*configureMedia/);
+		const gens = join(cacheDir, 'generations');
+		expect(existsSync(gens) ? await readdir(gens) : []).toEqual([]);
+	});
+
+	it.each([
+		['styled/x.css', { exports: { './x.css': './dist/real.css' } }, 'dist/real.css'],
+		['styled', { exports: { '.': { style: './dist/s.css', default: './index.js' } } }, 'dist/s.css'],
+		['styled/css', { exports: { './css': './swiper.css' } }, 'swiper.css'],
+		['styled', { style: 's.css' }, 's.css']
+	] as const)('@import %s 가 패키지의 %j 를 따라 %s 를 묶는다', async (ref, fields, file) => {
+		const root = await content();
+		await addDeclaredPackage(root, 'styled', { [file]: css(MARK), 'index.js': 'export {};' }, fields);
+		await withMainCss(root, `@import '${ref}';`);
+		const { result } = await build(root);
+		if (!result.ok) throw new Error(JSON.stringify(result.errors));
+		expect(await filesWith(result.dir, MARK)).not.toEqual([]);
+	});
+
+	it('선언한 패키지의 CSS 를 찾지 못하면 패키지와 CSS 내보내기 오류를 알린다', async () => {
+		const root = await content();
+		await addDeclaredPackage(root, 'styled', { 'index.js': 'export {};' }, { exports: { '.': './index.js' } });
+		await withMainCss(root, "@import 'styled/missing.css';");
+		const { result } = await build(root);
+		expect(result.ok).toBe(false);
+		if (result.ok) return;
+		const message = result.errors.map((e) => e.message).join('\n');
+		expect(message).toMatch(/styled.*CSS.*(내보내기|export)/);
+		expect(message).not.toContain('장면 뿌리 밖');
+	});
+
+	it('장면에서 import 한 그림과 CSS 에 끼워 넣은 그림을 각각 고치면 세대 키가 바뀐다', async () => {
+		const root = await content();
+		await put(root, S('img/x.svg'), svg('first-image'));
+		await put(root, S('img/ok.svg'), svg('first-background'));
+		await addScene(root, "import u from './img/x.svg';", `<img src={u} alt="" />
+<style>img { background: url('./img/ok.svg?inline'); }</style>`);
+		const first = await build(root);
+		if (!first.result.ok) throw new Error(JSON.stringify(first.result.errors));
+		const req = { hubRoot: HUB, contentRoot: root, cacheDir: first.cacheDir };
+		let previous = first.result.manifest.id;
+		for (const name of ['x', 'ok']) {
+			const marker = `new-image-${name}`;
+			await put(root, S(`img/${name}.svg`), svg(marker));
+			const next = await buildGeneration(req, scanScenes, quietLog);
+			if (!next.ok) throw new Error(JSON.stringify(next.errors));
+			expect(next.manifest.id).not.toBe(previous);
+			expect(await filesWith(next.dir, marker)).not.toEqual([]);
+			previous = next.manifest.id;
+		}
+	});
+
 	const LEGIT: [string, (root: string) => Promise<string[]>][] = [
+		[
+			'변수가 있는 동적 import 의 장면 파일 두 개',
+			async (root) => {
+				await put(root, S('parts/a.ts'), `export const mark = '${MARK}-a';`);
+				await put(root, S('parts/b.ts'), `export const mark = '${MARK}-b';`);
+				await addModuleScene(root, importPart('./parts'));
+				return [`${MARK}-a`, `${MARK}-b`];
+			}
+		],
 		[
 			"image-set('./img/a.png' type('image/png') 1x)",
 			async (root) => {

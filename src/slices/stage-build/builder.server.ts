@@ -278,7 +278,15 @@ async function viteConfig(ctx: ViteContext, rejected: Rejection[]): Promise<Inli
 		clearScreen: false,
 		// 허브나 내용 폴더의 PostCSS 설정 파일은 읽지 않는다. CSS 가 읽는 파일을 판정하는 플러그인 하나만 건다
 		css: { postcss: { plugins: [guard.postcss] } },
-		// 판정을 지나지 않은 파일을 데이터 주소로 숨겨 묶지 않는다
+		// 패키지의 new Worker 등으로 별도 빌드에 도달해도 장면 판정 없이 워커를 묶지 않는다.
+		worker: {
+			plugins() {
+				const message = '워커는 별도 빌드로 묶여 쓸 수 없다. 자산은 import로 불러오고 매체는 configureMedia로 받는다.';
+				rejected.push(new CompileFailed(Detail.of(message)));
+				throw new Error(message);
+			}
+		},
+		// Vite 가 크기 한도를 묻는 자산은 판정을 거쳐야 데이터 주소로 묶는다.
 		build: { assetsInlineLimit: guard.inlineLimit },
 		plugins: [
 			guard.vite,
