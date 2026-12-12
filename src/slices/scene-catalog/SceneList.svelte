@@ -1,5 +1,5 @@
 <script lang="ts">
-	import { onMount } from 'svelte';
+	import { onMount, tick } from 'svelte';
 	import { invalidateAll } from '$app/navigation';
 	import {
 		buildErrors,
@@ -9,6 +9,7 @@
 		type SceneScreenJson,
 		type ScreenBuildJson
 	} from './catalog.wire.ts';
+	import { createGenerationSync } from './generation-sync.client.ts';
 
 	// 장면 목록과 플레이어. 서버의 build 알림(SSE)을 받아 새 세대면 목록을 다시 읽고 load 를 다시 보낸다.
 	// 실패면 거절을 보이고 화면은 그대로 둔다. 플레이어 문서는 처음 연 것을 계속 쓴다.
@@ -70,12 +71,20 @@
 		};
 		addEventListener('message', onMessage);
 
+		// 다시 읽는 동안 세대가 또 바뀌면, 다 읽은 뒤 마지막으로 알린 세대에 맞춰 다시 읽는다
+		const sync = createGenerationSync({
+			rendered: () => stage.generation?.id ?? null,
+			refresh: async () => {
+				await invalidateAll();
+				await tick();
+			}
+		});
 		const events = new EventSource('/events');
 		events.addEventListener('build', (event: MessageEvent<string>) => {
 			const build = readBuildEvent(event.data);
 			if (build === null) return;
 			live = build;
-			if (build.ok && build.generation !== stage.generation?.id) void invalidateAll();
+			if (build.ok) sync.built(build.generation);
 		});
 
 		return () => {
