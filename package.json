@@ -15,7 +15,8 @@
 		"test:e2e": "playwright test"
 	},
 	"dependencies": {
-		"@presentation-hub/scene-kit": "workspace:*"
+		"@presentation-hub/scene-kit": "workspace:*",
+		"valibot": "^1.6.0"
 	},
 	"devDependencies": {
 		"@eslint/js": "^10.0.1",

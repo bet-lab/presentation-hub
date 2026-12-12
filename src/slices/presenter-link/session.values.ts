@@ -1,0 +1,140 @@
+// 발표 화면과 발표자 보기가 주고받는 값의 최소 단위. 원시값은 parse 로만 들어오고, 생성자는 닫혀 있다.
+
+// 거절한 값. 예상된 실패이므로 던지지 않고 돌려준다.
+export class InvalidToken {
+	declare private readonly nominal: void;
+}
+
+export class InvalidId {
+	declare private readonly nominal: void;
+}
+
+export class InvalidNumber {
+	declare private readonly nominal: void;
+}
+
+// file:// 은 보안 문맥이 아닐 수 있어 randomUUID 를 쓰지 않는다. getRandomValues 는 어디서나 된다.
+const randomHex = (bytes: number): string => {
+	const buf = new Uint8Array(bytes);
+	crypto.getRandomValues(buf);
+	return Array.from(buf, (b) => b.toString(16).padStart(2, '0')).join('');
+};
+
+const TOKEN = /^[0-9a-f]{32}$/;
+
+/** 발표 한 번을 가리키는 토큰. 주소 해시에 실려 새로고침과 두 번째 창에서도 같은 세션을 잇는다. */
+export class SessionToken {
+	declare private readonly nominal: void;
+	private constructor(readonly value: string) {}
+
+	static random(): SessionToken {
+		return new SessionToken(randomHex(16));
+	}
+
+	static parse(raw: string): SessionToken | InvalidToken {
+		return TOKEN.test(raw) ? new SessionToken(raw) : new InvalidToken();
+	}
+
+	equals(other: SessionToken): boolean {
+		return this.value === other.value;
+	}
+}
+
+// 재시작 번호와 창 id 는 길이만 본다. 만든 쪽이 randomHex 라서 모양은 정해져 있다.
+const idLength = (raw: string): boolean => raw.length >= 1 && raw.length <= 64;
+
+/** 발표 화면이 문서를 불러올 때마다 새로 발급하는 번호 */
+export class RestartId {
+	declare private readonly nominal: void;
+	private constructor(readonly value: string) {}
+
+	static random(): RestartId {
+		return new RestartId(randomHex(16));
+	}
+
+	static parse(raw: string): RestartId | InvalidId {
+		return idLength(raw) ? new RestartId(raw) : new InvalidId();
+	}
+
+	equals(other: RestartId): boolean {
+		return this.value === other.value;
+	}
+}
+
+/** 명령을 보낸 발표자 보기 창의 id */
+export class WindowId {
+	declare private readonly nominal: void;
+	private constructor(readonly value: string) {}
+
+	static random(): WindowId {
+		return new WindowId(randomHex(16));
+	}
+
+	static parse(raw: string): WindowId | InvalidId {
+		return idLength(raw) ? new WindowId(raw) : new InvalidId();
+	}
+
+	equals(other: WindowId): boolean {
+		return this.value === other.value;
+	}
+}
+
+const wholeNumber = (n: number): boolean => Number.isSafeInteger(n) && n >= 0;
+
+/** 창마다 1 부터 늘어나는 명령 일련번호 */
+export class CommandSeq {
+	declare private readonly nominal: void;
+	private constructor(readonly value: number) {}
+
+	static parse(raw: number): CommandSeq | InvalidNumber {
+		return wholeNumber(raw) ? new CommandSeq(raw) : new InvalidNumber();
+	}
+
+	equals(other: CommandSeq): boolean {
+		return this.value === other.value;
+	}
+}
+
+/** 멈춤점의 자리와 전체 개수 */
+export class StopIndex {
+	declare private readonly nominal: void;
+	private constructor(readonly value: number) {}
+
+	static parse(raw: number): StopIndex | InvalidNumber {
+		return wholeNumber(raw) ? new StopIndex(raw) : new InvalidNumber();
+	}
+}
+
+/** 발표 화면이 상태를 낼 때마다 늘리는 판 번호 */
+export class Revision {
+	declare private readonly nominal: void;
+	private constructor(readonly value: number) {}
+
+	static parse(raw: number): Revision | InvalidNumber {
+		return wholeNumber(raw) ? new Revision(raw) : new InvalidNumber();
+	}
+
+	isAfter(other: Revision): boolean {
+		return this.value > other.value;
+	}
+}
+
+/** 기준 시각(초) */
+export class SceneTime {
+	declare private readonly nominal: void;
+	private constructor(readonly value: number) {}
+
+	static parse(raw: number): SceneTime | InvalidNumber {
+		return Number.isFinite(raw) ? new SceneTime(raw) : new InvalidNumber();
+	}
+}
+
+/** 발표 화면이 잰 경과 시간(ms) */
+export class Elapsed {
+	declare private readonly nominal: void;
+	private constructor(readonly value: number) {}
+
+	static parse(raw: number): Elapsed | InvalidNumber {
+		return Number.isFinite(raw) && raw >= 0 ? new Elapsed(raw) : new InvalidNumber();
+	}
+}

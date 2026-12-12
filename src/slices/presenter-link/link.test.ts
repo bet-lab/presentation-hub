@@ -1,0 +1,161 @@
+import { describe, expect, it } from 'vitest';
+import { Command, GoTo, Next, Prev, ResetClock } from './command.model.ts';
+import { parseHash, parseMessage, presenterHash, serializeMessage, stageHash } from './link.wire.ts';
+import {
+	Ack,
+	CommandMessage,
+	InvalidMessage,
+	NoRole,
+	PresenterRole,
+	PresenterState,
+	StageRole,
+	StateMessage
+} from './message.model.ts';
+import {
+	CommandSeq,
+	Elapsed,
+	InvalidId,
+	InvalidNumber,
+	InvalidToken,
+	RestartId,
+	Revision,
+	SceneTime,
+	SessionToken,
+	StopIndex,
+	WindowId
+} from './session.values.ts';
+
+const TOKEN = 'a1b2c3d4e5f60718293a4b5c6d7e8f90';
+
+const token = (): SessionToken => {
+	const t = SessionToken.parse(TOKEN);
+	if (t instanceof InvalidToken) throw new Error('토큰이 아니다');
+	return t;
+};
+const stop = (n: number): StopIndex => {
+	const s = StopIndex.parse(n);
+	if (s instanceof InvalidNumber) throw new Error('자리가 아니다');
+	return s;
+};
+const restart = (raw: string): RestartId => {
+	const r = RestartId.parse(raw);
+	if (r instanceof InvalidId) throw new Error('재시작 번호가 아니다');
+	return r;
+};
+const win = (raw: string): WindowId => {
+	const w = WindowId.parse(raw);
+	if (w instanceof InvalidId) throw new Error('창 id 가 아니다');
+	return w;
+};
+const seq = (n: number): CommandSeq => {
+	const s = CommandSeq.parse(n);
+	if (s instanceof InvalidNumber) throw new Error('일련번호가 아니다');
+	return s;
+};
+const rev = (n: number): Revision => {
+	const r = Revision.parse(n);
+	if (r instanceof InvalidNumber) throw new Error('판이 아니다');
+	return r;
+};
+const time = (n: number): SceneTime => {
+	const t = SceneTime.parse(n);
+	if (t instanceof InvalidNumber) throw new Error('시각이 아니다');
+	return t;
+};
+const elapsed = (n: number): Elapsed => {
+	const e = Elapsed.parse(n);
+	if (e instanceof InvalidNumber) throw new Error('경과가 아니다');
+	return e;
+};
+
+describe('주소 해시', () => {
+	it('parseHash("#s=<32자>&at=3") 은 StageRole(at 3) 이다', () => {
+		const role = parseHash(`#s=${TOKEN}&at=3`);
+		expect(role).toBeInstanceOf(StageRole);
+		if (!(role instanceof StageRole)) return;
+		expect(role.token.value).toBe(TOKEN);
+		expect(role.at.value).toBe(3);
+	});
+
+	it('parseHash("#presenter&s=<32자>") 는 PresenterRole 이다', () => {
+		const role = parseHash(`#presenter&s=${TOKEN}`);
+		expect(role).toBeInstanceOf(PresenterRole);
+		if (!(role instanceof PresenterRole)) return;
+		expect(role.token.value).toBe(TOKEN);
+	});
+
+	it('토큰이 32자 16진수가 아니면 NoRole 이다', () => {
+		for (const hash of [
+			'#s=abc&at=1',
+			`#s=${'g'.repeat(32)}&at=1`,
+			`#s=${TOKEN}0&at=1`,
+			'#presenter&s=abc',
+			'#presenter',
+			''
+		]) {
+			expect(parseHash(hash), hash).toBeInstanceOf(NoRole);
+		}
+	});
+
+	it('자리가 없거나 정수가 아니면 발표 화면의 해시가 아니다', () => {
+		for (const at of ['', '&at=', '&at=-1', '&at=1.5', '&at=x', '&at=99999999999999999999']) {
+			expect(parseHash(`#s=${TOKEN}${at}`), at).toBeInstanceOf(NoRole);
+		}
+	});
+
+	it('stageHash·presenterHash 는 parseHash 로 되읽힌다', () => {
+		expect(stageHash(token(), stop(7))).toBe(`#s=${TOKEN}&at=7`);
+		expect(presenterHash(token())).toBe(`#presenter&s=${TOKEN}`);
+		expect(parseHash(stageHash(token(), stop(7)))).toBeInstanceOf(StageRole);
+		expect(parseHash(presenterHash(token()))).toBeInstanceOf(PresenterRole);
+	});
+});
+
+describe('메시지', () => {
+	const state = new PresenterState(restart('r1'), rev(4), stop(2), stop(9), time(12.5), elapsed(3000));
+	const command = (action: Next | Prev | GoTo | ResetClock): Command =>
+		new Command(win('w1'), seq(5), restart('r1'), action);
+
+	const messages = [
+		new Ack(),
+		new StateMessage(state),
+		new CommandMessage(command(new Next())),
+		new CommandMessage(command(new Prev())),
+		new CommandMessage(command(new GoTo(stop(6)))),
+		new CommandMessage(command(new ResetClock()))
+	];
+
+	it.each(messages.map((m, i) => [i, m] as const))('serialize 한 메시지를 parse 하면 같은 클래스와 값이다 (%i)', (_i, m) => {
+		const wire = serializeMessage(m);
+		const back = parseMessage(JSON.parse(JSON.stringify(wire)));
+		expect(back).toBeInstanceOf(m.constructor);
+		expect(back).toEqual(m);
+	});
+
+	it('상태는 { restart, rev, at, total, time, elapsedMs } 꼴이다', () => {
+		expect(serializeMessage(new StateMessage(state))).toEqual({
+			t: 'state',
+			state: { restart: 'r1', rev: 4, at: 2, total: 9, time: 12.5, elapsedMs: 3000 }
+		});
+	});
+
+	it('t 가 없거나 cmd.kind 가 모르는 값이면 InvalidMessage 다', () => {
+		const cmd = { win: 'w1', seq: 1, restart: 'r1' };
+		for (const data of [
+			null,
+			'ack',
+			{},
+			{ t: 'nope' },
+			{ t: 'cmd', cmd: { ...cmd, kind: 'jump' } },
+			{ t: 'cmd', cmd: { ...cmd } },
+			{ t: 'cmd', cmd: { ...cmd, kind: 'goto' } },
+			{ t: 'cmd', cmd: { ...cmd, kind: 'goto', at: -1 } },
+			{ t: 'cmd', cmd: { ...cmd, seq: 1.5, kind: 'next' } },
+			{ t: 'cmd', cmd: { ...cmd, win: '', kind: 'next' } },
+			{ t: 'state', state: { restart: 'r1', rev: 1, at: 0, total: 3, time: 0 } },
+			{ t: 'state', state: { restart: 'r1', rev: 1, at: 0, total: 3, time: 0, elapsedMs: -5 } }
+		]) {
+			expect(parseMessage(data), JSON.stringify(data)).toBeInstanceOf(InvalidMessage);
+		}
+	});
+});

@@ -1,0 +1,184 @@
+// 두 창 사이의 경계. 원시 JSON 과 주소 해시를 도메인 클래스로 바꾸고 되돌린다.
+// 메시지 형식은 종류 문자열을 가진 JSON 이다(Handbook 「발표 화면과 발표자 보기 통신 프로토콜」).
+import * as v from 'valibot';
+import { Command, GoTo, Next, Prev, ResetClock } from './command.model.ts';
+import {
+	Ack,
+	CommandMessage,
+	InvalidMessage,
+	NoRole,
+	Offer,
+	PresenterRole,
+	PresenterState,
+	StageRole,
+	StateMessage
+} from './message.model.ts';
+import {
+	CommandSeq,
+	Elapsed,
+	InvalidId,
+	InvalidNumber,
+	InvalidToken,
+	RestartId,
+	Revision,
+	SceneTime,
+	SessionToken,
+	StopIndex,
+	WindowId
+} from './session.values.ts';
+
+// ---------- 메시지 ----------
+
+const StateShape = v.object({
+	restart: v.string(),
+	rev: v.number(),
+	at: v.number(),
+	total: v.number(),
+	time: v.number(),
+	elapsedMs: v.number()
+});
+
+const sender = { win: v.string(), seq: v.number(), restart: v.string() };
+
+const CommandShape = v.variant('kind', [
+	v.object({ ...sender, kind: v.literal('next') }),
+	v.object({ ...sender, kind: v.literal('prev') }),
+	v.object({ ...sender, kind: v.literal('goto'), at: v.number() }),
+	v.object({ ...sender, kind: v.literal('resetClock') })
+]);
+
+const MessageShape = v.variant('t', [
+	v.object({ t: v.literal('ack') }),
+	v.object({ t: v.literal('state'), state: StateShape }),
+	v.object({ t: v.literal('cmd'), cmd: CommandShape })
+]);
+
+const OfferShape = v.object({ ph: v.literal('presenter-link'), v: v.literal(1), token: v.string() });
+
+type StateWire = v.InferOutput<typeof StateShape>;
+type CommandWire = v.InferOutput<typeof CommandShape>;
+
+const readState = (raw: StateWire): PresenterState | InvalidMessage => {
+	const restart = RestartId.parse(raw.restart);
+	const rev = Revision.parse(raw.rev);
+	const at = StopIndex.parse(raw.at);
+	const total = StopIndex.parse(raw.total);
+	const time = SceneTime.parse(raw.time);
+	const elapsed = Elapsed.parse(raw.elapsedMs);
+	if (restart instanceof InvalidId) return new InvalidMessage();
+	if (rev instanceof InvalidNumber || at instanceof InvalidNumber || total instanceof InvalidNumber) {
+		return new InvalidMessage();
+	}
+	if (time instanceof InvalidNumber || elapsed instanceof InvalidNumber) return new InvalidMessage();
+	return new PresenterState(restart, rev, at, total, time, elapsed);
+};
+
+const readCommand = (raw: CommandWire): Command | InvalidMessage => {
+	const win = WindowId.parse(raw.win);
+	const seq = CommandSeq.parse(raw.seq);
+	const restart = RestartId.parse(raw.restart);
+	if (win instanceof InvalidId || restart instanceof InvalidId || seq instanceof InvalidNumber) {
+		return new InvalidMessage();
+	}
+	switch (raw.kind) {
+		case 'next':
+			return new Command(win, seq, restart, new Next());
+		case 'prev':
+			return new Command(win, seq, restart, new Prev());
+		case 'resetClock':
+			return new Command(win, seq, restart, new ResetClock());
+		case 'goto': {
+			const at = StopIndex.parse(raw.at);
+			return at instanceof InvalidNumber ? new InvalidMessage() : new Command(win, seq, restart, new GoTo(at));
+		}
+	}
+};
+
+export function parseMessage(data: unknown): Ack | StateMessage | CommandMessage | InvalidMessage {
+	const result = v.safeParse(MessageShape, data);
+	if (!result.success) return new InvalidMessage();
+	const message = result.output;
+	switch (message.t) {
+		case 'ack':
+			return new Ack();
+		case 'state': {
+			const state = readState(message.state);
+			return state instanceof InvalidMessage ? state : new StateMessage(state);
+		}
+		case 'cmd': {
+			const command = readCommand(message.cmd);
+			return command instanceof InvalidMessage ? command : new CommandMessage(command);
+		}
+	}
+}
+
+const commandWire = (c: Command): CommandWire => {
+	const base = { win: c.win.value, seq: c.seq.value, restart: c.restart.value };
+	const action = c.action;
+	if (action instanceof Next) return { ...base, kind: 'next' };
+	if (action instanceof Prev) return { ...base, kind: 'prev' };
+	if (action instanceof GoTo) return { ...base, kind: 'goto', at: action.at.value };
+	return { ...base, kind: 'resetClock' };
+};
+
+export function serializeMessage(m: Ack | StateMessage | CommandMessage): unknown {
+	if (m instanceof Ack) return { t: 'ack' };
+	if (m instanceof StateMessage) {
+		const s = m.state;
+		return {
+			t: 'state',
+			state: {
+				restart: s.restart.value,
+				rev: s.rev.value,
+				at: s.at.value,
+				total: s.total.value,
+				time: s.time.value,
+				elapsedMs: s.elapsed.value
+			}
+		};
+	}
+	return { t: 'cmd', cmd: commandWire(m.command) };
+}
+
+// ---------- 첫 제안 ----------
+
+/** 발표자 보기가 window.opener 에 보내는 첫 메시지: { ph, v, token }. 포트 하나가 함께 간다. */
+export function serializeOffer(token: SessionToken): unknown {
+	return { ph: 'presenter-link', v: 1, token: token.value };
+}
+
+export function parseOffer(data: unknown): Offer | InvalidMessage {
+	const result = v.safeParse(OfferShape, data);
+	if (!result.success) return new InvalidMessage();
+	const token = SessionToken.parse(result.output.token);
+	return token instanceof InvalidToken ? new InvalidMessage() : new Offer(token);
+}
+
+// ---------- 주소 해시 ----------
+
+// '#s=<토큰>&at=<n>' 은 발표 화면, '#presenter&s=<토큰>' 은 발표자 보기다.
+export function parseHash(hash: string): StageRole | PresenterRole | NoRole {
+	const parts = (hash.startsWith('#') ? hash.slice(1) : hash).split('&');
+	const params = new Map<string, string>();
+	let presenter = false;
+	for (const part of parts) {
+		if (part === 'presenter') presenter = true;
+		const eq = part.indexOf('=');
+		if (eq > 0) params.set(part.slice(0, eq), part.slice(eq + 1));
+	}
+	const token = SessionToken.parse(params.get('s') ?? '');
+	if (token instanceof InvalidToken) return new NoRole();
+	if (presenter) return new PresenterRole(token);
+	const rawAt = params.get('at') ?? '';
+	// 숫자가 아니거나 안전한 정수가 아니면 자리를 모르는 것으로 본다
+	const at = /^\d+$/.test(rawAt) ? StopIndex.parse(Number(rawAt)) : new InvalidNumber();
+	return at instanceof InvalidNumber ? new NoRole() : new StageRole(token, at);
+}
+
+export function stageHash(token: SessionToken, at: StopIndex): string {
+	return `#s=${token.value}&at=${at.value}`;
+}
+
+export function presenterHash(token: SessionToken): string {
+	return `#presenter&s=${token.value}`;
+}
