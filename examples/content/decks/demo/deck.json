@@ -1,0 +1,17 @@
+{
+  "v": 1,
+  "id": "demo",
+  "title": "예제 덱",
+  "canvas": { "w": 1280, "h": 720 },
+  "theme": "default",
+  "segments": [
+    {
+      "id": "card",
+      "scene": "sample-card",
+      "sceneVersion": 1,
+      "seed": 1,
+      "props": { "title": "에너지와 공간" },
+      "beats": []
+    }
+  ]
+}

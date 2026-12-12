@@ -1,0 +1,11 @@
+{
+	"name": "presentation-hub-test-content",
+	"private": true,
+	"type": "module",
+	"dependencies": {
+		"d3-interpolate": "3.0.1"
+	},
+	"devDependencies": {
+		"@types/d3-interpolate": "3.0.4"
+	}
+}

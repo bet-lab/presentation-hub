@@ -1,0 +1,48 @@
+import { spawn } from 'node:child_process';
+import { cp, mkdtemp, realpath, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+const FIXTURE = fileURLToPath(new URL('../fixtures/content/', import.meta.url));
+
+export type FixtureContent = { root: string; cleanup(): Promise<void> };
+
+// 내용이 필요한 시험은 이 함수 하나로 내용 뿌리를 얻는다. 리포를 더럽히지 않도록 시험용 내용을 리포 밖
+// 임시 폴더로 복사하고, 그 폴더가 제 잠금 파일로 의존성을 설치한다(허브의 작업 공간과 무관하다).
+//
+// 실제 내용 리포의 워크트리로 도는 시험(@real 꼬리표)만 `realContentRoot()` 로 그 폴더를 읽는다.
+// 있는 파일을 고치는 시험과 거절 시험은 언제나 이 복사본에서 돈다.
+export async function copyFixtureContent(): Promise<FixtureContent> {
+	// 임시 폴더도 실제 경로로 둔다. macOS 의 /var 는 /private/var 로 풀려서, 시험이 받는 경로와 목록의 경로가 어긋난다.
+	const root = await mkdtemp(join(await realpath(tmpdir()), 'ph-content-'));
+	const cleanup = (): Promise<void> => rm(root, { recursive: true, force: true });
+	try {
+		await cp(FIXTURE, root, { recursive: true, filter: (from) => !from.split(/[/\\]/).includes('node_modules') });
+		await install(root);
+	} catch (error) {
+		await cleanup();
+		throw error;
+	}
+	return { root, cleanup };
+}
+
+/** HUB_TEST_CONTENT 가 가리키는 실제 내용 폴더. 없으면 undefined. @real 시험만 읽는다. */
+export function realContentRoot(): string | undefined {
+	const value = process.env.HUB_TEST_CONTENT;
+	return value === undefined || value === '' ? undefined : value;
+}
+
+// 설치의 출력은 표준 오류로 보낸다. 시험의 표준 출력(보고서)을 어지럽히지 않는다.
+function install(dir: string): Promise<void> {
+	return new Promise((resolve, reject) => {
+		const child = spawn('pnpm', ['install', '--frozen-lockfile', '--ignore-workspace', '--dir', dir], {
+			stdio: ['ignore', 2, 2]
+		});
+		child.on('error', reject);
+		child.on('close', (code) => {
+			if (code === 0) resolve();
+			else reject(new Error(`시험용 내용의 의존성 설치가 실패했다(종료 코드 ${code}): ${dir}`));
+		});
+	});
+}

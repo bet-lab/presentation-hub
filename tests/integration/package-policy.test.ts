@@ -29,7 +29,9 @@ it('pnpm 작업 공간은 src/scene-kit 하나만 담는다', () => {
 	const text = readFileSync('pnpm-workspace.yaml', 'utf8');
 	const packages = [...text.matchAll(/^\s*-\s*['"]?([^'"\s]+)['"]?\s*$/gm)].map((m) => m[1]);
 	expect(packages).toEqual(['src/scene-kit']);
-	expect(existsSync('examples/content')).toBe(false);
+	// 예제 내용은 제 package.json 과 잠금 파일을 가진 따로 설치되는 패키지다
+	expect(existsSync('examples/content/package.json')).toBe(true);
+	expect(existsSync('examples/content/pnpm-lock.yaml')).toBe(true);
 });
 
 it('dependencies 에 vite 가 없다', () => {
