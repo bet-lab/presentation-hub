@@ -75,6 +75,18 @@ export class DuplicateThemeId {
 	constructor(readonly theme: ThemeName) {}
 }
 
+/** 동적 청크가 불러온 CSS 는 플레이어가 장면 교체 때 걷어낼 수 없다. */
+export class AsyncCss {
+	declare private readonly nominal: void;
+	constructor(readonly scene: SceneName) {}
+}
+
+/** 감시하는 테마 뿌리에서 벗어나거나 대상을 확인할 수 없는 링크다. */
+export class ThemeOutsideRoot {
+	declare private readonly nominal: void;
+	constructor(readonly theme: ThemeName) {}
+}
+
 export class InstallFailed {
 	declare private readonly nominal: void;
 	constructor(readonly detail: Detail) {}

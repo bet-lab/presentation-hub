@@ -132,10 +132,10 @@ const install = (dir: string, log: (text: string) => void): Promise<{ code: numb
  * 설치 해시에 드는 파일(package.json, 잠금 파일)이 지난 설치 뒤로 바뀌었으면 잠금 파일대로 다시 설치한다. 설치 표식이 맞으면 건너뛴다.
  * 표식은 그 파일들을 합친 해시라서, 잠금 파일은 그대로 두고 package.json 만 고쳐도 다시 설치해 어긋남이 드러난다.
  */
-export async function ensureInstalled(contentRoot: string, log: (text: string) => void): Promise<InstallFailed | null> {
-	const pkg = await readOrNull(join(contentRoot, ContentPackageFile.MANIFEST.name));
+export async function ensureInstalled(contentRoot: string, snapshot: string, log: (text: string) => void): Promise<InstallFailed | null> {
+	const pkg = await readOrNull(join(snapshot, ContentPackageFile.MANIFEST.name));
 	if (pkg === null) return new InstallFailed(Detail.of('내용 폴더에 package.json 이 없다.'));
-	const wanted = installHash(await installInputs((name) => readOrNull(join(contentRoot, name))));
+	const wanted = installHash(await installInputs((name) => readOrNull(join(snapshot, name))));
 	const mark = join(contentRoot, INSTALL_MARK);
 	const done = await readOrNull(mark);
 	if (done !== null && done.toString('utf8').trim() === wanted) return null;
@@ -147,6 +147,10 @@ export async function ensureInstalled(contentRoot: string, log: (text: string) =
 		return new InstallFailed(
 			Detail.of(`내용 폴더의 의존성을 잠금 파일대로 설치하지 못했다(종료 코드 ${result.code}).\n${result.tail.trim()}`)
 		);
+	}
+	// pnpm 은 실제 내용 폴더에 설치한다. 도중에 입력이 바뀌었으면 표식을 남기지 않고 다음 빌드에서 다시 설치한다.
+	if (installHash(await installInputs((name) => readOrNull(join(contentRoot, name)))) !== wanted) {
+		return new InstallFailed(Detail.of('설치하는 동안 패키지 선언이나 잠금 파일이 바뀌었다.'));
 	}
 	// 의존성이 없는 내용은 설치가 node_modules 를 만들지 않을 수 있다
 	await mkdir(join(contentRoot, 'node_modules'), { recursive: true });

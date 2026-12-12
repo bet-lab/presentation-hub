@@ -1,6 +1,6 @@
 import { realpathSync, statSync } from 'node:fs';
-import { readFile } from 'node:fs/promises';
-import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
+import { readdir, readFile } from 'node:fs/promises';
+import { basename, dirname, isAbsolute, join, matchesGlob, relative, resolve, sep } from 'node:path';
 import type { Environment, InlineConfig, Plugin, Rolldown } from 'vite';
 import {
 	Accepted,
@@ -23,7 +23,7 @@ import {
 	routeDependencyImport,
 	routeImport
 } from './import-rule.decide.ts';
-import { CODE_FILE, scanCodeFile, workerQuery } from './scene-source.server.ts';
+import { CODE_FILE, dynamicPaths, scanCodeFile, workerQuery } from './scene-source.server.ts';
 import { composesSource, importRefs, importSource, inlineSvgText, refCandidates, valueRefs } from './style-refs.server.ts';
 
 // 장면 코드와 CSS 가 부르는 파일의 실제 경로를 설계 7.2절의 규칙으로 판정한다.
@@ -47,12 +47,14 @@ const ASSET_URL = /\bnew\s+URL\s*\(\s*('[^']+'|"[^"]+"|`[^`]+`)\s*,\s*import\.me
 
 export type SceneEntryJson = { id: string; dir: string; entry: 'svelte' | 'module' };
 /** 장면 뿌리와 그 의존성을 푸는 패키지 폴더, 그 설치 폴더(모두 실제 경로), 그 package.json 에 적은 패키지 */
-export type SceneRootJson = { sceneRoot: string; packageDir: string; install: string; declared: string[] };
+export type SceneRootJson = { sceneRoot: string; packageDir: string; original: string; install: string; declared: string[] };
 
 export type SceneGuardOptions = {
 	/** 허브 뿌리, src, 허브 패키지가 닿아도 되는 설치 폴더와 scene-kit 폴더(실제 경로) */
 	hub: { root: string; src: string; install: string; sceneKit: string };
 	roots: SceneRootJson[];
+	/** 스냅샷의 실제 경로별 원문. 이 목록에 없는 장면 파일은 읽지 않는다. */
+	sources: ReadonlyMap<string, Buffer>;
 	scenes: SceneEntryJson[];
 	/** 굽기: 셸의 boot 를 부르는 진입점 하나로 묶는다 */
 	single?: { entry: string; sceneIds: string[] };
@@ -206,6 +208,7 @@ export function sceneGuard(o: SceneGuardOptions): SceneGuard {
 	const hub = new HubPlaces(place(o.hub.root), place(o.hub.src), place(o.hub.install), place(o.hub.sceneKit));
 	const roots = o.roots.map((root) => ({
 		dir: root.sceneRoot,
+		original: root.original,
 		installDir: root.install,
 		sceneRoot: place(root.sceneRoot),
 		packageDir: place(root.packageDir),
@@ -270,14 +273,13 @@ export function sceneGuard(o: SceneGuardOptions): SceneGuard {
 		return SceneName.of('');
 	};
 
-	const scanOnce = (importer: SceneImporter, real: string): Promise<ForbiddenApi[]> => {
+	const scanOnce = (importer: SceneImporter, real: string, bytes: Buffer): Promise<ForbiddenApi[]> => {
 		let found = scanned.get(real);
 		if (found === undefined) {
 			found = (async () => {
 				const rel = relative(importer.packageDir.text, real).split(sep).join('/');
-				const result = await scanCodeFile(real, await readFile(real, 'utf8'));
-				// 읽지 못한 Svelte 파일은 컴파일러가 알린다
-				if ('unreadable' in result) return [];
+				const result = await scanCodeFile(real, bytes.toString('utf8'));
+				if ('unreadable' in result) return stopBuild(new CompileFailed(Detail.of(`${real}: ${result.unreadable}`)));
 				return result.apis.map((api) => new ForbiddenApi(importer.scene, SourcePath.of(rel), ApiName.of(api)));
 			})();
 			scanned.set(real, found);
@@ -310,11 +312,35 @@ export function sceneGuard(o: SceneGuardOptions): SceneGuard {
 		throw new Error(rejection instanceof CompileFailed ? rejection.detail.text : rejectionText(rejection));
 	};
 
+	/** 스냅샷에 없는 폴더의 glob 은 빈 목록이 되기 전에 거절한다. 진단에 쓸 후보 이름만 원래 패키지 안에서 찾는다. */
+	const checkDynamicPaths = async (file: string, code: string): Promise<void> => {
+		const source = sceneFileOf(file);
+		if (!source) return;
+		const from = source.importer;
+		for (const pattern of await dynamicPaths(code)) {
+			if (!pattern.startsWith('.')) continue;
+			const path = place(resolve(dirname(file), fileOf(pattern)));
+			const decision = judgeTarget(path, ImportSpec.of(pattern), from, hub);
+			if (!refused(decision)) continue;
+			const root = roots.find((r) => r.dir === from.sceneRoot.text);
+			if (!root) return stopBuild(decision);
+			const dir = realOrNull(resolve(root.original, relative(root.packageDir.text, dirname(path.text))));
+			if (!dir || !isInside(root.original, dir)) return stopBuild(decision);
+			const names = await readdir(dir).catch(() => []);
+			const name = names.toSorted().find((name) => matchesGlob(name, basename(path.text)));
+			const target = name ? place(join(dirname(path.text), name)) : path;
+			return stopBuild(atTarget(decision, target));
+		}
+	};
+
 	// Vite 의 normalPlugins 는 Svelte·Oxc 뒤, workerImportMetaUrlPlugin 과 assetImportMetaUrlPlugin 앞이다.
 	// 이미 JS 로 변환된 코드에서 Vite 와 같은 stripLiteral 과 위치를 써서 주석·문자열 속 예문은 빼고 본다.
 	const urls: Plugin = {
 		name: 'presentation-hub:asset-urls',
 		async transform(code, id) {
+			if (/\bimport\s*(?:\(|\.meta\.glob)/.test(code) && CODE_FILE.test(fileOf(id)) && !resolvers.isCSSRequest(id)) {
+				await checkDynamicPaths(fileOf(id), code);
+			}
 			if (!code.includes('import.meta.url') || !code.includes('URL')) return;
 			const { stripLiteral } = await import('strip-literal');
 			for (const match of stripLiteral(code).matchAll(ASSET_URL)) {
@@ -370,6 +396,12 @@ export function sceneGuard(o: SceneGuardOptions): SceneGuard {
 		const files = new Set<string>();
 		for (const candidate of candidates) {
 			const path = resolve(dirname(cssFile), candidate);
+			// 스냅샷에서 빠진 파일도 경계 밖을 가리키면 파일 누락보다 먼저 그 이유를 알린다.
+			if (from.kind === 'scene') {
+				const lexical = place(path);
+				const decision = judgeTarget(lexical, spec, from.importer, hub);
+				if (refused(decision)) return stopBuild(atTarget(decision, lexical));
+			}
 			const local = realFile(path) ?? (usage === 'sheet' ? realFile(`${path}.css`) : null);
 			const bare = ImportSpec.of(candidate);
 			// Vite 의 cssPlugin 은 ./ 가 없어도 먼저 상대 파일을 찾는다. url() 이 패키지로
@@ -462,7 +494,7 @@ export function sceneGuard(o: SceneGuardOptions): SceneGuard {
 		},
 
 		async transform(code, id) {
-			if (!resolvers.isCSSRequest(id) || !/@import/i.test(code)) return;
+			if (!resolvers.isCSSRequest(id) || !/@import|:import\(|compose(?:s|-with)/i.test(code)) return;
 			const file = fileOf(id);
 			const from = styleFrom(file, sceneOfModule(id));
 			if (from !== null) await checkImports(file, code, from, new Set([file]));
@@ -510,8 +542,11 @@ export function sceneGuard(o: SceneGuardOptions): SceneGuard {
 					route instanceof ResolveFrom
 						? await this.resolve(id, join(route.dir.text, 'package.json'), { ...options, skipSelf: true })
 						: await this.resolve(id, importer, { ...options, skipSelf: true });
-				// 풀리지 않으면 Vite 가 빌드를 멈춘다
-				if (resolved === null) return null;
+				// 링크 대상이 뿌리 밖이거나 추적하지 않는 파일이면 스냅샷에 없다. 다른 로더로 넘기지 않는다.
+				if (resolved === null) {
+					if (route instanceof ResolveFrom) return null;
+					return reject(new ImportOutsideSceneRoot(from.scene, spec));
+				}
 				const target = targetOf(resolved.id, resolved.external);
 				if (target === null) return reject(new ImportOutsideSceneRoot(from.scene, spec));
 				const result =
@@ -563,14 +598,21 @@ export function sceneGuard(o: SceneGuardOptions): SceneGuard {
 			if (target === null || target.isSkippedBelow(found.importer.sceneRoot)) {
 				return reject(new ImportOutsideSceneRoot(found.importer.scene, asSpec));
 			}
+			const bytes = o.sources.get(target.text);
+			if (!bytes) return reject(new ImportOutsideSceneRoot(found.importer.scene, asSpec));
 			if (CODE_FILE.test(target.text)) {
-				const [first, ...rest] = await scanOnce(found.importer, target.text);
+				const [first, ...rest] = await scanOnce(found.importer, target.text, bytes);
 				if (first !== undefined) {
 					o.rejected.push(...rest);
 					return reject(first);
 				}
 			}
 			judged.add(target.text);
+			// CSS 전용 Svelte 가상 모듈과 자산 변환은 각 플러그인이 스냅샷 폴더에서 읽는다.
+			if (/[?&]raw(?:&|$)/.test(id)) return `export default ${q(bytes.toString('utf8'))};`;
+			if (id === file && (CODE_FILE.test(file) || resolvers.isCSSRequest(id) || file.endsWith('.json'))) {
+				return bytes.toString('utf8');
+			}
 			return null;
 		},
 

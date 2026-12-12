@@ -54,13 +54,22 @@ export function valueRefs(value: string, inline?: ReadonlyMap<string, string>): 
 	return [...refs];
 }
 
-/** Vite 의 chunks/postcss-import.js parseStatements 처럼 주석과 문자열은 빼고 실제 규칙의 인자만 읽는다. */
+/** PostCSS 가 먼저 여는 @import 와 CSS 모듈의 의존성을 원문에서 읽는다. 주석과 문자열 속 예문은 제외한다. */
 export async function importRefs(text: string): Promise<string[]> {
 	const { parse } = await import('postcss');
 	const refs: string[] = [];
-	parse(text).walkAtRules(/^import$/i, (rule) => {
+	const sheet = parse(text);
+	sheet.walkAtRules(/^import$/i, (rule) => {
 		const ref = importSource(rule.params);
 		if (ref !== null) refs.push(ref);
+	});
+	sheet.walkDecls(/^compose(?:s|-with)$/i, (decl) => {
+		const ref = composesSource(decl.value);
+		if (ref !== null) refs.push(ref);
+	});
+	sheet.walkRules(/^:import\(/, (rule) => {
+		const target = /^:import\(\s*(.+?)\s*\)$/.exec(rule.selector)?.[1];
+		if (target) refs.push(unquote(target));
 	});
 	return refs;
 }

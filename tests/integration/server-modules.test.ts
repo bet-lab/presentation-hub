@@ -1,5 +1,6 @@
-import { readFile, writeFile } from 'node:fs/promises';
-import { join } from 'node:path';
+import { homedir, tmpdir } from 'node:os';
+import { readFile, realpath, writeFile } from 'node:fs/promises';
+import { basename, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
 import { copyExampleContent, tempDir } from '../helpers/build.ts';
@@ -98,6 +99,29 @@ describe('서버 프로세스', () => {
 });
 
 describe('서버가 브라우저로 보내는 글', () => {
+	it('scene.ts 구문 오류의 HTML 과 빌드 알림에 장면 경로만 남고 홈과 임시 폴더가 없다', async ({ onTestFinished }) => {
+		const content = await copyExampleContent();
+		onTestFinished(content.cleanup);
+		const file = 'scenes/sample-card/scene.ts';
+		const path = join(content.root, file);
+		await writeFile(path, (await readFile(path, 'utf8')) + '\nconst broken: = ;\n');
+		const hub = await startHub({ content: content.root });
+		onTestFinished(hub.close);
+
+		const html = await (await fetch(`${hub.url}/scenes/`)).text();
+		const data = await readBuildEvent(`${hub.url}/events`, (d) => d.includes('"ok":false'));
+		expect(html).toContain('data-testid="build-error"');
+		expect(JSON.parse(data)).toMatchObject({ ok: false, errors: [{ rule: 'compile-failed' }] });
+		const prefixes = [content.root, basename(join(content.root, '..')), homedir(), tmpdir(), '/tmp/', '/private/tmp/'];
+		for (const text of [html, data]) {
+			expect(text).toContain('compile-failed');
+			expect(text).toContain(file);
+			for (const prefix of [...prefixes, await realpath(homedir()), await realpath(tmpdir())]) {
+				expect.soft(text.includes(prefix), prefix).toBe(false);
+			}
+		}
+	});
+
 	it('/scenes/ 의 HTML 과 /events 의 빌드 거절에는 내용 폴더의 절대 경로가 없다', async () => {
 		const content = await copyFixtureContent();
 		await writeFile(join(content.root, 'scenes/sample-card/Scene.svelte'), '<p>깨짐</p>\n</div>\n');

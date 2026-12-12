@@ -1,8 +1,9 @@
 import { createHash } from 'node:crypto';
-import { readdir, readFile, realpath, stat } from 'node:fs/promises';
-import { join, relative, sep } from 'node:path';
+import { constants } from 'node:fs';
+import { lstat, mkdir, open, readdir, readFile, realpath, stat, symlink, writeFile } from 'node:fs/promises';
+import { dirname, isAbsolute, join, relative, sep } from 'node:path';
 import type * as Ts from 'typescript';
-import { ForbiddenApi, SceneIdMismatch } from './build.model.ts';
+import { ForbiddenApi, SceneIdMismatch, ThemeOutsideRoot } from './build.model.ts';
 import {
 	ApiName,
 	ContentPackage,
@@ -13,6 +14,7 @@ import {
 	HubThemes,
 	SceneName,
 	SourcePath,
+	ThemeName,
 	TrackedPath,
 	type TrackedRoot
 } from './generation.values.ts';
@@ -22,7 +24,8 @@ import {
 
 // ---------- 세대 id ----------
 
-export type TrackedFile = { path: TrackedPath; bytes: Uint8Array };
+/** path 는 논리 경로, target 은 같은 뿌리에서 링크를 푼 경로다. */
+export type TrackedFile = { path: TrackedPath; target?: string; bytes: Uint8Array };
 
 const roleLabel = (root: TrackedRoot): string => {
 	if (root instanceof HubScenes) return 'hub-scenes';
@@ -35,11 +38,14 @@ const roleLabel = (root: TrackedRoot): string => {
 };
 
 /**
- * 허브 판과 파일들을 합쳐 sha256 한 앞 16자. 파일마다 뿌리의 역할, 뿌리 기준의 상대 경로, 길이, 바이트를 경로 차례로 넣는다.
+ * 허브 판과 파일들을 합쳐 sha256 한 앞 16자. 파일마다 뿌리의 역할, 뿌리 기준의 논리 경로와 실제 경로, 길이, 바이트를 경로 차례로 넣는다.
  * 기기의 절대 경로는 넣지 않는다. 길이를 넣어 앞 파일의 끝이 뒤 파일로 옮겨 간 두 목록이 섞이지 않게 한다.
  */
 export function generationId(hubVersion: string, files: readonly TrackedFile[]): string {
-	const keyed = files.map((file) => ({ key: `${roleLabel(file.path.root)}\0${file.path.path}`, bytes: file.bytes }));
+	const keyed = files.map(({ path, target, bytes }) => ({
+		key: `${roleLabel(path.root)}\0${path.path}\0${target ?? path.path}`,
+		bytes
+	}));
 	keyed.sort((a, b) => (a.key < b.key ? -1 : a.key > b.key ? 1 : 0));
 	const hash = createHash('sha256');
 	hash.update(`hub\0${hubVersion}\0`);
@@ -50,73 +56,143 @@ export function generationId(hubVersion: string, files: readonly TrackedFile[]):
 	return hash.digest('hex').slice(0, 16);
 }
 
-// 훑는 사이에 지워진 항목은 없는 것으로 본다
-const GONE = new Set(['ENOENT', 'ENOTDIR', 'ELOOP']);
+/** 스냅샷의 두 패키지 뿌리, 실제 경로별 원문, 세대 해시에 넣을 논리 경로별 목록. */
+export type SourceSnapshot = {
+	hub: string;
+	content: string;
+	sources: ReadonlyMap<string, Buffer>;
+	files: readonly TrackedFile[];
+};
 
-const isGone = (error: unknown): boolean =>
-	error instanceof Error && 'code' in error && typeof error.code === 'string' && GONE.has(error.code);
-
-const toPosix = (path: string): string => path.split(sep).join('/');
-
-// 뿌리 아래 파일을 모두 모은다. 링크는 따라가되 같은 폴더를 두 번 들어가지 않는다.
-const walk = async (base: string, dir: string, out: string[], seen: Set<string>): Promise<void> => {
-	let real: string;
-	let entries: string[];
+/** 없는 최상위 폴더나 패키지 파일만 빈 것으로 본다. 권한 오류는 그대로 알린다. */
+async function optionalPath(path: string) {
 	try {
-		real = await realpath(dir);
-		if (seen.has(real)) return;
-		seen.add(real);
-		entries = await readdir(dir);
+		return await lstat(path);
 	} catch (error) {
-		if (isGone(error)) return;
+		if (error instanceof Error && 'code' in error && error.code === 'ENOENT') return null;
 		throw error;
 	}
-	for (const name of entries.toSorted()) {
-		// 운영체제 파일, 편집기 임시 파일, 설치 폴더는 세대에도 검사에도 들지 않는다
-		if (name.startsWith('.') || name === 'node_modules') continue;
-		const path = join(dir, name);
-		const info = await stat(path).catch((error: unknown) => {
-			if (isGone(error)) return null;
-			throw error;
-		});
-		if (info === null) continue;
-		if (info.isDirectory()) await walk(base, path, out, seen);
-		else if (info.isFile()) out.push(toPosix(relative(base, path)));
-	}
-};
+}
 
-/** 기준 폴더 아래 paths(그 폴더 기준)를 훑어 세대에 드는 파일만 읽는다. 없는 뿌리는 빈 것이다. */
-const readUnder = async (base: string, kind: 'hub-src' | 'content', tops: string[]): Promise<TrackedFile[]> => {
-	const found: string[] = [];
-	for (const top of tops) {
-		const path = join(base, top);
-		const info = await stat(path).catch((error: unknown) => {
-			if (isGone(error)) return null;
-			throw error;
-		});
-		if (info === null) continue;
-		if (info.isDirectory()) await walk(base, path, found, new Set());
-		else if (info.isFile()) found.push(top);
+/** 폴더를 읽은 뒤 파일이 링크로 바뀌거나 다른 파일로 교체되면 그 입력으로는 빌드하지 않는다. */
+async function readSource(path: string): Promise<Buffer> {
+	const handle = await open(path, constants.O_RDONLY | constants.O_NOFOLLOW);
+	try {
+		const file = await handle.stat();
+		const current = await lstat(path);
+		if (!file.isFile() || current.dev !== file.dev || current.ino !== file.ino || await realpath(path) !== path) {
+			throw new Error('입력 파일을 읽는 동안 경로가 바뀌었다.');
+		}
+		return await handle.readFile();
+	} finally {
+		await handle.close();
 	}
+}
+
+/** 원본은 한 번만 읽는다. CSS 와 자산처럼 Vite 가 load 훅 밖에서 여는 파일에도 같은 바이트를 준다. */
+async function captureTree(
+	base: 'hub-src' | 'content',
+	top: 'scenes' | 'themes',
+	source: string,
+	copy: string,
+	sources: Map<string, Buffer>
+): Promise<ThemeOutsideRoot | null> {
+	await mkdir(copy, { recursive: true });
+	const info = await optionalPath(source);
+	if (info === null) return null;
+	if (top === 'themes' && info.isSymbolicLink()) return new ThemeOutsideRoot(ThemeName.of(top));
+	const root = await realpath(source);
+
+	/** 실제 폴더만 내려간다. 링크는 복사본 안의 실제 대상에 다시 연결하므로 원본으로 돌아가지 않는다. */
+	async function copyDir(dir: string): Promise<ThemeOutsideRoot | null> {
+		for (const item of await readdir(dir, { withFileTypes: true })) {
+			const path = join(dir, item.name);
+			const rel = relative(root, path);
+			if (TrackedPath.parse(base, join(top, rel)) === null) continue;
+			const dest = join(copy, rel);
+			if (item.isSymbolicLink()) {
+				const real = await realpath(path).catch(() => null);
+				const target = real === null ? null : relative(root, real);
+				if (
+					!target ||
+					isAbsolute(target) ||
+					target === '..' ||
+					target.startsWith(`..${sep}`) ||
+					TrackedPath.parse(base, join(top, target)) === null
+				) {
+					if (top === 'themes') return new ThemeOutsideRoot(ThemeName.of(rel.split(sep)[0] ?? top));
+					continue;
+				}
+				if (top === 'themes') {
+					const resolved = await stat(join(root, target)).catch(() => null);
+					if (!resolved || (item.name === 'theme.css' && !resolved.isFile())) {
+						return new ThemeOutsideRoot(ThemeName.of(rel.split(sep)[0] ?? top));
+					}
+				}
+				await symlink(relative(dirname(dest), join(copy, target)) || '.', dest);
+			} else if (item.isDirectory()) {
+				await mkdir(dest);
+				const failure = await copyDir(path);
+				if (failure) return failure;
+			} else if (item.isFile()) {
+				const bytes = await readSource(path);
+				sources.set(dest, bytes);
+				await writeFile(dest, bytes, { flag: 'wx', mode: 0o400 });
+			}
+		}
+		return null;
+	}
+	return copyDir(root);
+}
+
+/** 부모 경로에 같은 실제 폴더가 있을 때만 순환을 끊는다. 다른 가지가 같은 대상을 부르면 둘 다 키에 남긴다. */
+async function walk(dir: string, visit: (file: string, real: string) => void, parents = new Set<string>()): Promise<void> {
+	const parent = await realpath(dir);
+	if (parents.has(parent)) return;
+	const ancestors = new Set(parents).add(parent);
+	for (const name of await readdir(dir)) {
+		const file = join(dir, name);
+		const real = await realpath(file);
+		const info = await stat(real);
+		if (info.isDirectory()) await walk(file, visit, ancestors);
+		else if (info.isFile()) visit(file, real);
+	}
+}
+
+/** 빈 전용 폴더에 검사·컴파일 입력을 고정한다. 패키지 선언은 설치 해시에만, 잠금 파일은 세대 키에도 들어간다. */
+export async function captureSources(dir: string, hubRoot: string, contentRoot: string): Promise<SourceSnapshot | ThemeOutsideRoot> {
+	const hub = join(dir, 'hub');
+	const content = join(dir, 'content');
+	const sources = new Map<string, Buffer>();
 	const files: TrackedFile[] = [];
-	for (const rel of found) {
-		const tracked = TrackedPath.parse(kind, rel);
-		if (tracked === null) continue;
-		const bytes = await readFile(join(base, rel)).catch((error: unknown) => {
-			if (isGone(error)) return null;
-			throw error;
-		});
-		if (bytes !== null) files.push({ path: tracked, bytes });
+	for (const [base, source, copy] of [
+		['hub-src', join(hubRoot, 'src'), join(hub, 'src')],
+		['content', contentRoot, content]
+	] as const) {
+		for (const top of ['scenes', 'themes'] as const) {
+			const root = join(copy, top);
+			const failure = await captureTree(base, top, join(source, top), root, sources);
+			if (failure) return failure;
+			await walk(root, (file, real) => {
+				const path = TrackedPath.parse(base, relative(copy, file));
+				const bytes = sources.get(real);
+				if (path === null || !bytes) throw new Error('스냅샷에 없는 파일이다.');
+				files.push({ path, target: relative(root, real).split(sep).join('/'), bytes });
+			});
+		}
 	}
-	return files;
-};
-
-/** 세대 id 에 드는 파일: 두 장면 뿌리, 두 테마 뿌리, 내용 패키지 파일 가운데 ContentPackageFile.GENERATION_INPUTS */
-export async function readTrackedFiles(hubRoot: string, contentRoot: string): Promise<TrackedFile[]> {
-	const hub = await readUnder(join(hubRoot, 'src'), 'hub-src', ['scenes', 'themes']);
-	const packageFiles = ContentPackageFile.GENERATION_INPUTS.map((file) => file.name);
-	const content = await readUnder(contentRoot, 'content', ['scenes', 'themes', ...packageFiles]);
-	return [...hub, ...content];
+	for (const input of ContentPackageFile.WATCHED) {
+		const path = TrackedPath.parse('content', input.name);
+		const source = join(contentRoot, input.name);
+		if (path === null || !(await optionalPath(source))) continue;
+		const bytes = await readFile(source);
+		await writeFile(join(content, input.name), bytes, { flag: 'wx', mode: 0o400 });
+		if (ContentPackageFile.GENERATION_INPUTS.includes(input)) files.push({ path, bytes });
+	}
+	// CSS 의 패키지 해석도 기존 설치를 보고, 링크를 푼 결과는 resolve-plugin 에서 다시 판정한다.
+	await symlink(join(hubRoot, 'node_modules'), join(hub, 'node_modules'));
+	await symlink(join(contentRoot, 'node_modules'), join(content, 'node_modules'));
+	return { hub, content, sources, files };
 }
 
 // ---------- 금지한 시계·난수 API, 파일을 import 밖에서 읽는 API ----------
@@ -447,6 +523,30 @@ const loadCompilers = (): Promise<Compilers> => {
 	return compilers;
 };
 
+/** Vite 가 glob 으로 펼치기 전의 JS 에서 동적 import 의 경로 패턴을 얻는다. */
+export async function dynamicPaths(code: string): Promise<string[]> {
+	const { ts } = await loadCompilers();
+	const paths: string[] = [];
+	const visit = (node: Ts.Node): void => {
+		if (ts.isCallExpression(node)) {
+			const arg = node.arguments[0];
+			if (arg && node.expression.kind === ts.SyntaxKind.ImportKeyword && ts.isTemplateExpression(arg)) {
+				paths.push(arg.head.text + arg.templateSpans.map((part) => '*' + part.literal.text).join(''));
+			}
+			const call = node.expression;
+			if (arg && ts.isPropertyAccessExpression(call) && call.name.text === 'glob' &&
+				ts.isMetaProperty(call.expression) && call.expression.keywordToken === ts.SyntaxKind.ImportKeyword) {
+				for (const expr of ts.isArrayLiteralExpression(arg) ? arg.elements : [arg]) {
+					if (ts.isStringLiteralLike(expr)) paths.push(expr.text);
+				}
+			}
+		}
+		ts.forEachChild(node, visit);
+	};
+	visit(ts.createSourceFile('module.js', code, ts.ScriptTarget.Latest, false, ts.ScriptKind.JS));
+	return paths;
+}
+
 /** 코드 파일 하나에서 찾은 금지 API 의 이름(겹침 없이). Svelte 파일을 읽지 못하면 그 까닭이다. */
 export type FileScan = { apis: string[] } | { unreadable: string };
 
@@ -467,36 +567,23 @@ export async function scanCodeFile(file: string, text: string): Promise<FileScan
 	return { apis: [...new Set(found)] };
 }
 
-// 뿌리 아래 장면 코드 파일. 장면끼리 함께 쓰는 폴더(_shared 등)도 본다.
-const sceneCodeFiles = async (root: string): Promise<string[]> => {
-	const all: string[] = [];
-	await walk(root, root, all, new Set());
-	return all.filter((rel) => {
-		const parts = rel.split('/');
-		if (parts.length < 2 || parts.some((p) => p.startsWith('.') || p === 'node_modules')) return false;
-		return CODE_FILE.test(rel);
-	});
-};
-
-/**
- * 두 장면 뿌리의 코드 파일에서 금지한 API 를 찾는다. 장면 폴더가 직접 부르는 것, 별칭으로 부르는 것,
- * window.·globalThis. 를 거쳐 부르는 것을 본다. import한 패키지의 안쪽은 장면 계약 검사(픽셀 대조)가 맡는다.
- * Svelte 파일을 읽지 못하면 그 글을 돌려준다(컴파일 실패로 알린다).
- * 빌드 중에도 묶이는 장면 파일마다 같은 검사를 다시 한다(resolve-plugin). 이 훑기는 거절을 한 번에 모두 알리려는 것이다.
- */
-export async function findForbiddenApis(roots: string[]): Promise<{ rejections: ForbiddenApi[]; unreadable: string[] }> {
+/** 목록에 든 장면 폴더만 미리 검사한다. 나머지 파일은 실제 import 때 resolve-plugin 이 검사한다. */
+export async function findForbiddenApis(
+	scenes: readonly { id: string; dir: string }[],
+	sources: ReadonlyMap<string, Buffer>
+): Promise<{ rejections: ForbiddenApi[]; unreadable: string[] }> {
 	const rejections: ForbiddenApi[] = [];
 	const unreadable: string[] = [];
-	for (const root of roots) {
-		for (const rel of await sceneCodeFiles(root)) {
-			const scanned = await scanCodeFile(rel, await readFile(join(root, rel), 'utf8'));
+	for (const scene of scenes) {
+		for (const [file, bytes] of sources) {
+			if (!file.startsWith(scene.dir + sep) || !CODE_FILE.test(file)) continue;
+			const scanned = await scanCodeFile(file, bytes.toString('utf8'));
 			if ('unreadable' in scanned) {
-				unreadable.push(`${join(root, rel)}: ${scanned.unreadable}`);
+				unreadable.push(`${file}: ${scanned.unreadable}`);
 				continue;
 			}
-			const scene = rel.split('/')[0] ?? rel;
 			for (const api of scanned.apis) {
-				rejections.push(new ForbiddenApi(SceneName.of(scene), SourcePath.of(join(root, rel)), ApiName.of(api)));
+				rejections.push(new ForbiddenApi(SceneName.of(scene.id), SourcePath.of(file), ApiName.of(api)));
 			}
 		}
 	}
@@ -505,35 +592,70 @@ export async function findForbiddenApis(roots: string[]): Promise<{ rejections: 
 
 // ---------- scene.ts 의 id ----------
 
-// defineScene({ id: '…' }) 의 id 글자. 읽을 수 없으면 null.
-const declaredId = (ts: typeof Ts, text: string): string | null => {
-	const sf = ts.createSourceFile('scene.ts', text, ts.ScriptTarget.Latest, true, ts.ScriptKind.TS);
-	let id: string | null = null;
-	const visit = (node: Ts.Node): void => {
-		if (
-			id === null &&
-			ts.isCallExpression(node) &&
-			ts.isIdentifier(node.expression) &&
-			node.expression.text === 'defineScene'
-		) {
-			const arg = node.arguments[0];
-			if (arg !== undefined && ts.isObjectLiteralExpression(arg)) {
-				for (const prop of arg.properties) {
-					if (
-						ts.isPropertyAssignment(prop) &&
-						ts.isIdentifier(prop.name) &&
-						prop.name.text === 'id' &&
-						ts.isStringLiteralLike(prop.initializer)
-					) {
-						id = prop.initializer.text;
-					}
+/** 기본 내보내기를 같은 파일의 상수까지 따라간다. 재수출, 변하는 값, 순환 참조는 확정할 수 없다. */
+function exportedScene(ts: typeof Ts, sf: Ts.SourceFile): Ts.ObjectLiteralExpression | null {
+	const declarations = new Map<string, Ts.Expression>();
+	const factories = new Set<string>();
+	const exports: Ts.Expression[] = [];
+	for (const statement of sf.statements) {
+		if (ts.isImportDeclaration(statement) && ts.isStringLiteral(statement.moduleSpecifier) &&
+			statement.moduleSpecifier.text === '@presentation-hub/scene-kit' && !statement.importClause?.isTypeOnly) {
+			const bindings = statement.importClause?.namedBindings;
+			if (bindings && ts.isNamedImports(bindings)) {
+				for (const item of bindings.elements) {
+					if (!item.isTypeOnly && (item.propertyName ?? item.name).text === 'defineScene') factories.add(item.name.text);
 				}
 			}
 		}
-		ts.forEachChild(node, visit);
-	};
-	visit(sf);
-	return id;
+		if (ts.isVariableStatement(statement) && (statement.declarationList.flags & ts.NodeFlags.Const) !== 0) {
+			for (const item of statement.declarationList.declarations) {
+				if (ts.isIdentifier(item.name) && item.initializer) declarations.set(item.name.text, item.initializer);
+			}
+		}
+		if (ts.isExportAssignment(statement) && !statement.isExportEquals) exports.push(statement.expression);
+		if (ts.isExportDeclaration(statement) && !statement.moduleSpecifier && !statement.isTypeOnly &&
+			statement.exportClause && ts.isNamedExports(statement.exportClause)) {
+			for (const item of statement.exportClause.elements) {
+				const local = item.propertyName ?? item.name;
+				if (!item.isTypeOnly && item.name.text === 'default' && ts.isIdentifier(local)) exports.push(local);
+			}
+		}
+	}
+
+	let expression = exports.length === 1 ? exports[0] : undefined;
+	while (expression) {
+		if (ts.isIdentifier(expression)) {
+			const name = expression.text;
+			expression = declarations.get(name);
+			declarations.delete(name);
+		} else if (ts.isParenthesizedExpression(expression) || ts.isAsExpression(expression) ||
+			ts.isSatisfiesExpression(expression) || ts.isNonNullExpression(expression)) {
+			expression = expression.expression;
+		} else if (ts.isCallExpression(expression) && ts.isIdentifier(expression.expression) &&
+			factories.has(expression.expression.text) && expression.arguments.length === 1) {
+			const arg = expression.arguments[0];
+			return arg && ts.isObjectLiteralExpression(arg) ? arg : null;
+		} else return null;
+	}
+	return null;
+}
+
+/** 마지막으로 id 를 정하는 속성만 유효하다. 그 뒤의 펼침이나 계산한 이름이 값을 덮을 수 있으면 거절한다. */
+const declaredId = (ts: typeof Ts, text: string): string | null => {
+	const sf = ts.createSourceFile('scene.ts', text, ts.ScriptTarget.Latest, true, ts.ScriptKind.TS);
+	const arg = exportedScene(ts, sf);
+	if (arg === null) return null;
+	for (const prop of arg.properties.toReversed()) {
+		if (ts.isSpreadAssignment(prop)) return null;
+		if (ts.isComputedPropertyName(prop.name)) {
+			const key = prop.name.expression;
+			if (ts.isStringLiteralLike(key) && key.text !== 'id') continue;
+			return null;
+		}
+		if (prop.name.text !== 'id') continue;
+		return ts.isPropertyAssignment(prop) && ts.isStringLiteralLike(prop.initializer) ? prop.initializer.text : null;
+	}
+	return null;
 };
 
 /** 폴더 이름이 장면 id 다. scene.ts 가 선언한 id 가 다르거나 읽을 수 없으면 거절한다(코드를 돌리지 않고 AST 로 본다). */
