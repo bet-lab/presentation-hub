@@ -140,9 +140,9 @@ const applyEdits = (code: string, edits: readonly Edit[]): string => {
 /**
  * <script type="module"> 에 넣는 JS. 모듈로 파싱한 토큰으로 문맥을 갈라 위험한 글이 든 토큰만 바꾸고 나머지는 글자 그대로 둔다.
  * 꼬리표 붙은 템플릿 안에 있으면 날것 값이 달라지므로 가리지 않고 거절한다. 가린 뒤 글 전체를 다시 보고 모듈로 다시 파싱한다.
+ * 바꿀 것이 없어도 파싱한다. 모듈로 파싱되지 않는 JS 는 가렸는지와 상관없이 HTML 에 넣지 않는다.
  */
 export function jsForScript(code: string): string | UnsafeScript | UnsafeTemplate {
-	if (!SCRIPT_DANGER.test(code)) return code;
 	const tokens: Token[] = [];
 	const comments: Edit[] = [];
 	let program: AnyNode;

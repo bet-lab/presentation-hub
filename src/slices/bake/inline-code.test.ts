@@ -1,5 +1,13 @@
 import { describe, expect, it } from 'vitest';
-import { EmbedBlobUrl, EmbedDataUrl, PlannedMedia, UnsafeStyle, UnsafeTemplate } from './bake.model.ts';
+import {
+	EmbedBlobUrl,
+	EmbedDataUrl,
+	PlacedMedia,
+	SideFile,
+	UnsafeScript,
+	UnsafeStyle,
+	UnsafeTemplate
+} from './bake.model.ts';
 import { InvalidValue, MediaHash, MediaType } from './bake.values.ts';
 import { bakedMediaJson, phDataJson } from './html.wire.ts';
 import { cssForStyle, htmlDocument, jsForScript, jsonForScript } from './inline-code.server.ts';
@@ -187,6 +195,14 @@ describe('jsForScript', () => {
 		const plain = 'export const a = "\\x75se strict" + `x` + /y/.source; // z';
 		expect(hidden(plain)).toBe(plain);
 	});
+
+	it('가릴 것이 없어도 모듈로 파싱되지 않는 JS(깨진 글, with 문)는 unsafe-script 로 실패한다', () => {
+		for (const code of ['export const = 1;', 'with (globalThis) { x = 1; }', 'let a = 1; let a = 2;']) {
+			expect(code).not.toMatch(DANGER);
+			expect(jsForScript(code)).toBeInstanceOf(UnsafeScript);
+		}
+		expect(jsForScript('export const a = await Promise.resolve(1);')).toBe('export const a = await Promise.resolve(1);');
+	});
 });
 
 describe('cssForStyle', () => {
@@ -208,13 +224,16 @@ describe('ph-data 의 매체 표', () => {
 	it('blob 으로 넣은 매체는 ph-data 에 type 과 base64 로 들고 blob: 주소가 없다', () => {
 		const video = hashOf('a'.repeat(64));
 		const image = hashOf('b'.repeat(64));
+		const side = hashOf('c'.repeat(64));
 		const media = bakedMediaJson([
-			{ planned: new PlannedMedia(video, new EmbedBlobUrl()), mime: mimeOf('video/mp4'), base64: 'AAEC' },
-			{ planned: new PlannedMedia(image, new EmbedDataUrl()), mime: mimeOf('image/png'), base64: 'iVBO' }
+			{ placed: new PlacedMedia(video, new EmbedBlobUrl()), mime: mimeOf('video/mp4'), base64: 'AAEC' },
+			{ placed: new PlacedMedia(image, new EmbedDataUrl()), mime: mimeOf('image/png'), base64: 'iVBO' },
+			{ placed: new PlacedMedia(side, new SideFile()), mime: mimeOf('video/webm'), base64: '' }
 		]);
 		expect(media).toEqual({
 			[video.hex]: { type: 'video/mp4', base64: 'AAEC' },
-			[image.hex]: { url: 'data:image/png;base64,iVBO' }
+			[image.hex]: { url: 'data:image/png;base64,iVBO' },
+			[side.hex]: { url: `media/${side.hex}.webm` }
 		});
 		const text = jsonForScript(phDataJson({ scene: 'x' }, media));
 		expect(text).not.toContain('blob:');

@@ -29,6 +29,29 @@ export class MediaHash {
 	}
 }
 
+/**
+ * 해시마다 값 하나를 두는 표. 따로 읽은 같은 sha256 도 한 칸이고, 칸은 처음 넣은 차례를 지킨다.
+ * 해시를 글로 견주는 일은 이 안에서만 한다.
+ */
+export class MediaHashTable<T> {
+	declare private readonly nominal: void;
+	private readonly cells = new Map<string, { readonly hash: MediaHash; readonly value: T }>();
+
+	get(hash: MediaHash): T | undefined {
+		return this.cells.get(hash.hex)?.value;
+	}
+
+	/** 이미 있는 칸이면 차례와 처음 넣은 해시는 그대로 두고 값만 바꾼다 */
+	set(hash: MediaHash, value: T): void {
+		this.cells.set(hash.hex, { hash: this.cells.get(hash.hex)?.hash ?? hash, value });
+	}
+
+	/** 처음 넣은 차례의 해시와 값 */
+	entries(): (readonly [MediaHash, T])[] {
+		return [...this.cells.values()].map((cell) => [cell.hash, cell.value] as const);
+	}
+}
+
 // 형식 이름은 type/subtype 만 받는다. 매개변수(;)나 따옴표가 든 글은 data URL 과 옆 파일 이름에 들어가지 못한다
 const MIME = /^[a-z0-9][a-z0-9.+-]*\/[a-z0-9][a-z0-9.+-]*$/;
 
@@ -43,6 +66,18 @@ const EXTENSIONS: Readonly<Record<string, string>> = {
 	'image/svg+xml': 'svg'
 };
 
+/** 영상(video/…). HTML 안에 넣을 때 inlineVideo 가 넣는 법을 정한다 */
+export class VideoFamily {
+	declare private readonly nominal: void;
+}
+
+/** 영상이 아닌 매체(그림 등). HTML 안에 넣으면 늘 data URL 이다 */
+export class OtherFamily {
+	declare private readonly nominal: void;
+}
+
+export type MediaFamily = VideoFamily | OtherFamily;
+
 /** 매체의 형식(MIME) */
 export class MediaType {
 	declare private readonly nominal: void;
@@ -56,6 +91,11 @@ export class MediaType {
 	get extension(): string {
 		return EXTENSIONS[this.mime] ?? 'bin';
 	}
+
+	/** 영상인지. 읽은 형식이 video/ 로 시작하면 영상이다 */
+	get family(): MediaFamily {
+		return this.mime.startsWith('video/') ? new VideoFamily() : new OtherFamily();
+	}
 }
 
 /** 구운 파일을 둘 폴더의 절대 경로. 아직 없거나 비어 있어야 한다 */
@@ -63,9 +103,12 @@ export class OutDir {
 	declare private readonly nominal: void;
 	private constructor(readonly path: string) {}
 
-	static parse(text: string): OutDir | InvalidValue {
-		const absolute = text.startsWith('/') || /^[A-Za-z]:[\\/]/.test(text) || text.startsWith('\\\\');
-		if (!absolute || text.includes('\0')) return InvalidValue.of('출력 폴더는 절대 경로여야 한다');
+	/**
+	 * 절대 경로인지는 굽는 기기의 규칙(isAbsolute)으로 본다. POSIX 에서 C:\… 는 상대 경로이므로 받지 않는다.
+	 * 받으면 작업 폴더 아래에 그 이름의 폴더가 생긴다.
+	 */
+	static parse(text: string, isAbsolute: (path: string) => boolean): OutDir | InvalidValue {
+		if (text.includes('\0') || !isAbsolute(text)) return InvalidValue.of('출력 폴더는 이 기기의 절대 경로여야 한다');
 		return new OutDir(text);
 	}
 }

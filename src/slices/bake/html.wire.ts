@@ -13,11 +13,12 @@ import {
 	OutDirNotEmpty,
 	ReadsPixels,
 	RequestInvalid,
+	SideFile,
 	UnsafeScript,
 	UnsafeStyle,
 	UnsafeTemplate,
 	UrlOnly,
-	type PlannedMedia,
+	type PlacedMedia,
 	type Rejection
 } from './bake.model.ts';
 import { FieldName, InvalidValue, MediaHash, OutDir, type MediaType } from './bake.values.ts';
@@ -60,8 +61,8 @@ function isJsonValue(value: unknown, path: readonly unknown[] = []): boolean {
 	return Object.values(value).every((item) => isJsonValue(item, inside));
 }
 
-/** 굽기 요청을 읽는다. 틀린 칸을 모두 모아 거절한다 */
-export function readBakeRequest(data: unknown): BakeOrder | RequestInvalid {
+/** 굽기 요청을 읽는다. 틀린 칸을 모두 모아 거절한다. outDir 이 절대 경로인지는 굽는 기기의 규칙(host.isAbsolute)으로 본다 */
+export function readBakeRequest(data: unknown, host: { isAbsolute(path: string): boolean }): BakeOrder | RequestInvalid {
 	const bad: string[] = [];
 	const req: Record<string, unknown> = isRecord(data) ? data : {};
 	if (typeof req.entry !== 'string' || req.entry === '') bad.push('entry');
@@ -87,7 +88,7 @@ export function readBakeRequest(data: unknown): BakeOrder | RequestInvalid {
 		});
 	} else bad.push('media');
 	if (!('data' in req) || !isJsonValue(req.data)) bad.push('data');
-	const outDir = typeof req.outDir === 'string' ? OutDir.parse(req.outDir) : null;
+	const outDir = typeof req.outDir === 'string' ? OutDir.parse(req.outDir, (path) => host.isAbsolute(path)) : null;
 	if (outDir === null || outDir instanceof InvalidValue) bad.push('outDir');
 	if (bad.length > 0 || mode === null || embed === null || !(outDir instanceof OutDir)) {
 		return new RequestInvalid(bad.map((name) => FieldName.of(name)));
@@ -98,21 +99,26 @@ export function readBakeRequest(data: unknown): BakeOrder | RequestInvalid {
 /** folder 로 구운 옆 파일의 경로(outDir 기준) */
 export const sideFilePath = (hash: MediaHash, mime: MediaType): string => `media/${hash.hex}.${mime.extension}`;
 
+/** 매체 표의 칸 하나 */
+function mediaEntry(placed: PlacedMedia, mime: MediaType, base64: string): BakedMediaJson[string] {
+	const { placement } = placed;
+	if (placement instanceof EmbedBlobUrl) return { type: mime.mime, base64 };
+	if (placement instanceof EmbedDataUrl) return { url: `data:${mime.mime};base64,${base64}` };
+	if (placement instanceof SideFile) return { url: sideFilePath(placed.hash, mime) };
+	const never: never = placement;
+	return never;
+}
+
 /**
  * ph-data 의 매체 표. data URL 과 옆 파일은 주소로, blob 은 형식과 바이트로 든다.
  * blob URL 은 HTML 에 적지 않는다. 창이 열릴 때 바이트로 만들고 그 창이 닫히면 사라진다.
  * base64 는 HTML 안에 넣는 매체의 바이트다. 옆 파일이면 쓰지 않는다.
  */
 export function bakedMediaJson(
-	items: readonly { planned: PlannedMedia; mime: MediaType; base64: string }[]
+	items: readonly { placed: PlacedMedia; mime: MediaType; base64: string }[]
 ): BakedMediaJson {
 	const table: BakedMediaJson = {};
-	for (const { planned, mime, base64 } of items) {
-		const { hash, placement } = planned;
-		if (placement instanceof EmbedBlobUrl) table[hash.hex] = { type: mime.mime, base64 };
-		else if (placement instanceof EmbedDataUrl) table[hash.hex] = { url: `data:${mime.mime};base64,${base64}` };
-		else table[hash.hex] = { url: sideFilePath(hash, mime) };
-	}
+	for (const { placed, mime, base64 } of items) table[placed.hash.hex] = mediaEntry(placed, mime, base64);
 	return table;
 }
 

@@ -1,6 +1,6 @@
-import { createHash } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { mkdir, readdir, readFile, stat, writeFile } from 'node:fs/promises';
-import { join } from 'node:path';
+import { isAbsolute, join, resolve } from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import {
 	bake,
@@ -64,11 +64,12 @@ async function realBake(o: ProbeOptions, listScenes?: ListScenes): Promise<{ dir
 }
 
 /** 빌드를 흉내 낸 포트. 불린 횟수를 센다 */
-function stubBuild(over: { leftovers?: string[] } = {}): BuildSingleFile & { calls: number } {
+function stubBuild(over: { leftovers?: string[]; js?: string } = {}): BuildSingleFile & { calls: number } {
 	const port = Object.assign(
 		async () => {
 			port.calls += 1;
-			return { ok: true as const, js: 'globalThis.baked = 1;', css: 'p { color: red; }', leftovers: over.leftovers ?? [] };
+			const js = over.js ?? 'globalThis.baked = 1;';
+			return { ok: true as const, js, css: 'p { color: red; }', leftovers: over.leftovers ?? [] };
 		},
 		{ calls: 0 }
 	);
@@ -129,6 +130,52 @@ const readHtml = async (dir: string, result: BakeJson): Promise<string> => {
 	return readFile(join(dir, result.html), 'utf8');
 };
 
+// ---------- 구운 매체 풀기 ----------
+
+/** 매체 하나를 넣은 꼴과 형식, 그리고 풀어 낸 바이트의 sha256 */
+type Embedded =
+	| { form: 'blob' | 'data'; type: string; sha256: string }
+	| { form: 'side'; url: string; sha256: string };
+
+const blobOf = (type: string, hash: string): Embedded => ({ form: 'blob', type, sha256: hash });
+const dataOf = (type: string, hash: string): Embedded => ({ form: 'data', type, sha256: hash });
+const sideOf = (extension: string, hash: string): Embedded => ({ form: 'side', url: `media/${hash}.${extension}`, sha256: hash });
+
+/** base64 를 푼다. 다시 쓴 글이 원래 글과 같아야 한다(빈 글이나 잘린 글을 받아 주지 않는다) */
+function decodeBase64(text: string): Buffer {
+	const bytes = Buffer.from(text, 'base64');
+	expect(bytes.toString('base64')).toBe(text);
+	return bytes;
+}
+
+/**
+ * ph-data 의 매체 표를 매체마다 풀어 낸다. blob 과 data URL 은 base64 를 풀고, 옆 파일은 구운 폴더에서 읽는다.
+ * 견주는 쪽은 sha256 을 열쇠와 맞춘다. 바이트가 비거나 다른 매체의 것이면 여기서 드러난다.
+ */
+async function decodeMedia(dir: string, media: Record<string, unknown>): Promise<Record<string, Embedded>> {
+	const out: Record<string, Embedded> = {};
+	for (const [key, entry] of Object.entries(media)) {
+		if (typeof entry !== 'object' || entry === null) throw new Error(`매체 표의 칸이 객체가 아니다: ${key}`);
+		const fields = Object.keys(entry).sort().join(',');
+		if (fields === 'base64,type' && 'base64' in entry && 'type' in entry) {
+			const { base64, type } = entry;
+			if (typeof base64 !== 'string' || typeof type !== 'string') throw new Error(`blob 칸의 꼴이 틀렸다: ${key}`);
+			out[key] = { form: 'blob', type, sha256: sha256(decodeBase64(base64)) };
+			continue;
+		}
+		const url = fields === 'url' && 'url' in entry && typeof entry.url === 'string' ? entry.url : null;
+		if (url === null) throw new Error(`매체 표의 칸이 { url } 도 { type, base64 } 도 아니다: ${key}`);
+		const data = /^data:([^;,]+);base64,(.*)$/s.exec(url);
+		if (data !== null) out[key] = { form: 'data', type: data[1] ?? '', sha256: sha256(decodeBase64(data[2] ?? '')) };
+		else out[key] = { form: 'side', url, sha256: sha256(await readFile(join(dir, url))) };
+	}
+	return out;
+}
+
+/** 구운 결과를 읽어 매체 표를 풀어 낸다 */
+const bakedMedia = async (dir: string, result: BakeJson): Promise<Record<string, Embedded>> =>
+	decodeMedia(dir, readPhData(await readHtml(dir, result)).media);
+
 describe('bake', () => {
 	it('bake 와 stage 가 적은 구운 매체 표의 꼴이 같다', () => {
 		expect(sameMediaShape).toBe(true);
@@ -146,10 +193,11 @@ describe('bake', () => {
 		expect(code?.text.length).toBeGreaterThan(0);
 		expect(code?.text).not.toMatch(/\bimport\s*\(/);
 		expect(code?.text).not.toMatch(/\bimport\s*["'{*]/);
-		// 매체는 모두 HTML 안에 든다. blob 으로 넣으면 바이트와 형식만 적는다
-		const media = readPhData(html).media;
-		expect(Object.keys(media).sort()).toEqual([VIDEO, IMAGE].sort());
-		expect(media[VIDEO]).toEqual({ type: 'video/mp4', base64: expect.any(String) });
+		// 매체는 모두 HTML 안에 든다. 영상은 blob 으로 넣으므로 바이트와 형식만 적고, 그림은 data URL 이다
+		expect(await decodeMedia(dir, readPhData(html).media)).toEqual({
+			[VIDEO]: blobOf('video/mp4', VIDEO),
+			[IMAGE]: dataOf('image/png', IMAGE)
+		});
 		expect(html).not.toContain('blob:');
 		// 기기의 경로가 구운 파일에 실리지 않는다
 		for (const path of [HUB, content.root, cache.dir, outs.dir]) expect(html).not.toContain(path);
@@ -160,14 +208,79 @@ describe('bake', () => {
 		const side = `media/${VIDEO}.mp4`;
 		expect(result).toEqual({ ok: true, html: 'index.html', files: ['index.html', side] });
 		expect(await listFiles(dir)).toEqual(['index.html', side]);
-		expect(sha256(await readFile(join(dir, side)))).toBe(VIDEO);
-		const media = readPhData(await readHtml(dir, result)).media;
-		const png = await readFile(join(content.root, 'media/objects', IMAGE.slice(0, 2), IMAGE));
-		expect(media).toEqual({
-			[VIDEO]: { url: side },
-			[IMAGE]: { url: `data:image/png;base64,${png.toString('base64')}` }
+		expect(await bakedMedia(dir, result)).toEqual({
+			[VIDEO]: sideOf('mp4', VIDEO),
+			[IMAGE]: dataOf('image/png', IMAGE)
 		});
 	});
+
+	it('blob 으로 구워도 PNG 는 data URL 이고, 네 가지 굽는 법 모두 넣은 매체를 풀면 sha256 이 열쇠와 같다', async () => {
+		// inlineVideo 는 영상에만 쓴다. 그림은 inline 이면 늘 data URL 이고, folder 면 pixels 가 정한다
+		const cases: [Pick<BakeRequestJson, 'mode' | 'inlineVideo'>, Record<string, Embedded>][] = [
+			[{ mode: 'inline', inlineVideo: 'blob' }, { [VIDEO]: blobOf('video/mp4', VIDEO), [IMAGE]: dataOf('image/png', IMAGE) }],
+			[{ mode: 'inline', inlineVideo: 'data' }, { [VIDEO]: dataOf('video/mp4', VIDEO), [IMAGE]: dataOf('image/png', IMAGE) }],
+			[{ mode: 'folder', inlineVideo: 'blob' }, { [VIDEO]: sideOf('mp4', VIDEO), [IMAGE]: dataOf('image/png', IMAGE) }],
+			[{ mode: 'folder', inlineVideo: 'data' }, { [VIDEO]: sideOf('mp4', VIDEO), [IMAGE]: dataOf('image/png', IMAGE) }]
+		];
+		for (const [how, expected] of cases) {
+			const dir = newOutDir();
+			const result = await bake(stubRequest(dir, how), { build: stubBuild(), readMedia: readFixtureMedia(content.root) });
+			expect(await bakedMedia(dir, result), JSON.stringify(how)).toEqual(expected);
+		}
+	});
+
+	it('ReadMedia 가 버퍼 하나(Uint8Array, Buffer)를 돌려 써도 매체마다 제 바이트로 굽는다', async () => {
+		const real = readFixtureMedia(content.root);
+		const sizes = await Promise.all([VIDEO, IMAGE].map(async (hash) => (await real(hash))?.bytes.length ?? 0));
+		const size = Math.max(...sizes);
+		// 읽을 때마다 같은 버퍼의 앞쪽에 덮어쓰고 그 앞쪽을 가리키는 보기를 준다. Buffer 의 보기는 slice 해도 복사되지 않는다
+		const reusing = (shared: Uint8Array): ReadMedia => async (hash) => {
+			const found = await real(hash);
+			if (found === null) return null;
+			shared.set(found.bytes);
+			return { bytes: shared.subarray(0, found.bytes.length), type: found.type };
+		};
+		const cases: [Pick<BakeRequestJson, 'mode' | 'inlineVideo'>, Record<string, Embedded>][] = [
+			[{ mode: 'inline', inlineVideo: 'data' }, { [VIDEO]: dataOf('video/mp4', VIDEO), [IMAGE]: dataOf('image/png', IMAGE) }],
+			[{ mode: 'folder', inlineVideo: 'data' }, { [VIDEO]: sideOf('mp4', VIDEO), [IMAGE]: dataOf('image/png', IMAGE) }]
+		];
+		for (const shared of [new Uint8Array(size), Buffer.alloc(size)]) {
+			for (const [how, expected] of cases) {
+				const dir = newOutDir();
+				const result = await bake(stubRequest(dir, how), { build: stubBuild(), readMedia: reusing(shared) });
+				expect(await bakedMedia(dir, result), `${shared.constructor.name} ${JSON.stringify(how)}`).toEqual(expected);
+			}
+		}
+	});
+
+	it('빌드한 JS 가 모듈로 파싱되지 않으면 가릴 것이 없어도 unsafe-script 로 실패하고 outDir 에 아무것도 쓰지 않는다', async () => {
+		const dir = newOutDir();
+		await mkdir(dir);
+		const result = await bake(stubRequest(dir), {
+			build: stubBuild({ js: 'export const = 1;' }),
+			readMedia: readFixtureMedia(content.root)
+		});
+		expect(result).toEqual({ ok: false, errors: [{ rule: 'unsafe-script', message: expect.any(String) }] });
+		expect(await readdir(dir)).toEqual([]);
+		expect((await readdir(outs.dir)).filter((name) => name.startsWith('.'))).toEqual([]);
+	});
+
+	it.skipIf(process.platform === 'win32')(
+		'outDir 이 이 기기의 절대 경로가 아니면(POSIX 의 C:\\…) request-invalid 이고 아무 폴더도 만들지 않는다',
+		async () => {
+			const outDir = `C:\\ph-bake-${randomUUID()}`;
+			expect(isAbsolute(outDir)).toBe(false);
+			// 요청을 받아 버리면 매체를 읽는 데서 멈춘다. 그래서 고치기 전에도 시험이 폴더를 남기지 않는다
+			const build = stubBuild();
+			const result = await bake(stubRequest(outDir), { build, readMedia: async () => null });
+			expect(result).toEqual({
+				ok: false,
+				errors: [{ rule: 'request-invalid', message: expect.stringContaining('outDir') }]
+			});
+			expect(build.calls).toBe(0);
+			expect(await exists(resolve(outDir))).toBe(false);
+		}
+	);
 
 	it('leftovers 가 하나라도 있으면 leftover-asset 으로 실패하고 outDir 에 아무것도 쓰지 않는다', async () => {
 		const dir = newOutDir();

@@ -33,7 +33,20 @@ export class SideFile {
 
 /** HTML 안에 넣는 법 */
 export type EmbedForm = EmbedDataUrl | EmbedBlobUrl;
+/** 형식을 읽고 정한 넣는 법 */
 export type Placement = EmbedForm | SideFile;
+
+/**
+ * 형식을 읽기 전에 정한 HTML 안에 넣기. 영상이면 video(굽기 요청의 inlineVideo)로 넣고, 영상이 아니면 data URL 로 넣는다.
+ * 영상인지는 매체를 읽어 형식을 안 뒤에 정한다.
+ */
+export class EmbedInHtml {
+	declare private readonly nominal: void;
+	constructor(readonly video: EmbedForm) {}
+}
+
+/** 형식을 읽기 전에 정한 넣는 법 */
+export type PlannedPlacement = EmbedInHtml | SideFile;
 
 // ---------- 매체를 쓰는 법 ----------
 
@@ -58,7 +71,17 @@ export class MediaUse {
 	) {}
 }
 
+/** 형식을 읽기 전에 정한 매체 하나의 넣는 법 */
 export class PlannedMedia {
+	declare private readonly nominal: void;
+	constructor(
+		readonly hash: MediaHash,
+		readonly placement: PlannedPlacement
+	) {}
+}
+
+/** 형식을 읽고 정한 매체 하나의 넣는 법 */
+export class PlacedMedia {
 	declare private readonly nominal: void;
 	constructor(
 		readonly hash: MediaHash,
@@ -72,12 +95,15 @@ export class MediaPlan {
 	constructor(readonly items: readonly PlannedMedia[]) {}
 }
 
-/** 꼴을 확인한 굽기 요청. 진입점, 장면 목록, data 는 JSON 그대로 빌드 포트와 ph-data 로 간다 */
+/**
+ * 꼴을 확인한 굽기 요청. 진입점, 장면 목록, data 는 JSON 그대로 빌드 포트와 ph-data 로 간다.
+ * video 는 영상을 HTML 안에 넣는 법(inlineVideo)이다. 영상이 아닌 매체에는 쓰지 않는다.
+ */
 export class BakeOrder {
 	declare private readonly nominal: void;
 	constructor(
 		readonly mode: BakeMode,
-		readonly embed: EmbedForm,
+		readonly video: EmbedForm,
 		readonly uses: readonly MediaUse[],
 		readonly outDir: OutDir
 	) {}
