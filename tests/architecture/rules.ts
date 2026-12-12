@@ -195,12 +195,11 @@ const wiringLogic: Rule = (files) => {
 			ts.forEachChild(node, visit);
 		};
 		visit(sf);
-		// 템플릿의 분기: {#if}, {#each}, {#await}, 식 안의 삼항 연산. 스크립트의 삼항은 위에서 본다.
+		// 템플릿의 블록: {#if}, {#each}, {#await}. 템플릿 식(삼항, 처리기 안의 if)은 위의 TypeScript 읽기가 본다.
 		const blocks = new Map([
 			['IfBlock', '{#if}'],
 			['EachBlock', '{#each}'],
-			['AwaitBlock', '{#await}'],
-			['ConditionalExpression', '삼항 연산']
+			['AwaitBlock', '{#await}']
 		]);
 		walkSvelte(a.svelteTemplate(p), (node) => {
 			const what = blocks.get(node.type);
@@ -439,6 +438,52 @@ const DISCRIMINANTS = ['status', 'kind', 'type', 'reason', 'code'];
 const isContainer = (node: ts.Node): boolean =>
 	ts.isClassLike(node) || ts.isInterfaceDeclaration(node) || ts.isTypeLiteralNode(node);
 
+/**
+ * 선언 없이 생긴 객체 타입(추론한 객체 리터럴, Record 같은 매핑 타입)인지.
+ * 클래스 인스턴스와 이름 붙은 interface 는 제 선언에서 따로 보므로 들어가지 않는다.
+ */
+const isStructuralObject = (t: ts.Type): t is ts.ObjectType => {
+	if ((t.flags & ts.TypeFlags.Object) === 0) return false;
+	const flags = (t as ts.ObjectType).objectFlags;
+	const anonymous = ts.ObjectFlags.Anonymous | ts.ObjectFlags.Mapped | ts.ObjectFlags.ObjectLiteral | ts.ObjectFlags.ReverseMapped;
+	if ((flags & anonymous) === 0 || (flags & ts.ObjectFlags.Class) !== 0) return false;
+	return t.getCallSignatures().length === 0 && t.getConstructSignatures().length === 0;
+};
+
+/** 타입 안에서 만나는 익명 객체 타입. union·배열·튜플·익명 객체의 속성을 따라 내려간다. */
+const structuralObjects = (checker: ts.TypeChecker, t: ts.Type, seen = new Set<ts.Type>()): ts.ObjectType[] => {
+	if (seen.has(t)) return [];
+	seen.add(t);
+	if (t.isUnionOrIntersection()) return t.types.flatMap((m) => structuralObjects(checker, m, seen));
+	if (checker.isArrayType(t) || checker.isTupleType(t)) {
+		return typeArgs(checker, t).flatMap((m) => structuralObjects(checker, m, seen));
+	}
+	if (!isStructuralObject(t)) return [];
+	const inner = checker.getPropertiesOfType(t).flatMap((prop) => structuralObjects(checker, checker.getTypeOfSymbol(prop), seen));
+	return [t, ...inner];
+};
+
+/** 모듈과 클래스 수준의 시그니처(함수 몸체 안의 지역 콜백은 빼고). 매개변수와 반환의 타입을 돌려준다. */
+const signatureTypes = (checker: ts.TypeChecker, sf: ts.SourceFile): { node: ts.Node; type: ts.Type }[] => {
+	const found: { node: ts.Node; type: ts.Type }[] = [];
+	const visit = (node: ts.Node): void => {
+		if (ts.isFunctionLike(node)) {
+			for (const param of node.parameters) found.push({ node: param, type: checker.getTypeAtLocation(param) });
+			const signature = ts.isConstructorDeclaration(node) ? undefined : checker.getSignatureFromDeclaration(node);
+			if (signature !== undefined) found.push({ node, type: checker.getReturnTypeOfSignature(signature) });
+			return;
+		}
+		if (ts.isPropertyDeclaration(node) || ts.isVariableDeclaration(node)) {
+			if (node.initializer === undefined || !ts.isFunctionLike(node.initializer)) {
+				found.push({ node, type: checker.getTypeAtLocation(node) });
+			}
+		}
+		ts.forEachChild(node, visit);
+	};
+	visit(sf);
+	return found;
+};
+
 const noDiscriminant: Rule = (files) => {
 	const a = analyze(files);
 	const out: Violation[] = [];
@@ -448,6 +493,16 @@ const noDiscriminant: Rule = (files) => {
 		const bad = (node: ts.Node, message: string): void => {
 			out.push({ rule: 'no-discriminant', path: p, line: lineOf(sf, node), message });
 		};
+		// 추론한 익명 객체의 판별 필드. 속성 선언이 이 파일에 있으면 그 줄, 아니면 시그니처의 줄에 단다.
+		for (const { node, type } of signatureTypes(checker, sf)) {
+			for (const object of structuralObjects(checker, type)) {
+				for (const prop of checker.getPropertiesOfType(object)) {
+					if (!DISCRIMINANTS.includes(prop.getName())) continue;
+					const own = (prop.declarations ?? []).find((d) => d.getSourceFile() === sf);
+					bad(own ?? node, `판별 필드가 있다: ${prop.getName()}`);
+				}
+			}
+		}
 		const visit = (node: ts.Node): void => {
 			if (ts.isEnumDeclaration(node)) bad(node, `enum 을 쓴다: ${node.name.text}`);
 			if (isContainer(node)) {
@@ -509,7 +564,12 @@ const containsPrimitive = (a: Analysis, t: ts.Type, seen = new Set<ts.Type>()): 
 		return typeArgs(checker, t).some((m) => containsPrimitive(a, m, seen));
 	}
 	// Record 와 인덱스 시그니처: 열쇠가 원시 타입이다
-	return checker.getIndexInfosOfType(t).length > 0;
+	if (checker.getIndexInfosOfType(t).length > 0) return true;
+	// Record<'a' | 'b', number> 같은 유한 매핑 타입과 추론한 객체 리터럴: 속성으로 내려간다. 클래스 인스턴스는 제 선언에서 본다.
+	if (isStructuralObject(t)) {
+		return checker.getPropertiesOfType(t).some((prop) => containsPrimitive(a, checker.getTypeOfSymbol(prop), seen));
+	}
+	return false;
 };
 
 const noPrimitive: Rule = (files) => {
@@ -556,19 +616,18 @@ const valueConstruction: Rule = (files) => {
 	const a = analyze(files);
 	const out: Violation[] = [];
 	const checker = a.checker();
-	const isValueClass = (expression: ts.Expression): boolean => {
-		let symbol = checker.getSymbolAtLocation(expression);
-		if (symbol !== undefined && (symbol.flags & ts.SymbolFlags.Alias) !== 0) symbol = checker.getAliasedSymbol(symbol);
-		return (symbol?.declarations ?? []).some(
-			(d) => ts.isClassDeclaration(d) && (a.pathOf(d.getSourceFile()) ?? '').endsWith('.values.ts')
+	// 이름이 아니라 new 식이 만든 인스턴스의 타입으로 본다. `const W = Size; new W(…)` 같은 별칭도 잡는다.
+	const isValueClass = (node: ts.NewExpression): boolean =>
+		(checker.getTypeAtLocation(node).getSymbol()?.declarations ?? []).some(
+			(d) => ts.isClassLike(d) && (a.pathOf(d.getSourceFile()) ?? '').endsWith('.values.ts')
 		);
-	};
-	for (const p of a.code.filter((q) => !q.endsWith('.svelte'))) {
+	// 컴포넌트의 스크립트와 템플릿 식도 본다
+	for (const p of a.code) {
 		if (p.endsWith('.values.ts') || p.endsWith('.wire.ts')) continue;
 		const sf = a.programFile(p);
 		if (sf === undefined) continue;
 		const visit = (node: ts.Node): void => {
-			if (ts.isNewExpression(node) && isValueClass(node.expression)) {
+			if (ts.isNewExpression(node) && isValueClass(node)) {
 				const args = node.arguments ?? [];
 				if (args.some((arg) => containsPrimitive(a, checker.getTypeAtLocation(arg)))) {
 					out.push({
@@ -699,6 +758,8 @@ const PLAIN_SCALAR =
 	ts.TypeFlags.StringLiteral |
 	ts.TypeFlags.NumberLiteral |
 	ts.TypeFlags.BooleanLiteral |
+	ts.TypeFlags.TemplateLiteral |
+	ts.TypeFlags.StringMapping |
 	ts.TypeFlags.Null |
 	ts.TypeFlags.Undefined |
 	ts.TypeFlags.Void |
@@ -750,13 +811,18 @@ const portData: Rule = (files) => {
 				bad('돌려주는 값이 포트로 오갈 수 없는 값이다');
 			}
 		};
+		// `read?: () => …` 처럼 undefined 와 묶인 함수도 포트다. union 의 각 갈래에서 시그니처를 모은다.
+		const callSignatures = (t: ts.Type): readonly ts.Signature[] => {
+			const defined = checker.getNonNullableType(t);
+			return defined.isUnion() ? defined.types.flatMap((m) => m.getCallSignatures()) : defined.getCallSignatures();
+		};
 		for (const statement of sf.statements) {
 			if (!ts.isTypeAliasDeclaration(statement) && !ts.isInterfaceDeclaration(statement)) continue;
 			const t = checker.getTypeAtLocation(statement.name);
-			for (const signature of t.getCallSignatures()) checkSignature(signature, statement, statement.name.text);
-			for (const prop of checker.getPropertiesOfType(t)) {
+			for (const signature of callSignatures(t)) checkSignature(signature, statement, statement.name.text);
+			for (const prop of checker.getPropertiesOfType(checker.getNonNullableType(t))) {
 				const at = prop.declarations?.[0] ?? statement;
-				for (const signature of checker.getTypeOfSymbolAtLocation(prop, at).getCallSignatures()) {
+				for (const signature of callSignatures(checker.getTypeOfSymbolAtLocation(prop, at))) {
 					checkSignature(signature, at, `${statement.name.text}.${prop.getName()}`);
 				}
 			}

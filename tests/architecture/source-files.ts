@@ -62,9 +62,14 @@ export const isSceneKit = (p: string): boolean => p.startsWith('src/scene-kit/')
 export const isHubUi = (p: string): boolean => p.startsWith('src/hub-ui/');
 export const isShellFile = (p: string): boolean => p.startsWith(`${SHELL_DIR}/`);
 // SvelteKit 의 서버 전용 이름과 platform 은 브라우저에 실리면 안 된다
-export const isServerOnly = (p: string): boolean => /\.server\.(ts|js)$/.test(p) || isPlatform(p);
+export const isServerOnly = (p: string): boolean => /\.server\.(ts|js|mjs|cjs|mts|cts)$/.test(p) || isPlatform(p);
 
-const CODE = /\.(ts|js|svelte)$/;
+// 그래프가 읽는 모듈. 여기 없는 확장자의 리포 파일을 import하면 unresolved-import 가 실패한다.
+const CODE = /\.(ts|js|mjs|cjs|mts|cts|svelte)$/;
+const UNSUPPORTED_MODULE = /\.(jsx|tsx|vue)$/;
+const JS_MODULE = /\.(js|mjs|cjs)$/;
+// .svelte 의 스크립트와 템플릿 식을 타입 검사기에 넣을 때 쓰는 가상 파일 이름
+const SVELTE_SCRIPT = '.__script.ts';
 export const isCodeFile = (p: string): boolean => (p.startsWith('src/') || isShellFile(p)) && CODE.test(p);
 
 export type Role =
@@ -220,6 +225,11 @@ const pickTarget = (value: unknown): string | null => {
 		const picked = pickTarget(value[key]);
 		if (picked !== null) return picked;
 	}
+	// node, require 같은 다른 조건
+	for (const inner of Object.values(value)) {
+		const picked = pickTarget(inner);
+		if (picked !== null) return picked;
+	}
 	return null;
 };
 
@@ -239,7 +249,15 @@ const matchPattern = (map: Record<string, unknown>, key: string): string | null 
 	return null;
 };
 
-type SvelteNode = { type: string; start: number };
+// SvelteKit 의 라우트 파일 문법(create_manifest_data): 컴포넌트는 `+page@<아무 이름>`, universal 모듈은 `+page`·`+layout`
+const isRouteEntry = (base: string): boolean => {
+	if (!base.startsWith('+') || /\.(test|spec|stories)\./.test(base) || base.endsWith('.d.ts')) return false;
+	if (base.endsWith('.svelte')) return /^\+(page(@.*)?|layout(@.*)?|error)$/.test(base.slice(0, -'.svelte'.length));
+	const module = /^(.*)\.(js|ts)$/.exec(base);
+	return module !== null && /^\+(page|layout)(@[a-zA-Z0-9_-]*)?$/.test(module[1] ?? '');
+};
+
+type SvelteNode = { type: string; start: number; [key: string]: unknown };
 const isSvelteNode = (value: unknown): value is SvelteNode =>
 	isObject(value) && typeof value.type === 'string' && typeof value.start === 'number';
 
@@ -252,6 +270,68 @@ export const walkSvelte = (node: unknown, visit: (node: SvelteNode) => void): vo
 	if (!isObject(node)) return;
 	if (isSvelteNode(node)) visit(node);
 	for (const value of Object.values(node)) if (isObject(value)) walkSvelte(value, visit);
+};
+
+type Span = { start: number; end: number; kind: 'script' | 'statement' | 'expression' };
+
+// 템플릿에서 식을 담는 열쇠. each 의 context, await 의 value 같은 패턴은 식이 아니다.
+const EXPRESSION_KEYS = new Set(['expression', 'test', 'key', 'tag']);
+
+/** 템플릿의 식(표현식 태그, 속성, 지시자, 블록의 조건)과 {@const} 선언의 위치 */
+const templateSpans = (node: unknown, out: Span[]): void => {
+	if (Array.isArray(node)) {
+		for (const child of node) templateSpans(child, out);
+		return;
+	}
+	if (!isObject(node)) return;
+	for (const [key, value] of Object.entries(node)) {
+		if (key === 'metadata' || !isObject(value)) continue;
+		const expression = EXPRESSION_KEYS.has(key) || key === 'declaration';
+		if (expression && isSvelteNode(value) && typeof value['end'] === 'number') {
+			out.push({ start: value.start, end: value['end'], kind: key === 'declaration' ? 'statement' : 'expression' });
+		} else {
+			templateSpans(value, out);
+		}
+	}
+};
+
+/**
+ * 스크립트와 템플릿 식만 남기고 나머지를 공백으로 지운다. 줄과 위치는 원본과 같다.
+ * 식마다 앞의 지운 자리에 `;(`, 뒤에 `)` 를 넣어 따로 선 문장으로 읽히게 한다. 자리가 모자라면 `;` 만 넣는다.
+ */
+const maskSvelte = (text: string, spans: Span[]): string => {
+	const keep = new Uint8Array(text.length);
+	for (const span of spans) keep.fill(1, span.start, span.end);
+	const out: string[] = [];
+	// Svelte 의 위치는 UTF-16 단위이므로 글자 단위로 지운다
+	for (let i = 0; i < text.length; i += 1) {
+		const ch = text.charAt(i);
+		out.push(keep[i] === 1 || ch === '\n' ? ch : ' ');
+	}
+	const used = new Set<number>();
+	const free = (from: number, step: number, count: number): number[] => {
+		const found: number[] = [];
+		for (let i = from; i >= 0 && i < text.length && keep[i] === 0 && found.length < count; i += step) {
+			const ch = text.charAt(i);
+			if (ch !== '\n' && ch !== '\r' && !used.has(i)) found.push(i);
+		}
+		return found;
+	};
+	for (const span of [...spans].sort((x, y) => x.start - y.start)) {
+		const before = free(span.start - 1, -1, 2);
+		const after = free(span.end, 1, 1);
+		const [first, second] = before;
+		if (span.kind === 'expression' && first !== undefined && second !== undefined && after[0] !== undefined) {
+			out[second] = ';';
+			out[first] = '(';
+			out[after[0]] = ')';
+			used.add(second).add(first).add(after[0]);
+		} else if (first !== undefined) {
+			out[first] = ';';
+			used.add(first);
+		}
+	}
+	return out.join('');
 };
 
 const scriptSpan = (script: unknown): [number, number] | null => {
@@ -367,10 +447,9 @@ export class Analysis {
 
 	/** 브라우저 번들의 진입점(ADR-0021) */
 	browserEntries(): string[] {
-		const route = /^\+(page|layout)(@[^.]*)?\.svelte$|^\+error\.svelte$|^\+(page|layout)\.(ts|js)$/;
 		const entries = new Set<string>();
 		for (const p of this.code) {
-			if (this.inRoutes(p) && route.test(posix.basename(p))) entries.add(p);
+			if (this.inRoutes(p) && isRouteEntry(posix.basename(p))) entries.add(p);
 			if (p.startsWith('src/apps/player/')) entries.add(p);
 		}
 		for (const p of [this.kit.hooksClient, this.kit.hooksUniversal, this.kit.params, this.kit.serviceWorker]) {
@@ -387,20 +466,17 @@ export class Analysis {
 		let source = text;
 		if (p.endsWith('.svelte')) {
 			const ast = parseSvelte(text, { modern: true, filename: p });
-			// 스크립트 밖을 공백으로 지워 줄과 위치를 원본과 맞춘 채 TypeScript 로 읽는다
-			const spans = [scriptSpan(ast.module), scriptSpan(ast.instance)].filter((s) => s !== null);
-			const keep = new Uint8Array(text.length);
-			for (const [start, end] of spans) keep.fill(1, start, end);
-			// Svelte 의 위치는 UTF-16 단위이므로 코드 포인트가 아니라 글자 단위로 지운다
-			let masked = '';
-			for (let i = 0; i < text.length; i += 1) {
-				const ch = text.charAt(i);
-				masked += keep[i] === 1 || ch === '\n' ? ch : ' ';
+			// 스크립트와 템플릿의 식을 TypeScript 로 읽는다. 템플릿의 import(), as, 삼항도 규칙이 본다.
+			const spans: Span[] = [];
+			for (const script of [ast.module, ast.instance]) {
+				const span = scriptSpan(script);
+				if (span !== null) spans.push({ start: span[0], end: span[1], kind: 'script' });
 			}
-			source = masked;
+			templateSpans(ast.fragment, spans);
+			source = maskSvelte(text, spans);
 			this.svelteTemplates.set(p, ast.fragment);
 		}
-		const kind = p.endsWith('.js') ? ts.ScriptKind.JS : ts.ScriptKind.TS;
+		const kind = JS_MODULE.test(p) ? ts.ScriptKind.JS : ts.ScriptKind.TS;
 		const sf = ts.createSourceFile(this.abs(p), source, ts.ScriptTarget.Latest, true, kind);
 		this.parsedFiles.set(p, sf);
 
@@ -462,6 +538,15 @@ export class Analysis {
 	// ---------- 모듈 해석 ----------
 
 	private resolve(from: string, spec: string): Target {
+		const target = this.resolveSpec(from, spec);
+		// 그래프가 읽지 못하는 모듈에서 경로가 끊기지 않도록 실패로 둔다
+		if (target.kind === 'repo' && UNSUPPORTED_MODULE.test(target.path)) {
+			return { kind: 'unresolved', reason: '아키텍처 시험이 읽지 못하는 모듈' };
+		}
+		return target;
+	}
+
+	private resolveSpec(from: string, spec: string): Target {
 		const unresolved = (reason: string): Target => ({ kind: 'unresolved', reason });
 		if (spec.startsWith('./') || spec.startsWith('../')) {
 			// 라우트의 ./$types 는 svelte-kit sync 가 라우트마다 만든다
@@ -562,9 +647,23 @@ export class Analysis {
 		const name = packageName(spec);
 		const resolved = this.tsResolve(from, spec);
 		if (resolved !== null && this.isReal(resolved)) return { kind: 'package', name };
-		// 타입을 싣지 않은 패키지나 .svelte 하위 경로: 설치된 폴더가 있으면 패키지로 본다
-		if (existsSync(path.join(REPO_ROOT, 'node_modules', name, 'package.json'))) return { kind: 'package', name };
-		return { kind: 'unresolved', reason: '설치되지 않은 패키지' };
+		// 타입을 싣지 않은 패키지나 .svelte 하위 경로: 설치된 패키지가 그 하위 경로를 내주는지 직접 본다
+		const dir = path.join(REPO_ROOT, 'node_modules', name);
+		const pkgPath = path.join(dir, 'package.json');
+		if (!existsSync(pkgPath)) return { kind: 'unresolved', reason: '설치되지 않은 패키지' };
+		const sub = spec.slice(name.length);
+		if (sub === '') return { kind: 'package', name };
+		const missing: Target = { kind: 'unresolved', reason: '패키지가 내주지 않는 하위 경로' };
+		const pkg: unknown = JSON.parse(readFileSync(pkgPath, 'utf8'));
+		if (isObject(pkg) && pkg.exports !== undefined) {
+			const exports = pkg.exports;
+			const keyed = isObject(exports) && Object.keys(exports).some((key) => key.startsWith('.'));
+			const target = keyed ? matchPattern(exports, `.${sub}`) : null;
+			return target !== null && existsSync(path.join(dir, target)) ? { kind: 'package', name } : missing;
+		}
+		const file = path.join(dir, sub);
+		const candidates = [file, `${file}.js`, path.join(file, 'index.js')];
+		return candidates.some((c) => existsSync(c) && statSync(c).isFile()) ? { kind: 'package', name } : missing;
 	}
 
 	private resolveKit(from: string, spec: string): Target {
@@ -596,13 +695,15 @@ export class Analysis {
 		const base = ts.createCompilerHost(opts, true);
 		const host: ts.CompilerHost = {
 			...base,
-			fileExists: this.host.fileExists,
+			fileExists: (abs) => (abs.endsWith(SVELTE_SCRIPT) ? this.svelteOf(abs) !== null : this.host.fileExists(abs)),
 			readFile: this.host.readFile,
 			directoryExists: this.host.directoryExists,
 			getDirectories: this.host.getDirectories,
 			realpath: this.host.realpath,
 			getCurrentDirectory: () => REPO_ROOT,
 			getSourceFile: (fileName, language) => {
+				const svelte = this.svelteOf(fileName);
+				if (svelte !== null) return ts.createSourceFile(fileName, this.parsed(svelte).text, language, true);
 				if (!this.isReal(fileName)) {
 					const text = this.files.get(this.rel(fileName));
 					return text === undefined ? undefined : ts.createSourceFile(fileName, text, language, true);
@@ -612,8 +713,8 @@ export class Analysis {
 			}
 		};
 		const roots = [...this.files.keys()]
-			.filter((p) => (isCodeFile(p) && !p.endsWith('.svelte')) || p.endsWith('.d.ts'))
-			.map((p) => this.abs(p));
+			.filter((p) => isCodeFile(p) || p.endsWith('.d.ts'))
+			.map((p) => this.programName(p));
 		this.programValue = ts.createProgram(roots, opts, host);
 		return this.programValue;
 	}
@@ -622,14 +723,26 @@ export class Analysis {
 		return this.program().getTypeChecker();
 	}
 
-	/** 프로그램 안의 그 파일. .svelte 는 프로그램에 없다. */
+	// .svelte 는 스크립트와 템플릿 식만 남긴 가상 .ts 파일로 프로그램에 넣는다
+	private programName(p: string): string {
+		return p.endsWith('.svelte') ? this.abs(p) + SVELTE_SCRIPT : this.abs(p);
+	}
+
+	private svelteOf(fileName: string): string | null {
+		if (!fileName.endsWith(SVELTE_SCRIPT)) return null;
+		const p = this.rel(fileName.slice(0, -SVELTE_SCRIPT.length));
+		return p.endsWith('.svelte') && this.parsedFiles.has(p) ? p : null;
+	}
+
+	/** 프로그램 안의 그 파일. .svelte 는 스크립트와 템플릿 식을 담은 가상 파일이다. */
 	programFile(p: string): ts.SourceFile | undefined {
-		return this.program().getSourceFile(this.abs(p));
+		return this.program().getSourceFile(this.programName(p));
 	}
 
 	/** 프로그램의 SourceFile 이 가상 트리의 어느 파일인지 */
 	pathOf(sf: ts.SourceFile): string | null {
-		return this.isReal(sf.fileName) ? null : this.rel(sf.fileName);
+		if (this.isReal(sf.fileName)) return null;
+		return this.svelteOf(sf.fileName) ?? this.rel(sf.fileName);
 	}
 }
 

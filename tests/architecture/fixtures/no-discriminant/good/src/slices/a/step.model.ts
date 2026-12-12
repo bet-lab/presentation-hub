@@ -1,15 +1,25 @@
-import type { Length, Visible } from './flags.values.ts';
+import type { SceneId, StopIndex } from './scene-id.values.ts';
 
-export class Shown {
+export class Holding {
 	declare private readonly nominal: void;
 	constructor(
-		readonly width: Length,
-		readonly visible: Visible
+		readonly scene: SceneId,
+		readonly at: StopIndex
 	) {}
 }
 
-export class Hidden {
+export class Advancing {
 	declare private readonly nominal: void;
+	constructor(
+		readonly scene: SceneId,
+		readonly from: StopIndex,
+		readonly to: StopIndex
+	) {}
 }
 
-export type Step = Shown | Hidden;
+export class Finished {
+	declare private readonly nominal: void;
+	constructor(readonly scene: SceneId) {}
+}
+
+export type Step = Holding | Advancing | Finished;

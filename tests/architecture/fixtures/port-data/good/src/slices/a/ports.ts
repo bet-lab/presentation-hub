@@ -10,3 +10,8 @@ export interface SceneRow {
 	readonly tags: readonly string[];
 	readonly origin: { readonly root: string; readonly local: boolean };
 }
+export type ReadMediaRef = (ref: `media:${string}`) => Uint8Array;
+export type Bake = (mode: 'inline' | 'folder', out: Uppercase<string>) => Promise<{ files: readonly string[] }>;
+export interface OptionalPorts {
+	notify?: (note: string) => void;
+}

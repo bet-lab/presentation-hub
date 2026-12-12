@@ -1,0 +1,5 @@
+[
+	{ "rule": "no-escape", "path": "src/slices/a/View.svelte", "line": 5 },
+	{ "rule": "no-escape", "path": "src/slices/a/View.svelte", "line": 6 },
+	{ "rule": "no-escape", "path": "src/slices/a/View.svelte", "line": 7 }
+]
