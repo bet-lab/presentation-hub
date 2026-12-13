@@ -1,15 +1,24 @@
-import { execFile, execFileSync, spawn, type ChildProcess } from 'node:child_process';
+import { execFile, execFileSync, spawn } from 'node:child_process';
 import { once } from 'node:events';
+import { readFileSync, unlinkSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { basename, join } from 'node:path';
 import { promisify } from 'node:util';
 import { freePort } from '../helpers/hub.ts';
 
 // safaridriver 를 띄우고 W3C WebDriver 의 HTTP 창구만으로 실제 Safari 를 움직인다.
 // Safari 는 한 번에 자동화 세션 하나만 연다. 시험은 세션 하나를 열고 끝에 quit() 로 세션과 드라이버를 함께 닫는다.
 //
-// 세션은 자동화 전용 Safari(--automation 으로 뜬 것)에서 돈다. 이 Safari 는 세션을 닫아도 내려가지 않고 남는다.
-// 그래서 시작하기 전에 떠 있는 Safari 와 safaridriver 를 보고, 하나라도 있으면 건드리지 않고 까닭을 적어 멈춘다.
-// 쓰던 Safari 는 끄고 돌린다. 끝낼 때(실패해도) 이 시험이 띄운 safaridriver 와, 시작한 뒤에 새로 생긴 자동화 Safari 만
-// pid 로 내린다.
+// 세션은 자동화 전용 Safari(--automation 으로 뜬 것)에서 돌고, 이 Safari 는 세션을 닫아도 남는다. 그래서 이 실행이 띄운
+// 것만 골라 내린다. 규칙은 넷이다.
+// 1. 실행 사이의 잠금(운영체제 임시 폴더의 잠금 파일)을 잡은 뒤에 떠 있는 Safari 와 safaridriver 를 본다. 하나라도
+//    있으면 건드리지 않고 까닭을 적어 멈춘다. 잠금은 정리가 끝날 때 놓는다.
+// 2. 갖는 것은 이 실행이 띄운 safaridriver(자식 프로세스)와, 세션을 여는 동안 새로 생긴 자동화 Safari 하나뿐이다.
+//    실행 파일(ps 의 comm)이 Safari 본체인지로 가리고, pid 와 시작 시각을 함께 적는다. 새 자동화 Safari 가 둘 이상이거나
+//    다른 safaridriver 가 함께 돌면 어느 것도 갖지 않는다.
+// 3. 신호를 보내기 전마다 그 pid 가 같은 시작 시각과 실행 파일인지 다시 본다. 다르면 보내지 않는다.
+// 4. 갖지 못한 자동화 Safari 가 있으면 신호를 보내지 않고 까닭을 적어 실패한다.
+// 세션을 열지 못한 길과 프로세스가 끝날 때의 정리도 같은 규칙을 따른다.
 
 // W3C 의 요소 식별자 키
 const ELEMENT = 'element-6066-11e4-a52e-4f735466cecf';
@@ -31,11 +40,11 @@ export function commandLimit(method: string, path: string): number {
 // KeyboardEvent.code 이름을 WebDriver 의 키 값으로 바꾼다. 글자 키(KeyA–KeyZ)는 소문자 글자다.
 // 특수 키의 값은 W3C WebDriver 키 표의 사용자 영역 문자(U+E000–)다. 보이지 않는 글자라 \u 로 적는다.
 const SPECIAL_KEYS: Readonly<Record<string, string>> = {
-	ArrowLeft: '',
-	ArrowUp: '',
-	ArrowRight: '',
-	ArrowDown: '',
-	Space: ''
+	ArrowLeft: '\uE012',
+	ArrowUp: '\uE013',
+	ArrowRight: '\uE014',
+	ArrowDown: '\uE015',
+	Space: '\uE00D'
 };
 
 /** KeyboardEvent.code 이름 하나의 WebDriver 키 값 */
@@ -49,66 +58,306 @@ export function keyValue(code: string): string {
 
 // ---------- 프로세스 ----------
 
-export type SafariProcess = { pid: number; automation: boolean };
-export type Processes = { safari: SafariProcess[]; drivers: number[] };
+/** 프로세스 하나. exe 는 실행 파일(ps 의 comm), startedAt 은 시작 시각(ps 의 lstart), args 는 명령줄 전체다 */
+export type ProcessInfo = { pid: number; startedAt: string; exe: string; args: string };
 
-// Safari 본체의 실행 파일. 확장(…/Extensions/…/MacOS/…)과 도움 프로세스는 다른 경로다
-const SAFARI_BINARY = /\/Safari\.app\/Contents\/MacOS\/Safari(?:\s|$)/;
-const DRIVER_BINARY = /(?:^|\/)safaridriver(?:\s|$)/;
+const SAFARI_BINARY = '/Safari.app/Contents/MacOS/Safari';
+const LSTART = String.raw`[A-Z][a-z]{2} [A-Z][a-z]{2} [ \d]\d \d\d:\d\d:\d\d \d{4}`;
 
-/** `ps -axww -o pid=,args=` 의 출력에서 Safari 본체와 safaridriver 를 고른다 */
-export function parseProcesses(ps: string): Processes {
-	const out: Processes = { safari: [], drivers: [] };
-	for (const line of ps.split('\n')) {
-		const m = /^\s*(\d+)\s+(.*)$/.exec(line);
-		if (m?.[1] === undefined || m[2] === undefined) continue;
+/** Safari 본체의 실행 파일인가. 다른 프로그램의 인자에 든 Safari 경로는 보지 않는다 */
+const isSafari = (p: ProcessInfo): boolean => p.exe.endsWith(SAFARI_BINARY);
+const isAutomationSafari = (p: ProcessInfo): boolean => isSafari(p) && p.args.split(/\s+/).includes('--automation');
+const isDriver = (p: ProcessInfo): boolean => basename(p.exe) === 'safaridriver';
+const sameProcess = (a: ProcessInfo, b: ProcessInfo): boolean =>
+	a.pid === b.pid && a.startedAt === b.startedAt && a.exe === b.exe;
+
+/** `ps -axww -o pid=,lstart=,comm=` 와 `ps -axww -o pid=,args=` 의 출력을 pid 로 묶는다. 한쪽에만 있는 pid 는 버린다 */
+export function parseProcessList(comm: string, args: string): ProcessInfo[] {
+	const argsOf = new Map<number, string>();
+	for (const line of args.split('\n')) {
+		const m = /^\s*(\d+) (.*)$/.exec(line);
+		if (m?.[1] !== undefined && m[2] !== undefined) argsOf.set(Number(m[1]), m[2].trim());
+	}
+	const out: ProcessInfo[] = [];
+	const row = new RegExp(String.raw`^\s*(\d+)\s+(${LSTART})\s+(.+)$`);
+	for (const line of comm.split('\n')) {
+		const m = row.exec(line);
+		if (m?.[1] === undefined || m[2] === undefined || m[3] === undefined) continue;
 		const pid = Number(m[1]);
-		const args = m[2];
-		if (SAFARI_BINARY.test(args)) out.safari.push({ pid, automation: /\s--automation(?:\s|$)/.test(args) });
-		else if (DRIVER_BINARY.test(args.split(/\s/, 1)[0] ?? '')) out.drivers.push(pid);
+		const a = argsOf.get(pid);
+		if (a !== undefined) out.push({ pid, startedAt: m[2], exe: m[3].trimEnd(), args: a });
 	}
 	return out;
 }
 
 /** 시작하면 안 되는 까닭. 없으면 null 이다. 이 시험이 띄우지 않은 Safari 와 드라이버는 건드리지 않는다 */
-export function refuseToStart(p: Processes): string | null {
-	const everyday = p.safari.filter((s) => !s.automation).map((s) => s.pid);
+export function refuseToStart(list: readonly ProcessInfo[]): string | null {
+	const everyday = list.filter((p) => isSafari(p) && !isAutomationSafari(p)).map((p) => p.pid);
 	if (everyday.length > 0)
 		return `쓰던 Safari 가 떠 있다(pid ${everyday.join(', ')}). 이 시험은 그 Safari 를 건드리지 않는다. Safari 를 끄고 다시 돌린다`;
-	const leftover = p.safari.filter((s) => s.automation).map((s) => s.pid);
+	const leftover = list.filter(isAutomationSafari).map((p) => p.pid);
 	if (leftover.length > 0)
 		return `이 시험이 띄우지 않은 자동화 Safari 가 떠 있다(pid ${leftover.join(', ')}). 그 Safari 를 끄고 다시 돌린다`;
-	if (p.drivers.length > 0)
-		return `다른 safaridriver 가 돌고 있다(pid ${p.drivers.join(', ')}). 자동화 세션은 한 번에 하나다`;
+	const drivers = list.filter(isDriver).map((p) => p.pid);
+	if (drivers.length > 0)
+		return `다른 safaridriver 가 돌고 있다(pid ${drivers.join(', ')}). 자동화 세션은 한 번에 하나다`;
 	return null;
 }
 
-/** 시작한 뒤에 새로 생긴 자동화 Safari. before 는 시작하기 전에 떠 있던 Safari 의 pid 다 */
-export function ownedAutomationSafari(before: readonly number[], after: Processes): number[] {
-	return after.safari.filter((s) => s.automation && !before.includes(s.pid)).map((s) => s.pid);
+export type Claim = { owned: ProcessInfo | null; unclear: string | null };
+
+/**
+ * 세션을 여는 동안 새로 생긴 자동화 Safari 가 이 실행의 것인지 가린다. before 는 드라이버를 띄우기 전, after 는 세션을
+ * 연(또는 열지 못한) 뒤의 목록이다. 새것이 하나이고 이 실행의 드라이버 밖에 safaridriver 가 없을 때만 갖는다.
+ */
+export function claimAutomationSafari(
+	before: readonly ProcessInfo[],
+	after: readonly ProcessInfo[],
+	ownDriver: number | undefined
+): Claim {
+	const fresh = after.filter((p) => isAutomationSafari(p) && !before.some((b) => sameProcess(b, p)));
+	if (fresh.length === 0) return { owned: null, unclear: null };
+	const pids = fresh.map((p) => p.pid).join(', ');
+	const others = after.filter((p) => isDriver(p) && p.pid !== ownDriver).map((p) => p.pid);
+	if (others.length > 0)
+		return {
+			owned: null,
+			unclear: `다른 safaridriver(pid ${others.join(', ')}) 가 함께 돌아 자동화 Safari(pid ${pids}) 가 이 실행의 것인지 알 수 없다. 신호를 보내지 않았다. 그 Safari 를 확인해 끈다`
+		};
+	if (fresh.length > 1)
+		return {
+			owned: null,
+			unclear: `세션을 여는 동안 자동화 Safari 가 여럿 떴다(pid ${pids}). 어느 것이 이 실행의 것인지 알 수 없어 신호를 보내지 않았다. 그 Safari 를 확인해 끈다`
+		};
+	return { owned: fresh[0] ?? null, unclear: null };
+}
+
+// ---------- 호스트: 프로세스·HTTP·시계·잠금. 시험은 모의 호스트를 준다 ----------
+
+/** 이 실행이 띄운 safaridriver */
+export type DriverProcess = {
+	readonly pid: number | undefined;
+	exited(): boolean;
+	/** 표준 오류와 띄우지 못한 까닭 */
+	output(): string;
+	kill(sig: NodeJS.Signals): void;
+	/** 끝날 때까지 기다린다. 이미 끝났으면 바로 돌아온다 */
+	waitExit(): Promise<void>;
+};
+
+export type Lock = { acquire(): Promise<void>; release(): void };
+
+export type Host = {
+	processes(): Promise<ProcessInfo[]>;
+	processesSync(): ProcessInfo[];
+	spawnDriver(port: number): DriverProcess;
+	signal(pid: number, sig: NodeJS.Signals): void;
+	fetch(url: string, init: RequestInit): Promise<Response>;
+	/** ms 뒤에 울리는 취소 신호 */
+	timeout(ms: number): AbortSignal;
+	freePort(): Promise<number>;
+	sleep(ms: number): Promise<void>;
+	lock: Lock;
+	onExit(fn: () => void): void;
+	offExit(fn: () => void): void;
+};
+
+const isAlive = (pid: number): boolean => {
+	try {
+		process.kill(pid, 0);
+		return true;
+	} catch (error) {
+		// 권한이 없으면 프로세스는 있다
+		return error instanceof Error && 'code' in error && error.code === 'EPERM';
+	}
+};
+
+/** 잠금 파일에 적힌 pid. 파일이 없으면 undefined */
+function readOwner(path: string): number | undefined {
+	try {
+		return Number(readFileSync(path, 'utf8').trim());
+	} catch {
+		return undefined;
+	}
+}
+
+/** 잠금 파일. 잡은 프로세스의 pid 를 적는다. 그 pid 가 없으면 오래된 잠금으로 보고 넘겨받는다 */
+export function fileLock(path: string): Lock {
+	let held = false;
+	const tryCreate = (): boolean => {
+		try {
+			writeFileSync(path, String(process.pid), { flag: 'wx' });
+			return true;
+		} catch (error) {
+			if (error instanceof Error && 'code' in error && error.code === 'EEXIST') return false;
+			throw error;
+		}
+	};
+	return {
+		async acquire() {
+			for (let attempt = 0; attempt < 2; attempt++) {
+				if (tryCreate()) {
+					held = true;
+					return;
+				}
+				const owner = readOwner(path);
+				// 그 사이에 잠금이 풀렸다. 다시 잡아 본다
+				if (owner === undefined) continue;
+				if (Number.isInteger(owner) && owner > 0 && isAlive(owner))
+					throw new Error(`다른 Safari 시험이 잠금을 잡고 있다(pid ${owner}, ${path}). 그 시험이 끝난 뒤 다시 돌린다`);
+				// 잡은 프로세스가 없다. 오래된 잠금이다
+				try {
+					unlinkSync(path);
+				} catch {
+					// 다른 실행이 먼저 지웠다
+				}
+			}
+			throw new Error(`Safari 시험의 잠금을 잡지 못했다(${path})`);
+		},
+		release() {
+			if (!held) return;
+			held = false;
+			try {
+				if (readFileSync(path, 'utf8').trim() === String(process.pid)) unlinkSync(path);
+			} catch {
+				// 이미 없다
+			}
+		}
+	};
 }
 
 const execFileP = promisify(execFile);
+const PS_COMM = ['-axww', '-o', 'pid=,lstart=,comm='];
 const PS_ARGS = ['-axww', '-o', 'pid=,args='];
+const PS_BUFFER = 16 * 1024 * 1024;
 
-async function processes(): Promise<Processes> {
-	return parseProcesses((await execFileP('ps', PS_ARGS, { maxBuffer: 16 * 1024 * 1024 })).stdout);
-}
+export const systemHost: Host = {
+	async processes() {
+		const [comm, args] = await Promise.all([
+			execFileP('ps', PS_COMM, { maxBuffer: PS_BUFFER }),
+			execFileP('ps', PS_ARGS, { maxBuffer: PS_BUFFER })
+		]);
+		return parseProcessList(comm.stdout, args.stdout);
+	},
+	processesSync() {
+		return parseProcessList(
+			execFileSync('ps', PS_COMM, { encoding: 'utf8', maxBuffer: PS_BUFFER }),
+			execFileSync('ps', PS_ARGS, { encoding: 'utf8', maxBuffer: PS_BUFFER })
+		);
+	},
+	spawnDriver(port) {
+		const child = spawn('safaridriver', ['--port', String(port)], { stdio: ['ignore', 'ignore', 'pipe'] });
+		let output = '';
+		child.stderr?.setEncoding('utf8').on('data', (s: string) => (output += s));
+		// 띄우지 못한 것(명령이 없는 기기 등)은 오류 글로 남긴다
+		child.once('error', (e) => (output += `${e.message}\n`));
+		const exited = (): boolean => child.exitCode !== null || child.signalCode !== null || child.pid === undefined;
+		return {
+			pid: child.pid,
+			exited,
+			output: () => output,
+			// 끝난 자식에는 신호를 보내지 않는다(Node 가 그 pid 를 다시 쓰지 않는다)
+			kill: (sig) => void (exited() ? undefined : child.kill(sig)),
+			waitExit: async () => {
+				if (!exited()) await once(child, 'exit');
+			}
+		};
+	},
+	signal(pid, sig) {
+		try {
+			process.kill(pid, sig);
+		} catch {
+			// 이미 내려갔다
+		}
+	},
+	fetch: (url, init) => fetch(url, init),
+	timeout: (ms) => AbortSignal.timeout(ms),
+	freePort,
+	sleep: (ms) => new Promise((r) => setTimeout(r, ms)),
+	lock: fileLock(join(tmpdir(), 'presentation-hub-safari-automation.lock')),
+	onExit: (fn) => void process.once('exit', fn),
+	offExit: (fn) => void process.off('exit', fn)
+};
 
-function processesSync(): Processes {
-	try {
-		return parseProcesses(execFileSync('ps', PS_ARGS, { encoding: 'utf8', maxBuffer: 16 * 1024 * 1024 }));
-	} catch {
-		return { safari: [], drivers: [] };
+// ---------- 정리 ----------
+
+/** 이 실행이 가진 것과 그것을 내리는 법. 한 번만 돈다 */
+class Owned {
+	readonly #host: Host;
+	readonly #before: readonly ProcessInfo[];
+	#driver: DriverProcess | null = null;
+	#claim: Claim | null = null;
+	#stopped: Promise<void> | null = null;
+	readonly #onExit = (): void => this.#stopSync();
+
+	constructor(host: Host, before: readonly ProcessInfo[]) {
+		this.#host = host;
+		this.#before = before;
+	}
+
+	attach(driver: DriverProcess): void {
+		this.#driver = driver;
+		this.#host.onExit(this.#onExit);
+	}
+
+	/** 세션을 연 뒤(또는 열지 못한 뒤)의 목록으로 자동화 Safari 를 가린다 */
+	claim(after: readonly ProcessInfo[]): void {
+		this.#claim ??= claimAutomationSafari(this.#before, after, this.#driver?.pid);
+	}
+
+	/** 드라이버를 내리고, 가진 자동화 Safari 를 확인하며 내리고, 잠금을 놓는다. 가지지 못한 Safari 가 있으면 던진다 */
+	stop(): Promise<void> {
+		return (this.#stopped ??= this.#stop());
+	}
+
+	async #stop(): Promise<void> {
+		const host = this.#host;
+		try {
+			if (this.#driver !== null) await stopDriver(host, this.#driver);
+			if (this.#claim === null && this.#driver !== null) this.claim(await host.processes());
+			const owned = this.#claim?.owned ?? null;
+			if (owned !== null) await stopOwned(host, owned);
+		} finally {
+			host.offExit(this.#onExit);
+			host.lock.release();
+		}
+		if (this.#claim?.unclear) throw new Error(this.#claim.unclear);
+	}
+
+	// 프로세스가 끝날 때. 같은 규칙으로 동기로 한다
+	#stopSync(): void {
+		const host = this.#host;
+		try {
+			this.#driver?.kill('SIGKILL');
+			const now = host.processesSync();
+			if (this.#claim === null && this.#driver !== null) this.claim(now);
+			const owned = this.#claim?.owned ?? null;
+			if (owned !== null && now.some((p) => sameProcess(p, owned))) host.signal(owned.pid, 'SIGTERM');
+		} finally {
+			host.lock.release();
+		}
 	}
 }
 
-function signal(pid: number, sig: NodeJS.Signals): void {
-	try {
-		process.kill(pid, sig);
-	} catch {
-		// 이미 내려갔다
+/** 이 실행이 띄운 드라이버를 내린다. 시간 안에 내려가지 않으면 SIGKILL 한다 */
+async function stopDriver(host: Host, driver: DriverProcess): Promise<void> {
+	if (driver.exited()) return;
+	driver.kill('SIGTERM');
+	await Promise.race([driver.waitExit(), host.sleep(QUIT_LIMIT_MS)]);
+	if (!driver.exited()) driver.kill('SIGKILL');
+}
+
+/** 가진 자동화 Safari 를 SIGTERM 으로 내리고, 시간 안에 내려가지 않으면 SIGKILL 한다. 보내기 전마다 같은 프로세스인지 본다 */
+async function stopOwned(host: Host, owned: ProcessInfo): Promise<void> {
+	const still = async (): Promise<boolean> => (await host.processes()).some((p) => sameProcess(p, owned));
+	if (!(await still())) return;
+	host.signal(owned.pid, 'SIGTERM');
+	const until = Date.now() + QUIT_LIMIT_MS;
+	while (Date.now() < until) {
+		if (!(await still())) return;
+		await host.sleep(100);
 	}
+	if (await still()) host.signal(owned.pid, 'SIGKILL');
 }
 
 // ---------- WebDriver ----------
@@ -121,64 +370,51 @@ function isW3CError(x: unknown): x is W3CError {
 
 export type WindowRect = { x: number; y: number; width: number; height: number };
 
+const describe = (e: unknown): string => (e instanceof Error ? e.message : String(e));
+
 export class WebDriver {
+	readonly #host: Host;
 	readonly #base: string;
 	readonly #session: string;
 	readonly #caps: Record<string, unknown>;
-	readonly #stop: () => Promise<void>;
+	readonly #owned: Owned;
 
-	private constructor(base: string, session: string, caps: Record<string, unknown>, stop: () => Promise<void>) {
+	private constructor(host: Host, base: string, session: string, caps: Record<string, unknown>, owned: Owned) {
+		this.#host = host;
 		this.#base = base;
 		this.#session = session;
 		this.#caps = caps;
-		this.#stop = stop;
+		this.#owned = owned;
 	}
 
 	/**
-	 * safaridriver 를 빈 포트에 띄우고 새 세션을 연다. 떠 있는 Safari 나 다른 safaridriver 가 있으면 시작하지 않는다.
-	 * 세션을 열지 못하면 띄운 드라이버와 새로 생긴 자동화 Safari 를 내리고 까닭을 적어 던진다.
+	 * 잠금을 잡고, 떠 있는 Safari 와 safaridriver 가 없으면 safaridriver 를 빈 포트에 띄워 새 세션을 연다.
+	 * 세션을 열지 못하면 이 실행이 가진 것만 내리고 까닭을 적어 던진다.
 	 */
-	static async start(): Promise<WebDriver> {
-		const now = await processes();
-		const reason = refuseToStart(now);
-		if (reason !== null) throw new Error(reason);
-		const before = now.safari.map((s) => s.pid);
-
-		const port = await freePort();
-		const driver = spawn('safaridriver', ['--port', String(port)], { stdio: ['ignore', 'ignore', 'pipe'] });
-		let stderr = '';
-		driver.stderr?.setEncoding('utf8').on('data', (s: string) => (stderr += s));
-		// 띄우지 못한 것(명령이 없는 기기 등)은 오류 글로 남긴다
-		driver.once('error', (e) => (stderr += `${e.message}\n`));
-
-		// 시험 프로세스가 도중에 끝나도 이 시험이 띄운 것이 남지 않게 한다
-		const killOnExit = (): void => {
-			if (driver.pid !== undefined) signal(driver.pid, 'SIGKILL');
-			for (const pid of ownedAutomationSafari(before, processesSync())) signal(pid, 'SIGTERM');
-		};
-		process.once('exit', killOnExit);
-		let stopped: Promise<void> | null = null;
-		const stop = (): Promise<void> =>
-			(stopped ??= (async () => {
-				try {
-					await stopDriver(driver);
-				} finally {
-					await stopAutomationSafari(before);
-					process.off('exit', killOnExit);
-				}
-			})());
-
-		const base = `http://127.0.0.1:${port}`;
+	static async start(host: Host = systemHost): Promise<WebDriver> {
+		await host.lock.acquire();
+		let owned: Owned | null = null;
 		try {
-			await waitReady(base, driver, () => stderr);
+			const before = await host.processes();
+			const reason = refuseToStart(before);
+			if (reason !== null) throw new Error(reason);
+			owned = new Owned(host, before);
+
+			const port = await host.freePort();
+			const driver = host.spawnDriver(port);
+			owned.attach(driver);
+			const base = `http://127.0.0.1:${port}`;
+			await waitReady(host, base, driver);
 			let value: unknown;
 			try {
-				value = await call(base, 'POST', '/session', { capabilities: { alwaysMatch: { browserName: 'safari' } } });
+				value = await call(host, base, 'POST', '/session', { capabilities: { alwaysMatch: { browserName: 'safari' } } });
 			} catch (e) {
 				throw new Error(
-					`Safari 자동화 세션을 열지 못했다. 원격 자동화가 꺼져 있으면 'sudo safaridriver --enable' 을 한 번 돌린다: ${String(e)}`,
+					`Safari 자동화 세션을 열지 못했다. 원격 자동화가 꺼져 있으면 'sudo safaridriver --enable' 을 한 번 돌린다: ${describe(e)}`,
 					{ cause: e }
 				);
+			} finally {
+				owned.claim(await host.processes());
 			}
 			if (
 				typeof value !== 'object' ||
@@ -190,9 +426,18 @@ export class WebDriver {
 				value.capabilities === null
 			)
 				throw new Error(`세션 답의 꼴이 다르다: ${JSON.stringify(value)}`);
-			return new WebDriver(base, value.sessionId, { ...value.capabilities }, stop);
+			return new WebDriver(host, base, value.sessionId, { ...value.capabilities }, owned);
 		} catch (e) {
-			await stop();
+			if (owned === null) {
+				host.lock.release();
+				throw e;
+			}
+			let stopError: unknown = null;
+			await owned.stop().catch((error: unknown) => {
+				stopError = error;
+			});
+			// 처음 까닭을 그대로 두고 정리의 실패를 덧붙인다
+			if (stopError !== null) throw new Error(`${describe(e)} / 정리: ${describe(stopError)}`, { cause: e });
 			throw e;
 		}
 	}
@@ -266,26 +511,33 @@ export class WebDriver {
 		await this.#cmd('POST', '/refresh', {});
 	}
 
-	/** 세션을 닫고 드라이버와 이 시험이 띄운 자동화 Safari 를 내린다. 세션 닫기가 실패해도 둘 다 내린다 */
+	/** 세션을 닫고 이 실행이 가진 드라이버와 자동화 Safari 를 내린다. 세션 닫기가 실패해도 정리는 끝까지 하고 실패를 알린다 */
 	async quit(): Promise<void> {
+		const errors: unknown[] = [];
 		try {
 			await this.#cmd('DELETE', '');
-		} finally {
-			await this.#stop();
+		} catch (e) {
+			errors.push(e);
 		}
+		try {
+			await this.#owned.stop();
+		} catch (e) {
+			errors.push(e);
+		}
+		if (errors.length > 0) throw new Error(errors.map(describe).join(' / '), { cause: errors[0] });
 	}
 
 	#cmd(method: string, path: string, body?: unknown): Promise<unknown> {
-		return call(this.#base, method, `/session/${this.#session}${path}`, body);
+		return call(this.#host, this.#base, method, `/session/${this.#session}${path}`, body);
 	}
 }
 
-async function call(base: string, method: string, path: string, body?: unknown): Promise<unknown> {
-	const res = await fetch(base + path, {
+async function call(host: Host, base: string, method: string, path: string, body?: unknown): Promise<unknown> {
+	const res = await host.fetch(base + path, {
 		method,
 		headers: body === undefined ? undefined : { 'content-type': 'application/json' },
 		body: body === undefined ? undefined : JSON.stringify(body),
-		signal: AbortSignal.timeout(commandLimit(method, path))
+		signal: host.timeout(commandLimit(method, path))
 	});
 	const text = await res.text();
 	let parsed: unknown;
@@ -301,48 +553,22 @@ async function call(base: string, method: string, path: string, body?: unknown):
 	return value ?? null;
 }
 
-/** 드라이버가 /status 에 답할 때까지 기다린다. 그 전에 프로세스가 끝나면 stderr 를 실어 던진다 */
-async function waitReady(base: string, driver: ChildProcess, stderr: () => string): Promise<void> {
+/** 드라이버가 /status 에 답할 때까지 기다린다. 그 전에 프로세스가 끝나면 그 출력을 실어 던진다 */
+async function waitReady(host: Host, base: string, driver: DriverProcess): Promise<void> {
 	const until = Date.now() + START_LIMIT_MS;
 	while (Date.now() < until) {
-		await new Promise((r) => setTimeout(r, 100));
-		if (driver.exitCode !== null || driver.signalCode !== null || driver.pid === undefined)
-			throw new Error(
-				`safaridriver 가 돌지 않는다(${driver.exitCode ?? driver.signalCode ?? '띄우지 못함'}): ${stderr().trim()}`
-			);
+		if (driver.exited())
+			throw new Error(`safaridriver 가 돌지 않는다: ${driver.output().trim() || '띄우지 못함'}`);
 		try {
-			const res = await fetch(`${base}/status`, { signal: AbortSignal.timeout(Math.max(until - Date.now(), 1)) });
+			const res = await host.fetch(`${base}/status`, {
+				method: 'GET',
+				signal: host.timeout(Math.max(until - Date.now(), 1))
+			});
 			if (res.ok) return;
 		} catch {
 			// 아직 듣지 않는다
 		}
+		await host.sleep(100);
 	}
-	throw new Error(`safaridriver 가 ${START_LIMIT_MS}ms 안에 답하지 않았다: ${stderr().trim()}`);
-}
-
-/** 이 시험이 띄운 드라이버를 내린다. 시간 안에 내려가지 않으면 SIGKILL 한다 */
-async function stopDriver(driver: ChildProcess): Promise<void> {
-	if (driver.exitCode !== null || driver.signalCode !== null || driver.pid === undefined) return;
-	const exited = once(driver, 'exit');
-	driver.kill('SIGTERM');
-	const timer = setTimeout(() => driver.kill('SIGKILL'), QUIT_LIMIT_MS);
-	try {
-		await exited;
-	} finally {
-		clearTimeout(timer);
-	}
-}
-
-/** 시작한 뒤에 새로 생긴 자동화 Safari 를 SIGTERM 으로 내리고, 시간 안에 내려가지 않은 것은 SIGKILL 한다 */
-async function stopAutomationSafari(before: readonly number[]): Promise<void> {
-	const pids = ownedAutomationSafari(before, await processes());
-	for (const pid of pids) signal(pid, 'SIGTERM');
-	let left = pids;
-	const until = Date.now() + QUIT_LIMIT_MS;
-	while (left.length > 0 && Date.now() < until) {
-		await new Promise((r) => setTimeout(r, 100));
-		const alive = (await processes()).safari.map((s) => s.pid);
-		left = left.filter((pid) => alive.includes(pid));
-	}
-	for (const pid of left) signal(pid, 'SIGKILL');
+	throw new Error(`safaridriver 가 ${START_LIMIT_MS}ms 안에 답하지 않았다: ${driver.output().trim()}`);
 }
