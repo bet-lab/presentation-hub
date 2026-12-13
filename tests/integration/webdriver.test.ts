@@ -681,7 +681,10 @@ const NOT_SHOWN = /이 실행의 것으로 확인되지 않아 신호를 보내�
 /** 증명한 Safari 에만 쓰는 말 */
 const OWN = /이 실행이 띄운 자동화 Safari/;
 /** 증명했는데 신원을 다시 확인하지 못했을 때의 말. 시작 시각과 표시를 보고, 아니면 두라고 한다 */
-const RECHECK = /ps -p 4100001 -o lstart=,args=.*시작 시각이 Sun Dec 13 11:05:00 2026.*--automation.*아니면 그대로 둔다/;
+/** 끄기 전에 손으로 볼 셋: 첫 낱말이 Safari 실행 파일 경로로 끝나는지, --automation 이 따로 선 낱말인지, 시작 시각이 같은지 */
+const IDENTITY =
+	/ps -p 4100001 -o lstart=,args=.*첫 낱말이 \/Safari\.app\/Contents\/MacOS\/Safari 로 끝나고.*--automation 이 따로 선 낱말로 있고.*시작 시각이 Sun Dec 13 11:05:00 2026/;
+const RECHECK = new RegExp(`${IDENTITY.source}.*아니면 그대로 둔다`);
 /** 남은 드라이버를 끄기 전에 볼 것. 요청 바로 앞의 목록에서 읽은 시작 시각과 포트로 이 실행의 드라이버인지 본다 */
 const DRIVER_HINT =
 	/ps -p 4000000 -o lstart=,args= 로 safaridriver --port 4444 이고 시작 시각이 Sun Dec 13 11:00:00 2026 인지 본 뒤에만 kill 4000000 로 끈다\. 확실하지 않으면 그대로 둔다/;
@@ -871,7 +874,7 @@ describe('WebDriver.start()·quit() 의 정리', () => {
 			[MINE, 'SIGKILL']
 		]);
 		expect(r.error).toMatch(/이 실행이 띄운 자동화 Safari\(pid 4100001, 시작 Sun Dec 13 11:05:00 2026\).*내려가지 않았다/);
-		expect(r.error).toMatch(/⌘Q.*ps -p 4100001 -o lstart=,args=.*--automation.*kill 4100001/);
+		expect(r.error).toMatch(new RegExp(`⌘Q.*${IDENTITY.source}.*kill 4100001.*아니면 그대로 둔다`));
 		expect(r.lockHeld()).toBe(false);
 	});
 
@@ -1106,7 +1109,7 @@ describe('프로세스가 끝날 때의 훅', () => {
 		f.runHooks();
 		const text = f.exitLines.join('\n');
 		expect(text).toMatch(/이 실행이 띄운 자동화 Safari\(pid 4100001, 시작 Sun Dec 13 11:05:00 2026\) 를 끄지 않고 끝났다/);
-		expect(text).toMatch(/ps -p 4100001 -o lstart=,args=.*--automation/);
+		expect(text).toMatch(RECHECK);
 	});
 
 	it('증명하지 못했으면 보지 않았다고 하고, 찾아 확인하되 알 수 없으면 두라고 한다', async () => {

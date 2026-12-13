@@ -325,7 +325,9 @@ describe('끝날 때 훅(따로 된 프로세스)', () => {
 	it('증명한 Safari 는 끄지 않고 pid·시작 시각과 확인하는 법을 알린다', () => {
 		const r = exitRun('exit-confirmed');
 		expect(r.stderr).toMatch(/이 실행이 띄운 자동화 Safari\(pid 4100001, 시작 Sun Dec 13 11:00:00 2026\) 를 끄지 않고 끝났다/);
-		expect(r.stderr).toMatch(/ps -p 4100001 -o lstart=,args=.*--automation/);
+		expect(r.stderr).toMatch(
+			/ps -p 4100001 -o lstart=,args=.*첫 낱말이 \/Safari\.app\/Contents\/MacOS\/Safari 로 끝나고.*--automation 이 따로 선 낱말로 있고.*시작 시각이 Sun Dec 13 11:00:00 2026.*아니면 그대로 둔다/
+		);
 		// 남은 드라이버도 시작 시각과 포트로 이 실행의 것인지 본 뒤에만 끄게 한다
 		expect(r.stderr).toMatch(/ps -p 4000000 -o lstart=,args= 로 safaridriver --port 4444 이고 시작 시각이 Sun Dec 13 11:00:00 2026 인지 본 뒤에만 kill 4000000/);
 	});

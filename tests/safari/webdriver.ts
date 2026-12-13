@@ -29,8 +29,9 @@ import { SAFARI_LOCK_PORT, portLock, type Lock } from './port-lock.ts';
 //
 // 운영체제가 정한 한계. 없애지 않고 여기와 docs/checks/safari-manual.md 의 「자동 시험이 가릴 수 없는 것」에 적어 둔다.
 // 1. ps 로 본 때와 kill() 사이에 pid 의 주인이 바뀔 수 있다. macOS 에는 핸들로 신호를 보내는 길(Linux 의 pidfd)이 없다.
-//    신호마다 새 확인의 답을 받은 동기 흐름에서 보내 틈을 좁힌다. ps 한 번의 수십 밀리초는 남는다. 그 안에 pid 가 다시
-//    쓰이려면 pid 가 한 바퀴 돌고 시작 시각이 초까지 같아야 한다.
+//    신호마다 새 확인의 답을 받은 동기 흐름에서 보내 틈을 좁힌다. 틈은 ps 한 번이 그 줄을 읽은 때부터 신호까지, ps 한 번
+//    길이(수십 밀리초)만큼 남는다. 그 사이 확인한 Safari 가 끝나고 다른 프로세스가 그 pid 를 받으면, 새 프로세스의 시작
+//    시각이 무엇이든 신호는 그 프로세스로 간다.
 // 2. 같은 프로세스인지는 pid, 시작 시각(초), 자동화 낱말로만 가린다. 셋이 모두 같은 다른 프로세스는 가려내지 못한다.
 // 3. 꼴이 맞지 않는 ps 줄은 건너뛴다(시작 시각 가운데에서 잘린 줄 등). 그런 줄은 "내려갔다" 로 읽힐 수 있다.
 // 4. 잠금 포트의 좁은 한계(port-lock.ts 머리의 주석).
@@ -406,12 +407,14 @@ const cannotList = (error: unknown): string =>
 	`떠 있는 자동화 Safari 를 확인하지 못했다(${describe(error)}). 신호를 보내지 않았다. ${MANUAL}대로 자동화 Safari 를 찾아 확인하고, 확실하지 않으면 그대로 둔다`;
 /** 증명한 Safari 에만 쓰는 말 */
 const ownLabel = (s: ProcessInfo): string => `이 실행이 띄운 자동화 Safari(pid ${s.pid}, 시작 ${s.startedAt})`;
+/** 끄기 전에 손으로 볼 셋. 시험이 신원을 가리는 법과 같다: 첫 낱말의 실행 파일, 따로 선 --automation 낱말, 시작 시각 */
+const identityCheck = (s: ProcessInfo): string =>
+	`ps -p ${s.pid} -o lstart=,args= 로 보아 첫 낱말이 ${SAFARI_BINARY} 로 끝나고, --automation 이 따로 선 낱말로 있고, 시작 시각이 ${s.startedAt}`;
 /** 증명한 Safari 가 남았을 때 끄는 법 */
 const quitHint = (s: ProcessInfo): string =>
-	`그 창에서 ⌘Q 로 끄거나, ps -p ${s.pid} -o lstart=,args= 로 시작 시각이 ${s.startedAt} 이고 --automation 이 붙어 있는지 본 뒤 kill ${s.pid} 로 끈다`;
+	`그 창에서 ⌘Q 로 끄거나, ${identityCheck(s)} 인지 본 뒤 kill ${s.pid} 로 끈다. 셋 가운데 하나라도 아니면 그대로 둔다`;
 /** 증명했지만 지금은 신원을 확인하지 못했을 때. 확인되면 끄고 아니면 둔다 */
-const recheckHint = (s: ProcessInfo): string =>
-	`ps -p ${s.pid} -o lstart=,args= 로 보아 시작 시각이 ${s.startedAt} 이고 --automation 이 붙어 있으면 끄고(⌘Q 또는 kill ${s.pid}), 아니면 그대로 둔다`;
+const recheckHint = (s: ProcessInfo): string => `${identityCheck(s)} 이면 끄고(⌘Q 또는 kill ${s.pid}), 아니면 그대로 둔다`;
 
 /** 증명한 Safari 를 다시 본 결과. 확인하지 못했으면 알릴 까닭(Error) */
 type Look = 'gone' | 'same' | Error;
