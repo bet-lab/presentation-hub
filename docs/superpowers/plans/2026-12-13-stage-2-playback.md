@@ -10,7 +10,7 @@
 
 **Spec:** `docs/superpowers/specs/2026-12-11-presentation-hub-design.md` 의 18절 2단계. 덱은 6.2절, 장면 계약·움직임·기준 시각·준비됨은 6.3절, 전환은 6.4절, 입력은 6.5절, `part` 는 6.6절, 발표 주소와 플레이어 문서는 9절·9.2절, 테마는 13절, 허브 틀은 14절, 운영과 작업 공간은 15.1·15.2절, 하위 호환은 16절, 검사는 17절이다. 단계의 작업과 검사는 `docs/superpowers/plans/2026-12-11-presentation-hub-roadmap.md` 「2단계 재생」이 정하고, 허브 화면은 `docs/superpowers/plans/2026-12-11-hub-interface-and-design-stack.md`(이하 '허브 화면 계획')를 따른다.
 
-**승인 근거:** 로드맵 「모든 단계에 걸리는 약속」의 첫 줄(단계마다 세부 계획을 소유자에게 보인 뒤 짓는다). 이 계획이 딛는 코드는 1단계 세 PR(#13–#15)을 쌓은 마지막 브랜치 `feat/stage-1c-bake-offline` 이다.
+**승인 근거:** 로드맵 「모든 단계에 걸리는 약속」의 첫 줄(단계마다 세부 계획을 소유자에게 보인 뒤 짓는다). 소유자가 2026-12-13에 이 계획을 승인하고, PR 묶음은 추천안을, 배치 값과 차트 꼴은 2단계에 넣기를 골랐다. 이 계획이 딛는 코드는 1단계 세 PR(#13–#15)을 쌓은 마지막 브랜치 `feat/stage-1c-bake-offline` 이다.
 
 ## 넘겨받는 사람에게
 
@@ -76,7 +76,7 @@
 | 기본 이동 시간 | 장면에 `beatDur` 가 없으면 800ms(설계 6.3절의 예). 전환의 `dur` 가 없으면 500ms | 기준 시각 계산이 언제나 값을 갖게 한다 |
 | 씨앗 난수 | `scene-kit/core` 의 `seededRandom(seed)` 가 32비트 mulberry32 생성기를 돌려준다. `seed` 는 0 이상 2³²−1 이하의 정수다 | 엔진마다 같은 수열이 나온다 |
 | 칸 선언 | 1단계의 `text`·`media`·`list` 에 `number({ label, min?, max?, step? })`, `color({ label })`(값은 `themeContract` 의 색 이름 하나), `select({ label, options })` 를 더한다. 덱 검사가 이 선언으로 `props` 를 본다 | 로드맵 작업 2 |
-| `themeContract` | `scene-kit/core` 가 이름 목록을 내보낸다. 글자 역할, 색 역할, 간격·반지름 단계이고, 이름은 허브 화면 계획 4.2절대로 앞선 엔진의 테마 변수 이름을 따른다. 배치 값과 차트 꼴을 이 목록에 넣을지는 이 계획을 승인할 때 소유자가 정한다. 로드맵은 2단계에 함께 넣거나 늦어도 3단계에 넣는다고 적었다. 2단계에 넣으면 작업 2가 짓는다 | 장면과 테마가 같은 목록을 본다 |
+| `themeContract` | `scene-kit/core` 가 이름 목록을 내보낸다. 글자 역할, 색 역할, 간격·반지름 단계이고, 이름은 허브 화면 계획 4.2절대로 앞선 엔진의 테마 변수 이름을 따른다. 배치 값(바깥 여백 넷, 제목 자리와 최대 너비와 제목 아래 간격, 단 수와 단 사이, 쪽 번호·출처 줄의 자리와 글자 역할)과 차트 꼴(축·눈금선의 색과 두께, 계열 색의 차례, 강조 계열의 색, 차트 글자의 역할, 고정폭 숫자 여부)도 이 목록에 넣는다(소유자 결정 2026-12-13, 설계 13절). 작업 2가 짓고, 정확한 이름은 작업 2가 같은 이름 규칙으로 정해 `domain.md` 에 적는다 | 장면과 테마가 같은 목록을 본다. `themeContract` 를 지을 때 함께 넣는 것이 가장 싸다. 3단계로 미루면 내용 리포의 테마를 먼저 채우고 기본 장면을 옮기는 단계가 하나 더 생긴다(설계 13절·19절) |
 | 기본 테마 | `src/themes/default/theme.css` 가 정본이고, `src/themes/default/tokens.ts` 는 `pnpm themes:tokens` 가 만든다. 시험이 만든 파일이 최신인지 본다 | 내용 리포의 테마와 같은 길(CSS)로 검사하고 싣는다. `tokens.ts` 는 시험과 `check:scenes` 가 기본 테마의 값을 견줄 때 쓴다 |
 | 테마 거는 법 | 플레이어 문서의 무대 뿌리 바로 아래 하나뿐인 자식이 `.ph-theme` 이고, `stage` 가 덱의 `theme` 을 `data-theme` 에 단다. 세대 목록의 `themes[<id>]` 에 `css` 와 글꼴 파일 목록을 싣는다. 덱의 테마가 세대에 없거나 검사에 걸렸으면 `default` 로 그리고 `theme-unavailable` 을 알린다 | 허브 화면 계획 4.2절 |
 | 테마 정적 검사의 자리 | `stage-build` 가 세대를 만들 때 돈다. 걸린 테마는 세대 목록에서 빼고 빌드 알림의 `themeErrors` 에 싣는다. 세대 자체는 만든다 | "통과하지 못한 테마는 걸지 않고 오류로 보인다"(로드맵 8a). 테마 하나 때문에 장면 화면 전체가 멈추지 않는다 |
@@ -101,7 +101,7 @@
 
 ## PR 묶음
 
-PR 묶음은 소유자가 고른다. 아래는 추천안이다. 소유자가 다른 안을 고르면 이 절을 그 안으로 고친 뒤 시작한다.
+소유자가 2026-12-13에 아래 안을 골랐다.
 
 | PR | 작업 | 화면 | 기대는 것 |
 |---|---|---|---|
@@ -313,7 +313,7 @@ git add -A && git commit -m "feat: 덱을 읽어 판을 옮기고 검사하는 d
   - `number(o: { label: string; min?: number; max?: number; step?: number }): NumberField`, `color(o: { label: string }): ColorField`, `select<T extends string>(o: { label: string; options: readonly T[] }): SelectField<T>`. 1단계의 `text`, `media`, `list` 도 이 면에 있다.
   - `EASE_NAMES: readonly ['linear', 'ease', 'ease-in', 'ease-out', 'ease-in-out']`, `ease(name: EaseName, t: number): number`.
   - `seededRandom(seed: number): () => number`.
-  - `THEME_CONTRACT: readonly string[]`(변수 이름, `--` 를 붙인 꼴).
+  - `THEME_CONTRACT: readonly string[]`(변수 이름, `--` 를 붙인 꼴). 글자 역할, 색 역할, 간격·반지름 단계에 더해 배치 값과 차트 꼴의 이름이 있다(「계획에서 정한 것」의 `themeContract` 줄).
   - `CANVASES: readonly [{ width: 1280; height: 720 }, { width: 1280; height: 800 }]`.
   - `SceneMetaJson = { id: string; version: number; name: string; kind: 'continuous' | 'slide'; fields: Record<string, FieldJson>; anchors: string[]; beats: number[] | null; beatDur: number; continuable: boolean; variantOf: string | null }`, `sceneMeta(def: SceneDef): SceneMetaJson`(`beatDur` 가 없으면 800).
 - Produces(세대 목록): `scenes[<id>].meta: SceneMetaJson`. `stage-build` 의 `index.server.ts` 가 `sceneMetasOf(current: GenerationsJson): SceneMetaListJson`(`{ scenes: SceneMetaJson[] }`)를 내보낸다. 세대가 아직 없으면(첫 빌드가 실패한 경우) `{ scenes: [] }` 다. 배선이 세대 유무로 가르지 않게 하려는 것이다.
@@ -328,6 +328,8 @@ it('version 이 1보다 크면 migrate 가 있어야 한다', …)
 // src/scene-kit/random.test.ts
 it('같은 seed 는 같은 수열을 내고 값은 [0, 1) 이다', …)
 it('seed 0 과 2**32-1 을 받고 그 밖은 던진다', …)
+// src/scene-kit/theme-contract.test.ts
+it('THEME_CONTRACT 에 설계 13절의 배치 값과 차트 꼴 항목마다 이름이 있고, 이름이 겹치지 않는다', …)
 // src/scene-kit/easing.test.ts
 it('다섯 이름의 곡선이 t=0 에서 0, t=1 에서 1 이고 견본 값이 CSS 곡선과 1e-6 안에서 같다', …)
 // src/scene-kit/frame.test.ts
@@ -683,6 +685,7 @@ it('Range 요청에 206 과 Content-Range 로 답한다', …)
 it('64자 소문자 16진수가 아니면 404, 내용 뿌리 밖으로 풀리는 링크는 404', …)
 // tests/e2e/default-scenes.spec.ts — /scenes/ 의 미리보기와 시험용 페이지로
 test('기본 장면 넷이 두 캔버스에서 진행도 0·0.5·1 을 넘침 없이 그린다', …)   // 작업 9 의 check:scenes 도 같은 것을 본다
+test('two-column 의 제목과 단이 테마의 배치 값 자리에 놓인다', …)            // 계산된 위치를 배치 값과 견준다
 test('예제 매체(그림·영상)가 무대에 그려진다', …)
 ```
 
@@ -693,7 +696,7 @@ Expected: FAIL
 
 - [ ] **Step 3: 짓는다**
 
-장면 스타일은 Svelte 범위 스타일이고 `THEME_CONTRACT` 의 변수와 제 `--scene-*` 만 쓴다. 진행도로 정해지는 요소에 `data-progress-part` 를 단다. `pan-board` 는 `continuable: true` 와 앵커를 선언한다. 예제 매체는 `make-media.sh` 가 만들고 메타의 `source` 에 그 스크립트를 적는다.
+장면 스타일은 Svelte 범위 스타일이고 `THEME_CONTRACT` 의 변수와 제 `--scene-*` 만 쓴다. 낱장 장면(`title`, `two-column`, `placeholder`)은 테마의 배치 값(바깥 여백, 제목 자리, 단 격자)으로 자리를 잡는다. `pan-board` 처럼 이어지는 장면은 맞는 값만 쓴다(설계 13절). 진행도로 정해지는 요소에 `data-progress-part` 를 단다. `pan-board` 는 `continuable: true` 와 앵커를 선언한다. 예제 매체는 `make-media.sh` 가 만들고 메타의 `source` 에 그 스크립트를 적는다.
 
 - [ ] **Step 4: 통과하는지 본다**
 
@@ -1226,7 +1229,7 @@ git add -A && git commit -m "docs: 2단계가 바꾼 현재 상태를 스킬과 
 | 5.2절 서비스 | 작업 10 |
 | 5.5절 Tailwind·shadcn-svelte, 허브 토큰 | 작업 8a, 8b |
 | 9절 발표 화면, 9.2절 넣은 플레이어와 덮개 | 작업 6, 8a |
-| 13절 테마 뿌리와 `themeContract`, 배치 값과 차트 꼴, 내용 테마·글꼴 | 작업 2, 8a(배치 값과 차트 꼴은 소유자의 결정에 따라 작업 2 또는 3단계) |
+| 13절 테마 뿌리와 `themeContract`, 배치 값과 차트 꼴, 내용 테마·글꼴 | 작업 2(이름. 배치 값과 차트 꼴 포함, 소유자 결정 2026-12-13), 8a(기본 테마의 값), 7(기본 장면이 배치 값을 쓴다) |
 | 17절 테마 범위(공개 CI, 세대 빌드), 허브 화면 검사 | 작업 8a, 8b |
 | 허브 화면 계획의 P1 | P1 |
 | 6.2절 덱 파일, 16절 판 옮기기, 없는 장면 | 작업 1, 4a, 6 |
