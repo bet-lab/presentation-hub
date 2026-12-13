@@ -99,8 +99,12 @@ const isSafari = (p: ProcessInfo): boolean => command(p).endsWith(SAFARI_BINARY)
 /** 자동화 Safari. 따로 선 낱말 --automation 이 있어야 한다(잘린 --automat 이나 x--automation 은 아니다) */
 const isAutomationSafari = (p: ProcessInfo): boolean => isSafari(p) && words(p).slice(1).includes('--automation');
 const isDriver = (p: ProcessInfo): boolean => basename(command(p)) === 'safaridriver';
-/** 명령줄을 읽을 수 없는 Safari 같은 줄. ps 는 인자를 읽지 못하면(끝나는 중 등) 짧은 이름을 괄호에 넣어 보인다 */
-const isUnreadable = (p: ProcessInfo): boolean => p.args.startsWith('(') || command(p) === 'Safari';
+/**
+ * 명령줄을 읽을 수 없는 Safari 같은 줄. ps 는 인자를 읽지 못하면(끝나는 중 등) 그 프로세스의 짧은 이름을 괄호에 넣어
+ * 보인다. Safari 본체와 드라이버의 짧은 이름은 Safari·safaridriver 다. 다른 이름의 괄호 줄(끝나는 다른 프로그램)은 보지 않는다
+ */
+const UNREADABLE = /^\(?(Safari|safaridriver)\)?$/;
+const isUnreadable = (p: ProcessInfo): boolean => UNREADABLE.test(p.args) || command(p) === 'Safari';
 const sameProcess = (a: ProcessInfo, b: ProcessInfo): boolean => a.pid === b.pid && a.startedAt === b.startedAt;
 const pidsOf = (list: readonly ProcessInfo[]): string => list.map((p) => p.pid).join(', ');
 

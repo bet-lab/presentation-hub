@@ -130,8 +130,15 @@ describe('프로세스 읽기', () => {
 	});
 
 	it('명령줄을 읽을 수 없는 Safari 같은 줄이 있으면 잠시 기다렸다가 다시 돌리라고 멈춘다', () => {
-		for (const args of ['(Safari)', 'Safari', '(safaridriver)', '(anything)'])
+		for (const args of ['(Safari)', 'Safari', 'Safari -x', '(safaridriver)'])
 			expect(refuseToStart([proc(5300, args)]), args).toMatch(/명령줄을 읽을 수 없는.*5300.*잠시 기다렸다가.*ps -p/);
+	});
+
+	it('끝나는 다른 프로그램의 괄호 줄은 Safari 같은 줄이 아니다(실제 Safari 실행에서 본 꼴)', () => {
+		for (const args of ['(node)', '(sh)', '(esbuild)']) {
+			expect(refuseToStart([proc(5300, args)]), args).toBeNull();
+			expect(claimAutomationSafari([], [automation(5100), proc(5300, args)], 6000).owned?.pid, args).toBe(5100);
+		}
 	});
 
 	it('세션 전후 목록에서 새로 생긴 자동화 Safari 가 하나이고 다른 드라이버가 없을 때만 이 실행의 것으로 본다', () => {
