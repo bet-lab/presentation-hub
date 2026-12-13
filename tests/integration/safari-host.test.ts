@@ -1,6 +1,6 @@
 import { spawn, spawnSync, type ChildProcess } from 'node:child_process';
 import { EventEmitter } from 'node:events';
-import { access, chmod, writeFile } from 'node:fs/promises';
+import { access, chmod, readFile, writeFile } from 'node:fs/promises';
 import { connect, createServer } from 'node:net';
 import { join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
@@ -44,11 +44,24 @@ describe('실제 호스트의 프로세스 목록', () => {
 		return bin.dir;
 	}
 
-	it('SIGTERM 을 무시하는 ps 도 준 시간에 끊는다(SIGKILL)', async () => {
-		await fakePs("#!/bin/sh\ntrap '' TERM\n/bin/sleep 2.2\n");
+	it('SIGTERM 을 무시하는 ps 도 준 시간에 끊고, 그 ps 를 SIGKILL 로 내린다', async () => {
+		const dir = await fakePs('#!/bin/sh\necho $$ > "${0%/*}/pid"\ntrap \'\' TERM\n/bin/sleep 2.2\n');
 		const started = Date.now();
 		await expect(systemHost.processes(400)).rejects.toThrow();
 		expect(Date.now() - started).toBeLessThan(1_500);
+		// 모의 ps(이 시험이 띄운 셸)가 내려갔는지 본다. 그 손자 sleep 은 2.2 초 안에 스스로 끝난다
+		const pid = Number(await readFile(join(dir, 'pid'), 'utf8'));
+		const alive = (): boolean => {
+			try {
+				process.kill(pid, 0);
+				return true;
+			} catch {
+				return false;
+			}
+		};
+		const end = Date.now() + 1_000;
+		while (alive() && Date.now() < end) await new Promise((r) => setTimeout(r, 20));
+		expect(alive()).toBe(false);
 	});
 
 	it('ps 가 끊긴 뒤에도 출력을 붙든 손자가 있으면, 기한에 맞춘 시계로 끝낸다', async () => {
@@ -60,7 +73,7 @@ describe('실제 호스트의 프로세스 목록', () => {
 	});
 
 	it('남은 시간이 없으면 ps 를 띄우지 않고 실패한다', async () => {
-		const dir = await fakePs('#!/bin/sh\n: > "$(dirname "$0")/ran"\n');
+		const dir = await fakePs('#!/bin/sh\n: > "${0%/*}/ran"\n');
 		await expect(systemHost.processes(0)).rejects.toThrow(/남지 않았다/);
 		await expect(access(join(dir, 'ran'))).rejects.toThrow();
 	});
