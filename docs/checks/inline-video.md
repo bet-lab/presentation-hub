@@ -52,9 +52,9 @@
 
 | 엔진 | `inline`+blob | `inline`+data | `folder` |
 |---|---|---|---|
-| Chrome 158.0.8127.108 (Playwright) | 통과(13/13) | 통과(13/13) | 통과(13/13) |
-| WebKit 27.2 (Playwright) | 통과(13/13) | 통과(13/13) | 통과(13/13) |
+| Chrome 158.0.8127.108 (Playwright) | 통과(18/18) | 통과(18/18) | 통과(18/18) |
+| WebKit 27.2 (Playwright) | 통과(18/18) | 통과(18/18) | 통과(18/18) |
 | Safari 27.2 (safaridriver, 127.0.0.1) | 통과(4/4) | 통과(4/4) | 통과(4/4) |
-| Safari (손으로 `file://` 로 연 것) | 손 점검 전 | 손 점검 전 | 손 점검 전 |
+| Safari 27.2 (`file://`, 손 점검 7항목) | 통과(7/7) | 통과(7/7) | 통과(7/7) |
 
-**고른 꼴: blob URL.** 계획의 규칙은 세 엔진 모두에서 통과한 `inline` 꼴만 고를 수 있고, 둘 다 통과하면 blob URL 이다. 자동으로 돈 세 엔진(Chrome, WebKit, Safari)에서 두 꼴이 모두 통과해 blob URL 을 골랐다. data URL 꼴은 관찰로만 남는다. 손으로 연 Safari의 칸은 소유자가 손 점검으로 채우며, 거기서 blob URL 이 실패하면 다시 고른다.
+**고른 꼴: blob URL.** 계획의 규칙은 세 엔진 모두에서 통과한 `inline` 꼴만 고를 수 있고, 둘 다 통과하면 blob URL 이다. 자동으로 돈 세 엔진(Chrome, WebKit, Safari)에서 두 꼴이 모두 통과해 blob URL 을 골랐다. data URL 꼴은 관찰로만 남는다. `file://` 로 연 Safari 의 칸은 손 점검(`docs/checks/safari-manual.md`)의 결과다. 세 꼴이 모두 통과해 고른 꼴은 그대로다. 그 점검은 네트워크를 켠 채 했다.
