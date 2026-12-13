@@ -58,11 +58,13 @@ it('세 꼴을 낼 폴더 아래 꼴 이름의 폴더로 굽고, 꼴 이름과 �
 });
 
 it('리포 안 폴더와 이미 있는 꼴 폴더에는 굽지 않는다', async () => {
-	const inside = join(HUB, 'ph-safari-bake-should-not-exist');
-	const refused = await safariBake(inside);
-	expect(refused.code).toBe(2);
-	expect(refused.stderr).toMatch(/리포 밖/);
-	expect(await exists(inside)).toBe(false);
+	// 이름이 .. 로 시작해도 리포 안의 폴더다
+	for (const name of ['ph-safari-bake-should-not-exist', '..ph-safari-bake-should-not-exist']) {
+		const refused = await safariBake(join(HUB, name, 'probes'));
+		expect(refused.code, name).toBe(2);
+		expect(refused.stderr, name).toMatch(/리포 밖/);
+		expect(await exists(join(HUB, name)), name).toBe(false);
+	}
 
 	const tmp = await tempDir('ph-safari-bake-');
 	cleanups.push(tmp.cleanup);

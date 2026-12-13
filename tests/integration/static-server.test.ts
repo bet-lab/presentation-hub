@@ -1,6 +1,7 @@
 import { chmod, mkdtemp, realpath, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { request } from 'node:http';
+import { basename, join } from 'node:path';
 import { afterEach, beforeEach, expect, it } from 'vitest';
 import { serveStatic, type StaticServer } from '../safari/static-server.ts';
 
@@ -47,19 +48,42 @@ it('127.0.0.1 에서 파일과 바이트 범위를 내준다', async () => {
 	expect(outside.headers.get('content-range')).toBe('bytes */10');
 });
 
+// fetch 는 보내기 전에 ..·%2e%2e 를 접어 버리므로, 경로를 그대로 실어 보낸다
+function rawGet(path: string): Promise<{ status: number; body: string }> {
+	const { hostname, port } = new URL(server.origin);
+	return new Promise((resolve, reject) => {
+		const req = request({ host: hostname, port, path, method: 'GET' }, (res) => {
+			let body = '';
+			res.setEncoding('utf8');
+			res.on('data', (chunk: string) => (body += chunk));
+			res.on('end', () => resolve({ status: res.statusCode ?? 0, body }));
+		});
+		req.on('error', reject);
+		req.end();
+	});
+}
+
 it('뿌리 밖으로 나가는 경로와 링크는 내주지 않는다', async () => {
+	// 뿌리 옆 폴더에 실제 파일을 둔다. 뿌리에서 ../<이름>/deck.json 으로 닿는 자리다
 	const outside = await mkdtemp(join(await realpath(tmpdir()), 'ph-static-out-'));
 	try {
 		await writeFile(join(outside, 'deck.json'), '{"secret":1}');
+		const name = basename(outside);
+
+		for (const path of [`/../${name}/deck.json`, `/%2e%2e/${name}/deck.json`, `/%2E%2E/${name}/deck.json`]) {
+			const res = await rawGet(path);
+			expect(res.status, path).not.toBe(200);
+			expect(res.body, path).not.toContain('secret');
+		}
+		// 빗금까지 인코딩하면 URL 이 접지 않는다. 풀린 경로가 뿌리 밖의 실제 파일에 닿아도 403 이다
+		const encoded = await rawGet(`/..%2F${name}%2Fdeck.json`);
+		expect(encoded.status).toBe(403);
+		expect(encoded.body).not.toContain('secret');
+
 		await symlink(join(outside, 'deck.json'), join(root, 'deck.json'));
 		const linked = await get('/deck.json');
 		expect(linked.status).toBe(403);
 		expect(await linked.text()).not.toContain('secret');
-
-		const name = outside.split('/').at(-1) ?? '';
-		const climbed = await get(`/%2E%2E/${name}/deck.json`);
-		expect([403, 404]).toContain(climbed.status);
-		expect(await climbed.text()).not.toContain('secret');
 	} finally {
 		await rm(outside, { recursive: true, force: true });
 	}

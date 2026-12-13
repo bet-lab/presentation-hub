@@ -1,5 +1,5 @@
 import { access, cp, mkdir, realpath } from 'node:fs/promises';
-import { dirname, isAbsolute, join, relative } from 'node:path';
+import { dirname, isAbsolute, join, relative, sep } from 'node:path';
 import { bakeProbe } from './bake-probe.ts';
 import { HUB } from './build.ts';
 import { PROBE_IMAGE, PROBE_VIDEO } from './media.ts';
@@ -35,7 +35,9 @@ export async function manualBake(out: string, log: (line: string) => void): Prom
 	if (!isAbsolute(out)) throw new ManualBakeRefused(`낼 폴더는 절대 경로로 준다: ${out}`);
 	const real = await realReach(out);
 	const fromHub = relative(HUB, real);
-	if (fromHub === '' || (!fromHub.startsWith('..') && !isAbsolute(fromHub)))
+	// 리포 밖인지는 경로 조각으로 가린다. '..' 로 시작하는 이름의 폴더('..x')는 리포 안이다
+	const outside = isAbsolute(fromHub) || fromHub.split(sep)[0] === '..';
+	if (!outside)
 		throw new ManualBakeRefused('구운 파일은 리포 밖에 둔다. 리포 밖 폴더를 준다');
 	const targets = PROBE_FORMS.map((form) => ({ form, dir: join(out, folderName(form.name)) }));
 	for (const { dir } of targets)
