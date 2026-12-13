@@ -45,11 +45,12 @@ describe('실제 호스트의 프로세스 목록', () => {
 	}
 
 	it('SIGTERM 을 무시하는 ps 도 준 시간에 끊고, 그 ps 를 SIGKILL 로 내린다', async () => {
-		const dir = await fakePs('#!/bin/sh\necho $$ > "${0%/*}/pid"\ntrap \'\' TERM\n/bin/sleep 2.2\n');
+		// 다른 시험과 함께 돌 때도 셸이 pid 를 적을 만큼 1 초를 준다(400ms 에서는 부하가 있을 때 적기 전에 끊긴 적이 있다)
+		const dir = await fakePs('#!/bin/sh\necho $$ > "${0%/*}/pid"\ntrap \'\' TERM\n/bin/sleep 3\n');
 		const started = Date.now();
-		await expect(systemHost.processes(400)).rejects.toThrow();
-		expect(Date.now() - started).toBeLessThan(1_500);
-		// 모의 ps(이 시험이 띄운 셸)가 내려갔는지 본다. 그 손자 sleep 은 2.2 초 안에 스스로 끝난다
+		await expect(systemHost.processes(1_000)).rejects.toThrow();
+		expect(Date.now() - started).toBeLessThan(2_000);
+		// 모의 ps(이 시험이 띄운 셸)가 내려갔는지 본다. SIGTERM 만 받았다면 그 셸은 3 초까지 남는다
 		const pid = Number(await readFile(join(dir, 'pid'), 'utf8'));
 		const alive = (): boolean => {
 			try {
