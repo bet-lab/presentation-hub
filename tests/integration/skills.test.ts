@@ -168,6 +168,17 @@ describe('스킬의 글과 예제', () => {
 		expect(found).toEqual([]);
 	});
 
+	it('스킬의 name 은 내용 폴더에 걸리는 폴더 이름(presentation-hub-<스킬>)과 같다', async () => {
+		// Agent Skills 규격은 name 이 그 스킬의 폴더 이름과 같기를 요구한다. 내용 폴더에서 보이는 폴더는 링크의 이름이다
+		const skills = await hubSkills();
+		expect(skills.length).toBeGreaterThan(0);
+		for (const skill of skills) {
+			const text = await readFile(join(SKILLS, skill, 'SKILL.md'), 'utf8');
+			const name = /^---\n(?:.*\n)*?name: *(\S+) *\n(?:.*\n)*?---\n/.exec(text)?.[1];
+			expect(name, skill).toBe(`presentation-hub-${skill}`);
+		}
+	});
+
 	it('스킬이 적은 내용 폴더의 tsconfig.json 이 시험용 내용의 것과 같다', async () => {
 		const tsconfigs = await skillTsconfigs();
 		expect(tsconfigs).toHaveLength(1);

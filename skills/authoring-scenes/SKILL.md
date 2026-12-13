@@ -1,5 +1,5 @@
 ---
-name: authoring-scenes
+name: presentation-hub-authoring-scenes
 description: 발표 허브의 내용 폴더에서 장면(scenes/<장면 id>/)을 새로 만들거나 고칠 때 쓴다. 장면 폴더의 파일과 scene.ts 선언, 장면이 받는 입력 일곱 값, 되감기 불변식과 금지한 시계·난수 API, 매체 주소(mediaUrl), 쓸 수 있는 import, 검사 명령(.hub/check), 화면 규칙을 담는다.
 ---
 

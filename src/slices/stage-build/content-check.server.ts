@@ -142,7 +142,7 @@ function reportTypes(step: TypeStep): boolean {
 		return false;
 	}
 	if (step instanceof TsconfigMissing) {
-		say(`타입 검사: 실패. ${TSCONFIG} 이 없다(스킬 authoring-scenes 의 꼴로 만든다): ${step.file.text}`);
+		say(`타입 검사: 실패. ${TSCONFIG} 이 없다(스킬 presentation-hub-authoring-scenes 의 꼴로 만든다): ${step.file.text}`);
 		return false;
 	}
 	if (step instanceof NoSceneSources) {
