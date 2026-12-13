@@ -24,11 +24,19 @@ const isHigh = (code: number): boolean => code >= 0xd800 && code <= 0xdbff;
 const isLow = (code: number): boolean => code >= 0xdc00 && code <= 0xdfff;
 
 /**
- * 날것 U+0000 이나 짝 없는 서로게이트의 첫 자리. 없으면 -1 이다.
+ * 날것 U+0000 이나 짝 없는 서로게이트의 첫 자리. 없으면 -1 이다. skip 의 범위(처음부터 끝 앞까지, 앞에서부터 차례로
+ * 겹치지 않게 놓인 것)는 보지 않는다.
  * HTML 파서는 script·style 안의 U+0000 을 U+FFFD 로 바꾸고, UTF-8 로 쓰면 짝 없는 서로게이트가 U+FFFD 가 된다.
  */
-function badCharAt(text: string): number {
+function badCharAt(text: string, skip: readonly { start: number; end: number }[] = []): number {
+	let next = 0;
 	for (let i = 0; i < text.length; i += 1) {
+		const range = skip[next];
+		if (range !== undefined && i >= range.start) {
+			i = range.end - 1;
+			next += 1;
+			continue;
+		}
 		const c = text.charCodeAt(i);
 		if (c === 0 || isLow(c)) return i;
 		if (isHigh(c)) {
@@ -73,6 +81,13 @@ export const jsonForScript = (value: unknown): string => JSON.stringify(value).r
 type Edit = { start: number; end: number; text: string };
 
 const errorText = (error: unknown): string => (error instanceof Error ? error.message : String(error));
+
+/** acorn 이 파싱하지 못한 자리(글의 몇째 코드 단위인지). acorn 의 오류가 아니면 null 이다 */
+const parsePos = (error: unknown): number | null =>
+	error instanceof SyntaxError && 'pos' in error && typeof error.pos === 'number' ? error.pos : null;
+
+/** acorn 의 말 끝에 붙는 0부터 센 자리 「(줄:칸)」. 허브의 말은 1부터 센 자리를 따로 적는다 */
+const ACORN_SPOT = / \(\d+:\d+\)$/;
 
 const isNode = (value: unknown): value is AnyNode =>
 	typeof value === 'object' && value !== null && 'type' in value && typeof value.type === 'string';
@@ -212,49 +227,60 @@ export function jsForScript(code: string): string | UnsafeScript | UnsafeTemplat
 			}
 		});
 	} catch (error) {
-		return new UnsafeScript(Detail.of(`JS 를 모듈로 파싱하지 못했다: ${errorText(error)}`));
+		const pos = parsePos(error);
+		const spot = pos === null ? '' : `(줄:칸 ${spotText(spotOf(code, pos, JS_BREAK))})`;
+		return new UnsafeScript(Detail.of(`JS 를 모듈로 파싱하지 못했다${spot}: ${errorText(error).replace(ACORN_SPOT, '')}`));
 	}
 	if (taggedTemplateDanger(program)) return new UnsafeTemplate();
 	const edits: Edit[] = [...comments];
+	// 다시 쓴 문자열 토큰. 그 안의 날것 글자는 이스케이프로 다시 적히므로 남지 않는다
+	const rewritten: Edit[] = [];
 	for (const token of tokens) {
 		const edit = tokenEdit(code, token);
 		if (edit instanceof UnsafeScript) return edit;
-		if (edit !== null) edits.push(edit);
+		if (edit === null) continue;
+		edits.push(edit);
+		if (token.type === tokTypes.string) rewritten.push(edit);
 	}
 	const out = applyEdits(code, edits);
 	// 자리는 빌드가 낸 JS(가리기 전)의 줄:칸이다
 	const at = (index: number): string => spotText(spotOf(code, sourceIndex(edits, index), JS_BREAK));
 	const left = SCRIPT_DANGER.exec(out);
 	if (left !== null) return new UnsafeScript(Detail.of(`가린 뒤에도 ${left[0]} 가 남았다(줄:칸 ${at(left.index)})`));
-	const bad = badCharAt(out);
-	if (bad >= 0) {
+	if (badCharAt(out) >= 0) {
+		// 템플릿·정규식·주석을 가릴 때는 < 둘레만 바꾸고 날것 글자를 차례대로 옮긴다. 그래서 다시 쓴 문자열 밖에서 처음 찾은
+		// 날것 글자가 가린 글에 남은 첫 글자이고, 바꾼 토큰 안에 있어도 그 글자의 자리를 적는다
+		const bad = badCharAt(code, rewritten);
 		return new UnsafeScript(
 			Detail.of(
-				`날것 U+0000 이나 짝 없는 서로게이트가 있다(줄:칸 ${at(bad)}). HTML 에 넣으면 U+FFFD 로 바뀌므로 \\0, \\u0000, \\ud800 같은 이스케이프로 적는다`
+				`날것 U+0000 이나 짝 없는 서로게이트가 있다(줄:칸 ${spotText(spotOf(code, bad, JS_BREAK))}). HTML 에 넣으면 U+FFFD 로 바뀌므로 \\0, \\u0000, \\ud800 같은 이스케이프로 적는다`
 			)
 		);
 	}
 	try {
 		parse(out, JS_OPTIONS);
 	} catch (error) {
-		return new UnsafeScript(Detail.of(`가린 JS 가 모듈로 파싱되지 않는다: ${errorText(error)}`));
+		const pos = parsePos(error);
+		// 가린 글의 자리를 원래 글로 되돌린다. 바꾼 토큰 안이면 그 토큰의 처음이다
+		const spot = pos === null ? '' : `(줄:칸 ${at(pos)})`;
+		return new UnsafeScript(Detail.of(`가린 JS 가 모듈로 파싱되지 않는다${spot}: ${errorText(error).replace(ACORN_SPOT, '')}`));
 	}
 	return out;
 }
 
 // ---------- CSS ----------
 
-/** 찾은 자리 둘레의 글. 그 줄 안에서 앞으로 20, 뒤로 40 글자까지다 */
+/** 찾은 자리 둘레의 글. 그 줄 안에서 앞으로 20, 뒤로 40 글자(코드 포인트)까지다 */
 const EXCERPT_BEFORE = 20;
 const EXCERPT_AFTER = 40;
 
-/** index 둘레의 한 줄 글. 잘랐으면 그쪽에 …를 붙이고, 서로게이트 쌍은 가르지 않는다 */
+/** index 둘레의 한 줄 글. 잘랐으면 그쪽에 …를 붙인다. 코드 포인트로 자르므로 서로게이트 쌍을 가르지 않는다 */
 function excerptAt(text: string, index: number, spot: Spot): string {
-	let from = Math.max(spot.start, index - EXCERPT_BEFORE);
-	let to = Math.min(spot.end, index + EXCERPT_AFTER);
-	if (from > spot.start && isLow(text.charCodeAt(from))) from += 1;
-	if (to < spot.end && isHigh(text.charCodeAt(to - 1))) to -= 1;
-	return `${from > spot.start ? '…' : ''}${text.slice(from, to)}${to < spot.end ? '…' : ''}`;
+	const before = [...text.slice(spot.start, index)];
+	const after = [...text.slice(index, spot.end)];
+	const head = before.slice(Math.max(0, before.length - EXCERPT_BEFORE)).join('');
+	const tail = after.slice(0, EXCERPT_AFTER).join('');
+	return `${before.length > EXCERPT_BEFORE ? '…' : ''}${head}${tail}${after.length > EXCERPT_AFTER ? '…' : ''}`;
 }
 
 /**

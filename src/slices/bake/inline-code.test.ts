@@ -254,6 +254,33 @@ describe('jsForScript', () => {
 			expect(firstMessage(rejectedJson([rejectionOf(jsForScript(code))])), JSON.stringify(code)).toContain(`(줄:칸 ${at})`);
 		}
 	});
+
+	it('가린 템플릿·정규식·주석 안의 날것 글자도 그 글자의 자리를 적는다(토큰의 처음이 아니다)', () => {
+		const cases: [string, string][] = [
+			[`x = \`</script>${NUL}\`;`, '1:15'],
+			[`x = \`</script>\nab\nc${NUL}\`;`, '3:2'],
+			[`x = /<\\/script>${HIGH}/;`, '1:16'],
+			[`// </script> ${NUL}\nx = 1;`, '1:14'],
+			// 앞의 문자열을 다시 써서 글이 길어져도 원래 자리다
+			[`x = ["</script>", \`<!--😀${NUL}\`];`, '1:25']
+		];
+		for (const [code, at] of cases) {
+			expect(firstMessage(rejectedJson([rejectionOf(jsForScript(code))])), JSON.stringify(code)).toContain(`(줄:칸 ${at})`);
+		}
+	});
+
+	it('모듈로 파싱하지 못한 자리도 1부터 센 줄:칸(칸은 코드 포인트)으로 적고, acorn 의 0부터 센 자리는 싣지 않는다', () => {
+		const cases: [string, string, string][] = [
+			['x = ;', '1:5', '(1:4)'],
+			["'😀😀' + ;", '1:8', '(1:9)'],
+			['x = 1;\r\nwith (y) {}', '2:1', '(2:0)']
+		];
+		for (const [code, at, acorn] of cases) {
+			const said = firstMessage(rejectedJson([rejectionOf(jsForScript(code))]));
+			expect(said, JSON.stringify(code)).toContain(`(줄:칸 ${at})`);
+			expect(said, JSON.stringify(code)).not.toContain(acorn);
+		}
+	});
 });
 
 describe('cssForStyle', () => {
@@ -312,6 +339,9 @@ describe('cssForStyle', () => {
 		expect(excerpt.startsWith('…') && excerpt.endsWith('…')).toBe(true);
 		// 둘레가 짧으면 그 줄 전체이고 줄임표가 없다
 		expect(message('.a{}\n.b::after{content:"</style>"}\n.c{}')).toContain('「.b::after{content:"</style>"}」');
+		// 앞 20, 뒤 40 은 글자(코드 포인트)로 센다. 서로게이트 쌍은 가르지 않는다
+		const wide = message(`.a::after{content:"${'😀'.repeat(30)}x</style>${'😀'.repeat(50)}"}`);
+		expect(/「(.*)」/.exec(wide)?.[1]).toBe(`…${'😀'.repeat(19)}x</style>${'😀'.repeat(32)}…`);
 		// 실제 빌드(lightningcss)를 거쳐도 남는 꼴만 권한다: content 의 문자열을 나누기, url() 의 < 를 %3C 로
 		expect(said).toContain('"<" "/style>"');
 		expect(said).toContain('%3C');
