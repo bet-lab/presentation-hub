@@ -1,4 +1,5 @@
 import { spawn, type ChildProcess } from 'node:child_process';
+import { connect, createServer } from 'node:net';
 import { resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { afterEach, describe, expect, it } from 'vitest';
@@ -105,6 +106,24 @@ describe('portLock', () => {
 		const third = runChild(port, 'once');
 		expect(await third.exit).toBe(0);
 		expect(third.output()).toContain('held');
+	});
+
+	it('다른 프로그램이 모든 주소(0.0.0.0)에서 듣고 있으면 잡지 않고, 그 프로그램은 루프백 연결을 계속 받는다', async () => {
+		const port = await freePort();
+		// 잠금의 이어 보기는 받자마자 끊는다. 그 연결에서 나는 ECONNRESET 은 이 프로그램의 일이다
+		const other = createServer((socket) => socket.on('error', () => undefined).end('other'));
+		await new Promise<void>((done) => other.listen({ port, host: '0.0.0.0' }, () => done()));
+		cleanups.push(() => new Promise((done) => other.close(() => done(undefined))));
+
+		await expect(portLock(port).acquire()).rejects.toThrow(/127\.0\.0\.1:\d+.*다른 Safari 시험\(또는 다른 프로그램\)/);
+		const reply = await new Promise<string>((done, fail) => {
+			let data = '';
+			const socket = connect({ port, host: '127.0.0.1' });
+			socket.setEncoding('utf8').on('data', (s: string) => (data += s));
+			socket.once('end', () => done(data));
+			socket.once('error', fail);
+		});
+		expect(reply).toBe('other');
 	});
 
 	it('놓으면 같은 프로세스가 다시 잡는다', async () => {
