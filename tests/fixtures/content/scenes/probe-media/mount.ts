@@ -5,7 +5,7 @@ type Props = { clip?: string; texture?: string };
 // 영상은 장면 시각(time) 초로 탐색하고, 그림은 WebGL2 텍스처로 한 번 그린다.
 // update 의 약속은 그 시각의 프레임이 나오고 video-time 을 적은 뒤에 끝난다. 화면은 입력과 두 매체만으로 정해진다.
 
-// 시험 영상은 24fps 다. 목표에서 반 프레임 안이면 그 자리로 본다
+// 시험 영상은 24fps 다. 디코더가 낸 프레임의 시각(mediaTime)이 목표에서 반 프레임 안이면 그 목표의 프레임으로 본다
 const HALF_FRAME = 1 / 48;
 // 프레임 콜백이 없거나 오지 않으면 seeked 뒤 이만큼 프레임을 기다린다(60Hz 에서 약 0.25 초)
 const FALLBACK_FRAMES = 15;
@@ -61,6 +61,8 @@ export const mount: Mount<Props> = (target, input) => {
 	const { clip, texture } = input.props;
 	// 이동마다 번호를 붙인다. 뒤 이동이 오면 앞 이동은 video-time 을 적지 않고 끝난다
 	let move = 0;
+	// 마지막으로 탐색을 마친 목표 시각. 처음은 영상을 불러온 때의 자리(0)다
+	let applied: number | null = null;
 	let gl: WebGL2RenderingContext | null = null;
 
 	const loaded =
@@ -82,11 +84,13 @@ export const mount: Mount<Props> = (target, input) => {
 
 	// t 초로 탐색한다. 이 이동이 건 seeked 가 오고, 프레임 콜백의 mediaTime 이 t 에서 반 프레임 안이면 끝난다.
 	// 앞 탐색이 도는 중에 새 탐색이 오면 새 탐색이 앞 탐색을 대신하고, 두 기다림 모두 마지막 seeked 로 끝난다.
+	// 탐색을 건너뛰는 것은 목표가 마지막으로 마친 목표와 똑같을 때뿐이다. 그래서 같은 입력은 거쳐 온 시각과 상관없이
+	// 같은 프레임을 그린다(0 → 0.99 → 1 과 0 → 1 이 같다).
 	const seek = (t: number, me: number): Promise<void> =>
 		new Promise<void>((resolve, reject) => {
 			const near = (x: number): boolean => Math.abs(x - t) <= HALF_FRAME;
 			if (me !== move) return resolve();
-			if (!video.seeking && near(video.currentTime)) {
+			if (!video.seeking && applied === t) {
 				void frames(2).then(resolve);
 				return;
 			}
@@ -132,8 +136,12 @@ export const mount: Mount<Props> = (target, input) => {
 		const me = move;
 		if (clip === undefined) return;
 		await loaded;
+		// 불러온 영상은 0 초에 서 있다. 아직 아무 탐색도 하지 않았으면 그 자리를 마친 목표로 본다
+		if (applied === null && !video.seeking && video.currentTime === 0) applied = 0;
 		await seek(t, me);
-		if (me === move) shownTime.textContent = video.currentTime.toFixed(1);
+		if (me !== move) return;
+		applied = t;
+		shownTime.textContent = video.currentTime.toFixed(1);
 	};
 
 	const drawn = texture === undefined ? Promise.resolve() : drawTexture(canvas, mediaUrl(texture)).then((g) => {
