@@ -16,9 +16,12 @@ import { SAFARI_LOCK_PORT, portLock, type Lock } from './port-lock.ts';
 // - 프로세스는 `ps -o pid=,lstart=,args=` 한 번으로 읽고, 신원은 명령줄의 첫 낱말과 따로 선 --automation 낱말로 가린다.
 // - 증명은 세션 만들기가 성공하고 답의 꼴이 맞을 때만 한다. 요청 바로 앞과 성공 바로 뒤에 읽은 두 목록이 모두 읽혔고,
 //   그 사이 새로 보인 Safari 후보(앱 경로의 Safari 와 명령줄을 읽을 수 없는 Safari 같은 줄)가 정확히 하나이고, 그것이
-//   자동화 Safari 이고, 이 실행의 드라이버가 그대로 돌고, 그 밖에 safaridriver 가 없으면 그 하나가 이 실행의 것이다.
-//   이 실행의 드라이버는 요청 앞 목록에서 읽은 pid 와 시작 시각이다. 그 줄이 없었거나, 핸들이 이미 끝났거나, 세션 뒤
-//   목록에 둘이 함께 맞는 줄이 없으면 증명하지 않는다. pid 만 같은 드라이버는 다른 드라이버다.
+//   자동화 Safari 이고, 이 실행의 드라이버가 그대로 돌고, 그 밖에 safaridriver 가 없으면 그 하나가 후보다.
+//   이 실행의 드라이버는 요청 앞 목록에서 읽은 pid·시작 시각·명령줄이다. 그 줄이 없었거나, 핸들이 이미 끝났거나, 세션 뒤
+//   목록에 셋이 함께 맞는 줄이 없으면 후보로 삼지 않는다. pid 만 같은 드라이버는 다른 드라이버다.
+//   프로세스 목록만으로는 후보가 이 세션의 Safari 인지 모른다(세션 답을 읽기 전에 이 세션의 Safari 가 끝나고 다른 도구의
+//   자동화 Safari 가 떴을 수 있다). 그래서 후보를 고른 뒤 이 세션으로 보낸 명령(세션 닫기는 빼고)이 성공해야 증명한다.
+//   세션이 살아 있으면 그 Safari 는 세션 뒤 목록을 읽을 때도 떠 있었고, 그때 새로 보인 하나뿐인 후보가 그것이다.
 // - 그 밖의 길은 어떤 Safari 에도 신호를 보내지 않는다. 떠 있는 자동화 Safari 의 pid 를 "이 실행의 것으로 확인되지
 //   않았다"고 알리고 실패한다. Safari 를 남기는 것은 괜찮고, 이 실행의 것이 아닌 Safari 에 신호를 보내는 것은 안 된다.
 // - 신호를 보내기 전마다 새로 ps 를 읽어 pid 와 시작 시각으로 자동화 Safari 그대로인지 보고, 그 답을 받은 자리에서
@@ -161,7 +164,8 @@ export function claimAutomationSafari(before: readonly ProcessInfo[], after: rea
 	const candidates = after.filter((p) => (isSafari(p) || isUnreadable(p)) && fresh(p));
 	if (candidates.length === 0) return { owned: null, unclear: null };
 	const seen = own.pid === undefined ? undefined : before.find((p) => p.pid === own.pid && isDriver(p));
-	const isOwn = (p: ProcessInfo): boolean => seen !== undefined && sameProcess(p, seen);
+	// pid·시작 시각에 명령줄(포트)까지 요청 앞과 같아야 이 실행의 드라이버다
+	const isOwn = (p: ProcessInfo): boolean => seen !== undefined && sameProcess(p, seen) && p.args === seen.args;
 	const others = after.filter((p) => isDriver(p) && !isOwn(p));
 	const ownPid = String(own.pid ?? '없음');
 	const driverDoubts = [
@@ -387,10 +391,22 @@ type Ownership =
 	| { state: 'not-requested' }
 	/** 세션을 요청했고 아직 결과가 없다 */
 	| { state: 'requesting' }
-	/** 이 실행의 것임을 증명했다 */
+	/**
+	 * 세션 뒤 목록에서 새로 보인 하나뿐인 자동화 Safari. 아직 증명하지 않았다. 프로세스 목록만으로는 그것이 이 세션의
+	 * Safari 인지 알 수 없다(세션 답을 읽기 전에 이 세션의 Safari 가 끝나고 다른 도구의 것이 떴을 수 있다)
+	 */
+	| { state: 'candidate'; safari: ProcessInfo }
+	/**
+	 * 이 실행의 것임을 증명했다. 후보를 고른 뒤 이 세션으로 보낸 명령이 성공했다. 세션이 살아 있으니 그 Safari 는 세션 뒤
+	 * 목록을 읽을 때도 떠 있었고, 그때 새로 보인 하나뿐인 후보가 그것이다
+	 */
 	| { state: 'confirmed'; safari: ProcessInfo }
 	/** 증명하지 못했다. reason 은 세션이 열렸는데도 증명하지 못한 까닭이고, 세션이 실패했으면 null 이다 */
 	| { state: 'unconfirmed'; reason: string | null };
+
+/** 후보를 고른 뒤 세션으로 성공한 명령이 없어 증명하지 못한 까닭 */
+const unanswered = (s: ProcessInfo): string =>
+	`세션을 연 뒤 이 세션으로 성공한 명령이 없어, 그때 새로 보인 자동화 Safari(pid ${s.pid}) 가 이 세션의 것인지 확인하지 못했다`;
 
 /** pid 마다 다시 보는 명령 */
 const checkHow = (list: readonly ProcessInfo[]): string => list.map((p) => `ps -p ${p.pid} -o lstart=,args=`).join(', ');
@@ -610,12 +626,26 @@ class Run {
 		// 핸들이 끝났는지는 세션 뒤 목록을 읽은 다음에 본다
 		const driver = this.#driver;
 		const claim = claimAutomationSafari(before, after, { pid: driver?.pid, exited: driver?.exited() ?? true });
-		if (claim.owned !== null) this.#own = { state: 'confirmed', safari: claim.owned };
+		if (claim.owned !== null) this.#own = { state: 'candidate', safari: claim.owned };
 		else
 			this.#own = {
 				state: 'unconfirmed',
 				reason: claim.unclear ?? '세션을 열었는데 그 사이 새로 뜬 자동화 Safari 를 찾지 못했다'
 			};
+	}
+
+	/** 이 세션으로 보낸 명령(세션 닫기는 빼고)이 성공했다. 후보가 있으면 그것을 증명한 것으로 둔다 */
+	sessionAnswered(): void {
+		const own = this.#own;
+		if (own.state === 'candidate') this.#own = { state: 'confirmed', safari: own.safari };
+	}
+
+	/** 증명하지 못한 까닭. 증명했거나 세션을 아직 요청하지 않았으면 null */
+	#unprovenReason(): string | null {
+		const own = this.#own;
+		if (own.state === 'candidate') return unanswered(own.safari);
+		if (own.state === 'unconfirmed') return own.reason;
+		return null;
 	}
 
 	/** 정리 밖에서 난 실패(세션 닫기 등)를 넣는다 */
@@ -661,8 +691,7 @@ class Run {
 		if (own.state === 'confirmed') return stopSafari(this.#host, own.safari);
 		// 드라이버를 띄우기 전에 멈췄으면 이 실행과 이어진 Safari 는 없다
 		if (this.#driver === null) return;
-		const reason = own.state === 'unconfirmed' ? own.reason : null;
-		const report = unprovenReport(reason, await readWithin(this.#host).catch(asError));
+		const report = unprovenReport(this.#unprovenReason(), await readWithin(this.#host).catch(asError));
 		if (report !== null) throw new Error(report);
 	}
 
@@ -688,7 +717,7 @@ class Run {
 		const own = this.#own;
 		if (own.state === 'confirmed') lines.push(`${ownLabel(own.safari)} 를 끄지 않고 끝났다. ${recheckHint(own.safari)}`);
 		else if (own.state !== 'not-requested') {
-			const why = own.state === 'requesting' ? '세션을 요청하는 중에 끝났다' : (own.reason ?? '세션을 열지 못했다');
+			const why = own.state === 'requesting' ? '세션을 요청하는 중에 끝났다' : (this.#unprovenReason() ?? '세션을 열지 못했다');
 			lines.push(
 				`${why}. 떠 있는 자동화 Safari 를 보지 않았다. 어떤 Safari 에도 신호를 보내지 않았다. ${MANUAL}대로 자동화 Safari 를 찾아 확인하고, 이 실행의 것인지 알 수 없으면 그대로 둔다`
 			);
@@ -872,7 +901,8 @@ export class WebDriver {
 
 	async #quit(): Promise<void> {
 		try {
-			await this.#cmd('DELETE', '');
+			// 세션 닫기의 성공은 증명에 쓰지 않는다(#cmd 를 거치지 않는다)
+			await call(this.#host, this.#base, 'DELETE', `/session/${this.#session}`);
 		} catch (e) {
 			// 실패는 실행의 목록에 곧바로 넣는다. 정리 도중 프로세스가 끝나도 훅이 알린다
 			this.#run.fail(e);
@@ -880,8 +910,11 @@ export class WebDriver {
 		await this.#run.stop();
 	}
 
-	#cmd(method: string, path: string, body?: unknown): Promise<unknown> {
-		return call(this.#host, this.#base, method, `/session/${this.#session}${path}`, body);
+	/** 이 세션으로 명령을 보낸다. 성공하면 세션이 살아 있다는 것이니 후보 Safari 를 증명한다 */
+	async #cmd(method: string, path: string, body?: unknown): Promise<unknown> {
+		const value = await call(this.#host, this.#base, method, `/session/${this.#session}${path}`, body);
+		this.#run.sessionAnswered();
+		return value;
 	}
 }
 

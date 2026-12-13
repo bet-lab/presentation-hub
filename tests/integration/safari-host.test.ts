@@ -283,6 +283,8 @@ const host = {
 	}
 };
 const d = await WebDriver.start(host);
+// 세션으로 명령 하나가 성공해야 그 Safari 를 증명한다
+await d.navigate('about:blank');
 if (mode === 'exit-during-stop' || mode === 'exit-delete-failed') {
 	stopping = true;
 	await d.quit();

@@ -229,6 +229,15 @@ describe('프로세스 읽기', () => {
 		expect(claimAutomationSafari([own], [own, automation(5100, T2)], { pid: 40000, exited: false }).owned?.pid).toBe(5100);
 	});
 
+	it('pid 와 시작 시각이 같아도 명령줄이 요청 앞과 다르면 이 실행의 드라이버로 보지 않는다', () => {
+		const own = proc(40000, 'safaridriver --port 4444');
+		for (const args of ['safaridriver --port 4446', '(safaridriver)', '/usr/bin/other']) {
+			const claim = claimAutomationSafari([own], [proc(40000, args), automation(5100, T2)], { pid: 40000, exited: false });
+			expect(claim.owned, args).toBeNull();
+			expect(claim.unclear, args).toMatch(/safaridriver\(pid 40000, 시작 Sun Dec 13 11:00:00 2026\) 가 세션 뒤 목록에 보이지 않/);
+		}
+	});
+
 	it('증명한 Safari 는 pid 와 시작 시각으로만 다시 찾는다(gone·same·unknown)', () => {
 		const mine = automation(5100, T2);
 		expect(presence([], mine)).toBe('gone');
@@ -314,7 +323,9 @@ type Mode =
 	| 'short-valid'
 	| 'short-invalid'
 	| 'mixed-short'
-	| 'exit-release-fails';
+	| 'exit-release-fails'
+	| 'session-gap'
+	| 'session-gap-delete-ok';
 
 /** 세션 요청에 꼴이 다른 성공 답을 주는 길과 그 답 */
 const INVALID_SESSION: Partial<Record<Mode, unknown>> = {
@@ -509,6 +520,12 @@ function fakeHost(mode: Mode): Fake {
 				list.push(proc(DRIVER_PID, 'safaridriver --port 4446', 'Sun Dec 13 11:01:10 2026'), automation(OTHER, 'Sun Dec 13 11:01:11 2026'));
 				return Response.json({ value: { sessionId: 'mock', capabilities: {} } });
 			}
+			// 세션 답을 낸 뒤 호출자가 그 답을 읽기 전에 이 세션의 Safari 가 끝났다. 이 잠금을 쓰지 않는 다른 도구가 띄운
+			// 자동화 Safari 가 남았고 그쪽 드라이버는 끝났다. 이 실행의 드라이버는 살아 있다
+			if (mode === 'session-gap' || mode === 'session-gap-delete-ok') {
+				list.push(automation(OTHER, T2));
+				return Response.json({ value: { sessionId: 'mock', capabilities: {} } });
+			}
 			if (mode !== 'missed') list.push(automation(MINE, T2));
 			if (mode === 'failed-late' || mode === 'late-report')
 				return Response.json({ value: { error: 'session not created', message: 'late error' } }, { status: 500 });
@@ -525,6 +542,8 @@ function fakeHost(mode: Mode): Fake {
 			if (mode === 'missed') list.push(automation(MINE, T2));
 			if (mode === 'failed-after-session')
 				return Response.json({ value: { error: 'no such window', message: 'window failed' } }, { status: 404 });
+			if (mode === 'session-gap' || mode === 'session-gap-delete-ok')
+				return Response.json({ value: { error: 'invalid session id', message: 'session gone' } }, { status: 404 });
 		}
 		if (method === 'DELETE' && path === '/session/') throw new Error('빈 세션 id 로 DELETE 했다');
 		if (method === 'DELETE' && path === '/session/mock') {
@@ -535,6 +554,7 @@ function fakeHost(mode: Mode): Fake {
 			if (mode === 'replaced') replace(MINE, proc(MINE, '/usr/bin/other', T3));
 			if (mode === 'failed-delete' || mode === 'delete-exit-during-stop')
 				return Response.json({ value: { error: 'unknown error', message: 'delete failed' } }, { status: 500 });
+			if (mode === 'session-gap') return Response.json({ value: { error: 'invalid session id', message: 'session gone' } }, { status: 404 });
 		}
 		return Response.json({ value: 'ok' });
 	};
@@ -735,13 +755,28 @@ describe('WebDriver.start()·quit() 의 정리', () => {
 		expect(r.hooks.size).toBe(0);
 	});
 
-	it('세션을 연 뒤의 실패는 소유가 증명되어 이 실행의 자동화 Safari 를 내린다', async () => {
+	it('세션을 연 뒤 첫 명령이 실패하면 소유를 증명하지 못해, 새로 보인 자동화 Safari 를 신호 없이 알린다', async () => {
 		const r = await run('failed-after-session');
 		expect(r.error).toMatch(/window failed/);
-		expect(signalled(r)).toEqual([DRIVER_PID, MINE]);
-		expect(r.processes()).toEqual([]);
+		// 세션으로 성공한 명령이 없으면 그 Safari 가 이 세션의 것인지 증명하지 못한다. 신호 없이 pid 와 확인하는 법을 알린다
+		expect(signalled(r)).toEqual([DRIVER_PID]);
+		expect(r.error).toMatch(/성공한 명령이 없어.*4100001/);
+		expect(r.error).toMatch(new RegExp(`4100001.*${NOT_SHOWN.source}`));
+		expect(r.processes().map((p) => p.pid)).toEqual([MINE]);
 		expect(r.lockHeld()).toBe(false);
 	});
+
+	it.each(['session-gap', 'session-gap-delete-ok'] as const)(
+		'세션 답을 읽기 전에 이 세션의 Safari 가 끝나고 다른 도구의 자동화 Safari 가 남았으면, 세션으로 성공한 명령이 없어 갖지 않고 신호도 보내지 않는다(%s)',
+		async (mode) => {
+			const r = await run(mode);
+			expect(safariSignals(r)).toEqual([]);
+			expect(r.error).toMatch(/session gone/);
+			expect(r.error).toMatch(new RegExp(`4200002.*${NOT_SHOWN.source}`));
+			expect(r.error).not.toMatch(OWN);
+			expect(r.lockHeld()).toBe(false);
+		}
+	);
 
 	it('세션 만들기가 늦게 실패하면 그 사이에 뜬 자동화 Safari 는 증명이 없어 pid 를 알리고 남긴다', async () => {
 		const r = await run('failed-late');
@@ -1075,6 +1110,8 @@ describe('WebDriver.start()·quit() 의 정리', () => {
 	it.each(['normal', 'failed-delete'] as const)('quit() 은 한 번만 돈다. 두 번째 부름은 세션 닫기를 다시 보내지 않고 같은 결과를 준다(second-quit, %s)', async (mode) => {
 		const f = fakeHost(mode);
 		const d = await WebDriver.start(f.host);
+		// 세션으로 명령 하나가 성공해야 그 Safari 를 증명한다
+		await d.handle();
 		const outcome = (p: Promise<void>) =>
 			p.then(
 				() => 'resolved',
@@ -1134,11 +1171,22 @@ describe('프로세스가 끝날 때의 훅', () => {
 
 	it('증명한 Safari 는 끄지 않고, pid·시작 시각과 확인하는 법을 알린다', async () => {
 		const f = fakeHost('normal');
-		await WebDriver.start(f.host);
+		const d = await WebDriver.start(f.host);
+		await d.handle();
 		f.runHooks();
 		const text = f.exitLines.join('\n');
 		expect(text).toMatch(/이 실행이 띄운 자동화 Safari\(pid 4100001, 시작 Sun Dec 13 11:05:00 2026\) 를 끄지 않고 끝났다/);
 		expect(text).toMatch(RECHECK);
+	});
+
+	it('세션으로 성공한 명령이 없으면 새로 보인 자동화 Safari 를 이 실행의 것이라 하지 않는다', async () => {
+		const f = fakeHost('normal');
+		await WebDriver.start(f.host);
+		f.runHooks();
+		const text = f.exitLines.join('\n');
+		expect(f.hookSignals).toEqual([[DRIVER_PID, 'SIGTERM']]);
+		expect(text).toMatch(/성공한 명령이 없어.*4100001.*확인하지 못했다.*신호를 보내지 않았다.*알 수 없으면 그대로 둔다/);
+		expect(text).not.toMatch(OWN);
 	});
 
 	it('증명하지 못했으면 보지 않았다고 하고, 찾아 확인하되 알 수 없으면 두라고 한다', async () => {
