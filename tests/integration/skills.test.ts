@@ -288,6 +288,25 @@ describe('content:link', () => {
 			await tmp.cleanup();
 		}
 	});
+
+	it('두 스킬 자리가 한 폴더를 함께 쓰면(.claude/skills 가 .agents/skills 로 가는 링크) 옛 링크를 한 번만 지우고 첫 실행에 통과한다', async () => {
+		const tmp = await tempDir('ph-shared-');
+		try {
+			const root = join(tmp.dir, 'content');
+			await mkdir(join(root, '.agents/skills'), { recursive: true });
+			await mkdir(join(root, '.claude'), { recursive: true });
+			await symlink('../.agents/skills', join(root, '.claude/skills'));
+			await symlink(join(SKILLS, 'gone'), join(root, '.agents/skills', 'presentation-hub-gone'));
+
+			const linked = await contentLink(root);
+			expect(linked.code, linked.output).toBe(0);
+			expect(await lstat(join(root, '.agents/skills', 'presentation-hub-gone')).catch(() => null)).toBeNull();
+			await expectLink(join(root, '.agents/skills', 'presentation-hub-authoring-scenes'), join(SKILLS, 'authoring-scenes'));
+			await expectLink(join(root, '.hub/check'), CHECK_JS);
+		} finally {
+			await tmp.cleanup();
+		}
+	});
 });
 
 describe('.hub/check', () => {
@@ -344,6 +363,26 @@ describe('.hub/check', () => {
 			expect(checked.code, checked.output).not.toBe(0);
 			expect(checked.output).toContain('sample-card/Scene.svelte');
 			expect(checked.output).not.toContain('forbidden-api');
+		} finally {
+			await content.cleanup();
+		}
+	});
+
+	it('스킬대로 장면 폴더의 작은 자산(SVG·PNG·글꼴)을 import 하면 .hub/check 의 빌드와 타입 검사가 함께 통과한다', async () => {
+		const content = await linkedFixture();
+		try {
+			const svg = '<svg xmlns="http://www.w3.org/2000/svg" width="8" height="8"><rect width="8" height="8"/></svg>\n';
+			await writeFile(join(content.root, 'scenes/sample-card/icon.svg'), svg);
+			await cp(join(HUB, 'tests/fixtures/media/dot.png'), join(content.root, 'scenes/raw-canvas/badge.png'));
+			await editScene(content.root, 'sample-card/Scene.svelte', (text) =>
+				text.replace("\tlet { props", "\timport icon from './icon.svg';\n\n\tlet { props").replace('<h2>{title}</h2>', '<h2>{title}</h2>\n\t<img src={icon} alt="" />')
+			);
+			await editScene(content.root, 'raw-canvas/mount.ts', (text) =>
+				text.replace("type Props =", "import badge from './badge.png';\n\nconst BADGE: string = badge;\n\ntype Props =").replace('target.append(canvas);', 'target.append(canvas);\n\timage.dataset.badge = BADGE;')
+			);
+			const checked = await hubCheck(content.root);
+			expect(checked.code, checked.output).toBe(0);
+			expect(checked.output).toContain('.hub/check: 통과');
 		} finally {
 			await content.cleanup();
 		}

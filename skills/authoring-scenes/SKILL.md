@@ -7,34 +7,34 @@ description: 발표 허브의 내용 폴더에서 장면(scenes/<장면 id>/)을
 
 장면은 발표 화면 한 장을 그리는 코드다. 허브는 내용 폴더의 `scenes/` 를 읽어 장면을 빌드하고, 발표 화면에 올려 입력을 넘긴다. 이 글은 허브가 장면에 거는 약속이다. 장면을 쓰거나 고친 뒤에는 내용 폴더에서 `.hub/check` 를 돌려 통과시킨다.
 
-예제는 이 스킬 폴더의 `examples/scenes/hello/` 에 있다. 진행도에 따라 제목과 부제가 차례로 나오는 Svelte 장면이다.
+예제는 이 스킬 폴더의 `examples/scenes/hello/` 에 있다. 처음부터 제목이 보이고, 진행도를 따라 부제가 나오는 Svelte 장면이다. 장면 화면(`/scenes/`)은 진행도 0 으로 그리므로, 처음 화면에도 보일 것을 둔다.
 
 ## 내용 폴더
 
 장면은 내용 폴더(덱과 장면을 모은 리포)의 `scenes/` 아래에 둔다. 내용 폴더에는 아래가 있어야 한다.
 
 - **`package.json` 과 `pnpm-lock.yaml`.** 장면이 쓰는 패키지를 여기에 적는다. 패키지는 내용 폴더에서 `pnpm add <패키지>` 로 더하고 두 파일을 함께 커밋한다. `svelte` 와 `@presentation-hub/scene-kit` 은 적지 않는다. 허브가 제 것 하나를 주며, 적으면 빌드가 거절한다. 빌드는 잠금 파일대로 설치하므로 두 파일이 어긋나면 설치가 실패한다.
-- **`tsconfig.json`.** 타입 검사가 허브와 같은 `svelte`·`scene-kit` 을 보도록 `.hub/` 를 가리킨다. 아래 그대로 둔다.
+- **`tsconfig.json`.** 타입 검사가 허브와 같은 `svelte`·`scene-kit` 을 보도록 `.hub/` 를 가리킨다. `include` 의 `.hub/scene-kit/assets.d.ts` 는 장면 폴더의 그림·글꼴을 import 한 값(주소 글)의 타입을 알린다. 아래 그대로 둔다.
 
   ```json
   {
-  	"compilerOptions": {
-  		"target": "ESNext",
-  		"module": "ESNext",
-  		"moduleResolution": "bundler",
-  		"strict": true,
-  		"noEmit": true,
-  		"skipLibCheck": true,
-  		"verbatimModuleSyntax": true,
-  		"allowImportingTsExtensions": true,
-  		"types": [],
-  		"paths": {
-  			"@presentation-hub/scene-kit": ["./.hub/scene-kit/index.ts"],
-  			"svelte": ["./.hub/svelte"],
-  			"svelte/*": ["./.hub/svelte/*"]
-  		}
-  	},
-  	"include": ["scenes/**/*.ts", "scenes/**/*.svelte"]
+    "compilerOptions": {
+      "target": "ESNext",
+      "module": "ESNext",
+      "moduleResolution": "bundler",
+      "strict": true,
+      "noEmit": true,
+      "skipLibCheck": true,
+      "verbatimModuleSyntax": true,
+      "allowImportingTsExtensions": true,
+      "types": [],
+      "paths": {
+        "@presentation-hub/scene-kit": ["./.hub/scene-kit/index.ts"],
+        "svelte": ["./.hub/svelte"],
+        "svelte/*": ["./.hub/svelte/*"]
+      }
+    },
+    "include": ["scenes/**/*.ts", "scenes/**/*.svelte", ".hub/scene-kit/assets.d.ts"]
   }
   ```
 
@@ -213,7 +213,7 @@ export function seeded(seed: number): () => number {
 - `mediaUrl()` 은 장면이 올라간 뒤(컴포넌트 안, `mount` 안)에만 부른다. 모듈의 맨 위에서 부르면 해석기가 아직 없어 던진다.
 - 받은 주소는 `<img>`, `<video>`, 텍스처의 출처로만 쓴다. `fetch` 로 읽지 않는다. 발표는 네트워크 없이 돈다.
 - 영상은 소리 없이(`muted`) 재생한다.
-- 장면 폴더에 둔 작은 자산은 `import url from './icon.svg'` 처럼 import로 불러온다. `new URL(…, import.meta.url)` 은 쓰지 않는다.
+- 장면 폴더에 둔 작은 자산은 `import url from './icon.svg'` 처럼 import로 불러온다. 값은 그 파일의 주소(글)다. 타입 검사가 아는 것은 그림(`svg`, `png`, `jpg`, `jpeg`, `gif`, `webp`, `avif`)과 글꼴(`woff`, `woff2`, `ttf`, `otf`)이다. 영상과 소리는 import 하지 않고 `mediaUrl()` 로 받는다. `new URL(…, import.meta.url)` 은 쓰지 않는다.
 
 ## 준비 신호
 
@@ -223,17 +223,17 @@ export function seeded(seed: number): () => number {
 
   ```svelte
   <script lang="ts">
-  	import { mediaUrl, useHold, type SceneInput } from '@presentation-hub/scene-kit';
+    import { mediaUrl, useHold, type SceneInput } from '@presentation-hub/scene-kit';
 
-  	let { props }: SceneInput = $props();
-  	const hold = useHold();
-  	let image: HTMLImageElement | undefined = $state();
-  	const photo = $derived(typeof props.photo === 'string' ? mediaUrl(props.photo) : '');
+    let { props }: SceneInput = $props();
+    const hold = useHold();
+    let image: HTMLImageElement | undefined = $state();
+    const photo = $derived(typeof props.photo === 'string' ? mediaUrl(props.photo) : '');
 
-  	// 그림이 풀려 그릴 수 있을 때까지 이번 준비를 미룬다
-  	$effect(() => {
-  		if (image !== undefined && photo !== '') hold(image.decode());
-  	});
+    // 그림이 풀려 그릴 수 있을 때까지 이번 준비를 미룬다
+    $effect(() => {
+      if (image !== undefined && photo !== '') hold(image.decode());
+    });
   </script>
 
   <img bind:this={image} src={photo} alt="" width="640" height="360" />
@@ -277,7 +277,7 @@ export function seeded(seed: number): () => number {
 | 규칙 | 고칠 곳 |
 | --- | --- |
 | `forbidden-api` | 금지한 시계·난수 API, `import.meta.url`, 워커를 뺀다 |
-| `import-outside-scene-root` | `scenes/` 밖의 파일, `package.json` 에 적지 않은 패키지, 주소를 import한다 |
+| `import-outside-scene-root` | `scenes/` 밖의 파일, `package.json` 에 적지 않은 패키지, 주소를 import 한 줄을 지운다. 쓸 파일은 장면 폴더 안으로 옮기고, 패키지는 `pnpm add` 로 적는다 |
 | `hub-internal-import` | 허브 안의 모듈 대신 `@presentation-hub/scene-kit` 을 쓴다 |
 | `scene-id-mismatch` | `scene.ts` 의 `id` 를 폴더 이름과 같은 글자로 적는다 |
 | `content-declares-hub-package` | `package.json` 에서 `svelte`, `@presentation-hub/scene-kit` 을 지운다 |

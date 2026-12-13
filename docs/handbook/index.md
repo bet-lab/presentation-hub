@@ -36,7 +36,7 @@ catalog_schema: 1
 | --- | --- | --- | --- |
 | `src/slices/<슬라이스>/**` | 기능 슬라이스. 다른 슬라이스를 import하지 않으며, 모든 파일이 역할 접미사를 가진다 | 해당 기능의 규칙, 파일 형식, 화면이 바뀔 때 | 해당 단계의 코드 PR |
 | `src/platform/**` | 비즈니스 규칙을 모르는 기반(git 쓰기, HTTP, 알림, 설정) | 기반 기능이 바뀔 때. 비즈니스 판단을 넣지 않는다 | 해당 단계의 코드 PR |
-| `src/scene-kit/**` | 장면 작성자에게 공개하는 패키지(`@presentation-hub/scene-kit`). 장면 계약, Svelte 어댑터, `themeContract` | 장면 계약이 바뀔 때. 같은 PR에서 `skills/`의 장면 작성 스킬과 도메인 topic도 함께 수정한다 | 해당 단계의 코드 PR |
+| `src/scene-kit/**` | 장면 작성자에게 공개하는 패키지(`@presentation-hub/scene-kit`). 장면 계약, Svelte 어댑터, `themeContract`, 장면 폴더 자산의 타입 선언(`assets.d.ts`) | 장면 계약이 바뀔 때. 같은 PR에서 `skills/`의 장면 작성 스킬과 도메인 topic도 함께 수정한다 | 해당 단계의 코드 PR |
 | `src/apps/**`, `src/routes/**`, `src/hooks.server.ts` | 배선. 허브 서버 조립, 플레이어 진입점, CLI 진입점, SvelteKit 라우트, SvelteKit이 찾는 자리에서 허브 서버의 hooks를 내보내는 `src/hooks.server.ts`. 도메인 로직을 두지 않는다 | 슬라이스를 잇는 방식이나 라우트 경로가 바뀔 때 | 해당 단계의 코드 PR |
 | `src/scenes/*/`, `src/themes/default/` | 공개 가능한 기본 장면, 중립 기본 테마 | 기본 장면을 추가하거나 `themeContract` 변수명이 바뀔 때 | 해당 단계의 코드 PR |
 | `tests/architecture/**`, `tests/contract/**` | 구조와 모델링 규칙을 강제하는 AST 테스트와 위반 픽스처, 슬라이스 사이 JSON 형식의 계약 테스트 | 구조 규칙이나 슬라이스 사이의 형식이 바뀔 때. 같은 PR에서 구조 topic과 검증 topic도 함께 수정한다 | 코드 PR |

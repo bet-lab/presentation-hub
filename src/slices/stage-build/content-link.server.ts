@@ -102,6 +102,8 @@ const isInside = (root: string, path: string): boolean => {
  */
 async function staleLinks(contentDir: string, skillsRoot: string, planned: ReadonlySet<string>): Promise<string[]> {
 	const stale: string[] = [];
+	// 두 스킬 자리가 한 폴더를 함께 쓰면(한쪽이 다른 쪽으로 가는 링크) 같은 링크가 두 번 보인다. 실제 자리로 한 번만 센다
+	const seen = new Set<string>();
 	for (const home of SKILL_HOMES) {
 		const dir = join(contentDir, home);
 		if ((await look(stat, dir))?.isDirectory() !== true) continue;
@@ -109,7 +111,8 @@ async function staleLinks(contentDir: string, skillsRoot: string, planned: Reado
 		const realDir = await realpath(dir);
 		for (const name of (await readdir(dir)).sort()) {
 			const at = join(dir, name);
-			if (!name.startsWith(SKILL_PREFIX) || planned.has(at)) continue;
+			if (!name.startsWith(SKILL_PREFIX) || planned.has(at) || seen.has(join(realDir, name))) continue;
+			seen.add(join(realDir, name));
 			if ((await look(lstat, at))?.isSymbolicLink() !== true) continue;
 			// 따라가 닿는 것이 있으면 없어진 것이 아니다
 			if ((await look(stat, at)) !== null) continue;
