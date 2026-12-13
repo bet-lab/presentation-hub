@@ -271,7 +271,11 @@ type Mode =
 	| 'split-at-5000'
 	| 'short-claim-realistic-time'
 	| 'unclear-then-unreadable'
-	| 'invalid-then-unreadable';
+	| 'invalid-then-unreadable'
+	| 'fault-gone-exit'
+	| 'fault-during-safari'
+	| 'delete-exit-during-stop'
+	| 'driver-eperm-fault';
 
 /** 세션 요청에 꼴이 다른 성공 답을 주는 길과 그 답 */
 const INVALID_SESSION: Partial<Record<Mode, unknown>> = {
@@ -362,6 +366,8 @@ function fakeHost(mode: Mode): Fake {
 	};
 
 	let driverExited = mode === 'missing';
+	// 드라이버가 뜬 뒤 신호 밖에서 낸 오류
+	const driverFaults: Error[] = ['driver-fault', 'fault-gone-exit', 'driver-eperm-fault'].includes(mode) ? [new Error('read ECONNRESET')] : [];
 	const spawnDriver = (): DriverProcess => {
 		let output = '';
 		if (!driverExited) list.push(proc(DRIVER_PID, 'safaridriver --port 4444'));
@@ -374,11 +380,11 @@ function fakeHost(mode: Mode): Fake {
 			},
 			exited: () => driverExited,
 			output: () => output,
-			faults: () => (mode === 'driver-fault' ? [new Error('read ECONNRESET')] : []),
+			faults: () => driverFaults,
 			kill(sig) {
 				record(DRIVER_PID, sig);
 				// exit-during-stop: 정리의 SIGTERM 만 실패한다. 훅의 SIGTERM 은 보낸다(훅이 모은 실패를 알리는지 가리려고)
-				if (mode === 'driver-eperm' || (mode === 'exit-during-stop' && !inHook))
+				if (mode === 'driver-eperm' || mode === 'driver-eperm-fault' || (mode === 'exit-during-stop' && !inHook))
 					throw new Error(`safaridriver(pid ${DRIVER_PID}) 에 ${sig} 을 보내지 못했다: kill EPERM`);
 				if (mode === 'driver-stuck' || inHook) return;
 				driverExited = true;
@@ -392,6 +398,13 @@ function fakeHost(mode: Mode): Fake {
 		const method = init.method ?? 'GET';
 		requests.push({ command: `${method} ${path}`, signal: init.signal });
 		if (path === '/status') {
+			if (mode === 'fault-gone-exit') {
+				// 드라이버가 오류를 낸 뒤 스스로 끝났고, 세션을 요청하기 전에 프로세스가 끝난다
+				driverExited = true;
+				remove(DRIVER_PID);
+				runHooks();
+				throw new Error('driver unavailable');
+			}
 			if (mode === 'pre-post' || mode === 'exit-pre-post') {
 				// 세션을 요청하기 전에 다른 실행의 자동화 Safari 가 뜨고 내 드라이버가 끝났다
 				list.push(automation(OTHER, T2));
@@ -453,7 +466,7 @@ function fakeHost(mode: Mode): Fake {
 			if (mode === 'short-claim-realistic-time') replace(MINE, automation(MINE, T2));
 			// 내 Safari 가 내려가고 그 pid 를 다른 시작 시각의 다른 프로그램이 받았다
 			if (mode === 'replaced') replace(MINE, proc(MINE, '/usr/bin/other', T3));
-			if (mode === 'failed-delete')
+			if (mode === 'failed-delete' || mode === 'delete-exit-during-stop')
 				return Response.json({ value: { error: 'unknown error', message: 'delete failed' } }, { status: 500 });
 		}
 		return Response.json({ value: 'ok' });
@@ -466,8 +479,10 @@ function fakeHost(mode: Mode): Fake {
 		if (limit !== undefined && mineTermed) limitsAfterTerm.push(limit);
 		// 부른 뒤 제 기한을 넘겨 답한다(호출자가 오래 멈췄거나 ps 가 늦었다)
 		if (!inHook && ++reads === LATE_READ[mode]) now += PS_LIMIT_MS + 100;
-		// 정리하는 도중에 프로세스가 끝난다(드라이버 정리는 이미 EPERM 으로 실패했다)
-		if (mode === 'exit-during-stop' && deleted && !exitedDuringStop) {
+		// 드라이버를 정리한 뒤, Safari 를 정리하는 동안 드라이버가 오류를 낸다
+		if (mode === 'fault-during-safari' && deleted && driverFaults.length === 0) driverFaults.push(new Error('fault after stopDriver'));
+		// 정리하는 도중에 프로세스가 끝난다(드라이버 정리는 이미 EPERM 으로, 또는 세션 닫기가 실패했다)
+		if ((mode === 'exit-during-stop' || mode === 'delete-exit-during-stop') && deleted && !exitedDuringStop) {
 			exitedDuringStop = true;
 			runHooks();
 		}
@@ -809,6 +824,18 @@ describe('WebDriver.start()·quit() 의 정리', () => {
 		expect(r.lockHeld()).toBe(false);
 	});
 
+	it('Safari 를 정리하는 동안 드라이버가 낸 오류도 알린다(fault-during-safari)', async () => {
+		const r = await run('fault-during-safari');
+		expect(r.error).toMatch(/safaridriver\(pid 4000000\) 에서 오류가 났다: fault after stopDriver/);
+		expect(safariSignals(r)).toEqual([[MINE, 'SIGTERM']]);
+	});
+
+	it('드라이버 신호가 실패해도(EPERM) 그 전에 난 드라이버 오류를 함께 알린다(driver-eperm-fault)', async () => {
+		const r = await run('driver-eperm-fault');
+		expect(r.error).toMatch(/safaridriver\(pid 4000000\) 에 SIGTERM 을 보내지 못했다: kill EPERM/);
+		expect(r.error).toMatch(/safaridriver\(pid 4000000\) 에서 오류가 났다: read ECONNRESET/);
+	});
+
 	it('권한 오류(EPERM)는 내려간 것으로 보지 않고 실패로 알린다', async () => {
 		const r = await run('eperm');
 		expect(r.error).toMatch(/4100001.*SIGTERM.*EPERM/);
@@ -1002,6 +1029,19 @@ describe('프로세스가 끝날 때의 훅', () => {
 		expect(r.hookSignals).toEqual([[DRIVER_PID, 'SIGTERM']]);
 		expect(r.hookReads()).toBe(0);
 		expect(r.exitLines.join('\n')).not.toMatch(/자동화 Safari/);
+	});
+
+	it('드라이버가 오류를 내고 스스로 끝난 뒤 세션 전에 끝나도 그 오류를 알린다(fault-gone-exit)', async () => {
+		const r = await run('fault-gone-exit');
+		expect(r.hookSignals).toEqual([]);
+		expect(r.hookReads()).toBe(0);
+		expect(r.exitLines.join('\n')).toMatch(/safaridriver\(pid 4000000\) 에서 오류가 났다: read ECONNRESET/);
+	});
+
+	it('정리 도중에 끝나면 먼저 실패한 세션 닫기도 알린다(delete-exit-during-stop)', async () => {
+		const r = await run('delete-exit-during-stop');
+		expect(r.exitLines.join('\n')).toMatch(/unknown error: delete failed/);
+		expect(r.exitLines.join('\n')).toMatch(/이 실행이 띄운 자동화 Safari\(pid 4100001/);
 	});
 
 	it('정리가 끝나기 전에 끝나면 정리가 이미 모은 실패도 알린다(exit-during-stop)', async () => {

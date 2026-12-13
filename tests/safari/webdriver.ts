@@ -476,7 +476,7 @@ async function waitUntil(host: Host, cond: () => boolean, ms: number): Promise<b
 
 const driverHint = (pid: string): string => `ps -p ${pid} 로 보고 남아 있으면 kill ${pid} 로 끈다`;
 
-/** 이 실행이 띄운 드라이버를 내린다. 신호를 보내지 못하거나, SIGKILL 뒤에도 남거나, 뜬 뒤 오류가 났으면 던진다 */
+/** 이 실행이 띄운 드라이버를 내린다. 신호를 보내지 못하거나 SIGKILL 뒤에도 남으면 던진다. 뜬 뒤 낸 오류는 Run 이 따로 모은다 */
 async function stopDriver(host: Host, driver: DriverProcess): Promise<void> {
 	const pid = String(driver.pid);
 	if (!driver.exited()) {
@@ -487,8 +487,6 @@ async function stopDriver(host: Host, driver: DriverProcess): Promise<void> {
 				throw new Error(`safaridriver(pid ${pid}) 가 SIGKILL 뒤에도 내려가지 않았다. ${driverHint(pid)}`);
 		}
 	}
-	const faults = driver.faults();
-	if (faults.length > 0) throw new Error(`safaridriver(pid ${pid}) 에서 오류가 났다: ${faults.map(describe).join(' / ')}`);
 }
 
 /**
@@ -514,7 +512,10 @@ class Run {
 	#driver: DriverProcess | null = null;
 	#own: Ownership = { state: 'not-requested' };
 	#stopped: Promise<void> | null = null;
-	/** 정리하며 모은 실패. 정리가 끝나기 전에 프로세스가 끝나면 훅이 이것도 알린다 */
+	/**
+	 * 이 실행의 실패를 모으는 목록 하나. 실패는 나는 때에 넣는다(드라이버 정리, Safari 정리, 세션 닫기, 잠금 놓기).
+	 * stop() 은 이것으로 던지고, 정리가 끝나기 전에 프로세스가 끝나면 훅이 이것을 알린다
+	 */
 	readonly #errors: unknown[] = [];
 	readonly #onExit = (): void => this.#exitReport();
 
@@ -551,7 +552,20 @@ class Run {
 			};
 	}
 
-	/** 드라이버와 증명한 Safari 를 저마다 끝까지 내리고, 마지막에 잠금을 놓는다. 실패는 모아 한 번 던진다 */
+	/** 정리 밖에서 난 실패(세션 닫기 등)를 넣는다 */
+	fail(error: unknown): void {
+		this.#errors.push(error);
+	}
+
+	/** 드라이버가 뜬 뒤 신호 밖에서 낸 오류. 메모리에서 읽기만 한다(ps 를 읽지 않는다). 없으면 null */
+	#driverFaults(): Error | null {
+		const driver = this.#driver;
+		const faults = driver?.faults() ?? [];
+		if (driver === null || faults.length === 0) return null;
+		return new Error(`safaridriver(pid ${String(driver.pid)}) 에서 오류가 났다: ${faults.map(describe).join(' / ')}`);
+	}
+
+	/** 드라이버와 증명한 Safari 를 저마다 끝까지 내리고, 마지막에 잠금을 놓는다. 그때까지 모은 실패를 한 번 던진다 */
 	stop(): Promise<void> {
 		return (this.#stopped ??= this.#stop());
 	}
@@ -562,6 +576,9 @@ class Run {
 		const driver = this.#driver;
 		if (driver !== null) await stopDriver(host, driver).catch((e: unknown) => errors.push(e));
 		await this.#stopSafari().catch((e: unknown) => errors.push(e));
+		// 드라이버 오류는 앞의 정리가 어디서 실패했든 모두 넣는다. 넣은 뒤 같은 동기 흐름에서 훅을 떼어 두 번 알리지 않는다
+		const faults = this.#driverFaults();
+		if (faults !== null) errors.push(faults);
 		host.offExit(this.#onExit);
 		try {
 			host.lock.release();
@@ -588,6 +605,8 @@ class Run {
 	#exitReport(): void {
 		const host = this.#host;
 		const lines = this.#errors.map(describe);
+		const faults = this.#driverFaults();
+		if (faults !== null) lines.push(faults.message);
 		const driver = this.#driver;
 		if (driver !== null && !driver.exited()) {
 			const pid = String(driver.pid);
@@ -776,18 +795,13 @@ export class WebDriver {
 
 	/** 세션을 닫고 이 실행이 가진 것을 내린다. 세션 닫기가 실패해도 정리는 끝까지 하고 실패를 모아 알린다 */
 	async quit(): Promise<void> {
-		const errors: unknown[] = [];
 		try {
 			await this.#cmd('DELETE', '');
 		} catch (e) {
-			errors.push(e);
+			// 실패는 실행의 목록에 곧바로 넣는다. 정리 도중 프로세스가 끝나도 훅이 알린다
+			this.#run.fail(e);
 		}
-		try {
-			await this.#run.stop();
-		} catch (e) {
-			errors.push(e);
-		}
-		if (errors.length > 0) throw new Error(errors.map(describe).join(' / '), { cause: errors[0] });
+		await this.#run.stop();
 	}
 
 	#cmd(method: string, path: string, body?: unknown): Promise<unknown> {

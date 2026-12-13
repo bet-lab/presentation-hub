@@ -199,6 +199,7 @@ let stopping = false;
 let failedReads = 0;
 let exiting = false;
 let exitReads = 0;
+let driverDown = false;
 const exitSignals = [];
 // 훅보다 먼저 등록한다. 끝나는 동안의 신호와 읽기를 가른다
 process.on('exit', () => {
@@ -206,7 +207,7 @@ process.on('exit', () => {
 });
 const read = () => {
 	if (exiting) exitReads++;
-	if (mode === 'exit-during-stop' && stopping) process.exit(0);
+	if ((mode === 'exit-during-stop' || mode === 'exit-delete-failed') && stopping) process.exit(0);
 	if (mode === 'exit-unconfirmed-read' && posted && failedReads++ === 0) throw new Error('ps unavailable');
 	return list.map((p) => ({ ...p }));
 };
@@ -218,12 +219,13 @@ const host = {
 		return {
 			pid: DRIVER.pid,
 			spawned: async () => {},
-			exited: () => false,
+			exited: () => driverDown,
 			output: () => '',
-			faults: () => [],
+			faults: () => (mode === 'exit-fault-gone' ? [new Error('read ECONNRESET')] : []),
 			kill(sig) {
 				if (exiting) exitSignals.push([DRIVER.pid, sig]);
 				else if (mode === 'exit-during-stop') throw new Error('safaridriver(pid 4000000) 에 ' + sig + ' 을 보내지 못했다: kill EPERM');
+				else driverDown = true;
 			}
 		};
 	},
@@ -231,9 +233,16 @@ const host = {
 		if (exiting) exitSignals.push([pid, sig]);
 		list = list.filter((p) => p.pid !== pid);
 	},
-	fetch: async (url) => {
+	fetch: async (url, init) => {
 		const path = new URL(url).pathname;
+		if (init?.method === 'DELETE' && mode === 'exit-delete-failed')
+			return Response.json({ value: { error: 'unknown error', message: 'delete failed' } }, { status: 500 });
 		if (path === '/status') {
+			if (mode === 'exit-fault-gone') {
+				// 드라이버가 오류를 낸 뒤 스스로 끝났다
+				driverDown = true;
+				process.exit(0);
+			}
 			if (mode === 'exit-before') {
 				list.push(auto(4200002));
 				process.exit(0);
@@ -263,7 +272,7 @@ const host = {
 	}
 };
 const d = await WebDriver.start(host);
-if (mode === 'exit-during-stop') {
+if (mode === 'exit-during-stop' || mode === 'exit-delete-failed') {
 	stopping = true;
 	await d.quit();
 }
@@ -316,6 +325,22 @@ describe('끝날 때 훅(따로 된 프로세스)', () => {
 		const r = exitRun('exit-confirmed');
 		expect(r.stderr).toMatch(/이 실행이 띄운 자동화 Safari\(pid 4100001, 시작 Sun Dec 13 11:00:00 2026\) 를 끄지 않고 끝났다/);
 		expect(r.stderr).toMatch(/ps -p 4100001 -o lstart=,args=.*--automation/);
+	});
+
+	it('드라이버가 오류를 내고 끝난 뒤 세션 전에 끝나도 그 오류를 표준 오류에 쓰고 1 로 끝난다', () => {
+		const r = exitRun('exit-fault-gone');
+		expect(r.status).toBe(1);
+		expect(r.exitSignals).toEqual([]);
+		expect(r.exitReads).toBe(0);
+		expect(r.stderr).toMatch(/safaridriver\(pid 4000000\) 에서 오류가 났다: read ECONNRESET/);
+	});
+
+	it('정리 도중에 끝나면 먼저 실패한 세션 닫기도 알린다', () => {
+		const r = exitRun('exit-delete-failed');
+		expect(r.status).toBe(1);
+		expect(r.exitReads).toBe(0);
+		expect(r.stderr).toMatch(/unknown error: delete failed/);
+		expect(r.stderr).toMatch(/이 실행이 띄운 자동화 Safari\(pid 4100001/);
 	});
 
 	it('정리 도중에 끝나면 정리가 이미 모은 실패도 알린다', () => {
