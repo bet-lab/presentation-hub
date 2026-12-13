@@ -56,6 +56,8 @@ export default defineConfig({
 					name: 'safari',
 					environment: 'node',
 					include: ['tests/safari/**/*.test.ts'],
+					// 고르지 않은 inline 꼴의 시험은 관찰 시험이다. 등록하지 않은 꼬리표로 거르면 시험을 모으다가 실패한다
+					tags: [{ name: 'observe' }],
 					testTimeout: 300_000,
 					hookTimeout: 300_000,
 					fileParallelism: false

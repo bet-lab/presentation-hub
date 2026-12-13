@@ -4,7 +4,7 @@
 		"strict": true,
 		"allowImportingTsExtensions": true
 	},
-	"include": ["src", "tests", "*.config.ts"],
+	"include": ["src", "tests", "scripts", "*.config.ts"],
 	// 일부러 틀리게 쓴 예시와 제 의존성을 가진 바깥 내용은 svelte-check 가 보지 않는다
 	"exclude": [
 		"tests/architecture/fixtures",

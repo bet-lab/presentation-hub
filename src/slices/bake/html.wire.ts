@@ -30,7 +30,8 @@ export type BakeRequestJson = {
 	entry: string;
 	sceneIds: string[];
 	mode: 'inline' | 'folder';
-	inlineVideo: 'data' | 'blob';
+	/** inline 에서 영상을 HTML 안에 넣는 꼴. 없으면 DEFAULT_INLINE_VIDEO 다 */
+	inlineVideo?: 'data' | 'blob';
 	/** 굽는 장면들이 쓰는 매체. pixels 는 그 매체의 픽셀을 읽는지다 */
 	media: { ref: string; pixels: boolean }[];
 	/** ph-data 의 data 에 그대로 싣는 JSON 값 */
@@ -46,6 +47,13 @@ export type BakedMediaJson = Record<string, { url: string } | { type: string; ba
 export type PhDataJson = { data: unknown; media: BakedMediaJson };
 
 export const HTML_FILE = 'index.html';
+
+/**
+ * 영상을 HTML 안에 넣는 기본 꼴. 형식과 바이트(base64)를 담고, 창이 열릴 때마다 그 창이 blob URL 을 만든다.
+ * data URL 과 blob URL 이 Chrome, WebKit, 실제 Safari(safaridriver) 셋 모두에서 통과해, 계획의 규칙대로 blob URL 이다
+ * (docs/checks/inline-video.md).
+ */
+export const DEFAULT_INLINE_VIDEO = 'blob';
 
 const isRecord = (value: unknown): value is Record<string, unknown> => typeof value === 'object' && value !== null;
 
@@ -79,8 +87,8 @@ export function readBakeRequest(data: unknown, host: { isAbsolute(path: string):
 	}
 	const mode = req.mode === 'inline' ? new InlineMode() : req.mode === 'folder' ? new FolderMode() : null;
 	if (mode === null) bad.push('mode');
-	const embed =
-		req.inlineVideo === 'data' ? new EmbedDataUrl() : req.inlineVideo === 'blob' ? new EmbedBlobUrl() : null;
+	const inlineVideo = req.inlineVideo === undefined ? DEFAULT_INLINE_VIDEO : req.inlineVideo;
+	const embed = inlineVideo === 'data' ? new EmbedDataUrl() : inlineVideo === 'blob' ? new EmbedBlobUrl() : null;
 	if (embed === null) bad.push('inlineVideo');
 	const uses: MediaUse[] = [];
 	if (Array.isArray(req.media)) {

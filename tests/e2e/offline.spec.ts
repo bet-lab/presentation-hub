@@ -1,19 +1,13 @@
 import { pathToFileURL } from 'node:url';
 import { expect, test, type BrowserContext, type Page } from '@playwright/test';
-import { bakeProbe, type BakedProbe, type ProbeOptions } from '../helpers/bake-probe.ts';
+import { bakeProbe, type BakedProbe } from '../helpers/bake-probe.ts';
 import { matchTextureColor, matchVideoColor, type ColorMatch, type ColorName } from '../helpers/color.ts';
 import { PROBE_IMAGE, PROBE_VIDEO } from '../helpers/media.ts';
 import { sampleRgb, type Rect } from '../helpers/png.ts';
+import { PROBE_FORMS, isObserved } from '../helpers/probe-forms.ts';
 
 // 오프라인 발표의 최소판. 탐침 장면(probe-media)을 굽는 꼴 셋으로 구워 네트워크를 끈 채 file:// 로 연다.
 // 꼴마다 따로 굽고 따로 된 시험이라, 한 꼴이 실패해도 나머지 꼴이 돈다.
-
-const FORMS: { name: string; options: Pick<ProbeOptions, 'mode' | 'inlineVideo'> }[] = [
-	{ name: 'inline+blob', options: { mode: 'inline', inlineVideo: 'blob' } },
-	{ name: 'inline+data', options: { mode: 'inline', inlineVideo: 'data' } },
-	// folder 는 영상을 옆 파일로 두므로 inlineVideo 를 쓰지 않는다
-	{ name: 'folder', options: { mode: 'folder', inlineVideo: 'blob' } }
-];
 
 /** ph-data 의 data.note. JSON 에 넣는 글을 가리는지 본다(Review Focus 4) */
 const NOTE = '</script><!--<script>alert(1)</script>';
@@ -254,7 +248,7 @@ const stageNow = (page: Page): Promise<string> =>
 const tokenOf = (page: Page): Promise<string> =>
 	page.evaluate(() => new URLSearchParams(location.hash.slice(1)).get('s') ?? '없음');
 
-for (const form of FORMS) {
+for (const form of PROBE_FORMS) {
 	let baked: BakedProbe | undefined;
 
 	const docUrl = (): string => {
@@ -297,7 +291,8 @@ for (const form of FORMS) {
 		return src;
 	};
 
-	formTest.describe(form.name, () => {
+	// 굽기의 기본값(blob URL)이 아닌 inline 꼴은 관찰 시험이다. 관문(--grep-invert @observe)에서 빠진다
+	formTest.describe(form.name, { tag: isObserved(form) ? ['@observe'] : [] }, () => {
 		formTest.beforeAll(async () => {
 			// 시험용 내용을 리포 밖에 복사해 설치하고 빌드하므로 시간을 넉넉히 둔다
 			formTest.setTimeout(180_000);
