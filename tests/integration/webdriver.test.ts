@@ -269,7 +269,9 @@ type Mode =
 	| 'during-sleep'
 	| 'resume-much-later'
 	| 'split-at-5000'
-	| 'short-claim-realistic-time';
+	| 'short-claim-realistic-time'
+	| 'unclear-then-unreadable'
+	| 'invalid-then-unreadable';
 
 /** 세션 요청에 꼴이 다른 성공 답을 주는 길과 그 답 */
 const INVALID_SESSION: Partial<Record<Mode, unknown>> = {
@@ -421,6 +423,11 @@ function fakeHost(mode: Mode): Fake {
 				// 요청하는 사이 다른 실행의 자동화 Safari 가 떴고, 답은 성공이지만 꼴이 다르다
 				list.push(automation(OTHER, T2));
 				return Response.json({ value: INVALID_SESSION[mode] });
+			}
+			// 세션 사이 뜬 Safari 가 명령줄을 읽을 수 없는 줄로 보이고, 정리 때도 그대로다
+			if (mode === 'unclear-then-unreadable' || mode === 'invalid-then-unreadable') {
+				list.push(proc(MINE, '(Safari)', T2));
+				return Response.json({ value: mode === 'invalid-then-unreadable' ? null : { sessionId: 'mock', capabilities: {} } });
 			}
 			if (mode !== 'missed') list.push(automation(MINE, T2));
 			if (mode === 'failed-late' || mode === 'late-report')
@@ -650,8 +657,9 @@ describe('WebDriver.start()·quit() 의 정리', () => {
 	it('세션 만들기가 늦게 실패하면 그 사이에 뜬 자동화 Safari 는 증명이 없어 pid 를 알리고 남긴다', async () => {
 		const r = await run('failed-late');
 		expect(r.error).toMatch(/late error/);
-		// 이 실행의 것이라고 하지 않는다. 확인하고, 확실하지 않으면 두라고 알린다
+		// 이 실행의 것이라고 하지 않는다. pid 마다 확인하는 법을 주고, 확실하지 않으면 두라고 알린다
 		expect(r.error).toMatch(new RegExp(`4100001.*${NOT_SHOWN.source}`));
+		expect(r.error).toMatch(/ps -p 4100001 -o lstart=,args=/);
 		expect(r.error).not.toMatch(OWN);
 		expect(safariSignals(r)).toEqual([]);
 		expect(r.processes().map((p) => p.pid)).toEqual([MINE]);
@@ -721,6 +729,19 @@ describe('WebDriver.start()·quit() 의 정리', () => {
 		expect(r.error).toMatch(new RegExp(`4100001, 4200002.*${NOT_SHOWN.source}`));
 		expect(r.error).not.toMatch(OWN);
 	});
+
+	it.each(['unclear-then-unreadable', 'invalid-then-unreadable'] as const)(
+		'증명하지 못했을 때 명령줄을 읽을 수 없는 Safari 같은 줄도 pid·확인하는 법과 함께 알리고 두라고 한다(%s)',
+		async (mode) => {
+			const r = await run(mode);
+			expect(safariSignals(r)).toEqual([]);
+			expect(r.error).toMatch(
+				/프로세스\(pid 4100001\) 는 명령줄을 읽을 수 없어 확인하지 못했고, 신호를 보내지 않았다.*ps -p 4100001 -o lstart=,args=.*확실하지 않으면 그대로 둔다/
+			);
+			expect(r.error).not.toMatch(/떠 있는 자동화 Safari 는 없다/);
+			expect(r.error).not.toMatch(OWN);
+		}
+	);
 
 	it('세션을 연 뒤의 목록에서 새 자동화 Safari 를 찾지 못하면 성공으로 끝내지 않고 남은 pid 를 알린다', async () => {
 		const r = await run('missed');

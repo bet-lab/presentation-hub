@@ -367,9 +367,14 @@ type Ownership =
 	/** 증명하지 못했다. reason 은 세션이 열렸는데도 증명하지 못한 까닭이고, 세션이 실패했으면 null 이다 */
 	| { state: 'unconfirmed'; reason: string | null };
 
+/** pid 마다 다시 보는 명령 */
+const checkHow = (list: readonly ProcessInfo[]): string => list.map((p) => `ps -p ${p.pid} -o lstart=,args=`).join(', ');
 /** 증명하지 못한 자동화 Safari 를 알리는 말. 이 실행의 것이라고 하지 않고, 끄라고 하지 않는다 */
-const notShown = (pids: string): string =>
-	`자동화 Safari(pid ${pids}) 는 이 실행의 것으로 확인되지 않아 신호를 보내지 않았다. 다른 실행이나 다른 프로그램의 Safari 일 수 있다. ${MANUAL}대로 확인하고, 확실하지 않으면 그대로 둔다`;
+const notShown = (list: readonly ProcessInfo[]): string =>
+	`자동화 Safari(pid ${pidsOf(list)}) 는 이 실행의 것으로 확인되지 않아 신호를 보내지 않았다. 다른 실행이나 다른 프로그램의 Safari 일 수 있다. ${checkHow(list)} 로 언제 떴는지 보고 ${MANUAL}대로 확인한다. 확실하지 않으면 그대로 둔다`;
+/** 명령줄을 읽을 수 없어 무엇인지 가리지 못한 Safari 같은 줄을 알리는 말 */
+const notReadable = (list: readonly ProcessInfo[]): string =>
+	`Safari 나 safaridriver 로 보이는 프로세스(pid ${pidsOf(list)}) 는 명령줄을 읽을 수 없어 확인하지 못했고, 신호를 보내지 않았다. ${checkHow(list)} 로 다시 보고 ${MANUAL}대로 확인한다. 확실하지 않으면 그대로 둔다`;
 const cannotList = (error: unknown): string =>
 	`떠 있는 자동화 Safari 를 확인하지 못했다(${describe(error)}). 신호를 보내지 않았다. ${MANUAL}대로 자동화 Safari 를 찾아 확인하고, 확실하지 않으면 그대로 둔다`;
 /** 증명한 Safari 에만 쓰는 말 */
@@ -486,12 +491,21 @@ async function stopDriver(host: Host, driver: DriverProcess): Promise<void> {
 	if (faults.length > 0) throw new Error(`safaridriver(pid ${pid}) 에서 오류가 났다: ${faults.map(describe).join(' / ')}`);
 }
 
-/** 증명하지 못했을 때 알릴 말. 지금 떠 있는 자동화 Safari 를 이 실행의 것이라고 하지 않고 알린다. 알릴 것이 없으면 null */
+/**
+ * 증명하지 못했을 때 알릴 말. 지금 떠 있는 자동화 Safari 와, 명령줄을 읽을 수 없는 Safari 같은 줄을 이 실행의 것이라고
+ * 하지 않고 pid 와 확인하는 법과 함께 알린다. 둘 다 없을 때만 "없다" 고 한다. 알릴 것이 없으면 null
+ */
 function unprovenReport(reason: string | null, list: readonly ProcessInfo[] | Error): string | null {
 	if (list instanceof Error) return [reason, cannotList(list)].filter((p) => p !== null).join('. ');
 	const leftover = list.filter(isAutomationSafari);
-	if (leftover.length === 0) return reason === null ? null : `${reason}. 떠 있는 자동화 Safari 는 없다`;
-	return [reason, notShown(pidsOf(leftover))].filter((p) => p !== null).join('. ');
+	const unreadable = list.filter(isUnreadable);
+	if (leftover.length === 0 && unreadable.length === 0) return reason === null ? null : `${reason}. 떠 있는 자동화 Safari 는 없다`;
+	const parts = [
+		...(reason === null ? [] : [reason]),
+		...(leftover.length > 0 ? [notShown(leftover)] : []),
+		...(unreadable.length > 0 ? [notReadable(unreadable)] : [])
+	];
+	return parts.join('. ');
 }
 
 /** 한 실행이 가진 것(잠금, 드라이버, 소유)과 그것을 놓는 법. 정리는 한 번만 돈다 */
