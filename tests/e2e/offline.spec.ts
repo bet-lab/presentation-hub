@@ -131,8 +131,9 @@ async function delayRestoredVideo(context: BrowserContext, ms: number): Promise<
 /**
  * 이 컨텍스트의 모든 문서에서 영상의 두 사건을 시험이 쥔다. 시간을 재지 않고 사건의 차례로 겹치는 이동을 만든다.
  * - loadeddata 처리는 시험이 releaseLoad 로 풀 때까지 붙잡는다. 문서를 다시 불러오면 다시 붙잡는다.
- * - holdFrames 뒤의 프레임 콜백(requestVideoFrameCallback)은 releaseFrames 때 넘긴다. 그동안 장면은 seeked 를
- *   받고도 이동을 마치지 못한다(프레임 콜백이 없을 때의 대기 15 프레임으로 끝난다).
+ * - holdFrames 뒤의 프레임 콜백(requestVideoFrameCallback)과 화면 프레임 대기(requestAnimationFrame)는
+ *   releaseFrames 때 넘긴다. 그동안 장면은 seeked 를 받고도 이동을 마치지 못한다. 프레임 콜백이 없을 때의 대기(nextFrame
+ *   15 번)도 화면 프레임을 기다리므로 함께 멈춘다. 시험 실행기가 다음 키를 늦게 보내도 앞 이동은 먼저 끝나지 않는다.
  * - armSeeked 뒤 처음 오는 seeked 를 seekedArmed 로 기다린다.
  */
 async function gateVideo(context: BrowserContext): Promise<void> {
@@ -186,6 +187,22 @@ async function gateVideo(context: BrowserContext): Promise<void> {
 			forwarded.delete(handle);
 			cancel.call(this, real ?? handle);
 		};
+		const heldPaints = new Map<number, FrameRequestCallback>();
+		const forwardedPaints = new Map<number, number>();
+		const paint = window.requestAnimationFrame.bind(window);
+		const unpaint = window.cancelAnimationFrame.bind(window);
+		window.requestAnimationFrame = (callback: FrameRequestCallback): number => {
+			if (!holding) return paint(callback);
+			nextId -= 1;
+			heldPaints.set(nextId, callback);
+			return nextId;
+		};
+		window.cancelAnimationFrame = (handle: number): void => {
+			if (heldPaints.delete(handle)) return;
+			const real = forwardedPaints.get(handle);
+			forwardedPaints.delete(handle);
+			unpaint(real ?? handle);
+		};
 		Reflect.set(window, '__phHoldFrames', () => {
 			holding = true;
 		});
@@ -193,6 +210,8 @@ async function gateVideo(context: BrowserContext): Promise<void> {
 			holding = false;
 			for (const [id, { video, callback }] of held) forwarded.set(id, request.call(video, callback));
 			held.clear();
+			for (const [id, callback] of heldPaints) forwardedPaints.set(id, paint(callback));
+			heldPaints.clear();
 		});
 
 		Reflect.set(window, '__phArmSeeked', () => {
@@ -495,6 +514,8 @@ for (const form of FORMS) {
 			await page.keyboard.press('ArrowRight');
 			await seekedArmed(page);
 			await page.keyboard.press('ArrowLeft');
+			// 앞 이동이 아직 끝나지 않았다(끝났으면 video-time 이 1.0 이다). 시험이 만들려는 겹침이 실제로 생겼는지 본다
+			await expect(page.getByTestId('video-time')).toHaveText('0.0');
 			await callGate(page, '__phReleaseFrames');
 
 			await expect.poll(() => stageNow(page)).toBe('at 0 · video-time 0.0 · currentTime 0 · 해시 at 0');
@@ -527,6 +548,8 @@ for (const form of FORMS) {
 			await callGate(page, '__phReleaseLoad');
 			await seekedArmed(page);
 			await page.keyboard.press('ArrowLeft');
+			// 복원 탐색이 아직 끝나지 않았다(끝났으면 video-time 이 1.0 이다)
+			await expect(page.getByTestId('video-time')).toHaveText('');
 			await callGate(page, '__phReleaseFrames');
 
 			const connected = await relinked(marks, from, presenter);
