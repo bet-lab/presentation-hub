@@ -7,12 +7,27 @@
 
 ## 자동 시험이 남길 수 있는 것
 
-자동 시험은 쓰던 Safari, 자동화 Safari(`--automation` 으로 뜬 것), 다른 safaridriver 가 떠 있거나 다른 Safari 시험이 돌고 있으면(잠금 포트 `127.0.0.1:47331` 이 쓰이고 있으면) 아무것도 건드리지 않고 까닭을 알리며 멈춘다. 그것들을 끄고 다시 돌린다.
+자동 시험은 쓰던 Safari, 자동화 Safari(`--automation` 으로 뜬 것), 다른 safaridriver 가 떠 있으면 아무것도 건드리지 않고 까닭을 알리며 멈춘다. 그것들을 끄고 다시 돌린다.
 
-끝날 때 자동 시험은 제가 띄운 safaridriver 를 내리고, 세션을 연 그 사이에 뜬 것이 증명된 자동화 Safari 만 내린다. 증명하지 못하면(세션이 거절되었거나, 프로세스 목록을 읽지 못했거나, 그 사이 자동화 Safari 가 여럿 떴으면) 어떤 Safari 에도 신호를 보내지 않고, 남은 자동화 Safari 의 pid 를 알리며 실패한다. 그 Safari 는 이렇게 끈다.
+잠금 포트 `127.0.0.1:47331` 이 쓰이고 있다고 멈추면 다른 Safari 시험이 돌고 있는 것이다. 그 실행이 끝나기를 기다렸다가 다시 돌린다. 그 실행의 Safari 나 safaridriver 를 끄지 않는다.
 
-1. `ps -p <pid> -o lstart=,args=` 로 그 프로세스가 `--automation` 으로 뜬 Safari 이고 시험을 돌린 때에 떴는지 본다.
-2. 그 Safari 의 창을 앞으로 가져와 Safari > Safari 종료(⌘Q)로 끈다. 창이 응답하지 않으면 `kill <pid>` 로 끈다.
+끝날 때 자동 시험은 제가 띄운 safaridriver 를 내리고, 이 실행의 것임을 증명한 자동화 Safari 만 내린다. 자동화 Safari 는 세션을 닫아도 스스로 끝나지 않는다. 그래서 정리하지 못한 것이 있으면 시험은 실패하고 그 까닭을 알린다. 시험이 도중에 끝났으면 같은 글이 터미널의 표준 오류에 남는다. 알린 글에 따라 셋 가운데 하나를 한다.
+
+**pid 를 알리며 "이 실행이 띄운 자동화 Safari" 라고 한 경우.** 시험이 증명한 그 실행의 Safari 다. 끄지 못한 까닭(신호가 막혔다, 내려가지 않았다, 다시 확인하지 못했다)이 함께 있다.
+
+1. 그 Safari 의 창을 앞으로 가져와 Safari > Safari 종료(⌘Q)로 끈다.
+2. 창이 응답하지 않으면 `ps -p <pid> -o lstart=,args=` 로 그 pid 가 아직 `--automation` 으로 뜬 Safari 인지 본 뒤 `kill <pid>` 로 끈다.
+
+**pid 를 알리며 "이 실행의 것으로 확인되지 않았다" 고 한 경우.** 시험이 그 Safari 에 신호를 보내지 않았다. 다른 실행이나 다른 프로그램의 Safari 일 수 있다.
+
+1. `ps -p <pid> -o lstart=,args=` 로 그 프로세스가 `--automation` 으로 뜬 Safari 인지, 시험을 돌린 때에 떴는지 본다.
+2. 같은 기기에서 다른 Safari 시험이나 Safari 를 자동화하는 다른 프로그램이 돌고 있는지 본다. `lsof -nP -iTCP:47331 -sTCP:LISTEN` 에 무엇이 보이면 다른 Safari 시험이 돌고 있다. `ps -axww -o pid,args | grep safaridriver` 로 다른 safaridriver 를 본다.
+3. 시험을 돌린 때에 떴고 다른 쓰임이 없을 때만 위처럼 ⌘Q 로 끈다. 확실하지 않으면 그대로 둔다.
+
+**pid 없이 "확인하지 못했다" 고 한 경우.** 프로세스 목록을 읽지 못해 무엇이 남았는지 모른다.
+
+1. `ps -axww -o pid,lstart,args` 로 목록을 보고, `Safari.app/Contents/MacOS/Safari` 줄 가운데 `--automation` 이 붙은 것을 찾는다.
+2. 찾은 pid 마다 바로 위 경우대로 확인하고, 확실하지 않으면 그대로 둔다.
 
 손 점검은 쓰던 Safari 로 한다. 자동 시험을 돌리기 전에는 그 Safari 를 끈다.
 
