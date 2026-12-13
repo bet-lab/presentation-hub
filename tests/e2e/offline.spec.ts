@@ -128,6 +128,109 @@ async function delayRestoredVideo(context: BrowserContext, ms: number): Promise<
 	}, ms);
 }
 
+/**
+ * 이 컨텍스트의 모든 문서에서 영상의 두 사건을 시험이 쥔다. 시간을 재지 않고 사건의 차례로 겹치는 이동을 만든다.
+ * - loadeddata 처리는 시험이 releaseLoad 로 풀 때까지 붙잡는다. 문서를 다시 불러오면 다시 붙잡는다.
+ * - holdFrames 뒤의 프레임 콜백(requestVideoFrameCallback)은 releaseFrames 때 넘긴다. 그동안 장면은 seeked 를
+ *   받고도 이동을 마치지 못한다(프레임 콜백이 없을 때의 대기 15 프레임으로 끝난다).
+ * - armSeeked 뒤 처음 오는 seeked 를 seekedArmed 로 기다린다.
+ */
+async function gateVideo(context: BrowserContext): Promise<void> {
+	await context.addInitScript(() => {
+		let loadOpen = false;
+		const loads: (() => void)[] = [];
+		const add = EventTarget.prototype.addEventListener;
+		EventTarget.prototype.addEventListener = function (
+			this: EventTarget,
+			type: string,
+			listener: EventListenerOrEventListenerObject | null,
+			options?: boolean | AddEventListenerOptions
+		): void {
+			if (type === 'loadeddata' && this instanceof HTMLMediaElement && typeof listener === 'function') {
+				return add.call(
+					this,
+					type,
+					(e: Event) => {
+						const run = (): void => listener.call(this, e);
+						if (loadOpen) run();
+						else loads.push(run);
+					},
+					options
+				);
+			}
+			return add.call(this, type, listener, options);
+		};
+		Reflect.set(window, '__phReleaseLoad', () => {
+			loadOpen = true;
+			for (const run of loads.splice(0)) run();
+		});
+
+		let holding = false;
+		let nextId = 0;
+		const held = new Map<number, { video: HTMLVideoElement; callback: VideoFrameRequestCallback }>();
+		const forwarded = new Map<number, number>();
+		const request = HTMLVideoElement.prototype.requestVideoFrameCallback;
+		const cancel = HTMLVideoElement.prototype.cancelVideoFrameCallback;
+		HTMLVideoElement.prototype.requestVideoFrameCallback = function (
+			this: HTMLVideoElement,
+			callback: VideoFrameRequestCallback
+		): number {
+			if (!holding) return request.call(this, callback);
+			nextId -= 1;
+			held.set(nextId, { video: this, callback });
+			return nextId;
+		};
+		HTMLVideoElement.prototype.cancelVideoFrameCallback = function (this: HTMLVideoElement, handle: number): void {
+			if (held.delete(handle)) return;
+			const real = forwarded.get(handle);
+			forwarded.delete(handle);
+			cancel.call(this, real ?? handle);
+		};
+		Reflect.set(window, '__phHoldFrames', () => {
+			holding = true;
+		});
+		Reflect.set(window, '__phReleaseFrames', () => {
+			holding = false;
+			for (const [id, { video, callback }] of held) forwarded.set(id, request.call(video, callback));
+			held.clear();
+		});
+
+		Reflect.set(window, '__phArmSeeked', () => {
+			const seen = new Promise<void>((resolve) => addEventListener('seeked', () => resolve(), { once: true, capture: true }));
+			Reflect.set(window, '__phSeeked', seen);
+		});
+	});
+}
+
+type GateCall = '__phReleaseLoad' | '__phHoldFrames' | '__phReleaseFrames' | '__phArmSeeked';
+
+/** gateVideo 가 건 창의 함수를 부른다 */
+const callGate = (page: Page, name: GateCall): Promise<void> =>
+	page.evaluate((fn) => {
+		const f: unknown = Reflect.get(window, fn);
+		if (typeof f !== 'function') throw new Error(`gateVideo 가 ${fn} 을 걸지 않았다`);
+		f();
+	}, name);
+
+/** armSeeked 뒤 처음 온 seeked 를 기다린다 */
+const seekedArmed = (page: Page): Promise<void> =>
+	page.evaluate(async () => {
+		const seen: unknown = Reflect.get(window, '__phSeeked');
+		if (!(seen instanceof Promise)) throw new Error('armSeeked 를 먼저 불러야 한다');
+		await seen;
+	});
+
+/** 발표 화면의 자리, 장면이 적은 영상 시각, 영상의 실제 시각, 주소 해시의 자리를 한 글로 */
+const stageNow = (page: Page): Promise<string> =>
+	page.evaluate(() => {
+		const video = document.querySelector('[data-testid="video"]');
+		const at = document.querySelector('[data-testid="at"]')?.textContent ?? '';
+		const shown = document.querySelector('[data-testid="video-time"]')?.textContent ?? '';
+		const time = video instanceof HTMLVideoElement ? video.currentTime : Number.NaN;
+		const hashAt = new URLSearchParams(location.hash.slice(1)).get('at') ?? '없음';
+		return `at ${at} · video-time ${shown} · currentTime ${time} · 해시 at ${hashAt}`;
+	});
+
 for (const form of FORMS) {
 	let baked: BakedProbe | undefined;
 
@@ -371,6 +474,66 @@ for (const form of FORMS) {
 			const presenterAt = marksOf(marks, from, presenter, 'at').filter((m) => m.t >= connected.t);
 			expect(presenterAt.map((m) => m.text).every((text) => text === '1')).toBe(true);
 			await expectVideoColor(page, STOP_COLORS[1]);
+		});
+
+		formTest('앞 이동이 seeked 를 받고 아직 끝나지 않았을 때 되돌아가도 영상이 돌아간 자리를 그린다', async ({ page, context }) => {
+			await gateVideo(context);
+			await context.setOffline(true);
+			await page.goto(docUrl());
+			await callGate(page, '__phReleaseLoad');
+			await expect(page.getByTestId('video-time')).toHaveText('0.0');
+			const presenter = await openPresenter(page);
+			await expect(presenter.getByTestId('at')).toHaveText('0');
+
+			// → 의 탐색이 seeked 를 받은 뒤, 그 이동이 프레임 콜백을 기다리는 동안 ← 를 누른다
+			await callGate(page, '__phHoldFrames');
+			await callGate(page, '__phArmSeeked');
+			await page.keyboard.press('ArrowRight');
+			await seekedArmed(page);
+			await page.keyboard.press('ArrowLeft');
+			await callGate(page, '__phReleaseFrames');
+
+			await expect.poll(() => stageNow(page)).toBe('at 0 · video-time 0.0 · currentTime 0 · 해시 at 0');
+			await expect(presenter.getByTestId('at')).toHaveText('0');
+			await expectVideoColor(page, STOP_COLORS[0]);
+			expect(await stageNow(page)).toBe('at 0 · video-time 0.0 · currentTime 0 · 해시 at 0');
+		});
+
+		formTest('다시 불러온 발표 화면이 복원 탐색의 seeked 뒤에 되돌아가면 처음 알리는 자리와 영상이 0 이다', async ({
+			page,
+			context
+		}) => {
+			const marks = await watchMarks(context);
+			await gateVideo(context);
+			await context.setOffline(true);
+			await page.goto(docUrl());
+			await callGate(page, '__phReleaseLoad');
+			await expect(page.getByTestId('video-time')).toHaveText('0.0');
+			await page.keyboard.press('ArrowRight');
+			await expect(page.getByTestId('video-time')).toHaveText('1.0');
+			const presenter = await openPresenter(page);
+			await expect(presenter.getByTestId('at')).toHaveText('1');
+
+			const from = marks.length;
+			await page.reload();
+			await expect(page.getByTestId('at')).toHaveText('1');
+			// 붙잡은 loadeddata 를 풀면 장면이 복원한 1 초로 탐색한다. 그 seeked 뒤, 이동이 끝나기 전에 ← 를 누른다
+			await callGate(page, '__phHoldFrames');
+			await callGate(page, '__phArmSeeked');
+			await callGate(page, '__phReleaseLoad');
+			await seekedArmed(page);
+			await page.keyboard.press('ArrowLeft');
+			await callGate(page, '__phReleaseFrames');
+
+			const connected = await relinked(marks, from, presenter);
+			await expect(presenter.getByTestId('at')).toHaveText('0');
+			// 다시 이은 뒤 발표자 창이 받은 자리는 0 뿐이고, 그때까지 장면이 적은 영상 시각도 0.0 뿐이다
+			const received = marksOf(marks, from, presenter, 'at').filter((m) => m.t >= connected.t);
+			expect(received.map((m) => m.text)).toEqual(['0']);
+			const shown = marksOf(marks, from, page, 'video-time').filter((m) => m.t <= connected.t && m.text !== '');
+			expect(shown.map((m) => m.text)).toEqual(['0.0']);
+			await expect.poll(() => stageNow(page)).toBe('at 0 · video-time 0.0 · currentTime 0 · 해시 at 0');
+			await expectVideoColor(page, STOP_COLORS[0]);
 		});
 
 		formTest('발표자 창을 다시 불러오면 다시 이어지고 at 이 같다', async ({ page, context }) => {

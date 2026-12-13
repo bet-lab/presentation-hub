@@ -61,7 +61,7 @@ export const mount: Mount<Props> = (target, input) => {
 	const { clip, texture } = input.props;
 	// 이동마다 번호를 붙인다. 뒤 이동이 오면 앞 이동은 video-time 을 적지 않고 끝난다
 	let move = 0;
-	// 마지막으로 탐색을 마친 목표 시각. 처음은 영상을 불러온 때의 자리(0)다
+	// 마지막으로 탐색을 마친 목표 시각. 그 뒤로 새 탐색을 걸면 null 이 된다. 처음은 영상을 불러온 때의 자리(0)다
 	let applied: number | null = null;
 	let gl: WebGL2RenderingContext | null = null;
 
@@ -71,6 +71,8 @@ export const mount: Mount<Props> = (target, input) => {
 			: new Promise<void>((resolve, reject) => {
 					const onData = (): void => {
 						video.removeEventListener('error', onError);
+						// 불러온 영상은 0 초에 서 있고, 아직 아무 탐색도 걸지 않았다
+						if (!video.seeking && video.currentTime === 0) applied = 0;
 						resolve();
 					};
 					const onError = (): void => {
@@ -84,8 +86,9 @@ export const mount: Mount<Props> = (target, input) => {
 
 	// t 초로 탐색한다. 이 이동이 건 seeked 가 오고, 프레임 콜백의 mediaTime 이 t 에서 반 프레임 안이면 끝난다.
 	// 앞 탐색이 도는 중에 새 탐색이 오면 새 탐색이 앞 탐색을 대신하고, 두 기다림 모두 마지막 seeked 로 끝난다.
-	// 탐색을 건너뛰는 것은 목표가 마지막으로 마친 목표와 똑같을 때뿐이다. 그래서 같은 입력은 거쳐 온 시각과 상관없이
-	// 같은 프레임을 그린다(0 → 0.99 → 1 과 0 → 1 이 같다).
+	// 탐색을 건너뛰는 것은 목표가 마지막으로 마친 목표와 똑같고, 그 뒤로 아무 탐색도 걸지 않았을 때뿐이다. 그래서 같은
+	// 입력은 거쳐 온 시각과 상관없이 같은 프레임을 그린다(0 → 0.99 → 1 과 0 → 1 이 같다). 앞 이동이 seeked 를 받고
+	// 아직 끝나지 않았을 때 마친 목표로 되돌아가도, 영상은 이미 앞 이동의 자리에 있으므로 다시 탐색한다.
 	const seek = (t: number, me: number): Promise<void> =>
 		new Promise<void>((resolve, reject) => {
 			const near = (x: number): boolean => Math.abs(x - t) <= HALF_FRAME;
@@ -128,6 +131,8 @@ export const mount: Mount<Props> = (target, input) => {
 			video.addEventListener('seeked', onSeeked);
 			video.addEventListener('error', onError);
 			watch();
+			// 탐색을 거는 순간부터 영상은 마친 목표에 있지 않다
+			applied = null;
 			video.currentTime = t;
 		});
 
@@ -136,8 +141,6 @@ export const mount: Mount<Props> = (target, input) => {
 		const me = move;
 		if (clip === undefined) return;
 		await loaded;
-		// 불러온 영상은 0 초에 서 있다. 아직 아무 탐색도 하지 않았으면 그 자리를 마친 목표로 본다
-		if (applied === null && !video.seeking && video.currentTime === 0) applied = 0;
 		await seek(t, me);
 		if (me !== move) return;
 		applied = t;
