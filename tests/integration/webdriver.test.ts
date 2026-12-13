@@ -224,6 +224,7 @@ type Mode =
 	| 'incomplete-flag'
 	| 'late-same'
 	| 'late-gone'
+	| 'slow-reads'
 	| 'exit-during-stop';
 
 /** 세션 요청에 꼴이 다른 성공 답을 주는 길과 그 답 */
@@ -235,6 +236,8 @@ const INVALID_SESSION: Partial<Record<Mode, unknown>> = {
 };
 /** 느린 ps 가 답하는 데 걸리는 시간(ms). 모의 ps 는 준 제한 시간을 따르지 않는다 */
 const SLOW_PS_MS = 2_600;
+/** slow-reads 의 ps 한 번이 걸리는 시간(ms) */
+const STEADY_PS_MS = 1_300;
 
 const DRIVER_PID = 4000000;
 const MINE = 4100001;
@@ -402,6 +405,8 @@ function fakeHost(mode: Mode): Fake {
 		}
 		// SIGTERM 뒤(late-same) 또는 SIGKILL 뒤(late-gone)의 ps 는 준 제한 시간을 넘겨 답한다
 		if ((mode === 'late-same' && mineTermed) || (mode === 'late-gone' && mineKilled)) now += SLOW_PS_MS;
+		// SIGTERM 뒤의 ps 가 한 번에 1.3 초씩 걸린다. 넷째 읽기는 기한까지 1 초도 남지 않았을 때 시작한다
+		if (mode === 'slow-reads' && mineTermed) now += STEADY_PS_MS;
 		// SIGTERM 을 받은 내 Safari 가 끝나는 동안 ps 에 괄호 속 짧은 이름으로 보인다(실제 Safari 에서 본 꼴)
 		if (mode === 'exiting' && mineTermed) {
 			if (++exitingReads > 2) remove(MINE);
@@ -433,7 +438,7 @@ function fakeHost(mode: Mode): Fake {
 			if (sig === 'SIGTERM') mineTermed = true;
 			if (mode === 'late-gone' && sig === 'SIGKILL') return void remove(pid);
 			if (
-				['stubborn', 'exiting', 'exiting-unknown', 'split-identity', 'incomplete-flag', 'late-same', 'late-gone'].includes(mode)
+				['stubborn', 'exiting', 'exiting-unknown', 'split-identity', 'incomplete-flag', 'late-same', 'late-gone', 'slow-reads'].includes(mode)
 			)
 				return;
 			if (mode === 'stubborn-replaced') {
@@ -747,6 +752,14 @@ describe('WebDriver.start()·quit() 의 정리', () => {
 		const afterTerm = r.psLimits.slice(-2);
 		expect(afterTerm).toEqual([QUIT_LIMIT_MS, QUIT_LIMIT_MS - SLOW_PS_MS - 100]);
 		expect(r.order.at(-1)).toBe('release');
+	});
+
+	it('ps 에는 기한까지 남은 시간만 준다. 1 초가 안 남았어도 늘리지 않는다(slow-reads)', async () => {
+		const r = await run('slow-reads');
+		// SIGTERM 뒤 읽기는 0, 1400, 2800, 4200ms 에 시작한다. 마지막은 800ms 만 받고, 기한을 넘겨 답해 쓰지 않는다
+		expect(r.psLimits.slice(-4)).toEqual([5000, 3600, 2200, 800]);
+		expect(safariSignals(r)).toEqual([[MINE, 'SIGTERM']]);
+		expect(r.error).toMatch(/4100001.*기한을 넘겨.*SIGTERM 을 보냈고/);
 	});
 
 	it('SIGKILL 뒤 늦게 온 "내려갔다" 는 성공이 아니다(late-gone)', async () => {
