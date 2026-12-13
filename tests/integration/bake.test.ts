@@ -427,13 +427,13 @@ describe('bake', () => {
 		const only = await realBake({ mode: 'inline', inlineVideo: 'data', scene: 'sample-card' });
 		const code = codeScripts(await readHtml(only.dir, only.result))[0]?.text ?? '';
 		expect(times(code, 'sample-card')).toBeGreaterThanOrEqual(2);
-		for (const id of ['lerp-card', 'media-card', 'raw-canvas']) expect(code).not.toContain(id);
+		for (const id of ['lerp-card', 'media-card', 'probe-media', 'raw-canvas']) expect(code).not.toContain(id);
 
 		// 같은 셸로 lerp-card 를 더해 구우면 그 장면의 정의가 든다. 위의 확인이 장면 코드를 볼 수 있다는 뜻이다
 		const both = await realBake({ mode: 'inline', inlineVideo: 'data', sceneIds: ['sample-card', 'lerp-card'] });
 		const bothCode = codeScripts(await readHtml(both.dir, both.result))[0]?.text ?? '';
 		expect(times(bothCode, 'lerp-card')).toBeGreaterThanOrEqual(2);
-		for (const id of ['media-card', 'raw-canvas']) expect(bothCode).not.toContain(id);
+		for (const id of ['media-card', 'probe-media', 'raw-canvas']) expect(bothCode).not.toContain(id);
 	});
 
 	it('출력 폴더가 비어 있지 않으면 out-dir-not-empty 로 실패하고 있던 파일을 그대로 둔다', async () => {

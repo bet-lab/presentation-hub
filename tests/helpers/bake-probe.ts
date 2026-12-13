@@ -29,6 +29,10 @@ export type ProbeOptions = {
 	sceneIds?: string[];
 	/** 내용 복사본의 scenes/ 에 더할 장면. 장면 id 마다 파일 이름과 글이다 */
 	extraScenes?: Record<string, Record<string, string>>;
+	/** data.props. 기본값은 { title: PROBE_TITLE } 이다 */
+	props?: Record<string, string>;
+	/** data.note. 셸의 발표자 보기가 글로 그린다. 없으면 data 에 싣지 않는다 */
+	note?: string;
 };
 
 /** 허브 설정과 장면 목록 함수를 묶은 빌드 포트 */
@@ -45,7 +49,7 @@ export function probeRequest(o: ProbeOptions, outDir: string): BakeRequestJson {
 		mode: o.mode,
 		inlineVideo: o.inlineVideo,
 		media: PROBE_MEDIA.map((item) => ({ ...item })),
-		data: { scene, props: { title: PROBE_TITLE } },
+		data: { scene, props: o.props ?? { title: PROBE_TITLE }, ...(o.note === undefined ? {} : { note: o.note }) },
 		outDir
 	};
 }

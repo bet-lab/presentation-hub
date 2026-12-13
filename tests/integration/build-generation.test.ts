@@ -287,6 +287,7 @@ describe('buildGeneration', () => {
 		expect(Object.keys(two.manifest.scenes).sort()).toEqual([
 			'lerp-card',
 			'media-card',
+			'probe-media',
 			'raw-canvas',
 			'sample-card',
 			'title'

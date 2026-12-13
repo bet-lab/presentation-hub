@@ -102,6 +102,7 @@ describe('scanScenes', () => {
 			expect(result.ok && result.list.scenes.map((s) => s.id)).toEqual([
 				'lerp-card',
 				'media-card',
+				'probe-media',
 				'raw-canvas',
 				'sample-card',
 				'title'

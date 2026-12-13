@@ -1,9 +1,12 @@
-import { bakedMediaResolver, mountSceneModule, type BootScenes } from '../../../src/slices/stage/index.ts';
+import { readRole } from '../../../src/slices/presenter-link/index.ts';
+import type { BootScenes } from '../../../src/slices/stage/index.ts';
+import { startPresenter } from './presenter.ts';
+import { startStage } from './probe.ts';
+import './probe.css';
 
 // 굽기 시험용 셸. 굽기가 이 모듈의 boot 에 구운 장면의 표를 넘긴다.
-// ph-data 의 data.scene 이 가리키는 장면 하나를 그리고, 그 장면이 표에 없으면 까닭을 적고 멈춘다.
-
-const CANVAS = { width: 1280, height: 720 } as const;
+// 구운 파일 하나가 발표 화면과 발표자 보기를 겸한다. 주소 해시가 발표자 보기(#presenter&s=<토큰>)면 발표자 보기를,
+// 아니면 ph-data 의 data.scene 이 가리키는 장면 하나를 그리는 발표 화면을 띄운다.
 
 const fail = (text: string): void => {
 	const p = document.createElement('p');
@@ -12,21 +15,16 @@ const fail = (text: string): void => {
 	document.body.append(p);
 };
 
+const isRecord = (value: unknown): value is Record<string, unknown> =>
+	typeof value === 'object' && value !== null && !Array.isArray(value);
+
 export function boot(scenes: BootScenes): void {
-	const stage = document.createElement('div');
-	stage.dataset.testid = 'probe-stage';
-	stage.style.width = `${CANVAS.width}px`;
-	stage.style.height = `${CANVAS.height}px`;
-	document.body.append(stage);
 	try {
-		const { data, media } = JSON.parse(document.getElementById('ph-data')?.textContent ?? '{}');
-		const id: unknown = data?.scene;
-		// 제 열쇠만 본다. constructor 같은 물려받은 이름은 장면이 아니다
-		const scene = typeof id === 'string' && Object.hasOwn(scenes, id) ? scenes[id] : undefined;
-		if (scene === undefined) return fail(`구운 장면에 없는 id 다: ${String(id)}`);
-		const input = { progress: 0, time: 0, props: data.props ?? {}, phase: 'active', mode: 'present', seed: 0, canvas: CANVAS } as const;
-		const mounted = mountSceneModule(stage, scene, input, bakedMediaResolver(media));
-		mounted.ready?.catch((error: unknown) => fail(`장면이 그리지 못했다: ${String(error)}`));
+		const payload: unknown = JSON.parse(document.getElementById('ph-data')?.textContent ?? '{}');
+		const data = isRecord(payload) && isRecord(payload.data) ? payload.data : {};
+		const media = isRecord(payload) ? payload.media : undefined;
+		if (readRole(location.hash) === 'presenter') return startPresenter(data);
+		startStage(scenes, data, media, fail);
 	} catch (error) {
 		fail(`셸이 장면을 그리지 못했다: ${String(error)}`);
 	}
