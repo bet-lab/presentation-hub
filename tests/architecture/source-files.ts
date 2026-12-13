@@ -472,6 +472,9 @@ const globTargets = (call: ts.CallExpression, from: string, files: Iterable<stri
 		const negative = literal.text.startsWith('!');
 		const spec = negative ? literal.text.slice(1) : literal.text;
 		if (!/^(?:\.\.?\/|\/|\*\*)/.test(spec)) return undefined;
+		// 패턴에는 글자·숫자·_·-·.·/·* 만 받는다. 괄호·대괄호·중괄호·?·@·+·!·역슬래시는 이 검사의 필터와 Vite 의 glob 이
+		// 다르게 읽을 수 있어(예: 라우트 그룹 (app)), 같은 파일 집합을 얻는다고 말할 수 없다. 그런 패턴은 풀 수 없는 것으로 본다
+		if (!/^[\w./*-]+$/.test(spec)) return undefined;
 		// (app)·[id] 같은 기준 폴더 이름이 패턴 문법으로 읽히지 않게 경로와 패턴을 따로 비교한다.
 		let dir = spec.startsWith('.') ? base : '.';
 		let pattern = normalize(posix.normalize(spec.replace(/^\//, '')));

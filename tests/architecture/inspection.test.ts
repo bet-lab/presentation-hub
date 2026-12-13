@@ -88,6 +88,22 @@ describe('정적인 import 경로', () => {
 		}
 	});
 
+	it.each([
+		"'/src/routes/(app)/*.server.ts'",
+		"'../../routes/(app)/*.server.ts'",
+		"'/src/routes/[id]/*.server.ts'",
+		"'/src/routes/\\\\(app\\\\)/*.server.ts'",
+		"'/src/routes/{a,b}/*.server.ts'",
+		"'/src/routes/@(a|b)/*.server.ts'",
+		"'/src/routes/a?/*.server.ts'",
+		"['/src/routes/**/*.server.ts', '!/src/routes/(app)/*.server.ts']"
+	])('검사가 Vite 와 같은 파일 집합을 얻는다고 말할 수 없는 글자가 패턴에 있으면 실패한다 %s', (args) => {
+		const text = `import.meta.glob(${args}, { eager: true });`;
+		expect(RULES['unresolved-import']([{ path: player, text }])).toMatchObject([
+			{ message: expect.stringContaining('import.meta.glob') }
+		]);
+	});
+
 	it.each(["'@alias/*.ts'", "'./*.ts', options", "'./*.ts', { base: root }"])('glob의 범위를 풀 수 없으면 실패한다 %s', (args) => {
 		const text = `import.meta.glob(${args});`;
 		expect(RULES['unresolved-import']([{ path: player, text }])).toMatchObject([
