@@ -147,7 +147,7 @@ const SCREEN_COLORS = [
 export type ScreenColor = (typeof SCREEN_COLORS)[number][0] | 'other';
 
 // 가장 가까운 시험 색을 고르되, 채널 하나라도 기준보다 멀면 어느 색도 아니다(other). 기준은 실제 Safari 27.2 캡처를
-// sRGB 로 옮겨 잰 값에 맞춘다(docs/checks/inline-video.md 「실제 Safari 의 캡처 색」).
+// sRGB 로 옮겨 잰 값(2026-12-13, macOS 26.7.3)에 맞춘다. 잰 값은 아래 주석과 tests/integration/screen-color.test.ts 에 있다.
 /** 영상. H.264 의 YUV 변환을 거쳐 빨강 (248, 36, 0), 초록 (62, 252, 0), 파랑 (27, 35, 255) 으로 그려졌다(가장 먼 채널 차 62) */
 export const VIDEO_LIMIT = 80;
 /** WebGL 텍스처. 그림의 값에서 채널 차 3 안으로 그려졌다 */

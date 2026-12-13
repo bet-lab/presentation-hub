@@ -190,7 +190,7 @@ describe('sampleScreenColor', () => {
 });
 
 describe('classifyScreen', () => {
-	// 실제 Safari 27.2 캡처를 sRGB 로 옮겨 잰 값(docs/checks/inline-video.md)
+	// 실제 Safari 27.2 캡처를 sRGB 로 옮겨 잰 값(2026-12-13, macOS 26.7.3)
 	it('잰 영상 색은 영상 기준 안에서 그 색이다', () => {
 		expect(classifyScreen([248, 36, 0], VIDEO_LIMIT)).toBe('red');
 		expect(classifyScreen([62, 252, 0], VIDEO_LIMIT)).toBe('green');
