@@ -231,7 +231,11 @@ describe('bake', () => {
 			scene: 'style-escape',
 			extraScenes: { 'style-escape': { 'scene.ts': sceneTs, 'Scene.svelte': sceneSvelte } }
 		}).then(
-			() => null,
+			// 굽기가 거절하지 않고 구웠으면 구운 폴더를 지우고 아래에서 실패한다
+			async (baked) => {
+				await baked.cleanup();
+				return null;
+			},
 			(error: unknown) => (error instanceof Error ? error.message : String(error))
 		);
 		const errors: unknown = JSON.parse(failed?.slice(failed.indexOf('[')) ?? 'null');
