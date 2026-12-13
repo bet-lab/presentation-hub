@@ -63,6 +63,9 @@ const everyday = (pid: number, at = T1) => proc(pid, `${SAFARI} -psn_0_1`, at);
 const AUTOMATION_ARGS = `${SAFARI} -ApplePersistenceIgnoreStateQuietly YES --automation`;
 const automation = (pid: number, at = T1) => proc(pid, AUTOMATION_ARGS, at);
 const driverProc = (pid: number) => proc(pid, '/usr/bin/safaridriver --port 4444');
+/** 증명 시험의 이 실행의 드라이버: 핸들 pid 6000, 끝나지 않았다. 그 줄(MY_DRIVER)은 세션 전후 목록에 모두 있다 */
+const ME = { pid: 6000, exited: false };
+const MY_DRIVER = driverProc(6000);
 
 describe('프로세스 읽기', () => {
 	const SELF = 777;
@@ -146,54 +149,84 @@ describe('프로세스 읽기', () => {
 		for (const args of ['Safari', '(Safari)', 'safaridriver', '(safaridriver)', 'safaridriver --port 4446', `${SAFARI} --automat`, AUTOMATION_ARGS]) {
 			const row = proc(4100001, args);
 			const refused = refuseToStart([row]);
-			const claim = claimAutomationSafari(before, [...before, row], 6000);
+			const claim = claimAutomationSafari(before, [...before, row], ME);
 			expect(`${refused ?? ''} ${claim.unclear ?? ''}`, args).not.toMatch(/\(pid \)/);
 		}
 		expect(refuseToStart([proc(4100001, 'safaridriver')])).toMatch(/이 실행 전부터 safaridriver\(pid 4100001\)/);
 		expect(refuseToStart([proc(4100001, 'safaridriver')])).not.toMatch(/명령줄을 읽을 수 없는/);
 		// 새로 뜬 다른 드라이버만 있고 Safari 후보가 없으면 가질 것도 알 수 없는 것도 없다
-		expect(claimAutomationSafari(before, [...before, proc(4100001, 'safaridriver')], 6000)).toEqual({ owned: null, unclear: null });
+		expect(claimAutomationSafari(before, [...before, proc(4100001, 'safaridriver')], ME)).toEqual({ owned: null, unclear: null });
 	});
 
 	it('끝나는 다른 프로그램의 괄호 줄은 Safari 같은 줄이 아니다(실제 Safari 실행에서 본 꼴)', () => {
 		for (const args of ['(node)', '(sh)', '(esbuild)']) {
 			expect(refuseToStart([proc(5300, args)]), args).toBeNull();
-			expect(claimAutomationSafari([], [automation(5100), proc(5300, args)], 6000).owned?.pid, args).toBe(5100);
+			expect(claimAutomationSafari([MY_DRIVER], [MY_DRIVER, automation(5100), proc(5300, args)], ME).owned?.pid, args).toBe(5100);
 		}
 	});
 
 	it('세션 전후 목록에서 새로 생긴 자동화 Safari 가 하나이고 다른 드라이버가 없을 때만 이 실행의 것으로 본다', () => {
-		const before = [everyday(4300)];
+		const before = [everyday(4300), MY_DRIVER];
 		const mine = automation(5100, T2);
-		expect(claimAutomationSafari(before, [...before, mine, driverProc(6000)], 6000)).toEqual({ owned: mine, unclear: null });
+		expect(claimAutomationSafari(before, [...before, mine], ME)).toEqual({ owned: mine, unclear: null });
 		// 아무것도 생기지 않았다
-		expect(claimAutomationSafari(before, before, 6000)).toEqual({ owned: null, unclear: null });
+		expect(claimAutomationSafari(before, before, ME)).toEqual({ owned: null, unclear: null });
 		// pid 가 같아도 시작 시각이 다르면 새 프로세스다
 		const reused = automation(4300, T2);
-		expect(claimAutomationSafari(before, [reused], 6000).owned).toEqual(reused);
+		expect(claimAutomationSafari(before, [reused, MY_DRIVER], ME).owned).toEqual(reused);
 	});
 
 	it('새 자동화 Safari 가 둘 이상이거나, 다른 safaridriver 가 돌거나, 읽을 수 없는 줄이 새로 생기면 아무것도 갖지 않는다', () => {
-		const two = claimAutomationSafari([], [automation(5100), automation(5200)], 6000);
+		const two = claimAutomationSafari([MY_DRIVER], [MY_DRIVER, automation(5100), automation(5200)], ME);
 		expect(two.owned).toBeNull();
 		expect(two.unclear).toMatch(/5100.*5200/);
-		const foreignDriver = claimAutomationSafari([], [automation(5100), driverProc(6100)], 6000);
+		const foreignDriver = claimAutomationSafari([MY_DRIVER], [MY_DRIVER, automation(5100), driverProc(6100)], ME);
 		expect(foreignDriver.owned).toBeNull();
 		expect(foreignDriver.unclear).toMatch(/6100/);
-		const unreadable = claimAutomationSafari([], [automation(5100), proc(5300, '(Safari)')], 6000);
+		const unreadable = claimAutomationSafari([MY_DRIVER], [MY_DRIVER, automation(5100), proc(5300, '(Safari)')], ME);
 		expect(unreadable.owned).toBeNull();
 		expect(unreadable.unclear).toMatch(/명령줄을 읽을 수 없는.*5300/);
 		// 표시가 잘렸거나 없는 새 Safari 도 후보다. 후보가 하나여도 자동화 Safari 가 아니면 갖지 않는다
-		const short = claimAutomationSafari([], [proc(5100, `${SAFARI} --automat`), automation(5200)], 6000);
+		const short = claimAutomationSafari([MY_DRIVER], [MY_DRIVER, proc(5100, `${SAFARI} --automat`), automation(5200)], ME);
 		expect(short.owned).toBeNull();
 		expect(short.unclear).toMatch(/후보\(pid 5100, 5200\).*--automation 이 온전히 보이지 않는 줄\(pid 5100\)/);
-		expect(claimAutomationSafari([], [proc(5100, `${SAFARI} --automat`)], 6000).owned).toBeNull();
-		expect(claimAutomationSafari([], [everyday(5100), automation(5200)], 6000).owned).toBeNull();
+		expect(claimAutomationSafari([MY_DRIVER], [MY_DRIVER, proc(5100, `${SAFARI} --automat`)], ME).owned).toBeNull();
+		expect(claimAutomationSafari([MY_DRIVER], [MY_DRIVER, everyday(5100), automation(5200)], ME).owned).toBeNull();
 		// 다른 드라이버가 돌면 후보가 하나여도 그 pid 를 함께 알린다
-		expect(claimAutomationSafari([], [automation(5100), driverProc(6100)], 6000).unclear).toMatch(/후보\(pid 5100\).*safaridriver\(pid 6100\)/);
+		expect(claimAutomationSafari([MY_DRIVER], [MY_DRIVER, automation(5100), driverProc(6100)], ME).unclear).toMatch(/후보\(pid 5100\).*safaridriver\(pid 6100\)/);
 		// 요청 전부터 있던 읽을 수 없는 줄은 상관없다
 		const old = proc(5300, '(Safari)');
-		expect(claimAutomationSafari([old], [old, automation(5100)], 6000).owned?.pid).toBe(5100);
+		expect(claimAutomationSafari([old, MY_DRIVER], [old, MY_DRIVER, automation(5100)], ME).owned?.pid).toBe(5100);
+	});
+
+	it('이 실행의 드라이버는 요청 앞 목록에서 읽은 pid 와 시작 시각으로만 가린다. 그 둘이 함께 맞지 않는 드라이버는 다른 드라이버다', () => {
+		// 이 실행의 드라이버 40000(11:00:00, 포트 4444)과 그 Safari 가 세션 답 뒤에 끝나고, 다른 드라이버와 그 Safari 42002 가 떴다
+		const own = proc(40000, 'safaridriver --port 4444');
+		const NEXT = 'Sun Dec 13 11:01:10 2026';
+		const theirs = automation(42002, 'Sun Dec 13 11:01:11 2026');
+		for (const [pid, port] of [
+			[45004, 4446],
+			[40000, 4446],
+			[40000, 4444]
+		] as const) {
+			const claim = claimAutomationSafari([own], [proc(pid, `safaridriver --port ${port}`, NEXT), theirs], { pid: 40000, exited: false });
+			expect(claim.owned, `${pid}:${port}`).toBeNull();
+			expect(claim.unclear, `${pid}:${port}`).toMatch(new RegExp(`후보\\(pid 42002\\).*다른 safaridriver\\(pid ${pid}\\)`));
+		}
+		// 요청 앞 목록에 이 실행의 드라이버 줄이 없으면 그 시작 시각을 몰라 증명하지 않는다
+		const unseen = claimAutomationSafari([], [own, automation(5100, T2)], { pid: 40000, exited: false });
+		expect(unseen.owned).toBeNull();
+		expect(unseen.unclear).toMatch(/safaridriver\(pid 40000\) 가 요청 앞 목록에 보이지 않/);
+		// 증명하는 때에 드라이버 핸들이 이미 끝났으면 증명하지 않는다
+		const exited = claimAutomationSafari([own], [own, automation(5100, T2)], { pid: 40000, exited: true });
+		expect(exited.owned).toBeNull();
+		expect(exited.unclear).toMatch(/safaridriver\(pid 40000\) 가 이미 끝났다/);
+		// 핸들은 끝나지 않았다는데 세션 뒤 목록에 같은 시작 시각으로 보이지 않아도 증명하지 않는다
+		const vanished = claimAutomationSafari([own], [automation(5100, T2)], { pid: 40000, exited: false });
+		expect(vanished.owned).toBeNull();
+		expect(vanished.unclear).toMatch(/safaridriver\(pid 40000, 시작 Sun Dec 13 11:00:00 2026\) 가 세션 뒤 목록에 보이지 않/);
+		// 셋이 모두 맞으면 갖는다
+		expect(claimAutomationSafari([own], [own, automation(5100, T2)], { pid: 40000, exited: false }).owned?.pid).toBe(5100);
 	});
 
 	it('증명한 Safari 는 pid 와 시작 시각으로만 다시 찾는다(gone·same·unknown)', () => {
@@ -275,7 +308,9 @@ type Mode =
 	| 'fault-gone-exit'
 	| 'fault-during-safari'
 	| 'delete-exit-during-stop'
-	| 'driver-eperm-fault';
+	| 'driver-eperm-fault'
+	| 'driver-exited-at-claim'
+	| 'reused-driver';
 
 /** 세션 요청에 꼴이 다른 성공 답을 주는 길과 그 답 */
 const INVALID_SESSION: Partial<Record<Mode, unknown>> = {
@@ -441,6 +476,20 @@ function fakeHost(mode: Mode): Fake {
 			if (mode === 'unclear-then-unreadable' || mode === 'invalid-then-unreadable') {
 				list.push(proc(MINE, '(Safari)', T2));
 				return Response.json({ value: mode === 'invalid-then-unreadable' ? null : { sessionId: 'mock', capabilities: {} } });
+			}
+			// 세션 답을 낸 뒤, 세션 뒤 목록을 읽기 전에 이 실행의 드라이버가 끝났다
+			if (mode === 'driver-exited-at-claim') {
+				list.push(automation(MINE, T2));
+				driverExited = true;
+				remove(DRIVER_PID);
+				return Response.json({ value: { sessionId: 'mock', capabilities: {} } });
+			}
+			// 이 실행의 드라이버와 그 Safari 가 끝나고, 같은 pid 를 받은 다른 드라이버(다른 시작 시각, 포트 4446)와 그 Safari 가 떴다
+			if (mode === 'reused-driver') {
+				driverExited = true;
+				remove(DRIVER_PID);
+				list.push(proc(DRIVER_PID, 'safaridriver --port 4446', 'Sun Dec 13 11:01:10 2026'), automation(OTHER, 'Sun Dec 13 11:01:11 2026'));
+				return Response.json({ value: { sessionId: 'mock', capabilities: {} } });
 			}
 			if (mode !== 'missed') list.push(automation(MINE, T2));
 			if (mode === 'failed-late' || mode === 'late-report')
@@ -760,6 +809,22 @@ describe('WebDriver.start()·quit() 의 정리', () => {
 			expect(r.error).not.toMatch(OWN);
 		}
 	);
+
+	it('세션 뒤 목록을 읽을 때 이 실행의 드라이버가 이미 끝났으면 새 자동화 Safari 를 갖지 않는다(driver-exited-at-claim)', async () => {
+		const r = await run('driver-exited-at-claim');
+		expect(r.signals).toEqual([]);
+		expect(r.error).toMatch(/후보\(pid 4100001\).*safaridriver\(pid 4000000\) 가 이미 끝났다/);
+		expect(r.error).toMatch(new RegExp(`4100001.*${NOT_SHOWN.source}`));
+		expect(r.error).not.toMatch(OWN);
+	});
+
+	it('끝난 드라이버의 pid 를 다른 시작 시각의 드라이버가 받았으면 그것과 그 Safari 를 이 실행의 것으로 보지 않는다(reused-driver)', async () => {
+		const r = await run('reused-driver');
+		expect(r.signals).toEqual([]);
+		expect(r.error).toMatch(/후보\(pid 4200002\).*이미 끝났다.*다른 safaridriver\(pid 4000000\)/);
+		expect(r.error).toMatch(new RegExp(`4200002.*${NOT_SHOWN.source}`));
+		expect(r.error).not.toMatch(OWN);
+	});
 
 	it('세션을 연 뒤의 목록에서 새 자동화 Safari 를 찾지 못하면 성공으로 끝내지 않고 남은 pid 를 알린다', async () => {
 		const r = await run('missed');

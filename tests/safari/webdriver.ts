@@ -16,7 +16,9 @@ import { SAFARI_LOCK_PORT, portLock, type Lock } from './port-lock.ts';
 // - 프로세스는 `ps -o pid=,lstart=,args=` 한 번으로 읽고, 신원은 명령줄의 첫 낱말과 따로 선 --automation 낱말로 가린다.
 // - 증명은 세션 만들기가 성공하고 답의 꼴이 맞을 때만 한다. 요청 바로 앞과 성공 바로 뒤에 읽은 두 목록이 모두 읽혔고,
 //   그 사이 새로 보인 Safari 후보(앱 경로의 Safari 와 명령줄을 읽을 수 없는 Safari 같은 줄)가 정확히 하나이고, 그것이
-//   자동화 Safari 이고, 이 실행의 드라이버 밖에 safaridriver 가 없으면 그 하나가 이 실행의 것이다.
+//   자동화 Safari 이고, 이 실행의 드라이버가 그대로 돌고, 그 밖에 safaridriver 가 없으면 그 하나가 이 실행의 것이다.
+//   이 실행의 드라이버는 요청 앞 목록에서 읽은 pid 와 시작 시각이다. 그 줄이 없었거나, 핸들이 이미 끝났거나, 세션 뒤
+//   목록에 둘이 함께 맞는 줄이 없으면 증명하지 않는다. pid 만 같은 드라이버는 다른 드라이버다.
 // - 그 밖의 길은 어떤 Safari 에도 신호를 보내지 않는다. 떠 있는 자동화 Safari 의 pid 를 "이 실행의 것으로 확인되지
 //   않았다"고 알리고 실패한다. Safari 를 남기는 것은 괜찮고, 이 실행의 것이 아닌 Safari 에 신호를 보내는 것은 안 된다.
 // - 신호를 보내기 전마다 새로 ps 를 읽어 pid 와 시작 시각으로 자동화 Safari 그대로인지 보고, 그 답을 받은 자리에서
@@ -142,22 +144,35 @@ export function refuseToStart(list: readonly ProcessInfo[]): string | null {
 
 export type Claim = { owned: ProcessInfo | null; unclear: string | null };
 
+/** 이 실행의 드라이버. pid 는 자식 핸들의 pid, exited 는 증명하는 때에 그 핸들이 이미 끝났는지다 */
+export type OwnDriver = { pid: number | undefined; exited: boolean };
+
 /**
  * 세션 요청 바로 앞(before)과 성공 바로 뒤(after)의 목록에서, 새로 생긴 자동화 Safari 가 이 실행의 것인지 가린다.
  * 후보는 새로 보인 줄 가운데 앱 경로의 Safari(표시가 없거나 잘렸어도)와 명령줄을 읽을 수 없는 Safari 같은 줄 모두다.
- * 후보가 정확히 하나이고, 그것이 자동화 Safari 이고, 이 실행의 드라이버 밖에 safaridriver 가 없을 때만 갖는다.
+ * 이 실행의 드라이버는 before 에서 그 pid 로 찾은 드라이버 줄의 pid 와 시작 시각이다. after 의 드라이버 줄은 그 둘이 함께
+ * 맞을 때만 이 실행의 것이고, 나머지는 다른 드라이버다(끝난 드라이버의 pid 를 받은 드라이버도 그렇다).
+ * 후보가 정확히 하나이고, 그것이 자동화 Safari 이고, 이 실행의 드라이버가 before 에 보였고, 핸들이 끝나지 않았고,
+ * after 에 같은 시작 시각으로 보이고, 다른 드라이버가 없을 때만 갖는다.
  */
-export function claimAutomationSafari(
-	before: readonly ProcessInfo[],
-	after: readonly ProcessInfo[],
-	ownDriver: number | undefined
-): Claim {
+export function claimAutomationSafari(before: readonly ProcessInfo[], after: readonly ProcessInfo[], own: OwnDriver): Claim {
 	const fresh = (p: ProcessInfo): boolean => !before.some((b) => sameProcess(b, p));
 	const candidates = after.filter((p) => (isSafari(p) || isUnreadable(p)) && fresh(p));
 	if (candidates.length === 0) return { owned: null, unclear: null };
-	const others = after.filter((p) => isDriver(p) && p.pid !== ownDriver);
+	const seen = own.pid === undefined ? undefined : before.find((p) => p.pid === own.pid && isDriver(p));
+	const isOwn = (p: ProcessInfo): boolean => seen !== undefined && sameProcess(p, seen);
+	const others = after.filter((p) => isDriver(p) && !isOwn(p));
+	const ownPid = String(own.pid ?? '없음');
+	const driverDoubts = [
+		...(seen === undefined ? [`이 실행의 safaridriver(pid ${ownPid}) 가 요청 앞 목록에 보이지 않아 그 시작 시각을 모른다`] : []),
+		...(own.exited ? [`이 실행의 safaridriver(pid ${ownPid}) 가 이미 끝났다`] : []),
+		...(seen !== undefined && !own.exited && !after.some(isOwn)
+			? [`이 실행의 safaridriver(pid ${ownPid}, 시작 ${seen.startedAt}) 가 세션 뒤 목록에 보이지 않는다`]
+			: [])
+	];
 	const [only] = candidates;
-	if (candidates.length === 1 && only !== undefined && isAutomationSafari(only) && others.length === 0) return { owned: only, unclear: null };
+	if (candidates.length === 1 && only !== undefined && isAutomationSafari(only) && driverDoubts.length === 0 && others.length === 0)
+		return { owned: only, unclear: null };
 	const why = [
 		...(candidates.length > 1 ? [`후보가 ${candidates.length} 개다`] : []),
 		...clause(candidates.filter(isUnreadable), (pids) => `명령줄을 읽을 수 없는 줄(pid ${pids}) 이 있다`),
@@ -165,6 +180,7 @@ export function claimAutomationSafari(
 			candidates.filter((p) => isSafari(p) && !isAutomationSafari(p)),
 			(pids) => `--automation 이 온전히 보이지 않는 줄(pid ${pids}) 이 있다`
 		),
+		...driverDoubts,
 		...clause(others, (pids) => `다른 safaridriver(pid ${pids}) 가 함께 돈다`)
 	];
 	return {
@@ -581,7 +597,9 @@ class Run {
 			this.#own = { state: 'unconfirmed', reason: `세션을 연 뒤 프로세스 목록을 읽지 못했다: ${after.message}` };
 			return;
 		}
-		const claim = claimAutomationSafari(before, after, this.#driver?.pid);
+		// 핸들이 끝났는지는 세션 뒤 목록을 읽은 다음에 본다
+		const driver = this.#driver;
+		const claim = claimAutomationSafari(before, after, { pid: driver?.pid, exited: driver?.exited() ?? true });
 		if (claim.owned !== null) this.#own = { state: 'confirmed', safari: claim.owned };
 		else
 			this.#own = {
