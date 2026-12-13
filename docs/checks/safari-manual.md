@@ -5,6 +5,17 @@
 - 자동화된 Safari는 `file://` 문서를 열지 못한다. 그래서 자동 시험은 구운 폴더를 `127.0.0.1` 정적 서버로 연다. 발표할 때처럼 Finder에서 파일을 열어 `file://` 로 뜨는 것은 여기서 본다. 문서의 출처가 `"null"` 일 때 발표자 창을 열고 잇는 일, `folder` 가 옆 `media/` 의 영상을 상대 주소로 읽는 일이 그렇다.
 - 자동 시험은 네트워크를 끄지 못한다. 네트워크를 끈 채로 모두 동작하는지는 여기서 본다.
 
+## 자동 시험이 남길 수 있는 것
+
+자동 시험은 쓰던 Safari, 자동화 Safari(`--automation` 으로 뜬 것), 다른 safaridriver 가 떠 있거나 다른 Safari 시험이 돌고 있으면(잠금 포트 `127.0.0.1:47331` 이 쓰이고 있으면) 아무것도 건드리지 않고 까닭을 알리며 멈춘다. 그것들을 끄고 다시 돌린다.
+
+끝날 때 자동 시험은 제가 띄운 safaridriver 를 내리고, 세션을 연 그 사이에 뜬 것이 증명된 자동화 Safari 만 내린다. 증명하지 못하면(세션이 거절되었거나, 프로세스 목록을 읽지 못했거나, 그 사이 자동화 Safari 가 여럿 떴으면) 어떤 Safari 에도 신호를 보내지 않고, 남은 자동화 Safari 의 pid 를 알리며 실패한다. 그 Safari 는 이렇게 끈다.
+
+1. `ps -p <pid> -o lstart=,args=` 로 그 프로세스가 `--automation` 으로 뜬 Safari 이고 시험을 돌린 때에 떴는지 본다.
+2. 그 Safari 의 창을 앞으로 가져와 Safari > Safari 종료(⌘Q)로 끈다. 창이 응답하지 않으면 `kill <pid>` 로 끈다.
+
+손 점검은 쓰던 Safari 로 한다. 자동 시험을 돌리기 전에는 그 Safari 를 끈다.
+
 ## 준비
 
 1. 판을 읽는다. 터미널에서 `sw_vers -productVersion` 이 macOS 판, `defaults read /Applications/Safari.app/Contents/Info CFBundleShortVersionString` 이 Safari 판이다.

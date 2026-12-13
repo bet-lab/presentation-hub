@@ -46,9 +46,9 @@
 
 ## 실제 Safari 와 고른 꼴
 
-`tests/safari/offline.safari.test.ts` 가 발표하는 Mac의 실제 Safari를 safaridriver(W3C WebDriver)로 움직여 꼴마다 시험 4개를 돈다. 키 넘김과 영상 탐색, 텍스처 네 칸의 색, `P` 로 연 발표자 창의 연결, 두 창을 다시 불러온 뒤의 다시 잇기다. 자동화된 Safari는 `file://` 문서를 열지 못해 구운 폴더를 `127.0.0.1` 정적 서버로 연다. `file://` 로 여는 것과 네트워크를 끈 채 여는 것은 손 점검(`docs/checks/safari-manual.md`)이 맡는다.
+발표하는 Mac의 실제 Safari를 자동화해 꼴마다 키 넘김과 영상 탐색, 텍스처 네 칸의 색, `P` 로 연 발표자 창의 연결, 두 창을 다시 불러온 뒤의 다시 잇기를 보았다. 자동화된 Safari는 `file://` 문서를 열지 못해 구운 폴더를 `127.0.0.1` 에서 열었다. `file://` 로 여는 것과 네트워크를 끈 채 여는 것은 손 점검(`docs/checks/safari-manual.md`)이 맡는다.
 
-2026-12-13, macOS 26.7.3, Safari 27.2, safaridriver(Safari 27.2 에 든 것). 세 꼴 모두 `P` 로 발표자 창이 열렸다.
+2026-12-13, macOS 26.7.3, Safari 27.2. 세 꼴 모두 `P` 로 발표자 창이 열렸다.
 
 | 엔진 | `inline`+blob | `inline`+data | `folder` |
 |---|---|---|---|
@@ -57,7 +57,4 @@
 | Safari 27.2 (safaridriver, 127.0.0.1) | 통과(4/4) | 통과(4/4) | 통과(4/4) |
 | Safari (손으로 `file://` 로 연 것) | 손 점검 전 | 손 점검 전 | 손 점검 전 |
 
-**고른 꼴: blob URL.** 계획의 규칙은 세 엔진 모두에서 통과한 `inline` 꼴만 고를 수 있고 둘 다 통과하면 blob URL 이다. 자동으로 돈 세 엔진(Chrome, WebKit, safaridriver)에서 두 꼴이 모두 통과해 blob URL 이다. 손으로 연 Safari의 칸은 소유자가 손 점검으로 채운다. 이 고르기는 자동으로 돈 세 엔진의 결과로 했다.
-
-- 굽기의 기본값이 blob URL 이다. 굽기 요청에 `inlineVideo` 가 없으면 영상을 형식과 바이트(base64)로 HTML 안에 넣고, 창이 열릴 때마다 그 창이 blob URL 을 만든다.
-- data URL 꼴의 시험은 관찰 시험으로 남는다. Playwright 시험에는 `@observe`, Safari 시험에는 `observe` 꼬리표가 붙고, 관문(`--grep-invert @observe`, `--tagsFilter '!observe'`)에서 빠진다.
+**고른 꼴: blob URL.** 계획의 규칙은 세 엔진 모두에서 통과한 `inline` 꼴만 고를 수 있고, 둘 다 통과하면 blob URL 이다. 자동으로 돈 세 엔진(Chrome, WebKit, Safari)에서 두 꼴이 모두 통과해 blob URL 을 골랐다. data URL 꼴은 관찰로만 남는다. 손으로 연 Safari의 칸은 소유자가 손 점검으로 채우며, 거기서 blob URL 이 실패하면 다시 고른다.
