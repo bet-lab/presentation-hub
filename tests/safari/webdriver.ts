@@ -409,9 +409,9 @@ type Ownership =
 	/** 증명하지 못했다. reason 은 세션이 열렸는데도 증명하지 못한 까닭이고, 세션이 실패했으면 null 이다 */
 	| { state: 'unconfirmed'; reason: string | null };
 
-/** 후보를 고른 뒤 세션으로 성공한 명령이 없어 증명하지 못한 까닭 */
+/** 후보를 고른 뒤, 정리 전에 드라이버가 도는 동안 창 식별자를 받지 못해 증명하지 못한 까닭 */
 const unanswered = (s: ProcessInfo): string =>
-	`세션을 연 뒤 이 실행의 드라이버가 도는 동안 이 세션의 창 식별자를 받지 못해(성공한 명령이 없어), 그때 새로 보인 자동화 Safari(pid ${s.pid}) 가 이 세션의 것인지 확인하지 못했다`;
+	`정리를 시작하기 전에, 이 실행의 드라이버가 도는 동안 이 세션의 창 식별자를 받지 못해, 세션을 연 뒤 새로 보인 자동화 Safari(pid ${s.pid}) 가 이 세션의 것인지 확인하지 못했다`;
 
 /** pid 마다 다시 보는 명령 */
 const checkHow = (list: readonly ProcessInfo[]): string => list.map((p) => `ps -p ${p.pid} -o lstart=,args=`).join(', ');

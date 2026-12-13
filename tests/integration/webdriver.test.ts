@@ -771,9 +771,9 @@ describe('WebDriver.start()·quit() 의 정리', () => {
 	it('세션을 연 뒤 첫 명령이 실패하면 소유를 증명하지 못해, 새로 보인 자동화 Safari 를 신호 없이 알린다', async () => {
 		const r = await run('failed-after-session');
 		expect(r.error).toMatch(/window failed/);
-		// 세션으로 성공한 명령이 없으면 그 Safari 가 이 세션의 것인지 증명하지 못한다. 신호 없이 pid 와 확인하는 법을 알린다
+		// 세션으로 창 식별자를 받지 못하면 그 Safari 가 이 세션의 것인지 증명하지 못한다. 신호 없이 pid 와 확인하는 법을 알린다
 		expect(signalled(r)).toEqual([DRIVER_PID]);
-		expect(r.error).toMatch(/성공한 명령이 없어.*4100001/);
+		expect(r.error).toMatch(/창 식별자를 받지 못해.*4100001/);
 		expect(r.error).toMatch(new RegExp(`4100001.*${NOT_SHOWN.source}`));
 		expect(r.processes().map((p) => p.pid)).toEqual([MINE]);
 		expect(r.lockHeld()).toBe(false);
@@ -821,7 +821,7 @@ describe('WebDriver.start()·quit() 의 정리', () => {
 	});
 
 	it.each(['session-gap', 'session-gap-delete-ok'] as const)(
-		'세션 답을 읽기 전에 이 세션의 Safari 가 끝나고 다른 도구의 자동화 Safari 가 남았으면, 세션으로 성공한 명령이 없어 갖지 않고 신호도 보내지 않는다(%s)',
+		'세션 답을 읽기 전에 이 세션의 Safari 가 끝나고 다른 도구의 자동화 Safari 가 남았으면, 세션으로 창 식별자를 받지 못해 갖지 않고 신호도 보내지 않는다(%s)',
 		async (mode) => {
 			const r = await run(mode);
 			expect(safariSignals(r)).toEqual([]);
@@ -1233,13 +1233,13 @@ describe('프로세스가 끝날 때의 훅', () => {
 		expect(text).toMatch(RECHECK);
 	});
 
-	it('세션으로 성공한 명령이 없으면 새로 보인 자동화 Safari 를 이 실행의 것이라 하지 않는다', async () => {
+	it('세션으로 창 식별자를 받지 못했으면 새로 보인 자동화 Safari 를 이 실행의 것이라 하지 않는다', async () => {
 		const f = fakeHost('normal');
 		await WebDriver.start(f.host);
 		f.runHooks();
 		const text = f.exitLines.join('\n');
 		expect(f.hookSignals).toEqual([[DRIVER_PID, 'SIGTERM']]);
-		expect(text).toMatch(/성공한 명령이 없어.*4100001.*확인하지 못했다.*신호를 보내지 않았다.*알 수 없으면 그대로 둔다/);
+		expect(text).toMatch(/창 식별자를 받지 못해.*4100001.*확인하지 못했다.*신호를 보내지 않았다.*알 수 없으면 그대로 둔다/);
 		expect(text).not.toMatch(OWN);
 	});
 
