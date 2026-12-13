@@ -51,8 +51,12 @@ async function textureColors(page: Page): Promise<Record<'tl' | 'tr' | 'bl' | 'b
 	return { tl: cell(0, 0), tr: cell(1, 0), bl: cell(0, 1), br: cell(1, 1) };
 }
 
+/** 가른 색 이름 뒤에 잰 값을 붙인 글. 실패하면 잰 값이 보인다 */
+const described = (m: ColorMatch): string => `${m.color} (${m.rgb.join(', ')})`;
+const colorIs = (color: ColorName | undefined): RegExp => new RegExp(`^${color ?? '없음'} \\(`);
+
 const expectVideoColor = (page: Page, color: ColorName | undefined): Promise<void> =>
-	expect.poll(() => videoColor(page), COLOR_WAIT).toMatchObject({ color });
+	expect.poll(async () => described(await videoColor(page)), COLOR_WAIT).toMatch(colorIs(color));
 
 /** 영상이 고른 주소와 문서의 주소 */
 const videoSource = (page: Page): Promise<{ src: string; doc: string }> =>
@@ -158,9 +162,10 @@ for (const form of FORMS) {
 	const expectFormSource = async (page: Page, before?: string): Promise<string> => {
 		const { src, doc } = await videoSource(page);
 		if (form.options.mode === 'folder') expect(src).toBe(new URL(`media/${VIDEO_HEX}.mp4`, doc).href);
-		else if (form.options.inlineVideo === 'data') expect(src.startsWith('data:video/mp4;base64,'), src.slice(0, 40)).toBe(true);
+		// data URL 은 수십 KB 라 앞부분만 견준다
+		else if (form.options.inlineVideo === 'data') expect(src.slice(0, 22)).toBe('data:video/mp4;base64,');
 		else {
-			expect(src).toMatch(/^blob:/);
+			expect(src.slice(0, 5)).toBe('blob:');
 			if (before !== undefined) expect(src).not.toBe(before);
 		}
 		return src;
@@ -263,14 +268,16 @@ for (const form of FORMS) {
 
 		formTest('texture 의 네 칸 색이 시험 PNG 와 같다', async ({ page, context }) => {
 			await openStage(page, context);
-			await expect
-				.poll(() => textureColors(page), COLOR_WAIT)
-				.toMatchObject({
-					tl: { color: 'magenta' },
-					tr: { color: 'cyan' },
-					bl: { color: 'yellow' },
-					br: { color: 'orange' }
-				});
+			const cells = async (): Promise<Record<string, string>> => {
+				const c = await textureColors(page);
+				return { tl: described(c.tl), tr: described(c.tr), bl: described(c.bl), br: described(c.br) };
+			};
+			await expect.poll(cells, COLOR_WAIT).toEqual({
+				tl: expect.stringMatching(colorIs('magenta')),
+				tr: expect.stringMatching(colorIs('cyan')),
+				bl: expect.stringMatching(colorIs('yellow')),
+				br: expect.stringMatching(colorIs('orange'))
+			});
 		});
 
 		formTest('P 를 누르면 발표자 창이 뜨고 link 가 연결됨 이 된다', async ({ page, context }) => {
