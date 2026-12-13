@@ -672,7 +672,7 @@ git add -A && git commit -m "feat: 입력과 시계를 받아 다음 상태를 �
 - Test: `tests/integration/media-serve.test.ts`, `tests/e2e/default-scenes.spec.ts`
 
 **Interfaces:**
-- Consumes: 작업 2의 칸 선언, 작업 8a의 `THEME_CONTRACT` 와 기본 테마.
+- Consumes: 작업 2의 칸 선언과 `THEME_CONTRACT`, 작업 8a의 기본 테마.
 - Produces: 예제 덱. 구간 넷 — `pan-board` 앞부분(`range [0, 0.6]`, 멈춤점 0.2·0.4·0.6, `part: "a"`), `title`(`enter: morph`), `two-column`, `pan-board` 뒷부분(`range [0.6, 1]`, 멈춤점 0.8·1, `part: "a"`, `enter: continue`). 정지 자리 아홉이다(`domain.md` 「예제 덱」).
 - Produces: `GET /media/<sha256>`(「계획에서 정한 것」). `media/index.server.ts` 의 `serveMedia(o: { contentRoot: string; sha: string; range: string | null }): Promise<Response>`.
 
