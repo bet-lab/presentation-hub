@@ -313,7 +313,8 @@ type Mode =
 	| 'reused-driver'
 	| 'short-valid'
 	| 'short-invalid'
-	| 'mixed-short';
+	| 'mixed-short'
+	| 'exit-release-fails';
 
 /** 세션 요청에 꼴이 다른 성공 답을 주는 길과 그 답 */
 const INVALID_SESSION: Partial<Record<Mode, unknown>> = {
@@ -436,6 +437,13 @@ function fakeHost(mode: Mode): Fake {
 		const method = init.method ?? 'GET';
 		requests.push({ command: `${method} ${path}`, signal: init.signal });
 		if (path === '/status') {
+			if (mode === 'exit-release-fails') {
+				// 드라이버가 오류 없이 스스로 끝났고, 세션을 요청하기 전에 프로세스가 끝난다. 잠금을 놓는 일만 실패한다
+				driverExited = true;
+				remove(DRIVER_PID);
+				runHooks();
+				throw new Error('driver unavailable');
+			}
 			if (mode === 'fault-gone-exit') {
 				// 드라이버가 오류를 낸 뒤 스스로 끝났고, 세션을 요청하기 전에 프로세스가 끝난다
 				driverExited = true;
@@ -631,6 +639,7 @@ function fakeHost(mode: Mode): Fake {
 			},
 			release() {
 				order.push('release');
+				if (mode === 'exit-release-fails') throw new Error('close EBADF');
 				locked = false;
 			}
 		},
@@ -1139,6 +1148,13 @@ describe('프로세스가 끝날 때의 훅', () => {
 		expect(r.hookSignals).toEqual([]);
 		expect(r.hookReads()).toBe(0);
 		expect(r.exitLines.join('\n')).toMatch(/safaridriver\(pid 4000000\) 에서 오류가 났다: read ECONNRESET/);
+	});
+
+	it('잠금을 놓지 못한 것만 실패해도 알리고 실패로 끝낸다(exit-release-fails)', async () => {
+		const r = await run('exit-release-fails');
+		expect(r.hookSignals).toEqual([]);
+		expect(r.hookReads()).toBe(0);
+		expect(r.exitLines).toEqual(['잠금을 놓지 못했다(close EBADF). 프로세스가 끝나면 운영체제가 놓는다']);
 	});
 
 	it('정리 도중에 끝나면 먼저 실패한 세션 닫기도 알린다(delete-exit-during-stop)', async () => {

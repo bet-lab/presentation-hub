@@ -244,6 +244,11 @@ const host = {
 				driverDown = true;
 				process.exit(0);
 			}
+			if (mode === 'exit-release-failed') {
+				// 드라이버가 오류 없이 스스로 끝났고, 끝날 때 잠금을 놓는 일만 실패한다
+				driverDown = true;
+				process.exit(0);
+			}
 			if (mode === 'exit-before') {
 				list.push(auto(4200002));
 				process.exit(0);
@@ -266,7 +271,12 @@ const host = {
 	freePort: async () => 4444,
 	now: () => now,
 	sleep: async (ms) => { now += ms; },
-	lock: { async acquire() {}, release() {} },
+	lock: {
+		async acquire() {},
+		release() {
+			if (mode === 'exit-release-failed') throw new Error('close EBADF');
+		}
+	},
 	onExit: (fn) => {
 		systemHost.onExit(fn);
 		process.once('exit', () => writeSync(1, JSON.stringify({ exitSignals, exitReads }) + '\\n'));
@@ -338,6 +348,14 @@ describe('끝날 때 훅(따로 된 프로세스)', () => {
 		expect(r.exitSignals).toEqual([]);
 		expect(r.exitReads).toBe(0);
 		expect(r.stderr).toMatch(/safaridriver\(pid 4000000\) 에서 오류가 났다: read ECONNRESET/);
+	});
+
+	it('잠금을 놓지 못한 것만 실패해도 그것을 표준 오류에 쓰고 1 로 끝난다', () => {
+		const r = exitRun('exit-release-failed');
+		expect(r.status).toBe(1);
+		expect(r.exitSignals).toEqual([]);
+		expect(r.exitReads).toBe(0);
+		expect(r.stderr).toMatch(/잠금을 놓지 못했다\(close EBADF\)\. 프로세스가 끝나면 운영체제가 놓는다/);
 	});
 
 	it('정리 도중에 끝나면 먼저 실패한 세션 닫기도 알린다', () => {

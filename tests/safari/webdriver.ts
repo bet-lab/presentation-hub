@@ -693,11 +693,11 @@ class Run {
 				`${why}. 떠 있는 자동화 Safari 를 보지 않았다. 어떤 Safari 에도 신호를 보내지 않았다. ${MANUAL}대로 자동화 Safari 를 찾아 확인하고, 이 실행의 것인지 알 수 없으면 그대로 둔다`
 			);
 		}
-		// 잠금을 놓는다. 놓지 못해도 프로세스가 끝나면 운영체제가 놓는다
+		// 잠금을 놓는다. 놓지 못하면 알리고 실패로 끝낸다. 프로세스가 끝나면 운영체제가 놓는다
 		try {
 			host.lock.release();
-		} catch {
-			// 운영체제가 놓는다
+		} catch (error) {
+			lines.push(`잠금을 놓지 못했다(${describe(error)}). 프로세스가 끝나면 운영체제가 놓는다`);
 		}
 		if (lines.length > 0) host.exitFailure(lines);
 	}
