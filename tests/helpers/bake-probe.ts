@@ -1,3 +1,4 @@
+import { mkdir, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { bake, type BakeRequestJson, type BuildSingleFile } from '../../src/slices/bake/index.server.ts';
@@ -26,6 +27,8 @@ export type ProbeOptions = {
 	scene?: string;
 	/** 굽는 장면. 기본값은 [scene] 이다 */
 	sceneIds?: string[];
+	/** 내용 복사본의 scenes/ 에 더할 장면. 장면 id 마다 파일 이름과 글이다 */
+	extraScenes?: Record<string, Record<string, string>>;
 };
 
 /** 허브 설정과 장면 목록 함수를 묶은 빌드 포트 */
@@ -63,6 +66,11 @@ export async function bakeProbe(o: ProbeOptions): Promise<BakedProbe> {
 	try {
 		const content = await copyFixtureContent();
 		always.push(content.cleanup);
+		for (const [id, files] of Object.entries(o.extraScenes ?? {})) {
+			const sceneDir = join(content.root, 'scenes', id);
+			await mkdir(sceneDir, { recursive: true });
+			for (const [name, text] of Object.entries(files)) await writeFile(join(sceneDir, name), text);
+		}
 		const cache = await tempDir('ph-bake-cache-');
 		always.push(cache.cleanup);
 		const out = await tempDir('ph-bake-out-');

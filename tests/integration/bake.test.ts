@@ -13,7 +13,7 @@ import {
 import { scanScenes } from '../../src/slices/scene-catalog/index.server.ts';
 import { buildGeneration, type ListScenes } from '../../src/slices/stage-build/index.server.ts';
 import type { BakedMediaJson as StageBakedMediaJson } from '../../src/slices/stage/index.ts';
-import { buildPort, probeRequest, type ProbeOptions } from '../helpers/bake-probe.ts';
+import { bakeProbe, buildPort, probeRequest, type ProbeOptions } from '../helpers/bake-probe.ts';
 import { HUB, listFiles, quietLog, tempDir } from '../helpers/build.ts';
 import { copyFixtureContent, type FixtureContent } from '../helpers/content.ts';
 import { PROBE_IMAGE, PROBE_VIDEO, readFixtureMedia } from '../helpers/media.ts';
@@ -201,6 +201,46 @@ describe('bake', () => {
 		expect(html).not.toContain('blob:');
 		// 기기의 경로가 구운 파일에 실리지 않는다
 		for (const path of [HUB, content.root, cache.dir, outs.dir]) expect(html).not.toContain(path);
+	});
+
+	it('구운 HTML 의 <style> 글은 실제 빌드가 낸 CSS 와 글자까지 같다(CSS 는 바꾸지 않는다)', async () => {
+		const real = buildPort(settings());
+		let built: string | undefined;
+		const build: BuildSingleFile = async (req) => {
+			const out = await real(req);
+			if (out.ok) built = out.css;
+			return out;
+		};
+		const dir = newOutDir();
+		const result = await bake(probeRequest({ mode: 'inline', inlineVideo: 'data' }, dir), {
+			build,
+			readMedia: readFixtureMedia(content.root)
+		});
+		const styles = readElements(await readHtml(dir, result)).filter((e) => e.name === 'style');
+		expect(built?.length).toBeGreaterThan(0);
+		expect(styles.map((e) => e.text)).toEqual([built]);
+	});
+
+	it('실제 빌드(lightningcss)는 CSS 이스케이프 \\3c 를 </style 로 되돌리므로, 그렇게 적은 장면은 unsafe-style 로 실패하고 말이 다른 꼴을 권한다', async () => {
+		const sceneTs = `import { defineScene } from '@presentation-hub/scene-kit';\n\nexport default defineScene({ id: 'style-escape', version: 1, name: '이스케이프', kind: 'slide', props: {} });\n`;
+		// Svelte 의 <style> 블록에는 </style 을 쓸 수 없으므로 작성자는 \3c 로 적기 쉽다
+		const sceneSvelte = '<p class="a"></p>\n\n<style>\n\t.a::before {\n\t\tcontent: "\\3c /style>";\n\t}\n</style>\n';
+		const failed = await bakeProbe({
+			mode: 'inline',
+			inlineVideo: 'data',
+			scene: 'style-escape',
+			extraScenes: { 'style-escape': { 'scene.ts': sceneTs, 'Scene.svelte': sceneSvelte } }
+		}).then(
+			() => null,
+			(error: unknown) => (error instanceof Error ? error.message : String(error))
+		);
+		const errors: unknown = JSON.parse(failed?.slice(failed.indexOf('[')) ?? 'null');
+		expect(errors).toEqual([
+			{
+				rule: 'unsafe-style',
+				message: expect.stringMatching(/\(줄:칸 1:\d+\): 「.*content:"<\/style>".*」.*"<" "\/style>".*%3C/)
+			}
+		]);
 	});
 
 	it('folder: index.html 과 media/<sha256>.mp4 가 있고 pixels 그림은 HTML 안에 있다', async () => {
