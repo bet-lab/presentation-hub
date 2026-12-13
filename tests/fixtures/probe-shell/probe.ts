@@ -65,6 +65,10 @@ export function startStage(
 	let at = 0;
 	let clockFrom = Date.now();
 	let mounted: MountedSceneModule | null = null;
+	// 장면이 마지막으로 받은 입력의 그리기. 처음에는 mount 의 ready 다
+	let latest: Promise<unknown> = Promise.resolve();
+	// 첫 자리를 다 그리고 처음 publish 했는가. 그 전의 이동은 알리지 않는다
+	let started = false;
 
 	const inputAt = (n: number): SceneInput => ({
 		progress: n / (STOPS - 1),
@@ -84,7 +88,11 @@ export function startStage(
 		if (target === at) return false;
 		at = target;
 		atView.textContent = String(at);
-		if (mounted !== null) Promise.resolve(mounted.update(inputAt(at))).catch(failed);
+		if (mounted !== null) {
+			const drawing = Promise.resolve(mounted.update(inputAt(at)));
+			latest = drawing;
+			drawing.catch(failed);
+		}
 		return true;
 	};
 
@@ -116,17 +124,37 @@ export function startStage(
 		const step = e.key === 'ArrowRight' || e.key === ' ' ? 1 : e.key === 'ArrowLeft' ? -1 : 0;
 		if (step === 0) return;
 		e.preventDefault();
-		if (moveTo(at + step)) link.publish();
+		if (moveTo(at + step) && started) link.publish();
 	});
 
-	// 다시 불러온 문서는 주소 해시의 자리에서 선다. 그 자리를 화면과 영상에 먼저 적용한 뒤 처음 publish 한다
+	// 다시 불러온 문서는 주소 해시의 자리에서 선다. 그 자리를 화면과 영상에 먼저 적용하고, 장면이 그 자리를 다 그린 뒤
+	// (ready) 처음 publish 한다. 그 사이 키로 옮겼으면 마지막 이동까지 다 그린 뒤 그 자리 하나만 알린다.
+	// mount 나 그리기가 실패하면 까닭을 적고 알리지 않는다
 	at = clampAt(link.initialAt ?? 0);
 	atView.textContent = String(at);
 	try {
 		mounted = mountSceneModule(stage, scene, inputAt(at), bakedMediaResolver(media));
-		mounted.ready?.catch(failed);
+		latest = mounted.ready ?? Promise.resolve();
 	} catch (error) {
-		failed(error);
+		return failed(error);
 	}
-	link.publish();
+	const settled = async (): Promise<void> => {
+		let waited: Promise<unknown>;
+		do {
+			waited = latest;
+			await waited;
+		} while (waited !== latest);
+	};
+	settled().then(() => {
+		started = true;
+		link.publish();
+	}, failed);
+
+	// 시험 고리. 정지 자리와 상관없는 장면 시각을 장면에 넣는다. 같은 시각이 거쳐 온 시각에 따라 다른 프레임을
+	// 남기지 않는지 보는 시험만 쓴다. 자리와 발표자 보기에는 손대지 않는다
+	Reflect.set(window, '__probeShowTime', (time: number): Promise<void> =>
+		mounted === null
+			? Promise.reject(new Error('장면이 올라가지 않았다'))
+			: Promise.resolve(mounted.update({ ...inputAt(at), time }))
+	);
 }
