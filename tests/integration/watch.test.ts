@@ -110,6 +110,11 @@ const okId = (event: BuildEventJson): string => {
 	return event.generation;
 };
 
+/** 빌드가 성공했는지 본다. 거절됐으면 그 알림 전체를 실패 글에 남긴다 */
+const expectBuilt = (event: BuildEventJson): void => {
+	expect(event.ok, `빌드가 거절됐다: ${JSON.stringify(event)}`).toBe(true);
+};
+
 const currentId = async (gens: Generations): Promise<string | null> =>
 	(await gens.current()).generation?.manifest.id ?? null;
 
@@ -240,7 +245,7 @@ describe.each(MODES)('감시 빌드($name)', ({ mode }) => {
 		const original = await readFile(file(SAMPLE), 'utf8');
 		await writeFile(file(SAMPLE), original.replace('<h2>{title}</h2>', '<h2>고침 {title}</h2>'));
 		const event = await w.next(mark);
-		expect(event.ok).toBe(true);
+		expectBuilt(event);
 		expect(okId(event)).not.toBe(before);
 		await w.quiet();
 		expect(w.events.slice(mark)).toEqual([event]);
@@ -273,7 +278,7 @@ describe.each(MODES)('감시 빌드($name)', ({ mode }) => {
 		const mark = w.mark();
 		await writeFile(file(SAMPLE), '<script lang="ts">\n\tlet { props } = $props();\n</script>\n\n<h2>{props.title}</h2>\n');
 		const event = await w.next(mark);
-		expect(event.ok).toBe(true);
+		expectBuilt(event);
 		expect((await w.gens.current()).lastBuild).toEqual(event);
 	});
 
@@ -440,7 +445,7 @@ describe.each(MODES)('감시 빌드($name)', ({ mode }) => {
 		expect(new Set(ids).size).toBe(3);
 		const mark = w.mark();
 		await writeFile(file(SAMPLE), original);
-		expect((await w.next(mark)).ok).toBe(true);
+		expectBuilt(await w.next(mark));
 		await w.quiet();
 	});
 
@@ -455,17 +460,17 @@ describe.each(MODES)('감시 빌드($name)', ({ mode }) => {
 		let mark = w.mark();
 		await rm(dir, { recursive: true });
 		await rename(next, dir);
-		expect((await w.next(mark)).ok).toBe(true);
+		expectBuilt(await w.next(mark));
 		await w.quiet();
 		for (const title of ['바꾼 뒤 1', '바꾼 뒤 2']) {
 			mark = w.mark();
 			await writeFile(preview, `{ "title": "${title}" }\n`);
-			expect((await w.next(mark)).ok).toBe(true);
+			expectBuilt(await w.next(mark));
 			await w.quiet();
 		}
 		mark = w.mark();
 		await writeFile(preview, original);
-		expect((await w.next(mark)).ok).toBe(true);
+		expectBuilt(await w.next(mark));
 		await w.quiet();
 	});
 
@@ -486,11 +491,11 @@ describe.each(MODES)('감시 빌드($name)', ({ mode }) => {
 		await w.quiet();
 		mark = w.mark();
 		await writeFile(preview, '{ "title": "다시 만든 뒤" }\n');
-		expect((await w.next(mark)).ok).toBe(true);
+		expectBuilt(await w.next(mark));
 		await w.quiet();
 		mark = w.mark();
 		await writeFile(preview, original);
-		expect((await w.next(mark)).ok).toBe(true);
+		expectBuilt(await w.next(mark));
 		await w.quiet();
 	});
 
@@ -509,7 +514,7 @@ describe.each(MODES)('감시 빌드($name)', ({ mode }) => {
 				}
 				const mark = w.mark();
 				await writeFile(preview, `{ "title": "${title}" }\n`);
-				expect((await w.next(mark)).ok).toBe(true);
+				expectBuilt(await w.next(mark));
 				await w.quiet();
 				expect((await w.gens.current()).generation?.manifest.scenes['sample-card']?.preview).toEqual({ title });
 			}
@@ -589,7 +594,7 @@ describe.each(MODES)('감시 빌드($name)', ({ mode }) => {
 		const shared = w.mark();
 		await writeFile(file('scenes/sample-card/preview.json'), '{ "title": "닫은 뒤" }\n');
 		// 열려 있는 감시는 빌드하고, 닫은 감시는 빌드하지 않는다
-		expect((await w.next(shared)).ok).toBe(true);
+		expectBuilt(await w.next(shared));
 		await w.quiet();
 		expect(other.events.slice(mark)).toEqual([]);
 	});
