@@ -9,3 +9,8 @@
 - 구현이 현재 상태를 바꾸면 같은 PR 에서 해당 Handbook topic 과 `docs/handbook/index.md` 를 맞춘다.
 - 결정 기록은 `docs/adr/` 에 있다. 일상 작업에서는 Handbook 만 읽고, 결정을 바꾸거나 근거를 추적할 때만 `docs/adr/index.md` 에서 필요한 기록을 찾아 읽는다.
 - 번호가 붙은 결정 기록(`docs/adr/NNNN-*.md`)은 상태가 `제안` 이고 main 에 없을 때만 본문을 고친다. 그 밖에는 상태 행 한 줄만 바꾸고, 결정을 바꾸려면 새 기록을 쓴다. 용어 바꾸기·오타 고치기 같은 일괄 편집에서 번호가 붙은 결정 기록은 뺀다.
+
+## 검사와 스킬
+
+- 코드를 바꿨으면 머지 전에 로컬에서 `pnpm check && pnpm lint && pnpm test:unit && pnpm build && pnpm test:integration && pnpm test:e2e --project=chrome --project=webkit --grep-invert @observe` 를 돌린다. 합격 기준과, 실제 Safari 검사가 더 붙는 변경은 `docs/handbook/verification.md` 가 정한다.
+- 내용 리포에서 일하는 에이전트가 읽는 허브 사용법(스킬)은 `skills/<이름>/SKILL.md` 에 둔다. 장면 계약이나 명령을 바꾸면 같은 PR 에서 스킬을 고친다. 허브의 `pnpm content:link <내용 폴더>` 가 그 폴더에 스킬 링크와 검사 명령 `.hub/check` 를 건다.
