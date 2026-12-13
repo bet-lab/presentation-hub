@@ -242,77 +242,81 @@ describe('jsForScript', () => {
 		expect(out).not.toContain(NUL);
 		expect(run(out)).toEqual(run(rewritten));
 	});
+
+	it('unsafe-script 의 자리는 빌드가 낸 JS 에서 1부터 센 줄:칸이다(칸은 코드 포인트로 센다)', () => {
+		const cases: [string, string][] = [
+			// 앞의 문자열을 다시 써서 글이 길어져도 원래 JS 의 자리를 적는다
+			[`globalThis.p = ["a${NUL}b</script>".length, "c${NUL}d".charCodeAt(1)];`, '1:42'],
+			[`globalThis.p = 1;\r\nglobalThis.q = "😀${NUL}";`, '2:18'],
+			[`globalThis.p = 1;\u2028globalThis.q = "x${HIGH}";`, '2:18']
+		];
+		for (const [code, at] of cases) {
+			expect(firstMessage(rejectedJson([rejectionOf(jsForScript(code))])), JSON.stringify(code)).toContain(`(줄:칸 ${at})`);
+		}
+	});
 });
 
 describe('cssForStyle', () => {
-	it('CSS 의 </StYlE 은 <\\/StYlE 이 된다', () => {
-		expect(cssForStyle('p::after { content: "</StYlE></style>"; } /* </STYLE> */')).toBe(
-			'p::after { content: "<\\/StYlE><\\/style>"; } /* <\\/STYLE> */'
-		);
-		expect(cssForStyle('p { color: red; }')).toBe('p { color: red; }');
-	});
+	const BOM = String.fromCharCode(0xfeff);
+	const message = (css: string): string => firstMessage(rejectedJson([rejectionOf(cssForStyle(css))]));
 
-	it('CSS 의 사용자 정의 속성 값에 </style 이 있으면 unsafe-style 로 실패한다', () => {
-		expect(cssForStyle(':root { --x: </style><b>; }')).toBeInstanceOf(UnsafeStyle);
-		expect(cssForStyle('.a { color: red; --label: "</StYlE>"; }')).toBeInstanceOf(UnsafeStyle);
-		expect(cssForStyle('@media (min-width: 1px) { .a { --x: { </style> } } }')).toBeInstanceOf(UnsafeStyle);
-	});
-
-	it('일반 속성과 선택자의 문자열, 주석, 따옴표 없는 url() 안의 </style 만 가린다', () => {
-		const cases: [string, string][] = [
-			['.a{content:"</style>"} .b{content:\'</STYLE >\'}', '.a{content:"<\\/style>"} .b{content:\'<\\/STYLE >\'}'],
-			['/* </style> */ .a{color:red /* </Style */}', '/* <\\/style> */ .a{color:red /* <\\/Style */}'],
-			['.a{background:url(</style>.png) no-repeat} .b{background:URL( </style> )}', '.a{background:url(<\\/style>.png) no-repeat} .b{background:URL( <\\/style> )}'],
-			['.a{background:url("</style>.png")}', '.a{background:url("<\\/style>.png")}'],
-			['@import "</style>.css";\n.a{color:red}', '@import "<\\/style>.css";\n.a{color:red}'],
-			['[title="</style>"]{color:red} .a::after{content:"\\</style>"}', '[title="<\\/style>"]{color:red} .a::after{content:"\\<\\/style>"}'],
-			['@font-face{font-family:x;src:url("</style>")}', '@font-face{font-family:x;src:url("<\\/style>")}'],
-			['@media screen{.a{grid-template-areas:"</style>"; font-family:"</style>", serif}}', '@media screen{.a{grid-template-areas:"<\\/style>"; font-family:"<\\/style>", serif}}'],
-			['.a{ &:hover{ content:"</style>" } }', '.a{ &:hover{ content:"<\\/style>" } }']
-		];
-		for (const [css, expected] of cases) expect(cssForStyle(css), css).toBe(expected);
-	});
-
-	it('</style 이 문자열·주석·url() 밖에 있거나, 브라우저가 쓴 글 그대로 두는 자리에 있으면 unsafe-style 이다', () => {
+	it('</style 이 없는 CSS 는 읽지 않고 글자 그대로 넣는다', () => {
 		const cases = [
-			// K09, K10: 이스케이프로 쓴 사용자 정의 속성 이름
-			':root{\\2d\\2d x: </style>} .k9::after{content:var(--x)}',
-			':root{\\-\\-y: a</style>b}',
-			// K11, K12, K20: @property, @container style(), @supports
-			'@property --z { syntax: "*"; inherits: false; initial-value: </style>; }',
-			'@container style(--q: </style>) { .a { color: red } }',
-			'@supports (--x: </style>) { .a{color:red} }',
-			// K21: 이스케이프한 선택자. 가리면 버려지던 규칙이 살아난다
-			'.\\</style{color:red} .x{content:"</style"}',
-			// 브라우저(Chrome)가 쓴 글을 그대로 두는 자리의 문자열, 주석, url(): 가리면 CSSOM 의 글이 달라진다
-			':root{--x:"</style>"}',
-			':root{--x: a /* </style> */ b}',
-			':root{--x: url(</style>.png)}',
-			'.a{ &:hover{ --x: "</style>" } }',
-			'.a{content: var(--q, "</style>")}',
-			'.a{content: env(x, "</style>")}',
-			'@supports (content: "</style>") { .a{color:red} }',
-			'@container style(--q: "</style>") { .a{color:red} }',
-			'@property --z { syntax: "*"; inherits: false; initial-value: "</style>"; }'
+			'p { color: red; }',
+			'.a::after{content:"<\\/style>"}',
+			'.a::after{content:"< /style>"}',
+			'.a::after{content:"\\3c /style>"}',
+			'.a::after{content:"<" "/style>"}',
+			'.a{background-image:url("data:image/svg+xml,<svg><style>a{}%3C/style></svg>")}',
+			`${BOM}.a{color:red}`,
+			// 브라우저는 글 끝의 닫히지 않은 문자열·주석·블록을 받는다. 굽기는 CSS 를 읽지 않으므로 그대로 넣는다
+			'.a::after{content:"unclosed',
+			'.a{color:red} /* unclosed',
+			'.a{color:red',
+			'.a{color:red}}',
+			'<!-- .a{color:red} -->',
+			'.a::after{content:"😀"}'
 		];
-		for (const css of cases) expect(cssForStyle(css), css).toBeInstanceOf(UnsafeStyle);
+		for (const css of cases) expect(cssForStyle(css), JSON.stringify(css)).toBe(css);
 	});
 
-	it('unsafe-style 의 말은 까닭을 적는다: 읽지 못한 CSS(K16)와 문자열·주석·url() 밖의 </style', () => {
-		const message = (css: string): string => firstMessage(rejectedJson([rejectionOf(cssForStyle(css))]));
-		// K16: 문자열은 닫혔고 블록이 닫히지 않았다. 사용자 정의 속성 탓으로 적지 않는다
-		const unclosed = message('a{content:"</style>"');
-		expect(unclosed).toMatch(/CSS 를 읽지 못했다/);
-		expect(unclosed).toContain('Unclosed block');
-		expect(unclosed).not.toContain('사용자 정의 속성');
-		// 닫히지 않은 문자열·주석·url(, 짝 없는 } 도 읽지 못한 CSS 다. 가릴 것이 없어도 넣지 않는다
-		expect(message('a{content:"</style>')).toContain('Unclosed string');
-		expect(message('a{content:"x')).toContain('Unclosed string');
-		expect(message('a{color:red} /* x')).toContain('Unclosed comment');
-		expect(message('a{background:url(x.png}')).toContain('Unclosed bracket');
-		expect(message('a{color:red}}')).toContain('Unexpected }');
-		expect(message(':root{--x: </style>}')).toMatch(/문자열.*밖에 있다.*문자열 안으로 옮긴다/);
-		expect(message(':root{--x: "</style>"}')).toMatch(/쓴 글 그대로/);
+	it('</style 이 어디에 있든(대소문자를 가리지 않는다) unsafe-style 이고, 처음 찾은 자리를 1부터 센 줄:칸으로 적는다', () => {
+		const cases: [string, string][] = [
+			// 문자열, 주석, url(), 사용자 정의 속성, 선택자, at-rule 의 조건
+			['.a::after{content:"</style>"}', '1:20'],
+			['/* </style> */', '1:4'],
+			['.a{background:url(</style>.png)}', '1:19'],
+			[':root{--x: </style>}', '1:12'],
+			['.\\</style{color:red}', '1:3'],
+			['@supports (content:"</style>") {}', '1:21'],
+			// 대소문자를 섞은 </StYlE. 둘째 줄에 있다
+			['.a{color:red}\n.b::after{content:"</StYlE>"}', '2:20'],
+			// 줄바꿈은 CRLF, CR, LF, FF 를 하나씩 세고, 칸은 코드 포인트로 센다
+			['.a{}\r\n.b{}\r.c{}\f😀/*</style>*/', '4:4'],
+			// 처음 찾은 자리다
+			['.a{}\n/* </STYLE> */ .b::after{content:"</style>"}', '2:4']
+		];
+		for (const [css, at] of cases) {
+			expect(cssForStyle(css), JSON.stringify(css)).toBeInstanceOf(UnsafeStyle);
+			expect(message(css), JSON.stringify(css)).toContain(`(줄:칸 ${at})`);
+		}
+	});
+
+	it('unsafe-style 의 말은 그 줄에서 찾은 자리 둘레의 짧은 글을 싣고, 빌드를 거쳐도 남는 꼴을 알린다', () => {
+		const long = `.a{color:red}${'x'.repeat(100)}.b::after{content:"</style>"}${'y'.repeat(100)}\n.c{}`;
+		const said = message(long);
+		const excerpt = /「(.*)」/.exec(said)?.[1] ?? '';
+		expect(excerpt).toContain('</style>');
+		expect(excerpt.length).toBeLessThanOrEqual(62);
+		expect(excerpt).not.toMatch(/[\n\r\f]/);
+		expect(excerpt.startsWith('…') && excerpt.endsWith('…')).toBe(true);
+		// 둘레가 짧으면 그 줄 전체이고 줄임표가 없다
+		expect(message('.a{}\n.b::after{content:"</style>"}\n.c{}')).toContain('「.b::after{content:"</style>"}」');
+		// 실제 빌드(lightningcss)를 거쳐도 남는 꼴만 권한다: content 의 문자열을 나누기, url() 의 < 를 %3C 로
+		expect(said).toContain('"<" "/style>"');
+		expect(said).toContain('%3C');
+		// \3c 같은 이스케이프는 빌드가 </style 로 되돌리므로 권하지 않는다고 적는다
+		expect(said).toMatch(/\\3c.*되돌리/);
 	});
 
 	it('CSS 에 날것 U+0000 이나 짝 없는 서로게이트가 있으면 unsafe-style 이고, 이스케이프로 적으라고 알린다', () => {
@@ -321,7 +325,10 @@ describe('cssForStyle', () => {
 			expect(out, JSON.stringify(css)).toBeInstanceOf(UnsafeStyle);
 			expect(firstMessage(rejectedJson([rejectionOf(out)]))).toMatch(/U\+0000.*\\fffd/);
 		}
-		expect(cssForStyle('.a{content:"😀"}')).toBe('.a{content:"😀"}');
+		// 날것 글자를 먼저 본다. 자리는 1부터 센 줄:칸이다
+		const both = message(`.a{}\n.b{content:"</style>${NUL}"}`);
+		expect(both).toMatch(/U\+0000/);
+		expect(both).toContain('(줄:칸 2:21)');
 	});
 });
 

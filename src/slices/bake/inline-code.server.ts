@@ -1,11 +1,10 @@
 import { parse, parseExpressionAt, tokTypes, type AnyNode, type Options, type Token } from 'acorn';
-import { CssSyntaxError, Input } from 'postcss';
-import tokenize, { type CssToken } from 'postcss/lib/tokenize';
 import { UnsafeScript, UnsafeStyle, UnsafeTemplate } from './bake.model.ts';
 import { Detail } from './bake.values.ts';
 
-// 구운 HTML 에 넣는 글을 가린다. 가린 글에는 요소를 일찍 닫거나 파서의 상태를 바꾸는 글(</script, <!--, </style)이
-// 남지 않고, 그 언어 안에서 값은 원래와 같다. 규칙은 계획 결정의 「넣는 글 가리기」 행이다.
+// 구운 HTML 에 넣는 글. JSON 과 JS 는 요소를 일찍 닫거나 파서의 상태를 바꾸는 글(</script, <!--)이 남지 않게 가리고,
+// 그 언어 안에서 값은 원래와 같다. CSS 는 바꾸지 않고, </style 이 있으면 넣지 않는다.
+// 규칙은 계획 결정의 「넣는 글 가리기」 행이다.
 
 /** script 요소 안에서 요소를 닫거나 이스케이프 상태로 들어가는 글 */
 const SCRIPT_DANGER = /<\/script|<!--/i;
@@ -21,6 +20,9 @@ const dangerAfter = (text: string, at: number): boolean => {
 
 const JS_OPTIONS: Options = { ecmaVersion: 'latest', sourceType: 'module' };
 
+const isHigh = (code: number): boolean => code >= 0xd800 && code <= 0xdbff;
+const isLow = (code: number): boolean => code >= 0xdc00 && code <= 0xdfff;
+
 /**
  * 날것 U+0000 이나 짝 없는 서로게이트의 첫 자리. 없으면 -1 이다.
  * HTML 파서는 script·style 안의 U+0000 을 U+FFFD 로 바꾸고, UTF-8 로 쓰면 짝 없는 서로게이트가 U+FFFD 가 된다.
@@ -28,15 +30,38 @@ const JS_OPTIONS: Options = { ecmaVersion: 'latest', sourceType: 'module' };
 function badCharAt(text: string): number {
 	for (let i = 0; i < text.length; i += 1) {
 		const c = text.charCodeAt(i);
-		if (c === 0) return i;
-		if (c >= 0xd800 && c <= 0xdbff) {
-			const next = text.charCodeAt(i + 1);
-			if (next >= 0xdc00 && next <= 0xdfff) i += 1;
-			else return i;
-		} else if (c >= 0xdc00 && c <= 0xdfff) return i;
+		if (c === 0 || isLow(c)) return i;
+		if (isHigh(c)) {
+			if (!isLow(text.charCodeAt(i + 1))) return i;
+			i += 1;
+		}
 	}
 	return -1;
 }
+
+/** 줄바꿈. CSS 는 CRLF·CR·LF·FF 를, JS 는 CRLF·CR·LF·U+2028·U+2029 를 하나씩 센다 */
+const CSS_BREAK = /\r\n|[\n\r\f]/g;
+const JS_BREAK = /\r\n|[\n\r\u2028\u2029]/g;
+
+/** 글의 한 자리. line 과 column 은 1부터 세고 column 은 코드 포인트로 센다. start 와 end 는 그 줄의 처음과 끝(줄바꿈 앞)이다 */
+type Spot = { line: number; column: number; start: number; end: number };
+
+function spotOf(text: string, index: number, breaks: RegExp): Spot {
+	let line = 1;
+	let start = 0;
+	let end = text.length;
+	for (const m of text.matchAll(breaks)) {
+		if (m.index >= index) {
+			end = m.index;
+			break;
+		}
+		line += 1;
+		start = m.index + m[0].length;
+	}
+	return { line, column: [...text.slice(start, index)].length + 1, start, end };
+}
+
+const spotText = (spot: Spot): string => `${spot.line}:${spot.column}`;
 
 // ---------- JSON ----------
 
@@ -155,6 +180,18 @@ const applyEdits = (code: string, edits: readonly Edit[]): string => {
 	return out + code.slice(from);
 };
 
+/** 가린 글의 자리를 원래 글의 자리로 되돌린다. 바꾼 토큰 안의 자리는 그 토큰의 처음이다 */
+function sourceIndex(edits: readonly Edit[], at: number): number {
+	let shift = 0;
+	for (const edit of [...edits].sort((a, b) => a.start - b.start)) {
+		const start = edit.start + shift;
+		if (at < start) break;
+		if (at < start + edit.text.length) return edit.start;
+		shift += edit.text.length - (edit.end - edit.start);
+	}
+	return at - shift;
+}
+
 /**
  * <script type="module"> 에 넣는 JS. 모듈로 파싱한 토큰으로 문맥을 갈라 위험한 글이 든 토큰만 바꾸고 나머지는 글자 그대로 둔다.
  * 꼬리표 붙은 템플릿 안에 있으면 날것 값이 달라지므로 가리지 않고 거절한다. 가린 뒤 글 전체를 다시 보고 모듈로 다시 파싱한다.
@@ -185,13 +222,15 @@ export function jsForScript(code: string): string | UnsafeScript | UnsafeTemplat
 		if (edit !== null) edits.push(edit);
 	}
 	const out = applyEdits(code, edits);
+	// 자리는 빌드가 낸 JS(가리기 전)의 줄:칸이다
+	const at = (index: number): string => spotText(spotOf(code, sourceIndex(edits, index), JS_BREAK));
 	const left = SCRIPT_DANGER.exec(out);
-	if (left !== null) return new UnsafeScript(Detail.of(`가린 뒤에도 ${left[0]} 가 남았다(${left.index}번째 글자)`));
+	if (left !== null) return new UnsafeScript(Detail.of(`가린 뒤에도 ${left[0]} 가 남았다(줄:칸 ${at(left.index)})`));
 	const bad = badCharAt(out);
 	if (bad >= 0) {
 		return new UnsafeScript(
 			Detail.of(
-				`날것 U+0000 이나 짝 없는 서로게이트가 있다(${bad}번째 글자). HTML 에 넣으면 U+FFFD 로 바뀌므로 \\0, \\u0000, \\ud800 같은 이스케이프로 적는다`
+				`날것 U+0000 이나 짝 없는 서로게이트가 있다(줄:칸 ${at(bad)}). HTML 에 넣으면 U+FFFD 로 바뀌므로 \\0, \\u0000, \\ud800 같은 이스케이프로 적는다`
 			)
 		);
 	}
@@ -205,182 +244,49 @@ export function jsForScript(code: string): string | UnsafeScript | UnsafeTemplat
 
 // ---------- CSS ----------
 
-/** </style 의 / 앞에 백슬래시를 넣는다. 글자의 대소문자는 그대로 둔다 */
-const hideStyle = (text: string): string => text.replace(/<(\/style)/gi, '<\\$1');
+/** 찾은 자리 둘레의 글. 그 줄 안에서 앞으로 20, 뒤로 40 글자까지다 */
+const EXCERPT_BEFORE = 20;
+const EXCERPT_AFTER = 40;
 
-/** 블록 안의 규칙과 선언을 값으로 다시 쓰는 at-rule. 이 밖의 at-rule(@property 등)의 블록 안은 쓴 글이 남을 수 있다 */
-const PLAIN_AT_BLOCKS = new Set(['media', 'supports', 'container', 'layer', 'scope', 'starting-style', 'font-face', 'page']);
-/** 값을 다시 쓰는 함수. var()·env()·attr() 처럼 쓴 글을 그대로 두는 함수나 표에 없는 함수가 든 값은 가리지 않는다 */
-const PLAIN_FUNCTIONS = new Set(['url', 'format', 'local', 'tech', 'image-set', '-webkit-image-set', 'counter', 'counters']);
-/** 이스케이프 없이 쓴 속성 이름. -- 로 시작하는 사용자 정의 속성은 들지 않는다 */
-const PLAIN_NAME = /^-?[a-z_][a-z0-9_-]*$/i;
-
-const isSpace = (token: CssToken): boolean => token[0] === 'space' || token[0] === 'comment';
-const isWord = (token: CssToken | undefined, text: string): boolean => token?.[0] === 'word' && token[1].toLowerCase() === text;
-
-/** 따옴표 사이에 이스케이프하지 않은 줄바꿈이 있다. 브라우저에서는 그 자리에서 문자열이 끊긴다 */
-function brokenString(text: string): boolean {
-	for (let i = 1; i < text.length - 1; i += 1) {
-		const c = text.charAt(i);
-		if (c === '\\') i += 1;
-		else if (c === '\n' || c === '\r' || c === '\f') return true;
-	}
-	return false;
-}
-
-/** 문자열, 주석, 따옴표 없는 url( ) 의 안. before 는 바로 앞 토큰이다 */
-const inStringCommentOrUrl = (token: CssToken, before: CssToken | undefined): boolean =>
-	token[0] === 'string' || token[0] === 'comment' || (token[0] === 'brackets' && isWord(before, 'url'));
-
-/** 선택자나 선언의 첫 낱말이 사용자 정의 속성일 수 있다(-- 로 시작하거나 - 로 시작하거나 이스케이프가 있다) */
-const maybeCustom = (token: CssToken | undefined): boolean =>
-	token?.[0] === 'word' && (token[1].startsWith('-') || token[1].includes('\\'));
-
-/** 선언 값의 함수가 모두 값을 다시 쓰는 함수이고, 이스케이프로 쓴 낱말이 없다 */
-function plainValue(value: readonly CssToken[]): boolean {
-	return value.every((token, i) => {
-		if (token[0] === 'at-word') return false;
-		if (token[0] !== 'word') return true;
-		if (token[1].includes('\\')) return false;
-		const next = value[i + 1];
-		const call = next !== undefined && (next[0] === '(' || next[0] === 'brackets');
-		return !call || PLAIN_FUNCTIONS.has(token[1].toLowerCase());
-	});
-}
-
-/** @import 의 주소 토큰(문자열, url(…), url("…")) */
-function importAddress(significant: readonly CssToken[]): CssToken[] {
-	const [, first, second, third, fourth] = significant;
-	if (first?.[0] === 'string') return [first];
-	if (!isWord(first, 'url')) return [];
-	if (second?.[0] === 'brackets') return [second];
-	return second?.[0] === '(' && third?.[0] === 'string' && fourth?.[0] === ')' ? [third] : [];
+/** index 둘레의 한 줄 글. 잘랐으면 그쪽에 …를 붙이고, 서로게이트 쌍은 가르지 않는다 */
+function excerptAt(text: string, index: number, spot: Spot): string {
+	let from = Math.max(spot.start, index - EXCERPT_BEFORE);
+	let to = Math.min(spot.end, index + EXCERPT_AFTER);
+	if (from > spot.start && isLow(text.charCodeAt(from))) from += 1;
+	if (to < spot.end && isHigh(text.charCodeAt(to - 1))) to -= 1;
+	return `${from > spot.start ? '…' : ''}${text.slice(from, to)}${to < spot.end ? '…' : ''}`;
 }
 
 /**
- * 조각(블록 경계 { ; } 사이의 토큰들) 하나에서 가려도 브라우저가 내는 값이 같은 토큰. 블록 경계에서 끝나는 꼴로 가른다.
- * 주석만 있는 조각, 선택자, 첫 @import 의 주소, 이스케이프 없는 이름의 선언(사용자 정의 속성이 아니고 값을 다시 쓰는 함수만 든 값)이다.
- * 사용자 정의 속성의 값, var() 가 든 값, @supports 같은 at-rule 의 조건은 Chrome 이 쓴 글을 그대로 두므로 들지 않는다.
+ * </style 없이 같은 값을 적는 꼴. 허브의 실제 빌드(Svelte, Vite, lightningcss)를 거쳐도 남고 Chrome·WebKit 에서
+ * 값이 같은 것만 적는다(e2e bake-style). \3c 같은 이스케이프는 lightningcss 가 </style 로 되돌린다.
  */
-function plainTokens(segment: readonly CssToken[], end: string, nested: boolean): Set<CssToken> {
-	const significant = segment.filter((token) => !isSpace(token));
-	const [first, second] = significant;
-	if (first === undefined) return new Set(segment);
-	if (first[0] === 'at-word') {
-		return end !== '{' && !nested && first[1].toLowerCase() === '@import' ? new Set(importAddress(significant)) : new Set();
-	}
-	if (end === '{') return maybeCustom(first) ? new Set() : new Set(segment);
-	const declaration = nested && first[0] === 'word' && PLAIN_NAME.test(first[1]) && second?.[0] === ':';
-	return declaration && plainValue(significant.slice(2)) ? new Set(segment) : new Set();
-}
-
-/** 블록을 여는 조각이 그 블록 안을 값으로 다시 쓰는 규칙(선택자나 표의 at-rule)이다 */
-function plainBlock(segment: readonly CssToken[]): boolean {
-	const first = segment.find((token) => !isSpace(token));
-	if (first?.[0] === 'at-word') return PLAIN_AT_BLOCKS.has(first[1].slice(1).toLowerCase());
-	return !maybeCustom(first);
-}
-
-/** 가린 토큰의 고침과, </style 이 들었지만 가리지 못한 토큰의 자리 */
-function styleEdits(tokens: readonly CssToken[], offset: number): { edits: Edit[]; kept: Edit[] } {
-	const edits: Edit[] = [];
-	const kept: Edit[] = [];
-	const blocks: boolean[] = [];
-	let segment: CssToken[] = [];
-	let depth = 0;
-	const close = (end: string): void => {
-		const inPlain = depth === 0 && blocks.every((plain) => plain);
-		const plain = inPlain ? plainTokens(segment, end, blocks.length > 0) : new Set<CssToken>();
-		segment.forEach((token, i) => {
-			const [type, text, start, last] = token;
-			if (start === undefined || last === undefined || !STYLE_DANGER.test(text)) return;
-			if (!inStringCommentOrUrl(token, segment[i - 1])) return;
-			const at = { start: start + offset, end: last + 1 + offset, text: hideStyle(text) };
-			const broken = type === 'string' && brokenString(text);
-			if (plain.has(token) && !broken) edits.push(at);
-			else kept.push(at);
-		});
-		if (end === '{') blocks.push(inPlain && plainBlock(segment));
-		if (end === '}') blocks.pop();
-		segment = [];
-		depth = 0;
-	};
-	for (const token of tokens) {
-		const [type] = token;
-		if (type === '{' || type === ';' || type === '}') {
-			close(type);
-			continue;
-		}
-		if (type === '(' || type === '[') depth += 1;
-		else if (type === ')' || type === ']') depth -= 1;
-		segment.push(token);
-	}
-	close('');
-	return { edits, kept };
-}
+const STYLE_WAYS =
+	'같은 값을 </style 없이 적는다. content 의 문자열이면 "<" "/style>" 처럼 둘로 나누고, url() 의 주소면 < 를 %3C 로 적는다. ' +
+	'\\3c 같은 CSS 이스케이프는 빌드(lightningcss)가 </style 로 되돌리므로 쓸 수 없다. 그 밖의 자리면 그 글을 CSS 밖으로 옮긴다';
 
 /**
- * postcss 의 토큰 나누기로 CSS 를 토큰으로 나눈다. 닫히지 않은 문자열·주석·url( 이 있거나 { } 의 짝이 맞지 않으면
- * CssSyntaxError 를 던진다. 짝은 postcss 의 파서와 같은 말(Unclosed block, Unexpected })로 알린다.
- */
-function cssTokens(input: Input): CssToken[] {
-	const tokenizer = tokenize(input);
-	const tokens: CssToken[] = [];
-	const open: number[] = [];
-	while (!tokenizer.endOfFile()) {
-		const token = tokenizer.nextToken();
-		if (token === undefined) continue;
-		tokens.push(token);
-		const [type, , start = 0] = token;
-		if (type === '{') open.push(start);
-		else if (type === '}' && open.pop() === undefined) throw input.error('Unexpected }', start);
-	}
-	const unclosed = open.pop();
-	if (unclosed !== undefined) throw input.error('Unclosed block', unclosed);
-	return tokens;
-}
-
-const cssErrorText = (error: unknown): string =>
-	error instanceof CssSyntaxError ? `${error.reason}(${error.line ?? '?'}:${error.column ?? '?'})` : errorText(error);
-
-/** 가린 뒤에도 남은 </style 의 까닭. 원래 CSS 에서 가리지 않은 첫 자리를 찾는다 */
-function styleLeftText(css: string, edits: readonly Edit[], kept: readonly Edit[]): string {
-	const inside = (spans: readonly Edit[], at: number): boolean => spans.some((span) => span.start <= at && at < span.end);
-	const at = [...css.matchAll(/<\/style/gi)].map((m) => m.index).find((index) => !inside(edits, index)) ?? 0;
-	if (inside(kept, at)) {
-		return (
-			`</style 이 든 문자열·주석·url() 이 브라우저가 쓴 글 그대로 두는 자리(사용자 정의 속성, var()·env()·attr() 같은 함수가 든 값, ` +
-			`@supports 같은 at-rule 의 조건)나 줄바꿈으로 끊긴 문자열에 있다(${at}번째 글자). 가리면 값이 달라지므로 일반 속성 값이나 선택자의 문자열로 옮긴다`
-		);
-	}
-	return `</style 이 문자열·주석·url() 밖에 있다(${at}번째 글자). 가리면 값이 달라지므로 그 글은 일반 속성 값의 문자열 안으로 옮긴다`;
-}
-
-/**
- * <style> 에 넣는 CSS. postcss 의 토큰 나누기로 문맥을 갈라, 값이 같게 남는 자리의 문자열·주석·따옴표 없는 url( ) 안에서만
- * </style 을 <\/style 로 가린다(대소문자를 가리지 않고 찾고 글자의 대소문자는 그대로 둔다). 그 밖에 </style 이 남거나,
- * 토큰으로 나누지 못하거나({ } 의 짝이 맞지 않는 것도), 날것 U+0000·짝 없는 서로게이트가 있으면 unsafe-style 이다.
- * 가릴 것이 없어도 토큰으로 나눈다.
+ * <style> 에 넣는 CSS. 셸과 장면의 CSS 를 합친 글을 바꾸지 않고 읽지도 않는다. 날것 U+0000·짝 없는 서로게이트가 있거나,
+ * </style 이 대소문자를 가리지 않고 어디에든 있으면 unsafe-style 이다. 그 말은 처음 찾은 자리를 1부터 센 줄:칸과
+ * 둘레의 글로 적고, 같은 값을 </style 없이 적는 꼴을 알린다. 없으면 받은 글 그대로다.
  */
 export function cssForStyle(css: string): string | UnsafeStyle {
-	// 소스맵 주석이 가리키는 파일을 읽지 않는다. 글머리의 BOM 은 토큰 나누기가 떼므로 자리를 그만큼 민다
-	const input = new Input(css, { map: false });
-	let tokens: CssToken[];
-	try {
-		tokens = cssTokens(input);
-	} catch (error) {
-		return new UnsafeStyle(Detail.of(`CSS 를 읽지 못했다: ${cssErrorText(error)}`));
-	}
-	const { edits, kept } = styleEdits(tokens, css.length - input.css.length);
-	const out = applyEdits(css, edits);
-	if (STYLE_DANGER.test(out)) return new UnsafeStyle(Detail.of(styleLeftText(css, edits, kept)));
-	const bad = badCharAt(out);
+	const bad = badCharAt(css);
 	if (bad >= 0) {
 		return new UnsafeStyle(
-			Detail.of(`날것 U+0000 이나 짝 없는 서로게이트가 있다(${bad}번째 글자). HTML 에 넣으면 U+FFFD 로 바뀌므로 CSS 에서는 \\fffd 같은 이스케이프로 적는다`)
+			Detail.of(
+				`날것 U+0000 이나 짝 없는 서로게이트가 있다(줄:칸 ${spotText(spotOf(css, bad, CSS_BREAK))}). HTML 에 넣으면 U+FFFD 로 바뀌므로 CSS 에서는 \\fffd 같은 이스케이프로 적는다`
+			)
 		);
 	}
-	return out;
+	const found = STYLE_DANGER.exec(css);
+	if (found === null) return css;
+	const spot = spotOf(css, found.index, CSS_BREAK);
+	return new UnsafeStyle(
+		Detail.of(
+			`</style 이 있다(줄:칸 ${spotText(spot)}): 「${excerptAt(css, found.index, spot)}」. <style> 안에서 이 글은 요소를 닫으므로 넣지 않는다. ${STYLE_WAYS}`
+		)
+	);
 }
 
 // ---------- HTML ----------

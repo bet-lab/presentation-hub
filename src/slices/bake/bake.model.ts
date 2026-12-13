@@ -141,7 +141,7 @@ export class BuildFailed {
 	constructor(readonly detail: BuildDetail) {}
 }
 
-/** 가린 JS 에 요소를 닫는 글이 남았거나, 가린 JS 가 파싱되지 않는다 */
+/** 가린 JS 에 요소를 닫는 글이나 날것 U+0000·짝 없는 서로게이트가 남았거나, JS 가 모듈로 파싱되지 않는다 */
 export class UnsafeScript {
 	declare private readonly nominal: void;
 	constructor(readonly detail: Detail) {}
@@ -153,8 +153,8 @@ export class UnsafeTemplate {
 }
 
 /**
- * CSS 를 <style> 에 넣을 수 없다. 토큰으로 나누지 못했거나, 가릴 수 없는 자리에 </style 이 있거나,
- * 날것 U+0000·짝 없는 서로게이트가 있다. detail 이 그 까닭이다
+ * CSS 를 <style> 에 넣을 수 없다. </style 이 있거나(CSS 는 바꾸지 않는다), 날것 U+0000·짝 없는 서로게이트가 있다.
+ * detail 이 그 까닭과 자리다
  */
 export class UnsafeStyle {
 	declare private readonly nominal: void;
