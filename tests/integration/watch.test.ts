@@ -1,4 +1,4 @@
-import { cp, mkdir, readFile, rename, rm, symlink, writeFile } from 'node:fs/promises';
+import { chmod, cp, mkdir, readFile, rename, rm, symlink, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import {
@@ -200,6 +200,10 @@ async function lingeringSetup(): Promise<Lingering> {
 
 // 기본은 이 기기의 감시다(macOS 와 Windows 는 운영체제의 재귀 감시, 그 밖은 훑어 견주기). poll 은 어느 기기에서도 훑어
 // 견주기를 고른다. 그래서 macOS 에서도 Linux 의 길을 같은 시험으로 본다
+/** 이 기기에서 실제로 쓰는 감시(tree-watch.server.ts 의 기본과 같다) */
+const effectiveMode = (mode: WatchMode | undefined): WatchMode =>
+	mode ?? (process.platform === 'darwin' || process.platform === 'win32' ? 'native' : 'poll');
+
 const MODES: readonly { name: string; mode: WatchMode | undefined }[] = [
 	{ name: '기본', mode: undefined },
 	{ name: '훑어 견주는 감시', mode: 'poll' }
@@ -336,6 +340,7 @@ describe.each(MODES)('감시 빌드($name)', ({ mode }) => {
 
 	it('node_modules 안과 . 으로 시작하는 자리의 변화는 빌드를 부르지 않는다', async () => {
 		await w.quiet();
+		const before = await currentId(w.gens);
 		const base = await barrier.starts();
 		const mark = w.mark();
 		const from = w.changes.length;
@@ -351,9 +356,16 @@ describe.each(MODES)('감시 빌드($name)', ({ mode }) => {
 		await w.fence();
 		const seen = w.changes.slice(from);
 		expect(seen.map((c) => c.path)).toContain('scenes/.ph-hidden.txt');
-		expect(seen.filter((c) => c.build)).toEqual([]);
-		expect(await barrier.starts()).toBe(base);
-		expect(w.events.slice(mark)).toEqual([]);
+		if (effectiveMode(mode) === 'poll') {
+			// 훑어 견주는 감시는 안에 항목이 생기고 사라진 장면 폴더를 바뀐 것으로 보고 다시 빌드할 수 있다. 세대 id 는 그대로다
+			expect(seen.filter((c) => c.build).every((c) => c.path === 'scenes' || c.path === 'scenes/sample-card')).toBe(true);
+			await w.quiet();
+			expect(w.events.slice(mark).every((e) => e.ok && e.generation === before)).toBe(true);
+		} else {
+			expect(seen.filter((c) => c.build)).toEqual([]);
+			expect(await barrier.starts()).toBe(base);
+			expect(w.events.slice(mark)).toEqual([]);
+		}
 	});
 
 	it('내용에 themes 폴더가 없다가 생겨 theme.css 가 들어오면 onBuild 가 새 세대 id 로 불린다', async () => {
@@ -512,12 +524,19 @@ describe.each(MODES)('감시 빌드($name)', ({ mode }) => {
 		// 그 사이 빌더가 폴더가 없는 장면 목록을 읽었을 수 있다. 되돌려 놓은 뒤의 상태로 다시 빌드해야 한다
 		const dir = file('scenes/sample-card');
 		const away = file('.sample-card-away');
+		const hidden = file('scenes/sample-card/.index');
+		await writeFile(hidden, 'a');
+		await w.quiet();
 		const mark = w.mark();
 		await rename(dir, away);
+		// 옮긴 사이에 세대에 들지 않는 숨김 파일도 고친다. 그 변화가 폴더를 옮긴 것을 가리면 안 된다
+		await writeFile(join(away, '.index'), 'b');
 		await rename(away, dir);
 		expect((await w.next(mark, (e) => e.ok)).ok).toBe(true);
 		await w.quiet();
 		expect((await w.gens.current()).generation?.manifest.scenes['sample-card']).toBeDefined();
+		await rm(hidden, { force: true });
+		await w.quiet();
 	});
 
 	it('package.json 을 임시 파일의 이름을 바꾸는 식으로 두 번 저장해도 두 번 다 빌드가 돈다', async () => {
@@ -577,6 +596,91 @@ describe.each(MODES)('감시 빌드($name)', ({ mode }) => {
 });
 
 describe('감시 빌드의 시작과 뿌리', () => {
+	it('훑어 견주는 감시는 내용 뿌리를 읽지 못하게 됐다가 다시 읽게 되면 다시 빌드한다', async () => {
+		const content = await copyFixtureContent();
+		const spy = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+		const w = await watch({ contentRoot: content.root, watchMode: 'poll' });
+		try {
+			expect((await w.gens.current()).lastBuild?.ok).toBe(true);
+			await w.quiet();
+			let mark = w.mark();
+			await chmod(content.root, 0o000);
+			expect((await w.next(mark, (e) => !e.ok)).ok).toBe(false);
+			await w.quiet();
+			mark = w.mark();
+			await chmod(content.root, 0o755);
+			expect((await w.next(mark, (e) => e.ok)).ok).toBe(true);
+		} finally {
+			await chmod(content.root, 0o755).catch(() => undefined);
+			await w.close();
+			spy.mockRestore();
+			await content.cleanup();
+		}
+	});
+
+	it('훑어 견주는 감시는 링크한 package.json 을 읽지 못하는 동안 실패한 빌드를, 다시 읽게 되면 고친다', async () => {
+		const content = await copyFixtureContent();
+		const outside = await tempDir('ph-watch-locked-pkg-');
+		const locked = join(outside.dir, 'locked');
+		const pkg = join(content.root, 'package.json');
+		await mkdir(locked);
+		await cp(pkg, join(locked, 'package.json'));
+		await rm(pkg);
+		await symlink(join(locked, 'package.json'), pkg);
+		const spy = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+		const w = await watch({ contentRoot: content.root, watchMode: 'poll' });
+		try {
+			expect((await w.gens.current()).lastBuild?.ok).toBe(true);
+			await w.quiet();
+			// 읽지 못하게 막은 동안 장면을 고치면 빌드가 실패한다
+			await chmod(locked, 0o000);
+			let mark = w.mark();
+			await writeFile(join(content.root, 'scenes/sample-card/preview.json'), '{ "title": "막힌 동안" }\n');
+			expect((await w.next(mark, (e) => !e.ok)).ok).toBe(false);
+			await w.quiet();
+			// 다시 읽게 하면 다른 변화가 없어도 다시 빌드해 고친다
+			mark = w.mark();
+			await chmod(locked, 0o755);
+			expect((await w.next(mark, (e) => e.ok)).ok).toBe(true);
+			expect((await w.gens.current()).generation?.manifest.scenes['sample-card']?.preview).toEqual({ title: '막힌 동안' });
+			const problems = spy.mock.calls.filter(([message]) => typeof message === 'string' && message.startsWith('감시 오류'));
+			expect(problems.length).toBe(1);
+		} finally {
+			await chmod(locked, 0o755).catch(() => undefined);
+			await w.close();
+			spy.mockRestore();
+			await content.cleanup();
+			await outside.cleanup();
+		}
+	});
+
+	it('훑어 견주는 감시는 읽지 못하는 대상을 가리키는 링크가 있어도 멈추지 않는다', async () => {
+		const content = await copyFixtureContent();
+		const blocked = join(content.root, 'blocked');
+		await mkdir(blocked);
+		await writeFile(join(blocked, 'f.txt'), 'x');
+		// 세대에 들지 않는 뿌리의 링크와, 장면 안의 링크가 둘 다 읽지 못하는 파일을 가리킨다
+		await symlink('blocked/f.txt', join(content.root, 'a-blocked-link'));
+		await symlink('../../blocked/f.txt', join(content.root, 'scenes/sample-card/blocked-link.txt'));
+		await chmod(blocked, 0o000);
+		const spy = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+		const linked = await watch({ contentRoot: content.root, watchMode: 'poll' });
+		try {
+			await linked.gens.current();
+			await linked.quiet();
+			const mark = linked.mark();
+			await writeFile(join(content.root, 'scenes/sample-card/preview.json'), '{ "title": "링크가 막혀도" }\n');
+			await linked.next(mark);
+			await linked.quiet();
+			expect((await linked.gens.current()).generation?.manifest.scenes['sample-card']?.preview).toEqual({ title: '링크가 막혀도' });
+		} finally {
+			await linked.close();
+			spy.mockRestore();
+			await chmod(blocked, 0o755);
+			await content.cleanup();
+		}
+	});
+
 	it('훑어 견주는 감시는 내용의 package.json 이 링크이면 그 대상 파일이 바뀐 것도 찾는다', async () => {
 		const content = await copyFixtureContent();
 		const outside = await tempDir('ph-watch-linked-pkg-');

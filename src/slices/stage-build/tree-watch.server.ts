@@ -10,12 +10,13 @@ import { TrackedPath } from './generation.values.ts';
 // 그래서 그 밖의 기기에서는 알림을 믿지 않고 POLL_MS 마다 세대에 드는 경로를 훑어 견준다.
 // - 뿌리 바로 아래의 항목은 모두 본다(세대에 들지 않는 것은 감시가 가린다). 그 안으로는 세대에 드는 폴더(scenes, themes)만
 //   들어간다. 그 아래에서는 node_modules 와 . 으로 시작하는 폴더 안에 들어가지 않는다.
-// - 항목마다 종류, 크기, 바뀐 시각(mtime, ctime), inode, 링크면 그 대상 글을 견준다(폴더는 inode 와 ctime). 파일로 가는 링크는
-//   대상 파일의 크기·시각·inode 도 견준다(빌드는 링크를 따라 읽는다). 폴더로 가는 링크는 따라 들어가지 않고
+// - 항목마다 종류, 크기, 바뀐 시각(mtime, ctime), inode, 링크면 그 대상 글을 견준다(폴더는 inode 와 ctime). 세대에 드는 링크가
+//   파일을 가리키면 대상 파일의 크기·시각·inode 도 견준다(빌드는 링크를 따라 읽는다). 폴더로 가는 링크는 따라 들어가지 않고
 //   링크 자체를 본다(링크가 가리키는 뿌리 안의 폴더는 제 경로로 훑는다). 세대에 드는 폴더 자체가 링크면 한 번 따라간다.
 // - 첫 훑기는 감시를 만들 때 바로 한다. 그래서 그 뒤의 변화는 첫 빌드가 읽은 뒤에 생겼어도 다음 훑기가 찾는다.
-// - 훑는 사이 사라진 항목은 없어진 것으로 본다. 읽지 못하는 항목(EIO 등)이 있으면 그 훑기를 버리고 알린다(앞 훑기와 견주던
-//   상태를 그대로 둔다). 같은 크기로 시각이 같은 눈금 안에서 두 번 쓴 것은 가려내지 못한다(시각은 ms 아래까지 견준다).
+// - 훑는 사이 사라진 항목은 없어진 것으로 본다. 세대에 드는 항목을 읽지 못하면(EIO, EACCES 등) 그 자리와 그 아래는 앞 훑기를
+//   그대로 두고 알리며, 훑기는 이어 간다. 세대에 들지 않는 항목(세대 밖의 링크 등)을 읽지 못하는 것은 넘어간다.
+//   같은 크기로 시각이 같은 눈금 안에서 두 번 쓴 것은 가려내지 못한다(시각은 ms 아래까지 견준다).
 
 /** 운영체제의 재귀 감시(native)와 훑어 견주기(poll). 시험이 고를 수 있다 */
 export type WatchMode = 'native' | 'poll';
@@ -32,46 +33,95 @@ const isSkippedDir = (name: string): boolean => name.startsWith('.') || name ===
 
 const kindOf = (s: Stats): string => (s.isSymbolicLink() ? 'l' : s.isDirectory() ? 'd' : 'f');
 
-/** 훑는 사이 사라진 것(ENOENT, ENOTDIR)이면 참. 다른 오류(EIO, EACCES 등)는 이번 훑기를 멈추고 알린다 */
-const isGone = (error: unknown): boolean => error instanceof Error && 'code' in error && (error.code === 'ENOENT' || error.code === 'ENOTDIR');
-/** 사라졌으면 null, 읽지 못하면 던진다 */
-const unlessGone = <T>(read: () => T): T | null => {
+/** 훑지 못한 항목. path 는 뿌리 기준의 상대 경로(뿌리는 .)다 */
+type Problem = { path: string; error: unknown };
+
+const codeOf = (error: unknown): string => (error instanceof Error && 'code' in error ? String(error.code) : 'unknown');
+
+/** 읽는 사이 사라졌다(ENOENT, ENOTDIR) */
+const GONE = Symbol('gone');
+/** 읽지 못했다(EIO, EACCES 등). unreadable 은 그 오류다 */
+type Unreadable = { readonly unreadable: unknown };
+const isUnreadable = (value: unknown): value is Unreadable => typeof value === 'object' && value !== null && 'unreadable' in value;
+const attempt = <T>(read: () => T): T | typeof GONE | Unreadable => {
 	try {
 		return read();
 	} catch (error) {
-		if (isGone(error)) return null;
-		throw error;
-	}
-};
-const lstatOrNull = (path: string): Stats | null => unlessGone(() => lstatSync(path));
-const readlinkOrNull = (path: string): string | null => unlessGone(() => readlinkSync(path));
-const namesOf = (dir: string): string[] => unlessGone(() => readdirSync(dir).sort()) ?? [];
-/** 링크의 대상. 대상이 없거나(끊긴 링크) 링크가 돌면 null */
-const statOrNull = (path: string): Stats | null => {
-	try {
-		return statSync(path);
-	} catch (error) {
-		if (isGone(error) || (error instanceof Error && 'code' in error && error.code === 'ELOOP')) return null;
-		throw error;
+		const code = codeOf(error);
+		return code === 'ENOENT' || code === 'ENOTDIR' ? GONE : { unreadable: error };
 	}
 };
 
-/** 상대 경로 → 그 항목의 서명. 읽다 사라진 항목은 빼고, 뿌리를 읽지 못하면 빈 표다 */
-function snapshotOf(root: string, base: 'hub-src' | 'content'): Map<string, string> {
+/**
+ * 상대 경로 → 그 항목의 서명과, 훑지 못한 항목. 읽는 사이 사라진 항목은 뺀다.
+ * 세대에 드는 항목(TrackedPath)을 읽지 못하면 그 항목과 그 아래는 앞 훑기의 서명을 그대로 두고 알린다. 모두 지워졌다가
+ * 다시 생긴 것으로 보이지 않게 하고, 훑기 전체는 멈추지 않는다. 세대에 들지 않는 항목을 읽지 못하면 그냥 넘어간다.
+ */
+function snapshotOf(
+	root: string,
+	base: 'hub-src' | 'content',
+	previous: ReadonlyMap<string, string>
+): { entries: Map<string, string>; problems: Problem[] } {
 	const out = new Map<string, string>();
+	const problems: Problem[] = [];
+	const tracked = (rel: string): boolean => rel === '' || TrackedPath.parse(base, rel) !== null;
+	// 앞 훑기의 그 아래를 그대로 둔다(그 자리 자체는 빼고. 뿌리의 상태는 빈 경로에 적는다)
+	const keepBelow = (rel: string): void => {
+		for (const [key, sig] of previous) if (key !== '' && (rel === '' || key.startsWith(`${rel}/`))) out.set(key, sig);
+	};
+	// 세대에 드는 항목을 읽지 못했다. 그 자리의 서명에 오류를 적어, 막힐 때와 풀릴 때 모두 바뀐 것으로 알린다(빌드가 그 상태를
+	// 따라간다). 그 아래는 앞 훑기를 그대로 둔다
+	const unreadable = (rel: string, error: unknown): void => {
+		if (!tracked(rel)) return;
+		// 뿌리를 읽지 못하면 빈 경로에 적는다. 그 변화는 무엇이 바뀌었는지 모르는 알림(null)으로 낸다
+		out.set(rel, `${out.get(rel) ?? ''}!${codeOf(error)}`);
+		keepBelow(rel);
+		problems.push({ path: rel === '' ? '.' : rel, error });
+	};
 	const visit = (rel: string, depth: number): void => {
-		for (const name of namesOf(rel === '' ? root : join(root, rel))) {
+		const listed = attempt(() => readdirSync(rel === '' ? root : join(root, rel)).sort());
+		if (listed === GONE) return;
+		if (isUnreadable(listed)) {
+			unreadable(rel, listed.unreadable);
+			return;
+		}
+		for (const name of listed) {
 			const child = rel === '' ? name : `${rel}/${name}`;
 			const path = join(root, child);
-			const found = lstatOrNull(path);
-			if (found === null) continue;
-			const link = found.isSymbolicLink() ? readlinkOrNull(path) : '';
-			if (link === null) continue;
-			// 파일로 가는 링크는 대상 파일도 본다. 빌드는 링크를 따라 그 파일을 읽는다(package.json 이 다른 곳의 파일을 가리켜도)
-			const target = found.isSymbolicLink() ? statOrNull(path) : null;
-			const pointed = target?.isFile() === true ? `>${target.size}:${target.mtimeMs}:${target.ctimeMs}:${target.ino}` : '';
-			// 폴더는 inode 와 ctime 을 본다. 폴더를 옮겼다 되돌려 놓으면 ctime 만 바뀐다. 안의 항목이 바뀔 때도 ctime 이 바뀌는데,
-			// 그 변화는 안의 항목으로 알리고 폴더 자체로는 알리지 않는다(changedPaths)
+			const found = attempt(() => lstatSync(path));
+			if (found === GONE) continue;
+			if (isUnreadable(found)) {
+				unreadable(child, found.unreadable);
+				continue;
+			}
+			let link = '';
+			let pointed = '';
+			// 세대에 드는 링크의 대상. 한 번만 읽어 서명과 따라 들어가기에 함께 쓴다. 세대에 들지 않는 링크의 대상은 읽지 않는다
+			let target: Stats | null = null;
+			if (found.isSymbolicLink()) {
+				const text = attempt(() => readlinkSync(path));
+				if (text === GONE) continue;
+				if (isUnreadable(text)) {
+					unreadable(child, text.unreadable);
+					continue;
+				}
+				link = text;
+				if (tracked(child)) {
+					const resolved = attempt(() => statSync(path));
+					if (isUnreadable(resolved) && codeOf(resolved.unreadable) !== 'ELOOP') {
+						// 대상을 읽지 못하면 그 오류를 서명에 적고 알린다
+						pointed = `>!${codeOf(resolved.unreadable)}`;
+						problems.push({ path: child, error: resolved.unreadable });
+					} else if (resolved !== GONE && !isUnreadable(resolved)) {
+						target = resolved;
+						// 파일을 가리키면 대상 파일도 본다. 빌드는 링크를 따라 그 파일을 읽는다(package.json 이 다른 곳의 파일을 가리켜도)
+						if (resolved.isFile()) pointed = `>${resolved.size}:${resolved.mtimeMs}:${resolved.ctimeMs}:${resolved.ino}`;
+					}
+					// 대상이 없거나 링크가 돌면 링크 자체만 본다
+				}
+			}
+			// 폴더는 inode 와 ctime 을 본다. 폴더를 옮겼다 되돌려 놓으면 ctime 이 바뀐다. 안의 항목이 생기거나 사라져도 바뀌므로
+			// 장면 폴더에 숨김 파일이 생겨도 다시 빌드한다(같은 세대 id 를 다시 쓴다). 옮긴 것과 가리지 않고 빠뜨리지 않는 쪽을 고른다
 			out.set(
 				child,
 				found.isDirectory()
@@ -80,27 +130,23 @@ function snapshotOf(root: string, base: 'hub-src' | 'content'): Map<string, stri
 			);
 			if (isSkippedDir(name)) continue;
 			// 뿌리 바로 아래에서는 세대에 드는 폴더에만 들어간다
-			if (depth === 0 && TrackedPath.parse(base, name) === null) continue;
-			// 세대에 드는 폴더 자체가 링크면(scenes → 다른 폴더) 한 번 따라간다. 그 아래의 폴더 링크는 따라가지 않는다
-			const enter = found.isDirectory() || (depth === 0 && found.isSymbolicLink() && statOrNull(path)?.isDirectory() === true);
-			if (enter) visit(child, depth + 1);
+			if (depth === 0 && !tracked(child)) continue;
+			if (found.isDirectory()) visit(child, depth + 1);
+			else if (depth === 0 && found.isSymbolicLink()) {
+				// 세대에 드는 폴더 자체가 링크면(scenes → 다른 폴더) 한 번 따라간다. 그 아래의 폴더 링크는 따라가지 않는다.
+				// 대상을 읽지 못했으면(서명에 이미 적었다) 그 아래는 앞 훑기를 그대로 둔다
+				if (target?.isDirectory() === true) visit(child, depth + 1);
+				else if (pointed.startsWith('>!')) keepBelow(child);
+			}
 		}
 	};
 	visit('', 0);
-	return out;
+	return { entries: out, problems };
 }
 
-/**
- * 두 훑기 사이에 바뀐 경로. 폴더가 그대로 있고 그 아래 항목도 바뀌었으면 폴더 자체는 빼고 그 아래 항목만 낸다(안의 변화로 폴더의
- * 시각이 바뀐 것이다). 폴더만 바뀌었으면(옮겼다 되돌려 놓았다) 폴더를 낸다
- */
-function changedPaths(previous: Map<string, string>, next: Map<string, string>): string[] {
-	const changed = [...new Set([...previous.keys(), ...next.keys()])].filter((key) => previous.get(key) !== next.get(key)).sort();
-	const isDir = (sig: string | undefined): boolean => sig?.startsWith('d:') === true;
-	return changed.filter((key) => {
-		if (!isDir(previous.get(key)) || !isDir(next.get(key))) return true;
-		return !changed.some((other) => other.startsWith(`${key}/`));
-	});
+/** 두 훑기 사이에 서명이 달라진 경로 */
+function changedPaths(previous: ReadonlyMap<string, string>, next: ReadonlyMap<string, string>): string[] {
+	return [...new Set([...previous.keys(), ...next.keys()])].filter((key) => previous.get(key) !== next.get(key)).sort();
 }
 
 /**
@@ -121,27 +167,31 @@ export function watchTree(
 	}
 
 	let closed = false;
-	// 첫 훑기를 읽지 못하면 알리고 빈 표에서 시작한다(다음 훑기가 다 새로 생긴 것으로 알린다)
-	let previous = new Map<string, string>();
-	try {
-		previous = snapshotOf(root, base);
-	} catch (error) {
-		fail(error);
-	}
+	// 알린 문제. 같은 문제는 풀릴 때까지 다시 알리지 않는다
+	let reported = new Set<string>();
+	const notify = (problems: readonly Problem[]): void => {
+		const now = new Set<string>();
+		for (const problem of problems) {
+			const key = `${problem.path}:${codeOf(problem.error)}`;
+			if (now.has(key)) continue;
+			now.add(key);
+			if (!reported.has(key)) fail(new Error(`훑지 못한 항목: ${problem.path} (${codeOf(problem.error)})`, { cause: problem.error }));
+		}
+		reported = now;
+	};
+	const first = snapshotOf(root, base, new Map());
+	let previous = first.entries;
+	notify(first.problems);
 	const timer = setInterval(() => {
 		if (closed) return;
-		let next: Map<string, string>;
-		try {
-			next = snapshotOf(root, base);
-		} catch (error) {
-			fail(error);
-			return;
-		}
-		const changed = changedPaths(previous, next);
-		previous = next;
+		const next = snapshotOf(root, base, previous);
+		const changed = changedPaths(previous, next.entries);
+		previous = next.entries;
+		notify(next.problems);
 		for (const path of changed) {
 			if (closed) return;
-			report(path);
+			// 빈 경로는 뿌리의 상태다(읽지 못하게 됐거나 다시 읽게 됐다). 무엇이 바뀌었는지 모르므로 null 로 알려 빌드한다
+			report(path === '' ? null : path);
 		}
 	}, POLL_MS);
 	// 감시가 프로세스를 붙들지 않는다(서버는 듣는 소켓이 붙든다)

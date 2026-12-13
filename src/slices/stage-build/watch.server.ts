@@ -102,7 +102,8 @@ export function createGenerations(o: {
 					base,
 					mode,
 					(path) => changed(base, path),
-					(error) => console.error(`감시가 멈췄다: ${base}`, error)
+					// 운영체제의 감시가 멈췄거나, 훑어 견주는 감시가 어떤 항목을 읽지 못했다(훑기는 이어 간다)
+					(error) => console.error(`감시 오류: ${base}`, error)
 				)
 			);
 		} catch (error) {
