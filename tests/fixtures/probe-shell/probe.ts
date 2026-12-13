@@ -124,11 +124,15 @@ export function startStage(
 		const step = e.key === 'ArrowRight' || e.key === ' ' ? 1 : e.key === 'ArrowLeft' ? -1 : 0;
 		if (step === 0) return;
 		e.preventDefault();
-		if (moveTo(at + step) && started) link.publish();
+		if (!moveTo(at + step)) return;
+		// 처음 publish 하기 전에도 옮긴 자리는 해시에 적는다. 그 사이 다시 불러와도 같은 세션과 자리로 선다
+		if (started) link.publish();
+		else link.remember();
 	});
 
-	// 다시 불러온 문서는 주소 해시의 자리에서 선다. 그 자리를 화면과 영상에 먼저 적용하고, 장면이 그 자리를 다 그린 뒤
-	// (ready) 처음 publish 한다. 그 사이 키로 옮겼으면 마지막 이동까지 다 그린 뒤 그 자리 하나만 알린다.
+	// 다시 불러온 문서는 주소 해시의 토큰과 자리로 선다. 그 자리를 화면과 영상에 먼저 적용하고, 장면이 그 자리를 다
+	// 그린 뒤(ready) 처음 publish 한다. 그 사이 키로 옮겼으면 마지막 이동까지 다 그린 뒤 그 자리 하나만 알린다.
+	// 해시는 보내기를 기다리지 않는다. 그 사이의 이동과 발표자 보기 열기도 바로 해시에 적는다(remember, openPresenter).
 	// mount 나 그리기가 실패하면 까닭을 적고 알리지 않는다
 	at = clampAt(link.initialAt ?? 0);
 	atView.textContent = String(at);

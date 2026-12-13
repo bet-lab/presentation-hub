@@ -46,7 +46,11 @@ export type StageHandle = {
 	token: string;
 	// 주소 해시(#s=<토큰>&at=<n>)에 든 자리. 없으면 null 이다. 셸이 이 자리를 화면에 적용한 뒤 publish() 를 처음 부른다.
 	initialAt: number | null;
+	// 발표자 보기를 열고, 다시 불러온 문서가 같은 세션으로 서도록 해시에 토큰과 지금 자리를 적는다.
 	openPresenter(): 'opened' | 'blocked';
+	// 해시에 토큰과 지금 자리만 적는다. 발표자 보기에는 보내지 않는다. 셸은 자리를 옮길 때마다 부른다(첫 publish 전에도).
+	remember(): void;
+	// 해시를 적고 발표자 보기에 상태 전체를 보낸다. 첫 publish 전에는 아무 상태도 보내지 않는다.
 	publish(): void;
 	isOpenKey(e: KeyboardEvent): boolean;
 	close(): void;
@@ -101,9 +105,10 @@ export function startStageLink(win: LinkWindow, o: StageSource): StageHandle {
 		return new StateMessage(new PresenterState(restart, revision, at, total, time, elapsed));
 	};
 
-	// 새로고침해도 같은 자리를 잇도록 해시에 지금 자리를 적는다. 막히면(Safari 의 횟수 제한 등) 그냥 둔다.
-	const writeHash = (m: StateMessage): void => {
-		const next = stageHash(token, m.state.at);
+	// 새로고침해도 같은 세션과 자리를 잇도록 해시에 토큰과 지금 자리를 적는다. 보내기와 따로 둔다: 다시 불러온 문서가
+	// 복원할 것은 첫 상태를 보내기 전에도 있어야 한다. 막히면(Safari 의 횟수 제한 등) 그냥 둔다.
+	const writeHash = (at: StopIndex): void => {
+		const next = stageHash(token, at);
 		if (next === shownHash) return;
 		try {
 			win.history.replaceState(null, '', next);
@@ -113,11 +118,17 @@ export function startStageLink(win: LinkWindow, o: StageSource): StageHandle {
 		}
 	};
 
+	const remember = (): void => {
+		const at = StopIndex.parse(o.state().at);
+		if (at instanceof InvalidNumber) return;
+		writeHash(at);
+	};
+
 	const publish = (): void => {
 		published = true;
 		const m = capture();
 		if (m === null) return;
-		writeHash(m);
+		writeHash(m.state.at);
 		end?.send(m);
 	};
 
@@ -146,10 +157,13 @@ export function startStageLink(win: LinkWindow, o: StageSource): StageHandle {
 		token: token.value,
 		initialAt,
 		openPresenter() {
+			// 발표자 보기는 이 토큰으로 이어진다. 첫 상태를 보내기 전에 다시 불러와도 같은 토큰으로 서게 먼저 적는다
+			remember();
 			// 같은 이름이라 이미 열린 발표자 보기가 있으면 새 창을 더 만들지 않고 그 창을 쓴다
 			const opened = win.open(withoutHash(win.location.href) + presenterHash(token), name, features);
 			return opened === null || opened === undefined ? 'blocked' : 'opened';
 		},
+		remember,
 		publish,
 		// 한글 자판에서도 KeyP 는 KeyP 다. 조합 중의 키와 단축키 조합은 입력이 아니다.
 		isOpenKey: (e) => e.code === 'KeyP' && !e.metaKey && !e.ctrlKey && !e.altKey && !e.isComposing,

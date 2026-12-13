@@ -170,6 +170,46 @@ describe('발표 화면의 시작', () => {
 		expect(states.at(-1)).toEqual({ at: 2, total: 5, time: 0, elapsedMs: 0, connected: true });
 	});
 
+	it('remember 는 해시에 토큰과 지금 자리를 적지만, 첫 publish 전에는 발표자 보기에 상태를 보내지 않는다', async () => {
+		let at = 0;
+		const stage = fakeWindow();
+		const link = startStageLink(stage, { state: () => ({ at, total: 5, time: 0, elapsedMs: 0 }), onCommand: () => {} });
+		teardown.push(link.close);
+		at = 1;
+		link.remember();
+		expect(stage.location.hash).toBe(`#s=${link.token}&at=1`);
+
+		const presenter = fakeWindow(`#presenter&s=${link.token}`);
+		presenter.opener = stage;
+		const states: unknown[] = [];
+		const p = startPresenterLink(presenter, { onState: (s) => states.push(s) });
+		teardown.push(p.close);
+		at = 2;
+		link.remember();
+		expect(stage.location.hash).toBe(`#s=${link.token}&at=2`);
+		await vi.advanceTimersByTimeAsync(3500);
+		await settle();
+		expect(states).toEqual([]);
+
+		link.publish();
+		await vi.advanceTimersByTimeAsync(1500);
+		await settle();
+		expect(states.at(-1)).toEqual({ at: 2, total: 5, time: 0, elapsedMs: 0, connected: true });
+	});
+
+	it('openPresenter 는 첫 publish 전에도 해시에 토큰과 지금 자리를 적어, 다시 불러온 문서가 같은 세션과 자리로 선다', () => {
+		const win = fakeWindow();
+		const link = startStageLink(win, source(1));
+		teardown.push(link.close);
+		link.openPresenter();
+		expect(win.location.hash).toBe(`#s=${link.token}&at=1`);
+
+		const again = startStageLink(fakeWindow(win.location.hash), source(1));
+		teardown.push(again.close);
+		expect(again.token).toBe(link.token);
+		expect(again.initialAt).toBe(1);
+	});
+
 	it('발표자 보기가 아닌 해시로는 발표자 연결이 아무것도 하지 않는다', async () => {
 		const stage = fakeWindow();
 		const link = startStageLink(stage, source());

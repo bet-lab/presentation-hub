@@ -231,6 +231,10 @@ const stageNow = (page: Page): Promise<string> =>
 		return `at ${at} · video-time ${shown} · currentTime ${time} · 해시 at ${hashAt}`;
 	});
 
+/** 주소 해시의 세션 토큰 */
+const tokenOf = (page: Page): Promise<string> =>
+	page.evaluate(() => new URLSearchParams(location.hash.slice(1)).get('s') ?? '없음');
+
 for (const form of FORMS) {
 	let baked: BakedProbe | undefined;
 
@@ -534,6 +538,41 @@ for (const form of FORMS) {
 			expect(shown.map((m) => m.text)).toEqual(['0.0']);
 			await expect.poll(() => stageNow(page)).toBe('at 0 · video-time 0.0 · currentTime 0 · 해시 at 0');
 			await expectVideoColor(page, STOP_COLORS[0]);
+		});
+
+		formTest('첫 그리기 전에 연 발표자 창은 발표 화면을 다시 불러와도 같은 세션과 자리로 이어진다', async ({ page, context }) => {
+			const marks = await watchMarks(context);
+			await gateVideo(context);
+			await context.setOffline(true);
+			await page.goto(docUrl());
+			await expect(page.getByTestId('at')).toHaveText('0');
+			// 영상이 준비되기 전(loadeddata 를 붙잡은 채)에 자리를 옮기고 발표자 창을 연다
+			await page.keyboard.press('ArrowRight');
+			await expect(page.getByTestId('at')).toHaveText('1');
+			const [presenter] = await Promise.all([page.waitForEvent('popup'), page.keyboard.press('p')]);
+			await expect(presenter.getByTestId('link')).toHaveText('기다리는 중');
+			const token = await tokenOf(presenter);
+
+			const from = marks.length;
+			await page.reload();
+			await expect(page.getByTestId('at')).toHaveText('1');
+			expect(await tokenOf(page)).toBe(token);
+			await callGate(page, '__phReleaseLoad');
+			await expect(page.getByTestId('video-time')).toHaveText('1.0');
+			await expect(presenter.getByTestId('link')).toHaveText('연결됨', LINK_WAIT);
+			await expect(presenter.getByTestId('at')).toHaveText('1');
+			const restored = marksOf(marks, from, page, 'video-time').find((m) => m.text === '1.0');
+			if (restored === undefined) throw new Error('다시 불러온 발표 화면이 video-time 1.0 을 적지 않았다');
+			// 발표자 창이 받은 자리는 1 하나이고, 처음 받은 때는 장면이 1 초를 그린 뒤다
+			const received = marksOf(marks, 0, presenter, 'at').filter((m) => m.text !== '');
+			expect(received.map((m) => m.text)).toEqual(['1']);
+			expect(received[0]?.t ?? Number.NaN, `받은 때 ${received[0]?.t}, video-time 1.0 ${restored.t}`).toBeGreaterThanOrEqual(
+				restored.t
+			);
+			await presenter.keyboard.press('ArrowRight');
+			await expect(page.getByTestId('at')).toHaveText('2');
+			await expect(presenter.getByTestId('at')).toHaveText('2');
+			expect(await tokenOf(page)).toBe(token);
 		});
 
 		formTest('발표자 창을 다시 불러오면 다시 이어지고 at 이 같다', async ({ page, context }) => {
