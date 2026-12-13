@@ -1072,6 +1072,26 @@ describe('WebDriver.start()·quit() 의 정리', () => {
 		expect(r.error).toMatch(/late error.*떠 있는 자동화 Safari 를 확인하지 못했다\(ps 가 5000ms 기한을 넘겨 답했다\).*확실하지 않으면 그대로 둔다/);
 	});
 
+	it.each(['normal', 'failed-delete'] as const)('quit() 은 한 번만 돈다. 두 번째 부름은 세션 닫기를 다시 보내지 않고 같은 결과를 준다(second-quit, %s)', async (mode) => {
+		const f = fakeHost(mode);
+		const d = await WebDriver.start(f.host);
+		const outcome = (p: Promise<void>) =>
+			p.then(
+				() => 'resolved',
+				(e: unknown) => `rejected: ${message(e)}`
+			);
+		const first = d.quit();
+		const second = d.quit();
+		expect(second).toBe(first);
+		const once = await outcome(first);
+		const again = await outcome(d.quit());
+		expect(again).toBe(once);
+		if (mode === 'normal') expect(once).toBe('resolved');
+		else expect(once).toMatch(/^rejected: .*delete failed/);
+		expect(f.commands().filter((c) => c.startsWith('DELETE'))).toEqual(['DELETE /session/mock']);
+		expect(safariSignals(f)).toEqual([[MINE, 'SIGTERM']]);
+	});
+
 	it('잠금은 모든 신호 뒤에 놓는다', async () => {
 		const r = await run('normal');
 		expect(r.order).toEqual([`signal ${DRIVER_PID} SIGTERM`, `signal ${MINE} SIGTERM`, 'release']);

@@ -729,6 +729,7 @@ export class WebDriver {
 	readonly #session: string;
 	readonly #caps: Record<string, unknown>;
 	readonly #run: Run;
+	#quitting: Promise<void> | null = null;
 
 	private constructor(host: Host, base: string, session: string, caps: Record<string, unknown>, run: Run) {
 		this.#host = host;
@@ -861,8 +862,15 @@ export class WebDriver {
 		await this.#cmd('POST', '/refresh', {});
 	}
 
-	/** 세션을 닫고 이 실행이 가진 것을 내린다. 세션 닫기가 실패해도 정리는 끝까지 하고 실패를 모아 알린다 */
-	async quit(): Promise<void> {
+	/**
+	 * 세션을 닫고 이 실행이 가진 것을 내린다. 세션 닫기가 실패해도 정리는 끝까지 하고 실패를 모아 알린다.
+	 * 세션 닫기를 포함해 한 번만 돈다. 다시 부르면 처음 부름의 약속을 그대로 돌려준다
+	 */
+	quit(): Promise<void> {
+		return (this.#quitting ??= this.#quit());
+	}
+
+	async #quit(): Promise<void> {
 		try {
 			await this.#cmd('DELETE', '');
 		} catch (e) {
