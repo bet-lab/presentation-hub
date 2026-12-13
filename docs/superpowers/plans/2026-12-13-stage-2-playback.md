@@ -279,7 +279,7 @@ Expected: FAIL(모듈이 없다)
 
 - [ ] **Step 3: 짓는다**
 
-`deck.wire.ts` 가 Valibot으로 파일 꼴을 읽어 경우별 클래스(`Cut`·`Fade`·`Crossfade`·`Push`·`Zoom`·`Morph`·`Continue`·`UnknownTransition`, `StandaloneSegment`·`PartSegment`, `ManualBeat`·`AutoBeat`)와 값 클래스(`DeckId`, `SegmentId`, `SceneId`, `ThemeId`, `Progress`, `ProgressRange`, `Millis`, `Seed`)로 바꾼다. 판 옮기기는 `upgrade.decide.ts`, 검사는 `check.decide.ts` 다. 파일을 읽는 일과 덱 폴더 훑기(`decks/<id>/deck.json`, id 꼴이 아닌 폴더는 건너뜀)는 `read.server.ts` 다.
+`deck.wire.ts` 가 Valibot으로 파일 꼴을 읽어 경우별 클래스(`Cut`·`Fade`·`Crossfade`·`Push`·`Zoom`·`Morph`·`Continue`·`UnknownTransition`, `StandaloneSegment`·`PartSegment`, `ManualBeat`·`AutoBeat`)와 값 클래스(`DeckId`, `SegmentId`, `SceneId`, `ThemeId`, `Progress`, `ProgressRange`, `Millis`, `Seed`)로 바꾼다. 경우별 클래스는 `deck.model.ts`, 값 클래스는 `deck-id.values.ts` 와 그 곁의 `.values.ts` 에 둔다(클래스는 `.values.ts`·`.model.ts` 에만, `nominal-class` 규칙). 판 옮기기는 `upgrade.decide.ts`, 검사는 `check.decide.ts` 다. 파일을 읽는 일과 덱 폴더 훑기(`decks/<id>/deck.json`, id 꼴이 아닌 폴더는 건너뜀)는 `read.server.ts` 다.
 
 - [ ] **Step 4: Handbook 문구를 맞춘다**
 
@@ -537,7 +537,7 @@ git add -A && git commit -m "feat: 허브 UI 스택과 테마 뿌리를 들이�
 - Produces: 재생이 무대에 넘기는 한 장면의 꼴 `FrameJson = { move: number; stop: number; t: number; time: number; transition: { from: number; t: number } | null }`. 꼴은 `stage/ports.ts` 가 선언하고, 값은 작업 4b의 `playback` 이 낸다. `stop` 은 가는 정지 자리, `t` 는 그 자리까지의 이동이 시간으로 얼마나 왔는지(0–1, 도착하면 1)이고, `time` 은 장면에 줄 시각(초)이다. 진행도는 무대가 `MoveProgress` 포트로 얻는다. `transition` 은 구간이 바뀌는 이동에서 나가는 구간 번호와 전환의 `t`(이징 전)다.
 - Produces: 무대는 지금 구간과 그 앞뒤 구간을 띄우고 그 밖은 내린다. 장면의 `phase` 는 무대가 정한다. 들어오는 구간이 `entering`, 지금 구간이 `active`, 나가는 구간이 `leaving`, 미리 띄운 구간이 `idle` 이다.
 - Produces: `settle(move: number): Promise<Settled | SettleCancelled | SettleTimedOut>`. 그 이동 번호의 모든 장면 `ready`·`update` 약속, `document.fonts.ready`, 프레임 둘을 기다린다. 더 큰 이동 번호가 오면 `SettleCancelled`, 15초를 넘으면 `SettleTimedOut` 이다. 재생에 돌려줄 때는 `{ settled: number; result: 'ready' | 'cancelled' | 'timeout' }` 사건으로 바꾼다.
-- Produces: 판 비교는 `scene-version.decide.ts` 의 경우별 클래스(`SameVersion`·`OlderVersion`·`NewerVersion`)로 하고, 장면 모듈의 `migrate` 를 부르고 JSON을 오가는 일은 `migrate.client.ts` 가 한다. `migrateSegment(module: SceneModule, segment: SegmentPlanJson): { props: JsonValue; sceneVersion: number } | { error: string }`.
+- Produces: 판 비교는 경우별 클래스(`SameVersion`·`OlderVersion`·`NewerVersion`)로 한다. 클래스는 `segment.model.ts` 에 두고(`.decide.ts` 에는 클래스를 선언하지 않는다, `nominal-class` 규칙), 비교 함수만 `scene-version.decide.ts` 에 둔다. 장면 모듈의 `migrate` 를 부르고 JSON을 오가는 일은 `migrate.client.ts` 가 한다. `migrateSegment(module: SceneModule, segment: SegmentPlanJson): { props: JsonValue; sceneVersion: number } | { error: string }`.
 
 - [ ] **Step 1: 실패하는 시험을 쓴다**
 
@@ -644,7 +644,7 @@ Expected: FAIL
 
 - [ ] **Step 3: 짓는다**
 
-`step.decide.ts` 는 시계를 읽지 않는다. 지금 시각은 `tick` 사건으로만 들어온다. 클래스는 `AtStop`, `Moving`, `Transitioning`, `WaitingAuto` 처럼 경우마다 따로 두고, `step.wire.ts` 가 JSON과 오간다.
+`step.decide.ts` 는 시계를 읽지 않는다. 지금 시각은 `tick` 사건으로만 들어온다. 클래스는 `AtStop`, `Moving`, `Transitioning`, `WaitingAuto` 처럼 경우마다 따로 `state.model.ts` 에 두고, `step.wire.ts` 가 JSON과 오간다.
 
 - [ ] **Step 4: 통과하는지 본다**
 
@@ -1046,11 +1046,11 @@ git add -A && git commit -m "feat: 허브 틀과 읽기 전용 /decks/ 를 짓�
 - Modify: `tests/e2e/scene-watch.spec.ts`(작업 공간의 감시 반영 시간도 잰다), `docs/checks/watch-latency.md`
 
 **Interfaces:**
-- 세대 핸들의 자리: `createGenerations` 가 돌려주는 핸들(메서드와 `Response` 를 가진다)은 포트로 넘길 수 없으므로 `stage-build` 안에 둔다. `stage-build` 의 `index.server.ts` 가 `createGenerationPool(o: { settings; builderJs: string; onBuild }): GenerationPool` 을 내보낸다. `GenerationPool = { start(o: { name: string; contentRoot: string }): Promise<{ ok: true } | { ok: false; message: string }>; stop(o: { name: string }): Promise<void>; current(o: { name: string }): Promise<GenerationsJson>; events(o: { name: string }): Response; file(generation: string, path: string): Promise<Response>; closeStreams(): void; close(): Promise<void> }`. `start` 는 처음 열 때 의존성을 설치하고 세대를 만들며 감시를 건다. 이미 시작한 이름이면 바로 `ok` 다. `current` 는 1단계 `Generations.current()` 처럼 첫 빌드를 기다린 뒤 그 작업 공간의 세대를 준다. `events` 는 그 작업 공간의 빌드 알림을 1단계 `/events` 와 같은 꼴로 흘린다(작업 공간마다 `platform/notify.server.ts` 의 알림 하나). `stop` 은 그 작업 공간의 알림 스트림도 닫는다. `closeStreams` 는 모든 작업 공간의 알림 스트림을 닫고, `compose.ts` 의 `closeStreams` 가 라이브 알림과 함께 부른다(종료 신호에서 스트림부터 닫는 1단계 차례). `current`·`events` 는 시작하지 않은 이름이면 던진다. 아래 `requireWorkspace` 가 늘 먼저 연다. `file` 은 라이브와 모든 작업 공간이 만든 세대를 세대 id로 찾는다. 라이브는 1단계의 `createGenerations` 를 그대로 쓴다.
+- 세대 핸들의 자리: `createGenerations` 가 돌려주는 핸들(메서드와 `Response` 를 가진다)은 포트로 넘길 수 없으므로 `stage-build` 안에 둔다. `stage-build` 의 `index.server.ts` 가 `createGenerationPool(o: { settings; builderJs: string; onBuild }): GenerationPool` 을 내보낸다. `GenerationPool = { start(o: { name: string; contentRoot: string }): Promise<{ ok: true } | { ok: false; message: string }>; stop(o: { name: string }): Promise<void>; current(o: { name: string }): Promise<GenerationsJson>; events(o: { name: string }): Response; file(generation: string, path: string): Promise<Response>; closeStreams(): void; close(): Promise<void> }`. `start` 는 처음 열 때 의존성을 설치하고 세대를 만들며 감시를 건다. 이미 시작한 이름이면 바로 `ok` 다. `current` 는 1단계 `Generations.current()` 처럼 첫 빌드를 기다린 뒤 그 작업 공간의 세대를 준다. `events` 는 그 작업 공간의 빌드 알림을 1단계 `/events` 와 같은 꼴로 흘린다(작업 공간마다 `platform/notify.server.ts` 의 알림 하나). `stop` 은 그 작업 공간의 알림 스트림도 닫는다. `closeStreams` 는 모든 작업 공간의 알림 스트림을 닫고, `compose.ts` 의 `closeStreams` 가 라이브 알림과 함께 부른다(종료 신호에서 스트림부터 닫는 1단계 차례). `current` 는 시작하지 않은 이름이면 던진다. 아래 `requireWorkspace` 가 늘 먼저 연다. `events` 는 작업 공간을 열지 않는다. 시작하지 않았거나 감시 한도로 멈춘 이름이면 204를 돌려준다. 브라우저의 `EventSource` 는 끊기면 저절로 다시 붙는데, 204를 받으면 다시 붙지 않는다(HTML 표준의 SSE 재연결 규칙). 그래서 밀려난 작업 공간을 연 탭이 감시를 되살려 다른 작업 공간을 연달아 밀어내지 않는다. 그 탭은 화면을 다시 읽을 때 페이지의 load가 `requireWorkspace` 로 다시 연다. `file` 은 라이브와 모든 작업 공간이 만든 세대를 세대 id로 찾는다. 라이브는 1단계의 `createGenerations` 를 그대로 쓴다.
 - `workspaces` 의 포트(`ports.ts`, JSON만): `StartWorkspaceBuild = (o: { name: string; contentRoot: string }) => Promise<{ ok: true } | { ok: false; message: string }>`, `StopWorkspaceBuild = (o: { name: string }) => Promise<void>`. 배선이 `GenerationPool` 의 `start`·`stop` 을 넣는다.
 - Produces(`workspaces/index.server.ts`): `listWorkspaces(contentRoot: string): Promise<WorkspaceListJson>`, `WorkspaceListJson = { workspaces: { name: string; path: string; branch: string | null; openable: boolean }[] }`. `createWorkspaceGate(o: { contentRoot: string; limit: number }, ports: { start: StartWorkspaceBuild; stop: StopWorkspaceBuild }): WorkspaceGate`, `WorkspaceGate = { open(name: string): Promise<{ name: string; path: string } | null>; close(): Promise<void> }`. `open` 은 이름을 목록에서 찾아 경로로 풀고, 한도를 넘으면 가장 오래 열지 않은 것을 `evict.decide.ts` 가 골라 `stop` 한다. 감시 한도의 결정은 `workspaces` 가, 감시와 세대는 `stage-build` 가 갖는다.
 - `workspaces/index.server.ts` 는 `requireWorkspace(gate: WorkspaceGate, name: string): Promise<{ name: string; path: string }>` 도 내보낸다. `open` 이 `null` 이면 `@sveltejs/kit` 의 `error(404)` 를 던진다. 배선에는 분기가 없으므로 404 판단은 이 함수가 한다. `.server.ts` 는 바깥 패키지를 import할 수 있으므로 규칙을 고치지 않는다.
-- 배선: `/w/[name]/` 아래의 load와 `+server.ts` 는 저마다 먼저 `requireWorkspace(gate, name)` 을 부른다. 레이아웃의 load와 페이지의 load는 함께 돌고, `+server.ts` 는 레이아웃을 거치지 않기 때문이다. 그다음 `scenes/` 는 1단계 `/scenes/` 의 화면 함수에 `await pool.current({ name })` 을 넘기고, `events/+server.ts` 는 `pool.events({ name })` 을 돌려준다. `decks/[id]/present/+server.ts` 는 작업 6의 `present` 에 그 작업 공간의 경로와 `pool.current({ name })` 을, `decks/` 는 `listDecks({ contentRoot: <그 작업 공간의 경로>, scenes: sceneMetasOf(await pool.current({ name })) })` 를 부른다. 작업 공간 목록은 허브 틀 머리줄의 메뉴가 `listWorkspaces` 로 보인다.
+- 배선: `/w/[name]/` 아래의 load와 `+server.ts` 는 `events/+server.ts` 만 빼고 저마다 먼저 `requireWorkspace(gate, name)` 을 부른다. 레이아웃의 load와 페이지의 load는 함께 돌고, `+server.ts` 는 레이아웃을 거치지 않기 때문이다. `events/+server.ts` 는 작업 공간을 열지 않고 `pool.events` 만 부른다. 그다음 `scenes/` 는 1단계 `/scenes/` 의 화면 함수에 `await pool.current({ name })` 을 넘기고, `events/+server.ts` 는 `pool.events({ name })` 을 돌려준다. `decks/[id]/present/+server.ts` 는 작업 6의 `present` 에 그 작업 공간의 경로와 `pool.current({ name })` 을, `decks/` 는 `listDecks({ contentRoot: <그 작업 공간의 경로>, scenes: sceneMetasOf(await pool.current({ name })) })` 를 부른다. 작업 공간 목록은 허브 틀 머리줄의 메뉴가 `listWorkspaces` 로 보인다.
 - Produces: `/w/<이름>/…` 화면은 머리줄에 작업 공간 이름을 보인다. 라이브 화면에는 보이지 않는다.
 
 - [ ] **Step 1: 실패하는 시험을 쓴다**
@@ -1069,6 +1069,7 @@ test('머리줄의 작업 공간 메뉴에 워크트리가 나오고, 고르면 
 test('/w/<이름>/scenes/ 가 열리고 머리줄에 작업 공간 이름이 있다', …)
 test('워크트리의 장면을 고치면 그 화면이 따라오고 라이브의 화면은 그대로다', …)   // 작업 공간의 /scenes/ 는 /w/<이름>/events 를 구독한다
 test('작업 공간을 바꿔 열면 앞 작업 공간의 알림 구독이 닫힌다', …)
+test('작업 공간 다섯을 탭 다섯에 열어 두면 첫째의 감시가 멈추고, 그 탭의 알림 재연결이 204 를 받아 감시를 되살리지 않는다', …)   // HUB_WATCH_LIMIT 4
 test('/w/<이름>/decks/demo/present 가 그 작업 공간의 덱으로 열린다', …)
 test('작업 공간의 덱 목록에서 덱을 고르면 새 창이 그 워크트리의 덱을 연다', …)
 ```
