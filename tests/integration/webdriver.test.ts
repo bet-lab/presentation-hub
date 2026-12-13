@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import {
 	COMMAND_LIMIT_MS,
 	KILL_LIMIT_MS,
+	PS_LIMIT_MS,
 	QUIT_LIMIT_MS,
 	SESSION_LIMIT_MS,
 	WebDriver,
@@ -232,7 +233,11 @@ type Mode =
 	| 'late-same'
 	| 'late-gone'
 	| 'slow-reads'
-	| 'exit-during-stop';
+	| 'exit-during-stop'
+	| 'late-start'
+	| 'late-before'
+	| 'late-claim'
+	| 'late-report';
 
 /** 세션 요청에 꼴이 다른 성공 답을 주는 길과 그 답 */
 const INVALID_SESSION: Partial<Record<Mode, unknown>> = {
@@ -245,6 +250,8 @@ const INVALID_SESSION: Partial<Record<Mode, unknown>> = {
 const SLOW_PS_MS = 2_600;
 /** slow-reads 의 ps 한 번이 걸리는 시간(ms) */
 const STEADY_PS_MS = 1_300;
+/** 몇째 ps 읽기가 제 기한(PS_LIMIT_MS)을 넘겨 답하는지. 1 시작 전, 2 요청 바로 앞, 3 세션 뒤(또는 실패 뒤 알림) */
+const LATE_READ: Partial<Record<Mode, number>> = { 'late-start': 1, 'late-before': 2, 'late-claim': 3, 'late-report': 3 };
 
 const DRIVER_PID = 4000000;
 const MINE = 4100001;
@@ -296,6 +303,7 @@ function fakeHost(mode: Mode): Fake {
 	let mineKilled = false;
 	let mineTermed = false;
 	let exitingReads = 0;
+	let reads = 0;
 	const order: string[] = [];
 	const psLimits: number[] = [];
 	const exitLines: string[] = [];
@@ -379,7 +387,7 @@ function fakeHost(mode: Mode): Fake {
 				return Response.json({ value: INVALID_SESSION[mode] });
 			}
 			if (mode !== 'missed') list.push(automation(MINE, T2));
-			if (mode === 'failed-late')
+			if (mode === 'failed-late' || mode === 'late-report')
 				return Response.json({ value: { error: 'session not created', message: 'late error' } }, { status: 500 });
 			if (mode === 'foreign-during') list.push(automation(OTHER, T2), everyday(EVERYDAY, T2));
 			return Response.json({ value: { sessionId: 'mock', capabilities: { browserName: 'Safari' } } });
@@ -405,6 +413,8 @@ function fakeHost(mode: Mode): Fake {
 	const read = (limit?: number): ProcessInfo[] => {
 		if (inHook) hookReads++;
 		if (limit !== undefined) psLimits.push(limit);
+		// 부른 뒤 제 기한을 넘겨 답한다(호출자가 오래 멈췄거나 ps 가 늦었다)
+		if (!inHook && ++reads === LATE_READ[mode]) now += PS_LIMIT_MS + 100;
 		// 정리하는 도중에 프로세스가 끝난다(드라이버 정리는 이미 EPERM 으로 실패했다)
 		if (mode === 'exit-during-stop' && deleted && !exitedDuringStop) {
 			exitedDuringStop = true;
@@ -779,6 +789,36 @@ describe('WebDriver.start()·quit() 의 정리', () => {
 		expect(r.psLimits.at(-1)).toBe(KILL_LIMIT_MS);
 		expect(r.order.at(-1)).toBe('release');
 		expect(r.lockHeld()).toBe(false);
+	});
+
+	it('시작 전 읽기가 기한을 넘겨 답하면 쓰지 않고 드라이버를 띄우지 않는다(late-start)', async () => {
+		const r = await run('late-start');
+		expect(r.error).toMatch(/ps 가 5000ms 기한을 넘겨 답했다/);
+		expect(r.commands()).toEqual([]);
+		expect(r.signals).toEqual([]);
+		expect(r.lockHeld()).toBe(false);
+	});
+
+	it('요청 바로 앞의 읽기가 기한을 넘겨 답하면 세션을 요청하지 않는다(late-before)', async () => {
+		const r = await run('late-before');
+		expect(r.error).toMatch(/기한을 넘겨 답했다/);
+		expect(r.commands()).toEqual(['GET /status']);
+		expect(safariSignals(r)).toEqual([]);
+	});
+
+	it('세션 뒤의 읽기가 기한을 넘겨 답하면 소유를 정하지 않고 신호를 보내지 않는다(late-claim)', async () => {
+		const r = await run('late-claim');
+		expect(safariSignals(r)).toEqual([]);
+		expect(r.error).toMatch(/세션을 연 뒤 프로세스 목록을 읽지 못했다: ps 가 5000ms 기한을 넘겨 답했다/);
+		expect(r.error).toMatch(new RegExp(`4100001.*${NOT_SHOWN.source}`));
+		expect(r.error).not.toMatch(OWN);
+		expect(r.lockHeld()).toBe(false);
+	});
+
+	it('증명하지 못한 Safari 를 알리는 읽기도 기한을 넘긴 답은 쓰지 않는다(late-report)', async () => {
+		const r = await run('late-report');
+		expect(safariSignals(r)).toEqual([]);
+		expect(r.error).toMatch(/late error.*떠 있는 자동화 Safari 를 확인하지 못했다\(ps 가 5000ms 기한을 넘겨 답했다\).*확실하지 않으면 그대로 둔다/);
 	});
 
 	it('잠금은 모든 신호 뒤에 놓는다', async () => {

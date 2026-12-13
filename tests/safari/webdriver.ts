@@ -32,7 +32,7 @@ export const QUIT_LIMIT_MS = 5_000;
 /** SIGKILL 뒤 내려가기를 기다리는 시간 */
 export const KILL_LIMIT_MS = 2_000;
 /** ps 한 번을 기다리는 시간(정리 밖의 읽기와, 신호 앞의 첫 확인) */
-const PS_LIMIT_MS = 5_000;
+export const PS_LIMIT_MS = 5_000;
 const POLL_MS = 100;
 // WebDriver 명령 하나에 답을 기다리는 시간. 명령 하나가 기다리는 가장 긴 일은 navigate 의 페이지 불러오기로, 보통
 // 몇 초다. 시험이 기다리는 더 긴 것(연결을 기다리기, 색을 기다리기)은 짧은 명령을 되풀이하는 것이지 명령 하나가 아니다.
@@ -336,6 +336,17 @@ export const systemHost: Host = {
 	offExit: (fn) => void process.off('exit', fn)
 };
 
+/**
+ * ps 를 한 번 읽는다. 부른 때에 기한(지금 + limitMs)을 정하고, ps 가 그 기한을 넘겨 답하면 그 답을 쓰지 않고 던진다.
+ * ps 를 띄우는 데 걸린 시간과 호출자가 멈춰 있던 시간도 기한에 든다. 프로세스 목록은 언제나 이것으로 읽는다.
+ */
+export async function readWithin(host: Host, limitMs: number = PS_LIMIT_MS): Promise<ProcessInfo[]> {
+	const deadline = host.now() + limitMs;
+	const list = await host.processes(limitMs);
+	if (host.now() > deadline) throw new Error(`ps 가 ${limitMs}ms 기한을 넘겨 답했다`);
+	return list;
+}
+
 // ---------- 소유와 정리 ----------
 
 /** 이 실행이 띄운 자동화 Safari 를 아는 정도 */
@@ -381,14 +392,12 @@ function unconfirmed(safari: ProcessInfo, sent: NodeJS.Signals | null, why: stri
 async function lookOnce(host: Host, safari: ProcessInfo, deadline: number, sent: NodeJS.Signals | null): Promise<Look | null> {
 	const left = deadline - host.now();
 	if (left <= 0) return null;
-	let list: ProcessInfo[] | Error;
+	let list: ProcessInfo[];
 	try {
-		list = await host.processes(left);
+		list = await readWithin(host, left);
 	} catch (error) {
-		list = asError(error);
+		return unconfirmed(safari, sent, `다시 확인하지 못했다: ${describe(error)}`);
 	}
-	if (host.now() > deadline) return unconfirmed(safari, sent, 'ps 가 기한을 넘겨 답했다');
-	if (list instanceof Error) return unconfirmed(safari, sent, `다시 확인하지 못했다: ${list.message}`);
 	const state = presence(list, safari);
 	return state === 'unknown' ? unconfirmed(safari, sent, '같은 시작 시각의 그 pid 에 자동화 표시가 보이지 않는다') : state;
 }
@@ -541,7 +550,7 @@ class Run {
 		// 드라이버를 띄우기 전에 멈췄으면 이 실행과 이어진 Safari 는 없다
 		if (this.#driver === null) return;
 		const reason = own.state === 'unconfirmed' ? own.reason : null;
-		const report = unprovenReport(reason, await this.#host.processes().catch(asError));
+		const report = unprovenReport(reason, await readWithin(this.#host).catch(asError));
 		if (report !== null) throw new Error(report);
 	}
 
@@ -623,7 +632,7 @@ export class WebDriver {
 		await host.lock.acquire();
 		const run = new Run(host);
 		try {
-			const reason = refuseToStart(await host.processes());
+			const reason = refuseToStart(await readWithin(host));
 			if (reason !== null) throw new Error(reason);
 
 			const port = await host.freePort();
@@ -634,7 +643,7 @@ export class WebDriver {
 			await waitReady(host, base, driver);
 
 			// 요청 바로 앞의 목록. 그 사이 다른 Safari 나 드라이버가 떴으면 요청하지 않는다
-			const before = await host.processes();
+			const before = await readWithin(host);
 			const late = refuseToStart(before.filter((p) => p.pid !== driver.pid));
 			if (late !== null) throw new Error(`세션을 요청하기 직전에 멈췄다: ${late}`);
 			run.requesting();
@@ -655,7 +664,7 @@ export class WebDriver {
 				throw new Error(`Safari 자동화 세션을 열지 못했다: 세션 답의 꼴이 다르다: ${JSON.stringify(value)}`);
 			}
 			// 성공 바로 뒤의 목록
-			run.sessionOpened(before, await host.processes().catch(asError));
+			run.sessionOpened(before, await readWithin(host).catch(asError));
 			return new WebDriver(host, base, session.id, session.caps, run);
 		} catch (e) {
 			let stopError: unknown = null;
