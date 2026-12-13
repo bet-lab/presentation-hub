@@ -11,7 +11,7 @@
 
 ### 시작하기 전에 멈춘 경우
 
-- **"쓰던 Safari 가 떠 있다"**: 시험은 그 Safari 를 건드리지 않는다. 직접 끄고(Safari > Safari 종료) 다시 돌린다.
+- **"쓰던 Safari 이거나 명령줄이 잘려 보이는 자동화 Safari 일 수 있는 Safari 가 떠 있다"**: 시험은 그 Safari 를 건드리지 않는다. 쓰던 Safari 이면 직접 끄고(Safari > Safari 종료) 다시 돌린다. 아니면 `ps -p <pid> -o lstart=,args=` 로 `--automation` 이 붙은 자동화 Safari 인지 보고, 아래 「이 실행 전부터」 처럼 다른 쓰임이 있는지 확인한다. 확실하지 않으면 그대로 둔다.
 - **"이 실행 전부터 자동화 Safari 나 safaridriver 가 떠 있다"**: 다른 Safari 시험이나 다른 프로그램이 쓰고 있을 수 있다. `lsof -nP -iTCP:47331 -sTCP:LISTEN` 에 무엇이 보이면 다른 Safari 시험이 돌고 있다. `ps -axww -o pid,lstart,args` 로 그 프로세스가 언제 떴고 무엇과 함께 도는지 본다. 그것이 끝나기를 기다렸다가 다시 돌린다. 아무것도 쓰지 않는다고 확실할 때만 끈다.
 - **"명령줄을 읽을 수 없는 … 프로세스가 있다"**: 끝나는 중인 프로세스가 잠깐 그렇게 보인다. 잠시 기다렸다가 다시 돌린다. 남아 있으면 `ps -p <pid> -o lstart=,args=` 로 확인한다.
 - **"잠금 포트 127.0.0.1:47331 를 … 쓰고 있다"**: 다른 Safari 시험 또는 다른 프로그램이 그 포트에서 듣고 있다. `lsof -nP -iTCP:47331 -sTCP:LISTEN` 으로 무엇인지 확인하고, 기다렸다가 다시 돌린다. 다른 실행의 Safari 나 safaridriver 는 끄지 않는다.

@@ -109,6 +109,12 @@ describe('프로세스 읽기', () => {
 		expect(refuseToStart([proc(5200, '/System/Library/PrivateFrameworks/Safari.framework/SafariLaunchAgent')])).toBeNull();
 	});
 
+	it('표시가 온전하지 않은 Safari 는 쓰던 Safari 이거나 잘려 보이는 자동화 Safari 일 수 있다고 알리고 건드리지 않는다', () => {
+		const reason = refuseToStart([proc(5100, `${SAFARI} --automat`)]);
+		expect(reason).toMatch(/쓰던 Safari 이거나 명령줄이 잘려 보이는 자동화 Safari.*5100.*건드리지 않는다/);
+		expect(reason).toMatch(/쓰던 Safari 이면 직접 끄고\(Safari > Safari 종료\).*아니면 docs\/checks\/safari-manual\.md/);
+	});
+
 	it('자동화 표시는 따로 선 --automation 낱말뿐이다', () => {
 		// 잘린 표시나 다른 낱말에 붙은 표시는 자동화 Safari 가 아니다(쓰던 Safari 로 본다)
 		expect(refuseToStart([proc(5100, `${SAFARI} --automat`)])).toMatch(/쓰던 Safari.*5100/);
@@ -133,6 +139,20 @@ describe('프로세스 읽기', () => {
 	it('명령줄을 읽을 수 없는 Safari 같은 줄이 있으면 잠시 기다렸다가 다시 돌리라고 멈춘다', () => {
 		for (const args of ['(Safari)', 'Safari', 'Safari -x', '(safaridriver)'])
 			expect(refuseToStart([proc(5300, args)]), args).toMatch(/명령줄을 읽을 수 없는.*5300.*잠시 기다렸다가.*ps -p/);
+	});
+
+	it('괄호 없는 safaridriver 는 보통 드라이버 줄이고, 비어 있는 pid 목록은 말에 넣지 않는다', () => {
+		const before = [proc(6000, 'safaridriver --port 4444')];
+		for (const args of ['Safari', '(Safari)', 'safaridriver', '(safaridriver)', 'safaridriver --port 4446', `${SAFARI} --automat`, AUTOMATION_ARGS]) {
+			const row = proc(4100001, args);
+			const refused = refuseToStart([row]);
+			const claim = claimAutomationSafari(before, [...before, row], 6000);
+			expect(`${refused ?? ''} ${claim.unclear ?? ''}`, args).not.toMatch(/\(pid \)/);
+		}
+		expect(refuseToStart([proc(4100001, 'safaridriver')])).toMatch(/이 실행 전부터 safaridriver\(pid 4100001\)/);
+		expect(refuseToStart([proc(4100001, 'safaridriver')])).not.toMatch(/명령줄을 읽을 수 없는/);
+		// 새로 뜬 다른 드라이버만 있고 Safari 후보가 없으면 가질 것도 알 수 없는 것도 없다
+		expect(claimAutomationSafari(before, [...before, proc(4100001, 'safaridriver')], 6000)).toEqual({ owned: null, unclear: null });
 	});
 
 	it('끝나는 다른 프로그램의 괄호 줄은 Safari 같은 줄이 아니다(실제 Safari 실행에서 본 꼴)', () => {
@@ -163,6 +183,14 @@ describe('프로세스 읽기', () => {
 		const unreadable = claimAutomationSafari([], [automation(5100), proc(5300, '(Safari)')], 6000);
 		expect(unreadable.owned).toBeNull();
 		expect(unreadable.unclear).toMatch(/명령줄을 읽을 수 없는.*5300/);
+		// 표시가 잘렸거나 없는 새 Safari 도 후보다. 후보가 하나여도 자동화 Safari 가 아니면 갖지 않는다
+		const short = claimAutomationSafari([], [proc(5100, `${SAFARI} --automat`), automation(5200)], 6000);
+		expect(short.owned).toBeNull();
+		expect(short.unclear).toMatch(/후보\(pid 5100, 5200\).*--automation 이 온전히 보이지 않는 줄\(pid 5100\)/);
+		expect(claimAutomationSafari([], [proc(5100, `${SAFARI} --automat`)], 6000).owned).toBeNull();
+		expect(claimAutomationSafari([], [everyday(5100), automation(5200)], 6000).owned).toBeNull();
+		// 다른 드라이버가 돌면 후보가 하나여도 그 pid 를 함께 알린다
+		expect(claimAutomationSafari([], [automation(5100), driverProc(6100)], 6000).unclear).toMatch(/후보\(pid 5100\).*safaridriver\(pid 6100\)/);
 		// 요청 전부터 있던 읽을 수 없는 줄은 상관없다
 		const old = proc(5300, '(Safari)');
 		expect(claimAutomationSafari([old], [old, automation(5100)], 6000).owned?.pid).toBe(5100);
@@ -240,7 +268,8 @@ type Mode =
 	| 'late-report'
 	| 'during-sleep'
 	| 'resume-much-later'
-	| 'split-at-5000';
+	| 'split-at-5000'
+	| 'short-claim-realistic-time';
 
 /** 세션 요청에 꼴이 다른 성공 답을 주는 길과 그 답 */
 const INVALID_SESSION: Partial<Record<Mode, unknown>> = {
@@ -397,6 +426,11 @@ function fakeHost(mode: Mode): Fake {
 			if (mode === 'failed-late' || mode === 'late-report')
 				return Response.json({ value: { error: 'session not created', message: 'late error' } }, { status: 500 });
 			if (mode === 'foreign-during') list.push(automation(OTHER, T2), everyday(EVERYDAY, T2));
+			// 다른 실행의 자동화 Safari 가 먼저 떴고 그쪽 드라이버는 이미 끝났다. 이 세션의 Safari 는 표시가 잘려 보인다
+			if (mode === 'short-claim-realistic-time') {
+				replace(MINE, proc(MINE, `${SAFARI} --automat`, T2));
+				list.push(automation(OTHER, T1));
+			}
 			return Response.json({ value: { sessionId: 'mock', capabilities: { browserName: 'Safari' } } });
 		}
 		if (method === 'GET' && path === '/session/mock/window') {
@@ -408,6 +442,8 @@ function fakeHost(mode: Mode): Fake {
 		if (method === 'DELETE' && path === '/session/') throw new Error('빈 세션 id 로 DELETE 했다');
 		if (method === 'DELETE' && path === '/session/mock') {
 			deleted = true;
+			// 15 초 뒤 정리 때는 두 Safari 모두 온전한 자동화 표시로 보인다
+			if (mode === 'short-claim-realistic-time') replace(MINE, automation(MINE, T2));
 			// 내 Safari 가 내려가고 그 pid 를 다른 시작 시각의 다른 프로그램이 받았다
 			if (mode === 'replaced') replace(MINE, proc(MINE, '/usr/bin/other', T3));
 			if (mode === 'failed-delete')
@@ -676,6 +712,14 @@ describe('WebDriver.start()·quit() 의 정리', () => {
 		expect(signalled(r)).toEqual([DRIVER_PID]);
 		expect(r.error).toMatch(new RegExp(`4100001, 4200002.*${NOT_SHOWN.source}`));
 		expect(r.processes().map((p) => p.pid)).toEqual([MINE, OTHER, EVERYDAY]);
+	});
+
+	it('세션 사이 표시가 잘린 새 Safari 와 다른 자동화 Safari 가 함께 보이면 어느 것도 갖지 않는다(short-claim-realistic-time)', async () => {
+		const r = await run('short-claim-realistic-time');
+		expect(safariSignals(r)).toEqual([]);
+		expect(r.error).toMatch(/후보\(pid 4100001, 4200002\).*--automation 이 온전히 보이지 않는 줄\(pid 4100001\)/);
+		expect(r.error).toMatch(new RegExp(`4100001, 4200002.*${NOT_SHOWN.source}`));
+		expect(r.error).not.toMatch(OWN);
 	});
 
 	it('세션을 연 뒤의 목록에서 새 자동화 Safari 를 찾지 못하면 성공으로 끝내지 않고 남은 pid 를 알린다', async () => {
