@@ -118,9 +118,12 @@ export function startStageLink(win: LinkWindow, o: StageSource): StageHandle {
 		}
 	};
 
+	// 다시 불러온 문서가 복원할 수 있는 자리만 적는다. 덱 밖의 자리(at ≥ total)면 앞에 적은 해시를 그대로 둔다
 	const remember = (): void => {
-		const at = StopIndex.parse(o.state().at);
-		if (at instanceof InvalidNumber) return;
+		const s = o.state();
+		const at = StopIndex.parse(s.at);
+		const total = StopIndex.parse(s.total);
+		if (at instanceof InvalidNumber || total instanceof InvalidNumber || !at.isWithin(total)) return;
 		writeHash(at);
 	};
 
@@ -128,7 +131,7 @@ export function startStageLink(win: LinkWindow, o: StageSource): StageHandle {
 		published = true;
 		const m = capture();
 		if (m === null) return;
-		writeHash(m.state.at);
+		if (m.state.at.isWithin(m.state.total)) writeHash(m.state.at);
 		end?.send(m);
 	};
 

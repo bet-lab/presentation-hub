@@ -210,6 +210,27 @@ describe('발표 화면의 시작', () => {
 		expect(again.initialAt).toBe(1);
 	});
 
+	it('덱 밖의 자리(at ≥ total)는 해시에 적지 않고, 앞에 적은 자리를 그대로 둔다(remember, openPresenter, publish)', () => {
+		let at = 1;
+		const win = fakeWindow();
+		const link = startStageLink(win, { state: () => ({ at, total: 3, time: 0, elapsedMs: 0 }), onCommand: () => {} });
+		teardown.push(link.close);
+		link.remember();
+		const kept = `#s=${link.token}&at=1`;
+		expect(win.location.hash).toBe(kept);
+		at = 3;
+		link.remember();
+		expect(win.location.hash).toBe(kept);
+		link.openPresenter();
+		expect(win.location.hash).toBe(kept);
+		link.publish();
+		expect(win.location.hash).toBe(kept);
+		// 덱 안으로 돌아오면 다시 적는다
+		at = 2;
+		link.remember();
+		expect(win.location.hash).toBe(`#s=${link.token}&at=2`);
+	});
+
 	it('발표자 보기가 아닌 해시로는 발표자 연결이 아무것도 하지 않는다', async () => {
 		const stage = fakeWindow();
 		const link = startStageLink(stage, source());
