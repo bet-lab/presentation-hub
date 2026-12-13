@@ -623,6 +623,9 @@ const NOT_SHOWN = /이 실행의 것으로 확인되지 않아 신호를 보내�
 const OWN = /이 실행이 띄운 자동화 Safari/;
 /** 증명했는데 신원을 다시 확인하지 못했을 때의 말. 시작 시각과 표시를 보고, 아니면 두라고 한다 */
 const RECHECK = /ps -p 4100001 -o lstart=,args=.*시작 시각이 Sun Dec 13 11:05:00 2026.*--automation.*아니면 그대로 둔다/;
+/** 남은 드라이버를 끄기 전에 볼 것. 요청 바로 앞의 목록에서 읽은 시작 시각과 포트로 이 실행의 드라이버인지 본다 */
+const DRIVER_HINT =
+	/ps -p 4000000 -o lstart=,args= 로 safaridriver --port 4444 이고 시작 시각이 Sun Dec 13 11:00:00 2026 인지 본 뒤에만 kill 4000000 로 끈다\. 확실하지 않으면 그대로 둔다/;
 
 describe('WebDriver.start()·quit() 의 정리', () => {
 	it('보통은 세션을 닫고 이 실행의 드라이버와 자동화 Safari 만 내린다. 쓰던 Safari 는 건드리지 않는다', async () => {
@@ -813,6 +816,7 @@ describe('WebDriver.start()·quit() 의 정리', () => {
 			[MINE, 'SIGTERM']
 		]);
 		expect(r.error).toMatch(/safaridriver\(pid 4000000\).*내려가지 않았다/);
+		expect(r.error).toMatch(DRIVER_HINT);
 		expect(r.hooks.size).toBe(0);
 		expect(r.lockHeld()).toBe(false);
 	});
@@ -867,6 +871,7 @@ describe('WebDriver.start()·quit() 의 정리', () => {
 	it('드라이버에 신호를 보내지 못하면(EPERM) 내려간 것으로 보지 않고, Safari 정리를 끝까지 한 뒤 함께 알린다', async () => {
 		const r = await run('driver-eperm');
 		expect(r.error).toMatch(/safaridriver\(pid 4000000\).*EPERM/);
+		expect(r.error).toMatch(DRIVER_HINT);
 		expect(safariSignals(r)).toEqual([[MINE, 'SIGTERM']]);
 		expect(r.order.at(-1)).toBe('release');
 		expect(r.lockHeld()).toBe(false);
@@ -1001,6 +1006,7 @@ describe('프로세스가 끝날 때의 훅', () => {
 			expect(f.hookReads(), mode).toBe(0);
 			expect(f.lockHeld(), mode).toBe(false);
 			expect(f.exitLines.join('\n'), mode).toMatch(/safaridriver\(pid 4000000\) 에 SIGTERM 을 보냈지만 내려갔는지 확인하지 못했다/);
+			expect(f.exitLines.join('\n'), mode).toMatch(DRIVER_HINT);
 		}
 	});
 
@@ -1029,6 +1035,10 @@ describe('프로세스가 끝날 때의 훅', () => {
 		expect(r.hookSignals).toEqual([[DRIVER_PID, 'SIGTERM']]);
 		expect(r.hookReads()).toBe(0);
 		expect(r.exitLines.join('\n')).not.toMatch(/자동화 Safari/);
+		// 요청 바로 앞의 목록을 읽기 전이라 드라이버의 시작 시각을 모른다. 그렇다고 말하고 포트로 보게 한다
+		expect(r.exitLines.join('\n')).toMatch(
+			/시작 시각을 읽지 못했다\. ps -p 4000000 -o lstart=,args= 로 safaridriver --port 4444 인지 본 뒤에만 kill 4000000 로 끈다\. 확실하지 않으면 그대로 둔다/
+		);
 	});
 
 	it('드라이버가 오류를 내고 스스로 끝난 뒤 세션 전에 끝나도 그 오류를 알린다(fault-gone-exit)', async () => {

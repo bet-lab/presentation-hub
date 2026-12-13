@@ -474,17 +474,38 @@ async function waitUntil(host: Host, cond: () => boolean, ms: number): Promise<b
 	}
 }
 
-const driverHint = (pid: string): string => `ps -p ${pid} 로 보고 남아 있으면 kill ${pid} 로 끈다`;
+/** 이 실행이 띄운 드라이버. startedAt 은 요청 바로 앞의 목록에서 읽은 시작 시각이고, 읽기 전이면 null 이다 */
+type DriverInfo = { pid: string; port: number; startedAt: string | null };
+
+/**
+ * 남은 드라이버를 끄기 전에 볼 것. pid 만으로는 그 사이 다른 프로그램이 받았을 수 있어, 명령(포트)과 시작 시각으로
+ * 이 실행의 드라이버인지 본 뒤에만 끄게 한다. 시작 시각을 읽지 못했으면 그렇다고 말하고 포트로 본다.
+ */
+function driverHint(d: DriverInfo): string {
+	const look = `ps -p ${d.pid} -o lstart=,args= 로 safaridriver --port ${d.port}`;
+	const then = `인지 본 뒤에만 kill ${d.pid} 로 끈다. 확실하지 않으면 그대로 둔다`;
+	return d.startedAt === null
+		? `이 실행은 그 드라이버의 시작 시각을 읽지 못했다. ${look} ${then}`
+		: `${look} 이고 시작 시각이 ${d.startedAt} ${then}`;
+}
+
+/** 드라이버에 신호를 보낸다. 보내지 못하면 끄기 전에 볼 것을 붙여 던진다 */
+function killDriver(driver: DriverProcess, info: DriverInfo, sig: NodeJS.Signals): void {
+	try {
+		driver.kill(sig);
+	} catch (error) {
+		throw new Error(`${describe(error)}. ${driverHint(info)}`, { cause: error });
+	}
+}
 
 /** 이 실행이 띄운 드라이버를 내린다. 신호를 보내지 못하거나 SIGKILL 뒤에도 남으면 던진다. 뜬 뒤 낸 오류는 Run 이 따로 모은다 */
-async function stopDriver(host: Host, driver: DriverProcess): Promise<void> {
-	const pid = String(driver.pid);
+async function stopDriver(host: Host, driver: DriverProcess, info: DriverInfo): Promise<void> {
 	if (!driver.exited()) {
-		driver.kill('SIGTERM');
+		killDriver(driver, info, 'SIGTERM');
 		if (!(await waitUntil(host, () => driver.exited(), QUIT_LIMIT_MS))) {
-			driver.kill('SIGKILL');
+			killDriver(driver, info, 'SIGKILL');
 			if (!(await waitUntil(host, () => driver.exited(), KILL_LIMIT_MS)))
-				throw new Error(`safaridriver(pid ${pid}) 가 SIGKILL 뒤에도 내려가지 않았다. ${driverHint(pid)}`);
+				throw new Error(`safaridriver(pid ${info.pid}) 가 SIGKILL 뒤에도 내려가지 않았다. ${driverHint(info)}`);
 		}
 	}
 }
@@ -510,6 +531,7 @@ function unprovenReport(reason: string | null, list: readonly ProcessInfo[] | Er
 class Run {
 	readonly #host: Host;
 	#driver: DriverProcess | null = null;
+	#driverInfo: DriverInfo | null = null;
 	#own: Ownership = { state: 'not-requested' };
 	#stopped: Promise<void> | null = null;
 	/**
@@ -524,9 +546,17 @@ class Run {
 	}
 
 	/** 드라이버를 띄운 뒤에 부른다. 그 전에 프로세스가 끝나면 잠금은 운영체제가 놓는다(잠금 포트는 프로세스와 함께 닫힌다) */
-	attach(driver: DriverProcess): void {
+	attach(driver: DriverProcess, port: number): void {
 		this.#driver = driver;
+		this.#driverInfo = { pid: String(driver.pid), port, startedAt: null };
 		this.#host.onExit(this.#onExit);
+	}
+
+	/** 이 실행의 드라이버가 처음 보인 목록(요청 바로 앞)에서 그 시작 시각을 적는다 */
+	driverSeen(list: readonly ProcessInfo[]): void {
+		const info = this.#driverInfo;
+		const row = list.find((p) => String(p.pid) === info?.pid);
+		if (info !== null && info.startedAt === null && row !== undefined) info.startedAt = row.startedAt;
 	}
 
 	requesting(): void {
@@ -574,7 +604,8 @@ class Run {
 		const host = this.#host;
 		const errors = this.#errors;
 		const driver = this.#driver;
-		if (driver !== null) await stopDriver(host, driver).catch((e: unknown) => errors.push(e));
+		const info = this.#driverInfo;
+		if (driver !== null && info !== null) await stopDriver(host, driver, info).catch((e: unknown) => errors.push(e));
 		await this.#stopSafari().catch((e: unknown) => errors.push(e));
 		// 드라이버 오류는 앞의 정리가 어디서 실패했든 모두 넣는다. 넣은 뒤 같은 동기 흐름에서 훅을 떼어 두 번 알리지 않는다
 		const faults = this.#driverFaults();
@@ -608,14 +639,14 @@ class Run {
 		const faults = this.#driverFaults();
 		if (faults !== null) lines.push(faults.message);
 		const driver = this.#driver;
-		if (driver !== null && !driver.exited()) {
-			const pid = String(driver.pid);
+		const info = this.#driverInfo;
+		if (driver !== null && info !== null && !driver.exited()) {
 			try {
-				driver.kill('SIGTERM');
+				killDriver(driver, info, 'SIGTERM');
 				if (!driver.exited())
-					lines.push(`safaridriver(pid ${pid}) 에 SIGTERM 을 보냈지만 내려갔는지 확인하지 못했다. ${driverHint(pid)}`);
+					lines.push(`safaridriver(pid ${info.pid}) 에 SIGTERM 을 보냈지만 내려갔는지 확인하지 못했다. ${driverHint(info)}`);
 			} catch (error) {
-				lines.push(`${describe(error)}. ${driverHint(pid)}`);
+				lines.push(describe(error));
 			}
 		}
 		const own = this.#own;
@@ -684,13 +715,14 @@ export class WebDriver {
 
 			const port = await host.freePort();
 			const driver = host.spawnDriver(port);
-			run.attach(driver);
+			run.attach(driver, port);
 			await driver.spawned();
 			const base = `http://127.0.0.1:${port}`;
 			await waitReady(host, base, driver);
 
 			// 요청 바로 앞의 목록. 그 사이 다른 Safari 나 드라이버가 떴으면 요청하지 않는다
 			const before = await readWithin(host);
+			run.driverSeen(before);
 			const late = refuseToStart(before.filter((p) => p.pid !== driver.pid));
 			if (late !== null) throw new Error(`세션을 요청하기 직전에 멈췄다: ${late}`);
 			run.requesting();
