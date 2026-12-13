@@ -399,6 +399,9 @@ const notShown = (list: readonly ProcessInfo[]): string =>
 /** 명령줄을 읽을 수 없어 무엇인지 가리지 못한 Safari 같은 줄을 알리는 말 */
 const notReadable = (list: readonly ProcessInfo[]): string =>
 	`Safari 나 safaridriver 로 보이는 프로세스(pid ${pidsOf(list)}) 는 명령줄을 읽을 수 없어 확인하지 못했고, 신호를 보내지 않았다. ${checkHow(list)} 로 다시 보고 ${MANUAL}대로 확인한다. 확실하지 않으면 그대로 둔다`;
+/** 앱 경로는 보이지만 따로 선 --automation 이 없는 Safari 를 알리는 말. 쓰던 Safari 일 수도, 잘려 보이는 자동화 Safari 일 수도 있다 */
+const notMarked = (list: readonly ProcessInfo[]): string =>
+	`Safari(pid ${pidsOf(list)}) 는 쓰던 Safari 이거나 명령줄이 잘려 보이는 자동화 Safari 일 수 있어 신호를 보내지 않았다. ${checkHow(list)} 로 다시 보고 ${MANUAL}대로 확인한다. 확실하지 않으면 그대로 둔다`;
 const cannotList = (error: unknown): string =>
 	`떠 있는 자동화 Safari 를 확인하지 못했다(${describe(error)}). 신호를 보내지 않았다. ${MANUAL}대로 자동화 Safari 를 찾아 확인하고, 확실하지 않으면 그대로 둔다`;
 /** 증명한 Safari 에만 쓰는 말 */
@@ -535,18 +538,22 @@ async function stopDriver(host: Host, driver: DriverProcess, info: DriverInfo): 
 }
 
 /**
- * 증명하지 못했을 때 알릴 말. 지금 떠 있는 자동화 Safari 와, 명령줄을 읽을 수 없는 Safari 같은 줄을 이 실행의 것이라고
- * 하지 않고 pid 와 확인하는 법과 함께 알린다. 둘 다 없을 때만 "없다" 고 한다. 알릴 것이 없으면 null
+ * 증명하지 못했을 때 알릴 말. 지금 떠 있는 자동화 Safari, 명령줄을 읽을 수 없는 Safari 같은 줄, 앱 경로는 보이지만
+ * 따로 선 --automation 이 없는 Safari 를 이 실행의 것이라고 하지 않고 pid 와 확인하는 법과 함께 알린다. 셋 다 없을 때만
+ * "없다" 고 한다. 알릴 것이 없으면 null
  */
 function unprovenReport(reason: string | null, list: readonly ProcessInfo[] | Error): string | null {
 	if (list instanceof Error) return [reason, cannotList(list)].filter((p) => p !== null).join('. ');
 	const leftover = list.filter(isAutomationSafari);
 	const unreadable = list.filter(isUnreadable);
-	if (leftover.length === 0 && unreadable.length === 0) return reason === null ? null : `${reason}. 떠 있는 자동화 Safari 는 없다`;
+	const unmarked = list.filter((p) => isSafari(p) && !isAutomationSafari(p));
+	if (leftover.length === 0 && unreadable.length === 0 && unmarked.length === 0)
+		return reason === null ? null : `${reason}. 떠 있는 자동화 Safari 는 없다`;
 	const parts = [
 		...(reason === null ? [] : [reason]),
 		...(leftover.length > 0 ? [notShown(leftover)] : []),
-		...(unreadable.length > 0 ? [notReadable(unreadable)] : [])
+		...(unreadable.length > 0 ? [notReadable(unreadable)] : []),
+		...(unmarked.length > 0 ? [notMarked(unmarked)] : [])
 	];
 	return parts.join('. ');
 }

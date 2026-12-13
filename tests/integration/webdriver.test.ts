@@ -310,7 +310,10 @@ type Mode =
 	| 'delete-exit-during-stop'
 	| 'driver-eperm-fault'
 	| 'driver-exited-at-claim'
-	| 'reused-driver';
+	| 'reused-driver'
+	| 'short-valid'
+	| 'short-invalid'
+	| 'mixed-short';
 
 /** 세션 요청에 꼴이 다른 성공 답을 주는 길과 그 답 */
 const INVALID_SESSION: Partial<Record<Mode, unknown>> = {
@@ -473,6 +476,13 @@ function fakeHost(mode: Mode): Fake {
 				return Response.json({ value: INVALID_SESSION[mode] });
 			}
 			// 세션 사이 뜬 Safari 가 명령줄을 읽을 수 없는 줄로 보이고, 정리 때도 그대로다
+			// 세션 사이 뜬 Safari 가 앱 경로는 보이지만 표시가 잘려(--automat) 보이고, 끝까지 그대로다. mixed-short 는 온전한
+			// 자동화 Safari 도 하나 함께 떴다
+			if (mode === 'short-valid' || mode === 'short-invalid' || mode === 'mixed-short') {
+				list.push(proc(MINE, `${SAFARI} --automat`, T2));
+				if (mode === 'mixed-short') list.push(automation(OTHER, T2));
+				return Response.json({ value: mode === 'short-invalid' ? null : { sessionId: 'mock', capabilities: {} } });
+			}
 			if (mode === 'unclear-then-unreadable' || mode === 'invalid-then-unreadable') {
 				list.push(proc(MINE, '(Safari)', T2));
 				return Response.json({ value: mode === 'invalid-then-unreadable' ? null : { sessionId: 'mock', capabilities: {} } });
@@ -796,6 +806,21 @@ describe('WebDriver.start()·quit() 의 정리', () => {
 		expect(r.error).toMatch(new RegExp(`4100001, 4200002.*${NOT_SHOWN.source}`));
 		expect(r.error).not.toMatch(OWN);
 	});
+
+	it.each(['short-valid', 'short-invalid', 'mixed-short'] as const)(
+		'증명하지 못했을 때 표시가 온전하지 않은 Safari 도 pid·확인하는 법과 함께 알리고, 떠 있는 것이 없다고 하지 않는다(%s)',
+		async (mode) => {
+			const r = await run(mode);
+			expect(safariSignals(r)).toEqual([]);
+			expect(r.error).toMatch(
+				/Safari\(pid 4100001\) 는 쓰던 Safari 이거나 명령줄이 잘려 보이는 자동화 Safari 일 수 있어 신호를 보내지 않았다.*ps -p 4100001 -o lstart=,args=.*확실하지 않으면 그대로 둔다/
+			);
+			if (mode === 'mixed-short')
+				expect(r.error).toMatch(/자동화 Safari\(pid 4200002\) 는 이 실행의 것으로 확인되지 않아.*ps -p 4200002 -o lstart=,args=.*확실하지 않으면 그대로 둔다/);
+			expect(r.error).not.toMatch(/떠 있는 자동화 Safari 는 없다/);
+			expect(r.error).not.toMatch(OWN);
+		}
+	);
 
 	it.each(['unclear-then-unreadable', 'invalid-then-unreadable'] as const)(
 		'증명하지 못했을 때 명령줄을 읽을 수 없는 Safari 같은 줄도 pid·확인하는 법과 함께 알리고 두라고 한다(%s)',
