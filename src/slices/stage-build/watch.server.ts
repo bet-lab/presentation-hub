@@ -1,4 +1,3 @@
-import { watch, type FSWatcher } from 'node:fs';
 import { join } from 'node:path';
 import { createBuildQueue } from './build-queue.server.ts';
 import { runBuilder } from './builder-process.server.ts';
@@ -12,10 +11,12 @@ import {
 	type GenerationsJson
 } from './generation.wire.ts';
 import { serveGenerationFile } from './serve.server.ts';
+import { DEFAULT_WATCH_MODE, watchTree, type TreeWatch, type WatchMode } from './tree-watch.server.ts';
 
 // 감시 빌드('계획에서 정한 것'의 1단계의 감시). 세대 id 와 설치 표식에 드는 파일이 바뀌면 다시 빌드한다.
 // 감시는 늘 있는 위쪽 폴더(허브의 src/, 내용 뿌리)에 걸고, 바뀐 경로는 TrackedPath.parse 로 가린다.
 // 아직 없는 폴더(themes/)에는 감시를 걸 수 없고, 폴더째 지웠다 다시 만들면 바뀐 경로가 그 폴더 이름으로 온다.
+// 감시를 거는 방식은 기기마다 다르다(tree-watch.server.ts).
 
 /** 변화가 멈춘 뒤 빌드를 시작하기까지 */
 const SETTLE_MS = 150;
@@ -43,6 +44,8 @@ export function createGenerations(o: {
 	onBuild(event: BuildEventJson): void;
 	/** 감시가 변화를 받을 때마다 받은 차례대로 부른다. 시험이 감시의 판단을 본다. 서버는 쓰지 않는다 */
 	onChange?(change: WatchChangeJson): void;
+	/** 감시의 방식. 없으면 이 기기의 것(tree-watch.server.ts)이다. 시험이 다른 기기의 길을 볼 때 고른다. 서버는 쓰지 않는다 */
+	watchMode?: WatchMode | undefined;
 }): Generations {
 	// 경로는 여기서 한 번 푼다. 빌더에는 실제 경로를 보내고, 진단의 경로는 주어진 꼴과 실제 경로 둘 다로 바꾼다
 	const request: BuildRequestJson = {
@@ -77,9 +80,6 @@ export function createGenerations(o: {
 		}
 	};
 
-	// 첫 빌드는 바로 시작한다. 그 뒤의 차례는 build-queue 가 정한다
-	const queue = createBuildQueue({ settleMs: SETTLE_MS, run: buildOnce });
-
 	const changed = (base: 'hub-src' | 'content', filename: string | null): void => {
 		if (closed) return;
 		// 이름 없이 오는 알림은 무엇이 바뀌었는지 모르므로 빌드한다
@@ -92,18 +92,29 @@ export function createGenerations(o: {
 		if (build) queue.changed();
 	};
 
-	const watchers: FSWatcher[] = [];
+	const watchers: TreeWatch[] = [];
+	const mode = o.watchMode ?? DEFAULT_WATCH_MODE;
 	const watchRoot = (base: 'hub-src' | 'content', dir: string): void => {
 		try {
-			const watcher = watch(dir, { recursive: true }, (_event, filename) => changed(base, filename));
-			watcher.on('error', (error) => console.error(`감시가 멈췄다: ${base}`, error));
-			watchers.push(watcher);
+			watchers.push(
+				watchTree(
+					dir,
+					base,
+					mode,
+					(path) => changed(base, path),
+					(error) => console.error(`감시가 멈췄다: ${base}`, error)
+				)
+			);
 		} catch (error) {
 			console.error(`감시를 걸지 못했다: ${base}`, error);
 		}
 	};
+	// 감시를 첫 빌드보다 먼저 건다. 훑어 견주는 감시의 첫 훑기가 첫 빌드가 읽기 전에 끝난다(알림은 이 함수가 끝난 뒤에 온다)
 	watchRoot('hub-src', join(request.hubRoot, 'src'));
 	watchRoot('content', request.contentRoot);
+
+	// 첫 빌드는 바로 시작한다. 그 뒤의 차례는 build-queue 가 정한다
+	const queue = createBuildQueue({ settleMs: SETTLE_MS, run: buildOnce });
 
 	return {
 		current: async () => {
