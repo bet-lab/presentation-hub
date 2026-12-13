@@ -11,10 +11,16 @@ export class ContentLink {
 	) {}
 }
 
-/** 링크를 모두 걸었다. 있던 링크는 허브의 것으로 다시 걸었다 */
+/**
+ * 링크를 모두 걸었다. 있던 링크는 허브의 것으로 다시 걸었다.
+ * removed 는 지운 옛 스킬 링크(허브의 skills/ 안의 없어진 것을 가리키던 presentation-hub-* 링크)의 자리다
+ */
 export class Linked {
 	declare private readonly nominal: void;
-	constructor(readonly links: readonly ContentLink[]) {}
+	constructor(
+		readonly links: readonly ContentLink[],
+		readonly removed: readonly FsPath[]
+	) {}
 }
 
 /** 링크를 걸 자리나 그 위 폴더의 자리에 링크가 아닌 것이 있다. 아무 링크도 걸지 않았다 */

@@ -38,13 +38,13 @@ description: 발표 허브의 내용 폴더에서 장면(scenes/<장면 id>/)을
   }
   ```
 
-- **허브로 가는 링크.** `.hub/`(`scene-kit`, `svelte`, `check`)와 이 스킬의 자리(`.agents/skills/presentation-hub`, `.claude/skills/presentation-hub`)는 허브 쪽에서 `pnpm content:link <내용 폴더>` 로 건다. 링크가 없거나 끊겼으면 허브를 운영하는 사람에게 다시 걸어 달라고 한다. 내용 폴더의 파일에는 허브의 경로를 적지 않는다.
+- **허브로 가는 링크.** `.hub/`(`scene-kit`, `svelte`, `check`)와 허브의 스킬마다 하나씩인 자리(`.agents/skills/presentation-hub-<스킬>`, `.claude/skills/presentation-hub-<스킬>`. 이 스킬은 `presentation-hub-authoring-scenes`)는 허브 쪽에서 `pnpm content:link <내용 폴더>` 로 건다. 다시 걸면 허브에서 없어진 스킬로 가던 링크는 지운다. 링크가 없거나 끊겼으면 허브를 운영하는 사람에게 다시 걸어 달라고 한다. 내용 폴더의 파일에는 허브의 경로를 적지 않는다.
 - **`.gitignore` 의 세 줄.** 링크는 기기마다 다르므로 내용 리포에 넣지 않는다.
 
   ```text
   .hub/
-  .agents/skills/presentation-hub
-  .claude/skills/presentation-hub
+  .agents/skills/presentation-hub-*
+  .claude/skills/presentation-hub-*
   ```
 
 ## 장면 폴더
@@ -270,7 +270,7 @@ export function seeded(seed: number): () => number {
 ./.hub/check
 ```
 
-허브의 빌더로 이 폴더의 장면을 모두 빌드해 금지한 API, import 규칙, 컴파일을 보고, 이 폴더의 `tsconfig.json` 으로 `svelte-check` 를 돌린다. 둘 다 통과해야 `.hub/check: 통과` 를 내고 0 으로 끝난다. 처음 돌리거나 `package.json`·잠금 파일이 바뀌었으면 의존성을 잠금 파일대로 설치하느라 더 걸린다. 허브 쪽의 검사 명령은 이 폴더의 장면을 보지 않으므로 이 검사를 대신하지 못한다.
+허브의 빌더로 이 폴더의 장면을 모두 빌드해 금지한 API, import 규칙, 컴파일을 보고, 이 폴더의 `tsconfig.json` 으로 `svelte-check` 를 돌린다. 둘 다 통과해야 `.hub/check: 통과` 를 내고 0 으로 끝난다. `scenes/` 에 `.ts`·`.svelte` 파일이 아직 없으면 타입 검사는 `검사할 장면 파일이 없다` 를 내고 통과로 센다. 처음 돌리거나 `package.json`·잠금 파일이 바뀌었으면 의존성을 잠금 파일대로 설치하느라 더 걸린다. 허브 쪽의 검사 명령은 이 폴더의 장면을 보지 않으므로 이 검사를 대신하지 못한다.
 
 빌드가 거절하면 거절마다 `[규칙] 장면: 글` 한 줄이 나온다.
 

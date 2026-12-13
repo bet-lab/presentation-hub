@@ -1,5 +1,5 @@
 import { spawn } from 'node:child_process';
-import { mkdtemp, readFile, realpath, rm, stat } from 'node:fs/promises';
+import { mkdtemp, readdir, readFile, realpath, rm, stat } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -8,6 +8,7 @@ import { buildGeneration } from './builder.server.ts';
 import {
 	BuildFailed,
 	BuildPassed,
+	NoSceneSources,
 	OutsideContentFolder,
 	TsconfigMissing,
 	TypesFailed,
@@ -23,6 +24,7 @@ import type { ListScenes } from './ports.ts';
 // 허브는 이 모듈의 링크를 푼 자리에서 찾고, 검사할 내용 폴더는 작업 폴더다. 환경 변수로 허브를 찾지 않는다.
 
 const TSCONFIG = 'tsconfig.json';
+const SCENES = 'scenes';
 
 /** join·realpath 를 거친 경로라 늘 절대 경로다. 아니면 결함이다 */
 const fsPath = (raw: string): FsPath => {
@@ -70,10 +72,40 @@ async function svelteCheckBin(hubRoot: string): Promise<string> {
 	return join(dir, file);
 }
 
+/** 스킬의 tsconfig.json 이 include 로 고르는 파일 이름(.ts·.svelte) */
+const isSceneSource = (name: string): boolean => name.endsWith('.ts') || name.endsWith('.svelte');
+
+/** 빌더처럼 . 으로 시작하는 것과 설치 폴더는 보지 않는다 */
+const isSkipped = (name: string): boolean => name.startsWith('.') || name === 'node_modules';
+
+/**
+ * dir 아래에 타입 검사할 장면 파일이 하나라도 있는지 본다. 하나도 없으면 svelte-check 가 입력 없음(TS18003)으로
+ * 실패하므로 돌리지 않는다. 폴더로 가는 링크는 따라 들어가지 않고 있을 수 있는 것으로 센다. 검사를 건너뛰는 쪽으로 틀리지 않게 한다
+ */
+async function hasSceneSources(dir: string): Promise<boolean> {
+	// scenes/ 가 없으면 볼 것이 없다. 읽지 못하는 다른 까닭은 그대로 던진다
+	const entries = await readdir(dir, { withFileTypes: true }).catch((error: unknown) => {
+		if (error instanceof Error && 'code' in error && (error.code === 'ENOENT' || error.code === 'ENOTDIR')) return [];
+		throw error;
+	});
+	for (const entry of entries) {
+		if (isSkipped(entry.name)) continue;
+		const path = join(dir, entry.name);
+		if (entry.isDirectory()) {
+			if (await hasSceneSources(path)) return true;
+			continue;
+		}
+		if (isSceneSource(entry.name)) return true;
+		if (entry.isSymbolicLink() && (await stat(path).catch(() => null))?.isDirectory() === true) return true;
+	}
+	return false;
+}
+
 /** 내용 폴더의 tsconfig.json 으로 svelte-check 를 돌린다. 출력은 그대로 화면에 낸다 */
 async function typeStep(hubRoot: string, contentRoot: string): Promise<TypeStep> {
 	const tsconfig = join(contentRoot, TSCONFIG);
 	if ((await stat(tsconfig).catch(() => null))?.isFile() !== true) return new TsconfigMissing(fsPath(tsconfig));
+	if (!(await hasSceneSources(join(contentRoot, SCENES)))) return new NoSceneSources();
 	const bin = await svelteCheckBin(hubRoot);
 	const args = [bin, '--workspace', contentRoot, '--tsconfig', tsconfig, '--output', 'human'];
 	const code = await new Promise<number | null>((resolve, reject) => {
@@ -112,6 +144,10 @@ function reportTypes(step: TypeStep): boolean {
 	if (step instanceof TsconfigMissing) {
 		say(`타입 검사: 실패. ${TSCONFIG} 이 없다(스킬 authoring-scenes 의 꼴로 만든다): ${step.file.text}`);
 		return false;
+	}
+	if (step instanceof NoSceneSources) {
+		say('타입 검사: 검사할 장면 파일이 없다');
+		return true;
 	}
 	const unreachable: never = step;
 	return unreachable;

@@ -1,6 +1,6 @@
 import type { Stats } from 'node:fs';
-import { lstat, mkdir, rename, rm, stat, symlink } from 'node:fs/promises';
-import { basename, dirname, join, relative, resolve } from 'node:path';
+import { lstat, mkdir, readdir, readlink, realpath, rename, rm, stat, symlink, unlink } from 'node:fs/promises';
+import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { hubRootFrom } from '../../platform/settings.server.ts';
 import {
@@ -14,13 +14,22 @@ import {
 import { FsPath, InvalidPath } from './generation.values.ts';
 
 // 내용 폴더에 허브의 것을 잇는다(pnpm content:link <내용 폴더>). 내용의 파일에는 허브의 경로를 적지 않고 이 링크로만 닿는다.
-// 링크는 모두 내용 리포의 git 이 무시하는 자리(.hub/ 와 두 스킬 자리)에 둔다.
+// 링크는 모두 내용 리포의 git 이 무시하는 자리(.hub/ 와 두 스킬 자리의 presentation-hub-*)에 둔다.
 
 /** 거는 링크. at 은 내용 폴더 기준, target 은 허브 뿌리 기준의 경로다 */
-const LINKS: readonly { at: string; target: string }[] = [
-	// 내용 폴더에서 일하는 에이전트가 읽는 스킬. 이 리포의 skills/ 전체다
-	{ at: '.agents/skills/presentation-hub', target: 'skills' },
-	{ at: '.claude/skills/presentation-hub', target: 'skills' },
+type Planned = { at: string; target: string };
+
+/** 허브의 스킬이 사는 폴더(허브 뿌리 기준) */
+const HUB_SKILLS = 'skills';
+
+/**
+ * 내용 폴더에서 일하는 에이전트가 스킬을 찾는 두 자리. 에이전트는 <자리>/<이름>/SKILL.md 한 단계만 보므로
+ * 허브의 스킬마다 presentation-hub-<스킬> 링크를 따로 건다
+ */
+const SKILL_HOMES = ['.agents/skills', '.claude/skills'] as const;
+const SKILL_PREFIX = 'presentation-hub-';
+
+const HUB_LINKS: readonly Planned[] = [
 	// 내용 폴더의 tsconfig.json 이 paths 로 가리킨다. 타입 검사가 빌더와 같은 scene-kit·svelte 를 본다
 	{ at: '.hub/scene-kit', target: 'node_modules/@presentation-hub/scene-kit' },
 	{ at: '.hub/svelte', target: 'node_modules/svelte' },
@@ -37,17 +46,78 @@ const fsPath = (raw: string): FsPath => {
 	return path;
 };
 
-const isGone = (error: unknown): boolean => error instanceof Error && 'code' in error && error.code === 'ENOENT';
+/** 그 경로에 아무것도 없다(중간의 이름이 폴더가 아닌 경우 포함) */
+const isAbsent = (error: unknown): boolean =>
+	error instanceof Error && 'code' in error && (error.code === 'ENOENT' || error.code === 'ENOTDIR');
 
 /** 링크를 따라가지 않고 본다(lstat), 또는 링크를 따라간 끝을 본다(stat). 없으면 null */
 const look = async (read: (path: string) => Promise<Stats>, path: string): Promise<Stats | null> => {
 	try {
 		return await read(path);
 	} catch (error) {
-		if (isGone(error)) return null;
+		if (isAbsent(error)) return null;
 		throw error;
 	}
 };
+
+/** 허브의 skills/ 아래 SKILL.md 가 있는 폴더의 이름. 이름 차례다 */
+async function hubSkills(skillsRoot: string): Promise<string[]> {
+	const skills: string[] = [];
+	for (const name of (await readdir(skillsRoot)).sort()) {
+		if ((await look(stat, join(skillsRoot, name, 'SKILL.md')))?.isFile() === true) skills.push(name);
+	}
+	return skills;
+}
+
+/** 스킬마다 두 스킬 자리에 거는 링크 */
+const skillLinks = (skills: readonly string[]): Planned[] =>
+	SKILL_HOMES.flatMap((home) =>
+		skills.map((skill) => ({ at: `${home}/${SKILL_PREFIX}${skill}`, target: `${HUB_SKILLS}/${skill}` }))
+	);
+
+/** 있는 데까지는 링크를 푼 실제 경로로 바꾸고, 그 아래 없는 부분은 이름 그대로 잇는다 */
+async function settled(path: string): Promise<string> {
+	const tail: string[] = [];
+	for (let at = path; ; at = dirname(at)) {
+		const real = await realpath(at).catch((error: unknown) => {
+			if (isAbsent(error)) return null;
+			throw error;
+		});
+		if (real !== null) return join(real, ...tail);
+		if (dirname(at) === at) return path;
+		tail.unshift(basename(at));
+	}
+}
+
+/** path 가 root 의 안쪽(root 자신은 빼고)이다 */
+const isInside = (root: string, path: string): boolean => {
+	const rel = relative(root, path);
+	return rel !== '' && rel !== '..' && !rel.startsWith(`..${sep}`) && !isAbsolute(rel);
+};
+
+/**
+ * 지울 옛 스킬 링크. 두 스킬 자리의 presentation-hub-* 가운데 이번에 걸 자리가 아니고, 링크이며,
+ * 허브의 skills/ 안을 가리키는데 그것이 없어진 것이다. 링크가 아닌 것과 다른 곳을 가리키는 링크는 남긴다.
+ * skillsRoot 는 허브 skills/ 의 실제 경로, planned 는 이번에 걸 링크의 절대 경로다
+ */
+async function staleLinks(contentDir: string, skillsRoot: string, planned: ReadonlySet<string>): Promise<string[]> {
+	const stale: string[] = [];
+	for (const home of SKILL_HOMES) {
+		const dir = join(contentDir, home);
+		if ((await look(stat, dir))?.isDirectory() !== true) continue;
+		// 상대 경로로 적은 링크는 링크가 놓인 폴더의 실제 경로 기준으로 풀린다
+		const realDir = await realpath(dir);
+		for (const name of (await readdir(dir)).sort()) {
+			const at = join(dir, name);
+			if (!name.startsWith(SKILL_PREFIX) || planned.has(at)) continue;
+			if ((await look(lstat, at))?.isSymbolicLink() !== true) continue;
+			// 따라가 닿는 것이 있으면 없어진 것이 아니다
+			if ((await look(stat, at)) !== null) continue;
+			if (isInside(skillsRoot, await settled(resolve(realDir, await readlink(at))))) stale.push(at);
+		}
+	}
+	return stale;
+}
 
 /**
  * 링크 하나를 걸 수 있는지 본다. 위 폴더(.hub, .agents/skills 등)는 없거나 폴더(폴더로 가는 링크 포함)여야 하고,
@@ -81,25 +151,35 @@ async function placeLink(at: string, target: string): Promise<void> {
 }
 
 /**
- * 내용 폴더에 허브의 스킬, scene-kit, svelte, 검사 명령으로 가는 링크를 건다. 링크는 허브의 절대 경로를 가리킨다.
- * 모든 자리와 허브의 대상을 먼저 본 뒤에 건다. 하나라도 걸 수 없으면 아무것도 바꾸지 않는다.
+ * 내용 폴더에 허브의 스킬(스킬마다 하나), scene-kit, svelte, 검사 명령으로 가는 링크를 건다. 링크는 허브의 절대 경로를 가리킨다.
+ * 허브의 skills/ 안의 없어진 것을 가리키는 옛 스킬 링크는 지운다.
+ * 모든 자리와 허브의 대상을 먼저 본 뒤에 바꾼다. 하나라도 걸 수 없으면 아무것도 바꾸지 않는다.
  */
 export async function linkContent(hubRoot: string, contentDir: string): Promise<LinkOutcome> {
 	if ((await look(stat, contentDir))?.isDirectory() !== true) return new ContentFolderMissing(fsPath(contentDir));
-	for (const link of LINKS) {
+	const skillsDir = join(hubRoot, HUB_SKILLS);
+	if ((await look(stat, skillsDir))?.isDirectory() !== true) return new HubPartMissing(fsPath(skillsDir));
+	const skillsRoot = await realpath(skillsDir);
+	const planned = [...skillLinks(await hubSkills(skillsRoot)), ...HUB_LINKS];
+	for (const link of planned) {
 		const target = join(hubRoot, link.target);
 		if ((await look(stat, target)) === null) return new HubPartMissing(fsPath(target));
 		const blocked = await blockedSpot(contentDir, link.at);
 		if (blocked !== null) return new SpotTaken(fsPath(blocked));
 	}
+	const stale = await staleLinks(contentDir, skillsRoot, new Set(planned.map((link) => join(contentDir, link.at))));
+	for (const at of stale) await unlink(at);
 	const links: ContentLink[] = [];
-	for (const link of LINKS) {
+	for (const link of planned) {
 		const at = join(contentDir, link.at);
 		const target = join(hubRoot, link.target);
 		await placeLink(at, target);
 		links.push(new ContentLink(fsPath(at), fsPath(target)));
 	}
-	return new Linked(links);
+	return new Linked(
+		links,
+		stale.map((at) => fsPath(at))
+	);
 }
 
 /** 결과를 알리고 종료 코드를 돌려준다. 실패는 표준 오류로 간다 */
@@ -111,6 +191,8 @@ function report(outcome: LinkOutcome, contentDir: string): number {
 	if (outcome instanceof Linked) {
 		const lines = outcome.links.map((link) => `  ${relative(contentDir, link.at.text)}  ${link.target.text}`);
 		process.stdout.write(`내용 폴더에 허브로 가는 링크를 걸었다: ${contentDir}\n${lines.join('\n')}\n`);
+		const removed = outcome.removed.map((at) => `  ${relative(contentDir, at.text)}`);
+		if (removed.length > 0) process.stdout.write(`허브에서 없어진 스킬로 가던 링크를 지웠다:\n${removed.join('\n')}\n`);
 		return 0;
 	}
 	if (outcome instanceof SpotTaken) {

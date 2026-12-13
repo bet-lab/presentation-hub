@@ -1,8 +1,8 @@
 // Handbook 「스킬 검사」. skills/ 의 글과 예제가 구현과 어긋나지 않는지, 내용 폴더에 허브의 것을 잇는
 // content:link 와 그 폴더에서 도는 .hub/check 가 약속대로 움직이는지 본다. 시험이 만드는 것은 모두 리포 밖 임시 폴더에 둔다.
 import { spawn } from 'node:child_process';
-import { cp, lstat, mkdir, readdir, readFile, realpath, stat, symlink, writeFile } from 'node:fs/promises';
-import { delimiter, dirname, join } from 'node:path';
+import { cp, lstat, mkdir, readdir, readFile, readlink, realpath, stat, symlink, writeFile } from 'node:fs/promises';
+import { delimiter, dirname, join, relative } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { scanScenes } from '../../src/slices/scene-catalog/index.server.ts';
 import { buildGeneration } from '../../src/slices/stage-build/index.server.ts';
@@ -17,6 +17,33 @@ const skillTexts = async (): Promise<{ file: string; text: string }[]> => {
 	const files = (await listFiles(SKILLS)).filter((f) => /\.(?:md|ts|svelte|json|css)$/.test(f));
 	return Promise.all(files.map(async (file) => ({ file, text: await readFile(join(SKILLS, file), 'utf8') })));
 };
+
+/** skills/ 의 글에 든 ```json 블록 가운데 compilerOptions 가 있는 것(내용 폴더의 tsconfig.json) */
+const skillTsconfigs = async (): Promise<unknown[]> => {
+	const texts = await skillTexts();
+	const blocks = texts.flatMap(({ text }) => [...text.matchAll(/```json\n([\s\S]*?)```/g)].map((m) => m[1] ?? ''));
+	return blocks.flatMap((block) => {
+		try {
+			const parsed: unknown = JSON.parse(block);
+			return typeof parsed === 'object' && parsed !== null && 'compilerOptions' in parsed ? [parsed] : [];
+		} catch {
+			return [];
+		}
+	});
+};
+
+/** SKILL.md 가 있는 skills/<스킬>/ 의 이름. 이름 차례다 */
+const hubSkills = async (): Promise<string[]> => {
+	const names = (await readdir(SKILLS)).sort();
+	const found: string[] = [];
+	for (const name of names) {
+		if ((await stat(join(SKILLS, name, 'SKILL.md')).catch(() => null))?.isFile() === true) found.push(name);
+	}
+	return found;
+};
+
+/** 내용 폴더에서 에이전트가 스킬을 찾는 두 자리 */
+const SKILL_HOMES = ['.agents/skills', '.claude/skills'] as const;
 
 type Run = { code: number | null; output: string };
 
@@ -142,16 +169,7 @@ describe('스킬의 글과 예제', () => {
 	});
 
 	it('스킬이 적은 내용 폴더의 tsconfig.json 이 시험용 내용의 것과 같다', async () => {
-		const texts = await skillTexts();
-		const blocks = texts.flatMap(({ text }) => [...text.matchAll(/```json\n([\s\S]*?)```/g)].map((m) => m[1] ?? ''));
-		const tsconfigs = blocks.flatMap((block) => {
-			try {
-				const parsed: unknown = JSON.parse(block);
-				return typeof parsed === 'object' && parsed !== null && 'compilerOptions' in parsed ? [parsed] : [];
-			} catch {
-				return [];
-			}
-		});
+		const tsconfigs = await skillTsconfigs();
 		expect(tsconfigs).toHaveLength(1);
 		const fixture: unknown = JSON.parse(await readFile(join(HUB, 'tests/fixtures/content/tsconfig.json'), 'utf8'));
 		expect(tsconfigs[0]).toEqual(fixture);
@@ -159,52 +177,102 @@ describe('스킬의 글과 예제', () => {
 });
 
 describe('content:link', () => {
-	it('content:link 는 .agents/skills/presentation-hub, .claude/skills/presentation-hub, .hub/ 에 링크를 건다', async () => {
+	it('content:link 는 SKILL.md 가 있는 skills/<스킬>/ 마다 두 스킬 자리에 presentation-hub-<스킬> 링크를 걸고, .hub/ 에도 건다', async () => {
 		const tmp = await tempDir('ph-link-');
 		try {
 			const root = join(tmp.dir, 'content');
 			await mkdir(root);
 			const linked = await contentLink(root);
 			expect(linked.code, linked.output).toBe(0);
-			await expectLink(join(root, '.agents/skills/presentation-hub'), SKILLS);
-			await expectLink(join(root, '.claude/skills/presentation-hub'), SKILLS);
+			const skills = await hubSkills();
+			expect(skills).toContain('authoring-scenes');
+			const skillMd = await readFile(join(SKILLS, 'authoring-scenes', 'SKILL.md'), 'utf8');
+			for (const home of SKILL_HOMES) {
+				// 스킬 자리에는 스킬마다 링크 하나뿐이다. skills/ 자체로 가는 presentation-hub 링크는 없다
+				expect((await readdir(join(root, home))).sort(), home).toEqual(skills.map((skill) => `presentation-hub-${skill}`));
+				for (const skill of skills) await expectLink(join(root, home, `presentation-hub-${skill}`), join(SKILLS, skill));
+				expect(await lstat(join(root, home, 'presentation-hub')).catch(() => null), home).toBeNull();
+				// 에이전트가 스킬을 찾는 자리(<스킬 자리>/<이름>/SKILL.md)에서 링크를 거쳐 스킬 글이 읽힌다
+				expect(await readFile(join(root, home, 'presentation-hub-authoring-scenes', 'SKILL.md'), 'utf8'), home).toBe(skillMd);
+			}
 			await expectLink(join(root, '.hub/scene-kit'), join(HUB, 'node_modules/@presentation-hub/scene-kit'));
 			await expectLink(join(root, '.hub/svelte'), join(HUB, 'node_modules/svelte'));
 			await expectLink(join(root, '.hub/check'), CHECK_JS);
-			// 링크를 따라가면 스킬 글이 보인다
-			await stat(join(root, '.claude/skills/presentation-hub/authoring-scenes/SKILL.md'));
 		} finally {
 			await tmp.cleanup();
 		}
 	});
 
-	it('content:link 는 이미 있는 링크를 다시 걸고, 링크가 아닌 것이 있으면 건드리지 않고 실패한다', async () => {
+	it('content:link 는 이미 있는 링크를 다시 걸고, 링크가 아닌 것이 있으면 아무것도 바꾸지 않고 실패한다', async () => {
 		const tmp = await tempDir('ph-relink-');
 		try {
 			// 다른 곳을 가리키는 링크는 허브의 것으로 다시 건다. 두 번 걸어도 된다
 			const root = join(tmp.dir, 'content');
 			await mkdir(join(root, '.hub'), { recursive: true });
+			await mkdir(join(root, '.claude/skills'), { recursive: true });
 			await symlink(tmp.dir, join(root, '.hub', 'svelte'));
+			await symlink(tmp.dir, join(root, '.claude/skills/presentation-hub-authoring-scenes'));
 			for (const round of [1, 2]) {
 				const linked = await contentLink(root);
 				expect(linked.code, `${round}: ${linked.output}`).toBe(0);
 				await expectLink(join(root, '.hub/svelte'), join(HUB, 'node_modules/svelte'));
 				await expectLink(join(root, '.hub/check'), CHECK_JS);
+				await expectLink(join(root, '.claude/skills/presentation-hub-authoring-scenes'), join(SKILLS, 'authoring-scenes'));
 			}
 
-			// 링크를 걸 자리에 폴더가 있으면 아무 링크도 걸지 않고 실패한다
+			// 스킬 링크를 걸 자리에 폴더가 있으면 아무 링크도 걸지 않고, 지울 옛 링크도 그대로 두고 실패한다
 			const other = join(tmp.dir, 'other');
-			const taken = join(other, '.claude/skills/presentation-hub');
+			const home = join(other, '.claude/skills');
+			const taken = join(home, 'presentation-hub-authoring-scenes');
 			await mkdir(taken, { recursive: true });
 			await writeFile(join(taken, 'mine.md'), '내 것\n');
+			await symlink(join(SKILLS, 'gone'), join(home, 'presentation-hub-gone'));
 			const refused = await contentLink(other);
-			expect(refused.code).not.toBe(0);
-			expect(refused.output).toContain('.claude/skills/presentation-hub');
+			expect(refused.code, refused.output).not.toBe(0);
+			expect(refused.output).toContain('.claude/skills/presentation-hub-authoring-scenes');
 			expect((await lstat(taken)).isDirectory()).toBe(true);
 			expect(await readFile(join(taken, 'mine.md'), 'utf8')).toBe('내 것\n');
+			expect((await readdir(home)).sort()).toEqual(['presentation-hub-authoring-scenes', 'presentation-hub-gone']);
+			expect((await lstat(join(home, 'presentation-hub-gone'))).isSymbolicLink()).toBe(true);
 			for (const absent of ['.agents', '.hub']) {
 				expect(await lstat(join(other, absent)).catch(() => null), absent).toBeNull();
 			}
+		} finally {
+			await tmp.cleanup();
+		}
+	});
+
+	it('content:link 는 허브의 skills/ 안의 없어진 것을 가리키는 presentation-hub-* 링크만 지운다', async () => {
+		const tmp = await tempDir('ph-stale-');
+		try {
+			const root = join(tmp.dir, 'content');
+			const gone = join(SKILLS, 'gone');
+			for (const home of SKILL_HOMES) {
+				await mkdir(join(root, home), { recursive: true });
+				await symlink(gone, join(root, home, 'presentation-hub-gone'));
+			}
+			const claude = join(root, '.claude/skills');
+			// 상대 경로로 적은 링크도 링크가 놓인 폴더 기준으로 풀어 본다
+			await symlink(relative(claude, join(SKILLS, 'gone-too')), join(claude, 'presentation-hub-gone-too'));
+			// 남길 것: 허브 밖을 가리키는 끊긴 링크, 아직 있는 허브 스킬로 가는 링크, 링크가 아닌 폴더, 이름이 다른 링크
+			const elsewhere = join(tmp.dir, 'missing');
+			await symlink(elsewhere, join(claude, 'presentation-hub-elsewhere'));
+			await symlink(join(SKILLS, 'authoring-scenes'), join(claude, 'presentation-hub-alias'));
+			await mkdir(join(claude, 'presentation-hub-notes'));
+			await writeFile(join(claude, 'presentation-hub-notes', 'SKILL.md'), '내 것\n');
+			await symlink(gone, join(claude, 'my-gone'));
+
+			const linked = await contentLink(root);
+			expect(linked.code, linked.output).toBe(0);
+			for (const home of SKILL_HOMES) {
+				expect(await lstat(join(root, home, 'presentation-hub-gone')).catch(() => null), home).toBeNull();
+			}
+			expect(await lstat(join(claude, 'presentation-hub-gone-too')).catch(() => null)).toBeNull();
+			expect(await readlink(join(claude, 'presentation-hub-elsewhere'))).toBe(elsewhere);
+			await expectLink(join(claude, 'presentation-hub-alias'), join(SKILLS, 'authoring-scenes'));
+			expect(await readFile(join(claude, 'presentation-hub-notes', 'SKILL.md'), 'utf8')).toBe('내 것\n');
+			expect(await readlink(join(claude, 'my-gone'))).toBe(gone);
+			await expectLink(join(claude, 'presentation-hub-authoring-scenes'), join(SKILLS, 'authoring-scenes'));
 		} finally {
 			await tmp.cleanup();
 		}
@@ -221,6 +289,30 @@ describe('.hub/check', () => {
 			expect(checked.code, checked.output).toBe(0);
 		} finally {
 			await content.cleanup();
+		}
+	});
+
+	it('장면 파일이 아직 없는 새 내용 폴더에서도 .hub/check 가 두 결과를 내고 통과한다', async () => {
+		const tmp = await tempDir('ph-empty-');
+		try {
+			// 의존성 없는 package.json 과 잠금 파일, 스킬의 tsconfig.json, 비어 있는 scenes/ 만 있다
+			const root = join(tmp.dir, 'content');
+			await mkdir(join(root, 'scenes'), { recursive: true });
+			await writeFile(join(root, 'scenes', '.gitkeep'), '');
+			for (const name of ['package.json', 'pnpm-lock.yaml']) await cp(join(HUB, 'examples/content', name), join(root, name));
+			const [tsconfig] = await skillTsconfigs();
+			expect(tsconfig).toBeDefined();
+			await writeFile(join(root, 'tsconfig.json'), `${JSON.stringify(tsconfig, null, '\t')}\n`);
+			const linked = await contentLink(root);
+			expect(linked.code, linked.output).toBe(0);
+
+			const checked = await hubCheck(root);
+			expect(checked.code, checked.output).toBe(0);
+			expect(checked.output).toContain('빌드 검사: 통과');
+			expect(checked.output).toContain('타입 검사: 검사할 장면 파일이 없다');
+			expect(checked.output).toContain('.hub/check: 통과');
+		} finally {
+			await tmp.cleanup();
 		}
 	});
 

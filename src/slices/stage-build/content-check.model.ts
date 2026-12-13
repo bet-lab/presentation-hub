@@ -36,5 +36,10 @@ export class TsconfigMissing {
 	constructor(readonly file: FsPath) {}
 }
 
+/** tsconfig.json 의 include 에 들 장면 파일(scenes/ 아래 .ts·.svelte)이 아직 없다. 검사할 것이 없으니 통과로 센다 */
+export class NoSceneSources {
+	declare private readonly nominal: void;
+}
+
 export type BuildStep = BuildPassed | BuildFailed;
-export type TypeStep = TypesPassed | TypesFailed | TsconfigMissing;
+export type TypeStep = TypesPassed | TypesFailed | TsconfigMissing | NoSceneSources;
