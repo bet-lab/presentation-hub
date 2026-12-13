@@ -132,7 +132,7 @@
 - **적용 조건.** 오프라인 발표, 장면 계약, 굽기, 발표자 보기를 건드리는 변경.
 - **실행 절차.**
   1. Chromium과 WebKit은 위 브라우저 테스트로 검증한다.
-  2. 실제 Safari는 CI에 넣지 않는다. GitHub macOS 러너에서는 Safari가 `file://`을 열지 못하고 캡처 색 공간도 다르기 때문이다. 대신 실제 발표용 Mac에서 머지 전에 `pnpm test:safari --tagsFilter '!observe'`(`tests/safari/`)를 실행한다. 평소 사용 중인 Safari를 종료한 상태에서 실행한다. 켜져 있으면 테스트는 그 Safari를 건드리지 않고 이유를 적어 실패한다. 테스트는 스스로 띄운 `safaridriver`와 자동화 Safari만 종료한다. 최초 1회는 `sudo safaridriver --enable`로 자동화를 활성화한다. 자동화된 Safari는 `file://`을 열지 못하므로 이 테스트는 `127.0.0.1` 정적 서버로 연다.
+  2. 실제 Safari는 CI에 넣지 않는다. GitHub macOS 러너에서는 Safari가 `file://`을 열지 못하고 캡처 색 공간도 다르기 때문이다. 대신 실제 발표용 Mac에서 머지 전에 `pnpm test:safari --tagsFilter '!observe'`(`tests/safari/`)를 실행한다. 평소 사용 중인 Safari를 종료한 상태에서 실행한다. 켜져 있으면 테스트는 그 Safari를 건드리지 않고 이유를 적어 실패한다. 테스트는 스스로 띄운 `safaridriver`와, 이 실행의 것임을 증명한 자동화 Safari에만 신호를 보낸다. 증명하지 못한 Safari는 남기고 그 pid와 확인하는 법을 알리며 실패한다(`docs/checks/safari-manual.md`). 실행 사이에는 루프백 포트 `47331`을 잠금으로 잡아, 두 실행이 함께 돌지 않게 한다. 최초 1회는 `sudo safaridriver --enable`로 자동화를 활성화한다. 자동화된 Safari는 `file://`을 열지 못하므로 이 테스트는 `127.0.0.1` 정적 서버로 연다.
   3. `file://` 직접 열기와 네트워크 차단 상태 확인은 발표용 Mac에서 수동 체크리스트(`docs/checks/safari-manual.md`)로 수행한다. `pnpm safari:bake <폴더>`가 세 꼴을 그 폴더에 구워 경로를 알려 준다.
   4. 엔진별·꼴별 결과와 `inline`에서 고른 영상 주소(blob URL)의 근거는 `docs/checks/inline-video.md`에 적는다.
 - **합격 기준.** Safari 자동화 테스트가 통과하고 수동 체크리스트의 모든 항목이 확인되어야 한다. 결과와 근거를 소유자에게 제시한다.
