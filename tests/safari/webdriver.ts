@@ -19,8 +19,9 @@ import { SAFARI_LOCK_PORT, portLock, type Lock } from './port-lock.ts';
 //   줄이 새로 생기지 않았으면 그 하나가 이 실행의 것이다.
 // - 그 밖의 길은 어떤 Safari 에도 신호를 보내지 않는다. 떠 있는 자동화 Safari 의 pid 를 "이 실행의 것으로 확인되지
 //   않았다"고 알리고 실패한다. Safari 를 남기는 것은 괜찮고, 이 실행의 것이 아닌 Safari 에 신호를 보내는 것은 안 된다.
-// - 신호를 보내기 전마다 pid 와 시작 시각으로 다시 찾아 자동화 Safari 그대로인지 본다. 보이지 못하면 보내지 않는다.
-//   ps 는 기한까지 남은 시간만 받고, 기한을 넘겨 온 답은 쓰지 않는다. 잠금은 맨 마지막에 놓는다.
+// - 신호를 보내기 전마다 새로 ps 를 읽어 pid 와 시작 시각으로 자동화 Safari 그대로인지 보고, 그 답을 받은 자리에서
+//   바로 보낸다. 보이지 못하면 보내지 않는다. 신호 뒤 기다리며 본 것은 내려갔는지만 알려 주고 다음 신호의 근거가 아니다.
+//   ps 는 읽을 때마다 부른 때의 기한을 갖고, 기한을 넘겨 온 답은 쓰지 않는다. 잠금은 맨 마지막에 놓는다.
 // - 정리가 끝나기 전에 프로세스가 끝나면(exit 훅) 알리기만 한다. Safari 에 신호를 보내지 않고 ps 도 읽지 않는다.
 // 이 실행이 띄운 safaridriver 는 자식 프로세스 핸들로 내린다. 그 신호가 실패하면 정리의 실패로 알린다.
 
@@ -388,13 +389,14 @@ function unconfirmed(safari: ProcessInfo, sent: NodeJS.Signals | null, why: stri
 	return new Error(`${ownLabel(safari)} 의 신원을 확인하지 못해(${why}) ${did}. ${recheckHint(safari)}`);
 }
 
-/** 기한 안에서 목록을 한 번 본다. 남은 시간이 없으면 보지 않고 null. 기한을 넘겨 온 답은 쓰지 않고 실패로 본다 */
-async function lookOnce(host: Host, safari: ProcessInfo, deadline: number, sent: NodeJS.Signals | null): Promise<Look | null> {
-	const left = deadline - host.now();
-	if (left <= 0) return null;
+/**
+ * 증명한 Safari 를 지금 한 번 본다. 이 확인은 제 기한(PS_LIMIT_MS)을 갖고, 늦은 답은 쓰지 않는다.
+ * 신호는 이 결과가 same 일 때만, 이 결과를 받은 바로 그 동기 흐름 안에서 보낸다(사이에 await 가 없다).
+ */
+async function check(host: Host, safari: ProcessInfo, sent: NodeJS.Signals | null): Promise<Look> {
 	let list: ProcessInfo[];
 	try {
-		list = await readWithin(host, left);
+		list = await readWithin(host);
 	} catch (error) {
 		return unconfirmed(safari, sent, `다시 확인하지 못했다: ${describe(error)}`);
 	}
@@ -403,18 +405,20 @@ async function lookOnce(host: Host, safari: ProcessInfo, deadline: number, sent:
 }
 
 /**
- * 신호 뒤 기한까지 다시 본다. 끝나는 Safari 는 잠깐 읽히지 않을 수 있어 한 번의 실패로 멈추지 않는다.
- * 내려갔으면 바로, 아니면 기한 안에 얻은 마지막 결과를 돌려준다. 다음 신호는 그 결과가 같은 Safari 일 때만 보낸다.
+ * 신호 뒤 기한까지 내려가기를 기다린다. 끝나는 Safari 는 잠깐 읽히지 않을 수 있어 실패나 unknown 에 멈추지 않는다.
+ * 기한 안에 제때 온 읽기가 gone 이면 true 다. 그 밖에 본 것은 무엇도 다음 신호의 근거가 되지 않는다.
+ * ps 에는 기한까지 남은 시간만 준다.
  */
-async function settle(host: Host, safari: ProcessInfo, ms: number, sent: NodeJS.Signals): Promise<Look> {
+async function waitGone(host: Host, safari: ProcessInfo, ms: number): Promise<boolean> {
 	const deadline = host.now() + ms;
-	let last: Look = unconfirmed(safari, sent, `${ms}ms 안에 다시 보지 못했다`);
 	for (;;) {
-		const state = await lookOnce(host, safari, deadline, sent);
-		if (state === null) return last;
-		last = state;
-		if (state === 'gone' || host.now() >= deadline) return last;
-		await host.sleep(Math.min(POLL_MS, deadline - host.now()));
+		const left = deadline - host.now();
+		if (left <= 0) return false;
+		const list = await readWithin(host, left).catch(() => null);
+		if (list !== null && presence(list, safari) === 'gone') return true;
+		const rest = deadline - host.now();
+		if (rest <= 0) return false;
+		await host.sleep(Math.min(POLL_MS, rest));
 	}
 }
 
@@ -427,21 +431,25 @@ function sendTo(host: Host, safari: ProcessInfo, sig: NodeJS.Signals): void {
 }
 
 /**
- * 증명한 자동화 Safari 를 내린다. 신호마다 바로 앞에서 같은 프로세스인지 다시 본다. 내려갔으면(또는 pid 를 다른
- * 프로세스가 받았으면) 더 보내지 않는다. 확인하지 못하거나, 신호가 실패하거나, SIGKILL 뒤에도 남으면 던진다.
+ * 증명한 자동화 Safari 를 내린다. 신호마다 바로 앞에서 새로 확인하고, 그 결과가 같은 Safari 일 때만 그 자리에서 보낸다.
+ * 내려갔으면(또는 pid 를 다른 프로세스가 받았으면) 더 보내지 않는다. 확인하지 못하거나, 신호가 실패하거나, SIGKILL 뒤에도
+ * 남으면 던진다.
  */
 async function stopSafari(host: Host, safari: ProcessInfo): Promise<void> {
-	const first = (await lookOnce(host, safari, host.now() + PS_LIMIT_MS, null)) ?? unconfirmed(safari, null, '다시 보지 못했다');
-	if (first === 'gone') return;
-	if (first instanceof Error) throw first;
+	const fresh = await check(host, safari, null);
+	if (fresh === 'gone') return;
+	if (fresh instanceof Error) throw fresh;
 	sendTo(host, safari, 'SIGTERM');
-	const afterTerm = await settle(host, safari, QUIT_LIMIT_MS, 'SIGTERM');
+	if (await waitGone(host, safari, QUIT_LIMIT_MS)) return;
+	const afterTerm = await check(host, safari, 'SIGTERM');
 	if (afterTerm === 'gone') return;
 	if (afterTerm instanceof Error) throw afterTerm;
 	sendTo(host, safari, 'SIGKILL');
-	const afterKill = await settle(host, safari, KILL_LIMIT_MS, 'SIGKILL');
-	if (afterKill === 'gone') return;
-	if (afterKill instanceof Error) throw afterKill;
+	if (await waitGone(host, safari, KILL_LIMIT_MS)) return;
+	// 알릴 말을 정하려고만 본다. 이 결과로 신호를 보내지 않는다. 제때 내려간 것을 보았으면 성공이다
+	const final = await check(host, safari, 'SIGKILL');
+	if (final === 'gone') return;
+	if (final instanceof Error) throw final;
 	throw new Error(`${ownLabel(safari)} 가 SIGKILL 뒤에도 내려가지 않았다. ${quitHint(safari)}`);
 }
 

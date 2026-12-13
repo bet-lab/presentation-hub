@@ -237,7 +237,10 @@ type Mode =
 	| 'late-start'
 	| 'late-before'
 	| 'late-claim'
-	| 'late-report';
+	| 'late-report'
+	| 'during-sleep'
+	| 'resume-much-later'
+	| 'split-at-5000';
 
 /** 세션 요청에 꼴이 다른 성공 답을 주는 길과 그 답 */
 const INVALID_SESSION: Partial<Record<Mode, unknown>> = {
@@ -246,8 +249,8 @@ const INVALID_SESSION: Partial<Record<Mode, unknown>> = {
 	'invalid-missing-caps': { sessionId: 'mock' },
 	'invalid-empty-id': { sessionId: '', capabilities: {} }
 };
-/** 느린 ps 가 답하는 데 걸리는 시간(ms). 모의 ps 는 준 제한 시간을 따르지 않는다 */
-const SLOW_PS_MS = 2_600;
+/** 늦은 ps 가 답하는 데 걸리는 시간(ms). 모의 ps 는 준 제한 시간을 따르지 않는다. ps 한 번의 기한보다 길다 */
+const LATE_PS_MS = PS_LIMIT_MS + 100;
 /** slow-reads 의 ps 한 번이 걸리는 시간(ms) */
 const STEADY_PS_MS = 1_300;
 /** 몇째 ps 읽기가 제 기한(PS_LIMIT_MS)을 넘겨 답하는지. 1 시작 전, 2 요청 바로 앞, 3 세션 뒤(또는 실패 뒤 알림) */
@@ -280,6 +283,8 @@ type Fake = {
 	order: string[];
 	/** ps 에 준 제한 시간 */
 	psLimits: number[];
+	/** 내 Safari 에 SIGTERM 을 보낸 뒤의 ps 에 준 제한 시간 */
+	limitsAfterTerm: number[];
 	/** 끝날 때 훅이 알린 줄 */
 	exitLines: string[];
 };
@@ -306,6 +311,8 @@ function fakeHost(mode: Mode): Fake {
 	let reads = 0;
 	const order: string[] = [];
 	const psLimits: number[] = [];
+	const limitsAfterTerm: number[] = [];
+	let swapped = false;
 	const exitLines: string[] = [];
 	const remove = (pid: number) => (list = list.filter((p) => p.pid !== pid));
 	const replace = (pid: number, by: ProcessInfo) => (list = list.map((p) => (p.pid === pid ? by : p)));
@@ -413,6 +420,7 @@ function fakeHost(mode: Mode): Fake {
 	const read = (limit?: number): ProcessInfo[] => {
 		if (inHook) hookReads++;
 		if (limit !== undefined) psLimits.push(limit);
+		if (limit !== undefined && mineTermed) limitsAfterTerm.push(limit);
 		// 부른 뒤 제 기한을 넘겨 답한다(호출자가 오래 멈췄거나 ps 가 늦었다)
 		if (!inHook && ++reads === LATE_READ[mode]) now += PS_LIMIT_MS + 100;
 		// 정리하는 도중에 프로세스가 끝난다(드라이버 정리는 이미 EPERM 으로 실패했다)
@@ -421,7 +429,7 @@ function fakeHost(mode: Mode): Fake {
 			runHooks();
 		}
 		// SIGTERM 뒤(late-same) 또는 SIGKILL 뒤(late-gone)의 ps 는 준 제한 시간을 넘겨 답한다
-		if ((mode === 'late-same' && mineTermed) || (mode === 'late-gone' && mineKilled)) now += SLOW_PS_MS;
+		if ((mode === 'late-same' && mineTermed) || (mode === 'late-gone' && mineKilled)) now += LATE_PS_MS;
 		// SIGTERM 뒤의 ps 가 한 번에 1.3 초씩 걸린다. 넷째 읽기는 기한까지 1 초도 남지 않았을 때 시작한다
 		if (mode === 'slow-reads' && mineTermed) now += STEADY_PS_MS;
 		// SIGTERM 을 받은 내 Safari 가 끝나는 동안 ps 에 괄호 속 짧은 이름으로 보인다(실제 Safari 에서 본 꼴)
@@ -438,9 +446,12 @@ function fakeHost(mode: Mode): Fake {
 		if (mode === 'claim-read-failed' && posted) throw new Error('ps unavailable');
 		if (mode === 'after-read-failed' && posted && failedReads++ === 0) throw new Error('ps unavailable');
 		if (mode === 'relookup-failed' && deleted) throw new Error('ps unavailable');
-		// SIGTERM 을 견딘 내 Safari 가 기다림의 마지막 확인(기한 100ms 앞) 때 내려가고, 다른 시작 시각의 쓰던 Safari 가 그 pid 를 받았다
-		if (mode === 'stubborn-replaced' && mineTermAt !== null && now - mineTermAt >= QUIT_LIMIT_MS - 100)
+		// SIGTERM 을 견딘 내 Safari 가 기다림의 기한(5000ms)에 내려가고, 다른 시작 시각의 쓰던 Safari 가 그 pid 를 받았다
+		if (mode === 'stubborn-replaced' && mineTermAt !== null && now - mineTermAt >= QUIT_LIMIT_MS)
 			replace(MINE, everyday(MINE, T3));
+		// 기한(5000ms)부터 같은 pid·시작 시각에 다른 프로그램의 명령줄이 보인다
+		if (mode === 'split-at-5000' && mineTermAt !== null && now - mineTermAt >= QUIT_LIMIT_MS)
+			return withMine('/usr/bin/other --automation');
 		return list.map((p) => ({ ...p }));
 	};
 
@@ -452,16 +463,28 @@ function fakeHost(mode: Mode): Fake {
 			if (pid !== MINE) return void remove(pid);
 			if (mode === 'eperm') throw Object.assign(new Error('kill EPERM'), { code: 'EPERM' });
 			if (sig === 'SIGKILL') mineKilled = true;
-			if (sig === 'SIGTERM') mineTermed = true;
+			if (sig === 'SIGTERM') {
+				mineTermed = true;
+				mineTermAt ??= now;
+			}
 			if (mode === 'late-gone' && sig === 'SIGKILL') return void remove(pid);
 			if (
-				['stubborn', 'exiting', 'exiting-unknown', 'split-identity', 'incomplete-flag', 'late-same', 'late-gone', 'slow-reads'].includes(mode)
+				[
+					'stubborn',
+					'stubborn-replaced',
+					'exiting',
+					'exiting-unknown',
+					'split-identity',
+					'incomplete-flag',
+					'late-same',
+					'late-gone',
+					'slow-reads',
+					'during-sleep',
+					'resume-much-later',
+					'split-at-5000'
+				].includes(mode)
 			)
 				return;
-			if (mode === 'stubborn-replaced') {
-				mineTermAt ??= now;
-				return;
-			}
 			remove(pid);
 		},
 		fetch: respond,
@@ -475,6 +498,13 @@ function fakeHost(mode: Mode): Fake {
 		now: () => now,
 		sleep: async (ms) => {
 			now += ms;
+			// 마지막 확인(4900ms) 뒤 잠든 사이, 기한(5000ms)에 내 Safari 가 내려가고 다른 프로그램이 그 pid 를 받는다.
+			// resume-much-later 는 그 잠에서 30 분 뒤에야 깨어난다
+			if ((mode === 'during-sleep' || mode === 'resume-much-later') && !swapped && mineTermAt !== null && now - mineTermAt >= QUIT_LIMIT_MS) {
+				swapped = true;
+				if (mode === 'resume-much-later') now += 1_800_000;
+				replace(MINE, proc(MINE, '/usr/bin/other', T3));
+			}
 		},
 		exitFailure: (lines) => void exitLines.push(...lines),
 		lock: {
@@ -504,6 +534,7 @@ function fakeHost(mode: Mode): Fake {
 		lockHeld: () => locked,
 		order,
 		psLimits,
+		limitsAfterTerm,
 		exitLines
 	};
 }
@@ -671,10 +702,27 @@ describe('WebDriver.start()·quit() 의 정리', () => {
 		expect(r.lockHeld()).toBe(false);
 	});
 
-	it('SIGTERM 뒤 SIGKILL 전에 그 pid 를 다른 시작 시각의 Safari 가 받았으면 SIGKILL 을 보내지 않는다', async () => {
+	it('SIGTERM 뒤 기한(5000ms)에 그 pid 를 다른 시작 시각의 Safari 가 받았으면 SIGKILL 을 보내지 않는다', async () => {
 		const r = await run('stubborn-replaced');
 		expect(r.error).toBe('');
 		expect(safariSignals(r)).toEqual([[MINE, 'SIGTERM']]);
+	});
+
+	it.each(['during-sleep', 'resume-much-later'] as const)(
+		'마지막 확인 뒤 잠든 사이 그 pid 를 다른 프로그램이 받았으면(%s) 예전 확인으로 SIGKILL 하지 않는다',
+		async (mode) => {
+			const r = await run(mode);
+			expect(r.error).toBe('');
+			expect(safariSignals(r)).toEqual([[MINE, 'SIGTERM']]);
+			expect(r.processes().map((p) => p.args)).toEqual(['/usr/bin/other']);
+		}
+	);
+
+	it('기한(5000ms)부터 같은 pid·시작 시각에 다른 명령줄이 보이면 SIGKILL 하지 않고 실패한다(split-at-5000)', async () => {
+		const r = await run('split-at-5000');
+		expect(safariSignals(r)).toEqual([[MINE, 'SIGTERM']]);
+		expect(r.error).toMatch(/4100001.*확인하지 못해.*SIGTERM 을 보냈고.*다음 신호를 보내지 않았다/);
+		expect(r.error).toMatch(RECHECK);
 	});
 
 	it('드라이버가 내려가지 않아도 Safari 정리를 끝까지 하고, 둘을 모아 알린 뒤 잠금을 놓는다', async () => {
@@ -765,18 +813,21 @@ describe('WebDriver.start()·quit() 의 정리', () => {
 		const r = await run('late-same');
 		expect(safariSignals(r)).toEqual([[MINE, 'SIGTERM']]);
 		expect(r.error).toMatch(/4100001.*기한을 넘겨.*SIGTERM 을 보냈고.*다음 신호를 보내지 않았다/);
-		// SIGTERM 뒤 첫 읽기는 기한(5000ms) 전부를, 둘째 읽기는 남은 시간만 받는다. 바닥값으로 늘리지 않는다
-		const afterTerm = r.psLimits.slice(-2);
-		expect(afterTerm).toEqual([QUIT_LIMIT_MS, QUIT_LIMIT_MS - SLOW_PS_MS - 100]);
+		// 기다림의 읽기도, SIGKILL 앞의 새 확인(제 기한 5000ms)도 늦게 답해 쓰지 않는다
+		expect(r.limitsAfterTerm).toEqual([QUIT_LIMIT_MS, PS_LIMIT_MS]);
 		expect(r.order.at(-1)).toBe('release');
 	});
 
-	it('ps 에는 기한까지 남은 시간만 준다. 1 초가 안 남았어도 늘리지 않는다(slow-reads)', async () => {
+	it('기다림의 ps 에는 기한까지 남은 시간만 준다. 1 초가 안 남았어도 늘리지 않는다(slow-reads)', async () => {
 		const r = await run('slow-reads');
-		// SIGTERM 뒤 읽기는 0, 1400, 2800, 4200ms 에 시작한다. 마지막은 800ms 만 받고, 기한을 넘겨 답해 쓰지 않는다
-		expect(r.psLimits.slice(-4)).toEqual([5000, 3600, 2200, 800]);
-		expect(safariSignals(r)).toEqual([[MINE, 'SIGTERM']]);
-		expect(r.error).toMatch(/4100001.*기한을 넘겨.*SIGTERM 을 보냈고/);
+		// SIGTERM 뒤 기다림의 읽기는 0, 1400, 2800, 4200ms 에 시작한다. 넷째는 800ms 만 받고 늦게 답해 쓰지 않는다.
+		// 그 뒤 SIGKILL 앞의 새 확인은 제 기한(5000ms)을 받고 제때 답해 같은 Safari 를 보인다
+		expect(r.limitsAfterTerm.slice(0, 5)).toEqual([5000, 3600, 2200, 800, PS_LIMIT_MS]);
+		expect(safariSignals(r)).toEqual([
+			[MINE, 'SIGTERM'],
+			[MINE, 'SIGKILL']
+		]);
+		expect(r.error).toMatch(/4100001.*SIGKILL 뒤에도 내려가지 않았다/);
 	});
 
 	it('SIGKILL 뒤 늦게 온 "내려갔다" 는 성공이 아니다(late-gone)', async () => {
@@ -786,7 +837,8 @@ describe('WebDriver.start()·quit() 의 정리', () => {
 			[MINE, 'SIGKILL']
 		]);
 		expect(r.error).toMatch(/4100001.*기한을 넘겨.*SIGKILL 을 보낸 뒤/);
-		expect(r.psLimits.at(-1)).toBe(KILL_LIMIT_MS);
+		// 기다림의 읽기(2000ms)와 마지막 확인(제 기한 5000ms) 모두 늦게 답했다
+		expect(r.psLimits.slice(-2)).toEqual([KILL_LIMIT_MS, PS_LIMIT_MS]);
 		expect(r.order.at(-1)).toBe('release');
 		expect(r.lockHeld()).toBe(false);
 	});
