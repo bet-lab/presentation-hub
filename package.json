@@ -12,6 +12,7 @@
 		"test:safari": "vitest run --project safari",
 		"build": "vite build && vite build --config vite.builder.config.ts",
 		"start": "node build/index.js",
+		"content:link": "node build/content-link.js",
 		"test:e2e": "playwright test"
 	},
 	"dependencies": {

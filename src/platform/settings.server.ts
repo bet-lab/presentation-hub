@@ -8,10 +8,13 @@ export type HubSettings = { hubRoot: string; contentRoot: string; cacheDir: stri
 
 const HUB_PACKAGE = 'presentation-hub';
 
-// 이 파일에서 위로 올라가며 허브의 package.json 을 찾는다.
-// 소스(src/platform/)에서 돌 때와 빌드한 묶음(build/)에서 돌 때 깊이가 달라서 층수를 박지 않는다.
-const findHubRoot = (): string => {
-	let dir = dirname(fileURLToPath(import.meta.url));
+/**
+ * file(허브 안의 파일)의 링크를 푼 실제 경로에서 위로 올라가며 허브의 package.json 을 찾는다.
+ * 소스(src/)에서 돌 때와 빌드한 묶음(build/)에서 돌 때 깊이가 달라서 층수를 박지 않는다.
+ * 내용 폴더의 링크(.hub/check)로 불려도 링크를 먼저 풀므로 허브를 찾는다. 작업 폴더와 환경 변수는 보지 않는다.
+ */
+export const hubRootFrom = (file: string): string => {
+	let dir = dirname(realpathSync(file));
 	for (;;) {
 		const manifest = join(dir, 'package.json');
 		if (existsSync(manifest)) {
@@ -73,7 +76,7 @@ const resolveCacheDir = (env: NodeJS.ProcessEnv, cwd: string): string => {
  * presentation-hub/ 다. 상대 경로는 cwd 기준으로 푼다. 내용 폴더가 없거나 폴더가 아니면 던진다(설정 오류).
  */
 export function readHubSettings(env: NodeJS.ProcessEnv, cwd: string = process.cwd()): HubSettings {
-	const hubRoot = findHubRoot();
+	const hubRoot = hubRootFrom(fileURLToPath(import.meta.url));
 	return {
 		hubRoot,
 		contentRoot: resolveContentRoot(env, hubRoot, cwd),
