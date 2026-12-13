@@ -508,6 +508,18 @@ describe.each(MODES)('감시 빌드($name)', ({ mode }) => {
 		}
 	});
 
+	it('장면 폴더를 밖으로 옮겼다가 훑는 사이에 되돌려 놓아도 빌드가 돈다', async () => {
+		// 그 사이 빌더가 폴더가 없는 장면 목록을 읽었을 수 있다. 되돌려 놓은 뒤의 상태로 다시 빌드해야 한다
+		const dir = file('scenes/sample-card');
+		const away = file('.sample-card-away');
+		const mark = w.mark();
+		await rename(dir, away);
+		await rename(away, dir);
+		expect((await w.next(mark, (e) => e.ok)).ok).toBe(true);
+		await w.quiet();
+		expect((await w.gens.current()).generation?.manifest.scenes['sample-card']).toBeDefined();
+	});
+
 	it('package.json 을 임시 파일의 이름을 바꾸는 식으로 두 번 저장해도 두 번 다 빌드가 돈다', async () => {
 		const pkg = file('package.json');
 		const original = await readFile(pkg, 'utf8');
@@ -565,6 +577,35 @@ describe.each(MODES)('감시 빌드($name)', ({ mode }) => {
 });
 
 describe('감시 빌드의 시작과 뿌리', () => {
+	it('훑어 견주는 감시는 내용의 package.json 이 링크이면 그 대상 파일이 바뀐 것도 찾는다', async () => {
+		const content = await copyFixtureContent();
+		const outside = await tempDir('ph-watch-linked-pkg-');
+		const pkg = join(content.root, 'package.json');
+		const target = join(outside.dir, 'package.json');
+		const linked = await watch({ contentRoot: content.root, watchMode: 'poll' });
+		try {
+			await linked.gens.current();
+			await cp(pkg, target);
+			let mark = linked.mark();
+			await rm(pkg);
+			await symlink(target, pkg);
+			await linked.next(mark);
+			await linked.quiet();
+			// 링크는 그대로 두고 대상만 고친다
+			mark = linked.mark();
+			const from = linked.changes.length;
+			const parsed: unknown = JSON.parse(await readFile(target, 'utf8'));
+			const changed = { ...(typeof parsed === 'object' && parsed !== null ? parsed : {}), description: '대상만 고침' };
+			await writeFile(target, `${JSON.stringify(changed, null, '\t')}\n`);
+			await linked.next(mark);
+			expect(linked.changes.slice(from).some((c) => c.path === 'package.json' && c.build)).toBe(true);
+		} finally {
+			await linked.close();
+			await content.cleanup();
+			await outside.cleanup();
+		}
+	});
+
 	it.each(MODES)('첫 빌드가 도는 사이에 고친 장면도 결국 세대에 든다($name)', async ({ mode }) => {
 		const content = await copyFixtureContent();
 		const preview = join(content.root, 'scenes/sample-card/preview.json');
