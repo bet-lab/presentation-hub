@@ -24,6 +24,20 @@ function imageSetRefs(value: string, refs: Set<string>): void {
 	}
 }
 
+const XML_ENTITIES = new Map([
+	['quot', '"'], ['apos', "'"], ['amp', '&'], ['lt', '<'], ['gt', '>']
+]);
+
+/** SVG 의 따옴표와 문서 조각을 읽기 위해 XML 기본 엔티티와 숫자 문자 참조를 한 번만 푼다. */
+export function decodeSvgText(text: string): string {
+	return text.replace(/&(quot|apos|amp|lt|gt|#\d+|#x[\da-fA-F]+);/g, (match, name: string) => {
+		if (!name.startsWith('#')) return XML_ENTITIES.get(name) ?? match;
+		const point = name.startsWith('#x') ? Number.parseInt(name.slice(2), 16) : Number(name.slice(1));
+		if (point > 0x10ffff || (point >= 0xd800 && point <= 0xdfff)) return match;
+		return String.fromCodePoint(point);
+	});
+}
+
 /**
  * Vite 8.4.2 assetToDataURL 의 텍스트 분기(svgToDataURL). 나머지는 모두 base64 다.
  * 공백과 따옴표 등이 바뀐 뒤의 글을 써야 image-set 의 선택지와 CSS 주소가 Vite 와 일치한다.
