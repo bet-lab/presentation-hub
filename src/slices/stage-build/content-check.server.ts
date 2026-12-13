@@ -119,7 +119,7 @@ async function typeStep(hubRoot: string, contentRoot: string): Promise<TypeStep>
 /** 빌드 갈래의 결과를 알린다. 통과면 true */
 function reportBuild(step: BuildStep): boolean {
 	if (step instanceof BuildPassed) {
-		say(`빌드 검사: 통과(장면 ${step.scenes.length}개)`);
+		say(`빌드 검사: 통과(허브의 장면까지 ${step.scenes.length}개)`);
 		return true;
 	}
 	if (step instanceof BuildFailed) {

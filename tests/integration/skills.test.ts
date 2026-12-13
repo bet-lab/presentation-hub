@@ -319,7 +319,7 @@ describe('.hub/check', () => {
 
 			const checked = await hubCheck(root);
 			expect(checked.code, checked.output).toBe(0);
-			expect(checked.output).toContain('빌드 검사: 통과');
+			expect(checked.output).toMatch(/빌드 검사: 통과\(허브의 장면까지 \d+개\)/);
 			expect(checked.output).toContain('타입 검사: 검사할 장면 파일이 없다');
 			expect(checked.output).toContain('.hub/check: 통과');
 		} finally {
