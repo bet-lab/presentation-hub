@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
 	COMMAND_LIMIT_MS,
+	KILL_LIMIT_MS,
 	QUIT_LIMIT_MS,
 	SESSION_LIMIT_MS,
 	WebDriver,
@@ -117,6 +118,24 @@ describe('프로세스 읽기', () => {
 		expect(readProcessList(selfComm, `${selfArgs}\n 8100 only-in-args`, SELF)).toHaveLength(1);
 	});
 
+	it('앱 경로 없이 짧은 이름 Safari 로만 보이는 줄은 조회 실패다', () => {
+		const bareComm = `${selfComm}\n 5100 Sun Dec 13 11:00:00 2026     Safari`;
+		const bareArgs = `${selfArgs}\n 5100 Safari --automation`;
+		// 두 출력 모두 짧은 이름
+		expect(() => readProcessList(bareComm, bareArgs, SELF)).toThrow(/짧은 이름.*5100/);
+		// comm 은 앱 경로인데 args 가 짧은 이름(인자를 읽지 못한 꼴 포함)
+		const fullComm = `${selfComm}\n 5100 Sun Dec 13 11:00:00 2026     ${SAFARI}`;
+		expect(() => readProcessList(fullComm, `${selfArgs}\n 5100 (Safari)`, SELF)).toThrow(/짧은 이름.*5100/);
+		// 한쪽에만 짧은 이름이 있어도 실패다
+		expect(() => readProcessList(bareComm, selfArgs, SELF)).toThrow(/5100/);
+		expect(() => readProcessList(selfComm, bareArgs, SELF)).toThrow(/5100/);
+		// 이름에 Safari 가 든 다른 프로그램은 넘긴다
+		const helper = '/System/Library/PrivateFrameworks/Safari.framework/SafariLaunchAgent';
+		expect(
+			readProcessList(`${selfComm}\n 5200 Sun Dec 13 11:00:00 2026     ${helper}`, `${selfArgs}\n 5200 ${helper}`, SELF)
+		).toHaveLength(2);
+	});
+
 	it('Safari 도 드라이버도 없으면 시작한다. 다른 프로그램의 인자에 든 Safari 경로는 Safari 가 아니다', () => {
 		expect(refuseToStart([])).toBeNull();
 		expect(refuseToStart([proc(4400, '/usr/bin/printf', `/usr/bin/printf ${SAFARI} --automation`)])).toBeNull();
@@ -188,7 +207,24 @@ type Mode =
 	| 'stubborn-replaced'
 	| 'driver-stuck'
 	| 'eperm'
-	| 'relookup-failed';
+	| 'relookup-failed'
+	| 'invalid-200'
+	| 'invalid-200-error'
+	| 'invalid-missing-caps'
+	| 'invalid-empty-id'
+	| 'driver-eperm'
+	| 'args-incomplete'
+	| 'slow-ps';
+
+/** 세션 요청에 꼴이 다른 성공 답을 주는 길과 그 답 */
+const INVALID_SESSION: Partial<Record<Mode, unknown>> = {
+	'invalid-200': null,
+	'invalid-200-error': { error: 'session not created' },
+	'invalid-missing-caps': { sessionId: 'mock' },
+	'invalid-empty-id': { sessionId: '', capabilities: {} }
+};
+/** 느린 ps 가 답하는 데 걸리는 시간(ms) */
+const SLOW_PS_MS = 2_600;
 
 const DRIVER_PID = 4000000;
 const MINE = 4100001;
@@ -208,6 +244,12 @@ type Fake = {
 	hooks: Set<() => void>;
 	processes(): ProcessInfo[];
 	lockHeld(): boolean;
+	/** 신호와 잠금 놓기의 차례 */
+	order: string[];
+	/** ps 에 준 제한 시간 */
+	psLimits: number[];
+	/** 끝날 때 훅이 알린 줄 */
+	exitLines: string[];
 };
 
 function fakeHost(mode: Mode): Fake {
@@ -222,6 +264,10 @@ function fakeHost(mode: Mode): Fake {
 	let deleted = false;
 	let failedReads = 0;
 	let mineTermAt: number | null = null;
+	let mineKilled = false;
+	const order: string[] = [];
+	const psLimits: number[] = [];
+	const exitLines: string[] = [];
 	const remove = (pid: number) => (list = list.filter((p) => p.pid !== pid));
 	const replace = (pid: number, by: ProcessInfo) => (list = list.map((p) => (p.pid === pid ? by : p)));
 
@@ -240,6 +286,8 @@ function fakeHost(mode: Mode): Fake {
 			output: () => output,
 			kill(sig) {
 				signals.push([DRIVER_PID, sig]);
+				order.push(`signal ${DRIVER_PID} ${sig}`);
+				if (mode === 'driver-eperm') throw new Error(`safaridriver(pid ${DRIVER_PID}) 에 ${sig} 를 보내지 못했다: kill EPERM`);
 				if (mode === 'driver-stuck') return;
 				driverExited = true;
 				remove(DRIVER_PID);
@@ -279,6 +327,11 @@ function fakeHost(mode: Mode): Fake {
 				list.push(automation(OTHER, T2));
 				return Response.json({ value: { error: 'session not created', message: 'busy' } }, { status: 500 });
 			}
+			if (mode in INVALID_SESSION) {
+				// 요청하는 사이 다른 실행의 자동화 Safari 가 떴고, 답은 성공이지만 꼴이 다르다
+				list.push(automation(OTHER, T2));
+				return Response.json({ value: INVALID_SESSION[mode] });
+			}
 			if (mode !== 'missed') list.push(automation(MINE, T2));
 			if (mode === 'failed-late')
 				return Response.json({ value: { error: 'session not created', message: 'late error' } }, { status: 500 });
@@ -291,6 +344,7 @@ function fakeHost(mode: Mode): Fake {
 			if (mode === 'failed-after-session')
 				return Response.json({ value: { error: 'no such window', message: 'window failed' } }, { status: 404 });
 		}
+		if (method === 'DELETE' && path === '/session/') throw new Error('빈 세션 id 로 DELETE 했다');
 		if (method === 'DELETE' && path === '/session/mock') {
 			deleted = true;
 			if (mode === 'replaced') replace(MINE, proc(MINE, '/usr/bin/other', '/usr/bin/other', T2));
@@ -300,7 +354,19 @@ function fakeHost(mode: Mode): Fake {
 		return Response.json({ value: 'ok' });
 	};
 
-	const read = (): ProcessInfo[] => {
+	const read = (limit?: number): ProcessInfo[] => {
+		if (limit !== undefined) psLimits.push(limit);
+		// SIGKILL 뒤의 ps 가 느리다. 제한 시간이 그보다 짧으면 그 시간이 지나 끊긴다
+		if (mode === 'slow-ps' && mineKilled) {
+			if (limit === undefined || limit < SLOW_PS_MS) {
+				now += limit ?? SLOW_PS_MS;
+				throw new Error('ps timed out');
+			}
+			now += SLOW_PS_MS;
+		}
+		// 내 Safari 의 인자가 자동화 표시를 보이지 않는다(pid·시작 시각·실행 파일은 같다)
+		if (mode === 'args-incomplete' && deleted)
+			return list.map((p) => (p.pid === MINE ? { ...p, args: '(Safari)' } : { ...p }));
 		if (mode === 'claim-read-failed' && posted) throw new Error('ps unavailable');
 		if (mode === 'after-read-failed' && posted && failedReads++ === 0) throw new Error('ps unavailable');
 		if (mode === 'relookup-failed' && deleted) throw new Error('ps unavailable');
@@ -311,14 +377,16 @@ function fakeHost(mode: Mode): Fake {
 	};
 
 	const host: Host = {
-		processes: async () => read(),
-		processesSync: () => read(),
+		processes: async (limit) => read(limit),
+		processesSync: (limit) => read(limit),
 		spawnDriver,
 		signal(pid, sig) {
 			signals.push([pid, sig]);
+			order.push(`signal ${pid} ${sig}`);
 			if (pid !== MINE) return void remove(pid);
 			if (mode === 'eperm') throw Object.assign(new Error('kill EPERM'), { code: 'EPERM' });
-			if (mode === 'stubborn') return;
+			if (sig === 'SIGKILL') mineKilled = true;
+			if (mode === 'stubborn' || mode === 'slow-ps') return;
 			if (mode === 'stubborn-replaced') {
 				mineTermAt ??= now;
 				return;
@@ -337,12 +405,17 @@ function fakeHost(mode: Mode): Fake {
 		sleep: async (ms) => {
 			now += ms;
 		},
+		sleepSync: (ms) => {
+			now += ms;
+		},
+		exitFailure: (lines) => void exitLines.push(...lines),
 		lock: {
 			async acquire() {
 				if (locked) throw new Error('잠김');
 				locked = true;
 			},
 			release() {
+				order.push('release');
 				locked = false;
 			}
 		},
@@ -357,7 +430,10 @@ function fakeHost(mode: Mode): Fake {
 		commands: () => requests.map((r) => r.command),
 		hooks,
 		processes: () => list,
-		lockHeld: () => locked
+		lockHeld: () => locked,
+		order,
+		psLimits,
+		exitLines
 	};
 }
 
@@ -381,6 +457,10 @@ async function run(mode: Mode): Promise<Fake & { error: string }> {
 
 const signalled = (f: Fake): number[] => f.signals.map(([pid]) => pid);
 const safariSignals = (f: Fake): [number, string][] => f.signals.filter(([pid]) => pid !== DRIVER_PID);
+/** 증명하지 못한 Safari 를 알리는 말. 이 실행의 것이라고 하지 않고, 확인한 뒤 확실하지 않으면 두라고 한다 */
+const NOT_SHOWN = /이 실행의 것으로 확인되지 않아 신호를 보내지 않았다.*확실하지 않으면 그대로 둔다/;
+/** 증명한 Safari 에만 쓰는 말 */
+const OWN = /이 실행이 띄운 자동화 Safari/;
 
 describe('WebDriver.start()·quit() 의 정리', () => {
 	it('보통은 세션을 닫고 이 실행의 드라이버와 자동화 Safari 만 내린다. 쓰던 Safari 는 건드리지 않는다', async () => {
@@ -430,7 +510,9 @@ describe('WebDriver.start()·quit() 의 정리', () => {
 	it('세션 만들기가 늦게 실패하면 그 사이에 뜬 자동화 Safari 는 증명이 없어 pid 와 끄는 법을 알리고 남긴다', async () => {
 		const r = await run('failed-late');
 		expect(r.error).toMatch(/late error/);
-		expect(r.error).toMatch(/4100001.*신호를 보내지 않았다.*끈다/);
+		// 이 실행의 것이라고 하지 않는다. 확인하고, 확실하지 않으면 두라고 알린다
+		expect(r.error).toMatch(new RegExp(`4100001.*${NOT_SHOWN.source}`));
+		expect(r.error).not.toMatch(OWN);
 		expect(safariSignals(r)).toEqual([]);
 		expect(r.processes().map((p) => p.pid)).toEqual([MINE]);
 		expect(r.lockHeld()).toBe(false);
@@ -477,16 +559,20 @@ describe('WebDriver.start()·quit() 의 정리', () => {
 		const r = await run('pre-post');
 		expect(r.commands()).toEqual(['GET /status']);
 		expect(r.error).toMatch(/safaridriver 가 돌지 않는다/);
+		// 떠 있는 자동화 Safari 는 알리되 이 실행의 것이라고 하지 않는다
+		expect(r.error).toMatch(new RegExp(`4200002.*${NOT_SHOWN.source}`));
+		expect(r.error).not.toMatch(OWN);
 		expect(safariSignals(r)).toEqual([]);
 		expect(r.processes().map((p) => p.pid)).toEqual([OTHER]);
 		expect(r.lockHeld()).toBe(false);
 	});
 
-	it('세션을 요청하기 전에 프로세스가 끝나도 끝날 때의 정리가 Safari 를 갖지 않는다(exit-pre-post)', async () => {
+	it('세션을 요청하기 전에 프로세스가 끝나도 끝날 때의 정리가 Safari 를 갖지 않고, 본 것을 알린다(exit-pre-post)', async () => {
 		const r = await run('exit-pre-post');
 		expect(safariSignals(r)).toEqual([]);
 		expect(r.signals).toEqual([[DRIVER_PID, 'SIGKILL']]);
 		expect(r.processes().map((p) => p.pid)).toEqual([OTHER]);
+		expect(r.exitLines.join('\n')).toMatch(new RegExp(`4200002.*${NOT_SHOWN.source}`));
 	});
 
 	it('세션을 여는 동안 자동화 Safari 가 둘 뜨면 어느 것에도 신호를 보내지 않고 까닭을 알린다', async () => {
@@ -551,6 +637,52 @@ describe('WebDriver.start()·quit() 의 정리', () => {
 		expect(r.lockHeld()).toBe(false);
 	});
 
+	it.each(['invalid-200', 'invalid-200-error', 'invalid-missing-caps', 'invalid-empty-id'] as const)(
+		'꼴이 다른 세션 답(%s)은 세션 만들기 실패다. 소유를 정하지 않고, 빈 id 로 DELETE 하지 않는다',
+		async (mode) => {
+			const r = await run(mode);
+			expect(safariSignals(r)).toEqual([]);
+			expect(r.commands()).toEqual(['GET /status', 'POST /session']);
+			expect(r.error).toMatch(/세션 답의 꼴이 다르다/);
+			expect(r.error).toMatch(new RegExp(`4200002.*${NOT_SHOWN.source}`));
+			expect(r.processes().map((p) => p.pid)).toEqual([OTHER]);
+			expect(r.lockHeld()).toBe(false);
+		}
+	);
+
+	it('드라이버에 신호를 보내지 못하면(EPERM) 내려간 것으로 보지 않고, Safari 정리를 끝까지 한 뒤 함께 알린다', async () => {
+		const r = await run('driver-eperm');
+		expect(r.error).toMatch(/safaridriver\(pid 4000000\).*EPERM/);
+		expect(safariSignals(r)).toEqual([[MINE, 'SIGTERM']]);
+		expect(r.order.at(-1)).toBe('release');
+		expect(r.lockHeld()).toBe(false);
+	});
+
+	it('같은 pid·시작 시각·실행 파일인데 인자에 자동화 표시가 보이지 않으면 신호 없이 실패한다(args-incomplete)', async () => {
+		const r = await run('args-incomplete');
+		expect(safariSignals(r)).toEqual([]);
+		expect(r.error).toMatch(/4100001.*확인하지 못해.*신호를 보내지 않았다/);
+		expect(r.processes().map((p) => p.pid)).toEqual([MINE]);
+		expect(r.lockHeld()).toBe(false);
+	});
+
+	it('SIGKILL 뒤의 ps 가 느리면 남은 시간으로 끊고, 더 보내지 않고 실패한 뒤 마지막에 잠금을 놓는다', async () => {
+		const r = await run('slow-ps');
+		expect(safariSignals(r)).toEqual([
+			[MINE, 'SIGTERM'],
+			[MINE, 'SIGKILL']
+		]);
+		expect(r.error).toMatch(/4100001.*다시 확인하지 못해.*ps timed out/);
+		expect(r.psLimits.at(-1)).toBeLessThanOrEqual(KILL_LIMIT_MS);
+		expect(r.order.at(-1)).toBe('release');
+		expect(r.lockHeld()).toBe(false);
+	});
+
+	it('잠금은 모든 신호 뒤에 놓는다', async () => {
+		const r = await run('normal');
+		expect(r.order).toEqual([`signal ${DRIVER_PID} SIGTERM`, `signal ${MINE} SIGTERM`, 'release']);
+	});
+
 	it('답하지 않는 세션 요청은 그 명령의 제한 시간 신호로 끝나고, 드라이버를 내린다', async () => {
 		const r = await run('hang');
 		expect(r.timeouts.map((t) => t.ms)).toContain(SESSION_LIMIT_MS);
@@ -577,12 +709,14 @@ describe('WebDriver.start()·quit() 의 정리', () => {
 		for (const hook of [...foreign.hooks]) hook();
 		expect(signalled(foreign)).toEqual([DRIVER_PID]);
 		expect(foreign.lockHeld()).toBe(false);
+		expect(foreign.exitLines.join('\n')).toMatch(new RegExp(`4100001, 4200002.*${NOT_SHOWN.source}`));
 
 		const mine = fakeHost('normal');
 		await WebDriver.start(mine.host);
 		for (const hook of [...mine.hooks]) hook();
 		expect(signalled(mine)).toEqual([DRIVER_PID, MINE]);
 		expect(mine.lockHeld()).toBe(false);
+		expect(mine.exitLines).toEqual([]);
 
 		// 끝나기 전에 내 Safari 가 내려가고 같은 pid 를 다른 프로세스가 받았으면 그 pid 에 신호를 보내지 않는다
 		const reused = fakeHost('normal');
