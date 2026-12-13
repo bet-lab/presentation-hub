@@ -39,12 +39,13 @@ function inUse(port: number): Promise<boolean> {
 	});
 }
 
-export function portLock(port: number): Lock {
+/** probe 는 시험이 바꾼다. 이어 보기와 듣기 사이에 다른 프로그램이 포트를 잡는 경우를 만들 때 쓴다 */
+export function portLock(port: number, probe: (port: number) => Promise<boolean> = inUse): Lock {
 	let server: Server | null = null;
 	return {
 		async acquire() {
 			if (server !== null) throw new Error('이 잠금은 이미 잡았다');
-			if (await inUse(port)) throw busy(port);
+			if (await probe(port)) throw busy(port);
 			const s = createServer((socket) => socket.destroy());
 			try {
 				await new Promise<void>((done, fail) => {

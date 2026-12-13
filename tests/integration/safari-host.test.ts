@@ -312,6 +312,17 @@ describe('portLock', () => {
 		expect(reply).toBe('other');
 	});
 
+	it('이어 볼 때는 비었다가 들으려 할 때 쓰이고 있으면(그 사이 다른 프로그램이 잡았으면) 넘겨받지 않는다', async () => {
+		const port = await freePort();
+		const other = createServer((socket) => socket.on('error', () => undefined).end('other'));
+		await new Promise<void>((done) => other.listen({ port, host: '127.0.0.1' }, () => done()));
+		cleanups.push(() => new Promise((done) => other.close(() => done(undefined))));
+
+		await expect(portLock(port, async () => false).acquire()).rejects.toThrow(
+			/127\.0\.0\.1:\d+.*다른 Safari 시험\(또는 다른 프로그램\)/
+		);
+	});
+
 	it('놓으면 같은 프로세스가 다시 잡는다', async () => {
 		const port = await freePort();
 		const lock = portLock(port);
