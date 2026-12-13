@@ -360,25 +360,13 @@ const cannotList = (error: unknown): string =>
 const ownLabel = (pid: number): string => `이 실행이 띄운 자동화 Safari(pid ${pid})`;
 const OWN_HINT = '그 창에서 Safari > Safari 종료(⌘Q), 또는 kill <pid> 로 끈다';
 
-/**
- * 기한까지 cond 를 본다. cond 에는 기한까지 남은 시간(적어도 PS_FLOOR_MS)을 주어, 그 안에서 끝내게 한다.
- * 마지막 확인은 기한에 닿은 뒤에 한다. 기한 안에 참이 되면 true.
- */
-async function waitUntil(host: Host, cond: (limitMs: number) => boolean | Promise<boolean>, ms: number): Promise<boolean> {
+/** 기한까지 cond 를 본다. 마지막 확인은 기한에 닿은 뒤에 한다. 기한 안에 참이 되면 true */
+async function waitUntil(host: Host, cond: () => boolean, ms: number): Promise<boolean> {
 	const deadline = host.now() + ms;
 	for (;;) {
-		if (await cond(Math.max(deadline - host.now(), PS_FLOOR_MS))) return true;
+		if (cond()) return true;
 		if (host.now() >= deadline) return false;
 		await host.sleep(POLL_MS);
-	}
-}
-
-function waitUntilSync(host: Host, cond: (limitMs: number) => boolean, ms: number): boolean {
-	const deadline = host.now() + ms;
-	for (;;) {
-		if (cond(Math.max(deadline - host.now(), PS_FLOOR_MS))) return true;
-		if (host.now() >= deadline) return false;
-		host.sleepSync(POLL_MS);
 	}
 }
 
@@ -392,18 +380,20 @@ async function stopDriver(host: Host, driver: DriverProcess): Promise<void> {
 	throw new Error(`safaridriver(pid ${String(driver.pid)}) 가 SIGKILL 뒤에도 내려가지 않았다. 확인한 뒤 끈다`);
 }
 
-/** 목록을 다시 보고 증명한 Safari 가 내려갔는지 판정한다. 다시 보지 못하거나 신원을 확인하지 못하면 던진다 */
-function judge(list: readonly ProcessInfo[] | Error, safari: ProcessInfo): boolean {
+/** 증명한 Safari 를 다시 본 결과. 다시 보지 못했거나 신원을 확인하지 못했으면 알릴 까닭(Error) */
+type Look = 'gone' | 'same' | Error;
+
+function lookAt(list: readonly ProcessInfo[] | Error, safari: ProcessInfo): Look {
 	if (list instanceof Error)
-		throw new Error(`${ownLabel(safari.pid)} 를 다시 확인하지 못해 신호를 더 보내지 않았다: ${list.message}. 남아 있으면 ${OWN_HINT}`, {
+		return new Error(`${ownLabel(safari.pid)} 를 다시 확인하지 못해 신호를 더 보내지 않았다: ${list.message}. 남아 있으면 ${OWN_HINT}`, {
 			cause: list
 		});
 	const state = presence(list, safari);
 	if (state === 'unknown')
-		throw new Error(
+		return new Error(
 			`${ownLabel(safari.pid)} 가 그대로인지 확인하지 못해(명령줄에 자동화 표시가 보이지 않는다) 신호를 보내지 않았다. 남아 있으면 ${OWN_HINT}`
 		);
-	return state === 'gone';
+	return state;
 }
 
 const asError = (e: unknown): Error => (e instanceof Error ? e : new Error(String(e)));
@@ -417,37 +407,63 @@ function sendTo(host: Host, safari: ProcessInfo, sig: NodeJS.Signals): void {
 }
 
 /**
+ * 신호 뒤 기한까지 다시 본다. ps 에는 기한까지 남은 시간(적어도 PS_FLOOR_MS)을 준다. 끝나는 Safari 는 잠깐 읽히지 않을
+ * 수 있어(짧은 이름으로 보인다) 다시 보지 못한 것만으로 멈추지 않는다. 내려갔으면 바로, 아니면 기한에 닿은 뒤의 마지막
+ * 결과를 돌려준다. 그 결과가 같은 Safari 일 때만 다음 신호를 보낸다.
+ */
+async function settle(host: Host, look: (limitMs: number) => Promise<Look>, ms: number): Promise<Look> {
+	const deadline = host.now() + ms;
+	for (;;) {
+		const state = await look(Math.max(deadline - host.now(), PS_FLOOR_MS));
+		if (state === 'gone' || host.now() >= deadline) return state;
+		await host.sleep(POLL_MS);
+	}
+}
+
+function settleSync(host: Host, look: (limitMs: number) => Look, ms: number): Look {
+	const deadline = host.now() + ms;
+	for (;;) {
+		const state = look(Math.max(deadline - host.now(), PS_FLOOR_MS));
+		if (state === 'gone' || host.now() >= deadline) return state;
+		host.sleepSync(POLL_MS);
+	}
+}
+
+/** 신호를 보낼지. 내려갔으면 false, 같은 Safari 면 true, 확인하지 못했으면 그 까닭을 던진다(보내지 않는다) */
+function stillThere(state: Look): boolean {
+	if (state instanceof Error) throw state;
+	return state === 'same';
+}
+
+/**
  * 증명한 자동화 Safari 를 내린다. 신호마다 바로 앞에서 같은 프로세스인지 다시 본다. 내려갔으면(또는 pid 를 다른
  * 프로세스가 받았으면) 더 보내지 않는다. 다시 보지 못하거나, 신원을 확인하지 못하거나, 신호가 실패하거나, SIGKILL 뒤에도
  * 남으면 던진다. 기다림의 마지막 확인이 SIGKILL 바로 앞의 다시 보기다.
  */
 async function stopSafari(host: Host, safari: ProcessInfo): Promise<void> {
-	const gone = async (limitMs: number): Promise<boolean> =>
-		judge(await host.processes(limitMs).catch(asError), safari);
-	if (await gone(PS_LIMIT_MS)) return;
+	const look = async (limitMs: number): Promise<Look> => lookAt(await host.processes(limitMs).catch(asError), safari);
+	if (!stillThere(await look(PS_LIMIT_MS))) return;
 	sendTo(host, safari, 'SIGTERM');
-	if (await waitUntil(host, gone, QUIT_LIMIT_MS)) return;
+	if (!stillThere(await settle(host, look, QUIT_LIMIT_MS))) return;
 	sendTo(host, safari, 'SIGKILL');
-	if (await waitUntil(host, gone, KILL_LIMIT_MS)) return;
+	if (!stillThere(await settle(host, look, KILL_LIMIT_MS))) return;
 	throw new Error(`${ownLabel(safari.pid)} 가 SIGKILL 뒤에도 내려가지 않았다. ${OWN_HINT}`);
 }
 
 /** stopSafari 의 동기판. 프로세스가 끝나는 중(exit 훅)에 쓴다 */
 function stopSafariSync(host: Host, safari: ProcessInfo): void {
-	const gone = (limitMs: number): boolean => {
-		let list: ProcessInfo[] | Error;
+	const look = (limitMs: number): Look => {
 		try {
-			list = host.processesSync(limitMs);
+			return lookAt(host.processesSync(limitMs), safari);
 		} catch (error) {
-			list = asError(error);
+			return lookAt(asError(error), safari);
 		}
-		return judge(list, safari);
 	};
-	if (gone(PS_LIMIT_MS)) return;
+	if (!stillThere(look(PS_LIMIT_MS))) return;
 	sendTo(host, safari, 'SIGTERM');
-	if (waitUntilSync(host, gone, QUIT_LIMIT_MS)) return;
+	if (!stillThere(settleSync(host, look, QUIT_LIMIT_MS))) return;
 	sendTo(host, safari, 'SIGKILL');
-	if (waitUntilSync(host, gone, KILL_LIMIT_MS)) return;
+	if (!stillThere(settleSync(host, look, KILL_LIMIT_MS))) return;
 	throw new Error(`${ownLabel(safari.pid)} 가 SIGKILL 뒤에도 내려가지 않았다. ${OWN_HINT}`);
 }
 

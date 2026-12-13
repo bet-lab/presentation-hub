@@ -214,7 +214,9 @@ type Mode =
 	| 'invalid-empty-id'
 	| 'driver-eperm'
 	| 'args-incomplete'
-	| 'slow-ps';
+	| 'slow-ps'
+	| 'exiting'
+	| 'exiting-unknown';
 
 /** 세션 요청에 꼴이 다른 성공 답을 주는 길과 그 답 */
 const INVALID_SESSION: Partial<Record<Mode, unknown>> = {
@@ -265,6 +267,8 @@ function fakeHost(mode: Mode): Fake {
 	let failedReads = 0;
 	let mineTermAt: number | null = null;
 	let mineKilled = false;
+	let mineTermed = false;
+	let exitingReads = 0;
 	const order: string[] = [];
 	const psLimits: number[] = [];
 	const exitLines: string[] = [];
@@ -364,6 +368,13 @@ function fakeHost(mode: Mode): Fake {
 			}
 			now += SLOW_PS_MS;
 		}
+		// SIGTERM 을 받은 내 Safari 가 끝나는 동안 ps 에 짧은 이름으로 보인다(실제 Safari 에서 본 꼴). 읽기는 조회 실패다
+		if (mode === 'exiting' && mineTermed && exitingReads++ < 3) {
+			if (exitingReads === 3) remove(MINE);
+			throw new Error('프로세스 목록을 읽지 못했다. 앱 경로 없이 짧은 이름으로만 보이는 Safari(pid 4100001) 가 있다');
+		}
+		if (mode === 'exiting-unknown' && mineTermed)
+			return list.map((p) => (p.pid === MINE ? { ...p, args: '(Safari)' } : { ...p }));
 		// 내 Safari 의 인자가 자동화 표시를 보이지 않는다(pid·시작 시각·실행 파일은 같다)
 		if (mode === 'args-incomplete' && deleted)
 			return list.map((p) => (p.pid === MINE ? { ...p, args: '(Safari)' } : { ...p }));
@@ -386,7 +397,8 @@ function fakeHost(mode: Mode): Fake {
 			if (pid !== MINE) return void remove(pid);
 			if (mode === 'eperm') throw Object.assign(new Error('kill EPERM'), { code: 'EPERM' });
 			if (sig === 'SIGKILL') mineKilled = true;
-			if (mode === 'stubborn' || mode === 'slow-ps') return;
+			if (sig === 'SIGTERM') mineTermed = true;
+			if (mode === 'stubborn' || mode === 'slow-ps' || mode === 'exiting' || mode === 'exiting-unknown') return;
 			if (mode === 'stubborn-replaced') {
 				mineTermAt ??= now;
 				return;
@@ -674,6 +686,22 @@ describe('WebDriver.start()·quit() 의 정리', () => {
 		]);
 		expect(r.error).toMatch(/4100001.*다시 확인하지 못해.*ps timed out/);
 		expect(r.psLimits.at(-1)).toBeLessThanOrEqual(KILL_LIMIT_MS);
+		expect(r.order.at(-1)).toBe('release');
+		expect(r.lockHeld()).toBe(false);
+	});
+
+	it('SIGTERM 뒤 끝나는 동안 잠깐 읽지 못해도 기한 안에서 다시 보고, 내려갔으면 더 보내지 않고 성공한다', async () => {
+		const r = await run('exiting');
+		expect(r.error).toBe('');
+		expect(safariSignals(r)).toEqual([[MINE, 'SIGTERM']]);
+		expect(r.processes()).toEqual([]);
+		expect(r.lockHeld()).toBe(false);
+	});
+
+	it('SIGTERM 뒤 기한까지 신원을 확인하지 못하면 SIGKILL 을 보내지 않고 실패한다', async () => {
+		const r = await run('exiting-unknown');
+		expect(safariSignals(r)).toEqual([[MINE, 'SIGTERM']]);
+		expect(r.error).toMatch(/4100001.*확인하지 못해.*신호를 보내지 않았다/);
 		expect(r.order.at(-1)).toBe('release');
 		expect(r.lockHeld()).toBe(false);
 	});
