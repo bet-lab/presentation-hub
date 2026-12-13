@@ -374,11 +374,13 @@ describe('.hub/check', () => {
 			const svg = '<svg xmlns="http://www.w3.org/2000/svg" width="8" height="8"><rect width="8" height="8"/></svg>\n';
 			await writeFile(join(content.root, 'scenes/sample-card/icon.svg'), svg);
 			await cp(join(HUB, 'tests/fixtures/media/dot.png'), join(content.root, 'scenes/raw-canvas/badge.png'));
+			// 글꼴은 타입 검사만 본다. 빌드는 import 한 파일을 산출물로 옮길 뿐이라 내용은 아무 바이트여도 된다
+			await writeFile(join(content.root, 'scenes/raw-canvas/face.woff2'), 'wOF2');
 			await editScene(content.root, 'sample-card/Scene.svelte', (text) =>
 				text.replace("\tlet { props", "\timport icon from './icon.svg';\n\n\tlet { props").replace('<h2>{title}</h2>', '<h2>{title}</h2>\n\t<img src={icon} alt="" />')
 			);
 			await editScene(content.root, 'raw-canvas/mount.ts', (text) =>
-				text.replace("type Props =", "import badge from './badge.png';\n\nconst BADGE: string = badge;\n\ntype Props =").replace('target.append(canvas);', 'target.append(canvas);\n\timage.dataset.badge = BADGE;')
+				text.replace("type Props =", "import badge from './badge.png';\nimport face from './face.woff2';\n\nconst BADGE: string = badge;\nconst FACE: string = face;\n\ntype Props =").replace('target.append(canvas);', 'target.append(canvas);\n\timage.dataset.badge = BADGE;\n\timage.dataset.face = FACE;')
 			);
 			const checked = await hubCheck(content.root);
 			expect(checked.code, checked.output).toBe(0);

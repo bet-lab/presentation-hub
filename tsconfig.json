@@ -10,6 +10,8 @@
 		"tests/architecture/fixtures",
 		"tests/fixtures/content",
 		"examples/content",
-		"skills/*/examples"
+		"skills/*/examples",
+		// 내용 폴더의 타입 검사만 읽는 자산 선언. 허브는 Vite 의 선언을 쓰므로 둘이 겹치지 않게 뺀다
+		"src/scene-kit/assets.d.ts"
 	]
 }
