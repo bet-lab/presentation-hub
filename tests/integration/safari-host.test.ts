@@ -302,6 +302,10 @@ describe('portLock', () => {
 		cleanups.push(() => new Promise((done) => other.close(() => done(undefined))));
 
 		await expect(portLock(port).acquire()).rejects.toThrow(/127\.0\.0\.1:\d+.*다른 Safari 시험\(또는 다른 프로그램\)/);
+		// 무엇이 듣는지 확인하는 법을 주고, 다른 실행의 Safari 나 드라이버는 끄지 말라고 한다
+		await expect(portLock(port).acquire()).rejects.toThrow(
+			new RegExp(`lsof -nP -iTCP:${port} -sTCP:LISTEN.*기다렸다가 다시 돌린다.*Safari 나 safaridriver 는 끄지 않는다`)
+		);
 		const reply = await new Promise<string>((done, fail) => {
 			let data = '';
 			const socket = connect({ port, host: '127.0.0.1' });

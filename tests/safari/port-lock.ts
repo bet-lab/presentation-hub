@@ -6,6 +6,9 @@ import { connect, createServer, type Server } from 'node:net';
 //
 // macOS 에서는 다른 프로그램이 모든 주소(0.0.0.0)에서 그 포트를 듣고 있어도 127.0.0.1 로 들을 수 있고, 그러면 그
 // 프로그램의 루프백 연결을 가로챈다. 그래서 듣기 전에 127.0.0.1 로 이어 본다. 무엇이든 받으면 쓰이고 있는 것이다.
+//
+// 남는 좁은 한계: 다른 프로그램이 이어 보기와 듣기 사이 몇 밀리초 안에 0.0.0.0:47331 을 잡으면, 잠금을 쥔 동안 그
+// 프로그램의 루프백 연결이 이 잠금에 닿아 끊긴다. 두 Safari 시험이 함께 잠금을 쥐거나 Safari 에 신호가 가지는 않는다.
 
 /** 이어 보기에 답을 기다리는 시간. 루프백은 받거나 거절하거나 바로 답한다 */
 const PROBE_LIMIT_MS = 1_000;
@@ -19,7 +22,7 @@ const codeOf = (error: unknown): unknown => (error instanceof Error && 'code' in
 
 const busy = (port: number, cause?: unknown): Error =>
 	new Error(
-		`잠금 포트 127.0.0.1:${port} 를 다른 Safari 시험(또는 다른 프로그램)이 쓰고 있다. 넘겨받지 않는다. 그 실행이 끝난 뒤 다시 돌린다`,
+		`잠금 포트 127.0.0.1:${port} 를 다른 Safari 시험(또는 다른 프로그램)이 쓰고 있다. 넘겨받지 않는다. lsof -nP -iTCP:${port} -sTCP:LISTEN 으로 무엇이 듣는지 확인하고, 기다렸다가 다시 돌린다. 다른 실행의 Safari 나 safaridriver 는 끄지 않는다`,
 		{ cause }
 	);
 
