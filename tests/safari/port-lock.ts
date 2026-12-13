@@ -1,0 +1,42 @@
+import { createServer, type Server } from 'node:net';
+
+// 실제 Safari 시험 사이의 잠금. 고정된 루프백 포트를 혼자 듣는다. 잠금은 운영체제가 쥐고, 잡은 프로세스가 어떻게
+// 끝나든(SIGKILL 이어도) 운영체제가 놓는다. 그래서 남은 잠금 파일도, 오래된 잠금을 넘겨받는 길도 없다. 포트가 쓰이고
+// 있으면 넘겨받지 않고 실패한다.
+
+/** Safari 시험이 잠금으로 듣는 포트(127.0.0.1) */
+export const SAFARI_LOCK_PORT = 47_331;
+
+export type Lock = { acquire(): Promise<void>; release(): void };
+
+const codeOf = (error: unknown): unknown => (error instanceof Error && 'code' in error ? error.code : undefined);
+
+export function portLock(port: number): Lock {
+	let server: Server | null = null;
+	return {
+		async acquire() {
+			if (server !== null) throw new Error('이 잠금은 이미 잡았다');
+			const s = createServer((socket) => socket.destroy());
+			try {
+				await new Promise<void>((done, fail) => {
+					s.once('error', fail);
+					s.listen({ port, host: '127.0.0.1', exclusive: true }, () => done());
+				});
+			} catch (error) {
+				if (codeOf(error) === 'EADDRINUSE')
+					throw new Error(
+						`잠금 포트 127.0.0.1:${port} 를 다른 Safari 시험(또는 다른 프로그램)이 쓰고 있다. 넘겨받지 않는다. 그 실행이 끝난 뒤 다시 돌린다`,
+						{ cause: error }
+					);
+				throw error;
+			}
+			// 잠금이 이 프로세스를 붙들지 않는다
+			s.unref();
+			server = s;
+		},
+		release() {
+			server?.close();
+			server = null;
+		}
+	};
+}
