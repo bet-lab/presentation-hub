@@ -1,6 +1,6 @@
 import { spawn, spawnSync, type ChildProcess } from 'node:child_process';
 import { EventEmitter } from 'node:events';
-import { chmod, writeFile } from 'node:fs/promises';
+import { access, chmod, writeFile } from 'node:fs/promises';
 import { connect, createServer } from 'node:net';
 import { join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
@@ -26,25 +26,43 @@ describe('실제 호스트의 프로세스 목록', () => {
 			if (old === undefined) delete process.env.LC_ALL;
 			else process.env.LC_ALL = old;
 		});
-		expect((await systemHost.processes()).some((p) => p.pid === process.pid)).toBe(true);
-		expect(systemHost.processesSync().some((p) => p.pid === process.pid)).toBe(true);
+		const list = await systemHost.processes();
+		const self = list.find((p) => p.pid === process.pid);
+		expect(self?.startedAt).toMatch(/^[A-Z][a-z]{2} [A-Z][a-z]{2} [ \d]\d \d\d:\d\d:\d\d \d{4}$/);
+		expect(self?.args).toContain('node');
 	});
 
-	it('ps 가 답하지 않으면 준 시간 안에 끊고 조회 실패로 던진다(동기·비동기)', async () => {
-		const bin = await tempDir('ph-slow-ps-');
+	/** PATH 의 첫 자리에 모의 ps 를 둔다 */
+	async function fakePs(script: string): Promise<string> {
+		const bin = await tempDir('ph-fake-ps-');
 		cleanups.push(bin.cleanup);
-		await writeFile(join(bin.dir, 'ps'), '#!/bin/sh\nexec /bin/sleep 5\n');
+		await writeFile(join(bin.dir, 'ps'), script);
 		await chmod(join(bin.dir, 'ps'), 0o755);
 		const old = process.env.PATH;
 		process.env.PATH = bin.dir;
 		cleanups.push(() => (process.env.PATH = old));
+		return bin.dir;
+	}
 
+	it('SIGTERM 을 무시하는 ps 도 준 시간에 끊는다(SIGKILL)', async () => {
+		await fakePs("#!/bin/sh\ntrap '' TERM\n/bin/sleep 2.2\n");
 		const started = Date.now();
-		await expect(systemHost.processes(300)).rejects.toThrow();
-		expect(Date.now() - started).toBeLessThan(3_000);
-		const syncStarted = Date.now();
-		expect(() => systemHost.processesSync(300)).toThrow();
-		expect(Date.now() - syncStarted).toBeLessThan(3_000);
+		await expect(systemHost.processes(400)).rejects.toThrow();
+		expect(Date.now() - started).toBeLessThan(1_500);
+	});
+
+	it('ps 가 끊긴 뒤에도 출력을 붙든 손자가 있으면, 기한에 맞춘 시계로 끝낸다', async () => {
+		// 손자 sleep 이 표준 출력을 물고 있어, ps 를 SIGKILL 해도 execFile 은 그 손자가 끝날 때까지 돌아오지 않는다
+		await fakePs('#!/bin/sh\n/bin/sleep 2 &\nexec /bin/sleep 2\n');
+		const started = Date.now();
+		await expect(systemHost.processes(400)).rejects.toThrow(/400ms 안에 답하지 않았다/);
+		expect(Date.now() - started).toBeLessThan(1_500);
+	});
+
+	it('남은 시간이 없으면 ps 를 띄우지 않고 실패한다', async () => {
+		const dir = await fakePs('#!/bin/sh\n: > "$(dirname "$0")/ran"\n');
+		await expect(systemHost.processes(0)).rejects.toThrow(/남지 않았다/);
+		await expect(access(join(dir, 'ran'))).rejects.toThrow();
 	});
 });
 
@@ -55,10 +73,12 @@ describe('드라이버 자식 프로세스', () => {
 		signalCode: string | null = null;
 		readonly stderr = null;
 		readonly sent: string[] = [];
+		/** kill 이 할 일. eperm: Node 처럼 error 를 바로 내고 false. gone: error 없이 false(ESRCH). ok: true */
+		answer: 'eperm' | 'gone' | 'ok' = 'eperm';
 		kill(sig?: NodeJS.Signals | number): boolean {
 			this.sent.push(String(sig));
-			// Node 의 ChildProcess.kill 은 EPERM 이면 error 를 바로 내고 false 를 돌려준다
-			this.emit('error', Object.assign(new Error('kill EPERM'), { code: 'EPERM' }));
+			if (this.answer === 'ok') return true;
+			if (this.answer === 'eperm') this.emit('error', Object.assign(new Error('kill EPERM'), { code: 'EPERM' }));
 			return false;
 		}
 	}
@@ -73,7 +93,26 @@ describe('드라이버 자식 프로세스', () => {
 		expect(child.sent).toEqual(['SIGTERM']);
 	});
 
-	it('뜨기 전의 오류는 띄우지 못한 것이다', async () => {
+	it('뜨기 전(spawn 이벤트 전)에 보낸 신호의 오류도 그 신호의 실패다. 띄우지 못한 것이 아니다', () => {
+		const child = new FakeChild();
+		const driver = driverFromChild(child);
+		expect(() => driver.kill('SIGTERM')).toThrow(/safaridriver\(pid 4000000\).*SIGTERM.*EPERM/);
+		expect(driver.exited()).toBe(false);
+		expect(driver.output()).toBe('');
+	});
+
+	it('오류 없이 false 면(ESRCH) 이미 내려간 것으로 보고 던지지 않는다', () => {
+		const child = new FakeChild();
+		child.answer = 'gone';
+		const driver = driverFromChild(child);
+		child.emit('spawn');
+		expect(() => driver.kill('SIGTERM')).not.toThrow();
+		expect(driver.exited()).toBe(true);
+		expect(driver.output()).toBe('');
+		expect(driver.faults()).toEqual([]);
+	});
+
+	it('뜨기 전의 다른 오류는 띄우지 못한 것이다', async () => {
 		const child = new FakeChild();
 		const driver = driverFromChild(child);
 		child.emit('error', Object.assign(new Error('spawn safaridriver ENOENT'), { code: 'ENOENT' }));
@@ -81,52 +120,103 @@ describe('드라이버 자식 프로세스', () => {
 		expect(driver.exited()).toBe(true);
 		expect(driver.output()).toMatch(/ENOENT/);
 	});
+
+	it('뜬 뒤 신호 밖에서 난 오류는 적어 두었다가 정리 때 알린다', () => {
+		const child = new FakeChild();
+		const driver = driverFromChild(child);
+		child.emit('spawn');
+		child.emit('error', new Error('read ECONNRESET'));
+		expect(driver.exited()).toBe(false);
+		expect(driver.faults().map((e) => e.message)).toEqual(['read ECONNRESET']);
+	});
+
+	it('실제 자식 프로세스에서도 spawn 이벤트 전의 EPERM 을 신호 실패로 알린다(따로 된 프로세스)', () => {
+		const r = spawnSync(process.execPath, ['--input-type=module', '-e', EARLY_CHILD], { encoding: 'utf8', timeout: 20_000 });
+		expect(r.status, r.stderr).toBe(0);
+		const result: unknown = JSON.parse(r.stdout.trim().split('\n').at(-1) ?? '{}');
+		expect(result).toMatchObject({ exitedBefore: false, exitedAfter: false, output: '' });
+		expect(Reflect.get(result as object, 'thrown')).toMatch(/safaridriver\(pid \d+\) 에 SIGTERM 을 보내지 못했다.*EPERM/);
+	});
 });
+
+const WEBDRIVER_MODULE = pathToFileURL(resolve(import.meta.dirname, '../safari/webdriver.ts')).href;
+
+// 실제 systemHost.spawnDriver 를 쓰되 띄울 것을 /bin/sleep 으로 바꾸고, 그 자식 핸들의 신호가 EPERM 을 돌려주게 한다.
+// spawn 이벤트가 오기 전에 SIGTERM 을 보낸다. 끝에 그 자식(이 프로세스의 것)을 pid 로 내린다.
+const EARLY_CHILD = `import { ChildProcess } from 'node:child_process';
+import { constants } from 'node:os';
+import { systemHost } from ${JSON.stringify(WEBDRIVER_MODULE)};
+const original = ChildProcess.prototype.spawn;
+let child;
+ChildProcess.prototype.spawn = function (options) {
+	const rc = original.call(this, { ...options, file: '/bin/sleep', args: ['/bin/sleep', '5'] });
+	child = this;
+	this._handle.kill = () => -constants.errno.EPERM;
+	return rc;
+};
+const driver = systemHost.spawnDriver(4444);
+let thrown = '';
+try {
+	driver.kill('SIGTERM');
+} catch (error) {
+	thrown = error.message;
+}
+const exitedBefore = driver.exited();
+await driver.spawned();
+const result = { thrown, exitedBefore, exitedAfter: driver.exited(), output: driver.output() };
+process.kill(child.pid, 'SIGKILL');
+console.log(JSON.stringify(result));`;
 
 // ---------- 끝날 때 훅: 따로 된 Node 프로세스에서 process.exit 로 끝낸다 ----------
 
-const WEBDRIVER_MODULE = pathToFileURL(resolve(import.meta.dirname, '../safari/webdriver.ts')).href;
 // 모의 프로세스 목록과 HTTP 로 실제 WebDriver.start() 를 돌리다가 정해진 자리에서 process.exit(0) 한다.
 // 실제 process.once('exit') 훅과 실제 systemHost.exitFailure(표준 오류에 동기로 쓰고 종료 코드를 바꾼다)를 쓴다.
-// 훅이 돈 뒤의 신호와 남은 pid 를 표준 출력의 마지막 줄에 JSON 으로 찍는다.
+// 끝나는 동안의 신호와 ps 읽기 수를 표준 출력의 마지막 줄에 JSON 으로 찍는다.
 const EXIT_CHILD = `import { writeSync } from 'node:fs';
 import { WebDriver, systemHost } from ${JSON.stringify(WEBDRIVER_MODULE)};
 const mode = process.argv[1];
 const SAFARI = '/Applications/Safari.app/Contents/MacOS/Safari';
 const T = 'Sun Dec 13 11:00:00 2026';
-const auto = (pid) => ({ pid, startedAt: T, exe: SAFARI, args: SAFARI + ' --automation' });
-const DRIVER = { pid: 4000000, startedAt: T, exe: '/usr/bin/safaridriver', args: 'safaridriver --port 4444' };
+const auto = (pid) => ({ pid, startedAt: T, args: SAFARI + ' --automation' });
+const DRIVER = { pid: 4000000, startedAt: T, args: 'safaridriver --port 4444' };
 let list = [];
 let now = 0;
 let posted = false;
+let stopping = false;
 let failedReads = 0;
-const signals = [];
+let exiting = false;
+let exitReads = 0;
+const exitSignals = [];
+// 훅보다 먼저 등록한다. 끝나는 동안의 신호와 읽기를 가른다
+process.on('exit', () => {
+	exiting = true;
+});
 const read = () => {
+	if (exiting) exitReads++;
+	if (mode === 'exit-during-stop' && stopping) process.exit(0);
 	if (mode === 'exit-unconfirmed-read' && posted && failedReads++ === 0) throw new Error('ps unavailable');
 	return list.map((p) => ({ ...p }));
 };
 const host = {
 	...systemHost,
 	processes: async () => read(),
-	processesSync: () => read(),
 	spawnDriver: () => {
 		list.push(DRIVER);
-		let gone = false;
 		return {
 			pid: DRIVER.pid,
 			spawned: async () => {},
-			exited: () => gone,
+			exited: () => false,
 			output: () => '',
+			faults: () => [],
 			kill(sig) {
-				signals.push([DRIVER.pid, sig]);
-				gone = true;
-				list = list.filter((p) => p.pid !== DRIVER.pid);
+				if (exiting) exitSignals.push([DRIVER.pid, sig]);
+				else if (mode === 'exit-during-stop') throw new Error('safaridriver(pid 4000000) 에 ' + sig + ' 을 보내지 못했다: kill EPERM');
 			}
 		};
 	},
 	signal(pid, sig) {
-		signals.push([pid, sig]);
-		if (mode !== 'exit-stubborn') list = list.filter((p) => p.pid !== pid);
+		if (exiting) exitSignals.push([pid, sig]);
+		list = list.filter((p) => p.pid !== pid);
 	},
 	fetch: async (url) => {
 		const path = new URL(url).pathname;
@@ -153,17 +243,20 @@ const host = {
 	freePort: async () => 4444,
 	now: () => now,
 	sleep: async (ms) => { now += ms; },
-	sleepSync: (ms) => { now += ms; },
 	lock: { async acquire() {}, release() {} },
 	onExit: (fn) => {
 		systemHost.onExit(fn);
-		process.once('exit', () => writeSync(1, JSON.stringify({ signals, left: list.map((p) => p.pid) }) + '\\n'));
+		process.once('exit', () => writeSync(1, JSON.stringify({ exitSignals, exitReads }) + '\\n'));
 	}
 };
-await WebDriver.start(host);
+const d = await WebDriver.start(host);
+if (mode === 'exit-during-stop') {
+	stopping = true;
+	await d.quit();
+}
 process.exit(0);`;
 
-type ExitRun = { status: number | null; stderr: string; signals: [number, string][]; left: number[] };
+type ExitRun = { status: number | null; stderr: string; exitSignals: [number, string][]; exitReads: number };
 
 function exitRun(mode: string): ExitRun {
 	const r = spawnSync(process.execPath, ['--input-type=module', '-e', EXIT_CHILD, mode], { encoding: 'utf8', timeout: 30_000 });
@@ -173,45 +266,49 @@ function exitRun(mode: string): ExitRun {
 	return {
 		status: r.status,
 		stderr: r.stderr,
-		signals: Array.isArray(get('signals')) ? (get('signals') as [number, string][]) : [],
-		left: Array.isArray(get('left')) ? (get('left') as number[]) : []
+		exitSignals: Array.isArray(get('exitSignals')) ? (get('exitSignals') as [number, string][]) : [],
+		exitReads: typeof get('exitReads') === 'number' ? (get('exitReads') as number) : -1
 	};
 }
 
-const NOT_SHOWN_TEXT = /이 실행의 것으로 확인되지 않아 신호를 보내지 않았다.*확실하지 않으면 그대로 둔다/;
-const safariOnly = (r: ExitRun) => r.signals.filter(([pid]) => pid !== 4000000);
+const OWN_TEXT = /이 실행이 띄운 자동화 Safari/;
+const DRIVER_LINE = /safaridriver\(pid 4000000\) 에 SIGTERM 을 보냈지만 내려갔는지 확인하지 못했다/;
 
 describe('끝날 때 훅(따로 된 프로세스)', () => {
-	it.each([
-		['exit-before', [4200002]],
-		['exit-requesting', [4100001]],
-		['exit-ambiguous', [4200002, 4100001]],
-		['exit-unconfirmed-read', [4100001]]
-	] as const)('%s: Safari 에 신호 없이 남은 pid 를 표준 오류에 쓰고 0 이 아닌 코드로 끝난다', (mode, left) => {
-		const r = exitRun(mode);
-		expect(safariOnly(r)).toEqual([]);
-		expect(r.left).toEqual(left);
-		expect(r.status).toBe(1);
-		expect(r.stderr).toMatch(new RegExp(`${left.join(', ')}.*${NOT_SHOWN_TEXT.source}`));
-		expect(r.stderr).not.toMatch(/이 실행이 띄운 자동화 Safari/);
+	it.each(['exit-before', 'exit-requesting', 'exit-ambiguous', 'exit-unconfirmed-read', 'exit-confirmed', 'exit-during-stop'])(
+		'%s: Safari 에 신호를 보내지 않고, ps 를 읽지 않고, 드라이버에 SIGTERM 하나를 보낸 뒤 표준 오류에 쓰고 1 로 끝난다',
+		(mode) => {
+			const r = exitRun(mode);
+			expect(r.exitSignals).toEqual([[4000000, 'SIGTERM']]);
+			expect(r.exitReads).toBe(0);
+			expect(r.status).toBe(1);
+			expect(r.stderr).toMatch(DRIVER_LINE);
+		}
+	);
+
+	it('세션을 요청하기 전이면 Safari 에 관해서는 알리지 않는다', () => {
+		expect(exitRun('exit-before').stderr).not.toMatch(/자동화 Safari/);
 	});
 
-	it('증명한 Safari 를 내렸으면 아무것도 쓰지 않고 그대로 끝난다', () => {
+	it.each(['exit-requesting', 'exit-ambiguous', 'exit-unconfirmed-read'])(
+		'%s: 증명하지 못했으면 보지 않았다고 하고, 알 수 없으면 두라고 한다',
+		(mode) => {
+			const r = exitRun(mode);
+			expect(r.stderr).toMatch(/떠 있는 자동화 Safari 를 보지 않았다.*신호를 보내지 않았다.*알 수 없으면 그대로 둔다/);
+			expect(r.stderr).not.toMatch(OWN_TEXT);
+		}
+	);
+
+	it('증명한 Safari 는 끄지 않고 pid·시작 시각과 확인하는 법을 알린다', () => {
 		const r = exitRun('exit-confirmed');
-		expect(safariOnly(r)).toEqual([[4100001, 'SIGTERM']]);
-		expect(r.left).toEqual([]);
-		expect(r.stderr).toBe('');
-		expect(r.status).toBe(0);
+		expect(r.stderr).toMatch(/이 실행이 띄운 자동화 Safari\(pid 4100001, 시작 Sun Dec 13 11:00:00 2026\) 를 끄지 않고 끝났다/);
+		expect(r.stderr).toMatch(/ps -p 4100001 -o lstart=,args=.*--automation/);
 	});
 
-	it('증명한 Safari 가 SIGKILL 뒤에도 남으면 그 pid 를 표준 오류에 쓰고 0 이 아닌 코드로 끝난다', () => {
-		const r = exitRun('exit-stubborn');
-		expect(safariOnly(r)).toEqual([
-			[4100001, 'SIGTERM'],
-			[4100001, 'SIGKILL']
-		]);
-		expect(r.stderr).toMatch(/이 실행이 띄운 자동화 Safari\(pid 4100001\).*내려가지 않았다/);
-		expect(r.status).toBe(1);
+	it('정리 도중에 끝나면 정리가 이미 모은 실패도 알린다', () => {
+		const r = exitRun('exit-during-stop');
+		expect(r.stderr).toMatch(/safaridriver\(pid 4000000\) 에 SIGTERM 을 보내지 못했다: kill EPERM/);
+		expect(r.stderr).toMatch(/이 실행이 띄운 자동화 Safari\(pid 4100001/);
 	});
 });
 
