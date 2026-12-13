@@ -20,8 +20,10 @@ import { SAFARI_LOCK_PORT, portLock, type Lock } from './port-lock.ts';
 //   이 실행의 드라이버는 요청 앞 목록에서 읽은 pid·시작 시각·명령줄이다. 그 줄이 없었거나, 핸들이 이미 끝났거나, 세션 뒤
 //   목록에 셋이 함께 맞는 줄이 없으면 후보로 삼지 않는다. pid 만 같은 드라이버는 다른 드라이버다.
 //   프로세스 목록만으로는 후보가 이 세션의 Safari 인지 모른다(세션 답을 읽기 전에 이 세션의 Safari 가 끝나고 다른 도구의
-//   자동화 Safari 가 떴을 수 있다). 그래서 후보를 고른 뒤 이 세션으로 보낸 명령(세션 닫기는 빼고)이 성공해야 증명한다.
-//   세션이 살아 있으면 그 Safari 는 세션 뒤 목록을 읽을 때도 떠 있었고, 그때 새로 보인 하나뿐인 후보가 그것이다.
+//   자동화 Safari 가 떴을 수 있다). 그래서 후보를 고른 뒤 이 세션으로 창을 물어 빈 글이 아닌 창 식별자를 받아야 증명한다.
+//   그 답을 받은 때 이 실행의 드라이버가 아직 돌아야 하고(그 사이 포트를 다른 프로그램이 받지 못했다), 정리를 시작하기
+//   전이어야 한다. 세션이 살아 있으면 그 Safari 는 세션 뒤 목록을 읽을 때도 떠 있었고, 그때 새로 보인 하나뿐인 후보가
+//   그것이다. WebDriver 의 답은 value 를 실어야 하고, 없으면 실패다.
 // - 그 밖의 길은 어떤 Safari 에도 신호를 보내지 않는다. 떠 있는 자동화 Safari 의 pid 를 "이 실행의 것으로 확인되지
 //   않았다"고 알리고 실패한다. Safari 를 남기는 것은 괜찮고, 이 실행의 것이 아닌 Safari 에 신호를 보내는 것은 안 된다.
 // - 신호를 보내기 전마다 새로 ps 를 읽어 pid 와 시작 시각으로 자동화 Safari 그대로인지 보고, 그 답을 받은 자리에서
@@ -38,6 +40,8 @@ import { SAFARI_LOCK_PORT, portLock, type Lock } from './port-lock.ts';
 // 2. 같은 프로세스인지는 pid, 시작 시각(초), 자동화 낱말로만 가린다. 셋이 모두 같은 다른 프로세스는 가려내지 못한다.
 // 3. 꼴이 맞지 않는 ps 줄은 건너뛴다(시작 시각 가운데에서 잘린 줄 등). 그런 줄은 "내려갔다" 로 읽힐 수 있다.
 // 4. 잠금 포트의 좁은 한계(port-lock.ts 머리의 주석).
+// 5. 드라이버가 끝났다는 것을 Node 가 알리기 전(exit 이벤트 전)의 짧은 틈에 다른 프로그램이 그 포트를 받아, 이 세션 id 의
+//    창 조회에 빈 글이 아닌 창 식별자를 W3C 꼴로 답하면 그 답으로 후보를 증명한다.
 
 // W3C 의 요소 식별자 키
 const ELEMENT = 'element-6066-11e4-a52e-4f735466cecf';
@@ -152,12 +156,13 @@ export type Claim = { owned: ProcessInfo | null; unclear: string | null };
 export type OwnDriver = { pid: number | undefined; exited: boolean };
 
 /**
- * 세션 요청 바로 앞(before)과 성공 바로 뒤(after)의 목록에서, 새로 생긴 자동화 Safari 가 이 실행의 것인지 가린다.
- * 후보는 새로 보인 줄 가운데 앱 경로의 Safari(표시가 없거나 잘렸어도)와 명령줄을 읽을 수 없는 Safari 같은 줄 모두다.
- * 이 실행의 드라이버는 before 에서 그 pid 로 찾은 드라이버 줄의 pid 와 시작 시각이다. after 의 드라이버 줄은 그 둘이 함께
- * 맞을 때만 이 실행의 것이고, 나머지는 다른 드라이버다(끝난 드라이버의 pid 를 받은 드라이버도 그렇다).
- * 후보가 정확히 하나이고, 그것이 자동화 Safari 이고, 이 실행의 드라이버가 before 에 보였고, 핸들이 끝나지 않았고,
- * after 에 같은 시작 시각으로 보이고, 다른 드라이버가 없을 때만 갖는다.
+ * 세션 요청 바로 앞(before)과 성공 바로 뒤(after)의 목록에서, 새로 생긴 자동화 Safari 가운데 이 실행의 후보를 고른다.
+ * 후보는 아직 증명이 아니다. 그 세션으로 창 식별자를 받아야 증명한다(Run.sessionAnswered).
+ * 살필 것은 새로 보인 줄 가운데 앱 경로의 Safari(표시가 없거나 잘렸어도)와 명령줄을 읽을 수 없는 Safari 같은 줄 모두다.
+ * 이 실행의 드라이버는 before 에서 그 pid 로 찾은 드라이버 줄의 pid·시작 시각·명령줄이다. after 의 드라이버 줄은 그 셋이
+ * 함께 맞을 때만 이 실행의 것이고, 나머지는 다른 드라이버다(끝난 드라이버의 pid 를 받은 드라이버도 그렇다).
+ * 살필 줄이 정확히 하나이고, 그것이 자동화 Safari 이고, 이 실행의 드라이버가 before 에 보였고, 핸들이 끝나지 않았고,
+ * after 에 셋이 함께 맞게 보이고, 다른 드라이버가 없을 때만 그 하나를 후보로 돌려준다(owned).
  */
 export function claimAutomationSafari(before: readonly ProcessInfo[], after: readonly ProcessInfo[], own: OwnDriver): Claim {
 	const fresh = (p: ProcessInfo): boolean => !before.some((b) => sameProcess(b, p));
@@ -397,8 +402,8 @@ type Ownership =
 	 */
 	| { state: 'candidate'; safari: ProcessInfo }
 	/**
-	 * 이 실행의 것임을 증명했다. 후보를 고른 뒤 이 세션으로 보낸 명령이 성공했다. 세션이 살아 있으니 그 Safari 는 세션 뒤
-	 * 목록을 읽을 때도 떠 있었고, 그때 새로 보인 하나뿐인 후보가 그것이다
+	 * 이 실행의 것임을 증명했다. 후보를 고른 뒤, 이 실행의 드라이버가 도는 동안 정리를 시작하기 전에 이 세션의 창 식별자를
+	 * 받았다. 세션이 살아 있으니 그 Safari 는 세션 뒤 목록을 읽을 때도 떠 있었고, 그때 새로 보인 하나뿐인 후보가 그것이다
 	 */
 	| { state: 'confirmed'; safari: ProcessInfo }
 	/** 증명하지 못했다. reason 은 세션이 열렸는데도 증명하지 못한 까닭이고, 세션이 실패했으면 null 이다 */
@@ -406,7 +411,7 @@ type Ownership =
 
 /** 후보를 고른 뒤 세션으로 성공한 명령이 없어 증명하지 못한 까닭 */
 const unanswered = (s: ProcessInfo): string =>
-	`세션을 연 뒤 이 세션으로 성공한 명령이 없어, 그때 새로 보인 자동화 Safari(pid ${s.pid}) 가 이 세션의 것인지 확인하지 못했다`;
+	`세션을 연 뒤 이 실행의 드라이버가 도는 동안 이 세션의 창 식별자를 받지 못해(성공한 명령이 없어), 그때 새로 보인 자동화 Safari(pid ${s.pid}) 가 이 세션의 것인지 확인하지 못했다`;
 
 /** pid 마다 다시 보는 명령 */
 const checkHow = (list: readonly ProcessInfo[]): string => list.map((p) => `ps -p ${p.pid} -o lstart=,args=`).join(', ');
@@ -583,6 +588,7 @@ class Run {
 	#driver: DriverProcess | null = null;
 	#driverInfo: DriverInfo | null = null;
 	#own: Ownership = { state: 'not-requested' };
+	#closing = false;
 	#stopped: Promise<void> | null = null;
 	/**
 	 * 이 실행의 실패를 모으는 목록 하나. 실패는 나는 때에 넣는다(드라이버 정리, Safari 정리, 세션 닫기, 잠금 놓기).
@@ -634,10 +640,20 @@ class Run {
 			};
 	}
 
-	/** 이 세션으로 보낸 명령(세션 닫기는 빼고)이 성공했다. 후보가 있으면 그것을 증명한 것으로 둔다 */
+	/**
+	 * 이 세션으로 창을 물어 창 식별자를 받았다. 그 답을 받은 때 이 실행의 드라이버가 아직 돌고 정리를 시작하지 않았으면
+	 * 후보를 증명한 것으로 둔다. 드라이버가 도는 동안은 그 포트를 다른 프로그램이 받지 못하므로 그 답은 이 세션의 것이다
+	 */
 	sessionAnswered(): void {
 		const own = this.#own;
-		if (own.state === 'candidate') this.#own = { state: 'confirmed', safari: own.safari };
+		const driver = this.#driver;
+		if (own.state !== 'candidate' || this.#closing || driver === null || driver.exited()) return;
+		this.#own = { state: 'confirmed', safari: own.safari };
+	}
+
+	/** 정리를 시작했다. 그 뒤에는 증명하지 않는다 */
+	closing(): void {
+		this.#closing = true;
 	}
 
 	/** 증명하지 못한 까닭. 증명했거나 세션을 아직 요청하지 않았으면 null */
@@ -872,9 +888,11 @@ export class WebDriver {
 		return Array.isArray(list) ? list.filter((h): h is string => typeof h === 'string') : [];
 	}
 
+	/** 지금 창의 식별자. 세션 뒤 처음 받은 창 식별자가 후보 Safari 를 증명한다(Run.sessionAnswered) */
 	async handle(): Promise<string> {
 		const h = await this.#cmd('GET', '/window');
-		if (typeof h !== 'string') throw new Error('창 식별자가 글이 아니다');
+		if (typeof h !== 'string' || h === '') throw new Error('창 식별자가 빈 글이 아닌 글이 아니다');
+		this.#run.sessionAnswered();
 		return h;
 	}
 
@@ -900,9 +918,10 @@ export class WebDriver {
 	}
 
 	async #quit(): Promise<void> {
+		// 정리를 시작하면 그 뒤에 오는 답으로는 증명하지 않는다
+		this.#run.closing();
 		try {
-			// 세션 닫기의 성공은 증명에 쓰지 않는다(#cmd 를 거치지 않는다)
-			await call(this.#host, this.#base, 'DELETE', `/session/${this.#session}`);
+			await this.#cmd('DELETE', '');
 		} catch (e) {
 			// 실패는 실행의 목록에 곧바로 넣는다. 정리 도중 프로세스가 끝나도 훅이 알린다
 			this.#run.fail(e);
@@ -910,11 +929,8 @@ export class WebDriver {
 		await this.#run.stop();
 	}
 
-	/** 이 세션으로 명령을 보낸다. 성공하면 세션이 살아 있다는 것이니 후보 Safari 를 증명한다 */
-	async #cmd(method: string, path: string, body?: unknown): Promise<unknown> {
-		const value = await call(this.#host, this.#base, method, `/session/${this.#session}${path}`, body);
-		this.#run.sessionAnswered();
-		return value;
+	#cmd(method: string, path: string, body?: unknown): Promise<unknown> {
+		return call(this.#host, this.#base, method, `/session/${this.#session}${path}`, body);
 	}
 }
 
@@ -936,7 +952,9 @@ async function call(host: Host, base: string, method: string, path: string, body
 	if (!res.ok || isW3CError(value)) {
 		throw new Error(isW3CError(value) ? `${value.error}: ${value.message}` : `${method} ${path}: HTTP ${res.status}`);
 	}
-	return value ?? null;
+	// W3C 의 답은 언제나 value 를 싣는다. 없으면 WebDriver 가 아닌 것이 답했다(드라이버가 끝나고 다른 프로그램이 그 포트를 받았다)
+	if (value === undefined) throw new Error(`${method} ${path}: WebDriver 의 답이 아니다(value 가 없다) ${text.slice(0, 200)}`);
+	return value;
 }
 
 /** 드라이버가 /status 에 답할 때까지 기다린다. 그 전에 프로세스가 끝나면 그 출력을 실어 던진다 */

@@ -165,7 +165,7 @@ describe('프로세스 읽기', () => {
 		}
 	});
 
-	it('세션 전후 목록에서 새로 생긴 자동화 Safari 가 하나이고 다른 드라이버가 없을 때만 이 실행의 것으로 본다', () => {
+	it('세션 전후 목록에서 새로 생긴 자동화 Safari 가 하나이고 다른 드라이버가 없을 때만 이 실행의 후보로 고른다', () => {
 		const before = [everyday(4300), MY_DRIVER];
 		const mine = automation(5100, T2);
 		expect(claimAutomationSafari(before, [...before, mine], ME)).toEqual({ owned: mine, unclear: null });
@@ -199,7 +199,7 @@ describe('프로세스 읽기', () => {
 		expect(claimAutomationSafari([old, MY_DRIVER], [old, MY_DRIVER, automation(5100)], ME).owned?.pid).toBe(5100);
 	});
 
-	it('이 실행의 드라이버는 요청 앞 목록에서 읽은 pid 와 시작 시각으로만 가린다. 그 둘이 함께 맞지 않는 드라이버는 다른 드라이버다', () => {
+	it('이 실행의 드라이버는 요청 앞 목록에서 읽은 pid·시작 시각·명령줄로 가린다. 그 셋이 함께 맞지 않는 드라이버는 다른 드라이버다', () => {
 		// 이 실행의 드라이버 40000(11:00:00, 포트 4444)과 그 Safari 가 세션 답 뒤에 끝나고, 다른 드라이버와 그 Safari 42002 가 떴다
 		const own = proc(40000, 'safaridriver --port 4444');
 		const NEXT = 'Sun Dec 13 11:01:10 2026';
@@ -325,7 +325,11 @@ type Mode =
 	| 'mixed-short'
 	| 'exit-release-fails'
 	| 'session-gap'
-	| 'session-gap-delete-ok';
+	| 'session-gap-delete-ok'
+	| 'port-reused-empty'
+	| 'port-reused-value'
+	| 'empty-handle'
+	| 'no-value-url';
 
 /** 세션 요청에 꼴이 다른 성공 답을 주는 길과 그 답 */
 const INVALID_SESSION: Partial<Record<Mode, unknown>> = {
@@ -522,7 +526,7 @@ function fakeHost(mode: Mode): Fake {
 			}
 			// 세션 답을 낸 뒤 호출자가 그 답을 읽기 전에 이 세션의 Safari 가 끝났다. 이 잠금을 쓰지 않는 다른 도구가 띄운
 			// 자동화 Safari 가 남았고 그쪽 드라이버는 끝났다. 이 실행의 드라이버는 살아 있다
-			if (mode === 'session-gap' || mode === 'session-gap-delete-ok') {
+			if (mode === 'session-gap' || mode === 'session-gap-delete-ok' || mode === 'port-reused-empty' || mode === 'port-reused-value') {
 				list.push(automation(OTHER, T2));
 				return Response.json({ value: { sessionId: 'mock', capabilities: {} } });
 			}
@@ -544,7 +548,15 @@ function fakeHost(mode: Mode): Fake {
 				return Response.json({ value: { error: 'no such window', message: 'window failed' } }, { status: 404 });
 			if (mode === 'session-gap' || mode === 'session-gap-delete-ok')
 				return Response.json({ value: { error: 'invalid session id', message: 'session gone' } }, { status: 404 });
+			if (mode === 'empty-handle') return Response.json({ value: '' });
+			// 세션 뒤 목록을 읽은 다음 이 실행의 드라이버가 끝나고, 다른 프로그램이 그 포트를 받아 WebDriver 가 아닌 JSON 으로 답한다
+			if (mode === 'port-reused-empty' || mode === 'port-reused-value') {
+				driverExited = true;
+				remove(DRIVER_PID);
+				return Response.json(mode === 'port-reused-empty' ? {} : { value: 'w1' });
+			}
 		}
+		if (mode === 'no-value-url' && method === 'POST' && path === '/session/mock/url') return Response.json({});
 		if (method === 'DELETE' && path === '/session/') throw new Error('빈 세션 id 로 DELETE 했다');
 		if (method === 'DELETE' && path === '/session/mock') {
 			deleted = true;
@@ -555,6 +567,7 @@ function fakeHost(mode: Mode): Fake {
 			if (mode === 'failed-delete' || mode === 'delete-exit-during-stop')
 				return Response.json({ value: { error: 'unknown error', message: 'delete failed' } }, { status: 500 });
 			if (mode === 'session-gap') return Response.json({ value: { error: 'invalid session id', message: 'session gone' } }, { status: 404 });
+			if (mode === 'port-reused-empty' || mode === 'port-reused-value') return Response.json({}, { status: 404 });
 		}
 		return Response.json({ value: 'ok' });
 	};
@@ -764,6 +777,47 @@ describe('WebDriver.start()·quit() 의 정리', () => {
 		expect(r.error).toMatch(new RegExp(`4100001.*${NOT_SHOWN.source}`));
 		expect(r.processes().map((p) => p.pid)).toEqual([MINE]);
 		expect(r.lockHeld()).toBe(false);
+	});
+
+	it.each(['port-reused-empty', 'port-reused-value'] as const)(
+		'후보를 고른 뒤 이 실행의 드라이버가 끝나고 다른 프로그램이 그 포트에서 답하면, 그 답으로 증명하지 않고 신호도 보내지 않는다(%s)',
+		async (mode) => {
+			const r = await run(mode);
+			expect(safariSignals(r)).toEqual([]);
+			expect(r.error).toMatch(new RegExp(`4200002.*${NOT_SHOWN.source}`));
+			expect(r.error).not.toMatch(OWN);
+			expect(r.lockHeld()).toBe(false);
+		}
+	);
+
+	it('quit() 을 부른 뒤에 온 창 조회의 답으로는 증명하지 않는다(조회를 먼저 보냈어도)', async () => {
+		const f = fakeHost('normal');
+		const d = await WebDriver.start(f.host);
+		// 조회를 먼저 보내고 답이 오기 전에 quit() 을 부른다. 드라이버는 아직 돌고 있다
+		const asked = d.handle().catch(() => undefined);
+		const quitting = d.quit().then(
+			() => '',
+			(e: unknown) => message(e)
+		);
+		await asked;
+		const error = await quitting;
+		expect(safariSignals(f)).toEqual([]);
+		expect(error).toMatch(new RegExp(`4100001.*${NOT_SHOWN.source}`));
+	});
+
+	it('빈 창 식별자로는 증명하지 않는다', async () => {
+		const r = await run('empty-handle');
+		expect(r.error).toMatch(/창 식별자/);
+		expect(safariSignals(r)).toEqual([]);
+		expect(r.error).toMatch(new RegExp(`4100001.*${NOT_SHOWN.source}`));
+	});
+
+	it('value 를 싣지 않은 답은 WebDriver 의 답이 아니라 실패다', async () => {
+		const f = fakeHost('no-value-url');
+		const d = await WebDriver.start(f.host);
+		await d.handle();
+		await expect(d.navigate('http://127.0.0.1/')).rejects.toThrow(/WebDriver 의 답이 아니다\(value 가 없다\)/);
+		await d.quit();
 	});
 
 	it.each(['session-gap', 'session-gap-delete-ok'] as const)(

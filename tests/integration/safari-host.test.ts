@@ -265,6 +265,7 @@ const host = {
 			list.push(auto(4100001));
 			return Response.json({ value: { sessionId: 'mock', capabilities: {} } });
 		}
+		if (init?.method !== 'DELETE' && path === '/session/mock/window') return Response.json({ value: 'w1' });
 		return Response.json({ value: null });
 	},
 	timeout: () => new AbortController().signal,
@@ -283,8 +284,8 @@ const host = {
 	}
 };
 const d = await WebDriver.start(host);
-// 세션으로 명령 하나가 성공해야 그 Safari 를 증명한다
-await d.navigate('about:blank');
+// 세션으로 창을 물어 창 식별자를 받아야 그 Safari 를 증명한다
+await d.handle();
 if (mode === 'exit-during-stop' || mode === 'exit-delete-failed') {
 	stopping = true;
 	await d.quit();
