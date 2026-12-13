@@ -44,6 +44,7 @@
 - 화면 규칙: 둥근 모서리 상자에 한쪽 강조선을 달지 않는다. 링크·단추 글 옆에 화살표를 달지 않는다(글 없이 화살표만 있는 조작부는 그 자리에 까닭을 적고 허용). 화면에 만든 쪽의 메모(임시 매체 표시, 예시 데이터 표시, 시안 번호, 기법 설명, '곧 나옴')를 넣지 않는다. 대체 글·`title`·메타에도 같다.
 - 사용자가 브라우저로 여는 주소는 테일넷 전용 HTTPS다. `localhost`·`127.0.0.1` 주소는 내부 진단에만 쓴다. Tailscale Funnel은 쓰지 않고, 기존 Serve 설정은 이 허브의 항목만 더하거나 고친다.
 - 감시 반영의 합격 기준은 그대로다. 발표용 Mac에서 실제 내용 리포의 워크트리로 네 경우(더하기, 고치기, 이름 바꾸기, 지우기)를 저마다 3회 재어 중앙값이 2초 이하여야 한다. CI에서 잰 값은 기록만 한다.
+- 장면 계약, 오프라인 발표, 굽기, 발표자 보기를 건드리는 PR(이 단계에서는 B와 D)은 머지 전에 발표용 Mac에서 `pnpm test:safari --tagsFilter '!observe'` 를 돌리고, 소유자가 `docs/checks/safari-manual.md` 의 수동 체크리스트(`file://` 직접 열기와 네트워크를 끈 확인)를 확인한다(`verification.md` 「오프라인 발표 최소 검증판과 실제 Safari」). 이 단계도 1단계의 최소 검증판으로 확인하고, 전체 예제 덱을 구운 파일은 5단계에서 같은 절차로 본다. 계획을 짓거나 구현하는 에이전트는 네트워크를 끄거나 Safari 설정을 바꾸지 않는다. 그 확인은 소유자가 한다.
 - 커밋 메시지는 `<종류>: <한국어 요약>` 꼴이다.
 
 ## Review Focus
@@ -68,7 +69,8 @@
 | 장면 판(`sceneVersion`) 옮기기의 소유 | `stage`. 구간을 mount하기 전에 `sceneVersion` 이 장면의 `version` 보다 낮으면 그 장면 모듈의 `migrate(props, from)` 를 부른다. `migrate` 가 없거나 던지면 그 구간만 '그리지 못함'으로 그린다. 높으면 `scene-version-newer` 로 그 구간만 알린다 | `migrate` 는 장면 모듈의 함수라, 장면 모듈을 불러오는 `stage` 만 부를 수 있다. 옮긴 `props` 를 파일에 쓰는 일은 6단계의 덱 저장이 `stage` 의 결과를 받아 한다. 2단계에는 그 결과를 `deck-catalog` 의 `replaceSegmentProps` 와 `formatDeck` 으로 쓴 글을 통합 시험이 본다 |
 | 덱 검사의 자리 | 2단계는 `deck-catalog` 가 읽을 때 검사한다(멈춤점 차례, `range` 안, `range[0]` 과 같은 멈춤점, id 겹침, 장면 칸). 6단계에 `deck-editing` 의 쓰기 검증이 들어오면 이 규칙을 그쪽으로 옮기고, `deck-catalog` 는 배선이 넘긴 검증 결과를 받는다 | 쓰기 검증의 단일 소유는 6단계부터 `deck-editing` 이다(`architecture.md` 「단일 소유」). 2단계에는 쓰기가 없어 읽는 자리에서 거른다 |
 | 계약 시험의 모음 | `tests/contract/decks/accept/<이름>.json` 과 `tests/contract/decks/reject/<규칙>--<설명>.json`. 2단계의 계약 시험은 덱을 읽는 두 parser가 `accept/` 를 모두 받는지만 본다. `reject/` 는 `deck-catalog` 의 단위 시험이 읽고, 6단계에 쓰기 검증의 계약 시험이 함께 쓴다 | 로드맵 작업 1. 2단계의 계약 시험은 아직 없는 쓰기 검증에 기대지 않는다 |
-| 장면 메타 | 빌더가 세대를 만들 때 장면마다 `scene.ts` 를 평가해 `scene` 정의의 JSON 부분(`id`, `version`, `name`, `kind`, `fields`, `anchors`, `beats`, `beatDur`, `continuable`, `variantOf`)을 세대 목록의 `scenes[<id>].meta` 에 적는다. `migrate` 는 함수라 싣지 않는다. 평가가 던지면 그 장면은 `scene-definition` 으로 빌드를 거절한다 | 덱 검사(장면 칸), `timeline`(`beatDur`, `continuable`), `/scenes/`, `check:scenes` 가 장면 코드를 돌리지 않고 같은 메타를 읽는다 |
+| 장면 메타 | 빌더가 세대를 만들 때 장면마다 `scene.ts` 와 `scene-kit/core` 의 `sceneMeta` 를 부르는 진입 모듈을 묶어 Node에서 평가하고, 나온 JSON(정의의 JSON 부분. `color` 칸에는 고를 수 있는 색 이름까지 싣는다. 키는 `id`, `version`, `name`, `kind`, `fields`, `anchors`, `beats`, `beatDur`, `continuable`, `variantOf`)을 세대 목록의 `scenes[<id>].meta` 에 적는다. `migrate` 는 함수라 싣지 않는다. 평가가 던지면 그 장면은 `scene-definition` 으로 빌드를 거절한다 | 덱 검사(장면 칸), `timeline`(`beatDur`, `continuable`), `/scenes/`, `check:scenes` 가 장면 코드를 돌리지 않고 같은 메타를 읽는다. `scene-kit` 을 import할 수 있는 슬라이스는 `stage` 뿐이라(`scene-kit-user` 규칙), `stage-build` 는 묶은 결과의 JSON만 제 `.wire.ts` 로 검사한다 |
+| `themeContract` 이름이 닿는 길 | `stage-build`(테마 정적 검사, 장면 CSS 검사)는 이름 목록을 `src/apps/builder/main.ts` 가 넘기는 인자로 받는다. 배선은 `scene-kit/core` 의 `THEME_CONTRACT` 를 import할 수 있다 | 같은 `scene-kit-user` 규칙 |
 | `scene-kit` 의 두 면 | `@presentation-hub/scene-kit` 은 그대로 두고(장면의 import를 깨지 않는다), Svelte가 없는 면 `@presentation-hub/scene-kit/core` 를 더한다. `core` 는 칸 선언, 이징, 씨앗 난수, 캔버스, `themeContract`, 장면 메타 꼴을 내보내고, `.` 은 `core` 전부와 Svelte 어댑터를 내보낸다. `stage` 는 `core` 와 타입만 import한다 | 들머리가 `svelteScene` 을 다시 내보내 값 import 하나로도 Svelte 런타임이 엔진에 끌려온다(1단계 미룬 항목) |
 | 이징 이름 | `linear`, `ease`, `ease-in`, `ease-out`, `ease-in-out`. 곡선은 CSS의 같은 이름과 같은 3차 베지어다. 멈춤점과 전환의 기본은 `ease-in-out` 이다. 곡선은 `timeline`(덱의 움직임)과 `scene-kit`(장면이 쓰는 것)이 저마다 갖고, 계약 시험이 두 표의 이름과 견본 값이 같은지 본다 | `timeline` 은 `scene-kit` 을 import할 수 없다. 같은 이름이 두 곳에서 다른 곡선이 되지 않게 계약 시험으로 묶는다 |
 | 기본 이동 시간 | 장면에 `beatDur` 가 없으면 800ms(설계 6.3절의 예). 전환의 `dur` 가 없으면 500ms | 기준 시각 계산이 언제나 값을 갖게 한다 |
@@ -92,7 +94,7 @@
 | `check:scenes` | `pnpm check:scenes [--content <폴더>]`. 정적 검사(칸 선언, 미리보기, id, 금지 API, 장면 CSS, 상대 단위)는 빌더의 검사를 넓혀 세대 빌드에서 돌고, 그려 보는 검사는 `scene-check` 가 Playwright Chrome으로 `capture` 모드의 플레이어를 열어 돈다. 경로끼리 견주는 비교는 같은 엔진 안의 완전 일치다. 내용 폴더의 `.hub/check` 도 이것을 부른다 | 금지 API 검사는 1단계 빌더에 이미 있다. 두 번째 검사를 짓지 않는다 |
 | 기준 이미지 | 발표 화면과 허브 화면의 기준 이미지는 CI와 같은 OS·브라우저에서 만든다. 수동 실행 워크플로 `snapshots.yml` 이 `--update-snapshots` 로 만들어 올린 것을 받아 커밋한다. 커밋한 기준 이미지와는 화소 0.1%까지 허용하고, 같은 실행 안에서 경로끼리 견줄 때는 0이다 | 기준 이미지는 글꼴 래스터가 같은 환경에서만 맞는다(허브 화면 계획 10절) |
 | 시험용 페이지 | `/test-pages/embed`. 허브 설정의 `HUB_TEST_PAGES=1` 일 때만 열리고, 아니면 404다. 막는 분기는 배선이 아니라 그 라우트가 부르는 `stage-build` 의 `embedTestPage(settings)` 안에 둔다 | 허브 화면 계획 3.5절의 시험이 화면 없이 돈다 |
-| 운영 | `ops/macos/` 의 LaunchAgent 틀과 `ops/install.sh --name <이름> --port <포트> --https-port <포트> [--checkout <경로>]`. 라벨은 `dev.presentation-hub.<이름>`, 로그는 `~/Library/Logs/presentation-hub/<이름>.log`, 상태는 `~/Library/Application Support/presentation-hub/<이름>/`. `RunAtLoad` 와 `KeepAlive` 를 켠다. Tailscale Serve는 이 허브의 HTTPS 포트 하나를 `http://127.0.0.1:<포트>` 로 잇는 항목만 더한다. 같은 설치 스크립트로 P1 후보와 PoC의 브랜치 빌드도 띄운다 | 경로 접두어로 나누면 SvelteKit의 절대 주소(`/g/`, `/events`)가 깨진다. 호스트 이름과 포트는 리포에 적지 않고 설치할 때 받는다 |
+| 운영 | `ops/macos/` 의 LaunchAgent 틀과 `ops/macos/install.sh --name <이름> --port <포트> --https-port <포트> [--checkout <경로>]`. 라벨은 `dev.presentation-hub.<이름>`, 로그는 `~/Library/Logs/presentation-hub/<이름>.log`, 상태는 `~/Library/Application Support/presentation-hub/<이름>/`. `RunAtLoad` 와 `KeepAlive` 를 켠다. Tailscale Serve는 이 허브의 HTTPS 포트 하나를 `http://127.0.0.1:<포트>` 로 잇는 항목만 더한다. 같은 설치 스크립트로 P1 후보와 PoC의 브랜치 빌드도 띄운다 | 경로 접두어로 나누면 SvelteKit의 절대 주소(`/g/`, `/events`)가 깨진다. 호스트 이름과 포트는 리포에 적지 않고 설치할 때 받는다 |
 | 작업 공간 | 내용 뿌리에서 `git worktree list --porcelain` 으로 찾는다. 내용 뿌리 자신(라이브)은 목록에 넣지 않는다. 이름은 워크트리 폴더 이름이고, 소문자·숫자·하이픈 꼴이 아니면 목록에 '열 수 없는 이름'으로만 보인다. 주소는 `/w/<이름>/` 아래에 `scenes/`, `decks/`, `decks/<id>/present`, `events` 를 둔다. 세대 파일(`/g/`)은 세대 id로 찾으므로 함께 쓴다. 감시 한도 4를 넘으면 가장 오래 열지 않은 것의 감시를 멈춘다 | 설계 15.2절과 `domain.md` 「핵심 값」 |
 | 허브 UI의 자리 | ADR-0017대로 `src/hub-ui/{ui,parts,cn.ts,styles}` 와 `$hub-ui` 별칭. `HubProviders.svelte` 는 `src/hub-ui/parts/` 에 둔다. 허브 틀은 `hub-shell` 슬라이스다 | 허브 화면 계획 8절 '부품과 토큰의 자리' |
 
@@ -105,11 +107,12 @@ PR 묶음은 소유자가 고른다. 아래는 추천안이다. 소유자가 다
 | A 운영 | 10 | 없음(서비스와 주소) | `main` |
 | B 덱과 펴기 | 1, 2, 3 | 없음 | `main` |
 | C 허브 스택과 플레이어 넣기 | 8a | 없음(시험용 페이지만) | B |
-| D 재생과 발표 | 4a, 4b, 5, 6, 7, 9 | 발표 화면(정지 자리 아홉) | C |
+| D 재생과 발표 | 4a, 4b, 7, 5, 6, 9(이 차례로) | 발표 화면(정지 자리 아홉) | C |
 | P1 시안 | P1 | 후보 둘이나 셋. 머지하지 않는다 | D |
 | E 허브 틀과 작업 공간 | 8b, 11, 12 | 허브 틀, `/decks/`, `/scenes/`, 작업 공간 | D와 P1의 결정 |
 
-- **까닭.** A를 맨 앞에 두는 것은 D, P1, E의 PoC를 테일넷 HTTPS로 보여야 하기 때문이다. C를 D 앞에 두는 것은 기본 테마와 테마 뿌리(8a)가 있어야 기본 장면과 발표 화면의 기준 이미지를 한 번에 만들기 때문이다. 8a와 8b 사이에 P1을 두는 것은 로드맵 그대로다.
+- **실제 Safari.** B(작업 2가 장면 계약을 바꾼다)와 D(무대·발표)는 머지 전에 발표용 Mac의 Safari 확인을 거친다(Global Constraints).
+- **까닭.** D 안에서 작업 7을 5·6 앞에 두는 것은 전환과 발표의 e2e가 예제 덱을 싣기 때문이다. A를 맨 앞에 두는 것은 D, P1, E의 PoC를 테일넷 HTTPS로 보여야 하기 때문이다. C를 D 앞에 두는 것은 기본 테마와 테마 뿌리(8a)가 있어야 기본 장면과 발표 화면의 기준 이미지를 한 번에 만들기 때문이다. 8a와 8b 사이에 P1을 두는 것은 로드맵 그대로다.
 - **쌓는 법.** 기대는 PR이 있으면 그 브랜치 위에 쌓고(1단계와 같다), 앞 PR이 머지되면 다음 PR의 base를 `main` 으로 바꾼다. A와 B는 서로 기대지 않으므로 둘 다 `main` 에서 딴다.
 - **다른 안.** 로드맵의 최소(8a까지 한 PR, 8b 한 PR), 작업마다 PR 하나.
 
@@ -153,14 +156,14 @@ PR 묶음은 소유자가 고른다. 아래는 추천안이다. 소유자가 다
 
 ## 화면 작업의 PoC
 
-발표 화면(작업 6·7), P1, 허브 틀(8b), 작업 공간 표시(11)는 머지 전에 소유자에게 PoC를 보인다. 이 절이 그 작업들의 완료 기준에 함께 들어간다.
+발표 화면(작업 6. 기본 장면과 예제 덱이 여기서 처음 보인다), P1, 허브 틀(8b), 작업 공간 표시(11)는 머지 전에 소유자에게 PoC를 보인다. 이 절이 그 작업들의 완료 기준에 함께 들어간다.
 
 - **렌더한 화면으로 보인다.** 글 설명이나 도식은 PoC가 아니다. 캡처는 기기 배율 3으로 찍는다.
 - **크기.** 발표 화면은 논리 캔버스 크기(1280×720, 예제 덱이 800이면 1280×800)로 정지 자리 아홉을 한 장에 3×3으로 놓는다. 허브 화면은 1440×900(밝게·어둡게), 1100×800, 1920×1080이고, 390px 폭은 가로 넘침이 없는지만 본다(허브 화면 계획 6.1·10절).
 - **양옆으로 놓는다.** 바꾸기 전과 후를 같은 배율로 왼쪽 지금, 오른쪽 후보로 놓는다. 후보가 여럿이면 `지금 | A | B` 한 줄이다. 지금 화면이 없는 것(발표 화면, P1)은 후보끼리 같은 자리를 한 줄로 놓는다. 위아래로 쌓지 않는다. 바뀐 자리만 잘라 한 장에 한 자리를 둔다.
 - **바뀐 자리를 표시한다.** 지금과 후보 모두에 달라진 요소를 2px 점선 테두리(주황 `#c2410c`, 불투명도 약 90%)로 요소 밖 4–5px에 두르고 번호를 단다. 칠하지 않는다. 공간이 있으면 번호 옆에 무엇이 어떻게 바뀌었는지 짧게 적는다. 표시는 캡처에만 얹고 코드에는 넣지 않는다.
 - **차이 목록.** 번호마다 한 줄로 무엇이 어떻게 바뀌었는지와 잰 값(px, 개수, %)을 적는다.
-- **주소.** 후보마다 그 브랜치의 프로덕션 빌드를 작업 10의 설치 스크립트로 띄운 테일넷 HTTPS 주소를 준다. 주소는 PR 본문과 대화에만 적고 리포에는 적지 않는다. 캡처도 리포에 커밋하지 않고 PR 본문에 싣는다.
+- **주소.** 후보마다 그 브랜치의 프로덕션 빌드를 작업 10의 설치 스크립트로 띄운 테일넷 HTTPS 주소를 준다. 테일넷 호스트 이름이 드러나므로 주소는 소유자와의 대화로만 전하고, 리포·커밋·PR 글에는 적지 않는다. PR 본문에는 확인한 결과와 캡처만 싣는다. 캡처에도 주소 막대나 호스트 이름이 들어가지 않게 페이지 영역만 찍고, 리포에는 커밋하지 않는다.
 - **최종판처럼 다룬다.** 화면, 대체 글, `title`, 메타에 만든 쪽의 메모가 없고, 링크·단추 글 옆에 화살표가 없고, 둥근 상자에 한쪽 강조선이 없다. slop·줄바꿈 검사(허브 화면 계획 10절)를 돌려 결과를 PR 본문에 적는다. 화면 PR마다 실제 Safari로 한 번 열어 본다.
 - **결정은 하나씩 묻는다.** 후보 사이의 결정은 한 물음에 하나다(허브 화면 계획 9절).
 
@@ -186,7 +189,7 @@ src/
       millis.values.ts · state.model.ts · step.decide.ts · keys.decide.ts · step.wire.ts · index.ts · *.test.ts
     stage/                                         // 1단계 파일에 더한다
       segment.model.ts · transition.decide.ts · deck-player.client.ts · animations.client.ts · ready.client.ts
-      webgl.client.ts · migrate.decide.ts · theme.client.ts · input.client.ts · capture.client.ts · boot.wire.ts · ports.ts
+      webgl.client.ts · migrate.client.ts · scene-version.decide.ts · theme.client.ts · input.client.ts · capture.client.ts · boot.wire.ts · ports.ts
     stage-build/                                   // 1단계 파일에 더한다
       scene-meta.server.ts · theme-check.decide.ts · theme-css.server.ts · scene-css.decide.ts
     media/
@@ -232,12 +235,13 @@ skills/authoring-scenes/SKILL.md · skills/authoring-decks/SKILL.md
 - Create: `tests/contract/decks/accept/*.json`, `tests/contract/decks/reject/*.json`, `tests/contract/decks/scenes.json`(시험용 장면 메타 목록), `tests/contract/decks.test.ts`
 - Modify: `vitest.config.ts`(프로젝트 `contract`), `package.json`(`check` 에 `vitest run --project contract` 를 더한다)
 - Modify: `docs/handbook/verification.md`(계약 테스트 문구), `docs/handbook/domain.md`(「파일 형식과 도메인 타입」 끝 문장, 「하위 호환성과 장기 보존」의 소유 슬라이스)
+- Create: `skills/authoring-decks/SKILL.md`(덱 파일의 꼴과 검사 규칙). Modify: `tests/integration/skills.test.ts`(새 스킬의 명령이 `package.json` 에 있고, 스킬의 예제 덱이 `deck-catalog` 의 검사를 통과한다)
 
 **Interfaces:**
 - Consumes: 작업 2의 장면 메타 꼴(`SceneMetaListJson`, `deck-catalog` 의 `.wire.ts` 가 제 꼴로 다시 선언한다).
 - Produces(`index.server.ts`):
   - `openDeck(o: { contentRoot: string; id: string; scenes: SceneMetaListJson }): Promise<OpenDeckJson>`. `OpenDeckJson = { ok: true; deck: DeckJson; warnings: DeckIssueJson[] } | { ok: false; errors: DeckIssueJson[] }`. `deck` 은 지금 판이다.
-  - `listDecks(o: { contentRoot: string; scenes: SceneMetaListJson }): Promise<DeckListJson>`. `DeckListJson = { decks: { id: string; title: string; canvas: { w: 1280; h: 720 | 800 }; theme: string; issues: DeckIssueJson[] }[] }`. 읽지 못한 덱도 `issues` 와 함께 싣는다.
+  - `listDecks(o: { contentRoot: string; scenes: SceneMetaListJson }): Promise<DeckListJson>`. `DeckListJson = { decks: { id: string; title: string; canvas: { w: 1280; h: 720 | 800 }; theme: string; warnings: DeckIssueJson[] }[]; unreadable: { id: string; errors: DeckIssueJson[] }[] }`. 읽지 못한 덱은 제목이나 캔버스를 지어내지 않고 `unreadable` 에 싣는다.
   - `formatDeck(deck: DeckJson): string`. 들여쓰기 2칸, 설계 6.2절의 키 차례, 끝 줄바꿈 하나.
   - `replaceSegmentProps(deck: DeckJson, segment: number, next: { props: JsonValue; sceneVersion: number }): DeckJson`. 한 구간의 `props` 와 `sceneVersion` 만 바꾼 새 덱이다. 6단계의 덱 저장도 이것을 쓴다.
   - `DeckIssueJson = { rule: string; path: string; message: string }`. `path` 는 JSON 포인터(`/segments/2/beats/0`)다.
@@ -255,7 +259,7 @@ it('v 가 허브보다 크면 deck-version-newer', …)
 it('없는 장면을 가리키는 구간은 unknown-scene 경고만 내고 구간을 그대로 둔다', …)
 it('sceneVersion 이 장면보다 낮은 구간은 칸 검사를 건너뛴다', …)          // 옮기기는 stage 가 한다
 it('알 수 없는 전환 종류는 거절하지 않는다', …)                           // "kind": "wipe" 는 그대로 남는다
-it('listDecks 는 읽지 못한 덱도 issues 와 함께 싣고 나머지를 보인다', …)
+it('listDecks 는 읽지 못한 덱을 unreadable 에 싣고 나머지를 decks 에 보인다', …)
 // src/slices/deck-catalog/format.test.ts
 it('formatDeck 은 accept/ 의 파일을 바이트까지 같게 다시 쓴다', …)       // accept/ 는 안정된 꼴로 둔다
 it('키 차례가 섞인 덱도 설계 6.2절의 차례로 쓴다', …)
@@ -297,7 +301,7 @@ git add -A && git commit -m "feat: 덱을 읽어 판을 옮기고 검사하는 d
 - Create: `src/scene-kit/{core.ts,easing.ts,random.ts,theme-contract.ts,meta.ts}` 와 `*.test.ts`
 - Modify: `src/scene-kit/{package.json,index.ts,fields.ts,define.ts,frame.ts}`
 - Create: `src/slices/stage-build/scene-meta.server.ts`; Modify: `src/slices/stage-build/{builder.server.ts,generation.values.ts,generation.wire.ts,index.server.ts}`
-- Modify: `tests/architecture/{rules.ts,source-files.ts}` 와 위반 예시 `tests/architecture/fixtures/engine-no-svelte/…`
+- Modify: `tests/architecture/{rules.ts,source-files.ts}`(`engine-no-svelte` 넓히기, `scene-kit-user` 가 `stage` 에 `src/scene-kit/core.ts` 도 공개 진입점으로 허용) 와 위반 예시 `tests/architecture/fixtures/{engine-no-svelte,scene-kit-user}/…`
 - Create: `tests/contract/{easing.test.ts,scene-meta.test.ts}`
 - Modify: `skills/authoring-scenes/SKILL.md`
 
@@ -340,7 +344,7 @@ Expected: FAIL
 
 - [ ] **Step 3: 짓는다**
 
-`package.json` 의 `exports` 에 `"./core": "./core.ts"` 를 더한다. 아키텍처 시험의 `exports` 풀이가 열쇠 둘을 실제 풀이와 같은 차례로 고르게 고친다. `engine-no-svelte` 가 `scene-kit` 을 거쳐 `svelte` 에 닿는 import 경로도 세게 한다. 빌더는 장면마다 `scene.ts` 를 Node에서 평가할 묶음을 하나 더 만들어 `scene` 정의를 읽고, `stage-build` 의 `.wire.ts` 가 그 값을 제 꼴로 검사해 세대 목록에 싣는다. 평가가 던지거나 꼴이 틀리면 `scene-definition` 으로 그 장면을 거절한다. `nextFrame()` 은 `document.visibilityState === 'hidden'` 이면 `setTimeout(resolve, 16)` 으로 끝난다. 스킬에 새 칸, 씨앗 난수, 이징 이름, 두 캔버스를 적는다.
+`package.json` 의 `exports` 에 `"./core": "./core.ts"` 를 더한다. 아키텍처 시험의 `exports` 풀이가 열쇠 둘을 실제 풀이와 같은 차례로 고르게 고친다. `engine-no-svelte` 가 `scene-kit` 을 거쳐 `svelte` 에 닿는 import 경로도 세게 하고, `scene-kit-user` 가 `stage` 의 `core.ts` import를 받게 한다. 빌더는 장면마다 `scene.ts` 와 `sceneMeta` 를 부르는 진입 모듈을 Node에서 평가할 묶음으로 하나 더 만들어 메타 JSON을 얻고, `stage-build` 의 `.wire.ts` 가 그 값을 제 꼴로 검사해 세대 목록에 싣는다. 평가가 던지거나 꼴이 틀리면 `scene-definition` 으로 그 장면을 거절한다. `nextFrame()` 은 `document.visibilityState === 'hidden'` 이면 `setTimeout(resolve, 16)` 으로 끝난다. 스킬에 새 칸, 씨앗 난수, 이징 이름, 두 캔버스를 적는다.
 
 - [ ] **Step 4: 통과하는지 본다**
 
@@ -359,7 +363,7 @@ git add -A && git commit -m "feat: scene-kit 에 칸·이징·씨앗 난수·cor
 
 **Files:**
 - Create: `src/slices/timeline/{progress.values.ts,plan.model.ts,expand.decide.ts,pair.decide.ts,ease.decide.ts,deck.wire.ts,plan.wire.ts,index.ts}` 와 `*.test.ts`
-- Modify: `tests/contract/{decks.test.ts,easing.test.ts}`
+- Modify: `tests/contract/{decks.test.ts,easing.test.ts}`, `skills/authoring-decks/SKILL.md`(정지 자리 세기, `part` 와 이어 가기의 짝, 기준 시각)
 
 **Interfaces:**
 - Consumes: 작업 1의 `DeckJson` 꼴(제 parser로 다시 읽는다), 작업 2의 `SceneMetaListJson`.
@@ -367,7 +371,7 @@ git add -A && git commit -m "feat: scene-kit 에 칸·이징·씨앗 난수·cor
   - `expandDeck(deck: JsonValue, scenes: SceneMetaListJson): TimelineJson | TimelineRejectedJson`.
   - `TimelineJson = { canvas: { w: 1280; h: 720 | 800 }; theme: string; segments: SegmentPlanJson[]; stops: StopJson[] }`.
   - `SegmentPlanJson = { id: string; scene: string; sceneFound: boolean; sceneVersion: number; seed: number; props: JsonValue; range: [number, number]; enter: { kind: string; dur: number; ease: string; params: JsonValue | null }; continueFrom: number | null; warnings: string[] }`. `continueFrom` 은 짝이 맞는 이어 가기의 원본 구간 번호다.
-  - `StopJson = { segment: number; progress: number; at: number; dur: number; ease: string; autoAfter: number | null }`. `at` 은 기준 시각(초), `dur` 는 앞 자리에서 여기까지의 이동 시간(ms)이다.
+  - `StopJson = { segment: number; progress: number; at: number; dur: number; ease: string; autoAfter: number | null }`. `at` 은 기준 시각(초), `dur` 는 앞 자리에서 여기까지의 이동 시간(ms)이다. 구간의 첫 자리(도착 화면)는 전환으로 들어오므로, 그 자리의 `dur`·`ease` 는 그 구간 `enter` 의 것이다(`dur` 가 없으면 500). 구간이 다른데 `at` 이 같은 자리가 있으므로(4와 7), 자리는 늘 번호로 가린다.
   - `moveProgress(timeline: TimelineJson, to: number, t: number): number`. 같은 구간 안에서 `to` 앞 자리에서 `to` 까지 가는 도중 `t`(0–1)의 진행도.
   - `ease(name: string, t: number): number`(알 수 없는 이름은 `ease-in-out`).
   - `TimelineRejectedJson = { errors: { rule: string; path: string; message: string }[] }`.
@@ -425,13 +429,14 @@ git add -A && git commit -m "feat: 덱을 정지 자리와 기준 시각으로 �
 - Create: `src/routes/test-pages/embed/{+page.server.ts,+page.svelte}`
 - Create: `lint/eslint-rules/…`, `lint/stylelint-rules/…`, `stylelint.config.js`; Modify: `eslint.config.js`, `package.json`(`lint` 에 `stylelint`)
 - Modify: `tests/architecture/rules.ts`(`hub-ui` 가 슬라이스를 import하지 않는다, `hub-ui` 를 import하는 파일은 엔진이 아닌 슬라이스의 화면 파일과 `src/routes/` 의 `.svelte` 뿐)
-- Create: `tests/fixtures/content/themes/{escape-ancestor,escape-sibling,escape-is,escape-has,hub-token,inherit-alias,cycle}/theme.css`
+- Create: `tests/fixtures/content/themes/{escape-ancestor,escape-sibling,escape-is,escape-has,hub-token,inherit-alias,cycle,at-import,scene-var,font-alias,keyframes-alias}/theme.css`, 글꼴 파일을 싣는 `tests/fixtures/content/themes/with-font/`
+- Modify: `tests/fixtures/content/themes/plain/theme.css`(`:root` 대신 `.ph-theme[data-theme="plain"]` 와 `THEME_CONTRACT` 이름 전부), `tests/integration/build-generation.test.ts`(테마를 바꾸는 시험이 쓰는 CSS도 같은 꼴로), `tests/helpers/e2e-server.ts`(`sharedServerEnv` 에 `HUB_TEST_PAGES: '1'`)
 - Test: `tests/integration/{theme-check.test.ts,player-no-hub-stack.test.ts,design-lint.test.ts}`, `tests/e2e/{embed-input.spec.ts,theme-scope.spec.ts,shadcn-smoke.spec.ts}`, `tests/integration/package-policy.test.ts`(넓힘)
 
 **Interfaces:**
-- Consumes: 작업 2의 `THEME_CONTRACT`.
+- Consumes: 작업 2의 `THEME_CONTRACT`. `stage-build` 는 `scene-kit` 을 import할 수 없으므로 `src/apps/builder/main.ts` 가 이름 목록(문자열 배열)을 빌더에 넘긴다(Modify: `src/apps/builder/main.ts`).
 - Produces: 세대 목록 `themes[<id>] = { css: string; fonts: string[] }`, 빌드 결과의 `themeErrors: { theme: string; rule: string; message: string }[]`.
-- Produces: 허브 → 플레이어 메시지 넓힘. `{ type: 'deck', seq, deck: DeckJson, scenes: { [id]: { js, css } }, themes: { [id]: { css, fonts } }, at: number }`, `{ type: 'key', code: string, shiftKey: boolean }`, `{ type: 'theme', theme: string }`(테마 범위 시험용). 플레이어 → 허브: 1단계의 `mounted`·`failed` 에 `{ type: 'stop', seq, at: number }` 를 더한다.
+- Produces: 허브 → 플레이어 메시지 넓힘. `{ type: 'deck', seq, deck: DeckJson, sceneMetas: SceneMetaListJson, scenes: { [id]: { js, css } }, themes: { [id]: { css, fonts } }, at: number }`(`sceneMetas` 는 `expandDeck` 이 받는다), `{ type: 'key', code: string, shiftKey: boolean }`, `{ type: 'theme', theme: string }`(테마 범위 시험용). 플레이어 → 허브: 1단계의 `mounted`·`failed` 에 `{ type: 'stop', seq, at: number }` 를 더한다.
 - Produces: `HubProviders.svelte`(mode-watcher 설정과 `svelte-sonner` 의 `Toaster`). 8b의 레이아웃이 같은 것을 쓴다.
 - Produces: 덮개의 꼴. 허브 화면이 iframe 위에 투명한 덮개를 두고 `keydown`·포인터·`drop` 을 받아 필요한 것만 위 메시지로 넘긴다. '상호작용 모드'에서만 덮개를 걷는다.
 
@@ -445,6 +450,8 @@ it.each(['hub-token', 'inherit-alias', 'cycle'])('%s 는 테마 뿌리 밖 값�
 it('뿌리에 font-family·font-size·color 가 없으면 걸린다', …)
 it('THEME_CONTRACT 의 이름이 하나라도 빠지면 걸린다', …)
 it('@font-face·@keyframes 이름에 테마 id 가 없으면 걸린다', …)
+it('허용하지 않는 at 규칙(at-import)과 --scene-* 선언(scene-var)은 걸린다', …)
+it('font·animation 줄임 속성과 사용자 정의 속성 값은 var() 를 풀어서 본다(font-alias, keyframes-alias)', …)
 it('걸린 테마는 세대 목록에서 빠지고 themeErrors 에 실린다. 세대는 만들어진다', …)
 // tests/integration/player-no-hub-stack.test.ts — 허브 화면 계획 3.5절
 it('세대의 플레이어 문서가 싣는 CSS·JS 에 --tw- 와 hub-ui 코드가 없다', …)
@@ -467,7 +474,8 @@ test('플레이어 파일이 바뀐 세대가 오면 iframe 을 다시 띄운다
 test('두 테마를 함께 실은 플레이어에서 덱의 테마를 바꿔도 THEME_CONTRACT 변수의 계산 값이 그 테마의 것이다', …)
 test('문서 뿌리의 허브 토큰을 눈에 띄는 값으로 바꿔도 무대 요소의 계산 값이 그대로다', …)
 test('검사에 걸렸거나 세대에 없는 테마를 고른 덱은 default 로 그리고 theme-unavailable 을 알린다', …)
-test('글꼴 파일이 오지 않아도 준비됨이 시간 한도 안에 끝난다', …)
+test('글꼴 파일이 오지 않거나 늦게 와도 준비됨이 시간 한도 안에 끝난다', …)
+test('with-font 테마의 글꼴이 실제로 받아져 무대 글자에 걸린다', …)   // document.fonts 와 계산된 font-family
 // tests/e2e/shadcn-smoke.spec.ts — 커밋한 부품 소스로
 test('dialog 를 열면 허브 스타일과 animate-in·animate-out 이 걸린다', …)
 ```
@@ -509,11 +517,12 @@ git add -A && git commit -m "feat: 허브 UI 스택과 테마 뿌리를 들이�
 ### 작업 4a: 무대(`stage`)
 
 **Files:**
-- Create: `src/slices/stage/{segment.model.ts,deck-player.client.ts,animations.client.ts,ready.client.ts,webgl.client.ts,migrate.decide.ts,ports.ts}` 와 `*.test.ts`
+- Create: `src/slices/stage/{segment.model.ts,deck-player.client.ts,animations.client.ts,ready.client.ts,webgl.client.ts,migrate.client.ts,scene-version.decide.ts,ports.ts}` 와 `*.test.ts`
 - Modify: `src/slices/stage/{player.client.ts,mount.client.ts,fit.decide.ts,canvas.values.ts,index.ts}`, `src/scene-kit/svelte-scene.svelte.ts`(오류를 맞는 장면에 돌린다), `src/scene-kit/svelte-scene.test.ts`
 - Create: `tests/fixtures/content/scenes/{css-motion,svelte-transition,webgl-probe,progress-part}/`
 - Test: `tests/e2e/{css-motion.spec.ts,stage.spec.ts}`, `tests/integration/scene-migrate.test.ts`
 - Create: `docs/checks/css-motion.md`
+- Modify: `skills/authoring-scenes/SKILL.md`(되감기 불변식과 기준 시각, 움직임의 규칙, 준비됨, `data-progress-part`, `isActive` 대신 `progress`·`phase`)
 
 **Interfaces:**
 - Consumes: 작업 3의 `TimelineJson`, 작업 2의 `ease`·장면 메타, 작업 8a의 테마 거는 법.
@@ -521,7 +530,7 @@ git add -A && git commit -m "feat: 허브 UI 스택과 테마 뿌리를 들이�
 - Produces: 재생이 무대에 넘기는 한 장면의 꼴 `FrameJson = { move: number; stop: number; t: number; time: number; transition: { from: number; t: number } | null }`. 꼴은 `stage/ports.ts` 가 선언하고, 값은 작업 4b의 `playback` 이 낸다. `stop` 은 가는 정지 자리, `t` 는 그 자리까지의 이동이 시간으로 얼마나 왔는지(0–1, 도착하면 1)이고, `time` 은 장면에 줄 시각(초)이다. 진행도는 무대가 `MoveProgress` 포트로 얻는다. `transition` 은 구간이 바뀌는 이동에서 나가는 구간 번호와 전환의 `t`(이징 전)다.
 - Produces: 무대는 지금 구간과 그 앞뒤 구간을 띄우고 그 밖은 내린다. 장면의 `phase` 는 무대가 정한다. 들어오는 구간이 `entering`, 지금 구간이 `active`, 나가는 구간이 `leaving`, 미리 띄운 구간이 `idle` 이다.
 - Produces: `settle(move: number): Promise<Settled | SettleCancelled | SettleTimedOut>`. 그 이동 번호의 모든 장면 `ready`·`update` 약속, `document.fonts.ready`, 프레임 둘을 기다린다. 더 큰 이동 번호가 오면 `SettleCancelled`, 15초를 넘으면 `SettleTimedOut` 이다. 재생에 돌려줄 때는 `{ settled: number; result: 'ready' | 'cancelled' | 'timeout' }` 사건으로 바꾼다.
-- Produces: `migrateSegment(module: SceneModule, segment: SegmentPlanJson): { props: JsonValue; sceneVersion: number } | { error: string }`.
+- Produces: 판 비교는 `scene-version.decide.ts` 의 경우별 클래스(`SameVersion`·`OlderVersion`·`NewerVersion`)로 하고, 장면 모듈의 `migrate` 를 부르고 JSON을 오가는 일은 `migrate.client.ts` 가 한다. `migrateSegment(module: SceneModule, segment: SegmentPlanJson): { props: JsonValue; sceneVersion: number } | { error: string }`.
 
 - [ ] **Step 1: 실패하는 시험을 쓴다**
 
@@ -544,7 +553,7 @@ it('지금 구간이 바뀌면 앞·지금·다음만 남기고 나머지를 des
 it('phase 는 들어오는 구간 entering, 지금 active, 나가는 구간 leaving, 미리 띄운 구간 idle 이다', …)
 it('FrameJson 의 stop·t 로 MoveProgress 포트를 불러 진행도를 얻는다', …)
 it('없는 장면의 구간은 장면 id 를 적은 상자로 그린다', …)
-// tests/e2e/css-motion.spec.ts — Chrome·WebKit, 설계 17절
+// tests/e2e/css-motion.spec.ts — Chrome·WebKit, 설계 17절. 시험용 페이지(작업 8a)에 fixtures 장면으로 지은 덱을 싣고 덱 메시지의 at 으로 자리를 옮긴다
 test('@keyframes 를 쓴 장면을 기준 시각으로 건너뛴 화면이 경로와 무관하게 같다', …)
 test('호버 transition 이 걸린 채 건너뛰면 끝 상태로 넘긴 화면이다', …)
 test('svelte-transition 장면의 transition:fade 가 getAnimations 에 잡히는지 기록한다', …)   // @observe. 결과로 정한다
@@ -564,7 +573,7 @@ Expected: FAIL
 
 - [ ] **Step 4: CSS 애니메이션 관문을 판정한다**
 
-두 엔진에서 `css-motion.spec.ts` 가 통과하면 `docs/checks/css-motion.md` 에 엔진별 결과를 적는다. 통과하지 못하면 여기서 멈추고 소유자에게 알린다. 대안(`animation-play-state: paused` 와 음수 `animation-delay` 만 허용)은 설계를 바꾸는 일이라 결정 기록이 필요하다. Svelte 지시자의 결과도 같은 파일에 적고, 다룰 수 있으면 `domain.md` 「움직임과 시계」의 '아직 정하지 않은 것'을 고친다. 다룰 수 없으면 작업 9의 금지 목록에 넣는다.
+두 엔진에서 `css-motion.spec.ts` 가 통과하면 `docs/checks/css-motion.md` 에 엔진별 결과를 적는다. Svelte 지시자는 관문에서 빠지는 관찰 시험이므로 따로 돌린다: `pnpm test:e2e --project=chrome --project=webkit --grep @observe svelte-transition`. 통과하지 못하면 여기서 멈추고 소유자에게 알린다. 대안(`animation-play-state: paused` 와 음수 `animation-delay` 만 허용)은 설계를 바꾸는 일이라 결정 기록이 필요하다. Svelte 지시자의 결과도 같은 파일에 적고, 다룰 수 있으면 `domain.md` 「움직임과 시계」의 '아직 정하지 않은 것'을 고친다. 다룰 수 없으면 작업 9의 금지 목록에 넣는다.
 
 - [ ] **Step 5: 통과하는지 본다**
 
@@ -586,7 +595,7 @@ git add -A && git commit -m "feat: 무대가 구간 셋을 띄우고 준비됨�
 - Create: `src/slices/stage/input.client.ts`; Modify: `src/slices/stage/deck-player.client.ts`, `src/apps/player/main.ts`
 
 **Interfaces:**
-- Consumes: 작업 3의 `TimelineJson`(정지 자리의 `at`·`dur`·`autoAfter` 만 읽는다. 진행도 보간은 무대가 `timeline` 에 맡긴다), 작업 4a의 `FrameJson` 꼴과 `settle` 사건.
+- Consumes: 작업 3의 `TimelineJson`(정지 자리의 `segment`·`at`·`dur`·`autoAfter` 를 읽는다. 다음 자리의 `segment` 가 지금과 다르면 그 이동이 전환이고, `FrameJson.transition.from` 은 지금 자리의 `segment` 다. 진행도 보간은 무대가 `timeline` 에 맡긴다), 작업 4a의 `FrameJson` 꼴과 `settle` 사건.
 - Produces(`index.ts`):
   - `initialPlayback(timeline: TimelineJson, at: number, now: number): PlaybackJson`.
   - `stepPlayback(state: PlaybackJson, event: PlaybackEventJson): { state: PlaybackJson; effects: PlaybackEffectJson[] }`.
@@ -635,6 +644,55 @@ git add -A && git commit -m "feat: 입력과 시계를 받아 다음 상태를 �
 
 ---
 
+### 작업 7: 기본 장면 셋, 예제 덱, `/media/`
+
+**Files:**
+- Create: `src/scenes/{two-column,pan-board,placeholder}/{scene.ts,Scene.svelte,preview.json}`; Modify: `src/scenes/title/`
+- Modify: `examples/content/decks/demo/deck.json`
+- Create: `scripts/examples/make-media.sh`, `examples/content/media/meta/…`, `examples/content/media/objects/…`
+- Create: `src/slices/media/{media-hash.values.ts,serve.server.ts,index.server.ts}` 와 시험, `src/routes/media/[sha]/+server.ts`; Modify: `src/apps/hub-server/compose.ts`
+- Modify: `tests/integration/build-generation.test.ts`, `tests/e2e/scene-list.spec.ts`(장면 목록이 `sample-card`·`title` 둘이라고 적은 단언을 새 기본 장면까지 넓힌다)
+- Test: `tests/integration/media-serve.test.ts`, `tests/e2e/default-scenes.spec.ts`
+
+**Interfaces:**
+- Consumes: 작업 2의 칸 선언, 작업 8a의 `THEME_CONTRACT` 와 기본 테마.
+- Produces: 예제 덱. 구간 넷 — `pan-board` 앞부분(`range [0, 0.6]`, 멈춤점 0.2·0.4·0.6, `part: "a"`), `title`(`enter: morph`), `two-column`, `pan-board` 뒷부분(`range [0.6, 1]`, 멈춤점 0.8·1, `part: "a"`, `enter: continue`). 정지 자리 아홉이다(`domain.md` 「예제 덱」).
+- Produces: `GET /media/<sha256>`(「계획에서 정한 것」). `media/index.server.ts` 의 `serveMedia(o: { contentRoot: string; sha: string; range: string | null }): Promise<Response>`.
+
+- [ ] **Step 1: 실패하는 시험을 쓴다**
+
+```ts
+// tests/integration/media-serve.test.ts
+it('예제 매체를 바이트와 형식 그대로 낸다', …)
+it('Range 요청에 206 과 Content-Range 로 답한다', …)
+it('64자 소문자 16진수가 아니면 404, 내용 뿌리 밖으로 풀리는 링크는 404', …)
+// tests/e2e/default-scenes.spec.ts — /scenes/ 의 미리보기와 시험용 페이지로
+test('기본 장면 넷이 두 캔버스에서 진행도 0·0.5·1 을 넘침 없이 그린다', …)   // 작업 9 의 check:scenes 도 같은 것을 본다
+test('예제 매체(그림·영상)가 무대에 그려진다', …)
+```
+
+- [ ] **Step 2: 시험이 실패하는지 본다**
+
+Run: `pnpm build && pnpm test:integration media-serve`
+Expected: FAIL
+
+- [ ] **Step 3: 짓는다**
+
+장면 스타일은 Svelte 범위 스타일이고 `THEME_CONTRACT` 의 변수와 제 `--scene-*` 만 쓴다. 진행도로 정해지는 요소에 `data-progress-part` 를 단다. `pan-board` 는 `continuable: true` 와 앵커를 선언한다. 예제 매체는 `make-media.sh` 가 만들고 메타의 `source` 에 그 스크립트를 적는다.
+
+- [ ] **Step 4: 통과하는지 본다**
+
+Run: `pnpm check && pnpm lint && pnpm test:unit && pnpm build && pnpm test:integration && pnpm test:e2e --project=chrome --project=webkit --grep-invert @observe`
+Expected: PASS
+
+- [ ] **Step 5: 커밋한다**
+
+```bash
+git add -A && git commit -m "feat: 기본 장면 셋과 아홉 정지 자리 예제 덱, /media/ 를 더한다"
+```
+
+---
+
 ### 작업 5: 전환
 
 **Files:**
@@ -649,10 +707,11 @@ git add -A && git commit -m "feat: 입력과 시계를 받아 다음 상태를 �
 
 ```ts
 // src/slices/stage/transition.test.ts
-it.each(['cut', 'fade', 'crossfade', 'continue'])('%s 는 t=0 에서 앞 화면, t=1 에서 뒤 화면이다', …)
+it('cut 은 t 와 무관하게 들어오는 구간만 보인다', …)
+it.each(['fade', 'crossfade', 'continue'])('%s 는 t=0 에서 앞 화면, t=1 에서 뒤 화면이다', …)
 it('같은 t 로 다시 가면 같은 모습이다', …)                                    // 되감기
 it('짝이 없는 continue, morph, push, zoom, wipe 는 crossfade 로 그린다', …)
-// tests/e2e/transitions.spec.ts
+// tests/e2e/transitions.spec.ts — 시험용 페이지(작업 8a)에 예제 덱(작업 7)을 싣는다
 test('예제 덱의 모핑 자리(5번)는 교차로 그려진다', …)
 test('짝이 안 맞는 이어 가기를 둔 덱이 교차로 그려진다', …)
 test('전환 도중의 다음은 전환을 끝내고 다음 이동을 시작한다', …)
@@ -685,14 +744,17 @@ git add -A && git commit -m "feat: 자르기·페이드·교차·이어 가기�
 **Files:**
 - Create: `src/routes/decks/[id]/present/+server.ts`, `src/slices/stage/capture.client.ts`
 - Modify: `src/apps/hub-server/compose.ts`(덱 열기, 발표 문서 내기), `src/slices/stage-build/{serve.server.ts,generation.wire.ts,index.server.ts}`(부트 JSON과 `<base>` 를 넣은 `player.html`)
-- Modify: `src/slices/presenter-link/{link.wire.ts,link.test.ts}`(미룬 항목 68)
+- Modify: `src/slices/presenter-link/{link.wire.ts,link.test.ts}`(미룬 항목 68), `src/apps/player/main.ts`(발표 화면의 해시를 `presenter-link` 에 잇는다)
+- Modify: `skills/authoring-decks/SKILL.md`(발표 주소)
+- Create: `.github/workflows/snapshots.yml`, `tests/e2e/present.spec.ts-snapshots/…`(엔진별 기준 이미지)
 - Modify: `tests/architecture/rules.ts`(미룬 항목 51: `&&`·`||`·`??`·`{#key}`·`{#snippet}` 도 배선 논리로 세고, 클래스 식은 '클래스 식'으로 적는다) 와 위반 예시
 - Modify: `src/apps/player/player.html`(전체화면 바탕색)
 - Test: `tests/integration/present-route.test.ts`, `tests/e2e/present.spec.ts`
 
 **Interfaces:**
-- Consumes: 작업 1의 `openDeck`, 작업 2의 `sceneMetasOf`, 1단계 `presenter-link` 의 `parseHash`·`stageHash`.
-- Produces: `GET /decks/<id>/present` 는 지금 세대의 `player.html` 에 `<base href="/g/<세대>/">` 와 `#ph-boot` 의 `{ mode: 'present', deck: DeckJson, generation: string, scenes: { [id]: { js, css } }, themes: { [id]: { css, fonts } } }` 를 넣어 낸다. 덱을 열지 못하면 같은 문서에 `{ mode: 'present', errors: DeckIssueJson[] }` 를 넣고, 플레이어가 오류 화면을 그린다. 없는 덱 id나 id 꼴이 아닌 것은 404.
+- Consumes: 작업 1의 `openDeck`, 작업 2의 `sceneMetasOf`, 작업 7의 예제 덱, `presenter-link` 공개 면의 `startStageLink`. 해시의 토큰과 자리를 읽고 쓰는 일은 `presenter-link` 만 한다. `parseHash`·`stageHash` 는 공개 면이 아니고 도메인 클래스를 주고받으므로 배선이 부르지 않는다.
+- 배선: `src/apps/player/main.ts` 가 분기 없이 셋을 잇는다. `const player = startPlayer(document.body, window, ports)`, `const link = startStageLink(window, player.linkSource)`, `player.start(link.initialAt, link.remember)`. `player.linkSource` 는 1단계 `StageSource`(`state()`·`onCommand()`) 꼴이다. `stage` 는 `present` 모드에서만 정지 자리에 닿을 때 `remember` 를 부르고, 시작할 때 한 번 불러 해시가 없던 주소에 토큰과 `at=0` 을 단다. `embed`·`capture` 모드는 부르지 않는다. 발표자 보기와 잇는 `publish`·`openPresenter` 는 4단계에 붙인다.
+- Produces: `GET /decks/<id>/present` 는 지금 세대의 `player.html` 에 `<base href="/g/<세대>/">` 와 `#ph-boot` 의 `{ mode: 'present', deck: DeckJson, sceneMetas: SceneMetaListJson, generation: string, scenes: { [id]: { js, css } }, themes: { [id]: { css, fonts } } }` 를 넣어 낸다. `capture` 모드의 부트 JSON도 같은 꼴이다. 덱을 열지 못하면 같은 문서에 `{ mode: 'present', errors: DeckIssueJson[] }` 를 넣고, 플레이어가 오류 화면을 그린다. 없는 덱 id나 id 꼴이 아닌 것은 404.
 - Produces: `window.__deck`(「계획에서 정한 것」).
 - Produces: 전체화면. `F` 키(`event.code === 'KeyF'`)와 화면의 전체화면 단추가 `requestFullscreen` 을 부르고, 없으면 `webkitRequestFullscreen` 을 부른다. `:fullscreen`·`::backdrop` 의 바탕은 무대 바깥색(검정)이다.
 
@@ -700,7 +762,7 @@ git add -A && git commit -m "feat: 자르기·페이드·교차·이어 가기�
 
 ```ts
 // src/slices/presenter-link/link.test.ts — 1단계 시험을 바꾼다
-it('#s=<맞는 토큰> 에 at 이 없거나 틀리면 토큰을 지키고 at 0 이다', …)
+it('#s=<맞는 토큰> 에 at 이 없거나 틀리면 토큰을 지키고 at 0 이다', …)   // 지금의 link.test.ts:102 는 반대 동작을 굳혀 두었다
 // tests/integration/present-route.test.ts
 it('/decks/demo/present 가 base 와 ph-boot 를 넣은 플레이어 문서를 낸다', …)
 it('id 꼴이 아니거나 없는 덱은 404, 읽지 못한 덱은 오류를 실은 문서', …)
@@ -717,6 +779,9 @@ test('빈 화면·콘솔 오류·캔버스 밖 넘침이 없다', …)
 test('정지 자리에 닿을 때마다 해시의 at 이 바뀌고, 다시 읽으면 그 자리로 연다', …)
 test('클리커를 누른 채로 두어도 한 칸만 간다', …)
 test('탭을 숨겼다 다시 보이면 지금 자리의 기준 화면이다', …)              // visibilitychange 를 일으킨다
+test('준비되기 전에 누른 End 도 마지막 자리의 기준 화면에 선다', …)
+test('구간이 없는 덱과 허브보다 새 판의 덱은 빈 화면이 아니라 오류 화면을 그린다', …)
+test('없는 장면을 가리키는 구간이 자리 표시로 그려지고 덱 파일의 바이트가 그대로다', …)
 test('__deck.seek 와 __deck.ready 로 아홉 자리를 차례로 찍는다', …)
 test('전체화면에 들어가고 나온다', …)                                          // WebKit 은 접두어 대체
 ```
@@ -732,68 +797,19 @@ Expected: FAIL
 
 - [ ] **Step 4: 통과하는지 본다**
 
+기준 이미지는 `snapshots.yml`(수동 실행)이 Ubuntu Chrome과 macOS WebKit에서 만든 것을 받아 커밋한다.
+
 Run: `pnpm check && pnpm lint && pnpm test:unit && pnpm build && pnpm test:integration && pnpm test:e2e --project=chrome --project=webkit --grep-invert @observe present`
-Expected: PASS(기준 이미지는 작업 7에서 예제 덱이 채워진 뒤 만든다)
-
-- [ ] **Step 5: 커밋한다**
-
-```bash
-git add -A && git commit -m "feat: 발표 주소와 캡처 창구를 더한다"
-```
-
----
-
-### 작업 7: 기본 장면 셋과 예제 덱
-
-**Files:**
-- Create: `src/scenes/{two-column,pan-board,placeholder}/{scene.ts,Scene.svelte,preview.json}`; Modify: `src/scenes/title/`
-- Modify: `examples/content/decks/demo/deck.json`
-- Create: `scripts/examples/make-media.sh`, `examples/content/media/meta/…`, `examples/content/media/objects/…`
-- Create: `src/slices/media/{media-hash.values.ts,serve.server.ts,index.server.ts}` 와 시험, `src/routes/media/[sha]/+server.ts`; Modify: `src/apps/hub-server/compose.ts`
-- Create: `.github/workflows/snapshots.yml`, `tests/e2e/present.spec.ts-snapshots/…`(엔진별 기준 이미지)
-- Test: `tests/integration/media-serve.test.ts`, `tests/e2e/present.spec.ts`(넓힘)
-
-**Interfaces:**
-- Consumes: 작업 2의 칸 선언, 작업 8a의 `THEME_CONTRACT` 와 기본 테마.
-- Produces: 예제 덱. 구간 넷 — `pan-board` 앞부분(`range [0, 0.6]`, 멈춤점 0.2·0.4·0.6, `part: "a"`), `title`(`enter: morph`), `two-column`, `pan-board` 뒷부분(`range [0.6, 1]`, 멈춤점 0.8·1, `part: "a"`, `enter: continue`). 정지 자리 아홉이다(`domain.md` 「예제 덱」).
-- Produces: `GET /media/<sha256>`(「계획에서 정한 것」). `media/index.server.ts` 의 `serveMedia(o: { contentRoot: string; sha: string; range: string | null }): Promise<Response>`.
-
-- [ ] **Step 1: 실패하는 시험을 쓴다**
-
-```ts
-// tests/integration/media-serve.test.ts
-it('예제 매체를 바이트와 형식 그대로 낸다', …)
-it('Range 요청에 206 과 Content-Range 로 답한다', …)
-it('64자 소문자 16진수가 아니면 404, 내용 뿌리 밖으로 풀리는 링크는 404', …)
-// tests/e2e/present.spec.ts 에 더한다
-test('없는 장면을 가리키는 구간이 자리 표시로 그려지고 덱 파일의 바이트가 그대로다', …)
-test('예제 매체(그림·영상)가 무대에 그려진다', …)
-// 기본 장면마다(작업 9 의 check:scenes 가 함께 본다)
-test('기본 장면 넷이 두 캔버스에서 진행도 0·0.5·1 을 넘침 없이 그린다', …)
-```
-
-- [ ] **Step 2: 시험이 실패하는지 본다**
-
-Run: `pnpm build && pnpm test:integration media-serve`
-Expected: FAIL
-
-- [ ] **Step 3: 짓는다**
-
-장면 스타일은 Svelte 범위 스타일이고 `THEME_CONTRACT` 의 변수와 제 `--scene-*` 만 쓴다. 진행도로 정해지는 요소에 `data-progress-part` 를 단다. `pan-board` 는 `continuable: true` 와 앵커를 선언한다. 예제 매체는 `make-media.sh` 가 만들고 메타의 `source` 에 그 스크립트를 적는다. 기준 이미지는 `snapshots.yml`(수동 실행)이 Ubuntu Chrome과 macOS WebKit에서 만든 것을 받아 커밋한다.
-
-- [ ] **Step 4: 발표 화면 PoC를 보인다**
-
-「화면 작업의 PoC」대로, 작업 10의 설치 스크립트로 이 브랜치를 띄우고 정지 자리 아홉을 3×3으로 놓은 캡처, 차이 목록(처음이므로 장면과 전환의 목록), 테일넷 주소를 소유자에게 보인다. 고친 것이 있으면 기준 이미지를 다시 만든다.
-
-- [ ] **Step 5: 통과하는지 본다**
-
-Run: `pnpm check && pnpm lint && pnpm test:unit && pnpm build && pnpm test:integration && pnpm test:e2e --project=chrome --project=webkit --grep-invert @observe`
 Expected: PASS
+
+- [ ] **Step 5: 발표 화면 PoC를 보인다**
+
+「화면 작업의 PoC」대로, 작업 10의 설치 스크립트로 이 브랜치를 띄우고 정지 자리 아홉을 3×3으로 놓은 캡처와 차이 목록(처음이므로 장면과 전환의 목록)을 PR 본문에, 테일넷 주소는 소유자와의 대화에 낸다. 고친 것이 있으면 기준 이미지를 다시 만든다.
 
 - [ ] **Step 6: 커밋한다**
 
 ```bash
-git add -A && git commit -m "feat: 기본 장면 셋과 아홉 정지 자리 예제 덱, /media/ 를 더한다"
+git add -A && git commit -m "feat: 발표 주소와 캡처 창구를 더한다"
 ```
 
 ---
@@ -804,12 +820,12 @@ git add -A && git commit -m "feat: 기본 장면 셋과 아홉 정지 자리 예
 - Modify: `src/slices/stage-build/{scene-source.server.ts,import-rule.decide.ts}`(금지 API 넓힘), Create: `src/slices/stage-build/scene-css.decide.ts`
 - Create: `src/slices/scene-check/{check.model.ts,compare.decide.ts,capture-server.server.ts,render.server.ts,run.server.ts,ports.ts,index.server.ts}` 와 시험
 - Create: `src/apps/cli/check-scenes.ts`; Modify: `vite.builder.config.ts`(진입점 `check-scenes`), `package.json`(`check:scenes`), `src/slices/stage-build/content-check.server.ts`(`.hub/check` 가 `check:scenes` 를 부른다)
-- Modify: `.github/workflows/ci.yml`(`e2e-chrome` 잡에 `pnpm check:scenes`)
+- Modify: `.github/workflows/ci.yml`(`e2e-chrome` 잡에 `pnpm check:scenes` 와 `pnpm check:scenes --content skills/authoring-scenes/examples`. `check` 잡에는 브라우저가 없으므로 그려 보는 검사를 넣지 않는다), `skills/authoring-scenes/SKILL.md`(`check:scenes`)
 - Create: `tests/fixtures/content/scenes/{bad-units,bad-css-var,bad-font,bad-keyframes,rewind-break,overflow,forbidden-*}/`
-- Test: `tests/integration/check-scenes.test.ts`, `src/slices/stage-build/scene-css.test.ts`, `src/slices/stage-build/import-rule.test.ts`(넓힘)
+- Test: `src/slices/stage-build/scene-css.test.ts`, `src/slices/stage-build/import-rule.test.ts`(넓힘), `src/slices/scene-check/compare.test.ts`(브라우저 없음), `tests/e2e/check-scenes.spec.ts`(Chrome 프로젝트에서만 돈다. 다른 프로젝트에서는 `test.skip`)
 
 **Interfaces:**
-- Consumes: 작업 2의 장면 메타, 작업 3의 `expandDeck`(포트로), 작업 6의 `capture` 모드와 `window.__deck`.
+- Consumes: 작업 2의 장면 메타, 작업 8a가 빌더에 넘기는 `themeContract` 이름 목록(장면 CSS 검사), 작업 3의 `expandDeck`(포트로), 작업 6의 `capture` 모드와 `window.__deck`.
 - Produces(`scene-check/index.server.ts`): `checkScenes(o: { generationDir: string; manifest: ManifestJson; scenes: string[] }, ports: { expandDeck: ExpandDeck }): Promise<SceneCheckJson>`. `SceneCheckJson = { ok: boolean; failures: { scene: string; rule: string; canvas: string | null; message: string; image: string | null }[] }`.
 - 규칙 이름: 정적(빌더) `field-declaration`, `preview-data`, `scene-id`, `forbidden-api`, `scene-css-var`, `scene-css-font`, `scene-css-keyframes`, `scene-css-global`, `scene-font-face`, `relative-unit`. 그려 보기(`scene-check`) `render-failed`, `rewind-mismatch`, `path-mismatch`, `canvas-overflow`.
 - 명령: `pnpm check:scenes [--content <폴더>]` 의 종료 코드는 실패가 있으면 1이다. 실패한 화면은 `reports/check-scenes/` 에 PNG로 남긴다(리포가 무시한다).
@@ -827,25 +843,27 @@ it('font-family 와 font 는 테마 글꼴 변수와 일반 가족만, --scene-*
 it('animation-name 과 animation 은 그 장면의 @keyframes 이름을 바로 적는다', …)
 it(':global 은 장면 뿌리 안에서만, @font-face 는 쓰지 않는다', …)
 it('vw·vh·rem·em 을 거절한다', …)
-// tests/integration/check-scenes.test.ts
-it('기본 장면 넷과 시험용 내용의 좋은 장면이 통과한다', …)
-it('rewind-break 는 rewind-mismatch, overflow 는 canvas-overflow 로 실패하고 PNG 를 남긴다', …)
-it('정지 자리로 바로 간 화면과 다른 자리를 거쳐 온 화면이 다르면 path-mismatch', …)
-it('내용 폴더에서 .hub/check 가 check:scenes 를 돌린다', …)
+// src/slices/scene-check/compare.test.ts — 그린 결과를 판정하는 순수 함수
+it('경로끼리는 화소가 하나라도 다르면 path-mismatch, 되감은 화면이 다르면 rewind-mismatch', …)
+// tests/e2e/check-scenes.spec.ts — CLI 를 fixtures 내용에 돌린다(Chrome)
+test('기본 장면 넷과 시험용 내용의 좋은 장면이 통과한다', …)
+test('rewind-break 는 rewind-mismatch, overflow 는 canvas-overflow 로 실패하고 PNG 를 남긴다', …)
+test('정지 자리로 바로 간 화면과 다른 자리를 거쳐 온 화면이 다르면 path-mismatch', …)
+test('내용 폴더에서 .hub/check 가 check:scenes 를 돌린다', …)
 ```
 
 - [ ] **Step 2: 시험이 실패하는지 본다**
 
-Run: `pnpm test:unit stage-build && pnpm build && pnpm test:integration check-scenes`
+Run: `pnpm test:unit stage-build scene-check && pnpm build && pnpm test:e2e --project=chrome check-scenes`
 Expected: FAIL
 
 - [ ] **Step 3: 짓는다**
 
-정적 검사는 빌더의 검사에 더해 세대 빌드에서 함께 돈다. `scene-check` 는 세대 폴더를 `127.0.0.1` 의 빈 포트로 내주는 작은 서버를 띄우고, Playwright Chrome으로 `capture` 모드의 플레이어를 연다. 장면마다 미리보기 `props` 로 한 구간짜리 덱을 만들어 두 캔버스에서 진행도 0·0.5·1을 찍는다. 되감기 불변식은 다른 진행도를 거친 뒤 같은 값을 다시 찍어 견주고, 여러 길은 바로 가기·뒤에서 오기·앞에서 오기를 견준다. Playwright는 함수 안에서 `import()` 로 불러온다. 서버가 불러오는 면에 `@playwright/test` 가 들어가지 않는다.
+정적 검사는 빌더의 검사에 더해 세대 빌드에서 함께 돈다. `scene-check` 는 세대 폴더를 `127.0.0.1` 의 빈 포트로 내주는 작은 서버를 띄우고, Playwright Chrome으로 `capture` 모드의 플레이어를 연다. 장면마다 미리보기 `props` 로 한 구간짜리 덱을 만들어 두 캔버스에서 진행도 0·0.5·1을 찍는다. 되감기 불변식은 다른 진행도를 거친 뒤 같은 값을 다시 찍어 견주고, 여러 길은 바로 가기·뒤에서 오기·앞에서 오기를 견준다. Playwright는 함수 안에서 `import()` 로 불러온다. 서버가 불러오는 면에 `@playwright/test` 가 들어가지 않는다. 스킬에 `check:scenes` 가 보는 것과 실패를 읽는 법을 적는다.
 
 - [ ] **Step 4: 통과하는지 본다**
 
-Run: `pnpm check && pnpm test:unit && pnpm build && pnpm test:integration check-scenes && pnpm check:scenes`
+Run: `pnpm check && pnpm test:unit && pnpm build && pnpm test:e2e --project=chrome check-scenes && pnpm check:scenes && pnpm check:scenes --content skills/authoring-scenes/examples`
 Expected: PASS
 
 - [ ] **Step 5: 커밋한다**
@@ -897,12 +915,12 @@ Expected: FAIL
 |---|---|---|
 | 강제 종료 | `kill -9 <pid>` | 몇 초 안에 새 pid로 다시 뜨고 HTTPS 주소가 답한다 |
 | 로그아웃·로그인 | 사용자 세션을 다시 연다 | 서비스가 저절로 켜진다 |
-| 다른 테일넷 기기 | 다른 기기의 브라우저로 주소를 연다 | `/`, `/scenes/`, `/decks/demo/present` 와 그 자원(CSS·JS·글꼴·매체)이 받아진다 |
+| 다른 테일넷 기기 | 다른 기기의 브라우저로 주소를 연다 | `/`, `/scenes/` 와 그 자원(CSS·JS·장면 세대)이 받아진다. 발표 주소, `/decks/`, `/media/`, `/w/<이름>/` 는 그것이 생긴 뒤 「2단계를 마치는 기준」에서 다시 본다 |
 | Vite 없음 | 서비스 프로세스의 열린 파일과 모듈 | `vite` 가 없다 |
 
 - [ ] **Step 5: 통과하는지 본다**
 
-Run: `pnpm test:integration ops settings && bash -n ops/macos/install.sh ops/macos/uninstall.sh`
+Run: `pnpm test:integration ops settings && bash -n ops/macos/install.sh && bash -n ops/macos/uninstall.sh`
 Expected: PASS
 
 - [ ] **Step 6: 커밋한다**
@@ -999,15 +1017,19 @@ git add -A && git commit -m "feat: 허브 틀과 읽기 전용 /decks/ 를 짓�
 ### 작업 11: 작업 공간 보기(`workspaces`)
 
 **Files:**
-- Create: `src/slices/workspaces/{workspace-name.values.ts,worktree.model.ts,worktrees.server.ts,pool.server.ts,WorkspaceBadge.svelte,index.ts,index.server.ts}` 와 시험
-- Create: `src/routes/w/[name]/{+layout.server.ts,scenes/…,decks/…,decks/[id]/present/+server.ts,events/+server.ts}`
-- Modify: `src/apps/hub-server/compose.ts`, `src/platform/settings.server.ts`(감시 한도 `HUB_WATCH_LIMIT`, 기본 4), `src/slices/hub-shell/Header.svelte`(작업 공간 이름)
+- Create: `src/slices/workspaces/{workspace-name.values.ts,worktree.model.ts,worktrees.server.ts,gate.server.ts,WorkspaceBadge.svelte,index.ts,index.server.ts}` 와 시험
+- Create: `src/routes/w/[name]/{+layout.server.ts,+page.server.ts,scenes/…,decks/…,decks/[id]/present/+server.ts,events/+server.ts}`(`/w/<이름>/` 는 그 작업 공간의 `decks/` 로 보낸다)
+- Create: `src/slices/stage-build/generation-pool.server.ts`, `src/slices/workspaces/{evict.decide.ts,ports.ts}`; Modify: `src/slices/stage-build/index.server.ts`
+- Modify: `src/apps/hub-server/compose.ts`, `src/platform/settings.server.ts`(감시 한도 `HUB_WATCH_LIMIT`, 기본 4), `src/slices/hub-shell/Header.svelte`(작업 공간 이름과 작업 공간 목록 메뉴)
 - Test: `tests/integration/workspaces.test.ts`, `tests/e2e/workspaces.spec.ts`
 - Modify: `tests/e2e/scene-watch.spec.ts`(작업 공간의 감시 반영 시간도 잰다), `docs/checks/watch-latency.md`
 
 **Interfaces:**
-- Consumes: `stage-build` 의 `createGenerations`(작업 공간마다 하나), 작업 1·6의 덱 열기와 발표 문서.
-- Produces(`index.server.ts`): `listWorkspaces(contentRoot: string): Promise<WorkspaceListJson>`, `WorkspaceListJson = { workspaces: { name: string; path: string; branch: string | null; openable: boolean }[] }`. `createWorkspacePool(o: { settings; limit: number; builderJs: string }): WorkspacePool`, `WorkspacePool = { open(name: string): Promise<WorkspaceJson | null>; close(): Promise<void> }`. `open` 은 처음 열 때 의존성을 설치하고 세대를 만들며 감시를 건다. 한도를 넘으면 가장 오래 열지 않은 것의 감시를 멈춘다.
+- 세대 핸들의 자리: `createGenerations` 가 돌려주는 핸들(메서드와 `Response` 를 가진다)은 포트로 넘길 수 없으므로 `stage-build` 안에 둔다. `stage-build` 의 `index.server.ts` 가 `createGenerationPool(o: { settings; builderJs: string; onBuild }): GenerationPool` 을 내보낸다. `GenerationPool = { start(o: { name: string; contentRoot: string }): Promise<{ ok: true } | { ok: false; message: string }>; stop(name: string): Promise<void>; events(name: string, request: Request): Response; file(generation: string, path: string): Promise<Response>; close(): Promise<void> }`. `start` 는 처음 열 때 의존성을 설치하고 세대를 만들며 감시를 건다. `events` 는 시작하지 않은 이름에 404를 돌려준다. `file` 은 라이브와 모든 작업 공간이 만든 세대를 세대 id로 찾는다.
+- `workspaces` 의 포트(`ports.ts`, JSON만): `StartWorkspaceBuild = (o: { name: string; contentRoot: string }) => Promise<{ ok: true } | { ok: false; message: string }>`, `StopWorkspaceBuild = (o: { name: string }) => Promise<void>`. 배선이 `GenerationPool` 의 `start`·`stop` 을 넣는다.
+- Produces(`workspaces/index.server.ts`): `listWorkspaces(contentRoot: string): Promise<WorkspaceListJson>`, `WorkspaceListJson = { workspaces: { name: string; path: string; branch: string | null; openable: boolean }[] }`. `createWorkspaceGate(o: { contentRoot: string; limit: number }, ports: { start: StartWorkspaceBuild; stop: StopWorkspaceBuild }): WorkspaceGate`, `WorkspaceGate = { open(name: string): Promise<{ name: string; path: string } | null>; close(): Promise<void> }`. `open` 은 이름을 목록에서 찾아 경로로 풀고, 한도를 넘으면 가장 오래 열지 않은 것을 `evict.decide.ts` 가 골라 `stop` 한다. 감시 한도의 결정은 `workspaces` 가, 감시와 세대는 `stage-build` 가 갖는다.
+- `workspaces/index.server.ts` 는 `requireWorkspace(gate: WorkspaceGate, name: string): Promise<{ name: string; path: string }>` 도 내보낸다. `open` 이 `null` 이면 `@sveltejs/kit` 의 `error(404)` 를 던진다. 배선에는 분기가 없으므로 404 판단은 이 함수가 한다. 슬라이스가 `@sveltejs/kit` 을 import하는 것은 이것이 처음이다. 아키텍처 규칙이 막으면 이 한 파일만 허용하는 줄을 규칙에 더하고 위반 예시를 둔다.
+- 배선: `/w/[name]/+layout.server.ts` 가 `requireWorkspace(gate, name)` 을 부르고, `events/+server.ts` 는 `pool.events(name, request)` 를 부른다. 작업 공간 목록은 허브 틀 머리줄의 메뉴가 `listWorkspaces` 로 보인다.
 - Produces: `/w/<이름>/…` 화면은 머리줄에 작업 공간 이름을 보인다. 라이브 화면에는 보이지 않는다.
 
 - [ ] **Step 1: 실패하는 시험을 쓴다**
@@ -1022,6 +1044,7 @@ it('열어 둔 사이에 지워진 워크트리는 null 로 답하고 감시를 
 it('목록에 없는 이름, .. 이나 % 로 감싼 / 가 든 이름은 어느 폴더로도 풀리지 않는다', …)
 it('장면·테마·잠금 파일이 라이브와 같은 작업 공간은 라이브의 세대를 그대로 쓴다', …)
 // tests/e2e/workspaces.spec.ts
+test('머리줄의 작업 공간 메뉴에 워크트리가 나오고, 고르면 /w/<이름>/ 이 그 작업 공간의 덱 목록으로 열린다', …)
 test('/w/<이름>/scenes/ 가 열리고 머리줄에 작업 공간 이름이 있다', …)
 test('워크트리의 장면을 고치면 그 화면이 따라오고 라이브의 화면은 그대로다', …)
 test('/w/<이름>/decks/demo/present 가 그 작업 공간의 덱으로 열린다', …)
@@ -1056,16 +1079,16 @@ git add -A && git commit -m "feat: 워크트리를 작업 공간으로 읽기 �
 ### 작업 12: 스킬, Handbook, 진행 기록
 
 **Files:**
-- Modify: `skills/authoring-scenes/SKILL.md`; Create: `skills/authoring-decks/SKILL.md`
+- Modify: `skills/authoring-scenes/SKILL.md`, `skills/authoring-decks/SKILL.md`
 - Modify: `AGENTS.md`(관문 명령에 `pnpm check:scenes` 를 더할 때만)
 - Modify: `docs/handbook/{purpose,architecture,domain,verification,operations,index}.md`, `docs/superpowers/plans/2026-12-11-presentation-hub-roadmap.md`, `docs/superpowers/plans/2026-12-11-hub-interface-and-design-stack.md`(P1의 결정)
 - Test: `tests/integration/skills.test.ts`(1단계 시험이 새 스킬도 보고, 스킬에 실린 예제 장면과 예제 덱이 `check:scenes` 와 `deck-catalog` 의 검사를 통과하는지 본다. 설계 15.3절)
 
 각 PR은 그 PR이 바꾼 현재 상태를 같은 PR에서 Handbook에 맞춘다(`AGENTS.md`). 이 작업은 마지막 PR에서 남은 것을 맞추고 단계를 닫는다.
 
-- [ ] **Step 1: 스킬을 쓴다**
+- [ ] **Step 1: 스킬을 맞춘다**
 
-`authoring-scenes` 에 되감기 불변식과 기준 시각, 움직임의 규칙(평범한 `@keyframes` 와 호버 전환, 작업 4a가 정한 Svelte 지시자), 준비됨(`ready`, `update` 의 약속, `useHold`), `data-progress-part`, `check:scenes`, `isActive` 대신 `progress`·`phase` 를 쓴다는 점을 더한다. `authoring-decks` 에 덱 파일의 꼴, 정지 자리 세기, `part` 와 이어 가기의 짝, 전환 종류와 2단계에 교차로 그리는 것, 발표 주소를 적는다. 스킬에는 git 명령과 기기 경로를 적지 않는다.
+스킬은 그것을 바꾼 PR이 함께 고쳤다(작업 1·3·6은 `authoring-decks`, 작업 2·4a·9는 `authoring-scenes`). 이 작업은 두 스킬이 지금 구현과 맞는지 다시 읽고, 전환 종류와 2단계에 교차로 그리는 것처럼 여러 작업에 걸친 줄을 맞춘다. 스킬에는 git 명령과 기기 경로를 적지 않는다.
 
 - [ ] **Step 2: Handbook과 로드맵을 맞춘다**
 
@@ -1105,7 +1128,7 @@ git add -A && git commit -m "docs: 2단계가 바꾼 현재 상태를 스킬과 
 | 1 `v` 판 옮기기, `sceneVersion` 과 `migrate` | 작업 1(`v`), 작업 2(`migrate` 꼴 검사), 작업 4a(`migrate` 부르기) |
 | 1 검사(멈춤점 순서, `range` 안, `range[0]` 과 같은 멈춤점, id 겹침, 장면 칸) | 작업 1 |
 | 1 안정된 꼴로 쓰기 | 작업 1(`formatDeck`) |
-| 1 없는 장면의 구간을 지우지 않는다 | 작업 1(`unknown-scene` 경고), 작업 7(파일 바이트 시험) |
+| 1 없는 장면의 구간을 지우지 않는다 | 작업 1(`unknown-scene` 경고), 작업 6(파일 바이트 시험) |
 | 2 칸 `number`·`color`·`list`·`select`, 씨앗 난수, 이징 이름표, 캔버스 둘 | 작업 2 |
 | 3 펴기, `part` 기준 시각, 진행도 보간, 이어 가기 짝 | 작업 3 |
 | 4 엔진은 `svelte` 를 import하지 않는다 | Global Constraints, 작업 2(`core` 면과 규칙) |
@@ -1123,7 +1146,7 @@ git add -A && git commit -m "docs: 2단계가 바꾼 현재 상태를 스킬과 
 | 8b 프리셋으로 다시 만들기, 사이드바, 머리줄, 명령 팔레트, 단축키 표, 토스트, 어두운 모드 단추, `/decks/`, `/scenes/` 옮기기, 읽기만 하는 `/decks/` | 작업 8b |
 | 9 `check:scenes` 의 모든 항목 | 작업 9(장면 CSS 규칙은 `scene-css.decide.ts`, 금지 API는 빌더의 검사를 넓힌다) |
 | 10 운영 | 작업 10 |
-| 11 작업 공간 보기, 감시 한도 4 | 작업 11 |
+| 11 작업 공간 보기(목록은 머리줄 메뉴), 감시 한도 4 | 작업 11 |
 
 **검사**
 
@@ -1132,11 +1155,11 @@ git add -A && git commit -m "docs: 2단계가 바꾼 현재 상태를 스킬과 
 | 1–3 단위 시험(아홉 자리, 4와 7, 원본 없는 이어 가기, 원본 후보 여럿) | 작업 3 |
 | 판 옮기기 단위 시험(읽으면 옮겨지고 저장하면 새 판) | 작업 1(`v` 와 `formatDeck`), 작업 4a(`sceneVersion` 과 통합 시험 `scene-migrate`). 덱 저장 API는 6단계 |
 | 키로 1에서 9까지와 1로, 바로 건너뛰기(해시, `Home`·`End`, 앞뒤로 멀리) | 작업 6 |
-| 건너뛰기·이전 화면이 기준 화면과 같다(엔진별 기준 이미지와 허용 오차) | 작업 6, 작업 7(기준 이미지) |
+| 건너뛰기·이전 화면이 기준 화면과 같다(엔진별 기준 이미지와 허용 오차) | 작업 6(기준 이미지와 `snapshots.yml`) |
 | 앞으로 재생해 도착한 화면의 진행도 부분 | 작업 6(`data-progress-part`) |
 | 4와 7이 같은 화면, 빈 화면·콘솔 오류·넘침 없음 | 작업 6 |
 | 짝이 안 맞는 이어 가기가 교차로 | 작업 5 |
-| 없는 장면이 자리 표시로, 덱 파일 바이트 그대로 | 작업 7 |
+| 없는 장면이 자리 표시로, 덱 파일 바이트 그대로 | 작업 4a(자리 표시), 작업 6(e2e와 파일 바이트) |
 | 내용 리포의 테마와 글꼴이 무대에 | 작업 8a(`theme-scope.spec.ts`) |
 | WebGL 스무 번 | 작업 4a |
 | 허브 화면(허브 화면 계획 10절) | 아래 표 |
@@ -1152,10 +1175,10 @@ git add -A && git commit -m "docs: 2단계가 바꾼 현재 상태를 스킬과 
 | 로드맵 | 맡는 곳 |
 |---|---|
 | P1 시안 후보(8a와 8b 사이) | P1 |
-| 발표 화면(정지 자리 아홉) | 작업 7 Step 4 |
+| 발표 화면(정지 자리 아홉) | 작업 6 Step 5 |
 | `/decks/` 와 허브 틀 | 작업 8b Step 4 |
 | 테일넷 주소 | 작업 10, 「화면 작업의 PoC」 |
-| 스킬: 덱 파일, 되감기 불변식과 기준 시각, 움직임, 준비됨, `check:scenes`, `progress`·`phase` | 작업 12 Step 1(작업 2가 칸과 이징을 먼저 적는다) |
+| 스킬: 덱 파일, 되감기 불변식과 기준 시각, 움직임, 준비됨, `check:scenes`, `progress`·`phase` | 바꾼 PR이 함께 고친다. 덱 파일은 작업 1·3·6, 칸과 이징은 작업 2, 되감기·움직임·준비됨·`progress`·`phase` 는 작업 4a, `check:scenes` 는 작업 9. 작업 12가 마지막에 맞춘다 |
 
 **허브 화면 계획 10절에서 2단계인 검사**
 
@@ -1168,7 +1191,7 @@ git add -A && git commit -m "docs: 2단계가 바꾼 현재 상태를 스킬과 
 | 디자인 규칙 린트, 토큰, 패키지 정책 | 작업 8a |
 | 장면 CSS | 작업 9 |
 | 허브 화면 기준 이미지, 접근성, 보기 상태 주소, 키보드만으로 걷기(틀) | 작업 8b |
-| slop·줄바꿈 검사, 실제 Safari | 「화면 작업의 PoC」(P1, 작업 7, 8b, 11) |
+| slop·줄바꿈 검사, 실제 Safari | 「화면 작업의 PoC」(작업 6, P1, 8b, 11) |
 
 **설계 항목 표에서 2단계인 줄**
 
@@ -1181,7 +1204,7 @@ git add -A && git commit -m "docs: 2단계가 바꾼 현재 상태를 스킬과 
 | 13절 테마 뿌리와 `themeContract`, 배치 값과 차트 꼴, 내용 테마·글꼴 | 작업 2, 8a(배치 값과 차트 꼴은 소유자의 결정에 따라 작업 2 또는 3단계) |
 | 17절 테마 범위(공개 CI, 세대 빌드), 허브 화면 검사 | 작업 8a, 8b |
 | 허브 화면 계획의 P1 | P1 |
-| 6.2절 덱 파일, 16절 판 옮기기, 없는 장면 | 작업 1, 4a, 7 |
+| 6.2절 덱 파일, 16절 판 옮기기, 없는 장면 | 작업 1, 4a, 6 |
 | 6.3절 움직임과 시계, 기준 시각, 준비됨, 캔버스 | 작업 2, 3, 4a, 4b |
 | 6.4절 자르기·교차·이어 가기 | 작업 5 |
 | 6.5절 입력 | 작업 4b |
@@ -1196,13 +1219,13 @@ git add -A && git commit -m "docs: 2단계가 바꾼 현재 상태를 스킬과 
 
 - CI의 `check`, `e2e-chrome`(`check:scenes` 포함), `e2e-webkit` 이 통과한다. 아키텍처 시험의 규칙이 모두 위반 예시에서 걸리고(이 단계에 더한 `hub-ui` 규칙, 넓힌 `engine-no-svelte`·`wiring-logic` 포함), `src/` 의 위반이 0이다. 계약 시험이 통과한다.
 - Handbook 「2단계 재생」의 관문 열 줄이 모두 통과한다. CSS 애니메이션 관문이 통과하지 못했으면 설계를 다시 정한 결정 기록이 있다.
-- 발표용 Mac에서 서비스 확인 네 줄(`docs/checks/hub-service.md`)이 통과하고, 실제 내용 리포의 워크트리로 잰 감시 반영(라이브와 작업 공간, 네 경우 3회 중앙값)이 모두 2초 이하다.
+- 발표용 Mac에서 서비스 확인 네 줄(`docs/checks/hub-service.md`)을 마지막 PR까지 들어간 빌드로 다시 돌려 통과한다. 이때는 발표 주소, `/decks/`, `/media/`, `/w/<이름>/` 와 그 자원까지 받아지는지 본다. 또 실제 내용 리포의 워크트리로 잰 감시 반영(라이브와 작업 공간, 네 경우 3회 중앙값)이 모두 2초 이하다.
 - 발표용 Mac의 실제 Safari로 발표 주소와 허브 화면을 한 번씩 열어 본 결과를 PR에 적었다.
 - 소유자가 P1에서 방향을 골랐고, 발표 화면(정지 자리 아홉), `/decks/` 와 허브 틀, 작업 공간 표시의 PoC와 테일넷 주소를 보았다.
 - 스킬, Handbook, 로드맵의 진행 기록이 2단계의 현재 실재와 맞는다.
 
 ## 이 단계에서 하지 않는 것
 
-- 네트워크를 끈 `file://` Safari 손 점검(`docs/checks/safari-manual.md`)은 5단계의 굽기 확인 때 소유자가 발표하는 기기에서 한다. 이 계획을 짓는 동안 네트워크를 끄거나 Safari 설정을 바꾸지 않는다.
+- 전체 예제 덱을 구운 파일의 실제 Safari 확인은 5단계다. 이 단계의 PR B·D는 1단계의 최소 검증판으로 확인한다(Global Constraints).
 - 모핑, 밀기·확대, 발표자 보기와 `BroadcastChannel`, 미리 불러오기의 완성은 4단계다. 덱 저장과 편집기, 새 덱·덱 복제는 6단계다.
 - 내용 리포는 이 단계의 작업이 고치지 않는다. 실제 내용 리포의 워크트리로 도는 시험은 1단계처럼 그 시험만의 이름으로 더한 파일만 다루고 끝에 지운다.
