@@ -57,4 +57,4 @@
 | Safari 27.2 (safaridriver, 127.0.0.1) | 통과(4/4) | 통과(4/4) | 통과(4/4) |
 | Safari 27.2 (`file://`, 손 점검 7항목) | 통과(7/7) | 통과(7/7) | 통과(7/7) |
 
-**고른 꼴: blob URL.** 계획의 규칙은 세 엔진 모두에서 통과한 `inline` 꼴만 고를 수 있고, 둘 다 통과하면 blob URL 이다. 자동으로 돈 세 엔진(Chrome, WebKit, Safari)에서 두 꼴이 모두 통과해 blob URL 을 골랐다. data URL 꼴은 관찰로만 남는다. `file://` 로 연 Safari 의 칸은 손 점검(`docs/checks/safari-manual.md`)의 결과다. 세 꼴이 모두 통과해 고른 꼴은 그대로다. 그 점검은 네트워크를 켠 채 했다.
+**고른 꼴: blob URL.** 계획의 규칙은 세 엔진 모두에서 통과한 `inline` 꼴만 고를 수 있고, 둘 다 통과하면 blob URL 이다. 자동으로 돈 세 엔진(Chrome, WebKit, Safari)에서 두 꼴이 모두 통과해 blob URL 을 골랐다. data URL 꼴은 관찰로만 남는다. `file://` 로 연 Safari 의 칸은 손 점검(`docs/checks/safari-manual.md`)의 결과다. 세 꼴이 모두 통과해 고른 꼴은 그대로다. 그 점검은 네트워크를 켠 채 했고, 2026-12-14에 소유자가 네트워크를 끈 채 다시 보아 통과했다.
