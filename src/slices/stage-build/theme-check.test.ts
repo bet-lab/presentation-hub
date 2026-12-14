@@ -527,6 +527,42 @@ describe('theme-url', () => {
 	});
 });
 
+// 값 파서는 16진수 이스케이프를 끝내는 빈칸에서 낱말을 둘로 나눈다. 값은 낱말로 읽기 전에 그 이스케이프를 푼다
+describe('값의 16진수 이스케이프', () => {
+	it.each([
+		['currentColor 별칭', { body: '--c: \\63 urrentColor;', rootType: `${ROOT_TYPE} color: var(--c);` }, 'theme-root-type'],
+		['뿌리 color 의 inherit', { rootType: 'font-family: var(--font-sans); font-size: 20px; color: \\69 nherit;' }, 'theme-root-type'],
+		['사용자 정의 속성의 전역 키워드', { body: '--x: \\69 nherit;' }, 'theme-keyword'],
+		['허브 토큰을 부르는 var()', { extra: `${ROOT} .a { color: v\\61 r(--foreground); }` }, 'theme-var'],
+		['url()', { extra: `${ROOT} .a { background: \\75 rl(x.png); }` }, 'theme-url'],
+		['파일을 읽는 함수 안의 var()', { body: '--art: "image.jpg";', extra: `${ROOT} .a { background: image-set(v\\61 r(--art) 1x); }` }, 'theme-url'],
+		['파일을 읽는 함수의 이름', { body: '--art: "image.jpg";', extra: `${ROOT} .a { background: \\69 mage-set(var(--art) 1x); }` }, 'theme-url']
+	])('풀면 걸리는 값: %s', (_name, parts, rule) => {
+		expect(rules(themeCss(parts))).toEqual([rule]);
+	});
+
+	it('문제 글에는 작성자가 적은 원문을 보인다', () => {
+		const found = errors(themeCss({ extra: `@font-face { font-family: ${ID}__x; src: \\75 rl(https://example.test/x.woff2); }` }));
+		expect(found.map((error) => error.rule)).toEqual(['theme-url']);
+		expect(found[0]?.message).toContain('\\75 rl(https://example.test/x.woff2)');
+	});
+
+	it.each([
+		['글꼴 가족 이름의 \\31 x', `@font-face { font-family: ${ID}__\\31 x; src: url(fonts/x.woff2); } ${ROOT} .a { font-family: ${ID}__\\31 x; }`],
+		['문자열 안의 \\22', `${ROOT} .a { content: "\\22 inherit\\22  url(x.png) v\\61 r(--foreground)"; }`],
+		// 풀린 쉼표가 가족 목록을 나누면 선언하지 않은 가족 b 가 생긴다
+		['쉼표로 풀리는 이스케이프', `@font-face { font-family: ${ID}__a\\2c b; src: url(fonts/x.woff2); } ${ROOT} .a { font-family: ${ID}__a\\2c b; }`],
+		// 풀린 괄호가 함수를 열면 url() 이 생긴다
+		['괄호로 풀리는 이스케이프', `${ROOT} .a { content: \\75 rl\\28 x.png\\29 ; }`]
+	])('판정이 그대로인 이스케이프: %s', (_name, extra) => {
+		expect(errors(themeCss({ extra }))).toEqual([]);
+	});
+
+	it('키프레임 이름의 이스케이프도 풀어 읽는다', () => {
+		expect(errors(themeCss({ extra: `@keyframes ${ID}__\\66 ade2 { to { opacity: 1; } } ${ROOT} .a { animation-name: ${ID}__fade2; }` }))).toEqual([]);
+	});
+});
+
 describe('theme-syntax', () => {
 	it('CSS 로 읽지 못하면 그것 하나만 싣고 줄 번호를 적는다', () => {
 		const found = errors(`${ROOT} {\n\tcolor: red;\n.a {`);

@@ -63,6 +63,51 @@ const unescapeCss = (raw: string): string =>
 		}
 	);
 
+/** 이름에 이스케이프 없이 둘 수 있는 글자: 영문자·숫자·-·_ 와 ASCII 밖의 글자 */
+const isNameChar = (char: string): boolean => /^[A-Za-z0-9_-]$/.test(char) || (char.codePointAt(0) ?? 0) >= 0x80;
+
+/** 역슬래시 뒤에 두면 줄 이음이 되는 글자 */
+const LINE_BREAKS = ['\n', '\r', '\f'];
+
+/**
+ * 값을 낱말로 읽기 전에 따옴표 밖의 16진수 이스케이프를 끝내는 빈칸 하나까지 푼다. 값 파서는 \63 urrentColor 를 끝내는 빈칸에서
+ * 낱말 둘로 나누므로, 조각마다 풀면 currentColor·inherit·var()·url() 같은 낱말이 검사에 보이지 않는다. 풀린 글자가 이름 글자가
+ * 아니면(괄호, 쉼표, 빈칸, 따옴표, 역슬래시 등) 낱말의 경계를 바꾸지 않게 한 글자 이스케이프(\()로 남긴다. 줄바꿈으로 풀리면
+ * 줄 이음과 헷갈리므로 적힌 대로 둔다. 따옴표 문자열 안은 건드리지 않는다(문자열은 마디째 푼다). postcss 가 값에서 주석을 걷은 뒤에 쓴다.
+ */
+const revealHexEscapes = (text: string): string => {
+	const hex = /\\([0-9a-fA-F]{1,6})(?:\r\n|[ \t\n\r\f])?/y;
+	let out = '';
+	let quote: string | null = null;
+	let index = 0;
+	while (index < text.length) {
+		const char = text.charAt(index);
+		if (char === '\\') {
+			hex.lastIndex = index;
+			const match = quote === null ? hex.exec(text) : null;
+			if (match === null || match[1] === undefined) {
+				// 한 글자 이스케이프와 문자열 안의 이스케이프는 다음 글자와 함께 그대로 넘긴다
+				out += text.slice(index, index + 2);
+				index += 2;
+				continue;
+			}
+			const code = Number.parseInt(match[1], 16);
+			const invalid = code === 0 || code > 0x10ffff || (code >= 0xd800 && code <= 0xdfff);
+			const decoded = invalid ? String.fromCodePoint(0xfffd) : String.fromCodePoint(code);
+			if (isNameChar(decoded)) out += decoded;
+			else if (LINE_BREAKS.includes(decoded)) out += match[0];
+			else out += `\\${decoded}`;
+			index = hex.lastIndex;
+			continue;
+		}
+		if (quote === null && (char === '"' || char === "'")) quote = char;
+		else if (char === quote) quote = null;
+		out += char;
+		index += 1;
+	}
+	return out;
+};
+
 // ---------- 값 ----------
 
 const tokensOf = (nodes: readonly valueParser.Node[], stringsAreUrls = false): CssToken[] => {
@@ -104,7 +149,8 @@ const varOf = (node: valueParser.FunctionNode): CssVar => {
 	return CssVar.of(name, comma === -1 ? null : tokensOf(node.nodes.slice(comma + 1)));
 };
 
-const valueOf = (text: string): CssValue => CssValue.of(text.trim(), tokensOf(valueParser(text).nodes));
+/** 값의 글은 작성자가 적은 원문 그대로 두고(문제 글이 보인다), 낱말은 16진수 이스케이프를 먼저 풀어 읽는다 */
+const valueOf = (text: string): CssValue => CssValue.of(text.trim(), tokensOf(valueParser(revealHexEscapes(text)).nodes));
 
 const lineOf = (node: ChildNode): CssLine => CssLine.of(node.source?.start?.line ?? 1);
 
@@ -338,7 +384,7 @@ const readRule = (rule: Rule, context: Context, out: Collected): void => {
 };
 
 const keyframesNameOf = (params: string): KeyframesName => {
-	const tokens = tokensOf(valueParser(params).nodes);
+	const tokens = tokensOf(valueParser(revealHexEscapes(params)).nodes);
 	const [only] = tokens;
 	if (tokens.length === 1 && (only instanceof CssWord || only instanceof CssString)) return KeyframesName.of(only.text);
 	return KeyframesName.of(params.trim());
