@@ -7,7 +7,7 @@ const ORIGIN = 'http://hub.test';
 const BASE = `${ORIGIN}/g/0123456789abcdef/player.html`;
 const GEN = '/g/0123456789abcdef';
 
-type LoadOptions = { css?: unknown; props?: Record<string, unknown>; canvas?: unknown };
+type LoadOptions = { css?: unknown; props?: Record<string, unknown>; canvas?: unknown; seed?: unknown };
 
 const loadMessage = (seq: number, id: string, js: string, o: LoadOptions = {}): Record<string, unknown> => ({
 	type: 'load',
@@ -19,7 +19,7 @@ const loadMessage = (seq: number, id: string, js: string, o: LoadOptions = {}): 
 		props: o.props ?? { title: '제목' },
 		phase: 'active',
 		mode: 'edit',
-		seed: 0,
+		seed: 'seed' in o ? o.seed : 0,
 		canvas: 'canvas' in o ? o.canvas : { width: 1280, height: 720 }
 	}
 });
@@ -88,6 +88,17 @@ describe('readLoad', () => {
 		expect(read instanceof LoadRejected && read.replyTo).toBeInstanceOf(NoReplyTarget);
 
 		expect(fieldsOf(readLoad({ type: 'load', seq: 3 }, BASE))).toEqual(['input', 'scene']);
+	});
+
+	it('input.seed 는 0 이상 2**32-1 이하의 정수만 받는다. scene-kit 의 seededRandom 이 받는 범위와 같다', () => {
+		const withSeed = (seed: unknown) => loadMessage(4, 'title', `${GEN}/scenes/title.js`, { seed });
+		for (const seed of [0, 1, 4294967295]) expect(readLoad(withSeed(seed), BASE), String(seed)).toBeInstanceOf(Load);
+		for (const seed of [-1, 4294967296, 1.5, Number.MAX_SAFE_INTEGER, Number.NaN, Infinity, '7', null]) {
+			const read = readLoad(withSeed(seed), BASE);
+			expect(fieldsOf(read), String(seed)).toEqual(['input.seed']);
+			// 그 load 에 failed 로 답한다
+			expect(read instanceof LoadRejected && read.replyTo, String(seed)).toBeInstanceOf(ReplyTarget);
+		}
 	});
 
 	it('장면 주소는 플레이어와 출처가 같고 /g/<세대 id>/ 아래인 것만 받는다', () => {

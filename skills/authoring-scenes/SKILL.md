@@ -116,7 +116,7 @@ export default defineScene({
 | `props` | 장면에 넣은 내용. `scene.ts` 의 `props` 칸 이름으로 읽는다 |
 | `phase` | `entering`, `active`, `leaving`, `idle` 가운데 하나 |
 | `mode` | `present`, `edit`, `capture` 가운데 하나 |
-| `seed` | 난수의 씨앗. 0 이상 2³²−1 이하의 정수 |
+| `seed` | 난수의 씨앗. 0 이상 2³²−1 이하의 정수. 허브는 이 범위의 값만 넘긴다 |
 | `canvas` | 논리 캔버스 크기. 1280×720(16:9)이나 1280×800(16:10)이다. 장면은 두 크기에서 모두 그려지게 쓴다 |
 
 - `props` 와 `canvas` 는 값이다. 받은 객체를 고치지 않는다. 내용이 바뀌면 새 객체가 온다.
