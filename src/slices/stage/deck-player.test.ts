@@ -392,6 +392,83 @@ describe('같은 테마 이름의 새 세대', () => {
 		expect(h.replies).toEqual([{ type: 'stop', seq: 2, at: 1 }]);
 		expect(themeRoot(h.root).dataset.theme).toBe('brand');
 	});
+
+	it('그만둔 일만 기다리던 같은 이름의 새 스타일은 늦게 읽혀도 걸지 않는다. 앞 스타일이 걸린 채 남는다', async () => {
+		const heldB = deferred<void>();
+		const h = start({ styleLoaded: (link) => (link.href.includes(GEN_B) ? heldB.promise : Promise.resolve()) });
+		h.send(deckMessage(1, { themes: brandOf(GEN_A) }));
+		await settle();
+		h.send(deckMessage(2, { themes: brandOf(GEN_B) }));
+		await settle();
+		// 덱 밖의 at 이라 거절된다. 그 deck 은 B 를 기다리던 앞 일을 그만두게 한다
+		h.send(deckMessage(3, { at: 3, themes: brandOf(GEN_B) }));
+		await settle();
+		heldB.resolve();
+		await settle();
+		expect(themeLinks()).toEqual([{ href: abs(brandCss(GEN_A)), theme: 'brand' }]);
+		expect(h.replies).toEqual([
+			{ type: 'stop', seq: 1, at: 1 },
+			{ type: 'deck-rejected', seq: 3, message: 'at 3 은 이 덱의 정지 자리(0–2) 밖이다' }
+		]);
+		expect(themeRoot(h.root).dataset.theme).toBe('brand');
+		expect(themeRoot(h.root).textContent).toBe('a:하나');
+	});
+
+	it('B 를 기다리던 일을 그만두고 같은 B 를 다시 고른 일이 있으면 그 일이 결과를 받아 B 가 걸린다', async () => {
+		const heldB = deferred<void>();
+		let readsB = 0;
+		const h = start({
+			styleLoaded: (link) => {
+				if (!link.href.includes(GEN_B)) return Promise.resolve();
+				readsB += 1;
+				return heldB.promise;
+			}
+		});
+		h.send(deckMessage(1, { themes: brandOf(GEN_A) }));
+		await settle();
+		h.send(deckMessage(2, { themes: brandOf(GEN_B) }));
+		await settle();
+		h.send(deckMessage(3, { at: 3, themes: brandOf(GEN_B) }));
+		await settle();
+		h.send(deckMessage(4, { at: 0, themes: brandOf(GEN_B) }));
+		await settle();
+		heldB.resolve();
+		await settle();
+		// 같은 읽기를 함께 기다렸다(다시 걸지 않았다)
+		expect(readsB).toBe(1);
+		expect(themeLinks()).toEqual([{ href: abs(brandCss(GEN_B)), theme: 'brand' }]);
+		expect(stops(h.replies)).toEqual([
+			{ type: 'stop', seq: 1, at: 1 },
+			{ type: 'stop', seq: 4, at: 0 }
+		]);
+	});
+
+	it('그만둔 뒤 읽혀 버려진 스타일을 다시 고르면 새로 건다', async () => {
+		const heldB = deferred<void>();
+		let readsB = 0;
+		const h = start({
+			styleLoaded: (link) => {
+				if (!link.href.includes(GEN_B)) return Promise.resolve();
+				readsB += 1;
+				return readsB === 1 ? heldB.promise : Promise.resolve();
+			}
+		});
+		h.send(deckMessage(1, { themes: brandOf(GEN_A) }));
+		await settle();
+		h.send(deckMessage(2, { themes: brandOf(GEN_B) }));
+		await settle();
+		h.send(deckMessage(3, { at: 3, themes: brandOf(GEN_B) }));
+		await settle();
+		heldB.resolve();
+		await settle();
+		expect(themeLinks()).toEqual([{ href: abs(brandCss(GEN_A)), theme: 'brand' }]);
+
+		h.send(deckMessage(4, { at: 0, themes: brandOf(GEN_B) }));
+		await settle();
+		expect(readsB).toBe(2);
+		expect(themeLinks()).toEqual([{ href: abs(brandCss(GEN_B)), theme: 'brand' }]);
+		expect(h.replies.at(-1)).toEqual({ type: 'stop', seq: 4, at: 0 });
+	});
 });
 
 describe('deck 의 글꼴', () => {
@@ -832,8 +909,8 @@ describe('deck 의 경합과 닫기', () => {
 			{ type: 'stop', seq: 2, at: 1 }
 		]);
 		expect(themeRoot(h.root).dataset.theme).toBe('default');
-		// 앞 deck 이 건 테마 스타일은 읽힌 뒤에도 남는다
-		expect(themeLinks().map((l) => l.theme)).toEqual(['brand', 'default']);
+		// 그만둔 앞 deck 만 기다리던 테마 스타일은 읽힌 뒤 걸지 않고 뗀다
+		expect(themeLinks().map((l) => l.theme)).toEqual(['default']);
 		expect(h.mounts).toHaveLength(1);
 	});
 

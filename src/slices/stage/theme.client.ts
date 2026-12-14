@@ -57,8 +57,17 @@ function until<T>(promise: Promise<T>, signal: AbortSignal): Promise<T | null> {
 	});
 }
 
-/** 문서에 건 테마 스타일 하나. 한도에 걸려 뗀 글꼴 파일의 주소를 그 스타일이 걸려 있는 동안 기억한다 */
-type Sheet = { readonly href: string; readonly link: HTMLLinkElement; readonly loaded: Promise<Sheet | null>; readonly dropped: Set<string> };
+/**
+ * 문서에 건 테마 스타일 하나. waiters 는 읽히기를 기다리는 일들의 그만두라는 신호다. 한도에 걸려 뗀 글꼴 파일의 주소를 그 스타일이
+ * 걸려 있는 동안 기억한다
+ */
+type Sheet = {
+	readonly href: string;
+	readonly link: HTMLLinkElement;
+	readonly loaded: Promise<Sheet | null>;
+	readonly waiters: Set<AbortSignal>;
+	readonly dropped: Set<string>;
+};
 /** 테마 이름 하나의 스타일: 읽혀서 걸린 것과, 그 이름의 새 주소라 읽히기를 기다리는 것 */
 type Slot = { shown: Sheet | null; next: Sheet | null };
 
@@ -67,13 +76,15 @@ export function createThemeStyles(o: ThemeStyleOptions): ThemeStyles {
 	 * 테마 이름마다 걸린 스타일은 하나다. 테마를 고친 새 세대가 오면 같은 이름의 CSS 주소가 바뀐다(/g/<세대 id>/…). 새 주소의
 	 * 스타일이 읽히면 앞의 것을 문서에서 뗀다. 새 것이 읽히기 전에는 앞의 것을 두어, 그리던 화면이 테마를 잃지 않는다.
 	 * 이름이 다른 테마의 스타일은 문서에 함께 남는다(테마 뿌리 선택자와 이름 규칙 때문에 서로 닿지 않는다. 허브 화면 계획 4.2절).
-	 * 읽기를 기다리던 스타일은 같은 이름의 더 새 주소가 오면 바로 떼고, 늦게 읽혀도 걸지 않는다. 걸던 일을 그만둬도 읽기는
-	 * 이어지고, 다음에 같은 주소를 고른 일이 그 결과를 받는다. 읽지 못한 주소는 다시 걸지 않는다.
+	 * 읽기를 기다리던 스타일은 같은 이름의 더 새 주소가 오면 바로 떼고, 늦게 읽혀도 걸지 않는다. 읽힌 순간에 그 스타일을 기다리는,
+	 * 그만두지 않은 일이 하나도 없어도 걸지 않고 뗀다(앞 스타일은 그대로다). 그만둔 일이 화면을 바꾸지 않게 하기 위해서다.
+	 * 읽히기 전에 같은 주소를 다시 고른 일은 그 읽기를 함께 기다려 결과를 받고, 버려진 뒤에 다시 고르면 새로 건다.
+	 * 읽지 못한 주소는 다시 걸지 않는다.
 	 */
 	const slots = new Map<string, Slot>();
 	const unreadable = new Set<string>();
 
-	const attach = (files: ThemeFiles): Promise<Sheet | null> => {
+	const attach = (files: ThemeFiles, signal: AbortSignal): Promise<Sheet | null> => {
 		const href = files.css.href;
 		const slot = slots.get(files.name.text) ?? { shown: null, next: null };
 		slots.set(files.name.text, slot);
@@ -84,7 +95,10 @@ export function createThemeStyles(o: ThemeStyleOptions): ThemeStyles {
 		}
 		if (unreadable.has(href)) return Promise.resolve(null);
 		if (slot.shown?.href === href) return slot.shown.loaded;
-		if (slot.next !== null) return slot.next.loaded;
+		if (slot.next !== null) {
+			slot.next.waiters.add(signal);
+			return slot.next.loaded;
+		}
 		const link = o.doc.createElement('link');
 		link.rel = 'stylesheet';
 		link.href = href;
@@ -100,11 +114,17 @@ export function createThemeStyles(o: ThemeStyleOptions): ThemeStyles {
 		const sheet: Sheet = {
 			href,
 			link,
+			waiters: new Set([signal]),
 			dropped: new Set(),
 			loaded: reading.then(
 				() => {
 					if (slot.next !== sheet) {
 						link.remove();
+						return null;
+					}
+					if (![...sheet.waiters].some((waiter) => !waiter.aborted)) {
+						link.remove();
+						slot.next = null;
 						return null;
 					}
 					slot.shown?.link.remove();
@@ -192,7 +212,7 @@ export function createThemeStyles(o: ThemeStyleOptions): ThemeStyles {
 			for (const name of themeCandidates(chosen)) {
 				const files = library.find(name);
 				if (files === null) continue;
-				const sheet = await until(attach(files), signal);
+				const sheet = await until(attach(files, signal), signal);
 				if (signal.aborted) return new ThemeOutcome(new NoTheme(), []);
 				if (sheet !== null) {
 					applied = { files, sheet };
