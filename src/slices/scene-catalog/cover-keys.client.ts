@@ -27,18 +27,12 @@ export type CoverKeys = {
 	reset(): void;
 };
 
-// 플레이어가 읽는 키(stage 의 message.wire.ts 의 표). 그 밖의 키는 허브와 브라우저의 것이다
-const PLAYER_KEYS: ReadonlySet<string> = new Set([
-	'ArrowRight',
-	'ArrowDown',
-	'Space',
-	'PageDown',
-	'ArrowLeft',
-	'ArrowUp',
-	'PageUp',
-	'Home',
-	'End'
-]);
+/**
+ * 덮개가 플레이어에 넘기는 키(물리 키 code). 그 밖의 키는 허브와 브라우저의 것이다. 플레이어가 읽는 키(stage 의 PLAYER_KEYS)와
+ * 같은지는 계약 시험이 본다
+ */
+export const COVER_KEYS: readonly string[] = ['ArrowRight', 'ArrowDown', 'Space', 'PageDown', 'ArrowLeft', 'ArrowUp', 'PageUp', 'Home', 'End'];
+const PLAYER_KEYS: ReadonlySet<string> = new Set(COVER_KEYS);
 
 const withCommand = (event: CoverKeyEvent): boolean => event.ctrlKey || event.metaKey || event.altKey;
 

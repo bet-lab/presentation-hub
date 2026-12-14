@@ -251,6 +251,9 @@ const MOVES: Readonly<Record<string, () => StopMove>> = {
 	End: () => new LastStop()
 };
 
+/** 플레이어가 key 메시지에서 읽는 키(물리 키 code). 허브 화면의 덮개가 넘기는 키와 같은지는 계약 시험이 본다 */
+export const PLAYER_KEYS: readonly string[] = Object.keys(MOVES);
+
 /** key 의 code 를 정지 자리 이동으로 읽는다. shiftKey 는 꼴만 본다. 모르는 code 와 틀린 꼴은 버린다 */
 function readKey(data: Record<string, unknown>): StopMove | OtherMessage {
 	if (typeof data.code !== 'string' || typeof data.shiftKey !== 'boolean') return new OtherMessage();
