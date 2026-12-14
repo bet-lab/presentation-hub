@@ -41,10 +41,10 @@ TypeScript는 6.x 버전에 고정한다. SvelteKit 3.5는 TypeScript 6 또는 7
 - **Dependabot 묶음.** 허브 화면 스택(`tailwindcss`, `@tailwindcss/*`, `bits-ui`, `cn`, `tailwind-variants`, `tw-animate-css`, `@lucide/svelte`, `mode-watcher`, `svelte-sonner`, `pretendard`, `@internationalized/date`, `shadcn-svelte`)은 `hub-ui` 묶음으로 함께 올린다. `tailwind-variants` 4 이상은 받지 않는다. shadcn-svelte 부품이 3에 묶여 있기 때문이다.
 - **부품 받기.** `src/hub-ui/ui/`의 부품은 shadcn-svelte CLI로 받고 손으로 고치지 않는다. 지금 부품은 CLI 1.8.2로 2026-12-15에 받았다. 프리셋은 `components.json`의 `nova`(바탕 색 `neutral`, 아이콘 `lucide`)다. 다시 받거나 더할 때는 `pnpm dlx shadcn-svelte@<판> add <부품…> --yes --overwrite`를 쓰고, 그 PR에 CLI 판, 받은 날짜, 프리셋을 적는다.
 - **부품이 요구해 둔 것.** `shadcn-svelte`는 기본 프리셋의 부품이 쓰는 `shadcn-svelte/tailwind.css`를 `hub.css`가 싣기 때문에, `@internationalized/date`는 `bits-ui`가 꼭 요구하는 peer라서 둔다. `runed`가 SvelteKit 3을 peer로 받도록 `pnpm-workspace.yaml`에서 허용한다.
-- **Node 판.** `stylelint` 18은 Node 22.22.2 이상(22, 24, 26 줄)을 요구하지만 `package.json`의 `engines.node`는 `>=22.17`이다. 검사를 돌리는 판은 `.node-version`의 26.5.0 하나라 지금 관문에는 걸리지 않는다. 그보다 낮은 22.x에서는 `pnpm-workspace.yaml`의 `engineStrict` 때문에 설치가 거절되거나 `pnpm lint`가 돌지 않을 수 있다.
+- **Node 판.** `stylelint` 18은 Node `^22.22.2 || ^24.15.0 || >=26.0.0`을 요구하지만 `package.json`의 `engines.node`는 `>=22.17`이다. 검사를 돌리는 판은 `.node-version`의 26.5.0 하나라 지금 관문에는 걸리지 않는다. 그보다 낮은 22.x에서는 `pnpm-workspace.yaml`의 `engineStrict` 때문에 설치가 거절되거나 `pnpm lint`가 돌지 않을 수 있다.
 - **`$hub-ui` 별칭.** `vite.config.ts`의 `sveltekit({ alias })`로 건다([ADR-0017](../adr/0017-hub-ui-base.md)). SvelteKit 3.5.2는 `config.alias`를 폐지 예정으로 알리고, `svelte-kit sync`마다 경고(`config_option_deprecated_alias`)를 한 줄 낸다. 이름과 거는 법을 바꾸는 일은 결정을 바꾸는 일이므로, SvelteKit이 이 옵션을 없애는 판으로 올릴 때 새 결정 기록과 함께 `package.json`의 `imports`(`#hub-ui/*`)로 옮긴다.
 
-시험용 페이지를 여는 허브 설정 `HUB_TEST_PAGES`는 브라우저 테스트의 공유 서버만 켠다. 운영 서비스와 설치 스크립트에서는 켜지 않는다.
+시험용 페이지를 여는 허브 설정 `HUB_TEST_PAGES`는 브라우저 테스트와 시험용 페이지의 통합 테스트만 켠다(공유 서버, 시험용 내용의 복사본으로 띄운 허브). 운영 서비스와 설치 스크립트에서는 켜지 않는다.
 
 콘텐츠 리포지토리는 자기 `package.json`과 잠금 파일을 가진다. 그 의존성의 갱신과 보안 점검은 콘텐츠 리포지토리 소유자가 맡는다. 다만 `svelte`와 `@presentation-hub/scene-kit`은 허브의 것 하나만 쓰므로 콘텐츠 리포지토리가 의존성으로 선언하지 않는다. 출처: [ADR-0012](../adr/0012-content-repo-as-package.md) 「결정」.
 
