@@ -17,6 +17,7 @@ import {
 	quietLog,
 	tempDir
 } from '../helpers/build.ts';
+import { HUB_THEME_CONTRACT } from '../helpers/theme.ts';
 
 type Built = Extract<BuildJson, { ok: true }>;
 
@@ -38,7 +39,7 @@ const newContent = async (): Promise<FixtureContent> => {
 };
 
 const build = (contentRoot: string, cacheDir: string, hubRoot = HUB): Promise<BuildJson> =>
-	buildGeneration({ hubRoot, contentRoot, cacheDir }, scanScenes, quietLog);
+	buildGeneration({ hubRoot, contentRoot, cacheDir }, scanScenes, HUB_THEME_CONTRACT, quietLog);
 
 const mustBuild = async (contentRoot: string, cacheDir: string, hubRoot = HUB): Promise<Built> => {
 	const result = await build(contentRoot, cacheDir, hubRoot);

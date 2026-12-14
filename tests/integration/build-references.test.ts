@@ -5,6 +5,7 @@ import { afterAll, describe, expect, it } from 'vitest';
 import { scanScenes } from '../../src/slices/scene-catalog/index.server.ts';
 import { buildGeneration, buildSingleFile, type BuildJson } from '../../src/slices/stage-build/index.server.ts';
 import { HUB, listFiles, quietLog, tempDir } from '../helpers/build.ts';
+import { HUB_THEME_CONTRACT } from '../helpers/theme.ts';
 import { copyFixtureContent, install } from '../helpers/content.ts';
 
 // 장면이 파일을 부르는 길은 import 만이 아니다. CSS 의 @import·url()·image-set()·composes, import.meta.url, 워커도 파일을 읽는다.
@@ -349,7 +350,7 @@ const REJECTED: Case[] = [
 const build = async (root: string): Promise<{ result: BuildJson; cacheDir: string }> => {
 	const cache = await tempDir('ph-cache-');
 	cleanups.push(cache.cleanup);
-	const result = await buildGeneration({ hubRoot: HUB, contentRoot: root, cacheDir: cache.dir }, scanScenes, quietLog);
+	const result = await buildGeneration({ hubRoot: HUB, contentRoot: root, cacheDir: cache.dir }, scanScenes, HUB_THEME_CONTRACT, quietLog);
 	return { result, cacheDir: cache.dir };
 };
 
@@ -638,7 +639,7 @@ describe('장면이 파일을 부르는 모든 길', () => {
 		for (const name of ['x', 'ok']) {
 			const marker = `new-image-${name}`;
 			await put(root, S(`img/${name}.svg`), svg(marker));
-			const next = await buildGeneration(req, scanScenes, quietLog);
+			const next = await buildGeneration(req, scanScenes, HUB_THEME_CONTRACT, quietLog);
 			if (!next.ok) throw new Error(JSON.stringify(next.errors));
 			expect(next.manifest.id).not.toBe(previous);
 			expect(await filesWith(next.dir, marker)).not.toEqual([]);

@@ -18,6 +18,6 @@ export type {
 	SceneMetaListJson,
 	StageScreenJson
 } from './generation.wire.ts';
-export type { ListScenes, ListScenesResult, SceneListJson } from './ports.ts';
+export type { ListScenes, ListScenesResult, SceneListJson, ThemeContractJson } from './ports.ts';
 export { createGenerations, type Generations, type WatchChangeJson } from './watch.server.ts';
 export { type WatchMode } from './tree-watch.server.ts';

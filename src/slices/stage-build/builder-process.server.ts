@@ -12,7 +12,7 @@ import {
 	type PathScopeJson
 } from './generation.wire.ts';
 import { pathScopeOf } from './path-scope.server.ts';
-import type { ListScenes } from './ports.ts';
+import type { ListScenes, ThemeContractJson } from './ports.ts';
 
 // 빌드는 서버가 띄운 따로 된 프로세스에서 돈다. 컴파일이 실패하거나 멈춰도 서버는 계속 돈다(설계 5.2절).
 // 이 파일은 vite 를 불러오지 않는다. 서버가 이 파일을 쓴다.
@@ -98,12 +98,14 @@ const writeLine = async (stdout: NodeJS.WritableStream, reply: BuildJson): Promi
 
 /**
  * 빌더 프로세스의 본체. 요청 한 줄을 읽어 세대를 빌드하고 결과 한 줄을 쓴다. 어느 뿌리를 훑을지는 요청을 읽은 뒤 정한다.
+ * 테마 계약은 배선이 scene-kit 에서 읽어 넘긴다.
  * 표준 출력에는 그 한 줄만 쓴다. 의존성이 console.log 로 쓰는 기록도 표준 오류로 돌린다.
  */
 export async function builderMain(
 	stdin: NodeJS.ReadableStream,
 	stdout: NodeJS.WritableStream,
-	listScenes: ListScenes
+	listScenes: ListScenes,
+	themeContract: ThemeContractJson
 ): Promise<void> {
 	const toStderr = (...args: unknown[]): void => console.error(...args);
 	console.log = toStderr;
@@ -125,7 +127,7 @@ export async function builderMain(
 	}
 	let reply: BuildJson;
 	try {
-		reply = await buildGeneration(req, listScenes);
+		reply = await buildGeneration(req, listScenes, themeContract);
 	} catch (error) {
 		// 결함이나 인프라 장애. 부른 쪽이 기다리지 않게 답은 쓴다
 		console.error(error);

@@ -15,6 +15,7 @@ import { buildGeneration, type ListScenes } from '../../src/slices/stage-build/i
 import type { BakedMediaJson as StageBakedMediaJson } from '../../src/slices/stage/index.ts';
 import { bakeProbe, buildPort, probeRequest, type ProbeOptions } from '../helpers/bake-probe.ts';
 import { HUB, listFiles, quietLog, tempDir } from '../helpers/build.ts';
+import { HUB_THEME_CONTRACT } from '../helpers/theme.ts';
 import { copyFixtureContent, type FixtureContent } from '../helpers/content.ts';
 import { PROBE_IMAGE, PROBE_VIDEO, readFixtureMedia } from '../helpers/media.ts';
 
@@ -404,7 +405,7 @@ describe('bake', () => {
 		};
 		const { result } = await realBake({ mode: 'inline', inlineVideo: 'data' }, spy);
 		expect(result.ok).toBe(true);
-		const generation = await buildGeneration(settings(), scanScenes, quietLog);
+		const generation = await buildGeneration(settings(), scanScenes, HUB_THEME_CONTRACT, quietLog);
 		if (!generation.ok) throw new Error(`세대 빌드가 실패했다: ${JSON.stringify(generation.errors)}`);
 		const ids = Object.keys(generation.manifest.scenes).sort();
 		expect(ids.length).toBeGreaterThan(1);

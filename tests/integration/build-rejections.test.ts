@@ -5,6 +5,7 @@ import { afterAll, describe, expect, it, vi } from 'vitest';
 import { scanScenes } from '../../src/slices/scene-catalog/index.server.ts';
 import { buildGeneration, type BuildJson } from '../../src/slices/stage-build/index.server.ts';
 import { FIXTURE_CONTENT, HUB, quietLog, tempDir } from '../helpers/build.ts';
+import { HUB_THEME_CONTRACT } from '../helpers/theme.ts';
 import { copyFixtureContent, install } from '../helpers/content.ts';
 
 const cleanups: (() => Promise<void>)[] = [];
@@ -352,7 +353,7 @@ const SCENE_RULES = [
 const build = async (contentRoot: string): Promise<{ result: BuildJson; cacheDir: string }> => {
 	const cache = await tempDir('ph-cache-');
 	cleanups.push(cache.cleanup);
-	const result = await buildGeneration({ hubRoot: HUB, contentRoot, cacheDir: cache.dir }, scanScenes, quietLog);
+	const result = await buildGeneration({ hubRoot: HUB, contentRoot, cacheDir: cache.dir }, scanScenes, HUB_THEME_CONTRACT, quietLog);
 	return { result, cacheDir: cache.dir };
 };
 
@@ -446,7 +447,7 @@ describe('buildGeneration 의 거절', () => {
 		let logged = '';
 		const stderr = vi.spyOn(process.stderr, 'write');
 		try {
-			const result = await buildGeneration({ hubRoot: HUB, contentRoot: content.root, cacheDir: cache.dir }, scanScenes, (text) => {
+			const result = await buildGeneration({ hubRoot: HUB, contentRoot: content.root, cacheDir: cache.dir }, scanScenes, HUB_THEME_CONTRACT, (text) => {
 				logged += text;
 			});
 			expectRejected(result, 'compile-failed');

@@ -33,6 +33,7 @@ import {
 	type SceneMetaJson as TimelineSceneMetaJson
 } from '../../src/slices/timeline/index.ts';
 import { HUB, quietLog, tempDir } from '../helpers/build.ts';
+import { HUB_THEME_CONTRACT } from '../helpers/theme.ts';
 import { copyFixtureContent, type FixtureContent } from '../helpers/content.ts';
 import fieldKinds from './scenes/sample-card--field-kinds/scene.ts';
 
@@ -62,7 +63,7 @@ beforeAll(async () => {
 	content = await copyFixtureContent();
 	await cp(FIELD_KINDS, join(content.root, 'scenes/sample-card--field-kinds'), { recursive: true });
 	cache = await tempDir('ph-cache-');
-	const result = await buildGeneration({ hubRoot: HUB, contentRoot: content.root, cacheDir: cache.dir }, scanScenes, quietLog);
+	const result = await buildGeneration({ hubRoot: HUB, contentRoot: content.root, cacheDir: cache.dir }, scanScenes, HUB_THEME_CONTRACT, quietLog);
 	if (!result.ok) throw new Error(`빌드가 거절됐다: ${JSON.stringify(result.errors.map((e) => [e.rule, e.scene]))}`);
 	built = { dir: result.dir, manifest: result.manifest };
 });

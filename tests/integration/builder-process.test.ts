@@ -7,6 +7,7 @@ import { afterAll, describe, expect, it, vi } from 'vitest';
 import { scanScenes } from '../../src/slices/scene-catalog/index.server.ts';
 import { buildGeneration, runBuilder, runBuilderProcess, stageScreen } from '../../src/slices/stage-build/index.server.ts';
 import { BUILDER, HUB, quietLog, tempDir } from '../helpers/build.ts';
+import { HUB_THEME_CONTRACT } from '../helpers/theme.ts';
 import { copyFixtureContent } from '../helpers/content.ts';
 
 const LIMIT = 120_000;
@@ -76,7 +77,7 @@ describe('빌더 프로세스', () => {
 		const content = await copyFixtureContent();
 		cleanups.push(content.cleanup);
 		// 캐시를 따로 두어 두 쪽이 저마다 빌드한다
-		const inProcess = await buildGeneration({ hubRoot: HUB, contentRoot: content.root, cacheDir: await newCache() }, scanScenes, quietLog);
+		const inProcess = await buildGeneration({ hubRoot: HUB, contentRoot: content.root, cacheDir: await newCache() }, scanScenes, HUB_THEME_CONTRACT, quietLog);
 		const viaProcess = await runBuilderProcess(
 			{ hubRoot: HUB, contentRoot: content.root, cacheDir: await newCache() },
 			{ builderJs: BUILDER, timeoutMs: LIMIT }

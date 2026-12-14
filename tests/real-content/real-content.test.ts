@@ -5,6 +5,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { scanScenes } from '../../src/slices/scene-catalog/index.server.ts';
 import { buildGeneration, createGenerations } from '../../src/slices/stage-build/index.server.ts';
 import { BUILDER, HUB, quietLog, tempDir } from '../helpers/build.ts';
+import { HUB_THEME_CONTRACT } from '../helpers/theme.ts';
 import { realContentRoot } from '../helpers/content.ts';
 import { worktreeChanges, worktreeSnapshot, type WorktreeSnapshot } from '../helpers/worktree.ts';
 
@@ -81,7 +82,7 @@ describe.skipIf(root === undefined)('실제 내용 워크트리', () => {
 	});
 
 	it('워크트리를 그대로 빌드한다', async () => {
-		const result = await buildGeneration({ hubRoot: HUB, contentRoot: content, cacheDir: cache.dir }, scanScenes, quietLog);
+		const result = await buildGeneration({ hubRoot: HUB, contentRoot: content, cacheDir: cache.dir }, scanScenes, HUB_THEME_CONTRACT, quietLog);
 		if (!result.ok) throw new Error(`빌드가 거절됐다: ${JSON.stringify(result.errors, null, 2)}`);
 		expect(result.manifest.id).toMatch(/^[0-9a-f]{16}$/);
 	}, 120_000);

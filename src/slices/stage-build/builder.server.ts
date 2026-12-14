@@ -37,7 +37,7 @@ import {
 	type PathScopeJson,
 	type BuildRequestJson
 } from './generation.wire.ts';
-import type { ListScenes, SceneListJson } from './ports.ts';
+import type { ListScenes, SceneListJson, ThemeContractJson } from './ports.ts';
 import { pathScopeOf, withSnapshotRoots } from './path-scope.server.ts';
 import { evaluateSceneMetas, metaBuild } from './scene-meta.server.ts';
 import { sceneEntryId, sceneGuard, sceneIdOfFacade, SINGLE_ENTRY, type SceneRootJson } from './resolve-plugin.server.ts';
@@ -656,12 +656,13 @@ async function withSources<T>(
 }
 
 /**
- * 검사한 스냅샷으로 세대 키를 만들고 캐시를 찾는다. afterHash 는 시험에서만 주며, 빌더 요청에는 없다.
- * 실패한 빌드는 세대 폴더를 남기지 않는다.
+ * 검사한 스냅샷으로 세대 키를 만들고 캐시를 찾는다. themeContract 는 배선이 넘기는 scene-kit 의 테마 계약이다(꼭 받는다).
+ * afterHash 는 시험에서만 주며, 빌더 요청에는 없다. 실패한 빌드는 세대 폴더를 남기지 않는다.
  */
 export async function buildGeneration(
 	req: BuildRequestJson,
 	listScenes: ListScenes,
+	themeContract: ThemeContractJson,
 	log: BuildLog = stderrLog,
 	afterHash?: () => Promise<void>
 ): Promise<BuildJson> {
