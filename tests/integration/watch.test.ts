@@ -1,4 +1,4 @@
-import { chmod, cp, mkdir, readFile, rename, rm, symlink, writeFile } from 'node:fs/promises';
+import { chmod, cp, mkdir, open, readFile, rename, rm, symlink, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import {
@@ -252,6 +252,27 @@ describe.each(MODES)('감시 빌드($name)', ({ mode }) => {
 		expect(await currentId(w.gens)).toBe(okId(event));
 	});
 
+	// 편집기와 writeFile 은 파일을 먼저 자르고(빈 파일) 그 뒤에 내용을 쓴다. 훑어 견주는 감시는 그 사이를 볼 수 있다.
+	// 울타리는 감시가 자른 뒤의 상태를 받은 다음에 돌아온다. 그 뒤 곧바로 쓰면 빌드가 시작하기 전에 저장이 끝난다
+	it('저장이 파일을 자른 뒤 내용을 쓰기 전에 감시가 그 사이를 보아도, 빌드는 저장한 내용으로 한 번만 돈다', async () => {
+		const before = await currentId(w.gens);
+		const original = await readFile(file(SAMPLE), 'utf8');
+		const mark = w.mark();
+		const handle = await open(file(SAMPLE), 'w');
+		try {
+			await w.fence();
+			await handle.writeFile(`${original}<!-- 나눠 저장 -->\n`);
+		} finally {
+			await handle.close();
+		}
+		const event = await w.next(mark);
+		expectBuilt(event);
+		expect(okId(event)).not.toBe(before);
+		await w.quiet();
+		expect(w.events.slice(mark)).toEqual([event]);
+		expect(await currentId(w.gens)).toBe(okId(event));
+	});
+
 	it('문법이 깨진 장면을 저장하면 onBuild 가 ok:false 로 불리고, current().generation 은 앞 세대 그대로이며 그 파일을 내준다', async () => {
 		const before = await currentId(w.gens);
 		if (before === null) throw new Error('앞 세대가 없다');
@@ -390,23 +411,28 @@ describe.each(MODES)('감시 빌드($name)', ({ mode }) => {
 	});
 
 	it('themes 폴더를 통째로 지웠다가 다시 만들어도 그때마다 빌드가 돈다', async () => {
-		const saved = join(content.root, '..', `themes-${Date.now()}`);
-		await cp(file('themes'), saved, { recursive: true });
-		const withThemes = await currentId(w.gens);
-		for (let round = 0; round < 2; round++) {
-			let mark = w.mark();
-			await rm(file('themes'), { recursive: true, force: true });
-			const gone = okId(await w.next(mark, (e) => e.ok && e.generation !== withThemes));
-			expect((await w.gens.current()).generation?.manifest.themes).toEqual({});
-			await w.quiet();
+		// 테마를 맡겨 둘 곳은 이 시험만의 임시 폴더다(같은 기기에서 도는 다른 시험과 이름이 겹치지 않는다)
+		const keep = await tempDir('ph-watch-themes-');
+		try {
+			const saved = join(keep.dir, 'themes');
+			await cp(file('themes'), saved, { recursive: true });
+			const withThemes = await currentId(w.gens);
+			for (let round = 0; round < 2; round++) {
+				let mark = w.mark();
+				await rm(file('themes'), { recursive: true, force: true });
+				const gone = okId(await w.next(mark, (e) => e.ok && e.generation !== withThemes));
+				expect((await w.gens.current()).generation?.manifest.themes).toEqual({});
+				await w.quiet();
 
-			mark = w.mark();
-			await cp(saved, file('themes'), { recursive: true });
-			const back = okId(await w.next(mark, (e) => e.ok && e.generation !== gone));
-			expect(back).toBe(withThemes);
-			await w.quiet();
+				mark = w.mark();
+				await cp(saved, file('themes'), { recursive: true });
+				const back = okId(await w.next(mark, (e) => e.ok && e.generation !== gone));
+				expect(back).toBe(withThemes);
+				await w.quiet();
+			}
+		} finally {
+			await keep.cleanup();
 		}
-		await rm(saved, { recursive: true, force: true });
 	});
 
 	it('폴더 이름만 바꾸고 scene.ts 의 id 를 그대로 두면 ok:false(scene-id-mismatch) 이고 앞 세대가 남는다', async () => {

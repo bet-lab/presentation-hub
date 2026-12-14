@@ -18,6 +18,8 @@ import { TrackedPath } from './generation.values.ts';
 //   그 아래는 앞 훑기를 그대로 두며, 알리고 훑기는 이어 간다. 세대에 드는지는 링크 자신의 경로로 가린다. 세대에 들지 않는
 //   경로의 항목은 읽지 못해도 넘어가고, 그런 링크는 대상을 읽지 않는다.
 //   같은 크기로 시각이 같은 눈금 안에서 두 번 쓴 것은 가려내지 못한다(시각은 ms 아래까지 견준다).
+// - 훑기는 저장의 한가운데를 볼 수 있다(파일을 자른 뒤 내용을 쓰기 전). 그래서 훑기 한 번을 마칠 때마다 scanned 로 알리고,
+//   감시 빌드는 그것으로 변화가 멎었는지를 가린다(watch.server.ts).
 
 /** 운영체제의 재귀 감시(native)와 훑어 견주기(poll). 시험이 고를 수 있다 */
 export type WatchMode = 'native' | 'poll';
@@ -153,13 +155,16 @@ function changedPaths(previous: ReadonlyMap<string, string>, next: ReadonlyMap<s
 /**
  * root 아래의 변화마다 report 를 부른다. path 는 root 기준의 상대 경로이고, 무엇이 바뀌었는지 모르는 알림은 null 이다.
  * 운영체제의 감시가 멈추거나 훑기가 실패하면 fail 을 부른다.
+ * 훑어 견주는 감시는 훑기 한 번을 마칠 때마다(그 훑기에서 찾은 변화의 report 를 모두 부른 뒤) scanned 를 부른다. 변화가
+ * 없던 훑기도 부른다. 운영체제의 감시는 부르지 않는다.
  */
 export function watchTree(
 	root: string,
 	base: 'hub-src' | 'content',
 	mode: WatchMode,
 	report: (path: string | null) => void,
-	fail: (error: unknown) => void
+	fail: (error: unknown) => void,
+	scanned: () => void = () => {}
 ): TreeWatch {
 	if (mode === 'native') {
 		const watcher = watch(root, { recursive: true }, (_event, name) => report(name));
@@ -194,6 +199,7 @@ export function watchTree(
 			// 빈 경로는 뿌리의 상태다(읽지 못하게 됐거나 다시 읽게 됐다). 무엇이 바뀌었는지 모르므로 null 로 알려 빌드한다
 			report(path === '' ? null : path);
 		}
+		if (!closed) scanned();
 	}, POLL_MS);
 	// 감시가 프로세스를 붙들지 않는다(서버는 듣는 소켓이 붙든다)
 	timer.unref();
