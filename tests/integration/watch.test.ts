@@ -411,23 +411,28 @@ describe.each(MODES)('감시 빌드($name)', ({ mode }) => {
 	});
 
 	it('themes 폴더를 통째로 지웠다가 다시 만들어도 그때마다 빌드가 돈다', async () => {
-		const saved = join(content.root, '..', `themes-${Date.now()}`);
-		await cp(file('themes'), saved, { recursive: true });
-		const withThemes = await currentId(w.gens);
-		for (let round = 0; round < 2; round++) {
-			let mark = w.mark();
-			await rm(file('themes'), { recursive: true, force: true });
-			const gone = okId(await w.next(mark, (e) => e.ok && e.generation !== withThemes));
-			expect((await w.gens.current()).generation?.manifest.themes).toEqual({});
-			await w.quiet();
+		// 테마를 맡겨 둘 곳은 이 시험만의 임시 폴더다(같은 기기에서 도는 다른 시험과 이름이 겹치지 않는다)
+		const keep = await tempDir('ph-watch-themes-');
+		try {
+			const saved = join(keep.dir, 'themes');
+			await cp(file('themes'), saved, { recursive: true });
+			const withThemes = await currentId(w.gens);
+			for (let round = 0; round < 2; round++) {
+				let mark = w.mark();
+				await rm(file('themes'), { recursive: true, force: true });
+				const gone = okId(await w.next(mark, (e) => e.ok && e.generation !== withThemes));
+				expect((await w.gens.current()).generation?.manifest.themes).toEqual({});
+				await w.quiet();
 
-			mark = w.mark();
-			await cp(saved, file('themes'), { recursive: true });
-			const back = okId(await w.next(mark, (e) => e.ok && e.generation !== gone));
-			expect(back).toBe(withThemes);
-			await w.quiet();
+				mark = w.mark();
+				await cp(saved, file('themes'), { recursive: true });
+				const back = okId(await w.next(mark, (e) => e.ok && e.generation !== gone));
+				expect(back).toBe(withThemes);
+				await w.quiet();
+			}
+		} finally {
+			await keep.cleanup();
 		}
-		await rm(saved, { recursive: true, force: true });
 	});
 
 	it('폴더 이름만 바꾸고 scene.ts 의 id 를 그대로 두면 ok:false(scene-id-mismatch) 이고 앞 세대가 남는다', async () => {
