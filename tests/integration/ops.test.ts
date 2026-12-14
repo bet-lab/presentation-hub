@@ -242,6 +242,18 @@ describe('서비스 틀과 설치 스크립트', () => {
 		expect(unread.status).toBe(1);
 		expect(unread.stdout).not.toMatch(/off|bootout/);
 	});
+
+	it('uninstall.sh 는 같은 이름의 설치가 잠금을 쥐고 있으면 아무것도 바꾸지 않고 멈춘다', async () => {
+		// 첫 설치는 상태 폴더와 잠금을 함께 만든다. 기록이 아직 없어도 걷기가 끼어들지 않아야 한다
+		const ts = await fakeTailscale(serving(18002, 'http://127.0.0.1:18001'));
+		const state = join(ts.home, 'Library/Application Support/presentation-hub/probe');
+		await mkdir(join(state, '.lock'), { recursive: true });
+		const r = runScript('uninstall.sh', ['--name', 'probe'], { HOME: ts.home, HUB_TAILSCALE: ts.bin });
+		expect(r.status).toBe(1);
+		expect(r.stdout + r.stderr).toMatch(/같은 이름의 설치나 걷기가 돌고 있다/);
+		expect(await readdir(state)).toEqual(['.lock']);
+		expect(await ts.calls()).toEqual([]);
+	});
 });
 
 /** 프로세스에 신호 0 을 보낼 수 있으면 살아 있다 */
@@ -314,7 +326,7 @@ describe('서비스의 강제 종료와 남은 빌더', () => {
 		const screen = await fetch(`${second.url}/scenes/`);
 		expect(screen.status).toBe(200);
 		const screenText = await screen.text();
-		while (alive(orphan)) await delay(20);
+		await until(async () => !alive(orphan), '남은 빌더가 끝남');
 		await second.close();
 
 		// 캐시에는 세대 하나만 있고, 쓰다 만 임시 폴더가 남지 않았다

@@ -39,8 +39,9 @@ run() {
 	fi
 }
 
-# 실제로 걷을 때는 같은 이름의 설치·걷기와 겹치지 않게 잠근다
-if [ "$dry_run" = 0 ] && [ -d "$state" ]; then take_lock "$state"; fi
+# 실제로 걷을 때는 같은 이름의 설치·걷기와 겹치지 않게 잠근다. 상태 폴더가 아직 없어도 잠근다. 막 시작한 첫 설치와
+# 겹치지 않게 하기 위해서다
+if [ "$dry_run" = 0 ]; then take_lock "$state"; fi
 
 # 설치 때 적어 둔 포트
 record="$state/service.json"

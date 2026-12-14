@@ -82,8 +82,7 @@ if [ -f "$record" ]; then
 		fail "서비스 $name 은 --port $prev_port --https-port $prev_https 로 설치돼 있다. 포트를 바꾸려면 먼저 uninstall.sh --name $name 으로 걷는다"
 	fi
 	if [ "$prev_owned" = unknown ]; then
-		echo "설치 기록에 serveOwned 가 없다(이전 판의 기록). 이미 있는 Serve 항목은 이 설치가 만들지 않은 것으로 보고 걷지 않는다. 이 설치가 만든 것이면 기록의 serveOwned 를 true 로 고친다" >&2
-		prev_owned=false
+		echo "설치 기록에 serveOwned 가 없다(이전 판의 기록). 이미 있는 Serve 항목은 누가 만들었는지 모르는 채로 두고, 기록도 그대로 serveOwned 없이 남긴다. 이 설치가 만든 것이면 기록의 serveOwned 를 true 로 고친다" >&2
 	fi
 fi
 
@@ -192,9 +191,14 @@ esac
 printf '%s\n' "$listeners" | grep -qx "$pid" ||
 	fail "127.0.0.1:$port 에서 듣는 프로세스(${listeners:-없음})가 이 서비스(pid $pid)가 아니다. 그 포트를 쓰는 프로그램을 확인하고 다른 --port 를 고른다. 서비스는 올라가 있다: launchctl bootout $domain/$label, 로그: $log"
 
-# 상태 폴더에 설치 값을 남긴다. uninstall.sh 가 이 서비스가 만든 Serve 항목만 걷을 때 읽는다
+# 상태 폴더에 설치 값을 남긴다. uninstall.sh 가 이 서비스가 만든 Serve 항목만 걷을 때 읽는다.
+# $1 이 unknown 이면(이전 판의 기록을 이어받을 때) serveOwned 를 적지 않아 걷기가 계속 모른다고 알리게 한다
 write_record() {
-	printf '{"name":"%s","port":%s,"httpsPort":%s,"serveOwned":%s}\n' "$name" "$port" "$https_port" "$1" > "$record.tmp"
+	if [ "$1" = unknown ]; then
+		printf '{"name":"%s","port":%s,"httpsPort":%s}\n' "$name" "$port" "$https_port" > "$record.tmp"
+	else
+		printf '{"name":"%s","port":%s,"httpsPort":%s,"serveOwned":%s}\n' "$name" "$port" "$https_port" "$1" > "$record.tmp"
+	fi
 	mv "$record.tmp" "$record"
 }
 
@@ -203,7 +207,10 @@ write_record() {
 serve_plan
 if [ "$add_serve" = 1 ]; then
 	write_record true
-	"${serve_cmd[@]}" >/dev/null
+	if ! "${serve_cmd[@]}" >/dev/null; then
+		write_record "$prev_owned"
+		fail "Serve 에 항목을 더하지 못했다(${serve_cmd[*]}). 서비스는 올라가 있다: launchctl bootout $domain/$label, 로그: $log"
+	fi
 else
 	write_record "$prev_owned"
 fi
