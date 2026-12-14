@@ -86,6 +86,10 @@ async function watch(o: {
 	const next = (from: number, match: (e: BuildEventJson) => boolean = () => true): Promise<BuildEventJson> =>
 		until(`알림(${JSON.stringify(events.slice(from))} 뒤)`, () => events.slice(from).find(match));
 	let fences = 0;
+	/**
+	 * 내용 뿌리에 표지 파일을 쓰고 감시가 그 변화를 받을 때까지 기다린다. 내용 뿌리의 감시만 보므로, 허브 소스 쪽
+	 * 감시가 앞서 쓴 변화를 받았는지는 말하지 않는다
+	 */
 	const fence = async (): Promise<void> => {
 		fences += 1;
 		const name = `.ph-fence-${fences}`;

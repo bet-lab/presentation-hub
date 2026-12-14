@@ -269,7 +269,7 @@ skills/authoring-scenes/SKILL.md · skills/authoring-decks/SKILL.md
   - `replaceSegmentProps(deck: DeckJson, segment: number, next: { props: JsonValue; sceneVersion: number }): DeckJson`. 한 구간의 `props` 와 `sceneVersion` 만 바꾼 새 덱이다. 6단계의 덱 저장도 이것을 쓴다.
   - `DeckIssueJson = { rule: string; path: string; message: string }`. `path` 는 JSON 포인터(`/segments/2/beats/0`)다.
 - Produces(`index.ts`): `DeckJson`, `DeckListJson`, `DeckIssueJson` 타입(8b의 화면이 쓴다).
-- 규칙 이름: `invalid-deck-id`(id 꼴이 아니다), `deck-not-found`(그 id의 덱 파일이 없다), `deck-shape`, `deck-version-newer`, `beat-order`, `beat-out-of-range`, `beat-at-range-start`, `duplicate-segment-id`, `prop-field`, `unknown-scene`(경고), `scene-version-newer`(경고).
+- 규칙 이름: `invalid-deck-id`(id 꼴이 아니다), `deck-not-found`(그 id의 덱 파일이 없다), `deck-unreadable`(덱 파일이 있으나 읽지 못했다), `deck-shape`, `deck-version-newer`, `beat-order`, `beat-out-of-range`, `beat-at-range-start`, `duplicate-segment-id`, `prop-field`, `unknown-scene`(경고), `scene-version-newer`(경고).
 
 - [x] **Step 1: 실패하는 시험을 쓴다**
 
@@ -390,7 +390,7 @@ git add -A && git commit -m "feat: scene-kit 에 칸·이징·씨앗 난수·cor
 
 ### 작업 3: 펴기와 기준 시각(`timeline`)
 
-> **PR B에서 바뀐 것.** 파일 둘(`segment.values.ts`, `scene-meta.wire.ts`)을 더 두었고, `expandDeck` 의 조립은 `index.ts` 에 있다(`.wire.ts` 끼리는 import하지 못한다). `index.ts` 는 계약 시험이 쓰는 `EASE_NAMES` 와 장면 메타의 타입도 내보낸다. 자르기의 이동 시간은 0이다(「계획에서 정한 것」의 「기본 이동 시간」). 계약 시험은 `reject/` 가운데 덱 파일 하나로 가를 수 있는 덱도 `timeline` 에 넣는다(「계약 시험의 모음」).
+> **PR B에서 바뀐 것.** 파일 둘(`segment.values.ts`, `scene-meta.wire.ts`)을 더 두었고, `expandDeck` 의 조립은 `index.ts` 에 있다(`.wire.ts` 끼리는 import하지 못한다). `index.ts` 는 계약 시험이 쓰는 `EASE_NAMES` 와 장면 메타의 타입도 내보낸다. 자르기의 이동 시간은 0이다(「계획에서 정한 것」의 「기본 이동 시간」). 계약 시험은 `reject/` 가운데 덱 파일 하나로 가를 수 있는 덱도 `timeline` 에 넣는다(「계약 시험의 모음」). 장면 메타의 `continuable` 을 도메인에 두어, `false` 인 장면의 이어 가기는 다른 조건보다 먼저 짝이 맞지 않는 것으로 본다(장면이 메타 목록에 없으면 설계의 조건 셋으로만 본다).
 
 **Files:**
 - Create: `src/slices/timeline/{progress.values.ts,plan.model.ts,expand.decide.ts,pair.decide.ts,ease.decide.ts,deck.wire.ts,plan.wire.ts,index.ts}` 와 `*.test.ts`
@@ -552,6 +552,8 @@ git add -A && git commit -m "feat: 허브 UI 스택과 테마 뿌리를 들이�
 
 ### 작업 4a: 무대(`stage`)
 
+> **PR B에서 넘긴 것.** `expandDeck` 은 장면 메타 목록의 꼴이 틀리면 던지고, 덱이 거절이면 메타를 읽지 않는다. 덱 판정과 무관하게 먼저 던지게 할지, 발표 화면이 죽지 않게 어디서 받을지 여기서 정한다. 편 결과의 `props`·`params` 는 받은 덱의 객체를 그대로 가리킨다. 엔진이 그 값을 고치지 않는다는 것을 시험으로 묶는다. 장면보다 새 `sceneVersion` 은 편 결과에 드러나지 않으므로 `stage` 가 장면 모듈의 판과 견준다. 이어 가기의 짝은 씨앗을 보지 않는다(설계 6.4절의 조건대로다. 6.3절은 씨앗이 같다는 것을 전제로 둔다). 씨앗이 다른 짝을 어떻게 그릴지 여기서 정한다. `stage/player.client.ts` 의 계산된 import 한 개는 아키텍처 검사가 값을 보지 못하므로 그 파일을 고칠 때 다시 본다.
+
 **Files:**
 - Create: `src/slices/stage/{segment.model.ts,deck-player.client.ts,animations.client.ts,ready.client.ts,webgl.client.ts,migrate.client.ts,scene-version.decide.ts,ports.ts}` 와 `*.test.ts`
 - Modify: `src/slices/stage/{player.client.ts,mount.client.ts,fit.decide.ts,canvas.values.ts,index.ts}`, `src/scene-kit/svelte-scene.svelte.ts`(오류를 맞는 장면에 돌린다), `src/scene-kit/svelte-scene.test.ts`
@@ -630,6 +632,8 @@ git add -A && git commit -m "feat: 무대가 구간 셋을 띄우고 준비됨�
 ---
 
 ### 작업 4b: 재생(`playback`)
+
+> **PR B에서 넘긴 것.** 자르기와 `enter` 가 없는 구간의 이동 시간은 0ms 이고 멈춤점의 `dur: 0` 도 받는다. 이동 시간이 0이면 경과 시간을 나누지 않고 `t = 1` 로 본다(0/0 을 `moveProgress`·`ease` 에 넘기면 던진다). 이 규칙의 시험을 둔다. `timeline` 의 `ease` 는 유한하지 않은 `t` 에 던지고 `scene-kit` 의 `ease` 는 NaN 을 돌려준다. 모르는 이징 이름은 두 쪽 모두 `ease-in-out` 으로 셈한다. 두 쪽을 맞출지 여기서 정한다.
 
 **Files:**
 - Create: `src/slices/playback/{millis.values.ts,state.model.ts,step.decide.ts,keys.decide.ts,step.wire.ts,index.ts}` 와 `*.test.ts`
@@ -746,6 +750,8 @@ git add -A && git commit -m "feat: 기본 장면 셋과 아홉 정지 자리 예
 ---
 
 ### 작업 5: 전환
+
+> **PR B에서 넘긴 것.** `sceneMetasOf` 는 부를 때마다 메타를 다시 파싱한다. 배선이 부르는 빈도를 보고 한 번만 읽게 할지 정한다. 장면 메타의 꼴은 `deck-catalog` 의 `ports.ts` 와 `scene-meta.wire.ts` 에 두 번 적혀 있고 타입으로 묶이지 않는다(계약 시험이 대입을 본다).
 
 **Files:**
 - Create: `src/slices/stage/transition.decide.ts` 와 시험; Modify: `src/slices/stage/deck-player.client.ts`
@@ -1035,6 +1041,8 @@ git add -A && git commit -m "feat: 허브를 사용자 LaunchAgent 와 테일넷
 ---
 
 ### 작업 8b: 허브 틀과 `/decks/`
+
+> **PR B에서 넘긴 것.** 덱 목록은 읽지 못한 덱을 `unreadable` 에 규칙 이름(`deck-unreadable` 포함)과 함께 싣는다. 목록 화면이 그 덱을 보여 준다. Handbook 은 "정지 지점", 스킬·설계·계획·코드 주석은 "정지 자리"를 쓴다. 화면에 이 말이 처음 나오는 이 작업에서 한쪽으로 정해 함께 옮긴다(스킬의 표 머리는 `tests/integration/skills.test.ts` 가 묶고 있다).
 
 **Files:**
 - Modify: `components.json`(P1의 프리셋), `src/hub-ui/ui/…`(다시 만든 부품), `src/hub-ui/styles/tokens.css`(P1의 값)
