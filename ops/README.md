@@ -31,7 +31,7 @@ ops/macos/install.sh --name <이름> --port <포트> --https-port <포트> [--ch
 2. Serve 에서 그 HTTPS 포트를 다른 대상이 쓰는지 본다. 쓰면 멈춘다. 이 허브의 대상(`http://127.0.0.1:<포트>`)이 이미 있으면 그대로 둔다.
 3. `pnpm install --frozen-lockfile && pnpm build`.
 4. `~/Library/LaunchAgents/dev.presentation-hub.<이름>.plist` 를 쓰고 `launchctl bootstrap gui/<uid>` 로 올린다. 같은 이름이 이미 올라가 있으면 내렸다가 올린다. `RunAtLoad` 와 `KeepAlive` 가 켜져 있어 로그인하면 켜지고 비정상 종료 뒤 다시 켜진다.
-5. 서비스가 `127.0.0.1:<포트>` 에서 답하고 그 포트에서 듣는 프로세스가 이 서비스이면, Serve 를 다시 읽어 그 HTTPS 포트가 여전히 비었을 때 `tailscale serve --bg --https=<포트> http://127.0.0.1:<포트>` 로 항목 하나만 더한다. 설치 기록(`service.json`)에 포트와, 그 항목을 이 설치가 만들었는지를 적는다.
+5. 서비스가 `127.0.0.1:<포트>` 에서 답하고 그 포트에서 듣는 프로세스가 이 서비스이면, Serve 를 다시 읽어 그 HTTPS 포트가 여전히 비었을 때 `tailscale serve --bg --https=<포트> http://127.0.0.1:<포트>` 로 항목 하나만 더한다. 더하기 전에 설치 기록(`service.json`)에 포트와, 그 항목을 이 설치가 만들었는지를 적는다. 같은 이름의 설치와 걷기는 상태 폴더의 잠금(`.lock`)으로 한 번에 하나만 돈다.
 6. 테일넷 HTTPS 주소가 200 으로 답하는지 보고, 서비스의 pid 와 주소를 낸다.
 
 허브 코드를 갱신할 때는 체크아웃이 `main` 을 받은 뒤 같은 명령을 다시 돌린다. 빌드와 재시작 동안에는 허브를 쓸 수 없다.
