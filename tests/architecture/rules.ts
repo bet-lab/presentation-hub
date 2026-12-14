@@ -1048,7 +1048,8 @@ const COMMONJS_FILE = /\.(cjs|cts)$/;
 
 /**
  * 그래프가 실행 때와 같다고 말할 수 없는 자리를 모두 보고한다. 계산한 동적 import 한 건 외에는 경로를 읽지 못한
- * 모든 간선, 검사하는 나무 안의 심볼릭 링크, CommonJS 파일이다.
+ * 모든 간선, 검사하는 나무 안의 심볼릭 링크, CommonJS 파일, TypeScript 만 다른 조건으로 푸는 구문
+ * (`import … = require(…)` 와 `resolution-mode`)이다.
  */
 const unresolvedImport: Rule = (files) => {
 	const a = analyze(files);
@@ -1083,7 +1084,11 @@ const unresolvedImport: Rule = (files) => {
 			'create-require': 'createRequire는 import 그래프를 우회하고 Vite가 그 대상을 번들에 넣지 않는다',
 			unknown: 'import 대상의 구문을 해석하지 못했다',
 			require: '계산한 주소의 require() 다',
-			'require-value': 'require 를 부르지 않고 값으로 넘긴다. 그래프가 따라가지 못한다'
+			'require-value': 'require 를 부르지 않고 값으로 넘긴다. 그래프가 따라가지 못한다',
+			'import-equals':
+				'import … = require(…) 다. TypeScript 는 require 조건으로 풀고 그래프는 import 조건으로 풀어 대상이 갈릴 수 있다',
+			'resolution-mode':
+				'resolution-mode 를 적었다. TypeScript 만 이 속성으로 풀이 조건을 바꿔 그래프와 다른 대상을 볼 수 있다'
 		};
 		for (const entry of computed) {
 			if (entry !== loader) out.push({ rule: 'unresolved-import', path: p, line: entry.line, message: messages[entry.kind] });

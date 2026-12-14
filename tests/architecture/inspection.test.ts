@@ -745,9 +745,17 @@ describe('작업 공간 패키지의 exports 풀이', () => {
 		);
 	});
 
-	it('types 조건은 TypeScript 만 쓴다. 번들러와 Node 가 고르는 대상으로 푼다', () => {
-		const exports = { '.': './index.ts', './core': { types: './core.d.ts', default: './core.ts' } };
-		expect(resolved(exports, `${KIT}/core`, other)).toBe('src/scene-kit/core.ts');
+	it('types 조건은 TypeScript 만 쓴다. TypeScript 가 다른 파일을 보면 풀지 못한 것으로 둔다', () => {
+		const split = { '.': './index.ts', './core': { types: './core.d.ts', default: './core.ts' } };
+		const files = [...sceneKit(other, split), { path: from, text: `import '${KIT}/core';` }];
+		expect(analyze(files).edges(from)[0]?.target).toMatchObject({
+			kind: 'unresolved',
+			reason: expect.stringContaining('TypeScript')
+		});
+		expect(RULES['unresolved-import'](files)).toMatchObject([{ path: from, line: 1 }]);
+		// types 가 실행 때와 같은 파일을 가리키면 푼다
+		const same = { '.': './index.ts', './core': { types: './core.ts', default: './core.ts' } };
+		expect(resolved(same, `${KIT}/core`, other)).toBe('src/scene-kit/core.ts');
 	});
 
 	it('켜지지 않는 조건만 있는 대상은 풀리지 않는다', () => {

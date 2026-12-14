@@ -1,0 +1,4 @@
+[
+	{ "rule": "unresolved-import", "path": "src/slices/playback/state.client.ts", "line": 1 },
+	{ "rule": "unresolved-import", "path": "src/slices/playback/state.client.ts", "line": 3 }
+]
