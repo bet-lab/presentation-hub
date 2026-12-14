@@ -11,7 +11,7 @@ import { readSceneMetaJson, type SceneMetaJson } from './generation.wire.ts';
 // 별도 프로세스로 부르는 까닭은 셋이다. 장면 코드가 불러올 때 멈추거나 프로세스를 끝내도 빌더는 그 장면의 실패로
 // 받아야 하고, 묶음의 주소는 빌드마다 정해지므로 이 리포의 코드가 계산한 주소를 import() 하지 않게 한다.
 // 그리고 그 프로세스에는 Node 의 권한 모델(--permission)을 걸어, 장면 코드가 묶음 폴더 밖의 파일을 읽거나 쓰지
-// 못하고 다른 프로세스를 띄우지 못하게 한다. 선언은 값을 적는 코드라 그럴 일이 없다.
+// 못하고 다른 프로세스를 띄우지 못하게 한다. 빌더의 환경 변수도 물려주지 않는다. 선언은 값을 적는 코드라 그럴 일이 없다.
 
 const RUNNER = '_evaluate.mjs';
 const RESULT = '_result.jsonl';
@@ -47,6 +47,8 @@ export function metaBuild(dir: string, entries: Record<string, string>): NonNull
 
 // 장면을 하나씩 불러 그 결과를 한 줄씩 적는다. 시작을 먼저 적어, 끝을 적지 못한 장면(멈춤, 프로세스 종료)을 가린다.
 // 결과는 표준 출력이 아니라 파일에 적는다. 장면이 표준 출력에 무엇을 쓰든 섞이지 않는다.
+// 줄은 동기로 적으므로, 마지막 장면까지 적은 뒤에는 스스로 끝낸다. 장면이 불러올 때 연 타이머나 핸들이 남아 있어도
+// 제한 시간까지 기다리지 않는다.
 const runnerSource = (ids: readonly string[]): string =>
 	[
 		"import { appendFileSync, writeFileSync } from 'node:fs';",
@@ -62,6 +64,7 @@ const runnerSource = (ids: readonly string[]): string =>
 		"\t\tnote({ id, state: 'failed', message: error instanceof Error ? error.message : String(error) });",
 		'\t}',
 		'}',
+		'process.exit(0);',
 		''
 	].join('\n');
 
@@ -93,6 +96,7 @@ const readOutcomes = (text: string): Map<string, Outcome> => {
  * 평가 프로세스를 끝까지 기다린다. 어떻게 끝났든(제한 시간, 장면이 부른 종료, 죽음, 띄우지 못함) 던지지 않는다.
  * 프로세스의 표준 출력과 오류는 받지 않는다. 결과는 파일로만 받는다.
  * 읽기는 묶음 폴더(reads. 적힌 경로와 링크를 푼 경로)만, 쓰기는 결과 파일(writes)만 연다.
+ * 환경 변수는 비워서 띄운다. 빌더가 가진 값(NODE_OPTIONS 포함)이 장면 코드에 닿지 않는다.
  */
 const run = (file: string, cwd: string, reads: string[], writes: string[], timeoutMs: number): Promise<void> =>
 	new Promise((resolve) => {
@@ -102,7 +106,7 @@ const run = (file: string, cwd: string, reads: string[], writes: string[], timeo
 			...writes.map((path) => `--allow-fs-write=${path}`),
 			file
 		];
-		const child = spawn(process.execPath, args, { cwd, stdio: 'ignore' });
+		const child = spawn(process.execPath, args, { cwd, env: {}, stdio: 'ignore' });
 		const timer = setTimeout(() => child.kill('SIGKILL'), timeoutMs);
 		const done = (): void => {
 			clearTimeout(timer);

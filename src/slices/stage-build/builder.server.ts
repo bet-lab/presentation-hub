@@ -438,13 +438,44 @@ const hashName = (bytes: Buffer): string => createHash('sha256').update(bytes).d
 /** 세대 폴더들이 놓이는 곳. 세대 파일을 내주는 serve.server.ts 도 같은 자리를 본다 */
 export const generationsDir = (cacheDir: string): string => join(cacheDir, 'generations');
 
-const readManifest = async (dir: string): Promise<ManifestJson | null> => {
+/**
+ * 세대 폴더의 목록을 읽은 결과. absent 는 파일이 없는 것, malformed 는 읽혔지만 JSON 이 아니거나 꼴이 다른 것,
+ * unreadable 은 읽기 자체가 실패한 것이다. 앞의 둘은 그 폴더를 내줄 수 없다는 뜻이고, unreadable 은 폴더가 멀쩡한지
+ * 알 수 없다는 뜻이다.
+ */
+type ManifestRead =
+	| { state: 'ok'; manifest: ManifestJson }
+	| { state: 'absent' }
+	| { state: 'malformed' }
+	| { state: 'unreadable'; error: unknown };
+
+const isMissing = (error: unknown): boolean =>
+	error instanceof Error && 'code' in error && (error.code === 'ENOENT' || error.code === 'ENOTDIR');
+
+const readManifest = async (dir: string): Promise<ManifestRead> => {
+	let text: string;
 	try {
-		return readManifestJson(JSON.parse(await readFile(join(dir, 'manifest.json'), 'utf8')));
-	} catch {
-		return null;
+		text = await readFile(join(dir, 'manifest.json'), 'utf8');
+	} catch (error) {
+		return isMissing(error) ? { state: 'absent' } : { state: 'unreadable', error };
 	}
+	let data: unknown;
+	try {
+		data = JSON.parse(text);
+	} catch {
+		return { state: 'malformed' };
+	}
+	const manifest = readManifestJson(data);
+	return manifest === null ? { state: 'malformed' } : { state: 'ok', manifest };
 };
+
+/** 읽지 못한 세대 폴더는 건드리지 않는다. 같은 id 의 폴더를 서버가 내주고 있을 수 있다 */
+const unreadable = (dir: string, error: unknown): BuildRejected =>
+	new BuildRejected([
+		new CompileFailed(
+			Detail.of(`세대 폴더의 manifest.json 을 읽지 못했다. 폴더는 그대로 뒀다: ${dir}. ${errorText(error)}`)
+		)
+	]);
 
 const built = (id: string, dir: string, manifest: ManifestJson): Built | BuildRejected => {
 	const genId = GenerationId.parse(id);
@@ -543,16 +574,18 @@ async function writeGeneration(
 		} catch (error) {
 			// 다른 빌드가 같은 세대를 먼저 만들었으면 그것을 쓴다
 			const existing = await readManifest(dir);
-			if (existing !== null) return built(id, dir, existing);
-			// 목록을 읽지 못하는 세대 폴더(목록의 꼴이 다른 앞선 판이 만든 것, 쓰다 끊긴 것)는 내줄 수 없다. 새로 만든 것으로 바꾼다.
-			// 그 사이 다른 빌드가 먼저 바꿨으면 그것을 쓴다
+			if (existing.state === 'ok') return built(id, dir, existing.manifest);
+			// 읽기가 실패한 폴더는 멀쩡할 수 있다. 지우지 않고 이번 빌드를 거절한다
+			if (existing.state === 'unreadable') return unreadable(dir, existing.error);
+			// 목록이 없거나 꼴이 다른 세대 폴더(목록의 꼴이 다른 앞선 판이 만든 것, 쓰다 끊긴 것)는 내줄 수 없다. 새로 만든 것으로
+			// 바꾼다. 그 사이 다른 빌드가 먼저 바꿨으면 그것을 쓴다
 			await rm(dir, { recursive: true, force: true });
 			try {
 				await rename(tmp, dir);
 			} catch {
 				const raced = await readManifest(dir);
-				if (raced === null) throw error;
-				return built(id, dir, raced);
+				if (raced.state !== 'ok') throw error;
+				return built(id, dir, raced.manifest);
 			}
 		}
 		return built(id, dir, manifest);
@@ -636,8 +669,9 @@ export async function buildGeneration(
 		const id = generationId(await hubVersion(prepared.hubRoot), prepared.snapshot.files);
 		await afterHash?.();
 		const dir = join(generationsDir(req.cacheDir), id);
+		// 읽지 못한 폴더는 캐시로 쓰지 않고 빌드로 넘긴다. 빌드가 끝난 뒤 다시 읽어, 그때도 읽지 못하면 폴더를 둔 채 거절한다
 		const cached = await readManifest(dir);
-		if (cached !== null) return toBuildJson(built(id, dir, cached), scope);
+		if (cached.state === 'ok') return toBuildJson(built(id, dir, cached.manifest), scope);
 		const result = await writeGeneration(prepared, id, req.cacheDir, log);
 		return result instanceof AsyncCss ? { ok: false, errors: rejectionsJson([result], scope) } : toBuildJson(result, scope);
 	});
