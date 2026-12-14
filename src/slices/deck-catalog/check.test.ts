@@ -119,6 +119,12 @@ describe('장면 칸(prop-field)', () => {
 		for (const [over, path] of cases) expect(issues(props(over)), JSON.stringify(over)).toEqual([['prop-field', path]]);
 	});
 
+	it('결함이 아주 많아도 던지지 않고 모두 답한다', () => {
+		// 결함 200000 개: 함수 인자로 펼치면 인자 수의 한도를 넘는다
+		const grid = [Array.from({ length: 200000 }, () => -5)];
+		expect(issues(props({ grid }))).toHaveLength(200000);
+	});
+
 	it('칸의 말은 고칠 수 있는 한국어 글이다', () => {
 		const result = readDeck(
 			JSON.stringify({

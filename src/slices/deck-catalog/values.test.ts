@@ -49,6 +49,18 @@ describe('수', () => {
 		expect(nonFiniteSteps({ list: [Number.MAX_VALUE, null, true] })).toEqual([]);
 	});
 
+	it('nonFiniteSteps 는 깊이 겹친 값도 호출 스택을 넘기지 않고 본다', () => {
+		// 배열과 객체를 번갈아 20000 겹 싼다
+		const nest = (leaf: unknown): unknown => {
+			let value = leaf;
+			for (let depth = 0; depth < 20000; depth += 1) value = depth % 2 === 0 ? [value] : { k: value };
+			return value;
+		};
+		expect(nonFiniteSteps(nest(1))).toEqual([]);
+		const found = nonFiniteSteps(nest(Infinity));
+		expect(found.map((steps) => [steps.length, steps.slice(0, 3)])).toEqual([[20000, ['k', 0, 'k']]]);
+	});
+
 	it('ProgressRange 는 시작이 끝보다 크지 않다', () => {
 		expect(ok(ProgressRange.parse(0.2, 0.2))).toBe(true);
 		expect(ok(ProgressRange.parse(0.6, 0.2))).toBe(false);

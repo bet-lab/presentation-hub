@@ -186,6 +186,19 @@ describe('꼴', () => {
 		]);
 	});
 
+	it('깊이 겹친 값과 아주 많은 결함도 던지지 않고 답한다', () => {
+		// JSON.stringify 는 깊이 겹친 값에서 스택이 넘치므로 글을 바꿔 넣는다
+		// 전환의 매개변수는 무엇이 드는지 정해져 있지 않은 자리다
+		const withParams = (extra: string): string =>
+			JSON.stringify(deck({ segments: [segment({ enter: { kind: 'fade', params: { extra: '__extra__' } } })] })).replace('"__extra__"', extra);
+		const nested = (leaf: string): string => `${'['.repeat(20000)}${leaf}${']'.repeat(20000)}`;
+		expect(read(withParams(nested('1')))).toMatchObject({ ok: true, warnings: [] });
+		expect(rules(read(withParams(nested('1e400')))).map(([rule]) => rule)).toEqual(['deck-shape']);
+		// 결함 200000 개: 함수 인자로 펼치면 인자 수의 한도를 넘는다
+		const many = read(withParams(`[${Array.from({ length: 200000 }, () => '1e400').join(',')}]`));
+		expect(many.ok ? 0 : many.errors.length).toBe(200000);
+	});
+
 	it('길이(ms)는 0 이상 Number.MAX_SAFE_INTEGER 이하다', () => {
 		const max = Number.MAX_SAFE_INTEGER;
 		const at = (beat: Record<string, unknown>, enter: Record<string, unknown> = { kind: 'fade' }) =>

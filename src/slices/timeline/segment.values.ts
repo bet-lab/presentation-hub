@@ -14,13 +14,36 @@ const isObject = (raw: unknown): raw is JsonObject => typeof raw === 'object' &&
  * JSON 글의 1e400 같은 수는 Infinity 로 읽히고, 다시 쓰면 null 이 된다. 덱을 여는 deck-catalog 와 같은 규칙이다
  */
 export const nonFiniteSteps = (raw: unknown): (string | number)[][] => {
-	if (typeof raw === 'number') return Number.isFinite(raw) ? [] : [[]];
-	if (Array.isArray(raw)) {
-		const items: unknown[] = raw;
-		return items.flatMap((item, index) => nonFiniteSteps(item).map((steps) => [index, ...steps]));
+	const found: (string | number)[][] = [];
+	// 깊이 겹친 값에서도 호출 스택이 넘치지 않도록 볼 값을 직접 쌓는다. 아이는 뒤에서부터 쌓아 적힌 차례로 꺼낸다
+	const todo: { value: unknown; trail: Trail }[] = [{ value: raw, trail: null }];
+	for (let next = todo.pop(); next !== undefined; next = todo.pop()) {
+		const { value, trail } = next;
+		if (typeof value === 'number') {
+			if (!Number.isFinite(value)) found.push(stepsOf(trail));
+			continue;
+		}
+		for (const [step, child] of childrenOf(value).reverse()) todo.push({ value: child, trail: { step, up: trail } });
 	}
-	if (isObject(raw)) return Object.entries(raw).flatMap(([key, item]) => nonFiniteSteps(item).map((steps) => [key, ...steps]));
-	return [];
+	return found;
+};
+
+// 값 안의 자리로 가는 길. 찾은 자리만 배열로 편다
+type Trail = { readonly step: string | number; readonly up: Trail } | null;
+
+const stepsOf = (trail: Trail): (string | number)[] => {
+	const steps: (string | number)[] = [];
+	for (let at = trail; at !== null; at = at.up) steps.push(at.step);
+	return steps.reverse();
+};
+
+// 배열의 항목과 객체의 칸을 적힌 차례로. 그 밖의 값에는 아이가 없다
+const childrenOf = (value: unknown): [string | number, unknown][] => {
+	if (Array.isArray(value)) {
+		const items: unknown[] = value;
+		return Array.from(items.entries());
+	}
+	return isObject(value) ? Object.entries(value) : [];
 };
 
 // 소문자·숫자 덩어리를 하이픈 하나로 잇는다(폴더 이름)

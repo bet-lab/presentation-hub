@@ -82,8 +82,9 @@ const propErrors = (body: SegmentBody, scene: SceneMeta, segment: Position): Dec
 	for (const declared of scene.fields) {
 		const path = PropPath.field(declared.name);
 		const value = body.props.get(declared.name);
-		if (value === null) errors.push(new MissingProp(segment, path, scene.id));
-		else errors.push(...valueErrors(declared.field, value, segment, path));
+		// 결함이 아주 많을 수 있어 인자로 펼치지 않고 하나씩 넣는다
+		const found = value === null ? [new MissingProp(segment, path, scene.id)] : valueErrors(declared.field, value, segment, path);
+		for (const error of found) errors.push(error);
 	}
 	for (const name of body.props.names()) {
 		if (scene.declared(name) === null) errors.push(new UnknownProp(segment, PropPath.field(name), scene.id));
@@ -108,9 +109,10 @@ const sceneFindings = (body: SegmentBody, scenes: SceneMetas, segment: Position)
 /** 덱을 장면 메타로 검사한다. 오류가 하나라도 있으면 거절하고, 없으면 경고와 함께 받는다 */
 export function checkDeck(deck: Deck, scenes: SceneMetas): DeckAccepted | DeckRejected {
 	const bodies = Position.each(deck.segments.map(bodyOf));
-	const found: (DeckError | DeckWarning)[] = [];
-	for (const [body, at] of bodies) found.push(...beatErrors(body, at), ...sceneFindings(body, scenes, at));
-	found.push(...duplicateIds(bodies));
+	const found: (DeckError | DeckWarning)[] = [
+		...bodies.flatMap(([body, at]) => [...beatErrors(body, at), ...sceneFindings(body, scenes, at)]),
+		...duplicateIds(bodies)
+	];
 	const errors: DeckError[] = [];
 	const warnings: DeckWarning[] = [];
 	for (const item of found) {

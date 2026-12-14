@@ -267,22 +267,23 @@ const segmentOf = (raw: ReadSegmentJson): Segment => {
 
 // ---------- 읽기 ----------
 
-const rejected = (...errors: Issue[]): TimelineRejectedJson => ({ errors });
+// 결함이 아주 많을 수 있어 인자로 펼치지 않고 배열로 받는다
+const rejected = (errors: Issue[]): TimelineRejectedJson => ({ errors });
 
 /** 지금 판의 덱 JSON 을 읽는다. 펴지 못하면 찾은 것을 모두 돌려준다. 받은 값은 바꾸지 않는다 */
 export function readDeck(raw: unknown): Deck | TimelineRejectedJson {
-	if (!isObject(raw)) return rejected(issue('deck-shape', [], '덱은 JSON 객체 하나다'));
+	if (!isObject(raw)) return rejected([issue('deck-shape', [], '덱은 JSON 객체 하나다')]);
 	const version = raw['v'];
 	if (typeof version === 'number' && Number.isSafeInteger(version) && version > 1) {
-		return rejected(issue('deck-version-newer', ['v'], `덱 판 ${version} 은 이 허브가 읽는 판(1)보다 새것이다. 허브를 올린 뒤 연다`));
+		return rejected([issue('deck-version-newer', ['v'], `덱 판 ${version} 은 이 허브가 읽는 판(1)보다 새것이다. 허브를 올린 뒤 연다`)]);
 	}
 	if (version !== 1) {
-		return rejected(issue('deck-shape', ['v'], '판(v)이 1 인 덱만 편다. 옛 판의 덱은 덱을 여는 쪽이 지금 판으로 옮긴 뒤 넘긴다'));
+		return rejected([issue('deck-shape', ['v'], '판(v)이 1 인 덱만 편다. 옛 판의 덱은 덱을 여는 쪽이 지금 판으로 옮긴 뒤 넘긴다')]);
 	}
 	const parsed = v.safeParse(DeckShape, raw);
-	if (!parsed.success) return rejected(...parsed.issues.map(shapeIssue));
+	if (!parsed.success) return rejected(parsed.issues.map(shapeIssue));
 	const beatErrors = parsed.output.segments.flatMap(beatIssues);
-	if (beatErrors.length > 0) return rejected(...beatErrors);
+	if (beatErrors.length > 0) return rejected(beatErrors);
 	const deck = parsed.output;
 	return new Deck(must(Canvas.parse(deck.canvas.w, deck.canvas.h)), must(ThemeId.parse(deck.theme)), deck.segments.map(segmentOf));
 }

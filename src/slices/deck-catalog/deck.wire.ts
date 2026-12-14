@@ -388,7 +388,8 @@ const warningJson = (warning: DeckWarning): DeckIssueJson => {
 
 export type ReadDeckResult = { ok: true; deck: ReadDeckJson; warnings: DeckIssueJson[] } | { ok: false; errors: DeckIssueJson[] };
 
-const rejected = (...errors: DeckIssueJson[]): ReadDeckResult => ({ ok: false, errors });
+// 결함이 아주 많을 수 있어 인자로 펼치지 않고 배열로 받는다
+const rejected = (errors: DeckIssueJson[]): ReadDeckResult => ({ ok: false, errors });
 
 /**
  * 덱 파일의 글 하나를 읽는다. id 는 그 파일이 든 폴더의 이름이다. 판을 steps(기본은 제품의 표)로 지금 판까지 옮기고,
@@ -400,32 +401,32 @@ export function readDeck(text: string, o: { id: string; scenes: SceneMetas; step
 		json = JSON.parse(text);
 	} catch (error) {
 		const reason = error instanceof SyntaxError ? error.message : '';
-		return rejected(issue('deck-shape', [], `JSON 으로 읽을 수 없다. ${reason}`.trim()));
+		return rejected([issue('deck-shape', [], `JSON 으로 읽을 수 없다. ${reason}`.trim())]);
 	}
-	if (!isJsonObject(json)) return rejected(issue('deck-shape', [], '덱 파일은 JSON 객체 하나다'));
+	if (!isJsonObject(json)) return rejected([issue('deck-shape', [], '덱 파일은 JSON 객체 하나다')]);
 	const doc = DeckDocument.parse(json);
-	if (doc instanceof InvalidValue) return rejected(issue('deck-shape', ['v'], `판(v)은 0 이상의 정수다. 지금 판은 ${CURRENT} 이다`));
+	if (doc instanceof InvalidValue) return rejected([issue('deck-shape', ['v'], `판(v)은 0 이상의 정수다. 지금 판은 ${CURRENT} 이다`)]);
 	const upgraded = upgradeDeck(doc, o.steps ?? DECK_UPGRADES);
 	if (upgraded instanceof DeckVersionNewer) {
-		return rejected(
+		return rejected([
 			issue(
 				'deck-version-newer',
 				['v'],
 				`덱 판 ${upgraded.found.value} 은 이 허브가 읽는 판(${upgraded.supported.value})보다 새것이다. 허브를 올린 뒤 연다`
 			)
-		);
+		]);
 	}
 	if (upgraded instanceof NoUpgradePath) {
-		return rejected(issue('deck-shape', ['v'], `덱 판 ${upgraded.from.value} 을 옮기는 법이 없다. 지금 판은 ${CURRENT} 이다`));
+		return rejected([issue('deck-shape', ['v'], `덱 판 ${upgraded.from.value} 을 옮기는 법이 없다. 지금 판은 ${CURRENT} 이다`)]);
 	}
 	const parsed = v.safeParse(DeckShape, upgraded.json);
 	const errors = parsed.success ? [] : parsed.issues.map(shapeIssue);
 	if (parsed.success && parsed.output.id !== o.id) {
 		errors.push(issue('deck-shape', ['id'], `덱 id "${parsed.output.id}" 가 폴더 이름 "${o.id}" 와 다르다. 둘을 같게 둔다`));
 	}
-	if (!parsed.success || errors.length > 0) return rejected(...errors);
+	if (!parsed.success || errors.length > 0) return rejected(errors);
 	const checked = checkDeck(deckOf(parsed.output), o.scenes);
-	if (checked instanceof DeckRejected) return rejected(...checked.errors.map(errorJson));
+	if (checked instanceof DeckRejected) return rejected(checked.errors.map(errorJson));
 	if (checked instanceof DeckAccepted) return { ok: true, deck: parsed.output, warnings: checked.warnings.map(warningJson) };
 	const unreachable: never = checked;
 	return unreachable;

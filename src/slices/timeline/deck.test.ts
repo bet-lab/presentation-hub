@@ -102,6 +102,20 @@ describe('덱의 꼴', () => {
 		expect(issues(deck({ segments: [segment({ props: { n: Number.MAX_VALUE } })] }))).toEqual([]);
 	});
 
+	it('깊이 겹친 값과 아주 많은 결함도 던지지 않고 답한다', () => {
+		// 배열과 객체를 번갈아 20000 겹 싼다
+		const nest = (leaf: JsonValue): JsonValue => {
+			let value = leaf;
+			for (let depth = 0; depth < 20000; depth += 1) value = depth % 2 === 0 ? [value] : { k: value };
+			return value;
+		};
+		expect(issues(deck({ segments: [segment({ props: { extra: nest(1) } })] }))).toEqual([]);
+		expect(issues(deck({ segments: [segment({ props: { extra: nest(Infinity) } })] })).map(([rule]) => rule)).toEqual(['deck-shape']);
+		// 결함 200000 개: 함수 인자로 펼치면 인자 수의 한도를 넘는다
+		const list: JsonValue = Array.from({ length: 200000 }, () => Infinity);
+		expect(issues(deck({ segments: [segment({ props: { list } })] }))).toHaveLength(200000);
+	});
+
 	it('길이(ms)는 0 이상 Number.MAX_SAFE_INTEGER 이하다', () => {
 		const max = Number.MAX_SAFE_INTEGER;
 		const at = (beat: { [key: string]: JsonValue }, enter: JsonValue = { kind: 'fade' }) =>
