@@ -81,20 +81,29 @@ export function defineScene<F extends Fields>(def: SceneDef<F>): SceneDef<F> {
 	};
 	if (typeof def !== 'object' || def === null) fail('선언이 객체가 아니다');
 	if (typeof def.id !== 'string' || !SCENE_ID.test(def.id)) fail(`id 꼴이 맞지 않는다: ${def.id}`);
-	if (!Number.isInteger(def.version) || def.version < 1) fail('version 은 1 이상의 정수다');
+	// 덱과 장면 메타를 읽는 쪽은 안전한 정수(Number.MAX_SAFE_INTEGER 이하)만 판으로 받는다
+	if (!Number.isSafeInteger(def.version) || def.version < 1) fail('version 은 1 이상의 안전한 정수(Number.MAX_SAFE_INTEGER 이하)다');
 	if (typeof def.name !== 'string' || def.name === '') fail('name 이 비어 있다');
 	if (def.kind !== 'continuous' && def.kind !== 'slide') fail('kind 는 continuous 나 slide 다');
 	if (typeof def.props !== 'object' || def.props === null) fail('props 는 칸 선언의 표다');
-	for (const [name, field] of Object.entries(def.props)) checkField(name, field);
+	for (const [name, field] of Object.entries(def.props)) {
+		// 칸 이름은 지은이가 고르는 식별자다. 이 이름은 객체의 프로토타입과 겹쳐 메타와 덱을 지나며 보존되지 않을 수 있다
+		if (name === '__proto__') fail('칸 이름으로 __proto__ 는 쓰지 않는다');
+		checkField(name, field);
+	}
 	if (def.anchors !== undefined && !isNameList(def.anchors)) {
 		fail('anchors 는 겹치지 않는, 비지 않은 문자열의 배열이다');
 	}
 	if (def.beats !== undefined) checkBeats(def.beats);
+	// 길이(ms)의 상한은 덱의 dur·auto 와 같다. 읽는 쪽이 그보다 긴 길이를 받지 않는다
 	if (
 		def.beatDur !== undefined &&
-		(typeof def.beatDur !== 'number' || !Number.isFinite(def.beatDur) || !(def.beatDur > 0))
+		(typeof def.beatDur !== 'number' ||
+			!Number.isFinite(def.beatDur) ||
+			!(def.beatDur > 0) ||
+			def.beatDur > Number.MAX_SAFE_INTEGER)
 	) {
-		fail('beatDur 는 0 보다 큰 유한한 수다');
+		fail('beatDur 는 0 보다 크고 Number.MAX_SAFE_INTEGER 이하인 수다');
 	}
 	if (def.continuable !== undefined && typeof def.continuable !== 'boolean') fail('continuable 은 boolean 이다');
 	if (def.migrate !== undefined && typeof def.migrate !== 'function') fail('migrate 는 함수다');

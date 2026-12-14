@@ -35,9 +35,11 @@ describe('defineScene', () => {
 		expect(() => defineScene({ ...base, id: '-a' })).toThrow();
 	});
 
-	it('버전은 1 이상의 정수다', () => {
+	it('버전은 1 이상의 안전한 정수다(덱과 장면 메타를 읽는 쪽이 받는 범위)', () => {
 		expect(() => defineScene({ ...base, version: 0 })).toThrow();
 		expect(() => defineScene({ ...base, version: 1.5 })).toThrow();
+		expect(() => defineScene({ ...base, version: 2 ** 53, migrate: (props) => props })).toThrow('version');
+		expect(() => defineScene({ ...base, version: Number.MAX_SAFE_INTEGER, migrate: (props) => props })).not.toThrow();
 	});
 
 	it('beats 가 오름차순이 아니거나 1 로 끝나지 않으면 던진다', () => {
@@ -53,9 +55,17 @@ describe('defineScene', () => {
 		expect(() => defineScene({ ...base, beats: [0.33, 0.66, 1] })).not.toThrow();
 	});
 
-	it('beatDur 는 0 보다 커야 한다', () => {
+	it('beatDur 는 0 보다 크고 Number.MAX_SAFE_INTEGER 이하다', () => {
 		expect(() => defineScene({ ...base, beatDur: 0 })).toThrow();
 		expect(() => defineScene({ ...base, beatDur: 600 })).not.toThrow();
+		expect(() => defineScene({ ...base, beatDur: Number.MAX_SAFE_INTEGER })).not.toThrow();
+		expect(() => defineScene({ ...base, beatDur: 1e308 })).toThrow('beatDur');
+	});
+
+	it('칸 이름 __proto__ 는 정의 오류다', () => {
+		// 계산한 열쇠는 객체의 프로토타입이 아니라 제 칸을 만든다
+		expect(() => defineScene({ ...base, props: { ['__proto__']: text({ label: '제목' }) } })).toThrow('__proto__');
+		expect(() => defineScene({ ...base, props: { constructor: text({ label: '제목' }) } })).not.toThrow();
 	});
 
 	it('변형 id 와 variantOf 는 함께 있고 앞부분이 같아야 한다', () => {

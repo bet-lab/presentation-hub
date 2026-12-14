@@ -7,6 +7,7 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import {
+	number,
 	sceneMeta,
 	THEME_COLOR_NAMES,
 	type FieldJson as KitFieldJson,
@@ -191,6 +192,46 @@ describe('장면 메타 계약', () => {
 			ok: false,
 			errors: [{ rule: 'prop-field', path: '/segments/0/props/align' }]
 		});
+	});
+
+	it('만드는 쪽이 받는 수의 끝(판과 beatDur 가 Number.MAX_SAFE_INTEGER, 수 칸의 범위가 ±Number.MAX_VALUE)을 읽는 쪽이 모두 받고, 그 너머는 만드는 쪽이 거절한다', async () => {
+		const MAX = Number.MAX_SAFE_INTEGER;
+		const def: SceneDef = {
+			id: 'edge-card',
+			version: MAX,
+			name: '끝',
+			kind: 'continuous',
+			props: { n: number({ label: '수', min: -Number.MAX_VALUE, max: Number.MAX_VALUE, step: Number.MAX_VALUE }) },
+			beats: [Number.MIN_VALUE, 1],
+			beatDur: MAX,
+			continuable: true,
+			migrate: (props) => props
+		};
+		const edge = sceneMeta(def);
+		// 세대 목록에 실린 메타를 stage-build 가 다시 읽는다
+		const generation = { ...built, manifest: { ...built.manifest, scenes: { 'edge-card': { js: '', css: [], preview: null, meta: edge } } } };
+		const scenes = sceneMetasOf({ generation, lastBuild: null });
+		expect(scenes).toEqual({ scenes: [edge] });
+		const deck = {
+			v: 1,
+			id: 'edge-numbers',
+			title: '끝',
+			canvas: { w: 1280, h: 720 },
+			theme: 'default',
+			segments: [{ id: 'one', scene: 'edge-card', sceneVersion: MAX, seed: 0, props: { n: Number.MAX_VALUE }, beats: [{ at: 1 }] }]
+		};
+		await mkdir(join(content.root, 'decks/edge-numbers'), { recursive: true });
+		await writeFile(join(content.root, 'decks/edge-numbers/deck.json'), `${JSON.stringify(deck, null, 2)}\n`);
+		expect(await openDeck({ contentRoot: content.root, id: 'edge-numbers', scenes })).toEqual({ ok: true, deck, warnings: [] });
+		const timeline = expandDeck(JSON.parse(JSON.stringify(deck)), JSON.parse(JSON.stringify(scenes)));
+		if ('errors' in timeline) throw new Error(JSON.stringify(timeline.errors));
+		expect(timeline.stops.map((s) => [s.at, s.dur])).toEqual([
+			[0, 0],
+			[MAX / 1000, MAX]
+		]);
+		// 읽는 쪽이 던지는 값은 만드는 쪽이 먼저 거절한다
+		expect(() => sceneMeta({ ...def, version: 2 ** 53 })).toThrow('version');
+		expect(() => sceneMeta({ ...def, beatDur: MAX + 2 })).toThrow('beatDur');
 	});
 
 	it('timeline 은 세대의 장면 메타 목록을 받아, 그 장면이 선언한 beatDur 로 기준 시각을 편다', () => {

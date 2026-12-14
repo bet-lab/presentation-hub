@@ -62,7 +62,7 @@ const SceneMetaShape = v.strictObject({
 	fields: Table,
 	anchors: v.array(NonEmpty),
 	beats: v.nullable(v.array(Finite)),
-	beatDur: v.pipe(Finite, v.gtValue(0)),
+	beatDur: v.pipe(Finite, v.gtValue(0), v.maxValue(Number.MAX_SAFE_INTEGER)),
 	continuable: v.boolean(),
 	variantOf: v.nullable(NonEmpty)
 });

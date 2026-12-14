@@ -55,8 +55,10 @@ function fieldJson(field: Field): FieldJson {
 /** 선언의 꼴을 defineScene 으로 다시 보고 메타를 만든다. migrate 는 함수라 싣지 않는다. */
 export function sceneMeta(def: SceneDef): SceneMetaJson {
 	const checked = defineScene(def);
-	const fields: Record<string, FieldJson> = {};
-	for (const [name, field] of Object.entries(checked.props)) fields[name] = fieldJson(field);
+	// 대입이 아니라 fromEntries 로 지어 칸 이름이 객체의 프로토타입을 건드리지 않게 한다
+	const fields: Record<string, FieldJson> = Object.fromEntries(
+		Object.entries(checked.props).map(([name, field]) => [name, fieldJson(field)])
+	);
 	return {
 		id: checked.id,
 		version: checked.version,

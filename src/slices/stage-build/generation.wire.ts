@@ -104,13 +104,14 @@ const beatsOk = (beats: number[]): boolean =>
 
 const SceneMetaShape = v.strictObject({
 	id: NonEmpty,
-	version: v.pipe(v.number(), v.integer(), v.minValue(1)),
+	// 판과 beatDur 의 범위는 scene-kit 의 defineScene 과 같다(덱과 장면 메타를 읽는 쪽이 받는 범위)
+	version: v.pipe(v.number(), v.safeInteger(), v.minValue(1)),
 	name: NonEmpty,
 	kind: v.picklist(['continuous', 'slide']),
 	fields: TableShape,
 	anchors: v.pipe(v.array(NonEmpty), v.check(distinct)),
 	beats: v.nullable(v.pipe(v.array(Finite), v.check(beatsOk))),
-	beatDur: v.pipe(Finite, v.gtValue(0)),
+	beatDur: v.pipe(Finite, v.gtValue(0), v.maxValue(Number.MAX_SAFE_INTEGER)),
 	continuable: v.boolean(),
 	variantOf: v.nullable(NonEmpty)
 });

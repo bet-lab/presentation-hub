@@ -135,6 +135,16 @@ describe('sceneMeta', () => {
 		expect(() => loose({ ...base, props: { a: { kind: 'nope', label: 'x' } } })).toThrow('장면 정의가 올바르지 않다');
 		expect(() => loose(undefined)).toThrow('장면 정의가 올바르지 않다');
 		expect(() => loose({ ...base, props: null })).toThrow('장면 정의가 올바르지 않다');
+		expect(() => sceneMeta({ ...base, props: { ['__proto__']: text({ label: '제목' }) } })).toThrow('__proto__');
+	});
+
+	it('객체의 이름과 같은 칸 이름도 제 칸으로 싣는다', () => {
+		const meta = sceneMeta({ ...base, props: { constructor: text({ label: '만든이' }), toString: text({ label: '글' }) } });
+		expect(Object.keys(meta.fields)).toEqual(['constructor', 'toString']);
+		expect(JSON.parse(JSON.stringify(meta)).fields).toEqual({
+			constructor: { kind: 'text', label: '만든이' },
+			toString: { kind: 'text', label: '글' }
+		});
 	});
 });
 

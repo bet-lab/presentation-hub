@@ -425,6 +425,7 @@ describe('readSceneMetaJson', () => {
 		['id 가 비었다', { ...full, id: '' }],
 		['version 이 정수가 아니다', { ...full, version: 1.5 }],
 		['version 이 1 보다 작다', { ...full, version: 0 }],
+		['version 이 안전한 정수가 아니다', { ...full, version: 2 ** 53 }],
 		['name 이 비었다', { ...full, name: '' }],
 		['kind 가 둘 가운데 하나가 아니다', { ...full, kind: 'video' }],
 		['fields 가 표가 아니다', { ...full, fields: [] }],
@@ -434,6 +435,7 @@ describe('readSceneMetaJson', () => {
 		['beats 가 1 로 끝나지 않는다', { ...full, beats: [0.5] }],
 		['beatDur 가 0 이다', { ...full, beatDur: 0 }],
 		['beatDur 가 수가 아니다', { ...full, beatDur: '800' }],
+		['beatDur 가 Number.MAX_SAFE_INTEGER 보다 크다', { ...full, beatDur: 1e308 }],
 		['continuable 이 boolean 이 아니다', { ...full, continuable: 'no' }],
 		['variantOf 가 문자열도 null 도 아니다', { ...full, variantOf: 3 }]
 	])('메타의 꼴이 틀리면 null: %s', (_, raw) => {
