@@ -1,0 +1,438 @@
+import { randomBytes } from 'node:crypto';
+import { mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises';
+import { dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { expect, test, type Frame, type Page } from '@playwright/test';
+import { copyExampleContent } from '../helpers/build.ts';
+import { copyFixtureContent, realContentRoot } from '../helpers/content.ts';
+import { startHub, type Hub } from '../helpers/hub.ts';
+
+// 서버를 한 번 띄우고 내용을 고치며 본다. 서버는 시험 사이에 다시 띄우지 않는다.
+// 내용은 리포 밖 복사본이다. @real 시험만 HUB_TEST_CONTENT 가 있으면 그 폴더에서 돌고, 제 이름(hub-test-<무작위>)으로
+// 더한 장면만 다룬 뒤 지운다. 있는 장면(media-card)을 고치는 시험은 언제나 복사본에서 돈다.
+
+const DOT_PNG = fileURLToPath(new URL('../fixtures/media/dot.png', import.meta.url));
+const LATENCY = fileURLToPath(new URL('../../reports/watch-latency.json', import.meta.url));
+const WAIT = 45_000;
+
+type Site = { hub: Hub; root: string; close(): Promise<void> };
+
+async function openSite(kind: 'fixture' | 'example' | 'real'): Promise<Site> {
+	const real = realContentRoot();
+	const content =
+		kind === 'real' && real !== undefined
+			? { root: real, cleanup: async () => {} }
+			: kind === 'example'
+				? await copyExampleContent()
+				: await copyFixtureContent();
+	// 허브가 뜨지 못하면 방금 만든 내용 사본을 치우고 던진다. 뜨면 close() 가 함께 치운다
+	let hub: Hub;
+	try {
+		hub = await startHub({ content: content.root });
+	} catch (error) {
+		await content.cleanup();
+		throw error;
+	}
+	return {
+		hub,
+		root: content.root,
+		close: async () => {
+			await hub.close();
+			await content.cleanup();
+		}
+	};
+}
+
+// ---------- 시험용 장면 ----------
+
+const OWN = /^hub-test-[0-9a-f]{8}$/;
+const ownId = (): string => `hub-test-${randomBytes(4).toString('hex')}`;
+const sceneDir = (root: string, id: string): string => join(root, 'scenes', id);
+
+const sceneTs = (id: string): string =>
+	[
+		"import { defineScene, text } from '@presentation-hub/scene-kit';",
+		'',
+		'export default defineScene({',
+		`\tid: '${id}',`,
+		'\tversion: 1,',
+		"\tname: '감시 시험',",
+		"\tkind: 'slide',",
+		"\tprops: { title: text({ label: '제목' }) }",
+		'});',
+		''
+	].join('\n');
+
+const sceneSvelte = (word: string): string =>
+	[
+		'<script lang="ts">',
+		"\timport type { SceneInput } from '@presentation-hub/scene-kit';",
+		'',
+		'\tlet { props }: SceneInput = $props();',
+		'</script>',
+		'',
+		`<p class="probe">${word} {props.title}</p>`,
+		''
+	].join('\n');
+
+const BROKEN = '<p>깨짐</p>\n</div>\n';
+
+async function writeScene(root: string, id: string, word: string): Promise<void> {
+	const dir = sceneDir(root, id);
+	await mkdir(dir, { recursive: true });
+	await writeFile(join(dir, 'scene.ts'), sceneTs(id));
+	await writeFile(join(dir, 'preview.json'), '{ "title": "미리보기" }\n');
+	await writeFile(join(dir, 'Scene.svelte'), sceneSvelte(word));
+}
+
+async function removeOwn(root: string, id: string): Promise<void> {
+	if (!OWN.test(id)) throw new Error(`시험이 더한 장면이 아니다: ${id}`);
+	await rm(sceneDir(root, id), { recursive: true, force: true });
+}
+
+// ---------- 화면 ----------
+
+const item = (page: Page, id: string) => page.locator(`[data-testid="scene-item"][data-scene-id="${id}"]`);
+const playerElement = (page: Page) => page.getByTestId('scene-player');
+const player = (page: Page) => page.frameLocator('[data-testid="scene-player"]');
+const generationOf = async (page: Page): Promise<string> =>
+	(await page.getByTestId('scene-list').getAttribute('data-generation')) ?? '';
+
+async function playerFrame(page: Page): Promise<Frame> {
+	const frame = await (await playerElement(page).elementHandle())?.contentFrame();
+	if (frame === null || frame === undefined) throw new Error('플레이어 문서가 없다');
+	return frame;
+}
+
+/** 플레이어 창에 표식을 심는다. 같은 문서가 그대로면 표식이 남는다 */
+async function markDocument(page: Page): Promise<string> {
+	const token = randomBytes(8).toString('hex');
+	await (await playerFrame(page)).evaluate((t) => {
+		Reflect.set(window, 'phDocumentMark', t);
+	}, token);
+	return token;
+}
+
+const documentMark = async (page: Page): Promise<unknown> =>
+	(await playerFrame(page)).evaluate(() => Reflect.get(window, 'phDocumentMark'));
+
+async function openScenes(page: Page, site: Site): Promise<void> {
+	await page.goto(`${site.hub.url}/scenes/`);
+	await expect(page.getByTestId('scene-item').first()).toBeVisible({ timeout: WAIT });
+}
+
+// ---------- 제 이름으로 더한 장면 ----------
+
+test.describe('제 이름으로 더한 장면', () => {
+	let site: Site;
+	const created = new Set<string>();
+	const own = (): string => {
+		const id = ownId();
+		created.add(id);
+		return id;
+	};
+
+	test.beforeAll(async () => {
+		test.setTimeout(120_000);
+		site = await openSite(realContentRoot() === undefined ? 'fixture' : 'real');
+	});
+
+	test.afterAll(async () => {
+		for (const id of created) await removeOwn(site.root, id);
+		await site?.close();
+	});
+
+	test('장면 폴더를 더하면 목록에 나타난다', { tag: '@real' }, async ({ page }) => {
+		await openScenes(page, site);
+		const id = own();
+		await writeScene(site.root, id, '더함');
+		await expect(item(page, id)).toBeVisible({ timeout: WAIT });
+	});
+
+	test('Scene.svelte 의 글을 고치면 플레이어의 글이 바뀐다', { tag: '@real' }, async ({ page }) => {
+		const id = own();
+		await writeScene(site.root, id, '처음');
+		await openScenes(page, site);
+		await item(page, id).click({ timeout: WAIT });
+		const probe = player(page).locator('.probe');
+		await expect(probe).toHaveText('처음 미리보기');
+		await writeFile(join(sceneDir(site.root, id), 'Scene.svelte'), sceneSvelte('고침'));
+		await expect(probe).toHaveText('고침 미리보기', { timeout: WAIT });
+	});
+
+	test('폴더 이름과 scene.ts 의 id 를 함께 바꾸면 옛 id 가 사라지고 새 id 가 나타난다', { tag: '@real' }, async ({ page }) => {
+		const before = own();
+		const after = own();
+		await writeScene(site.root, before, '옮김');
+		await openScenes(page, site);
+		await expect(item(page, before)).toBeVisible({ timeout: WAIT });
+		await rename(sceneDir(site.root, before), sceneDir(site.root, after));
+		await writeFile(join(sceneDir(site.root, after), 'scene.ts'), sceneTs(after));
+		await expect(item(page, after)).toBeVisible({ timeout: WAIT });
+		await expect(item(page, before)).toHaveCount(0);
+		await expect(page.getByTestId('build-error')).toHaveCount(0, { timeout: WAIT });
+	});
+
+	test('폴더를 지우면 목록에서 사라진다', { tag: '@real' }, async ({ page }) => {
+		const id = own();
+		await writeScene(site.root, id, '지움');
+		await openScenes(page, site);
+		await expect(item(page, id)).toBeVisible({ timeout: WAIT });
+		await removeOwn(site.root, id);
+		await expect(item(page, id)).toHaveCount(0, { timeout: WAIT });
+	});
+
+	test('scene.ts 만 있는 폴더는 나타나지 않다가 Scene.svelte 를 더하면 나타난다', { tag: '@real' }, async ({ page }) => {
+		await openScenes(page, site);
+		const before = await generationOf(page);
+		const id = own();
+		await mkdir(sceneDir(site.root, id), { recursive: true });
+		await writeFile(join(sceneDir(site.root, id), 'scene.ts'), sceneTs(id));
+		// scene.ts 는 세대에 드는 파일이라 새 세대가 온다. 그 세대의 목록에 이 장면은 없다
+		await expect(page.getByTestId('scene-list')).not.toHaveAttribute('data-generation', before, { timeout: WAIT });
+		await expect(item(page, id)).toHaveCount(0);
+		await writeFile(join(sceneDir(site.root, id), 'preview.json'), '{ "title": "미리보기" }\n');
+		await writeFile(join(sceneDir(site.root, id), 'Scene.svelte'), sceneSvelte('채움'));
+		await expect(item(page, id)).toBeVisible({ timeout: WAIT });
+	});
+
+	test(
+		'같은 탭에서 문법이 깨진 장면을 저장하면 build-error 가 보이고 다른 장면은 그대로 그려지며, 고치면 build-error 가 사라진다',
+		{ tag: '@real' },
+		async ({ page }) => {
+			const id = own();
+			// 다른 장면도 시험이 더한다. 무엇을 그리는지 알아야 그대로 그려져 있는지 볼 수 있다
+			const otherId = own();
+			await writeScene(site.root, id, '정상');
+			await writeScene(site.root, otherId, '다른');
+			await openScenes(page, site);
+			await expect(item(page, id)).toBeVisible({ timeout: WAIT });
+			await item(page, otherId).click({ timeout: WAIT });
+			await expect(playerElement(page)).toHaveAttribute('data-mounted', otherId);
+			const otherProbe = player(page).locator('.probe');
+			await expect(otherProbe).toHaveText('다른 미리보기');
+			const mark = await markDocument(page);
+
+			await writeFile(join(sceneDir(site.root, id), 'Scene.svelte'), BROKEN);
+			const error = page.getByTestId('build-error');
+			await expect(error).toBeVisible({ timeout: WAIT });
+			await expect(error).toContainText('compile-failed');
+			await expect(error).toContainText(`scenes/${id}/Scene.svelte`);
+			await expect(error).toContainText('</div>');
+			expect(await error.textContent()).not.toContain(site.root);
+			// 다른 장면은 그대로 그려져 있고, 같은 문서다
+			await expect(playerElement(page)).toHaveAttribute('data-mounted', otherId);
+			await expect(otherProbe).toHaveText('다른 미리보기');
+			expect(await documentMark(page)).toBe(mark);
+
+			await writeFile(join(sceneDir(site.root, id), 'Scene.svelte'), sceneSvelte('고침'));
+			await expect(error).toHaveCount(0, { timeout: WAIT });
+			await item(page, id).click();
+			await expect(player(page).locator('.probe')).toHaveText('고침 미리보기', { timeout: WAIT });
+			expect(await documentMark(page)).toBe(mark);
+		}
+	);
+
+	test('저장에서 화면까지 걸린 시간을 reports/watch-latency.json 에 적는다', { tag: '@real' }, async ({ page }) => {
+		test.setTimeout(300_000);
+		const key = realContentRoot() === undefined ? 'fixture' : 'real';
+		const results: Record<string, Latency> = { [key]: await measure(page, site, own) };
+		// 기본 예제 내용의 복사본도 잰다. 실제 내용을 도는 회차에서는 그 열쇠만 고친다
+		if (key === 'fixture') {
+			const example = await openSite('example');
+			try {
+				results.example = await measure(page, example, ownId);
+			} finally {
+				await example.close();
+			}
+		}
+		await writeLatency(results);
+		for (const value of Object.values(results)) {
+			for (const ms of [value.addMs, value.editMs, value.renameMs, value.deleteMs]) expect(ms).toBeGreaterThan(0);
+		}
+	});
+});
+
+// ---------- 걸린 시간 ----------
+
+type Latency = { addMs: number; editMs: number; renameMs: number; deleteMs: number; scenes: number; measuredAt: string };
+
+/** 파일을 쓰기 직전부터 화면의 DOM 이 바뀔 때까지(25ms 간격으로 확인) */
+async function timed(page: Page, change: () => Promise<void>, done: string, arg: unknown): Promise<number> {
+	const start = performance.now();
+	await change();
+	await page.waitForFunction(done, arg, { polling: 25, timeout: 60_000 });
+	return Math.round(performance.now() - start);
+}
+
+const HAS_ITEM = `(id) => document.querySelector('[data-testid="scene-item"][data-scene-id="' + id + '"]') !== null`;
+const NO_ITEM = `(id) => document.querySelector('[data-testid="scene-item"][data-scene-id="' + id + '"]') === null`;
+const RENAMED = `([from, to]) => document.querySelector('[data-testid="scene-item"][data-scene-id="' + to + '"]') !== null && document.querySelector('[data-testid="scene-item"][data-scene-id="' + from + '"]') === null`;
+const PROBE = `(text) => document.querySelector('[data-testid="scene-player"]')?.contentDocument?.querySelector('.probe')?.textContent === text`;
+
+async function measure(page: Page, site: Site, newId: () => string): Promise<Latency> {
+	await openScenes(page, site);
+	const id = newId();
+	const moved = newId();
+	try {
+		const addMs = await timed(page, () => writeScene(site.root, id, '잼'), `(${HAS_ITEM})(${JSON.stringify(id)})`, null);
+		await item(page, id).click();
+		await expect(player(page).locator('.probe')).toHaveText('잼 미리보기', { timeout: WAIT });
+		const editMs = await timed(
+			page,
+			() => writeFile(join(sceneDir(site.root, id), 'Scene.svelte'), sceneSvelte('다시')),
+			`(${PROBE})(${JSON.stringify('다시 미리보기')})`,
+			null
+		);
+		const renameMs = await timed(
+			page,
+			async () => {
+				await rename(sceneDir(site.root, id), sceneDir(site.root, moved));
+				await writeFile(join(sceneDir(site.root, moved), 'scene.ts'), sceneTs(moved));
+			},
+			`(${RENAMED})(${JSON.stringify([id, moved])})`,
+			null
+		);
+		const scenes = await page.getByTestId('scene-item').count();
+		const deleteMs = await timed(page, () => removeOwn(site.root, moved), `(${NO_ITEM})(${JSON.stringify(moved)})`, null);
+		return { addMs, editMs, renameMs, deleteMs, scenes: scenes - 1, measuredAt: new Date().toISOString() };
+	} finally {
+		await removeOwn(site.root, id);
+		await removeOwn(site.root, moved);
+	}
+}
+
+/** 있는 파일에서 제 열쇠만 고쳐 쓴다 */
+async function writeLatency(results: Record<string, Latency>): Promise<void> {
+	let existing: Record<string, unknown> = {};
+	try {
+		const parsed: unknown = JSON.parse(await readFile(LATENCY, 'utf8'));
+		if (typeof parsed === 'object' && parsed !== null && !Array.isArray(parsed)) existing = { ...parsed };
+	} catch {
+		existing = {};
+	}
+	await mkdir(dirname(LATENCY), { recursive: true });
+	await writeFile(LATENCY, `${JSON.stringify({ ...existing, ...results }, null, '\t')}\n`);
+}
+
+// ---------- 있는 장면을 고치는 시험(언제나 복사본) ----------
+
+const mediaCardSvelte = (o: { prefix: string; colored: boolean }): string =>
+	[
+		'<script lang="ts">',
+		"\timport { mediaUrl, type SceneInput } from '@presentation-hub/scene-kit';",
+		'',
+		'\tlet { props, canvas }: SceneInput = $props();',
+		'',
+		"\tconst title = $derived(typeof props.title === 'string' ? props.title : '');",
+		"\tconst image = $derived(typeof props.image === 'string' ? mediaUrl(props.image) : '');",
+		'</script>',
+		'',
+		'<figure class="media-card" style:width="{canvas.width}px" style:height="{canvas.height}px">',
+		'\t<img src={image} alt="" width="240" height="240" />',
+		`\t<figcaption class="caption">${o.prefix}{title}</figcaption>`,
+		'</figure>',
+		'',
+		'<style>',
+		'\t.media-card {',
+		'\t\tmargin: 0;',
+		'\t\tdisplay: grid;',
+		'\t\tplace-content: center;',
+		'\t\tjustify-items: center;',
+		'\t\tgap: 32px;',
+		'\t}',
+		'',
+		'\t.caption {',
+		'\t\tfont-size: 48px;',
+		...(o.colored ? ['\t\tcolor: rgb(200, 30, 30);'] : []),
+		'\t}',
+		'</style>',
+		''
+	].join('\n');
+
+test.describe('매체를 쓰는 장면을 고친다', () => {
+	let site: Site;
+
+	test.beforeAll(async () => {
+		test.setTimeout(120_000);
+		site = await openSite('fixture');
+	});
+
+	test.afterAll(async () => {
+		await site?.close();
+	});
+
+	const mediaCard = (): string => join(sceneDir(site.root, 'media-card'), 'Scene.svelte');
+
+	async function openMediaCard(page: Page, start: { prefix: string; colored: boolean }): Promise<void> {
+		// /media/ 를 내주는 서버 쪽은 2단계다. 시험이 작은 PNG 로 답한다
+		await page.route('**/media/*', (route) => route.fulfill({ path: DOT_PNG, contentType: 'image/png' }));
+		await writeFile(mediaCard(), mediaCardSvelte(start));
+		await openScenes(page, site);
+		await item(page, 'media-card').click();
+		await expect(player(page).locator('.caption')).toHaveText(`${start.prefix}점 하나`, { timeout: WAIT });
+		await expect(playerElement(page)).toHaveAttribute('data-mounted', 'media-card');
+	}
+
+	const decodedWidth = async (page: Page): Promise<number> =>
+		player(page)
+			.locator('img')
+			.evaluate(async (img: HTMLImageElement) => {
+				await img.decode();
+				return img.naturalWidth;
+			});
+
+	test('매체를 쓰는 장면(media-card)의 글을 고쳐 새 세대가 와도 같은 플레이어 문서에서 그림이 디코딩되고 고친 글이 보인다', async ({
+		page
+	}) => {
+		await openMediaCard(page, { prefix: '', colored: true });
+		expect(await decodedWidth(page)).toBeGreaterThan(0);
+		const mark = await markDocument(page);
+		const before = await generationOf(page);
+
+		await writeFile(mediaCard(), mediaCardSvelte({ prefix: '그림: ', colored: true }));
+		await expect(player(page).locator('.caption')).toHaveText('그림: 점 하나', { timeout: WAIT });
+		expect(await generationOf(page)).not.toBe(before);
+		expect(await documentMark(page)).toBe(mark);
+		expect(await decodedWidth(page)).toBeGreaterThan(0);
+		await expect(player(page).locator('img')).toHaveAttribute('src', /^\/media\/[0-9a-f]{64}$/);
+	});
+
+	test('그때 장면의 JS·CSS 는 새 세대의 주소(/g/<새 id>/…)에서 받는다', async ({ page }) => {
+		await openMediaCard(page, { prefix: '', colored: true });
+		const requested: string[] = [];
+		page.on('request', (request) => requested.push(new URL(request.url()).pathname));
+
+		await writeFile(mediaCard(), mediaCardSvelte({ prefix: '둘째: ', colored: true }));
+		await expect(player(page).locator('.caption')).toHaveText('둘째: 점 하나', { timeout: WAIT });
+		const generation = await generationOf(page);
+		expect(generation).toMatch(/^[0-9a-f]{16}$/);
+
+		const sceneJs = requested.filter((p) => /\/scenes\/media-card-[^/]+\.js$/.test(p));
+		expect(sceneJs.length).toBeGreaterThan(0);
+		for (const path of sceneJs) expect(path.startsWith(`/g/${generation}/`)).toBe(true);
+		const css = requested.filter((p) => p.endsWith('.css'));
+		expect(css.length).toBeGreaterThan(0);
+		for (const path of css) expect(path.startsWith(`/g/${generation}/`)).toBe(true);
+		// 문서에 걸린 장면 스타일도 새 세대의 것뿐이다
+		const sceneLinks = await (await playerFrame(page)).evaluate(() =>
+			[...document.querySelectorAll('link[data-scene-style]')].map(
+				(l) => new URL(l.getAttribute('href') ?? '', location.href).pathname
+			)
+		);
+		expect(sceneLinks.length).toBeGreaterThan(0);
+		for (const path of sceneLinks) expect(path.startsWith(`/g/${generation}/`)).toBe(true);
+	});
+
+	test('장면 CSS 에서 색 규칙을 지워 저장하면 같은 플레이어 문서에서 그 요소의 계산된 색이 바뀐다', async ({ page }) => {
+		await openMediaCard(page, { prefix: '색: ', colored: true });
+		const caption = player(page).locator('.caption');
+		const color = (): Promise<string> => caption.evaluate((el) => getComputedStyle(el).color);
+		expect(await color()).toBe('rgb(200, 30, 30)');
+		const mark = await markDocument(page);
+
+		await writeFile(mediaCard(), mediaCardSvelte({ prefix: '색: ', colored: false }));
+		await expect.poll(color, { timeout: WAIT }).not.toBe('rgb(200, 30, 30)');
+		expect(await documentMark(page)).toBe(mark);
+	});
+});

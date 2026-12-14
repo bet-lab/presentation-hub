@@ -1,0 +1,82 @@
+import { existsSync, readFileSync, realpathSync, statSync } from 'node:fs';
+import { homedir } from 'node:os';
+import { basename, dirname, join, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+// 환경 변수에서 허브의 설정을 읽는다. 경로는 모두 실제 경로로 푼다(심볼릭 링크, 상대 경로, 끝 슬래시를 정리한다).
+export type HubSettings = { hubRoot: string; contentRoot: string; cacheDir: string };
+
+const HUB_PACKAGE = 'presentation-hub';
+
+// 이 파일에서 위로 올라가며 허브의 package.json 을 찾는다.
+// 소스(src/platform/)에서 돌 때와 빌드한 묶음(build/)에서 돌 때 깊이가 달라서 층수를 박지 않는다.
+const findHubRoot = (): string => {
+	let dir = dirname(fileURLToPath(import.meta.url));
+	for (;;) {
+		const manifest = join(dir, 'package.json');
+		if (existsSync(manifest)) {
+			const parsed: unknown = JSON.parse(readFileSync(manifest, 'utf8'));
+			if (typeof parsed === 'object' && parsed !== null && 'name' in parsed && parsed.name === HUB_PACKAGE) {
+				return realpathSync(dir);
+			}
+		}
+		const parent = dirname(dir);
+		if (parent === dir) throw new Error('허브 폴더를 찾지 못했다(package.json 의 name 이 presentation-hub 인 조상이 없다)');
+		dir = parent;
+	}
+};
+
+// 아직 없는 경로는 있는 가장 가까운 조상의 실제 경로에 나머지를 잇는다. 캐시 폴더는 처음엔 없다.
+const realPathLoose = (path: string): string => {
+	const rest: string[] = [];
+	let current = path;
+	for (;;) {
+		try {
+			return join(realpathSync(current), ...rest.toReversed());
+		} catch {
+			const parent = dirname(current);
+			if (parent === current) return path;
+			rest.push(basename(current));
+			current = parent;
+		}
+	}
+};
+
+const resolveContentRoot = (env: NodeJS.ProcessEnv, hubRoot: string, cwd: string): string => {
+	const given = env.PRESENTATION_CONTENT;
+	const wanted = given === undefined || given === '' ? join(hubRoot, 'examples/content') : resolve(cwd, given);
+	let real: string;
+	try {
+		real = realpathSync(wanted);
+	} catch (cause) {
+		throw new Error(`내용 폴더가 없다: ${wanted}`, { cause });
+	}
+	if (!statSync(real).isDirectory()) throw new Error(`내용 경로가 폴더가 아니다: ${wanted}`);
+	return real;
+};
+
+// 운영체제의 사용자 캐시 폴더
+const userCacheHome = (env: NodeJS.ProcessEnv): string => {
+	if (process.platform === 'darwin') return join(homedir(), 'Library', 'Caches');
+	if (process.platform === 'win32') return env.LOCALAPPDATA ?? join(homedir(), 'AppData', 'Local');
+	return env.XDG_CACHE_HOME !== undefined && env.XDG_CACHE_HOME !== '' ? env.XDG_CACHE_HOME : join(homedir(), '.cache');
+};
+
+const resolveCacheDir = (env: NodeJS.ProcessEnv, cwd: string): string => {
+	const given = env.HUB_CACHE_DIR;
+	const wanted = given === undefined || given === '' ? join(userCacheHome(env), 'presentation-hub') : resolve(cwd, given);
+	return realPathLoose(wanted);
+};
+
+/**
+ * PRESENTATION_CONTENT 가 없으면 허브의 examples/content 를 쓴다. HUB_CACHE_DIR 가 없으면 사용자 캐시 폴더 아래
+ * presentation-hub/ 다. 상대 경로는 cwd 기준으로 푼다. 내용 폴더가 없거나 폴더가 아니면 던진다(설정 오류).
+ */
+export function readHubSettings(env: NodeJS.ProcessEnv, cwd: string = process.cwd()): HubSettings {
+	const hubRoot = findHubRoot();
+	return {
+		hubRoot,
+		contentRoot: resolveContentRoot(env, hubRoot, cwd),
+		cacheDir: resolveCacheDir(env, cwd)
+	};
+}

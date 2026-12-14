@@ -9,7 +9,7 @@ catalog_schema: 1
 
 > **한눈에**
 >
-> 현재 `main` 브랜치에는 1단계의 첫 부분(리포 골격과 CI, 아키텍처 테스트, `scene-kit` 최소판)과 문서가 있다. 1단계는 다시 쓴 세부 계획(`docs/superpowers/plans/2026-12-11-stage-1-skeleton.md`)을 PR 셋으로 나눠 구현하는 중이며, 슬라이스, 빌더, 플레이어, 굽기는 아직 없다. 따라서 이 Handbook이 설명하는 구조와 검증 절차는 대부분 채택한 목표에 해당한다. 현재 실재 범위는 [목적과 진실 소스](purpose.md#지금-어디까지-왔나)에서 확인한다.
+> 현재 `main` 브랜치에는 1단계의 앞 두 PR과 문서가 있다. 첫 PR은 리포 골격과 CI, 아키텍처 테스트, `scene-kit` 최소판이고, 둘째 PR은 장면 목록, 세대 빌더와 감시 빌드, 플레이어 최소판과 장면 화면(`/scenes/`), 발표자 연결의 약속이다. 1단계는 다시 쓴 세부 계획(`docs/superpowers/plans/2026-12-11-stage-1-skeleton.md`)을 PR 셋으로 나눠 구현하는 중이며, 굽기와 오프라인 발표 최소 검증판은 아직 없다. 따라서 이 Handbook이 설명하는 구조와 검증 절차는 대부분 채택한 목표에 해당한다. 현재 실재 범위는 [목적과 진실 소스](purpose.md#지금-어디까지-왔나)에서 확인한다.
 
 ## Catalog
 
@@ -17,7 +17,7 @@ catalog_schema: 1
 | role | file | responsibility | read or update when |
 | --- | --- | --- | --- |
 | purpose | [목적과 진실 소스](purpose.md) | 제품 목적과 범위·비범위, 공개 리포지토리 제약, 영역별 정본, 현재 진행 상태, 단계별 로드맵 | 작업을 시작할 때, 특정 영역의 정본을 확인할 때, 단계가 완료되거나 정본 위치가 바뀔 때 |
-| architecture | [구조와 불변식](architecture.md) | 슬라이스 1차 구조와 배선, 슬라이스 밖의 세 기반(`platform`, `scene-kit`, `hub-ui`), 공개 면 둘, 파일 역할 접미사와 타입 모델링 규칙, 플레이어와 허브 화면의 분리, 폴더 기반 장면 플러그인과 import 규칙, 프로덕션 빌드와 세대, 의존 방향, 콘텐츠 리포지토리 경계와 데이터의 자리, 불변식, 1단계가 고정하는 구조 | 슬라이스·배선·import·외부 의존성·저장 경로를 변경할 때, 불변식을 수정·추가할 때, 1단계 구조가 머지될 때 |
+| architecture | [구조와 불변식](architecture.md) | 슬라이스 1차 구조와 배선, 슬라이스 밖의 세 기반(`platform`, `scene-kit`, `hub-ui`), 공개 면 둘, 파일 역할 접미사와 타입 모델링 규칙, 플레이어와 허브 화면의 분리, 폴더 기반 장면 플러그인과 코드·CSS의 import 규칙, 세대 빌드와 굽기에서 패키지와 인라인 자산의 출처 검사, 의존 방향, 콘텐츠 리포지토리 경계와 데이터의 자리, 불변식, 1단계가 고정하는 구조 | 슬라이스·배선·import·외부 의존성·저장 경로를 변경할 때, 불변식을 수정·추가할 때, 1단계 구조가 머지될 때 |
 |  | [도메인 모델](domain.md) | 주요 용어, 덱 파일, 파일 형식과 도메인 타입, 예제 덱, 장면 계약과 움직임 규칙, 기준 시각, 재생 규칙, 전환, 구간 나누기와 `part`, 편집 연산, 두 창 통신 프로토콜, 테마, 레퍼런스 라이브러리, 미디어, 요청, 핵심 값 | 덱 파일 형식·장면 계약·재생·전환·테마·레퍼런스·미디어·요청을 이해하거나 수정할 때 |
 | verification | [검증](verification.md) | 검증의 다섯 계층, 공통 머지 관문, 현재 `main` 관문, 단계별 관문의 측정 대상·적용 조건·실행 절차·합격 기준, 아키텍처 테스트의 보장 범위, 증거 보관 위치 | 변경을 머지하기 전, 관문이나 합격 기준을 변경할 때, 단계 완료로 목표 관문이 실재 관문이 될 때 |
 |  | [변경 흐름과 운영](operations.md) | 변경 처리 순서, 결정 변경 시 동시 수정 대상, 의존성 버전 관리, 공개 리포지토리 위생, 콘텐츠 쓰기 주체와 경로, `hub` 명령과 작업 사본, 작업 공간과 실험, 따라잡기, 끊긴 쓰기의 확인, 원격 동기화와 실패한 자리의 상태, 허브 서비스 운영과 자기 허브 | 단계나 PR을 시작·마무리할 때, 커밋과 문서 작성 기준을 확인할 때, 결정을 변경할 때, 콘텐츠 쓰기·실험·동기화나 서비스 설치·복구를 다룰 때 |
@@ -29,7 +29,7 @@ catalog_schema: 1
 
 ## 파일 지도
 
-아래 경로 중 현재 `main`에 존재하는 것은 `src/scene-kit/`, `src/scenes/`(기본 장면 `title`), `src/apps/`와 `src/routes/`의 최소 배선, `tests/architecture/`, `.github/workflows/`, `docs/`, `AGENTS.md`, `README.md`다. 나머지 경로는 1단계의 다음 PR부터 생성되는 채택한 목표 구조다. 슬라이스 안의 파일 구성은 [구조와 불변식](architecture.md#역할-접미사)의 역할 접미사를 따른다.
+아래 경로 중 현재 `main`에 존재하는 것은 `src/slices/`(슬라이스 넷: `scene-catalog`, `stage-build`, `stage`, `presenter-link`), `src/platform/`, `src/scene-kit/`, `src/scenes/`(기본 장면 `title`), `src/apps/`와 `src/routes/`의 배선, SvelteKit이 자리를 정한 배선 `src/hooks.server.ts`, `examples/content/`, `tests/architecture/`, `.github/workflows/`, `docs/`, `AGENTS.md`, `README.md`다. 나머지 경로는 1단계의 셋째 PR이나 그 뒤 단계에서 생성되는 채택한 목표 구조다. 슬라이스 안의 파일 구성은 [구조와 불변식](architecture.md#역할-접미사)의 역할 접미사를 따른다.
 
 <!-- handbook-filemap:start -->
 | 경로 패턴 | 책임 | 수정 trigger | 갱신 주체 |
@@ -37,7 +37,7 @@ catalog_schema: 1
 | `src/slices/<슬라이스>/**` | 기능 슬라이스. 다른 슬라이스를 import하지 않으며, 모든 파일이 역할 접미사를 가진다 | 해당 기능의 규칙, 파일 형식, 화면이 바뀔 때 | 해당 단계의 코드 PR |
 | `src/platform/**` | 비즈니스 규칙을 모르는 기반(git 쓰기, HTTP, 알림, 설정) | 기반 기능이 바뀔 때. 비즈니스 판단을 넣지 않는다 | 해당 단계의 코드 PR |
 | `src/scene-kit/**` | 장면 작성자에게 공개하는 패키지(`@presentation-hub/scene-kit`). 장면 계약, Svelte 어댑터, `themeContract` | 장면 계약이 바뀔 때. 같은 PR에서 `skills/`의 장면 작성 스킬과 도메인 topic도 함께 수정한다 | 해당 단계의 코드 PR |
-| `src/apps/**`, `src/routes/**` | 배선. 허브 서버 조립, 플레이어 진입점, CLI 진입점, SvelteKit 라우트. 도메인 로직을 두지 않는다 | 슬라이스를 잇는 방식이나 라우트 경로가 바뀔 때 | 해당 단계의 코드 PR |
+| `src/apps/**`, `src/routes/**`, `src/hooks.server.ts` | 배선. 허브 서버 조립, 플레이어 진입점, CLI 진입점, SvelteKit 라우트, SvelteKit이 찾는 자리에서 허브 서버의 hooks를 내보내는 `src/hooks.server.ts`. 도메인 로직을 두지 않는다 | 슬라이스를 잇는 방식이나 라우트 경로가 바뀔 때 | 해당 단계의 코드 PR |
 | `src/scenes/*/`, `src/themes/default/` | 공개 가능한 기본 장면, 중립 기본 테마 | 기본 장면을 추가하거나 `themeContract` 변수명이 바뀔 때 | 해당 단계의 코드 PR |
 | `tests/architecture/**`, `tests/contract/**` | 구조와 모델링 규칙을 강제하는 AST 테스트와 위반 픽스처, 슬라이스 사이 JSON 형식의 계약 테스트 | 구조 규칙이나 슬라이스 사이의 형식이 바뀔 때. 같은 PR에서 구조 topic과 검증 topic도 함께 수정한다 | 코드 PR |
 | `skills/**` | 허브를 쓰는 에이전트 스킬(덱 작성, 장면 작성, 테마 흡수, 콘텐츠 반영과 요청 응답). 허브의 사용 계약이다 | 장면 계약, 명령, 파일 형식이 바뀔 때. 같은 PR에서 수정한다 | 해당 변경의 PR |

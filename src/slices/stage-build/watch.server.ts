@@ -1,0 +1,162 @@
+import { join } from 'node:path';
+import { createBuildQueue } from './build-queue.server.ts';
+import { runBuilder } from './builder-process.server.ts';
+import { TrackedPath } from './generation.values.ts';
+import { pathScopeOf, realOrSame } from './path-scope.server.ts';
+import {
+	buildEventOf,
+	type BuildEventJson,
+	type BuildRequestJson,
+	type BuiltGenerationJson,
+	type GenerationsJson
+} from './generation.wire.ts';
+import { serveGenerationFile } from './serve.server.ts';
+import { DEFAULT_WATCH_MODE, watchTree, type TreeWatch, type WatchMode } from './tree-watch.server.ts';
+
+// 감시 빌드('계획에서 정한 것'의 1단계의 감시). 세대 id 와 설치 표식에 드는 파일이 바뀌면 다시 빌드한다.
+// 감시는 늘 있는 위쪽 폴더(허브의 src/, 내용 뿌리)에 걸고, 바뀐 경로는 TrackedPath.parse 로 가린다.
+// 아직 없는 폴더(themes/)에는 감시를 걸 수 없고, 폴더째 지웠다 다시 만들면 바뀐 경로가 그 폴더 이름으로 온다.
+// 감시를 거는 방식은 기기마다 다르다(tree-watch.server.ts).
+
+/** 변화가 멈춘 뒤 빌드를 시작하기까지 */
+const SETTLE_MS = 150;
+/** 빌더 프로세스의 제한 시간 */
+const BUILD_TIMEOUT_MS = 120_000;
+
+/**
+ * 감시가 받은 변화 하나. path 는 감시를 건 폴더(허브의 src/, 내용 뿌리) 기준의 상대 경로이고, 이름 없이 온 알림은 null 이다.
+ * build 는 그 변화로 빌드를 부르는지다
+ */
+export type WatchChangeJson = { base: 'hub-src' | 'content'; path: string | null; build: boolean };
+
+export type Generations = {
+	/** 첫 빌드가 끝날 때까지 기다린 뒤, 마지막으로 성공한 세대와 마지막 빌드 시도의 결과를 준다 */
+	current(): Promise<GenerationsJson>;
+	/** 캐시에 있는 세대의 파일. 세대 폴더 밖이나 없는 파일은 404 다 */
+	file(generation: string, path: string): Promise<Response>;
+	/** 감시를 멈추고, 도는 빌드를 끝낸다 */
+	close(): Promise<void>;
+};
+
+export function createGenerations(o: {
+	settings: BuildRequestJson;
+	builderJs: string;
+	onBuild(event: BuildEventJson): void;
+	/** 감시가 변화를 받을 때마다 받은 차례대로 부른다. 시험이 감시의 판단을 본다. 서버는 쓰지 않는다 */
+	onChange?(change: WatchChangeJson): void;
+	/** 감시의 방식. 없으면 이 기기의 것(tree-watch.server.ts)이다. 시험이 다른 기기의 길을 볼 때 고른다. 서버는 쓰지 않는다 */
+	watchMode?: WatchMode | undefined;
+}): Generations {
+	// 경로는 여기서 한 번 푼다. 빌더에는 실제 경로를 보내고, 진단의 경로는 주어진 꼴과 실제 경로 둘 다로 바꾼다
+	const request: BuildRequestJson = {
+		hubRoot: realOrSame(o.settings.hubRoot),
+		contentRoot: realOrSame(o.settings.contentRoot),
+		cacheDir: o.settings.cacheDir
+	};
+	const scope = pathScopeOf(o.settings);
+	let generation: BuiltGenerationJson | null = null;
+	let lastBuild: BuildEventJson | null = null;
+	let closed = false;
+	const stop = new AbortController();
+
+	const buildOnce = async (): Promise<void> => {
+		const { reply, lingering } = await runBuilder(request, {
+			builderJs: o.builderJs,
+			timeoutMs: BUILD_TIMEOUT_MS,
+			signal: stop.signal,
+			scope
+		});
+		if (closed) return;
+		// 빌더의 그룹이 기한 안에 비지 않았다. 그 그룹이 빌 때까지 다음 빌드를 시작하지 않는다(닫으면 기다리기를 그만둔다).
+		// 막힘은 이 빌드를 마치기 전에 건다. 그래야 기다리던 빌드가 이 빌드를 마친 때에 시작하지 않는다
+		if (lingering !== null) queue.block(lingering.gone(stop.signal).then(() => undefined));
+		const event = buildEventOf(reply);
+		if (reply.ok) generation = { dir: reply.dir, manifest: reply.manifest };
+		lastBuild = event;
+		try {
+			o.onBuild(event);
+		} catch (error) {
+			console.error('빌드 알림을 보내다 실패했다', error);
+		}
+	};
+
+	/** 받은 변화를 알리고, 빌드를 부르는 변화면 차례에 넣는다. 빌드를 부르는지를 돌려준다 */
+	const changed = (base: 'hub-src' | 'content', filename: string | null): boolean => {
+		if (closed) return false;
+		// 이름 없이 오는 알림은 무엇이 바뀌었는지 모르므로 빌드한다
+		const build = filename === null || TrackedPath.parse(base, filename) !== null;
+		try {
+			o.onChange?.({ base, path: filename, build });
+		} catch (error) {
+			console.error('감시의 변화를 알리다 실패했다', error);
+		}
+		if (build) queue.changed();
+		return build;
+	};
+
+	const watchers: TreeWatch[] = [];
+	/** 훑어 견주는 감시가 건 막힘을 푼다(닫을 때) */
+	const holds: (() => void)[] = [];
+	const mode = o.watchMode ?? DEFAULT_WATCH_MODE;
+	const watchRoot = (base: 'hub-src' | 'content', dir: string): void => {
+		// 훑어 견주는 감시는 저장의 한가운데(파일을 자른 뒤 내용을 쓰기 전)를 볼 수 있다. 그 상태로 빌드하면 빈 파일을 읽거나,
+		// 다음 훑기가 다 쓴 파일을 또 찾아 같은 내용으로 한 번 더 빌드한다. 그래서 빌드를 부르는 변화를 받은 훑기가 있으면,
+		// 뒤의 훑기가 그런 변화를 하나도 찾지 못할 때까지 새 빌드를 시작하지 않는다(뿌리마다 따로 건다)
+		let moved = false;
+		let release: (() => void) | null = null;
+		const unhold = (): void => {
+			release?.();
+			release = null;
+		};
+		holds.push(unhold);
+		const scanned = (): void => {
+			if (moved && release === null) {
+				queue.block(
+					new Promise<void>((resolve) => {
+						release = resolve;
+					})
+				);
+			} else if (!moved) unhold();
+			moved = false;
+		};
+		try {
+			watchers.push(
+				watchTree(
+					dir,
+					base,
+					mode,
+					(path) => {
+						if (changed(base, path)) moved = true;
+					},
+					// 운영체제의 감시가 멈췄거나, 훑어 견주는 감시가 어떤 항목을 읽지 못했다(훑기는 이어 간다)
+					(error) => console.error(`감시 오류: ${base}`, error),
+					scanned
+				)
+			);
+		} catch (error) {
+			console.error(`감시를 걸지 못했다: ${base}`, error);
+		}
+	};
+	// 감시를 첫 빌드보다 먼저 건다. 훑어 견주는 감시의 첫 훑기가 첫 빌드가 읽기 전에 끝난다(알림은 이 함수가 끝난 뒤에 온다)
+	watchRoot('hub-src', join(request.hubRoot, 'src'));
+	watchRoot('content', request.contentRoot);
+
+	// 첫 빌드는 바로 시작한다. 그 뒤의 차례는 build-queue 가 정한다
+	const queue = createBuildQueue({ settleMs: SETTLE_MS, run: buildOnce });
+
+	return {
+		current: async () => {
+			await queue.ready;
+			return { generation, lastBuild };
+		},
+		file: (id, path) => serveGenerationFile(request.cacheDir, id, path),
+		close: async () => {
+			closed = true;
+			for (const watcher of watchers) watcher.close();
+			for (const unhold of holds) unhold();
+			// 도는 빌더는 끝내고, 그 프로세스가 끝날 때까지 기다린다
+			stop.abort();
+			await queue.close();
+		}
+	};
+}

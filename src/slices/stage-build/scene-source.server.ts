@@ -1,0 +1,680 @@
+import { createHash } from 'node:crypto';
+import { constants, type Stats } from 'node:fs';
+import { lstat, mkdir, open, readdir, readFile, realpath, stat, symlink, writeFile } from 'node:fs/promises';
+import { dirname, isAbsolute, join, relative, sep } from 'node:path';
+import type * as Ts from 'typescript';
+import { ForbiddenApi, SceneIdMismatch, ThemeOutsideRoot } from './build.model.ts';
+import {
+	ApiName,
+	ContentPackage,
+	ContentPackageFile,
+	ContentScenes,
+	ContentThemes,
+	HubScenes,
+	HubThemes,
+	SceneName,
+	SourcePath,
+	ThemeName,
+	TrackedPath,
+	type TrackedRoot
+} from './generation.values.ts';
+
+// 장면·테마 뿌리의 소스를 읽는다. 세대 id 를 계산하고, 장면 파일의 AST 에서 금지한 API 를 찾는다.
+// typescript 와 svelte/compiler 는 쓸 때 불러온다. 서버가 이 슬라이스의 공개 면을 불러와도 이 둘을 싣지 않는다.
+
+// ---------- 세대 id ----------
+
+/** path 는 논리 경로, target 은 같은 뿌리에서 링크를 푼 경로다. */
+export type TrackedFile = { path: TrackedPath; target?: string; bytes: Uint8Array };
+/** 파일 링크에는 대상의 바이트도 있다. 폴더 링크는 빈 파일과 구별해 경로 쌍만 기록한다. */
+type GenerationInput = TrackedFile | { path: TrackedPath; target: string; bytes: null };
+
+const roleLabel = (root: TrackedRoot): string => {
+	if (root instanceof HubScenes) return 'hub-scenes';
+	if (root instanceof ContentScenes) return 'content-scenes';
+	if (root instanceof HubThemes) return 'hub-themes';
+	if (root instanceof ContentThemes) return 'content-themes';
+	if (root instanceof ContentPackage) return 'content-package';
+	const unreachable: never = root;
+	return unreachable;
+};
+
+/**
+ * 허브 판과 파일들을 합쳐 sha256 한 앞 16자. 파일마다 뿌리의 역할, 뿌리 기준의 논리 경로와 실제 경로, 길이, 바이트를 경로 차례로 넣는다.
+ * 기기의 절대 경로는 넣지 않는다. 길이를 넣어 앞 파일의 끝이 뒤 파일로 옮겨 간 두 목록이 섞이지 않게 한다.
+ */
+export function generationId(hubVersion: string, files: readonly GenerationInput[]): string {
+	const keyed = files.map(({ path, target, bytes }) => ({
+		key: `${roleLabel(path.root)}\0${path.path}\0${target ?? path.path}`,
+		bytes
+	}));
+	keyed.sort((a, b) => (a.key < b.key ? -1 : a.key > b.key ? 1 : 0));
+	const hash = createHash('sha256');
+	hash.update(`hub\0${hubVersion}\0`);
+	for (const file of keyed) {
+		hash.update(`${file.key}\0${file.bytes?.length ?? 'link'}\0`);
+		if (file.bytes !== null) hash.update(file.bytes);
+	}
+	return hash.digest('hex').slice(0, 16);
+}
+
+/** 스냅샷의 두 패키지 뿌리, 실제 경로별 원문, 세대 해시에 넣을 논리 경로별 목록. */
+export type SourceSnapshot = {
+	hub: string;
+	content: string;
+	sources: ReadonlyMap<string, Buffer>;
+	files: readonly GenerationInput[];
+};
+
+/** 없는 최상위 폴더나 패키지 파일만 빈 것으로 본다. 권한 오류는 그대로 알린다. */
+async function optionalPath(path: string) {
+	try {
+		return await lstat(path);
+	} catch (error) {
+		if (error instanceof Error && 'code' in error && error.code === 'ENOENT') return null;
+		throw error;
+	}
+}
+
+/** 폴더를 읽은 뒤 파일이 링크로 바뀌거나 다른 파일로 교체되면 그 입력으로는 빌드하지 않는다. */
+async function readSource(path: string): Promise<Buffer> {
+	const handle = await open(path, constants.O_RDONLY | constants.O_NOFOLLOW);
+	try {
+		const file = await handle.stat();
+		const current = await lstat(path);
+		if (!file.isFile() || current.dev !== file.dev || current.ino !== file.ino || await realpath(path) !== path) {
+			throw new Error('입력 파일을 읽는 동안 경로가 바뀌었다.');
+		}
+		return await handle.readFile();
+	} finally {
+		await handle.close();
+	}
+}
+
+/** 원본은 한 번만 읽는다. CSS 와 자산처럼 Vite 가 load 훅 밖에서 여는 파일에도 같은 바이트를 준다. */
+async function captureTree(
+	base: 'hub-src' | 'content',
+	top: 'scenes' | 'themes',
+	source: string,
+	copy: string,
+	sources: Map<string, Buffer>
+): Promise<ThemeOutsideRoot | null> {
+	await mkdir(copy, { recursive: true });
+	const info = await optionalPath(source);
+	if (info === null) return null;
+	if (top === 'themes' && info.isSymbolicLink()) return new ThemeOutsideRoot(ThemeName.of(top));
+	const root = await realpath(source);
+
+	/** 실제 폴더만 내려간다. 링크는 복사본 안의 실제 대상에 다시 연결하므로 원본으로 돌아가지 않는다. */
+	async function copyDir(dir: string): Promise<ThemeOutsideRoot | null> {
+		for (const item of await readdir(dir, { withFileTypes: true })) {
+			const path = join(dir, item.name);
+			const rel = relative(root, path);
+			if (TrackedPath.parse(base, join(top, rel)) === null) continue;
+			// POSIX 에서 백슬래시는 이름의 글자지만, 세대 키와 감시는 경로 구분자로 읽는다. 다른 이름이 같은 키를 갖지 않게 막는다
+			if (sep === '/' && item.name.includes('\\')) {
+				throw new Error(`이름에 백슬래시가 든 항목은 빌드 입력에 넣지 않는다: ${join(top, rel)}. 이름에서 백슬래시를 뺀다`);
+			}
+			const dest = join(copy, rel);
+			if (item.isSymbolicLink()) {
+				const real = await realpath(path).catch(() => null);
+				const target = real === null ? null : relative(root, real);
+				if (
+					target === null ||
+					isAbsolute(target) ||
+					target === '..' ||
+					target.startsWith(`..${sep}`) ||
+					TrackedPath.parse(base, join(top, target)) === null
+				) {
+					if (top === 'themes') return new ThemeOutsideRoot(ThemeName.of(rel.split(sep)[0] ?? top));
+					continue;
+				}
+				if (top === 'themes') {
+					const resolved = await stat(join(root, target)).catch(() => null);
+					if (!resolved || (item.name === 'theme.css' && !resolved.isFile())) {
+						return new ThemeOutsideRoot(ThemeName.of(rel.split(sep)[0] ?? top));
+					}
+				}
+				await symlink(relative(dirname(dest), join(copy, target)) || '.', dest);
+			} else if (item.isDirectory()) {
+				await mkdir(dest);
+				const failure = await copyDir(path);
+				if (failure) return failure;
+			} else if (item.isFile()) {
+				const bytes = await readSource(path);
+				sources.set(dest, bytes);
+				await writeFile(dest, bytes, { flag: 'wx', mode: 0o400 });
+			}
+		}
+		return null;
+	}
+	return copyDir(root);
+}
+
+/** 링크는 순환을 끊기 전에 기록한다. 다른 가지가 같은 대상을 부르면 둘 다 키에 남긴다. */
+async function walk(dir: string, visit: (file: string, real: string, info: Stats) => void, parents = new Set<string>()): Promise<void> {
+	const parent = await realpath(dir);
+	if (parents.has(parent)) return;
+	const ancestors = new Set(parents).add(parent);
+	for (const entry of await readdir(dir, { withFileTypes: true })) {
+		const file = join(dir, entry.name);
+		const real = await realpath(file);
+		const info = await stat(real);
+		if (entry.isSymbolicLink() || info.isFile()) visit(file, real, info);
+		if (info.isDirectory()) await walk(file, visit, ancestors);
+	}
+}
+
+/** 사본을 만드는 곳과 진단에서 경로를 떼는 곳이 같은 두 뿌리를 쓴다. */
+export function snapshotRoots(dir: string) {
+	return { hub: join(dir, 'hub'), content: join(dir, 'content') };
+}
+
+/** 빈 전용 폴더에 검사·컴파일 입력을 고정한다. 패키지 선언은 설치 해시에만, 잠금 파일은 세대 키에도 들어간다. */
+export async function captureSources(dir: string, hubRoot: string, contentRoot: string): Promise<SourceSnapshot | ThemeOutsideRoot> {
+	const { hub, content } = snapshotRoots(dir);
+	const sources = new Map<string, Buffer>();
+	const files: GenerationInput[] = [];
+	for (const [base, source, copy] of [
+		['hub-src', join(hubRoot, 'src'), join(hub, 'src')],
+		['content', contentRoot, content]
+	] as const) {
+		for (const top of ['scenes', 'themes'] as const) {
+			const root = join(copy, top);
+			const failure = await captureTree(base, top, join(source, top), root, sources);
+			if (failure) return failure;
+			await walk(root, (file, real, info) => {
+				const path = TrackedPath.parse(base, relative(copy, file));
+				const bytes = info.isDirectory() ? null : sources.get(real);
+				if (path === null || bytes === undefined) throw new Error('스냅샷에 없는 파일이다.');
+				files.push({ path, target: relative(root, real).split(sep).join('/'), bytes });
+			});
+		}
+	}
+	for (const input of ContentPackageFile.WATCHED) {
+		const path = TrackedPath.parse('content', input.name);
+		const source = join(contentRoot, input.name);
+		if (path === null || !(await optionalPath(source))) continue;
+		const bytes = await readFile(source);
+		await writeFile(join(content, input.name), bytes, { flag: 'wx', mode: 0o400 });
+		if (ContentPackageFile.GENERATION_INPUTS.includes(input)) files.push({ path, bytes });
+	}
+	// CSS 의 패키지 해석도 기존 설치를 보고, 링크를 푼 결과는 resolve-plugin 에서 다시 판정한다.
+	await symlink(join(hubRoot, 'node_modules'), join(hub, 'node_modules'));
+	await symlink(join(contentRoot, 'node_modules'), join(content, 'node_modules'));
+	return { hub, content, sources, files };
+}
+
+// ---------- 금지한 시계·난수 API, 파일을 import 밖에서 읽는 API ----------
+
+// 이름으로 막는 전역 함수. 한 번 부르는 rAF 와 루프를 가를 수 없어 이름을 막는다(scene-kit 의 nextFrame 을 쓴다)
+const FORBIDDEN_GLOBALS = new Set(['setTimeout', 'setInterval', 'requestAnimationFrame']);
+// 객체.이름 으로 막는 것. window.Math 처럼 거쳐 부르는 것도 마지막 이름으로 본다
+const CLOCK_MEMBERS = new Map([
+	['Date', new Set(['now'])],
+	['performance', new Set(['now'])],
+	['Math', new Set(['random'])]
+]);
+const FORBIDDEN_MODULES = new Set(['svelte/motion']);
+// import.meta.url 은 자산을 바로 읽을 수 있고, 워커의 import 는 별도 빌드로 넘어간다.
+const IMPORT_META_URL = 'import.meta.url';
+const WORKER_CLASSES = new Set(['Worker', 'SharedWorker']);
+
+/**
+ * 원문과 glob 확장 뒤의 모듈 id 에서 같은 워커 쿼리를 찾는다. 없으면 null.
+ * Vite 의 workerOrSharedWorkerRE 는 ? 와 & 뒤를 모두 보고, glob 의 객체 쿼리는 worker=true 꼴로도 온다.
+ */
+export const workerQuery = (spec: string): string | null => {
+	const at = spec.search(/[?&]/);
+	if (at === -1) return null;
+	const params = new URLSearchParams(spec.slice(at + 1).replace(/[?#]/g, '&'));
+	if (params.has('sharedworker')) return '?sharedworker';
+	if (params.has('worker')) return params.has('url') ? '?worker&url' : '?worker';
+	return null;
+};
+
+const moduleApis = (name: string): string[] => {
+	const worker = workerQuery(name);
+	return [...(FORBIDDEN_MODULES.has(name) ? [name] : []), ...(worker === null ? [] : [worker])];
+};
+
+/** 검사하는 코드 파일. Vite 가 JS 로 묶는 확장자 모두와 Svelte 다. 묶이는 장면 파일은 모두 이 검사를 거친다 */
+export const CODE_FILE = /\.(?:[cm]?[jt]sx?|svelte)$/;
+
+// 이름 → 그 이름이 가리키는 시계·난수 객체(const M = Math). 이름의 범위는 가리지 않는다: 같은 이름이면 막는 쪽으로 본다
+type Aliases = Map<string, string>;
+
+const objectOf = (aliases: Aliases, name: string | null): string | null =>
+	name === null ? null : (aliases.get(name) ?? name);
+
+const memberApi = (object: string | null, member: string | null): string | null => {
+	if (object === null || member === null) return null;
+	if (CLOCK_MEMBERS.get(object)?.has(member) === true) return `${object}.${member}`;
+	return null;
+};
+
+// 별칭은 별칭의 별칭(const N = M)까지 따라가도록 바뀌지 않을 때까지 다시 모은다. 한 번에 하나는 늘므로 이름 수만큼이면 끝난다
+const learnAliases = (learn: (aliases: Aliases) => boolean): Aliases => {
+	const aliases: Aliases = new Map();
+	for (let round = 0; round <= CLOCK_MEMBERS.size + 8 && learn(aliases); round++);
+	return aliases;
+};
+
+const addAlias = (aliases: Aliases, alias: string, object: string | null): boolean => {
+	if (object === null || !CLOCK_MEMBERS.has(object) || aliases.get(alias) === object) return false;
+	aliases.set(alias, object);
+	return true;
+};
+
+const scriptKind = (ts: typeof Ts, file: string): Ts.ScriptKind => {
+	if (file.endsWith('.tsx')) return ts.ScriptKind.TSX;
+	if (file.endsWith('.jsx')) return ts.ScriptKind.JSX;
+	if (/\.[cm]?ts$/.test(file)) return ts.ScriptKind.TS;
+	return ts.ScriptKind.JS;
+};
+
+// TypeScript·JavaScript 파일. 별칭(const raf = window.requestAnimationFrame)도 이름이 나타나는 자리에서 잡힌다.
+const scanTs = (ts: typeof Ts, text: string, file: string): string[] => {
+	const sf = ts.createSourceFile(file, text, ts.ScriptTarget.Latest, true, scriptKind(ts, file));
+	const found: string[] = [];
+	const unwrap = (node: Ts.Node): Ts.Node =>
+		ts.isParenthesizedExpression(node) ||
+		ts.isAsExpression(node) ||
+		ts.isNonNullExpression(node) ||
+		ts.isSatisfiesExpression(node) ||
+		ts.isTypeAssertionExpression(node)
+			? unwrap(node.expression)
+			: node;
+	const lastName = (raw: Ts.Node): string | null => {
+		const node = unwrap(raw);
+		if (ts.isIdentifier(node)) return node.text;
+		if (ts.isPropertyAccessExpression(node)) return node.name.text;
+		if (ts.isElementAccessExpression(node) && ts.isStringLiteralLike(node.argumentExpression)) {
+			return node.argumentExpression.text;
+		}
+		return null;
+	};
+	// const M = Math, M = Math, const { Math: M } = window
+	const aliases = learnAliases((known) => {
+		let changed = false;
+		const visit = (node: Ts.Node): void => {
+			if (ts.isVariableDeclaration(node) && node.initializer !== undefined) {
+				if (ts.isIdentifier(node.name)) {
+					changed = addAlias(known, node.name.text, objectOf(known, lastName(node.initializer))) || changed;
+				} else if (ts.isObjectBindingPattern(node.name)) {
+					for (const element of node.name.elements) {
+						const key = element.propertyName ?? element.name;
+						if (ts.isIdentifier(key) && ts.isIdentifier(element.name)) {
+							changed = addAlias(known, element.name.text, key.text) || changed;
+						}
+					}
+				}
+			}
+			if (
+				ts.isBinaryExpression(node) &&
+				node.operatorToken.kind === ts.SyntaxKind.EqualsToken &&
+				ts.isIdentifier(node.left)
+			) {
+				changed = addAlias(known, node.left.text, objectOf(known, lastName(node.right))) || changed;
+			}
+			ts.forEachChild(node, visit);
+		};
+		visit(sf);
+		return changed;
+	});
+	const objectName = (node: Ts.Node): string | null => objectOf(aliases, lastName(node));
+	const isImportMeta = (raw: Ts.Node): boolean => {
+		const node = unwrap(raw);
+		return ts.isMetaProperty(node) && node.keywordToken === ts.SyntaxKind.ImportKeyword && node.name.text === 'meta';
+	};
+	// 객체 리터럴의 열쇠와 클래스·타입의 멤버 이름은 부르는 것이 아니다
+	const isDeclaredName = (node: Ts.Identifier): boolean => {
+		const parent = node.parent;
+		return (
+			(ts.isPropertyAssignment(parent) ||
+				ts.isMethodDeclaration(parent) ||
+				ts.isPropertyDeclaration(parent) ||
+				ts.isPropertySignature(parent) ||
+				ts.isMethodSignature(parent) ||
+				ts.isGetAccessorDeclaration(parent) ||
+				ts.isSetAccessorDeclaration(parent)) &&
+			parent.name === node
+		);
+	};
+	const visit = (node: Ts.Node): void => {
+		if (ts.isIdentifier(node) && FORBIDDEN_GLOBALS.has(node.text) && !isDeclaredName(node)) found.push(node.text);
+		if (ts.isPropertyAccessExpression(node)) {
+			const api = memberApi(objectName(node.expression), node.name.text);
+			if (api !== null) found.push(api);
+			if (node.name.text === 'url' && isImportMeta(node.expression)) found.push(IMPORT_META_URL);
+		}
+		if (ts.isElementAccessExpression(node) && ts.isStringLiteralLike(node.argumentExpression)) {
+			const member = node.argumentExpression.text;
+			if (FORBIDDEN_GLOBALS.has(member)) found.push(member);
+			const api = memberApi(objectName(node.expression), member);
+			if (api !== null) found.push(api);
+			if (member === 'url' && isImportMeta(node.expression)) found.push(IMPORT_META_URL);
+		}
+		// const { now } = Date, const { random: r } = window.Math, const { random } = M, const { url } = import.meta
+		if (ts.isVariableDeclaration(node) && ts.isObjectBindingPattern(node.name) && node.initializer !== undefined) {
+			const object = objectName(node.initializer);
+			const meta = isImportMeta(node.initializer);
+			for (const element of node.name.elements) {
+				const key = element.propertyName ?? element.name;
+				const api = ts.isIdentifier(key) ? memberApi(object, key.text) : null;
+				if (api !== null) found.push(api);
+				if (meta && ts.isIdentifier(key) && key.text === 'url') found.push(IMPORT_META_URL);
+			}
+		}
+		if (ts.isNewExpression(node)) {
+			const name = lastName(node.expression);
+			if (name !== null && WORKER_CLASSES.has(name)) found.push(`new ${name}`);
+		}
+		const moduleName =
+			(ts.isImportDeclaration(node) || ts.isExportDeclaration(node)) &&
+			node.moduleSpecifier !== undefined &&
+			ts.isStringLiteral(node.moduleSpecifier)
+				? node.moduleSpecifier.text
+				: ts.isCallExpression(node) &&
+					  node.expression.kind === ts.SyntaxKind.ImportKeyword &&
+					  node.arguments[0] !== undefined &&
+					  ts.isStringLiteralLike(node.arguments[0])
+					? node.arguments[0].text
+					: null;
+		if (moduleName !== null) found.push(...moduleApis(moduleName));
+		ts.forEachChild(node, visit);
+	};
+	visit(sf);
+	return found;
+};
+
+// Svelte 파일. 두 스크립트와 템플릿의 식을 모두 본다. svelte/compiler 의 AST 는 ESTree 꼴이다.
+type EsNode = { type: string; [key: string]: unknown };
+
+const isEsNode = (value: unknown): value is EsNode =>
+	typeof value === 'object' && value !== null && 'type' in value && typeof value.type === 'string';
+
+const ES_WRAPPERS = new Set(['TSAsExpression', 'TSNonNullExpression', 'TSSatisfiesExpression', 'TSTypeAssertion', 'ChainExpression']);
+
+const esUnwrap = (node: unknown): unknown =>
+	isEsNode(node) && ES_WRAPPERS.has(node.type) ? esUnwrap(node.expression) : node;
+
+const esString = (node: unknown): string | null =>
+	isEsNode(node) && node.type === 'Literal' && typeof node.value === 'string' ? node.value : null;
+
+const isEsImportMeta = (raw: unknown): boolean => {
+	const node = esUnwrap(raw);
+	return (
+		isEsNode(node) &&
+		node.type === 'MetaProperty' &&
+		isEsNode(node.meta) &&
+		node.meta.name === 'import' &&
+		isEsNode(node.property) &&
+		node.property.name === 'meta'
+	);
+};
+
+const esName = (raw: unknown): string | null => {
+	const node = esUnwrap(raw);
+	if (!isEsNode(node)) return null;
+	if (node.type === 'Identifier' && typeof node.name === 'string') return node.name;
+	if (node.type === 'MemberExpression') return node.computed === true ? esString(node.property) : esName(node.property);
+	return null;
+};
+
+// AST 의 모든 마디를 한 번씩
+const eachEsNode = (root: unknown, visit: (node: EsNode) => void): void => {
+	const seen = new Set<unknown>();
+	const go = (value: unknown): void => {
+		if (typeof value !== 'object' || value === null || seen.has(value)) return;
+		seen.add(value);
+		if (Array.isArray(value)) {
+			for (const item of value) go(item);
+			return;
+		}
+		if (isEsNode(value)) visit(value);
+		for (const child of Object.values(value)) go(child);
+	};
+	go(root);
+};
+
+const scanSvelteAst = (root: unknown): string[] => {
+	const found: string[] = [];
+	const aliases = learnAliases((known) => {
+		let changed = false;
+		eachEsNode(root, (node) => {
+			if (node.type === 'VariableDeclarator' && isEsNode(node.id) && node.init !== undefined && node.init !== null) {
+				if (node.id.type === 'Identifier' && typeof node.id.name === 'string') {
+					changed = addAlias(known, node.id.name, objectOf(known, esName(node.init))) || changed;
+				} else if (node.id.type === 'ObjectPattern' && Array.isArray(node.id.properties)) {
+					for (const property of node.id.properties) {
+						if (!isEsNode(property) || property.type !== 'Property') continue;
+						const key = esName(property.key);
+						const name = esName(property.value);
+						if (key !== null && name !== null) changed = addAlias(known, name, key) || changed;
+					}
+				}
+			}
+			if (node.type === 'AssignmentExpression' && node.operator === '=' && isEsNode(node.left)) {
+				const name = node.left.type === 'Identifier' ? esName(node.left) : null;
+				if (name !== null) changed = addAlias(known, name, objectOf(known, esName(node.right))) || changed;
+			}
+		});
+		return changed;
+	});
+	const objectName = (node: unknown): string | null => objectOf(aliases, esName(node));
+
+	const seen = new Set<unknown>();
+	const visit = (value: unknown, parent: EsNode | null, grand: EsNode | null, key: string): void => {
+		if (typeof value !== 'object' || value === null || seen.has(value)) return;
+		seen.add(value);
+		if (Array.isArray(value)) {
+			for (const item of value) visit(item, parent, grand, key);
+			return;
+		}
+		if (!isEsNode(value)) {
+			for (const [k, v] of Object.entries(value)) visit(v, parent, grand, k);
+			return;
+		}
+		const node = value;
+		if (node.type === 'Identifier' && typeof node.name === 'string' && FORBIDDEN_GLOBALS.has(node.name)) {
+			// 객체 리터럴의 열쇠와 클래스 멤버 이름은 부르는 것이 아니다. 구조 분해({ setTimeout: t } = window)는 읽는 것이다
+			const objectKey =
+				parent?.type === 'Property' && key === 'key' && parent.computed !== true && grand?.type === 'ObjectExpression';
+			const memberName =
+				(parent?.type === 'MethodDefinition' || parent?.type === 'PropertyDefinition') && key === 'key';
+			if (!objectKey && !memberName) found.push(node.name);
+		}
+		if (node.type === 'MemberExpression') {
+			const member = node.computed === true ? esString(node.property) : esName(node.property);
+			if (member !== null && node.computed === true && FORBIDDEN_GLOBALS.has(member)) found.push(member);
+			const api = memberApi(objectName(node.object), member);
+			if (api !== null) found.push(api);
+			if (member === 'url' && isEsImportMeta(node.object)) found.push(IMPORT_META_URL);
+		}
+		if (node.type === 'VariableDeclarator' && isEsNode(node.id) && node.id.type === 'ObjectPattern') {
+			const object = objectName(node.init);
+			const meta = isEsImportMeta(node.init);
+			const properties = Array.isArray(node.id.properties) ? node.id.properties : [];
+			for (const property of properties) {
+				const key = isEsNode(property) && property.type === 'Property' ? esName(property.key) : null;
+				const api = memberApi(object, key);
+				if (api !== null) found.push(api);
+				if (meta && key === 'url') found.push(IMPORT_META_URL);
+			}
+		}
+		if (node.type === 'NewExpression') {
+			const name = esName(node.callee);
+			if (name !== null && WORKER_CLASSES.has(name)) found.push(`new ${name}`);
+		}
+		const moduleName =
+			node.type === 'ImportDeclaration' ||
+			node.type === 'ExportNamedDeclaration' ||
+			node.type === 'ExportAllDeclaration' ||
+			node.type === 'ImportExpression'
+				? esString(node.source)
+				: null;
+		if (moduleName !== null) found.push(...moduleApis(moduleName));
+		for (const [k, v] of Object.entries(node)) visit(v, node, parent, k);
+	};
+	visit(root, null, null, '');
+	return found;
+};
+
+type Compilers = { ts: typeof Ts; parse: (typeof import('svelte/compiler'))['parse'] };
+let compilers: Promise<Compilers> | null = null;
+
+// 쓸 때 한 번 불러온다
+const loadCompilers = (): Promise<Compilers> => {
+	compilers ??= (async () => ({
+		ts: (await import('typescript')).default,
+		parse: (await import('svelte/compiler')).parse
+	}))();
+	return compilers;
+};
+
+/** Vite 가 glob 으로 펼치기 전의 JS 에서 동적 import 의 경로 패턴을 얻는다. */
+export async function dynamicPaths(code: string): Promise<string[]> {
+	const { ts } = await loadCompilers();
+	const paths: string[] = [];
+	const visit = (node: Ts.Node): void => {
+		if (ts.isCallExpression(node)) {
+			const arg = node.arguments[0];
+			if (arg && node.expression.kind === ts.SyntaxKind.ImportKeyword && ts.isTemplateExpression(arg)) {
+				paths.push(arg.head.text + arg.templateSpans.map((part) => '*' + part.literal.text).join(''));
+			}
+			const call = node.expression;
+			if (arg && ts.isPropertyAccessExpression(call) && call.name.text === 'glob' &&
+				ts.isMetaProperty(call.expression) && call.expression.keywordToken === ts.SyntaxKind.ImportKeyword) {
+				for (const expr of ts.isArrayLiteralExpression(arg) ? arg.elements : [arg]) {
+					if (ts.isStringLiteralLike(expr)) paths.push(expr.text);
+				}
+			}
+		}
+		ts.forEachChild(node, visit);
+	};
+	visit(ts.createSourceFile('module.js', code, ts.ScriptTarget.Latest, false, ts.ScriptKind.JS));
+	return paths;
+}
+
+/** 코드 파일 하나에서 찾은 금지 API 의 이름(겹침 없이). Svelte 파일을 읽지 못하면 그 까닭이다. */
+export type FileScan = { apis: string[] } | { unreadable: string };
+
+export async function scanCodeFile(file: string, text: string): Promise<FileScan> {
+	const { ts, parse } = await loadCompilers();
+	let found: string[];
+	if (file.endsWith('.svelte')) {
+		let ast: unknown;
+		try {
+			ast = parse(text, { modern: true, filename: file });
+		} catch (error) {
+			return { unreadable: error instanceof Error ? error.message : String(error) };
+		}
+		found = scanSvelteAst(ast);
+	} else {
+		found = scanTs(ts, text, file);
+	}
+	return { apis: [...new Set(found)] };
+}
+
+/** 목록에 든 장면 폴더만 미리 검사한다. 나머지 파일은 실제 import 때 resolve-plugin 이 검사한다. */
+export async function findForbiddenApis(
+	scenes: readonly { id: string; dir: string }[],
+	sources: ReadonlyMap<string, Buffer>
+): Promise<{ rejections: ForbiddenApi[]; unreadable: string[] }> {
+	const rejections: ForbiddenApi[] = [];
+	const unreadable: string[] = [];
+	for (const scene of scenes) {
+		for (const [file, bytes] of sources) {
+			if (!file.startsWith(scene.dir + sep) || !CODE_FILE.test(file)) continue;
+			const scanned = await scanCodeFile(file, bytes.toString('utf8'));
+			if ('unreadable' in scanned) {
+				unreadable.push(`${file}: ${scanned.unreadable}`);
+				continue;
+			}
+			for (const api of scanned.apis) {
+				rejections.push(new ForbiddenApi(SceneName.of(scene.id), SourcePath.of(file), ApiName.of(api)));
+			}
+		}
+	}
+	return { rejections, unreadable };
+}
+
+// ---------- scene.ts 의 id ----------
+
+/** 기본 내보내기를 같은 파일의 상수까지 따라간다. 재수출, 변하는 값, 순환 참조는 확정할 수 없다. */
+function exportedScene(ts: typeof Ts, sf: Ts.SourceFile): Ts.ObjectLiteralExpression | null {
+	const declarations = new Map<string, Ts.Expression>();
+	const factories = new Set<string>();
+	const exports: Ts.Expression[] = [];
+	for (const statement of sf.statements) {
+		if (ts.isImportDeclaration(statement) && ts.isStringLiteral(statement.moduleSpecifier) &&
+			statement.moduleSpecifier.text === '@presentation-hub/scene-kit' && !statement.importClause?.isTypeOnly) {
+			const bindings = statement.importClause?.namedBindings;
+			if (bindings && ts.isNamedImports(bindings)) {
+				for (const item of bindings.elements) {
+					if (!item.isTypeOnly && (item.propertyName ?? item.name).text === 'defineScene') factories.add(item.name.text);
+				}
+			}
+		}
+		if (ts.isVariableStatement(statement) && (statement.declarationList.flags & ts.NodeFlags.Const) !== 0) {
+			for (const item of statement.declarationList.declarations) {
+				if (ts.isIdentifier(item.name) && item.initializer) declarations.set(item.name.text, item.initializer);
+			}
+		}
+		if (ts.isExportAssignment(statement) && !statement.isExportEquals) exports.push(statement.expression);
+		if (ts.isExportDeclaration(statement) && !statement.moduleSpecifier && !statement.isTypeOnly &&
+			statement.exportClause && ts.isNamedExports(statement.exportClause)) {
+			for (const item of statement.exportClause.elements) {
+				const local = item.propertyName ?? item.name;
+				if (!item.isTypeOnly && item.name.text === 'default' && ts.isIdentifier(local)) exports.push(local);
+			}
+		}
+	}
+
+	let expression = exports.length === 1 ? exports[0] : undefined;
+	while (expression) {
+		if (ts.isIdentifier(expression)) {
+			const name = expression.text;
+			expression = declarations.get(name);
+			declarations.delete(name);
+		} else if (ts.isParenthesizedExpression(expression) || ts.isAsExpression(expression) ||
+			ts.isSatisfiesExpression(expression) || ts.isNonNullExpression(expression)) {
+			expression = expression.expression;
+		} else if (ts.isCallExpression(expression) && ts.isIdentifier(expression.expression) &&
+			factories.has(expression.expression.text) && expression.arguments.length === 1) {
+			const arg = expression.arguments[0];
+			return arg && ts.isObjectLiteralExpression(arg) ? arg : null;
+		} else return null;
+	}
+	return null;
+}
+
+/** 마지막으로 id 를 정하는 속성만 유효하다. 그 뒤의 펼침이나 계산한 이름이 값을 덮을 수 있으면 거절한다. */
+const declaredId = (ts: typeof Ts, text: string): string | null => {
+	const sf = ts.createSourceFile('scene.ts', text, ts.ScriptTarget.Latest, true, ts.ScriptKind.TS);
+	const arg = exportedScene(ts, sf);
+	if (arg === null) return null;
+	for (const prop of arg.properties.toReversed()) {
+		if (ts.isSpreadAssignment(prop)) return null;
+		if (ts.isComputedPropertyName(prop.name)) {
+			const key = prop.name.expression;
+			if (ts.isStringLiteralLike(key) && key.text !== 'id') continue;
+			return null;
+		}
+		if (prop.name.text !== 'id') continue;
+		return ts.isPropertyAssignment(prop) && ts.isStringLiteralLike(prop.initializer) ? prop.initializer.text : null;
+	}
+	return null;
+};
+
+/** 폴더 이름이 장면 id 다. scene.ts 가 선언한 id 가 다르거나 읽을 수 없으면 거절한다(코드를 돌리지 않고 AST 로 본다). */
+export async function checkSceneIds(scenes: { id: string; dir: string }[]): Promise<SceneIdMismatch[]> {
+	const ts = (await import('typescript')).default;
+	const out: SceneIdMismatch[] = [];
+	for (const scene of scenes) {
+		const text = await readFile(join(scene.dir, 'scene.ts'), 'utf8');
+		if (declaredId(ts, text) !== scene.id) out.push(new SceneIdMismatch(SceneName.of(scene.id)));
+	}
+	return out;
+}

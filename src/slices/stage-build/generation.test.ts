@@ -1,0 +1,431 @@
+import { describe, expect, it } from 'vitest';
+import { ForbiddenApi, HubInternalImport, ImportOutsideSceneRoot } from './build.model.ts';
+import {
+	ApiName,
+	ContentPackage,
+	ContentPackageFile,
+	ContentScenes,
+	ContentThemes,
+	HubScenes,
+	HubThemes,
+	ImportSpec,
+	SceneName,
+	SourcePath,
+	TrackedPath,
+	type ManifestJson
+} from './generation.values.ts';
+import { buildMessage, readBuildJson, readManifestJson, rejectionsJson, stageScreen } from './generation.wire.ts';
+import { generationId } from './scene-source.server.ts';
+
+const tracked = (base: 'hub-src' | 'content', relative: string): TrackedPath => {
+	const parsed = TrackedPath.parse(base, relative);
+	if (parsed === null) throw new Error(`세대에 드는 경로가 아니다: ${relative}`);
+	return parsed;
+};
+
+const bytes = (text: string): Uint8Array => new TextEncoder().encode(text);
+
+describe('TrackedPath.parse', () => {
+	it('TrackedPath.parse 는 scenes/a/Scene.svelte 와 themes 를 받고 scenes/.tmp/x, scenes/a/node_modules/y, decks/demo/deck.json 에는 null 을 준다', () => {
+		const scene = TrackedPath.parse('content', 'scenes/a/Scene.svelte');
+		expect(scene?.root).toBeInstanceOf(ContentScenes);
+		expect(scene?.path).toBe('a/Scene.svelte');
+
+		const themes = TrackedPath.parse('content', 'themes');
+		expect(themes?.root).toBeInstanceOf(ContentThemes);
+		expect(themes?.path).toBe('');
+
+		expect(TrackedPath.parse('content', 'scenes/.tmp/x')).toBeNull();
+		expect(TrackedPath.parse('content', 'scenes/a/node_modules/y')).toBeNull();
+		expect(TrackedPath.parse('content', 'decks/demo/deck.json')).toBeNull();
+	});
+
+	it('허브 src 의 두 뿌리와 내용의 package.json·잠금 파일을 가른다', () => {
+		expect(TrackedPath.parse('hub-src', 'scenes/title/scene.ts')?.root).toBeInstanceOf(HubScenes);
+		expect(TrackedPath.parse('hub-src', 'themes/plain/theme.css')?.root).toBeInstanceOf(HubThemes);
+		expect(TrackedPath.parse('content', 'package.json')?.root).toBeInstanceOf(ContentPackage);
+		expect(TrackedPath.parse('content', 'pnpm-lock.yaml')?.root).toBeInstanceOf(ContentPackage);
+		// 허브에서는 package.json 이 세대에 드는 경로가 아니다(허브의 판으로 본다)
+		expect(TrackedPath.parse('hub-src', 'package.json')).toBeNull();
+		expect(TrackedPath.parse('hub-src', 'slices/stage/index.ts')).toBeNull();
+		expect(TrackedPath.parse('content', 'node_modules/.hub-install-hash')).toBeNull();
+		expect(TrackedPath.parse('content', '.DS_Store')).toBeNull();
+		expect(TrackedPath.parse('content', '../scenes/a.ts')).toBeNull();
+		expect(TrackedPath.parse('content', '/abs/scenes/a.ts')).toBeNull();
+		// 윈도의 구분자도 같은 경로로 읽는다
+		expect(TrackedPath.parse('content', 'scenes\\a\\Scene.svelte')?.path).toBe('a/Scene.svelte');
+	});
+
+	it('내용 패키지 파일의 목록은 한 곳에 있다. 세대 id 에는 잠금 파일만, 설치 해시에는 둘 다 들고, 감시는 둘을 합쳐 본다', () => {
+		const names = (files: readonly ContentPackageFile[]): string[] => files.map((file) => file.name);
+		expect(names(ContentPackageFile.GENERATION_INPUTS)).toEqual(['pnpm-lock.yaml']);
+		expect(names(ContentPackageFile.INSTALL_INPUTS)).toEqual(['package.json', 'pnpm-lock.yaml']);
+		for (const file of [...ContentPackageFile.GENERATION_INPUTS, ...ContentPackageFile.INSTALL_INPUTS]) {
+			expect(TrackedPath.parse('content', file.name)?.root).toBeInstanceOf(ContentPackage);
+		}
+		expect(TrackedPath.parse('content', 'package-lock.json')).toBeNull();
+	});
+});
+
+describe('generationId', () => {
+	const list = (folder: string) => [
+		{ path: tracked('content', `scenes/${folder}/scene.ts`), bytes: bytes('export default 1;\n') },
+		{ path: tracked('content', `scenes/${folder}/Scene.svelte`), bytes: bytes('<p>a</p>\n') }
+	];
+
+	it('같은 목록은 같은 id 이고, 순서가 달라도 같다', () => {
+		const a = generationId('v1', list('card'));
+		expect(a).toMatch(/^[0-9a-f]{16}$/);
+		expect(generationId('v1', list('card').toReversed())).toBe(a);
+	});
+
+	it('폴더 이름만 다른 두 목록의 세대 id 가 다르다', () => {
+		expect(generationId('v1', list('card'))).not.toBe(generationId('v1', list('card-2')));
+	});
+
+	it('허브 판, 뿌리의 역할, 바이트가 달라지면 id 가 다르다', () => {
+		const base = generationId('v1', list('card'));
+		expect(generationId('v2', list('card'))).not.toBe(base);
+		const asHub = [
+			{ path: tracked('hub-src', 'scenes/card/scene.ts'), bytes: bytes('export default 1;\n') },
+			{ path: tracked('hub-src', 'scenes/card/Scene.svelte'), bytes: bytes('<p>a</p>\n') }
+		];
+		expect(generationId('v1', asHub)).not.toBe(base);
+		const edited = list('card').map((f, i) => (i === 1 ? { ...f, bytes: bytes('<p>b</p>\n') } : f));
+		expect(generationId('v1', edited)).not.toBe(base);
+	});
+
+	it('파일의 경계가 옮겨 가도 id 가 다르다', () => {
+		// 길이를 함께 넣으므로 앞 파일의 끝을 뒤 파일로 옮긴 두 목록이 섞이지 않는다
+		const a = [
+			{ path: tracked('content', 'scenes/c/a.ts'), bytes: bytes('ab') },
+			{ path: tracked('content', 'scenes/c/b.ts'), bytes: bytes('c') }
+		];
+		const b = [
+			{ path: tracked('content', 'scenes/c/a.ts'), bytes: bytes('a') },
+			{ path: tracked('content', 'scenes/c/b.ts'), bytes: bytes('bc') }
+		];
+		expect(generationId('v1', a)).not.toBe(generationId('v1', b));
+	});
+});
+
+// 경로는 지어낸 것이다. 홈과 임시 폴더는 주어진 꼴과 실제 경로 두 꼴로 둔다(macOS 의 /var 는 /private/var 로 풀린다)
+const HOME = '/Users/someone';
+const TMP = '/var/folders/xy/T';
+const REAL_TMP = '/private/var/folders/xy/T';
+const HUB_ROOT = `${HOME}/work/presentation-hub`;
+const CONTENT_ROOT = `${REAL_TMP}/ph-content-abc`;
+const CACHE_DIR = `${HOME}/.cache/presentation-hub`;
+const SCOPE = { roots: [HUB_ROOT, CONTENT_ROOT, CACHE_DIR], outside: [HOME, TMP, REAL_TMP, '/tmp', '/private/tmp'] };
+
+describe('buildMessage', () => {
+	const hub = HUB_ROOT;
+	const content = CONTENT_ROOT;
+	const roots = SCOPE;
+
+	it('Svelte 의 "attempted to close an element" 오류는 꼬리표와 주소를 그대로 두고 경로만 내용 뿌리 기준으로 바꾼다', () => {
+		const text = [
+			`[plugin vite-plugin-svelte:compile] ${content}/scenes/broken/Scene.svelte:3:0 \`</div>\` attempted to close an element that was not open`,
+			'https://svelte.dev/e/element_invalid_closing_tag',
+			'1: <p>안녕</p>',
+			'3: </div>',
+			'   ^'
+		].join('\n');
+		expect(buildMessage(text, roots)).toBe(
+			[
+				'[plugin vite-plugin-svelte:compile] scenes/broken/Scene.svelte:3:0 `</div>` attempted to close an element that was not open',
+				'https://svelte.dev/e/element_invalid_closing_tag',
+				'1: <p>안녕</p>',
+				'3: </div>',
+				'   ^'
+			].join('\n')
+		);
+	});
+
+	it('코드 조각의 줄은 바이트 그대로 둔다. 소스에 적힌 주소 경로, 상대 경로, 정규식도 건드리지 않는다', () => {
+		const line = " 3 │ const api = '/api/v1/items'; const re = /a\\/b/g; import '../x.css'; const p = '/a/b';";
+		const frame = [
+			'[PARSE_ERROR] Expected `;` but found `Identifier`',
+			`   ╭─[ ${content}/scenes/a/scene.ts:3:9 ]`,
+			line,
+			'   │           ┬'
+		].join('\n');
+		const out = buildMessage(frame, roots);
+		expect(out).toBe(
+			['[PARSE_ERROR] Expected `;` but found `Identifier`', '   ╭─[ scenes/a/scene.ts:3:9 ]', line, '   │           ┬'].join(
+				'\n'
+			)
+		);
+	});
+
+	it('주소와 그 쿼리, 닫는 태그, 홈과 임시 폴더 밖의 절대 경로는 바이트 그대로 둔다', () => {
+		const text = [
+			'https://example.org/?next=/docs/reference/scene',
+			'https://svelte.dev/e/element_invalid_closing_tag',
+			'`</div>` attempted to close an element that was not open',
+			"const api = '/api/v1/items'",
+			'/opt/elsewhere/lib/x.js:4:2',
+			`${HOME}-other/x.js`
+		].join('\n');
+		expect(buildMessage(text, roots)).toBe(text);
+	});
+
+	it('홈이나 임시 폴더로 시작하는 경로 조각은 짧아도 통째로 자리표로 바꾼다. 주어진 꼴과 실제 경로 둘 다다', () => {
+		const text = [
+			`${HOME}/x`,
+			`at ${HOME}`,
+			`'${HOME}/Library/pnpm/store/v10/files/ab/cd' 를 읽지 못했다`,
+			`(${TMP}/ph-other/a.js:4:2)`,
+			`${REAL_TMP}/ph-other/b.js:7`,
+			`file://${HOME}/y.js`,
+			`\`${TMP}\``
+		].join('\n');
+		const out = buildMessage(text, roots);
+		expect(out.split('\n')).toEqual([
+			'(바깥 경로)',
+			'at (바깥 경로)',
+			"'(바깥 경로)' 를 읽지 못했다",
+			'((바깥 경로):4:2)',
+			'(바깥 경로):7',
+			'(바깥 경로)',
+			'`(바깥 경로)`'
+		]);
+		expect(buildMessage(out, roots)).toBe(out);
+	});
+
+	it('뿌리 아래의 경로는 뿌리 기준 상대 경로로 바꾸고, 겹친 뿌리는 긴 쪽부터 뗀다', () => {
+		const inside = { roots: [hub, `${hub}/examples/content`, CACHE_DIR], outside: [HOME] };
+		const text = [
+			`${hub}/examples/content/scenes/a/Scene.svelte`,
+			`${hub}/src/scenes/title/Scene.svelte`,
+			`file://${hub}/src/scenes/title/scene.ts`,
+			`${hub}/examples/content-other/scenes/b/c.ts`,
+			`${CACHE_DIR}/generations/0123456789abcdef/manifest.json`,
+			`${HOME}/Library/pnpm/store/v10/files/ab/cd:4:2`,
+			`at ${hub}`
+		].join('\n');
+		const out = buildMessage(text, inside);
+		expect(out.split('\n')).toEqual([
+			'scenes/a/Scene.svelte',
+			'src/scenes/title/Scene.svelte',
+			'src/scenes/title/scene.ts',
+			'examples/content-other/scenes/b/c.ts',
+			'generations/0123456789abcdef/manifest.json',
+			'(바깥 경로):4:2',
+			'at .'
+		]);
+		expect(out).not.toContain(HOME);
+		// 이미 바꾼 글을 다시 넣어도 같다. 빌더와 서버가 두 번 거친다
+		expect(buildMessage(out, inside)).toBe(out);
+	});
+
+	it('Vite 의 /@fs 바로 뒤의 경로도 같은 규칙이다. 뿌리 아래는 /@fs 를 떼고 상대 경로로, 홈과 임시 폴더는 자리표로 바꾼다', () => {
+		const text = [
+			`/@fs${HOME}/x.js`,
+			`/@fs${hub}/src/scenes/a.ts:3:1`,
+			`http://localhost:5173/@fs${HOME}/y.js 를 불러오지 못했다`,
+			`(/@fs${REAL_TMP}/ph-other/z.js:4:2)`,
+			`/@fs/opt/elsewhere/w.js`
+		].join('\n');
+		const out = buildMessage(text, roots);
+		expect(out.split('\n')).toEqual([
+			'(바깥 경로)',
+			'src/scenes/a.ts:3:1',
+			'http://localhost:5173(바깥 경로) 를 불러오지 못했다',
+			'((바깥 경로):4:2)',
+			'/@fs/opt/elsewhere/w.js'
+		]);
+		expect(buildMessage(out, roots)).toBe(out);
+		const win = { roots: ['C:\\work\\hub'], outside: ['C:\\Users\\someone'] };
+		expect(buildMessage('/@fs/C:/Users/someone/x.js 와 /@fs/C:/work/hub/src/a.ts', win)).toBe('(바깥 경로) 와 src/a.ts');
+	});
+
+	it('http·https 주소는 그 안의 /@fs 경로만 바꾸고 나머지는 바이트 그대로 둔다. file:// 은 경로로 본다', () => {
+		const kept = [
+			'https://example.org/ko/문서/tmp/path',
+			`https://example.org/ko/문서${HOME}/x`,
+			`https://example.org/search?next=/tmp/x&from=${HOME}/y`,
+			`http://127.0.0.1:5173/문서${REAL_TMP}/ph-other/a.js`
+		];
+		for (const text of kept) expect(buildMessage(text, roots), text).toBe(text);
+
+		const text = [
+			`http://localhost:5173/@fs${HOME}/y.js 를 불러오지 못했다`,
+			`(https://svelte.dev/e/x) ${HOME}/a.js`,
+			`https://example.org/ko/문서/tmp/path '${TMP}/b.js'`,
+			`file://${HOME}/z.js`,
+			`file:///tmp/ph-x/c.js:3:1`
+		].join('\n');
+		const out = buildMessage(text, roots);
+		expect(out.split('\n')).toEqual([
+			'http://localhost:5173(바깥 경로) 를 불러오지 못했다',
+			'(https://svelte.dev/e/x) (바깥 경로)',
+			"https://example.org/ko/문서/tmp/path '(바깥 경로)'",
+			'(바깥 경로)',
+			'(바깥 경로):3:1'
+		]);
+		expect(buildMessage(out, roots)).toBe(out);
+	});
+
+	it('시스템 임시 폴더 /tmp 와 그 실제 경로 아래도 자리표로 바꾸고, 이름 앞부분만 같은 폴더와 주소의 /tmp 는 둔다', () => {
+		const text = [
+			'/tmp/ph-x/a.js:3:1',
+			"'/private/tmp/ph-x/b.js'",
+			'/tmpfiles/c.js',
+			'https://example.org/tmp/d.js'
+		].join('\n');
+		expect(buildMessage(text, roots).split('\n')).toEqual([
+			'(바깥 경로):3:1',
+			"'(바깥 경로)'",
+			'/tmpfiles/c.js',
+			'https://example.org/tmp/d.js'
+		]);
+	});
+
+	it('뿌리와 이름 앞부분만 같은 이웃 폴더는 뿌리로 보지 않는다', () => {
+		const out = buildMessage(`${content}-other/scenes/b/c.ts 와 ${content}/scenes/b/c.ts`, roots);
+		expect(out).toBe('(바깥 경로) 와 scenes/b/c.ts');
+	});
+
+	it('윈도의 경로도 같은 규칙이다', () => {
+		const win = { roots: ['C:\\work\\hub'], outside: ['C:\\Users\\someone'] };
+		const out = buildMessage('C:\\work\\hub\\src\\scenes\\a.ts 와 C:\\Users\\someone\\AppData\\Local\\x.js:3:1', win);
+		expect(out).toBe('src\\scenes\\a.ts 와 (바깥 경로):3:1');
+	});
+});
+
+describe('rejectionsJson', () => {
+	it('거절의 파일과 import 경로는 늘 뿌리 기준 상대 경로이거나 (바깥 경로)이고, 적힌 그대로의 지정자는 둔다', () => {
+		const scene = SceneName.of('a');
+		const errors = rejectionsJson(
+			[
+				new ForbiddenApi(scene, SourcePath.of(`${CONTENT_ROOT}/scenes/a/x.ts`), ApiName.of('Date.now')),
+				new ForbiddenApi(scene, SourcePath.of('/opt/elsewhere/x.ts'), ApiName.of('Date.now')),
+				new ForbiddenApi(scene, SourcePath.of('lib/y.ts'), ApiName.of('import.meta.url')),
+				new ImportOutsideSceneRoot(scene, ImportSpec.of('/opt/elsewhere/secret.ts')),
+				new ImportOutsideSceneRoot(scene, ImportSpec.of('../../decks/demo/deck.json')),
+				new ImportOutsideSceneRoot(scene, ImportSpec.of('https://example.com/x.js')),
+				new HubInternalImport(scene, ImportSpec.of(`${HUB_ROOT}/src/slices/stage/index.ts`)),
+				new HubInternalImport(scene, ImportSpec.of(`/@fs${HUB_ROOT}/src/slices/stage/model.ts`))
+			],
+			SCOPE
+		);
+		const messages = errors.map((e) => e.message);
+		expect(messages[0]).toContain('(scenes/a/x.ts)');
+		expect(messages[1]).toContain('((바깥 경로))');
+		expect(messages[2]).toContain('lib/y.ts에서 import.meta.url');
+		expect(messages[3]).toMatch(/: \(바깥 경로\)$/);
+		expect(messages[4]).toMatch(/: \.\.\/\.\.\/decks\/demo\/deck\.json$/);
+		expect(messages[5]).toMatch(/: https:\/\/example\.com\/x\.js$/);
+		expect(messages[6]).toMatch(/: src\/slices\/stage\/index\.ts$/);
+		expect(messages[7]).toMatch(/: src\/slices\/stage\/model\.ts$/);
+		expect(messages.join('\n')).not.toMatch(/\/opt\/|\/Users\/|\/var\/|\/@fs/);
+		expect(errors.map((e) => [e.rule, e.scene])).toEqual([
+			['forbidden-api', 'a'],
+			['forbidden-api', 'a'],
+			['forbidden-api', 'a'],
+			['import-outside-scene-root', 'a'],
+			['import-outside-scene-root', 'a'],
+			['import-outside-scene-root', 'a'],
+			['hub-internal-import', 'a'],
+			['hub-internal-import', 'a']
+		]);
+	});
+});
+
+describe('id 를 열쇠로 둔 표', () => {
+	// id 꼴에 맞는 모든 글자를 열쇠로 받는다. 객체의 이름과 겹치는 열쇠도 그렇다
+	const IDS = ['constructor', 'prototype', '__proto__', 'title'];
+	// JSON 글로 쓴다. 객체 글자로 쓰면 __proto__ 가 열쇠가 아니라 프로토타입이 된다
+	const manifestText = (ids: readonly string[]): string =>
+		[
+			'{"id":"0123456789abcdef","player":{"html":"player.html","js":"assets/player-a.js","css":[]},',
+			`"scenes":{${ids.map((id) => `"${id}":{"js":"scenes/${id}-b.js","css":["scenes/${id}-c.css"],"preview":{"title":"${id}"}}`).join(',')}},`,
+			`"themes":{${ids.map((id) => `"${id}":{"css":"themes/${id}-d.css"}`).join(',')}}}`
+		].join('');
+	const own = (table: object, key: string): unknown => Object.getOwnPropertyDescriptor(table, key)?.value;
+
+	const expectAllIds = (manifest: ManifestJson | null): void => {
+		expect(manifest).not.toBeNull();
+		if (manifest === null) return;
+		expect(Object.keys(manifest.scenes)).toEqual(IDS);
+		expect(Object.keys(manifest.themes)).toEqual(IDS);
+		for (const id of IDS) {
+			expect(Object.hasOwn(manifest.scenes, id), id).toBe(true);
+			expect(own(manifest.scenes, id)).toEqual({
+				js: `scenes/${id}-b.js`,
+				css: [`scenes/${id}-c.css`],
+				preview: { title: id }
+			});
+			expect(own(manifest.themes, id)).toEqual({ css: `themes/${id}-d.css` });
+		}
+		// 다시 만든 표는 프로토타입이 없어, 없는 id 를 찾아도 객체의 이름이 나오지 않는다
+		expect(Object.getPrototypeOf(manifest.scenes)).toBeNull();
+		expect(Object.getPrototypeOf(manifest.themes)).toBeNull();
+	};
+
+	it('캐시의 manifest.json 을 읽을 때 constructor·prototype·__proto__ 장면과 테마가 남는다', () => {
+		expectAllIds(readManifestJson(JSON.parse(manifestText(IDS))));
+	});
+
+	it('빌더 프로세스의 답을 읽을 때도 남는다', () => {
+		const reply = readBuildJson(JSON.parse(`{"ok":true,"dir":"/somewhere/generations/0123456789abcdef","manifest":${manifestText(IDS)}}`));
+		expect(reply?.ok).toBe(true);
+		expectAllIds(reply !== null && reply.ok ? reply.manifest : null);
+	});
+
+	it('장면 화면이 받는 세대에도 남는다', () => {
+		const manifest = readManifestJson(JSON.parse(manifestText(IDS)));
+		if (manifest === null) throw new Error('manifest 를 읽지 못했다');
+		const screen = stageScreen({ generation: { dir: '/somewhere/generations/0123456789abcdef', manifest }, lastBuild: null });
+		expect(screen.generation?.scenes.map((s) => s.id)).toEqual(['__proto__', 'constructor', 'prototype', 'title']);
+		expect(screen.generation?.scenes[0]).toEqual({
+			id: '__proto__',
+			js: '/g/0123456789abcdef/scenes/__proto__-b.js',
+			css: ['/g/0123456789abcdef/scenes/__proto__-c.css'],
+			preview: { title: '__proto__' }
+		});
+	});
+
+	it('항목 하나라도 꼴이 틀리면 표 전체를 읽지 않는다', () => {
+		const good = JSON.parse(manifestText(['title']));
+		expect(readManifestJson(good)).not.toBeNull();
+		expect(readManifestJson({ ...good, scenes: { title: { js: 1, css: [], preview: null } } })).toBeNull();
+		expect(readManifestJson({ ...good, themes: { plain: { css: null } } })).toBeNull();
+		expect(readManifestJson({ ...good, scenes: [] })).toBeNull();
+		expect(readManifestJson({ ...good, themes: null })).toBeNull();
+	});
+});
+
+describe('stageScreen', () => {
+	const manifest: ManifestJson = {
+		id: '0123456789abcdef',
+		player: { html: 'player.html', js: 'assets/player-a.js', css: [] },
+		scenes: {
+			title: { js: 'scenes/title-b.js', css: ['scenes/title-c.css'], preview: { title: '제목' } },
+			'sample-card': { js: 'scenes/sample-card-d.js', css: [], preview: null }
+		},
+		themes: {}
+	};
+
+	it('장면을 id 순으로 싣고, 세대 폴더의 경로 없이 /g/<세대 id>/ 아래 주소만 준다', () => {
+		const screen = stageScreen({ generation: { dir: '/somewhere/generations/0123456789abcdef', manifest }, lastBuild: null });
+		expect(screen.generation?.scenes.map((s) => s.id)).toEqual(['sample-card', 'title']);
+		expect(screen.generation?.player).toBe('/g/0123456789abcdef/player.html');
+		expect(screen.generation?.scenes[1]).toEqual({
+			id: 'title',
+			js: '/g/0123456789abcdef/scenes/title-b.js',
+			css: ['/g/0123456789abcdef/scenes/title-c.css'],
+			preview: { title: '제목' }
+		});
+		expect(JSON.stringify(screen)).not.toContain('/somewhere');
+	});
+
+	it('성공한 세대가 없으면 generation 이 null 이고 마지막 시도의 거절을 그대로 싣는다', () => {
+		const lastBuild = {
+			ok: false as const,
+			errors: [{ rule: 'compile-failed', scene: 'a', message: 'scenes/a/Scene.svelte:1:1' }]
+		};
+		expect(stageScreen({ generation: null, lastBuild })).toEqual({ generation: null, lastBuild });
+	});
+});

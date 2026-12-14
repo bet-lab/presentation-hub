@@ -1,0 +1,59 @@
+import type { SceneInput } from '@presentation-hub/scene-kit';
+import { InvalidViewSize, ViewSize, type LogicalCanvas } from './canvas.values.ts';
+import { fitCanvas } from './fit.decide.ts';
+import type { SceneModule } from './message.wire.ts';
+
+// 장면 모듈 하나를 mount 하고, 논리 캔버스 크기의 무대를 창에 맞춘다.
+
+export type MountedSceneModule = {
+	ready?: Promise<void>;
+	update(input: SceneInput): void | Promise<void>;
+	destroy(): void;
+};
+
+/**
+ * 장면 모듈을 root 에 mount 한다. 그 모듈이 묶인 scene-kit 에 매체 해석기를 먼저 건다.
+ * 세대마다 scene-kit 사본이 다를 수 있어 문서에 한 번 거는 것으로는 부족하다. 장면이 돌려준 약속은 그대로 넘긴다.
+ */
+export function mountSceneModule(
+	root: HTMLElement,
+	module: SceneModule,
+	input: SceneInput,
+	resolver: (ref: string) => string
+): MountedSceneModule {
+	module.configureMedia(resolver);
+	return module.mount(root, input);
+}
+
+/** 무대를 놓는 창의 크기 */
+export type ViewSource = { readonly innerWidth: number; readonly innerHeight: number };
+
+export type StageFrame = {
+	/** 장면을 mount 하는 자리. 논리 캔버스 px 크기다 */
+	target: HTMLElement;
+	/** 창 크기가 바뀌면 다시 맞춘다 */
+	fit(): void;
+	remove(): void;
+};
+
+/** 논리 캔버스 크기의 무대를 root 에 붙이고, 잘리지 않게 줄이거나 늘려 창 가운데에 놓는다. */
+export function createStageFrame(root: HTMLElement, view: ViewSource, canvas: LogicalCanvas): StageFrame {
+	const target = root.ownerDocument.createElement('div');
+	target.className = 'ph-stage';
+	target.style.position = 'absolute';
+	target.style.left = '0';
+	target.style.top = '0';
+	target.style.width = `${canvas.width}px`;
+	target.style.height = `${canvas.height}px`;
+	target.style.overflow = 'hidden';
+	target.style.transformOrigin = '0 0';
+	const fit = (): void => {
+		const size = ViewSize.parse(view.innerWidth, view.innerHeight);
+		if (size instanceof InvalidViewSize) return;
+		const placed = fitCanvas(canvas, size);
+		target.style.transform = `translate(${placed.offset.x}px, ${placed.offset.y}px) scale(${placed.scale.value})`;
+	};
+	fit();
+	root.append(target);
+	return { target, fit, remove: () => target.remove() };
+}

@@ -27,3 +27,5 @@ vite.config.ts.timestamp-*
 .superpowers/
 /test-results
 /playwright-report
+# 시험이 남기는 잰 값과 화면 캡처
+/reports

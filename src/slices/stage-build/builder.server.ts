@@ -1,0 +1,649 @@
+import { execFile } from 'node:child_process';
+import { createHash } from 'node:crypto';
+import { mkdir, mkdtemp, readdir, readFile, realpath, rename, rm, writeFile } from 'node:fs/promises';
+import { dirname, join, relative, resolve } from 'node:path';
+import { stripVTControlCharacters } from 'node:util';
+import type { InlineConfig, Logger, Plugin, Rolldown } from 'vite';
+import {
+	AsyncCss,
+	Built,
+	BuildRejected,
+	CatalogInvalid,
+	CompileFailed,
+	DuplicateThemeId,
+	Generation,
+	ThemeOutsideRoot,
+	type Rejection
+} from './build.model.ts';
+import { checkContentPackage, declaredPackages, ensureInstalled } from './content-package.server.ts';
+import {
+	Detail,
+	FsPath,
+	GenerationId,
+	InvalidGenerationId,
+	InvalidPath,
+	Manifest,
+	SceneName,
+	ThemeName,
+	type ManifestJson
+} from './generation.values.ts';
+import {
+	readManifestJson,
+	rejectionsJson,
+	toBuildJson,
+	type BuildErrorJson,
+	type BuildJson,
+	type PathScopeJson,
+	type BuildRequestJson
+} from './generation.wire.ts';
+import type { ListScenes, SceneListJson } from './ports.ts';
+import { pathScopeOf, withSnapshotRoots } from './path-scope.server.ts';
+import { sceneEntryId, sceneGuard, sceneIdOfFacade, SINGLE_ENTRY, type SceneRootJson } from './resolve-plugin.server.ts';
+import { captureSources, checkSceneIds, findForbiddenApis, generationId, snapshotRoots, type SourceSnapshot } from './scene-source.server.ts';
+
+// 플레이어와 모든 장면·테마를 프로덕션 조건으로 묶어 세대를 만든다(설계 5.2절).
+// vite 와 Svelte 플러그인은 빌드 함수 안에서 불러온다. 서버가 쓰는 builder-process.server.ts 와 같은 공개 면에서 나가므로,
+// 맨 위에서 불러오면 서버 프로세스에 vite 가 실린다.
+
+type SceneJson = SceneListJson['scenes'][number];
+
+/** 설치와 Vite 의 기록을 받는 곳. 빌더 프로세스에서는 표준 오류이고, 시험은 제 버퍼를 준다 */
+export type BuildLog = (text: string) => void;
+
+const stderrLog: BuildLog = (text) => {
+	process.stderr.write(text);
+};
+/** 빌드 내내 같은 CSS 를 쓴다. */
+type ThemeFile = { id: string; bytes: Buffer };
+
+/** 빌드 전 검사를 모두 통과한 소스 */
+type Prepared = {
+	hubRoot: string;
+	snapshot: SourceSnapshot;
+	scenes: SceneJson[];
+	previews: Map<string, unknown>;
+	themes: ThemeFile[];
+	roots: SceneRootJson[];
+};
+
+const PLAYER_DIR = join('src', 'apps', 'player');
+const PLAYER_HTML = 'player.html';
+const PLAYER_INPUT = '_player';
+const THEME_FILE = 'theme.css';
+// 장면 id 와 같은 꼴. 테마 폴더 이름이 곧 테마 id 다
+const THEME_ID = /^[a-z0-9]+(?:-[a-z0-9]+)*(?:--[a-z0-9]+(?:-[a-z0-9]+)*)?$/;
+
+const errorText = (error: unknown): string =>
+	stripVTControlCharacters(error instanceof Error ? error.message : String(error));
+
+/** Rolldown 의 위치 정보와 본문에 있는 작업 폴더 기준 이름을 절대 경로로 맞춘 뒤 공통 경로 처리에 넘긴다. */
+function compilerError(error: unknown): CompileFailed {
+	const names = new Map<string, string>();
+	/** 가상 모듈과 URL 은 파일이 아니다. 플러그인에 따라 파일명이 id, filename, loc.file 로 온다. */
+	const add = (file: unknown): void => {
+		if (typeof file !== 'string' || !file || file.includes('\0') || /^\w+:\/\//.test(file)) return;
+		const absolute = resolve(file);
+		const local = relative(process.cwd(), absolute).replaceAll('\\', '/');
+		if (local) names.set(local, absolute);
+	};
+	const diagnostics: unknown[] = [error];
+	if (error instanceof Error && 'errors' in error && Array.isArray(error.errors)) diagnostics.push(...error.errors);
+	for (const diagnostic of diagnostics) {
+		if (typeof diagnostic !== 'object' || diagnostic === null) continue;
+		if ('id' in diagnostic) add(diagnostic.id);
+		if ('filename' in diagnostic) add(diagnostic.filename);
+		if ('loc' in diagnostic && typeof diagnostic.loc === 'object' && diagnostic.loc && 'file' in diagnostic.loc) {
+			add(diagnostic.loc.file);
+		}
+	}
+	// 소스 행과 주소 안의 같은 글자는 보존한다. 경로가 여러 번 나오는 import 추적도 모두 바꾼다.
+	const lines = errorText(error).split('\n').map((line) => {
+		if (/^\s*\d+\s*│/.test(line)) return line;
+		for (const [local, absolute] of names) {
+			const escaped = local.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+			const pattern = new RegExp(`(^|[\\s"'(\\[])(?:\\./)?${escaped}(?=$|[\\s:"')\\]])`, 'g');
+			line = line.replace(pattern, (_match, prefix: string) => prefix + absolute);
+		}
+		return line;
+	});
+	return new CompileFailed(Detail.of(lines.join('\n')));
+}
+
+const realOrSame = async (path: string): Promise<string> => {
+	try {
+		return await realpath(path);
+	} catch {
+		return path;
+	}
+};
+
+// ---------- 빌드 전 검사 ----------
+
+/** 같은 테마 뿌리의 스냅샷에 들어온 <테마 id>/theme.css 만 내보낸다. */
+const listThemes = async (root: string, snapshot: SourceSnapshot): Promise<ThemeFile[]> => {
+	const themes: ThemeFile[] = [];
+	for (const name of (await readdir(root)).toSorted()) {
+		if (!THEME_ID.test(name)) continue;
+		const file = join(root, name, THEME_FILE);
+		const bytes = snapshot.sources.get(await realOrSame(file));
+		if (bytes) themes.push({ id: name, bytes });
+	}
+	return themes;
+};
+
+const readPreview = async (path: string): Promise<{ value: unknown } | { error: string }> => {
+	try {
+		return { value: JSON.parse(await readFile(path, 'utf8')) };
+	} catch (error) {
+		return { error: errorText(error) };
+	}
+};
+
+/**
+ * 차례: 내용 package.json 검사 → 설치(표식이 낡았으면) → 장면 목록 → 테마 → 장면 파일의 AST 검사.
+ * 거절은 단계 안에서 모두 모은다. 앞 단계가 거절되면 뒤 단계는 돌리지 않는다(설치 없이 목록을 만들어도 뜻이 없다).
+ */
+async function prepare(
+	hubRoot: string,
+	contentRoot: string,
+	snapshot: SourceSnapshot,
+	listScenes: ListScenes,
+	log: BuildLog
+): Promise<Prepared | BuildRejected> {
+	const declared = await checkContentPackage(snapshot.content);
+	if (declared.length > 0) return new BuildRejected(declared);
+	const installed = await ensureInstalled(contentRoot, snapshot.content, log);
+	if (installed !== null) return new BuildRejected([installed]);
+
+	const hubScenes = join(snapshot.hub, 'src', 'scenes');
+	const contentScenes = join(snapshot.content, 'scenes');
+	const listed = await listScenes({ hubScenes, contentScenes });
+	if (!listed.ok) return new BuildRejected(listed.errors.map((e) => new CatalogInvalid(Detail.of(e))));
+	const scenes = listed.list.scenes;
+
+	const rejections: Rejection[] = [];
+	const hubThemes = await listThemes(join(snapshot.hub, 'src', 'themes'), snapshot);
+	const contentThemes = await listThemes(join(snapshot.content, 'themes'), snapshot);
+	for (const theme of contentThemes) {
+		if (hubThemes.some((h) => h.id === theme.id)) rejections.push(new DuplicateThemeId(ThemeName.of(theme.id)));
+	}
+
+	const forbidden = await findForbiddenApis(scenes, snapshot.sources);
+	rejections.push(...forbidden.rejections);
+	for (const text of forbidden.unreadable) {
+		rejections.push(new CompileFailed(Detail.of(`Svelte 파일을 읽지 못했다: ${text}`)));
+	}
+	rejections.push(...(await checkSceneIds(scenes)));
+
+	const previews = new Map<string, unknown>();
+	for (const scene of scenes) {
+		if (scene.preview === null) {
+			previews.set(scene.id, null);
+			continue;
+		}
+		const read = await readPreview(scene.preview);
+		if ('error' in read) {
+			rejections.push(new CompileFailed(Detail.of(`${scene.id} 의 preview.json 을 읽지 못했다: ${read.error}`)));
+		} else {
+			previews.set(scene.id, read.value);
+		}
+	}
+	if (rejections.length > 0) return new BuildRejected(rejections);
+
+	return {
+		hubRoot,
+		snapshot,
+		scenes,
+		previews,
+		themes: [...hubThemes, ...contentThemes],
+		// 맨 이름이 풀려 닿아도 되는 설치 폴더. 링크를 푼 실제 경로로 견준다
+		roots: [
+			{
+				sceneRoot: hubScenes,
+				packageDir: snapshot.hub,
+				original: hubRoot,
+				install: await realOrSame(join(hubRoot, 'node_modules')),
+				declared: await declaredPackages(hubRoot)
+			},
+			{
+				sceneRoot: contentScenes,
+				packageDir: snapshot.content,
+				original: contentRoot,
+				install: await realOrSame(join(contentRoot, 'node_modules')),
+				declared: await declaredPackages(snapshot.content)
+			}
+		]
+	};
+}
+
+// ---------- 허브 판 ----------
+
+const run = (command: string, args: string[]): Promise<string | null> =>
+	new Promise((resolve) => {
+		execFile(command, args, { encoding: 'utf8' }, (error, stdout) => resolve(error === null ? stdout : null));
+	});
+
+/** 허브 체크아웃의 커밋. 허브 폴더가 제 git 체크아웃이 아니면 package.json 의 판이다. */
+async function hubVersion(hubRoot: string): Promise<string> {
+	const out = await run('git', ['-C', hubRoot, 'rev-parse', '--show-toplevel', 'HEAD']);
+	const [top, commit] = (out ?? '').trim().split('\n');
+	if (top !== undefined && commit !== undefined && (await realOrSame(top)) === hubRoot) return `git ${commit}`;
+	try {
+		const pkg: unknown = JSON.parse(await readFile(join(hubRoot, 'package.json'), 'utf8'));
+		const version = typeof pkg === 'object' && pkg !== null && 'version' in pkg ? String(pkg.version) : '';
+		return `package ${version}`;
+	} catch {
+		return 'unknown';
+	}
+}
+
+// ---------- Vite ----------
+
+// Vite 의 기록은 기록처(빌더 프로세스에서는 표준 오류)로 보낸다. 빌더의 표준 출력에는 답 한 줄만 쓴다.
+// 진행 기록(info)은 싣지 않는다. 실패의 까닭은 답의 errors 에 실린다.
+const viteLogger = (log: BuildLog): Logger => {
+	const warned = new Set<string>();
+	const write = (msg: string): void => {
+		log(`${msg}\n`);
+	};
+	const logger: Logger = {
+		hasWarned: false,
+		info: () => {},
+		warn(msg) {
+			logger.hasWarned = true;
+			write(msg);
+		},
+		warnOnce(msg) {
+			if (warned.has(msg)) return;
+			warned.add(msg);
+			logger.warn(msg);
+		},
+		error: write,
+		clearScreen: () => {},
+		hasErrorLogged: () => false
+	};
+	return logger;
+};
+
+type ViteContext = {
+	prepared: Prepared;
+	cacheDir: string;
+	log: BuildLog;
+	single?: { entry: string; sceneIds: string[] };
+};
+
+/**
+ * 세대 빌드와 굽기가 함께 쓰는 설정. 허브의 Vite 설정을 읽지 않는다(configFile: false).
+ * root 는 플레이어 HTML 의 폴더이고, base './' 로 플레이어 HTML 과 CSS 가 세대 폴더 기준으로 자산을 찾는다.
+ */
+async function viteConfig(ctx: ViteContext, rejected: Rejection[]): Promise<InlineConfig> {
+	const { svelte } = await import('@sveltejs/vite-plugin-svelte');
+	const { hubRoot, scenes, roots } = ctx.prepared;
+	const guard = sceneGuard({
+		hub: {
+			root: hubRoot,
+			src: join(hubRoot, 'src'),
+			install: await realOrSame(join(hubRoot, 'node_modules')),
+			sceneKit: await realOrSame(join(hubRoot, 'node_modules', '@presentation-hub', 'scene-kit'))
+		},
+		roots,
+		sources: ctx.prepared.snapshot.sources,
+		scenes: scenes.map((s) => ({ id: s.id, dir: s.dir, entry: s.entry })),
+		single: ctx.single,
+		rejected
+	});
+	return {
+		configFile: false,
+		envDir: false,
+		// 링크를 푼 자리. 출력 청크의 facadeModuleId 와 견주는 플레이어 HTML 의 경로도 실제 경로다
+		root: await realOrSame(join(hubRoot, PLAYER_DIR)),
+		base: './',
+		publicDir: false,
+		// 허브의 node_modules/.vite 를 쓰지 않는다
+		cacheDir: join(ctx.cacheDir, 'vite'),
+		mode: 'production',
+		logLevel: 'warn',
+		customLogger: viteLogger(ctx.log),
+		clearScreen: false,
+		// 허브나 내용 폴더의 PostCSS 설정 파일은 읽지 않는다. CSS 가 읽는 파일을 판정하는 플러그인 하나만 건다
+		css: { postcss: { plugins: [guard.postcss] } },
+		// 패키지의 new Worker 등으로 별도 빌드에 도달해도 장면 판정 없이 워커를 묶지 않는다.
+		worker: {
+			plugins() {
+				const message = '워커는 별도 빌드로 묶여 쓸 수 없다. 자산은 import로 불러오고 매체는 configureMedia로 받는다.';
+				rejected.push(new CompileFailed(Detail.of(message)));
+				throw new Error(message);
+			}
+		},
+		// Vite 가 크기 한도를 묻는 자산은 판정을 거쳐야 데이터 주소로 묶는다.
+		build: { assetsInlineLimit: guard.inlineLimit },
+		plugins: [
+			guard.vite,
+			svelte({
+				configFile: false,
+				// 둘러싼 NODE_ENV(시험은 test)와 상관없이 운영판으로 컴파일한다. 개발판은 컴포넌트 파일의 절대 경로를
+				// 코드에 실어, 그 경로가 플레이어와 구운 HTML 에 닿는다. 컴포넌트의 CSS 해시에는 매번 다른 스냅샷 폴더 이름을 넣지 않는다.
+				compilerOptions: { dev: false, rootDir: dirname(ctx.prepared.snapshot.hub) },
+				// 라이브러리(node_modules) 밖의 파일은 runes 모드로 컴파일한다
+				dynamicCompileOptions: ({ filename }) =>
+					filename.split(/[/\\]/).includes('node_modules') ? undefined : { runes: true }
+			}),
+			guard.urls,
+			guard.output
+		]
+	};
+}
+
+// 장면 청크와 그 청크가 정적으로 부르는 청크의 CSS
+const cssOf = (bundle: Rolldown.OutputBundle, fileName: string, seen = new Set<string>()): string[] => {
+	if (seen.has(fileName)) return [];
+	seen.add(fileName);
+	const chunk = bundle[fileName];
+	if (chunk === undefined || chunk.type !== 'chunk') return [];
+	const own = [...(chunk.viteMetadata?.importedCss ?? [])];
+	return [...new Set([...chunk.imports.flatMap((next) => cssOf(bundle, next, seen)), ...own])];
+};
+
+/** 동적 청크와 그 정적 의존성을 검사한다. Vite 가 CSS 전용 청크를 지우기 전에 실행한다. */
+function checkAsyncCss(failures: AsyncCss[]): Plugin {
+	return {
+		name: 'presentation-hub:async-css',
+		generateBundle: {
+			order: 'pre',
+			handler(_options, bundle) {
+				for (const entry of Object.values(bundle)) {
+					if (entry.type !== 'chunk') continue;
+					const id = sceneIdOfFacade(entry.facadeModuleId);
+					if (id === null) continue;
+					const pending = new Set([entry.fileName]);
+					for (const name of pending) {
+						const chunk = bundle[name];
+						if (chunk?.type !== 'chunk' || !chunk.viteMetadata?.importedCss) {
+							return this.error('장면 청크에서 스타일 의존성을 확인할 수 없다.');
+						}
+						for (const file of chunk.dynamicImports) {
+							if (cssOf(bundle, file).length > 0) {
+								failures.push(new AsyncCss(SceneName.of(id)));
+								this.error('동적으로 불러오는 청크에 CSS 가 있다.');
+							}
+							pending.add(file);
+						}
+						for (const file of chunk.imports) pending.add(file);
+					}
+				}
+			}
+		}
+	};
+}
+
+type Collected = { player: ManifestJson['player'] | null; scenes: Map<string, { js: string; css: string[] }> };
+
+// 출력 묶음에서 플레이어와 장면마다의 파일 이름을 모은다
+const collectPlugin = (playerHtml: string, into: Collected): Plugin => ({
+	name: 'presentation-hub:collect-generation',
+	generateBundle(_options, bundle) {
+		for (const item of Object.values(bundle)) {
+			if (item.type !== 'chunk' || !item.isEntry) continue;
+			const sceneId = sceneIdOfFacade(item.facadeModuleId);
+			if (sceneId !== null) into.scenes.set(sceneId, { js: item.fileName, css: cssOf(bundle, item.fileName) });
+			else if (item.facadeModuleId === playerHtml) {
+				into.player = { html: PLAYER_HTML, js: item.fileName, css: cssOf(bundle, item.fileName) };
+			}
+		}
+	}
+});
+
+const hashName = (bytes: Buffer): string => createHash('sha256').update(bytes).digest('hex').slice(0, 8);
+
+/** 세대 폴더들이 놓이는 곳. 세대 파일을 내주는 serve.server.ts 도 같은 자리를 본다 */
+export const generationsDir = (cacheDir: string): string => join(cacheDir, 'generations');
+
+const readManifest = async (dir: string): Promise<ManifestJson | null> => {
+	try {
+		return readManifestJson(JSON.parse(await readFile(join(dir, 'manifest.json'), 'utf8')));
+	} catch {
+		return null;
+	}
+};
+
+const built = (id: string, dir: string, manifest: ManifestJson): Built | BuildRejected => {
+	const genId = GenerationId.parse(id);
+	const genDir = FsPath.parse(dir);
+	if (genId instanceof InvalidGenerationId || genDir instanceof InvalidPath) {
+		return new BuildRejected([new CompileFailed(Detail.of(`세대의 id 나 폴더가 올바르지 않다: ${id} ${dir}`))]);
+	}
+	return new Built(new Generation(genId, genDir, Manifest.of(manifest)));
+};
+
+/** 세대를 만들어 임시 폴더에 쓴 뒤 세대 폴더로 이름을 바꾼다. 실패하면 임시 폴더를 지운다. */
+async function writeGeneration(
+	prepared: Prepared,
+	id: string,
+	cacheDir: string,
+	log: BuildLog
+): Promise<Built | BuildRejected | AsyncCss> {
+	const vite = await import('vite');
+	const gens = generationsDir(cacheDir);
+	await mkdir(gens, { recursive: true });
+	const tmp = await mkdtemp(join(gens, `.tmp-${id}-`));
+	try {
+		const rejected: Rejection[] = [];
+		const base = await viteConfig({ prepared, cacheDir, log }, rejected);
+		const playerHtml = await realOrSame(join(prepared.hubRoot, PLAYER_DIR, PLAYER_HTML));
+		const asyncCss: AsyncCss[] = [];
+		const collected: Collected = { player: null, scenes: new Map() };
+		const input: Record<string, string> = { [PLAYER_INPUT]: playerHtml };
+		for (const scene of prepared.scenes) input[scene.id] = sceneEntryId(scene.id);
+		try {
+			await vite.build({
+				...base,
+				plugins: [...(base.plugins ?? []), checkAsyncCss(asyncCss), collectPlugin(playerHtml, collected)],
+				build: {
+					...base.build,
+					outDir: tmp,
+					emptyOutDir: true,
+					reportCompressedSize: false,
+					modulePreload: { polyfill: false },
+					rolldownOptions: {
+						input,
+						// 플레이어는 장면 모듈을 주소로 불러오므로 묶는 쪽이 보기엔 쓰는 곳이 없다. 진입점의 export 를 지키게 한다
+						preserveEntrySignatures: 'strict',
+						output: {
+							entryFileNames: (chunk) =>
+								sceneIdOfFacade(chunk.facadeModuleId) === null ? 'assets/[name]-[hash].js' : 'scenes/[name]-[hash].js',
+							chunkFileNames: 'chunks/[name]-[hash].js',
+							assetFileNames: 'assets/[name]-[hash][extname]'
+						}
+					}
+				}
+			});
+		} catch (error) {
+			if (asyncCss[0]) return asyncCss[0];
+			if (rejected.length > 0) return new BuildRejected(rejected);
+			return new BuildRejected([compilerError(error)]);
+		}
+		if (collected.player === null) {
+			return new BuildRejected([new CompileFailed(Detail.of('플레이어의 진입 청크를 찾지 못했다'))]);
+		}
+
+		// 테마의 theme.css 는 해시 이름으로 싣는다
+		const themes: ManifestJson['themes'] = {};
+		await mkdir(join(tmp, 'themes'), { recursive: true });
+		for (const theme of prepared.themes) {
+			const bytes = theme.bytes;
+			const name = `themes/${theme.id}-${hashName(bytes)}.css`;
+			await writeFile(join(tmp, name), bytes);
+			themes[theme.id] = { css: name };
+		}
+
+		const scenes: ManifestJson['scenes'] = {};
+		for (const scene of prepared.scenes) {
+			const out = collected.scenes.get(scene.id);
+			if (out === undefined) {
+				return new BuildRejected([new CompileFailed(Detail.of(`장면 청크를 찾지 못했다: ${scene.id}`))]);
+			}
+			scenes[scene.id] = { js: out.js, css: out.css, preview: prepared.previews.get(scene.id) ?? null };
+		}
+		const manifest: ManifestJson = { id, player: collected.player, scenes, themes };
+		await writeFile(join(tmp, 'manifest.json'), `${JSON.stringify(manifest, null, '\t')}\n`);
+
+		const dir = join(gens, id);
+		try {
+			await rename(tmp, dir);
+		} catch (error) {
+			// 다른 빌드가 같은 세대를 먼저 만들었으면 그것을 쓴다
+			const existing = await readManifest(dir);
+			if (existing === null) throw error;
+			return built(id, dir, existing);
+		}
+		return built(id, dir, manifest);
+	} finally {
+		await rm(tmp, { recursive: true, force: true });
+	}
+}
+
+/** Rolldown 이 진단 본문에만 적는 두 번째 파일명도 작업 폴더 기준일 수 있다. */
+function snapshotScope(req: BuildRequestJson, dir: string, realDir: string): PathScopeJson {
+	const roots = [dir, realDir].flatMap((base) => Object.values(snapshotRoots(base)));
+	return withSnapshotRoots(pathScopeOf(req), roots, process.cwd());
+}
+
+/**
+ * 강제 종료로 남은 사본만 걷는다. PID 가 재사용됐거나 권한 등으로 확인하지 못하면 그대로 둔다.
+ * 걷기는 빌드를 막지 않는다. 읽거나 지우지 못하면 적어 두고 다음 빌드에서 다시 걷는다.
+ */
+async function sweepSnapshots(cacheDir: string, log: BuildLog): Promise<void> {
+	const entries = await readdir(cacheDir, { withFileTypes: true }).catch((error: unknown) => {
+		log(`남은 입력 사본을 찾지 못했다. ${errorText(error)}\n`);
+		return [];
+	});
+	for (const entry of entries) {
+		if (!entry.isDirectory()) continue;
+		const match = /^\.sources-([1-9]\d*)-.+$/.exec(entry.name);
+		if (!match) continue;
+		const pid = Number(match[1]);
+		if (!Number.isSafeInteger(pid) || pid > 0x7fffffff) continue;
+		try {
+			process.kill(pid, 0);
+		} catch (error) {
+			if (error instanceof Error && 'code' in error && error.code === 'ESRCH') {
+				await rm(join(cacheDir, entry.name), { recursive: true, force: true }).catch((failure: unknown) => {
+					log(`남은 입력 사본을 지우지 못했다. 다음 빌드에서 다시 지운다. ${errorText(failure)}\n`);
+				});
+			}
+		}
+	}
+}
+
+/** 세대 빌드와 굽기가 같은 스냅샷 절차를 거친다. 캐시 적중과 거절을 포함해 매번 사본을 지운다. */
+async function withSources<T>(
+	req: BuildRequestJson,
+	listScenes: ListScenes,
+	log: BuildLog,
+	run: (prepared: Prepared, scope: PathScopeJson) => Promise<T>
+): Promise<T | Extract<BuildJson, { ok: false }>> {
+	const hubRoot = await realOrSame(req.hubRoot);
+	const contentRoot = await realOrSame(req.contentRoot);
+	await mkdir(req.cacheDir, { recursive: true });
+	await sweepSnapshots(req.cacheDir, log);
+	const dir = await mkdtemp(join(req.cacheDir, `.sources-${process.pid}-`));
+	try {
+		const realDir = await realpath(dir);
+		const paths = snapshotScope(req, dir, realDir);
+		const snapshot = await captureSources(realDir, hubRoot, contentRoot).catch((error: unknown) =>
+			new BuildRejected([new CompileFailed(Detail.of(`빌드 입력을 읽지 못했다. ${errorText(error)}`))])
+		);
+		if (snapshot instanceof BuildRejected) return { ok: false, errors: rejectionsJson(snapshot.rejections, paths) };
+		if (snapshot instanceof ThemeOutsideRoot) return { ok: false, errors: rejectionsJson([snapshot], paths) };
+		const prepared = await prepare(hubRoot, contentRoot, snapshot, listScenes, log);
+		if (prepared instanceof BuildRejected) return { ok: false, errors: rejectionsJson(prepared.rejections, paths) };
+		return await run(prepared, paths);
+	} finally {
+		await rm(dir, { recursive: true, force: true });
+	}
+}
+
+/**
+ * 검사한 스냅샷으로 세대 키를 만들고 캐시를 찾는다. afterHash 는 시험에서만 주며, 빌더 요청에는 없다.
+ * 실패한 빌드는 세대 폴더를 남기지 않는다.
+ */
+export async function buildGeneration(
+	req: BuildRequestJson,
+	listScenes: ListScenes,
+	log: BuildLog = stderrLog,
+	afterHash?: () => Promise<void>
+): Promise<BuildJson> {
+	return withSources(req, listScenes, log, async (prepared, scope) => {
+		const id = generationId(await hubVersion(prepared.hubRoot), prepared.snapshot.files);
+		await afterHash?.();
+		const dir = join(generationsDir(req.cacheDir), id);
+		const cached = await readManifest(dir);
+		if (cached !== null) return toBuildJson(built(id, dir, cached), scope);
+		const result = await writeGeneration(prepared, id, req.cacheDir, log);
+		return result instanceof AsyncCss ? { ok: false, errors: rejectionsJson([result], scope) } : toBuildJson(result, scope);
+	});
+}
+
+export type SingleFileJson =
+	| { ok: true; js: string; css: string; leftovers: string[] }
+	| { ok: false; errors: BuildErrorJson[] };
+
+/**
+ * 굽기. 세대 빌드와 같은 플러그인과 같은 Svelte 옵션으로 청크 하나를 만든다. entry 는 boot(scenes) 를 내보내는 모듈의
+ * 절대 경로다. 진입점은 빌더가 만든 가상 모듈 하나이고, 그 모듈이 entry 의 boot 와 sceneIds 의 장면 진입 모듈을 부른다.
+ * leftovers 는 한 파일에 들지 못한 출력(그림 등)의 이름이다.
+ */
+export async function buildSingleFile(
+	req: BuildRequestJson & { entry: string; sceneIds: string[] },
+	listScenes: ListScenes,
+	log: BuildLog = stderrLog
+): Promise<SingleFileJson> {
+	return withSources(req, listScenes, log, (prepared, scope) => bundleSingle(req, log, prepared, scope));
+}
+
+/** 요청한 장면만 스냅샷에서 골라 한 청크로 묶는다. */
+async function bundleSingle(
+	req: BuildRequestJson & { entry: string; sceneIds: string[] },
+	log: BuildLog,
+	prepared: Prepared,
+	scope: PathScopeJson
+): Promise<SingleFileJson> {
+	const missing = req.sceneIds.filter((id) => !prepared.scenes.some((s) => s.id === id));
+	if (missing.length > 0) {
+		const unknown = missing.map((id) => new CatalogInvalid(Detail.of(`목록에 없는 장면이다: ${id}`)));
+		return { ok: false, errors: rejectionsJson(unknown, scope) };
+	}
+	const vite = await import('vite');
+	const rejected: Rejection[] = [];
+	const base = await viteConfig({ prepared, cacheDir: req.cacheDir, log, single: req }, rejected);
+	let result: Awaited<ReturnType<typeof vite.build>>;
+	try {
+		result = await vite.build({
+			...base,
+			build: {
+				...base.build,
+				write: false,
+				reportCompressedSize: false,
+				modulePreload: { polyfill: false },
+				rolldownOptions: {
+					input: { main: SINGLE_ENTRY },
+					output: { codeSplitting: false }
+				}
+			}
+		});
+	} catch (error) {
+		const why = rejected.length > 0 ? rejected : [compilerError(error)];
+		return { ok: false, errors: rejectionsJson(why, scope) };
+	}
+	const outputs = Array.isArray(result) ? result : 'output' in result ? [result] : [];
+	let js = '';
+	let css = '';
+	const leftovers: string[] = [];
+	for (const item of outputs.flatMap((o) => o.output)) {
+		if (item.type === 'chunk' && item.isEntry) js += item.code;
+		else if (item.type === 'asset' && item.fileName.endsWith('.css')) css += String(item.source);
+		else leftovers.push(item.fileName);
+	}
+	return { ok: true, js, css, leftovers };
+}
+

@@ -1,0 +1,365 @@
+// 경계. 빌더의 요청과 답을 JSON 한 줄로 읽고 쓰며, 거절을 JSON 의 rule 글자로 바꾼다.
+import * as v from 'valibot';
+import {
+	AsyncCss,
+	Built,
+	BuildRejected,
+	CatalogInvalid,
+	CompileFailed,
+	ContentDeclaresHubPackage,
+	DuplicateThemeId,
+	ForbiddenApi,
+	HubInternalImport,
+	ImportOutsideSceneRoot,
+	InstallFailed,
+	SceneIdMismatch,
+	ThemeOutsideRoot,
+	type BuildOutcome,
+	type Rejection
+} from './build.model.ts';
+import type { ManifestJson } from './generation.values.ts';
+
+// ---------- 꼴 ----------
+
+export type BuildErrorJson = { rule: string; scene: string | null; message: string };
+export type BuiltGenerationJson = { dir: string; manifest: ManifestJson };
+export type BuildJson = ({ ok: true } & BuiltGenerationJson) | { ok: false; errors: BuildErrorJson[] };
+export type BuildRequestJson = { hubRoot: string; contentRoot: string; cacheDir: string };
+
+// 경로는 절대 경로만 받는다. 빌더 프로세스의 작업 폴더에 기대지 않는다
+const AbsolutePath = v.pipe(v.string(), v.regex(/^(?:[A-Za-z]:)?[/\\]/));
+
+const RequestShape = v.object({ hubRoot: AbsolutePath, contentRoot: AbsolutePath, cacheDir: AbsolutePath });
+
+const ErrorShape = v.object({ rule: v.string(), scene: v.nullable(v.string()), message: v.string() });
+
+// 장면·테마 id 를 열쇠로 둔 표. valibot 의 record 는 constructor·prototype·__proto__ 열쇠를 버리므로,
+// 표는 객체인지만 보고 항목은 readTable 이 하나씩 읽는다
+const TableShape = v.custom<Record<string, unknown>>(
+	(input) => typeof input === 'object' && input !== null && !Array.isArray(input)
+);
+const SceneFilesShape = v.object({ js: v.string(), css: v.array(v.string()), preview: v.unknown() });
+const ThemeFilesShape = v.object({ css: v.string() });
+
+const ManifestShape = v.object({
+	id: v.string(),
+	player: v.object({ html: v.string(), js: v.string(), css: v.array(v.string()) }),
+	scenes: TableShape,
+	themes: TableShape
+});
+
+const BuildShape = v.variant('ok', [
+	v.object({ ok: v.literal(true), dir: v.string(), manifest: ManifestShape }),
+	v.object({ ok: v.literal(false), errors: v.array(ErrorShape) })
+]);
+
+/** 빌더 요청. 꼴이 맞지 않으면 null. */
+export function readBuildRequest(data: unknown): BuildRequestJson | null {
+	const result = v.safeParse(RequestShape, data);
+	return result.success ? result.output : null;
+}
+
+/**
+ * id 를 열쇠로 둔 표를 항목마다 읽어 프로토타입 없는 표로 다시 만든다. 열쇠는 그 표 자기 것만 보고(Object.entries),
+ * id 꼴에 맞는 열쇠는 객체의 이름(constructor, __proto__ 등)과 겹쳐도 그대로 둔다. 항목 하나라도 읽지 못하면 null.
+ * 표를 찾아 읽는 쪽도 자기 열쇠만 본다(Object.hasOwn).
+ */
+const readTable = <T>(raw: Record<string, unknown>, read: (entry: unknown) => T | null): Record<string, T> | null => {
+	const entries: [string, T][] = [];
+	for (const [key, value] of Object.entries(raw)) {
+		const entry = read(value);
+		if (entry === null) return null;
+		entries.push([key, entry]);
+	}
+	// fromEntries 는 __proto__ 열쇠도 자기 칸으로 만든다. 그 뒤 프로토타입을 떼어 물려받은 이름이 보이지 않게 한다
+	const table = Object.fromEntries(entries);
+	Object.setPrototypeOf(table, null);
+	return table;
+};
+
+// preview 는 unknown 이라 valibot 이 선택 칸으로 추론한다. 목록의 꼴에서는 늘 있는 칸이다
+const sceneFiles = (raw: unknown): ManifestJson['scenes'][string] | null => {
+	const result = v.safeParse(SceneFilesShape, raw);
+	if (!result.success) return null;
+	return { js: result.output.js, css: result.output.css, preview: result.output.preview ?? null };
+};
+
+const themeFiles = (raw: unknown): ManifestJson['themes'][string] | null => {
+	const result = v.safeParse(ThemeFilesShape, raw);
+	return result.success ? { css: result.output.css } : null;
+};
+
+const manifestOf = (out: v.InferOutput<typeof ManifestShape>): ManifestJson | null => {
+	const scenes = readTable(out.scenes, sceneFiles);
+	const themes = readTable(out.themes, themeFiles);
+	if (scenes === null || themes === null) return null;
+	return { id: out.id, player: out.player, scenes, themes };
+};
+
+/** 세대 폴더의 manifest.json. 꼴이 맞지 않으면 null. */
+export function readManifestJson(data: unknown): ManifestJson | null {
+	const result = v.safeParse(ManifestShape, data);
+	return result.success ? manifestOf(result.output) : null;
+}
+
+/** 빌더 프로세스가 쓴 답. 꼴이 맞지 않으면 null. */
+export function readBuildJson(data: unknown): BuildJson | null {
+	const result = v.safeParse(BuildShape, data);
+	if (!result.success) return null;
+	const out = result.output;
+	if (!out.ok) return out;
+	const manifest = manifestOf(out.manifest);
+	return manifest === null ? null : { ok: true, dir: out.dir, manifest };
+}
+
+// ---------- 거절을 JSON 으로 ----------
+
+/** 빌드 거절을 규칙과 장면 이름, 작성자가 고칠 수 있는 안내로 바꾼다. 거절이 가리키는 경로는 locationText 로 싣는다. */
+const errorJson = (rejection: Rejection, scope: PathScopeJson): BuildErrorJson => {
+	if (rejection instanceof ImportOutsideSceneRoot) {
+		return {
+			rule: 'import-outside-scene-root',
+			scene: rejection.scene.text,
+			message: `장면 뿌리 밖의 파일을 import한다: ${locationText(rejection.importPath.text, scope)}`
+		};
+	}
+	if (rejection instanceof HubInternalImport) {
+		return {
+			rule: 'hub-internal-import',
+			scene: rejection.scene.text,
+			message: `허브 내부 모듈을 import한다. @presentation-hub/scene-kit 을 쓴다: ${locationText(rejection.importPath.text, scope)}`
+		};
+	}
+	if (rejection instanceof ForbiddenApi) {
+		const api = rejection.api.text;
+		const file = locationText(rejection.file.text, scope);
+		const fileApi = api === 'import.meta.url' || api === 'new Worker' || api === 'new SharedWorker' || api.startsWith('?');
+		return {
+			rule: 'forbidden-api',
+			scene: rejection.scene.text,
+			message: fileApi
+				? `${file}에서 ${api} 사용을 금지한다. 자산은 import로 불러오고 매체는 configureMedia로 받는다.`
+				: `장면이 쓰지 않는 시계·난수 API 를 쓴다(${file}): ${api}. 시각은 time 과 progress 로, 난수는 seed 로, 한 프레임 기다리기는 nextFrame() 으로 한다`
+		};
+	}
+	if (rejection instanceof ContentDeclaresHubPackage) {
+		return {
+			rule: 'content-declares-hub-package',
+			scene: null,
+			message: `내용 package.json 이 허브가 주는 패키지를 적었다. 지운다: ${rejection.packageName.text}`
+		};
+	}
+	if (rejection instanceof SceneIdMismatch) {
+		return {
+			rule: 'scene-id-mismatch',
+			scene: rejection.scene.text,
+			message: `scene.ts 의 id 가 폴더 이름과 다르거나 읽을 수 없다: ${rejection.scene.text}`
+		};
+	}
+	if (rejection instanceof DuplicateThemeId) {
+		return {
+			rule: 'duplicate-theme-id',
+			scene: null,
+			message: `테마 id 가 허브와 내용 두 곳에 있다: ${rejection.theme.text}`
+		};
+	}
+	if (rejection instanceof ThemeOutsideRoot) {
+		return {
+			rule: 'theme-outside-root',
+			scene: null,
+			message: `${rejection.theme.text} 테마의 링크가 같은 테마 뿌리 안의 파일이나 폴더를 가리키는지 확인한다.`
+		};
+	}
+	if (rejection instanceof AsyncCss) {
+		return {
+			rule: 'async-css',
+			scene: rejection.scene.text,
+			message: '동적으로 불러오는 청크에 CSS 가 있다. 장면에서 스타일을 정적으로 import한다.'
+		};
+	}
+	if (rejection instanceof InstallFailed) {
+		return { rule: 'install-failed', scene: null, message: rejection.detail.text };
+	}
+	if (rejection instanceof CompileFailed) {
+		return { rule: 'compile-failed', scene: null, message: rejection.detail.text };
+	}
+	if (rejection instanceof CatalogInvalid) {
+		return { rule: 'catalog-invalid', scene: null, message: rejection.detail.text };
+	}
+	const unreachable: never = rejection;
+	return unreachable;
+};
+
+/**
+ * 진단의 경로를 바꿀 때 쓰는 폴더들. 경로는 주어진 꼴과 실제 경로 두 꼴을 함께 둔다.
+ * roots 는 이 허브의 뿌리(내용 뿌리, 허브 뿌리, 세대 캐시)이고, outside 는 기기의 홈과 임시 폴더다.
+ * 서버는 감시를 시작할 때, 빌더는 빌드를 시작할 때 한 번 푼다.
+ */
+export type PathScopeJson = { roots: readonly string[]; outside: readonly string[] };
+
+/** 뿌리 밖, 기기의 경로가 있던 자리 */
+export const OUTSIDE_PATH = '(바깥 경로)';
+
+// 경로 한 마디에 드는 글자. 이 글자가 앞에 붙거나 뒤에 이어지면 그 폴더의 경로가 아니다(이웃 폴더, 주소의 일부)
+const NAME = String.raw`[\w.@~+%-]`;
+const escapeRegExp = (text: string): string => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+
+/** 끝의 구분자를 떼고, 윈도 경로는 / 꼴도 더하고, 긴 것부터 둔다 */
+const variantsOf = (paths: readonly string[]): string[] =>
+	paths
+		.flatMap((path) => [path, path.replaceAll('\\', '/')])
+		.map((path) => path.replace(/[\\/]+$/, ''))
+		.filter((path, i, all) => path !== '' && all.indexOf(path) === i)
+		.toSorted((a, b) => b.length - a.length);
+
+// 경로 앞에 붙는 것. Vite 의 /@fs 는 앞 글자와 상관없이 바로 뒤가 경로다(주소의 포트 뒤에도 온다).
+// 그 밖에는 앞이 경로 이름의 글자가 아니어야 하고, file:// 이 붙을 수 있다
+const LEAD = String.raw`(?:\/@fs\/?|(?<!${NAME})(?:file:\/\/)?)`;
+// http·https 주소 안에서는 /@fs 바로 뒤만 경로다
+const FS_LEAD = String.raw`\/@fs\/?`;
+
+// http·https 주소 한 덩이. 빈칸, 따옴표, 백틱, 꺾쇠, ')' 앞에서 끝난다. 경로 이름의 글자 바로 뒤에서는 시작하지 않는다
+const URL_SPAN = new RegExp(String.raw`(?<!${NAME})https?:\/\/[^\s'"\`<>)]*`, 'g');
+
+/** 경로의 두 규칙을 lead(경로 앞에 붙을 수 있는 것)로 찾아 바꾼다 */
+const replacePaths = (text: string, scope: PathScopeJson, lead: string): string => {
+	let message = text;
+	for (const root of variantsOf(scope.roots)) {
+		// 뿌리 뒤에 구분자가 오면 함께 떼고, 경로가 끝나면 '.' 로 둔다. 이름 앞부분만 같은 이웃 폴더는 건드리지 않는다
+		const pattern = new RegExp(String.raw`${lead}${escapeRegExp(root)}(?:[\\/]+|(?!${NAME}))`, 'g');
+		message = message.replace(pattern, (found) => (/[\\/]$/.test(found) ? '' : '.'));
+	}
+	for (const prefix of variantsOf(scope.outside)) {
+		const pattern = new RegExp(String.raw`${lead}${escapeRegExp(prefix)}(?!${NAME})(?:[^\s'"\`):]|:(?!\d))*`, 'g');
+		message = message.replace(pattern, OUTSIDE_PATH);
+	}
+	return message;
+};
+
+/**
+ * 화면으로 보낼 진단에서 기기의 경로를 지운다. 규칙은 둘뿐이다.
+ * - 뿌리 아래의 경로는 그 뿌리 기준의 상대 경로로 바꾼다. 뿌리가 겹치면 긴 쪽부터 뗀다. 뿌리 자체는 '.' 이다.
+ * - 그 밖에 홈이나 임시 폴더로 시작하는 경로 조각은 통째로 (바깥 경로)로 바꾼다. 조각은 빈칸, 따옴표, 백틱, ')',
+ *   ':숫자'(줄과 칸) 앞에서 끝난다.
+ * 경로 바로 앞의 file:// 과 Vite 의 /@fs 는 경로와 함께 바꾼다. file:// 주소는 경로다.
+ * http·https 주소는 그 안의 /@fs 뒤의 경로만 바꾸고, 나머지(주소의 경로와 쿼리)는 바이트 그대로 둔다.
+ * 다른 짐작은 하지 않는다. 코드 조각의 '/api/v1/items', 닫는 태그(</div>)는 바이트 그대로다.
+ * 이미 바꾼 글을 다시 넣어도 같다.
+ */
+export function buildMessage(text: string, scope: PathScopeJson): string {
+	let message = '';
+	let last = 0;
+	for (const url of text.matchAll(URL_SPAN)) {
+		message += replacePaths(text.slice(last, url.index), scope, LEAD);
+		message += replacePaths(url[0], scope, FS_LEAD);
+		last = url.index + url[0].length;
+	}
+	return message + replacePaths(text.slice(last), scope, LEAD);
+}
+
+const ABSOLUTE = /^(?:file:\/\/|[A-Za-z]:[\\/]|[\\/])/;
+// 절대 경로 앞에 붙은 file:// 이나 /@fs(윈도 경로면 /@fs/)
+const LEAD_OF_PATH = /^(?:file:\/\/|\/@fs(?=\/)(?:\/(?=[A-Za-z]:))?)/;
+
+/**
+ * 거절이 가리키는 파일이나 import 경로. 절대 경로면 뿌리 기준 상대 경로이거나 (바깥 경로)이고, 절대 경로로 두지 않는다.
+ * 적힌 그대로의 지정자(../x.css, 패키지 이름, 주소)는 그대로 둔다.
+ */
+export function locationText(path: string, scope: PathScopeJson): string {
+	if (!ABSOLUTE.test(path)) return path;
+	const bare = path.replace(LEAD_OF_PATH, '');
+	for (const root of variantsOf(scope.roots)) {
+		if (bare === root) return '.';
+		const rest = bare.slice(root.length);
+		if (bare.startsWith(root) && /^[\\/]/.test(rest)) return rest.replace(/^[\\/]+/, '');
+	}
+	return OUTSIDE_PATH;
+}
+
+/** 거절마다 원래 규칙과 장면은 보존하고 경로를 뿌리 기준으로 표시한다. */
+export function rejectionsJson(rejections: readonly Rejection[], scope: PathScopeJson): BuildErrorJson[] {
+	return rejections.map((rejection) => {
+		const error = errorJson(rejection, scope);
+		return { ...error, message: buildMessage(error.message, scope) };
+	});
+}
+
+/** 성공한 세대의 경로는 호출자가 쓰므로 그대로 반환하고, 거절의 진단만 화면용으로 바꾼다. */
+export function toBuildJson(outcome: BuildOutcome, scope: PathScopeJson): BuildJson {
+	if (outcome instanceof Built) {
+		return { ok: true, dir: outcome.generation.dir.text, manifest: outcome.generation.manifest.json };
+	}
+	if (outcome instanceof BuildRejected) return { ok: false, errors: rejectionsJson(outcome.rejections, scope) };
+	const unreachable: never = outcome;
+	return unreachable;
+}
+
+/** 요청을 읽지 못했을 때의 답 */
+export function invalidRequestJson(message: string): BuildJson {
+	return { ok: false, errors: [{ rule: 'invalid-request', scene: null, message }] };
+}
+
+// ---------- 감시 빌드의 알림과 화면 ----------
+
+/** 빌드 한 번의 결과. 성공은 새 세대의 id 만, 실패는 거절을 담는다. 브라우저로 그대로 간다 */
+export type BuildEventJson = { ok: true; generation: string } | { ok: false; errors: BuildErrorJson[] };
+
+/** 마지막으로 성공한 세대와 마지막 빌드 시도의 결과 */
+export type GenerationsJson = { generation: BuiltGenerationJson | null; lastBuild: BuildEventJson | null };
+
+/** 세대의 파일을 내주는 주소의 앞부분. 라우트 src/routes/g/[generation]/[...path] 와 맞춘다 */
+const GENERATION_ROUTE = '/g';
+
+/** 화면이 쓰는 세대. 기기의 경로 없이 세대 id 와 세대 파일의 주소만 싣는다 */
+export type StageScreenJson = {
+	generation: {
+		id: string;
+		player: string;
+		scenes: { id: string; js: string; css: string[]; preview: unknown }[];
+	} | null;
+	lastBuild: BuildEventJson | null;
+};
+
+/** SSE 로 보내는 알림 하나 */
+export type BuildNoticeJson = { event: 'build'; data: BuildEventJson };
+
+export function buildEventOf(reply: BuildJson): BuildEventJson {
+	return reply.ok ? { ok: true, generation: reply.manifest.id } : { ok: false, errors: reply.errors };
+}
+
+export function stageScreen(current: GenerationsJson): StageScreenJson {
+	const generation = current.generation;
+	if (generation === null) return { generation: null, lastBuild: current.lastBuild };
+	const id = generation.manifest.id;
+	const url = (path: string): string => `${GENERATION_ROUTE}/${id}/${path}`;
+	return {
+		generation: {
+			id,
+			player: url(generation.manifest.player.html),
+			// 목록의 차례는 빌더의 사정에 기대지 않고 id 순으로 정한다
+			scenes: Object.entries(generation.manifest.scenes)
+				.toSorted(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
+				.map(([scene, files]) => ({
+					id: scene,
+					js: url(files.js),
+					css: files.css.map(url),
+					preview: files.preview
+				}))
+		},
+		lastBuild: current.lastBuild
+	};
+}
+
+export function buildNotice(event: BuildEventJson): BuildNoticeJson {
+	return { event: 'build', data: event };
+}
+
+/** 새로 붙은 화면에 보낼 알림. 마지막 세대를 먼저, 마지막 시도가 실패였으면 그 실패를 뒤에 보낸다 */
+export function greeting(current: GenerationsJson): BuildNoticeJson[] {
+	const notices: BuildNoticeJson[] = [];
+	if (current.generation !== null) {
+		notices.push(buildNotice({ ok: true, generation: current.generation.manifest.id }));
+	}
+	if (current.lastBuild !== null && !current.lastBuild.ok) notices.push(buildNotice(current.lastBuild));
+	return notices;
+}

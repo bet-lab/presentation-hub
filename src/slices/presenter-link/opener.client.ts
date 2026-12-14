@@ -1,0 +1,233 @@
+// 발표 화면과 발표자 보기를 잇는 입구. 셸은 원시값과 JSON 꼴로만 이 파일과 말한다.
+// 창 열기, 주소 해시 쓰기, 키 판정이 여기 있고, 도메인 클래스는 이 파일 안에서만 만들고 푼다.
+import { decide } from './gate.decide.ts';
+import { Accepted, Gate } from './gate.model.ts';
+import { Command, GoTo, Next, Prev, ResetClock } from './command.model.ts';
+import { parseHash, presenterHash, stageHash } from './link.wire.ts';
+import { CommandMessage, PresenterRole, PresenterState, StageRole, StateMessage } from './message.model.ts';
+import {
+	acceptPresenter,
+	connectToOpener,
+	type PresenterEnd,
+	type StageEnd,
+	type TransportWindow
+} from './port-transport.client.ts';
+import {
+	CommandSeq,
+	Elapsed,
+	InvalidNumber,
+	RestartId,
+	Revision,
+	SceneTime,
+	SessionToken,
+	StopIndex,
+	WindowId
+} from './session.values.ts';
+
+// 창에서 쓰는 면만 적는다. 실제 Window 가 그대로 들어가고, 시험은 이 모양의 가짜를 쓴다.
+export type LinkWindow = TransportWindow & {
+	readonly location: { readonly href: string; readonly hash: string };
+	readonly history: { replaceState(data: null, unused: string, url: string): void };
+	// 팝업이 막히면 null 이다
+	open(url: string, target: string, features: string): unknown;
+};
+
+export type Action = 'next' | 'prev' | 'goto' | 'resetClock';
+export type StageOrder = { action: Action; at?: number };
+export type StageSnapshot = { at: number; total: number; time: number; elapsedMs: number };
+export type PresenterSnapshot = StageSnapshot & { connected: boolean };
+
+export type StageSource = {
+	state(): StageSnapshot;
+	onCommand(c: StageOrder): void;
+};
+
+export type StageHandle = {
+	token: string;
+	// 주소 해시(#s=<토큰>&at=<n>)에 든 자리. 없으면 null 이다. 셸이 이 자리를 화면에 적용한 뒤 publish() 를 처음 부른다.
+	initialAt: number | null;
+	openPresenter(): 'opened' | 'blocked';
+	publish(): void;
+	isOpenKey(e: KeyboardEvent): boolean;
+	close(): void;
+};
+
+export type PresenterHandle = {
+	send(action: Action, at?: number): void;
+	close(): void;
+};
+
+/** 셸이 어느 쪽으로 뜰지 고른다. 주소 해시를 읽는 코드는 이 슬라이스에만 있다. */
+export function readRole(hash: string): 'stage' | 'presenter' {
+	return parseHash(hash) instanceof PresenterRole ? 'presenter' : 'stage';
+}
+
+const orderOf = (action: Command['action']): StageOrder => {
+	if (action instanceof Next) return { action: 'next' };
+	if (action instanceof Prev) return { action: 'prev' };
+	if (action instanceof GoTo) return { action: 'goto', at: action.at.value };
+	if (action instanceof ResetClock) return { action: 'resetClock' };
+	const unreachable: never = action;
+	return unreachable;
+};
+
+const withoutHash = (href: string): string => {
+	const i = href.indexOf('#');
+	return i < 0 ? href : href.slice(0, i);
+};
+
+export function startStageLink(win: LinkWindow, o: StageSource): StageHandle {
+	const role = parseHash(win.location.hash);
+	const token = role instanceof StageRole ? role.token : SessionToken.random();
+	const initialAt = role instanceof StageRole ? role.at.value : null;
+	const restart = RestartId.random(); // 문서를 불러올 때마다 새로 발급한다
+	let gate = Gate.empty();
+	let rev = 0;
+	let published = false;
+	let end: StageEnd | null = null;
+	let shownHash = win.location.hash;
+
+	// 지금 상태를 읽어 보낼 메시지로 만든다. 읽은 값이 값 범위를 벗어나면 보내지 않는다.
+	const capture = (): StateMessage | null => {
+		const s = o.state();
+		rev += 1;
+		const at = StopIndex.parse(s.at);
+		const total = StopIndex.parse(s.total);
+		const time = SceneTime.parse(s.time);
+		const elapsed = Elapsed.parse(s.elapsedMs);
+		const revision = Revision.parse(rev);
+		if (at instanceof InvalidNumber || total instanceof InvalidNumber || revision instanceof InvalidNumber) return null;
+		if (time instanceof InvalidNumber || elapsed instanceof InvalidNumber) return null;
+		return new StateMessage(new PresenterState(restart, revision, at, total, time, elapsed));
+	};
+
+	// 새로고침해도 같은 자리를 잇도록 해시에 지금 자리를 적는다. 막히면(Safari 의 횟수 제한 등) 그냥 둔다.
+	const writeHash = (m: StateMessage): void => {
+		const next = stageHash(token, m.state.at);
+		if (next === shownHash) return;
+		try {
+			win.history.replaceState(null, '', next);
+			shownHash = next;
+		} catch {
+			// 주소를 못 고쳐도 발표는 이어진다
+		}
+	};
+
+	const publish = (): void => {
+		published = true;
+		const m = capture();
+		if (m === null) return;
+		writeHash(m);
+		end?.send(m);
+	};
+
+	const stopAccepting = acceptPresenter(win, token, {
+		link: (l) => {
+			end = l;
+			// 늦게 연 발표자 보기도 그때까지의 경과 시간이 든 첫 상태를 받는다. 첫 publish 전에는 보내지 않는다.
+			const m = published ? capture() : null;
+			if (m !== null) l.send(m);
+		},
+		message: (cm) => {
+			const decision = decide(gate, cm.command, restart);
+			if (!(decision instanceof Accepted)) return;
+			gate = decision.gate;
+			o.onCommand(orderOf(cm.command.action));
+			publish(); // 처리할 때마다 전체 상태를 회신한다
+		},
+		beat: () => (published ? capture() : null)
+	});
+
+	const name = `ph-presenter-${token.value}`;
+	// features 가 없으면 Chromium·Safari 는 탭으로 연다. 탭이면 발표 화면이 가려지거나 전체 화면에서 밀려나고,
+	// 가려진 쪽은 타이머가 크게 느려져 박동이 quietMs 를 넘긴다. 그래서 popup 으로 별도 창을 연다.
+	const features = 'popup,width=1100,height=760';
+	return {
+		token: token.value,
+		initialAt,
+		openPresenter() {
+			// 같은 이름이라 이미 열린 발표자 보기가 있으면 새 창을 더 만들지 않고 그 창을 쓴다
+			const opened = win.open(withoutHash(win.location.href) + presenterHash(token), name, features);
+			return opened === null || opened === undefined ? 'blocked' : 'opened';
+		},
+		publish,
+		// 한글 자판에서도 KeyP 는 KeyP 다. 조합 중의 키와 단축키 조합은 입력이 아니다.
+		isOpenKey: (e) => e.code === 'KeyP' && !e.metaKey && !e.ctrlKey && !e.altKey && !e.isComposing,
+		close() {
+			stopAccepting();
+			end = null;
+		}
+	};
+}
+
+export function startPresenterLink(win: LinkWindow, o: { onState(s: PresenterSnapshot): void }): PresenterHandle {
+	const role = parseHash(win.location.hash);
+	if (!(role instanceof PresenterRole)) return { send: () => {}, close: () => {} };
+
+	const me = WindowId.random();
+	let seq = 0;
+	let last: PresenterState | null = null;
+	let end: PresenterEnd | null = null;
+
+	const show = (connected: boolean): void => {
+		if (last === null) return;
+		o.onState({
+			at: last.at.value,
+			total: last.total.value,
+			time: last.time.value,
+			elapsedMs: last.elapsed.value,
+			connected
+		});
+	};
+
+	// 같은 restart 에서 판이 앞서지 않는 상태는 옛것이다. restart 가 바뀌면 앞 상태를 버리고 새로 시작한다.
+	const take = (state: PresenterState): void => {
+		const same = last !== null && last.restart.equals(state.restart);
+		if (same && last !== null && !state.rev.isAfter(last.rev)) return;
+		last = state;
+		show(true);
+	};
+
+	const stop = connectToOpener(win, role.token, {
+		open: (l, first) => {
+			end = l;
+			take(first);
+		},
+		message: (m) => take(m.state),
+		lost: () => {
+			end = null;
+			show(false);
+		}
+	});
+
+	return {
+		send(action, at) {
+			// 끊겨 있으면 버린다. 나중에 한꺼번에 적용되지 않게 한다.
+			if (end === null || last === null) return;
+			const order = actionOf(action, at);
+			const next = CommandSeq.parse(seq + 1);
+			if (order === null || next instanceof InvalidNumber) return;
+			seq += 1;
+			end.send(new CommandMessage(new Command(me, next, last.restart, order)));
+		},
+		close() {
+			stop();
+			end = null;
+		}
+	};
+}
+
+const actionOf = (action: Action, at: number | undefined): Command['action'] | null => {
+	switch (action) {
+		case 'next':
+			return new Next();
+		case 'prev':
+			return new Prev();
+		case 'resetClock':
+			return new ResetClock();
+		case 'goto': {
+			const index = at === undefined ? new InvalidNumber() : StopIndex.parse(at);
+			return index instanceof InvalidNumber ? null : new GoTo(index);
+		}
+	}
+};

@@ -1,0 +1,19 @@
+{
+	"compilerOptions": {
+		"target": "ESNext",
+		"module": "ESNext",
+		"moduleResolution": "bundler",
+		"strict": true,
+		"noEmit": true,
+		"skipLibCheck": true,
+		"verbatimModuleSyntax": true,
+		"allowImportingTsExtensions": true,
+		"types": [],
+		"paths": {
+			"@presentation-hub/scene-kit": ["./.hub/scene-kit/index.ts"],
+			"svelte": ["./.hub/svelte"],
+			"svelte/*": ["./.hub/svelte/*"]
+		}
+	},
+	"include": ["scenes/**/*.ts", "scenes/**/*.svelte"]
+}

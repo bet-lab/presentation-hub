@@ -1,0 +1,495 @@
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { Load, LoadRejected, NoReplyTarget, ReplyTarget } from './load.model.ts';
+import { readLoad } from './message.wire.ts';
+import { createPlayer, type PlayerMessageEvent, type PlayerWindow } from './player.client.ts';
+
+const ORIGIN = 'http://hub.test';
+const BASE = `${ORIGIN}/g/0123456789abcdef/player.html`;
+const GEN = '/g/0123456789abcdef';
+
+type LoadOptions = { css?: unknown; props?: Record<string, unknown>; canvas?: unknown };
+
+const loadMessage = (seq: number, id: string, js: string, o: LoadOptions = {}): Record<string, unknown> => ({
+	type: 'load',
+	seq,
+	scene: { id, js, css: o.css ?? [] },
+	input: {
+		progress: 0,
+		time: 0,
+		props: o.props ?? { title: '제목' },
+		phase: 'active',
+		mode: 'edit',
+		seed: 0,
+		canvas: 'canvas' in o ? o.canvas : { width: 1280, height: 720 }
+	}
+});
+
+const fieldsOf = (read: Load | LoadRejected): string[] => {
+	if (!(read instanceof LoadRejected)) throw new Error('거절이 아니다');
+	return read.fields.map((f) => f.text).sort();
+};
+
+describe('readLoad', () => {
+	it('type 이 load 가 아니거나 input.canvas 가 1280×720|800 이 아니면 거절을 돌려준다', () => {
+		expect(readLoad(loadMessage(1, 'title', `${GEN}/scenes/title.js`), BASE)).toBeInstanceOf(Load);
+		expect(
+			readLoad(loadMessage(1, 'title', `${GEN}/scenes/title.js`, { canvas: { width: 1280, height: 800 } }), BASE)
+		).toBeInstanceOf(Load);
+
+		const mounted = readLoad({ type: 'mounted', seq: 1, scene: 'title' }, BASE);
+		expect(fieldsOf(mounted)).toEqual(['type']);
+		// 플레이어가 보낸 답이나 다른 메시지에는 답하지 않는다
+		expect(mounted instanceof LoadRejected && mounted.replyTo).toBeInstanceOf(NoReplyTarget);
+
+		for (const canvas of [{ width: 1280, height: 600 }, { width: 1920, height: 1080 }, { width: '1280', height: 720 }, null]) {
+			const read = readLoad(loadMessage(2, 'title', `${GEN}/scenes/title.js`, { canvas }), BASE);
+			expect(fieldsOf(read)).toEqual(['input.canvas']);
+			// seq 와 장면 id 를 읽었으므로 그 load 에 failed 로 답할 수 있다
+			expect(read instanceof LoadRejected && read.replyTo).toBeInstanceOf(ReplyTarget);
+		}
+		expect(fieldsOf(readLoad('load', BASE))).toEqual(['type']);
+		expect(fieldsOf(readLoad(null, BASE))).toEqual(['type']);
+	});
+
+	it('거절은 틀린 필드를 모두 담는다', () => {
+		const read = readLoad(
+			{
+				type: 'load',
+				seq: -1,
+				scene: { id: 'Bad Id', js: 'https://evil.test/g/0123456789abcdef/a.js', css: 'a.css' },
+				input: {
+					progress: 2,
+					time: -1,
+					props: [],
+					phase: 'shown',
+					mode: 'print',
+					seed: 1.5,
+					canvas: { width: 1280, height: 600 }
+				}
+			},
+			BASE
+		);
+		expect(fieldsOf(read)).toEqual(
+			[
+				'input.canvas',
+				'input.mode',
+				'input.phase',
+				'input.progress',
+				'input.props',
+				'input.seed',
+				'input.time',
+				'scene.css',
+				'scene.id',
+				'scene.js',
+				'seq'
+			].sort()
+		);
+		// seq 를 읽지 못하면 답할 곳이 없다
+		expect(read instanceof LoadRejected && read.replyTo).toBeInstanceOf(NoReplyTarget);
+
+		expect(fieldsOf(readLoad({ type: 'load', seq: 3 }, BASE))).toEqual(['input', 'scene']);
+	});
+
+	it('장면 주소는 플레이어와 출처가 같고 /g/<세대 id>/ 아래인 것만 받는다', () => {
+		const ok = [`${GEN}/scenes/a.js`, `${ORIGIN}${GEN}/scenes/a.js`, '/g/fedcba9876543210/chunks/b.js'];
+		for (const js of ok) expect(readLoad(loadMessage(1, 'a', js), BASE)).toBeInstanceOf(Load);
+		const bad = [
+			'https://evil.test/g/0123456789abcdef/scenes/a.js',
+			'/scenes/a.js',
+			'/g/0123/scenes/a.js',
+			`${GEN}/../../etc/passwd`,
+			'//evil.test/g/0123456789abcdef/a.js',
+			'data:text/javascript,export%20const%20mount=1',
+			`${GEN}`
+		];
+		for (const js of bad) expect(fieldsOf(readLoad(loadMessage(1, 'a', js), BASE))).toEqual(['scene.js']);
+		expect(fieldsOf(readLoad(loadMessage(1, 'a', `${GEN}/a.js`, { css: ['/other/a.css'] }), BASE))).toEqual([
+			'scene.css'
+		]);
+	});
+});
+
+// ---------- 플레이어 ----------
+
+type FakeWindow = {
+	win: PlayerWindow;
+	replies: unknown[];
+	send(data: unknown, from?: { origin?: string; source?: unknown }): void;
+};
+
+function fakeWindow(): FakeWindow {
+	const listeners = new Set<(event: PlayerMessageEvent) => void>();
+	const replies: unknown[] = [];
+	const parent = {
+		postMessage: (message: unknown, targetOrigin: string) => {
+			expect(targetOrigin).toBe(ORIGIN);
+			replies.push(message);
+		}
+	};
+	const win: PlayerWindow = {
+		parent,
+		location: { href: BASE, origin: ORIGIN },
+		innerWidth: 1280,
+		innerHeight: 720,
+		addEventListener: (type: 'message' | 'resize', listener: (event: PlayerMessageEvent) => void) => {
+			if (type === 'message') listeners.add(listener);
+		},
+		removeEventListener: (type: 'message' | 'resize', listener: (event: PlayerMessageEvent) => void) => {
+			if (type === 'message') listeners.delete(listener);
+		}
+	};
+	const send = (data: unknown, from: { origin?: string; source?: unknown } = {}): void => {
+		const event = { data, origin: from.origin ?? ORIGIN, source: from.source ?? parent };
+		for (const listener of listeners) listener(event);
+	};
+	return { win, replies, send };
+}
+
+type FakeInput = { props: Readonly<Record<string, unknown>> };
+
+/** props.title 을 <p> 로 그린다. title 이 없으면 mount 가 던진다. */
+const fakeScene = (label: string, log: string[] = []) => ({
+	scene: { id: label },
+	configureMedia: () => {
+		log.push(`configureMedia ${label}`);
+	},
+	mount: (target: HTMLElement, input: FakeInput) => {
+		const title = input.props.title;
+		if (typeof title !== 'string') throw new Error('props.title 이 없다');
+		log.push(`mount ${label}`);
+		const p = target.ownerDocument.createElement('p');
+		p.textContent = `${label}:${title}`;
+		target.append(p);
+		return {
+			update: () => {},
+			destroy: () => {
+				log.push(`destroy ${label}`);
+				p.remove();
+			}
+		};
+	}
+});
+
+const deferred = <T>(): { promise: Promise<T>; resolve(value: T): void } => {
+	let resolve: (value: T) => void = () => {};
+	const promise = new Promise<T>((r) => {
+		resolve = r;
+	});
+	return { promise, resolve };
+};
+
+const settle = async (): Promise<void> => {
+	for (let i = 0; i < 5; i++) await new Promise((r) => setTimeout(r, 0));
+};
+
+const stylesheets = (): string[] =>
+	[...document.head.querySelectorAll('link[rel="stylesheet"]')].map((l) => l.getAttribute('href') ?? '');
+
+let cleanup: Array<() => void> = [];
+afterEach(() => {
+	for (const f of cleanup) f();
+	cleanup = [];
+	document.head.replaceChildren();
+	document.body.replaceChildren();
+});
+
+function startFake(
+	chunks: Record<string, Promise<unknown> | unknown>,
+	styleLoaded: (link: HTMLLinkElement) => Promise<void> = async () => {}
+): FakeWindow & { root: HTMLElement; imported: string[]; close(): void } {
+	const fake = fakeWindow();
+	const root = document.createElement('div');
+	document.body.append(root);
+	const imported: string[] = [];
+	const player = createPlayer({
+		root,
+		win: fake.win,
+		resolver: (ref) => `/media/${ref.slice('media:'.length)}`,
+		importChunk: (url) => {
+			imported.push(url);
+			const chunk = chunks[url];
+			return chunk === undefined ? Promise.reject(new Error(`없는 청크: ${url}`)) : Promise.resolve(chunk);
+		},
+		styleLoaded
+	});
+	cleanup.push(player.close);
+	return { ...fake, root, imported, close: player.close };
+}
+
+describe('플레이어', () => {
+	it('seq 가 작은 load 의 결과가 늦게 와도 화면에 올리지 않는다', async () => {
+		const slow = deferred<unknown>();
+		const player = startFake({
+			[`${ORIGIN}${GEN}/scenes/a.js`]: slow.promise,
+			[`${ORIGIN}${GEN}/scenes/b.js`]: fakeScene('b')
+		});
+		player.send(loadMessage(1, 'a', `${GEN}/scenes/a.js`));
+		player.send(loadMessage(2, 'b', `${GEN}/scenes/b.js`));
+		await settle();
+		expect(player.root.textContent).toBe('b:제목');
+		expect(player.replies).toEqual([{ type: 'mounted', seq: 2, scene: 'b' }]);
+
+		slow.resolve(fakeScene('a'));
+		await settle();
+		expect(player.root.textContent).toBe('b:제목');
+		expect(player.replies).toEqual([{ type: 'mounted', seq: 2, scene: 'b' }]);
+
+		// 이미 지나간 seq 의 load 는 받지 않는다
+		player.send(loadMessage(2, 'a', `${GEN}/scenes/a.js`));
+		await settle();
+		expect(player.root.textContent).toBe('b:제목');
+	});
+
+	it('새 load 를 올리면 앞 load 가 건 스타일 노드가 문서에 없다', async () => {
+		const log: string[] = [];
+		const player = startFake({
+			[`${ORIGIN}${GEN}/scenes/a.js`]: fakeScene('a', log),
+			[`${ORIGIN}/g/fedcba9876543210/scenes/a.js`]: fakeScene('a2', log)
+		});
+		player.send(loadMessage(1, 'a', `${GEN}/scenes/a.js`, { css: [`${GEN}/assets/a.css`] }));
+		await settle();
+		expect(stylesheets()).toEqual([`${ORIGIN}${GEN}/assets/a.css`]);
+
+		// 같은 장면을 새 세대의 청크로 다시 올린다
+		player.send(
+			loadMessage(2, 'a', '/g/fedcba9876543210/scenes/a.js', { css: ['/g/fedcba9876543210/assets/a.css'] })
+		);
+		await settle();
+		expect(stylesheets()).toEqual([`${ORIGIN}/g/fedcba9876543210/assets/a.css`]);
+		expect(player.root.textContent).toBe('a2:제목');
+		expect(log).toEqual(['configureMedia a', 'mount a', 'destroy a', 'configureMedia a2', 'mount a2']);
+		expect(player.replies).toEqual([
+			{ type: 'mounted', seq: 1, scene: 'a' },
+			{ type: 'mounted', seq: 2, scene: 'a' }
+		]);
+	});
+
+	it('앞 load 의 스타일 하나가 아직 읽히는 중에 다음 load 를 올리면, 앞 load 가 건 스타일 노드는 그때 문서에 없다', async () => {
+		const held = deferred<void>();
+		const player = startFake(
+			{
+				[`${ORIGIN}${GEN}/scenes/a.js`]: fakeScene('a'),
+				[`${ORIGIN}${GEN}/scenes/b.js`]: fakeScene('b')
+			},
+			(link) => (link.href.endsWith('/a2.css') ? held.promise : Promise.resolve())
+		);
+		player.send(loadMessage(1, 'a', `${GEN}/scenes/a.js`, { css: [`${GEN}/assets/a1.css`, `${GEN}/assets/a2.css`] }));
+		await settle();
+		expect(stylesheets()).toEqual([`${ORIGIN}${GEN}/assets/a1.css`, `${ORIGIN}${GEN}/assets/a2.css`]);
+
+		player.send(loadMessage(2, 'b', `${GEN}/scenes/b.js`, { css: [`${GEN}/assets/b.css`] }));
+		await settle();
+		expect(player.root.textContent).toBe('b:제목');
+		expect(stylesheets()).toEqual([`${ORIGIN}${GEN}/assets/b.css`]);
+		expect(player.replies).toEqual([{ type: 'mounted', seq: 2, scene: 'b' }]);
+
+		// 앞 스타일이 늦게 읽혀도 아무것도 바뀌지 않는다
+		held.resolve();
+		await settle();
+		expect(stylesheets()).toEqual([`${ORIGIN}${GEN}/assets/b.css`]);
+		expect(player.root.textContent).toBe('b:제목');
+		expect(player.replies).toEqual([{ type: 'mounted', seq: 2, scene: 'b' }]);
+	});
+
+	it('close() 뒤에는 청크나 스타일이 늦게 와도 mount 하지 않고 답하지 않으며, 건 스타일 노드도 없다', async () => {
+		// 청크를 기다리는 중에 닫는다
+		const chunk = deferred<unknown>();
+		const log: string[] = [];
+		const first = startFake({ [`${ORIGIN}${GEN}/scenes/a.js`]: chunk.promise });
+		first.send(loadMessage(1, 'a', `${GEN}/scenes/a.js`));
+		await settle();
+		first.close();
+		chunk.resolve(fakeScene('a', log));
+		await settle();
+		expect(log).toEqual([]);
+		expect(first.root.textContent).toBe('');
+		expect(first.replies).toEqual([]);
+
+		// 스타일을 기다리는 중에 닫는다
+		const style = deferred<void>();
+		const second = startFake({ [`${ORIGIN}${GEN}/scenes/b.js`]: fakeScene('b', log) }, () => style.promise);
+		second.send(loadMessage(1, 'b', `${GEN}/scenes/b.js`, { css: [`${GEN}/assets/b.css`] }));
+		await settle();
+		expect(stylesheets()).toEqual([`${ORIGIN}${GEN}/assets/b.css`]);
+		second.close();
+		expect(stylesheets()).toEqual([]);
+		style.resolve();
+		await settle();
+		expect(log).toEqual([]);
+		expect(second.root.textContent).toBe('');
+		expect(second.replies).toEqual([]);
+		expect(stylesheets()).toEqual([]);
+
+		// 장면이 준비되기를 기다리는 중에 닫는다
+		const ready = deferred<void>();
+		const slow = {
+			...fakeScene('c', log),
+			mount: (target: HTMLElement) => {
+				log.push('mount c');
+				target.textContent = 'c';
+				return { ready: ready.promise, update: () => {}, destroy: () => log.push('destroy c') };
+			}
+		};
+		const third = startFake({ [`${ORIGIN}${GEN}/scenes/c.js`]: slow });
+		third.send(loadMessage(1, 'c', `${GEN}/scenes/c.js`));
+		await settle();
+		third.close();
+		ready.resolve();
+		await settle();
+		expect(log).toEqual(['configureMedia c', 'mount c', 'destroy c']);
+		expect(third.root.textContent).toBe('');
+		expect(third.replies).toEqual([]);
+	});
+
+	it('load 의 scene.js 나 css 가 같은 출처의 /g/<세대 id>/ 아래 주소가 아니면 불러오지 않고 failed 로 답한다', async () => {
+		const player = startFake({ 'https://evil.test/g/0123456789abcdef/scenes/a.js': fakeScene('a') });
+		player.send(loadMessage(1, 'a', 'https://evil.test/g/0123456789abcdef/scenes/a.js'));
+		player.send(loadMessage(2, 'a', `${GEN}/scenes/a.js`, { css: ['https://evil.test/x.css'] }));
+		await settle();
+		expect(player.imported).toEqual([]);
+		expect(stylesheets()).toEqual([]);
+		expect(player.replies).toEqual([
+			{ type: 'failed', seq: 1, scene: 'a', message: expect.stringContaining('scene.js') },
+			{ type: 'failed', seq: 2, scene: 'a', message: expect.stringContaining('scene.css') }
+		]);
+	});
+
+	it('장면의 mount 가 던지면 failed 와 그 까닭으로 답하고, 다음 load 는 그대로 받는다', async () => {
+		const player = startFake({ [`${ORIGIN}${GEN}/scenes/a.js`]: fakeScene('a') });
+		player.send(loadMessage(1, 'a', `${GEN}/scenes/a.js`, { props: {} }));
+		await settle();
+		expect(player.replies).toEqual([
+			{ type: 'failed', seq: 1, scene: 'a', message: expect.stringContaining('props.title 이 없다') }
+		]);
+		expect(player.root.textContent).toBe('');
+
+		player.send(loadMessage(2, 'a', `${GEN}/scenes/a.js`, { props: { title: '다시' } }));
+		await settle();
+		expect(player.root.textContent).toBe('a:다시');
+		expect(player.replies.at(-1)).toEqual({ type: 'mounted', seq: 2, scene: 'a' });
+	});
+
+	it('장면의 준비가 실패한 뒤 그 장면의 destroy 가 던져도, 준비의 실패로 한 번 답하고 올린 것을 거둔다', async () => {
+		const errors = vi.spyOn(console, 'error').mockImplementation(() => {});
+		cleanup.push(() => errors.mockRestore());
+		const broken = {
+			scene: {},
+			configureMedia: () => {},
+			mount: (target: HTMLElement) => {
+				target.textContent = 'a';
+				return {
+					ready: Promise.reject(new Error('준비하지 못했다')),
+					update: () => {},
+					destroy: () => {
+						throw new Error('destroy 가 던졌다');
+					}
+				};
+			}
+		};
+		const player = startFake({
+			[`${ORIGIN}${GEN}/scenes/a.js`]: broken,
+			[`${ORIGIN}${GEN}/scenes/b.js`]: fakeScene('b')
+		});
+		player.send(loadMessage(1, 'a', `${GEN}/scenes/a.js`, { css: [`${GEN}/assets/a.css`] }));
+		await settle();
+		expect(player.replies).toEqual([
+			{ type: 'failed', seq: 1, scene: 'a', message: expect.stringContaining('준비하지 못했다') }
+		]);
+		expect(player.root.textContent).toBe('');
+		expect(stylesheets()).toEqual([]);
+		// 거두다 난 오류는 적어 두기만 한다
+		expect(errors).toHaveBeenCalledWith(expect.any(String), expect.objectContaining({ message: 'destroy 가 던졌다' }));
+
+		player.send(loadMessage(2, 'b', `${GEN}/scenes/b.js`));
+		await settle();
+		expect(player.root.textContent).toBe('b:제목');
+		expect(player.replies.at(-1)).toEqual({ type: 'mounted', seq: 2, scene: 'b' });
+	});
+
+	it('그리던 장면의 destroy 가 던져도 다음 장면을 올리고, close() 도 던지지 않는다', async () => {
+		const errors = vi.spyOn(console, 'error').mockImplementation(() => {});
+		cleanup.push(() => errors.mockRestore());
+		const throwing = (label: string) => {
+			const scene = fakeScene(label);
+			return {
+				...scene,
+				mount: (target: HTMLElement, input: FakeInput) => ({
+					...scene.mount(target, input),
+					destroy: () => {
+						target.replaceChildren();
+						throw new Error(`destroy ${label} 가 던졌다`);
+					}
+				})
+			};
+		};
+		const player = startFake({
+			[`${ORIGIN}${GEN}/scenes/a.js`]: throwing('a'),
+			[`${ORIGIN}${GEN}/scenes/b.js`]: throwing('b')
+		});
+		player.send(loadMessage(1, 'a', `${GEN}/scenes/a.js`, { css: [`${GEN}/assets/a.css`] }));
+		await settle();
+		player.send(loadMessage(2, 'b', `${GEN}/scenes/b.js`, { css: [`${GEN}/assets/b.css`] }));
+		await settle();
+		expect(player.root.textContent).toBe('b:제목');
+		expect(stylesheets()).toEqual([`${ORIGIN}${GEN}/assets/b.css`]);
+		expect(player.replies).toEqual([
+			{ type: 'mounted', seq: 1, scene: 'a' },
+			{ type: 'mounted', seq: 2, scene: 'b' }
+		]);
+
+		expect(() => player.close()).not.toThrow();
+		expect(player.root.textContent).toBe('');
+		expect(stylesheets()).toEqual([]);
+		expect(errors).toHaveBeenCalledTimes(2);
+	});
+
+	it('장면 청크를 읽지 못하거나 mount 를 내보내지 않으면 failed 로 답하고 그리던 장면은 그대로 둔다', async () => {
+		const player = startFake({
+			[`${ORIGIN}${GEN}/scenes/a.js`]: fakeScene('a'),
+			[`${ORIGIN}${GEN}/scenes/empty.js`]: { scene: {} }
+		});
+		player.send(loadMessage(1, 'a', `${GEN}/scenes/a.js`));
+		await settle();
+		player.send(loadMessage(2, 'b', `${GEN}/scenes/missing.js`));
+		await settle();
+		player.send(loadMessage(3, 'empty', `${GEN}/scenes/empty.js`));
+		await settle();
+		expect(player.root.textContent).toBe('a:제목');
+		expect(player.replies).toEqual([
+			{ type: 'mounted', seq: 1, scene: 'a' },
+			{ type: 'failed', seq: 2, scene: 'b', message: expect.stringContaining('없는 청크') },
+			{ type: 'failed', seq: 3, scene: 'empty', message: expect.stringContaining('mount') }
+		]);
+	});
+
+	it('부모 창이 아니거나 출처가 다른 메시지는 받지 않는다', async () => {
+		const player = startFake({ [`${ORIGIN}${GEN}/scenes/a.js`]: fakeScene('a') });
+		player.send(loadMessage(1, 'a', `${GEN}/scenes/a.js`), { origin: 'https://evil.test' });
+		player.send(loadMessage(2, 'a', `${GEN}/scenes/a.js`), { source: {} });
+		await settle();
+		expect(player.imported).toEqual([]);
+		expect(player.replies).toEqual([]);
+	});
+
+	it('장면 모듈의 configureMedia 로 해석기를 건 뒤 mount 한다', async () => {
+		const resolved: string[] = [];
+		// 장면 청크마다 scene-kit 사본이 따로 있어, 해석기도 그 청크의 것에 건다
+		let resolver: ((ref: string) => string) | null = null;
+		const scene = {
+			scene: {},
+			configureMedia: (next: (ref: string) => string) => {
+				resolver = next;
+			},
+			mount: (target: HTMLElement) => {
+				if (resolver === null) throw new Error('해석기를 걸기 전에 mount 했다');
+				resolved.push(resolver(`media:${'a'.repeat(64)}`));
+				target.textContent = 'ok';
+				return { update: () => {}, destroy: () => {} };
+			}
+		};
+		const player = startFake({ [`${ORIGIN}${GEN}/scenes/a.js`]: scene });
+		player.send(loadMessage(1, 'a', `${GEN}/scenes/a.js`));
+		await settle();
+		expect(resolved).toEqual([`/media/${'a'.repeat(64)}`]);
+	});
+});
