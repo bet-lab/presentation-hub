@@ -377,11 +377,14 @@ describe.each(MODES)('감시 빌드($name)', ({ mode }) => {
 	});
 
 	it('정적 검사에 걸리는 테마를 넣으면 빌드 알림의 themeErrors 에 실리고, 세대에서 그 테마만 빠진다', async () => {
+		// 감시 밖(같은 파일 시스템의 이 시험만의 임시 폴더)에서 테마 폴더를 다 쓴 뒤 rename 으로 넣는다. 그래서 감시가 받는 빌드는
+		// 빈 폴더나 쓰는 도중의 theme.css 를 읽지 않는다
+		const staged = await tempDir('ph-watch-staged-');
 		const mark = w.mark();
-		await mkdir(file('themes/no-accent'), { recursive: true });
-		await writeFile(file('themes/no-accent/theme.css'), themeCss('no-accent', '', ['--color-accent']));
 		try {
-			// 폴더만 생긴 때에도 빌드가 돌 수 있다(그 빌드에는 그 테마가 없다). theme.css 를 읽은 빌드의 알림을 본다
+			await mkdir(join(staged.dir, 'no-accent'));
+			await writeFile(join(staged.dir, 'no-accent', 'theme.css'), themeCss('no-accent', '', ['--color-accent']));
+			await rename(join(staged.dir, 'no-accent'), file('themes/no-accent'));
 			const event = await w.next(mark, (e) => !e.ok || e.themeErrors.length > 0);
 			if (!event.ok) throw new Error(`빌드가 거절됐다: ${JSON.stringify(event.errors)}`);
 			expect(event.themeErrors.map((e) => [e.theme, e.rule])).toEqual([['no-accent', 'theme-contract']]);
@@ -392,6 +395,7 @@ describe.each(MODES)('감시 빌드($name)', ({ mode }) => {
 			expect(Object.hasOwn(current.generation?.manifest.themes ?? {}, 'no-accent')).toBe(false);
 		} finally {
 			await rm(file('themes/no-accent'), { recursive: true, force: true });
+			await staged.cleanup();
 		}
 		await w.settled();
 		expect((await w.gens.current()).lastBuild).toMatchObject({ ok: true, themeErrors: [] });

@@ -56,14 +56,15 @@ describe('themeTokensModule', () => {
 	});
 
 	it.each([
-		['계약 이름이 빠짐', `${ROOT} {\n\t--a: 1px;\n}\n`, ['--a', '--b'], /--b/],
-		['var() 가 계약 밖 이름을 부름', `${ROOT} {\n\t--a: var(--x);\n\t--x: 1px;\n}\n`, ['--a'], /--x/],
-		['var() 가 정의되지 않은 이름을 부름', `${ROOT} {\n\t--a: var(--b);\n}\n`, ['--a', '--b'], /--b/],
+		['계약 이름이 빠짐', `${ROOT} {\n\t--a: 1px;\n}\n`, ['--a', '--b'], /계약 이름을 선언하지 않았다: --b/],
+		['var() 가 계약 밖 이름을 부름', `${ROOT} {\n\t--a: var(--x);\n\t--x: 1px;\n}\n`, ['--a'], /var\(--x\) 가 계약 밖 이름/],
+		// 계약 이름은 모두 선언했고, 값이 부르는 이름만 어디에도 없다
+		['var() 가 정의되지 않은 이름을 부름', `${ROOT} {\n\t--a: var(--z);\n}\n`, ['--a'], /var\(--z\) 가 선언하지 않은/],
 		['var() 가 대체값을 가짐', `${ROOT} {\n\t--a: var(--b, 2px);\n\t--b: 1px;\n}\n`, ['--a', '--b'], /var\(--b, 2px\)/],
 		['두 이름의 순환', `${ROOT} {\n\t--a: var(--b);\n\t--b: var(--a);\n}\n`, ['--a', '--b'], /순환/],
 		['제 자신을 부름', `${ROOT} {\n\t--a: var(--a);\n}\n`, ['--a'], /순환/],
-		['조건부 선언', `${ROOT} {\n\t--a: 1px;\n}\n@media (min-width: 1px) {\n\t${ROOT} {\n\t\t--a: 2px;\n\t}\n}\n`, ['--a'], /--a/],
-		['같은 이름을 두 번 선언', `${ROOT} {\n\t--a: 1px;\n}\n${ROOT} {\n\t--a: 2px;\n}\n`, ['--a'], /--a/],
+		['조건부 선언', `${ROOT} {\n\t--a: 1px;\n}\n@media (min-width: 1px) {\n\t${ROOT} {\n\t\t--a: 2px;\n\t}\n}\n`, ['--a'], /--a 를 조건부나 중첩 규칙에서/],
+		['같은 이름을 두 번 선언', `${ROOT} {\n\t--a: 1px;\n}\n${ROOT} {\n\t--a: 2px;\n}\n`, ['--a'], /--a 를 두 번 선언했다/],
 		['CSS 로 읽지 못함', `${ROOT} {\n\t--a: 1px;\n`, ['--a'], /./]
 	])('%s → 실패한다', (_, css, names, message) => {
 		expect(() => themeTokensModule(css, names)).toThrow(ThemeTokensError);
