@@ -6,10 +6,12 @@ import { expect, test, type Frame, type Page } from '@playwright/test';
 import { copyExampleContent } from '../helpers/build.ts';
 import { copyFixtureContent, realContentRoot } from '../helpers/content.ts';
 import { startHub, type Hub } from '../helpers/hub.ts';
+import { worktreeChanges, worktreeSnapshot, type WorktreeSnapshot } from '../helpers/worktree.ts';
 
 // 서버를 한 번 띄우고 내용을 고치며 본다. 서버는 시험 사이에 다시 띄우지 않는다.
 // 내용은 리포 밖 복사본이다. @real 시험만 HUB_TEST_CONTENT 가 있으면 그 폴더에서 돌고, 제 이름(hub-test-<무작위>)으로
 // 더한 장면만 다룬 뒤 지운다. 있는 장면(media-card)을 고치는 시험은 언제나 복사본에서 돈다.
+// 실제 내용으로 돌 때는 허브를 띄우기 전과 닫은 뒤의 워크트리(추적하지 않는 파일과 git status 포함)가 같아야 한다.
 
 const DOT_PNG = fileURLToPath(new URL('../fixtures/media/dot.png', import.meta.url));
 const LATENCY = fileURLToPath(new URL('../../reports/watch-latency.json', import.meta.url));
@@ -132,14 +134,26 @@ test.describe('제 이름으로 더한 장면', () => {
 		return id;
 	};
 
+	// 실제 내용 워크트리의 처음 모습. 실제 내용이 아니면 없다
+	let started: WorktreeSnapshot | undefined;
+
 	test.beforeAll(async () => {
 		test.setTimeout(120_000);
-		site = await openSite(realContentRoot() === undefined ? 'fixture' : 'real');
+		const real = realContentRoot();
+		if (real !== undefined) started = await worktreeSnapshot(real);
+		site = await openSite(real === undefined ? 'fixture' : 'real');
 	});
 
 	test.afterAll(async () => {
-		for (const id of created) await removeOwn(site.root, id);
-		await site?.close();
+		try {
+			for (const id of created) await removeOwn(site.root, id);
+		} finally {
+			await site?.close();
+		}
+		const real = realContentRoot();
+		if (real === undefined || started === undefined) return;
+		const changes = worktreeChanges(started, await worktreeSnapshot(real));
+		if (changes.length > 0) throw new Error(`시험이 끝난 뒤 실제 내용 워크트리가 처음과 다르다:\n${changes.join('\n')}`);
 	});
 
 	test('장면 폴더를 더하면 목록에 나타난다', { tag: '@real' }, async ({ page }) => {

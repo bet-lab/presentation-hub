@@ -1,22 +1,20 @@
-import { execFile } from 'node:child_process';
-import { createHash, randomBytes } from 'node:crypto';
-import { mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises';
+import { randomBytes } from 'node:crypto';
+import { mkdir, rename, rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
-import { promisify } from 'node:util';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { scanScenes } from '../../src/slices/scene-catalog/index.server.ts';
 import { buildGeneration, createGenerations } from '../../src/slices/stage-build/index.server.ts';
 import { BUILDER, HUB, quietLog, tempDir } from '../helpers/build.ts';
 import { realContentRoot } from '../helpers/content.ts';
+import { worktreeChanges, worktreeSnapshot, type WorktreeSnapshot } from '../helpers/worktree.ts';
 
 // 실제 내용 워크트리(HUB_TEST_CONTENT)에서 돌려도 되는 것만 본다. 워크트리를 그대로 빌드하고, 이 시험만의 이름
-// (hub-test-<무작위>)으로 장면 폴더를 더하고 고치고 이름을 바꾸고 지우며 감시를 보고, 끝난 뒤 추적 파일의
-// 해시가 처음과 같은지 본다. package.json 을 고치거나 있는 장면을 건드리는 시험은 여기에 두지 않는다.
+// (hub-test-<무작위>)으로 장면 폴더를 더하고 고치고 이름을 바꾸고 지우며 감시를 보고, 끝난 뒤 워크트리 전체가
+// 처음과 같은지 본다(추적 파일의 해시와 추적하지 않는 파일, git status. git 이 무시하는 파일은 뺀다). package.json 을 고치거나 있는 장면을 건드리는 시험은 여기에 두지 않는다.
 // HUB_TEST_CONTENT 가 없으면 건너뛴다.
 
 const root = realContentRoot();
 const WAIT_MS = 60_000;
-const git = promisify(execFile);
 const sleep = (ms: number): Promise<void> => new Promise((r) => setTimeout(r, ms));
 
 const OWN = /^hub-test-[0-9a-f]{8}$/;
@@ -49,18 +47,6 @@ const sceneSvelte = (word: string): string =>
 		''
 	].join('\n');
 
-/** 추적 파일마다 내용의 해시. 파일 목록은 git 이 알려 준다 */
-async function trackedHashes(dir: string): Promise<Record<string, string>> {
-	const { stdout } = await git('git', ['-C', dir, 'ls-files', '-z'], { maxBuffer: 64 * 1024 * 1024 });
-	const out: Record<string, string> = {};
-	for (const rel of stdout.split('\0').filter((p) => p !== '')) {
-		out[rel] = createHash('sha256')
-			.update(await readFile(join(dir, rel)))
-			.digest('hex');
-	}
-	return out;
-}
-
 describe.skipIf(root === undefined)('실제 내용 워크트리', () => {
 	const content = root ?? '';
 	const sceneDir = (id: string): string => join(content, 'scenes', id);
@@ -81,11 +67,11 @@ describe.skipIf(root === undefined)('실제 내용 워크트리', () => {
 		await rm(sceneDir(id), { recursive: true, force: true });
 	};
 
-	let before: Record<string, string>;
+	let before: WorktreeSnapshot;
 	let cache: { dir: string; cleanup(): Promise<void> };
 
 	beforeAll(async () => {
-		before = await trackedHashes(content);
+		before = await worktreeSnapshot(content);
 		cache = await tempDir('ph-real-cache-');
 	});
 
@@ -144,8 +130,8 @@ describe.skipIf(root === undefined)('실제 내용 워크트리', () => {
 		}
 	}, 240_000);
 
-	it('끝난 뒤 추적 파일의 해시가 처음과 같다', async () => {
+	it('끝난 뒤 워크트리에 바뀐 파일이 없다(추적하지 않는 파일과 git status 포함)', async () => {
 		for (const id of created) await removeOwn(id);
-		expect(await trackedHashes(content)).toEqual(before);
+		expect(worktreeChanges(before, await worktreeSnapshot(content))).toEqual([]);
 	});
 });
