@@ -309,12 +309,18 @@ export function animationNameProblems(sheet: ThemeSheet, theme: ThemeName, rootD
 
 // ---------- 파일 ----------
 
-/** 테마 폴더 안의 상대 경로면 그 파일. 스킴, //, /, \, .. 조각(%2e 인코딩 포함), ?·#, 빈 값은 null */
+/**
+ * 글꼴 파일 경로에 둘 수 있는 꼴(원장 판정 R17). 이스케이프를 푼 경로 전체가 영문자·숫자·`.`·`_`·`-` 로 된 조각을 `/` 로 이은 것이고,
+ * 맨 앞에만 `./` 를 둘 수 있다. 빈칸·제어문자·`%`·`\`·`?`·`#`·`:`·한글 같은 글자는 URL 파서가 걷거나 지우거나 바꿔
+ * 브라우저가 부르는 곳과 빌더가 찾는 파일을 어긋나게 할 수 있어 받지 않는다.
+ */
+const FONT_PATH = /^(?:\.\/)?[A-Za-z0-9._-]+(?:\/[A-Za-z0-9._-]+)*$/;
+
+/** 테마 폴더 안의 파일이면 맨 앞의 ./ 를 뗀 경로. 꼴에 맞지 않거나 . 이나 .. 조각이 있으면 null */
 const relativeFile = (url: CssUrl): FontFile | null => {
-	const path = url.target;
-	if (path === '' || /^[a-z][a-z0-9+.-]*:/i.test(path) || /^[/\\]/.test(path) || /[?#]/.test(path)) return null;
-	const segments = path.split(/[/\\]/).map((segment) => segment.replace(/%2e/gi, '.'));
-	return segments.includes('..') ? null : FontFile.of(path);
+	if (!FONT_PATH.test(url.target)) return null;
+	const segments = (url.target.startsWith('./') ? url.target.slice(2) : url.target).split('/');
+	return segments.some((segment) => segment === '.' || segment === '..') ? null : FontFile.of(segments.join('/'));
 };
 
 /** @font-face 의 src 하나를 쉼표로 나눈 출처마다: 맨 앞이 url()·src() 이고 뒤에는 format()·tech() 만 있어야 한다 */
@@ -344,7 +350,7 @@ export function urlProblems(sheet: ThemeSheet, theme: ThemeName): ThemeProblem[]
 	return problems;
 }
 
-/** @font-face 의 src 가 가리키는 테마 폴더 안의 파일. 처음 나온 차례로, 겹치지 않게 */
+/** @font-face 의 src 가 가리키는 테마 폴더 안의 파일. 통과한 경로만, 맨 앞의 ./ 를 뗀 꼴로, 처음 나온 차례로, 겹치지 않게 */
 export function themeFontFiles(sheet: ThemeSheet): FontFile[] {
 	const out: FontFile[] = [];
 	for (const decl of fontSources(sheet)) {

@@ -551,3 +551,45 @@ describe('고침 1: :nth-child 의 of S 를 주석·이스케이프와 함께 �
 		expect(rules(themeCss({ extra }))).toEqual(['theme-syntax']);
 	});
 });
+
+describe('고침 1: 글꼴 src 의 경로는 정해 둔 글자만 받는다(R17)', () => {
+	const face = (source: string): string => `@font-face { font-family: ${ID}__x; src: ${source}; }`;
+
+	it.each([
+		['앞의 제어문자 뒤 원격 주소', 'url("\\1 https://evil.test/x.woff2")'],
+		['탭으로 가른 스킴', 'url("ht\\9 tps://evil.test/x.woff2")'],
+		['앞의 제어문자 뒤 절대 경로', 'url("\\1 /abs/x.woff2")'],
+		['탭으로 가른 ..', 'url("fonts/.\\9 ./x.woff2")'],
+		['인코딩한 ../', 'url(fonts/%2e%2e%2f%2e%2e%2fx.woff2)'],
+		['빈칸', 'url("fonts/my font.woff2")'],
+		['한글', 'url("fonts/한글.woff2")'],
+		['%20', 'url(fonts/a%20b.woff2)'],
+		['. 조각', 'url(fonts/./a.woff2)'],
+		['빈 조각', 'url(fonts//a.woff2)'],
+		['끝의 /', 'url(fonts/)'],
+		['앞의 빈칸', 'url(" fonts/a.woff2")']
+	])('%s', (_name, source) => {
+		const found = errors(themeCss({ extra: face(source) }));
+		expect(found.map((error) => error.rule)).toEqual(['theme-url']);
+		expect(found[0]?.message).toContain('영문자·숫자');
+	});
+
+	it.each([
+		['fonts/a.woff2', 'url(fonts/a.woff2)'],
+		['./fonts/sub/a-b_c.1.woff2', 'url("./fonts/sub/a-b_c.1.woff2") format("woff2")'],
+		['괄호 안 빈칸', 'url( fonts/a.woff2 )']
+	])('%s 는 지난다', (_name, source) => {
+		expect(rules(themeCss({ extra: face(source) }))).toEqual([]);
+	});
+
+	it('글꼴 파일 목록은 통과한 경로만 맨 앞의 ./ 를 떼고 한 번씩 낸다', () => {
+		const read = readThemeCss(
+			themeCss({
+				extra: `${face('url(./a.woff2), url(a.woff2), url("\\1 https://evil.test/x.woff2")')}
+				${face('url("./fonts/sub/a-b_c.1.woff2"), url(fonts/a%20b.woff2)')}`
+			})
+		);
+		const files = read instanceof ThemeSheet ? themeFontFiles(read).map((file) => file.path) : [];
+		expect(files).toEqual(['fonts/sans.woff2', 'a.woff2', 'fonts/sub/a-b_c.1.woff2']);
+	});
+});

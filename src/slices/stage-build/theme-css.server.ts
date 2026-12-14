@@ -90,7 +90,8 @@ const functionOf = (node: valueParser.FunctionNode): CssToken => {
 	const name = unescapeCss(node.value).toLowerCase();
 	if (name === 'url' || name === 'src') {
 		const target = node.nodes.find((child) => child.type === 'word' || child.type === 'string');
-		return CssUrl.of(target === undefined ? '' : unescapeCss(target.value).trim());
+		// 앞뒤 빈칸을 걷지 않는다. 경로에 둘 수 있는 글자는 판정이 정한다(원장 판정 R17)
+		return CssUrl.of(target === undefined ? '' : unescapeCss(target.value));
 	}
 	if (name === 'var') return varOf(node);
 	return CssFunction.of(name, tokensOf(node.nodes, STRING_URL_FUNCTIONS.includes(name)));

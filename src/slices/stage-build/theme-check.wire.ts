@@ -183,7 +183,7 @@ const errorJson = (problem: ThemeProblem): { rule: string; message: string } => 
 	if (problem instanceof ThemeFontSrcNotRelative) {
 		return {
 			rule: 'theme-url',
-			message: `@font-face 의 src 가 테마 폴더 안의 상대 경로가 아니다(${at(problem.line)}): ${problem.source.text}`
+			message: `@font-face 의 src 가 테마 폴더 안의 글꼴 파일을 가리키지 않는다(${at(problem.line)}): ${problem.source.text}. 출처마다 url() 하나와 format()·tech() 만 두고, 글꼴 파일 경로는 영문자·숫자·\`.\`·\`_\`·\`-\` 와 \`/\` 만 쓰는 상대 경로다(\`.\`·\`..\` 조각 없이)`
 		};
 	}
 	const unreachable: never = problem;
