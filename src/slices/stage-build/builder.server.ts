@@ -1,5 +1,4 @@
 import { execFile } from 'node:child_process';
-import { createHash } from 'node:crypto';
 import { mkdir, mkdtemp, readdir, readFile, realpath, rename, rm, writeFile } from 'node:fs/promises';
 import { dirname, join, relative, resolve } from 'node:path';
 import { stripVTControlCharacters } from 'node:util';
@@ -37,11 +36,12 @@ import {
 	type PathScopeJson,
 	type BuildRequestJson
 } from './generation.wire.ts';
-import type { ListScenes, SceneListJson } from './ports.ts';
+import type { ListScenes, SceneListJson, ThemeContractJson } from './ports.ts';
 import { pathScopeOf, withSnapshotRoots } from './path-scope.server.ts';
 import { evaluateSceneMetas, metaBuild } from './scene-meta.server.ts';
 import { sceneEntryId, sceneGuard, sceneIdOfFacade, SINGLE_ENTRY, type SceneRootJson } from './resolve-plugin.server.ts';
 import { captureSources, checkSceneIds, findForbiddenApis, generationId, snapshotRoots, type SourceSnapshot } from './scene-source.server.ts';
+import { checkThemes, listThemes, writeThemes, type PassedTheme, type ThemeFile } from './theme-build.server.ts';
 
 // 플레이어와 모든 장면·테마를 프로덕션 조건으로 묶어 세대를 만든다(설계 5.2절).
 // vite 와 Svelte 플러그인은 빌드 함수 안에서 불러온다. 서버가 쓰는 builder-process.server.ts 와 같은 공개 면에서 나가므로,
@@ -55,10 +55,8 @@ export type BuildLog = (text: string) => void;
 const stderrLog: BuildLog = (text) => {
 	process.stderr.write(text);
 };
-/** 빌드 내내 같은 CSS 를 쓴다. */
-type ThemeFile = { id: string; bytes: Buffer };
 
-/** 빌드 전 검사를 모두 통과한 소스 */
+/** 빌드 전 검사를 모두 통과한 소스. themes 는 아직 테마 정적 검사를 거치지 않은 것이다(굽기는 테마를 쓰지 않는다) */
 type Prepared = {
 	hubRoot: string;
 	snapshot: SourceSnapshot;
@@ -71,9 +69,6 @@ type Prepared = {
 const PLAYER_DIR = join('src', 'apps', 'player');
 const PLAYER_HTML = 'player.html';
 const PLAYER_INPUT = '_player';
-const THEME_FILE = 'theme.css';
-// 장면 id 와 같은 꼴. 테마 폴더 이름이 곧 테마 id 다
-const THEME_ID = /^[a-z0-9]+(?:-[a-z0-9]+)*(?:--[a-z0-9]+(?:-[a-z0-9]+)*)?$/;
 
 const errorText = (error: unknown): string =>
 	stripVTControlCharacters(error instanceof Error ? error.message : String(error));
@@ -120,18 +115,6 @@ const realOrSame = async (path: string): Promise<string> => {
 };
 
 // ---------- 빌드 전 검사 ----------
-
-/** 같은 테마 뿌리의 스냅샷에 들어온 <테마 id>/theme.css 만 내보낸다. */
-const listThemes = async (root: string, snapshot: SourceSnapshot): Promise<ThemeFile[]> => {
-	const themes: ThemeFile[] = [];
-	for (const name of (await readdir(root)).toSorted()) {
-		if (!THEME_ID.test(name)) continue;
-		const file = join(root, name, THEME_FILE);
-		const bytes = snapshot.sources.get(await realOrSame(file));
-		if (bytes) themes.push({ id: name, bytes });
-	}
-	return themes;
-};
 
 const readPreview = async (path: string): Promise<{ value: unknown } | { error: string }> => {
 	try {
@@ -433,8 +416,6 @@ async function sceneMetas(
 	);
 }
 
-const hashName = (bytes: Buffer): string => createHash('sha256').update(bytes).digest('hex').slice(0, 8);
-
 /** 세대 폴더들이 놓이는 곳. 세대 파일을 내주는 serve.server.ts 도 같은 자리를 본다 */
 export const generationsDir = (cacheDir: string): string => join(cacheDir, 'generations');
 
@@ -486,9 +467,13 @@ const built = (id: string, dir: string, manifest: ManifestJson): Built | BuildRe
 	return new Built(new Generation(genId, genDir, Manifest.of(manifest)));
 };
 
-/** 세대를 만들어 임시 폴더에 쓴 뒤 세대 폴더로 이름을 바꾼다. 실패하면 임시 폴더를 지운다. */
+/**
+ * 세대를 만들어 임시 폴더에 쓴 뒤 세대 폴더로 이름을 바꾼다. 실패하면 임시 폴더를 지운다.
+ * themes 는 테마 정적 검사를 통과한 테마다. 걸린 테마는 세대에 넣지 않는다.
+ */
 async function writeGeneration(
 	prepared: Prepared,
+	themes: readonly PassedTheme[],
 	id: string,
 	cacheDir: string,
 	log: BuildLog
@@ -543,15 +528,7 @@ async function writeGeneration(
 		await rm(metaDir, { recursive: true, force: true });
 		if (metas instanceof BuildRejected) return metas;
 
-		// 테마의 theme.css 는 해시 이름으로 싣는다
-		const themes: ManifestJson['themes'] = {};
-		await mkdir(join(tmp, 'themes'), { recursive: true });
-		for (const theme of prepared.themes) {
-			const bytes = theme.bytes;
-			const name = `themes/${theme.id}-${hashName(bytes)}.css`;
-			await writeFile(join(tmp, name), bytes);
-			themes[theme.id] = { css: name };
-		}
+		const themeFiles = await writeThemes(tmp, themes);
 
 		const scenes: ManifestJson['scenes'] = {};
 		for (const scene of prepared.scenes) {
@@ -565,7 +542,7 @@ async function writeGeneration(
 			}
 			scenes[scene.id] = { js: out.js, css: out.css, preview: prepared.previews.get(scene.id) ?? null, meta };
 		}
-		const manifest: ManifestJson = { id, player: collected.player, scenes, themes };
+		const manifest: ManifestJson = { id, player: collected.player, scenes, themes: themeFiles };
 		await writeFile(join(tmp, 'manifest.json'), `${JSON.stringify(manifest, null, '\t')}\n`);
 
 		const dir = join(gens, id);
@@ -656,24 +633,30 @@ async function withSources<T>(
 }
 
 /**
- * 검사한 스냅샷으로 세대 키를 만들고 캐시를 찾는다. afterHash 는 시험에서만 주며, 빌더 요청에는 없다.
- * 실패한 빌드는 세대 폴더를 남기지 않는다.
+ * 검사한 스냅샷으로 세대 키를 만들고 캐시를 찾는다. themeContract 는 배선이 넘기는 scene-kit 의 테마 계약이다(꼭 받는다).
+ * 테마 정적 검사는 캐시를 찾기 전에 매번 스냅샷으로 다시 한다. 같은 입력이면 같은 결과이고, 세대 목록에는 싣지 않는다.
+ * 걸린 테마는 세대에 넣지 않고 성공한 답의 themeErrors 로 알린다(빌드는 실패하지 않는다).
+ * afterHash 는 시험에서만 주며, 빌더 요청에는 없다. 실패한 빌드는 세대 폴더를 남기지 않는다.
  */
 export async function buildGeneration(
 	req: BuildRequestJson,
 	listScenes: ListScenes,
+	themeContract: ThemeContractJson,
 	log: BuildLog = stderrLog,
 	afterHash?: () => Promise<void>
 ): Promise<BuildJson> {
 	return withSources(req, listScenes, log, async (prepared, scope) => {
+		const themes = checkThemes(prepared.themes, prepared.snapshot, themeContract);
 		const id = generationId(await hubVersion(prepared.hubRoot), prepared.snapshot.files);
 		await afterHash?.();
 		const dir = join(generationsDir(req.cacheDir), id);
 		// 읽지 못한 폴더는 캐시로 쓰지 않고 빌드로 넘긴다. 빌드가 끝난 뒤 다시 읽어, 그때도 읽지 못하면 폴더를 둔 채 거절한다
 		const cached = await readManifest(dir);
-		if (cached.state === 'ok') return toBuildJson(built(id, dir, cached.manifest), scope);
-		const result = await writeGeneration(prepared, id, req.cacheDir, log);
-		return result instanceof AsyncCss ? { ok: false, errors: rejectionsJson([result], scope) } : toBuildJson(result, scope);
+		if (cached.state === 'ok') return toBuildJson(built(id, dir, cached.manifest), scope, themes.themeErrors);
+		const result = await writeGeneration(prepared, themes.passed, id, req.cacheDir, log);
+		return result instanceof AsyncCss
+			? { ok: false, errors: rejectionsJson([result], scope) }
+			: toBuildJson(result, scope, themes.themeErrors);
 	});
 }
 

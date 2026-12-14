@@ -1,0 +1,4 @@
+[
+	{ "rule": "base-imports", "path": "src/hub-ui/parts/Link.svelte", "line": 2 },
+	{ "rule": "base-imports", "path": "src/hub-ui/env.ts", "line": 1 }
+]

@@ -1,0 +1,4 @@
+/* 규칙 5: 허브 CSS 의 --scene-* 선언 */
+.a {
+	--scene-gap: 4px;
+}

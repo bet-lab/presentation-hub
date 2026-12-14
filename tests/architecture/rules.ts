@@ -5,7 +5,9 @@ import {
 	analyze,
 	ENGINE_SLICES,
 	isHubUi,
+	isNamePosition,
 	isPlatform,
+	isPlayerSide,
 	isSceneKit,
 	isServerOnly,
 	isShellFile,
@@ -128,18 +130,75 @@ const sliceImports: Rule = (files) => {
 	return uniq(out);
 };
 
+// 플레이어 문서가 실을 수 있는 hub-ui 파일은 허브 토큰 변수 하나다(ADR-0017 규칙 3)
+const HUB_UI_TOKENS = 'src/hub-ui/styles/tokens.css';
+
+/** hub-ui 를 import해도 되는 파일: 엔진이 아닌 슬라이스의 화면 파일과 라우트의 .svelte(ADR-0017 규칙 2) */
+const mayImportHubUi = (a: Analysis, q: string): boolean => {
+	if (a.inRoutes(q) && q.endsWith('.svelte')) return true;
+	const own = sliceOf(q);
+	const role = roleOf(q);
+	return own !== null && !ENGINE_SLICES.includes(own) && (role === 'svelte' || role === 'svelte-ts');
+};
+
+/** hub-ui 가 import한 리포 파일의 자리 이름. hub-ui 안이면 null */
+const outsideHubUi = (a: Analysis, t: string): string | null => {
+	if (isHubUi(t)) return null;
+	if (sliceOf(t) !== null) return '슬라이스';
+	if (isPlatform(t)) return 'platform';
+	if (isSceneKit(t)) return 'scene-kit';
+	if (a.isWiring(t)) return '배선';
+	return 'hub-ui 밖의 리포 파일';
+};
+
+/**
+ * 기반의 import 경계. platform·scene-kit·hub-ui 는 슬라이스를 import하지 않고, platform 은 배선을 import하지 않는다.
+ * hub-ui 는 hub-ui 밖의 리포 파일과 `$app/*`·`$env/*` 를 import하지 않는다(ADR-0017 규칙 1).
+ * hub-ui 를 import하는 쪽도 여기서 본다(규칙 2·3). 라우트의 .svelte 는 무엇이든, 플레이어 문서에 실리는 쪽은
+ * styles/tokens.css 만 되고, 그 밖의 파일(배선의 .ts, hooks, platform, 굽기 셸 등)은 import하지 못한다.
+ * 슬라이스 파일이 hub-ui 를 import하는 것은 역할에 따라 role-imports 가 본다.
+ */
 const baseImports: Rule = (files) => {
 	const a = analyze(files);
 	const out: Violation[] = [];
-	for (const p of a.code.filter((q) => isPlatform(q) || isSceneKit(q))) {
+	const bad = (p: string, edge: Edge, message: string): void => {
+		out.push({ rule: 'base-imports', path: p, line: edge.line, message: `${message}: ${edge.spec}` });
+	};
+	for (const p of a.code.filter((q) => sliceOf(q) === null)) {
 		for (const edge of a.edges(p)) {
-			if (edge.target.kind !== 'repo') continue;
-			const t = edge.target.path;
-			if (sliceOf(t) !== null) {
-				out.push({ rule: 'base-imports', path: p, line: edge.line, message: `기반이 슬라이스를 import한다: ${t}` });
-			} else if (isPlatform(p) && a.isWiring(t)) {
-				out.push({ rule: 'base-imports', path: p, line: edge.line, message: `platform 이 배선을 import한다: ${t}` });
+			const t = edge.target;
+			if (isHubUi(p)) {
+				// 풀리지 않은 SvelteKit 이름도 적힌 이름으로 거절한다. 풀리지 않는 것은 unresolved-import 가 따로 본다
+				if (edge.spec.startsWith('$app/') || edge.spec.startsWith('$env/')) {
+					bad(p, edge, 'hub-ui 가 SvelteKit 의 $app·$env 를 import한다');
+				} else if (t.kind === 'repo') {
+					const where = outsideHubUi(a, t.path);
+					if (where !== null) bad(p, edge, `hub-ui 는 hub-ui 밖을 import하지 않는다(${where}, ${t.path})`);
+				}
+				continue;
 			}
+			if (t.kind !== 'repo') continue;
+			if (isPlatform(p) || isSceneKit(p)) {
+				if (sliceOf(t.path) !== null) bad(p, edge, `기반이 슬라이스를 import한다(${t.path})`);
+				else if (isPlatform(p) && a.isWiring(t.path)) bad(p, edge, `platform 이 배선을 import한다(${t.path})`);
+			}
+			if (isPlayerSide(p)) {
+				// 플레이어 쪽은 다른 파일을 거쳐 닿는 hub-ui 도 문서에 싣는다. 다른 플레이어 쪽 파일은 제 간선을 스스로 보므로
+				// 지나가지 않는다. 길의 마지막 마디가 hub-ui 를 import하면 안 되는 파일이면 그 자리가 이미 걸리므로 여기서는 넘긴다
+				for (const chain of traceAll(a, edge, isHubUi, (q) => !isPlayerSide(q))) {
+					const target = chain[chain.length - 1] ?? '';
+					if (target === HUB_UI_TOKENS) continue;
+					if (chain.length === 1) {
+						bad(p, edge, `플레이어 문서에 실리는 파일은 hub-ui 의 styles/tokens.css 만 싣는다(${target})`);
+					} else if (mayImportHubUi(a, chain[chain.length - 2] ?? '')) {
+						bad(p, edge, `플레이어 문서에 실리는 파일이 다른 파일을 거쳐 hub-ui 를 싣는다(${via(p, chain)})`);
+					}
+				}
+				continue;
+			}
+			if (!isHubUi(t.path)) continue;
+			if (a.inRoutes(p) && p.endsWith('.svelte')) continue;
+			bad(p, edge, `hub-ui 는 엔진이 아닌 슬라이스의 화면 파일과 라우트의 .svelte 만 import한다(${t.path})`);
 		}
 	}
 	return uniq(out);
@@ -1253,6 +1312,44 @@ const portData: Rule = (files) => {
 	return uniq(out);
 };
 
+// ---------- hub-ui 의 바깥 통신 ----------
+
+// hub-ui 는 값을 props 로만 받는다(ADR-0017 규칙 1). 서버·다른 창과 오가는 전역 API 를 쓰지 않는다
+const IO_GLOBALS = ['fetch', 'EventSource', 'WebSocket', 'BroadcastChannel'];
+// 전역 API 를 속성으로 가진 전역 값(window.fetch, globalThis['WebSocket'])
+const GLOBAL_HOLDERS = ['globalThis', 'window', 'self', 'global'];
+
+/**
+ * hub-ui 의 파일(.svelte 의 스크립트와 템플릿 식 포함)이 fetch·EventSource·WebSocket·BroadcastChannel 을 쓰지 않는다.
+ * 값 자리의 이름(부르기, new, 값으로 넘기기)과 전역 값의 속성을 본다. 타입 자리, 속성 이름, 객체의 열쇠는 쓰는 것이 아니다.
+ * 같은 이름의 지역 값도 거절한다. 이름을 바꿔 쓰면 되고, 그래야 읽는 사람이 전역 API 와 헷갈리지 않는다.
+ */
+const hubUiNoIo: Rule = (files) => {
+	const a = analyze(files);
+	const out: Violation[] = [];
+	const isHolder = (node: ts.Expression): boolean => ts.isIdentifier(node) && GLOBAL_HOLDERS.includes(node.text);
+	for (const p of a.code.filter(isHubUi)) {
+		const sf = a.parsed(p);
+		const report = (node: ts.Node, name: string): void => {
+			out.push({ rule: 'hub-ui-no-io', path: p, line: lineOf(sf, node), message: `hub-ui 가 ${name} 를 쓴다` });
+		};
+		const visit = (node: ts.Node): void => {
+			if (ts.isPartOfTypeNode(node)) return;
+			if (ts.isIdentifier(node) && IO_GLOBALS.includes(node.text) && !isNamePosition(node)) report(node, node.text);
+			if (ts.isPropertyAccessExpression(node) && IO_GLOBALS.includes(node.name.text) && isHolder(node.expression)) {
+				report(node, node.name.text);
+			}
+			if (ts.isElementAccessExpression(node) && isHolder(node.expression)) {
+				const key = node.argumentExpression;
+				if (ts.isStringLiteralLike(key) && IO_GLOBALS.includes(key.text)) report(node, key.text);
+			}
+			ts.forEachChild(node, visit);
+		};
+		visit(sf);
+	}
+	return uniq(out);
+};
+
 export const RULES: Record<string, Rule> = {
 	'slice-imports': sliceImports,
 	'base-imports': baseImports,
@@ -1269,5 +1366,6 @@ export const RULES: Record<string, Rule> = {
 	'nominal-class': nominalClass,
 	'no-escape': noEscape,
 	'unresolved-import': unresolvedImport,
-	'port-data': portData
+	'port-data': portData,
+	'hub-ui-no-io': hubUiNoIo
 };

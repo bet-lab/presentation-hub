@@ -6,6 +6,7 @@ import { describe, expect, it, type TestContext } from 'vitest';
 import { scanScenes } from '../../src/slices/scene-catalog/index.server.ts';
 import { buildGeneration, type BuildJson } from '../../src/slices/stage-build/index.server.ts';
 import { copyExampleContent, HUB, listFiles, quietLog, tempDir } from '../helpers/build.ts';
+import { HUB_THEME_CONTRACT, themeCss, themeRoot } from '../helpers/theme.ts';
 
 /** 각 시험이 독립된 콘텐츠와 캐시를 쓰며 빌드가 실패해도 둘 다 치운다. */
 async function fixture({ onTestFinished }: TestContext) {
@@ -19,11 +20,11 @@ async function fixture({ onTestFinished }: TestContext) {
 		await mkdir(dirname(path(rel)), { recursive: true });
 		await writeFile(path(rel), text);
 	};
-	const build = (afterHash?: () => Promise<void>) => buildGeneration(req, scanScenes, quietLog, afterHash);
+	const build = (afterHash?: () => Promise<void>) => buildGeneration(req, scanScenes, HUB_THEME_CONTRACT, quietLog, afterHash);
 	const cold = async () => {
 		const fresh = await tempDir('ph-cold-');
 		onTestFinished(fresh.cleanup);
-		return buildGeneration({ ...req, cacheDir: fresh.dir }, scanScenes, quietLog);
+		return buildGeneration({ ...req, cacheDir: fresh.dir }, scanScenes, HUB_THEME_CONTRACT, quietLog);
 	};
 	return { path, put, build, cold, req };
 }
@@ -51,12 +52,14 @@ describe('세대를 만드는 동안의 입력', () => {
 		const { build, req, path } = await fixture(ctx);
 		const first = success(await build());
 		// 목록을 읽으러 왔을 때는 복사와 설치가 모두 끝났다. 자식 빌더만 그 자리에서 끝낸다.
+		// 이 글 안의 호출은 타입 검사가 보지 않는다. buildGeneration 의 인자 자리가 바뀌면 함께 고친다(목록, 테마 계약)
 		const script = `
 			import { runnerImport } from 'vite';
 			const { module: { buildGeneration } } = await runnerImport('./src/slices/stage-build/index.server.ts');
-			await buildGeneration(JSON.parse(process.argv[1]), async () => process.kill(process.pid, 'SIGKILL'));
+			const contract = JSON.parse(process.argv[2]);
+			await buildGeneration(JSON.parse(process.argv[1]), async () => process.kill(process.pid, 'SIGKILL'), contract);
 		`;
-		const child = spawnSync(process.execPath, ['--input-type=module', '-e', script, JSON.stringify(req)], {
+		const child = spawnSync(process.execPath, ['--input-type=module', '-e', script, JSON.stringify(req), JSON.stringify(HUB_THEME_CONTRACT)], {
 			cwd: HUB, encoding: 'utf8', timeout: 30_000
 		});
 		expect(child.signal, child.stderr).toBe('SIGKILL');
@@ -118,7 +121,7 @@ describe('세대를 만드는 동안의 입력', () => {
 			await put(definition, kit + "export default defineScene({ id: 'renamed' });");
 			await put(entry, '<p>{</p>');
 			return list;
-		}, quietLog));
+		}, HUB_THEME_CONTRACT, quietLog));
 		expect(built.manifest.id).toBe(expected.manifest.id);
 		expect(Object.keys(built.manifest.scenes)).toEqual(Object.keys(expected.manifest.scenes));
 	});
@@ -133,7 +136,7 @@ describe('세대를 만드는 동안의 입력', () => {
 			await put(`${card}/b.css`, `p { --name: 'css-${mark}'; background: url('./image.svg?inline'); }`);
 			await put(`${card}/image.svg`, `<svg xmlns="http://www.w3.org/2000/svg"><title>svg-${mark}</title></svg>`);
 			await put(`${card}/preview.json`, JSON.stringify({ title: `preview-${mark}` }));
-			await put('themes/plain/theme.css', `:root { --name: 'theme-${mark}'; }`);
+			await put('themes/plain/theme.css', themeCss('plain', `${themeRoot('plain')} { --name: 'theme-${mark}'; }`));
 		};
 		await write('before');
 		const first = success(await build(() => write('after')));
@@ -261,7 +264,8 @@ describe('세대를 만드는 동안의 입력', () => {
 
 	it('감시하는 같은 테마 뿌리 안의 폴더 링크와 파일 링크는 묶는다', async (ctx) => {
 		const { put, path, build } = await fixture(ctx);
-		await put('themes/_base/style.css', ':root { --test: same-root; }');
+		// 링크로 plain 이 되는 테마라 뿌리 선택자는 plain 의 것이다
+		await put('themes/_base/style.css', themeCss('plain', `${themeRoot('plain')} { --test: same-root; }`));
 		await symlink('style.css', path('themes/_base/theme.css'));
 		await symlink('_base', path('themes/plain'));
 		const { dir, manifest } = success(await build());

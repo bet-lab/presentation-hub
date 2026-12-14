@@ -1,0 +1,6 @@
+[
+	{ "rule": "unresolved-import", "path": "src/apps/player/main.ts", "line": 1 },
+	{ "rule": "unresolved-import", "path": "src/scene-kit/tokens.ts", "line": 1 },
+	{ "rule": "unresolved-import", "path": "src/themes/default/tokens.ts", "line": 1 },
+	{ "rule": "unresolved-import", "path": "src/scenes/title/Scene.svelte", "line": 2 }
+]

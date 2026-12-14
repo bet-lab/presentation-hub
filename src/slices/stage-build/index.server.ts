@@ -3,6 +3,7 @@ export type { BuildLog, SingleFileJson } from './builder.server.ts';
 export { builderMain, runBuilder, runBuilderProcess, type BuilderRun } from './builder-process.server.ts';
 export { contentCheckMain } from './content-check.server.ts';
 export { contentLinkMain } from './content-link.server.ts';
+export { embedTestPage, type OpenDeck } from './embed-page.server.ts';
 export type { ManifestJson } from './generation.values.ts';
 export { buildNotice, greeting, sceneMetasOf, stageScreen } from './generation.wire.ts';
 export type {
@@ -12,12 +13,13 @@ export type {
 	BuildNoticeJson,
 	BuildRequestJson,
 	BuiltGenerationJson,
+	EmbedPageJson,
 	FieldJson,
 	GenerationsJson,
 	SceneMetaJson,
 	SceneMetaListJson,
 	StageScreenJson
 } from './generation.wire.ts';
-export type { ListScenes, ListScenesResult, SceneListJson } from './ports.ts';
+export type { ListScenes, ListScenesResult, SceneListJson, ThemeContractJson } from './ports.ts';
 export { createGenerations, type Generations, type WatchChangeJson } from './watch.server.ts';
 export { type WatchMode } from './tree-watch.server.ts';

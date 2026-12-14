@@ -1,0 +1,6 @@
+[
+	{ "rule": "unresolved-import", "path": "src/hub-ui/parts/Frame.svelte", "line": 2 },
+	{ "rule": "unresolved-import", "path": "src/hub-ui/parts/Frame.svelte", "line": 3 },
+	{ "rule": "unresolved-import", "path": "src/hub-ui/parts/Frame.svelte", "line": 4 },
+	{ "rule": "unresolved-import", "path": "src/routes/+page.svelte", "line": 2 }
+]

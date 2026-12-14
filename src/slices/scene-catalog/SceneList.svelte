@@ -10,25 +10,28 @@
 		type ScreenBuildJson
 	} from './catalog.wire.ts';
 	import { createGenerationSync } from './generation-sync.client.ts';
+	import { createPlayerDocuments } from './player-documents.svelte.ts';
+	import { framePlayer, playerDocumentOf, type PlayerDocumentJson } from './player-frame.wire.ts';
 
 	// 장면 목록과 플레이어. 서버의 build 알림(SSE)을 받아 새 세대면 목록을 다시 읽고 load 를 다시 보낸다.
-	// 실패면 거절을 보이고 화면은 그대로 둔다. 플레이어 문서는 처음 연 것을 계속 쓴다.
+	// 실패면 거절을 보이고 화면은 그대로 둔다. 플레이어 파일이 바뀐 세대면 플레이어 문서를 다시 띄우고, 새 문서가 다 읽힌 뒤에만
+	// load 를 보낸다(그동안 iframe 에 남은 앞 문서에는 보내지 않는다).
 
 	let { stage }: { stage: SceneScreenJson } = $props();
 
 	let selected = $state<string | null>(null);
 	let live = $state<ScreenBuildJson | null>(null);
 	let frame = $state<HTMLIFrameElement | null>(null);
-	// 플레이어 문서가 다 읽힌 횟수. 문서가 새로 뜨면 지금 장면을 다시 보낸다
-	let documents = $state(0);
+	// 다 읽힌 플레이어 문서. 띄우려는 문서가 다 읽히면 지금 장면을 보내고, 새 문서가 다 읽힐 때마다 다시 보낸다
+	const documents = createPlayerDocuments();
 	let mounted = $state<string | null>(null);
 	let failure = $state<string | null>(null);
 
-	// 처음 받은 세대의 플레이어 문서를 고정한다. 새 세대의 장면도 그 문서가 /g/<새 id>/ 에서 불러온다
-	let pinned: string | null = null;
+	// 띄운 플레이어 문서는 플레이어 파일이 바뀐 세대가 올 때만 바꾼다. 그 밖의 새 세대의 장면은 띄운 문서가 /g/<새 id>/ 에서 불러온다
+	let shown: PlayerDocumentJson | null = null;
 	const playerSrc = $derived.by(() => {
-		pinned ??= stage.generation?.player ?? null;
-		return pinned;
+		shown = framePlayer(shown, playerDocumentOf(stage.generation));
+		return shown?.src ?? null;
 	});
 	const scenes = $derived(stage.generation?.scenes ?? []);
 	const current = $derived(scenes.find((s) => s.id === selected) ?? scenes[0] ?? null);
@@ -37,16 +40,13 @@
 	let seq = 0;
 	let sent = 0;
 
-	// src 가 없을 때 뜨는 빈 문서(about:blank)는 플레이어가 아니다
 	const notePlayerDocument = (): void => {
-		const doc = frame?.contentDocument;
-		if (doc === null || doc === undefined || doc.URL === 'about:blank' || doc.readyState !== 'complete') return;
-		documents += 1;
+		documents.note(frame?.contentDocument);
 	};
 
 	$effect(() => {
 		const target = frame?.contentWindow;
-		if (documents === 0 || target === null || target === undefined || current === null) return;
+		if (!documents.ready(playerSrc) || target === null || target === undefined || current === null) return;
 		seq += 1;
 		sent = seq;
 		failure = null;

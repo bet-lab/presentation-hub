@@ -70,6 +70,14 @@ export const isSliceFace = (p: string): boolean => /^src\/slices\/[^/]+\/index(\
 export const isPlatform = (p: string): boolean => p.startsWith('src/platform/');
 export const isSceneKit = (p: string): boolean => p.startsWith('src/scene-kit/');
 export const isHubUi = (p: string): boolean => p.startsWith('src/hub-ui/');
+/**
+ * 플레이어 문서에 실리는 쪽: 플레이어 진입점, scene-kit, 기본 장면, 기본 테마(ADR-0017 규칙 3).
+ * 이 파일들은 SvelteKit 설정이 없는 빌드(vite.builder.config.ts 의 세대 빌드, 내용 리포)에서도 컴파일된다.
+ */
+export const isPlayerSide = (p: string): boolean =>
+	p.startsWith('src/apps/player/') || isSceneKit(p) || p.startsWith('src/scenes/') || p.startsWith('src/themes/');
+// shadcn-svelte CLI 가 만든 부품. 손으로 고치지 않으므로 CLI 가 적은 import 꼴(확장자를 다르게 적거나 빼기)을 받는다(ADR-0017 규칙 4)
+export const isGeneratedUi = (p: string): boolean => p.startsWith('src/hub-ui/ui/');
 export const isShellFile = (p: string): boolean => p.startsWith(`${SHELL_DIR}/`);
 // SvelteKit 의 서버 전용 이름과 platform 은 브라우저에 실리면 안 된다
 export const isServerOnly = (p: string): boolean => /\.server\.(ts|js|mjs|cjs|mts|cts)$/.test(p) || isPlatform(p);
@@ -143,6 +151,8 @@ export type KitPaths = {
 	hooksUniversal: string | null;
 	params: string | null;
 	serviceWorker: string | null;
+	/** `sveltekit({ alias })` 의 이름과 리포 뿌리 기준 경로. 긴 이름이 앞이다 */
+	alias: [string, string][];
 };
 
 type KitFiles = {
@@ -151,6 +161,7 @@ type KitFiles = {
 	params?: string;
 	serviceWorker?: string;
 	hooks: { client?: string; server?: string; universal?: string };
+	alias: [string, string][];
 };
 
 const literalProps = (node: ts.ObjectLiteralExpression, where: string): Map<string, ts.Expression> => {
@@ -172,11 +183,30 @@ const stringProp = (props: Map<string, ts.Expression>, key: string, where: strin
 };
 
 /**
- * `sveltekit({ files })` 의 값을 AST 에서 읽는다. 없으면 SvelteKit 의 기본 자리다.
+ * `sveltekit({ alias })` 의 이름과 경로. SvelteKit 은 이름 그 자체와 `이름/…` 을 그 경로로 바꾼다.
+ * 경로는 리포 뿌리 기준이어야 하고, 리포 밖이나 절대 경로, `/*` 꼴의 이름은 읽지 않고 실패한다.
+ */
+const readAlias = (node: ts.Expression): [string, string][] => {
+	if (!ts.isObjectLiteralExpression(node)) throw new Error('vite.config.ts 의 alias 를 읽지 못했다');
+	const props = literalProps(node, 'alias');
+	const out: [string, string][] = [];
+	for (const name of props.keys()) {
+		const target = stringProp(props, name, 'alias') ?? '';
+		if (name.includes('*') || name.endsWith('/')) throw new Error(`vite.config.ts 의 alias 이름을 읽지 못했다: ${name}`);
+		if (target === '' || target === '.' || target === '..' || target.startsWith('../') || posix.isAbsolute(target)) {
+			throw new Error(`vite.config.ts 의 alias 가 리포 안의 경로가 아니다: ${name}`);
+		}
+		out.push([name, target]);
+	}
+	return out.sort((a, b) => b[0].length - a[0].length);
+};
+
+/**
+ * `sveltekit({ files, alias })` 의 값을 AST 에서 읽는다. 없으면 SvelteKit 의 기본 자리다.
  * 설정 파일을 실행하지 않으려고 글자로 적은 객체만 받고, 읽을 수 없으면 실패한다.
  */
 const readKitFiles = (config: string | undefined): KitFiles => {
-	const files: KitFiles = { src: 'src', hooks: {} };
+	const files: KitFiles = { src: 'src', hooks: {}, alias: [] };
 	if (config === undefined) return files;
 	const sf = ts.createSourceFile('vite.config.ts', config, ts.ScriptTarget.Latest, true);
 	const visit = (node: ts.Node): void => {
@@ -184,7 +214,10 @@ const readKitFiles = (config: string | undefined): KitFiles => {
 			const arg = node.arguments[0];
 			if (arg === undefined) return;
 			if (!ts.isObjectLiteralExpression(arg)) throw new Error('vite.config.ts 의 sveltekit() 인자를 읽지 못했다');
-			const filesNode = literalProps(arg, 'sveltekit()').get('files');
+			const kitProps = literalProps(arg, 'sveltekit()');
+			const aliasNode = kitProps.get('alias');
+			if (aliasNode !== undefined) files.alias = readAlias(aliasNode);
+			const filesNode = kitProps.get('files');
 			if (filesNode === undefined) return;
 			if (!ts.isObjectLiteralExpression(filesNode)) throw new Error('vite.config.ts 의 files 를 읽지 못했다');
 			const props = literalProps(filesNode, 'files');
@@ -356,7 +389,7 @@ const unwrapExpression = (node: ts.Expression): ts.Expression => {
 const REQUIRE_HOLDERS = ['module', 'globalThis', 'global', 'window', 'self'];
 
 // 이 자리의 식별자는 값을 가리키지 않는다(선언의 이름, 속성 이름, 이름표)
-const isNamePosition = (node: ts.Identifier): boolean => {
+export const isNamePosition = (node: ts.Identifier): boolean => {
 	const parent = node.parent;
 	if (ts.isShorthandPropertyAssignment(parent)) return false;
 	if (ts.isQualifiedName(parent)) return true;
@@ -648,7 +681,8 @@ export class Analysis {
 			hooksServer: this.resolveEntry(files.hooks.server ?? `${src}/hooks.server`),
 			hooksUniversal: this.resolveEntry(files.hooks.universal ?? `${src}/hooks`),
 			params: this.resolveEntry(files.params ?? `${src}/params`),
-			serviceWorker: this.resolveEntry(files.serviceWorker ?? `${src}/service-worker`)
+			serviceWorker: this.resolveEntry(files.serviceWorker ?? `${src}/service-worker`),
+			alias: files.alias
 		};
 	}
 
@@ -907,19 +941,59 @@ export class Analysis {
 		return { kind: 'package', name: found.resolvedTypeReferenceDirective?.packageId?.name ?? packageName(name) };
 	}
 
+	/**
+	 * 리포 안의 대상 하나. 적힌 이름 그대로의 파일만 받는다. `./a.values` 처럼 확장자를 붙여야 있는 파일도 실패다.
+	 * CLI 가 만든 부품(src/hub-ui/ui/**)이 적은 import 만은 번들러처럼 `.js` 를 `.ts` 로 바꾸거나 확장자·`index` 를
+	 * 붙여 찾는다. 그래도 그래프는 실제 파일로 잇고, 붙일 길이 둘 이상이면 어느 파일인지 말할 수 없어 실패다.
+	 */
+	private resolveFile(from: string, target: string, spec: string, what: string): Target {
+		const unresolved = (reason: string): Target => ({ kind: 'unresolved', reason });
+		if (this.files.has(target)) return { kind: 'repo', path: target };
+		if (isGeneratedUi(from)) {
+			const candidates = [
+				...(target.endsWith('.js') ? [`${target.slice(0, -'.js'.length)}.ts`] : []),
+				...['.ts', '.js', '.svelte', '/index.ts', '/index.js'].map((ext) => target + ext)
+			].filter((candidate) => this.files.has(candidate));
+			const [only] = candidates;
+			if (only !== undefined && candidates.length === 1) return { kind: 'repo', path: only };
+			if (candidates.length > 1) return unresolved(`확장자를 붙일 길이 여럿이다(${candidates.join(', ')})`);
+		}
+		if (target.endsWith('.js') && this.files.has(`${target.slice(0, -'.js'.length)}.ts`)) {
+			return unresolved(`.ts 파일을 .js 로 적은 ${what}`);
+		}
+		const withExt = ['.ts', '.js', '.svelte'].some((ext) => this.files.has(target + ext));
+		return unresolved(posix.extname(spec) === '' || withExt ? `확장자가 없는 ${what}` : '없는 파일');
+	}
+
+	/**
+	 * `sveltekit({ alias })` 에 적은 이름이면 그 경로의 리포 파일로 푼다. 적지 않은 이름은 null 이다.
+	 * 플레이어 쪽 파일은 별칭이 없는 빌드에서도 컴파일되므로, 그 파일에 적힌 별칭은 풀리지 않는 것으로 본다.
+	 */
+	private resolveKitAlias(from: string, spec: string): Target | null {
+		for (const [name, dir] of this.kit.alias) {
+			if (spec !== name && !spec.startsWith(`${name}/`)) continue;
+			if (isPlayerSide(from)) {
+				return { kind: 'unresolved', reason: `플레이어 쪽 파일은 ${name} 별칭이 없는 빌드에서도 컴파일된다. 상대 경로로 적는다` };
+			}
+			const target = posix.normalize(posix.join(dir, spec.slice(name.length)));
+			if (target === '..' || target.startsWith('../')) return { kind: 'unresolved', reason: '별칭이 리포 밖을 가리킨다' };
+			return this.resolveFile(from, target, spec, '별칭 경로');
+		}
+		return null;
+	}
+
 	private resolveSpec(from: string, spec: string, how: How): Target {
 		const unresolved = (reason: string): Target => ({ kind: 'unresolved', reason });
 		if (spec.startsWith('./') || spec.startsWith('../')) {
 			// 라우트의 ./$types 는 svelte-kit sync 가 라우트마다 만든다
 			if (spec === './$types' && this.inRoutes(from)) return { kind: 'kit', name: spec };
 			const target = posix.normalize(posix.join(posix.dirname(from), spec));
-			if (this.files.has(target)) return { kind: 'repo', path: target };
-			// 적힌 이름 그대로의 파일만 받는다. `./a.values` 처럼 확장자를 붙여야 있는 파일도 실패다.
-			const withExt = ['.ts', '.js', '.svelte'].some((ext) => this.files.has(target + ext));
-			return unresolved(posix.extname(spec) === '' || withExt ? '확장자가 없는 상대 경로' : '없는 파일');
+			return this.resolveFile(from, target, spec, '상대 경로');
 		}
 		if (spec.startsWith('/')) return unresolved('절대 경로');
 		if (spec.startsWith('$app/') || spec.startsWith('$env/')) return this.resolveKit(from, spec);
+		const aliased = this.resolveKitAlias(from, spec);
+		if (aliased !== null) return aliased;
 		if (isBuiltin(spec)) return { kind: 'builtin', name: spec };
 		if (spec.startsWith('#')) return this.resolveAlias(from, spec, how);
 		// 패키지 이름은 소문자다. 대문자를 섞은 이름은 대소문자를 가리지 않는 파일 시스템에서만 같은 패키지로 풀리고,

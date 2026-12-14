@@ -1,5 +1,6 @@
 import type { SceneInput } from '@presentation-hub/scene-kit/core';
-import { InvalidViewSize, ViewSize, type LogicalCanvas } from './canvas.values.ts';
+import { InvalidViewSize, ThemeName, ViewSize, type LogicalCanvas } from './canvas.values.ts';
+import type { NoTheme } from './deck.model.ts';
 import { fitCanvas } from './fit.decide.ts';
 import type { SceneModule } from './message.wire.ts';
 
@@ -32,31 +33,51 @@ export function mountSceneModule(
 export type ViewSource = { readonly innerWidth: number; readonly innerHeight: number };
 
 export type StageFrame = {
-	/** 장면을 mount 하는 자리. 논리 캔버스 px 크기다 */
+	/** 장면을 mount 하는 자리. 무대 뿌리의 하나뿐인 자식인 테마 뿌리(.ph-theme)이고 논리 캔버스 px 크기다 */
 	target: HTMLElement;
 	/** 창 크기가 바뀌면 다시 맞춘다 */
 	fit(): void;
 	remove(): void;
 };
 
-/** 논리 캔버스 크기의 무대를 root 에 붙이고, 잘리지 않게 줄이거나 늘려 창 가운데에 놓는다. */
-export function createStageFrame(root: HTMLElement, view: ViewSource, canvas: LogicalCanvas): StageFrame {
-	const target = root.ownerDocument.createElement('div');
-	target.className = 'ph-stage';
+/**
+ * 논리 캔버스 크기의 무대를 root 에 붙이고, 잘리지 않게 줄이거나 늘려 창 가운데에 놓는다.
+ * 무대 뿌리(.ph-stage) 바로 아래 하나뿐인 자식이 테마 뿌리(.ph-theme)다. 테마 뿌리는 무대를 꽉 채우는 같은 상자이고
+ * (절대 위치라 장면의 배치 기준과 여백 접힘이 무대 뿌리 바로 아래와 같다), 물려주는 속성은 걸지 않는다.
+ * 테마는 테마 뿌리의 data-theme 에만 단다. NoTheme 이면 달지 않는다(load 길).
+ */
+export function createStageFrame(
+	root: HTMLElement,
+	view: ViewSource,
+	canvas: LogicalCanvas,
+	theme: ThemeName | NoTheme
+): StageFrame {
+	const doc = root.ownerDocument;
+	const stage = doc.createElement('div');
+	stage.className = 'ph-stage';
+	stage.style.position = 'absolute';
+	stage.style.left = '0';
+	stage.style.top = '0';
+	stage.style.width = `${canvas.width}px`;
+	stage.style.height = `${canvas.height}px`;
+	stage.style.overflow = 'hidden';
+	stage.style.transformOrigin = '0 0';
+	const target = doc.createElement('div');
+	target.className = 'ph-theme';
 	target.style.position = 'absolute';
 	target.style.left = '0';
 	target.style.top = '0';
-	target.style.width = `${canvas.width}px`;
-	target.style.height = `${canvas.height}px`;
-	target.style.overflow = 'hidden';
-	target.style.transformOrigin = '0 0';
+	target.style.width = '100%';
+	target.style.height = '100%';
+	if (theme instanceof ThemeName) target.dataset.theme = theme.text;
+	stage.append(target);
 	const fit = (): void => {
 		const size = ViewSize.parse(view.innerWidth, view.innerHeight);
 		if (size instanceof InvalidViewSize) return;
 		const placed = fitCanvas(canvas, size);
-		target.style.transform = `translate(${placed.offset.x}px, ${placed.offset.y}px) scale(${placed.scale.value})`;
+		stage.style.transform = `translate(${placed.offset.x}px, ${placed.offset.y}px) scale(${placed.scale.value})`;
 	};
 	fit();
-	root.append(target);
-	return { target, fit, remove: () => target.remove() };
+	root.append(stage);
+	return { target, fit, remove: () => stage.remove() };
 }

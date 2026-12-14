@@ -83,7 +83,7 @@
 | 기본 테마 | `src/themes/default/theme.css` 가 정본이고, `src/themes/default/tokens.ts` 는 `pnpm themes:tokens` 가 만든다. 시험이 만든 파일이 최신인지 본다 | 내용 리포의 테마와 같은 길(CSS)로 검사하고 싣는다. `tokens.ts` 는 시험과 `check:scenes` 가 기본 테마의 값을 견줄 때 쓴다 |
 | 테마 거는 법 | 플레이어 문서의 무대 뿌리 바로 아래 하나뿐인 자식이 `.ph-theme` 이고, `stage` 가 덱의 `theme` 을 `data-theme` 에 단다. 세대 목록의 `themes[<id>]` 에 `css` 와 글꼴 파일 목록을 싣는다. 덱의 테마가 세대에 없거나 검사에 걸렸으면 `default` 로 그리고 `theme-unavailable` 을 알린다 | 허브 화면 계획 4.2절 |
 | 테마 정적 검사의 자리 | `stage-build` 가 세대를 만들 때 돈다. 걸린 테마는 세대 목록에서 빼고 빌드 알림의 `themeErrors` 에 싣는다. 세대 자체는 만든다 | "통과하지 못한 테마는 걸지 않고 오류로 보인다"(로드맵 8a). 테마 하나 때문에 장면 화면 전체가 멈추지 않는다 |
-| 플레이어 문서의 세 모드 | `embed`(허브 iframe. 1단계의 `load` 메시지를 넓힌다), `present`(발표 주소), `capture`(`check:scenes` 와 5단계). 모드와 덱은 서버가 HTML에 넣은 `<script type="application/json" id="ph-boot">` 로 받는다. 서버는 세대의 `player.html` 에 `<base href="/g/<세대 id>/">` 를 넣어 낸다. `<base>` 가 있으므로 문서 안에서 쓰는 주소는 해시까지 문서 주소를 앞에 붙인 절대 주소로 적는다. 조각(`#…`)만 적으면 `<base>` 기준으로 풀려 주소가 세대 폴더로 바뀐다. 모드를 가르는 일은 `stage` 안에서 한다 | 발표 화면은 허브가 넣지 않은 독립 문서다(설계 9절). 플레이어 HTML은 세대 폴더 기준의 상대 주소로 자산을 찾는다. 1단계의 해시 쓰기는 조각만 `history.replaceState` 에 넘긴다(`src/slices/presenter-link/opener.client.ts` 의 `writeHash`). 독립 검토(2026-12-14)가 `<base>` 아래에서 이 주소가 `/g/<세대>/#s=…` 로 바뀌는 것을 Chrome과 WebKit에서 재었다 |
+| 플레이어 문서의 세 모드 | `embed`(허브 iframe. 1단계의 `load` 메시지를 넓힌다), `present`(발표 주소), `capture`(`check:scenes` 와 5단계). 모드와 덱은 서버가 HTML에 넣은 `<script type="application/json" id="ph-boot">` 로 받는다. 서버는 세대의 `player.html` 에 `<base href="/g/<세대 id>/">` 를 넣어 낸다. `<base>` 가 있으므로 문서 안에서 쓰는 주소는 해시까지 문서 주소를 앞에 붙인 절대 주소로 적는다. 조각(`#…`)만 적으면 `<base>` 기준으로 풀려 주소가 세대 폴더로 바뀐다. 모드를 가르는 일은 `stage` 안에서 한다. 작업 8a가 부트 값의 꼴을 지었다: `{ mode: 'embed' \| 'present' \| 'capture'; fontTimeoutMs?: number }`(`stage/boot.wire.ts`). 덱은 아직 싣지 않는다. 부트 값이 없으면 embed 와 글꼴 한도 15초이고, 꼴이 틀리면(모르는 열쇠 포함) 플레이어가 시작하지 않고 콘솔에 까닭을 남긴다. 8a에서 행동을 갖는 모드는 embed 하나이고, 서버는 아직 부트 값을 넣지 않는다 | 발표 화면은 허브가 넣지 않은 독립 문서다(설계 9절). 플레이어 HTML은 세대 폴더 기준의 상대 주소로 자산을 찾는다. 1단계의 해시 쓰기는 조각만 `history.replaceState` 에 넘긴다(`src/slices/presenter-link/opener.client.ts` 의 `writeHash`). 독립 검토(2026-12-14)가 `<base>` 아래에서 이 주소가 `/g/<세대>/#s=…` 로 바뀌는 것을 Chrome과 WebKit에서 재었다 |
 | 정지 자리 번호 | 0부터 센다(1단계 `StopIndex` 와 같다). 해시의 `at`, `window.__deck.seek(n)`, 시험의 번호가 모두 같다. 사람에게 보이는 번호와 문서의 '1에서 9'는 1부터다 | 1단계의 해시 모듈을 그대로 쓴다 |
 | 발표 주소 | `/decks/<id>/present`. 해시가 없으면 새 토큰과 `at=0` 을 `history.replaceState` 로 단다. `#s=<맞는 토큰>` 에 `at` 이 없거나 틀리면 토큰을 지키고 `at=0` 으로 본다. 정지 자리에 닿을 때마다 `at` 을 고친다 | 1단계는 이 경우 새 토큰을 만들어 발표자 보기와의 연결이 끊긴다(1단계 미룬 항목) |
 | 캡처 창구 | `window.__deck = { stops(): number; seek(at: number): Promise<void>; ready(): Promise<void> }`. `seek` 는 기준 화면으로 가고, `ready` 는 지금 이동 번호의 준비됨을 기다린다. 세 모드 모두에 둔다 | 5단계의 캡처와 이 단계의 시험이 같은 창구를 쓴다(설계 10.2절) |
@@ -97,7 +97,7 @@
 | `/media/<sha256>` | 64자 소문자 16진수만 받는다(굽기의 `MediaHash` 와 같은 열쇠). 바이트는 `<내용 뿌리>/media/objects/<앞 두 자>/<sha256>`, 형식은 `media/meta/<앞 두 자>/<sha256>.json` 의 `type`. `Range` 요청을 받고 `Cache-Control: public, max-age=31536000, immutable` 을 단다 | Safari의 영상 탐색은 `Range` 응답이 있어야 된다 |
 | `check:scenes` | `pnpm check:scenes [--content <폴더>]`. 정적 검사(칸 선언, 미리보기, id, 금지 API, 장면 CSS, 상대 단위)는 빌더의 검사를 넓혀 세대 빌드에서 돌고, 그려 보는 검사는 `scene-check` 가 Playwright Chrome으로 `capture` 모드의 플레이어를 열어 돈다. 경로끼리 견주는 비교는 같은 엔진 안의 완전 일치다. 미리보기(`preview.json`)가 없는 장면은 그려 보는 검사를 건너뛰고 결과의 `skipped` 에 적는다. 내용 폴더의 `.hub/check` 도 이것을 부른다. `stage-build` 는 `scene-check` 를 import할 수 없으므로, `.hub/check` 의 배선 `src/apps/cli/content-check.ts` 가 `checkScenes` 를 포트로 넘긴다 | 금지 API 검사는 1단계 빌더에 이미 있다. 두 번째 검사를 짓지 않는다. 미리보기는 장면 폴더에서 선택이다(`domain.md` 「장면 계약」의 폴더 꼴) |
 | 기준 이미지 | 발표 화면과 허브 화면의 기준 이미지는 CI와 같은 OS·브라우저에서 만든다(chrome 프로젝트는 Linux, webkit 프로젝트는 macOS). 기준 이미지 단언은 그 프로젝트의 CI 플랫폼에서만 판정하고, 다른 플랫폼에서는 그 단언만 건너뛴다. 로컬 관문은 나머지 단언으로 통과한다. 수동 실행 워크플로 `snapshots.yml` 이 `--update-snapshots` 로 만들어 올린 것을 받아 커밋한다. 수동 실행 워크플로는 기본 브랜치에 있어야 돌므로 `snapshots.yml` 은 PR A(작업 10)가 먼저 `main` 에 넣는다. e2e 잡과 `snapshots.yml` 의 러너는 판을 적은 이름으로 고정하고(작업 10이 고른 것: 2026-12-14에 `-latest` 가 쓰던 `ubuntu-26.04` 와 `macos-26`), 판을 올리는 PR은 기준 이미지를 함께 다시 만든다. 발표 화면을 찍는 단언은 `animations: 'allow'` 로 두어 엔진이 기준 시각에 멈춰 둔 CSS 애니메이션을 그대로 찍고, 허브 화면은 기본값(`'disabled'`, 움직임을 끈 상태)으로 찍는다. 커밋한 기준 이미지와는 화소 0.1%까지 허용하고, 같은 실행 안에서 경로끼리 견줄 때는 0이다 | 기준 이미지는 글꼴 래스터가 같은 환경에서만 맞는다(허브 화면 계획 10절). `*-latest` 러너는 판이 바뀌면 무관한 PR의 기준 이미지가 깨진다. `toHaveScreenshot` 의 기본값은 CSS 애니메이션을 끝 상태로 보내 엔진이 맞춘 시각을 덮는다 |
-| 시험용 페이지 | `/test-pages/embed`. 허브 설정의 `HUB_TEST_PAGES=1` 일 때만 열리고, 아니면 404다. 막는 분기는 배선이 아니라 그 라우트가 부르는 `stage-build` 의 `embedTestPage(settings)` 안에 둔다 | 허브 화면 계획 3.5절의 시험이 화면 없이 돈다 |
+| 시험용 페이지 | `/test-pages/embed`. 허브 설정의 `HUB_TEST_PAGES=1` 일 때만 열리고, 아니면 404다. 막는 분기는 배선이 아니라 그 라우트가 부르는 `stage-build` 의 `embedTestPage(settings)` 안에 둔다. 작업 8a에서: 값이 정확히 `1` 일 때만 연다(`true` 나 `yes` 는 닫힌다). 덱은 주소의 `?deck=<덱 id>` 로 고르고, 배선이 `deck-catalog` 의 `openDeck` 에 지금 세대의 장면 메타를 넘겨 연다. 시험은 시험용 내용의 복사본으로 허브를 띄운다 | 허브 화면 계획 3.5절의 시험이 화면 없이 돈다 |
 | 운영 | `ops/macos/` 의 LaunchAgent 틀과 `ops/macos/install.sh --name <이름> --port <포트> --https-port <포트> [--checkout <경로>]`. 라벨은 `dev.presentation-hub.<이름>`, 로그는 `~/Library/Logs/presentation-hub/<이름>.log`, 상태는 `~/Library/Application Support/presentation-hub/<이름>/`. `RunAtLoad` 와 `KeepAlive` 를 켠다. Tailscale Serve는 이 허브의 HTTPS 포트 하나를 `http://127.0.0.1:<포트>` 로 잇는 항목만 더한다. 같은 설치 스크립트로 P1 후보와 PoC의 브랜치 빌드도 띄운다. 작업 10이 더한 것: 세대 캐시(`HUB_CACHE_DIR`)는 상태 폴더의 `cache/` 다. 설치 기록 `service.json`(포트와, Serve 항목을 이 설치가 만들었는지)도 상태 폴더에 두어, `uninstall.sh` 가 설치가 만든 항목이 지금도 이 서비스로 이어질 때만 그 항목을 걷는다. 같은 이름을 다른 포트로 다시 설치하지 않는다. `--port` 에서 듣는 프로세스가 이 서비스의 pid 인지 확인하고, Serve 를 바꾸기 직전에 상태를 다시 읽으며, 더하기 전에 기록을 먼저 쓴다. Serve 상태를 읽지 못하면 멈춘다. 같은 이름의 설치와 걷기는 상태 폴더의 잠금으로 한 번에 하나만 돈다. 바꿔 끼우기 변수는 `HUB_NODE`·`HUB_PNPM`·`HUB_TAILSCALE` 이다(pnpm 이 스크립트를 돌릴 때 `NODE` 를 넣는다). 서비스의 환경에 `PATH`(Node·`pnpm`·`git` 의 폴더와 시스템 폴더)를 넣는다. 빌더가 내용 폴더의 의존성을 `pnpm` 으로 설치하는데 launchd 의 기본 `PATH` 에는 `pnpm` 이 없다. plist 에는 링크를 푼 Node 의 실제 경로를 적는다 | 경로 접두어로 나누면 SvelteKit의 절대 주소(`/g/`, `/events`)가 깨진다. 호스트 이름과 포트는 리포에 적지 않고 설치할 때 받는다 |
 | 작업 공간 | 내용 뿌리에서 `git worktree list --porcelain` 으로 찾는다. 내용 뿌리 자신(라이브)은 목록에 넣지 않는다. 이름은 워크트리 폴더 이름이고, 소문자·숫자·하이픈 꼴이 아니면 목록에 '열 수 없는 이름'으로만 보인다. 주소는 `/w/<이름>/` 아래에 `scenes/`, `decks/`, `decks/<id>/present`, `events` 를 둔다. 세대 파일(`/g/`)은 세대 id로 찾으므로 함께 쓴다. 감시 한도 4를 넘으면 가장 오래 열지 않은 것의 감시를 멈춘다. 오래된 차례는 벽시계가 아니라 여는 차례 번호로 정한다. 감시가 멈춘 작업 공간을 띄운 탭은 그 사실과 다시 읽으면 감시가 이어진다는 것을 화면에 알린다(문구는 작업 11이 정하고 PoC에서 소유자가 본다) | 설계 15.2절과 `domain.md` 「핵심 값」. 연달아 연 작업 공간은 같은 밀리초에 묶일 수 있다 |
 | 허브 UI의 자리 | ADR-0017대로 `src/hub-ui/{ui,parts,cn.ts,styles}` 와 `$hub-ui` 별칭. `HubProviders.svelte` 는 `src/hub-ui/parts/` 에 둔다. 허브 틀은 `hub-shell` 슬라이스다 | 허브 화면 계획 8절 '부품과 토큰의 자리' |
@@ -116,7 +116,7 @@
 | P1 시안 | P1 | 후보 둘이나 셋. 머지하지 않는다 | D2 |
 | E 허브 틀과 작업 공간 | 8b, 11, 12 | 허브 틀, `/decks/`, `/scenes/`, 작업 공간 | D2와 P1의 결정 |
 
-- **실제 Safari.** B(작업 2가 장면 계약을 바꾼다), D1(무대), D2(발표)는 저마다 머지 전에 발표용 Mac의 Safari 확인을 거친다(Global Constraints). C(작업 8a)는 굽기와 같은 빌더와 플레이어 파일을 고친다. 작업 8a가 굽기 산출물이나 오프라인 발표에 닿으면 C도 B·D1·D2와 같이 머지 전에 자동 시험(`pnpm test:safari --tagsFilter '!observe'`)과 소유자의 수동 체크리스트를 모두 거친다. 닿지 않으면 무엇을 견주어 그렇게 보았는지(예: 고치기 전과 뒤에 구운 파일이 같다)를 PR에 적는다. B는 소유자 결정(2026-12-14)으로 이 확인 없이 머지했다. `main` 과 견주어 구운 탐침에서 달라진 코드는 장면 선언의 검사(브라우저 기능을 쓰지 않는다)와 `nextFrame`(숨은 문서에서 기다림을 끝낸다) 둘이고, `file://` 로 열 때만 다른 코드(`presenter-link`, `bake`, 시험용 셸)는 B가 건드리지 않았다. `nextFrame` 의 변경은 실제 Safari에서 아직 보지 않았다. 다음에 Safari 확인을 거치는 묶음(C가 닿으면 C, 아니면 D1)의 자동 시험이 같은 탐침으로 함께 본다.
+- **실제 Safari.** B(작업 2가 장면 계약을 바꾼다), D1(무대), D2(발표)는 저마다 머지 전에 발표용 Mac의 Safari 확인을 거친다(Global Constraints). C(작업 8a)는 굽기와 같은 빌더와 플레이어 파일을 고친다. 작업 8a가 굽기 산출물이나 오프라인 발표에 닿으면 C도 B·D1·D2와 같이 머지 전에 자동 시험(`pnpm test:safari --tagsFilter '!observe'`)과 소유자의 수동 체크리스트를 모두 거친다. 닿지 않으면 무엇을 견주어 그렇게 보았는지(예: 고치기 전과 뒤에 구운 파일이 같다)를 PR에 적는다. B는 소유자 결정(2026-12-14)으로 이 확인 없이 머지했다. `main` 과 견주어 구운 탐침에서 달라진 코드는 장면 선언의 검사(브라우저 기능을 쓰지 않는다)와 `nextFrame`(숨은 문서에서 기다림을 끝낸다) 둘이고, `file://` 로 열 때만 다른 코드(`presenter-link`, `bake`, 시험용 셸)는 B가 건드리지 않았다. `nextFrame` 의 변경은 실제 Safari에서 아직 보지 않았다. C는 굽기 산출물에 닿지 않아 실제 Safari 자동 시험과 수동 체크리스트를 돌리지 않았다. 브랜치 끝과 `main` 에서 저마다 `pnpm build && pnpm safari:bake` 로 구운 세 꼴(`inline-blob`, `inline-data`, `folder` 와 영상 파일)이 바이트까지 같았다(2026-12-15. 굽기는 테마와 테마 뿌리를 싣지 않고, 굽는 셸이 쓰는 코드는 바뀌지 않았다). 그래서 다음에 Safari 확인을 거치는 묶음은 D1이고, D1의 자동 시험이 같은 탐침으로 `nextFrame` 을 함께 본다.
 - **감시 시험의 선행 조건.** E의 감시에 기대는 시험은 1단계 감시의 중복 빌드 수정이 `main` 에 들어온 뒤에 더한다(Global Constraints). 다시 일으키지 못한 다른 감시 실패는 이 조건에 들지 않는다.
 - **까닭.** D2 안에서 작업 7을 5·6 앞에 두는 것은 전환과 발표의 e2e가 예제 덱을 싣기 때문이다. D를 둘로 나눈 것은 작업 4a의 CSS 애니메이션 관문이 통과하지 못해 멈추더라도 뒤의 작업 넷(7·5·6·9)이 같은 PR에 묶이지 않게 하려는 것이다. D1에는 소유자에게 보일 화면이 없고, 발표 화면 PoC와 첫 기준 이미지는 D2에 있다. A를 맨 앞에 두는 것은 D2, P1, E의 PoC를 테일넷 HTTPS로 보여야 하고, D2의 첫 기준 이미지를 만들 `snapshots.yml` 이 그 전에 `main` 에 있어야 하기 때문이다. A의 시험 보강은 2단계 기능과 무관하게 뒤의 모든 PR의 CI를 흔들 수 있어 맨 앞에서 닫는다. C를 D1·D2 앞에 두는 것은 기본 테마와 테마 뿌리(8a)가 있어야 기본 장면과 발표 화면의 기준 이미지를 한 번에 만들기 때문이다. 8a와 8b 사이에 P1을 두는 것은 로드맵 그대로다.
 - **쌓는 법.** 기대는 PR이 있으면 그 브랜치 위에 쌓고(1단계와 같다), 앞 PR이 머지되면 다음 PR의 base를 `main` 으로 바꾼다. A와 B는 서로 기대지 않으므로 둘 다 `main` 에서 딴다.
@@ -139,11 +139,11 @@
 | `ready` 는 늘 `Promise` 다(53d) | 설계대로 | 작업 4a가 그대로 받는다 |
 | 배율 맞추기가 1px 이하를 자를 수 있다(203c) | 적어 둠 | 작업 4a: 기기 픽셀 비율 시험의 넘침 판정에 넣는다 |
 | 금지 API 검사의 빈틈: `new Date()`, `Reflect.get(globalThis, …)`, `eval`·`Function`, 매개변수 구조 분해, 문자열이 아닌 `import()`, `svelte/transition`, `transition:`·`in:`·`out:`·`animate:` 지시자(120). 별칭 학습의 회수 한도(143) | 열림 | 작업 9: 빌더의 검사를 넓힌다. Svelte 지시자는 작업 4a의 확인 뒤에 정한다 |
-| `hub-ui` 가 슬라이스를 import하는지 보는 규칙이 없다(46, 38) | 열림 | 작업 8a |
+| `hub-ui` 가 슬라이스를 import하는지 보는 규칙이 없다(46, 38) | 닫힘(작업 8a). `base-imports` 가 `hub-ui` 밖의 리포 파일과 `$app/*`·`$env/*` 로 가는 import를 막고, `role-imports` 와 `base-imports` 가 `hub-ui` 를 import하는 자리를 보며, `hub-ui-no-io` 가 바깥 통신 API를 막는다. 전역 값을 다른 이름으로 받아 부르는 꼴(`const g = globalThis; g.fetch()` 등)은 `hub-ui-no-io` 가 아직 놓친다 | 작업 8a |
 | 배선 논리 규칙이 `&&`·`??`·`{#key}`·`{#snippet}` 을 놓치고, 클래스 식을 '클래스 선언'으로 적는다(51) | 열림 | 작업 6: 첫 새 라우트 전에 |
 | `#s=<맞는 토큰>` 에 `at` 이 없거나 틀리면 새 토큰을 만든다(68) | 열림. 시험이 이 동작을 굳혔다 | 작업 6 |
 | `/media/` 를 내주지 않는다(203f). 굽기의 매체 열쇠는 64자 sha256이다(203g) | 열림 | 작업 7 |
-| 열린 플레이어 문서는 플레이어 코드가 바뀌어도 새로 읽지 않는다(203d) | 열림 | 작업 8a: 허브의 iframe은 플레이어 파일이 바뀐 세대가 오면 다시 띄운다. 발표 화면은 발표 중에 문서를 새로 읽지 않는다 |
+| 열린 플레이어 문서는 플레이어 코드가 바뀌어도 새로 읽지 않는다(203d) | 허브 iframe 쪽은 닫힘(작업 8a). `/scenes/` 와 시험용 페이지가 `scene-catalog` 의 `reloadDecision` 으로 플레이어 파일 이름(`playerFiles`)이 바뀐 세대에서 iframe을 다시 띄운다. 발표 화면 쪽은 맡는 작업 칸의 문장 그대로다 | 작업 8a: 허브의 iframe은 플레이어 파일이 바뀐 세대가 오면 다시 띄운다. 발표 화면은 발표 중에 문서를 새로 읽지 않는다 |
 | `realPathLoose` 가 모든 오류를 삼킨다(91) | 닫힘(작업 10). 없는 경로(`ENOENT`)만 넘기고 나머지는 던진다 | 작업 10 |
 | 서버를 `SIGKILL` 로 끝내면 돌던 빌더가 남는다(210) | 받아들임. 작업 10의 시험(`ops.test.ts`)이 남은 빌더와 다시 뜬 서버의 빌더를 세대를 내기 직전에 함께 붙잡았다가 남은 빌더부터 내게 한다. 다시 뜬 서버가 이미 있는 세대를 그리고, 세대 하나만 남고 파일이 모두 맞는 것을 본다. 제품 코드는 바꾸지 않았다(세대는 임시 폴더에 쓴 뒤 이름을 바꾸고, 부딪히면 이미 있는 세대를 쓴다). 하면서 안 것: 실제로 남은 빌더는 끝난 서버로 이어진 파이프에 처음 쓸 때 끝날 수 있어, 시험이 쥐는 빌더가 출력을 옮기며 그 빌더를 끝까지 살려 둔다 | 작업 10 |
 | 시간에 기대는 통합 시험 셋(시험 감사 순위 1·3·5): `safari-host.test.ts` 의 모의 `ps` 가 1초 안에 pid를 적고 400ms 안에 손자를 띄워야 한다. `builder-process.test.ts` 가 손자 회수, 1초 제한, 5초 기한, 200ms 취소, 500ms 관찰 같은 짧은 시간에 기댄다. `safari-host.test.ts` 가 자식이 끝난(`exit`) 직후 출력을 읽는다 | 닫힘(작업 10). 순위 1은 부모가 받은 자식 핸들의 끝난 신호로, 순위 5는 출력 흐름이 끝난 뒤에 읽는다. 순위 3은 제한 시간의 시계를 가짜 시계로 쥐고 빌더가 끝난 것을 본 뒤에 진행시키며, 그룹 안 손자의 회수는 돌려받은 때에 그 pid가 사라졌는지로 본다. 고치기 전후의 지연 주입 결과는 PR A의 설명에 있다 | 작업 10 |
@@ -151,12 +151,12 @@
 | 감시: 내용 경로가 링크인 경우의 통합 시험이 미리보기 고치기 하나뿐이고, 링크를 거친 네 동작(더하기, 고치기, 이름 바꾸기, 지우기)의 화면 시험이 없다(시험 감사) | 열림 | 작업 11: 감시를 작업 공간으로 넓히며 `scene-watch.spec.ts` 에 더한다 |
 | 장면 목록: 파일 링크의 위치 검사(`src/slices/scene-catalog/scan.server.ts` 의 `isInside`)를 빼도 시험이 통과한다(89의 일부, 시험 감사) | 열림 | 작업 11: 작업 공간 경로를 푸는 일과 같은 성질이라 함께 시험을 더한다. 밖을 가리키는 링크를 조용히 빼는 동작 자체는 아래 표대로 4단계다 |
 | `offline.spec.ts` 가 같은 글을 다시 기록하지 않아, 다시 이어진 발표자 보기가 자리 1을 받았는지 보는 단언(`every`)이 빈 기록에서도 참이다(시험 감사) | 열림. 연결과 시각 비교는 따로 본다 | 작업 6: 해시와 토큰 동작을 바꾸며 이 시험을 함께 돌린다. 새 상태는 수신 기록으로 본다 |
-| 시간·순서 후보 순위 2: `watch.test.ts` 가 다음 알림, 울타리, 알림 없는 구간, 시작·오류 횟수를 조합한다(시험 감사) | 열림 | 그 파일을 고치는 작업 8a에서 함께 본다 |
+| 시간·순서 후보 순위 2: `watch.test.ts` 가 다음 알림, 울타리, 알림 없는 구간, 시작·오류 횟수를 조합한다(시험 감사) | 조합은 열림. 작업 8a는 이 파일에서 테마를 쓰는 줄을 바꾸고 테마 검사의 알림을 보는 사례를 더했지만, 이 조합은 다시 보지 않았다. 더한 사례가 `theme.css` 를 쓰는 도중의 빈 파일을 감시 빌드가 읽어 깨질 수 있던 경합은 닫힘(작업 8a). 그 사례는 감시 폴더 밖(같은 파일 시스템의 임시 폴더)에서 다 쓴 테마 폴더를 이름 바꾸기로 넣는다 | 조합은 다음에 그 파일을 고치는 작업에서 함께 본다(지금 계획에는 그 파일을 고치는 작업이 없다) |
 | 시간·순서 후보 순위 4: `offline.spec.ts` 가 복원 지연, 색·연결 한도, 다른 창의 밀리초를 견준다(시험 감사) | 열림 | 그 파일을 고치는 작업 6에서 함께 본다 |
 | 시간·순서 후보 순위 6: `scene-watch.spec.ts` 가 서버를 공유하며 여러 파일을 차례로 쓰고 DOM과 요청을 견준다(시험 감사) | 열림 | 그 파일을 고치는 작업 11에서 함께 본다 |
 | 시간·순서 후보 순위 7: 빈 포트를 돌려받은 뒤 다시 묶기, HTTP·SSE 준비와 프로세스 종료 기다리기(`build-output.test.ts`, `tests/helpers/hub.ts`, `server-modules.test.ts`, `safari-host.test.ts`, `playwright.config.ts`)(시험 감사) | 열림 | 그 파일을 고치는 작업(작업 6의 `server-modules`, 작업 10의 `safari-host`)에서 함께 본다 |
 | 허브 서비스의 로그아웃·로그인 확인(작업 10). 작업 10에서 소유자가 한 로그아웃이 끝까지 가지 않아(서비스의 pid와 시작 시각이 그대로였다) 확인하지 못했다 | 열림 | 「2단계를 마치는 기준」의 서비스 확인 네 줄. 서비스가 로그인 때 새 pid로 뜨는지 본다 |
-| 시간·순서 후보 순위 8: 실행별 임시 폴더와 같은 경로의 동시 빌드(`tests/helpers/build.ts`, `tests/helpers/content.ts`, `build-snapshot.test.ts`, `build-generation.test.ts`)(시험 감사) | 열림 | 그 파일을 고치는 작업(작업 4a의 `content.ts`, 작업 8a의 두 통합 시험)에서 함께 본다 |
+| 시간·순서 후보 순위 8: 실행별 임시 폴더와 같은 경로의 동시 빌드(`tests/helpers/build.ts`, `tests/helpers/content.ts`, `build-snapshot.test.ts`, `build-generation.test.ts`)(시험 감사) | 열림. 작업 8a는 두 통합 시험에서 테마 계약 인자와 테마를 쓰는 줄만 고치고 이 조합은 보지 않았다 | 그 파일을 고치는 작업(작업 4a의 `content.ts`, 다음에 두 통합 시험을 고치는 작업)에서 함께 본다 |
 
 **2단계가 다루지 않는 것**
 
@@ -451,18 +451,30 @@ git add -A && git commit -m "feat: 덱을 정지 자리와 기준 시각으로 �
 
 ### 작업 8a: 허브 스택, 플레이어 넣기, 테마
 
+> **PR C에서 바뀐 것.** 지은 차례는 허브 스택(부품은 shadcn-svelte CLI 1.8.2 로 받은 `button`·`dialog`·`dropdown-menu`·`sonner`), `hub-ui` 아키텍처 규칙, 디자인 규칙 린트, 테마 정적 검사와 세대의 테마, 기본 테마, 플레이어, 허브 쪽(시험용 페이지)이다. 아래 Files와 다른 것은 이렇다.
+> - **새 파일.** `stage-build` 에는 테마의 `theme-build.server.ts`, `theme-css.{values,model,server}.ts`, `theme-check.{model,decide,wire}.ts`, `theme-selector.decide.ts`, `theme-value.decide.ts` 와 시험용 페이지의 `embed-page.server.ts`(`embedTestPage`)를 더했다. `tokens.ts` 는 `scripts/themes/tokens.ts` 가 `scripts/themes/tokens-module.ts` 의 함수로 만든다. `stage` 는 `boot.{model,wire}.ts`, `deck.{model,decide}.ts`, `deck-plan.wire.ts`, `theme.client.ts` 를 더했다. iframe을 다시 띄우는 판정(`reloadDecision`)과 시험용 페이지의 화면은 `scene-catalog` 의 `player-frame.{values,model,decide,wire}.ts`, `cover-keys.client.ts`, `embed.wire.ts`, `embed-player.svelte.ts`, `EmbedPage.svelte` 이고, 덮개는 `src/hub-ui/parts/CoveredFrame.svelte`, 라우트의 틀은 `src/routes/test-pages/+layout.svelte` 다. 시험은 위 목록에 `tests/contract/{theme-tokens,player-messages}.test.ts` 와 `tests/integration/test-pages.test.ts` 가 더해졌다. `src/hub-ui/hooks/` 는 두지 않았다(`components.json` 의 별칭만 있다). 두 화면이 플레이어 문서를 세는 판정은 `scene-catalog` 의 `player-documents.svelte.ts` 하나로 모았고, 덱 거절 뒤의 화면은 `tests/e2e/embed-deck.spec.ts` 가 본다. 계약 시험이 `scene-catalog` 의 공개 면을 Node 에서 읽도록 `vitest.config.ts` 의 `contract` 프로젝트에 `$app/navigation`(시험용 대역 `tests/helpers/app-navigation.ts`)과 `$hub-ui` 별칭을 걸었다.
+> - **플레이어 문서.** `tokens.css` 는 `player.html` 이 아니라 `src/apps/player/main.ts` 가 import한다. 테마 뿌리는 `stage/mount.client.ts` 가 둔다. 1단계의 `load` 길(`/scenes/`)은 테마를 걸지 않는다.
+> - **메시지.** `deck` 의 `scenes[<id>].css` 는 1단계 `load` 처럼 문자열 배열이다. 플레이어 → 허브 답에 `deck-rejected`(덱을 받지 못함)와 `stop-failed`(정지 자리를 그리지 못함)를 더했고, 계획이 꼴을 정하지 않은 알림은 `{ type: 'theme-unavailable', seq, theme }`, `{ type: 'font-unavailable', seq, theme, fonts }` 로 그 자리의 `stop` 보다 먼저 보낸다. 「준비됨」은 `deck`·`key`·`theme` 의 답 `stop` 이다. `key` 는 다음·이전·처음·끝 정지 자리로 건너뛰기만 한다. 부트 값은 `{ mode, fontTimeoutMs? }` 다(「계획에서 정한 것」의 세 모드 줄).
+> - **테마 검사.** `@media`·`@supports` 안의 `@font-face`·`@keyframes` 는 `theme-at-rule` 로 건다. 플레이어는 스타일시트 최상위의 `@font-face` 만 보므로, 플레이어를 넓히지 않고 검사가 막는다(허브 화면 계획 4.2절은 조건 블록 안에 선택자 규칙만 둔다). 뿌리의 글자 속성은 `var()` 를 펼친 후보와 `all` 선언도 `theme-root-type` 으로 보고, 문자열을 파일로 읽는 함수(`image-set()` 등) 안의 `var()` 는 `theme-url` 로 건다.
+> - **글꼴 한도와 테마 스타일.** 글꼴 파일의 판정은 그 파일을 싣는 `FontFace` 가 모두 끝난 뒤에 낸다. 한도에 걸린 글꼴 파일은 그 파일을 싣는 `@font-face` 규칙 가운데 아직 받지 못한 `FontFace` 의 규칙만 테마 스타일에서 떼어, 그 스타일이 걸려 있는 동안 다음 글꼴 가족으로 굳는다(같은 파일을 적은 규칙이라도 받은 것은 남는다). 늦게 와도 `stop` 뒤에 화면이 바뀌지 않고, 뒤의 `key`·`theme`·`deck` 에서도 바로 `font-unavailable` 이 간다. 테마 이름마다 걸린 스타일은 하나이고, 새 세대의 주소가 읽히면 앞의 것을 뗀다. 그만둔 일만 기다리던 스타일은 읽혀도 걸지 않는다. 테마를 걸다 던지면 `stop-failed` 로 답한다.
+> - **덱 거절 뒤의 입력.** 시험용 페이지는 `deck-rejected` 를 받으면 다음 `deck` 까지 `key`·`theme` 을 보내지 않는다. 새 플레이어 문서를 기다리는 동안도 같고, 그동안 앞 문서의 답은 읽지 않는다. 보내지 않은 테마는 메뉴의 테마 표시를 바꾸지 않는다. 실패 글은 `deck` 을 보낼 때와 새 `stop` 에서만 지우고, 알림은 그 동작의 답에서 바꾼다. 화면은 그리는 중·그린 자리·거절·그리지 못함(첫 자리의 `stop-failed`)을 가르고, 세대가 없다는 글과 덱 오류를 따로 보인다. 화면이 쓰지 않는 `EmbedPageJson.lastBuild` 는 뺐다.
+> - **시험용 페이지.** 덱은 주소의 `?deck=<덱 id>` 로 고르고 서버가 `deck-catalog` 의 `openDeck` 으로 연다. 정지 자리가 여럿이거나 다른 테마의 덱이 필요한 시험은 시험용 내용의 복사본에 덱을 써 넣고 제 허브를 띄운다. `HUB_TEST_PAGES` 는 값이 정확히 `1` 일 때만 연다.
+> - **아키텍처 규칙.** `hub-ui` 가 바깥 통신 API를 쓰지 않는다는 것을 따로 규칙 `hub-ui-no-io` 로 두어 규칙이 열일곱이 되었다.
+> - **의존성.** 아래 Files 에 없던 `shadcn-svelte`(기본 프리셋 부품이 쓰는 `shadcn-svelte/tailwind.css`)와 `@internationalized/date`(`bits-ui` 의 필수 peer), 테마 검사의 `postcss-selector-parser` 7.2.1·`postcss-value-parser` 4.2.0, 린트의 `stylelint`·`postcss-html`·`svelte-eslint-parser` 를 더했다. `@axe-core/playwright` 는 쓰는 시험이 8b에 있어 8b로 미뤘다.
+> - **가운데 커밋.** 브랜치 안의 커밋 `b60d6d4`·`e370696`·`c8df8a9`·`1bd3ffb` 의 트리에서는 통합 시험 일부가 깨진다(뒤 커밋이 고친다). 머지 커밋으로 머지하므로 `main` 의 첫 부모 줄기에는 서지 않는다. 브랜치 안을 bisect 할 때 걸린다.
+
 **Files:**
 - Modify: `package.json`, `pnpm-workspace.yaml`(`peerDependencyRules.allowedVersions` 에 `runed>@sveltejs/kit: '3'`), `vite.config.ts`(`@tailwindcss/vite`, `$hub-ui` 별칭), `.github/dependabot.yml`(`hub-ui` 묶음, `tailwind-variants` 큰 판 거르기)
 - Create: `components.json`, `src/hub-ui/{cn.ts,styles/hub.css,styles/tokens.css,styles/theme.css,parts/HubProviders.svelte,ui/…}`
 - Create: `src/themes/default/{theme.css,fonts/…}`, `scripts/themes/tokens.ts`, `src/themes/default/tokens.ts`
 - Create: `src/slices/stage-build/{theme-check.decide.ts,theme-css.server.ts}`; Modify: `builder.server.ts`, `generation.wire.ts`
-- Create: `src/slices/stage/{theme.client.ts,boot.wire.ts}`; Modify: `src/slices/stage/{player.client.ts,message.wire.ts}`, `src/apps/player/player.html`(`tokens.css` 와 테마 뿌리)
+- Create: `src/slices/stage/{theme.client.ts,boot.wire.ts}`; Modify: `src/slices/stage/{player.client.ts,message.wire.ts}`, `src/apps/player/player.html`(`tokens.css` 와 테마 뿌리. PR C에서는 `src/apps/player/main.ts` 가 `tokens.css` 를 import하고 `stage/mount.client.ts` 가 테마 뿌리를 둔다. `player.html` 은 고치지 않았다)
 - Create: `src/routes/test-pages/embed/{+page.server.ts,+page.svelte}`
 - Create: `lint/eslint-rules/…`, `lint/stylelint-rules/…`, `stylelint.config.js`; Modify: `eslint.config.js`, `package.json`(`lint` 에 `stylelint`)
 - Modify: `tests/architecture/rules.ts`(`hub-ui` 가 슬라이스를 import하지 않는다, `hub-ui` 를 import하는 파일은 엔진이 아닌 슬라이스의 화면 파일과 `src/routes/` 의 `.svelte` 뿐)
-- Create: `tests/fixtures/content/themes/{escape-ancestor,escape-sibling,escape-is,escape-has,hub-token,inherit-alias,cycle,at-import,scene-var,font-alias,keyframes-alias}/theme.css`, 글꼴 파일을 싣는 `tests/fixtures/content/themes/with-font/`
+- Create: `tests/fixtures/content/themes/{escape-ancestor,escape-sibling,escape-is,escape-has,hub-token,inherit-alias,cycle,at-import,scene-var,font-alias,keyframes-alias}/theme.css`, 글꼴 파일을 싣는 `tests/fixtures/content/themes/with-font/`(PR C에서 걸리는 열하나는 `tests/fixtures/themes-rejected/<이름>/theme.css` 에 두었다. `tests/fixtures/content/` 는 `.hub/check` 가 통과해야 하는 시험용 내용이라(`skills.test.ts`) 걸리는 테마를 둘 수 없다. 시험이 내용 복사본의 `themes/` 에 넣어 쓴다)
 - Modify: `tests/fixtures/content/themes/plain/theme.css`(`:root` 대신 `.ph-theme[data-theme="plain"]` 와 `THEME_CONTRACT` 이름 전부), `tests/integration/{build-generation.test.ts,build-snapshot.test.ts,watch.test.ts,builder-process.test.ts}`(`:root` 로 테마를 쓰는 시험. 걸린 테마는 세대 목록에서 빠지므로 `rg -n ":root" tests/` 로 모두 찾아 새 도움 함수로 바꾼다), `tests/helpers/e2e-server.ts`(`sharedServerEnv` 에 `HUB_TEST_PAGES: '1'`)
-- Create: `tests/helpers/theme.ts`(`themeCss(id: string, extra?: string): string`. `THEME_CONTRACT` 이름을 모두 정의하고 뿌리에 `font-family`·`font-size`·`color` 를 둔 `.ph-theme[data-theme="<id>"]` 꼴을 만든다)
+- Create: `tests/helpers/theme.ts`(`themeCss(id: string, extra?: string): string`. `THEME_CONTRACT` 이름을 모두 정의하고 뿌리에 `font-family`·`font-size`·`color` 를 둔 `.ph-theme[data-theme="<id>"]` 꼴을 만든다. PR C에서는 `themeCss(id, extra = '', omit = [])` 로 빼 둘 이름을 받고, 선택자를 만드는 `themeRoot(id)` 와 빌드에 넘기는 계약 `HUB_THEME_CONTRACT` 도 내보낸다)
 - Test: `tests/integration/{theme-check.test.ts,player-no-hub-stack.test.ts,design-lint.test.ts}`, `tests/e2e/{embed-input.spec.ts,theme-scope.spec.ts,shadcn-smoke.spec.ts}`, `tests/integration/package-policy.test.ts`(넓힘)
 
 **Interfaces:**
@@ -472,7 +484,7 @@ git add -A && git commit -m "feat: 덱을 정지 자리와 기준 시각으로 �
 - Produces: `HubProviders.svelte`(mode-watcher 설정과 `svelte-sonner` 의 `Toaster`). 8b의 레이아웃이 같은 것을 쓴다.
 - Produces: 덮개의 꼴. 허브 화면이 iframe 위에 투명한 덮개를 두고 `keydown`·포인터·`drop` 을 받아 필요한 것만 위 메시지로 넘긴다. '상호작용 모드'에서만 덮개를 걷는다.
 
-- [ ] **Step 1: 실패하는 시험을 쓴다**
+- [x] **Step 1: 실패하는 시험을 쓴다**
 
 ```ts
 // tests/integration/theme-check.test.ts — 허브 화면 계획 4.2절
@@ -516,33 +528,33 @@ test('with-font 테마의 글꼴이 실제로 받아져 무대 글자에 걸린�
 test('dialog 를 열면 허브 스타일과 animate-in·animate-out 이 걸린다', …)
 ```
 
-- [ ] **Step 2: 시험이 실패하는지 본다**
+- [x] **Step 2: 시험이 실패하는지 본다**
 
 Run: `pnpm check && pnpm build && pnpm test:integration theme-check`
 Expected: FAIL
 
-- [ ] **Step 3: 허브 스택을 들인다**
+- [x] **Step 3: 허브 스택을 들인다**
 
 허브 화면 계획 8절의 '`init` 이 하는 일을 손으로 한다'를 그대로 한다. 부품은 `pnpm dlx shadcn-svelte@<판> add <부품…> --yes --overwrite` 로 들이고, PR에 CLI 판, 받은 날짜, 스타일 프리셋(기본)을 적는다. 허브 토큰 두 파일은 shadcn-svelte 기본 프리셋의 중립 값으로 시작한다. 허브 CSS는 허브 화면 계획 3.2절의 꼴이다.
 
-- [ ] **Step 4: 테마를 짓는다**
+- [x] **Step 4: 테마를 짓는다**
 
 기본 테마 `src/themes/default/theme.css` 는 `.ph-theme[data-theme="default"]` 에 `THEME_CONTRACT` 의 이름을 모두 정의하고 글꼴을 싣는다. 글꼴 파일은 공개 라이선스(OFL)의 것만 쓰고 라이선스 파일을 함께 둔다. `pnpm themes:tokens` 가 `tokens.ts` 를 만든다. 테마 정적 검사는 `postcss` 로 중첩을 펼친 뒤 선택자를 하나씩 푼다. 플레이어 문서는 `tokens.css` 를 싣고, 무대 뿌리 아래에 `.ph-theme` 를 하나 두며, `stage` 가 덱의 테마 CSS와 글꼴을 걸고 `data-theme` 을 단다.
 
-- [ ] **Step 5: 플레이어를 넣고 시험용 페이지를 짓는다**
+- [x] **Step 5: 플레이어를 넣고 시험용 페이지를 짓는다**
 
 `/test-pages/embed` 는 `HubProviders`, 메뉴 하나, 대화창 하나, 덮개를 얹은 iframe(세대의 플레이어)을 띄운다. 플레이어는 `embed` 모드에서 `deck`·`key`·`theme` 메시지를 받는다. 이 단계의 `deck` 메시지는 정지 자리 하나를 그리는 데까지만 쓰고, 재생은 작업 4b가 붙인다.
 
-- [ ] **Step 6: 아키텍처 규칙과 린트를 더한다**
+- [x] **Step 6: 아키텍처 규칙과 린트를 더한다**
 
 `hub-ui` 의 import 규칙 둘을 `rules.ts` 에 더하고 위반 예시를 둔다. 디자인 규칙 린트는 `lint/` 의 리포 안 규칙으로 짓는다. 글 없이 화살표만 있는 조작부는 그 줄의 주석에 까닭을 적으면 통과한다.
 
-- [ ] **Step 7: 통과하는지 본다**
+- [x] **Step 7: 통과하는지 본다**
 
 Run: `pnpm check && pnpm lint && pnpm test:unit && pnpm build && pnpm test:integration && pnpm test:e2e --project=chrome --project=webkit --grep-invert @observe`
 Expected: PASS
 
-- [ ] **Step 8: 커밋한다**
+- [x] **Step 8: 커밋한다**
 
 ```bash
 git add -A && git commit -m "feat: 허브 UI 스택과 테마 뿌리를 들이고 플레이어를 iframe 과 덮개로 넣는다"
@@ -553,6 +565,8 @@ git add -A && git commit -m "feat: 허브 UI 스택과 테마 뿌리를 들이�
 ### 작업 4a: 무대(`stage`)
 
 > **PR B에서 넘긴 것.** `expandDeck` 은 장면 메타 목록의 꼴이 틀리면 던지고, 덱이 거절이면 메타를 읽지 않는다. 덱 판정과 무관하게 먼저 던지게 할지, 발표 화면이 죽지 않게 어디서 받을지 여기서 정한다. 편 결과의 `props`·`params` 는 받은 덱의 객체를 그대로 가리킨다. 엔진이 그 값을 고치지 않는다는 것을 시험으로 묶는다. 편 결과에는 구간의 `sceneVersion` 이 그대로 실리지만, 장면보다 새 판인지 견준 결과는 없다. `stage` 가 장면 모듈의 판과 견준다. 이어 가기의 짝은 씨앗을 보지 않는다(설계 6.4절의 조건대로다. 6.3절은 씨앗이 같다는 것을 전제로 둔다). 씨앗이 다른 짝을 어떻게 그릴지 여기서 정한다. `stage/player.client.ts` 의 계산된 import 한 개는 아키텍처 검사가 값을 보지 못하므로 그 파일을 고칠 때 다시 본다.
+
+> **PR C에서 넘긴 것.** 작업 8a의 `deck` 길은 받은 `at` 의 정지 자리 하나를 기준 화면으로 다시 올리는 가장 단순한 길이다. 플레이어 배선이 `timeline` 의 `expandDeck` 을 포트로 넘기고 `stage/deck.decide.ts` 가 그 자리를 고른다. 이 작업이 구간과 전환을 붙이며 이 길을 다시 쓸 수 있다. 지금 「준비됨」은 `deck`·`key`·`theme` 의 답 `stop` 이고 `ready()` 창구는 아직 없다. 알림 `theme-unavailable`·`font-unavailable` 과 답 `deck-rejected`·`stop-failed` 의 꼴은 `ready()` 에 넣으며 바꿀 수 있다(정본은 `stage/message.wire.ts`, 허브 쪽 꼴은 `tests/contract/player-messages.test.ts` 가 맞춘다). `key` 는 다음·이전·처음·끝 정지 자리로 건너뛰기만 하고, 재생은 작업 4b가 붙인다. `key`·`theme` 마다 테마 판정과 글꼴 확인을 다시 한다. 없는 테마면 키마다 `theme-unavailable` 이 가고, 받지 못한 글꼴은 키마다 `font-unavailable` 에 든다. 받지 못한 것으로 판정이 난 글꼴(받기가 실패한 것과 한도에 걸린 것)은 그 스타일이 걸려 있는 동안 다시 판정하지 않고 바로 받지 못한 글꼴로 센다. 한 덱 안에서 같은 알림을 한 번만 보낼지 여기서 정한다. 한 덱의 연속 `key`·`theme` 은 같은 `seq` 를 쓰므로, 허브가 다음 `key` 를 보낸 뒤에 앞 `key` 의 알림이 닿으면 다음 동작의 알림으로 읽힌다. 늦은 알림을 어느 동작에 붙일지는 `ready()` 계약을 정할 때 함께 본다. `stage/canvas.values.ts` 가 덱·테마 값까지 맡아 354줄이 되었다. 나눌지 이 작업에서 본다. 기준 화면의 입력은 phase `active`(멈춰 선 다 들어온 상태. `entering`·`leaving` 은 전환의 몫)와 mode `edit`(허브에 넣은 플레이어. 1단계 장면 목록의 `load` 와 같다)로 골랐다. 같은 구간 안에서 옮겨도 장면을 늘 다시 mount 한다. WebKit은 스크립트로 만든 `FontFace` 의 `unicodeRange` 를 소문자로, CSS가 만든 것은 대문자로 적는다. `stage/theme.client.ts` 의 짝짓기가 대문자로 맞춘다(`stage/theme.test.ts` 가 막는다).
 
 **Files:**
 - Create: `src/slices/stage/{segment.model.ts,deck-player.client.ts,animations.client.ts,ready.client.ts,webgl.client.ts,migrate.client.ts,scene-version.decide.ts,ports.ts}` 와 `*.test.ts`
@@ -799,6 +813,8 @@ git add -A && git commit -m "feat: 자르기·페이드·교차·이어 가기�
 
 ### 작업 6: 발표 주소와 캡처 창구
 
+> **PR C에서 넘긴 것.** 플레이어가 문서의 부트 값 `<script type="application/json" id="ph-boot">` 를 읽는다. 꼴은 `{ mode: 'embed' | 'present' | 'capture'; fontTimeoutMs?: number }`(`stage/boot.wire.ts`)이고 덱은 싣지 않는다. 부트 값이 없으면 embed 와 글꼴 한도 15초다. 8a에서 행동을 갖는 모드는 embed 하나이고 `present`·`capture` 는 읽어 두기만 한다. 발표 주소의 플레이어 HTML에 서버가 부트 값을 넣는 일이 이 작업의 몫이다. 꼴이 틀린 부트 값(모르는 열쇠 포함)이면 플레이어는 시작하지 않고 까닭을 문서의 콘솔에 남긴다. 기본값으로 가면 present 나 capture 를 뜻한 문서가 embed 로 떠서 결함이 숨기 때문이다. 「계획에서 정한 것」대로 덱도 부트 값으로 받으려면 이 작업이 꼴을 넓힌다(모르는 열쇠는 거절되므로 `boot.wire.ts` 와 그 시험을 함께 고친다). 플레이어는 읽지 못한 테마 스타일을 그 문서에서 그 주소로 다시 걸지 않고(`default` 로 간다), 받지 못한 글꼴(받기가 실패한 것과 한도에 걸린 것)은 그 스타일이 걸려 있는 동안 다시 판정하지 않는다. 한도에 걸린 것은 다음 글꼴 가족으로 굳힌다(`stage/theme.client.ts`). 허브 화면에서는 새 세대가 오면 주소가 바뀌어 다시 시도되지만, 발표 중에 문서를 새로 읽지 않는 발표 화면에서는 일시 실패(잠깐 끊긴 연결로 스타일이나 글꼴을 받지 못한 것)가 발표 내내 남는다. 발표 화면에서 다시 시도할지와 그 때를 이 작업이 정한다.
+
 **Files:**
 - Create: `src/routes/decks/[id]/present/+server.ts`, `src/slices/stage/capture.client.ts`
 - Modify: `src/apps/hub-server/compose.ts`(덱 열기, 발표 문서 내기), `src/slices/stage-build/{serve.server.ts,generation.wire.ts,index.server.ts}`(부트 JSON과 `<base>` 를 넣은 `player.html`)
@@ -885,6 +901,10 @@ git add -A && git commit -m "feat: 발표 주소와 캡처 창구를 더한다"
 ---
 
 ### 작업 9: `pnpm check:scenes`
+
+> **PR C에서 넘긴 것.** 계약의 글꼴 가족 변수 이름(`--font-sans`, `--font-heading`, `--font-mono`)은 `scene-kit` 이 `THEME_FONT_FAMILY_NAMES` 로 내보내고, 배선이 계약 이름과 함께 세대 빌드와 `.hub/check` 에 넘긴다. 장면 CSS의 글꼴 검사(장면은 이 변수로만 글꼴을 부른다)가 같은 목록을 쓴다. 테마 정적 검사가 가리지 못하는 것은 `docs/handbook/domain.md` 「테마」 절의 「가리지 못하는 것」에 있다. 형이 맞지 않는 `var()` 대입, 뿌리의 `font-size` 를 `em`·`%` 로 적는 것, 이스케이프로 적은 숫자로 시작하는 이름(`animation: 1s \31 s`)을 수로 읽는 것이다(`var()` 를 거친 `currentColor`·전역 키워드는 `theme-root-type` 이 건다). 장면 CSS 검사가 같은 빈틈을 두지 않게 이 목록과 견준다. 이 작업이 함께 정할 후보가 둘 있다.
+> - 서술자(가족·굵기·기울기·폭·`unicode-range`)가 같은 `@font-face` 규칙을 정적 검사로 막을지. 지금은 막지 않고, 플레이어가 그 규칙들을 가르지 못해 하나만 받지 못해도 모두 받지 못한 글꼴로 알린다(`docs/handbook/architecture.md` 「테마 스타일과 글꼴의 수명」).
+> - 이스케이프로 적은 이름과 수를 가르게 값 낱말의 꼴을 바꿀지. 지금은 이스케이프를 푼 글자로 낱말을 읽어 `\31 s` 를 시간 `1s` 로 본다(`stage-build/theme-value.decide.ts` 의 `isName`).
 
 **Files:**
 - Modify: `src/slices/stage-build/{scene-source.server.ts,import-rule.decide.ts}`(금지 API 넓힘), Create: `src/slices/stage-build/scene-css.decide.ts`
@@ -1043,6 +1063,8 @@ git add -A && git commit -m "feat: 허브를 사용자 LaunchAgent 와 테일넷
 ### 작업 8b: 허브 틀과 `/decks/`
 
 > **PR B에서 넘긴 것.** 덱 목록은 읽지 못한 덱을 `unreadable` 에 규칙 이름(`deck-unreadable` 포함)과 함께 싣는다. 목록 화면이 그 덱을 보여 준다. Handbook 은 "정지 지점", 스킬·설계·계획·코드 주석은 "정지 자리"를 쓴다. 화면에 이 말이 처음 나오는 이 작업에서 한쪽으로 정해 함께 옮긴다(스킬의 표 머리는 `tests/integration/skills.test.ts` 가 묶고 있다).
+
+> **PR C에서 넘긴 것.** 세대 빌드는 걸린 테마를 빌드 결과, 빌드 알림, 장면 화면이 받는 마지막 빌드 값, 내용 검사의 출력에 `themeErrors` 로 싣지만, 화면에 그리지는 않는다. 틀이 테마 오류를 보인다. 1단계의 `load` 길(`/scenes/` 미리보기)은 테마를 걸지 않아, 계약 변수를 쓰는 장면이 미리보기에서 테마 없이 보인다. 미리보기에 어느 테마를 걸지 정한다. 토큰 정책 시험(`tests/integration/package-policy.test.ts` 의 `STAGE_1_SCREENS`)과 디자인 린트(`lint/design-scope.ts` 의 `RAW_VALUE_EXCEPTIONS`)가 1단계 화면 `SceneList.svelte` 를 예외로 둔다. `/scenes/` 를 허브 스택으로 다시 지으며 두 예외를 지운다. `@axe-core/playwright` 는 PR C에서 들이지 않았다(아래 Files대로 이 작업이 들인다). `/scenes/` 가 하이드레이션 때와 `load` 이벤트 때 같은 문서를 두 번 세어 첫 `load` 를 두 번 보내던 것(1단계부터)과, 플레이어 파일이 바뀐 세대에서 새 문서를 기다리지 않고 앞 문서에 `load` 를 보내던 것은 PR C에서 고쳤다. 두 화면이 `scene-catalog` 의 `player-documents.svelte.ts` 로 같은 판정을 쓰고, `tests/e2e/scene-list.spec.ts` 가 새 문서의 응답을 붙잡아 둔 동안 `load` 가 늘지 않는지 본다. 틀로 옮길 때 이 판정을 그대로 쓴다. 디자인 규칙 린트와 `hub-ui-no-io` 가 보지 않는 자리(`docs/handbook/verification.md` 의 두 규칙 자리)는 이 작업이 화면을 늘리기 전에 넓힐 후보다. 표본은 이렇다. 이름 있는 색과 Tailwind 기본 팔레트 클래스(`bg-red-500`, `text-white`, `style:color="red"`), 부품이 따로 받는 클래스 속성(`contentClass="rounded-md border-l-4"`)과 `tv()` 가 지은 클래스(`class={box()}`)의 둥근 모서리·한쪽 강조선·화살표, 전역 값을 다른 이름에 담아 부르는 통신 API(`const w = window; w.fetch(…)`)와 목록 밖의 통신 API(`XMLHttpRequest`). 시험용 페이지의 화면 부품(`EmbedPage.svelte`, `embed-player.svelte.ts`, `cover-keys.client.ts`)과 다시 띄우기 판정(`player-frame.*`)은 `scene-catalog` 에 있다. 틀을 지을 때 자리를 다시 본다. bits-ui의 메뉴류는 기본값(`preventScroll` 참)으로 열린 동안 문서 본문에 `overflow: hidden` 과 `pointer-events: none` 을 걸어 포인터를 잠근다. 그대로 두면 「메뉴를 연 채 무대를 누른다」에서 덮개가 하는 일이 없고, 그 시험이 덮개 없이도 통과한다. 시험용 페이지는 메뉴에 `preventScroll={false}` 를 주어 잠금을 풀었고(그래서 덮개를 걷으면 입력 시험 넷이 모두 실패한다), 그 대가로 메뉴가 열린 동안 페이지가 굴러간다. 허브 틀의 메뉴를 어느 쪽으로 둘지 여기서 정한다. 덮개(`src/hub-ui/parts/CoveredFrame.svelte`)는 Svelte가 역할 `application` 을 상호작용 역할로 보지 않아 내는 a11y 경고 둘을 까닭을 적은 `svelte-ignore` 로 막았다(리포에서 처음이다). 지금 허브 스택(`hub.css`, `HubProviders`)은 `src/routes/test-pages/+layout.svelte` 만 싣고 뿌리 레이아웃은 그대로다. 틀의 레이아웃으로 올린다. 기본 테마의 차트 계열 색은 3단계에 차트 장면을 지을 때 다시 고를 수 있다.
 
 **Files:**
 - Modify: `components.json`(P1의 프리셋), `src/hub-ui/ui/…`(다시 만든 부품), `src/hub-ui/styles/tokens.css`(P1의 값)
@@ -1248,7 +1270,7 @@ git add -A && git commit -m "docs: 2단계가 바꾼 현재 상태를 스킬과 
 | 6 발표 화면은 세대의 정적 파일, `/decks/<id>/present`, 전체화면과 Safari 접두어, `:fullscreen`·`::backdrop`, 해시, `window.__deck` | 작업 6 |
 | 7 기본 장면 셋과 `placeholder`, 아홉 정지 자리 예제 덱, 예제 매체, `/media/<sha256>` | 작업 7(`check:scenes` 에 넘기는 `readMedia` 포함) |
 | 8 허브 토큰은 이 리포가 갖는다, 8a는 기본 프리셋, P1 값은 8b | 작업 8a, 작업 8b |
-| 8a 스택, `components.json`·`cn`, 허브 토큰 두 파일, `HubProviders.svelte`, iframe과 덮개, `@scope` 없음, 기본 테마와 `themeContract`, 내용 테마·글꼴, 세대 빌드의 테마 정적 검사 | 작업 8a(`themeContract` 이름 목록은 작업 2) |
+| 8a 스택, `components.json`·`cn`, 허브 토큰 두 파일, `HubProviders.svelte`, iframe과 덮개, `@scope` 없음, 기본 테마와 `themeContract`, 내용 테마·글꼴, 세대 빌드의 테마 정적 검사 | 작업 8a(`themeContract` 이름 목록은 작업 2). PR C로 들어왔다. 덮개는 `src/hub-ui/parts/CoveredFrame.svelte` 이고, 시험용 페이지의 화면 부품은 `scene-catalog` 에 있다 |
 | P1 시안 | P1 |
 | 8b 프리셋으로 다시 만들기, 사이드바, 머리줄, 명령 팔레트, 단축키 표, 토스트, 어두운 모드 단추, `/decks/`, `/scenes/` 옮기기, 읽기만 하는 `/decks/` | 작업 8b(허브 화면 계획 6.2절의 거르개 한 줄과 뼈대 포함) |
 | 9 `check:scenes` 의 모든 항목 | 작업 9(장면 CSS 규칙은 `scene-css.decide.ts`, 금지 API는 빌더의 검사를 넓힌다. 매체는 `readMedia` 포트로 내주고, 미리보기가 없는 장면은 `skipped` 로 적는다. `.hub/check` 는 배선 `src/apps/cli/content-check.ts` 가 포트로 잇는다) |
@@ -1271,8 +1293,8 @@ git add -A && git commit -m "docs: 2단계가 바꾼 현재 상태를 스킬과 
 | WebGL 스무 번 | 작업 4a |
 | 허브 화면(허브 화면 계획 10절) | 아래 표 |
 | CSS 애니메이션 다루기(Chrome·WebKit) | 작업 4a |
-| 8a: 입력 시험 넷, 테마 범위, 테마 정적 검사, shadcn 연기 시험, 디자인 규칙 린트, 토큰·패키지 정책 | 작업 8a |
-| 8b: 기준 이미지(1440 밝게·어둡게, 1100, 1920), 390px, axe, 키보드(한글 `?`), 보기 상태 주소, 얕은 이동 | 작업 8b |
+| 8a: 입력 시험 넷, 테마 범위, 테마 정적 검사, shadcn 연기 시험, 디자인 규칙 린트, 토큰·패키지 정책 | 작업 8a. PR C로 들어왔다 |
+| 8b: 기준 이미지(1440 밝게·어둡게, 1100, 1920), 390px, axe(`@axe-core/playwright` 는 PR C에서 8b로 미뤘다), 키보드(한글 `?`), 보기 상태 주소, 얕은 이동 | 작업 8b |
 | `check:scenes` 가 기본 장면 셋에서 통과 | 작업 9 |
 | 운영: 강제 종료, 로그아웃·로그인, 다른 테일넷 기기, Vite 없음 | 작업 10 |
 | 작업 공간: 임시 내용 리포의 워크트리, `/w/<이름>/`, 고치면 따라오고 라이브는 그대로 | 작업 11 |

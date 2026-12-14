@@ -1,0 +1,114 @@
+// 허브 화면과 플레이어가 주고받는 메시지의 계약. 받는 쪽 stage(message.wire.ts)가 꼴의 정본이고, 보내는 쪽 scene-catalog 는
+// stage 를 import하지 않으므로 꼴을 따로 적는다(catalog.wire.ts 의 load, embed.wire.ts 의 deck·key·theme 과 답).
+// 여기서 둘이 맞는지 본다. 한쪽만 고치면 svelte-check 가 이 파일에서 실패한다. 값으로는 scene-catalog 가 지은 메시지를 stage 가
+// 읽는지, 덮개가 넘기는 키와 플레이어가 받는 키가 같은지, 답을 읽는 함수가 stage 의 답을 모두 읽는지 본다.
+// 시험용 페이지의 데이터(stage-build 의 EmbedPageJson)가 scene-catalog 가 받는 꼴에 대입되는지도 본다.
+import { describe, expect, it } from 'vitest';
+import {
+	COVER_KEYS,
+	createCoverKeys,
+	deckMessage,
+	loadMessage,
+	readEmbedReply,
+	themeMessage,
+	type DeckMessageJson as SentDeck,
+	type EmbedGenerationJson,
+	type EmbedPageJson as ShownPage,
+	type EmbedReplyJson,
+	type KeyMessageJson as SentKey,
+	type LoadMessageJson as SentLoad,
+	type LoadReplyJson,
+	type ThemeMessageJson as SentTheme
+} from '../../src/slices/scene-catalog/index.ts';
+import type { EmbedPageJson as ServedPage } from '../../src/slices/stage-build/index.server.ts';
+import {
+	PLAYER_KEYS,
+	readHubMessage,
+	type DeckMessageJson,
+	type KeyMessageJson,
+	type LoadMessageJson,
+	type PlayerReplyJson,
+	type ThemeMessageJson
+} from '../../src/slices/stage/index.ts';
+
+type Same<A, B> = [A] extends [B] ? ([B] extends [A] ? true : false) : false;
+type Assignable<A, B> = [A] extends [B] ? true : false;
+
+// 보내는 메시지는 받는 쪽의 꼴에 대입된다. stage 는 deck 의 덱과 장면 메타를 뜯어보지 않으므로(unknown) deck 은 한쪽으로만 본다
+const deck: Assignable<SentDeck, DeckMessageJson> = true;
+const load: Assignable<SentLoad, LoadMessageJson> = true;
+const key: Same<SentKey, KeyMessageJson> = true;
+const theme: Same<SentTheme, ThemeMessageJson> = true;
+// 플레이어의 답은 load 의 답과 deck·key·theme 의 답을 합친 것과 같다
+const replies: Same<PlayerReplyJson, LoadReplyJson | EmbedReplyJson> = true;
+// 서버가 내는 시험용 페이지의 데이터는 화면이 받는 꼴에 대입된다
+const page: Assignable<ServedPage, ShownPage> = true;
+
+/** 메시지가 싣는 장면·테마 파일의 세대 */
+const GEN = '/g/0123456789abcdef';
+/**
+ * 플레이어 문서의 주소. stage 는 장면·테마 주소를 이 문서와 같은 출처이고 경로가 /g/<세대 id>/ 꼴인 것만 받는다. 세대 id 는 문서의
+ * 것과 달라도 된다(플레이어 파일이 같은 새 세대는 문서를 그대로 두고 덱만 보낸다). 그래서 문서의 세대를 파일의 세대와 다르게 둔다
+ */
+const BASE = 'http://hub.test/g/fedcba9876543210/player.html';
+const generation: EmbedGenerationJson = {
+	id: '0123456789abcdef',
+	player: `${GEN}/player.html`,
+	playerFiles: ['assets/_player-a.js'],
+	scenes: { card: { js: `${GEN}/scenes/card-a.js`, css: [`${GEN}/assets/card-b.css`] } },
+	themes: { brand: { css: `${GEN}/themes/brand/theme-0a1b2c3d.css`, fonts: [`${GEN}/themes/brand/fonts/r.woff2`] } },
+	sceneMetas: { scenes: [] }
+};
+
+/** stage 가 읽은 결과의 종류(클래스 이름). 계약 시험은 stage 의 안쪽 모델을 import하지 않는다 */
+const kindOf = (read: object): string => read.constructor.name;
+
+describe('허브 화면과 플레이어의 메시지', () => {
+	it('타입이 맞는다(svelte-check 가 본다)', () => {
+		expect([deck, load, key, theme, replies, page]).toEqual([true, true, true, true, true, true]);
+	});
+
+	it('덮개가 넘기는 키와 플레이어가 받는 키가 같다', () => {
+		expect([...COVER_KEYS].toSorted()).toEqual([...PLAYER_KEYS].toSorted());
+	});
+
+	it('scene-catalog 가 지은 deck·key·theme·load 를 stage 가 읽는다', () => {
+		const sentDeck = deckMessage(3, generation, { v: 1, id: 'demo', title: '덱', theme: 'brand', segments: [] }, 2);
+		const readDeck = readHubMessage(sentDeck, BASE);
+		expect(kindOf(readDeck)).toBe('DeckMessage');
+		expect(readDeck).toMatchObject({ seq: { value: 3 }, at: { value: 2 } });
+
+		const keys = createCoverKeys();
+		for (const code of COVER_KEYS) {
+			const sent = keys.down({ code, key: code, shiftKey: false, ctrlKey: false, metaKey: false, altKey: false, repeat: false, isComposing: false }).send;
+			if (sent === null) throw new Error(`덮개가 ${code} 를 넘기지 않았다`);
+			keys.up({ code, key: code, shiftKey: false, ctrlKey: false, metaKey: false, altKey: false, repeat: false, isComposing: false });
+			expect(['NextStop', 'PreviousStop', 'FirstStop', 'LastStop'], code).toContain(kindOf(readHubMessage(sent, BASE)));
+		}
+
+		const readTheme = readHubMessage(themeMessage('brand'), BASE);
+		expect(kindOf(readTheme)).toBe('ThemeChange');
+		expect(readTheme).toMatchObject({ theme: { text: 'brand' } });
+
+		const sentLoad = loadMessage(4, { id: 'card', js: `${GEN}/scenes/card-a.js`, css: [`${GEN}/assets/card-b.css`], preview: { title: '카드' } });
+		const readLoad = readHubMessage(sentLoad, BASE);
+		expect(kindOf(readLoad)).toBe('Load');
+		expect(readLoad).toMatchObject({ seq: { value: 4 } });
+	});
+
+	it('플레이어를 넣은 화면은 deck·key·theme 의 답 다섯 가지를 모두 읽고, load 의 답은 읽지 않는다', () => {
+		const embed: EmbedReplyJson[] = [
+			{ type: 'stop', seq: 1, at: 0 },
+			{ type: 'theme-unavailable', seq: 1, theme: 'x' },
+			{ type: 'font-unavailable', seq: 1, theme: 'x', fonts: ['/g/0123456789abcdef/themes/x/a.woff2'] },
+			{ type: 'deck-rejected', seq: 1, message: 'm' },
+			{ type: 'stop-failed', seq: 1, at: 0, message: 'm' }
+		];
+		const loadReplies: PlayerReplyJson[] = [
+			{ type: 'mounted', seq: 1, scene: 's' },
+			{ type: 'failed', seq: 1, scene: 's', message: 'm' }
+		];
+		expect(embed.map((reply) => readEmbedReply(reply))).toEqual(embed);
+		expect(loadReplies.map((reply) => readEmbedReply(reply))).toEqual([null, null]);
+	});
+});

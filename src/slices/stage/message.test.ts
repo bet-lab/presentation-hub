@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { FontTimeout } from './canvas.values.ts';
 import { Load, LoadRejected, NoReplyTarget, ReplyTarget } from './load.model.ts';
 import { readLoad } from './message.wire.ts';
 import { createPlayer, type PlayerMessageEvent, type PlayerWindow } from './player.client.ts';
@@ -221,13 +222,49 @@ function startFake(
 			const chunk = chunks[url];
 			return chunk === undefined ? Promise.reject(new Error(`없는 청크: ${url}`)) : Promise.resolve(chunk);
 		},
-		styleLoaded
+		styleLoaded,
+		// load 길은 덱을 펴지 않고 테마를 걸지 않는다. 불리면 그 결함이 시험에 드러난다
+		expandDeck: () => {
+			throw new Error('load 길이 덱을 폈다');
+		},
+		fontLoaded: () => Promise.reject(new Error('load 길이 테마 글꼴을 기다렸다')),
+		dropFonts: () => {
+			throw new Error('load 길이 테마 글꼴을 뗐다');
+		},
+		after: () => {
+			throw new Error('load 길이 타이머를 걸었다');
+		},
+		fontTimeout: FontTimeout.standard()
 	});
 	cleanup.push(player.close);
 	return { ...fake, root, imported, close: player.close };
 }
 
 describe('플레이어', () => {
+	it('load 길은 무대 뿌리 바로 아래 하나뿐인 테마 뿌리에 장면을 올리고, 테마를 걸지 않는다', async () => {
+		const player = startFake({ [`${ORIGIN}${GEN}/scenes/a.js`]: fakeScene('a') });
+		player.send(loadMessage(1, 'a', `${GEN}/scenes/a.js`, { css: [`${GEN}/assets/a.css`] }));
+		await settle();
+		expect(player.replies).toEqual([{ type: 'mounted', seq: 1, scene: 'a' }]);
+
+		const stage = player.root.querySelector(':scope > .ph-stage');
+		if (!(stage instanceof HTMLElement)) throw new Error('무대 뿌리가 없다');
+		expect(stage.children).toHaveLength(1);
+		const theme = stage.firstElementChild;
+		if (!(theme instanceof HTMLElement)) throw new Error('테마 뿌리가 없다');
+		expect(theme.className).toBe('ph-theme');
+		expect(theme.hasAttribute('data-theme')).toBe(false);
+		expect(stage.hasAttribute('data-theme')).toBe(false);
+		// 테마 뿌리는 무대를 꽉 채우고 제 안에서 장면의 배치를 받는다(무대 뿌리와 같은 상자)
+		expect(theme.style.position).toBe('absolute');
+		expect([theme.style.left, theme.style.top, theme.style.width, theme.style.height]).toEqual(['0px', '0px', '100%', '100%']);
+		// 물려주는 속성은 테마 뿌리에 걸지 않는다. 플레이어 문서의 평범한 CSS 가 지금 모습을 낸다
+		expect([theme.style.color, theme.style.fontFamily, theme.style.fontSize]).toEqual(['', '', '']);
+		expect(theme.textContent).toBe('a:제목');
+		// 장면의 스타일만 걸린다. 테마 스타일은 없다
+		expect(stylesheets()).toEqual([`${ORIGIN}${GEN}/assets/a.css`]);
+	});
+
 	it('장면 청크의 scene.id 가 load 의 장면과 다르면 mount 하지 않고 failed 로 답한다', async () => {
 		// 정적 검사는 defineScene 의 id 만 본다. 선언 뒤에 scene.id 를 바꾼 청크는 여기서 걸린다
 		const player = startFake({

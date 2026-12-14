@@ -17,7 +17,7 @@ import {
 	type TypeStep
 } from './content-check.model.ts';
 import { Detail, FsPath, InvalidPath, SceneName } from './generation.values.ts';
-import type { ListScenes } from './ports.ts';
+import type { ListScenes, ThemeContractJson } from './ports.ts';
 
 // 내용 폴더에서 돌리는 검사(.hub/check). 허브의 빌더로 그 폴더를 빌드하고(금지한 API, import 규칙, 컴파일),
 // 그 폴더의 tsconfig.json 으로 허브의 svelte-check 를 돌린다. 3단계의 hub check 가 이것을 대신한다.
@@ -46,12 +46,21 @@ async function contentFolderOf(cwd: string, self: string): Promise<string | Outs
 
 /**
  * 허브의 빌더로 내용 폴더를 빌드한다. 세대는 이번 검사만의 임시 캐시에 쓰고 끝나면 지운다.
- * 설치와 Vite 의 기록은 표준 오류로 간다.
+ * 설치와 Vite 의 기록은 표준 오류로 간다. 세대 빌드는 테마 정적 검사에 걸린 테마를 빼고 성공하지만, 이 검사는 그것도
+ * 실패로 센다(작성자가 고칠 것이다).
  */
-async function buildStep(hubRoot: string, contentRoot: string, listScenes: ListScenes): Promise<BuildStep> {
+async function buildStep(
+	hubRoot: string,
+	contentRoot: string,
+	listScenes: ListScenes,
+	themeContract: ThemeContractJson
+): Promise<BuildStep> {
 	const cacheDir = await mkdtemp(join(await realpath(tmpdir()), 'ph-check-'));
 	try {
-		const result = await buildGeneration({ hubRoot, contentRoot, cacheDir }, listScenes);
+		const result = await buildGeneration({ hubRoot, contentRoot, cacheDir }, listScenes, themeContract);
+		if (result.ok && result.themeErrors.length > 0) {
+			return new BuildFailed(result.themeErrors.map((e) => Detail.of(`[${e.rule}] 테마 ${e.theme}: ${e.message}`)));
+		}
 		if (result.ok) return new BuildPassed(Object.keys(result.manifest.scenes).map((id) => SceneName.of(id)));
 		return new BuildFailed(
 			result.errors.map((e) => Detail.of(`[${e.rule}]${e.scene === null ? '' : ` ${e.scene}:`} ${e.message}`))
@@ -154,10 +163,15 @@ function reportTypes(step: TypeStep): boolean {
 }
 
 /**
- * .hub/check 의 본체. moduleUrl 은 빌드한 content-check.js 의 주소이고 cwd 는 내용 폴더다.
+ * .hub/check 의 본체. moduleUrl 은 빌드한 content-check.js 의 주소이고 cwd 는 내용 폴더다. 테마 계약은 배선이 scene-kit 에서 읽어 넘긴다.
  * 빌드와 타입 검사를 둘 다 돌려 결과를 모두 알린다. 종료 코드를 돌려준다(0 통과, 1 실패, 2 내용 폴더 밖).
  */
-export async function contentCheckMain(moduleUrl: string, cwd: string, listScenes: ListScenes): Promise<number> {
+export async function contentCheckMain(
+	moduleUrl: string,
+	cwd: string,
+	listScenes: ListScenes,
+	themeContract: ThemeContractJson
+): Promise<number> {
 	const self = fileURLToPath(moduleUrl);
 	const contentRoot = await contentFolderOf(cwd, self);
 	if (contentRoot instanceof OutsideContentFolder) {
@@ -167,7 +181,7 @@ export async function contentCheckMain(moduleUrl: string, cwd: string, listScene
 		return 2;
 	}
 	const hubRoot = hubRootFrom(self);
-	const built = reportBuild(await buildStep(hubRoot, contentRoot, listScenes));
+	const built = reportBuild(await buildStep(hubRoot, contentRoot, listScenes, themeContract));
 	const typed = reportTypes(await typeStep(hubRoot, contentRoot));
 	const passed = built && typed;
 	say(passed ? '.hub/check: 통과' : '.hub/check: 실패');

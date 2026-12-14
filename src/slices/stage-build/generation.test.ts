@@ -16,7 +16,11 @@ import {
 	type ManifestJson
 } from './generation.values.ts';
 import {
+	buildEventOf,
 	buildMessage,
+	deckNotChosen,
+	embedPage,
+	greeting,
 	readBuildJson,
 	readManifestJson,
 	readSceneMetaJson,
@@ -474,7 +478,7 @@ describe('id 를 열쇠로 둔 표', () => {
 		[
 			'{"id":"0123456789abcdef","player":{"html":"player.html","js":"assets/player-a.js","css":[]},',
 			`"scenes":{${ids.map((id) => `"${id}":{"js":"scenes/${id}-b.js","css":["scenes/${id}-c.css"],"preview":{"title":"${id}"},"meta":${JSON.stringify(metaOf(id))}}`).join(',')}},`,
-			`"themes":{${ids.map((id) => `"${id}":{"css":"themes/${id}-d.css"}`).join(',')}}}`
+			`"themes":{${ids.map((id) => `"${id}":{"css":"themes/${id}/theme-d.css","fonts":["themes/${id}/fonts/e.woff2"]}`).join(',')}}}`
 		].join('');
 	const own = (table: object, key: string): unknown => Object.getOwnPropertyDescriptor(table, key)?.value;
 
@@ -491,7 +495,7 @@ describe('id 를 열쇠로 둔 표', () => {
 				preview: { title: id },
 				meta: metaOf(id)
 			});
-			expect(own(manifest.themes, id)).toEqual({ css: `themes/${id}-d.css` });
+			expect(own(manifest.themes, id)).toEqual({ css: `themes/${id}/theme-d.css`, fonts: [`themes/${id}/fonts/e.woff2`] });
 		}
 		// 다시 만든 표는 프로토타입이 없어, 없는 id 를 찾아도 객체의 이름이 나오지 않는다
 		expect(Object.getPrototypeOf(manifest.scenes)).toBeNull();
@@ -503,7 +507,9 @@ describe('id 를 열쇠로 둔 표', () => {
 	});
 
 	it('빌더 프로세스의 답을 읽을 때도 남는다', () => {
-		const reply = readBuildJson(JSON.parse(`{"ok":true,"dir":"/somewhere/generations/0123456789abcdef","manifest":${manifestText(IDS)}}`));
+		const reply = readBuildJson(
+			JSON.parse(`{"ok":true,"dir":"/somewhere/generations/0123456789abcdef","manifest":${manifestText(IDS)},"themeErrors":[]}`)
+		);
 		expect(reply?.ok).toBe(true);
 		expectAllIds(reply !== null && reply.ok ? reply.manifest : null);
 	});
@@ -511,7 +517,10 @@ describe('id 를 열쇠로 둔 표', () => {
 	it('장면 화면이 받는 세대에도 남는다', () => {
 		const manifest = readManifestJson(JSON.parse(manifestText(IDS)));
 		if (manifest === null) throw new Error('manifest 를 읽지 못했다');
-		const screen = stageScreen({ generation: { dir: '/somewhere/generations/0123456789abcdef', manifest }, lastBuild: null });
+		const screen = stageScreen({
+			generation: { dir: '/somewhere/generations/0123456789abcdef', manifest, themeErrors: [] },
+			lastBuild: null
+		});
 		expect(screen.generation?.scenes.map((s) => s.id)).toEqual(['__proto__', 'constructor', 'prototype', 'title']);
 		expect(screen.generation?.scenes[0]).toEqual({
 			id: '__proto__',
@@ -525,9 +534,20 @@ describe('id 를 열쇠로 둔 표', () => {
 		const good = JSON.parse(manifestText(['title']));
 		expect(readManifestJson(good)).not.toBeNull();
 		expect(readManifestJson({ ...good, scenes: { title: { js: 1, css: [], preview: null, meta: metaOf('title') } } })).toBeNull();
-		expect(readManifestJson({ ...good, themes: { plain: { css: null } } })).toBeNull();
+		expect(readManifestJson({ ...good, themes: { plain: { css: null, fonts: [] } } })).toBeNull();
 		expect(readManifestJson({ ...good, scenes: [] })).toBeNull();
 		expect(readManifestJson({ ...good, themes: null })).toBeNull();
+	});
+
+	it('테마 항목은 css 와 fonts(세대 폴더 기준 경로 목록)를 읽고, fonts 가 없는 옛 꼴은 읽지 않는다', () => {
+		const good = JSON.parse(manifestText(['title']));
+		const theme = { css: 'themes/plain/theme-0a1b2c3d.css', fonts: ['themes/plain/fonts/a.woff2', 'themes/plain/b.woff2'] };
+		expect(readManifestJson({ ...good, themes: { plain: theme } })?.themes['plain']).toEqual(theme);
+		expect(readManifestJson({ ...good, themes: { plain: { ...theme, fonts: [] } } })?.themes['plain']).toEqual({ ...theme, fonts: [] });
+		// 글꼴 파일을 싣기 전의 판이 만든 목록
+		expect(readManifestJson({ ...good, themes: { plain: { css: 'themes/plain-0a1b2c3d.css' } } })).toBeNull();
+		expect(readManifestJson({ ...good, themes: { plain: { ...theme, fonts: 'themes/plain/a.woff2' } } })).toBeNull();
+		expect(readManifestJson({ ...good, themes: { plain: { ...theme, fonts: [1] } } })).toBeNull();
 	});
 
 	it('장면에 meta 가 없거나 그 꼴이 틀리면 세대 목록을 읽지 않는다', () => {
@@ -540,8 +560,57 @@ describe('id 를 열쇠로 둔 표', () => {
 		expect(readManifestJson({ ...good, scenes: { title: { ...files, meta: { ...metaOf('title'), beatDur: 0 } } } })).toBeNull();
 		// 메타의 id 는 표의 열쇠와 같아야 한다
 		expect(readManifestJson({ ...good, scenes: { title: { ...files, meta: metaOf('other') } } })).toBeNull();
-		const reply = { ok: true, dir: '/somewhere/generations/0123456789abcdef', manifest: { ...good, scenes: { title: files } } };
+		const reply = {
+			ok: true,
+			dir: '/somewhere/generations/0123456789abcdef',
+			manifest: { ...good, scenes: { title: files } },
+			themeErrors: []
+		};
 		expect(readBuildJson(reply)).toBeNull();
+	});
+});
+
+describe('빌드 결과의 themeErrors', () => {
+	const manifest = JSON.parse(
+		[
+			'{"id":"0123456789abcdef","player":{"html":"player.html","js":"assets/player-a.js","css":[]},',
+			`"scenes":{"title":{"js":"scenes/title-b.js","css":[],"preview":null,"meta":${JSON.stringify(metaOf('title'))}}},`,
+			'"themes":{"plain":{"css":"themes/plain/theme-0a1b2c3d.css","fonts":[]}}}'
+		].join('')
+	);
+	const themeErrors = [
+		{ theme: 'brand', rule: 'theme-contract', message: '계약 이름 1개를 테마 뿌리에서 조건 없이 선언하지 않았다: --color-accent' },
+		{ theme: 'brand', rule: 'theme-font-file', message: '@font-face 의 src 가 부르는 글꼴 파일이 테마 폴더에 없다: fonts/a.woff2.' }
+	];
+	const dir = '/somewhere/generations/0123456789abcdef';
+
+	it('빌더 프로세스의 답은 성공 쪽의 themeErrors 를 읽는다. 칸이 없거나 꼴이 틀린 답은 읽지 않는다', () => {
+		const read = readBuildJson({ ok: true, dir, manifest, themeErrors });
+		expect(read).toEqual({ ok: true, dir, manifest: readManifestJson(manifest), themeErrors });
+		expect(readBuildJson({ ok: true, dir, manifest, themeErrors: [] })).toMatchObject({ ok: true, themeErrors: [] });
+		// themeErrors 를 싣기 전의 판이 쓴 답
+		expect(readBuildJson({ ok: true, dir, manifest })).toBeNull();
+		expect(readBuildJson({ ok: true, dir, manifest, themeErrors: null })).toBeNull();
+		expect(readBuildJson({ ok: true, dir, manifest, themeErrors: [{ theme: 'brand', rule: 'theme-contract' }] })).toBeNull();
+		expect(readBuildJson({ ok: true, dir, manifest, themeErrors: [{ ...themeErrors[0], theme: 1 }] })).toBeNull();
+		// 실패한 답에는 themeErrors 가 없다
+		expect(readBuildJson({ ok: false, errors: [] })).toEqual({ ok: false, errors: [] });
+	});
+
+	it('빌드 알림의 성공 쪽에 themeErrors 를 싣고, 장면 화면의 lastBuild 와 새로 붙은 화면의 알림에도 그대로 간다', () => {
+		const reply = readBuildJson({ ok: true, dir, manifest, themeErrors });
+		if (reply === null || !reply.ok) throw new Error('답을 읽지 못했다');
+		const event = buildEventOf(reply);
+		expect(event).toEqual({ ok: true, generation: '0123456789abcdef', themeErrors });
+		const current = { generation: { dir: reply.dir, manifest: reply.manifest, themeErrors: reply.themeErrors }, lastBuild: event };
+		expect(stageScreen(current).lastBuild).toEqual(event);
+		expect(greeting(current)).toEqual([{ event: 'build', data: { ok: true, generation: '0123456789abcdef', themeErrors } }]);
+		// 마지막 시도가 실패여도 지금 세대의 알림은 그 세대의 themeErrors 를 싣는다
+		const failed = { ok: false as const, errors: [{ rule: 'compile-failed', scene: null, message: 'x' }] };
+		expect(greeting({ ...current, lastBuild: failed })).toEqual([
+			{ event: 'build', data: { ok: true, generation: '0123456789abcdef', themeErrors } },
+			{ event: 'build', data: failed }
+		]);
 	});
 });
 
@@ -557,7 +626,10 @@ describe('stageScreen', () => {
 	};
 
 	it('장면을 id 순으로 싣고, 세대 폴더의 경로 없이 /g/<세대 id>/ 아래 주소만 준다', () => {
-		const screen = stageScreen({ generation: { dir: '/somewhere/generations/0123456789abcdef', manifest }, lastBuild: null });
+		const screen = stageScreen({
+			generation: { dir: '/somewhere/generations/0123456789abcdef', manifest, themeErrors: [] },
+			lastBuild: null
+		});
 		expect(screen.generation?.scenes.map((s) => s.id)).toEqual(['sample-card', 'title']);
 		expect(screen.generation?.player).toBe('/g/0123456789abcdef/player.html');
 		expect(screen.generation?.scenes[1]).toEqual({
@@ -591,7 +663,10 @@ describe('sceneMetasOf', () => {
 	};
 
 	it('세대의 장면 메타를 id 순으로 싣는다. 세대의 경로와 파일 이름은 싣지 않는다', () => {
-		const list = sceneMetasOf({ generation: { dir: '/somewhere/generations/0123456789abcdef', manifest }, lastBuild: null });
+		const list = sceneMetasOf({
+			generation: { dir: '/somewhere/generations/0123456789abcdef', manifest, themeErrors: [] },
+			lastBuild: null
+		});
 		expect(list).toEqual({
 			scenes: [{ ...metaOf('board'), kind: 'continuous', beats: [1] }, metaOf('sample-card'), metaOf('title')]
 		});
@@ -611,7 +686,62 @@ describe('sceneMetasOf', () => {
 		}).replace('"scenes":{', `"scenes":{"__proto__":${JSON.stringify({ js: 'b.js', css: [], preview: null, meta: metaOf('__proto__') })},`);
 		const read = readManifestJson(JSON.parse(text));
 		if (read === null) throw new Error('manifest 를 읽지 못했다');
-		const list = sceneMetasOf({ generation: { dir: '/somewhere', manifest: read }, lastBuild: null });
+		const list = sceneMetasOf({ generation: { dir: '/somewhere', manifest: read, themeErrors: [] }, lastBuild: null });
 		expect(list.scenes.map((scene) => scene.id)).toEqual(['__proto__', 'constructor']);
+	});
+});
+
+describe('플레이어를 넣은 화면의 세대', () => {
+	const manifest: ManifestJson = {
+		id: '0123456789abcdef',
+		player: { html: 'player.html', js: 'assets/_player-a.js', css: ['assets/_player-b.css', 'assets/_player-c.css'] },
+		scenes: {
+			title: { js: 'scenes/title-t.js', css: [], preview: null, meta: metaOf('title') },
+			card: { js: 'scenes/card-c.js', css: ['assets/card-d.css'], preview: { title: '카드' }, meta: metaOf('card') }
+		},
+		themes: {
+			plain: { css: 'themes/plain/theme-p.css', fonts: [] },
+			default: { css: 'themes/default/theme-q.css', fonts: ['themes/default/fonts/a.woff2'] }
+		}
+	};
+	const current = { generation: { dir: '/somewhere', manifest, themeErrors: [] }, lastBuild: null };
+	const deck = { ok: true as const, deck: { v: 1, id: 'demo', title: '예제 덱', theme: 'default' }, warnings: [] };
+
+	it('장면 화면은 플레이어 문서가 싣는 js·css 의 세대 안 이름을 차례대로 싣는다(주소가 아니다)', () => {
+		expect(stageScreen(current).generation?.playerFiles).toEqual([
+			'assets/_player-a.js',
+			'assets/_player-b.css',
+			'assets/_player-c.css'
+		]);
+	});
+
+	it('시험용 페이지는 플레이어 문서와 파일 이름, 세대 주소로 바꾼 장면·테마(id 순), 장면 메타, 연 덱을 싣는다', () => {
+		const page = embedPage(current, deck);
+		expect(page.generation).toEqual({
+			id: '0123456789abcdef',
+			player: '/g/0123456789abcdef/player.html',
+			playerFiles: ['assets/_player-a.js', 'assets/_player-b.css', 'assets/_player-c.css'],
+			scenes: {
+				card: { js: '/g/0123456789abcdef/scenes/card-c.js', css: ['/g/0123456789abcdef/assets/card-d.css'] },
+				title: { js: '/g/0123456789abcdef/scenes/title-t.js', css: [] }
+			},
+			themes: {
+				default: { css: '/g/0123456789abcdef/themes/default/theme-q.css', fonts: ['/g/0123456789abcdef/themes/default/fonts/a.woff2'] },
+				plain: { css: '/g/0123456789abcdef/themes/plain/theme-p.css', fonts: [] }
+			},
+			sceneMetas: sceneMetasOf(current)
+		});
+		expect(Object.keys(page.generation?.scenes ?? {})).toEqual(['card', 'title']);
+		expect(Object.keys(page.generation?.themes ?? {})).toEqual(['default', 'plain']);
+		expect(page.deck).toBe(deck);
+		expect(Object.keys(page)).toEqual(['generation', 'deck']);
+	});
+
+	it('성공한 세대가 아직 없으면 세대 없이 덱만 싣는다(마지막 빌드 결과는 싣지 않는다)', () => {
+		const lastBuild = { ok: false as const, errors: [{ rule: 'compile-failed', scene: null, message: 'x' }] };
+		expect(embedPage({ generation: null, lastBuild }, deckNotChosen())).toEqual({
+			generation: null,
+			deck: { ok: false, errors: [{ rule: 'deck-not-chosen', path: '', message: expect.stringContaining('?deck=') }] }
+		});
 	});
 });

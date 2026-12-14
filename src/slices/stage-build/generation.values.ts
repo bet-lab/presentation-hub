@@ -149,8 +149,15 @@ export type ManifestJson = {
 	id: string;
 	player: { html: string; js: string; css: string[] };
 	scenes: Record<string, { js: string; css: string[]; preview: unknown; meta: { [key: string]: JsonValue } }>;
-	themes: Record<string, { css: string }>;
+	/** css 는 테마 CSS 한 파일, fonts 는 그 CSS 의 @font-face 가 부르는 글꼴 파일. 둘 다 themes/<id>/ 아래에 있다 */
+	themes: Record<string, { css: string; fonts: string[] }>;
 };
+
+/**
+ * 테마 정적 검사에 걸린 것 하나(theme-check.wire.ts 가 만든다). 걸린 테마는 세대에 넣지 않고, 빌드는 성공으로 둔 채
+ * 빌드 결과에 이것을 싣는다. rule 은 theme-* 이름이고 message 는 걸린 줄 번호와 글을 담은 한국어다.
+ */
+export type ThemeErrorJson = { theme: string; rule: string; message: string };
 
 /** 다 만든 세대의 목록 */
 export class Manifest {

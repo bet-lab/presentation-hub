@@ -7,6 +7,7 @@ import { afterAll, describe, expect, it, vi } from 'vitest';
 import { scanScenes } from '../../src/slices/scene-catalog/index.server.ts';
 import { buildGeneration, runBuilder, runBuilderProcess, stageScreen } from '../../src/slices/stage-build/index.server.ts';
 import { BUILDER, HUB, quietLog, tempDir } from '../helpers/build.ts';
+import { HUB_THEME_CONTRACT, themeCss } from '../helpers/theme.ts';
 import { copyFixtureContent } from '../helpers/content.ts';
 
 const LIMIT = 120_000;
@@ -76,7 +77,7 @@ describe('빌더 프로세스', () => {
 		const content = await copyFixtureContent();
 		cleanups.push(content.cleanup);
 		// 캐시를 따로 두어 두 쪽이 저마다 빌드한다
-		const inProcess = await buildGeneration({ hubRoot: HUB, contentRoot: content.root, cacheDir: await newCache() }, scanScenes, quietLog);
+		const inProcess = await buildGeneration({ hubRoot: HUB, contentRoot: content.root, cacheDir: await newCache() }, scanScenes, HUB_THEME_CONTRACT, quietLog);
 		const viaProcess = await runBuilderProcess(
 			{ hubRoot: HUB, contentRoot: content.root, cacheDir: await newCache() },
 			{ builderJs: BUILDER, timeoutMs: LIMIT }
@@ -85,6 +86,7 @@ describe('빌더 프로세스', () => {
 		expect(viaProcess.ok).toBe(true);
 		if (!inProcess.ok || !viaProcess.ok) return;
 		expect(viaProcess.manifest).toEqual(inProcess.manifest);
+		expect(viaProcess.themeErrors).toEqual(inProcess.themeErrors);
 	});
 
 	it('설치가 도는 빌드에서도 빌더의 표준 출력 전체가 JSON 한 줄이다', async () => {
@@ -116,7 +118,7 @@ describe('빌더 프로세스', () => {
 			await writeFile(join(content.root, 'scenes', id, 'scene.ts'), sceneTs(id));
 			await writeFile(join(content.root, 'scenes', id, 'Scene.svelte'), `<p>${id}</p>\n`);
 			await mkdir(join(content.root, 'themes', id), { recursive: true });
-			await writeFile(join(content.root, 'themes', id, 'theme.css'), `:root { --${id}: 1; }\n`);
+			await writeFile(join(content.root, 'themes', id, 'theme.css'), themeCss(id));
 		}
 		const req = { hubRoot: HUB, contentRoot: content.root, cacheDir: await newCache() };
 		// 처음은 빌더가 세대를 만들고, 다음은 같은 캐시의 manifest.json 을 읽어 답한다

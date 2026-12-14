@@ -1,0 +1,4 @@
+[
+	{ "rule": "unresolved-import", "path": "src/hub-ui/ui/button/button.svelte", "line": 2 },
+	{ "rule": "unresolved-import", "path": "src/hub-ui/ui/button/button.svelte", "line": 3 }
+]

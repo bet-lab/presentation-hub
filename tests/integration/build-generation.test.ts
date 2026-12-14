@@ -17,6 +17,7 @@ import {
 	quietLog,
 	tempDir
 } from '../helpers/build.ts';
+import { HUB_THEME_CONTRACT, themeCss, themeRoot } from '../helpers/theme.ts';
 
 type Built = Extract<BuildJson, { ok: true }>;
 
@@ -38,7 +39,7 @@ const newContent = async (): Promise<FixtureContent> => {
 };
 
 const build = (contentRoot: string, cacheDir: string, hubRoot = HUB): Promise<BuildJson> =>
-	buildGeneration({ hubRoot, contentRoot, cacheDir }, scanScenes, quietLog);
+	buildGeneration({ hubRoot, contentRoot, cacheDir }, scanScenes, HUB_THEME_CONTRACT, quietLog);
 
 const mustBuild = async (contentRoot: string, cacheDir: string, hubRoot = HUB): Promise<Built> => {
 	const result = await build(contentRoot, cacheDir, hubRoot);
@@ -208,9 +209,11 @@ describe('buildGeneration', () => {
 		const content = await newContent();
 		const cache = await newCache();
 		const first = await mustBuild(content.root, cache);
-		expect(first.manifest.themes.plain?.css).toMatch(/^themes\/plain-[0-9a-f]+\.css$/);
+		expect(first.manifest.themes.plain?.css).toMatch(/^themes\/plain\/theme-[0-9a-f]{8}\.css$/);
 
-		await writeFile(join(content.root, 'themes/plain/theme.css'), ':root {\n\t--stage-background: #102030;\n}\n');
+		// 검사를 통과하는 꼴로 고친다. 걸리면 세대에서 빠진다(tests/integration/theme-check.test.ts)
+		const edit = `${themeRoot('plain')} {\n\t--stage-background: #102030;\n}\n`;
+		await writeFile(join(content.root, 'themes/plain/theme.css'), themeCss('plain', edit));
 		const edited = await mustBuild(content.root, cache);
 		expect(edited.manifest.id).not.toBe(first.manifest.id);
 		const css = await readFile(join(edited.dir, edited.manifest.themes.plain?.css ?? ''), 'utf8');

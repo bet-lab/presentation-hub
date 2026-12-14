@@ -34,6 +34,8 @@ export function sharedServerEnv(o: { port: string; cacheDir: string }): Record<s
 		PORT: o.port,
 		PRESENTATION_CONTENT: EXAMPLE_CONTENT,
 		HUB_CACHE_DIR: o.cacheDir,
+		// 플레이어를 넣은 시험용 페이지(/test-pages/embed)를 연다
+		HUB_TEST_PAGES: '1',
 		// 열린 알림 연결이 있어도 1초 뒤에는 끝낸다
 		SHUTDOWN_TIMEOUT: '1'
 	};

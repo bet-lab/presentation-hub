@@ -9,6 +9,7 @@ import { scanScenes } from '../../src/slices/scene-catalog/index.server.ts';
 import { buildGeneration, sceneMetasOf } from '../../src/slices/stage-build/index.server.ts';
 import { expandDeck, type JsonValue } from '../../src/slices/timeline/index.ts';
 import { HUB, listFiles, quietLog, tempDir } from '../helpers/build.ts';
+import { HUB_THEME_CONTRACT } from '../helpers/theme.ts';
 import { copyFixtureContent, type FixtureContent } from '../helpers/content.ts';
 
 const SKILLS = join(HUB, 'skills');
@@ -143,6 +144,7 @@ describe('스킬의 글과 예제', () => {
 				const result = await buildGeneration(
 					{ hubRoot: HUB, contentRoot: root, cacheDir: join(tmp.dir, 'cache') },
 					scanScenes,
+					HUB_THEME_CONTRACT,
 					quietLog
 				);
 				expect(result, `${skill}: ${JSON.stringify(result.ok ? null : result.errors, null, 2)}`).toMatchObject({ ok: true });
@@ -173,9 +175,12 @@ describe('스킬의 글과 예제', () => {
 			const root = join(tmp.dir, 'content');
 			await cp(join(SKILLS, 'authoring-decks', 'examples'), root, { recursive: true });
 			for (const name of ['package.json', 'pnpm-lock.yaml']) await cp(join(HUB, 'examples', 'content', name), join(root, name));
-			const built = await buildGeneration({ hubRoot: HUB, contentRoot: root, cacheDir: join(tmp.dir, 'cache') }, scanScenes, quietLog);
+			const built = await buildGeneration({ hubRoot: HUB, contentRoot: root, cacheDir: join(tmp.dir, 'cache') }, scanScenes, HUB_THEME_CONTRACT, quietLog);
 			if (!built.ok) throw new Error(`예제 장면의 빌드가 거절됐다: ${JSON.stringify(built.errors, null, 2)}`);
-			const scenes = sceneMetasOf({ generation: { dir: built.dir, manifest: built.manifest }, lastBuild: null });
+			const scenes = sceneMetasOf({
+				generation: { dir: built.dir, manifest: built.manifest, themeErrors: built.themeErrors },
+				lastBuild: null
+			});
 			for (const block of decks) {
 				const id: unknown = JSON.parse(block).id;
 				expect(typeof id).toBe('string');

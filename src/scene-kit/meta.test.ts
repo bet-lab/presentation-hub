@@ -167,6 +167,7 @@ describe('scene-kit 의 두 면', () => {
 				'EASE_NAMES',
 				'THEME_COLOR_NAMES',
 				'THEME_CONTRACT',
+				'THEME_FONT_FAMILY_NAMES',
 				'color',
 				'configureMedia',
 				'defineScene',

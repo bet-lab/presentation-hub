@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { THEME_COLOR_NAMES, THEME_CONTRACT } from './core.ts';
+import { THEME_COLOR_NAMES, THEME_CONTRACT, THEME_FONT_FAMILY_NAMES } from './core.ts';
 
 // 설계 13절이 적은 배치 값
 const LAYOUT = [
@@ -68,5 +68,10 @@ describe('THEME_CONTRACT', () => {
 		expect(THEME_COLOR_NAMES).toEqual(THEME_CONTRACT.filter((name) => name.startsWith('--color-')));
 		expect(THEME_COLOR_NAMES).toHaveLength(13);
 		expect(THEME_COLOR_NAMES).toContain('--color-accent');
+	});
+
+	it('THEME_FONT_FAMILY_NAMES 는 계약의 부분집합이고 글꼴 가족 셋이다', () => {
+		expect(THEME_FONT_FAMILY_NAMES).toEqual(['--font-sans', '--font-heading', '--font-mono']);
+		for (const name of THEME_FONT_FAMILY_NAMES) expect(THEME_CONTRACT).toContain(name);
 	});
 });
