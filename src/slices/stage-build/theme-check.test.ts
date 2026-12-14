@@ -609,7 +609,7 @@ describe('글꼴 파일 목록', () => {
 	});
 });
 
-describe('고침 1: :nth-child 의 of S 를 주석·이스케이프와 함께 읽는다', () => {
+describe(':nth-child 의 of S 를 주석·이스케이프와 함께 읽는다', () => {
 	it.each([
 		['of 앞의 주석', `${ROOT} :nth-child(2/**/of .dark .x) {}`],
 		['of 뒤의 주석', `${ROOT} :nth-child(2 of/**/.dark .x) {}`],
@@ -642,7 +642,7 @@ describe('고침 1: :nth-child 의 of S 를 주석·이스케이프와 함께 �
 	});
 });
 
-describe('고침 1: 글꼴 src 의 경로는 정해 둔 글자만 받는다(R17)', () => {
+describe('글꼴 src 의 경로는 정해 둔 글자만 받는다', () => {
 	const face = (source: string): string => `@font-face { font-family: ${ID}__x; src: ${source}; }`;
 
 	it.each([
@@ -684,7 +684,7 @@ describe('고침 1: 글꼴 src 의 경로는 정해 둔 글자만 받는다(R17)
 	});
 });
 
-describe('고침 1: 계약의 글꼴 가족 변수(R16)', () => {
+describe('계약의 글꼴 가족 변수', () => {
 	const FONT_VARIABLES = ['--font-heading'];
 	const ruleList = (parts: Parts): string[] => errors(themeCss(parts), CONTRACT, FONT_VARIABLES).map((error) => error.rule);
 

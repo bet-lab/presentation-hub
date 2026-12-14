@@ -34,7 +34,7 @@ const DECKS: Record<string, string> = {
 	swap: 'swap'
 };
 
-/** swap 테마는 plain 에 뿌리 선언 하나를 더한 것이다. 고침 시험이 이 선언을 지워 새 세대를 만든다 */
+/** swap 테마는 plain 에 뿌리 선언 하나를 더한 것이다. 마지막 시험이 이 선언을 지워 새 세대를 만든다 */
 const SWAP_DECLARATION = '\tletter-spacing: 7px;\n';
 /** 감시가 바뀐 테마로 새 세대를 빌드해 화면에 알리기까지 기다리는 상한 */
 const WATCH_WAIT = 45_000;

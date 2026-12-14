@@ -457,7 +457,7 @@ git add -A && git commit -m "feat: 덱을 정지 자리와 기준 시각으로 �
 > - **메시지.** `deck` 의 `scenes[<id>].css` 는 1단계 `load` 처럼 문자열 배열이다. 플레이어 → 허브 답에 `deck-rejected`(덱을 받지 못함)와 `stop-failed`(정지 자리를 그리지 못함)를 더했고, 계획이 꼴을 정하지 않은 알림은 `{ type: 'theme-unavailable', seq, theme }`, `{ type: 'font-unavailable', seq, theme, fonts }` 로 그 자리의 `stop` 보다 먼저 보낸다. 「준비됨」은 `deck`·`key`·`theme` 의 답 `stop` 이다. `key` 는 다음·이전·처음·끝 정지 자리로 건너뛰기만 한다. 부트 값은 `{ mode, fontTimeoutMs? }` 다(「계획에서 정한 것」의 세 모드 줄).
 > - **시험용 페이지.** 덱은 주소의 `?deck=<덱 id>` 로 고르고 서버가 `deck-catalog` 의 `openDeck` 으로 연다. 정지 자리가 여럿이거나 다른 테마의 덱이 필요한 시험은 시험용 내용의 복사본에 덱을 써 넣고 제 허브를 띄운다. `HUB_TEST_PAGES` 는 값이 정확히 `1` 일 때만 연다.
 > - **아키텍처 규칙.** `hub-ui` 가 바깥 통신 API를 쓰지 않는다는 것을 따로 규칙 `hub-ui-no-io` 로 두어 규칙이 열일곱이 되었다.
-> - **의존성.** 브리프에 없던 `shadcn-svelte`(기본 프리셋 부품이 쓰는 `shadcn-svelte/tailwind.css`)와 `@internationalized/date`(`bits-ui` 의 필수 peer), 테마 검사의 `postcss-selector-parser` 7.2.1·`postcss-value-parser` 4.2.0, 린트의 `stylelint`·`postcss-html`·`svelte-eslint-parser` 를 더했다. `@axe-core/playwright` 는 쓰는 시험이 8b에 있어 8b로 미뤘다.
+> - **의존성.** 아래 Files 에 없던 `shadcn-svelte`(기본 프리셋 부품이 쓰는 `shadcn-svelte/tailwind.css`)와 `@internationalized/date`(`bits-ui` 의 필수 peer), 테마 검사의 `postcss-selector-parser` 7.2.1·`postcss-value-parser` 4.2.0, 린트의 `stylelint`·`postcss-html`·`svelte-eslint-parser` 를 더했다. `@axe-core/playwright` 는 쓰는 시험이 8b에 있어 8b로 미뤘다.
 > - **가운데 커밋.** 브랜치 안의 커밋 `b60d6d4`·`e370696`·`c8df8a9`·`1bd3ffb` 의 트리에서는 통합 시험 일부가 깨진다(뒤 커밋이 고친다). 머지 커밋으로 머지하므로 `main` 의 첫 부모 줄기에는 서지 않는다. 브랜치 안을 bisect 할 때 걸린다.
 
 **Files:**

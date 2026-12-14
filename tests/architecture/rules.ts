@@ -1322,7 +1322,7 @@ const GLOBAL_HOLDERS = ['globalThis', 'window', 'self', 'global'];
 /**
  * hub-ui 의 파일(.svelte 의 스크립트와 템플릿 식 포함)이 fetch·EventSource·WebSocket·BroadcastChannel 을 쓰지 않는다.
  * 값 자리의 이름(부르기, new, 값으로 넘기기)과 전역 값의 속성을 본다. 타입 자리, 속성 이름, 객체의 열쇠는 쓰는 것이 아니다.
- * 같은 이름의 지역 값도 거절한다. 이름을 바꿔 쓰면 되고, 그래야 리뷰가 전역 API 와 헷갈리지 않는다.
+ * 같은 이름의 지역 값도 거절한다. 이름을 바꿔 쓰면 되고, 그래야 읽는 사람이 전역 API 와 헷갈리지 않는다.
  */
 const hubUiNoIo: Rule = (files) => {
 	const a = analyze(files);
