@@ -86,6 +86,9 @@ export function defineScene<F extends Fields>(def: SceneDef<F>): SceneDef<F> {
 	if (typeof def.name !== 'string' || def.name === '') fail('name 이 비어 있다');
 	if (def.kind !== 'continuous' && def.kind !== 'slide') fail('kind 는 continuous 나 slide 다');
 	if (typeof def.props !== 'object' || def.props === null) fail('props 는 칸 선언의 표다');
+	// 글자 그대로 적은 __proto__ 는 칸을 만들지 않고 표의 프로토타입을 바꾼다. 그 칸은 열쇠로 남지 않아 아래 검사에 보이지 않는다
+	const inherited: unknown = Object.getPrototypeOf(def.props);
+	if (inherited !== Object.prototype && inherited !== null) fail('props 는 칸 선언만 든 객체다(칸 이름으로 __proto__ 는 쓰지 않는다)');
 	for (const [name, field] of Object.entries(def.props)) {
 		// 칸 이름은 지은이가 고르는 식별자다. 이 이름은 객체의 프로토타입과 겹쳐 메타와 덱을 지나며 보존되지 않을 수 있다
 		if (name === '__proto__') fail('칸 이름으로 __proto__ 는 쓰지 않는다');

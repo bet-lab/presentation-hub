@@ -66,6 +66,9 @@ describe('defineScene', () => {
 		// 계산한 열쇠는 객체의 프로토타입이 아니라 제 칸을 만든다
 		expect(() => defineScene({ ...base, props: { ['__proto__']: text({ label: '제목' }) } })).toThrow('__proto__');
 		expect(() => defineScene({ ...base, props: { constructor: text({ label: '제목' }) } })).not.toThrow();
+		// 글자 그대로 적은 __proto__ 는 칸을 만들지 않고 표의 프로토타입을 바꾼다. 열쇠로 남지 않아도 거절한다
+		expect(() => defineScene({ ...base, props: { __proto__: text({ label: '제목' }) } })).toThrow('__proto__');
+		expect(() => defineScene({ ...base, props: Object.create(null) })).not.toThrow();
 	});
 
 	it('변형 id 와 variantOf 는 함께 있고 앞부분이 같아야 한다', () => {
