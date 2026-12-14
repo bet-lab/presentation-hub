@@ -66,6 +66,9 @@ state=$(state_of "$name")
 cache="$state/cache"
 record="$state/service.json"
 
+# 실제로 설치할 때는 같은 이름의 설치·걷기와 겹치지 않게 잠근다(--dry-run 은 아무것도 쓰지 않으므로 잠그지 않는다)
+if [ "$dry_run" = 0 ]; then take_lock "$state"; fi
+
 # 앞선 설치의 기록. 같은 이름을 다른 포트로 다시 설치하면 앞선 Serve 항목의 기록을 잃으므로 멈춘다
 prev_port=''
 prev_https=''
@@ -73,10 +76,14 @@ prev_owned=false
 if [ -f "$record" ]; then
 	read -r prev_port prev_https prev_owned < <("$node_real" -e '
 		const s = JSON.parse(require("node:fs").readFileSync(process.argv[1], "utf8"));
-		console.log(String(s.port ?? "-"), String(s.httpsPort ?? "-"), s.serveOwned === true ? "true" : "false");
+		console.log(String(s.port ?? "-"), String(s.httpsPort ?? "-"), typeof s.serveOwned === "boolean" ? String(s.serveOwned) : "unknown");
 	' "$record")
 	if [ "$prev_port" != "$port" ] || [ "$prev_https" != "$https_port" ]; then
 		fail "서비스 $name 은 --port $prev_port --https-port $prev_https 로 설치돼 있다. 포트를 바꾸려면 먼저 uninstall.sh --name $name 으로 걷는다"
+	fi
+	if [ "$prev_owned" = unknown ]; then
+		echo "설치 기록에 serveOwned 가 없다(이전 판의 기록). 이미 있는 Serve 항목은 이 설치가 만들지 않은 것으로 보고 걷지 않는다. 이 설치가 만든 것이면 기록의 serveOwned 를 true 로 고친다" >&2
+		prev_owned=false
 	fi
 fi
 
@@ -176,24 +183,30 @@ done
 
 # 답한 것이 이 서비스인지 본다. 다른 프로그램이 그 포트를 이미 쓰면 허브는 묶지 못하고 다시 뜨기를 되풀이하는데,
 # 그 프로그램이 답해 테일넷에 열리면 안 된다
+# 그 포트를 듣는 프로세스 가운데 지금 서비스의 pid 가 있어야 한다. pid 나 듣는 프로세스를 읽지 못하면 멈춘다
 pid=$(launchctl print "$domain/$label" 2>/dev/null | awk '$1 == "pid" && $2 == "=" { print $3; exit }')
-listeners=$(lsof -nP -a -iTCP:"$port" -sTCP:LISTEN -t 2>/dev/null || true)
-case " $(printf '%s' "$listeners" | tr '\n' ' ') " in
-*" $pid "*) ;;
-*) fail "127.0.0.1:$port 에서 듣는 프로세스(${listeners:-없음})가 이 서비스(pid ${pid:-없음})가 아니다. 그 포트를 쓰는 프로그램을 확인하고 다른 --port 를 고른다. 서비스는 올라가 있다: launchctl bootout $domain/$label, 로그: $log" ;;
+listeners=$(lsof -nP -a -iTCP@127.0.0.1:"$port" -sTCP:LISTEN -t 2>/dev/null || true)
+case "$pid" in
+'' | *[!0-9]*) fail "서비스의 pid 를 읽지 못했다. 다시 뜨기를 되풀이하는지 로그를 본다: $log" ;;
 esac
-
-# 빌드하는 동안 Serve 가 바뀌었을 수 있으므로 더하기 직전에 다시 읽는다
-owned=$prev_owned
-serve_plan
-if [ "$add_serve" = 1 ]; then
-	"${serve_cmd[@]}" >/dev/null
-	owned=true
-fi
+printf '%s\n' "$listeners" | grep -qx "$pid" ||
+	fail "127.0.0.1:$port 에서 듣는 프로세스(${listeners:-없음})가 이 서비스(pid $pid)가 아니다. 그 포트를 쓰는 프로그램을 확인하고 다른 --port 를 고른다. 서비스는 올라가 있다: launchctl bootout $domain/$label, 로그: $log"
 
 # 상태 폴더에 설치 값을 남긴다. uninstall.sh 가 이 서비스가 만든 Serve 항목만 걷을 때 읽는다
-printf '{"name":"%s","port":%s,"httpsPort":%s,"serveOwned":%s}\n' "$name" "$port" "$https_port" "$owned" > "$record.tmp"
-mv "$record.tmp" "$record"
+write_record() {
+	printf '{"name":"%s","port":%s,"httpsPort":%s,"serveOwned":%s}\n' "$name" "$port" "$https_port" "$1" > "$record.tmp"
+	mv "$record.tmp" "$record"
+}
+
+# 빌드하는 동안 Serve 가 바뀌었을 수 있으므로 더하기 직전에 다시 읽는다. 더할 때는 기록을 먼저 쓴다. 더한 뒤 끊겨도
+# 다시 돌린 설치가 그 항목을 남이 만든 것으로 적지 않게 하기 위해서다(더하지 못했으면 걷기는 빈 포트를 보고 넘어간다)
+serve_plan
+if [ "$add_serve" = 1 ]; then
+	write_record true
+	"${serve_cmd[@]}" >/dev/null
+else
+	write_record "$prev_owned"
+fi
 
 dns=$("$ts" status --json | "$node_real" -e '
 	let t = ""; process.stdin.on("data", (s) => (t += s)).on("end", () => console.log(String(JSON.parse(t).Self?.DNSName ?? "").replace(/\.$/, "")));

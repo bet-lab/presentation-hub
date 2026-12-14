@@ -44,6 +44,14 @@ find_tailscale() {
 	fi
 }
 
+# 한 이름의 설치와 걷기는 한 번에 하나만 돈다. 상태 폴더 $1 에 잠금 폴더를 만들고, 스크립트가 끝나면 지운다
+take_lock() {
+	mkdir -p "$1"
+	lock="$1/.lock"
+	mkdir "$lock" 2>/dev/null || fail "같은 이름의 설치나 걷기가 돌고 있다($lock). 돌고 있지 않으면 그 폴더를 지우고 다시 돌린다"
+	trap 'rmdir "${lock:?}" 2>/dev/null || true' EXIT
+}
+
 # `tailscale serve status --json` 을 읽는다($1 은 tailscale). 읽지 못하면 쓰임을 모르는 것이므로 멈춘다
 serve_status() {
 	local out

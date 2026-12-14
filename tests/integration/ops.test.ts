@@ -225,6 +225,16 @@ describe('서비스 틀과 설치 스크립트', () => {
 		expect(left.stdout).toMatch(/설치가 만든 항목이 아니라 그대로 둔다/);
 		expect(left.stdout).not.toMatch(/serve --https=18002 off/);
 
+		// 이전 판의 기록(serveOwned 가 없다)이면 누가 만들었는지 모르므로 걷지 않는다
+		const legacy = await fakeTailscale(serving(18002, 'http://127.0.0.1:18001'));
+		const legacyState = join(legacy.home, 'Library/Application Support/presentation-hub/probe');
+		await mkdir(legacyState, { recursive: true });
+		await writeFile(join(legacyState, 'service.json'), '{"name":"probe","port":18001,"httpsPort":18002}\n');
+		const unknown = runScript('uninstall.sh', ['--name', 'probe', '--dry-run'], { HOME: legacy.home, HUB_TAILSCALE: legacy.bin });
+		expect(unknown.status, unknown.stderr).toBe(0);
+		expect(unknown.stdout).toMatch(/serveOwned 가 없어/);
+		expect(unknown.stdout).not.toMatch(/^would: .*serve --https=18002 off/m);
+
 		// Serve 상태를 읽지 못하면 걷지 않고 멈춘다
 		const broken = await fakeTailscale(STATUS_FAILS);
 		await record(broken.home);
@@ -243,6 +253,15 @@ const alive = (pid: number): boolean => {
 		return false;
 	}
 };
+
+/** check 가 참이 될 때까지 기다린다. 45 초 안에 되지 않으면 what 을 적어 실패한다 */
+async function until(check: () => Promise<boolean>, what: string): Promise<void> {
+	const deadline = Date.now() + 45_000;
+	while (!(await check())) {
+		if (Date.now() > deadline) throw new Error(`기다리던 일이 일어나지 않았다: ${what}`);
+		await delay(20);
+	}
+}
 
 /** 세대 manifest 가 가리키는 파일 이름(세대 폴더 기준)을 모두 모은다 */
 const referencedFiles = (value: unknown): string[] => {
@@ -290,7 +309,7 @@ describe('서비스의 강제 종료와 남은 빌더', () => {
 		expect(waiting.toSorted()).toEqual((await startPids()).toSorted());
 		const generations = join(cache.dir, 'generations');
 		await barrier.publish(orphan);
-		while (!(await readdir(generations)).some((entry) => !entry.startsWith('.'))) await delay(20);
+		await until(async () => (await readdir(generations)).some((entry) => !entry.startsWith('.')), '남은 빌더가 세대를 냄');
 		await barrier.openPublish();
 		const screen = await fetch(`${second.url}/scenes/`);
 		expect(screen.status).toBe(200);
@@ -305,7 +324,8 @@ describe('서비스의 강제 종료와 남은 빌더', () => {
 		const manifest: unknown = JSON.parse(await readFile(join(generations, id, 'manifest.json'), 'utf8'));
 		expect(manifest).toMatchObject({ id });
 		// 다시 뜬 서버는 빌드 오류가 아니라 그 세대를 그렸다
-		expect(screenText).toContain(id);
+		expect(screenText).toContain(`data-generation="${id}"`);
+		expect(screenText).not.toContain('data-testid="build-error"');
 		const files = referencedFiles(manifest);
 		expect(files.length).toBeGreaterThan(0);
 

@@ -39,6 +39,9 @@ run() {
 	fi
 }
 
+# 실제로 걷을 때는 같은 이름의 설치·걷기와 겹치지 않게 잠근다
+if [ "$dry_run" = 0 ] && [ -d "$state" ]; then take_lock "$state"; fi
+
 # 설치 때 적어 둔 포트
 record="$state/service.json"
 port=''
@@ -47,7 +50,7 @@ owned=false
 if [ -f "$record" ]; then
 	read -r port https_port owned < <("$node_cmd" -e '
 		const s = JSON.parse(require("node:fs").readFileSync(process.argv[1], "utf8"));
-		console.log(String(s.port ?? "-"), String(s.httpsPort ?? "-"), s.serveOwned === true ? "true" : "false");
+		console.log(String(s.port ?? "-"), String(s.httpsPort ?? "-"), typeof s.serveOwned === "boolean" ? String(s.serveOwned) : "unknown");
 	' "$record")
 fi
 
@@ -61,6 +64,8 @@ if [ -n "$https_port" ] && [ -n "$port" ]; then
 	"proxy http://127.0.0.1:$port")
 		if [ "$owned" = true ]; then
 			run "$ts" serve "--https=$https_port" off
+		elif [ "$owned" = unknown ]; then
+			echo "Serve 의 HTTPS 포트 $https_port 는 이 서비스로 이어지지만, 설치 기록에 serveOwned 가 없어(이전 판의 기록) 누가 만들었는지 몰라 그대로 둔다. 이 설치가 만든 것이면 tailscale serve --https=$https_port off 로 걷는다"
 		else
 			echo "Serve 의 HTTPS 포트 $https_port 는 이 서비스로 이어지지만 설치가 만든 항목이 아니라 그대로 둔다"
 		fi
