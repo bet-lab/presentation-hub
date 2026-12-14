@@ -162,17 +162,20 @@
 	--layout-source-font-size: var(--font-size-xs);
 	--layout-source-color: var(--color-text-muted);
 
-	/* 차트 꼴: 축과 눈금선, 계열 색의 차례(Okabe–Ito), 강조 계열, 눈금·라벨 글자, 고정폭 숫자 */
+	/*
+	 * 차트 꼴: 축과 눈금선, 계열 색의 차례, 강조 계열, 눈금·라벨 글자, 고정폭 숫자.
+	 * 계열 색은 차분한 여섯을 밝은 것과 어두운 것이 엇갈리게 두었다. 모두 낱장 바탕 대비 3:1 이상이고 강조색과 다르다
+	 */
 	--chart-axis-color: #a1a1aa;
 	--chart-axis-width: 1px;
 	--chart-grid-color: var(--color-border);
 	--chart-grid-width: 1px;
-	--chart-series-1: var(--color-accent);
-	--chart-series-2: #e69f00;
-	--chart-series-3: #009e73;
-	--chart-series-4: #d55e00;
-	--chart-series-5: #cc79a7;
-	--chart-series-6: #56b4e9;
+	--chart-series-1: #539da2;
+	--chart-series-2: #82441a;
+	--chart-series-3: #9a8f2e;
+	--chart-series-4: #5f3962;
+	--chart-series-5: #3f9a62;
+	--chart-series-6: #4c4a38;
 	--chart-highlight-color: var(--color-accent);
 	--chart-tick-font-size: var(--font-size-xs);
 	--chart-tick-color: var(--color-text-muted);
