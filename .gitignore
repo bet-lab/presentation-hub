@@ -7,6 +7,8 @@ node_modules
 .wrangler
 .cloudflare
 /.svelte-kit
+# svelte-check 가 sveltekit() 설정과 .svelte 를 함께 가진 아키텍처 예시 폴더마다 만드는 산출물
+/tests/architecture/fixtures/**/.svelte-kit/
 /build
 
 # OS
