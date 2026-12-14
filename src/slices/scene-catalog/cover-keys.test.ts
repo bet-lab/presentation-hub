@@ -10,7 +10,6 @@ const key = (code: string, more: Partial<CoverKeyEvent> = {}): CoverKeyEvent => 
 	altKey: false,
 	repeat: false,
 	isComposing: false,
-	keyCode: 0,
 	...more
 });
 
@@ -49,7 +48,7 @@ describe('createCoverKeys', () => {
 
 	it('한 번 누르는 동안(keyup 전) 같은 키의 keydown 이 두 번 와도 한 번만 넘긴다. 조합 중 표시가 붙은 쪽이 먼저 와도 같다', () => {
 		const keys = createCoverKeys();
-		const composing = key('ArrowRight', { key: 'Process', isComposing: true, keyCode: 229 });
+		const composing = key('ArrowRight', { key: 'Process', isComposing: true });
 		expect(keys.down(composing).send).toEqual({ type: 'key', code: 'ArrowRight', shiftKey: false });
 		expect(keys.down(key('ArrowRight'))).toEqual({ send: null, prevent: true });
 		keys.up(key('ArrowRight'));
@@ -59,13 +58,13 @@ describe('createCoverKeys', () => {
 
 	it('조합 중 표시만 붙은 keydown 하나로 오는 엔진에서도 그 키를 한 번 넘긴다', () => {
 		const keys = createCoverKeys();
-		expect(keys.down(key('ArrowLeft', { key: 'Process', keyCode: 229 })).send).toEqual({
+		expect(keys.down(key('ArrowLeft', { key: 'Process' })).send).toEqual({
 			type: 'key',
 			code: 'ArrowLeft',
 			shiftKey: false
 		});
-		keys.up(key('ArrowLeft', { key: 'Process', keyCode: 229 }));
-		expect(keys.down(key('ArrowLeft', { key: 'Process', keyCode: 229 })).send).not.toBeNull();
+		keys.up(key('ArrowLeft', { key: 'Process' }));
+		expect(keys.down(key('ArrowLeft', { key: 'Process' })).send).not.toBeNull();
 	});
 
 	it('초점이 떠나 keyup 을 못 받았어도 reset 뒤에는 다시 넘긴다', () => {
@@ -74,6 +73,27 @@ describe('createCoverKeys', () => {
 		expect(keys.down(key('End')).send).toBeNull();
 		keys.reset();
 		expect(keys.down(key('End')).send).not.toBeNull();
+	});
+
+	it('방향키를 누른 채 Cmd 를 누르고 방향키를 놓으면(macOS 는 그 keyup 을 보내지 않는다) Cmd 를 놓은 뒤의 누름을 넘긴다', () => {
+		const keys = createCoverKeys();
+		expect(keys.down(key('ArrowRight')).send).not.toBeNull();
+		keys.down(key('MetaLeft', { key: 'Meta', metaKey: true }));
+		// ArrowRight 의 keyup 은 오지 않는다
+		keys.up(key('MetaLeft', { key: 'Meta' }));
+		expect(keys.down(key('ArrowRight')).send).toEqual({ type: 'key', code: 'ArrowRight', shiftKey: false });
+		// 오른쪽 Cmd 도 같다
+		keys.down(key('MetaRight', { key: 'Meta', metaKey: true }));
+		keys.up(key('MetaRight', { key: 'Meta' }));
+		expect(keys.down(key('ArrowRight')).send).not.toBeNull();
+	});
+
+	it('처음부터 Cmd 와 함께 누른 키는 누른 키로 적지 않으므로, Cmd 를 놓은 뒤의 누름도 넘긴다', () => {
+		const keys = createCoverKeys();
+		keys.down(key('MetaLeft', { key: 'Meta', metaKey: true }));
+		expect(keys.down(key('ArrowRight', { metaKey: true }))).toEqual({ send: null, prevent: false });
+		keys.up(key('MetaLeft', { key: 'Meta' }));
+		expect(keys.down(key('ArrowRight')).send).not.toBeNull();
 	});
 
 	it('다른 키는 서로의 누름에 걸리지 않는다', () => {

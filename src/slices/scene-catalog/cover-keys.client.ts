@@ -2,6 +2,7 @@
 // 한 번의 누름은 key 메시지 하나로만 간다. 한글 입력 상태에서 방향키를 누르면 엔진에 따라 keydown 이 조합 중 표시
 // (isComposing, keyCode 229, key 'Process')와 함께 한 번 오거나, 그것과 보통의 keydown 이 함께 두 번 온다.
 // 그래서 조합 중 표시는 보지 않고 물리 키(code)로 읽으며, 같은 키를 놓기(keyup) 전에 다시 온 keydown 은 같은 누름으로 본다.
+// macOS 는 Cmd 를 누른 동안 놓은 다른 키의 keyup 을 보내지 않는다. 그래서 Cmd 를 놓으면 누른 키의 기록을 모두 비운다.
 import type { KeyMessageJson } from './embed.wire.ts';
 
 /** 덮개가 받은 keydown·keyup 에서 읽는 칸(KeyboardEvent 의 일부) */
@@ -14,7 +15,6 @@ export type CoverKeyEvent = {
 	readonly altKey: boolean;
 	readonly repeat: boolean;
 	readonly isComposing: boolean;
-	readonly keyCode: number;
 };
 
 /** keydown 하나의 처리. send 는 플레이어에 보낼 메시지(없으면 null), prevent 는 기본 동작(쪽 굴리기)을 막을지다 */
@@ -54,7 +54,8 @@ export function createCoverKeys(): CoverKeys {
 			return { send: { type: 'key', code: event.code, shiftKey: event.shiftKey }, prevent: true };
 		},
 		up: (event) => {
-			held.delete(event.code);
+			if (event.key === 'Meta') held.clear();
+			else held.delete(event.code);
 		},
 		reset: () => held.clear()
 	};
