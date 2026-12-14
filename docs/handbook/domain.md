@@ -201,8 +201,8 @@ type FieldJson =
 | 상호작용 움직임 | 호버, 버튼 누름 | CSS `transition`으로 쓸 수 있다 |
 
 - **엔진이 제어하는 CSS.** 엔진은 `document.getAnimations()`로 실행 중인 CSS 애니메이션과 전환을 가져와 제어한다. 정지 지점으로 건너뛰거나 캡처할 때 CSS 애니메이션의 시각을 기준 시각에 맞추고, 실행 중인 전환을 끝 상태로 넘긴다. 앞으로 재생하는 동안에는 브라우저 시계로 흐르게 둔다. 그래서 평범하게 쓴 `@keyframes`와 호버 전환을 장면에서 그대로 쓸 수 있다.
-- **금지하는 시계와 난수.** 엔진이 제어할 수 없는 JS 시계는 장면에서 쓰지 않는다. `setTimeout`, `setInterval`, 장면이 직접 실행하는 `requestAnimationFrame` 루프, `Date.now`, `performance.now`, Svelte의 `tweened`와 `spring`이 해당한다. `Math.random`도 쓰지 않고 난수는 `seed`에서 만든다. `scene-kit`의 `seededRandom(seed)`가 `seed`(0 이상 2³²−1 이하의 정수)에서 0 이상 1 미만의 수열을 내는 함수를 만들며, 같은 `seed`는 어느 기기에서든 같은 수열을 낸다(mulberry32). 장면 파일의 AST 검사가 금지한 시계와 `Math.random`을 거절한다. 검사는 한 번 부르는 `requestAnimationFrame`과 루프를 가를 수 없어 이름을 막으므로, 한 프레임을 기다려야 하는 장면은 `scene-kit`의 `nextFrame()`을 쓴다. `nextFrame()`은 다음 프레임이 그려진 뒤 끝난다. 숨은 문서(뒤로 간 탭, 접힌 창)에서는 브라우저가 프레임을 주지 않으므로, 부를 때 문서가 숨어 있으면(`document.visibilityState === 'hidden'`) 16ms 뒤에 끝나고, 프레임을 기다리는 사이에 문서가 숨으면 그때 끝난다. 검사가 보는 것은 장면 폴더의 파일이 직접 부르는 것, 별칭으로 부르는 것, `window.`·`globalThis.`를 거쳐 부르는 것이다. 장면이 import한 패키지의 안쪽은 장면 계약 검사의 픽셀 대조가 맡는다.
-- **이징.** 이징의 이름은 `linear`, `ease`, `ease-in`, `ease-out`, `ease-in-out` 다섯이고, 곡선은 CSS의 같은 이름과 같은 3차 베지어다. 장면은 `scene-kit`의 `ease(name, t)`로 진행 `t`에서의 값을 얻는다. `t`는 0과 1 사이로 자르고, 모르는 이름은 던진다. 이름의 목록은 `EASE_NAMES`다. 덱의 움직임을 재는 쪽이 따로 갖는 곡선과 이름·견본 값이 같은지는 계약 테스트가 본다.
+- **금지하는 시계와 난수.** 엔진이 제어할 수 없는 JS 시계는 장면에서 쓰지 않는다. `setTimeout`, `setInterval`, 장면이 직접 실행하는 `requestAnimationFrame` 루프, `Date.now`, `performance.now`, Svelte의 `tweened`와 `spring`이 해당한다. `Math.random`도 쓰지 않고 난수는 `seed`에서 만든다. 엔진은 `seed`로 0 이상 2³²−1 이하의 정수만 넘기고(`stage`가 그 밖의 값이 든 `load`를 `input.seed`로 거절한다), `scene-kit`의 `seededRandom(seed)`가 그 `seed`에서 0 이상 1 미만의 수열을 내는 함수를 만들며, 같은 `seed`는 어느 기기에서든 같은 수열을 낸다(mulberry32). 장면 파일의 AST 검사가 금지한 시계와 `Math.random`을 거절한다. 검사는 한 번 부르는 `requestAnimationFrame`과 루프를 가를 수 없어 이름을 막으므로, 한 프레임을 기다려야 하는 장면은 `scene-kit`의 `nextFrame()`을 쓴다. `nextFrame()`은 다음 프레임이 그려진 뒤 끝난다. 숨은 문서(뒤로 간 탭, 접힌 창)에서는 브라우저가 프레임을 주지 않으므로, 부를 때 문서가 숨어 있으면(`document.visibilityState === 'hidden'`) 16ms 뒤에 끝나고, 프레임을 기다리는 사이에 문서가 숨으면 그때 끝난다. 검사가 보는 것은 장면 폴더의 파일이 직접 부르는 것, 별칭으로 부르는 것, `window.`·`globalThis.`를 거쳐 부르는 것이다. 장면이 import한 패키지의 안쪽은 장면 계약 검사의 픽셀 대조가 맡는다.
+- **이징.** 이징의 이름은 `linear`, `ease`, `ease-in`, `ease-out`, `ease-in-out` 다섯이고, 곡선은 CSS의 같은 이름과 같은 3차 베지어다. 장면은 `scene-kit`의 `ease(name, t)`로 진행 `t`에서의 값을 얻는다. `t`는 0과 1 사이로 자르고, 모르는 이름은 던진다. 이름의 목록은 `EASE_NAMES`다. 이름 다섯과 견본 값이 약속한 표와 같은지는 계약 테스트가 본다. 지금 그 표를 가진 쪽은 `scene-kit` 하나다.
 - **등장 효과.** "요소가 생기면 300ms 동안 페이드" 같은 시작 방식은 쓸 수 없다. 등장은 진행도의 함수로 쓴다. 이야기 움직임에 CSS `transition`을 잘못 건 경우는 정적 검사로 가리기 어려워, 장면 계약 검사가 여러 경로로 같은 정지 지점에 도착해 화면을 대조하는 단계에서 드러난다.
 - **아직 정하지 않은 것.** Svelte의 `transition:`·`in:`·`out:`·`animate:` 지시자는 요소가 생기고 사라질 때 실행되는 구조라, 엔진이 같은 방식으로 제어할 수 있는지 2단계에서 확인한 뒤 정한다. 그때까지 장면에서 쓰지 않는다.
 
@@ -329,10 +329,10 @@ type FieldJson =
 | 반지름 | `--radius-xs`, `-sm`, `-md`, `-lg`, `-xl`, `-full` | 모서리 반지름 |
 | 전환 | `--transition-fast`, `-normal`, `-slow` | 길이와 곡선을 함께 적은 값(CSS `transition`에 그대로 넣는다). 상호작용 움직임에 쓴다 |
 | 배치 값 | `--layout-margin-top`, `-bottom`, `-left`, `-right` | 낱장의 바깥 여백(논리 px) |
-|  | `--layout-title-top`, `-title-align`, `-title-max-width`, `-title-gap` | 제목 윗변의 자리, 제목의 가로 정렬(`text-align` 값), 최대 너비, 제목 아래 간격 |
+|  | `--layout-title-top`, `-title-align`, `-title-max-width`, `-title-gap` | 캔버스 위 가장자리에서 제목 윗변까지 잰 논리 px, 제목의 가로 정렬(`start`·`center`·`end`), 최대 너비(논리 px), 제목 아래 간격(논리 px) |
 |  | `--layout-columns`, `--layout-column-gap` | 단 수(정수)와 단 사이 간격 |
-|  | `--layout-page-number-align`, `-bottom`, `-font-size`, `-color` | 쪽 번호 줄의 가로 정렬, 아래에서의 거리, 글자 크기, 색 |
-|  | `--layout-source-align`, `-bottom`, `-font-size`, `-color` | 출처 줄의 가로 정렬, 아래에서의 거리, 글자 크기, 색 |
+|  | `--layout-page-number-align`, `-bottom`, `-font-size`, `-color` | 쪽 번호 줄의 가로 정렬(`start`·`center`·`end`), 캔버스 아래 가장자리에서 잰 논리 px, 글자 크기, 색 |
+|  | `--layout-source-align`, `-bottom`, `-font-size`, `-color` | 출처 줄의 가로 정렬(`start`·`center`·`end`), 캔버스 아래 가장자리에서 잰 논리 px, 글자 크기, 색 |
 | 차트 꼴 | `--chart-axis-color`, `--chart-axis-width`, `--chart-grid-color`, `--chart-grid-width` | 축과 눈금선의 색과 두께 |
 |  | `--chart-series-1`~`-6`, `--chart-highlight-color` | 데이터 계열 색의 차례 여섯과 강조 계열의 색 |
 |  | `--chart-tick-font-size`, `-tick-color`, `-label-font-size`, `-label-color` | 눈금 글자와 라벨 글자의 크기와 색 |

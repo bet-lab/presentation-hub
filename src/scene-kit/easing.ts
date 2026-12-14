@@ -1,4 +1,6 @@
-// 이징 곡선. 이름과 값은 CSS 의 다섯 키워드와 같다. 덱의 이징 표와 장면이 같은 함수를 쓴다.
+// 장면이 쓰는 이징 곡선. 이름과 값은 CSS 의 다섯 키워드와 같다.
+// 덱의 움직임을 재는 쪽(timeline)은 scene-kit 을 import할 수 없어 제 곡선을 따로 갖는다. 두 표의 이름과 견본 값이
+// 같은지는 계약 테스트(tests/contract/easing.test.ts)가 묶는다.
 export const EASE_NAMES = ['linear', 'ease', 'ease-in', 'ease-out', 'ease-in-out'] as const;
 export type EaseName = (typeof EASE_NAMES)[number];
 
@@ -40,7 +42,7 @@ function solve(x1: number, x2: number, x: number): number {
 
 /**
  * 진행 t(0~1)에서의 이징 값. t 는 0 과 1 사이로 자른다. NaN 은 NaN 으로 돌려준다.
- * 모르는 이름은 던진다(덱 파일에서 읽은 이름이 틀렸을 때 조용히 linear 가 되지 않게 한다).
+ * 모르는 이름은 던진다(틀린 이름이 조용히 linear 가 되지 않게 한다. 타입을 거치지 않은 장면 코드가 부를 수 있다).
  */
 export function ease(name: EaseName, t: number): number {
 	if (!EASE_NAMES.includes(name)) throw new Error(`모르는 이징 이름이다: ${String(name)}`);

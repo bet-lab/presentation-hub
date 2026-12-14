@@ -152,13 +152,18 @@ export class SceneTime {
 	}
 }
 
-/** 장면이 난수 대신 쓰는 씨앗. 정수다. */
+/**
+ * 장면이 난수 대신 쓰는 씨앗. 0 이상 2**32-1 이하의 정수다.
+ * scene-kit 의 seededRandom 이 받는 범위와 같다. 그 밖의 씨앗은 장면에 닿기 전에 여기서 거절한다.
+ */
 export class Seed {
 	declare private readonly nominal: void;
 	private constructor(readonly value: number) {}
 
 	static parse(raw: unknown): Seed | InvalidValue {
-		return typeof raw === 'number' && Number.isSafeInteger(raw) ? new Seed(raw) : new InvalidValue();
+		return typeof raw === 'number' && Number.isInteger(raw) && raw >= 0 && raw <= 0xffffffff
+			? new Seed(raw)
+			: new InvalidValue();
 	}
 }
 

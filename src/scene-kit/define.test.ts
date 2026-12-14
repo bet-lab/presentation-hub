@@ -9,6 +9,9 @@ const base = {
 	props: { title: text({ label: '제목' }) }
 };
 
+// 타입이 막는 값은 타입을 거치지 않는 호출로 넘긴다(.js 장면이 부르는 경우와 같다)
+const loose = (def: unknown): unknown => Reflect.apply(defineScene, undefined, [def]);
+
 describe('defineScene', () => {
 	it('올바른 선언은 그대로 돌려준다', () => expect(defineScene(base)).toEqual(base));
 
@@ -67,8 +70,8 @@ describe('defineScene', () => {
 	});
 
 	it('칸 선언의 꼴이 틀리면 던진다', () => {
-		expect(() => defineScene({ ...base, props: { a: { kind: 'text' } } } as never)).toThrow();
-		expect(() => defineScene({ ...base, props: { a: { kind: 'nope', label: 'x' } } } as never)).toThrow();
+		expect(() => loose({ ...base, props: { a: { kind: 'text' } } })).toThrow();
+		expect(() => loose({ ...base, props: { a: { kind: 'nope', label: 'x' } } })).toThrow();
 	});
 
 	it('number·color·select 칸을 받고, select 의 options 가 비면 던진다', () => {
@@ -89,7 +92,7 @@ describe('defineScene', () => {
 		expect(def.props.side.options).toEqual(['left', 'right']);
 		expect(def.props.sizes.item.kind).toBe('number');
 
-		const withField = (field: unknown): (() => unknown) => () => defineScene({ ...base, props: { a: field } } as never);
+		const withField = (field: unknown): (() => unknown) => () => loose({ ...base, props: { a: field } });
 		expect(withField(select({ label: '자리', options: [] }))).toThrow('options');
 		expect(withField(select({ label: '자리', options: ['left', 'left'] }))).toThrow('options');
 		expect(withField({ kind: 'select', label: '자리' })).toThrow('options');
@@ -101,7 +104,7 @@ describe('defineScene', () => {
 	});
 
 	it('number 칸의 min·max·step 은 유한한 수이고 min 은 max 를 넘지 않으며 step 은 0 보다 크다', () => {
-		const withField = (field: unknown): (() => unknown) => () => defineScene({ ...base, props: { a: field } } as never);
+		const withField = (field: unknown): (() => unknown) => () => loose({ ...base, props: { a: field } });
 		expect(withField(number({ label: '수', min: 0, max: 0 }))).not.toThrow();
 		expect(withField(number({ label: '수', min: 2, max: 1 }))).toThrow('min');
 		expect(withField(number({ label: '수', min: Number.NaN }))).toThrow('min');
@@ -123,13 +126,13 @@ describe('defineScene', () => {
 		expect(() => defineScene({ ...base, continuable: false })).not.toThrow();
 
 		expect(() => defineScene({ ...base, anchors: ['intro', 'intro'] })).toThrow('anchors');
-		expect(() => defineScene({ ...base, anchors: ['intro', 3] } as never)).toThrow('anchors');
+		expect(() => loose({ ...base, anchors: ['intro', 3] })).toThrow('anchors');
 		expect(() => defineScene({ ...base, anchors: [''] })).toThrow('anchors');
-		expect(() => defineScene({ ...base, anchors: 'intro' } as never)).toThrow('anchors');
-		expect(() => defineScene({ ...base, continuable: 'yes' } as never)).toThrow('continuable');
-		expect(() => defineScene({ ...base, continuable: 1 } as never)).toThrow('continuable');
-		expect(() => defineScene({ ...base, migrate: {} } as never)).toThrow('migrate');
-		expect(() => defineScene({ ...base, migrate: 'v2' } as never)).toThrow('migrate');
+		expect(() => loose({ ...base, anchors: 'intro' })).toThrow('anchors');
+		expect(() => loose({ ...base, continuable: 'yes' })).toThrow('continuable');
+		expect(() => loose({ ...base, continuable: 1 })).toThrow('continuable');
+		expect(() => loose({ ...base, migrate: {} })).toThrow('migrate');
+		expect(() => loose({ ...base, migrate: 'v2' })).toThrow('migrate');
 	});
 
 	it('version 이 1보다 크면 migrate 가 있어야 한다', () => {
@@ -140,11 +143,11 @@ describe('defineScene', () => {
 	});
 
 	it('숫자가 아닌 beats 와 유한하지 않은 beatDur 는 던진다', () => {
-		expect(() => defineScene({ ...base, beats: ['0.5', 1] } as never)).toThrow();
+		expect(() => loose({ ...base, beats: ['0.5', 1] })).toThrow();
 		expect(() => defineScene({ ...base, beats: [0.5, Infinity] })).toThrow();
 		expect(() => defineScene({ ...base, beats: [Number.NaN, 1] })).toThrow();
-		expect(() => defineScene({ ...base, beats: 'x' } as never)).toThrow();
+		expect(() => loose({ ...base, beats: 'x' })).toThrow();
 		expect(() => defineScene({ ...base, beatDur: Infinity })).toThrow();
-		expect(() => defineScene({ ...base, beatDur: '600' } as never)).toThrow();
+		expect(() => loose({ ...base, beatDur: '600' })).toThrow();
 	});
 });

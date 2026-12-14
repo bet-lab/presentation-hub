@@ -1,0 +1,10 @@
+{
+	"name": "fixture",
+	"type": "module",
+	"imports": {
+		"#kit": {
+			"types": "./src/slices/playback/ok.client.ts",
+			"default": "./src/scene-kit/index.ts"
+		}
+	}
+}

@@ -37,6 +37,15 @@ const at = async (ms: number): Promise<void> => {
 	await vi.advanceTimersByTimeAsync(ms - Date.now());
 };
 
+/** 약속이 풀린 때. 아직 풀리지 않았으면 null 이다 */
+const settledAt = (promise: Promise<void>): (() => number | null) => {
+	let settled: number | null = null;
+	void promise.then(() => {
+		settled = Date.now();
+	});
+	return () => settled;
+};
+
 describe('createBuildQueue', () => {
 	beforeEach(() => {
 		vi.useFakeTimers();
@@ -123,6 +132,141 @@ describe('createBuildQueue', () => {
 		finish();
 		await closing;
 		q.changed();
+		await at(3000);
+		expect(starts).toEqual([0]);
+	});
+});
+
+// 빌드가 다 끝난 때를 시계로 재지 않고 아는 길이다(감시 통합 시험이 쓴다)
+describe('createBuildQueue 의 idle', () => {
+	beforeEach(() => {
+		vi.useFakeTimers();
+		vi.setSystemTime(0);
+	});
+	afterEach(() => {
+		vi.useRealTimers();
+	});
+
+	it('첫 빌드가 도는 동안에는 풀리지 않고, 끝나면 풀린다. 쉬는 동안에는 바로 풀린다', async () => {
+		const { q, finish } = queue();
+		const first = settledAt(q.idle());
+		await at(300);
+		expect(first()).toBeNull();
+		finish();
+		await at(300);
+		expect(first()).toBe(300);
+		await at(1000);
+		const resting = settledAt(q.idle());
+		await at(1000);
+		expect(resting()).toBe(1000);
+		await q.close();
+	});
+
+	it('변화를 받은 뒤에는 빌드가 시작하기 전에도 풀리지 않고, 그 빌드가 끝나야 풀린다', async () => {
+		const { q, starts, finish } = queue();
+		finish();
+		await at(1000);
+		q.changed();
+		const idle = settledAt(q.idle());
+		// 변화가 멈추기를 기다리는 동안(150ms)은 도는 빌드가 없지만, 기다리는 빌드가 있다
+		await at(1149);
+		expect(starts).toEqual([0]);
+		expect(idle()).toBeNull();
+		await at(2000);
+		expect(starts).toEqual([0, 1150]);
+		expect(idle()).toBeNull();
+		finish();
+		await at(2000);
+		expect(idle()).toBe(2000);
+		await q.close();
+	});
+
+	it('빌드가 도는 동안 변화가 오면 뒤따르는 빌드까지 끝나야 풀린다', async () => {
+		const { q, starts, finish } = queue();
+		await at(100);
+		q.changed();
+		const idle = settledAt(q.idle());
+		await at(200);
+		finish();
+		// 첫 빌드는 끝났지만 도는 동안 온 변화의 빌드가 남았다
+		await at(249);
+		expect(idle()).toBeNull();
+		await at(250);
+		expect(starts).toEqual([0, 250]);
+		await at(900);
+		expect(idle()).toBeNull();
+		finish();
+		await at(900);
+		expect(idle()).toBe(900);
+		await q.close();
+	});
+
+	it('막혀서 시작하지 못한 빌드도 기다리는 빌드다. 막힘이 풀리고 그 빌드가 끝나야 풀린다', async () => {
+		const { q, starts, finish } = queue();
+		let lift = (): void => {};
+		q.block(
+			new Promise<void>((resolve) => {
+				lift = resolve;
+			})
+		);
+		finish();
+		await at(1000);
+		q.changed();
+		const idle = settledAt(q.idle());
+		await at(5000);
+		expect(starts).toEqual([0]);
+		expect(idle()).toBeNull();
+		lift();
+		await at(6000);
+		expect(starts).toEqual([0, 5000]);
+		expect(idle()).toBeNull();
+		finish();
+		await at(6000);
+		expect(idle()).toBe(6000);
+		await q.close();
+	});
+
+	it('막힘만 있고 기다리는 빌드가 없으면 바로 풀린다', async () => {
+		const { q, finish } = queue();
+		q.block(new Promise<void>(() => {}));
+		finish();
+		await at(100);
+		const idle = settledAt(q.idle());
+		await at(100);
+		expect(idle()).toBe(100);
+		await q.close();
+	});
+
+	it('닫으면 기다리는 빌드는 시작하지 않으므로, 도는 빌드가 끝난 때에 풀린다', async () => {
+		const { q, starts, finish } = queue();
+		await at(100);
+		q.changed();
+		const idle = settledAt(q.idle());
+		const closing = q.close();
+		await at(200);
+		expect(idle()).toBeNull();
+		finish();
+		await closing;
+		await at(200);
+		expect(idle()).toBe(200);
+		expect(starts).toEqual([0]);
+		// 닫은 뒤에 물어도 바로 풀린다
+		const after = settledAt(q.idle());
+		await at(200);
+		expect(after()).toBe(200);
+	});
+
+	it('쉬는 동안 닫으면 기다리던 빌드가 있어도 바로 풀린다', async () => {
+		const { q, starts, finish } = queue();
+		finish();
+		await at(1000);
+		q.changed();
+		const idle = settledAt(q.idle());
+		await at(1100);
+		expect(idle()).toBeNull();
+		await q.close();
+		await at(1100);
+		expect(idle()).toBe(1100);
 		await at(3000);
 		expect(starts).toEqual([0]);
 	});

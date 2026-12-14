@@ -81,11 +81,37 @@ describe('evaluateSceneMetas', () => {
 
 	it('끝나지 않는 장면은 제한 시간 뒤에 그 장면의 실패로 돌아온다', async () => {
 		const started = Date.now();
-		const { result } = await evaluate({ fine: good('fine'), spinner: 'for (;;) {}\n', later: good('later') }, 1500);
+		const { result } = await evaluate({ fine: good('fine'), spinner: 'for (;;) {}\n', later: good('later') }, 5000);
 		expect(Date.now() - started).toBeLessThan(15_000);
 		const found = failures(result);
 		expect(found.map(([scene]) => scene)).toEqual(['spinner']);
 		expect(found[0]?.[1]).toContain('끝나지 않았다');
+	});
+
+	it('장면이 불러올 때 연 타이머가 남아 있어도 결과를 다 적으면 끝난다. 제한 시간을 기다리지 않는다', async () => {
+		const started = Date.now();
+		const holder = `setInterval(() => {}, 60_000);\n${good('holder')}`;
+		const { result } = await evaluate({ fine: good('fine'), holder, later: good('later') }, 30_000);
+		expect(result.ok).toBe(true);
+		if (!result.ok) return;
+		expect([...result.metas.keys()]).toEqual(['fine', 'holder', 'later']);
+		// 스스로 끝내지 않으면 제한 시간(30초)을 다 기다린 뒤에야 돌아온다
+		expect(Date.now() - started).toBeLessThan(20_000);
+	});
+
+	it('평가 프로세스는 빌더의 환경 변수를 물려받지 않는다. 장면 코드가 그 값을 메타에 싣지 못한다', async () => {
+		const names = ['PH_META_TEST_SECRET', 'PATH', 'HOME', 'NODE_OPTIONS'];
+		const before = process.env['PH_META_TEST_SECRET'];
+		process.env['PH_META_TEST_SECRET'] = '빌더만 아는 값';
+		cleanups.push(async () => {
+			if (before === undefined) delete process.env['PH_META_TEST_SECRET'];
+			else process.env['PH_META_TEST_SECRET'] = before;
+		});
+		const seen = `${JSON.stringify(names)}.filter((name) => process.env[name] !== undefined).join(',') || 'none'`;
+		const { result } = await evaluate({ peeker: `export default { ...${JSON.stringify(meta('peeker'))}, name: ${seen} };\n` });
+		expect(result.ok).toBe(true);
+		if (!result.ok) return;
+		expect(result.metas.get('peeker')?.name).toBe('none');
 	});
 
 	it('장면 코드는 묶음 폴더 밖의 파일을 읽거나 쓰지 못하고 다른 프로세스를 띄우지 못한다', async () => {

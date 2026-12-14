@@ -1,5 +1,5 @@
 import { existsSync } from 'node:fs';
-import { cp, readdir, readFile, realpath, rename, rm, writeFile } from 'node:fs/promises';
+import { chmod, cp, readdir, readFile, realpath, rename, rm, stat, writeFile } from 'node:fs/promises';
 import { join, relative, sep } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
@@ -133,6 +133,32 @@ describe('buildGeneration', () => {
 		expect(again.manifest).toEqual(first.manifest);
 		expect(JSON.parse(await readFile(file, 'utf8'))).toEqual(first.manifest);
 		expect((await readdir(join(cache, 'generations'))).filter((name) => name.startsWith('.'))).toEqual([]);
+	});
+
+	it('세대 폴더의 manifest.json 을 읽지 못하면(꼴이 틀린 것이 아니라 읽기가 실패하면) 그 폴더를 지우지 않고 빌드를 거절한다', async () => {
+		const content = await newContent();
+		const cache = await newCache();
+		const first = await mustBuild(content.root, cache);
+		const file = join(first.dir, 'manifest.json');
+		const before = (await stat(first.dir)).ino;
+		// 읽기 권한을 걷어 읽기 오류를 낸다. 파일의 내용은 멀쩡하다
+		await chmod(file, 0o000);
+		let blocked: BuildJson;
+		try {
+			blocked = await build(content.root, cache);
+		} finally {
+			await chmod(file, 0o644);
+		}
+
+		expect(rules(blocked)).toEqual(['compile-failed']);
+		expect((await stat(first.dir)).ino).toBe(before);
+		expect(JSON.parse(await readFile(file, 'utf8'))).toEqual(first.manifest);
+		expect((await readdir(join(cache, 'generations'))).filter((name) => name.startsWith('.'))).toEqual([]);
+
+		// 읽기가 돌아오면 그 세대를 그대로 쓴다
+		const again = await mustBuild(content.root, cache);
+		expect(again.dir).toBe(first.dir);
+		expect((await stat(first.dir)).ino).toBe(before);
 	});
 
 	it('리포 밖 복사본에서 lerp-card 의 d3-interpolate 가 내용 폴더의 node_modules 에서 풀린다', async () => {
