@@ -1,6 +1,6 @@
 ---
 name: presentation-hub-authoring-scenes
-description: 발표 허브의 내용 폴더에서 장면(scenes/<장면 id>/)을 새로 만들거나 고칠 때 쓴다. 장면 폴더의 파일과 scene.ts 선언(칸 여섯 종류), 장면이 받는 입력 일곱 값, 되감기 불변식과 금지한 시계·난수 API, 씨앗 난수(seededRandom)와 이징(ease), 매체 주소(mediaUrl), 쓸 수 있는 import, 검사 명령(.hub/check), 화면 규칙을 담는다.
+description: 발표 허브의 내용 폴더에서 장면(scenes/<장면 id>/)을 새로 만들거나 고칠 때 쓴다. 장면 폴더의 파일과 scene.ts 선언(칸 여섯 종류), 장면이 받는 입력 일곱 값, 되감기 불변식과 금지한 시계·난수 API, 씨앗 난수(seededRandom)와 이징(ease), 매체 주소(mediaUrl), 쓸 수 있는 import, 내용 폴더의 테마(themes/<테마 id>/theme.css)를 쓰는 규칙과 테마 검사의 규칙 이름, 검사 명령(.hub/check), 화면 규칙을 담는다.
 ---
 
 # 장면 작성
@@ -287,6 +287,45 @@ export const enter = (progress: number): number => ease('ease-out', progress * 2
 - `vw`, `vh`, `rem`, `em` 을 쓰지 않는다. 크기는 px 로 적는다.
 - 슬라이드를 넘기는 키를 처리하지 않는다. 넘김은 허브가 맡는다.
 
+## 테마
+
+테마는 덱이 고르는 색·글자·간격·배치·차트 값의 묶음이다. 장면은 이 값을 테마 변수(`var(--color-accent)` 같은 것)로 부른다. 변수 이름은 `scene-kit` 의 `THEME_CONTRACT` 이고 120개다. 허브의 기본 테마(`default`)가 이 이름을 모두 정의한 본보기다. 새 테마는 기본 테마를 베껴 값만 바꾸는 것이 가장 쉽다. 허브를 운영하는 사람에게 허브의 `src/themes/default/theme.css` 를 받는다.
+
+```text
+themes/<테마 id>/
+  theme.css       테마. 꼭 있어야 한다
+  fonts/…         theme.css 가 부르는 글꼴 파일과 그 라이선스
+```
+
+- **id.** 폴더 이름이 테마 id 다. 소문자·숫자 덩어리를 `-` 로 잇고, 변형은 `--` 한 번으로 붙인다(`brand`, `brand--dark`).
+- **테마 뿌리.** 규칙은 모두 `.ph-theme[data-theme="<테마 id>"]` 에서 시작한다. 변수(`--*`)는 이 선택자 그 자체의 규칙에만 둔다. 다른 규칙은 이 뿌리 아래의 요소를 고른다(`.ph-theme[data-theme="brand"] h1`). `:root`, `body`, 다른 테마 id, 뿌리의 형제는 고르지 않는다.
+- **꼭 있어야 하는 것.** 뿌리에 `THEME_CONTRACT` 의 이름을 모두 조건 없이(`@media` 밖에서) 정의한다. 뿌리에 `font-family`, `font-size`, `color` 를 조건 없이 적고, 그 값은 `inherit` 같은 키워드나 `currentColor` 가 아니다. 기본 테마처럼 `var(--font-sans)`, `var(--font-size-base)`, `var(--color-text-primary)` 로 적으면 된다.
+- **이름.** `@font-face` 의 가족 이름과 `@keyframes` 의 이름은 `<테마 id>__` 로 시작한다(`brand__sans`, `brand__fade`). 다른 테마의 이름과 겹치지 않게 하려는 것이다.
+- **글꼴.** 글꼴 가족(`font-family`, `font`, `--font-sans`·`--font-heading`·`--font-mono` 의 값)에는 이 테마의 `@font-face` 가족과 일반 가족(`sans-serif`, `serif`, `ui-monospace`, `monospace` 등)만 쓴다. 기기에 깔린 글꼴 이름은 쓰지 않는다. 발표하는 기기마다 다르게 그려진다. 웹에 싣고 하위 집합으로 줄이는 것을 라이선스가 허락하는 글꼴만 쓰고, 라이선스 파일을 글꼴 옆에 둔다.
+- **글꼴 경로.** `@font-face` 의 `src` 에는 `url(fonts/brand-regular.woff2)` 처럼 테마 폴더 안의 상대 경로만 적는다. 경로는 영문자·숫자·`.`·`_`·`-` 로 된 이름을 `/` 로 잇고, 맨 앞의 `./` 는 된다. `..`, 주소, `local()`, `?`·`#` 는 안 된다. 한글이나 빈칸이 든 파일 이름은 바꿔 둔다.
+- **쓸 수 없는 것.** `@font-face`·`@keyframes`·`@media`·`@supports` 밖의 at 규칙(`@import` 등), `@font-face` 의 `src` 밖의 `url()`(배경 그림 등), 뿌리에서 정의하지 않은 변수를 부르는 `var()`(허브의 변수 포함), 변수끼리 돌아서 부르기, `--scene-*` 선언(장면의 것이다), 변수 값의 `inherit`·`initial`·`unset` 같은 키워드, `:has()`·`:root`·`:host`·`:scope`, `:is()`·`:where()`·`:not()` 안의 결합자.
+
+허브는 테마를 빌드할 때마다 검사한다. 걸린 테마는 그 빌드에 실리지 않고, 그 테마를 고른 덱은 `default` 로 그려진다. `.hub/check` 는 걸린 테마를 실패로 세고 `[규칙] 테마 <id>: 글` 을 한 줄씩 낸다. 글에 적힌 자리와 까닭대로 고친다. 글꼴 파일이 있는지는 CSS 에 문제가 없는 테마만 확인하므로, CSS 를 고친 뒤 `theme-font-file` 이 새로 나올 수 있다.
+
+| 규칙 | 고칠 곳 |
+| --- | --- |
+| `theme-syntax` | CSS 문법. `:nth-child()` 의 인자는 `2n+1` 이나 `2n+1 of <선택자>` 꼴로 적는다 |
+| `theme-selector` | 선택자를 테마 뿌리에서 시작하고, 뿌리 뒤는 자손(빈칸)이나 자식(`>`)으로 잇는다 |
+| `theme-at-rule` | 받지 않는 at 규칙을 지운다. `@font-face`·`@keyframes` 는 맨 위에 둔다 |
+| `theme-var-place` | 변수 선언을 뿌리 선택자 그 자체의 규칙으로 옮긴다 |
+| `theme-var` | `var()` 가 부르는 이름을 뿌리에서 정의하고, 돌아서 부르는 고리를 끊는다 |
+| `theme-keyword` | 변수 값과 `var()` 의 대체값에서 `inherit` 같은 키워드를 실제 값으로 바꾼다 |
+| `theme-scene-var` | `--scene-*` 선언을 지운다 |
+| `theme-resource-name` | `@font-face`·`@keyframes` 의 이름 앞에 `<테마 id>__` 를 붙이고, 부르는 곳도 고친다 |
+| `theme-font-family` | 글꼴 가족을 이 테마의 `@font-face` 가족이나 일반 가족으로 바꾼다 |
+| `theme-animation-name` | 이 테마의 `@keyframes` 이름을 부른다 |
+| `theme-root-type` | 뿌리에 `font-family`·`font-size`·`color` 를 조건 없이, 실제 값이나 `var()` 로 적는다 |
+| `theme-contract` | 글에 적힌 빠진 이름을 뿌리에 정의한다 |
+| `theme-url` | `url()` 은 `@font-face` 의 `src` 에서만, 테마 폴더 안의 상대 경로로 쓴다 |
+| `theme-font-file` | 글에 적힌 경로에 글꼴 파일을 둔다. 폴더, `.` 으로 시작하는 폴더, `node_modules` 안의 파일은 안 된다 |
+
+예전 꼴처럼 `:root` 에 변수를 둔 테마는 `theme-selector`·`theme-var-place` 등에 걸려 빌드에 실리지 않는다. 뿌리 선택자로 옮긴다.
+
 ## 검사
 
 내용 폴더에서 돌린다.
@@ -295,7 +334,7 @@ export const enter = (progress: number): number => ease('ease-out', progress * 2
 ./.hub/check
 ```
 
-허브의 빌더로 이 폴더의 장면을 모두 빌드해 금지한 API, import 규칙, 컴파일을 보고, 이 폴더의 `tsconfig.json` 으로 `svelte-check` 를 돌린다. 둘 다 통과해야 `.hub/check: 통과` 를 내고 0 으로 끝난다. `scenes/` 에 `.ts`·`.svelte` 파일이 아직 없으면 타입 검사는 `검사할 장면 파일이 없다` 를 내고 통과로 센다. 처음 돌리거나 `package.json`·잠금 파일이 바뀌었으면 의존성을 잠금 파일대로 설치하느라 더 걸린다. 허브 쪽의 검사 명령은 이 폴더의 장면을 보지 않으므로 이 검사를 대신하지 못한다.
+허브의 빌더로 이 폴더의 장면과 테마를 모두 빌드해 금지한 API, import 규칙, 컴파일, 테마 규칙(위 「테마」)을 보고, 이 폴더의 `tsconfig.json` 으로 `svelte-check` 를 돌린다. 둘 다 통과해야 `.hub/check: 통과` 를 내고 0 으로 끝난다. `scenes/` 에 `.ts`·`.svelte` 파일이 아직 없으면 타입 검사는 `검사할 장면 파일이 없다` 를 내고 통과로 센다. 처음 돌리거나 `package.json`·잠금 파일이 바뀌었으면 의존성을 잠금 파일대로 설치하느라 더 걸린다. 허브 쪽의 검사 명령은 이 폴더의 장면을 보지 않으므로 이 검사를 대신하지 못한다.
 
 빌드가 거절하면 거절마다 `[규칙] 장면: 글` 한 줄이 나온다.
 
