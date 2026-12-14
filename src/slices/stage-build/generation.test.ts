@@ -734,15 +734,14 @@ describe('플레이어를 넣은 화면의 세대', () => {
 		expect(Object.keys(page.generation?.scenes ?? {})).toEqual(['card', 'title']);
 		expect(Object.keys(page.generation?.themes ?? {})).toEqual(['default', 'plain']);
 		expect(page.deck).toBe(deck);
-		expect(page.lastBuild).toBeNull();
+		expect(Object.keys(page)).toEqual(['generation', 'deck']);
 	});
 
-	it('성공한 세대가 아직 없으면 세대 없이 덱과 마지막 빌드 결과만 싣는다', () => {
+	it('성공한 세대가 아직 없으면 세대 없이 덱만 싣는다(마지막 빌드 결과는 싣지 않는다)', () => {
 		const lastBuild = { ok: false as const, errors: [{ rule: 'compile-failed', scene: null, message: 'x' }] };
 		expect(embedPage({ generation: null, lastBuild }, deckNotChosen())).toEqual({
 			generation: null,
-			deck: { ok: false, errors: [{ rule: 'deck-not-chosen', path: '', message: expect.stringContaining('?deck=') }] },
-			lastBuild
+			deck: { ok: false, errors: [{ rule: 'deck-not-chosen', path: '', message: expect.stringContaining('?deck=') }] }
 		});
 	});
 });

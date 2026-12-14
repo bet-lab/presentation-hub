@@ -29,11 +29,10 @@ export type EmbedGenerationJson = {
 	sceneMetas: JsonValue;
 };
 
-/** 플레이어를 넣은 화면이 그리는 것. lastBuild 는 마지막 빌드 시도의 알림이다(이 화면은 테마 오류를 그리지 않는다) */
+/** 플레이어를 넣은 화면이 그리는 것. 세대가 아직 없다는 것과 덱 오류를 따로 보인다(빌드 거절과 테마 오류는 그리지 않는다) */
 export type EmbedPageJson = {
 	generation: EmbedGenerationJson | null;
 	deck: EmbedDeckJson;
-	lastBuild: JsonValue;
 };
 
 // ---------- 허브 → 플레이어 ----------

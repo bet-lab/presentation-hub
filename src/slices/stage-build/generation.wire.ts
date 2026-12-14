@@ -508,7 +508,8 @@ export type OpenedDeckJson =
 
 /**
  * 시험용 페이지(/test-pages/embed)가 그리는 것. 세대는 플레이어 문서 주소와 그 문서가 싣는 파일의 세대 안 이름(다시 띄우기를
- * 가르는 데 쓴다), deck 메시지에 실을 장면·테마 주소(/g/<세대 id>/ 아래)와 장면 메타다. deck 은 주소로 고른 덱을 연 결과다
+ * 가르는 데 쓴다), deck 메시지에 실을 장면·테마 주소(/g/<세대 id>/ 아래)와 장면 메타다. deck 은 주소로 고른 덱을 연 결과다.
+ * 마지막 빌드 시도의 결과는 싣지 않는다(이 화면은 빌드 거절을 그리지 않는다)
  */
 export type EmbedPageJson = {
 	generation: {
@@ -520,14 +521,13 @@ export type EmbedPageJson = {
 		sceneMetas: SceneMetaListJson;
 	} | null;
 	deck: OpenedDeckJson;
-	lastBuild: BuildEventJson | null;
 };
 
 const byKey = <T>([a]: [string, T], [b]: [string, T]): number => (a < b ? -1 : a > b ? 1 : 0);
 
 export function embedPage(current: GenerationsJson, deck: OpenedDeckJson): EmbedPageJson {
 	const generation = current.generation;
-	if (generation === null) return { generation: null, deck, lastBuild: current.lastBuild };
+	if (generation === null) return { generation: null, deck };
 	const { id, player, scenes, themes } = generation.manifest;
 	const url = (path: string): string => `${GENERATION_ROUTE}/${id}/${path}`;
 	return {
@@ -547,8 +547,7 @@ export function embedPage(current: GenerationsJson, deck: OpenedDeckJson): Embed
 			),
 			sceneMetas: sceneMetasOf(current)
 		},
-		deck,
-		lastBuild: current.lastBuild
+		deck
 	};
 }
 

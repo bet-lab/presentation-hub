@@ -40,7 +40,7 @@ describe('createEmbedPlayer', () => {
 		player.receive({ type: 'stop', seq: 1, at: 0 });
 		player.receive({ type: 'theme-unavailable', seq: 1, theme: 'brand' });
 		player.receive({ type: 'deck-rejected', seq: 1, message: 'x' });
-		expect(player.view).toEqual({ at: null, notices: [], failure: null });
+		expect(player.view).toEqual({ at: null, rejected: false, notices: [], failure: null });
 		player.receive({ type: 'stop', seq: 2, at: 0 });
 		expect(player.view.at).toBe(0);
 	});
@@ -63,25 +63,105 @@ describe('createEmbedPlayer', () => {
 		expect(player.view.at).toBeNull();
 	});
 
-	it('새로 보내는 메시지는 앞 동작의 알림과 실패를 지운다. 지금 자리는 다음 stop 까지 둔다', () => {
+	it('key·theme 을 보내도 알림과 실패는 남는다. 실패는 새 stop 이 지운다', () => {
 		const { player, posted } = harness();
 		player.deck(generation, deck, 0);
 		player.receive({ type: 'theme-unavailable', seq: 1, theme: 'brand' });
 		player.receive({ type: 'stop', seq: 1, at: 0 });
 		player.theme('default');
 		expect(posted.at(-1)).toEqual({ type: 'theme', theme: 'default' });
-		expect(player.view).toEqual({ at: 0, notices: [], failure: null });
+		expect(player.view).toEqual({ at: 0, rejected: false, notices: [expect.objectContaining({ kind: 'theme-unavailable' })], failure: null });
 		player.receive({ type: 'stop-failed', seq: 1, at: 0, message: 'x' });
 		player.key({ type: 'key', code: 'End', shiftKey: false });
+		expect(posted.at(-1)).toEqual({ type: 'key', code: 'End', shiftKey: false });
+		expect(player.view.failure).toContain('x');
+		player.receive({ type: 'stop', seq: 1, at: 2 });
 		expect(player.view.failure).toBeNull();
+		expect(player.view.at).toBe(2);
 	});
 
-	it('deck 을 다시 보내면 지금 자리를 비운다(새 덱의 stop 을 기다린다)', () => {
+	it('알림은 그 동작의 답에서 바뀐다. 같은 알림이 쌓이지 않고, 알림 없이 끝난 동작은 앞 알림을 걷는다', () => {
 		const { player } = harness();
 		player.deck(generation, deck, 0);
+		player.receive({ type: 'font-unavailable', seq: 1, theme: 'brand', fonts: ['a'] });
 		player.receive({ type: 'stop', seq: 1, at: 0 });
+		expect(player.view.notices.map((n) => n.kind)).toEqual(['font-unavailable']);
+		// 다음 자리도 같은 글꼴을 받지 못했다: 알림이 남고, 두 번 쌓이지 않는다
+		player.key({ type: 'key', code: 'ArrowRight', shiftKey: false });
+		expect(player.view.notices.map((n) => n.kind)).toEqual(['font-unavailable']);
+		player.receive({ type: 'font-unavailable', seq: 1, theme: 'brand', fonts: ['a'] });
+		player.receive({ type: 'stop', seq: 1, at: 1 });
+		expect(player.view.notices.map((n) => n.kind)).toEqual(['font-unavailable']);
+		// 다른 테마를 걸었다: 그 동작의 알림이 앞 알림을 바꾼다
+		player.theme('missing');
+		player.receive({ type: 'theme-unavailable', seq: 1, theme: 'missing' });
+		expect(player.view.notices.map((n) => n.kind)).toEqual(['theme-unavailable']);
+		player.receive({ type: 'stop', seq: 1, at: 1 });
+		expect(player.view.notices.map((n) => n.kind)).toEqual(['theme-unavailable']);
+		// 알림 없이 그린 동작은 앞 알림을 걷는다
+		player.theme('default');
+		player.receive({ type: 'stop', seq: 1, at: 1 });
+		expect(player.view.notices).toEqual([]);
+		// stop-failed 도 그 동작의 끝 답이다
+		player.theme('missing');
+		player.receive({ type: 'theme-unavailable', seq: 1, theme: 'missing' });
+		player.receive({ type: 'stop-failed', seq: 1, at: 1, message: 'x' });
+		expect(player.view.notices.map((n) => n.kind)).toEqual(['theme-unavailable']);
+		player.key({ type: 'key', code: 'ArrowRight', shiftKey: false });
+		player.receive({ type: 'stop-failed', seq: 1, at: 2, message: 'y' });
+		expect(player.view.notices).toEqual([]);
+	});
+
+	it('deck-rejected 뒤에는 key·theme 을 보내지 않고 까닭이 남는다. 다음 deck 이 풀어 준다', () => {
+		const { player, posted } = harness();
+		player.deck(generation, deck, 0);
+		player.receive({ type: 'deck-rejected', seq: 1, message: '정지 자리가 없다' });
+		expect(player.view).toEqual({ at: null, rejected: true, notices: [], failure: expect.stringContaining('정지 자리가 없다') });
+		player.key({ type: 'key', code: 'ArrowRight', shiftKey: false });
+		player.theme('default');
+		expect(posted).toEqual([expect.objectContaining({ type: 'deck', seq: 1 })]);
+		expect(player.view.rejected).toBe(true);
+		expect(player.view.failure).toContain('정지 자리가 없다');
+
+		player.deck(generation, deck, 0);
+		expect(player.view).toEqual({ at: null, rejected: false, notices: [], failure: null });
+		player.key({ type: 'key', code: 'ArrowRight', shiftKey: false });
+		expect(posted.at(-1)).toEqual({ type: 'key', code: 'ArrowRight', shiftKey: false });
+	});
+
+	it('deck 을 보내기 전에는 key·theme 을 보내지 않는다', () => {
+		const { player, posted } = harness();
+		player.key({ type: 'key', code: 'ArrowRight', shiftKey: false });
+		player.theme('default');
+		expect(posted).toEqual([]);
+	});
+
+	it('deck 을 다시 보내면 지금 자리와 실패를 비운다(새 덱의 stop 을 기다린다). 알림은 새 덱의 답이 바꾼다', () => {
+		const { player } = harness();
+		player.deck(generation, deck, 0);
+		player.receive({ type: 'font-unavailable', seq: 1, theme: 'brand', fonts: ['a'] });
+		player.receive({ type: 'stop-failed', seq: 1, at: 0, message: 'x' });
 		player.deck(generation, deck, 0);
 		expect(player.view.at).toBeNull();
+		expect(player.view.failure).toBeNull();
+		expect(player.view.notices.map((n) => n.kind)).toEqual(['font-unavailable']);
+		player.receive({ type: 'stop', seq: 2, at: 0 });
+		expect(player.view.notices).toEqual([]);
+	});
+
+	it('clear 는 덱이 없는 상태로 돌린다. 앞 덱의 늦은 답을 읽지 않고 key·theme 을 보내지 않는다', () => {
+		const { player, posted } = harness();
+		player.deck(generation, deck, 0);
+		player.receive({ type: 'theme-unavailable', seq: 1, theme: 'brand' });
+		player.receive({ type: 'stop-failed', seq: 1, at: 0, message: 'x' });
+		player.clear();
+		expect(player.view).toEqual({ at: null, rejected: false, notices: [], failure: null });
+		player.receive({ type: 'stop', seq: 1, at: 1 });
+		player.receive({ type: 'font-unavailable', seq: 1, theme: 'brand', fonts: ['a'] });
+		expect(player.view).toEqual({ at: null, rejected: false, notices: [], failure: null });
+		player.key({ type: 'key', code: 'ArrowRight', shiftKey: false });
+		player.theme('default');
+		expect(posted).toEqual([expect.objectContaining({ type: 'deck', seq: 1 })]);
 	});
 
 	it('load 의 답과 꼴이 틀린 답은 읽지 않는다', () => {
@@ -89,6 +169,6 @@ describe('createEmbedPlayer', () => {
 		player.deck(generation, deck, 0);
 		player.receive({ type: 'mounted', seq: 1, scene: 'a' });
 		player.receive({ type: 'stop', seq: 1 });
-		expect(player.view).toEqual({ at: null, notices: [], failure: null });
+		expect(player.view).toEqual({ at: null, rejected: false, notices: [], failure: null });
 	});
 });

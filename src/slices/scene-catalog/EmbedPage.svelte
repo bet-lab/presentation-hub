@@ -51,7 +51,12 @@
 	$effect(() => {
 		const generation = page.generation;
 		const deck = page.deck;
-		if (!documents.ready(player?.src ?? null) || generation === null || !deck.ok) return;
+		// 서버가 덱을 열지 못했으면(새 세대에서 덱 파일이 깨진 것 등) 앞 덱의 자리·알림·실패를 남기지 않고 입력도 보내지 않는다
+		if (generation === null || !deck.ok) {
+			untrack(() => embed.clear());
+			return;
+		}
+		if (!documents.ready(player?.src ?? null)) return;
 		untrack(() => {
 			theme = deck.deck.theme;
 			embed.deck(generation, deck.deck, 0);
@@ -156,16 +161,19 @@
 		onblur={() => keys.reset()}
 	/>
 
+	<!-- 세대가 없다는 것과 덱 오류는 따로 보인다. 지금 자리 줄은 덱을 보낸 뒤 그리는 중(at 이 없다)과 그린 자리를 가르고, 플레이어가
+	     덱을 거절했으면 그 줄 대신 아래 실패 글이 까닭을 적는다 -->
 	<div class="grid gap-1 text-sm" aria-live="polite">
 		{#if page.generation === null}
-			<p class="text-muted-foreground">빌드된 세대가 아직 없다</p>
-		{:else if !page.deck.ok}
+			<p class="text-muted-foreground" data-testid="embed-no-generation">빌드된 세대가 아직 없다</p>
+		{/if}
+		{#if !page.deck.ok}
 			<ul class="grid gap-1 text-destructive" data-testid="embed-deck-errors">
 				{#each page.deck.errors as issue, i (i)}
 					<li><code>{issue.rule}</code> {issue.message}</li>
 				{/each}
 			</ul>
-		{:else}
+		{:else if page.generation !== null && !embed.view.rejected}
 			<p class="text-muted-foreground" data-testid="embed-stop" data-at={embed.view.at ?? ''}>
 				{embed.view.at === null ? '그리는 중' : `정지 자리 ${embed.view.at + 1}`}
 			</p>
