@@ -138,9 +138,15 @@ export function createThemeStyles(o: ThemeStyleOptions): ThemeStyles {
 
 const unquote = (family: string): string => family.trim().replace(/^(["'])(.*)\1$/, '$2');
 
-/** 서술자를 이 엔진이 FontFace 에 적는 꼴로 맞춘 열쇠(가족, 모양, 굵기, 폭, 글자 범위) */
-const faceKey = (face: FontFace): string =>
-	[unquote(face.family), face.style, face.weight, face.stretch, face.unicodeRange].join('|');
+/** 짝짓기에 쓰는 FontFace 의 서술자 */
+export type FontFaceDescriptorsRead = Pick<FontFace, 'family' | 'style' | 'weight' | 'stretch' | 'unicodeRange'>;
+
+/**
+ * 서술자를 이 엔진이 FontFace 에 적는 꼴로 맞춘 열쇠(가족, 모양, 굵기, 폭, 글자 범위). 글자 범위의 16진수는 대문자로 맞춘다:
+ * WebKit 은 new FontFace 가 받은 범위를 소문자(U+0-10ffff)로, CSS 가 만든 FontFace 의 범위를 대문자(U+0-10FFFF)로 적는다.
+ */
+export const fontFaceKey = (face: FontFaceDescriptorsRead): string =>
+	[unquote(face.family), face.style, face.weight, face.stretch, face.unicodeRange.toUpperCase()].join('|');
 
 const URL_IN_SRC = /url\(\s*(?:"([^"]*)"|'([^']*)'|([^)\s]*))\s*\)/g;
 
@@ -173,11 +179,11 @@ export function themeFontLoaded(link: HTMLLinkElement, url: string): Promise<voi
 		const urls = [...rule.style.getPropertyValue('src').matchAll(URL_IN_SRC)].map(
 			(m) => new URL(m[1] ?? m[2] ?? m[3] ?? '', base).href
 		);
-		if (urls.includes(url)) keys.add(faceKey(probeOf(rule)));
+		if (urls.includes(url)) keys.add(fontFaceKey(probeOf(rule)));
 	}
 	const faces: FontFace[] = [];
 	link.ownerDocument.fonts.forEach((face) => {
-		if (keys.has(faceKey(face))) faces.push(face);
+		if (keys.has(fontFaceKey(face))) faces.push(face);
 	});
 	if (faces.length === 0) return Promise.reject(new Error(`이 글꼴 파일을 싣는 @font-face 를 문서에서 찾지 못했다: ${url}`));
 	return Promise.all(faces.map((face) => face.load())).then(() => undefined);
