@@ -16,6 +16,13 @@ describe('id', () => {
 		expect(ok(SceneId.parse('bar-chart--stacked'))).toBe(true);
 		expect(ok(SceneId.parse('a--b--c'))).toBe(false);
 	});
+
+	it('테마 id 는 세대 빌드가 받는 테마 폴더 이름과 같은 꼴이라 변형(--)을 한 번 받는다(R18)', () => {
+		for (const raw of ['default', 'brand--dark', 'brand-2--high-contrast']) expect(ok(ThemeId.parse(raw)), raw).toBe(true);
+		for (const raw of ['', 'a--b--c', 'Brand', 'brand--', '--dark', 'a---b', '../x', 'a/b', 'a b', 3]) {
+			expect(ok(ThemeId.parse(raw)), String(raw)).toBe(false);
+		}
+	});
 });
 
 describe('수', () => {

@@ -1,8 +1,6 @@
 // 판: 덱 파일 형식의 판(v), 장면의 판(sceneVersion), 판을 옮기는 동안의 덱 문서.
 import { InvalidValue } from './deck-id.values.ts';
-import type { JsonObject } from './props.values.ts';
-
-const isObject = (raw: unknown): raw is JsonObject => typeof raw === 'object' && raw !== null && !Array.isArray(raw);
+import { isJsonObject, type JsonObject } from './props.values.ts';
 
 // 이 허브가 읽고 쓰는 덱 파일 형식의 판
 const CURRENT_DECK_VERSION = 1;
@@ -66,7 +64,7 @@ export class DeckDocument {
 
 	/** JSON 객체이고 v 가 판이면 문서다 */
 	static parse(raw: unknown): DeckDocument | InvalidValue {
-		if (!isObject(raw)) return new InvalidValue();
+		if (!isJsonObject(raw)) return new InvalidValue();
 		const version = DeckVersion.parse(raw['v']);
 		return version instanceof InvalidValue ? version : new DeckDocument(raw, version);
 	}

@@ -27,6 +27,36 @@ const folderOf = (name: string): string => name.replace('--', '-');
 
 const issueRules = (issues: DeckIssueJson[]): string[] => [...new Set(issues.map((i) => i.rule))];
 
+/**
+ * reject/ 의 덱마다 걸려야 할 자리(JSON 포인터). 규칙 이름만 보면 뜻한 검사가 아닌 다른 꼴 오류로 거절돼도 통과하므로,
+ * 모음의 덱마다 뜻한 까닭 하나의 자리를 적는다. 모음에 덱을 더하면 여기도 더한다
+ */
+const REJECT_PATHS: Record<string, string[]> = {
+	'beat-at-range-start--at-zero': ['/segments/0/beats/0'],
+	'beat-order--descending': ['/segments/0/beats/1'],
+	'beat-order--repeated': ['/segments/0/beats/1'],
+	'beat-out-of-range--before-range-start': ['/segments/0/beats/0'],
+	'beat-out-of-range--past-range-end': ['/segments/0/beats/1'],
+	'deck-shape--canvas-4-3': ['/canvas/h'],
+	'deck-shape--cut-with-duration': ['/segments/1/enter/dur'],
+	'deck-shape--id-differs-from-folder': ['/id'],
+	'deck-shape--missing-title': ['/title'],
+	'deck-shape--not-json': [''],
+	'deck-shape--range-reversed': ['/segments/0/range'],
+	'deck-shape--seed-out-of-range': ['/segments/0/seed'],
+	'deck-shape--unknown-key': ['/segments/0/beat'],
+	'deck-version-newer--v2': ['/v'],
+	'duplicate-segment-id--same-id-twice': ['/segments/1/id'],
+	'prop-field--bad-media-ref': ['/segments/0/props/backdrop'],
+	'prop-field--list-not-array': ['/segments/0/props/tiles'],
+	'prop-field--missing-field': ['/segments/0/props/align'],
+	'prop-field--number-above-max': ['/segments/0/props/values/1'],
+	'prop-field--text-not-string': ['/segments/0/props/title'],
+	'prop-field--unknown-field': ['/segments/0/props/subtitle'],
+	'prop-field--wrong-color': ['/segments/0/props/accent'],
+	'prop-field--wrong-select': ['/segments/0/props/align']
+};
+
 let scenes: SceneMetaListJson;
 let root: { dir: string; cleanup(): Promise<void> };
 let accept: { name: string; text: string }[];
@@ -75,12 +105,15 @@ describe('openDeck', () => {
 			expect(opened, name).toMatchObject({ ok: false });
 			if (opened.ok) continue;
 			expect(issueRules(opened.errors), name).toEqual([rule]);
+			expect(opened.errors.map((issue) => issue.path), name).toEqual(REJECT_PATHS[name]);
 			for (const issue of opened.errors) {
 				expect(issue.path, name).toMatch(/^(?:\/[^/]*)*$/);
 				expect(issue.message, name).toMatch(/[가-힣]/);
 			}
 			covered.add(rule);
 		}
+		// 자리를 적은 덱과 모음의 덱이 같다
+		expect(Object.keys(REJECT_PATHS).sort()).toEqual(reject.map(({ name }) => name));
 		// 파일로 둘 수 있는 거절 규칙을 모음이 모두 쓴다
 		expect([...covered].sort()).toEqual([
 			'beat-at-range-start',

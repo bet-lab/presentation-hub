@@ -7,7 +7,8 @@ import type { Position } from './progress.values.ts';
 export type JsonValue = string | number | boolean | null | JsonValue[] | { [key: string]: JsonValue };
 export type JsonObject = { [key: string]: JsonValue };
 
-const isObject = (raw: unknown): raw is JsonObject => typeof raw === 'object' && raw !== null && !Array.isArray(raw);
+/** 배열이 아닌 JSON 객체인지. 이 슬라이스의 값 클래스와 경계가 함께 쓴다 */
+export const isJsonObject = (raw: unknown): raw is JsonObject => typeof raw === 'object' && raw !== null && !Array.isArray(raw);
 
 // scene-kit 의 매체 참조 꼴(media.ts 의 MEDIA_REF)과 같다
 const MEDIA_REF = /^media:[0-9a-f]{64}$/;
@@ -93,7 +94,7 @@ export class Props {
 	private constructor(readonly json: JsonObject) {}
 
 	static parse(raw: unknown): Props | InvalidValue {
-		return isObject(raw) ? new Props(raw) : new InvalidValue();
+		return isJsonObject(raw) ? new Props(raw) : new InvalidValue();
 	}
 
 	/** 적힌 열쇠. 객체 자기 것만 본다(__proto__ 같은 열쇠도 제 칸이다) */
@@ -113,7 +114,7 @@ export class TransitionParams {
 	private constructor(readonly json: JsonObject) {}
 
 	static parse(raw: unknown): TransitionParams | InvalidValue {
-		return isObject(raw) ? new TransitionParams(raw) : new InvalidValue();
+		return isJsonObject(raw) ? new TransitionParams(raw) : new InvalidValue();
 	}
 }
 

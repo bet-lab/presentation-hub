@@ -54,10 +54,10 @@ import {
 	type DeckWarning
 } from './issue.model.ts';
 import { Canvas, Millis, Progress, ProgressRange, Seed, type Position } from './progress.values.ts';
-import { Props, TransitionParams, type JsonObject, type JsonValue, type PropPath } from './props.values.ts';
+import { isJsonObject, Props, TransitionParams, type JsonObject, type JsonValue, type PropPath } from './props.values.ts';
 import { ColorField, ListField, MediaField, NumberField, SelectField, TextField, type Field, type SceneMetas } from './scene-meta.model.ts';
 import { DECK_UPGRADES, upgradeDeck } from './upgrade.decide.ts';
-import { DeckDocument, SceneVersion } from './version.values.ts';
+import { DeckDocument, DeckVersion, SceneVersion } from './version.values.ts';
 
 // ---------- 나가는 꼴 ----------
 
@@ -90,14 +90,12 @@ const accepts =
 	(raw: unknown): boolean =>
 		!(parse(raw) instanceof InvalidValue);
 
-const isObject = (raw: unknown): raw is JsonObject => typeof raw === 'object' && raw !== null && !Array.isArray(raw);
-
 const Text = (message: string) => v.string(message);
 const Named = (parse: (raw: unknown) => unknown, message: string) =>
 	v.pipe(v.string(message), v.check<string, string>(accepts(parse), message));
 const Num = (parse: (raw: unknown) => unknown, message: string) =>
 	v.pipe(v.number(message), v.check<number, string>(accepts(parse), message));
-const ObjectJson = (message: string) => v.custom<JsonObject>(isObject, message);
+const ObjectJson = (message: string) => v.custom<JsonObject>(isJsonObject, message);
 
 const EaseShape = Named(EaseName.parse, '이징 이름(ease)은 비지 않은 글이다');
 const DurShape = Num(Millis.parse, '길이(ms)는 0 이상의 수다');
@@ -116,20 +114,33 @@ const MovingShape = (kind: KnownTransition) =>
 	);
 // 모르는 종류는 거절하지 않고 적힌 열쇠를 모두 둔다. 모든 전환이 함께 쓰는 dur·ease·params 는 같은 꼴로 본다
 // (파일 꼴의 타입 TransitionJson 이 그 셋의 타입을 약속한다)
-const UnknownShape = v.objectWithRest(
+type UnknownTransitionJson = { kind: string; dur?: number; ease?: string; params?: JsonObject; [key: string]: JsonValue | undefined };
+const UnknownCommon = v.looseObject(
 	{
 		kind: Named(TransitionName.parse, '전환 종류(kind)는 비지 않은 글이다'),
 		dur: v.optional(DurShape),
 		ease: v.optional(EaseShape),
 		params: v.optional(ParamsShape)
 	},
-	v.custom<JsonValue>(() => true),
 	TRANSITION_OBJECT
+);
+// valibot 의 객체 꼴은 __proto__·constructor·prototype 열쇠를 버린다. 그래서 객체인지만 보고 함께 쓰는 넷은 따로 본 뒤
+// 받은 객체를 그대로 넘긴다
+const UnknownShape = v.pipe(
+	v.custom<UnknownTransitionJson>(isJsonObject, TRANSITION_OBJECT),
+	v.rawCheck(({ dataset, addIssue }) => {
+		const common = v.safeParse(UnknownCommon, dataset.value);
+		if (common.success) return;
+		for (const found of common.issues) {
+			// input 이 없으면 shapeIssue 가 "꼭 적는 열쇠가 없다"로 적는다
+			addIssue({ message: found.message, input: found.input, path: found.path });
+		}
+	})
 );
 
 // kind 를 먼저 보고 그 종류의 꼴을 고른다
 const TransitionShape = v.lazy((input: unknown) => {
-	const kind = isObject(input) ? input['kind'] : undefined;
+	const kind = isJsonObject(input) ? input['kind'] : undefined;
 	if (kind === 'cut') return CutShape;
 	return isKnown(kind) ? MovingShape(kind) : UnknownShape;
 });
@@ -170,9 +181,12 @@ const SegmentShape = v.strictObject(
 );
 
 const DECK_ID = '덱 id 는 소문자·숫자 덩어리를 하이픈으로 잇는다';
+// 지금 판. 판의 수는 version.values.ts 한 곳에 있다. 아래 v.literal 은 파일 꼴의 타입(DeckJson 의 v: 1)을 짓느라 수를 적으므로,
+// 판을 올리는 PR 은 그 literal 과 DeckJson 을 함께 바꾼다(다르면 read.test.ts 의 판 옮기기 시험이 실패한다)
+const CURRENT = DeckVersion.current().value;
 const DeckShape = v.strictObject(
 	{
-		v: v.literal(1, '판(v)은 1 이다'),
+		v: v.literal(1, `판(v)은 ${CURRENT} 이다`),
 		id: Named(DeckId.parse, DECK_ID),
 		title: Text('제목(title)은 글이다'),
 		canvas: v.strictObject(
@@ -364,9 +378,9 @@ export function readDeck(text: string, o: { id: string; scenes: SceneMetas; step
 		const reason = error instanceof SyntaxError ? error.message : '';
 		return rejected(issue('deck-shape', [], `JSON 으로 읽을 수 없다. ${reason}`.trim()));
 	}
-	if (!isObject(json)) return rejected(issue('deck-shape', [], '덱 파일은 JSON 객체 하나다'));
+	if (!isJsonObject(json)) return rejected(issue('deck-shape', [], '덱 파일은 JSON 객체 하나다'));
 	const doc = DeckDocument.parse(json);
-	if (doc instanceof InvalidValue) return rejected(issue('deck-shape', ['v'], '판(v)은 0 이상의 정수다. 지금 판은 1 이다'));
+	if (doc instanceof InvalidValue) return rejected(issue('deck-shape', ['v'], `판(v)은 0 이상의 정수다. 지금 판은 ${CURRENT} 이다`));
 	const upgraded = upgradeDeck(doc, o.steps ?? DECK_UPGRADES);
 	if (upgraded instanceof DeckVersionNewer) {
 		return rejected(
@@ -378,7 +392,7 @@ export function readDeck(text: string, o: { id: string; scenes: SceneMetas; step
 		);
 	}
 	if (upgraded instanceof NoUpgradePath) {
-		return rejected(issue('deck-shape', ['v'], `덱 판 ${upgraded.from.value} 을 옮기는 법이 없다. 지금 판은 1 이다`));
+		return rejected(issue('deck-shape', ['v'], `덱 판 ${upgraded.from.value} 을 옮기는 법이 없다. 지금 판은 ${CURRENT} 이다`));
 	}
 	const parsed = v.safeParse(DeckShape, upgraded.json);
 	const errors = parsed.success ? [] : parsed.issues.map(shapeIssue);

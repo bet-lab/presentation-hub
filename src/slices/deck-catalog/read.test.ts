@@ -68,7 +68,7 @@ describe('판 옮기기', () => {
 		const result = read(text, V0_TO_V1);
 		expect(result).toMatchObject({ ok: true, warnings: [] });
 		if (!result.ok) return;
-		expect(result.deck.v).toBe(1);
+		expect(result.deck.v).toBe(DeckVersion.current().value);
 		expect(result.deck.title).toBe('옛 제목');
 		const written = formatDeck(result.deck);
 		expect(JSON.parse(written)).toEqual({ ...deck(), title: '옛 제목' });
@@ -102,7 +102,7 @@ describe('꼴', () => {
 		expect(rules(read('[1, 2]'))).toEqual([['deck-shape', '']]);
 	});
 
-	it('틀린 칸을 모두 모아 JSON 포인터로 알린다', () => {
+	it('틀린 칸을 객체마다 모아 JSON 포인터로 알린다(모르는 열쇠는 한 객체에서 첫째만)', () => {
 		const result = read({
 			...deck(),
 			title: 3,
@@ -116,6 +116,13 @@ describe('꼴', () => {
 			['deck-shape', '/segments/1/range']
 		]);
 		for (const issue of result.ok ? [] : result.errors) expect(issue.message, issue.path).toMatch(/[가-힣]/);
+		// 한 객체에 모르는 열쇠가 둘이면 첫째만 알린다. 지우고 다시 열면 다음 것이 보인다(스킬 「허브가 읽을 때의 검사」)
+		expect(rules(read(deck({ extraA: 1, extraB: 2 })))).toEqual([['deck-shape', '/extraA']]);
+	});
+
+	it('테마 id 는 세대 빌드가 받는 테마 폴더 이름처럼 변형(--)을 한 번 받는다(R18)', () => {
+		expect(read(deck({ theme: 'brand--dark' }))).toMatchObject({ ok: true, deck: { theme: 'brand--dark' }, warnings: [] });
+		expect(rules(read(deck({ theme: 'brand--dark--night' })))).toEqual([['deck-shape', '/theme']]);
 	});
 
 	it('없는 열쇠는 그 자리를 가리키고, 덱의 id 가 폴더 이름과 다르면 /id 를 가리킨다', () => {
@@ -146,6 +153,17 @@ describe('꼴', () => {
 		// "kind": "wipe" 와 그 열쇠가 모두 그대로 남는다
 		expect(result.deck.segments[1]?.enter).toEqual(wipe);
 		expect(JSON.parse(formatDeck(result.deck)).segments[1].enter).toEqual(wipe);
+	});
+
+	it('알 수 없는 전환 종류의 constructor·prototype·__proto__ 열쇠도 그대로 둔다', () => {
+		const text = '{"kind":"wipe","constructor":1,"prototype":2,"__proto__":{"x":3},"edge":"soft"}';
+		const result = read(`{"v":1,"id":"sample","title":"시험 덱","canvas":{"w":1280,"h":720},"theme":"default","segments":[${JSON.stringify(segment())},${JSON.stringify(segment({ id: 'two' })).replace(/}$/, `,"enter":${text}}`)}]}`);
+		expect(result).toMatchObject({ ok: true, warnings: [] });
+		if (!result.ok) return;
+		const enter = result.deck.segments[1]?.enter;
+		expect(enter === undefined ? [] : Object.keys(enter)).toEqual(['kind', 'constructor', 'prototype', '__proto__', 'edge']);
+		// 쓰는 쪽도 그 열쇠를 차례대로 쓴다(알려진 열쇠 넷이 앞, 나머지는 적힌 차례)
+		expect(formatDeck(result.deck)).toContain('"kind": "wipe",\n        "constructor": 1,\n        "prototype": 2,\n        "__proto__": {\n          "x": 3\n        },\n        "edge": "soft"');
 	});
 
 	it('알려진 전환 종류의 dur·ease·params 꼴은 본다', () => {

@@ -7,7 +7,8 @@ export class InvalidValue {
 
 // 소문자·숫자 덩어리를 하이픈 하나로 잇는다. 폴더 이름이라 경로 조각(.., /)이 들어올 수 없다
 const NAME = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
-// 장면 id 는 변형을 `--` 한 번으로만 붙인다(예: bar-chart--stacked)
+// 장면 id 와 테마 id 는 변형을 `--` 한 번으로만 붙인다(예: bar-chart--stacked, brand--dark).
+// 세대 빌드가 받는 장면·테마 폴더 이름과 같은 꼴이다
 const SCENE_NAME = /^[a-z0-9]+(?:-[a-z0-9]+)*(?:--[a-z0-9]+(?:-[a-z0-9]+)*)?$/;
 
 const named = (raw: unknown, pattern: RegExp): raw is string => typeof raw === 'string' && pattern.test(raw);
@@ -27,13 +28,16 @@ export class DeckId {
 	}
 }
 
-/** 테마 id. themes/<테마 id>/ 폴더 이름이다 */
+/**
+ * 테마 id. themes/<테마 id>/ 폴더 이름이고, 세대 빌드가 받는 테마 폴더 이름과 같은 꼴이다
+ * (소문자·숫자 덩어리를 하이픈으로 잇고, 변형은 `--` 한 번. 예: brand--dark). 덱은 세대에 실린 테마를 모두 가리킬 수 있다.
+ */
 export class ThemeId {
 	declare private readonly nominal: void;
 	private constructor(readonly text: string) {}
 
 	static parse(raw: unknown): ThemeId | InvalidValue {
-		return named(raw, NAME) ? new ThemeId(raw) : new InvalidValue();
+		return named(raw, SCENE_NAME) ? new ThemeId(raw) : new InvalidValue();
 	}
 }
 
