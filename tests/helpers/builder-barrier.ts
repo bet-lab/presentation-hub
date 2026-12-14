@@ -77,11 +77,16 @@ const wrapper = (ctl: string, hook: string): string =>
 		'\t\tawait new Promise((resolve) => setTimeout(resolve, 10));',
 		'\t}',
 		`\tconst child = spawn(process.execPath, ['--import', ${JSON.stringify(hook)}, real], { stdio: ['pipe', 'pipe', 'pipe'] });`,
-		"\tfor (const out of [process.stdout, process.stderr]) out.on('error', () => undefined);",
-		'\tchild.stdout.pipe(process.stdout);',
-		'\tchild.stderr.pipe(process.stderr);',
+		// 받는 쪽이 사라지면(pipe 가 끊기면) 남은 출력은 읽어 버려, 진짜 빌더가 쓰다 막히지 않게 한다
+		'\tfor (const [from, to] of [[child.stdout, process.stdout], [child.stderr, process.stderr]]) {',
+		"\t\tto.on('error', () => { from.unpipe(to); from.resume(); });",
+		'\t\tfrom.pipe(to);',
+		'\t}',
+		"\tchild.on('error', (error) => { process.stderr.write(`${error}\\n`); process.exitCode = 1; });",
+		"\tchild.stdin.on('error', () => undefined);",
 		'\tchild.stdin.end(Buffer.concat(chunks));',
-		"\tchild.on('close', (code) => process.exit(code ?? 1));",
+		// process.exit 는 아직 쓰지 못한 출력을 자를 수 있다. 종료 코드만 정하고 출력이 다 나간 뒤 스스로 끝나게 둔다
+		"\tchild.on('close', (code) => { process.exitCode = code ?? 1; });",
 		'});',
 		''
 	].join('\n');
