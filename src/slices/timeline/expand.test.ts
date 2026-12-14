@@ -1,0 +1,220 @@
+// 펴기와 기준 시각: 구간마다 1 + beats.length 개의 정지 자리, 같은 part 를 이어 붙인 이동 시간의 합.
+import { describe, expect, it } from 'vitest';
+import { expandDeck, type JsonValue, type SceneMetaListJson, type TimelineJson, type TimelineRejectedJson } from './index.ts';
+
+const meta = (id: string, kind: 'continuous' | 'slide', beatDur: number) => ({
+	id,
+	version: 1,
+	name: id,
+	kind,
+	fields: {},
+	anchors: [],
+	beats: null,
+	beatDur,
+	continuable: kind === 'continuous',
+	variantOf: null
+});
+
+const SCENES: SceneMetaListJson = {
+	scenes: [meta('bar-chart', 'slide', 700), meta('quote-card', 'slide', 800), meta('river-map', 'continuous', 900)]
+};
+
+const segment = (id: string, scene: string, over: { [key: string]: JsonValue } = {}) => ({
+	id,
+	scene,
+	sceneVersion: 1,
+	seed: 7,
+	props: {},
+	beats: [],
+	...over
+});
+
+const deck = (...segments: JsonValue[]) => ({
+	v: 1,
+	id: 'sample',
+	title: '덱',
+	canvas: { w: 1280, h: 720 },
+	theme: 'default',
+	segments
+});
+
+const expanded = (value: JsonValue, scenes: SceneMetaListJson = SCENES): TimelineJson => {
+	const result: TimelineJson | TimelineRejectedJson = expandDeck(value, scenes);
+	if ('errors' in result) throw new Error(`펴지 못했다: ${JSON.stringify(result.errors)}`);
+	return result;
+};
+
+// 강을 따라 훑는 장면을 둘로 나누고 그 사이에 낱장 둘을 끼운 덱(설계 2절의 예제 덱과 같은 짜임)
+const NINE = deck(
+	segment('river-a', 'river-map', {
+		range: [0, 0.6],
+		beats: [{ at: 0.2 }, { at: 0.4, dur: 1200, ease: 'ease-in-out' }, { at: 0.6 }],
+		part: 'river'
+	}),
+	segment('quote', 'quote-card', { enter: { kind: 'morph', dur: 800 } }),
+	segment('rain', 'bar-chart', { enter: { kind: 'fade', dur: 400, ease: 'ease' } }),
+	segment('river-b', 'river-map', {
+		range: [0.6, 1],
+		beats: [{ at: 0.8 }, { at: 1, auto: 2000 }],
+		enter: { kind: 'continue' },
+		part: 'river'
+	})
+);
+
+describe('정지 자리', () => {
+	it('예제 덱을 정지 자리 아홉으로 편다', () => {
+		const timeline = expanded(NINE);
+		expect(timeline.stops.map((s) => [s.segment, s.progress])).toEqual([
+			[0, 0],
+			[0, 0.2],
+			[0, 0.4],
+			[0, 0.6],
+			[1, 0],
+			[2, 0],
+			[3, 0.6],
+			[3, 0.8],
+			[3, 1]
+		]);
+		// 구간마다 1 + beats.length
+		expect(timeline.segments.map((_, i) => timeline.stops.filter((s) => s.segment === i).length)).toEqual([4, 1, 1, 3]);
+	});
+
+	it('4와 7은 기준 시각과 진행도가 같다(0-기준 번호 3과 6)', () => {
+		const { stops } = expanded(NINE);
+		expect(stops[3]?.segment).not.toBe(stops[6]?.segment);
+		expect(stops[6]?.at).toBe(stops[3]?.at);
+		expect(stops[6]?.progress).toBe(stops[3]?.progress);
+	});
+
+	it('기준 시각은 같은 part 를 이어 붙인 이동 시간의 합 / 1000 이다', () => {
+		// river-map 의 beatDur 는 900. 0.4 로 가는 멈춤점만 1200 을 적었다. 도착 화면은 시간을 더하지 않는다
+		expect(expanded(NINE).stops.map((s) => s.at)).toEqual([0, 0.9, 2.1, 3, 0, 0, 3, 3.9, 4.8]);
+	});
+
+	it('part 가 없는 구간은 제 구간 안에서만 센다', () => {
+		const timeline = expanded(
+			deck(
+				segment('one', 'river-map', { beats: [{ at: 0.5 }, { at: 1 }] }),
+				segment('two', 'river-map', { beats: [{ at: 0.5 }, { at: 1 }] }),
+				segment('three', 'river-map', { range: [0, 0.5], beats: [{ at: 0.5 }], part: 'river' })
+			)
+		);
+		expect(timeline.stops.map((s) => [s.segment, s.at])).toEqual([
+			[0, 0],
+			[0, 0.9],
+			[0, 1.8],
+			[1, 0],
+			[1, 0.9],
+			[1, 1.8],
+			[2, 0],
+			[2, 0.9]
+		]);
+	});
+
+	it('낱장에서 머문 시간은 뒷부분으로 넘어가지 않는다', () => {
+		const timeline = expanded(
+			deck(
+				segment('first', 'river-map', { range: [0, 0.5], beats: [{ at: 0.5, dur: 1000 }], part: 'river' }),
+				segment('chart', 'bar-chart', { beats: [{ at: 0.5, dur: 5000 }, { at: 1 }] }),
+				segment('second', 'river-map', {
+					range: [0.5, 1],
+					beats: [{ at: 1, dur: 500 }],
+					enter: { kind: 'continue' },
+					part: 'river'
+				})
+			)
+		);
+		expect(timeline.stops.map((s) => [s.segment, s.at])).toEqual([
+			[0, 0],
+			[0, 1],
+			[1, 0],
+			[1, 5],
+			[1, 5.7],
+			[2, 1],
+			[2, 1.5]
+		]);
+	});
+
+	it('구간이 없는 덱은 정지 자리 0개다', () => {
+		expect(expanded(deck())).toEqual({ canvas: { w: 1280, h: 720 }, theme: 'default', segments: [], stops: [] });
+	});
+});
+
+describe('정지 자리의 이동', () => {
+	it('멈춤점의 dur·ease·auto 를 싣고, 없으면 장면의 beatDur·ease-in-out·null 이다', () => {
+		const { stops } = expanded(NINE);
+		expect(stops.slice(1, 4).map((s) => [s.dur, s.ease, s.autoAfter])).toEqual([
+			[900, 'ease-in-out', null],
+			[1200, 'ease-in-out', null],
+			[900, 'ease-in-out', null]
+		]);
+		expect(stops[8]).toEqual({ segment: 3, progress: 1, at: 4.8, dur: 900, ease: 'ease-in-out', autoAfter: 2000 });
+	});
+
+	it('구간의 첫 자리는 그 구간 enter 의 dur·ease 로 들어오고, dur 가 없으면 500 이다', () => {
+		const { stops, segments } = expanded(NINE);
+		expect([0, 4, 5, 6].map((i) => [stops[i]?.dur, stops[i]?.ease, stops[i]?.autoAfter])).toEqual([
+			[500, 'ease-in-out', null],
+			[800, 'ease-in-out', null],
+			[400, 'ease', null],
+			[500, 'ease-in-out', null]
+		]);
+		expect(segments.map((s) => s.enter)).toEqual([
+			{ kind: 'cut', dur: 500, ease: 'ease-in-out', params: null },
+			{ kind: 'morph', dur: 800, ease: 'ease-in-out', params: null },
+			{ kind: 'fade', dur: 400, ease: 'ease', params: null },
+			{ kind: 'continue', dur: 500, ease: 'ease-in-out', params: null }
+		]);
+	});
+});
+
+describe('구간의 계획', () => {
+	it('구간의 id·장면·판·씨앗·props·range 를 그대로 싣고, range 가 없으면 [0, 1] 이다', () => {
+		const props = { title: '하구', tiles: ['a', 'b'] };
+		const timeline = expanded(
+			deck(segment('one', 'river-map', { sceneVersion: 2, seed: 4294967295, props, beats: [{ at: 1 }] }))
+		);
+		expect(timeline.segments).toEqual([
+			{
+				id: 'one',
+				scene: 'river-map',
+				sceneFound: true,
+				sceneVersion: 2,
+				seed: 4294967295,
+				props,
+				range: [0, 1],
+				enter: { kind: 'cut', dur: 500, ease: 'ease-in-out', params: null },
+				continueFrom: null,
+				warnings: []
+			}
+		]);
+	});
+
+	it('캔버스와 테마를 싣는다', () => {
+		const timeline = expanded({ ...deck(), canvas: { w: 1280, h: 800 }, theme: 'night-sky' });
+		expect([timeline.canvas, timeline.theme]).toEqual([{ w: 1280, h: 800 }, 'night-sky']);
+	});
+
+	it('없는 장면의 구간은 sceneFound: false 이고 beatDur 800 으로 편다', () => {
+		const timeline = expanded(deck(segment('lost', 'no-such-scene', { beats: [{ at: 0.5 }, { at: 1 }] })));
+		expect(timeline.segments[0]?.sceneFound).toBe(false);
+		expect(timeline.stops.map((s) => [s.at, s.dur])).toEqual([
+			[0, 500],
+			[0.8, 800],
+			[1.6, 800]
+		]);
+	});
+
+	it('모르는 전환 종류는 거절하지 않고 그 이름과 dur·ease·params 를 싣는다', () => {
+		const timeline = expanded(
+			deck(segment('one', 'quote-card', { enter: { kind: 'wipe', dur: 300, params: { from: 'left' }, angle: 30 } }))
+		);
+		expect(timeline.segments[0]?.enter).toEqual({ kind: 'wipe', dur: 300, ease: 'ease-in-out', params: { from: 'left' } });
+		expect(timeline.stops[0]?.dur).toBe(300);
+	});
+
+	it('모르는 이징 이름은 적힌 그대로 싣는다(곡선은 ease 가 ease-in-out 으로 대신한다)', () => {
+		const timeline = expanded(deck(segment('one', 'quote-card', { beats: [{ at: 1, ease: 'springy' }] })));
+		expect(timeline.stops[1]?.ease).toBe('springy');
+	});
+});
