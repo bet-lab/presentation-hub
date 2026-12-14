@@ -1,0 +1,520 @@
+// 테마 정적 검사(허브 화면 계획 4.2절). CSS 글 → 읽기 → 판정 → JSON 을 함께 본다.
+import { describe, expect, it } from 'vitest';
+import { ThemeName } from './generation.values.ts';
+import { themeProblems } from './theme-check.decide.ts';
+import { themeErrorsJson, type ThemeErrorJson } from './theme-check.wire.ts';
+import { ThemeSheet } from './theme-css.model.ts';
+import { readThemeCss } from './theme-css.server.ts';
+import { PropertyName } from './theme-css.values.ts';
+import { themeFontFiles } from './theme-value.decide.ts';
+
+const ID = 'plain';
+const ROOT = `.ph-theme[data-theme="${ID}"]`;
+// 시험이 지은 짧은 계약 목록
+const CONTRACT = ['--font-sans', '--font-size-base', '--color-text-primary', '--color-slide-bg', '--spacing-4'];
+const CONTRACT_DECLS = `--font-sans: "${ID}__sans", sans-serif;
+	--font-size-base: 20px;
+	--color-text-primary: #111;
+	--color-slide-bg: #fff;
+	--spacing-4: 16px;`;
+const ROOT_TYPE = `font-family: var(--font-sans);
+	font-size: var(--font-size-base);
+	color: var(--color-text-primary);`;
+
+type Parts = { extra?: string; body?: string; rootType?: string; contract?: string };
+
+/** 계약 이름을 모두 정의하고 뿌리에 글꼴·크기·색을 둔 최소 테마. body 는 뿌리 규칙 끝에, extra 는 맨 뒤에 붙는다 */
+const themeCss = ({ extra = '', body = '', rootType = ROOT_TYPE, contract = CONTRACT_DECLS }: Parts = {}): string => `@font-face {
+	font-family: "${ID}__sans";
+	src: url(fonts/sans.woff2) format("woff2");
+}
+@keyframes ${ID}__fade { from { opacity: 0; } to { opacity: 1; } }
+${ROOT} {
+	${contract}
+	${rootType}
+	${body}
+}
+${extra}
+`;
+
+const errors = (css: string, contract: readonly string[] = CONTRACT): ThemeErrorJson[] =>
+	themeErrorsJson(themeProblems(readThemeCss(css), ThemeName.of(ID), contract.map((name) => PropertyName.of(name))));
+const rules = (css: string): string[] => errors(css).map((error) => error.rule);
+
+describe('통과하는 테마', () => {
+	it('최소 테마는 문제가 없다', () => {
+		expect(errors(themeCss())).toEqual([]);
+	});
+
+	it.each([
+		`${ROOT} .caption { color: var(--color-text-primary); }`,
+		`${ROOT} > h1 { font-size: 40px; }`,
+		`${ROOT} .a + .b { margin: 0; }`,
+		`${ROOT} .a ~ .b, ${ROOT} > .c .d { margin: 0; }`,
+		`${ROOT} :is(.a, .b) { color: red; }`,
+		`${ROOT} :where(.a.b, :not(.c)) { color: red; }`,
+		`${ROOT} :not(.x):nth-child(2n+1) { color: red; }`,
+		`${ROOT} :nth-child(-n + 3 of .a) { color: red; }`,
+		`${ROOT} :nth-of-type(2n+1):lang(en):dir(rtl) { color: red; }`,
+		`${ROOT} p::before { content: ":root"; }`,
+		`${ROOT} .a { content: "var(--foreground) url(x.png) inherit"; }`,
+		`${ROOT} .a { color: inherit; }`,
+		`${ROOT} .a { color: red !important; }`,
+		`${ROOT} .a { color: var(--color-text-primary, var(--color-slide-bg)); }`,
+		`${ROOT} .a { color: var(--color-text-primary, inherit); }`,
+		`${ROOT} .a\\3a hover { color: red; }`,
+		`${ROOT} .a { padding: calc(VAR( --spacing-4 ) * 2); }`,
+		`@media (min-width: 100px) { ${ROOT} .a { color: red; } ${ROOT} { --spacing-4: 20px; } }`,
+		`@supports (display: grid) { @MEDIA screen { ${ROOT} > .a { display: grid; } } }`,
+		`.ph-theme[data-theme='plain'] .a {} .ph-theme[data-theme=plain] .b {} [data-theme="plain"].ph-theme .c {}`,
+		`.ph-theme[DATA-THEME="plain"] .a {} .ph\\-theme[data-theme="pl\\61 in"] .b {}`,
+		`/* :root { } .dark */ ${ROOT} /* x */ .a { color: /* var(--foreground) */ red; }`,
+		`${ROOT} .a { font-family: "${ID}__sans", SANS-SERIF; font: italic 700 20px/1.2 var(--font-sans); }`,
+		`${ROOT} .a { font-family: Plain__Sans, system-ui; }`,
+		`${ROOT} .a { animation: ${ID}__fade 1s ease-in-out infinite; animation-name: ${ID}__fade, none; }`,
+		`${ROOT} .a { animation: 300ms cubic-bezier(.2, 0, 0, 1) 2 alternate both ${ID}__fade, steps(4, end) 1s "${ID}__fade"; }`,
+		`@media (prefers-reduced-motion: reduce) { ${ROOT} .a { animation: none; } }`,
+		`@keyframes ${ID}__k { to { color: var(--color-text-primary); } } ${ROOT} .a { animation: 1s ${ID}__k; }`,
+		`@keyframes "${ID}__q" { to { opacity: 1; } } ${ROOT} .a { animation-name: "${ID}__q"; }`,
+		`@font-face { font-family: ${ID}__mono Code; src: url("fonts/mono.woff2") format("woff2"), url(./fonts/mono.woff) format("woff"); }
+		${ROOT} code { font-family: "${ID}__mono code", monospace; }`
+	])('무대 안 규칙: %s', (extra) => {
+		expect(errors(themeCss({ extra }))).toEqual([]);
+	});
+
+	it.each([
+		`.a { color: red; } & > .b { color: blue; } @media (min-width: 1px) { --spacing-4: 24px; }`,
+		`.a { .b { color: red; } &:hover { color: blue; } > .c { color: green; } }`,
+		`:is(.a, .b) { color: red; }`,
+		`@supports (display: grid) { .grid { display: grid; } }`,
+		`--extra-name: 1px;`,
+		`--alias: var(--spacing-4);`
+	])('뿌리 규칙 안(중첩): %s', (body) => {
+		expect(errors(themeCss({ body }))).toEqual([]);
+	});
+
+	it('font 줄임 속성으로 뿌리의 글꼴과 크기를 정해도 된다', () => {
+		expect(errors(themeCss({ rootType: 'font: 20px/1.4 var(--font-sans); color: #000;' }))).toEqual([]);
+	});
+
+	it('뿌리의 같은 속성은 뒤의 선언이 이긴다. !important 는 앞이어도 이긴다', () => {
+		expect(errors(themeCss({ body: 'color: inherit; color: #222;' }))).toEqual([]);
+		expect(errors(themeCss({ body: 'color: #222 !important; color: inherit;' }))).toEqual([]);
+	});
+});
+
+describe('theme-selector', () => {
+	it.each([
+		['조상으로 감쌈', `.dark ${ROOT} .a {}`],
+		['뿌리 없이 시작', `.caption {}`],
+		[':root', `:root {}`],
+		['*', `* {}`],
+		['다른 테마 id', `.ph-theme[data-theme="other"] .a {}`],
+		['테마 id 없는 뿌리', `.ph-theme .a {}`],
+		['클래스 없는 뿌리', `[data-theme="plain"] .a {}`],
+		['뿌리에 덧붙은 클래스', `${ROOT}.x .a {}`],
+		['뿌리에 덧붙은 의사 클래스', `${ROOT}:hover {}`],
+		['뿌리에 덧붙은 의사 요소', `${ROOT}::before {}`],
+		['다른 연산자', `.ph-theme[data-theme^="plain"] .a {}`],
+		['대소문자 표시 i', `.ph-theme[data-theme="plain" i] .a {}`],
+		['감싼 뿌리', `:is(${ROOT}) .a {}`],
+		['일반 형제로 벗어남', `${ROOT} ~ .x {}`],
+		['인접 형제로 벗어남', `${ROOT} + .x {}`],
+		['열 결합자', `${ROOT} || .x {}`],
+		['알지 못하는 결합자', `${ROOT} .a >>> .b {}`],
+		[':is 안의 조상', `${ROOT} :is(.dark .x) {}`],
+		[':where 안의 자식 결합자', `${ROOT} :where(.a > .b) {}`],
+		[':not 안의 결합자', `${ROOT} :not(.a .b) {}`],
+		[':nth-child(of) 안의 결합자', `${ROOT} :nth-child(2 of .a .b) {}`],
+		[':nth-last-child(of) 안의 결합자', `${ROOT} :NTH-LAST-CHILD(odd OF .a ~ .b) {}`],
+		['거듭 싼 결합자', `${ROOT} :is(:not(.a .b)) {}`],
+		['대문자 :IS', `${ROOT} :IS(.dark .x) {}`],
+		['이스케이프한 :is', `${ROOT} :\\69s(.dark .x) {}`],
+		[':has', `${ROOT} :has(.a) {}`],
+		[':host', `${ROOT} :host {}`],
+		[':host-context', `${ROOT} :host-context(.dark) {}`],
+		[':scope', `${ROOT} :scope {}`],
+		[':root 를 안쪽에', `${ROOT} :not(:root) {}`],
+		[':matches', `${ROOT} :matches(.a) {}`],
+		[':-webkit-any', `${ROOT} :-webkit-any(.a) {}`],
+		[':-moz-any', `${ROOT} :-moz-any(.a) {}`],
+		['::slotted', `${ROOT} ::slotted(.a) {}`],
+		['맨 위의 &', `& .a {}`]
+	])('%s', (_name, extra) => {
+		expect(rules(themeCss({ extra }))).toEqual(['theme-selector']);
+	});
+
+	it.each([
+		['중첩의 .dark &', `.dark & { color: red; }`],
+		['중첩의 & + 형제', `& + .x { color: red; }`],
+		['중첩의 + 형제(앞의 & 생략)', `+ .x { color: red; }`],
+		['중첩의 :is(&) 를 조상 뒤에', `.a :is(&) { color: red; }`],
+		['한 겹 더 들어간 조상', `.a { .dark & { color: red; } }`],
+		['결합자가 든 부모를 :not(&) 로 부름', `.a { :not(&) { color: red; } }`]
+	])('%s', (_name, body) => {
+		expect(rules(themeCss({ body }))).toEqual(['theme-selector']);
+	});
+
+	it('쉼표로 묶인 선택자 가운데 어긴 것만 걸린다', () => {
+		const found = errors(themeCss({ extra: `${ROOT} .a, .b, ${ROOT} .c {}` }));
+		expect(found.map((error) => error.rule)).toEqual(['theme-selector']);
+		expect(found[0]?.message).toContain('.b');
+		expect(found[0]?.message).not.toContain('.c');
+	});
+
+	it('@media·@supports 안의 규칙도 같은 규칙을 받는다', () => {
+		expect(rules(themeCss({ extra: `@media (min-width: 1px) { @supports (color: red) { .dark ${ROOT} .a {} } }` }))).toEqual([
+			'theme-selector'
+		]);
+	});
+
+	it('펼친 선택자를 메시지에 적는다', () => {
+		const [error] = errors(themeCss({ body: '.dark & { color: red; }' }));
+		expect(error?.message).toContain(`.dark ${ROOT}`);
+	});
+});
+
+describe('theme-at-rule', () => {
+	it.each([
+		`@import url(x.css);`,
+		`@IMPORT "x.css";`,
+		`@layer base;`,
+		`@layer base { ${ROOT} .a { color: red; } }`,
+		`@property --x { syntax: "*"; inherits: true; }`,
+		`@container (min-width: 1px) { ${ROOT} .a { color: red; } }`,
+		`@scope (.a) { .b { color: red; } }`,
+		`@charset "utf-8";`,
+		`@namespace svg url(http://www.w3.org/2000/svg);`,
+		`@page { margin: 0; }`,
+		`@counter-style x { system: cyclic; }`,
+		`@starting-style { ${ROOT} .a { opacity: 0; } }`,
+		`@-webkit-keyframes ${ID}__x { to { opacity: 1; } }`
+	])('%s', (extra) => {
+		expect(rules(themeCss({ extra }))).toEqual(['theme-at-rule']);
+	});
+
+	it('스타일 규칙 안에 둔 @keyframes·@font-face 도 걸린다', () => {
+		expect(rules(themeCss({ body: `@keyframes ${ID}__y { to { opacity: 1; } }` }))).toEqual(['theme-at-rule']);
+		expect(rules(themeCss({ extra: `${ROOT} .a { @font-face { font-family: ${ID}__z; src: url(z.woff2); } }` }))).toEqual([
+			'theme-at-rule'
+		]);
+	});
+});
+
+describe('theme-var-place', () => {
+	it.each([
+		`${ROOT} .a { --x: 1px; }`,
+		`${ROOT}, ${ROOT} .a { --x: 1px; }`,
+		`@media (min-width: 1px) { ${ROOT} > .a { --x: 1px; } }`,
+		`@keyframes ${ID}__k { to { --spacing-4: 1px; } }`
+	])('%s', (extra) => {
+		expect(rules(themeCss({ extra }))).toEqual(['theme-var-place']);
+	});
+
+	it('중첩으로 무대 안 요소에 선언해도 걸린다', () => {
+		expect(rules(themeCss({ body: '.a { --x: 1px; }' }))).toEqual(['theme-var-place']);
+	});
+
+	it('이스케이프로 적은 사용자 정의 속성도 같다', () => {
+		expect(rules(themeCss({ extra: `${ROOT} .a { -\\-x: 1px; }` }))).toEqual(['theme-var-place']);
+	});
+});
+
+describe('theme-var', () => {
+	it.each([
+		['허브 토큰을 바로 부름', `${ROOT} .a { color: var(--foreground); }`],
+		['대체값이 있어도', `${ROOT} .a { color: var(--foreground, red); }`],
+		['대체값 안에서', `${ROOT} .a { color: var(--color-text-primary, var(--foreground)); }`],
+		['@media 안에서만 선언한 이름', `@media (min-width: 1px) { ${ROOT} { --only-media: 1px; } } ${ROOT} .a { margin: var(--only-media); }`],
+		['@keyframes 안에서', `@keyframes ${ID}__k { to { color: var(--foreground); } }`],
+		['@font-face 안에서', `@font-face { font-family: ${ID}__x; src: url(x.woff2); font-display: var(--foreground); }`],
+		['대문자 VAR 와 빈칸', `${ROOT} .a { color: VAR( --foreground ); }`],
+		['주석이 낀 이름', `${ROOT} .a { color: var(/* x */ --foreground /* y */); }`],
+		['이스케이프한 이름', `${ROOT} .a { color: var(--fore\\67 round); }`],
+		['대소문자가 다른 이름', `${ROOT} .a { color: var(--Color-Text-Primary); }`],
+		['!important', `${ROOT} .a { color: var(--foreground) !important; }`],
+		['inherit() 로 부모의 값을 읽음', `${ROOT} .a { color: inherit(--color-text-primary); }`],
+		['style() 로 사용자 정의 속성을 물음', `${ROOT} .a { color: if(style(--foreground: red): red; else: blue); }`]
+	])('%s', (_name, extra) => {
+		expect(rules(themeCss({ extra }))).toEqual(['theme-var']);
+	});
+
+	it('뿌리에서 허브 토큰을 부르면 걸린다', () => {
+		expect(rules(themeCss({ body: 'background: var(--background);' }))).toEqual(['theme-var']);
+	});
+
+	it('두 속성의 순환은 순환 하나로 걸린다', () => {
+		const found = errors(themeCss({ body: '--a: var(--b); --b: var(--a);' }));
+		expect(found.map((error) => error.rule)).toEqual(['theme-var']);
+		expect(found[0]?.message).toContain('--a');
+		expect(found[0]?.message).toContain('--b');
+	});
+
+	it('제 자신을 부르는 속성은 걸린다', () => {
+		expect(rules(themeCss({ body: '--a: calc(var(--a) + 1px);' }))).toEqual(['theme-var']);
+	});
+
+	it('조건부 선언이 만드는 순환도 걸린다', () => {
+		expect(rules(themeCss({ body: '--a: 1px; --b: var(--a);', extra: `@media print { ${ROOT} { --a: var(--b); } }` }))).toEqual([
+			'theme-var'
+		]);
+	});
+
+	it('한 선언이 같은 이름을 두 번 불러도 한 번만 싣는다', () => {
+		expect(rules(themeCss({ extra: `${ROOT} .a { margin: var(--x) var(--x); }` }))).toEqual(['theme-var']);
+	});
+});
+
+describe('theme-keyword', () => {
+	it.each([
+		'--foreground: inherit;',
+		'--x: INITIAL;',
+		'--x: var(--spacing-4, unset);',
+		'--x: var(--spacing-4, var(--color-slide-bg, revert));',
+		'--x: inherit !important;',
+		'--x: /* c */ revert-layer ;',
+		'--x: \\69nherit;'
+	])('%s', (body) => {
+		expect(rules(themeCss({ body }))).toEqual(['theme-keyword']);
+	});
+
+	it('inherit 별칭을 거친 허브 토큰은 별칭에서 걸린다', () => {
+		expect(rules(themeCss({ body: '--foreground: inherit;', extra: `${ROOT} .a { color: var(--foreground); }` }))).toEqual([
+			'theme-keyword'
+		]);
+	});
+
+	it('값의 일부로 든 낱말과 평범한 속성의 inherit 은 걸리지 않는다', () => {
+		expect(errors(themeCss({ body: '--x: "inherit"; --y: inherit inherit; --z: initial-letter;' }))).toEqual([]);
+	});
+});
+
+describe('theme-scene-var', () => {
+	it('뿌리에서 --scene-* 를 선언하면 걸린다', () => {
+		expect(rules(themeCss({ body: '--scene-gap: 4px;' }))).toEqual(['theme-scene-var']);
+	});
+
+	it('이스케이프한 이름도 같다', () => {
+		expect(rules(themeCss({ body: '--\\73 cene-gap: 4px;' }))).toEqual(['theme-scene-var']);
+	});
+});
+
+describe('theme-resource-name', () => {
+	it.each([
+		`@font-face { font-family: sans; src: url(a.woff2); }`,
+		`@font-face { font-family: "Sans"; src: url(a.woff2); }`,
+		`@font-face { font-family: "other__sans"; src: url(a.woff2); }`,
+		`@font-face { font-family: ${ID}-sans; src: url(a.woff2); }`,
+		`@font-face { src: url(a.woff2); }`,
+		`@keyframes fade { to { opacity: 1; } }`,
+		`@keyframes "fade" { to { opacity: 1; } }`,
+		`@keyframes other__fade { to { opacity: 1; } }`,
+		`@keyframes ${ID}-fade { to { opacity: 1; } }`
+	])('%s', (extra) => {
+		expect(rules(themeCss({ extra }))).toEqual(['theme-resource-name']);
+	});
+});
+
+describe('theme-font-family', () => {
+	it.each([
+		['바로 적은 남의 가족', `${ROOT} .a { font-family: Pretendard, sans-serif; }`],
+		['따옴표 가족', `${ROOT} .a { font-family: "Pretendard Variable"; }`],
+		['따옴표 친 일반 이름은 가족 이름이다', `${ROOT} .a { font-family: "serif"; }`],
+		['대문자 속성 이름', `${ROOT} .a { FONT-FAMILY: Pretendard; }`],
+		['이스케이프한 속성 이름', `${ROOT} .a { f\\ont-family: Pretendard; }`],
+		['font 줄임 속성 안', `${ROOT} .a { font: 700 20px/1.2 Pretendard, sans-serif; }`],
+		['시스템 글꼴 키워드', `${ROOT} .a { font: caption; }`],
+		['조건부 선언의 후보 하나만 어김', `@media (min-width: 1px) { ${ROOT} { --font-sans: Pretendard; } }`]
+	])('%s', (_name, extra) => {
+		expect(rules(themeCss({ extra }))).toEqual(['theme-font-family']);
+	});
+
+	it('var() 를 한 번·두 번 거친 남의 가족', () => {
+		expect(rules(themeCss({ body: '--font-x: Pretendard;', extra: `${ROOT} .a { font-family: var(--font-x); }` }))).toEqual([
+			'theme-font-family'
+		]);
+		expect(
+			rules(themeCss({ body: '--font-x: var(--font-y); --font-y: Pretendard;', extra: `${ROOT} .a { font: 20px var(--font-x); }` }))
+		).toEqual(['theme-font-family']);
+	});
+
+	it('선언하지 않은 이름의 대체값도 후보로 푼다', () => {
+		expect(rules(themeCss({ extra: `${ROOT} .a { font-family: var(--nope, Pretendard); }` }))).toEqual([
+			'theme-var',
+			'theme-font-family'
+		]);
+	});
+});
+
+describe('theme-animation-name', () => {
+	it.each([
+		['바로 적은 남의 이름', `${ROOT} .a { animation-name: spin; }`],
+		['줄임 속성에서 이징·시간과 섞임', `${ROOT} .a { animation: 1s ease-in-out 2 alternate both spin; }`],
+		['목록 가운데 하나', `${ROOT} .a { animation: ${ID}__fade 1s, spin 2s; }`],
+		['-webkit- 붙은 줄임 속성', `${ROOT} .a { -webkit-animation: spin 1s; }`],
+		['키프레임 이름은 대소문자를 가린다', `${ROOT} .a { animation-name: PLAIN__fade; }`]
+	])('%s', (_name, extra) => {
+		expect(rules(themeCss({ extra }))).toEqual(['theme-animation-name']);
+	});
+
+	it('var() 를 거친 이름', () => {
+		expect(rules(themeCss({ body: '--anim: spin;', extra: `${ROOT} .a { animation: var(--anim) 1s; }` }))).toEqual([
+			'theme-animation-name'
+		]);
+	});
+});
+
+describe('theme-root-type', () => {
+	it.each([
+		['font-family 없음', 'font-size: 20px; color: #000;'],
+		['font-size 없음', 'font-family: var(--font-sans); color: #000;'],
+		['color 없음', 'font-family: var(--font-sans); font-size: 20px;'],
+		['inherit', 'font-family: var(--font-sans); font-size: 20px; color: inherit;'],
+		['currentColor 는 물려받은 색이다', 'font-family: var(--font-sans); font-size: 20px; color: currentColor;'],
+		['뒤의 inherit 이 이긴다', 'font-family: var(--font-sans); font-size: 20px; color: #000; color: UNSET;'],
+		['font 줄임 속성의 inherit', 'font: inherit; color: #000;'],
+		['대문자 !IMPORTANT 도 이긴다', 'font-family: var(--font-sans); font-size: 20px; color: inherit !IMPORTANT; color: #000;']
+	])('%s', (_name, rootType) => {
+		// font: inherit 처럼 한 선언이 두 속성을 물려받게 해도 한 번만 싣는다
+		expect(rules(themeCss({ rootType }))).toEqual(['theme-root-type']);
+	});
+
+	it('@media 안에만 둔 것은 없는 것이다', () => {
+		expect(
+			rules(themeCss({ rootType: 'font-family: var(--font-sans); font-size: 20px;', extra: `@media (min-width: 1px) { ${ROOT} { color: #000; } }` }))
+		).toEqual(['theme-root-type']);
+	});
+
+	it('조건부로 전역 키워드를 두어도 걸린다', () => {
+		expect(rules(themeCss({ extra: `@media print { ${ROOT} { color: inherit; } }` }))).toEqual(['theme-root-type']);
+	});
+
+	it('빠진 속성마다 하나씩 싣는다', () => {
+		expect(rules(themeCss({ rootType: '' }))).toEqual(['theme-root-type', 'theme-root-type', 'theme-root-type']);
+	});
+});
+
+describe('theme-contract', () => {
+	it('하나 빠지면 그 이름을 적는다', () => {
+		const found = errors(themeCss({ contract: CONTRACT_DECLS.replace('--spacing-4: 16px;', '') }));
+		expect(found.map((error) => error.rule)).toEqual(['theme-contract']);
+		expect(found[0]?.message).toContain('--spacing-4');
+	});
+
+	it('여럿 빠지면 모두 적는다', () => {
+		const found = errors(themeCss({ contract: '--font-sans: serif; --font-size-base: 20px; --color-text-primary: #000;' }));
+		expect(found.map((error) => error.rule)).toEqual(['theme-contract']);
+		expect(found[0]?.message).toContain('--color-slide-bg');
+		expect(found[0]?.message).toContain('--spacing-4');
+	});
+
+	it('@media 안에만 선언한 이름은 빠진 것이다', () => {
+		const found = errors(
+			themeCss({ contract: CONTRACT_DECLS.replace('--spacing-4: 16px;', ''), extra: `@media (min-width: 1px) { ${ROOT} { --spacing-4: 1px; } }` })
+		);
+		expect(found.map((error) => error.rule)).toEqual(['theme-contract']);
+	});
+
+	it('많이 빠지면 앞의 몇 개와 개수를 적는다', () => {
+		const many = Array.from({ length: 15 }, (_, i) => `--missing-${String(i + 1).padStart(2, '0')}`);
+		const found = errors(themeCss(), [...CONTRACT, ...many]);
+		expect(found.map((error) => error.rule)).toEqual(['theme-contract']);
+		expect(found[0]?.message).toContain('--missing-01');
+		expect(found[0]?.message).not.toContain('--missing-15');
+		expect(found[0]?.message).toContain('15');
+	});
+});
+
+describe('theme-url', () => {
+	it.each([
+		['배경 그림의 url()', `${ROOT} .a { background: url(bg.png); }`],
+		['대문자 URL()', `${ROOT} .a { background: URL( "bg.png" ); }`],
+		['이스케이프한 url', `${ROOT} .a { background: u\\rl(bg.png); }`],
+		['image-set 의 문자열', `${ROOT} .a { background: image-set("bg.png" 1x); }`],
+		['원격 글꼴', `@font-face { font-family: ${ID}__x; src: url(https://example.test/x.woff2); }`],
+		['// 로 시작', `@font-face { font-family: ${ID}__x; src: url(//example.test/x.woff2); }`],
+		['/ 로 시작', `@font-face { font-family: ${ID}__x; src: url(/x.woff2); }`],
+		['.. 로 나감', `@font-face { font-family: ${ID}__x; src: url(../shared/x.woff2); }`],
+		['인코딩한 ..', `@font-face { font-family: ${ID}__x; src: url(fonts/%2E%2e/x.woff2); }`],
+		['역슬래시 ..', `@font-face { font-family: ${ID}__x; src: url("fonts\\\\..\\\\..\\\\x.woff2"); }`],
+		['data:', `@font-face { font-family: ${ID}__x; src: url(data:font/woff2;base64,AAAA); }`],
+		['빈 값', `@font-face { font-family: ${ID}__x; src: url(); }`],
+		['local()', `@font-face { font-family: ${ID}__x; src: local("Arial"); }`]
+	])('%s', (_name, extra) => {
+		expect(rules(themeCss({ extra }))).toEqual(['theme-url']);
+	});
+
+	it('뿌리의 사용자 정의 속성에 둔 url() 도 걸린다', () => {
+		expect(rules(themeCss({ body: '--bg: url(bg.png);' }))).toEqual(['theme-url']);
+	});
+});
+
+describe('theme-syntax', () => {
+	it('CSS 로 읽지 못하면 그것 하나만 싣고 줄 번호를 적는다', () => {
+		const found = errors(`${ROOT} {\n\tcolor: red;\n.a {`);
+		expect(found.map((error) => error.rule)).toEqual(['theme-syntax']);
+		expect(found[0]?.message).toContain('3번째 줄');
+	});
+
+	it('읽지 못한 선택자와 규칙 밖의 선언도 걸린다', () => {
+		expect(rules(themeCss({ extra: `${ROOT} .a: { color: red; }` }))).toEqual(['theme-syntax']);
+		expect(rules(themeCss({ extra: 'color: red;' }))).toEqual(['theme-syntax']);
+	});
+});
+
+describe('여러 규칙을 어긴 테마', () => {
+	it('문제를 모두 싣는다', () => {
+		const found = new Set(
+			rules(themeCss({ extra: `@import "x.css";\n.dark ${ROOT} .a { color: var(--foreground); --scene-x: 1px; background: url(a.png); }` }))
+		);
+		expect(found).toEqual(
+			new Set(['theme-at-rule', 'theme-selector', 'theme-var', 'theme-var-place', 'theme-scene-var', 'theme-url'])
+		);
+	});
+});
+
+describe('계획의 시험용 테마 열하나가 뜻하는 꼴', () => {
+	it.each([
+		['escape-ancestor', { extra: `.dark ${ROOT} .caption { color: red; }` }, 'theme-selector'],
+		['escape-sibling', { extra: `${ROOT} ~ .caption { color: red; }` }, 'theme-selector'],
+		['escape-is', { extra: `${ROOT} :is(.dark .caption) { color: red; }` }, 'theme-selector'],
+		['escape-has', { extra: `${ROOT} :has(.caption) { color: red; }` }, 'theme-selector'],
+		['hub-token', { extra: `${ROOT} .caption { color: var(--foreground); }` }, 'theme-var'],
+		['inherit-alias', { body: '--foreground: inherit;', extra: `${ROOT} .caption { color: var(--foreground); }` }, 'theme-keyword'],
+		['cycle', { body: '--a: var(--b); --b: var(--a);' }, 'theme-var'],
+		['at-import', { extra: '@import url("other.css");' }, 'theme-at-rule'],
+		['scene-var', { body: '--scene-accent: red;' }, 'theme-scene-var'],
+		['font-alias', { body: '--font-hub: Pretendard Variable;', extra: `${ROOT} .caption { font-family: var(--font-hub); }` }, 'theme-font-family'],
+		['keyframes-alias', { body: '--anim-hub: spin;', extra: `${ROOT} .caption { animation: var(--anim-hub) 1s linear infinite; }` }, 'theme-animation-name']
+	] satisfies [string, Parts, string][])('%s', (_name, parts, rule) => {
+		expect(rules(themeCss(parts))).toEqual([rule]);
+	});
+});
+
+describe('JSON 으로 바꾸기', () => {
+	it('rule, theme, 줄 번호와 걸린 글이 든 message', () => {
+		const css = `${ROOT} {\n\tcolor: red;\n}\n.dark ${ROOT} .a {\n\tcolor: var(--foreground);\n}`;
+		const found = errors(css, []);
+		const selector = found.find((error) => error.rule === 'theme-selector');
+		expect(selector?.theme).toBe(ID);
+		expect(selector?.message).toContain('4번째 줄');
+		expect(selector?.message).toContain(`.dark ${ROOT} .a`);
+		const variable = found.find((error) => error.rule === 'theme-var');
+		expect(variable?.message).toContain('5번째 줄');
+		expect(variable?.message).toContain('--foreground');
+	});
+});
+
+describe('글꼴 파일 목록', () => {
+	it('@font-face 의 src 가 가리키는 상대 경로를 겹치지 않게 모은다', () => {
+		const read = readThemeCss(
+			themeCss({
+				extra: `@font-face { font-family: ${ID}__b; src: url("fonts/b.woff2") format("woff2"), url(fonts/b.woff); }
+				@font-face { font-family: ${ID}__c; src: url(fonts/sans.woff2), url(https://example.test/c.woff2); }`
+			})
+		);
+		expect(read).toBeInstanceOf(ThemeSheet);
+		const files = read instanceof ThemeSheet ? themeFontFiles(read).map((file) => file.path) : [];
+		expect(files).toEqual(['fonts/sans.woff2', 'fonts/b.woff2', 'fonts/b.woff']);
+	});
+});
