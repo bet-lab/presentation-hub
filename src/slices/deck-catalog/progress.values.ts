@@ -58,13 +58,13 @@ export class ProgressRange {
 	}
 }
 
-/** 시간(ms). 0 이상의 유한수 */
+/** 시간(ms). 0 이상 Number.MAX_SAFE_INTEGER 이하다. 상한이 있어 이동 시간을 더한 기준 시각이 무한대가 되지 않는다 */
 export class Millis {
 	declare private readonly nominal: void;
 	private constructor(readonly value: number) {}
 
 	static parse(raw: unknown): Millis | InvalidValue {
-		return finite(raw) && raw >= 0 ? new Millis(raw) : new InvalidValue();
+		return finite(raw) && raw >= 0 && raw <= Number.MAX_SAFE_INTEGER ? new Millis(raw) : new InvalidValue();
 	}
 }
 

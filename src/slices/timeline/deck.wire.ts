@@ -33,6 +33,7 @@ import {
 	ThemeId,
 	TransitionName,
 	TransitionParams,
+	nonFiniteSteps,
 	type JsonObject,
 	type JsonValue
 } from './segment.values.ts';
@@ -63,9 +64,32 @@ const Named = (parse: (raw: unknown) => unknown, message: string) =>
 const Num = (parse: (raw: unknown) => unknown, message: string) =>
 	v.pipe(v.number(message), v.check<number, string>(accepts(parse), message));
 
+// 덱 값(props, params, 모르는 전환의 열쇠) 안의 수는 유한해야 한다. 꼴이 정해진 칸의 수는 그 칸의 값 클래스가 본다
+const NOT_FINITE = '유한하지 않은 수다. 덱의 수는 배정밀도의 범위(약 ±1.8e308) 안에 적는다. 그보다 큰 수는 무한대로 읽힌다';
+const stepItem = (key: string | number): v.UnknownPathItem => ({ type: 'unknown', origin: 'value', input: undefined, key, value: undefined });
+
+/** 객체의 열쇠(skip 은 빼고) 아래 유한하지 않은 수마다 그 자리를 가리키는 꼴 오류. 자리는 이 객체에서 센다 */
+const nonFiniteIssues = (
+	value: JsonObject,
+	skip: readonly string[] = []
+): { message: string; input: unknown; path: [v.UnknownPathItem, ...v.UnknownPathItem[]] }[] =>
+	Object.entries(value)
+		.filter(([key]) => !skip.includes(key))
+		.flatMap(([key, item]) => nonFiniteSteps(item).map((steps) => ({ message: NOT_FINITE, input: item, path: [stepItem(key), ...steps.map(stepItem)] })));
+
+/** JSON 객체이고 그 안의 수가 모두 유한하다 */
+const FiniteObject = (message: string) =>
+	v.pipe(
+		v.custom<JsonObject>(isObject, message),
+		v.rawCheck<JsonObject>(({ dataset, addIssue }) => {
+			if (!isObject(dataset.value)) return;
+			for (const found of nonFiniteIssues(dataset.value)) addIssue(found);
+		})
+	);
+
 const EaseShape = Named(EaseName.parse, '이징 이름(ease)은 비지 않은 글이다');
-const DurShape = Num(Millis.parse, '길이(ms)는 0 이상의 수다');
-const ParamsShape = v.custom<JsonObject>(isObject, '전환의 params 는 JSON 객체다');
+const DurShape = Num(Millis.parse, '길이(ms)는 0 이상 9007199254740991(Number.MAX_SAFE_INTEGER) 이하의 수다');
+const ParamsShape = FiniteObject('전환의 params 는 JSON 객체다');
 
 const TRANSITION_OBJECT = '전환(enter)은 kind 를 가진 객체다. 그 밖의 열쇠는 dur·ease·params 뿐이다';
 const KNOWN_MOVING = ['fade', 'crossfade', 'push', 'zoom', 'morph', 'continue'] as const;
@@ -90,17 +114,20 @@ const UnknownCommon = v.looseObject(
 	},
 	TRANSITION_OBJECT
 );
+const COMMON_KEYS = ['kind', 'dur', 'ease', 'params'];
 // valibot 의 객체 꼴은 __proto__·constructor·prototype 열쇠를 버린다. deck-catalog 와 같게 객체인지만 보고 함께 쓰는 넷은
-// 따로 본 뒤 받은 객체를 그대로 넘긴다
+// 따로 본 뒤 받은 객체를 그대로 넘긴다. 그 밖의 열쇠는 안의 수가 유한한지만 본다
 const UnknownShape = v.pipe(
 	v.custom<UnknownTransitionJson>(isObject, TRANSITION_OBJECT),
 	v.rawCheck(({ dataset, addIssue }) => {
+		// 객체가 아니면 앞의 꼴 검사가 그 자리를 이미 적었다
+		if (!isObject(dataset.value)) return;
 		const common = v.safeParse(UnknownCommon, dataset.value);
-		if (common.success) return;
-		for (const found of common.issues) {
+		for (const found of common.success ? [] : common.issues) {
 			// input 이 없으면 shapeIssue 가 "꼭 적는 열쇠가 없다"로 적는다
 			addIssue({ message: found.message, input: found.input, path: found.path });
 		}
+		for (const found of nonFiniteIssues(dataset.value, COMMON_KEYS)) addIssue(found);
 	})
 );
 
@@ -118,7 +145,7 @@ const BeatShape = v.strictObject(
 		at: ProgressShape,
 		dur: v.optional(DurShape),
 		ease: v.optional(EaseShape),
-		auto: v.optional(Num(Millis.parse, '자동 넘김(auto)은 0 이상의 ms 다')),
+		auto: v.optional(Num(Millis.parse, '자동 넘김(auto)은 0 이상 9007199254740991(Number.MAX_SAFE_INTEGER) 이하의 ms 다')),
 		notes: v.optional(Text('멈춤점 노트(notes)는 글이다'))
 	},
 	'멈춤점은 at 을 가진 객체다. 그 밖의 열쇠는 dur·ease·auto·notes 뿐이다'
@@ -136,7 +163,7 @@ const SegmentShape = v.strictObject(
 		scene: Named(SceneId.parse, '장면 id 는 소문자·숫자 덩어리를 하이픈으로 잇는다(변형은 <원본>--<변형>)'),
 		sceneVersion: Num(SceneVersion.parse, 'sceneVersion 은 1 이상의 정수다'),
 		seed: Num(Seed.parse, 'seed 는 0 이상 4294967295(2³²−1) 이하의 정수다'),
-		props: v.custom<JsonObject>(isObject, 'props 는 칸 이름을 열쇠로 둔 JSON 객체다'),
+		props: FiniteObject('props 는 칸 이름을 열쇠로 둔 JSON 객체다'),
 		range: v.optional(RangeShape),
 		beats: v.array(BeatShape, 'beats 는 멈춤점의 배열이다. 멈춤점이 없으면 [] 로 둔다'),
 		enter: v.optional(TransitionShape),

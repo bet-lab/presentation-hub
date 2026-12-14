@@ -1,7 +1,7 @@
 // 덱을 안정된 꼴로 쓰기와 한 구간의 props 바꾸기. accept/ 파일을 바이트까지 다시 쓰는 시험은
 // tests/integration/deck-catalog.test.ts 에 있다.
 import { describe, expect, it } from 'vitest';
-import { formatDeck, replaceSegmentProps, type DeckJson } from './format.wire.ts';
+import { formatDeck, replaceSegmentProps, type DeckJson, type JsonObject } from './format.wire.ts';
 
 const DECK: DeckJson = {
 	v: 1,
@@ -142,5 +142,13 @@ describe('replaceSegmentProps', () => {
 		expect(() => replaceSegmentProps(DECK, -1, { props: {}, sceneVersion: 1 })).toThrow(RangeError);
 		expect(() => replaceSegmentProps(DECK, 0, { props: [1], sceneVersion: 1 })).toThrow(TypeError);
 		expect(() => replaceSegmentProps(DECK, 0, { props: {}, sceneVersion: 0 })).toThrow(RangeError);
+	});
+
+	it('props 안에 유한하지 않은 수가 있으면 null 로 쓰지 않고 결함으로 던진다', () => {
+		const cases: JsonObject[] = [{ n: Infinity }, { list: [1, Number.NaN] }, { deep: { x: -Infinity } }];
+		for (const props of cases) {
+			expect(() => replaceSegmentProps(DECK, 0, { props, sceneVersion: 1 }), JSON.stringify(Object.keys(props))).toThrow(RangeError);
+		}
+		expect(() => replaceSegmentProps(DECK, 0, { props: { deep: { x: Infinity } }, sceneVersion: 1 })).toThrow('/deep/x');
 	});
 });

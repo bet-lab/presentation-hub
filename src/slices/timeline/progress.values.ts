@@ -54,19 +54,22 @@ export class ProgressRange {
 	}
 }
 
-/** 시간(ms). 0 이상의 유한수 */
+/**
+ * 시간(ms). 덱과 장면 메타에 적는 길이는 0 이상 Number.MAX_SAFE_INTEGER 이하다. 상한이 있어 이동 시간을 더한
+ * 기준 시각이 무한대가 되지 않는다(합은 상한을 넘을 수 있지만 유한하다)
+ */
 export class Millis {
 	declare private readonly nominal: void;
 	private constructor(readonly value: number) {}
 
 	static parse(raw: unknown): Millis | InvalidValue {
-		return finite(raw) && raw >= 0 ? new Millis(raw) : new InvalidValue();
+		return finite(raw) && raw >= 0 && raw <= Number.MAX_SAFE_INTEGER ? new Millis(raw) : new InvalidValue();
 	}
 
-	/** 코드에 적은 기본값. 0 이상의 유한수가 아니면 그 코드의 결함이다 */
+	/** 코드에 적은 기본값. 0 이상 Number.MAX_SAFE_INTEGER 이하가 아니면 그 코드의 결함이다 */
 	static of(raw: number): Millis {
 		const ms = Millis.parse(raw);
-		if (ms instanceof InvalidValue) throw new RangeError(`시간(ms)은 0 이상의 유한수다: ${raw}`);
+		if (ms instanceof InvalidValue) throw new RangeError(`시간(ms)은 0 이상 Number.MAX_SAFE_INTEGER 이하다: ${raw}`);
 		return ms;
 	}
 

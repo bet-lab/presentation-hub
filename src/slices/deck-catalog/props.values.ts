@@ -10,6 +10,20 @@ export type JsonObject = { [key: string]: JsonValue };
 /** 배열이 아닌 JSON 객체인지. 이 슬라이스의 값 클래스와 경계가 함께 쓴다 */
 export const isJsonObject = (raw: unknown): raw is JsonObject => typeof raw === 'object' && raw !== null && !Array.isArray(raw);
 
+/**
+ * 값 안에서 유한하지 않은 수(Infinity, -Infinity, NaN)의 자리. 자리마다 그 값에서 센 열쇠와 번호를 차례로 적는다(값 자체면 []).
+ * JSON 글의 1e400 같은 수는 Infinity 로 읽히고, 다시 쓰면 null 이 된다. 덱을 읽는 경계와 덱을 쓰는 함수가 함께 쓴다
+ */
+export const nonFiniteSteps = (raw: unknown): (string | number)[][] => {
+	if (typeof raw === 'number') return Number.isFinite(raw) ? [] : [[]];
+	if (Array.isArray(raw)) {
+		const items: unknown[] = raw;
+		return items.flatMap((item, index) => nonFiniteSteps(item).map((steps) => [index, ...steps]));
+	}
+	if (isJsonObject(raw)) return Object.entries(raw).flatMap(([key, item]) => nonFiniteSteps(item).map((steps) => [key, ...steps]));
+	return [];
+};
+
 // scene-kit 의 매체 참조 꼴(media.ts 의 MEDIA_REF)과 같다
 const MEDIA_REF = /^media:[0-9a-f]{64}$/;
 

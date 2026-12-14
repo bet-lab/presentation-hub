@@ -80,8 +80,38 @@ describe('덱의 꼴', () => {
 		expect(enter({ kind: 'wipe', angle: 30, constructor: 1 })).toEqual([]);
 		expect(enter({ kind: 'wipe', dur: -5 })).toEqual([['deck-shape', '/segments/0/enter/dur']]);
 		expect(enter({ kind: '' })).toEqual([['deck-shape', '/segments/0/enter/kind']]);
-		// 객체가 아니면 꼴 검사와 함께 쓰는 넷의 검사가 같은 자리를 한 번씩 적는다(deck-catalog 와 같다)
-		expect(new Set(enter('fade').map(([rule, path]) => `${rule} ${path}`))).toEqual(new Set(['deck-shape /segments/0/enter']));
+		// 객체가 아니면 그 자리 하나만 적는다(함께 쓰는 넷의 검사는 돌지 않는다)
+		expect(enter('fade')).toEqual([['deck-shape', '/segments/0/enter']]);
+	});
+
+	it('덱 값 어디에 있든 유한하지 않은 수는 그 자리의 deck-shape 다', () => {
+		const props = { n: Infinity, list: [1, -Infinity], deep: { x: Number.NaN, ok: 2 } };
+		expect(issues(deck({ segments: [segment({ props })] }))).toEqual([
+			['deck-shape', '/segments/0/props/n'],
+			['deck-shape', '/segments/0/props/list/1'],
+			['deck-shape', '/segments/0/props/deep/x']
+		]);
+		const enter = (value: JsonValue) => issues(deck({ segments: [segment({ enter: value })] }));
+		expect(enter({ kind: 'fade', params: { from: [Infinity] } })).toEqual([['deck-shape', '/segments/0/enter/params/from/0']]);
+		expect(enter({ kind: 'wipe', angle: Infinity, params: { x: -Infinity }, edge: { soft: [0, Number.NaN] } })).toEqual([
+			['deck-shape', '/segments/0/enter/params/x'],
+			['deck-shape', '/segments/0/enter/angle'],
+			['deck-shape', '/segments/0/enter/edge/soft/1']
+		]);
+		// 유한한 큰 수는 받는다
+		expect(issues(deck({ segments: [segment({ props: { n: Number.MAX_VALUE } })] }))).toEqual([]);
+	});
+
+	it('길이(ms)는 0 이상 Number.MAX_SAFE_INTEGER 이하다', () => {
+		const max = Number.MAX_SAFE_INTEGER;
+		const at = (beat: { [key: string]: JsonValue }, enter: JsonValue = { kind: 'fade' }) =>
+			issues(deck({ segments: [segment({ beats: [{ at: 1, ...beat }], enter })] }));
+		expect(at({ dur: max, auto: max }, { kind: 'fade', dur: max })).toEqual([]);
+		expect(at({ dur: 1e308, auto: max + 2 }, { kind: 'wipe', dur: max + 2 })).toEqual([
+			['deck-shape', '/segments/0/beats/0/dur'],
+			['deck-shape', '/segments/0/beats/0/auto'],
+			['deck-shape', '/segments/0/enter/dur']
+		]);
 	});
 
 	it('멈춤점의 차례와 range 는 덱을 여는 쪽과 같은 규칙 이름으로 거절한다', () => {

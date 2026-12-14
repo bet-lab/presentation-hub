@@ -166,6 +166,42 @@ describe('꼴', () => {
 		expect(formatDeck(result.deck)).toContain('"kind": "wipe",\n        "constructor": 1,\n        "prototype": 2,\n        "__proto__": {\n          "x": 3\n        },\n        "edge": "soft"');
 	});
 
+	it('덱 값 어디에 있든 유한하지 않은 수(JSON 글의 1e400)는 그 자리의 deck-shape 다', () => {
+		// JSON.stringify 는 Infinity 를 null 로 쓰므로 글을 바꿔 넣는다
+		const withNumbers = (over: Record<string, unknown>): string =>
+			JSON.stringify(deck({ segments: [segment(over)] })).replaceAll('"__big__"', '1e400').replaceAll('"__small__"', '-1e400');
+		const props = { quote: '물', n: '__big__', list: [1, '__small__'], deep: { x: '__big__' } };
+		expect(rules(read(withNumbers({ props })))).toEqual([
+			['deck-shape', '/segments/0/props/n'],
+			['deck-shape', '/segments/0/props/list/1'],
+			['deck-shape', '/segments/0/props/deep/x']
+		]);
+		expect(rules(read(withNumbers({ enter: { kind: 'fade', params: { from: ['__big__'] } } })))).toEqual([
+			['deck-shape', '/segments/0/enter/params/from/0']
+		]);
+		expect(rules(read(withNumbers({ enter: { kind: 'wipe', angle: '__big__', params: { x: '__small__' }, edge: { soft: [0, '__big__'] } } })))).toEqual([
+			['deck-shape', '/segments/0/enter/params/x'],
+			['deck-shape', '/segments/0/enter/angle'],
+			['deck-shape', '/segments/0/enter/edge/soft/1']
+		]);
+	});
+
+	it('길이(ms)는 0 이상 Number.MAX_SAFE_INTEGER 이하다', () => {
+		const max = Number.MAX_SAFE_INTEGER;
+		const at = (beat: Record<string, unknown>, enter: Record<string, unknown> = { kind: 'fade' }) =>
+			rules(read(deck({ segments: [segment({ beats: [{ at: 1, ...beat }], enter })] })));
+		expect(at({ dur: max, auto: max }, { kind: 'fade', dur: max })).toEqual([]);
+		expect(at({ dur: 1e308, auto: max + 2 }, { kind: 'wipe', dur: max + 2 })).toEqual([
+			['deck-shape', '/segments/0/beats/0/dur'],
+			['deck-shape', '/segments/0/beats/0/auto'],
+			['deck-shape', '/segments/0/enter/dur']
+		]);
+	});
+
+	it('객체가 아닌 enter 는 그 자리 하나만 적는다', () => {
+		expect(rules(read(deck({ segments: [segment({ enter: 'fade' })] })))).toEqual([['deck-shape', '/segments/0/enter']]);
+	});
+
 	it('알려진 전환 종류의 dur·ease·params 꼴은 본다', () => {
 		expect(rules(read(deck({ segments: [segment({ enter: { kind: 'fade', dur: -1, ease: '' } })] })))).toEqual([
 			['deck-shape', '/segments/0/enter/dur'],

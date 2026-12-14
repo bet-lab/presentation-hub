@@ -2,12 +2,12 @@
 import { describe, expect, it } from 'vitest';
 import { DeckId, InvalidValue, SceneId, ThemeId } from './deck-id.values.ts';
 import { Canvas, Millis, Progress, ProgressRange, Seed } from './progress.values.ts';
-import { PropValue } from './props.values.ts';
+import { nonFiniteSteps, PropValue } from './props.values.ts';
 
 const ok = (value: unknown): boolean => !(value instanceof InvalidValue);
 
 describe('id', () => {
-	it('덱·테마 id 는 소문자·숫자 덩어리를 하이픈 하나로 잇는다', () => {
+	it('덱 id 는 소문자·숫자 덩어리를 하이픈 하나로 잇고 변형(--)을 받지 않는다. 테마 id 도 그 꼴을 받는다', () => {
 		for (const raw of ['demo', 'talk-2026', 'a1-b2']) expect([ok(DeckId.parse(raw)), ok(ThemeId.parse(raw))], raw).toEqual([true, true]);
 		for (const raw of ['', 'Demo', 'a--b', '-a', 'a-', '../x', 'a b', 'a/b', 3]) expect(ok(DeckId.parse(raw)), String(raw)).toBe(false);
 	});
@@ -31,11 +31,22 @@ describe('수', () => {
 		for (const raw of [-1, 4294967296, 1.5, Number.NaN, '1']) expect(ok(Seed.parse(raw)), String(raw)).toBe(false);
 	});
 
-	it('Progress 는 0 이상 1 이하, Millis 는 0 이상의 유한수다', () => {
+	it('Progress 는 0 이상 1 이하, Millis 는 0 이상 Number.MAX_SAFE_INTEGER 이하다', () => {
 		expect([0, 0.5, 1].map((n) => ok(Progress.parse(n)))).toEqual([true, true, true]);
 		expect([-0.1, 1.1, Number.POSITIVE_INFINITY].map((n) => ok(Progress.parse(n)))).toEqual([false, false, false]);
-		expect([0, 250.5].map((n) => ok(Millis.parse(n)))).toEqual([true, true]);
-		expect([-1, Number.POSITIVE_INFINITY].map((n) => ok(Millis.parse(n)))).toEqual([false, false]);
+		expect([0, 250.5, Number.MAX_SAFE_INTEGER].map((n) => ok(Millis.parse(n)))).toEqual([true, true, true]);
+		expect([-1, Number.MAX_SAFE_INTEGER + 2, 1e308, Number.POSITIVE_INFINITY].map((n) => ok(Millis.parse(n)))).toEqual([
+			false,
+			false,
+			false,
+			false
+		]);
+	});
+
+	it('nonFiniteSteps 는 값 안의 유한하지 않은 수의 자리를 모두 돌려준다', () => {
+		expect(nonFiniteSteps({ a: 1, b: [Infinity, { c: Number.NaN }], d: '1e400' })).toEqual([['b', 0], ['b', 1, 'c']]);
+		expect(nonFiniteSteps(-Infinity)).toEqual([[]]);
+		expect(nonFiniteSteps({ list: [Number.MAX_VALUE, null, true] })).toEqual([]);
 	});
 
 	it('ProgressRange 는 시작이 끝보다 크지 않다', () => {

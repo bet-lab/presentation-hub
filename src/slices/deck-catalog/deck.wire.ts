@@ -54,7 +54,7 @@ import {
 	type DeckWarning
 } from './issue.model.ts';
 import { Canvas, Millis, Progress, ProgressRange, Seed, type Position } from './progress.values.ts';
-import { isJsonObject, Props, TransitionParams, type JsonObject, type JsonValue, type PropPath } from './props.values.ts';
+import { isJsonObject, nonFiniteSteps, Props, TransitionParams, type JsonObject, type JsonValue, type PropPath } from './props.values.ts';
 import { ColorField, ListField, MediaField, NumberField, SelectField, TextField, type Field, type SceneMetas } from './scene-meta.model.ts';
 import { DECK_UPGRADES, upgradeDeck } from './upgrade.decide.ts';
 import { DeckDocument, DeckVersion, SceneVersion } from './version.values.ts';
@@ -95,10 +95,31 @@ const Named = (parse: (raw: unknown) => unknown, message: string) =>
 	v.pipe(v.string(message), v.check<string, string>(accepts(parse), message));
 const Num = (parse: (raw: unknown) => unknown, message: string) =>
 	v.pipe(v.number(message), v.check<number, string>(accepts(parse), message));
-const ObjectJson = (message: string) => v.custom<JsonObject>(isJsonObject, message);
+// 덱 값(props, params, 모르는 전환의 열쇠) 안의 수는 유한해야 한다. 꼴이 정해진 칸의 수는 그 칸의 값 클래스가 본다
+const NOT_FINITE = '유한하지 않은 수다. 덱의 수는 배정밀도의 범위(약 ±1.8e308) 안에 적는다. 그보다 큰 수는 무한대로 읽힌다';
+const stepItem = (key: string | number): v.UnknownPathItem => ({ type: 'unknown', origin: 'value', input: undefined, key, value: undefined });
+
+/** 객체의 열쇠(skip 은 빼고) 아래 유한하지 않은 수마다 그 자리를 가리키는 꼴 오류. 자리는 이 객체에서 센다 */
+const nonFiniteIssues = (
+	value: JsonObject,
+	skip: readonly string[] = []
+): { message: string; input: unknown; path: [v.UnknownPathItem, ...v.UnknownPathItem[]] }[] =>
+	Object.entries(value)
+		.filter(([key]) => !skip.includes(key))
+		.flatMap(([key, item]) => nonFiniteSteps(item).map((steps) => ({ message: NOT_FINITE, input: item, path: [stepItem(key), ...steps.map(stepItem)] })));
+
+/** JSON 객체이고 그 안의 수가 모두 유한하다 */
+const ObjectJson = (message: string) =>
+	v.pipe(
+		v.custom<JsonObject>(isJsonObject, message),
+		v.rawCheck<JsonObject>(({ dataset, addIssue }) => {
+			if (!isJsonObject(dataset.value)) return;
+			for (const found of nonFiniteIssues(dataset.value)) addIssue(found);
+		})
+	);
 
 const EaseShape = Named(EaseName.parse, '이징 이름(ease)은 비지 않은 글이다');
-const DurShape = Num(Millis.parse, '길이(ms)는 0 이상의 수다');
+const DurShape = Num(Millis.parse, '길이(ms)는 0 이상 9007199254740991(Number.MAX_SAFE_INTEGER) 이하의 수다');
 const ParamsShape = ObjectJson('전환의 params 는 JSON 객체다');
 
 const KNOWN_TRANSITIONS = ['fade', 'crossfade', 'push', 'zoom', 'morph', 'continue'] as const;
@@ -124,17 +145,20 @@ const UnknownCommon = v.looseObject(
 	},
 	TRANSITION_OBJECT
 );
+const COMMON_KEYS = ['kind', 'dur', 'ease', 'params'];
 // valibot 의 객체 꼴은 __proto__·constructor·prototype 열쇠를 버린다. 그래서 객체인지만 보고 함께 쓰는 넷은 따로 본 뒤
-// 받은 객체를 그대로 넘긴다
+// 받은 객체를 그대로 넘긴다. 그 밖의 열쇠는 안의 수가 유한한지만 본다
 const UnknownShape = v.pipe(
 	v.custom<UnknownTransitionJson>(isJsonObject, TRANSITION_OBJECT),
 	v.rawCheck(({ dataset, addIssue }) => {
+		// 객체가 아니면 앞의 꼴 검사가 그 자리를 이미 적었다
+		if (!isJsonObject(dataset.value)) return;
 		const common = v.safeParse(UnknownCommon, dataset.value);
-		if (common.success) return;
-		for (const found of common.issues) {
+		for (const found of common.success ? [] : common.issues) {
 			// input 이 없으면 shapeIssue 가 "꼭 적는 열쇠가 없다"로 적는다
 			addIssue({ message: found.message, input: found.input, path: found.path });
 		}
+		for (const found of nonFiniteIssues(dataset.value, COMMON_KEYS)) addIssue(found);
 	})
 );
 
@@ -152,7 +176,7 @@ const BeatShape = v.strictObject(
 		at: ProgressShape,
 		dur: v.optional(DurShape),
 		ease: v.optional(EaseShape),
-		auto: v.optional(Num(Millis.parse, '자동 넘김(auto)은 0 이상의 ms 다')),
+		auto: v.optional(Num(Millis.parse, '자동 넘김(auto)은 0 이상 9007199254740991(Number.MAX_SAFE_INTEGER) 이하의 ms 다')),
 		notes: v.optional(Text('멈춤점 노트(notes)는 글이다'))
 	},
 	'멈춤점은 at 을 가진 객체다. 그 밖의 열쇠는 dur·ease·auto·notes 뿐이다'
@@ -193,7 +217,7 @@ const DeckShape = v.strictObject(
 			{ w: v.literal(1280, '캔버스 폭(w)은 1280 이다'), h: v.picklist([720, 800], '캔버스 높이(h)는 720 이나 800 이다') },
 			'canvas 는 { "w": 1280, "h": 720 또는 800 } 이다'
 		),
-		theme: Named(ThemeId.parse, '테마 id 는 소문자·숫자 덩어리를 하이픈으로 잇는다'),
+		theme: Named(ThemeId.parse, '테마 id 는 소문자·숫자 덩어리를 하이픈으로 잇는다(변형은 <원본>--<변형>)'),
 		derivedFrom: v.optional(Named(DeckId.parse, `derivedFrom 은 원본 덱의 id 다. ${DECK_ID}`)),
 		segments: v.array(SegmentShape, 'segments 는 구간의 배열이다. 구간이 없으면 [] 로 둔다')
 	},

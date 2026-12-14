@@ -9,6 +9,20 @@ export type JsonObject = { [key: string]: JsonValue };
 
 const isObject = (raw: unknown): raw is JsonObject => typeof raw === 'object' && raw !== null && !Array.isArray(raw);
 
+/**
+ * 값 안에서 유한하지 않은 수(Infinity, -Infinity, NaN)의 자리. 자리마다 그 값에서 센 열쇠와 번호를 차례로 적는다(값 자체면 []).
+ * JSON 글의 1e400 같은 수는 Infinity 로 읽히고, 다시 쓰면 null 이 된다. 덱을 여는 deck-catalog 와 같은 규칙이다
+ */
+export const nonFiniteSteps = (raw: unknown): (string | number)[][] => {
+	if (typeof raw === 'number') return Number.isFinite(raw) ? [] : [[]];
+	if (Array.isArray(raw)) {
+		const items: unknown[] = raw;
+		return items.flatMap((item, index) => nonFiniteSteps(item).map((steps) => [index, ...steps]));
+	}
+	if (isObject(raw)) return Object.entries(raw).flatMap(([key, item]) => nonFiniteSteps(item).map((steps) => [key, ...steps]));
+	return [];
+};
+
 // 소문자·숫자 덩어리를 하이픈 하나로 잇는다(폴더 이름)
 const NAME = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
 // 장면 id 와 테마 id 는 변형을 `--` 한 번으로만 붙인다(예: bar-chart--stacked, brand--dark).

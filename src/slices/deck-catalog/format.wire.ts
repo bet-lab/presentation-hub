@@ -1,6 +1,6 @@
 // 경계. 지금 판(v: 1)의 덱 파일 꼴과, 그 꼴을 안정된 글로 쓰는 일. 들여쓰기 2칸, 설계 6.2절의 키 차례, 끝 줄바꿈 하나다.
 // 편집기와 에이전트가 같은 덱을 다시 써도 git diff 에 바뀐 칸만 드러나게 한다.
-import { isJsonObject, type JsonObject, type JsonValue } from './props.values.ts';
+import { isJsonObject, nonFiniteSteps, type JsonObject, type JsonValue } from './props.values.ts';
 
 export type { JsonObject, JsonValue };
 
@@ -97,8 +97,8 @@ export function formatDeck(deck: DeckJson): string {
 
 /**
  * 구간 하나의 props 와 sceneVersion 만 바꾼 새 덱. 받은 덱은 그대로 두고 열쇠 자리도 바꾸지 않는다.
- * 장면 판을 옮긴 결과(stage)나 편집을 파일에 쓸 때 쓴다. 없는 구간 번호, 객체가 아닌 props, 1 보다 작은 판은
- * 부르는 쪽의 결함이라 던진다.
+ * 장면 판을 옮긴 결과(stage)나 편집을 파일에 쓸 때 쓴다. 없는 구간 번호, 객체가 아닌 props, 유한하지 않은 수가 든
+ * props(JSON 으로 쓰면 null 이 된다), 1 보다 작은 판은 부르는 쪽의 결함이라 던진다.
  */
 export function replaceSegmentProps(deck: DeckJson, segment: number, next: { props: JsonValue; sceneVersion: number }): DeckJson {
 	if (!Number.isInteger(segment) || segment < 0 || segment >= deck.segments.length) {
@@ -106,6 +106,8 @@ export function replaceSegmentProps(deck: DeckJson, segment: number, next: { pro
 	}
 	const props = next.props;
 	if (!isJsonObject(props)) throw new TypeError('props 는 JSON 객체다');
+	const [nonFinite] = nonFiniteSteps(props);
+	if (nonFinite !== undefined) throw new RangeError(`props 에 유한하지 않은 수가 있다: /${nonFinite.join('/')}`);
 	if (!Number.isSafeInteger(next.sceneVersion) || next.sceneVersion < 1) {
 		throw new RangeError(`sceneVersion 은 1 이상의 정수다: ${next.sceneVersion}`);
 	}
