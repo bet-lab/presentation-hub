@@ -1,0 +1,4 @@
+/* 규칙 1: @apply 의 Tailwind 임의 값 */
+.a {
+	@apply text-[13px] bg-[#fafafa];
+}

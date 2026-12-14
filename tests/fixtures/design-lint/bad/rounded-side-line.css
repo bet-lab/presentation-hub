@@ -1,0 +1,33 @@
+/* 규칙 2: 한 규칙에 둥근 모서리와 한쪽 강조선 */
+.left {
+	border-radius: 6px;
+	border-left: 3px solid var(--primary);
+}
+.inline-start {
+	border-top-left-radius: 4px;
+	border-inline-start-width: 2px;
+}
+.right-color {
+	border-radius: 8px;
+	border-right-color: var(--primary);
+}
+.inset {
+	border-radius: 6px;
+	box-shadow: inset 3px 0 0 var(--primary);
+}
+.applied {
+	@apply rounded-md border-l-2;
+}
+.mixed {
+	@apply rounded-lg;
+	border-inline-end: 2px solid var(--primary);
+}
+.nested {
+	border-radius: 4px;
+	&:hover {
+		border-left: 2px solid var(--primary);
+	}
+	@media (width > 600px) {
+		border-left-style: solid;
+	}
+}

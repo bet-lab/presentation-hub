@@ -1,0 +1,5 @@
+/* --scene-* 를 읽기만 하고, 다른 이름의 변수를 선언한다 */
+.a {
+	--hub-gap: 4px;
+	gap: var(--scene-gap, var(--hub-gap));
+}

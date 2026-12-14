@@ -1,0 +1,10 @@
+/* 규칙 1: px 글자 크기 */
+.size {
+	font-size: 13px;
+}
+.shorthand {
+	font: 600 15px/1.25 sans-serif;
+}
+.calc {
+	font-size: calc(12px + 1vw);
+}

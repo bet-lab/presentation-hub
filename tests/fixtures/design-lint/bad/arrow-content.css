@@ -1,0 +1,15 @@
+/* 규칙 3: ::before·::after 의 화살표 글자 */
+a::after {
+	content: '→';
+}
+.next:before {
+	content: "\2192";
+}
+.more {
+	&::after {
+		content: ' »';
+	}
+}
+.apply {
+	@apply after:content-['›'];
+}

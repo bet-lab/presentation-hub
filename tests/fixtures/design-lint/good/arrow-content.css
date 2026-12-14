@@ -1,0 +1,7 @@
+/* 화살표가 아닌 content */
+a::after {
+	content: '';
+}
+q::before {
+	content: '“';
+}
