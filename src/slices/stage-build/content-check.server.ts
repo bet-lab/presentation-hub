@@ -46,7 +46,8 @@ async function contentFolderOf(cwd: string, self: string): Promise<string | Outs
 
 /**
  * 허브의 빌더로 내용 폴더를 빌드한다. 세대는 이번 검사만의 임시 캐시에 쓰고 끝나면 지운다.
- * 설치와 Vite 의 기록은 표준 오류로 간다.
+ * 설치와 Vite 의 기록은 표준 오류로 간다. 세대 빌드는 테마 정적 검사에 걸린 테마를 빼고 성공하지만, 이 검사는 그것도
+ * 실패로 센다(작성자가 고칠 것이다).
  */
 async function buildStep(
 	hubRoot: string,
@@ -57,6 +58,9 @@ async function buildStep(
 	const cacheDir = await mkdtemp(join(await realpath(tmpdir()), 'ph-check-'));
 	try {
 		const result = await buildGeneration({ hubRoot, contentRoot, cacheDir }, listScenes, themeContract);
+		if (result.ok && result.themeErrors.length > 0) {
+			return new BuildFailed(result.themeErrors.map((e) => Detail.of(`[${e.rule}] 테마 ${e.theme}: ${e.message}`)));
+		}
 		if (result.ok) return new BuildPassed(Object.keys(result.manifest.scenes).map((id) => SceneName.of(id)));
 		return new BuildFailed(
 			result.errors.map((e) => Detail.of(`[${e.rule}]${e.scene === null ? '' : ` ${e.scene}:`} ${e.message}`))
