@@ -17,6 +17,13 @@ type Built = Extract<BuildJson, { ok: true }>;
 const REJECTED = join(HUB, 'tests/fixtures/themes-rejected');
 const FIXTURE_THEMES = join(HUB, 'tests/fixtures/content/themes');
 const WITH_FONT_FILE = 'fonts/PretendardVariable.subset.91.woff2';
+const DEFAULT_THEME = join(HUB, 'src/themes/default');
+/** 기본 테마의 @font-face 가 싣는 글꼴 파일(테마 폴더 기준, src 에 적힌 차례) */
+const DEFAULT_FONTS = [
+	'fonts/Pretendard-Regular.subset.woff2',
+	'fonts/Pretendard-SemiBold.subset.woff2',
+	'fonts/Pretendard-Bold.subset.woff2'
+];
 
 /** 걸리는 시험용 테마와 그 테마가 걸리는 규칙(tests/fixtures/themes-rejected) */
 const REJECTED_RULES: Record<string, string[]> = {
@@ -112,12 +119,22 @@ beforeAll(async () => {
 }, 120_000);
 
 describe('테마 정적 검사를 세대 빌드에 잇는다', () => {
-	it('fixtures 의 plain 과 with-font 는 통과한다', () => {
-		for (const id of ['plain', 'with-font']) {
+	it('기본 테마와 fixtures 의 plain 은 통과한다', async () => {
+		// with-font 도 통과한다(글꼴 바이트는 아래 시험이 본다)
+		for (const id of ['default', 'plain', 'with-font']) {
 			expect(Object.hasOwn(built.manifest.themes, id), id).toBe(true);
 			expect(rulesOf(built, id), id).toEqual([]);
 		}
 		expect(built.manifest.themes.plain).toEqual({ css: expect.stringMatching(/^themes\/plain\/theme-[0-9a-f]{8}\.css$/), fonts: [] });
+		// 기본 테마는 허브 src/themes/default 에서 실리고, 글꼴 파일이 원본과 같은 바이트로 세대에 있다
+		const theme = built.manifest.themes.default;
+		if (theme === undefined) throw new Error('default 가 세대 목록에 없다');
+		expect(theme.css).toMatch(/^themes\/default\/theme-[0-9a-f]{8}\.css$/);
+		expect(await readFile(join(built.dir, theme.css), 'utf8')).toBe(await readFile(join(DEFAULT_THEME, 'theme.css'), 'utf8'));
+		expect(theme.fonts).toEqual(DEFAULT_FONTS.map((file) => `themes/default/${file}`));
+		for (const file of DEFAULT_FONTS) {
+			expect(await readFile(join(built.dir, 'themes/default', file)), file).toEqual(await readFile(join(DEFAULT_THEME, file)));
+		}
 	});
 
 	it.each(['escape-ancestor', 'escape-sibling', 'escape-is', 'escape-has'])('%s 는 선택자 규칙에 걸린다', (id) => {

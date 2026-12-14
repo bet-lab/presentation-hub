@@ -524,7 +524,8 @@ describe.each(MODES)('감시 빌드($name)', ({ mode }) => {
 				let mark = w.mark();
 				await rm(file('themes'), { recursive: true, force: true });
 				const gone = okId(await w.next(mark, (e) => e.ok && e.generation !== withThemes));
-				expect((await w.gens.current()).generation?.manifest.themes).toEqual({});
+				// 내용의 테마가 모두 빠지고 허브의 기본 테마만 남는다
+				expect(Object.keys((await w.gens.current()).generation?.manifest.themes ?? {})).toEqual(['default']);
 				await w.settled();
 
 				mark = w.mark();
