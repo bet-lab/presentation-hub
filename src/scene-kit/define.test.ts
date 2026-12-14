@@ -66,8 +66,15 @@ describe('defineScene', () => {
 		// 계산한 열쇠는 객체의 프로토타입이 아니라 제 칸을 만든다
 		expect(() => defineScene({ ...base, props: { ['__proto__']: text({ label: '제목' }) } })).toThrow('__proto__');
 		expect(() => defineScene({ ...base, props: { constructor: text({ label: '제목' }) } })).not.toThrow();
-		// 글자 그대로 적은 __proto__ 는 칸을 만들지 않고 표의 프로토타입을 바꾼다. 열쇠로 남지 않아도 거절한다
+		// 글자 그대로 적은 __proto__ 는 칸을 만들지 않고 표의 프로토타입을 바꾼다. 제 열쇠로 남지 않아도 거절한다
 		expect(() => defineScene({ ...base, props: { __proto__: text({ label: '제목' }) } })).toThrow('__proto__');
+		expect(() => defineScene({ ...base, props: Object.create({ title: text({ label: '제목' }) }) })).toThrow('title');
+		// 물려받은 열쇠가 보이지 않는 표는 받는다(클래스로 만든 표, 프로토타입이 없는 표)
+		class Table {
+			[name: string]: ReturnType<typeof text>;
+			title = text({ label: '제목' });
+		}
+		expect(defineScene({ ...base, props: new Table() }).props.title).toMatchObject({ kind: 'text' });
 		expect(() => defineScene({ ...base, props: Object.create(null) })).not.toThrow();
 	});
 
