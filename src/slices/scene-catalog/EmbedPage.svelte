@@ -11,6 +11,7 @@
 	import { createEmbedPlayer } from './embed-player.svelte.ts';
 	import type { EmbedPageJson } from './embed.wire.ts';
 	import { createGenerationSync } from './generation-sync.client.ts';
+	import { createPlayerDocuments } from './player-documents.svelte.ts';
 	import { framePlayer, playerDocumentOf, type PlayerDocumentJson } from './player-frame.wire.ts';
 
 	// 플레이어를 덮개 아래에 넣은 화면. 주소의 ?deck= 로 고른 덱을 플레이어에 펴고, 무대의 키는 key 메시지로 넘긴다.
@@ -29,9 +30,8 @@
 	let interactive = $state(false);
 	let shortcutsOpen = $state(false);
 	let theme = $state('');
-	// 다 읽힌 플레이어 문서의 수와 마지막으로 다 읽힌 문서의 주소. 새 문서가 다 읽히면 덱을 다시 보낸다
-	let documents = $state(0);
-	let loaded = $state<string | null>(null);
+	// 다 읽힌 플레이어 문서. 띄우려는 문서가 다 읽히면 덱을 보내고, 새 문서가 다 읽힐 때마다 다시 보낸다
+	const documents = createPlayerDocuments();
 
 	let shown: PlayerDocumentJson | null = null;
 	const player = $derived.by(() => {
@@ -44,20 +44,14 @@
 	const embed = createEmbedPlayer({ post: (message) => frame?.contentWindow?.postMessage(message, location.origin) });
 	const keys = createCoverKeys();
 
-	// src 가 없을 때 뜨는 빈 문서(about:blank)는 플레이어가 아니다. 하이드레이션 때와 load 이벤트 때 같은 문서를 두 번 세지 않는다
-	let counted: Document | null = null;
 	const noteDocument = (): void => {
-		const doc = frame?.contentDocument;
-		if (doc === null || doc === undefined || doc === counted || doc.URL === 'about:blank' || doc.readyState !== 'complete') return;
-		counted = doc;
-		loaded = new URL(doc.URL).pathname;
-		documents += 1;
+		documents.note(frame?.contentDocument);
 	};
 
 	$effect(() => {
 		const generation = page.generation;
 		const deck = page.deck;
-		if (documents === 0 || loaded !== player?.src || generation === null || !deck.ok) return;
+		if (!documents.ready(player?.src ?? null) || generation === null || !deck.ok) return;
 		untrack(() => {
 			theme = deck.deck.theme;
 			embed.deck(generation, deck.deck, 0);
