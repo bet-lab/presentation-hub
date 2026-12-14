@@ -1,0 +1,30 @@
+{
+  "v": 1,
+  "id": "deck-shape-range-reversed",
+  "title": "거꾸로 된 범위",
+  "canvas": {
+    "w": 1280,
+    "h": 720
+  },
+  "theme": "default",
+  "segments": [
+    {
+      "id": "back",
+      "scene": "map-pan",
+      "sceneVersion": 1,
+      "seed": 7,
+      "props": {
+        "title": "강 하구",
+        "tiles": [
+          "media:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "media:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+        ]
+      },
+      "range": [
+        0.8,
+        0.2
+      ],
+      "beats": []
+    }
+  ]
+}

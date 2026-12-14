@@ -1,0 +1,24 @@
+{
+  "v": 1,
+  "id": "prop-field-wrong-select",
+  "title": "고르기 밖",
+  "canvas": {
+    "w": 1280,
+    "h": 720
+  },
+  "theme": "default",
+  "segments": [
+    {
+      "id": "one",
+      "scene": "quote-card",
+      "sceneVersion": 1,
+      "seed": 11,
+      "props": {
+        "quote": "물",
+        "accent": "--color-accent",
+        "align": "justify"
+      },
+      "beats": []
+    }
+  ]
+}

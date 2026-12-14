@@ -1,0 +1,127 @@
+{
+  "scenes": [
+    {
+      "id": "bar-chart",
+      "version": 3,
+      "name": "막대 그래프",
+      "kind": "slide",
+      "fields": {
+        "title": {
+          "kind": "text",
+          "label": "제목"
+        },
+        "values": {
+          "kind": "list",
+          "item": {
+            "kind": "number",
+            "label": "값",
+            "min": 0,
+            "max": 100,
+            "step": null
+          }
+        },
+        "scale": {
+          "kind": "number",
+          "label": "배율",
+          "min": null,
+          "max": null,
+          "step": 0.5
+        },
+        "backdrop": {
+          "kind": "media",
+          "label": "배경 그림",
+          "pixels": true
+        }
+      },
+      "anchors": [
+        "title"
+      ],
+      "beats": [
+        0.5,
+        1
+      ],
+      "beatDur": 700,
+      "continuable": false,
+      "variantOf": null
+    },
+    {
+      "id": "map-pan",
+      "version": 1,
+      "name": "지도 훑기",
+      "kind": "continuous",
+      "fields": {
+        "title": {
+          "kind": "text",
+          "label": "제목"
+        },
+        "tiles": {
+          "kind": "list",
+          "item": {
+            "kind": "media",
+            "label": "지도 조각",
+            "pixels": false
+          }
+        }
+      },
+      "anchors": [
+        "title"
+      ],
+      "beats": [
+        0.25,
+        0.5,
+        0.75,
+        1
+      ],
+      "beatDur": 900,
+      "continuable": true,
+      "variantOf": null
+    },
+    {
+      "id": "quote-card",
+      "version": 1,
+      "name": "인용 카드",
+      "kind": "slide",
+      "fields": {
+        "quote": {
+          "kind": "text",
+          "label": "인용"
+        },
+        "accent": {
+          "kind": "color",
+          "label": "강조색",
+          "options": [
+            "--color-text-primary",
+            "--color-text-secondary",
+            "--color-text-muted",
+            "--color-slide-bg",
+            "--color-surface",
+            "--color-border",
+            "--color-accent",
+            "--color-accent-light",
+            "--color-accent-muted",
+            "--color-success",
+            "--color-success-bg",
+            "--color-danger",
+            "--color-danger-bg"
+          ]
+        },
+        "align": {
+          "kind": "select",
+          "label": "정렬",
+          "options": [
+            "left",
+            "center",
+            "right"
+          ]
+        }
+      },
+      "anchors": [
+        "quote"
+      ],
+      "beats": null,
+      "beatDur": 800,
+      "continuable": false,
+      "variantOf": null
+    }
+  ]
+}

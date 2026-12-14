@@ -1,0 +1,59 @@
+{
+  "v": 1,
+  "id": "tall-canvas",
+  "title": "16:10 캔버스",
+  "canvas": {
+    "w": 1280,
+    "h": 800
+  },
+  "theme": "default",
+  "derivedFrom": "nine-stops",
+  "segments": [
+    {
+      "id": "only",
+      "scene": "quote-card",
+      "sceneVersion": 1,
+      "seed": 11,
+      "props": {
+        "quote": "물은 낮은 곳으로 흐른다",
+        "accent": "--color-accent",
+        "align": "center"
+      },
+      "beats": []
+    },
+    {
+      "id": "chart",
+      "scene": "bar-chart",
+      "sceneVersion": 3,
+      "seed": 4294967295,
+      "props": {
+        "title": "계절별 강수량",
+        "values": [
+          12,
+          48,
+          90,
+          30
+        ],
+        "scale": 1.5,
+        "backdrop": "media:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
+      },
+      "beats": [
+        {
+          "at": 0.5,
+          "dur": 600,
+          "ease": "ease-out"
+        },
+        {
+          "at": 1
+        }
+      ],
+      "enter": {
+        "kind": "push",
+        "dur": 500,
+        "params": {
+          "from": "right"
+        }
+      }
+    }
+  ]
+}

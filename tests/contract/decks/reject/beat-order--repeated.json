@@ -1,0 +1,37 @@
+{
+  "v": 1,
+  "id": "beat-order-repeated",
+  "title": "같은 멈춤점",
+  "canvas": {
+    "w": 1280,
+    "h": 720
+  },
+  "theme": "default",
+  "segments": [
+    {
+      "id": "pan",
+      "scene": "map-pan",
+      "sceneVersion": 1,
+      "seed": 7,
+      "props": {
+        "title": "강 하구",
+        "tiles": [
+          "media:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "media:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+        ]
+      },
+      "range": [
+        0,
+        1
+      ],
+      "beats": [
+        {
+          "at": 0.5
+        },
+        {
+          "at": 0.5
+        }
+      ]
+    }
+  ]
+}

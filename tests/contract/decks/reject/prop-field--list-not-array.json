@@ -1,0 +1,27 @@
+{
+  "v": 1,
+  "id": "prop-field-list-not-array",
+  "title": "목록 칸",
+  "canvas": {
+    "w": 1280,
+    "h": 720
+  },
+  "theme": "default",
+  "segments": [
+    {
+      "id": "pan",
+      "scene": "map-pan",
+      "sceneVersion": 1,
+      "seed": 7,
+      "props": {
+        "title": "강",
+        "tiles": "media:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      },
+      "range": [
+        0,
+        1
+      ],
+      "beats": []
+    }
+  ]
+}

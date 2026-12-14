@@ -1,0 +1,37 @@
+{
+  "v": 1,
+  "id": "prop-field-number-above-max",
+  "title": "수의 범위",
+  "canvas": {
+    "w": 1280,
+    "h": 720
+  },
+  "theme": "default",
+  "segments": [
+    {
+      "id": "chart",
+      "scene": "bar-chart",
+      "sceneVersion": 3,
+      "seed": 4294967295,
+      "props": {
+        "title": "강수량",
+        "values": [
+          12,
+          140
+        ],
+        "scale": 1,
+        "backdrop": "media:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
+      },
+      "beats": [
+        {
+          "at": 0.5,
+          "dur": 600,
+          "ease": "ease-out"
+        },
+        {
+          "at": 1
+        }
+      ]
+    }
+  ]
+}
