@@ -389,11 +389,16 @@ const isInstanceField = (node: ts.Declaration): boolean => {
 };
 
 /** 데이터 필드. 값 없이 declare 로만 선언한 비공개 표식은 빼고, 생성자 매개변수 필드는 넣는다. */
-const dataFields = (container: ts.Node): Field[] => {
-	const nameOf = (name: ts.PropertyName | ts.BindingName): string =>
-		ts.isIdentifier(name) || ts.isPrivateIdentifier(name) || ts.isStringLiteral(name)
-			? name.text.replace(/^#/, '')
-			: '';
+const dataFields = (container: ts.Node, checker: ts.TypeChecker): Field[] => {
+	/** 계산된 이름(`['kind']`, 상수 `[KEY]`)은 타입 검사기가 푼 문자열로 읽는다. */
+	const nameOf = (name: ts.PropertyName | ts.BindingName): string => {
+		if (ts.isIdentifier(name) || ts.isPrivateIdentifier(name) || ts.isStringLiteral(name)) return name.text.replace(/^#/, '');
+		if (ts.isComputedPropertyName(name)) {
+			const type = checker.getTypeAtLocation(name.expression);
+			if (type.isStringLiteral()) return type.value;
+		}
+		return '';
+	};
 	if (ts.isClassLike(container)) {
 		const fields: Field[] = [];
 		for (const member of container.members) {
@@ -414,6 +419,27 @@ const dataFields = (container: ts.Node): Field[] => {
 			.map((m) => ({ node: m, name: nameOf(m.name) }));
 	}
 	return [];
+};
+
+/** 물려받은 것까지 센, 실제로 보관하는 필드의 수. 기반 클래스의 선언을 찾지 못하면 셀 수 없다(undefined). */
+const storedFieldCount = (
+	checker: ts.TypeChecker,
+	node: ts.ClassLikeDeclaration,
+	seen: Set<ts.Node> = new Set()
+): number | undefined => {
+	if (seen.has(node)) return undefined;
+	seen.add(node);
+	let count = dataFields(node, checker).length;
+	for (const clause of node.heritageClauses ?? []) {
+		if (clause.token !== ts.SyntaxKind.ExtendsKeyword) continue;
+		for (const base of clause.types) {
+			const declaration = checker.getTypeAtLocation(base).getSymbol()?.declarations?.find(ts.isClassLike);
+			const inherited = declaration === undefined ? undefined : storedFieldCount(checker, declaration, seen);
+			if (inherited === undefined) return undefined;
+			count += inherited;
+		}
+	}
+	return count;
 };
 
 const fieldType = (checker: ts.TypeChecker, field: Field): ts.Type => {
@@ -643,8 +669,9 @@ const noDiscriminant: Rule = (files) => {
 				check(node, checker.getTypeAtLocation(node.constraint));
 			}
 			if (isContainer(node)) {
-				const fields = dataFields(node);
-				const singleValue = values && ts.isClassLike(node) && fields.length === 1;
+				const fields = dataFields(node, checker);
+				// 물려받은 필드까지 세어 하나뿐일 때만 값의 범위로 본다
+				const singleValue = values && ts.isClassLike(node) && fields.length === 1 && storedFieldCount(checker, node) === 1;
 				for (const f of fields) field(f.node, f.name, fieldType(checker, f), singleValue);
 			}
 			ts.forEachChild(node, visit);
@@ -717,7 +744,7 @@ const noPrimitive: Rule = (files) => {
 		/** 함수 몸체의 지역 콜백은 빼고, 선언 및 시그니처에 든 타입을 읽는다. */
 		const visit = (node: ts.Node): void => {
 			if (isContainer(node)) {
-				for (const field of dataFields(node)) check(field.node, fieldType(checker, field), `원시 타입 필드: ${field.name}`);
+				for (const field of dataFields(node, checker)) check(field.node, fieldType(checker, field), `원시 타입 필드: ${field.name}`);
 			}
 			if (ts.isHeritageClause(node) && ts.isClassLike(node.parent)) {
 				for (const base of node.types) check(base, checker.getTypeAtLocation(base), '원시 타입 필드를 물려받는다');

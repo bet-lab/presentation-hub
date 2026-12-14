@@ -217,6 +217,36 @@ describe('상속·매핑한 타입의 실제 필드', () => {
 		}
 	});
 
+	it('.values.ts의 값 클래스가 필드 하나를 계산된 이름으로 적어도 금지한 이름이면 거절한다', () => {
+		const path = 'src/slices/a/phase.values.ts';
+		const text = [
+			"const KEY = 'status';",
+			"export class Phase { declare private readonly nominal: void; readonly ['kind'] = 'playing'; }",
+			'export class Step { declare private readonly nominal: void; readonly [KEY]: boolean = false; }',
+			"export class Label { declare private readonly nominal: void; readonly ['text'] = 'playing'; }"
+		].join('\n');
+		const files = [{ path, text }];
+		expect(analyze(files).typeErrors()).toEqual([]);
+		const found = RULES['no-discriminant'](files);
+		expect(found.map((v) => v.line)).toEqual([2, 3]);
+		expect(found.map((v) => v.message)).toEqual(['판별 필드가 있다: kind', '판별 필드가 있다: status']);
+	});
+
+	it.each(['boolean', "'playing' | 'paused'"])('.values.ts의 값 클래스가 물려받은 데이터 필드까지 둘을 가지면 %s 필드를 거절한다', (type) => {
+		const path = 'src/slices/a/playback.values.ts';
+		const value = type === 'boolean' ? 'false' : "'playing'";
+		const text = [
+			'class Base { declare private readonly baseBrand: void; readonly amount: number = 1; }',
+			`export class Playback extends Base { declare private readonly brand: void; readonly active: ${type} = ${value}; }`,
+			'class Marked { declare private readonly markedBrand: void; }',
+			`export class Flag extends Marked { declare private readonly brand: void; readonly on: ${type} = ${value}; }`
+		].join('\n');
+		const files = [{ path, text }];
+		expect(analyze(files).typeErrors()).toEqual([]);
+		// 기반 클래스가 표식만 가진 Flag 는 필드가 하나뿐이라 그대로 허용한다
+		expect(RULES['no-discriminant'](files).map((v) => v.line)).toEqual([2]);
+	});
+
 	it('제네릭 클래스의 비공개 필드에 실제로 보관하는 타입만 판정한다', () => {
 		const text = fromSize + [
 			'class Box<T> { #item?: T }',
