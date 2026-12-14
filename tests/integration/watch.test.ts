@@ -11,6 +11,7 @@ import {
 import { BUILDER, fakeHub, HUB, tempDir } from '../helpers/build.ts';
 import { builderBarrier, type BuilderBarrier } from '../helpers/builder-barrier.ts';
 import { copyFixtureContent } from '../helpers/content.ts';
+import { themeCss, themeRoot } from '../helpers/theme.ts';
 
 // 서버 없이 감시와 빌드만 본다. 내용은 리포 밖 복사본이고, 세대 캐시도 시험마다 새 임시 폴더다.
 
@@ -250,7 +251,7 @@ describe.each(MODES)('감시 빌드($name)', ({ mode }) => {
 		w = await watch({ contentRoot: content.root, builderJs: barrier.builderJs, watchMode: mode });
 		const current = await w.gens.current();
 		first = current.generation?.manifest.id ?? '';
-		expect(current.lastBuild).toEqual({ ok: true, generation: first });
+		expect(current.lastBuild).toEqual({ ok: true, generation: first, themeErrors: [] });
 	}, 120_000);
 
 	afterAll(async () => {
@@ -358,6 +359,42 @@ describe.each(MODES)('감시 빌드($name)', ({ mode }) => {
 		] as const) {
 			expect((await w.gens.file(gen, path)).status, `${gen} ${path}`).toBe(404);
 		}
+	});
+
+	it('테마의 글꼴 파일을 세대 파일처럼 내준다(font/woff2, 바뀌지 않는 캐시)', async () => {
+		const current = await w.gens.current();
+		const id = current.generation?.manifest.id;
+		const font = current.generation?.manifest.themes['with-font']?.fonts[0];
+		if (id === undefined || font === undefined) throw new Error('with-font 의 글꼴 파일이 세대에 없다');
+		const served = await w.gens.file(id, font);
+		expect(served.status).toBe(200);
+		expect(served.headers.get('content-type')).toBe('font/woff2');
+		const css = await w.gens.file(id, current.generation?.manifest.themes['with-font']?.css ?? '');
+		expect(served.headers.get('cache-control')).toBe(css.headers.get('cache-control'));
+		expect(served.headers.get('cache-control')).toContain('immutable');
+		const source = await readFile(file('themes/with-font/fonts/PretendardVariable.subset.91.woff2'));
+		expect(Buffer.from(await served.arrayBuffer()).equals(source)).toBe(true);
+	});
+
+	it('정적 검사에 걸리는 테마를 넣으면 빌드 알림의 themeErrors 에 실리고, 세대에서 그 테마만 빠진다', async () => {
+		const mark = w.mark();
+		await mkdir(file('themes/no-accent'), { recursive: true });
+		await writeFile(file('themes/no-accent/theme.css'), themeCss('no-accent', '', ['--color-accent']));
+		try {
+			// 폴더만 생긴 때에도 빌드가 돌 수 있다(그 빌드에는 그 테마가 없다). theme.css 를 읽은 빌드의 알림을 본다
+			const event = await w.next(mark, (e) => !e.ok || e.themeErrors.length > 0);
+			if (!event.ok) throw new Error(`빌드가 거절됐다: ${JSON.stringify(event.errors)}`);
+			expect(event.themeErrors.map((e) => [e.theme, e.rule])).toEqual([['no-accent', 'theme-contract']]);
+			const current = await w.gens.current();
+			expect(current.lastBuild).toEqual(event);
+			expect(current.generation?.themeErrors).toEqual(event.themeErrors);
+			expect(Object.keys(current.generation?.manifest.themes ?? {})).toEqual(expect.arrayContaining(['plain', 'with-font']));
+			expect(Object.hasOwn(current.generation?.manifest.themes ?? {}, 'no-accent')).toBe(false);
+		} finally {
+			await rm(file('themes/no-accent'), { recursive: true, force: true });
+		}
+		await w.settled();
+		expect((await w.gens.current()).lastBuild).toMatchObject({ ok: true, themeErrors: [] });
 	});
 
 	// 몇 번, 언제 빌드하는지는 build-queue.test.ts 가 시계를 쥐고 본다. 여기서는 시험이 빌더를 쥐고, 빌드가 도는 동안에 바꾼다
@@ -1006,14 +1043,15 @@ describe('감시 빌드의 시작과 뿌리', () => {
 
 	it('허브의 테마 파일만 고쳐도 onBuild 가 새 세대 id 로 불린다', async () => {
 		const content = await copyFixtureContent();
-		const hub = await fakeHub({ 'hub-plain': ':root { --ph-hub: 1; }\n' });
+		const hubTheme = (mark: number): string => themeCss('hub-plain', `${themeRoot('hub-plain')} { --ph-hub: ${mark}; }\n`);
+		const hub = await fakeHub({ 'hub-plain': hubTheme(1) });
 		const w = await watch({ contentRoot: content.root, hubRoot: hub.root });
 		try {
 			const first = await currentId(w.gens);
 			expect(first).not.toBeNull();
 			await w.settled();
 			const mark = w.mark();
-			await writeFile(join(hub.root, 'src/themes/hub-plain/theme.css'), ':root { --ph-hub: 2; }\n');
+			await writeFile(join(hub.root, 'src/themes/hub-plain/theme.css'), hubTheme(2));
 			const event = await w.next(mark);
 			expect(okId(event)).not.toBe(first);
 			expect((await w.gens.current()).generation?.manifest.themes).toHaveProperty('hub-plain');
