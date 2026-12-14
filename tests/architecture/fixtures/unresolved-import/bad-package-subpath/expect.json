@@ -1,0 +1,4 @@
+[
+	{ "rule": "unresolved-import", "path": "src/slices/a/View.svelte", "line": 2 },
+	{ "rule": "unresolved-import", "path": "src/slices/a/load.client.ts", "line": 1 }
+]

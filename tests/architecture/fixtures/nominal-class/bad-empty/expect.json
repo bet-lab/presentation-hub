@@ -1,0 +1,4 @@
+[
+	{ "rule": "nominal-class", "path": "src/slices/a/step.model.ts", "line": 1 },
+	{ "rule": "nominal-class", "path": "src/slices/a/step.model.ts", "line": 3 }
+]

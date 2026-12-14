@@ -1,0 +1,6 @@
+[
+	{ "rule": "no-primitive", "path": "src/slices/a/deck.model.ts", "line": 6 },
+	{ "rule": "no-primitive", "path": "src/slices/a/deck.model.ts", "line": 7 },
+	{ "rule": "no-primitive", "path": "src/slices/a/deck.model.ts", "line": 8 },
+	{ "rule": "no-primitive", "path": "src/slices/a/deck.model.ts", "line": 9 }
+]

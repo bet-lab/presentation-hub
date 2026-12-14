@@ -1,0 +1,13 @@
+[
+	{ "rule": "wiring-logic", "path": "src/apps/hub-server/if.ts" },
+	{ "rule": "wiring-logic", "path": "src/apps/hub-server/switch.ts" },
+	{ "rule": "wiring-logic", "path": "src/apps/hub-server/ternary.ts" },
+	{ "rule": "wiring-logic", "path": "src/apps/hub-server/for-of.ts" },
+	{ "rule": "wiring-logic", "path": "src/apps/hub-server/while.ts" },
+	{ "rule": "wiring-logic", "path": "src/apps/hub-server/try.ts" },
+	{ "rule": "wiring-logic", "path": "src/apps/hub-server/class.ts" },
+	{ "rule": "wiring-logic", "path": "src/hooks.server.ts" },
+	{ "rule": "wiring-logic", "path": "src/routes/+page.svelte" },
+	{ "rule": "wiring-logic", "path": "src/routes/+layout.svelte" },
+	{ "rule": "wiring-logic", "path": "src/routes/+error.svelte" }
+]

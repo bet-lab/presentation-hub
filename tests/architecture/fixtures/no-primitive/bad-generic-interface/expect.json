@@ -1,0 +1,4 @@
+[
+	{ "rule": "no-primitive", "path": "src/slices/a/open.decide.ts", "line": 3 },
+	{ "rule": "no-primitive", "path": "src/slices/a/open.decide.ts", "line": 4 }
+]

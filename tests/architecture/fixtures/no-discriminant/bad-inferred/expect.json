@@ -1,0 +1,4 @@
+[
+	{ "rule": "no-discriminant", "path": "src/slices/a/next.decide.ts", "line": 1, "message": "판별 필드가 있다: kind" },
+	{ "rule": "no-discriminant", "path": "src/slices/a/next.decide.ts", "line": 1, "message": "판별 필드가 있다: code" }
+]

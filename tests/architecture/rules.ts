@@ -1,0 +1,983 @@
+// 슬라이스 구조와 타입 규칙(Handbook 「구조와 불변식」, ADR-0019, ADR-0021).
+// 규칙은 모두 파일 목록을 받아 위반 목록을 돌려준다. 그래프와 타입 검사기는 source-files.ts 가 만든다.
+import ts from 'typescript';
+import {
+	analyze,
+	ENGINE_SLICES,
+	isHubUi,
+	isPlatform,
+	isSceneKit,
+	isServerOnly,
+	isShellFile,
+	isSliceFace,
+	roleOf,
+	sliceOf,
+	walkSvelte,
+	type Analysis,
+	type Edge,
+	type Role,
+	type SourceFile
+} from './source-files.ts';
+
+export type { SourceFile } from './source-files.ts';
+export type Violation = { rule: string; path: string; line: number; message: string };
+export type Rule = (files: SourceFile[]) => Violation[];
+
+const uniq = (list: Violation[]): Violation[] => {
+	const seen = new Set<string>();
+	return list.filter((v) => {
+		const key = `${v.path}:${v.line}:${v.message}`;
+		if (seen.has(key)) return false;
+		seen.add(key);
+		return true;
+	});
+};
+
+const lineOf = (sf: ts.SourceFile, node: ts.Node): number =>
+	sf.getLineAndCharacterOfPosition(node.getStart(sf)).line + 1;
+
+const sliceCode = (a: Analysis): string[] => a.code.filter((p) => sliceOf(p) !== null);
+
+/**
+ * 간선 하나에서 출발해 그래프를 따라간다. hit 인 파일에 닿으면 그 경로를, 아니면 null 을 돌려준다.
+ * pass 가 거짓인 파일에서는 더 따라가지 않는다.
+ */
+const trace = (
+	a: Analysis,
+	edge: Edge,
+	hit: (p: string) => boolean,
+	pass: (p: string) => boolean
+): string[] | null => {
+	if (edge.target.kind !== 'repo') return null;
+	const queue: string[][] = [[edge.target.path]];
+	const seen = new Set<string>([edge.from]);
+	while (queue.length > 0) {
+		const chain = queue.shift() ?? [];
+		const current = chain[chain.length - 1] ?? '';
+		if (seen.has(current)) continue;
+		seen.add(current);
+		if (hit(current)) return chain;
+		if (!pass(current)) continue;
+		for (const next of a.edges(current)) {
+			if (next.target.kind === 'repo' && !seen.has(next.target.path)) queue.push([...chain, next.target.path]);
+		}
+	}
+	return null;
+};
+
+const via = (from: string, chain: string[]): string => [from, ...chain].join(' → ');
+
+// ---------- import 경계 ----------
+
+const sliceImports: Rule = (files) => {
+	const a = analyze(files);
+	const out: Violation[] = [];
+	for (const p of sliceCode(a)) {
+		const own = sliceOf(p);
+		for (const edge of a.edges(p)) {
+			// 다른 슬라이스에 닿으면 멈추고, 제 슬라이스의 파일은 그 파일에서 따로 본다
+			const chain = trace(
+				a,
+				edge,
+				(q) => sliceOf(q) !== null && sliceOf(q) !== own,
+				(q) => sliceOf(q) === null
+			);
+			if (chain !== null) {
+				out.push({
+					rule: 'slice-imports',
+					path: p,
+					line: edge.line,
+					message: `다른 슬라이스로 가는 import: ${via(p, chain)}`
+				});
+			}
+		}
+	}
+	return uniq(out);
+};
+
+const baseImports: Rule = (files) => {
+	const a = analyze(files);
+	const out: Violation[] = [];
+	for (const p of a.code.filter((q) => isPlatform(q) || isSceneKit(q))) {
+		for (const edge of a.edges(p)) {
+			if (edge.target.kind !== 'repo') continue;
+			const t = edge.target.path;
+			if (sliceOf(t) !== null) {
+				out.push({ rule: 'base-imports', path: p, line: edge.line, message: `기반이 슬라이스를 import한다: ${t}` });
+			} else if (isPlatform(p) && a.isWiring(t)) {
+				out.push({ rule: 'base-imports', path: p, line: edge.line, message: `platform 이 배선을 import한다: ${t}` });
+			}
+		}
+	}
+	return uniq(out);
+};
+
+const wiringImports: Rule = (files) => {
+	const a = analyze(files);
+	const out: Violation[] = [];
+	for (const p of a.code.filter((q) => a.isWiring(q))) {
+		for (const edge of a.edges(p)) {
+			if (edge.target.kind !== 'repo') continue;
+			const t = edge.target.path;
+			if (sliceOf(t) !== null && !isSliceFace(t)) {
+				out.push({
+					rule: 'wiring-imports',
+					path: p,
+					line: edge.line,
+					message: `배선이 슬라이스의 공개 면이 아닌 파일을 import한다: ${t}`
+				});
+			}
+		}
+	}
+	return uniq(out);
+};
+
+const publicFace: Rule = (files) => {
+	const a = analyze(files);
+	const out: Violation[] = [];
+	const report = (p: string, edge: Edge, chain: string[], what: string): void => {
+		out.push({ rule: 'public-face', path: p, line: edge.line, message: `${what}: ${via(p, chain)}` });
+	};
+	// index.ts 에서 서버 코드로 닿는 경로
+	for (const p of a.code.filter((q) => isSliceFace(q) && q.endsWith('/index.ts'))) {
+		for (const edge of a.edges(p)) {
+			const chain = trace(a, edge, isServerOnly, () => true);
+			if (chain !== null) report(p, edge, chain, 'index.ts 에서 서버 코드로 닿는다');
+		}
+	}
+	// 브라우저 진입점에서 서버 면이나 platform 으로 닿는 경로. 다른 배선과 .svelte 를 거치는 길도 따라간다.
+	for (const p of a.browserEntries()) {
+		for (const edge of a.edges(p)) {
+			const chain = trace(a, edge, isServerOnly, () => true);
+			if (chain !== null) report(p, edge, chain, '브라우저 진입점에서 서버 코드로 닿는다');
+		}
+	}
+	// 셸과 그 폴더의 파일은 슬라이스에서 index.ts 만 import한다
+	for (const p of a.code.filter(isShellFile)) {
+		for (const edge of a.edges(p)) {
+			if (edge.target.kind !== 'repo') continue;
+			const t = edge.target.path;
+			if (sliceOf(t) !== null && !(isSliceFace(t) && t.endsWith('/index.ts'))) {
+				report(p, edge, [t], '셸이 슬라이스의 index.ts 가 아닌 파일을 import한다');
+			}
+		}
+	}
+	return uniq(out);
+};
+
+// ---------- 배선의 로직 ----------
+
+const LOGIC: [ts.SyntaxKind, string][] = [
+	[ts.SyntaxKind.IfStatement, 'if'],
+	[ts.SyntaxKind.SwitchStatement, 'switch'],
+	[ts.SyntaxKind.ConditionalExpression, '삼항 연산'],
+	[ts.SyntaxKind.ForStatement, 'for'],
+	[ts.SyntaxKind.ForInStatement, 'for…in'],
+	[ts.SyntaxKind.ForOfStatement, 'for…of'],
+	[ts.SyntaxKind.WhileStatement, 'while'],
+	[ts.SyntaxKind.DoStatement, 'do…while'],
+	[ts.SyntaxKind.TryStatement, 'try'],
+	[ts.SyntaxKind.ClassDeclaration, '클래스 선언'],
+	[ts.SyntaxKind.ClassExpression, '클래스 선언']
+];
+
+const wiringLogic: Rule = (files) => {
+	const a = analyze(files);
+	const out: Violation[] = [];
+	const kinds = new Map(LOGIC);
+	for (const p of a.code.filter((q) => a.isWiring(q))) {
+		const sf = a.parsed(p);
+		const visit = (node: ts.Node): void => {
+			const what = kinds.get(node.kind);
+			if (what !== undefined) {
+				out.push({ rule: 'wiring-logic', path: p, line: lineOf(sf, node), message: `배선에 로직이 있다: ${what}` });
+			}
+			ts.forEachChild(node, visit);
+		};
+		visit(sf);
+		// 템플릿의 블록: {#if}, {#each}, {#await}. 템플릿 식(삼항, 처리기 안의 if)은 위의 TypeScript 읽기가 본다.
+		const blocks = new Map([
+			['IfBlock', '{#if}'],
+			['EachBlock', '{#each}'],
+			['AwaitBlock', '{#await}']
+		]);
+		walkSvelte(a.svelteTemplate(p), (node) => {
+			const what = blocks.get(node.type);
+			if (what !== undefined) {
+				const line = sf.getLineAndCharacterOfPosition(node.start).line + 1;
+				out.push({ rule: 'wiring-logic', path: p, line, message: `배선 .svelte 에 로직이 있다: ${what}` });
+			}
+		});
+	}
+	return uniq(out);
+};
+
+// ---------- 역할 접미사 ----------
+
+const roleSuffix: Rule = (files) =>
+	files
+		.filter((file) => sliceOf(file.path) !== null && roleOf(file.path) === null)
+		.map((file) => ({
+			rule: 'role-suffix',
+			path: file.path,
+			line: 1,
+			message: '슬라이스 안의 파일에 역할 접미사가 없다'
+		}));
+
+const SHARED: Role[] = ['values', 'model', 'decide', 'wire', 'ports'];
+const BROWSER: Role[] = ['client', 'svelte', 'svelte-ts'];
+const ALL_ROLES: Role[] = [...SHARED, ...BROWSER, 'server', 'index', 'index-server', 'test'];
+
+// 같은 슬라이스 안에서 import할 수 있는 역할(Handbook 「역할 접미사」)
+const SAME_SLICE: Record<Role, Role[]> = {
+	values: ['values'],
+	model: ['values', 'model'],
+	decide: ['values', 'model', 'decide'],
+	wire: ['values', 'model', 'decide'],
+	server: ['server', ...SHARED],
+	client: [...BROWSER, ...SHARED],
+	svelte: [...BROWSER, ...SHARED],
+	'svelte-ts': [...BROWSER, ...SHARED],
+	ports: ['model', 'values'],
+	index: [...BROWSER, ...SHARED],
+	'index-server': ALL_ROLES,
+	test: ALL_ROLES
+};
+
+type Outside = { builtin: boolean; packages: (name: string) => boolean };
+const NONE: Outside = { builtin: false, packages: () => false };
+const ANY_PACKAGE = (): boolean => true;
+
+// 바깥 패키지와 Node 내장 모듈(ADR-0021). SvelteKit 이 내주는 모듈은 패키지로 본다.
+const OUTSIDE: Record<Role, Outside> = {
+	values: NONE,
+	model: NONE,
+	decide: NONE,
+	ports: NONE,
+	index: NONE,
+	wire: { builtin: false, packages: (name) => name === 'valibot' },
+	server: { builtin: true, packages: ANY_PACKAGE },
+	'index-server': { builtin: true, packages: ANY_PACKAGE },
+	client: { builtin: false, packages: ANY_PACKAGE },
+	svelte: { builtin: false, packages: ANY_PACKAGE },
+	'svelte-ts': { builtin: false, packages: ANY_PACKAGE },
+	test: { builtin: false, packages: (name) => name === 'vitest' }
+};
+
+const roleImports: Rule = (files) => {
+	const a = analyze(files);
+	const out: Violation[] = [];
+	for (const p of sliceCode(a)) {
+		const role = roleOf(p);
+		const own = sliceOf(p);
+		if (role === null || own === null) continue;
+		for (const edge of a.edges(p)) {
+			const t = edge.target;
+			const bad = (message: string): void => {
+				out.push({ rule: 'role-imports', path: p, line: edge.line, message: `${message}: ${edge.spec}` });
+			};
+			if (t.kind === 'repo') {
+				const target = t.path;
+				if (sliceOf(target) === own) {
+					const targetRole = roleOf(target);
+					if (targetRole !== null && !SAME_SLICE[role].includes(targetRole)) {
+						bad(`${role} 역할이 같은 슬라이스의 ${targetRole} 역할을 import한다`);
+					}
+				} else if (sliceOf(target) !== null || isSceneKit(target)) {
+					// 다른 슬라이스는 slice-imports, scene-kit 은 scene-kit-user 가 본다
+				} else if (isPlatform(target)) {
+					if (role !== 'server' && role !== 'index-server') bad(`${role} 역할은 platform 을 import하지 않는다`);
+				} else if (isHubUi(target)) {
+					const screen = role === 'svelte' || role === 'svelte-ts';
+					if (!screen || ENGINE_SLICES.includes(own)) bad('hub-ui 는 엔진이 아닌 슬라이스의 화면 파일만 import한다');
+				} else {
+					bad(`역할 표에 없는 리포 안의 대상을 import한다(${target})`);
+				}
+			} else if (t.kind === 'builtin') {
+				if (!OUTSIDE[role].builtin) bad(`${role} 역할은 Node 내장 모듈을 import하지 않는다`);
+			} else if (t.kind === 'package' || t.kind === 'kit') {
+				const name = t.kind === 'package' ? t.name : edge.spec;
+				if (!OUTSIDE[role].packages(name)) bad(`${role} 역할이 허락하지 않은 패키지`);
+			}
+		}
+	}
+	return uniq(out);
+};
+
+const sceneKitUser: Rule = (files) => {
+	const a = analyze(files);
+	const out: Violation[] = [];
+	for (const p of sliceCode(a)) {
+		for (const edge of a.edges(p)) {
+			// 적힌 이름이 아니라 풀린 파일로 본다
+			if (edge.target.kind !== 'repo' || !isSceneKit(edge.target.path)) continue;
+			if (sliceOf(p) !== 'stage') {
+				out.push({
+					rule: 'scene-kit-user',
+					path: p,
+					line: edge.line,
+					message: 'scene-kit 을 import하는 슬라이스는 stage 뿐이다'
+				});
+			} else if (edge.target.path !== 'src/scene-kit/index.ts') {
+				out.push({
+					rule: 'scene-kit-user',
+					path: p,
+					line: edge.line,
+					message: `stage 는 scene-kit 의 공개 진입점만 import한다: ${edge.target.path}`
+				});
+			}
+		}
+	}
+	return uniq(out);
+};
+
+const engineNoSvelte: Rule = (files) => {
+	const a = analyze(files);
+	const out: Violation[] = [];
+	const engine = (p: string): boolean => ENGINE_SLICES.includes(sliceOf(p) ?? '');
+	for (const file of files.filter((f) => engine(f.path))) {
+		if (file.path.endsWith('.svelte') || file.path.endsWith('.svelte.ts')) {
+			out.push({
+				rule: 'engine-no-svelte',
+				path: file.path,
+				line: 1,
+				message: '엔진 슬라이스에 .svelte·.svelte.ts 파일이 있다'
+			});
+		}
+	}
+	for (const p of a.code.filter(engine)) {
+		for (const edge of a.edges(p)) {
+			if (edge.target.kind === 'package' && edge.target.name === 'svelte') {
+				out.push({
+					rule: 'engine-no-svelte',
+					path: p,
+					line: edge.line,
+					message: `엔진 슬라이스가 svelte 를 import한다: ${edge.spec}`
+				});
+			}
+		}
+	}
+	return uniq(out);
+};
+
+// ---------- 타입 모델링 ----------
+
+/** 검사 대상은 반드시 타입 프로그램에 있어야 한다. 가상 파일 누락도 시험 실패다. */
+const typeFiles = (a: Analysis, roles: Role[]): { path: string; sf: ts.SourceFile }[] =>
+	sliceCode(a)
+		.filter((p) => {
+			const role = roleOf(p);
+			return !p.endsWith('.svelte') && role !== null && roles.includes(role);
+		})
+		.map((p) => {
+			const sf = a.programFile(p);
+			if (!sf) throw new Error(`타입 프로그램에 없는 코드 파일이다: ${p}`);
+			return { path: p, sf };
+		});
+
+const hasModifier = (node: ts.Node, kind: ts.SyntaxKind): boolean =>
+	ts.canHaveModifiers(node) && (ts.getModifiers(node) ?? []).some((m) => m.kind === kind);
+
+type Field = { node: ts.Node; name: string };
+
+/** 데이터 필드. 값 없이 declare 로만 선언한 비공개 표식은 빼고, 생성자 매개변수 필드는 넣는다. */
+const dataFields = (container: ts.Node): Field[] => {
+	const nameOf = (name: ts.PropertyName | ts.BindingName): string =>
+		ts.isIdentifier(name) || ts.isPrivateIdentifier(name) || ts.isStringLiteral(name)
+			? name.text.replace(/^#/, '')
+			: '';
+	if (ts.isClassLike(container)) {
+		const fields: Field[] = [];
+		for (const member of container.members) {
+			if (ts.isPropertyDeclaration(member) && !hasModifier(member, ts.SyntaxKind.StaticKeyword)) {
+				const marker =
+					hasModifier(member, ts.SyntaxKind.DeclareKeyword) &&
+					hasModifier(member, ts.SyntaxKind.PrivateKeyword) &&
+					member.initializer === undefined;
+				if (!marker) fields.push({ node: member, name: nameOf(member.name) });
+			}
+			if (ts.isConstructorDeclaration(member)) {
+				for (const param of member.parameters) {
+					if (ts.isParameterPropertyDeclaration(param, member)) fields.push({ node: param, name: nameOf(param.name) });
+				}
+			}
+		}
+		return fields;
+	}
+	if (ts.isInterfaceDeclaration(container) || ts.isTypeLiteralNode(container)) {
+		return container.members
+			.filter((m) => ts.isPropertySignature(m))
+			.map((m) => ({ node: m, name: nameOf(m.name) }));
+	}
+	return [];
+};
+
+const fieldType = (checker: ts.TypeChecker, field: Field): ts.Type => {
+	const name = ts.isPropertyDeclaration(field.node) || ts.isParameter(field.node) || ts.isPropertySignature(field.node)
+		? field.node.name
+		: undefined;
+	const symbol = name === undefined ? undefined : checker.getSymbolAtLocation(name);
+	return symbol === undefined
+		? checker.getTypeAtLocation(field.node)
+		: checker.getTypeOfSymbolAtLocation(symbol, field.node);
+};
+
+const withoutNullish = (t: ts.Type): ts.Type[] =>
+	(t.isUnion() ? t.types : [t]).filter((m) => (m.flags & (ts.TypeFlags.Null | ts.TypeFlags.Undefined)) === 0);
+
+const isStringLiteralUnion = (t: ts.Type): boolean => {
+	const parts = withoutNullish(t);
+	return parts.length > 0 && parts.every((m) => (m.flags & ts.TypeFlags.StringLiteral) !== 0);
+};
+
+const isBooleanType = (t: ts.Type): boolean => {
+	const parts = withoutNullish(t);
+	return parts.length > 0 && parts.every((m) => (m.flags & (ts.TypeFlags.BooleanLiteral | ts.TypeFlags.Boolean)) !== 0);
+};
+
+const DISCRIMINANTS = ['status', 'kind', 'type', 'reason', 'code'];
+
+const isContainer = (node: ts.Node): boolean =>
+	ts.isClassLike(node) || ts.isInterfaceDeclaration(node) || ts.isTypeLiteralNode(node);
+
+// ---------- 타입을 따라 내려가는 길 ----------
+
+/** 길이 이보다 길면 판정하지 못한 것이다. 통과로 두지 않고 위반으로 알린다. */
+const MAX_TYPE_DEPTH = 100;
+const TOO_DEEP = `타입이 ${MAX_TYPE_DEPTH}단계 넘게 이어져 판정하지 못했다`;
+
+/** 검사 중단 사유만 규칙 위반으로 바꾼다. 검사 코드 자체의 예외는 그대로 전파한다. */
+class InspectionFailure extends Error {}
+
+/** 원래 선언 밖에서 물려받은 속성은 그 속성을 쓰는 선언의 줄로 보고한다. */
+type Site = { node: ts.Node; label: string };
+
+/** 규칙은 끝값과 컨테이너의 구분, 필드에 적용할 조건만 정한다. */
+type Inspector = {
+	step: (type: ts.Type, site: Site) => 'leaf' | 'arguments' | 'members';
+	field?: (prop: ts.Symbol, value: ts.Type, count: number, site: Site) => void;
+	signature?: (signature: ts.Signature, site: Site) => void;
+};
+
+/** 타입 검사기가 같은 선언에 같은 인자를 적용한 경우만 순환이다. 인자가 늘어나는 전개는 계속 본다. */
+const sameInstantiation = (checker: ts.TypeChecker, a: ts.Type, b: ts.Type): boolean => {
+	if (a === b) return true;
+	/** 이름이나 출력 길이가 같아도 인자의 타입이 하나라도 다르면 계속 검사한다. */
+	const sameArgs = (x: readonly ts.Type[], y: readonly ts.Type[]) =>
+		x.length === y.length && x.every((arg, i) => arg === y[i]);
+	if (a.aliasSymbol && a.aliasSymbol === b.aliasSymbol && a.aliasTypeArguments && b.aliasTypeArguments) {
+		return sameArgs(a.aliasTypeArguments, b.aliasTypeArguments);
+	}
+	return isTypeReference(a) && isTypeReference(b) && a.target === b.target &&
+		sameArgs(checker.getTypeArguments(a), checker.getTypeArguments(b));
+};
+
+/**
+ * 합집합·교집합의 각 갈래와 배열·튜플의 원소, 구체화한 필드와 인덱스 값을 따라간다.
+ * 현재 경로의 같은 타입만 순환으로 닫는다. 검사를 끝낸 타입은 같은 보고 위치에서만 재사용한다.
+ * 검사하지 못한 타입이나 깊이 초과는 이유를 돌려주고, 끝까지 확인했을 때만 undefined를 돌려준다.
+ */
+const inspectType = (
+	checker: ts.TypeChecker,
+	root: ts.Type | undefined,
+	start: Site,
+	inspector: Inspector
+): string | undefined => {
+	if (!root) return '선언의 이름을 풀 수 없어 타입을 판정하지 못했다';
+	const active: ts.Type[] = [];
+	const done = new Map<ts.Node, Set<ts.Type>>();
+	/** 속성 이름의 원래 선언은 보고 위치에만 쓴다. 타입은 항상 현재 인스턴스에서 읽는다. */
+	const members = (type: ts.Type, site: Site): void => {
+		// 상속·매핑한 메서드도 인자를 대입한 뒤의 시그니처를 본다. 포트는 이 자리에서 데이터 규칙으로 바꾼다.
+		for (const signature of [...type.getCallSignatures(), ...type.getConstructSignatures()]) {
+			if (inspector.signature) inspector.signature(signature, site);
+			else {
+				for (const param of signature.getParameters()) visit(checker.getTypeOfSymbol(param), site);
+				visit(signature.getReturnType(), site);
+			}
+		}
+		const props = checker.getPropertiesOfType(type);
+		for (const prop of props) {
+			const value = checker.getTypeOfSymbol(prop);
+			const own = prop.declarations?.find((d) => d.getSourceFile() === start.node.getSourceFile() &&
+				d.pos >= start.node.pos && d.end <= start.node.end);
+			const child = { node: own ?? site.node, label: `${site.label}.${prop.getName()}` };
+			inspector.field?.(prop, value, props.length, child);
+			visit(value, child);
+		}
+		for (const info of checker.getIndexInfosOfType(type)) {
+			visit(info.type, { node: site.node, label: `${site.label}[${checker.typeToString(info.keyType)}]` });
+		}
+	};
+	/** 경로가 끝나기 전의 순환과 끝난 하위 트리의 재사용을 분리한다. */
+	const visit = (type: ts.Type, site: Site): void => {
+		if (done.get(site.node)?.has(type) || active.some((t) => sameInstantiation(checker, t, type))) return;
+		if (active.length >= MAX_TYPE_DEPTH) throw new InspectionFailure(TOO_DEEP);
+		if (type.flags & ts.TypeFlags.Any) throw new InspectionFailure('타입을 풀 수 없거나 any여서 판정하지 못했다');
+		active.push(type);
+		if (type.isUnionOrIntersection()) {
+			for (const part of type.types) visit(part, site);
+		} else if (checker.isArrayType(type) || checker.isTupleType(type)) {
+			for (const item of typeArgs(checker, type)) visit(item, { node: site.node, label: site.label + '[]' });
+		} else {
+			const step = inspector.step(type, site);
+			if (step === 'arguments') {
+				for (const arg of typeArgs(checker, type)) visit(arg, site);
+			} else if (step === 'members') {
+				if (!isObjectType(type)) throw new InspectionFailure(`타입을 판정하지 못했다: ${checker.typeToString(type)}`);
+				members(type, site);
+			}
+		}
+		active.pop();
+		const checked = done.get(site.node) ?? new Set<ts.Type>();
+		checked.add(type);
+		done.set(site.node, checked);
+	};
+	try {
+		visit(root, start);
+	} catch (error) {
+		if (error instanceof InspectionFailure) return error.message;
+		throw error;
+	}
+};
+
+/** 검사기는 풀리지 않은 상속 대상을 멤버 목록에서 빼므로 먼저 그 자리의 오류 타입을 확인한다. */
+const declaredType = (
+	checker: ts.TypeChecker,
+	node: ts.InterfaceDeclaration | ts.TypeAliasDeclaration
+): ts.Type | undefined => {
+	if (ts.isInterfaceDeclaration(node)) {
+		for (const clause of node.heritageClauses ?? []) {
+			for (const parent of clause.types) {
+				const base = checker.getTypeAtLocation(parent);
+				if (base.flags & ts.TypeFlags.Any) return base;
+			}
+		}
+	}
+	const symbol = checker.getSymbolAtLocation(node.name);
+	return symbol && checker.getDeclaredTypeOfSymbol(symbol);
+};
+
+const isObjectType = (t: ts.Type): t is ts.ObjectType => (t.flags & ts.TypeFlags.Object) !== 0;
+
+/** 값·경우 클래스는 제 선언에서 본다. lib 인터페이스의 메서드 대신 타입 인자를 보되 매핑한 필드는 직접 본다. */
+const domainStep = (a: Analysis, t: ts.Type): 'leaf' | 'arguments' | 'members' => {
+	if (t.flags & (PRIMITIVE | ts.TypeFlags.Null | ts.TypeFlags.Undefined | ts.TypeFlags.Void |
+		ts.TypeFlags.Never | ts.TypeFlags.TypeParameter | ts.TypeFlags.ESSymbolLike)) return 'leaf';
+	const symbol = t.getSymbol();
+	if (symbol && (symbol.flags & ts.SymbolFlags.Class)) return 'leaf';
+	if (symbol && (symbol.flags & ts.SymbolFlags.Interface) && isOutsideSymbol(a, symbol)) return 'arguments';
+	return 'members';
+};
+
+/** 모듈과 클래스 수준의 시그니처(함수 몸체 안의 지역 콜백은 빼고). 매개변수와 반환의 타입을 돌려준다. */
+const signatureTypes = (checker: ts.TypeChecker, sf: ts.SourceFile): { node: ts.Node; type: ts.Type }[] => {
+	const found: { node: ts.Node; type: ts.Type }[] = [];
+	const visit = (node: ts.Node): void => {
+		if (ts.isFunctionLike(node)) {
+			for (const param of node.parameters) found.push({ node: param, type: checker.getTypeAtLocation(param) });
+			const signature = ts.isConstructorDeclaration(node) ? undefined : checker.getSignatureFromDeclaration(node);
+			if (signature !== undefined) found.push({ node, type: checker.getReturnTypeOfSignature(signature) });
+			return;
+		}
+		if (ts.isPropertyDeclaration(node) || ts.isVariableDeclaration(node)) {
+			if (node.initializer === undefined || !ts.isFunctionLike(node.initializer)) {
+				found.push({ node, type: checker.getTypeAtLocation(node) });
+			}
+		}
+		ts.forEachChild(node, visit);
+	};
+	visit(sf);
+	return found;
+};
+
+/** 선언과 추론한 시그니처 모두에서 중첩·상속·매핑한 판별 필드를 찾는다. */
+const noDiscriminant: Rule = (files) => {
+	const a = analyze(files);
+	const out: Violation[] = [];
+	for (const { path: p, sf } of typeFiles(a, ['values', 'model', 'decide'])) {
+		const checker = a.checker();
+		const values = roleOf(p) === 'values';
+		const bad = (node: ts.Node, message: string): void => {
+			out.push({ rule: 'no-discriminant', path: p, line: lineOf(sf, node), message });
+		};
+		/** 값 클래스가 boolean 하나나 문자열 union 하나만 감싼 것은 값의 범위다. */
+		const field = (at: ts.Node, name: string, type: ts.Type, count: number): void => {
+			if (DISCRIMINANTS.includes(name)) bad(at, `판별 필드가 있다: ${name}`);
+			else if (!values || count !== 1) {
+				if (isStringLiteralUnion(type)) bad(at, `문자열 리터럴 union 필드가 있다: ${name}`);
+				else if (isBooleanType(type)) bad(at, `boolean 필드가 있다: ${name}`);
+			}
+		};
+		/** unknown에는 읽을 수 있는 필드가 없다. 풀리지 않은 이름의 오류 타입(any)은 순회가 거절한다. */
+		const check = (node: ts.Node, type: ts.Type | undefined): void => {
+			const failure = inspectType(checker, type, { node, label: '' }, {
+				step: (t) => t.flags & ts.TypeFlags.Unknown ? 'leaf' : domainStep(a, t),
+				field: (prop, value, count, site) => field(site.node, prop.getName(), value, count)
+			});
+			if (failure) bad(node, failure);
+		};
+		for (const { node, type } of signatureTypes(checker, sf)) check(node, type);
+		/** 클래스의 비공개 필드와 생성자 매개변수 필드는 AST에서 직접 읽는다. */
+		const visit = (node: ts.Node): void => {
+			if (ts.isEnumDeclaration(node)) bad(node, `enum 을 쓴다: ${node.name.text}`);
+			if (ts.isInterfaceDeclaration(node) || ts.isTypeAliasDeclaration(node)) check(node, declaredType(checker, node));
+			if (isContainer(node)) {
+				const fields = dataFields(node);
+				for (const f of fields) field(f.node, f.name, fieldType(checker, f), fields.length);
+			}
+			ts.forEachChild(node, visit);
+		};
+		visit(sf);
+	}
+	return uniq(out);
+};
+
+const isTypeReference = (t: ts.Type): t is ts.TypeReference =>
+	(t.flags & ts.TypeFlags.Object) !== 0 && ((t as ts.ObjectType).objectFlags & ts.ObjectFlags.Reference) !== 0;
+
+const typeArgs = (checker: ts.TypeChecker, t: ts.Type): readonly ts.Type[] =>
+	isTypeReference(t) ? checker.getTypeArguments(t) : [];
+
+// 리포 밖(lib, 설치된 패키지)에서 선언한 이름인지
+const isOutsideSymbol = (a: Analysis, symbol: ts.Symbol | undefined): boolean =>
+	(symbol?.declarations ?? []).some((d) => a.pathOf(d.getSourceFile()) === null);
+
+const PRIMITIVE =
+	ts.TypeFlags.String |
+	ts.TypeFlags.Number |
+	ts.TypeFlags.Boolean |
+	ts.TypeFlags.BigInt |
+	ts.TypeFlags.StringLiteral |
+	ts.TypeFlags.NumberLiteral |
+	ts.TypeFlags.BooleanLiteral |
+	ts.TypeFlags.BigIntLiteral |
+	ts.TypeFlags.TemplateLiteral |
+	ts.TypeFlags.StringMapping;
+
+/** 원시 타입, Date, 원시 열쇠로 색인하는 객체와 그 컨테이너를 거절한다. */
+const primitiveFailure = (a: Analysis, root: ts.Type | undefined, node: ts.Node, message: string): string | undefined => {
+	const checker = a.checker();
+	return inspectType(checker, root, { node, label: '' }, {
+		step: (t) => {
+			const symbol = t.getSymbol();
+			if ((t.flags & PRIMITIVE) || (symbol?.getName() === 'Date' && isOutsideSymbol(a, symbol)) ||
+				(isObjectType(t) && checker.getIndexInfosOfType(t).length > 0)) throw new InspectionFailure(message);
+			return domainStep(a, t);
+		}
+	});
+};
+
+/** 모델과 결정 함수의 필드·시그니처 및 내보내기만 한 타입에도 같은 판정을 적용한다. */
+const noPrimitive: Rule = (files) => {
+	const a = analyze(files);
+	const out: Violation[] = [];
+	for (const { path: p, sf } of typeFiles(a, ['model', 'decide'])) {
+		const checker = a.checker();
+		const bad = (node: ts.Node, message: string): void => {
+			out.push({ rule: 'no-primitive', path: p, line: lineOf(sf, node), message });
+		};
+		/** 원시값을 찾았거나 검사를 마치지 못했을 때 이유를 남긴다. */
+		const check = (node: ts.Node, type: ts.Type | undefined, message: string): void => {
+			const failure = primitiveFailure(a, type, node, message);
+			if (failure) bad(node, failure);
+		};
+		/** 생성자 매개변수 필드는 따로 검사한다. 나머지 인자와 반환은 추론한 타입까지 검사한다. */
+		const checkSignature = (decl: ts.SignatureDeclaration): void => {
+			for (const param of decl.parameters) {
+				// 생성자 매개변수 필드는 필드로 이미 본다
+				if (ts.isConstructorDeclaration(decl) && ts.isParameterPropertyDeclaration(param, decl)) continue;
+				check(param, checker.getTypeAtLocation(param), '원시 타입을 받는다');
+			}
+			if (ts.isConstructorDeclaration(decl) || ts.isSetAccessorDeclaration(decl)) return;
+			const signature = checker.getSignatureFromDeclaration(decl);
+			check(decl, signature?.getReturnType(), '원시 타입을 돌려준다');
+		};
+		/** 함수 몸체의 지역 콜백은 빼고, 선언 및 시그니처에 든 타입을 읽는다. */
+		const visit = (node: ts.Node): void => {
+			if (isContainer(node)) {
+				for (const field of dataFields(node)) check(field.node, fieldType(checker, field), `원시 타입 필드: ${field.name}`);
+			}
+			if (ts.isInterfaceDeclaration(node) || ts.isTypeAliasDeclaration(node)) {
+				const what = ts.isInterfaceDeclaration(node) ? 'interface' : '타입 별칭';
+				check(node.name, declaredType(checker, node), `원시 타입을 담은 ${what}: ${node.name.text}`);
+			}
+			if (ts.isFunctionLike(node)) {
+				checkSignature(node);
+				for (const param of node.parameters) if (param.type !== undefined) visit(param.type);
+				if (node.type !== undefined) visit(node.type);
+				return;
+			}
+			ts.forEachChild(node, visit);
+		};
+		visit(sf);
+	}
+	return uniq(out);
+};
+
+/** 값 클래스에 직접 넘기는 인자도 모델 시그니처와 같은 깊이까지 판정한다. */
+const valueConstruction: Rule = (files) => {
+	const a = analyze(files);
+	const out: Violation[] = [];
+	const checker = a.checker();
+	// 이름이 아니라 new 식이 만든 인스턴스의 타입으로 본다. `const W = Size; new W(…)` 같은 별칭도 잡는다.
+	const isValueClass = (node: ts.NewExpression): boolean =>
+		(checker.getTypeAtLocation(node).getSymbol()?.declarations ?? []).some(
+			(d) => ts.isClassLike(d) && (a.pathOf(d.getSourceFile()) ?? '').endsWith('.values.ts')
+		);
+	// 컴포넌트의 스크립트와 템플릿 식도 본다
+	for (const p of a.code) {
+		if (p.endsWith('.values.ts') || p.endsWith('.wire.ts')) continue;
+		const sf = a.programFile(p);
+		if (sf === undefined) continue;
+		/** 생성자 이름을 바꿔 불러도 인스턴스 타입으로 값 클래스를 찾는다. */
+		const visit = (node: ts.Node): void => {
+			if (ts.isNewExpression(node) && isValueClass(node)) {
+				const callee = node.expression.getText(sf);
+				for (const arg of node.arguments ?? []) {
+					const failure = primitiveFailure(a, checker.getTypeAtLocation(arg), arg,
+						`값 클래스의 생성자에 원시 타입을 넘긴다. parser 로 만든다: ${callee}`);
+					if (failure) out.push({ rule: 'value-construction', path: p, line: lineOf(sf, node), message: failure });
+				}
+			}
+			ts.forEachChild(node, visit);
+		};
+		visit(sf);
+	}
+	return uniq(out);
+};
+
+const nominalClass: Rule = (files) => {
+	const a = analyze(files);
+	const out: Violation[] = [];
+	const ownPrivate = (node: ts.ClassLikeDeclaration): boolean =>
+		node.members.some((member) => {
+			// 비공개 생성자는 정적 쪽만 바꾼다. 인스턴스 타입은 구조로 견주므로 생성자의 비공개 매개변수 필드만 센다.
+			if (ts.isConstructorDeclaration(member)) {
+				return member.parameters.some((param) => hasModifier(param, ts.SyntaxKind.PrivateKeyword));
+			}
+			if (hasModifier(member, ts.SyntaxKind.StaticKeyword)) return false;
+			if (hasModifier(member, ts.SyntaxKind.PrivateKeyword)) return true;
+			return member.name !== undefined && ts.isPrivateIdentifier(member.name);
+		});
+	for (const p of sliceCode(a)) {
+		const sf = a.parsed(p);
+		const role = roleOf(p);
+		const visit = (node: ts.Node): void => {
+			if (ts.isClassDeclaration(node) || ts.isClassExpression(node)) {
+				const name = node.name?.text ?? '(이름 없음)';
+				if (role !== 'values' && role !== 'model') {
+					out.push({
+						rule: 'nominal-class',
+						path: p,
+						line: lineOf(sf, node),
+						message: `클래스는 .values.ts·.model.ts 에만 둔다: ${name}`
+					});
+				} else if (!ownPrivate(node)) {
+					out.push({
+						rule: 'nominal-class',
+						path: p,
+						line: lineOf(sf, node),
+						message: `클래스가 직접 선언한 비공개 인스턴스 멤버가 없다: ${name}`
+					});
+				}
+			}
+			ts.forEachChild(node, visit);
+		};
+		visit(sf);
+	}
+	return uniq(out);
+};
+
+const noEscape: Rule = (files) => {
+	const a = analyze(files);
+	const out: Violation[] = [];
+	for (const p of sliceCode(a)) {
+		const sf = a.parsed(p);
+		const bad = (line: number, message: string): void => {
+			out.push({ rule: 'no-escape', path: p, line, message });
+		};
+		const comments = new Set<number>();
+		const readComments = (ranges: ts.CommentRange[] | undefined): void => {
+			for (const range of ranges ?? []) {
+				if (comments.has(range.pos)) continue;
+				comments.add(range.pos);
+				const text = sf.text.slice(range.pos, range.end);
+				const found = /@ts-(ignore|expect-error)\b/.exec(text);
+				if (found !== null) bad(sf.getLineAndCharacterOfPosition(range.pos).line + 1, `${found[0]} 를 쓴다`);
+			}
+		};
+		const visit = (node: ts.Node): void => {
+			readComments(ts.getLeadingCommentRanges(sf.text, node.pos));
+			readComments(ts.getTrailingCommentRanges(sf.text, node.end));
+			if ((ts.isAsExpression(node) || ts.isTypeAssertionExpression(node)) && !ts.isConstTypeReference(node.type)) {
+				bad(lineOf(sf, node), 'as 단언을 쓴다');
+			} else if (node.kind === ts.SyntaxKind.AnyKeyword) {
+				bad(lineOf(sf, node), 'any 를 쓴다');
+			} else if (ts.isNonNullExpression(node)) {
+				bad(lineOf(sf, node), '! 단언을 쓴다');
+			} else if ((ts.isPropertyDeclaration(node) || ts.isVariableDeclaration(node)) && node.exclamationToken) {
+				bad(lineOf(sf, node), '! 단언(확정 대입)을 쓴다');
+			}
+			ts.forEachChild(node, visit);
+		};
+		visit(sf);
+	}
+	return uniq(out);
+};
+
+// 세대의 장면 청크를 불러오는 계산한 import() 하나만 이 파일에 둔다
+const DYNAMIC_LOADER = 'src/slices/stage/player.client.ts';
+
+/** 계산한 동적 import 한 건 외에는 경로를 읽지 못한 모든 간선을 보고한다. */
+const unresolvedImport: Rule = (files) => {
+	const a = analyze(files);
+	const out: Violation[] = [];
+	for (const p of a.code) {
+		for (const edge of a.edges(p)) {
+			if (edge.target.kind === 'unresolved') {
+				out.push({
+					rule: 'unresolved-import',
+					path: p,
+					line: edge.line,
+					message: `풀리지 않는 import(${edge.target.reason}): ${edge.spec}`
+				});
+			}
+		}
+		const computed = a.computedImports(p);
+		// 통과하는 것은 그 파일의 첫 계산한 import() 하나다. require() 는 어디서든 걸린다.
+		const loader = p === DYNAMIC_LOADER ? computed.find((c) => c.kind === 'import') : undefined;
+		const messages = {
+			import: '계산한 주소의 import() 다',
+			unknown: 'import 대상의 구문을 해석하지 못했다',
+			require: '계산한 주소의 require() 다',
+			'require-value': 'require 를 부르지 않고 값으로 넘긴다. 그래프가 따라가지 못한다'
+		};
+		for (const entry of computed) {
+			if (entry !== loader) out.push({ rule: 'unresolved-import', path: p, line: entry.line, message: messages[entry.kind] });
+		}
+	}
+	return uniq(out);
+};
+
+// ---------- 포트 ----------
+
+const PLAIN_SCALAR =
+	ts.TypeFlags.String |
+	ts.TypeFlags.Number |
+	ts.TypeFlags.Boolean |
+	ts.TypeFlags.StringLiteral |
+	ts.TypeFlags.NumberLiteral |
+	ts.TypeFlags.BooleanLiteral |
+	ts.TypeFlags.TemplateLiteral |
+	ts.TypeFlags.StringMapping |
+	ts.TypeFlags.Null |
+	ts.TypeFlags.Undefined |
+	ts.TypeFlags.Void |
+	ts.TypeFlags.Never;
+
+/** 표준 Readonly만 벗긴다. Uint8Array에 함수를 더한 교차 타입이나 같은 이름의 지역 클래스는 바이트가 아니다. */
+const isBytes = (a: Analysis, type: ts.Type): boolean => {
+	let current = type;
+	for (let depth = 0; ; depth += 1) {
+		if (depth >= MAX_TYPE_DEPTH) throw new InspectionFailure(TOO_DEEP);
+		const alias = current.aliasSymbol;
+		if (alias?.getName() !== 'Readonly' || !isOutsideSymbol(a, alias)) break;
+		const inner = current.aliasTypeArguments?.[0];
+		if (!inner) throw new InspectionFailure('Readonly의 타입 인자를 판정하지 못했다');
+		current = inner;
+	}
+	const symbol = current.getSymbol();
+	return symbol?.getName() === 'Uint8Array' && isOutsideSymbol(a, symbol);
+};
+
+/** 바이트와 그 스트림은 자체 메서드를 포트로 해석하지 않는다. */
+const isByteValue = (a: Analysis, t: ts.Type): boolean => {
+	const symbol = t.getSymbol();
+	if (symbol?.getName() !== 'ReadableStream' || !isOutsideSymbol(a, symbol)) return isBytes(a, t);
+	const chunk = typeArgs(a.checker(), t)[0];
+	return chunk !== undefined && isBytes(a, chunk);
+};
+
+/** 포트의 인자와 반환에서는 JSON 값·바이트·바이트 스트림만 허용한다. */
+const portValueFailure = (a: Analysis, root: ts.Type, site: Site): string | undefined => {
+	const checker = a.checker();
+	return inspectType(checker, root, site, {
+		step: (t) => {
+			if (t.flags & PLAIN_SCALAR) return 'leaf';
+			const invalid = new InspectionFailure('포트로 오갈 수 없는 값이다');
+			if (!isObjectType(t) || t.getCallSignatures().length || t.getConstructSignatures().length) throw invalid;
+			if (isByteValue(a, t)) return 'leaf';
+			const symbol = t.getSymbol();
+			if (symbol && (symbol.flags & ts.SymbolFlags.Class)) throw invalid;
+			if (symbol && (symbol.flags & ts.SymbolFlags.Interface) && isOutsideSymbol(a, symbol)) throw invalid;
+			return 'members';
+		}
+	});
+};
+
+const unwrapPromise = (a: Analysis, t: ts.Type): ts.Type => {
+	const symbol = t.getSymbol();
+	if (symbol?.getName() === 'Promise' && isOutsideSymbol(a, symbol)) return typeArgs(a.checker(), t)[0] ?? t;
+	return t;
+};
+
+/** 포트 자체의 멤버는 lib에서 상속·매핑해 온 것도 포함한다. 인자와 반환만 데이터로 판정한다. */
+const portData: Rule = (files) => {
+	const a = analyze(files);
+	const out: Violation[] = [];
+	for (const { path: p, sf } of typeFiles(a, ['ports'])) {
+		const checker = a.checker();
+		const bad = ({ node, label }: Site, message: string): void => {
+			out.push({ rule: 'port-data', path: p, line: lineOf(sf, node), message: `${label}: ${message}` });
+		};
+		/** 인자 하나가 잘못됐어도 나머지 인자와 반환을 독립적으로 확인한다. */
+		const checkData = (t: ts.Type, site: Site, what: string): void => {
+			const failure = portValueFailure(a, t, site);
+			if (failure) bad(site, `${what} ${failure}`);
+		};
+		for (const statement of sf.statements) {
+			if (!ts.isTypeAliasDeclaration(statement) && !ts.isInterfaceDeclaration(statement)) continue;
+			const root = declaredType(checker, statement);
+			const start = { node: statement, label: statement.name.text };
+			const failure = inspectType(checker, root, start, {
+				step: (t, site) => {
+					if (t.flags & (PLAIN_SCALAR | ts.TypeFlags.TypeParameter)) return 'leaf';
+					if (isByteValue(a, t)) return 'leaf';
+					// 독립된 ArrayBuffer 별칭은 포트가 아니다. 인자·반환으로 쓰면 데이터 규칙이 거절한다.
+					if (t === root && ts.isTypeAliasDeclaration(statement) &&
+						t.getSymbol()?.getName() === 'ArrayBuffer' && isOutsideSymbol(a, t.getSymbol())) return 'leaf';
+					if (t.getConstructSignatures().length) bad(site, '생성자 시그니처는 포트가 아니다');
+					return 'members';
+				},
+				signature: (signature, site) => {
+					for (const param of signature.getParameters()) {
+						checkData(checker.getTypeOfSymbol(param), site, `인자 ${param.getName()} 가`);
+					}
+					checkData(unwrapPromise(a, signature.getReturnType()), site, '돌려주는 값이');
+				}
+			});
+			if (failure) bad(start, failure);
+		}
+	}
+	return uniq(out);
+};
+
+export const RULES: Record<string, Rule> = {
+	'slice-imports': sliceImports,
+	'base-imports': baseImports,
+	'wiring-imports': wiringImports,
+	'public-face': publicFace,
+	'wiring-logic': wiringLogic,
+	'role-suffix': roleSuffix,
+	'role-imports': roleImports,
+	'scene-kit-user': sceneKitUser,
+	'engine-no-svelte': engineNoSvelte,
+	'no-discriminant': noDiscriminant,
+	'no-primitive': noPrimitive,
+	'value-construction': valueConstruction,
+	'nominal-class': nominalClass,
+	'no-escape': noEscape,
+	'unresolved-import': unresolvedImport,
+	'port-data': portData
+};

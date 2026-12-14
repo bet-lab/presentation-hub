@@ -1,0 +1,4 @@
+[
+	{ "rule": "public-face", "path": "src/client-hooks.ts" },
+	{ "rule": "public-face", "path": "src/worker/index.ts" }
+]

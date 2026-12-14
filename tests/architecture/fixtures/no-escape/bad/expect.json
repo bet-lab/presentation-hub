@@ -1,0 +1,10 @@
+[
+	{ "rule": "no-escape", "path": "src/slices/a/as.server.ts", "line": 1 },
+	{ "rule": "no-escape", "path": "src/slices/a/angle.server.ts", "line": 1 },
+	{ "rule": "no-escape", "path": "src/slices/a/any.server.ts", "line": 1 },
+	{ "rule": "no-escape", "path": "src/slices/a/bang.client.ts", "line": 1 },
+	{ "rule": "no-escape", "path": "src/slices/a/definite.client.ts", "line": 2 },
+	{ "rule": "no-escape", "path": "src/slices/a/ignore.client.ts", "line": 1 },
+	{ "rule": "no-escape", "path": "src/slices/a/expect.client.ts", "line": 1 },
+	{ "rule": "no-escape", "path": "src/slices/a/View.svelte", "line": 3 }
+]

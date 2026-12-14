@@ -1,0 +1,8 @@
+[
+	{
+		"rule": "no-primitive",
+		"path": "src/slices/a/chain.model.ts",
+		"line": 4,
+		"message": "타입이 100단계 넘게 이어져 판정하지 못했다"
+	}
+]

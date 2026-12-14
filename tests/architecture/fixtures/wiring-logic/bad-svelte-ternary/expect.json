@@ -1,0 +1,4 @@
+[
+	{ "rule": "wiring-logic", "path": "src/routes/+page.svelte", "line": 5 },
+	{ "rule": "wiring-logic", "path": "src/routes/Panel.svelte", "line": 5 }
+]

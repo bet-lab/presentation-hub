@@ -1,0 +1,4 @@
+[
+	{ "rule": "unresolved-import", "path": "src/routes/+page.svelte", "line": 2 },
+	{ "rule": "unresolved-import", "path": "src/hooks.server.ts", "line": 1 }
+]

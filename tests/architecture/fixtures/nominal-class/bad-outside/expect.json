@@ -1,0 +1,4 @@
+[
+	{ "rule": "nominal-class", "path": "src/slices/a/scan.server.ts", "line": 1 },
+	{ "rule": "nominal-class", "path": "src/slices/a/View.svelte", "line": 2 }
+]

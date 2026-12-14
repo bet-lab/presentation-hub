@@ -1,0 +1,4 @@
+[
+	{ "rule": "no-discriminant", "path": "src/slices/a/request.model.ts", "line": 3 },
+	{ "rule": "no-discriminant", "path": "src/slices/a/pick.decide.ts", "line": 1 }
+]

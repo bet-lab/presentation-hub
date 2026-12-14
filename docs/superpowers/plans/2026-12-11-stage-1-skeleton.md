@@ -34,7 +34,7 @@
 ## Global Constraints
 
 - 이 리포는 공개다. 비공개 발표 내용, 모은 참고 자료, 다른 곳의 발표 자료를 넣지 않는다. 커밋 메시지와 문서에 작업 기록(대화 원문, 기기의 작업 경로, 생성 비용)을 적지 않는다. 비공개 내용 리포의 이름도 적지 않는다. 시험 오류 원문을 문서에 옮길 때는 기기 경로와 비공개 리포의 식별자를 지운다(설계 4절).
-- 판: SvelteKit 3.5.2 이상, Svelte 5.60 이상, Vite 8.4 이상, Node 22.17 이상(`engines.node` 는 `>=22.17`), TypeScript는 6.0대(`~6.0.3`). 쓰는 판은 `pnpm-lock.yaml` 로 고정한다(설계 5.5절). 검사를 돌리는 Node는 22.x의 정확한 판 하나다. `.node-version` 과 CI가 같은 판을 쓰고, `package.json` 의 `packageManager` 에 pnpm의 정확한 판을 적는다. `engines.node` 의 범위에 드는 다른 판(23, 25 같은 홀수 판)은 시험 도구가 받지 않으므로 된다고 적지 않는다.
+- 판: SvelteKit 3.5.2 이상, Svelte 5.60 이상, Vite 8.4 이상, Node 22.17 이상(`engines.node` 는 `>=22.17`), TypeScript는 6.0대(`~6.0.3`). 쓰는 판은 `pnpm-lock.yaml` 로 고정한다(설계 5.5절). 검사를 돌리는 Node는 26.x의 정확한 판 하나(26.5.0)다. 허브를 돌리고 발표하는 Mac의 Node와 같은 판이고, 22는 2027-04에 지원이 끝나기 때문이다(소유자 결정, 2026-12-12). `.node-version` 과 CI가 같은 판을 쓰고, `package.json` 의 `packageManager` 에 pnpm의 정확한 판을 적는다. `engines.node` 의 범위에 드는 다른 판(22, 24와 23, 25 같은 홀수 판)은 시험하지 않으므로 된다고 적지 않는다.
 - SvelteKit의 설정은 `vite.config.ts` 의 `sveltekit()` 에 둔다. SvelteKit 3은 `svelte.config.js` 를 읽지 않는다(설계 5.5절).
 - 운영하는 서버 프로세스에 Vite 개발 서버가 없고, 서버 프로세스는 `vite` 모듈을 불러오지 않는다. `vite` 는 빌더 프로세스만 불러온다. 브라우저 시험은 `pnpm build` 가 만든 프로덕션 빌드를 `node` 로 띄워 돈다(설계 5.2절).
 - 슬라이스는 다른 슬라이스를 import하지 않는다. `platform` 이나 `scene-kit` 을 거치는 길도 센다. 배선 파일은 슬라이스에서 공개 면(`index.ts`, `index.server.ts`)만 import하고 `if`, `switch`, 삼항 연산, 반복문, `try`, 클래스 선언이 없다. 배선 `.svelte` 에는 `{#if}` 와 `{#each}` 가 없다(설계 7.1절).

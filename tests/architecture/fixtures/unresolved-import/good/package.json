@@ -1,0 +1,5 @@
+{
+	"name": "fixture",
+	"type": "module",
+	"imports": { "#a/*": "./src/slices/a/*" }
+}

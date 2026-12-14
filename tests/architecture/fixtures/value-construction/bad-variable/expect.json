@@ -1,0 +1,4 @@
+[
+	{ "rule": "value-construction", "path": "src/slices/a/size.test.ts", "line": 6 },
+	{ "rule": "value-construction", "path": "src/slices/a/scan.server.ts", "line": 3 }
+]
