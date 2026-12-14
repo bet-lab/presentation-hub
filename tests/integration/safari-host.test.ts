@@ -87,7 +87,7 @@ describe('실제 호스트의 프로세스 목록', () => {
 		// 모의 ps 가 아무것도 적지 않고 SIGTERM 을 무시한 채 30 초를 버틴다. 내렸는지는 부모가 받은 자식 핸들로 본다.
 		// 모의 ps 가 늦게 시작해도(셸이 아무 줄도 돌기 전에 끊겨도) 같은 것을 본다. 걸린 시간은 재지 않는다. ps 를 기다려
 		// 돌려주었다면 그 ps 는 30 초 뒤 스스로 끝나 신호가 없고, 그 전에 시험의 제한 시간이 지난다
-		const dir = await fakePs("#!/bin/sh\ntrap '' TERM\n/bin/sleep 30\n");
+		const dir = await fakePs("#!/bin/sh\ntrap '' TERM\nexec /bin/sleep 30\n");
 		const ps = catchFakePs(dir);
 		await expect(systemHost.processes(1_000)).rejects.toThrow();
 		expect(await exitSignal(await ps)).toBe('SIGKILL');
@@ -97,7 +97,9 @@ describe('실제 호스트의 프로세스 목록', () => {
 		// 모의 ps 가 손자 sleep 에 표준 출력을 물려 두고 그 pid 를 표식으로 적는다. 손자가 뜬 것을 확인한 뒤에 두 제한
 		// (execFile 의 강제 종료와 기한 시계)이 지나게 한다. execFile 의 시간 넘김은 Node 안의 시계라 바꿔 끼울 수 없으므로,
 		// 그것이 부른 ps 끊기를 시험이 쥐었다가 표식을 본 뒤에 보낸다. 기한 시계는 가짜 시계로 같은 때에 진행시킨다.
-		// 그래서 셸이 손자를 띄우는 것이 400ms 보다 늦어도 보려던 차례(손자가 뜸 → ps 를 끊음 → 기한)를 본다
+		// 그래서 셸이 손자를 띄우는 것이 400ms 보다 늦어도 보려던 차례(손자가 뜸 → ps 를 끊음 → 기한)를 본다.
+		// Node 26.5 의 execFile 은 시간 넘김에 출력을 먼저 닫으므로 ps 가 끝나면 읽기도 끝난다. 이 사례가 지키는 것은
+		// 그 읽기가 끝나기를 기다리지 않고 기한 시계로 돌려준다는 것이다(기한 시계를 빼면 실패한다)
 		const dir = await fakePs(
 			'#!/bin/sh\n/bin/sleep 30 &\necho $! > "${0%/*}/holder.tmp" && /bin/mv "${0%/*}/holder.tmp" "${0%/*}/holder"\nexec /bin/sleep 30\n'
 		);
