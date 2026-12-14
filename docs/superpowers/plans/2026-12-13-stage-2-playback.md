@@ -41,9 +41,9 @@
 - 상대 경로 import에는 확장자를 붙인다. 시험 명령의 파일 거르개는 `--` 없이 넘긴다.
 - 논리 캔버스는 폭 1280, 높이 720 또는 800이다. 장면은 `vw`·`vh`·`rem`·`em` 을 쓰지 않는다. 영상은 무음으로 재생한다.
 - 장면은 금지한 시계·난수 API를 쓰지 않는다(`domain.md` 「움직임과 시계」). 엔진 슬라이스는 시계를 쓸 수 있지만, 시험에서 바꿔 끼울 수 있게 시계는 포트나 인자로 받는다.
-- 브라우저 효과를 실행하는 클라이언트 파일(`stage` 의 `deck-player.client.ts` 등)도 타이머와 프레임을 창 객체로 받는다. 그 시험은 1단계의 가짜 창(`PlayerWindow`)과 가짜 타이머로 돈다.
+- 브라우저 효과를 실행하는 클라이언트 파일(`stage` 의 `deck-player.client.ts` 등)도 타이머와 프레임을 창 객체로 받는다. 그 시험은 가짜 창과 가짜 타이머로 돈다. 1단계의 창 타입(`PlayerWindow`)은 메시지와 크기 바뀜만 다루므로, 작업 4a가 타이머·프레임·문서 가시성까지 받는 창 타입과 그 가짜를 둔다(`PlayerWindow` 를 넓히거나 효과용 타입을 따로 둔다). 작업 4b의 효과 시험이 그것을 쓴다.
 - e2e는 고정 시간을 기다리지 않는다. 도착 신호(해시의 `at`, `stop` 메시지), `__deck.ready()`, 기다리는 응답(`waitForResponse`)처럼 사건을 기다린다. 화면 두 장을 시간 간격을 두고 견주지 않고, 움직임은 `playState` 와 `currentTime` 으로 본다. 간헐 실패는 격리와 동기화를 고쳐 닫고, 자동 재시도(Playwright `retries`, Vitest `retry`)는 넣지 않는다.
-- 감시에 기대는 새 시험(작업 8b의 `decks.spec.ts`, 작업 11의 `workspaces`, `scene-watch.spec.ts` 넓힘)은 1단계 감시 통합 시험의 간헐 실패를 고친 수정이 `main` 에 들어온 뒤에 더한다. 그러지 않으면 실패할 확률이 감시 시험 수만큼 는다.
+- 감시에 기대는 새 시험(작업 8b의 `decks.spec.ts`, 작업 11의 `workspaces`, `scene-watch.spec.ts` 넓힘)은 1단계 감시의 중복 빌드 수정(훑어 견주는 감시가 변화가 멎은 것을 본 뒤에 빌드한다)이 `main` 에 들어온 뒤에 더한다. 그 전에 더하면 같은 실패를 볼 자리가 는다. 다시 일으키지 못한 다른 실패(폴더를 통째로 바꾼 뒤 첫 빌드 알림이 거절로 온다)는 이 조건에 들지 않는다. 다시 나면 「1단계에서 미룬 항목」 표대로 그것을 본 PR에서 고친다.
 - 화면 규칙: 둥근 모서리 상자에 한쪽 강조선을 달지 않는다. 링크·단추 글 옆에 화살표를 달지 않는다(글 없이 화살표만 있는 조작부는 그 자리에 까닭을 적고 허용). 화면에 만든 쪽의 메모(임시 매체 표시, 예시 데이터 표시, 시안 번호, 기법 설명, '곧 나옴')를 넣지 않는다. 대체 글·`title`·메타에도 같다.
 - 사용자가 브라우저로 여는 주소는 테일넷 전용 HTTPS다. `localhost`·`127.0.0.1` 주소는 내부 진단에만 쓴다. Tailscale Funnel은 쓰지 않고, 기존 Serve 설정은 이 허브의 항목만 더하거나 고친다.
 - 감시 반영의 합격 기준은 그대로다. 발표용 Mac에서 실제 내용 리포의 워크트리로 네 경우(더하기, 고치기, 이름 바꾸기, 지우기)를 저마다 3회 재어 중앙값이 2초 이하여야 한다. CI에서 잰 값은 기록만 한다.
@@ -115,8 +115,8 @@
 | P1 시안 | P1 | 후보 둘이나 셋. 머지하지 않는다 | D |
 | E 허브 틀과 작업 공간 | 8b, 11, 12 | 허브 틀, `/decks/`, `/scenes/`, 작업 공간 | D와 P1의 결정 |
 
-- **실제 Safari.** B(작업 2가 장면 계약을 바꾼다)와 D(무대·발표)는 머지 전에 발표용 Mac의 Safari 확인을 거친다(Global Constraints). C(작업 8a)는 굽기와 같은 빌더와 플레이어 파일을 고친다. 작업 8a가 굽기 산출물을 바꾸면 C도 머지 전에 자동 시험(`pnpm test:safari --tagsFilter '!observe'`)을 돌리고, 바꾸지 않으면 그 사실을 PR에 적는다.
-- **감시 시험의 선행 조건.** E의 감시에 기대는 시험은 1단계 감시 통합 시험의 간헐 실패 수정이 `main` 에 들어온 뒤에 더한다(Global Constraints).
+- **실제 Safari.** B(작업 2가 장면 계약을 바꾼다)와 D(무대·발표)는 머지 전에 발표용 Mac의 Safari 확인을 거친다(Global Constraints). C(작업 8a)는 굽기와 같은 빌더와 플레이어 파일을 고친다. 작업 8a가 굽기 산출물이나 오프라인 발표에 닿으면 C도 B·D와 같이 머지 전에 자동 시험(`pnpm test:safari --tagsFilter '!observe'`)과 소유자의 수동 체크리스트를 모두 거친다. 닿지 않으면 무엇을 견주어 그렇게 보았는지(예: 고치기 전과 뒤에 구운 파일이 같다)를 PR에 적는다.
+- **감시 시험의 선행 조건.** E의 감시에 기대는 시험은 1단계 감시의 중복 빌드 수정이 `main` 에 들어온 뒤에 더한다(Global Constraints). 다시 일으키지 못한 다른 감시 실패는 이 조건에 들지 않는다.
 - **까닭.** D 안에서 작업 7을 5·6 앞에 두는 것은 전환과 발표의 e2e가 예제 덱을 싣기 때문이다. A를 맨 앞에 두는 것은 D, P1, E의 PoC를 테일넷 HTTPS로 보여야 하고, D의 첫 기준 이미지를 만들 `snapshots.yml` 이 그 전에 `main` 에 있어야 하기 때문이다. A의 시험 보강은 2단계 기능과 무관하게 뒤의 모든 PR의 CI를 흔들 수 있어 맨 앞에서 닫는다. C를 D 앞에 두는 것은 기본 테마와 테마 뿌리(8a)가 있어야 기본 장면과 발표 화면의 기준 이미지를 한 번에 만들기 때문이다. 8a와 8b 사이에 P1을 두는 것은 로드맵 그대로다.
 - **쌓는 법.** 기대는 PR이 있으면 그 브랜치 위에 쌓고(1단계와 같다), 앞 PR이 머지되면 다음 PR의 base를 `main` 으로 바꾼다. A와 B는 서로 기대지 않으므로 둘 다 `main` 에서 딴다.
 - **다른 안.** 로드맵의 최소(8a까지 한 PR, 8b 한 PR), 작업마다 PR 하나.
@@ -145,7 +145,7 @@
 | 열린 플레이어 문서는 플레이어 코드가 바뀌어도 새로 읽지 않는다(203d) | 열림 | 작업 8a: 허브의 iframe은 플레이어 파일이 바뀐 세대가 오면 다시 띄운다. 발표 화면은 발표 중에 문서를 새로 읽지 않는다 |
 | `realPathLoose` 가 모든 오류를 삼킨다(91) | 열림 | 작업 10: 없는 경로(`ENOENT`)만 넘기고 나머지는 던진다 |
 | 서버를 `SIGKILL` 로 끝내면 돌던 빌더가 남는다(210) | 받아들임 | 작업 10: 서비스가 다시 떠서 남은 빌더와 겹쳐도 세대가 깨지지 않는지 시험한다 |
-| 시간에 기대는 통합 시험 셋(시험 감사 순위 1·3·5): `safari-host.test.ts` 의 모의 `ps` 가 1초 안에 pid를 적고 400ms 안에 손자를 띄워야 한다. `builder-process.test.ts` 가 손자 회수, 1초 제한, 5초 기한, 200ms 취소, 500ms 관찰 같은 짧은 시간에 기댄다. `safari-host.test.ts` 가 자식이 끝난(`exit`) 직후 출력을 읽는다 | 열림. 부하를 준 일반 실행에서는 실패하지 않았고, 자식을 늦추거나 출력 중계를 늦추면 재현된다 | 작업 10: 2단계 기능과 무관하게 뒤 PR의 CI를 흔들므로 PR A에서 고친다 |
+| 시간에 기대는 통합 시험 셋(시험 감사 순위 1·3·5): `safari-host.test.ts` 의 모의 `ps` 가 1초 안에 pid를 적고 400ms 안에 손자를 띄워야 한다. `builder-process.test.ts` 가 손자 회수, 1초 제한, 5초 기한, 200ms 취소, 500ms 관찰 같은 짧은 시간에 기댄다. `safari-host.test.ts` 가 자식이 끝난(`exit`) 직후 출력을 읽는다 | 열림. 부하를 준 일반 실행에서는 셋 다 실패하지 않았다. 순위 1과 5(`safari-host.test.ts`)는 자식을 늦추거나 출력 중계를 늦추는 주입으로 재현했고, 순위 3(`builder-process.test.ts`)은 재현한 실패가 없는 예방 보강이다 | 작업 10: 2단계 기능과 무관하게 뒤 PR의 CI를 흔들므로 PR A에서 고친다 |
 | CI 세 잡에 시간 상한(`timeout-minutes`)이 없어 GitHub 기본 360분을 쓴다. CI가 쓰는 `reports/watch-latency.json` 을 올리지 않는다(시험 감사) | 열림 | 작업 10 |
 | 감시: 내용 경로가 링크인 경우의 통합 시험이 미리보기 고치기 하나뿐이고, 링크를 거친 네 동작(더하기, 고치기, 이름 바꾸기, 지우기)의 화면 시험이 없다(시험 감사) | 열림 | 작업 11: 감시를 작업 공간으로 넓히며 `scene-watch.spec.ts` 에 더한다 |
 | 장면 목록: 파일 링크의 위치 검사(`src/slices/scene-catalog/scan.server.ts` 의 `isInside`)를 빼도 시험이 통과한다(89의 일부, 시험 감사) | 열림 | 작업 11: 작업 공간 경로를 푸는 일과 같은 성질이라 함께 시험을 더한다. 밖을 가리키는 링크를 조용히 빼는 동작 자체는 아래 표대로 4단계다 |
@@ -654,7 +654,7 @@ it('정지 자리 0개인 덱에서 모든 입력은 효과가 없다', …)
 // src/slices/playback/keys.test.ts
 it('event.code 로 고르므로 한글 입력 상태의 방향키도 같다', …)
 it('repeat 인 키는 null', …)
-// src/slices/stage/deck-player.test.ts — 효과를 실제로 하는 쪽. 가짜 창(PlayerWindow)과 가짜 타이머(Global Constraints)
+// src/slices/stage/deck-player.test.ts — 효과를 실제로 하는 쪽. 작업 4a가 둔 가짜 창과 가짜 타이머(Global Constraints)
 it('autoAfter 효과의 대기 시간이 지나면 autoDue 사건이 한 번 온다', …)
 it('건너뛰면 걸려 있던 autoAfter 타이머가 풀린다', …)
 it('문서가 숨은 사이에는 tick 을 보내지 않고, 다시 보이면 지금 자리의 기준 화면을 그린다', …)
@@ -852,7 +852,7 @@ Expected: FAIL
 
 - [ ] **Step 4: 통과하는지 본다**
 
-기준 이미지는 작업 10이 `main` 에 넣은 `snapshots.yml`(수동 실행)이 Linux Chrome과 macOS WebKit에서 만든 것을 받아 커밋한다. 처음에는 실패한 CI 실행의 `test-results` 산출물에서 받아도 된다. 로컬 관문에서는 그 플랫폼이 아닌 프로젝트의 기준 이미지 단언만 건너뛴다(「계획에서 정한 것」의 '기준 이미지').
+기준 이미지는 작업 10이 `main` 에 넣은 `snapshots.yml`(수동 실행)이 Linux Chrome과 macOS WebKit에서 만든 것을 받아 커밋한다. 이 작업의 브랜치와 `present` 시험을 골라 돌리고, 두 러너의 산출물에 PNG가 올라온 것을 여기서 처음 확인한다(작업 10에서는 올릴 이미지가 없었다). 처음에는 실패한 CI 실행의 `test-results` 산출물에서 받아도 된다. 로컬 관문에서는 그 플랫폼이 아닌 프로젝트의 기준 이미지 단언만 건너뛴다(「계획에서 정한 것」의 '기준 이미지').
 
 Run: `pnpm check && pnpm lint && pnpm test:unit && pnpm build && pnpm test:integration && pnpm test:e2e --project=chrome --project=webkit --grep-invert @observe present offline`
 Expected: PASS
@@ -875,7 +875,7 @@ git add -A && git commit -m "feat: 발표 주소와 캡처 창구를 더한다"
 - Modify: `src/slices/stage-build/{scene-source.server.ts,import-rule.decide.ts}`(금지 API 넓힘), Create: `src/slices/stage-build/scene-css.decide.ts`
 - Create: `src/slices/scene-check/{check.model.ts,compare.decide.ts,capture-server.server.ts,render.server.ts,run.server.ts,ports.ts,index.server.ts}` 와 시험
 - Create: `src/apps/cli/check-scenes.ts`(배선. `media` 의 `readMedia` 를 `checkScenes` 의 포트에 넣는다); Modify: `vite.builder.config.ts`(진입점 `check-scenes`), `package.json`(`check:scenes`)
-- Modify: `src/slices/stage-build/content-check.server.ts`(`contentCheckMain` 이 그려 보는 검사를 포트로 받는다), `src/apps/cli/content-check.ts`(`.hub/check` 의 배선. 그 포트에 `checkScenes` 를 넣는다. `stage-build` 는 `scene-check` 를 import할 수 없다)
+- Modify: `src/slices/stage-build/content-check.server.ts`(`contentCheckMain` 이 그려 보는 검사를 포트로 받는다. 이 포트는 검사 입력(세대 폴더, 세대 목록, 장면 id의 JSON)만 받아 `SceneCheckJson` 을 돌려주는 함수다. `buildStep` 은 빌드가 성공하면 임시 캐시를 지우기 전에 그 함수를 기다린다. 지금은 돌려주기 전에 지운다), `src/apps/cli/content-check.ts`(`.hub/check` 의 배선. `expandDeck` 과 그 내용 뿌리의 `readMedia` 를 묶은 `checkScenes` 를 그 포트에 넣는다. `stage-build` 는 `scene-check` 를 import할 수 없다)
 - Modify: `tests/fixtures/content/scenes/media-card/preview.json`(그림을 시험용 매체 `PROBE_IMAGE`(`tests/helpers/media.ts`)의 해시로 바꾼다. 지금의 해시는 시험용 매체 어디에도 없어, 서버를 고쳐도 깨진 그림인 채 통과한다)
 - Modify: `.github/workflows/ci.yml`(`e2e-chrome` 잡에 `pnpm check:scenes`. `check` 잡에는 브라우저가 없으므로 그려 보는 검사를 넣지 않는다), `skills/authoring-scenes/SKILL.md`(`check:scenes`)
 - Modify: `tests/integration/skills.test.ts`. `.hub/check` 를 실제로 돌리는 시험 다섯(지금 313·325·355·371·393행에서 시작하는 `it`. `hubCheck(` 를 부르는 것 모두)은 `.hub/check` 가 `check:scenes` 를 부르게 되면 Chrome이 필요하므로 `tests/e2e/check-scenes.spec.ts` 로 옮긴다. 통합 시험에는 `content:link` 가 건 `.hub/check` 링크와 실행 파일 검사(349행)만 남긴다. Create: `tests/helpers/skill-content.ts`(스킬 예제 폴더를 내용 뿌리로 복사하고, `package.json`·`pnpm-lock.yaml` 이 없으면 `examples/content` 의 것을 둔다. 지금 `skills.test.ts` 131–140행의 절차를 옮겨 두 시험이 함께 쓴다)
@@ -944,8 +944,8 @@ git add -A && git commit -m "feat: 장면 계약 검사 check:scenes 를 더하�
 - Modify: `src/platform/settings.server.ts`(미룬 항목 91), `tests/integration/settings.test.ts`
 - Create: `docs/checks/hub-service.md`
 - Modify: `.github/workflows/ci.yml`(세 잡에 `timeout-minutes`. 값은 최근 성공한 실행 시간의 약 세 배로 정하고 PR에 근거를 적는다. e2e 잡의 러너를 판을 적은 이름으로 고정한다. `e2e-chrome`·`e2e-webkit` 이 `reports/watch-latency.json` 을 실패와 무관하게 올린다)
-- Create: `.github/workflows/snapshots.yml`(수동 실행. 고른 프로젝트와 시험 거르개로 `pnpm test:e2e --update-snapshots` 를 돌려 바뀐 기준 이미지를 산출물로 올린다. 러너는 e2e 잡과 같은 판이다. 「계획에서 정한 것」의 '기준 이미지')
-- Modify: `tests/integration/safari-host.test.ts`(모의 `ps` 의 pid는 부모가 받은 pid로 확인하고, 자식의 출력은 `exit` 이 아니라 `close` 까지 기다려 읽는다), `tests/integration/builder-process.test.ts`(시간은 자식이 준비된 것을 확인한 뒤부터 재고, 손자 회수는 기한이 아니라 종료 사건으로 기다린다). 미룬 항목 표의 시험 감사 줄
+- Create: `.github/workflows/snapshots.yml`(수동 실행. 고른 프로젝트와 시험 거르개로 `pnpm test:e2e --update-snapshots` 를 돌려 바뀐 기준 이미지를 산출물로 올린다. 바뀐 이미지가 없으면 산출물 없이 성공으로 끝난다. 돌릴 브랜치는 실행할 때 고른다. 러너는 e2e 잡과 같은 판이다. 「계획에서 정한 것」의 '기준 이미지')
+- Modify: `tests/integration/safari-host.test.ts`(모의 `ps` 의 pid는 부모가 받은 pid로 확인하고, 자식의 출력은 `exit` 이 아니라 `close` 까지 기다려 읽는다), `tests/integration/builder-process.test.ts`(제품의 제한 타이머는 자식을 띄울 때 돌기 시작하므로, 시험이 재는 시간만 준비 뒤로 옮겨서는 자식이 준비하기 전에 제한에 걸릴 수 있다. 그래서 자식의 준비 신호를 받은 뒤에 제한 시간이 지나도록 시험이 부모 쪽 타이머를 쥐는 사례를 더한다. 방법은 작업이 정한다(예: 가짜 타이머로 준비 신호 뒤에 당긴다). 손자는 빌더가 띄우므로 시험이 `exit` 을 받을 수 없다. pid가 사라진 것이나 그룹이 빈 것으로 확인한다. 제품의 제한 시간과, 돌려받을 때 이미 회수됐다는 기존 단언은 그대로 둔다). 미룬 항목 표의 시험 감사 줄
 - Test: `tests/integration/ops.test.ts`
 
 **Interfaces:**
@@ -963,20 +963,21 @@ it('서버를 SIGKILL 로 끝내고 다시 띄워도, 남은 빌더와 겹쳐 �
 // tests/integration/safari-host.test.ts, builder-process.test.ts — 고친 시험은 지연을 넣어도 통과한다
 it('모의 ps 를 늦게 시작시켜도 SIGTERM 을 무시하는 ps 를 SIGKILL 로 내린 것을 부모가 받은 pid 로 확인한다', …)
 it('출력 중계가 늦어도 잠금을 넘겨받지 못한 자식의 출력을 close 뒤에 읽는다', …)
+it('자식이 준비를 알린 뒤에 제한 시간이 지나게 해도 제한 시간에 compile-failed 로 돌려주고, 손자의 pid 가 사라져 있다', …)   // builder-process. 재현한 실패가 아니라 예방 보강이다
 // tests/integration/settings.test.ts
 it('캐시 경로의 조상이 권한 오류로 읽히지 않으면 삼키지 않고 던진다', …)              // 미룬 항목 91
 ```
 
 - [ ] **Step 2: 시험이 실패하는지 본다**
 
-Run: `pnpm test:integration ops settings`
-Expected: FAIL
+Run: `pnpm test:integration ops settings safari-host builder-process`
+Expected: FAIL. 새로 쓴 시험이 실패한다. 지연을 넣은 `safari-host` 의 두 시험은 고치기 전의 시험 도움으로 실패한다
 
 - [ ] **Step 3: 짓는다**
 
 설치 스크립트는 `set -eu` 로 쓰고, 지우는 명령의 변수는 `${VAR:?}` 로 감싼다. 기존 Serve 설정을 지우거나 초기화하는 명령(`tailscale serve reset`)은 쓰지 않는다.
 
-시간에 기대는 통합 시험 셋은 시간 한도를 늘리지 않고, 기다릴 사건(pid를 받음, 자식 준비, `close`)으로 바꾼다. 시험 감사가 실패를 재현한 조건(자식을 늦추는 주입, 출력 중계를 늦추는 주입)을 PR에서 다시 돌려 고친 시험이 통과하는 것을 적는다. CI와 시험 설정에 자동 재시도는 넣지 않는다(Global Constraints).
+시간에 기대는 통합 시험 셋은 시간 한도를 늘리지 않고, 기다릴 사건(pid를 받음, 자식 준비, `close`)으로 바꾼다. 시험 감사가 실패를 재현한 것은 `safari-host.test.ts` 의 둘(순위 1·5)이다. 그 조건(자식을 늦추는 주입, 출력 중계를 늦추는 주입)을 PR에서 다시 돌려, 고치기 전에는 실패하고 고친 뒤에는 통과하는 것을 적는다. `builder-process.test.ts`(순위 3)는 재현한 실패가 없는 예방 보강이므로, 고친 시험이 제품의 제한 시간과 회수 단언을 그대로 지키는 것을 적는다. CI와 시험 설정에 자동 재시도는 넣지 않는다(Global Constraints).
 
 - [ ] **Step 4: 발표용 Mac에서 확인한다**
 
@@ -992,7 +993,7 @@ Expected: FAIL
 - [ ] **Step 5: 통과하는지 본다**
 
 Run: `pnpm test:integration ops settings safari-host builder-process && bash -n ops/macos/install.sh && bash -n ops/macos/uninstall.sh`
-Expected: PASS. 이 PR의 CI에서 세 잡이 시간 상한 안에 끝나고, `e2e-chrome`·`e2e-webkit` 의 산출물에 `watch-latency.json` 이 있다. 머지한 뒤 `snapshots.yml` 을 한 번 손으로 돌려 산출물이 올라오는지 본다
+Expected: PASS. 이 PR의 CI에서 세 잡이 시간 상한 안에 끝나고, `e2e-chrome`·`e2e-webkit` 의 산출물에 `watch-latency.json` 이 있다. 머지한 뒤 `snapshots.yml` 을 `main` 에서 한 번 손으로 돌려, 두 러너에서 끝까지 돌고 바뀐 이미지 0장으로 성공하는지 본다. 1단계의 e2e에는 기준 이미지 단언이 없어 이때는 올라올 이미지가 없다. 산출물이 실제로 올라오는지는 작업 6이 발표 시험을 올린 뒤 그 브랜치와 시험을 골라 돌려 확인한다
 
 - [ ] **Step 6: 커밋한다**
 
@@ -1107,7 +1108,7 @@ git add -A && git commit -m "feat: 허브 틀과 읽기 전용 /decks/ 를 짓�
 - `workspaces/index.server.ts` 는 `requireWorkspace(gate: WorkspaceGate, name: string): Promise<{ name: string; path: string }>` 도 내보낸다. `open` 이 `null` 이면 `@sveltejs/kit` 의 `error(404)` 를 던진다. 배선에는 분기가 없으므로 404 판단은 이 함수가 한다. `.server.ts` 는 바깥 패키지를 import할 수 있으므로 규칙을 고치지 않는다.
 - 배선: `/w/[name]/` 아래의 load와 `+server.ts` 는 `events/+server.ts` 만 빼고 저마다 먼저 `requireWorkspace(gate, name)` 을 부른다. 레이아웃의 load와 페이지의 load는 함께 돌고, `+server.ts` 는 레이아웃을 거치지 않기 때문이다. `events/+server.ts` 는 작업 공간을 열지 않고 `pool.events` 만 부른다. 그다음 `scenes/` 는 1단계 `/scenes/` 의 화면 함수에 `await pool.current({ name })` 을 넘기고, `events/+server.ts` 는 `pool.events({ name })` 을 돌려준다. `decks/[id]/present/+server.ts` 는 작업 6의 `present` 에 그 작업 공간의 경로와 `pool.current({ name })` 을, `decks/` 는 `listDecks({ contentRoot: <그 작업 공간의 경로>, scenes: sceneMetasOf(await pool.current({ name })) })` 를 부른다. 작업 공간 목록은 허브 틀 머리줄의 메뉴가 `listWorkspaces` 로 보인다.
 - Produces: `/w/<이름>/…` 화면은 머리줄에 작업 공간 이름을 보인다. 라이브 화면에는 보이지 않는다.
-- Produces: 감시가 멈춘 작업 공간의 탭은 그 사실과 다시 읽으면 감시가 이어진다는 것을 화면에 알린다. `SceneList`·`DeckList` 의 구독이 204로 끝나 다시 붙지 않으면 그 사실을 안다. 문구는 이 작업이 정하고, Step 4의 PoC에서 소유자가 본다.
+- Produces: 감시가 멈춘 작업 공간의 탭은 그 사실과 다시 읽으면 감시가 이어진다는 것을 화면에 알린다. 화면은 응답 코드를 볼 수 없다(`EventSource` 가 알려 주지 않는다). `SceneList`·`DeckList` 는 구독의 `error` 사건에서 `readyState` 가 `CLOSED` 이면 구독이 끝난 것으로 보고 알린다(204를 받으면 브라우저가 다시 붙지 않고 닫는다). `CONNECTING` 이면 다시 붙는 중이므로 알리지 않는다. `CLOSED` 는 204가 아닌 실패 응답에서도 오므로, 문구는 알림이 끊겼다는 것과 다시 읽으면 이어진다는 것을 말하고 감시 한도 때문이라고 단정하지 않는다. 문구는 이 작업이 정하고, Step 4의 PoC에서 소유자가 본다.
 
 - [ ] **Step 1: 실패하는 시험을 쓴다**
 
@@ -1127,7 +1128,7 @@ test('머리줄의 작업 공간 메뉴에 워크트리가 나오고, 고르면 
 test('/w/<이름>/scenes/ 가 열리고 머리줄에 작업 공간 이름이 있다', …)
 test('워크트리의 장면을 고치면 그 화면이 따라오고 라이브의 화면은 그대로다', …)   // 작업 공간의 /scenes/ 는 /w/<이름>/events 를 구독한다
 test('작업 공간을 바꿔 열면 앞 작업 공간의 알림 구독이 닫힌다', …)
-test('작업 공간 다섯을 탭 다섯에 열어 두면 첫째의 감시가 멈추고, 그 탭의 알림 재연결이 204 를 받아 감시를 되살리지 않으며, 그 탭에 감시가 멈췄다는 알림이 보인다', …)   // HUB_WATCH_LIMIT 4. 재연결 뒤의 204 응답을 waitForResponse 로 기다린다. 서버가 retry: 를 보내지 않아 브라우저 기본 간격만큼 걸리므로 이 시험의 시간 한도를 그만큼 둔다
+test('작업 공간 다섯을 탭 다섯에 열어 두면 첫째의 감시가 멈추고, 그 탭의 알림 재연결이 204 를 받아 감시를 되살리지 않으며, 그 탭에 감시가 멈췄다는 알림이 보인다', …)   // HUB_WATCH_LIMIT 4. 다섯째 탭을 열기 전에, 첫째 탭에서 그 작업 공간의 events 주소로 가는 204 응답을 기다리는 waitForResponse 를 걸어 둔다(연 뒤에 걸면 놓친다). 서버가 retry: 를 보내지 않아 브라우저 기본 간격만큼 걸리므로 이 시험의 시간 한도를 그만큼 둔다
 // tests/e2e/scene-watch.spec.ts 에 더한다(시험 감사)
 test('내용 경로가 링크인 허브에서 더하기·고치기·이름 바꾸기·지우기가 화면에 따라온다', …)
 test('/w/<이름>/decks/demo/present 가 그 작업 공간의 덱으로 열린다', …)
@@ -1136,8 +1137,8 @@ test('작업 공간의 덱 목록에서 덱을 고르면 새 창이 그 워크�
 
 - [ ] **Step 2: 시험이 실패하는지 본다**
 
-Run: `pnpm build && pnpm test:integration workspaces`
-Expected: FAIL
+Run: `pnpm build && pnpm test:integration workspaces scene-scan`
+Expected: FAIL(`workspaces`). `scene-scan` 의 파일 링크 시험은 지금 동작을 굳히는 시험이라 고치지 않은 코드에서 통과한다. `scan.server.ts` 의 `isInside` 검사를 뺀 상태에서 실패하는 것으로 그 시험이 거르는지 본다
 
 - [ ] **Step 3: 짓는다**
 
