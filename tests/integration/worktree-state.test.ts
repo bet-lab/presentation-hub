@@ -30,6 +30,8 @@ async function repo(): Promise<string> {
 	await put('dir/b.txt', 'b\n');
 	await put('.gitignore', 'ignored/\nnode_modules/\n');
 	await git(['-C', tmp.dir, 'init', '-q']);
+	// 판정 함수는 이 기기의 환경으로 git 을 부른다. 이 기기의 전역 무시 규칙이 시험 파일을 가리지 않게 리포 설정으로 끈다
+	await git(['-C', tmp.dir, 'config', 'core.excludesFile', '/dev/null']);
 	await git(['-C', tmp.dir, 'add', '.']);
 	await git(['-C', tmp.dir, '-c', 'user.name=t', '-c', 'user.email=t@example.invalid', 'commit', '-q', '--no-gpg-sign', '-m', 'init']);
 	return tmp.dir;
