@@ -22,7 +22,7 @@ export { nextFrame } from './frame.ts';
 export type { EaseName } from './easing.ts';
 export { EASE_NAMES, ease } from './easing.ts';
 export { seededRandom } from './random.ts';
-export { THEME_CONTRACT, THEME_COLOR_NAMES } from './theme-contract.ts';
+export { THEME_CONTRACT, THEME_COLOR_NAMES, THEME_FONT_FAMILY_NAMES } from './theme-contract.ts';
 export type { FieldJson, SceneMetaJson } from './meta.ts';
 export { sceneMeta } from './meta.ts';
 

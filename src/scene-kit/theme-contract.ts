@@ -2,7 +2,8 @@
 // 엔진 화면의 값(--control-*, --progress-*, --z-*, --layout-sidebar-width)과 장면이 --scene-* 로 직접 갖는
 // 값(--shadow-*, --blur-glass, --radius-glass)은 넣지 않는다.
 
-const FONT_FAMILIES = ['--font-sans', '--font-heading', '--font-mono'] as const;
+/** 글꼴 가족을 담는 이름. 테마 정적 검사가 이 이름의 값을 font-family 값처럼 본다(테마가 싣는 가족과 일반 가족만) */
+export const THEME_FONT_FAMILY_NAMES = ['--font-sans', '--font-heading', '--font-mono'] as const;
 
 const FONT_SIZES = [
 	'--font-size-xs',
@@ -145,7 +146,7 @@ const CHARTS = [
 
 /** 테마가 정의해야 하는 변수 이름 전부(120개). 차례는 갈래의 차례다. */
 export const THEME_CONTRACT: readonly string[] = [
-	...FONT_FAMILIES,
+	...THEME_FONT_FAMILY_NAMES,
 	...FONT_SIZES,
 	...FONT_ROLES,
 	...FONT_WEIGHTS,
