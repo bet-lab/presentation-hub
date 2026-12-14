@@ -49,7 +49,11 @@ beforeAll(async () => {
 	scenes = JSON.parse(await readFile(join(DECKS, 'scenes.json'), 'utf8'));
 	accept = (await readCollection('accept')).map(({ name, text }) => ({ id: name, text }));
 	content = await tempDir('ph-contract-decks-');
+	// 덱마다 제 폴더에 둔다. 폴더 이름이 겹치면 나중 덱이 앞 덱의 파일을 덮어 앞 덱을 보지 못하므로 겹치지 않음을 단언한다
+	const folders = new Set<string>();
 	const put = async (folder: string, text: string): Promise<void> => {
+		expect(folders.has(folder), `덱 폴더 이름이 겹친다: ${folder}`).toBe(false);
+		folders.add(folder);
 		await mkdir(join(content.dir, 'decks', folder), { recursive: true });
 		await writeFile(join(content.dir, 'decks', folder, 'deck.json'), text);
 	};

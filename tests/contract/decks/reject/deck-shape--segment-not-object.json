@@ -1,0 +1,13 @@
+{
+  "v": 1,
+  "id": "deck-shape-segment-not-object",
+  "title": "객체가 아닌 구간",
+  "canvas": {
+    "w": 1280,
+    "h": 720
+  },
+  "theme": "default",
+  "segments": [
+    "one"
+  ]
+}
