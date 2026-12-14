@@ -1,0 +1,6 @@
+[
+	{ "rule": "base-imports", "path": "src/apps/player/main.ts", "line": 2 },
+	{ "rule": "base-imports", "path": "src/themes/default/theme.ts", "line": 1 },
+	{ "rule": "base-imports", "path": "src/scenes/title/Scene.svelte", "line": 2 },
+	{ "rule": "base-imports", "path": "src/platform/look.ts", "line": 1 }
+]

@@ -7,6 +7,7 @@ import {
 	isHubUi,
 	isNamePosition,
 	isPlatform,
+	isPlayerSide,
 	isSceneKit,
 	isServerOnly,
 	isShellFile,
@@ -132,9 +133,13 @@ const sliceImports: Rule = (files) => {
 // 플레이어 문서가 실을 수 있는 hub-ui 파일은 허브 토큰 변수 하나다(ADR-0017 규칙 3)
 const HUB_UI_TOKENS = 'src/hub-ui/styles/tokens.css';
 
-/** 플레이어 문서에 실리는 쪽: 플레이어 진입점, scene-kit, 기본 장면, 기본 테마(ADR-0017 규칙 3) */
-const isPlayerSide = (p: string): boolean =>
-	p.startsWith('src/apps/player/') || isSceneKit(p) || p.startsWith('src/scenes/') || p.startsWith('src/themes/');
+/** hub-ui 를 import해도 되는 파일: 엔진이 아닌 슬라이스의 화면 파일과 라우트의 .svelte(ADR-0017 규칙 2) */
+const mayImportHubUi = (a: Analysis, q: string): boolean => {
+	if (a.inRoutes(q) && q.endsWith('.svelte')) return true;
+	const own = sliceOf(q);
+	const role = roleOf(q);
+	return own !== null && !ENGINE_SLICES.includes(own) && (role === 'svelte' || role === 'svelte-ts');
+};
 
 /** hub-ui 가 import한 리포 파일의 자리 이름. hub-ui 안이면 null */
 const outsideHubUi = (a: Analysis, t: string): string | null => {
@@ -177,13 +182,23 @@ const baseImports: Rule = (files) => {
 				if (sliceOf(t.path) !== null) bad(p, edge, `기반이 슬라이스를 import한다(${t.path})`);
 				else if (isPlatform(p) && a.isWiring(t.path)) bad(p, edge, `platform 이 배선을 import한다(${t.path})`);
 			}
+			if (isPlayerSide(p)) {
+				// 플레이어 쪽은 다른 파일을 거쳐 닿는 hub-ui 도 문서에 싣는다. 다른 플레이어 쪽 파일은 제 간선을 스스로 보므로
+				// 지나가지 않는다. 길의 마지막 마디가 hub-ui 를 import하면 안 되는 파일이면 그 자리가 이미 걸리므로 여기서는 넘긴다
+				for (const chain of traceAll(a, edge, isHubUi, (q) => !isPlayerSide(q))) {
+					const target = chain[chain.length - 1] ?? '';
+					if (target === HUB_UI_TOKENS) continue;
+					if (chain.length === 1) {
+						bad(p, edge, `플레이어 문서에 실리는 파일은 hub-ui 의 styles/tokens.css 만 싣는다(${target})`);
+					} else if (mayImportHubUi(a, chain[chain.length - 2] ?? '')) {
+						bad(p, edge, `플레이어 문서에 실리는 파일이 다른 파일을 거쳐 hub-ui 를 싣는다(${via(p, chain)})`);
+					}
+				}
+				continue;
+			}
 			if (!isHubUi(t.path)) continue;
 			if (a.inRoutes(p) && p.endsWith('.svelte')) continue;
-			if (isPlayerSide(p)) {
-				if (t.path !== HUB_UI_TOKENS) bad(p, edge, `플레이어 문서에 실리는 파일은 hub-ui 의 styles/tokens.css 만 싣는다(${t.path})`);
-			} else {
-				bad(p, edge, `hub-ui 는 엔진이 아닌 슬라이스의 화면 파일과 라우트의 .svelte 만 import한다(${t.path})`);
-			}
+			bad(p, edge, `hub-ui 는 엔진이 아닌 슬라이스의 화면 파일과 라우트의 .svelte 만 import한다(${t.path})`);
 		}
 	}
 	return uniq(out);

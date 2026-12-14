@@ -72,6 +72,16 @@ describe('아키텍처 규칙', () => {
 		});
 	}
 
+	// bad 예시는 기대한 위반을 포함하는지만 본다. 아래 둘은 더 걸린 것도 없는지(두 번 보고, 엉뚱한 자리) 자리 목록을 그대로 맞춘다
+	it.each([
+		['base-imports', 'base-imports/bad-player-via-screen'],
+		['unresolved-import', 'unresolved-import/bad-player-alias']
+	] as const)('%s: %s 는 기대한 자리에서만 한 번씩 걸린다', (id, dir) => {
+		const where = (list: { path: string; line?: number }[]): string[] =>
+			list.map((v) => `${v.path}:${v.line ?? ''}`).sort();
+		expect(where(RULES[id](load(dir)))).toEqual(where(expected(dir)));
+	});
+
 	it('no-discriminant/good 의 값 클래스는 nominal-class 도 통과한다', () => {
 		// 위 루프는 폴더의 규칙 하나만 돌린다
 		expect(RULES['nominal-class'](load('no-discriminant/good'))).toEqual([]);
