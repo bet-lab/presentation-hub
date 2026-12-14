@@ -19,6 +19,11 @@ export type ThemeStyleOptions = {
 	styleLoaded(link: HTMLLinkElement): Promise<void>;
 	/** 테마 CSS(link)가 싣는 글꼴 파일 하나를 받아 무대에서 쓸 수 있게 되면 끝난다. 받지 못하면 거절한다 */
 	fontLoaded(link: HTMLLinkElement, url: string): Promise<void>;
+	/**
+	 * 한도 안에 받지 못한 글꼴 파일을 테마 CSS(link)에서 뗀다. 그 파일이 늦게 와도 이 스타일로는 쓰이지 않고, 무대 글자는
+	 * 그 테마의 다음 글꼴 가족으로 남는다
+	 */
+	dropFonts(link: HTMLLinkElement, urls: readonly string[]): void;
 	/** ms 뒤에 done 을 부른다. 돌려준 함수는 아직 부르지 않은 done 을 거둔다 */
 	after(ms: number, done: () => void): () => void;
 	fontTimeout: FontTimeout;
@@ -27,7 +32,8 @@ export type ThemeStyleOptions = {
 export type ThemeStyles = {
 	/**
 	 * 고른 테마를 건다. 세대에 없거나 CSS 를 읽지 못하면 default 를, 그것도 안 되면 테마 없이 간다. 그만두라는 신호가 오면
-	 * 기다림(스타일, 글꼴, 타이머)을 바로 거두고 끝난다. 그때의 결과는 쓰지 않는다.
+	 * 기다림(스타일, 글꼴, 타이머)을 바로 거두고 끝난다. 그때의 결과는 쓰지 않는다. 문서에 거는 일이나 한도에 걸린 글꼴을
+	 * 떼는 일이 던지면 거절한다(받지 못한 스타일·글꼴과 달리 알림으로 갈음하지 않는다).
 	 */
 	apply(chosen: ThemeName, library: ThemeLibrary, signal: AbortSignal): Promise<ThemeOutcome>;
 };
@@ -51,39 +57,94 @@ function until<T>(promise: Promise<T>, signal: AbortSignal): Promise<T | null> {
 	});
 }
 
+/** 문서에 건 테마 스타일 하나. 한도에 걸려 뗀 글꼴 파일의 주소를 그 스타일이 걸려 있는 동안 기억한다 */
+type Sheet = { readonly href: string; readonly link: HTMLLinkElement; readonly loaded: Promise<Sheet | null>; readonly dropped: Set<string> };
+/** 테마 이름 하나의 스타일: 읽혀서 걸린 것과, 그 이름의 새 주소라 읽히기를 기다리는 것 */
+type Slot = { shown: Sheet | null; next: Sheet | null };
+
 export function createThemeStyles(o: ThemeStyleOptions): ThemeStyles {
 	/**
-	 * 건 테마 스타일. 주소마다 한 번만 건다. 한 번 건 스타일은 문서에 남긴다(한 문서에 여러 테마의 CSS 가 함께 실려도 테마 뿌리
-	 * 선택자와 이름 규칙 때문에 서로 닿지 않는다. 허브 화면 계획 4.2절). 읽지 못한 스타일은 떼고 null 로 남긴다(다시 걸지 않는다).
-	 * 걸던 일을 그만둬도 읽기는 이어지고, 다음에 같은 테마를 고른 일이 그 결과를 받는다.
+	 * 테마 이름마다 걸린 스타일은 하나다. 테마를 고친 새 세대가 오면 같은 이름의 CSS 주소가 바뀐다(/g/<세대 id>/…). 새 주소의
+	 * 스타일이 읽히면 앞의 것을 문서에서 뗀다. 새 것이 읽히기 전에는 앞의 것을 두어, 그리던 화면이 테마를 잃지 않는다.
+	 * 이름이 다른 테마의 스타일은 문서에 함께 남는다(테마 뿌리 선택자와 이름 규칙 때문에 서로 닿지 않는다. 허브 화면 계획 4.2절).
+	 * 읽기를 기다리던 스타일은 같은 이름의 더 새 주소가 오면 바로 떼고, 늦게 읽혀도 걸지 않는다. 걸던 일을 그만둬도 읽기는
+	 * 이어지고, 다음에 같은 주소를 고른 일이 그 결과를 받는다. 읽지 못한 주소는 다시 걸지 않는다.
 	 */
-	const sheets = new Map<string, Promise<HTMLLinkElement | null>>();
+	const slots = new Map<string, Slot>();
+	const unreadable = new Set<string>();
 
-	const attach = (files: ThemeFiles): Promise<HTMLLinkElement | null> => {
-		const existing = sheets.get(files.css.href);
-		if (existing !== undefined) return existing;
+	const attach = (files: ThemeFiles): Promise<Sheet | null> => {
+		const href = files.css.href;
+		const slot = slots.get(files.name.text) ?? { shown: null, next: null };
+		slots.set(files.name.text, slot);
+		// 가장 나중에 고른 주소가 이긴다. 그 이름의 다른 주소를 기다리던 스타일은 뗀다(앞 세대로 돌아온 경우 포함)
+		if (slot.next !== null && slot.next.href !== href) {
+			slot.next.link.remove();
+			slot.next = null;
+		}
+		if (unreadable.has(href)) return Promise.resolve(null);
+		if (slot.shown?.href === href) return slot.shown.loaded;
+		if (slot.next !== null) return slot.next.loaded;
 		const link = o.doc.createElement('link');
 		link.rel = 'stylesheet';
-		link.href = files.css.href;
+		link.href = href;
 		link.dataset.themeStyle = files.name.text;
 		o.doc.head.append(link);
-		const loaded = o.styleLoaded(link).then(
-			() => link,
-			() => {
-				link.remove();
-				return null;
-			}
-		);
-		sheets.set(files.css.href, loaded);
-		return loaded;
+		let reading: Promise<void>;
+		try {
+			reading = o.styleLoaded(link);
+		} catch (error) {
+			link.remove();
+			throw error;
+		}
+		const sheet: Sheet = {
+			href,
+			link,
+			dropped: new Set(),
+			loaded: reading.then(
+				() => {
+					if (slot.next !== sheet) {
+						link.remove();
+						return null;
+					}
+					slot.shown?.link.remove();
+					slot.shown = sheet;
+					slot.next = null;
+					return sheet;
+				},
+				() => {
+					link.remove();
+					if (slot.next === sheet) {
+						slot.next = null;
+						unreadable.add(href);
+					}
+					return null;
+				}
+			)
+		};
+		slot.next = sheet;
+		return sheet.loaded;
 	};
 
-	/** 건 테마의 글꼴을 한도까지 기다린다. 받지 못한 글꼴을 덱이 적은 차례로 돌려준다 */
-	const waitFonts = (link: HTMLLinkElement, fonts: readonly ChunkUrl[], signal: AbortSignal): Promise<ChunkUrl[]> => {
-		if (fonts.length === 0 || signal.aborted) return Promise.resolve([]);
-		return new Promise((resolve) => {
+	/** 글꼴 확인을 부른다. 확인이 바로 던져도 그 글꼴의 실패로 돌려준다 */
+	const fontLoaded = (link: HTMLLinkElement, url: string): Promise<void> => {
+		try {
+			return o.fontLoaded(link, url);
+		} catch (error) {
+			return Promise.reject(error);
+		}
+	};
+
+	/**
+	 * 건 테마의 글꼴을 한도까지 기다린다. 받지 못한 글꼴을 덱이 적은 차례로 돌려준다. 한도가 지나도 오지 않은 글꼴은 그 스타일에서
+	 * 떼고 기억한다. 그 스타일이 걸려 있는 동안은 그 글꼴을 다시 기다리지 않고 받지 못한 글꼴로 센다.
+	 */
+	const waitFonts = (sheet: Sheet, fonts: readonly ChunkUrl[], signal: AbortSignal): Promise<ChunkUrl[]> => {
+		const asked = fonts.filter((font) => !sheet.dropped.has(font.href));
+		if (asked.length === 0 || signal.aborted) return Promise.resolve(fonts.filter((font) => sheet.dropped.has(font.href)));
+		return new Promise((resolve, reject) => {
 			const loaded = new Set<ChunkUrl>();
-			let settled = 0;
+			const settled = new Set<ChunkUrl>();
 			let finished = false;
 			let cancelTimer = (): void => {};
 			const finish = (): void => {
@@ -93,10 +154,24 @@ export function createThemeStyles(o: ThemeStyleOptions): ThemeStyles {
 				signal.removeEventListener('abort', finish);
 				resolve(fonts.filter((font) => !loaded.has(font)));
 			};
+			const giveUp = (): void => {
+				if (finished) return;
+				const late = asked.filter((font) => !settled.has(font)).map((font) => font.href);
+				try {
+					o.dropFonts(sheet.link, late);
+				} catch (error) {
+					finished = true;
+					signal.removeEventListener('abort', finish);
+					reject(error);
+					return;
+				}
+				for (const href of late) sheet.dropped.add(href);
+				finish();
+			};
 			signal.addEventListener('abort', finish, { once: true });
-			cancelTimer = o.after(o.fontTimeout.ms, finish);
-			for (const font of fonts) {
-				o.fontLoaded(link, font.href)
+			cancelTimer = o.after(o.fontTimeout.ms, giveUp);
+			for (const font of asked) {
+				fontLoaded(sheet.link, font.href)
 					.then(
 						() => {
 							loaded.add(font);
@@ -104,8 +179,8 @@ export function createThemeStyles(o: ThemeStyleOptions): ThemeStyles {
 						() => {}
 					)
 					.finally(() => {
-						settled += 1;
-						if (settled === fonts.length) finish();
+						settled.add(font);
+						if (settled.size === asked.length) finish();
 					});
 			}
 		});
@@ -113,21 +188,21 @@ export function createThemeStyles(o: ThemeStyleOptions): ThemeStyles {
 
 	return {
 		async apply(chosen, library, signal) {
-			let applied: { files: ThemeFiles; link: HTMLLinkElement } | null = null;
+			let applied: { files: ThemeFiles; sheet: Sheet } | null = null;
 			for (const name of themeCandidates(chosen)) {
 				const files = library.find(name);
 				if (files === null) continue;
-				const link = await until(attach(files), signal);
+				const sheet = await until(attach(files), signal);
 				if (signal.aborted) return new ThemeOutcome(new NoTheme(), []);
-				if (link !== null) {
-					applied = { files, link };
+				if (sheet !== null) {
+					applied = { files, sheet };
 					break;
 				}
 			}
 			const notices: ThemeNotice[] = [];
 			if (applied === null || !applied.files.name.is(chosen)) notices.push(new ThemeUnavailable(chosen));
 			if (applied === null) return new ThemeOutcome(new NoTheme(), notices);
-			const missing = await waitFonts(applied.link, applied.files.fonts, signal);
+			const missing = await waitFonts(applied.sheet, applied.files.fonts, signal);
 			if (missing.length > 0) notices.push(new FontsUnavailable(applied.files.name, missing));
 			return new ThemeOutcome(applied.files.name, notices);
 		}
@@ -164,10 +239,15 @@ const probeOf = (rule: CSSFontFaceRule): FontFace => {
 	return new FontFace(unquote(get('font-family')), get('src'), descriptors);
 };
 
+/** @font-face 규칙의 src 에 적힌 url 들(절대 주소) */
+const sourcesOf = (rule: CSSFontFaceRule, base: string): string[] =>
+	[...rule.style.getPropertyValue('src').matchAll(URL_IN_SRC)].map((m) => new URL(m[1] ?? m[2] ?? m[3] ?? '', base).href);
+
 /**
  * 테마 CSS(link)가 싣는 글꼴 파일 url 을 받는다. 테마 CSS 의 @font-face 가운데 src 에 url 이 있는 규칙을 찾고, 문서의 글꼴 목록
  * (document.fonts)에서 서술자가 같은 FontFace 를 load() 한다. CSS 가 만든 FontFace 는 src 를 내보이지 않으므로 서술자로 짝짓는다.
- * 무대 글자가 쓰기 전에 받아 두므로 stop 뒤에 글꼴이 바뀌지 않는다. 그런 FontFace 가 없거나 하나라도 받지 못하면 거절한다.
+ * 무대 글자가 쓰기 전에 받아 둔다. 한도 안에 오지 않은 글꼴은 dropThemeFonts 가 규칙째 떼므로, 늦게 와도 stop 뒤에 글꼴이
+ * 바뀌지 않는다. 그런 FontFace 가 없거나(뗀 글꼴 포함) 하나라도 받지 못하면 거절한다.
  */
 export function themeFontLoaded(link: HTMLLinkElement, url: string): Promise<void> {
 	const sheet = link.sheet;
@@ -176,10 +256,7 @@ export function themeFontLoaded(link: HTMLLinkElement, url: string): Promise<voi
 	const keys = new Set<string>();
 	for (const rule of Array.from(sheet.cssRules)) {
 		if (!(rule instanceof CSSFontFaceRule)) continue;
-		const urls = [...rule.style.getPropertyValue('src').matchAll(URL_IN_SRC)].map(
-			(m) => new URL(m[1] ?? m[2] ?? m[3] ?? '', base).href
-		);
-		if (urls.includes(url)) keys.add(fontFaceKey(probeOf(rule)));
+		if (sourcesOf(rule, base).includes(url)) keys.add(fontFaceKey(probeOf(rule)));
 	}
 	const faces: FontFace[] = [];
 	link.ownerDocument.fonts.forEach((face) => {
@@ -187,4 +264,19 @@ export function themeFontLoaded(link: HTMLLinkElement, url: string): Promise<voi
 	});
 	if (faces.length === 0) return Promise.reject(new Error(`이 글꼴 파일을 싣는 @font-face 를 문서에서 찾지 못했다: ${url}`));
 	return Promise.all(faces.map((face) => face.load())).then(() => undefined);
+}
+
+/**
+ * 테마 CSS(link)에서 src 에 urls 가운데 하나가 적힌 @font-face 규칙을 뗀다. CSS 가 만든 FontFace 는 문서의 글꼴 목록에서
+ * 지울 수 없고(FontFaceSet.delete 가 듣지 않는다) 받기를 그만둘 수도 없다. 규칙을 떼면 엔진이 그 FontFace 를 목록에서 빼므로,
+ * 받기가 늦게 끝나도 무대 글자는 그 테마의 다음 글꼴 가족으로 남는다. 스타일을 다시 걸면(새 세대의 주소) 규칙이 돌아온다.
+ */
+export function dropThemeFonts(link: HTMLLinkElement, urls: readonly string[]): void {
+	const sheet = link.sheet;
+	if (sheet === null || urls.length === 0) return;
+	const base = sheet.href ?? link.href;
+	for (let i = sheet.cssRules.length - 1; i >= 0; i--) {
+		const rule = sheet.cssRules.item(i);
+		if (rule instanceof CSSFontFaceRule && sourcesOf(rule, base).some((url) => urls.includes(url))) sheet.deleteRule(i);
+	}
 }

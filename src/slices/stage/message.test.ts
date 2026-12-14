@@ -228,6 +228,9 @@ function startFake(
 			throw new Error('load 길이 덱을 폈다');
 		},
 		fontLoaded: () => Promise.reject(new Error('load 길이 테마 글꼴을 기다렸다')),
+		dropFonts: () => {
+			throw new Error('load 길이 테마 글꼴을 뗐다');
+		},
 		after: () => {
 			throw new Error('load 길이 타이머를 걸었다');
 		},

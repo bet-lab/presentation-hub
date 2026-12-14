@@ -33,7 +33,7 @@ import {
 	type SceneModule
 } from './message.wire.ts';
 import { createStageFrame, mountSceneModule, type MountedSceneModule, type StageFrame } from './mount.client.ts';
-import { createThemeStyles, themeFontLoaded } from './theme.client.ts';
+import { createThemeStyles, dropThemeFonts, themeFontLoaded } from './theme.client.ts';
 
 // 플레이어. 부모 창(허브 화면)이 보낸 load·deck 을 받아 장면 청크를 불러오고, 스타일을 건 뒤 무대에 mount 한다.
 // load 는 장면 하나를 테마 없이, deck 은 덱을 펴서 정지 자리 하나를 그 덱의 테마로 그린다.
@@ -73,6 +73,8 @@ export type PlayerOptions = DeckExpander & {
 	styleLoaded(link: HTMLLinkElement): Promise<void>;
 	/** 테마 CSS(link)가 싣는 글꼴 파일 하나를 받아 무대에서 쓸 수 있게 되면 끝난다. 받지 못하면 거절한다 */
 	fontLoaded(link: HTMLLinkElement, url: string): Promise<void>;
+	/** 한도 안에 받지 못한 글꼴 파일을 테마 CSS(link)에서 뗀다. 늦게 와도 그 스타일로는 쓰이지 않는다 */
+	dropFonts(link: HTMLLinkElement, urls: readonly string[]): void;
 	/** ms 뒤에 done 을 부른다. 돌려준 함수는 아직 부르지 않은 done 을 거둔다 */
 	after(ms: number, done: () => void): () => void;
 	/** 테마 글꼴을 기다리는 한도(부트 값) */
@@ -105,6 +107,7 @@ export function createPlayer(o: PlayerOptions): { close(): void } {
 		doc,
 		styleLoaded: (link) => o.styleLoaded(link),
 		fontLoaded: (link, url) => o.fontLoaded(link, url),
+		dropFonts: (link, urls) => o.dropFonts(link, urls),
 		after: (ms, done) => o.after(ms, done),
 		fontTimeout: o.fontTimeout
 	});
@@ -224,9 +227,9 @@ export function createPlayer(o: PlayerOptions): { close(): void } {
 
 	/**
 	 * 지금 덱의 정지 자리를 그 자리의 기준 화면으로 그린다. 장면을 찾고, 테마를 걸고(알림은 바로 보낸다), 장면을 올린 뒤 stop 으로 답한다.
-	 * 같은 구간 안에서 움직여도 장면을 다시 올린다(기준 화면은 그 자리의 입력만으로 정해진다).
+	 * 같은 구간 안에서 움직여도 장면을 다시 올린다(기준 화면은 그 자리의 입력만으로 정해진다). 던지는 것은 showStop 이 받는다.
 	 */
-	const showStop = async (current: CurrentDeck, signal: AbortSignal): Promise<void> => {
+	const drawStop = async (current: CurrentDeck, signal: AbortSignal): Promise<void> => {
 		const { message, plan, at } = current;
 		const stop = stopAt(plan, at);
 		if (stop === null) throw new RangeError(`지금 덱 밖의 정지 자리다: ${at.value}`);
@@ -248,6 +251,15 @@ export function createPlayer(o: PlayerOptions): { close(): void } {
 			},
 			signal
 		);
+	};
+
+	/** 정지 자리를 그린다. 그리다 던지면(테마 걸기, 기준 화면의 입력) 그 까닭으로 stop-failed 를 답한다. 그만둔 일이면 답하지 않는다 */
+	const showStop = async (current: CurrentDeck, signal: AbortSignal): Promise<void> => {
+		try {
+			await drawStop(current, signal);
+		} catch (error) {
+			if (!signal.aborted) reply(stopFailedJson(current.message.seq, current.at, errorMessage(error)));
+		}
 	};
 
 	/** 덱을 편다. 펴는 함수가 던지면(장면 메타 목록의 꼴이 틀리다) 그 까닭으로 거절한다 */
@@ -394,6 +406,7 @@ export function startPlayer(o: DeckExpander & { root: HTMLElement; win: Window; 
 		importChunk: (url) => import(/* @vite-ignore */ url),
 		styleLoaded: linkLoaded,
 		fontLoaded: themeFontLoaded,
+		dropFonts: dropThemeFonts,
 		after: (ms, done) => {
 			const id = o.win.setTimeout(done, ms);
 			return () => o.win.clearTimeout(id);

@@ -1,7 +1,7 @@
 import { cp, mkdir, readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { expect, test, type Frame, type Page, type Route } from '@playwright/test';
+import { expect, test, type Frame, type Page, type Request, type Route } from '@playwright/test';
 import { THEME_CONTRACT } from '../../src/scene-kit/core.ts';
 import { copyFixtureContent } from '../helpers/content.ts';
 import { startHub, type Hub } from '../helpers/hub.ts';
@@ -30,8 +30,14 @@ const DECKS: Record<string, string> = {
 	plain: 'plain',
 	'with-font': 'with-font',
 	rejected: 'hub-token',
-	missing: 'nowhere'
+	missing: 'nowhere',
+	swap: 'swap'
 };
+
+/** swap 테마는 plain 에 뿌리 선언 하나를 더한 것이다. 고침 시험이 이 선언을 지워 새 세대를 만든다 */
+const SWAP_DECLARATION = '\tletter-spacing: 7px;\n';
+/** 감시가 바뀐 테마로 새 세대를 빌드해 화면에 알리기까지 기다리는 상한 */
+const WATCH_WAIT = 45_000;
 
 let hub: Hub;
 let root: string;
@@ -46,6 +52,11 @@ test.beforeAll(async () => {
 		await writeFile(join(root, 'decks', id, 'deck.json'), deckJson(id, theme));
 	}
 	await cp(REJECTED, join(root, 'themes', 'hub-token'), { recursive: true });
+	const plain = await readFile(join(root, 'themes', 'plain', 'theme.css'), 'utf8');
+	const swap = plain.replace('[data-theme="plain"] {\n', `[data-theme="swap"] {\n${SWAP_DECLARATION}`);
+	if (swap === plain) throw new Error('plain 테마의 뿌리 규칙을 찾지 못했다');
+	await mkdir(join(root, 'themes', 'swap'), { recursive: true });
+	await writeFile(join(root, 'themes', 'swap', 'theme.css'), swap);
 	hub = await startHub({ content: root, env: { HUB_TEST_PAGES: '1' } });
 });
 
@@ -217,6 +228,44 @@ async function shortFontTimeout(page: Page): Promise<void> {
 	});
 }
 
+/** 그 주소의 요청이 끝나면(응답을 다 받았거나 실패했다) 'finished' 나 실패의 글로 끝난다 */
+const requestEnd = (page: Page, url: string): Promise<string> =>
+	new Promise((resolve) => {
+		const finished = (request: Request): void => {
+			if (request.url() !== url) return;
+			off();
+			resolve('finished');
+		};
+		const failed = (request: Request): void => {
+			if (request.url() !== url) return;
+			off();
+			resolve(`failed: ${request.failure()?.errorText ?? ''}`);
+		};
+		const off = (): void => {
+			page.off('requestfinished', finished);
+			page.off('requestfailed', failed);
+		};
+		page.on('requestfinished', finished);
+		page.on('requestfailed', failed);
+	});
+
+/** 무대 글자를 그 테마의 글꼴로 그린 폭과, 글꼴 가족을 fallback 하나로 바꿔 그린 폭 */
+const widths = (frame: Frame, fallback: string): Promise<{ stage: number; fallback: number }> =>
+	frame.evaluate((family) => {
+		const h2 = document.querySelector('.ph-theme h2');
+		if (h2 === null) return { stage: NaN, fallback: NaN };
+		const probe = (fontFamily: string | null): number => {
+			const span = document.createElement('span');
+			span.textContent = h2.textContent;
+			if (fontFamily !== null) span.style.fontFamily = fontFamily;
+			h2.append(span);
+			const width = span.getBoundingClientRect().width;
+			span.remove();
+			return width;
+		};
+		return { stage: probe(null), fallback: probe(family) };
+	}, fallback);
+
 /** 첫 deck 을 받은 때부터 그 덱의 첫 stop 까지(ms) */
 async function readyTime(page: Page, frame: Frame): Promise<number> {
 	const deckAt = await frame.evaluate(() => {
@@ -248,7 +297,16 @@ test('글꼴 파일이 오지 않거나 늦게 와도 준비됨이 시간 한도
 			expect(elapsed, kind).toBeLessThan(FONT_TIMEOUT_MS + 2000);
 			expect((await replies(page)).map((r) => r.type).slice(0, 2), kind).toEqual(['font-unavailable', 'stop']);
 			if (kind === 'late') {
+				// 한도 뒤에 온 글꼴은 stop 뒤의 화면을 바꾸지 않는다. 붙잡은 응답을 내주고 그 응답이 다 온 뒤에 견준다
+				const before = { width: await widths(frame, 'sans-serif'), replies: (await replies(page)).length };
+				expect(before.width.stage).toBe(before.width.fallback);
+				const ended = held.map((route) => requestEnd(page, route.request().url()));
 				for (const route of held.splice(0)) await route.fallback();
+				expect(await Promise.all(ended), kind).toEqual(ended.map(() => 'finished'));
+				// 문서의 글꼴 목록에 받는 중인 글꼴이 남지 않았다(늦게 온 글꼴이 목록에 있으면 그것을 다 받은 뒤다)
+				await frame.evaluate(() => document.fonts.ready.then(() => undefined));
+				expect(await widths(frame, 'sans-serif'), kind).toEqual(before.width);
+				expect((await replies(page)).length, kind).toBe(before.replies);
 				await expect(page.getByTestId('embed-stop')).toHaveAttribute('data-at', '0');
 			}
 		} finally {
@@ -257,23 +315,6 @@ test('글꼴 파일이 오지 않거나 늦게 와도 준비됨이 시간 한도
 		}
 	}
 });
-
-/** 무대 글자를 그 테마의 글꼴로 그린 폭과, 글꼴 가족을 fallback 하나로 바꿔 그린 폭 */
-const widths = (frame: Frame, fallback: string): Promise<{ stage: number; fallback: number }> =>
-	frame.evaluate((family) => {
-		const h2 = document.querySelector('.ph-theme h2');
-		if (h2 === null) return { stage: NaN, fallback: NaN };
-		const probe = (fontFamily: string | null): number => {
-			const span = document.createElement('span');
-			span.textContent = h2.textContent;
-			if (fontFamily !== null) span.style.fontFamily = fontFamily;
-			h2.append(span);
-			const width = span.getBoundingClientRect().width;
-			span.remove();
-			return width;
-		};
-		return { stage: probe(null), fallback: probe(family) };
-	}, fallback);
 
 test('글꼴 파일이 오지 않으면 그 테마의 다음 글꼴 가족으로 그리고 font-unavailable 을 알린다', async ({ page }) => {
 	await record(page);
@@ -306,4 +347,36 @@ test('with-font 테마의 글꼴이 실제로 받아져 무대 글자에 걸린�
 	const seen = await widths(frame, 'sans-serif');
 	expect(seen.stage).toBeGreaterThan(0);
 	expect(seen.stage).not.toBe(seen.fallback);
+});
+
+// ---------- 테마를 고친 새 세대 ----------
+
+test('같은 플레이어 문서에 테마를 고친 새 세대가 오면 지운 선언이 무대에서 사라지고 그 테마의 스타일은 하나다', async ({ page }) => {
+	await record(page);
+	const frame = await openDeck(page, 'swap');
+	const first = await page.getByTestId('embed-page').getAttribute('data-generation');
+	if (first === null || first === '') throw new Error('지금 세대를 읽지 못했다');
+	await frame.evaluate(() => Object.assign(window, { __mark: 'first-document' }));
+	const spacing = (): Promise<string> =>
+		frame.evaluate(() => {
+			const el = document.querySelector('.ph-theme');
+			return el === null ? '' : getComputedStyle(el).letterSpacing;
+		});
+	expect(await spacing()).toBe('7px');
+	const stopsBefore = await stopCount(page);
+
+	// 테마 파일의 선언 하나를 지운다. 플레이어 파일은 그대로라 허브는 문서를 두고 새 세대의 덱만 다시 보낸다
+	const file = join(root, 'themes', 'swap', 'theme.css');
+	const css = await readFile(file, 'utf8');
+	expect(css).toContain(SWAP_DECLARATION);
+	await writeFile(file, css.replace(SWAP_DECLARATION, ''));
+	await expect(page.getByTestId('embed-page')).not.toHaveAttribute('data-generation', first, { timeout: WATCH_WAIT });
+	const second = await page.getByTestId('embed-page').getAttribute('data-generation');
+	await expect.poll(() => stopCount(page)).toBeGreaterThan(stopsBefore);
+
+	expect(await frame.evaluate(() => Reflect.get(window, '__mark'))).toBe('first-document');
+	expect(await spacing()).toBe('normal');
+	const links = frame.locator('link[data-theme-style="swap"]');
+	await expect(links).toHaveCount(1);
+	expect(await links.getAttribute('href')).toContain(`/g/${second}/`);
 });

@@ -110,6 +110,8 @@ type Harness = {
 	/** 걸린 타이머를 모두 부른다(한도가 지났다) */
 	elapse(): void;
 	fontCalls: { theme: string | undefined; url: string }[];
+	/** 한도에 걸려 테마 스타일에서 뗀 글꼴(그 스타일의 주소와 글꼴 주소) */
+	dropped: { css: string; fonts: string[] }[];
 	expandCalls: unknown[][];
 	mounts: unknown[];
 };
@@ -155,6 +157,7 @@ function start(o: HarnessOptions = {}): Harness {
 	};
 	const timers: { ms: number; done(): void; live: boolean }[] = [];
 	const fontCalls: Harness['fontCalls'] = [];
+	const dropped: Harness['dropped'] = [];
 	const expandCalls: unknown[][] = [];
 	const player = createPlayer({
 		root,
@@ -168,6 +171,9 @@ function start(o: HarnessOptions = {}): Harness {
 		fontLoaded: (link, url) => {
 			fontCalls.push({ theme: link.dataset.themeStyle, url });
 			return o.fontLoaded === undefined ? Promise.resolve() : o.fontLoaded(url);
+		},
+		dropFonts: (link, urls) => {
+			dropped.push({ css: link.href, fonts: [...urls] });
 		},
 		after: (ms, done) => {
 			const timer = { ms, done, live: true };
@@ -200,6 +206,7 @@ function start(o: HarnessOptions = {}): Harness {
 			}
 		},
 		fontCalls,
+		dropped,
 		expandCalls,
 		mounts
 	};
@@ -325,6 +332,68 @@ describe('deck 그리기', () => {
 	});
 });
 
+// 테마를 고친 새 세대가 오면 같은 테마 이름의 CSS 주소가 바뀐다(/g/<세대 id>/…). 문서는 그대로다
+const GEN_A = '/g/aaaaaaaaaaaaaaaa';
+const GEN_B = '/g/bbbbbbbbbbbbbbbb';
+const brandCss = (gen: string): string => `${gen}/themes/brand/theme-33333333.css`;
+const brandOf = (gen: string, fonts: string[] = []): ThemesJson => ({ brand: { css: brandCss(gen), fonts } });
+
+describe('같은 테마 이름의 새 세대', () => {
+	it('같은 이름의 다른 주소가 읽히면 앞의 스타일을 떼어 그 이름의 스타일은 하나다. 새 것이 읽히는 동안에는 앞의 것이 남는다', async () => {
+		const heldB = deferred<void>();
+		const h = start({ styleLoaded: (link) => (link.href.includes(GEN_B) ? heldB.promise : Promise.resolve()) });
+		h.send(deckMessage(1, { themes: brandOf(GEN_A) }));
+		await settle();
+		expect(themeLinks()).toEqual([{ href: abs(brandCss(GEN_A)), theme: 'brand' }]);
+
+		h.send(deckMessage(2, { themes: brandOf(GEN_B) }));
+		await settle();
+		// 새 스타일이 아직 읽히지 않았다. 그리던 화면이 테마를 잃지 않게 앞의 것을 남긴다
+		expect(themeLinks().map((l) => l.href)).toEqual([abs(brandCss(GEN_A)), abs(brandCss(GEN_B))]);
+
+		heldB.resolve();
+		await settle();
+		expect(themeLinks()).toEqual([{ href: abs(brandCss(GEN_B)), theme: 'brand' }]);
+		expect(stops(h.replies)).toEqual([
+			{ type: 'stop', seq: 1, at: 1 },
+			{ type: 'stop', seq: 2, at: 1 }
+		]);
+	});
+
+	it('A 에서 B 로 갔다가 A 로 돌아오면 A 의 스타일 하나만 걸린다', async () => {
+		const h = start();
+		h.send(deckMessage(1, { themes: brandOf(GEN_A) }));
+		await settle();
+		h.send(deckMessage(2, { themes: brandOf(GEN_B) }));
+		await settle();
+		h.send(deckMessage(3, { themes: brandOf(GEN_A) }));
+		await settle();
+		expect(themeLinks()).toEqual([{ href: abs(brandCss(GEN_A)), theme: 'brand' }]);
+		expect(stops(h.replies)).toHaveLength(3);
+	});
+
+	it('B 가 읽히는 동안 밀려난 A 의 읽기가 늦게 끝나도 A 는 걸린 채 남지 않는다', async () => {
+		const heldA = deferred<void>();
+		const heldB = deferred<void>();
+		const h = start({
+			styleLoaded: (link) => (link.href.includes(GEN_A) ? heldA.promise : link.href.includes(GEN_B) ? heldB.promise : Promise.resolve())
+		});
+		h.send(deckMessage(1, { themes: brandOf(GEN_A) }));
+		await settle();
+		h.send(deckMessage(2, { themes: brandOf(GEN_B) }));
+		await settle();
+		heldA.resolve();
+		await settle();
+		expect(themeLinks().map((l) => l.href)).toEqual([abs(brandCss(GEN_B))]);
+
+		heldB.resolve();
+		await settle();
+		expect(themeLinks()).toEqual([{ href: abs(brandCss(GEN_B)), theme: 'brand' }]);
+		expect(h.replies).toEqual([{ type: 'stop', seq: 2, at: 1 }]);
+		expect(themeRoot(h.root).dataset.theme).toBe('brand');
+	});
+});
+
 describe('deck 의 글꼴', () => {
 	it('글꼴 하나를 받지 못하면 font-unavailable 에 그 주소를 담아 stop 보다 먼저 보내고 그대로 그린다', async () => {
 		const h = start({ fontLoaded: (url) => (url.endsWith('/b1.woff2') ? Promise.reject(new Error('404')) : Promise.resolve()) });
@@ -365,6 +434,91 @@ describe('deck 의 글꼴', () => {
 		b1.resolve();
 		await settle();
 		expect(h.replies).toHaveLength(2);
+	});
+
+	it('한도에 걸린 글꼴은 테마 스타일에서 떼고, 그 스타일이 걸려 있는 동안 key·theme·deck 에서도 기다리지 않고 받지 못한 글꼴로 알린다', async () => {
+		const b1 = deferred<void>();
+		const h = start({
+			fontTimeoutMs: 250,
+			fontLoaded: (url) => (url.endsWith('/b1.woff2') ? b1.promise : Promise.resolve())
+		});
+		h.send(deckMessage(1, { at: 0 }));
+		await settle();
+		expect(h.dropped).toEqual([]);
+		h.elapse();
+		await settle();
+		// 장면을 올리기 전에 뗀다. 늦게 와도 그 스타일로는 그려지지 않는다
+		expect(h.dropped).toEqual([{ css: abs(THEME_CSS.brand), fonts: [abs(FONT.brand1)] }]);
+		expect(h.replies).toEqual([
+			{ type: 'font-unavailable', seq: 1, theme: 'brand', fonts: [abs(FONT.brand1)] },
+			{ type: 'stop', seq: 1, at: 0 }
+		]);
+		b1.resolve();
+		await settle();
+
+		const before = h.fontCalls.length;
+		h.send(key('ArrowRight'));
+		await settle();
+		h.send({ type: 'theme', theme: 'default' });
+		await settle();
+		h.send({ type: 'theme', theme: 'brand' });
+		await settle();
+		h.send(deckMessage(2, { at: 0 }));
+		await settle();
+		// 한도를 다시 기다리지 않는다(타이머를 부르지 않았다). 뗀 글꼴은 다시 받지 않는다
+		expect(h.timers()).toEqual([]);
+		expect(h.fontCalls.slice(before).map((c) => c.url)).toEqual([
+			abs(FONT.brand2),
+			abs(FONT.default1),
+			abs(FONT.brand2),
+			abs(FONT.brand2)
+		]);
+		expect(h.replies.slice(2)).toEqual([
+			{ type: 'font-unavailable', seq: 1, theme: 'brand', fonts: [abs(FONT.brand1)] },
+			{ type: 'stop', seq: 1, at: 1 },
+			{ type: 'stop', seq: 1, at: 1 },
+			{ type: 'font-unavailable', seq: 1, theme: 'brand', fonts: [abs(FONT.brand1)] },
+			{ type: 'stop', seq: 1, at: 1 },
+			{ type: 'font-unavailable', seq: 2, theme: 'brand', fonts: [abs(FONT.brand1)] },
+			{ type: 'stop', seq: 2, at: 0 }
+		]);
+		expect(h.dropped).toHaveLength(1);
+	});
+
+	it('새 세대의 스타일이 걸리면 앞 세대에서 한도에 걸린 글꼴을 다시 받는다', async () => {
+		const late = deferred<void>();
+		const fontA = `${GEN_A}/themes/brand/fonts/b1.woff2`;
+		const fontB = `${GEN_B}/themes/brand/fonts/b1.woff2`;
+		const h = start({ fontTimeoutMs: 250, fontLoaded: (url) => (url.includes(GEN_A) ? late.promise : Promise.resolve()) });
+		h.send(deckMessage(1, { themes: brandOf(GEN_A, [fontA]) }));
+		await settle();
+		h.elapse();
+		await settle();
+		h.send(deckMessage(2, { themes: brandOf(GEN_B, [fontB]) }));
+		await settle();
+		expect(h.fontCalls.map((c) => c.url)).toEqual([abs(fontA), abs(fontB)]);
+		expect(h.replies).toEqual([
+			{ type: 'font-unavailable', seq: 1, theme: 'brand', fonts: [abs(fontA)] },
+			{ type: 'stop', seq: 1, at: 1 },
+			{ type: 'stop', seq: 2, at: 1 }
+		]);
+		expect(themeLinks()).toEqual([{ href: abs(brandCss(GEN_B)), theme: 'brand' }]);
+	});
+
+	it('글꼴 확인이 던지면 그 글꼴을 받지 못한 글꼴로 알리고 stop 이 온다', async () => {
+		const h = start({
+			fontLoaded: (url) => {
+				if (url.endsWith('/b1.woff2')) throw new Error('글꼴 확인이 던졌다');
+				return Promise.resolve();
+			}
+		});
+		h.send(deckMessage(1));
+		await settle();
+		expect(h.replies).toEqual([
+			{ type: 'font-unavailable', seq: 1, theme: 'brand', fonts: [abs(FONT.brand1)] },
+			{ type: 'stop', seq: 1, at: 1 }
+		]);
+		expect(h.timers()).toEqual([]);
 	});
 
 	it('theme-unavailable 과 font-unavailable 이 함께면 그 차례로 stop 보다 먼저 온다. font 의 theme 은 실제로 건 id 다', async () => {
@@ -440,6 +594,27 @@ describe('deck 의 실패', () => {
 		h.send(deckMessage(2, { at: 2, scenes: { b: { js: `${GEN}/scenes/missing.js`, css: [] } } }));
 		await settle();
 		expect(h.replies[1]).toEqual({ type: 'stop-failed', seq: 2, at: 2, message: expect.stringContaining('없는 청크') });
+	});
+
+	it('테마를 거는 일이 던지면 stop-failed 로 답하고 걸던 스타일을 남기지 않는다. 덱은 남아 다음 key 를 받는다', async () => {
+		let broken = true;
+		const h = start({
+			styleLoaded: (link) => {
+				if (broken && link.dataset.themeStyle !== undefined) throw new Error('스타일 확인이 던졌다');
+				return Promise.resolve();
+			}
+		});
+		h.send(deckMessage(1, { at: 0 }));
+		await settle();
+		expect(h.replies).toEqual([{ type: 'stop-failed', seq: 1, at: 0, message: expect.stringContaining('스타일 확인이 던졌다') }]);
+		expect(themeLinks()).toEqual([]);
+		expect(h.mounts).toEqual([]);
+
+		broken = false;
+		h.send(key('ArrowRight'));
+		await settle();
+		expect(h.replies.slice(1)).toEqual([{ type: 'stop', seq: 1, at: 1 }]);
+		expect(themeLinks()).toEqual([{ href: abs(THEME_CSS.brand), theme: 'brand' }]);
 	});
 });
 
