@@ -1,0 +1,4 @@
+[
+	{ "rule": "engine-no-svelte", "path": "src/slices/stage/mount.client.ts", "line": 1 },
+	{ "rule": "engine-no-svelte", "path": "src/scene-kit/core.ts", "line": 3 }
+]
