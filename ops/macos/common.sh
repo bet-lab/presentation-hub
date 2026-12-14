@@ -1,0 +1,65 @@
+# shellcheck shell=bash
+# install.sh 와 uninstall.sh 가 함께 쓰는 것. 따로 돌리지 않는다(source 한다).
+# 이 파일에는 기기의 경로·호스트 이름·포트를 적지 않는다. 모두 설치할 때 받는다.
+
+LABEL_PREFIX=dev.presentation-hub
+
+fail() {
+	printf '%s\n' "$*" >&2
+	exit 1
+}
+
+# 서비스 이름은 소문자·숫자·하이픈이다. 라벨, 로그 파일, 상태 폴더의 이름이 된다
+check_name() {
+	case "$1" in
+	'' | -* | *[!a-z0-9-]*) fail "이름은 소문자·숫자·하이픈으로 쓰고 하이픈으로 시작하지 않는다: '$1'" ;;
+	esac
+}
+
+check_port() {
+	case "$2" in
+	'' | *[!0-9]*) fail "$1 는 1–65535 의 수다: '$2'" ;;
+	esac
+	if [ "$2" -lt 1 ] || [ "$2" -gt 65535 ]; then
+		fail "$1 는 1–65535 의 수다: '$2'"
+	fi
+}
+
+label_of() { printf '%s.%s' "$LABEL_PREFIX" "$1"; }
+plist_of() { printf '%s/Library/LaunchAgents/%s.plist' "$HOME" "$(label_of "$1")"; }
+log_of() { printf '%s/Library/Logs/presentation-hub/%s.log' "$HOME" "$1"; }
+state_of() { printf '%s/Library/Application Support/presentation-hub/%s' "$HOME" "$1"; }
+
+# Tailscale CLI. TAILSCALE 로 바꿔 끼울 수 있다(시험). 없으면 PATH 의 tailscale, 그다음 macOS 앱 안의 CLI 다
+find_tailscale() {
+	if [ -n "${TAILSCALE:-}" ]; then
+		printf '%s' "$TAILSCALE"
+	elif command -v tailscale >/dev/null 2>&1; then
+		command -v tailscale
+	elif [ -x /Applications/Tailscale.app/Contents/MacOS/Tailscale ]; then
+		printf '%s' /Applications/Tailscale.app/Contents/MacOS/Tailscale
+	else
+		fail 'tailscale CLI 를 찾지 못했다. TAILSCALE 에 그 경로를 준다'
+	fi
+}
+
+# `tailscale serve status --json` 에서 HTTPS 포트 $2 의 쓰임을 본다($1 은 쓸 node). 표준 입력으로 상태를 받는다.
+# 답: free(아무도 쓰지 않음) | proxy <대상>(그 포트가 경로 / 하나에서 http://127.0.0.1:<포트> 로만 이어진다) | taken <설명>
+serve_use() {
+	"$1" -e '
+		const port = process.argv[1];
+		let text = "";
+		process.stdin.setEncoding("utf8").on("data", (s) => (text += s)).on("end", () => {
+			const status = text.trim() === "" ? {} : JSON.parse(text);
+			const tcp = (status.TCP ?? {})[port];
+			const web = Object.entries(status.Web ?? {}).filter(([hostPort]) => hostPort.endsWith(":" + port));
+			if (tcp === undefined && web.length === 0) return console.log("free");
+			const handlers = web.length === 1 ? Object.entries(web[0][1].Handlers ?? {}) : [];
+			const proxy = handlers.length === 1 && handlers[0][0] === "/" ? handlers[0][1].Proxy : undefined;
+			const local = typeof proxy === "string" ? /^http:\/\/127\.0\.0\.1:(\d+)\/?$/.exec(proxy) : null;
+			const funnel = Object.keys(status.AllowFunnel ?? {}).some((hostPort) => hostPort.endsWith(":" + port));
+			if (tcp?.HTTPS === true && local !== null && !funnel) return console.log("proxy http://127.0.0.1:" + local[1]);
+			console.log("taken " + JSON.stringify({ tcp, web: Object.fromEntries(web) }));
+		});
+	' "$2"
+}

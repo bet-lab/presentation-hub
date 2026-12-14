@@ -1,0 +1,67 @@
+# 허브 서비스 운영
+
+허브를 macOS 사용자 LaunchAgent 로 띄우고, 테일넷 전용 HTTPS 주소(Tailscale Serve)로 연다. 서비스는 `pnpm build` 가 만든 프로덕션 빌드(`build/index.js`)를 `node` 로 실행하고 `127.0.0.1` 에만 묶는다. Vite 개발 서버는 쓰지 않는다. 운영 규칙은 Handbook의 [허브 서비스 운영](../docs/handbook/operations.md#허브-서비스-운영)이 정본이고, 정상 동작의 확인 절차와 기록은 [허브 서비스 확인](../docs/checks/hub-service.md)에 있다.
+
+이 폴더에는 기기의 경로, 호스트 이름, 포트를 적지 않는다. 모두 설치할 때 받는다.
+
+## 파일
+
+| 파일 | 하는 일 |
+| --- | --- |
+| `macos/presentation-hub.plist.template` | LaunchAgent 의 틀. 설치 스크립트가 자리 표시를 채운다 |
+| `macos/install.sh` | 빌드, 서비스 등록, Serve 항목 하나 더하기, 확인 |
+| `macos/uninstall.sh` | 그 서비스와 그 Serve 항목만 걷기 |
+| `macos/common.sh` | 두 스크립트가 함께 쓰는 것(이름·경로 규칙, Serve 상태 읽기) |
+
+## 설치와 다시 설치
+
+```sh
+ops/macos/install.sh --name <이름> --port <포트> --https-port <포트> [--checkout <경로>] [--content <경로>]
+```
+
+- **이름.** 소문자·숫자·하이픈이다. 라이브 허브는 `live` 처럼 짧게 둔다.
+- **포트 고르기.** `--port` 는 서버가 듣는 `127.0.0.1` 의 포트, `--https-port` 는 테일넷 HTTPS 포트다. `tailscale serve status --json` 과 `lsof -nP -iTCP -sTCP:LISTEN` 으로 비어 있는 값을 고른다. 설치 스크립트도 그 HTTPS 포트를 다른 대상이 이미 쓰면 아무것도 바꾸지 않고 멈춘다.
+- **체크아웃.** 없으면 이 스크립트가 든 체크아웃이다. 서비스의 `WorkingDirectory` 가 이 폴더를 가리키므로, 서비스가 도는 동안 그 체크아웃을 지우지 않는다. 오래 띄울 라이브 허브는 오래 남는 체크아웃(`main`)을 가리키게 한다.
+- **내용 폴더.** 없으면 허브의 `examples/content` 다.
+- `--dry-run` 은 확인만 하고, 바꿀 일을 `would:` 줄로, 쓸 plist 를 그 뒤에 낸다.
+
+스크립트가 하는 일은 차례대로 다음과 같다.
+
+1. 체크아웃의 `.node-version` 과 서비스가 실행할 Node 의 판이 같은지 본다. 다르면 멈춘다. plist 에는 링크를 푼 Node 의 실제 경로를 적어, 패키지 관리자가 `node` 링크를 다른 판으로 옮겨도 서비스가 조용히 다른 판으로 돌지 않게 한다. Node 판을 올린 뒤에는 다시 설치한다.
+2. Serve 에서 그 HTTPS 포트를 다른 대상이 쓰는지 본다. 쓰면 멈춘다. 이 허브의 대상(`http://127.0.0.1:<포트>`)이 이미 있으면 그대로 둔다.
+3. `pnpm install --frozen-lockfile && pnpm build`.
+4. `~/Library/LaunchAgents/dev.presentation-hub.<이름>.plist` 를 쓰고 `launchctl bootstrap gui/<uid>` 로 올린다. 같은 이름이 이미 올라가 있으면 내렸다가 올린다. `RunAtLoad` 와 `KeepAlive` 가 켜져 있어 로그인하면 켜지고 비정상 종료 뒤 다시 켜진다.
+5. 서비스가 `127.0.0.1:<포트>` 에서 답하면 `tailscale serve --bg --https=<포트> http://127.0.0.1:<포트>` 로 항목 하나만 더한다.
+6. 테일넷 HTTPS 주소가 200 으로 답하는지 보고, 서비스의 pid 와 주소를 낸다.
+
+허브 코드를 갱신할 때는 체크아웃이 `main` 을 받은 뒤 같은 명령을 다시 돌린다. 빌드와 재시작 동안에는 허브를 쓸 수 없다.
+
+## 자리
+
+| 무엇 | 자리 |
+| --- | --- |
+| 서비스 라벨 | `dev.presentation-hub.<이름>` |
+| 로그(표준 출력과 오류) | `~/Library/Logs/presentation-hub/<이름>.log` |
+| 상태 폴더 | `~/Library/Application Support/presentation-hub/<이름>/`. 세대 캐시(`cache/`, 서버의 `HUB_CACHE_DIR`)와 설치 기록(`service.json`) |
+
+서비스의 환경은 `HOST=127.0.0.1`, `PORT`, `PRESENTATION_CONTENT`, `HUB_CACHE_DIR`, `PATH` 다. `PATH` 에는 Node 의 폴더, `pnpm` 과 `git` 의 폴더, 시스템 폴더만 넣는다. 빌더가 내용 폴더의 의존성을 `pnpm` 으로 설치하는데, launchd 의 기본 `PATH` 에는 `pnpm` 이 없다.
+
+## 상태 보기와 걷기
+
+```sh
+launchctl print gui/$(id -u)/dev.presentation-hub.<이름>   # state, pid
+tail -f ~/Library/Logs/presentation-hub/<이름>.log
+ops/macos/uninstall.sh --name <이름> [--dry-run]
+```
+
+`uninstall.sh` 는 서비스를 내리고 plist 를 지운다. Serve 에서는 설치 기록의 HTTPS 포트가 이 서비스의 대상으로만 이어질 때 그 항목 하나만 걷고, 다른 대상이면 건드리지 않는다. 로그와 상태 폴더는 남긴다.
+
+## 브랜치 빌드와 PoC
+
+시안이나 PoC 의 브랜치 빌드도 같은 스크립트로 띄운다. 다른 이름과 포트를 주고 `--checkout` 에 그 워크트리를 준다. 보이기가 끝나면 `uninstall.sh` 로 걷는다. 서비스가 그 워크트리를 가리키는 동안에는 그 워크트리를 지우지 않는다.
+
+## 지키는 것
+
+- 기존 Serve 설정은 지우거나 초기화하지 않는다(`tailscale serve reset` 을 쓰지 않는다). 이 허브의 항목 하나만 더하거나 걷는다.
+- Tailscale Funnel 은 쓰지 않는다. 주소는 테일넷 안에서만 열린다.
+- 바꿔 끼우기(시험): `NODE`(서비스가 실행할 node), `PNPM`, `TAILSCALE`. `tests/integration/ops.test.ts` 가 가짜 `tailscale` 과 `--dry-run` 으로 스크립트를 본다.
