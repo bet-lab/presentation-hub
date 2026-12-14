@@ -421,25 +421,39 @@ const dataFields = (container: ts.Node, checker: ts.TypeChecker): Field[] => {
 	return [];
 };
 
-/** 물려받은 것까지 센, 실제로 보관하는 필드의 수. 기반 클래스의 선언을 찾지 못하면 셀 수 없다(undefined). */
-const storedFieldCount = (
-	checker: ts.TypeChecker,
-	node: ts.ClassLikeDeclaration,
-	seen: Set<ts.Node> = new Set()
-): number | undefined => {
-	if (seen.has(node)) return undefined;
-	seen.add(node);
-	let count = dataFields(node, checker).length;
-	for (const clause of node.heritageClauses ?? []) {
-		if (clause.token !== ts.SyntaxKind.ExtendsKeyword) continue;
-		for (const base of clause.types) {
-			const declaration = checker.getTypeAtLocation(base).getSymbol()?.declarations?.find(ts.isClassLike);
-			const inherited = declaration === undefined ? undefined : storedFieldCount(checker, declaration, seen);
-			if (inherited === undefined) return undefined;
-			count += inherited;
-		}
+/** 클래스 선언의 인스턴스 타입. */
+const instanceTypeOf = (checker: ts.TypeChecker, node: ts.ClassLikeDeclaration): ts.Type | undefined => {
+	if (node.name !== undefined) {
+		const symbol = checker.getSymbolAtLocation(node.name);
+		return symbol && checker.getDeclaredTypeOfSymbol(symbol);
 	}
-	return count;
+	return checker.getTypeAtLocation(node).getConstructSignatures()[0]?.getReturnType();
+};
+
+type InheritedField = { name: string; type: ts.Type };
+
+/**
+ * 인스턴스가 기반 클래스에서 물려받아 보관하는 필드. 타입은 이 클래스가 대입한 타입 인자를 반영한다.
+ * 이 클래스가 같은 키를 다시 선언한 필드는 제 필드이므로 넣지 않는다. 기반 타입을 풀지 못하면 셀 수 없다(undefined).
+ */
+const inheritedFields = (checker: ts.TypeChecker, node: ts.ClassLikeDeclaration): InheritedField[] | undefined => {
+	const bases = (node.heritageClauses ?? [])
+		.filter((clause) => clause.token === ts.SyntaxKind.ExtendsKeyword)
+		.flatMap((clause) => clause.types);
+	if (bases.length === 0) return [];
+	if (bases.some((base) => (checker.getTypeAtLocation(base).flags & ts.TypeFlags.Any) !== 0)) return undefined;
+	const type = instanceTypeOf(checker, node);
+	if (type === undefined) return undefined;
+	const own = (declaration: ts.Declaration): boolean =>
+		(ts.isParameter(declaration) ? declaration.parent.parent : declaration.parent) === node;
+	const stored = (declaration: ts.Declaration): boolean => isInstanceField(declaration) || ts.isPropertySignature(declaration);
+	const fields: InheritedField[] = [];
+	for (const prop of checker.getPropertiesOfType(type)) {
+		const declarations = prop.declarations ?? [];
+		if (declarations.some(own) || !declarations.some(stored)) continue;
+		fields.push({ name: prop.getName().replace(/^__#\d+@#/, ''), type: checker.getTypeOfSymbol(prop) });
+	}
+	return fields;
 };
 
 const fieldType = (checker: ts.TypeChecker, field: Field): ts.Type => {
@@ -670,9 +684,15 @@ const noDiscriminant: Rule = (files) => {
 			}
 			if (isContainer(node)) {
 				const fields = dataFields(node, checker);
-				// 물려받은 필드까지 세어 하나뿐일 때만 값의 범위로 본다
-				const singleValue = values && ts.isClassLike(node) && fields.length === 1 && storedFieldCount(checker, node) === 1;
+				// 값 클래스가 물려받은 필드까지 세어 하나뿐일 때만 값의 범위로 본다
+				const valueClass = values && ts.isClassLike(node) ? node : undefined;
+				const inherited = valueClass && inheritedFields(checker, valueClass);
+				const singleValue = inherited !== undefined && fields.length + inherited.length === 1;
 				for (const f of fields) field(f.node, f.name, fieldType(checker, f), singleValue);
+				// 기반 클래스에서는 하나뿐이라 허용된 필드도, 이 클래스에서 여럿 가운데 하나이면 다시 본다
+				if (valueClass !== undefined && !singleValue) {
+					for (const f of inherited ?? []) field(valueClass.name ?? valueClass, f.name, f.type);
+				}
 			}
 			ts.forEachChild(node, visit);
 		};

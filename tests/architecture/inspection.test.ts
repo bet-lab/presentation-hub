@@ -247,6 +247,35 @@ describe('상속·매핑한 타입의 실제 필드', () => {
 		expect(RULES['no-discriminant'](files).map((v) => v.line)).toEqual([2]);
 	});
 
+	it.each(['boolean', "'playing' | 'paused'"])('.values.ts의 값 클래스가 %s 필드 하나를 물려받고 제 필드를 더하면 거절한다', (type) => {
+		const path = 'src/slices/a/playback.values.ts';
+		const value = type === 'boolean' ? 'false' : "'playing'";
+		const text = [
+			`class Base { declare private readonly baseBrand: void; readonly active: ${type} = ${value}; }`,
+			'export class Derived extends Base { declare private readonly brand: void; readonly amount: number = 1; }',
+			'class Box<T> { declare private readonly boxBrand: void; constructor(readonly value: T) {} }',
+			`export class Filled extends Box<${type}> { declare private readonly brand: void; readonly amount: number = 1; }`,
+			`class Hidden { declare private readonly hiddenBrand: void; readonly #on: ${type} = ${value}; on(): ${type} { return this.#on; } }`,
+			'export class Wrapped extends Hidden { declare private readonly brand: void; readonly amount: number = 1; }'
+		].join('\n');
+		const files = [{ path, text }];
+		expect(analyze(files).typeErrors()).toEqual([]);
+		// 기반 클래스 혼자서는 필드가 하나뿐이라 허용한다(1·3·5행). 물려받은 클래스는 여럿 가운데 하나라 거절한다
+		expect(RULES['no-discriminant'](files).map((v) => v.line)).toEqual([2, 4, 6]);
+	});
+
+	it('.values.ts의 값 클래스가 물려받은 필드 하나를 같은 이름으로 다시 선언하면 여전히 필드 하나다', () => {
+		const path = 'src/slices/a/playback.values.ts';
+		const text = [
+			'class Base { declare private readonly baseBrand: void; readonly active: boolean = false; }',
+			'export class Again extends Base { declare private readonly brand: void; override readonly active: boolean = true; }',
+			'export class Declared extends Base { declare private readonly brand: void; declare readonly active: boolean; }'
+		].join('\n');
+		const files = [{ path, text }];
+		expect(analyze(files).typeErrors()).toEqual([]);
+		expect(RULES['no-discriminant'](files)).toEqual([]);
+	});
+
 	it('제네릭 클래스의 비공개 필드에 실제로 보관하는 타입만 판정한다', () => {
 		const text = fromSize + [
 			'class Box<T> { #item?: T }',
