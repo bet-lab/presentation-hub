@@ -289,7 +289,7 @@ export const enter = (progress: number): number => ease('ease-out', progress * 2
 
 ## 테마
 
-테마는 덱이 고르는 색·글자·간격·배치·차트 값의 묶음이다. 장면은 이 값을 테마 변수(`var(--color-accent)` 같은 것)로 부른다. 변수 이름은 `scene-kit` 의 `THEME_CONTRACT` 이고 120개다. 허브의 기본 테마(`default`)가 이 이름을 모두 정의한 본보기다. 새 테마는 기본 테마를 베껴 값만 바꾸는 것이 가장 쉽다. 허브를 운영하는 사람에게 허브의 `src/themes/default/theme.css` 를 받는다.
+테마는 덱이 고르는 색·글자·간격·배치·차트 값의 묶음이다. 장면은 이 값을 테마 변수(`var(--color-accent)` 같은 것)로 부른다. 변수 이름은 `scene-kit` 의 `THEME_CONTRACT` 이고 120개다. 허브의 기본 테마(`default`)가 이 이름을 모두 정의한 본보기다. 새 테마는 기본 테마를 베껴 시작하는 것이 가장 쉽다. 허브를 운영하는 사람에게 허브의 `src/themes/default/theme.css` 를 받는다. 베낀 그대로는 검사에 걸리므로 셋을 먼저 바꾼다. 뿌리 선택자의 `data-theme="default"` 를 제 테마 id 로, `@font-face` 가족 이름의 `default__` 접두사(`default__pretendard`)를 `<제 테마 id>__` 로 바꾸고(부르는 곳도 함께), `src` 가 부르는 글꼴 파일을 제 테마 폴더에 둔다(쓰지 않을 글꼴이면 `@font-face` 를 지우고 글꼴 변수를 고친다). 그다음 값을 바꾼다.
 
 ```text
 themes/<테마 id>/
@@ -298,29 +298,29 @@ themes/<테마 id>/
 ```
 
 - **id.** 폴더 이름이 테마 id 다. 소문자·숫자 덩어리를 `-` 로 잇고, 변형은 `--` 한 번으로 붙인다(`brand`, `brand--dark`).
-- **테마 뿌리.** 규칙은 모두 `.ph-theme[data-theme="<테마 id>"]` 에서 시작한다. 변수(`--*`)는 이 선택자 그 자체의 규칙에만 둔다. 다른 규칙은 이 뿌리 아래의 요소를 고른다(`.ph-theme[data-theme="brand"] h1`). `:root`, `body`, 다른 테마 id, 뿌리의 형제는 고르지 않는다.
-- **꼭 있어야 하는 것.** 뿌리에 `THEME_CONTRACT` 의 이름을 모두 조건 없이(`@media` 밖에서) 정의한다. 뿌리에 `font-family`, `font-size`, `color` 를 조건 없이 적고, 그 값은 `inherit` 같은 키워드나 `currentColor` 가 아니다. 기본 테마처럼 `var(--font-sans)`, `var(--font-size-base)`, `var(--color-text-primary)` 로 적으면 된다.
+- **테마 뿌리.** 규칙은 모두 `.ph-theme[data-theme="<테마 id>"]` 에서 시작한다. 변수(`--*`)는 이 선택자 그 자체의 규칙에만 둔다. 다른 규칙은 이 뿌리 아래의 요소를 고른다(`.ph-theme[data-theme="brand"] h1`). 뿌리 선택자에는 아무것도 덧붙이지 않는다(`.ph-theme[data-theme="brand"]:hover`, `….x`, `…::before` 는 걸린다). `:root`, `body`, 다른 테마 id, 뿌리의 형제는 고르지 않는다.
+- **꼭 있어야 하는 것.** 뿌리에 `THEME_CONTRACT` 의 이름을 모두 조건 없이(`@media`·`@supports` 밖에서) 정의한다. 뿌리에 `font-family`, `font-size`, `color` 를 조건 없이 적고, 그 값은 `inherit` 같은 키워드나 `currentColor` 가 아니다. 기본 테마처럼 `var(--font-sans)`, `var(--font-size-base)`, `var(--color-text-primary)` 로 적으면 된다.
 - **이름.** `@font-face` 의 가족 이름과 `@keyframes` 의 이름은 `<테마 id>__` 로 시작한다(`brand__sans`, `brand__fade`). 다른 테마의 이름과 겹치지 않게 하려는 것이다.
-- **글꼴.** 글꼴 가족(`font-family`, `font`, `--font-sans`·`--font-heading`·`--font-mono` 의 값)에는 이 테마의 `@font-face` 가족과 일반 가족(`sans-serif`, `serif`, `ui-monospace`, `monospace` 등)만 쓴다. 기기에 깔린 글꼴 이름은 쓰지 않는다. 발표하는 기기마다 다르게 그려진다. 웹에 싣고 하위 집합으로 줄이는 것을 라이선스가 허락하는 글꼴만 쓰고, 라이선스 파일을 글꼴 옆에 둔다.
+- **글꼴.** 글꼴 가족(`font-family`, `font`, `--font-sans`·`--font-heading`·`--font-mono` 의 값)에는 이 테마의 `@font-face` 가족과 일반 가족(`sans-serif`, `serif`, `ui-monospace`, `monospace` 등)만 쓴다. 기기에 깔린 글꼴 이름과 `font` 의 시스템 글꼴 키워드(`caption`, `menu` 등)는 쓰지 않는다. 발표하는 기기마다 다르게 그려진다. 웹에 싣고 하위 집합으로 줄이는 것을 라이선스가 허락하는 글꼴만 쓰고, 라이선스 파일을 글꼴 옆에 둔다.
 - **글꼴 경로.** `@font-face` 의 `src` 에는 `url(fonts/brand-regular.woff2)` 처럼 테마 폴더 안의 상대 경로만 적는다. 경로는 영문자·숫자·`.`·`_`·`-` 로 된 이름을 `/` 로 잇고, 맨 앞의 `./` 는 된다. `..`, 주소, `local()`, `?`·`#` 는 안 된다. 한글이나 빈칸이 든 파일 이름은 바꿔 둔다.
-- **쓸 수 없는 것.** `@font-face`·`@keyframes`·`@media`·`@supports` 밖의 at 규칙(`@import` 등), `@font-face` 의 `src` 밖의 `url()`(배경 그림 등), 뿌리에서 정의하지 않은 변수를 부르는 `var()`(허브의 변수 포함), 변수끼리 돌아서 부르기, `--scene-*` 선언(장면의 것이다), 변수 값의 `inherit`·`initial`·`unset` 같은 키워드, `:has()`·`:root`·`:host`·`:scope`, `:is()`·`:where()`·`:not()` 안의 결합자.
+- **쓸 수 없는 것.** `@font-face`·`@keyframes`·`@media`·`@supports` 밖의 at 규칙(`@import` 등), `@font-face` 의 `src` 밖의 `url()`(배경 그림 등), 뿌리에서 정의하지 않은 변수를 부르는 `var()`(허브의 변수 포함), 변수끼리 돌아서 부르기, `--scene-*` 선언(장면의 것이다), 변수 값의 `inherit`·`initial`·`unset` 같은 키워드, `:has()`·`:root`·`:host`·`:scope`, `:is()`·`:where()`·`:not()`·`:nth-child(… of …)` 안의 결합자, 선택자를 받는 그 밖의 함수형 의사 클래스(`:matches()`, `::slotted()` 등).
 
 허브는 테마를 빌드할 때마다 검사한다. 걸린 테마는 그 빌드에 실리지 않고, 그 테마를 고른 덱은 `default` 로 그려진다. `.hub/check` 는 걸린 테마를 실패로 세고 `[규칙] 테마 <id>: 글` 을 한 줄씩 낸다. 글에 적힌 자리와 까닭대로 고친다. 글꼴 파일이 있는지는 CSS 에 문제가 없는 테마만 확인하므로, CSS 를 고친 뒤 `theme-font-file` 이 새로 나올 수 있다.
 
 | 규칙 | 고칠 곳 |
 | --- | --- |
 | `theme-syntax` | CSS 문법. `:nth-child()` 의 인자는 `2n+1` 이나 `2n+1 of <선택자>` 꼴로 적는다 |
-| `theme-selector` | 선택자를 테마 뿌리에서 시작하고, 뿌리 뒤는 자손(빈칸)이나 자식(`>`)으로 잇는다 |
-| `theme-at-rule` | 받지 않는 at 규칙을 지운다. `@font-face`·`@keyframes` 는 맨 위에 둔다 |
+| `theme-selector` | 선택자를 테마 뿌리에서 시작하고, 뿌리 선택자에는 아무것도 덧붙이지 않으며, 뿌리 뒤는 자손(빈칸)이나 자식(`>`)으로 잇는다. 함수형 의사 클래스의 인자에는 결합자를 두지 않는다 |
+| `theme-at-rule` | 받지 않는 at 규칙을 지운다. `@font-face`·`@keyframes` 는 맨 위나 `@media`·`@supports` 안에 두고, 스타일 규칙 안에 두지 않는다 |
 | `theme-var-place` | 변수 선언을 뿌리 선택자 그 자체의 규칙으로 옮긴다 |
 | `theme-var` | `var()` 가 부르는 이름을 뿌리에서 정의하고, 돌아서 부르는 고리를 끊는다 |
 | `theme-keyword` | 변수 값과 `var()` 의 대체값에서 `inherit` 같은 키워드를 실제 값으로 바꾼다 |
 | `theme-scene-var` | `--scene-*` 선언을 지운다 |
 | `theme-resource-name` | `@font-face`·`@keyframes` 의 이름 앞에 `<테마 id>__` 를 붙이고, 부르는 곳도 고친다 |
-| `theme-font-family` | 글꼴 가족을 이 테마의 `@font-face` 가족이나 일반 가족으로 바꾼다 |
+| `theme-font-family` | 글꼴 가족을 이 테마의 `@font-face` 가족이나 일반 가족으로 바꾼다. `font` 에 시스템 글꼴 키워드를 쓰지 않는다 |
 | `theme-animation-name` | 이 테마의 `@keyframes` 이름을 부른다 |
 | `theme-root-type` | 뿌리에 `font-family`·`font-size`·`color` 를 조건 없이, 실제 값이나 `var()` 로 적는다 |
-| `theme-contract` | 글에 적힌 빠진 이름을 뿌리에 정의한다 |
+| `theme-contract` | 빠진 이름을 뿌리에 정의한다. 글은 빠진 이름의 앞 10개만 적고 나머지는 「외 N개」로 줄이므로, 전체 목록은 `@presentation-hub/scene-kit` 의 `THEME_CONTRACT`(`.hub/scene-kit/theme-contract.ts`)와 견준다 |
 | `theme-url` | `url()` 은 `@font-face` 의 `src` 에서만, 테마 폴더 안의 상대 경로로 쓴다 |
 | `theme-font-file` | 글에 적힌 경로에 글꼴 파일을 둔다. 폴더, `.` 으로 시작하는 폴더, `node_modules` 안의 파일은 안 된다 |
 
