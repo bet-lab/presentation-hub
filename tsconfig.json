@@ -4,11 +4,12 @@
 		"strict": true,
 		"allowImportingTsExtensions": true
 	},
-	"include": ["src", "tests", "scripts", "*.config.ts"],
+	"include": ["src", "tests", "scripts", "lint", "*.config.ts"],
 	// 일부러 틀리게 쓴 예시와 제 의존성을 가진 바깥 내용은 svelte-check 가 보지 않는다
 	"exclude": [
 		"tests/architecture/fixtures",
 		"tests/fixtures/content",
+		"tests/fixtures/design-lint",
 		"examples/content",
 		"skills/*/examples",
 		// 내용 폴더의 타입 검사만 읽는 자산 선언. 허브는 Vite 의 선언을 쓰므로 둘이 겹치지 않게 뺀다
