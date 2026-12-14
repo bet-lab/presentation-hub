@@ -31,9 +31,10 @@ const REJECTED_RULES: Record<string, string[]> = {
 	'escape-sibling': ['theme-selector'],
 	'escape-is': ['theme-selector'],
 	'escape-has': ['theme-selector'],
-	'hub-token': ['theme-var'],
-	'inherit-alias': ['theme-keyword'],
-	cycle: ['theme-var'],
+	// 세 테마는 뿌리의 color 를 그 var() 로 적어, 풀면 밖에서 물려받는 값이라 theme-root-type 도 걸린다
+	'hub-token': ['theme-var', 'theme-root-type'],
+	'inherit-alias': ['theme-keyword', 'theme-root-type'],
+	cycle: ['theme-var', 'theme-root-type'],
 	'at-import': ['theme-at-rule'],
 	'scene-var': ['theme-scene-var'],
 	'font-alias': ['theme-font-family'],
@@ -55,6 +56,12 @@ const MADE: Record<string, { css: (id: string) => string; rules: string[] }> = {
 	'keyframes-name': {
 		css: (id) => themeCss(id, '@keyframes fade {\n\tto {\n\t\topacity: 1;\n\t}\n}\n'),
 		rules: ['theme-resource-name']
+	},
+	// @font-face 를 조건 블록 안에 두었다(플레이어는 맨 위의 @font-face 만 읽어 글꼴을 기다린다)
+	'conditional-font': {
+		css: (id) =>
+			themeCss(id, `@media screen {\n\t@font-face {\n\t\tfont-family: ${id}__m;\n\t\tsrc: url(fonts/m.woff2) format('woff2');\n\t}\n}\n`),
+		rules: ['theme-at-rule']
 	},
 	// 계약의 글꼴 가족 변수에 남의 가족을 적었다(배선이 글꼴 변수 목록을 넘겨야 걸린다)
 	'foreign-font-var': {
@@ -145,7 +152,7 @@ describe('테마 정적 검사를 세대 빌드에 잇는다', () => {
 		expect(rulesOf(built, id)).toEqual(REJECTED_RULES[id]);
 		if (id === 'hub-token') {
 			// 뿌리와 무대 안 요소 양쪽에서 허브 토큰을 부른다
-			const messages = built.themeErrors.filter((e) => e.theme === id).map((e) => e.message);
+			const messages = built.themeErrors.filter((e) => e.theme === id && e.rule === 'theme-var').map((e) => e.message);
 			expect(messages).toEqual([expect.stringContaining('var(--foreground)'), expect.stringContaining('var(--background)')]);
 		}
 	});
@@ -171,6 +178,11 @@ describe('테마 정적 검사를 세대 빌드에 잇는다', () => {
 	it('허용하지 않는 at 규칙(at-import)과 --scene-* 선언(scene-var)은 걸린다', () => {
 		expect(rulesOf(built, 'at-import')).toEqual(['theme-at-rule']);
 		expect(rulesOf(built, 'scene-var')).toEqual(['theme-scene-var']);
+	});
+
+	it('조건 블록 안의 @font-face 는 theme-at-rule 로 걸린다(conditional-font)', () => {
+		expect(rulesOf(built, 'conditional-font')).toEqual(['theme-at-rule']);
+		expect(built.themeErrors.find((e) => e.theme === 'conditional-font')?.message).toContain('@media·@supports 안');
 	});
 
 	it('font·animation 줄임 속성과 사용자 정의 속성 값은 var() 를 풀어서 본다(font-alias, keyframes-alias)', () => {

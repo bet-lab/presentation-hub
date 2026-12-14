@@ -104,6 +104,16 @@ export class ThemeAtRuleNested {
 	) {}
 }
 
+/** theme-at-rule. @media·@supports 안에 둔 @font-face·@keyframes. 조건 블록 안에는 선택자 규칙만 둔다 */
+export class ThemeAtRuleConditional {
+	declare private readonly nominal: void;
+	constructor(
+		readonly theme: ThemeName,
+		readonly line: CssLine,
+		readonly name: AtRuleName
+	) {}
+}
+
 /** theme-var-place. 테마 뿌리 선택자 그 자체가 아닌 규칙에서 사용자 정의 속성을 선언한다 */
 export class ThemeVarOutsideRoot {
 	declare private readonly nominal: void;
@@ -250,7 +260,7 @@ export class ThemeRootTypeMissing {
 	) {}
 }
 
-/** theme-root-type. 뿌리의 font-family·font-size·color(또는 font) 값이 밖에서 물려받는 값이다 */
+/** theme-root-type. 뿌리의 font-family·font-size·color(또는 font) 값이나 그 var() 를 푼 후보가 밖에서 물려받는 값이다 */
 export class ThemeRootTypeInherited {
 	declare private readonly nominal: void;
 	constructor(
@@ -258,6 +268,38 @@ export class ThemeRootTypeInherited {
 		readonly line: CssLine,
 		readonly property: PropertyName,
 		readonly keyword: CssWord
+	) {}
+}
+
+/** theme-root-type. 뿌리의 글자 속성 값의 var() 를 풀면 빈 값이 되는 후보가 있다. 빈 값은 그 선언을 무효로 만들어 밖에서 물려받는다 */
+export class ThemeRootTypeEmpty {
+	declare private readonly nominal: void;
+	constructor(
+		readonly theme: ThemeName,
+		readonly line: CssLine,
+		readonly property: PropertyName,
+		readonly value: CssText
+	) {}
+}
+
+/** theme-root-type. 뿌리의 글자 속성 값의 var() 를 푼 후보가 너무 많아 하나하나 볼 수 없다 */
+export class ThemeRootTypeUnresolved {
+	declare private readonly nominal: void;
+	constructor(
+		readonly theme: ThemeName,
+		readonly line: CssLine,
+		readonly property: PropertyName,
+		readonly value: CssText
+	) {}
+}
+
+/** theme-root-type. 뿌리 규칙에 all 을 두었다. all 은 글자 속성까지 밖의 값으로 되돌린다 */
+export class ThemeRootAll {
+	declare private readonly nominal: void;
+	constructor(
+		readonly theme: ThemeName,
+		readonly line: CssLine,
+		readonly value: CssText
 	) {}
 }
 
@@ -278,6 +320,17 @@ export class ThemeUrlOutsideFontSrc {
 		readonly line: CssLine,
 		readonly property: PropertyName,
 		readonly url: CssText
+	) {}
+}
+
+/** theme-url. 문자열 인자를 파일로 읽는 함수(image-set()·image()) 안에 var() 를 두었다. 풀린 문자열이 테마가 싣지 않는 파일을 부를 수 있다 */
+export class ThemeVarInFileFunction {
+	declare private readonly nominal: void;
+	constructor(
+		readonly theme: ThemeName,
+		readonly line: CssLine,
+		readonly property: PropertyName,
+		readonly fn: CssText
 	) {}
 }
 
@@ -308,6 +361,7 @@ export type ThemeProblem =
 	| ThemeSelectorEscapes
 	| ThemeAtRuleForbidden
 	| ThemeAtRuleNested
+	| ThemeAtRuleConditional
 	| ThemeVarOutsideRoot
 	| ThemeVarUndeclared
 	| ThemeVarCycle
@@ -323,7 +377,11 @@ export type ThemeProblem =
 	| ThemeAnimationValueUnresolved
 	| ThemeRootTypeMissing
 	| ThemeRootTypeInherited
+	| ThemeRootTypeEmpty
+	| ThemeRootTypeUnresolved
+	| ThemeRootAll
 	| ThemeContractMissing
 	| ThemeUrlOutsideFontSrc
+	| ThemeVarInFileFunction
 	| ThemeFontSrcNotRelative
 	| ThemeFontFileMissing;

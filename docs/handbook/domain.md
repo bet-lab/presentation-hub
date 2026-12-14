@@ -344,15 +344,15 @@ type FieldJson =
 
 **테마 폴더와 테마 뿌리.** 테마 하나는 `themes/<테마 id>/theme.css`와 그 CSS가 부르는 글꼴 파일이다. 테마의 규칙은 모두 테마 뿌리 `.ph-theme[data-theme="<테마 id>"]` 안에서만 걸린다. 플레이어 문서에는 무대 뿌리(`.ph-stage`) 바로 아래 하나뿐인 자식으로 테마 뿌리 `.ph-theme`가 있고, 덱을 그릴 때 그 덱의 `theme`을 `data-theme`에 단다. 덱이 고른 테마가 세대에 없거나 검사에 걸렸으면 `default`로 그리고 플레이어가 허브에 `theme-unavailable`을 알린다. 장면 화면(`/scenes/`)의 미리보기는 아직 테마를 걸지 않는다. 플레이어가 세대에 실린 테마를 거는 차례와 알림의 꼴은 [구조와 불변식](architecture.md#2단계에서-들어온-것)에 있다.
 
-**기본 테마.** `src/themes/default/theme.css`는 중립적이고 밝은 테마다. 글꼴은 가족 이름 `default__pretendard`로 Pretendard 1.3.9의 정적 하위 집합 파일 셋(굵기 400, 600, 700)을 고치지 않고 싣고, SIL Open Font License 1.1 전문을 `fonts/LICENSE.txt`에 둔다. 본문 글자는 24px이고 글자 크기 단계는 16px에서 120px까지, 바깥 여백은 위아래 56px·좌우 80px, 단은 12단이다. 차트 계열 색 여섯은 강조색과 같거나 가깝지 않고, 저마다 낱장 바탕과의 대비가 3:1 이상이며, 밝기가 서로 엇갈리게 골랐다. 강조 계열의 색(`--chart-highlight-color`)은 강조색 그대로다. 차트 꼴의 이름처럼 이 값도 3단계에 차트 장면을 지을 때 다시 고를 수 있다. 기본 테마는 콘텐츠 리포지토리의 테마가 따라 쓰는 본보기다. `pnpm themes:tokens`가 이 파일을 읽어 `tokens.ts`(`DEFAULT_THEME_TOKENS`. 계약 이름마다 `var()`를 끝까지 푼 값을 계약의 차례로 싣는다)를 만들고, 계약 테스트가 둘이 맞는지 본다. 만드는 함수는 테마 뿌리에 조건 없이 한 번씩 적은 선언과 대체값 없는 `var()`만 읽는다.
+**기본 테마.** `src/themes/default/theme.css`는 중립적이고 밝은 테마다. `default`는 허브의 테마 id라, 콘텐츠 리포지토리에 `themes/default/`가 있으면 그 테마만 빠지는 것이 아니라 빌드 전체가 `duplicate-theme-id`로 거절된다(굽기도 같다). 글꼴은 가족 이름 `default__pretendard`로 Pretendard 1.3.9의 정적 하위 집합 파일 셋(굵기 400, 600, 700)을 고치지 않고 싣고, SIL Open Font License 1.1 전문을 `fonts/LICENSE.txt`에 둔다. 본문 글자는 24px이고 글자 크기 단계는 16px에서 120px까지, 바깥 여백은 위아래 56px·좌우 80px, 단은 12단이다. 차트 계열 색 여섯은 강조색과 같거나 가깝지 않고, 저마다 낱장 바탕과의 대비가 3:1 이상이며, 밝기가 서로 엇갈리게 골랐다. 강조 계열의 색(`--chart-highlight-color`)은 강조색 그대로다. 차트 꼴의 이름처럼 이 값도 3단계에 차트 장면을 지을 때 다시 고를 수 있다. 기본 테마는 콘텐츠 리포지토리의 테마가 따라 쓰는 본보기다. `pnpm themes:tokens`가 이 파일을 읽어 `tokens.ts`(`DEFAULT_THEME_TOKENS`. 계약 이름마다 `var()`를 끝까지 푼 값을 계약의 차례로 싣는다)를 만들고, 계약 테스트가 둘이 맞는지 본다. 만드는 함수는 테마 뿌리에 조건 없이 한 번씩 적은 선언과 대체값 없는 `var()`만 읽는다.
 
 **테마 정적 검사.** 세대 빌드가 테마마다 `theme.css`를 읽어 검사한다(`stage-build`). 걸린 테마는 세대에 넣지 않고 규칙 이름, 테마 id, 글로 알린다. 세대는 걸린 테마 없이 만들어진다. 테마 정적 검사가 지키는 것은 테마가 테마 뿌리 밖(허브 화면, 다른 테마, 플레이어 문서 뿌리)에 닿지 않는 것, 테마가 쓰는 값이 모두 그 테마 안에서 정해지는 것, 그리고 모든 테마가 같은 계약 이름을 갖는 것이다.
 
 | 규칙 | 걸리는 것 |
 | --- | --- |
 | `theme-syntax` | CSS로 읽지 못했다. `:nth-child()`·`:nth-last-child()`의 인자가 `An+B`나 `An+B of <선택자>`가 아닌 것도 여기다 |
-| `theme-selector` | 선택자가 테마 뿌리에서 시작하지 않거나(조상, 다른 테마 id, 뿌리 선택자에 덧붙은 다른 선택자), 뿌리 뒤의 결합자가 자손·자식이 아니거나, `:is()`·`:where()`·`:not()`·`:nth-child(… of S)`의 인자에 결합자가 있거나, `:has()`·`:host`·`:root`·`:scope`나 모르는 함수형 의사 클래스를 썼다. 중첩은 편 뒤에 본다 |
-| `theme-at-rule` | `@font-face`·`@keyframes`·`@media`·`@supports` 밖의 at 규칙(`@import` 등)이거나, 스타일 규칙 안에 둔 `@font-face`·`@keyframes`다 |
+| `theme-selector` | 선택자가 테마 뿌리에서 시작하지 않거나(조상, 다른 테마 id, 뿌리 선택자에 덧붙은 다른 선택자), 뿌리 뒤의 결합자가 자손·자식이 아니거나, `:is()`·`:where()`·`:not()`·`:nth-child(… of S)`의 인자에 결합자가 있거나, `:has()`·`:host`·`:root`·`:scope`나 허용 목록 밖의 함수형 의사 클래스·의사 요소(`:matches()`, `::slotted()` 등)를 썼다. 중첩은 편 뒤에 본다 |
+| `theme-at-rule` | `@font-face`·`@keyframes`·`@media`·`@supports` 밖의 at 규칙(`@import` 등)이거나, 맨 위가 아닌 자리(스타일 규칙 안, `@media`·`@supports` 안)에 둔 `@font-face`·`@keyframes`다. 플레이어는 테마 CSS 맨 위의 `@font-face`만 읽어 글꼴을 기다리므로, 조건 블록 안에는 선택자 규칙만 둔다 |
 | `theme-var-place` | 사용자 정의 속성(`--*`)을 테마 뿌리 선택자 그 자체가 아닌 규칙에서 선언했다 |
 | `theme-var` | `var()`가 뿌리에서 조건 없이 선언하지 않은 이름(허브 토큰 등)을 부르거나, 이름끼리 돌아서 부르거나, `inherit()`·`style()`을 썼다 |
 | `theme-keyword` | 사용자 정의 속성의 값이나 그 안 `var()`의 대체값이 전역 키워드(`inherit` 등)다 |
@@ -360,15 +360,15 @@ type FieldJson =
 | `theme-resource-name` | `@font-face`의 가족 이름이나 `@keyframes`의 이름이 `<테마 id>__`로 시작하지 않는다 |
 | `theme-font-family` | 글꼴 가족(`font-family`, `font`, 계약의 글꼴 변수 셋의 값)이 이 테마의 `@font-face` 가족도 일반 가족(`sans-serif`, `ui-monospace` 등)도 아니거나, `font`에 시스템 글꼴 키워드를 썼거나, 값을 풀어 가족을 가려낼 수 없다 |
 | `theme-animation-name` | 이 테마가 선언하지 않은 `@keyframes` 이름을 부르거나, 값을 풀어 이름을 가려낼 수 없다 |
-| `theme-root-type` | 뿌리에 조건 없는 `font-family`·`font-size`·`color`가 하나라도 없거나, 그 값이 밖에서 물려받는 값(키워드, `currentColor`)이다 |
+| `theme-root-type` | 뿌리에 조건 없는 `font-family`·`font-size`·`color`가 하나라도 없거나, 그 값(조건부 선언의 값도)이 밖에서 물려받는 값이다. 값의 `var()`를 펼친 후보 가운데 하나라도 전역 키워드(`color`는 `currentColor`도)거나 비어 있으면 물려받는 값으로 보고, 후보가 너무 많아 펼칠 수 없어도 건다. 뿌리 규칙의 `all` 선언도 조건과 차례에 관계없이 건다 |
 | `theme-contract` | `THEME_CONTRACT`의 이름 가운데 뿌리에서 조건 없이 선언하지 않은 것이 있다 |
-| `theme-url` | `@font-face`의 `src` 밖에서 `url()`을 썼거나, `src`가 테마 폴더 안의 상대 경로가 아니다 |
+| `theme-url` | `@font-face`의 `src` 밖에서 `url()`이나 파일을 가리키는 문자열(`image-set("bg.png" 1x)` 등)을 썼거나, 문자열을 파일로 읽는 함수(`image-set()`, `-webkit-image-set()`, `image()`) 안에 `var()`를 썼거나, `src`가 테마 폴더 안의 상대 경로가 아니다 |
 | `theme-font-file` | `src`가 가리키는 글꼴 파일이 없거나, 폴더이거나, `.`으로 시작하는 폴더나 `node_modules` 안에 있다. CSS에 다른 문제가 없는 테마만 이 확인을 거친다 |
 
 - **값은 풀어서 본다.** `font`·`animation` 같은 줄임 속성과 사용자 정의 속성의 값은 `var()`를 뿌리의 선언으로 바꿔 펼친 뒤 본다. 펼친 후보가 너무 많으면 볼 수 없으므로 걸린다.
 - **글꼴 변수.** 계약의 글꼴 변수 셋(`--font-sans`, `--font-heading`, `--font-mono`. `scene-kit`이 `THEME_FONT_FAMILY_NAMES`로 내보낸다)의 값도 글꼴 가족 규칙으로 본다. 장면은 이 변수로 글꼴을 부르므로, 값이 플레이어 문서에 없는 가족이면 기기마다 다른 글꼴로 그려진다. 계약 이름과 이 목록은 배선이 `scene-kit`에서 읽어 세대 빌드와 `.hub/check`에 넘긴다.
 - **글꼴 경로.** `src`의 `url()`은 테마 폴더 안의 상대 경로만 받는다. 경로는 `[A-Za-z0-9._-]` 글자로 된 마디를 `/`로 이은 것이고, 맨 앞의 `./`는 받으며, `.`·`..` 마디는 받지 않는다. 주소와 `?`·`#`도 받지 않는다. 한글이나 빈칸이 든 글꼴 파일은 이름을 바꿔 둔다. 테마 CSS는 세대에 해시 이름으로 옮겨 실리고 세대 목록은 테마의 파일로 글꼴만 가지므로, `@font-face` 밖의 `url()`은 깨진다. 원격 주소는 오프라인 굽기를 깬다.
-- **가리지 못하는 것.** 형이 맞지 않는 `var()` 대입(글자 크기 자리에 색 값을 넣는 것 등)과 뿌리의 `font-size`를 `em`·`%`로 적는 것은 걸리지 않는다. `--c: currentColor`를 거친 `color: var(--c)`도 `theme-root-type`이 놓친다. 뿌리 안 중첩 `& + &`는 `:is()` 인자의 결합자로 걸리므로 선택자를 펴서 적는다.
+- **가리지 못하는 것.** 형이 맞지 않는 `var()` 대입(글자 크기 자리에 색 값을 넣는 것 등)과 뿌리의 `font-size`를 `em`·`%`로 적는 것은 걸리지 않는다. 뿌리 안 중첩 `& + &`는 `:is()` 인자의 결합자로 걸리므로 선택자를 펴서 적는다.
 
 **폰트.** 정적 HTML 굽기 시 폰트를 서브세팅(subsetting)해 HTML 안에 내장하므로, 웹 임베딩과 서브세팅을 라이선스가 허용하는 폰트만 사용한다. 폰트마다 라이선스 정보를 해당 폰트 폴더에 기록한다. `@font-face`의 폰트 패밀리 이름과 `@keyframes` 이름은 문서 전역에 적용되므로, 서로 다른 테마의 이름이 충돌하지 않도록 이름을 `<테마 id>__`로 시작한다(`theme-resource-name`). 구분 글자를 `-`로 두면 테마 `brand`가 지은 `brand--dark-x`가 변형 테마 `brand--dark`의 이름과 겹칠 수 있다. 테마 id에는 밑줄이 없으므로 `__`는 겹치지 않는다.
 

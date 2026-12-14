@@ -2,6 +2,7 @@
 // 빈 차례면 걸어도 된다. 선택자는 theme-selector.decide.ts, 값이 부르는 자원은 theme-value.decide.ts 가 본다.
 import type { ThemeName } from './generation.values.ts';
 import {
+	ThemeAtRuleConditional,
 	ThemeAtRuleForbidden,
 	ThemeAtRuleNested,
 	ThemeContractMissing,
@@ -9,18 +10,22 @@ import {
 	ThemeGlobalKeyword,
 	ThemeKeyframesName,
 	ThemeOuterValueFunction,
+	ThemeRootAll,
+	ThemeRootTypeEmpty,
 	ThemeRootTypeInherited,
 	ThemeRootTypeMissing,
+	ThemeRootTypeUnresolved,
 	ThemeSceneVar,
 	ThemeSelectorEscapes,
 	ThemeUnreadable,
 	ThemeVarCycle,
 	ThemeVarOutsideRoot,
 	ThemeVarUndeclared,
+	TooManyAlternatives,
 	type ThemeProblem
 } from './theme-check.model.ts';
 import { ThemeCssUnreadable, type CssDeclaration, type StyleRule, type ThemeCssRead, type ThemeSheet } from './theme-css.model.ts';
-import { CssText, CssWord, Important, PropertyName } from './theme-css.values.ts';
+import { AtRuleName, CssText, CssWord, Important, PropertyName, type CssToken } from './theme-css.values.ts';
 import { selectorFaults } from './theme-selector.decide.ts';
 import {
 	animationNameProblems,
@@ -30,6 +35,7 @@ import {
 	globalKeywordOf,
 	styleDeclarations,
 	urlProblems,
+	valueAlternatives,
 	varsIn
 } from './theme-value.decide.ts';
 
@@ -79,9 +85,19 @@ const selectorProblems = (sheet: ThemeSheet, theme: ThemeName): ThemeProblem[] =
 	return problems;
 };
 
+/**
+ * 둘 수 있는 at 규칙은 @font-face·@keyframes·@media·@supports 다. @font-face·@keyframes 는 맨 위에만 둔다. 조건 블록 안에는 선택자
+ * 규칙만 둔다(허브 화면 계획 4.2절). 플레이어는 테마 CSS 의 맨 위에 있는 @font-face 만 읽어 그 글꼴을 기다린다.
+ */
 const atRuleProblems = (sheet: ThemeSheet, theme: ThemeName): ThemeProblem[] => [
 	...sheet.otherAtRules.map((rule) => new ThemeAtRuleForbidden(theme, rule.line, rule.name)),
-	...sheet.nestedResources.map((rule) => new ThemeAtRuleNested(theme, rule.line, rule.name))
+	...sheet.nestedResources.map((rule) => new ThemeAtRuleNested(theme, rule.line, rule.name)),
+	...sheet.fontFaces
+		.filter((face) => face.conditions.length > 0)
+		.map((face) => new ThemeAtRuleConditional(theme, face.line, AtRuleName.of('font-face'))),
+	...sheet.keyframes
+		.filter((rule) => rule.conditions.length > 0)
+		.map((rule) => new ThemeAtRuleConditional(theme, rule.line, AtRuleName.of('keyframes')))
 ];
 
 /** 사용자 정의 속성은 뿌리 선택자 그 자체인 규칙에서만 선언한다(@media·@supports 안의 뿌리 규칙은 된다) */
@@ -183,7 +199,10 @@ const sceneVarProblems = (sheet: ThemeSheet, theme: ThemeName): ThemeProblem[] =
 
 // ---------- 자원 이름, 뿌리의 글자, 계약 ----------
 
-/** @font-face 가족 이름(대소문자 무시)과 @keyframes 이름(대소문자 가림)은 <테마 id>__ 로 시작한다(원장 판정 R15) */
+/**
+ * @font-face 가족 이름(대소문자 무시)과 @keyframes 이름(대소문자 가림)은 <테마 id>__ 로 시작한다. 두 이름은 문서 전역이라
+ * 한 문서에 함께 실린 다른 테마의 이름과 겹치지 않아야 한다
+ */
 const resourceNameProblems = (sheet: ThemeSheet, theme: ThemeName): ThemeProblem[] => {
 	const prefix = `${theme.text}__`;
 	const problems: ThemeProblem[] = [];
@@ -209,18 +228,24 @@ const ROOT_TYPE = [
 
 /**
  * 뿌리에 font-family·font-size·color 가 조건 없이 있어야 한다. 같은 속성은 뒤의 선언이, !important 는 앞이어도 이긴다.
- * 이긴 값이 전역 키워드(color 는 currentColor 도)면 밖에서 물려받으므로 없는 것과 같다. 조건부 선언의 키워드도 그 조건에서 물려받으므로 걸린다.
+ * 이긴 값을 var() 를 풀어 본 후보 가운데 하나라도 전역 키워드(color 는 currentColor 도)거나 비어 있으면 밖에서 물려받으므로 없는 것과
+ * 같다. 후보가 너무 많아 볼 수 없어도 걸린다. 조건부 선언도 그 조건에서 이기므로 같이 본다. 뿌리 규칙의 all 은 조건과 차례에
+ * 관계없이 건다(세 속성까지 밖의 값으로 되돌린다).
  */
-const rootTypeProblems = (sheet: ThemeSheet, theme: ThemeName): ThemeProblem[] => {
-	const inherited = (decl: CssDeclaration): CssWord | null => {
-		const keyword = globalKeywordOf(decl.value.tokens);
-		if (keyword !== null) return keyword;
-		const [only] = decl.value.tokens;
-		const current = decl.property.text === 'color' && decl.value.tokens.length === 1 && only instanceof CssWord;
-		return current && only.text.toLowerCase() === 'currentcolor' ? only : null;
+const rootTypeProblems = (sheet: ThemeSheet, theme: ThemeName, rootDeclared: readonly PropertyName[]): ThemeProblem[] => {
+	/** 이 선언의 값이 밖에서 물려받는 값이 될 수 있으면 그 문제 */
+	const inheritedProblem = (decl: CssDeclaration): ThemeProblem | null => {
+		const alternatives = valueAlternatives(decl.value.tokens, sheet, rootDeclared);
+		const value = CssText.of(decl.value.text);
+		if (alternatives instanceof TooManyAlternatives) return new ThemeRootTypeUnresolved(theme, decl.line, decl.property, value);
+		for (const tokens of alternatives) {
+			const keyword = globalKeywordOf(tokens) ?? (decl.property.text === 'color' ? currentColorOf(tokens) : null);
+			if (keyword !== null) return new ThemeRootTypeInherited(theme, decl.line, decl.property, keyword);
+		}
+		return alternatives.some((tokens) => tokens.length === 0) ? new ThemeRootTypeEmpty(theme, decl.line, decl.property, value) : null;
 	};
 	const setters = new Set<string>(ROOT_TYPE.flatMap(([, own]) => own));
-	const flagged: CssDeclaration[] = [];
+	const checked: CssDeclaration[] = [];
 	const missing: PropertyName[] = [];
 	const unconditional = unconditionalRootRules(sheet, theme).flatMap((rule) => rule.declarations);
 	for (const [longhand, own] of ROOT_TYPE) {
@@ -228,21 +253,29 @@ const rootTypeProblems = (sheet: ThemeSheet, theme: ThemeName): ThemeProblem[] =
 		const candidates = unconditional.filter((decl) => owners.has(decl.property.text));
 		const important = candidates.filter((decl) => decl.priority instanceof Important);
 		const winner = (important.length > 0 ? important : candidates).at(-1);
+		// font 하나가 가족과 크기를 함께 정하면 한 번만 본다
 		if (winner === undefined) missing.push(PropertyName.of(longhand));
-		else if (inherited(winner) !== null && !flagged.includes(winner)) flagged.push(winner);
+		else if (!checked.includes(winner)) checked.push(winner);
 	}
+	const rootDeclarations = rootRules(sheet, theme).flatMap((rule) => rule.declarations);
 	const conditional = rootRules(sheet, theme)
 		.filter((rule) => rule.conditions.length > 0)
 		.flatMap((rule) => rule.declarations)
-		.filter((decl) => setters.has(decl.property.text) && inherited(decl) !== null);
-	for (const decl of conditional) if (!flagged.includes(decl)) flagged.push(decl);
+		.filter((decl) => setters.has(decl.property.text));
+	for (const decl of conditional) if (!checked.includes(decl)) checked.push(decl);
 	return [
-		...flagged.flatMap((decl) => {
-			const keyword = inherited(decl);
-			return keyword === null ? [] : [new ThemeRootTypeInherited(theme, decl.line, decl.property, keyword)];
-		}),
+		...rootDeclarations
+			.filter((decl) => decl.property.text === 'all')
+			.map((decl) => new ThemeRootAll(theme, decl.line, CssText.of(decl.value.text))),
+		...checked.flatMap((decl) => inheritedProblem(decl) ?? []),
 		...missing.map((property) => new ThemeRootTypeMissing(theme, property))
 	];
+};
+
+/** 값 전체가 currentColor 낱말 하나면 그 낱말(대소문자 무시) */
+const currentColorOf = (tokens: readonly CssToken[]): CssWord | null => {
+	const [only] = tokens;
+	return tokens.length === 1 && only instanceof CssWord && only.text.toLowerCase() === 'currentcolor' ? only : null;
 };
 
 /** 계약 이름은 모두 뿌리에서 조건 없이 선언한다. 목록에 없는 이름을 더 선언하는 것은 된다 */
@@ -283,7 +316,7 @@ export function themeProblems(
 		...resourceNameProblems(sheet, theme),
 		...fontFamilyProblems(sheet, theme, rootDeclared, fontVariableDeclarations),
 		...animationNameProblems(sheet, theme, rootDeclared),
-		...rootTypeProblems(sheet, theme),
+		...rootTypeProblems(sheet, theme, rootDeclared),
 		...contractProblems(theme, contract, rootDeclared),
 		...urlProblems(sheet, theme)
 	];

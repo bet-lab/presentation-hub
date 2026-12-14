@@ -7,6 +7,7 @@ import {
 	NotFromThemeRoot,
 	SiblingOfThemeRoot,
 	ThemeAnimationValueUnresolved,
+	ThemeAtRuleConditional,
 	ThemeAtRuleForbidden,
 	ThemeAtRuleNested,
 	ThemeContractMissing,
@@ -19,14 +20,18 @@ import {
 	ThemeGlobalKeyword,
 	ThemeKeyframesName,
 	ThemeOuterValueFunction,
+	ThemeRootAll,
+	ThemeRootTypeEmpty,
 	ThemeRootTypeInherited,
 	ThemeRootTypeMissing,
+	ThemeRootTypeUnresolved,
 	ThemeSceneVar,
 	ThemeSelectorEscapes,
 	ThemeSystemFont,
 	ThemeUnreadable,
 	ThemeUrlOutsideFontSrc,
 	ThemeVarCycle,
+	ThemeVarInFileFunction,
 	ThemeVarOutsideRoot,
 	ThemeVarUndeclared,
 	UnknownCombinator,
@@ -78,7 +83,13 @@ const errorJson = (problem: ThemeProblem): { rule: string; message: string } => 
 	if (problem instanceof ThemeAtRuleNested) {
 		return {
 			rule: 'theme-at-rule',
-			message: `@${problem.name.text} 를 스타일 규칙 안에 두었다(${at(problem.line)}). 맨 위나 @media·@supports 안에 둔다`
+			message: `@${problem.name.text} 를 스타일 규칙 안에 두었다(${at(problem.line)}). 맨 위에 둔다`
+		};
+	}
+	if (problem instanceof ThemeAtRuleConditional) {
+		return {
+			rule: 'theme-at-rule',
+			message: `@${problem.name.text} 를 @media·@supports 안에 두었다(${at(problem.line)}). 조건 블록 안에는 선택자 규칙만 두고, @${problem.name.text} 는 맨 위에 둔다`
 		};
 	}
 	if (problem instanceof ThemeVarOutsideRoot) {
@@ -167,6 +178,24 @@ const errorJson = (problem: ThemeProblem): { rule: string; message: string } => 
 			message: `테마 뿌리의 ${problem.property.text} 가 밖에서 물려받는 값이다(${at(problem.line)}): ${problem.keyword.text}`
 		};
 	}
+	if (problem instanceof ThemeRootTypeEmpty) {
+		return {
+			rule: 'theme-root-type',
+			message: `테마 뿌리의 ${problem.property.text} 의 var() 를 풀면 빈 값이 된다(${at(problem.line)}): ${problem.value.text}. 빈 값은 선언을 무효로 만들어 밖에서 물려받는다`
+		};
+	}
+	if (problem instanceof ThemeRootTypeUnresolved) {
+		return {
+			rule: 'theme-root-type',
+			message: `테마 뿌리의 ${problem.property.text} 의 var() 를 풀어 볼 수 없다(${at(problem.line)}): ${problem.value.text}. 풀린 값의 가짓수가 너무 많다`
+		};
+	}
+	if (problem instanceof ThemeRootAll) {
+		return {
+			rule: 'theme-root-type',
+			message: `테마 뿌리 규칙에 all 을 두었다(${at(problem.line)}): all: ${problem.value.text}. all 은 font-family·font-size·color 까지 밖의 값으로 되돌린다`
+		};
+	}
 	if (problem instanceof ThemeContractMissing) {
 		const names = problem.names.map((name) => name.text);
 		const shown = names.slice(0, CONTRACT_SHOWN).join(', ');
@@ -180,6 +209,12 @@ const errorJson = (problem: ThemeProblem): { rule: string; message: string } => 
 		return {
 			rule: 'theme-url',
 			message: `@font-face 의 src 밖에서 파일을 부른다(${at(problem.line)}, ${problem.property.text}): ${problem.url.text}. 테마가 싣는 파일은 글꼴뿐이다`
+		};
+	}
+	if (problem instanceof ThemeVarInFileFunction) {
+		return {
+			rule: 'theme-url',
+			message: `문자열을 파일로 읽는 ${problem.fn.text} 안에 var() 를 썼다(${at(problem.line)}, ${problem.property.text}). 풀린 문자열이 테마가 싣지 않는 파일을 부를 수 있어 받지 않는다. 테마가 싣는 파일은 글꼴뿐이다`
 		};
 	}
 	if (problem instanceof ThemeFontSrcNotRelative) {

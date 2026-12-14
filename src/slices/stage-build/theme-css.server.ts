@@ -65,9 +65,6 @@ const unescapeCss = (raw: string): string =>
 
 // ---------- 값 ----------
 
-/** image-set() 와 image() 의 문자열 인자는 url() 과 같이 파일을 부른다 */
-const STRING_URL_FUNCTIONS = ['image-set', '-webkit-image-set', 'image'];
-
 const tokensOf = (nodes: readonly valueParser.Node[], stringsAreUrls = false): CssToken[] => {
 	const out: CssToken[] = [];
 	for (const node of nodes) {
@@ -90,11 +87,12 @@ const functionOf = (node: valueParser.FunctionNode): CssToken => {
 	const name = unescapeCss(node.value).toLowerCase();
 	if (name === 'url' || name === 'src') {
 		const target = node.nodes.find((child) => child.type === 'word' || child.type === 'string');
-		// 앞뒤 빈칸을 걷지 않는다. 경로에 둘 수 있는 글자는 판정이 정한다(원장 판정 R17)
+		// 앞뒤 빈칸을 걷지 않는다. 경로에 둘 수 있는 글자는 판정이 정한다(빈칸을 걷으면 판정이 그 빈칸을 보지 못한다)
 		return CssUrl.of(target === undefined ? '' : unescapeCss(target.value));
 	}
 	if (name === 'var') return varOf(node);
-	return CssFunction.of(name, tokensOf(node.nodes, STRING_URL_FUNCTIONS.includes(name)));
+	// image-set()·image() 의 문자열 인자는 url() 과 같이 파일을 부른다
+	return CssFunction.of(name, tokensOf(node.nodes, CssFunction.readsStringsAsFiles(name)));
 };
 
 /** var(이름, 대체값). 이름 앞뒤의 주석과 빈칸은 건너뛴다. 첫 쉼표 뒤가 모두 대체값이다 */

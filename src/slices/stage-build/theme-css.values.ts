@@ -7,6 +7,8 @@ const GLOBAL_KEYWORDS = ['inherit', 'initial', 'unset', 'revert', 'revert-layer'
 /** 테마 뿌리 선택자 .ph-theme[data-theme="<테마 id>"] 의 두 조각 */
 const THEME_ROOT_CLASS = 'ph-theme';
 const THEME_ROOT_ATTRIBUTE = 'data-theme';
+/** 문자열 인자를 url() 과 같이 파일로 읽는 함수 */
+const STRING_FILE_FUNCTIONS = ['image-set', '-webkit-image-set', 'image'];
 
 /** 테마 CSS 의 줄 번호(1부터) */
 export class CssLine {
@@ -93,6 +95,16 @@ export class CssFunction {
 
 	static of(name: string, args: readonly CssToken[]): CssFunction {
 		return new CssFunction(name, args);
+	}
+
+	/** 이 이름(소문자)의 함수가 문자열 인자를 url() 처럼 파일로 읽는가(image-set()·image()) */
+	static readsStringsAsFiles(name: string): boolean {
+		return STRING_FILE_FUNCTIONS.includes(name);
+	}
+
+	/** 문자열 인자를 파일로 읽는 함수인가. 그 인자 자리의 문자열은 읽기가 CssUrl 로 낸다 */
+	readsStringsAsFiles(): boolean {
+		return CssFunction.readsStringsAsFiles(this.name);
 	}
 }
 

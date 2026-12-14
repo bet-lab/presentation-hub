@@ -9,6 +9,7 @@ import {
 	ThemeForeignFontFamily,
 	ThemeSystemFont,
 	ThemeUrlOutsideFontSrc,
+	ThemeVarInFileFunction,
 	TooManyAlternatives,
 	type ThemeProblem
 } from './theme-check.model.ts';
@@ -188,7 +189,7 @@ const DIMENSION = /^[+-]?(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?(?:[a-z]+|%)$/i;
 /**
  * font-family 와 font 줄임 속성이 부르는 가족이 이 테마의 @font-face 나 일반 가족인지 본다.
  * fontVariableDeclarations 는 뿌리 규칙(조건부 포함)에 둔 계약의 글꼴 가족 변수 선언이다. 장면이 var() 로 부르므로
- * 테마가 스스로 쓰지 않아도 font-family 값과 같이 본다(원장 판정 R16).
+ * 테마가 스스로 쓰지 않아도 font-family 값과 같이 본다.
  */
 export function fontFamilyProblems(
 	sheet: ThemeSheet,
@@ -323,7 +324,7 @@ export function animationNameProblems(sheet: ThemeSheet, theme: ThemeName, rootD
 // ---------- 파일 ----------
 
 /**
- * 글꼴 파일 경로에 둘 수 있는 꼴(원장 판정 R17). 이스케이프를 푼 경로 전체가 영문자·숫자·`.`·`_`·`-` 로 된 조각을 `/` 로 이은 것이고,
+ * 글꼴 파일 경로에 둘 수 있는 꼴. 이스케이프를 푼 경로 전체가 영문자·숫자·`.`·`_`·`-` 로 된 조각을 `/` 로 이은 것이고,
  * 맨 앞에만 `./` 를 둘 수 있다. 빈칸·제어문자·`%`·`\`·`?`·`#`·`:`·한글 같은 글자는 URL 파서가 걷거나 지우거나 바꿔
  * 브라우저가 부르는 곳과 빌더가 찾는 파일을 어긋나게 할 수 있어 받지 않는다.
  */
@@ -347,13 +348,21 @@ const sourceFiles = (decl: CssDeclaration): (FontFile | null)[] =>
 const fontSources = (sheet: ThemeSheet): CssDeclaration[] =>
 	sheet.fontFaces.flatMap((face) => face.declarations.filter((decl) => decl.property.text === 'src'));
 
-/** url() 은 @font-face 의 src 에만, 그 src 는 테마 폴더 안의 상대 경로만 둔다(원장 판정 R14) */
+/**
+ * url() 은 @font-face 의 src 에만, 그 src 는 테마 폴더 안의 상대 경로만 둔다. 세대는 테마의 CSS 와 글꼴만 옮겨 싣기 때문이다.
+ * 문자열을 파일로 읽는 함수(image-set()·image()) 안의 var() 는 풀지 않고 건다. 선언 후보를 다시 낱말로 읽어 파일 자리를 가리는 것보다
+ * 작고, 테마의 파일은 어차피 글꼴뿐이다.
+ */
 export function urlProblems(sheet: ThemeSheet, theme: ThemeName): ThemeProblem[] {
 	const problems: ThemeProblem[] = [];
 	const descriptors = sheet.fontFaces.flatMap((face) => face.declarations.filter((decl) => decl.property.text !== 'src'));
 	for (const decl of [...styleDeclarations(sheet), ...descriptors]) {
 		const targets = [...new Set(urlsIn(decl.value.tokens).map((url) => url.target))];
 		for (const target of targets) problems.push(new ThemeUrlOutsideFontSrc(theme, decl.line, decl.property, CssText.of(target)));
+		const readers = functionsIn(decl.value.tokens).filter((fn) => fn.readsStringsAsFiles() && fn.args.some((arg) => arg instanceof CssVar));
+		for (const name of new Set(readers.map((fn) => fn.name))) {
+			problems.push(new ThemeVarInFileFunction(theme, decl.line, decl.property, CssText.of(`${name}()`)));
+		}
 	}
 	for (const decl of fontSources(sheet)) {
 		if (sourceFiles(decl).some((file) => file === null)) {

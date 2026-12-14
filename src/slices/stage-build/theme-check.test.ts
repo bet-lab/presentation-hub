@@ -201,6 +201,20 @@ describe('theme-at-rule', () => {
 			'theme-at-rule'
 		]);
 	});
+
+	// 플레이어는 테마 CSS 의 맨 위에 있는 @font-face 만 읽어 글꼴을 기다린다. 조건 블록 안에는 선택자 규칙만 둔다
+	it.each([
+		['@media 안의 @font-face', `@media screen { @font-face { font-family: ${ID}__m; src: url(fonts/m.woff2) format("woff2"); } }`],
+		['@supports 안의 @font-face', `@supports (display: grid) { @font-face { font-family: ${ID}__s; src: url(fonts/s.woff2); } }`],
+		['겹친 조건 안의 @font-face', `@supports (color: red) { @MEDIA print { @FONT-FACE { font-family: ${ID}__p; src: url(fonts/p.woff2); } } }`],
+		['@media 안의 @keyframes', `@media (prefers-reduced-motion: no-preference) { @keyframes ${ID}__in { to { opacity: 1; } } }`],
+		['@supports 안의 @keyframes', `@supports (display: grid) { @keyframes ${ID}__up { to { opacity: 1; } } }`]
+	])('조건 블록 안에 둔 것: %s', (_name, extra) => {
+		const found = errors(themeCss({ extra }));
+		expect(found.map((error) => error.rule)).toEqual(['theme-at-rule']);
+		expect(found[0]?.message).toContain('@media·@supports 안');
+		expect(found[0]?.message).toContain('맨 위에 둔다');
+	});
 });
 
 describe('theme-var-place', () => {
@@ -394,6 +408,45 @@ describe('theme-root-type', () => {
 	it('빠진 속성마다 하나씩 싣는다', () => {
 		expect(rules(themeCss({ rootType: '' }))).toEqual(['theme-root-type', 'theme-root-type', 'theme-root-type']);
 	});
+
+	it.each([
+		['정상 세 선언 뒤의 all', `${ROOT_TYPE} all: unset;`, '', 'all'],
+		['정상 세 선언 앞의 all', `all: revert; ${ROOT_TYPE}`, '', 'all'],
+		['조건부 뿌리 규칙의 all', ROOT_TYPE, `@media print { ${ROOT} { all: initial; } }`, 'all']
+	])('뿌리 규칙의 all 은 걸린다: %s', (_name, rootType, extra, property) => {
+		const found = errors(themeCss({ rootType, extra }));
+		expect(found.map((error) => error.rule)).toEqual(['theme-root-type']);
+		expect(found[0]?.message).toContain(property);
+	});
+
+	it('무대 안 요소의 all 은 뿌리의 글자 속성을 바꾸지 않으므로 된다', () => {
+		expect(errors(themeCss({ extra: `${ROOT} .a { all: unset; }` }))).toEqual([]);
+	});
+
+	it.each([
+		['currentColor 별칭', '--c: currentColor;', 'color: var(--c);', '', 'currentColor'],
+		['여러 단계 별칭', '--c: var(--d); --d: var(--e); --e: CURRENTCOLOR;', 'color: var(--c);', '', 'CURRENTCOLOR'],
+		['조건부 선언 하나만 currentColor', '--c: #111;', 'color: var(--c);', `@media print { ${ROOT} { --c: currentColor; } }`, 'currentColor'],
+		['조건부 뿌리 규칙의 별칭', '--c: currentColor;', 'color: #111;', `@media print { ${ROOT} { color: var(--c); } }`, 'currentColor'],
+		['빈 글꼴 변수', '--f: ;', 'font-family: var(--f);', '', '빈 값'],
+		['빈 크기 별칭', '--s: var(--t); --t: ;', 'font: var(--s);', '', '빈 값']
+	])('이긴 값의 var() 를 풀어 물려받는 후보가 있으면 걸린다: %s', (_name, body, winner, extra, shown) => {
+		const rootType = `font-family: var(--font-sans); font-size: 20px; color: #000; ${winner}`;
+		const found = errors(themeCss({ body, rootType, extra }));
+		expect(found.map((error) => error.rule)).toEqual(['theme-root-type']);
+		expect(found[0]?.message).toContain(shown);
+	});
+
+	it('풀어 볼 후보가 너무 많은 값은 걸린다', () => {
+		const media = Array.from({ length: 8 }, (_, i) => `@media (min-width: ${i + 1}px) { ${ROOT} { --x: #${i}00; --y: #${i}11; } }`).join('\n');
+		const found = errors(themeCss({ body: '--x: #000; --y: #111; --c: var(--x) var(--y);', rootType: `${ROOT_TYPE} color: var(--c);`, extra: media }));
+		expect(found.map((error) => error.rule)).toEqual(['theme-root-type']);
+		expect(found[0]?.message).toContain('var(--c)');
+	});
+
+	it('정상 별칭은 된다', () => {
+		expect(errors(themeCss({ body: '--c: #111; --d: var(--c);', rootType: `${ROOT_TYPE} color: var(--d);` }))).toEqual([]);
+	});
 });
 
 describe('theme-contract', () => {
@@ -448,6 +501,29 @@ describe('theme-url', () => {
 
 	it('뿌리의 사용자 정의 속성에 둔 url() 도 걸린다', () => {
 		expect(rules(themeCss({ body: '--bg: url(bg.png);' }))).toEqual(['theme-url']);
+	});
+
+	// image-set()·image() 는 문자열 인자를 파일로 읽는다. 그 안의 var() 는 풀지 않고 건다
+	it.each([
+		['별칭 한 단계', '--art: "bg.png";', `${ROOT} .a { background: image-set(var(--art) 1x); }`],
+		['여러 단계', '--art: "bg.png"; --alias: var(--art);', `${ROOT} .a { background-image: -webkit-image-set(var(--alias) 1x); }`],
+		['image() 안', '--art: "bg.png";', `${ROOT} .a { list-style-image: IMAGE(var(--art)); }`],
+		['대체값만 문자열', '', `${ROOT} .a { background: image-set(var(--nope, "bg.png") 1x); }`]
+	])('파일을 읽는 함수 안의 var(): %s', (_name, body, extra) => {
+		const found = errors(themeCss({ body, extra }));
+		expect(found.map((error) => error.rule).filter((rule) => rule !== 'theme-var')).toEqual(['theme-url']);
+		expect(found.find((error) => error.rule === 'theme-url')?.message).toContain('var()');
+	});
+
+	it('파일을 읽는 함수 밖의 var() 와 그 함수 안 다른 함수의 var() 는 된다', () => {
+		expect(
+			errors(
+				themeCss({
+					body: '--art: "bg.png"; --tint: #111;',
+					extra: `${ROOT} .a { content: var(--art); background: image-set(linear-gradient(var(--tint), #fff) 1x); color: var(--tint); }`
+				})
+			)
+		).toEqual([]);
 	});
 });
 
