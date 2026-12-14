@@ -1,4 +1,5 @@
-import { chmod, cp, mkdir, open, readFile, rename, rm, symlink, writeFile } from 'node:fs/promises';
+import { writeFileSync } from 'node:fs';
+import { chmod, cp, mkdir, readFile, rename, rm, symlink, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import {
@@ -28,6 +29,8 @@ type Watch = {
 	 * 감시는 변화를 일어난 차례대로 받으므로, 돌아오면 그 앞의 변화도 다 받았다
 	 */
 	fence(): Promise<void>;
+	/** 감시가 내용 뿌리의 path 가 바뀌었다고 처음 알릴 때, 그 알림 안에서 run 을 한 번 부른다 */
+	onceChanged(path: string, run: () => void): void;
 	/** 알림이 quietMs 동안 오지 않을 때까지 기다린다 */
 	quiet(quietMs?: number): Promise<void>;
 	close(): Promise<void>;
@@ -46,13 +49,19 @@ async function watch(o: {
 	const cache = await tempDir('ph-watch-cache-');
 	const events: BuildEventJson[] = [];
 	const changes: WatchChangeJson[] = [];
+	const hooks: { path: string; run(): void }[] = [];
 	let gens: Generations;
 	try {
 		gens = createGenerations({
 			settings: { hubRoot: o.hubRoot ?? HUB, contentRoot: o.contentRoot, cacheDir: o.cacheDir ?? cache.dir },
 			builderJs: o.builderJs ?? BUILDER,
 			onBuild: (event) => events.push(event),
-			onChange: (change) => changes.push(change),
+			onChange: (change) => {
+				changes.push(change);
+				if (change.base !== 'content') return;
+				const at = hooks.findIndex((hook) => hook.path === change.path);
+				if (at !== -1) hooks.splice(at, 1)[0]?.run();
+			},
 			watchMode: o.watchMode
 		});
 	} catch (error) {
@@ -97,6 +106,9 @@ async function watch(o: {
 		mark: () => events.length,
 		next,
 		fence,
+		onceChanged: (path, run) => {
+			hooks.push({ path, run });
+		},
 		quiet,
 		close: async () => {
 			await gens.close();
@@ -253,25 +265,33 @@ describe.each(MODES)('감시 빌드($name)', ({ mode }) => {
 	});
 
 	// 편집기와 writeFile 은 파일을 먼저 자르고(빈 파일) 그 뒤에 내용을 쓴다. 훑어 견주는 감시는 그 사이를 볼 수 있다.
-	// 울타리는 감시가 자른 뒤의 상태를 받은 다음에 돌아온다. 그 뒤 곧바로 쓰면 빌드가 시작하기 전에 저장이 끝난다
-	it('저장이 파일을 자른 뒤 내용을 쓰기 전에 감시가 그 사이를 보아도, 빌드는 저장한 내용으로 한 번만 돈다', async () => {
-		const before = await currentId(w.gens);
-		const original = await readFile(file(SAMPLE), 'utf8');
-		const mark = w.mark();
-		const handle = await open(file(SAMPLE), 'w');
-		try {
-			await w.fence();
-			await handle.writeFile(`${original}<!-- 나눠 저장 -->\n`);
-		} finally {
-			await handle.close();
+	// 감시가 자른 파일을 알리는 그 알림 안에서 저장을 끝낸다. 그 훑기는 이미 빈 파일을 보았고, 다 쓴 파일은 다음 훑기가 본다.
+	// 저장이 어느 빌드보다 먼저 끝나므로, 한 번 돈 빌드는 저장한 내용을 읽는다.
+	// 운영체제의 감시는 변화마다 알림을 받아 차례가 묶으므로(build-queue.test.ts) 이 일이 없다
+	it.runIf(effectiveMode(mode) === 'poll')(
+		'저장이 파일을 자른 뒤 내용을 쓰기 전에 감시가 그 사이를 보아도, 빌드는 저장한 내용으로 한 번만 돈다',
+		async () => {
+			await w.quiet();
+			const before = await currentId(w.gens);
+			const original = await readFile(file(SAMPLE), 'utf8');
+			const base = await barrier.starts();
+			const mark = w.mark();
+			let saved = false;
+			w.onceChanged(SAMPLE, () => {
+				writeFileSync(file(SAMPLE), `${original}<!-- 나눠 저장 -->\n`);
+				saved = true;
+			});
+			await writeFile(file(SAMPLE), '');
+			const event = await w.next(mark);
+			expect(saved).toBe(true);
+			expectBuilt(event);
+			expect(okId(event)).not.toBe(before);
+			await w.quiet();
+			expect(w.events.slice(mark)).toEqual([event]);
+			expect(await barrier.starts()).toBe(base + 1);
+			expect(await currentId(w.gens)).toBe(okId(event));
 		}
-		const event = await w.next(mark);
-		expectBuilt(event);
-		expect(okId(event)).not.toBe(before);
-		await w.quiet();
-		expect(w.events.slice(mark)).toEqual([event]);
-		expect(await currentId(w.gens)).toBe(okId(event));
-	});
+	);
 
 	it('문법이 깨진 장면을 저장하면 onBuild 가 ok:false 로 불리고, current().generation 은 앞 세대 그대로이며 그 파일을 내준다', async () => {
 		const before = await currentId(w.gens);
