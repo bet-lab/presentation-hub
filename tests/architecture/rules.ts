@@ -450,18 +450,19 @@ const tracesToClasses = (checker: ts.TypeChecker, node: ts.ClassLikeDeclaration,
 type InheritedField = { name: string; type: ts.Type };
 
 /**
- * 인스턴스가 기반 클래스에서 물려받아 보관하는 필드. 타입은 이 클래스가 대입한 타입 인자를 반영한다.
- * 이 클래스가 같은 키를 다시 선언한 필드는 제 필드이므로 넣지 않는다.
- * 기반을 소스의 클래스 선언까지 따라갈 수 없으면 셀 수 없다(undefined).
+ * 인스턴스가 기반에서 물려받아 보관하는 필드 가운데 소스의 선언으로 확인되는 것. 타입은 이 클래스가 대입한
+ * 타입 인자를 반영한다. 이 클래스가 같은 키를 다시 선언한 필드는 제 필드이므로 넣지 않는다.
+ * 라이브러리 선언의 속성은 접근자인지 보관하는 값인지 알 수 없어 넣지 않는다. 이 목록이 전부인지는
+ * tracesToClasses 가 따로 답한다.
  */
-const inheritedFields = (checker: ts.TypeChecker, node: ts.ClassLikeDeclaration): InheritedField[] | undefined => {
+const inheritedFields = (checker: ts.TypeChecker, node: ts.ClassLikeDeclaration): InheritedField[] => {
 	if (extendsOf(node).length === 0) return [];
-	if (!tracesToClasses(checker, node)) return undefined;
 	const type = instanceTypeOf(checker, node);
-	if (type === undefined) return undefined;
+	if (type === undefined) return [];
 	const own = (declaration: ts.Declaration): boolean =>
 		(ts.isParameter(declaration) ? declaration.parent.parent : declaration.parent) === node;
-	const stored = (declaration: ts.Declaration): boolean => isInstanceField(declaration) || ts.isPropertySignature(declaration);
+	const stored = (declaration: ts.Declaration): boolean =>
+		!declaration.getSourceFile().isDeclarationFile && (isInstanceField(declaration) || ts.isPropertySignature(declaration));
 	/** 비공개 이름(#kind)은 제 필드처럼 # 을 떼고 본다. 따옴표로 적은 공개 이름은 그대로 둔다. */
 	const nameOf = (prop: ts.Symbol): string => {
 		const name = prop.valueDeclaration && ts.getNameOfDeclaration(prop.valueDeclaration);
@@ -704,14 +705,16 @@ const noDiscriminant: Rule = (files) => {
 			}
 			if (isContainer(node)) {
 				const fields = dataFields(node, checker);
-				// 값 클래스가 물려받은 필드까지 세어 하나뿐일 때만 값의 범위로 본다
+				// 값 클래스가 물려받은 필드까지 세어 하나뿐일 때만 값의 범위로 본다. 기반을 소스의 클래스 선언까지
+				// 따라갈 수 없으면 센 것이 전부인지 알 수 없어 예외를 주지 않는다
 				const valueClass = values && ts.isClassLike(node) ? node : undefined;
-				const inherited = valueClass && inheritedFields(checker, valueClass);
-				const singleValue = inherited !== undefined && fields.length + inherited.length === 1;
+				const inherited = valueClass === undefined ? [] : inheritedFields(checker, valueClass);
+				const singleValue = valueClass !== undefined && tracesToClasses(checker, valueClass) &&
+					fields.length + inherited.length === 1;
 				for (const f of fields) field(f.node, f.name, fieldType(checker, f), singleValue);
 				// 기반 클래스에서는 하나뿐이라 허용된 필드도, 이 클래스에서 여럿 가운데 하나이면 다시 본다
 				if (valueClass !== undefined && !singleValue) {
-					for (const f of inherited ?? []) field(valueClass.name ?? valueClass, f.name, f.type);
+					for (const f of inherited) field(valueClass.name ?? valueClass, f.name, f.type);
 				}
 			}
 			ts.forEachChild(node, visit);

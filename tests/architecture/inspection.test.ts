@@ -320,6 +320,19 @@ describe('상속·매핑한 타입의 실제 필드', () => {
 		expect(RULES['no-discriminant'](files).map((v) => [v.line, v.message])).toEqual([[2, 'boolean 필드가 있다: on']]);
 	});
 
+	it.each(['boolean', "'playing' | 'paused'"])('.values.ts의 값 클래스는 기반의 끝이 라이브러리 클래스여도 소스의 클래스에서 물려받은 %s 필드를 본다', (type) => {
+		const path = 'src/slices/a/pattern.values.ts';
+		const text = [
+			'class Base<T> extends RegExp { declare private readonly baseBrand: void; readonly active?: T; }',
+			`export class Child extends Base<${type}> { declare private readonly brand: void; readonly amount: number = 1; }`,
+			'export class Plain extends Base<number> { declare private readonly brand: void; readonly amount: number = 1; }'
+		].join('\n');
+		const files = [{ path, text }];
+		expect(analyze(files).typeErrors()).toEqual([]);
+		// 예외를 줄지와 물려받은 필드를 볼지는 따로다. 라이브러리의 속성은 보고하지 않고 소스의 필드만 본다
+		expect(RULES['no-discriminant'](files).map((v) => v.line)).toEqual([2]);
+	});
+
 	it('.values.ts의 값 클래스가 물려받은 필드의 이름은 비공개 이름일 때만 # 을 떼고 본다', () => {
 		const path = 'src/slices/a/phase.values.ts';
 		const text = [
