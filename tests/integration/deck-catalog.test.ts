@@ -177,7 +177,7 @@ describe('openDeck', () => {
 });
 
 describe('listDecks', () => {
-	it('listDecks 는 읽지 못한 덱을 unreadable 에 싣고 나머지를 decks 에 보인다', async () => {
+	it('listDecks 는 읽지 못한 덱(파일을 읽지 못한 덱 포함)을 unreadable 에 싣고 나머지를 decks 에 보인다', async () => {
 		const content = await tempDir('ph-list-');
 		try {
 			const decks = join(content.dir, 'decks');
@@ -195,6 +195,8 @@ describe('listDecks', () => {
 			await put('.hidden', text('tall-canvas'));
 			await writeFile(join(decks, 'notes.md'), '덱이 아니다\n');
 			await mkdir(join(decks, 'no-file'));
+			// deck.json 자리에 폴더가 있으면 읽지 못한다(EISDIR. root 로 돌아도 같다). 그 덱의 일이라 목록 전체를 막지 않는다
+			await mkdir(join(decks, 'folder-in-place', 'deck.json'), { recursive: true });
 
 			const list = await listDecks({ contentRoot: content.dir, scenes });
 			expect(list.decks).toEqual([
@@ -211,9 +213,17 @@ describe('listDecks', () => {
 			expect(list.unreadable.map((u) => [u.id, issueRules(u.errors)])).toEqual([
 				['beat-order-descending', ['beat-order']],
 				['broken', ['deck-shape']],
+				['folder-in-place', ['deck-unreadable']],
 				['no-file', ['deck-not-found']]
 			]);
 			for (const u of list.unreadable) expect(Object.keys(u).sort()).toEqual(['errors', 'id']);
+			// 글은 내용 폴더 안의 자리와 오류 코드를 말하고 기기의 절대 경로를 싣지 않는다
+			const unreadable = list.unreadable.find((u) => u.id === 'folder-in-place')?.errors ?? [];
+			expect(unreadable).toEqual([{ rule: 'deck-unreadable', path: '', message: expect.stringContaining('decks/folder-in-place/deck.json') }]);
+			expect(unreadable[0]?.message).toContain('EISDIR');
+			expect(unreadable[0]?.message).not.toContain(content.dir);
+			// openDeck 도 같은 규칙으로 답한다
+			expect(await openDeck({ contentRoot: content.dir, id: 'folder-in-place', scenes })).toEqual({ ok: false, errors: unreadable });
 		} finally {
 			await content.cleanup();
 		}

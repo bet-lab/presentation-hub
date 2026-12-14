@@ -1,7 +1,7 @@
 // 내용 폴더의 덱 파일을 읽는다. 덱 하나는 decks/<덱 id>/deck.json 이다. 읽기는 파일의 바이트를 바꾸지 않는다.
 import { readdir, readFile, stat } from 'node:fs/promises';
 import { join } from 'node:path';
-import { deckIdIssue, deckNotFound, readDeck, type DeckIssueJson, type DeckListJson } from './deck.wire.ts';
+import { deckIdIssue, deckNotFound, deckUnreadable, readDeck, type DeckIssueJson, type DeckListJson } from './deck.wire.ts';
 import type { DeckJson } from './format.wire.ts';
 import type { SceneMetaListJson } from './ports.ts';
 import type { SceneMetas } from './scene-meta.model.ts';
@@ -10,10 +10,21 @@ import { readSceneMetas } from './scene-meta.wire.ts';
 /** 덱 하나를 연 결과. deck 은 지금 판이다 */
 export type OpenDeckJson = { ok: true; deck: DeckJson; warnings: DeckIssueJson[] } | { ok: false; errors: DeckIssueJson[] };
 
-// 파일이 없다는 답. 폴더가 없거나(ENOENT), 길의 중간이 폴더가 아니거나(ENOTDIR), deck.json 이 폴더인 것(EISDIR)이다
-const NOT_FOUND = new Set(['ENOENT', 'ENOTDIR', 'EISDIR']);
-const isNotFound = (error: unknown): boolean =>
-	error instanceof Error && 'code' in error && typeof error.code === 'string' && NOT_FOUND.has(error.code);
+// 파일이 없다는 답. 폴더가 없거나(ENOENT), 길의 중간이 폴더가 아닌 것(ENOTDIR)이다
+const NOT_FOUND = new Set(['ENOENT', 'ENOTDIR']);
+const codeOf = (error: unknown): string | null =>
+	error instanceof Error && 'code' in error && typeof error.code === 'string' ? error.code : null;
+const isNotFound = (error: unknown): boolean => NOT_FOUND.has(codeOf(error) ?? '');
+
+/**
+ * 덱 하나의 파일을 읽지 못한 것(권한, deck.json 자리의 폴더 등)은 그 덱의 일이다. 오류 코드만 글에 싣고(오류의 글에는
+ * 기기의 절대 경로가 있다) 다른 덱을 막지 않는다. 오류 코드가 없는 예외는 이 함수가 다룰 일이 아니라 다시 던진다
+ */
+const unreadable = (id: string, error: unknown): OpenDeckJson => {
+	const code = codeOf(error);
+	if (code === null) throw error;
+	return { ok: false, errors: [deckUnreadable(id, code)] };
+};
 
 const open = async (contentRoot: string, id: string, scenes: SceneMetas): Promise<OpenDeckJson> => {
 	const invalid = deckIdIssue(id);
@@ -23,7 +34,7 @@ const open = async (contentRoot: string, id: string, scenes: SceneMetas): Promis
 		text = await readFile(join(contentRoot, 'decks', id, 'deck.json'), 'utf8');
 	} catch (error) {
 		if (isNotFound(error)) return { ok: false, errors: [deckNotFound(id)] };
-		throw error;
+		return unreadable(id, error);
 	}
 	const read = readDeck(text, { id, scenes });
 	// 읽은 값은 파일 꼴(DeckJson)에 맞는다. 둘이 어긋나면 여기서 타입 검사가 실패한다
@@ -36,8 +47,11 @@ export async function openDeck(o: { contentRoot: string; id: string; scenes: Sce
 	return open(o.contentRoot, o.id, readSceneMetas(o.scenes));
 }
 
-/** decks/ 아래의 덱 폴더 이름. 덱 id 꼴이 아닌 이름과 폴더가 아닌 항목은 건너뛴다. 이름 차례다 */
-const deckFolders = async (decks: string): Promise<string[]> => {
+/**
+ * decks/ 아래의 덱 폴더 이름. 덱 id 꼴이 아닌 이름과 폴더가 아닌 항목은 건너뛴다. 이름 차례다. 폴더인지 보지 못한 항목은
+ * 그 덱의 일이라 덱을 연 결과(deck-unreadable)를 함께 싣는다. decks/ 자체를 읽지 못하면(없는 것 말고) 던진다
+ */
+const deckFolders = async (decks: string): Promise<{ id: string; failed: OpenDeckJson | null }[]> => {
 	let names: string[];
 	try {
 		names = await readdir(decks);
@@ -45,14 +59,14 @@ const deckFolders = async (decks: string): Promise<string[]> => {
 		if (isNotFound(error)) return [];
 		throw error;
 	}
-	const folders: string[] = [];
+	const folders: { id: string; failed: OpenDeckJson | null }[] = [];
 	for (const name of names.sort()) {
 		if (deckIdIssue(name) !== null) continue;
-		const info = await stat(join(decks, name)).catch((error: unknown) => {
-			if (isNotFound(error)) return null;
-			throw error;
-		});
-		if (info?.isDirectory() === true) folders.push(name);
+		try {
+			if ((await stat(join(decks, name))).isDirectory()) folders.push({ id: name, failed: null });
+		} catch (error) {
+			if (!isNotFound(error)) folders.push({ id: name, failed: unreadable(name, error) });
+		}
 	}
 	return folders;
 };
@@ -61,8 +75,8 @@ const deckFolders = async (decks: string): Promise<string[]> => {
 export async function listDecks(o: { contentRoot: string; scenes: SceneMetaListJson }): Promise<DeckListJson> {
 	const scenes = readSceneMetas(o.scenes);
 	const list: DeckListJson = { decks: [], unreadable: [] };
-	for (const id of await deckFolders(join(o.contentRoot, 'decks'))) {
-		const opened = await open(o.contentRoot, id, scenes);
+	for (const { id, failed } of await deckFolders(join(o.contentRoot, 'decks'))) {
+		const opened = failed ?? (await open(o.contentRoot, id, scenes));
 		if (opened.ok) {
 			const { title, canvas, theme } = opened.deck;
 			list.decks.push({ id, title, canvas: { w: canvas.w, h: canvas.h }, theme, warnings: opened.warnings });
