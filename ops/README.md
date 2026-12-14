@@ -64,4 +64,4 @@ ops/macos/uninstall.sh --name <이름> [--dry-run]
 
 - 기존 Serve 설정은 지우거나 초기화하지 않는다(`tailscale serve reset` 을 쓰지 않는다). 이 허브의 항목 하나만 더하거나 걷는다.
 - Tailscale Funnel 은 쓰지 않는다. 주소는 테일넷 안에서만 열린다.
-- 바꿔 끼우기(시험): `NODE`(서비스가 실행할 node), `PNPM`, `TAILSCALE`. `tests/integration/ops.test.ts` 가 가짜 `tailscale` 과 `--dry-run` 으로 스크립트를 본다.
+- 바꿔 끼우기(시험): `HUB_NODE`(서비스가 실행할 node), `HUB_PNPM`, `HUB_TAILSCALE`. pnpm 이 스크립트를 돌릴 때 `NODE` 에 자기 실행 파일을 넣으므로 이름에 `HUB_` 를 붙였다. `tests/integration/ops.test.ts` 가 가짜 `tailscale` 과 `--dry-run` 으로 스크립트를 본다.

@@ -73,7 +73,7 @@ describe('서비스 틀과 설치 스크립트', () => {
 		cleanups.push(content.cleanup);
 		const r = runScript('install.sh', ['--name', 'probe', '--port', '18001', '--https-port', '18002', '--content', content.dir, '--dry-run'], {
 			HOME: ts.home,
-			TAILSCALE: ts.bin
+			HUB_TAILSCALE: ts.bin
 		});
 		expect(r.status, r.stderr).toBe(0);
 		const plist = r.stdout.slice(r.stdout.indexOf('<?xml'));
@@ -109,7 +109,7 @@ describe('서비스 틀과 설치 스크립트', () => {
 		const args = ['--name', 'probe', '--port', '18001', '--https-port', '18002', '--dry-run'];
 
 		const taken = await fakeTailscale(serving(18002, 'http://127.0.0.1:3000'));
-		const refused = runScript('install.sh', args, { HOME: taken.home, TAILSCALE: taken.bin });
+		const refused = runScript('install.sh', args, { HOME: taken.home, HUB_TAILSCALE: taken.bin });
 		expect(refused.status).toBe(1);
 		expect(refused.stderr).toMatch(/HTTPS 포트 18002 를 이미 다른 대상이 쓴다/);
 		expect(refused.stdout).toBe('');
@@ -120,10 +120,10 @@ describe('서비스 틀과 설치 스크립트', () => {
 			TCP: { '18002': { HTTPS: true } },
 			Web: { 'hub.example.test:18002': { Handlers: { '/': { Proxy: 'http://127.0.0.1:18001' }, '/other': { Proxy: 'http://127.0.0.1:3000' } } } }
 		});
-		expect(runScript('install.sh', args, { HOME: mixed.home, TAILSCALE: mixed.bin }).status).toBe(1);
+		expect(runScript('install.sh', args, { HOME: mixed.home, HUB_TAILSCALE: mixed.bin }).status).toBe(1);
 
 		const free = await fakeTailscale(serving(443, 'http://127.0.0.1:3000'));
-		const added = runScript('install.sh', args, { HOME: free.home, TAILSCALE: free.bin });
+		const added = runScript('install.sh', args, { HOME: free.home, HUB_TAILSCALE: free.bin });
 		expect(added.status, added.stderr).toBe(0);
 		const serveLines = added.stdout.split('\n').filter((line) => line.includes(' serve '));
 		expect(serveLines).toEqual([`would: ${free.bin} serve --bg --https=18002 http://127.0.0.1:18001`]);
@@ -132,7 +132,7 @@ describe('서비스 틀과 설치 스크립트', () => {
 
 		// 이 허브의 항목이 이미 있으면 다시 더하지 않는다
 		const same = await fakeTailscale(serving(18002, 'http://127.0.0.1:18001'));
-		const kept = runScript('install.sh', args, { HOME: same.home, TAILSCALE: same.bin });
+		const kept = runScript('install.sh', args, { HOME: same.home, HUB_TAILSCALE: same.bin });
 		expect(kept.status, kept.stderr).toBe(0);
 		expect(kept.stdout).toMatch(/^keep: Serve 의 HTTPS 포트 18002 는 이미 http:\/\/127\.0\.0\.1:18001 로 이어진다$/m);
 		expect(kept.stdout.split('\n').filter((line) => line.startsWith('would:') && line.includes(' serve '))).toEqual([]);
@@ -146,8 +146,8 @@ describe('서비스 틀과 설치 스크립트', () => {
 		const want = (await readFile(join(HUB, '.node-version'), 'utf8')).trim();
 		const r = runScript('install.sh', ['--name', 'probe', '--port', '18001', '--https-port', '18002', '--dry-run'], {
 			HOME: ts.home,
-			TAILSCALE: ts.bin,
-			NODE: node
+			HUB_TAILSCALE: ts.bin,
+			HUB_NODE: node
 		});
 		expect(r.status).toBe(1);
 		expect(r.stderr).toContain(`Node 판이 다르다: ${node} 는 v20.0.0, 체크아웃의 .node-version 은 v${want} 다`);
@@ -163,7 +163,7 @@ describe('서비스 틀과 설치 스크립트', () => {
 			['--name', 'live', '--port', '0', '--https-port', '18002'],
 			['--name', 'live', '--port', '18001', '--https-port', '443x']
 		]) {
-			const r = runScript('install.sh', [...args, '--dry-run'], { HOME: ts.home, TAILSCALE: ts.bin });
+			const r = runScript('install.sh', [...args, '--dry-run'], { HOME: ts.home, HUB_TAILSCALE: ts.bin });
 			expect(r.status, args.join(' ')).toBe(1);
 		}
 		expect(await ts.calls()).toEqual([]);
@@ -177,14 +177,14 @@ describe('서비스 틀과 설치 스크립트', () => {
 		};
 		const ours = await fakeTailscale(serving(18002, 'http://127.0.0.1:18001'));
 		await record(ours.home);
-		const removed = runScript('uninstall.sh', ['--name', 'probe', '--dry-run'], { HOME: ours.home, TAILSCALE: ours.bin });
+		const removed = runScript('uninstall.sh', ['--name', 'probe', '--dry-run'], { HOME: ours.home, HUB_TAILSCALE: ours.bin });
 		expect(removed.status, removed.stderr).toBe(0);
 		expect(removed.stdout).toContain(`would: ${ours.bin} serve --https=18002 off`);
 		expect(removed.stdout).toMatch(/would: launchctl bootout gui\/\d+\/dev\.presentation-hub\.probe/);
 
 		const other = await fakeTailscale(serving(18002, 'http://127.0.0.1:3000'));
 		await record(other.home);
-		const kept = runScript('uninstall.sh', ['--name', 'probe', '--dry-run'], { HOME: other.home, TAILSCALE: other.bin });
+		const kept = runScript('uninstall.sh', ['--name', 'probe', '--dry-run'], { HOME: other.home, HUB_TAILSCALE: other.bin });
 		expect(kept.status, kept.stderr).toBe(0);
 		expect(kept.stdout).toMatch(/HTTPS 포트 18002 는 이 서비스의 대상이 아니라 그대로 둔다/);
 		expect(kept.stdout).not.toMatch(/serve --https=18002 off/);

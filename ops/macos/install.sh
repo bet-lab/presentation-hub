@@ -7,7 +7,7 @@
 # launchctl bootstrap → 그 HTTPS 포트 하나만 Serve 에 더함 → 프로세스와 HTTPS 응답을 확인하고 주소를 낸다.
 # 같은 이름으로 다시 돌리면 서비스를 새 빌드로 다시 띄운다. 기존 Serve 설정은 지우거나 초기화하지 않는다.
 # --dry-run 은 확인만 하고, 바꿀 일을 'would:' 줄로, 쓸 plist 를 그 뒤에 낸다. 아무것도 바꾸지 않는다.
-# 바꿔 끼우기(시험): NODE(서비스가 실행할 node), PNPM, TAILSCALE.
+# 바꿔 끼우기(시험): HUB_NODE(서비스가 실행할 node), HUB_PNPM, HUB_TAILSCALE. pnpm 이 스크립트를 돌릴 때 NODE 에 자기 실행 파일을 넣으므로 이름에 HUB_ 를 붙인다.
 set -eu
 
 here=$(cd "$(dirname "$0")" && pwd -P)
@@ -47,15 +47,15 @@ fi
 
 # 서비스가 실행할 Node 는 .node-version 과 같은 판이어야 한다. 링크를 푼 실제 경로를 plist 에 적어, 패키지 관리자가
 # node 링크를 다른 판으로 옮겨도 서비스가 조용히 다른 판으로 돌지 않게 한다
-node_cmd=${NODE:-$(command -v node || true)}
-[ -n "$node_cmd" ] || fail 'node 를 찾지 못했다. NODE 에 그 경로를 준다'
+node_cmd=${HUB_NODE:-$(command -v node || true)}
+[ -n "$node_cmd" ] || fail 'node 를 찾지 못했다. HUB_NODE 에 그 경로를 준다'
 want="v$(tr -d '[:space:]' < "$checkout/.node-version")"
 have=$("$node_cmd" --version)
-[ "$have" = "$want" ] || fail "Node 판이 다르다: $node_cmd 는 $have, 체크아웃의 .node-version 은 $want 다. 맞는 판을 NODE 에 주고 다시 돌린다"
+[ "$have" = "$want" ] || fail "Node 판이 다르다: $node_cmd 는 $have, 체크아웃의 .node-version 은 $want 다. 맞는 판을 HUB_NODE 에 주고 다시 돌린다"
 node_real=$("$node_cmd" -p 'require("node:fs").realpathSync(process.execPath)')
 
-pnpm_cmd=${PNPM:-$(command -v pnpm || true)}
-[ -n "$pnpm_cmd" ] || fail 'pnpm 을 찾지 못했다. PNPM 에 그 경로를 준다'
+pnpm_cmd=${HUB_PNPM:-$(command -v pnpm || true)}
+[ -n "$pnpm_cmd" ] || fail 'pnpm 을 찾지 못했다. HUB_PNPM 에 그 경로를 준다'
 git_cmd=$(command -v git || true)
 ts=$(find_tailscale)
 

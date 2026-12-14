@@ -30,16 +30,16 @@ plist_of() { printf '%s/Library/LaunchAgents/%s.plist' "$HOME" "$(label_of "$1")
 log_of() { printf '%s/Library/Logs/presentation-hub/%s.log' "$HOME" "$1"; }
 state_of() { printf '%s/Library/Application Support/presentation-hub/%s' "$HOME" "$1"; }
 
-# Tailscale CLI. TAILSCALE 로 바꿔 끼울 수 있다(시험). 없으면 PATH 의 tailscale, 그다음 macOS 앱 안의 CLI 다
+# Tailscale CLI. HUB_TAILSCALE 로 바꿔 끼울 수 있다(시험). 없으면 PATH 의 tailscale, 그다음 macOS 앱 안의 CLI 다
 find_tailscale() {
-	if [ -n "${TAILSCALE:-}" ]; then
-		printf '%s' "$TAILSCALE"
+	if [ -n "${HUB_TAILSCALE:-}" ]; then
+		printf '%s' "$HUB_TAILSCALE"
 	elif command -v tailscale >/dev/null 2>&1; then
 		command -v tailscale
 	elif [ -x /Applications/Tailscale.app/Contents/MacOS/Tailscale ]; then
 		printf '%s' /Applications/Tailscale.app/Contents/MacOS/Tailscale
 	else
-		fail 'tailscale CLI 를 찾지 못했다. TAILSCALE 에 그 경로를 준다'
+		fail 'tailscale CLI 를 찾지 못했다. HUB_TAILSCALE 에 그 경로를 준다'
 	fi
 }
 
