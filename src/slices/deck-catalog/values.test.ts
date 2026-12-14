@@ -1,0 +1,58 @@
+// 값 클래스의 불변식. 생성자가 지키므로 범위 밖의 값으로는 만들 수 없다.
+import { describe, expect, it } from 'vitest';
+import { DeckId, InvalidValue, SceneId, ThemeId } from './deck-id.values.ts';
+import { Canvas, Millis, Progress, ProgressRange, Seed } from './progress.values.ts';
+import { PropValue } from './props.values.ts';
+
+const ok = (value: unknown): boolean => !(value instanceof InvalidValue);
+
+describe('id', () => {
+	it('덱·테마 id 는 소문자·숫자 덩어리를 하이픈 하나로 잇는다', () => {
+		for (const raw of ['demo', 'talk-2026', 'a1-b2']) expect([ok(DeckId.parse(raw)), ok(ThemeId.parse(raw))], raw).toEqual([true, true]);
+		for (const raw of ['', 'Demo', 'a--b', '-a', 'a-', '../x', 'a b', 'a/b', 3]) expect(ok(DeckId.parse(raw)), String(raw)).toBe(false);
+	});
+
+	it('장면 id 는 변형(<원본>--<변형>)을 한 번 받는다', () => {
+		expect(ok(SceneId.parse('bar-chart--stacked'))).toBe(true);
+		expect(ok(SceneId.parse('a--b--c'))).toBe(false);
+	});
+});
+
+describe('수', () => {
+	it('Seed 는 0 이상 2³²−1 이하의 정수다(R13)', () => {
+		for (const raw of [0, 1, 4294967295]) expect(ok(Seed.parse(raw)), String(raw)).toBe(true);
+		for (const raw of [-1, 4294967296, 1.5, Number.NaN, '1']) expect(ok(Seed.parse(raw)), String(raw)).toBe(false);
+	});
+
+	it('Progress 는 0 이상 1 이하, Millis 는 0 이상의 유한수다', () => {
+		expect([0, 0.5, 1].map((n) => ok(Progress.parse(n)))).toEqual([true, true, true]);
+		expect([-0.1, 1.1, Number.POSITIVE_INFINITY].map((n) => ok(Progress.parse(n)))).toEqual([false, false, false]);
+		expect([0, 250.5].map((n) => ok(Millis.parse(n)))).toEqual([true, true]);
+		expect([-1, Number.POSITIVE_INFINITY].map((n) => ok(Millis.parse(n)))).toEqual([false, false]);
+	});
+
+	it('ProgressRange 는 시작이 끝보다 크지 않다', () => {
+		expect(ok(ProgressRange.parse(0.2, 0.2))).toBe(true);
+		expect(ok(ProgressRange.parse(0.6, 0.2))).toBe(false);
+		const full = ProgressRange.full();
+		expect([full.start.value, full.end.value]).toEqual([0, 1]);
+	});
+
+	it('Canvas 는 1280×720 과 1280×800 뿐이다', () => {
+		expect([ok(Canvas.parse(1280, 720)), ok(Canvas.parse(1280, 800)), ok(Canvas.parse(1280, 960)), ok(Canvas.parse(1920, 1080))]).toEqual([
+			true,
+			true,
+			false,
+			false
+		]);
+	});
+});
+
+describe('PropValue', () => {
+	it('매체 참조는 media: 와 소문자 16진수 64자다', () => {
+		expect(PropValue.of(`media:${'f'.repeat(64)}`).isMediaRef()).toBe(true);
+		expect(PropValue.of(`media:${'f'.repeat(63)}`).isMediaRef()).toBe(false);
+		expect(PropValue.of(`media:${'F'.repeat(64)}`).isMediaRef()).toBe(false);
+		expect(PropValue.of(1).isMediaRef()).toBe(false);
+	});
+});

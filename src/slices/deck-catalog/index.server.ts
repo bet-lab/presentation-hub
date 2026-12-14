@@ -1,0 +1,6 @@
+// 서버 면. 내용 폴더의 덱을 열고 훑으며, 덱을 안정된 꼴로 쓰고, 한 구간의 props 를 바꾼다.
+export type { DeckIssueJson, DeckListJson } from './deck.wire.ts';
+export { formatDeck, replaceSegmentProps } from './format.wire.ts';
+export type { BeatJson, DeckJson, JsonObject, JsonValue, SegmentJson, TransitionJson } from './format.wire.ts';
+export type { FieldJson, SceneMetaJson, SceneMetaListJson } from './ports.ts';
+export { listDecks, openDeck, type OpenDeckJson } from './read.server.ts';

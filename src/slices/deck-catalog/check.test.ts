@@ -1,0 +1,139 @@
+// 읽을 때의 검사: 멈춤점 차례, range 안, range[0] 과 같은 멈춤점, 구간 id 겹침, 장면 칸.
+import { describe, expect, it } from 'vitest';
+import { readDeck } from './deck.wire.ts';
+import { readSceneMetas } from './scene-meta.wire.ts';
+
+const COLORS = ['--color-text-primary', '--color-accent'];
+const SCENES = readSceneMetas({
+	scenes: [
+		{
+			id: 'every-field',
+			version: 1,
+			name: '모든 칸',
+			kind: 'continuous',
+			fields: {
+				title: { kind: 'text', label: '제목' },
+				photo: { kind: 'media', label: '사진', pixels: false },
+				count: { kind: 'number', label: '개수', min: 0, max: 10, step: 1 },
+				ratio: { kind: 'number', label: '비율', min: null, max: null, step: null },
+				accent: { kind: 'color', label: '강조색', options: COLORS },
+				align: { kind: 'select', label: '정렬', options: ['left', 'right'] },
+				grid: { kind: 'list', item: { kind: 'list', item: { kind: 'number', label: '값', min: -1, max: null, step: null } } }
+			},
+			anchors: [],
+			beats: [0.5, 1],
+			beatDur: 800,
+			continuable: true,
+			variantOf: null
+		}
+	]
+});
+
+const MEDIA = `media:${'0a'.repeat(32)}`;
+const PROPS = { title: '제목', photo: MEDIA, count: 3, ratio: -2.5, accent: '--color-accent', align: 'left', grid: [[0, 4], []] };
+
+const segment = (over: Record<string, unknown> = {}) => ({
+	id: 'one',
+	scene: 'every-field',
+	sceneVersion: 1,
+	seed: 1,
+	props: PROPS,
+	beats: [],
+	...over
+});
+
+const issues = (...segments: unknown[]) => {
+	const result = readDeck(
+		JSON.stringify({ v: 1, id: 'sample', title: '덱', canvas: { w: 1280, h: 800 }, theme: 'default', segments }),
+		{ id: 'sample', scenes: SCENES }
+	);
+	return (result.ok ? [] : result.errors).map((i) => [i.rule, i.path]);
+};
+
+const props = (over: Record<string, unknown>) => segment({ props: { ...PROPS, ...over } });
+
+describe('멈춤점', () => {
+	it('range 안에서 늘어나는 멈춤점과 빈 멈춤점은 받는다', () => {
+		expect(issues(segment({ beats: [{ at: 0.5 }, { at: 1, auto: 0 }] }), segment({ id: 'two', range: [0.2, 0.6] }))).toEqual([]);
+	});
+
+	it('앞 멈춤점보다 크지 않으면 beat-order', () => {
+		expect(issues(segment({ beats: [{ at: 0.6 }, { at: 0.3 }, { at: 0.3 }, { at: 1 }] }))).toEqual([
+			['beat-order', '/segments/0/beats/1'],
+			['beat-order', '/segments/0/beats/2']
+		]);
+	});
+
+	it('range 밖이면 beat-out-of-range, range[0] 과 같으면 beat-at-range-start', () => {
+		expect(issues(segment({ range: [0.25, 0.75], beats: [{ at: 0.25 }, { at: 0.5 }, { at: 0.8 }] }))).toEqual([
+			['beat-at-range-start', '/segments/0/beats/0'],
+			['beat-out-of-range', '/segments/0/beats/2']
+		]);
+		expect(issues(segment({ range: [0.5, 1], beats: [{ at: 0.1 }] }))).toEqual([['beat-out-of-range', '/segments/0/beats/0']]);
+		// range 가 없으면 [0, 1] 이다
+		expect(issues(segment({ beats: [{ at: 0 }] }))).toEqual([['beat-at-range-start', '/segments/0/beats/0']]);
+	});
+});
+
+describe('구간 id', () => {
+	it('앞 구간과 같은 id 는 뒤 구간을 가리켜 duplicate-segment-id', () => {
+		expect(issues(segment(), segment({ id: 'two' }), segment(), segment({ id: 'two' }))).toEqual([
+			['duplicate-segment-id', '/segments/2/id'],
+			['duplicate-segment-id', '/segments/3/id']
+		]);
+	});
+});
+
+describe('장면 칸(prop-field)', () => {
+	it('여섯 종류의 칸에 맞는 값은 받는다', () => {
+		expect(issues(segment(), segment({ id: 'two', props: { ...PROPS, count: 0, ratio: 1e9, align: 'right', grid: [] } }))).toEqual([]);
+	});
+
+	it('선언한 칸이 없으면 그 칸을 가리킨다', () => {
+		const { title, ...rest } = PROPS;
+		expect(title).toBe('제목');
+		expect(issues(segment({ props: rest }))).toEqual([['prop-field', '/segments/0/props/title']]);
+	});
+
+	it('선언에 없는 열쇠는 오타로 본다', () => {
+		expect(issues(props({ subtitle: '오타', 'a/b~c': 1 }))).toEqual([
+			['prop-field', '/segments/0/props/subtitle'],
+			['prop-field', '/segments/0/props/a~1b~0c']
+		]);
+	});
+
+	it('종류마다 맞지 않는 값을 거절한다', () => {
+		const cases: [Record<string, unknown>, string][] = [
+			[{ title: 3 }, '/segments/0/props/title'],
+			[{ photo: 'photos/a.png' }, '/segments/0/props/photo'],
+			[{ photo: `media:${'A'.repeat(64)}` }, '/segments/0/props/photo'],
+			[{ count: 11 }, '/segments/0/props/count'],
+			[{ count: -1 }, '/segments/0/props/count'],
+			[{ count: '3' }, '/segments/0/props/count'],
+			[{ accent: '--color-danger' }, '/segments/0/props/accent'],
+			[{ align: 'center' }, '/segments/0/props/align'],
+			[{ grid: [[0], 'x'] }, '/segments/0/props/grid/1'],
+			[{ grid: [[0, -2]] }, '/segments/0/props/grid/0/1'],
+			[{ grid: { 0: [] } }, '/segments/0/props/grid']
+		];
+		for (const [over, path] of cases) expect(issues(props(over)), JSON.stringify(over)).toEqual([['prop-field', path]]);
+	});
+
+	it('칸의 말은 고칠 수 있는 한국어 글이다', () => {
+		const result = readDeck(
+			JSON.stringify({
+				v: 1,
+				id: 'sample',
+				title: '덱',
+				canvas: { w: 1280, h: 720 },
+				theme: 'default',
+				segments: [segment({ props: { ...PROPS, align: 'center' } })]
+			}),
+			{ id: 'sample', scenes: SCENES }
+		);
+		const message = result.ok ? '' : (result.errors[0]?.message ?? '');
+		expect(message).toContain('left');
+		expect(message).toContain('right');
+		expect(message).toMatch(/[가-힣]/);
+	});
+});

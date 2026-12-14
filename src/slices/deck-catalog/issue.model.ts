@@ -1,0 +1,139 @@
+// 덱을 읽다가 찾은 것: 판 옮기기의 거절, 검사의 오류와 경고, 검사의 결과.
+import type { SceneId, SegmentId } from './deck-id.values.ts';
+import type { Position, ProgressRange } from './progress.values.ts';
+import type { PropPath } from './props.values.ts';
+import type { Field } from './scene-meta.model.ts';
+import type { DeckVersion, SceneVersion } from './version.values.ts';
+
+// ---------- 판 옮기기 ----------
+
+/** 덱의 판이 이 허브의 판보다 새것이다 */
+export class DeckVersionNewer {
+	declare private readonly nominal: void;
+	constructor(
+		readonly found: DeckVersion,
+		readonly supported: DeckVersion
+	) {}
+}
+
+/** 그 판에서 떠나는 걸음이 표에 없다 */
+export class NoUpgradePath {
+	declare private readonly nominal: void;
+	constructor(readonly from: DeckVersion) {}
+}
+
+// ---------- 오류: 덱을 열지 않는다 ----------
+
+/** 앞 멈춤점보다 크지 않은 멈춤점 */
+export class BeatOrder {
+	declare private readonly nominal: void;
+	constructor(
+		readonly segment: Position,
+		readonly beat: Position
+	) {}
+}
+
+/** range 밖의 멈춤점 */
+export class BeatOutOfRange {
+	declare private readonly nominal: void;
+	constructor(
+		readonly segment: Position,
+		readonly beat: Position,
+		readonly range: ProgressRange
+	) {}
+}
+
+/** range[0] 과 같은 멈춤점. 도착 화면과 겹친다 */
+export class BeatAtRangeStart {
+	declare private readonly nominal: void;
+	constructor(
+		readonly segment: Position,
+		readonly beat: Position
+	) {}
+}
+
+/** 앞 구간(first)과 같은 id 를 가진 구간 */
+export class DuplicateSegmentId {
+	declare private readonly nominal: void;
+	constructor(
+		readonly segment: Position,
+		readonly first: Position,
+		readonly id: SegmentId
+	) {}
+}
+
+/** 장면이 선언한 칸이 props 에 없다 */
+export class MissingProp {
+	declare private readonly nominal: void;
+	constructor(
+		readonly segment: Position,
+		readonly path: PropPath,
+		readonly scene: SceneId
+	) {}
+}
+
+/** 장면이 선언하지 않은 열쇠가 props 에 있다 */
+export class UnknownProp {
+	declare private readonly nominal: void;
+	constructor(
+		readonly segment: Position,
+		readonly path: PropPath,
+		readonly scene: SceneId
+	) {}
+}
+
+/** 칸의 선언에 맞지 않는 값 */
+export class WrongPropValue {
+	declare private readonly nominal: void;
+	constructor(
+		readonly segment: Position,
+		readonly path: PropPath,
+		readonly field: Field
+	) {}
+}
+
+export type DeckError =
+	| BeatOrder
+	| BeatOutOfRange
+	| BeatAtRangeStart
+	| DuplicateSegmentId
+	| MissingProp
+	| UnknownProp
+	| WrongPropValue;
+
+// ---------- 경고: 덱은 열고 그 구간만 알린다 ----------
+
+/** 지금 세대에 없는 장면을 가리키는 구간 */
+export class UnknownScene {
+	declare private readonly nominal: void;
+	constructor(
+		readonly segment: Position,
+		readonly scene: SceneId
+	) {}
+}
+
+/** 구간을 만든 장면 판이 지금 장면의 판보다 새것이다 */
+export class SceneVersionNewer {
+	declare private readonly nominal: void;
+	constructor(
+		readonly segment: Position,
+		readonly scene: SceneId,
+		readonly found: SceneVersion,
+		readonly current: SceneVersion
+	) {}
+}
+
+export type DeckWarning = UnknownScene | SceneVersionNewer;
+
+// ---------- 검사의 결과 ----------
+
+export class DeckAccepted {
+	declare private readonly nominal: void;
+	constructor(readonly warnings: readonly DeckWarning[]) {}
+}
+
+/** 오류가 하나라도 있으면 덱을 열지 않는다. 경고는 열리는 덱에만 싣는다 */
+export class DeckRejected {
+	declare private readonly nominal: void;
+	constructor(readonly errors: readonly DeckError[]) {}
+}

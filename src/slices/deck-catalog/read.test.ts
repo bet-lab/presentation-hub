@@ -1,0 +1,192 @@
+// 덱 글 하나를 읽는 일(판 옮기기, 꼴, 장면 칸 검사로 가는 길)을 파일 없이 본다. 파일과 폴더를 읽는 경우는
+// tests/integration/deck-catalog.test.ts 가 본다.
+import { describe, expect, it } from 'vitest';
+import { readDeck } from './deck.wire.ts';
+import { UpgradeStep, UpgradeSteps } from './deck.model.ts';
+import { formatDeck } from './format.wire.ts';
+import { readSceneMetas } from './scene-meta.wire.ts';
+import { InvalidValue } from './deck-id.values.ts';
+import { DeckVersion } from './version.values.ts';
+
+const SCENES = readSceneMetas({
+	scenes: [
+		{
+			id: 'quote-card',
+			version: 2,
+			name: '인용 카드',
+			kind: 'slide',
+			fields: { quote: { kind: 'text', label: '인용' } },
+			anchors: [],
+			beats: null,
+			beatDur: 800,
+			continuable: false,
+			variantOf: null
+		}
+	]
+});
+
+const segment = (over: Record<string, unknown> = {}) => ({
+	id: 'one',
+	scene: 'quote-card',
+	sceneVersion: 2,
+	seed: 1,
+	props: { quote: '물' },
+	beats: [],
+	...over
+});
+
+const deck = (over: Record<string, unknown> = {}) => ({
+	v: 1,
+	id: 'sample',
+	title: '시험 덱',
+	canvas: { w: 1280, h: 720 },
+	theme: 'default',
+	segments: [segment()],
+	...over
+});
+
+const read = (value: unknown, steps?: UpgradeSteps) =>
+	readDeck(typeof value === 'string' ? value : JSON.stringify(value), { id: 'sample', scenes: SCENES, steps });
+
+const rules = (result: ReturnType<typeof read>) => (result.ok ? result.warnings : result.errors).map((i) => [i.rule, i.path]);
+
+const version = (raw: number): DeckVersion => {
+	const parsed = DeckVersion.parse(raw);
+	if (parsed instanceof InvalidValue) throw new Error(`판이 아니다: ${raw}`);
+	return parsed;
+};
+
+// 판 0 의 덱은 제목을 name 이라고 적었다고 친다. 시험용 표는 0 에서 1 로 한 걸음 간다
+const V0_TO_V1 = new UpgradeSteps([
+	new UpgradeStep(version(0), (doc) => doc.withJson(({ name, ...rest }) => ({ ...rest, v: 1, title: name ?? '' })))
+]);
+
+describe('판 옮기기', () => {
+	it('v 가 낮은 덱은 시험용 표로 옮겨 지금 판을 돌려주고, formatDeck 은 지금 판의 v 로 쓴다', () => {
+		const old = { v: 0, id: 'sample', name: '옛 제목', canvas: { w: 1280, h: 720 }, theme: 'default', segments: [segment()] };
+		const text = JSON.stringify(old);
+		const result = read(text, V0_TO_V1);
+		expect(result).toMatchObject({ ok: true, warnings: [] });
+		if (!result.ok) return;
+		expect(result.deck.v).toBe(1);
+		expect(result.deck.title).toBe('옛 제목');
+		const written = formatDeck(result.deck);
+		expect(JSON.parse(written)).toEqual({ ...deck(), title: '옛 제목' });
+		expect(written.startsWith('{\n  "v": 1,\n  "id": "sample",\n  "title": "옛 제목",')).toBe(true);
+		// 읽기는 받은 글을 바꾸지 않는다
+		expect(text).toBe(JSON.stringify(old));
+	});
+
+	it('제품의 표는 비어 있어 v 가 0 인 덱은 옮길 수 없다(deck-shape)', () => {
+		expect(rules(read({ ...deck(), v: 0 }))).toEqual([['deck-shape', '/v']]);
+	});
+
+	it('v 가 허브보다 크면 deck-version-newer', () => {
+		const result = read({ ...deck(), v: 2, unknownLater: true });
+		expect(result.ok).toBe(false);
+		expect(rules(result)).toEqual([['deck-version-newer', '/v']]);
+		expect(result.ok ? '' : result.errors[0]?.message).toContain('2');
+	});
+
+	it('v 가 정수가 아니거나 없으면 deck-shape', () => {
+		expect(rules(read({ ...deck(), v: 1.5 }))).toEqual([['deck-shape', '/v']]);
+		const { v, ...noVersion } = deck();
+		expect(v).toBe(1);
+		expect(rules(read(noVersion))).toEqual([['deck-shape', '/v']]);
+	});
+});
+
+describe('꼴', () => {
+	it('JSON 이 아니거나 객체가 아니면 문서 전체(path "")의 deck-shape', () => {
+		expect(rules(read('{ "v": 1,'))).toEqual([['deck-shape', '']]);
+		expect(rules(read('[1, 2]'))).toEqual([['deck-shape', '']]);
+	});
+
+	it('틀린 칸을 모두 모아 JSON 포인터로 알린다', () => {
+		const result = read({
+			...deck(),
+			title: 3,
+			canvas: { w: 1280, h: 960 },
+			segments: [segment({ beat: [] }), segment({ id: 'two', range: [0.8, 0.2] })]
+		});
+		expect(rules(result)).toEqual([
+			['deck-shape', '/title'],
+			['deck-shape', '/canvas/h'],
+			['deck-shape', '/segments/0/beat'],
+			['deck-shape', '/segments/1/range']
+		]);
+		for (const issue of result.ok ? [] : result.errors) expect(issue.message, issue.path).toMatch(/[가-힣]/);
+	});
+
+	it('없는 열쇠는 그 자리를 가리키고, 덱의 id 가 폴더 이름과 다르면 /id 를 가리킨다', () => {
+		const { title, ...noTitle } = deck();
+		expect(title).toBe('시험 덱');
+		expect(rules(read(noTitle))).toEqual([['deck-shape', '/title']]);
+		expect(rules(read({ ...deck(), id: 'other' }))).toEqual([['deck-shape', '/id']]);
+	});
+
+	it('seed 는 0 이상 2³²−1 이하의 정수다(R13)', () => {
+		for (const seed of [0, 4294967295]) expect(read(deck({ segments: [segment({ seed })] })).ok, String(seed)).toBe(true);
+		for (const seed of [-1, 4294967296, 1.5]) {
+			expect(rules(read(deck({ segments: [segment({ seed })] }))), String(seed)).toEqual([['deck-shape', '/segments/0/seed']]);
+		}
+	});
+
+	it('자르기에는 dur·ease·params 를 적지 않는다', () => {
+		expect(rules(read(deck({ segments: [segment({ enter: { kind: 'cut', dur: 300 } })] })))).toEqual([
+			['deck-shape', '/segments/0/enter/dur']
+		]);
+	});
+
+	it('알 수 없는 전환 종류는 거절하지 않는다', () => {
+		const wipe = { kind: 'wipe', dur: 400, params: { angle: 30 }, edge: 'soft' };
+		const result = read(deck({ segments: [segment(), segment({ id: 'two', enter: wipe })] }));
+		expect(result).toMatchObject({ ok: true, warnings: [] });
+		if (!result.ok) return;
+		// "kind": "wipe" 와 그 열쇠가 모두 그대로 남는다
+		expect(result.deck.segments[1]?.enter).toEqual(wipe);
+		expect(JSON.parse(formatDeck(result.deck)).segments[1].enter).toEqual(wipe);
+	});
+
+	it('알려진 전환 종류의 dur·ease·params 꼴은 본다', () => {
+		expect(rules(read(deck({ segments: [segment({ enter: { kind: 'fade', dur: -1, ease: '' } })] })))).toEqual([
+			['deck-shape', '/segments/0/enter/dur'],
+			['deck-shape', '/segments/0/enter/ease']
+		]);
+		// 모르는 종류도 모든 전환이 함께 쓰는 dur·ease·params 의 꼴은 본다
+		expect(rules(read(deck({ segments: [segment({ enter: { kind: 'wipe', dur: 'slow', params: [] } })] })))).toEqual([
+			['deck-shape', '/segments/0/enter/dur'],
+			['deck-shape', '/segments/0/enter/params']
+		]);
+	});
+});
+
+describe('장면과 판', () => {
+	it('없는 장면을 가리키는 구간은 unknown-scene 경고만 내고 구간을 그대로 둔다', () => {
+		const ghost = segment({ id: 'ghost', scene: 'pie-chart', sceneVersion: 4, props: { slices: [1, 2] } });
+		const result = read(deck({ segments: [segment(), ghost] }));
+		expect(result.ok).toBe(true);
+		expect(rules(result)).toEqual([['unknown-scene', '/segments/1/scene']]);
+		if (result.ok) expect(result.deck.segments[1]).toEqual(ghost);
+	});
+
+	it('sceneVersion 이 장면보다 낮은 구간은 칸 검사를 건너뛴다', () => {
+		// 판 1 의 칸 이름(text)은 지금 장면에 없지만, 옮기기는 stage 가 하므로 여기서는 거절하지 않는다
+		const old = segment({ sceneVersion: 1, props: { text: '옛 칸' } });
+		const result = read(deck({ segments: [old] }));
+		expect(result).toMatchObject({ ok: true, warnings: [] });
+		if (result.ok) expect(result.deck.segments[0]).toEqual(old);
+	});
+
+	it('sceneVersion 이 장면보다 높은 구간은 scene-version-newer 경고를 내고 칸 검사를 건너뛴다', () => {
+		const result = read(deck({ segments: [segment({ sceneVersion: 3, props: { later: true } })] }));
+		expect(result.ok).toBe(true);
+		expect(rules(result)).toEqual([['scene-version-newer', '/segments/0/sceneVersion']]);
+	});
+
+	it('경고와 오류가 함께 있으면 거절하고 오류만 돌려준다', () => {
+		const ghost = segment({ id: 'ghost', scene: 'pie-chart' });
+		const result = read(deck({ segments: [ghost, segment({ id: 'ghost' })] }));
+		expect(rules(result)).toEqual([['duplicate-segment-id', '/segments/1/id']]);
+	});
+});

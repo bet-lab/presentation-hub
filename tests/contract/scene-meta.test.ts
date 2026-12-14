@@ -1,7 +1,8 @@
-// 장면 메타 계약. 만드는 쪽(scene-kit 의 sceneMeta)과 싣고 읽는 쪽(stage-build 의 세대 목록)이 꼴을 따로 적는다.
-// 여기서 둘이 같은지 본다: 타입이 서로 대입되고, 실제로 빌드한 세대 목록의 meta 가 sceneMeta(def) 와 값도 열쇠 차례도 같다.
+// 장면 메타 계약. 만드는 쪽(scene-kit 의 sceneMeta)과 싣고 읽는 쪽(stage-build 의 세대 목록, deck-catalog 의 덱 검사)이
+// 꼴을 따로 적는다. 여기서 셋이 같은지 본다: 타입이 서로 대입되고, 실제로 빌드한 세대 목록의 meta 가 sceneMeta(def) 와
+// 값도 열쇠 차례도 같으며, deck-catalog 가 그 목록을 받아 덱의 칸을 검사한다.
 // build/ 없이 소스의 buildGeneration 을 이 프로세스에서 부른다. 시험이 만드는 것은 모두 리포 밖 임시 폴더에 둔다.
-import { cp, readFile } from 'node:fs/promises';
+import { cp, mkdir, readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
@@ -12,6 +13,11 @@ import {
 	type SceneDef,
 	type SceneMetaJson as KitSceneMetaJson
 } from '../../src/scene-kit/core.ts';
+import {
+	openDeck,
+	type FieldJson as DeckFieldJson,
+	type SceneMetaJson as DeckSceneMetaJson
+} from '../../src/slices/deck-catalog/index.server.ts';
 import { scanScenes } from '../../src/slices/scene-catalog/index.server.ts';
 import {
 	buildGeneration,
@@ -28,6 +34,8 @@ import fieldKinds from './scenes/sample-card--field-kinds/scene.ts';
 type Same<A, B> = [A] extends [B] ? ([B] extends [A] ? true : false) : false;
 const sameMeta: Same<KitSceneMetaJson, SceneMetaJson> = true;
 const sameField: Same<KitFieldJson, FieldJson> = true;
+const sameDeckMeta: Same<KitSceneMetaJson, DeckSceneMetaJson> = true;
+const sameDeckField: Same<KitFieldJson, DeckFieldJson> = true;
 
 // 빌드하는 장면의 선언. 허브의 장면, 시험용 내용의 장면, 이 시험의 장면
 const declared = import.meta.glob<SceneDef>(['../../src/scenes/*/scene.ts', '../fixtures/content/scenes/*/scene.ts'], {
@@ -57,8 +65,8 @@ afterAll(async () => {
 });
 
 describe('장면 메타 계약', () => {
-	it('scene-kit 과 stage-build 가 적은 장면 메타의 타입이 같다', () => {
-		expect([sameMeta, sameField]).toEqual([true, true]);
+	it('scene-kit, stage-build, deck-catalog 가 적은 장면 메타의 타입이 같다', () => {
+		expect([sameMeta, sameField, sameDeckMeta, sameDeckField]).toEqual([true, true, true, true]);
 	});
 
 	it('시험용 내용의 세대 목록에 장면마다 meta 가 있고 sceneMeta(def) 와 같다', async () => {
@@ -133,5 +141,41 @@ describe('장면 메타 계약', () => {
 		expect(list.scenes.map((meta) => meta.id)).toEqual([...defs.keys()].sort());
 		for (const meta of list.scenes) expect(meta, meta.id).toEqual(sceneMeta(defs.get(meta.id) ?? fieldKinds));
 		expect(sceneMetasOf({ generation: null, lastBuild: null })).toEqual({ scenes: [] });
+	});
+
+	it('deck-catalog 는 세대의 장면 메타 목록을 받아, 여섯 종류의 칸을 모두 채운 구간을 경고 없이 연다', async () => {
+		// 빌더가 실제로 낸 메타(sceneMetasOf)를 그대로 넘긴다. 둘의 꼴이 어긋나면 deck-catalog 가 목록을 읽지 못해 던진다
+		const scenes = sceneMetasOf({ generation: built, lastBuild: null });
+		const segment = {
+			id: 'all-fields',
+			scene: 'sample-card--field-kinds',
+			sceneVersion: 2,
+			seed: 0,
+			props: {
+				title: '제목',
+				cover: `media:${'a'.repeat(64)}`,
+				texture: `media:${'b'.repeat(64)}`,
+				count: 12,
+				ratio: -3.5,
+				accent: THEME_COLOR_NAMES[0],
+				align: 'right',
+				bullets: ['하나', '둘'],
+				grid: [[-1, 0.5], []]
+			},
+			beats: [{ at: 0.25 }, { at: 0.5 }, { at: 1 }]
+		};
+		const deck = { v: 1, id: 'field-kinds', title: '칸', canvas: { w: 1280, h: 720 }, theme: 'default', segments: [segment] };
+		await mkdir(join(content.root, 'decks/field-kinds'), { recursive: true });
+		await writeFile(join(content.root, 'decks/field-kinds/deck.json'), `${JSON.stringify(deck, null, 2)}\n`);
+		expect(await openDeck({ contentRoot: content.root, id: 'field-kinds', scenes })).toEqual({ ok: true, deck, warnings: [] });
+		// 칸 검사가 실제로 도는지: 고르기 밖의 값은 거절한다
+		await writeFile(
+			join(content.root, 'decks/field-kinds/deck.json'),
+			JSON.stringify({ ...deck, segments: [{ ...segment, props: { ...segment.props, align: 'justify' } }] })
+		);
+		expect(await openDeck({ contentRoot: content.root, id: 'field-kinds', scenes })).toMatchObject({
+			ok: false,
+			errors: [{ rule: 'prop-field', path: '/segments/0/props/align' }]
+		});
 	});
 });

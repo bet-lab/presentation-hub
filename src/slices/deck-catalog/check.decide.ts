@@ -1,0 +1,121 @@
+// 읽을 때의 덱 검사. 멈춤점 차례, range 안, range[0] 과 같은 멈춤점, 구간 id 겹침, 장면 칸을 본다.
+// 6단계에 deck-editing 의 쓰기 검증이 들어오면 이 규칙은 그쪽으로 옮긴다.
+import { PartSegment, StandaloneSegment, type Beat, type Deck, type Segment, type SegmentBody } from './deck.model.ts';
+import {
+	BeatAtRangeStart,
+	BeatOrder,
+	BeatOutOfRange,
+	DeckAccepted,
+	DeckRejected,
+	DuplicateSegmentId,
+	MissingProp,
+	SceneVersionNewer,
+	UnknownProp,
+	UnknownScene,
+	WrongPropValue,
+	type DeckError,
+	type DeckWarning
+} from './issue.model.ts';
+import { Position } from './progress.values.ts';
+import { PropPath, type PropValue } from './props.values.ts';
+import {
+	ColorField,
+	ListField,
+	MediaField,
+	NumberField,
+	SelectField,
+	TextField,
+	type Field,
+	type SceneMeta,
+	type SceneMetas
+} from './scene-meta.model.ts';
+
+const bodyOf = (segment: Segment): SegmentBody => {
+	if (segment instanceof StandaloneSegment || segment instanceof PartSegment) return segment.body;
+	const unreachable: never = segment;
+	return unreachable;
+};
+
+/** 멈춤점은 range[0] 보다 크고 range[1] 이하이며, 앞 멈춤점보다 크다 */
+const beatErrors = (body: SegmentBody, segment: Position): DeckError[] => {
+	const errors: DeckError[] = [];
+	let previous: Beat | null = null;
+	for (const [beat, at] of Position.each(body.beats)) {
+		if (previous !== null && !beat.at.isAfter(previous.at)) errors.push(new BeatOrder(segment, at));
+		if (body.range.startsAt(beat.at)) errors.push(new BeatAtRangeStart(segment, at));
+		else if (!body.range.contains(beat.at)) errors.push(new BeatOutOfRange(segment, at, body.range));
+		previous = beat;
+	}
+	return errors;
+};
+
+/** 뒤 구간이 앞 구간과 같은 id 를 가지면 뒤 구간을 가리킨다 */
+const duplicateIds = (bodies: readonly (readonly [SegmentBody, Position])[]): DeckError[] => {
+	const errors: DeckError[] = [];
+	for (const [body, at] of bodies) {
+		const first = bodies.find(([other]) => other.id.equals(body.id));
+		if (first !== undefined && first[1] !== at) errors.push(new DuplicateSegmentId(at, first[1], body.id));
+	}
+	return errors;
+};
+
+/** 값 하나를 그 칸의 선언으로 본다. 목록은 항목마다 들어간다 */
+const valueErrors = (field: Field, value: PropValue, segment: Position, path: PropPath): DeckError[] => {
+	if (field instanceof ListField) {
+		const items = value.items();
+		if (items === null) return [new WrongPropValue(segment, path, field)];
+		return Position.each(items).flatMap(([item, at]) => valueErrors(field.item, item, segment, path.item(at)));
+	}
+	if (field instanceof TextField) return value.isText() ? [] : [new WrongPropValue(segment, path, field)];
+	if (field instanceof MediaField) return value.isMediaRef() ? [] : [new WrongPropValue(segment, path, field)];
+	if (field instanceof NumberField) return field.bounds.admits(value) ? [] : [new WrongPropValue(segment, path, field)];
+	if (field instanceof ColorField || field instanceof SelectField) {
+		return field.choices.admits(value) ? [] : [new WrongPropValue(segment, path, field)];
+	}
+	const unreachable: never = field;
+	return unreachable;
+};
+
+/** 선언한 칸은 모두 있어야 하고 값이 맞아야 한다. 선언에 없는 열쇠는 오타로 본다 */
+const propErrors = (body: SegmentBody, scene: SceneMeta, segment: Position): DeckError[] => {
+	const errors: DeckError[] = [];
+	for (const declared of scene.fields) {
+		const path = PropPath.field(declared.name);
+		const value = body.props.get(declared.name);
+		if (value === null) errors.push(new MissingProp(segment, path, scene.id));
+		else errors.push(...valueErrors(declared.field, value, segment, path));
+	}
+	for (const name of body.props.names()) {
+		if (scene.declared(name) === null) errors.push(new UnknownProp(segment, PropPath.field(name), scene.id));
+	}
+	return errors;
+};
+
+/**
+ * 구간이 가리키는 장면으로 본다. 없는 장면이나 장면보다 새 판의 구간은 경고만 내고, 낮은 판의 구간은
+ * 장면 모듈의 migrate 를 부르는 stage 가 옮기므로 칸을 보지 않는다.
+ */
+const sceneFindings = (body: SegmentBody, scenes: SceneMetas, segment: Position): (DeckError | DeckWarning)[] => {
+	const scene = scenes.find(body.scene);
+	if (scene === null) return [new UnknownScene(segment, body.scene)];
+	if (body.sceneVersion.isNewerThan(scene.version)) {
+		return [new SceneVersionNewer(segment, body.scene, body.sceneVersion, scene.version)];
+	}
+	if (body.sceneVersion.isOlderThan(scene.version)) return [];
+	return propErrors(body, scene, segment);
+};
+
+/** 덱을 장면 메타로 검사한다. 오류가 하나라도 있으면 거절하고, 없으면 경고와 함께 받는다 */
+export function checkDeck(deck: Deck, scenes: SceneMetas): DeckAccepted | DeckRejected {
+	const bodies = Position.each(deck.segments.map(bodyOf));
+	const found: (DeckError | DeckWarning)[] = [];
+	for (const [body, at] of bodies) found.push(...beatErrors(body, at), ...sceneFindings(body, scenes, at));
+	found.push(...duplicateIds(bodies));
+	const errors: DeckError[] = [];
+	const warnings: DeckWarning[] = [];
+	for (const item of found) {
+		if (item instanceof UnknownScene || item instanceof SceneVersionNewer) warnings.push(item);
+		else errors.push(item);
+	}
+	return errors.length === 0 ? new DeckAccepted(warnings) : new DeckRejected(errors);
+}
