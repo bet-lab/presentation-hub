@@ -1,0 +1,24 @@
+{
+  "v": 1,
+  "id": "deck-shape-bad-scene-id",
+  "title": "장면 id 꼴",
+  "canvas": {
+    "w": 1280,
+    "h": 720
+  },
+  "theme": "default",
+  "segments": [
+    {
+      "id": "one",
+      "scene": "Quote Card",
+      "sceneVersion": 1,
+      "seed": 11,
+      "props": {
+        "quote": "물은 낮은 곳으로 흐른다",
+        "accent": "--color-accent",
+        "align": "center"
+      },
+      "beats": []
+    }
+  ]
+}
