@@ -1,0 +1,20 @@
+{
+	"$schema": "https://shadcn-svelte.com/schema.json",
+	"tailwind": {
+		"css": "src/hub-ui/styles/hub.css",
+		"baseColor": "neutral"
+	},
+	"aliases": {
+		"lib": "$hub-ui",
+		"utils": "$hub-ui/cn",
+		"hooks": "$hub-ui/hooks",
+		"components": "$hub-ui/parts",
+		"ui": "$hub-ui/ui"
+	},
+	"typescript": true,
+	"registry": "https://shadcn-svelte.com/registry",
+	"style": "nova",
+	"iconLibrary": "lucide",
+	"menuColor": "default",
+	"menuAccent": "subtle"
+}

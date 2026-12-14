@@ -1,0 +1,36 @@
+/*
+ * 허브 화면의 CSS 진입점(허브 화면 계획 3.2절). 플레이어 문서는 이 파일을 싣지 않는다. 플레이어는 tokens.css 만 싣는다.
+ * 색 값과 px 글자 크기는 tokens.css·theme.css 에만 둔다.
+ */
+@import 'tailwindcss' source(none);
+@import 'tw-animate-css';
+/* nova 프리셋 부품이 쓰는 변형(data-open: 등)과 움직임. shadcn-svelte CLI 의 init 이 싣는 것과 같다 */
+@import 'shadcn-svelte/tailwind.css';
+/* 허브 UI 의 글꼴(허브 화면 계획 5절). 동적 하위 집합이라 쓰는 글자의 조각만 받는다 */
+@import 'pretendard/dist/web/variable/pretendardvariable-dynamic-subset.css';
+@import './tokens.css';
+@import './theme.css';
+
+/* Tailwind 의 dark: 가 OS 설정 대신 토큰과 같은 .dark 클래스를 따른다(4.3절) */
+@custom-variant dark (&:where(.dark, .dark *));
+
+/* 유틸리티 클래스를 찾는 소스는 허브 화면뿐이다. 장면, 예제 내용, 플레이어는 훑지 않는다 */
+@source '..';
+@source '../../routes';
+@source '../../slices/**/*.svelte';
+
+@layer base {
+	* {
+		@apply border-border outline-ring/50;
+	}
+
+	/* 허브 전체의 줄바꿈(5절): 한국어는 어절 단위로, 긴 id·경로는 어디서든 끊는다 */
+	html {
+		word-break: keep-all;
+		overflow-wrap: anywhere;
+	}
+
+	body {
+		@apply bg-background text-foreground;
+	}
+}
