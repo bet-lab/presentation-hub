@@ -3,9 +3,9 @@ import { expect, test, type Frame, type Page, type Route } from '@playwright/tes
 
 // 플레이어를 덮개 아래 넣은 시험용 페이지(/test-pages/embed). 공유 서버(예제 내용)의 demo 덱을 편다.
 // 공유 서버는 HUB_TEST_PAGES=1 로 뜬다(tests/helpers/e2e-server.ts). 이 시험은 내용을 고치지 않는다.
-// 덮개 위의 입력은 허브 문서가 받는다. 덮개를 걷으면(무대 안에서 조작) 단축키·끌기·떨어뜨리기 시험이 실패한다.
-// 메뉴 시험은 덮개가 없어도 지난다. 메뉴가 열린 동안 bits-ui 가 body 에 pointer-events: none 을 걸어 iframe 도 포인터를 받지 않기
-// 때문이다. 덮개는 그 잠금에 기대지 않고 같은 결과를 낸다.
+// 덮개 위의 입력은 허브 문서가 받는다. 덮개를 걷으면(무대 안에서 조작) 단축키·끌기·메뉴·떨어뜨리기 시험이 모두 실패한다.
+// 시험용 페이지의 메뉴는 비모달이라(preventScroll={false}) 열린 동안에도 body 의 포인터를 잠그지 않는다. 그래서 메뉴를 연 채
+// 무대를 누르면 덮개가 없을 때는 누르기가 iframe 으로 가 메뉴가 열린 채 남고, 덮개가 있으면 허브 문서의 바깥 누르기로 닫힌다.
 
 const PAGE = '/test-pages/embed?deck=demo';
 

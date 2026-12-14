@@ -118,7 +118,10 @@
 		<h1 class="text-xl font-semibold">{title}</h1>
 		<DropdownMenu.Root>
 			<DropdownMenu.Trigger class={buttonVariants({ variant: 'outline' })} data-testid="embed-menu">보기</DropdownMenu.Trigger>
-			<DropdownMenu.Content align="end" class="w-56">
+			<!-- 비모달 메뉴: bits-ui 2 의 메뉴는 Root 에 modal 이 없고, Content 의 preventScroll(기본 참)이 body 에 overflow: hidden 과
+			     pointer-events: none 을 건다. 그것을 끄면 열린 동안에도 iframe 이 포인터를 받을 수 있으므로, 무대 위 누르기는 덮개가
+			     허브 문서에서 받아 바깥 누르기로 메뉴를 닫는다 -->
+			<DropdownMenu.Content align="end" class="w-56" preventScroll={false}>
 				<DropdownMenu.Group>
 					<DropdownMenu.GroupHeading>덱 테마</DropdownMenu.GroupHeading>
 					<DropdownMenu.RadioGroup value={theme}>
