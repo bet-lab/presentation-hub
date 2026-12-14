@@ -276,6 +276,67 @@ describe('상속·매핑한 타입의 실제 필드', () => {
 		expect(RULES['no-discriminant'](files)).toEqual([]);
 	});
 
+	it('.values.ts의 값 클래스가 기반을 소스의 클래스 선언까지 따라갈 수 없으면 필드 하나 예외를 주지 않는다', () => {
+		const path = 'src/slices/a/playback.values.ts';
+		const text = [
+			'class A { declare private readonly a: void; readonly amount: number = 1; }',
+			"const Mapped: new () => Record<'amount', number> = A;",
+			'export class Derived extends Mapped { declare private readonly brand: void; readonly active: boolean = false; }',
+			'const Erased: new () => {} = A;',
+			'export class Hidden extends Erased { declare private readonly brand: void; readonly active: boolean = false; }',
+			'class Empty { declare private readonly emptyBrand: void; }',
+			'export class Flag extends Empty { declare private readonly brand: void; readonly on: boolean = false; }'
+		].join('\n');
+		const files = [{ path, text }];
+		expect(analyze(files).typeErrors()).toEqual([]);
+		// 매핑한 타입과 빈 타입으로 가린 기반(3·5행)은 무엇을 보관하는지 알 수 없다. 실제로 빈 기반(7행)은 허용한다
+		expect(RULES['no-discriminant'](files).map((v) => v.line)).toEqual([3, 5]);
+	});
+
+	it('.values.ts에서 이름 없이 기본으로 내보낸 값 클래스도 물려받은 필드를 같은 방식으로 센다', () => {
+		const text = (child: string, base = 'readonly active: boolean = false;'): string => [
+			`class Base { declare private readonly baseBrand: void; ${base} }`,
+			`export default class extends Base { declare private readonly brand: void; ${child} }`
+		].join('\n');
+		const run = (source: string): number[] => {
+			const files = [{ path: 'src/slices/a/playback.values.ts', text: source }];
+			expect(analyze(files).typeErrors()).toEqual([]);
+			return RULES['no-discriminant'](files).map((v) => v.line);
+		};
+		expect(run(text('readonly amount: number = 1;'))).toEqual([2]);
+		expect(run(text('override readonly active: boolean = true;'))).toEqual([]);
+		expect(run(text('readonly on: boolean = false;', ''))).toEqual([]);
+	});
+
+	it('.values.ts의 값 클래스가 라이브러리 클래스를 물려받아도 그 접근자를 보관하는 필드로 보고하지 않는다', () => {
+		const path = 'src/slices/a/pattern.values.ts';
+		const text = [
+			'export class Pattern extends RegExp { declare private readonly brand: void; readonly amount: number = 1; }',
+			'export class Strict extends RegExp { declare private readonly brand: void; readonly on: boolean = false; }'
+		].join('\n');
+		const files = [{ path, text }];
+		expect(analyze(files).typeErrors()).toEqual([]);
+		// 라이브러리 기반은 무엇을 보관하는지 선언만으로 알 수 없어 필드 하나 예외만 주지 않는다(2행)
+		expect(RULES['no-discriminant'](files).map((v) => [v.line, v.message])).toEqual([[2, 'boolean 필드가 있다: on']]);
+	});
+
+	it('.values.ts의 값 클래스가 물려받은 필드의 이름은 비공개 이름일 때만 # 을 떼고 본다', () => {
+		const path = 'src/slices/a/phase.values.ts';
+		const text = [
+			"class Quoted { declare private readonly quotedBrand: void; readonly '__#23@#kind': number = 1; }",
+			'export class Plain extends Quoted { declare private readonly brand: void; readonly amount: number = 1; }',
+			'class Secret { declare private readonly secretBrand: void; readonly #kind: number = 1; kind(): number { return this.#kind; } }',
+			'export class Wrapped extends Secret { declare private readonly brand: void; readonly amount: number = 1; }'
+		].join('\n');
+		const files = [{ path, text }];
+		expect(analyze(files).typeErrors()).toEqual([]);
+		// 따옴표로 적은 공개 이름(1·2행)은 그대로 읽는다. 비공개 #kind 는 제 클래스(3행)와 물려받은 클래스(4행)에서 kind 로 읽는다
+		expect(RULES['no-discriminant'](files).map((v) => [v.line, v.message])).toEqual([
+			[3, '판별 필드가 있다: kind'],
+			[4, '판별 필드가 있다: kind']
+		]);
+	});
+
 	it('제네릭 클래스의 비공개 필드에 실제로 보관하는 타입만 판정한다', () => {
 		const text = fromSize + [
 			'class Box<T> { #item?: T }',

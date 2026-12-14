@@ -421,37 +421,57 @@ const dataFields = (container: ts.Node, checker: ts.TypeChecker): Field[] => {
 	return [];
 };
 
-/** 클래스 선언의 인스턴스 타입. */
-const instanceTypeOf = (checker: ts.TypeChecker, node: ts.ClassLikeDeclaration): ts.Type | undefined => {
-	if (node.name !== undefined) {
-		const symbol = checker.getSymbolAtLocation(node.name);
-		return symbol && checker.getDeclaredTypeOfSymbol(symbol);
-	}
-	return checker.getTypeAtLocation(node).getConstructSignatures()[0]?.getReturnType();
+/** 클래스의 인스턴스 타입. 선언은 그 자리의 타입이 인스턴스 타입이고, 식은 생성자 타입이라 만든 것의 타입을 읽는다. */
+const instanceTypeOf = (checker: ts.TypeChecker, node: ts.ClassLikeDeclaration): ts.Type | undefined =>
+	ts.isClassDeclaration(node)
+		? checker.getTypeAtLocation(node)
+		: checker.getTypeAtLocation(node).getConstructSignatures()[0]?.getReturnType();
+
+const extendsOf = (node: ts.ClassLikeDeclaration): ts.ExpressionWithTypeArguments[] =>
+	(node.heritageClauses ?? [])
+		.filter((clause) => clause.token === ts.SyntaxKind.ExtendsKeyword)
+		.flatMap((clause) => clause.types);
+
+/**
+ * 기반을 끝까지 소스의 클래스 선언으로 따라갈 수 있는가. 인터페이스, 매핑한 타입, 타입 리터럴, 라이브러리 선언은
+ * 무엇을 보관하는지 선언만으로 알 수 없다.
+ */
+const tracesToClasses = (checker: ts.TypeChecker, node: ts.ClassLikeDeclaration, seen = new Set<ts.Node>()): boolean => {
+	if (seen.has(node)) return true;
+	seen.add(node);
+	return extendsOf(node).every((base) => {
+		const declarations = checker.getTypeAtLocation(base).getSymbol()?.declarations ?? [];
+		return declarations.length > 0 && declarations.every((declaration) =>
+			ts.isClassLike(declaration) && !declaration.getSourceFile().isDeclarationFile &&
+			tracesToClasses(checker, declaration, seen));
+	});
 };
 
 type InheritedField = { name: string; type: ts.Type };
 
 /**
  * 인스턴스가 기반 클래스에서 물려받아 보관하는 필드. 타입은 이 클래스가 대입한 타입 인자를 반영한다.
- * 이 클래스가 같은 키를 다시 선언한 필드는 제 필드이므로 넣지 않는다. 기반 타입을 풀지 못하면 셀 수 없다(undefined).
+ * 이 클래스가 같은 키를 다시 선언한 필드는 제 필드이므로 넣지 않는다.
+ * 기반을 소스의 클래스 선언까지 따라갈 수 없으면 셀 수 없다(undefined).
  */
 const inheritedFields = (checker: ts.TypeChecker, node: ts.ClassLikeDeclaration): InheritedField[] | undefined => {
-	const bases = (node.heritageClauses ?? [])
-		.filter((clause) => clause.token === ts.SyntaxKind.ExtendsKeyword)
-		.flatMap((clause) => clause.types);
-	if (bases.length === 0) return [];
-	if (bases.some((base) => (checker.getTypeAtLocation(base).flags & ts.TypeFlags.Any) !== 0)) return undefined;
+	if (extendsOf(node).length === 0) return [];
+	if (!tracesToClasses(checker, node)) return undefined;
 	const type = instanceTypeOf(checker, node);
 	if (type === undefined) return undefined;
 	const own = (declaration: ts.Declaration): boolean =>
 		(ts.isParameter(declaration) ? declaration.parent.parent : declaration.parent) === node;
 	const stored = (declaration: ts.Declaration): boolean => isInstanceField(declaration) || ts.isPropertySignature(declaration);
+	/** 비공개 이름(#kind)은 제 필드처럼 # 을 떼고 본다. 따옴표로 적은 공개 이름은 그대로 둔다. */
+	const nameOf = (prop: ts.Symbol): string => {
+		const name = prop.valueDeclaration && ts.getNameOfDeclaration(prop.valueDeclaration);
+		return name !== undefined && ts.isPrivateIdentifier(name) ? name.text.replace(/^#/, '') : prop.getName();
+	};
 	const fields: InheritedField[] = [];
 	for (const prop of checker.getPropertiesOfType(type)) {
 		const declarations = prop.declarations ?? [];
 		if (declarations.some(own) || !declarations.some(stored)) continue;
-		fields.push({ name: prop.getName().replace(/^__#\d+@#/, ''), type: checker.getTypeOfSymbol(prop) });
+		fields.push({ name: nameOf(prop), type: checker.getTypeOfSymbol(prop) });
 	}
 	return fields;
 };
