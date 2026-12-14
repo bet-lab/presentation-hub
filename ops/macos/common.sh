@@ -16,9 +16,10 @@ check_name() {
 	esac
 }
 
+# 포트는 1–65535 의 수를 0 없이 시작하는 꼴로 쓴다. Serve 상태의 키("18002")와 설치 기록(JSON)에 그대로 쓰이기 때문이다
 check_port() {
 	case "$2" in
-	'' | *[!0-9]*) fail "$1 는 1–65535 의 수다: '$2'" ;;
+	'' | *[!0-9]* | 0* | ??????*) fail "$1 는 1–65535 의 수를 0 없이 시작하는 꼴로 쓴다: '$2'" ;;
 	esac
 	if [ "$2" -lt 1 ] || [ "$2" -gt 65535 ]; then
 		fail "$1 는 1–65535 의 수다: '$2'"
@@ -41,6 +42,13 @@ find_tailscale() {
 	else
 		fail 'tailscale CLI 를 찾지 못했다. HUB_TAILSCALE 에 그 경로를 준다'
 	fi
+}
+
+# `tailscale serve status --json` 을 읽는다($1 은 tailscale). 읽지 못하면 쓰임을 모르는 것이므로 멈춘다
+serve_status() {
+	local out
+	out=$("$1" serve status --json) || fail 'Serve 상태를 읽지 못했다(tailscale serve status --json). 아무것도 바꾸지 않았다'
+	printf '%s\n' "$out"
 }
 
 # `tailscale serve status --json` 에서 HTTPS 포트 $2 의 쓰임을 본다($1 은 쓸 node). 표준 입력으로 상태를 받는다.

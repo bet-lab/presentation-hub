@@ -20,7 +20,7 @@ ops/macos/install.sh --name <이름> --port <포트> --https-port <포트> [--ch
 ```
 
 - **이름.** 소문자·숫자·하이픈이다. 라이브 허브는 `live` 처럼 짧게 둔다.
-- **포트 고르기.** `--port` 는 서버가 듣는 `127.0.0.1` 의 포트, `--https-port` 는 테일넷 HTTPS 포트다. `tailscale serve status --json` 과 `lsof -nP -iTCP -sTCP:LISTEN` 으로 비어 있는 값을 고른다. 설치 스크립트도 그 HTTPS 포트를 다른 대상이 이미 쓰면 아무것도 바꾸지 않고 멈춘다.
+- **포트 고르기.** `--port` 는 서버가 듣는 `127.0.0.1` 의 포트, `--https-port` 는 테일넷 HTTPS 포트다. 1–65535 의 수를 0 없이 시작하는 꼴로 쓴다. `tailscale serve status --json` 과 `lsof -nP -iTCP -sTCP:LISTEN` 으로 비어 있는 값을 고른다. 설치 스크립트도 그 HTTPS 포트를 다른 대상이 이미 쓰거나 Serve 상태를 읽지 못하면 아무것도 바꾸지 않고 멈추고, `--port` 에서 답하는 프로세스가 이 서비스가 아니면 Serve 에 잇지 않고 멈춘다. 같은 이름을 다른 포트로 다시 설치하지 않는다. 포트를 바꾸려면 먼저 `uninstall.sh` 로 걷는다.
 - **체크아웃.** 없으면 이 스크립트가 든 체크아웃이다. 서비스의 `WorkingDirectory` 가 이 폴더를 가리키므로, 서비스가 도는 동안 그 체크아웃을 지우지 않는다. 오래 띄울 라이브 허브는 오래 남는 체크아웃(`main`)을 가리키게 한다.
 - **내용 폴더.** 없으면 허브의 `examples/content` 다.
 - `--dry-run` 은 확인만 하고, 바꿀 일을 `would:` 줄로, 쓸 plist 를 그 뒤에 낸다.
@@ -31,7 +31,7 @@ ops/macos/install.sh --name <이름> --port <포트> --https-port <포트> [--ch
 2. Serve 에서 그 HTTPS 포트를 다른 대상이 쓰는지 본다. 쓰면 멈춘다. 이 허브의 대상(`http://127.0.0.1:<포트>`)이 이미 있으면 그대로 둔다.
 3. `pnpm install --frozen-lockfile && pnpm build`.
 4. `~/Library/LaunchAgents/dev.presentation-hub.<이름>.plist` 를 쓰고 `launchctl bootstrap gui/<uid>` 로 올린다. 같은 이름이 이미 올라가 있으면 내렸다가 올린다. `RunAtLoad` 와 `KeepAlive` 가 켜져 있어 로그인하면 켜지고 비정상 종료 뒤 다시 켜진다.
-5. 서비스가 `127.0.0.1:<포트>` 에서 답하면 `tailscale serve --bg --https=<포트> http://127.0.0.1:<포트>` 로 항목 하나만 더한다.
+5. 서비스가 `127.0.0.1:<포트>` 에서 답하고 그 포트에서 듣는 프로세스가 이 서비스이면, Serve 를 다시 읽어 그 HTTPS 포트가 여전히 비었을 때 `tailscale serve --bg --https=<포트> http://127.0.0.1:<포트>` 로 항목 하나만 더한다. 설치 기록(`service.json`)에 포트와, 그 항목을 이 설치가 만들었는지를 적는다.
 6. 테일넷 HTTPS 주소가 200 으로 답하는지 보고, 서비스의 pid 와 주소를 낸다.
 
 허브 코드를 갱신할 때는 체크아웃이 `main` 을 받은 뒤 같은 명령을 다시 돌린다. 빌드와 재시작 동안에는 허브를 쓸 수 없다.
@@ -54,7 +54,7 @@ tail -f ~/Library/Logs/presentation-hub/<이름>.log
 ops/macos/uninstall.sh --name <이름> [--dry-run]
 ```
 
-`uninstall.sh` 는 서비스를 내리고 plist 를 지운다. Serve 에서는 설치 기록의 HTTPS 포트가 이 서비스의 대상으로만 이어질 때 그 항목 하나만 걷고, 다른 대상이면 건드리지 않는다. 로그와 상태 폴더는 남긴다.
+`uninstall.sh` 는 서비스를 내리고 plist 를 지운다. Serve 에서는 설치가 그 항목을 만들었다고 기록했고(`service.json` 의 `serveOwned`) 그 HTTPS 포트가 지금도 이 서비스의 대상으로만 이어질 때 그 항목 하나만 걷는다. 설치 전부터 있던 항목이나 다른 대상은 건드리지 않는다. 다 걷으면 설치 기록을 지우고, 로그와 상태 폴더(세대 캐시)는 남긴다.
 
 ## 브랜치 빌드와 PoC
 

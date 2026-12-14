@@ -21,19 +21,22 @@ afterEach(async () => {
 	for (const cleanup of cleanups.splice(0).toReversed()) await cleanup();
 });
 
-/** 가짜 tailscale. serve status --json 에는 status 를 내고, 받은 인자를 calls 에 한 줄씩 적는다 */
+/** 가짜 tailscale. serve status --json 에는 status 를 내고(STATUS_FAILS 면 아무것도 내지 않고 1 로 끝난다), 받은 인자를 calls 에 한 줄씩 적는다 */
+const STATUS_FAILS = Symbol('serve status fails');
 async function fakeTailscale(status: unknown): Promise<{ bin: string; home: string; calls(): Promise<string[]> }> {
 	const tmp = await tempDir('ph-ops-');
 	cleanups.push(tmp.cleanup);
 	const bin = join(tmp.dir, 'tailscale');
-	await writeFile(join(tmp.dir, 'status.json'), JSON.stringify(status));
+	if (status !== STATUS_FAILS) await writeFile(join(tmp.dir, 'status.json'), JSON.stringify(status));
 	await writeFile(
 		bin,
 		[
 			'#!/bin/sh',
 			'here=$(dirname "$0")',
 			'printf \'%s\\n\' "$*" >> "$here/calls"',
-			'if [ "$1 $2 $3" = "serve status --json" ]; then cat "$here/status.json"; fi',
+			status === STATUS_FAILS
+				? 'if [ "$1 $2 $3" = "serve status --json" ]; then echo "no daemon" >&2; exit 1; fi'
+				: 'if [ "$1 $2 $3" = "serve status --json" ]; then cat "$here/status.json"; fi',
 			''
 		].join('\n')
 	);
@@ -50,6 +53,13 @@ type Run = { status: number | null; stdout: string; stderr: string };
 function runScript(script: string, args: string[], env: Record<string, string>): Run {
 	const r = spawnSync('bash', [join(OPS, script), ...args], { encoding: 'utf8', env: { ...process.env, ...env }, timeout: 60_000 });
 	return { status: r.status, stdout: r.stdout, stderr: r.stderr };
+}
+
+/** 설치 스크립트가 상태 폴더에 남기는 설치 기록을 쓴다(이름 probe) */
+async function writeRecord(home: string, values: { port: number; httpsPort: number; serveOwned: boolean }): Promise<void> {
+	const state = join(home, 'Library/Application Support/presentation-hub/probe');
+	await mkdir(state, { recursive: true });
+	await writeFile(join(state, 'service.json'), `${JSON.stringify({ name: 'probe', ...values })}\n`);
 }
 
 /** 이 허브 하나가 HTTPS 포트에서 대상 하나로 이어진 Serve 상태 */
@@ -136,6 +146,25 @@ describe('서비스 틀과 설치 스크립트', () => {
 		expect(kept.status, kept.stderr).toBe(0);
 		expect(kept.stdout).toMatch(/^keep: Serve 의 HTTPS 포트 18002 는 이미 http:\/\/127\.0\.0\.1:18001 로 이어진다$/m);
 		expect(kept.stdout.split('\n').filter((line) => line.startsWith('would:') && line.includes(' serve '))).toEqual([]);
+
+		// Serve 상태를 읽지 못하면 비었다고 보지 않고 멈춘다
+		const broken = await fakeTailscale(STATUS_FAILS);
+		const unread = runScript('install.sh', args, { HOME: broken.home, HUB_TAILSCALE: broken.bin });
+		expect(unread.status).toBe(1);
+		expect(unread.stderr).toMatch(/Serve 상태를 읽지 못했다/);
+		expect(unread.stdout).toBe('');
+	});
+
+	it('install.sh 는 같은 이름을 다른 포트로 다시 설치하지 않는다', async () => {
+		const ts = await fakeTailscale({});
+		await writeRecord(ts.home, { port: 18001, httpsPort: 18003, serveOwned: true });
+		const r = runScript('install.sh', ['--name', 'probe', '--port', '18001', '--https-port', '18002', '--dry-run'], {
+			HOME: ts.home,
+			HUB_TAILSCALE: ts.bin
+		});
+		expect(r.status).toBe(1);
+		expect(r.stderr).toContain('--port 18001 --https-port 18003 로 설치돼 있다');
+		expect(await ts.calls()).toEqual([]);
 	});
 
 	it('install.sh 는 Node 판이 .node-version 과 다르면 멈춘다', async () => {
@@ -161,7 +190,10 @@ describe('서비스 틀과 설치 스크립트', () => {
 			['--name', 'Live', '--port', '18001', '--https-port', '18002'],
 			['--name', '../x', '--port', '18001', '--https-port', '18002'],
 			['--name', 'live', '--port', '0', '--https-port', '18002'],
-			['--name', 'live', '--port', '18001', '--https-port', '443x']
+			['--name', 'live', '--port', '18001', '--https-port', '443x'],
+			// 0 으로 시작하면 Serve 상태의 키("18002")와 어긋나고 설치 기록의 JSON 이 깨진다
+			['--name', 'live', '--port', '18001', '--https-port', '018002'],
+			['--name', 'live', '--port', '0018001', '--https-port', '18002']
 		]) {
 			const r = runScript('install.sh', [...args, '--dry-run'], { HOME: ts.home, HUB_TAILSCALE: ts.bin });
 			expect(r.status, args.join(' ')).toBe(1);
@@ -169,12 +201,8 @@ describe('서비스 틀과 설치 스크립트', () => {
 		expect(await ts.calls()).toEqual([]);
 	});
 
-	it('uninstall.sh 는 설치 때 적은 HTTPS 포트가 이 서비스로 이어질 때만 그 항목 하나를 걷는다', async () => {
-		const record = async (home: string): Promise<void> => {
-			const state = join(home, 'Library/Application Support/presentation-hub/probe');
-			await mkdir(state, { recursive: true });
-			await writeFile(join(state, 'service.json'), '{"name":"probe","port":18001,"httpsPort":18002}\n');
-		};
+	it('uninstall.sh 는 설치가 만든 항목이 지금도 이 서비스로 이어질 때만 그 항목 하나를 걷는다', async () => {
+		const record = (home: string, serveOwned = true): Promise<void> => writeRecord(home, { port: 18001, httpsPort: 18002, serveOwned });
 		const ours = await fakeTailscale(serving(18002, 'http://127.0.0.1:18001'));
 		await record(ours.home);
 		const removed = runScript('uninstall.sh', ['--name', 'probe', '--dry-run'], { HOME: ours.home, HUB_TAILSCALE: ours.bin });
@@ -188,6 +216,21 @@ describe('서비스 틀과 설치 스크립트', () => {
 		expect(kept.status, kept.stderr).toBe(0);
 		expect(kept.stdout).toMatch(/HTTPS 포트 18002 는 이 서비스의 대상이 아니라 그대로 둔다/);
 		expect(kept.stdout).not.toMatch(/serve --https=18002 off/);
+
+		// 설치 전부터 있던 같은 대상의 항목(설치가 만들지 않은 것)은 걷지 않는다
+		const manual = await fakeTailscale(serving(18002, 'http://127.0.0.1:18001'));
+		await record(manual.home, false);
+		const left = runScript('uninstall.sh', ['--name', 'probe', '--dry-run'], { HOME: manual.home, HUB_TAILSCALE: manual.bin });
+		expect(left.status, left.stderr).toBe(0);
+		expect(left.stdout).toMatch(/설치가 만든 항목이 아니라 그대로 둔다/);
+		expect(left.stdout).not.toMatch(/serve --https=18002 off/);
+
+		// Serve 상태를 읽지 못하면 걷지 않고 멈춘다
+		const broken = await fakeTailscale(STATUS_FAILS);
+		await record(broken.home);
+		const unread = runScript('uninstall.sh', ['--name', 'probe', '--dry-run'], { HOME: broken.home, HUB_TAILSCALE: broken.bin });
+		expect(unread.status).toBe(1);
+		expect(unread.stdout).not.toMatch(/off|bootout/);
 	});
 });
 
@@ -238,21 +281,31 @@ describe('서비스의 강제 종료와 남은 빌더', () => {
 		const second = await startHub(held);
 		cleanups.push(second.close);
 		await barrier.started(2);
+		// 두 빌더가 모두 캐시를 놓치고 세대를 다 쓴 뒤, 세대를 내기 직전에 멈추게 한다. 남은 빌더가 먼저 내고,
+		// 다시 뜬 서버의 빌더는 이미 있는 세대와 부딪힌다. 그 빌더가 이미 있는 세대를 써야 서버가 세대를 그린다
+		await barrier.holdPublish();
 		await barrier.release(1);
 		await barrier.release(2);
+		const waiting = await barrier.publishing(2);
+		expect(waiting.toSorted()).toEqual((await startPids()).toSorted());
+		const generations = join(cache.dir, 'generations');
+		await barrier.publish(orphan);
+		while (!(await readdir(generations)).some((entry) => !entry.startsWith('.'))) await delay(20);
+		await barrier.openPublish();
 		const screen = await fetch(`${second.url}/scenes/`);
 		expect(screen.status).toBe(200);
-		await screen.body?.cancel();
+		const screenText = await screen.text();
 		while (alive(orphan)) await delay(20);
 		await second.close();
 
 		// 캐시에는 세대 하나만 있고, 쓰다 만 임시 폴더가 남지 않았다
-		const generations = join(cache.dir, 'generations');
 		const entries = await readdir(generations);
 		expect(entries).toHaveLength(1);
 		const [id = ''] = entries;
 		const manifest: unknown = JSON.parse(await readFile(join(generations, id, 'manifest.json'), 'utf8'));
 		expect(manifest).toMatchObject({ id });
+		// 다시 뜬 서버는 빌드 오류가 아니라 그 세대를 그렸다
+		expect(screenText).toContain(id);
 		const files = referencedFiles(manifest);
 		expect(files.length).toBeGreaterThan(0);
 

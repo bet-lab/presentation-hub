@@ -59,20 +59,42 @@ pnpm_cmd=${HUB_PNPM:-$(command -v pnpm || true)}
 git_cmd=$(command -v git || true)
 ts=$(find_tailscale)
 
-# Serve 에서 그 HTTPS 포트를 다른 대상이 쓰면 멈춘다. 이 허브의 대상(http://127.0.0.1:<포트>)이 이미 있으면 그대로 둔다
-target="http://127.0.0.1:$port"
-use=$("$ts" serve status --json | serve_use "$node_real" "$https_port")
-case "$use" in
-free) add_serve=1 ;;
-"proxy $target") add_serve=0 ;;
-*) fail "Serve 의 HTTPS 포트 $https_port 를 이미 다른 대상이 쓴다($use). 다른 --https-port 를 고른다. 기존 항목은 건드리지 않았다" ;;
-esac
-
 label=$(label_of "$name")
 plist=$(plist_of "$name")
 log=$(log_of "$name")
 state=$(state_of "$name")
 cache="$state/cache"
+record="$state/service.json"
+
+# 앞선 설치의 기록. 같은 이름을 다른 포트로 다시 설치하면 앞선 Serve 항목의 기록을 잃으므로 멈춘다
+prev_port=''
+prev_https=''
+prev_owned=false
+if [ -f "$record" ]; then
+	read -r prev_port prev_https prev_owned < <("$node_real" -e '
+		const s = JSON.parse(require("node:fs").readFileSync(process.argv[1], "utf8"));
+		console.log(String(s.port ?? "-"), String(s.httpsPort ?? "-"), s.serveOwned === true ? "true" : "false");
+	' "$record")
+	if [ "$prev_port" != "$port" ] || [ "$prev_https" != "$https_port" ]; then
+		fail "서비스 $name 은 --port $prev_port --https-port $prev_https 로 설치돼 있다. 포트를 바꾸려면 먼저 uninstall.sh --name $name 으로 걷는다"
+	fi
+fi
+
+# Serve 에서 그 HTTPS 포트를 다른 대상이 쓰면 멈춘다. 이 허브의 대상(http://127.0.0.1:<포트>)이 이미 있으면 그대로 둔다.
+# 그 항목을 이 설치가 만들었는지(serveOwned)를 기록에 남겨, uninstall.sh 가 남이 만든 항목을 걷지 않게 한다
+target="http://127.0.0.1:$port"
+serve_plan() {
+	local status use
+	status=$(serve_status "$ts")
+	use=$(printf '%s\n' "$status" | serve_use "$node_real" "$https_port")
+	case "$use" in
+	free) add_serve=1 ;;
+	"proxy $target") add_serve=0 ;;
+	*) fail "Serve 의 HTTPS 포트 $https_port 를 이미 다른 대상이 쓴다($use). 다른 --https-port 를 고른다. 기존 항목은 건드리지 않았다" ;;
+	esac
+}
+add_serve=''
+serve_plan
 
 # 서비스의 PATH. launchd 의 기본 PATH 에는 빌더가 띄우는 pnpm 과 git 이 없다. 그 폴더들과 시스템 폴더만 넣는다
 service_path=''
@@ -137,9 +159,6 @@ if launchctl print "$domain/$label" >/dev/null 2>&1; then
 fi
 launchctl bootstrap "$domain" "$plist"
 
-# 상태 폴더에 설치 값을 남긴다. uninstall.sh 가 이 서비스의 Serve 항목만 걷을 때 읽는다
-printf '{"name":"%s","port":%s,"httpsPort":%s}\n' "$name" "$port" "$https_port" > "$state/service.json"
-
 pid=''
 for _ in $(seq 1 60); do
 	pid=$(launchctl print "$domain/$label" 2>/dev/null | awk '$1 == "pid" && $2 == "=" { print $3; exit }')
@@ -150,12 +169,31 @@ done
 
 ok=0
 for _ in $(seq 1 120); do
-	if curl -fsS -o /dev/null --max-time 5 "$target/"; then ok=1; break; fi
+	if curl -fs -o /dev/null --max-time 5 "$target/"; then ok=1; break; fi
 	sleep 0.5
 done
 [ "$ok" = 1 ] || fail "서비스가 $target 에서 답하지 않는다. 로그: $log"
 
-if [ "$add_serve" = 1 ]; then "${serve_cmd[@]}" >/dev/null; fi
+# 답한 것이 이 서비스인지 본다. 다른 프로그램이 그 포트를 이미 쓰면 허브는 묶지 못하고 다시 뜨기를 되풀이하는데,
+# 그 프로그램이 답해 테일넷에 열리면 안 된다
+pid=$(launchctl print "$domain/$label" 2>/dev/null | awk '$1 == "pid" && $2 == "=" { print $3; exit }')
+listeners=$(lsof -nP -a -iTCP:"$port" -sTCP:LISTEN -t 2>/dev/null || true)
+case " $(printf '%s' "$listeners" | tr '\n' ' ') " in
+*" $pid "*) ;;
+*) fail "127.0.0.1:$port 에서 듣는 프로세스(${listeners:-없음})가 이 서비스(pid ${pid:-없음})가 아니다. 그 포트를 쓰는 프로그램을 확인하고 다른 --port 를 고른다. 서비스는 올라가 있다: launchctl bootout $domain/$label, 로그: $log" ;;
+esac
+
+# 빌드하는 동안 Serve 가 바뀌었을 수 있으므로 더하기 직전에 다시 읽는다
+owned=$prev_owned
+serve_plan
+if [ "$add_serve" = 1 ]; then
+	"${serve_cmd[@]}" >/dev/null
+	owned=true
+fi
+
+# 상태 폴더에 설치 값을 남긴다. uninstall.sh 가 이 서비스가 만든 Serve 항목만 걷을 때 읽는다
+printf '{"name":"%s","port":%s,"httpsPort":%s,"serveOwned":%s}\n' "$name" "$port" "$https_port" "$owned" > "$record.tmp"
+mv "$record.tmp" "$record"
 
 dns=$("$ts" status --json | "$node_real" -e '
 	let t = ""; process.stdin.on("data", (s) => (t += s)).on("end", () => console.log(String(JSON.parse(t).Self?.DNSName ?? "").replace(/\.$/, "")));
