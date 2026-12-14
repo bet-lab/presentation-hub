@@ -798,3 +798,228 @@ describe('작업 공간 패키지의 exports 풀이', () => {
 		expect(resolved({ '.': 'index.ts' }, KIT)).toBeNull();
 	});
 });
+
+// ---------- 검사가 본 것과 실행 때 부르는 것이 갈리는 자리 ----------
+
+describe('# 별칭(package.json 의 imports)', () => {
+	const from = 'src/slices/playback/state.client.ts';
+	const ok = 'src/slices/playback/ok.client.ts';
+	const index = 'src/scene-kit/index.ts';
+	const tree = (imports: unknown, text = "import '#k';", extra: Record<string, string> = {}) => [
+		{ path: 'package.json', text: JSON.stringify({ name: 'fixture', type: 'module', imports }) },
+		{ path: from, text },
+		{ path: ok, text: 'export {};' },
+		{ path: index, text: "export { tick } from 'svelte';" },
+		...Object.entries(extra).map(([path, body]) => ({ path, text: body }))
+	];
+	const target = (files: { path: string; text: string }[]) => analyze(files).edges(from)[0]?.target;
+
+	it('어느 조건에서나, TypeScript 가 보기에도 같은 파일이면 그 파일로 푼다', () => {
+		expect(target(tree({ '#k': `./${ok}` }))).toEqual({ kind: 'repo', path: ok });
+		expect(target(tree({ '#k': { node: `./${ok}`, default: `./${ok}` } }))).toEqual({ kind: 'repo', path: ok });
+		expect(target(tree({ '#k/*': './src/slices/playback/*' }, "import '#k/ok.client.ts';"))).toEqual({
+			kind: 'repo',
+			path: ok
+		});
+	});
+
+	it.each([
+		['Node 만 다른 대상을 고른다', { '#k': { node: `./${index}`, default: `./${ok}` } }],
+		['브라우저 번들만 다른 대상을 고른다', { '#k': { browser: `./${index}`, default: `./${ok}` } }],
+		['TypeScript 만 다른 대상을 본다', { '#k': { types: `./${ok}`, default: `./${index}` } }]
+	])('조건에 따라 대상이 갈리면 풀지 않는다: %s', (_, imports) => {
+		const files = tree(imports);
+		expect(target(files)).toMatchObject({ kind: 'unresolved' });
+		expect(RULES['unresolved-import'](files)).toMatchObject([{ rule: 'unresolved-import', path: from, line: 1 }]);
+		// 풀리지 않은 간선은 다른 규칙이 따라가지 못한다. 실패는 unresolved-import 가 낸다
+		expect(RULES['scene-kit-user'](files)).toEqual([]);
+	});
+
+	it('.js 로 적은 대상 옆에 같은 이름의 .ts 가 있으면 TypeScript 는 .ts 를 본다. 풀지 않는다', () => {
+		const files = tree({ '#k': './src/slices/playback/ok.client.js' }, "import '#k';", {
+			'src/slices/playback/ok.client.js': "import 'svelte';"
+		});
+		expect(target(files)).toMatchObject({ kind: 'unresolved' });
+	});
+
+	it('require 로 부르면 require 조건까지 같은 대상이어야 푼다', () => {
+		const imports = { '#k': { require: `./${index}`, default: `./${ok}` } };
+		expect(target(tree(imports))).toEqual({ kind: 'repo', path: ok });
+		expect(target(tree(imports, "export const k = require('#k');"))).toMatchObject({ kind: 'unresolved' });
+	});
+
+	it('가장 가까운 package.json 의 imports 만 본다. 거기에 없으면 위로 올라가지 않는다', () => {
+		const files = tree({ '#k': `./${ok}` }, "import '#k';", { 'src/slices/package.json': '{ "type": "module" }' });
+		expect(target(files)).toMatchObject({ kind: 'unresolved' });
+	});
+
+	it('.svelte 로 가는 별칭은 TypeScript 가 풀지 못해도 실행 때의 대상으로 푼다', () => {
+		const view = 'src/hub-ui/View.svelte';
+		const files = tree({ '#view': `./${view}` }, "import View from '#view';\nexport const v = View;", {
+			[view]: '<p>view</p>'
+		});
+		expect(target(files)).toEqual({ kind: 'repo', path: view });
+		expect(RULES['engine-no-svelte'](files)).toMatchObject([{ rule: 'engine-no-svelte', path: from, line: 1 }]);
+	});
+
+	it('다른 패키지를 가리키는 별칭과 틀린 꼴의 대상은 풀지 않는다', () => {
+		for (const to of ['valibot', '../outside.ts', `././${ok}`, `./src/../${ok}`]) {
+			expect(target(tree({ '#k': to })), to).toMatchObject({ kind: 'unresolved' });
+		}
+	});
+});
+
+describe('작업 공간 패키지의 exports: Node 와 다르게 풀 수 있는 꼴', () => {
+	const from = 'src/slices/stage/mount.client.ts';
+	const found = (exports: unknown, text = `import '${KIT}';`, path = from) => {
+		const files = [...sceneKit({}, exports), { path, text }];
+		return { target: analyze(files).edges(path)[0]?.target, violations: RULES['unresolved-import'](files) };
+	};
+
+	it.each([
+		['배열의 틀린 첫 대상', ['././core.ts', './index.ts']],
+		['. 마디가 든 대상', '././core.ts'],
+		['.. 마디가 든 대상', './lib/../core.ts'],
+		['node_modules 마디가 든 대상', './node_modules/core.ts'],
+		['퍼센트 부호화가 든 대상', './%63ore.ts'],
+		['빈 배열 뒤의 default', { import: [], default: './core.ts' }],
+		['숫자 꼴 열쇠', { '0': './index.ts', default: './core.ts' }],
+		['하위 경로 열쇠와 조건 열쇠를 섞음', { '.': './index.ts', default: './core.ts' }]
+	])('%s 은 풀지 않고 unresolved-import 로 드러낸다', (_, exports) => {
+		const { target, violations } = found(exports);
+		expect(target).toMatchObject({ kind: 'unresolved' });
+		expect(violations).toMatchObject([{ rule: 'unresolved-import', path: from, line: 1 }]);
+	});
+
+	it('require 로 부른 것은 require 조건의 대상이 import 조건의 대상과 같을 때만 푼다', () => {
+		const exports = { require: './index.ts', default: './core.ts' };
+		expect(found(exports).target).toEqual({ kind: 'repo', path: 'src/scene-kit/core.ts' });
+		const bridge = 'src/platform/bridge.ts';
+		expect(found(exports, `export const kit = require('${KIT}');`, bridge).target).toMatchObject({ kind: 'unresolved' });
+		// 조건이 갈리지 않으면 require 로 불러도 풀린다
+		expect(found(TWO_FACES, `export const kit = require('${KIT}');`, bridge).target).toEqual({
+			kind: 'repo',
+			path: 'src/scene-kit/index.ts'
+		});
+	});
+
+	it('exports 를 null 로 적은 패키지는 풀지 않는다', () => {
+		expect(found(null).target).toMatchObject({ kind: 'unresolved' });
+	});
+});
+
+describe('검사하는 나무 안의 심볼릭 링크', () => {
+	const rule = RULES['unresolved-import'];
+	const from = 'src/slices/playback/state.server.ts';
+	const link = 'src/platform/kit.ts';
+
+	it('링크는 가리키는 곳이 어디든 그 자체가 위반이다. 검사는 링크의 경로를 보고 실행은 진짜 파일을 부른다', () => {
+		const files = [
+			...sceneKit(),
+			{ path: from, text: "import '../../platform/kit.ts';" },
+			{ path: link, text: '', link: '../scene-kit/core.ts' }
+		];
+		expect(rule(files)).toMatchObject([
+			{ rule: 'unresolved-import', path: link, line: 1, message: expect.stringContaining('../scene-kit/core.ts') }
+		]);
+		// 링크를 import하지 않아도 걸린다
+		expect(rule(files.filter((file) => file.path !== from))).toMatchObject([{ path: link, line: 1 }]);
+	});
+
+	it('코드가 아닌 파일과 폴더로 가는 링크도 걸린다', () => {
+		const files = [
+			{ path: 'src/assets/logo.svg', text: '', link: '../../outside/logo.svg' },
+			{ path: 'src/slices/shared', text: '', link: '../scene-kit' }
+		];
+		expect(rule(files).map((v) => v.path)).toEqual(['src/assets/logo.svg', 'src/slices/shared']);
+	});
+
+	it('링크가 아닌 파일은 걸리지 않는다', () => {
+		expect(rule([...sceneKit(), { path: 'src/platform/kit.ts', text: 'export {};' }])).toEqual([]);
+	});
+});
+
+describe('세 줄 슬래시 참조', () => {
+	const engine = 'src/slices/timeline/stops.server.ts';
+
+	it.each([
+		['types 로 적은 svelte', '/// <reference types="svelte" />\nexport {};', {}],
+		['types 로 적은 scene-kit 전체 면', `/// <reference types="${KIT}" />\nexport {};`, {}],
+		[
+			'path 로 적은 룬 파일',
+			'/// <reference path="../../platform/runes.svelte.ts" />\nexport {};',
+			{ 'src/platform/runes.svelte.ts': 'export const count = 0;' }
+		],
+		[
+			'path 로 적은 파일을 거친 svelte',
+			'/// <reference path="../../platform/clock.d.ts" />\nexport {};',
+			{ 'src/platform/clock.d.ts': "export type { Readable } from 'svelte/store';" }
+		]
+	])('엔진 슬라이스의 참조도 import 길로 센다: %s', (_, text, extra) => {
+		const files = [...sceneKit(extra), { path: engine, text }];
+		expect(RULES['engine-no-svelte'](files)).toMatchObject([{ rule: 'engine-no-svelte', path: engine, line: 1 }]);
+	});
+
+	it('scene-kit 으로 가는 참조는 scene-kit-user 가 본다', () => {
+		const text = '/// <reference path="../../scene-kit/core.ts" />\nexport {};';
+		const files = [...sceneKit(), { path: 'src/slices/playback/state.client.ts', text }];
+		expect(RULES['scene-kit-user'](files)).toMatchObject([{ rule: 'scene-kit-user', line: 1 }]);
+	});
+
+	it('svelte 가 아닌 타입 패키지와 lib 참조는 걸리지 않고, 없는 대상은 unresolved-import 다', () => {
+		const fine = [{ path: engine, text: '/// <reference types="node" />\n/// <reference lib="dom" />\nexport {};' }];
+		expect(RULES['engine-no-svelte'](fine)).toEqual([]);
+		expect(RULES['unresolved-import'](fine)).toEqual([]);
+		const missing = [
+			{ path: engine, text: '/// <reference types="no-such-types-package" />\n/// <reference path="./none.d.ts" />\nexport {};' }
+		];
+		expect(RULES['unresolved-import'](missing).map((v) => v.line)).toEqual([1, 2]);
+	});
+});
+
+describe('이름만으로 풀 수 없는 패키지 지정자', () => {
+	const from = 'src/slices/timeline/stops.server.ts';
+	const rule = RULES['unresolved-import'];
+
+	it.each(["import 'Svelte';", "import 'Svelte/store';", "import '@presentation-hub/Scene-kit';"])(
+		'패키지 이름에 대문자가 있으면 풀지 않는다: %s',
+		(text) => {
+			const files = [...sceneKit(), { path: from, text }];
+			expect(analyze(files).edges(from)[0]?.target).toMatchObject({ kind: 'unresolved' });
+			expect(rule(files)).toMatchObject([{ rule: 'unresolved-import', path: from, line: 1 }]);
+		}
+	);
+
+	it.each([
+		['줄 끝 주석', "packages:\n  - 'src/scene-kit' # workspace\n"],
+		['한 줄 목록', "packages: ['src/scene-kit']\n"],
+		['목록에 없음', "packages:\n  - 'src/other'\n"]
+	])('작업 공간 목록에서 찾지 못한 작업 공간 이름은 바깥 패키지로 보지 않는다: %s', (_, yaml) => {
+		const files = [...sceneKit({ 'pnpm-workspace.yaml': yaml }), { path: from, text: `import '${KIT}/core';` }];
+		expect(analyze(files).edges(from)[0]?.target).toMatchObject({ kind: 'unresolved' });
+		expect(rule(files)).toMatchObject([{ rule: 'unresolved-import', path: from, line: 1 }]);
+	});
+});
+
+describe('CommonJS 파일', () => {
+	const rule = RULES['unresolved-import'];
+
+	it.each(['src/platform/bridge.cjs', 'src/platform/bridge.cts', 'src/apps/player/held.cjs'])(
+		'src/ 아래의 %s 는 그 자체가 위반이다',
+		(path) => {
+			expect(rule([{ path, text: 'module.exports = {};' }])).toMatchObject([{ rule: 'unresolved-import', path, line: 1 }]);
+		}
+	);
+
+	it('require 를 이름을 바꿔 부르는 길도 그 파일이 걸려 드러난다', () => {
+		const path = 'src/platform/bridge.cjs';
+		for (const text of ["const {require:r}=module; r.call(module,'svelte');", "module[('require')]('svelte');"]) {
+			expect(rule([{ path, text }]).some((v) => v.path === path && v.line === 1), text).toBe(true);
+		}
+	});
+
+	it('.mjs·.mts·.js·.ts 는 걸리지 않는다', () => {
+		const files = ['mjs', 'mts', 'js', 'ts'].map((ext) => ({ path: `src/platform/bridge.${ext}`, text: 'export {};' }));
+		expect(rule(files)).toEqual([]);
+	});
+});

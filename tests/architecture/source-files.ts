@@ -1,14 +1,19 @@
 // 아키텍처 시험이 읽는 소스 트리와 import 그래프.
 // 규칙은 파일 목록만 받는다. 그 목록을 리포 뿌리에 겹친 가상 트리로 보고, 설치된 패키지와
 // `svelte-kit sync` 의 산출물만 실제 디스크에서 읽는다. 그래서 예시 폴더도 리포와 같은 규칙으로 풀린다.
-import { existsSync, readdirSync, readFileSync, realpathSync, statSync } from 'node:fs';
+import { existsSync, lstatSync, readdirSync, readFileSync, readlinkSync, realpathSync, statSync } from 'node:fs';
 import { isBuiltin } from 'node:module';
 import path from 'node:path';
 import { parse as parseSvelte } from 'svelte/compiler';
 import ts from 'typescript';
 import { createFilter } from 'vite';
+import { ENVIRONMENTS, exportsEverywhere, importsEverywhere, resolveExports, type How } from './package-map.ts';
 
-export type SourceFile = { path: string; text: string }; // 리포 뿌리 기준 경로
+/**
+ * 리포 뿌리 기준 경로와 그 글. 심볼릭 링크는 따라가 읽지 않고 link 에 가리키는 곳(적힌 그대로)을 싣는다.
+ * 검사는 링크의 경로를 보지만 Node 와 번들러는 진짜 파일을 부르므로, 링크는 그래프가 책임질 수 없는 자리다.
+ */
+export type SourceFile = { path: string; text: string; link?: string };
 
 export const REPO_ROOT = path.resolve(import.meta.dirname, '../..');
 
@@ -24,8 +29,12 @@ const walk = (root: string, rel: string, out: SourceFile[]): void => {
 	for (const name of readdirSync(path.join(root, rel)).sort()) {
 		if (name === '.DS_Store') continue;
 		const child = rel === '' ? name : `${rel}/${name}`;
-		if (statSync(path.join(root, child)).isDirectory()) walk(root, child, out);
-		else out.push({ path: child, text: readFileSync(path.join(root, child), 'utf8') });
+		const full = path.join(root, child);
+		const stat = lstatSync(full);
+		// 링크는 파일로 가든 폴더로 가든 따라가지 않는다
+		if (stat.isSymbolicLink()) out.push({ path: child, text: '', link: readlinkSync(full) });
+		else if (stat.isDirectory()) walk(root, child, out);
+		else out.push({ path: child, text: readFileSync(full, 'utf8') });
 	}
 };
 
@@ -43,7 +52,7 @@ export const loadRepo = (): SourceFile[] => {
 		if (!existsSync(path.join(REPO_ROOT, dir))) continue;
 		const inner: SourceFile[] = [];
 		walk(path.join(REPO_ROOT, dir), '', inner);
-		out.push(...inner.map((file) => ({ path: `${dir}/${file.path}`, text: file.text })));
+		out.push(...inner.map((file) => ({ ...file, path: `${dir}/${file.path}` })));
 	}
 	for (const name of ['package.json', 'pnpm-workspace.yaml', 'vite.config.ts']) {
 		const full = path.join(REPO_ROOT, name);
@@ -209,7 +218,14 @@ export type Target =
 	| { kind: 'kit'; name: string }
 	| { kind: 'unresolved'; reason: string };
 
-export type Edge = { from: string; spec: string; line: number; target: Target };
+/**
+ * import 간선. via 는 부른 구문이 import 가 아닐 때만 적는다.
+ * require 는 CommonJS 의 require() 이고, types·path 는 세 줄 슬래시 참조(`/// <reference … />`)다.
+ */
+export type Edge = { from: string; spec: string; line: number; target: Target; via?: 'require' | 'types' | 'path' };
+
+// 이 리포의 작업 공간 패키지가 쓰는 이름 공간
+const WORKSPACE_SCOPE = '@presentation-hub/';
 
 const packageName = (spec: string): string => {
 	const parts = spec.split('/');
@@ -218,107 +234,8 @@ const packageName = (spec: string): string => {
 
 const isObject = (value: unknown): value is Record<string, unknown> => typeof value === 'object' && value !== null;
 
-// ---------- package.json 의 exports·imports ----------
-//
-// Node 의 풀이(PACKAGE_EXPORTS_RESOLVE, PACKAGE_TARGET_RESOLVE)와 Vite 의 풀이를 그대로 따른다.
-// 조건은 고정한 우선순위가 아니라 객체에 적힌 차례로 보고, 켜진 조건 가운데 처음 맞는 것을 고른다.
-// 패턴은 적힌 차례가 아니라 `*` 앞부분이 긴 것부터 맞춘다. 대상이 null 이면 내주지 않는다는 뜻이다.
-
-/**
- * 이 리포의 코드가 풀리는 실행 환경마다 켜지는 조건. `default` 는 어디서나 맞는다.
- * `types` 는 TypeScript 만 켜므로 어디에도 없다. `require` 는 CommonJS 로 부를 때만 켜진다.
- */
-const ENVIRONMENTS: ReadonlySet<string>[] = [
-	// Vite 가 브라우저 번들을 묶을 때(Svelte 플러그인이 svelte 를 더한다). 개발과 빌드
-	new Set(['svelte', 'browser', 'module', 'import', 'development']),
-	new Set(['svelte', 'browser', 'module', 'import', 'production']),
-	// Vite 가 서버 쪽 번들(SSR, 빌더)을 묶을 때
-	new Set(['svelte', 'node', 'module', 'import', 'development']),
-	new Set(['svelte', 'node', 'module', 'import', 'production']),
-	// 번들에 넣지 않은 모듈을 Node 가 직접 풀 때
-	new Set(['node', 'import', 'module-sync', 'node-addons'])
-];
-
-/** 대상 하나를 푼다. undefined 는 맞는 조건이 없다는 뜻이고, null 은 내주지 않는다고 적었다는 뜻이다. */
-const resolveTarget = (
-	target: unknown,
-	match: string | null,
-	conditions: ReadonlySet<string>
-): string | null | undefined => {
-	if (typeof target === 'string') return match === null ? target : target.replaceAll('*', match);
-	if (target === null) return null;
-	if (Array.isArray(target)) {
-		// 풀리는 첫 대상을 고른다. 내주지 않는다고 적은 항목(null)은 넘어가되, 끝까지 없으면 그 뜻을 남긴다
-		let refused = false;
-		for (const item of target) {
-			const resolved = resolveTarget(item, match, conditions);
-			if (typeof resolved === 'string') return resolved;
-			if (resolved === null) refused = true;
-		}
-		return refused ? null : undefined;
-	}
-	if (!isObject(target)) return null;
-	for (const [condition, inner] of Object.entries(target)) {
-		if (condition !== 'default' && !conditions.has(condition)) continue;
-		const resolved = resolveTarget(inner, match, conditions);
-		if (resolved !== undefined) return resolved;
-	}
-	return undefined;
-};
-
-// Node 의 PATTERN_KEY_COMPARE: `*` 앞부분이 긴 패턴이 먼저고, 같으면 전체가 긴 패턴이 먼저다
-const comparePatterns = (a: string, b: string): number => {
-	const baseA = a.indexOf('*') + 1;
-	const baseB = b.indexOf('*') + 1;
-	if (baseA !== baseB) return baseB - baseA;
-	return b.length - a.length;
-};
-
-/** 표(exports 의 하위 경로 표나 imports)에서 열쇠 하나를 푼다. 글자 그대로의 열쇠가 패턴보다 먼저다. */
-const resolveKey = (map: Record<string, unknown>, key: string, conditions: ReadonlySet<string>): string | null => {
-	if (Object.hasOwn(map, key) && !key.includes('*')) return resolveTarget(map[key], null, conditions) ?? null;
-	const patterns = Object.keys(map)
-		.filter((pattern) => pattern.includes('*') && pattern.indexOf('*') === pattern.lastIndexOf('*'))
-		.sort(comparePatterns);
-	for (const pattern of patterns) {
-		const star = pattern.indexOf('*');
-		const head = pattern.slice(0, star);
-		const tail = pattern.slice(star + 1);
-		if (!key.startsWith(head) || key === head) continue;
-		if (tail !== '' && !(key.endsWith(tail) && key.length >= pattern.length)) continue;
-		// 처음 맞은 패턴이 답이다. 그 대상이 null 이어도 덜 구체적인 패턴으로 넘어가지 않는다
-		return resolveTarget(map[pattern], key.slice(head.length, key.length - tail.length), conditions) ?? null;
-	}
-	return null;
-};
-
-/** exports 에서 하위 경로(`.` 이나 `./이름`)를 한 환경의 조건으로 푼다. */
-const resolveExport = (exports: unknown, subpath: string, conditions: ReadonlySet<string>): string | null => {
-	const keys = isObject(exports) && !Array.isArray(exports) ? Object.keys(exports) : [];
-	const dotted = keys.filter((key) => key.startsWith('.')).length;
-	// 하위 경로 열쇠와 조건 열쇠를 섞어 적은 exports 는 Node 가 받지 않는다
-	if (dotted > 0 && dotted < keys.length) return null;
-	const target =
-		dotted > 0 && isObject(exports)
-			? resolveKey(exports, subpath, conditions)
-			: subpath === '.'
-				? (resolveTarget(exports, null, conditions) ?? null)
-				: null;
-	// 패키지 밖을 가리킬 수 있는 대상은 받지 않는다
-	return target !== null && target.startsWith('./') && !target.split('/').includes('..') ? target : null;
-};
-
-/** 환경마다 푼 대상. 차례는 ENVIRONMENTS 와 같다. */
-const everywhere = (resolve: (conditions: ReadonlySet<string>) => string | null): (string | null)[] =>
-	ENVIRONMENTS.map(resolve);
-
-/** 모든 환경이 같은 답을 냈으면 그 답을, 갈리면 undefined 를 돌려준다. */
-const agreed = (targets: (string | null)[]): string | null | undefined => {
-	const first = targets[0] ?? null;
-	return targets.every((target) => target === first) ? first : undefined;
-};
-
 const SPLIT_BY_ENVIRONMENT = '실행 환경의 조건에 따라 대상이 달라져 한 파일로 풀 수 없다';
+const SPLIT_BY_TYPES = 'TypeScript 가 보는 대상과 실행 때의 대상이 달라 한 파일로 풀 수 없다';
 
 // SvelteKit 의 라우트 파일 문법(create_manifest_data): 컴포넌트는 `+page@<아무 이름>`, universal 모듈은 `+page`·`+layout`
 const isRouteEntry = (base: string): boolean => {
@@ -576,6 +493,8 @@ export type Computed = { line: number; kind: 'import' | 'require' | 'require-val
 export class Analysis {
 	readonly files: Map<string, string>;
 	readonly code: string[];
+	/** 심볼릭 링크인 경로와 그 링크가 가리키는 곳(적힌 그대로) */
+	readonly links: Map<string, string>;
 	readonly kit: KitPaths;
 	private readonly dirs = new Set<string>(['']);
 	private readonly parsedFiles = new Map<string, ts.SourceFile>();
@@ -591,6 +510,7 @@ export class Analysis {
 	/** 파일을 모두 파싱한 뒤에만 타입 검사기를 만들어 파일 순서와 무관하게 이름과 경로를 푼다. */
 	constructor(list: SourceFile[]) {
 		this.files = new Map(list.map((file) => [file.path, file.text]));
+		this.links = new Map(list.flatMap((file) => (file.link === undefined ? [] : [[file.path, file.link]])));
 		for (const file of list) {
 			let dir = posix.dirname(file.path);
 			while (dir !== '.' && !this.dirs.has(dir)) {
@@ -622,7 +542,7 @@ export class Analysis {
 			}
 		}
 		for (const p of this.code) {
-			for (const edge of this.edges(p)) edge.target = this.resolve(p, edge.spec);
+			for (const edge of this.edges(p)) edge.target = this.resolve(edge);
 		}
 	}
 
@@ -795,6 +715,15 @@ export class Analysis {
 			visit(sf);
 			if (needsBindings) this.requireFiles.set(p, null);
 		}
+		// 세 줄 슬래시 참조도 그 파일이 다른 파일이나 패키지의 선언을 끌어오는 길이다. lib 참조는 TypeScript 에 든 것이라 뺀다
+		const reference = (ref: ts.FileReference, via: 'types' | 'path'): void => {
+			const at = sf.getLineAndCharacterOfPosition(ref.pos).line + 1;
+			edges.push({ from: p, spec: ref.fileName, line: at, target: { kind: 'unresolved', reason: '' }, via });
+		};
+		if (!p.endsWith('.svelte')) {
+			for (const ref of sf.typeReferenceDirectives) reference(ref, 'types');
+			for (const ref of sf.referencedFiles) reference(ref, 'path');
+		}
 		this.edgeMap.set(p, edges);
 		this.computedMap.set(p, computed);
 	}
@@ -844,7 +773,13 @@ export class Analysis {
 					callees.add(callee);
 					const arg = node.arguments[0];
 					if (arg !== undefined && ts.isStringLiteralLike(arg)) {
-						edges.push({ from: p, spec: arg.text, line: line(node), target: { kind: 'unresolved', reason: '' } });
+						edges.push({
+							from: p,
+							spec: arg.text,
+							line: line(node),
+							target: { kind: 'unresolved', reason: '' },
+							via: 'require'
+						});
 						if (p.startsWith('src/') && importsCreateRequire(arg.text, node)) {
 							computed.push({ line: line(node), kind: 'create-require' });
 						}
@@ -884,8 +819,8 @@ export class Analysis {
 
 	// ---------- 모듈 해석 ----------
 
-	private resolve(from: string, spec: string): Target {
-		const target = this.resolveSpec(from, spec);
+	private resolve(edge: Edge): Target {
+		const target = this.resolveEdge(edge);
 		// 그래프가 읽지 못하는 모듈에서 경로가 끊기지 않도록 실패로 둔다
 		if (target.kind === 'repo' && UNSUPPORTED_MODULE.test(target.path)) {
 			return { kind: 'unresolved', reason: '아키텍처 시험이 읽지 못하는 모듈' };
@@ -893,7 +828,28 @@ export class Analysis {
 		return target;
 	}
 
-	private resolveSpec(from: string, spec: string): Target {
+	private resolveEdge(edge: Edge): Target {
+		const { from, spec } = edge;
+		if (edge.via === 'path') {
+			// path 참조는 그 파일의 폴더를 기준으로 한 경로다. `./` 없이 적어도 같다
+			const relative = spec.startsWith('./') || spec.startsWith('../') || spec.startsWith('/') ? spec : `./${spec}`;
+			return this.resolveSpec(from, relative, 'import');
+		}
+		if (edge.via === 'types') return this.resolveTypesReference(from, spec);
+		return this.resolveSpec(from, spec, edge.via === 'require' ? 'require' : 'import');
+	}
+
+	/** types 참조는 패키지 이름이다. 그 이름의 패키지가 없으면 TypeScript 처럼 타입 패키지(@types)를 찾는다. */
+	private resolveTypesReference(from: string, name: string): Target {
+		const target = this.resolveSpec(from, name, 'import');
+		if (target.kind !== 'unresolved') return target;
+		const found = ts.resolveTypeReferenceDirective(name, this.abs(from), options(), this.host);
+		const file = found.resolvedTypeReferenceDirective?.resolvedFileName;
+		if (file === undefined || !this.isReal(file)) return target;
+		return { kind: 'package', name: found.resolvedTypeReferenceDirective?.packageId?.name ?? packageName(name) };
+	}
+
+	private resolveSpec(from: string, spec: string, how: How): Target {
 		const unresolved = (reason: string): Target => ({ kind: 'unresolved', reason });
 		if (spec.startsWith('./') || spec.startsWith('../')) {
 			// 라우트의 ./$types 는 svelte-kit sync 가 라우트마다 만든다
@@ -907,9 +863,17 @@ export class Analysis {
 		if (spec.startsWith('/')) return unresolved('절대 경로');
 		if (spec.startsWith('$app/') || spec.startsWith('$env/')) return this.resolveKit(from, spec);
 		if (isBuiltin(spec)) return { kind: 'builtin', name: spec };
-		const workspace = this.resolveWorkspace(spec);
+		if (spec.startsWith('#')) return this.resolveAlias(from, spec, how);
+		// 패키지 이름은 소문자다. 대문자를 섞은 이름은 대소문자를 가리지 않는 파일 시스템에서만 같은 패키지로 풀리고,
+		// 규칙이 이름으로 알아보는 패키지(svelte, 작업 공간 패키지)를 비켜 간다
+		const name = packageName(spec);
+		if (name !== name.toLowerCase()) return unresolved('패키지 이름에 대문자가 있다');
+		const workspace = this.resolveWorkspace(spec, how);
 		if (workspace !== null) return workspace;
-		if (spec.startsWith('#')) return this.resolveAlias(from, spec);
+		// 이 리포의 작업 공간 패키지는 모두 이 이름 공간에 있다. 목록에서 찾지 못한 것을 바깥 패키지로 넘기지 않는다
+		if (name.startsWith(WORKSPACE_SCOPE)) {
+			return unresolved('pnpm-workspace.yaml 의 목록에서 찾지 못한 작업 공간 패키지');
+		}
 		return this.resolvePackage(from, spec);
 	}
 
@@ -918,32 +882,35 @@ export class Analysis {
 		return resolved === undefined ? null : resolved.resolvedFileName;
 	}
 
-	private resolveAlias(from: string, spec: string): Target {
-		const fail: Target = { kind: 'unresolved', reason: 'package.json 의 imports 로 풀리지 않는다' };
-		if (spec.endsWith('.svelte')) {
-			// TypeScript 는 .svelte 를 풀지 못하므로 가장 가까운 package.json 의 imports 를 직접 읽는다
-			let dir = posix.dirname(from);
-			for (;;) {
-				const pkgPath = dir === '.' ? 'package.json' : `${dir}/package.json`;
-				const text = this.files.get(pkgPath);
-				if (text !== undefined) {
-					const pkg: unknown = JSON.parse(text);
-					const imports = isObject(pkg) && isObject(pkg.imports) ? pkg.imports : null;
-					if (imports === null) return fail;
-					const target = agreed(everywhere((conditions) => resolveKey(imports, spec, conditions)));
-					if (target === undefined) return { kind: 'unresolved', reason: SPLIT_BY_ENVIRONMENT };
-					if (target === null || !target.startsWith('./')) return fail;
-					const full = posix.normalize(posix.join(dir === '.' ? '' : dir, target));
-					return this.files.has(full) ? { kind: 'repo', path: full } : fail;
-				}
-				if (dir === '.') return fail;
-				dir = posix.dirname(dir);
-			}
+	/**
+	 * `#이름` 을 부른 파일에서 가장 가까운 package.json 의 imports 로 푼다(Node 는 그 package.json 하나만 본다).
+	 * 그 구문이 풀리는 실행 환경마다 답이 같고, TypeScript 가 보는 대상까지 같을 때만 푼다.
+	 */
+	private resolveAlias(from: string, spec: string, how: How): Target {
+		const unresolved = (reason: string): Target => ({ kind: 'unresolved', reason });
+		const fail = unresolved('package.json 의 imports 로 풀리지 않는다');
+		let dir = posix.dirname(from);
+		let text = this.files.get(dir === '.' ? 'package.json' : `${dir}/package.json`);
+		while (text === undefined && dir !== '.') {
+			dir = posix.dirname(dir);
+			text = this.files.get(dir === '.' ? 'package.json' : `${dir}/package.json`);
 		}
-		const resolved = this.tsResolve(from, spec);
-		if (resolved === null || this.isReal(resolved)) return fail;
-		const target = this.rel(resolved);
-		return this.files.has(target) ? { kind: 'repo', path: target } : fail;
+		if (text === undefined) return fail;
+		const pkg: unknown = JSON.parse(text);
+		const found = importsEverywhere(isObject(pkg) ? pkg.imports : undefined, spec, how);
+		if (found.kind === 'split') return unresolved(SPLIT_BY_ENVIRONMENT);
+		if (found.kind === 'invalid') return unresolved(`imports 를 Node 와 같게 풀 수 없다(${found.reason})`);
+		if (found.kind === 'package') return unresolved('imports 가 다른 패키지를 가리킨다. 그 패키지 이름으로 import한다');
+		if (found.kind === 'none') return fail;
+		const full = posix.normalize(posix.join(dir === '.' ? '' : dir, found.target));
+		if (!this.files.has(full)) return fail;
+		const seen = this.tsResolve(from, spec);
+		if (seen === null) {
+			// TypeScript 는 .svelte 를 풀지 못한다. 그 밖의 파일을 풀지 못했다면 TypeScript 가 다른 것을 보고 있다
+			return full.endsWith('.svelte') ? { kind: 'repo', path: full } : unresolved(SPLIT_BY_TYPES);
+		}
+		if (this.isReal(seen) || this.rel(seen) !== full) return unresolved(SPLIT_BY_TYPES);
+		return { kind: 'repo', path: full };
 	}
 
 	/** pnpm-workspace.yaml 이 적은 작업 공간 패키지의 이름과 폴더 */
@@ -967,19 +934,21 @@ export class Analysis {
 		return map;
 	}
 
-	private resolveWorkspace(spec: string): Target | null {
+	private resolveWorkspace(spec: string, how: How): Target | null {
 		for (const [name, dir] of this.workspace()) {
 			if (spec !== name && !spec.startsWith(`${name}/`)) continue;
-			const fail: Target = { kind: 'unresolved', reason: '작업 공간 패키지의 파일로 풀리지 않는다' };
+			const unresolved = (reason: string): Target => ({ kind: 'unresolved', reason });
+			const fail = unresolved('작업 공간 패키지의 파일로 풀리지 않는다');
 			const sub = spec.slice(name.length);
 			const pkg: unknown = JSON.parse(this.files.get(`${dir}/package.json`) ?? '{}');
-			let target: string | null;
+			let target: string;
 			if (isObject(pkg) && pkg.exports !== undefined) {
 				// 리포 안의 파일로 풀리는 패키지는 어느 환경에서 풀어도 같은 파일이어야 그래프가 하나다
-				const exports = pkg.exports;
-				const found = agreed(everywhere((conditions) => resolveExport(exports, `.${sub}`, conditions)));
-				if (found === undefined) return { kind: 'unresolved', reason: SPLIT_BY_ENVIRONMENT };
-				target = found;
+				const found = exportsEverywhere(pkg.exports, `.${sub}`, how);
+				if (found.kind === 'split') return unresolved(SPLIT_BY_ENVIRONMENT);
+				if (found.kind === 'invalid') return unresolved(`exports 를 Node 와 같게 풀 수 없다(${found.reason})`);
+				if (found.kind !== 'file') return fail;
+				target = found.target;
 			} else if (sub === '') {
 				const text = (value: unknown): string | null => (typeof value === 'string' ? value : null);
 				const main = isObject(pkg) ? (text(pkg.types) ?? text(pkg.main)) : null;
@@ -987,7 +956,6 @@ export class Analysis {
 			} else {
 				target = `.${sub}`;
 			}
-			if (target === null) return fail;
 			const full = posix.normalize(posix.join(dir, target));
 			return this.files.has(full) ? { kind: 'repo', path: full } : fail;
 		}
@@ -1009,8 +977,8 @@ export class Analysis {
 		if (isObject(pkg) && pkg.exports !== undefined) {
 			// 바깥 패키지는 대상 파일이 아니라 그 하위 경로를 내주는지만 본다. 어느 한 환경에서 풀리면 내주는 것이다
 			const exports = pkg.exports;
-			const targets = everywhere((conditions) => resolveExport(exports, `.${sub}`, conditions));
-			const exported = targets.some((target) => target !== null && existsSync(path.join(dir, target)));
+			const answers = ENVIRONMENTS.import.map((conditions) => resolveExports(exports, `.${sub}`, conditions));
+			const exported = answers.some((answer) => answer.kind === 'file' && existsSync(path.join(dir, answer.target)));
 			return exported ? { kind: 'package', name } : missing;
 		}
 		const file = path.join(dir, sub);

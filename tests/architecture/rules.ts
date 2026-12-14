@@ -1043,11 +1043,27 @@ const noEscape: Rule = (files) => {
 // 세대의 장면 청크를 불러오는 계산한 import() 하나만 이 파일에 둔다
 const DYNAMIC_LOADER = 'src/slices/stage/player.client.ts';
 
-/** 계산한 동적 import 한 건 외에는 경로를 읽지 못한 모든 간선을 보고한다. */
+// CommonJS 로만 읽히는 파일. Node 는 그 안의 require() 를 require 조건으로 풀어 import 와 다른 대상을 부를 수 있다
+const COMMONJS_FILE = /\.(cjs|cts)$/;
+
+/**
+ * 그래프가 실행 때와 같다고 말할 수 없는 자리를 모두 보고한다. 계산한 동적 import 한 건 외에는 경로를 읽지 못한
+ * 모든 간선, 검사하는 나무 안의 심볼릭 링크, CommonJS 파일이다.
+ */
 const unresolvedImport: Rule = (files) => {
 	const a = analyze(files);
 	const out: Violation[] = [];
+	// 검사는 링크의 경로(자리와 접미사)를 보고, Node 와 번들러는 링크가 가리키는 진짜 파일을 부른다.
+	// 링크를 따라가 판정하면 같은 파일이 두 자리에서 서로 다른 규칙을 받으므로, 링크는 두지 않는다
+	for (const [p, to] of a.links) {
+		const message = `심볼릭 링크다(→ ${to}). 검사가 본 경로와 실행 때 부르는 파일이 다르다`;
+		out.push({ rule: 'unresolved-import', path: p, line: 1, message });
+	}
 	for (const p of a.code) {
+		if (COMMONJS_FILE.test(p)) {
+			const message = 'CommonJS 파일이다. 이 리포의 코드는 ESM 이고, require() 는 import 와 다른 조건으로 풀린다';
+			out.push({ rule: 'unresolved-import', path: p, line: 1, message });
+		}
 		for (const edge of a.edges(p)) {
 			if (edge.target.kind === 'unresolved') {
 				out.push({

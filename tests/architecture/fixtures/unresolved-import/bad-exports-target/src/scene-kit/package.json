@@ -1,0 +1,8 @@
+{
+	"name": "@presentation-hub/scene-kit",
+	"type": "module",
+	"exports": [
+		"././core.ts",
+		"./index.ts"
+	]
+}
