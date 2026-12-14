@@ -58,15 +58,15 @@ function until<T>(promise: Promise<T>, signal: AbortSignal): Promise<T | null> {
 }
 
 /**
- * 문서에 건 테마 스타일 하나. waiters 는 읽히기를 기다리는 일들의 그만두라는 신호다. 한도에 걸려 뗀 글꼴 파일의 주소를 그 스타일이
- * 걸려 있는 동안 기억한다
+ * 문서에 건 테마 스타일 하나. waiters 는 읽히기를 기다리는 일들의 그만두라는 신호이고, 읽기가 끝나면 비운다. unavailable 은 이
+ * 스타일에서 받지 못한 것으로 판정이 난 글꼴 파일의 주소다(받기가 실패한 것과 한도에 걸린 것). 그 스타일이 걸려 있는 동안 기억한다
  */
 type Sheet = {
 	readonly href: string;
 	readonly link: HTMLLinkElement;
 	readonly loaded: Promise<Sheet | null>;
 	readonly waiters: Set<AbortSignal>;
-	readonly dropped: Set<string>;
+	readonly unavailable: Set<string>;
 };
 /** 테마 이름 하나의 스타일: 읽혀서 걸린 것과, 그 이름의 새 주소라 읽히기를 기다리는 것 */
 type Slot = { shown: Sheet | null; next: Sheet | null };
@@ -78,8 +78,8 @@ export function createThemeStyles(o: ThemeStyleOptions): ThemeStyles {
 	 * 이름이 다른 테마의 스타일은 문서에 함께 남는다(테마 뿌리 선택자와 이름 규칙 때문에 서로 닿지 않는다. 허브 화면 계획 4.2절).
 	 * 읽기를 기다리던 스타일은 같은 이름의 더 새 주소가 오면 바로 떼고, 늦게 읽혀도 걸지 않는다. 읽힌 순간에 그 스타일을 기다리는,
 	 * 그만두지 않은 일이 하나도 없어도 걸지 않고 뗀다(앞 스타일은 그대로다). 그만둔 일이 화면을 바꾸지 않게 하기 위해서다.
-	 * 읽히기 전에 같은 주소를 다시 고른 일은 그 읽기를 함께 기다려 결과를 받고, 버려진 뒤에 다시 고르면 새로 건다.
-	 * 읽지 못한 주소는 다시 걸지 않는다.
+	 * 읽히기 전에 같은 주소를 다시 고른 일은 그 읽기를 함께 기다려 결과를 받고(그때 이미 그만둔 일의 신호는 걷는다), 버려진 뒤에
+	 * 다시 고르면 새로 건다. 읽지 못한 주소는 다시 걸지 않는다.
 	 */
 	const slots = new Map<string, Slot>();
 	const unreadable = new Set<string>();
@@ -96,7 +96,9 @@ export function createThemeStyles(o: ThemeStyleOptions): ThemeStyles {
 		if (unreadable.has(href)) return Promise.resolve(null);
 		if (slot.shown?.href === href) return slot.shown.loaded;
 		if (slot.next !== null) {
-			slot.next.waiters.add(signal);
+			const { waiters } = slot.next;
+			for (const waiter of waiters) if (waiter.aborted) waiters.delete(waiter);
+			waiters.add(signal);
 			return slot.next.loaded;
 		}
 		const link = o.doc.createElement('link');
@@ -115,14 +117,16 @@ export function createThemeStyles(o: ThemeStyleOptions): ThemeStyles {
 			href,
 			link,
 			waiters: new Set([signal]),
-			dropped: new Set(),
+			unavailable: new Set(),
 			loaded: reading.then(
 				() => {
+					const waited = [...sheet.waiters].some((waiter) => !waiter.aborted);
+					sheet.waiters.clear();
 					if (slot.next !== sheet) {
 						link.remove();
 						return null;
 					}
-					if (![...sheet.waiters].some((waiter) => !waiter.aborted)) {
+					if (!waited) {
 						link.remove();
 						slot.next = null;
 						return null;
@@ -133,6 +137,7 @@ export function createThemeStyles(o: ThemeStyleOptions): ThemeStyles {
 					return sheet;
 				},
 				() => {
+					sheet.waiters.clear();
 					link.remove();
 					if (slot.next === sheet) {
 						slot.next = null;
@@ -156,16 +161,19 @@ export function createThemeStyles(o: ThemeStyleOptions): ThemeStyles {
 	};
 
 	/**
-	 * 건 테마의 글꼴을 한도까지 기다린다. 받지 못한 글꼴을 덱이 적은 차례로 돌려준다. 한도가 지나도 판정이 나지 않은 글꼴 파일은
-	 * 그 파일을 적은 규칙 가운데 아직 받지 못한 것을 그 스타일에서 떼고(dropFonts) 그 파일을 기억한다. 그 스타일이 걸려 있는 동안은
-	 * 그 파일을 다시 기다리지 않고 받지 못한 글꼴로 센다. 남은 규칙으로 받은 파일은 다음에도 받은 글꼴이라, 알림이 처음과 같다.
+	 * 건 테마의 글꼴을 한도까지 기다린다. 받지 못한 글꼴을 덱이 적은 차례로 돌려준다. 받기가 실패한 파일과 한도가 지나도 판정이
+	 * 나지 않은 파일은 받지 못한 것으로 판정이 나고, 그 스타일이 걸려 있는 동안 기억한다(unavailable). 한도에 걸린 파일은 그 파일을
+	 * 적은 규칙 가운데 아직 받지 못한 것을 그 스타일에서 뗀다(dropFonts). 기억한 파일은 다시 기다리지 않고 받지 못한 글꼴로 세므로,
+	 * 같은 스타일을 다시 걸어도 알림이 처음과 같다(남은 규칙이 그 파일을 다른 파일로 받아도 다시 판정하지 않는다). 그만두라는 신호로
+	 * 끝나면 그때까지 판정이 난 실패만 기억하고, 판정이 나지 않은 파일은 다음에 다시 기다린다. CSS 가 만든 FontFace 의 실패는 그
+	 * 스타일에서 다시 받지 않으므로 실패를 기억해도 잃는 것이 없다.
 	 */
 	const waitFonts = (sheet: Sheet, fonts: readonly ChunkUrl[], signal: AbortSignal): Promise<ChunkUrl[]> => {
-		const asked = fonts.filter((font) => !sheet.dropped.has(font.href));
-		if (asked.length === 0 || signal.aborted) return Promise.resolve(fonts.filter((font) => sheet.dropped.has(font.href)));
+		const asked = fonts.filter((font) => !sheet.unavailable.has(font.href));
+		if (asked.length === 0 || signal.aborted) return Promise.resolve(fonts.filter((font) => sheet.unavailable.has(font.href)));
 		return new Promise((resolve, reject) => {
 			const loaded = new Set<ChunkUrl>();
-			const settled = new Set<ChunkUrl>();
+			const failed = new Set<ChunkUrl>();
 			let finished = false;
 			let cancelTimer = (): void => {};
 			const finish = (): void => {
@@ -173,11 +181,12 @@ export function createThemeStyles(o: ThemeStyleOptions): ThemeStyles {
 				finished = true;
 				cancelTimer();
 				signal.removeEventListener('abort', finish);
+				for (const font of failed) sheet.unavailable.add(font.href);
 				resolve(fonts.filter((font) => !loaded.has(font)));
 			};
 			const giveUp = (): void => {
 				if (finished) return;
-				const late = asked.filter((font) => !settled.has(font)).map((font) => font.href);
+				const late = asked.filter((font) => !loaded.has(font) && !failed.has(font)).map((font) => font.href);
 				try {
 					o.dropFonts(sheet.link, late);
 				} catch (error) {
@@ -186,7 +195,7 @@ export function createThemeStyles(o: ThemeStyleOptions): ThemeStyles {
 					reject(error);
 					return;
 				}
-				for (const href of late) sheet.dropped.add(href);
+				for (const href of late) sheet.unavailable.add(href);
 				finish();
 			};
 			signal.addEventListener('abort', finish, { once: true });
@@ -197,11 +206,12 @@ export function createThemeStyles(o: ThemeStyleOptions): ThemeStyles {
 						() => {
 							loaded.add(font);
 						},
-						() => {}
+						() => {
+							failed.add(font);
+						}
 					)
 					.finally(() => {
-						settled.add(font);
-						if (settled.size === asked.length) finish();
+						if (loaded.size + failed.size === asked.length) finish();
 					});
 			}
 		});

@@ -4,7 +4,7 @@ import { FontsUnavailable, ThemeFiles, ThemeLibrary } from './deck.model.ts';
 import { createThemeStyles, dropThemeFonts, fontFaceKey, themeFontLoaded } from './theme.client.ts';
 
 // 테마 CSS 의 @font-face 와 문서의 FontFace 를 서술자로 짝짓는 열쇠. 엔진마다 서술자를 적는 꼴이 조금 다르다.
-// 아래쪽은 한도에 걸린 글꼴을 테마 스타일에서 떼는 일이다. jsdom 에는 FontFace 와 @font-face 의 CSSOM 이 없어 대역을 쓴다.
+// 아래쪽은 받지 못한 글꼴을 테마 스타일에 기억하고 한도에 걸린 글꼴의 규칙을 떼는 일이다. jsdom 에는 FontFace 와 @font-face 의 CSSOM 이 없어 대역을 쓴다.
 
 const face = (o: Partial<Record<'family' | 'style' | 'weight' | 'stretch' | 'unicodeRange', string>> = {}) => ({
 	family: 'default__pretendard',
@@ -119,13 +119,18 @@ function fontWorld(rules: FakeRule[], faces: DocFace[], fontNames: string[]) {
 	const base = new URL('/g/0123456789abcdef/player.html', location.href).href;
 	const sheet = fakeSheet(rules);
 	const timers: { done(): void; live: boolean }[] = [];
+	// fontLoaded 를 부른 글꼴 파일 이름(부른 차례)
+	const asked: string[] = [];
 	const styles = createThemeStyles({
 		doc: document,
 		styleLoaded: (link) => {
 			Object.defineProperty(link, 'sheet', { configurable: true, value: sheet });
 			return Promise.resolve();
 		},
-		fontLoaded: themeFontLoaded,
+		fontLoaded: (link, url) => {
+			asked.push(url.split('/').at(-1) ?? '');
+			return themeFontLoaded(link, url);
+		},
 		dropFonts: dropThemeFonts,
 		after: (_ms, done) => {
 			const timer = { done, live: true };
@@ -154,6 +159,15 @@ function fontWorld(rules: FakeRule[], faces: DocFace[], fontNames: string[]) {
 			const { notices } = await outcome;
 			return notices.flatMap((n) => (n instanceof FontsUnavailable ? n.fonts.map((f) => f.href.split('/').at(-1) ?? '') : []));
 		},
+		/** 테마를 걸고 글꼴을 기다리는 동안 그만두게 한다(한도 타이머는 부르지 않는다) */
+		applyAborted: async (): Promise<void> => {
+			const controller = new AbortController();
+			const outcome = styles.apply(brand, library, controller.signal);
+			await settleFonts();
+			controller.abort();
+			await outcome;
+		},
+		asked,
 		liveTimers: () => timers.filter((t) => t.live).length
 	};
 }
@@ -161,7 +175,7 @@ function fontWorld(rules: FakeRule[], faces: DocFace[], fontNames: string[]) {
 const rule = (weight: string, sources: string[]): FakeRule =>
 	fontFaceRule({ 'font-family': 'brand__a', 'font-weight': weight, src: sources.map((s) => `url(fonts/${s})`).join(', ') });
 
-describe('한도에 걸린 글꼴 떼기', () => {
+describe('받지 못한 글꼴의 기억과 한도의 규칙 떼기', () => {
 	afterEach(() => {
 		vi.unstubAllGlobals();
 		Reflect.deleteProperty(document, 'fonts');
@@ -187,5 +201,37 @@ describe('한도에 걸린 글꼴 떼기', () => {
 		expect(await world.apply()).toEqual(['c.woff2']);
 		// 700 은 받는 중이었다. 그 규칙을 떼어 늦게 와도 stop 뒤에 쓰이지 않는다
 		expect(world.sheet.weights()).not.toContain('700');
+	});
+
+	it('받지 못한 것으로 판정이 난 파일(실패, 한도)을 기억해, 다시 걸어도 알림이 처음과 같고 받은 규칙만 남는다', async () => {
+		// 300 은 c 로 받고, 400 은 a·b 를 모두 받지 못하며(실패), 700 은 b 의 실패 뒤 d 를 받는 중이다(한도까지 오지 않는다)
+		const world = fontWorld(
+			[rule('300', ['c.woff2', 'a.woff2']), rule('400', ['a.woff2', 'b.woff2']), rule('700', ['b.woff2', 'd.woff2'])],
+			[docFace('300', 'loads'), docFace('400', 'fails'), docFace('700', 'never')],
+			['a.woff2', 'b.woff2', 'c.woff2', 'd.woff2']
+		);
+		expect(await world.apply()).toEqual(['a.woff2', 'b.woff2', 'd.woff2']);
+		expect(world.sheet.weights()).toEqual(['300']);
+		// a 를 적은 규칙은 이제 받은 300 뿐이지만, a 는 처음에 받지 못한 것으로 판정이 났다
+		expect(await world.apply()).toEqual(['a.woff2', 'b.woff2', 'd.woff2']);
+		expect(world.sheet.weights()).toEqual(['300']);
+		expect(world.liveTimers()).toBe(0);
+	});
+
+	it('한도 전에 실패로 판정이 난 파일은 다시 걸 때 받기를 다시 부르지 않는다', async () => {
+		const world = fontWorld([rule('400', ['e.woff2'])], [docFace('400', 'fails')], ['e.woff2']);
+		expect(await world.apply()).toEqual(['e.woff2']);
+		expect(await world.apply()).toEqual(['e.woff2']);
+		expect(world.asked).toEqual(['e.woff2']);
+	});
+
+	it('그만둔 기다림에서 판정이 나지 않은 파일은 다음에 다시 기다린다', async () => {
+		const world = fontWorld([rule('400', ['f.woff2'])], [docFace('400', 'never')], ['f.woff2']);
+		await world.applyAborted();
+		expect(world.sheet.weights()).toEqual(['400']);
+		expect(world.liveTimers()).toBe(0);
+		expect(await world.apply()).toEqual(['f.woff2']);
+		expect(world.asked).toEqual(['f.woff2', 'f.woff2']);
+		expect(world.sheet.weights()).toEqual([]);
 	});
 });

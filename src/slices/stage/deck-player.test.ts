@@ -443,6 +443,33 @@ describe('같은 테마 이름의 새 세대', () => {
 		]);
 	});
 
+	it('같은 읽기를 붙잡은 채 B 를 고른 일을 여러 번 그만두어도, 마지막 일이 받으면 B 가 걸린다', async () => {
+		const heldB = deferred<void>();
+		let readsB = 0;
+		const h = start({
+			styleLoaded: (link) => {
+				if (!link.href.includes(GEN_B)) return Promise.resolve();
+				readsB += 1;
+				return heldB.promise;
+			}
+		});
+		h.send(deckMessage(1, { themes: brandOf(GEN_A) }));
+		await settle();
+		// 뒤의 deck 이 올 때마다 B 를 기다리던 앞 일은 그만두어진다
+		for (const seq of [2, 3, 4, 5]) {
+			h.send(deckMessage(seq, { at: 0, themes: brandOf(GEN_B) }));
+			await settle();
+		}
+		heldB.resolve();
+		await settle();
+		expect(readsB).toBe(1);
+		expect(themeLinks()).toEqual([{ href: abs(brandCss(GEN_B)), theme: 'brand' }]);
+		expect(stops(h.replies)).toEqual([
+			{ type: 'stop', seq: 1, at: 1 },
+			{ type: 'stop', seq: 5, at: 0 }
+		]);
+	});
+
 	it('그만둔 뒤 읽혀 버려진 스타일을 다시 고르면 새로 건다', async () => {
 		const heldB = deferred<void>();
 		let readsB = 0;
