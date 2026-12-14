@@ -11,6 +11,7 @@
 		"test:integration": "vitest run --project integration",
 		"test:safari": "vitest run --project safari",
 		"safari:bake": "node scripts/safari/manual-bake.ts",
+		"themes:tokens": "node scripts/themes/tokens.ts",
 		"build": "vite build && vite build --config vite.builder.config.ts",
 		"start": "node build/index.js",
 		"content:link": "node build/content-link.js",
