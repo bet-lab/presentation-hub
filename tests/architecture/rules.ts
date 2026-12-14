@@ -434,16 +434,20 @@ const extendsOf = (node: ts.ClassLikeDeclaration): ts.ExpressionWithTypeArgument
 
 /**
  * 기반을 끝까지 소스의 클래스 선언으로 따라갈 수 있는가. 인터페이스, 매핑한 타입, 타입 리터럴, 라이브러리 선언은
- * 무엇을 보관하는지 선언만으로 알 수 없다.
+ * 무엇을 보관하는지 선언만으로 알 수 없다. 클래스에 합친 네임스페이스는 인스턴스에 필드를 더하지 않고,
+ * 합친 인터페이스는 다른 것을 물려받지 않으면 제 속성이 소스에 다 보이므로 따라간 것으로 본다.
  */
 const tracesToClasses = (checker: ts.TypeChecker, node: ts.ClassLikeDeclaration, seen = new Set<ts.Node>()): boolean => {
 	if (seen.has(node)) return true;
 	seen.add(node);
 	return extendsOf(node).every((base) => {
 		const declarations = checker.getTypeAtLocation(base).getSymbol()?.declarations ?? [];
-		return declarations.length > 0 && declarations.every((declaration) =>
-			ts.isClassLike(declaration) && !declaration.getSourceFile().isDeclarationFile &&
-			tracesToClasses(checker, declaration, seen));
+		return declarations.some((declaration) => ts.isClassLike(declaration)) && declarations.every((declaration) => {
+			if (declaration.getSourceFile().isDeclarationFile) return false;
+			if (ts.isClassLike(declaration)) return tracesToClasses(checker, declaration, seen);
+			if (ts.isModuleDeclaration(declaration)) return true;
+			return ts.isInterfaceDeclaration(declaration) && (declaration.heritageClauses ?? []).length === 0;
+		});
 	});
 };
 

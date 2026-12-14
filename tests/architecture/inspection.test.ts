@@ -333,6 +333,29 @@ describe('상속·매핑한 타입의 실제 필드', () => {
 		expect(RULES['no-discriminant'](files).map((v) => v.line)).toEqual([2]);
 	});
 
+	it('.values.ts의 값 클래스의 기반에 네임스페이스나 메서드만 가진 인터페이스를 합쳐도 필드 하나 예외는 그대로다', () => {
+		const base = {
+			path: 'src/slices/a/base.values.ts',
+			text: 'export class Base { declare private readonly baseBrand: void; }'
+		};
+		const path = 'src/slices/a/playback.values.ts';
+		const text = [
+			"import { Base } from './base.values.ts';",
+			"declare module './base.values.ts' { interface Base { show?(): void; } }",
+			'export class Flag extends Base { declare private readonly brand: void; readonly active: boolean = false; }',
+			'class Named { declare private readonly namedBrand: void; }',
+			'namespace Named { export const unit = 1; }',
+			'export class Unit extends Named { declare private readonly brand: void; readonly on: boolean = false; }',
+			'class Wide { declare private readonly wideBrand: void; }',
+			'interface Wide { readonly extra?: number; }',
+			'export class Extra extends Wide { declare private readonly brand: void; readonly on: boolean = false; }'
+		].join('\n');
+		const files = [{ path, text }, base];
+		expect(analyze(files).typeErrors()).toEqual([]);
+		// 합친 인터페이스가 속성을 더하면(8행) 그 속성도 필드로 세어 9행은 둘 가운데 하나가 된다
+		expect(RULES['no-discriminant'](files).map((v) => [v.path, v.line])).toEqual([[path, 9]]);
+	});
+
 	it('.values.ts의 값 클래스가 물려받은 필드의 이름은 비공개 이름일 때만 # 을 떼고 본다', () => {
 		const path = 'src/slices/a/phase.values.ts';
 		const text = [
