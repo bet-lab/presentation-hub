@@ -1,10 +1,12 @@
-import { spawn, spawnSync, type ChildProcess } from 'node:child_process';
-import { EventEmitter } from 'node:events';
+import { ChildProcess, spawn, spawnSync } from 'node:child_process';
+import { EventEmitter, once } from 'node:events';
 import { access, chmod, readFile, writeFile } from 'node:fs/promises';
 import { connect, createServer } from 'node:net';
 import { join, resolve } from 'node:path';
+import { finished } from 'node:stream/promises';
+import { setTimeout as delay } from 'node:timers/promises';
 import { pathToFileURL } from 'node:url';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { tempDir } from '../helpers/build.ts';
 import { freePort } from '../helpers/hub.ts';
 import { portLock } from '../safari/port-lock.ts';
@@ -17,6 +19,15 @@ const cleanups: (() => unknown)[] = [];
 afterEach(async () => {
 	for (const cleanup of cleanups.splice(0).toReversed()) await cleanup();
 });
+
+/** check 가 참이 될 때까지 기다린다. 가짜 시계를 쓰는 시험에서도 돌도록 진짜 시계로 쉰다 */
+async function until(check: () => boolean | Promise<boolean>, what: string): Promise<void> {
+	const end = Date.now() + 10_000;
+	while (!(await check())) {
+		if (Date.now() > end) throw new Error(`${what} 를 기다리다 그쳤다`);
+		await delay(20);
+	}
+}
 
 describe('실제 호스트의 프로세스 목록', () => {
 	it('환경의 로캘이 한국어여도 ps 를 C 로캘로 읽어 자기 pid 가 든 목록을 돌려준다', async () => {
@@ -44,33 +55,85 @@ describe('실제 호스트의 프로세스 목록', () => {
 		return bin.dir;
 	}
 
-	it('SIGTERM 을 무시하는 ps 도 준 시간에 끊고, 그 ps 를 SIGKILL 로 내린다', async () => {
-		// 다른 시험과 함께 돌 때도 셸이 pid 를 적을 만큼 1 초를 준다(400ms 에서는 부하가 있을 때 적기 전에 끊긴 적이 있다)
-		const dir = await fakePs('#!/bin/sh\necho $$ > "${0%/*}/pid"\ntrap \'\' TERM\n/bin/sleep 3\n');
-		const started = Date.now();
-		await expect(systemHost.processes(1_000)).rejects.toThrow();
-		expect(Date.now() - started).toBeLessThan(2_000);
-		// 모의 ps(이 시험이 띄운 셸)가 내려갔는지 본다. SIGTERM 만 받았다면 그 셸은 3 초까지 남는다
-		const pid = Number(await readFile(join(dir, 'pid'), 'utf8'));
-		const alive = (): boolean => {
-			try {
-				process.kill(pid, 0);
-				return true;
-			} catch {
-				return false;
+	/**
+	 * 이 시험이 PATH 에 둔 모의 ps 를 띄운 자식 핸들을 띄운 그 자리에서 받는다(부모가 받은 pid 와 끝난 신호를 본다).
+	 * 모의 ps 가 늦게 시작해 스스로 아무것도 적지 못해도 부모 쪽에서 확인할 수 있다. onSpawn 은 띄운 직후 동기로 불린다
+	 */
+	function catchFakePs(dir: string, onSpawn: (child: ChildProcess) => void = () => undefined): Promise<ChildProcess> {
+		const original: unknown = Reflect.get(ChildProcess.prototype, 'spawn');
+		if (typeof original !== 'function') throw new Error('ChildProcess.prototype.spawn 이 없다');
+		let caught: (child: ChildProcess) => void = () => undefined;
+		const child = new Promise<ChildProcess>((done) => (caught = done));
+		Reflect.set(ChildProcess.prototype, 'spawn', function (this: ChildProcess, options: unknown) {
+			const result: unknown = Reflect.apply(original, this, [options]);
+			const env: unknown = typeof options === 'object' && options !== null ? Reflect.get(options, 'envPairs') : undefined;
+			if (Reflect.get(Object(options), 'file') === 'ps' && Array.isArray(env) && env.includes(`PATH=${dir}`)) {
+				onSpawn(this);
+				caught(this);
 			}
-		};
-		const end = Date.now() + 1_000;
-		while (alive() && Date.now() < end) await new Promise((r) => setTimeout(r, 20));
-		expect(alive()).toBe(false);
+			return result;
+		});
+		cleanups.push(() => Reflect.set(ChildProcess.prototype, 'spawn', original));
+		return child;
+	}
+
+	/** 자식이 끝날 때까지 기다려 끝낸 신호를 돌려준다 */
+	const exitSignal = async (child: ChildProcess): Promise<string | null> => {
+		if (child.exitCode === null && child.signalCode === null) await once(child, 'exit');
+		return child.signalCode;
+	};
+
+	it('SIGTERM 을 무시하는 ps 도 끊어 실패로 돌려주고, 그 ps 를 SIGKILL 로 내린다', async () => {
+		// 모의 ps 가 아무것도 적지 않고 SIGTERM 을 무시한 채 30 초를 버틴다. 내렸는지는 부모가 받은 자식 핸들로 본다.
+		// 모의 ps 가 늦게 시작해도(셸이 아무 줄도 돌기 전에 끊겨도) 같은 것을 본다. 걸린 시간은 재지 않는다. ps 를 기다려
+		// 돌려주었다면 그 ps 는 30 초 뒤 스스로 끝나 신호가 없고, 그 전에 시험의 제한 시간이 지난다
+		const dir = await fakePs("#!/bin/sh\ntrap '' TERM\nexec /bin/sleep 30\n");
+		const ps = catchFakePs(dir);
+		await expect(systemHost.processes(1_000)).rejects.toThrow();
+		expect(await exitSignal(await ps)).toBe('SIGKILL');
 	});
 
-	it('ps 가 끊긴 뒤에도 출력을 붙든 손자가 있으면, 기한에 맞춘 시계로 끝낸다', async () => {
-		// 손자 sleep 이 표준 출력을 물고 있어, ps 를 SIGKILL 해도 execFile 은 그 손자가 끝날 때까지 돌아오지 않는다
-		await fakePs('#!/bin/sh\n/bin/sleep 2 &\nexec /bin/sleep 2\n');
-		const started = Date.now();
-		await expect(systemHost.processes(400)).rejects.toThrow(/400ms 안에 답하지 않았다/);
-		expect(Date.now() - started).toBeLessThan(1_500);
+	it('ps 를 끊을 때 출력을 붙든 손자가 떠 있어도, 기한에 맞춘 시계로 끝낸다', async () => {
+		// 모의 ps 가 손자 sleep 에 표준 출력을 물려 두고 그 pid 를 표식으로 적는다. 손자가 뜬 것을 확인한 뒤에 두 제한
+		// (execFile 의 강제 종료와 기한 시계)이 지나게 한다. execFile 의 시간 넘김은 Node 안의 시계라 바꿔 끼울 수 없으므로,
+		// 그것이 부른 ps 끊기를 시험이 쥐었다가 표식을 본 뒤에 보낸다. 기한 시계는 가짜 시계로 같은 때에 진행시킨다.
+		// 그래서 셸이 손자를 띄우는 것이 400ms 보다 늦어도 보려던 차례(손자가 뜸 → ps 를 끊음 → 기한)를 본다.
+		// Node 26.5 의 execFile 은 시간 넘김에 출력을 먼저 닫으므로 ps 가 끝나면 읽기도 끝난다. 이 사례가 지키는 것은
+		// 그 읽기가 끝나기를 기다리지 않고 기한 시계로 돌려준다는 것이다(기한 시계를 빼면 실패한다)
+		const dir = await fakePs(
+			'#!/bin/sh\n/bin/sleep 30 &\necho $! > "${0%/*}/holder.tmp" && /bin/mv "${0%/*}/holder.tmp" "${0%/*}/holder"\nexec /bin/sleep 30\n'
+		);
+		let stopAsked: NodeJS.Signals | number | undefined;
+		let spawned: ChildProcess | null = null;
+		const ps = catchFakePs(dir, (child) => {
+			spawned = child;
+			child.kill = (signal) => {
+				stopAsked = signal;
+				return true;
+			};
+		});
+		let holder = 0;
+		cleanups.push(() => {
+			if (holder > 0) process.kill(holder, 'SIGKILL');
+			// 시험이 끊기를 보내기 전에 실패했으면 쥐고 있던 ps 를 여기서 끊는다
+			const child: ChildProcess | null = spawned;
+			if (child !== null && child.exitCode === null && child.signalCode === null) ChildProcess.prototype.kill.call(child, 'SIGKILL');
+		});
+		vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+		cleanups.push(() => vi.useRealTimers());
+		const reading = systemHost.processes(400);
+		reading.catch(() => undefined);
+		await until(async () => stopAsked !== undefined && (await readFile(join(dir, 'holder'), 'utf8').catch(() => '')) !== '', 'ps 끊기 요청과 손자의 표식');
+		holder = Number(await readFile(join(dir, 'holder'), 'utf8'));
+		expect(holder).toBeGreaterThan(0);
+		// 같은 때에 ps 를 끊고 기한 시계를 지나게 한다. 실제로도 두 제한은 같은 때에 울린다
+		const child = await ps;
+		ChildProcess.prototype.kill.call(child, stopAsked);
+		vi.advanceTimersByTime(400);
+		await expect(reading).rejects.toThrow(/400ms 안에 답하지 않았다/);
+		// 기한에 끝냈을 때 출력을 붙든 손자는 아직 살아 있었다(손자를 기다려 끝낸 것이 아니다)
+		expect(() => process.kill(holder, 0)).not.toThrow();
+		expect(await exitSignal(child)).toBe('SIGKILL');
 	});
 
 	it('남은 시간이 없으면 ps 를 띄우지 않고 실패한다', async () => {
@@ -418,22 +481,20 @@ function runChild(port: number, mode: 'hold' | 'once'): Child {
 		stdio: ['ignore', 'pipe', 'pipe']
 	});
 	let output = '';
-	child.stdout?.setEncoding('utf8').on('data', (s: string) => (output += s));
-	child.stderr?.setEncoding('utf8').on('data', (s: string) => (output += s));
-	const exit = new Promise<number | null>((done) => child.once('exit', (code) => done(code)));
+	const { stdout, stderr } = child;
+	stdout.setEncoding('utf8').on('data', (s: string) => (output += s));
+	stderr.setEncoding('utf8').on('data', (s: string) => (output += s));
+	// 종료 코드는 exit 에 오지만, 출력은 읽는 흐름이 끝나야(close) 다 받은 것이다. 출력을 넘기는 쪽이 늦으면 exit 뒤에도 남는다
+	const exit = Promise.all([
+		new Promise<number | null>((done) => child.once('exit', (code) => done(code))),
+		finished(stdout).catch(() => undefined),
+		finished(stderr).catch(() => undefined)
+	]).then(([code]) => code);
 	cleanups.push(() => {
 		if (child.exitCode === null && child.signalCode === null) child.kill('SIGKILL');
 		return exit;
 	});
 	return { child, output: () => output, exit };
-}
-
-async function until(check: () => boolean, what: string): Promise<void> {
-	const end = Date.now() + 10_000;
-	while (!check()) {
-		if (Date.now() > end) throw new Error(`${what} 를 기다리다 그쳤다`);
-		await new Promise((r) => setTimeout(r, 20));
-	}
 }
 
 describe('portLock', () => {

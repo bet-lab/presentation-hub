@@ -8,9 +8,13 @@ on:
 permissions:
   contents: read
 
+# 잡마다 시간 상한을 둔다(GitHub 기본은 360분). 값은 최근 성공한 실행의 가장 긴 시간의 약 세 배다.
+# e2e 잡의 러너는 판을 적은 이름으로 고정한다. 판이 바뀌면 글꼴 래스터가 바뀌어 기준 이미지가 깨진다.
+# 판을 올리는 PR 은 snapshots.yml 로 기준 이미지를 함께 다시 만든다. snapshots.yml 의 러너도 같은 판이다.
 jobs:
   check:
     runs-on: ubuntu-latest
+    timeout-minutes: 35
     steps:
       - uses: actions/checkout@v7
       - uses: pnpm/action-setup@v6
@@ -26,7 +30,8 @@ jobs:
       - run: pnpm test:integration
 
   e2e-chrome:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-26.04
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@v7
       - uses: pnpm/action-setup@v6
@@ -38,6 +43,13 @@ jobs:
       - run: pnpm exec playwright install --with-deps chrome
       - run: pnpm build
       - run: pnpm test:e2e --project=chrome --grep-invert @observe
+      # 감시 반영에 걸린 시간(기록만 하고 막지 않는다)
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: watch-latency-chrome
+          path: reports/watch-latency.json
+          if-no-files-found: error
       - uses: actions/upload-artifact@v7
         if: failure()
         with:
@@ -47,7 +59,8 @@ jobs:
             test-results/
 
   e2e-webkit:
-    runs-on: macos-latest
+    runs-on: macos-26
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v7
       - uses: pnpm/action-setup@v6
@@ -59,6 +72,12 @@ jobs:
       - run: pnpm exec playwright install webkit
       - run: pnpm build
       - run: pnpm test:e2e --project=webkit --grep-invert @observe
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: watch-latency-webkit
+          path: reports/watch-latency.json
+          if-no-files-found: error
       - uses: actions/upload-artifact@v7
         if: failure()
         with:

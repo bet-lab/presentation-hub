@@ -29,14 +29,18 @@ export const hubRootFrom = (file: string): string => {
 	}
 };
 
+const isMissing = (error: unknown): boolean => error instanceof Error && 'code' in error && error.code === 'ENOENT';
+
 // 아직 없는 경로는 있는 가장 가까운 조상의 실제 경로에 나머지를 잇는다. 캐시 폴더는 처음엔 없다.
+// 없는 경로(ENOENT)만 건너뛴다. 권한 오류 같은 다른 실패는 삼키지 않고 던진다(쓸 수 없는 캐시를 늦게 알게 된다).
 const realPathLoose = (path: string): string => {
 	const rest: string[] = [];
 	let current = path;
 	for (;;) {
 		try {
 			return join(realpathSync(current), ...rest.toReversed());
-		} catch {
+		} catch (error) {
+			if (!isMissing(error)) throw new Error(`캐시 경로를 풀지 못했다: ${current}`, { cause: error });
 			const parent = dirname(current);
 			if (parent === current) return path;
 			rest.push(basename(current));
