@@ -70,6 +70,12 @@ export const isSliceFace = (p: string): boolean => /^src\/slices\/[^/]+\/index(\
 export const isPlatform = (p: string): boolean => p.startsWith('src/platform/');
 export const isSceneKit = (p: string): boolean => p.startsWith('src/scene-kit/');
 export const isHubUi = (p: string): boolean => p.startsWith('src/hub-ui/');
+/**
+ * 플레이어 문서에 실리는 쪽: 플레이어 진입점, scene-kit, 기본 장면, 기본 테마(ADR-0017 규칙 3).
+ * 이 파일들은 SvelteKit 설정이 없는 빌드(vite.builder.config.ts 의 세대 빌드, 내용 리포)에서도 컴파일된다.
+ */
+export const isPlayerSide = (p: string): boolean =>
+	p.startsWith('src/apps/player/') || isSceneKit(p) || p.startsWith('src/scenes/') || p.startsWith('src/themes/');
 // shadcn-svelte CLI 가 만든 부품. 손으로 고치지 않으므로 CLI 가 적은 import 꼴(확장자를 다르게 적거나 빼기)을 받는다(ADR-0017 규칙 4)
 export const isGeneratedUi = (p: string): boolean => p.startsWith('src/hub-ui/ui/');
 export const isShellFile = (p: string): boolean => p.startsWith(`${SHELL_DIR}/`);
@@ -959,10 +965,16 @@ export class Analysis {
 		return unresolved(posix.extname(spec) === '' || withExt ? `확장자가 없는 ${what}` : '없는 파일');
 	}
 
-	/** `sveltekit({ alias })` 에 적은 이름이면 그 경로의 리포 파일로 푼다. 적지 않은 이름은 null 이다 */
+	/**
+	 * `sveltekit({ alias })` 에 적은 이름이면 그 경로의 리포 파일로 푼다. 적지 않은 이름은 null 이다.
+	 * 플레이어 쪽 파일은 별칭이 없는 빌드에서도 컴파일되므로, 그 파일에 적힌 별칭은 풀리지 않는 것으로 본다.
+	 */
 	private resolveKitAlias(from: string, spec: string): Target | null {
 		for (const [name, dir] of this.kit.alias) {
 			if (spec !== name && !spec.startsWith(`${name}/`)) continue;
+			if (isPlayerSide(from)) {
+				return { kind: 'unresolved', reason: `플레이어 쪽 파일은 ${name} 별칭이 없는 빌드에서도 컴파일된다. 상대 경로로 적는다` };
+			}
 			const target = posix.normalize(posix.join(dir, spec.slice(name.length)));
 			if (target === '..' || target.startsWith('../')) return { kind: 'unresolved', reason: '별칭이 리포 밖을 가리킨다' };
 			return this.resolveFile(from, target, spec, '별칭 경로');
