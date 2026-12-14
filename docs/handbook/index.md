@@ -9,7 +9,7 @@ catalog_schema: 1
 
 > **한눈에**
 >
-> 현재 `main` 브랜치에는 1단계의 PR 셋, 2단계의 첫 PR(운영)과 문서가 있다. 첫 PR은 리포 골격과 CI, 아키텍처 테스트, `scene-kit` 최소판이고, 둘째 PR은 장면 목록, 세대 빌더와 감시 빌드, 플레이어 최소판과 장면 화면(`/scenes/`), 발표자 연결의 약속이다. 셋째 PR은 굽기 최소판, 오프라인 발표 최소 검증판(Chrome·WebKit·실제 Safari), 실제 콘텐츠 워크트리의 감시 반영 확인, 첫 스킬과 내용 폴더 잇기(`pnpm content:link`, `.hub/check`)다. 2단계의 첫 PR은 허브를 사용자 LaunchAgent와 테일넷 HTTPS로 띄우는 `ops/macos/`, CI의 시간 상한과 러너 판 고정, 기준 이미지 워크플로다. 2단계는 진행 중이고, 그 밖에 지금까지 `scene-kit`의 `core` 면과 세대 목록의 장면 메타, 덱을 읽고 검사하는 `deck-catalog`, 계약 테스트 셋(장면 메타, 이징, 덱 모음)과 덱 작성 스킬이 들어왔다. 2단계의 나머지와 그 뒤의 구조와 검증 절차는 채택한 목표에 해당한다. 현재 실재 범위는 [목적과 진실 소스](purpose.md#지금-어디까지-왔나)에서 확인한다.
+> 현재 `main` 브랜치에는 1단계의 PR 셋, 2단계의 첫 PR(운영)과 문서가 있다. 첫 PR은 리포 골격과 CI, 아키텍처 테스트, `scene-kit` 최소판이고, 둘째 PR은 장면 목록, 세대 빌더와 감시 빌드, 플레이어 최소판과 장면 화면(`/scenes/`), 발표자 연결의 약속이다. 셋째 PR은 굽기 최소판, 오프라인 발표 최소 검증판(Chrome·WebKit·실제 Safari), 실제 콘텐츠 워크트리의 감시 반영 확인, 첫 스킬과 내용 폴더 잇기(`pnpm content:link`, `.hub/check`)다. 2단계의 첫 PR은 허브를 사용자 LaunchAgent와 테일넷 HTTPS로 띄우는 `ops/macos/`, CI의 시간 상한과 러너 판 고정, 기준 이미지 워크플로다. 2단계는 진행 중이고, 그 밖에 지금까지 `scene-kit`의 `core` 면과 세대 목록의 장면 메타, 덱을 읽고 검사하는 `deck-catalog`, 덱을 정지 자리와 기준 시각으로 펴는 `timeline`, 계약 테스트 셋(장면 메타, 이징, 덱 모음)과 덱 작성 스킬이 들어왔다. 2단계의 나머지와 그 뒤의 구조와 검증 절차는 채택한 목표에 해당한다. 현재 실재 범위는 [목적과 진실 소스](purpose.md#지금-어디까지-왔나)에서 확인한다.
 
 ## Catalog
 
@@ -29,7 +29,7 @@ catalog_schema: 1
 
 ## 파일 지도
 
-아래 경로 중 현재 `main`에 존재하는 것은 `src/slices/`(슬라이스 여섯: `scene-catalog`, `stage-build`, `stage`, `presenter-link`, `bake`, `deck-catalog`), `src/platform/`, `src/scene-kit/`, `src/scenes/`(기본 장면 `title`), `src/apps/`(허브 서버, 플레이어, 빌더, CLI)와 `src/routes/`의 배선, SvelteKit이 자리를 정한 배선 `src/hooks.server.ts`, `skills/`, `examples/content/`, `tests/`(아키텍처, 계약, 통합, 브라우저, 실제 Safari, 실제 콘텐츠 시험과 시험용 셸·콘텐츠·도움 파일), `scripts/fixtures/`, `scripts/safari/`, `ops/`, `.github/workflows/`와 `.github/scripts/`, `docs/`(`docs/checks/` 포함), `AGENTS.md`, `README.md`다. 나머지 경로는 2단계 이후에 생성되는 채택한 목표 구조다. 슬라이스 안의 파일 구성은 [구조와 불변식](architecture.md#역할-접미사)의 역할 접미사를 따른다.
+아래 경로 중 현재 `main`에 존재하는 것은 `src/slices/`(슬라이스 일곱: `scene-catalog`, `stage-build`, `stage`, `presenter-link`, `bake`, `deck-catalog`, `timeline`), `src/platform/`, `src/scene-kit/`, `src/scenes/`(기본 장면 `title`), `src/apps/`(허브 서버, 플레이어, 빌더, CLI)와 `src/routes/`의 배선, SvelteKit이 자리를 정한 배선 `src/hooks.server.ts`, `skills/`, `examples/content/`, `tests/`(아키텍처, 계약, 통합, 브라우저, 실제 Safari, 실제 콘텐츠 시험과 시험용 셸·콘텐츠·도움 파일), `scripts/fixtures/`, `scripts/safari/`, `ops/`, `.github/workflows/`와 `.github/scripts/`, `docs/`(`docs/checks/` 포함), `AGENTS.md`, `README.md`다. 나머지 경로는 2단계 이후에 생성되는 채택한 목표 구조다. 슬라이스 안의 파일 구성은 [구조와 불변식](architecture.md#역할-접미사)의 역할 접미사를 따른다.
 
 <!-- handbook-filemap:start -->
 | 경로 패턴 | 책임 | 수정 trigger | 갱신 주체 |

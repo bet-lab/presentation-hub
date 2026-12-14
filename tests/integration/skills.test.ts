@@ -7,6 +7,7 @@ import { describe, expect, it } from 'vitest';
 import { formatDeck, openDeck } from '../../src/slices/deck-catalog/index.server.ts';
 import { scanScenes } from '../../src/slices/scene-catalog/index.server.ts';
 import { buildGeneration, sceneMetasOf } from '../../src/slices/stage-build/index.server.ts';
+import { expandDeck, type JsonValue } from '../../src/slices/timeline/index.ts';
 import { HUB, listFiles, quietLog, tempDir } from '../helpers/build.ts';
 import { copyFixtureContent, type FixtureContent } from '../helpers/content.ts';
 
@@ -154,11 +155,19 @@ describe('스킬의 글과 예제', () => {
 		}
 	});
 
-	it('authoring-decks 스킬의 예제 덱이 deck-catalog 의 검사를 경고 없이 통과하고 안정된 꼴로 적혀 있다', async () => {
+	it('authoring-decks 스킬의 예제 덱이 deck-catalog 의 검사를 경고 없이 통과하고 안정된 꼴로 적혀 있으며, timeline 이 글의 표대로 편다', async () => {
 		// 스킬 글의 ```json 블록 가운데 segments 가 있는 것이 예제 덱이다. 그 덱의 장면은 허브의 장면과 스킬의 examples/scenes/ 다
 		const text = await readFile(join(SKILLS, 'authoring-decks', 'SKILL.md'), 'utf8');
 		const decks = [...text.matchAll(/```json\n([\s\S]*?)```/g)].map((m) => m[1] ?? '').filter((b) => b.includes('"segments"'));
-		expect(decks.length).toBeGreaterThan(0);
+		expect(decks.length).toBe(1);
+		// 「예제 덱」의 표: 정지 자리마다 진행도와 기준 시각(초)
+		const table = /\| 정지 자리 \| 구간 \| 진행도 \| 기준 시각\(초\) \|\n\| [-| ]+\|\n((?:\|.*\|\n)+)/.exec(text)?.[1] ?? '';
+		const rows = table
+			.trim()
+			.split('\n')
+			.map((row) => row.split('|').map((cell) => cell.trim()))
+			.map((cells) => [Number(cells[3]), Number(cells[4])]);
+		expect(rows.length).toBeGreaterThan(0);
 		const tmp = await tempDir('ph-skill-decks-');
 		try {
 			const root = join(tmp.dir, 'content');
@@ -175,6 +184,17 @@ describe('스킬의 글과 예제', () => {
 				const opened = await openDeck({ contentRoot: root, id: String(id), scenes });
 				expect(opened, String(id)).toMatchObject({ ok: true, warnings: [] });
 				if (opened.ok) expect(formatDeck(opened.deck), String(id)).toBe(block);
+				const sent: JsonValue = JSON.parse(block);
+				const timeline = expandDeck(sent, scenes);
+				if ('errors' in timeline) throw new Error(`timeline 이 예제 덱을 펴지 못했다: ${JSON.stringify(timeline.errors)}`);
+				expect(timeline.stops.map((s) => [s.progress, s.at]), String(id)).toEqual(rows);
+				// 뒷부분은 앞부분을 이어 가고, 경고가 없다
+				expect(timeline.segments.map((s) => [s.continueFrom, s.warnings]), String(id)).toEqual([
+					[null, []],
+					[null, []],
+					[null, []],
+					[1, []]
+				]);
 			}
 		} finally {
 			await tmp.cleanup();
