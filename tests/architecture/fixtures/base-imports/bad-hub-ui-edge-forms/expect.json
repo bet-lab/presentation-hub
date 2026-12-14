@@ -1,0 +1,6 @@
+[
+	{ "rule": "base-imports", "path": "src/hub-ui/type.ts", "line": 1 },
+	{ "rule": "base-imports", "path": "src/hub-ui/reexport.ts", "line": 1 },
+	{ "rule": "base-imports", "path": "src/hub-ui/lazy.ts", "line": 1 },
+	{ "rule": "base-imports", "path": "src/hub-ui/glob.ts", "line": 1 }
+]
