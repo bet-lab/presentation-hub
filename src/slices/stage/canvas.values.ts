@@ -255,6 +255,16 @@ export class StopIndex {
 	isWithin(count: StopCount): boolean {
 		return this.value < count.value;
 	}
+
+	/** 다음 자리. 마지막 자리에서는 그 자리에 머문다 */
+	next(count: StopCount): StopIndex {
+		return mustIndex(Math.min(this.value + 1, count.value - 1));
+	}
+
+	/** 앞 자리. 첫 자리에서는 그 자리에 머문다 */
+	previous(): StopIndex {
+		return mustIndex(Math.max(this.value - 1, 0));
+	}
 }
 
 /** 덱의 정지 자리 수. 1 이상이다(펴진 덱에는 정지 자리가 늘 있다) */

@@ -443,6 +443,205 @@ describe('deck 의 실패', () => {
 	});
 });
 
+const key = (code: string, shiftKey = false) => ({ type: 'key', code, shiftKey });
+const stops = (replies: unknown[]): unknown[] =>
+	replies.filter((r) => typeof r === 'object' && r !== null && 'type' in r && r.type === 'stop');
+
+describe('key: 정지 자리 건너뛰기', () => {
+	it('다음·앞·처음·끝 키로 정지 자리를 옮겨 그 자리의 기준 화면을 그리고, 덱의 seq 와 새 at 으로 stop 을 답한다', async () => {
+		const h = start();
+		h.send(deckMessage(7, { at: 0 }));
+		await settle();
+		const steps: [string, number, string][] = [
+			['ArrowRight', 1, 'a:하나'],
+			['ArrowDown', 2, 'b:둘'],
+			['ArrowLeft', 1, 'a:하나'],
+			['ArrowUp', 0, 'a:하나'],
+			['Space', 1, 'a:하나'],
+			['PageDown', 2, 'b:둘'],
+			['PageUp', 1, 'a:하나'],
+			['End', 2, 'b:둘'],
+			['Home', 0, 'a:하나']
+		];
+		for (const [code, at, text] of steps) {
+			h.send(key(code));
+			await settle();
+			expect(h.replies.at(-1)).toEqual({ type: 'stop', seq: 7, at });
+			expect(themeRoot(h.root).textContent).toBe(text);
+			expect(themeRoot(h.root).dataset.theme).toBe('brand');
+		}
+		expect(stops(h.replies)).toHaveLength(1 + steps.length);
+		// 자리를 옮겨도 덱은 다시 펴지 않는다. 같은 구간 안의 자리도 그 자리의 입력으로 다시 올린다
+		expect(h.expandCalls).toHaveLength(1);
+		// (ArrowUp 으로 자리 0, Space 로 자리 1: 둘 다 구간 0 의 장면 a)
+		expect(h.mounts).toHaveLength(1 + steps.length);
+		expect(h.mounts[4]).toMatchObject({ label: 'a', input: { progress: 0, time: 0 } });
+		expect(h.mounts[5]).toMatchObject({ label: 'a', input: { progress: 0.5, time: 0.8 } });
+	});
+
+	it('끝에서 더 가면 그 자리에 머물러 같은 자리를 다시 그리고 stop 을 답한다. shiftKey 는 이동을 바꾸지 않는다', async () => {
+		const h = start();
+		h.send(deckMessage(1, { at: 2 }));
+		await settle();
+		h.send(key('ArrowRight'));
+		await settle();
+		h.send(key('End', true));
+		await settle();
+		h.send(key('Home'));
+		await settle();
+		h.send(key('ArrowLeft', true));
+		await settle();
+		expect(h.replies).toEqual([
+			{ type: 'stop', seq: 1, at: 2 },
+			{ type: 'stop', seq: 1, at: 2 },
+			{ type: 'stop', seq: 1, at: 2 },
+			{ type: 'stop', seq: 1, at: 0 },
+			{ type: 'stop', seq: 1, at: 0 }
+		]);
+		expect(themeRoot(h.root).textContent).toBe('a:하나');
+	});
+
+	it('모르는 code 와 꼴이 틀린 key 는 버린다. 덱이 없으면 key 와 theme 을 버린다', async () => {
+		const h = start();
+		h.send(key('ArrowRight'));
+		h.send({ type: 'theme', theme: 'default' });
+		await settle();
+		expect(h.replies).toEqual([]);
+		expect(h.mounts).toEqual([]);
+
+		h.send(deckMessage(1, { at: 0 }));
+		await settle();
+		h.send(key('KeyA'));
+		h.send(key('Enter'));
+		h.send({ type: 'key', code: 'ArrowRight' });
+		h.send({ type: 'key', code: 'ArrowRight', shiftKey: 'yes' });
+		h.send({ type: 'key', code: 7, shiftKey: false });
+		h.send({ type: 'theme', theme: '../evil' });
+		await settle();
+		expect(h.replies).toEqual([{ type: 'stop', seq: 1, at: 0 }]);
+		expect(h.mounts).toHaveLength(1);
+	});
+
+	it('load 가 오거나 deck 이 거절되면 덱이 없어져 key 를 버린다', async () => {
+		const h = start({
+			chunks: {
+				[abs(`${GEN}/scenes/a.js`)]: fakeScene('a'),
+				[abs(`${GEN}/scenes/b.js`)]: fakeScene('b'),
+				[abs(`${GEN}/scenes/c.js`)]: fakeScene('c')
+			}
+		});
+		h.send(deckMessage(1, { at: 0 }));
+		await settle();
+		h.send(loadMessage(2, 'c'));
+		await settle();
+		h.send(key('ArrowRight'));
+		await settle();
+		expect(h.replies).toEqual([
+			{ type: 'stop', seq: 1, at: 0 },
+			{ type: 'mounted', seq: 2, scene: 'c' }
+		]);
+
+		h.send(deckMessage(3, { at: 0 }));
+		await settle();
+		h.send({ ...deckMessage(4), at: 'x' });
+		h.send(key('ArrowRight'));
+		await settle();
+		expect(h.replies.slice(2)).toEqual([
+			{ type: 'stop', seq: 3, at: 0 },
+			{ type: 'deck-rejected', seq: 4, message: 'deck 메시지의 칸이 맞지 않다: at' }
+		]);
+	});
+
+	it('자리를 그리는 사이 다음 key 가 오면 앞 자리는 답하지 않고 마지막 key 의 자리만 답한다. 커서는 key 마다 바로 옮긴다', async () => {
+		const held = deferred<void>();
+		let hold = false;
+		const h = start({ styleLoaded: (link) => (hold && link.href.endsWith('/a.css') ? held.promise : Promise.resolve()) });
+		h.send(deckMessage(1, { at: 0 }));
+		await settle();
+		hold = true;
+		h.send(key('ArrowRight'));
+		await settle();
+		h.send(key('ArrowRight'));
+		await settle();
+		held.resolve();
+		await settle();
+		expect(h.replies).toEqual([
+			{ type: 'stop', seq: 1, at: 0 },
+			{ type: 'stop', seq: 1, at: 2 }
+		]);
+		expect(themeRoot(h.root).textContent).toBe('b:둘');
+		// 앞 key 가 기다리던 장면 스타일은 뗐다
+		expect(document.head.querySelectorAll('link[data-scene-style="a"]')).toHaveLength(0);
+	});
+
+	it('그리던 자리가 stop-failed 여도 덱은 남아 key 로 다른 자리로 간다', async () => {
+		const h = start();
+		h.send(deckMessage(1, { at: 2, scenes: { a: { js: `${GEN}/scenes/a.js`, css: [] } } }));
+		await settle();
+		h.send(key('Home'));
+		await settle();
+		expect(h.replies).toEqual([
+			{ type: 'stop-failed', seq: 1, at: 2, message: '정지 자리 2 의 장면 b 가 deck 메시지의 scenes 에 없다' },
+			{ type: 'stop', seq: 1, at: 0 }
+		]);
+	});
+});
+
+describe('theme: 지금 자리의 테마 바꾸기', () => {
+	it('지금 자리를 고른 테마로 다시 그리고 stop 을 답한다. 고른 테마는 다음 key 에도 남는다', async () => {
+		const h = start();
+		h.send(deckMessage(5, { at: 1 }));
+		await settle();
+		h.send({ type: 'theme', theme: 'default' });
+		await settle();
+		expect(h.replies.slice(1)).toEqual([{ type: 'stop', seq: 5, at: 1 }]);
+		expect(themeRoot(h.root).dataset.theme).toBe('default');
+		expect(themeRoot(h.root).textContent).toBe('a:하나');
+		expect(h.expandCalls).toHaveLength(1);
+
+		h.send(key('ArrowRight'));
+		await settle();
+		expect(h.replies.at(-1)).toEqual({ type: 'stop', seq: 5, at: 2 });
+		expect(themeRoot(h.root).dataset.theme).toBe('default');
+		// 두 테마 스타일이 다 남아 있고 같은 주소는 한 번만 걸렸다
+		expect(themeLinks().map((l) => l.theme)).toEqual(['brand', 'default']);
+	});
+
+	it('세대에 없는 테마를 고르면 theme-unavailable 뒤에 default 로 그린 stop 이 온다. 글꼴 알림도 같은 규칙이다', async () => {
+		const h = start({ fontLoaded: (url) => (url.endsWith('/d1.woff2') ? Promise.reject(new Error('404')) : Promise.resolve()) });
+		h.send(deckMessage(2, { at: 0 }));
+		await settle();
+		h.send({ type: 'theme', theme: 'missing' });
+		await settle();
+		expect(h.replies).toEqual([
+			{ type: 'stop', seq: 2, at: 0 },
+			{ type: 'theme-unavailable', seq: 2, theme: 'missing' },
+			{ type: 'font-unavailable', seq: 2, theme: 'default', fonts: [abs(FONT.default1)] },
+			{ type: 'stop', seq: 2, at: 0 }
+		]);
+		expect(themeRoot(h.root).dataset.theme).toBe('default');
+	});
+
+	it('새 deck 은 그 덱의 테마와 at 에서 다시 시작한다', async () => {
+		const h = start();
+		h.send(deckMessage(1, { at: 0 }));
+		await settle();
+		h.send({ type: 'theme', theme: 'default' });
+		h.send(key('End'));
+		await settle();
+		h.send(deckMessage(2, { at: 1 }));
+		await settle();
+		expect(h.replies.slice(1)).toEqual([
+			{ type: 'stop', seq: 1, at: 2 },
+			{ type: 'stop', seq: 2, at: 1 }
+		]);
+		expect(themeRoot(h.root).dataset.theme).toBe('brand');
+		h.send(key('ArrowRight'));
+		await settle();
+		expect(h.replies.at(-1)).toEqual({ type: 'stop', seq: 2, at: 2 });
+	});
+});
+
 describe('deck 의 경합과 닫기', () => {
 	it('테마 스타일을 기다리는 사이 더 새 deck 이 오면 앞 deck 은 답하지 않는다', async () => {
 		const held = deferred<void>();

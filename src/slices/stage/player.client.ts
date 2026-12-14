@@ -1,8 +1,18 @@
 import { BootRejected, type Boot } from './boot.model.ts';
 import { readBoot } from './boot.wire.ts';
 import { Detail, type FontTimeout, type LoadSeq, type SceneName, type StopIndex, type ThemeName } from './canvas.values.ts';
-import { referenceInput, stopAt } from './deck.decide.ts';
-import { DeckMessage, DeckRejected, DeckReplyTarget, NoTheme, PlanRejected, type DeckPlan } from './deck.model.ts';
+import { moveStop, referenceInput, stopAt } from './deck.decide.ts';
+import {
+	DeckMessage,
+	DeckRejected,
+	DeckReplyTarget,
+	NoTheme,
+	OtherMessage,
+	PlanRejected,
+	ThemeChange,
+	type DeckPlan,
+	type StopMove
+} from './deck.model.ts';
 import { readPlan, type ExpandedDeckJson, type ExpandRejectedJson } from './deck-plan.wire.ts';
 import { Load, LoadRejected, ReplyTarget, type SceneChunks, type StageInput } from './load.model.ts';
 import {
@@ -27,6 +37,7 @@ import { createThemeStyles, themeFontLoaded } from './theme.client.ts';
 
 // 플레이어. 부모 창(허브 화면)이 보낸 load·deck 을 받아 장면 청크를 불러오고, 스타일을 건 뒤 무대에 mount 한다.
 // load 는 장면 하나를 테마 없이, deck 은 덱을 펴서 정지 자리 하나를 그 덱의 테마로 그린다.
+// key 는 지금 덱의 정지 자리 사이를 건너뛰고, theme 은 지금 자리의 테마를 바꿔 다시 그린다.
 // 가장 큰 seq 의 메시지만 화면에 올리고, 늦게 끝난 앞 일의 결과와 답은 버린다. 닫은 뒤에는 아무것도 올리지 않고 답하지 않는다.
 
 export type PlayerMessageEvent = { readonly data: unknown; readonly origin: string; readonly source: unknown };
@@ -294,6 +305,20 @@ export function createPlayer(o: PlayerOptions): { close(): void } {
 		);
 	};
 
+	/**
+	 * 지금 덱에서 그릴 자리나 테마를 바꾸고 다시 그린다. key·theme 에는 번호가 없어 덱의 seq 로 답한다.
+	 * 커서와 테마는 메시지마다 바로 바꾸고, 앞 메시지가 아직 그리는 중이면 그 일을 그만두게 한다(그 자리는 답하지 않는다).
+	 * 덱이 없으면(아직 안 왔거나, load·거절이 덱을 없앴다) 버린다.
+	 */
+	const redraw = (change: (current: CurrentDeck) => CurrentDeck): void => {
+		if (deck === null) return;
+		const signal = begin();
+		deck = change(deck);
+		void showStop(deck, signal);
+	};
+	const onMove = (move: StopMove): void => redraw((current) => ({ ...current, at: moveStop(move, current.plan, current.at) }));
+	const onTheme = (change: ThemeChange): void => redraw((current) => ({ ...current, theme: change.theme }));
+
 	const onMessage = (event: PlayerMessageEvent): void => {
 		if (event.source !== o.win.parent || event.origin !== o.win.location.origin) return;
 		const read = readHubMessage(event.data, o.win.location.href);
@@ -307,6 +332,10 @@ export function createPlayer(o: PlayerOptions): { close(): void } {
 		} else if (read instanceof DeckRejected) {
 			const target = read.replyTo;
 			if (target instanceof DeckReplyTarget) onRejected(target.seq, deckRejectedJson(target.seq, deckRejectionMessage(read)));
+		} else if (read instanceof ThemeChange) {
+			onTheme(read);
+		} else if (!(read instanceof OtherMessage)) {
+			onMove(read);
 		}
 	};
 
