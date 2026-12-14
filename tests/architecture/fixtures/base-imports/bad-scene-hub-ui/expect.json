@@ -1,0 +1,4 @@
+[
+	{ "rule": "base-imports", "path": "src/scenes/title/Scene.svelte", "line": 2 },
+	{ "rule": "base-imports", "path": "src/scenes/title/Scene.svelte", "line": 3 }
+]

@@ -1,0 +1,6 @@
+[
+	{ "rule": "base-imports", "path": "src/apps/hub-server/main.ts", "line": 1 },
+	{ "rule": "base-imports", "path": "src/routes/+page.server.ts", "line": 1 },
+	{ "rule": "base-imports", "path": "src/routes/+layout.ts", "line": 1 },
+	{ "rule": "base-imports", "path": "src/hooks.server.ts", "line": 1 }
+]
