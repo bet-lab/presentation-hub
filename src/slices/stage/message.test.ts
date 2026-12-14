@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { FontTimeout } from './canvas.values.ts';
 import { Load, LoadRejected, NoReplyTarget, ReplyTarget } from './load.model.ts';
 import { readLoad } from './message.wire.ts';
 import { createPlayer, type PlayerMessageEvent, type PlayerWindow } from './player.client.ts';
@@ -221,7 +222,16 @@ function startFake(
 			const chunk = chunks[url];
 			return chunk === undefined ? Promise.reject(new Error(`없는 청크: ${url}`)) : Promise.resolve(chunk);
 		},
-		styleLoaded
+		styleLoaded,
+		// load 길은 덱을 펴지 않고 테마를 걸지 않는다. 불리면 그 결함이 시험에 드러난다
+		expandDeck: () => {
+			throw new Error('load 길이 덱을 폈다');
+		},
+		fontLoaded: () => Promise.reject(new Error('load 길이 테마 글꼴을 기다렸다')),
+		after: () => {
+			throw new Error('load 길이 타이머를 걸었다');
+		},
+		fontTimeout: FontTimeout.standard()
 	});
 	cleanup.push(player.close);
 	return { ...fake, root, imported, close: player.close };

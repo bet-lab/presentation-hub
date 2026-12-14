@@ -25,6 +25,7 @@ import {
 	DeckRejected,
 	DeckReplyTarget,
 	FirstStop,
+	FontsUnavailable,
 	LastStop,
 	NextStop,
 	OtherMessage,
@@ -33,7 +34,9 @@ import {
 	ThemeChange,
 	ThemeFiles,
 	ThemeLibrary,
-	type StopMove
+	ThemeUnavailable,
+	type StopMove,
+	type ThemeNotice
 } from './deck.model.ts';
 import { Load, LoadRejected, NoReplyTarget, ReplyTarget, SceneChunks, StageInput } from './load.model.ts';
 
@@ -82,10 +85,24 @@ export type ThemeMessageJson = { type: 'theme'; theme: string };
 /** 허브 화면이 플레이어에 보내는 메시지 */
 export type HubMessageJson = LoadMessageJson | DeckMessageJson | KeyMessageJson | ThemeMessageJson;
 
-/** 플레이어가 허브 화면에 보내는 답 */
+/**
+ * 플레이어가 허브 화면에 보내는 답. mounted·failed 는 load 의 답(1단계 그대로)이다. 나머지는 deck 과, 지금 덱에 대한
+ * key·theme 의 답이고 seq 는 지금 덱의 번호다.
+ * - stop: 정지 자리 at 을 테마와 함께 다 그렸다(테마 스타일이 읽히고, 글꼴을 한도까지 기다리고, 장면의 ready 가 끝났다).
+ * - theme-unavailable: 고른 테마(theme)를 걸지 못해 default(그것도 없으면 테마 없이)로 그린다.
+ * - font-unavailable: 건 테마(theme)의 글꼴 파일(fonts, 절대 주소) 가운데 한도 안에 받지 못한 것. 그 테마의 다음 글꼴 가족으로 그린다.
+ *   두 알림은 그 자리의 stop 보다 먼저 오고, 그 뒤에도 그리기는 이어진다.
+ * - deck-rejected: deck 을 받지 못했다(칸이 틀림, 덱을 펴지 못함, at 이 덱 밖). 지금 덱은 없어진다.
+ * - stop-failed: 덱은 받았지만 정지 자리 at 을 그리지 못했다(장면이 scenes 에 없음, 올라오지 못함). 지금 덱은 그대로다.
+ */
 export type PlayerReplyJson =
 	| { type: 'mounted'; seq: number; scene: string }
-	| { type: 'failed'; seq: number; scene: string; message: string };
+	| { type: 'failed'; seq: number; scene: string; message: string }
+	| { type: 'stop'; seq: number; at: number }
+	| { type: 'theme-unavailable'; seq: number; theme: string }
+	| { type: 'font-unavailable'; seq: number; theme: string; fonts: string[] }
+	| { type: 'deck-rejected'; seq: number; message: string }
+	| { type: 'stop-failed'; seq: number; at: number; message: string };
 
 // ---------- load 읽기 ----------
 
@@ -285,6 +302,31 @@ export function failedJson(target: ReplyTarget, message: string): PlayerReplyJso
 
 export function rejectionMessage(rejected: LoadRejected): string {
 	return `load 메시지의 칸이 맞지 않다: ${rejected.fields.map((f) => f.text).join(', ')}`;
+}
+
+export function stopJson(seq: LoadSeq, at: StopIndex): PlayerReplyJson {
+	return { type: 'stop', seq: seq.value, at: at.value };
+}
+
+export function noticeJson(seq: LoadSeq, notice: ThemeNotice): PlayerReplyJson {
+	if (notice instanceof ThemeUnavailable) return { type: 'theme-unavailable', seq: seq.value, theme: notice.requested.text };
+	if (notice instanceof FontsUnavailable) {
+		return { type: 'font-unavailable', seq: seq.value, theme: notice.theme.text, fonts: notice.fonts.map((f) => f.href) };
+	}
+	const unreachable: never = notice;
+	return unreachable;
+}
+
+export function deckRejectedJson(seq: LoadSeq, message: string): PlayerReplyJson {
+	return { type: 'deck-rejected', seq: seq.value, message };
+}
+
+export function stopFailedJson(seq: LoadSeq, at: StopIndex, message: string): PlayerReplyJson {
+	return { type: 'stop-failed', seq: seq.value, at: at.value, message };
+}
+
+export function deckRejectionMessage(rejected: DeckRejected): string {
+	return `deck 메시지의 칸이 맞지 않다: ${rejected.fields.map((f) => f.text).join(', ')}`;
 }
 
 /** 던져진 값에서 화면에 적을 까닭 */
