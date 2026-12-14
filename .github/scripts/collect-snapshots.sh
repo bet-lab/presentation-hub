@@ -1,12 +1,12 @@
 #!/usr/bin/env bash
-# 시험이 바꾸거나 새로 만든 기준 이미지(Playwright 의 *-snapshots/ 아래 파일)를 리포 안의 경로 그대로 $1 폴더에 모은다.
+# 시험이 바꾸거나 새로 만든 기준 이미지(Playwright 의 *-snapshots/ 아래 PNG)를 리포 안의 경로 그대로 $1 폴더에 모은다.
 # 모은 수를 GITHUB_OUTPUT 의 count 로 낸다(없으면 0). snapshots.yml 이 쓴다.
 # 시험이 지운 기준 이미지는 모으지 않고 목록만 낸다. 지우는 것은 커밋하는 쪽이 정한다.
 set -euo pipefail
 out=${1:?모을 폴더를 준다}
 work=$(mktemp -d)
 trap 'rm -rf "${work:?}"' EXIT
-spec=':(glob)**/*-snapshots/**'
+spec=':(glob)**/*-snapshots/**/*.png'
 
 # 바뀌었거나 새로 생겼고 지금 있는 파일만 모은다(--modified 는 지운 파일도 낸다)
 git ls-files --modified --others --exclude-standard -z -- "$spec" > "$work/listed"
