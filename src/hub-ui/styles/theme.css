@@ -1,6 +1,7 @@
 /*
- * 허브 토큰(tokens.css)을 Tailwind 테마 이름에 잇는다(허브 화면 계획 4.1절). 값은 tokens.css 가 갖고, 여기서는 이름만 잇는다.
- * 이 꼴은 shadcn-svelte CLI 가 init 때 쓰는 것과 같다. 글꼴은 허브 화면 계획 5절의 Pretendard Variable 이다.
+ * 허브 토큰(tokens.css)을 Tailwind 테마 이름에 잇는다(허브 화면 계획 4.1절). 색은 tokens.css 의 변수 이름만 잇는다.
+ * 여기서 값을 정하는 것은 둘이다. 글꼴 가족 목록(--font-sans, 허브 화면 계획 5절의 Pretendard Variable)과, tokens.css 의
+ * --radius 에 배수를 곱한 반지름 단계(--radius-sm … --radius-4xl)다. 이 꼴은 shadcn-svelte CLI 가 init 때 쓰는 것과 같다.
  */
 @theme inline {
 	--font-sans: 'Pretendard Variable', Pretendard, ui-sans-serif, system-ui, sans-serif;

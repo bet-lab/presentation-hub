@@ -44,7 +44,7 @@ TypeScript는 6.x 버전에 고정한다. SvelteKit 3.5는 TypeScript 6 또는 7
 - **Node 판.** `stylelint` 18은 Node `^22.22.2 || ^24.15.0 || >=26.0.0`을 요구하지만 `package.json`의 `engines.node`는 `>=22.17`이다. 검사를 돌리는 판은 `.node-version`의 26.5.0 하나라 지금 관문에는 걸리지 않는다. 그보다 낮은 22.x에서는 `pnpm-workspace.yaml`의 `engineStrict` 때문에 설치가 거절되거나 `pnpm lint`가 돌지 않을 수 있다.
 - **`$hub-ui` 별칭.** `vite.config.ts`의 `sveltekit({ alias })`로 건다([ADR-0017](../adr/0017-hub-ui-base.md)). SvelteKit 3.5.2는 `config.alias`를 폐지 예정으로 알리고, `svelte-kit sync`마다 경고(`config_option_deprecated_alias`)를 한 줄 낸다. 이름과 거는 법을 바꾸는 일은 결정을 바꾸는 일이므로, SvelteKit이 이 옵션을 없애는 판으로 올릴 때 새 결정 기록과 함께 `package.json`의 `imports`(`#hub-ui/*`)로 옮긴다.
 
-시험용 페이지를 여는 허브 설정 `HUB_TEST_PAGES`는 브라우저 테스트와 시험용 페이지의 통합 테스트만 켠다(공유 서버, 시험용 내용의 복사본으로 띄운 허브). 운영 서비스와 설치 스크립트에서는 켜지 않는다.
+시험용 페이지를 여는 허브 설정 `HUB_TEST_PAGES`는 브라우저 테스트(예제 내용으로 띄운 공유 서버와, 시험용 내용의 복사본으로 제 허브를 띄우는 시험)와 시험용 페이지의 통합 테스트(예제 내용의 복사본으로 띄운 허브)만 켠다. 운영 서비스와 설치 스크립트에서는 켜지 않는다.
 
 콘텐츠 리포지토리는 자기 `package.json`과 잠금 파일을 가진다. 그 의존성의 갱신과 보안 점검은 콘텐츠 리포지토리 소유자가 맡는다. 다만 `svelte`와 `@presentation-hub/scene-kit`은 허브의 것 하나만 쓰므로 콘텐츠 리포지토리가 의존성으로 선언하지 않는다. 출처: [ADR-0012](../adr/0012-content-repo-as-package.md) 「결정」.
 

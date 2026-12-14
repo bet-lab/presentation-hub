@@ -93,7 +93,8 @@ export type HubMessageJson = LoadMessageJson | DeckMessageJson | KeyMessageJson 
  * - font-unavailable: 건 테마(theme)의 글꼴 파일(fonts, 절대 주소) 가운데 한도 안에 받지 못한 것. 그 테마의 다음 글꼴 가족으로 그린다.
  *   두 알림은 그 자리의 stop 보다 먼저 오고, 그 뒤에도 그리기는 이어진다.
  * - deck-rejected: deck 을 받지 못했다(칸이 틀림, 덱을 펴지 못함, at 이 덱 밖). 지금 덱은 없어진다.
- * - stop-failed: 덱은 받았지만 정지 자리 at 을 그리지 못했다(장면이 scenes 에 없음, 올라오지 못함). 지금 덱은 그대로다.
+ * - stop-failed: 덱은 받았지만 정지 자리 at 을 그리지 못했다(장면이 scenes 에 없음, 올라오지 못함, 테마를 걸다 던짐, 기준 입력을
+ *   만들다 던짐). 지금 덱은 그대로다.
  */
 export type PlayerReplyJson =
 	| { type: 'mounted'; seq: number; scene: string }
