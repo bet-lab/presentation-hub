@@ -3,7 +3,8 @@
 // 그만두어진 key(빠르게 이어 누른 앞 키)는 답이 없다.
 // 보내는 것은 화면의 글을 지우지 않는다. 실패는 deck 을 보낼 때와 새 stop 이 올 때 지운다. 알림은 보낸 동작의 첫 알림이 오면 그것으로
 // 바꾸고, 알림 없이 그 동작의 끝 답(stop·stop-failed·deck-rejected)이 오면 걷는다. 그래서 방향키 한 번에 아직 맞는 알림이 사라지지
-// 않고 같은 알림이 쌓이지도 않는다. 덱이 거절됐거나 없는 동안은 key·theme 을 보내지 않는다(플레이어는 덱이 없으면 답 없이 버린다).
+// 않고 같은 알림이 쌓이지도 않는다. 덱이 거절됐거나 없는 동안(clear 뒤)은 key·theme 을 보내지 않는다(플레이어는 덱이 없으면 답 없이
+// 버린다). 화면은 그리는 중(대기), 그린 자리, 거절, 그리지 못함 넷 가운데 하나를 보인다.
 import {
 	deckMessage,
 	readEmbedReply,
@@ -17,17 +18,29 @@ export type EmbedNotice = { kind: 'theme-unavailable' | 'font-unavailable'; text
 
 /**
  * 화면에 적는 것. at 은 마지막 stop 의 정지 자리(0부터), 아직 없으면 null 이다. rejected 는 플레이어가 지금 덱을 거절했다는 것이다
- * (까닭은 failure 에 있다). at 이 null 이고 거절도 아니면 그리는 중이다
+ * (까닭은 failure 에 있다). 그리는 중인지는 drawing 이 가린다
  */
 export type EmbedView = { at: number | null; rejected: boolean; notices: EmbedNotice[]; failure: string | null };
+
+/**
+ * 그리는 중(대기): 그린 자리도 거절도 실패도 없다. 첫 deck 의 첫 자리를 그리지 못했으면(stop-failed, 자리 없음) 플레이어는 이미
+ * 그리기를 멈췄으므로 그리는 중이 아니다
+ */
+export function drawing(view: EmbedView): boolean {
+	return view.at === null && !view.rejected && view.failure === null;
+}
 
 export type EmbedPlayer = {
 	readonly view: EmbedView;
 	/** 덱을 새 번호로 보내 정지 자리 at 을 그리게 한다 */
 	deck(generation: EmbedGenerationJson, deck: DeckFileJson, at: number): void;
 	key(message: KeyMessageJson): void;
-	theme(theme: string): void;
-	/** 덱이 없는 상태로 돌린다(서버가 덱을 열지 못했다). 앞 덱의 답은 더 읽지 않는다 */
+	/** 덱의 테마를 바꾸게 한다. 보냈으면 참이다(덱이 없거나 거절된 동안은 보내지 않는다) */
+	theme(theme: string): boolean;
+	/**
+	 * 덱이 없는 상태(그리는 중)로 돌린다. 서버가 덱을 열지 못했거나, 띄우려는 플레이어 문서가 아직 다 읽히지 않았을 때 부른다.
+	 * 앞 덱의 답은 더 읽지 않고, 다음 deck 까지 key·theme 을 보내지 않는다
+	 */
 	clear(): void;
 	/** 플레이어 문서가 보낸 메시지 하나 */
 	receive(data: unknown): void;
@@ -73,7 +86,9 @@ export function createEmbedPlayer(o: { post(message: unknown): void }): EmbedPla
 			if (accepting) send(message);
 		},
 		theme: (theme) => {
-			if (accepting) send(themeMessage(theme));
+			if (!accepting) return false;
+			send(themeMessage(theme));
+			return true;
 		},
 		clear: () => {
 			seq += 1;

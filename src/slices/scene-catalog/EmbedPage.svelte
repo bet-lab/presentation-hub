@@ -8,7 +8,7 @@
 	import * as DropdownMenu from '$hub-ui/ui/dropdown-menu/index.ts';
 	import { readBuildEvent } from './catalog.wire.ts';
 	import { createCoverKeys, isHubShortcut } from './cover-keys.client.ts';
-	import { createEmbedPlayer } from './embed-player.svelte.ts';
+	import { createEmbedPlayer, drawing } from './embed-player.svelte.ts';
 	import type { EmbedPageJson } from './embed.wire.ts';
 	import { createGenerationSync } from './generation-sync.client.ts';
 	import { createPlayerDocuments } from './player-documents.svelte.ts';
@@ -16,7 +16,8 @@
 
 	// 플레이어를 덮개 아래에 넣은 화면. 주소의 ?deck= 로 고른 덱을 플레이어에 펴고, 무대의 키는 key 메시지로 넘긴다.
 	// 서버의 build 알림(SSE)을 받아 새 세대면 데이터를 다시 읽고 덱을 처음 자리부터 다시 보낸다.
-	// 플레이어 문서는 플레이어 파일이 바뀐 세대가 올 때만 다시 띄운다.
+	// 플레이어 문서는 플레이어 파일이 바뀐 세대가 올 때만 다시 띄운다. 새 문서가 다 읽힐 때까지는 앞 문서에 입력을 보내지 않고
+	// 그 답도 읽지 않는다(화면은 그리는 중).
 
 	let { page }: { page: EmbedPageJson } = $props();
 
@@ -56,16 +57,21 @@
 			untrack(() => embed.clear());
 			return;
 		}
-		if (!documents.ready(player?.src ?? null)) return;
+		// 띄우려는 문서가 아직 다 읽히지 않았으면 iframe 에는 앞 문서가 있다. 그 문서에 입력을 보내지 않고 답도 읽지 않는다.
+		// 새 문서가 다 읽히면 이 $effect 가 다시 돌아 덱을 보내고, 그때부터 다시 받는다
+		if (!documents.ready(player?.src ?? null)) {
+			untrack(() => embed.clear());
+			return;
+		}
 		untrack(() => {
 			theme = deck.deck.theme;
 			embed.deck(generation, deck.deck, 0);
 		});
 	});
 
+	// 보내지 않았으면(거절 뒤, 덱 없음, 문서 대기) 메뉴의 테마 표시를 바꾸지 않는다
 	const pickTheme = (id: string): void => {
-		theme = id;
-		embed.theme(id);
+		if (embed.theme(id)) theme = id;
 	};
 
 	const coverKeyDown = (event: KeyboardEvent): void => {
@@ -161,8 +167,8 @@
 		onblur={() => keys.reset()}
 	/>
 
-	<!-- 세대가 없다는 것과 덱 오류는 따로 보인다. 지금 자리 줄은 덱을 보낸 뒤 그리는 중(at 이 없다)과 그린 자리를 가르고, 플레이어가
-	     덱을 거절했으면 그 줄 대신 아래 실패 글이 까닭을 적는다 -->
+	<!-- 세대가 없다는 것과 덱 오류는 따로 보인다. 지금 자리 줄은 그리는 중(대기)과 그린 자리를 가른다. 플레이어가 덱을 거절했거나
+	     첫 자리를 그리지 못했으면 그 줄 대신 아래 실패 글이 까닭을 적는다 -->
 	<div class="grid gap-1 text-sm" aria-live="polite">
 		{#if page.generation === null}
 			<p class="text-muted-foreground" data-testid="embed-no-generation">빌드된 세대가 아직 없다</p>
@@ -173,7 +179,7 @@
 					<li><code>{issue.rule}</code> {issue.message}</li>
 				{/each}
 			</ul>
-		{:else if page.generation !== null && !embed.view.rejected}
+		{:else if page.generation !== null && (embed.view.at !== null || drawing(embed.view))}
 			<p class="text-muted-foreground" data-testid="embed-stop" data-at={embed.view.at ?? ''}>
 				{embed.view.at === null ? '그리는 중' : `정지 자리 ${embed.view.at + 1}`}
 			</p>

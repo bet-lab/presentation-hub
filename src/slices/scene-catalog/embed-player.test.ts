@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { createEmbedPlayer } from './embed-player.svelte.ts';
+import { createEmbedPlayer, drawing } from './embed-player.svelte.ts';
 import type { EmbedGenerationJson } from './embed.wire.ts';
 
 const generation: EmbedGenerationJson = {
@@ -162,6 +162,41 @@ describe('createEmbedPlayer', () => {
 		player.key({ type: 'key', code: 'ArrowRight', shiftKey: false });
 		player.theme('default');
 		expect(posted).toEqual([expect.objectContaining({ type: 'deck', seq: 1 })]);
+	});
+
+	it('theme 은 보냈는지를 돌려준다. 덱이 없거나 거절됐거나 clear 뒤에는 보내지 않고 거짓이다', () => {
+		const { player, posted } = harness();
+		expect(player.theme('brand')).toBe(false);
+		player.deck(generation, deck, 0);
+		expect(player.theme('brand')).toBe(true);
+		player.receive({ type: 'deck-rejected', seq: 1, message: 'x' });
+		expect(player.theme('brand')).toBe(false);
+		player.deck(generation, deck, 0);
+		player.clear();
+		expect(player.theme('brand')).toBe(false);
+		expect(posted.filter((message) => typeof message === 'object' && message !== null && Reflect.get(message, 'type') === 'theme')).toHaveLength(1);
+	});
+
+	it('그리는 중은 자리도 거절도 실패도 없는 때뿐이다. 첫 deck 의 stop-failed 는 그리는 중이 아니다', () => {
+		const { player } = harness();
+		// 대기: deck 을 보내고 stop 을 기다린다
+		player.deck(generation, deck, 0);
+		expect(drawing(player.view)).toBe(true);
+		// 그리지 못함: 첫 deck 의 첫 자리를 그리지 못했다(자리 없음, 실패 글 있음)
+		player.receive({ type: 'stop-failed', seq: 1, at: 0, message: '장면이 없다' });
+		expect(player.view.at).toBeNull();
+		expect(drawing(player.view)).toBe(false);
+		// 그린 자리
+		player.deck(generation, deck, 0);
+		player.receive({ type: 'stop', seq: 2, at: 0 });
+		expect(drawing(player.view)).toBe(false);
+		// 거절
+		player.deck(generation, deck, 0);
+		player.receive({ type: 'deck-rejected', seq: 3, message: 'x' });
+		expect(drawing(player.view)).toBe(false);
+		// clear 뒤(새 문서를 기다리는 동안 등)는 다시 대기다
+		player.clear();
+		expect(drawing(player.view)).toBe(true);
 	});
 
 	it('load 의 답과 꼴이 틀린 답은 읽지 않는다', () => {
