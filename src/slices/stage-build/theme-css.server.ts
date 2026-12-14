@@ -1,0 +1,353 @@
+// 테마 CSS 읽기(허브 화면 계획 4.2절). postcss 로 읽고 CSS 중첩을 편 뒤, 선택자와 값을 낱말로 나눠 판정(theme-check.decide.ts)이 쓸 꼴로 낸다.
+// 이스케이프는 여기서 풀고 이름의 대소문자도 여기서 맞춘다. 판정은 하지 않는다. 구문 오류는 던지지 않고 값으로 돌려준다.
+import postcss, { type AtRule, type ChildNode, type Declaration, type Root, type Rule } from 'postcss';
+import selectorParser from 'postcss-selector-parser';
+import valueParser from 'postcss-value-parser';
+import {
+	CssDeclaration,
+	FontFaceRule,
+	KeyframesRule,
+	NestedResourceRule,
+	OtherAtRule,
+	StyleRule,
+	ThemeCssUnreadable,
+	ThemeSheet,
+	UnreadablePart,
+	type ThemeCssRead
+} from './theme-css.model.ts';
+import {
+	AtRuleName,
+	AttributePart,
+	ClassPart,
+	Combinator,
+	ComplexSelector,
+	CompoundSelector,
+	CssComma,
+	CssCondition,
+	CssFunction,
+	CssLine,
+	CssSlash,
+	CssString,
+	CssText,
+	CssUrl,
+	CssValue,
+	CssVar,
+	CssWord,
+	FunctionalPseudoPart,
+	IdPart,
+	Important,
+	KeyframesName,
+	NestingPart,
+	NotImportant,
+	OtherPart,
+	PropertyName,
+	PseudoPart,
+	TypePart,
+	type CssToken,
+	type SimplePart
+} from './theme-css.values.ts';
+
+// ---------- 이스케이프 ----------
+
+/** CSS 이스케이프를 푼다(\31 x → 1x, \. → .). 문자열 안의 줄 이음(\ 와 줄바꿈)은 지운다 */
+const unescapeCss = (raw: string): string =>
+	raw.replace(
+		/\\(?:([0-9a-fA-F]{1,6})(?:\r\n|[ \t\n\r\f])?|(\r\n|[\n\r\f])|([\s\S]))/g,
+		(_match: string, hex: string | undefined, newline: string | undefined, char: string | undefined): string => {
+			if (typeof hex === 'string') {
+				const code = Number.parseInt(hex, 16);
+				const invalid = code === 0 || code > 0x10ffff || (code >= 0xd800 && code <= 0xdfff);
+				return invalid ? String.fromCodePoint(0xfffd) : String.fromCodePoint(code);
+			}
+			return typeof newline === 'string' ? '' : (char ?? '');
+		}
+	);
+
+// ---------- 값 ----------
+
+/** image-set() 와 image() 의 문자열 인자는 url() 과 같이 파일을 부른다 */
+const STRING_URL_FUNCTIONS = ['image-set', '-webkit-image-set', 'image'];
+
+const tokensOf = (nodes: readonly valueParser.Node[], stringsAreUrls = false): CssToken[] => {
+	const out: CssToken[] = [];
+	for (const node of nodes) {
+		if (node.type === 'word') out.push(CssWord.of(unescapeCss(node.value)));
+		else if (node.type === 'string') {
+			const text = unescapeCss(node.value);
+			out.push(stringsAreUrls ? CssUrl.of(text) : CssString.of(text));
+		} else if (node.type === 'div') {
+			if (node.value === ',') out.push(new CssComma());
+			else if (node.value === '/') out.push(new CssSlash());
+			else out.push(CssWord.of(node.value));
+		} else if (node.type === 'function') out.push(functionOf(node));
+		else if (node.type === 'unicode-range') out.push(CssWord.of(node.value));
+		// space 와 comment 는 낱말이 아니다
+	}
+	return out;
+};
+
+const functionOf = (node: valueParser.FunctionNode): CssToken => {
+	const name = unescapeCss(node.value).toLowerCase();
+	if (name === 'url' || name === 'src') {
+		const target = node.nodes.find((child) => child.type === 'word' || child.type === 'string');
+		return CssUrl.of(target === undefined ? '' : unescapeCss(target.value).trim());
+	}
+	if (name === 'var') return varOf(node);
+	return CssFunction.of(name, tokensOf(node.nodes, STRING_URL_FUNCTIONS.includes(name)));
+};
+
+/** var(이름, 대체값). 이름 앞뒤의 주석과 빈칸은 건너뛴다. 첫 쉼표 뒤가 모두 대체값이다 */
+const varOf = (node: valueParser.FunctionNode): CssVar => {
+	const comma = node.nodes.findIndex((child) => child.type === 'div' && child.value === ',');
+	const head = comma === -1 ? node.nodes : node.nodes.slice(0, comma);
+	const nameNode = head.find((child) => child.type !== 'space' && child.type !== 'comment');
+	const name = PropertyName.of(nameNode === undefined ? '' : unescapeCss(valueParser.stringify(nameNode)));
+	return CssVar.of(name, comma === -1 ? null : tokensOf(node.nodes.slice(comma + 1)));
+};
+
+const valueOf = (text: string): CssValue => CssValue.of(text.trim(), tokensOf(valueParser(text).nodes));
+
+const lineOf = (node: ChildNode): CssLine => CssLine.of(node.source?.start?.line ?? 1);
+
+const declarationOf = (decl: Declaration): CssDeclaration =>
+	new CssDeclaration(
+		PropertyName.of(unescapeCss(decl.prop)),
+		valueOf(decl.value),
+		decl.important ? new Important() : new NotImportant(),
+		lineOf(decl)
+	);
+
+// ---------- 선택자 ----------
+
+type Selectors = selectorParser.Selector[];
+
+/** :nth-child()·:nth-last-child() 는 「An+B of S」 의 S 만 선택자다 */
+const NTH_OF = [':nth-child', ':nth-last-child'];
+
+const pseudoName = (node: selectorParser.Pseudo): string => unescapeCss(node.value).toLowerCase();
+
+/** 읽은 선택자를 판정이 쓰는 꼴로 옮긴다. :nth-child(… of S) 의 S 는 따로 다시 읽는다 */
+const complexOf = (selector: selectorParser.Selector): ComplexSelector => {
+	const compounds: { text: string; parts: SimplePart[] }[] = [{ text: '', parts: [] }];
+	const combinators: Combinator[] = [];
+	for (const node of selector.nodes) {
+		if (node.type === 'comment') continue;
+		if (node.type === 'combinator') {
+			combinators.push(Combinator.of(node.value.trim() === '' ? ' ' : node.value.trim()));
+			compounds.push({ text: '', parts: [] });
+			continue;
+		}
+		const current = compounds[compounds.length - 1];
+		if (current === undefined) continue;
+		current.text += String(node).trim();
+		current.parts.push(partOf(node));
+	}
+	return ComplexSelector.of(
+		String(selector).trim(),
+		compounds.map((compound) => CompoundSelector.of(compound.text, compound.parts)),
+		combinators
+	);
+};
+
+const partOf = (node: selectorParser.Node): SimplePart => {
+	if (node.type === 'class') return ClassPart.of(node.value);
+	if (node.type === 'id') return IdPart.of(node.value);
+	if (node.type === 'tag') return TypePart.of(unescapeCss(node.value).toLowerCase());
+	if (node.type === 'universal') return TypePart.of('*');
+	if (node.type === 'nesting') return new NestingPart();
+	if (node.type === 'attribute') {
+		const namespace = node.namespace === undefined ? null : node.namespace === true ? '*' : node.namespace;
+		return AttributePart.of(
+			node.attribute.toLowerCase(),
+			namespace,
+			node.operator ?? null,
+			node.value ?? null,
+			node.insensitive ? 'i' : null
+		);
+	}
+	if (node.type === 'pseudo') {
+		const name = pseudoName(node);
+		const text = String(node).trim();
+		if (!text.includes('(')) return PseudoPart.of(name);
+		return FunctionalPseudoPart.of(name, text, pseudoSelectors(node, name, text));
+	}
+	return OtherPart.of(String(node).trim());
+};
+
+const pseudoSelectors = (node: selectorParser.Pseudo, name: string, text: string): ComplexSelector[] => {
+	if (!NTH_OF.includes(name)) return node.nodes.map(complexOf);
+	const inner = text.slice(text.indexOf('(') + 1, text.lastIndexOf(')'));
+	const of = /\sof\s/i.exec(inner);
+	if (of === null) return [];
+	return selectorParser().astSync(inner.slice(of.index + of[0].length)).nodes.map(complexOf);
+};
+
+/** 맨 앞의 & 를 부모 선택자로 바꾸고(그 뒤 조각은 부모의 마지막 복합 선택자에 붙는다), 나머지 & 는 :is(부모) 로 바꾼다 */
+const nestUnder = (parents: Selectors | null, children: Selectors): Selectors => {
+	if (parents === null) return children;
+	const out: Selectors = [];
+	for (const child of children) {
+		for (const parent of parents) {
+			const selector = child.clone();
+			// 부모를 넣기 전에 이 선택자 자신의 & 만 모은다(부모에 남은 맨 위의 & 는 그대로 둔다)
+			const nestings: selectorParser.Nesting[] = [];
+			selector.walkNesting((node) => {
+				nestings.push(node);
+			});
+			const first = selector.first;
+			// & 는 의사 클래스의 인자 안에도 있을 수 있으므로 그 & 를 담은 선택자에 넣는다
+			const insertParent = (before: selectorParser.Node): void => {
+				for (const node of parent.nodes) before.parent?.insertBefore(before, node.clone());
+			};
+			if (first === undefined) continue;
+			if (first.type === 'nesting') {
+				insertParent(first);
+				first.remove();
+			} else if (first.type === 'combinator') {
+				// > .b 처럼 결합자로 시작하면 앞에 & 가 생략된 것이다
+				insertParent(first);
+			} else if (nestings.length === 0) {
+				// & 가 없으면 부모의 자손이다
+				const descendant = selectorParser.combinator({ value: ' ' });
+				selector.insertBefore(first, descendant);
+				insertParent(descendant);
+			}
+			// 부모가 복합 선택자 하나면 그 조각을 그 자리에 붙이는 것이 :is(부모) 와 같다. 메시지에 적은 대로 읽히게 붙인다
+			const compound = !parent.nodes.some((node) => node.type === 'combinator');
+			for (const node of nestings) {
+				if (node === first) continue;
+				if (compound) {
+					insertParent(node);
+					node.remove();
+					continue;
+				}
+				const wrapped = selectorParser.pseudo({ value: ':is' });
+				wrapped.append(parent.clone());
+				node.replaceWith(wrapped);
+			}
+			out.push(selector);
+		}
+	}
+	return out;
+};
+
+// ---------- 규칙 ----------
+
+type Collected = {
+	styleRules: StyleRule[];
+	fontFaces: FontFaceRule[];
+	keyframes: KeyframesRule[];
+	otherAtRules: OtherAtRule[];
+	nestedResources: NestedResourceRule[];
+	unreadable: UnreadablePart[];
+};
+
+/**
+ * 부모 선택자(맨 위면 null, 읽지 못했으면 빈 차례), 그것을 옮긴 꼴, 감싼 조건.
+ * 읽지 못한 선택자 아래도 빈 선택자로 읽어 값의 검사는 그대로 받는다.
+ */
+type Context = { selectors: Selectors | null; complex: ComplexSelector[]; conditions: CssCondition[] };
+
+const reasonOf = (error: unknown): string => (error instanceof Error ? (error.message.split('\n')[0] ?? '') : String(error));
+
+/** 규칙의 선택자를 읽고 부모 아래로 편다. 읽지 못하면 그 까닭을 남기고 빈 차례를 돌려준다 */
+const readSelectors = (rule: Rule, parents: Selectors | null, out: Collected): { selectors: Selectors; complex: ComplexSelector[] } => {
+	try {
+		const selectors = nestUnder(parents, selectorParser().astSync(rule.selector).nodes);
+		return { selectors, complex: selectors.map(complexOf) };
+	} catch (error) {
+		out.unreadable.push(new UnreadablePart(CssText.of(`선택자를 읽지 못했다: ${rule.selector} (${reasonOf(error)})`), lineOf(rule)));
+		return { selectors: [], complex: [] };
+	}
+};
+
+/** 블록 안을 차례대로 읽는다. 중첩 규칙 사이에 끼인 선언은 그 자리의 규칙 하나가 된다 */
+const readBlock = (nodes: readonly ChildNode[], context: Context, line: CssLine, out: Collected): void => {
+	let pending: CssDeclaration[] = [];
+	const flush = (): void => {
+		if (pending.length === 0) return;
+		if (context.selectors === null) {
+			for (const decl of pending) out.unreadable.push(new UnreadablePart(CssText.of(`규칙 밖의 선언이다: ${decl.property.text}`), decl.line));
+		} else {
+			out.styleRules.push(new StyleRule(context.complex, pending, context.conditions, line));
+		}
+		pending = [];
+	};
+	for (const node of nodes) {
+		if (node.type === 'decl') pending.push(declarationOf(node));
+		else if (node.type === 'rule') {
+			flush();
+			readRule(node, context, out);
+		} else if (node.type === 'atrule') {
+			flush();
+			readAtRule(node, context, out);
+		}
+	}
+	flush();
+};
+
+const readRule = (rule: Rule, context: Context, out: Collected): void => {
+	const { selectors, complex } = readSelectors(rule, context.selectors, out);
+	const line = lineOf(rule);
+	const before = out.styleRules.length;
+	readBlock(rule.nodes, { selectors, complex, conditions: context.conditions }, line, out);
+	// 선언이 없는 규칙도 선택자 검사를 받는다
+	if (!out.styleRules.slice(before).some((styleRule) => styleRule.selectors === complex)) {
+		out.styleRules.push(new StyleRule(complex, [], context.conditions, line));
+	}
+};
+
+const keyframesNameOf = (params: string): KeyframesName => {
+	const tokens = tokensOf(valueParser(params).nodes);
+	const [only] = tokens;
+	if (tokens.length === 1 && (only instanceof CssWord || only instanceof CssString)) return KeyframesName.of(only.text);
+	return KeyframesName.of(params.trim());
+};
+
+/** 키프레임 블록(from, 50% 등)의 선언을 모은다 */
+const keyframeDeclarations = (atRule: AtRule): CssDeclaration[] => {
+	const out: CssDeclaration[] = [];
+	atRule.walkDecls((decl) => {
+		out.push(declarationOf(decl));
+	});
+	return out;
+};
+
+const readAtRule = (atRule: AtRule, context: Context, out: Collected): void => {
+	const name = unescapeCss(atRule.name).toLowerCase();
+	const line = lineOf(atRule);
+	if (name === 'media' || name === 'supports') {
+		const condition = CssCondition.of(`@${name} ${atRule.params}`.trim());
+		readBlock(atRule.nodes ?? [], { ...context, conditions: [...context.conditions, condition] }, line, out);
+		return;
+	}
+	if ((name === 'font-face' || name === 'keyframes') && context.selectors !== null) {
+		out.nestedResources.push(new NestedResourceRule(AtRuleName.of(name), line));
+		return;
+	}
+	if (name === 'font-face') {
+		const declarations = (atRule.nodes ?? []).filter((node) => node.type === 'decl').map(declarationOf);
+		out.fontFaces.push(new FontFaceRule(declarations, context.conditions, line));
+		return;
+	}
+	if (name === 'keyframes') {
+		out.keyframes.push(new KeyframesRule(keyframesNameOf(atRule.params), keyframeDeclarations(atRule), context.conditions, line));
+		return;
+	}
+	// 둘 수 없는 at 규칙. 그 안은 읽지 않는다(이 at 규칙 하나로 테마가 걸린다)
+	out.otherAtRules.push(new OtherAtRule(AtRuleName.of(name), line));
+};
+
+/** 테마 CSS 글 한 벌을 읽는다 */
+export function readThemeCss(text: string): ThemeCssRead {
+	let root: Root;
+	try {
+		root = postcss.parse(text);
+	} catch (error) {
+		if (error instanceof postcss.CssSyntaxError) return new ThemeCssUnreadable(CssText.of(error.reason), CssLine.of(error.line ?? 1));
+		throw error;
+	}
+	const out: Collected = { styleRules: [], fontFaces: [], keyframes: [], otherAtRules: [], nestedResources: [], unreadable: [] };
+	readBlock(root.nodes, { selectors: null, complex: [], conditions: [] }, CssLine.of(1), out);
+	return new ThemeSheet(out.styleRules, out.fontFaces, out.keyframes, out.otherAtRules, out.nestedResources, out.unreadable);
+}
