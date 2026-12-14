@@ -9,7 +9,10 @@ import { worktreeChanges, worktreeSnapshot } from '../helpers/worktree.ts';
 // 실제 내용 시험의 "끝난 뒤 워크트리에 바뀐 파일이 없다" 판정(tests/helpers/worktree.ts)을 임시 git 리포로 본다.
 // 추적 파일의 변경뿐 아니라 추적하지 않는 파일이 생기거나 바뀌는 것도 다름으로 가려야 하고, git 이 무시하는 파일은 가리지 않아야 한다.
 
-const git = promisify(execFile);
+const run = promisify(execFile);
+/** 이 기기의 전역·시스템 git 설정(서명, 훅, 무시 규칙)을 물려받지 않는다 */
+const git = (args: string[]): Promise<unknown> =>
+	run('git', args, { env: { ...process.env, GIT_CONFIG_GLOBAL: '/dev/null', GIT_CONFIG_NOSYSTEM: '1' } });
 const cleanups: (() => Promise<void>)[] = [];
 afterAll(async () => {
 	for (const cleanup of cleanups.toReversed()) await cleanup();
@@ -26,9 +29,9 @@ async function repo(): Promise<string> {
 	await put('a.txt', 'a\n');
 	await put('dir/b.txt', 'b\n');
 	await put('.gitignore', 'ignored/\nnode_modules/\n');
-	await git('git', ['-C', tmp.dir, 'init', '-q']);
-	await git('git', ['-C', tmp.dir, 'add', '.']);
-	await git('git', ['-C', tmp.dir, '-c', 'user.name=t', '-c', 'user.email=t@example.invalid', 'commit', '-q', '-m', 'init']);
+	await git(['-C', tmp.dir, 'init', '-q']);
+	await git(['-C', tmp.dir, 'add', '.']);
+	await git(['-C', tmp.dir, '-c', 'user.name=t', '-c', 'user.email=t@example.invalid', 'commit', '-q', '--no-gpg-sign', '-m', 'init']);
 	return tmp.dir;
 }
 
@@ -66,6 +69,14 @@ describe('worktreeChanges', () => {
 		const before = await worktreeSnapshot(dir);
 		await put(dir, 'note.md', '바뀜\n');
 		expect(worktreeChanges(before, await worktreeSnapshot(dir)).join('\n')).toContain('note.md');
+	});
+
+	it('이름이 __proto__ 인 파일의 내용이 바뀌어도 다름으로 판정한다', async () => {
+		const dir = await repo();
+		await put(dir, '__proto__', '처음\n');
+		const before = await worktreeSnapshot(dir);
+		await put(dir, '__proto__', '바뀜\n');
+		expect(worktreeChanges(before, await worktreeSnapshot(dir))).toEqual(['내용이 바뀌었다: __proto__']);
 	});
 
 	it('시작 때 이미 추적하지 않던 파일이 그대로면 다름이 아니다', async () => {

@@ -11,7 +11,7 @@ const MAX_BUFFER = 64 * 1024 * 1024;
  * 워크트리 한 시점의 모습. `files` 는 추적 파일과 추적하지 않는 파일(git 이 무시하는 파일은 뺀다)마다 내용의 해시,
  * `status` 는 `git status --porcelain --untracked-files=all` 의 줄을 정렬한 것이다.
  */
-export type WorktreeSnapshot = { files: Record<string, string>; status: string[] };
+export type WorktreeSnapshot = { files: Map<string, string>; status: string[] };
 
 /** 파일 하나의 내용 해시. 링크는 가리키는 곳으로, 없는 파일은 'absent' 로 적는다 */
 async function fingerprint(path: string): Promise<string> {
@@ -37,8 +37,9 @@ export async function worktreeSnapshot(dir: string): Promise<WorktreeSnapshot> {
 	const run = async (...args: string[]): Promise<string> =>
 		(await git('git', ['-C', dir, ...args], { maxBuffer: MAX_BUFFER })).stdout;
 	const listed = await run('ls-files', '-z', '--cached', '--others', '--exclude-standard');
-	const files: Record<string, string> = {};
-	for (const rel of new Set(listed.split('\0').filter((p) => p !== ''))) files[rel] = await fingerprint(join(dir, rel));
+	// 파일 이름이 `__proto__` 여도 빠지지 않게 Map 에 담는다
+	const files = new Map<string, string>();
+	for (const rel of new Set(listed.split('\0').filter((p) => p !== ''))) files.set(rel, await fingerprint(join(dir, rel)));
 	const status = (await run('status', '--porcelain', '--untracked-files=all'))
 		.split('\n')
 		.filter((line) => line !== '')
@@ -49,9 +50,9 @@ export async function worktreeSnapshot(dir: string): Promise<WorktreeSnapshot> {
 /** 처음과 나중의 차이를 사람이 읽을 줄로 돌려준다. 같으면 빈 목록이다 */
 export function worktreeChanges(before: WorktreeSnapshot, after: WorktreeSnapshot): string[] {
 	const out: string[] = [];
-	for (const path of new Set([...Object.keys(before.files), ...Object.keys(after.files)])) {
-		const was = before.files[path];
-		const now = after.files[path];
+	for (const path of new Set([...before.files.keys(), ...after.files.keys()])) {
+		const was = before.files.get(path);
+		const now = after.files.get(path);
 		if (was === now) continue;
 		if (was === undefined) out.push(`새로 생겼다: ${path}`);
 		else if (now === undefined) out.push(`없어졌다: ${path}`);
