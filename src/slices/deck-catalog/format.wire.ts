@@ -83,7 +83,8 @@ const segmentOut = (segment: SegmentJson) =>
 
 /**
  * 덱을 파일에 쓸 글로 바꾼다. props 와 params 안의 열쇠 차례는 받은 그대로 둔다.
- * 읽기가 받은 덱은 언제나 쓸 수 있다(값이 겹치는 깊이는 읽을 때 MAX_NESTING 으로 막는다)
+ * 읽기가 받은 덱은 깊이 때문에 쓰지 못하는 일이 없다(값이 겹치는 깊이는 읽을 때 MAX_NESTING 으로 막는다).
+ * 크기의 상한은 없다. 쓴 글이 엔진의 문자열 길이 한도를 넘으면 JSON.stringify 가 RangeError 를 던진다
  */
 export function formatDeck(deck: DeckJson): string {
 	const out = ordered([

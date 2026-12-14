@@ -251,7 +251,7 @@ skills/authoring-scenes/SKILL.md · skills/authoring-decks/SKILL.md
 
 ### 작업 1: 덱 읽기와 검사
 
-> **PR B에서 바뀐 것.** 파일을 읽는 시험(`accept/` 열기, `reject/` 의 규칙과 자리, `openDeck`·`listDecks`, 바이트까지 같은 `formatDeck`)은 `tests/integration/deck-catalog.test.ts` 에 두었다. 슬라이스의 `.test.ts` 는 같은 슬라이스 파일과 `vitest` 만 import하기 때문이다(`architecture.md` 「역할 접미사」). 슬라이스 안의 시험은 덱을 글로 직접 적는다. 장면 메타를 다시 읽는 파일(`scene-meta.wire.ts`, `scene-meta.model.ts`)과 값 파일을 더 나눴다. `seed` 의 범위와 테마 id 의 꼴은 「계획에서 정한 것」에 적었다. 덱 값의 범위도 여기서 정했다. 유한하지 않은 수는 덱 어디에 있든 `deck-shape` 이고, 길이(ms)인 `dur`·`auto` 의 상한은 `Number.MAX_SAFE_INTEGER` 이며, 값 하나(`props` 의 칸, 전환 매개변수, 모르는 전환의 열쇠에 적은 값)는 배열과 객체를 64겹까지 겹친다(`domain.md` 「파일 형식과 도메인 타입」). 덱 하나의 파일을 읽지 못하면 그 덱만 `deck-unreadable` 로 답한다.
+> **PR B에서 바뀐 것.** 파일을 읽는 시험(`accept/` 열기, `reject/` 의 규칙과 자리, `openDeck`·`listDecks`, 바이트까지 같은 `formatDeck`)은 `tests/integration/deck-catalog.test.ts` 에 두었다. 슬라이스의 `.test.ts` 는 같은 슬라이스 파일과 `vitest` 만 import하기 때문이다(`architecture.md` 「역할 접미사」). 슬라이스 안의 시험은 덱을 글로 직접 적는다. 장면 메타를 다시 읽는 파일(`scene-meta.wire.ts`, `scene-meta.model.ts`)과 값 파일을 더 나눴다. `seed` 의 범위와 테마 id 의 꼴은 「계획에서 정한 것」에 적었다. 덱 값의 범위도 여기서 정했다. 유한하지 않은 수는 덱 어디에 있든 `deck-shape` 이고, 길이(ms)인 `dur`·`auto` 의 상한은 `Number.MAX_SAFE_INTEGER` 이며, 값 하나(`props` 의 칸, 전환 매개변수, 모르는 전환의 열쇠에 적은 값)는 배열과 객체를 64겹까지 겹친다(`domain.md` 「덱 파일」). 덱의 크기에는 상한을 두지 않았다. 쓴 글이 엔진의 문자열 길이 한도를 넘는 덱(값 수백만 개를 깊이 겹친 수 MB 의 덱)에서 `formatDeck` 이 던지는 것은 6단계의 쓰기 검증이 크기 한도를 정할 때 함께 본다. 덱 하나의 파일을 읽지 못하면 그 덱만 `deck-unreadable` 로 답한다.
 
 **Files:**
 - Create: `src/slices/deck-catalog/{deck-id.values.ts,deck.model.ts,upgrade.decide.ts,check.decide.ts,deck.wire.ts,format.wire.ts,read.server.ts,ports.ts,index.ts,index.server.ts}` 와 `*.test.ts`
