@@ -80,8 +80,9 @@ export function createGenerations(o: {
 		}
 	};
 
-	const changed = (base: 'hub-src' | 'content', filename: string | null): void => {
-		if (closed) return;
+	/** 받은 변화를 알리고, 빌드를 부르는 변화면 차례에 넣는다. 빌드를 부르는지를 돌려준다 */
+	const changed = (base: 'hub-src' | 'content', filename: string | null): boolean => {
+		if (closed) return false;
 		// 이름 없이 오는 알림은 무엇이 바뀌었는지 모르므로 빌드한다
 		const build = filename === null || TrackedPath.parse(base, filename) !== null;
 		try {
@@ -90,20 +91,46 @@ export function createGenerations(o: {
 			console.error('감시의 변화를 알리다 실패했다', error);
 		}
 		if (build) queue.changed();
+		return build;
 	};
 
 	const watchers: TreeWatch[] = [];
+	/** 훑어 견주는 감시가 건 막힘을 푼다(닫을 때) */
+	const holds: (() => void)[] = [];
 	const mode = o.watchMode ?? DEFAULT_WATCH_MODE;
 	const watchRoot = (base: 'hub-src' | 'content', dir: string): void => {
+		// 훑어 견주는 감시는 저장의 한가운데(파일을 자른 뒤 내용을 쓰기 전)를 볼 수 있다. 그 상태로 빌드하면 빈 파일을 읽거나,
+		// 다음 훑기가 다 쓴 파일을 또 찾아 같은 내용으로 한 번 더 빌드한다. 그래서 빌드를 부르는 변화를 받은 훑기가 있으면,
+		// 뒤의 훑기가 그런 변화를 하나도 찾지 못할 때까지 새 빌드를 시작하지 않는다(뿌리마다 따로 건다)
+		let moved = false;
+		let release: (() => void) | null = null;
+		const unhold = (): void => {
+			release?.();
+			release = null;
+		};
+		holds.push(unhold);
+		const scanned = (): void => {
+			if (moved && release === null) {
+				queue.block(
+					new Promise<void>((resolve) => {
+						release = resolve;
+					})
+				);
+			} else if (!moved) unhold();
+			moved = false;
+		};
 		try {
 			watchers.push(
 				watchTree(
 					dir,
 					base,
 					mode,
-					(path) => changed(base, path),
+					(path) => {
+						if (changed(base, path)) moved = true;
+					},
 					// 운영체제의 감시가 멈췄거나, 훑어 견주는 감시가 어떤 항목을 읽지 못했다(훑기는 이어 간다)
-					(error) => console.error(`감시 오류: ${base}`, error)
+					(error) => console.error(`감시 오류: ${base}`, error),
+					scanned
 				)
 			);
 		} catch (error) {
@@ -126,6 +153,7 @@ export function createGenerations(o: {
 		close: async () => {
 			closed = true;
 			for (const watcher of watchers) watcher.close();
+			for (const unhold of holds) unhold();
 			// 도는 빌더는 끝내고, 그 프로세스가 끝날 때까지 기다린다
 			stop.abort();
 			await queue.close();

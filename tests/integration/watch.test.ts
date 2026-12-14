@@ -1,4 +1,4 @@
-import { chmod, cp, mkdir, readFile, rename, rm, symlink, writeFile } from 'node:fs/promises';
+import { chmod, cp, mkdir, open, readFile, rename, rm, symlink, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import {
@@ -244,6 +244,27 @@ describe.each(MODES)('감시 빌드($name)', ({ mode }) => {
 		const mark = w.mark();
 		const original = await readFile(file(SAMPLE), 'utf8');
 		await writeFile(file(SAMPLE), original.replace('<h2>{title}</h2>', '<h2>고침 {title}</h2>'));
+		const event = await w.next(mark);
+		expectBuilt(event);
+		expect(okId(event)).not.toBe(before);
+		await w.quiet();
+		expect(w.events.slice(mark)).toEqual([event]);
+		expect(await currentId(w.gens)).toBe(okId(event));
+	});
+
+	// 편집기와 writeFile 은 파일을 먼저 자르고(빈 파일) 그 뒤에 내용을 쓴다. 훑어 견주는 감시는 그 사이를 볼 수 있다.
+	// 울타리는 감시가 자른 뒤의 상태를 받은 다음에 돌아온다. 그 뒤 곧바로 쓰면 빌드가 시작하기 전에 저장이 끝난다
+	it('저장이 파일을 자른 뒤 내용을 쓰기 전에 감시가 그 사이를 보아도, 빌드는 저장한 내용으로 한 번만 돈다', async () => {
+		const before = await currentId(w.gens);
+		const original = await readFile(file(SAMPLE), 'utf8');
+		const mark = w.mark();
+		const handle = await open(file(SAMPLE), 'w');
+		try {
+			await w.fence();
+			await handle.writeFile(`${original}<!-- 나눠 저장 -->\n`);
+		} finally {
+			await handle.close();
+		}
 		const event = await w.next(mark);
 		expectBuilt(event);
 		expect(okId(event)).not.toBe(before);
