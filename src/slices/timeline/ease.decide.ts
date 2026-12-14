@@ -10,20 +10,23 @@ export const EASE_NAMES = ['linear', 'ease', 'ease-in', 'ease-out', 'ease-in-out
 /** 멈춤점과 전환에 ease 가 없을 때, 그리고 모르는 이름일 때 쓰는 곡선 */
 export const DEFAULT_EASE = 'ease-in-out';
 
-// cubic-bezier(x1, y1, x2, y2). 양 끝 점은 (0, 0) 과 (1, 1) 이다. linear 는 곧은 선이라 표에 없다
-const EASE_IN_OUT = [0.42, 0, 0.58, 1] as const;
-const CURVES = new Map<string, readonly [number, number, number, number]>([
-	['ease', [0.25, 0.1, 0.25, 1]],
-	['ease-in', [0.42, 0, 1, 1]],
-	['ease-out', [0, 0, 0.58, 1]],
-	[DEFAULT_EASE, EASE_IN_OUT]
-]);
+// 이름마다 cubic-bezier(x1, y1, x2, y2). 양 끝 점은 (0, 0) 과 (1, 1) 이다. 열쇠가 EASE_NAMES 와 같아야 하므로
+// 이름을 더하거나 빼면 이 표를 함께 고치지 않는 한 타입 검사가 실패한다
+const CURVES: { readonly [Name in (typeof EASE_NAMES)[number]]: readonly [number, number, number, number] } = {
+	linear: [0, 0, 1, 1],
+	ease: [0.25, 0.1, 0.25, 1],
+	'ease-in': [0.42, 0, 1, 1],
+	'ease-out': [0, 0, 0.58, 1],
+	'ease-in-out': [0.42, 0, 0.58, 1]
+};
 
 /** 움직임이 t 만큼 지났을 때의 이징 값. 모르는 이름은 ease-in-out 으로 그린다 */
 export function easeAt(name: EaseName, t: Fraction): Fraction {
 	const x = t.value;
-	if (x === 0 || x === 1 || name.text === 'linear') return t;
-	const [x1, y1, x2, y2] = CURVES.get(name.text) ?? EASE_IN_OUT;
+	const known = EASE_NAMES.find((n) => n === name.text) ?? DEFAULT_EASE;
+	const [x1, y1, x2, y2] = CURVES[known];
+	// 조절점의 x 와 y 가 같으면 곧은 선(linear)이다
+	if (x === 0 || x === 1 || (x1 === y1 && x2 === y2)) return t;
 
 	// 매개변수 s 에서의 한 축 값. a·b 는 그 축의 두 조절점이다
 	const axis = (a: number, b: number, s: number): number => ((1 - 3 * b + 3 * a) * s + (3 * b - 6 * a)) * s * s + 3 * a * s;

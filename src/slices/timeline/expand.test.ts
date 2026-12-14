@@ -111,6 +111,30 @@ describe('정지 자리', () => {
 		]);
 	});
 
+	it('서로 다른 part 가 엇갈려 와도 기준 시각은 part 마다 따로 이어 센다', () => {
+		// river(900ms) 앞 → hill(700ms) 앞 → river 뒤 → hill 뒤. 뒷부분은 저마다 제 part 의 앞부분 끝에서 잇는다
+		const timeline = expanded(
+			deck(
+				segment('river-a', 'river-map', { range: [0, 0.5], beats: [{ at: 0.5 }], part: 'river' }),
+				segment('hill-a', 'bar-chart', { range: [0, 0.5], beats: [{ at: 0.25 }, { at: 0.5 }], part: 'hill' }),
+				segment('river-b', 'river-map', { range: [0.5, 1], beats: [{ at: 1 }], enter: { kind: 'continue' }, part: 'river' }),
+				segment('hill-b', 'bar-chart', { range: [0.5, 1], beats: [{ at: 1 }], enter: { kind: 'continue' }, part: 'hill' })
+			)
+		);
+		expect(timeline.stops.map((s) => [s.segment, s.at])).toEqual([
+			[0, 0],
+			[0, 0.9],
+			[1, 0],
+			[1, 0.7],
+			[1, 1.4],
+			[2, 0.9],
+			[2, 1.8],
+			[3, 1.4],
+			[3, 2.1]
+		]);
+		expect(timeline.segments.map((s) => s.continueFrom)).toEqual([null, null, 0, 1]);
+	});
+
 	it('낱장에서 머문 시간은 뒷부분으로 넘어가지 않는다', () => {
 		const timeline = expanded(
 			deck(
@@ -151,20 +175,36 @@ describe('정지 자리의 이동', () => {
 		expect(stops[8]).toEqual({ segment: 3, progress: 1, at: 4.8, dur: 900, ease: 'ease-in-out', autoAfter: 2000 });
 	});
 
-	it('구간의 첫 자리는 그 구간 enter 의 dur·ease 로 들어오고, dur 가 없으면 500 이다', () => {
+	it('구간의 첫 자리는 그 구간 enter 의 dur·ease 로 들어오고, 자르기가 아닌 전환에 dur 가 없으면 500 이다', () => {
 		const { stops, segments } = expanded(NINE);
 		expect([0, 4, 5, 6].map((i) => [stops[i]?.dur, stops[i]?.ease, stops[i]?.autoAfter])).toEqual([
-			[500, 'ease-in-out', null],
+			[0, 'ease-in-out', null],
 			[800, 'ease-in-out', null],
 			[400, 'ease', null],
 			[500, 'ease-in-out', null]
 		]);
 		expect(segments.map((s) => s.enter)).toEqual([
-			{ kind: 'cut', dur: 500, ease: 'ease-in-out', params: null },
+			{ kind: 'cut', dur: 0, ease: 'ease-in-out', params: null },
 			{ kind: 'morph', dur: 800, ease: 'ease-in-out', params: null },
 			{ kind: 'fade', dur: 400, ease: 'ease', params: null },
 			{ kind: 'continue', dur: 500, ease: 'ease-in-out', params: null }
 		]);
+	});
+
+	it('자르기는 적었든 enter 가 없든 시간이 0 이고, 모르는 종류에 dur 가 없으면 500 이다', () => {
+		const timeline = expanded(
+			deck(
+				segment('written', 'quote-card', { enter: { kind: 'cut' } }),
+				segment('absent', 'quote-card'),
+				segment('unknown', 'quote-card', { enter: { kind: 'wipe' } })
+			)
+		);
+		expect(timeline.segments.map((s) => [s.enter.kind, s.enter.dur])).toEqual([
+			['cut', 0],
+			['cut', 0],
+			['wipe', 500]
+		]);
+		expect(timeline.stops.map((s) => s.dur)).toEqual([0, 0, 500]);
 	});
 });
 
@@ -183,7 +223,7 @@ describe('구간의 계획', () => {
 				seed: 4294967295,
 				props,
 				range: [0, 1],
-				enter: { kind: 'cut', dur: 500, ease: 'ease-in-out', params: null },
+				enter: { kind: 'cut', dur: 0, ease: 'ease-in-out', params: null },
 				continueFrom: null,
 				warnings: []
 			}
@@ -199,7 +239,7 @@ describe('구간의 계획', () => {
 		const timeline = expanded(deck(segment('lost', 'no-such-scene', { beats: [{ at: 0.5 }, { at: 1 }] })));
 		expect(timeline.segments[0]?.sceneFound).toBe(false);
 		expect(timeline.stops.map((s) => [s.at, s.dur])).toEqual([
-			[0, 500],
+			[0, 0],
 			[0.8, 800],
 			[1.6, 800]
 		]);

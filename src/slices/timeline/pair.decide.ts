@@ -3,7 +3,9 @@
 // 가장 가까운 원본이 맞지 않으면 더 앞의 구간으로 넘어가지 않는다.
 import {
 	ContinueEnter,
+	CutEnter,
 	EndDiffers,
+	NoPart,
 	NoSource,
 	NotContinuing,
 	OtherEnter,
@@ -19,6 +21,7 @@ import {
 import { Position, type Progress } from './progress.values.ts';
 import type { PartName } from './segment.values.ts';
 
+/** part 와 상관없이 구간이 갖는 것 */
 export const bodyOf = (segment: Segment): SegmentBody => {
 	if (segment instanceof StandaloneSegment || segment instanceof PartSegment) return segment.body;
 	const unreachable: never = segment;
@@ -43,14 +46,14 @@ export function pairContinuation(segments: readonly Segment[], at: Position): Pa
 	if (segment === undefined) throw new RangeError(`구간 번호가 덱 밖이다: ${at.index}`);
 	const body = bodyOf(segment);
 	const enter = body.enter;
-	if (enter instanceof OtherEnter) return new NotContinuing();
+	if (enter instanceof CutEnter || enter instanceof OtherEnter) return new NotContinuing();
 	if (!(enter instanceof ContinueEnter)) {
 		const unreachable: never = enter;
 		return unreachable;
 	}
-	if (segment instanceof StandaloneSegment) return new Unpaired(new NoSource());
+	if (segment instanceof StandaloneSegment) return new Unpaired(new NoPart());
 	const found = nearestSource(segments, at, segment.part);
-	if (found === null) return new Unpaired(new NoSource());
+	if (found === null) return new Unpaired(new NoSource(segment.part));
 	const [source, position] = found;
 	if (!source.body.scene.equals(body.scene)) return new Unpaired(new SceneDiffers(source.body.id, source.body.scene, body.scene));
 	const end = lastProgress(source.body);

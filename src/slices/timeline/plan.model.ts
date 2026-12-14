@@ -52,6 +52,11 @@ export class AutoBeat {
 
 export type Beat = ManualBeat | AutoBeat;
 
+/** 자르기로 들어온다. enter 를 적지 않은 구간도 여기 든다. 시간이 없는 전환이라 길이·곡선·params 를 갖지 않는다 */
+export class CutEnter {
+	declare private readonly nominal: void;
+}
+
 /** 이어 가기로 들어온다. 원본은 짝 검사가 찾는다 */
 export class ContinueEnter {
 	declare private readonly nominal: void;
@@ -61,7 +66,7 @@ export class ContinueEnter {
 	) {}
 }
 
-/** 이어 가기가 아닌 전환. 자르기(enter 를 적지 않은 구간 포함)와 이 허브가 모르는 종류도 여기 든다 */
+/** 자르기와 이어 가기가 아닌 전환. 이 허브가 모르는 종류도 여기 든다 */
 export class OtherEnter {
 	declare private readonly nominal: void;
 	constructor(
@@ -71,7 +76,7 @@ export class OtherEnter {
 	) {}
 }
 
-export type Enter = ContinueEnter | OtherEnter;
+export type Enter = CutEnter | ContinueEnter | OtherEnter;
 
 /** 구간이 part 와 상관없이 갖는 것 */
 export class SegmentBody {
@@ -130,9 +135,10 @@ export class SceneMetas {
 	declare private readonly nominal: void;
 	constructor(readonly scenes: readonly SceneMeta[]) {}
 
-	/** 그 id 의 장면. 없으면 null */
-	find(id: SceneId): SceneMeta | null {
-		return this.scenes.find((scene) => scene.id.equals(id)) ?? null;
+	/** 그 id 의 장면을 찾는다 */
+	find(id: SceneId): SceneLookup {
+		const meta = this.scenes.find((scene) => scene.id.equals(id));
+		return meta === undefined ? new MissingScene() : new FoundScene(meta);
 	}
 }
 
@@ -149,7 +155,7 @@ export class Move {
 
 /**
  * 정지 자리 하나. at 은 기준 시각(같은 part 를 이어 붙인 이동 시간의 합)이고, move 는 앞 자리에서 여기로 오는 움직임이다.
- * 구간의 첫 자리는 전환으로 들어오므로 move 가 그 구간 enter 의 것이다. wait 는 자동 넘김까지의 시간이고 없으면 null 이다.
+ * 구간의 첫 자리는 전환으로 들어오므로 move 가 그 구간 enter 의 것이다. wait 는 자동 넘김까지의 시간이고, 누를 때만 넘어가면 Unset 이다.
  */
 export class Stop {
 	declare private readonly nominal: void;
@@ -158,7 +164,7 @@ export class Stop {
 		readonly progress: Progress,
 		readonly at: Millis,
 		readonly move: Move,
-		readonly wait: Millis | null
+		readonly wait: Millis | Unset
 	) {}
 }
 
@@ -198,9 +204,15 @@ export class Paired {
 	constructor(readonly source: Position) {}
 }
 
-/** 앞쪽에 같은 part 의 구간이 없다(part 가 없는 구간도 여기 든다) */
+/** 이 구간에 part 가 없어 원본을 찾을 수 없다 */
+export class NoPart {
+	declare private readonly nominal: void;
+}
+
+/** 앞쪽에 같은 part 의 구간이 없다 */
 export class NoSource {
 	declare private readonly nominal: void;
+	constructor(readonly part: PartName) {}
 }
 
 /** 가장 가까운 원본의 장면이 이 구간의 장면과 다르다 */
@@ -223,7 +235,7 @@ export class EndDiffers {
 	) {}
 }
 
-export type PairWarning = NoSource | SceneDiffers | EndDiffers;
+export type PairWarning = NoPart | NoSource | SceneDiffers | EndDiffers;
 
 /** 짝이 맞지 않는 이어 가기. 그리는 쪽은 교차 전환으로 그린다 */
 export class Unpaired {

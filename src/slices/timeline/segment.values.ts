@@ -1,4 +1,5 @@
-// 덱과 구간이 지닌 값: 캔버스, 테마·구간·장면의 id, 장면 판, 씨앗, props, part, 전환과 이징의 이름.
+// 덱과 구간이 지닌 값: 캔버스, 덱·테마·구간·장면의 id, 장면 판, 씨앗, props, part, 전환과 이징의 이름.
+// 꼴은 덱을 여는 deck-catalog 의 값 클래스와 같다. 두 parser 가 같은 덱을 받는지는 계약 시험의 덱 모음이 본다.
 // 펴기는 장면 id 와 part 를 견주고, 나머지는 받은 그대로 계획에 싣는다.
 import { InvalidValue } from './progress.values.ts';
 
@@ -10,7 +11,8 @@ const isObject = (raw: unknown): raw is JsonObject => typeof raw === 'object' &&
 
 // 소문자·숫자 덩어리를 하이픈 하나로 잇는다(폴더 이름)
 const NAME = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
-// 장면 id 는 변형을 `--` 한 번으로만 붙인다(예: bar-chart--stacked)
+// 장면 id 와 테마 id 는 변형을 `--` 한 번으로만 붙인다(예: bar-chart--stacked, brand--dark).
+// 세대 빌드가 받는 장면·테마 폴더 이름과 같은 꼴이다
 const SCENE_NAME = /^[a-z0-9]+(?:-[a-z0-9]+)*(?:--[a-z0-9]+(?:-[a-z0-9]+)*)?$/;
 
 const named = (raw: unknown, pattern: RegExp): raw is string => typeof raw === 'string' && pattern.test(raw);
@@ -30,13 +32,23 @@ export class Canvas {
 	}
 }
 
-/** 테마 id. themes/<테마 id>/ 폴더 이름이다 */
+/** 덱 id. 내용 폴더의 decks/<덱 id>/ 폴더 이름과 같다. 펴기는 쓰지 않고 꼴만 본다(derivedFrom 도 같은 꼴이다) */
+export class DeckId {
+	declare private readonly nominal: void;
+	private constructor(readonly text: string) {}
+
+	static parse(raw: unknown): DeckId | InvalidValue {
+		return named(raw, NAME) ? new DeckId(raw) : new InvalidValue();
+	}
+}
+
+/** 테마 id. themes/<테마 id>/ 폴더 이름이고, 세대 빌드가 받는 테마 폴더 이름과 같은 꼴이다(변형은 `--` 한 번. 예: brand--dark) */
 export class ThemeId {
 	declare private readonly nominal: void;
 	private constructor(readonly text: string) {}
 
 	static parse(raw: unknown): ThemeId | InvalidValue {
-		return named(raw, NAME) ? new ThemeId(raw) : new InvalidValue();
+		return named(raw, SCENE_NAME) ? new ThemeId(raw) : new InvalidValue();
 	}
 }
 

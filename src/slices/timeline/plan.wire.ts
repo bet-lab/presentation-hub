@@ -1,20 +1,19 @@
 // 경계. 펴 놓은 덱을 JSON(TimelineJson)으로 쓰고, 그 JSON 과 원시값을 받는 두 함수(moveProgress, ease)를 둔다.
 // 재생과 무대는 이 JSON 만 받는다. 정지 자리의 at 은 기준 시각(초)이고 dur·autoAfter 는 ms 다.
 import { DEFAULT_EASE, easeAt, progressBetween } from './ease.decide.ts';
+import { bodyOf } from './pair.decide.ts';
 import {
 	EndDiffers,
 	FoundScene,
 	MissingScene,
+	NoPart,
 	NoSource,
 	NotContinuing,
 	Paired,
-	PartSegment,
 	SceneDiffers,
-	StandaloneSegment,
 	Unpaired,
 	Unset,
 	type PairWarning,
-	type SegmentBody,
 	type SegmentPlan,
 	type Stop,
 	type Timeline
@@ -51,16 +50,12 @@ export type TimelineJson = {
 
 // ---------- 쓰기 ----------
 
-const bodyOf = (plan: SegmentPlan): SegmentBody => {
-	const segment = plan.segment;
-	if (segment instanceof StandaloneSegment || segment instanceof PartSegment) return segment.body;
-	const unreachable: never = segment;
-	return unreachable;
-};
-
 const warningText = (warning: PairWarning): string => {
+	if (warning instanceof NoPart) {
+		return '이어 가기(continue)의 원본이 없다. 이 구간에 part 가 없어 교차 전환으로 그린다. 원본 구간과 같은 part 를 적거나 전환을 바꾼다';
+	}
 	if (warning instanceof NoSource) {
-		return '이어 가기(continue)의 원본이 없다. 이 구간 앞에 같은 part 의 구간이 없어 교차 전환으로 그린다. part 를 맞추거나 전환을 바꾼다';
+		return `이어 가기(continue)의 원본이 없다. 이 구간 앞에 part "${warning.part.text}" 의 구간이 없어 교차 전환으로 그린다. part 를 맞추거나 전환을 바꾼다`;
 	}
 	if (warning instanceof SceneDiffers) {
 		return `이어 가기의 원본 구간 "${warning.source.text}" 의 장면(${warning.sourceScene.text})이 이 구간의 장면(${warning.scene.text})과 달라 교차 전환으로 그린다`;
@@ -90,7 +85,7 @@ const sceneFound = (plan: SegmentPlan): boolean => {
 };
 
 const segmentJson = (plan: SegmentPlan): SegmentPlanJson => {
-	const body = bodyOf(plan);
+	const body = bodyOf(plan.segment);
 	const enter = plan.enter;
 	return {
 		id: body.id.text,
@@ -116,7 +111,7 @@ const stopJson = (stop: Stop): StopJson => ({
 	at: stop.at.value / 1000,
 	dur: stop.move.dur.value,
 	ease: stop.move.ease.text,
-	autoAfter: stop.wait === null ? null : stop.wait.value
+	autoAfter: stop.wait instanceof Unset ? null : stop.wait.value
 });
 
 /** 펴 놓은 덱을 JSON 으로 쓴다 */

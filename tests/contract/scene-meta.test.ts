@@ -216,11 +216,12 @@ describe('장면 메타 계약', () => {
 		const timeline = expandDeck(deck, scenes);
 		if ('errors' in timeline) throw new Error(JSON.stringify(timeline.errors));
 		expect(timeline.segments.map((s) => s.sceneFound)).toEqual([true, true]);
+		// 두 구간은 enter 가 없어 자르기로 들어오므로 도착 자리의 이동 시간이 0 이다
 		expect(timeline.stops.map((s) => [s.segment, s.at, s.dur])).toEqual([
-			[0, 0, 500],
+			[0, 0, 0],
 			[0, 0.6, 600],
 			[0, 1.2, 600],
-			[1, 0, 500],
+			[1, 0, 0],
 			[1, 0.8, 800],
 			[1, 1.6, 800]
 		]);

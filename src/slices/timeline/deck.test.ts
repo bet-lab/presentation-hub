@@ -67,6 +67,23 @@ describe('덱의 꼴', () => {
 		]);
 	});
 
+	it('덱 id 와 derivedFrom 은 덱 id 꼴, 테마 id 는 변형(--)을 한 번까지 받는다', () => {
+		expect(issues(deck({ theme: 'night-sky--dark', derivedFrom: 'other-deck' }))).toEqual([]);
+		expect(issues(deck({ id: 'Bad Id' }))).toEqual([['deck-shape', '/id']]);
+		expect(issues(deck({ id: '' }))).toEqual([['deck-shape', '/id']]);
+		expect(issues(deck({ derivedFrom: 'a--b' }))).toEqual([['deck-shape', '/derivedFrom']]);
+		expect(issues(deck({ theme: 'night--sky--dark' }))).toEqual([['deck-shape', '/theme']]);
+	});
+
+	it('모르는 전환 종류도 함께 쓰는 dur·ease·params·kind 의 꼴은 본다', () => {
+		const enter = (value: JsonValue) => issues(deck({ segments: [segment({ enter: value })] }));
+		expect(enter({ kind: 'wipe', angle: 30, constructor: 1 })).toEqual([]);
+		expect(enter({ kind: 'wipe', dur: -5 })).toEqual([['deck-shape', '/segments/0/enter/dur']]);
+		expect(enter({ kind: '' })).toEqual([['deck-shape', '/segments/0/enter/kind']]);
+		// 객체가 아니면 꼴 검사와 함께 쓰는 넷의 검사가 같은 자리를 한 번씩 적는다(deck-catalog 와 같다)
+		expect(new Set(enter('fade').map(([rule, path]) => `${rule} ${path}`))).toEqual(new Set(['deck-shape /segments/0/enter']));
+	});
+
 	it('멈춤점의 차례와 range 는 덱을 여는 쪽과 같은 규칙 이름으로 거절한다', () => {
 		const beats = (range: [number, number], ...at: number[]) => deck({ segments: [segment({ range, beats: at.map((a) => ({ at: a })) })] });
 		expect(issues(beats([0, 1], 0.5, 0.5))).toEqual([['beat-order', '/segments/0/beats/1']]);

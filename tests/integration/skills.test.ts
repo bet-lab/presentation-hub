@@ -195,6 +195,13 @@ describe('스킬의 글과 예제', () => {
 					[null, []],
 					[1, []]
 				]);
+				// 글의 「이동 시간」대로 enter 가 없는 구간(자르기)은 0ms, dur 를 적지 않은 전환은 500ms 로 들어온다
+				expect(timeline.segments.map((s) => [s.enter.kind, s.enter.dur]), String(id)).toEqual([
+					['cut', 0],
+					['fade', 400],
+					['crossfade', 500],
+					['continue', 500]
+				]);
 			}
 		} finally {
 			await tmp.cleanup();

@@ -6,6 +6,7 @@ import * as v from 'valibot';
 import {
 	AutoBeat,
 	ContinueEnter,
+	CutEnter,
 	Deck,
 	ManualBeat,
 	OtherEnter,
@@ -21,6 +22,7 @@ import {
 import { InvalidValue, Millis, Progress, ProgressRange } from './progress.values.ts';
 import {
 	Canvas,
+	DeckId,
 	EaseName,
 	PartName,
 	Props,
@@ -78,15 +80,28 @@ const MovingShape = v.strictObject(
 	TRANSITION_OBJECT
 );
 // 모르는 종류는 거절하지 않고 그 밖의 열쇠도 받는다. 모든 전환이 함께 쓰는 dur·ease·params 는 같은 꼴로 본다
-const UnknownShape = v.objectWithRest(
+type UnknownTransitionJson = { kind: string; dur?: number; ease?: string; params?: JsonObject; [key: string]: JsonValue | undefined };
+const UnknownCommon = v.looseObject(
 	{
 		kind: Named(TransitionName.parse, '전환 종류(kind)는 비지 않은 글이다'),
 		dur: v.optional(DurShape),
 		ease: v.optional(EaseShape),
 		params: v.optional(ParamsShape)
 	},
-	v.custom<JsonValue>(() => true),
 	TRANSITION_OBJECT
+);
+// valibot 의 객체 꼴은 __proto__·constructor·prototype 열쇠를 버린다. deck-catalog 와 같게 객체인지만 보고 함께 쓰는 넷은
+// 따로 본 뒤 받은 객체를 그대로 넘긴다
+const UnknownShape = v.pipe(
+	v.custom<UnknownTransitionJson>(isObject, TRANSITION_OBJECT),
+	v.rawCheck(({ dataset, addIssue }) => {
+		const common = v.safeParse(UnknownCommon, dataset.value);
+		if (common.success) return;
+		for (const found of common.issues) {
+			// input 이 없으면 shapeIssue 가 "꼭 적는 열쇠가 없다"로 적는다
+			addIssue({ message: found.message, input: found.input, path: found.path });
+		}
+	})
 );
 
 // kind 를 먼저 보고 그 종류의 꼴을 고른다
@@ -131,18 +146,18 @@ const SegmentShape = v.strictObject(
 	'구간은 객체다. 열쇠는 id·scene·sceneVersion·seed·props·range·beats·enter·part·notes 다'
 );
 
-const NAME = '소문자·숫자 덩어리를 하이픈으로 잇는다';
+const DECK_ID = '덱 id 는 소문자·숫자 덩어리를 하이픈으로 잇는다';
 const DeckShape = v.strictObject(
 	{
 		v: v.literal(1),
-		id: Text('덱 id(id)는 글이다'),
+		id: Named(DeckId.parse, DECK_ID),
 		title: Text('제목(title)은 글이다'),
 		canvas: v.strictObject(
 			{ w: v.literal(1280, '캔버스 폭(w)은 1280 이다'), h: v.picklist([720, 800], '캔버스 높이(h)는 720 이나 800 이다') },
 			'canvas 는 { "w": 1280, "h": 720 또는 800 } 이다'
 		),
-		theme: Named(ThemeId.parse, `테마 id 는 ${NAME}`),
-		derivedFrom: v.optional(Text('derivedFrom 은 원본 덱의 id 다')),
+		theme: Named(ThemeId.parse, '테마 id 는 소문자·숫자 덩어리를 하이픈으로 잇는다(변형은 <원본>--<변형>)'),
+		derivedFrom: v.optional(Named(DeckId.parse, `derivedFrom 은 원본 덱의 id 다. ${DECK_ID}`)),
 		segments: v.array(SegmentShape, 'segments 는 구간의 배열이다. 구간이 없으면 [] 로 둔다')
 	},
 	'덱은 객체다. 열쇠는 v·id·title·canvas·theme·derivedFrom·segments 다'
@@ -193,7 +208,8 @@ const optional = <T>(raw: unknown, parse: (raw: unknown) => T | InvalidValue): T
 	raw === undefined ? new Unset() : must(parse(raw));
 
 const enterOf = (raw: ReadSegmentJson['enter']): Enter => {
-	if (raw === undefined) return new OtherEnter(TransitionName.of('cut'), new WrittenMove(new Unset(), new Unset()), new Unset());
+	// enter 를 적지 않은 구간은 자르기로 들어온다
+	if (raw === undefined || raw.kind === 'cut') return new CutEnter();
 	// 종류마다 꼴은 schema 가 보았다. 열쇠를 이름으로 꺼내려고 표로 읽는다
 	const entries: Record<string, unknown> = raw;
 	const move = new WrittenMove(optional(entries['dur'], Millis.parse), optional(entries['ease'], EaseName.parse));

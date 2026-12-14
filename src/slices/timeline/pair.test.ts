@@ -101,6 +101,9 @@ describe('이어 가기의 짝', () => {
 		expect(list.map((p) => p.continueFrom)).toEqual([null, null, null, null]);
 		expect(list[1]?.warnings).toHaveLength(1);
 		expect(list[2]?.warnings).toHaveLength(1);
+		// 앞에 같은 part 가 없는 것과 part 자체가 없는 것은 경고 글이 다르다
+		expect(list[1]?.warnings[0]).toContain('"solo"');
+		expect(list[2]?.warnings[0]).toContain('part 가 없어');
 	});
 
 	it('원본 후보가 여럿이면 가장 가까운 것 하나만 고른다', () => {
