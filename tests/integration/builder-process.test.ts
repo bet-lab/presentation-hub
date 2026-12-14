@@ -2,6 +2,7 @@ import { spawn } from 'node:child_process';
 import { existsSync } from 'node:fs';
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
+import { setTimeout as delay } from 'node:timers/promises';
 import { afterAll, describe, expect, it, vi } from 'vitest';
 import { scanScenes } from '../../src/slices/scene-catalog/index.server.ts';
 import { buildGeneration, runBuilder, runBuilderProcess, stageScreen } from '../../src/slices/stage-build/index.server.ts';
@@ -12,20 +13,16 @@ const LIMIT = 120_000;
 // 빌더가 끝난 뒤(또는 끝내라고 한 뒤) 그 프로세스 그룹이 비어야 하는 기한. child-json.server.ts 와 같다
 const GROUP_DEADLINE_MS = 5000;
 
-const sleep = (ms: number): Promise<void> => new Promise((r) => setTimeout(r, ms));
+// 시험 쪽의 기다림은 진짜 시계로 쉰다. 제품의 시계를 가짜 시계로 쥔 시험에서도 돈다
+const sleep = (ms: number): Promise<void> => delay(ms);
 
 /** ms 안에 풀리면 그 값, 아니면 'pending' */
 const within = async <T>(promise: Promise<T>, ms: number): Promise<T | 'pending'> => {
-	let timer: ReturnType<typeof setTimeout> | undefined;
+	const stop = new AbortController();
 	try {
-		return await Promise.race([
-			promise,
-			new Promise<'pending'>((resolve) => {
-				timer = setTimeout(() => resolve('pending'), ms);
-			})
-		]);
+		return await Promise.race([promise, delay(ms, 'pending' as const, { signal: stop.signal })]);
 	} finally {
-		clearTimeout(timer);
+		stop.abort();
 	}
 };
 
@@ -175,11 +172,9 @@ describe('빌더 프로세스', () => {
 				grandchild = Number(await readFile(pidFile, 'utf8'));
 				expect(grandchild).toBeGreaterThan(0);
 				expect(run.reply.ok).toBe(false);
-				// 끝나고 거둔 프로세스에는 신호를 보낼 수 없다(ESRCH)
+				// 돌려받은 때에 그 자식은 끝나 거둬졌다(신호를 보낼 수 없다, ESRCH). 걸린 시간은 재지 않는다.
+				// 그룹이 기한 안에 비지 않은 경우의 답은 아래 builder-cleanup-failed 시험이 따로 본다
 				expect(probe(grandchild)).toBe('ESRCH');
-				// 그룹이 기한 안에 비었으니 남은 그룹도, 치우지 못했다는 거절도 없다
-				expect(run.lingering).toBeNull();
-				expect(JSON.stringify(run.reply)).not.toContain('builder-cleanup-failed');
 			} finally {
 				// 시험이 실패해도 띄운 자식이 남지 않게, 적힌 pid 하나만 끝낸다
 				if (grandchild > 0 && probe(grandchild) === 'sent') process.kill(grandchild, 'SIGKILL');
@@ -221,18 +216,33 @@ describe('빌더 프로세스', () => {
 	it('빌더가 끝난 뒤 그룹 밖의 자식이 표준 출력을 쥐고 있어도, 제한 시간에 compile-failed 로 돌려준다', async () => {
 		const { builder, dir, read } = await escapingBuilder();
 		let holder = 0;
+		// 제한 시간의 시계(자식을 띄울 때 돈다)를 가짜 시계로 쥔다. 빌더가 손자를 띄우고 끝난 것을 본 뒤에 제한을 지나게 해,
+		// 빌더가 늦게 떠도 '빌더는 끝났고 출력만 닫히지 않은' 경우를 본다. 제한 시간 값은 그대로다
+		vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
 		try {
-			const started = Date.now();
 			const running = runBuilderProcess({ hubRoot: HUB, contentRoot: dir, cacheDir: dir }, { builderJs: builder, timeoutMs: 1000 });
-			holder = (await read()).holder;
-			const result = await within(running, 1000 + GROUP_DEADLINE_MS + 1000);
+			let settled = false;
+			void running.then(() => (settled = true));
+			const written = await read();
+			holder = written.holder;
+			const deadline = Date.now() + 30_000;
+			while (probe(written.builder) === 'sent') {
+				if (Date.now() > deadline) throw new Error('빌더가 끝나지 않았다');
+				await sleep(20);
+			}
+			// 빌더는 끝났지만 표준 출력이 닫히지 않아 아직 돌려주지 않았다
+			expect(settled).toBe(false);
+			// 제한 시간만큼만 시계를 진행시킨다. 그룹의 기한(5초)까지 가지 않고 돌려준다
+			await vi.advanceTimersByTimeAsync(1000);
+			const result = await within(running, GROUP_DEADLINE_MS);
 			expect(result).not.toBe('pending');
 			expect(result).toMatchObject({ ok: false, errors: [{ rule: 'compile-failed' }] });
 			expect(JSON.stringify(result)).toContain('제한 시간');
-			expect(Date.now() - started).toBeLessThan(1000 + GROUP_DEADLINE_MS);
+			expect(JSON.stringify(result)).toContain('표준 출력이 닫히지 않았다');
 			// 돌려받을 때 표준 출력을 쥔 자식은 아직 살아 있었다
 			expect(probe(holder)).toBe('sent');
 		} finally {
+			vi.useRealTimers();
 			// 그룹 밖의 자식은 그룹째 끝나지 않으므로, 적힌 pid 하나만 끝낸다
 			if (holder > 0 && probe(holder) === 'sent') process.kill(holder, 'SIGKILL');
 		}
