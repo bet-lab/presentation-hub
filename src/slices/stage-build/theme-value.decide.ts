@@ -185,8 +185,17 @@ const NUMBER = /^[+-]?(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?$/i;
 const ANGLE = /^[+-]?(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?(?:deg|grad|rad|turn)$/i;
 const DIMENSION = /^[+-]?(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?(?:[a-z]+|%)$/i;
 
-/** font-family 와 font 줄임 속성이 부르는 가족이 이 테마의 @font-face 나 일반 가족인지 본다 */
-export function fontFamilyProblems(sheet: ThemeSheet, theme: ThemeName, rootDeclared: readonly PropertyName[]): ThemeProblem[] {
+/**
+ * font-family 와 font 줄임 속성이 부르는 가족이 이 테마의 @font-face 나 일반 가족인지 본다.
+ * fontVariableDeclarations 는 뿌리 규칙(조건부 포함)에 둔 계약의 글꼴 가족 변수 선언이다. 장면이 var() 로 부르므로
+ * 테마가 스스로 쓰지 않아도 font-family 값과 같이 본다(원장 판정 R16).
+ */
+export function fontFamilyProblems(
+	sheet: ThemeSheet,
+	theme: ThemeName,
+	rootDeclared: readonly PropertyName[],
+	fontVariableDeclarations: readonly CssDeclaration[]
+): ThemeProblem[] {
 	const declared = sheet.fontFaces.flatMap(fontFaceFamilies).map((family) => family.text.toLowerCase());
 	const problems: ThemeProblem[] = [];
 	/** font 줄임 속성에서 크기(와 / 줄 높이) 뒤가 가족 목록이다. 크기를 찾지 못하면 앞 낱말 뒤를 모두 가족으로 본다 */
@@ -205,13 +214,12 @@ export function fontFamilyProblems(sheet: ThemeSheet, theme: ThemeName, rootDecl
 		if (tokens[at] instanceof CssSlash) at += 2;
 		return tokens.slice(at);
 	};
-	for (const decl of styleDeclarations(sheet)) {
-		const property = decl.property.text;
-		if (property !== 'font-family' && property !== 'font') continue;
-		const alternatives = valueAlternatives(decl.value.tokens, sheet, rootDeclared);
+	/** 선언 하나의 값을 본다. 글꼴 가족 변수는 font-family 처럼 보고, 제 이름은 다시 펼치지 않는다 */
+	const check = (decl: CssDeclaration, shorthand: boolean, seen: readonly PropertyName[]): void => {
+		const alternatives = valueAlternatives(decl.value.tokens, sheet, rootDeclared, seen);
 		if (alternatives instanceof TooManyAlternatives) {
 			problems.push(new ThemeFontValueUnresolved(theme, decl.line, decl.property, CssText.of(decl.value.text)));
-			continue;
+			return;
 		}
 		const reported = new Set<string>();
 		const report = (key: string, problem: ThemeProblem): void => {
@@ -223,11 +231,11 @@ export function fontFamilyProblems(sheet: ThemeSheet, theme: ThemeName, rootDecl
 			// 전역 키워드는 가족이 아니다. 사용자 정의 속성에 둔 키워드는 theme-keyword 가 싣는다
 			if (globalKeywordOf(tokens) !== null) continue;
 			const [only] = tokens;
-			if (property === 'font' && tokens.length === 1 && only instanceof CssWord && SYSTEM_FONTS.includes(only.text.toLowerCase())) {
+			if (shorthand && tokens.length === 1 && only instanceof CssWord && SYSTEM_FONTS.includes(only.text.toLowerCase())) {
 				report(`system:${only.text.toLowerCase()}`, new ThemeSystemFont(theme, decl.line, only));
 				continue;
 			}
-			const families = property === 'font' ? shorthandFamilies(tokens) : tokens;
+			const families = shorthand ? shorthandFamilies(tokens) : tokens;
 			for (const segment of splitByComma(families)) {
 				if (segment.length === 0) continue;
 				const family = familyOf(segment);
@@ -241,7 +249,12 @@ export function fontFamilyProblems(sheet: ThemeSheet, theme: ThemeName, rootDecl
 				}
 			}
 		}
+	};
+	for (const decl of styleDeclarations(sheet)) {
+		const property = decl.property.text;
+		if (property === 'font-family' || property === 'font') check(decl, property === 'font', []);
 	}
+	for (const decl of fontVariableDeclarations) check(decl, false, [decl.property]);
 	return problems;
 }
 

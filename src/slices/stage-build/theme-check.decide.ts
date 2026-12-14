@@ -257,11 +257,21 @@ const contractProblems = (theme: ThemeName, contract: readonly PropertyName[], r
 /**
  * 테마 하나의 문제를 모두 모은다. 첫 문제에서 멈추지 않는다.
  * contract 는 장면이 읽는 계약 이름 목록(scene-kit 의 THEME_CONTRACT)을 배선이 넘긴 것이다.
+ * fontVariables 는 그 가운데 글꼴 가족을 담는 변수의 이름이다. 뿌리 규칙(조건부 포함)에 둔 그 선언의 값을 font-family 값처럼 본다.
+ * 선언하지 않은 이름은 다루지 않는다(계약에 있으면 theme-contract 가 싣는다). 비면 이 판정을 건너뛴다.
  */
-export function themeProblems(read: ThemeCssRead, theme: ThemeName, contract: readonly PropertyName[]): ThemeProblem[] {
+export function themeProblems(
+	read: ThemeCssRead,
+	theme: ThemeName,
+	contract: readonly PropertyName[],
+	fontVariables: readonly PropertyName[]
+): ThemeProblem[] {
 	if (read instanceof ThemeCssUnreadable) return [new ThemeUnreadable(theme, read.line, read.detail)];
 	const sheet = read;
 	const rootDeclared = rootDeclaredNames(sheet, theme);
+	const fontVariableDeclarations = rootRules(sheet, theme)
+		.flatMap((rule) => rule.declarations)
+		.filter((decl) => fontVariables.some((name) => name.text === decl.property.text));
 	return [
 		...sheet.unreadable.map((part) => new ThemeUnreadable(theme, part.line, part.detail)),
 		...selectorProblems(sheet, theme),
@@ -271,7 +281,7 @@ export function themeProblems(read: ThemeCssRead, theme: ThemeName, contract: re
 		...keywordProblems(sheet, theme),
 		...sceneVarProblems(sheet, theme),
 		...resourceNameProblems(sheet, theme),
-		...fontFamilyProblems(sheet, theme, rootDeclared),
+		...fontFamilyProblems(sheet, theme, rootDeclared, fontVariableDeclarations),
 		...animationNameProblems(sheet, theme, rootDeclared),
 		...rootTypeProblems(sheet, theme),
 		...contractProblems(theme, contract, rootDeclared),

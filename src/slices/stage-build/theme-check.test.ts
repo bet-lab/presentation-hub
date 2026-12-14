@@ -37,8 +37,9 @@ ${ROOT} {
 ${extra}
 `;
 
-const errors = (css: string, contract: readonly string[] = CONTRACT): ThemeErrorJson[] =>
-	themeErrorsJson(themeProblems(readThemeCss(css), ThemeName.of(ID), contract.map((name) => PropertyName.of(name))));
+const names = (list: readonly string[]): PropertyName[] => list.map((name) => PropertyName.of(name));
+const errors = (css: string, contract: readonly string[] = CONTRACT, fontVariables: readonly string[] = []): ThemeErrorJson[] =>
+	themeErrorsJson(themeProblems(readThemeCss(css), ThemeName.of(ID), names(contract), names(fontVariables)));
 const rules = (css: string): string[] => errors(css).map((error) => error.rule);
 
 describe('통과하는 테마', () => {
@@ -591,5 +592,40 @@ describe('고침 1: 글꼴 src 의 경로는 정해 둔 글자만 받는다(R17)
 		);
 		const files = read instanceof ThemeSheet ? themeFontFiles(read).map((file) => file.path) : [];
 		expect(files).toEqual(['fonts/sans.woff2', 'a.woff2', 'fonts/sub/a-b_c.1.woff2']);
+	});
+});
+
+describe('고침 1: 계약의 글꼴 가족 변수(R16)', () => {
+	const FONT_VARIABLES = ['--font-heading'];
+	const ruleList = (parts: Parts): string[] => errors(themeCss(parts), CONTRACT, FONT_VARIABLES).map((error) => error.rule);
+
+	it('테마가 스스로 쓰지 않는 글꼴 변수의 남의 가족이 걸리고, 메시지에 변수 이름을 적는다', () => {
+		const found = errors(themeCss({ body: '--font-heading: Pretendard Variable;' }), CONTRACT, FONT_VARIABLES);
+		expect(found.map((error) => error.rule)).toEqual(['theme-font-family']);
+		expect(found[0]?.message).toContain('--font-heading');
+		expect(found[0]?.message).toContain('Pretendard Variable');
+	});
+
+	it('조건부 뿌리 규칙의 후보와 var() 로 거친 남의 가족도 걸린다', () => {
+		expect(
+			ruleList({ body: `--font-heading: "${ID}__sans";`, extra: `@media print { ${ROOT} { --font-heading: Pretendard; } }` })
+		).toEqual(['theme-font-family']);
+		expect(ruleList({ body: '--font-x: Pretendard; --font-heading: var(--font-x);' })).toEqual(['theme-font-family']);
+	});
+
+	it.each([
+		['제 가족과 일반 가족', `--font-heading: "${ID}__sans", serif;`],
+		['일반 가족 하나', '--font-heading: serif;'],
+		['var() 로 제 가족 변수', '--font-heading: var(--font-sans);']
+	])('%s 는 지난다', (_name, body) => {
+		expect(ruleList({ body })).toEqual([]);
+	});
+
+	it('목록에 있으나 선언하지 않은 이름은 이 규칙이 다루지 않는다', () => {
+		expect(ruleList({})).toEqual([]);
+	});
+
+	it('목록이 비면 지금과 같다', () => {
+		expect(rules(themeCss({ body: '--font-heading: Pretendard Variable;' }))).toEqual([]);
 	});
 });
