@@ -4,7 +4,8 @@ import { basename, dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 // 환경 변수에서 허브의 설정을 읽는다. 경로는 모두 실제 경로로 푼다(심볼릭 링크, 상대 경로, 끝 슬래시를 정리한다).
-export type HubSettings = { hubRoot: string; contentRoot: string; cacheDir: string };
+// testPages 는 시험용 페이지(/test-pages/)를 여는지다. HUB_TEST_PAGES 의 값이 정확히 1 일 때만 연다(브라우저 시험이 켠다).
+export type HubSettings = { hubRoot: string; contentRoot: string; cacheDir: string; testPages: boolean };
 
 const HUB_PACKAGE = 'presentation-hub';
 
@@ -84,6 +85,7 @@ export function readHubSettings(env: NodeJS.ProcessEnv, cwd: string = process.cw
 	return {
 		hubRoot,
 		contentRoot: resolveContentRoot(env, hubRoot, cwd),
-		cacheDir: resolveCacheDir(env, cwd)
+		cacheDir: resolveCacheDir(env, cwd),
+		testPages: env.HUB_TEST_PAGES === '1'
 	};
 }

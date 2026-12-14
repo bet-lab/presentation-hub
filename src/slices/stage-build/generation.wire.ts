@@ -428,11 +428,15 @@ export type GenerationsJson = { generation: BuiltGenerationJson | null; lastBuil
 /** 세대의 파일을 내주는 주소의 앞부분. 라우트 src/routes/g/[generation]/[...path] 와 맞춘다 */
 const GENERATION_ROUTE = '/g';
 
-/** 화면이 쓰는 세대. 기기의 경로 없이 세대 id 와 세대 파일의 주소만 싣는다 */
+/**
+ * 화면이 쓰는 세대. 기기의 경로 없이 세대 id 와 세대 파일의 주소만 싣는다. playerFiles 는 플레이어 문서가 싣는 js·css 의
+ * 세대 안 이름이다(주소가 아니다). 화면은 이것이 바뀐 세대가 올 때만 iframe 을 다시 띄운다
+ */
 export type StageScreenJson = {
 	generation: {
 		id: string;
 		player: string;
+		playerFiles: string[];
 		scenes: { id: string; js: string; css: string[]; preview: unknown }[];
 	} | null;
 	lastBuild: BuildEventJson | null;
@@ -456,6 +460,7 @@ export function stageScreen(current: GenerationsJson): StageScreenJson {
 		generation: {
 			id,
 			player: url(generation.manifest.player.html),
+			playerFiles: [generation.manifest.player.js, ...generation.manifest.player.css],
 			// 목록의 차례는 빌더의 사정에 기대지 않고 id 순으로 정한다
 			scenes: Object.entries(generation.manifest.scenes)
 				.toSorted(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
@@ -486,6 +491,70 @@ export function sceneMetasOf(current: GenerationsJson): SceneMetaListJson {
 			return meta;
 		});
 	return { scenes };
+}
+
+// ---------- 플레이어를 넣은 시험용 페이지 ----------
+
+/** 덱 파일에서 찾은 것 하나. path 는 파일 안의 자리(JSON 포인터)다. deck-catalog 의 DeckIssueJson 과 같은 꼴이다 */
+export type DeckIssueJson = { rule: string; path: string; message: string };
+
+/**
+ * 덱 하나를 연 결과(deck-catalog 의 openDeck). deck 은 지금 판의 deck.json 이다. 화면이 적는 title 과 처음 고를 theme 말고는
+ * 이 슬라이스가 뜯어보지 않고 플레이어에 그대로 넘긴다
+ */
+export type OpenedDeckJson =
+	| { ok: true; deck: { title: string; theme: string; [key: string]: unknown }; warnings: DeckIssueJson[] }
+	| { ok: false; errors: DeckIssueJson[] };
+
+/**
+ * 시험용 페이지(/test-pages/embed)가 그리는 것. 세대는 플레이어 문서 주소와 그 문서가 싣는 파일의 세대 안 이름(다시 띄우기를
+ * 가르는 데 쓴다), deck 메시지에 실을 장면·테마 주소(/g/<세대 id>/ 아래)와 장면 메타다. deck 은 주소로 고른 덱을 연 결과다
+ */
+export type EmbedPageJson = {
+	generation: {
+		id: string;
+		player: string;
+		playerFiles: string[];
+		scenes: Record<string, { js: string; css: string[] }>;
+		themes: Record<string, { css: string; fonts: string[] }>;
+		sceneMetas: SceneMetaListJson;
+	} | null;
+	deck: OpenedDeckJson;
+	lastBuild: BuildEventJson | null;
+};
+
+const byKey = <T>([a]: [string, T], [b]: [string, T]): number => (a < b ? -1 : a > b ? 1 : 0);
+
+export function embedPage(current: GenerationsJson, deck: OpenedDeckJson): EmbedPageJson {
+	const generation = current.generation;
+	if (generation === null) return { generation: null, deck, lastBuild: current.lastBuild };
+	const { id, player, scenes, themes } = generation.manifest;
+	const url = (path: string): string => `${GENERATION_ROUTE}/${id}/${path}`;
+	return {
+		generation: {
+			id,
+			player: url(player.html),
+			playerFiles: [player.js, ...player.css],
+			scenes: Object.fromEntries(
+				Object.entries(scenes)
+					.toSorted(byKey)
+					.map(([scene, files]) => [scene, { js: url(files.js), css: files.css.map(url) }])
+			),
+			themes: Object.fromEntries(
+				Object.entries(themes)
+					.toSorted(byKey)
+					.map(([theme, files]) => [theme, { css: url(files.css), fonts: files.fonts.map(url) }])
+			),
+			sceneMetas: sceneMetasOf(current)
+		},
+		deck,
+		lastBuild: current.lastBuild
+	};
+}
+
+/** 주소에서 덱을 고르지 않았을 때 덱 대신 싣는 거절 */
+export function deckNotChosen(): OpenedDeckJson {
+	return { ok: false, errors: [{ rule: 'deck-not-chosen', path: '', message: '주소의 ?deck=<덱 id> 로 덱을 고른다' }] };
 }
 
 export function buildNotice(event: BuildEventJson): BuildNoticeJson {

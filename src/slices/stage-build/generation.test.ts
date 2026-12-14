@@ -18,6 +18,8 @@ import {
 import {
 	buildEventOf,
 	buildMessage,
+	deckNotChosen,
+	embedPage,
 	greeting,
 	readBuildJson,
 	readManifestJson,
@@ -686,5 +688,61 @@ describe('sceneMetasOf', () => {
 		if (read === null) throw new Error('manifest 를 읽지 못했다');
 		const list = sceneMetasOf({ generation: { dir: '/somewhere', manifest: read, themeErrors: [] }, lastBuild: null });
 		expect(list.scenes.map((scene) => scene.id)).toEqual(['__proto__', 'constructor']);
+	});
+});
+
+describe('플레이어를 넣은 화면의 세대', () => {
+	const manifest: ManifestJson = {
+		id: '0123456789abcdef',
+		player: { html: 'player.html', js: 'assets/_player-a.js', css: ['assets/_player-b.css', 'assets/_player-c.css'] },
+		scenes: {
+			title: { js: 'scenes/title-t.js', css: [], preview: null, meta: metaOf('title') },
+			card: { js: 'scenes/card-c.js', css: ['assets/card-d.css'], preview: { title: '카드' }, meta: metaOf('card') }
+		},
+		themes: {
+			plain: { css: 'themes/plain/theme-p.css', fonts: [] },
+			default: { css: 'themes/default/theme-q.css', fonts: ['themes/default/fonts/a.woff2'] }
+		}
+	};
+	const current = { generation: { dir: '/somewhere', manifest, themeErrors: [] }, lastBuild: null };
+	const deck = { ok: true as const, deck: { v: 1, id: 'demo', title: '예제 덱', theme: 'default' }, warnings: [] };
+
+	it('장면 화면은 플레이어 문서가 싣는 js·css 의 세대 안 이름을 차례대로 싣는다(주소가 아니다)', () => {
+		expect(stageScreen(current).generation?.playerFiles).toEqual([
+			'assets/_player-a.js',
+			'assets/_player-b.css',
+			'assets/_player-c.css'
+		]);
+	});
+
+	it('시험용 페이지는 플레이어 문서와 파일 이름, 세대 주소로 바꾼 장면·테마(id 순), 장면 메타, 연 덱을 싣는다', () => {
+		const page = embedPage(current, deck);
+		expect(page.generation).toEqual({
+			id: '0123456789abcdef',
+			player: '/g/0123456789abcdef/player.html',
+			playerFiles: ['assets/_player-a.js', 'assets/_player-b.css', 'assets/_player-c.css'],
+			scenes: {
+				card: { js: '/g/0123456789abcdef/scenes/card-c.js', css: ['/g/0123456789abcdef/assets/card-d.css'] },
+				title: { js: '/g/0123456789abcdef/scenes/title-t.js', css: [] }
+			},
+			themes: {
+				default: { css: '/g/0123456789abcdef/themes/default/theme-q.css', fonts: ['/g/0123456789abcdef/themes/default/fonts/a.woff2'] },
+				plain: { css: '/g/0123456789abcdef/themes/plain/theme-p.css', fonts: [] }
+			},
+			sceneMetas: sceneMetasOf(current)
+		});
+		expect(Object.keys(page.generation?.scenes ?? {})).toEqual(['card', 'title']);
+		expect(Object.keys(page.generation?.themes ?? {})).toEqual(['default', 'plain']);
+		expect(page.deck).toBe(deck);
+		expect(page.lastBuild).toBeNull();
+	});
+
+	it('성공한 세대가 아직 없으면 세대 없이 덱과 마지막 빌드 결과만 싣는다', () => {
+		const lastBuild = { ok: false as const, errors: [{ rule: 'compile-failed', scene: null, message: 'x' }] };
+		expect(embedPage({ generation: null, lastBuild }, deckNotChosen())).toEqual({
+			generation: null,
+			deck: { ok: false, errors: [{ rule: 'deck-not-chosen', path: '', message: expect.stringContaining('?deck=') }] },
+			lastBuild
+		});
 	});
 });

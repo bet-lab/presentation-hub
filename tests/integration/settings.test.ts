@@ -70,4 +70,12 @@ describe('readHubSettings', () => {
 		expect(dir.endsWith('presentation-hub')).toBe(true);
 		expect(dir.startsWith(HUB)).toBe(false);
 	});
+
+	it('HUB_TEST_PAGES 는 값이 정확히 1 일 때만 시험용 페이지를 연다', () => {
+		expect(readHubSettings({}).testPages).toBe(false);
+		for (const value of ['', '0', 'true', 'yes', ' 1', '1 ', '01']) {
+			expect(readHubSettings({ HUB_TEST_PAGES: value }).testPages, JSON.stringify(value)).toBe(false);
+		}
+		expect(readHubSettings({ HUB_TEST_PAGES: '1' }).testPages).toBe(true);
+	});
 });
