@@ -351,7 +351,7 @@ type FieldJson =
 | 규칙 | 걸리는 것 |
 | --- | --- |
 | `theme-syntax` | CSS로 읽지 못했다. `:nth-child()`·`:nth-last-child()`의 인자가 `An+B`나 `An+B of <선택자>`가 아닌 것도 여기다 |
-| `theme-selector` | 선택자가 테마 뿌리에서 시작하지 않거나(조상, 다른 테마 id, 뿌리 선택자에 덧붙은 조각), 뿌리 뒤의 결합자가 자손·자식이 아니거나, `:is()`·`:where()`·`:not()`·`:nth-child(… of S)`의 인자에 결합자가 있거나, `:has()`·`:host`·`:root`·`:scope`나 모르는 함수형 의사 클래스를 썼다. 중첩은 편 뒤에 본다 |
+| `theme-selector` | 선택자가 테마 뿌리에서 시작하지 않거나(조상, 다른 테마 id, 뿌리 선택자에 덧붙은 다른 선택자), 뿌리 뒤의 결합자가 자손·자식이 아니거나, `:is()`·`:where()`·`:not()`·`:nth-child(… of S)`의 인자에 결합자가 있거나, `:has()`·`:host`·`:root`·`:scope`나 모르는 함수형 의사 클래스를 썼다. 중첩은 편 뒤에 본다 |
 | `theme-at-rule` | `@font-face`·`@keyframes`·`@media`·`@supports` 밖의 at 규칙(`@import` 등)이거나, 스타일 규칙 안에 둔 `@font-face`·`@keyframes`다 |
 | `theme-var-place` | 사용자 정의 속성(`--*`)을 테마 뿌리 선택자 그 자체가 아닌 규칙에서 선언했다 |
 | `theme-var` | `var()`가 뿌리에서 조건 없이 선언하지 않은 이름(허브 토큰 등)을 부르거나, 이름끼리 돌아서 부르거나, `inherit()`·`style()`을 썼다 |
