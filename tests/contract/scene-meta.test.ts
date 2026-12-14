@@ -1,6 +1,6 @@
-// 장면 메타 계약. 만드는 쪽(scene-kit 의 sceneMeta)과 싣고 읽는 쪽(stage-build 의 세대 목록, deck-catalog 의 덱 검사)이
-// 꼴을 따로 적는다. 여기서 셋이 같은지 본다: 타입이 서로 대입되고, 실제로 빌드한 세대 목록의 meta 가 sceneMeta(def) 와
-// 값도 열쇠 차례도 같으며, deck-catalog 가 그 목록을 받아 덱의 칸을 검사한다.
+// 장면 메타 계약. 만드는 쪽(scene-kit 의 sceneMeta)과 싣고 읽는 쪽(stage-build 의 세대 목록, deck-catalog 의 덱 검사,
+// timeline 의 펴기)이 꼴을 따로 적는다. 여기서 넷이 같은지 본다: 타입이 서로 대입되고, 실제로 빌드한 세대 목록의 meta 가
+// sceneMeta(def) 와 값도 열쇠 차례도 같으며, deck-catalog 가 그 목록을 받아 덱의 칸을 검사하고, timeline 이 그 목록으로 덱을 편다.
 // build/ 없이 소스의 buildGeneration 을 이 프로세스에서 부른다. 시험이 만드는 것은 모두 리포 밖 임시 폴더에 둔다.
 import { cp, mkdir, readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
@@ -26,6 +26,11 @@ import {
 	type FieldJson,
 	type SceneMetaJson
 } from '../../src/slices/stage-build/index.server.ts';
+import {
+	expandDeck,
+	type FieldJson as TimelineFieldJson,
+	type SceneMetaJson as TimelineSceneMetaJson
+} from '../../src/slices/timeline/index.ts';
 import { HUB, quietLog, tempDir } from '../helpers/build.ts';
 import { copyFixtureContent, type FixtureContent } from '../helpers/content.ts';
 import fieldKinds from './scenes/sample-card--field-kinds/scene.ts';
@@ -36,6 +41,8 @@ const sameMeta: Same<KitSceneMetaJson, SceneMetaJson> = true;
 const sameField: Same<KitFieldJson, FieldJson> = true;
 const sameDeckMeta: Same<KitSceneMetaJson, DeckSceneMetaJson> = true;
 const sameDeckField: Same<KitFieldJson, DeckFieldJson> = true;
+const sameTimelineMeta: Same<KitSceneMetaJson, TimelineSceneMetaJson> = true;
+const sameTimelineField: Same<KitFieldJson, TimelineFieldJson> = true;
 
 // 빌드하는 장면의 선언. 허브의 장면, 시험용 내용의 장면, 이 시험의 장면
 const declared = import.meta.glob<SceneDef>(['../../src/scenes/*/scene.ts', '../fixtures/content/scenes/*/scene.ts'], {
@@ -65,8 +72,15 @@ afterAll(async () => {
 });
 
 describe('장면 메타 계약', () => {
-	it('scene-kit, stage-build, deck-catalog 가 적은 장면 메타의 타입이 같다', () => {
-		expect([sameMeta, sameField, sameDeckMeta, sameDeckField]).toEqual([true, true, true, true]);
+	it('scene-kit, stage-build, deck-catalog, timeline 이 적은 장면 메타의 타입이 같다', () => {
+		expect([sameMeta, sameField, sameDeckMeta, sameDeckField, sameTimelineMeta, sameTimelineField]).toEqual([
+			true,
+			true,
+			true,
+			true,
+			true,
+			true
+		]);
 	});
 
 	it('시험용 내용의 세대 목록에 장면마다 meta 가 있고 sceneMeta(def) 와 같다', async () => {
@@ -177,5 +191,38 @@ describe('장면 메타 계약', () => {
 			ok: false,
 			errors: [{ rule: 'prop-field', path: '/segments/0/props/align' }]
 		});
+	});
+
+	it('timeline 은 세대의 장면 메타 목록을 받아, 그 장면이 선언한 beatDur 로 기준 시각을 편다', () => {
+		// 빌더가 실제로 낸 메타를 창 사이 메시지처럼 한 번 글로 썼다 읽어 넘긴다. 꼴이 어긋나면 timeline 이 목록을 읽지 못해 던진다
+		const scenes = JSON.parse(JSON.stringify(sceneMetasOf({ generation: built, lastBuild: null })));
+		const segment = (id: string, scene: string) => ({
+			id,
+			scene,
+			sceneVersion: 1,
+			seed: 0,
+			props: {},
+			beats: [{ at: 0.5 }, { at: 1 }]
+		});
+		const deck = {
+			v: 1,
+			id: 'beat-durations',
+			title: '박자',
+			canvas: { w: 1280, h: 720 },
+			theme: 'default',
+			// field-kinds 는 beatDur 600 을 적었고, sample-card 는 적지 않아 800 이다
+			segments: [segment('declared', 'sample-card--field-kinds'), segment('default', 'sample-card')]
+		};
+		const timeline = expandDeck(deck, scenes);
+		if ('errors' in timeline) throw new Error(JSON.stringify(timeline.errors));
+		expect(timeline.segments.map((s) => s.sceneFound)).toEqual([true, true]);
+		expect(timeline.stops.map((s) => [s.segment, s.at, s.dur])).toEqual([
+			[0, 0, 500],
+			[0, 0.6, 600],
+			[0, 1.2, 600],
+			[1, 0, 500],
+			[1, 0.8, 800],
+			[1, 1.6, 800]
+		]);
 	});
 });

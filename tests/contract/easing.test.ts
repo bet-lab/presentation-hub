@@ -1,8 +1,9 @@
-// 이징 계약. 이징 곡선은 덱의 움직임을 재는 쪽과 장면이 쓰는 쪽(scene-kit)이 저마다 갖는다. 서로 import할 수 없는
+// 이징 계약. 이징 곡선은 덱의 움직임을 재는 쪽(timeline)과 장면이 쓰는 쪽(scene-kit)이 저마다 갖는다. 서로 import할 수 없는
 // 자리라서, 같은 이름이 두 곳에서 다른 곡선이 되지 않게 여기서 이름과 견본 값을 묶는다.
 // 표를 가진 쪽은 SIDES 에 더한다. 모든 쪽이 아래 이름과 견본 값을 지켜야 한다.
 import { describe, expect, it } from 'vitest';
 import { ease, EASE_NAMES } from '../../src/scene-kit/core.ts';
+import { ease as timelineEase, EASE_NAMES as TIMELINE_EASE_NAMES } from '../../src/slices/timeline/index.ts';
 
 // CSS 의 다섯 키워드. 차례도 약속이다
 const NAMES = ['linear', 'ease', 'ease-in', 'ease-out', 'ease-in-out'] as const;
@@ -32,7 +33,10 @@ const bezier = (a: number, b: number, s: number): number =>
 
 type Side = { side: string; names: readonly string[]; ease: (name: Name, t: number) => number };
 
-const SIDES: Side[] = [{ side: 'scene-kit', names: EASE_NAMES, ease: (name, t) => ease(name, t) }];
+const SIDES: Side[] = [
+	{ side: 'scene-kit', names: EASE_NAMES, ease: (name, t) => ease(name, t) },
+	{ side: 'timeline', names: TIMELINE_EASE_NAMES, ease: (name, t) => timelineEase(name, t) }
+];
 
 describe.each(SIDES)('이징 계약: $side', ({ names, ease: curve }) => {
 	it('이름은 CSS 의 다섯이고 차례가 같다', () => {
