@@ -128,7 +128,7 @@ description: 발표 허브의 내용 폴더에서 덱 파일(decks/<덱 id>/deck
 | `unknown-scene` | 경고 | 구간의 장면이 없다. 칸 검사를 건너뛰고, 재생이 들어오면 그 구간은 '없는 장면'으로 그린다. 장면 id 를 고치거나 장면을 더한다 |
 | `scene-version-newer` | 경고 | 구간의 `sceneVersion` 이 장면의 지금 `version` 보다 크다. 칸 검사를 건너뛰고, 재생이 들어오면 그 구간만 그리지 못한다. 장면을 그 판으로 올린다 |
 
-덱 id 꼴이 아닌 이름으로 열면 `invalid-deck-id`, 그 id 의 `deck.json` 이 없으면 `deck-not-found` 다. 덱 목록은 읽지 못한 덱(`deck-unreadable` 포함)을 따로 모아 그 까닭과 함께 보이고, 나머지 덱은 그대로 읽는다.
+덱 id 꼴이 아닌 이름으로 열면 `invalid-deck-id`, 그 id 의 `deck.json` 이 없으면 `deck-not-found` 다. 허브는 덱 목록을 읽을 때 읽지 못한 덱(`deck-unreadable` 포함)을 그 까닭과 함께 따로 모으고, 나머지 덱은 그대로 읽는다. 그 목록을 보이는 화면은 아직 없다.
 
 ## 판
 

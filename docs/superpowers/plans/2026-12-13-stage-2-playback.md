@@ -552,7 +552,7 @@ git add -A && git commit -m "feat: 허브 UI 스택과 테마 뿌리를 들이�
 
 ### 작업 4a: 무대(`stage`)
 
-> **PR B에서 넘긴 것.** `expandDeck` 은 장면 메타 목록의 꼴이 틀리면 던지고, 덱이 거절이면 메타를 읽지 않는다. 덱 판정과 무관하게 먼저 던지게 할지, 발표 화면이 죽지 않게 어디서 받을지 여기서 정한다. 편 결과의 `props`·`params` 는 받은 덱의 객체를 그대로 가리킨다. 엔진이 그 값을 고치지 않는다는 것을 시험으로 묶는다. 장면보다 새 `sceneVersion` 은 편 결과에 드러나지 않으므로 `stage` 가 장면 모듈의 판과 견준다. 이어 가기의 짝은 씨앗을 보지 않는다(설계 6.4절의 조건대로다. 6.3절은 씨앗이 같다는 것을 전제로 둔다). 씨앗이 다른 짝을 어떻게 그릴지 여기서 정한다. `stage/player.client.ts` 의 계산된 import 한 개는 아키텍처 검사가 값을 보지 못하므로 그 파일을 고칠 때 다시 본다.
+> **PR B에서 넘긴 것.** `expandDeck` 은 장면 메타 목록의 꼴이 틀리면 던지고, 덱이 거절이면 메타를 읽지 않는다. 덱 판정과 무관하게 먼저 던지게 할지, 발표 화면이 죽지 않게 어디서 받을지 여기서 정한다. 편 결과의 `props`·`params` 는 받은 덱의 객체를 그대로 가리킨다. 엔진이 그 값을 고치지 않는다는 것을 시험으로 묶는다. 편 결과에는 구간의 `sceneVersion` 이 그대로 실리지만, 장면보다 새 판인지 견준 결과는 없다. `stage` 가 장면 모듈의 판과 견준다. 이어 가기의 짝은 씨앗을 보지 않는다(설계 6.4절의 조건대로다. 6.3절은 씨앗이 같다는 것을 전제로 둔다). 씨앗이 다른 짝을 어떻게 그릴지 여기서 정한다. `stage/player.client.ts` 의 계산된 import 한 개는 아키텍처 검사가 값을 보지 못하므로 그 파일을 고칠 때 다시 본다.
 
 **Files:**
 - Create: `src/slices/stage/{segment.model.ts,deck-player.client.ts,animations.client.ts,ready.client.ts,webgl.client.ts,migrate.client.ts,scene-version.decide.ts,ports.ts}` 와 `*.test.ts`
@@ -633,7 +633,7 @@ git add -A && git commit -m "feat: 무대가 구간 셋을 띄우고 준비됨�
 
 ### 작업 4b: 재생(`playback`)
 
-> **PR B에서 넘긴 것.** 자르기와 `enter` 가 없는 구간의 이동 시간은 0ms 이고 멈춤점의 `dur: 0` 도 받는다. 이동 시간이 0이면 경과 시간을 나누지 않고 `t = 1` 로 본다(0/0 을 `moveProgress`·`ease` 에 넘기면 던진다). 이 규칙의 시험을 둔다. `timeline` 의 `ease` 는 유한하지 않은 `t` 에 던지고 `scene-kit` 의 `ease` 는 NaN 을 돌려준다. 모르는 이징 이름은 두 쪽 모두 `ease-in-out` 으로 셈한다. 두 쪽을 맞출지 여기서 정한다.
+> **PR B에서 넘긴 것.** 자르기와 `enter` 가 없는 구간의 이동 시간은 0ms 이고 멈춤점의 `dur: 0` 도 받는다. 이동 시간이 0이면 경과 시간을 나누지 않고 `t = 1` 로 본다(0/0 을 `moveProgress`·`ease` 에 넘기면 던진다). 이 규칙의 시험을 둔다. `t` 가 NaN 이면 `timeline` 의 `ease` 는 던지고 `scene-kit` 의 `ease` 는 NaN 을 돌려준다(무한대는 두 쪽 모두 0 과 1 로 자른다). 모르는 이징 이름은 `timeline` 이 `ease-in-out` 으로 셈하고 `scene-kit` 은 던진다. 두 쪽을 맞출지 여기서 정한다.
 
 **Files:**
 - Create: `src/slices/playback/{millis.values.ts,state.model.ts,step.decide.ts,keys.decide.ts,step.wire.ts,index.ts}` 와 `*.test.ts`
