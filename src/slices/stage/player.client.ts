@@ -1,3 +1,5 @@
+import { BootRejected, type Boot } from './boot.model.ts';
+import { readBoot } from './boot.wire.ts';
 import type { LoadSeq } from './canvas.values.ts';
 import { LoadRejected, ReplyTarget, type Load } from './load.model.ts';
 import {
@@ -189,6 +191,20 @@ export function createPlayer(o: PlayerOptions): { close(): void } {
 			clear();
 		}
 	};
+}
+
+/**
+ * 문서의 부트 값(<script type="application/json" id="ph-boot">). 없으면 embed 와 글꼴 한도 15초다.
+ * 틀린 부트 값은 허브 서버(작업 6)나 시험이 넣은 값의 결함이라 던진다. 기본값으로 가면 present·capture 를 뜻한 문서가
+ * embed 로 떠서 결함이 숨기 때문이다. 플레이어는 시작하지 않고, 까닭은 문서의 콘솔에 남는다.
+ */
+export function documentBoot(doc: Document): Boot {
+	const script = doc.querySelector('script#ph-boot[type="application/json"]');
+	const read = readBoot(script === null ? null : (script.textContent ?? ''));
+	if (read instanceof BootRejected) {
+		throw new Error(`부트 값(#ph-boot)의 칸이 맞지 않다: ${read.fields.map((f) => f.text).join(', ')}`);
+	}
+	return read;
 }
 
 /** 문서에 건 스타일이 읽히기를 기다린다 */
