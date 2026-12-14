@@ -1,5 +1,5 @@
 // 경계. 허브 화면과 플레이어가 주고받는 메시지, 장면 청크의 모듈, 구운 HTML 의 매체 표를 읽고 쓴다.
-import type { Mount, SceneInput } from '@presentation-hub/scene-kit';
+import type { Mount, SceneInput } from '@presentation-hub/scene-kit/core';
 import * as v from 'valibot';
 import {
 	ChunkUrl,

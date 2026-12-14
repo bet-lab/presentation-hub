@@ -218,37 +218,107 @@ const packageName = (spec: string): string => {
 
 const isObject = (value: unknown): value is Record<string, unknown> => typeof value === 'object' && value !== null;
 
-// package.json 의 조건부 대상에서 첫 문자열을 고른다
-const pickTarget = (value: unknown): string | null => {
-	if (typeof value === 'string') return value;
-	if (!isObject(value)) return null;
-	for (const key of ['types', 'svelte', 'browser', 'import', 'default']) {
-		const picked = pickTarget(value[key]);
-		if (picked !== null) return picked;
+// ---------- package.json 의 exports·imports ----------
+//
+// Node 의 풀이(PACKAGE_EXPORTS_RESOLVE, PACKAGE_TARGET_RESOLVE)와 Vite 의 풀이를 그대로 따른다.
+// 조건은 고정한 우선순위가 아니라 객체에 적힌 차례로 보고, 켜진 조건 가운데 처음 맞는 것을 고른다.
+// 패턴은 적힌 차례가 아니라 `*` 앞부분이 긴 것부터 맞춘다. 대상이 null 이면 내주지 않는다는 뜻이다.
+
+/**
+ * 이 리포의 코드가 풀리는 실행 환경마다 켜지는 조건. `default` 는 어디서나 맞는다.
+ * `types` 는 TypeScript 만 켜므로 어디에도 없다. `require` 는 CommonJS 로 부를 때만 켜진다.
+ */
+const ENVIRONMENTS: ReadonlySet<string>[] = [
+	// Vite 가 브라우저 번들을 묶을 때(Svelte 플러그인이 svelte 를 더한다). 개발과 빌드
+	new Set(['svelte', 'browser', 'module', 'import', 'development']),
+	new Set(['svelte', 'browser', 'module', 'import', 'production']),
+	// Vite 가 서버 쪽 번들(SSR, 빌더)을 묶을 때
+	new Set(['svelte', 'node', 'module', 'import', 'development']),
+	new Set(['svelte', 'node', 'module', 'import', 'production']),
+	// 번들에 넣지 않은 모듈을 Node 가 직접 풀 때
+	new Set(['node', 'import', 'module-sync', 'node-addons'])
+];
+
+/** 대상 하나를 푼다. undefined 는 맞는 조건이 없다는 뜻이고, null 은 내주지 않는다고 적었다는 뜻이다. */
+const resolveTarget = (
+	target: unknown,
+	match: string | null,
+	conditions: ReadonlySet<string>
+): string | null | undefined => {
+	if (typeof target === 'string') return match === null ? target : target.replaceAll('*', match);
+	if (target === null) return null;
+	if (Array.isArray(target)) {
+		// 풀리는 첫 대상을 고른다. 내주지 않는다고 적은 항목(null)은 넘어가되, 끝까지 없으면 그 뜻을 남긴다
+		let refused = false;
+		for (const item of target) {
+			const resolved = resolveTarget(item, match, conditions);
+			if (typeof resolved === 'string') return resolved;
+			if (resolved === null) refused = true;
+		}
+		return refused ? null : undefined;
 	}
-	// node, require 같은 다른 조건
-	for (const inner of Object.values(value)) {
-		const picked = pickTarget(inner);
-		if (picked !== null) return picked;
+	if (!isObject(target)) return null;
+	for (const [condition, inner] of Object.entries(target)) {
+		if (condition !== 'default' && !conditions.has(condition)) continue;
+		const resolved = resolveTarget(inner, match, conditions);
+		if (resolved !== undefined) return resolved;
+	}
+	return undefined;
+};
+
+// Node 의 PATTERN_KEY_COMPARE: `*` 앞부분이 긴 패턴이 먼저고, 같으면 전체가 긴 패턴이 먼저다
+const comparePatterns = (a: string, b: string): number => {
+	const baseA = a.indexOf('*') + 1;
+	const baseB = b.indexOf('*') + 1;
+	if (baseA !== baseB) return baseB - baseA;
+	return b.length - a.length;
+};
+
+/** 표(exports 의 하위 경로 표나 imports)에서 열쇠 하나를 푼다. 글자 그대로의 열쇠가 패턴보다 먼저다. */
+const resolveKey = (map: Record<string, unknown>, key: string, conditions: ReadonlySet<string>): string | null => {
+	if (Object.hasOwn(map, key) && !key.includes('*')) return resolveTarget(map[key], null, conditions) ?? null;
+	const patterns = Object.keys(map)
+		.filter((pattern) => pattern.includes('*') && pattern.indexOf('*') === pattern.lastIndexOf('*'))
+		.sort(comparePatterns);
+	for (const pattern of patterns) {
+		const star = pattern.indexOf('*');
+		const head = pattern.slice(0, star);
+		const tail = pattern.slice(star + 1);
+		if (!key.startsWith(head) || key === head) continue;
+		if (tail !== '' && !(key.endsWith(tail) && key.length >= pattern.length)) continue;
+		// 처음 맞은 패턴이 답이다. 그 대상이 null 이어도 덜 구체적인 패턴으로 넘어가지 않는다
+		return resolveTarget(map[pattern], key.slice(head.length, key.length - tail.length), conditions) ?? null;
 	}
 	return null;
 };
 
-// `#a/*` 꼴의 package.json imports·exports 를 푼다
-const matchPattern = (map: Record<string, unknown>, key: string): string | null => {
-	if (key in map) return pickTarget(map[key]);
-	for (const [pattern, value] of Object.entries(map)) {
-		const star = pattern.indexOf('*');
-		if (star < 0) continue;
-		const head = pattern.slice(0, star);
-		const tail = pattern.slice(star + 1);
-		if (key.startsWith(head) && key.endsWith(tail) && key.length >= head.length + tail.length) {
-			const target = pickTarget(value);
-			if (target !== null) return target.replace('*', key.slice(head.length, key.length - tail.length));
-		}
-	}
-	return null;
+/** exports 에서 하위 경로(`.` 이나 `./이름`)를 한 환경의 조건으로 푼다. */
+const resolveExport = (exports: unknown, subpath: string, conditions: ReadonlySet<string>): string | null => {
+	const keys = isObject(exports) && !Array.isArray(exports) ? Object.keys(exports) : [];
+	const dotted = keys.filter((key) => key.startsWith('.')).length;
+	// 하위 경로 열쇠와 조건 열쇠를 섞어 적은 exports 는 Node 가 받지 않는다
+	if (dotted > 0 && dotted < keys.length) return null;
+	const target =
+		dotted > 0 && isObject(exports)
+			? resolveKey(exports, subpath, conditions)
+			: subpath === '.'
+				? (resolveTarget(exports, null, conditions) ?? null)
+				: null;
+	// 패키지 밖을 가리킬 수 있는 대상은 받지 않는다
+	return target !== null && target.startsWith('./') && !target.split('/').includes('..') ? target : null;
 };
+
+/** 환경마다 푼 대상. 차례는 ENVIRONMENTS 와 같다. */
+const everywhere = (resolve: (conditions: ReadonlySet<string>) => string | null): (string | null)[] =>
+	ENVIRONMENTS.map(resolve);
+
+/** 모든 환경이 같은 답을 냈으면 그 답을, 갈리면 undefined 를 돌려준다. */
+const agreed = (targets: (string | null)[]): string | null | undefined => {
+	const first = targets[0] ?? null;
+	return targets.every((target) => target === first) ? first : undefined;
+};
+
+const SPLIT_BY_ENVIRONMENT = '실행 환경의 조건에 따라 대상이 달라져 한 파일로 풀 수 없다';
 
 // SvelteKit 의 라우트 파일 문법(create_manifest_data): 컴포넌트는 `+page@<아무 이름>`, universal 모듈은 `+page`·`+layout`
 const isRouteEntry = (base: string): boolean => {
@@ -859,7 +929,9 @@ export class Analysis {
 				if (text !== undefined) {
 					const pkg: unknown = JSON.parse(text);
 					const imports = isObject(pkg) && isObject(pkg.imports) ? pkg.imports : null;
-					const target = imports === null ? null : matchPattern(imports, spec);
+					if (imports === null) return fail;
+					const target = agreed(everywhere((conditions) => resolveKey(imports, spec, conditions)));
+					if (target === undefined) return { kind: 'unresolved', reason: SPLIT_BY_ENVIRONMENT };
 					if (target === null || !target.startsWith('./')) return fail;
 					const full = posix.normalize(posix.join(dir === '.' ? '' : dir, target));
 					return this.files.has(full) ? { kind: 'repo', path: full } : fail;
@@ -901,14 +973,16 @@ export class Analysis {
 			const fail: Target = { kind: 'unresolved', reason: '작업 공간 패키지의 파일로 풀리지 않는다' };
 			const sub = spec.slice(name.length);
 			const pkg: unknown = JSON.parse(this.files.get(`${dir}/package.json`) ?? '{}');
-			let target: string | null = null;
+			let target: string | null;
 			if (isObject(pkg) && pkg.exports !== undefined) {
+				// 리포 안의 파일로 풀리는 패키지는 어느 환경에서 풀어도 같은 파일이어야 그래프가 하나다
 				const exports = pkg.exports;
-				const keyed = isObject(exports) && Object.keys(exports).some((key) => key.startsWith('.'));
-				if (keyed) target = matchPattern(exports, `.${sub}`);
-				else if (sub === '') target = pickTarget(exports);
+				const found = agreed(everywhere((conditions) => resolveExport(exports, `.${sub}`, conditions)));
+				if (found === undefined) return { kind: 'unresolved', reason: SPLIT_BY_ENVIRONMENT };
+				target = found;
 			} else if (sub === '') {
-				const main = isObject(pkg) ? (pickTarget(pkg.types) ?? pickTarget(pkg.main)) : null;
+				const text = (value: unknown): string | null => (typeof value === 'string' ? value : null);
+				const main = isObject(pkg) ? (text(pkg.types) ?? text(pkg.main)) : null;
 				target = main ?? (this.files.has(`${dir}/index.ts`) ? './index.ts' : './index.js');
 			} else {
 				target = `.${sub}`;
@@ -933,10 +1007,11 @@ export class Analysis {
 		const missing: Target = { kind: 'unresolved', reason: '패키지가 내주지 않는 하위 경로' };
 		const pkg: unknown = JSON.parse(readFileSync(pkgPath, 'utf8'));
 		if (isObject(pkg) && pkg.exports !== undefined) {
+			// 바깥 패키지는 대상 파일이 아니라 그 하위 경로를 내주는지만 본다. 어느 한 환경에서 풀리면 내주는 것이다
 			const exports = pkg.exports;
-			const keyed = isObject(exports) && Object.keys(exports).some((key) => key.startsWith('.'));
-			const target = keyed ? matchPattern(exports, `.${sub}`) : null;
-			return target !== null && existsSync(path.join(dir, target)) ? { kind: 'package', name } : missing;
+			const targets = everywhere((conditions) => resolveExport(exports, `.${sub}`, conditions));
+			const exported = targets.some((target) => target !== null && existsSync(path.join(dir, target)));
+			return exported ? { kind: 'package', name } : missing;
 		}
 		const file = path.join(dir, sub);
 		const candidates = [file, `${file}.js`, path.join(file, 'index.js')];
@@ -1049,6 +1124,27 @@ export class Analysis {
 		return this.svelteOf(sf.fileName) ?? this.rel(sf.fileName);
 	}
 }
+
+const packageNeedsCache = new Map<string, boolean>();
+
+/**
+ * 설치된 패키지가 제 package.json 의 dependencies·peerDependencies 에 그 의존성을 적었는가.
+ * 한 단계만 본다. 의존성의 의존성까지 따라가지는 않는다.
+ */
+export const packageNeeds = (name: string, dependency: string): boolean => {
+	const key = `${name}\n${dependency}`;
+	const known = packageNeedsCache.get(key);
+	if (known !== undefined) return known;
+	const pkgPath = path.join(REPO_ROOT, 'node_modules', name, 'package.json');
+	let needs = false;
+	if (existsSync(pkgPath)) {
+		const pkg: unknown = JSON.parse(readFileSync(pkgPath, 'utf8'));
+		const lists = isObject(pkg) ? [pkg.dependencies, pkg.peerDependencies] : [];
+		needs = lists.some((list) => isObject(list) && Object.hasOwn(list, dependency));
+	}
+	packageNeedsCache.set(key, needs);
+	return needs;
+};
 
 const isKitSource = (fileName: string): boolean => {
 	const normalized = fileName.split(path.sep).join('/');

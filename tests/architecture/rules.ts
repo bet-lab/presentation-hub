@@ -10,6 +10,7 @@ import {
 	isServerOnly,
 	isShellFile,
 	isSliceFace,
+	packageNeeds,
 	roleOf,
 	sliceOf,
 	walkSvelte,
@@ -63,6 +64,38 @@ const trace = (
 		}
 	}
 	return null;
+};
+
+/**
+ * 간선 하나에서 출발해 닿는 hit 파일마다 거기까지의 경로를 하나씩 모은다.
+ * hit 인 파일과 pass 가 거짓인 파일에서는 더 따라가지 않는다.
+ * trace 는 가장 가까운 하나만 돌려주므로, 허락한 대상 옆에 함께 닿는 다른 대상을 봐야 하는 규칙은 이것을 쓴다.
+ */
+const traceAll = (
+	a: Analysis,
+	edge: Edge,
+	hit: (p: string) => boolean,
+	pass: (p: string) => boolean
+): string[][] => {
+	if (edge.target.kind !== 'repo') return [];
+	const found: string[][] = [];
+	const queue: string[][] = [[edge.target.path]];
+	const seen = new Set<string>([edge.from]);
+	while (queue.length > 0) {
+		const chain = queue.shift() ?? [];
+		const current = chain[chain.length - 1] ?? '';
+		if (seen.has(current)) continue;
+		seen.add(current);
+		if (hit(current)) {
+			found.push(chain);
+			continue;
+		}
+		if (!pass(current)) continue;
+		for (const next of a.edges(current)) {
+			if (next.target.kind === 'repo' && !seen.has(next.target.path)) queue.push([...chain, next.target.path]);
+		}
+	}
+	return found;
 };
 
 const via = (from: string, chain: string[]): string => [from, ...chain].join(' → ');
@@ -304,39 +337,105 @@ const roleImports: Rule = (files) => {
 	return uniq(out);
 };
 
+// scene-kit 의 공개 진입점. 전체 면(장면이 쓰는 면)과 Svelte 없는 면이다.
+const SCENE_KIT_ENTRY = 'src/scene-kit/index.ts';
+const SCENE_KIT_CORE = 'src/scene-kit/core.ts';
+
+/**
+ * scene-kit 에 닿는 슬라이스는 stage 뿐이고, stage 와 배선이 닿는 scene-kit 파일은 두 공개 진입점뿐이다.
+ * 적힌 이름(패키지 이름, 하위 경로, 상대 경로)이 아니라 풀린 파일로 본다. 타입 전용 import, 다시 내보내기,
+ * import() 도 같은 간선이다. 슬라이스도 배선도 아닌 파일(platform, hub-ui)을 거쳐 닿는 길도 따라가고,
+ * 길이 처음 닿는 scene-kit 파일을 대상으로 본다.
+ */
 const sceneKitUser: Rule = (files) => {
 	const a = analyze(files);
 	const out: Violation[] = [];
-	for (const p of sliceCode(a)) {
+	const relay = (q: string): boolean => sliceOf(q) === null && !a.isWiring(q);
+	const isEntry = (q: string): boolean => q === SCENE_KIT_ENTRY || q === SCENE_KIT_CORE;
+	for (const p of a.code.filter((q) => sliceOf(q) !== null || a.isWiring(q))) {
+		const own = sliceOf(p);
 		for (const edge of a.edges(p)) {
-			// 적힌 이름이 아니라 풀린 파일로 본다
-			if (edge.target.kind !== 'repo' || !isSceneKit(edge.target.path)) continue;
-			if (sliceOf(p) !== 'stage') {
-				out.push({
-					rule: 'scene-kit-user',
-					path: p,
-					line: edge.line,
-					message: 'scene-kit 을 import하는 슬라이스는 stage 뿐이다'
-				});
-			} else if (edge.target.path !== 'src/scene-kit/index.ts') {
-				out.push({
-					rule: 'scene-kit-user',
-					path: p,
-					line: edge.line,
-					message: `stage 는 scene-kit 의 공개 진입점만 import한다: ${edge.target.path}`
-				});
+			for (const chain of traceAll(a, edge, isSceneKit, relay)) {
+				const target = chain[chain.length - 1] ?? '';
+				if (own !== null && own !== 'stage') {
+					out.push({
+						rule: 'scene-kit-user',
+						path: p,
+						line: edge.line,
+						message: `scene-kit 에 닿는 슬라이스는 stage 뿐이다: ${via(p, chain)}`
+					});
+				} else if (!isEntry(target)) {
+					const who = own === null ? '배선은' : 'stage 는';
+					out.push({
+						rule: 'scene-kit-user',
+						path: p,
+						line: edge.line,
+						message: `${who} scene-kit 의 공개 진입점(index.ts, core.ts)만 import한다: ${via(p, chain)}`
+					});
+				}
 			}
 		}
 	}
 	return uniq(out);
 };
 
+// Svelte 컴파일러가 읽는 파일. import 문이 없어도 컴파일한 결과가 Svelte 런타임을 부른다.
+const SVELTE_FILE = /\.svelte(\.[jt]s)?$/;
+
+/** 이 간선이 리포 밖에서 Svelte 런타임을 끌어오면 그 이름, 아니면 null. */
+const svelteOutside = (edge: Edge): string | null => {
+	const t = edge.target;
+	if (t.kind === 'package') {
+		if (t.name === 'svelte') return edge.spec;
+		// 설치된 패키지가 제 package.json 에 svelte 를 의존성으로 적었다(@sveltejs/kit 같은 것)
+		return packageNeeds(t.name, 'svelte') ? `${edge.spec}(svelte 에 기대는 패키지)` : null;
+	}
+	// SvelteKit 이 내주는 $app/* 는 Svelte 런타임 위에서 돈다. $env/* 와 ./$types 는 값이나 타입뿐이다
+	if (t.kind === 'kit' && t.name.startsWith('$app/')) return `${edge.spec}(SvelteKit 런타임)`;
+	return null;
+};
+
+/**
+ * 간선 하나에서 svelte 로 가는 길. 없으면 null.
+ * 길의 끝은 패키지 svelte(하위 경로 포함), svelte 에 기대는 패키지, $app/*, 또는 리포의 .svelte·.svelte.ts·.svelte.js 파일이다.
+ * skip 인 파일은 지나가지 않는다(엔진 슬라이스의 파일은 그 파일의 간선에서 따로 본다).
+ */
+const svelteChain = (a: Analysis, edge: Edge, skip: (p: string) => boolean): string[] | null => {
+	const outside = svelteOutside(edge);
+	if (outside !== null) return [outside];
+	if (edge.target.kind !== 'repo') return null;
+	const queue: string[][] = [[edge.target.path]];
+	const seen = new Set<string>([edge.from]);
+	while (queue.length > 0) {
+		const chain = queue.shift() ?? [];
+		const current = chain[chain.length - 1] ?? '';
+		if (seen.has(current)) continue;
+		seen.add(current);
+		if (skip(current)) continue;
+		if (SVELTE_FILE.test(current)) return chain;
+		for (const next of a.edges(current)) {
+			const name = svelteOutside(next);
+			if (name !== null) return [...chain, name];
+			if (next.target.kind === 'repo' && !seen.has(next.target.path)) queue.push([...chain, next.target.path]);
+		}
+	}
+	return null;
+};
+
+/**
+ * 엔진 슬라이스와 scene-kit 의 core 면에서 svelte 로 가는 import 경로가 없다.
+ * 바로 적은 import만이 아니라 그래프를 끝까지 따라간다. 전체 면(`@presentation-hub/scene-kit`)은 Svelte 어댑터를
+ * 다시 내보내므로, 엔진이 전체 면에서 이름 하나만 가져와도 길이 생긴다.
+ * 타입 전용 import도 간선으로 센다. `import { type X }` 는 verbatimModuleSyntax 에서 부수 효과 import로 남고,
+ * 값과 타입을 가르지 않아야 타입 한 줄을 값으로 바꾸는 수정이 이 규칙을 조용히 지나가지 못한다.
+ * 풀리지 않는 간선과 계산한 주소의 import() 는 unresolved-import 가 실패로 둔다.
+ */
 const engineNoSvelte: Rule = (files) => {
 	const a = analyze(files);
 	const out: Violation[] = [];
 	const engine = (p: string): boolean => ENGINE_SLICES.includes(sliceOf(p) ?? '');
 	for (const file of files.filter((f) => engine(f.path))) {
-		if (file.path.endsWith('.svelte') || file.path.endsWith('.svelte.ts')) {
+		if (SVELTE_FILE.test(file.path)) {
 			out.push({
 				rule: 'engine-no-svelte',
 				path: file.path,
@@ -347,14 +446,27 @@ const engineNoSvelte: Rule = (files) => {
 	}
 	for (const p of a.code.filter(engine)) {
 		for (const edge of a.edges(p)) {
-			if (edge.target.kind === 'package' && edge.target.name === 'svelte') {
+			const chain = svelteChain(a, edge, engine);
+			if (chain !== null) {
 				out.push({
 					rule: 'engine-no-svelte',
 					path: p,
 					line: edge.line,
-					message: `엔진 슬라이스가 svelte 를 import한다: ${edge.spec}`
+					message: `엔진 슬라이스에서 svelte 로 가는 import 경로가 있다: ${via(p, chain)}`
 				});
 			}
+		}
+	}
+	// core 면은 엔진이 쓰든 안 쓰든 Svelte 가 없어야 한다. 배선도 이 면으로 scene-kit 의 값을 읽는다
+	for (const edge of a.code.includes(SCENE_KIT_CORE) ? a.edges(SCENE_KIT_CORE) : []) {
+		const chain = svelteChain(a, edge, () => false);
+		if (chain !== null) {
+			out.push({
+				rule: 'engine-no-svelte',
+				path: SCENE_KIT_CORE,
+				line: edge.line,
+				message: `scene-kit 의 core 면에서 svelte 로 가는 import 경로가 있다: ${via(SCENE_KIT_CORE, chain)}`
+			});
 		}
 	}
 	return uniq(out);

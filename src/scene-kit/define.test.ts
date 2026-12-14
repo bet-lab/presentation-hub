@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { defineScene, list, media, text } from './index.ts';
+import { color, defineScene, list, media, number, select, text } from './index.ts';
 
 const base = {
 	id: 'panning-board',
@@ -69,6 +69,74 @@ describe('defineScene', () => {
 	it('칸 선언의 꼴이 틀리면 던진다', () => {
 		expect(() => defineScene({ ...base, props: { a: { kind: 'text' } } } as never)).toThrow();
 		expect(() => defineScene({ ...base, props: { a: { kind: 'nope', label: 'x' } } } as never)).toThrow();
+	});
+
+	it('number·color·select 칸을 받고, select 의 options 가 비면 던진다', () => {
+		const def = defineScene({
+			...base,
+			props: {
+				count: number({ label: '개수', min: 1, max: 12, step: 1 }),
+				ratio: number({ label: '비율' }),
+				tone: color({ label: '강조색' }),
+				side: select({ label: '자리', options: ['left', 'right'] }),
+				sizes: list(number({ label: '크기' }))
+			}
+		});
+		expect(def.props.count).toEqual({ kind: 'number', label: '개수', min: 1, max: 12, step: 1 });
+		// 적지 않은 범위는 선언에 열쇠가 없다
+		expect(def.props.ratio).toEqual({ kind: 'number', label: '비율' });
+		expect(def.props.tone).toEqual({ kind: 'color', label: '강조색' });
+		expect(def.props.side.options).toEqual(['left', 'right']);
+		expect(def.props.sizes.item.kind).toBe('number');
+
+		const withField = (field: unknown): (() => unknown) => () => defineScene({ ...base, props: { a: field } } as never);
+		expect(withField(select({ label: '자리', options: [] }))).toThrow('options');
+		expect(withField(select({ label: '자리', options: ['left', 'left'] }))).toThrow('options');
+		expect(withField({ kind: 'select', label: '자리' })).toThrow('options');
+		expect(withField({ kind: 'select', label: '자리', options: ['left', 3] })).toThrow('options');
+		expect(withField({ kind: 'select', label: '자리', options: [''] })).toThrow('options');
+		expect(withField({ kind: 'select', options: ['left'] })).toThrow('label');
+		expect(withField({ kind: 'color' })).toThrow('label');
+		expect(withField({ kind: 'number' })).toThrow('label');
+	});
+
+	it('number 칸의 min·max·step 은 유한한 수이고 min 은 max 를 넘지 않으며 step 은 0 보다 크다', () => {
+		const withField = (field: unknown): (() => unknown) => () => defineScene({ ...base, props: { a: field } } as never);
+		expect(withField(number({ label: '수', min: 0, max: 0 }))).not.toThrow();
+		expect(withField(number({ label: '수', min: 2, max: 1 }))).toThrow('min');
+		expect(withField(number({ label: '수', min: Number.NaN }))).toThrow('min');
+		expect(withField(number({ label: '수', max: Infinity }))).toThrow('max');
+		expect(withField({ kind: 'number', label: '수', max: '3' })).toThrow('max');
+		expect(withField(number({ label: '수', step: 0 }))).toThrow('step');
+		expect(withField(number({ label: '수', step: -1 }))).toThrow('step');
+	});
+
+	it('anchors 는 겹치지 않는 문자열 배열, continuable 은 boolean, migrate 는 함수다', () => {
+		const good = defineScene({
+			...base,
+			anchors: ['intro', 'detail'],
+			continuable: true,
+			migrate: (props) => props
+		});
+		expect(good.anchors).toEqual(['intro', 'detail']);
+		expect(() => defineScene({ ...base, anchors: [] })).not.toThrow();
+		expect(() => defineScene({ ...base, continuable: false })).not.toThrow();
+
+		expect(() => defineScene({ ...base, anchors: ['intro', 'intro'] })).toThrow('anchors');
+		expect(() => defineScene({ ...base, anchors: ['intro', 3] } as never)).toThrow('anchors');
+		expect(() => defineScene({ ...base, anchors: [''] })).toThrow('anchors');
+		expect(() => defineScene({ ...base, anchors: 'intro' } as never)).toThrow('anchors');
+		expect(() => defineScene({ ...base, continuable: 'yes' } as never)).toThrow('continuable');
+		expect(() => defineScene({ ...base, continuable: 1 } as never)).toThrow('continuable');
+		expect(() => defineScene({ ...base, migrate: {} } as never)).toThrow('migrate');
+		expect(() => defineScene({ ...base, migrate: 'v2' } as never)).toThrow('migrate');
+	});
+
+	it('version 이 1보다 크면 migrate 가 있어야 한다', () => {
+		expect(() => defineScene({ ...base, version: 2 })).toThrow('migrate');
+		expect(() => defineScene({ ...base, version: 2, migrate: (props) => props })).not.toThrow();
+		// 첫 버전은 옮길 앞 버전이 없다
+		expect(() => defineScene({ ...base, version: 1 })).not.toThrow();
 	});
 
 	it('숫자가 아닌 beats 와 유한하지 않은 beatDur 는 던진다', () => {

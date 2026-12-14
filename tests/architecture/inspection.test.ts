@@ -494,3 +494,307 @@ describe('상속·매핑한 타입의 실제 필드', () => {
 		expect(RULES['port-data'](files)).toEqual([]);
 	});
 });
+
+// ---------- scene-kit 의 두 면과 exports 풀이 ----------
+
+const KIT = '@presentation-hub/scene-kit';
+const TWO_FACES = { '.': './index.ts', './core': './core.ts' };
+
+/** Svelte 없는 core 와, 거기에 어댑터를 더한 전체 면을 가진 scene-kit. 같은 경로의 파일은 뒤의 것으로 바꾼다. */
+const sceneKit = (extra: Record<string, string> = {}, exports: unknown = TWO_FACES): { path: string; text: string }[] => {
+	const files: Record<string, string> = {
+		'pnpm-workspace.yaml': "packages:\n  - 'src/scene-kit'\n",
+		'src/scene-kit/package.json': JSON.stringify({ name: KIT, type: 'module', exports }),
+		'src/scene-kit/contract.ts': 'export type Scene = { mount: () => void };',
+		'src/scene-kit/define.ts': 'export const defineScene = <T>(scene: T): T => scene;',
+		'src/scene-kit/core.ts': "export type { Scene } from './contract.ts';\nexport { defineScene } from './define.ts';",
+		'src/scene-kit/index.ts': "export * from './core.ts';\nexport { svelteScene } from './svelte-scene.svelte.ts';",
+		'src/scene-kit/svelte-scene.svelte.ts': "import { mount } from 'svelte';\nexport const svelteScene = mount;",
+		...extra
+	};
+	return Object.entries(files).map(([path, text]) => ({ path, text }));
+};
+
+describe('engine-no-svelte: scene-kit 을 거쳐 svelte 에 닿는 길', () => {
+	const rule = RULES['engine-no-svelte'];
+	const at = (path: string, text: string, extra: Record<string, string> = {}) => rule([...sceneKit(extra), { path, text }]);
+
+	it.each([
+		['값 import', `import { defineScene } from '${KIT}';`],
+		['타입 전용 import', `import type { Scene } from '${KIT}';`],
+		['이름마다 type 을 단 import', `import { type Scene } from '${KIT}';`],
+		['부수 효과 import', `import '${KIT}';`],
+		['export *', `export * from '${KIT}';`],
+		['타입 다시 내보내기', `export type { Scene } from '${KIT}';`],
+		['동적 import()', `export const load = () => import('${KIT}');`],
+		['타입 자리의 import()', `export type Kit = typeof import('${KIT}');`],
+		['require()', `export const kit = require('${KIT}');`],
+		['상대 경로로 적은 전체 면', "import { defineScene } from '../../scene-kit/index.ts';"],
+		['어댑터 파일을 경로로 바로', "import { svelteScene } from '../../scene-kit/svelte-scene.svelte.ts';"],
+		['glob 으로 모은 scene-kit 파일', "export const all = import.meta.glob('../../scene-kit/*.ts');"]
+	])('엔진 슬라이스가 전체 면에 닿으면 걸린다: %s', (_, text) => {
+		for (const slice of ['timeline', 'playback', 'stage', 'presenter-link']) {
+			const path = `src/slices/${slice}/mount.client.ts`;
+			// glob 은 한 줄에서 여러 파일에 닿는다. 걸린 것은 모두 그 줄이다
+			const found = at(path, text);
+			expect(found.length, slice).toBeGreaterThan(0);
+			for (const violation of found) expect(violation, slice).toMatchObject({ rule: 'engine-no-svelte', path, line: 1 });
+		}
+	});
+
+	it.each([
+		['값 import', `import { defineScene } from '${KIT}/core';`],
+		['타입 전용 import', `import type { Scene } from '${KIT}/core';`],
+		['상대 경로', "import { defineScene } from '../../scene-kit/core.ts';"],
+		['동적 import()', `export const load = () => import('${KIT}/core');`],
+		['svelte 가 아닌 패키지', "import * as v from 'valibot';\nexport const N = v.number();"]
+	])('core 면과 다른 패키지는 통과한다: %s', (_, text) => {
+		expect(at('src/slices/stage/mount.client.ts', text)).toEqual([]);
+	});
+
+	it('엔진이 아닌 슬라이스가 전체 면을 import해도 이 규칙은 걸지 않는다', () => {
+		expect(at('src/slices/catalog/list.client.ts', `import { svelteScene } from '${KIT}';`)).toEqual([]);
+	});
+
+	const stage = 'src/slices/stage/mount.client.ts';
+	const useCore = `import { defineScene } from '${KIT}/core';`;
+	const core = 'src/scene-kit/core.ts';
+
+	it.each([
+		[
+			'다시 내보내기를 두 번 거친 svelte/store',
+			{
+				[core]: "export * from './a.ts';",
+				'src/scene-kit/a.ts': "export * from './b.ts';",
+				'src/scene-kit/b.ts': "export { writable } from 'svelte/store';"
+			}
+		],
+		[
+			'import 문이 없는 .svelte.js',
+			{ [core]: "export { count } from './runes.svelte.js';", 'src/scene-kit/runes.svelte.js': 'export const count = 0;' }
+		],
+		['전체 면으로 되돌아가는 다시 내보내기', { [core]: "export * from './index.ts';" }],
+		['타입 전용으로 적은 svelte', { [core]: "export type { Component } from 'svelte';" }],
+		['.svelte 컴포넌트', { [core]: "export { default as Card } from './Card.svelte';", 'src/scene-kit/Card.svelte': '<p>card</p>' }]
+	])('core 면이 svelte 에 닿으면 core.ts 와 그것을 쓰는 엔진 슬라이스가 걸린다: %s', (_, extra) => {
+		const found = at(stage, useCore, extra);
+		expect(found).toEqual(
+			expect.arrayContaining([
+				expect.objectContaining({ rule: 'engine-no-svelte', path: stage, line: 1 }),
+				expect.objectContaining({ rule: 'engine-no-svelte', path: core, line: 1 })
+			])
+		);
+	});
+
+	it('core 면은 엔진 슬라이스가 쓰지 않아도 svelte 에 닿으면 걸린다', () => {
+		const files = sceneKit({ [core]: "export { tick } from 'svelte';" });
+		expect(rule(files)).toMatchObject([{ rule: 'engine-no-svelte', path: core, line: 1 }]);
+		expect(rule(sceneKit())).toEqual([]);
+	});
+
+	it.each([
+		['Svelte 에 기대는 패키지', "import { error } from '@sveltejs/kit';\nexport const fail = error;", {}],
+		['SvelteKit 이 내주는 $app 모듈', "import { page } from '$app/state';\nexport const current = page;", {}],
+		[
+			'platform 을 거친 svelte',
+			"import { clock } from '../../platform/clock.server.ts';\nexport const now = clock;",
+			{ 'src/platform/clock.server.ts': "import { readable } from 'svelte/store';\nexport const clock = readable(0);" }
+		],
+		[
+			'hub-ui 의 컴포넌트',
+			"import Button from '../../hub-ui/Button.svelte';\nexport const button = Button;",
+			{ 'src/hub-ui/Button.svelte': '<button>ok</button>' }
+		],
+		[
+			'hub-ui 의 .ts 를 거친 컴포넌트',
+			"import { Button } from '../../hub-ui/index.ts';\nexport const button = Button;",
+			{
+				'src/hub-ui/index.ts': "export { default as Button } from './Button.svelte';",
+				'src/hub-ui/Button.svelte': '<button>ok</button>'
+			}
+		]
+	])('scene-kit 밖의 길로 svelte 에 닿아도 걸린다: %s', (_, text, extra) => {
+		const path = 'src/slices/playback/state.server.ts';
+		expect(at(path, text, extra)).toMatchObject([{ rule: 'engine-no-svelte', path, line: 1 }]);
+	});
+
+	it('같은 엔진 슬라이스의 파일을 거친 길은 svelte 를 import한 그 파일에서만 보고한다', () => {
+		const files = [
+			...sceneKit(),
+			{ path: 'src/slices/stage/index.ts', text: "export { mountScene } from './mount.client.ts';" },
+			{ path: stage, text: `import { defineScene } from '${KIT}';\nexport const mountScene = defineScene;` }
+		];
+		expect(rule(files)).toMatchObject([{ path: stage, line: 1 }]);
+	});
+});
+
+describe('scene-kit-user: scene-kit 에 닿는 슬라이스와 그 대상', () => {
+	const rule = RULES['scene-kit-user'];
+	const at = (path: string, text: string, extra: Record<string, string> = {}, exports: unknown = TWO_FACES) =>
+		rule([...sceneKit(extra, exports), { path, text }]);
+
+	it.each([
+		`import type { Scene } from '${KIT}';`,
+		`import { defineScene } from '${KIT}/core';`,
+		"import type { Scene } from '../../scene-kit/index.ts';",
+		"import { defineScene } from '../../scene-kit/core.ts';",
+		`export const load = () => import('${KIT}/core');`
+	])('stage 는 두 공개 진입점을 이름으로도 경로로도 import한다: %s', (text) => {
+		expect(at('src/slices/stage/mount.client.ts', text)).toEqual([]);
+	});
+
+	it.each([
+		["import type { Scene } from '../../scene-kit/contract.ts';", TWO_FACES],
+		["import { defineScene } from '../../scene-kit/define.ts';", TWO_FACES],
+		["import { svelteScene } from '../../scene-kit/svelte-scene.svelte.ts';", TWO_FACES],
+		["export const all = import.meta.glob('../../scene-kit/*.ts');", TWO_FACES],
+		// exports 가 다른 하위 경로를 내줘도 공개 진입점은 둘뿐이다
+		[`import type { Scene } from '${KIT}/internal';`, { ...TWO_FACES, './internal': './contract.ts' }],
+		[`import { defineScene } from '${KIT}/define';`, { ...TWO_FACES, './*': './*.ts' }]
+	])('stage 가 두 진입점이 아닌 scene-kit 파일에 닿으면 걸린다: %s', (text, exports) => {
+		// 시험 파일도 슬라이스의 코드다
+		for (const path of ['src/slices/stage/mount.client.ts', 'src/slices/stage/mount.test.ts']) {
+			const found = at(path, text, {}, exports);
+			expect(found.length).toBeGreaterThan(0);
+			for (const violation of found) expect(violation).toMatchObject({ rule: 'scene-kit-user', path, line: 1 });
+			// 두 진입점은 걸린 대상에 없다
+			for (const violation of found) expect(violation.message).not.toMatch(/scene-kit\/(index|core)\.ts$/);
+		}
+	});
+
+	it.each([
+		`import type { Scene } from '${KIT}/core';`,
+		`import { defineScene } from '${KIT}/core';`,
+		`import type { Scene } from '${KIT}';`,
+		"import { defineScene } from '../../scene-kit/core.ts';",
+		`export const load = () => import('${KIT}/core');`,
+		`export type Kit = typeof import('${KIT}/core');`,
+		`export * from '${KIT}/core';`
+	])('stage 가 아닌 슬라이스는 엔진이든 아니든 어느 면에도 닿지 못한다: %s', (text) => {
+		for (const slice of ['timeline', 'playback', 'presenter-link', 'scene-catalog', 'stage-build']) {
+			const path = `src/slices/${slice}/thing.client.ts`;
+			expect(at(path, text), slice).toMatchObject([{ rule: 'scene-kit-user', path, line: 1 }]);
+		}
+	});
+
+	it('슬라이스 밖의 파일을 거쳐 닿아도 같은 판정이다', () => {
+		const relay = { 'src/platform/kit.server.ts': `export { defineScene } from '${KIT}/core';` };
+		const deep = { 'src/platform/kit.server.ts': "export { defineScene } from '../scene-kit/define.ts';" };
+		const text = "import { defineScene } from '../../platform/kit.server.ts';\nexport const d = defineScene;";
+		const other = 'src/slices/scene-catalog/scan.server.ts';
+		expect(at(other, text, relay)).toMatchObject([{ rule: 'scene-kit-user', path: other, line: 1 }]);
+		const stage = 'src/slices/stage/scan.server.ts';
+		expect(at(stage, text, relay)).toEqual([]);
+		expect(at(stage, text, deep)).toMatchObject([{ rule: 'scene-kit-user', path: stage, line: 1 }]);
+	});
+
+	it('배선도 두 공개 진입점으로만 scene-kit 에 닿는다', () => {
+		for (const path of ['src/apps/builder/main.ts', 'src/routes/decks/+page.server.ts', 'src/hooks.server.ts']) {
+			expect(at(path, `import { defineScene } from '${KIT}/core';\nexport const d = defineScene;`)).toEqual([]);
+			expect(at(path, `import type { Scene } from '${KIT}';\nexport type S = Scene;`)).toEqual([]);
+			// src/ 에서 그 파일까지의 깊이만큼 올라간다
+			const depth = path.split('/').length - 2;
+			const up = depth === 0 ? '.' : Array.from({ length: depth }, () => '..').join('/');
+			const deep = `import { defineScene } from '${up}/scene-kit/define.ts';\nexport const d = defineScene;`;
+			expect(at(path, deep)).toMatchObject([{ rule: 'scene-kit-user', path, line: 1 }]);
+		}
+	});
+
+	it('한 파일을 거쳐 진입점과 안쪽 파일에 함께 닿으면 안쪽 파일을 놓치지 않는다', () => {
+		const relay = {
+			'src/platform/kit.server.ts': [
+				`export { defineScene } from '${KIT}/core';`,
+				"export type { Scene } from '../scene-kit/contract.ts';"
+			].join('\n')
+		};
+		const stage = 'src/slices/stage/scan.server.ts';
+		const text = "import { defineScene } from '../../platform/kit.server.ts';\nexport const d = defineScene;";
+		expect(at(stage, text, relay)).toMatchObject([
+			{ rule: 'scene-kit-user', path: stage, line: 1, message: expect.stringContaining('src/scene-kit/contract.ts') }
+		]);
+	});
+});
+
+describe('작업 공간 패키지의 exports 풀이', () => {
+	const from = 'src/apps/player/main.ts';
+	/** 그 exports 로 적은 이름이 풀리는 대상. 리포 파일이면 그 경로, 아니면 null 이다. */
+	const resolved = (exports: unknown, spec: string, extra: Record<string, string> = {}): string | null => {
+		const files = [...sceneKit(extra, exports), { path: from, text: `import '${spec}';` }];
+		const target = analyze(files).edges(from)[0]?.target;
+		return target?.kind === 'repo' ? target.path : null;
+	};
+	const other = { 'src/scene-kit/other.ts': 'export {};', 'src/scene-kit/core.d.ts': 'export {};' };
+
+	it('열쇠 . 와 ./core 는 적힌 차례와 무관하게 제 대상으로 풀린다', () => {
+		for (const exports of [TWO_FACES, { './core': './core.ts', '.': './index.ts' }]) {
+			expect(resolved(exports, KIT)).toBe('src/scene-kit/index.ts');
+			expect(resolved(exports, `${KIT}/core`)).toBe('src/scene-kit/core.ts');
+			// 내주지 않은 하위 경로는 파일이 있어도 풀리지 않는다
+			expect(resolved(exports, `${KIT}/define.ts`)).toBeNull();
+			expect(resolved(exports, `${KIT}/define`)).toBeNull();
+		}
+	});
+
+	it('조건은 고정한 우선순위가 아니라 적힌 차례로 고른다', () => {
+		// default 가 먼저 적혀 있으면 뒤의 import 는 보지 않는다
+		expect(resolved({ '.': { default: './index.ts', import: './other.ts' } }, KIT, other)).toBe('src/scene-kit/index.ts');
+		expect(resolved({ '.': { import: './other.ts', default: './index.ts' } }, KIT, other)).toBe('src/scene-kit/other.ts');
+		// 안쪽 조건에 맞는 것이 없으면 바깥의 다음 조건으로 넘어간다
+		expect(resolved({ '.': { import: { worker: './other.ts' }, default: './index.ts' } }, KIT, other)).toBe(
+			'src/scene-kit/index.ts'
+		);
+	});
+
+	it('types 조건은 TypeScript 만 쓴다. 번들러와 Node 가 고르는 대상으로 푼다', () => {
+		const exports = { '.': './index.ts', './core': { types: './core.d.ts', default: './core.ts' } };
+		expect(resolved(exports, `${KIT}/core`, other)).toBe('src/scene-kit/core.ts');
+	});
+
+	it('켜지지 않는 조건만 있는 대상은 풀리지 않는다', () => {
+		expect(resolved({ '.': { worker: './index.ts' } }, KIT)).toBeNull();
+		expect(resolved({ '.': { require: './index.ts' } }, KIT)).toBeNull();
+		expect(resolved({ '.': { types: './index.ts' } }, KIT)).toBeNull();
+	});
+
+	it('실행 환경에 따라 대상이 달라지면 풀지 못한 것으로 둔다', () => {
+		const exports = { '.': { browser: './other.ts', default: './index.ts' } };
+		const files = [...sceneKit(other, exports), { path: from, text: `import '${KIT}';` }];
+		expect(analyze(files).edges(from)[0]?.target).toMatchObject({ kind: 'unresolved' });
+		expect(RULES['unresolved-import'](files)).toMatchObject([{ path: from, line: 1 }]);
+		// 모든 환경에서 같은 대상이면 푼다
+		expect(resolved({ '.': { browser: './index.ts', node: './index.ts', default: './index.ts' } }, KIT)).toBe(
+			'src/scene-kit/index.ts'
+		);
+	});
+
+	it('패턴은 적힌 차례가 아니라 더 긴 앞부분이 먼저 맞고, null 은 내주지 않는다는 뜻이다', () => {
+		const inner = { 'src/scene-kit/internal/secret.ts': 'export {};', 'src/scene-kit/b/x.ts': 'export {};' };
+		for (const exports of [
+			{ '.': './index.ts', './*': './*.ts', './internal/*': null },
+			{ './internal/*': null, './*': './*.ts', '.': './index.ts' }
+		]) {
+			expect(resolved(exports, `${KIT}/core`, inner)).toBe('src/scene-kit/core.ts');
+			expect(resolved(exports, `${KIT}/internal/secret`, inner)).toBeNull();
+		}
+		for (const exports of [
+			{ './*': './internal/*.ts', './deep/*': './b/*.ts' },
+			{ './deep/*': './b/*.ts', './*': './internal/*.ts' }
+		]) {
+			expect(resolved(exports, `${KIT}/deep/x`, inner)).toBe('src/scene-kit/b/x.ts');
+			expect(resolved(exports, `${KIT}/secret`, inner)).toBe('src/scene-kit/internal/secret.ts');
+		}
+		// 글자 그대로의 열쇠는 패턴보다 먼저다
+		expect(resolved({ './*': './internal/*.ts', './core': './core.ts' }, `${KIT}/core`, inner)).toBe('src/scene-kit/core.ts');
+	});
+
+	it('열쇠 없이 적은 exports 는 뿌리만 내준다. 배열은 풀리는 첫 대상을 고른다', () => {
+		expect(resolved('./index.ts', KIT)).toBe('src/scene-kit/index.ts');
+		expect(resolved('./index.ts', `${KIT}/core`)).toBeNull();
+		expect(resolved({ import: './index.ts' }, KIT)).toBe('src/scene-kit/index.ts');
+		expect(resolved({ import: './index.ts' }, `${KIT}/core`)).toBeNull();
+		expect(resolved({ '.': [{ worker: './core.ts' }, './index.ts'] }, KIT)).toBe('src/scene-kit/index.ts');
+		// ./ 로 시작하지 않는 대상은 패키지 밖을 가리킬 수 있어 받지 않는다
+		expect(resolved({ '.': '../platform/index.ts' }, KIT, { 'src/platform/index.ts': 'export {};' })).toBeNull();
+		expect(resolved({ '.': 'index.ts' }, KIT)).toBeNull();
+	});
+});

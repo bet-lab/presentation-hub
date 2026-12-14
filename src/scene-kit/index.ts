@@ -1,9 +1,3 @@
-export type { Canvas, SceneInput, MountedScene, Mount } from './contract.ts';
-export type { SceneDef } from './define.ts';
-export { defineScene } from './define.ts';
-export type { Field, Fields, TextField, MediaField, ListField, AnyListField } from './fields.ts';
-export { text, media, list } from './fields.ts';
-export type { MediaResolver } from './media.ts';
-export { configureMedia, mediaUrl } from './media.ts';
-export { nextFrame } from './frame.ts';
+// 장면이 쓰는 전체 면(`@presentation-hub/scene-kit`). Svelte 없는 면(core) 전부에 Svelte 어댑터를 더한다.
+export * from './core.ts';
 export { svelteScene, useHold } from './svelte-scene.svelte.ts';
