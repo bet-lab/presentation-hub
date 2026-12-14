@@ -73,7 +73,7 @@
 | 덱 검사의 자리 | 2단계는 `deck-catalog` 가 읽을 때 검사한다(멈춤점 차례, `range` 안, `range[0]` 과 같은 멈춤점, id 겹침, 장면 칸). 6단계에 `deck-editing` 의 쓰기 검증이 들어오면 이 규칙을 그쪽으로 옮기고, `deck-catalog` 는 배선이 넘긴 검증 결과를 받는다 | 쓰기 검증의 단일 소유는 6단계부터 `deck-editing` 이다(`architecture.md` 「단일 소유」). 2단계에는 쓰기가 없어 읽는 자리에서 거른다 |
 | 계약 시험의 모음 | `tests/contract/decks/accept/<이름>.json` 과 `tests/contract/decks/reject/<규칙>--<설명>.json`. 2단계의 계약 시험은 덱을 읽는 두 parser가 `accept/` 를 모두 받는지만 본다. `reject/` 는 `deck-catalog` 의 단위 시험이 읽고, 6단계에 쓰기 검증의 계약 시험이 함께 쓴다 | 로드맵 작업 1. 2단계의 계약 시험은 아직 없는 쓰기 검증에 기대지 않는다 |
 | 장면 메타 | 빌더가 세대를 만들 때 장면마다 `scene.ts` 와 `scene-kit/core` 의 `sceneMeta` 를 부르는 진입 모듈을 묶어 Node에서 평가하고, 나온 JSON(정의의 JSON 부분. `color` 칸에는 고를 수 있는 색 이름까지 싣는다. 키는 `id`, `version`, `name`, `kind`, `fields`, `anchors`, `beats`, `beatDur`, `continuable`, `variantOf`)을 세대 목록의 `scenes[<id>].meta` 에 적는다. `migrate` 는 함수라 싣지 않는다. 평가가 던지면 그 장면은 `scene-definition` 으로 빌드를 거절한다 | 덱 검사(장면 칸), `timeline`(`beatDur`, `continuable`), `/scenes/`, `check:scenes` 가 장면 코드를 돌리지 않고 같은 메타를 읽는다. `scene-kit` 을 import할 수 있는 슬라이스는 `stage` 뿐이라(`scene-kit-user` 규칙), `stage-build` 는 묶은 결과의 JSON만 제 `.wire.ts` 로 검사한다 |
-| `themeContract` 이름이 닿는 길 | `stage-build`(테마 정적 검사, 장면 CSS 검사)는 이름 목록을 `src/apps/builder/main.ts` 가 넘기는 인자로 받는다. 배선은 `scene-kit/core` 의 `THEME_CONTRACT` 를 import할 수 있다 | 같은 `scene-kit-user` 규칙 |
+| `themeContract` 이름이 닿는 길 | `stage-build`(테마 정적 검사, 장면 CSS 검사)는 이름 목록을 세대를 빌드하는 진입점의 배선이 넘기는 인자로 받는다. 진입점은 셋이다. 빌더 프로세스(`src/apps/builder/main.ts`), 내용 검사(`src/apps/cli/content-check.ts`. 빌더 프로세스를 거치지 않고 세대를 빌드한다), 작업 9의 `check:scenes`(`src/apps/cli/check-scenes.ts`). 셋이 같은 목록을 넘겨 허브와 두 검사 명령의 판정이 같다. 배선은 `scene-kit/core` 의 `THEME_CONTRACT` 를 import할 수 있다 | 같은 `scene-kit-user` 규칙 |
 | `scene-kit` 의 두 면 | `@presentation-hub/scene-kit` 은 그대로 두고(장면의 import를 깨지 않는다), Svelte가 없는 면 `@presentation-hub/scene-kit/core` 를 더한다. `core` 는 칸 선언, 이징, 씨앗 난수, 캔버스, `themeContract`, 장면 메타 꼴을 내보내고, `.` 은 `core` 전부와 Svelte 어댑터를 내보낸다. `stage` 는 `core` 와 타입만 import한다 | 들머리가 `svelteScene` 을 다시 내보내 값 import 하나로도 Svelte 런타임이 엔진에 끌려온다(1단계 미룬 항목) |
 | 이징 이름 | `linear`, `ease`, `ease-in`, `ease-out`, `ease-in-out`. 곡선은 CSS의 같은 이름과 같은 3차 베지어다. 멈춤점과 전환의 기본은 `ease-in-out` 이다. 곡선은 `timeline`(덱의 움직임)과 `scene-kit`(장면이 쓰는 것)이 저마다 갖고, 계약 시험이 두 표의 이름과 견본 값이 같은지 본다 | `timeline` 은 `scene-kit` 을 import할 수 없다. 같은 이름이 두 곳에서 다른 곡선이 되지 않게 계약 시험으로 묶는다 |
 | 기본 이동 시간 | 장면에 `beatDur` 가 없으면 800ms(설계 6.3절의 예). 전환의 `dur` 가 없으면 500ms | 기준 시각 계산이 언제나 값을 갖게 한다 |
@@ -458,7 +458,7 @@ git add -A && git commit -m "feat: 덱을 정지 자리와 기준 시각으로 �
 - Test: `tests/integration/{theme-check.test.ts,player-no-hub-stack.test.ts,design-lint.test.ts}`, `tests/e2e/{embed-input.spec.ts,theme-scope.spec.ts,shadcn-smoke.spec.ts}`, `tests/integration/package-policy.test.ts`(넓힘)
 
 **Interfaces:**
-- Consumes: 작업 2의 `THEME_CONTRACT`. `stage-build` 는 `scene-kit` 을 import할 수 없으므로 `src/apps/builder/main.ts` 가 이름 목록(문자열 배열)을 빌더에 넘긴다(Modify: `src/apps/builder/main.ts`).
+- Consumes: 작업 2의 `THEME_CONTRACT`. `stage-build` 는 `scene-kit` 을 import할 수 없으므로 `src/apps/builder/main.ts` 가 이름 목록(문자열 배열)을 빌더에 넘긴다(Modify: `src/apps/builder/main.ts`). 내용 검사는 빌더 프로세스를 거치지 않고 `contentCheckMain` 에서 `buildGeneration` 을 바로 부르므로, `src/apps/cli/content-check.ts` 도 같은 목록을 `contentCheckMain` 에 넘긴다(Modify: `src/apps/cli/content-check.ts`, `src/slices/stage-build/content-check.server.ts`). `buildGeneration` 은 이 목록을 꼭 받는 인자로 두어, 목록 없이 부르는 길이 타입 검사에 걸리게 한다.
 - Produces: 세대 목록 `themes[<id>] = { css: string; fonts: string[] }`, 빌드 결과의 `themeErrors: { theme: string; rule: string; message: string }[]`.
 - Produces: 허브 → 플레이어 메시지 넓힘. `{ type: 'deck', seq, deck: DeckJson, sceneMetas: SceneMetaListJson, scenes: { [id]: { js, css } }, themes: { [id]: { css, fonts } }, at: number }`(`sceneMetas` 는 `expandDeck` 이 받는다), `{ type: 'key', code: string, shiftKey: boolean }`, `{ type: 'theme', theme: string }`(테마 범위 시험용). 플레이어 → 허브: 1단계의 `mounted`·`failed` 에 `{ type: 'stop', seq, at: number }` 를 더한다.
 - Produces: `HubProviders.svelte`(mode-watcher 설정과 `svelte-sonner` 의 `Toaster`). 8b의 레이아웃이 같은 것을 쓴다.
@@ -473,6 +473,7 @@ it.each(['escape-ancestor', 'escape-sibling', 'escape-is', 'escape-has'])('%s �
 it.each(['hub-token', 'inherit-alias', 'cycle'])('%s 는 테마 뿌리 밖 값을 끌어온다', …)   // 무대 안 요소에서 허브 토큰을 부르는 테마 포함
 it('뿌리에 font-family·font-size·color 가 없으면 걸린다', …)
 it('THEME_CONTRACT 의 이름이 하나라도 빠지면 걸린다', …)
+it('내용 검사(contentCheckMain)의 빌드도 THEME_CONTRACT 의 이름이 빠진 내용 테마를 거절한다', …)   // 내용 검사는 빌더 프로세스를 거치지 않고 세대를 빌드한다
 it('@font-face·@keyframes 이름에 테마 id 가 없으면 걸린다', …)
 it('허용하지 않는 at 규칙(at-import)과 --scene-* 선언(scene-var)은 걸린다', …)
 it('font·animation 줄임 속성과 사용자 정의 속성 값은 var() 를 풀어서 본다(font-alias, keyframes-alias)', …)
@@ -874,7 +875,7 @@ git add -A && git commit -m "feat: 발표 주소와 캡처 창구를 더한다"
 **Files:**
 - Modify: `src/slices/stage-build/{scene-source.server.ts,import-rule.decide.ts}`(금지 API 넓힘), Create: `src/slices/stage-build/scene-css.decide.ts`
 - Create: `src/slices/scene-check/{check.model.ts,compare.decide.ts,capture-server.server.ts,render.server.ts,run.server.ts,ports.ts,index.server.ts}` 와 시험
-- Create: `src/apps/cli/check-scenes.ts`(배선. `media` 의 `readMedia` 를 `checkScenes` 의 포트에 넣는다); Modify: `vite.builder.config.ts`(진입점 `check-scenes`), `package.json`(`check:scenes`)
+- Create: `src/apps/cli/check-scenes.ts`(배선. `check:scenes` 도 세대를 내용 검사와 같은 길로 얻는다. `stage-build` 가 임시 캐시에 빌드하고, 그려 보는 검사를 기다린 뒤 지운다. 임시 캐시를 만들고 지우는 일은 배선이 아니라 `stage-build` 가 한다. 배선은 `THEME_CONTRACT` 와, `expandDeck`·`readMedia` 를 묶은 `checkScenes` 를 넘긴다); Modify: `vite.builder.config.ts`(진입점 `check-scenes`), `package.json`(`check:scenes`)
 - Modify: `src/slices/stage-build/content-check.server.ts`(`contentCheckMain` 이 그려 보는 검사를 포트로 받는다. 이 포트는 검사 입력(세대 폴더, 세대 목록, 장면 id의 JSON)만 받아 `SceneCheckJson` 을 돌려주는 함수다. `buildStep` 은 빌드가 성공하면 임시 캐시를 지우기 전에 그 함수를 기다린다. 지금은 돌려주기 전에 지운다), `src/apps/cli/content-check.ts`(`.hub/check` 의 배선. `expandDeck` 과 그 내용 뿌리의 `readMedia` 를 묶은 `checkScenes` 를 그 포트에 넣는다. `stage-build` 는 `scene-check` 를 import할 수 없다)
 - Modify: `tests/fixtures/content/scenes/media-card/preview.json`(그림을 시험용 매체 `PROBE_IMAGE`(`tests/helpers/media.ts`)의 해시로 바꾼다. 지금의 해시는 시험용 매체 어디에도 없어, 서버를 고쳐도 깨진 그림인 채 통과한다)
 - Modify: `.github/workflows/ci.yml`(`e2e-chrome` 잡에 `pnpm check:scenes`. `check` 잡에는 브라우저가 없으므로 그려 보는 검사를 넣지 않는다), `skills/authoring-scenes/SKILL.md`(`check:scenes`)
@@ -883,7 +884,7 @@ git add -A && git commit -m "feat: 발표 주소와 캡처 창구를 더한다"
 - Test: `src/slices/stage-build/scene-css.test.ts`, `src/slices/stage-build/import-rule.test.ts`(넓힘), `src/slices/scene-check/compare.test.ts`(브라우저 없음), `tests/e2e/check-scenes.spec.ts`(Chrome 프로젝트에서만 돈다. 다른 프로젝트에서는 `test.skip`)
 
 **Interfaces:**
-- Consumes: 작업 2의 장면 메타, 작업 8a가 빌더에 넘기는 `themeContract` 이름 목록(장면 CSS 검사), 작업 3의 `expandDeck`(포트로), 작업 6의 `capture` 모드와 `window.__deck`, 작업 7의 `readMedia`(포트로).
+- Consumes: 작업 2의 장면 메타, 작업 8a가 세대 빌드의 진입점마다 넘기는 `themeContract` 이름 목록(장면 CSS 검사. 「계획에서 정한 것」의 '`themeContract` 이름이 닿는 길'), 작업 3의 `expandDeck`(포트로), 작업 6의 `capture` 모드와 `window.__deck`, 작업 7의 `readMedia`(포트로).
 - Produces(`scene-check/index.server.ts`): `checkScenes(o: { generationDir: string; manifest: ManifestJson; scenes: string[] }, ports: { expandDeck: ExpandDeck; readMedia: ReadMedia }): Promise<SceneCheckJson>`. `SceneCheckJson = { ok: boolean; failures: { scene: string; rule: string; canvas: string | null; message: string; image: string | null }[]; skipped: string[] }`. `skipped` 는 미리보기가 없어 그려 보지 않은 장면 id다.
 - Produces(`scene-check/ports.ts`): `ReadMedia = (sha256: string) => Promise<{ bytes: Uint8Array; type: string } | null>`. 굽기의 포트(`src/slices/bake/ports.ts` 의 `ReadMedia`)와 같은 꼴이다. 배선이 작업 7의 `readMedia` 에 내용 뿌리를 묶어 넣는다.
 - 규칙 이름: 정적(빌더) `field-declaration`, `preview-data`, `scene-id`, `forbidden-api`, `scene-css-var`, `scene-css-font`, `scene-css-keyframes`, `scene-css-global`, `scene-font-face`, `relative-unit`. 그려 보기(`scene-check`) `render-failed`, `rewind-mismatch`, `path-mismatch`, `canvas-overflow`, `preview-media-missing`(미리보기가 가리키는 매체가 매체 폴더에 없다).
@@ -909,6 +910,7 @@ test('기본 장면 넷과 시험용 내용의 좋은 장면이 통과한다', �
 test('미리보기의 그림이 실제로 받아진다(media-card 의 naturalWidth > 0)', …)
 test('없는 매체를 가리키는 미리보기는 preview-media-missing 으로 실패한다', …)
 test('미리보기가 없는 장면(probe-media, raw-canvas)은 skipped 에 실리고 실패하지 않는다', …)
+test('등록되지 않은 테마 변수를 쓴 장면(bad-css-var)은 허브의 세대 빌드, .hub/check, check:scenes 가 모두 scene-css-var 로 거절하고, 허용한 변수만 쓴 장면은 셋 다 통과한다', …)
 test('rewind-break 는 rewind-mismatch, overflow 는 canvas-overflow 로 실패하고 PNG 를 남긴다', …)
 test('정지 자리로 바로 간 화면과 다른 자리를 거쳐 온 화면이 다르면 path-mismatch', …)
 test('내용 폴더에서 .hub/check 가 check:scenes 를 돌린다', …)   // skills.test.ts 에서 옮긴 다섯 시험도 여기 둔다
@@ -945,7 +947,7 @@ git add -A && git commit -m "feat: 장면 계약 검사 check:scenes 를 더하�
 - Create: `docs/checks/hub-service.md`
 - Modify: `.github/workflows/ci.yml`(세 잡에 `timeout-minutes`. 값은 최근 성공한 실행 시간의 약 세 배로 정하고 PR에 근거를 적는다. e2e 잡의 러너를 판을 적은 이름으로 고정한다. `e2e-chrome`·`e2e-webkit` 이 `reports/watch-latency.json` 을 실패와 무관하게 올린다)
 - Create: `.github/workflows/snapshots.yml`(수동 실행. 고른 프로젝트와 시험 거르개로 `pnpm test:e2e --update-snapshots` 를 돌려 바뀐 기준 이미지를 산출물로 올린다. 바뀐 이미지가 없으면 산출물 없이 성공으로 끝난다. 돌릴 브랜치는 실행할 때 고른다. 러너는 e2e 잡과 같은 판이다. 「계획에서 정한 것」의 '기준 이미지')
-- Modify: `tests/integration/safari-host.test.ts`(모의 `ps` 의 pid는 부모가 받은 pid로 확인하고, 자식의 출력은 `exit` 이 아니라 `close` 까지 기다려 읽는다), `tests/integration/builder-process.test.ts`(제품의 제한 타이머는 자식을 띄울 때 돌기 시작하므로, 시험이 재는 시간만 준비 뒤로 옮겨서는 자식이 준비하기 전에 제한에 걸릴 수 있다. 그래서 자식의 준비 신호를 받은 뒤에 제한 시간이 지나도록 시험이 부모 쪽 타이머를 쥐는 사례를 더한다. 방법은 작업이 정한다(예: 가짜 타이머로 준비 신호 뒤에 당긴다). 손자는 빌더가 띄우므로 시험이 `exit` 을 받을 수 없다. pid가 사라진 것이나 그룹이 빈 것으로 확인한다. 제품의 제한 시간과, 돌려받을 때 이미 회수됐다는 기존 단언은 그대로 둔다). 미룬 항목 표의 시험 감사 줄
+- Modify: `tests/integration/safari-host.test.ts`(모의 `ps` 의 pid는 부모가 받은 pid로 확인하고, 자식의 출력은 `exit` 이 아니라 `close` 까지 기다려 읽는다. '출력을 붙든 손자' 사례는 부모가 받은 pid만으로는 손자가 출력을 넘겨받았는지 알 수 없다. 400ms 안에 셸이 손자를 띄우지 못하면 보려던 조건을 보지 못한다. 손자가 뜬 것을 확인한 뒤에 제한이 지나게 한다. 방법은 작업이 정한다(예: 모의 `ps` 가 손자를 띄운 뒤 적는 표식이 거절된 때에 있는지 단언한다)), `tests/integration/builder-process.test.ts`(사례 둘을 가른다. 첫째, 기존의 '빌더가 끝난 뒤 그룹 밖의 자식이 표준 출력을 쥐고 있어도, 제한 시간에 compile-failed 로 돌려준다'는 1초 제한이 손자의 pid 적기보다 먼저 지날 수 있다. 제품의 제한 타이머가 자식을 띄울 때 돌기 시작하기 때문이다. 이 사례를 고쳐, 손자의 pid와 빌더의 종료를 확인한 뒤에 부모의 제한 타이머가 지나게 한다(방법은 작업이 정한다. 예: 부모 쪽 타이머를 가짜 타이머로 쥔다). 돌려받을 때 그룹 밖의 손자가 살아 있다는 단언은 그대로 둔다. 둘째, 그룹 안의 손자 회수('빌더가 띄운 자식이 도는 채로 빌더가 끝나도, 돌려받을 때 그 자식은 이미 끝났다')는 기한을 재지 않고, 돌려받은 때에 그 pid가 사라졌는지로 본다. 제품의 제한 시간과 기한 값은 바꾸지 않는다). 미룬 항목 표의 시험 감사 줄
 - Test: `tests/integration/ops.test.ts`
 
 **Interfaces:**
@@ -963,7 +965,8 @@ it('서버를 SIGKILL 로 끝내고 다시 띄워도, 남은 빌더와 겹쳐 �
 // tests/integration/safari-host.test.ts, builder-process.test.ts — 고친 시험은 지연을 넣어도 통과한다
 it('모의 ps 를 늦게 시작시켜도 SIGTERM 을 무시하는 ps 를 SIGKILL 로 내린 것을 부모가 받은 pid 로 확인한다', …)
 it('출력 중계가 늦어도 잠금을 넘겨받지 못한 자식의 출력을 close 뒤에 읽는다', …)
-it('자식이 준비를 알린 뒤에 제한 시간이 지나게 해도 제한 시간에 compile-failed 로 돌려주고, 손자의 pid 가 사라져 있다', …)   // builder-process. 재현한 실패가 아니라 예방 보강이다
+it('출력을 붙든 손자가 뜬 것을 확인한 뒤에 제한이 지나고, 기한에 맞춘 시계로 끝낸다', …)   // safari-host 의 기존 사례를 고친다. 모의 ps 가 손자를 띄운 뒤 적는 표식으로 확인한다
+it('빌더가 끝난 뒤 그룹 밖의 자식이 표준 출력을 쥐고 있어도, 제한 시간에 compile-failed 로 돌려준다', …)   // builder-process 의 기존 사례를 고친다. 손자의 pid 와 빌더의 종료를 확인한 뒤에 제한 타이머가 지나게 한다. 예방 보강이라 고치기 전에도 통과한다
 // tests/integration/settings.test.ts
 it('캐시 경로의 조상이 권한 오류로 읽히지 않으면 삼키지 않고 던진다', …)              // 미룬 항목 91
 ```
@@ -971,7 +974,7 @@ it('캐시 경로의 조상이 권한 오류로 읽히지 않으면 삼키지 �
 - [ ] **Step 2: 시험이 실패하는지 본다**
 
 Run: `pnpm test:integration ops settings safari-host builder-process`
-Expected: FAIL. 새로 쓴 시험이 실패한다. 지연을 넣은 `safari-host` 의 두 시험은 고치기 전의 시험 도움으로 실패한다
+Expected: FAIL(`ops`·`settings` 의 새 시험과, 지연을 넣은 `safari-host` 의 두 시험). `builder-process` 의 고친 사례와 `safari-host` 의 손자 사례는 기존 동작을 지키는 예방 보강이라 이 단계에서도 통과한다
 
 - [ ] **Step 3: 짓는다**
 
