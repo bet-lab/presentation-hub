@@ -44,9 +44,13 @@ const replies: Same<PlayerReplyJson, LoadReplyJson | EmbedReplyJson> = true;
 // 서버가 내는 시험용 페이지의 데이터는 화면이 받는 꼴에 대입된다
 const page: Assignable<ServedPage, ShownPage> = true;
 
+/** 메시지가 싣는 장면·테마 파일의 세대 */
 const GEN = '/g/0123456789abcdef';
-/** 플레이어 문서의 주소. stage 는 장면·테마 주소를 이 문서와 같은 출처, 같은 세대 아래에서만 받는다 */
-const BASE = `http://hub.test${GEN}/player.html`;
+/**
+ * 플레이어 문서의 주소. stage 는 장면·테마 주소를 이 문서와 같은 출처이고 경로가 /g/<세대 id>/ 꼴인 것만 받는다. 세대 id 는 문서의
+ * 것과 달라도 된다(플레이어 파일이 같은 새 세대는 문서를 그대로 두고 덱만 보낸다). 그래서 문서의 세대를 파일의 세대와 다르게 둔다
+ */
+const BASE = 'http://hub.test/g/fedcba9876543210/player.html';
 const generation: EmbedGenerationJson = {
 	id: '0123456789abcdef',
 	player: `${GEN}/player.html`,

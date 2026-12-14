@@ -1,8 +1,9 @@
-import { cp, mkdir, readFile, writeFile } from 'node:fs/promises';
+import { cp, mkdir, readFile, rename, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { expect, test, type Frame, type Page, type Request, type Route } from '@playwright/test';
 import { THEME_CONTRACT } from '../../src/scene-kit/core.ts';
+import { tempDir } from '../helpers/build.ts';
 import { copyFixtureContent } from '../helpers/content.ts';
 import { startHub, type Hub } from '../helpers/hub.ts';
 
@@ -365,11 +366,18 @@ test('같은 플레이어 문서에 테마를 고친 새 세대가 오면 지운
 	expect(await spacing()).toBe('7px');
 	const stopsBefore = await stopCount(page);
 
-	// 테마 파일의 선언 하나를 지운다. 플레이어 파일은 그대로라 허브는 문서를 두고 새 세대의 덱만 다시 보낸다
+	// 테마 파일의 선언 하나를 지운다. 플레이어 파일은 그대로라 허브는 문서를 두고 새 세대의 덱만 다시 보낸다. 고친 파일은 감시 밖
+	// (같은 파일 시스템의 이 시험만의 임시 폴더)에서 다 쓴 뒤 rename 으로 바꿔 넣는다. 그래서 감시가 쓰는 도중의 파일로 세대를 만들지 않는다
 	const file = join(root, 'themes', 'swap', 'theme.css');
 	const css = await readFile(file, 'utf8');
 	expect(css).toContain(SWAP_DECLARATION);
-	await writeFile(file, css.replace(SWAP_DECLARATION, ''));
+	const staged = await tempDir('ph-theme-scope-staged-');
+	try {
+		await writeFile(join(staged.dir, 'theme.css'), css.replace(SWAP_DECLARATION, ''));
+		await rename(join(staged.dir, 'theme.css'), file);
+	} finally {
+		await staged.cleanup();
+	}
 	await expect(page.getByTestId('embed-page')).not.toHaveAttribute('data-generation', first, { timeout: WATCH_WAIT });
 	const second = await page.getByTestId('embed-page').getAttribute('data-generation');
 	await expect.poll(() => stopCount(page)).toBeGreaterThan(stopsBefore);
