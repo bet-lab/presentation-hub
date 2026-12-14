@@ -174,12 +174,53 @@ const partOf = (node: selectorParser.Node): SimplePart => {
 	return OtherPart.of(String(node).trim());
 };
 
+/** 주석을 걷고 이스케이프를 푼 글과, 그 글의 글자마다 원래 글에서의 자리 */
+const plainWithPositions = (raw: string): { plain: string; at: number[] } => {
+	const escape = /\\(?:[0-9a-fA-F]{1,6}(?:\r\n|[ \t\n\r\f])?|\r\n|[\n\r\f]|[\s\S])/y;
+	let plain = '';
+	const at: number[] = [];
+	let index = 0;
+	while (index < raw.length) {
+		if (raw.startsWith('/*', index)) {
+			const end = raw.indexOf('*/', index + 2);
+			index = end === -1 ? raw.length : end + 2;
+			continue;
+		}
+		escape.lastIndex = index;
+		const match = raw.charAt(index) === '\\' ? escape.exec(raw) : null;
+		const piece = match === null ? raw.charAt(index) : unescapeCss(match[0]);
+		for (let unit = 0; unit < piece.length; unit += 1) at.push(index);
+		plain += piece;
+		index += match === null ? 1 : match[0].length;
+	}
+	return { plain, at };
+};
+
+/** An+B(even, odd, 2n+1, -n + 3, 5 …). 앞의 빈칸까지 */
+const AN_PLUS_B = /^\s*(?:even|odd|[+-]?\d*n(?:\s*[+-]\s*\d+)?|[+-]?\d+)/i;
+/** An+B 뒤의 of. 뒤에 이름 글자가 이어지면 다른 낱말이다 */
+const OF_KEYWORD = /^\s*of(?![-\w\u0080-￿])/i;
+
+/**
+ * :nth-child(An+B of S) 의 S. 주석을 걷고 이스케이프를 푼 뒤 An+B 를 엄격히 읽는다.
+ * An+B 를 읽지 못하거나, 그 뒤에 빈칸 아닌 것이 남았는데 of 로 시작하지 않으면 읽지 못한 선택자로 본다(막는 쪽).
+ */
+const nthOfSelectors = (name: string, inner: string): ComplexSelector[] => {
+	const { plain, at } = plainWithPositions(inner);
+	const anb = AN_PLUS_B.exec(plain);
+	if (anb === null) throw new Error(`${name}() 의 An+B 를 읽지 못했다`);
+	const rest = plain.slice(anb[0].length);
+	if (rest.trim() === '') return [];
+	const of = OF_KEYWORD.exec(rest);
+	if (of === null) throw new Error(`${name}() 의 An+B 뒤가 of 로 시작하지 않는다`);
+	if (rest.slice(of[0].length).trim() === '') throw new Error(`${name}() 의 of 뒤에 선택자가 없다`);
+	const start = at[anb[0].length + of[0].length] ?? inner.length;
+	return selectorParser().astSync(inner.slice(start)).nodes.map(complexOf);
+};
+
 const pseudoSelectors = (node: selectorParser.Pseudo, name: string, text: string): ComplexSelector[] => {
 	if (!NTH_OF.includes(name)) return node.nodes.map(complexOf);
-	const inner = text.slice(text.indexOf('(') + 1, text.lastIndexOf(')'));
-	const of = /\sof\s/i.exec(inner);
-	if (of === null) return [];
-	return selectorParser().astSync(inner.slice(of.index + of[0].length)).nodes.map(complexOf);
+	return nthOfSelectors(name, text.slice(text.indexOf('(') + 1, text.lastIndexOf(')')));
 };
 
 /** 맨 앞의 & 를 부모 선택자로 바꾸고(그 뒤 조각은 부모의 마지막 복합 선택자에 붙는다), 나머지 & 는 :is(부모) 로 바꾼다 */

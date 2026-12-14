@@ -518,3 +518,36 @@ describe('글꼴 파일 목록', () => {
 		expect(files).toEqual(['fonts/sans.woff2', 'fonts/b.woff2', 'fonts/b.woff']);
 	});
 });
+
+describe('고침 1: :nth-child 의 of S 를 주석·이스케이프와 함께 읽는다', () => {
+	it.each([
+		['of 앞의 주석', `${ROOT} :nth-child(2/**/of .dark .x) {}`],
+		['of 뒤의 주석', `${ROOT} :nth-child(2 of/**/.dark .x) {}`],
+		['이스케이프한 of', `${ROOT} :nth-child(2 o\\66  .dark .x) {}`],
+		['of 뒤에 빈칸 없음', `${ROOT} :nth-child(2 of.dark .x) {}`],
+		['nth-last-child 의 주석', `${ROOT} :nth-last-child(odd/**/of .dark .x) {}`]
+	])('%s 안의 결합자가 걸린다', (_name, extra) => {
+		expect(rules(themeCss({ extra }))).toEqual(['theme-selector']);
+	});
+
+	it.each([
+		['2n+1', `${ROOT} :nth-child(2n+1) {}`],
+		['even', `${ROOT} :nth-child(even) {}`],
+		['-n + 3', `${ROOT} :nth-child(-n + 3) {}`],
+		['2 of .a', `${ROOT} :nth-child(2 of .a) {}`],
+		['2 OF .a, .b', `${ROOT} :nth-child(2 OF .a, .b) {}`],
+		['주석이 낀 2n /* c */ + 1', `${ROOT} :nth-child(2n /* c */ + 1) {}`]
+	])('%s 는 지난다', (_name, extra) => {
+		expect(rules(themeCss({ extra }))).toEqual([]);
+	});
+
+	it.each([
+		['An+B 뒤가 of 가 아님', `${ROOT} :nth-child(2 foo .dark .x) {}`],
+		['An+B 뒤에 바로 선택자', `${ROOT} :nth-child(2n+1 .dark .x) {}`],
+		['An+B 없이 선택자', `${ROOT} :nth-child(.dark .x) {}`],
+		['of 로 시작하는 다른 낱말', `${ROOT} :nth-child(2 offset .x) {}`],
+		['of 뒤가 비었음', `${ROOT} :nth-child(2 of /* x */) {}`]
+	])('%s 는 막는다', (_name, extra) => {
+		expect(rules(themeCss({ extra }))).toEqual(['theme-syntax']);
+	});
+});
