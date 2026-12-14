@@ -4,7 +4,7 @@
 
 > **한눈에**
 >
-> 현재 `main`에 있는 코드는 리포 골격, 아키텍처 테스트, `scene-kit`의 최소판, 기본 장면 `title`, 그리고 1단계의 슬라이스 다섯(`scene-catalog`, `stage-build`, `stage`의 최소판, `presenter-link`, 시험용 셸만 굽는 `bake`의 최소판)과 이들을 잇는 허브 서버 배선이다. 2단계에서는 지금까지 `scene-kit`의 `core` 면과 새 칸·이징·씨앗 난수·테마 계약의 이름 목록, 세대 목록의 장면 메타가 들어왔다(「[2단계에서 들어온 것](#2단계에서-들어온-것)」). 발표 앱 셸과 `pnpm bake` 명령, 2단계부터의 새 슬라이스, `hub-ui`는 아직 없으므로, 이 문서의 아키텍처는 대부분 채택한 목표다. 1단계에서 고정하는 구조와 그중 이미 들어온 것은 문서 마지막 절 「1단계가 고정하는 구조」에 따로 정리했다. 덱·장면·전환 같은 도메인 용어는 [도메인 모델](domain.md)에서 정의한다.
+> 현재 `main`에 있는 코드는 리포 골격, 아키텍처 테스트, `scene-kit`의 최소판, 기본 장면 `title`, 그리고 1단계의 슬라이스 다섯(`scene-catalog`, `stage-build`, `stage`의 최소판, `presenter-link`, 시험용 셸만 굽는 `bake`의 최소판)과 이들을 잇는 허브 서버 배선이다. 2단계에서는 지금까지 `scene-kit`의 `core` 면과 새 칸·이징·씨앗 난수·테마 계약의 이름 목록, 세대 목록의 장면 메타, 덱을 읽고 검사하는 슬라이스 `deck-catalog`가 들어왔다(「[2단계에서 들어온 것](#2단계에서-들어온-것)」). 발표 앱 셸과 `pnpm bake` 명령, `deck-catalog` 밖의 2단계부터의 새 슬라이스, `hub-ui`는 아직 없으므로, 이 문서의 아키텍처는 대부분 채택한 목표다. 1단계에서 고정하는 구조와 그중 이미 들어온 것은 문서 마지막 절 「1단계가 고정하는 구조」에 따로 정리했다. 덱·장면·전환 같은 도메인 용어는 [도메인 모델](domain.md)에서 정의한다.
 
 ## 1차 구조: 서로 import하지 않는 슬라이스
 
@@ -224,13 +224,14 @@ iframe은 별도 문서라서 입력이 부모와 끊긴다. 그대로 두면 �
 
 ### 2단계에서 들어온 것
 
-2단계는 진행 중이다. 아래는 지금까지 들어온 것이고, 덱과 재생의 슬라이스는 아직 없다.
+2단계는 진행 중이다. 아래는 지금까지 들어온 것이고, 정지 지점과 재생의 슬라이스(`timeline`, `playback`)와 덱을 여는 배선·화면은 아직 없다.
 
 - **`scene-kit`의 두 면.** `package.json`의 `exports`가 `.`(`index.ts`)과 `./core`(`core.ts`)를 연다. `core.ts`는 장면 계약의 타입, `defineScene`, 칸(`text`, `media`, `number`, `color`, `select`, `list`), `configureMedia`·`mediaUrl`, `nextFrame`, 이징(`EASE_NAMES`, `ease`), 씨앗 난수(`seededRandom`), 테마 계약의 이름(`THEME_CONTRACT`, `THEME_COLOR_NAMES`), 두 캔버스(`CANVASES`), 장면 메타(`sceneMeta`와 그 꼴 `SceneMetaJson`·`FieldJson`)를 내보낸다. `index.ts`는 `core.ts` 전부에 Svelte 어댑터(`svelteScene`, `useHold`)를 더한 것이다. 장면은 `@presentation-hub/scene-kit`을 쓰고, `stage`는 `@presentation-hub/scene-kit/core`를 쓴다. 각 항목의 뜻은 [도메인 모델](domain.md#장면-계약)에 있다.
 - **장면 메타.** 세대 목록(`manifest.json`)의 `scenes[<id>].meta`에 그 장면의 선언에서 JSON으로 옮길 수 있는 부분이 실린다(id, 판, 이름, 종류, 칸, 앵커, 박자, 한 박자의 길이, 이어 가기 여부, 변형의 원본). 선언은 코드라서 평가해야 값이 나온다. 빌더는 장면 청크를 다 묶은 뒤, 같은 플러그인(같은 import 판정과 금지 API 검사, 같은 입력 사본)으로 묶음을 하나 더 만든다. 이 묶음의 장면 진입 모듈은 `mount` 대신 `sceneMeta(scene)`의 결과만 내보내므로 그리는 코드(`Scene.svelte`, `mount.ts`)가 들어가지 않는다. 빌더는 이 묶음을 별도 Node 프로세스에서 장면마다 차례로 불러 결과를 파일로 받는다. 그 프로세스에는 Node의 권한 모델(`--permission`)을 걸어, 묶음 폴더만 읽고 결과 파일만 쓰며 다른 프로세스를 띄우지 못하게 한다. 그래서 `scene.ts`는 DOM 없이 불러올 수 있어야 한다. 평가가 던지거나, 30초 안에 끝나지 않거나, 프로세스를 끝내거나, 얻은 값의 꼴이 맞지 않으면 그 장면을 `scene-definition`으로 거절하고, 그런 장면이 여럿이면 모두 알린다. 멈추거나 프로세스를 끝낸 장면이 있으면 그 뒤 차례의 장면은 평가하지 못하므로, 그 장면까지 드러난 것만 알린다. 메타 묶음과 평가 기록은 세대의 임시 폴더 안에서만 쓰고, 세대 폴더로 이름을 바꾸기 전에 지운다. 장면 메타의 꼴은 `scene-kit`의 `meta.ts`가 정본이고, `scene-kit`을 import할 수 없는 `stage-build`는 같은 꼴을 `.wire.ts`에 다시 적어 평가한 값과 세대 목록을 읽을 때 엄격하게(모르는 열쇠가 있으면 실패) 검사한다. 두 꼴이 같은지는 계약 테스트가 본다. `stage-build`의 `sceneMetasOf`가 지금 세대의 메타를 id 순으로 내주고, 세대가 없으면 빈 목록을 낸다.
 - **읽지 못하는 세대 폴더.** 캐시에 같은 세대 id의 폴더가 있어도 그 목록을 읽지 못하면(장면 메타가 없던 판이 만든 세대가 그렇다) 그 세대를 쓰지 않고 다시 빌드해 그 폴더를 새로 만든 것으로 바꾼다.
+- **덱 읽기와 검사(`deck-catalog`).** `index.server.ts`의 `openDeck`이 내용 폴더의 `decks/<덱 id>/deck.json`을 읽고, `listDecks`가 `decks/` 아래의 덱 폴더를 이름 차례로 모두 연다. 둘은 장면 메타 목록(`stage-build`의 `sceneMetasOf`가 내는 JSON)을 인자로 받으므로 `stage-build`를 import하지 않는다. 읽는 차례는 JSON 읽기, 판 옮기기, 지금 판의 꼴 검사, 도메인 값으로 바꾸기, 검사다. 판 옮기기 표(`DECK_UPGRADES`)는 이 슬라이스 한 곳에 있고 지금은 비어 있다(지금 판이 1). 판이 허브보다 새것이면 `deck-version-newer`로 거절한다. 꼴 검사는 엄격해 모르는 열쇠도 `deck-shape`로 거절하고, 폴더 이름과 다른 덱 id도 `deck-shape`다. 검사 규칙은 멈춤점 차례(`beat-order`), `range` 안(`beat-out-of-range`), `range[0]`과 같은 멈춤점(`beat-at-range-start`), 구간 id 겹침(`duplicate-segment-id`), 장면 칸(`prop-field`)이고, 모두 거절이다. 없는 장면(`unknown-scene`)과 장면보다 새 `sceneVersion`(`scene-version-newer`)은 경고이고 그 구간의 칸 검사를 건너뛴다. `sceneVersion`이 장면보다 낮은 구간도 칸 검사를 건너뛴다(장면 판 옮기기는 `stage`의 몫이다). 모르는 전환 종류는 `UnknownTransition`으로 받아 열쇠를 그대로 둔다. 찾은 것은 규칙 이름, JSON 포인터 자리, 덱을 쓰는 사람이 고칠 수 있는 한국어 글로 돌려준다. 읽은 목록은 제목이나 캔버스를 지어내지 않고, 읽지 못한 덱을 `unreadable`에 싣는다. 열기는 파일을 바꾸지 않는다. `formatDeck`은 덱을 설계 6.2절의 키 차례, 공백 2칸 들여쓰기, 끝 줄바꿈으로 쓰고, `replaceSegmentProps`는 구간 하나의 `props`만 바꾼 새 덱을 돌려준다. 덱을 쓰는 연산과 쓰기 검증은 6단계 `deck-editing`의 몫이다.
 
-출처: 2단계 세부 계획(`docs/superpowers/plans/2026-12-13-stage-2-playback.md`) 작업 2.
+출처: 2단계 세부 계획(`docs/superpowers/plans/2026-12-13-stage-2-playback.md`) 작업 1, 2.
 
 ## 의존 방향
 

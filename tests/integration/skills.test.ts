@@ -4,8 +4,9 @@ import { spawn } from 'node:child_process';
 import { cp, lstat, mkdir, readdir, readFile, readlink, realpath, stat, symlink, writeFile } from 'node:fs/promises';
 import { delimiter, dirname, join, relative } from 'node:path';
 import { describe, expect, it } from 'vitest';
+import { formatDeck, openDeck } from '../../src/slices/deck-catalog/index.server.ts';
 import { scanScenes } from '../../src/slices/scene-catalog/index.server.ts';
-import { buildGeneration } from '../../src/slices/stage-build/index.server.ts';
+import { buildGeneration, sceneMetasOf } from '../../src/slices/stage-build/index.server.ts';
 import { HUB, listFiles, quietLog, tempDir } from '../helpers/build.ts';
 import { copyFixtureContent, type FixtureContent } from '../helpers/content.ts';
 
@@ -150,6 +151,33 @@ describe('스킬의 글과 예제', () => {
 			} finally {
 				await tmp.cleanup();
 			}
+		}
+	});
+
+	it('authoring-decks 스킬의 예제 덱이 deck-catalog 의 검사를 경고 없이 통과하고 안정된 꼴로 적혀 있다', async () => {
+		// 스킬 글의 ```json 블록 가운데 segments 가 있는 것이 예제 덱이다. 그 덱의 장면은 허브의 장면과 스킬의 examples/scenes/ 다
+		const text = await readFile(join(SKILLS, 'authoring-decks', 'SKILL.md'), 'utf8');
+		const decks = [...text.matchAll(/```json\n([\s\S]*?)```/g)].map((m) => m[1] ?? '').filter((b) => b.includes('"segments"'));
+		expect(decks.length).toBeGreaterThan(0);
+		const tmp = await tempDir('ph-skill-decks-');
+		try {
+			const root = join(tmp.dir, 'content');
+			await cp(join(SKILLS, 'authoring-decks', 'examples'), root, { recursive: true });
+			for (const name of ['package.json', 'pnpm-lock.yaml']) await cp(join(HUB, 'examples', 'content', name), join(root, name));
+			const built = await buildGeneration({ hubRoot: HUB, contentRoot: root, cacheDir: join(tmp.dir, 'cache') }, scanScenes, quietLog);
+			if (!built.ok) throw new Error(`예제 장면의 빌드가 거절됐다: ${JSON.stringify(built.errors, null, 2)}`);
+			const scenes = sceneMetasOf({ generation: { dir: built.dir, manifest: built.manifest }, lastBuild: null });
+			for (const block of decks) {
+				const id: unknown = JSON.parse(block).id;
+				expect(typeof id).toBe('string');
+				await mkdir(join(root, 'decks', String(id)), { recursive: true });
+				await writeFile(join(root, 'decks', String(id), 'deck.json'), block);
+				const opened = await openDeck({ contentRoot: root, id: String(id), scenes });
+				expect(opened, String(id)).toMatchObject({ ok: true, warnings: [] });
+				if (opened.ok) expect(formatDeck(opened.deck), String(id)).toBe(block);
+			}
+		} finally {
+			await tmp.cleanup();
 		}
 	});
 
