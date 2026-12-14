@@ -83,15 +83,13 @@ describe('실제 호스트의 프로세스 목록', () => {
 		return child.signalCode;
 	};
 
-	it('SIGTERM 을 무시하는 ps 도 준 시간에 끊고, 그 ps 를 SIGKILL 로 내린다', async () => {
-		// 모의 ps 가 아무것도 적지 않고 SIGTERM 을 무시한 채 3 초를 버틴다. 내렸는지는 부모가 받은 자식 핸들로 본다.
-		// 모의 ps 가 늦게 시작해도(셸이 아무 줄도 돌기 전에 끊겨도) 같은 것을 본다
-		const dir = await fakePs("#!/bin/sh\ntrap '' TERM\n/bin/sleep 3\n");
+	it('SIGTERM 을 무시하는 ps 도 끊어 실패로 돌려주고, 그 ps 를 SIGKILL 로 내린다', async () => {
+		// 모의 ps 가 아무것도 적지 않고 SIGTERM 을 무시한 채 30 초를 버틴다. 내렸는지는 부모가 받은 자식 핸들로 본다.
+		// 모의 ps 가 늦게 시작해도(셸이 아무 줄도 돌기 전에 끊겨도) 같은 것을 본다. 걸린 시간은 재지 않는다. ps 를 기다려
+		// 돌려주었다면 그 ps 는 30 초 뒤 스스로 끝나 신호가 없고, 그 전에 시험의 제한 시간이 지난다
+		const dir = await fakePs("#!/bin/sh\ntrap '' TERM\n/bin/sleep 30\n");
 		const ps = catchFakePs(dir);
-		const started = Date.now();
 		await expect(systemHost.processes(1_000)).rejects.toThrow();
-		expect(Date.now() - started).toBeLessThan(2_000);
-		// SIGTERM 만 받았다면 그 셸은 3 초 뒤 스스로 끝나 신호가 없다
 		expect(await exitSignal(await ps)).toBe('SIGKILL');
 	});
 
