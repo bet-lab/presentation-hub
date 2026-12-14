@@ -112,9 +112,12 @@ export type ScreenErrorJson = { rule: string; scene: string | null; message: str
 export type ScreenBuildJson = { ok: true; generation: string } | { ok: false; errors: ScreenErrorJson[] };
 /** 세대 안의 장면 하나. js·css 는 /g/<세대 id>/ 아래 주소다 */
 export type ScreenSceneJson = { id: string; js: string; css: string[]; preview: unknown };
-/** 장면 화면이 그리는 세대. 마지막으로 성공한 세대와 마지막 빌드 시도의 결과다 */
+/**
+ * 장면 화면이 그리는 세대. 마지막으로 성공한 세대와 마지막 빌드 시도의 결과다.
+ * playerFiles 는 플레이어 문서가 싣는 js·css 의 세대 안 이름이다(다시 띄우기 판정이 견준다)
+ */
 export type SceneScreenJson = {
-	generation: { id: string; player: string; scenes: ScreenSceneJson[] } | null;
+	generation: { id: string; player: string; playerFiles: string[]; scenes: ScreenSceneJson[] } | null;
 	lastBuild: ScreenBuildJson | null;
 };
 
@@ -180,6 +183,9 @@ export function loadMessage(seq: number, scene: ScreenSceneJson) {
 		}
 	} as const;
 }
+
+/** 장면 화면이 보내는 load 의 꼴(받는 쪽 stage 의 LoadMessageJson 과 계약 시험이 견준다) */
+export type LoadMessageJson = ReturnType<typeof loadMessage>;
 
 /** 훑은 결과를 목록 JSON 으로, 거절이면 모든 거절을 글로 돌려준다. */
 export function toScanResult(raw: RawListing): ScanResult {
