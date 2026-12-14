@@ -19,6 +19,10 @@ const SCENE_ID = /^[a-z0-9]+(?:-[a-z0-9]+)*(?:--[a-z0-9]+(?:-[a-z0-9]+)*)?$/;
 
 const isFiniteNumber = (value: unknown): value is number => typeof value === 'number' && Number.isFinite(value);
 
+// 열쇠를 가질 수 있는 값(객체와 함수). 프로토타입 사슬을 따라갈 때 쓴다
+const isKeyed = (value: unknown): value is object =>
+	(typeof value === 'object' || typeof value === 'function') && value !== null;
+
 // 비지 않고 겹치지 않는 문자열의 배열인가
 const isNameList = (value: unknown): boolean =>
 	Array.isArray(value) &&
@@ -87,10 +91,18 @@ export function defineScene<F extends Fields>(def: SceneDef<F>): SceneDef<F> {
 	if (def.kind !== 'continuous' && def.kind !== 'slide') fail('kind 는 continuous 나 slide 다');
 	if (typeof def.props !== 'object' || def.props === null) fail('props 는 칸 선언의 표다');
 	// 글자 그대로 적은 __proto__ 는 칸을 만들지 않고 표의 프로토타입을 바꾼다. 그 칸은 제 열쇠로 남지 않아 아래 검사에 보이지 않는다.
-	// 물려받은 열쇠가 보이는 표가 그런 표다(클래스로 만든 표처럼 물려받은 열쇠가 보이지 않는 표는 받는다)
-	for (const name in def.props) {
-		if (!Object.hasOwn(def.props, name)) {
+	// 그래서 프로토타입을 따라 올라가며 열거되는 열쇠를 가진 것이 있으면 거절한다. 제 열쇠가 같은 이름으로 가린 열쇠도 본다.
+	// 클래스로 만든 표처럼 프로토타입에 열거되는 열쇠가 없는 표는 받는다
+	for (let above: unknown = Object.getPrototypeOf(def.props); isKeyed(above); above = Object.getPrototypeOf(above)) {
+		const [name] = Object.keys(above);
+		if (name !== undefined) {
 			fail(`props 가 물려받은 열쇠(${name})를 갖는다. 칸은 표의 제 열쇠로 적는다(칸 이름으로 __proto__ 는 쓰지 않는다)`);
+		}
+	}
+	// 메타는 열거되는 제 열쇠만 싣는다. 열거되지 않는 칸은 아래 검사에도 메타에도 보이지 않아 조용히 사라진다
+	for (const name of Object.getOwnPropertyNames(def.props)) {
+		if (Object.getOwnPropertyDescriptor(def.props, name)?.enumerable !== true) {
+			fail(`props 의 칸(${name})이 열거되지 않는다. 칸은 열거되는 제 열쇠로 적는다`);
 		}
 	}
 	for (const [name, field] of Object.entries(def.props)) {

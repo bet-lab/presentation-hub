@@ -69,7 +69,18 @@ describe('defineScene', () => {
 		// 글자 그대로 적은 __proto__ 는 칸을 만들지 않고 표의 프로토타입을 바꾼다. 제 열쇠로 남지 않아도 거절한다
 		expect(() => defineScene({ ...base, props: { __proto__: text({ label: '제목' }) } })).toThrow('__proto__');
 		expect(() => defineScene({ ...base, props: Object.create({ title: text({ label: '제목' }) }) })).toThrow('title');
-		// 물려받은 열쇠가 보이지 않는 표는 받는다(클래스로 만든 표, 프로토타입이 없는 표)
+		// 제 열쇠가 프로토타입의 열쇠를 같은 이름으로 가려도, __proto__ 로 적은 칸을 조용히 잃지 않고 거절한다
+		expect(() =>
+			defineScene({
+				...base,
+				props: { __proto__: text({ label: '잃는 칸' }), kind: text({ label: '종류' }), label: text({ label: '이름' }) }
+			})
+		).toThrow('__proto__');
+		// 메타는 열거되는 제 열쇠만 싣는다. 열거되지 않게 숨긴 칸도 조용히 잃지 않고 거절한다
+		const hidden = { title: text({ label: '제목' }) };
+		Object.defineProperty(hidden, 'title', { enumerable: false });
+		expect(() => defineScene({ ...base, props: hidden })).toThrow('title');
+		// 프로토타입에 열거되는 열쇠가 없는 표는 받는다(클래스로 만든 표, 프로토타입이 없는 표)
 		class Table {
 			[name: string]: ReturnType<typeof text>;
 			title = text({ label: '제목' });
