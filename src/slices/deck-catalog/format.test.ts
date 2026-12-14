@@ -151,4 +151,15 @@ describe('replaceSegmentProps', () => {
 		}
 		expect(() => replaceSegmentProps(DECK, 0, { props: { deep: { x: Infinity } }, sceneVersion: 1 })).toThrow('/deep/x');
 	});
+
+	it('읽기가 받지 않을 만큼 깊이 겹친 값이 든 props 도 결함으로 던진다', () => {
+		const nest = (depth: number): JsonObject[string] => {
+			let value: JsonObject[string] = 1;
+			for (let n = 0; n < depth; n += 1) value = [value];
+			return value;
+		};
+		expect(() => replaceSegmentProps(DECK, 0, { props: { tree: nest(64) }, sceneVersion: 1 })).not.toThrow();
+		expect(() => replaceSegmentProps(DECK, 0, { props: { tree: nest(65) }, sceneVersion: 1 })).toThrow('/tree');
+		expect(() => replaceSegmentProps(DECK, 0, { props: { tree: nest(20000) }, sceneVersion: 1 })).toThrow(RangeError);
+	});
 });

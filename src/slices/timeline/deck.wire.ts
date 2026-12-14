@@ -33,7 +33,8 @@ import {
 	ThemeId,
 	TransitionName,
 	TransitionParams,
-	nonFiniteSteps,
+	MAX_NESTING,
+	scanValue,
 	type JsonObject,
 	type JsonValue
 } from './segment.values.ts';
@@ -64,26 +65,35 @@ const Named = (parse: (raw: unknown) => unknown, message: string) =>
 const Num = (parse: (raw: unknown) => unknown, message: string) =>
 	v.pipe(v.number(message), v.check<number, string>(accepts(parse), message));
 
-// 덱 값(props, params, 모르는 전환의 열쇠) 안의 수는 유한해야 한다. 꼴이 정해진 칸의 수는 그 칸의 값 클래스가 본다
+// 덱 값(props, params, 모르는 전환의 열쇠) 안의 수는 유한해야 하고, 값 하나는 MAX_NESTING 겹까지만 겹친다.
+// 꼴이 정해진 칸의 수는 그 칸의 값 클래스가 본다
 const NOT_FINITE = '유한하지 않은 수다. 덱의 수는 배정밀도의 범위(약 ±1.8e308) 안에 적는다. 그보다 큰 수는 무한대로 읽힌다';
+const TOO_DEEP = `너무 깊이 겹친 값이다. 덱 값 하나는 배열과 객체를 ${MAX_NESTING} 겹까지 겹친다`;
 const stepItem = (key: string | number): v.UnknownPathItem => ({ type: 'unknown', origin: 'value', input: undefined, key, value: undefined });
 
-/** 객체의 열쇠(skip 은 빼고) 아래 유한하지 않은 수마다 그 자리를 가리키는 꼴 오류. 자리는 이 객체에서 센다 */
-const nonFiniteIssues = (
-	value: JsonObject,
-	skip: readonly string[] = []
-): { message: string; input: unknown; path: [v.UnknownPathItem, ...v.UnknownPathItem[]] }[] =>
+type ValueIssue = { message: string; input: unknown; path: [v.UnknownPathItem, ...v.UnknownPathItem[]] };
+
+/**
+ * 객체의 열쇠(skip 은 빼고)마다 그 값을 훑어 낸 꼴 오류. 유한하지 않은 수는 그 자리를, 너무 깊이 겹친 값은 그 열쇠를 가리킨다.
+ * 자리는 이 객체에서 센다
+ */
+const valueIssues = (value: JsonObject, skip: readonly string[] = []): ValueIssue[] =>
 	Object.entries(value)
 		.filter(([key]) => !skip.includes(key))
-		.flatMap(([key, item]) => nonFiniteSteps(item).map((steps) => ({ message: NOT_FINITE, input: item, path: [stepItem(key), ...steps.map(stepItem)] })));
+		.flatMap(([key, item]): ValueIssue[] => {
+			const seen = scanValue(item);
+			const notFinite = seen.nonFinite.map((steps): ValueIssue => ({ message: NOT_FINITE, input: item, path: [stepItem(key), ...steps.map(stepItem)] }));
+			const deep = seen.tooDeep.slice(0, 1).map((): ValueIssue => ({ message: TOO_DEEP, input: item, path: [stepItem(key)] }));
+			return [...notFinite, ...deep];
+		});
 
-/** JSON 객체이고 그 안의 수가 모두 유한하다 */
+/** JSON 객체이고 그 안의 수가 모두 유한하며 값이 너무 깊이 겹치지 않았다 */
 const FiniteObject = (message: string) =>
 	v.pipe(
 		v.custom<JsonObject>(isObject, message),
 		v.rawCheck<JsonObject>(({ dataset, addIssue }) => {
 			if (!isObject(dataset.value)) return;
-			for (const found of nonFiniteIssues(dataset.value)) addIssue(found);
+			for (const found of valueIssues(dataset.value)) addIssue(found);
 		})
 	);
 
@@ -116,7 +126,7 @@ const UnknownCommon = v.looseObject(
 );
 const COMMON_KEYS = ['kind', 'dur', 'ease', 'params'];
 // valibot 의 객체 꼴은 __proto__·constructor·prototype 열쇠를 버린다. deck-catalog 와 같게 객체인지만 보고 함께 쓰는 넷은
-// 따로 본 뒤 받은 객체를 그대로 넘긴다. 그 밖의 열쇠는 안의 수가 유한한지만 본다
+// 따로 본 뒤 받은 객체를 그대로 넘긴다. 그 밖의 열쇠는 안의 수가 유한한지와 값이 너무 깊이 겹쳤는지만 본다
 const UnknownShape = v.pipe(
 	v.custom<UnknownTransitionJson>(isObject, TRANSITION_OBJECT),
 	v.rawCheck(({ dataset, addIssue }) => {
@@ -127,7 +137,7 @@ const UnknownShape = v.pipe(
 			// input 이 없으면 shapeIssue 가 "꼭 적는 열쇠가 없다"로 적는다
 			addIssue({ message: found.message, input: found.input, path: found.path });
 		}
-		for (const found of nonFiniteIssues(dataset.value, COMMON_KEYS)) addIssue(found);
+		for (const found of valueIssues(dataset.value, COMMON_KEYS)) addIssue(found);
 	})
 );
 

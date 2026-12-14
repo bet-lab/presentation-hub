@@ -186,16 +186,37 @@ describe('꼴', () => {
 		]);
 	});
 
-	it('깊이 겹친 값과 아주 많은 결함도 던지지 않고 답한다', () => {
-		// JSON.stringify 는 깊이 겹친 값에서 스택이 넘치므로 글을 바꿔 넣는다
+	it('덱 값 하나는 배열과 객체를 64 겹까지 겹친다. 더 깊으면 그 열쇠를 가리키는 deck-shape 다', () => {
+		// JSON.stringify 는 아주 깊이 겹친 값에서 스택이 넘치므로 글을 바꿔 넣는다
+		const withSegment = (over: Record<string, unknown>, extra: string): string =>
+			JSON.stringify(deck({ segments: [segment(over)] })).replace('"__extra__"', extra);
+		const nested = (leaf: string, depth: number): string => `${'['.repeat(depth)}${leaf}${']'.repeat(depth)}`;
 		// 전환의 매개변수는 무엇이 드는지 정해져 있지 않은 자리다
-		const withParams = (extra: string): string =>
-			JSON.stringify(deck({ segments: [segment({ enter: { kind: 'fade', params: { extra: '__extra__' } } })] })).replace('"__extra__"', extra);
-		const nested = (leaf: string): string => `${'['.repeat(20000)}${leaf}${']'.repeat(20000)}`;
-		expect(read(withParams(nested('1')))).toMatchObject({ ok: true, warnings: [] });
-		expect(rules(read(withParams(nested('1e400')))).map(([rule]) => rule)).toEqual(['deck-shape']);
+		const params = { enter: { kind: 'fade', params: { extra: '__extra__' } } };
+		const atLimit = read(withSegment(params, nested('1', 64)));
+		expect(atLimit).toMatchObject({ ok: true, warnings: [] });
+		// 읽기가 받은 덱은 쓰기도 받고, 쓴 글을 다시 읽으면 같은 덱이다
+		if (!atLimit.ok) return;
+		expect(read(formatDeck(atLimit.deck))).toEqual(atLimit);
+		expect(rules(read(withSegment(params, nested('1', 65))))).toEqual([['deck-shape', '/segments/0/enter/params/extra']]);
+		// 아주 깊은 값(20000 겹)도 던지지 않고 같은 자리로 답한다. 그 아래의 수는 보지 않는다
+		expect(rules(read(withSegment(params, nested('1e400', 20000))))).toEqual([['deck-shape', '/segments/0/enter/params/extra']]);
+		// props 의 칸과 모르는 전환의 열쇠도 같다
+		expect(rules(read(withSegment({ props: { quote: '물', extra: '__extra__' } }, nested('1', 65))))).toEqual([
+			['deck-shape', '/segments/0/props/extra']
+		]);
+		expect(rules(read(withSegment({ enter: { kind: 'wipe', edge: '__extra__' } }, nested('1', 65))))).toEqual([
+			['deck-shape', '/segments/0/enter/edge']
+		]);
+	});
+
+	it('결함이 아주 많아도 던지지 않고 모두 답한다', () => {
 		// 결함 200000 개: 함수 인자로 펼치면 인자 수의 한도를 넘는다
-		const many = read(withParams(`[${Array.from({ length: 200000 }, () => '1e400').join(',')}]`));
+		const text = JSON.stringify(deck({ segments: [segment({ enter: { kind: 'fade', params: { extra: '__extra__' } } })] })).replace(
+			'"__extra__"',
+			`[${Array.from({ length: 200000 }, () => '1e400').join(',')}]`
+		);
+		const many = read(text);
 		expect(many.ok ? 0 : many.errors.length).toBe(200000);
 	});
 

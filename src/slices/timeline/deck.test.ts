@@ -102,15 +102,26 @@ describe('덱의 꼴', () => {
 		expect(issues(deck({ segments: [segment({ props: { n: Number.MAX_VALUE } })] }))).toEqual([]);
 	});
 
-	it('깊이 겹친 값과 아주 많은 결함도 던지지 않고 답한다', () => {
-		// 배열과 객체를 번갈아 20000 겹 싼다
-		const nest = (leaf: JsonValue): JsonValue => {
+	it('덱 값 하나는 배열과 객체를 64 겹까지 겹친다. 더 깊으면 그 열쇠를 가리키는 deck-shape 다', () => {
+		// 배열과 객체를 번갈아 싼다
+		const nest = (leaf: JsonValue, depth: number): JsonValue => {
 			let value = leaf;
-			for (let depth = 0; depth < 20000; depth += 1) value = depth % 2 === 0 ? [value] : { k: value };
+			for (let n = depth; n > 0; n -= 1) value = n % 2 === 0 ? { k: value } : [value];
 			return value;
 		};
-		expect(issues(deck({ segments: [segment({ props: { extra: nest(1) } })] }))).toEqual([]);
-		expect(issues(deck({ segments: [segment({ props: { extra: nest(Infinity) } })] })).map(([rule]) => rule)).toEqual(['deck-shape']);
+		const props = (extra: JsonValue) => issues(deck({ segments: [segment({ props: { extra } })] }));
+		expect(props(nest(1, 64))).toEqual([]);
+		expect(props(nest(1, 65))).toEqual([['deck-shape', '/segments/0/props/extra']]);
+		// 아주 깊은 값(20000 겹)도 던지지 않고 같은 자리로 답한다. 그 아래의 수는 보지 않는다
+		expect(props(nest(Infinity, 20000))).toEqual([['deck-shape', '/segments/0/props/extra']]);
+		// 전환의 매개변수와 모르는 전환의 열쇠도 같다
+		const enter = (value: JsonValue) => issues(deck({ segments: [segment({ enter: value })] }));
+		expect(enter({ kind: 'fade', params: { extra: nest(1, 64) } })).toEqual([]);
+		expect(enter({ kind: 'fade', params: { extra: nest(1, 65) } })).toEqual([['deck-shape', '/segments/0/enter/params/extra']]);
+		expect(enter({ kind: 'wipe', edge: nest(1, 65) })).toEqual([['deck-shape', '/segments/0/enter/edge']]);
+	});
+
+	it('결함이 아주 많아도 던지지 않고 모두 답한다', () => {
 		// 결함 200000 개: 함수 인자로 펼치면 인자 수의 한도를 넘는다
 		const list: JsonValue = Array.from({ length: 200000 }, () => Infinity);
 		expect(issues(deck({ segments: [segment({ props: { list } })] }))).toHaveLength(200000);

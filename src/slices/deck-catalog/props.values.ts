@@ -11,41 +11,66 @@ export type JsonObject = { [key: string]: JsonValue };
 export const isJsonObject = (raw: unknown): raw is JsonObject => typeof raw === 'object' && raw !== null && !Array.isArray(raw);
 
 /**
- * 값 안에서 유한하지 않은 수(Infinity, -Infinity, NaN)의 자리. 자리마다 그 값에서 센 열쇠와 번호를 차례로 적는다(값 자체면 []).
- * JSON 글의 1e400 같은 수는 Infinity 로 읽히고, 다시 쓰면 null 이 된다. 덱을 읽는 경계와 덱을 쓰는 함수가 함께 쓴다
+ * 덱 값 하나(props 의 칸에 적은 값, 전환 매개변수의 값)가 배열과 객체를 겹칠 수 있는 깊이.
+ * 그보다 깊이 겹친 값은 덱을 JSON 으로 쓰고 옮기는 쪽이 받지 못할 수 있어 읽을 때 거절한다
  */
-export const nonFiniteSteps = (raw: unknown): (string | number)[][] => {
-	const found: (string | number)[][] = [];
-	// 깊이 겹친 값에서도 호출 스택이 넘치지 않도록 볼 값을 직접 쌓는다. 아이는 뒤에서부터 쌓아 적힌 차례로 꺼낸다
-	const todo: { value: unknown; trail: Trail }[] = [{ value: raw, trail: null }];
-	for (let next = todo.pop(); next !== undefined; next = todo.pop()) {
-		const { value, trail } = next;
-		if (typeof value === 'number') {
-			if (!Number.isFinite(value)) found.push(stepsOf(trail));
+export const MAX_NESTING = 64;
+
+/**
+ * 값 하나를 훑어 본 것. nonFinite 는 유한하지 않은 수(Infinity, -Infinity, NaN)의 자리들이고, tooDeep 은 MAX_NESTING 보다
+ * 깊이 겹친 배열·객체 가운데 처음 만난 것의 자리다(없으면 비어 있다). 자리마다 그 값에서 센 열쇠와 번호를 차례로 적는다(값 자체면 []).
+ * 너무 깊은 자리 아래로는 내려가지 않는다. JSON 글의 1e400 같은 수는 Infinity 로 읽히고, 다시 쓰면 null 이 된다. 덱을 읽는 경계와 덱을 쓰는 함수가 함께 쓴다
+ */
+export const scanValue = (raw: unknown): { nonFinite: (string | number)[][]; tooDeep: (string | number)[][] } => {
+	const nonFinite: (string | number)[][] = [];
+	const tooDeep: (string | number)[][] = [];
+	if (typeof raw === 'number') return { nonFinite: Number.isFinite(raw) ? [] : [[]], tooDeep };
+	const root = levelOf(raw);
+	if (root === null) return { nonFinite, tooDeep };
+	// 되부르지 않고, 내려가 있는 배열·객체를 직접 쌓는다. 층마다 다음에 볼 아이의 번호만 들어 넓은 값의 아이를 미리 늘어놓지 않는다
+	const open: Level[] = [root];
+	// 맨 위 층까지 온 길
+	const steps: (string | number)[] = [];
+	for (let level = open.at(-1); level !== undefined; level = open.at(-1)) {
+		const at = level.at;
+		if (at >= level.items.length) {
+			open.pop();
+			steps.pop();
 			continue;
 		}
-		for (const [step, child] of childrenOf(value).reverse()) todo.push({ value: child, trail: { step, up: trail } });
+		level.at = at + 1;
+		const child = level.items[at];
+		if (typeof child === 'number') {
+			if (!Number.isFinite(child)) nonFinite.push([...steps, stepOf(level, at)]);
+			continue;
+		}
+		const inner = levelOf(child);
+		if (inner === null) continue;
+		if (open.length >= MAX_NESTING) {
+			if (tooDeep.length === 0) tooDeep.push([...steps, stepOf(level, at)]);
+			continue;
+		}
+		open.push(inner);
+		steps.push(stepOf(level, at));
 	}
-	return found;
+	return { nonFinite, tooDeep };
 };
 
-// 값 안의 자리로 가는 길. 찾은 자리만 배열로 편다
-type Trail = { readonly step: string | number; readonly up: Trail } | null;
+// 내려가 있는 배열이나 객체 하나. keys 는 객체의 열쇠(배열이면 null), at 은 다음에 볼 아이의 번호다
+type Level = { readonly items: readonly unknown[]; readonly keys: readonly string[] | null; at: number };
 
-const stepsOf = (trail: Trail): (string | number)[] => {
-	const steps: (string | number)[] = [];
-	for (let at = trail; at !== null; at = at.up) steps.push(at.step);
-	return steps.reverse();
-};
-
-// 배열의 항목과 객체의 칸을 적힌 차례로. 그 밖의 값에는 아이가 없다
-const childrenOf = (value: unknown): [string | number, unknown][] => {
+const levelOf = (value: unknown): Level | null => {
+	if (typeof value !== 'object' || value === null) return null;
 	if (Array.isArray(value)) {
 		const items: unknown[] = value;
-		return Array.from(items.entries());
+		return { items, keys: null, at: 0 };
 	}
-	return isJsonObject(value) ? Object.entries(value) : [];
+	const items: unknown[] = Object.values(value);
+	return { items, keys: Object.keys(value), at: 0 };
 };
+
+// 그 층의 아이로 가는 걸음. 배열은 번호, 객체는 열쇠다
+const stepOf = (level: Level, at: number): string | number => (level.keys === null ? at : (level.keys[at] ?? ''));
 
 // scene-kit 의 매체 참조 꼴(media.ts 의 MEDIA_REF)과 같다
 const MEDIA_REF = /^media:[0-9a-f]{64}$/;

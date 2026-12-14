@@ -2,7 +2,7 @@
 import { describe, expect, it } from 'vitest';
 import { DeckId, InvalidValue, SceneId, ThemeId } from './deck-id.values.ts';
 import { Canvas, Millis, Progress, ProgressRange, Seed } from './progress.values.ts';
-import { nonFiniteSteps, PropValue } from './props.values.ts';
+import { MAX_NESTING, PropValue, scanValue } from './props.values.ts';
 
 const ok = (value: unknown): boolean => !(value instanceof InvalidValue);
 
@@ -43,22 +43,35 @@ describe('수', () => {
 		]);
 	});
 
-	it('nonFiniteSteps 는 값 안의 유한하지 않은 수의 자리를 모두 돌려준다', () => {
-		expect(nonFiniteSteps({ a: 1, b: [Infinity, { c: Number.NaN }], d: '1e400' })).toEqual([['b', 0], ['b', 1, 'c']]);
-		expect(nonFiniteSteps(-Infinity)).toEqual([[]]);
-		expect(nonFiniteSteps({ list: [Number.MAX_VALUE, null, true] })).toEqual([]);
+	it('scanValue 는 값 안의 유한하지 않은 수의 자리를 모두 돌려준다', () => {
+		expect(scanValue({ a: 1, b: [Infinity, { c: Number.NaN }], d: '1e400' })).toEqual({ nonFinite: [['b', 0], ['b', 1, 'c']], tooDeep: [] });
+		expect(scanValue(-Infinity)).toEqual({ nonFinite: [[]], tooDeep: [] });
+		expect(scanValue({ list: [Number.MAX_VALUE, null, true] })).toEqual({ nonFinite: [], tooDeep: [] });
+		// 구멍 난 배열의 빈 자리는 값이 아니다
+		const holes: unknown[] = [];
+		holes[5] = Infinity;
+		expect(scanValue(holes).nonFinite).toEqual([[5]]);
 	});
 
-	it('nonFiniteSteps 는 깊이 겹친 값도 호출 스택을 넘기지 않고 본다', () => {
-		// 배열과 객체를 번갈아 20000 겹 싼다
-		const nest = (leaf: unknown): unknown => {
+	it('scanValue 는 MAX_NESTING 겹까지 내려가고, 더 깊은 값은 처음 만난 자리 하나만 알린다', () => {
+		expect(MAX_NESTING).toBe(64);
+		// 배열과 객체를 번갈아 싼다. 맨 바깥(첫 겹)은 배열이다
+		const nest = (leaf: unknown, depth: number): unknown => {
 			let value = leaf;
-			for (let depth = 0; depth < 20000; depth += 1) value = depth % 2 === 0 ? [value] : { k: value };
+			for (let n = depth; n > 0; n -= 1) value = n % 2 === 0 ? { k: value } : [value];
 			return value;
 		};
-		expect(nonFiniteSteps(nest(1))).toEqual([]);
-		const found = nonFiniteSteps(nest(Infinity));
-		expect(found.map((steps) => [steps.length, steps.slice(0, 3)])).toEqual([[20000, ['k', 0, 'k']]]);
+		// 64 겹 안의 수는 본다
+		const atLimit = scanValue(nest(Infinity, 64));
+		expect(atLimit.tooDeep).toEqual([]);
+		expect(atLimit.nonFinite.map((steps) => [steps.length, steps.slice(0, 3)])).toEqual([[64, [0, 'k', 0]]]);
+		// 65 겹째 배열·객체에서 멈춘다. 그 아래의 수는 보지 않는다
+		const over = scanValue(nest(Infinity, 65));
+		expect(over.nonFinite).toEqual([]);
+		expect(over.tooDeep.map((steps) => steps.length)).toEqual([64]);
+		// 아주 깊은 값(20000 겹)도 호출 스택을 넘기지 않고, 넓고 깊은 값도 자리는 하나다
+		expect(scanValue(nest(1, 20000)).tooDeep).toHaveLength(1);
+		expect(scanValue([nest(1, 65), Infinity, nest(1, 65)])).toMatchObject({ nonFinite: [[1]], tooDeep: [expect.any(Array)] });
 	});
 
 	it('ProgressRange 는 시작이 끝보다 크지 않다', () => {
