@@ -935,9 +935,26 @@ export class Analysis {
 		return this.resolvePackage(from, spec);
 	}
 
-	private tsResolve(from: string, spec: string): string | null {
-		const resolved = ts.resolveModuleName(spec, this.abs(from), options(), this.host).resolvedModule;
+	/** TypeScript 가 그 이름에서 보는 파일. require() 로 부른 이름은 TypeScript 도 require 조건으로 푼다 */
+	private tsResolve(from: string, spec: string, how: How = 'import'): string | null {
+		const mode = how === 'require' ? ts.ModuleKind.CommonJS : undefined;
+		const resolved = ts.resolveModuleName(spec, this.abs(from), options(), this.host, undefined, undefined, mode).resolvedModule;
 		return resolved === undefined ? null : resolved.resolvedFileName;
+	}
+
+	/**
+	 * 실행 때의 대상(full)을 TypeScript 도 보는지 견준다. import 로 부른 간선은 import 조건의 풀이와,
+	 * require() 로 부른 간선은 두 조건의 풀이 모두와 견준다(실행 환경을 두 조건 모두에서 푸는 것과 같다).
+	 */
+	private sameForTypes(from: string, spec: string, how: How, full: string): Target {
+		const modes: How[] = how === 'require' ? ['import', 'require'] : ['import'];
+		for (const mode of modes) {
+			const seen = this.tsResolve(from, spec, mode);
+			// TypeScript 는 .svelte 를 풀지 못한다. 그 밖의 파일을 풀지 못했다면 TypeScript 가 다른 것을 보고 있다
+			if (seen === null && full.endsWith('.svelte')) continue;
+			if (seen === null || this.isReal(seen) || this.rel(seen) !== full) return { kind: 'unresolved', reason: SPLIT_BY_TYPES };
+		}
+		return { kind: 'repo', path: full };
 	}
 
 	/**
@@ -962,13 +979,7 @@ export class Analysis {
 		if (found.kind === 'none') return fail;
 		const full = posix.normalize(posix.join(dir === '.' ? '' : dir, found.target));
 		if (!this.files.has(full)) return fail;
-		const seen = this.tsResolve(from, spec);
-		if (seen === null) {
-			// TypeScript 는 .svelte 를 풀지 못한다. 그 밖의 파일을 풀지 못했다면 TypeScript 가 다른 것을 보고 있다
-			return full.endsWith('.svelte') ? { kind: 'repo', path: full } : unresolved(SPLIT_BY_TYPES);
-		}
-		if (this.isReal(seen) || this.rel(seen) !== full) return unresolved(SPLIT_BY_TYPES);
-		return { kind: 'repo', path: full };
+		return this.sameForTypes(from, spec, how, full);
 	}
 
 	/** pnpm-workspace.yaml 이 적은 작업 공간 패키지의 이름과 폴더 */
@@ -1020,13 +1031,7 @@ export class Analysis {
 			}
 			const full = posix.normalize(posix.join(dir, target));
 			if (!this.files.has(full)) return fail;
-			const seen = this.tsResolve(from, spec);
-			if (seen === null) {
-				// TypeScript 는 .svelte 를 풀지 못한다. 그 밖의 파일을 풀지 못했다면 TypeScript 가 다른 것을 보고 있다
-				return full.endsWith('.svelte') ? { kind: 'repo', path: full } : unresolved(SPLIT_BY_TYPES);
-			}
-			if (this.isReal(seen) || this.rel(seen) !== full) return unresolved(SPLIT_BY_TYPES);
-			return { kind: 'repo', path: full };
+			return this.sameForTypes(from, spec, how, full);
 		}
 		return null;
 	}

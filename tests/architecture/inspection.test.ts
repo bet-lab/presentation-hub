@@ -758,6 +758,21 @@ describe('작업 공간 패키지의 exports 풀이', () => {
 		expect(resolved(same, `${KIT}/core`, other)).toBe('src/scene-kit/core.ts');
 	});
 
+	it('require 로 부르면 TypeScript 가 require 조건에서 보는 대상까지 같아야 푼다', () => {
+		const main = 'src/apps/player/main.js';
+		const call = { path: main, text: `export const kit = require('${KIT}/core');` };
+		const target = (exports: unknown) => analyze([...sceneKit({}, exports), call]).edges(main)[0]?.target;
+		// 실행 때는 어느 조건에서나 core.ts 이지만, TypeScript 는 require 안의 types 를 본다
+		const split = { '.': './index.ts', './core': { require: { types: './index.ts', default: './core.ts' }, default: './core.ts' } };
+		expect(target(split)).toMatchObject({ kind: 'unresolved', reason: expect.stringContaining('TypeScript') });
+		expect(RULES['unresolved-import']([...sceneKit({}, split), call])).toMatchObject([{ path: main, line: 1 }]);
+		// import 로 부르면 TypeScript 도 require 안의 types 를 보지 않는다
+		expect(resolved(split, `${KIT}/core`)).toBe('src/scene-kit/core.ts');
+		// require 안의 types 가 실행 때와 같은 파일이면 푼다
+		const same = { '.': './index.ts', './core': { require: { types: './core.ts', default: './core.ts' }, default: './core.ts' } };
+		expect(target(same)).toEqual({ kind: 'repo', path: 'src/scene-kit/core.ts' });
+	});
+
 	it('켜지지 않는 조건만 있는 대상은 풀리지 않는다', () => {
 		expect(resolved({ '.': { worker: './index.ts' } }, KIT)).toBeNull();
 		expect(resolved({ '.': { require: './index.ts' } }, KIT)).toBeNull();
@@ -854,6 +869,16 @@ describe('# 별칭(package.json 의 imports)', () => {
 		const imports = { '#k': { require: `./${index}`, default: `./${ok}` } };
 		expect(target(tree(imports))).toEqual({ kind: 'repo', path: ok });
 		expect(target(tree(imports, "export const k = require('#k');"))).toMatchObject({ kind: 'unresolved' });
+	});
+
+	it('require 로 부르면 TypeScript 가 require 조건에서 보는 대상까지 같아야 푼다', () => {
+		const call = "export const k = require('#k');";
+		// 실행 때는 어느 조건에서나 ok 이지만, TypeScript 는 require 안의 types 를 본다
+		const split = { '#k': { require: { types: `./${index}`, default: `./${ok}` }, default: `./${ok}` } };
+		expect(target(tree(split, call))).toMatchObject({ kind: 'unresolved', reason: expect.stringContaining('TypeScript') });
+		expect(target(tree(split))).toEqual({ kind: 'repo', path: ok });
+		const same = { '#k': { require: { types: `./${ok}`, default: `./${ok}` }, default: `./${ok}` } };
+		expect(target(tree(same, call))).toEqual({ kind: 'repo', path: ok });
 	});
 
 	it('가장 가까운 package.json 의 imports 만 본다. 거기에 없으면 위로 올라가지 않는다', () => {
