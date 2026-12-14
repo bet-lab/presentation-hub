@@ -1,7 +1,20 @@
 import { describe, expect, it } from 'vitest';
-import { composesSource, importRefs, importSource, refCandidates, valueRefs } from './style-refs.server.ts';
+import { composesSource, decodeSvgText, importRefs, importSource, refCandidates, valueRefs } from './style-refs.server.ts';
 
 describe('CSS 값에서 파일 주소 찾기', () => {
+	it('SVG 의 XML 문자 참조로 쓴 따옴표와 # 도 같은 문서 조각을 가리킨다', () => {
+		for (const quote of ['&quot;', '&apos;', '&#39;', '&#x27;', '&#34;', '&#x22;']) {
+			for (const hash of ['#', '&#35;', '&#x23;']) {
+				const text = `<path fill="url(${quote}${hash}g${quote})"/>`;
+				expect(valueRefs(decodeSvgText(text)), text).toEqual(['#g']);
+			}
+		}
+	});
+
+	it('SVG 의 문자 참조는 한 번만 풀고 알 수 없는 이름과 범위 밖의 숫자는 그대로 둔다', () => {
+		expect(decodeSvgText('&lt;a&amp;b&gt; &amp;quot; &unknown; &#x110000;')).toBe('<a&b> &quot; &unknown; &#x110000;');
+	});
+
 	it('url() 은 따옴표가 있든 없든, 대소문자와 무관하게 주소 하나다', () => {
 		expect(valueRefs("url('./a.svg')")).toEqual(['./a.svg']);
 		expect(valueRefs('url("./a b.svg")')).toEqual(['./a b.svg']);

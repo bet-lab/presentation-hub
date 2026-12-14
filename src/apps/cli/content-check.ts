@@ -1,0 +1,7 @@
+#!/usr/bin/env node
+// 내용 폴더에서 돌리는 검사(.hub/check)의 진입점. 빌드하면 build/content-check.js 가 되고, 내용 폴더의 .hub/check 가 그것을 가리킨다.
+// 허브는 이 파일의 링크를 푼 자리에서 찾고, 검사할 내용 폴더는 작업 폴더다.
+import { scanScenes } from '../../slices/scene-catalog/index.server.ts';
+import { contentCheckMain } from '../../slices/stage-build/index.server.ts';
+
+process.exitCode = await contentCheckMain(import.meta.url, process.cwd(), scanScenes);

@@ -24,7 +24,7 @@ import {
 	routeImport
 } from './import-rule.decide.ts';
 import { CODE_FILE, dynamicPaths, scanCodeFile, workerQuery } from './scene-source.server.ts';
-import { composesSource, importRefs, importSource, inlineSvgText, refCandidates, valueRefs } from './style-refs.server.ts';
+import { composesSource, decodeSvgText, importRefs, importSource, inlineSvgText, refCandidates, valueRefs } from './style-refs.server.ts';
 
 // 장면 코드와 CSS 가 부르는 파일의 실제 경로를 설계 7.2절의 규칙으로 판정한다.
 // 빌드 끝에는 장면 모듈과 별도 파일로 나가는 자산의 출처를 다시 본다.
@@ -380,12 +380,13 @@ export function sceneGuard(o: SceneGuardOptions): SceneGuard {
 	/**
 	 * CSS 파일에서 찾은 모든 실제 경로를 JS 와 같은 규칙으로 판정한다.
 	 * 상대 파일을 우선하되 맨 이름이면 선언과 실제 설치 위치를 모두 확인한다.
+	 * SVG 본문에서만 찾은 주소는 경계를 검사한 뒤에도 파일이 없으면 글로 남긴다.
 	 */
 	const checkStyleRef = async (
 		ref: string,
 		cssFile: string,
 		from: StyleFrom,
-		usage: 'sheet' | 'asset'
+		usage: 'sheet' | 'asset' | 'svg'
 	): Promise<string[]> => {
 		const scene = from.importer.scene;
 		const spec = ImportSpec.of(ref);
@@ -406,7 +407,10 @@ export function sceneGuard(o: SceneGuardOptions): SceneGuard {
 			const bare = ImportSpec.of(candidate);
 			// Vite 의 cssPlugin 은 ./ 가 없어도 먼저 상대 파일을 찾는다. url() 이 패키지로
 			// 풀리지도 않았다면 자산을 찾지 못한 것이지 패키지의 CSS 내보내기 오류가 아니다.
-			const resolved = await resolvers[usage](candidate, cssFile).catch(() => undefined);
+			// SVG 에서만 누락을 허용하므로 해석기 자체의 오류를 누락으로 바꾸지 않는다.
+			const resolved = usage === 'svg'
+				? await resolvers.asset(candidate, cssFile)
+				: await resolvers[usage](candidate, cssFile).catch(() => undefined);
 			const actual = resolved === undefined ? null : realFile(fileOf(resolved));
 			const byName = local === null && bare.isBare() && (usage === 'sheet' || actual !== null);
 			if (byName && from.kind === 'scene') {
@@ -429,6 +433,7 @@ export function sceneGuard(o: SceneGuardOptions): SceneGuard {
 				files.add(real);
 			}
 		}
+		if (files.size === 0 && usage === 'svg') return [];
 		if (files.size === 0 && usage === 'asset') {
 			return stopBuild(new CompileFailed(Detail.of(`${cssFile}에서 참조한 자산을 찾을 수 없다. ${ref}`)));
 		}
@@ -439,33 +444,36 @@ export function sceneGuard(o: SceneGuardOptions): SceneGuard {
 
 	/**
 	 * Vite 8.4.2 UrlRewritePostcssPlugin 은 url() 변환 결과에서 다시 image-set() 을 읽는다.
-	 * 그때 보이는 SVG 본문도 같은 CSS 파일 기준으로 검사한다. 새로 찾은 SVG 는 검사할 값에
-	 * 추가하고 같은 주소는 한 번만 풀어 순환을 끊는다. 이 과정에서 원래 선언은 고치지 않는다.
+	 * CSS 가 직접 부른 주소를 먼저 검사한 뒤, SVG 를 넣어 새로 드러나는 주소도 같은 CSS 파일
+	 * 기준으로 검사한다. 같은 주소는 한 번만 풀어 순환을 끊고 원래 선언은 고치지 않는다.
 	 */
-	const checkValues = async (values: Set<string>, cssFile: string, from: StyleFrom): Promise<void> => {
+	const checkValues = async (values: ReadonlySet<string>, cssFile: string, from: StyleFrom): Promise<void> => {
 		const checked = new Set<string>();
 		const inline = new Map<string, string>();
+		const svgValues = new Set<string>();
 		/** 주소마다 한 번만 검사하고, 텍스트로 들어갈 수 있는 SVG 는 다음 검사 대상에 더한다. */
-		const check = async (ref: string): Promise<void> => {
+		const check = async (ref: string, usage: 'asset' | 'svg'): Promise<void> => {
 			if (checked.has(ref)) return;
 			checked.add(ref);
-			for (const file of await checkStyleRef(ref, cssFile, from, 'asset')) {
+			for (const file of await checkStyleRef(ref, cssFile, from, usage)) {
 				if (!file.endsWith('.svg')) continue;
 				// ?inline 은 크기 한도를 건너뛴다. 크기로 대상에서 빼지 않는다.
 				const svg = await readFile(file, 'utf8');
 				const data = inlineSvgText(svg);
 				if (data === null) continue;
 				inline.set(ref, data);
-				// url(#id) 같은 문서 조각은 원문에서 판별하고 image-set 은 인코딩 뒤의 선택지도 본다.
-				values.add(svg);
-				if (data.includes('image-set(')) values.add(data);
+				// 문서 조각은 XML 로 읽고, Vite 가 다시 읽는 데이터 주소는 문자 참조를 풀지 않고 따로 본다.
+				svgValues.add(decodeSvgText(svg));
+				if (data.includes('image-set(')) svgValues.add(data);
 			}
 		};
 		for (const value of values) {
-			for (const ref of valueRefs(value)) await check(ref);
-			if (inline.size && value.includes('image-set(')) {
-				for (const ref of valueRefs(value, inline)) await check(ref);
-			}
+			for (const ref of valueRefs(value)) await check(ref, 'asset');
+			// 같은 선언을 다시 읽을 때 checked 에 없는 주소는 SVG 를 넣으면서 드러난 것이다.
+			if (inline.size && value.includes('image-set(')) svgValues.add(value);
+		}
+		for (const value of svgValues) {
+			for (const ref of valueRefs(value, inline)) await check(ref, 'svg');
 		}
 	};
 

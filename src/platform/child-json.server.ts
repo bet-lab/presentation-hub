@@ -135,13 +135,17 @@ export function runJsonChild(req: ChildJsonRequest): Promise<ChildJsonResult> {
 			child.stdout.destroy();
 			child.stderr.destroy();
 		};
+		// 기한 안의 확인. 남은 그룹을 넘기면 그만둔다
+		const draining = new AbortController();
 		/** 그룹의 기한이 지났다. 그룹이면 남은 그룹을 실패와 함께 돌려준다 */
 		const linger = (message: string): void => {
 			if (settled) return;
 			const pid = child.pid;
 			console.error(message);
 			release();
-			// 남은 그룹은 부른 쪽(lingering.gone)이 맡는다. 끝나지 않는 자식이 이 프로세스의 종료를 붙잡지 않게 놓는다
+			// 남은 그룹은 부른 쪽(lingering.gone)이 맡는다. 이 쪽의 확인은 그만두고, 끝나지 않는 자식이 이 프로세스의 종료를
+			// 붙잡지 않게 놓는다
+			draining.abort();
 			child.unref();
 			settle({ ok: false, message: withStderr(message), lingering: group && pid !== undefined ? lingeringGroup(pid) : null });
 		};
@@ -159,7 +163,7 @@ export function runJsonChild(req: ChildJsonRequest): Promise<ChildJsonResult> {
 		const endGroup = async (): Promise<boolean> => {
 			const pid = child.pid;
 			if (!group || pid === undefined) return true;
-			return drain(-pid, { until: Date.now() + GROUP_DEADLINE_MS, delay: () => GROUP_POLL_MS });
+			return drain(-pid, { until: Date.now() + GROUP_DEADLINE_MS, signal: draining.signal, delay: () => GROUP_POLL_MS });
 		};
 		/** 자식이 끝나고 그룹을 치운 뒤. 기한이 지났으면 남은 그룹을, 멈췄으면 출력을 기다리지 않고 그 까닭을 돌려준다 */
 		const afterExit = (empty: boolean): void => {

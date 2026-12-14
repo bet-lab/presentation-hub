@@ -1,0 +1,43 @@
+/* 시험용 셸의 자리. 무대는 창의 왼쪽 위에 논리 캔버스 크기 그대로 둔다. 시험은 deviceScaleFactor 1 로 화면을 잰다 */
+html,
+body {
+	margin: 0;
+	background: rgb(0, 0, 0);
+	color: rgb(255, 255, 255);
+	font: 16px sans-serif;
+}
+
+.probe-stage {
+	position: relative;
+	overflow: hidden;
+}
+
+/* 표식 줄은 무대의 아래쪽 빈 자리에 얹는다. 탐침 장면은 위 360px 만 그린다 */
+.probe-bar {
+	position: fixed;
+	left: 16px;
+	bottom: 16px;
+	display: flex;
+	gap: 16px;
+	align-items: center;
+}
+
+.probe-bar button {
+	font: inherit;
+	padding: 8px 16px;
+	border: 1px solid rgb(255, 255, 255);
+	border-radius: 0;
+	background: rgb(0, 0, 0);
+	color: inherit;
+}
+
+.probe-presenter {
+	display: grid;
+	gap: 16px;
+	padding: 24px 32px;
+}
+
+.probe-presenter [data-testid='note'] {
+	margin: 0;
+	white-space: pre-wrap;
+}

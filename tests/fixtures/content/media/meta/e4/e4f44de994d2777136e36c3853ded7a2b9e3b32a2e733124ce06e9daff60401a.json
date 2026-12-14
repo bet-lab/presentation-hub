@@ -1,0 +1,6 @@
+{
+	"sha256": "e4f44de994d2777136e36c3853ded7a2b9e3b32a2e733124ce06e9daff60401a",
+	"size": 191,
+	"type": "image/png",
+	"source": "직접 만든 것. scripts/fixtures/make-probe-media.sh 가 ffmpeg 로 만든 단색 칸 그림"
+}

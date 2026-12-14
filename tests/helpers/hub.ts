@@ -38,8 +38,9 @@ export function freePort(): Promise<number> {
 }
 
 export async function startHub(o: HubOptions): Promise<Hub> {
-	const cache = o.cacheDir === undefined ? await tempDir('ph-hub-cache-') : null;
+	// 포트를 먼저 얻어, 포트를 얻지 못해도 임시 폴더가 남지 않게 한다
 	const port = await freePort();
+	const cache = o.cacheDir === undefined ? await tempDir('ph-hub-cache-') : null;
 	const url = `http://127.0.0.1:${port}`;
 	const child = spawn(process.execPath, [...(o.nodeArgs ?? []), join(HUB, 'build', 'index.js')], {
 		cwd: HUB,
@@ -61,7 +62,11 @@ export async function startHub(o: HubOptions): Promise<Hub> {
 	};
 	child.stdout.on('data', keep);
 	child.stderr.on('data', keep);
-	const exited = new Promise<void>((resolve) => child.once('exit', () => resolve()));
+	// 프로세스를 띄우지 못하면 'exit' 없이 'error' 만 온다. 그때도 끝난 것으로 본다
+	const exited = new Promise<void>((resolve) => {
+		child.once('exit', () => resolve());
+		child.once('error', () => resolve());
+	});
 	let running = true;
 	void exited.then(() => {
 		running = false;

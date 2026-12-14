@@ -373,6 +373,86 @@ const bake = async (contentRoot: string, cacheDir: string) => {
 	return buildSingleFile({ hubRoot: HUB, contentRoot, cacheDir, entry, sceneIds: [BAD] }, scanScenes, quietLog);
 };
 
+/** SVG 와 그 안에서 부를 파일의 기준 폴더를 다르게 두고, 같은 선언의 image-set 으로 Vite 의 재검사를 일으킨다. */
+const withInlineSvg = async (root: string, body: string, extra = ''): Promise<string> => {
+	const image = `<svg><desc>${MARK}</desc>${body}</svg>`;
+	await put(root, S('img/i.svg'), image);
+	await put(root, S('a.png'), 'PNG');
+	await withMainCss(root, `.p { background: url('./img/i.svg'), image-set('./a.png' 1x); ${extra} }`);
+	return image;
+};
+
+describe('CSS 에 넣은 SVG 의 주소', () => {
+	it.each([
+		'<path fill="url(#g)"/>',
+		'<path fill="url(&quot;#g&quot;)"/>',
+		'<path fill="url(&#39;#g&#39;)"/>',
+		'<path fill="url(&#x27;#g&#x27;)"/>',
+		'<path fill="url(missing.svg#g)"/>',
+		'<text>url(x)</text>',
+		'<desc>url(x)</desc>',
+		'<desc>image-set(missing.png)</desc>'
+	])('%s 가 다른 파일을 끌어오지 않아도 세대와 굽기에 그림을 담는다', async (body) => {
+		const root = await content();
+		const image = await withInlineSvg(root, body);
+		const { result, cacheDir } = await build(root);
+		const output = await bake(root, cacheDir);
+		if (!result.ok) throw new Error(JSON.stringify(result.errors));
+		if (!output.ok) throw new Error(JSON.stringify(output.errors));
+		expect(output.leftovers).toEqual([]);
+		const mark = body.startsWith('<text>') ? Buffer.from(image).toString('base64') : MARK;
+		expect(await filesWith(result.dir, mark)).not.toEqual([]);
+		expect(output.css).toContain(mark);
+	});
+
+	it('SVG 가 부른 장면 안 파일은 원래 CSS 를 기준으로 찾아 세대와 굽기에 넣는다', async () => {
+		const root = await content();
+		await put(root, S('inner.png'), MARK);
+		await withInlineSvg(root, '<desc>url(x) image-set(url(inner.png))</desc>');
+		const { result, cacheDir } = await build(root);
+		const output = await bake(root, cacheDir);
+		if (!result.ok) throw new Error(JSON.stringify(result.errors));
+		if (!output.ok) throw new Error(JSON.stringify(output.errors));
+		expect(output.leftovers).toEqual([]);
+		const bytes = Buffer.from(MARK).toString('base64');
+		expect(await filesWith(result.dir, bytes)).not.toEqual([]);
+		expect(output.css).toContain(bytes);
+	});
+
+	it.each([
+		'../../outside.png',
+		'sneaky/i.png',
+		'sneaky/i&amp;j.png',
+		'/outside.png',
+		'https://example.org/i.png',
+		'&quot;../../outside.png&quot;'
+	])('SVG 안의 image-set(url(%s)) 은 세대와 굽기 모두 장면 경계에서 거절한다', async (ref) => {
+		const root = await content();
+		if (ref.startsWith('sneaky/')) {
+			expect((await build(root)).result.ok).toBe(true);
+			await addSneaky(root, ref.slice('sneaky/'.length), MARK);
+		}
+		await put(root, 'outside.png', MARK);
+		await withInlineSvg(root, `<desc>url(x) image-set(url(${ref}))</desc>`);
+		const { result, cacheDir } = await build(root);
+		for (const output of [result, await bake(root, cacheDir)]) {
+			expect(output).toMatchObject({ ok: false, errors: [{ scene: BAD, rule: 'import-outside-scene-root' }] });
+		}
+		expect(await readdir(join(cacheDir, 'generations'))).toEqual([]);
+	});
+
+	it('SVG 에도 나오는 없는 파일을 CSS 에서 직접 부르면 빌드에 실패한다', async () => {
+		const root = await content();
+		await withInlineSvg(root, '<desc>image-set(missing.png)</desc>', 'mask: url(missing.png);');
+		const { result, cacheDir } = await build(root);
+		for (const output of [result, await bake(root, cacheDir)]) {
+			expect(output).toMatchObject({
+				ok: false, errors: [{ rule: 'compile-failed', message: expect.stringContaining('missing.png') }]
+			});
+		}
+	});
+});
+
 describe('패키지와 SVG 에서 참조한 파일', () => {
 	it.each(['.lib', 'outside'] as const)('패키지의 new URL 이 %s 파일을 끼워 넣으면 세대와 굽기 모두 거절한다', async (where) => {
 		const root = await content();

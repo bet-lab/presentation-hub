@@ -15,5 +15,5 @@
 			"svelte/*": ["./.hub/svelte/*"]
 		}
 	},
-	"include": ["scenes/**/*.ts", "scenes/**/*.svelte"]
+	"include": ["scenes/**/*.ts", "scenes/**/*.svelte", ".hub/scene-kit/assets.d.ts"]
 }

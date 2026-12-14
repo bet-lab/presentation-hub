@@ -259,6 +259,44 @@ const CASES: [string, string, Setup][] = [
 				pkg.dependencies.svelte = '^5.60.2';
 			})
 	],
+	[
+		'내용 package.json 이 devDependencies 에 scene-kit 을 적음',
+		'content-declares-hub-package',
+		async (root) => {
+			const path = join(root, 'package.json');
+			const pkg = JSON.parse(await readFile(path, 'utf8'));
+			pkg.devDependencies = { ...pkg.devDependencies, '@presentation-hub/scene-kit': 'workspace:*' };
+			await writeFile(path, `${JSON.stringify(pkg, null, '\t')}\n`);
+		}
+	],
+	// 금지 목록의 항목마다 거절되는지는 scene-source.test.ts 의 표가 본다. 여기는 그 목록이 빌드까지 이어졌는지 대표 칸으로 본다.
+	['장면이 setInterval 을 부름', 'forbidden-api', (root) => addScene(root, '\tsetInterval(() => {}, 1000);')],
+	['장면이 performance.now 를 부름', 'forbidden-api', (root) => addScene(root, '\tconst t = performance.now();', '<p>{t}</p>')],
+	[
+		'장면의 .ts 도움 파일이 new Worker 를 만듦',
+		'forbidden-api',
+		async (root) => {
+			await addFile(root, 'spawn.ts', "export const w = (): Worker => new Worker('worker.js');\n");
+			await addScene(root, "\timport { w } from './spawn.ts';\n\tw();");
+		}
+	],
+	[
+		'장면의 .ts 도움 파일이 import.meta.url 로 자산 주소를 만듦',
+		'forbidden-api',
+		async (root) => {
+			await addFile(root, 'asset.ts', "export const url = new URL('./dot.svg', import.meta.url).href;\n");
+			await addFile(root, 'dot.svg', SVG);
+			await addScene(root, "\timport { url } from './asset.ts';", '<p>{url}</p>');
+		}
+	],
+	[
+		'장면이 ?worker 쿼리로 워커를 import',
+		'forbidden-api',
+		async (root) => {
+			await addFile(root, 'w.ts', 'export {};\n');
+			await addScene(root, "\timport W from './w.ts?worker';\n\tconst w = new W();");
+		}
+	],
 	['scene.ts 의 id 가 폴더 이름과 다름', 'scene-id-mismatch', (root) => addScene(root, '', '<p>x</p>', 'other-name')],
 	['Scene.svelte 의 문법이 깨짐', 'compile-failed', (root) => addScene(root, '', '<p>{</p>')],
 	[

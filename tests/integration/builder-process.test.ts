@@ -314,6 +314,37 @@ describe('빌더 프로세스', () => {
 		}
 	});
 
+	it('멈추라는 신호 뒤 빌더가 기한 안에 끝나도 그룹이 남으면, 남은 그룹을 넘긴 뒤로는 그룹을 더 보지 않는다', async () => {
+		const tmp = await tempDir('ph-linger-');
+		cleanups.push(tmp.cleanup);
+		const builder = join(tmp.dir, 'builder.mjs');
+		// 그룹에 보낸 끝내기가 닿지 않은 것처럼, 빌더는 조금 더 돌다가 스스로 끝난다
+		await writeFile(builder, 'setTimeout(() => {}, 2300);\n');
+		let groupChecks = 0;
+		const kill = process.kill.bind(process);
+		const spy = vi.spyOn(process, 'kill').mockImplementation((pid: number, signal?: string | number) => {
+			if (pid >= 0) return kill(pid, signal);
+			groupChecks += 1;
+			return true;
+		});
+		try {
+			const stop = new AbortController();
+			setTimeout(() => stop.abort(), 200);
+			const run = await runBuilder(
+				{ hubRoot: HUB, contentRoot: tmp.dir, cacheDir: tmp.dir },
+				{ builderJs: builder, timeoutMs: LIMIT, signal: stop.signal }
+			);
+			expect(run.reply).toMatchObject({ ok: false, errors: [{ rule: 'builder-cleanup-failed' }] });
+			expect(run.lingering).not.toBeNull();
+			const handedOver = groupChecks;
+			await sleep(500);
+			// 남은 그룹을 다시 보는 일은 넘겨받은 쪽(lingering.gone)의 몫이다
+			expect(groupChecks).toBe(handedOver);
+		} finally {
+			spy.mockRestore();
+		}
+	});
+
 	it('빌더 프로세스가 죽어도 부른 쪽은 던지지 않고 ok: false 를 받는다', async () => {
 		const tmp = await tempDir('ph-crash-');
 		cleanups.push(tmp.cleanup);

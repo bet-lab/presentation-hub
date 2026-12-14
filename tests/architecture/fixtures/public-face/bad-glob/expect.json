@@ -1,0 +1,5 @@
+[
+	{ "rule": "public-face", "path": "src/apps/player/main.ts", "line": 1 },
+	{ "rule": "public-face", "path": "src/apps/player/main.ts", "line": 2 },
+	{ "rule": "public-face", "path": "src/apps/player/main.ts", "line": 3 }
+]

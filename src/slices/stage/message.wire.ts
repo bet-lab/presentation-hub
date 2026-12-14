@@ -157,6 +157,16 @@ export function readSceneModule(value: unknown): SceneModule | null {
 	return { mount: value.mount, scene: 'scene' in value ? value.scene : null, configureMedia: value.configureMedia };
 }
 
+/**
+ * 장면 청크가 내보낸 scene 의 id. 없거나 글이 아니면 null 이다. 정적 검사는 defineScene 의 id 만 보므로, 플레이어는 이 값이
+ * 불러온 장면과 같은지 다시 본다(선언 뒤에 scene.id 를 바꾼 청크).
+ */
+export function sceneIdOfModule(module: SceneModule): string | null {
+	const scene = module.scene;
+	if (typeof scene !== 'object' || scene === null || !('id' in scene)) return null;
+	return typeof scene.id === 'string' ? scene.id : null;
+}
+
 // ---------- 구운 HTML 의 매체 표 ----------
 
 const BakedEntry = v.union([

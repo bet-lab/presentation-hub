@@ -19,14 +19,26 @@ export async function tempDir(prefix: string): Promise<{ dir: string; cleanup():
 	return { dir, cleanup: () => rm(dir, { recursive: true, force: true }) };
 }
 
+/** 임시 폴더를 채우다 실패하면 그 폴더를 지우고 오류를 다시 던진다. */
+async function filling<T>(tmp: { cleanup(): Promise<void> }, fill: () => Promise<T>): Promise<T> {
+	try {
+		return await fill();
+	} catch (error) {
+		await tmp.cleanup();
+		throw error;
+	}
+}
+
 /** examples/content 를 리포 밖으로 복사한다. 빌더가 설치하면서 node_modules 를 만들기 때문이다. */
 export async function copyExampleContent(): Promise<{ root: string; cleanup(): Promise<void> }> {
 	const tmp = await tempDir('ph-example-');
 	const root = join(tmp.dir, 'content');
-	await cp(join(HUB, 'examples/content'), root, {
-		recursive: true,
-		filter: (from) => !from.split(/[/\\]/).includes('node_modules')
-	});
+	await filling(tmp, () =>
+		cp(join(HUB, 'examples/content'), root, {
+			recursive: true,
+			filter: (from) => !from.split(/[/\\]/).includes('node_modules')
+		})
+	);
 	return { root, cleanup: tmp.cleanup };
 }
 
@@ -37,13 +49,15 @@ export async function copyExampleContent(): Promise<{ root: string; cleanup(): P
 export async function fakeHub(themes: Record<string, string>): Promise<{ root: string; cleanup(): Promise<void> }> {
 	const tmp = await tempDir('ph-hub-');
 	const root = join(tmp.dir, 'hub');
-	await mkdir(join(root, 'src'), { recursive: true });
-	for (const name of ['package.json', 'node_modules']) await symlink(join(HUB, name), join(root, name));
-	for (const name of ['apps', 'scenes']) await symlink(join(HUB, 'src', name), join(root, 'src', name));
-	for (const [id, css] of Object.entries(themes)) {
-		await mkdir(join(root, 'src/themes', id), { recursive: true });
-		await writeFile(join(root, 'src/themes', id, 'theme.css'), css);
-	}
+	await filling(tmp, async () => {
+		await mkdir(join(root, 'src'), { recursive: true });
+		for (const name of ['package.json', 'node_modules']) await symlink(join(HUB, name), join(root, name));
+		for (const name of ['apps', 'scenes']) await symlink(join(HUB, 'src', name), join(root, 'src', name));
+		for (const [id, css] of Object.entries(themes)) {
+			await mkdir(join(root, 'src/themes', id), { recursive: true });
+			await writeFile(join(root, 'src/themes', id, 'theme.css'), css);
+		}
+	});
 	return { root, cleanup: tmp.cleanup };
 }
 

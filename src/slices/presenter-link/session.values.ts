@@ -103,6 +103,11 @@ export class StopIndex {
 	static parse(raw: number): StopIndex | InvalidNumber {
 		return wholeNumber(raw) ? new StopIndex(raw) : new InvalidNumber();
 	}
+
+	/** 정지 자리가 total 개인 덱 안의 자리다 */
+	isWithin(total: StopIndex): boolean {
+		return this.value < total.value;
+	}
 }
 
 /** 발표 화면이 상태를 낼 때마다 늘리는 판 번호 */

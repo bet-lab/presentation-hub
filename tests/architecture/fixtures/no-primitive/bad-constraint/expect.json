@@ -1,0 +1,7 @@
+[
+	{ "rule": "no-primitive", "path": "src/slices/a/size.model.ts", "line": 2 },
+	{ "rule": "no-primitive", "path": "src/slices/a/size.model.ts", "line": 4 },
+	{ "rule": "no-primitive", "path": "src/slices/a/size.model.ts", "line": 5 },
+	{ "rule": "no-primitive", "path": "src/slices/a/keep.decide.ts", "line": 1 },
+	{ "rule": "no-primitive", "path": "src/slices/a/keep.decide.ts", "line": 2 }
+]
