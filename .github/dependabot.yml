@@ -4,12 +4,30 @@ updates:
     directory: /
     schedule:
       interval: weekly
+    # Dependabot 은 의존성을 먼저 맞는 묶음에 넣는다. hub-ui 묶음을 npm('*') 앞에 둬야 이 패키지들이 따로 묶인다
     groups:
+      hub-ui:
+        patterns:
+          - 'tailwindcss'
+          - '@tailwindcss/*'
+          - 'bits-ui'
+          - 'cn'
+          - 'tailwind-variants'
+          - 'tw-animate-css'
+          - '@lucide/svelte'
+          - 'mode-watcher'
+          - 'svelte-sonner'
+          - 'pretendard'
+          - '@internationalized/date'
+          - 'shadcn-svelte'
       npm:
         patterns: ['*']
     ignore:
       - dependency-name: typescript
         versions: ['>=7']
+      # shadcn-svelte 부품 레지스트리가 tailwind-variants 3 에 묶여 있다(허브 화면 계획 8절)
+      - dependency-name: tailwind-variants
+        versions: ['>=4']
   - package-ecosystem: github-actions
     directory: /
     schedule:

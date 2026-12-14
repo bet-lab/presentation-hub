@@ -16,7 +16,9 @@ export default ts.config(
 			'tests/architecture/fixtures/',
 			'tests/fixtures/content/',
 			'examples/content/',
-			'skills/*/examples/'
+			'skills/*/examples/',
+			// shadcn-svelte CLI 가 만든 부품. 손으로 고치지 않고 CLI 로 다시 만든다(ADR-0017 규칙 4)
+			'src/hub-ui/ui/'
 		]
 	},
 	js.configs.recommended,

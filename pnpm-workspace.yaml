@@ -3,3 +3,8 @@ packages:
 engineStrict: true
 allowBuilds:
   esbuild: true
+# bits-ui 가 쓰는 runed 가 @sveltejs/kit 2 를 선택 peer 로 적어 SvelteKit 3 에서 경고가 난다. 이 하나만 허용한다.
+# runed 가 SvelteKit 3 을 받는 판을 내면 지운다(허브 화면 계획 8절)
+peerDependencyRules:
+  allowedVersions:
+    runed>@sveltejs/kit: '3'
