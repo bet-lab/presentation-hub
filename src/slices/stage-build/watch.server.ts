@@ -78,7 +78,7 @@ export function createGenerations(o: {
 		// 막힘은 이 빌드를 마치기 전에 건다. 그래야 기다리던 빌드가 이 빌드를 마친 때에 시작하지 않는다
 		if (lingering !== null) queue.block(lingering.gone(stop.signal).then(() => undefined));
 		const event = buildEventOf(reply);
-		if (reply.ok) generation = { dir: reply.dir, manifest: reply.manifest };
+		if (reply.ok) generation = { dir: reply.dir, manifest: reply.manifest, themeErrors: reply.themeErrors };
 		lastBuild = event;
 		try {
 			o.onBuild(event);

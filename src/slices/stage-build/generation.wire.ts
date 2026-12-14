@@ -18,12 +18,16 @@ import {
 	type BuildOutcome,
 	type Rejection
 } from './build.model.ts';
-import type { ManifestJson } from './generation.values.ts';
+import type { ManifestJson, ThemeErrorJson } from './generation.values.ts';
 
 // ---------- 꼴 ----------
 
 export type BuildErrorJson = { rule: string; scene: string | null; message: string };
-export type BuiltGenerationJson = { dir: string; manifest: ManifestJson };
+/**
+ * 다 만든 세대. themeErrors 는 그 세대를 만들 때 테마 정적 검사에 걸린 것이다. 걸린 테마는 manifest 의 themes 에 없다.
+ * 세대 목록(manifest.json)에는 싣지 않고 빌드할 때마다 원본에서 다시 센다
+ */
+export type BuiltGenerationJson = { dir: string; manifest: ManifestJson; themeErrors: ThemeErrorJson[] };
 export type BuildJson = ({ ok: true } & BuiltGenerationJson) | { ok: false; errors: BuildErrorJson[] };
 export type BuildRequestJson = { hubRoot: string; contentRoot: string; cacheDir: string };
 
@@ -128,7 +132,8 @@ export function readSceneMetaJson(data: unknown): SceneMetaJson | null {
 	const fields = readTable(result.output.fields, fieldJson);
 	return fields === null ? null : { ...result.output, fields };
 }
-const ThemeFilesShape = v.object({ css: v.string() });
+// fonts 가 없는 옛 꼴(글꼴 파일을 싣기 전의 판)은 읽지 않는다. 캐시에 남은 그 세대는 빌더가 다시 만든다
+const ThemeFilesShape = v.object({ css: v.string(), fonts: v.array(v.string()) });
 
 const ManifestShape = v.object({
 	id: v.string(),
@@ -137,8 +142,10 @@ const ManifestShape = v.object({
 	themes: TableShape
 });
 
+const ThemeErrorShape = v.object({ theme: v.string(), rule: v.string(), message: v.string() });
+
 const BuildShape = v.variant('ok', [
-	v.object({ ok: v.literal(true), dir: v.string(), manifest: ManifestShape }),
+	v.object({ ok: v.literal(true), dir: v.string(), manifest: ManifestShape, themeErrors: v.array(ThemeErrorShape) }),
 	v.object({ ok: v.literal(false), errors: v.array(ErrorShape) })
 ]);
 
@@ -177,7 +184,7 @@ const sceneFiles = (raw: unknown): ManifestJson['scenes'][string] | null => {
 
 const themeFiles = (raw: unknown): ManifestJson['themes'][string] | null => {
 	const result = v.safeParse(ThemeFilesShape, raw);
-	return result.success ? { css: result.output.css } : null;
+	return result.success ? { css: result.output.css, fonts: result.output.fonts } : null;
 };
 
 const manifestOf = (out: v.InferOutput<typeof ManifestShape>): ManifestJson | null => {
@@ -202,7 +209,7 @@ export function readBuildJson(data: unknown): BuildJson | null {
 	const out = result.output;
 	if (!out.ok) return out;
 	const manifest = manifestOf(out.manifest);
-	return manifest === null ? null : { ok: true, dir: out.dir, manifest };
+	return manifest === null ? null : { ok: true, dir: out.dir, manifest, themeErrors: out.themeErrors };
 }
 
 // ---------- 거절을 JSON 으로 ----------
@@ -384,10 +391,18 @@ export function rejectionsJson(rejections: readonly Rejection[], scope: PathScop
 	});
 }
 
-/** 성공한 세대의 경로는 호출자가 쓰므로 그대로 반환하고, 거절의 진단만 화면용으로 바꾼다. */
-export function toBuildJson(outcome: BuildOutcome, scope: PathScopeJson): BuildJson {
+/**
+ * 성공한 세대의 경로는 호출자가 쓰므로 그대로 반환하고, 거절과 테마 검사의 진단은 화면용으로 바꾼다.
+ * themeErrors 는 빌드가 세대와 함께 낸 테마 정적 검사의 결과다(theme-check.wire.ts 의 themeErrorsJson).
+ */
+export function toBuildJson(outcome: BuildOutcome, scope: PathScopeJson, themeErrors: readonly ThemeErrorJson[]): BuildJson {
 	if (outcome instanceof Built) {
-		return { ok: true, dir: outcome.generation.dir.text, manifest: outcome.generation.manifest.json };
+		return {
+			ok: true,
+			dir: outcome.generation.dir.text,
+			manifest: outcome.generation.manifest.json,
+			themeErrors: themeErrors.map((error) => ({ ...error, message: buildMessage(error.message, scope) }))
+		};
 	}
 	if (outcome instanceof BuildRejected) return { ok: false, errors: rejectionsJson(outcome.rejections, scope) };
 	const unreachable: never = outcome;
@@ -401,8 +416,11 @@ export function invalidRequestJson(message: string): BuildJson {
 
 // ---------- 감시 빌드의 알림과 화면 ----------
 
-/** 빌드 한 번의 결과. 성공은 새 세대의 id 만, 실패는 거절을 담는다. 브라우저로 그대로 간다 */
-export type BuildEventJson = { ok: true; generation: string } | { ok: false; errors: BuildErrorJson[] };
+/**
+ * 빌드 한 번의 결과. 성공은 새 세대의 id 와 그 세대를 만들 때 테마 검사에 걸린 것을, 실패는 거절을 담는다.
+ * 브라우저로 그대로 간다
+ */
+export type BuildEventJson = { ok: true; generation: string; themeErrors: ThemeErrorJson[] } | { ok: false; errors: BuildErrorJson[] };
 
 /** 마지막으로 성공한 세대와 마지막 빌드 시도의 결과 */
 export type GenerationsJson = { generation: BuiltGenerationJson | null; lastBuild: BuildEventJson | null };
@@ -424,7 +442,9 @@ export type StageScreenJson = {
 export type BuildNoticeJson = { event: 'build'; data: BuildEventJson };
 
 export function buildEventOf(reply: BuildJson): BuildEventJson {
-	return reply.ok ? { ok: true, generation: reply.manifest.id } : { ok: false, errors: reply.errors };
+	return reply.ok
+		? { ok: true, generation: reply.manifest.id, themeErrors: reply.themeErrors }
+		: { ok: false, errors: reply.errors };
 }
 
 export function stageScreen(current: GenerationsJson): StageScreenJson {
@@ -476,7 +496,9 @@ export function buildNotice(event: BuildEventJson): BuildNoticeJson {
 export function greeting(current: GenerationsJson): BuildNoticeJson[] {
 	const notices: BuildNoticeJson[] = [];
 	if (current.generation !== null) {
-		notices.push(buildNotice({ ok: true, generation: current.generation.manifest.id }));
+		notices.push(
+			buildNotice({ ok: true, generation: current.generation.manifest.id, themeErrors: current.generation.themeErrors })
+		);
 	}
 	if (current.lastBuild !== null && !current.lastBuild.ok) notices.push(buildNotice(current.lastBuild));
 	return notices;

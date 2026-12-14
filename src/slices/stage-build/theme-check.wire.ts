@@ -11,6 +11,7 @@ import {
 	ThemeAtRuleNested,
 	ThemeContractMissing,
 	ThemeFontFaceName,
+	ThemeFontFileMissing,
 	ThemeFontSrcNotRelative,
 	ThemeFontValueUnresolved,
 	ThemeForeignAnimation,
@@ -33,9 +34,10 @@ import {
 	type SelectorFault,
 	type ThemeProblem
 } from './theme-check.model.ts';
+import type { ThemeErrorJson } from './generation.values.ts';
 import type { CssLine } from './theme-css.values.ts';
 
-export type ThemeErrorJson = { theme: string; rule: string; message: string };
+export type { ThemeErrorJson } from './generation.values.ts';
 
 /** 빠진 계약 이름을 메시지에 적는 수. 넘으면 앞의 이만큼과 나머지 개수를 적는다 */
 const CONTRACT_SHOWN = 10;
@@ -184,6 +186,12 @@ const errorJson = (problem: ThemeProblem): { rule: string; message: string } => 
 		return {
 			rule: 'theme-url',
 			message: `@font-face 의 src 가 테마 폴더 안의 글꼴 파일을 가리키지 않는다(${at(problem.line)}): ${problem.source.text}. 출처마다 url() 하나와 format()·tech() 만 두고, 글꼴 파일 경로는 영문자·숫자·\`.\`·\`_\`·\`-\` 와 \`/\` 만 쓰는 상대 경로다(\`.\`·\`..\` 조각 없이)`
+		};
+	}
+	if (problem instanceof ThemeFontFileMissing) {
+		return {
+			rule: 'theme-font-file',
+			message: `@font-face 의 src 가 부르는 글꼴 파일이 테마 폴더에 없다: ${problem.file.path}. 테마 폴더 안의 파일을 가리킨다(폴더, . 으로 시작하는 폴더 안의 파일, node_modules 안의 파일은 세대에 들지 않는다)`
 		};
 	}
 	const unreachable: never = problem;

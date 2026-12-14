@@ -177,7 +177,10 @@ describe('스킬의 글과 예제', () => {
 			for (const name of ['package.json', 'pnpm-lock.yaml']) await cp(join(HUB, 'examples', 'content', name), join(root, name));
 			const built = await buildGeneration({ hubRoot: HUB, contentRoot: root, cacheDir: join(tmp.dir, 'cache') }, scanScenes, HUB_THEME_CONTRACT, quietLog);
 			if (!built.ok) throw new Error(`예제 장면의 빌드가 거절됐다: ${JSON.stringify(built.errors, null, 2)}`);
-			const scenes = sceneMetasOf({ generation: { dir: built.dir, manifest: built.manifest }, lastBuild: null });
+			const scenes = sceneMetasOf({
+				generation: { dir: built.dir, manifest: built.manifest, themeErrors: built.themeErrors },
+				lastBuild: null
+			});
 			for (const block of decks) {
 				const id: unknown = JSON.parse(block).id;
 				expect(typeof id).toBe('string');

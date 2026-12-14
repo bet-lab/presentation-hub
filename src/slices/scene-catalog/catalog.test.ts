@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { toScanResult, type RawFolder } from './catalog.wire.ts';
+import { readBuildEvent, toScanResult, type RawFolder } from './catalog.wire.ts';
 
 const folder = (name: string, base: string, files: string[]): RawFolder => ({ name, dir: `${base}/${name}`, files });
 
@@ -38,5 +38,13 @@ describe('toScanResult', () => {
 	it('읽을 수 없는 항목이 있으면 실패로 돌려준다', () => {
 		const result = toScanResult({ hub: [{ name: '', dir: '/h/x', files: [] }], content: [] });
 		expect(result.ok).toBe(false);
+	});
+});
+
+describe('readBuildEvent', () => {
+	it('성공 알림에 실린 themeErrors 는 장면 화면이 쓰지 않으니 버리고 세대 id 만 읽는다', () => {
+		const event = { ok: true, generation: '0123456789abcdef', themeErrors: [{ theme: 'a', rule: 'theme-contract', message: 'x' }] };
+		expect(readBuildEvent(JSON.stringify(event))).toEqual({ ok: true, generation: '0123456789abcdef' });
+		expect(readBuildEvent(JSON.stringify({ ...event, themeErrors: [] }))).toEqual({ ok: true, generation: '0123456789abcdef' });
 	});
 });

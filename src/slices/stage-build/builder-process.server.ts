@@ -65,7 +65,10 @@ export async function runBuilder(req: BuildRequestJson, o: BuilderOptions): Prom
 	}
 	const reply = readBuildJson(result.value);
 	if (reply === null) return { reply: failed('빌더 프로세스의 답을 읽을 수 없다'), lingering: null };
-	if (reply.ok) return { reply, lingering: null };
+	if (reply.ok) {
+		const themeErrors = reply.themeErrors.map((e) => ({ ...e, message: buildMessage(e.message, scope) }));
+		return { reply: { ...reply, themeErrors }, lingering: null };
+	}
 	return {
 		reply: { ok: false, errors: reply.errors.map((e) => ({ ...e, message: buildMessage(e.message, scope) })) },
 		lingering: null

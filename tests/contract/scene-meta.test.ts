@@ -65,7 +65,7 @@ beforeAll(async () => {
 	cache = await tempDir('ph-cache-');
 	const result = await buildGeneration({ hubRoot: HUB, contentRoot: content.root, cacheDir: cache.dir }, scanScenes, HUB_THEME_CONTRACT, quietLog);
 	if (!result.ok) throw new Error(`빌드가 거절됐다: ${JSON.stringify(result.errors.map((e) => [e.rule, e.scene]))}`);
-	built = { dir: result.dir, manifest: result.manifest };
+	built = { dir: result.dir, manifest: result.manifest, themeErrors: result.themeErrors };
 });
 
 afterAll(async () => {

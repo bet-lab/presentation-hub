@@ -1,6 +1,6 @@
 // 테마 정적 검사가 찾는 문제(허브 화면 계획 4.2절). 경우마다 클래스이고, JSON 의 rule 이름은 theme-check.wire.ts 가 붙인다.
 import type { ThemeName } from './generation.values.ts';
-import type { AtRuleName, CssLine, CssText, CssWord, KeyframesName, PropertyName } from './theme-css.values.ts';
+import type { AtRuleName, CssLine, CssText, CssWord, FontFile, KeyframesName, PropertyName } from './theme-css.values.ts';
 
 // ---------- 선택자가 테마 뿌리 밖을 고를 수 있는 까닭 ----------
 
@@ -291,6 +291,18 @@ export class ThemeFontSrcNotRelative {
 	) {}
 }
 
+/**
+ * theme-font-file. @font-face 의 src 가 부르는 글꼴 파일이 빌드가 찍어 둔 테마 폴더에 없다. CSS 만 보는 검사가 아니라
+ * 세대 빌드가 테마 폴더의 파일과 맞춰 볼 때 찾는다
+ */
+export class ThemeFontFileMissing {
+	declare private readonly nominal: void;
+	constructor(
+		readonly theme: ThemeName,
+		readonly file: FontFile
+	) {}
+}
+
 export type ThemeProblem =
 	| ThemeUnreadable
 	| ThemeSelectorEscapes
@@ -313,4 +325,5 @@ export type ThemeProblem =
 	| ThemeRootTypeInherited
 	| ThemeContractMissing
 	| ThemeUrlOutsideFontSrc
-	| ThemeFontSrcNotRelative;
+	| ThemeFontSrcNotRelative
+	| ThemeFontFileMissing;

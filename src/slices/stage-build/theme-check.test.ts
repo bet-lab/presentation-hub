@@ -2,10 +2,11 @@
 import { describe, expect, it } from 'vitest';
 import { ThemeName } from './generation.values.ts';
 import { themeProblems } from './theme-check.decide.ts';
+import { ThemeFontFileMissing } from './theme-check.model.ts';
 import { themeErrorsJson, type ThemeErrorJson } from './theme-check.wire.ts';
 import { ThemeSheet } from './theme-css.model.ts';
 import { readThemeCss } from './theme-css.server.ts';
-import { PropertyName } from './theme-css.values.ts';
+import { FontFile, PropertyName } from './theme-css.values.ts';
 import { themeFontFiles } from './theme-value.decide.ts';
 
 const ID = 'plain';
@@ -503,6 +504,18 @@ describe('JSON 으로 바꾸기', () => {
 		const variable = found.find((error) => error.rule === 'theme-var');
 		expect(variable?.message).toContain('5번째 줄');
 		expect(variable?.message).toContain('--foreground');
+	});
+
+	it('세대 빌드가 찾지 못한 글꼴 파일은 theme-font-file 이고 message 에 그 경로를 적는다', () => {
+		const missing = new ThemeFontFileMissing(ThemeName.of(ID), FontFile.of('fonts/none.woff2'));
+		expect(themeErrorsJson([missing])).toEqual([
+			{
+				theme: ID,
+				rule: 'theme-font-file',
+				message:
+					'@font-face 의 src 가 부르는 글꼴 파일이 테마 폴더에 없다: fonts/none.woff2. 테마 폴더 안의 파일을 가리킨다(폴더, . 으로 시작하는 폴더 안의 파일, node_modules 안의 파일은 세대에 들지 않는다)'
+			}
+		]);
 	});
 });
 
