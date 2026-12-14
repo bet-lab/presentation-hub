@@ -1,0 +1,34 @@
+{
+  "v": 1,
+  "id": "prop-field-text-not-string",
+  "title": "글 칸",
+  "canvas": {
+    "w": 1280,
+    "h": 720
+  },
+  "theme": "default",
+  "segments": [
+    {
+      "id": "chart",
+      "scene": "bar-chart",
+      "sceneVersion": 3,
+      "seed": 4294967295,
+      "props": {
+        "title": 2024,
+        "values": [],
+        "scale": 1,
+        "backdrop": "media:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
+      },
+      "beats": [
+        {
+          "at": 0.5,
+          "dur": 600,
+          "ease": "ease-out"
+        },
+        {
+          "at": 1
+        }
+      ]
+    }
+  ]
+}

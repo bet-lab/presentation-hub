@@ -1,0 +1,11 @@
+{
+  "v": 1,
+  "id": "no-segments",
+  "title": "빈 덱",
+  "canvas": {
+    "w": 1280,
+    "h": 720
+  },
+  "theme": "default",
+  "segments": []
+}

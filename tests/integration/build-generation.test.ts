@@ -1,5 +1,5 @@
 import { existsSync } from 'node:fs';
-import { cp, readdir, readFile, realpath, rename, rm, writeFile } from 'node:fs/promises';
+import { chmod, cp, readdir, readFile, realpath, rename, rm, stat, writeFile } from 'node:fs/promises';
 import { join, relative, sep } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
@@ -89,6 +89,76 @@ describe('buildGeneration', () => {
 		expect(Object.keys(result.manifest.scenes).sort()).toEqual(['sample-card', 'title']);
 		expect(result.manifest.scenes.title?.preview).toEqual({ title: '발표 허브' });
 		expect(result.manifest.id).toMatch(/^[0-9a-f]{16}$/);
+	});
+
+	it('manifest 의 장면마다 scene.ts 를 평가해 얻은 meta 가 있고, 평가에 쓴 묶음은 세대 폴더에 남지 않는다', async () => {
+		const scenes = sharedBuild.manifest.scenes;
+		expect(Object.keys(scenes).sort()).toEqual(['lerp-card', 'media-card', 'probe-media', 'raw-canvas', 'sample-card', 'title']);
+		expect(scenes['probe-media']?.meta).toEqual({
+			id: 'probe-media',
+			version: 1,
+			name: '매체 탐침',
+			kind: 'continuous',
+			fields: {
+				clip: { kind: 'media', label: '영상', pixels: false },
+				texture: { kind: 'media', label: '텍스처', pixels: true }
+			},
+			anchors: [],
+			beats: null,
+			beatDur: 800,
+			continuable: false,
+			variantOf: null
+		});
+		expect(scenes.title?.meta).toMatchObject({ id: 'title', kind: 'slide', fields: { title: { kind: 'text', label: '제목' } } });
+		// 디스크의 manifest.json 도 같은 값이다
+		const onDisk = JSON.parse(await readFile(join(sharedBuild.dir, 'manifest.json'), 'utf8'));
+		for (const id of Object.keys(scenes)) expect(onDisk.scenes[id].meta, id).toEqual(scenes[id]?.meta);
+		// 메타를 얻으려고 묶은 모듈과 평가 기록은 세대의 파일이 아니다
+		const files = await listFiles(sharedBuild.dir);
+		expect(files.filter((f) => f.endsWith('.mjs') || f.endsWith('.jsonl') || f.startsWith('.'))).toEqual([]);
+		expect((await readdir(join(sharedCache, 'generations'))).filter((name) => name.startsWith('.'))).toEqual([]);
+	});
+
+	it('meta 를 싣기 전의 판이 만든 manifest.json 이 같은 세대 폴더에 있으면 새로 만든 세대로 바꾼다', async () => {
+		const content = await newContent();
+		const cache = await newCache();
+		const first = await mustBuild(content.root, cache);
+		const file = join(first.dir, 'manifest.json');
+		const old = JSON.parse(await readFile(file, 'utf8'));
+		for (const id of Object.keys(old.scenes)) delete old.scenes[id].meta;
+		await writeFile(file, JSON.stringify(old));
+
+		const again = await mustBuild(content.root, cache);
+		expect(again.dir).toBe(first.dir);
+		expect(again.manifest).toEqual(first.manifest);
+		expect(JSON.parse(await readFile(file, 'utf8'))).toEqual(first.manifest);
+		expect((await readdir(join(cache, 'generations'))).filter((name) => name.startsWith('.'))).toEqual([]);
+	});
+
+	it('세대 폴더의 manifest.json 을 읽지 못하면(꼴이 틀린 것이 아니라 읽기가 실패하면) 그 폴더를 지우지 않고 빌드를 거절한다', async () => {
+		const content = await newContent();
+		const cache = await newCache();
+		const first = await mustBuild(content.root, cache);
+		const file = join(first.dir, 'manifest.json');
+		const before = (await stat(first.dir)).ino;
+		// 읽기 권한을 걷어 읽기 오류를 낸다. 파일의 내용은 멀쩡하다
+		await chmod(file, 0o000);
+		let blocked: BuildJson;
+		try {
+			blocked = await build(content.root, cache);
+		} finally {
+			await chmod(file, 0o644);
+		}
+
+		expect(rules(blocked)).toEqual(['compile-failed']);
+		expect((await stat(first.dir)).ino).toBe(before);
+		expect(JSON.parse(await readFile(file, 'utf8'))).toEqual(first.manifest);
+		expect((await readdir(join(cache, 'generations'))).filter((name) => name.startsWith('.'))).toEqual([]);
+
+		// 읽기가 돌아오면 그 세대를 그대로 쓴다
+		const again = await mustBuild(content.root, cache);
+		expect(again.dir).toBe(first.dir);
+		expect((await stat(first.dir)).ino).toBe(before);
 	});
 
 	it('리포 밖 복사본에서 lerp-card 의 d3-interpolate 가 내용 폴더의 node_modules 에서 풀린다', async () => {

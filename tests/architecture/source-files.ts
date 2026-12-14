@@ -1,14 +1,19 @@
 // 아키텍처 시험이 읽는 소스 트리와 import 그래프.
 // 규칙은 파일 목록만 받는다. 그 목록을 리포 뿌리에 겹친 가상 트리로 보고, 설치된 패키지와
 // `svelte-kit sync` 의 산출물만 실제 디스크에서 읽는다. 그래서 예시 폴더도 리포와 같은 규칙으로 풀린다.
-import { existsSync, readdirSync, readFileSync, realpathSync, statSync } from 'node:fs';
+import { existsSync, lstatSync, readdirSync, readFileSync, readlinkSync, realpathSync, statSync } from 'node:fs';
 import { isBuiltin } from 'node:module';
 import path from 'node:path';
 import { parse as parseSvelte } from 'svelte/compiler';
 import ts from 'typescript';
 import { createFilter } from 'vite';
+import { ENVIRONMENTS, exportsEverywhere, importsEverywhere, resolveExports, type How } from './package-map.ts';
 
-export type SourceFile = { path: string; text: string }; // 리포 뿌리 기준 경로
+/**
+ * 리포 뿌리 기준 경로와 그 글. 심볼릭 링크는 따라가 읽지 않고 link 에 가리키는 곳(적힌 그대로)을 싣는다.
+ * 검사는 링크의 경로를 보지만 Node 와 번들러는 진짜 파일을 부르므로, 링크는 그래프가 책임질 수 없는 자리다.
+ */
+export type SourceFile = { path: string; text: string; link?: string };
 
 export const REPO_ROOT = path.resolve(import.meta.dirname, '../..');
 
@@ -24,8 +29,12 @@ const walk = (root: string, rel: string, out: SourceFile[]): void => {
 	for (const name of readdirSync(path.join(root, rel)).sort()) {
 		if (name === '.DS_Store') continue;
 		const child = rel === '' ? name : `${rel}/${name}`;
-		if (statSync(path.join(root, child)).isDirectory()) walk(root, child, out);
-		else out.push({ path: child, text: readFileSync(path.join(root, child), 'utf8') });
+		const full = path.join(root, child);
+		const stat = lstatSync(full);
+		// 링크는 파일로 가든 폴더로 가든 따라가지 않는다
+		if (stat.isSymbolicLink()) out.push({ path: child, text: '', link: readlinkSync(full) });
+		else if (stat.isDirectory()) walk(root, child, out);
+		else out.push({ path: child, text: readFileSync(full, 'utf8') });
 	}
 };
 
@@ -43,7 +52,7 @@ export const loadRepo = (): SourceFile[] => {
 		if (!existsSync(path.join(REPO_ROOT, dir))) continue;
 		const inner: SourceFile[] = [];
 		walk(path.join(REPO_ROOT, dir), '', inner);
-		out.push(...inner.map((file) => ({ path: `${dir}/${file.path}`, text: file.text })));
+		out.push(...inner.map((file) => ({ ...file, path: `${dir}/${file.path}` })));
 	}
 	for (const name of ['package.json', 'pnpm-workspace.yaml', 'vite.config.ts']) {
 		const full = path.join(REPO_ROOT, name);
@@ -209,7 +218,14 @@ export type Target =
 	| { kind: 'kit'; name: string }
 	| { kind: 'unresolved'; reason: string };
 
-export type Edge = { from: string; spec: string; line: number; target: Target };
+/**
+ * import 간선. via 는 부른 구문이 import 가 아닐 때만 적는다.
+ * require 는 CommonJS 의 require() 이고, types·path 는 세 줄 슬래시 참조(`/// <reference … />`)다.
+ */
+export type Edge = { from: string; spec: string; line: number; target: Target; via?: 'require' | 'types' | 'path' };
+
+// 이 리포의 작업 공간 패키지가 쓰는 이름 공간
+const WORKSPACE_SCOPE = '@presentation-hub/';
 
 const packageName = (spec: string): string => {
 	const parts = spec.split('/');
@@ -218,37 +234,8 @@ const packageName = (spec: string): string => {
 
 const isObject = (value: unknown): value is Record<string, unknown> => typeof value === 'object' && value !== null;
 
-// package.json 의 조건부 대상에서 첫 문자열을 고른다
-const pickTarget = (value: unknown): string | null => {
-	if (typeof value === 'string') return value;
-	if (!isObject(value)) return null;
-	for (const key of ['types', 'svelte', 'browser', 'import', 'default']) {
-		const picked = pickTarget(value[key]);
-		if (picked !== null) return picked;
-	}
-	// node, require 같은 다른 조건
-	for (const inner of Object.values(value)) {
-		const picked = pickTarget(inner);
-		if (picked !== null) return picked;
-	}
-	return null;
-};
-
-// `#a/*` 꼴의 package.json imports·exports 를 푼다
-const matchPattern = (map: Record<string, unknown>, key: string): string | null => {
-	if (key in map) return pickTarget(map[key]);
-	for (const [pattern, value] of Object.entries(map)) {
-		const star = pattern.indexOf('*');
-		if (star < 0) continue;
-		const head = pattern.slice(0, star);
-		const tail = pattern.slice(star + 1);
-		if (key.startsWith(head) && key.endsWith(tail) && key.length >= head.length + tail.length) {
-			const target = pickTarget(value);
-			if (target !== null) return target.replace('*', key.slice(head.length, key.length - tail.length));
-		}
-	}
-	return null;
-};
+const SPLIT_BY_ENVIRONMENT = '실행 환경의 조건에 따라 대상이 달라져 한 파일로 풀 수 없다';
+const SPLIT_BY_TYPES = 'TypeScript 가 보는 대상과 실행 때의 대상이 달라 한 파일로 풀 수 없다';
 
 // SvelteKit 의 라우트 파일 문법(create_manifest_data): 컴포넌트는 `+page@<아무 이름>`, universal 모듈은 `+page`·`+layout`
 const isRouteEntry = (base: string): boolean => {
@@ -501,11 +488,28 @@ const globTargets = (call: ts.CallExpression, from: string, files: Iterable<stri
 	}).sort();
 };
 
-export type Computed = { line: number; kind: 'import' | 'require' | 'require-value' | 'create-require' | 'glob' | 'unknown' };
+export type Computed = {
+	line: number;
+	kind:
+		| 'import'
+		| 'require'
+		| 'require-value'
+		| 'create-require'
+		| 'glob'
+		| 'unknown'
+		| 'import-equals'
+		| 'resolution-mode';
+};
+
+/** import 속성에 resolution-mode 가 있는가. TypeScript 만 이 속성으로 import 와 require 의 조건을 바꿔 푼다 */
+const hasResolutionMode = (attributes: ts.ImportAttributes | undefined): boolean =>
+	attributes !== undefined && attributes.elements.some((element) => element.name.text === 'resolution-mode');
 
 export class Analysis {
 	readonly files: Map<string, string>;
 	readonly code: string[];
+	/** 심볼릭 링크인 경로와 그 링크가 가리키는 곳(적힌 그대로) */
+	readonly links: Map<string, string>;
 	readonly kit: KitPaths;
 	private readonly dirs = new Set<string>(['']);
 	private readonly parsedFiles = new Map<string, ts.SourceFile>();
@@ -521,6 +525,7 @@ export class Analysis {
 	/** 파일을 모두 파싱한 뒤에만 타입 검사기를 만들어 파일 순서와 무관하게 이름과 경로를 푼다. */
 	constructor(list: SourceFile[]) {
 		this.files = new Map(list.map((file) => [file.path, file.text]));
+		this.links = new Map(list.flatMap((file) => (file.link === undefined ? [] : [[file.path, file.link]])));
 		for (const file of list) {
 			let dir = posix.dirname(file.path);
 			while (dir !== '.' && !this.dirs.has(dir)) {
@@ -528,12 +533,34 @@ export class Analysis {
 				dir = posix.dirname(dir);
 			}
 		}
+		// node_modules 의 작업 공간 패키지 링크는 읽은 파일의 그 패키지 폴더로 본다. 실제 링크를 따라가면
+		// TypeScript 가 디스크의 package.json 을 읽어, 읽은 파일과 다른 exports 로 대상을 고른다
 		this.host = {
-			fileExists: (abs) => (this.isReal(abs) ? ts.sys.fileExists(abs) : this.files.has(this.rel(abs))),
-			readFile: (abs) => (this.isReal(abs) ? ts.sys.readFile(abs) : this.files.get(this.rel(abs))),
-			directoryExists: (abs) => (this.isReal(abs) ? ts.sys.directoryExists(abs) : this.dirs.has(this.rel(abs))),
-			getDirectories: (abs) => (this.isReal(abs) ? ts.sys.getDirectories(abs) : this.childDirs(this.rel(abs))),
-			realpath: (abs) => (this.isReal(abs) && existsSync(abs) ? realpathSync(abs) : abs),
+			fileExists: (abs) => {
+				const linked = this.linked(abs);
+				if (linked !== null) return this.files.has(linked);
+				return this.isReal(abs) ? ts.sys.fileExists(abs) : this.files.has(this.rel(abs));
+			},
+			readFile: (abs) => {
+				const linked = this.linked(abs);
+				if (linked !== null) return this.files.get(linked);
+				return this.isReal(abs) ? ts.sys.readFile(abs) : this.files.get(this.rel(abs));
+			},
+			directoryExists: (abs) => {
+				const linked = this.linked(abs);
+				if (linked !== null) return this.dirs.has(linked);
+				return this.isReal(abs) ? ts.sys.directoryExists(abs) : this.dirs.has(this.rel(abs));
+			},
+			getDirectories: (abs) => {
+				const linked = this.linked(abs);
+				if (linked !== null) return this.childDirs(linked);
+				return this.isReal(abs) ? ts.sys.getDirectories(abs) : this.childDirs(this.rel(abs));
+			},
+			realpath: (abs) => {
+				const linked = this.linked(abs);
+				if (linked !== null) return this.abs(linked);
+				return this.isReal(abs) && existsSync(abs) ? realpathSync(abs) : abs;
+			},
 			getCurrentDirectory: () => REPO_ROOT,
 			useCaseSensitiveFileNames: ts.sys.useCaseSensitiveFileNames
 		};
@@ -552,7 +579,7 @@ export class Analysis {
 			}
 		}
 		for (const p of this.code) {
-			for (const edge of this.edges(p)) edge.target = this.resolve(p, edge.spec);
+			for (const edge of this.edges(p)) edge.target = this.resolve(edge);
 		}
 	}
 
@@ -562,6 +589,18 @@ export class Analysis {
 		if (rel.startsWith('..') || path.isAbsolute(rel)) return true;
 		const head = rel.split(path.sep)[0];
 		return head === 'node_modules' || head === '.svelte-kit';
+	}
+
+	/** 뿌리 node_modules 아래 작업 공간 패키지 링크 안의 경로면 그 패키지 폴더 안의 리포 경로, 아니면 null */
+	private linked(abs: string): string | null {
+		const rel = this.rel(abs);
+		if (!rel.startsWith('node_modules/')) return null;
+		const inside = rel.slice('node_modules/'.length);
+		for (const [name, dir] of this.workspace()) {
+			if (inside === name) return dir;
+			if (inside.startsWith(`${name}/`)) return `${dir}/${inside.slice(name.length + 1)}`;
+		}
+		return null;
 	}
 
 	private rel(abs: string): string {
@@ -687,9 +726,12 @@ export class Analysis {
 			if (ts.isImportDeclaration(node) || (ts.isExportDeclaration(node) && node.moduleSpecifier)) {
 				if (node.moduleSpecifier && ts.isStringLiteralLike(node.moduleSpecifier)) add(node.moduleSpecifier.text, node);
 				else computed.push({ line: line(node), kind: 'unknown' });
+				if (hasResolutionMode(node.attributes)) computed.push({ line: line(node), kind: 'resolution-mode' });
 			} else if (ts.isImportEqualsDeclaration(node) && ts.isExternalModuleReference(node.moduleReference)) {
+				// TypeScript 는 이 구문을 require 조건으로 푼다. 그래프는 import 조건으로 풀므로 구문 자체를 받지 않는다
 				if (ts.isStringLiteralLike(node.moduleReference.expression)) add(node.moduleReference.expression.text, node);
 				else computed.push({ line: line(node), kind: 'unknown' });
+				computed.push({ line: line(node), kind: 'import-equals' });
 			} else if (ts.isCallExpression(node) && node.expression.kind === ts.SyntaxKind.ImportKeyword) {
 				// import(): 번들러가 따라가 묶으므로 그래프의 간선이다. CommonJS require() 는 scanRequires 가 본다.
 				const arg = node.arguments[0];
@@ -706,6 +748,7 @@ export class Analysis {
 				if (ts.isLiteralTypeNode(node.argument) && ts.isStringLiteralLike(node.argument.literal)) {
 					add(node.argument.literal.text, node);
 				} else computed.push({ line: line(node), kind: 'unknown' });
+				if (hasResolutionMode(node.attributes)) computed.push({ line: line(node), kind: 'resolution-mode' });
 			}
 			ts.forEachChild(node, visit);
 		};
@@ -724,6 +767,20 @@ export class Analysis {
 		} else {
 			visit(sf);
 			if (needsBindings) this.requireFiles.set(p, null);
+		}
+		// 세 줄 슬래시 참조도 그 파일이 다른 파일이나 패키지의 선언을 끌어오는 길이다. lib 참조는 TypeScript 에 든 것이라 뺀다
+		const reference = (ref: ts.FileReference, via: 'types' | 'path'): void => {
+			const at = sf.getLineAndCharacterOfPosition(ref.pos).line + 1;
+			edges.push({ from: p, spec: ref.fileName, line: at, target: { kind: 'unresolved', reason: '' }, via });
+		};
+		if (!p.endsWith('.svelte')) {
+			for (const ref of sf.typeReferenceDirectives) {
+				reference(ref, 'types');
+				if (ref.resolutionMode !== undefined) {
+					computed.push({ line: sf.getLineAndCharacterOfPosition(ref.pos).line + 1, kind: 'resolution-mode' });
+				}
+			}
+			for (const ref of sf.referencedFiles) reference(ref, 'path');
 		}
 		this.edgeMap.set(p, edges);
 		this.computedMap.set(p, computed);
@@ -774,7 +831,13 @@ export class Analysis {
 					callees.add(callee);
 					const arg = node.arguments[0];
 					if (arg !== undefined && ts.isStringLiteralLike(arg)) {
-						edges.push({ from: p, spec: arg.text, line: line(node), target: { kind: 'unresolved', reason: '' } });
+						edges.push({
+							from: p,
+							spec: arg.text,
+							line: line(node),
+							target: { kind: 'unresolved', reason: '' },
+							via: 'require'
+						});
 						if (p.startsWith('src/') && importsCreateRequire(arg.text, node)) {
 							computed.push({ line: line(node), kind: 'create-require' });
 						}
@@ -814,8 +877,8 @@ export class Analysis {
 
 	// ---------- 모듈 해석 ----------
 
-	private resolve(from: string, spec: string): Target {
-		const target = this.resolveSpec(from, spec);
+	private resolve(edge: Edge): Target {
+		const target = this.resolveEdge(edge);
 		// 그래프가 읽지 못하는 모듈에서 경로가 끊기지 않도록 실패로 둔다
 		if (target.kind === 'repo' && UNSUPPORTED_MODULE.test(target.path)) {
 			return { kind: 'unresolved', reason: '아키텍처 시험이 읽지 못하는 모듈' };
@@ -823,7 +886,28 @@ export class Analysis {
 		return target;
 	}
 
-	private resolveSpec(from: string, spec: string): Target {
+	private resolveEdge(edge: Edge): Target {
+		const { from, spec } = edge;
+		if (edge.via === 'path') {
+			// path 참조는 그 파일의 폴더를 기준으로 한 경로다. `./` 없이 적어도 같다
+			const relative = spec.startsWith('./') || spec.startsWith('../') || spec.startsWith('/') ? spec : `./${spec}`;
+			return this.resolveSpec(from, relative, 'import');
+		}
+		if (edge.via === 'types') return this.resolveTypesReference(from, spec);
+		return this.resolveSpec(from, spec, edge.via === 'require' ? 'require' : 'import');
+	}
+
+	/** types 참조는 패키지 이름이다. 그 이름의 패키지가 없으면 TypeScript 처럼 타입 패키지(@types)를 찾는다. */
+	private resolveTypesReference(from: string, name: string): Target {
+		const target = this.resolveSpec(from, name, 'import');
+		if (target.kind !== 'unresolved') return target;
+		const found = ts.resolveTypeReferenceDirective(name, this.abs(from), options(), this.host);
+		const file = found.resolvedTypeReferenceDirective?.resolvedFileName;
+		if (file === undefined || !this.isReal(file)) return target;
+		return { kind: 'package', name: found.resolvedTypeReferenceDirective?.packageId?.name ?? packageName(name) };
+	}
+
+	private resolveSpec(from: string, spec: string, how: How): Target {
 		const unresolved = (reason: string): Target => ({ kind: 'unresolved', reason });
 		if (spec.startsWith('./') || spec.startsWith('../')) {
 			// 라우트의 ./$types 는 svelte-kit sync 가 라우트마다 만든다
@@ -837,41 +921,65 @@ export class Analysis {
 		if (spec.startsWith('/')) return unresolved('절대 경로');
 		if (spec.startsWith('$app/') || spec.startsWith('$env/')) return this.resolveKit(from, spec);
 		if (isBuiltin(spec)) return { kind: 'builtin', name: spec };
-		const workspace = this.resolveWorkspace(spec);
+		if (spec.startsWith('#')) return this.resolveAlias(from, spec, how);
+		// 패키지 이름은 소문자다. 대문자를 섞은 이름은 대소문자를 가리지 않는 파일 시스템에서만 같은 패키지로 풀리고,
+		// 규칙이 이름으로 알아보는 패키지(svelte, 작업 공간 패키지)를 비켜 간다
+		const name = packageName(spec);
+		if (name !== name.toLowerCase()) return unresolved('패키지 이름에 대문자가 있다');
+		const workspace = this.resolveWorkspace(from, spec, how);
 		if (workspace !== null) return workspace;
-		if (spec.startsWith('#')) return this.resolveAlias(from, spec);
+		// 이 리포의 작업 공간 패키지는 모두 이 이름 공간에 있다. 목록에서 찾지 못한 것을 바깥 패키지로 넘기지 않는다
+		if (name.startsWith(WORKSPACE_SCOPE)) {
+			return unresolved('pnpm-workspace.yaml 의 목록에서 찾지 못한 작업 공간 패키지');
+		}
 		return this.resolvePackage(from, spec);
 	}
 
-	private tsResolve(from: string, spec: string): string | null {
-		const resolved = ts.resolveModuleName(spec, this.abs(from), options(), this.host).resolvedModule;
+	/** TypeScript 가 그 이름에서 보는 파일. require() 로 부른 이름은 TypeScript 도 require 조건으로 푼다 */
+	private tsResolve(from: string, spec: string, how: How = 'import'): string | null {
+		const mode = how === 'require' ? ts.ModuleKind.CommonJS : undefined;
+		const resolved = ts.resolveModuleName(spec, this.abs(from), options(), this.host, undefined, undefined, mode).resolvedModule;
 		return resolved === undefined ? null : resolved.resolvedFileName;
 	}
 
-	private resolveAlias(from: string, spec: string): Target {
-		const fail: Target = { kind: 'unresolved', reason: 'package.json 의 imports 로 풀리지 않는다' };
-		if (spec.endsWith('.svelte')) {
-			// TypeScript 는 .svelte 를 풀지 못하므로 가장 가까운 package.json 의 imports 를 직접 읽는다
-			let dir = posix.dirname(from);
-			for (;;) {
-				const pkgPath = dir === '.' ? 'package.json' : `${dir}/package.json`;
-				const text = this.files.get(pkgPath);
-				if (text !== undefined) {
-					const pkg: unknown = JSON.parse(text);
-					const imports = isObject(pkg) && isObject(pkg.imports) ? pkg.imports : null;
-					const target = imports === null ? null : matchPattern(imports, spec);
-					if (target === null || !target.startsWith('./')) return fail;
-					const full = posix.normalize(posix.join(dir === '.' ? '' : dir, target));
-					return this.files.has(full) ? { kind: 'repo', path: full } : fail;
-				}
-				if (dir === '.') return fail;
-				dir = posix.dirname(dir);
-			}
+	/**
+	 * 실행 때의 대상(full)을 TypeScript 도 보는지 견준다. import 로 부른 간선은 import 조건의 풀이와,
+	 * require() 로 부른 간선은 두 조건의 풀이 모두와 견준다(실행 환경을 두 조건 모두에서 푸는 것과 같다).
+	 */
+	private sameForTypes(from: string, spec: string, how: How, full: string): Target {
+		const modes: How[] = how === 'require' ? ['import', 'require'] : ['import'];
+		for (const mode of modes) {
+			const seen = this.tsResolve(from, spec, mode);
+			// TypeScript 는 .svelte 를 풀지 못한다. 그 밖의 파일을 풀지 못했다면 TypeScript 가 다른 것을 보고 있다
+			if (seen === null && full.endsWith('.svelte')) continue;
+			if (seen === null || this.isReal(seen) || this.rel(seen) !== full) return { kind: 'unresolved', reason: SPLIT_BY_TYPES };
 		}
-		const resolved = this.tsResolve(from, spec);
-		if (resolved === null || this.isReal(resolved)) return fail;
-		const target = this.rel(resolved);
-		return this.files.has(target) ? { kind: 'repo', path: target } : fail;
+		return { kind: 'repo', path: full };
+	}
+
+	/**
+	 * `#이름` 을 부른 파일에서 가장 가까운 package.json 의 imports 로 푼다(Node 는 그 package.json 하나만 본다).
+	 * 그 구문이 풀리는 실행 환경마다 답이 같고, TypeScript 가 보는 대상까지 같을 때만 푼다.
+	 */
+	private resolveAlias(from: string, spec: string, how: How): Target {
+		const unresolved = (reason: string): Target => ({ kind: 'unresolved', reason });
+		const fail = unresolved('package.json 의 imports 로 풀리지 않는다');
+		let dir = posix.dirname(from);
+		let text = this.files.get(dir === '.' ? 'package.json' : `${dir}/package.json`);
+		while (text === undefined && dir !== '.') {
+			dir = posix.dirname(dir);
+			text = this.files.get(dir === '.' ? 'package.json' : `${dir}/package.json`);
+		}
+		if (text === undefined) return fail;
+		const pkg: unknown = JSON.parse(text);
+		const found = importsEverywhere(isObject(pkg) ? pkg.imports : undefined, spec, how);
+		if (found.kind === 'split') return unresolved(SPLIT_BY_ENVIRONMENT);
+		if (found.kind === 'invalid') return unresolved(`imports 를 Node 와 같게 풀 수 없다(${found.reason})`);
+		if (found.kind === 'package') return unresolved('imports 가 다른 패키지를 가리킨다. 그 패키지 이름으로 import한다');
+		if (found.kind === 'none') return fail;
+		const full = posix.normalize(posix.join(dir === '.' ? '' : dir, found.target));
+		if (!this.files.has(full)) return fail;
+		return this.sameForTypes(from, spec, how, full);
 	}
 
 	/** pnpm-workspace.yaml 이 적은 작업 공간 패키지의 이름과 폴더 */
@@ -895,27 +1003,35 @@ export class Analysis {
 		return map;
 	}
 
-	private resolveWorkspace(spec: string): Target | null {
+	/**
+	 * 작업 공간 패키지는 pnpm-workspace.yaml 이 적은 폴더의 package.json 으로 푼다.
+	 * 그 구문이 풀리는 실행 환경마다 답이 같고, TypeScript 가 보는 대상까지 같을 때만 푼다(`#` 별칭과 같다).
+	 */
+	private resolveWorkspace(from: string, spec: string, how: How): Target | null {
 		for (const [name, dir] of this.workspace()) {
 			if (spec !== name && !spec.startsWith(`${name}/`)) continue;
-			const fail: Target = { kind: 'unresolved', reason: '작업 공간 패키지의 파일로 풀리지 않는다' };
+			const unresolved = (reason: string): Target => ({ kind: 'unresolved', reason });
+			const fail = unresolved('작업 공간 패키지의 파일로 풀리지 않는다');
 			const sub = spec.slice(name.length);
 			const pkg: unknown = JSON.parse(this.files.get(`${dir}/package.json`) ?? '{}');
-			let target: string | null = null;
+			let target: string;
 			if (isObject(pkg) && pkg.exports !== undefined) {
-				const exports = pkg.exports;
-				const keyed = isObject(exports) && Object.keys(exports).some((key) => key.startsWith('.'));
-				if (keyed) target = matchPattern(exports, `.${sub}`);
-				else if (sub === '') target = pickTarget(exports);
+				// 리포 안의 파일로 풀리는 패키지는 어느 환경에서 풀어도 같은 파일이어야 그래프가 하나다
+				const found = exportsEverywhere(pkg.exports, `.${sub}`, how);
+				if (found.kind === 'split') return unresolved(SPLIT_BY_ENVIRONMENT);
+				if (found.kind === 'invalid') return unresolved(`exports 를 Node 와 같게 풀 수 없다(${found.reason})`);
+				if (found.kind !== 'file') return fail;
+				target = found.target;
 			} else if (sub === '') {
-				const main = isObject(pkg) ? (pickTarget(pkg.types) ?? pickTarget(pkg.main)) : null;
+				const text = (value: unknown): string | null => (typeof value === 'string' ? value : null);
+				const main = isObject(pkg) ? (text(pkg.types) ?? text(pkg.main)) : null;
 				target = main ?? (this.files.has(`${dir}/index.ts`) ? './index.ts' : './index.js');
 			} else {
 				target = `.${sub}`;
 			}
-			if (target === null) return fail;
 			const full = posix.normalize(posix.join(dir, target));
-			return this.files.has(full) ? { kind: 'repo', path: full } : fail;
+			if (!this.files.has(full)) return fail;
+			return this.sameForTypes(from, spec, how, full);
 		}
 		return null;
 	}
@@ -933,10 +1049,11 @@ export class Analysis {
 		const missing: Target = { kind: 'unresolved', reason: '패키지가 내주지 않는 하위 경로' };
 		const pkg: unknown = JSON.parse(readFileSync(pkgPath, 'utf8'));
 		if (isObject(pkg) && pkg.exports !== undefined) {
+			// 바깥 패키지는 대상 파일이 아니라 그 하위 경로를 내주는지만 본다. 어느 한 환경에서 풀리면 내주는 것이다
 			const exports = pkg.exports;
-			const keyed = isObject(exports) && Object.keys(exports).some((key) => key.startsWith('.'));
-			const target = keyed ? matchPattern(exports, `.${sub}`) : null;
-			return target !== null && existsSync(path.join(dir, target)) ? { kind: 'package', name } : missing;
+			const answers = ENVIRONMENTS.import.map((conditions) => resolveExports(exports, `.${sub}`, conditions));
+			const exported = answers.some((answer) => answer.kind === 'file' && existsSync(path.join(dir, answer.target)));
+			return exported ? { kind: 'package', name } : missing;
 		}
 		const file = path.join(dir, sub);
 		const candidates = [file, `${file}.js`, path.join(file, 'index.js')];
@@ -1049,6 +1166,27 @@ export class Analysis {
 		return this.svelteOf(sf.fileName) ?? this.rel(sf.fileName);
 	}
 }
+
+const packageNeedsCache = new Map<string, boolean>();
+
+/**
+ * 설치된 패키지가 제 package.json 의 dependencies·peerDependencies 에 그 의존성을 적었는가.
+ * 한 단계만 본다. 의존성의 의존성까지 따라가지는 않는다.
+ */
+export const packageNeeds = (name: string, dependency: string): boolean => {
+	const key = `${name}\n${dependency}`;
+	const known = packageNeedsCache.get(key);
+	if (known !== undefined) return known;
+	const pkgPath = path.join(REPO_ROOT, 'node_modules', name, 'package.json');
+	let needs = false;
+	if (existsSync(pkgPath)) {
+		const pkg: unknown = JSON.parse(readFileSync(pkgPath, 'utf8'));
+		const lists = isObject(pkg) ? [pkg.dependencies, pkg.peerDependencies] : [];
+		needs = lists.some((list) => isObject(list) && Object.hasOwn(list, dependency));
+	}
+	packageNeedsCache.set(key, needs);
+	return needs;
+};
 
 const isKitSource = (fileName: string): boolean => {
 	const normalized = fileName.split(path.sep).join('/');

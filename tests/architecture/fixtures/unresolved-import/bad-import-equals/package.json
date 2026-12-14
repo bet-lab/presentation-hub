@@ -1,0 +1,10 @@
+{
+	"name": "fixture",
+	"type": "module",
+	"imports": {
+		"#k": {
+			"require": "./src/slices/playback/required.client.ts",
+			"default": "./src/slices/playback/imported.client.ts"
+		}
+	}
+}

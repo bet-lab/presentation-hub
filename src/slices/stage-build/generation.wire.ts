@@ -12,6 +12,7 @@ import {
 	HubInternalImport,
 	ImportOutsideSceneRoot,
 	InstallFailed,
+	SceneDefinitionInvalid,
 	SceneIdMismatch,
 	ThemeOutsideRoot,
 	type BuildOutcome,
@@ -26,6 +27,36 @@ export type BuiltGenerationJson = { dir: string; manifest: ManifestJson };
 export type BuildJson = ({ ok: true } & BuiltGenerationJson) | { ok: false; errors: BuildErrorJson[] };
 export type BuildRequestJson = { hubRoot: string; contentRoot: string; cacheDir: string };
 
+/**
+ * 장면 메타의 칸. 꼴의 정본은 scene-kit 의 meta.ts 다. 이 슬라이스는 scene-kit 을 import하지 않으므로 같은 꼴을
+ * 여기 다시 적고, 계약 시험(tests/contract/scene-meta.test.ts)이 둘이 같은지 본다.
+ * 적지 않은 열쇠는 빠지지 않고 null·false·[] 로 채워져 있다.
+ */
+export type FieldJson =
+	| { kind: 'text'; label: string }
+	| { kind: 'media'; label: string; pixels: boolean }
+	| { kind: 'list'; item: FieldJson }
+	| { kind: 'number'; label: string; min: number | null; max: number | null; step: number | null }
+	| { kind: 'color'; label: string; options: string[] }
+	| { kind: 'select'; label: string; options: string[] };
+
+/** 장면 메타. 세대 목록의 scenes[<id>].meta 에 실린다. fields 의 열쇠 차례는 선언한 차례다 */
+export type SceneMetaJson = {
+	id: string;
+	version: number;
+	name: string;
+	kind: 'continuous' | 'slide';
+	fields: Record<string, FieldJson>;
+	anchors: string[];
+	beats: number[] | null;
+	beatDur: number;
+	continuable: boolean;
+	variantOf: string | null;
+};
+
+/** 한 세대의 장면 메타 전부. id 순이다 */
+export type SceneMetaListJson = { scenes: SceneMetaJson[] };
+
 // 경로는 절대 경로만 받는다. 빌더 프로세스의 작업 폴더에 기대지 않는다
 const AbsolutePath = v.pipe(v.string(), v.regex(/^(?:[A-Za-z]:)?[/\\]/));
 
@@ -38,7 +69,65 @@ const ErrorShape = v.object({ rule: v.string(), scene: v.nullable(v.string()), m
 const TableShape = v.custom<Record<string, unknown>>(
 	(input) => typeof input === 'object' && input !== null && !Array.isArray(input)
 );
-const SceneFilesShape = v.object({ js: v.string(), css: v.array(v.string()), preview: v.unknown() });
+const SceneFilesShape = v.object({ js: v.string(), css: v.array(v.string()), preview: v.unknown(), meta: v.unknown() });
+
+// ---------- 장면 메타 ----------
+
+const NonEmpty = v.pipe(v.string(), v.minLength(1));
+const Finite = v.pipe(v.number(), v.finite());
+const distinct = (list: string[]): boolean => new Set(list).size === list.length;
+// 고를 수 있는 값. 하나 이상이고 겹치지 않는다
+const OptionsShape = v.pipe(v.array(NonEmpty), v.minLength(1), v.check(distinct));
+
+// 열쇠는 적힌 것만 받는다(strictObject). 모르는 열쇠가 있으면 만든 쪽과 읽는 쪽의 판이 어긋난 것이다
+const FieldShape: v.GenericSchema<FieldJson> = v.variant('kind', [
+	v.strictObject({ kind: v.literal('text'), label: NonEmpty }),
+	v.strictObject({ kind: v.literal('media'), label: NonEmpty, pixels: v.boolean() }),
+	v.strictObject({ kind: v.literal('list'), item: v.lazy(() => FieldShape) }),
+	v.pipe(
+		v.strictObject({
+			kind: v.literal('number'),
+			label: NonEmpty,
+			min: v.nullable(Finite),
+			max: v.nullable(Finite),
+			step: v.nullable(v.pipe(Finite, v.gtValue(0)))
+		}),
+		v.check((field) => field.min === null || field.max === null || field.min <= field.max)
+	),
+	v.strictObject({ kind: v.literal('color'), label: NonEmpty, options: OptionsShape }),
+	v.strictObject({ kind: v.literal('select'), label: NonEmpty, options: OptionsShape })
+]);
+
+// 0 초과 1 이하로 늘고, 비지 않았으면 1 로 끝난다
+const beatsOk = (beats: number[]): boolean =>
+	beats.every((beat, i) => beat > (beats[i - 1] ?? 0) && beat <= 1) && (beats.length === 0 || beats[beats.length - 1] === 1);
+
+const SceneMetaShape = v.strictObject({
+	id: NonEmpty,
+	// 판과 beatDur 의 범위는 scene-kit 의 defineScene 과 같다(덱과 장면 메타를 읽는 쪽이 받는 범위)
+	version: v.pipe(v.number(), v.safeInteger(), v.minValue(1)),
+	name: NonEmpty,
+	kind: v.picklist(['continuous', 'slide']),
+	fields: TableShape,
+	anchors: v.pipe(v.array(NonEmpty), v.check(distinct)),
+	beats: v.nullable(v.pipe(v.array(Finite), v.check(beatsOk))),
+	beatDur: v.pipe(Finite, v.gtValue(0), v.maxValue(Number.MAX_SAFE_INTEGER)),
+	continuable: v.boolean(),
+	variantOf: v.nullable(NonEmpty)
+});
+
+const fieldJson = (raw: unknown): FieldJson | null => {
+	const result = v.safeParse(FieldShape, raw);
+	return result.success ? result.output : null;
+};
+
+/** 장면 메타 하나. 빌더가 scene.ts 를 평가해 얻은 값과 세대 목록의 meta 를 이것으로 읽는다. 꼴이 맞지 않으면 null. */
+export function readSceneMetaJson(data: unknown): SceneMetaJson | null {
+	const result = v.safeParse(SceneMetaShape, data);
+	if (!result.success) return null;
+	const fields = readTable(result.output.fields, fieldJson);
+	return fields === null ? null : { ...result.output, fields };
+}
 const ThemeFilesShape = v.object({ css: v.string() });
 
 const ManifestShape = v.object({
@@ -81,7 +170,9 @@ const readTable = <T>(raw: Record<string, unknown>, read: (entry: unknown) => T 
 const sceneFiles = (raw: unknown): ManifestJson['scenes'][string] | null => {
 	const result = v.safeParse(SceneFilesShape, raw);
 	if (!result.success) return null;
-	return { js: result.output.js, css: result.output.css, preview: result.output.preview ?? null };
+	const meta = readSceneMetaJson(result.output.meta);
+	if (meta === null) return null;
+	return { js: result.output.js, css: result.output.css, preview: result.output.preview ?? null, meta };
 };
 
 const themeFiles = (raw: unknown): ManifestJson['themes'][string] | null => {
@@ -93,6 +184,8 @@ const manifestOf = (out: v.InferOutput<typeof ManifestShape>): ManifestJson | nu
 	const scenes = readTable(out.scenes, sceneFiles);
 	const themes = readTable(out.themes, themeFiles);
 	if (scenes === null || themes === null) return null;
+	// 메타의 id 는 그 장면의 열쇠와 같다
+	if (Object.entries(scenes).some(([id, files]) => files.meta['id'] !== id)) return null;
 	return { id: out.id, player: out.player, scenes, themes };
 };
 
@@ -154,6 +247,13 @@ const errorJson = (rejection: Rejection, scope: PathScopeJson): BuildErrorJson =
 			rule: 'scene-id-mismatch',
 			scene: rejection.scene.text,
 			message: `scene.ts 의 id 가 폴더 이름과 다르거나 읽을 수 없다: ${rejection.scene.text}`
+		};
+	}
+	if (rejection instanceof SceneDefinitionInvalid) {
+		return {
+			rule: 'scene-definition',
+			scene: rejection.scene.text,
+			message: `scene.ts 의 선언을 읽지 못했다. ${rejection.detail.text}`
 		};
 	}
 	if (rejection instanceof DuplicateThemeId) {
@@ -348,6 +448,24 @@ export function stageScreen(current: GenerationsJson): StageScreenJson {
 		},
 		lastBuild: current.lastBuild
 	};
+}
+
+/**
+ * 지금 세대의 장면 메타. 덱 검사와 편집기가 장면의 칸과 멈춤점을 이것으로 읽는다.
+ * 아직 성공한 세대가 없으면 빈 목록이다. 차례는 stageScreen 과 같이 id 순이다.
+ */
+export function sceneMetasOf(current: GenerationsJson): SceneMetaListJson {
+	const generation = current.generation;
+	if (generation === null) return { scenes: [] };
+	const scenes = Object.entries(generation.manifest.scenes)
+		.toSorted(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
+		.map(([id, files]) => {
+			const meta = readSceneMetaJson(files.meta);
+			// 세대 목록은 읽을 때 메타의 꼴을 이미 봤다. 여기서 틀리면 목록을 만든 코드의 결함이다
+			if (meta === null) throw new Error(`세대 목록의 장면 메타를 읽지 못했다: ${id}`);
+			return meta;
+		});
+	return { scenes };
 }
 
 export function buildNotice(event: BuildEventJson): BuildNoticeJson {

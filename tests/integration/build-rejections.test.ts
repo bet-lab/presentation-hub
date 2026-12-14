@@ -298,6 +298,38 @@ const CASES: [string, string, Setup][] = [
 		}
 	],
 	['scene.ts 의 id 가 폴더 이름과 다름', 'scene-id-mismatch', (root) => addScene(root, '', '<p>x</p>', 'other-name')],
+	[
+		'scene.ts 의 선언이 꼴에 맞지 않음(version 0)',
+		'scene-definition',
+		async (root) => {
+			await addScene(root, '');
+			await addFile(root, 'scene.ts', sceneTs(BAD).replace('version: 1', 'version: 0'));
+		}
+	],
+	[
+		'scene.ts 가 version 2 인데 migrate 가 없음',
+		'scene-definition',
+		async (root) => {
+			await addScene(root, '');
+			await addFile(root, 'scene.ts', sceneTs(BAD).replace('version: 1', 'version: 2'));
+		}
+	],
+	[
+		'scene.ts 가 불러올 때 던짐',
+		'scene-definition',
+		async (root) => {
+			await addScene(root, '');
+			await addFile(root, 'scene.ts', `const stop = (): void => {\n\tthrow new Error('장면을 읽다가 멈췄다');\n};\nstop();\n${sceneTs(BAD)}`);
+		}
+	],
+	[
+		'scene.ts 가 불러올 때 document 를 만짐',
+		'scene-definition',
+		async (root) => {
+			await addScene(root, '');
+			await addFile(root, 'scene.ts', `export const width = document.body.clientWidth;\n${sceneTs(BAD)}`);
+		}
+	],
 	['Scene.svelte 의 문법이 깨짐', 'compile-failed', (root) => addScene(root, '', '<p>{</p>')],
 	[
 		'잠금 파일과 맞지 않는 package.json',
@@ -309,7 +341,13 @@ const CASES: [string, string, Setup][] = [
 	]
 ];
 
-const SCENE_RULES = ['import-outside-scene-root', 'hub-internal-import', 'forbidden-api', 'scene-id-mismatch'];
+const SCENE_RULES = [
+	'import-outside-scene-root',
+	'hub-internal-import',
+	'forbidden-api',
+	'scene-id-mismatch',
+	'scene-definition'
+];
 
 const build = async (contentRoot: string): Promise<{ result: BuildJson; cacheDir: string }> => {
 	const cache = await tempDir('ph-cache-');
@@ -339,6 +377,38 @@ describe('buildGeneration 의 거절', () => {
 	it.each(CASES)('%s → %s', async (_name, rule, setup) => {
 		const { result } = await rejected(setup);
 		expectRejected(result, rule);
+	});
+
+	it('scene.ts 의 선언이 틀린 장면이 둘이면 둘 다 scene-definition 으로, 저마다의 까닭과 함께 보고한다', async () => {
+		const scene = (id: string, change: [string, string]): string => sceneTs(id).replace(...change);
+		const { result, cacheDir } = await rejected(async (root) => {
+			for (const [id, change] of [
+				['bad-beats', ['props: {}', 'props: {}, beats: [0.5]']],
+				['bad-select', ["import { defineScene }", "import { defineScene, select }"]]
+			] satisfies [string, [string, string]][]) {
+				const dir = join(root, 'scenes', id);
+				await mkdir(dir, { recursive: true });
+				await writeFile(join(dir, 'Scene.svelte'), '<p>x</p>\n');
+				await writeFile(join(dir, 'scene.ts'), scene(id, change));
+			}
+			const file = join(root, 'scenes/bad-select/scene.ts');
+			const text = await readFile(file, 'utf8');
+			await writeFile(file, text.replace('props: {}', "props: { side: select({ label: '자리', options: [] }) }"));
+		});
+		expect(result.ok).toBe(false);
+		if (result.ok) return;
+		expect(result.errors.map((e) => [e.rule, e.scene])).toEqual([
+			['scene-definition', 'bad-beats'],
+			['scene-definition', 'bad-select']
+		]);
+		expect(result.errors[0]?.message).toContain('beats 는 1 로 끝나야 한다');
+		expect(result.errors[1]?.message).toContain('props.side');
+		// 기기의 경로가 까닭에 실리지 않는다
+		expect(JSON.stringify(result.errors)).not.toContain(cacheDir);
+		expect(JSON.stringify(result.errors)).not.toMatch(/\/Users\/|\/private\/|\/var\/folders/);
+		// 실패한 빌드는 세대 폴더도 임시 폴더도 남기지 않는다
+		const left = existsSync(join(cacheDir, 'generations')) ? await readdir(join(cacheDir, 'generations')) : [];
+		expect(left).toEqual([]);
 	});
 
 	it('내용 폴더의 부모 node_modules 에만 있는 패키지를 import 하면 import-outside-scene-root 로 거절된다', async () => {

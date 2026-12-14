@@ -4,7 +4,7 @@ export { builderMain, runBuilder, runBuilderProcess, type BuilderRun } from './b
 export { contentCheckMain } from './content-check.server.ts';
 export { contentLinkMain } from './content-link.server.ts';
 export type { ManifestJson } from './generation.values.ts';
-export { buildNotice, greeting, stageScreen } from './generation.wire.ts';
+export { buildNotice, greeting, sceneMetasOf, stageScreen } from './generation.wire.ts';
 export type {
 	BuildErrorJson,
 	BuildEventJson,
@@ -12,7 +12,10 @@ export type {
 	BuildNoticeJson,
 	BuildRequestJson,
 	BuiltGenerationJson,
+	FieldJson,
 	GenerationsJson,
+	SceneMetaJson,
+	SceneMetaListJson,
 	StageScreenJson
 } from './generation.wire.ts';
 export type { ListScenes, ListScenesResult, SceneListJson } from './ports.ts';

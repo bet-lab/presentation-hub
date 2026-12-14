@@ -1,0 +1,24 @@
+{
+  "v": 1,
+  "id": "prop-field-wrong-color",
+  "title": "색 이름 밖",
+  "canvas": {
+    "w": 1280,
+    "h": 720
+  },
+  "theme": "default",
+  "segments": [
+    {
+      "id": "one",
+      "scene": "quote-card",
+      "sceneVersion": 1,
+      "seed": 11,
+      "props": {
+        "quote": "물",
+        "accent": "#ff0000",
+        "align": "left"
+      },
+      "beats": []
+    }
+  ]
+}

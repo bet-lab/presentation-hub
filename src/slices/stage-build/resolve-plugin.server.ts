@@ -33,6 +33,8 @@ import { composesSource, decodeSvgText, importRefs, importSource, inlineSvgText,
 const SCENE_PREFIX = 'ph-scene:';
 const SINGLE_ID = 'ph-single-entry';
 const SCENE_KIT = '@presentation-hub/scene-kit';
+// scene-kit 의 Svelte 없는 면. 메타 묶음의 진입 모듈이 sceneMeta 를 여기서 부른다
+const SCENE_KIT_CORE = `${SCENE_KIT}/core`;
 // 장면 파일에 Vite 가 넣는 도움 모듈. 동적 import 를 묶을 때 쓴다
 const VITE_HELPERS = new Set([
 	'\0vite/preload-helper.js',
@@ -58,6 +60,8 @@ export type SceneGuardOptions = {
 	scenes: SceneEntryJson[];
 	/** 굽기: 셸의 boot 를 부르는 진입점 하나로 묶는다 */
 	single?: { entry: string; sceneIds: string[] };
+	/** 메타 묶음: 장면 진입 모듈이 mount 대신 scene.ts 의 선언을 옮긴 장면 메타만 내보낸다 */
+	meta?: boolean;
 	/** 거절한 것을 모은다. 빌드가 실패한 뒤 이것으로 까닭을 가린다 */
 	rejected: Rejection[];
 };
@@ -107,6 +111,16 @@ const sceneModule = (scene: SceneEntryJson): string => {
 		''
 	].join('\n');
 };
+
+// 메타 묶음의 진입 모듈. scene.ts 의 선언을 Node 에서 평가해 JSON 으로 옮길 수 있는 부분만 내보낸다.
+// 그리는 코드(Scene.svelte, mount.ts)는 부르지 않으므로 이 모듈은 DOM 없이 불러올 수 있다.
+const metaModule = (scene: SceneEntryJson): string =>
+	[
+		`import { sceneMeta } from ${q(SCENE_KIT_CORE)};`,
+		`import scene from ${q(join(scene.dir, 'scene.ts'))};`,
+		'export default sceneMeta(scene);',
+		''
+	].join('\n');
 
 const singleModule = (single: { entry: string; sceneIds: string[] }): string => {
 	const imports = single.sceneIds.map((id, n) => `import * as s${n} from ${q(sceneEntryId(id))};`);
@@ -528,7 +542,7 @@ export function sceneGuard(o: SceneGuardOptions): SceneGuard {
 			if (id === SINGLE_ID && o.single !== undefined) return `\0${id}`;
 			if (importer === undefined) return null;
 			// 가상 진입 모듈이 부르는 scene-kit 은 허브의 것이다
-			if (importer.startsWith(`\0${SCENE_PREFIX}`) && id === SCENE_KIT) {
+			if (importer.startsWith(`\0${SCENE_PREFIX}`) && (id === SCENE_KIT || id === SCENE_KIT_CORE)) {
 				return this.resolve(id, join(o.hub.root, 'package.json'), { ...options, skipSelf: true });
 			}
 			if (importer.startsWith('\0')) return null;
@@ -591,7 +605,7 @@ export function sceneGuard(o: SceneGuardOptions): SceneGuard {
 			if (id === `\0${SINGLE_ID}` && o.single !== undefined) return singleModule(o.single);
 			const sceneId = sceneIdOfFacade(id);
 			const scene = sceneId === null ? undefined : byId.get(sceneId);
-			if (scene !== undefined) return sceneModule(scene);
+			if (scene !== undefined) return o.meta === true ? metaModule(scene) : sceneModule(scene);
 			if (id.startsWith('\0')) return null;
 
 			const file = fileOf(id);

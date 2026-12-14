@@ -1,0 +1,125 @@
+{
+  "v": 1,
+  "id": "three-parts",
+  "title": "세 조각",
+  "canvas": {
+    "w": 1280,
+    "h": 720
+  },
+  "theme": "default",
+  "segments": [
+    {
+      "id": "tour-1",
+      "scene": "map-pan",
+      "sceneVersion": 1,
+      "seed": 7,
+      "props": {
+        "title": "강 하구",
+        "tiles": [
+          "media:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "media:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+        ]
+      },
+      "range": [
+        0,
+        0.4
+      ],
+      "beats": [
+        {
+          "at": 0.2
+        },
+        {
+          "at": 0.4
+        }
+      ],
+      "part": "tour"
+    },
+    {
+      "id": "pause-1",
+      "scene": "quote-card",
+      "sceneVersion": 1,
+      "seed": 11,
+      "props": {
+        "quote": "물은 낮은 곳으로 흐른다",
+        "accent": "--color-accent",
+        "align": "center"
+      },
+      "beats": [],
+      "enter": {
+        "kind": "crossfade",
+        "dur": 300
+      }
+    },
+    {
+      "id": "tour-2",
+      "scene": "map-pan",
+      "sceneVersion": 1,
+      "seed": 7,
+      "props": {
+        "title": "강 하구",
+        "tiles": [
+          "media:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "media:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+        ]
+      },
+      "range": [
+        0.4,
+        0.7
+      ],
+      "beats": [
+        {
+          "at": 0.7
+        }
+      ],
+      "enter": {
+        "kind": "continue",
+        "dur": 600
+      },
+      "part": "tour"
+    },
+    {
+      "id": "pause-2",
+      "scene": "quote-card",
+      "sceneVersion": 1,
+      "seed": 11,
+      "props": {
+        "quote": "물은 낮은 곳으로 흐른다",
+        "accent": "--color-accent",
+        "align": "center"
+      },
+      "beats": [],
+      "enter": {
+        "kind": "zoom",
+        "params": {
+          "scale": 1.2
+        }
+      }
+    },
+    {
+      "id": "tour-3",
+      "scene": "map-pan",
+      "sceneVersion": 1,
+      "seed": 7,
+      "props": {
+        "title": "강 하구",
+        "tiles": [
+          "media:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "media:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+        ]
+      },
+      "range": [
+        0.7,
+        1
+      ],
+      "beats": [
+        {
+          "at": 1
+        }
+      ],
+      "enter": {
+        "kind": "continue"
+      },
+      "part": "tour"
+    }
+  ]
+}

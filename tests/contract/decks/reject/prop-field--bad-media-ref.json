@@ -1,0 +1,34 @@
+{
+  "v": 1,
+  "id": "prop-field-bad-media-ref",
+  "title": "매체 참조",
+  "canvas": {
+    "w": 1280,
+    "h": 720
+  },
+  "theme": "default",
+  "segments": [
+    {
+      "id": "chart",
+      "scene": "bar-chart",
+      "sceneVersion": 3,
+      "seed": 4294967295,
+      "props": {
+        "title": "강수량",
+        "values": [],
+        "scale": 1,
+        "backdrop": "photos/rain.png"
+      },
+      "beats": [
+        {
+          "at": 0.5,
+          "dur": 600,
+          "ease": "ease-out"
+        },
+        {
+          "at": 1
+        }
+      ]
+    }
+  ]
+}

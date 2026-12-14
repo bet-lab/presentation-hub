@@ -1,0 +1,43 @@
+{
+  "v": 1,
+  "id": "unknown-scene",
+  "title": "없는 장면",
+  "canvas": {
+    "w": 1280,
+    "h": 720
+  },
+  "theme": "default",
+  "segments": [
+    {
+      "id": "known",
+      "scene": "quote-card",
+      "sceneVersion": 1,
+      "seed": 11,
+      "props": {
+        "quote": "물은 낮은 곳으로 흐른다",
+        "accent": "--color-accent",
+        "align": "center"
+      },
+      "beats": []
+    },
+    {
+      "id": "gone",
+      "scene": "pie-chart",
+      "sceneVersion": 2,
+      "seed": 0,
+      "props": {
+        "slices": [
+          1,
+          2,
+          3
+        ],
+        "label": "x"
+      },
+      "beats": [
+        {
+          "at": 1
+        }
+      ]
+    }
+  ]
+}

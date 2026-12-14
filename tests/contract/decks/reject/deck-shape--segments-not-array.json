@@ -1,0 +1,11 @@
+{
+  "v": 1,
+  "id": "deck-shape-segments-not-array",
+  "title": "배열이 아닌 구간",
+  "canvas": {
+    "w": 1280,
+    "h": 720
+  },
+  "theme": "default",
+  "segments": {}
+}

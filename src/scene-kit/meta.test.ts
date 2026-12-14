@@ -1,0 +1,186 @@
+import { describe, expect, it } from 'vitest';
+import {
+	CANVASES,
+	color,
+	defineScene,
+	list,
+	media,
+	number,
+	sceneMeta,
+	select,
+	text,
+	THEME_COLOR_NAMES,
+	type SceneMetaJson
+} from './core.ts';
+import * as core from './core.ts';
+import * as entry from './index.ts';
+
+const base = {
+	id: 'panning-board',
+	version: 1,
+	name: '패닝 보드',
+	kind: 'continuous' as const,
+	props: { title: text({ label: '제목' }) }
+};
+
+describe('sceneMeta', () => {
+	it('적지 않은 열쇠를 빼지 않고 null·false·빈 배열·기본값으로 채운다', () => {
+		const expected: SceneMetaJson = {
+			id: 'panning-board',
+			version: 1,
+			name: '패닝 보드',
+			kind: 'continuous',
+			fields: { title: { kind: 'text', label: '제목' } },
+			anchors: [],
+			beats: null,
+			beatDur: 800,
+			continuable: false,
+			variantOf: null
+		};
+		const meta = sceneMeta(defineScene(base));
+		expect(meta).toEqual(expected);
+		expect(Object.keys(meta)).toEqual(Object.keys(expected));
+	});
+
+	it('칸마다 JSON 꼴을 채우고 선언한 차례를 지킨다', () => {
+		const meta = sceneMeta(
+			defineScene({
+				...base,
+				props: {
+					zeta: text({ label: '끝' }),
+					photo: media({ label: '사진' }),
+					texture: media({ label: '텍스처', pixels: true }),
+					panels: list(list(media({ label: '패널' }))),
+					count: number({ label: '개수', min: 1, max: 12, step: 1 }),
+					ratio: number({ label: '비율' }),
+					tone: color({ label: '강조색' }),
+					side: select({ label: '자리', options: ['left', 'right'] }),
+					alpha: text({ label: '처음' })
+				}
+			})
+		);
+		expect(Object.keys(meta.fields)).toEqual([
+			'zeta',
+			'photo',
+			'texture',
+			'panels',
+			'count',
+			'ratio',
+			'tone',
+			'side',
+			'alpha'
+		]);
+		expect(meta.fields).toEqual({
+			zeta: { kind: 'text', label: '끝' },
+			photo: { kind: 'media', label: '사진', pixels: false },
+			texture: { kind: 'media', label: '텍스처', pixels: true },
+			panels: { kind: 'list', item: { kind: 'list', item: { kind: 'media', label: '패널', pixels: false } } },
+			count: { kind: 'number', label: '개수', min: 1, max: 12, step: 1 },
+			ratio: { kind: 'number', label: '비율', min: null, max: null, step: null },
+			tone: { kind: 'color', label: '강조색', options: [...THEME_COLOR_NAMES] },
+			side: { kind: 'select', label: '자리', options: ['left', 'right'] },
+			alpha: { kind: 'text', label: '처음' }
+		});
+	});
+
+	it('적은 값은 그대로 싣고 migrate 는 싣지 않는다', () => {
+		const meta = sceneMeta(
+			defineScene({
+				...base,
+				id: 'panning-board--wide',
+				variantOf: 'panning-board',
+				version: 3,
+				kind: 'slide',
+				anchors: ['intro', 'detail'],
+				beats: [0.5, 1],
+				beatDur: 600,
+				continuable: true,
+				migrate: (props) => props
+			})
+		);
+		expect(meta).toEqual({
+			id: 'panning-board--wide',
+			version: 3,
+			name: '패닝 보드',
+			kind: 'slide',
+			fields: { title: { kind: 'text', label: '제목' } },
+			anchors: ['intro', 'detail'],
+			beats: [0.5, 1],
+			beatDur: 600,
+			continuable: true,
+			variantOf: 'panning-board'
+		});
+		expect(meta).not.toHaveProperty('migrate');
+	});
+
+	it('JSON 으로 옮겨도 같은 값이고 선언의 배열을 나눠 쓰지 않는다', () => {
+		const def = defineScene({
+			...base,
+			anchors: ['intro'],
+			beats: [1],
+			props: { side: select({ label: '자리', options: ['left', 'right'] }) }
+		});
+		const meta = sceneMeta(def);
+		expect(JSON.parse(JSON.stringify(meta))).toEqual(meta);
+		expect(meta.anchors).not.toBe(def.anchors);
+		expect(meta.beats).not.toBe(def.beats);
+		const side = meta.fields['side'];
+		expect(side?.kind === 'select' && side.options !== def.props.side.options).toBe(true);
+	});
+
+	it('꼴이 틀린 선언은 defineScene 과 같은 말로 던진다', () => {
+		expect(() => sceneMeta({ ...base, version: 0 })).toThrow('장면 정의가 올바르지 않다');
+		// 타입이 막는 값은 타입을 거치지 않는 호출로 넘긴다
+		const loose = (def: unknown): unknown => Reflect.apply(sceneMeta, undefined, [def]);
+		expect(() => loose({ ...base, props: { a: { kind: 'nope', label: 'x' } } })).toThrow('장면 정의가 올바르지 않다');
+		expect(() => loose(undefined)).toThrow('장면 정의가 올바르지 않다');
+		expect(() => loose({ ...base, props: null })).toThrow('장면 정의가 올바르지 않다');
+		expect(() => sceneMeta({ ...base, props: { ['__proto__']: text({ label: '제목' }) } })).toThrow('__proto__');
+	});
+
+	it('객체의 이름과 같은 칸 이름도 제 칸으로 싣는다', () => {
+		const meta = sceneMeta({ ...base, props: { constructor: text({ label: '만든이' }), toString: text({ label: '글' }) } });
+		expect(Object.keys(meta.fields)).toEqual(['constructor', 'toString']);
+		expect(JSON.parse(JSON.stringify(meta)).fields).toEqual({
+			constructor: { kind: 'text', label: '만든이' },
+			toString: { kind: 'text', label: '글' }
+		});
+	});
+});
+
+describe('scene-kit 의 두 면', () => {
+	it('CANVASES 는 16:9 와 16:10 두 캔버스다', () => {
+		expect(CANVASES).toEqual([
+			{ width: 1280, height: 720 },
+			{ width: 1280, height: 800 }
+		]);
+	});
+
+	it('전체 면은 core 의 값을 모두 같은 것으로 내보내고 Svelte 어댑터만 더한다', () => {
+		const coreNames = Object.keys(core).sort();
+		const entryNames = Object.keys(entry).sort();
+		for (const name of coreNames) expect(Reflect.get(entry, name), name).toBe(Reflect.get(core, name));
+		expect(entryNames.filter((name) => !coreNames.includes(name))).toEqual(['svelteScene', 'useHold']);
+		expect(coreNames).toEqual(
+			[
+				'CANVASES',
+				'EASE_NAMES',
+				'THEME_COLOR_NAMES',
+				'THEME_CONTRACT',
+				'color',
+				'configureMedia',
+				'defineScene',
+				'ease',
+				'list',
+				'media',
+				'mediaUrl',
+				'nextFrame',
+				'number',
+				'sceneMeta',
+				'seededRandom',
+				'select',
+				'text'
+			].sort()
+		);
+	});
+});

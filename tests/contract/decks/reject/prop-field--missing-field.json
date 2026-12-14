@@ -1,0 +1,23 @@
+{
+  "v": 1,
+  "id": "prop-field-missing-field",
+  "title": "빠진 칸",
+  "canvas": {
+    "w": 1280,
+    "h": 720
+  },
+  "theme": "default",
+  "segments": [
+    {
+      "id": "one",
+      "scene": "quote-card",
+      "sceneVersion": 1,
+      "seed": 11,
+      "props": {
+        "quote": "물",
+        "accent": "--color-accent"
+      },
+      "beats": []
+    }
+  ]
+}

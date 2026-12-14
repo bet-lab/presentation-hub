@@ -1,0 +1,53 @@
+{
+  "v": 1,
+  "id": "continue-without-source",
+  "title": "원본 없는 이어 가기",
+  "canvas": {
+    "w": 1280,
+    "h": 720
+  },
+  "theme": "default",
+  "segments": [
+    {
+      "id": "opening",
+      "scene": "quote-card",
+      "sceneVersion": 1,
+      "seed": 11,
+      "props": {
+        "quote": "물은 낮은 곳으로 흐른다",
+        "accent": "--color-accent",
+        "align": "center"
+      },
+      "beats": []
+    },
+    {
+      "id": "alone",
+      "scene": "map-pan",
+      "sceneVersion": 1,
+      "seed": 7,
+      "props": {
+        "title": "강 하구",
+        "tiles": [
+          "media:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "media:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+        ]
+      },
+      "range": [
+        0.5,
+        1
+      ],
+      "beats": [
+        {
+          "at": 0.75
+        },
+        {
+          "at": 1
+        }
+      ],
+      "enter": {
+        "kind": "continue"
+      },
+      "part": "solo"
+    }
+  ]
+}

@@ -29,6 +29,20 @@ export default defineConfig({
 				}
 			},
 			{
+				// 만드는 쪽과 읽는 쪽이 따로 적은 꼴과 표가 같은지 본다. build/ 없이 소스로 돌고, pnpm check 에 든다.
+				// 장면 선언(scene.ts)이 scene-kit 의 전체 면을 부르므로 .svelte.ts 를 읽을 플러그인을 건다.
+				// 세대를 실제로 빌드하는 시험이 있어 느리다
+				plugins: [svelte({ configFile: false })],
+				test: {
+					name: 'contract',
+					environment: 'node',
+					include: ['tests/contract/**/*.test.ts'],
+					testTimeout: 60_000,
+					hookTimeout: 60_000,
+					fileParallelism: false
+				}
+			},
+			{
 				// 서버와 빌더를 실제 산출물로 띄우므로 느리다
 				test: {
 					name: 'integration',

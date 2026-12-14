@@ -1,0 +1,2 @@
+packages:
+  - 'src/scene-kit' # 장면이 쓰는 패키지

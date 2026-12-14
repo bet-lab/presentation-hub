@@ -1,0 +1,23 @@
+{
+  "v": 1,
+  "id": "older-scene-version",
+  "title": "옛 장면 판",
+  "canvas": {
+    "w": 1280,
+    "h": 720
+  },
+  "theme": "default",
+  "segments": [
+    {
+      "id": "old-chart",
+      "scene": "bar-chart",
+      "sceneVersion": 1,
+      "seed": 5,
+      "props": {
+        "heading": "옛 칸 이름",
+        "bars": "12,48"
+      },
+      "beats": []
+    }
+  ]
+}

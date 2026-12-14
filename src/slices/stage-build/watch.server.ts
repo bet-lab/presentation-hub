@@ -34,6 +34,13 @@ export type Generations = {
 	current(): Promise<GenerationsJson>;
 	/** 캐시에 있는 세대의 파일. 세대 폴더 밖이나 없는 파일은 404 다 */
 	file(generation: string, path: string): Promise<Response>;
+	/**
+	 * 감시가 받은 변화로 기다리는 빌드도 도는 빌드도 없을 때 풀린다. 그 빌드들의 onBuild 는 풀리기 전에 불린다.
+	 * 감시가 아직 받지 못한 변화는 모른다. 변화 콜백(onChange) 안에서 부르면 그 변화의 빌드가 끝났다는 보장이 없다
+	 * (콜백은 그 변화를 차례에 넣기 전에 불린다. 그때 도는 빌드도 기다리는 빌드도 없으면 바로 풀리고, 있으면 그 빌드들을 기다린다).
+	 * 시험이 빌드가 다 끝난 때를 시계 대신 이것으로 안다. 서버는 쓰지 않는다
+	 */
+	idle(): Promise<void>;
 	/** 감시를 멈추고, 도는 빌드를 끝낸다 */
 	close(): Promise<void>;
 };
@@ -150,6 +157,7 @@ export function createGenerations(o: {
 			return { generation, lastBuild };
 		},
 		file: (id, path) => serveGenerationFile(request.cacheDir, id, path),
+		idle: () => queue.idle(),
 		close: async () => {
 			closed = true;
 			for (const watcher of watchers) watcher.close();

@@ -4,8 +4,10 @@ import { spawn } from 'node:child_process';
 import { cp, lstat, mkdir, readdir, readFile, readlink, realpath, stat, symlink, writeFile } from 'node:fs/promises';
 import { delimiter, dirname, join, relative } from 'node:path';
 import { describe, expect, it } from 'vitest';
+import { formatDeck, openDeck } from '../../src/slices/deck-catalog/index.server.ts';
 import { scanScenes } from '../../src/slices/scene-catalog/index.server.ts';
-import { buildGeneration } from '../../src/slices/stage-build/index.server.ts';
+import { buildGeneration, sceneMetasOf } from '../../src/slices/stage-build/index.server.ts';
+import { expandDeck, type JsonValue } from '../../src/slices/timeline/index.ts';
 import { HUB, listFiles, quietLog, tempDir } from '../helpers/build.ts';
 import { copyFixtureContent, type FixtureContent } from '../helpers/content.ts';
 
@@ -150,6 +152,59 @@ describe('스킬의 글과 예제', () => {
 			} finally {
 				await tmp.cleanup();
 			}
+		}
+	});
+
+	it('authoring-decks 스킬의 예제 덱이 deck-catalog 의 검사를 경고 없이 통과하고 안정된 꼴로 적혀 있으며, timeline 이 글의 표대로 편다', async () => {
+		// 스킬 글의 ```json 블록 가운데 segments 가 있는 것이 예제 덱이다. 그 덱의 장면은 허브의 장면과 스킬의 examples/scenes/ 다
+		const text = await readFile(join(SKILLS, 'authoring-decks', 'SKILL.md'), 'utf8');
+		const decks = [...text.matchAll(/```json\n([\s\S]*?)```/g)].map((m) => m[1] ?? '').filter((b) => b.includes('"segments"'));
+		expect(decks.length).toBe(1);
+		// 「예제 덱」의 표: 정지 자리마다 진행도와 기준 시각(초)
+		const table = /\| 정지 자리 \| 구간 \| 진행도 \| 기준 시각\(초\) \|\n\| [-| ]+\|\n((?:\|.*\|\n)+)/.exec(text)?.[1] ?? '';
+		const rows = table
+			.trim()
+			.split('\n')
+			.map((row) => row.split('|').map((cell) => cell.trim()))
+			.map((cells) => [Number(cells[3]), Number(cells[4])]);
+		expect(rows.length).toBeGreaterThan(0);
+		const tmp = await tempDir('ph-skill-decks-');
+		try {
+			const root = join(tmp.dir, 'content');
+			await cp(join(SKILLS, 'authoring-decks', 'examples'), root, { recursive: true });
+			for (const name of ['package.json', 'pnpm-lock.yaml']) await cp(join(HUB, 'examples', 'content', name), join(root, name));
+			const built = await buildGeneration({ hubRoot: HUB, contentRoot: root, cacheDir: join(tmp.dir, 'cache') }, scanScenes, quietLog);
+			if (!built.ok) throw new Error(`예제 장면의 빌드가 거절됐다: ${JSON.stringify(built.errors, null, 2)}`);
+			const scenes = sceneMetasOf({ generation: { dir: built.dir, manifest: built.manifest }, lastBuild: null });
+			for (const block of decks) {
+				const id: unknown = JSON.parse(block).id;
+				expect(typeof id).toBe('string');
+				await mkdir(join(root, 'decks', String(id)), { recursive: true });
+				await writeFile(join(root, 'decks', String(id), 'deck.json'), block);
+				const opened = await openDeck({ contentRoot: root, id: String(id), scenes });
+				expect(opened, String(id)).toMatchObject({ ok: true, warnings: [] });
+				if (opened.ok) expect(formatDeck(opened.deck), String(id)).toBe(block);
+				const sent: JsonValue = JSON.parse(block);
+				const timeline = expandDeck(sent, scenes);
+				if ('errors' in timeline) throw new Error(`timeline 이 예제 덱을 펴지 못했다: ${JSON.stringify(timeline.errors)}`);
+				expect(timeline.stops.map((s) => [s.progress, s.at]), String(id)).toEqual(rows);
+				// 뒷부분은 앞부분을 이어 가고, 경고가 없다
+				expect(timeline.segments.map((s) => [s.continueFrom, s.warnings]), String(id)).toEqual([
+					[null, []],
+					[null, []],
+					[null, []],
+					[1, []]
+				]);
+				// 글의 「이동 시간」대로 enter 가 없는 구간(자르기)은 0ms, dur 를 적지 않은 전환은 500ms 로 들어온다
+				expect(timeline.segments.map((s) => [s.enter.kind, s.enter.dur]), String(id)).toEqual([
+					['cut', 0],
+					['fade', 400],
+					['crossfade', 500],
+					['continue', 500]
+				]);
+			}
+		} finally {
+			await tmp.cleanup();
 		}
 	});
 

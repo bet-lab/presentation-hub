@@ -1,0 +1,25 @@
+{
+  "v": 1,
+  "id": "prop-field-unknown-field",
+  "title": "없는 칸",
+  "canvas": {
+    "w": 1280,
+    "h": 720
+  },
+  "theme": "default",
+  "segments": [
+    {
+      "id": "one",
+      "scene": "quote-card",
+      "sceneVersion": 1,
+      "seed": 11,
+      "props": {
+        "quote": "물",
+        "accent": "--color-accent",
+        "align": "left",
+        "subtitle": "오타"
+      },
+      "beats": []
+    }
+  ]
+}

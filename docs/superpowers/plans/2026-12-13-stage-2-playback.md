@@ -67,17 +67,17 @@
 | 자리 | 정한 것 | 까닭 |
 |---|---|---|
 | 이 단계의 슬라이스 | 새로 짓는 것: `timeline`, `playback`, `deck-catalog`, `workspaces`, `hub-shell`(8b), `scene-check`(`check:scenes` 의 그려 보기). 넓히는 것: `stage`, `stage-build`. 당겨 오는 것: `media` 의 최소판(`/media/<sha256>` 내주기와, `check:scenes` 에 넘길 매체 바이트 읽기만. 기기의 매체 폴더와 저장소는 3단계 그대로). 기반 `src/hub-ui/`(ADR-0017)도 8a에서 짓는다 | Handbook 「초기 슬라이스」 표는 단계 세부 계획에서 조정한다. `/media/` 는 로드맵이 2단계에 두었고, 매체를 다루는 자리는 `media` 하나여야 3단계에 두 갈래가 생기지 않는다. 장면을 브라우저로 그려 보는 일은 Playwright를 쓰므로 서버가 불러오는 `stage-build` 와 떼어 둔다 |
-| 덱을 읽는 슬라이스 | `deck-catalog`(서버: 파일 읽기, 판 옮기기, 읽기 검사, 안정된 꼴로 쓰기, 목록)와 `timeline`(브라우저: 지금 판의 덱만 받는다). 둘이 저마다 parser를 갖고 계약 시험이 둘을 함께 본다 | 로드맵 작업 1. `playback` 과 `stage` 는 덱이 아니라 `timeline` 이 편 결과를 받는다 |
+| 덱을 읽는 슬라이스 | `deck-catalog`(서버: 파일 읽기, 판 옮기기, 읽기 검사, 안정된 꼴로 쓰기, 목록)와 `timeline`(브라우저: 지금 판의 덱만 받는다). 둘이 저마다 parser를 갖고 계약 시험이 둘을 함께 본다. 테마 id 는 두 parser 가 세대 빌더의 테마 폴더 규칙과 같은 꼴(소문자·숫자·하이픈, 변형 `--` 한 번)로 받는다(PR B) | 로드맵 작업 1. `playback` 과 `stage` 는 덱이 아니라 `timeline` 이 편 결과를 받는다 |
 | 덱 판(`v`) 옮기기의 소유 | `deck-catalog`. 판마다 한 걸음씩 가는 함수 표로 짓는다. 지금 판은 1 하나라 제품의 표는 비어 있고, 시험은 시험용 표(0에서 1로)를 넣어 돈다. 허브보다 새 판은 `deck-version-newer` 로 거절한다 | 판 옮기기는 파일을 읽는 자리에서 한 번 한다. 다른 슬라이스는 늘 지금 판을 받으므로 옮기는 코드가 한 곳에만 있다 |
 | 장면 판(`sceneVersion`) 옮기기의 소유 | `stage`. 구간을 mount하기 전에 `sceneVersion` 이 장면의 `version` 보다 낮으면 그 장면 모듈의 `migrate(props, from)` 를 부른다. `migrate` 가 없거나 던지면 그 구간만 '그리지 못함'으로 그린다. 높으면 `scene-version-newer` 로 그 구간만 알린다 | `migrate` 는 장면 모듈의 함수라, 장면 모듈을 불러오는 `stage` 만 부를 수 있다. 옮긴 `props` 를 파일에 쓰는 일은 6단계의 덱 저장이 `stage` 의 결과를 받아 한다. 2단계에는 그 결과를 `deck-catalog` 의 `replaceSegmentProps` 와 `formatDeck` 으로 쓴 글을 통합 시험이 본다 |
 | 덱 검사의 자리 | 2단계는 `deck-catalog` 가 읽을 때 검사한다(멈춤점 차례, `range` 안, `range[0]` 과 같은 멈춤점, id 겹침, 장면 칸). 6단계에 `deck-editing` 의 쓰기 검증이 들어오면 이 규칙을 그쪽으로 옮기고, `deck-catalog` 는 배선이 넘긴 검증 결과를 받는다 | 쓰기 검증의 단일 소유는 6단계부터 `deck-editing` 이다(`architecture.md` 「단일 소유」). 2단계에는 쓰기가 없어 읽는 자리에서 거른다 |
-| 계약 시험의 모음 | `tests/contract/decks/accept/<이름>.json` 과 `tests/contract/decks/reject/<규칙>--<설명>.json`. 2단계의 계약 시험은 덱을 읽는 두 parser가 `accept/` 를 모두 받는지만 본다. `reject/` 는 `deck-catalog` 의 단위 시험이 읽고, 6단계에 쓰기 검증의 계약 시험이 함께 쓴다 | 로드맵 작업 1. 2단계의 계약 시험은 아직 없는 쓰기 검증에 기대지 않는다 |
+| 계약 시험의 모음 | `tests/contract/decks/accept/<이름>.json` 과 `tests/contract/decks/reject/<규칙>--<설명>.json`. 2단계의 계약 시험은 덱을 읽는 두 parser가 `accept/` 를 모두 받는지만 본다. `reject/` 는 `deck-catalog` 의 통합 시험(`tests/integration/deck-catalog.test.ts`. 슬라이스의 단위 시험은 파일을 읽지 못한다)이 덱마다 걸리는 자리까지 보고, `timeline` 이 덱 파일 하나로 가를 수 있는 덱을 같은 규칙 이름으로 거절하는지를 계약 시험이 함께 본다(PR B에서 더했다. 쓰기 검증에는 기대지 않는다). 6단계에 쓰기 검증의 계약 시험이 함께 쓴다 | 로드맵 작업 1. 2단계의 계약 시험은 아직 없는 쓰기 검증에 기대지 않는다 |
 | 장면 메타 | 빌더가 세대를 만들 때 장면마다 `scene.ts` 와 `scene-kit/core` 의 `sceneMeta` 를 부르는 진입 모듈을 묶어 Node에서 평가하고, 나온 JSON(정의의 JSON 부분. `color` 칸에는 고를 수 있는 색 이름까지 싣는다. 키는 `id`, `version`, `name`, `kind`, `fields`, `anchors`, `beats`, `beatDur`, `continuable`, `variantOf`)을 세대 목록의 `scenes[<id>].meta` 에 적는다. `migrate` 는 함수라 싣지 않는다. 평가가 던지면 그 장면은 `scene-definition` 으로 빌드를 거절한다 | 덱 검사(장면 칸), `timeline`(`beatDur`, `continuable`), `/scenes/`, `check:scenes` 가 장면 코드를 돌리지 않고 같은 메타를 읽는다. `scene-kit` 을 import할 수 있는 슬라이스는 `stage` 뿐이라(`scene-kit-user` 규칙), `stage-build` 는 묶은 결과의 JSON만 제 `.wire.ts` 로 검사한다 |
 | `themeContract` 이름이 닿는 길 | `stage-build`(테마 정적 검사, 장면 CSS 검사)는 이름 목록을 세대를 빌드하는 진입점의 배선이 넘기는 인자로 받는다. 진입점은 셋이다. 빌더 프로세스(`src/apps/builder/main.ts`), 내용 검사(`src/apps/cli/content-check.ts`. 빌더 프로세스를 거치지 않고 세대를 빌드한다), 작업 9의 `check:scenes`(`src/apps/cli/check-scenes.ts`). 셋이 같은 목록을 넘겨 허브와 두 검사 명령의 판정이 같다. 배선은 `scene-kit/core` 의 `THEME_CONTRACT` 를 import할 수 있다 | 같은 `scene-kit-user` 규칙 |
 | `scene-kit` 의 두 면 | `@presentation-hub/scene-kit` 은 그대로 두고(장면의 import를 깨지 않는다), Svelte가 없는 면 `@presentation-hub/scene-kit/core` 를 더한다. `core` 는 칸 선언, 이징, 씨앗 난수, 캔버스, `themeContract`, 장면 메타 꼴을 내보내고, `.` 은 `core` 전부와 Svelte 어댑터를 내보낸다. `stage` 는 `core` 와 타입만 import한다 | 들머리가 `svelteScene` 을 다시 내보내 값 import 하나로도 Svelte 런타임이 엔진에 끌려온다(1단계 미룬 항목) |
 | 이징 이름 | `linear`, `ease`, `ease-in`, `ease-out`, `ease-in-out`. 곡선은 CSS의 같은 이름과 같은 3차 베지어다. 멈춤점과 전환의 기본은 `ease-in-out` 이다. 곡선은 `timeline`(덱의 움직임)과 `scene-kit`(장면이 쓰는 것)이 저마다 갖고, 계약 시험이 두 표의 이름과 견본 값이 같은지 본다 | `timeline` 은 `scene-kit` 을 import할 수 없다. 같은 이름이 두 곳에서 다른 곡선이 되지 않게 계약 시험으로 묶는다 |
-| 기본 이동 시간 | 장면에 `beatDur` 가 없으면 800ms(설계 6.3절의 예). 전환의 `dur` 가 없으면 500ms | 기준 시각 계산이 언제나 값을 갖게 한다 |
-| 씨앗 난수 | `scene-kit/core` 의 `seededRandom(seed)` 가 32비트 mulberry32 생성기를 돌려준다. `seed` 는 0 이상 2³²−1 이하의 정수다 | 엔진마다 같은 수열이 나온다 |
+| 기본 이동 시간 | 장면에 `beatDur` 가 없으면 800ms(설계 6.3절의 예). 전환의 `dur` 가 없으면 500ms. 자르기(`cut`)와 `enter` 가 없는 구간(자르기로 읽는다)은 0ms다(PR B에서 정했다) | 기준 시각 계산이 언제나 값을 갖게 한다. 덱 꼴이 `cut` 에 `dur` 를 금지하므로 자르기는 시간이 없는 전환이다. 이동 시간을 소유하는 `timeline` 이 0으로 펴야 재생이 종류를 따로 가르지 않는다 |
+| 씨앗 난수 | `scene-kit/core` 의 `seededRandom(seed)` 가 32비트 mulberry32 생성기를 돌려준다. `seed` 는 0 이상 2³²−1 이하의 정수다. 덱 파일을 읽는 `deck-catalog` 와 `timeline`, `stage` 의 `Seed` 가 저마다 이 범위를 지키고, 범위 밖의 덱은 `deck-shape` 로 거절한다(PR B) | 엔진마다 같은 수열이 나온다 |
 | 칸 선언 | 1단계의 `text`·`media`·`list` 에 `number({ label, min?, max?, step? })`, `color({ label })`(값은 `themeContract` 의 색 이름 하나), `select({ label, options })` 를 더한다. 덱 검사가 이 선언으로 `props` 를 본다 | 로드맵 작업 2 |
 | `themeContract` | `scene-kit/core` 가 이름 목록을 내보낸다. 글자 역할, 색 역할, 간격·반지름 단계이고, 이름은 허브 화면 계획 4.2절대로 앞선 엔진의 테마 변수 이름을 따른다. 배치 값(바깥 여백 넷, 제목 자리와 최대 너비와 제목 아래 간격, 단 수와 단 사이, 쪽 번호·출처 줄의 자리와 글자 역할)과 차트 꼴(축·눈금선의 색과 두께, 계열 색의 차례, 강조 계열의 색, 차트 글자의 역할, 고정폭 숫자 여부)도 이 목록에 넣는다(소유자 결정 2026-12-13, 설계 13절). 작업 2가 짓고, 정확한 이름은 작업 2가 같은 이름 규칙으로 정해 `domain.md` 에 적는다. 차트 꼴의 이름은 2단계에 쓰는 장면이 없으므로, 3단계에 차트 장면을 지을 때 한 번 고칠 수 있다. 그때는 내용 리포의 테마를 먼저 옮긴다 | 장면과 테마가 같은 목록을 본다. `themeContract` 를 지을 때 함께 넣는 것이 가장 싸다. 3단계로 미루면 내용 리포의 테마를 먼저 채우고 기본 장면을 옮기는 단계가 하나 더 생긴다(설계 13절·19절) |
 | 기본 테마 | `src/themes/default/theme.css` 가 정본이고, `src/themes/default/tokens.ts` 는 `pnpm themes:tokens` 가 만든다. 시험이 만든 파일이 최신인지 본다 | 내용 리포의 테마와 같은 길(CSS)로 검사하고 싣는다. `tokens.ts` 는 시험과 `check:scenes` 가 기본 테마의 값을 견줄 때 쓴다 |
@@ -109,14 +109,14 @@
 | PR | 작업 | 화면 | 기대는 것 |
 |---|---|---|---|
 | A 운영 | 10(서비스, CI 시간 상한과 러너 판, `snapshots.yml`, 시간에 기대는 통합 시험 셋) | 없음(서비스와 주소) | `main` |
-| B 덱과 펴기 | 1, 2, 3 | 없음 | `main` |
+| B 덱과 펴기 | 1, 2, 3(지은 차례는 2, 1, 3. 작업 1의 칸 검사가 작업 2의 칸 꼴에 기댄다) | 없음 | `main` |
 | C 허브 스택과 플레이어 넣기 | 8a | 없음(시험용 페이지만) | B |
 | D1 무대와 재생 | 4a, 4b(이 차례로. 4a의 CSS 애니메이션 관문 판정까지 든다) | 없음(시험용 페이지만) | C |
 | D2 기본 장면과 발표 | 7, 5, 6, 9(이 차례로) | 발표 화면(정지 자리 아홉) | D1 |
 | P1 시안 | P1 | 후보 둘이나 셋. 머지하지 않는다 | D2 |
 | E 허브 틀과 작업 공간 | 8b, 11, 12 | 허브 틀, `/decks/`, `/scenes/`, 작업 공간 | D2와 P1의 결정 |
 
-- **실제 Safari.** B(작업 2가 장면 계약을 바꾼다), D1(무대), D2(발표)는 저마다 머지 전에 발표용 Mac의 Safari 확인을 거친다(Global Constraints). C(작업 8a)는 굽기와 같은 빌더와 플레이어 파일을 고친다. 작업 8a가 굽기 산출물이나 오프라인 발표에 닿으면 C도 B·D1·D2와 같이 머지 전에 자동 시험(`pnpm test:safari --tagsFilter '!observe'`)과 소유자의 수동 체크리스트를 모두 거친다. 닿지 않으면 무엇을 견주어 그렇게 보았는지(예: 고치기 전과 뒤에 구운 파일이 같다)를 PR에 적는다.
+- **실제 Safari.** B(작업 2가 장면 계약을 바꾼다), D1(무대), D2(발표)는 저마다 머지 전에 발표용 Mac의 Safari 확인을 거친다(Global Constraints). C(작업 8a)는 굽기와 같은 빌더와 플레이어 파일을 고친다. 작업 8a가 굽기 산출물이나 오프라인 발표에 닿으면 C도 B·D1·D2와 같이 머지 전에 자동 시험(`pnpm test:safari --tagsFilter '!observe'`)과 소유자의 수동 체크리스트를 모두 거친다. 닿지 않으면 무엇을 견주어 그렇게 보았는지(예: 고치기 전과 뒤에 구운 파일이 같다)를 PR에 적는다. B는 소유자 결정(2026-12-14)으로 이 확인 없이 머지했다. `main` 과 견주어 구운 탐침에서 달라진 코드는 장면 선언의 검사(브라우저 기능을 쓰지 않는다)와 `nextFrame`(숨은 문서에서 기다림을 끝낸다) 둘이고, `file://` 로 열 때만 다른 코드(`presenter-link`, `bake`, 시험용 셸)는 B가 건드리지 않았다. `nextFrame` 의 변경은 실제 Safari에서 아직 보지 않았다. 다음에 Safari 확인을 거치는 묶음(C가 닿으면 C, 아니면 D1)의 자동 시험이 같은 탐침으로 함께 본다.
 - **감시 시험의 선행 조건.** E의 감시에 기대는 시험은 1단계 감시의 중복 빌드 수정이 `main` 에 들어온 뒤에 더한다(Global Constraints). 다시 일으키지 못한 다른 감시 실패는 이 조건에 들지 않는다.
 - **까닭.** D2 안에서 작업 7을 5·6 앞에 두는 것은 전환과 발표의 e2e가 예제 덱을 싣기 때문이다. D를 둘로 나눈 것은 작업 4a의 CSS 애니메이션 관문이 통과하지 못해 멈추더라도 뒤의 작업 넷(7·5·6·9)이 같은 PR에 묶이지 않게 하려는 것이다. D1에는 소유자에게 보일 화면이 없고, 발표 화면 PoC와 첫 기준 이미지는 D2에 있다. A를 맨 앞에 두는 것은 D2, P1, E의 PoC를 테일넷 HTTPS로 보여야 하고, D2의 첫 기준 이미지를 만들 `snapshots.yml` 이 그 전에 `main` 에 있어야 하기 때문이다. A의 시험 보강은 2단계 기능과 무관하게 뒤의 모든 PR의 CI를 흔들 수 있어 맨 앞에서 닫는다. C를 D1·D2 앞에 두는 것은 기본 테마와 테마 뿌리(8a)가 있어야 기본 장면과 발표 화면의 기준 이미지를 한 번에 만들기 때문이다. 8a와 8b 사이에 P1을 두는 것은 로드맵 그대로다.
 - **쌓는 법.** 기대는 PR이 있으면 그 브랜치 위에 쌓고(1단계와 같다), 앞 PR이 머지되면 다음 PR의 base를 `main` 으로 바꾼다. A와 B는 서로 기대지 않으므로 둘 다 `main` 에서 딴다.
@@ -166,7 +166,7 @@
 | 장면 목록: 이름이 이상한 파일 하나로 훑기 전체가 일반 오류로 실패한다(86), 뿌리 밖을 가리키는 링크를 조용히 뺀다(89. 파일 링크의 위치 검사 시험은 위 표대로 작업 11), 건너뜀을 `null` 로 알린다(90), 목록이 id 차례다(203b) | 열림 | 2단계는 `/scenes/` 를 틀 안으로 옮기기만 한다. `/scenes/` 를 완성하는 4단계에서 다룬다 |
 | 아키텍처 시험: `.values.ts` 의 필드 하나 면제가 interface·타입 리터럴에도 걸렸다(44, 시험 감사) | 닫힘. 면제는 필드 하나를 감싼 값 클래스에만 걸린다 | 1단계 PR이 머지 전에 고쳤다 |
 | 실제 내용 시험이 추적하지 않는 파일을 보지 않았다. 허브 패키지 선언 여덟 칸과 금지 API 목록의 항목마다 거절되는지 보는 시험이 없었다(시험 감사) | 닫힘 | 1단계 PR이 머지 전에 시험을 더했다 |
-| 감시 통합 시험의 간헐 실패 둘. 저장이 파일을 자른 뒤 내용을 쓰기 전을 본 훑기가 같은 세대로 두 번 빌드한다. 폴더를 통째로 바꾼 뒤 첫 빌드 알림이 거절로 온다 | 앞의 것은 닫힘: 훑어 견주는 감시가 변화가 멎은 것을 본 뒤에 빌드한다. 뒤의 것은 열림: 다시 일으키지 못했다 | 뒤의 것이 다시 나면 실패 글에 거절된 빌드의 알림 전체가 남는다. 그것을 본 PR에서 원인을 찾아 고치고 이 표를 고친다 |
+| 감시 통합 시험의 간헐 실패 셋. 저장이 파일을 자른 뒤 내용을 쓰기 전을 본 훑기가 같은 세대로 두 번 빌드한다. 앞 시험의 마지막 변화가 부른 빌드가 늦게 끝나 그 알림이 다음 시험의 첫 알림으로 읽힌다(그 시험이 `package.json` 을 되돌리지 못해 뒤의 두 시험도 함께 실패한다). 폴더를 통째로 바꾼 뒤 첫 빌드 알림이 거절로 온다 | 첫째는 닫힘: 훑어 견주는 감시가 변화가 멎은 것을 본 뒤에 빌드한다. 둘째는 닫힘(PR B): 시험이 알림이 없던 시간(1.5초)을 재지 않고, 감시가 변화를 다 받았고 기다리는 빌드도 도는 빌드도 없다는 신호(`settled()`, 감시 빌드의 `idle()`)를 기다리며, 시험마다 그 신호 뒤에 시작한다. 셋째는 열림: 다시 일으키지 못했고, 둘째와 같은 길이라는 증거도 없다(실패한 자리는 앞 변화의 알림을 받은 뒤였고, 거절은 그 자리 뒤의 저장으로 시작한 빌드가 낼 만한 때에 왔다) | 셋째가 다시 나면 실패 글에 거절된 빌드의 알림 전체가 남는다. 이제 시험이 자리를 적을 때 기다리는 빌드도 도는 빌드도 없으므로, 그 거절은 자리 뒤의 변화로 시작한 빌드의 것이다. 그것을 본 PR에서 원인을 찾아 고치고 이 표를 고친다 |
 | 아키텍처 시험: `sveltekit()` 인자의 줄임·펼침에서 던진다(42), 불러온 파일 밖의 import를 풀지 못한 것으로 센다(45), `exports` 패턴의 열쇠 차례(110), 좋은 `.svelte` 예시를 타입 검사하지 않는다(106, 129) | 열림 | 2단계 코드가 이 길을 쓰지 않는다. 어느 작업이든 이 길에 걸리면 그 작업에서 고치고 이 표를 고친다 |
 | 빌드: 컴파일 실패에 장면 id가 없다(203a), 잘못된 요청 규칙이 Handbook에 없다(123a), 감시의 시험용 콜백(222a), `resolveId` 의 `null` 대체(144a), `scenes/_shared` 로 가는 링크 거절(144b), 캐시 적중에도 큰 입력을 복사한다(227), 세대 캐시를 지우지 않는다(203e) | 열림 | 기본 장면은 공유 코드를 두지 않는다. 캐시 정리는 3단계의 자동 정리, 나머지는 3단계의 합치기와 `hub check` 가 빌더를 다시 다룰 때 본다 |
 | 해체가 던질 때 처음과 끝 사이의 호스트 노드를 지운다(139) | 받아들임 | 1단계에서 받아들인 결정이다 |
@@ -251,6 +251,8 @@ skills/authoring-scenes/SKILL.md · skills/authoring-decks/SKILL.md
 
 ### 작업 1: 덱 읽기와 검사
 
+> **PR B에서 바뀐 것.** 파일을 읽는 시험(`accept/` 열기, `reject/` 의 규칙과 자리, `openDeck`·`listDecks`, 바이트까지 같은 `formatDeck`)은 `tests/integration/deck-catalog.test.ts` 에 두었다. 슬라이스의 `.test.ts` 는 같은 슬라이스 파일과 `vitest` 만 import하기 때문이다(`architecture.md` 「역할 접미사」). 슬라이스 안의 시험은 덱을 글로 직접 적는다. 장면 메타를 다시 읽는 파일(`scene-meta.wire.ts`, `scene-meta.model.ts`)과 값 파일을 더 나눴다. `seed` 의 범위와 테마 id 의 꼴은 「계획에서 정한 것」에 적었다. 덱 값의 범위도 여기서 정했다. 유한하지 않은 수는 덱 어디에 있든 `deck-shape` 이고, 길이(ms)인 `dur`·`auto` 의 상한은 `Number.MAX_SAFE_INTEGER` 이며, 값 하나(`props` 의 칸, 전환 매개변수, 모르는 전환의 열쇠에 적은 값)는 배열과 객체를 64겹까지 겹친다(`domain.md` 「덱 파일」). 덱의 크기에는 상한을 두지 않았다. 쓴 글이 엔진의 문자열 길이 한도를 넘는 덱(값 수백만 개를 깊이 겹친 수 MB 의 덱)에서 `formatDeck` 이 던지는 것은 6단계의 쓰기 검증이 크기 한도를 정할 때 함께 본다. 덱 하나의 파일을 읽지 못하면 그 덱만 `deck-unreadable` 로 답한다.
+
 **Files:**
 - Create: `src/slices/deck-catalog/{deck-id.values.ts,deck.model.ts,upgrade.decide.ts,check.decide.ts,deck.wire.ts,format.wire.ts,read.server.ts,ports.ts,index.ts,index.server.ts}` 와 `*.test.ts`
 - Create: `tests/contract/decks/accept/*.json`, `tests/contract/decks/reject/*.json`, `tests/contract/decks/scenes.json`(시험용 장면 메타 목록), `tests/contract/decks.test.ts`
@@ -267,9 +269,9 @@ skills/authoring-scenes/SKILL.md · skills/authoring-decks/SKILL.md
   - `replaceSegmentProps(deck: DeckJson, segment: number, next: { props: JsonValue; sceneVersion: number }): DeckJson`. 한 구간의 `props` 와 `sceneVersion` 만 바꾼 새 덱이다. 6단계의 덱 저장도 이것을 쓴다.
   - `DeckIssueJson = { rule: string; path: string; message: string }`. `path` 는 JSON 포인터(`/segments/2/beats/0`)다.
 - Produces(`index.ts`): `DeckJson`, `DeckListJson`, `DeckIssueJson` 타입(8b의 화면이 쓴다).
-- 규칙 이름: `invalid-deck-id`(id 꼴이 아니다), `deck-not-found`(그 id의 덱 파일이 없다), `deck-shape`, `deck-version-newer`, `beat-order`, `beat-out-of-range`, `beat-at-range-start`, `duplicate-segment-id`, `prop-field`, `unknown-scene`(경고), `scene-version-newer`(경고).
+- 규칙 이름: `invalid-deck-id`(id 꼴이 아니다), `deck-not-found`(그 id의 덱 파일이 없다), `deck-unreadable`(덱 파일이 있으나 읽지 못했다), `deck-shape`, `deck-version-newer`, `beat-order`, `beat-out-of-range`, `beat-at-range-start`, `duplicate-segment-id`, `prop-field`, `unknown-scene`(경고), `scene-version-newer`(경고).
 
-- [ ] **Step 1: 실패하는 시험을 쓴다**
+- [x] **Step 1: 실패하는 시험을 쓴다**
 
 ```ts
 // src/slices/deck-catalog/read.test.ts
@@ -291,25 +293,25 @@ it('accept/ 의 모든 덱을 deck-catalog 와 timeline 이 받는다', …)    
 
 `accept/` 와 `reject/` 의 덱은 `tests/contract/decks/scenes.json` 의 장면 메타를 가리킨다. 그래서 기본 장면(작업 7)이 생기기 전에도 돈다. `accept/` 에는 적어도 예제 덱과 같은 꼴(아홉 정지 자리), 구간이 없는 덱, 캔버스 800, `part` 세 조각, 원본 후보가 여럿인 덱, 앞에 원본이 없는 이어 가기, 알 수 없는 전환 종류, 없는 장면을 가리키는 구간을 둔다.
 
-- [ ] **Step 2: 시험이 실패하는지 본다**
+- [x] **Step 2: 시험이 실패하는지 본다**
 
 Run: `pnpm test:unit deck-catalog`
 Expected: FAIL(모듈이 없다)
 
-- [ ] **Step 3: 짓는다**
+- [x] **Step 3: 짓는다**
 
 `deck.wire.ts` 가 Valibot으로 파일 꼴을 읽어 경우별 클래스(`Cut`·`Fade`·`Crossfade`·`Push`·`Zoom`·`Morph`·`Continue`·`UnknownTransition`, `StandaloneSegment`·`PartSegment`, `ManualBeat`·`AutoBeat`)와 값 클래스(`DeckId`, `SegmentId`, `SceneId`, `ThemeId`, `Progress`, `ProgressRange`, `Millis`, `Seed`)로 바꾼다. 경우별 클래스는 `deck.model.ts`, 값 클래스는 `deck-id.values.ts` 와 그 곁의 `.values.ts` 에 둔다(클래스는 `.values.ts`·`.model.ts` 에만, `nominal-class` 규칙). 판 옮기기는 `upgrade.decide.ts`, 검사는 `check.decide.ts` 다. 파일을 읽는 일과 덱 폴더 훑기(`decks/<id>/deck.json`, id 꼴이 아닌 폴더는 건너뜀)는 `read.server.ts` 다.
 
-- [ ] **Step 4: Handbook 문구를 맞춘다**
+- [x] **Step 4: Handbook 문구를 맞춘다**
 
 `verification.md` 「1단계 관문」의 계약 테스트 줄과 합격 기준을 "덱을 읽는 모든 슬라이스의 parser가 받아야 할 덱 모음(`tests/contract/decks/accept/`)을 받는다. 거절해야 할 덱 모음과 쓰기 검증의 대조는 6단계에 더한다"로, `domain.md` 「파일 형식과 도메인 타입」의 끝 문장을 같은 뜻으로 고친다. 「하위 호환성과 장기 보존」의 "소유 슬라이스는 2단계 세부 계획에서 정한다"를 "덱 판은 `deck-catalog`, 장면 판은 `stage` 가 옮긴다"로 고친다.
 
-- [ ] **Step 5: 통과하는지 본다**
+- [x] **Step 5: 통과하는지 본다**
 
 Run: `pnpm test:unit deck-catalog && pnpm vitest run --project contract && pnpm check`
 Expected: PASS
 
-- [ ] **Step 6: 커밋한다**
+- [x] **Step 6: 커밋한다**
 
 ```bash
 git add -A && git commit -m "feat: 덱을 읽어 판을 옮기고 검사하는 deck-catalog 와 계약 시험 모음을 더한다"
@@ -318,6 +320,8 @@ git add -A && git commit -m "feat: 덱을 읽어 판을 옮기고 검사하는 d
 ---
 
 ### 작업 2: scene-kit 넓히기와 장면 메타
+
+> **PR B에서 바뀐 것.** 작업 1보다 먼저 지었다. `THEME_CONTRACT` 의 이름은 120개로 정했다(`domain.md` 「테마」). 아키텍처 검사가 패키지의 `exports`·`imports` 를 푸는 코드를 `tests/architecture/package-map.ts` 로 나눴고, 검사 대상 안의 심볼릭 링크와 CommonJS 파일, 환경에 따라 다른 파일로 풀리는 `#` 별칭을 위반으로 잡는다. 감시 통합 시험은 빌드가 다 끝났다는 신호를 기다리게 고쳤다(「1단계에서 미룬 항목」).
 
 **Files:**
 - Create: `src/scene-kit/{core.ts,easing.ts,random.ts,theme-contract.ts,meta.ts}` 와 `*.test.ts`
@@ -337,7 +341,7 @@ git add -A && git commit -m "feat: 덱을 읽어 판을 옮기고 검사하는 d
   - `SceneMetaJson = { id: string; version: number; name: string; kind: 'continuous' | 'slide'; fields: Record<string, FieldJson>; anchors: string[]; beats: number[] | null; beatDur: number; continuable: boolean; variantOf: string | null }`, `sceneMeta(def: SceneDef): SceneMetaJson`(`beatDur` 가 없으면 800).
 - Produces(세대 목록): `scenes[<id>].meta: SceneMetaJson`. `stage-build` 의 `index.server.ts` 가 `sceneMetasOf(current: GenerationsJson): SceneMetaListJson`(`{ scenes: SceneMetaJson[] }`)를 내보낸다. 세대가 아직 없으면(첫 빌드가 실패한 경우) `{ scenes: [] }` 다. 배선이 세대 유무로 가르지 않게 하려는 것이다.
 
-- [ ] **Step 1: 실패하는 시험을 쓴다**
+- [x] **Step 1: 실패하는 시험을 쓴다**
 
 ```ts
 // src/scene-kit/define.test.ts 에 더한다
@@ -362,21 +366,21 @@ it('시험용 내용의 세대 목록에 장면마다 meta 가 있고 sceneMeta(
 // tests/contract/easing.test.ts — timeline 의 표는 작업 3에서 붙는다
 ```
 
-- [ ] **Step 2: 시험이 실패하는지 본다**
+- [x] **Step 2: 시험이 실패하는지 본다**
 
 Run: `pnpm test:unit scene-kit && pnpm check`
 Expected: FAIL
 
-- [ ] **Step 3: 짓는다**
+- [x] **Step 3: 짓는다**
 
 `package.json` 의 `exports` 에 `"./core": "./core.ts"` 를 더한다. 아키텍처 시험의 `exports` 풀이가 열쇠 둘을 실제 풀이와 같은 차례로 고르게 고친다. `engine-no-svelte` 가 `scene-kit` 을 거쳐 `svelte` 에 닿는 import 경로도 세게 하고, `scene-kit-user` 가 `stage` 의 `core.ts` import를 받게 한다. 빌더는 장면마다 `scene.ts` 와 `sceneMeta` 를 부르는 진입 모듈을 Node에서 평가할 묶음으로 하나 더 만들어 메타 JSON을 얻고, `stage-build` 의 `.wire.ts` 가 그 값을 제 꼴로 검사해 세대 목록에 싣는다. 평가가 던지거나 꼴이 틀리면 `scene-definition` 으로 그 장면을 거절한다. `nextFrame()` 은 부를 때 문서가 숨어 있으면(`document.visibilityState === 'hidden'`) `setTimeout(resolve, 16)` 으로 끝나고, 프레임을 기다리는 사이에 문서가 숨으면(`visibilitychange`) 그때 끝난다. 끝나면 건 듣기를 걷는다. 스킬에 새 칸, 씨앗 난수, 이징 이름, 두 캔버스를 적는다.
 
-- [ ] **Step 4: 통과하는지 본다**
+- [x] **Step 4: 통과하는지 본다**
 
 Run: `pnpm check && pnpm test:unit scene-kit stage-build && pnpm build && pnpm test:integration build-generation && pnpm vitest run --project contract`
 Expected: PASS
 
-- [ ] **Step 5: 커밋한다**
+- [x] **Step 5: 커밋한다**
 
 ```bash
 git add -A && git commit -m "feat: scene-kit 에 칸·이징·씨앗 난수·core 면을 더하고 세대 목록에 장면 메타를 싣는다"
@@ -385,6 +389,8 @@ git add -A && git commit -m "feat: scene-kit 에 칸·이징·씨앗 난수·cor
 ---
 
 ### 작업 3: 펴기와 기준 시각(`timeline`)
+
+> **PR B에서 바뀐 것.** 파일 둘(`segment.values.ts`, `scene-meta.wire.ts`)을 더 두었고, `expandDeck` 의 조립은 `index.ts` 에 있다(`.wire.ts` 끼리는 import하지 못한다). `index.ts` 는 계약 시험이 쓰는 `EASE_NAMES` 와 장면 메타의 타입도 내보낸다. 자르기의 이동 시간은 0이다(「계획에서 정한 것」의 「기본 이동 시간」). 계약 시험은 `reject/` 가운데 덱 파일 하나로 가를 수 있는 덱도 `timeline` 에 넣는다(「계약 시험의 모음」). 장면 메타의 `continuable` 을 도메인에 두어, `false` 인 장면의 이어 가기는 다른 조건보다 먼저 짝이 맞지 않는 것으로 본다(장면이 메타 목록에 없으면 설계의 조건 셋으로만 본다).
 
 **Files:**
 - Create: `src/slices/timeline/{progress.values.ts,plan.model.ts,expand.decide.ts,pair.decide.ts,ease.decide.ts,deck.wire.ts,plan.wire.ts,index.ts}` 와 `*.test.ts`
@@ -396,12 +402,12 @@ git add -A && git commit -m "feat: scene-kit 에 칸·이징·씨앗 난수·cor
   - `expandDeck(deck: JsonValue, scenes: SceneMetaListJson): TimelineJson | TimelineRejectedJson`.
   - `TimelineJson = { canvas: { w: 1280; h: 720 | 800 }; theme: string; segments: SegmentPlanJson[]; stops: StopJson[] }`.
   - `SegmentPlanJson = { id: string; scene: string; sceneFound: boolean; sceneVersion: number; seed: number; props: JsonValue; range: [number, number]; enter: { kind: string; dur: number; ease: string; params: JsonValue | null }; continueFrom: number | null; warnings: string[] }`. `continueFrom` 은 짝이 맞는 이어 가기의 원본 구간 번호다.
-  - `StopJson = { segment: number; progress: number; at: number; dur: number; ease: string; autoAfter: number | null }`. `at` 은 기준 시각(초), `dur` 는 앞 자리에서 여기까지의 이동 시간(ms)이다. 구간의 첫 자리(도착 화면)는 전환으로 들어오므로, 그 자리의 `dur`·`ease` 는 그 구간 `enter` 의 것이다(`dur` 가 없으면 500). 구간이 다른데 `at` 이 같은 자리가 있으므로(4와 7), 자리는 늘 번호로 가린다.
+  - `StopJson = { segment: number; progress: number; at: number; dur: number; ease: string; autoAfter: number | null }`. `at` 은 기준 시각(초), `dur` 는 앞 자리에서 여기까지의 이동 시간(ms)이다. 구간의 첫 자리(도착 화면)는 전환으로 들어오므로, 그 자리의 `dur`·`ease` 는 그 구간 `enter` 의 것이다(`dur` 가 없으면 500. 자르기와 `enter` 가 없는 구간은 0). 구간이 다른데 `at` 이 같은 자리가 있으므로(4와 7), 자리는 늘 번호로 가린다.
   - `moveProgress(timeline: TimelineJson, to: number, t: number): number`. 같은 구간 안에서 `to` 앞 자리에서 `to` 까지 가는 도중 `t`(0–1)의 진행도.
   - `ease(name: string, t: number): number`(알 수 없는 이름은 `ease-in-out`).
   - `TimelineRejectedJson = { errors: { rule: string; path: string; message: string }[] }`.
 
-- [ ] **Step 1: 실패하는 시험을 쓴다**
+- [x] **Step 1: 실패하는 시험을 쓴다**
 
 ```ts
 // src/slices/timeline/expand.test.ts
@@ -421,21 +427,21 @@ it('moveProgress 는 t=0 에서 앞 자리, t=1 에서 to 자리의 진행도다
 // tests/contract/decks.test.ts, easing.test.ts 에 timeline 을 붙인다
 ```
 
-- [ ] **Step 2: 시험이 실패하는지 본다**
+- [x] **Step 2: 시험이 실패하는지 본다**
 
 Run: `pnpm test:unit timeline`
 Expected: FAIL
 
-- [ ] **Step 3: 짓는다**
+- [x] **Step 3: 짓는다**
 
 `deck.wire.ts` 는 지금 판의 덱만 받는다(판 옮기기는 `deck-catalog` 몫). 펴기와 기준 시각은 `expand.decide.ts`, 짝 검사는 `pair.decide.ts`, 이징 곡선은 `ease.decide.ts` 다. 없는 장면의 구간은 `sceneFound: false`, `beatDur` 800으로 편다.
 
-- [ ] **Step 4: 통과하는지 본다**
+- [x] **Step 4: 통과하는지 본다**
 
 Run: `pnpm test:unit timeline && pnpm vitest run --project contract && pnpm check`
 Expected: PASS
 
-- [ ] **Step 5: 커밋한다**
+- [x] **Step 5: 커밋한다**
 
 ```bash
 git add -A && git commit -m "feat: 덱을 정지 자리와 기준 시각으로 펴는 timeline 을 더한다"
@@ -546,6 +552,8 @@ git add -A && git commit -m "feat: 허브 UI 스택과 테마 뿌리를 들이�
 
 ### 작업 4a: 무대(`stage`)
 
+> **PR B에서 넘긴 것.** `expandDeck` 은 장면 메타 목록의 꼴이 틀리면 던지고, 덱이 거절이면 메타를 읽지 않는다. 덱 판정과 무관하게 먼저 던지게 할지, 발표 화면이 죽지 않게 어디서 받을지 여기서 정한다. 편 결과의 `props`·`params` 는 받은 덱의 객체를 그대로 가리킨다. 엔진이 그 값을 고치지 않는다는 것을 시험으로 묶는다. 편 결과에는 구간의 `sceneVersion` 이 그대로 실리지만, 장면보다 새 판인지 견준 결과는 없다. `stage` 가 장면 모듈의 판과 견준다. 이어 가기의 짝은 씨앗을 보지 않는다(설계 6.4절의 조건대로다. 6.3절은 씨앗이 같다는 것을 전제로 둔다). 씨앗이 다른 짝을 어떻게 그릴지 여기서 정한다. `stage/player.client.ts` 의 계산된 import 한 개는 아키텍처 검사가 값을 보지 못하므로 그 파일을 고칠 때 다시 본다.
+
 **Files:**
 - Create: `src/slices/stage/{segment.model.ts,deck-player.client.ts,animations.client.ts,ready.client.ts,webgl.client.ts,migrate.client.ts,scene-version.decide.ts,ports.ts}` 와 `*.test.ts`
 - Modify: `src/slices/stage/{player.client.ts,mount.client.ts,fit.decide.ts,canvas.values.ts,index.ts}`, `src/scene-kit/svelte-scene.svelte.ts`(오류를 맞는 장면에 돌린다), `src/scene-kit/svelte-scene.test.ts`
@@ -624,6 +632,8 @@ git add -A && git commit -m "feat: 무대가 구간 셋을 띄우고 준비됨�
 ---
 
 ### 작업 4b: 재생(`playback`)
+
+> **PR B에서 넘긴 것.** 자르기와 `enter` 가 없는 구간의 이동 시간은 0ms 이고 멈춤점의 `dur: 0` 도 받는다. 이동 시간이 0이면 경과 시간을 나누지 않고 `t = 1` 로 본다(0/0 을 `moveProgress`·`ease` 에 넘기면 던진다). 이 규칙의 시험을 둔다. `t` 가 NaN 이면 `timeline` 의 `ease` 는 던지고 `scene-kit` 의 `ease` 는 NaN 을 돌려준다(무한대는 두 쪽 모두 0 과 1 로 자른다). 모르는 이징 이름은 `timeline` 이 `ease-in-out` 으로 셈하고 `scene-kit` 은 던진다. 두 쪽을 맞출지 여기서 정한다.
 
 **Files:**
 - Create: `src/slices/playback/{millis.values.ts,state.model.ts,step.decide.ts,keys.decide.ts,step.wire.ts,index.ts}` 와 `*.test.ts`
@@ -740,6 +750,8 @@ git add -A && git commit -m "feat: 기본 장면 셋과 아홉 정지 자리 예
 ---
 
 ### 작업 5: 전환
+
+> **PR B에서 넘긴 것.** `sceneMetasOf` 는 부를 때마다 메타를 다시 파싱한다. 배선이 부르는 빈도를 보고 한 번만 읽게 할지 정한다. 장면 메타의 꼴은 `deck-catalog` 의 `ports.ts` 와 `scene-meta.wire.ts` 에 두 번 적혀 있고 타입으로 묶이지 않는다(계약 시험이 대입을 본다).
 
 **Files:**
 - Create: `src/slices/stage/transition.decide.ts` 와 시험; Modify: `src/slices/stage/deck-player.client.ts`
@@ -1029,6 +1041,8 @@ git add -A && git commit -m "feat: 허브를 사용자 LaunchAgent 와 테일넷
 ---
 
 ### 작업 8b: 허브 틀과 `/decks/`
+
+> **PR B에서 넘긴 것.** 덱 목록은 읽지 못한 덱을 `unreadable` 에 규칙 이름(`deck-unreadable` 포함)과 함께 싣는다. 목록 화면이 그 덱을 보여 준다. Handbook 은 "정지 지점", 스킬·설계·계획·코드 주석은 "정지 자리"를 쓴다. 화면에 이 말이 처음 나오는 이 작업에서 한쪽으로 정해 함께 옮긴다(스킬의 표 머리는 `tests/integration/skills.test.ts` 가 묶고 있다).
 
 **Files:**
 - Modify: `components.json`(P1의 프리셋), `src/hub-ui/ui/…`(다시 만든 부품), `src/hub-ui/styles/tokens.css`(P1의 값)

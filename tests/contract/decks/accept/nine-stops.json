@@ -1,0 +1,114 @@
+{
+  "v": 1,
+  "id": "nine-stops",
+  "title": "강을 따라",
+  "canvas": {
+    "w": 1280,
+    "h": 720
+  },
+  "theme": "default",
+  "segments": [
+    {
+      "id": "river-a",
+      "scene": "map-pan",
+      "sceneVersion": 1,
+      "seed": 7,
+      "props": {
+        "title": "강 하구",
+        "tiles": [
+          "media:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "media:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+        ]
+      },
+      "range": [
+        0,
+        0.6
+      ],
+      "beats": [
+        {
+          "at": 0.2
+        },
+        {
+          "at": 0.4,
+          "dur": 1200,
+          "ease": "ease-in-out",
+          "notes": "하구가 보이면 멈춘다"
+        },
+        {
+          "at": 0.6
+        }
+      ],
+      "part": "river",
+      "notes": "처음에는 지도를 천천히 훑는다"
+    },
+    {
+      "id": "quote",
+      "scene": "quote-card",
+      "sceneVersion": 1,
+      "seed": 11,
+      "props": {
+        "quote": "물은 낮은 곳으로 흐른다",
+        "accent": "--color-accent",
+        "align": "center"
+      },
+      "beats": [],
+      "enter": {
+        "kind": "morph",
+        "dur": 800
+      }
+    },
+    {
+      "id": "rain",
+      "scene": "bar-chart",
+      "sceneVersion": 3,
+      "seed": 3,
+      "props": {
+        "title": "계절별 강수량",
+        "values": [
+          12,
+          48,
+          90,
+          30
+        ],
+        "scale": 1,
+        "backdrop": "media:dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd"
+      },
+      "beats": [],
+      "enter": {
+        "kind": "fade",
+        "dur": 400,
+        "ease": "ease"
+      }
+    },
+    {
+      "id": "river-b",
+      "scene": "map-pan",
+      "sceneVersion": 1,
+      "seed": 7,
+      "props": {
+        "title": "강 하구",
+        "tiles": [
+          "media:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "media:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+        ]
+      },
+      "range": [
+        0.6,
+        1
+      ],
+      "beats": [
+        {
+          "at": 0.8
+        },
+        {
+          "at": 1,
+          "auto": 2000
+        }
+      ],
+      "enter": {
+        "kind": "continue"
+      },
+      "part": "river"
+    }
+  ]
+}
