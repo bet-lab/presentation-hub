@@ -1,0 +1,182 @@
+/*
+ * 기본 테마(default). 허브가 갖는 중립이고 밝은 테마이고, 허브가 빌드하는 모든 세대에 실린다.
+ * 변수 이름과 차례는 scene-kit 의 THEME_CONTRACT 이고, 값의 뜻은 Handbook 「테마」에 있다. 길이는 논리 캔버스(폭 1280)의 px 다.
+ * src/themes/default/tokens.ts 는 이 파일에서 pnpm themes:tokens 가 만든다.
+ * 글꼴: Pretendard 1.3.9(SIL Open Font License 1.1, fonts/LICENSE.txt)의 정적 하위 집합 파일 셋을 고치지 않고 싣는다.
+ */
+
+@font-face {
+	font-family: default__pretendard;
+	font-style: normal;
+	font-weight: 400;
+	font-display: swap;
+	src: url(fonts/Pretendard-Regular.subset.woff2) format('woff2');
+}
+
+@font-face {
+	font-family: default__pretendard;
+	font-style: normal;
+	font-weight: 600;
+	font-display: swap;
+	src: url(fonts/Pretendard-SemiBold.subset.woff2) format('woff2');
+}
+
+@font-face {
+	font-family: default__pretendard;
+	font-style: normal;
+	font-weight: 700;
+	font-display: swap;
+	src: url(fonts/Pretendard-Bold.subset.woff2) format('woff2');
+}
+
+.ph-theme[data-theme="default"] {
+	font-family: var(--font-sans);
+	font-size: var(--font-size-base);
+	color: var(--color-text-primary);
+
+	/* 글꼴: 본문, 제목, 고정폭의 font-family */
+	--font-sans: default__pretendard, sans-serif;
+	--font-heading: default__pretendard, sans-serif;
+	--font-mono: ui-monospace, monospace;
+
+	/* 글자 크기 단계: 작은 것에서 큰 것으로 */
+	--font-size-xs: 16px;
+	--font-size-sm: 20px;
+	--font-size-base: 24px;
+	--font-size-md: 28px;
+	--font-size-lg: 32px;
+	--font-size-xl: 36px;
+	--font-size-2xl: 40px;
+	--font-size-3xl: 48px;
+	--font-size-4xl: 56px;
+	--font-size-5xl: 64px;
+	--font-size-6xl: 80px;
+	--font-size-7xl: 96px;
+	--font-size-8xl: 120px;
+
+	/* 글자 역할의 크기: 큰 제목, 부제, 작은 본문, 큰 숫자 */
+	--font-title-large: var(--font-size-5xl);
+	--font-subtitle: var(--font-size-lg);
+	--font-body-small: var(--font-size-sm);
+	--font-number-huge: var(--font-size-7xl);
+
+	/* 굵기: 단계와 제목·부제·본문 역할 */
+	--font-weight-light: 300;
+	--font-weight-normal: 400;
+	--font-weight-medium: 500;
+	--font-weight-semibold: 600;
+	--font-weight-bold: 700;
+	--font-weight-extrabold: 800;
+	--font-weight-title: var(--font-weight-semibold);
+	--font-weight-subtitle: var(--font-weight-normal);
+	--font-weight-body: var(--font-weight-normal);
+
+	/* 줄 높이: 단계와 큰 제목·내용 장 제목 */
+	--leading-none: 1;
+	--leading-tight: 1.15;
+	--leading-snug: 1.3;
+	--leading-normal: 1.45;
+	--leading-relaxed: 1.6;
+	--leading-loose: 1.8;
+	--leading-title-hero: var(--leading-tight);
+	--leading-title-content: var(--leading-snug);
+
+	/* 자간: 단계와 큰 제목·내용 장 제목 */
+	--tracking-tight: -0.02em;
+	--tracking-normal: 0em;
+	--tracking-wide: 0.04em;
+	--tracking-title-hero: var(--tracking-tight);
+	--tracking-title-content: -0.01em;
+
+	/* 목록: 글머리 목록의 줄 높이와 항목 사이 간격 */
+	--list-line-height: var(--leading-normal);
+	--list-item-gap: var(--spacing-4);
+
+	/* 색 역할: 글자 셋, 낱장 바탕, 면, 테두리, 강조와 그 옅은 색 둘, 좋음·나쁨과 그 바탕 */
+	--color-text-primary: #18181b;
+	--color-text-secondary: #52525b;
+	--color-text-muted: #71717a;
+	--color-slide-bg: #ffffff;
+	--color-surface: #f4f4f5;
+	--color-border: #e4e4e7;
+	--color-accent: #0072b2;
+	--color-accent-light: #e6f1f7;
+	--color-accent-muted: #8cbfdc;
+	--color-success: #15803d;
+	--color-success-bg: #dcfce7;
+	--color-danger: #b91c1c;
+	--color-danger-bg: #fee2e2;
+
+	/* 간격: 4px 단계, 요소 사이 기본 간격, 묶음 사이 간격 넷 */
+	--spacing-0: 0px;
+	--spacing-1: 4px;
+	--spacing-2: 8px;
+	--spacing-3: 12px;
+	--spacing-4: 16px;
+	--spacing-5: 20px;
+	--spacing-6: 24px;
+	--spacing-7: 28px;
+	--spacing-8: 32px;
+	--spacing-10: 40px;
+	--spacing-12: 48px;
+	--spacing-14: 56px;
+	--spacing-16: 64px;
+	--spacing-20: 80px;
+	--spacing-24: 96px;
+	--spacing-element-gap: var(--spacing-6);
+	--gap-sm: var(--spacing-4);
+	--gap-md: var(--spacing-6);
+	--gap-lg: var(--spacing-10);
+	--gap-xl: var(--spacing-16);
+
+	/* 반지름: 모서리 반지름 */
+	--radius-xs: 2px;
+	--radius-sm: 4px;
+	--radius-md: 8px;
+	--radius-lg: 12px;
+	--radius-xl: 16px;
+	--radius-full: 9999px;
+
+	/* 전환: 상호작용 움직임의 길이와 곡선 */
+	--transition-fast: 150ms ease-out;
+	--transition-normal: 250ms ease-out;
+	--transition-slow: 400ms ease-in-out;
+
+	/* 배치 값: 바깥 여백, 제목 자리, 단, 쪽 번호 줄, 출처 줄(1280×720 과 1280×800 이 같은 값을 쓴다) */
+	--layout-margin-top: var(--spacing-14);
+	--layout-margin-bottom: var(--spacing-14);
+	--layout-margin-left: var(--spacing-20);
+	--layout-margin-right: var(--spacing-20);
+	--layout-title-top: var(--layout-margin-top);
+	--layout-title-align: start;
+	--layout-title-max-width: 960px;
+	--layout-title-gap: var(--spacing-8);
+	--layout-columns: 12;
+	--layout-column-gap: var(--spacing-6);
+	--layout-page-number-align: end;
+	--layout-page-number-bottom: var(--spacing-6);
+	--layout-page-number-font-size: var(--font-size-xs);
+	--layout-page-number-color: var(--color-text-muted);
+	--layout-source-align: start;
+	--layout-source-bottom: var(--spacing-6);
+	--layout-source-font-size: var(--font-size-xs);
+	--layout-source-color: var(--color-text-muted);
+
+	/* 차트 꼴: 축과 눈금선, 계열 색의 차례(Okabe–Ito), 강조 계열, 눈금·라벨 글자, 고정폭 숫자 */
+	--chart-axis-color: #a1a1aa;
+	--chart-axis-width: 1px;
+	--chart-grid-color: var(--color-border);
+	--chart-grid-width: 1px;
+	--chart-series-1: var(--color-accent);
+	--chart-series-2: #e69f00;
+	--chart-series-3: #009e73;
+	--chart-series-4: #d55e00;
+	--chart-series-5: #cc79a7;
+	--chart-series-6: #56b4e9;
+	--chart-highlight-color: var(--color-accent);
+	--chart-tick-font-size: var(--font-size-xs);
+	--chart-tick-color: var(--color-text-muted);
+	--chart-label-font-size: var(--font-size-sm);
+	--chart-label-color: var(--color-text-secondary);
+	--chart-font-variant-numeric: tabular-nums;
+}
