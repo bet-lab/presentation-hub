@@ -202,6 +202,21 @@ describe('상속·매핑한 타입의 실제 필드', () => {
 	const size = { path: 'src/slices/a/size.values.ts', text: 'export class Size { declare private nominal: void; }' };
 	const fromSize = "import type { Size } from './size.values.ts';\n";
 
+	it.each(['boolean', "'playing' | 'paused'"])('.values.ts에서 상속·교차·매핑으로 얻은 필드 하나도 %s이면 거절한다', (type) => {
+		const path = 'src/slices/a/playback.values.ts';
+		const text = [
+			`export interface Inherited extends Record<'value', ${type}> {}`,
+			`export type Combined = Record<'value', unknown> & Record<'value', ${type}>;`,
+			`export type Mapped = { [K in 'value']: ${type} };`
+		].join('\n');
+		const files = [{ path, text }];
+		expect(analyze(files).typeErrors()).toEqual([]);
+		const found = RULES['no-discriminant'](files);
+		for (const line of [1, 2, 3]) {
+			expect.soft(found).toContainEqual(expect.objectContaining({ path, line, rule: 'no-discriminant' }));
+		}
+	});
+
 	it('제네릭 클래스의 비공개 필드에 실제로 보관하는 타입만 판정한다', () => {
 		const text = fromSize + [
 			'class Box<T> { #item?: T }',

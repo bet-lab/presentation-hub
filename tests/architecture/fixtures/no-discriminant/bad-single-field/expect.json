@@ -1,0 +1,6 @@
+[
+	{ "rule": "no-discriminant", "path": "src/slices/a/playback.values.ts", "line": 1 },
+	{ "rule": "no-discriminant", "path": "src/slices/a/playback.values.ts", "line": 2 },
+	{ "rule": "no-discriminant", "path": "src/slices/a/playback.values.ts", "line": 3 },
+	{ "rule": "no-discriminant", "path": "src/slices/a/playback.values.ts", "line": 7 }
+]

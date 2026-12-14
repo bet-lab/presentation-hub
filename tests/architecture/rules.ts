@@ -459,7 +459,7 @@ type Site = { node: ts.Node; label: string };
 /** 규칙은 끝값과 컨테이너의 구분, 필드에 적용할 조건만 정한다. */
 type Inspector = {
 	step: (type: ts.Type, site: Site) => 'leaf' | 'arguments' | 'members' | 'fields' | 'constraint';
-	field?: (prop: ts.Symbol, value: ts.Type, count: number, site: Site) => void;
+	field?: (prop: ts.Symbol, value: ts.Type, site: Site) => void;
 	signature?: (signature: ts.Signature, site: Site) => void;
 };
 
@@ -508,7 +508,7 @@ const inspectType = (
 			const own = prop.declarations?.find((d) => d.getSourceFile() === start.node.getSourceFile() &&
 				d.pos >= start.node.pos && d.end <= start.node.end);
 			const child = { node: own ?? site.node, label: `${site.label}.${prop.getName()}` };
-			inspector.field?.(prop, value, props.length, child);
+			inspector.field?.(prop, value, child);
 			visit(value, child);
 		}
 		for (const info of checker.getIndexInfosOfType(type)) {
@@ -615,9 +615,9 @@ const noDiscriminant: Rule = (files) => {
 			out.push({ rule: 'no-discriminant', path: p, line: lineOf(sf, node), message });
 		};
 		/** 값 클래스가 boolean 하나나 문자열 union 하나만 감싼 것은 값의 범위다. */
-		const field = (at: ts.Node, name: string, type: ts.Type, count: number): void => {
+		const field = (at: ts.Node, name: string, type: ts.Type, singleValue = false): void => {
 			if (DISCRIMINANTS.includes(name)) bad(at, `판별 필드가 있다: ${name}`);
-			else if (!values || count !== 1) {
+			else if (!singleValue) {
 				const resolved = checker.getBaseConstraintOfType(type) ?? type;
 				if (isStringLiteralUnion(resolved)) bad(at, `문자열 리터럴 union 필드가 있다: ${name}`);
 				else if (isBooleanType(resolved)) bad(at, `boolean 필드가 있다: ${name}`);
@@ -627,7 +627,7 @@ const noDiscriminant: Rule = (files) => {
 		const check = (node: ts.Node, type: ts.Type | undefined): void => {
 			const failure = inspectType(checker, type, { node, label: '' }, {
 				step: (t) => t.flags & ts.TypeFlags.Unknown ? 'leaf' : domainStep(a, t),
-				field: (prop, value, count, site) => field(site.node, prop.getName(), value, count)
+				field: (prop, value, site) => field(site.node, prop.getName(), value)
 			});
 			if (failure) bad(node, failure);
 		};
@@ -644,7 +644,8 @@ const noDiscriminant: Rule = (files) => {
 			}
 			if (isContainer(node)) {
 				const fields = dataFields(node);
-				for (const f of fields) field(f.node, f.name, fieldType(checker, f), fields.length);
+				const singleValue = values && ts.isClassLike(node) && fields.length === 1;
+				for (const f of fields) field(f.node, f.name, fieldType(checker, f), singleValue);
 			}
 			ts.forEachChild(node, visit);
 		};
