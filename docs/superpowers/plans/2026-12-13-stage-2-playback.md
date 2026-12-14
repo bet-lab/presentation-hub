@@ -96,9 +96,9 @@
 | 예제 매체 | 직접 만든 작은 PNG 하나와 2초짜리 무음 영상 하나. 1단계의 `scripts/fixtures/make-probe-media.sh` 처럼 `scripts/examples/make-media.sh` 가 ffmpeg로 만들고, 메타 파일의 `source` 에 만든 스크립트를 적는다 | 공개 리포에는 직접 만든 매체만 둔다 |
 | `/media/<sha256>` | 64자 소문자 16진수만 받는다(굽기의 `MediaHash` 와 같은 열쇠). 바이트는 `<내용 뿌리>/media/objects/<앞 두 자>/<sha256>`, 형식은 `media/meta/<앞 두 자>/<sha256>.json` 의 `type`. `Range` 요청을 받고 `Cache-Control: public, max-age=31536000, immutable` 을 단다 | Safari의 영상 탐색은 `Range` 응답이 있어야 된다 |
 | `check:scenes` | `pnpm check:scenes [--content <폴더>]`. 정적 검사(칸 선언, 미리보기, id, 금지 API, 장면 CSS, 상대 단위)는 빌더의 검사를 넓혀 세대 빌드에서 돌고, 그려 보는 검사는 `scene-check` 가 Playwright Chrome으로 `capture` 모드의 플레이어를 열어 돈다. 경로끼리 견주는 비교는 같은 엔진 안의 완전 일치다. 미리보기(`preview.json`)가 없는 장면은 그려 보는 검사를 건너뛰고 결과의 `skipped` 에 적는다. 내용 폴더의 `.hub/check` 도 이것을 부른다. `stage-build` 는 `scene-check` 를 import할 수 없으므로, `.hub/check` 의 배선 `src/apps/cli/content-check.ts` 가 `checkScenes` 를 포트로 넘긴다 | 금지 API 검사는 1단계 빌더에 이미 있다. 두 번째 검사를 짓지 않는다. 미리보기는 장면 폴더에서 선택이다(`domain.md` 「장면 계약」의 폴더 꼴) |
-| 기준 이미지 | 발표 화면과 허브 화면의 기준 이미지는 CI와 같은 OS·브라우저에서 만든다(chrome 프로젝트는 Linux, webkit 프로젝트는 macOS). 기준 이미지 단언은 그 프로젝트의 CI 플랫폼에서만 판정하고, 다른 플랫폼에서는 그 단언만 건너뛴다. 로컬 관문은 나머지 단언으로 통과한다. 수동 실행 워크플로 `snapshots.yml` 이 `--update-snapshots` 로 만들어 올린 것을 받아 커밋한다. 수동 실행 워크플로는 기본 브랜치에 있어야 돌므로 `snapshots.yml` 은 PR A(작업 10)가 먼저 `main` 에 넣는다. e2e 잡과 `snapshots.yml` 의 러너는 판을 적은 이름(`ubuntu-24.04` 같은 꼴)으로 고정하고, 판을 올리는 PR은 기준 이미지를 함께 다시 만든다. 발표 화면을 찍는 단언은 `animations: 'allow'` 로 두어 엔진이 기준 시각에 멈춰 둔 CSS 애니메이션을 그대로 찍고, 허브 화면은 기본값(`'disabled'`, 움직임을 끈 상태)으로 찍는다. 커밋한 기준 이미지와는 화소 0.1%까지 허용하고, 같은 실행 안에서 경로끼리 견줄 때는 0이다 | 기준 이미지는 글꼴 래스터가 같은 환경에서만 맞는다(허브 화면 계획 10절). `*-latest` 러너는 판이 바뀌면 무관한 PR의 기준 이미지가 깨진다. `toHaveScreenshot` 의 기본값은 CSS 애니메이션을 끝 상태로 보내 엔진이 맞춘 시각을 덮는다 |
+| 기준 이미지 | 발표 화면과 허브 화면의 기준 이미지는 CI와 같은 OS·브라우저에서 만든다(chrome 프로젝트는 Linux, webkit 프로젝트는 macOS). 기준 이미지 단언은 그 프로젝트의 CI 플랫폼에서만 판정하고, 다른 플랫폼에서는 그 단언만 건너뛴다. 로컬 관문은 나머지 단언으로 통과한다. 수동 실행 워크플로 `snapshots.yml` 이 `--update-snapshots` 로 만들어 올린 것을 받아 커밋한다. 수동 실행 워크플로는 기본 브랜치에 있어야 돌므로 `snapshots.yml` 은 PR A(작업 10)가 먼저 `main` 에 넣는다. e2e 잡과 `snapshots.yml` 의 러너는 판을 적은 이름으로 고정하고(작업 10이 고른 것: 2026-12-14에 `-latest` 가 쓰던 `ubuntu-26.04` 와 `macos-26`), 판을 올리는 PR은 기준 이미지를 함께 다시 만든다. 발표 화면을 찍는 단언은 `animations: 'allow'` 로 두어 엔진이 기준 시각에 멈춰 둔 CSS 애니메이션을 그대로 찍고, 허브 화면은 기본값(`'disabled'`, 움직임을 끈 상태)으로 찍는다. 커밋한 기준 이미지와는 화소 0.1%까지 허용하고, 같은 실행 안에서 경로끼리 견줄 때는 0이다 | 기준 이미지는 글꼴 래스터가 같은 환경에서만 맞는다(허브 화면 계획 10절). `*-latest` 러너는 판이 바뀌면 무관한 PR의 기준 이미지가 깨진다. `toHaveScreenshot` 의 기본값은 CSS 애니메이션을 끝 상태로 보내 엔진이 맞춘 시각을 덮는다 |
 | 시험용 페이지 | `/test-pages/embed`. 허브 설정의 `HUB_TEST_PAGES=1` 일 때만 열리고, 아니면 404다. 막는 분기는 배선이 아니라 그 라우트가 부르는 `stage-build` 의 `embedTestPage(settings)` 안에 둔다 | 허브 화면 계획 3.5절의 시험이 화면 없이 돈다 |
-| 운영 | `ops/macos/` 의 LaunchAgent 틀과 `ops/macos/install.sh --name <이름> --port <포트> --https-port <포트> [--checkout <경로>]`. 라벨은 `dev.presentation-hub.<이름>`, 로그는 `~/Library/Logs/presentation-hub/<이름>.log`, 상태는 `~/Library/Application Support/presentation-hub/<이름>/`. `RunAtLoad` 와 `KeepAlive` 를 켠다. Tailscale Serve는 이 허브의 HTTPS 포트 하나를 `http://127.0.0.1:<포트>` 로 잇는 항목만 더한다. 같은 설치 스크립트로 P1 후보와 PoC의 브랜치 빌드도 띄운다 | 경로 접두어로 나누면 SvelteKit의 절대 주소(`/g/`, `/events`)가 깨진다. 호스트 이름과 포트는 리포에 적지 않고 설치할 때 받는다 |
+| 운영 | `ops/macos/` 의 LaunchAgent 틀과 `ops/macos/install.sh --name <이름> --port <포트> --https-port <포트> [--checkout <경로>]`. 라벨은 `dev.presentation-hub.<이름>`, 로그는 `~/Library/Logs/presentation-hub/<이름>.log`, 상태는 `~/Library/Application Support/presentation-hub/<이름>/`. `RunAtLoad` 와 `KeepAlive` 를 켠다. Tailscale Serve는 이 허브의 HTTPS 포트 하나를 `http://127.0.0.1:<포트>` 로 잇는 항목만 더한다. 같은 설치 스크립트로 P1 후보와 PoC의 브랜치 빌드도 띄운다. 작업 10이 더한 것: 세대 캐시(`HUB_CACHE_DIR`)는 상태 폴더의 `cache/` 다. 설치 기록 `service.json`(포트와, Serve 항목을 이 설치가 만들었는지)도 상태 폴더에 두어, `uninstall.sh` 가 설치가 만든 항목이 지금도 이 서비스로 이어질 때만 그 항목을 걷는다. 같은 이름을 다른 포트로 다시 설치하지 않는다. `--port` 에서 듣는 프로세스가 이 서비스의 pid 인지 확인하고, Serve 를 바꾸기 직전에 상태를 다시 읽으며, 더하기 전에 기록을 먼저 쓴다. Serve 상태를 읽지 못하면 멈춘다. 같은 이름의 설치와 걷기는 상태 폴더의 잠금으로 한 번에 하나만 돈다. 바꿔 끼우기 변수는 `HUB_NODE`·`HUB_PNPM`·`HUB_TAILSCALE` 이다(pnpm 이 스크립트를 돌릴 때 `NODE` 를 넣는다). 서비스의 환경에 `PATH`(Node·`pnpm`·`git` 의 폴더와 시스템 폴더)를 넣는다. 빌더가 내용 폴더의 의존성을 `pnpm` 으로 설치하는데 launchd 의 기본 `PATH` 에는 `pnpm` 이 없다. plist 에는 링크를 푼 Node 의 실제 경로를 적는다 | 경로 접두어로 나누면 SvelteKit의 절대 주소(`/g/`, `/events`)가 깨진다. 호스트 이름과 포트는 리포에 적지 않고 설치할 때 받는다 |
 | 작업 공간 | 내용 뿌리에서 `git worktree list --porcelain` 으로 찾는다. 내용 뿌리 자신(라이브)은 목록에 넣지 않는다. 이름은 워크트리 폴더 이름이고, 소문자·숫자·하이픈 꼴이 아니면 목록에 '열 수 없는 이름'으로만 보인다. 주소는 `/w/<이름>/` 아래에 `scenes/`, `decks/`, `decks/<id>/present`, `events` 를 둔다. 세대 파일(`/g/`)은 세대 id로 찾으므로 함께 쓴다. 감시 한도 4를 넘으면 가장 오래 열지 않은 것의 감시를 멈춘다. 오래된 차례는 벽시계가 아니라 여는 차례 번호로 정한다. 감시가 멈춘 작업 공간을 띄운 탭은 그 사실과 다시 읽으면 감시가 이어진다는 것을 화면에 알린다(문구는 작업 11이 정하고 PoC에서 소유자가 본다) | 설계 15.2절과 `domain.md` 「핵심 값」. 연달아 연 작업 공간은 같은 밀리초에 묶일 수 있다 |
 | 허브 UI의 자리 | ADR-0017대로 `src/hub-ui/{ui,parts,cn.ts,styles}` 와 `$hub-ui` 별칭. `HubProviders.svelte` 는 `src/hub-ui/parts/` 에 둔다. 허브 틀은 `hub-shell` 슬라이스다 | 허브 화면 계획 8절 '부품과 토큰의 자리' |
 
@@ -144,10 +144,10 @@
 | `#s=<맞는 토큰>` 에 `at` 이 없거나 틀리면 새 토큰을 만든다(68) | 열림. 시험이 이 동작을 굳혔다 | 작업 6 |
 | `/media/` 를 내주지 않는다(203f). 굽기의 매체 열쇠는 64자 sha256이다(203g) | 열림 | 작업 7 |
 | 열린 플레이어 문서는 플레이어 코드가 바뀌어도 새로 읽지 않는다(203d) | 열림 | 작업 8a: 허브의 iframe은 플레이어 파일이 바뀐 세대가 오면 다시 띄운다. 발표 화면은 발표 중에 문서를 새로 읽지 않는다 |
-| `realPathLoose` 가 모든 오류를 삼킨다(91) | 열림 | 작업 10: 없는 경로(`ENOENT`)만 넘기고 나머지는 던진다 |
-| 서버를 `SIGKILL` 로 끝내면 돌던 빌더가 남는다(210) | 받아들임 | 작업 10: 서비스가 다시 떠서 남은 빌더와 겹쳐도 세대가 깨지지 않는지 시험한다 |
-| 시간에 기대는 통합 시험 셋(시험 감사 순위 1·3·5): `safari-host.test.ts` 의 모의 `ps` 가 1초 안에 pid를 적고 400ms 안에 손자를 띄워야 한다. `builder-process.test.ts` 가 손자 회수, 1초 제한, 5초 기한, 200ms 취소, 500ms 관찰 같은 짧은 시간에 기댄다. `safari-host.test.ts` 가 자식이 끝난(`exit`) 직후 출력을 읽는다 | 열림. 부하를 준 일반 실행에서는 셋 다 실패하지 않았다. 순위 1과 5(`safari-host.test.ts`)는 자식을 늦추거나 출력 중계를 늦추는 주입으로 재현했고, 순위 3(`builder-process.test.ts`)은 재현한 실패가 없는 예방 보강이다 | 작업 10: 2단계 기능과 무관하게 뒤 PR의 CI를 흔들므로 PR A에서 고친다 |
-| CI 세 잡에 시간 상한(`timeout-minutes`)이 없어 GitHub 기본 360분을 쓴다. CI가 쓰는 `reports/watch-latency.json` 을 올리지 않는다(시험 감사) | 열림 | 작업 10 |
+| `realPathLoose` 가 모든 오류를 삼킨다(91) | 닫힘(작업 10). 없는 경로(`ENOENT`)만 넘기고 나머지는 던진다 | 작업 10 |
+| 서버를 `SIGKILL` 로 끝내면 돌던 빌더가 남는다(210) | 받아들임. 작업 10의 시험(`ops.test.ts`)이 남은 빌더와 다시 뜬 서버의 빌더를 세대를 내기 직전에 함께 붙잡았다가 남은 빌더부터 내게 한다. 다시 뜬 서버가 이미 있는 세대를 그리고, 세대 하나만 남고 파일이 모두 맞는 것을 본다. 제품 코드는 바꾸지 않았다(세대는 임시 폴더에 쓴 뒤 이름을 바꾸고, 부딪히면 이미 있는 세대를 쓴다). 하면서 안 것: 실제로 남은 빌더는 끝난 서버로 이어진 파이프에 처음 쓸 때 끝날 수 있어, 시험이 쥐는 빌더가 출력을 옮기며 그 빌더를 끝까지 살려 둔다 | 작업 10 |
+| 시간에 기대는 통합 시험 셋(시험 감사 순위 1·3·5): `safari-host.test.ts` 의 모의 `ps` 가 1초 안에 pid를 적고 400ms 안에 손자를 띄워야 한다. `builder-process.test.ts` 가 손자 회수, 1초 제한, 5초 기한, 200ms 취소, 500ms 관찰 같은 짧은 시간에 기댄다. `safari-host.test.ts` 가 자식이 끝난(`exit`) 직후 출력을 읽는다 | 닫힘(작업 10). 순위 1은 부모가 받은 자식 핸들의 끝난 신호로, 순위 5는 출력 흐름이 끝난 뒤에 읽는다. 순위 3은 제한 시간의 시계를 가짜 시계로 쥐고 빌더가 끝난 것을 본 뒤에 진행시키며, 그룹 안 손자의 회수는 돌려받은 때에 그 pid가 사라졌는지로 본다. 고치기 전후의 지연 주입 결과는 PR A의 설명에 있다 | 작업 10 |
+| CI 세 잡에 시간 상한(`timeout-minutes`)이 없어 GitHub 기본 360분을 쓴다. CI가 쓰는 `reports/watch-latency.json` 을 올리지 않는다(시험 감사) | 닫힘(작업 10). `check` 35분, `e2e-chrome` 10분, `e2e-webkit` 15분. 두 e2e 잡이 잰 시간을 성패와 무관하게 올린다 | 작업 10 |
 | 감시: 내용 경로가 링크인 경우의 통합 시험이 미리보기 고치기 하나뿐이고, 링크를 거친 네 동작(더하기, 고치기, 이름 바꾸기, 지우기)의 화면 시험이 없다(시험 감사) | 열림 | 작업 11: 감시를 작업 공간으로 넓히며 `scene-watch.spec.ts` 에 더한다 |
 | 장면 목록: 파일 링크의 위치 검사(`src/slices/scene-catalog/scan.server.ts` 의 `isInside`)를 빼도 시험이 통과한다(89의 일부, 시험 감사) | 열림 | 작업 11: 작업 공간 경로를 푸는 일과 같은 성질이라 함께 시험을 더한다. 밖을 가리키는 링크를 조용히 빼는 동작 자체는 아래 표대로 4단계다 |
 | `offline.spec.ts` 가 같은 글을 다시 기록하지 않아, 다시 이어진 발표자 보기가 자리 1을 받았는지 보는 단언(`every`)이 빈 기록에서도 참이다(시험 감사) | 열림. 연결과 시각 비교는 따로 본다 | 작업 6: 해시와 토큰 동작을 바꾸며 이 시험을 함께 돌린다. 새 상태는 수신 기록으로 본다 |
@@ -155,6 +155,7 @@
 | 시간·순서 후보 순위 4: `offline.spec.ts` 가 복원 지연, 색·연결 한도, 다른 창의 밀리초를 견준다(시험 감사) | 열림 | 그 파일을 고치는 작업 6에서 함께 본다 |
 | 시간·순서 후보 순위 6: `scene-watch.spec.ts` 가 서버를 공유하며 여러 파일을 차례로 쓰고 DOM과 요청을 견준다(시험 감사) | 열림 | 그 파일을 고치는 작업 11에서 함께 본다 |
 | 시간·순서 후보 순위 7: 빈 포트를 돌려받은 뒤 다시 묶기, HTTP·SSE 준비와 프로세스 종료 기다리기(`build-output.test.ts`, `tests/helpers/hub.ts`, `server-modules.test.ts`, `safari-host.test.ts`, `playwright.config.ts`)(시험 감사) | 열림 | 그 파일을 고치는 작업(작업 6의 `server-modules`, 작업 10의 `safari-host`)에서 함께 본다 |
+| 허브 서비스의 로그아웃·로그인 확인(작업 10). 작업 10에서 소유자가 한 로그아웃이 끝까지 가지 않아(서비스의 pid와 시작 시각이 그대로였다) 확인하지 못했다 | 열림 | 「2단계를 마치는 기준」의 서비스 확인 네 줄. 서비스가 로그인 때 새 pid로 뜨는지 본다 |
 | 시간·순서 후보 순위 8: 실행별 임시 폴더와 같은 경로의 동시 빌드(`tests/helpers/build.ts`, `tests/helpers/content.ts`, `build-snapshot.test.ts`, `build-generation.test.ts`)(시험 감사) | 열림 | 그 파일을 고치는 작업(작업 4a의 `content.ts`, 작업 8a의 두 통합 시험)에서 함께 본다 |
 
 **2단계가 다루지 않는 것**
@@ -943,19 +944,19 @@ git add -A && git commit -m "feat: 장면 계약 검사 check:scenes 를 더하�
 ### 작업 10: 운영
 
 **Files:**
-- Create: `ops/macos/{presentation-hub.plist.template,install.sh,uninstall.sh}`, `ops/README.md`
+- Create: `ops/macos/{presentation-hub.plist.template,install.sh,uninstall.sh,common.sh}`, `ops/README.md`, `tests/helpers/swap-builder.ts`(허브 서버가 띄우는 빌더를 시험이 쥐는 빌더로 바꾼다)
 - Modify: `src/platform/settings.server.ts`(미룬 항목 91), `tests/integration/settings.test.ts`
 - Create: `docs/checks/hub-service.md`
 - Modify: `.github/workflows/ci.yml`(세 잡에 `timeout-minutes`. 값은 최근 성공한 실행 시간의 약 세 배로 정하고 PR에 근거를 적는다. e2e 잡의 러너를 판을 적은 이름으로 고정한다. `e2e-chrome`·`e2e-webkit` 이 `reports/watch-latency.json` 을 실패와 무관하게 올린다)
-- Create: `.github/workflows/snapshots.yml`(수동 실행. 고른 프로젝트와 시험 거르개로 `pnpm test:e2e --update-snapshots` 를 돌려 바뀐 기준 이미지를 산출물로 올린다. 바뀐 이미지가 없으면 산출물 없이 성공으로 끝난다. 돌릴 브랜치는 실행할 때 고른다. 러너는 e2e 잡과 같은 판이다. 「계획에서 정한 것」의 '기준 이미지')
+- Create: `.github/workflows/snapshots.yml`, `.github/scripts/collect-snapshots.sh`(수동 실행. 고른 프로젝트와 시험 거르개로 `pnpm test:e2e --update-snapshots` 를 돌려 바뀐 기준 이미지를 산출물로 올린다. 바뀐 이미지가 없으면 산출물 없이 성공으로 끝난다. 돌릴 브랜치는 실행할 때 고른다. 러너는 e2e 잡과 같은 판이다. 「계획에서 정한 것」의 '기준 이미지')
 - Modify: `tests/integration/safari-host.test.ts`(모의 `ps` 의 pid는 부모가 받은 pid로 확인하고, 자식의 출력은 `exit` 이 아니라 `close` 까지 기다려 읽는다. '출력을 붙든 손자' 사례는 부모가 받은 pid만으로는 손자가 출력을 넘겨받았는지 알 수 없다. 400ms 안에 셸이 손자를 띄우지 못하면 보려던 조건을 보지 못한다. 손자가 뜬 것을 확인한 뒤에 제한이 지나게 한다. 손자가 뜨기 전에 `execFile` 의 강제 종료와 거절 시계가 먼저 지나면, 거절된 뒤에 표식을 읽어도 되돌릴 수 없고 부하가 걸린 러너에서 시험이 실패한다. 그래서 표식은 거절된 뒤의 단언이 아니라 제한을 진행시키기 전에 기다리는 사건으로 쓴다. 손자가 뜨는 것을 400ms보다 늦춰도 제한 값을 바꾸지 않고 통과해야 한다. 방법은 작업이 정한다(예: 모의 `ps` 가 손자를 띄운 뒤 적는 표식을 기다린 다음에 두 제한을 함께 진행시킨다. 또는 출력이 열린 채 남는 대역을 써서 끊기와 거절의 차례를 시험이 정한다)), `tests/integration/builder-process.test.ts`(사례 둘을 가른다. 첫째, 기존의 '빌더가 끝난 뒤 그룹 밖의 자식이 표준 출력을 쥐고 있어도, 제한 시간에 compile-failed 로 돌려준다'는 1초 제한이 손자의 pid 적기보다 먼저 지날 수 있다. 제품의 제한 타이머가 자식을 띄울 때 돌기 시작하기 때문이다. 이 사례를 고쳐, 손자의 pid와 빌더의 종료를 확인한 뒤에 부모의 제한 타이머가 지나게 한다(방법은 작업이 정한다. 예: 부모 쪽 타이머를 가짜 타이머로 쥔다). 돌려받을 때 그룹 밖의 손자가 살아 있다는 단언은 그대로 둔다. 둘째, 그룹 안의 손자 회수('빌더가 띄운 자식이 도는 채로 빌더가 끝나도, 돌려받을 때 그 자식은 이미 끝났다')는 기한을 재지 않고, 돌려받은 때에 그 pid가 사라졌는지로 본다. 제품의 제한 시간과 기한 값은 바꾸지 않는다). 미룬 항목 표의 시험 감사 줄
 - Test: `tests/integration/ops.test.ts`
 
 **Interfaces:**
-- Produces: `ops/macos/install.sh --name <이름> --port <포트> --https-port <포트> [--checkout <경로>] [--content <경로>]`. 하는 일: 체크아웃의 Node가 `.node-version` 과 같은지 확인, `pnpm install --frozen-lockfile && pnpm build`, plist를 `~/Library/LaunchAgents/dev.presentation-hub.<이름>.plist` 로 쓰고 `launchctl bootstrap gui/$(id -u)`, `tailscale serve status --json` 을 읽어 그 HTTPS 포트를 이미 다른 대상이 쓰면 멈춤, 아니면 `tailscale serve --bg --https=<포트> http://127.0.0.1:<포트>` 로 항목 하나만 더함, 끝에 프로세스 상태와 HTTPS 응답을 확인해 주소를 출력. `uninstall.sh --name <이름>` 은 그 항목과 서비스만 걷는다.
+- Produces: `ops/macos/install.sh --name <이름> --port <포트> --https-port <포트> [--checkout <경로>] [--content <경로>] [--dry-run]`. `--dry-run` 은 확인만 하고 바꿀 일과 쓸 plist 를 낸다(통합 시험이 가짜 `tailscale` 로 쓴다). 하는 일: 체크아웃의 Node가 `.node-version` 과 같은지 확인, `pnpm install --frozen-lockfile && pnpm build`, plist를 `~/Library/LaunchAgents/dev.presentation-hub.<이름>.plist` 로 쓰고 `launchctl bootstrap gui/$(id -u)`, `tailscale serve status --json` 을 읽어 그 HTTPS 포트를 이미 다른 대상이 쓰면 멈춤, 아니면 `tailscale serve --bg --https=<포트> http://127.0.0.1:<포트>` 로 항목 하나만 더함, 끝에 프로세스 상태와 HTTPS 응답을 확인해 주소를 출력. `uninstall.sh --name <이름>` 은 그 항목과 서비스만 걷는다.
 - Produces: plist. `ProgramArguments` 는 `<node 절대 경로> build/index.js`, `WorkingDirectory` 는 체크아웃, `EnvironmentVariables` 에 `HOST=127.0.0.1`, `PORT`, `PRESENTATION_CONTENT`, `HUB_CACHE_DIR`, `RunAtLoad` 와 `KeepAlive` 는 참, 표준 출력·오류는 로그 파일.
 
-- [ ] **Step 1: 실패하는 시험을 쓴다**
+- [x] **Step 1: 실패하는 시험을 쓴다**
 
 ```ts
 // tests/integration/ops.test.ts
@@ -972,18 +973,18 @@ it('빌더가 끝난 뒤 그룹 밖의 자식이 표준 출력을 쥐고 있어�
 it('캐시 경로의 조상이 권한 오류로 읽히지 않으면 삼키지 않고 던진다', …)              // 미룬 항목 91
 ```
 
-- [ ] **Step 2: 시험이 실패하는지 본다**
+- [x] **Step 2: 시험이 실패하는지 본다**
 
 Run: `pnpm test:integration ops settings safari-host builder-process`
 Expected: FAIL(`ops`·`settings` 의 새 시험과, 지연을 넣은 `safari-host` 의 두 시험). `builder-process` 의 고친 사례와 `safari-host` 의 손자 사례는 기존 동작을 지키는 예방 보강이라 이 단계에서도 통과한다
 
-- [ ] **Step 3: 짓는다**
+- [x] **Step 3: 짓는다**
 
 설치 스크립트는 `set -eu` 로 쓰고, 지우는 명령의 변수는 `${VAR:?}` 로 감싼다. 기존 Serve 설정을 지우거나 초기화하는 명령(`tailscale serve reset`)은 쓰지 않는다.
 
 시간에 기대는 통합 시험 셋은 시간 한도를 늘리지 않고, 기다릴 사건(pid를 받음, 자식 준비, `close`)으로 바꾼다. 시험 감사가 실패를 재현한 것은 `safari-host.test.ts` 의 둘(순위 1·5)이다. 그 조건(자식을 늦추는 주입, 출력 중계를 늦추는 주입)을 PR에서 다시 돌려, 고치기 전에는 실패하고 고친 뒤에는 통과하는 것을 적는다. `builder-process.test.ts`(순위 3)는 재현한 실패가 없는 예방 보강이므로, 고친 시험이 제품의 제한 시간과 회수 단언을 그대로 지키는 것을 적는다. CI와 시험 설정에 자동 재시도는 넣지 않는다(Global Constraints).
 
-- [ ] **Step 4: 발표용 Mac에서 확인한다**
+- [x] **Step 4: 발표용 Mac에서 확인한다**
 
 소유자가 쓰는 Mac에서 라이브 허브를 설치하고 `docs/checks/hub-service.md` 에 결과를 적는다. 호스트 이름, 주소, 기기 경로는 적지 않는다.
 
@@ -994,12 +995,14 @@ Expected: FAIL(`ops`·`settings` 의 새 시험과, 지연을 넣은 `safari-hos
 | 다른 테일넷 기기 | 다른 기기의 브라우저로 주소를 연다 | `/`, `/scenes/` 와 그 자원(CSS·JS·장면 세대)이 받아진다. 발표 주소, `/decks/`, `/media/`, `/w/<이름>/` 는 그것이 생긴 뒤 「2단계를 마치는 기준」에서 다시 본다 |
 | Vite 없음 | 서비스 프로세스의 열린 파일과 모듈 | `vite` 가 없다 |
 
-- [ ] **Step 5: 통과하는지 본다**
+- [x] **Step 5: 통과하는지 본다**
 
 Run: `pnpm test:integration ops settings safari-host builder-process && bash -n ops/macos/install.sh && bash -n ops/macos/uninstall.sh`
 Expected: PASS. 이 PR의 CI에서 세 잡이 시간 상한 안에 끝나고, `e2e-chrome`·`e2e-webkit` 의 산출물에 `watch-latency.json` 이 있다. 머지한 뒤 `snapshots.yml` 을 `main` 에서 한 번 손으로 돌려, 두 러너에서 끝까지 돌고 바뀐 이미지 0장으로 성공하는지 본다. 1단계의 e2e에는 기준 이미지 단언이 없어 이때는 올라올 이미지가 없다. 산출물이 실제로 올라오는지는 작업 6이 발표 시험을 올린 뒤 그 브랜치와 시험을 골라 돌려 확인한다
 
-- [ ] **Step 6: 커밋한다**
+하면서 안 것: Node 26.5의 `execFile` 은 시간 넘김에 표준 출력을 먼저 닫으므로, 손자가 출력을 붙들어도 `ps` 를 끊은 직후에 돌아온다(재어 보니 400ms 제한에서 404ms). 그래서 `safari-host` 의 손자 사례는 `ps` 끊기를 시험이 쥐었다가 손자의 표식을 본 뒤에 보내고 기한 시계를 같은 때에 진행시켜, 읽기가 끝나지 않은 채 기한 시계가 이기는 차례를 본다. 기한 시계를 빼면 이 사례가 실패하는 것을 확인했다. `execFile` 의 시간 넘김은 Node 안의 시계라 가짜 시계로 바꿔 끼울 수 없다
+
+- [x] **Step 6: 커밋한다**
 
 ```bash
 git add -A && git commit -m "feat: 허브를 사용자 LaunchAgent 와 테일넷 HTTPS 로 띄우는 ops 를 더하고 CI 시간 상한과 기준 이미지 워크플로를 둔다"
@@ -1309,7 +1312,7 @@ git add -A && git commit -m "docs: 2단계가 바꾼 현재 상태를 스킬과 
 
 - CI의 `check`, `e2e-chrome`(`check:scenes` 포함), `e2e-webkit` 이 통과한다. 아키텍처 시험의 규칙이 모두 위반 예시에서 걸리고(이 단계에 더한 `hub-ui` 규칙, 넓힌 `engine-no-svelte`·`wiring-logic` 포함), `src/` 의 위반이 0이다. 계약 시험이 통과한다.
 - Handbook 「2단계 재생」의 관문 열 줄이 모두 통과한다. CSS 애니메이션 관문이 통과하지 못했으면 설계를 다시 정한 결정 기록이 있다.
-- 발표용 Mac에서 서비스 확인 네 줄(`docs/checks/hub-service.md`)을 마지막 PR까지 들어간 빌드로 다시 돌려 통과한다. 이때는 발표 주소, `/decks/`, `/media/`, `/w/<이름>/` 와 그 자원까지 받아지는지 본다. 또 실제 내용 리포의 워크트리로 잰 감시 반영(라이브와 작업 공간, 네 경우 3회 중앙값)이 모두 2초 이하다.
+- 발표용 Mac에서 서비스 확인 네 줄(`docs/checks/hub-service.md`)을 마지막 PR까지 들어간 빌드로 다시 돌려 통과한다. 로그아웃·로그인은 작업 10에서 확인하지 못했으므로 이때 처음 확인한다(서비스가 로그인 때 새 pid로 뜬다). 이때는 발표 주소, `/decks/`, `/media/`, `/w/<이름>/` 와 그 자원까지 받아지는지 본다. 또 실제 내용 리포의 워크트리로 잰 감시 반영(라이브와 작업 공간, 네 경우 3회 중앙값)이 모두 2초 이하다.
 - 발표용 Mac의 실제 Safari로 발표 주소와 허브 화면을 한 번씩 열어 본 결과를 PR에 적었다.
 - 소유자가 P1에서 방향을 골랐고, 발표 화면(정지 자리 아홉), `/decks/` 와 허브 틀, 작업 공간 표시의 PoC와 테일넷 주소를 보았다.
 - 스킬, Handbook, 로드맵의 진행 기록이 2단계의 현재 실재와 맞는다.

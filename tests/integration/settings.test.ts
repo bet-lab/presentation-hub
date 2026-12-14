@@ -1,4 +1,4 @@
-import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { chmodSync, mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
@@ -51,6 +51,18 @@ describe('readHubSettings', () => {
 		symlinkSync(tmp, join(tmp, 'alias'));
 		const settings = readHubSettings({ HUB_CACHE_DIR: join(tmp, 'alias', 'cache', 'deep') });
 		expect(settings.cacheDir).toBe(join(tmp, 'cache', 'deep'));
+	});
+
+	// root 는 권한 비트와 무관하게 폴더를 지나므로 권한 오류가 나지 않는다
+	it.skipIf(process.getuid?.() === 0)('캐시 경로의 조상이 권한 오류로 읽히지 않으면 삼키지 않고 던진다', () => {
+		const locked = join(tmp, 'locked');
+		mkdirSync(locked);
+		chmodSync(locked, 0o000);
+		try {
+			expect(() => readHubSettings({ HUB_CACHE_DIR: join(locked, 'cache') })).toThrow(/캐시 경로를 풀지 못했다/);
+		} finally {
+			chmodSync(locked, 0o700);
+		}
 	});
 
 	it('HUB_CACHE_DIR 가 없으면 사용자 캐시 폴더 아래 presentation-hub 다', () => {
