@@ -20,8 +20,8 @@ export type ThemeStyleOptions = {
 	/** 테마 CSS(link)가 싣는 글꼴 파일 하나를 받아 무대에서 쓸 수 있게 되면 끝난다. 받지 못하면 거절한다 */
 	fontLoaded(link: HTMLLinkElement, url: string): Promise<void>;
 	/**
-	 * 한도 안에 받지 못한 글꼴 파일을 테마 CSS(link)에서 뗀다. 그 파일이 늦게 와도 이 스타일로는 쓰이지 않고, 무대 글자는
-	 * 그 테마의 다음 글꼴 가족으로 남는다
+	 * 한도 안에 판정이 나지 않은 글꼴 파일을 적은 규칙 가운데 아직 받지 못한 것을 테마 CSS(link)에서 뗀다. 그 파일이 늦게 와도
+	 * 이 스타일로는 쓰이지 않고, 무대 글자는 그 테마의 다음 글꼴 가족으로 남는다. 다 받은 규칙은 남긴다
 	 */
 	dropFonts(link: HTMLLinkElement, urls: readonly string[]): void;
 	/** ms 뒤에 done 을 부른다. 돌려준 함수는 아직 부르지 않은 done 을 거둔다 */
@@ -156,8 +156,9 @@ export function createThemeStyles(o: ThemeStyleOptions): ThemeStyles {
 	};
 
 	/**
-	 * 건 테마의 글꼴을 한도까지 기다린다. 받지 못한 글꼴을 덱이 적은 차례로 돌려준다. 한도가 지나도 오지 않은 글꼴은 그 스타일에서
-	 * 떼고 기억한다. 그 스타일이 걸려 있는 동안은 그 글꼴을 다시 기다리지 않고 받지 못한 글꼴로 센다.
+	 * 건 테마의 글꼴을 한도까지 기다린다. 받지 못한 글꼴을 덱이 적은 차례로 돌려준다. 한도가 지나도 판정이 나지 않은 글꼴 파일은
+	 * 그 파일을 적은 규칙 가운데 아직 받지 못한 것을 그 스타일에서 떼고(dropFonts) 그 파일을 기억한다. 그 스타일이 걸려 있는 동안은
+	 * 그 파일을 다시 기다리지 않고 받지 못한 글꼴로 센다. 남은 규칙으로 받은 파일은 다음에도 받은 글꼴이라, 알림이 처음과 같다.
 	 */
 	const waitFonts = (sheet: Sheet, fonts: readonly ChunkUrl[], signal: AbortSignal): Promise<ChunkUrl[]> => {
 		const asked = fonts.filter((font) => !sheet.dropped.has(font.href));
@@ -266,8 +267,9 @@ const sourcesOf = (rule: CSSFontFaceRule, base: string): string[] =>
 /**
  * 테마 CSS(link)가 싣는 글꼴 파일 url 을 받는다. 테마 CSS 의 @font-face 가운데 src 에 url 이 있는 규칙을 찾고, 문서의 글꼴 목록
  * (document.fonts)에서 서술자가 같은 FontFace 를 load() 한다. CSS 가 만든 FontFace 는 src 를 내보이지 않으므로 서술자로 짝짓는다.
- * 무대 글자가 쓰기 전에 받아 둔다. 한도 안에 오지 않은 글꼴은 dropThemeFonts 가 규칙째 떼므로, 늦게 와도 stop 뒤에 글꼴이
- * 바뀌지 않는다. 그런 FontFace 가 없거나(뗀 글꼴 포함) 하나라도 받지 못하면 거절한다.
+ * 무대 글자가 쓰기 전에 받아 둔다. 판정은 딸린 FontFace 가 모두 끝난 뒤에 낸다. 하나가 먼저 실패해도 나머지를 기다려, 한도에 걸린
+ * 받기가 「끝난 것」으로 빠지지 않게 한다(한도 안에 오지 않은 것은 dropThemeFonts 가 규칙째 떼므로 늦게 와도 stop 뒤에 글꼴이
+ * 바뀌지 않는다). 그런 FontFace 가 없거나(뗀 글꼴 포함) 하나라도 받지 못하면 거절한다.
  */
 export function themeFontLoaded(link: HTMLLinkElement, url: string): Promise<void> {
 	const sheet = link.sheet;
@@ -283,11 +285,14 @@ export function themeFontLoaded(link: HTMLLinkElement, url: string): Promise<voi
 		if (keys.has(fontFaceKey(face))) faces.push(face);
 	});
 	if (faces.length === 0) return Promise.reject(new Error(`이 글꼴 파일을 싣는 @font-face 를 문서에서 찾지 못했다: ${url}`));
-	return Promise.all(faces.map((face) => face.load())).then(() => undefined);
+	return Promise.allSettled(faces.map((face) => face.load())).then((results) => {
+		if (results.some((result) => result.status === 'rejected')) throw new Error(`이 글꼴 파일을 싣는 FontFace 를 받지 못했다: ${url}`);
+	});
 }
 
 /**
- * 테마 CSS(link)에서 src 에 urls 가운데 하나가 적힌 @font-face 규칙을 뗀다. CSS 가 만든 FontFace 는 문서의 글꼴 목록에서
+ * 테마 CSS(link)에서 src 에 urls 가운데 하나가 적힌 @font-face 규칙 가운데, 아직 받지 못한 FontFace 의 규칙만 뗀다. 같은 파일을
+ * 적었어도 다른 파일로 이미 받은 규칙은 남긴다(그 굵기의 글꼴이 사라지지 않게). CSS 가 만든 FontFace 는 문서의 글꼴 목록에서
  * 지울 수 없고(FontFaceSet.delete 가 듣지 않는다) 받기를 그만둘 수도 없다. 규칙을 떼면 엔진이 그 FontFace 를 목록에서 빼므로,
  * 받기가 늦게 끝나도 무대 글자는 그 테마의 다음 글꼴 가족으로 남는다. 스타일을 다시 걸면(새 세대의 주소) 규칙이 돌아온다.
  */
@@ -295,8 +300,15 @@ export function dropThemeFonts(link: HTMLLinkElement, urls: readonly string[]): 
 	const sheet = link.sheet;
 	if (sheet === null || urls.length === 0) return;
 	const base = sheet.href ?? link.href;
+	// 서술자 열쇠마다 그 열쇠의 FontFace 를 모두 받았는지
+	const received = new Map<string, boolean>();
+	link.ownerDocument.fonts.forEach((face) => {
+		const key = fontFaceKey(face);
+		received.set(key, (received.get(key) ?? true) && face.status === 'loaded');
+	});
 	for (let i = sheet.cssRules.length - 1; i >= 0; i--) {
 		const rule = sheet.cssRules.item(i);
-		if (rule instanceof CSSFontFaceRule && sourcesOf(rule, base).some((url) => urls.includes(url))) sheet.deleteRule(i);
+		if (!(rule instanceof CSSFontFaceRule) || !sourcesOf(rule, base).some((url) => urls.includes(url))) continue;
+		if (received.get(fontFaceKey(probeOf(rule))) !== true) sheet.deleteRule(i);
 	}
 }
