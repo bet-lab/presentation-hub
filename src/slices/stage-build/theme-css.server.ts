@@ -73,7 +73,9 @@ const LINE_BREAKS = ['\n', '\r', '\f'];
  * 값을 낱말로 읽기 전에 따옴표 밖의 16진수 이스케이프를 끝내는 빈칸 하나까지 푼다. 값 파서는 \63 urrentColor 를 끝내는 빈칸에서
  * 낱말 둘로 나누므로, 조각마다 풀면 currentColor·inherit·var()·url() 같은 낱말이 검사에 보이지 않는다. 풀린 글자가 이름 글자가
  * 아니면(괄호, 쉼표, 빈칸, 따옴표, 역슬래시 등) 낱말의 경계를 바꾸지 않게 한 글자 이스케이프(\()로 남긴다. 줄바꿈으로 풀리면
- * 줄 이음과 헷갈리므로 적힌 대로 둔다. 따옴표 문자열 안은 건드리지 않는다(문자열은 마디째 푼다). postcss 가 값에서 주석을 걷은 뒤에 쓴다.
+ * 줄 이음과 헷갈리므로 적힌 대로 둔다. 따옴표 문자열 안은 건드리지 않는다(문자열은 마디째 푼다). 주석도 닫는 *\/ 까지(닫히지
+ * 않으면 끝까지) 그대로 넘기고, 그 안의 따옴표와 역슬래시는 보지 않는다. postcss 는 앞이나 뒤에 빈칸이 있는 주석만 값에서 걷고,
+ * 앞뒤가 모두 다른 낱말·괄호에 붙은 주석(center/* … *\/url(…), image-set(/* … *\/var(…)))은 값에 남기기 때문이다.
  */
 const revealHexEscapes = (text: string): string => {
 	const hex = /\\([0-9a-fA-F]{1,6})(?:\r\n|[ \t\n\r\f])?/y;
@@ -82,6 +84,13 @@ const revealHexEscapes = (text: string): string => {
 	let index = 0;
 	while (index < text.length) {
 		const char = text.charAt(index);
+		if (quote === null && text.startsWith('/*', index)) {
+			const close = text.indexOf('*/', index + 2);
+			const end = close === -1 ? text.length : close + 2;
+			out += text.slice(index, end);
+			index = end;
+			continue;
+		}
 		if (char === '\\') {
 			hex.lastIndex = index;
 			const match = quote === null ? hex.exec(text) : null;
