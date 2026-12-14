@@ -121,12 +121,25 @@ export class Deck {
 
 // ---------- 장면 메타 ----------
 
-/** 펴기가 쓰는 장면 메타: 장면 id 와 멈춤점에 dur 가 없을 때의 이동 시간 */
+/** 나눠서 이어 가기(continue)로 다시 들어올 수 있는 장면. 장면 메타의 continuable 이 true 다 */
+export class Continuable {
+	declare private readonly nominal: void;
+}
+
+/** 이어 가기로 다시 들어올 수 없는 장면. 장면 메타의 continuable 이 false 다 */
+export class NotContinuable {
+	declare private readonly nominal: void;
+}
+
+export type Continuation = Continuable | NotContinuable;
+
+/** 펴기가 쓰는 장면 메타: 장면 id, 멈춤점에 dur 가 없을 때의 이동 시간, 이어 가기를 받는지 */
 export class SceneMeta {
 	declare private readonly nominal: void;
 	constructor(
 		readonly id: SceneId,
-		readonly beatDur: Millis
+		readonly beatDur: Millis,
+		readonly continuation: Continuation
 	) {}
 }
 
@@ -209,6 +222,12 @@ export class NoPart {
 	declare private readonly nominal: void;
 }
 
+/** 이 구간의 장면이 이어 가기를 받지 않는다(장면 메타의 continuable 이 false) */
+export class SceneNotContinuable {
+	declare private readonly nominal: void;
+	constructor(readonly scene: SceneId) {}
+}
+
 /** 앞쪽에 같은 part 의 구간이 없다 */
 export class NoSource {
 	declare private readonly nominal: void;
@@ -235,7 +254,7 @@ export class EndDiffers {
 	) {}
 }
 
-export type PairWarning = NoPart | NoSource | SceneDiffers | EndDiffers;
+export type PairWarning = SceneNotContinuable | NoPart | NoSource | SceneDiffers | EndDiffers;
 
 /** 짝이 맞지 않는 이어 가기. 그리는 쪽은 교차 전환으로 그린다 */
 export class Unpaired {

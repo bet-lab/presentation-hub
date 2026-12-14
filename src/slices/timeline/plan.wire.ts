@@ -11,6 +11,7 @@ import {
 	NotContinuing,
 	Paired,
 	SceneDiffers,
+	SceneNotContinuable,
 	Unpaired,
 	Unset,
 	type PairWarning,
@@ -51,6 +52,9 @@ export type TimelineJson = {
 // ---------- 쓰기 ----------
 
 const warningText = (warning: PairWarning): string => {
+	if (warning instanceof SceneNotContinuable) {
+		return `장면 ${warning.scene.text} 은 이어 가기(continue)로 다시 들어오지 못한다(장면 메타의 continuable 이 false). 교차 전환으로 그린다. 전환을 바꾸거나 장면이 이어 가기를 받게 한다`;
+	}
 	if (warning instanceof NoPart) {
 		return '이어 가기(continue)의 원본이 없다. 이 구간에 part 가 없어 교차 전환으로 그린다. 원본 구간과 같은 part 를 적거나 전환을 바꾼다';
 	}

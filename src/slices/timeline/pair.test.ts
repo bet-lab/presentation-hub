@@ -1,8 +1,9 @@
-// 이어 가기의 짝: 원본은 앞쪽의 가장 가까운 같은 part 구간이고, 장면 id 와 끝 진행도가 맞아야 짝이다.
+// 이어 가기의 짝: 장면이 이어 가기를 받아야 하고(continuable), 원본은 앞쪽의 가장 가까운 같은 part 구간이며, 장면 id 와
+// 끝 진행도가 맞아야 짝이다.
 import { describe, expect, it } from 'vitest';
 import { expandDeck, type JsonValue, type SceneMetaListJson, type SegmentPlanJson } from './index.ts';
 
-const meta = (id: string, kind: 'continuous' | 'slide') => ({
+const meta = (id: string, kind: 'continuous' | 'slide', continuable = kind === 'continuous') => ({
 	id,
 	version: 1,
 	name: id,
@@ -11,12 +12,18 @@ const meta = (id: string, kind: 'continuous' | 'slide') => ({
 	anchors: [],
 	beats: null,
 	beatDur: 800,
-	continuable: kind === 'continuous',
+	continuable,
 	variantOf: null
 });
 
 const SCENES: SceneMetaListJson = {
-	scenes: [meta('quote-card', 'slide'), meta('river-map', 'continuous'), meta('steps-path', 'continuous')]
+	scenes: [
+		meta('quote-card', 'slide'),
+		meta('river-map', 'continuous'),
+		meta('steps-path', 'continuous'),
+		// 이어지는 장면이지만 이어 가기로 다시 들어오지 못한다
+		meta('still-map', 'continuous', false)
+	]
 };
 
 type Over = { range?: [number, number]; beats?: number[]; part?: string; continues?: boolean; scene?: string };
@@ -124,6 +131,37 @@ describe('이어 가기의 짝', () => {
 		);
 		expect(nearestFails[2]?.continueFrom).toBeNull();
 		expect(nearestFails[2]?.warnings).toEqual([expect.stringContaining('"b"')]);
+	});
+
+	it('장면 메타의 continuable 이 false 인 장면은 짝이 맞지 않고, 그 까닭을 다른 조건보다 먼저 말한다', () => {
+		const list = plans(
+			segment('first', { scene: 'still-map', range: [0, 0.5], beats: [0.5], part: 'still' }),
+			segment('second', { scene: 'still-map', range: [0.5, 1], beats: [1], part: 'still', continues: true })
+		);
+		expect(pairing(list)).toEqual([
+			[null, 0],
+			[null, 1]
+		]);
+		expect(list[1]?.warnings[0]).toContain('still-map');
+		expect(list[1]?.warnings[0]).toContain('continuable');
+		// part 가 없어도, 앞에 원본이 없어도 이어 가기를 받지 않는다는 까닭 하나만 적는다
+		const alone = plans(
+			segment('no-part', { scene: 'still-map', range: [0.5, 1], beats: [1], continues: true }),
+			segment('no-source', { scene: 'still-map', range: [0.5, 1], beats: [1], part: 'none', continues: true })
+		);
+		expect(alone.map((p) => p.warnings)).toEqual([[list[1]?.warnings[0]], [list[1]?.warnings[0]]]);
+	});
+
+	it('메타 목록에 없는 장면은 설계의 조건 셋으로만 본다', () => {
+		const list = plans(
+			segment('first', { scene: 'lost-map', range: [0, 0.5], beats: [0.5], part: 'lost' }),
+			segment('second', { scene: 'lost-map', range: [0.5, 1], beats: [1], part: 'lost', continues: true })
+		);
+		expect(list.map((p) => p.sceneFound)).toEqual([false, false]);
+		expect(pairing(list)).toEqual([
+			[null, 0],
+			[0, 0]
+		]);
 	});
 
 	it('이어 가기가 아닌 구간은 part 가 있어도 continueFrom 이 null 이고 경고가 없다', () => {

@@ -16,7 +16,12 @@ const meta = (id: string, kind: 'continuous' | 'slide', beatDur: number) => ({
 });
 
 const SCENES: SceneMetaListJson = {
-	scenes: [meta('bar-chart', 'slide', 700), meta('quote-card', 'slide', 800), meta('river-map', 'continuous', 900)]
+	scenes: [
+		meta('bar-chart', 'slide', 700),
+		meta('hill-map', 'continuous', 700),
+		meta('quote-card', 'slide', 800),
+		meta('river-map', 'continuous', 900)
+	]
 };
 
 const segment = (id: string, scene: string, over: { [key: string]: JsonValue } = {}) => ({
@@ -116,9 +121,9 @@ describe('정지 자리', () => {
 		const timeline = expanded(
 			deck(
 				segment('river-a', 'river-map', { range: [0, 0.5], beats: [{ at: 0.5 }], part: 'river' }),
-				segment('hill-a', 'bar-chart', { range: [0, 0.5], beats: [{ at: 0.25 }, { at: 0.5 }], part: 'hill' }),
+				segment('hill-a', 'hill-map', { range: [0, 0.5], beats: [{ at: 0.25 }, { at: 0.5 }], part: 'hill' }),
 				segment('river-b', 'river-map', { range: [0.5, 1], beats: [{ at: 1 }], enter: { kind: 'continue' }, part: 'river' }),
-				segment('hill-b', 'bar-chart', { range: [0.5, 1], beats: [{ at: 1 }], enter: { kind: 'continue' }, part: 'hill' })
+				segment('hill-b', 'hill-map', { range: [0.5, 1], beats: [{ at: 1 }], enter: { kind: 'continue' }, part: 'hill' })
 			)
 		);
 		expect(timeline.stops.map((s) => [s.segment, s.at])).toEqual([

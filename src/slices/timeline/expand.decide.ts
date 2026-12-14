@@ -84,7 +84,7 @@ export function expandDeck(deck: Deck, scenes: SceneMetas): Timeline {
 			stops.push(new Stop(at, beat.at, total, move, waitOf(beat)));
 		}
 		if (part !== null) partElapsed.set(part, total);
-		plans.push(new SegmentPlan(segment, scene, enter, pairContinuation(deck.segments, at)));
+		plans.push(new SegmentPlan(segment, scene, enter, pairContinuation(deck.segments, at, scene)));
 	}
 	return new Timeline(deck, plans, stops);
 }
