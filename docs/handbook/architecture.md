@@ -4,7 +4,7 @@
 
 > **한눈에**
 >
-> 현재 `main`에 있는 코드는 리포 골격, 아키텍처 테스트, `scene-kit`의 최소판, 기본 장면 `title`, 그리고 1단계의 슬라이스 다섯(`scene-catalog`, `stage-build`, `stage`의 최소판, `presenter-link`, 시험용 셸만 굽는 `bake`의 최소판)과 이들을 잇는 허브 서버 배선이다. 발표 앱 셸과 `pnpm bake` 명령, 2단계 이후의 슬라이스, `hub-ui`는 아직 없으므로, 이 문서의 아키텍처는 대부분 채택한 목표다. 1단계에서 고정하는 구조와 그중 이미 들어온 것은 문서 마지막 절 「1단계가 고정하는 구조」에 따로 정리했다. 덱·장면·전환 같은 도메인 용어는 [도메인 모델](domain.md)에서 정의한다.
+> 현재 `main`에 있는 코드는 리포 골격, 아키텍처 테스트, `scene-kit`의 최소판, 기본 장면 `title`, 그리고 1단계의 슬라이스 다섯(`scene-catalog`, `stage-build`, `stage`의 최소판, `presenter-link`, 시험용 셸만 굽는 `bake`의 최소판)과 이들을 잇는 허브 서버 배선이다. 2단계에서는 지금까지 `scene-kit`의 `core` 면과 새 칸·이징·씨앗 난수·테마 계약의 이름 목록, 세대 목록의 장면 메타가 들어왔다(「[2단계에서 들어온 것](#2단계에서-들어온-것)」). 발표 앱 셸과 `pnpm bake` 명령, 2단계부터의 새 슬라이스, `hub-ui`는 아직 없으므로, 이 문서의 아키텍처는 대부분 채택한 목표다. 1단계에서 고정하는 구조와 그중 이미 들어온 것은 문서 마지막 절 「1단계가 고정하는 구조」에 따로 정리했다. 덱·장면·전환 같은 도메인 용어는 [도메인 모델](domain.md)에서 정의한다.
 
 ## 1차 구조: 서로 import하지 않는 슬라이스
 
@@ -26,7 +26,7 @@ src/
 슬라이스 밖에는 세 영역만 둔다.
 
 - **`platform`.** git 쓰기, HTTP, 알림, 설정처럼 비즈니스 규칙을 모르는 기반이다. 어떤 덱이 유효한지, 어떤 요청이 열려 있는지 같은 판단은 슬라이스에 남는다.
-- **`scene-kit`.** 장면 작성자에게 공개하는 패키지다. 허브 안에서는 장면을 mount하는 `stage` 슬라이스만 import한다.
+- **`scene-kit`.** 장면 작성자에게 공개하는 패키지다. 면이 둘이다. `@presentation-hub/scene-kit`(`index.ts`)은 장면이 쓰는 전체 면이고, `@presentation-hub/scene-kit/core`(`core.ts`)는 거기서 Svelte 어댑터(`svelteScene`, `useHold`)를 뺀 면이다. `core.ts`에서 `svelte`로 가는 import 경로는 없다. 슬라이스 가운데서는 장면을 mount하는 `stage`만 import하고, `stage`는 `core` 면만 쓴다.
 - **`hub-ui`.** 허브 화면의 공용 부품(`ui/`, `parts/`)과 허브 토큰(`styles/`)이다. 도메인을 모르는 표현 부품만 둔다. 엔진이 아닌 슬라이스의 화면 파일과 `src/routes/`의 `.svelte`만 import한다. 플레이어 문서는 `styles/tokens.css` 하나만 싣는다. 사이드바, 헤더, 명령 팔레트 같은 허브 틀은 2단계에 만드는 `hub-shell` 슬라이스가 가진다. 출처: [ADR-0017](../adr/0017-hub-ui-base.md).
 
 슬라이스들이 함께 쓰는 공유 도메인 모듈은 두지 않는다. 덱 모델이나 id 타입도 공유하지 않는다. 공유 모듈은 모든 슬라이스의 변경 이유를 끌어모으기 때문이다. 어느 슬라이스에 둘지 애매한 코드는 나눈다.
@@ -77,7 +77,7 @@ src/
 | `index.server.ts` | 배선에 공개하는 서버 면 | 같은 슬라이스의 파일 |
 | `.test.ts` | 테스트 | 같은 슬라이스의 파일 |
 
-위 표는 리포 안의 대상에 대한 것이다. import의 대상은 적힌 이름이 아니라 풀린 경로로 가르므로, 작업 공간 패키지 `@presentation-hub/scene-kit`은 리포 안의 기반이다. 슬라이스 가운데 `stage`만 `scene-kit`을 import하고, 그 대상은 공개 진입점(`src/scene-kit/index.ts`)이 내보내는 값과 타입뿐이다. 바깥 패키지와 Node 내장 모듈은 역할마다 아래처럼 건다.
+위 표는 리포 안의 대상에 대한 것이다. import의 대상은 적힌 이름이 아니라 풀린 경로로 가르므로, 작업 공간 패키지 `@presentation-hub/scene-kit`은 리포 안의 기반이다. 슬라이스 가운데 `stage`만 `scene-kit`을 import한다. `stage`는 엔진 슬라이스라서 `svelte`로 가는 import 경로를 가질 수 없으므로, 값과 타입을 모두 `core` 면(`src/scene-kit/core.ts`)에서 가져온다. 배선은 두 공개 진입점(`index.ts`, `core.ts`)만 import하고 `scene-kit`의 안쪽 파일은 import하지 않는다. 바깥 패키지와 Node 내장 모듈은 역할마다 아래처럼 건다.
 
 | 접미사 | import할 수 있는 바깥 패키지와 내장 모듈 |
 | --- | --- |
@@ -222,13 +222,23 @@ iframe은 별도 문서라서 입력이 부모와 끊긴다. 그대로 두면 �
 
 출처: 1단계 세부 계획(`docs/superpowers/plans/2026-12-11-stage-1-skeleton.md`) 작업 6, 7, 9, 10, 12.
 
+### 2단계에서 들어온 것
+
+2단계는 진행 중이다. 아래는 지금까지 들어온 것이고, 덱과 재생의 슬라이스는 아직 없다.
+
+- **`scene-kit`의 두 면.** `package.json`의 `exports`가 `.`(`index.ts`)과 `./core`(`core.ts`)를 연다. `core.ts`는 장면 계약의 타입, `defineScene`, 칸(`text`, `media`, `number`, `color`, `select`, `list`), `configureMedia`·`mediaUrl`, `nextFrame`, 이징(`EASE_NAMES`, `ease`), 씨앗 난수(`seededRandom`), 테마 계약의 이름(`THEME_CONTRACT`, `THEME_COLOR_NAMES`), 두 캔버스(`CANVASES`), 장면 메타(`sceneMeta`와 그 꼴 `SceneMetaJson`·`FieldJson`)를 내보낸다. `index.ts`는 `core.ts` 전부에 Svelte 어댑터(`svelteScene`, `useHold`)를 더한 것이다. 장면은 `@presentation-hub/scene-kit`을 쓰고, `stage`는 `@presentation-hub/scene-kit/core`를 쓴다. 각 항목의 뜻은 [도메인 모델](domain.md#장면-계약)에 있다.
+- **장면 메타.** 세대 목록(`manifest.json`)의 `scenes[<id>].meta`에 그 장면의 선언에서 JSON으로 옮길 수 있는 부분이 실린다(id, 판, 이름, 종류, 칸, 앵커, 박자, 한 박자의 길이, 이어 가기 여부, 변형의 원본). 선언은 코드라서 평가해야 값이 나온다. 빌더는 장면 청크를 다 묶은 뒤, 같은 플러그인(같은 import 판정과 금지 API 검사, 같은 입력 사본)으로 묶음을 하나 더 만든다. 이 묶음의 장면 진입 모듈은 `mount` 대신 `sceneMeta(scene)`의 결과만 내보내므로 그리는 코드(`Scene.svelte`, `mount.ts`)가 들어가지 않는다. 빌더는 이 묶음을 별도 Node 프로세스에서 장면마다 차례로 불러 결과를 파일로 받는다. 그 프로세스에는 Node의 권한 모델(`--permission`)을 걸어, 묶음 폴더만 읽고 결과 파일만 쓰며 다른 프로세스를 띄우지 못하게 한다. 그래서 `scene.ts`는 DOM 없이 불러올 수 있어야 한다. 평가가 던지거나, 30초 안에 끝나지 않거나, 프로세스를 끝내거나, 얻은 값의 꼴이 맞지 않으면 그 장면을 `scene-definition`으로 거절하고, 그런 장면이 여럿이면 모두 알린다. 멈추거나 프로세스를 끝낸 장면이 있으면 그 뒤 차례의 장면은 평가하지 못하므로, 그 장면까지 드러난 것만 알린다. 메타 묶음과 평가 기록은 세대의 임시 폴더 안에서만 쓰고, 세대 폴더로 이름을 바꾸기 전에 지운다. 장면 메타의 꼴은 `scene-kit`의 `meta.ts`가 정본이고, `scene-kit`을 import할 수 없는 `stage-build`는 같은 꼴을 `.wire.ts`에 다시 적어 평가한 값과 세대 목록을 읽을 때 엄격하게(모르는 열쇠가 있으면 실패) 검사한다. 두 꼴이 같은지는 계약 테스트가 본다. `stage-build`의 `sceneMetasOf`가 지금 세대의 메타를 id 순으로 내주고, 세대가 없으면 빈 목록을 낸다.
+- **읽지 못하는 세대 폴더.** 캐시에 같은 세대 id의 폴더가 있어도 그 목록을 읽지 못하면(장면 메타가 없던 판이 만든 세대가 그렇다) 그 세대를 쓰지 않고 다시 빌드해 그 폴더를 새로 만든 것으로 바꾼다.
+
+출처: 2단계 세부 계획(`docs/superpowers/plans/2026-12-13-stage-2-playback.md`) 작업 2.
+
 ## 의존 방향
 
 ```text
-배선 (src/apps, src/routes) ──> 슬라이스의 공개 면(index.ts, index.server.ts), 다른 배선, platform(서버 배선만)
+배선 (src/apps, src/routes) ──> 슬라이스의 공개 면(index.ts, index.server.ts), 다른 배선, platform(서버 배선만), scene-kit의 공개 진입점(index.ts, core.ts)
 슬라이스의 화면 파일, src/routes의 .svelte ──> hub-ui
 슬라이스 ──> 같은 슬라이스의 파일, platform (서버 파일만)
-stage 슬라이스 ──> scene-kit
+stage 슬라이스 ──> scene-kit의 core 면(core.ts)
 장면 ──> scene-kit, svelte(허브의 것), 자기 리포지토리의 의존성, 같은 장면 루트의 파일
 platform, scene-kit, hub-ui ──> 슬라이스를 import하지 않는다
 platform ──> 배선을 import하지 않는다
@@ -245,11 +255,11 @@ platform ──> 배선을 import하지 않는다
 | 값 클래스와 경우별 클래스는 그 클래스만의 비공개 멤버를 가진다 | 구조가 같은 경우가 서로 대입되어, 빠짐없는 매칭이 경우를 가르지 못한다 |
 | `hub-ui`는 슬라이스·`platform`·`scene-kit`을 import하지 않고, 엔진이 아닌 슬라이스의 화면 파일과 `src/routes/`의 `.svelte`만 `hub-ui`를 import한다 | 표현 부품이 도메인에 묶이거나, 허브의 스타일이 플레이어와 장면에 섞인다 |
 | 슬라이스 안의 모든 파일은 역할 접미사를 가지고, 접미사가 허용한 리포 안의 대상과 바깥 패키지만 import한다 | 순수 코어가 입출력에 결합되어 단위 테스트로 검증할 수 없게 된다 |
-| `scene-kit`을 import하는 슬라이스는 `stage`뿐이다 | 장면 계약의 변경이 여러 슬라이스로 번진다 |
-| 엔진 슬라이스에는 `.svelte` 파일과 `.svelte.ts` 파일이 없고 `svelte`와 `svelte/*`를 import하지 않는다 | 발표 실행이 Svelte에 묶여, Svelte를 올릴 때 엔진과 덱이 영향을 받는다 |
+| `scene-kit`에 닿는 슬라이스는 `stage`뿐이다. `platform`처럼 슬라이스도 배선도 아닌 파일을 거쳐 닿는 경로도 센다. `stage`와 배선은 `scene-kit`의 공개 진입점(`index.ts`, `core.ts`)만 import한다 | 장면 계약의 변경이 여러 슬라이스로 번진다 |
+| 엔진 슬라이스에는 `.svelte`·`.svelte.ts`·`.svelte.js` 파일이 없고, 엔진 슬라이스의 파일에서 `svelte`로 가는 import 경로가 없다. `scene-kit`의 전체 면이나 `platform`을 거치는 경로, 타입만 가져오는 import도 센다. `scene-kit`의 `core.ts`에서도 그런 경로가 없다 | 발표 실행이 Svelte에 묶여, Svelte를 올릴 때 엔진과 덱이 영향을 받는다 |
 | 장면은 허브 내부 모듈을 import하지 않고, 금지한 시계·난수 API와 `import.meta.url`·워커를 쓰지 않는다 | 빌드가 실패하거나 반영이 거절된다 |
 
-슬라이스 사이의 JSON 형식이 어긋나지 않는지는 계약 테스트(`tests/contract/`)가 확인한다. 관문의 절차와 합격 기준은 [검증](verification.md#1단계-관문)에 있다.
+만드는 쪽과 읽는 쪽이 따로 적은 형식과 표가 어긋나지 않는지는 계약 테스트(`tests/contract/`)가 확인한다. 지금 있는 것은 장면 메타(`scene-kit`의 `sceneMeta`와 `stage-build`가 세대 목록에 싣는 꼴)와 이징 곡선의 계약이다. 관문의 절차와 합격 기준은 [검증](verification.md#1단계-관문)에 있다.
 
 출처: [ADR-0007](../adr/0007-zero-import-slices-and-wiring.md) 「아키텍처 테스트」.
 

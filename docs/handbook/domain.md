@@ -117,12 +117,48 @@ scenes/<장면 id>/
 `scene.ts`는 `defineScene`으로 장면을 선언한다. 선언에 포함되는 항목은 다음과 같다.
 
 - **식별 정보.** id, 버전(`version`), 표시 이름, 분류(`continuous` 또는 `slide`). 분류는 라이브러리 필터링에만 쓰며 엔진은 구분하지 않는다.
-- **필드 스키마(`props`).** 편집기는 이 선언으로 입력 UI를 자동 생성하고 검증 규칙도 여기서 얻는다. 미디어 필드 중 장면 코드가 픽셀을 직접 읽거나 WebGL 텍스처로 올리는 필드는 `pixels: true`로 표시한다.
-- **앵커(`anchors`).** 모핑 전환에서 짝을 맞출 요소 이름 목록이다.
+- **필드 스키마(`props`).** 편집기는 이 선언으로 입력 UI를 자동 생성하고 검증 규칙도 여기서 얻는다. 필드의 종류는 아래 표의 여섯이다. 미디어 필드 중 장면 코드가 픽셀을 직접 읽거나 WebGL 텍스처로 올리는 필드는 `pixels: true`로 표시한다.
+- **앵커(`anchors`).** 모핑 전환에서 짝을 맞출 요소 이름 목록이다. 비어 있지 않은 문자열의 배열이고 이름이 겹치지 않아야 한다.
 - **기본 멈춤점과 `beatDur`.** 새 구간 생성 시 적용할 기본 멈춤점과, 멈춤점에 이동 시간이 생략됐을 때 쓸 기본 이동 시간이다.
-- **`continuable`.** 구간 분할 후 '이어 가기' 전환으로 재진입할 수 있는지 여부다.
+- **`continuable`.** 구간 분할 후 '이어 가기' 전환으로 재진입할 수 있는지 여부다. `boolean`이다.
 - **`variantOf`.** 다른 장면의 변형이라면 원본 장면 id를 적는다.
-- **`migrate`.** 장면 버전이 올라갈 때 기존 `props` 데이터를 새 스키마로 변환하는 함수다.
+- **`migrate`.** 장면 버전이 올라갈 때 기존 `props` 데이터를 새 스키마로 변환하는 함수다. `version`이 1보다 크면 반드시 있어야 한다.
+
+| 필드 | 선언 | 덱의 `props`에 들어가는 값 |
+| --- | --- | --- |
+| 글 | `text({ label })` | 문자열 |
+| 미디어 | `media({ label, pixels? })` | `media:<sha256 64자>` 참조 |
+| 수 | `number({ label, min?, max?, step? })` | 유한한 수. `min`과 `max`를 적었으면 그 사이여야 한다. `step`은 편집기가 값을 올리고 내리는 폭이고 검증에는 쓰지 않는다. `min`은 `max`보다 클 수 없고 `step`은 0보다 커야 한다 |
+| 색 | `color({ label })` | 테마의 색 역할 이름 하나(`--color-accent` 같은 것). 고를 수 있는 이름은 `scene-kit`의 `THEME_COLOR_NAMES`다. 장면은 그 이름을 `var()`에 넣어 쓴다 |
+| 고르기 | `select({ label, options })` | `options`에 적은 문자열 가운데 하나. `options`는 하나 이상이고 겹치지 않아야 한다 |
+| 목록 | `list(item)` | 배열. 항목마다 `item` 필드의 값이다. 목록 안에 목록을 둘 수 있다 |
+
+`defineScene`은 선언의 꼴을 검사하고 틀리면 던진다. 세대 빌드는 `scene.ts`를 Node에서 평가해 이 검사를 돌리고, 평가가 던지거나 선언의 꼴이 틀리면 그 장면을 `scene-definition`으로 거절한다. 그래서 `scene.ts`는 불러올 때 DOM을 만지지 않는다(`document`, `window`를 쓰는 코드는 `Scene.svelte`나 `mount` 모듈에 둔다).
+
+**장면 메타.** 선언에서 JSON으로 옮길 수 있는 부분이다. 세대 목록의 장면마다 실리고([구조와 불변식](architecture.md#2단계에서-들어온-것)), 덱 검사와 편집기가 이것으로 장면을 안다. 적지 않은 항목은 빠지지 않고 `null`·`false`·빈 배열로 채워지므로 읽는 쪽이 열쇠의 유무를 가르지 않는다. `migrate`는 함수라서 싣지 않는다.
+
+```ts
+type SceneMetaJson = {
+  id: string;
+  version: number;
+  name: string;
+  kind: 'continuous' | 'slide';
+  fields: Record<string, FieldJson>; // 열쇠의 차례는 선언한 차례다
+  anchors: string[];
+  beats: number[] | null;
+  beatDur: number; // 적지 않으면 800
+  continuable: boolean;
+  variantOf: string | null;
+};
+
+type FieldJson =
+  | { kind: 'text'; label: string }
+  | { kind: 'media'; label: string; pixels: boolean }
+  | { kind: 'list'; item: FieldJson }
+  | { kind: 'number'; label: string; min: number | null; max: number | null; step: number | null }
+  | { kind: 'color'; label: string; options: string[] } // THEME_COLOR_NAMES
+  | { kind: 'select'; label: string; options: string[] };
+```
 
 장면은 프레임워크와 무관한 모듈이다. `mount(target, input)`을 내보내고, `mount`는 `update(input)`과 `destroy()`를 돌려준다. 엔진은 장면을 mount한 뒤 입력이 바뀔 때마다 `update`를 부르고, 구간이 무대에서 빠지면 `destroy`를 부른다. Svelte 컴포넌트로 쓴 장면(`Scene.svelte`)은 `scene-kit`의 어댑터가 이 계약으로 감싼다. canvas나 WebGL 장면은 Svelte 없이 세 함수를 직접 구현할 수 있다.
 
@@ -138,7 +174,7 @@ scenes/<장면 id>/
 | `phase` | `entering`, `active`, `leaving`, `idle` 중 하나 |
 | `mode` | `present`, `edit`, `capture` 중 하나 |
 | `seed` | 구간의 난수 시드 |
-| `canvas` | 덱의 논리 캔버스 크기 |
+| `canvas` | 덱의 논리 캔버스 크기. 1280×720이나 1280×800이다(`scene-kit`의 `CANVASES`) |
 
 `props`와 `canvas`는 값으로 다룬다. 내용이 바뀌면 엔진은 새 객체를 넘기고, 넘긴 객체를 제자리에서 고치지 않는다. `scene-kit`의 Svelte 어댑터는 `props`는 같은 객체이면, `canvas`는 가로·세로가 같으면 바뀐 것이 없다고 본다. 그래서 진행도만 바뀌는 매 프레임 갱신에서 `props`나 `canvas`를 읽는 효과를 다시 돌리지 않는다.
 
@@ -165,7 +201,8 @@ scenes/<장면 id>/
 | 상호작용 움직임 | 호버, 버튼 누름 | CSS `transition`으로 쓸 수 있다 |
 
 - **엔진이 제어하는 CSS.** 엔진은 `document.getAnimations()`로 실행 중인 CSS 애니메이션과 전환을 가져와 제어한다. 정지 지점으로 건너뛰거나 캡처할 때 CSS 애니메이션의 시각을 기준 시각에 맞추고, 실행 중인 전환을 끝 상태로 넘긴다. 앞으로 재생하는 동안에는 브라우저 시계로 흐르게 둔다. 그래서 평범하게 쓴 `@keyframes`와 호버 전환을 장면에서 그대로 쓸 수 있다.
-- **금지하는 시계와 난수.** 엔진이 제어할 수 없는 JS 시계는 장면에서 쓰지 않는다. `setTimeout`, `setInterval`, 장면이 직접 실행하는 `requestAnimationFrame` 루프, `Date.now`, `performance.now`, Svelte의 `tweened`와 `spring`이 해당한다. `Math.random`도 쓰지 않고 난수는 `seed`에서 만든다. 장면 파일의 AST 검사가 이를 거절한다. 검사는 한 번 부르는 `requestAnimationFrame`과 루프를 가를 수 없어 이름을 막으므로, 한 프레임을 기다려야 하는 장면은 `scene-kit`의 `nextFrame()`을 쓴다. 검사가 보는 것은 장면 폴더의 파일이 직접 부르는 것, 별칭으로 부르는 것, `window.`·`globalThis.`를 거쳐 부르는 것이다. 장면이 import한 패키지의 안쪽은 장면 계약 검사의 픽셀 대조가 맡는다.
+- **금지하는 시계와 난수.** 엔진이 제어할 수 없는 JS 시계는 장면에서 쓰지 않는다. `setTimeout`, `setInterval`, 장면이 직접 실행하는 `requestAnimationFrame` 루프, `Date.now`, `performance.now`, Svelte의 `tweened`와 `spring`이 해당한다. `Math.random`도 쓰지 않고 난수는 `seed`에서 만든다. `scene-kit`의 `seededRandom(seed)`가 `seed`(0 이상 2³²−1 이하의 정수)에서 0 이상 1 미만의 수열을 내는 함수를 만들며, 같은 `seed`는 어느 기기에서든 같은 수열을 낸다(mulberry32). 장면 파일의 AST 검사가 금지한 시계와 `Math.random`을 거절한다. 검사는 한 번 부르는 `requestAnimationFrame`과 루프를 가를 수 없어 이름을 막으므로, 한 프레임을 기다려야 하는 장면은 `scene-kit`의 `nextFrame()`을 쓴다. `nextFrame()`은 다음 프레임이 그려진 뒤 끝난다. 숨은 문서(뒤로 간 탭, 접힌 창)에서는 브라우저가 프레임을 주지 않으므로, 부를 때 문서가 숨어 있으면(`document.visibilityState === 'hidden'`) 16ms 뒤에 끝나고, 프레임을 기다리는 사이에 문서가 숨으면 그때 끝난다. 검사가 보는 것은 장면 폴더의 파일이 직접 부르는 것, 별칭으로 부르는 것, `window.`·`globalThis.`를 거쳐 부르는 것이다. 장면이 import한 패키지의 안쪽은 장면 계약 검사의 픽셀 대조가 맡는다.
+- **이징.** 이징의 이름은 `linear`, `ease`, `ease-in`, `ease-out`, `ease-in-out` 다섯이고, 곡선은 CSS의 같은 이름과 같은 3차 베지어다. 장면은 `scene-kit`의 `ease(name, t)`로 진행 `t`에서의 값을 얻는다. `t`는 0과 1 사이로 자르고, 모르는 이름은 던진다. 이름의 목록은 `EASE_NAMES`다. 덱의 움직임을 재는 쪽이 따로 갖는 곡선과 이름·견본 값이 같은지는 계약 테스트가 본다.
 - **등장 효과.** "요소가 생기면 300ms 동안 페이드" 같은 시작 방식은 쓸 수 없다. 등장은 진행도의 함수로 쓴다. 이야기 움직임에 CSS `transition`을 잘못 건 경우는 정적 검사로 가리기 어려워, 장면 계약 검사가 여러 경로로 같은 정지 지점에 도착해 화면을 대조하는 단계에서 드러난다.
 - **아직 정하지 않은 것.** Svelte의 `transition:`·`in:`·`out:`·`animate:` 지시자는 요소가 생기고 사라질 때 실행되는 구조라, 엔진이 같은 방식으로 제어할 수 있는지 2단계에서 확인한 뒤 정한다. 그때까지 장면에서 쓰지 않는다.
 
@@ -274,7 +311,34 @@ scenes/<장면 id>/
 - **레이아웃 값.** 바깥 여백, 제목 영역(위치, 최대 너비, 제목 아래 간격), 단 그리드(단 수, 단 간격), 쪽 번호·출처 줄의 위치와 타이포그래피 역할. 값은 논리 px 기준이며 두 캔버스 크기(16:9, 16:10)가 같은 값을 쓰고 남는 세로 여백은 장면이 배분한다.
 - **차트 스타일.** 축과 눈금선의 색상·두께, 데이터 계열 색상 순서, 강조 계열 색상, 차트 텍스트 역할, 고정폭 숫자(tabular-nums) 사용 여부.
 
-테마가 정의하고 장면이 참조하는 CSS 변수 이름 목록은 `scene-kit`이 내보내는 `themeContract`가 정본이며, 모든 테마는 이 목록의 변수를 빠짐없이 정의해야 한다. 기존 테마에 없는 새 변수를 `themeContract`에 추가할 때는 허브 버전을 올리기 전에 콘텐츠 리포지토리의 테마부터 먼저 새 변수 값으로 채워 둔다. 그래야 어느 시점에도 기존 테마가 변수 완비 검사에 걸려 무대에서 제외되는 일이 없다.
+테마가 정의하고 장면이 참조하는 CSS 변수 이름 목록은 `scene-kit`이 내보내는 `THEME_CONTRACT`가 정본이며, 모든 테마는 이 목록의 변수를 빠짐없이 정의해야 한다. 기존 테마에 없는 새 변수를 `THEME_CONTRACT`에 추가할 때는 허브 버전을 올리기 전에 콘텐츠 리포지토리의 테마부터 먼저 새 변수 값으로 채워 둔다. 그래야 어느 시점에도 기존 테마가 변수 완비 검사에 걸려 무대에서 제외되는 일이 없다.
+
+지금 있는 것은 이름 목록이다. 기본 테마(`src/themes/default/`)와 테마가 이 목록을 다 정의하는지 보는 검사는 아직 없다. `THEME_CONTRACT`의 이름은 120개이고 아래 갈래로 나뉜다. 글자·색·간격·반지름·전환의 이름은 앞선 Svelte 발표 엔진의 테마 변수 이름을 따르고, 배치 값과 차트 꼴의 이름은 같은 이름 규칙으로 새로 정했다. 색 역할의 이름 13개는 `THEME_COLOR_NAMES`로도 내보내며, 색 필드의 값이 이 가운데 하나다.
+
+| 갈래 | 이름 | 값의 뜻 |
+| --- | --- | --- |
+| 글꼴 | `--font-sans`, `--font-heading`, `--font-mono` | 본문, 제목, 고정폭 글꼴의 `font-family` |
+| 글자 크기 단계 | `--font-size-xs`, `-sm`, `-base`, `-md`, `-lg`, `-xl`, `-2xl`, `-3xl`, `-4xl`, `-5xl`, `-6xl`, `-7xl`, `-8xl` | 작은 것에서 큰 것으로 가는 글자 크기(논리 px) |
+| 글자 역할의 크기 | `--font-title-large`, `--font-subtitle`, `--font-body-small`, `--font-number-huge` | 큰 제목, 부제, 작은 본문, 큰 숫자의 글자 크기 |
+| 굵기 | `--font-weight-light`, `-normal`, `-medium`, `-semibold`, `-bold`, `-extrabold`, `-title`, `-subtitle`, `-body` | `font-weight`. 뒤의 셋은 제목, 부제, 본문 역할의 굵기다 |
+| 줄 높이 | `--leading-none`, `-tight`, `-snug`, `-normal`, `-relaxed`, `-loose`, `-title-hero`, `-title-content` | `line-height`. 뒤의 둘은 큰 제목(`hero`)과 내용 장 제목(`content`)의 줄 높이다 |
+| 자간 | `--tracking-tight`, `-normal`, `-wide`, `-title-hero`, `-title-content` | `letter-spacing`. 뒤의 둘은 같은 두 제목 역할의 자간이다 |
+| 목록 | `--list-line-height`, `--list-item-gap` | 글머리 목록의 줄 높이와 항목 사이 간격 |
+| 색 역할 | `--color-text-primary`, `-text-secondary`, `-text-muted`, `-slide-bg`, `-surface`, `-border`, `-accent`, `-accent-light`, `-accent-muted`, `-success`, `-success-bg`, `-danger`, `-danger-bg` | 글자 색 셋, 낱장 바탕, 면, 테두리, 강조색과 그 옅은 색 둘, 좋음과 나쁨의 색과 그 바탕 |
+| 간격 | `--spacing-0`~`-8`, `-10`, `-12`, `-14`, `-16`, `-20`, `-24`, `--spacing-element-gap`, `--gap-sm`, `-md`, `-lg`, `-xl` | 간격 단계(논리 px)와 요소 사이 기본 간격, 묶음 사이 간격 넷 |
+| 반지름 | `--radius-xs`, `-sm`, `-md`, `-lg`, `-xl`, `-full` | 모서리 반지름 |
+| 전환 | `--transition-fast`, `-normal`, `-slow` | 길이와 곡선을 함께 적은 값(CSS `transition`에 그대로 넣는다). 상호작용 움직임에 쓴다 |
+| 배치 값 | `--layout-margin-top`, `-bottom`, `-left`, `-right` | 낱장의 바깥 여백(논리 px) |
+|  | `--layout-title-top`, `-title-align`, `-title-max-width`, `-title-gap` | 제목 윗변의 자리, 제목의 가로 정렬(`text-align` 값), 최대 너비, 제목 아래 간격 |
+|  | `--layout-columns`, `--layout-column-gap` | 단 수(정수)와 단 사이 간격 |
+|  | `--layout-page-number-align`, `-bottom`, `-font-size`, `-color` | 쪽 번호 줄의 가로 정렬, 아래에서의 거리, 글자 크기, 색 |
+|  | `--layout-source-align`, `-bottom`, `-font-size`, `-color` | 출처 줄의 가로 정렬, 아래에서의 거리, 글자 크기, 색 |
+| 차트 꼴 | `--chart-axis-color`, `--chart-axis-width`, `--chart-grid-color`, `--chart-grid-width` | 축과 눈금선의 색과 두께 |
+|  | `--chart-series-1`~`-6`, `--chart-highlight-color` | 데이터 계열 색의 차례 여섯과 강조 계열의 색 |
+|  | `--chart-tick-font-size`, `-tick-color`, `-label-font-size`, `-label-color` | 눈금 글자와 라벨 글자의 크기와 색 |
+|  | `--chart-font-variant-numeric` | 차트 숫자의 `font-variant-numeric` 값. 고정폭 숫자를 쓰는 테마는 `tabular-nums`다 |
+
+엔진 화면의 값(`--control-*`, `--progress-*`, `--z-*`)과 장면이 `--scene-*`로 직접 갖는 값(그림자, 유리 효과)은 이 목록에 없다. 차트 꼴의 이름은 아직 쓰는 장면이 없어, 차트 장면을 지을 때 한 번 고칠 수 있다. 그때는 콘텐츠 리포지토리의 테마를 먼저 옮긴다.
 
 **폰트.** 정적 HTML 굽기 시 폰트를 서브세팅(subsetting)해 HTML 안에 내장하므로, 웹 임베딩과 서브세팅을 라이선스가 허용하는 폰트만 사용한다. 폰트마다 라이선스 정보를 해당 폰트 폴더에 기록한다. `@font-face`의 폰트 패밀리 이름과 `@keyframes` 이름은 문서 전역에 적용되므로, 서로 다른 테마의 이름이 충돌하지 않도록 이름에 테마 id 접두사를 붙인다.
 

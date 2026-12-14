@@ -91,6 +91,50 @@ describe('buildGeneration', () => {
 		expect(result.manifest.id).toMatch(/^[0-9a-f]{16}$/);
 	});
 
+	it('manifest 의 장면마다 scene.ts 를 평가해 얻은 meta 가 있고, 평가에 쓴 묶음은 세대 폴더에 남지 않는다', async () => {
+		const scenes = sharedBuild.manifest.scenes;
+		expect(Object.keys(scenes).sort()).toEqual(['lerp-card', 'media-card', 'probe-media', 'raw-canvas', 'sample-card', 'title']);
+		expect(scenes['probe-media']?.meta).toEqual({
+			id: 'probe-media',
+			version: 1,
+			name: '매체 탐침',
+			kind: 'continuous',
+			fields: {
+				clip: { kind: 'media', label: '영상', pixels: false },
+				texture: { kind: 'media', label: '텍스처', pixels: true }
+			},
+			anchors: [],
+			beats: null,
+			beatDur: 800,
+			continuable: false,
+			variantOf: null
+		});
+		expect(scenes.title?.meta).toMatchObject({ id: 'title', kind: 'slide', fields: { title: { kind: 'text', label: '제목' } } });
+		// 디스크의 manifest.json 도 같은 값이다
+		const onDisk = JSON.parse(await readFile(join(sharedBuild.dir, 'manifest.json'), 'utf8'));
+		for (const id of Object.keys(scenes)) expect(onDisk.scenes[id].meta, id).toEqual(scenes[id]?.meta);
+		// 메타를 얻으려고 묶은 모듈과 평가 기록은 세대의 파일이 아니다
+		const files = await listFiles(sharedBuild.dir);
+		expect(files.filter((f) => f.endsWith('.mjs') || f.endsWith('.jsonl') || f.startsWith('.'))).toEqual([]);
+		expect((await readdir(join(sharedCache, 'generations'))).filter((name) => name.startsWith('.'))).toEqual([]);
+	});
+
+	it('meta 를 싣기 전의 판이 만든 manifest.json 이 같은 세대 폴더에 있으면 새로 만든 세대로 바꾼다', async () => {
+		const content = await newContent();
+		const cache = await newCache();
+		const first = await mustBuild(content.root, cache);
+		const file = join(first.dir, 'manifest.json');
+		const old = JSON.parse(await readFile(file, 'utf8'));
+		for (const id of Object.keys(old.scenes)) delete old.scenes[id].meta;
+		await writeFile(file, JSON.stringify(old));
+
+		const again = await mustBuild(content.root, cache);
+		expect(again.dir).toBe(first.dir);
+		expect(again.manifest).toEqual(first.manifest);
+		expect(JSON.parse(await readFile(file, 'utf8'))).toEqual(first.manifest);
+		expect((await readdir(join(cache, 'generations'))).filter((name) => name.startsWith('.'))).toEqual([]);
+	});
+
 	it('리포 밖 복사본에서 lerp-card 의 d3-interpolate 가 내용 폴더의 node_modules 에서 풀린다', async () => {
 		// 허브는 이 패키지에 의존하지 않는다
 		expect(existsSync(join(HUB, 'node_modules/d3-interpolate'))).toBe(false);

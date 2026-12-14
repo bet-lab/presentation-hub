@@ -137,11 +137,18 @@ export class FsPath {
 	}
 }
 
-/** 세대 폴더의 manifest.json 꼴. 경로는 세대 폴더 기준의 상대 경로다. */
+/** JSON 으로 옮길 수 있는 값 */
+export type JsonValue = string | number | boolean | null | JsonValue[] | { [key: string]: JsonValue };
+
+/**
+ * 세대 폴더의 manifest.json 꼴. 경로는 세대 폴더 기준의 상대 경로다.
+ * meta 는 장면 메타(장면 선언에서 JSON 으로 옮긴 부분)다. 여기서는 JSON 객체로만 다루고,
+ * 그 꼴은 경계(generation.wire.ts 의 SceneMetaJson)가 읽고 쓸 때 본다.
+ */
 export type ManifestJson = {
 	id: string;
 	player: { html: string; js: string; css: string[] };
-	scenes: Record<string, { js: string; css: string[]; preview: unknown }>;
+	scenes: Record<string, { js: string; css: string[]; preview: unknown; meta: { [key: string]: JsonValue } }>;
 	themes: Record<string, { css: string }>;
 };
 

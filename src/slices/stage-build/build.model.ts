@@ -69,6 +69,15 @@ export class SceneIdMismatch {
 	constructor(readonly scene: SceneName) {}
 }
 
+/** scene.ts 를 평가하지 못했거나, 평가해 얻은 선언의 꼴이 틀렸다 */
+export class SceneDefinitionInvalid {
+	declare private readonly nominal: void;
+	constructor(
+		readonly scene: SceneName,
+		readonly detail: Detail
+	) {}
+}
+
 /** 두 테마 뿌리에 같은 id 가 있다 */
 export class DuplicateThemeId {
 	declare private readonly nominal: void;
@@ -109,6 +118,7 @@ export type Rejection =
 	| ForbiddenApi
 	| ContentDeclaresHubPackage
 	| SceneIdMismatch
+	| SceneDefinitionInvalid
 	| DuplicateThemeId
 	| ThemeOutsideRoot
 	| AsyncCss

@@ -1,6 +1,6 @@
 ---
 name: presentation-hub-authoring-scenes
-description: 발표 허브의 내용 폴더에서 장면(scenes/<장면 id>/)을 새로 만들거나 고칠 때 쓴다. 장면 폴더의 파일과 scene.ts 선언, 장면이 받는 입력 일곱 값, 되감기 불변식과 금지한 시계·난수 API, 매체 주소(mediaUrl), 쓸 수 있는 import, 검사 명령(.hub/check), 화면 규칙을 담는다.
+description: 발표 허브의 내용 폴더에서 장면(scenes/<장면 id>/)을 새로 만들거나 고칠 때 쓴다. 장면 폴더의 파일과 scene.ts 선언(칸 여섯 종류), 장면이 받는 입력 일곱 값, 되감기 불변식과 금지한 시계·난수 API, 씨앗 난수(seededRandom)와 이징(ease), 매체 주소(mediaUrl), 쓸 수 있는 import, 검사 명령(.hub/check), 화면 규칙을 담는다.
 ---
 
 # 장면 작성
@@ -86,7 +86,24 @@ export default defineScene({
 - `id` 는 폴더 이름과 같은 글자를 따옴표 안에 그대로 적는다. 상수나 계산한 값으로 적거나, 그 뒤에 펼침(`...`)이나 계산한 이름의 칸을 두면 빌드가 거절한다.
 - `version` 은 1 이상의 정수다. `props` 의 꼴을 바꾸면 올린다.
 - `kind` 는 `slide` 나 `continuous` 다. 장면 목록을 거르는 데만 쓴다.
-- `props` 의 칸은 `text({ label })`, `media({ label, pixels })`, `list(<칸>)` 이다. 장면 코드가 그림의 픽셀을 직접 읽거나 WebGL 텍스처로 올리는 매체 칸에는 `pixels: true` 를 준다.
+- `props` 의 칸은 아래 여섯 가운데서 고른다. 칸마다 `label`(편집 화면에 보일 이름)을 적는다.
+
+  | 칸 | 선언 | 장면이 받는 값 |
+  | --- | --- | --- |
+  | 글 | `text({ label })` | 문자열 |
+  | 매체 | `media({ label, pixels })` | `media:<sha256>` 참조. 장면 코드가 그림의 픽셀을 직접 읽거나 WebGL 텍스처로 올리는 칸에는 `pixels: true` 를 준다 |
+  | 수 | `number({ label, min, max, step })` | 유한한 수. `min`·`max`·`step` 은 필요한 것만 적는다. `min` 은 `max` 보다 클 수 없고 `step` 은 0 보다 크다 |
+  | 색 | `color({ label })` | 테마의 색 이름 하나(`--color-accent` 같은 것). CSS 에서 `var()` 에 넣어 쓴다(`style:color="var({props.accent})"`) |
+  | 고르기 | `select({ label, options })` | `options` 에 적은 문자열 가운데 하나. `options` 는 하나 이상이고 겹치지 않는다 |
+  | 목록 | `list(<칸>)` | 배열. 항목마다 안에 적은 칸의 값이다 |
+
+- 그 밖에 적을 수 있는 것은 아래다. 필요한 것만 적는다.
+  - `anchors`: 모핑 전환에서 짝을 맞출 요소 이름의 배열. 이름은 비지 않고 겹치지 않는다.
+  - `beats`: 새 구간에 줄 기본 멈춤점. 0 보다 크고 1 이하인 수가 커지는 차례로 놓이고 1 로 끝난다. `beatDur` 는 멈춤점 사이의 기본 이동 시간(ms)이고, 적지 않으면 800 이다.
+  - `continuable`: 구간을 나눈 뒤 '이어 가기'로 다시 들어올 수 있으면 `true`.
+  - `variantOf`: 변형 장면(`<원본 id>--<변형 이름>`)이면 원본 id.
+  - `migrate`: 앞 판의 `props` 를 지금 꼴로 옮기는 함수 `(props, from) => props`. `version` 이 1 보다 크면 꼭 있어야 한다.
+- 빌드는 `scene.ts` 를 Node 에서 불러 선언을 읽는다. 그래서 `scene.ts` 는 불러올 때 `document`·`window` 같은 DOM 을 만지지 않는다. 그리는 코드는 `Scene.svelte` 나 `mount.ts` 에 둔다. 선언의 꼴이 틀리거나 불러오다 던지면 빌드가 `scene-definition` 으로 거절하고 까닭을 적는다.
 
 ## 장면이 받는 입력
 
@@ -99,8 +116,8 @@ export default defineScene({
 | `props` | 장면에 넣은 내용. `scene.ts` 의 `props` 칸 이름으로 읽는다 |
 | `phase` | `entering`, `active`, `leaving`, `idle` 가운데 하나 |
 | `mode` | `present`, `edit`, `capture` 가운데 하나 |
-| `seed` | 난수의 씨앗 |
-| `canvas` | 논리 캔버스 크기. 폭 1280, 높이 720 또는 800 |
+| `seed` | 난수의 씨앗. 0 이상 2³²−1 이하의 정수 |
+| `canvas` | 논리 캔버스 크기. 1280×720(16:9)이나 1280×800(16:10)이다. 장면은 두 크기에서 모두 그려지게 쓴다 |
 
 - `props` 와 `canvas` 는 값이다. 받은 객체를 고치지 않는다. 내용이 바뀌면 새 객체가 온다.
 - `props` 의 칸은 읽을 때 꼴을 확인하고, 없거나 꼴이 다르면 빈 값으로 그린다(`typeof props.title === 'string' ? props.title : ''`).
@@ -178,20 +195,27 @@ export const mount: Mount<Props> = (target, input) => {
 - `Date.now`, `performance.now`, `Math.random`
 - `svelte/motion` 모듈 전체(`tweened`, `spring` 등)
 
-한 프레임을 기다려야 하면 `scene-kit` 의 `nextFrame()` 을 쓴다. 난수는 `seed` 에서 만든다.
+한 프레임을 기다려야 하면 `scene-kit` 의 `nextFrame()` 을 쓴다. 다음 프레임이 그려진 뒤 끝나는 약속을 돌려주며, 탭이 뒤로 가 문서가 숨어 있을 때도 끝난다.
+
+**씨앗 난수.** 난수는 입력의 `seed` 를 `scene-kit` 의 `seededRandom(seed)` 에 넣어 만든다. 돌려받은 함수는 부를 때마다 0 이상 1 미만의 다음 수를 내고, 같은 `seed` 는 언제나 같은 수열을 낸다. 그릴 때마다 `seed` 에서 새로 만들어 처음부터 뽑는다. 앞 프레임에서 쓰던 함수를 이어 쓰면 거쳐 온 길에 따라 화면이 달라진다.
 
 ```ts
-// seed 하나로 늘 같은 수열을 내는 난수
-export function seeded(seed: number): () => number {
-	let state = seed >>> 0;
-	return () => {
-		state = (state + 0x6d2b79f5) >>> 0;
-		let t = state;
-		t = Math.imul(t ^ (t >>> 15), t | 1);
-		t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
-		return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
-	};
+import { seededRandom } from '@presentation-hub/scene-kit';
+
+// 점 스무 개의 자리. 같은 seed 면 늘 같은 자리다
+export function dots(seed: number, width: number, height: number): { x: number; y: number }[] {
+	const random = seededRandom(seed);
+	return Array.from({ length: 20 }, () => ({ x: random() * width, y: random() * height }));
 }
+```
+
+**이징.** 진행도를 부드럽게 굽힐 때는 `scene-kit` 의 `ease(name, t)` 를 쓴다. 이름은 `linear`, `ease`, `ease-in`, `ease-out`, `ease-in-out` 다섯이고(`EASE_NAMES`), 곡선은 CSS 의 같은 이름과 같다. `t` 는 0 과 1 사이로 잘리고, 모르는 이름은 던진다.
+
+```ts
+import { ease } from '@presentation-hub/scene-kit';
+
+// 진행도의 앞 절반 동안 들어온다
+export const enter = (progress: number): number => ease('ease-out', progress * 2);
 ```
 
 ## 매체
@@ -245,11 +269,12 @@ export function seeded(seed: number): () => number {
 
 | import | 풀리는 곳 |
 | --- | --- |
-| `@presentation-hub/scene-kit` | 허브의 것. `defineScene`, `text`, `media`, `list`, `mediaUrl`, `nextFrame`, `useHold`, 타입 `SceneInput`, `Mount`, `MountedScene`, `Canvas` |
+| `@presentation-hub/scene-kit` | 허브의 것. `defineScene`, 칸(`text`, `media`, `number`, `color`, `select`, `list`), `mediaUrl`, `nextFrame`, `seededRandom`, `ease`·`EASE_NAMES`, `useHold`, `CANVASES`(두 캔버스 크기), `THEME_CONTRACT`·`THEME_COLOR_NAMES`(테마 변수 이름), 타입 `SceneInput`, `Mount`, `MountedScene`, `Canvas` |
 | `svelte`, `svelte/*` | 허브의 것. `svelte/motion` 은 안 된다 |
 | 그 밖의 패키지 | 내용 폴더의 `package.json` 에 적은 것만. 적지 않은 패키지는 설치돼 있어도 거절한다 |
 | 상대 경로 | 링크를 푼 실제 경로가 `scenes/` 안이어야 한다 |
 
+- 장면은 `@presentation-hub/scene-kit` 이름 하나로 가져온다. `scene.ts` 의 `defineScene` 은 꼭 이 이름에서 가져와야 빌드가 선언을 읽는다. Svelte 가 없는 면 `@presentation-hub/scene-kit/core` 는 허브의 엔진이 쓰는 것이고, 내용 폴더의 `tsconfig.json` 은 이 이름을 모른다.
 - 허브 안의 모듈(`$app/*`, `$lib/*`, `#…`, 허브 소스의 경로)은 import하지 않는다.
 - 주소(`https://…`, `data:`)를 import하지 않는다.
 - 워커(`new Worker`, `new SharedWorker`, `?worker` 쿼리)를 쓰지 않는다.
@@ -258,7 +283,7 @@ export function seeded(seed: number): () => number {
 
 ## 캔버스, 단위, 키
 
-- 장면은 논리 캔버스(`canvas.width`×`canvas.height`)의 px 로 그린다. 실제 화면에 맞추는 배율은 무대가 정한다.
+- 장면은 논리 캔버스(`canvas.width`×`canvas.height`)의 px 로 그린다. 캔버스는 1280×720 과 1280×800 둘이다. 크기를 글자로 박지 않고 입력의 `canvas` 에서 읽어, 높이가 달라져도 자리가 맞게 쓴다. 실제 화면에 맞추는 배율은 무대가 정한다.
 - `vw`, `vh`, `rem`, `em` 을 쓰지 않는다. 크기는 px 로 적는다.
 - 슬라이드를 넘기는 키를 처리하지 않는다. 넘김은 허브가 맡는다.
 
@@ -280,6 +305,7 @@ export function seeded(seed: number): () => number {
 | `import-outside-scene-root` | `scenes/` 밖의 파일, `package.json` 에 적지 않은 패키지, 주소를 import 한 줄을 지운다. 쓸 파일은 장면 폴더 안으로 옮기고, 패키지는 `pnpm add` 로 적는다 |
 | `hub-internal-import` | 허브 안의 모듈 대신 `@presentation-hub/scene-kit` 을 쓴다 |
 | `scene-id-mismatch` | `scene.ts` 의 `id` 를 폴더 이름과 같은 글자로 적는다 |
+| `scene-definition` | 글에 적힌 까닭대로 `scene.ts` 의 선언을 고친다(칸의 꼴, `beats`, `version` 과 `migrate` 등). 불러오다 던진 것이면 `scene.ts` 의 맨 위에서 도는 코드(DOM 을 만지는 코드, 끝나지 않는 코드)를 뺀다 |
 | `content-declares-hub-package` | `package.json` 에서 `svelte`, `@presentation-hub/scene-kit` 을 지운다 |
 | `catalog-invalid` | 겹친 id, `Scene.svelte` 와 `mount.ts` 를 함께 둔 폴더를 고친다 |
 | `async-css` | 동적으로 불러오는 코드의 스타일을 장면에서 정적으로 import한다 |

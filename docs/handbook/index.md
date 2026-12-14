@@ -9,7 +9,7 @@ catalog_schema: 1
 
 > **한눈에**
 >
-> 현재 `main` 브랜치에는 1단계의 PR 셋과 문서가 있다. 첫 PR은 리포 골격과 CI, 아키텍처 테스트, `scene-kit` 최소판이고, 둘째 PR은 장면 목록, 세대 빌더와 감시 빌드, 플레이어 최소판과 장면 화면(`/scenes/`), 발표자 연결의 약속이다. 셋째 PR은 굽기 최소판, 오프라인 발표 최소 검증판(Chrome·WebKit·실제 Safari), 실제 콘텐츠 워크트리의 감시 반영 확인, 첫 스킬과 내용 폴더 잇기(`pnpm content:link`, `.hub/check`)다. 2단계부터의 구조와 검증 절차는 채택한 목표에 해당한다. 현재 실재 범위는 [목적과 진실 소스](purpose.md#지금-어디까지-왔나)에서 확인한다.
+> 현재 `main` 브랜치에는 1단계의 PR 셋과 문서가 있다. 첫 PR은 리포 골격과 CI, 아키텍처 테스트, `scene-kit` 최소판이고, 둘째 PR은 장면 목록, 세대 빌더와 감시 빌드, 플레이어 최소판과 장면 화면(`/scenes/`), 발표자 연결의 약속이다. 셋째 PR은 굽기 최소판, 오프라인 발표 최소 검증판(Chrome·WebKit·실제 Safari), 실제 콘텐츠 워크트리의 감시 반영 확인, 첫 스킬과 내용 폴더 잇기(`pnpm content:link`, `.hub/check`)다. 2단계는 진행 중이고, 지금까지 `scene-kit`의 `core` 면과 세대 목록의 장면 메타, 계약 테스트의 첫 둘이 들어왔다. 2단계의 나머지와 그 뒤의 구조와 검증 절차는 채택한 목표에 해당한다. 현재 실재 범위는 [목적과 진실 소스](purpose.md#지금-어디까지-왔나)에서 확인한다.
 
 ## Catalog
 
@@ -29,17 +29,17 @@ catalog_schema: 1
 
 ## 파일 지도
 
-아래 경로 중 현재 `main`에 존재하는 것은 `src/slices/`(슬라이스 다섯: `scene-catalog`, `stage-build`, `stage`, `presenter-link`, `bake`), `src/platform/`, `src/scene-kit/`, `src/scenes/`(기본 장면 `title`), `src/apps/`(허브 서버, 플레이어, 빌더, CLI)와 `src/routes/`의 배선, SvelteKit이 자리를 정한 배선 `src/hooks.server.ts`, `skills/`, `examples/content/`, `tests/`(아키텍처, 통합, 브라우저, 실제 Safari, 실제 콘텐츠 시험과 시험용 셸·콘텐츠·도움 파일), `scripts/fixtures/`, `scripts/safari/`, `.github/workflows/`, `docs/`(`docs/checks/` 포함), `AGENTS.md`, `README.md`다. 나머지 경로는 2단계 이후에 생성되는 채택한 목표 구조다. 슬라이스 안의 파일 구성은 [구조와 불변식](architecture.md#역할-접미사)의 역할 접미사를 따른다.
+아래 경로 중 현재 `main`에 존재하는 것은 `src/slices/`(슬라이스 다섯: `scene-catalog`, `stage-build`, `stage`, `presenter-link`, `bake`), `src/platform/`, `src/scene-kit/`, `src/scenes/`(기본 장면 `title`), `src/apps/`(허브 서버, 플레이어, 빌더, CLI)와 `src/routes/`의 배선, SvelteKit이 자리를 정한 배선 `src/hooks.server.ts`, `skills/`, `examples/content/`, `tests/`(아키텍처, 계약, 통합, 브라우저, 실제 Safari, 실제 콘텐츠 시험과 시험용 셸·콘텐츠·도움 파일), `scripts/fixtures/`, `scripts/safari/`, `.github/workflows/`, `docs/`(`docs/checks/` 포함), `AGENTS.md`, `README.md`다. 나머지 경로는 2단계 이후에 생성되는 채택한 목표 구조다. 슬라이스 안의 파일 구성은 [구조와 불변식](architecture.md#역할-접미사)의 역할 접미사를 따른다.
 
 <!-- handbook-filemap:start -->
 | 경로 패턴 | 책임 | 수정 trigger | 갱신 주체 |
 | --- | --- | --- | --- |
 | `src/slices/<슬라이스>/**` | 기능 슬라이스. 다른 슬라이스를 import하지 않으며, 모든 파일이 역할 접미사를 가진다 | 해당 기능의 규칙, 파일 형식, 화면이 바뀔 때 | 해당 단계의 코드 PR |
 | `src/platform/**` | 비즈니스 규칙을 모르는 기반(git 쓰기, HTTP, 알림, 설정) | 기반 기능이 바뀔 때. 비즈니스 판단을 넣지 않는다 | 해당 단계의 코드 PR |
-| `src/scene-kit/**` | 장면 작성자에게 공개하는 패키지(`@presentation-hub/scene-kit`). 장면 계약, Svelte 어댑터, `themeContract`, 장면 폴더 자산의 타입 선언(`assets.d.ts`) | 장면 계약이 바뀔 때. 같은 PR에서 `skills/`의 장면 작성 스킬과 도메인 topic도 함께 수정한다 | 해당 단계의 코드 PR |
+| `src/scene-kit/**` | 장면 작성자에게 공개하는 패키지(`@presentation-hub/scene-kit`과 Svelte 없는 면 `/core`). 장면 계약, 필드 선언, 이징, 씨앗 난수, 장면 메타, Svelte 어댑터, 테마 계약의 이름 목록(`THEME_CONTRACT`), 장면 폴더 자산의 타입 선언(`assets.d.ts`) | 장면 계약이 바뀔 때. 같은 PR에서 `skills/`의 장면 작성 스킬과 도메인 topic도 함께 수정한다 | 해당 단계의 코드 PR |
 | `src/apps/**`, `src/routes/**`, `src/hooks.server.ts` | 배선. 허브 서버 조립, 플레이어 진입점, CLI 진입점, SvelteKit 라우트, SvelteKit이 찾는 자리에서 허브 서버의 hooks를 내보내는 `src/hooks.server.ts`. 도메인 로직을 두지 않는다 | 슬라이스를 잇는 방식이나 라우트 경로가 바뀔 때 | 해당 단계의 코드 PR |
-| `src/scenes/*/`, `src/themes/default/` | 공개 가능한 기본 장면, 중립 기본 테마 | 기본 장면을 추가하거나 `themeContract` 변수명이 바뀔 때 | 해당 단계의 코드 PR |
-| `tests/architecture/**`, `tests/contract/**` | 구조와 모델링 규칙을 강제하는 AST 테스트와 위반 픽스처, 슬라이스 사이 JSON 형식의 계약 테스트 | 구조 규칙이나 슬라이스 사이의 형식이 바뀔 때. 같은 PR에서 구조 topic과 검증 topic도 함께 수정한다 | 코드 PR |
+| `src/scenes/*/`, `src/themes/default/` | 공개 가능한 기본 장면, 중립 기본 테마 | 기본 장면을 추가하거나 `THEME_CONTRACT` 변수명이 바뀔 때 | 해당 단계의 코드 PR |
+| `tests/architecture/**`, `tests/contract/**` | 구조와 모델링 규칙을 강제하는 AST 테스트와 위반 픽스처, 만드는 쪽과 읽는 쪽이 따로 적은 형식과 표의 계약 테스트(지금은 장면 메타와 이징)와 그 시험의 장면 | 구조 규칙이나 슬라이스 사이의 형식이 바뀔 때. 같은 PR에서 구조 topic과 검증 topic도 함께 수정한다 | 코드 PR |
 | `tests/integration/**`, `tests/e2e/**`, `tests/safari/**`, `tests/real-content/**`, `tests/fixtures/**`, `tests/helpers/**` | 통합 테스트, 브라우저 테스트(Playwright), 실제 Safari 테스트, 실제 콘텐츠 워크트리 테스트, 굽기에 넘기는 시험용 셸과 시험용 콘텐츠, 테스트 도움 파일 | 검사할 동작이나 관문이 바뀔 때. 관문이 바뀌면 같은 PR에서 검증 topic도 함께 수정한다 | 코드 PR |
 | `skills/**` | 허브를 쓰는 에이전트 스킬(덱 작성, 장면 작성, 테마 흡수, 콘텐츠 반영과 요청 응답). 허브의 사용 계약이다 | 장면 계약, 명령, 파일 형식이 바뀔 때. 같은 PR에서 수정한다 | 해당 변경의 PR |
 | `examples/content/**` | 공개 가능한 예제 콘텐츠(예제 덱, 장면, 미디어, 레퍼런스)와 그 `package.json`·잠금 파일. CI와 테스트의 기본 콘텐츠 폴더 | 예제 덱이나 테스트 데이터가 바뀔 때 | 해당 단계의 코드 PR |

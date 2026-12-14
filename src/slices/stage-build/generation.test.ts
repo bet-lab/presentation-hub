@@ -1,11 +1,12 @@
 import { describe, expect, it } from 'vitest';
-import { ForbiddenApi, HubInternalImport, ImportOutsideSceneRoot } from './build.model.ts';
+import { ForbiddenApi, HubInternalImport, ImportOutsideSceneRoot, SceneDefinitionInvalid } from './build.model.ts';
 import {
 	ApiName,
 	ContentPackage,
 	ContentPackageFile,
 	ContentScenes,
 	ContentThemes,
+	Detail,
 	HubScenes,
 	HubThemes,
 	ImportSpec,
@@ -14,7 +15,16 @@ import {
 	TrackedPath,
 	type ManifestJson
 } from './generation.values.ts';
-import { buildMessage, readBuildJson, readManifestJson, rejectionsJson, stageScreen } from './generation.wire.ts';
+import {
+	buildMessage,
+	readBuildJson,
+	readManifestJson,
+	readSceneMetaJson,
+	rejectionsJson,
+	sceneMetasOf,
+	stageScreen,
+	type SceneMetaJson
+} from './generation.wire.ts';
 import { generationId } from './scene-source.server.ts';
 
 const tracked = (base: 'hub-src' | 'content', relative: string): TrackedPath => {
@@ -333,6 +343,127 @@ describe('rejectionsJson', () => {
 	});
 });
 
+describe('scene-definition 거절', () => {
+	it('장면 이름과 까닭을 싣고, 까닭에 든 기기의 경로는 지운다', () => {
+		const errors = rejectionsJson(
+			[
+				new SceneDefinitionInvalid(SceneName.of('chart'), Detail.of('장면 정의가 올바르지 않다: version 은 1 이상의 정수다')),
+				new SceneDefinitionInvalid(SceneName.of('board'), Detail.of(`Cannot find module '${CACHE_DIR}/generations/.tmp-x/meta/board.mjs'`))
+			],
+			SCOPE
+		);
+		expect(errors.map((e) => [e.rule, e.scene])).toEqual([
+			['scene-definition', 'chart'],
+			['scene-definition', 'board']
+		]);
+		expect(errors[0]?.message).toContain('version 은 1 이상의 정수다');
+		expect(errors[1]?.message).toContain("'generations/.tmp-x/meta/board.mjs'");
+		expect(errors.map((e) => e.message).join('\n')).not.toMatch(/\/Users\/|\/var\//);
+	});
+});
+
+/** 꼴이 맞는 장면 메타 하나 */
+const metaOf = (id: string): SceneMetaJson => ({
+	id,
+	version: 1,
+	name: id,
+	kind: 'slide',
+	fields: { title: { kind: 'text', label: '제목' } },
+	anchors: [],
+	beats: null,
+	beatDur: 800,
+	continuable: false,
+	variantOf: null
+});
+
+describe('readSceneMetaJson', () => {
+	const full: SceneMetaJson = {
+		id: 'board--wide',
+		version: 3,
+		name: '보드',
+		kind: 'continuous',
+		fields: {
+			title: { kind: 'text', label: '제목' },
+			photo: { kind: 'media', label: '사진', pixels: false },
+			panels: { kind: 'list', item: { kind: 'list', item: { kind: 'media', label: '패널', pixels: true } } },
+			count: { kind: 'number', label: '개수', min: 1, max: 12, step: 1 },
+			ratio: { kind: 'number', label: '비율', min: null, max: null, step: null },
+			tone: { kind: 'color', label: '강조색', options: ['--color-accent', '--color-danger'] },
+			side: { kind: 'select', label: '자리', options: ['left', 'right'] }
+		},
+		anchors: ['intro', 'detail'],
+		beats: [0.5, 1],
+		beatDur: 600,
+		continuable: true,
+		variantOf: 'board'
+	};
+
+	it('칸의 여섯 종류와 채운 열쇠를 그대로 읽고 칸의 차례를 지킨다', () => {
+		const read = readSceneMetaJson(JSON.parse(JSON.stringify(full)));
+		expect(read).toEqual(full);
+		expect(Object.keys(read?.fields ?? {})).toEqual(Object.keys(full.fields));
+		expect(readSceneMetaJson(metaOf('title'))).toEqual(metaOf('title'));
+		expect(readSceneMetaJson({ ...full, fields: {}, anchors: [], beats: [] })).toEqual({ ...full, fields: {}, anchors: [], beats: [] });
+	});
+
+	const without = (meta: Record<string, unknown>, key: string): Record<string, unknown> =>
+		Object.fromEntries(Object.entries(meta).filter(([name]) => name !== key));
+
+	it('칸 이름이 객체의 이름과 겹쳐도 제 칸으로 읽는다', () => {
+		const text = JSON.stringify(full).replace('"title":', '"__proto__":').replace('"photo":', '"constructor":');
+		const read = readSceneMetaJson(JSON.parse(text));
+		expect(Object.keys(read?.fields ?? {})).toEqual(['__proto__', 'constructor', 'panels', 'count', 'ratio', 'tone', 'side']);
+	});
+
+	it.each([
+		['객체가 아니다', null],
+		['객체가 아니다', 'meta'],
+		['객체가 아니다', []],
+		['열쇠가 빠졌다', without(full, 'variantOf')],
+		['열쇠가 빠졌다', without(full, 'beats')],
+		['모르는 열쇠가 있다', { ...full, migrate: 'v2' }],
+		['id 가 비었다', { ...full, id: '' }],
+		['version 이 정수가 아니다', { ...full, version: 1.5 }],
+		['version 이 1 보다 작다', { ...full, version: 0 }],
+		['name 이 비었다', { ...full, name: '' }],
+		['kind 가 둘 가운데 하나가 아니다', { ...full, kind: 'video' }],
+		['fields 가 표가 아니다', { ...full, fields: [] }],
+		['anchors 가 겹친다', { ...full, anchors: ['intro', 'intro'] }],
+		['anchors 에 문자열이 아닌 것이 있다', { ...full, anchors: [1] }],
+		['beats 가 늘지 않는다', { ...full, beats: [1, 0.5] }],
+		['beats 가 1 로 끝나지 않는다', { ...full, beats: [0.5] }],
+		['beatDur 가 0 이다', { ...full, beatDur: 0 }],
+		['beatDur 가 수가 아니다', { ...full, beatDur: '800' }],
+		['continuable 이 boolean 이 아니다', { ...full, continuable: 'no' }],
+		['variantOf 가 문자열도 null 도 아니다', { ...full, variantOf: 3 }]
+	])('메타의 꼴이 틀리면 null: %s', (_, raw) => {
+		expect(readSceneMetaJson(raw)).toBeNull();
+	});
+
+	it.each([
+		['모르는 칸', { kind: 'date', label: '날짜' }],
+		['label 이 없다', { kind: 'text' }],
+		['label 이 비었다', { kind: 'text', label: '' }],
+		['모르는 열쇠', { kind: 'text', label: '제목', hint: '짧게' }],
+		['media 의 pixels 를 뺐다', { kind: 'media', label: '사진' }],
+		['list 의 item 이 칸이 아니다', { kind: 'list', item: 'text' }],
+		['list 안쪽 칸의 꼴이 틀렸다', { kind: 'list', item: { kind: 'media', label: '패널' } }],
+		['list 에 label 을 달았다', { kind: 'list', label: '패널', item: { kind: 'text', label: '글' } }],
+		['number 의 범위를 뺐다', { kind: 'number', label: '수' }],
+		['number 의 min 이 문자열이다', { kind: 'number', label: '수', min: '1', max: null, step: null }],
+		['number 의 min 이 max 보다 크다', { kind: 'number', label: '수', min: 2, max: 1, step: null }],
+		['number 의 step 이 0 이다', { kind: 'number', label: '수', min: null, max: null, step: 0 }],
+		['color 의 options 가 없다', { kind: 'color', label: '색' }],
+		['color 의 options 가 비었다', { kind: 'color', label: '색', options: [] }],
+		['select 의 options 가 비었다', { kind: 'select', label: '자리', options: [] }],
+		['select 의 options 가 겹친다', { kind: 'select', label: '자리', options: ['left', 'left'] }],
+		['select 의 options 에 문자열이 아닌 것이 있다', { kind: 'select', label: '자리', options: ['left', 2] }]
+	])('칸의 꼴이 틀리면 null: %s', (_, field) => {
+		expect(readSceneMetaJson({ ...full, fields: { a: field } })).toBeNull();
+		expect(readSceneMetaJson({ ...full, fields: { a: { kind: 'list', item: field } } })).toBeNull();
+	});
+});
+
 describe('id 를 열쇠로 둔 표', () => {
 	// id 꼴에 맞는 모든 글자를 열쇠로 받는다. 객체의 이름과 겹치는 열쇠도 그렇다
 	const IDS = ['constructor', 'prototype', '__proto__', 'title'];
@@ -340,7 +471,7 @@ describe('id 를 열쇠로 둔 표', () => {
 	const manifestText = (ids: readonly string[]): string =>
 		[
 			'{"id":"0123456789abcdef","player":{"html":"player.html","js":"assets/player-a.js","css":[]},',
-			`"scenes":{${ids.map((id) => `"${id}":{"js":"scenes/${id}-b.js","css":["scenes/${id}-c.css"],"preview":{"title":"${id}"}}`).join(',')}},`,
+			`"scenes":{${ids.map((id) => `"${id}":{"js":"scenes/${id}-b.js","css":["scenes/${id}-c.css"],"preview":{"title":"${id}"},"meta":${JSON.stringify(metaOf(id))}}`).join(',')}},`,
 			`"themes":{${ids.map((id) => `"${id}":{"css":"themes/${id}-d.css"}`).join(',')}}}`
 		].join('');
 	const own = (table: object, key: string): unknown => Object.getOwnPropertyDescriptor(table, key)?.value;
@@ -355,7 +486,8 @@ describe('id 를 열쇠로 둔 표', () => {
 			expect(own(manifest.scenes, id)).toEqual({
 				js: `scenes/${id}-b.js`,
 				css: [`scenes/${id}-c.css`],
-				preview: { title: id }
+				preview: { title: id },
+				meta: metaOf(id)
 			});
 			expect(own(manifest.themes, id)).toEqual({ css: `themes/${id}-d.css` });
 		}
@@ -390,10 +522,24 @@ describe('id 를 열쇠로 둔 표', () => {
 	it('항목 하나라도 꼴이 틀리면 표 전체를 읽지 않는다', () => {
 		const good = JSON.parse(manifestText(['title']));
 		expect(readManifestJson(good)).not.toBeNull();
-		expect(readManifestJson({ ...good, scenes: { title: { js: 1, css: [], preview: null } } })).toBeNull();
+		expect(readManifestJson({ ...good, scenes: { title: { js: 1, css: [], preview: null, meta: metaOf('title') } } })).toBeNull();
 		expect(readManifestJson({ ...good, themes: { plain: { css: null } } })).toBeNull();
 		expect(readManifestJson({ ...good, scenes: [] })).toBeNull();
 		expect(readManifestJson({ ...good, themes: null })).toBeNull();
+	});
+
+	it('장면에 meta 가 없거나 그 꼴이 틀리면 세대 목록을 읽지 않는다', () => {
+		const files = { js: 'scenes/title-b.js', css: [], preview: null };
+		const good = JSON.parse(manifestText(['title']));
+		expect(readManifestJson({ ...good, scenes: { title: { ...files, meta: metaOf('title') } } })).not.toBeNull();
+		// 메타를 싣기 전의 판이 만든 목록
+		expect(readManifestJson({ ...good, scenes: { title: files } })).toBeNull();
+		expect(readManifestJson({ ...good, scenes: { title: { ...files, meta: null } } })).toBeNull();
+		expect(readManifestJson({ ...good, scenes: { title: { ...files, meta: { ...metaOf('title'), beatDur: 0 } } } })).toBeNull();
+		// 메타의 id 는 표의 열쇠와 같아야 한다
+		expect(readManifestJson({ ...good, scenes: { title: { ...files, meta: metaOf('other') } } })).toBeNull();
+		const reply = { ok: true, dir: '/somewhere/generations/0123456789abcdef', manifest: { ...good, scenes: { title: files } } };
+		expect(readBuildJson(reply)).toBeNull();
 	});
 });
 
@@ -402,8 +548,8 @@ describe('stageScreen', () => {
 		id: '0123456789abcdef',
 		player: { html: 'player.html', js: 'assets/player-a.js', css: [] },
 		scenes: {
-			title: { js: 'scenes/title-b.js', css: ['scenes/title-c.css'], preview: { title: '제목' } },
-			'sample-card': { js: 'scenes/sample-card-d.js', css: [], preview: null }
+			title: { js: 'scenes/title-b.js', css: ['scenes/title-c.css'], preview: { title: '제목' }, meta: metaOf('title') },
+			'sample-card': { js: 'scenes/sample-card-d.js', css: [], preview: null, meta: metaOf('sample-card') }
 		},
 		themes: {}
 	};
@@ -427,5 +573,43 @@ describe('stageScreen', () => {
 			errors: [{ rule: 'compile-failed', scene: 'a', message: 'scenes/a/Scene.svelte:1:1' }]
 		};
 		expect(stageScreen({ generation: null, lastBuild })).toEqual({ generation: null, lastBuild });
+	});
+});
+
+describe('sceneMetasOf', () => {
+	const manifest: ManifestJson = {
+		id: '0123456789abcdef',
+		player: { html: 'player.html', js: 'assets/player-a.js', css: [] },
+		scenes: {
+			title: { js: 'scenes/title-b.js', css: [], preview: null, meta: metaOf('title') },
+			'sample-card': { js: 'scenes/sample-card-d.js', css: [], preview: null, meta: metaOf('sample-card') },
+			board: { js: 'scenes/board-e.js', css: [], preview: null, meta: { ...metaOf('board'), kind: 'continuous', beats: [1] } }
+		},
+		themes: {}
+	};
+
+	it('세대의 장면 메타를 id 순으로 싣는다. 세대의 경로와 파일 이름은 싣지 않는다', () => {
+		const list = sceneMetasOf({ generation: { dir: '/somewhere/generations/0123456789abcdef', manifest }, lastBuild: null });
+		expect(list).toEqual({
+			scenes: [{ ...metaOf('board'), kind: 'continuous', beats: [1] }, metaOf('sample-card'), metaOf('title')]
+		});
+		expect(JSON.stringify(list)).not.toMatch(/somewhere|scenes\/|player/);
+	});
+
+	it('아직 세대가 없으면 빈 목록이다. 마지막 시도가 실패였어도 같다', () => {
+		expect(sceneMetasOf({ generation: null, lastBuild: null })).toEqual({ scenes: [] });
+		const lastBuild = { ok: false as const, errors: [{ rule: 'compile-failed', scene: null, message: 'x' }] };
+		expect(sceneMetasOf({ generation: null, lastBuild })).toEqual({ scenes: [] });
+	});
+
+	it('객체의 이름과 겹치는 장면 id 도 싣는다', () => {
+		const text = JSON.stringify({
+			...manifest,
+			scenes: { constructor: { js: 'a.js', css: [], preview: null, meta: metaOf('constructor') } }
+		}).replace('"scenes":{', `"scenes":{"__proto__":${JSON.stringify({ js: 'b.js', css: [], preview: null, meta: metaOf('__proto__') })},`);
+		const read = readManifestJson(JSON.parse(text));
+		if (read === null) throw new Error('manifest 를 읽지 못했다');
+		const list = sceneMetasOf({ generation: { dir: '/somewhere', manifest: read }, lastBuild: null });
+		expect(list.scenes.map((scene) => scene.id)).toEqual(['__proto__', 'constructor']);
 	});
 });

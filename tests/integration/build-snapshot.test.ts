@@ -318,7 +318,9 @@ describe('세대를 만드는 동안의 입력', () => {
 
 	it('앞에서 부른 defineScene 대신 기본으로 내보낸 상수의 id 를 확인한다', async (ctx) => {
 		const { put, build } = await fixture(ctx);
-		await put(definition, kit + "defineScene({ id: 'other' }); const card = defineScene({ id: 'sample-card' }); export default card;");
+		// 빌드가 scene.ts 를 평가해 선언의 꼴도 보므로, 두 선언 모두 온전하게 적는다
+		const declare = (id: string): string => `defineScene({ id: '${id}', version: 1, name: 'Card', kind: 'slide', props: {} })`;
+		await put(definition, kit + `${declare('other')}; const card = ${declare('sample-card')}; export default card;`);
 		expect((await build()).ok).toBe(true);
 	});
 });

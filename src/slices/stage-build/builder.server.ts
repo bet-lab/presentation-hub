@@ -12,6 +12,7 @@ import {
 	CompileFailed,
 	DuplicateThemeId,
 	Generation,
+	SceneDefinitionInvalid,
 	ThemeOutsideRoot,
 	type Rejection
 } from './build.model.ts';
@@ -38,6 +39,7 @@ import {
 } from './generation.wire.ts';
 import type { ListScenes, SceneListJson } from './ports.ts';
 import { pathScopeOf, withSnapshotRoots } from './path-scope.server.ts';
+import { evaluateSceneMetas, metaBuild } from './scene-meta.server.ts';
 import { sceneEntryId, sceneGuard, sceneIdOfFacade, SINGLE_ENTRY, type SceneRootJson } from './resolve-plugin.server.ts';
 import { captureSources, checkSceneIds, findForbiddenApis, generationId, snapshotRoots, type SourceSnapshot } from './scene-source.server.ts';
 
@@ -270,6 +272,8 @@ type ViteContext = {
 	cacheDir: string;
 	log: BuildLog;
 	single?: { entry: string; sceneIds: string[] };
+	/** 장면 메타를 얻는 묶음. 장면 진입 모듈이 메타만 내보낸다 */
+	meta?: boolean;
 };
 
 /**
@@ -290,6 +294,7 @@ async function viteConfig(ctx: ViteContext, rejected: Rejection[]): Promise<Inli
 		sources: ctx.prepared.snapshot.sources,
 		scenes: scenes.map((s) => ({ id: s.id, dir: s.dir, entry: s.entry })),
 		single: ctx.single,
+		meta: ctx.meta,
 		rejected
 	});
 	return {
@@ -393,6 +398,41 @@ const collectPlugin = (playerHtml: string, into: Collected): Plugin => ({
 	}
 });
 
+// 세대의 임시 폴더 안에서 메타 묶음을 쓰는 자리. 세대 폴더로 이름을 바꾸기 전에 지운다
+const META_DIR = '.scene-meta';
+
+/**
+ * 장면마다 scene.ts 의 선언을 평가해 장면 메타를 얻는다. 세대와 같은 플러그인(같은 import 판정, 같은 스냅샷)으로
+ * 메타 묶음을 만들고 별도 프로세스에서 부른다. 평가하지 못한 장면과 꼴이 틀린 선언은 scene-definition 으로 모두 거절한다.
+ */
+async function sceneMetas(
+	prepared: Prepared,
+	cacheDir: string,
+	log: BuildLog,
+	dir: string
+): Promise<Map<string, ManifestJson['scenes'][string]['meta']> | BuildRejected> {
+	const vite = await import('vite');
+	const rejected: Rejection[] = [];
+	const base = await viteConfig({ prepared, cacheDir, log, meta: true }, rejected);
+	const entries: Record<string, string> = {};
+	for (const scene of prepared.scenes) entries[scene.id] = sceneEntryId(scene.id);
+	try {
+		// 장면이 하나도 없으면 묶을 것이 없다
+		if (prepared.scenes.length > 0) await vite.build({ ...base, build: { ...base.build, ...metaBuild(dir, entries) } });
+		else await mkdir(dir, { recursive: true });
+	} catch (error) {
+		return new BuildRejected(rejected.length > 0 ? rejected : [compilerError(error)]);
+	}
+	const result = await evaluateSceneMetas(
+		dir,
+		prepared.scenes.map((scene) => scene.id)
+	);
+	if (result.ok) return result.metas;
+	return new BuildRejected(
+		result.failures.map((failure) => new SceneDefinitionInvalid(SceneName.of(failure.scene), Detail.of(failure.detail)))
+	);
+}
+
 const hashName = (bytes: Buffer): string => createHash('sha256').update(bytes).digest('hex').slice(0, 8);
 
 /** 세대 폴더들이 놓이는 곳. 세대 파일을 내주는 serve.server.ts 도 같은 자리를 본다 */
@@ -466,6 +506,12 @@ async function writeGeneration(
 			return new BuildRejected([new CompileFailed(Detail.of('플레이어의 진입 청크를 찾지 못했다'))]);
 		}
 
+		// 장면 메타. 장면 청크가 다 묶인 뒤에 얻는다(import 판정과 금지 API 검사를 지난 소스만 평가한다)
+		const metaDir = join(tmp, META_DIR);
+		const metas = await sceneMetas(prepared, cacheDir, log, metaDir);
+		await rm(metaDir, { recursive: true, force: true });
+		if (metas instanceof BuildRejected) return metas;
+
 		// 테마의 theme.css 는 해시 이름으로 싣는다
 		const themes: ManifestJson['themes'] = {};
 		await mkdir(join(tmp, 'themes'), { recursive: true });
@@ -482,7 +528,11 @@ async function writeGeneration(
 			if (out === undefined) {
 				return new BuildRejected([new CompileFailed(Detail.of(`장면 청크를 찾지 못했다: ${scene.id}`))]);
 			}
-			scenes[scene.id] = { js: out.js, css: out.css, preview: prepared.previews.get(scene.id) ?? null };
+			const meta = metas.get(scene.id);
+			if (meta === undefined) {
+				return new BuildRejected([new CompileFailed(Detail.of(`장면 메타를 찾지 못했다: ${scene.id}`))]);
+			}
+			scenes[scene.id] = { js: out.js, css: out.css, preview: prepared.previews.get(scene.id) ?? null, meta };
 		}
 		const manifest: ManifestJson = { id, player: collected.player, scenes, themes };
 		await writeFile(join(tmp, 'manifest.json'), `${JSON.stringify(manifest, null, '\t')}\n`);
@@ -493,8 +543,17 @@ async function writeGeneration(
 		} catch (error) {
 			// 다른 빌드가 같은 세대를 먼저 만들었으면 그것을 쓴다
 			const existing = await readManifest(dir);
-			if (existing === null) throw error;
-			return built(id, dir, existing);
+			if (existing !== null) return built(id, dir, existing);
+			// 목록을 읽지 못하는 세대 폴더(목록의 꼴이 다른 앞선 판이 만든 것, 쓰다 끊긴 것)는 내줄 수 없다. 새로 만든 것으로 바꾼다.
+			// 그 사이 다른 빌드가 먼저 바꿨으면 그것을 쓴다
+			await rm(dir, { recursive: true, force: true });
+			try {
+				await rename(tmp, dir);
+			} catch {
+				const raced = await readManifest(dir);
+				if (raced === null) throw error;
+				return built(id, dir, raced);
+			}
 		}
 		return built(id, dir, manifest);
 	} finally {
