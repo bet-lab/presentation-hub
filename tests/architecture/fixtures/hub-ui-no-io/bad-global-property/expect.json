@@ -1,0 +1,5 @@
+[
+	{ "rule": "hub-ui-no-io", "path": "src/hub-ui/net.ts", "line": 1 },
+	{ "rule": "hub-ui-no-io", "path": "src/hub-ui/net.ts", "line": 2 },
+	{ "rule": "hub-ui-no-io", "path": "src/hub-ui/net.ts", "line": 3 }
+]

@@ -21,7 +21,8 @@ const RULE_IDS = [
 	'nominal-class',
 	'no-escape',
 	'unresolved-import',
-	'port-data'
+	'port-data',
+	'hub-ui-no-io'
 ] as const;
 
 const FIXTURES = join(import.meta.dirname, 'fixtures');
