@@ -35,12 +35,18 @@ function documentFontsReady(doc: Document): Promise<void> {
 	return Promise.race([doc.fonts.ready.then(() => undefined), listed()]);
 }
 
-/** 플레이어 문서의 창과 문서로 만든 묶음 */
+/**
+ * 브라우저 타이머가 받는 가장 긴 대기(ms, 2^31 − 1, 약 24.8일). 이보다 큰 값은 넘쳐서 바로(또는 엉뚱한 때) 실행된다. 덱의 자동 진행
+ * 대기는 이보다 클 수 있다
+ */
+export const MAX_TIMER_MS = 2_147_483_647;
+
+/** 플레이어 문서의 창과 문서로 만든 묶음. after 는 타이머의 한도를 넘는 대기를 그 한도로 낮춰 건다(바로 끝나지 않는다) */
 export function documentEffects(win: Window, doc: Document): StageEffects {
 	return {
 		now: () => win.performance.now(),
 		after: (ms, done) => {
-			const id = win.setTimeout(done, ms);
+			const id = win.setTimeout(done, Math.min(ms, MAX_TIMER_MS));
 			return () => win.clearTimeout(id);
 		},
 		frame: (done) => {
