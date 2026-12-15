@@ -63,8 +63,9 @@ export function frameSegments(plan: DeckPlan, frame: Frame, progress: Progress, 
 /**
  * 전환으로 나가는 구간에 줄 입력. planned 는 프레임이 정한 입력(그 구간의 마지막 정지 자리의 기준 화면, phase 는 leaving)이고 onScreen 은
  * 그 구간이 화면에 마지막으로 그려진 입력이다. 앞으로 와서 머물던 구간은 기준 시각보다 뒤까지 그려져 있다. 그 구간을 기준 시각으로
- * 되돌리면 겹쳐 보이는 동안 화면이 되감기므로 그리던 시각에 둔다. 마지막 자리에 닿기 전에 나가는 구간(가는 도중의 다음)은 그 이동을
- * 끝낸 화면, 곧 planned 그대로다. 진행도와 phase 는 늘 planned 의 것이다
+ * 되돌리면 겹쳐 보이는 동안 화면이 되감기므로 그리던 시각에 둔다. 그린 시각이 프레임이 정한 기준 시각보다 앞이면(가는 도중의 다음으로
+ * 마지막 자리에 닿기 전에 나간다) 프레임이 정한 그대로다. 가는 도중이어도 앞 자리에서 오래 머물러 그린 시각이 기준 시각을 지났으면
+ * 그리던 시각이다. 진행도와 phase 는 늘 planned 의 것이다
  */
 export function leavingInput(onScreen: StageInput, planned: StageInput): StageInput {
 	return onScreen.time.seconds > planned.time.seconds ? planned.withTime(onScreen.time) : planned;

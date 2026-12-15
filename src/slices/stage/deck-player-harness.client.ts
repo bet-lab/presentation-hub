@@ -356,7 +356,10 @@ export const themeLinks = (): { href: string; theme: string | undefined }[] =>
 		theme: l.dataset.themeStyle
 	}));
 
-/** 보이는 구간의 테마 뿌리. 구간마다 무대(.ph-stage)가 하나이고 그 하나뿐인 자식이 테마 뿌리다. 보이는 무대는 하나다 */
+/**
+ * 입력을 받는 구간의 테마 뿌리. 구간마다 무대(.ph-stage)가 하나이고 그 하나뿐인 자식이 테마 뿌리다. 전환 중에는 무대 둘이 겹쳐
+ * 보이지만 입력을 받는(inert 가 아닌) 무대는 늘 하나다
+ */
 export const themeRoot = (root: HTMLElement): HTMLElement => {
 	const stages = [...root.querySelectorAll(':scope > .ph-stage')];
 	for (const stage of stages) expect(stage.children).toHaveLength(1);

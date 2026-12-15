@@ -236,6 +236,42 @@ describe('전환의 이징', () => {
 	});
 });
 
+describe('전환 도중의 이전', () => {
+	it('나가던 구간이 지금 구간이 되어 기준 시각으로 그려지고 겹침이 걷힌다', async () => {
+		const h = start({ heldFrames: true, playback: fakePlayback({ flowing: true }), expandDeck: () => entering({ kind: 'crossfade' }) });
+		h.send(deckMessage(1, { at: 0 }));
+		await passFrames(h);
+		// 자리 1(구간 0 의 끝 자리, 기준 시각 0.8초)로 앞으로 가서 닿은 뒤 500ms 를 머문다. 그린 시각이 기준 시각을 지난다
+		h.send(key('ArrowRight'));
+		await flush();
+		await tick(h, 16);
+		await tick(h, 800);
+		await passFrames(h);
+		await tick(h, 500);
+		const dwelt = lastInput(h, 'a')?.time ?? 0;
+		expect(dwelt).toBeCloseTo(1.3, 5);
+		// 구간을 넘는 다음 키. 전환이 가는 동안 나가는 구간은 그리던 시각에 서서 들어오는 구간과 겹쳐 보인다
+		h.send(key('ArrowRight'));
+		await flush();
+		await tick(h, 16);
+		await tick(h, 250);
+		expect(lastInput(h, 'a')).toMatchObject({ phase: 'leaving', time: dwelt });
+		expect(layer(h, 'a')).toMatchObject({ opacity: '', order: '1', inert: true });
+		expect(layer(h, 'b')).toMatchObject({ opacity: '0.25', order: '2', inert: false });
+		// 전환 도중(t = 0.25)의 이전 키. 떠나던 자리 1 로 건너뛴다: 나가던 구간이 지금 구간이고, 그 자리의 기준 화면이다
+		h.send(key('ArrowLeft'));
+		await flush();
+		expect(h.playback.frames.at(-1)).toMatchObject({ stop: 1, t: 1, time: 0.8, transition: null });
+		expect(lastInput(h, 'a')).toMatchObject({ phase: 'active', progress: 0.5, time: 0.8 });
+		// 겹침이 걷힌다: 지금 구간만 다 보이고 입력을 받으며, 들어오던 구간은 숨긴 채 미리 띄운 구간으로 남는다
+		expect(layer(h, 'a')).toMatchObject({ opacity: '', order: '', inert: false });
+		expect(layer(h, 'b')).toMatchObject({ opacity: '0', order: '', inert: true });
+		expect(lastInput(h, 'b')).toMatchObject({ phase: 'idle' });
+		await passFrames(h);
+		expect(stops(h.replies).at(-1)).toEqual({ type: 'stop', seq: 1, at: 1 });
+	});
+});
+
 describe('전환 도중의 다음', () => {
 	/** 구간 1(b)에 자리 하나를 더 둔 덱. 자리 2 로는 교차로 넘어가고, 자리 3 은 같은 구간 안이다 */
 	const longer: TimelineJson = {
