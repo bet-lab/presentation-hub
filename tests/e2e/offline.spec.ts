@@ -101,6 +101,15 @@ const receivedAfter = (marks: Mark[], mark: Mark): string[] =>
 		.filter((m) => m.page === mark.page && m.testid === 'received')
 		.map((m) => m.text.split(' ').slice(1).join(' '));
 
+/** from 뒤로 그 창의 testid 표식이 text 로 적힌 기록이 오기를 기다려 그 기록을 돌려준다 */
+async function markArrived(marks: Mark[], from: number, page: Page, testid: string, text: string): Promise<Mark> {
+	const found = (): Mark | undefined => marksOf(marks, from, page, testid).find((m) => m.text === text);
+	await expect.poll(() => found() !== undefined, LINK_WAIT).toBe(true);
+	const mark = found();
+	if (mark === undefined) throw new Error(`${testid} ${text} 의 기록이 없다`);
+	return mark;
+}
+
 /** from 뒤로 그 창의 link 가 기다리는 중을 거쳐 연결됨 이 되기를 기다리고, 연결됨 의 기록을 돌려준다 */
 async function relinked(marks: Mark[], from: number, presenter: Page): Promise<Mark> {
 	const history = (): string[] => marksOf(marks, from, presenter, 'link').map((m) => m.text);
@@ -485,7 +494,7 @@ for (const form of PROBE_FORMS) {
 			await expect(presenter.getByTestId('at')).toHaveText('2');
 		});
 
-		formTest('다시 불러온 발표 화면은 영상이 복원한 자리를 그린 뒤에 알리고, 다시 이어진 발표자 보기가 자리 1을 받았는지 수신 기록으로 본다', async ({
+		formTest('영상 복원 뒤 다시 연결한 발표자가 자리 1을 받는다', async ({
 			page,
 			context
 		}) => {
@@ -500,12 +509,13 @@ for (const form of PROBE_FORMS) {
 			await page.reload();
 			const connected = await relinked(marks, from, presenter);
 			await expect(page.getByTestId('video-time')).toHaveText('1.0');
-			const restored = marksOf(marks, from, page, 'video-time').find((m) => m.text === '1.0');
-			if (restored === undefined) throw new Error('다시 불러온 발표 화면이 video-time 1.0 을 적지 않았다');
+			// 표식의 기록은 화면의 글보다 늦게 올 수 있으므로 그 기록이 오기를 기다린다
+			const restored = await markArrived(marks, from, page, 'video-time', '1.0');
 			// 발표자 보기가 다시 이어져 자리를 받은 때는 발표 화면의 영상이 그 자리를 그린 뒤다
 			expect(connected.t, `연결됨 ${connected.t}, video-time 1.0 ${restored.t}`).toBeGreaterThanOrEqual(restored.t);
 			// 다시 이은 뒤 받은 상태가 하나 이상 있고, 모두 연결된 자리 1 이다. at 의 글은 같은 1 이면 다시 적히지 않아
-			// 받지 못해도 빈 기록이 되므로 받을 때마다 남는 수신 기록으로 본다
+			// 받지 못해도 빈 기록이 되므로 받을 때마다 남는 수신 기록으로 본다. 그 기록이 오기를 먼저 기다린다
+			await expect.poll(() => receivedAfter(marks, connected).length, LINK_WAIT).toBeGreaterThan(0);
 			const received = receivedAfter(marks, connected);
 			expect(received.length, `다시 이은 뒤의 수신 기록: ${JSON.stringify(received)}`).toBeGreaterThan(0);
 			expect(received).toEqual(received.map(() => '연결됨 1'));
