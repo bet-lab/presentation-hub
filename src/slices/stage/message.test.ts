@@ -320,7 +320,7 @@ function startFake(
 			return chunk === undefined ? Promise.reject(new Error(`없는 청크: ${url}`)) : Promise.resolve(chunk);
 		},
 		styleLoaded,
-		// load 길은 덱을 펴지 않고 테마를 걸지 않는다. 불리면 그 결함이 시험에 드러난다
+		// load 길은 덱을 펴지 않는다. 불리면 그 결함이 시험에 드러난다
 		expandDeck: () => {
 			throw new Error('load 길이 덱을 폈다');
 		},
@@ -379,7 +379,7 @@ function startFake(
 }
 
 describe('플레이어', () => {
-	it('load 길은 무대 뿌리 바로 아래 하나뿐인 테마 뿌리에 장면을 올리고, 테마를 걸지 않는다', async () => {
+	it('테마 칸이 없는 load 는 무대 뿌리 바로 아래 하나뿐인 테마 뿌리에 장면을 올리고, 테마를 걸지 않는다', async () => {
 		const player = startFake({ [`${ORIGIN}${GEN}/scenes/a.js`]: fakeScene('a') });
 		player.send(loadMessage(1, 'a', `${GEN}/scenes/a.js`, { css: [`${GEN}/assets/a.css`] }));
 		await settle();
@@ -566,6 +566,37 @@ describe('플레이어', () => {
 		expect(themeStyles()).toEqual([]);
 		expect(again.replies).toEqual([]);
 		expect(timers.pending()).toBe(0);
+	});
+
+	it('테마 칸이 없는 load 는 장면 청크를 불러온 그 차례에 장면 id 를 한 번 보고 바로 장면 스타일을 건다', async () => {
+		// 한 차례(동기 구간) 안의 scene.id 읽기를 확인 하나로 센다
+		const log: string[] = [];
+		let reading = false;
+		const real = fakeScene('a');
+		const scene = {
+			...real,
+			scene: {
+				get id(): string {
+					if (!reading) {
+						reading = true;
+						log.push('id');
+						queueMicrotask(() => {
+							reading = false;
+						});
+					}
+					return 'a';
+				}
+			}
+		};
+		const player = startFake({ [`${ORIGIN}${GEN}/scenes/a.js`]: scene }, () => {
+			log.push('style');
+			return Promise.resolve();
+		});
+		player.send(loadMessage(1, 'a', `${GEN}/scenes/a.js`, { css: [`${GEN}/assets/a.css`] }));
+		await settle();
+		expect(player.replies).toEqual([{ type: 'mounted', seq: 1, scene: 'a' }]);
+		// 청크 뒤의 확인, 장면 스타일, 스타일 뒤의 확인
+		expect(log.slice(0, 3)).toEqual(['id', 'style', 'id']);
 	});
 
 	it('장면 스타일을 다 읽은 뒤 load 로 돌아오기 전에 닫으면, 장면을 올리지 않고 그 스타일을 문서에 남기지 않는다', async () => {
