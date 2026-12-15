@@ -5,7 +5,7 @@
 // 가짜는 시험만 쓰는 파일이라 무대의 공개 면(index.ts)에 싣지 않고 그 파일을 바로 읽는다.
 import { describe, expect, it } from 'vitest';
 import { initialPlayback, stepPlayback, type PlaybackEffectJson, type PlaybackEventJson, type PlaybackJson } from '../../src/slices/playback/index.ts';
-import type { TimelineJson } from '../../src/slices/stage/index.ts';
+import type { PlaybackJson as StagePlaybackJson, TimelineJson } from '../../src/slices/stage/index.ts';
 import { fakePlayback } from '../../src/slices/stage/playback-fake.client.ts';
 
 const segment = (id: string, scene: string): TimelineJson['segments'][number] => ({
@@ -50,7 +50,7 @@ const DECK: TimelineJson = {
 const pair = (at: number, clock: number) => {
 	const fake = fakePlayback({ flowing: true });
 	let real: PlaybackJson = initialPlayback(DECK, at, clock);
-	let faked: PlaybackJson = fake.initialPlayback(DECK, at, clock);
+	let faked: StagePlaybackJson = fake.initialPlayback(DECK, at, clock);
 	const seen: PlaybackEffectJson[] = [];
 	const send = (event: PlaybackEventJson): PlaybackEffectJson[] => {
 		const expected = stepPlayback(real, event);
