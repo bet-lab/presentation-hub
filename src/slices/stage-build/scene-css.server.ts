@@ -105,9 +105,15 @@ const classWords = (value: unknown): string[] => {
 /** HTML 조각에서 스타일 요소를 여는 태그(<style 뒤에 빈칸·>·/ 나 끝). 대소문자는 가리지 않는다 */
 const STYLE_OPEN_TAG = /<style(?:[\s>/]|$)/i;
 
-/** 식이 문자열 리터럴이면 그 글, 템플릿 리터럴이면 보간 사이의 고정 조각들. 그 밖의 식은 null */
+/** 타입만 붙이는 TypeScript 식. 컴파일하면 감싼 식만 남는다('style' as const, x satisfies string, x!) */
+const TYPE_ONLY_EXPRESSIONS = ['TSAsExpression', 'TSSatisfiesExpression', 'TSNonNullExpression', 'TSTypeAssertion'];
+
+/** 식이 문자열 리터럴이면 그 글, 템플릿 리터럴이면 보간 사이의 고정 조각들. 타입만 붙인 식은 벗겨 본다. 그 밖의 식은 null */
 const staticPieces = (expression: unknown): string[] | null => {
 	if (typeof expression !== 'object' || expression === null || !('type' in expression)) return null;
+	if (typeof expression.type === 'string' && TYPE_ONLY_EXPRESSIONS.includes(expression.type) && 'expression' in expression) {
+		return staticPieces(expression.expression);
+	}
 	if (expression.type === 'Literal' && 'value' in expression) return typeof expression.value === 'string' ? [expression.value] : null;
 	if (expression.type !== 'TemplateLiteral' || !('quasis' in expression) || !Array.isArray(expression.quasis)) return null;
 	return expression.quasis.flatMap((quasi: unknown) => {

@@ -433,11 +433,15 @@ describe('장면 밖에 닿는 선택자', () => {
 			"{@html '<STYLE media=\"all\">body {color:red}</STYLE>'}",
 			'{@html `<b>x</b><style>${"body"} {color:red}</style>`}',
 			'{@html "<style/>"}',
+			// 타입만 붙인 식은 컴파일하면 그 리터럴이다
+			"<svelte:element this={'style' as const}></svelte:element>",
+			'{@html "<style>body {color:red}</style>" as const}',
+			'{@html ("<style>x</style>" satisfies string)}',
 			// 글에 여는 태그 꼴이 있으면 거절하는 쪽이다
 			'{@html "스타일은 <style> 을 쓰지 않는다"}'
 		];
 		for (const markup of markups) {
-			const problems = await checkScene(lines('<p class="root">x</p>', markup), '.root { color: red; }');
+			const problems = await checkScene(lines('<script lang="ts"></script>', markup, '<p class="root">x</p>'), '.root { color: red; }');
 			expect(brief(problems), markup).toEqual([['markup-style', '', 2]]);
 		}
 		// 스타일이 아닌 요소와 HTML 조각은 막지 않는다
