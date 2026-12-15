@@ -110,6 +110,50 @@ describe('readScene', () => {
 			expect(findings[0], id).toBeInstanceOf(NotDrawable);
 		}
 	});
+
+	const whyNot = (preview: Json, fields: { [key: string]: Json }): string[] => {
+		const read = readScene(manifestOf({ card: entry(preview, fields) }), 'card');
+		if (!(read instanceof Checked)) return [];
+		return read.findings.map((finding) => (finding instanceof NotDrawable ? finding.what.text : '다른 찾은 것'));
+	};
+
+	it('미리보기는 덱 구간의 props 와 같은 꼴이다: 선언한 칸이 빠졌거나 선언에 없는 열쇠가 있으면 그리지 않고 그 이름을 적는다', () => {
+		const found = whyNot({ titel: '점' }, { title: TEXT, note: TEXT });
+		expect(found).toHaveLength(3);
+		expect(found[0]).toContain('title');
+		expect(found[1]).toContain('note');
+		expect(found[2]).toContain('titel');
+	});
+
+	it('칸의 값이 선언과 맞지 않으면 그리지 않고 그 자리와 값을 적는다', () => {
+		const fields = {
+			title: TEXT,
+			size: { kind: 'number', label: '크기', min: 1, max: 9, step: null },
+			tone: { kind: 'select', label: '결', options: ['warm', 'cool'] },
+			ink: { kind: 'color', label: '색', options: ['text', 'accent'] },
+			points: { kind: 'list', item: TEXT },
+			rows: { kind: 'list', item: TEXT }
+		};
+		const good = { title: '점', size: 9, tone: 'cool', ink: 'accent', points: ['하나', '둘'], rows: [] };
+		expect(whyNot(good, fields)).toEqual([]);
+		const found = whyNot({ title: 3, size: 10, tone: 'hot', ink: 7, points: ['하나', 2], rows: '줄' }, fields);
+		expect(found).toHaveLength(6);
+		expect(found[0]).toContain('title');
+		expect(found[0]).toContain('3');
+		expect(found[1]).toContain('size');
+		expect(found[2]).toContain('"hot"');
+		expect(found[3]).toContain('ink');
+		expect(found[4]).toContain('points[1]');
+		expect(found[5]).toContain('rows');
+		expect(whyNot({ ...good, size: '9' }, fields)).toHaveLength(1);
+		expect(whyNot({ ...good, size: 0 }, fields)).toHaveLength(1);
+	});
+
+	it('매체 칸의 값은 여기서 보지 않는다(매체 확인이 참조 꼴과 있는지를 본다). 매체를 담을 목록이 배열이 아니면 그리지 않는다', () => {
+		const fields = { image: MEDIA, shots: { kind: 'list', item: MEDIA } };
+		expect(whyNot({ image: 'media:짧다', shots: [`media:${HASH_A}`] }, fields)).toEqual([]);
+		expect(whyNot({ image: `media:${HASH_A}`, shots: `media:${HASH_A}` }, fields)).toHaveLength(1);
+	});
 });
 
 describe('sceneMetasOf', () => {
@@ -130,10 +174,6 @@ describe('previewMedia', () => {
 			)
 		);
 		expect(found.map((one) => (one instanceof MediaHash ? one.hex : one.what.text))).toEqual([HASH_A, HASH_B]);
-	});
-
-	it('미리보기에 적지 않은 매체 칸은 건너뛴다', () => {
-		expect(previewMedia(drawable({ title: '점' }, { title: TEXT, image: MEDIA }))).toEqual([]);
 	});
 
 	it('매체 칸의 값이 참조(media:<sha256>) 꼴이 아니면 읽지 못한 것으로 적고, 어느 칸인지 말한다', () => {
@@ -160,7 +200,7 @@ describe('deckOf', () => {
 			theme: 'default',
 			segments: [{ id: 'preview', scene: 'card', sceneVersion: 3, seed: 1, props: { title: '점' }, beats: [{ at: 0.5 }, { at: 1 }] }]
 		});
-		expect(deckOf(drawable({ title: '점' }), SMALL).canvas).toEqual({ w: 1280, h: 720 });
+		expect(deckOf(drawable({}), SMALL).canvas).toEqual({ w: 1280, h: 720 });
 	});
 });
 

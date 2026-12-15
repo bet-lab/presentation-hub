@@ -97,7 +97,8 @@ async function keepImages(output: string): Promise<Kept[]> {
 
 /**
  * 그려 보면 걸리는 내용. 시험용 내용의 복사본에 위반 장면 넷(rewind-break, overflow, path-break, missing-media)을 넣고,
- * media-card 가 가리키는 그림의 바이트를 그림이 아닌 것으로 바꾸고, sample-card 에 타입 오류를 심는다(빌드는 타입을 보지 않는다)
+ * media-card 가 가리키는 그림의 바이트를 그림이 아닌 것으로 바꾸고, lerp-card 와 css-motion 의 미리보기를 틀린 값으로 바꾸고,
+ * sample-card 에 타입 오류를 심는다(빌드는 타입을 보지 않는다)
  */
 const bad = once(async () => {
 	const content = await copyFixtureContent();
@@ -106,6 +107,9 @@ const bad = once(async () => {
 		await addFixtureScene(content.root, `bad-scenes/${scene}`);
 	}
 	await writeFile(join(content.root, 'media/objects', PROBE_HEX.slice(0, 2), PROBE_HEX), '그림이 아니다\n');
+	// 장면의 칸 선언과 맞지 않는 미리보기(글 칸에 수, 선언에 없는 열쇠)와 값이 null 인 미리보기
+	await writeFile(join(content.root, 'scenes/lerp-card/preview.json'), '{ "title": 3, "subtitle": "둘째 줄" }\n');
+	await writeFile(join(content.root, 'scenes/css-motion/preview.json'), 'null\n');
 	await editScene(content.root, 'sample-card/Scene.svelte', (text) =>
 		text.replace('const title = ', "const wrong: number = 'x';\n\tconst title = ")
 	);
@@ -189,6 +193,24 @@ test.describe('pnpm check:scenes', () => {
 		const found = of(failuresOf(ran.output), 'missing-media');
 		expect(found.map((failure) => [failure.rule, failure.canvas])).toEqual([['preview-media-missing', null]]);
 		expect(found[0]?.message).toContain(MISSING_REF);
+	});
+
+	test('장면의 칸 선언과 맞지 않는 미리보기와 값이 null 인 미리보기는 그리지 않고 render-failed 로 실패한다', async () => {
+		const ran = await badScenes();
+		expect(ran.code, ran.output).toBe(1);
+		const failures = failuresOf(ran.output);
+		// 덱이 줄 수 없는 값으로 그린 화면을 통과로 두지 않는다. 맞지 않는 자리마다 한 줄이고 캔버스와 무관하다
+		const wrong = of(failures, 'lerp-card');
+		expect(wrong.map((failure) => [failure.rule, failure.canvas])).toEqual([
+			['render-failed', null],
+			['render-failed', null]
+		]);
+		expect(wrong[0]?.message).toContain('title');
+		expect(wrong[1]?.message).toContain('subtitle');
+		// preview.json 을 둔 장면은 미리보기가 없는 장면처럼 건너뛰지 않는다
+		const empty = of(failures, 'css-motion');
+		expect(empty.map((failure) => [failure.rule, failure.canvas])).toEqual([['render-failed', null]]);
+		expect(empty[0]?.message).toContain('null');
 	});
 
 	test('미리보기가 없는 장면(probe-media, raw-canvas)은 skipped 에 실리고 실패하지 않는다', async () => {

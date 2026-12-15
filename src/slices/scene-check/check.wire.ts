@@ -119,9 +119,50 @@ export function sceneMetasOf(manifest: ManifestJson): { scenes: SceneMetaJson[] 
 
 const notDrawable = (scene: SceneName, what: string): Checked => new Checked(scene, [new NotDrawable(Detail.of(what))]);
 
+const wrongValue = (where: string, expected: string, value: Json): string =>
+	`미리보기의 칸 ${where} 의 값이 장면의 선언(${expected})과 맞지 않다: ${JSON.stringify(value)}`;
+
+const numberRange = (field: { min: number | null; max: number | null }): string =>
+	field.min === null && field.max === null ? '수' : `수, ${field.min ?? ''}~${field.max ?? ''}`;
+
 /**
- * 세대의 목록에서 장면 하나를 읽는다. 미리보기가 없으면 Skipped, 그릴 덱을 만들 수 없으면 그 까닭을 찾은 것으로 가진 Checked,
- * 그 밖에는 그려 볼 장면이다
+ * 미리보기의 값 하나를 그 칸의 선언으로 본다. 맞지 않는 자리마다 한 줄이고, 목록은 항목마다 들어간다. where 는 그 값의
+ * 자리(title, points[1])다. 매체 칸의 값은 보지 않는다: 참조 꼴과 매체가 있는지는 previewMedia 와 매체 확인이 본다
+ */
+function valueProblems(field: FieldJson, value: Json, where: string): string[] {
+	if (field.kind === 'list') {
+		if (!Array.isArray(value)) return [wrongValue(where, '목록', value)];
+		return value.flatMap((item, at) => valueProblems(field.item, item, `${where}[${at}]`));
+	}
+	if (field.kind === 'media') return [];
+	if (field.kind === 'text') return typeof value === 'string' ? [] : [wrongValue(where, '글', value)];
+	if (field.kind === 'number') {
+		const inside = typeof value === 'number' && (field.min === null || value >= field.min) && (field.max === null || value <= field.max);
+		return inside ? [] : [wrongValue(where, numberRange(field), value)];
+	}
+	const chosen = typeof value === 'string' && field.options.includes(value);
+	return chosen ? [] : [wrongValue(where, `${field.options.join(', ')} 가운데 하나`, value)];
+}
+
+/**
+ * 미리보기가 장면의 칸 선언과 맞지 않는 곳. 미리보기는 덱 구간의 props 와 같은 꼴이라, 선언한 칸은 모두 있어야 하고 값이
+ * 선언과 맞아야 하며 선언에 없는 열쇠는 없어야 한다. 덱이 줄 수 없는 값으로 그린 화면은 검사한 것이 아니다
+ */
+function previewProblems(fields: SceneMetaJson['fields'], props: { [key: string]: Json }): string[] {
+	const declared = Object.entries(fields).flatMap(([name, field]) => {
+		const value = Object.hasOwn(props, name) ? props[name] : undefined;
+		if (value === undefined) return [`미리보기에 장면이 선언한 칸 ${name} 이 없다. 선언한 칸은 모두 적는다`];
+		return valueProblems(field, value, name);
+	});
+	const unknown = Object.keys(props)
+		.filter((name) => !Object.hasOwn(fields, name))
+		.map((name) => `미리보기의 열쇠 ${name} 은 장면이 선언한 칸이 아니다`);
+	return [...declared, ...unknown];
+}
+
+/**
+ * 세대의 목록에서 장면 하나를 읽는다. 미리보기가 없으면 Skipped, 그릴 덱을 만들 수 없으면(세대에 없는 장면, 객체가 아닌
+ * 미리보기, 꼴이 맞지 않는 메타, 칸 선언과 맞지 않는 미리보기) 그 까닭을 찾은 것으로 가진 Checked, 그 밖에는 그려 볼 장면이다
  */
 export function readScene(manifest: ManifestJson, id: string): Drawable | Skipped | Checked {
 	const scene = SceneName.of(id);
@@ -130,6 +171,8 @@ export function readScene(manifest: ManifestJson, id: string): Drawable | Skippe
 	if (entry.preview === null) return new Skipped(scene);
 	if (!isRecord(entry.preview)) return notDrawable(scene, '미리보기(preview.json)는 칸 이름을 열쇠로 둔 JSON 객체다');
 	if (!isSceneMeta(entry.meta)) return notDrawable(scene, '세대의 목록에 적힌 장면 메타의 꼴이 맞지 않다');
+	const problems = previewProblems(entry.meta.fields, entry.preview);
+	if (problems.length > 0) return new Checked(scene, problems.map((what) => new NotDrawable(Detail.of(what))));
 	return { scene, meta: entry.meta, props: entry.preview };
 }
 
@@ -151,7 +194,7 @@ function mediaIn(field: FieldJson, value: Json | undefined, where: string): (Med
 
 /**
  * 미리보기가 가리키는 매체. 장면 메타의 매체 칸(과 매체를 담은 목록 칸)의 값에서 찾고, 같은 매체는 한 번만 센다.
- * 미리보기에 적지 않은 칸은 건너뛰고, 참조 꼴이 아닌 값은 읽지 못한 것으로 적는다
+ * 참조 꼴이 아닌 값은 읽지 못한 것으로 적는다(readScene 이 값의 꼴을 보지 않고 남긴 매체 칸이다)
  */
 export function previewMedia(drawable: Drawable): (MediaHash | PreviewMediaUnreadable)[] {
 	const seen = new Set<string>();

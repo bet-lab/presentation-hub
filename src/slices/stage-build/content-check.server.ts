@@ -74,19 +74,44 @@ const failureLine = (f: SceneCheckJson['failures'][number]): Detail =>
 		`[${f.rule}] ${f.scene}${f.canvas === null ? '' : `(${f.canvas})`}: ${f.message}${f.image === null ? '' : ` 화면: ${f.image}`}`
 	);
 
+/** 그려 볼 장면의 id 와, 그 가운데 장면 폴더에 preview.json 을 둔 장면의 id */
+type PickedScenes = { scenes: string[]; withPreviewFile: string[] };
+
+/** 세대에서 그려 볼 장면을 고른다. 고르지 못하면 던진다 */
+type PickScenes = (built: BuiltGenerationJson) => Promise<PickedScenes>;
+
 /**
- * 세대의 장면을 그려 본다. scenes 는 그려 볼 장면의 id 다. 그려 볼 장면이 없으면 브라우저를 띄우지 않고 통과한다.
- * 검사를 돌리지 못하면(브라우저를 띄우지 못했다 등) 던지지 않고 그 까닭을 결과로 돌려준다
+ * preview.json 을 두었는데 그려 보지 않고 건너뛴 장면. 세대의 목록은 값이 null 인 preview.json 과 없는 미리보기를 가르지
+ * 않으므로, 장면 목록이 본 파일로 가른다. 건너뛴 통과로 두지 않고 그리지 못한 장면으로 적는다
+ */
+const nullPreviews = (picked: PickedScenes, skipped: readonly string[]): SceneCheckJson['failures'] =>
+	skipped
+		.filter((id) => picked.withPreviewFile.includes(id))
+		.map((scene) => ({
+			scene,
+			rule: 'render-failed',
+			canvas: null,
+			message: '미리보기(preview.json)의 값이 null 이다. 미리보기는 칸 이름을 열쇠로 둔 JSON 객체다',
+			image: null
+		}));
+
+/**
+ * 세대의 장면을 그려 본다. pickScenes 가 그려 볼 장면을 고른다. 그려 볼 장면이 없으면 브라우저를 띄우지 않고 통과한다.
+ * 장면을 고르지 못하거나 검사를 돌리지 못하면(브라우저를 띄우지 못했다 등) 던지지 않고 그 까닭을 결과로 돌려준다
  */
 async function drawStep(
 	built: BuiltGenerationJson,
-	scenes: string[],
+	pickScenes: PickScenes,
 	contentRoot: string,
 	checkScenes: CheckScenes
 ): Promise<DrawStep> {
 	try {
+		const picked = await pickScenes(built);
+		const { scenes } = picked;
 		const result = await checkScenes({ generationDir: built.dir, manifest: manifestToDraw(built.manifest), scenes, contentRoot });
-		if (!result.ok) return new ScenesFailed(result.failures.map(failureLine));
+		const failures = [...result.failures, ...nullPreviews(picked, result.skipped)];
+		if (failures.length > 0) return new ScenesFailed(failures.map(failureLine));
+		if (!result.ok) throw new Error('그려 보는 검사가 찾은 것 없이 실패를 알렸다');
 		const skipped = new Set(result.skipped);
 		return new ScenesPassed(
 			scenes.filter((id) => !skipped.has(id)).map((id) => SceneName.of(id)),
@@ -96,9 +121,6 @@ async function drawStep(
 		return new ScenesNotRun(Detail.of(error instanceof Error ? error.message : String(error)));
 	}
 }
-
-/** 세대에서 그려 볼 장면을 고른다 */
-type PickScenes = (built: BuiltGenerationJson) => Promise<string[]>;
 
 /**
  * 허브의 빌더로 내용 폴더를 빌드하고, 성공하면 그 세대의 장면을 그려 본다. 세대는 이번 검사만의 임시 캐시에 쓰고 끝나면 지운다.
@@ -126,7 +148,7 @@ async function buildAndDraw(
 		if (result.ok) {
 			return [
 				new BuildPassed(Object.keys(result.manifest.scenes).map((id) => SceneName.of(id))),
-				await drawStep(result, await pickScenes(result), contentRoot, checkScenes)
+				await drawStep(result, pickScenes, contentRoot, checkScenes)
 			];
 		}
 		return [
@@ -142,18 +164,21 @@ const EXAMPLE_CONTENT = ['examples', 'content'];
 
 /**
  * 그려 볼 장면을 고른다. 내용 폴더의 장면은 늘 그린다. 허브가 가진 장면은 허브의 예제 내용(examples/content)을 볼 때만 그린다:
- * 그 장면들의 미리보기는 예제 내용의 매체를 가리키므로, 다른 내용 폴더에서는 매체가 없어 그릴 수 없다
+ * 그 장면들의 미리보기는 예제 내용의 매체를 가리키므로, 다른 내용 폴더에서는 매체가 없어 그릴 수 없다.
+ * 장면 목록을 읽지 못하면 던진다(그릴 것이 없는 통과로 두지 않는다). 목록에는 있는데 세대에 없는 장면은 빼지 않고 넘겨,
+ * 그려 보는 검사가 그 장면의 실패로 적게 한다
  */
 const scenesToDraw =
 	(hubRoot: string, contentRoot: string, listScenes: ListScenes): PickScenes =>
-	async (built) => {
-		const example = await realpath(join(hubRoot, ...EXAMPLE_CONTENT)).catch(() => null);
-		if (example === contentRoot) return Object.keys(built.manifest.scenes);
+	async () => {
 		const listed = await listScenes({ hubScenes: join(hubRoot, 'src', SCENES), contentScenes: join(contentRoot, SCENES) });
-		if (!listed.ok) return [];
-		return listed.list.scenes
-			.filter((scene) => scene.root === 'content' && Object.hasOwn(built.manifest.scenes, scene.id))
-			.map((scene) => scene.id);
+		if (!listed.ok) throw new Error(`그려 볼 장면을 고르지 못했다. 장면 목록을 읽지 못했다: ${listed.errors.join('; ')}`);
+		const example = await realpath(join(hubRoot, ...EXAMPLE_CONTENT)).catch(() => null);
+		const mine = listed.list.scenes.filter((scene) => example === contentRoot || scene.root === 'content');
+		return {
+			scenes: mine.map((scene) => scene.id),
+			withPreviewFile: mine.filter((scene) => scene.preview !== null).map((scene) => scene.id)
+		};
 	};
 
 /** 허브에 깔린 svelte-check 의 실행 파일. 그 package.json 의 bin 에서 읽는다 */
