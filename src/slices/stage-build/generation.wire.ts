@@ -26,6 +26,7 @@ import {
 	SceneCssGlobalOutside,
 	SceneCssKeyframesForeign,
 	SceneCssKeyframesIndirect,
+	SceneCssMarkupStyle,
 	SceneCssSelectorOutside,
 	SceneCssSystemFont,
 	SceneCssUnreadable,
@@ -403,6 +404,13 @@ const sceneCssJson = (problem: SceneCssProblem, scope: PathScopeJson): BuildErro
 			message:
 				`${at} 의 선택자 ${problem.selector.text} 가 장면 밖의 요소를 고를 수 있다. ` +
 				'선택자는 장면의 요소(클래스)에서 시작하고, :root·:host 에 적던 것은 장면 뿌리 요소에 적는다.'
+		};
+	}
+	if (problem instanceof SceneCssMarkupStyle) {
+		return {
+			rule: 'scene-css-global',
+			scene,
+			message: `${at} 에 마크업 안의 <style> 이 있다. Svelte 는 여기에 범위를 붙이지 않는다. 스타일은 파일 맨 위의 <style> 하나에 둔다.`
 		};
 	}
 	if (problem instanceof SceneCssGlobalKeyframes) {

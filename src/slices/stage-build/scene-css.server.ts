@@ -40,9 +40,13 @@ const readSceneCss = (text: string): ThemeCssRead => {
 	return readThemeCss(rewritten);
 };
 
-/** 마크업의 style: 지시자로 선언한 사용자 정의 속성의 이름 */
-const styleDirectiveVars = (ast: unknown): string[] => {
-	const names: string[] = [];
+/**
+ * 마크업을 훑어 style: 지시자로 선언한 사용자 정의 속성의 이름과, 마크업 안 <style> 요소의 시작 자리(글자 위치)를 모은다.
+ * 요소·블록·<svelte:head> 안의 <style> 은 모두 RegularElement 마디로 읽힌다
+ */
+const scanMarkup = (ast: unknown): { vars: string[]; styles: number[] } => {
+	const vars: string[] = [];
+	const styles: number[] = [];
 	const seen = new Set<object>();
 	const visit = (node: unknown): void => {
 		if (typeof node !== 'object' || node === null || seen.has(node)) return;
@@ -52,12 +56,15 @@ const styleDirectiveVars = (ast: unknown): string[] => {
 			return;
 		}
 		if ('type' in node && node.type === 'StyleDirective' && 'name' in node && typeof node.name === 'string' && node.name.startsWith('--')) {
-			names.push(node.name);
+			vars.push(node.name);
+		}
+		if ('type' in node && node.type === 'RegularElement' && 'name' in node && node.name === 'style' && 'start' in node) {
+			if (typeof node.start === 'number') styles.push(node.start);
 		}
 		for (const value of Object.values(node)) visit(value);
 	};
 	visit(ast);
-	return names;
+	return { vars, styles };
 };
 
 /** Svelte 의 컴파일 오류가 짚은 줄. 없으면 1 */
@@ -77,12 +84,14 @@ const svelteSheet = async (file: string, text: string): Promise<SvelteStyleSheet
 	} catch {
 		return null;
 	}
-	const vars = styleDirectiveVars(ast.fragment).map((name) => PropertyName.of(name));
+	const markup = scanMarkup(ast.fragment);
+	const vars = markup.vars.map((name) => PropertyName.of(name));
+	const markupStyles = markup.styles.map((start) => CssLine.of(text.slice(0, start).split('\n').length));
 	const scope = ClassPart.of(SCOPE_CLASS);
 	if (ast.css === null) {
-		return vars.length === 0
+		return vars.length === 0 && markupStyles.length === 0
 			? null
-			: new SvelteStyleSheet(SourcePath.of(file), readThemeCss(''), vars, new CompiledStyle(readThemeCss(''), scope));
+			: new SvelteStyleSheet(SourcePath.of(file), readThemeCss(''), vars, new CompiledStyle(readThemeCss(''), scope), markupStyles);
 	}
 	const content = ast.css.content;
 	const padding = '\n'.repeat(text.slice(0, content.start).split('\n').length - 1);
@@ -102,7 +111,13 @@ const svelteSheet = async (file: string, text: string): Promise<SvelteStyleSheet
 		const reason = error instanceof Error ? (error.message.split('\n')[0] ?? '') : String(error);
 		compiled = new ThemeCssUnreadable(CssText.of(`Svelte 가 컴파일하지 못했다: ${reason}`), CssLine.of(errorLine(error)));
 	}
-	return new SvelteStyleSheet(SourcePath.of(file), readSceneCss(padding + content.styles), vars, new CompiledStyle(compiled, scope));
+	return new SvelteStyleSheet(
+		SourcePath.of(file),
+		readSceneCss(padding + content.styles),
+		vars,
+		new CompiledStyle(compiled, scope),
+		markupStyles
+	);
 };
 
 /** 목록에 든 장면마다 그 폴더의 Svelte <style> 과 .css 파일을 검사한다 */

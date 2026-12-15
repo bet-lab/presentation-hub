@@ -19,7 +19,8 @@ export class CompiledStyle {
 /**
  * Svelte 컴포넌트의 <style> 하나. 줄 번호는 그 파일의 줄이다. Svelte 가 선택자에 범위를 붙이고 @keyframes 이름을 그 컴포넌트의
  * 것으로 바꾼다. read 는 적힌 글이고 compiled 는 Svelte 가 낸 글이다.
- * styleVars 는 그 파일의 style: 지시자로 선언한 사용자 정의 속성의 이름이다(style:--scene-pan={pan})
+ * styleVars 는 그 파일의 style: 지시자로 선언한 사용자 정의 속성의 이름이다(style:--scene-pan={pan}).
+ * markupStyles 는 마크업 안(요소·블록·<svelte:head> 안)에 둔 <style> 요소의 줄이다
  */
 export class SvelteStyleSheet {
 	declare private readonly nominal: void;
@@ -27,7 +28,8 @@ export class SvelteStyleSheet {
 		readonly file: SourcePath,
 		readonly read: ThemeCssRead,
 		readonly styleVars: readonly PropertyName[],
-		readonly compiled: CompiledStyle
+		readonly compiled: CompiledStyle,
+		readonly markupStyles: readonly CssLine[]
 	) {}
 }
 
@@ -154,6 +156,16 @@ export class SceneCssSelectorOutside {
 	) {}
 }
 
+/** 마크업 안(요소·블록·<svelte:head> 안)에 <style> 을 두었다. Svelte 는 범위를 붙이지 않고 그대로 문서에 넣는다 */
+export class SceneCssMarkupStyle {
+	declare private readonly nominal: void;
+	constructor(
+		readonly scene: SceneName,
+		readonly file: SourcePath,
+		readonly line: CssLine
+	) {}
+}
+
 /** 문서 전역 @keyframes(Svelte 의 -global- 이름) */
 export class SceneCssGlobalKeyframes {
 	declare private readonly nominal: void;
@@ -197,6 +209,7 @@ export type SceneCssProblem =
 	| SceneCssKeyframesIndirect
 	| SceneCssGlobalOutside
 	| SceneCssSelectorOutside
+	| SceneCssMarkupStyle
 	| SceneCssGlobalKeyframes
 	| SceneFontFace
 	| SceneRelativeUnit;

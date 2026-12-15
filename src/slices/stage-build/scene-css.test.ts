@@ -11,6 +11,7 @@ import {
 	SceneCssGlobalOutside,
 	SceneCssKeyframesForeign,
 	SceneCssKeyframesIndirect,
+	SceneCssMarkupStyle,
 	SceneCssSelectorOutside,
 	SceneCssSystemFont,
 	SceneCssUnreadable,
@@ -32,7 +33,13 @@ const CONTRACT = [...FONT_VARIABLES, ...names('--color-accent', '--color-text-pr
 
 // 선택자의 범위는 Svelte 가 낸 CSS 로 본다. 이 꼴의 시트는 낸 CSS 가 비어 범위 판정을 받지 않는다(아래 「장면 밖에 닿는 선택자」가 본다)
 const svelte = (file: string, css: string, styleVars: string[] = []): SvelteStyleSheet =>
-	new SvelteStyleSheet(SourcePath.of(file), readThemeCss(css), names(...styleVars), new CompiledStyle(readThemeCss(''), ClassPart.of('s')));
+	new SvelteStyleSheet(
+		SourcePath.of(file),
+		readThemeCss(css),
+		names(...styleVars),
+		new CompiledStyle(readThemeCss(''), ClassPart.of('s')),
+		[]
+	);
 const plain = (file: string, css: string): PlainCssSheet => new PlainCssSheet(SourcePath.of(file), readThemeCss(css));
 
 const check = (...sheets: SceneStyleSheet[]): SceneCssProblem[] =>
@@ -49,6 +56,7 @@ const brief = (problems: readonly SceneCssProblem[]): [string, string, number][]
 		if (problem instanceof SceneCssKeyframesIndirect) return ['keyframes-var', problem.value.text, problem.line.number];
 		if (problem instanceof SceneCssGlobalOutside) return ['global', problem.selector.text, problem.line.number];
 		if (problem instanceof SceneCssSelectorOutside) return ['selector', problem.selector.text, problem.line.number];
+		if (problem instanceof SceneCssMarkupStyle) return ['markup-style', '', problem.line.number];
 		if (problem instanceof SceneCssGlobalKeyframes) return ['global-keyframes', problem.name.text, problem.line.number];
 		if (problem instanceof SceneFontFace) return ['font-face', '', problem.line.number];
 		if (problem instanceof SceneRelativeUnit) return ['unit', problem.value.text, problem.line.number];
@@ -341,6 +349,26 @@ describe('장면 밖에 닿는 선택자', () => {
 	it('Svelte 가 컴파일하지 못한 <style> 은 그 까닭과 줄로 알린다', async () => {
 		const problems = await checkScene(SCOPE_MARKUP, '.root ~ :global(.x) .y { color: red; }');
 		expect(brief(problems).map(([kind, , line]) => [kind, line])).toEqual([['unreadable', STYLE_LINE]]);
+	});
+
+	it('마크업 안의 <style> 은 범위가 붙지 않아 거절한다', async () => {
+		// 요소·블록·<svelte:head> 안의 <style> 은 Svelte 가 그대로 문서에 넣는다
+		const markups = [
+			'<div class="root"><style>body { margin: 0; width: 10vw; font-family: Arial; }</style></div>',
+			'<svelte:head><style>body { margin: 0; width: 10vw; }</style></svelte:head>',
+			'{#if true}<style>:root { --color-accent: red; }</style>{/if}'
+		];
+		for (const markup of markups) {
+			const problems = await checkScene(lines('<p class="root">x</p>', markup), '.root { color: red; }');
+			expect(brief(problems), markup).toEqual([['markup-style', '', 2]]);
+		}
+		// 맨 위 <style> 이 없는 파일도 본다
+		const only = await checkSceneCss(
+			[{ id: 'probe', dir: SCENE_DIR }],
+			new Map([[`${SCENE_DIR}/Part.svelte`, Buffer.from('<p>x</p>\n<div><style>p { color: red; }</style></div>\n')]]),
+			CONTRACT_JSON
+		);
+		expect(brief(only)).toEqual([['markup-style', '', 2]]);
 	});
 
 	it(':global 없이 장면 밖에 닿는 선택자는 따로 알린다', async () => {

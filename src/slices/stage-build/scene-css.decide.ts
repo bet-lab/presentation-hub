@@ -11,6 +11,7 @@ import {
 	SceneCssGlobalOutside,
 	SceneCssKeyframesForeign,
 	SceneCssKeyframesIndirect,
+	SceneCssMarkupStyle,
 	SceneCssSelectorOutside,
 	SceneCssSystemFont,
 	SceneCssUnreadable,
@@ -431,6 +432,7 @@ export function sceneCssProblems(
 
 	for (const sheet of sheets) {
 		const file = sheet.file;
+		if (sheet instanceof SvelteStyleSheet) for (const line of sheet.markupStyles) problems.push(new SceneCssMarkupStyle(scene, file, line));
 		if (sheet.read instanceof ThemeCssUnreadable) {
 			problems.push(new SceneCssUnreadable(scene, file, sheet.read.line, sheet.read.detail));
 			continue;
