@@ -213,7 +213,16 @@ function start(o: StartOptions = {}): Harness {
 			if (at === undefined) throw new RangeError(`정지 자리 번호가 덱 밖이다: ${to}`);
 			return at.progress;
 		},
-		ease: (_name, t) => t
+		ease: (_name, t) => t,
+		initialPlayback: () => {
+			throw new Error('덱 길이 아직 재생을 쓰지 않는다');
+		},
+		stepPlayback: () => {
+			throw new Error('덱 길이 아직 재생을 쓰지 않는다');
+		},
+		keyCommand: () => {
+			throw new Error('덱 길이 아직 재생을 쓰지 않는다');
+		}
 	});
 	cleanup.push(player.close);
 	return {

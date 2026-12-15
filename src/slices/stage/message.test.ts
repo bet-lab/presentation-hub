@@ -234,6 +234,16 @@ function startFake(
 		ease: () => {
 			throw new Error('load 길이 이징을 물었다');
 		},
+		// load 길은 재생을 돌리지 않는다
+		initialPlayback: () => {
+			throw new Error('load 길이 재생을 시작했다');
+		},
+		stepPlayback: () => {
+			throw new Error('load 길이 재생에 사건을 넣었다');
+		},
+		keyCommand: () => {
+			throw new Error('load 길이 키를 읽었다');
+		},
 		fontLoaded: () => Promise.reject(new Error('load 길이 테마 글꼴을 기다렸다')),
 		dropFonts: () => {
 			throw new Error('load 길이 테마 글꼴을 뗐다');

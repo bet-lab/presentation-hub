@@ -21,7 +21,7 @@ import {
 import { createStageFrame, mountSceneModule, type MountedSceneModule, type StageFrame } from './mount.client.ts';
 import { answerSettle, discardFrame, prepareScene, removePlaced, sameSceneOrThrow, settleOn, type Placed, type Prepared } from './place.client.ts';
 import { createReadiness } from './ready.client.ts';
-import type { Ease, ExpandDeck, MoveProgress } from './ports.ts';
+import type { Ease, ExpandDeck, KeyCommand, MoveProgress, PlaybackInitial, PlaybackStep } from './ports.ts';
 import { dropThemeFonts, themeFontLoaded } from './theme.client.ts';
 
 // 플레이어. 부모 창(허브 화면)이 보낸 메시지를 받아 번호를 보고 load 길과 덱 길로 나눈다.
@@ -45,7 +45,7 @@ export type PlayerWindow = {
 	removeEventListener(type: 'resize', listener: () => void): void;
 };
 
-/** 배선이 넘기는 timeline 의 함수(포트). 무대는 받은 JSON 을 그대로 넘기고 돌려받은 JSON 을 읽는다 */
+/** 배선이 넘기는 timeline·playback 의 함수(포트). 무대는 받은 JSON 을 그대로 넘기고 돌려받은 JSON 을 읽는다 */
 export type PlayerPorts = {
 	/** 덱을 편다. 덱은 거절로 답하고, 장면 메타 목록의 꼴이 틀리면 던진다. 플레이어는 둘 다 deck-rejected 로 답한다 */
 	expandDeck: ExpandDeck;
@@ -53,6 +53,12 @@ export type PlayerPorts = {
 	moveProgress: MoveProgress;
 	/** 전환의 이징. 전환을 그릴 때 쓴다 */
 	ease: Ease;
+	/** 펴 놓은 덱과 처음 자리로 재생의 처음 상태를 만든다 */
+	initialPlayback: PlaybackInitial;
+	/** 재생에 사건 하나를 넣어 다음 상태와 효과(프레임·settle·autoAfter·arrived)를 얻는다 */
+	stepPlayback: PlaybackStep;
+	/** 허브가 보낸 키를 재생의 사건으로 읽는다 */
+	keyCommand: KeyCommand;
 };
 
 export type PlayerOptions = PlayerPorts & {
@@ -256,7 +262,7 @@ function linkLoaded(link: HTMLLinkElement): Promise<void> {
 /**
  * 플레이어 문서의 진입점이 부른다. 장면 청크는 이 한 곳의 import() 로 불러온다. 부트 값을 읽고(틀리면 던진다), 창과 문서로
  * 효과 묶음(시계, 타이머, 프레임, 가시성, 글꼴 준비)을 만들어 넘긴다. 테마 글꼴은 문서의 글꼴 목록으로 기다린다.
- * ports 는 배선이 넘긴 timeline 의 함수와 매체 해석기(media)다. 8a 에서 행동을 갖는 모드는 embed 하나이고, 모드는 읽어 두기만 한다.
+ * ports 는 배선이 넘긴 timeline·playback 의 함수와 매체 해석기(media)다. 8a 에서 행동을 갖는 모드는 embed 하나이고, 모드는 읽어 두기만 한다.
  */
 export function startPlayer(root: HTMLElement, win: Window, ports: PlayerPorts & { media: (ref: string) => string }): void {
 	const boot = documentBoot(root.ownerDocument);
@@ -267,6 +273,9 @@ export function startPlayer(root: HTMLElement, win: Window, ports: PlayerPorts &
 		expandDeck: ports.expandDeck,
 		moveProgress: ports.moveProgress,
 		ease: ports.ease,
+		initialPlayback: ports.initialPlayback,
+		stepPlayback: ports.stepPlayback,
+		keyCommand: ports.keyCommand,
 		importChunk: (url) => import(/* @vite-ignore */ url),
 		styleLoaded: linkLoaded,
 		fontLoaded: themeFontLoaded,

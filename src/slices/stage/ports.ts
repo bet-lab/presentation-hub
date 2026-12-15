@@ -1,8 +1,9 @@
-// 밖에서 받는 함수의 꼴. 배선(src/apps/player/main.ts)이 timeline 의 expandDeck·moveProgress·ease 를 넘긴다.
-// 슬라이스끼리 import하지 않으므로 timeline 이 내고 받는 꼴(TimelineJson 전체, 장면 메타 목록, 거절)을 여기 다시 적는다.
-// 무대는 펴 놓은 덱을 받은 그대로 들고 있다가 moveProgress 에 넘기므로, 읽는 칸만이 아니라 꼴 전체가 같아야 한다.
-// 계약 시험(tests/contract/stage-ports.test.ts)이 두 쪽의 타입이 서로 대입되는지와, timeline 이 편 덱을 무대가 읽는지 본다.
-// 무대가 받은 JSON 은 deck-plan.wire.ts·frame.wire.ts 가 값으로 읽는다.
+// 밖에서 받는 함수의 꼴. 배선(src/apps/player/main.ts)이 timeline 의 expandDeck·moveProgress·ease 와 playback 의
+// initialPlayback·stepPlayback·keyCommand 를 넘긴다.
+// 슬라이스끼리 import하지 않으므로 timeline 이 내고 받는 꼴(TimelineJson 전체, 장면 메타 목록, 거절)과 재생의 사건·효과의 꼴을 여기
+// 다시 적는다. 무대는 펴 놓은 덱을 받은 그대로 들고 있다가 moveProgress 에 넘기므로, 읽는 칸만이 아니라 꼴 전체가 같아야 한다.
+// 계약 시험(tests/contract/stage-ports.test.ts, tests/contract/playback.test.ts)이 두 쪽의 타입이 서로 대입되는지와, timeline 이 편 덱을
+// 무대가 읽는지 본다. 무대가 받은 JSON 은 deck-plan.wire.ts·frame.wire.ts 가 값으로 읽는다.
 
 /** JSON 값 하나 */
 export type JsonValue = string | number | boolean | null | JsonValue[] | { [key: string]: JsonValue };
@@ -82,3 +83,38 @@ export type Ease = (name: string, t: number) => number;
  * 바뀌는 이동에서 나가는 구간 번호와 전환의 t(이징 전)이고, 구간 안의 이동과 건너뛰기에서는 null 이다.
  */
 export type FrameJson = { move: number; stop: number; t: number; time: number; transition: { from: number; t: number } | null };
+
+/** 재생의 상태. 무대에게는 뜻 모르는 JSON 이다. 받은 그대로 들고 있다가 다음 PlaybackStep 에 넘기고, 안을 읽지 않는다 */
+export type PlaybackJson = JsonValue;
+
+/**
+ * 재생에 넣는 사건. 다음·앞·처음·끝·정지 자리로 건너뛰기(seek), 지금 시각(ms, 처음 상태와 같은 시계)의 틱, 이동 번호의 settle 결과,
+ * 이동 번호가 건 자동 진행 대기의 끝이다
+ */
+export type PlaybackEventJson =
+	| { next: true }
+	| { prev: true }
+	| { first: true }
+	| { last: true }
+	| { seek: number }
+	| { tick: number }
+	| { settled: number; result: 'ready' | 'cancelled' | 'timeout' | 'failed' }
+	| { autoDue: number };
+
+/**
+ * 재생이 낸 효과. 그릴 프레임, 그 이동 번호의 준비됨(settle)을 돌리라는 것, ms 뒤에 그 이동의 autoDue 를 넣으라는 것, 정지 자리에
+ * 닿았다는 것(허브에 stop 으로 답한다)이다
+ */
+export type PlaybackEffectJson = { frame: FrameJson } | { settle: number } | { autoAfter: { move: number; ms: number } } | { arrived: number };
+
+/**
+ * 처음 상태. 펴 놓은 덱과 처음 서는 정지 자리, 지금 시각(ms)을 받는다. 이동 번호 0 으로 그 자리에 서 있고 효과를 내지 않는다(무대가 그
+ * 자리로 seek 해 첫 프레임을 얻는다). 덱의 꼴이 틀리거나 자리·시각이 맞지 않으면 던진다
+ */
+export type PlaybackInitial = (timeline: TimelineJson, at: number, now: number) => PlaybackJson;
+
+/** 사건 하나를 받아 다음 상태와 효과를 정한다. 효과가 없는 사건은 빈 효과다. 상태나 사건의 꼴이 틀리면 던진다 */
+export type PlaybackStep = (state: PlaybackJson, event: PlaybackEventJson) => { state: PlaybackJson; effects: PlaybackEffectJson[] };
+
+/** 키(물리 키의 code)가 일으키는 사건. 되풀이되는 키와 목록 밖의 키는 null 이다 */
+export type KeyCommand = (key: { code: string; repeat: boolean }) => PlaybackEventJson | null;

@@ -3,6 +3,8 @@
 // 펴 놓은 덱이 initialPlayback 이 받는 넓은 JSON 에 대입된다. 값으로는 덱 모음(decks/accept/)의 덱마다 timeline 이 편 덱을
 // 재생이 받아 다음으로 끝까지 가며, 정지 자리마다 한 번씩 차례로 도착하고 그 사이의 프레임을 timeline 의 진행도 함수가 받는지 본다.
 // 무대가 넘기는 키(PLAYER_KEYS)를 재생이 모두 사건으로 읽는지도 본다.
+// 무대는 재생도 import하지 않으므로 재생의 세 함수(처음 상태, 사건 하나, 키)를 받는 포트와 사건·효과의 꼴을 따로 적는다(stage/ports.ts).
+// 배선(src/apps/player/main.ts)이 재생의 함수를 그 포트로 넘긴다. 함수가 포트에 대입되고, 사건·효과의 꼴이 두 방향으로 대입되는지 본다.
 import { readdir, readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -12,12 +14,19 @@ import {
 	keyCommand,
 	stepPlayback,
 	type FrameJson,
+	type PlaybackEffectJson,
 	type PlaybackEventJson,
 	type PlaybackJson
 } from '../../src/slices/playback/index.ts';
 import {
 	PLAYER_KEYS,
 	type FrameJson as StageFrameJson,
+	type KeyCommand,
+	type PlaybackEffectJson as StagePlaybackEffectJson,
+	type PlaybackEventJson as StagePlaybackEventJson,
+	type PlaybackInitial,
+	type PlaybackJson as StagePlaybackJson,
+	type PlaybackStep,
 	type TimelineJson as StageTimelineJson
 } from '../../src/slices/stage/index.ts';
 import {
@@ -38,6 +47,15 @@ const timelineIn: Assignable<TimelineJson, Parameters<typeof initialPlayback>[0]
 const stageTimelineIn: Assignable<StageTimelineJson, Parameters<typeof initialPlayback>[0]> = true;
 // 무대는 받은 상태를 그대로 다음 stepPlayback 에 넘긴다
 const stateBack: Assignable<PlaybackJson, Parameters<typeof stepPlayback>[0]> = true;
+// 재생의 세 함수가 무대의 포트에 대입된다(배선이 하는 넘김)
+const initialPort: PlaybackInitial = initialPlayback;
+const stepPort: PlaybackStep = stepPlayback;
+const keyPort: KeyCommand = keyCommand;
+// 무대와 재생이 적은 사건과 효과의 꼴이 같다. 한쪽만 고치면 svelte-check 가 여기서 실패한다
+const sameEvent: Same<StagePlaybackEventJson, PlaybackEventJson> = true;
+const sameEffect: Same<StagePlaybackEffectJson, PlaybackEffectJson> = true;
+// 재생의 상태는 무대가 뜻을 모르고 들고 있는 JSON 이다
+const stateHeld: Assignable<PlaybackJson, StagePlaybackJson> = true;
 
 const DECKS = fileURLToPath(new URL('./decks/', import.meta.url));
 
@@ -68,6 +86,11 @@ const runner = (timeline: TimelineJson) => {
 describe('재생의 계약', () => {
 	it('무대와 재생이 적은 프레임의 꼴이 같고, 펴 놓은 덱과 재생의 상태가 재생의 함수에 넘어간다', () => {
 		expect([sameFrame, timelineIn, stageTimelineIn, stateBack]).toEqual([true, true, true, true]);
+	});
+
+	it('재생의 처음 상태·사건·키 함수가 무대의 포트에 대입되고, 무대와 재생이 적은 사건·효과의 꼴이 같다', () => {
+		expect([sameEvent, sameEffect, stateHeld]).toEqual([true, true, true]);
+		expect([initialPort, stepPort, keyPort]).toEqual([initialPlayback, stepPlayback, keyCommand]);
 	});
 
 	it('accept/ 의 덱마다 timeline 이 편 덱을 재생이 받아, 다음으로 끝까지 가며 정지 자리마다 한 번씩 차례로 도착한다', async () => {
