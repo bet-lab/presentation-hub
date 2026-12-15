@@ -150,14 +150,14 @@ async function keepImages(output: string): Promise<Kept[]> {
 
 /**
  * 그려 보면 걸리는 내용. 시험용 내용의 복사본에 위반 장면(rewind-break, overflow, path-break, missing-media, return-middle,
- * revisit-end, sibling-note, nested-title, trim-title)을 넣고,
+ * revisit-end, sibling-note, nested-title, trim-title, missing-background)을 넣고,
  * media-card 와 srcset-card 가 가리키는 그림의 바이트를 그림이 아닌 것으로 바꾸고, lerp-card 와 css-motion 의 미리보기를 틀린 값으로
  * 바꾼다. 타입 오류는 두지 않는다(그려 보는 실패만으로 끝 판정이 실패하는지 본다)
  */
 const bad = once(async () => {
 	const content = await copyFixtureContent();
 	cleanups.push(content.cleanup);
-	for (const scene of ['rewind-break', 'overflow', 'path-break', 'missing-media', 'return-middle', 'revisit-end', 'sibling-note', 'nested-title', 'trim-title']) {
+	for (const scene of ['rewind-break', 'overflow', 'path-break', 'missing-media', 'return-middle', 'revisit-end', 'sibling-note', 'nested-title', 'trim-title', 'missing-background']) {
 		await addFixtureScene(content.root, `bad-scenes/${scene}`);
 	}
 	await writeFile(join(content.root, 'media/objects', PROBE_HEX.slice(0, 2), PROBE_HEX), '그림이 아니다\n');
@@ -427,6 +427,14 @@ test.describe('pnpm check:scenes', () => {
 		const found = of(failuresOf(broken.output), 'srcset-card');
 		expect(found.map((failure) => [failure.rule, failure.canvas])).toEqual(CANVASES.map((canvas) => ['render-failed', canvas]));
 		for (const failure of found) expect(failure.message).toContain(`그리지 못하는 그림이 있다: /media/${PROBE_HEX}`);
+	});
+
+	test('그린 문서가 받지 못한 파일(404)이 있으면 그 경로를 적고 render-failed', async () => {
+		// CSS 배경으로 부른 매체는 미리보기의 매체 확인이 보지 못한다. 그린 문서의 요청을 들어 잡는다
+		const ran = await badScenes();
+		const found = of(failuresOf(ran.output), 'missing-background');
+		expect(found.map((failure) => [failure.rule, failure.canvas])).toEqual(CANVASES.map((canvas) => ['render-failed', canvas]));
+		for (const failure of found) expect(failure.message).toContain(`받지 못한 파일(404): /media/${'f'.repeat(64)}`);
 	});
 
 	test('스킬 예제 장면이 check:scenes 를 통과한다', async () => {
