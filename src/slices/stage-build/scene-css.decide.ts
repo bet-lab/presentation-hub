@@ -453,7 +453,8 @@ export function sceneCssProblems(
 	 * 장면 밖인 자리가 하나라도 있으면 걸린다. 장면 밖 요소 아래의 장면 요소를 고르는 것(:global(.ph-theme) .w)도 장면 뿌리 밖의
 	 * :global 이므로 걸린다.
 	 * & 를 인자에 둔 :is()·:where() 가 든 복합 선택자의 자리는 인자마다 매긴 자리다(:is(& p) 는 확실히 안쪽, :is(&) 는 맨 위일 수 있음).
-	 * 인자 하나라도 장면 밖에 닿으면(:is(& + p), :is(& p, q)) 걸리고, 하나라도 맨 위일 수 있으면 맨 위일 수 있다
+	 * 인자 하나라도 장면 밖에 닿으면(:is(& + p), :is(& p, q)) 걸리고, 하나라도 맨 위일 수 있으면 맨 위일 수 있다. 다만 앞 요소에서
+	 * 확실히 안쪽으로 닿는 자리는 무엇을 고르든 장면 안이므로 인자를 보지 않고 확실히 안쪽이다(:is(&) :is(&) + p, :is(&) :is(& p, q))
 	 */
 	const placeOf = (selector: ComplexSelector, inherited: 'global' | null): 'top' | 'deep' | 'outside' => {
 		let place: 'top' | 'deep' | null = null;
@@ -461,17 +462,16 @@ export function sceneCssProblems(
 			const downward = step.combinator === '' || step.combinator === '>';
 			const inside: boolean = place === 'top' || place === 'deep';
 			const deep: boolean = (inside && downward) || place === 'deep';
-			if (step.element === null) {
-				if (!deep) return 'outside';
+			if (deep) {
 				place = 'deep';
 				continue;
 			}
+			if (step.element === null) return 'outside';
 			const wrapped = step.element.parts
 				.filter(isParentWrapper)
 				.flatMap((part) => part.selectors.map((argument) => placeOf(argument, 'global')));
 			if (wrapped.includes('outside')) return 'outside';
-			if (wrapped.length > 0) place = wrapped.includes('top') ? 'top' : 'deep';
-			else place = deep ? 'deep' : 'top';
+			place = wrapped.length > 0 && !wrapped.includes('top') ? 'deep' : 'top';
 		}
 		return place ?? 'top';
 	};
