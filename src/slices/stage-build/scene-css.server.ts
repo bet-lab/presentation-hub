@@ -10,6 +10,7 @@ import type { ThemeContractJson } from './ports.ts';
 import { sceneCssProblems } from './scene-css.decide.ts';
 import {
 	CompiledStyle,
+	KeyframesAt,
 	PlainCssSheet,
 	PropertyRegistration,
 	StyleInScript,
@@ -64,6 +65,25 @@ const readProperties = (text: string): PropertyRegistration[] => {
 				initialValue = read instanceof ThemeCssUnreadable ? null : (read.styleRules[0]?.declarations[0] ?? null);
 			}
 			found.push(new PropertyRegistration(PropertyName.of(atRule.params.trim()), initialValue, CssLine.of(line)));
+		});
+	} catch {
+		return [];
+	}
+	return found;
+};
+
+/**
+ * 글의 @keyframes 를 모두 모은다. 규칙과 at 규칙 안의 것도 센다(테마 읽기는 규칙 안의 @keyframes 이름을 읽지 않는다).
+ * 이름은 그 at 규칙 하나를 테마 읽기에 넣어 같은 이스케이프 풀기를 받게 한다. 읽지 못하는 글은 테마 읽기가 알린다
+ */
+const readKeyframes = (text: string): KeyframesAt[] => {
+	const found: KeyframesAt[] = [];
+	try {
+		postcss.parse(text).walkAtRules((atRule) => {
+			if (atRule.name.toLowerCase() !== 'keyframes') return;
+			const read = readThemeCss(`@keyframes ${atRule.params} {}`);
+			const name = read instanceof ThemeCssUnreadable ? undefined : read.keyframes[0]?.name;
+			if (name !== undefined) found.push(new KeyframesAt(name, CssLine.of(atRule.source?.start?.line ?? 1)));
 		});
 	} catch {
 		return [];
@@ -194,7 +214,7 @@ const svelteSheet = async (file: string, text: string): Promise<SvelteStyleSheet
 	if (ast.css === null) {
 		return vars.length === 0 && markupStyles.length === 0
 			? null
-			: new SvelteStyleSheet(SourcePath.of(file), readThemeCss(''), vars, new CompiledStyle(readThemeCss(''), scope), markupStyles, []);
+			: new SvelteStyleSheet(SourcePath.of(file), readThemeCss(''), vars, new CompiledStyle(readThemeCss(''), scope, []), markupStyles, []);
 	}
 	const content = ast.css.content;
 	const { compile } = await import('svelte/compiler');
@@ -213,12 +233,13 @@ const svelteSheet = async (file: string, text: string): Promise<SvelteStyleSheet
 		compiled =
 			result.css === null
 				? new StyleInScript(lineAt(text, optionsStart(ast) ?? ast.css.start))
-				: new CompiledStyle(readSceneCss(padding + result.css.code), scope);
+				: new CompiledStyle(readSceneCss(padding + result.css.code), scope, readKeyframes(padding + result.css.code));
 	} catch (error) {
 		const reason = error instanceof Error ? (error.message.split('\n')[0] ?? '') : String(error);
 		compiled = new CompiledStyle(
 			new ThemeCssUnreadable(CssText.of(`Svelte 가 컴파일하지 못했다: ${reason}`), CssLine.of(errorLine(error))),
-			scope
+			scope,
+			[]
 		);
 	}
 	return new SvelteStyleSheet(

@@ -14,15 +14,26 @@ export class PropertyRegistration {
 	) {}
 }
 
+/** 글에 있는 @keyframes 하나. 규칙이나 at 규칙 안에 둔 것도 센다 */
+export class KeyframesAt {
+	declare private readonly nominal: void;
+	constructor(
+		readonly name: KeyframesName,
+		readonly line: CssLine
+	) {}
+}
+
 /**
  * Svelte 가 그 컴포넌트를 컴파일해 낸 CSS. 빌드와 같은 옵션으로 컴파일하고 범위 클래스만 scope 로 정해 둔다.
+ * Svelte 는 범위를 받는 @keyframes 이름 앞에 「scope-」 를 붙인다. keyframes 는 낸 글의 @keyframes 모두다.
  * 줄 번호는 그 파일의 줄이다. 컴파일하지 못했으면 read 가 그 까닭이다
  */
 export class CompiledStyle {
 	declare private readonly nominal: void;
 	constructor(
 		readonly read: ThemeCssRead,
-		readonly scope: ClassPart
+		readonly scope: ClassPart,
+		readonly keyframes: readonly KeyframesAt[]
 	) {}
 }
 
@@ -220,7 +231,10 @@ export class SceneCssStyleInScript {
 	) {}
 }
 
-/** 문서 전역 @keyframes(Svelte 의 -global- 이름) */
+/**
+ * 문서 전역 @keyframes. 원문의 -global- 이름이거나, Svelte 가 범위를 붙이지 않은 이름(:global { … } 블록 안)이다.
+ * name 은 원문의 -global- 이름이면 적힌 이름, 그 밖에는 Svelte 가 낸 이름이다
+ */
 export class SceneCssGlobalKeyframes {
 	declare private readonly nominal: void;
 	constructor(

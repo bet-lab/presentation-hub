@@ -445,7 +445,9 @@ const sceneCssJson = (problem: SceneCssProblem, scope: PathScopeJson): BuildErro
 		return {
 			rule: 'scene-css-global',
 			scene,
-			message: `${at} 의 @keyframes ${problem.name.text} 는 문서 전체의 이름이 된다. -global- 을 빼고 그 컴포넌트의 이름으로 둔다.`
+			message:
+				`${at} 의 @keyframes ${problem.name.text} 는 문서 전체의 이름이 된다. 이름의 -global- 앞머리를 지우고, ` +
+				':global { … } 블록 안에 둔 @keyframes 는 블록 밖으로 옮겨 그 컴포넌트의 이름으로 둔다.'
 		};
 	}
 	if (problem instanceof SceneFontFace) {

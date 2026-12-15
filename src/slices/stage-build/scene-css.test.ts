@@ -40,7 +40,7 @@ const svelte = (file: string, css: string, styleVars: string[] = []): SvelteStyl
 		SourcePath.of(file),
 		readThemeCss(css),
 		names(...styleVars),
-		new CompiledStyle(readThemeCss(''), ClassPart.of('s')),
+		new CompiledStyle(readThemeCss(''), ClassPart.of('s'), []),
 		[],
 		[]
 	);
@@ -428,6 +428,20 @@ describe('장면 밖에 닿는 선택자', () => {
 			expect(brief(problems)).toEqual([['style-in-script', '', 2]]);
 		}
 	);
+
+	it.each([
+		// :global { … } 블록 안의 @keyframes 에는 Svelte 가 범위를 붙이지 않는다
+		[':global { @keyframes pulse { to { opacity: 0; } } }', [['global-keyframes', 'pulse', STYLE_LINE]]],
+		[':global { @keyframes -global-pulse { to { opacity: 0; } } }', [['global-keyframes', 'pulse', STYLE_LINE]]],
+		['.root :global { @keyframes pulse { to { opacity: 0; } } }', [['global-keyframes', 'pulse', STYLE_LINE]]],
+		// 맨 위의 -global- 이름은 한 번만 알린다
+		['@keyframes -global-pulse { to { opacity: 0; } }', [['global-keyframes', '-global-pulse', STYLE_LINE]]],
+		// at 규칙 안과 맨 위의 @keyframes 에는 범위가 붙는다
+		['@media (min-width: 1px) { @keyframes pulse { to { opacity: 0; } } }', []],
+		['@keyframes pulse { to { opacity: 0; } }', []]
+	])('%s 의 키프레임 이름', async (css, expected) => {
+		expect(brief(await checkScene(SCOPE_MARKUP, css))).toEqual(expected);
+	});
 
 	it('원문에 적은 클래스는 범위로 보지 않는다', async () => {
 		// 다른 장면의 마크업에 같은 이름의 클래스를 두어도, 작성자가 적은 클래스는 Svelte 가 붙인 범위가 아니다

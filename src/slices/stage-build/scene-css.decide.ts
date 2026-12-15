@@ -407,6 +407,19 @@ export function sceneCssProblems(
 		}
 		for (const part of compiled.unreadable) problems.push(new SceneCssUnreadable(scene, file, part.line, part.detail));
 		const scope = sheet.compiled.scope.name;
+		// 범위를 받지 않은 @keyframes 이름. 원문의 -global- 이름(맨 위와 at 규칙 안)은 아래에서 적힌 이름으로 알리므로 한 번만 센다
+		const writtenGlobal = css.keyframes
+			.map((rule) => rule.name.text)
+			.filter((name) => name.startsWith(GLOBAL_KEYFRAMES_PREFIX))
+			.map((name) => name.slice(GLOBAL_KEYFRAMES_PREFIX.length));
+		for (const keyframes of sheet.compiled.keyframes.filter((rule) => !rule.name.text.startsWith(`${scope}-`))) {
+			const written = writtenGlobal.indexOf(keyframes.name.text);
+			if (written !== -1) {
+				writtenGlobal.splice(written, 1);
+				continue;
+			}
+			problems.push(new SceneCssGlobalKeyframes(scene, file, keyframes.line, keyframes.name));
+		}
 		/**
 		 * 선택자의 복합 선택자마다 확실히 장면 안쪽인지. 장면 밖에 닿을 수 있는 자리가 있으면 null 이다. 왼쪽부터 매긴다.
 		 * - 앞 요소가 장면 요소이고 자손·자식으로 닿거나, 확실히 안쪽인 요소에서 형제로 닿으면 확실히 안쪽이다.
