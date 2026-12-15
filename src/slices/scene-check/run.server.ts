@@ -12,7 +12,6 @@ import {
 	ScreensDiffer,
 	Skipped,
 	type Finding,
-	type Rendering,
 	type SceneResult
 } from './check.model.ts';
 import { Canvas, Detail, MediaHash, type Screen } from './check.values.ts';
@@ -153,7 +152,9 @@ export async function checkScenes(
 		}
 	}
 
-	const renderings = new Map<Drawable, Rendering[]>();
+	// 일 하나(장면 하나의 한 캔버스)가 끝나면 그 안에서 화면을 견줘 찾은 것만 남긴다. 찾은 것에 딸린 화면(어긋난 화면과 그 기준,
+	// 넘친 화면)만 끝까지 가고, 통과한 화면(장면마다 날 RGBA 로 수십 MiB)은 그 일이 끝날 때 놓는다
+	const drawnFindings = new Map<Drawable, Finding[]>();
 	let codec: PngCodec | null = null;
 	if (toDraw.length > 0) {
 		codec = await loadPngCodec();
@@ -166,17 +167,16 @@ export async function checkScenes(
 			const painter = await openPainter(codec);
 			try {
 				const drawn = await pooled(
-					toDraw.map(({ drawable, canvas }) => async (): Promise<Rendering> => {
+					toDraw.map(({ drawable, canvas }) => async (): Promise<Finding[]> => {
 						try {
-							return await painter.render(server.add(await ports.captureDocument(deckOf(drawable, canvas))), canvas);
+							return findingsOf(await painter.render(server.add(await ports.captureDocument(deckOf(drawable, canvas))), canvas));
 						} catch (error) {
-							return new RenderFailed(canvas, Detail.of(`캡처 문서를 만들지 못했다: ${reasonOf(error)}`));
+							return [new RenderFailed(canvas, Detail.of(`캡처 문서를 만들지 못했다: ${reasonOf(error)}`))];
 						}
 					})
 				);
 				toDraw.forEach(({ drawable }, at) => {
-					const rendering = drawn[at];
-					if (rendering !== undefined) renderings.set(drawable, [...(renderings.get(drawable) ?? []), rendering]);
+					drawnFindings.set(drawable, [...(drawnFindings.get(drawable) ?? []), ...(drawn[at] ?? [])]);
 				});
 			} finally {
 				await painter.close();
@@ -187,7 +187,7 @@ export async function checkScenes(
 	}
 
 	for (const drawable of drawables) {
-		const found = [...(early.get(drawable) ?? []), ...(renderings.get(drawable) ?? []).flatMap(findingsOf)];
+		const found = [...(early.get(drawable) ?? []), ...(drawnFindings.get(drawable) ?? [])];
 		fixed.set(drawable.scene.text, new Checked(drawable.scene, found));
 	}
 	const results = o.scenes.flatMap((id) => {
