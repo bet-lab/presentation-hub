@@ -53,17 +53,25 @@ const settleInPage = async (at: number | null): Promise<number | string> => {
 };
 
 /**
- * 문서 안에서 돈다. 출처를 가진 그림(<img>)이 모두 받아졌거나 받지 못한 것으로 끝났는지. 준비 신호로 그림을 기다리지 않는 장면도
- * 그림이 든 화면으로 찍히게 한다. 화면에 닿을 때 받는 그림(loading="lazy")은 기다리지 않는다
+ * 문서 안에서 돈다. 출처를 가진 그림(<img>)이 아직 받는 중이면 null, 모두 끝났으면 받았지만 그리지 못하는 그림(폭이 0)의 출처다.
+ * 기다림과 깨짐을 같은 기준으로 가린다. 출처는 고른 주소(currentSrc), src, srcset, <picture> 의 <source> 가운데 하나라도 있으면
+ * 있는 것이다. 고르는 중이거나 받는 중이면(complete 가 아니다) 끝나기를 기다린다. 준비 신호로 그림을 기다리지 않는 장면도 그림이
+ * 든 화면으로 찍히게 한다. 화면에 닿을 때 받는 그림(loading="lazy")은 기다리지도 보지도 않는다
  */
-const imagesSettledInPage = (): boolean =>
-	[...document.images].every((img) => img.complete || img.loading === 'lazy' || (img.getAttribute('src') ?? '') === '');
-
-/** 문서 안에서 돈다. 받았지만 그리지 못하는 그림(폭이 0)의 주소 경로. 출처가 빈 그림은 세지 않는다 */
-const brokenImagesInPage = (): string[] =>
-	[...document.images]
-		.filter((img) => (img.getAttribute('src') ?? '') !== '' && img.complete && img.naturalWidth === 0)
-		.map((img) => new URL(img.currentSrc === '' ? img.src : img.currentSrc).pathname);
+const imagesInPage = (): string[] | null => {
+	const sourced = (img: HTMLImageElement): boolean =>
+		img.currentSrc !== '' ||
+		(img.getAttribute('src') ?? '') !== '' ||
+		(img.getAttribute('srcset') ?? '') !== '' ||
+		(img.parentElement instanceof HTMLPictureElement && img.parentElement.querySelector('source[srcset]') !== null);
+	const watched = [...document.images].filter((img) => img.loading !== 'lazy' && sourced(img));
+	if (watched.some((img) => !img.complete)) return null;
+	const where = (img: HTMLImageElement): string => {
+		const url = img.currentSrc === '' ? img.src : img.currentSrc;
+		return url === '' ? `srcset ${img.getAttribute('srcset') ?? ''}` : new URL(url).pathname;
+	};
+	return watched.filter((img) => img.naturalWidth === 0).map(where);
+};
 
 /** 그림을 기다리는 한도(ms). 캡처 창구의 준비 한도와 같다 */
 const IMAGE_TIMEOUT = 15_000;
@@ -206,8 +214,10 @@ async function draw(context: BrowserContext, url: string, canvas: Canvas, codec:
 	const settle = async (page: Page, at: number | null): Promise<number> => {
 		const settled = await page.evaluate(settleInPage, at);
 		if (typeof settled === 'string') throw new Error(at === null ? settled : `정지 자리 ${at}: ${settled}`);
-		await page.waitForFunction(imagesSettledInPage, undefined, { timeout: IMAGE_TIMEOUT });
-		const broken = await page.evaluate(brokenImagesInPage);
+		const images = await page.waitForFunction(imagesInPage, undefined, { timeout: IMAGE_TIMEOUT });
+		// 빈 목록도 참이라, 받는 중(null)이 아니게 된 때 끝난다
+		const broken = (await images.jsonValue()) ?? [];
+		await images.dispose();
 		if (broken.length > 0) throw new Error(`받았지만 그리지 못하는 그림이 있다: ${broken.join(', ')}`);
 		return settled;
 	};
