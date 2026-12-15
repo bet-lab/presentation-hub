@@ -232,7 +232,11 @@ describe('sceneCssProblems', () => {
 				'.root :global { :is(&) > :where(&) ~ p { color: red; } }',
 				'.root :global { :is(&) + :is(&) + p { color: red; } }',
 				// 앞 요소에서 확실히 안쪽으로 닿으면 인자에 & 없는 선택자가 있어도 그 요소는 장면 안이다(.root .x 의 자손 q)
-				'.root :global { :is(&) :is(& p, q) { color: red; } }'
+				'.root :global { :is(&) :is(& p, q) { color: red; } }',
+				'.root :global { :is(&) :not(&) { color: red; } }',
+				// 그 자리에서도 인자 안의 앞 요소(조상·형제)가 장면 밖이면 걸린다
+				'.root :global { :is(&) :is(body &) { color: red; } }',
+				'.root :global { :is(&) :not(body &) { color: red; } }'
 			)
 		);
 		expect(brief(check(sheet))).toEqual([
@@ -258,7 +262,9 @@ describe('sceneCssProblems', () => {
 			['global', ':is(:is(.root :global) + p)', 38],
 			['global', ':is(:is(.root :global) p, q)', 39],
 			['global', ':where(:is(.root :global)) + p', 40],
-			['global', ':is(:is(.root :global)) + :is(:is(.root :global)) + p', 43]
+			['global', ':is(:is(.root :global)) + :is(:is(.root :global)) + p', 43],
+			['global', ':is(:is(.root :global)) :is(body :is(.root :global))', 46],
+			['global', ':is(:is(.root :global)) :not(body :is(.root :global))', 47]
 		]);
 	});
 

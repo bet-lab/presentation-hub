@@ -374,7 +374,7 @@ export function sceneCssProblems(
 		compound.parts.some(isDocumentPart) || (compound.parts.some(reachesGlobal) && !compound.parts.some(isScopingPart));
 	const isBareGlobal = (part: SimplePart): boolean => part instanceof PseudoPart && part.name === GLOBAL_PSEUDO;
 	/** 인자의 선택자 어딘가에 괄호 없는 :global 을 둔 함수형 의사 클래스. 중첩을 펼친 :is(.root :global) 이 이것이다 */
-	const holdsBareGlobal = (part: SimplePart): boolean =>
+	const holdsBareGlobal = (part: SimplePart): part is FunctionalPseudoPart =>
 		part instanceof FunctionalPseudoPart &&
 		part.name !== GLOBAL_PSEUDO &&
 		part.selectors.some((inner) => inner.compounds.some((c) => c.parts.some((p) => isBareGlobal(p) || holdsBareGlobal(p))));
@@ -407,8 +407,8 @@ export function sceneCssProblems(
 	const stepsOf = (
 		selector: ComplexSelector,
 		inherited: 'global' | null
-	): { element: CompoundSelector | null; combinator: string | null }[] => {
-		const steps: { element: CompoundSelector | null; combinator: string | null }[] = [];
+	): { element: CompoundSelector | null; source: CompoundSelector | null; combinator: string | null }[] => {
+		const steps: { element: CompoundSelector | null; source: CompoundSelector | null; combinator: string | null }[] = [];
 		let carried: { combinator: string | null } | null = null;
 		const outerOfBlock = selector.compounds.some((compound) => compound.parts.some(isBareGlobal));
 		const inBlock = inherited !== null || selector.compounds.some((compound) => compound.parts.some(holdsBareGlobal));
@@ -435,10 +435,10 @@ export function sceneCssProblems(
 				const lead = inner.combinators[0]?.symbol.trim();
 				if (head !== undefined && head.parts.length === 0 && lead !== undefined) combinator = wider(combinator, lead);
 			}
-			steps.push({ element: sceneAt(compound) ? compound : null, combinator });
+			steps.push({ element: sceneAt(compound) ? compound : null, source: compound, combinator });
 			for (const inner of inners) {
 				inner.compounds.slice(1).forEach((_, at) => {
-					steps.push({ element: null, combinator: inner.combinators[at]?.symbol.trim() ?? '' });
+					steps.push({ element: null, source: null, combinator: inner.combinators[at]?.symbol.trim() ?? '' });
 				});
 			}
 		});
@@ -454,28 +454,36 @@ export function sceneCssProblems(
 	 * :global 이므로 걸린다.
 	 * & 를 인자에 둔 :is()·:where() 가 든 복합 선택자의 자리는 인자마다 매긴 자리다(:is(& p) 는 확실히 안쪽, :is(&) 는 맨 위일 수 있음).
 	 * 인자 하나라도 장면 밖에 닿으면(:is(& + p), :is(& p, q)) 걸리고, 하나라도 맨 위일 수 있으면 맨 위일 수 있다. 다만 앞 요소에서
-	 * 확실히 안쪽으로 닿는 자리는 무엇을 고르든 장면 안이므로 인자를 보지 않고 확실히 안쪽이다(:is(&) :is(&) + p, :is(&) :is(& p, q))
+	 * 확실히 안쪽으로 닿는 자리는 무엇을 고르든 장면 안이므로 그 자리 자신은 확실히 안쪽이다(:is(&) :is(&) + p, :is(&) :is(& p, q)).
+	 * 그래도 & 를 둔 인자(:is(), :where(), :not() 들) 안에서 그 자리 앞에 적은 요소(조상·형제)는 따로 매겨, 장면 밖이면 걸린다
+	 * (:is(&) :is(body &), :is(&) :not(body &))
 	 */
-	const placeOf = (selector: ComplexSelector, inherited: 'global' | null): 'top' | 'deep' | 'outside' => {
+	const placeOfSteps = (
+		steps: readonly { element: CompoundSelector | null; source: CompoundSelector | null; combinator: string | null }[]
+	): 'top' | 'deep' | 'outside' => {
 		let place: 'top' | 'deep' | null = null;
-		for (const step of stepsOf(selector, inherited)) {
+		for (const step of steps) {
 			const downward = step.combinator === '' || step.combinator === '>';
 			const inside: boolean = place === 'top' || place === 'deep';
 			const deep: boolean = (inside && downward) || place === 'deep';
 			if (deep) {
+				const before = (step.source?.parts ?? [])
+					.filter(holdsBareGlobal)
+					.flatMap((part) => part.selectors.map((argument) => placeOfSteps(stepsOf(argument, 'global').slice(0, -1))));
+				if (before.includes('outside')) return 'outside';
 				place = 'deep';
 				continue;
 			}
 			if (step.element === null) return 'outside';
 			const wrapped = step.element.parts
 				.filter(isParentWrapper)
-				.flatMap((part) => part.selectors.map((argument) => placeOf(argument, 'global')));
+				.flatMap((part) => part.selectors.map((argument) => placeOfSteps(stepsOf(argument, 'global'))));
 			if (wrapped.includes('outside')) return 'outside';
 			place = wrapped.length > 0 && !wrapped.includes('top') ? 'deep' : 'top';
 		}
 		return place ?? 'top';
 	};
-	const escapesRoot = (selector: ComplexSelector): boolean => placeOf(selector, null) === 'outside';
+	const escapesRoot = (selector: ComplexSelector): boolean => placeOfSteps(stepsOf(selector, null)) === 'outside';
 	const globalProblems = (file: SourcePath, css: ThemeSheet): void => {
 		const reported = new Set<string>();
 		for (const rule of css.styleRules) {
