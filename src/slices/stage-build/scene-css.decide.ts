@@ -379,18 +379,11 @@ export function sceneCssProblems(
 		part.name !== GLOBAL_PSEUDO &&
 		part.selectors.some((inner) => inner.compounds.some((c) => c.parts.some((p) => isBareGlobal(p) || holdsBareGlobal(p))));
 	/**
-	 * 중첩을 펼쳐 바깥 선택자(&)만 감싼 :is()·:where(). 인자가 선택자 하나이고, 그 선택자가 괄호 없는 :global 을 바로 두거나 이런
-	 * 감싸개 하나뿐이다(:is(.root :global), :where(:is(.root :global))). 이것이 든 복합 선택자는 & 가 고르는 장면 요소다.
-	 * :is(&, p) 처럼 다른 선택자와 묶거나 :not(&) 처럼 부정하면 그 보장이 없다
+	 * 괄호 없는 :global 블록의 바깥 선택자(&)를 인자에 둔 :is()·:where()(:is(.root :global), :is(:is(.root :global) p)). 이것이
+	 * 고르는 요소는 인자들이 고르는 요소이므로 인자마다 같은 자리 매김을 한다. :not(&) 은 & 아닌 요소를 고르므로 여기에 들지 않는다
 	 */
-	const wrapsParent = (part: SimplePart): boolean => {
-		if (!(part instanceof FunctionalPseudoPart) || !PARENT_WRAPPERS.includes(part.name)) return false;
-		const [only, ...others] = part.selectors;
-		if (only === undefined || others.length > 0) return false;
-		if (only.compounds.some((c) => c.parts.some(isBareGlobal))) return true;
-		const [compound, ...more] = only.compounds;
-		return compound !== undefined && more.length === 0 && compound.parts.some(wrapsParent);
-	};
+	const isParentWrapper = (part: SimplePart): part is FunctionalPseudoPart =>
+		part instanceof FunctionalPseudoPart && PARENT_WRAPPERS.includes(part.name) && holdsBareGlobal(part);
 	/** 두 결합자 가운데 장면 밖으로 더 넓게 닿는 쪽. 형제(+, ~)가 있으면 그것이고, 맨 앞(null)이면 맨 앞이다 */
 	const wider = (first: string | null, second: string | null): string | null => {
 		if (first === null || second === null) return null;
@@ -407,17 +400,22 @@ export function sceneCssProblems(
 	 * - 맨 :global(블록 꼴, :global.x)은 앞의 결합자와 함께 지워지고, 뒤의 복합 선택자는 모두 범위가 없다
 	 *   (.root :global ~ p 는 .root ~ p). 지운 결합자와 뒤의 결합자 가운데 넓은 쪽으로 잇는다. 맨 앞이면 그 자신이 범위 없는 자리다
 	 * - 괄호 없는 :global 블록 안의 규칙은 & 밖의 요소가 모두 범위가 없다(.root :global { body & + p } 는 body .root + p).
-	 *   & 가 맨 앞이 아니면 펼친 선택자에서 바깥 선택자가 :is() 안으로 들어가므로(body :is(.root :global) + p), 그런 :is() 가 든
-	 *   복합 선택자만 장면 요소로 두고 나머지를 모두 범위 없는 자리로 본다
+	 *   & 가 맨 앞이 아니면 펼친 선택자에서 바깥 선택자가 :is() 안으로 들어가므로(body :is(.root :global) + p), 그 블록 안의
+	 *   선택자(inherited 가 global 이거나 그런 :is() 를 둔 것)는 그런 :is()·:where() 가 든 복합 선택자만 element 로 두고
+	 *   나머지를 모두 범위 없는 자리로 본다. 괄호 없는 :global 을 바로 둔 선택자는 블록의 바깥 선택자이므로 여느 규칙으로 본다
 	 */
-	const stepsOf = (selector: ComplexSelector): { element: CompoundSelector | null; combinator: string | null }[] => {
+	const stepsOf = (
+		selector: ComplexSelector,
+		inherited: 'global' | null
+	): { element: CompoundSelector | null; combinator: string | null }[] => {
 		const steps: { element: CompoundSelector | null; combinator: string | null }[] = [];
 		let carried: { combinator: string | null } | null = null;
-		const blockAt = selector.compounds.findIndex((compound) => compound.parts.some(holdsBareGlobal));
-		let rest: 'global' | null = blockAt === -1 ? null : 'global';
-		const sceneAt = (compound: CompoundSelector, index: number): boolean =>
-			index === blockAt
-				? compound.parts.some(wrapsParent) && !compound.parts.some(isDocumentPart)
+		const outerOfBlock = selector.compounds.some((compound) => compound.parts.some(isBareGlobal));
+		const inBlock = inherited !== null || selector.compounds.some((compound) => compound.parts.some(holdsBareGlobal));
+		let rest: 'global' | null = inBlock && !outerOfBlock ? 'global' : null;
+		const sceneAt = (compound: CompoundSelector): boolean =>
+			compound.parts.some(holdsBareGlobal)
+				? compound.parts.some(isParentWrapper) && !compound.parts.some(isDocumentPart)
 				: rest === null && !isUnscoped(compound);
 		selector.compounds.forEach((compound, index) => {
 			const own = index === 0 ? null : (selector.combinators[index - 1]?.symbol.trim() ?? '');
@@ -437,7 +435,7 @@ export function sceneCssProblems(
 				const lead = inner.combinators[0]?.symbol.trim();
 				if (head !== undefined && head.parts.length === 0 && lead !== undefined) combinator = wider(combinator, lead);
 			}
-			steps.push({ element: sceneAt(compound, index) ? compound : null, combinator });
+			steps.push({ element: sceneAt(compound) ? compound : null, combinator });
 			for (const inner of inners) {
 				inner.compounds.slice(1).forEach((_, at) => {
 					steps.push({ element: null, combinator: inner.combinators[at]?.symbol.trim() ?? '' });
@@ -453,23 +451,31 @@ export function sceneCssProblems(
 	 * - 범위가 붙지 않은 것은 장면 요소에서 자손·자식으로 닿거나 확실히 안쪽인 요소에서 형제로 닿을 때만 장면 안(deep)이다.
 	 *   맨 앞이거나, 맨 위일 수 있는 요소의 형제이거나, 장면 밖 요소에서 닿으면 장면 밖이다.
 	 * 장면 밖인 자리가 하나라도 있으면 걸린다. 장면 밖 요소 아래의 장면 요소를 고르는 것(:global(.ph-theme) .w)도 장면 뿌리 밖의
-	 * :global 이므로 걸린다
+	 * :global 이므로 걸린다.
+	 * & 를 인자에 둔 :is()·:where() 가 든 복합 선택자의 자리는 인자마다 매긴 자리다(:is(& p) 는 확실히 안쪽, :is(&) 는 맨 위일 수 있음).
+	 * 인자 하나라도 장면 밖에 닿으면(:is(& + p), :is(& p, q)) 걸리고, 하나라도 맨 위일 수 있으면 맨 위일 수 있다
 	 */
-	const escapesRoot = (selector: ComplexSelector): boolean => {
+	const placeOf = (selector: ComplexSelector, inherited: 'global' | null): 'top' | 'deep' | 'outside' => {
 		let place: 'top' | 'deep' | null = null;
-		for (const step of stepsOf(selector)) {
+		for (const step of stepsOf(selector, inherited)) {
 			const downward = step.combinator === '' || step.combinator === '>';
 			const inside: boolean = place === 'top' || place === 'deep';
 			const deep: boolean = (inside && downward) || place === 'deep';
 			if (step.element === null) {
-				if (!deep) return true;
+				if (!deep) return 'outside';
 				place = 'deep';
-			} else {
-				place = deep ? 'deep' : 'top';
+				continue;
 			}
+			const wrapped = step.element.parts
+				.filter(isParentWrapper)
+				.flatMap((part) => part.selectors.map((argument) => placeOf(argument, 'global')));
+			if (wrapped.includes('outside')) return 'outside';
+			if (wrapped.length > 0) place = wrapped.includes('top') ? 'top' : 'deep';
+			else place = deep ? 'deep' : 'top';
 		}
-		return false;
+		return place ?? 'top';
 	};
+	const escapesRoot = (selector: ComplexSelector): boolean => placeOf(selector, null) === 'outside';
 	const globalProblems = (file: SourcePath, css: ThemeSheet): void => {
 		const reported = new Set<string>();
 		for (const rule of css.styleRules) {

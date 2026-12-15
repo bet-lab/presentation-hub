@@ -219,7 +219,14 @@ describe('sceneCssProblems', () => {
 				// & 를 다른 선택자와 묶거나 부정하면 장면 요소라는 보장이 없다(:is(.root, p), :not(.root))
 				'.root :global { :is(&, p) { color: red; } }',
 				'.root :global { :not(&) { color: red; } }',
-				'.root :global { :where(&) p { color: red; } }'
+				'.root :global { :where(&) p { color: red; } }',
+				// :is()·:where() 안에서 & 의 자손·자식을 고르면 장면 안이고, 그 형제도 장면 안이다. & 의 형제나 & 없는 인자는 장면 밖이다
+				'.root :global { :is(& p) { color: red; } }',
+				'.root :global { :where(& > p) { color: red; } }',
+				'.root :global { :is(& p, & > q) + i { color: red; } }',
+				'.root :global { :is(& + p) { color: red; } }',
+				'.root :global { :is(& p, q) { color: red; } }',
+				'.root :global { :where(&) + p { color: red; } }'
 			)
 		);
 		expect(brief(check(sheet))).toEqual([
@@ -241,7 +248,10 @@ describe('sceneCssProblems', () => {
 			['global', 'body :is(.root :global) ~ p', 28],
 			['global', '.y:is(.root :global) + p', 30],
 			['global', ':is(:is(.root :global), p)', 32],
-			['global', ':not(:is(.root :global))', 33]
+			['global', ':not(:is(.root :global))', 33],
+			['global', ':is(:is(.root :global) + p)', 38],
+			['global', ':is(:is(.root :global) p, q)', 39],
+			['global', ':where(:is(.root :global)) + p', 40]
 		]);
 	});
 
