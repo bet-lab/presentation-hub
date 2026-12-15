@@ -4,6 +4,7 @@ import { error } from '@sveltejs/kit';
 import { createNotifier } from '../../platform/notify.server.ts';
 import { readHubSettings } from '../../platform/settings.server.ts';
 import { openDeck } from '../../slices/deck-catalog/index.server.ts';
+import { serveMedia } from '../../slices/media/index.server.ts';
 import {
 	buildNotice,
 	createGenerations,
@@ -23,6 +24,8 @@ export type HubApp = {
 	events(): Response;
 	/** 세대의 파일 */
 	file(generation: string, path: string): Promise<Response>;
+	/** 내용 뿌리의 매체(/media/<sha256>). range 는 요청의 Range 머리다 */
+	media(sha: string, range: string | null): Promise<Response>;
 	/** 열린 알림 연결을 닫는다. 서버가 끝나기 시작할 때 부른다 */
 	closeStreams(): void;
 	/** 감시와 도는 빌드를 멈춘다 */
@@ -49,6 +52,7 @@ export function compose(env: NodeJS.ProcessEnv): HubApp {
 			}),
 		events: () => notifier.subscribe(generations.current().then(greeting)),
 		file: (generation, path) => generations.file(generation, path),
+		media: (sha, range) => serveMedia({ contentRoot: settings.contentRoot, sha, range }),
 		closeStreams: () => notifier.close(),
 		close: async () => {
 			notifier.close();
