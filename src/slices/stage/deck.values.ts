@@ -32,11 +32,15 @@ export class StopIndex {
 	}
 }
 
-/** 허브가 넘긴 키(물리 키의 code). 플레이어가 읽는 키(message.wire.ts 의 PLAYER_KEYS) 가운데 하나다 */
+/** 허브가 넘긴 키(물리 키의 code) */
 export class KeyCode {
 	declare private readonly nominal: void;
 	private constructor(readonly text: string) {}
 
+	/**
+	 * 받은 글을 그대로 키로 둔다. 값은 보지 않는다: 플레이어가 읽는 키(PLAYER_KEYS)인지는 메시지를 읽는 쪽(message.wire.ts 의
+	 * readKey)이 먼저 가리고, 키가 무엇을 할지는 재생(keyCommand)이 정한다
+	 */
 	static of(text: string): KeyCode {
 		return new KeyCode(text);
 	}
