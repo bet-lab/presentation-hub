@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { ByteSize, PartialBody, readRange, UnsatisfiableRange, WholeBody } from './byte-range.values.ts';
+import { ByteSize, PartialBody, UnsatisfiableRange, WholeBody } from './byte-range.values.ts';
+import { readRange } from './byte-range.wire.ts';
 import { InvalidMediaHash, InvalidMediaType, MediaHash, MediaType } from './media-hash.values.ts';
 
 const HEX = 'bac39c3ff3e1ab9c6f2502e18d691c2cc9ab8eecb92289d23458a8eae15ef449';

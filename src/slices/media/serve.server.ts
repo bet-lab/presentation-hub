@@ -1,6 +1,7 @@
 import { open, readFile, realpath, stat } from 'node:fs/promises';
 import { isAbsolute, join, relative, sep } from 'node:path';
-import { ByteSize, InvalidByteSize, PartialBody, readRange, UnsatisfiableRange, WholeBody } from './byte-range.values.ts';
+import { ByteSize, InvalidByteSize, PartialBody, UnsatisfiableRange, WholeBody } from './byte-range.values.ts';
+import { readRange } from './byte-range.wire.ts';
 import { InvalidMediaHash, InvalidMediaType, MediaHash, MediaType } from './media-hash.values.ts';
 
 // 내용 뿌리의 매체를 읽는다. 바이트는 <내용 뿌리>/media/objects/<앞 두 자>/<sha256>, 형식은 media/meta/<앞 두 자>/<sha256>.json 의
