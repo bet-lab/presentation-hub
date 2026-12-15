@@ -223,8 +223,11 @@ const overflowsInPage = ({ w, h }: { w: number; h: number }): string | string[] 
 		const style = getComputedStyle(el);
 		const fontSize = Number.parseFloat(style.fontSize);
 		const lineHeight = style.lineHeight === 'normal' ? fontSize * 1.2 : Number.parseFloat(style.lineHeight);
-		// 글 조각의 자리는 확대·축소한 뒤의 것이라, 줄을 가르는 높이도 상자의 배율을 곱한 줄 높이로 견준다
-		const lines = linesOf(nodes, lineHeight * el.currentCSSZoom);
+		// 글 조각의 자리는 확대·축소한 뒤의 것이라, 줄을 가르는 높이도 상자의 배율을 곱한 줄 높이로 견준다. 돌리거나 늘인 상자는 변형이
+		// 화면의 줄 사이를 더 좁힐 수 있어(2 배로 키우고 0.4 배로 줄인 48px 줄은 38.4px 떨어진다), 줄인 배율만 곱하고 키운 배율로 그
+		// 높이를 키우지는 않는다
+		const straight = upright(el);
+		const lines = linesOf(nodes, lineHeight * (straight ? el.currentCSSZoom : Math.min(1, el.currentCSSZoom)));
 		const wide = el.scrollWidth > el.clientWidth + 1;
 		// 잘라 내지 않는 상자는 세로로 1px 넘게 넘치면 넘침이다. 다만 상자가 글의 줄 상자를 모두 담고(줄 수 × 줄 높이, 반올림에 1px)
 		// 넘친 것이 글자 크기의 절반 이하면 둔다: 줄 높이를 글자보다 좁게 잡은 제목은 글자의 상자가 마지막 줄 상자를 조금 넘을 뿐 잘리거나
@@ -269,7 +272,7 @@ const overflowsInPage = ({ w, h }: { w: number; h: number }): string | string[] 
 			const padded = style.overflowY === 'clip' ? 0 : Number.parseFloat(style.paddingBottom);
 			return el.scrollHeight - padded > el.clientHeight + 1;
 		};
-		const tall = clips ? (upright(el) ? cutsText() : turnedCut()) : spills;
+		const tall = clips ? (straight ? cutsText() : turnedCut()) : spills;
 		if (wide || tall) {
 			problems.push(`${name(el)} 의 글이 상자를 넘친다(글 ${el.scrollWidth}×${el.scrollHeight}, 상자 ${el.clientWidth}×${el.clientHeight})`);
 		}

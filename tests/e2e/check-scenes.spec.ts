@@ -344,18 +344,29 @@ const EDGE_RUNS = `<span class="bare" style="font-size:96px;line-height:48px">�
 /** 줄 높이가 글자 크기와 같은(64px) 너비 400px 의 잘라 내는 상자 */
 const TIGHT_CLIP = 'width:400px;overflow:hidden;font-size:64px;line-height:1';
 
-/** 축소(zoom)한 잘라 내는 카드 둘. 0.75 배로 줄인 카드(.small)와 16px 테두리를 두르고 0.5 배로 줄인 카드(.framed). 글은 다 보인다 */
+/** 줄 높이 48px 의 두 줄을 둔 너비 400px 의 잘라 내는 상자. 두 줄은 96px 를 쓴다 */
+const TWO_LINES = 'width:400px;overflow:hidden;font-size:40px;line-height:48px';
+
+/**
+ * 확대·축소(zoom)한 잘라 내는 카드 셋. 0.75 배로 줄인 카드(.small), 16px 테두리를 두르고 0.5 배로 줄인 카드(.framed), 2 배로
+ * 키우고 변형으로 0.4 배로 줄인 두 줄을 96px 에 담은 카드(.fitted). 글은 다 보인다
+ */
 const ZOOM_CARDS = `<div class="small" style="position:absolute;top:40px;left:40px;${TIGHT_CLIP};zoom:0.75">기온 변화</div>
 <div class="framed" style="position:absolute;top:320px;left:80px;${TIGHT_CLIP};zoom:0.5;border:16px solid navy">기온 변화</div>
+<div class="fitted" style="position:absolute;top:200px;left:200px;height:96px;${TWO_LINES};zoom:2;transform:scale(0.4)">가나다<br/>라마바</div>
 `;
 
 /**
- * 확대(zoom)해 글이 잘리는 잘라 내는 상자 셋. 높이 50px 를 2 배로 키운 상자(.crop), 2 배로 키운 조상 안의 높이 50px 상자
- * (.ancestor), 글 조각만 2 배로 키운 높이 100px 상자(.span). 키운 64px 글자(128px)는 100px 에 들지 않는다
+ * 확대·축소(zoom)한 글이 잘리는 잘라 내는 상자 다섯. 높이 50px 를 2 배로 키운 상자(.crop), 2 배로 키운 조상 안의 높이 50px 상자
+ * (.ancestor), 글 조각만 2 배로 키운 높이 100px 상자(.span). 키운 64px 글자(128px)는 100px 에 들지 않는다. 나머지 둘은 두 줄
+ * (96px)을 78px 에 둔 돌리거나 늘인 상자다: 2 배로 키우고 변형으로 0.4 배로 줄인 상자(.turned, 화면의 두 줄은 38.4px 떨어진다)와
+ * 0.4 배로 줄이고 조금 돌린 상자(.shrunk, 화면의 두 줄은 19px 쯤 떨어진다)
  */
 const ZOOM_CUTS = `<div class="crop" style="position:absolute;top:20px;left:20px;height:50px;${TIGHT_CLIP};zoom:2">가나다 ABC gj</div>
 <div style="position:absolute;top:160px;left:20px;zoom:2"><div class="ancestor" style="height:50px;${TIGHT_CLIP}">가나다 ABC gj</div></div>
 <div class="span" style="position:absolute;top:480px;left:40px;height:100px;${TIGHT_CLIP}"><span style="zoom:2">기온</span></div>
+<div class="turned" style="position:absolute;top:100px;left:100px;height:78px;${TWO_LINES};zoom:2;transform:scale(0.4)">가나다<br/>라마바</div>
+<div class="shrunk" style="position:absolute;top:1300px;left:2000px;height:78px;${TWO_LINES};zoom:0.4;transform:rotate(3deg)">가나다<br/>라마바</div>
 `;
 
 /**
@@ -891,6 +902,10 @@ test.describe('pnpm check:scenes', () => {
 			expect(failure.message).toMatch(/div\.crop 의 글이 상자를 넘친다\(글 400×\d+, 상자 400×50\)/);
 			expect(failure.message).toMatch(/div\.ancestor 의 글이 상자를 넘친다\(글 400×\d+, 상자 400×50\)/);
 			expect(failure.message).toMatch(/div\.span 의 글이 상자를 넘친다\(글 \d+×\d+, 상자 400×100\)/);
+			// 돌리거나 늘인 상자의 줄 수는 화면에 놓인 줄 사이로 센다. 키운 배율로 그 문턱을 키우면 변형이 좁힌 두 줄을 한 줄로 세고,
+			// 줄인 배율을 곱하지 않으면 줄여서 좁아진 두 줄을 한 줄로 센다
+			expect(failure.message).toMatch(/div\.turned 의 글이 상자를 넘친다\(글 400×96, 상자 400×78\)/);
+			expect(failure.message).toMatch(/div\.shrunk 의 글이 상자를 넘친다\(글 400×96, 상자 400×78\)/);
 		}
 		const good = await goodScenes();
 		expect(good.code, good.output).toBe(0);
