@@ -39,6 +39,25 @@ export class ViewSize {
 	}
 }
 
+export class InvalidPixelRatio {
+	declare private readonly nominal: void;
+}
+
+/** 무대를 띄운 창의 기기 픽셀 비율(CSS px 1 에 드는 기기 픽셀 수, devicePixelRatio). 양의 유한수다. */
+export class PixelRatio {
+	declare private readonly nominal: void;
+	private constructor(readonly value: number) {}
+
+	static parse(value: number): PixelRatio | InvalidPixelRatio {
+		return Number.isFinite(value) && value > 0 ? new PixelRatio(value) : new InvalidPixelRatio();
+	}
+
+	/** 창이 비율을 알려 주지 않을 때 쓰는 CSS px 그대로의 격자 */
+	static one(): PixelRatio {
+		return new PixelRatio(1);
+	}
+}
+
 /** 논리 캔버스 1px 이 화면에서 차지하는 CSS px */
 export class Scale {
 	declare private readonly nominal: void;

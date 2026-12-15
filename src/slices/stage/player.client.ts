@@ -38,6 +38,7 @@ export type PlayerWindow = {
 	readonly location: { readonly href: string; readonly origin: string };
 	readonly innerWidth: number;
 	readonly innerHeight: number;
+	readonly devicePixelRatio: number;
 	addEventListener(type: 'message', listener: (event: PlayerMessageEvent) => void): void;
 	addEventListener(type: 'resize', listener: () => void): void;
 	removeEventListener(type: 'message', listener: (event: PlayerMessageEvent) => void): void;

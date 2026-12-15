@@ -145,6 +145,7 @@ function start(o: StartOptions = {}): Harness {
 		location: { href: BASE, origin: ORIGIN },
 		innerWidth: 1280,
 		innerHeight: 800,
+		devicePixelRatio: 1,
 		addEventListener: (type: 'message' | 'resize', listener: (event: PlayerMessageEvent) => void) => {
 			if (type === 'message') listeners.add(listener);
 		},

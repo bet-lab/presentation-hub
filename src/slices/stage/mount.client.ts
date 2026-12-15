@@ -1,5 +1,5 @@
 import type { SceneInput } from '@presentation-hub/scene-kit/core';
-import { InvalidViewSize, ViewSize, type LogicalCanvas } from './canvas.values.ts';
+import { InvalidPixelRatio, InvalidViewSize, PixelRatio, ViewSize, type LogicalCanvas } from './canvas.values.ts';
 import { ThemeName } from './deck.values.ts';
 import type { NoTheme } from './deck.model.ts';
 import { fitCanvas } from './fit.decide.ts';
@@ -31,8 +31,8 @@ export function mountSceneModule(
 	return module.mount(root, input);
 }
 
-/** 무대를 놓는 창의 크기 */
-export type ViewSource = { readonly innerWidth: number; readonly innerHeight: number };
+/** 무대를 놓는 창의 크기와 기기 픽셀 비율. 실제 Window 가 그대로 들어간다 */
+export type ViewSource = { readonly innerWidth: number; readonly innerHeight: number; readonly devicePixelRatio: number };
 
 export type StageFrame = {
 	/** 장면을 mount 하는 자리. 무대 뿌리의 하나뿐인 자식인 테마 뿌리(.ph-theme)이고 논리 캔버스 px 크기다 */
@@ -81,7 +81,9 @@ export function createStageFrame(
 	const fit = (): void => {
 		const size = ViewSize.parse(view.innerWidth, view.innerHeight);
 		if (size instanceof InvalidViewSize) return;
-		const placed = fitCanvas(canvas, size);
+		// 비율은 맞출 때마다 읽는다. 창을 다른 화면으로 옮기거나 확대하면 resize 와 함께 바뀐다
+		const ratio = PixelRatio.parse(view.devicePixelRatio);
+		const placed = fitCanvas(canvas, size, ratio instanceof InvalidPixelRatio ? PixelRatio.one() : ratio);
 		stage.style.transform = `translate(${placed.offset.x}px, ${placed.offset.y}px) scale(${placed.scale.value})`;
 	};
 	const setVisibility = (visibility: Visible | Hidden): void => {

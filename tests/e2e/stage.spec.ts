@@ -69,6 +69,77 @@ test.describe('무대', () => {
 		await cleanup?.();
 	});
 
+	// 플레이어 창의 크기: 캔버스(1280×720)와 같은 비, 가로로 긴 창, 세로로 긴 창, 두 축이 홀수 px 인 창(같은 비에서 1px 어긋난다)
+	const VIEWS = [
+		{ width: 640, height: 360 },
+		{ width: 901, height: 360 },
+		{ width: 400, height: 600 },
+		{ width: 641, height: 361 }
+	];
+
+	test('기기 픽셀 비율 1·2·3 에서 캔버스 밖으로 넘친 요소가 없다', async ({ browser }) => {
+		for (const dpr of [1, 2, 3]) {
+			const context = await browser.newContext({ deviceScaleFactor: dpr, viewport: { width: 1280, height: 900 } });
+			try {
+				const page = await context.newPage();
+				const frame = await openAt(page, hub, 'probe', 0);
+				expect(await frame.evaluate(() => devicePixelRatio)).toBe(dpr);
+				for (const view of VIEWS) {
+					// 덮인 틀의 크기를 바꿔 플레이어 창(iframe)을 그 크기로 만든다. 테두리는 바깥에 두어 창의 크기가 정확히 그 값이 되게 한다
+					await page.locator('[data-slot="covered-frame"]').evaluate((wrapper, size) => {
+						if (!(wrapper instanceof HTMLElement)) return;
+						wrapper.style.boxSizing = 'content-box';
+						wrapper.style.aspectRatio = 'auto';
+						wrapper.style.width = `${size.width}px`;
+						wrapper.style.height = `${size.height}px`;
+					}, view);
+					// 창 크기가 바뀌면 resize 가 먼저 오고 그 뒤 프레임에 rAF 가 돈다. 그 rAF 뒤에 잰다
+					await frame.waitForFunction((size) => innerWidth === size.width && innerHeight === size.height, view);
+					const measured = await frame.evaluate(
+						() =>
+							new Promise<{ left: number; top: number; right: number; bottom: number; scrollWidth: number; scrollHeight: number }>((resolve) =>
+								requestAnimationFrame(() => {
+									const shown = document.querySelector('.ph-stage:not([inert])');
+									const rect = shown?.getBoundingClientRect() ?? new DOMRect(Number.NaN, Number.NaN, 0, 0);
+									const root = document.scrollingElement ?? document.documentElement;
+									resolve({
+										left: rect.left,
+										top: rect.top,
+										right: rect.right,
+										bottom: rect.bottom,
+										scrollWidth: root.scrollWidth,
+										scrollHeight: root.scrollHeight
+									});
+								})
+							)
+					);
+					const at = `비율 ${dpr}, 창 ${view.width}×${view.height}: ${JSON.stringify(measured)}`;
+					// 무대(장면은 무대 안에서 잘린다)가 창 밖으로 1px 넘게 나가지 않고, 창이 스크롤되지 않는다
+					expect(measured.left, at).toBeGreaterThanOrEqual(-1);
+					expect(measured.top, at).toBeGreaterThanOrEqual(-1);
+					expect(measured.right, at).toBeLessThanOrEqual(view.width + 1);
+					expect(measured.bottom, at).toBeLessThanOrEqual(view.height + 1);
+					expect(measured.scrollWidth, at).toBe(view.width);
+					expect(measured.scrollHeight, at).toBe(view.height);
+					// 한 축은 창을 채우고(1px 이내), 남는 쪽은 양쪽에 같게 나눈다. 무대의 비는 캔버스의 비 그대로다
+					const width = measured.right - measured.left;
+					const height = measured.bottom - measured.top;
+					expect(Math.min(view.width - width, view.height - height), at).toBeLessThanOrEqual(1);
+					expect(Math.abs(measured.left - (view.width - measured.right)), at).toBeLessThanOrEqual(1);
+					expect(Math.abs(measured.top - (view.height - measured.bottom)), at).toBeLessThanOrEqual(1);
+					expect(width / height, at).toBeCloseTo(1280 / 720, 2);
+					// 창 안에 든 왼쪽·위 가장자리는 기기 픽셀 격자에 놓인다. 가운데 놓기가 낸 0.5px 이 남으면 가장자리가 두 기기 픽셀에 걸쳐
+					// 흐려지고, Chrome 은 그 기기 픽셀에 테마 바탕을 반쯤 섞은 밝은 줄을 남긴다(잰 값은 1/64 px 단위라 그만큼은 봐준다).
+					// 1px 안에서 잘려 창 밖에 놓인 가장자리는 보이지 않으므로 보지 않는다
+					for (const edge of [measured.left, measured.top])
+						if (edge > 0) expect(Math.abs(edge * dpr - Math.round(edge * dpr)), at).toBeLessThan(0.1);
+				}
+			} finally {
+				await context.close();
+			}
+		}
+	});
+
 	// Chrome 은 살아 있는 컨텍스트가 한도를 넘으면 경고를 적고 가장 오래된 것을 잃게 한다. 놓은(WEBGL_lose_context) 컨텍스트는 세지 않는다.
 	// WebKit 은 놓은 컨텍스트도 쓰레기 수거가 거둘 때까지 센다. 그래서 놓아도 한도를 넘으면 가장 오래된 것을 거두며 적는다. 다만 무대가
 	// 놓았으면 그 가장 오래된 것은 이미 놓은 컨텍스트라 「이미 잃었다」 가 함께 적힌다(놓지 않으면 그 줄 없이 아직 놓지 않은 컨텍스트를
