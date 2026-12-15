@@ -328,6 +328,8 @@ type HarnessOptions = {
 	fontsReady?: () => Promise<void>;
 	/** 재생의 가짜. 없으면 다음이 바로 닿는 가짜다 */
 	playback?: FakePlayback;
+	/** 진행도 포트. 없으면 정지 자리의 진행도를 돌려준다(기준 화면만 그린다) */
+	moveProgress?: PlayerOptions['moveProgress'];
 };
 
 export let cleanup: Array<() => void> = [];
@@ -429,12 +431,14 @@ export function start(o: HarnessOptions = {}): Harness {
 				expandCalls.push([deck, metas]);
 				return PLAN;
 			}),
-		// 정지 자리에 닿은(t = 1) 진행도는 그 자리의 진행도다. 이 파일은 기준 화면만 그린다
-		moveProgress: (timeline, to) => {
-			const stop = timeline.stops[to];
-			if (stop === undefined) throw new RangeError(`정지 자리 번호가 덱 밖이다: ${to}`);
-			return stop.progress;
-		},
+		// 정지 자리에 닿은(t = 1) 진행도는 그 자리의 진행도다. 시험들은 기준 화면만 그린다
+		moveProgress:
+			o.moveProgress ??
+			((timeline, to) => {
+				const stop = timeline.stops[to];
+				if (stop === undefined) throw new RangeError(`정지 자리 번호가 덱 밖이다: ${to}`);
+				return stop.progress;
+			}),
 		ease: (_name, t) => t,
 		initialPlayback: playback.initialPlayback,
 		stepPlayback: playback.stepPlayback,

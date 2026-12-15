@@ -420,4 +420,94 @@ describe('재생의 효과: 테마 알림', () => {
 		expect(h.playback.events.filter((e) => 'seek' in e)).toEqual([{ seek: 1 }, { seek: 2 }]);
 		expect(h.replies.slice(4)).toEqual([unavailable, { type: 'stop', seq: 1, at: 2 }]);
 	});
+
+	it('걸지 못한 테마의 덱에서 끝 자리로 가는 중에 다음 키를 보내 그 이동이 끝나면, 그 키 뒤의 stop 바로 앞에 theme-unavailable 이 간다. 판정이 난 때에는 따로 보내지 않는다', async () => {
+		const h = start({ heldFrames: true, playback: fakePlayback({ flowing: true }), expandDeck: () => FLOW });
+		h.send(deckMessage(1, { at: 1, themes: ONLY_DEFAULT }));
+		await passFrames(h);
+		expect(h.replies).toEqual([unavailable, { type: 'stop', seq: 1, at: 1 }]);
+		// 다음 키로 끝 자리(2)로 간다. 가는 중에 멈춘다
+		h.send(key('ArrowRight'));
+		await flush();
+		for (let i = 0; i < 2; i++) {
+			h.advance(250);
+			h.frame();
+			await flush();
+		}
+		const moving = h.playback.frames.at(-1);
+		expect(moving).toMatchObject({ stop: 2 });
+		expect(moving?.t).toBeLessThan(1);
+		// 가는 중의 다음 키: 다음 자리가 없어 재생은 새 이동 없이 같은 번호로 그 이동을 끝낸다
+		const sent = h.replies.length;
+		h.send(key('ArrowRight'));
+		await flush();
+		expect(h.playback.frames.at(-1)).toMatchObject({ move: moving?.move, stop: 2, t: 1 });
+		await passFrames(h);
+		expect(h.replies.slice(sent)).toEqual([unavailable, { type: 'stop', seq: 1, at: 2 }]);
+		// 가는 동안에는 이 이동의 테마 판정이 났어도 알림을 따로 보내지 않았다
+		expect(sent).toBe(2);
+	});
+
+	it.each<[string, () => number]>([
+		[
+			'던지면',
+			() => {
+				throw new Error('진행도 포트가 던졌다');
+			}
+		],
+		['0–1 밖을 돌려주면', () => 1.5]
+	])('걸지 못한 테마로 한 번 선 뒤 진행도 포트가 %s, 그 이동의 stop-failed 바로 앞에 theme-unavailable 이 간다', async (_name, broken) => {
+		let failing = false;
+		const h = start({ moveProgress: (timeline, to) => (failing ? broken() : (timeline.stops[to]?.progress ?? 0)) });
+		h.send(deckMessage(1, { at: 1, themes: ONLY_DEFAULT }));
+		await flush();
+		expect(h.replies).toEqual([unavailable, { type: 'stop', seq: 1, at: 1 }]);
+		failing = true;
+		h.send(key('Home'));
+		await flush();
+		expect(h.replies.slice(2)).toEqual([unavailable, { type: 'stop-failed', seq: 1, at: 0, message: expect.stringContaining('진행도') }]);
+	});
+
+	it('고른 테마를 바꾼 이동이 그 테마를 판정하기 전에 실패하면, 앞에 고른 테마의 알림은 그 stop-failed 앞에 붙이지 않는다', async () => {
+		let failing = false;
+		const h = start({
+			moveProgress: (timeline, to) => {
+				if (failing) throw new Error('진행도 포트가 던졌다');
+				return timeline.stops[to]?.progress ?? 0;
+			}
+		});
+		h.send(deckMessage(1, { at: 1, themes: ONLY_DEFAULT }));
+		await flush();
+		expect(h.replies).toEqual([unavailable, { type: 'stop', seq: 1, at: 1 }]);
+		// default 를 고른다. 그 이동은 진행도를 얻지 못해 그리기 전에(테마를 판정하기 전에) 실패한다
+		failing = true;
+		h.send({ type: 'theme', theme: 'default' });
+		await flush();
+		expect(h.replies.slice(2)).toEqual([{ type: 'stop-failed', seq: 1, at: 1, message: '진행도를 얻지 못했다: 진행도 포트가 던졌다' }]);
+		// 다시 brand 를 고르면 그 판정의 알림이 stop 앞에 간다
+		failing = false;
+		h.send({ type: 'theme', theme: 'brand' });
+		await flush();
+		expect(h.replies.slice(3)).toEqual([unavailable, { type: 'stop', seq: 1, at: 1 }]);
+	});
+
+	it('걸지 못한 테마의 덱이라도 덱을 내리는 실패(재생이 던짐)의 stop-failed 앞에는 알림을 붙이지 않는다', async () => {
+		const inner = fakePlayback();
+		let broken = false;
+		const playback: FakePlayback = {
+			...inner,
+			stepPlayback: (state, event) => {
+				if (broken) throw new TypeError('재생의 상태가 맞지 않다');
+				return inner.stepPlayback(state, event);
+			}
+		};
+		const h = start({ playback });
+		h.send(deckMessage(1, { at: 1, themes: ONLY_DEFAULT }));
+		await flush();
+		expect(h.replies).toEqual([unavailable, { type: 'stop', seq: 1, at: 1 }]);
+		broken = true;
+		h.send(key('End'));
+		await flush();
+		expect(h.replies.slice(2)).toEqual([{ type: 'stop-failed', seq: 1, at: 1, message: '재생이 사건을 받지 못했다: 재생의 상태가 맞지 않다' }]);
+	});
 });

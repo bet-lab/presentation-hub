@@ -97,9 +97,11 @@ export type DeckPlayer = {
 	fit(): void;
 };
 
+/** 고른 테마 하나를 이 덱의 테마 목록으로 걸어 본 판정: 그때 낸 알림(theme-unavailable·font-unavailable, 낸 차례) */
+type Verdict = { readonly chosen: ThemeName; readonly notices: readonly ThemeNotice[] };
 /**
  * 지금 덱: 가장 큰 seq 의 deck. 편 덱과 그 JSON(진행도 포트와 재생에 넘긴다), 재생의 상태(뜻 모르는 JSON), 고른 테마, 마지막으로
- * 그린 프레임의 정지 자리, 지금 이동의 일을 함께 둔다
+ * 그린 프레임의 정지 자리, 지금 이동의 일, 마지막 테마 판정을 함께 둔다
  */
 type Session = {
 	readonly message: DeckMessage;
@@ -109,6 +111,7 @@ type Session = {
 	chosen: ThemeName;
 	place: StopIndex;
 	work: MoveWork | null;
+	verdict: Verdict | null;
 };
 /**
  * 띄운 구간 하나. input 은 마지막으로 그린 편 덱의 입력이고(다시 그릴지 가를 때 견준다), props 는 장면 판으로 옮긴 props 다(올릴 때
@@ -136,10 +139,10 @@ type Loading = { readonly promise: Promise<Fresh>; fresh: Fresh | undefined; use
 /** 테마: 아직 걸지 않음, 거는 중, 걸었음, 걸다 던짐 */
 type ThemeState = 'unknown' | 'applying' | 'known' | 'failed';
 /**
- * 이동 하나(재생의 이동 번호 하나)의 일. 같은 번호의 프레임은 이 일을 이어 간다. 테마 알림은 이동마다 한 번, 그 이동의 답보다 먼저
- *   보낸다(허브 메시지가 일으킨 이동이든, 자동 진행이나 다시 보일 때의 이동이든 같다).
+ * 이동 하나(재생의 이동 번호 하나)의 일. 같은 번호의 프레임은 이 일을 이어 간다. 이 이동의 테마 판정은 덱(Session.verdict)에 두고,
+ *   알림은 끝 답(stop·stop-failed)마다 그 답 바로 앞에 보낸다(answer).
  * - forward: 앞으로 가는 이동이다(다음, 자동 진행). 지금 구간의 CSS 움직임을 멈추지 않고 다시 흐르게 한다. 건너뛴 이동은 멈춘다.
- * - noticing: 보낼 테마 알림을 아직 가리는 중이다. 알림이 stop·stop-failed 보다 먼저 가도록 settle 을 기다리게 한다.
+ * - noticing: 이 이동의 테마 판정을 아직 기다리는 중이다. 답이 판정 뒤에 가도록 settle 을 기다리게 한다.
  * - painted: 이 이동의 프레임을 한 번이라도 다 그렸다. currentDrawn: 지금 구간을 이 이동에서 그렸다(처음 그릴 때는 입력이 같아도 그린다).
  * - ready: 구간마다 이 이동이 마지막으로 그린 일과 그 뒤의 움직임 맞추기의 약속. settle 이 기다린다.
  * - removed: 이 이동에서 실패해 거둔 구간. 같은 이동의 뒤 프레임은 다시 올리지 않는다. failure 는 이 이동의 첫 실패의 글이다.
@@ -445,8 +448,8 @@ export function createDeckPlayer(o: DeckPlayerOptions): DeckPlayer {
 	};
 
 	/**
-	 * 테마를 정하고 이 이동의 테마 알림을 가린다(이동마다 한 번, 답보다 먼저). 화면이 같은 deck 과 같은 고른 테마로 서 있으면 그 테마를
-	 * 바로 쓰고, 걸기를 뒤에서 다시 돌려 알림만 가린다(건 테마와 글꼴 판정은 기억돼 있어 다시 기다리지 않는다). 아니면 테마를 걸고
+	 * 테마를 정하고 이 이동의 테마 판정을 덱에 둔다(알림은 답할 때 answer 가 보낸다). 화면이 같은 deck 과 같은 고른 테마로 서 있으면 그
+	 * 테마를 바로 쓰고, 걸기를 뒤에서 다시 돌려 판정만 얻는다(건 테마와 글꼴 판정은 기억돼 있어 다시 기다리지 않는다). 아니면 테마를 걸고
 	 * (기다린다) 그 뒤 다시 그린다. 걸다 던지면 이 이동의 실패다. 정해지지 않았으면 false 다
 	 */
 	const settleTheme = (work: MoveWork): boolean => {
@@ -454,8 +457,8 @@ export function createDeckPlayer(o: DeckPlayerOptions): DeckPlayer {
 		if (work.themeState !== 'unknown') return false;
 		const { message, chosen } = work.session;
 		const shown = screen !== null && screen.message === message && screen.chosen.is(chosen) ? screen : null;
-		const notify = (notices: readonly ThemeNotice[]): void => {
-			for (const notice of notices) o.reply(noticeJson(message.seq, notice));
+		const judged = (notices: readonly ThemeNotice[]): void => {
+			work.session.verdict = { chosen, notices };
 		};
 		const failed = (error: unknown): void => {
 			if (aborted(work)) return;
@@ -469,7 +472,7 @@ export function createDeckPlayer(o: DeckPlayerOptions): DeckPlayer {
 			work.themeState = 'known';
 			void themes.apply(chosen, message.themes, work.job.signal).then((outcome) => {
 				if (aborted(work)) return;
-				notify(outcome.notices);
+				judged(outcome.notices);
 				work.noticing = false;
 				trySettle(work);
 			}, failed);
@@ -479,7 +482,7 @@ export function createDeckPlayer(o: DeckPlayerOptions): DeckPlayer {
 		void themes.apply(chosen, message.themes, work.job.signal).then(
 			(outcome) => {
 				if (aborted(work)) return;
-				notify(outcome.notices);
+				judged(outcome.notices);
 				work.theme = outcome.theme;
 				work.themeState = 'known';
 				work.noticing = false;
@@ -599,7 +602,19 @@ export function createDeckPlayer(o: DeckPlayerOptions): DeckPlayer {
 	};
 
 	/**
-	 * 재생이 settle 을 냈고 그릴 것을 다 그렸으면 준비됨을 기다린다. 테마 알림이 아직이면 기다린다(알림이 답보다 먼저 간다). 이미
+	 * 끝 답(stop·stop-failed)을 보낸다. 그 답 바로 앞에 지금 고른 테마의 판정이 낸 알림을 보낸다(답마다). 판정이 아직 없거나 다른 테마의
+	 * 판정이면 보낼 알림이 없다. 덱을 내리는 실패(fatal)의 답은 이 길로 보내지 않는다
+	 */
+	const answer = (current: Session, reply: PlayerReplyJson): void => {
+		const verdict = current.verdict;
+		if (verdict !== null && verdict.chosen.is(current.chosen)) {
+			for (const notice of verdict.notices) o.reply(noticeJson(current.message.seq, notice));
+		}
+		o.reply(reply);
+	};
+
+	/**
+	 * 재생이 settle 을 냈고 그릴 것을 다 그렸으면 준비됨을 기다린다. 이 이동의 테마 판정이 아직이면 기다린다(답이 판정 뒤에 간다). 이미
 	 * 실패했으면 기다리지 않고 실패로 끝낸다. 기다리는 것은 그때 그린 프레임의 구간마다 마지막 그리기와, 아직 불러오는 구간의 불러오기와
 	 * 올리기다
 	 */
@@ -625,14 +640,14 @@ export function createDeckPlayer(o: DeckPlayerOptions): DeckPlayer {
 
 	/**
 	 * 준비됨의 결과로 답하고 재생에 넣는다. 이 이동에 적은 실패가 있으면 실패다. 시간 넘김과 실패는 그 자리로 stop-failed 를 답한다(stop 은
-	 * 재생이 arrived 를 낼 때 간다). 그만둔 일이면(더 새 이동, 새 deck, 닫기) 답하지도 넣지도 않는다
+	 * 재생이 arrived 를 낼 때 간다. 둘 다 answer 가 알림을 앞에 붙인다). 그만둔 일이면(더 새 이동, 새 deck, 닫기) 답하지도 넣지도 않는다
 	 */
 	const finish = (work: MoveWork, result: SettleResult): void => {
 		if (aborted(work) || session !== work.session) return;
 		const outcome = work.failure !== null && !(result instanceof SettleCancelled) ? new SettleFailed(Detail.of(work.failure)) : result;
 		work.answered = true;
 		const text = settleFailureText(outcome);
-		if (text !== null) o.reply(stopFailedJson(work.session.message.seq, work.frame.stop, text));
+		if (text !== null) answer(work.session, stopFailedJson(work.session.message.seq, work.frame.stop, text));
 		feed(settledJson(work.move, outcome), work.session);
 	};
 
@@ -761,7 +776,7 @@ export function createDeckPlayer(o: DeckPlayerOptions): DeckPlayer {
 					fatal(current, `재생이 낸 닿은 자리가 맞지 않다: ${JSON.stringify(effect.arrived)}`);
 					return;
 				}
-				o.reply(stopJson(current.message.seq, at));
+				answer(current, stopJson(current.message.seq, at));
 			}
 		}
 		if (session !== current) return;
@@ -848,7 +863,7 @@ export function createDeckPlayer(o: DeckPlayerOptions): DeckPlayer {
 			o.reply(deckRejectedJson(message.seq, `재생을 시작하지 못했다: ${errorMessage(error)}`));
 			return;
 		}
-		const opened: Session = { message, plan, timeline, state, chosen: plan.theme, place: message.at, work: null };
+		const opened: Session = { message, plan, timeline, state, chosen: plan.theme, place: message.at, work: null, verdict: null };
 		session = opened;
 		stopListening = o.effects.onVisibilityChange(onVisibility);
 		feed({ seek: message.at.value }, opened);
