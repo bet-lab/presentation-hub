@@ -147,7 +147,7 @@ test.describe('무대', () => {
 		await writeDeck(content.root, 'probe', deckJson('probe', Array.from({ length: PROBE_SEGMENTS }, () => ({ scene: 'webgl-probe' }))));
 		await writeDeck(content.root, 'walk', WALK_DECK);
 		await writeDeck(content.root, 'cross', CROSS_DECK);
-		hub =await startHub({ content: content.root, env: { HUB_TEST_PAGES: '1' } });
+		hub = await startHub({ content: content.root, env: { HUB_TEST_PAGES: '1' } });
 	});
 
 	test.afterAll(async () => {
