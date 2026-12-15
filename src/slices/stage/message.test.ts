@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { FontTimeout } from './canvas.values.ts';
+import { FontTimeout } from './deck.values.ts';
 import { Load, LoadRejected, NoReplyTarget, ReplyTarget } from './load.model.ts';
 import { readLoad } from './message.wire.ts';
 import { createPlayer, type PlayerMessageEvent, type PlayerWindow } from './player.client.ts';
@@ -143,6 +143,7 @@ function fakeWindow(): FakeWindow {
 		location: { href: BASE, origin: ORIGIN },
 		innerWidth: 1280,
 		innerHeight: 720,
+		devicePixelRatio: 1,
 		addEventListener: (type: 'message' | 'resize', listener: (event: PlayerMessageEvent) => void) => {
 			if (type === 'message') listeners.add(listener);
 		},
@@ -227,14 +228,49 @@ function startFake(
 		expandDeck: () => {
 			throw new Error('load 길이 덱을 폈다');
 		},
+		moveProgress: () => {
+			throw new Error('load 길이 진행도를 물었다');
+		},
+		ease: () => {
+			throw new Error('load 길이 이징을 물었다');
+		},
+		// load 길은 재생을 돌리지 않는다
+		initialPlayback: () => {
+			throw new Error('load 길이 재생을 시작했다');
+		},
+		stepPlayback: () => {
+			throw new Error('load 길이 재생에 사건을 넣었다');
+		},
+		keyCommand: () => {
+			throw new Error('load 길이 키를 읽었다');
+		},
 		fontLoaded: () => Promise.reject(new Error('load 길이 테마 글꼴을 기다렸다')),
 		dropFonts: () => {
 			throw new Error('load 길이 테마 글꼴을 뗐다');
 		},
-		after: () => {
-			throw new Error('load 길이 타이머를 걸었다');
+		// load 길은 장면의 약속만 기다린다. 타이머·프레임·가시성·글꼴 준비를 쓰면 그 결함이 시험에 드러난다
+		effects: {
+			now: () => {
+				throw new Error('load 길이 시계를 읽었다');
+			},
+			after: () => {
+				throw new Error('load 길이 타이머를 걸었다');
+			},
+			frame: () => {
+				throw new Error('load 길이 프레임을 기다렸다');
+			},
+			hidden: () => {
+				throw new Error('load 길이 문서의 가시성을 읽었다');
+			},
+			onVisibilityChange: () => {
+				throw new Error('load 길이 가시성 바뀜을 들었다');
+			},
+			fontsReady: () => Promise.reject(new Error('load 길이 문서의 글꼴 준비를 기다렸다'))
 		},
-		fontTimeout: FontTimeout.standard()
+		fontTimeout: FontTimeout.standard(),
+		motions: () => {
+			throw new Error('load 길이 무대의 CSS 움직임을 맞췄다');
+		}
 	});
 	cleanup.push(player.close);
 	return { ...fake, root, imported, close: player.close };

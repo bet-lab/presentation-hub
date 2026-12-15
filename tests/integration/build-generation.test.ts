@@ -94,7 +94,17 @@ describe('buildGeneration', () => {
 
 	it('manifest 의 장면마다 scene.ts 를 평가해 얻은 meta 가 있고, 평가에 쓴 묶음은 세대 폴더에 남지 않는다', async () => {
 		const scenes = sharedBuild.manifest.scenes;
-		expect(Object.keys(scenes).sort()).toEqual(['lerp-card', 'media-card', 'probe-media', 'raw-canvas', 'sample-card', 'title']);
+		expect(Object.keys(scenes).sort()).toEqual([
+			'css-motion',
+			'lerp-card',
+			'media-card',
+			'probe-media',
+			'progress-part',
+			'raw-canvas',
+			'sample-card',
+			'title',
+			'webgl-probe'
+		]);
 		expect(scenes['probe-media']?.meta).toEqual({
 			id: 'probe-media',
 			version: 1,
@@ -358,12 +368,15 @@ describe('buildGeneration', () => {
 		const two = await viaBuilder(shared.root);
 		expect(Object.keys(one.manifest.scenes).sort()).toEqual(['sample-card', 'title']);
 		expect(Object.keys(two.manifest.scenes).sort()).toEqual([
+			'css-motion',
 			'lerp-card',
 			'media-card',
 			'probe-media',
+			'progress-part',
 			'raw-canvas',
 			'sample-card',
-			'title'
+			'title',
+			'webgl-probe'
 		]);
 		expect(one.manifest.id).not.toBe(two.manifest.id);
 	});

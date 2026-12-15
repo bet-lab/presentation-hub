@@ -33,6 +33,8 @@ export type EmbedGenerationJson = {
 export type EmbedPageJson = {
 	generation: EmbedGenerationJson | null;
 	deck: EmbedDeckJson;
+	/** 처음 그릴 정지 자리 번호(주소의 ?at=) */
+	at: number;
 };
 
 // ---------- 허브 → 플레이어 ----------

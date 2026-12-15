@@ -5,6 +5,7 @@ import {
 	deckNotChosen,
 	embedPage,
 	sceneMetasOf,
+	startStopOf,
 	type EmbedPageJson,
 	type GenerationsJson,
 	type OpenedDeckJson,
@@ -16,14 +17,14 @@ export type OpenDeck = (o: { id: string; scenes: SceneMetaListJson }) => Promise
 
 /**
  * settings.testPages 가 거짓이면 notFound 로 404 를 던진다(세대와 덱 파일을 보지 않는다). deck 은 주소의 ?deck= 값이고,
- * 없으면 덱을 열지 않고 그 거절을 싣는다. 첫 빌드가 끝날 때까지 기다린다
+ * 없으면 덱을 열지 않고 그 거절을 싣는다. at 은 주소의 ?at= 값이고 처음 그릴 정지 자리다(읽지 못하면 0). 첫 빌드가 끝날 때까지 기다린다
  */
 export async function embedTestPage(
 	settings: { testPages: boolean },
-	o: { current(): Promise<GenerationsJson>; openDeck: OpenDeck; deck: string | null; notFound(): never }
+	o: { current(): Promise<GenerationsJson>; openDeck: OpenDeck; deck: string | null; at: string | null; notFound(): never }
 ): Promise<EmbedPageJson> {
 	if (!settings.testPages) o.notFound();
 	const current = await o.current();
 	const deck = o.deck === null ? deckNotChosen() : await o.openDeck({ id: o.deck, scenes: sceneMetasOf(current) });
-	return embedPage(current, deck);
+	return embedPage(current, deck, startStopOf(o.at));
 }

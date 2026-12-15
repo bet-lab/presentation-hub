@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { ChunkUrl, FontTimeout, InvalidValue, ThemeName } from './canvas.values.ts';
+import { FontTimeout, ThemeName } from './deck.values.ts';
+import { ChunkUrl, InvalidValue } from './scene-input.values.ts';
 import { FontsUnavailable, ThemeFiles, ThemeLibrary } from './deck.model.ts';
 import { createThemeStyles, dropThemeFonts, fontFaceKey, themeFontLoaded } from './theme.client.ts';
 

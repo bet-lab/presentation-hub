@@ -1,10 +1,11 @@
 import { spawn } from 'node:child_process';
 import { cp, mkdtemp, realpath, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { basename, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const FIXTURE = fileURLToPath(new URL('../fixtures/content/', import.meta.url));
+const FIXTURES = fileURLToPath(new URL('../fixtures/', import.meta.url));
 
 export type FixtureContent = { root: string; cleanup(): Promise<void> };
 
@@ -25,6 +26,14 @@ export async function copyFixtureContent(): Promise<FixtureContent> {
 		throw error;
 	}
 	return { root, cleanup };
+}
+
+/**
+ * tests/fixtures/<dir> 의 장면 폴더 하나를 내용 사본의 scenes/ 에 넣는다. 폴더 이름이 장면 id 다.
+ * 공용 시험용 내용에 두지 않는 장면(그 시험만 쓰는 장면)을 넣는 길이다. 감시가 쓰는 도중의 폴더를 읽지 않게 허브를 띄우기 전에 부른다.
+ */
+export async function addFixtureScene(root: string, dir: string): Promise<void> {
+	await cp(join(FIXTURES, dir), join(root, 'scenes', basename(dir)), { recursive: true, errorOnExist: true, force: false });
 }
 
 /** HUB_TEST_CONTENT 가 가리키는 실제 내용 폴더. 없으면 undefined. @real 시험만 읽는다. */

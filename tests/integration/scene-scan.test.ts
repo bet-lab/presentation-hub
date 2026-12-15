@@ -100,12 +100,15 @@ describe('scanScenes', () => {
 		try {
 			const result = await scan({ PRESENTATION_CONTENT: content.root });
 			expect(result.ok && result.list.scenes.map((s) => s.id)).toEqual([
+				'css-motion',
 				'lerp-card',
 				'media-card',
 				'probe-media',
+				'progress-part',
 				'raw-canvas',
 				'sample-card',
-				'title'
+				'title',
+				'webgl-probe'
 			]);
 			// 허브의 작업 공간이 아니라 이 폴더의 잠금 파일로 깔렸다
 			expect(existsSync(join(content.root, 'node_modules/d3-interpolate/package.json'))).toBe(true);

@@ -33,3 +33,24 @@ export function sampleRgb(png: Buffer, rect: Rect): Rgb {
 export function sampleColor(png: Buffer, rect: Rect): ColorName {
 	return classify(sampleRgb(png, rect));
 }
+
+/** 크기가 같은 두 캡처에서 채널(RGBA) 하나라도 다른 픽셀의 수. 크기가 다르면 던진다 */
+export function differingPixels(a: Buffer, b: Buffer): number {
+	const one = PNG.sync.read(a);
+	const two = PNG.sync.read(b);
+	if (one.width !== two.width || one.height !== two.height) {
+		throw new Error(`캡처의 크기가 다르다: ${one.width}×${one.height}, ${two.width}×${two.height}`);
+	}
+	let count = 0;
+	for (let at = 0; at < one.data.length; at += 4) {
+		if (
+			one.data[at] !== two.data[at] ||
+			one.data[at + 1] !== two.data[at + 1] ||
+			one.data[at + 2] !== two.data[at + 2] ||
+			one.data[at + 3] !== two.data[at + 3]
+		) {
+			count += 1;
+		}
+	}
+	return count;
+}

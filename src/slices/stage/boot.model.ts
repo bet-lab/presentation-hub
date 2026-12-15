@@ -1,4 +1,4 @@
-import type { FieldName, FontTimeout } from './canvas.values.ts';
+import type { FieldName, FontTimeout } from './deck.values.ts';
 
 // 플레이어 문서의 부트 값. 서버가 HTML 에 넣는 <script type="application/json" id="ph-boot"> 다(작업 6).
 // 8a 에서 넣는 것은 시험뿐이고, 행동을 갖는 모드는 embed 하나다.

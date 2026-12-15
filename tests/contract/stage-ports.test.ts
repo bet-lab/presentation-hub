@@ -1,0 +1,71 @@
+// 무대의 포트 계약. 무대(stage/ports.ts)는 timeline 을 import하지 않으므로 timeline 이 내고 받는 꼴을 따로 적는다.
+// 배선(src/apps/player/main.ts)이 timeline 의 expandDeck·moveProgress·ease 를 그 포트로 넘긴다. 여기서 둘이 맞는지 본다:
+// 함수가 포트 타입에 대입되고, 펴 놓은 덱(TimelineJson)과 장면 메타 목록의 타입이 두 방향으로 대입된다. 무대는 펴 놓은 덱을 받은
+// 그대로 들고 있다가 moveProgress 에 넘기므로, 한 방향만 맞으면 그 넘김이 타입 오류가 된다.
+// 값으로는 덱 모음(decks/accept/)의 덱마다, 무대가 deck 메시지의 덱과 장면 메타 목록을 JSON 으로 읽어 timeline 에 넘기고, timeline 이
+// 편 덱을 무대의 읽기가 받는지 본다.
+import { readdir, readFile } from 'node:fs/promises';
+import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { describe, expect, it } from 'vitest';
+import {
+	readExpanderInput,
+	readPlan,
+	type Ease,
+	type ExpandDeck,
+	type JsonValue as StageJsonValue,
+	type MoveProgress,
+	type SceneMetaListJson as StageSceneMetaListJson,
+	type TimelineJson as StageTimelineJson,
+	type TimelineRejectedJson as StageTimelineRejectedJson
+} from '../../src/slices/stage/index.ts';
+import {
+	ease,
+	expandDeck,
+	moveProgress,
+	type JsonValue,
+	type SceneMetaListJson,
+	type TimelineJson,
+	type TimelineRejectedJson
+} from '../../src/slices/timeline/index.ts';
+
+type Same<A, B> = [A] extends [B] ? ([B] extends [A] ? true : false) : false;
+
+// 두 쪽의 꼴이 서로 대입된다. 한쪽만 고치면 svelte-check 가 여기서 실패한다
+const sameTimeline: Same<StageTimelineJson, TimelineJson> = true;
+const sameRejected: Same<StageTimelineRejectedJson, TimelineRejectedJson> = true;
+const sameMetas: Same<StageSceneMetaListJson, SceneMetaListJson> = true;
+const sameJson: Same<StageJsonValue, JsonValue> = true;
+// timeline 의 함수가 무대의 포트에 대입된다(배선이 하는 넘김)
+const expandPort: ExpandDeck = expandDeck;
+const progressPort: MoveProgress = moveProgress;
+const easePort: Ease = ease;
+
+const DECKS = fileURLToPath(new URL('./decks/', import.meta.url));
+
+describe('무대의 포트 계약', () => {
+	it('무대와 timeline 이 적은 펴 놓은 덱, 거절, 장면 메타 목록, JSON 값의 타입이 같고, timeline 의 함수가 포트에 대입된다', () => {
+		expect([sameTimeline, sameRejected, sameMetas, sameJson]).toEqual([true, true, true, true]);
+		expect([expandPort, progressPort, easePort]).toEqual([expandDeck, moveProgress, ease]);
+	});
+
+	it('accept/ 의 덱마다 무대가 덱과 장면 메타를 읽어 timeline 에 넘기고, timeline 이 편 덱을 무대가 읽는다', async () => {
+		// deck 메시지는 창 사이 메시지라 값이 한 번 복제되어 닿는다. 글로 읽은 값을 그대로 넘긴다
+		const metas: unknown = JSON.parse(await readFile(join(DECKS, 'scenes.json'), 'utf8'));
+		const names = (await readdir(join(DECKS, 'accept'))).filter((n) => n.endsWith('.json')).sort();
+		expect(names.length).toBeGreaterThanOrEqual(9);
+		for (const name of names) {
+			const deck: unknown = JSON.parse(await readFile(join(DECKS, 'accept', name), 'utf8'));
+			const input = readExpanderInput(deck, metas);
+			if (!('deck' in input)) throw new Error(`${name}: 무대가 덱이나 장면 메타를 읽지 못했다: ${input.detail.text}`);
+			// 받은 값을 고치거나 복사하지 않고 그대로 넘긴다
+			expect(input.deck, name).toBe(deck);
+			expect(input.scenes, name).toBe(metas);
+			const timeline = expandPort(input.deck, input.scenes);
+			if ('errors' in timeline) throw new Error(`${name}: ${JSON.stringify(timeline.errors)}`);
+			const plan = readPlan(timeline);
+			expect(plan, `${name}: ${'detail' in plan ? plan.detail.text : ''}`).not.toHaveProperty('detail');
+			expect(plan, name).toMatchObject({ segments: { length: timeline.segments.length }, stops: { length: timeline.stops.length } });
+		}
+	});
+});

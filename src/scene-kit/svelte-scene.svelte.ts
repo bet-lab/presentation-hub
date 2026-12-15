@@ -3,11 +3,14 @@ import type { Mount, MountedScene, SceneInput } from './contract.ts';
 
 const HOLD = Symbol('presentation-hub.hold');
 
-// 장면 인스턴스마다 하나. mount·update 가 도는 동안에만 열린다
-type HoldRegistry = { open: boolean; pending: Promise<void>[] };
+// 장면 인스턴스마다 하나. mount·update 가 도는 동안에만 열린다.
+// fault 는 닫힌 때 부른 hold 의 잘못이다. 그 장면의 다음 update 가 이것으로 실패한다
+type HoldRegistry = { open: boolean; pending: Promise<void>[]; fault: Error | null };
 
 // 컴포넌트를 만들 때 불러 그 인스턴스의 등록 함수를 얻는다.
 // 돌려받은 함수는 그 인스턴스의 mount·update 가 도는 동안(그 안에서 도는 효과 포함)에만 부른다.
+// 닫힌 때 부르면 그 자리에서 던지지 않고 그 장면의 등록부에 잘못을 적는다. flushSync() 는 전역이라 다른 장면의
+// 그리기가 이 장면의 밀린 효과를 돌릴 수 있고, 그때 던지면 오류가 그리던 다른 장면에서 나오기 때문이다
 export function useHold(): (pending: Promise<void>) => void {
 	const registry = getContext<HoldRegistry | undefined>(HOLD);
 	if (registry === undefined) {
@@ -15,7 +18,10 @@ export function useHold(): (pending: Promise<void>) => void {
 	}
 	return (pending) => {
 		if (!registry.open) {
-			throw new Error('hold 는 mount·update 가 도는 동안에만 부를 수 있다');
+			// 받지 않은 약속이 나중에 거절돼도 처리되지 않은 거절로 새지 않게 한다
+			pending.catch(() => {});
+			registry.fault ??= new Error('hold 는 mount·update 가 도는 동안에만 부를 수 있다');
+			return;
 		}
 		registry.pending.push(pending);
 	};
@@ -60,7 +66,7 @@ function removeOwned(target: HTMLElement, owned: readonly ChildNode[]): void {
 
 export function svelteScene<P>(component: Component<SceneInput<P>>): Mount<P> {
 	return (target, input): MountedScene<P> => {
-		const registry: HoldRegistry = { open: false, pending: [] };
+		const registry: HoldRegistry = { open: false, pending: [], fault: null };
 		const state = $state<Writable<SceneInput<P>>>({ ...input });
 		// $state 는 객체를 넣을 때마다 새 프록시로 감싸 바뀐 것으로 센다. 같은 객체면 넣지 않아야
 		// props·canvas 를 읽는 효과(영상 src, 텍스처 올리기)가 프레임마다 다시 돌지 않는다
@@ -100,7 +106,9 @@ export function svelteScene<P>(component: Component<SceneInput<P>>): Mount<P> {
 				});
 			});
 		} catch (e) {
-			// 돌려줄 손잡이가 없으니 반쯤 그려진 장면을 여기서 치운다
+			// 돌려줄 손잡이가 없으니 반쯤 그려진 장면을 여기서 치운다. mountComponent 안(컴포넌트의 초기화)에서 던지면
+			// app 은 없지만 Svelte 가 그 mount 의 뿌리 효과를 걷어 그때까지 만든 효과도 함께 걷힌다. flushSync 에서 던지면
+			// app 이 있으니 내린다
 			const partial = inserted();
 			try {
 				if (app !== undefined) release(app);
@@ -118,6 +126,12 @@ export function svelteScene<P>(component: Component<SceneInput<P>>): Mount<P> {
 			ready: first ?? Promise.resolve(),
 			update(next) {
 				if (app === undefined) throw new Error('이미 destroy 한 장면이다');
+				// 그리기 밖에서 부른 hold 의 잘못을 이 장면의 오류로 알린다. 입력은 넣지 않고, 알린 잘못은 지운다
+				const fault = registry.fault;
+				if (fault !== null) {
+					registry.fault = null;
+					throw fault;
+				}
 				return render(() => {
 					state.progress = next.progress;
 					state.time = next.time;

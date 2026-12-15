@@ -1,16 +1,6 @@
-import type {
-	ChunkUrl,
-	FieldName,
-	LoadSeq,
-	LogicalCanvas,
-	Mode,
-	Phase,
-	Progress,
-	SceneName,
-	SceneProps,
-	SceneTime,
-	Seed
-} from './canvas.values.ts';
+import type { LogicalCanvas } from './canvas.values.ts';
+import type { FieldName } from './deck.values.ts';
+import type { ChunkUrl, LoadSeq, Mode, Phase, Progress, SceneName, SceneProps, SceneTime, Seed } from './scene-input.values.ts';
 
 // 허브 화면이 플레이어에 보내는 load 하나와, 읽지 못한 load 의 거절.
 
@@ -36,6 +26,11 @@ export class StageInput {
 		readonly seed: Seed,
 		readonly canvas: LogicalCanvas
 	) {}
+
+	/** props 만 바꾼 입력(장면 판을 옮긴 props 를 장면에 넘길 때) */
+	withProps(props: SceneProps): StageInput {
+		return new StageInput(this.progress, this.time, props, this.phase, this.mode, this.seed, this.canvas);
+	}
 }
 
 /** 답을 보낼 곳: 그 load 의 번호와 장면 */

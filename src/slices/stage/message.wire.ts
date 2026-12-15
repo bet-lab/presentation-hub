@@ -1,41 +1,32 @@
 // 경계. 허브 화면과 플레이어가 주고받는 메시지, 장면 청크의 모듈, 구운 HTML 의 매체 표를 읽고 쓴다.
 import type { Mount, SceneInput } from '@presentation-hub/scene-kit/core';
 import * as v from 'valibot';
+import { InvalidCanvas, LogicalCanvas, MediaHash } from './canvas.values.ts';
+import { DeckSource, FieldName, KeyCode, StopIndex, ThemeName } from './deck.values.ts';
 import {
 	ChunkUrl,
-	DeckSource,
-	FieldName,
-	InvalidCanvas,
 	InvalidValue,
 	LoadSeq,
-	LogicalCanvas,
-	MediaHash,
 	Mode,
 	Phase,
 	Progress,
 	SceneName,
 	SceneProps,
 	SceneTime,
-	Seed,
-	StopIndex,
-	ThemeName
-} from './canvas.values.ts';
+	Seed
+} from './scene-input.values.ts';
 import {
 	DeckMessage,
 	DeckRejected,
 	DeckReplyTarget,
-	FirstStop,
 	FontsUnavailable,
-	LastStop,
-	NextStop,
+	KeyPress,
 	OtherMessage,
-	PreviousStop,
 	SceneLibrary,
 	ThemeChange,
 	ThemeFiles,
 	ThemeLibrary,
 	ThemeUnavailable,
-	type StopMove,
 	type ThemeNotice
 } from './deck.model.ts';
 import { Load, LoadRejected, NoReplyTarget, ReplyTarget, SceneChunks, StageInput } from './load.model.ts';
@@ -92,9 +83,11 @@ export type HubMessageJson = LoadMessageJson | DeckMessageJson | KeyMessageJson 
  * - theme-unavailable: 고른 테마(theme)를 걸지 못해 default(그것도 없으면 테마 없이)로 그린다.
  * - font-unavailable: 건 테마(theme)의 글꼴 파일(fonts, 절대 주소) 가운데 한도 안에 받지 못한 것. 그 테마의 다음 글꼴 가족으로 그린다.
  *   두 알림은 그 자리의 stop 보다 먼저 오고, 그 뒤에도 그리기는 이어진다.
- * - deck-rejected: deck 을 받지 못했다(칸이 틀림, 덱을 펴지 못함, at 이 덱 밖). 지금 덱은 없어진다.
- * - stop-failed: 덱은 받았지만 정지 자리 at 을 그리지 못했다(장면이 scenes 에 없음, 올라오지 못함, 테마를 걸다 던짐, 기준 입력을
- *   만들다 던짐). 지금 덱은 그대로다.
+ * - deck-rejected: deck 을 받지 못했거나(칸이 틀림, 덱을 펴지 못함, 정지 자리가 하나도 없음, at 이 덱 밖) 받은 덱을 더 재생하지
+ *   못한다(재생이 사건을 받지 못하고 던짐, 재생이 낸 값이 맞지 않음). 지금 덱은 없어진다. 그 뒤의 key·theme 은 버린다.
+ * - stop-failed: 덱은 받았지만 정지 자리 at 의 준비됨이 실패했다(장면을 불러오거나 올리지 못함, 테마를 걸다 던짐, 기준 입력을
+ *   만들다 던짐, 장면의 그리기 약속이 거절됨, 한도 안에 끝나지 않음). 그 자리의 화면은 그려져 있을 수 있다(숨겨 미리 띄운 앞뒤
+ *   구간의 실패, 그린 뒤의 시간 넘김). 지금 덱은 그대로다.
  */
 export type PlayerReplyJson =
 	| { type: 'mounted'; seq: number; scene: string }
@@ -239,27 +232,16 @@ function readDeckMessage(data: Record<string, unknown>, base: string): DeckMessa
 	return new DeckRejected(wrong, seq === null ? new NoReplyTarget() : new DeckReplyTarget(seq));
 }
 
-// 설계 6.5절의 키. 8a 는 건너뛰기만 한다
-const MOVES: Readonly<Record<string, () => StopMove>> = {
-	ArrowRight: () => new NextStop(),
-	ArrowDown: () => new NextStop(),
-	Space: () => new NextStop(),
-	PageDown: () => new NextStop(),
-	ArrowLeft: () => new PreviousStop(),
-	ArrowUp: () => new PreviousStop(),
-	PageUp: () => new PreviousStop(),
-	Home: () => new FirstStop(),
-	End: () => new LastStop()
-};
+/**
+ * 플레이어가 key 메시지에서 읽는 키(물리 키 code, 설계 6.5절). 키가 무엇을 할지는 재생(keyCommand)이 정한다. 허브 화면의 덮개가
+ * 넘기는 키와 같은지, 재생이 이 키를 모두 사건으로 읽는지는 계약 시험이 본다
+ */
+export const PLAYER_KEYS: readonly string[] = ['ArrowRight', 'ArrowDown', 'Space', 'PageDown', 'ArrowLeft', 'ArrowUp', 'PageUp', 'Home', 'End'];
 
-/** 플레이어가 key 메시지에서 읽는 키(물리 키 code). 허브 화면의 덮개가 넘기는 키와 같은지는 계약 시험이 본다 */
-export const PLAYER_KEYS: readonly string[] = Object.keys(MOVES);
-
-/** key 의 code 를 정지 자리 이동으로 읽는다. shiftKey 는 꼴만 본다. 모르는 code 와 틀린 꼴은 버린다 */
-function readKey(data: Record<string, unknown>): StopMove | OtherMessage {
+/** key 의 code 를 키 누름으로 읽는다. shiftKey 는 꼴만 본다. 모르는 code 와 틀린 꼴은 버린다 */
+function readKey(data: Record<string, unknown>): KeyPress | OtherMessage {
 	if (typeof data.code !== 'string' || typeof data.shiftKey !== 'boolean') return new OtherMessage();
-	const move = Object.hasOwn(MOVES, data.code) ? MOVES[data.code] : undefined;
-	return move === undefined ? new OtherMessage() : move();
+	return PLAYER_KEYS.includes(data.code) ? new KeyPress(KeyCode.of(data.code)) : new OtherMessage();
 }
 
 function readThemeChange(data: Record<string, unknown>): ThemeChange | OtherMessage {
@@ -271,7 +253,7 @@ function readThemeChange(data: Record<string, unknown>): ThemeChange | OtherMess
 export function readHubMessage(
 	data: unknown,
 	base: string
-): Load | LoadRejected | DeckMessage | DeckRejected | StopMove | ThemeChange | OtherMessage {
+): Load | LoadRejected | DeckMessage | DeckRejected | KeyPress | ThemeChange | OtherMessage {
 	if (!isRecord(data)) return new OtherMessage();
 	if (data.type === 'load') return readLoad(data, base);
 	if (data.type === 'deck') return readDeckMessage(data, base);

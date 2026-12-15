@@ -1,4 +1,5 @@
-import type { ChunkUrl, FontTimeout, ThemeName } from './canvas.values.ts';
+import type { FontTimeout, ThemeName } from './deck.values.ts';
+import type { ChunkUrl } from './scene-input.values.ts';
 import { themeCandidates } from './deck.decide.ts';
 import {
 	FontsUnavailable,
@@ -10,8 +11,14 @@ import {
 	type ThemeNotice
 } from './deck.model.ts';
 
-// 덱의 테마를 건다. 테마 CSS 를 문서에 걸어 읽히기를 기다리고, 건 테마의 글꼴을 한도까지만 기다린다.
+// 덱의 테마를 건다. 테마 CSS 를 문서에 걸어 읽히기를 한도까지 기다리고, 건 테마의 글꼴을 한도까지만 기다린다.
 // 테마 뿌리의 data-theme 은 장면을 올릴 때 무대가 단다(mount.client.ts 의 createStageFrame).
+
+/**
+ * 테마 스타일이 읽히기를 기다리는 시간 한도(ms). 기다리기 시작한 때부터 센다. 테마를 정해야 구간을 그리므로, 읽기가 끝나지 않는
+ * 스타일은 이 한도가 끝낸다(준비됨의 한도는 그린 뒤부터 센다)
+ */
+export const THEME_STYLE_TIMEOUT_MS = 15_000;
 
 export type ThemeStyleOptions = {
 	doc: Document;
@@ -33,29 +40,11 @@ export type ThemeStyles = {
 	/**
 	 * 고른 테마를 건다. 세대에 없거나 CSS 를 읽지 못하면 default 를, 그것도 안 되면 테마 없이 간다. 그만두라는 신호가 오면
 	 * 기다림(스타일, 글꼴, 타이머)을 바로 거두고 끝난다. 그때의 결과는 쓰지 않는다. 문서에 거는 일이나 한도에 걸린 글꼴을
-	 * 떼는 일이 던지면 거절한다(받지 못한 스타일·글꼴과 달리 알림으로 갈음하지 않는다).
+	 * 떼는 일이 던지면 거절한다(받지 못한 스타일·글꼴과 달리 알림으로 갈음하지 않는다). 스타일이 한도(THEME_STYLE_TIMEOUT_MS) 안에
+	 * 읽히지 않아도 거절한다: 기다리던 스타일을 떼고, 그 주소를 읽지 못한 것으로 기억하지는 않는다(다음에 고르면 다시 건다).
 	 */
 	apply(chosen: ThemeName, library: ThemeLibrary, signal: AbortSignal): Promise<ThemeOutcome>;
 };
-
-/** 약속이 끝나거나 그만두라는 신호가 오면 끝난다. 신호로 끝나면 null 이다 */
-function until<T>(promise: Promise<T>, signal: AbortSignal): Promise<T | null> {
-	if (signal.aborted) return Promise.resolve(null);
-	return new Promise((resolve, reject) => {
-		const stop = (): void => resolve(null);
-		signal.addEventListener('abort', stop, { once: true });
-		promise.then(
-			(value) => {
-				signal.removeEventListener('abort', stop);
-				resolve(value);
-			},
-			(error: unknown) => {
-				signal.removeEventListener('abort', stop);
-				reject(error);
-			}
-		);
-	});
-}
 
 /**
  * 문서에 건 테마 스타일 하나. waiters 는 읽히기를 기다리는 일들의 그만두라는 신호이고, 읽기가 끝나면 비운다. unavailable 은 이
@@ -70,6 +59,8 @@ type Sheet = {
 };
 /** 테마 이름 하나의 스타일: 읽혀서 걸린 것과, 그 이름의 새 주소라 읽히기를 기다리는 것 */
 type Slot = { shown: Sheet | null; next: Sheet | null };
+/** 테마 스타일을 건 결과: 기다릴 것 없이 정해졌거나(걸려 있는 스타일, 읽지 못한 주소면 null), 읽히기를 기다리는 스타일 */
+type Attached = { readonly settled: Sheet | null } | { readonly slot: Slot; readonly waiting: Sheet };
 
 export function createThemeStyles(o: ThemeStyleOptions): ThemeStyles {
 	/**
@@ -84,7 +75,7 @@ export function createThemeStyles(o: ThemeStyleOptions): ThemeStyles {
 	const slots = new Map<string, Slot>();
 	const unreadable = new Set<string>();
 
-	const attach = (files: ThemeFiles, signal: AbortSignal): Promise<Sheet | null> => {
+	const attach = (files: ThemeFiles, signal: AbortSignal): Attached => {
 		const href = files.css.href;
 		const slot = slots.get(files.name.text) ?? { shown: null, next: null };
 		slots.set(files.name.text, slot);
@@ -93,13 +84,13 @@ export function createThemeStyles(o: ThemeStyleOptions): ThemeStyles {
 			slot.next.link.remove();
 			slot.next = null;
 		}
-		if (unreadable.has(href)) return Promise.resolve(null);
-		if (slot.shown?.href === href) return slot.shown.loaded;
+		if (unreadable.has(href)) return { settled: null };
+		if (slot.shown?.href === href) return { settled: slot.shown };
 		if (slot.next !== null) {
 			const { waiters } = slot.next;
 			for (const waiter of waiters) if (waiter.aborted) waiters.delete(waiter);
 			waiters.add(signal);
-			return slot.next.loaded;
+			return { slot, waiting: slot.next };
 		}
 		const link = o.doc.createElement('link');
 		link.rel = 'stylesheet';
@@ -148,7 +139,45 @@ export function createThemeStyles(o: ThemeStyleOptions): ThemeStyles {
 			)
 		};
 		slot.next = sheet;
-		return sheet.loaded;
+		return { slot, waiting: sheet };
+	};
+
+	/**
+	 * 기다리는 스타일이 읽히거나(걸리지 않고 버려졌으면 null) 그만두라는 신호가 오면(null) 끝난다. 한도 안에 읽히지 않으면 그 스타일을
+	 * 떼고 버린 뒤 거절한다. 늦게 읽혀도 걸리지 않는다(그 이름이 기다리는 스타일이 아니게 됐다). 읽지 못한 주소로 기억하지는 않는다
+	 */
+	const untilRead = (files: ThemeFiles, slot: Slot, sheet: Sheet, signal: AbortSignal): Promise<Sheet | null> => {
+		if (signal.aborted) return Promise.resolve(null);
+		return new Promise((resolve, reject) => {
+			let cancelTimer = (): void => {};
+			const stop = (): void => {
+				cancelTimer();
+				resolve(null);
+			};
+			const settled = (): void => {
+				cancelTimer();
+				signal.removeEventListener('abort', stop);
+			};
+			signal.addEventListener('abort', stop, { once: true });
+			cancelTimer = o.after(THEME_STYLE_TIMEOUT_MS, () => {
+				signal.removeEventListener('abort', stop);
+				if (slot.next === sheet) {
+					sheet.link.remove();
+					slot.next = null;
+				}
+				reject(new Error(`테마 ${files.name.text} 의 스타일을 ${THEME_STYLE_TIMEOUT_MS / 1000}초 안에 읽지 못했다`));
+			});
+			sheet.loaded.then(
+				(value) => {
+					settled();
+					resolve(value);
+				},
+				(error: unknown) => {
+					settled();
+					reject(error);
+				}
+			);
+		});
 	};
 
 	/** 글꼴 확인을 부른다. 확인이 바로 던져도 그 글꼴의 실패로 돌려준다 */
@@ -223,7 +252,9 @@ export function createThemeStyles(o: ThemeStyleOptions): ThemeStyles {
 			for (const name of themeCandidates(chosen)) {
 				const files = library.find(name);
 				if (files === null) continue;
-				const sheet = await until(attach(files, signal), signal);
+				const attached = attach(files, signal);
+				// 이미 정해진 스타일도 한 차례 뒤에 잇는다(걸기는 늘 부른 차례 뒤에 끝난다)
+				const sheet = 'waiting' in attached ? await untilRead(files, attached.slot, attached.waiting, signal) : await Promise.resolve(attached.settled);
 				if (signal.aborted) return new ThemeOutcome(new NoTheme(), []);
 				if (sheet !== null) {
 					applied = { files, sheet };

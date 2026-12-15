@@ -27,6 +27,7 @@ import {
 	rejectionsJson,
 	sceneMetasOf,
 	stageScreen,
+	startStopOf,
 	type SceneMetaJson
 } from './generation.wire.ts';
 import { generationId } from './scene-source.server.ts';
@@ -715,8 +716,8 @@ describe('플레이어를 넣은 화면의 세대', () => {
 		]);
 	});
 
-	it('시험용 페이지는 플레이어 문서와 파일 이름, 세대 주소로 바꾼 장면·테마(id 순), 장면 메타, 연 덱을 싣는다', () => {
-		const page = embedPage(current, deck);
+	it('시험용 페이지는 플레이어 문서와 파일 이름, 세대 주소로 바꾼 장면·테마(id 순), 장면 메타, 연 덱, 처음 그릴 정지 자리를 싣는다', () => {
+		const page = embedPage(current, deck, 2);
 		expect(page.generation).toEqual({
 			id: '0123456789abcdef',
 			player: '/g/0123456789abcdef/player.html',
@@ -734,14 +735,23 @@ describe('플레이어를 넣은 화면의 세대', () => {
 		expect(Object.keys(page.generation?.scenes ?? {})).toEqual(['card', 'title']);
 		expect(Object.keys(page.generation?.themes ?? {})).toEqual(['default', 'plain']);
 		expect(page.deck).toBe(deck);
-		expect(Object.keys(page)).toEqual(['generation', 'deck']);
+		expect(page.at).toBe(2);
+		expect(Object.keys(page)).toEqual(['generation', 'deck', 'at']);
 	});
 
 	it('성공한 세대가 아직 없으면 세대 없이 덱만 싣는다(마지막 빌드 결과는 싣지 않는다)', () => {
 		const lastBuild = { ok: false as const, errors: [{ rule: 'compile-failed', scene: null, message: 'x' }] };
-		expect(embedPage({ generation: null, lastBuild }, deckNotChosen())).toEqual({
+		expect(embedPage({ generation: null, lastBuild }, deckNotChosen(), 0)).toEqual({
 			generation: null,
-			deck: { ok: false, errors: [{ rule: 'deck-not-chosen', path: '', message: expect.stringContaining('?deck=') }] }
+			deck: { ok: false, errors: [{ rule: 'deck-not-chosen', path: '', message: expect.stringContaining('?deck=') }] },
+			at: 0
 		});
+	});
+
+	it('주소의 ?at= 이 0 이상의 정수면 그 정지 자리이고, 없거나 그 밖의 글이면 0 이다', () => {
+		expect(['0', '3', '12'].map(startStopOf)).toEqual([0, 3, 12]);
+		expect([null, '', '-1', '1.5', '01', ' 2', '2 ', '1e2', '0x2', 'abc', '9007199254740992'].map(startStopOf)).toEqual(
+			[0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
+		);
 	});
 });

@@ -1,17 +1,7 @@
 import { describe, expect, it } from 'vitest';
-import {
-	DeckMessage,
-	DeckRejected,
-	DeckReplyTarget,
-	FirstStop,
-	LastStop,
-	NextStop,
-	OtherMessage,
-	PreviousStop,
-	ThemeChange
-} from './deck.model.ts';
+import { DeckMessage, DeckRejected, DeckReplyTarget, KeyPress, OtherMessage, ThemeChange } from './deck.model.ts';
 import { Load, LoadRejected, NoReplyTarget } from './load.model.ts';
-import { readHubMessage } from './message.wire.ts';
+import { PLAYER_KEYS, readHubMessage } from './message.wire.ts';
 
 // 허브 화면이 플레이어에 보내는 deck·key·theme 메시지를 읽는다.
 
@@ -122,14 +112,17 @@ describe('readHubMessage — deck', () => {
 });
 
 describe('readHubMessage — key·theme·그 밖', () => {
-	it('key 의 code 를 다음·이전·처음·끝으로 읽는다', () => {
-		const move = (code: string, shiftKey = false) => readHubMessage({ type: 'key', code, shiftKey }, BASE);
-		for (const code of ['ArrowRight', 'ArrowDown', 'Space', 'PageDown']) expect(move(code), code).toBeInstanceOf(NextStop);
-		for (const code of ['ArrowLeft', 'ArrowUp', 'PageUp']) expect(move(code), code).toBeInstanceOf(PreviousStop);
-		expect(move('Home')).toBeInstanceOf(FirstStop);
-		expect(move('End')).toBeInstanceOf(LastStop);
-		// shiftKey 는 꼴만 본다. 8a 의 키는 건너뛰기뿐이다
-		expect(move('ArrowRight', true)).toBeInstanceOf(NextStop);
+	it('플레이어가 받는 키의 code 를 키 누름으로 읽는다. 무엇을 할지는 재생이 정하므로 code 를 그대로 싣는다', () => {
+		const press = (code: string, shiftKey = false): string => {
+			const read = readHubMessage({ type: 'key', code, shiftKey }, BASE);
+			if (!(read instanceof KeyPress)) throw new Error(`${code} 가 키 누름이 아니다`);
+			return read.key.text;
+		};
+		const codes = ['ArrowRight', 'ArrowDown', 'Space', 'PageDown', 'ArrowLeft', 'ArrowUp', 'PageUp', 'Home', 'End'];
+		expect(codes.map((code) => press(code))).toEqual(codes);
+		expect([...PLAYER_KEYS]).toEqual(codes);
+		// shiftKey 는 꼴만 본다
+		expect(press('ArrowRight', true)).toBe('ArrowRight');
 	});
 
 	it('모르는 code 와 꼴이 틀린 key·theme 은 버린다', () => {

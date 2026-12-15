@@ -1,6 +1,7 @@
 // 경계. 플레이어 문서의 부트 값(JSON) { mode: 'embed' | 'present' | 'capture'; fontTimeoutMs?: number } 를 읽는다.
 import { Boot, BootRejected, CaptureMode, EmbedMode, PresentMode, type PlayerMode } from './boot.model.ts';
-import { FieldName, FontTimeout, InvalidValue } from './canvas.values.ts';
+import { FieldName, FontTimeout } from './deck.values.ts';
+import { InvalidValue } from './scene-input.values.ts';
 
 /** 부트 값의 꼴 */
 export type BootJson = { mode: 'embed' | 'present' | 'capture'; fontTimeoutMs?: number };

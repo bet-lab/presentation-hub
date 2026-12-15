@@ -1,19 +1,8 @@
-import type {
-	ChunkUrl,
-	DeckSource,
-	Detail,
-	FieldName,
-	LoadSeq,
-	LogicalCanvas,
-	Progress,
-	SceneName,
-	SceneProps,
-	SceneTime,
-	Seed,
-	StopIndex,
-	ThemeName
-} from './canvas.values.ts';
+import type { LogicalCanvas } from './canvas.values.ts';
+import type { DeckSource, Detail, FieldName, KeyCode, SegmentIndex, StopIndex, ThemeName } from './deck.values.ts';
+import type { ChunkUrl, LoadSeq, Progress, SceneName, SceneTime } from './scene-input.values.ts';
 import type { NoReplyTarget, SceneChunks } from './load.model.ts';
+import type { SegmentPlan } from './segment.model.ts';
 
 // 허브 화면이 플레이어에 보내는 deck·key·theme 과 읽지 못한 deck 의 거절, 편 덱의 정지 자리, 테마를 건 결과.
 
@@ -74,29 +63,13 @@ export class DeckRejected {
 	) {}
 }
 
-// ---------- key: 정지 자리 건너뛰기 ----------
+// ---------- key: 재생의 사건이 되는 키 ----------
 
-/** 다음 정지 자리(ArrowRight, ArrowDown, Space, PageDown) */
-export class NextStop {
+/** 허브가 넘긴 키 하나. 무엇을 할지(다음·이전·처음·끝)는 재생의 keyCommand 가 정한다 */
+export class KeyPress {
 	declare private readonly nominal: void;
+	constructor(readonly key: KeyCode) {}
 }
-
-/** 앞 정지 자리(ArrowLeft, ArrowUp, PageUp) */
-export class PreviousStop {
-	declare private readonly nominal: void;
-}
-
-/** 첫 정지 자리(Home) */
-export class FirstStop {
-	declare private readonly nominal: void;
-}
-
-/** 마지막 정지 자리(End) */
-export class LastStop {
-	declare private readonly nominal: void;
-}
-
-export type StopMove = NextStop | PreviousStop | FirstStop | LastStop;
 
 /** 지금 그린 자리의 테마를 바꿔 걸라는 메시지(테마 범위 시험용) */
 export class ThemeChange {
@@ -114,24 +87,23 @@ export class OtherMessage {
 
 // ---------- 편 덱 ----------
 
-/** 정지 자리 하나: 그 구간의 장면과, 그 자리의 기준 화면을 그리는 값(진행도, 기준 시각, 구간의 props·seed) */
+/** 정지 자리 하나: 그 자리의 구간과 그 자리의 기준 화면을 그리는 값(진행도, 기준 시각). 장면과 props·seed 는 구간(SegmentPlan)에 있다 */
 export class StopPlan {
 	declare private readonly nominal: void;
 	constructor(
-		readonly scene: SceneName,
+		readonly segment: SegmentIndex,
 		readonly progress: Progress,
-		readonly time: SceneTime,
-		readonly props: SceneProps,
-		readonly seed: Seed
+		readonly time: SceneTime
 	) {}
 }
 
-/** 편 덱. 정지 자리는 덱 차례다 */
+/** 편 덱. 구간과 정지 자리는 덱 차례다 */
 export class DeckPlan {
 	declare private readonly nominal: void;
 	constructor(
 		readonly canvas: LogicalCanvas,
 		readonly theme: ThemeName,
+		readonly segments: readonly SegmentPlan[],
 		readonly stops: readonly StopPlan[]
 	) {}
 }

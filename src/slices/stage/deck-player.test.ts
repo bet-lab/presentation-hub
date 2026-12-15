@@ -1,231 +1,27 @@
-import { afterEach, describe, expect, it } from 'vitest';
-import { FontTimeout, InvalidValue } from './canvas.values.ts';
-import { createPlayer, type PlayerMessageEvent, type PlayerOptions, type PlayerWindow } from './player.client.ts';
+import { describe, expect, it } from 'vitest';
+import {
+	BOTH_THEMES,
+	DECK,
+	FONT,
+	GEN,
+	METAS,
+	PLAN,
+	THEME_CSS,
+	abs,
+	deckMessage,
+	deferred,
+	flush,
+	key,
+	start,
+	stops,
+	themeLinks,
+	themeRoot,
+	type ThemesJson
+} from './deck-player-harness.client.ts';
+import type { TimelineJson } from './ports.ts';
 
-// 플레이어가 deck 을 펴서 정지 자리 하나를 그 덱의 테마로 그리고, 테마와 글꼴이 준비되면 stop 으로 답한다.
-// 창·타이머·글꼴 받기·덱 펴기는 가짜다. 실제 시간을 기다리지 않는다.
-
-const ORIGIN = 'http://hub.test';
-const BASE = `${ORIGIN}/g/0123456789abcdef/player.html`;
-const GEN = '/g/0123456789abcdef';
-const abs = (path: string): string => `${ORIGIN}${path}`;
-
-const THEME_CSS = { brand: `${GEN}/themes/brand/theme-11111111.css`, default: `${GEN}/themes/default/theme-22222222.css` };
-const FONT = {
-	brand1: `${GEN}/themes/brand/fonts/b1.woff2`,
-	brand2: `${GEN}/themes/brand/fonts/b2.woff2`,
-	default1: `${GEN}/themes/default/fonts/d1.woff2`
-};
-
-type ThemesJson = Record<string, { css: string; fonts: string[] }>;
-const BOTH_THEMES: ThemesJson = {
-	brand: { css: THEME_CSS.brand, fonts: [FONT.brand1, FONT.brand2] },
-	default: { css: THEME_CSS.default, fonts: [FONT.default1] }
-};
-
-/** expandDeck 이 내는 펴 놓은 덱(timeline 의 TimelineJson 에서 무대가 읽는 칸) */
-const PLAN = {
-	canvas: { w: 1280, h: 800 },
-	theme: 'brand',
-	segments: [
-		{ id: 's1', scene: 'a', seed: 11, props: { title: '하나' } },
-		{ id: 's2', scene: 'b', seed: 22, props: { title: '둘' } }
-	],
-	stops: [
-		{ segment: 0, progress: 0, at: 0 },
-		{ segment: 0, progress: 0.5, at: 0.8 },
-		{ segment: 1, progress: 1, at: 2.25 }
-	]
-};
-
-const DECK = { v: 1, id: 'demo' };
-const METAS = { scenes: [] };
-
-const deckMessage = (seq: number, o: { at?: number; themes?: ThemesJson; scenes?: Record<string, unknown> } = {}) => ({
-	type: 'deck',
-	seq,
-	deck: DECK,
-	sceneMetas: METAS,
-	scenes: o.scenes ?? {
-		a: { js: `${GEN}/scenes/a.js`, css: [`${GEN}/assets/a.css`] },
-		b: { js: `${GEN}/scenes/b.js`, css: [] }
-	},
-	themes: o.themes ?? BOTH_THEMES,
-	at: o.at ?? 1
-});
-
-const loadMessage = (seq: number, id: string) => ({
-	type: 'load',
-	seq,
-	scene: { id, js: `${GEN}/scenes/${id}.js`, css: [] },
-	input: { progress: 0, time: 0, props: { title: '제목' }, phase: 'active', mode: 'edit', seed: 0, canvas: { width: 1280, height: 720 } }
-});
-
-// ---------- 가짜 ----------
-
-type Input = { progress: number; time: number; props: Readonly<Record<string, unknown>>; phase: string; mode: string; seed: number; canvas: unknown };
-
-/** props.title 을 <p> 로 그리고, 받은 입력과 그때 테마 뿌리의 data-theme 을 적는다 */
-const fakeScene = (label: string, log: unknown[] = []) => ({
-	scene: { id: label },
-	configureMedia: () => {},
-	mount: (target: HTMLElement, input: Input) => {
-		const title = input.props.title;
-		if (typeof title !== 'string') throw new Error('props.title 이 없다');
-		log.push({ label, input, theme: target.getAttribute('data-theme') });
-		const p = target.ownerDocument.createElement('p');
-		p.textContent = `${label}:${title}`;
-		target.append(p);
-		return { update: () => {}, destroy: () => p.remove() };
-	}
-});
-
-const deferred = <T>(): { promise: Promise<T>; resolve(value: T): void; reject(error: unknown): void } => {
-	let resolve: (value: T) => void = () => {};
-	let reject: (error: unknown) => void = () => {};
-	const promise = new Promise<T>((res, rej) => {
-		resolve = res;
-		reject = rej;
-	});
-	return { promise, resolve, reject };
-};
-
-const settle = async (): Promise<void> => {
-	for (let i = 0; i < 8; i++) await new Promise((r) => setTimeout(r, 0));
-};
-
-const timeout = (ms: number): FontTimeout => {
-	const parsed = FontTimeout.parse(ms);
-	if (parsed instanceof InvalidValue) throw new Error('한도가 아니다');
-	return parsed;
-};
-
-type Harness = {
-	root: HTMLElement;
-	replies: unknown[];
-	send(data: unknown): void;
-	close(): void;
-	/** 걸린 타이머의 ms. 거둔 것과 부른 것은 빠진다 */
-	timers(): number[];
-	/** 걸린 타이머를 모두 부른다(한도가 지났다) */
-	elapse(): void;
-	fontCalls: { theme: string | undefined; url: string }[];
-	/** 한도에 걸려 테마 스타일에서 뗀 글꼴(그 스타일의 주소와 글꼴 주소) */
-	dropped: { css: string; fonts: string[] }[];
-	expandCalls: unknown[][];
-	mounts: unknown[];
-};
-
-type HarnessOptions = {
-	chunks?: Record<string, unknown>;
-	styleLoaded?: (link: HTMLLinkElement) => Promise<void>;
-	fontLoaded?: (url: string) => Promise<void>;
-	expandDeck?: PlayerOptions['expandDeck'];
-	fontTimeoutMs?: number;
-};
-
-let cleanup: Array<() => void> = [];
-afterEach(() => {
-	for (const f of cleanup) f();
-	cleanup = [];
-	document.head.replaceChildren();
-	document.body.replaceChildren();
-});
-
-function start(o: HarnessOptions = {}): Harness {
-	const listeners = new Set<(event: PlayerMessageEvent) => void>();
-	const replies: unknown[] = [];
-	const parent = { postMessage: (message: unknown) => replies.push(message) };
-	const win: PlayerWindow = {
-		parent,
-		location: { href: BASE, origin: ORIGIN },
-		innerWidth: 1280,
-		innerHeight: 800,
-		addEventListener: (type: 'message' | 'resize', listener: (event: PlayerMessageEvent) => void) => {
-			if (type === 'message') listeners.add(listener);
-		},
-		removeEventListener: (type: 'message' | 'resize', listener: (event: PlayerMessageEvent) => void) => {
-			if (type === 'message') listeners.delete(listener);
-		}
-	};
-	const root = document.createElement('div');
-	document.body.append(root);
-	const mounts: unknown[] = [];
-	const chunks = o.chunks ?? {
-		[abs(`${GEN}/scenes/a.js`)]: fakeScene('a', mounts),
-		[abs(`${GEN}/scenes/b.js`)]: fakeScene('b', mounts)
-	};
-	const timers: { ms: number; done(): void; live: boolean }[] = [];
-	const fontCalls: Harness['fontCalls'] = [];
-	const dropped: Harness['dropped'] = [];
-	const expandCalls: unknown[][] = [];
-	const player = createPlayer({
-		root,
-		win,
-		resolver: (ref) => ref,
-		importChunk: (url) => {
-			const chunk = chunks[url];
-			return chunk === undefined ? Promise.reject(new Error(`없는 청크: ${url}`)) : Promise.resolve(chunk);
-		},
-		styleLoaded: o.styleLoaded ?? (async () => {}),
-		fontLoaded: (link, url) => {
-			fontCalls.push({ theme: link.dataset.themeStyle, url });
-			return o.fontLoaded === undefined ? Promise.resolve() : o.fontLoaded(url);
-		},
-		dropFonts: (link, urls) => {
-			dropped.push({ css: link.href, fonts: [...urls] });
-		},
-		after: (ms, done) => {
-			const timer = { ms, done, live: true };
-			timers.push(timer);
-			return () => {
-				timer.live = false;
-			};
-		},
-		fontTimeout: timeout(o.fontTimeoutMs ?? 15_000),
-		expandDeck:
-			o.expandDeck ??
-			((deck, metas) => {
-				expandCalls.push([deck, metas]);
-				return PLAN;
-			})
-	});
-	cleanup.push(player.close);
-	return {
-		root,
-		replies,
-		send: (data) => {
-			for (const listener of listeners) listener({ data, origin: ORIGIN, source: parent });
-		},
-		close: player.close,
-		timers: () => timers.filter((t) => t.live).map((t) => t.ms),
-		elapse: () => {
-			for (const timer of timers.filter((t) => t.live)) {
-				timer.live = false;
-				timer.done();
-			}
-		},
-		fontCalls,
-		dropped,
-		expandCalls,
-		mounts
-	};
-}
-
-const themeLinks = (): { href: string; theme: string | undefined }[] =>
-	[...document.head.querySelectorAll<HTMLLinkElement>('link[rel="stylesheet"][data-theme-style]')].map((l) => ({
-		href: l.getAttribute('href') ?? '',
-		theme: l.dataset.themeStyle
-	}));
-
-const themeRoot = (root: HTMLElement): HTMLElement => {
-	const stages = root.querySelectorAll(':scope > .ph-stage');
-	expect(stages).toHaveLength(1);
-	const theme = stages[0]?.firstElementChild;
-	if (!(theme instanceof HTMLElement) || theme.className !== 'ph-theme') throw new Error('테마 뿌리가 없다');
-	expect(stages[0]?.children).toHaveLength(1);
-	return theme;
-};
+// 플레이어가 deck 을 펴서 정지 자리를 그 덱의 테마와 글꼴로 그리고 stop 으로 답하는 일, 같은 테마 이름의 새 세대, deck 의 실패.
+// 가짜와 띄우기는 deck-player-harness.client.ts 에 있다. 키·준비됨·자동 진행·앞으로 재생은 deck-player-*.test.ts 에 있다.
 
 // ---------- 시험 ----------
 
@@ -233,12 +29,13 @@ describe('deck 그리기', () => {
 	it('덱을 펴서 at 의 정지 자리를 그 구간의 장면과 기준 시각으로 그리고, 고른 테마를 걸고 stop 으로 답한다', async () => {
 		const h = start();
 		h.send(deckMessage(4, { at: 1 }));
-		await settle();
+		await flush();
 		// 덱과 장면 메타 목록은 받은 그대로 넘긴다
 		expect(h.expandCalls).toEqual([[DECK, METAS]]);
 		expect(h.expandCalls[0]?.[0]).toBe(DECK);
 		expect(h.replies).toEqual([{ type: 'stop', seq: 4, at: 1 }]);
-		// 정지 자리 1: 구간 0 의 장면 a, 진행도 0.5, 기준 시각 0.8초. 멈춰 선 기준 화면(active), 허브에 넣은 플레이어(edit)
+		// 정지 자리 1: 구간 0 의 장면 a, 진행도 0.5, 기준 시각 0.8초. 멈춰 선 기준 화면(active), 허브에 넣은 플레이어(edit).
+		// 다음 구간 1(장면 b)은 그 첫 정지 자리(2)의 기준 화면으로 숨겨 띄운다(idle)
 		expect(h.mounts).toEqual([
 			{
 				label: 'a',
@@ -249,6 +46,19 @@ describe('deck 그리기', () => {
 					phase: 'active',
 					mode: 'edit',
 					seed: 11,
+					canvas: { width: 1280, height: 800 }
+				},
+				theme: 'brand'
+			},
+			{
+				label: 'b',
+				input: {
+					progress: 1,
+					time: 2.25,
+					props: { title: '둘' },
+					phase: 'idle',
+					mode: 'edit',
+					seed: 22,
 					canvas: { width: 1280, height: 800 }
 				},
 				theme: 'brand'
@@ -271,7 +81,7 @@ describe('deck 그리기', () => {
 	it('고른 테마가 세대에 없으면 default 로 그리고, theme-unavailable 을 stop 보다 먼저 보낸다', async () => {
 		const h = start();
 		h.send(deckMessage(1, { at: 2, themes: { default: BOTH_THEMES.default ?? { css: '', fonts: [] } } }));
-		await settle();
+		await flush();
 		expect(h.replies).toEqual([
 			{ type: 'theme-unavailable', seq: 1, theme: 'brand' },
 			{ type: 'stop', seq: 1, at: 2 }
@@ -285,7 +95,7 @@ describe('deck 그리기', () => {
 	it('default 도 없으면 테마 없이 그리고(data-theme 없음) 알린다', async () => {
 		const h = start();
 		h.send(deckMessage(1, { themes: {} }));
-		await settle();
+		await flush();
 		expect(h.replies).toEqual([
 			{ type: 'theme-unavailable', seq: 1, theme: 'brand' },
 			{ type: 'stop', seq: 1, at: 1 }
@@ -298,7 +108,7 @@ describe('deck 그리기', () => {
 	it('테마 CSS 를 읽지 못하면 없는 테마로 다룬다. 읽지 못한 스타일 노드는 떼고 다시 걸지 않는다', async () => {
 		const h = start({ styleLoaded: (link) => (link.href.includes('/brand/') ? Promise.reject(new Error('404')) : Promise.resolve()) });
 		h.send(deckMessage(1));
-		await settle();
+		await flush();
 		expect(h.replies).toEqual([
 			{ type: 'theme-unavailable', seq: 1, theme: 'brand' },
 			{ type: 'stop', seq: 1, at: 1 }
@@ -307,7 +117,7 @@ describe('deck 그리기', () => {
 		expect(themeLinks()).toEqual([{ href: abs(THEME_CSS.default), theme: 'default' }]);
 
 		h.send(deckMessage(2));
-		await settle();
+		await flush();
 		expect(h.replies.slice(2)).toEqual([
 			{ type: 'theme-unavailable', seq: 2, theme: 'brand' },
 			{ type: 'stop', seq: 2, at: 1 }
@@ -318,11 +128,11 @@ describe('deck 그리기', () => {
 	it('한 번 건 테마 스타일은 문서에 남고, 같은 주소는 두 번 걸지 않는다', async () => {
 		const h = start();
 		h.send(deckMessage(1));
-		await settle();
+		await flush();
 		h.send(deckMessage(2, { themes: { default: BOTH_THEMES.default ?? { css: '', fonts: [] } } }));
-		await settle();
+		await flush();
 		h.send(deckMessage(3));
-		await settle();
+		await flush();
 		expect(themeLinks()).toEqual([
 			{ href: abs(THEME_CSS.brand), theme: 'brand' },
 			{ href: abs(THEME_CSS.default), theme: 'default' }
@@ -343,16 +153,16 @@ describe('같은 테마 이름의 새 세대', () => {
 		const heldB = deferred<void>();
 		const h = start({ styleLoaded: (link) => (link.href.includes(GEN_B) ? heldB.promise : Promise.resolve()) });
 		h.send(deckMessage(1, { themes: brandOf(GEN_A) }));
-		await settle();
+		await flush();
 		expect(themeLinks()).toEqual([{ href: abs(brandCss(GEN_A)), theme: 'brand' }]);
 
 		h.send(deckMessage(2, { themes: brandOf(GEN_B) }));
-		await settle();
+		await flush();
 		// 새 스타일이 아직 읽히지 않았다. 그리던 화면이 테마를 잃지 않게 앞의 것을 남긴다
 		expect(themeLinks().map((l) => l.href)).toEqual([abs(brandCss(GEN_A)), abs(brandCss(GEN_B))]);
 
 		heldB.resolve();
-		await settle();
+		await flush();
 		expect(themeLinks()).toEqual([{ href: abs(brandCss(GEN_B)), theme: 'brand' }]);
 		expect(stops(h.replies)).toEqual([
 			{ type: 'stop', seq: 1, at: 1 },
@@ -363,11 +173,11 @@ describe('같은 테마 이름의 새 세대', () => {
 	it('A 에서 B 로 갔다가 A 로 돌아오면 A 의 스타일 하나만 걸린다', async () => {
 		const h = start();
 		h.send(deckMessage(1, { themes: brandOf(GEN_A) }));
-		await settle();
+		await flush();
 		h.send(deckMessage(2, { themes: brandOf(GEN_B) }));
-		await settle();
+		await flush();
 		h.send(deckMessage(3, { themes: brandOf(GEN_A) }));
-		await settle();
+		await flush();
 		expect(themeLinks()).toEqual([{ href: abs(brandCss(GEN_A)), theme: 'brand' }]);
 		expect(stops(h.replies)).toHaveLength(3);
 	});
@@ -379,15 +189,15 @@ describe('같은 테마 이름의 새 세대', () => {
 			styleLoaded: (link) => (link.href.includes(GEN_A) ? heldA.promise : link.href.includes(GEN_B) ? heldB.promise : Promise.resolve())
 		});
 		h.send(deckMessage(1, { themes: brandOf(GEN_A) }));
-		await settle();
+		await flush();
 		h.send(deckMessage(2, { themes: brandOf(GEN_B) }));
-		await settle();
+		await flush();
 		heldA.resolve();
-		await settle();
+		await flush();
 		expect(themeLinks().map((l) => l.href)).toEqual([abs(brandCss(GEN_B))]);
 
 		heldB.resolve();
-		await settle();
+		await flush();
 		expect(themeLinks()).toEqual([{ href: abs(brandCss(GEN_B)), theme: 'brand' }]);
 		expect(h.replies).toEqual([{ type: 'stop', seq: 2, at: 1 }]);
 		expect(themeRoot(h.root).dataset.theme).toBe('brand');
@@ -397,14 +207,14 @@ describe('같은 테마 이름의 새 세대', () => {
 		const heldB = deferred<void>();
 		const h = start({ styleLoaded: (link) => (link.href.includes(GEN_B) ? heldB.promise : Promise.resolve()) });
 		h.send(deckMessage(1, { themes: brandOf(GEN_A) }));
-		await settle();
+		await flush();
 		h.send(deckMessage(2, { themes: brandOf(GEN_B) }));
-		await settle();
+		await flush();
 		// 덱 밖의 at 이라 거절된다. 그 deck 은 B 를 기다리던 앞 일을 그만두게 한다
 		h.send(deckMessage(3, { at: 3, themes: brandOf(GEN_B) }));
-		await settle();
+		await flush();
 		heldB.resolve();
-		await settle();
+		await flush();
 		expect(themeLinks()).toEqual([{ href: abs(brandCss(GEN_A)), theme: 'brand' }]);
 		expect(h.replies).toEqual([
 			{ type: 'stop', seq: 1, at: 1 },
@@ -425,15 +235,15 @@ describe('같은 테마 이름의 새 세대', () => {
 			}
 		});
 		h.send(deckMessage(1, { themes: brandOf(GEN_A) }));
-		await settle();
+		await flush();
 		h.send(deckMessage(2, { themes: brandOf(GEN_B) }));
-		await settle();
+		await flush();
 		h.send(deckMessage(3, { at: 3, themes: brandOf(GEN_B) }));
-		await settle();
+		await flush();
 		h.send(deckMessage(4, { at: 0, themes: brandOf(GEN_B) }));
-		await settle();
+		await flush();
 		heldB.resolve();
-		await settle();
+		await flush();
 		// 같은 읽기를 함께 기다렸다(다시 걸지 않았다)
 		expect(readsB).toBe(1);
 		expect(themeLinks()).toEqual([{ href: abs(brandCss(GEN_B)), theme: 'brand' }]);
@@ -454,14 +264,14 @@ describe('같은 테마 이름의 새 세대', () => {
 			}
 		});
 		h.send(deckMessage(1, { themes: brandOf(GEN_A) }));
-		await settle();
+		await flush();
 		// 뒤의 deck 이 올 때마다 B 를 기다리던 앞 일은 그만두어진다
 		for (const seq of [2, 3, 4, 5]) {
 			h.send(deckMessage(seq, { at: 0, themes: brandOf(GEN_B) }));
-			await settle();
+			await flush();
 		}
 		heldB.resolve();
-		await settle();
+		await flush();
 		expect(readsB).toBe(1);
 		expect(themeLinks()).toEqual([{ href: abs(brandCss(GEN_B)), theme: 'brand' }]);
 		expect(stops(h.replies)).toEqual([
@@ -481,17 +291,17 @@ describe('같은 테마 이름의 새 세대', () => {
 			}
 		});
 		h.send(deckMessage(1, { themes: brandOf(GEN_A) }));
-		await settle();
+		await flush();
 		h.send(deckMessage(2, { themes: brandOf(GEN_B) }));
-		await settle();
+		await flush();
 		h.send(deckMessage(3, { at: 3, themes: brandOf(GEN_B) }));
-		await settle();
+		await flush();
 		heldB.resolve();
-		await settle();
+		await flush();
 		expect(themeLinks()).toEqual([{ href: abs(brandCss(GEN_A)), theme: 'brand' }]);
 
 		h.send(deckMessage(4, { at: 0, themes: brandOf(GEN_B) }));
-		await settle();
+		await flush();
 		expect(readsB).toBe(2);
 		expect(themeLinks()).toEqual([{ href: abs(brandCss(GEN_B)), theme: 'brand' }]);
 		expect(h.replies.at(-1)).toEqual({ type: 'stop', seq: 4, at: 0 });
@@ -502,7 +312,7 @@ describe('deck 의 글꼴', () => {
 	it('글꼴 하나를 받지 못하면 font-unavailable 에 그 주소를 담아 stop 보다 먼저 보내고 그대로 그린다', async () => {
 		const h = start({ fontLoaded: (url) => (url.endsWith('/b1.woff2') ? Promise.reject(new Error('404')) : Promise.resolve()) });
 		h.send(deckMessage(1));
-		await settle();
+		await flush();
 		expect(h.replies).toEqual([
 			{ type: 'font-unavailable', seq: 1, theme: 'brand', fonts: [abs(FONT.brand1)] },
 			{ type: 'stop', seq: 1, at: 1 }
@@ -519,24 +329,24 @@ describe('deck 의 글꼴', () => {
 			fontLoaded: (url) => (url.endsWith('/b1.woff2') ? b1.promise : b2.promise)
 		});
 		h.send(deckMessage(1));
-		await settle();
+		await flush();
 		// 글꼴을 기다리는 동안은 답하지 않고 장면도 올리지 않는다
 		expect(h.replies).toEqual([]);
 		expect(h.mounts).toEqual([]);
 		expect(h.timers()).toEqual([250]);
 		b2.resolve();
-		await settle();
+		await flush();
 		expect(h.replies).toEqual([]);
 
 		h.elapse();
-		await settle();
+		await flush();
 		expect(h.replies).toEqual([
 			{ type: 'font-unavailable', seq: 1, theme: 'brand', fonts: [abs(FONT.brand1)] },
 			{ type: 'stop', seq: 1, at: 1 }
 		]);
 		// 늦게 와도 다시 알리지 않는다
 		b1.resolve();
-		await settle();
+		await flush();
 		expect(h.replies).toHaveLength(2);
 	});
 
@@ -547,10 +357,10 @@ describe('deck 의 글꼴', () => {
 			fontLoaded: (url) => (url.endsWith('/b1.woff2') ? b1.promise : Promise.resolve())
 		});
 		h.send(deckMessage(1, { at: 0 }));
-		await settle();
+		await flush();
 		expect(h.dropped).toEqual([]);
 		h.elapse();
-		await settle();
+		await flush();
 		// 장면을 올리기 전에 뗀다. 늦게 와도 그 스타일로는 그려지지 않는다
 		expect(h.dropped).toEqual([{ css: abs(THEME_CSS.brand), fonts: [abs(FONT.brand1)] }]);
 		expect(h.replies).toEqual([
@@ -558,17 +368,17 @@ describe('deck 의 글꼴', () => {
 			{ type: 'stop', seq: 1, at: 0 }
 		]);
 		b1.resolve();
-		await settle();
+		await flush();
 
 		const before = h.fontCalls.length;
 		h.send(key('ArrowRight'));
-		await settle();
+		await flush();
 		h.send({ type: 'theme', theme: 'default' });
-		await settle();
+		await flush();
 		h.send({ type: 'theme', theme: 'brand' });
-		await settle();
+		await flush();
 		h.send(deckMessage(2, { at: 0 }));
-		await settle();
+		await flush();
 		// 한도를 다시 기다리지 않는다(타이머를 부르지 않았다). 뗀 글꼴은 다시 받지 않는다
 		expect(h.timers()).toEqual([]);
 		expect(h.fontCalls.slice(before).map((c) => c.url)).toEqual([
@@ -595,11 +405,11 @@ describe('deck 의 글꼴', () => {
 		const fontB = `${GEN_B}/themes/brand/fonts/b1.woff2`;
 		const h = start({ fontTimeoutMs: 250, fontLoaded: (url) => (url.includes(GEN_A) ? late.promise : Promise.resolve()) });
 		h.send(deckMessage(1, { themes: brandOf(GEN_A, [fontA]) }));
-		await settle();
+		await flush();
 		h.elapse();
-		await settle();
+		await flush();
 		h.send(deckMessage(2, { themes: brandOf(GEN_B, [fontB]) }));
-		await settle();
+		await flush();
 		expect(h.fontCalls.map((c) => c.url)).toEqual([abs(fontA), abs(fontB)]);
 		expect(h.replies).toEqual([
 			{ type: 'font-unavailable', seq: 1, theme: 'brand', fonts: [abs(fontA)] },
@@ -617,7 +427,7 @@ describe('deck 의 글꼴', () => {
 			}
 		});
 		h.send(deckMessage(1));
-		await settle();
+		await flush();
 		expect(h.replies).toEqual([
 			{ type: 'font-unavailable', seq: 1, theme: 'brand', fonts: [abs(FONT.brand1)] },
 			{ type: 'stop', seq: 1, at: 1 }
@@ -628,7 +438,7 @@ describe('deck 의 글꼴', () => {
 	it('theme-unavailable 과 font-unavailable 이 함께면 그 차례로 stop 보다 먼저 온다. font 의 theme 은 실제로 건 id 다', async () => {
 		const h = start({ fontLoaded: () => Promise.reject(new Error('404')) });
 		h.send(deckMessage(1, { themes: { default: BOTH_THEMES.default ?? { css: '', fonts: [] } } }));
-		await settle();
+		await flush();
 		expect(h.replies).toEqual([
 			{ type: 'theme-unavailable', seq: 1, theme: 'brand' },
 			{ type: 'font-unavailable', seq: 1, theme: 'default', fonts: [abs(FONT.default1)] },
@@ -643,7 +453,7 @@ describe('deck 의 실패', () => {
 		h.send({ ...deckMessage(1), at: -1 });
 		h.send({ ...deckMessage(2), scenes: { a: { js: 'https://evil.test/g/0123456789abcdef/a.js', css: [] } } });
 		h.send({ ...deckMessage(3), seq: 'x' });
-		await settle();
+		await flush();
 		expect(h.replies).toEqual([
 			{ type: 'deck-rejected', seq: 1, message: 'deck 메시지의 칸이 맞지 않다: at' },
 			{ type: 'deck-rejected', seq: 2, message: 'deck 메시지의 칸이 맞지 않다: scenes.a.js' }
@@ -662,14 +472,14 @@ describe('deck 의 실패', () => {
 			}
 		});
 		h.send(deckMessage(1));
-		await settle();
+		await flush();
 		next = () => ({ errors: [] });
 		h.send(deckMessage(2));
 		next = () => new Error('장면 메타 목록의 꼴이 맞지 않다');
 		h.send(deckMessage(3));
 		next = () => PLAN;
 		h.send(deckMessage(4, { at: 3 }));
-		await settle();
+		await flush();
 		expect(h.replies).toEqual([
 			{ type: 'stop', seq: 1, at: 1 },
 			{ type: 'deck-rejected', seq: 2, message: '덱을 펴지 못했다: [deck-shape] 덱은 JSON 객체 하나다' },
@@ -679,24 +489,45 @@ describe('deck 의 실패', () => {
 		expect(themeRoot(h.root).textContent).toBe('a:하나');
 	});
 
+	it('deck 메시지의 덱이 JSON 값이 아니거나 장면 메타 목록의 꼴이 아니면 펴는 함수에 넘기지 않고 deck-rejected 로 답한다', async () => {
+		const h = start();
+		const cyclic: Record<string, unknown> = { v: 1 };
+		cyclic.self = cyclic;
+		h.send({ ...deckMessage(1), deck: { v: 1, at: new Date(0) } });
+		h.send({ ...deckMessage(2), deck: cyclic });
+		h.send({ ...deckMessage(3), deck: { v: 1, segments: [undefined] } });
+		h.send({ ...deckMessage(4), sceneMetas: { scenes: [{ id: 'a' }] } });
+		h.send({ ...deckMessage(5), sceneMetas: [] });
+		await flush();
+		expect(h.replies).toEqual([
+			{ type: 'deck-rejected', seq: 1, message: '덱을 펴지 못했다: deck 이 JSON 값이 아니다' },
+			{ type: 'deck-rejected', seq: 2, message: '덱을 펴지 못했다: deck 이 JSON 값이 아니다' },
+			{ type: 'deck-rejected', seq: 3, message: '덱을 펴지 못했다: deck 이 JSON 값이 아니다' },
+			{ type: 'deck-rejected', seq: 4, message: '덱을 펴지 못했다: sceneMetas 의 장면 메타 0 의 꼴이 맞지 않다' },
+			{ type: 'deck-rejected', seq: 5, message: '덱을 펴지 못했다: sceneMetas 가 장면 메타 목록({ scenes: [...] })이 아니다' }
+		]);
+		expect(h.expandCalls).toEqual([]);
+	});
+
 	it('펴 놓은 덱의 값이 맞지 않으면 deck-rejected 로 답한다', async () => {
-		const bad = { ...PLAN, stops: [{ segment: 5, progress: 0, at: 0 }] };
+		const bad: TimelineJson = { ...PLAN, stops: [{ segment: 5, progress: 0, at: 0, dur: 0, ease: 'ease-in-out', autoAfter: null }] };
 		const h = start({ expandDeck: () => bad });
 		h.send(deckMessage(1, { at: 0 }));
-		await settle();
+		await flush();
 		expect(h.replies).toEqual([
 			{ type: 'deck-rejected', seq: 1, message: '펴 놓은 덱의 값이 맞지 않다: stops.0.segment' }
 		]);
 	});
 
-	it('그 구간의 장면이 scenes 에 없거나 올라오지 못하면 stop-failed 로 답한다', async () => {
+	it('그 구간의 장면이 scenes 에 없으면 장면 id 를 적은 상자를 그리고 stop 으로, 장면 청크가 올라오지 못하면 stop-failed 로 답한다', async () => {
 		const h = start();
 		h.send(deckMessage(1, { at: 2, scenes: { a: { js: `${GEN}/scenes/a.js`, css: [] } } }));
-		await settle();
-		expect(h.replies).toEqual([{ type: 'stop-failed', seq: 1, at: 2, message: '정지 자리 2 의 장면 b 가 deck 메시지의 scenes 에 없다' }]);
+		await flush();
+		expect(h.replies).toEqual([{ type: 'stop', seq: 1, at: 2 }]);
+		expect(themeRoot(h.root).textContent).toBe('장면 b 가 없습니다');
 		// 그 장면의 청크를 불러오지 못한다
 		h.send(deckMessage(2, { at: 2, scenes: { b: { js: `${GEN}/scenes/missing.js`, css: [] } } }));
-		await settle();
+		await flush();
 		expect(h.replies[1]).toEqual({ type: 'stop-failed', seq: 2, at: 2, message: expect.stringContaining('없는 청크') });
 	});
 
@@ -709,309 +540,15 @@ describe('deck 의 실패', () => {
 			}
 		});
 		h.send(deckMessage(1, { at: 0 }));
-		await settle();
+		await flush();
 		expect(h.replies).toEqual([{ type: 'stop-failed', seq: 1, at: 0, message: expect.stringContaining('스타일 확인이 던졌다') }]);
 		expect(themeLinks()).toEqual([]);
 		expect(h.mounts).toEqual([]);
 
 		broken = false;
 		h.send(key('ArrowRight'));
-		await settle();
+		await flush();
 		expect(h.replies.slice(1)).toEqual([{ type: 'stop', seq: 1, at: 1 }]);
 		expect(themeLinks()).toEqual([{ href: abs(THEME_CSS.brand), theme: 'brand' }]);
-	});
-});
-
-const key = (code: string, shiftKey = false) => ({ type: 'key', code, shiftKey });
-const stops = (replies: unknown[]): unknown[] =>
-	replies.filter((r) => typeof r === 'object' && r !== null && 'type' in r && r.type === 'stop');
-
-describe('key: 정지 자리 건너뛰기', () => {
-	it('다음·앞·처음·끝 키로 정지 자리를 옮겨 그 자리의 기준 화면을 그리고, 덱의 seq 와 새 at 으로 stop 을 답한다', async () => {
-		const h = start();
-		h.send(deckMessage(7, { at: 0 }));
-		await settle();
-		const steps: [string, number, string][] = [
-			['ArrowRight', 1, 'a:하나'],
-			['ArrowDown', 2, 'b:둘'],
-			['ArrowLeft', 1, 'a:하나'],
-			['ArrowUp', 0, 'a:하나'],
-			['Space', 1, 'a:하나'],
-			['PageDown', 2, 'b:둘'],
-			['PageUp', 1, 'a:하나'],
-			['End', 2, 'b:둘'],
-			['Home', 0, 'a:하나']
-		];
-		for (const [code, at, text] of steps) {
-			h.send(key(code));
-			await settle();
-			expect(h.replies.at(-1)).toEqual({ type: 'stop', seq: 7, at });
-			expect(themeRoot(h.root).textContent).toBe(text);
-			expect(themeRoot(h.root).dataset.theme).toBe('brand');
-		}
-		expect(stops(h.replies)).toHaveLength(1 + steps.length);
-		// 자리를 옮겨도 덱은 다시 펴지 않는다. 같은 구간 안의 자리도 그 자리의 입력으로 다시 올린다
-		expect(h.expandCalls).toHaveLength(1);
-		// (ArrowUp 으로 자리 0, Space 로 자리 1: 둘 다 구간 0 의 장면 a)
-		expect(h.mounts).toHaveLength(1 + steps.length);
-		expect(h.mounts[4]).toMatchObject({ label: 'a', input: { progress: 0, time: 0 } });
-		expect(h.mounts[5]).toMatchObject({ label: 'a', input: { progress: 0.5, time: 0.8 } });
-	});
-
-	it('끝에서 더 가면 그 자리에 머물러 같은 자리를 다시 그리고 stop 을 답한다. shiftKey 는 이동을 바꾸지 않는다', async () => {
-		const h = start();
-		h.send(deckMessage(1, { at: 2 }));
-		await settle();
-		h.send(key('ArrowRight'));
-		await settle();
-		h.send(key('End', true));
-		await settle();
-		h.send(key('Home'));
-		await settle();
-		h.send(key('ArrowLeft', true));
-		await settle();
-		expect(h.replies).toEqual([
-			{ type: 'stop', seq: 1, at: 2 },
-			{ type: 'stop', seq: 1, at: 2 },
-			{ type: 'stop', seq: 1, at: 2 },
-			{ type: 'stop', seq: 1, at: 0 },
-			{ type: 'stop', seq: 1, at: 0 }
-		]);
-		expect(themeRoot(h.root).textContent).toBe('a:하나');
-	});
-
-	it('모르는 code 와 꼴이 틀린 key 는 버린다. 덱이 없으면 key 와 theme 을 버린다', async () => {
-		const h = start();
-		h.send(key('ArrowRight'));
-		h.send({ type: 'theme', theme: 'default' });
-		await settle();
-		expect(h.replies).toEqual([]);
-		expect(h.mounts).toEqual([]);
-
-		h.send(deckMessage(1, { at: 0 }));
-		await settle();
-		h.send(key('KeyA'));
-		h.send(key('Enter'));
-		h.send({ type: 'key', code: 'ArrowRight' });
-		h.send({ type: 'key', code: 'ArrowRight', shiftKey: 'yes' });
-		h.send({ type: 'key', code: 7, shiftKey: false });
-		h.send({ type: 'theme', theme: '../evil' });
-		await settle();
-		expect(h.replies).toEqual([{ type: 'stop', seq: 1, at: 0 }]);
-		expect(h.mounts).toHaveLength(1);
-	});
-
-	it('load 가 오거나 deck 이 거절되면 덱이 없어져 key 를 버린다', async () => {
-		const h = start({
-			chunks: {
-				[abs(`${GEN}/scenes/a.js`)]: fakeScene('a'),
-				[abs(`${GEN}/scenes/b.js`)]: fakeScene('b'),
-				[abs(`${GEN}/scenes/c.js`)]: fakeScene('c')
-			}
-		});
-		h.send(deckMessage(1, { at: 0 }));
-		await settle();
-		h.send(loadMessage(2, 'c'));
-		await settle();
-		h.send(key('ArrowRight'));
-		await settle();
-		expect(h.replies).toEqual([
-			{ type: 'stop', seq: 1, at: 0 },
-			{ type: 'mounted', seq: 2, scene: 'c' }
-		]);
-
-		h.send(deckMessage(3, { at: 0 }));
-		await settle();
-		h.send({ ...deckMessage(4), at: 'x' });
-		h.send(key('ArrowRight'));
-		await settle();
-		expect(h.replies.slice(2)).toEqual([
-			{ type: 'stop', seq: 3, at: 0 },
-			{ type: 'deck-rejected', seq: 4, message: 'deck 메시지의 칸이 맞지 않다: at' }
-		]);
-	});
-
-	it('자리를 그리는 사이 다음 key 가 오면 앞 자리는 답하지 않고 마지막 key 의 자리만 답한다. 커서는 key 마다 바로 옮긴다', async () => {
-		const held = deferred<void>();
-		let hold = false;
-		const h = start({ styleLoaded: (link) => (hold && link.href.endsWith('/a.css') ? held.promise : Promise.resolve()) });
-		h.send(deckMessage(1, { at: 0 }));
-		await settle();
-		hold = true;
-		h.send(key('ArrowRight'));
-		await settle();
-		h.send(key('ArrowRight'));
-		await settle();
-		held.resolve();
-		await settle();
-		expect(h.replies).toEqual([
-			{ type: 'stop', seq: 1, at: 0 },
-			{ type: 'stop', seq: 1, at: 2 }
-		]);
-		expect(themeRoot(h.root).textContent).toBe('b:둘');
-		// 앞 key 가 기다리던 장면 스타일은 뗐다
-		expect(document.head.querySelectorAll('link[data-scene-style="a"]')).toHaveLength(0);
-	});
-
-	it('그리던 자리가 stop-failed 여도 덱은 남아 key 로 다른 자리로 간다', async () => {
-		const h = start();
-		h.send(deckMessage(1, { at: 2, scenes: { a: { js: `${GEN}/scenes/a.js`, css: [] } } }));
-		await settle();
-		h.send(key('Home'));
-		await settle();
-		expect(h.replies).toEqual([
-			{ type: 'stop-failed', seq: 1, at: 2, message: '정지 자리 2 의 장면 b 가 deck 메시지의 scenes 에 없다' },
-			{ type: 'stop', seq: 1, at: 0 }
-		]);
-	});
-});
-
-describe('theme: 지금 자리의 테마 바꾸기', () => {
-	it('지금 자리를 고른 테마로 다시 그리고 stop 을 답한다. 고른 테마는 다음 key 에도 남는다', async () => {
-		const h = start();
-		h.send(deckMessage(5, { at: 1 }));
-		await settle();
-		h.send({ type: 'theme', theme: 'default' });
-		await settle();
-		expect(h.replies.slice(1)).toEqual([{ type: 'stop', seq: 5, at: 1 }]);
-		expect(themeRoot(h.root).dataset.theme).toBe('default');
-		expect(themeRoot(h.root).textContent).toBe('a:하나');
-		expect(h.expandCalls).toHaveLength(1);
-
-		h.send(key('ArrowRight'));
-		await settle();
-		expect(h.replies.at(-1)).toEqual({ type: 'stop', seq: 5, at: 2 });
-		expect(themeRoot(h.root).dataset.theme).toBe('default');
-		// 두 테마 스타일이 다 남아 있고 같은 주소는 한 번만 걸렸다
-		expect(themeLinks().map((l) => l.theme)).toEqual(['brand', 'default']);
-	});
-
-	it('세대에 없는 테마를 고르면 theme-unavailable 뒤에 default 로 그린 stop 이 온다. 글꼴 알림도 같은 규칙이다', async () => {
-		const h = start({ fontLoaded: (url) => (url.endsWith('/d1.woff2') ? Promise.reject(new Error('404')) : Promise.resolve()) });
-		h.send(deckMessage(2, { at: 0 }));
-		await settle();
-		h.send({ type: 'theme', theme: 'missing' });
-		await settle();
-		expect(h.replies).toEqual([
-			{ type: 'stop', seq: 2, at: 0 },
-			{ type: 'theme-unavailable', seq: 2, theme: 'missing' },
-			{ type: 'font-unavailable', seq: 2, theme: 'default', fonts: [abs(FONT.default1)] },
-			{ type: 'stop', seq: 2, at: 0 }
-		]);
-		expect(themeRoot(h.root).dataset.theme).toBe('default');
-	});
-
-	it('새 deck 은 그 덱의 테마와 at 에서 다시 시작한다', async () => {
-		const h = start();
-		h.send(deckMessage(1, { at: 0 }));
-		await settle();
-		h.send({ type: 'theme', theme: 'default' });
-		h.send(key('End'));
-		await settle();
-		h.send(deckMessage(2, { at: 1 }));
-		await settle();
-		expect(h.replies.slice(1)).toEqual([
-			{ type: 'stop', seq: 1, at: 2 },
-			{ type: 'stop', seq: 2, at: 1 }
-		]);
-		expect(themeRoot(h.root).dataset.theme).toBe('brand');
-		h.send(key('ArrowRight'));
-		await settle();
-		expect(h.replies.at(-1)).toEqual({ type: 'stop', seq: 2, at: 2 });
-	});
-});
-
-describe('deck 의 경합과 닫기', () => {
-	it('테마 스타일을 기다리는 사이 더 새 deck 이 오면 앞 deck 은 답하지 않는다', async () => {
-		const held = deferred<void>();
-		const h = start({ styleLoaded: (link) => (link.href.includes('/brand/') ? held.promise : Promise.resolve()) });
-		h.send(deckMessage(1));
-		await settle();
-		h.send(deckMessage(2, { themes: { default: BOTH_THEMES.default ?? { css: '', fonts: [] } } }));
-		await settle();
-		held.resolve();
-		await settle();
-		expect(h.replies).toEqual([
-			{ type: 'theme-unavailable', seq: 2, theme: 'brand' },
-			{ type: 'stop', seq: 2, at: 1 }
-		]);
-		expect(themeRoot(h.root).dataset.theme).toBe('default');
-		// 그만둔 앞 deck 만 기다리던 테마 스타일은 읽힌 뒤 걸지 않고 뗀다
-		expect(themeLinks().map((l) => l.theme)).toEqual(['default']);
-		expect(h.mounts).toHaveLength(1);
-	});
-
-	it('글꼴을 기다리는 사이 더 새 load 가 오면 deck 은 답하지 않고 한도 타이머를 남기지 않는다', async () => {
-		const font = deferred<void>();
-		const h = start({
-			fontLoaded: () => font.promise,
-			chunks: {
-				[abs(`${GEN}/scenes/a.js`)]: fakeScene('a'),
-				[abs(`${GEN}/scenes/c.js`)]: fakeScene('c')
-			}
-		});
-		h.send(deckMessage(1));
-		await settle();
-		expect(h.timers()).toEqual([15_000]);
-		h.send(loadMessage(2, 'c'));
-		await settle();
-		expect(h.timers()).toEqual([]);
-		font.resolve();
-		await settle();
-		expect(h.replies).toEqual([{ type: 'mounted', seq: 2, scene: 'c' }]);
-		expect(themeRoot(h.root).hasAttribute('data-theme')).toBe(false);
-		expect(themeRoot(h.root).textContent).toBe('c:제목');
-	});
-
-	it('load 를 기다리는 사이 더 새 deck 이 오면 load 는 답하지 않고, 지나간 seq 의 deck 은 받지 않는다', async () => {
-		const slow = deferred<unknown>();
-		const h = start({
-			chunks: {
-				[abs(`${GEN}/scenes/a.js`)]: fakeScene('a'),
-				[abs(`${GEN}/scenes/c.js`)]: slow.promise
-			}
-		});
-		h.send(loadMessage(1, 'c'));
-		h.send(deckMessage(2));
-		await settle();
-		slow.resolve(fakeScene('c'));
-		await settle();
-		h.send(deckMessage(2));
-		h.send(deckMessage(1));
-		await settle();
-		expect(h.replies).toEqual([{ type: 'stop', seq: 2, at: 1 }]);
-		expect(themeRoot(h.root).textContent).toBe('a:하나');
-	});
-
-	it('close() 뒤에는 테마·글꼴·장면이 늦게 와도 답하지 않고 타이머를 남기지 않는다', async () => {
-		const style = deferred<void>();
-		const first = start({ styleLoaded: () => style.promise });
-		first.send(deckMessage(1));
-		await settle();
-		first.close();
-		style.resolve();
-		await settle();
-		expect(first.replies).toEqual([]);
-		expect(first.mounts).toEqual([]);
-
-		const font = deferred<void>();
-		const second = start({ fontLoaded: () => font.promise });
-		second.send(deckMessage(1));
-		await settle();
-		expect(second.timers()).toEqual([15_000]);
-		second.close();
-		expect(second.timers()).toEqual([]);
-		font.resolve();
-		await settle();
-		expect(second.replies).toEqual([]);
-		expect(second.mounts).toEqual([]);
-		expect(second.root.children).toHaveLength(0);
-
-		// 닫은 뒤에 온 메시지에는 답하지 않는다
-		const third = start();
-		third.close();
-		third.send(deckMessage(1));
-		await settle();
-		expect(third.replies).toEqual([]);
 	});
 });
