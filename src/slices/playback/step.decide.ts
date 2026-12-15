@@ -7,6 +7,7 @@
 // - 장면 시각: 건너뛰어 선 자리는 기준 시각에 머문다. 앞으로 재생하면 구간에 들어오는 순간 도착 화면의 기준 시각에서 출발해 실제
 //   경과만큼 흐르고, 같은 구간 안에서는 멈춤점을 지나도 이어서 흐른다. 건너뛰어 선 자리에서 다음을 누르면 그 자리의 기준 시각에서 흐른다.
 // - 앞으로 재생해 도착한 자리에 머무는 동안에는 틱마다 그 이동 번호로 프레임(t = 1)을 낸다. 시각만 흐른다.
+// - 전환은 t < 1 인 프레임에만 싣는다. t = 1 에 닿은 프레임과 머무는 프레임은 전환이 없다(짜임이 그 자리의 기준 화면과 같고 시각만 다르다).
 import { Fraction, type Instant, MoveNumber, type SceneTime, StopIndex } from './millis.values.ts';
 import {
 	Anchored,
@@ -19,7 +20,6 @@ import {
 	Deck,
 	Dwelling,
 	Empty,
-	EnteredFrom,
 	First,
 	Flow,
 	Frame,
@@ -35,7 +35,6 @@ import {
 	type PlaybackEvent,
 	Previous,
 	Ready,
-	SameSegment,
 	Seek,
 	SettleAnswered,
 	SettleMove,
@@ -52,7 +51,8 @@ import {
 export function initialState(deck: Deck, at: StopIndex, now: Instant): Playback {
 	if (deck.stops.length === 0) return new Playback(deck, MoveNumber.start(), now, new Empty());
 	deck.mustStopAt(at);
-	return new Playback(deck, MoveNumber.start(), now, new Held(at, new AwaitingSettle()));
+	// settle 을 내지 않았으므로 답을 기다리지 않는다
+	return new Playback(deck, MoveNumber.start(), now, new Held(at, new SettleAnswered()));
 }
 
 const unchanged = (state: Playback): Step => new Step(state, []);
@@ -100,19 +100,15 @@ const skipTo = (state: Playback, index: StopIndex): Step => {
 	return new Step(new Playback(state.deck, move, state.now, new Held(index, new AwaitingSettle())), arrival(frame, stop));
 };
 
-/** 도착한 자리에 머무는 동안의 프레임. 도착한 이동의 번호이고 t 는 1, 전환으로 들어왔으면 전환의 t 도 1 이다 */
-const dwellFrame = (state: Playback, place: Dwelling, now: Instant): Frame => {
-	const entered = place.entered;
-	const transition =
-		entered instanceof EnteredFrom ? new FrameTransition(entered.from, Fraction.whole()) : new NoFrameTransition();
-	return new Frame(state.move, place.stop, Fraction.whole(), timeAt(place.flow, now), transition);
-};
+/** 도착한 자리의 프레임(도착 프레임과 머무는 동안의 프레임). 도착한 이동의 번호이고 t 는 1, 전환은 없다 */
+const dwellFrame = (state: Playback, place: Dwelling, now: Instant): Frame =>
+	new Frame(state.move, place.stop, Fraction.whole(), timeAt(place.flow, now), new NoFrameTransition());
 
 /** 가는 중인 자리를 도착한 자리로 바꾼다(효과 없이). 시각의 흐름은 이어진다 */
 const finished = (state: Playback, place: Moving | Transitioning): Dwelling => {
-	if (place instanceof Moving) return new Dwelling(place.stop, new SameSegment(), place.flow, new AwaitingSettle());
+	if (place instanceof Moving) return new Dwelling(place.stop, place.flow, new AwaitingSettle());
 	const stop = state.deck.mustStopAt(place.stop);
-	return new Dwelling(place.stop, new EnteredFrom(place.from), new Flow(stop.at, place.start), new AwaitingSettle());
+	return new Dwelling(place.stop, new Flow(stop.at, place.start), new AwaitingSettle());
 };
 
 /** 서 있는 자리(from)에서 다음 자리로 가는 이동을 시작한다. flow 는 from 에서의 장면 시각이다. 다음 자리가 없으면 효과가 없다 */
@@ -127,13 +123,13 @@ const startNext = (state: Playback, from: StopIndex, flow: Flow): Step => {
 	const nextFlow = crossing ? new Flow(to.at, new AtNextTick()) : flow;
 	// 첫 프레임은 아직 지난 시간이 없다. 이동 시간이 0 이면 나누지 않고 바로 도착한다
 	const t = to.dur.isZero() ? Fraction.whole() : Fraction.none();
+	if (t.isWhole()) {
+		const place = new Dwelling(toIndex, nextFlow, new AwaitingSettle());
+		const advanced = new Playback(state.deck, move, state.now, place);
+		return new Step(advanced, arrival(dwellFrame(advanced, place, state.now), to));
+	}
 	const transition = crossing ? new FrameTransition(here.segment, t) : new NoFrameTransition();
 	const frame = new Frame(move, toIndex, t, timeAt(nextFlow, state.now), transition);
-	if (t.isWhole()) {
-		const entered = crossing ? new EnteredFrom(here.segment) : new SameSegment();
-		const place = new Dwelling(toIndex, entered, nextFlow, new AwaitingSettle());
-		return new Step(new Playback(state.deck, move, state.now, place), arrival(frame, to));
-	}
 	// 이동은 다음 틱에서 시작한다(누른 순간의 시계를 모른다)
 	const place = crossing
 		? new Transitioning(toIndex, here.segment, new AtNextTick())
@@ -181,10 +177,10 @@ const tick = (state: Playback, event: Tick): Step => {
 	// 시계는 되돌아가지 않는다
 	const now = state.now.latest(event.now);
 	const place = state.place;
-	if (place instanceof Empty) return unchanged(state);
-	if (place instanceof Held) return new Step(new Playback(state.deck, state.move, now, place), []);
+	// 건너뛰어 선 자리와 정지 자리가 없는 덱에서는 틱에 효과가 없고 상태도 바꾸지 않는다
+	if (place instanceof Empty || place instanceof Held) return unchanged(state);
 	if (place instanceof Dwelling) {
-		const dwelling = new Dwelling(place.stop, place.entered, flowAt(place.flow, now), place.settle);
+		const dwelling = new Dwelling(place.stop, flowAt(place.flow, now), place.settle);
 		const advanced = new Playback(state.deck, state.move, now, dwelling);
 		return new Step(advanced, [new ShowFrame(dwellFrame(advanced, dwelling, now))]);
 	}
@@ -195,12 +191,14 @@ const tick = (state: Playback, event: Tick): Step => {
 		place instanceof Moving
 			? new Moving(place.stop, start, flowAt(place.flow, now))
 			: new Transitioning(place.stop, place.from, start);
+	if (t.isWhole()) {
+		const done = finished(state, moving);
+		const advanced = new Playback(state.deck, state.move, now, done);
+		return new Step(advanced, arrival(dwellFrame(advanced, done, now), to));
+	}
 	const flow = moving instanceof Moving ? moving.flow : new Flow(to.at, start);
 	const transition = moving instanceof Transitioning ? new FrameTransition(moving.from, t) : new NoFrameTransition();
 	const frame = new Frame(state.move, place.stop, t, timeAt(flow, now), transition);
-	if (t.isWhole()) {
-		return new Step(new Playback(state.deck, state.move, now, finished(state, moving)), arrival(frame, to));
-	}
 	return new Step(new Playback(state.deck, state.move, now, moving), [new ShowFrame(frame)]);
 };
 
@@ -212,7 +210,7 @@ const settled = (state: Playback, event: Settled): Step => {
 	const answered =
 		place instanceof Held
 			? new Held(place.stop, new SettleAnswered())
-			: new Dwelling(place.stop, place.entered, place.flow, new SettleAnswered());
+			: new Dwelling(place.stop, place.flow, new SettleAnswered());
 	const effects = event.result instanceof Ready ? [new Arrived(place.stop)] : [];
 	return new Step(new Playback(state.deck, state.move, state.now, answered), effects);
 };

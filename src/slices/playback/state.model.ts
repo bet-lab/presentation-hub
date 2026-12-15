@@ -89,17 +89,6 @@ export type SettleWait = AwaitingSettle | SettleAnswered;
 
 // ---------- 자리 ----------
 
-/** 앞 구간에서 전환으로 들어왔다 */
-export class EnteredFrom {
-	declare private readonly nominal: void;
-	constructor(readonly from: SegmentIndex) {}
-}
-
-/** 같은 구간 안에서 왔다 */
-export class SameSegment {
-	declare private readonly nominal: void;
-}
-
 /** 정지 자리가 없는 덱 */
 export class Empty {
 	declare private readonly nominal: void;
@@ -114,12 +103,11 @@ export class Held {
 	) {}
 }
 
-/** 앞으로 재생해 도착한 자리. 장면 시각은 flow 대로 흐른다. entered 는 도착한 이동이 전환이었는지다 */
+/** 앞으로 재생해 도착한 자리. 장면 시각은 flow 대로 흐른다 */
 export class Dwelling {
 	declare private readonly nominal: void;
 	constructor(
 		readonly stop: StopIndex,
-		readonly entered: EnteredFrom | SameSegment,
 		readonly flow: Flow,
 		readonly settle: SettleWait
 	) {}

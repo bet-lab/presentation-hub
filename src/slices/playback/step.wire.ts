@@ -17,7 +17,6 @@ import {
 	Deck,
 	Dwelling,
 	Empty,
-	EnteredFrom,
 	Failed,
 	First,
 	Flow,
@@ -34,7 +33,6 @@ import {
 	type PlaybackEvent,
 	Previous,
 	Ready,
-	SameSegment,
 	Seek,
 	SettleAnswered,
 	SettleMove,
@@ -86,7 +84,7 @@ export type FlowJson = { from: number; since: number | null };
 export type PlaceJson =
 	| { kind: 'empty' }
 	| { kind: 'held'; stop: number; settling: boolean }
-	| { kind: 'dwelling'; stop: number; from: number | null; flow: FlowJson; settling: boolean }
+	| { kind: 'dwelling'; stop: number; flow: FlowJson; settling: boolean }
 	| { kind: 'moving'; stop: number; start: number | null; flow: FlowJson }
 	| { kind: 'transitioning'; stop: number; from: number; start: number | null };
 
@@ -158,17 +156,17 @@ const settleFrom = (raw: unknown): SettleWait => {
 	return raw ? new AwaitingSettle() : new SettleAnswered();
 };
 
+const PLACE_KINDS: readonly unknown[] = ['empty', 'held', 'dwelling', 'moving', 'transitioning'];
+
 const placeFrom = (raw: unknown, deck: Deck): Place => {
 	const o = objectAt(raw, 'place');
+	if (!PLACE_KINDS.includes(o.kind)) return wrong(`place.kind: ${String(o.kind)}`);
 	if (o.kind === 'empty') return deck.stops.length === 0 ? new Empty() : wrong('정지 자리가 있는데 place 가 empty 다');
 	if (deck.stops.length === 0) return wrong('정지 자리가 없는데 place 가 empty 가 아니다');
 	const stop = must(StopIndex.parse(o.stop), 'place.stop');
 	if (deck.stopAt(stop) === null) return wrong('place.stop 이 덱 밖이다');
 	if (o.kind === 'held') return new Held(stop, settleFrom(o.settling));
-	if (o.kind === 'dwelling') {
-		const entered = o.from === null ? new SameSegment() : new EnteredFrom(must(SegmentIndex.parse(o.from), 'place.from'));
-		return new Dwelling(stop, entered, flowFrom(o.flow), settleFrom(o.settling));
-	}
+	if (o.kind === 'dwelling') return new Dwelling(stop, flowFrom(o.flow), settleFrom(o.settling));
 	// 가는 중인 자리는 앞 자리에서 떠났다
 	if (stop.previous() === null) return wrong('가는 중인 place.stop 이 첫 자리다');
 	if (o.kind === 'moving') return new Moving(stop, anchorFrom(o.start, 'place.start'), flowFrom(o.flow));
@@ -253,8 +251,7 @@ const placeJson = (place: Place): PlaceJson => {
 	if (place instanceof Empty) return { kind: 'empty' };
 	if (place instanceof Held) return { kind: 'held', stop: place.stop.value, settling: settlingJson(place.settle) };
 	if (place instanceof Dwelling) {
-		const from = place.entered instanceof EnteredFrom ? place.entered.from.value : null;
-		return { kind: 'dwelling', stop: place.stop.value, from, flow: flowJson(place.flow), settling: settlingJson(place.settle) };
+		return { kind: 'dwelling', stop: place.stop.value, flow: flowJson(place.flow), settling: settlingJson(place.settle) };
 	}
 	if (place instanceof Moving) return { kind: 'moving', stop: place.stop.value, start: anchorJson(place.start), flow: flowJson(place.flow) };
 	if (place instanceof Transitioning) {

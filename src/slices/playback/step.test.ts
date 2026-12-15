@@ -90,7 +90,8 @@ describe('stepPlayback', () => {
 		expect(p.send({ next: true })).toEqual([frame(4, 3, 0, 0, { from: 0, t: 0 })]);
 		expect(p.send({ tick: 3000 })).toEqual([frame(4, 3, 0, 0, { from: 0, t: 0 })]);
 		expect(p.send({ tick: 3250 })).toEqual([frame(4, 3, 0.5, 0.25, { from: 0, t: 0.5 })]);
-		expect(p.send({ tick: 3500 })).toEqual([frame(4, 3, 1, 0.5, { from: 0, t: 1 }), { settle: 4 }]);
+		// t = 1 에 닿은 도착 프레임은 전환을 싣지 않는다(짜임이 그 자리의 기준 화면과 같다)
+		expect(p.send({ tick: 3500 })).toEqual([frame(4, 3, 1, 0.5), { settle: 4 }]);
 	});
 
 	it('이동 도중의 다음은 지금 이동을 목표 진행도로 끝내고 곧바로 다음 이동을 시작한다', () => {
@@ -109,7 +110,7 @@ describe('stepPlayback', () => {
 		expect(p.send({ next: true })).toEqual([frame(5, 5, 0, 0, { from: 1, t: 0 })]);
 		p.send({ tick: 5000 });
 		expect(p.send({ tick: 5100 })).toEqual([frame(5, 5, 0.25, 0.1, { from: 1, t: 0.25 })]);
-		expect(p.send({ next: true })).toEqual([frame(5, 5, 1, 0.1, { from: 1, t: 1 }), { settle: 5 }]);
+		expect(p.send({ next: true })).toEqual([frame(5, 5, 1, 0.1), { settle: 5 }]);
 		expect(p.send({ next: true })).toEqual([]);
 	});
 
@@ -160,9 +161,9 @@ describe('stepPlayback', () => {
 		// 구간 1 에 들어오는 순간 그 도착 화면의 기준 시각(0)에서 출발한다
 		expect(p.send({ next: true })).toEqual([frame(2, 3, 0, 0, { from: 0, t: 0 })]);
 		p.send({ tick: 5000 });
-		expect(p.send({ tick: 5500 })).toEqual([frame(2, 3, 1, 0.5, { from: 0, t: 1 }), { settle: 2 }]);
+		expect(p.send({ tick: 5500 })).toEqual([frame(2, 3, 1, 0.5), { settle: 2 }]);
 		// 머무는 동안에도 흐른다. 도착한 이동과 같은 번호의 프레임이다
-		expect(p.send({ tick: 6000 })).toEqual([frame(2, 3, 1, 1, { from: 0, t: 1 })]);
+		expect(p.send({ tick: 6000 })).toEqual([frame(2, 3, 1, 1)]);
 		// 같은 구간 안의 다음 이동은 멈춤점의 기준 시각(0.6)으로 돌아가지 않고 이어서 흐른다
 		expect(p.send({ next: true })).toEqual([frame(3, 4, 0, 1)]);
 		p.send({ tick: 6000 });
@@ -203,9 +204,9 @@ describe('stepPlayback', () => {
 		p.send({ seek: 1 });
 		p.send({ next: true });
 		p.send({ tick: 0 });
-		expect(p.send({ tick: 500 })).toEqual([frame(2, 2, 1, 0.5, { from: 0, t: 1 }), { settle: 2 }]);
+		expect(p.send({ tick: 500 })).toEqual([frame(2, 2, 1, 0.5), { settle: 2 }]);
 		// 낱장에서 10초 머문다
-		expect(p.send({ tick: 10500 })).toEqual([frame(2, 2, 1, 10.5, { from: 0, t: 1 })]);
+		expect(p.send({ tick: 10500 })).toEqual([frame(2, 2, 1, 10.5)]);
 		// 뒷부분은 제 도착 화면의 기준 시각(1)에서 다시 흐른다
 		expect(p.send({ next: true })).toEqual([frame(3, 3, 0, 1, { from: 1, t: 0 })]);
 		p.send({ tick: 10500 });
@@ -287,10 +288,10 @@ describe('stepPlayback', () => {
 			{ frame: { move: 2, stop: 1, t: 1, time: 0, transition: null } },
 			{ settle: 2 },
 			{ frame: { move: 2, stop: 1, t: 1, time: 0, transition: null } },
-			{ frame: { move: 3, stop: 2, t: 1, time: 0, transition: { from: 0, t: 1 } } },
+			{ frame: { move: 3, stop: 2, t: 1, time: 0, transition: null } },
 			{ settle: 3 },
-			{ frame: { move: 3, stop: 2, t: 1, time: 0, transition: { from: 0, t: 1 } } },
-			{ frame: { move: 3, stop: 2, t: 1, time: 0.25, transition: { from: 0, t: 1 } } }
+			{ frame: { move: 3, stop: 2, t: 1, time: 0, transition: null } },
+			{ frame: { move: 3, stop: 2, t: 1, time: 0.25, transition: null } }
 		]);
 		// 효과와 상태의 수가 모두 유한하다(0/0 을 만들지 않았다)
 		expect(numbersIn([effects, p.state]).filter((n) => !Number.isFinite(n))).toEqual([]);
@@ -359,10 +360,71 @@ describe('stepPlayback', () => {
 		expect(p.send({ settled: 5, result: 'ready' })).toEqual([{ arrived: 5 }]);
 	});
 
-	it('처음 상태는 효과를 내지 않고, 그 자리로 seek 하면 이동 번호 1 의 기준 화면이 나온다', () => {
+	it('처음 상태는 효과를 내지 않고 답도 기다리지 않으며, 그 자리로 seek 하면 이동 번호 1 의 기준 화면이 나온다', () => {
 		const p = player(MAIN, 4, 0);
+		const start = p.state;
 		expect(p.send({ tick: 100 })).toEqual([]);
+		// 처음 상태는 settle 을 내지 않았으므로 번호 0 의 답은 받지 않는다
+		expect(p.send({ settled: 0, result: 'ready' })).toEqual([]);
+		expect(p.state).toEqual(start);
 		expect(p.send({ seek: 4 })).toEqual([frame(1, 4, 1, 0.6), { settle: 1 }, { autoAfter: { move: 1, ms: 2000 } }]);
+	});
+
+	it('전환은 t < 1 인 프레임에만 싣고, 전환으로 도착한 프레임과 머무는 프레임은 transition 이 null 이다', () => {
+		const p = player(MAIN);
+		p.send({ seek: 2 });
+		const moving = [...p.send({ next: true }), ...p.send({ tick: 0 }), ...p.send({ tick: 250 })];
+		expect(moving).toEqual([
+			frame(2, 3, 0, 0, { from: 0, t: 0 }),
+			frame(2, 3, 0, 0, { from: 0, t: 0 }),
+			frame(2, 3, 0.5, 0.25, { from: 0, t: 0.5 })
+		]);
+		// 도착 프레임부터 짜임이 건너뛰어 선 기준 화면과 같다. 시각만 다르다
+		const settled = [...p.send({ tick: 500 }), ...p.send({ tick: 60500 })];
+		expect(settled).toEqual([frame(2, 3, 1, 0.5), { settle: 2 }, frame(2, 3, 1, 60.5)]);
+		expect(p.send({ seek: 3 })).toEqual([frame(3, 3, 1, 0), { settle: 3 }]);
+	});
+
+	it('건너뛰어 선 대기 자리에서도 지금 번호의 autoDue 는 다음으로 간다', () => {
+		const p = player(MAIN);
+		expect(p.send({ seek: 4 })).toEqual([frame(1, 4, 1, 0.6), { settle: 1 }, { autoAfter: { move: 1, ms: 2000 } }]);
+		expect(p.send({ autoDue: 1 })).toEqual([frame(2, 5, 0, 0, { from: 1, t: 0 })]);
+	});
+
+	it('미래 번호의 settled·autoDue 는 아무것도 바꾸지 않는다', () => {
+		const p = player(MAIN);
+		p.send({ seek: 4 });
+		const held = p.state;
+		for (const event of [{ settled: 2, result: 'ready' }, { autoDue: 2 }, { autoDue: 99 }] satisfies PlaybackEventJson[]) {
+			expect(p.send(event), JSON.stringify(event)).toEqual([]);
+			expect(p.state, JSON.stringify(event)).toEqual(held);
+		}
+	});
+
+	it('마지막 자리에서 다음은 효과도 상태도 이동 번호도 바꾸지 않는다', () => {
+		const p = player(MAIN);
+		p.send({ seek: 4 });
+		p.send({ next: true });
+		p.send({ tick: 0 });
+		p.send({ tick: 400 });
+		const atLast = p.state;
+		expect(p.send({ next: true })).toEqual([]);
+		expect(p.state).toEqual(atLast);
+		// 번호가 그대로라 다음 건너뛰기는 3 이다
+		expect(p.send({ first: true })).toEqual([frame(3, 0, 1, 0), { settle: 3 }]);
+	});
+
+	it('효과가 없는 틱은 상태를 바꾸지 않는다', () => {
+		for (const p of [player(timeline([])), player(MAIN, 1)]) {
+			const before = p.state;
+			expect(p.send({ tick: 5000 })).toEqual([]);
+			expect(p.state).toEqual(before);
+		}
+		const p = player(MAIN);
+		p.send({ seek: 1 });
+		const held = p.state;
+		expect(p.send({ tick: 5000 })).toEqual([]);
+		expect(p.state).toEqual(held);
 	});
 
 	it('꼴이 틀린 덱·상태·사건과 덱 밖의 처음 자리는 던진다', () => {
@@ -381,7 +443,7 @@ describe('stepPlayback', () => {
 		expect(() => stepPlayback({}, { next: true })).toThrow(TypeError);
 		expect(() => stepPlayback(null, { next: true })).toThrow(TypeError);
 		expect(() => stepPlayback({ ...state, move: -1 }, { next: true })).toThrow(TypeError);
-		expect(() => stepPlayback({ ...state, place: { kind: 'flying' } }, { next: true })).toThrow(TypeError);
+		expect(() => stepPlayback({ ...state, place: { kind: 'flying' } }, { next: true })).toThrow(/place\.kind: flying/);
 		// 사건
 		const unknown: PlaybackEventJson = JSON.parse('{"jump":1}');
 		const twoKinds: PlaybackEventJson = JSON.parse('{"next":true,"prev":true}');
