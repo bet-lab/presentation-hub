@@ -170,17 +170,21 @@ describe('createEmbedPlayer', () => {
 	});
 
 	it('끝 답 없이 모으던 알림은 새 deck 을 보낼 때와 clear 에서 버린다', () => {
-		const { player } = harness();
+		const { player, posted } = harness();
 		player.deck(generation, deck, 0);
 		player.receive({ type: 'theme-unavailable', seq: 1, theme: 'missing' });
 		// 끝 답이 오기 전에 새 deck 을 보낸다. 새 덱의 stop 에 앞 덱의 알림이 실리지 않는다
 		player.deck(generation, deck, 0);
 		player.receive({ type: 'stop', seq: 2, at: 0 });
+		expect(player.view.at).toBe(0);
 		expect(player.view.notices).toEqual([]);
 		player.receive({ type: 'font-unavailable', seq: 2, theme: 'brand', fonts: ['a'] });
 		player.clear();
-		player.deck(generation, deck, 0);
-		player.receive({ type: 'stop', seq: 3, at: 0 });
+		// clear 도 seq 를 올린다. 그 뒤의 deck 이 보낸 seq 로 답한다
+		player.deck(generation, deck, 1);
+		expect(posted.at(-1)).toMatchObject({ type: 'deck', seq: 4, at: 1 });
+		player.receive({ type: 'stop', seq: 4, at: 1 });
+		expect(player.view.at).toBe(1);
 		expect(player.view.notices).toEqual([]);
 	});
 

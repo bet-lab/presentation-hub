@@ -164,7 +164,7 @@ test.describe('무대', () => {
 	];
 
 	// 1px 이하의 자름은 넘침으로 치지 않는다(무대의 크기를 기기 픽셀에 맞추며 생긴다)
-	test('기기 픽셀 비율 1·2·3 에서 무대가 창 안에 들고 창이 스크롤되지 않으며, 캔버스의 비를 지키고 가장자리가 기기 픽셀 격자에 놓인다', async ({ browser }) => {
+	test('기기 픽셀 비율 1·2·3 에서 무대가 창 안에 들고 창이 스크롤되지 않으며, 캔버스의 비를 지키고 창 안에 든 왼쪽·위 가장자리가 기기 픽셀 격자에 놓인다', async ({ browser }) => {
 		for (const dpr of [1, 2, 3]) {
 			const context = await browser.newContext({ deviceScaleFactor: dpr, viewport: { width: 1280, height: 900 } });
 			try {
