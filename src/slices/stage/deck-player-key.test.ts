@@ -6,11 +6,13 @@ import {
 	deckMessage,
 	deferred,
 	fakeMotions,
+	fakePlayback,
 	fakeScene,
 	flush,
 	isUpdate,
 	key,
 	loadMessage,
+	passFrames,
 	start,
 	stops,
 	themeRoot,
@@ -493,7 +495,8 @@ describe('같은 구간 안의 이동과 CSS 움직임', () => {
 			byRoot.set(root, own);
 			return { list: () => own, isKeyframes: () => true, isTransition: () => false };
 		};
-		const h = start({ motions });
+		// 다음 키가 실제 재생처럼 떠나는 자리의 기준 시각에서 흐르기 시작하는 프레임을 내게 한다
+		const h = start({ motions, heldFrames: true, playback: fakePlayback({ flowing: true }) });
 		/** label 의 장면에 적힌 것을 꺼낸다(꺼낸 것은 log 에서 뺀다) */
 		const take = (label: string): string[] => {
 			const mine = (line: string): boolean => line.startsWith(`${label}:`);
@@ -503,21 +506,25 @@ describe('같은 구간 안의 이동과 CSS 움직임', () => {
 			return lines;
 		};
 		h.send(deckMessage(1, { at: 0 }));
-		await flush();
+		await passFrames(h);
 		expect(take('a')).toEqual(['a:spin.pause', 'a:spin.currentTime=0', 'a:still.currentTime=0']);
-		// 다음 키: 같은 구간 안에서 앞으로 간다. 엔진이 멈춘 spin 만 그 시각에서 다시 흐른다
+		// 다음 키: 같은 구간 안에서 앞으로 간다. 엔진이 멈춘 spin 만 멈춰 둔 그 시각에서 다시 흐른다(시각을 다시 넣지 않는다)
 		h.send(key('ArrowRight'));
 		await flush();
 		expect(take('a')).toEqual(['a:spin.play']);
 		// 처음 키: 건너뛰어 다시 기준 시각에 멈춘다
 		h.send(key('Home'));
-		await flush();
+		await passFrames(h);
 		expect(take('a')).toEqual(['a:spin.pause', 'a:spin.currentTime=0', 'a:still.currentTime=0']);
 		h.send(key('ArrowRight'));
 		await flush();
 		expect(take('a')).toEqual(['a:spin.play']);
 		// 다음 구간 b 는 숨겨 띄운 채 그 기준 시각에 멈춰 있다(다시 흐르게 하지 않는다)
 		expect(take('b')).toEqual(['b:spin.pause', 'b:spin.currentTime=2250', 'b:still.currentTime=2250']);
-		expect(stops(h.replies)).toHaveLength(4);
+		// 답은 건너뛰어 선 자리 0 의 것 둘이다(가는 중인 이동은 아직 닿지 않았다)
+		expect(stops(h.replies)).toEqual([
+			{ type: 'stop', seq: 1, at: 0 },
+			{ type: 'stop', seq: 1, at: 0 }
+		]);
 	});
 });
