@@ -234,7 +234,10 @@ function startFake(
 		after: () => {
 			throw new Error('load 길이 타이머를 걸었다');
 		},
-		fontTimeout: FontTimeout.standard()
+		fontTimeout: FontTimeout.standard(),
+		motions: () => {
+			throw new Error('load 길이 무대의 CSS 움직임을 맞췄다');
+		}
 	});
 	cleanup.push(player.close);
 	return { ...fake, root, imported, close: player.close };

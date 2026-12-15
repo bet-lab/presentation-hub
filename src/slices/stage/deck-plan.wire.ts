@@ -10,6 +10,7 @@ import {
 	SceneName,
 	SceneProps,
 	SceneTime,
+	SegmentIndex,
 	Seed,
 	ThemeName
 } from './canvas.values.ts';
@@ -50,7 +51,8 @@ export function readPlan(result: ExpandedDeckJson | ExpandRejectedJson): DeckPla
 	const stops: StopPlan[] = [];
 	result.stops.forEach((stop, i) => {
 		const segment = result.segments[stop.segment];
-		if (segment === undefined) {
+		const index = SegmentIndex.parse(stop.segment);
+		if (segment === undefined || index instanceof InvalidValue) {
 			wrong.push(`stops.${i}.segment`);
 			return;
 		}
@@ -60,7 +62,7 @@ export function readPlan(result: ExpandedDeckJson | ExpandRejectedJson): DeckPla
 		const progress = read(`stops.${i}.progress`, Progress.parse(stop.progress));
 		const time = read(`stops.${i}.at`, SceneTime.parse(stop.at));
 		if (scene !== null && props !== null && seed !== null && progress !== null && time !== null) {
-			stops.push(new StopPlan(scene, progress, time, props, seed));
+			stops.push(new StopPlan(index, scene, progress, time, props, seed));
 		}
 	});
 	if (canvas === null || theme === null || wrong.length > 0) {

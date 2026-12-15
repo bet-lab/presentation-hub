@@ -1,9 +1,10 @@
 import { afterEach, describe, expect, it } from 'vitest';
+import type { Motion, Motions } from './animations.client.ts';
 import { FontTimeout, InvalidValue } from './canvas.values.ts';
 import { createPlayer, type PlayerMessageEvent, type PlayerOptions, type PlayerWindow } from './player.client.ts';
 
 // 플레이어가 deck 을 펴서 정지 자리 하나를 그 덱의 테마로 그리고, 테마와 글꼴이 준비되면 stop 으로 답한다.
-// 창·타이머·글꼴 받기·덱 펴기는 가짜다. 실제 시간을 기다리지 않는다.
+// 창·타이머·글꼴 받기·덱 펴기·무대의 CSS 움직임은 가짜다. 실제 시간을 기다리지 않는다.
 
 const ORIGIN = 'http://hub.test';
 const BASE = `${ORIGIN}/g/0123456789abcdef/player.html`;
@@ -65,8 +66,8 @@ const loadMessage = (seq: number, id: string) => ({
 
 type Input = { progress: number; time: number; props: Readonly<Record<string, unknown>>; phase: string; mode: string; seed: number; canvas: unknown };
 
-/** props.title 을 <p> 로 그리고, 받은 입력과 그때 테마 뿌리의 data-theme 을 적는다 */
-const fakeScene = (label: string, log: unknown[] = []) => ({
+/** props.title 을 <p> 로 그리고, 받은 입력과 그때 테마 뿌리의 data-theme 을 적는다. update 는 받은 입력을 updates 에 적고 같은 <p> 를 고친다 */
+const fakeScene = (label: string, log: unknown[] = [], updates: unknown[] = []) => ({
 	scene: { id: label },
 	configureMedia: () => {},
 	mount: (target: HTMLElement, input: Input) => {
@@ -76,7 +77,13 @@ const fakeScene = (label: string, log: unknown[] = []) => ({
 		const p = target.ownerDocument.createElement('p');
 		p.textContent = `${label}:${title}`;
 		target.append(p);
-		return { update: () => {}, destroy: () => p.remove() };
+		return {
+			update: (next: Input) => {
+				updates.push({ label, input: next });
+				p.textContent = `${label}:${String(next.props.title)}`;
+			},
+			destroy: () => p.remove()
+		};
 	}
 });
 
@@ -114,6 +121,7 @@ type Harness = {
 	dropped: { css: string; fonts: string[] }[];
 	expandCalls: unknown[][];
 	mounts: unknown[];
+	updates: unknown[];
 };
 
 type HarnessOptions = {
@@ -122,6 +130,7 @@ type HarnessOptions = {
 	fontLoaded?: (url: string) => Promise<void>;
 	expandDeck?: PlayerOptions['expandDeck'];
 	fontTimeoutMs?: number;
+	motions?: PlayerOptions['motions'];
 };
 
 let cleanup: Array<() => void> = [];
@@ -151,9 +160,10 @@ function start(o: HarnessOptions = {}): Harness {
 	const root = document.createElement('div');
 	document.body.append(root);
 	const mounts: unknown[] = [];
+	const updates: unknown[] = [];
 	const chunks = o.chunks ?? {
-		[abs(`${GEN}/scenes/a.js`)]: fakeScene('a', mounts),
-		[abs(`${GEN}/scenes/b.js`)]: fakeScene('b', mounts)
+		[abs(`${GEN}/scenes/a.js`)]: fakeScene('a', mounts, updates),
+		[abs(`${GEN}/scenes/b.js`)]: fakeScene('b', mounts, updates)
 	};
 	const timers: { ms: number; done(): void; live: boolean }[] = [];
 	const fontCalls: Harness['fontCalls'] = [];
@@ -183,6 +193,7 @@ function start(o: HarnessOptions = {}): Harness {
 			};
 		},
 		fontTimeout: timeout(o.fontTimeoutMs ?? 15_000),
+		motions: o.motions ?? (() => ({ list: () => [], isKeyframes: () => false, isTransition: () => false })),
 		expandDeck:
 			o.expandDeck ??
 			((deck, metas) => {
@@ -208,7 +219,8 @@ function start(o: HarnessOptions = {}): Harness {
 		fontCalls,
 		dropped,
 		expandCalls,
-		mounts
+		mounts,
+		updates
 	};
 }
 
@@ -750,12 +762,15 @@ describe('key: 정지 자리 건너뛰기', () => {
 			expect(themeRoot(h.root).dataset.theme).toBe('brand');
 		}
 		expect(stops(h.replies)).toHaveLength(1 + steps.length);
-		// 자리를 옮겨도 덱은 다시 펴지 않는다. 같은 구간 안의 자리도 그 자리의 입력으로 다시 올린다
+		// 자리를 옮겨도 덱은 다시 펴지 않는다. 같은 구간 안의 자리(ArrowRight 로 1, ArrowUp 으로 0, Space 로 1: 모두 구간 0 의 장면 a)는
+		// 다시 올리지 않고 그 자리의 입력으로 update 한다. 구간이 바뀌는 여섯 번은 다시 올린다
 		expect(h.expandCalls).toHaveLength(1);
-		// (ArrowUp 으로 자리 0, Space 로 자리 1: 둘 다 구간 0 의 장면 a)
-		expect(h.mounts).toHaveLength(1 + steps.length);
-		expect(h.mounts[4]).toMatchObject({ label: 'a', input: { progress: 0, time: 0 } });
-		expect(h.mounts[5]).toMatchObject({ label: 'a', input: { progress: 0.5, time: 0.8 } });
+		expect(h.mounts).toHaveLength(7);
+		expect(h.updates).toEqual([
+			{ label: 'a', input: expect.objectContaining({ progress: 0.5, time: 0.8 }) },
+			{ label: 'a', input: expect.objectContaining({ progress: 0, time: 0 }) },
+			{ label: 'a', input: expect.objectContaining({ progress: 0.5, time: 0.8 }) }
+		]);
 	});
 
 	it('끝에서 더 가면 그 자리에 머물러 같은 자리를 다시 그리고 stop 을 답한다. shiftKey 는 이동을 바꾸지 않는다', async () => {
@@ -835,22 +850,27 @@ describe('key: 정지 자리 건너뛰기', () => {
 		const held = deferred<void>();
 		let hold = false;
 		const h = start({ styleLoaded: (link) => (hold && link.href.endsWith('/a.css') ? held.promise : Promise.resolve()) });
-		h.send(deckMessage(1, { at: 0 }));
+		h.send(deckMessage(1, { at: 2 }));
 		await settle();
 		hold = true;
-		h.send(key('ArrowRight'));
+		// 구간 1 의 장면 b 에서 구간 0 으로 가므로 장면 a 를 올린다. 둘 다 a 의 스타일을 기다린다
+		h.send(key('ArrowLeft'));
 		await settle();
-		h.send(key('ArrowRight'));
+		h.send(key('ArrowLeft'));
 		await settle();
 		held.resolve();
 		await settle();
 		expect(h.replies).toEqual([
-			{ type: 'stop', seq: 1, at: 0 },
-			{ type: 'stop', seq: 1, at: 2 }
+			{ type: 'stop', seq: 1, at: 2 },
+			{ type: 'stop', seq: 1, at: 0 }
 		]);
-		expect(themeRoot(h.root).textContent).toBe('b:둘');
-		// 앞 key 가 기다리던 장면 스타일은 뗐다
-		expect(document.head.querySelectorAll('link[data-scene-style="a"]')).toHaveLength(0);
+		expect(themeRoot(h.root).textContent).toBe('a:하나');
+		// 앞 key 가 기다리던 장면 스타일은 뗐다. 남은 것은 마지막 key 가 건 하나다
+		expect(document.head.querySelectorAll('link[data-scene-style="a"]')).toHaveLength(1);
+		expect(h.mounts).toEqual([
+			expect.objectContaining({ label: 'b' }),
+			expect.objectContaining({ label: 'a', input: expect.objectContaining({ progress: 0, time: 0 }) })
+		]);
 	});
 
 	it('그리던 자리가 stop-failed 여도 덱은 남아 key 로 다른 자리로 간다', async () => {
@@ -863,6 +883,214 @@ describe('key: 정지 자리 건너뛰기', () => {
 			{ type: 'stop-failed', seq: 1, at: 2, message: '정지 자리 2 의 장면 b 가 deck 메시지의 scenes 에 없다' },
 			{ type: 'stop', seq: 1, at: 0 }
 		]);
+	});
+});
+
+/** a 와 같지만 update 가 updated() 가 돌려준 것을 돌려준다(약속을 쥐거나 던지게 한다) */
+const updatingScene = (updated: () => void | Promise<void>, mounts: unknown[] = []) => ({
+	scene: { id: 'a' },
+	configureMedia: () => {},
+	mount: (target: HTMLElement, input: Input) => {
+		mounts.push(input);
+		const p = target.ownerDocument.createElement('p');
+		p.textContent = `a:${String(input.props.title)}`;
+		target.append(p);
+		return { update: () => updated(), destroy: () => p.remove() };
+	}
+});
+
+/**
+ * 무대의 CSS 움직임 가짜. @keyframes 애니메이션 spin 과 전환 hover 가 늘 하나씩 있다. 부름마다 무엇을 했는지와 그때까지 온 답의 수를 적고,
+ * motions 가 받은 무대 뿌리를 roots 에 적는다
+ */
+function fakeMotions(replies: () => number): { motions: PlayerOptions['motions']; log: unknown[]; roots: HTMLElement[] } {
+	const log: unknown[] = [];
+	const roots: HTMLElement[] = [];
+	const named = (name: string): Motion => ({
+		get currentTime() {
+			return null;
+		},
+		set currentTime(value) {
+			log.push({ [name]: `currentTime=${String(value)}`, replies: replies() });
+		},
+		pause: () => log.push({ [name]: 'pause', replies: replies() }),
+		play: () => log.push({ [name]: 'play', replies: replies() }),
+		finish: () => log.push({ [name]: 'finish', replies: replies() })
+	});
+	const spin = named('spin');
+	const hover = named('hover');
+	const motions = (root: HTMLElement): Motions => {
+		roots.push(root);
+		return { list: () => [spin, hover], isKeyframes: (m) => m === spin, isTransition: (m) => m === hover };
+	};
+	return { motions, log, roots };
+}
+
+describe('같은 구간 안의 이동과 CSS 움직임', () => {
+	it('같은 구간 안에서 옮기면 장면을 다시 올리지 않고 그 자리의 입력으로 update 한 뒤 stop 으로 답한다', async () => {
+		const h = start();
+		h.send(deckMessage(1, { at: 1 }));
+		await settle();
+		const before = themeRoot(h.root).querySelector('p');
+		h.send(key('ArrowLeft'));
+		await settle();
+		expect(h.replies).toEqual([
+			{ type: 'stop', seq: 1, at: 1 },
+			{ type: 'stop', seq: 1, at: 0 }
+		]);
+		expect(h.mounts).toHaveLength(1);
+		expect(h.updates).toEqual([
+			{
+				label: 'a',
+				input: {
+					progress: 0,
+					time: 0,
+					props: { title: '하나' },
+					phase: 'active',
+					mode: 'edit',
+					seed: 11,
+					canvas: { width: 1280, height: 800 }
+				}
+			}
+		]);
+		// 처음 올린 요소가 그대로 있다(걸려 있던 CSS 움직임도 요소와 함께 남는다)
+		expect(before?.isConnected).toBe(true);
+		expect(themeRoot(h.root).querySelector('p')).toBe(before);
+	});
+
+	it('구간이 바뀌거나, 건 테마가 바뀌거나, 새 deck 이 오면 같은 구간이어도 다시 올린다', async () => {
+		const h = start();
+		h.send(deckMessage(1, { at: 2 }));
+		await settle();
+		h.send(key('Home'));
+		await settle();
+		h.send({ type: 'theme', theme: 'default' });
+		await settle();
+		h.send(deckMessage(2, { at: 1 }));
+		await settle();
+		expect(stops(h.replies)).toEqual([
+			{ type: 'stop', seq: 1, at: 2 },
+			{ type: 'stop', seq: 1, at: 0 },
+			{ type: 'stop', seq: 1, at: 0 },
+			{ type: 'stop', seq: 2, at: 1 }
+		]);
+		expect(h.mounts.map((m) => (typeof m === 'object' && m !== null ? Reflect.get(m, 'theme') : null))).toEqual([
+			'brand',
+			'brand',
+			'default',
+			'brand'
+		]);
+		expect(h.updates).toEqual([]);
+	});
+
+	it('update 가 돌려준 약속이 끝난 뒤에 stop 으로 답한다. 그 사이 다음 key 가 오면 앞 자리는 답하지 않는다', async () => {
+		const held = deferred<void>();
+		const h = start({
+			chunks: { [abs(`${GEN}/scenes/a.js`)]: updatingScene(() => held.promise), [abs(`${GEN}/scenes/b.js`)]: fakeScene('b') }
+		});
+		h.send(deckMessage(1, { at: 1 }));
+		await settle();
+		h.send(key('ArrowLeft'));
+		await settle();
+		expect(h.replies).toEqual([{ type: 'stop', seq: 1, at: 1 }]);
+		h.send(key('End'));
+		await settle();
+		held.resolve();
+		await settle();
+		expect(h.replies).toEqual([
+			{ type: 'stop', seq: 1, at: 1 },
+			{ type: 'stop', seq: 1, at: 2 }
+		]);
+		expect(themeRoot(h.root).textContent).toBe('b:둘');
+	});
+
+	it('update 가 던지거나 거절하면 stop-failed 로 답하고 장면을 거둔다. 덱은 남아 다음 key 에 다시 올린다', async () => {
+		let next: () => void | Promise<void> = () => {
+			throw new Error('update 가 던졌다');
+		};
+		const mounts: unknown[] = [];
+		const h = start({ chunks: { [abs(`${GEN}/scenes/a.js`)]: updatingScene(() => next(), mounts) } });
+		h.send(deckMessage(1, { at: 1 }));
+		await settle();
+		h.send(key('ArrowLeft'));
+		await settle();
+		expect(h.replies.slice(1)).toEqual([{ type: 'stop-failed', seq: 1, at: 0, message: 'update 가 던졌다' }]);
+		expect(h.root.children).toHaveLength(0);
+
+		// 거둔 뒤에는 같은 구간이어도 다시 올린다. 다시 올린 장면의 update 가 거절하면 같은 길로 답한다
+		h.send(key('Home'));
+		await settle();
+		next = () => Promise.reject(new Error('update 가 거절했다'));
+		h.send(deckMessage(2, { at: 0 }));
+		await settle();
+		h.send(key('ArrowLeft'));
+		await settle();
+		expect(h.replies.slice(2)).toEqual([
+			{ type: 'stop', seq: 1, at: 0 },
+			{ type: 'stop', seq: 2, at: 0 },
+			{ type: 'stop-failed', seq: 2, at: 0, message: 'update 가 거절했다' }
+		]);
+		expect(mounts).toHaveLength(3);
+		expect(h.root.children).toHaveLength(0);
+	});
+
+	it('정지 자리를 다 그린 뒤 stop 답 앞에서 무대의 CSS 움직임을 그 자리의 기준 시각으로 맞춘다. 올릴 때와 update 할 때 모두다', async () => {
+		let replies = (): number => 0;
+		const fake = fakeMotions(() => replies());
+		const h = start({ motions: fake.motions });
+		replies = () => h.replies.length;
+		h.send(deckMessage(1, { at: 1 }));
+		await settle();
+		h.send(key('ArrowLeft'));
+		await settle();
+		h.send(key('End'));
+		await settle();
+		// 자리 1(0.8초)에 올리고, 자리 0(0초)으로 update 하고, 자리 2(2.25초)에 다시 올렸다. 맞춘 때는 저마다 그 자리의 stop 앞이다
+		expect(fake.log).toEqual([
+			{ spin: 'pause', replies: 0 },
+			{ spin: 'currentTime=800', replies: 0 },
+			{ hover: 'finish', replies: 0 },
+			{ spin: 'pause', replies: 1 },
+			{ spin: 'currentTime=0', replies: 1 },
+			{ hover: 'finish', replies: 1 },
+			{ spin: 'pause', replies: 2 },
+			{ spin: 'currentTime=2250', replies: 2 },
+			{ hover: 'finish', replies: 2 }
+		]);
+		expect(stops(h.replies)).toHaveLength(3);
+		// 무대 뿌리 안(장면을 올린 테마 뿌리)의 움직임이다. 같은 구간 안의 update 는 같은 뿌리를 본다
+		expect(fake.roots).toHaveLength(3);
+		expect(fake.roots[0]).toBe(fake.roots[1]);
+		expect(fake.roots[2]).toBe(themeRoot(h.root));
+		expect(fake.roots[0]?.isConnected).toBe(false);
+	});
+
+	it('장면의 준비 약속이 끝나기 전에는 움직임을 맞추지 않고, load 는 움직임을 맞추지 않는다', async () => {
+		const ready = deferred<void>();
+		const fake = fakeMotions(() => 0);
+		const h = start({
+			motions: fake.motions,
+			chunks: {
+				[abs(`${GEN}/scenes/a.js`)]: {
+					...fakeScene('a'),
+					mount: (target: HTMLElement, input: Input) => ({ ...fakeScene('a').mount(target, input), ready: ready.promise })
+				},
+				[abs(`${GEN}/scenes/c.js`)]: fakeScene('c')
+			}
+		});
+		h.send(deckMessage(1, { at: 1 }));
+		await settle();
+		expect(fake.log).toEqual([]);
+		expect(h.replies).toEqual([]);
+		ready.resolve();
+		await settle();
+		expect(fake.log).toHaveLength(3);
+		expect(h.replies).toEqual([{ type: 'stop', seq: 1, at: 1 }]);
+
+		h.send(loadMessage(2, 'c'));
+		await settle();
+		expect(h.replies.at(-1)).toEqual({ type: 'mounted', seq: 2, scene: 'c' });
+		expect(fake.log).toHaveLength(3);
 	});
 });
 

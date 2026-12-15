@@ -1,6 +1,15 @@
+import { holdMotions, stageMotions, type Motions } from './animations.client.ts';
 import { BootRejected, type Boot } from './boot.model.ts';
 import { readBoot } from './boot.wire.ts';
-import { Detail, type FontTimeout, type LoadSeq, type SceneName, type StopIndex, type ThemeName } from './canvas.values.ts';
+import {
+	Detail,
+	ThemeName,
+	type FontTimeout,
+	type LoadSeq,
+	type SceneName,
+	type SegmentIndex,
+	type StopIndex
+} from './canvas.values.ts';
 import { moveStop, referenceInput, stopAt } from './deck.decide.ts';
 import {
 	DeckMessage,
@@ -37,7 +46,8 @@ import { createThemeStyles, dropThemeFonts, themeFontLoaded } from './theme.clie
 
 // 플레이어. 부모 창(허브 화면)이 보낸 load·deck 을 받아 장면 청크를 불러오고, 스타일을 건 뒤 무대에 mount 한다.
 // load 는 장면 하나를 테마 없이, deck 은 덱을 펴서 정지 자리 하나를 그 덱의 테마로 그린다.
-// key 는 지금 덱의 정지 자리 사이를 건너뛰고, theme 은 지금 자리의 테마를 바꿔 다시 그린다.
+// key 는 지금 덱의 정지 자리 사이를 건너뛰고(같은 구간 안이면 장면을 다시 올리지 않고 update 로 그린다), theme 은 지금 자리의
+// 테마를 바꿔 다시 그린다. 덱의 정지 자리를 다 그리면 답하기 전에 무대의 CSS 움직임을 그 자리의 기준 시각에 맞춘다.
 // 가장 큰 seq 의 메시지만 화면에 올리고, 늦게 끝난 앞 일의 결과와 답은 버린다. 닫은 뒤에는 아무것도 올리지 않고 답하지 않는다.
 
 export type PlayerMessageEvent = { readonly data: unknown; readonly origin: string; readonly source: unknown };
@@ -79,9 +89,14 @@ export type PlayerOptions = DeckExpander & {
 	after(ms: number, done: () => void): () => void;
 	/** 테마 글꼴을 기다리는 한도(부트 값) */
 	fontTimeout: FontTimeout;
+	/** 무대 뿌리 안의 CSS 움직임 */
+	motions(root: HTMLElement): Motions;
 };
 
-type Shown = { mounted: MountedSceneModule; frame: StageFrame; links: HTMLLinkElement[] };
+/** 덱의 정지 자리로 올린 장면이 선 곳: 그 deck, 구간, 건 테마. 같은 곳으로 옮기면 다시 올리지 않고 update 로 그린다 */
+type Place = { readonly message: DeckMessage; readonly segment: SegmentIndex; readonly theme: ThemeName | NoTheme };
+/** 올린 장면. place 는 덱의 정지 자리로 올렸을 때만 있다(load 는 null) */
+type Shown = { mounted: MountedSceneModule; frame: StageFrame; links: HTMLLinkElement[]; place: Place | null };
 /** 걸었지만 아직 다 읽히지 않은 장면 스타일. 그 스타일을 건 일이 가진다 */
 type Staging = { links: HTMLLinkElement[]; cancel(): void };
 /** 지금 덱: 가장 큰 seq 의 deck. 그리는 정지 자리와 거는 테마를 함께 둔다 */
@@ -91,9 +106,14 @@ type Draw = {
 	scene: SceneChunks;
 	input: StageInput;
 	theme: ThemeName | NoTheme;
+	place: Place | null;
 	done: PlayerReplyJson;
 	failed(message: string): PlayerReplyJson;
 };
+
+const sameTheme = (a: ThemeName | NoTheme, b: ThemeName | NoTheme): boolean =>
+	a instanceof ThemeName ? b instanceof ThemeName && a.is(b) : !(b instanceof ThemeName);
+const samePlace = (a: Place, b: Place): boolean => a.message === b.message && a.segment.is(b.segment) && sameTheme(a.theme, b.theme);
 
 export function createPlayer(o: PlayerOptions): { close(): void } {
 	const doc = o.root.ownerDocument;
@@ -174,6 +194,14 @@ export function createPlayer(o: PlayerOptions): { close(): void } {
 		}
 	};
 
+	/**
+	 * 덱의 정지 자리를 다 그린 뒤(장면의 준비 약속이 끝난 뒤, 답 앞) 무대의 CSS 움직임을 그 자리의 기준 시각에 맞춘다.
+	 * @keyframes 애니메이션은 멈춰 기준 시각에 두고 도는 전환은 끝 상태로 넘긴다. load 는 덱의 자리가 아니라 맞추지 않는다
+	 */
+	const hold = (draw: Draw, frame: StageFrame): void => {
+		if (draw.place !== null) holdMotions(o.motions(frame.target), draw.input.time);
+	};
+
 	const sameSceneOrThrow = (module: SceneModule, name: SceneName): void => {
 		const id = sceneIdOfModule(module);
 		if (id !== name.text) {
@@ -209,10 +237,12 @@ export function createPlayer(o: PlayerOptions): { close(): void } {
 			const mounted = mountSceneModule(frame.target, module, sceneInputJson(draw.input), o.resolver, (m) =>
 				sameSceneOrThrow(m, draw.scene.name)
 			);
-			mine = { mounted, frame, links };
+			mine = { mounted, frame, links, place: draw.place };
 			shown = mine;
 			await mounted.ready;
-			if (live()) reply(draw.done);
+			if (!live()) return;
+			hold(draw, frame);
+			reply(draw.done);
 		} catch (error) {
 			// 이 일이 올린 것은 거둔다. 더 새 일이 이미 갈아 끼웠거나 닫았으면 둘 다 할 일이 없다
 			if (mine === null) {
@@ -226,8 +256,26 @@ export function createPlayer(o: PlayerOptions): { close(): void } {
 	};
 
 	/**
-	 * 지금 덱의 정지 자리를 그 자리의 기준 화면으로 그린다. 장면을 찾고, 테마를 걸고(알림은 바로 보낸다), 장면을 올린 뒤 stop 으로 답한다.
-	 * 같은 구간 안에서 움직여도 장면을 다시 올린다(기준 화면은 그 자리의 입력만으로 정해진다). 던지는 것은 showStop 이 받는다.
+	 * 올려 둔 장면을 같은 곳의 다른 자리 입력으로 update 하고 그 일의 답을 보낸다. 요소를 다시 만들지 않으므로 걸려 있던 CSS 움직임이
+	 * 남고, 답 앞에서 그것을 기준 시각에 맞춘다. update 가 던지거나 거절하면 장면을 거두고 실패로 답한다. 그만둔 일이면 답하지 않는다
+	 */
+	const update = async (here: Shown, draw: Draw, signal: AbortSignal): Promise<void> => {
+		try {
+			// 처음 그리기를 기다리던 일은 다음 key 가 그만두게 했을 수 있다. 그 약속과 이번 update 의 약속을 함께 기다린다
+			await Promise.all([here.mounted.ready, here.mounted.update(sceneInputJson(draw.input))]);
+			if (signal.aborted) return;
+			hold(draw, here.frame);
+			reply(draw.done);
+		} catch (error) {
+			if (shown === here) clear();
+			if (!signal.aborted) reply(draw.failed(errorMessage(error)));
+		}
+	};
+
+	/**
+	 * 지금 덱의 정지 자리를 그 자리의 기준 화면으로 그린다. 장면을 찾고, 테마를 걸고(알림은 바로 보낸다), 장면을 그린 뒤 stop 으로 답한다.
+	 * 올려 둔 장면이 같은 deck 의 같은 구간이고 건 테마도 같으면 다시 올리지 않고 update 한다. 구간이나 테마가 바뀌었거나 새 deck 이면
+	 * 다시 올린다. 어느 길이든 기준 화면은 그 자리의 입력만으로 정해진다. 던지는 것은 showStop 이 받는다.
 	 */
 	const drawStop = async (current: CurrentDeck, signal: AbortSignal): Promise<void> => {
 		const { message, plan, at } = current;
@@ -241,16 +289,21 @@ export function createPlayer(o: PlayerOptions): { close(): void } {
 		const outcome = await themes.apply(current.theme, message.themes, signal);
 		if (signal.aborted) return;
 		for (const notice of outcome.notices) reply(noticeJson(message.seq, notice));
-		await show(
-			{
-				scene,
-				input: referenceInput(plan, stop),
-				theme: outcome.theme,
-				done: stopJson(message.seq, at),
-				failed: (text) => stopFailedJson(message.seq, at, text)
-			},
-			signal
-		);
+		const place: Place = { message, segment: stop.segment, theme: outcome.theme };
+		const draw: Draw = {
+			scene,
+			input: referenceInput(plan, stop),
+			theme: outcome.theme,
+			place,
+			done: stopJson(message.seq, at),
+			failed: (text) => stopFailedJson(message.seq, at, text)
+		};
+		const here = shown;
+		if (here !== null && here.place !== null && samePlace(here.place, place)) {
+			await update(here, draw, signal);
+		} else {
+			await show(draw, signal);
+		}
 	};
 
 	/** 정지 자리를 그린다. 그리다 던지면(테마 걸기, 기준 화면의 입력) 그 까닭으로 stop-failed 를 답한다. 그만둔 일이면 답하지 않는다 */
@@ -310,6 +363,7 @@ export function createPlayer(o: PlayerOptions): { close(): void } {
 				scene: load.scene,
 				input: load.input,
 				theme: new NoTheme(),
+				place: null,
 				done: mountedJson(target),
 				failed: (text) => failedJson(target, text)
 			},
@@ -411,6 +465,7 @@ export function startPlayer(o: DeckExpander & { root: HTMLElement; win: Window; 
 			const id = o.win.setTimeout(done, ms);
 			return () => o.win.clearTimeout(id);
 		},
-		fontTimeout: boot.fontTimeout
+		fontTimeout: boot.fontTimeout,
+		motions: stageMotions
 	});
 }

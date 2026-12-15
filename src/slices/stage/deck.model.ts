@@ -9,6 +9,7 @@ import type {
 	SceneName,
 	SceneProps,
 	SceneTime,
+	SegmentIndex,
 	Seed,
 	StopIndex,
 	ThemeName
@@ -114,10 +115,11 @@ export class OtherMessage {
 
 // ---------- 편 덱 ----------
 
-/** 정지 자리 하나: 그 구간의 장면과, 그 자리의 기준 화면을 그리는 값(진행도, 기준 시각, 구간의 props·seed) */
+/** 정지 자리 하나: 그 자리의 구간과 장면, 그 자리의 기준 화면을 그리는 값(진행도, 기준 시각, 구간의 props·seed) */
 export class StopPlan {
 	declare private readonly nominal: void;
 	constructor(
+		readonly segment: SegmentIndex,
 		readonly scene: SceneName,
 		readonly progress: Progress,
 		readonly time: SceneTime,

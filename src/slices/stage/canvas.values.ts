@@ -267,6 +267,20 @@ export class StopIndex {
 	}
 }
 
+/** 구간 번호. 덱 차례로 0 부터 센다 */
+export class SegmentIndex {
+	declare private readonly nominal: void;
+	private constructor(readonly value: number) {}
+
+	static parse(raw: unknown): SegmentIndex | InvalidValue {
+		return typeof raw === 'number' && Number.isSafeInteger(raw) && raw >= 0 ? new SegmentIndex(raw) : new InvalidValue();
+	}
+
+	is(other: SegmentIndex): boolean {
+		return this.value === other.value;
+	}
+}
+
 /** 덱의 정지 자리 수. 1 이상이다(펴진 덱에는 정지 자리가 늘 있다) */
 export class StopCount {
 	declare private readonly nominal: void;
