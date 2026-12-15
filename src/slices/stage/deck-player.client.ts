@@ -1,4 +1,4 @@
-import { holdMotions, resumeMotions, type Motion, type Motions } from './animations.client.ts';
+import { holdMotions, noteMotions, resumeMotions, type Motion, type Motions } from './animations.client.ts';
 import { Detail, StopIndex, ThemeName, type FontTimeout } from './deck.values.ts';
 import { InvalidValue, SceneProps } from './scene-input.values.ts';
 import { stopAt } from './deck.decide.ts';
@@ -135,6 +135,8 @@ type Watcher = { readonly work: MoveWork; changed(): void; failed(error: unknown
  * - aligned: 움직임이 마지막으로 맞춘 시각에서 이어 흐르고 있는지다. 올린 그대로면 거짓이다(CSS 움직임이 올린 때부터 흐른다). 멈추려는
  *   일(건너뛰기, 앞뒤 구간)이 그 구간을 맡으면 거짓으로 두고 멈춘 뒤 참으로 둔다. 그 일이 그만둬져 멈추지 못했으면 거짓으로 남는다.
  *   앞으로 가는 이동이 흐르게 하는 동안에는 바꾸지 않는다(잇단 앞으로 가는 이동에서 다시 맞추지 않는다)
+ * - seen: 이 구간이 본 @keyframes 애니메이션. 올릴 때와 update 할 때마다 그때의 움직임 목록을 더한다. 끝나서 목록에서 빠진 유한
+ *   애니메이션도 기준 화면에서 맞추려는 것이다(animations.client.ts). 구간을 내리면 버린다
  */
 type Segment = {
 	readonly placed: Placed;
@@ -147,6 +149,7 @@ type Segment = {
 	held: boolean;
 	heldAt: number | null;
 	aligned: boolean;
+	readonly seen: Set<Motion>;
 };
 /** 화면에 띄운 구간들과 그것이 선 곳(deck, 건 테마, 고른 테마). 구간 번호마다 하나다 */
 type Screen = { readonly message: DeckMessage; readonly theme: ThemeName | NoTheme; chosen: ThemeName; readonly segments: Map<number, Segment> };
@@ -167,7 +170,7 @@ type ThemeState = 'unknown' | 'applying' | 'known' | 'failed';
  * - painted: 이 이동의 프레임을 한 번이라도 다 그렸다. currentDrawn: 지금 구간을 이 이동에서 그렸다(처음 그릴 때는 입력이 같아도 그린다).
  * - tracks: 구간마다 이 이동이 기다리는 것(Tracking). settle 이 그 가운데 그때까지 끝나지 않은 것을 기다린다.
  * - removed: 이 이동에서 실패해 거둔 구간. 같은 이동의 뒤 프레임은 다시 올리지 않는다. failure 는 이 이동의 첫 실패의 글이다.
- * - flowing: 이 이동에서 움직임을 흐르게 한 구간. 앞으로 가는 동안의 프레임마다 움직임을 다시 읽지 않는다.
+ * - flowing: 이 이동에서 움직임을 흐르게 한 구간. 앞으로 가는 동안의 프레임마다 다시 맞추거나 흐르게 하지 않는다.
  * - broken: 화면을 둔 답(stop 으로 이어진 준비됨, 시간 넘김) 뒤에 그리지 못한 구간. 화면은 그대로 두고 이 이동에서는 더 update 하지
  *   않는다. 답으로 알릴 길이 없어 콘솔에 한 번 적는다.
  * - answered: 이 이동의 끝 답. 실패로 답한 뒤 실패한 구간은 거두고, 화면을 둔 답 뒤에 실패한 구간은 둔다(broken).
@@ -306,6 +309,7 @@ export function createDeckPlayer(o: DeckPlayerOptions): DeckPlayer {
 	const removeSegment = (index: number, segment: Segment): void => {
 		if (screen === null || screen.segments.get(index) !== segment) return;
 		screen.segments.delete(index);
+		segment.seen.clear();
 		removePlaced(segment.placed);
 	};
 
@@ -313,8 +317,14 @@ export function createDeckPlayer(o: DeckPlayerOptions): DeckPlayer {
 		if (screen === null) return;
 		const last = screen;
 		screen = null;
-		for (const segment of last.segments.values()) removePlaced(segment.placed);
+		for (const segment of last.segments.values()) {
+			segment.seen.clear();
+			removePlaced(segment.placed);
+		}
 	};
+
+	/** 구간이 지금 건 @keyframes 애니메이션을 그 구간의 기억에 더한다. 구간을 올리거나 update 할 때마다 부른다 */
+	const note = (segment: Segment): void => noteMotions(o.motions(segment.placed.frame.target), segment.seen);
 
 	/** 구간을 올릴 거리를 마련한다. 던지는 것은 받아 Fresh 로 돌려준다 */
 	const load = async (message: DeckMessage, draw: SegmentDraw, signal: AbortSignal): Promise<Fresh> => {
@@ -373,7 +383,8 @@ export function createDeckPlayer(o: DeckPlayerOptions): DeckPlayer {
 				watcher: null,
 				held: false,
 				heldAt: null,
-				aligned: false
+				aligned: false,
+				seen: new Set()
 			};
 			// 첫 그리기의 약속에는 여기서 한 번만 처리를 건다. 그 결과는 구간에 적고, 그때 이 구간을 맡은 이동에 알린다
 			void Promise.resolve(mounted.ready).then(
@@ -451,7 +462,7 @@ export function createDeckPlayer(o: DeckPlayerOptions): DeckPlayer {
 	/** 구간의 움직임을 그 구간의 가장 새 입력의 시각에 멈춘다(기준 화면) */
 	const hold = (segment: Segment): void => {
 		const time = segment.input.time;
-		holdMotions(o.motions(segment.placed.frame.target), time, enginePaused);
+		holdMotions(o.motions(segment.placed.frame.target), time, enginePaused, segment.seen);
 		segment.aligned = true;
 		segment.held = true;
 		segment.heldAt = time.seconds;
@@ -468,11 +479,11 @@ export function createDeckPlayer(o: DeckPlayerOptions): DeckPlayer {
 		const motions = o.motions(segment.placed.frame.target);
 		const time = segment.input.time;
 		if (!segment.aligned || (segment.heldAt !== null && segment.heldAt !== time.seconds)) {
-			holdMotions(motions, time, enginePaused);
+			holdMotions(motions, time, enginePaused, segment.seen);
 			segment.aligned = true;
 		}
 		// 흐르는 구간은 다음 이동이 다시 멈출 때까지 멈춰 둔 것(held)이 아니다. 맞춘 시각에서 이어 흐르므로 aligned 는 그대로 둔다
-		resumeMotions(motions, enginePaused);
+		resumeMotions(motions, enginePaused, segment.seen);
 		segment.held = false;
 		segment.heldAt = null;
 	};
@@ -764,6 +775,7 @@ export function createDeckPlayer(o: DeckPlayerOptions): DeckPlayer {
 						shown.input = d.input;
 						shown.held = false;
 						updated(work, i, d, shown, result);
+						if (target.segments.get(i) === shown) note(shown);
 					} else {
 						failSegment(work, i, d, shown, thrown.error);
 					}
@@ -788,6 +800,7 @@ export function createDeckPlayer(o: DeckPlayerOptions): DeckPlayer {
 				const segment = mount(d, 'prepared' in fresh ? fresh.prepared : fresh.missing, theme, current.timeline);
 				target.segments.set(i, segment);
 				track(work, i, d, segment, 'mounted');
+				if (target.segments.get(i) === segment) note(segment);
 			} catch (error) {
 				failUnplaced(work, i, isCurrent ? asError(error) : neighborError(d, error));
 			}

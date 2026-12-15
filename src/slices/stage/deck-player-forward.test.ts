@@ -366,7 +366,8 @@ describe('재생의 효과: 앞으로 재생', () => {
 		await flush();
 		expect(m.take('b')).toEqual(['b:spin.play']);
 		const reads = m.reads('b');
-		// 가는 동안과 닿은 뒤 머무는 동안의 틱마다 b 를 update 하지만, 그 이동에서 움직임을 다시 읽거나 흐르게 하지 않는다
+		// 가는 동안과 닿은 뒤 머무는 동안의 틱마다 b 를 update 한다. 그때마다 움직임 목록을 읽어 본 것을 기억하지만(끝나서 목록에서 빠질
+		// 유한 애니메이션을 잡으려는 것이다), 그 이동에서 움직임을 다시 멈추거나 흐르게 하지 않는다
 		for (let i = 0; i < 8; i++) {
 			h.advance(250);
 			h.frame();
@@ -375,7 +376,7 @@ describe('재생의 효과: 앞으로 재생', () => {
 		expect(h.replies.at(-1)).toEqual({ type: 'stop', seq: 1, at: 2 });
 		expect(h.updates.filter(isUpdate).filter((u) => u.label === 'b').length).toBeGreaterThan(4);
 		expect(m.take('b')).toEqual([]);
-		expect(m.reads('b')).toBe(reads);
+		expect(m.reads('b')).toBeGreaterThan(reads + 4);
 	});
 
 	it('앞으로 가는 이동에서 다음 구간이 미리 올라오기 전에 구간을 넘으면, 새로 올린 그 구간의 움직임을 그때 프레임의 시각에 맞춘 뒤 흐르게 한다', async () => {

@@ -6,13 +6,15 @@
 	const title = $derived(typeof props.title === 'string' ? props.title : '');
 </script>
 
-<!-- 논리 캔버스 px 로 그린다. 바늘은 @keyframes 로 늘 돌고(계속 도는 움직임), 상자는 호버하면 transition 으로 30초에 걸쳐
-     돈다(상호작용 움직임). 아래 띠의 폭만 진행도의 함수다 -->
+<!-- 논리 캔버스 px 로 그린다. 바늘은 @keyframes 로 늘 돌고(계속 도는 움직임), 조각은 @keyframes 로 1.5초에 한 번 내려오며 끝난 뒤
+     효과를 남기지 않는다(들어오는 움직임). 상자는 호버하면 transition 으로 30초에 걸쳐 돈다(상호작용 움직임). 아래 띠의 폭만
+     진행도의 함수다 -->
 <article class="board" style:width="{canvas.width}px" style:height="{canvas.height}px">
 	<h2>{title}</h2>
 	<div class="dial">
 		<div class="hand" data-motion="spin"></div>
 	</div>
+	<div class="chip" data-motion="enter"></div>
 	<div class="box" data-motion="hover"></div>
 	<div class="bar" style:width="{Math.round(progress * 800)}px"></div>
 </article>
@@ -58,6 +60,28 @@
 
 		to {
 			rotate: 360deg;
+		}
+	}
+
+	.chip {
+		position: absolute;
+		left: 520px;
+		top: 280px;
+		width: 120px;
+		height: 120px;
+		background: #f4a261;
+		animation: enter 1.5s linear;
+	}
+
+	@keyframes enter {
+		from {
+			translate: 0 -120px;
+			opacity: 0.2;
+		}
+
+		to {
+			translate: 0 0;
+			opacity: 1;
 		}
 	}
 

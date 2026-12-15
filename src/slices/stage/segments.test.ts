@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import type { Motion } from './animations.client.ts';
 import { FontTimeout } from './deck.values.ts';
 import { InvalidValue, Phase, Progress } from './scene-input.values.ts';
 import { PlanRejected } from './deck.model.ts';
@@ -208,6 +209,33 @@ function start(o: StartOptions = {}): Harness {
 	const progressCalls: Harness['progressCalls'] = [];
 	const timers: { ms: number; done(): void; live: boolean }[] = [];
 	const held: string[] = [];
+	// 무대(장면의 테마 뿌리)마다 @keyframes 애니메이션이 하나 있다. 기준 시각에 맞추면(시각을 넣으면) 그 무대의 글을 held 에 적는다
+	const spins = new WeakMap<HTMLElement, Motion>();
+	const spinOf = (target: HTMLElement): Motion => {
+		const known = spins.get(target);
+		if (known !== undefined) return known;
+		let playState: AnimationPlayState = 'running';
+		const made: Motion = {
+			get currentTime() {
+				return null;
+			},
+			set currentTime(value) {
+				if (value !== null) held.push(target.textContent ?? '');
+			},
+			get playState() {
+				return playState;
+			},
+			pause: () => {
+				playState = 'paused';
+			},
+			play: () => {
+				playState = 'running';
+			},
+			finish: () => {}
+		};
+		spins.set(target, made);
+		return made;
+	};
 	const timeline = o.timeline ?? FOUR;
 	const player = createPlayer({
 		root,
@@ -244,14 +272,7 @@ function start(o: StartOptions = {}): Harness {
 			fontsReady: () => Promise.resolve()
 		},
 		fontTimeout: fontTimeout(),
-		motions: (target) => ({
-			list: () => {
-				held.push(target.textContent ?? '');
-				return [];
-			},
-			isKeyframes: () => false,
-			isTransition: () => false
-		}),
+		motions: (target) => ({ list: () => [spinOf(target)], isKeyframes: () => true, isTransition: () => false }),
 		expandDeck: () => timeline,
 		moveProgress: (given, to, t) => {
 			progressCalls.push({ timeline: given, to, t });

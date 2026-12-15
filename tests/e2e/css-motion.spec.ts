@@ -9,7 +9,8 @@ import { differingPixels } from '../helpers/png.ts';
 // 띄운다(공유 서버는 예제 내용이라 이 장면이 없다). 시험용 페이지(/test-pages/embed)의 ?at= 이 덱 메시지의 at 이 되고, 문서 안에서는
 // 이전·Home·End 키로 건너뛰고 다음 키로 앞으로 간다. 플레이어의 답(stop)이 허브 문서의 embed-stop 에 적힌 것을 도착 신호로 기다린다.
 // css-motion 덱은 구간 하나에 정지 자리 넷(멈춤점 0.25·0.5·1, 이동 1000ms)이라 기준 시각이 0·1·2·3초이고, 자리를 옮겨도 장면을
-// 다시 올리지 않는다. 바늘은 4초에 한 바퀴 도는 @keyframes, 상자는 호버하면 30초에 걸쳐 90도 도는 transition 이다.
+// 다시 올리지 않는다. 바늘은 4초에 한 바퀴 도는 @keyframes, 상자는 호버하면 30초에 걸쳐 90도 도는 transition 이다. 조각은 1.5초에
+// 한 번 내려오고 끝난 뒤 효과를 남기지 않는 @keyframes 라, 끝나거나 끝을 넘는 시각에 멈춰 세우면 문서의 움직임 목록에서 빠진다.
 // once 덱은 같은 꼴의 덱을 이 시험만 쓰는 css-once 장면으로 짓는다. 막대는 1.5초에 한 번 오르고 끝 상태에 머무는 @keyframes 다.
 
 const deckJson = (id: string, scene: string, beats: { at: number }[]): string =>
@@ -72,6 +73,15 @@ const motionsOf = (frame: Frame): Promise<Seen[]> =>
 		}))
 	);
 
+/**
+ * css-motion 장면을 정지 자리 at(기준 시각 at 초)의 기준 화면에 세웠을 때의 움직임. 바늘은 늘 그 시각에 멈춰 있고, 1.5초에 끝나는
+ * 조각은 끝나기 전의 자리에서만 목록에 있다(그 시각에 멈춰 있다)
+ */
+const heldAt = (at: number): unknown[] => [
+	{ kind: 'CSSAnimation', name: expect.stringContaining('spin'), playState: 'paused', currentTime: at * 1000 },
+	...(at * 1000 < 1500 ? [{ kind: 'CSSAnimation', name: expect.stringContaining('enter'), playState: 'paused', currentTime: at * 1000 }] : [])
+];
+
 /** 플레이어 문서의 시계(document.timeline)의 지금 시각(ms) */
 const clockOf = (frame: Frame): Promise<number> =>
 	frame.evaluate(() => {
@@ -107,9 +117,7 @@ test.describe('기준 화면의 CSS 움직임', () => {
 	test('@keyframes 를 쓴 장면을 기준 시각으로 건너뛴 화면이 경로와 무관하게 같다', async ({ page }) => {
 		// 길 하나: 정지 자리 1 로 바로 연다
 		const direct = await openAt(page, hub, 'motion', 1);
-		expect(await motionsOf(direct)).toEqual([
-			{ kind: 'CSSAnimation', name: expect.stringContaining('spin'), playState: 'paused', currentTime: 1000 }
-		]);
+		expect(await motionsOf(direct)).toEqual(heldAt(1));
 		const first = await stageShot(page);
 
 		// 길 둘: 자리 0 으로 연 뒤 끝(3)으로 가서 이전 키로 2, 1 까지 온다. 장면은 처음 올린 그대로 update 만 받는다
@@ -119,9 +127,45 @@ test.describe('기준 화면의 CSS 움직임', () => {
 		await press(page, 'ArrowLeft', 2);
 		await press(page, 'PageUp', 1);
 		expect(await walked.evaluate(() => Reflect.get(window, '__hand') === document.querySelector('[data-motion="spin"]'))).toBe(true);
-		expect(await motionsOf(walked)).toEqual([
-			{ kind: 'CSSAnimation', name: expect.stringContaining('spin'), playState: 'paused', currentTime: 1000 }
-		]);
+		expect(await motionsOf(walked)).toEqual(heldAt(1));
+		const second = await stageShot(page);
+
+		expect(differingPixels(first, second)).toBe(0);
+	});
+
+	test('끝을 넘는 자리에 멈춰 세워 목록에서 빠진 유한 애니메이션도, 같은 구간의 앞 자리로 건너뛰면 그 자리를 바로 연 화면과 같다', async ({ page }) => {
+		// 길 하나: 자리 1 로 바로 연다. 기준 시각 1초는 조각의 애니메이션(1.5초)의 도중이다
+		const direct = await openAt(page, hub, 'motion', 1);
+		expect(await motionsOf(direct)).toEqual(heldAt(1));
+		const first = await stageShot(page);
+
+		// 길 둘: 자리 3 으로 연다. 기준 시각 3초는 조각의 애니메이션이 끝난 뒤라 목록에 바늘만 있다. 이전 키로 2, 1 까지 온다
+		const walked = await openAt(page, hub, 'motion', 3);
+		expect(await motionsOf(walked)).toEqual(heldAt(3));
+		await press(page, 'ArrowLeft', 2);
+		expect(await motionsOf(walked)).toEqual(heldAt(2));
+		await press(page, 'ArrowLeft', 1);
+		// 목록에서 빠져 있던 조각의 애니메이션이 그 자리의 기준 시각에 멈춰 돌아왔다
+		expect(await motionsOf(walked)).toEqual(heldAt(1));
+		const second = await stageShot(page);
+
+		expect(differingPixels(first, second)).toBe(0);
+	});
+
+	test('앞으로 가는 동안 끝난 유한 애니메이션도, 같은 구간의 앞 자리로 건너뛰면 그 자리를 바로 연 화면과 같다', async ({ page }) => {
+		const direct = await openAt(page, hub, 'motion', 1);
+		expect(await motionsOf(direct)).toEqual(heldAt(1));
+		const first = await stageShot(page);
+
+		// 자리 1 에서 다음 키로 자리 2 까지 간다. 조각의 애니메이션은 1초에서 흘러 가는 도중(1.5초)에 끝나고 목록에서 빠진다
+		const walked = await openAt(page, hub, 'motion', 1);
+		await press(page, 'ArrowRight', 2);
+		const arrived = await motionsOf(walked);
+		expect(arrived.map((m) => m.playState)).toEqual(['running']);
+		expect(arrived[0]?.name).toContain('spin');
+		// 이전 키로 자리 1 로 건너뛴다. 끝나 있던 조각의 애니메이션이 그 자리의 기준 시각에 멈춰 돌아왔다
+		await press(page, 'ArrowLeft', 1);
+		expect(await motionsOf(walked)).toEqual(heldAt(1));
 		const second = await stageShot(page);
 
 		expect(differingPixels(first, second)).toBe(0);
@@ -170,22 +214,20 @@ test.describe('기준 화면의 CSS 움직임', () => {
 	test('덱 메시지의 at 으로 건너뛴 기준 화면은 애니메이션이 멈춰 있다', async ({ page }) => {
 		for (const at of [0, 1, 2, 3]) {
 			const frame = await openAt(page, hub, 'motion', at);
-			expect(await motionsOf(frame), `정지 자리 ${at}`).toEqual([
-				{ kind: 'CSSAnimation', name: expect.stringContaining('spin'), playState: 'paused', currentTime: at * 1000 }
-			]);
+			expect(await motionsOf(frame), `정지 자리 ${at}`).toEqual(heldAt(at));
 		}
 	});
 
 	test('건너뛴 자리에서 다음 키를 보내면 애니메이션이 기준 시각에서 다시 흐른다', async ({ page }) => {
-		const frame = await openAt(page, hub, 'motion', 1);
-		expect(await motionsOf(frame)).toEqual([
-			{ kind: 'CSSAnimation', name: expect.stringContaining('spin'), playState: 'paused', currentTime: 1000 }
-		]);
-		// 키를 보내기 전의 문서 시계. 기준 시각(1000ms)에서 이어 흐르면 애니메이션의 시작 시각은 다시 흐른 때보다 1000ms 앞이라 이보다
-		// 이르다. 처음(0)부터 다시 돌면 시작 시각은 키를 보낸 뒤다. 얼마나 걸려 닿았는지와 상관없다
+		// 기준 시각이 2초인 자리 2 에서 시작한다
+		const frame = await openAt(page, hub, 'motion', 2);
+		expect(await motionsOf(frame)).toEqual(heldAt(2));
+		// 키를 보내기 전의 문서 시계. 기준 시각(2000ms)에서 이어 흐르면 애니메이션의 시작 시각은 다시 흐르기 시작한 때보다 2000ms
+		// 앞이다. 그래서 아래 단언(시작 시각이 이 시계보다 이르다)은 「이 시계를 읽은 때부터 다시 흐르기 시작할 때까지가 2초보다
+		// 짧다」에 기댄다. 처음(0)부터 다시 돌면 시작 시각은 키를 보낸 뒤라 늘 이 시계보다 늦다
 		const sent = await clockOf(frame);
-		// 다음 자리(2)까지 1000ms 를 가고 닿은 뒤에 stop 이 온다
-		await press(page, 'ArrowRight', 2);
+		// 다음 자리(3)까지 1000ms 를 가고 닿은 뒤에 stop 이 온다
+		await press(page, 'ArrowRight', 3);
 		const [arrived] = await motionsOf(frame);
 		expect(arrived).toMatchObject({ kind: 'CSSAnimation', name: expect.stringContaining('spin'), playState: 'running' });
 		expect(await startOf(frame, 'spin')).toBeLessThan(sent);

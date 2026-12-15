@@ -420,9 +420,11 @@ describe('같은 구간 안의 이동과 CSS 움직임', () => {
 		// 한 이동 안에서는 지금 구간을 먼저 맞춘다(자리 2 에서는 b 다음에 a)
 		expect(fake.log).toEqual([...held(800, 0), ...held(2250, 0), ...held(0, 1), ...held(2250, 2), ...held(800, 2)]);
 		expect(stops(h.replies)).toHaveLength(3);
-		// 무대 뿌리 안(장면을 올린 테마 뿌리)의 움직임이다. 같은 구간의 update 는 같은 뿌리를 본다
+		// 무대 뿌리 안(장면을 올린 테마 뿌리)의 움직임이다. 같은 구간의 update 는 같은 뿌리를 본다. 움직임 목록은 맞출 때뿐 아니라 구간을
+		// 올리거나 update 할 때마다도 읽으므로(본 것을 기억한다), 읽은 뿌리가 그 둘뿐인지를 본다
 		const [aRoot, bRoot] = fake.roots;
-		expect(fake.roots.map((r) => (r === aRoot ? 'a' : r === bRoot ? 'b' : '?'))).toEqual(['a', 'b', 'a', 'b', 'a']);
+		expect(aRoot).not.toBe(bRoot);
+		expect(fake.roots.every((r) => r === aRoot || r === bRoot)).toBe(true);
 		expect(bRoot).toBe(themeRoot(h.root));
 		// a 는 앞 구간으로 숨겨 둔다
 		expect(aRoot?.isConnected).toBe(true);
