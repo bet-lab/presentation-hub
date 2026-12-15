@@ -214,6 +214,26 @@ export function readBuildJson(data: unknown): BuildJson | null {
 
 // ---------- 거절을 JSON 으로 ----------
 
+/** 금지 API 의 갈래마다 고칠 길이 다르다. api 는 scene-source.server.ts 의 검사가 적은 이름이다 */
+const forbiddenMessage = (api: string, file: string): string => {
+	if (api === 'import.meta.url' || api === 'new Worker' || api === 'new SharedWorker' || api.startsWith('?')) {
+		return `${file}에서 ${api} 사용을 금지한다. 자산은 import로 불러오고 매체는 configureMedia로 받는다.`;
+	}
+	if (api === 'import()') {
+		return `${file}에서 문자열이 아닌 이름으로 import() 를 부른다. 불러올 모듈을 문자열이나 템플릿 글로 적는다.`;
+	}
+	if (api === 'eval' || api === 'Function' || api === 'Reflect.get' || api.endsWith('[…]')) {
+		return `${file}에서 ${api} 를 쓴다. 글을 코드로 돌리거나 계산한 이름으로 전역 객체를 읽으면 금지 API 검사가 볼 수 없다. 이름을 그대로 적는다.`;
+	}
+	if (api === 'svelte/transition' || api === 'svelte/animate' || /^(?:transition|in|out|animate):/.test(api)) {
+		return (
+			`${file}에서 ${api} 를 쓴다. Svelte 의 움직임 지시자는 엔진이 기준 시각에 맞추지 못해 건너뛰거나 되돌아간 화면이 달라진다. ` +
+			'등장은 progress 로, 계속 도는 움직임은 CSS @keyframes 로 쓴다.'
+		);
+	}
+	return `장면이 쓰지 않는 시계·난수 API 를 쓴다(${file}): ${api}. 시각은 time 과 progress 로, 난수는 seed 로, 한 프레임 기다리기는 nextFrame() 으로 한다`;
+};
+
 /** 빌드 거절을 규칙과 장면 이름, 작성자가 고칠 수 있는 안내로 바꾼다. 거절이 가리키는 경로는 locationText 로 싣는다. */
 const errorJson = (rejection: Rejection, scope: PathScopeJson): BuildErrorJson => {
 	if (rejection instanceof ImportOutsideSceneRoot) {
@@ -233,14 +253,7 @@ const errorJson = (rejection: Rejection, scope: PathScopeJson): BuildErrorJson =
 	if (rejection instanceof ForbiddenApi) {
 		const api = rejection.api.text;
 		const file = locationText(rejection.file.text, scope);
-		const fileApi = api === 'import.meta.url' || api === 'new Worker' || api === 'new SharedWorker' || api.startsWith('?');
-		return {
-			rule: 'forbidden-api',
-			scene: rejection.scene.text,
-			message: fileApi
-				? `${file}에서 ${api} 사용을 금지한다. 자산은 import로 불러오고 매체는 configureMedia로 받는다.`
-				: `장면이 쓰지 않는 시계·난수 API 를 쓴다(${file}): ${api}. 시각은 time 과 progress 로, 난수는 seed 로, 한 프레임 기다리기는 nextFrame() 으로 한다`
-		};
+		return { rule: 'forbidden-api', scene: rejection.scene.text, message: forbiddenMessage(api, file) };
 	}
 	if (rejection instanceof ContentDeclaresHubPackage) {
 		return {
