@@ -18,7 +18,7 @@ import {
 	type BuildOutcome,
 	type Rejection
 } from './build.model.ts';
-import type { ManifestJson, ThemeErrorJson } from './generation.values.ts';
+import { GenerationId, InvalidGenerationId, type ManifestJson, type ThemeErrorJson } from './generation.values.ts';
 
 // ---------- 꼴 ----------
 
@@ -566,6 +566,116 @@ export function startStopOf(raw: string | null): number {
 /** 주소에서 덱을 고르지 않았을 때 덱 대신 싣는 거절 */
 export function deckNotChosen(): OpenedDeckJson {
 	return { ok: false, errors: [{ rule: 'deck-not-chosen', path: '', message: '주소의 ?deck=<덱 id> 로 덱을 고른다' }] };
+}
+
+// ---------- 플레이어 문서의 부트 값(발표 화면과 캡처 화면) ----------
+
+/** 부트 값을 싣는 플레이어 문서의 모드. embed 는 서버가 부트 값을 넣지 않는다(허브 화면의 iframe 이 메시지로 덱을 보낸다) */
+export type PlayerModeJson = 'present' | 'capture';
+
+/**
+ * 플레이어 문서의 #ph-boot. 덱을 열었으면 덱과 지금 세대의 장면 메타, 세대 id, 장면·테마 주소(/g/<세대 id>/ 아래)를 싣고,
+ * 열지 못했으면 덱 파일에서 찾은 것을 싣는다. stage 의 boot.wire.ts 가 읽고, 계약 시험이 둘을 견준다
+ */
+export type PlayerBootJson =
+	| {
+			mode: PlayerModeJson;
+			deck: { [key: string]: unknown };
+			sceneMetas: SceneMetaListJson;
+			generation: string;
+			scenes: Record<string, { js: string; css: string[] }>;
+			themes: Record<string, { css: string; fonts: string[] }>;
+	  }
+	| { mode: PlayerModeJson; errors: DeckIssueJson[] };
+
+const IssueShape = v.object({ rule: v.string(), path: v.string(), message: v.string() });
+
+// 덱은 화면이 적는 title 과 처음 고를 theme 말고는 뜯어보지 않는다. 나머지 열쇠는 그대로 둔다
+const OpenedDeckShape = v.variant('ok', [
+	v.object({
+		ok: v.literal(true),
+		deck: v.looseObject({ title: v.string(), theme: v.string() }),
+		warnings: v.array(IssueShape)
+	}),
+	v.object({ ok: v.literal(false), errors: v.array(IssueShape) })
+]);
+
+/** 덱을 연 결과(deck-catalog 의 openDeck)를 다시 읽는다. 슬라이스 사이로 온 JSON 이다. 꼴이 맞지 않으면 null */
+export function readOpenedDeck(raw: unknown): OpenedDeckJson | null {
+	const result = v.safeParse(OpenedDeckShape, raw);
+	return result.success ? result.output : null;
+}
+
+/** 덱 파일이 없거나 덱 id 꼴이 아니라서 열지 못했다(그 주소에 덱이 없다) */
+const NOT_FOUND_RULES = new Set(['invalid-deck-id', 'deck-not-found']);
+
+export function deckIsMissing(opened: OpenedDeckJson): DeckIssueJson[] | null {
+	if (opened.ok) return null;
+	const missing = opened.errors.filter((issue) => NOT_FOUND_RULES.has(issue.rule));
+	return missing.length > 0 ? missing : null;
+}
+
+/** 세대 하나와 덱을 연 결과로 만든 부트 값. 장면과 테마는 id 순이다 */
+export function playerBoot(mode: PlayerModeJson, generation: BuiltGenerationJson, opened: OpenedDeckJson): PlayerBootJson {
+	if (!opened.ok) return { mode, errors: opened.errors };
+	const { id, scenes, themes } = generation.manifest;
+	const url = (path: string): string => `${GENERATION_ROUTE}/${id}/${path}`;
+	return {
+		mode,
+		deck: opened.deck,
+		sceneMetas: sceneMetasOf({ generation, lastBuild: null }),
+		generation: id,
+		scenes: Object.fromEntries(
+			Object.entries(scenes)
+				.toSorted(byKey)
+				.map(([scene, files]) => [scene, { js: url(files.js), css: files.css.map(url) }])
+		),
+		themes: Object.fromEntries(
+			Object.entries(themes)
+				.toSorted(byKey)
+				.map(([theme, files]) => [theme, { css: url(files.css), fonts: files.fonts.map(url) }])
+		)
+	};
+}
+
+// HTML 의 스크립트 요소 안에서 뜻을 갖는 글자(<, >, &)와 JS 글에서 줄바꿈인 두 글자를 JSON 의 유니코드 이스케이프로 적는다.
+// JSON.parse 한 값은 같다. 덱 글의 </script> 나 <!-- 가 요소를 끝내거나 문서의 해석을 바꾸지 못한다
+const LINE_BREAKS = String.fromCharCode(0x2028, 0x2029);
+const SCRIPT_UNSAFE = new RegExp(`[<>&${LINE_BREAKS}]`, 'g');
+const scriptJson = (value: unknown): string =>
+	JSON.stringify(value).replace(SCRIPT_UNSAFE, (c) => `\\u${c.charCodeAt(0).toString(16).padStart(4, '0')}`);
+
+// 플레이어 문서의 head 여는 태그
+const HEAD_OPEN = /<head(?:\s[^>]*)?>/i;
+
+/**
+ * 세대의 player.html 에 <base href="/g/<세대 id>/"> 와 부트 값(<script type="application/json" id="ph-boot">)을 넣는다.
+ * 둘은 head 의 맨 앞에 둔다. <base> 가 문서가 쓰는 첫 상대 주소보다 앞에 있어야 세대 폴더 기준의 자산 주소가 풀린다.
+ * 플레이어 문서에 부트 값을 넣는 곳은 여기 하나다. head 가 없거나 세대 id 꼴이 아니면 세대를 만든 코드의 결함이라 던진다
+ */
+export function withBoot(playerHtml: string, generationId: string, boot: PlayerBootJson): string {
+	if (GenerationId.parse(generationId) instanceof InvalidGenerationId) {
+		throw new Error(`세대 id 꼴이 아니다: ${JSON.stringify(generationId)}`);
+	}
+	const head = HEAD_OPEN.exec(playerHtml);
+	if (head === null) throw new Error('세대의 플레이어 문서에 head 가 없다');
+	const end = head.index + head[0].length;
+	const inserted =
+		`\n\t\t<base href="${GENERATION_ROUTE}/${generationId}/">` +
+		`\n\t\t<script type="application/json" id="ph-boot">${scriptJson(boot)}</script>`;
+	return playerHtml.slice(0, end) + inserted + playerHtml.slice(end);
+}
+
+/** 세대가 아직 없을 때 발표 주소가 내는 글. 마지막 빌드 시도의 거절을 한 줄씩 적는다(경로는 빌드가 이미 화면용으로 바꿨다) */
+export function noGenerationText(lastBuild: BuildEventJson | null): string {
+	const errors = lastBuild === null || lastBuild.ok ? [] : lastBuild.errors;
+	const lines = errors.map((e) => `- ${e.rule}${e.scene === null ? '' : ` (${e.scene})`}: ${e.message}`);
+	return ['아직 성공한 세대가 없어 발표 화면을 낼 수 없다.', ...(lines.length > 0 ? ['마지막 빌드의 오류:', ...lines] : [])].join('\n');
+}
+
+/** 그 주소에 덱이 없을 때 발표 주소가 내는 글 */
+export function missingDeckText(issues: readonly DeckIssueJson[]): string {
+	return ['덱을 찾을 수 없다.', ...issues.map((issue) => `- ${issue.rule}: ${issue.message}`)].join('\n');
 }
 
 export function buildNotice(event: BuildEventJson): BuildNoticeJson {

@@ -1,0 +1,139 @@
+import { mkdir, readFile, writeFile } from 'node:fs/promises';
+import { join } from 'node:path';
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { copyExampleContent, tempDir } from '../helpers/build.ts';
+import { startHub, type Hub } from '../helpers/hub.ts';
+
+// 발표 주소(/decks/<id>/present). 지금 세대의 플레이어 문서에 <base href="/g/<세대>/"> 와 부트 값(#ph-boot)을 넣어 낸다.
+// 덱 id 꼴이 아니거나 없는 덱은 404, 읽지 못한 덱은 오류를 실은 같은 문서, 세대가 없으면 503 과 빌드 오류를 적은 글이다.
+
+const BOOT = /<script type="application\/json" id="ph-boot">([\s\S]*?)<\/script>/;
+/** JS 글에서는 줄바꿈인 두 글자(U+2028, U+2029) */
+const LINE_BREAKS = String.fromCharCode(0x2028, 0x2029);
+/** 덱 제목에 넣어 부트 값이 스크립트 요소를 깨고 나가지 않는지 본다 */
+const SNEAKY_TITLE = `</script><script>alert(1)</script><!-- ${LINE_BREAKS} & >`;
+/** 부트 값의 글에 그대로 있으면 안 되는 글자 */
+const RAW_DANGER = new RegExp(`[<>&${LINE_BREAKS}]`);
+
+let content: { root: string; cleanup(): Promise<void> };
+let cache: { dir: string; cleanup(): Promise<void> };
+let hub: Hub;
+
+beforeAll(async () => {
+	content = await copyExampleContent();
+	cache = await tempDir('ph-present-');
+	const demo = JSON.parse(await readFile(join(content.root, 'decks/demo/deck.json'), 'utf8'));
+	await mkdir(join(content.root, 'decks/sneaky'));
+	await writeFile(join(content.root, 'decks/sneaky/deck.json'), JSON.stringify({ ...demo, id: 'sneaky', title: SNEAKY_TITLE }));
+	await mkdir(join(content.root, 'decks/broken'));
+	await writeFile(join(content.root, 'decks/broken/deck.json'), '{ "v": 1, ');
+	hub = await startHub({ content: content.root, cacheDir: cache.dir });
+}, 180_000);
+
+afterAll(async () => {
+	await hub?.close();
+	await content?.cleanup();
+	await cache?.cleanup();
+});
+
+const record = (value: unknown): Record<string, unknown> => {
+	if (typeof value !== 'object' || value === null || Array.isArray(value)) throw new Error(`객체가 아니다: ${JSON.stringify(value)}`);
+	return Object.fromEntries(Object.entries(value));
+};
+
+const list = (value: unknown): unknown[] => {
+	if (!Array.isArray(value)) throw new Error(`목록이 아니다: ${JSON.stringify(value)}`);
+	return value;
+};
+
+const bootOf = (html: string): unknown => {
+	const found = BOOT.exec(html);
+	if (found === null) throw new Error(`부트 값이 없다:\n${html}`);
+	return JSON.parse(found[1] ?? '');
+};
+
+describe('/decks/<id>/present', () => {
+	it('/decks/demo/present 가 base 와 ph-boot 를 넣은 플레이어 문서를 낸다', async () => {
+		const res = await fetch(`${hub.url}/decks/demo/present`);
+		expect(res.status, hub.output()).toBe(200);
+		expect(res.headers.get('content-type')).toBe('text/html; charset=utf-8');
+		expect(res.headers.get('cache-control')).toBe('no-store');
+		const html = await res.text();
+
+		const base = /<head>\s*<base href="\/g\/([0-9a-f]{16})\/">/.exec(html);
+		expect(base, html).not.toBeNull();
+		const generation = base?.[1] ?? '';
+		// <base> 는 문서가 처음 쓰는 상대 주소보다 앞에 있다. 플레이어의 모듈 스크립트는 세대 폴더 기준 주소다
+		expect(html.indexOf('<base ')).toBeLessThan(html.search(/<script type="module"/));
+		expect(html.match(/<base /g)).toHaveLength(1);
+
+		const boot = record(bootOf(html));
+		expect(boot).toMatchObject({ mode: 'present', generation, deck: { id: 'demo', title: '작은 규칙이 만드는 무늬' } });
+		expect(Object.keys(boot).sort()).toEqual(['deck', 'generation', 'mode', 'sceneMetas', 'scenes', 'themes']);
+		const metaIds = list(record(boot.sceneMetas).scenes).map((s) => record(s).id);
+		expect(metaIds).toEqual(expect.arrayContaining(['pan-board', 'sample-card', 'title']));
+		const scenes = record(boot.scenes);
+		const themes = record(boot.themes);
+		expect(Object.keys(scenes).sort()).toEqual([...metaIds].sort());
+		expect(Object.keys(themes)).toContain('default');
+		const urls = [
+			...Object.values(scenes).flatMap((s) => [record(s).js, ...list(record(s).css)]),
+			...Object.values(themes).flatMap((t) => [record(t).css, ...list(record(t).fonts)])
+		];
+		for (const url of urls) expect(String(url).startsWith(`/g/${generation}/`), String(url)).toBe(true);
+		// 부트 값이 가리키는 장면 청크는 그 세대에서 실제로 내준다
+		const chunk = await fetch(`${hub.url}${String(record(scenes.title).js)}`);
+		expect(chunk.status).toBe(200);
+		await chunk.body?.cancel();
+	});
+
+	it('덱 글이 스크립트 요소를 깨고 나가지 않는다(</script>, U+2028·2029)', async () => {
+		const res = await fetch(`${hub.url}/decks/sneaky/present`);
+		expect(res.status, hub.output()).toBe(200);
+		const html = await res.text();
+		const text = BOOT.exec(html)?.[1] ?? '';
+		expect(RAW_DANGER.test(text), text).toBe(false);
+		expect(bootOf(html)).toMatchObject({ mode: 'present', deck: { title: SNEAKY_TITLE } });
+		// 덱 글이 문서에 스크립트 요소를 만들지 않았다
+		expect(html).not.toContain('<script>alert(1)');
+	});
+
+	it('id 꼴이 아니거나 없는 덱은 404, 읽지 못한 덱은 오류를 실은 문서', async () => {
+		for (const id of ['Not%20An%20Id', 'no-such-deck', '..%2Fdemo']) {
+			const res = await fetch(`${hub.url}/decks/${id}/present`);
+			expect(res.status, id).toBe(404);
+			expect(res.headers.get('content-type'), id).toBe('text/plain; charset=utf-8');
+			await res.body?.cancel();
+		}
+
+		const res = await fetch(`${hub.url}/decks/broken/present`);
+		expect(res.status, hub.output()).toBe(200);
+		const html = await res.text();
+		expect(html).toMatch(/<head>\s*<base href="\/g\/[0-9a-f]{16}\/">/);
+		const boot = record(bootOf(html));
+		expect(Object.keys(boot).sort()).toEqual(['errors', 'mode']);
+		expect(boot).toMatchObject({
+			mode: 'present',
+			errors: [{ rule: expect.any(String), path: expect.any(String), message: expect.any(String) }]
+		});
+	});
+});
+
+describe('세대가 없을 때', () => {
+	it('첫 빌드가 실패해 세대가 없으면 503 과 빌드 오류를 적은 글이다', async ({ onTestFinished }) => {
+		const broken = await copyExampleContent();
+		onTestFinished(broken.cleanup);
+		const scene = join(broken.root, 'scenes/sample-card/scene.ts');
+		await writeFile(scene, (await readFile(scene, 'utf8')) + '\nconst broken: = ;\n');
+		const failing = await startHub({ content: broken.root });
+		onTestFinished(failing.close);
+
+		const res = await fetch(`${failing.url}/decks/demo/present`);
+		expect(res.status, failing.output()).toBe(503);
+		expect(res.headers.get('content-type')).toBe('text/plain; charset=utf-8');
+		const text = await res.text();
+		expect(text).toContain('compile-failed');
+		expect(text).toContain('scenes/sample-card/scene.ts');
+		expect(text).not.toContain(broken.root);
+	});
+});
