@@ -5,6 +5,7 @@ import { KeyCode, StopIndex } from './deck.values.ts';
 import type { DeckPlayer } from './deck-player.client.ts';
 import type { StageEffects } from './effects.client.ts';
 import { problemsOf, problemsText, showErrorScreen, type Problem } from './error-screen.client.ts';
+import { createFullscreenControl, type Fullscreen, type FullscreenControl } from './fullscreen.client.ts';
 import { PLAYER_KEYS } from './message.wire.ts';
 import type { LinkSnapshotJson, LinkSource, RememberPlace } from './ports.ts';
 import { listenPresentKeys } from './present-keys.client.ts';
@@ -25,6 +26,8 @@ export type DeckDocumentOptions = {
 	root: HTMLElement;
 	mode: PlayerMode;
 	effects: StageEffects;
+	/** 문서를 전체화면에 넣고 빼는 길 */
+	fullscreen: Fullscreen;
 	/** 덱 길. 이 문서가 덱을 열고 키와 명령을 넣는다 */
 	decks: Pick<DeckPlayer, 'open' | 'key' | 'next' | 'prev' | 'seek' | 'position'>;
 	/** 캡처 창구가 듣는 곳. 이 문서가 받은 알림을 그대로 넘긴다 */
@@ -42,6 +45,9 @@ export type DeckDocument = {
 	start(initialAt: number | null, remember: RememberPlace): void;
 	close(): void;
 };
+
+/** 전체화면에 넣고 빼는 물리 키(F) */
+const FULLSCREEN_KEY = 'KeyF';
 
 /** 연 덱이 없을 때의 자리. 정지 자리가 0 개라 어느 자리도 덱 안이 아니다 */
 const NOWHERE: LinkSnapshotJson = { at: 0, total: 0, time: 0, elapsedMs: 0 };
@@ -65,7 +71,14 @@ export function createDeckDocument(o: DeckDocumentOptions): DeckDocument {
 	/** 해시에 자리를 적는 함수. 발표 문서가 시작한 뒤에만 있다 */
 	let remember: RememberPlace | null = null;
 	let stopKeys: (() => void) | null = null;
-	const fail = (problems: readonly Problem[]): void => showErrorScreen(o.root, problems);
+	/** 전체화면 단추. 발표 문서가 덱을 열고, 브라우저가 문서를 전체화면에 넣을 수 있을 때만 있다 */
+	let screen: FullscreenControl | null = null;
+	// 오류 화면에는 넘길 덱이 없다. 전체화면 단추를 거둔다
+	const fail = (problems: readonly Problem[]): void => {
+		screen?.close();
+		screen = null;
+		showErrorScreen(o.root, problems);
+	};
 
 	return {
 		sceneMode: presenting ? Mode.present() : Mode.capture(),
@@ -114,9 +127,13 @@ export function createDeckDocument(o: DeckDocumentOptions): DeckDocument {
 			if (presenting) {
 				clockFrom = o.effects.now();
 				remember = rememberPlace;
+				screen = o.fullscreen.supported() ? createFullscreenControl({ root: o.root, effects: o.effects, fullscreen: o.fullscreen }) : null;
 				stopKeys = listenPresentKeys(o.root.ownerDocument, {
-					handles: (code) => PLAYER_KEYS.includes(code),
-					press: (code) => o.decks.key(new KeyPress(KeyCode.of(code)))
+					handles: (code) => PLAYER_KEYS.includes(code) || (code === FULLSCREEN_KEY && screen !== null),
+					press: (code) => {
+						if (code === FULLSCREEN_KEY) screen?.toggle();
+						else o.decks.key(new KeyPress(KeyCode.of(code)));
+					}
 				});
 			}
 			o.decks.open(new DeckMessage(LoadSeq.boot(), deck.source, deck.scenes, deck.themes, at), 'first');
@@ -126,6 +143,8 @@ export function createDeckDocument(o: DeckDocumentOptions): DeckDocument {
 		close: () => {
 			stopKeys?.();
 			stopKeys = null;
+			screen?.close();
+			screen = null;
 			remember = null;
 		}
 	};

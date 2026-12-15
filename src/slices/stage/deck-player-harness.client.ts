@@ -199,6 +199,8 @@ export type Harness = {
 	begin(initialAt: number | null): void;
 	/** remember 를 부른 때마다 그때의 자리 */
 	remembered: number[];
+	/** 전체화면의 가짜. 넣고 빼기를 부른 차례(calls)를 적고, set 으로 전체화면 여부를 바꿔 듣는 쪽에 알린다 */
+	fullscreen: { calls: ('enter' | 'leave')[]; set(active: boolean): void; listeners(): number };
 };
 
 type HarnessOptions = {
@@ -222,6 +224,8 @@ type HarnessOptions = {
 	ease?: PlayerOptions['ease'] | undefined;
 	/** 문서의 부트 값(#ph-boot 의 JSON). 없으면 부트 값이 없는 문서(embed)다 */
 	boot?: Record<string, unknown>;
+	/** 문서를 전체화면에 넣을 수 있는 브라우저인지. 없으면 넣을 수 있다 */
+	fullscreenSupported?: boolean;
 };
 
 export let cleanup: Array<() => void> = [];
@@ -270,10 +274,24 @@ export function start(o: HarnessOptions = {}): Harness {
 	let now = 0;
 	let hidden = false;
 	const visibility = new Set<() => void>();
+	const screenCalls: ('enter' | 'leave')[] = [];
+	const screenListeners = new Set<() => void>();
+	let fullscreen = false;
 	const player = createPlayer({
 		root,
 		win,
 		mode: boot.mode,
+		fullscreen: {
+			supported: () => o.fullscreenSupported ?? true,
+			active: () => fullscreen,
+			enter: () => void screenCalls.push('enter'),
+			leave: () => void screenCalls.push('leave'),
+			onChange: (listener) => {
+				const entry = (): void => listener();
+				screenListeners.add(entry);
+				return () => screenListeners.delete(entry);
+			}
+		},
 		resolver: (ref) => ref,
 		importChunk: (url) => {
 			imported.push(url);
@@ -386,7 +404,15 @@ export function start(o: HarnessOptions = {}): Harness {
 		deck: player.deck,
 		linkSource: player.linkSource,
 		begin: (initialAt) => player.start(initialAt, () => remembered.push(player.linkSource.state().at)),
-		remembered
+		remembered,
+		fullscreen: {
+			calls: screenCalls,
+			set: (active) => {
+				fullscreen = active;
+				for (const listener of [...screenListeners]) listener();
+			},
+			listeners: () => screenListeners.size
+		}
 	};
 }
 

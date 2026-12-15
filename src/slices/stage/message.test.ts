@@ -270,6 +270,7 @@ function startFake(
 		},
 		fontTimeout: FontTimeout.standard(),
 		mode: new EmbedMode(),
+		fullscreen: { supported: () => false, active: () => false, enter: () => {}, leave: () => {}, onChange: () => () => {} },
 		motions: () => {
 			throw new Error('load 길이 무대의 CSS 움직임을 맞췄다');
 		}

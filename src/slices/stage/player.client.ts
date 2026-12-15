@@ -22,6 +22,7 @@ import {
 import { createStageFrame, mountSceneModule, type MountedSceneModule, type StageFrame } from './mount.client.ts';
 import type { Job } from './move-drawing.client.ts';
 import { answerSettle, discardFrame, prepareScene, removePlaced, sameSceneOrThrow, settleOn, type Placed, type Prepared } from './place.client.ts';
+import { documentFullscreen, type Fullscreen } from './fullscreen.client.ts';
 import { createDeckDocument } from './present.client.ts';
 import { createReadiness } from './ready.client.ts';
 import type { Ease, ExpandDeck, KeyCommand, LinkSource, MoveProgress, PlaybackInitial, PlaybackStep, RememberPlace } from './ports.ts';
@@ -84,6 +85,8 @@ export type PlayerOptions = PlayerPorts & {
 	fontTimeout: FontTimeout;
 	/** 문서의 모드(부트 값) */
 	mode: PlayerMode;
+	/** 문서를 전체화면에 넣고 빼는 길. 발표 문서만 쓴다 */
+	fullscreen: Fullscreen;
 	/** 무대 뿌리 안의 CSS 움직임 */
 	motions(root: HTMLElement): Motions;
 };
@@ -142,6 +145,7 @@ export function createPlayer(o: PlayerOptions): Player {
 		root: o.root,
 		mode: o.mode,
 		effects: o.effects,
+		fullscreen: o.fullscreen,
 		decks: {
 			open: (message, outside) => decks.open(message, outside),
 			key: (press) => decks.key(press),
@@ -346,6 +350,7 @@ export function startPlayer(
 		effects: documentEffects(win, root.ownerDocument),
 		fontTimeout: boot.fontTimeout,
 		mode: boot.mode,
+		fullscreen: documentFullscreen(root.ownerDocument),
 		motions: stageMotions
 	});
 	installDeckWindow(win, player.deck);

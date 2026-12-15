@@ -20,6 +20,61 @@
 				background: #fff;
 				color: #111;
 			}
+			/* 전체화면에서도 무대 바깥은 같은 색이다. 접두사가 붙은 선택자는 모르는 브라우저가 규칙을 통째로 버리므로 따로 둔다 */
+			:fullscreen,
+			::backdrop {
+				background: #111;
+			}
+			:-webkit-full-screen {
+				background: #111;
+			}
+			/* 발표 화면의 전체화면 단추. 무대 밖 오른쪽 아래에 있고, 포인터가 움직인 뒤 잠깐과 키보드 초점이 있을 때만 보인다 */
+			.ph-fullscreen {
+				position: fixed;
+				right: 1rem;
+				bottom: 1rem;
+				z-index: 5;
+				display: grid;
+				place-items: center;
+				width: 2.5rem;
+				height: 2.5rem;
+				padding: 0;
+				border: 1px solid var(--border);
+				border-radius: var(--radius);
+				background: var(--background);
+				color: var(--foreground);
+				cursor: pointer;
+				opacity: 0;
+				pointer-events: none;
+				transition: opacity 160ms ease;
+			}
+			.ph-fullscreen[data-shown],
+			.ph-fullscreen:focus-visible {
+				opacity: 1;
+				pointer-events: auto;
+			}
+			.ph-fullscreen:hover {
+				background: var(--accent);
+				color: var(--accent-foreground);
+			}
+			.ph-fullscreen:focus-visible {
+				outline: 2px solid var(--ring);
+				outline-offset: 2px;
+			}
+			.ph-fullscreen svg {
+				width: 1.125rem;
+				height: 1.125rem;
+				fill: none;
+				stroke: currentColor;
+				stroke-width: 2;
+				stroke-linecap: round;
+				stroke-linejoin: round;
+			}
+			@media (prefers-reduced-motion: reduce) {
+				.ph-fullscreen {
+					transition: none;
+				}
+			}
 			/* 오류 화면. 발표·캡처 문서가 덱을 그리지 못할 때 무대 자리를 덮는다. 색과 모서리는 허브 토큰이다 */
 			.ph-error {
 				position: fixed;

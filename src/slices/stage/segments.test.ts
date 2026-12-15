@@ -274,6 +274,7 @@ function start(o: StartOptions = {}): Harness {
 		},
 		fontTimeout: fontTimeout(),
 		mode: new EmbedMode(),
+		fullscreen: { supported: () => false, active: () => false, enter: () => {}, leave: () => {}, onChange: () => () => {} },
 		motions: (target) => ({ list: () => [spinOf(target)], isKeyframes: () => true, isTransition: () => false }),
 		expandDeck: () => timeline,
 		moveProgress: (given, to, t) => {
