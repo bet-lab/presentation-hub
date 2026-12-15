@@ -407,7 +407,7 @@ export function createDeckPlayer(o: DeckPlayerOptions): DeckPlayer {
 						holdMotions(motions, input.time, enginePaused);
 						segment.aligned = true;
 					}
-					// 흐르는 구간은 다음 이동이 다시 멈출 때까지 맞춘 것이 아니다
+					// 흐르는 구간은 다음 이동이 다시 멈출 때까지 멈춰 둔 것(held)이 아니다. 맞춘 시각에서 이어 흐르므로 aligned 는 그대로 둔다
 					resumeMotions(motions, enginePaused);
 					segment.held = false;
 					return;
