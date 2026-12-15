@@ -52,6 +52,11 @@ export type ThemeStyles = {
 	 * 올린다). 그 스타일은 떼고, 그 주소를 읽지 못한 것으로 기억하지는 않는다(다음에 고르면 다시 건다).
 	 */
 	prepare(chosen: ThemeName, library: ThemeLibrary, signal: AbortSignal): Promise<PreparedTheme>;
+	/**
+	 * load 길이 쓴다. 이 장치가 문서에 건 테마 스타일(읽는 중인 것, 읽어 둔 것, 걸린 것)을 모두 뗀다. 플레이어를 닫을 때, 이 장치를 쓰는
+	 * 일을 모두 그만두게 한 뒤에 부른다. 늦게 읽힌 스타일도 걸지 않는다
+	 */
+	close(): void;
 };
 
 /** prepare 가 정한 테마. 장면을 올리는 순간까지 문서에서 효력이 있는 테마 스타일은 그리던 장면의 것 그대로다 */
@@ -436,6 +441,18 @@ export function createThemeStyles(o: ThemeStyleOptions): ThemeStyles {
 				drop();
 				throw error;
 			}
+		},
+
+		close() {
+			for (const slot of slots.values()) {
+				slot.shown?.link.remove();
+				slot.next?.link.remove();
+				slot.held?.sheet.link.remove();
+				slot.shown = null;
+				slot.next = null;
+				slot.held = null;
+			}
+			slots.clear();
 		}
 	};
 }

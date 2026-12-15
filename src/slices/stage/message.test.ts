@@ -533,6 +533,41 @@ describe('플레이어', () => {
 		expect(stylesheets()).toEqual([]);
 	});
 
+	it('닫으면 load 가 건 테마 스타일(읽는 중인 것, 읽어 둔 것, 걸린 것)을 문서에 남기지 않는다', async () => {
+		const timers = manualTimers();
+		const NEXT = '/g/fedcba9876543210';
+		const nextTheme = { ...DEFAULT_THEME, css: `${NEXT}/themes/default/theme-33333333.css`, fonts: [] };
+		const reading = `${ORIGIN}${NEXT}/themes/default/theme-44444444.css`;
+		const heldScene = `${ORIGIN}${NEXT}/assets/a.css`;
+		const player = startFake(
+			{ [`${ORIGIN}${GEN}/scenes/a.js`]: fakeScene('a'), [`${ORIGIN}${NEXT}/scenes/a.js`]: fakeScene('a') },
+			(link) => (link.href === reading || link.href === heldScene ? new Promise<void>(() => {}) : Promise.resolve()),
+			{ fontLoaded: async () => {}, after: timers.after }
+		);
+		player.send(loadMessage(1, 'a', `${GEN}/scenes/a.js`, { theme: DEFAULT_THEME }));
+		await settle();
+		// 걸린 것(1), 읽어 둔 것(2. 장면 스타일을 기다린다)
+		player.send(loadMessage(2, 'a', `${NEXT}/scenes/a.js`, { theme: nextTheme, css: [`${NEXT}/assets/a.css`] }));
+		await settle();
+		expect(themeStyles()).toHaveLength(2);
+		player.close();
+		expect(themeStyles()).toEqual([]);
+		expect(stylesheets()).toEqual([]);
+
+		// 읽는 중인 것
+		const again = startFake({ [`${ORIGIN}${GEN}/scenes/a.js`]: fakeScene('a') }, (link) => (link.href === reading ? new Promise<void>(() => {}) : Promise.resolve()), {
+			fontLoaded: async () => {},
+			after: timers.after
+		});
+		again.send(loadMessage(3, 'a', `${GEN}/scenes/a.js`, { theme: { ...nextTheme, css: `${NEXT}/themes/default/theme-44444444.css` } }));
+		await settle();
+		expect(themeStyles()).toEqual([{ href: reading, theme: 'default' }]);
+		again.close();
+		expect(themeStyles()).toEqual([]);
+		expect(again.replies).toEqual([]);
+		expect(timers.pending()).toBe(0);
+	});
+
 	it('테마 칸의 꼴이 틀린 load 는 장면을 불러오지 않고, 틀린 칸을 적은 failed 로 답한다', async () => {
 		const player = startFake({ [`${ORIGIN}${GEN}/scenes/a.js`]: fakeScene('a') });
 		player.send(loadMessage(1, 'a', `${GEN}/scenes/a.js`, { theme: { ...DEFAULT_THEME, css: '/themes/default/t.css' } }));

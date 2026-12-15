@@ -351,6 +351,7 @@ export function createPlayer(o: PlayerOptions): Player {
 			o.win.removeEventListener('resize', onResize);
 			decks.clear();
 			release();
+			loadThemes.close();
 		},
 		deck: capture.window,
 		linkSource: page.linkSource,
