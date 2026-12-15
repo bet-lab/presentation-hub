@@ -12,5 +12,5 @@
 
 ## 검사와 스킬
 
-- 코드를 바꿨으면 머지 전에 로컬에서 `pnpm check && pnpm lint && pnpm test:unit && pnpm build && pnpm test:integration && pnpm test:e2e --project=chrome --project=webkit --grep-invert @observe` 를 돌린다. 합격 기준과, 실제 Safari 검사가 더 붙는 변경은 `docs/handbook/verification.md` 가 정한다.
+- 코드를 바꿨으면 머지 전에 로컬에서 `pnpm check && pnpm lint && pnpm test:unit && pnpm build && pnpm test:integration && pnpm test:e2e --project=chrome --project=webkit --grep-invert @observe && pnpm check:scenes` 를 돌린다. 합격 기준과, 실제 Safari 검사가 더 붙는 변경은 `docs/handbook/verification.md` 가 정한다.
 - 내용 리포에서 일하는 에이전트가 읽는 허브 사용법(스킬)은 `skills/<이름>/SKILL.md` 에 둔다. 장면 계약이나 명령을 바꾸면 같은 PR 에서 스킬을 고친다. 허브의 `pnpm content:link <내용 폴더>` 가 그 폴더에 스킬 링크와 검사 명령 `.hub/check` 를 건다.

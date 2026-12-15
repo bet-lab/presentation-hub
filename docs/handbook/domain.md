@@ -223,7 +223,7 @@ type FieldJson =
 | 상호작용 움직임 | 호버, 버튼 누름 | CSS `transition`으로 쓸 수 있다 |
 
 - **엔진이 제어하는 CSS.** 엔진은 구간마다 무대 틀 안의 움직임(`getAnimations({ subtree: true })`)을 가져와 CSS 애니메이션(`CSSAnimation`)과 전환(`CSSTransition`)을 제어한다. 정지 지점으로 건너뛰면 CSS 애니메이션을 멈추고 그 시각을 기준 시각에 맞추며, 실행 중인 전환을 끝 상태로 넘긴다. 앞으로 재생하면 엔진이 멈춘 애니메이션을 그 시각에서 다시 흐르게 하고, 그 뒤로는 브라우저 시계로 흐르게 둔다. 장면이 스스로 멈춰 둔 애니메이션(`animation-play-state: paused`)은 멈춘 채 두지만, 그 시각도 기준 화면마다 기준 시각으로 맞춘다. 그래서 `animation-play-state: paused`와 음수 `animation-delay`로 진행도를 프레임에 대는 방식은 쓰지 않는다(엔진이 시각을 덮어쓴다). 진행도로 정해지는 모양은 `progress`를 스타일 값으로 넣어 그린다. 끝을 지난 한 번짜리 애니메이션은 다시 흐르게 해도 처음으로 되감지 않는다. 끝난 뒤 효과를 남기지 않는 유한 애니메이션은 끝나면 움직임 목록에서 빠지지만, 엔진이 구간마다 본 애니메이션을 기억해 두므로 같은 구간의 앞 정지 지점으로 건너뛰면 그 기준 시각의 모양으로 되감긴다. 스타일이 더 걸지 않거나 요소가 떼어져 취소된 애니메이션은 되살리지 않는다. 그래서 평범하게 쓴 `@keyframes`(끝없이 도는 것, 한 번 들어오는 것)와 호버 전환을 장면에서 그대로 쓸 수 있다. 무대가 이것을 하는 법은 [구조와 불변식](architecture.md#2단계에서-들어온-것)의 「무대와 재생」에 있다.
-- **금지하는 시계와 난수.** 엔진이 제어할 수 없는 JS 시계는 장면에서 쓰지 않는다. `setTimeout`, `setInterval`, 장면이 직접 실행하는 `requestAnimationFrame` 루프, `Date.now`, `performance.now`, Svelte의 `tweened`와 `spring`이 해당한다. `Math.random`도 쓰지 않고 난수는 `seed`에서 만든다. 엔진은 `seed`로 0 이상 2³²−1 이하의 정수만 넘기고(`stage`가 그 밖의 값이 든 `load`를 `input.seed`로 거절한다), `scene-kit`의 `seededRandom(seed)`가 그 `seed`에서 0 이상 1 미만의 수열을 내는 함수를 만들며, 같은 `seed`는 어느 기기에서든 같은 수열을 낸다(mulberry32). 장면 파일의 AST 검사가 금지한 시계와 `Math.random`을 거절한다. 검사는 한 번 부르는 `requestAnimationFrame`과 루프를 가를 수 없어 이름을 막으므로, 한 프레임을 기다려야 하는 장면은 `scene-kit`의 `nextFrame()`을 쓴다. `nextFrame()`은 다음 프레임이 그려진 뒤 끝난다. 숨은 문서(뒤로 간 탭, 접힌 창)에서는 브라우저가 프레임을 주지 않으므로, 부를 때 문서가 숨어 있으면(`document.visibilityState === 'hidden'`) 16ms 뒤에 끝나고, 프레임을 기다리는 사이에 문서가 숨으면 그때 끝난다. 검사가 보는 것은 장면 폴더의 파일이 직접 부르는 것, 별칭으로 부르는 것, `window.`·`globalThis.`·`self.`를 거쳐 부르는 것이다. 별칭은 더 배울 것이 없을 때까지 배운다. 같은 검사가 검사를 비켜 가는 길도 거절한다. 글을 코드로 돌리는 `eval`과 `Function`, `Date`를 부르거나 만드는 것(`new Date()`, `Date()`), 전역 객체나 시계·난수 객체를 계산한 이름으로 읽는 것(`globalThis[k]`, `Reflect.get(window, k)`), 문자열이 아닌 이름으로 부른 `import()`다. 장면이 import한 패키지의 안쪽은 장면 계약 검사의 픽셀 대조가 맡는다.
+- **금지하는 시계와 난수.** 엔진이 제어할 수 없는 JS 시계는 장면에서 쓰지 않는다. `setTimeout`, `setInterval`, 장면이 직접 실행하는 `requestAnimationFrame` 루프, `Date.now`, `performance.now`, Svelte의 `tweened`와 `spring`이 해당한다. `Math.random`도 쓰지 않고 난수는 `seed`에서 만든다. 엔진은 `seed`로 0 이상 2³²−1 이하의 정수만 넘기고(`stage`가 그 밖의 값이 든 `load`를 `input.seed`로 거절한다), `scene-kit`의 `seededRandom(seed)`가 그 `seed`에서 0 이상 1 미만의 수열을 내는 함수를 만들며, 같은 `seed`는 어느 기기에서든 같은 수열을 낸다(mulberry32). 장면 파일의 AST 검사가 금지한 시계와 `Math.random`을 거절한다. 검사는 한 번 부르는 `requestAnimationFrame`과 루프를 가를 수 없어 이름을 막으므로, 한 프레임을 기다려야 하는 장면은 `scene-kit`의 `nextFrame()`을 쓴다. `nextFrame()`은 다음 프레임이 그려진 뒤 끝난다. 숨은 문서(뒤로 간 탭, 접힌 창)에서는 브라우저가 프레임을 주지 않으므로, 부를 때 문서가 숨어 있으면(`document.visibilityState === 'hidden'`) 16ms 뒤에 끝나고, 프레임을 기다리는 사이에 문서가 숨으면 그때 끝난다. 검사가 보는 것은 장면 폴더의 파일이 직접 부르는 것, 별칭으로 부르는 것, `window.`·`globalThis.`·`self.`를 거쳐 부르는 것이다. 별칭은 더 배울 것이 없을 때까지 배운다. 같은 검사가 검사를 비켜 가는 길도 거절한다. 글을 코드로 돌리는 `eval`과 `Function`, `Date`를 함수로 부르거나 인자 없이 또는 펼친 인자로 만드는 것(`Date()`, `new Date()`, `new Date(...args)`. 정한 값을 넘긴 `new Date(0)`은 받는다), 전역 객체나 시계·난수 객체를 계산한 이름으로 읽는 것(`globalThis[k]`, `Reflect.get(window, k)`), 문자열이 아닌 이름으로 부른 `import()`다. 장면이 import한 패키지의 안쪽은 장면 계약 검사의 픽셀 대조가 맡는다.
 - **이징.** 이징의 이름은 `linear`, `ease`, `ease-in`, `ease-out`, `ease-in-out` 다섯이고, 곡선은 CSS의 같은 이름과 같은 3차 베지어다. 장면은 `scene-kit`의 `ease(name, t)`로 진행 `t`에서의 값을 얻는다. `t`는 0과 1 사이로 자르고, 모르는 이름은 던진다. 이름의 목록은 `EASE_NAMES`다. 이름 다섯과 견본 값이 약속한 표와 같은지는 계약 테스트가 본다. 지금 그 표를 가진 쪽은 `scene-kit`과 `timeline` 둘이다. 덱의 `ease`는 덱 파일에 적힌 대로 두므로, 정지 지점 사이의 이동을 그리는 `timeline`의 `ease(name, t)`는 모르는 이름을 던지지 않고 `ease-in-out`으로 그린다. `t`가 NaN이면 둘이 반대로 군다. `timeline`은 부른 쪽의 결함으로 보아 `RangeError`를 던지고, `scene-kit`은 NaN을 돌려준다. 두 쪽 모두 `t`의 음과 양의 무한대는 0과 1로 자른다. 이 차이는 계약 테스트가 묶는다.
 - **등장 효과.** "요소가 생기면 300ms 동안 페이드" 같은 시작 방식은 쓸 수 없다. 등장은 진행도의 함수로 쓴다. 이야기 움직임에 CSS `transition`을 잘못 건 경우는 정적 검사로 가리기 어려워, 장면 계약 검사가 여러 경로로 같은 정지 지점에 도착해 화면을 대조하는 단계에서 드러난다.
 - **Svelte 지시자.** Svelte의 `transition:`·`in:`·`out:`·`animate:` 지시자는 장면에서 쓰지 않는다. 지시자가 만드는 움직임은 Svelte가 `element.animate()`로 만든 평범한 `Animation`이라 CSS 애니메이션도 전환도 아니어서 엔진이 맞추지 못하고, 요소가 생기고 사라질 때 실행되므로 같은 정지 지점도 어느 경로로 왔는지에 따라 화면이 달라진다(Chrome·WebKit 관찰, `docs/checks/css-motion.md`). 빌드가 장면 파일의 이 지시자와 `svelte/transition`·`svelte/animate`·`svelte/motion`의 import를 `forbidden-api`로 거절한다.
@@ -234,7 +234,7 @@ type FieldJson =
 
 ### 장면 CSS
 
-장면의 스타일은 제 장면 안에만 닿고, 테마가 정한 값과 글꼴만 쓴다. 세대 빌드가 장면의 CSS(`.svelte`의 `<style>`과 장면이 import한 `.css`)를 검사해 어기면 그 장면을 거절한다. 규칙의 정본은 `stage-build`의 `scene-css.decide.ts`다. 자리는 파일과 줄로 알린다.
+장면의 스타일은 제 장면 안에만 닿고, 테마가 정한 값과 글꼴만 쓴다. 세대 빌드가 장면의 CSS(장면 폴더에 든 `.svelte`의 `<style>`과 모든 `.css` 파일. 장면이 import하지 않은 파일도 본다)를 검사해 어기면 그 장면을 거절한다. 규칙의 정본은 `stage-build`의 `scene-css.decide.ts`다. 자리는 파일과 줄로 알린다.
 
 | 규칙 | 거절하는 것 |
 | --- | --- |
@@ -245,16 +245,16 @@ type FieldJson =
 | `scene-font-face` | `@font-face`. 글꼴은 테마가 싣는다 |
 | `relative-unit` | 창과 뿌리 글자에 기대는 단위(`vw`·`vh`와 그 갈래, `rem` 같은 뿌리 단위, `em`). `px`이나 무대 기준의 `%`로 적는다 |
 
-장면이 써도 되는 at 규칙은 `@import`, `@charset`, `@namespace`, `@layer`, `@property`, 그리고 `@media`, `@supports`, `@keyframes`다. 그 밖의 at 규칙(`@container`, `@scope` 등)도 거절한다.
+장면이 써도 되는 at 규칙은 `@import`, `@charset`, `@namespace`, `@layer`, `@property`, 그리고 `@media`, `@supports`, `@keyframes`다. 규칙을 묶기만 하는 `@container`, `@scope`, `@starting-style` 블록도 받고, `@media`·`@supports`·`@layer` 블록처럼 그 안의 규칙을 검사한다. 그 밖의 at 규칙은 거절한다.
 
-`.svelte`의 선택자는 Svelte 컴파일러가 빌드와 같은 옵션으로 범위를 붙여 낸 CSS로 판정한다. 범위가 붙지 않은 복합 선택자가 선택자 맨 앞에 오거나, 장면 맨 위 요소의 형제로 닿으면 거절한다. 장면 밖의 조상을 장면 요소 앞의 조건으로 쓰는 것(`.outer .root`)도 맨 앞이 범위 밖이라 거절한다. `:global`은 장면 요소 아래에서만 쓴다(`.root :global(.x)`). `.css` 파일에는 범위가 붙지 않으므로, 선택자의 첫 복합 선택자에 클래스가 없으면(형, `*`, id, 속성, `:root`, `:host`만 있으면) 거절한다.
+`.svelte`의 선택자는 Svelte 컴파일러가 빌드와 같은 옵션으로 범위를 붙여 낸 CSS로 판정한다. 범위가 붙지 않은 복합 선택자가 선택자 맨 앞에 오거나, 장면 맨 위 요소의 형제로 닿으면 거절한다. 장면 밖의 조상을 장면 요소 앞의 조건으로 쓰는 것(`.outer .root`)도 맨 앞이 범위 밖이라 거절한다. `:global`은 장면 요소 아래에서만 쓴다(`.root :global(.x)`). `.css` 파일에는 범위가 붙지 않으므로, 선택자의 첫 복합 선택자에 클래스가 없으면(형, `*`, id, 속성, `:root`, `:host`만 있으면) 거절한다. CSS 모듈에서 이름을 주고받는 `:import(…)`와 `:export`만으로 된 선택자는 이 검사에서 뺀다.
 
 검사가 가리지 못하는 것은 이렇다.
 
 - `.css` 파일의 클래스 이름이 다른 장면의 것과 겹치는 것.
 - 의사 클래스의 인자 안에서 장면 밖 요소를 조건으로 부르는 것(`.root:has(+ p)`). 스타일은 장면 요소에만 닿으므로 보지 않는다.
 - `@layer`는 이름만 보고 받는다. 장면 CSS에서 층을 어디까지 받을지는 아직 정하지 않았다.
-- `--scene-*`를 펼친 값의 가짓수가 64를 넘으면 하나하나 보지 않고 거절한다.
+- 글꼴 가족이나 애니메이션 이름을 판정하려고 `--scene-*`를 펼칠 때, 펼친 값의 가짓수가 64를 넘으면 하나하나 보지 않고 거절한다.
 
 굽기는 테마 계약을 받지 않아 이 검사를 하지 않는다.
 
@@ -413,7 +413,7 @@ type FieldJson =
 
 엔진 화면의 값(`--control-*`, `--progress-*`, `--z-*`)과 장면이 `--scene-*`로 직접 갖는 값(그림자, 유리 효과)은 이 목록에 없다. 차트 꼴의 이름은 아직 쓰는 장면이 없어, 차트 장면을 지을 때 한 번 고칠 수 있다. 그때는 콘텐츠 리포지토리의 테마를 먼저 옮긴다.
 
-**테마 폴더와 테마 뿌리.** 테마 하나는 `themes/<테마 id>/theme.css`와 그 CSS가 부르는 글꼴 파일이다. 테마의 규칙은 모두 테마 뿌리 `.ph-theme[data-theme="<테마 id>"]` 안에서만 걸린다. 플레이어 문서에는 무대 뿌리(`.ph-stage`) 바로 아래 하나뿐인 자식으로 테마 뿌리 `.ph-theme`가 있고, 덱을 그릴 때 그 덱의 `theme`을 `data-theme`에 단다. 덱이 고른 테마가 세대에 없거나 검사에 걸렸으면 `default`로 그리고 플레이어가 허브에 `theme-unavailable`을 알린다. 발표·캡처 문서에는 알릴 허브가 없으므로 알리지 않고 `default`로 그린다. 장면 화면(`/scenes/`)의 미리보기는 아직 테마를 걸지 않는다. 플레이어가 세대에 실린 테마를 거는 차례와 알림의 꼴은 [구조와 불변식](architecture.md#2단계에서-들어온-것)에 있다.
+**테마 폴더와 테마 뿌리.** 테마 하나는 `themes/<테마 id>/theme.css`와 그 CSS가 부르는 글꼴 파일이다. 테마의 규칙은 모두 테마 뿌리 `.ph-theme[data-theme="<테마 id>"]` 안에서만 걸린다. 플레이어 문서에는 무대 뿌리(`.ph-stage`) 바로 아래 하나뿐인 자식으로 테마 뿌리 `.ph-theme`가 있고, 덱을 그릴 때 그 덱의 `theme`을 `data-theme`에 단다. 덱이 고른 테마가 세대에 없거나 검사에 걸렸으면 `default`로 그리고, 그것도 쓸 수 없으면 테마 없이 그린다. `embed` 문서의 플레이어는 허브에 `theme-unavailable`을 알리고, 발표·캡처 문서에는 알릴 허브가 없으므로 알리지 않는다. 장면 화면(`/scenes/`)의 미리보기는 아직 테마를 걸지 않는다. 플레이어가 세대에 실린 테마를 거는 차례와 알림의 꼴은 [구조와 불변식](architecture.md#2단계에서-들어온-것)에 있다.
 
 **기본 테마.** `src/themes/default/theme.css`는 중립적이고 밝은 테마다. `default`는 허브의 테마 id라, 콘텐츠 리포지토리에 `themes/default/`가 있으면 그 테마만 빠지는 것이 아니라 빌드 전체가 `duplicate-theme-id`로 거절된다(굽기도 같다). 글꼴은 가족 이름 `default__pretendard`로 Pretendard 1.3.9의 정적 하위 집합 파일 셋(굵기 400, 600, 700)을 고치지 않고 싣고, SIL Open Font License 1.1 전문을 `fonts/LICENSE.txt`에 둔다. 본문 글자는 24px이고 글자 크기 단계는 16px에서 120px까지, 바깥 여백은 위아래 56px·좌우 80px, 단은 12단이다. 차트 계열 색 여섯은 강조색과 같거나 가깝지 않고, 저마다 낱장 바탕과의 대비가 3:1 이상이며, 밝기가 서로 엇갈리게 골랐다. 강조 계열의 색(`--chart-highlight-color`)은 강조색 그대로다. 차트 꼴의 이름처럼 이 값도 3단계에 차트 장면을 지을 때 다시 고를 수 있다. 기본 테마는 콘텐츠 리포지토리의 테마가 따라 쓰는 본보기다. `pnpm themes:tokens`가 이 파일을 읽어 `tokens.ts`(`DEFAULT_THEME_TOKENS`. 계약 이름마다 `var()`를 끝까지 푼 값을 계약의 차례로 싣는다)를 만들고, 계약 테스트가 둘이 맞는지 본다. 만드는 함수는 테마 뿌리에 조건 없이 한 번씩 적은 선언과 대체값 없는 `var()`만 읽는다.
 
