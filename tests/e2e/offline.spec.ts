@@ -110,16 +110,20 @@ async function markArrived(marks: Mark[], from: number, page: Page, testid: stri
 	return mark;
 }
 
-/** from 뒤로 그 창의 link 가 기다리는 중을 거쳐 연결됨 이 되기를 기다리고, 연결됨 의 기록을 돌려준다 */
+/**
+ * from 뒤로 그 창의 link 가 기다리는 중을 거쳐 연결됨 이 되기를 기다리고, 연결됨 의 기록을 돌려준다. 기다리는 중 뒤에 온 연결됨
+ * 만 센다(기다리는 중 앞에 늦게 온 앞 연결의 기록으로는 풀리지 않는다)
+ */
 async function relinked(marks: Mark[], from: number, presenter: Page): Promise<Mark> {
-	const history = (): string[] => marksOf(marks, from, presenter, 'link').map((m) => m.text);
-	await expect.poll(history, LINK_WAIT).toEqual(expect.arrayContaining(['기다리는 중', '연결됨']));
-	const link = marksOf(marks, from, presenter, 'link');
-	const waiting = link.findIndex((m) => m.text === '기다리는 중');
-	const connected = link.findIndex((m, i) => i > waiting && m.text === '연결됨');
-	expect(waiting, `link 의 차례: ${JSON.stringify(history())}`).toBeGreaterThanOrEqual(0);
-	expect(connected, `link 의 차례: ${JSON.stringify(history())}`).toBeGreaterThan(waiting);
-	const found = link[connected];
+	const link = (): Mark[] => marksOf(marks, from, presenter, 'link');
+	const connectedAt = (): number => {
+		const texts = link().map((m) => m.text);
+		const waiting = texts.indexOf('기다리는 중');
+		return waiting < 0 ? -1 : texts.indexOf('연결됨', waiting + 1);
+	};
+	// 아직이면 그때까지의 link 의 차례를 돌려주어, 시간을 넘기면 그 차례가 실패 글에 남는다
+	await expect.poll(() => (connectedAt() > 0 ? '다시 이어짐' : link().map((m) => m.text)), LINK_WAIT).toBe('다시 이어짐');
+	const found = link()[connectedAt()];
 	if (found === undefined) throw new Error('연결됨 의 기록이 없다');
 	return found;
 }
@@ -504,6 +508,10 @@ for (const form of PROBE_FORMS) {
 			await page.keyboard.press('ArrowRight');
 			const presenter = await openPresenter(page);
 			await expect(presenter.getByTestId('at')).toHaveText('1');
+			// 다시 불러오기 전의 기록(앞 문서의 video-time 1.0, 발표자 창의 첫 연결됨)이 다 온 뒤에 경계를 잡는다. 늦게 온 앞 기록을
+			// 다시 불러온 문서의 기록으로 읽지 않는다
+			await markArrived(marks, 0, page, 'video-time', '1.0');
+			await markArrived(marks, 0, presenter, 'link', '연결됨');
 
 			const from = marks.length;
 			await page.reload();
