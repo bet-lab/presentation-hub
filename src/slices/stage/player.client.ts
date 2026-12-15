@@ -244,7 +244,8 @@ export function createPlayer(o: PlayerOptions): { close(): void } {
  */
 export function documentBoot(doc: Document): Boot {
 	const script = doc.querySelector('script#ph-boot[type="application/json"]');
-	const read = readBoot(script === null ? null : (script.textContent ?? ''));
+	// 발표·캡처 문서의 장면·테마 주소는 문서와 출처가 같은지 문서 주소로 본다
+	const read = readBoot(script === null ? null : (script.textContent ?? ''), doc.URL);
 	if (read instanceof BootRejected) {
 		throw new Error(`부트 값(#ph-boot)의 칸이 맞지 않다: ${read.fields.map((f) => f.text).join(', ')}`);
 	}

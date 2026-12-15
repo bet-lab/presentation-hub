@@ -186,6 +186,15 @@ describe('documentBoot', () => {
 		expect(boot.fontTimeout.ms).toBe(40);
 	});
 
+	it('발표 문서의 덱 꼴 부트 값을 문서 주소로 읽는다(장면·테마 주소는 문서와 출처가 같다)', () => {
+		const origin = new URL(document.URL).origin;
+		putBoot(JSON.stringify(deckBoot('present')));
+		const boot = documentBoot(document);
+		const deck = deckOf(boot);
+		expect(boot.mode).toBeInstanceOf(PresentMode);
+		expect(deck.scenes.scenes.map((s) => s.js.href)).toEqual([`${origin}/g/${GEN}/scenes/title.js`]);
+	});
+
 	it('틀린 부트 값이면 틀린 칸을 적어 던진다. 플레이어는 시작하지 않는다', () => {
 		putBoot('{"mode":"embed","fontTimeoutMs":"soon"}');
 		expect(() => documentBoot(document)).toThrow('부트 값(#ph-boot)의 칸이 맞지 않다: fontTimeoutMs');
