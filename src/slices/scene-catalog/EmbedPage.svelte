@@ -14,8 +14,8 @@
 	import { createPlayerDocuments } from './player-documents.svelte.ts';
 	import { framePlayer, playerDocumentOf, type PlayerDocumentJson } from './player-frame.wire.ts';
 
-	// 플레이어를 덮개 아래에 넣은 화면. 주소의 ?deck= 로 고른 덱을 플레이어에 펴고, 무대의 키는 key 메시지로 넘긴다.
-	// 서버의 build 알림(SSE)을 받아 새 세대면 데이터를 다시 읽고 덱을 처음 자리부터 다시 보낸다.
+	// 플레이어를 덮개 아래에 넣은 화면. 주소의 ?deck= 로 고른 덱을 ?at= 의 정지 자리(없으면 0)부터 플레이어에 펴고, 무대의 키는
+	// key 메시지로 넘긴다. 서버의 build 알림(SSE)을 받아 새 세대면 데이터를 다시 읽고 덱을 그 처음 자리부터 다시 보낸다.
 	// 플레이어 문서는 플레이어 파일이 바뀐 세대가 올 때만 다시 띄운다. 새 문서가 다 읽힐 때까지는 앞 문서에 입력을 보내지 않고
 	// 그 답도 읽지 않는다(화면은 그리는 중).
 
@@ -65,7 +65,7 @@
 		}
 		untrack(() => {
 			theme = deck.deck.theme;
-			embed.deck(generation, deck.deck, 0);
+			embed.deck(generation, deck.deck, page.at);
 		});
 	});
 

@@ -521,13 +521,15 @@ export type EmbedPageJson = {
 		sceneMetas: SceneMetaListJson;
 	} | null;
 	deck: OpenedDeckJson;
+	/** 처음 그릴 정지 자리 번호(주소의 ?at=) */
+	at: number;
 };
 
 const byKey = <T>([a]: [string, T], [b]: [string, T]): number => (a < b ? -1 : a > b ? 1 : 0);
 
-export function embedPage(current: GenerationsJson, deck: OpenedDeckJson): EmbedPageJson {
+export function embedPage(current: GenerationsJson, deck: OpenedDeckJson, at: number): EmbedPageJson {
 	const generation = current.generation;
-	if (generation === null) return { generation: null, deck };
+	if (generation === null) return { generation: null, deck, at };
 	const { id, player, scenes, themes } = generation.manifest;
 	const url = (path: string): string => `${GENERATION_ROUTE}/${id}/${path}`;
 	return {
@@ -547,8 +549,18 @@ export function embedPage(current: GenerationsJson, deck: OpenedDeckJson): Embed
 			),
 			sceneMetas: sceneMetasOf(current)
 		},
-		deck
+		deck,
+		at
 	};
+}
+
+const STOP_NUMBER = /^(?:0|[1-9][0-9]*)$/;
+
+/** 주소의 ?at= 값을 정지 자리 번호로 읽는다. 0 이상의 정수를 적은 글(앞의 0, 공백, 지수 꼴 없이)이 아니면 0 이다 */
+export function startStopOf(raw: string | null): number {
+	if (raw === null || !STOP_NUMBER.test(raw)) return 0;
+	const at = Number(raw);
+	return Number.isSafeInteger(at) ? at : 0;
 }
 
 /** 주소에서 덱을 고르지 않았을 때 덱 대신 싣는 거절 */

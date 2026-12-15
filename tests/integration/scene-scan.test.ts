@@ -100,6 +100,7 @@ describe('scanScenes', () => {
 		try {
 			const result = await scan({ PRESENTATION_CONTENT: content.root });
 			expect(result.ok && result.list.scenes.map((s) => s.id)).toEqual([
+				'css-motion',
 				'lerp-card',
 				'media-card',
 				'probe-media',

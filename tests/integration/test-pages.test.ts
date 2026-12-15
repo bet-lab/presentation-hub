@@ -42,4 +42,22 @@ describe('/test-pages/embed', () => {
 			await hub.close();
 		}
 	});
+
+	it('페이지가 주소의 ?at= 을 처음 그릴 정지 자리로 싣는다. 없거나 0 이상의 정수가 아니면 0 이다', async () => {
+		const hub = await startHub({ content: content.root, cacheDir: cache.dir, env: { HUB_TEST_PAGES: '1' } });
+		try {
+			// 페이지 데이터는 문서 안의 스크립트에 객체 글로 실린다. page 의 마지막 열쇠가 at 이다
+			const startOf = async (query: string): Promise<number[]> => {
+				const res = await fetch(`${hub.url}/test-pages/embed?deck=demo${query}`);
+				expect(res.status, hub.output()).toBe(200);
+				return [...(await res.text()).matchAll(/\},at:(\d+)\}\}/g)].map((m) => Number(m[1]));
+			};
+			expect(await startOf('&at=2')).toEqual([2]);
+			expect(await startOf('')).toEqual([0]);
+			expect(await startOf('&at=-1')).toEqual([0]);
+			expect(await startOf('&at=x')).toEqual([0]);
+		} finally {
+			await hub.close();
+		}
+	});
 });

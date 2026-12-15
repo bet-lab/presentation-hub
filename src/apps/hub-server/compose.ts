@@ -17,8 +17,8 @@ import {
 export type HubApp = {
 	/** 장면 화면이 그릴 세대. 첫 빌드가 끝날 때까지 기다린다 */
 	stage(): Promise<StageScreenJson>;
-	/** 플레이어를 넣은 시험용 페이지의 데이터. deck 은 주소의 ?deck= 값이다. 허브 설정이 열지 않았으면 404 를 던진다 */
-	embedTestPage(deck: string | null): Promise<EmbedPageJson>;
+	/** 플레이어를 넣은 시험용 페이지의 데이터. deck·at 은 주소의 ?deck=·?at= 값이다. 허브 설정이 열지 않았으면 404 를 던진다 */
+	embedTestPage(deck: string | null, at: string | null): Promise<EmbedPageJson>;
 	/** 빌드 알림(SSE). 붙자마자 그때의 상태부터 보낸다 */
 	events(): Response;
 	/** 세대의 파일 */
@@ -39,11 +39,12 @@ export function compose(env: NodeJS.ProcessEnv): HubApp {
 	});
 	return {
 		stage: async () => stageScreen(await generations.current()),
-		embedTestPage: (deck) =>
+		embedTestPage: (deck, at) =>
 			embedTestPage(settings, {
 				current: () => generations.current(),
 				openDeck: (o) => openDeck({ contentRoot: settings.contentRoot, ...o }),
 				deck,
+				at,
 				notFound: () => error(404, 'Not Found')
 			}),
 		events: () => notifier.subscribe(generations.current().then(greeting)),
