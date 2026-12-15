@@ -137,7 +137,7 @@ export class PlayerFault {
 
 // ---------- 테마를 건 결과 ----------
 
-/** 테마 뿌리에 테마를 달지 않는다(load 길, 그리고 고른 테마도 default 도 걸지 못한 덱) */
+/** 테마 뿌리에 테마를 달지 않는다(테마를 싣지 않은 load, 그리고 고른 테마도 default 도 걸지 못한 load·덱) */
 export class NoTheme {
 	declare private readonly nominal: void;
 }

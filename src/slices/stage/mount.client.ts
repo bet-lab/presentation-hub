@@ -53,7 +53,7 @@ export type StageFrame = {
  * 논리 캔버스 크기의 무대를 root 에 붙이고, 잘리지 않게 줄이거나 늘려 창 가운데에 놓는다.
  * 무대 뿌리(.ph-stage) 바로 아래 하나뿐인 자식이 테마 뿌리(.ph-theme)다. 테마 뿌리는 무대를 꽉 채우는 같은 상자이고
  * (절대 위치라 장면의 배치 기준과 여백 접힘이 무대 뿌리 바로 아래와 같다), 물려주는 속성은 걸지 않는다.
- * 테마는 테마 뿌리의 data-theme 에만 단다. NoTheme 이면 달지 않는다(load 길).
+ * 테마는 테마 뿌리의 data-theme 에만 단다. NoTheme 이면 달지 않는다(테마를 싣지 않은 load, 테마를 걸지 못한 load·덱).
  */
 export function createStageFrame(
 	root: HTMLElement,

@@ -4,7 +4,18 @@ import { readBoot } from './boot.wire.ts';
 import { createCaptureWindow, installDeckWindow, type DeckWindow } from './capture.client.ts';
 import type { FontTimeout } from './deck.values.ts';
 import type { LoadSeq } from './scene-input.values.ts';
-import { DeckMessage, DeckRejected, DeckReplyTarget, KeyPress, NoTheme, ThemeChange } from './deck.model.ts';
+import {
+	DeckMessage,
+	DeckRejected,
+	DeckReplyTarget,
+	KeyPress,
+	NoTheme,
+	ThemeChange,
+	ThemeFiles,
+	ThemeLibrary,
+	ThemeOutcome,
+	type ThemeNotice
+} from './deck.model.ts';
 import { createDeckPlayer, type DeckPlayer } from './deck-player.client.ts';
 import { documentEffects, type StageEffects } from './effects.client.ts';
 import { Load, LoadRejected, ReplyTarget } from './load.model.ts';
@@ -14,6 +25,7 @@ import {
 	errorMessage,
 	failedJson,
 	mountedJson,
+	noticeJson,
 	readHubMessage,
 	rejectionMessage,
 	sceneInputJson,
@@ -26,12 +38,13 @@ import { documentFullscreen, type Fullscreen } from './fullscreen.client.ts';
 import { createDeckDocument } from './present.client.ts';
 import { createReadiness } from './ready.client.ts';
 import type { Ease, ExpandDeck, KeyCommand, LinkSource, MoveProgress, PlaybackInitial, PlaybackStep, RememberPlace } from './ports.ts';
-import { dropThemeFonts, themeFontLoaded } from './theme.client.ts';
+import { createThemeStyles, dropThemeFonts, themeFontLoaded } from './theme.client.ts';
 
 // 플레이어. 문서의 모드(부트 값)가 embed 면 부모 창(허브 화면)이 보낸 메시지를 받아 번호를 보고 load 길과 덱 길로 나눈다.
 // present·capture 면 부모 창의 메시지를 듣지도 답하지도 않고, 부트 값의 덱으로 시작한다(present.client.ts). 덱과 이동에 생긴 일은
 // 어느 모드에서나 캡처 창구(capture.client.ts)에 알린다.
-// load 는 장면 하나를 테마 없이 이 파일에서 올린다. deck·key·theme 은 덱 길(deck-player.client.ts)이 재생에 넣어 그린다.
+// load 는 장면 하나를 이 파일에서 올린다. load 가 테마를 실었으면 덱 길과 같은 테마 장치(theme.client.ts)로 그 테마를 걸고, 싣지
+// 않았으면 테마 없이 올린다. deck·key·theme 은 덱 길(deck-player.client.ts)이 재생에 넣어 그린다.
 // 일의 번호와 그만두기(begin), 준비됨(settle)은 이 파일이 가지고 덱 길에 넘긴다. 장면 청크를 부르는 계산한 import() 는 이 파일의
 // startPlayer 한 곳에만 있고, 두 길은 그것을 importChunk 로 받는다.
 // 가장 큰 seq 의 메시지만 화면에 올리고, 늦게 끝난 앞 일의 결과와 답은 버린다. 닫은 뒤에는 아무것도 올리지 않고 답하지 않는다.
@@ -195,35 +208,58 @@ export function createPlayer(o: PlayerOptions): Player {
 		}
 	};
 
+	// load 의 테마를 거는 장치. 덱 길과 같은 것(theme.client.ts)을 같은 손(스타일·글꼴 받기, 한도 타이머)으로 띄운다
+	const loadThemes = createThemeStyles({
+		doc,
+		styleLoaded: (link) => o.styleLoaded(link),
+		fontLoaded: (link, url) => o.fontLoaded(link, url),
+		dropFonts: (link, urls) => o.dropFonts(link, urls),
+		after: (ms, done) => o.effects.after(ms, done),
+		fontTimeout: o.fontTimeout
+	});
+
 	/**
-	 * load 의 장면 하나를 테마 없이 올리고 그 일의 답을 보낸다. 장면의 준비 약속만 기다린다(덱의 이동이 아니라 프레임·글꼴을 기다리지
-	 * 않고 움직임도 맞추지 않는다). 같은 장면이어도 앞의 것을 destroy 하고 새 청크로 다시 mount 한다. 그만둔 일이면 올리지 않고 답하지
-	 * 않는다
+	 * load 의 장면 하나를 올리고 그 일의 답을 보낸다. load 가 테마를 실었으면 덱 길처럼 그 테마를 걸고(테마 스타일을 한도까지, 글꼴을
+	 * 한도까지 기다린다) 테마 뿌리에 단다. 테마 CSS 를 읽지 못하면 테마 없이 올리고, 받지 못한 테마·글꼴은 덱 길처럼 끝 답(mounted·
+	 * failed) 바로 앞에 알린다. 테마를 걸다 던지면(스타일이 한도 안에 읽히지 않음 등) 올리지 않고 그 까닭으로 failed 를 보낸다.
+	 * 그 밖에는 장면의 준비 약속만 기다린다(덱의 이동이 아니라 프레임·문서의 글꼴을 기다리지 않고 움직임도 맞추지 않는다). 같은 장면이어도
+	 * 앞의 것을 destroy 하고 새 청크로 다시 mount 한다. 그만둔 일이면 올리지 않고 답하지 않는다
 	 */
 	const showLoad = async (load: Load, job: Job): Promise<void> => {
 		const { signal } = job;
 		const target = load.target();
 		let placed: Placed | null = null;
+		let notices: readonly ThemeNotice[] = [];
+		const answer = (message: PlayerReplyJson): void => {
+			for (const notice of notices) reply(noticeJson(load.seq, notice));
+			reply(message);
+		};
 		try {
+			const outcome =
+				load.theme instanceof ThemeFiles
+					? await loadThemes.apply(load.theme.name, new ThemeLibrary([load.theme]), signal)
+					: new ThemeOutcome(new NoTheme(), []);
+			if (signal.aborted) return;
+			notices = outcome.notices;
 			const prepared = await prepareScene(place, load.scene, signal);
 			if (prepared === null) return;
 			// 앞 장면(load 의 장면, 덱의 구간)을 거두고 올린다
 			release();
 			decks.clear();
-			const frame = createStageFrame(o.root, o.win, load.input.canvas, new NoTheme());
+			const frame = createStageFrame(o.root, o.win, load.input.canvas, outcome.theme);
 			const mine: Placed = { mounted: mountOrRemove(frame, prepared, load), frame, links: prepared.links };
 			placed = mine;
 			shown = mine;
 			const result = await settleOn(Promise.resolve(mine.mounted.ready));
 			if (signal.aborted) return;
 			// 준비 약속이 거절되면 이 일이 올린 장면을 거둔다. 더 새 일이 이미 갈아 끼웠거나 닫았으면 할 일이 없다
-			answerSettle(result, reply, mountedJson(target), (text) => failedJson(target, text), () => {
+			answerSettle(result, answer, mountedJson(target), (text) => failedJson(target, text), () => {
 				if (shown === mine) release();
 			});
 		} catch (error) {
 			// 이 일이 올린 것은 거둔다. 더 새 일이 이미 갈아 끼웠거나 닫았으면 할 일이 없다
 			if (placed !== null && shown === placed) release();
-			if (!signal.aborted) reply(failedJson(target, errorMessage(error)));
+			if (!signal.aborted) answer(failedJson(target, errorMessage(error)));
 		}
 	};
 

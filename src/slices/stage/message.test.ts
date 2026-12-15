@@ -1,15 +1,17 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { EmbedMode } from './boot.model.ts';
+import { NoTheme, ThemeFiles } from './deck.model.ts';
 import { FontTimeout } from './deck.values.ts';
 import { Load, LoadRejected, NoReplyTarget, ReplyTarget } from './load.model.ts';
 import { readLoad } from './message.wire.ts';
 import { createPlayer, type PlayerMessageEvent, type PlayerWindow } from './player.client.ts';
+import { THEME_STYLE_TIMEOUT_MS } from './theme.client.ts';
 
 const ORIGIN = 'http://hub.test';
 const BASE = `${ORIGIN}/g/0123456789abcdef/player.html`;
 const GEN = '/g/0123456789abcdef';
 
-type LoadOptions = { css?: unknown; props?: Record<string, unknown>; canvas?: unknown; seed?: unknown };
+type LoadOptions = { css?: unknown; props?: Record<string, unknown>; canvas?: unknown; seed?: unknown; theme?: unknown };
 
 const loadMessage = (seq: number, id: string, js: string, o: LoadOptions = {}): Record<string, unknown> => ({
 	type: 'load',
@@ -23,8 +25,16 @@ const loadMessage = (seq: number, id: string, js: string, o: LoadOptions = {}): 
 		mode: 'edit',
 		seed: 'seed' in o ? o.seed : 0,
 		canvas: 'canvas' in o ? o.canvas : { width: 1280, height: 720 }
-	}
+	},
+	...('theme' in o ? { theme: o.theme } : {})
 });
+
+/** load 에 싣는 기본 테마. 주소는 플레이어 문서와 출처가 같은 /g/<세대 id>/ 아래다 */
+const DEFAULT_THEME = {
+	id: 'default',
+	css: `${GEN}/themes/default/theme-22222222.css`,
+	fonts: [`${GEN}/themes/default/fonts/d1.woff2`, `${GEN}/themes/default/fonts/d2.woff2`]
+};
 
 const fieldsOf = (read: Load | LoadRejected): string[] => {
 	if (!(read instanceof LoadRejected)) throw new Error('거절이 아니다');
@@ -120,6 +130,36 @@ describe('readLoad', () => {
 			'scene.css'
 		]);
 	});
+
+	it('theme 칸은 없어도 되고, 있으면 테마 이름과 CSS·글꼴 주소를 deck 의 테마와 같은 잣대로 읽는다', () => {
+		const without = readLoad(loadMessage(1, 'a', `${GEN}/a.js`), BASE);
+		expect(without).toBeInstanceOf(Load);
+		expect(without instanceof Load && without.theme).toBeInstanceOf(NoTheme);
+
+		const withTheme = readLoad(loadMessage(1, 'a', `${GEN}/a.js`, { theme: DEFAULT_THEME }), BASE);
+		if (!(withTheme instanceof Load) || !(withTheme.theme instanceof ThemeFiles)) throw new Error('테마를 실은 load 를 읽지 못했다');
+		expect(withTheme.theme.name.text).toBe('default');
+		expect(withTheme.theme.css.href).toBe(`${ORIGIN}${DEFAULT_THEME.css}`);
+		expect(withTheme.theme.fonts.map((font) => font.href)).toEqual(DEFAULT_THEME.fonts.map((font) => `${ORIGIN}${font}`));
+
+		const wrong: [unknown, string[]][] = [
+			[null, ['theme']],
+			['default', ['theme']],
+			[[DEFAULT_THEME], ['theme']],
+			[{ ...DEFAULT_THEME, id: 'Bad Id' }, ['theme.id']],
+			[{ ...DEFAULT_THEME, css: 'https://evil.test/g/0123456789abcdef/themes/default/t.css' }, ['theme.css']],
+			[{ ...DEFAULT_THEME, css: '/themes/default/t.css' }, ['theme.css']],
+			[{ ...DEFAULT_THEME, fonts: ['/other/d1.woff2'] }, ['theme.fonts']],
+			[{ ...DEFAULT_THEME, fonts: `${GEN}/themes/default/fonts/d1.woff2` }, ['theme.fonts']],
+			[{ id: 'default' }, ['theme.css', 'theme.fonts']]
+		];
+		for (const [theme, fields] of wrong) {
+			const read = readLoad(loadMessage(2, 'a', `${GEN}/a.js`, { theme }), BASE);
+			expect(fieldsOf(read), JSON.stringify(theme)).toEqual(fields);
+			// seq 와 장면 id 를 읽었으므로 그 load 에 failed 로 답할 수 있다
+			expect(read instanceof LoadRejected && read.replyTo, JSON.stringify(theme)).toBeInstanceOf(ReplyTarget);
+		}
+	});
 });
 
 // ---------- 플레이어 ----------
@@ -199,6 +239,44 @@ const settle = async (): Promise<void> => {
 const stylesheets = (): string[] =>
 	[...document.head.querySelectorAll('link[rel="stylesheet"]')].map((l) => l.getAttribute('href') ?? '');
 
+/** 문서에 건 테마 스타일(주소와 테마 이름) */
+const themeStyles = (): { href: string; theme: string | undefined }[] =>
+	[...document.head.querySelectorAll<HTMLLinkElement>('link[rel="stylesheet"][data-theme-style]')].map((l) => ({
+		href: l.href,
+		theme: l.dataset.themeStyle
+	}));
+
+/** 무대 뿌리 하나와 그 아래 하나뿐인 테마 뿌리 */
+const themeRootOf = (root: HTMLElement): HTMLElement => {
+	const stages = root.querySelectorAll(':scope > .ph-stage');
+	expect(stages).toHaveLength(1);
+	const theme = stages[0]?.firstElementChild;
+	if (!(theme instanceof HTMLElement) || theme.className !== 'ph-theme') throw new Error('테마 뿌리가 없다');
+	return theme;
+};
+
+/** 손으로 울리는 타이머. fire(ms) 는 그 한도로 건 타이머를 모두 울린다 */
+const manualTimers = (): { after(ms: number, done: () => void): () => void; fire(ms: number): void; pending(): number } => {
+	const timers = new Set<{ ms: number; done: () => void }>();
+	return {
+		after: (ms, done) => {
+			const timer = { ms, done };
+			timers.add(timer);
+			return () => {
+				timers.delete(timer);
+			};
+		},
+		fire: (ms) => {
+			for (const timer of [...timers]) {
+				if (timer.ms !== ms) continue;
+				timers.delete(timer);
+				timer.done();
+			}
+		},
+		pending: () => timers.size
+	};
+};
+
 let cleanup: Array<() => void> = [];
 afterEach(() => {
 	for (const f of cleanup) f();
@@ -207,9 +285,20 @@ afterEach(() => {
 	document.body.replaceChildren();
 });
 
+/**
+ * 테마를 실은 load 가 쓰는 것: 테마 글꼴 받기와 떼기, 타이머(테마 스타일과 글꼴의 한도). 주지 않으면 불릴 때 던져, 테마 없는 load 가
+ * 그것을 쓰는 결함이 시험에 드러난다
+ */
+type ThemeDeps = {
+	fontLoaded?(link: HTMLLinkElement, url: string): Promise<void>;
+	dropFonts?(link: HTMLLinkElement, urls: readonly string[]): void;
+	after?(ms: number, done: () => void): () => void;
+};
+
 function startFake(
 	chunks: Record<string, Promise<unknown> | unknown>,
-	styleLoaded: (link: HTMLLinkElement) => Promise<void> = async () => {}
+	styleLoaded: (link: HTMLLinkElement) => Promise<void> = async () => {},
+	themeDeps: ThemeDeps = {}
 ): FakeWindow & { root: HTMLElement; imported: string[]; close(): void } {
 	const fake = fakeWindow();
 	const root = document.createElement('div');
@@ -245,18 +334,22 @@ function startFake(
 		keyCommand: () => {
 			throw new Error('load 길이 키를 읽었다');
 		},
-		fontLoaded: () => Promise.reject(new Error('load 길이 테마 글꼴을 기다렸다')),
-		dropFonts: () => {
-			throw new Error('load 길이 테마 글꼴을 뗐다');
-		},
-		// load 길은 장면의 약속만 기다린다. 타이머·프레임·가시성·글꼴 준비를 쓰면 그 결함이 시험에 드러난다
+		fontLoaded: themeDeps.fontLoaded ?? (() => Promise.reject(new Error('테마 없는 load 길이 테마 글꼴을 기다렸다'))),
+		dropFonts:
+			themeDeps.dropFonts ??
+			(() => {
+				throw new Error('테마 없는 load 길이 테마 글꼴을 뗐다');
+			}),
+		// load 길은 장면의 약속만 기다린다(테마를 실었으면 그 테마의 스타일과 글꼴도). 프레임·가시성·글꼴 준비를 쓰면 그 결함이 시험에 드러난다
 		effects: {
 			now: () => {
 				throw new Error('load 길이 시계를 읽었다');
 			},
-			after: () => {
-				throw new Error('load 길이 타이머를 걸었다');
-			},
+			after:
+				themeDeps.after ??
+				(() => {
+					throw new Error('테마 없는 load 길이 타이머를 걸었다');
+				}),
 			frame: () => {
 				throw new Error('load 길이 프레임을 기다렸다');
 			},
@@ -302,6 +395,154 @@ describe('플레이어', () => {
 		expect(theme.textContent).toBe('a:제목');
 		// 장면의 스타일만 걸린다. 테마 스타일은 없다
 		expect(stylesheets()).toEqual([`${ORIGIN}${GEN}/assets/a.css`]);
+	});
+
+	it('load 에 테마를 실으면 테마 스타일을 걸고 글꼴을 기다린 뒤, 테마 뿌리에 그 테마를 달고 장면을 올린다', async () => {
+		const timers = manualTimers();
+		const fonts: string[] = [];
+		const player = startFake({ [`${ORIGIN}${GEN}/scenes/a.js`]: fakeScene('a') }, async () => {}, {
+			fontLoaded: async (_link, url) => {
+				fonts.push(url);
+			},
+			after: timers.after
+		});
+		player.send(loadMessage(1, 'a', `${GEN}/scenes/a.js`, { css: [`${GEN}/assets/a.css`], theme: DEFAULT_THEME }));
+		await settle();
+		expect(player.replies).toEqual([{ type: 'mounted', seq: 1, scene: 'a' }]);
+		expect(themeRootOf(player.root).getAttribute('data-theme')).toBe('default');
+		expect(themeRootOf(player.root).textContent).toBe('a:제목');
+		expect(stylesheets()).toEqual([`${ORIGIN}${DEFAULT_THEME.css}`, `${ORIGIN}${GEN}/assets/a.css`]);
+		expect(themeStyles()).toEqual([{ href: `${ORIGIN}${DEFAULT_THEME.css}`, theme: 'default' }]);
+		expect(fonts).toEqual(DEFAULT_THEME.fonts.map((font) => `${ORIGIN}${font}`));
+		// 테마 스타일과 글꼴의 한도 타이머는 다 거뒀다
+		expect(timers.pending()).toBe(0);
+	});
+
+	it('테마 CSS 를 읽지 못하면 장면을 테마 없이 올리고, theme-unavailable 뒤에 mounted 로 답한다', async () => {
+		const timers = manualTimers();
+		const themeCss = `${ORIGIN}${DEFAULT_THEME.css}`;
+		const player = startFake(
+			{ [`${ORIGIN}${GEN}/scenes/a.js`]: fakeScene('a') },
+			async (link) => {
+				if (link.href === themeCss) throw new Error('테마 스타일을 받지 못했다');
+			},
+			{ fontLoaded: async () => {}, after: timers.after }
+		);
+		player.send(loadMessage(1, 'a', `${GEN}/scenes/a.js`, { theme: DEFAULT_THEME }));
+		await settle();
+		expect(player.replies).toEqual([
+			{ type: 'theme-unavailable', seq: 1, theme: 'default' },
+			{ type: 'mounted', seq: 1, scene: 'a' }
+		]);
+		expect(themeRootOf(player.root).hasAttribute('data-theme')).toBe(false);
+		expect(themeRootOf(player.root).textContent).toBe('a:제목');
+		expect(themeStyles()).toEqual([]);
+		expect(timers.pending()).toBe(0);
+	});
+
+	it('테마 글꼴을 받지 못하면 그 테마로 장면을 올리고, font-unavailable 뒤에 mounted 로 답한다', async () => {
+		const timers = manualTimers();
+		const missing = `${ORIGIN}${DEFAULT_THEME.fonts[1] ?? ''}`;
+		const player = startFake({ [`${ORIGIN}${GEN}/scenes/a.js`]: fakeScene('a') }, async () => {}, {
+			fontLoaded: async (_link, url) => {
+				if (url === missing) throw new Error('글꼴을 받지 못했다');
+			},
+			after: timers.after
+		});
+		player.send(loadMessage(1, 'a', `${GEN}/scenes/a.js`, { theme: DEFAULT_THEME }));
+		await settle();
+		expect(player.replies).toEqual([
+			{ type: 'font-unavailable', seq: 1, theme: 'default', fonts: [missing] },
+			{ type: 'mounted', seq: 1, scene: 'a' }
+		]);
+		expect(themeRootOf(player.root).getAttribute('data-theme')).toBe('default');
+	});
+
+	it('테마 스타일이 한도 안에 읽히지 않으면 장면을 올리지 않고 그 까닭으로 failed 를 보내며, 건 테마 스타일을 뗀다', async () => {
+		const timers = manualTimers();
+		const themeCss = `${ORIGIN}${DEFAULT_THEME.css}`;
+		const never = new Promise<void>(() => {});
+		const player = startFake(
+			{ [`${ORIGIN}${GEN}/scenes/a.js`]: fakeScene('a') },
+			(link) => (link.href === themeCss ? never : Promise.resolve()),
+			{ fontLoaded: async () => {}, after: timers.after }
+		);
+		player.send(loadMessage(1, 'a', `${GEN}/scenes/a.js`, { theme: DEFAULT_THEME }));
+		await settle();
+		expect(player.replies).toEqual([]);
+		timers.fire(THEME_STYLE_TIMEOUT_MS);
+		await settle();
+		expect(player.replies).toEqual([
+			{ type: 'failed', seq: 1, scene: 'a', message: `테마 default 의 스타일을 ${THEME_STYLE_TIMEOUT_MS / 1000}초 안에 읽지 못했다` }
+		]);
+		expect(player.root.textContent).toBe('');
+		expect(stylesheets()).toEqual([]);
+	});
+
+	it('테마 칸의 꼴이 틀린 load 는 장면을 불러오지 않고, 틀린 칸을 적은 failed 로 답한다', async () => {
+		const player = startFake({ [`${ORIGIN}${GEN}/scenes/a.js`]: fakeScene('a') });
+		player.send(loadMessage(1, 'a', `${GEN}/scenes/a.js`, { theme: { ...DEFAULT_THEME, css: '/themes/default/t.css' } }));
+		await settle();
+		expect(player.imported).toEqual([]);
+		expect(player.replies).toEqual([{ type: 'failed', seq: 1, scene: 'a', message: 'load 메시지의 칸이 맞지 않다: theme.css' }]);
+		expect(player.root.textContent).toBe('');
+	});
+
+	it('테마를 기다리는 사이 더 새 load 가 오면, 앞 load 는 올리지도 답하지도 않는다', async () => {
+		const timers = manualTimers();
+		const themeCss = `${ORIGIN}${DEFAULT_THEME.css}`;
+		const first = deferred<void>();
+		let held = true;
+		const player = startFake(
+			{ [`${ORIGIN}${GEN}/scenes/a.js`]: fakeScene('a'), [`${ORIGIN}${GEN}/scenes/b.js`]: fakeScene('b') },
+			(link) => {
+				if (link.href !== themeCss || !held) return Promise.resolve();
+				held = false;
+				return first.promise;
+			},
+			{ fontLoaded: async () => {}, after: timers.after }
+		);
+		player.send(loadMessage(1, 'a', `${GEN}/scenes/a.js`, { theme: DEFAULT_THEME }));
+		await settle();
+		player.send(loadMessage(2, 'b', `${GEN}/scenes/b.js`, { theme: DEFAULT_THEME }));
+		first.resolve();
+		await settle();
+		expect(player.replies).toEqual([{ type: 'mounted', seq: 2, scene: 'b' }]);
+		expect(themeRootOf(player.root).textContent).toBe('b:제목');
+		expect(themeRootOf(player.root).getAttribute('data-theme')).toBe('default');
+		expect(themeStyles()).toEqual([{ href: themeCss, theme: 'default' }]);
+		expect(player.imported).toEqual([`${ORIGIN}${GEN}/scenes/b.js`]);
+		expect(timers.pending()).toBe(0);
+	});
+
+	it('다시 올리는 load 도 테마를 걸고, 세대가 바뀌어 테마 CSS 의 주소가 바뀌면 새 주소의 스타일만 남는다', async () => {
+		const timers = manualTimers();
+		const NEXT = '/g/fedcba9876543210';
+		const nextTheme = { ...DEFAULT_THEME, css: `${NEXT}/themes/default/theme-33333333.css`, fonts: [`${NEXT}/themes/default/fonts/d1.woff2`] };
+		const player = startFake(
+			{ [`${ORIGIN}${GEN}/scenes/a.js`]: fakeScene('a'), [`${ORIGIN}${NEXT}/scenes/a.js`]: fakeScene('a') },
+			async () => {},
+			{ fontLoaded: async () => {}, after: timers.after }
+		);
+		player.send(loadMessage(1, 'a', `${GEN}/scenes/a.js`, { theme: DEFAULT_THEME }));
+		await settle();
+		player.send(loadMessage(2, 'a', `${GEN}/scenes/a.js`, { theme: DEFAULT_THEME, props: { title: '둘' } }));
+		await settle();
+		expect(themeRootOf(player.root).getAttribute('data-theme')).toBe('default');
+		expect(themeRootOf(player.root).textContent).toBe('a:둘');
+		expect(themeStyles()).toEqual([{ href: `${ORIGIN}${DEFAULT_THEME.css}`, theme: 'default' }]);
+
+		player.send(loadMessage(3, 'a', `${NEXT}/scenes/a.js`, { theme: nextTheme, props: { title: '셋' } }));
+		await settle();
+		expect(player.replies).toEqual([
+			{ type: 'mounted', seq: 1, scene: 'a' },
+			{ type: 'mounted', seq: 2, scene: 'a' },
+			{ type: 'mounted', seq: 3, scene: 'a' }
+		]);
+		expect(themeRootOf(player.root).getAttribute('data-theme')).toBe('default');
+		expect(themeRootOf(player.root).textContent).toBe('a:셋');
+		expect(themeStyles()).toEqual([{ href: `${ORIGIN}${nextTheme.css}`, theme: 'default' }]);
+		expect(timers.pending()).toBe(0);
 	});
 
 	it('장면 청크의 scene.id 가 load 의 장면과 다르면 mount 하지 않고 failed 로 답한다', async () => {
