@@ -13,7 +13,8 @@
 	import { createPlayerDocuments } from './player-documents.svelte.ts';
 	import { framePlayer, playerDocumentOf, type PlayerDocumentJson } from './player-frame.wire.ts';
 
-	// 장면 목록과 플레이어. 서버의 build 알림(SSE)을 받아 새 세대면 목록을 다시 읽고 load 를 다시 보낸다.
+	// 장면 목록과 플레이어. load 에는 그 세대의 기본 테마를 실어, 플레이어가 장면을 기본 테마로 그린다.
+	// 서버의 build 알림(SSE)을 받아 새 세대면 목록을 다시 읽고 load 를 다시 보낸다(테마 주소도 새 세대의 것이다).
 	// 실패면 거절을 보이고 화면은 그대로 둔다. 플레이어 파일이 바뀐 세대면 플레이어 문서를 다시 띄우고, 새 문서가 다 읽힌 뒤에만
 	// load 를 보낸다(그동안 iframe 에 남은 앞 문서에는 보내지 않는다).
 
@@ -50,7 +51,7 @@
 		seq += 1;
 		sent = seq;
 		failure = null;
-		target.postMessage(loadMessage(seq, current), location.origin);
+		target.postMessage(loadMessage(seq, current, stage.generation?.themes ?? {}), location.origin);
 	});
 
 	onMount(() => {

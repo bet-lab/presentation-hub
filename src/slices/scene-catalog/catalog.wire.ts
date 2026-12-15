@@ -112,12 +112,14 @@ export type ScreenErrorJson = { rule: string; scene: string | null; message: str
 export type ScreenBuildJson = { ok: true; generation: string } | { ok: false; errors: ScreenErrorJson[] };
 /** 세대 안의 장면 하나. js·css 는 /g/<세대 id>/ 아래 주소다 */
 export type ScreenSceneJson = { id: string; js: string; css: string[]; preview: unknown };
+/** 세대의 테마. 열쇠는 테마 id 이고 css·fonts 는 /g/<세대 id>/ 아래 주소다 */
+export type ScreenThemesJson = Record<string, { css: string; fonts: string[] }>;
 /**
  * 장면 화면이 그리는 세대. 마지막으로 성공한 세대와 마지막 빌드 시도의 결과다.
- * playerFiles 는 플레이어 문서가 싣는 js·css 의 세대 안 이름이다(다시 띄우기 판정이 견준다)
+ * playerFiles 는 플레이어 문서가 싣는 js·css 의 세대 안 이름이다(다시 띄우기 판정이 견준다). themes 에서 기본 테마를 골라 장면에 건다
  */
 export type SceneScreenJson = {
-	generation: { id: string; player: string; playerFiles: string[]; scenes: ScreenSceneJson[] } | null;
+	generation: { id: string; player: string; playerFiles: string[]; scenes: ScreenSceneJson[]; themes: ScreenThemesJson } | null;
 	lastBuild: ScreenBuildJson | null;
 };
 
@@ -162,13 +164,17 @@ export function readPlayerReply(data: unknown): PlayerReplyJson | null {
 const isRecord = (value: unknown): value is Record<string, unknown> =>
 	typeof value === 'object' && value !== null && !Array.isArray(value);
 
+/** 장면 화면이 장면에 거는 테마. 허브가 갖고 모든 세대에 실리는 기본 테마다 */
+const DEFAULT_THEME = 'default';
+
 /**
  * 플레이어에 보내는 load. props 는 preview.json 이 객체이면 그대로, 없거나 객체가 아니면(배열, 수, 글, null) 빈 객체다.
  * 맞는지는 장면이 본다.
  * 장면 화면은 편집하는 자리이므로 mode 는 edit, 장면은 다 들어온 상태(active)로 그린다.
+ * 세대의 테마에 기본 테마가 있으면 그 테마를 실어(theme) 플레이어가 그 테마로 그리게 하고, 없으면 theme 칸 없이 보낸다(테마 없이 그린다).
  */
-export function loadMessage(seq: number, scene: ScreenSceneJson) {
-	return {
+export function loadMessage(seq: number, scene: ScreenSceneJson, themes: ScreenThemesJson) {
+	const message = {
 		type: 'load',
 		seq,
 		scene: { id: scene.id, js: scene.js, css: scene.css },
@@ -182,6 +188,8 @@ export function loadMessage(seq: number, scene: ScreenSceneJson) {
 			canvas: { width: 1280, height: 720 }
 		}
 	} as const;
+	const theme = Object.hasOwn(themes, DEFAULT_THEME) ? themes[DEFAULT_THEME] : undefined;
+	return theme === undefined ? message : { ...message, theme: { id: DEFAULT_THEME, css: theme.css, fonts: theme.fonts } };
 }
 
 /** 장면 화면이 보내는 load 의 꼴(받는 쪽 stage 의 LoadMessageJson 과 계약 시험이 견준다) */

@@ -606,7 +606,8 @@ const GENERATION_ROUTE = '/g';
 
 /**
  * 화면이 쓰는 세대. 기기의 경로 없이 세대 id 와 세대 파일의 주소만 싣는다. playerFiles 는 플레이어 문서가 싣는 js·css 의
- * 세대 안 이름이다(주소가 아니다). 화면은 이것이 바뀐 세대가 올 때만 iframe 을 다시 띄운다
+ * 세대 안 이름이다(주소가 아니다). 화면은 이것이 바뀐 세대가 올 때만 iframe 을 다시 띄운다. themes 는 세대의 테마(id 순, 주소는
+ * /g/<세대 id>/ 아래)이고, 화면은 그 가운데 기본 테마를 장면에 걸어 그린다
  */
 export type StageScreenJson = {
 	generation: {
@@ -614,6 +615,7 @@ export type StageScreenJson = {
 		player: string;
 		playerFiles: string[];
 		scenes: { id: string; js: string; css: string[]; preview: unknown }[];
+		themes: Record<string, { css: string; fonts: string[] }>;
 	} | null;
 	lastBuild: BuildEventJson | null;
 };
@@ -645,10 +647,23 @@ export function stageScreen(current: GenerationsJson): StageScreenJson {
 					js: url(files.js),
 					css: files.css.map(url),
 					preview: files.preview
-				}))
+				})),
+			themes: themeUrls(generation.manifest.themes, url)
 		},
 		lastBuild: current.lastBuild
 	};
+}
+
+/** 세대의 테마를 id 순으로, 파일 이름을 세대 주소로 바꿔 싣는다. 장면 화면과 시험용 페이지가 같은 꼴로 받는다 */
+function themeUrls(
+	themes: Record<string, { css: string; fonts: string[] }>,
+	url: (path: string) => string
+): Record<string, { css: string; fonts: string[] }> {
+	return Object.fromEntries(
+		Object.entries(themes)
+			.toSorted(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
+			.map(([theme, files]) => [theme, { css: url(files.css), fonts: files.fonts.map(url) }])
+	);
 }
 
 /**
@@ -718,11 +733,7 @@ export function embedPage(current: GenerationsJson, deck: OpenedDeckJson, at: nu
 					.toSorted(byKey)
 					.map(([scene, files]) => [scene, { js: url(files.js), css: files.css.map(url) }])
 			),
-			themes: Object.fromEntries(
-				Object.entries(themes)
-					.toSorted(byKey)
-					.map(([theme, files]) => [theme, { css: url(files.css), fonts: files.fonts.map(url) }])
-			),
+			themes: themeUrls(themes, url),
 			sceneMetas: sceneMetasOf(current)
 		},
 		deck,

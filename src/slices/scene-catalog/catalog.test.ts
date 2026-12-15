@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { readBuildEvent, toScanResult, type RawFolder } from './catalog.wire.ts';
+import { loadMessage, readBuildEvent, toScanResult, type RawFolder } from './catalog.wire.ts';
 
 const folder = (name: string, base: string, files: string[]): RawFolder => ({ name, dir: `${base}/${name}`, files });
 
@@ -38,6 +38,24 @@ describe('toScanResult', () => {
 	it('읽을 수 없는 항목이 있으면 실패로 돌려준다', () => {
 		const result = toScanResult({ hub: [{ name: '', dir: '/h/x', files: [] }], content: [] });
 		expect(result.ok).toBe(false);
+	});
+});
+
+describe('loadMessage', () => {
+	const GEN = '/g/0123456789abcdef';
+	const scene = { id: 'title', js: `${GEN}/scenes/title-a.js`, css: [`${GEN}/assets/title-b.css`], preview: { title: '제목' } };
+	const defaultTheme = { css: `${GEN}/themes/default/theme-c.css`, fonts: [`${GEN}/themes/default/fonts/d.woff2`] };
+
+	it('세대의 테마에 기본 테마(default)가 있으면 그 테마를 실어 보낸다. 다른 테마는 싣지 않는다', () => {
+		const message = loadMessage(3, scene, { brand: { css: `${GEN}/themes/brand/theme-e.css`, fonts: [] }, default: defaultTheme });
+		expect(Reflect.get(message, 'theme')).toEqual({ id: 'default', ...defaultTheme });
+		expect(message).toMatchObject({ type: 'load', seq: 3, scene: { id: 'title', js: scene.js, css: scene.css } });
+	});
+
+	it('세대의 테마에 기본 테마가 없으면 theme 칸 없이 보낸다', () => {
+		const message = loadMessage(3, scene, { brand: { css: `${GEN}/themes/brand/theme-e.css`, fonts: [] } });
+		expect('theme' in message).toBe(false);
+		expect('theme' in loadMessage(3, scene, {})).toBe(false);
 	});
 });
 

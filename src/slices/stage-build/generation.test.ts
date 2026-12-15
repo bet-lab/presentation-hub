@@ -718,6 +718,15 @@ describe('플레이어를 넣은 화면의 세대', () => {
 		]);
 	});
 
+	it('장면 화면은 세대의 테마를 세대 주소로 바꿔 id 순으로 싣는다(장면에 걸 기본 테마를 고르는 데 쓴다)', () => {
+		const themes = stageScreen(current).generation?.themes;
+		expect(themes).toEqual({
+			default: { css: '/g/0123456789abcdef/themes/default/theme-q.css', fonts: ['/g/0123456789abcdef/themes/default/fonts/a.woff2'] },
+			plain: { css: '/g/0123456789abcdef/themes/plain/theme-p.css', fonts: [] }
+		});
+		expect(Object.keys(themes ?? {})).toEqual(['default', 'plain']);
+	});
+
 	it('시험용 페이지는 플레이어 문서와 파일 이름, 세대 주소로 바꾼 장면·테마(id 순), 장면 메타, 연 덱, 처음 그릴 정지 자리를 싣는다', () => {
 		const page = embedPage(current, deck, 2);
 		expect(page.generation).toEqual({
