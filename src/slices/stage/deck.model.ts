@@ -1,19 +1,6 @@
-import type {
-	ChunkUrl,
-	DeckSource,
-	Detail,
-	FieldName,
-	LoadSeq,
-	LogicalCanvas,
-	Progress,
-	SceneName,
-	SceneProps,
-	SceneTime,
-	SegmentIndex,
-	Seed,
-	StopIndex,
-	ThemeName
-} from './canvas.values.ts';
+import type { LogicalCanvas } from './canvas.values.ts';
+import type { DeckSource, Detail, FieldName, SegmentIndex, StopIndex, ThemeName } from './deck.values.ts';
+import type { ChunkUrl, LoadSeq, Progress, SceneName, SceneProps, SceneTime, Seed } from './scene-input.values.ts';
 import type { NoReplyTarget, SceneChunks } from './load.model.ts';
 
 // 허브 화면이 플레이어에 보내는 deck·key·theme 과 읽지 못한 deck 의 거절, 편 덱의 정지 자리, 테마를 건 결과.

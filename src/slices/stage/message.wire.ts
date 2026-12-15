@@ -1,25 +1,20 @@
 // 경계. 허브 화면과 플레이어가 주고받는 메시지, 장면 청크의 모듈, 구운 HTML 의 매체 표를 읽고 쓴다.
 import type { Mount, SceneInput } from '@presentation-hub/scene-kit/core';
 import * as v from 'valibot';
+import { InvalidCanvas, LogicalCanvas, MediaHash } from './canvas.values.ts';
+import { DeckSource, FieldName, StopIndex, ThemeName } from './deck.values.ts';
 import {
 	ChunkUrl,
-	DeckSource,
-	FieldName,
-	InvalidCanvas,
 	InvalidValue,
 	LoadSeq,
-	LogicalCanvas,
-	MediaHash,
 	Mode,
 	Phase,
 	Progress,
 	SceneName,
 	SceneProps,
 	SceneTime,
-	Seed,
-	StopIndex,
-	ThemeName
-} from './canvas.values.ts';
+	Seed
+} from './scene-input.values.ts';
 import {
 	DeckMessage,
 	DeckRejected,

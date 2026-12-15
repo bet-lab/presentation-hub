@@ -1,4 +1,5 @@
-import type { ChunkUrl, FontTimeout, ThemeName } from './canvas.values.ts';
+import type { FontTimeout, ThemeName } from './deck.values.ts';
+import type { ChunkUrl } from './scene-input.values.ts';
 import { themeCandidates } from './deck.decide.ts';
 import {
 	FontsUnavailable,

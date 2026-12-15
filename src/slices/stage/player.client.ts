@@ -1,15 +1,8 @@
 import { holdMotions, stageMotions, type Motions } from './animations.client.ts';
 import { BootRejected, type Boot } from './boot.model.ts';
 import { readBoot } from './boot.wire.ts';
-import {
-	Detail,
-	ThemeName,
-	type FontTimeout,
-	type LoadSeq,
-	type SceneName,
-	type SegmentIndex,
-	type StopIndex
-} from './canvas.values.ts';
+import { Detail, ThemeName, type FontTimeout, type SegmentIndex, type StopIndex } from './deck.values.ts';
+import type { LoadSeq, SceneName } from './scene-input.values.ts';
 import { moveStop, referenceInput, stopAt } from './deck.decide.ts';
 import {
 	DeckMessage,

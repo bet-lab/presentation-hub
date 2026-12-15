@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import type { Motion, Motions } from './animations.client.ts';
-import { FontTimeout, InvalidValue } from './canvas.values.ts';
+import { FontTimeout } from './deck.values.ts';
+import { InvalidValue } from './scene-input.values.ts';
 import { createPlayer, type PlayerMessageEvent, type PlayerOptions, type PlayerWindow } from './player.client.ts';
 
 // 플레이어가 deck 을 펴서 정지 자리 하나를 그 덱의 테마로 그리고, 테마와 글꼴이 준비되면 stop 으로 답한다.

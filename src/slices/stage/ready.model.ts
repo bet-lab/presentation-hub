@@ -1,4 +1,4 @@
-import type { Detail } from './canvas.values.ts';
+import type { Detail } from './deck.values.ts';
 
 // 준비됨(settle)의 결과. 이동 하나의 장면들이 다 그려지고, 문서의 글꼴과 프레임 둘을 지났는지다.
 

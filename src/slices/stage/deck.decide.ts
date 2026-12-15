@@ -1,4 +1,5 @@
-import { InvalidValue, Mode, Phase, StopCount, ThemeName, type StopIndex } from './canvas.values.ts';
+import { StopCount, ThemeName, type StopIndex } from './deck.values.ts';
+import { InvalidValue, Mode, Phase } from './scene-input.values.ts';
 import { FirstStop, LastStop, NextStop, PreviousStop, type DeckPlan, type StopMove, type StopPlan } from './deck.model.ts';
 import { StageInput } from './load.model.ts';
 

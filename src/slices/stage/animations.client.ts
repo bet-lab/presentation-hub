@@ -1,4 +1,4 @@
-import type { SceneTime } from './canvas.values.ts';
+import type { SceneTime } from './scene-input.values.ts';
 
 // 무대의 CSS 움직임을 엔진의 시계에 맞춘다. 브라우저 시계로 도는 @keyframes 애니메이션과 전환은 요소가 생긴 때나 속성이 바뀐 때부터
 // 흐르므로, 그대로 두면 같은 정지 자리도 어느 길로 왔는지에 따라 다른 화면이 된다. 그래서 기준 화면으로 갈 때는 애니메이션을 멈춰

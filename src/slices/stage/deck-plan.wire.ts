@@ -1,19 +1,9 @@
 // 경계. 덱을 펴는 함수(배선이 timeline 의 expandDeck 을 넘긴다)가 내는 JSON 을 읽는다.
 // 이 슬라이스는 timeline 을 import할 수 없으므로 무대가 읽는 칸만 여기 다시 적는다. timeline 의 TimelineJson·TimelineRejectedJson 이
 // 이 꼴에 들어맞는지는 배선(src/apps/player/main.ts)의 타입 검사가 본다.
-import {
-	Detail,
-	InvalidCanvas,
-	InvalidValue,
-	LogicalCanvas,
-	Progress,
-	SceneName,
-	SceneProps,
-	SceneTime,
-	SegmentIndex,
-	Seed,
-	ThemeName
-} from './canvas.values.ts';
+import { InvalidCanvas, LogicalCanvas } from './canvas.values.ts';
+import { Detail, SegmentIndex, ThemeName } from './deck.values.ts';
+import { InvalidValue, Progress, SceneName, SceneProps, SceneTime, Seed } from './scene-input.values.ts';
 import { DeckPlan, PlanRejected, StopPlan } from './deck.model.ts';
 
 /** 편 덱에서 무대가 읽는 칸. 정지 자리의 at 은 기준 시각(초)이고 segment 는 구간 번호(0부터)다 */

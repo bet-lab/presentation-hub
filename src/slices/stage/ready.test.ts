@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { Detail } from './canvas.values.ts';
+import { Detail } from './deck.values.ts';
 import type { StageEffects } from './effects.client.ts';
 import { createReadiness } from './ready.client.ts';
 import { SettleCancelled, SettleFailed, SettleTimedOut, Settled, type SettleResult } from './ready.model.ts';

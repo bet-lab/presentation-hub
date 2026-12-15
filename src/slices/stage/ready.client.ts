@@ -1,4 +1,4 @@
-import { Detail } from './canvas.values.ts';
+import { Detail } from './deck.values.ts';
 import type { StageEffects } from './effects.client.ts';
 import { errorMessage } from './message.wire.ts';
 import { SettleCancelled, SettleFailed, SettleTimedOut, Settled, type SettleResult } from './ready.model.ts';

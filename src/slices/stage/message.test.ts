@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { FontTimeout } from './canvas.values.ts';
+import { FontTimeout } from './deck.values.ts';
 import { Load, LoadRejected, NoReplyTarget, ReplyTarget } from './load.model.ts';
 import { readLoad } from './message.wire.ts';
 import { createPlayer, type PlayerMessageEvent, type PlayerWindow } from './player.client.ts';

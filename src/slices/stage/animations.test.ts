@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { holdMotions, resumeMotions, type Motion, type Motions } from './animations.client.ts';
-import { InvalidValue, SceneTime } from './canvas.values.ts';
+import { InvalidValue, SceneTime } from './scene-input.values.ts';
 
 // 기준 화면에서 무대의 CSS 움직임을 엔진의 시계에 맞추는 일. 움직임은 문서의 Animation 대신 같은 면의 가짜다.
 

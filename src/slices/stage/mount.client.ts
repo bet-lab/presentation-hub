@@ -1,5 +1,6 @@
 import type { SceneInput } from '@presentation-hub/scene-kit/core';
-import { InvalidViewSize, ThemeName, ViewSize, type LogicalCanvas } from './canvas.values.ts';
+import { InvalidViewSize, ViewSize, type LogicalCanvas } from './canvas.values.ts';
+import { ThemeName } from './deck.values.ts';
 import type { NoTheme } from './deck.model.ts';
 import { fitCanvas } from './fit.decide.ts';
 import type { SceneModule } from './message.wire.ts';

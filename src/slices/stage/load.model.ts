@@ -1,16 +1,6 @@
-import type {
-	ChunkUrl,
-	FieldName,
-	LoadSeq,
-	LogicalCanvas,
-	Mode,
-	Phase,
-	Progress,
-	SceneName,
-	SceneProps,
-	SceneTime,
-	Seed
-} from './canvas.values.ts';
+import type { LogicalCanvas } from './canvas.values.ts';
+import type { FieldName } from './deck.values.ts';
+import type { ChunkUrl, LoadSeq, Mode, Phase, Progress, SceneName, SceneProps, SceneTime, Seed } from './scene-input.values.ts';
 
 // 허브 화면이 플레이어에 보내는 load 하나와, 읽지 못한 load 의 거절.
 
