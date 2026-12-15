@@ -215,7 +215,9 @@ describe('금지 API', () => {
 			'const run = (f: Function): unknown => f',
 			"const a = import('./a.ts')",
 			'const b = (n: string) => import(`./parts/${n}.ts`)',
-			"const c = Reflect.get(target, 'value')"
+			"const c = Reflect.get(target, 'value')",
+			// 타입 멤버의 이름은 부르는 것이 아니다
+			'type T = { eval: number; setTimeout(): void }'
 		].join(';\n');
 		expect(await inTs(code), '.ts').toEqual({ apis: [] });
 		expect(await inSvelte(code), 'Svelte').toEqual({ apis: [] });

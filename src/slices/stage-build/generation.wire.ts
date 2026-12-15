@@ -236,8 +236,14 @@ const forbiddenMessage = (api: string, file: string): string => {
 	if (api === 'import()') {
 		return `${file}에서 문자열이 아닌 이름으로 import() 를 부른다. 불러올 모듈을 문자열이나 템플릿 글로 적는다.`;
 	}
-	if (api === 'eval' || api === 'Function' || api === 'Reflect.get' || api.endsWith('[…]')) {
-		return `${file}에서 ${api} 를 쓴다. 글을 코드로 돌리거나 계산한 이름으로 전역 객체를 읽으면 금지 API 검사가 볼 수 없다. 이름을 그대로 적는다.`;
+	if (api === 'Reflect.get' || api.endsWith('[…]')) {
+		return (
+			`${file}에서 ${api} 를 쓴다. 전역 객체나 시계·난수 객체(Math 등)를 계산한 이름으로 읽으면 금지 API 검사가 무엇을 읽는지 볼 수 없다. ` +
+			'Math.sin 처럼 이름을 그대로 적거나, 고를 함수를 객체에 담아 그 객체에서 꺼낸다. self 라는 지역 이름은 다른 이름으로 바꾼다.'
+		);
+	}
+	if (api === 'eval' || api === 'Function') {
+		return `${file}에서 ${api} 를 쓴다. 글을 코드로 돌리면 금지 API 검사가 볼 수 없다. 코드를 그대로 적는다.`;
 	}
 	if (api === 'svelte/transition' || api === 'svelte/animate' || /^(?:transition|in|out|animate):/.test(api)) {
 		return (

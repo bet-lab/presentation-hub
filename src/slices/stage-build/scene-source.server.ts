@@ -608,11 +608,15 @@ const scanSvelteAst = (root: unknown): string[] => {
 		}
 		const node = value;
 		if (node.type === 'Identifier' && typeof node.name === 'string' && FORBIDDEN_GLOBALS.has(node.name)) {
-			// 객체 리터럴의 열쇠와 클래스 멤버 이름은 부르는 것이 아니다. 구조 분해({ setTimeout: t } = window)는 읽는 것이다
+			// 객체 리터럴의 열쇠, 클래스 멤버와 타입 멤버의 이름은 부르는 것이 아니다. 구조 분해({ setTimeout: t } = window)는 읽는 것이다
 			const objectKey =
 				parent?.type === 'Property' && key === 'key' && parent.computed !== true && grand?.type === 'ObjectExpression';
 			const memberName =
-				(parent?.type === 'MethodDefinition' || parent?.type === 'PropertyDefinition') && key === 'key';
+				(parent?.type === 'MethodDefinition' ||
+					parent?.type === 'PropertyDefinition' ||
+					parent?.type === 'TSPropertySignature' ||
+					parent?.type === 'TSMethodSignature') &&
+				key === 'key';
 			if (!objectKey && !memberName) found.push(node.name);
 		}
 		if (node.type === 'MemberExpression') {
