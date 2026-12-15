@@ -4,18 +4,27 @@ import { unlessNavigating } from '../helpers/navigating.ts';
 // playwright.config.ts 의 서버는 기본 예제 내용(examples/content)을 가리킨다. 이 시험은 내용을 고치지 않는다.
 // 목록은 장면 id 순이다.
 
-test('/scenes/ 에 title 과 sample-card 가 보이고, 고르면 플레이어가 그 장면을 그린다', async ({ page }) => {
+// 목록의 첫 장면(허브의 pan-board)이 preview.json 으로 그리는 제목
+const FIRST_TITLE = '작은 규칙이 무늬가 되기까지';
+
+test('/scenes/ 에 허브의 기본 장면 넷과 sample-card 가 보이고, 고르면 플레이어가 그 장면을 그린다', async ({ page }) => {
 	const response = await page.goto('/scenes/');
 	expect(response?.status()).toBe(200);
 	const items = page.getByTestId('scene-item');
-	await expect(items).toHaveText(['sample-card', 'title']);
+	await expect(items).toHaveText(['pan-board', 'placeholder', 'sample-card', 'title', 'two-column']);
 	await expect(page.getByTestId('build-error')).toHaveCount(0);
 
 	const player = page.frameLocator('[data-testid="scene-player"]');
 	// 처음에는 첫 장면을 그린다
+	await expect(player.locator('h2')).toHaveText(FIRST_TITLE);
+	await expect(page.getByTestId('scene-player')).toHaveAttribute('data-mounted', 'pan-board');
+	await expect(items.filter({ hasText: 'pan-board' })).toHaveAttribute('aria-pressed', 'true');
+
+	await items.filter({ hasText: 'sample-card' }).click();
 	await expect(player.locator('h2')).toHaveText('에너지와 공간');
 	await expect(page.getByTestId('scene-player')).toHaveAttribute('data-mounted', 'sample-card');
 	await expect(items.filter({ hasText: 'sample-card' })).toHaveAttribute('aria-pressed', 'true');
+	await expect(items.filter({ hasText: 'pan-board' })).toHaveAttribute('aria-pressed', 'false');
 
 	// 1280×720 논리 캔버스가 iframe 의 폭에 맞춰 줄거나 늘어난다
 	const frame = await page.getByTestId('scene-player').boundingBox();
@@ -42,14 +51,17 @@ test('플레이어 문서가 받는 응답에 Tailwind 변수(--tw-)가 없다',
 	});
 	await page.goto('/scenes/');
 	const player = page.frameLocator('[data-testid="scene-player"]');
+	await expect(player.locator('h2')).toHaveText(FIRST_TITLE);
+	await page.getByTestId('scene-item').filter({ hasText: 'sample-card' }).click();
 	await expect(player.locator('h2')).toHaveText('에너지와 공간');
 	await page.getByTestId('scene-item').filter({ hasText: 'title' }).click();
 	await expect(player.locator('h1')).toHaveText('발표 허브');
 
 	const received = await Promise.all(bodies);
 	const paths = received.map((r) => new URL(r.url).pathname);
-	// 플레이어 문서, 그 스크립트, 두 장면의 청크와 스타일을 받았다
+	// 플레이어 문서, 그 스크립트, 세 장면의 청크와 스타일을 받았다
 	expect(paths.some((p) => p.endsWith('/player.html'))).toBe(true);
+	expect(paths.some((p) => /\/scenes\/pan-board-[^/]+\.js$/.test(p))).toBe(true);
 	expect(paths.some((p) => /\/scenes\/title-[^/]+\.js$/.test(p))).toBe(true);
 	expect(paths.some((p) => /\/scenes\/sample-card-[^/]+\.js$/.test(p))).toBe(true);
 	expect(paths.some((p) => p.endsWith('.css'))).toBe(true);
@@ -120,7 +132,7 @@ test('플레이어 파일이 바뀐 세대가 오면 새 문서가 다 읽힐 �
 	});
 
 	await page.goto('/scenes/');
-	await expect(page.getByTestId('scene-player')).toHaveAttribute('data-mounted', 'sample-card');
+	await expect(page.getByTestId('scene-player')).toHaveAttribute('data-mounted', 'pan-board');
 	const first = await page.getByTestId('scene-list').getAttribute('data-generation');
 	if (first === null || first === '') throw new Error('지금 세대를 읽지 못했다');
 	const player = await playerFrame(page);
@@ -168,6 +180,6 @@ test('플레이어 파일이 바뀐 세대가 오면 새 문서가 다 읽힐 �
 	release();
 	await expect.poll(() => unlessNavigating(() => player.evaluate(() => Reflect.get(window, '__mark') ?? null))).toBeNull();
 	await expect.poll(() => unlessNavigating(() => player.evaluate(() => Number(Reflect.get(window, '__loads'))))).toBe(1);
-	await expect(page.frameLocator('[data-testid="scene-player"]').locator('h2')).toHaveText('에너지와 공간');
+	await expect(page.frameLocator('[data-testid="scene-player"]').locator('h2')).toHaveText(FIRST_TITLE);
 	expect(await loadsAfterProbe(page, player)).toBe(1);
 });

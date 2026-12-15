@@ -28,13 +28,16 @@ const writeScene = (root: string, name: string, files: string[]): void => {
 };
 
 describe('scanScenes', () => {
-	it('기본 예제 폴더에서 title 과 sample-card 를 얻는다', async () => {
+	it('기본 예제 폴더에서 허브의 기본 장면 넷과 sample-card 를 얻는다', async () => {
 		const result = await scan({});
 		expect(result.ok).toBe(true);
 		if (!result.ok) return;
 		expect(result.list.scenes.map((s) => [s.id, s.root, s.entry])).toEqual([
+			['pan-board', 'hub', 'svelte'],
+			['placeholder', 'hub', 'svelte'],
 			['sample-card', 'content', 'svelte'],
-			['title', 'hub', 'svelte']
+			['title', 'hub', 'svelte'],
+			['two-column', 'hub', 'svelte']
 		]);
 		const title = result.list.scenes.find((s) => s.id === 'title');
 		expect(title?.dir).toBe(join(HUB, 'src/scenes/title'));
@@ -61,7 +64,7 @@ describe('scanScenes', () => {
 	it('scenes 폴더가 없는 내용 폴더는 허브 장면만 얻는다', async () => {
 		mkdirSync(join(tmp, 'content'));
 		const result = await scan({ PRESENTATION_CONTENT: join(tmp, 'content') });
-		expect(result.ok && result.list.scenes.map((s) => s.id)).toEqual(['title']);
+		expect(result.ok && result.list.scenes.map((s) => s.id)).toEqual(['pan-board', 'placeholder', 'title', 'two-column']);
 	});
 
 	it('운영체제 파일과 쓰다 만 폴더와 파일은 건너뛴다', async () => {
@@ -103,11 +106,14 @@ describe('scanScenes', () => {
 				'css-motion',
 				'lerp-card',
 				'media-card',
+				'pan-board',
+				'placeholder',
 				'probe-media',
 				'progress-part',
 				'raw-canvas',
 				'sample-card',
 				'title',
+				'two-column',
 				'webgl-probe'
 			]);
 			// 허브의 작업 공간이 아니라 이 폴더의 잠금 파일로 깔렸다

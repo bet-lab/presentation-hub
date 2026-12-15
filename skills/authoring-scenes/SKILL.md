@@ -58,7 +58,7 @@ scenes/<장면 id>/
 ```
 
 - **id.** 폴더 이름이 장면 id 다. 소문자·숫자 덩어리를 `-` 로 잇는다(`title-card`, `energy-map-2`). 다른 장면을 크게 고친 변형은 원본을 덮어쓰지 않고 `<원본 id>--<변형 이름>` 폴더에 새로 만들고, `scene.ts` 의 `variantOf` 에 원본 id 를 적는다.
-- **겹침.** 허브에도 기본 장면(`title`)이 있다. 같은 id 가 두 곳에 있으면 빌드가 거절한다. `Scene.svelte` 와 `mount.ts` 가 함께 있어도 거절한다.
+- **겹침.** 허브에도 기본 장면(`title`, `two-column`, `pan-board`, `placeholder`)이 있다. 같은 id 가 두 곳에 있으면 빌드가 거절한다. `Scene.svelte` 와 `mount.ts` 가 함께 있어도 거절한다.
 - **`preview.json`.** `props` 와 같은 꼴의 JSON 객체다. 허브는 이 값을 바꾸지 않고 화면으로 보내므로 기기의 경로를 적지 않는다.
 - **장면이 아닌 폴더.** `scene.ts` 나 그리는 파일이 없는 폴더, 이름이 규칙 밖인 폴더는 장면으로 보지 않는다. 장면끼리 함께 쓰는 코드는 이런 폴더(`scenes/_shared/`)에 둔다. `.` 으로 시작하는 폴더와 `node_modules` 아래의 파일은 장면이 import할 수 없다.
 

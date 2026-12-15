@@ -1,0 +1,260 @@
+<script lang="ts">
+	import { mediaUrl, useHold, type SceneInput } from '@presentation-hub/scene-kit';
+	import { followClip, type Clip } from './clip.ts';
+
+	let { props, progress, time, phase, canvas }: SceneInput = $props();
+	const hold = useHold();
+
+	const title = $derived(typeof props.title === 'string' ? props.title : '');
+	const steps = $derived(
+		Array.isArray(props.steps) ? props.steps.map((step) => (typeof step === 'string' ? step : '')) : []
+	);
+	const src = $derived(typeof props.clip === 'string' ? mediaUrl(props.clip) : '');
+	const caption = $derived(typeof props.caption === 'string' ? props.caption : '');
+
+	// 보드의 칸: 단계마다 한 칸, 영상이 있으면 끝에 한 칸. 진행도 0~1 이 첫 칸에서 끝 칸까지 옮겨 간다
+	const stations = $derived(steps.length + (src === '' ? 0 : 1));
+	const shown = $derived(Math.min(1, Math.max(0, progress)));
+	const pan = $derived(stations > 1 ? shown * (stations - 1) : 0);
+	const ticks = $derived(Array.from({ length: stations }, (_, i) => i));
+	/** 칸 i 가 보드의 첫 자리에 얼마나 가까운가(0~1) */
+	const nearness = (i: number): number => Math.max(0, 1 - Math.abs(pan - i));
+
+	let video: HTMLVideoElement | undefined = $state();
+	let clip: Clip | undefined = $state.raw();
+
+	// 영상 요소와 주소가 정해지면 영상을 붙이고, 바뀌거나 장면이 내려가면 놓는다
+	$effect(() => {
+		if (video === undefined || src === '') return;
+		const current = followClip(video, src);
+		clip = current;
+		return () => {
+			current.stop();
+			clip = undefined;
+		};
+	});
+
+	// 입력마다 영상을 장면 시각에 맞추고, 그 입력의 일이 끝날 때까지 준비를 미룬다
+	$effect(() => {
+		if (clip !== undefined) hold(clip.follow(time, phase !== 'idle'));
+	});
+</script>
+
+<!--
+	논리 캔버스 px 로 그린다. 위에서부터 제목, 보드, 진행 줄이다. 제목 자리와 간격, 바깥 여백은 테마의 배치 값을 따른다.
+	보드는 칸을 가로로 늘어놓은 띠를 진행도만큼 옮겨, 지금 칸을 왼쪽 여백 자리에 놓는다. 단계 칸, 진행 줄의 채움과 눈금은
+	진행도만으로 정해지므로 data-progress-part 를 단다. 영상 칸은 장면 시각으로 흐르고, 진행 줄의 표지는 계속 맥박친다
+-->
+<section
+	class="board-scene"
+	style:width="{canvas.width}px"
+	style:height="{canvas.height}px"
+	style:--scene-pan={pan}
+>
+	<h2 data-anchor="heading">{title}</h2>
+
+	<div class="board">
+		<ol class="strip">
+			{#each steps as step, i (i)}
+				<li
+					class="station step"
+					class:current={nearness(i) > 0.5}
+					data-progress-part="station-{i + 1}"
+					style:--scene-index={i}
+					style:opacity={0.4 + 0.6 * nearness(i)}
+				>
+					<span class="number">{String(i + 1).padStart(2, '0')}</span>
+					<span class="text">{step}</span>
+				</li>
+			{/each}
+			{#if src !== ''}
+				<li class="station clip" style:--scene-index={steps.length}>
+					<video bind:this={video} width="640" height="360" muted loop playsinline preload="auto"></video>
+					<p class="caption">{caption}</p>
+				</li>
+			{/if}
+		</ol>
+	</div>
+
+	<div class="rail">
+		<div class="fill" data-progress-part="rail" style:width="{shown * 100}%"></div>
+		{#each ticks as i (i)}
+			<span
+				class="tick"
+				class:passed={i <= pan + 0.001}
+				data-progress-part="tick-{i + 1}"
+				style:left="{stations > 1 ? (i / (stations - 1)) * 100 : 0}%"
+			></span>
+		{/each}
+		<span class="beacon" style:left="{shown * 100}%">
+			<span class="pulse"></span>
+		</span>
+	</div>
+</section>
+
+<style>
+	.board-scene {
+		--scene-pan: 0;
+		--scene-step: 600px;
+		--scene-card: 520px;
+		box-sizing: border-box;
+		display: grid;
+		grid-template-rows: auto minmax(0, 1fr) auto;
+		row-gap: var(--layout-title-gap);
+		padding: var(--layout-title-top) 0 var(--layout-margin-bottom);
+		overflow: hidden;
+		background: var(--color-slide-bg);
+	}
+
+	h2 {
+		justify-self: var(--layout-title-align);
+		box-sizing: border-box;
+		max-width: calc(var(--layout-title-max-width) + var(--layout-margin-left) + var(--layout-margin-right));
+		margin: 0;
+		padding: 0 var(--layout-margin-right) 0 var(--layout-margin-left);
+		font-family: var(--font-heading);
+		font-size: var(--font-title-large);
+		font-weight: var(--font-weight-title);
+		line-height: var(--leading-title-content);
+		letter-spacing: var(--tracking-title-content);
+		text-align: var(--layout-title-align);
+		word-break: keep-all;
+		color: var(--color-text-primary);
+	}
+
+	.board {
+		position: relative;
+		overflow: hidden;
+	}
+
+	.strip {
+		position: absolute;
+		inset: 0;
+		margin: 0;
+		padding: 0;
+		list-style: none;
+		transform: translateX(calc(var(--scene-pan) * var(--scene-step) * -1));
+	}
+
+	.station {
+		--scene-index: 0;
+		position: absolute;
+		top: 50%;
+		left: calc(var(--layout-margin-left) + var(--scene-index) * var(--scene-step));
+		box-sizing: border-box;
+		transform: translateY(-50%);
+		border: 2px solid var(--color-border);
+		border-radius: var(--radius-lg);
+		background: var(--color-surface);
+	}
+
+	.step {
+		display: grid;
+		gap: var(--gap-md);
+		width: var(--scene-card);
+		padding: var(--spacing-8);
+	}
+
+	.step.current {
+		border-color: var(--color-accent);
+	}
+
+	.number {
+		font-family: var(--font-mono);
+		font-size: var(--font-size-lg);
+		font-weight: var(--font-weight-semibold);
+		font-variant-numeric: tabular-nums;
+		color: var(--color-accent);
+	}
+
+	.text {
+		font-size: var(--font-size-xl);
+		font-weight: var(--font-weight-medium);
+		line-height: var(--leading-snug);
+		word-break: keep-all;
+		color: var(--color-text-primary);
+	}
+
+	.clip {
+		display: flex;
+		align-items: flex-end;
+		gap: var(--gap-lg);
+		width: calc(100% - var(--layout-margin-left) - var(--layout-margin-right));
+		padding: var(--spacing-6);
+	}
+
+	video {
+		display: block;
+		flex: none;
+		width: 640px;
+		height: 360px;
+		border-radius: var(--radius-sm);
+		background: var(--color-slide-bg);
+	}
+
+	.caption {
+		margin: 0;
+		font-size: var(--font-size-md);
+		line-height: var(--leading-normal);
+		word-break: keep-all;
+		color: var(--color-text-secondary);
+	}
+
+	.rail {
+		position: relative;
+		height: 4px;
+		margin: var(--spacing-2) var(--layout-margin-right) var(--spacing-2) var(--layout-margin-left);
+		border-radius: var(--radius-full);
+		background: var(--color-border);
+	}
+
+	.fill {
+		height: 100%;
+		border-radius: var(--radius-full);
+		background: var(--color-accent);
+	}
+
+	.tick,
+	.beacon {
+		position: absolute;
+		top: 50%;
+		border-radius: var(--radius-full);
+		transform: translate(-50%, -50%);
+	}
+
+	.tick {
+		width: 8px;
+		height: 8px;
+		background: var(--color-border);
+	}
+
+	.tick.passed {
+		background: var(--color-accent);
+	}
+
+	.beacon {
+		width: 16px;
+		height: 16px;
+		background: var(--color-accent);
+	}
+
+	.pulse {
+		position: absolute;
+		inset: 0;
+		border-radius: var(--radius-full);
+		background: var(--color-accent);
+		animation: pulse 1.8s ease-out infinite;
+	}
+
+	@keyframes pulse {
+		from {
+			opacity: 0.5;
+			transform: scale(1);
+		}
+
+		to {
+			opacity: 0;
+			transform: scale(2.6);
+		}
+	}
+</style>
