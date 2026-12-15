@@ -4,7 +4,7 @@ import { readBoot } from './boot.wire.ts';
 import type { FontTimeout } from './deck.values.ts';
 import type { LoadSeq } from './scene-input.values.ts';
 import { DeckMessage, DeckRejected, DeckReplyTarget, KeyPress, NoTheme, ThemeChange } from './deck.model.ts';
-import { createDeckPlayer, type Job } from './deck-player.client.ts';
+import { createDeckPlayer } from './deck-player.client.ts';
 import { documentEffects, type StageEffects } from './effects.client.ts';
 import { Load, LoadRejected, ReplyTarget } from './load.model.ts';
 import {
@@ -19,6 +19,7 @@ import {
 	type PlayerReplyJson
 } from './message.wire.ts';
 import { createStageFrame, mountSceneModule, type MountedSceneModule, type StageFrame } from './mount.client.ts';
+import type { Job } from './move-drawing.client.ts';
 import { answerSettle, discardFrame, prepareScene, removePlaced, sameSceneOrThrow, settleOn, type Placed, type Prepared } from './place.client.ts';
 import { createReadiness } from './ready.client.ts';
 import type { Ease, ExpandDeck, KeyCommand, MoveProgress, PlaybackInitial, PlaybackStep } from './ports.ts';

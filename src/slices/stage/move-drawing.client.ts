@@ -1,0 +1,679 @@
+import type { Motions } from './animations.client.ts';
+import { Detail, ThemeName, type FontTimeout, type StopIndex } from './deck.values.ts';
+import { InvalidValue, type SceneProps } from './scene-input.values.ts';
+import { stopAt } from './deck.decide.ts';
+import { NoTheme, type DeckMessage, type DeckPlan, type ThemeNotice } from './deck.model.ts';
+import type { StageEffects } from './effects.client.ts';
+import { readMoveProgress } from './frame.wire.ts';
+import type { StageInput } from './load.model.ts';
+import { errorMessage, sceneInputJson } from './message.wire.ts';
+import type { ViewSource } from './mount.client.ts';
+import { LOAD_TIMEOUT_MS } from './place.client.ts';
+import type { Readiness } from './ready.client.ts';
+import { SettleCancelled, SettleFailed, type SettleResult } from './ready.model.ts';
+import type { MoveProgress, TimelineJson } from './ports.ts';
+import { frameSegments } from './segment.decide.ts';
+import type { Frame, SegmentDraw } from './segment.model.ts';
+import { createSegmentScreen, type Fresh, type Screen, type Segment } from './segment-screen.client.ts';
+import { createThemeStyles } from './theme.client.ts';
+
+// 이동 그리기. 재생의 이동 번호 하나가 낸 프레임들을 화면에 옮기고, 그 이동의 준비됨을 기다려 결과를 알린다. 재생에 사건을 넣고 효과를
+// 실행하는 일은 재생 구동(deck-player.client.ts)이 하고, 이 파일은 그 가운데 frame 과 settle 을 받는다. 구간을 불러오고 올리고 거두는
+// 손은 띄운 구간(segment-screen.client.ts)이다.
+// - 프레임: 이동 번호가 바뀌면 재생 구동이 새 이동을 시작하게 한다(begin). 앞 이동의 일(불러오기, 테마 걸기, 준비됨)을 그만두게 하고
+//   새 일을 시작한다. 같은 번호의 프레임은 그 일을 이어 가며, 불러오기를 다시 시작하지 않고 늘 가장 새 프레임을 그린다. 기다릴 것이
+//   없으면 그 차례 안에 그린다.
+// - settle: 그때 그린 프레임의 모든 구간(앞뒤 구간의 불러오기와 올리기 포함)과 글꼴, 프레임 둘을 기다리고 그 결과를 알린다(settled).
+//   취소(더 새 이동이 왔다)는 알리지 않는다.
+// 프레임 하나는 구간 셋(지금 구간과 그 앞뒤, 전환 중이면 나가는 구간)으로 그린다. 보이는 구간은 하나다(segment.decide.ts 의
+// visibility). 같은 deck 과 같은 테마에서 남는 구간은 다시 올리지 않고 update 하며, 셋 밖의 구간은 destroy 한다. 진행도는 timeline 의
+// 진행도 포트로 얻는다.
+// 지금 구간을 불러오는 대로 화면을 바꿔 보이고, 새로 드는 앞뒤 구간은 그 뒤 불러오는 대로 숨겨 올린다. 구간마다 장면의 약속이 끝나면
+// 무대의 CSS 움직임을 그 구간의 시각에 맞춘다. 어느 구간이든 실패하면 그 구간만 거두고 그 이동은 실패다. 장면 청크는 받은
+// importChunk 로 불러온다(계산한 import() 는 player.client.ts 한 곳에 있다). 일의 번호와 그만두기(begin)와 준비됨은 플레이어가 가진다.
+// update 의 약속에는 부를 때마다 한 번 처리를 건다. 그 결과는 구간에 적어 두고, 그 구간을 맡은 이동이 둔 듣는 쪽으로 알린다.
+
+/** 일 하나: 그 일을 그만두게 하는 신호와 그 일의 번호(준비됨이 이 번호로 묶인다) */
+export type Job = { readonly signal: AbortSignal; readonly move: number };
+
+/** 고른 테마 하나를 이 덱의 테마 목록으로 걸어 본 판정: 그때 낸 알림(theme-unavailable·font-unavailable, 낸 차례) */
+export type Verdict = { readonly chosen: ThemeName; readonly notices: readonly ThemeNotice[] };
+
+/**
+ * 그리는 덱: deck 메시지, 편 덱과 그 JSON(진행도 포트에 넘긴다), 고른 테마, 마지막 테마 판정. 고른 테마는 재생 구동이 바꾸고, 판정은
+ * 이동 그리기가 적는다(재생 구동이 끝 답 앞에 그 알림을 붙인다)
+ */
+export type Showing = {
+	readonly message: DeckMessage;
+	readonly plan: DeckPlan;
+	readonly timeline: TimelineJson;
+	chosen: ThemeName;
+	verdict: Verdict | null;
+};
+
+/** 시작한 이동 하나. 재생 구동이 들고 있다가 그 이동의 프레임과 settle 을 넘긴다 */
+export type Move = {
+	/** 재생의 이동 번호 */
+	readonly number: number;
+	/** 이 이동의 프레임 하나를 그린다 */
+	draw(frame: Frame): void;
+	/** 재생이 이 이동의 settle 을 냈다. 그릴 것을 다 그리면 준비됨을 기다려 결과를 알린다 */
+	settle(): void;
+};
+
+export type MoveDrawingOptions = {
+	root: HTMLElement;
+	view: ViewSource;
+	resolver: (ref: string) => string;
+	importChunk(url: string): Promise<unknown>;
+	styleLoaded(link: HTMLLinkElement): Promise<void>;
+	fontLoaded(link: HTMLLinkElement, url: string): Promise<void>;
+	dropFonts(link: HTMLLinkElement, urls: readonly string[]): void;
+	effects: StageEffects;
+	fontTimeout: FontTimeout;
+	motions(root: HTMLElement): Motions;
+	moveProgress: MoveProgress;
+	readiness: Readiness;
+	/** 새 일을 시작한다. 앞 일을 그만두게 하고(앞 이동의 settle 도 취소한다) 새 일을 돌려준다 */
+	begin(): Job;
+	/** load 길이 올린 장면을 거둔다. 덱의 구간을 화면에 올리는 그때 부른다 */
+	release(): void;
+	/**
+	 * 이동 하나의 준비됨이 끝났다: 준비됨, 시간 넘김, 실패. at 은 그 이동이 마지막으로 그린 프레임의 정지 자리다. 그만둔 이동(더 새
+	 * 이동, 새 deck, 닫기)은 알리지 않는다
+	 */
+	settled(showing: Showing, move: number, at: StopIndex, result: SettleResult): void;
+};
+
+export type MoveDrawing = {
+	/**
+	 * 새 이동을 시작한다. 앞 이동의 일을 그만두게 한다. forward 는 그 이동이 앞으로 가는 이동(다음, 자동 진행)인지다. frame 은 그
+	 * 이동의 첫 프레임이고, 그리는 것은 돌려준 이동의 draw 다
+	 */
+	begin(showing: Showing, move: number, forward: boolean, frame: Frame): Move;
+	/** 올린 구간을 모두 거둔다(load 가 장면을 올린다, 닫는다) */
+	clear(): void;
+	fit(): void;
+};
+
+/** 이동 하나에서 구간 하나를 불러오는 일. fresh 는 끝나면(한도를 넘겨 끝낸 것도) 채우고 promise 도 그때 끝난다. used 는 올렸거나 버렸는지다 */
+type Loading = { readonly promise: Promise<Fresh>; fresh: Fresh | undefined; used: boolean };
+/** 테마: 아직 걸지 않음, 거는 중, 걸었음, 걸다 던짐 */
+type ThemeState = 'unknown' | 'applying' | 'known' | 'failed';
+/**
+ * 이동 하나(재생의 이동 번호 하나)의 일. 같은 번호의 프레임은 이 일을 이어 간다. 이 이동의 테마 판정은 덱(Showing.verdict)에 두고,
+ *   알림은 재생 구동이 끝 답(stop·stop-failed)마다 그 답 바로 앞에 보낸다.
+ * - forward: 앞으로 가는 이동이다(다음, 자동 진행). 지금 구간의 CSS 움직임을 멈추지 않고 다시 흐르게 한다. 건너뛴 이동은 멈춘다.
+ * - noticing: 이 이동의 테마 판정을 아직 기다리는 중이다. 답이 판정 뒤에 가도록 settle 을 기다리게 한다.
+ * - painted: 이 이동의 프레임을 한 번이라도 다 그렸다. currentDrawn: 지금 구간을 이 이동에서 그렸다(처음 그릴 때는 입력이 같아도 그린다).
+ * - tracks: 구간마다 이 이동이 기다리는 것(Tracking). settle 이 그 가운데 그때까지 끝나지 않은 것을 기다린다.
+ * - removed: 이 이동에서 실패해 거둔 구간. 같은 이동의 뒤 프레임은 다시 올리지 않는다. failure 는 이 이동의 첫 실패의 글이다.
+ * - flowing: 이 이동에서 움직임을 흐르게 한 구간. 앞으로 가는 동안의 프레임마다 다시 맞추거나 흐르게 하지 않는다.
+ * - broken: 화면을 둔 답(stop 으로 이어진 준비됨, 시간 넘김) 뒤에 그리지 못한 구간. 화면은 그대로 두고 이 이동에서는 더 update 하지
+ *   않는다. 답으로 알릴 길이 없어 콘솔에 한 번 적는다.
+ * - answered: 이 이동의 끝 답. 실패로 답한 뒤 실패한 구간은 거두고, 화면을 둔 답 뒤에 실패한 구간은 둔다(broken).
+ */
+type MoveWork = {
+	readonly showing: Showing;
+	readonly job: Job;
+	readonly move: number;
+	readonly forward: boolean;
+	frame: Frame;
+	draws: readonly SegmentDraw[];
+	themeState: ThemeState;
+	theme: ThemeName | NoTheme;
+	noticing: boolean;
+	painted: boolean;
+	currentDrawn: boolean;
+	readonly loads: Map<number, Loading>;
+	readonly tracks: Map<number, Tracking>;
+	readonly removed: Set<number>;
+	readonly flowing: WeakSet<Segment>;
+	readonly broken: Set<number>;
+	failure: string | null;
+	settleAsked: boolean;
+	settling: boolean;
+	answered: Answered;
+};
+/** 이동의 끝 답: 아직 없음, 화면을 둔 답(준비됨, 시간 넘김), 실패 */
+type Answered = 'none' | 'kept' | 'failed';
+/**
+ * 이동 하나가 구간 하나에서 기다리는 것.
+ * - pending: 이 이동이 그 구간에서 시작해 아직 끝나지 않은 그리기와 그 뒤의 움직임 맞추기의 약속. 끝나면 뺀다. 거절된 것은 남아,
+ *   준비됨이 그 거절을 본다. 준비됨이 기다릴 것을 모은 뒤에 시작한 update 의 약속은 넣지 않는다.
+ * - gate: 이 이동이 시작하지 않았지만 끝나야 하는 것(올릴 때의 첫 그리기, 앞 이동이 시작한 가장 새 update)을 기다리는 약속. 구간마다
+ *   하나만 두고 pending 에도 넣는다. 프레임마다 늘지 않는다.
+ * - adopted: 이 이동이 그 구간을 그리지 않고 맡았다. 앞 이동이 시작한 가장 새 update 를 이어 기다린다.
+ * - drew: 이 이동이 시작한 그리기 가운데 update 까지 끝난 것이 있다(올리기는 update 가 없어 올린 때부터 참이다). 첫 그리기도 끝나
+ *   있으면 이 이동의 프레임 하나가 그려진 것이다.
+ */
+type Tracking = {
+	readonly pending: Set<Promise<unknown>>;
+	gate: { readonly promise: Promise<void>; resolve(): void; reject(reason: Error): void } | null;
+	adopted: boolean;
+	drew: boolean;
+};
+
+const sameTheme = (a: ThemeName | NoTheme, b: ThemeName | NoTheme): boolean =>
+	a instanceof ThemeName ? b instanceof ThemeName && a.is(b) : !(b instanceof ThemeName);
+/** props 를 값으로 견준다. 프레임마다 같은 편 덱의 props 를 그대로 넘기므로 같은 객체면 글로 바꾸지 않는다 */
+const sameProps = (a: SceneProps, b: SceneProps): boolean =>
+	a === b || a.entries === b.entries || JSON.stringify(a.entries) === JSON.stringify(b.entries);
+/** 장면에 넘길 입력이 값으로 같은지 */
+const sameInput = (a: StageInput, b: StageInput): boolean =>
+	a.time.seconds === b.time.seconds &&
+	a.progress.value === b.progress.value &&
+	a.phase.name === b.phase.name &&
+	a.mode.name === b.mode.name &&
+	a.seed.value === b.seed.value &&
+	a.canvas.width === b.canvas.width &&
+	a.canvas.height === b.canvas.height &&
+	sameProps(a.props, b.props);
+const asError = (error: unknown): Error => (error instanceof Error ? error : new Error(errorMessage(error)));
+
+/** 앞뒤 구간의 실패. 까닭에 그 구간과 장면, 원래 까닭을 싣는다 */
+const neighborError = (draw: SegmentDraw, error: unknown): Error =>
+	new Error(`앞뒤 구간 ${draw.segment.index.value}(장면 ${draw.segment.scene.text})이 준비되지 못했다: ${errorMessage(error)}`);
+
+export function createMoveDrawing(o: MoveDrawingOptions): MoveDrawing {
+	const doc = o.root.ownerDocument;
+	const screen = createSegmentScreen({
+		root: o.root,
+		view: o.view,
+		resolver: o.resolver,
+		importChunk: (url) => o.importChunk(url),
+		styleLoaded: (link) => o.styleLoaded(link),
+		motions: (root) => o.motions(root)
+	});
+	const themes = createThemeStyles({
+		doc,
+		styleLoaded: (link) => o.styleLoaded(link),
+		fontLoaded: (link, url) => o.fontLoaded(link, url),
+		dropFonts: (link, urls) => o.dropFonts(link, urls),
+		after: (ms, done) => o.effects.after(ms, done),
+		fontTimeout: o.fontTimeout
+	});
+
+	const aborted = (work: MoveWork): boolean => work.job.signal.aborted;
+
+	/** 지금 구간의 번호: 프레임의 정지 자리가 속한 구간. 프레임은 읽을 때 덱 안의 자리인지 보았다 */
+	const currentIndexOf = (work: MoveWork): number => stopAt(work.showing.plan, work.frame.stop)?.segment.value ?? -1;
+
+	/** 이 이동의 실패를 적는다. 첫 실패만 남긴다. 그만둔 일이나 이미 답한 이동이면 적지 않는다 */
+	const recordFailure = (work: MoveWork, text: string): void => {
+		if (aborted(work) || work.answered !== 'none' || work.failure !== null) return;
+		work.failure = text;
+	};
+
+	/**
+	 * 구간 하나가 실패했다. 그 구간을 거두고 이 이동에서 다시 올리지 않으며 그 까닭을 적는다. 지금 구간은 원래 까닭, 앞뒤 구간은 그
+	 * 구간을 밝힌 까닭이다. 그만둔 일이면 화면을 바꾸지 않는다(더 새 이동이 그 구간을 쓴다). 이미 답한 이동이면 답은 다시 보내지 않고
+	 * 콘솔에 적는다(이동·구간마다 한 번): 실패로 답한 이동이면 그 구간도 거둔다(실패한 구간들의 차례가 달라도 남는 구간이 같다). 화면을
+	 * 둔 답(stop 으로 이어진 준비됨, 시간 넘김) 뒤면 화면을 바꾸지 않고, 그 이동에서는 그 구간을 더 update 하지 않는다
+	 */
+	const failSegment = (work: MoveWork, index: number, draw: SegmentDraw, segment: Segment, error: unknown): Error => {
+		const reason = index === currentIndexOf(work) ? asError(error) : neighborError(draw, error);
+		if (aborted(work)) return reason;
+		if (work.answered === 'failed') {
+			if (!work.removed.has(index)) {
+				work.removed.add(index);
+				screen.remove(index, segment);
+				console.error(`실패로 답한 뒤 구간 ${index}(장면 ${draw.segment.scene.text})도 그리지 못해 거둔다`, reason);
+			}
+			return reason;
+		}
+		if (work.answered === 'kept') {
+			if (!work.broken.has(index)) {
+				work.broken.add(index);
+				console.error(`답한 뒤 구간 ${index}(장면 ${draw.segment.scene.text})을 그리지 못해 이 이동에서는 더 update 하지 않는다`, reason);
+			}
+			return reason;
+		}
+		screen.remove(index, segment);
+		work.removed.add(index);
+		recordFailure(work, reason.message);
+		return reason;
+	};
+
+	/** 앞으로 가는 이동의 지금 구간의 움직임을 흐르게 한다(그 이동에서 한 번) */
+	const flow = (work: MoveWork, segment: Segment): void => {
+		work.flowing.add(segment);
+		screen.flow(segment);
+	};
+
+	/** 이 이동이 그 구간에서 따로 기다리던 것(gate)이 다 끝났으면 그 기다림을 푼다 */
+	const release = (tracking: Tracking, segment: Segment): void => {
+		if (tracking.gate === null || segment.first !== 'done' || (tracking.adopted && segment.latest !== 'done')) return;
+		tracking.pending.delete(tracking.gate.promise);
+		tracking.gate.resolve();
+		tracking.gate = null;
+	};
+
+	/**
+	 * 이 이동이 구간을 맡는다(올렸다, update 했다, 그리지 않고 이어받았다). 그 구간에 이 이동의 듣는 쪽을 두고, 이 이동이 기다릴 것을
+	 * 적는다. 그리기가 끝날 때마다 이 일이 살아 있으면 움직임을 맞춘다:
+	 * - 앞으로 가는 이동의 지금 구간은 이 이동이 시작한 그리기 가운데 어느 것이든 처음 끝난 때(첫 그리기도 끝나 있을 때) 움직임을
+	 *   흐르게 한다(flow). 가장 새 그리기가 아니어도 된다. 약속이 다음 프레임보다 늦게 끝나는 장면에서도 그 이동 안에 흐르기 시작한다.
+	 * - 그 밖의 구간은 가장 새 그리기가 끝난 때 그 입력의 시각에 멈춘다(hold). 멈추는 쪽은 마지막 입력의 화면만 뜻이 있다.
+	 * 거절은 어느 프레임의 약속이든 그 구간의 실패다. 맞추다 던지면 그 이동의 실패로 적는다(화면은 둔다)
+	 */
+	const track = (work: MoveWork, index: number, draw: SegmentDraw, segment: Segment, drawn: 'mounted' | 'updated' | 'kept'): Tracking => {
+		const flows = work.forward && index === currentIndexOf(work);
+		// 멈추려는 일이 맡은 구간은 멈출 때까지 맞춘 것이 아니다. 그 일이 그만둬지면 옛 시각으로 흐르고 있다
+		if (!flows) segment.aligned = false;
+		const tracking: Tracking = work.tracks.get(index) ?? { pending: new Set(), gate: null, adopted: drawn === 'kept', drew: false };
+		work.tracks.set(index, tracking);
+		if (drawn !== 'kept') tracking.adopted = false;
+		if (drawn === 'mounted') tracking.drew = true;
+		let watcher = segment.watcher;
+		if (watcher === null || watcher.owner !== work) {
+			watcher = {
+				owner: work,
+				changed: () => {
+					// 화면을 둔 답 뒤에 실패해 그대로 두기로 한 구간(broken)은 옛 약속이 늦게 끝나도 움직임을 건드리지 않는다
+					if (!aborted(work) && !work.broken.has(index) && segment.first === 'done' && screen.shows(index, segment)) {
+						try {
+							if (flows) {
+								if (tracking.drew && !work.flowing.has(segment)) flow(work, segment);
+							} else if (segment.latest === 'done' && !segment.held) {
+								screen.hold(segment);
+							}
+						} catch (error) {
+							recordFailure(work, errorMessage(error));
+						}
+					}
+					release(tracking, segment);
+				},
+				failed: (error) => {
+					const reason = failSegment(work, index, draw, segment, error);
+					if (tracking.gate !== null) {
+						tracking.gate.reject(reason);
+						tracking.gate = null;
+					}
+					return reason;
+				}
+			};
+			segment.watcher = watcher;
+		}
+		const listening = watcher;
+		// 앞 이동이 본 실패(첫 그리기, 이어받은 가장 새 update)는 이 이동의 실패이기도 하다
+		const broken = typeof segment.first === 'object' ? segment.first : drawn === 'kept' && typeof segment.latest === 'object' ? segment.latest : null;
+		if (broken !== null) {
+			const rejected = Promise.reject(listening.failed(broken.error));
+			rejected.catch(() => {});
+			tracking.pending.add(rejected);
+			return tracking;
+		}
+		if (segment.first === 'pending' || (tracking.adopted && segment.latest === 'pending')) {
+			if (tracking.gate === null) {
+				let resolve = (): void => {};
+				let reject: (reason: Error) => void = () => {};
+				const promise = new Promise<void>((res, rej) => {
+					resolve = res;
+					reject = rej;
+				});
+				promise.catch(() => {});
+				tracking.gate = { promise, resolve, reject };
+				tracking.pending.add(promise);
+			}
+		} else if (drawn === 'kept') {
+			// 기다릴 그리기가 없다. 다음 차례에 움직임을 맞추고, 준비됨이 그 일을 기다리게 한다
+			const aligning: Promise<void> = Promise.resolve().then(() => {
+				tracking.pending.delete(aligning);
+				listening.changed();
+			});
+			tracking.pending.add(aligning);
+		} else {
+			release(tracking, segment);
+		}
+		return tracking;
+	};
+
+	/**
+	 * 구간을 update 한 뒤 부른다. result 는 그 update 가 돌려준 것이다. 그 약속을 이 이동이 그 구간에서 기다리는 것에 넣고, 끝나면 빼며
+	 * 그 구간을 맡은 이동에 알린다. 거절되면, 이 이동이 아직 그 구간을 맡고 있거나 더 새 이동이 그 구간을 다시 그리지 않고 이어받았을
+	 * 때 그 이동의 실패다(그만둔 이동의 옛 update 가 늦게 거절해도 더 새 update 가 쓰는 구간을 거두지 않는다)
+	 */
+	const updated = (work: MoveWork, index: number, draw: SegmentDraw, segment: Segment, result: void | Promise<void>): void => {
+		segment.serial += 1;
+		const serial = segment.serial;
+		segment.latest = 'pending';
+		const tracking = track(work, index, draw, segment, 'updated');
+		const done: Promise<void> = Promise.resolve(result).then(
+			() => {
+				tracking.pending.delete(done);
+				if (segment.serial === serial) segment.latest = 'done';
+				const watcher = segment.watcher;
+				if (watcher === null) return;
+				if (watcher.owner === work) tracking.drew = true;
+				watcher.changed();
+			},
+			(error: unknown) => {
+				const newest = segment.serial === serial;
+				if (newest) segment.latest = { error };
+				const watcher = segment.watcher;
+				if (watcher !== null && (watcher.owner === work || newest)) throw watcher.failed(error);
+				throw asError(error);
+			}
+		);
+		done.catch(() => {});
+		// 준비됨이 기다릴 것을 이미 모았으면(trySettle) 그 뒤의 약속은 모으지 않는다. 그 준비됨이 기다리지 않는 약속이고, 모으면 머무는
+		// 프레임마다 끝나지 않는 약속을 돌려주는 장면에서 끝없이 쌓인다. 늦은 거절은 위의 처리가 그 구간의 실패로 보낸다
+		if (!work.settling) tracking.pending.add(done);
+	};
+
+	/** 올리지 못한 구간(불러오지 못했다, mount 가 던졌다). 이 이동에서 다시 올리지 않고, 그 까닭으로 거절된 약속을 이 구간의 준비로 둔다 */
+	const failUnplaced = (work: MoveWork, index: number, reason: Error): void => {
+		work.removed.add(index);
+		recordFailure(work, reason.message);
+		const rejected = Promise.reject(reason);
+		rejected.catch(() => {});
+		work.tracks.set(index, { pending: new Set([rejected]), gate: null, adopted: false, drew: false });
+	};
+
+	/**
+	 * 이 이동에서 구간 하나를 불러오기 시작한다. 끝나면 그 이동의 가장 새 프레임을 다시 그린다. 한도(LOAD_TIMEOUT_MS) 안에 끝나지 않으면
+	 * 그 불러오기를 그만두게 하고(늦게 온 청크는 버리고 건 장면 스타일은 뗀다) 그 구간을 불러오지 못한 것으로 끝낸다. 준비됨의 한도는
+	 * 그린 뒤부터 세므로, 지금 구간을 그리지 못하게 막는 불러오기는 이 한도가 끝낸다. 그 이동을 그만두면 불러오기도 한도도 거둔다
+	 */
+	const startLoad = (work: MoveWork, draw: SegmentDraw): void => {
+		// 이 불러오기만 그만두게 하는 신호. 이동을 그만둘 때와 한도를 넘긴 때에 그만둔다. 다 불러온 뒤에도 이동을 그만두면 이 신호로
+		// 알려, 불러 두고 아직 올리지 않은 장면의 스타일을 뗀다(띄운 구간의 load)
+		const limit = new AbortController();
+		let end: (fresh: Fresh) => void = () => {};
+		const promise = new Promise<Fresh>((resolve) => {
+			end = resolve;
+		});
+		const loading: Loading = { promise, fresh: undefined, used: false };
+		work.loads.set(draw.segment.index.value, loading);
+		let cancelLimit = (): void => {};
+		const giveUp = (): void => {
+			cancelLimit();
+			limit.abort();
+		};
+		const finished = (fresh: Fresh): void => {
+			// 한도를 넘겨 이미 끝낸 불러오기가 늦게 끝났으면 버린다(그 신호로 그만뒀으므로 거리가 없다)
+			if (loading.fresh !== undefined) return;
+			cancelLimit();
+			loading.fresh = fresh;
+			end(fresh);
+			present(work);
+		};
+		cancelLimit = o.effects.after(LOAD_TIMEOUT_MS, () => {
+			limit.abort();
+			const seconds = LOAD_TIMEOUT_MS / 1000;
+			finished({ error: new Error(`장면 ${draw.segment.scene.text} 를 ${seconds}초 안에 불러오지 못했다(장면 청크와 장면 스타일)`) });
+		});
+		work.job.signal.addEventListener('abort', giveUp, { once: true });
+		void screen.load(work.showing.message, draw, limit.signal).then(finished);
+	};
+
+	/** 불러왔지만 올리지 않은 거리를 버린다. keep 이 참인 구간은 남긴다 */
+	const dropLoads = (work: MoveWork, keep: (index: number) => boolean): void => {
+		for (const [index, loading] of work.loads) {
+			if (loading.used || loading.fresh === undefined || keep(index)) continue;
+			loading.used = true;
+			screen.drop(loading.fresh);
+		}
+	};
+
+	/**
+	 * 테마를 정하고 이 이동의 테마 판정을 덱에 둔다(알림은 재생 구동이 답할 때 보낸다). 화면이 같은 deck 과 같은 고른 테마로 서 있으면 그
+	 * 테마를 바로 쓰고, 걸기를 뒤에서 다시 돌려 판정만 얻는다(건 테마와 글꼴 판정은 기억돼 있어 다시 기다리지 않는다). 아니면 테마를 걸고
+	 * (기다린다) 그 뒤 다시 그린다. 걸다 던지면 이 이동의 실패다. 정해지지 않았으면 false 다
+	 */
+	const settleTheme = (work: MoveWork): boolean => {
+		if (work.themeState === 'known') return true;
+		if (work.themeState !== 'unknown') return false;
+		const { message, chosen } = work.showing;
+		const standing = screen.current();
+		const shown = standing !== null && standing.message === message && standing.chosen.is(chosen) ? standing : null;
+		const judged = (notices: readonly ThemeNotice[]): void => {
+			work.showing.verdict = { chosen, notices };
+		};
+		const failed = (error: unknown): void => {
+			if (aborted(work)) return;
+			work.noticing = false;
+			recordFailure(work, errorMessage(error));
+			trySettle(work);
+		};
+		work.noticing = true;
+		if (shown !== null) {
+			work.theme = shown.theme;
+			work.themeState = 'known';
+			void themes.apply(chosen, message.themes, work.job.signal).then((outcome) => {
+				if (aborted(work)) return;
+				judged(outcome.notices);
+				work.noticing = false;
+				trySettle(work);
+			}, failed);
+			return true;
+		}
+		work.themeState = 'applying';
+		void themes.apply(chosen, message.themes, work.job.signal).then(
+			(outcome) => {
+				if (aborted(work)) return;
+				judged(outcome.notices);
+				work.theme = outcome.theme;
+				work.themeState = 'known';
+				work.noticing = false;
+				present(work);
+			},
+			(error: unknown) => {
+				if (aborted(work)) return;
+				work.themeState = 'failed';
+				failed(error);
+			}
+		);
+		return false;
+	};
+
+	/**
+	 * 이 이동의 가장 새 프레임을 그린다. 테마를 정하고, 화면에 없는 구간을 불러오기 시작하고(같은 이동에서는 한 번만), 지금 구간이 화면에
+	 * 있거나 불러와졌으면 그 프레임으로 화면을 바꾼다: 다른 deck 이나 다른 테마면 앞 화면(load 의 장면도)을 거두고 새로 올리고, 셋 밖의
+	 * 구간을 거두고, 보일지를 맞추고, 지금 구간부터 남은 구간을 update 하거나(입력이 바뀐 구간, 이 이동에서 처음 그리는 지금 구간) 불러온
+	 * 구간을 올린다. 지금 구간을 불러오지 못하면 화면을 바꾸지 않고 그 이동의 실패다. 다 그렸으면 settle 을 시작할 수 있는지 본다
+	 */
+	const paint = (work: MoveWork): void => {
+		if (aborted(work) || !settleTheme(work)) return;
+		const { showing } = work;
+		const { message } = showing;
+		const theme = work.theme;
+		const index = currentIndexOf(work);
+		const standing = screen.current();
+		const kept = standing !== null && standing.message === message && sameTheme(standing.theme, theme) ? standing : null;
+		for (const segmentDraw of work.draws) {
+			const i = segmentDraw.segment.index.value;
+			if (work.removed.has(i) || kept?.segments.has(i) === true || work.loads.has(i)) continue;
+			startLoad(work, segmentDraw);
+		}
+		const wanted = new Set(work.draws.map((d) => d.segment.index.value));
+		if (kept?.segments.has(index) !== true && !work.removed.has(index)) {
+			const fresh = work.loads.get(index)?.fresh;
+			if (fresh === undefined || fresh === null) return;
+			if ('error' in fresh) {
+				// 지금 구간을 불러오지 못했으면 화면을 바꾸지 않는다(그리던 화면이 남는다)
+				dropLoads(work, () => false);
+				recordFailure(work, errorMessage(fresh.error));
+				trySettle(work);
+				return;
+			}
+		}
+		let target: Screen;
+		if (kept === null) {
+			o.release();
+			target = screen.replace(message, theme, showing.chosen);
+		} else {
+			target = kept;
+			target.chosen = showing.chosen;
+			for (const [i, segment] of [...target.segments]) if (!wanted.has(i)) screen.remove(i, segment);
+			// 남겨 둔 구간의 보일지를 먼저 이 프레임에 맞춘다. 지금 구간의 update 가 바로 던져도 앞 프레임에서 보이던 구간이 보인 채 남지 않는다
+			for (const d of work.draws) target.segments.get(d.segment.index.value)?.placed.frame.setVisibility(d.visibility);
+		}
+		const ordered = [...work.draws].sort((a, b) => Number(b.segment.index.value === index) - Number(a.segment.index.value === index));
+		for (const d of ordered) {
+			const i = d.segment.index.value;
+			// 답한 뒤 그리지 못한 구간은 이 이동에서 그대로 둔다(보일지는 위에서 맞췄다)
+			if (work.removed.has(i) || work.broken.has(i)) continue;
+			const isCurrent = i === index;
+			const shown = target.segments.get(i);
+			if (shown !== undefined) {
+				if ((isCurrent && !work.currentDrawn) || !sameInput(shown.input, d.input)) {
+					let result: void | Promise<void> = undefined;
+					let thrown: { readonly error: unknown } | null = null;
+					try {
+						// 견주는 것은 편 덱의 입력이고, 장면에 넘기는 것은 올릴 때 옮긴 props 다
+						result = shown.placed.mounted.update(sceneInputJson(d.input.withProps(shown.props)));
+					} catch (error) {
+						thrown = { error };
+					}
+					if (thrown === null) {
+						shown.input = d.input;
+						shown.held = false;
+						updated(work, i, d, shown, result);
+						if (target.segments.get(i) === shown) screen.note(shown);
+					} else {
+						failSegment(work, i, d, shown, thrown.error);
+					}
+				} else if (!shown.held && !work.tracks.has(i)) {
+					// 앞 이동이 그리고 멈추지 못한 구간(그 일이 그만둬졌다). 이 이동이 그 그리기를 이어 기다려 멈춘다
+					track(work, i, d, shown, 'kept');
+				}
+				if (isCurrent) work.currentDrawn = true;
+				continue;
+			}
+			const loading = work.loads.get(i);
+			if (loading === undefined || loading.used || loading.fresh === undefined) continue;
+			loading.used = true;
+			const fresh = loading.fresh;
+			if (fresh === null) continue;
+			if ('error' in fresh) {
+				failUnplaced(work, i, neighborError(d, fresh.error));
+				continue;
+			}
+			if ('prepared' in fresh) fresh.claim();
+			try {
+				const segment = screen.mount(d, 'prepared' in fresh ? fresh.prepared : fresh.missing, theme, showing.timeline);
+				target.segments.set(i, segment);
+				track(work, i, d, segment, 'mounted');
+				if (target.segments.get(i) === segment) screen.note(segment);
+			} catch (error) {
+				failUnplaced(work, i, isCurrent ? asError(error) : neighborError(d, error));
+			}
+			if (isCurrent) work.currentDrawn = true;
+		}
+		dropLoads(work, (i) => wanted.has(i));
+		work.painted = true;
+		trySettle(work);
+	};
+
+	/** 그린다. 그리다 던지면(뜻밖의 결함) 그 이동의 실패로 적는다 */
+	const present = (work: MoveWork): void => {
+		try {
+			paint(work);
+		} catch (error) {
+			if (aborted(work)) return;
+			recordFailure(work, errorMessage(error));
+			trySettle(work);
+		}
+	};
+
+	/**
+	 * 재생이 settle 을 냈고 그릴 것을 다 그렸으면 준비됨을 기다린다. 이 이동의 테마 판정이 아직이면 기다린다(답이 판정 뒤에 간다). 이미
+	 * 실패했으면 기다리지 않고 실패로 끝낸다. 기다리는 것은 그때 그린 프레임의 구간마다 이 이동이 시작해 아직 끝나지 않은 그리기 전부와,
+	 * 아직 불러오는 구간의 불러오기와 올리기다
+	 */
+	const trySettle = (work: MoveWork): void => {
+		if (!work.settleAsked || work.settling || work.answered !== 'none' || aborted(work) || work.noticing) return;
+		if (work.failure !== null) {
+			work.settling = true;
+			finish(work, new SettleFailed(Detail.of(work.failure)));
+			return;
+		}
+		if (!work.painted) return;
+		work.settling = true;
+		// 이 이동이 시작한 그리기 가운데 지금까지 끝나지 않은 것을 모두 모은다(가는 도중의 프레임에서 시작한 것도). 이 뒤의 프레임(머무는
+		// 틱)이 시작하는 그리기는 이 기다림에 더하지 않는다. 더하면 프레임마다 약속을 돌려주는 장면에서 준비됨이 끝없이 밀린다
+		const pendings: Promise<unknown>[] = [];
+		for (const d of work.draws) {
+			const i = d.segment.index.value;
+			const tracking = work.tracks.get(i);
+			const loading = work.loads.get(i);
+			if (tracking !== undefined) pendings.push(...tracking.pending);
+			else if (loading !== undefined && loading.fresh === undefined) {
+				pendings.push(loading.promise.then(() => Promise.all(work.tracks.get(i)?.pending ?? [])));
+			}
+		}
+		void o.readiness.settle(work.job.move, pendings).then((result) => finish(work, result));
+	};
+
+	/**
+	 * 준비됨의 결과를 이 이동의 끝 답으로 적고 알린다. 이 이동에 적은 실패가 있으면 실패다. 그만둔 일이면(더 새 이동, 새 deck, 닫기)
+	 * 적지도 알리지도 않는다
+	 */
+	const finish = (work: MoveWork, result: SettleResult): void => {
+		if (aborted(work)) return;
+		const outcome = work.failure !== null && !(result instanceof SettleCancelled) ? new SettleFailed(Detail.of(work.failure)) : result;
+		work.answered = outcome instanceof SettleFailed ? 'failed' : 'kept';
+		o.settled(work.showing, work.move, work.frame.stop, outcome);
+	};
+
+	/**
+	 * 이 이동의 프레임 하나를 그린다. 진행도 포트로 지금 구간의 진행도를 얻어 구간 셋을 정하고 그린다. 진행도를 얻지 못하면 그리지 않고
+	 * 그 이동의 실패로 적는다
+	 */
+	const draw = (work: MoveWork, frame: Frame): void => {
+		work.frame = frame;
+		let raw: number;
+		try {
+			raw = o.moveProgress(work.showing.timeline, frame.stop.value, frame.t.value);
+		} catch (error) {
+			recordFailure(work, `진행도를 얻지 못했다: ${errorMessage(error)}`);
+			return;
+		}
+		const progress = readMoveProgress(raw);
+		if (progress instanceof InvalidValue) {
+			recordFailure(work, `진행도 포트가 0–1 밖의 진행도를 돌려주었다: ${raw}`);
+			return;
+		}
+		work.draws = frameSegments(work.showing.plan, frame, progress);
+		present(work);
+	};
+
+	return {
+		begin: (showing, move, forward, frame) => {
+			const work: MoveWork = {
+				showing,
+				job: o.begin(),
+				move,
+				forward,
+				frame,
+				draws: [],
+				themeState: 'unknown',
+				theme: new NoTheme(),
+				noticing: false,
+				painted: false,
+				currentDrawn: false,
+				loads: new Map(),
+				tracks: new Map(),
+				removed: new Set(),
+				flowing: new WeakSet(),
+				broken: new Set(),
+				failure: null,
+				settleAsked: false,
+				settling: false,
+				answered: 'none'
+			};
+			return {
+				number: move,
+				draw: (next) => draw(work, next),
+				settle: () => {
+					work.settleAsked = true;
+					trySettle(work);
+				}
+			};
+		},
+		clear: () => screen.clear(),
+		fit: () => screen.fit()
+	};
+}
