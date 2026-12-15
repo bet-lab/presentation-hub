@@ -396,13 +396,20 @@ export function sceneCssProblems(
 		}
 		for (const part of compiled.unreadable) problems.push(new SceneCssUnreadable(scene, file, part.line, part.detail));
 		const scope = sheet.compiled.scope.name;
-		// 범위를 받지 않은 @keyframes 이름. 원문의 -global- 이름(맨 위와 at 규칙 안)은 아래에서 적힌 이름으로 알리므로 한 번만 센다
+		// 범위를 받지 않은 @keyframes 이름. 원문의 -global- 이름(맨 위와 at 규칙 안)은 아래에서 적힌 이름으로 알리므로 한 번만 센다.
+		// 같은 이름이 여럿이면 같은 줄의 것을 먼저 짝짓고, 남은 것은 이름으로 짝짓는다(Svelte 가 줄바꿈을 지워 줄이 당겨진 때)
 		const writtenGlobal = css.keyframes
-			.map((rule) => rule.name.text)
-			.filter((name) => name.startsWith(GLOBAL_KEYFRAMES_PREFIX))
-			.map((name) => name.slice(GLOBAL_KEYFRAMES_PREFIX.length));
-		for (const keyframes of sheet.compiled.keyframes.filter((rule) => !rule.name.text.startsWith(`${scope}-`))) {
-			const written = writtenGlobal.indexOf(keyframes.name.text);
+			.filter((rule) => rule.name.text.startsWith(GLOBAL_KEYFRAMES_PREFIX))
+			.map((rule) => ({ name: rule.name.text.slice(GLOBAL_KEYFRAMES_PREFIX.length), line: rule.line.number }));
+		const unpaired = sheet.compiled.keyframes
+			.filter((rule) => !rule.name.text.startsWith(`${scope}-`))
+			.filter((rule) => {
+				const same = writtenGlobal.findIndex((written) => written.name === rule.name.text && written.line === rule.line.number);
+				if (same !== -1) writtenGlobal.splice(same, 1);
+				return same === -1;
+			});
+		for (const keyframes of unpaired) {
+			const written = writtenGlobal.findIndex((candidate) => candidate.name === keyframes.name.text);
 			if (written !== -1) {
 				writtenGlobal.splice(written, 1);
 				continue;

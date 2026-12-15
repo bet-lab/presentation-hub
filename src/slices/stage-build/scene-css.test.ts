@@ -484,6 +484,21 @@ describe('장면 밖에 닿는 선택자', () => {
 		['.root :global { @keyframes pulse { to { opacity: 0; } } }', [['global-keyframes', 'pulse', STYLE_LINE]]],
 		// 맨 위의 -global- 이름은 한 번만 알린다
 		['@keyframes -global-pulse { to { opacity: 0; } }', [['global-keyframes', '-global-pulse', STYLE_LINE]]],
+		// 같은 이름을 두 꼴로 적으면 저마다 제 줄로 알린다
+		[
+			lines(':global { @keyframes pulse { to { opacity: 0; } } }', '@keyframes -global-pulse { to { opacity: 0; } }'),
+			[
+				['global-keyframes', 'pulse', STYLE_LINE],
+				['global-keyframes', '-global-pulse', STYLE_LINE + 1]
+			]
+		],
+		[
+			lines('@keyframes -global-pulse { to { opacity: 0; } }', ':global { @keyframes pulse { to { opacity: 0; } } }'),
+			[
+				['global-keyframes', 'pulse', STYLE_LINE + 1],
+				['global-keyframes', '-global-pulse', STYLE_LINE]
+			]
+		],
 		// at 규칙 안과 맨 위의 @keyframes 에는 범위가 붙는다
 		['@media (min-width: 1px) { @keyframes pulse { to { opacity: 0; } } }', []],
 		['@keyframes pulse { to { opacity: 0; } }', []]
