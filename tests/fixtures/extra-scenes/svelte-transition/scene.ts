@@ -6,5 +6,5 @@ export default defineScene({
 	name: 'Svelte 전환 지시자',
 	kind: 'continuous',
 	props: {},
-	beats: [0.5]
+	beats: [0.5, 1]
 });
