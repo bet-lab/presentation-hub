@@ -43,12 +43,15 @@ import {
 	type SceneModule
 } from './message.wire.ts';
 import { createStageFrame, mountSceneModule, type MountedSceneModule, type StageFrame } from './mount.client.ts';
+import { createReadiness, SETTLE_TIMEOUT_MS } from './ready.client.ts';
+import { SettleCancelled, SettleFailed, SettleTimedOut, Settled, type SettleResult } from './ready.model.ts';
 import { createThemeStyles, dropThemeFonts, themeFontLoaded } from './theme.client.ts';
 
 // 플레이어. 부모 창(허브 화면)이 보낸 load·deck 을 받아 장면 청크를 불러오고, 스타일을 건 뒤 무대에 mount 한다.
 // load 는 장면 하나를 테마 없이, deck 은 덱을 펴서 정지 자리 하나를 그 덱의 테마로 그린다.
 // key 는 지금 덱의 정지 자리 사이를 건너뛰고(같은 구간 안이면 장면을 다시 올리지 않고 update 로 그린다), theme 은 지금 자리의
-// 테마를 바꿔 다시 그린다. 덱의 정지 자리를 다 그리면 답하기 전에 무대의 CSS 움직임을 그 자리의 기준 시각에 맞춘다.
+// 테마를 바꿔 다시 그린다. 덱의 정지 자리는 그린다 → 장면의 약속이 끝나면 무대의 CSS 움직임을 그 자리의 기준 시각에 맞춘다 →
+// 그 이동의 준비됨(settle: 글꼴 준비와 프레임 둘)을 기다린다 → 답한다의 차례다.
 // 가장 큰 seq 의 메시지만 화면에 올리고, 늦게 끝난 앞 일의 결과와 답은 버린다. 닫은 뒤에는 아무것도 올리지 않고 답하지 않는다.
 
 export type PlayerMessageEvent = { readonly data: unknown; readonly origin: string; readonly source: unknown };
@@ -124,6 +127,9 @@ export function createPlayer(o: PlayerOptions): { close(): void } {
 	let deck: CurrentDeck | null = null;
 	// 지금 일. 새 일을 시작하거나 닫으면 앞 일을 그만두게 한다(그 일은 올리지 않고 답하지 않는다)
 	let work = new AbortController();
+	// 지금 일의 이동 번호. 새 일마다 하나씩 올린다. 더 큰 번호가 오면 앞 이동의 준비됨(settle)은 취소로 끝난다
+	let moves = 0;
+	const readiness = createReadiness(o.effects);
 	const themes = createThemeStyles({
 		doc,
 		styleLoaded: (link) => o.styleLoaded(link),
@@ -145,11 +151,13 @@ export function createPlayer(o: PlayerOptions): { close(): void } {
 		detach(last.links);
 		last.cancel();
 	};
-	/** 새 일을 시작한다. 앞 일을 그만두게 하고 새 일의 신호를 돌려준다 */
+	/** 새 일을 시작한다. 앞 일을 그만두게 하고(앞 이동의 settle 도 취소한다) 새 일의 신호를 돌려준다 */
 	const begin = (): AbortSignal => {
 		work.abort();
 		dropStaging();
 		work = new AbortController();
+		moves += 1;
+		readiness.begin(moves);
 		return work.signal;
 	};
 
@@ -196,11 +204,51 @@ export function createPlayer(o: PlayerOptions): { close(): void } {
 	};
 
 	/**
-	 * 덱의 정지 자리를 다 그린 뒤(장면의 준비 약속이 끝난 뒤, 답 앞) 무대의 CSS 움직임을 그 자리의 기준 시각에 맞춘다.
+	 * 덱의 정지 자리를 다 그린 뒤(장면의 준비 약속이 끝난 뒤, 글꼴 준비와 프레임 앞) 무대의 CSS 움직임을 그 자리의 기준 시각에 맞춘다.
 	 * @keyframes 애니메이션은 멈춰 기준 시각에 두고 도는 전환은 끝 상태로 넘긴다. load 는 덱의 자리가 아니라 맞추지 않는다
 	 */
 	const hold = (draw: Draw, frame: StageFrame): void => {
 		if (draw.place !== null) holdMotions(o.motions(frame.target), draw.input.time);
+	};
+
+	/**
+	 * 그린 장면의 준비를 기다린다. 장면의 약속(drawn)이 끝나면 그 일이 그만두어지지 않았을 때 움직임을 맞춘다. 덱의 정지 자리는 그 뒤
+	 * 그 이동의 settle 로 글꼴 준비와 프레임 둘까지 기다린다(프레임이 움직임을 맞춘 화면을 그린다). load 는 덱의 이동이 아니라 장면의
+	 * 약속만 기다린다. move 는 그 일을 시작한 begin 이 정한 번호다
+	 */
+	const settleDraw = (
+		draw: Draw,
+		move: number,
+		frame: StageFrame,
+		drawn: Promise<unknown>,
+		signal: AbortSignal
+	): Promise<SettleResult> => {
+		const held = drawn.then(() => {
+			if (!signal.aborted) hold(draw, frame);
+		});
+		if (draw.place !== null) return readiness.settle(move, [held]);
+		return held.then(
+			() => new Settled(),
+			(error: unknown) => new SettleFailed(Detail.of(errorMessage(error)))
+		);
+	};
+
+	/**
+	 * settle 의 결과로 그 일의 답을 보낸다. 준비됨이면 그 일의 답을, 실패면 discard 로 그 장면을 거둔 뒤 까닭을 실은 실패를 보낸다.
+	 * 시간 넘김은 그린 화면을 둔 채 실패를 보낸다. 취소면 답하지 않는다(뒤 이동이 답한다)
+	 */
+	const answer = (result: SettleResult, draw: Draw, discard: () => void): void => {
+		if (result instanceof Settled) {
+			reply(draw.done);
+		} else if (result instanceof SettleFailed) {
+			discard();
+			reply(draw.failed(result.detail.text));
+		} else if (result instanceof SettleTimedOut) {
+			reply(draw.failed(`${SETTLE_TIMEOUT_MS / 1000}초 안에 준비되지 않았다(장면의 준비 약속, 문서의 글꼴, 프레임 둘)`));
+		} else if (!(result instanceof SettleCancelled)) {
+			const unreachable: never = result;
+			return unreachable;
+		}
 	};
 
 	const sameSceneOrThrow = (module: SceneModule, name: SceneName): void => {
@@ -213,6 +261,8 @@ export function createPlayer(o: PlayerOptions): { close(): void } {
 	/** 장면 하나를 올리고 그 일의 답을 보낸다. signal 이 그만두라고 하면 더 올리지 않고 답하지 않는다 */
 	const show = async (draw: Draw, signal: AbortSignal): Promise<void> => {
 		const live = (): boolean => !signal.aborted;
+		// show 와 update 는 그만두지 않은 일에서 기다림 없이 불린다. 그래서 지금 번호가 이 일을 시작한 begin 의 번호다
+		const move = moves;
 		let links: HTMLLinkElement[] = [];
 		let frame: StageFrame | null = null;
 		let mine: Shown | null = null;
@@ -238,12 +288,15 @@ export function createPlayer(o: PlayerOptions): { close(): void } {
 			const mounted = mountSceneModule(frame.target, module, sceneInputJson(draw.input), o.resolver, (m) =>
 				sameSceneOrThrow(m, draw.scene.name)
 			);
-			mine = { mounted, frame, links, place: draw.place };
-			shown = mine;
-			await mounted.ready;
+			const placed: Shown = { mounted, frame, links, place: draw.place };
+			mine = placed;
+			shown = placed;
+			const result = await settleDraw(draw, move, frame, Promise.resolve(mounted.ready), signal);
 			if (!live()) return;
-			hold(draw, frame);
-			reply(draw.done);
+			// 준비 약속이 거절되면 이 일이 올린 장면을 거둔다. 더 새 일이 이미 갈아 끼웠거나 닫았으면 할 일이 없다
+			answer(result, draw, () => {
+				if (shown === placed) clear();
+			});
 		} catch (error) {
 			// 이 일이 올린 것은 거둔다. 더 새 일이 이미 갈아 끼웠거나 닫았으면 둘 다 할 일이 없다
 			if (mine === null) {
@@ -263,13 +316,17 @@ export function createPlayer(o: PlayerOptions): { close(): void } {
 	 * 갈아 끼울 것이라, 장면을 어떻게 할지는 더 새 일이 정한다
 	 */
 	const update = async (here: Shown, draw: Draw, signal: AbortSignal): Promise<void> => {
+		const move = moves;
 		try {
 			// 처음 그리기를 기다리던 일은 다음 key 가 그만두게 했을 수 있다. 그 약속과 이번 update 의 약속을 함께 기다린다
-			await Promise.all([here.mounted.ready, here.mounted.update(sceneInputJson(draw.input))]);
+			const drawn = Promise.all([here.mounted.ready, here.mounted.update(sceneInputJson(draw.input))]);
+			const result = await settleDraw(draw, move, here.frame, drawn, signal);
 			if (signal.aborted) return;
-			hold(draw, here.frame);
-			reply(draw.done);
+			answer(result, draw, () => {
+				if (shown === here) clear();
+			});
 		} catch (error) {
+			// update 가 바로 던졌다
 			if (signal.aborted) return;
 			if (shown === here) clear();
 			reply(draw.failed(errorMessage(error)));
@@ -416,6 +473,7 @@ export function createPlayer(o: PlayerOptions): { close(): void } {
 	return {
 		close: () => {
 			work.abort();
+			readiness.close();
 			deck = null;
 			o.win.removeEventListener('message', onMessage);
 			o.win.removeEventListener('resize', onResize);

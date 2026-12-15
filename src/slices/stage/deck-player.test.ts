@@ -1222,6 +1222,127 @@ describe('같은 구간 안의 이동과 CSS 움직임', () => {
 	});
 });
 
+describe('준비됨(settle) 뒤의 답', () => {
+	it('답이 settle 뒤에 간다(프레임 둘·글꼴 준비 앞에서는 답이 없다). 움직임은 프레임 앞에서 맞춘다', async () => {
+		const fonts = deferred<void>();
+		let replies = (): number => 0;
+		const fake = fakeMotions(() => replies());
+		const h = start({ heldFrames: true, fontsReady: () => fonts.promise, motions: fake.motions });
+		replies = () => h.replies.length;
+		h.send(deckMessage(1, { at: 1 }));
+		await flush();
+		// 장면은 올렸고 움직임도 맞췄지만, 문서의 글꼴이 아직이라 답하지 않는다. 프레임도 아직 세지 않는다
+		expect(themeRoot(h.root).textContent).toBe('a:하나');
+		expect(fake.log).toHaveLength(3);
+		expect(h.replies).toEqual([]);
+		expect(h.frames()).toBe(0);
+		expect(h.timers()).toEqual([15_000]);
+
+		fonts.resolve();
+		await flush();
+		expect(h.replies).toEqual([]);
+		expect(h.frames()).toBe(1);
+		h.frame();
+		await flush();
+		expect(h.replies).toEqual([]);
+		h.frame();
+		await flush();
+		expect(h.replies).toEqual([{ type: 'stop', seq: 1, at: 1 }]);
+		expect(h.timers()).toEqual([]);
+
+		// 같은 구간 안의 update 도 같은 차례다
+		h.send(key('ArrowLeft'));
+		await flush();
+		expect(h.updates).toHaveLength(1);
+		expect(h.replies).toHaveLength(1);
+		h.frame();
+		await flush();
+		h.frame();
+		await flush();
+		expect(h.replies.at(-1)).toEqual({ type: 'stop', seq: 1, at: 0 });
+	});
+
+	it('한도 안에 준비되지 않으면 그린 화면을 둔 채 stop-failed 로 답한다', async () => {
+		const h = start({ fontsReady: () => new Promise<void>(() => {}) });
+		h.send(deckMessage(1, { at: 1 }));
+		await flush();
+		expect(h.replies).toEqual([]);
+		expect(h.timers()).toEqual([15_000]);
+		h.elapse();
+		await flush();
+		expect(h.replies).toEqual([
+			{ type: 'stop-failed', seq: 1, at: 1, message: '15초 안에 준비되지 않았다(장면의 준비 약속, 문서의 글꼴, 프레임 둘)' }
+		]);
+		// 시간 넘김에서는 장면을 거두지 않는다
+		expect(themeRoot(h.root).textContent).toBe('a:하나');
+		// 덱은 남아 다음 key 를 받는다
+		h.send(key('End'));
+		await flush();
+		h.elapse();
+		await flush();
+		expect(h.replies.at(-1)).toEqual(expect.objectContaining({ type: 'stop-failed', seq: 1, at: 2 }));
+		expect(themeRoot(h.root).textContent).toBe('b:둘');
+	});
+
+	it('장면의 준비 약속이 거절되면 그 까닭으로 stop-failed 를 답하고 장면을 거둔다', async () => {
+		const h = start({
+			chunks: {
+				[abs(`${GEN}/scenes/a.js`)]: {
+					...fakeScene('a'),
+					mount: (target: HTMLElement, input: Input) => ({
+						...fakeScene('a').mount(target, input),
+						ready: Promise.reject(new Error('장면이 준비되지 못했다'))
+					})
+				},
+				[abs(`${GEN}/scenes/b.js`)]: fakeScene('b')
+			}
+		});
+		h.send(deckMessage(1, { at: 1 }));
+		await flush();
+		expect(h.replies).toEqual([{ type: 'stop-failed', seq: 1, at: 1, message: '장면이 준비되지 못했다' }]);
+		expect(h.root.children).toHaveLength(0);
+		expect(h.timers()).toEqual([]);
+	});
+
+	it('답이 오기 전에 key 가 쌓이면 뒤 이동이 앞 settle 을 취소하고 마지막 이동만 답한다', async () => {
+		const h = start({ heldFrames: true });
+		h.send(deckMessage(1, { at: 0 }));
+		await flush();
+		// 첫 자리의 settle 이 프레임을 기다린다. 허브는 답을 기다리지 않고 key 를 보낸다
+		expect(h.frames()).toBe(1);
+		h.send(key('ArrowRight'));
+		await flush();
+		h.send(key('ArrowRight'));
+		await flush();
+		h.send(key('ArrowLeft'));
+		await flush();
+		// 앞 이동들의 프레임은 거두고 마지막 이동의 것만 남는다. 한도 타이머도 하나다
+		expect(h.frames()).toBe(1);
+		expect(h.timers()).toEqual([15_000]);
+		expect(h.replies).toEqual([]);
+		h.frame();
+		await flush();
+		h.frame();
+		await flush();
+		expect(h.replies).toEqual([{ type: 'stop', seq: 1, at: 1 }]);
+		expect(themeRoot(h.root).textContent).toBe('a:하나');
+		expect(h.timers()).toEqual([]);
+	});
+
+	it('더 새 deck 이 오면 앞 deck 의 settle 은 답하지 않는다', async () => {
+		const h = start({ heldFrames: true });
+		h.send(deckMessage(1, { at: 1 }));
+		await flush();
+		h.send(deckMessage(2, { at: 2 }));
+		await flush();
+		h.frame();
+		await flush();
+		h.frame();
+		await flush();
+		expect(h.replies).toEqual([{ type: 'stop', seq: 2, at: 2 }]);
+	});
+});
+
 describe('theme: 지금 자리의 테마 바꾸기', () => {
 	it('지금 자리를 고른 테마로 다시 그리고 stop 을 답한다. 고른 테마는 다음 key 에도 남는다', async () => {
 		const h = start();
