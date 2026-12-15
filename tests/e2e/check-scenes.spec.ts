@@ -37,6 +37,7 @@ const once = <T>(make: () => Promise<T>): (() => Promise<T>) => {
 };
 
 const GOOD_SCENES = [
+	'clip-titles',
 	'css-motion',
 	'edge-box',
 	'edge-label',
@@ -99,6 +100,57 @@ const HIDDEN_MEASURE = `<script lang="ts">
 const edgeTitle = (top: number, words: string): string =>
 	`<div style="position:absolute;inset:0;background:white"></div>\n<h1 style="position:absolute;top:${top}px;left:64px;margin:0;font-size:64px;line-height:70.4px">${words}</h1>\n`;
 const NAVY_WORDS = '<span style="color:navy">기온 변화</span>와 에너지 수요';
+
+/**
+ * 글이 다 보이는 제목 넷. 자르지 않는 상자(overflow: visible)에 위 안여백을 둔 제목, 그리고 세로로 잘라 내는 상자 셋: 줄 높이에 맞춘
+ * 상자, 위 안여백 아래로 줄이 다 드는 상자, 높이를 글에 맡기고 줄 높이를 정하지 않은(normal) 큰 글자의 두 줄 글. normal 의 줄 높이는
+ * 글꼴이 정해 글자 크기의 1.2 배보다 낮을 수 있다(글자 100px 에 119px)
+ */
+const CLIP_TITLES = `<article class="board">
+	<div class="open">가나다 ABC gj</div>
+	<div class="fit">가나다 ABC gj</div>
+	<div class="room">가나다 ABC gj</div>
+	<p class="auto">두 줄로 접히는 큰 글</p>
+</article>
+
+<style>
+	.board {
+		display: grid;
+		gap: 32px;
+		justify-items: start;
+		padding: 48px 64px;
+	}
+
+	.open {
+		height: 48px;
+		padding-top: 24px;
+		font-size: 60px;
+		line-height: 72px;
+	}
+
+	.fit {
+		height: 70.4px;
+		overflow: hidden;
+		font-size: 64px;
+		line-height: 70.4px;
+	}
+
+	.room {
+		height: 72px;
+		padding-top: 24px;
+		overflow: hidden;
+		font-size: 60px;
+		line-height: 72px;
+	}
+
+	.auto {
+		width: 760px;
+		margin: 0;
+		overflow: hidden;
+		font-size: 100px;
+	}
+</style>
+`;
 /** 그림 하나를 둔 장면. 미리보기는 시험용 매체의 그림을 가리킨다. img 는 그 그림의 태그다(주소는 {image}) */
 async function writeImageScene(root: string, id: string, img: string): Promise<void> {
 	const dir = join(root, 'scenes', id);
@@ -177,6 +229,8 @@ const good = once(async () => {
 	await writeScene(content.root, 'edge-label', edgeTitle(0, NAVY_WORDS));
 	await writeScene(content.root, 'edge-normal', edgeTitle(0, '기온 변화와 에너지 수요'));
 	await writeScene(content.root, 'edge-box', edgeTitle(20, NAVY_WORDS));
+	// 세로로 잘라 내는 상자도 줄이 다 들면 통과한다
+	await writeScene(content.root, 'clip-titles', CLIP_TITLES);
 	await writeImageScenes(content.root);
 	await linkContent(content.root);
 	return content.root;
@@ -200,7 +254,7 @@ async function keepImages(output: string): Promise<Kept[]> {
 
 /**
  * 그려 보면 걸리는 내용. 시험용 내용의 복사본에 위반 장면(rewind-break, overflow, path-break, missing-media, return-middle,
- * revisit-end, sibling-note, revealed-note, wide-label, nested-title, trim-title, missing-background)을 넣고,
+ * revisit-end, sibling-note, revealed-note, wide-label, nested-title, trim-title, padding-title, flat-title, missing-background)을 넣고,
  * media-card·srcset-card·lazy-card 가 가리키는 그림의 바이트를 그림이 아닌 것으로 바꾸고, lerp-card 와 css-motion 의 미리보기를 틀린 값으로
  * 바꾼다. 타입 오류는 두지 않는다(그려 보는 실패만으로 끝 판정이 실패하는지 본다)
  */
@@ -219,6 +273,8 @@ const bad = once(async () => {
 		'wide-label',
 		'nested-title',
 		'trim-title',
+		'padding-title',
+		'flat-title',
 		'missing-background'
 	]) {
 		await addFixtureScene(content.root, `bad-scenes/${scene}`);
@@ -511,6 +567,27 @@ test.describe('pnpm check:scenes', () => {
 			CANVASES.flatMap((canvas) => steps.map((at) => ['canvas-overflow', canvas, at]))
 		);
 		for (const failure of trimmed) expect(failure.message).toMatch(/div\.title 의 글이 상자를 넘친다\(글 \d+×72, 상자 \d+×48\)/);
+	});
+
+	test('세로로 잘라 내는 상자는 글자 크기 절반의 여유 없이 줄이 들어가는지 본다: 위 안여백 아래로 줄이 다 들지 않는 상자와 글자가 줄보다 큰 상자는 canvas-overflow, 줄이 다 드는 상자와 자르지 않는 제목은 통과', async () => {
+		const failures = failuresOf((await badScenes()).output);
+		const steps = ['진행도 0', '진행도 0.5', '진행도 1'];
+		// 72px 줄을 위 안여백 24px 아래 48px 에 넣는다. 상자(clientHeight)는 72px 이지만 줄이 들 자리는 48px 이다
+		const padded = of(failures, 'padding-title');
+		expect(padded.map((failure) => [failure.rule, failure.canvas, failure.message.split(':')[0]])).toEqual(
+			CANVASES.flatMap((canvas) => steps.map((at) => ['canvas-overflow', canvas, at]))
+		);
+		for (const failure of padded) expect(failure.message).toMatch(/div\.title 의 글이 상자를 넘친다\(글 \d+×\d+, 상자 600×72\)/);
+		// 48px 줄은 48px 상자에 들지만 80px 글자는 들지 않는다
+		const flat = of(failures, 'flat-title');
+		expect(flat.map((failure) => [failure.rule, failure.canvas, failure.message.split(':')[0]])).toEqual(
+			CANVASES.flatMap((canvas) => steps.map((at) => ['canvas-overflow', canvas, at]))
+		);
+		for (const failure of flat) expect(failure.message).toMatch(/div\.title 의 글이 상자를 넘친다\(글 \d+×\d+, 상자 \d+×48\)/);
+		const good = await goodScenes();
+		expect(good.code, good.output).toBe(0);
+		expect(drawnOf(good.output)).toContain('clip-titles');
+		expect(of(failuresOf(good.output), 'clip-titles')).toEqual([]);
 	});
 
 	test('srcset 으로만 둔 그림도 받아지기를 기다리고, 받은 바이트가 그림이 아니면 render-failed', async () => {

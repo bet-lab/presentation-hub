@@ -187,13 +187,24 @@ const overflowsInPage = ({ w, h }: { w: number; h: number }): string | string[] 
 		const lineHeight = style.lineHeight === 'normal' ? fontSize * 1.2 : Number.parseFloat(style.lineHeight);
 		const lines = linesOf(nodes, lineHeight);
 		const wide = el.scrollWidth > el.clientWidth + 1;
-		// 세로로 1px 넘게 넘치면 넘침이다. 다만 상자가 글의 줄 상자를 모두 담고(줄 수 × 줄 높이, 반올림에 1px) 넘친 것이 글자 크기의
-		// 절반 이하면 둔다: 줄 높이를 글자보다 좁게 잡은 제목은 글자의 상자가 마지막 줄 상자를 조금 넘을 뿐 잘리거나 밀려나지 않는다.
-		// Chrome 에서 잰 그런 제목은 1~3px 넘쳤다(글자 64px·줄 70.4px 상자 70 에 글 73, 80px·88px 상자 88 에 글 91, 80px·92px 상자 92
-		// 에 글 93). 줄이 하나 더 생기거나(글 132, 상자 44, 줄 셋) 상자가 줄 하나도 다 담지 못하면(줄 72px, 상자 48) 걸린다
+		// 세로로 잘라 내는 상자(overflow-y 가 visible 이 아님)는 여유 없이 본다. 줄이 들 자리는 글이 시작하는 자리(위 안여백 아래)부터
+		// 잘라 내는 아래 가장자리까지이고, 줄마다 줄 높이와 글자 크기 가운데 큰 것이 들어야 한다(반올림에 1px). 위 안여백이 줄 자리를
+		// 줄인 상자(줄 72px, 상자 72 가운데 안여백 24)와 글자가 줄보다 큰 상자(글자 80px·줄 48px, 상자 48)는 글자를 잘라 내 걸린다.
+		// 글자 크기는 글자의 높이(em 상자)라, 줄 높이를 글자보다 조금 넓게 잡은 상자(글자 64px·줄 70.4px, 상자 70)는 든다.
+		// 줄 높이가 normal 이면 그 값은 글꼴이 정하고 글자 크기의 1.2 배보다 낮을 수 있어(글자 100px 에 119px. 두 줄이면 1.2 배로 센
+		// 240 이 실제 238 을 넘는다) 줄마다 글자 크기만 요구한다
+		const clips = style.overflowY !== 'visible';
+		const room = el.clientHeight - Number.parseFloat(style.paddingTop);
+		const perLine = style.lineHeight === 'normal' ? fontSize : Math.max(lineHeight, fontSize);
+		const clipped = lines * perLine > room + 1;
+		// 잘라 내지 않는 상자는 세로로 1px 넘게 넘치면 넘침이다. 다만 상자가 글의 줄 상자를 모두 담고(줄 수 × 줄 높이, 반올림에 1px)
+		// 넘친 것이 글자 크기의 절반 이하면 둔다: 줄 높이를 글자보다 좁게 잡은 제목은 글자의 상자가 마지막 줄 상자를 조금 넘을 뿐 잘리거나
+		// 밀려나지 않는다. Chrome 에서 잰 그런 제목은 1~3px 넘쳤다(글자 64px·줄 70.4px 상자 70 에 글 73, 80px·88px 상자 88 에 글 91,
+		// 80px·92px 상자 92 에 글 93). 줄이 하나 더 생기면(글 132, 상자 44, 줄 셋) 걸린다
 		const excess = el.scrollHeight - el.clientHeight;
 		const holdsLines = el.clientHeight >= lines * lineHeight - 1;
-		const tall = excess > 1 && !(holdsLines && excess <= Math.max(1, fontSize / 2));
+		const spills = excess > 1 && !(holdsLines && excess <= Math.max(1, fontSize / 2));
+		const tall = clips ? clipped : spills;
 		if (wide || tall) {
 			problems.push(`${name(el)} 의 글이 상자를 넘친다(글 ${el.scrollWidth}×${el.scrollHeight}, 상자 ${el.clientWidth}×${el.clientHeight})`);
 		}
