@@ -49,7 +49,7 @@ const readSceneCss = (text: string): ThemeCssRead => {
 };
 
 /**
- * 글의 @property 를 모은다. 테마 읽기는 @property 의 안을 읽지 않으므로 따로 읽는다. initial-value 선언은 그 줄에 둔 규칙 하나로
+ * 글의 @property 를 모은다. 테마 읽기는 @property 의 안을 읽지 않으므로 따로 읽는다. initial-value 선언(여럿이면 모두)은 그 줄에 둔 규칙 하나로
  * 테마 읽기에 넣어, 다른 선언과 같은 낱말 읽기를 받게 한다. 읽지 못하는 글은 테마 읽기가 알린다
  */
 const readProperties = (text: string): PropertyRegistration[] => {
@@ -58,13 +58,14 @@ const readProperties = (text: string): PropertyRegistration[] => {
 		postcss.parse(text).walkAtRules((atRule) => {
 			if (atRule.name.toLowerCase() !== 'property') return;
 			const line = atRule.source?.start?.line ?? 1;
-			const decl = (atRule.nodes ?? []).find((node) => node.type === 'decl' && node.prop.toLowerCase() === 'initial-value');
-			let initialValue: CssDeclaration | null = null;
-			if (decl !== undefined) {
+			const initialValues: CssDeclaration[] = [];
+			for (const decl of atRule.nodes ?? []) {
+				if (decl.type !== 'decl' || decl.prop.toLowerCase() !== 'initial-value') continue;
 				const read = readThemeCss(`${'\n'.repeat((decl.source?.start?.line ?? line) - 1)}.x { ${decl.toString()} }`);
-				initialValue = read instanceof ThemeCssUnreadable ? null : (read.styleRules[0]?.declarations[0] ?? null);
+				const value = read instanceof ThemeCssUnreadable ? undefined : read.styleRules[0]?.declarations[0];
+				if (value !== undefined) initialValues.push(value);
 			}
-			found.push(new PropertyRegistration(PropertyName.of(atRule.params.trim()), initialValue, CssLine.of(line)));
+			found.push(new PropertyRegistration(PropertyName.of(atRule.params.trim()), initialValues, CssLine.of(line)));
 		});
 	} catch {
 		return [];

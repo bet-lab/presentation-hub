@@ -173,9 +173,7 @@ export function sceneCssProblems(
 		.filter((registration) => registration.name.text.startsWith(SCENE_VAR_PREFIX));
 	// @property --scene-x { initial-value: … } 는 --scene-x: … 의 선언으로 센다
 	const registeredValues = registrations.flatMap((registration) =>
-		registration.initialValue === null
-			? []
-			: [new CssDeclaration(registration.name, registration.initialValue.value, registration.initialValue.priority, registration.initialValue.line)]
+		registration.initialValues.map((initial) => new CssDeclaration(registration.name, initial.value, initial.priority, initial.line))
 	);
 	const sceneDeclarations = [
 		...readSheets.flatMap((css) => styleDeclarations(css)).filter((decl) => decl.property.text.startsWith(SCENE_VAR_PREFIX)),
@@ -521,11 +519,11 @@ export function sceneCssProblems(
 				problems.push(new SceneCssPropertyForeign(scene, file, registration.line, registration.name));
 				continue;
 			}
-			const initial = registration.initialValue;
-			if (initial === null) continue;
-			const decl = new CssDeclaration(registration.name, initial.value, initial.priority, initial.line);
-			varProblems(file, decl);
-			unitProblems(file, decl);
+			for (const initial of registration.initialValues) {
+				const decl = new CssDeclaration(registration.name, initial.value, initial.priority, initial.line);
+				varProblems(file, decl);
+				unitProblems(file, decl);
+			}
 		}
 		for (const rule of css.otherAtRules.filter((rule) => !ALLOWED_AT_RULES.includes(rule.name.text))) {
 			problems.push(new SceneCssAtRule(scene, file, rule.line, rule.name));

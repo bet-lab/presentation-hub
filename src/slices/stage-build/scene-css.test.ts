@@ -562,6 +562,30 @@ describe('checkSceneCss', () => {
 		expect(problems.map((problem) => problem.file.text)).toEqual([`${dir}/Scene.svelte`, `${dir}/Scene.svelte`, `${dir}/extra.css`]);
 	});
 
+	it('@property 의 initial-value 가 여럿이면 모두 본다', async () => {
+		const css = lines(
+			'@property --scene-w {',
+			'  syntax: "<length>";',
+			'  inherits: false;',
+			'  initial-value: 1px;',
+			'  initial-value: 10vw;',
+			'}',
+			''
+		);
+		const problems = await checkSceneCss(
+			[{ id: 'probe', dir: SCENE_DIR }],
+			new Map([
+				[`${SCENE_DIR}/extra.css`, Buffer.from(css)],
+				[`${SCENE_DIR}/Scene.svelte`, Buffer.from(lines('<p>x</p>', '<style>', css, '</style>', ''))]
+			]),
+			CONTRACT_JSON
+		);
+		expect(brief(problems)).toEqual([
+			['unit', '10vw', 7],
+			['unit', '10vw', 5]
+		]);
+	});
+
 	it('@property 는 --scene-* 만 등록하고, 문서 전역에 닿는 그 밖의 at 규칙은 쓰지 않는다', async () => {
 		const scene = lines(
 			'<p class="a">x</p>',

@@ -4,12 +4,12 @@ import type { SceneName, SourcePath } from './generation.values.ts';
 import type { CssDeclaration, ThemeCssRead } from './theme-css.model.ts';
 import type { AtRuleName, ClassPart, CssLine, CssText, CssWord, KeyframesName, PropertyName } from './theme-css.values.ts';
 
-/** @property 하나. initialValue 는 initial-value 선언이고, 없으면 null 이다 */
+/** @property 하나. initialValues 는 그 안의 initial-value 선언 모두다(적힌 차례, 저마다 제 줄) */
 export class PropertyRegistration {
 	declare private readonly nominal: void;
 	constructor(
 		readonly name: PropertyName,
-		readonly initialValue: CssDeclaration | null,
+		readonly initialValues: readonly CssDeclaration[],
 		readonly line: CssLine
 	) {}
 }
