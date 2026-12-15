@@ -23,6 +23,7 @@ import {
 	type StopMove
 } from './deck.model.ts';
 import { readPlan, type ExpandedDeckJson, type ExpandRejectedJson } from './deck-plan.wire.ts';
+import { documentEffects, type StageEffects } from './effects.client.ts';
 import { Load, LoadRejected, ReplyTarget, type SceneChunks, type StageInput } from './load.model.ts';
 import {
 	deckRejectedJson,
@@ -85,8 +86,8 @@ export type PlayerOptions = DeckExpander & {
 	fontLoaded(link: HTMLLinkElement, url: string): Promise<void>;
 	/** 한도 안에 받지 못한 글꼴 파일을 테마 CSS(link)에서 뗀다. 늦게 와도 그 스타일로는 쓰이지 않는다 */
 	dropFonts(link: HTMLLinkElement, urls: readonly string[]): void;
-	/** ms 뒤에 done 을 부른다. 돌려준 함수는 아직 부르지 않은 done 을 거둔다 */
-	after(ms: number, done: () => void): () => void;
+	/** 시계·타이머·프레임·문서 가시성·글꼴 준비. 전역에서 부르지 않고 이것으로 받는다 */
+	effects: StageEffects;
 	/** 테마 글꼴을 기다리는 한도(부트 값) */
 	fontTimeout: FontTimeout;
 	/** 무대 뿌리 안의 CSS 움직임 */
@@ -128,7 +129,7 @@ export function createPlayer(o: PlayerOptions): { close(): void } {
 		styleLoaded: (link) => o.styleLoaded(link),
 		fontLoaded: (link, url) => o.fontLoaded(link, url),
 		dropFonts: (link, urls) => o.dropFonts(link, urls),
-		after: (ms, done) => o.after(ms, done),
+		after: (ms, done) => o.effects.after(ms, done),
 		fontTimeout: o.fontTimeout
 	});
 
@@ -450,8 +451,9 @@ function linkLoaded(link: HTMLLinkElement): Promise<void> {
 }
 
 /**
- * 플레이어 문서의 진입점이 부른다. 장면 청크는 이 한 곳의 import() 로 불러온다. 부트 값을 읽고(틀리면 던진다) 창의 타이머와
- * 문서의 글꼴 목록으로 테마 글꼴을 기다린다. 8a 에서 행동을 갖는 모드는 embed 하나이고, 모드는 읽어 두기만 한다.
+ * 플레이어 문서의 진입점이 부른다. 장면 청크는 이 한 곳의 import() 로 불러온다. 부트 값을 읽고(틀리면 던진다), 창과 문서로
+ * 효과 묶음(시계, 타이머, 프레임, 가시성, 글꼴 준비)을 만들어 넘긴다. 테마 글꼴은 문서의 글꼴 목록으로 기다린다.
+ * 8a 에서 행동을 갖는 모드는 embed 하나이고, 모드는 읽어 두기만 한다.
  */
 export function startPlayer(o: DeckExpander & { root: HTMLElement; win: Window; resolver: (ref: string) => string }): void {
 	const boot = documentBoot(o.root.ownerDocument);
@@ -464,10 +466,7 @@ export function startPlayer(o: DeckExpander & { root: HTMLElement; win: Window; 
 		styleLoaded: linkLoaded,
 		fontLoaded: themeFontLoaded,
 		dropFonts: dropThemeFonts,
-		after: (ms, done) => {
-			const id = o.win.setTimeout(done, ms);
-			return () => o.win.clearTimeout(id);
-		},
+		effects: documentEffects(o.win, o.root.ownerDocument),
 		fontTimeout: boot.fontTimeout,
 		motions: stageMotions
 	});
