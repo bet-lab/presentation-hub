@@ -668,7 +668,8 @@ test.describe('덱 파일의 가장자리', () => {
 	// 4·5 패닝 보드 loop-far(0 에서 0.6 까지, 씨앗 7), 6·7·8 패닝 보드 loop-near(0 에서 0.4 까지, 씨앗 1. 0.2 로 가는 멈춤점은 60초),
 	// 9 사이 낱장(60초짜리 교차로 들어온다), 10·11 loop 를 이어 가는 loop-back(0.4 에서 1 까지, 씨앗 1).
 	// loop-back 의 원본 후보는 앞의 같은 part 둘이고, 가장 가까운 loop-near 와만 짝이 맞는다(끝 진행도 0.4, 같은 씨앗). 더 앞의
-	// loop-far 는 끝 진행도도 씨앗도 달라, 그것을 원본으로 골랐다면 짝이 맞지 않아 교차로 그린다
+	// loop-far 는 끝 진행도도 씨앗도 달라, 그것을 원본으로 골랐다면 짝이 맞지 않아 교차로 그린다.
+	// 60초는 시험 하나의 한도보다 길다. 그 멈춤점 이동과 교차는 시험 안에서 스스로 닿지 않아, 「도중」에 누른 키를 볼 수 있다
 	const EDGES = [
 		'{ "v": 1, "id": "edges", "title": "가장자리",',
 		'\t"canvas": { "w": 1280, "h": 720 }, "theme": "default",',
@@ -777,6 +778,12 @@ test.describe('덱 파일의 가장자리', () => {
 		await page.reload();
 		await ready(page);
 		await expect(shown.locator('h2')).toHaveText(BOARD);
+		// 앞에 원본이 없는 이어 가기의 자리에서 다시 읽어도 그 낱장에 선다
+		await open(page, 3, hub.url, 'edges');
+		await page.reload();
+		await ready(page);
+		expect(await placeOf(page)).toBe(3);
+		await expect(shown.locator('h1')).toHaveText('끝 낱장');
 		await expect(page.locator('.ph-error')).toHaveCount(0);
 		expect(errors).toEqual([]);
 

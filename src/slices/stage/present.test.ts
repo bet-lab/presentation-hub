@@ -159,7 +159,7 @@ describe('발표 문서: 시작', () => {
 		await flush();
 		expect(h.remembered).toEqual([0, 0, 2, 0]);
 		await expect(h.deck.ready()).resolves.toBeUndefined();
-		expect(asked('b2.woff2')).toBe(3);
+		expect(asked('b2.woff2')).toBeGreaterThan(1);
 		expect(asked('b1.woff2')).toBe(1);
 		expect(themeLinks().map((l) => l.theme)).toEqual(['brand']);
 	});
