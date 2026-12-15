@@ -235,7 +235,7 @@ const optionsStart = (ast: unknown): number | null => {
 };
 
 /** Svelte 파일의 <style> 을 그 파일의 줄 번호 그대로 읽는다. <style> 이 없으면 null. 읽지 못한 파일은 금지 API 검사가 알린다 */
-const svelteSheet = async (file: string, text: string): Promise<SvelteStyleSheet | null> => {
+export const readSvelteSheet = async (file: string, text: string): Promise<SvelteStyleSheet | null> => {
 	const parsed = await parseSvelte(file, text);
 	if (parsed === null) return null;
 	const { ast, markup, padding } = parsed;
@@ -299,7 +299,7 @@ export async function checkSceneCss(
 			const bytes = sources.get(file);
 			if (bytes === undefined || !file.startsWith(scene.dir + sep)) continue;
 			if (file.endsWith('.svelte')) {
-				const sheet = await svelteSheet(file, bytes.toString('utf8'));
+				const sheet = await readSvelteSheet(file, bytes.toString('utf8'));
 				if (sheet !== null) sheets.push(sheet);
 			} else if (file.endsWith('.css')) {
 				const text = bytes.toString('utf8');

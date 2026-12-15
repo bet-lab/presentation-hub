@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { SceneName, SourcePath } from './generation.values.ts';
 import { sceneCssProblems } from './scene-css.decide.ts';
-import { checkSceneCss, sceneClassNames, sceneScopeName } from './scene-css.server.ts';
+import { checkSceneCss, readSvelteSheet, sceneClassNames, sceneScopeName } from './scene-css.server.ts';
 import {
 	CompiledStyle,
 	PlainCssSheet,
@@ -25,6 +25,7 @@ import {
 	type SceneCssProblem,
 	type SceneStyleSheet
 } from './scene-css.model.ts';
+import { ThemeSheet } from './theme-css.model.ts';
 import { readThemeCss } from './theme-css.server.ts';
 import { ClassPart, PropertyName } from './theme-css.values.ts';
 
@@ -259,13 +260,20 @@ const SCOPE_MARKUP =
 const SCENE_DIR = '/hub/scenes/probe';
 const CONTRACT_JSON = { names: CONTRACT.map((name) => name.text), fontFamilies: FONT_VARIABLES.map((name) => name.text) };
 
+const sceneText = (markup: string, css: string): string => lines(markup, '', '<style>', css, '</style>', '');
 /** 마크업과 <style> 을 둔 Svelte 장면 하나를 실제 컴파일러를 거쳐 검사한다 */
 const checkScene = (markup: string, css: string): Promise<SceneCssProblem[]> =>
 	checkSceneCss(
 		[{ id: 'probe', dir: SCENE_DIR }],
-		new Map([[`${SCENE_DIR}/Scene.svelte`, Buffer.from(lines(markup, '', '<style>', css, '</style>', ''))]]),
+		new Map([[`${SCENE_DIR}/Scene.svelte`, Buffer.from(sceneText(markup, css))]]),
 		CONTRACT_JSON
 	);
+/** Svelte 가 낸 CSS 에 살아 있는 스타일 규칙의 수. 쓰이지 않아 주석으로 지운 규칙은 세지 않는다 */
+const liveRules = async (markup: string, css: string): Promise<number> => {
+	const sheet = await readSvelteSheet(`${SCENE_DIR}/Scene.svelte`, sceneText(markup, css));
+	const compiled = sheet?.compiled;
+	return compiled instanceof CompiledStyle && compiled.read instanceof ThemeSheet ? compiled.read.styleRules.length : 0;
+};
 /** <style> 의 첫 줄 */
 const STYLE_LINE = 4;
 
@@ -385,10 +393,22 @@ describe('장면 밖에 닿는 선택자', () => {
 		['.root { :is(&, :root) :global(p) {} }', '거절'],
 		// Svelte 는 ::view-transition-* 을 :root 처럼 전역으로 둔다
 		['::view-transition-old(root) { animation: none; }', '거절'],
-		['::view-transition-group(*) { animation-duration: 2s; }', '거절']
+		['::view-transition-group(*) { animation-duration: 2s; }', '거절'],
+		// 장면 밖 조상을 조건으로 거는 것도 :global 이 장면의 요소 아래에 있지 않다
+		[':global(body) .root {}', '거절'],
+		[':is(:global(body) .root) {}', '거절'],
+		[':where(:global(.dark) .root) {}', '거절']
 	])('%s 는 %s', async (rule, verdict) => {
-		const problems = await checkScene(SCOPE_MARKUP, rule.replaceAll('{}', '{ color: red; }'));
+		const css = rule.replaceAll('{}', '{ color: red; }');
+		const problems = await checkScene(SCOPE_MARKUP, css);
 		expect(verdictOf(problems)).toBe(verdict);
+		// 통과는 Svelte 가 그 규칙을 지워서가 아니다
+		if (verdict === '통과') expect(await liveRules(SCOPE_MARKUP, css)).toBeGreaterThan(0);
+	});
+
+	it('마크업에 맞는 요소가 없는 규칙은 Svelte 가 지워 살아 있는 규칙으로 세지 않는다', async () => {
+		expect(await liveRules(SCOPE_MARKUP, '.nowhere { color: red; }')).toBe(0);
+		expect(await liveRules(SCOPE_MARKUP, '.root { color: red; }')).toBe(1);
 	});
 
 	it('Svelte 가 컴파일하지 못한 <style> 은 그 까닭과 줄로 알린다', async () => {
