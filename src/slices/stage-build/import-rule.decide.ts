@@ -11,7 +11,18 @@ import {
 	type PackageImporter,
 	type SceneImporter
 } from './build.model.ts';
-import type { FsPath, ImportSpec, SceneName } from './generation.values.ts';
+import { ApiName, type FsPath, type ImportSpec, type SceneName } from './generation.values.ts';
+
+/**
+ * 장면이 부를 수 없는 허브 패키지의 모듈. svelte/motion(tweened, spring)은 장면이 직접 도는 시계이고,
+ * svelte/transition·svelte/animate 의 움직임은 element.animate() 가 만든 Animation 이라 엔진이 기준 시각에 맞추지 못한다.
+ */
+const FORBIDDEN_MODULES = ['svelte/motion', 'svelte/transition', 'svelte/animate'];
+
+/** 적힌 이름이 금지한 모듈이면 그 이름. 이름 전체가 같아야 한다 */
+export function forbiddenModule(spec: ImportSpec): ApiName | null {
+	return FORBIDDEN_MODULES.includes(spec.text) ? ApiName.of(spec.text) : null;
+}
 
 /** 풀기 전에 적힌 이름만 본다 */
 export function routeImport(

@@ -11,6 +11,7 @@ import {
 } from './build.model.ts';
 import { FsPath, ImportSpec, PackageName, SceneName } from './generation.values.ts';
 import {
+	forbiddenModule,
 	judgeDependencyTarget,
 	judgePackageTarget,
 	judgeTarget,
@@ -18,6 +19,7 @@ import {
 	routeDependencyImport,
 	routeImport
 } from './import-rule.decide.ts';
+import { scanCodeFile } from './scene-source.server.ts';
 
 const path = (raw: string): FsPath => {
 	const parsed = FsPath.parse(raw);
@@ -185,5 +187,73 @@ describe('routeImport, judgeTarget', () => {
 		expect(file('/content/outside.css')).toBeInstanceOf(ImportOutsideSceneRoot);
 		expect(file('/hub/src/slices/x.ts')).toBeInstanceOf(HubInternalImport);
 		expect(file('/hub/src/scenes/title/Scene.svelte')).toBeInstanceOf(HubInternalImport);
+	});
+});
+
+// 장면 파일의 금지 API 검사(빌드의 forbidden-api). 모듈 이름의 판정은 forbiddenModule, 코드의 판정은 scanCodeFile 이 한다.
+// 같은 코드를 .ts 파일과 Svelte 의 인스턴스 스크립트에 두어 두 읽기(TypeScript, svelte/compiler)가 모두 찾는지 본다.
+const inTs = (code: string) => scanCodeFile('helper.ts', `${code};\n`);
+const inSvelte = (code: string) => scanCodeFile('Scene.svelte', `<script lang="ts">\n${code};\n</script>\n\n<p>x</p>\n`);
+
+describe('금지 API', () => {
+	it.each([
+		['new Date()', ['new Date']],
+		['Reflect.get(globalThis, "setTimeout")', ['setTimeout']],
+		['eval("1")', ['eval']],
+		['new Function("")', ['Function']],
+		['function f({ now } = Date) {}', ['Date.now']],
+		['import(name)', ['import()']]
+	])('%s 를 forbidden-api 로 거절한다', async (code, apis) => {
+		expect(await inTs(code), '.ts').toEqual({ apis });
+		expect(await inSvelte(code), 'Svelte').toEqual({ apis });
+	});
+
+	it('같은 갈래라도 시계·평가에 닿지 않는 꼴은 찾지 않는다', async () => {
+		// 인자가 있는 new Date 는 정해진 시각이다. 타입 자리의 Function, 문자열·템플릿으로 적은 import() 는 빌드가 따라간다
+		const code = [
+			'const epoch = new Date(0)',
+			'const run = (f: Function): unknown => f',
+			"const a = import('./a.ts')",
+			'const b = (n: string) => import(`./parts/${n}.ts`)',
+			"const c = Reflect.get(target, 'value')",
+			// 타입 멤버의 이름은 부르는 것이 아니다
+			'type T = { eval: number; setTimeout(): void }',
+			// 골라 부를 함수를 객체에 담아 그 객체에서 꺼내는 것은 계산한 이름으로 전역 객체를 읽는 것이 아니다
+			"const ops = { sin: Math.sin, cos: Math.cos }; const pick = (op: 'sin' | 'cos') => ops[op](1)"
+		].join(';\n');
+		expect(await inTs(code), '.ts').toEqual({ apis: [] });
+		expect(await inSvelte(code), 'Svelte').toEqual({ apis: [] });
+	});
+
+	it("'svelte/transition'·'svelte/animate' import 와 transition:·in:·out:·animate: 지시자를 forbidden-api 로 거절한다", async () => {
+		// 지시자가 만드는 움직임은 element.animate() 의 Animation 이라 CSSAnimation·CSSTransition 이 아니다. 엔진이 기준 시각에 맞추지 못한다
+		for (const name of ['svelte/transition', 'svelte/animate', 'svelte/motion']) {
+			expect(forbiddenModule(ImportSpec.of(name))?.text, name).toBe(name);
+		}
+		for (const name of ['svelte', 'svelte/store', 'svelte/transition-x', './svelte/transition']) {
+			expect(forbiddenModule(ImportSpec.of(name)), name).toBeNull();
+		}
+		expect(await inTs("import { fade } from 'svelte/transition'")).toEqual({ apis: ['svelte/transition'] });
+		expect(await inTs("export { flip } from 'svelte/animate'")).toEqual({ apis: ['svelte/animate'] });
+		expect(await inSvelte("const t = import('svelte/transition')")).toEqual({ apis: ['svelte/transition'] });
+		const markup = [
+			'<p transition:fade>a</p>',
+			'<p in:fly>b</p>',
+			'<p out:fade|global>c</p>',
+			'{#each items as item (item)}<li animate:flip>{item}</li>{/each}'
+		].join('\n');
+		const scanned = await scanCodeFile('Scene.svelte', `<script lang="ts">\nlet items = [1, 2];\n</script>\n\n${markup}\n`);
+		expect(scanned).toEqual({ apis: ['transition:fade', 'in:fly', 'out:fade', 'animate:flip'] });
+	});
+
+	it('별칭을 13번 거친 시계도 잡는다', async () => {
+		// 뒤에서 앞으로 이은 고리라 한 번 훑을 때 별칭 하나씩만 배운다
+		const chain = Array.from({ length: 13 }, (_, i) => `const a${13 - i} = ${i === 12 ? 'Date' : `a${12 - i}`}`);
+		const code = [...chain, 'const t = a13.now()', 'const u = new a13()'].join(';\n');
+		expect(await inTs(code), '.ts').toEqual({ apis: ['Date.now', 'new Date'] });
+		expect(await inSvelte(code), 'Svelte').toEqual({ apis: ['Date.now', 'new Date'] });
+		// 한 이름에 두 객체를 번갈아 넣어도 둘 다 막는 쪽으로 본다
+		const swapped = ['let m = Math', 'm = performance', 'export const r = m.random() + m.now()'].join(';\n');
+		expect(await inTs(swapped)).toEqual({ apis: ['Math.random', 'performance.now'] });
 	});
 });

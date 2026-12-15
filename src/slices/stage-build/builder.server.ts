@@ -38,9 +38,11 @@ import {
 } from './generation.wire.ts';
 import type { ListScenes, SceneListJson, ThemeContractJson } from './ports.ts';
 import { pathScopeOf, withSnapshotRoots } from './path-scope.server.ts';
+import { checkSceneCss } from './scene-css.server.ts';
 import { evaluateSceneMetas, metaBuild } from './scene-meta.server.ts';
 import { sceneEntryId, sceneGuard, sceneIdOfFacade, SINGLE_ENTRY, type SceneRootJson } from './resolve-plugin.server.ts';
 import { captureSources, checkSceneIds, findForbiddenApis, generationId, snapshotRoots, type SourceSnapshot } from './scene-source.server.ts';
+import { SCENE_COMPILER_OPTIONS, sceneDynamicOptions } from './svelte-options.server.ts';
 import { checkThemes, listThemes, writeThemes, type PassedTheme, type ThemeFile } from './theme-build.server.ts';
 
 // 플레이어와 모든 장면·테마를 프로덕션 조건으로 묶어 세대를 만든다(설계 5.2절).
@@ -125,7 +127,7 @@ const readPreview = async (path: string): Promise<{ value: unknown } | { error: 
 };
 
 /**
- * 차례: 내용 package.json 검사 → 설치(표식이 낡았으면) → 장면 목록 → 테마 → 장면 파일의 AST 검사.
+ * 차례: 내용 package.json 검사 → 설치(표식이 낡았으면) → 장면 목록 → 테마 → 장면 파일의 AST 검사 → 장면 CSS 검사(계약이 있을 때).
  * 거절은 단계 안에서 모두 모은다. 앞 단계가 거절되면 뒤 단계는 돌리지 않는다(설치 없이 목록을 만들어도 뜻이 없다).
  */
 async function prepare(
@@ -133,6 +135,7 @@ async function prepare(
 	contentRoot: string,
 	snapshot: SourceSnapshot,
 	listScenes: ListScenes,
+	themeContract: ThemeContractJson | null,
 	log: BuildLog
 ): Promise<Prepared | BuildRejected> {
 	const declared = await checkContentPackage(snapshot.content);
@@ -159,6 +162,7 @@ async function prepare(
 		rejections.push(new CompileFailed(Detail.of(`Svelte 파일을 읽지 못했다: ${text}`)));
 	}
 	rejections.push(...(await checkSceneIds(scenes)));
+	if (themeContract !== null) rejections.push(...(await checkSceneCss(scenes, snapshot.sources, themeContract)));
 
 	const previews = new Map<string, unknown>();
 	for (const scene of scenes) {
@@ -309,12 +313,9 @@ async function viteConfig(ctx: ViteContext, rejected: Rejection[]): Promise<Inli
 			guard.vite,
 			svelte({
 				configFile: false,
-				// 둘러싼 NODE_ENV(시험은 test)와 상관없이 운영판으로 컴파일한다. 개발판은 컴포넌트 파일의 절대 경로를
-				// 코드에 실어, 그 경로가 플레이어와 구운 HTML 에 닿는다. 컴포넌트의 CSS 해시에는 매번 다른 스냅샷 폴더 이름을 넣지 않는다.
-				compilerOptions: { dev: false, rootDir: dirname(ctx.prepared.snapshot.hub) },
-				// 라이브러리(node_modules) 밖의 파일은 runes 모드로 컴파일한다
-				dynamicCompileOptions: ({ filename }) =>
-					filename.split(/[/\\]/).includes('node_modules') ? undefined : { runes: true }
+				// 장면 CSS 검사와 같은 옵션이다(svelte-options.server.ts). 컴포넌트의 CSS 해시에는 매번 다른 스냅샷 폴더 이름을 넣지 않는다.
+				compilerOptions: { ...SCENE_COMPILER_OPTIONS, rootDir: dirname(ctx.prepared.snapshot.hub) },
+				dynamicCompileOptions: ({ filename }) => sceneDynamicOptions(filename)
 			}),
 			guard.urls,
 			guard.output
@@ -604,10 +605,14 @@ async function sweepSnapshots(cacheDir: string, log: BuildLog): Promise<void> {
 	}
 }
 
-/** 세대 빌드와 굽기가 같은 스냅샷 절차를 거친다. 캐시 적중과 거절을 포함해 매번 사본을 지운다. */
+/**
+ * 세대 빌드와 굽기가 같은 스냅샷 절차를 거친다. 캐시 적중과 거절을 포함해 매번 사본을 지운다.
+ * themeContract 가 있으면 장면 CSS 검사도 한다. 굽기는 계약을 받지 않으므로 하지 않는다.
+ */
 async function withSources<T>(
 	req: BuildRequestJson,
 	listScenes: ListScenes,
+	themeContract: ThemeContractJson | null,
 	log: BuildLog,
 	run: (prepared: Prepared, scope: PathScopeJson) => Promise<T>
 ): Promise<T | Extract<BuildJson, { ok: false }>> {
@@ -624,7 +629,7 @@ async function withSources<T>(
 		);
 		if (snapshot instanceof BuildRejected) return { ok: false, errors: rejectionsJson(snapshot.rejections, paths) };
 		if (snapshot instanceof ThemeOutsideRoot) return { ok: false, errors: rejectionsJson([snapshot], paths) };
-		const prepared = await prepare(hubRoot, contentRoot, snapshot, listScenes, log);
+		const prepared = await prepare(hubRoot, contentRoot, snapshot, listScenes, themeContract, log);
 		if (prepared instanceof BuildRejected) return { ok: false, errors: rejectionsJson(prepared.rejections, paths) };
 		return await run(prepared, paths);
 	} finally {
@@ -645,7 +650,7 @@ export async function buildGeneration(
 	log: BuildLog = stderrLog,
 	afterHash?: () => Promise<void>
 ): Promise<BuildJson> {
-	return withSources(req, listScenes, log, async (prepared, scope) => {
+	return withSources(req, listScenes, themeContract, log, async (prepared, scope) => {
 		const themes = checkThemes(prepared.themes, prepared.snapshot, themeContract);
 		const id = generationId(await hubVersion(prepared.hubRoot), prepared.snapshot.files);
 		await afterHash?.();
@@ -674,7 +679,7 @@ export async function buildSingleFile(
 	listScenes: ListScenes,
 	log: BuildLog = stderrLog
 ): Promise<SingleFileJson> {
-	return withSources(req, listScenes, log, (prepared, scope) => bundleSingle(req, log, prepared, scope));
+	return withSources(req, listScenes, null, log, (prepared, scope) => bundleSingle(req, log, prepared, scope));
 }
 
 /** 요청한 장면만 스냅샷에서 골라 한 청크로 묶는다. */
