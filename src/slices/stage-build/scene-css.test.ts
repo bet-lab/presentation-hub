@@ -244,7 +244,12 @@ describe('sceneCssProblems', () => {
 				'.root :is(:global(body) p) { color: red; }',
 				// 범위 안에서는 Svelte 가 인자에도 범위를 붙인다(:is(body.svelte-… p.svelte-…))
 				'.root :is(.a p) { color: red; }',
-				'.root:not(body .x) { color: red; }'
+				'.root:not(body .x) { color: red; }',
+				// :has() 의 인자는 그 자리(앵커)에서 닿는 상대 선택자다. 앵커의 자손·자식과 확실히 안쪽 앵커의 형제는 장면 안이다
+				'.root:has(:global(p) span) { color: red; }',
+				'.root:has(> :global(p)) { color: red; }',
+				'.root .x:has(~ :global(p)) { color: red; }',
+				'.root:has(+ :global(p)) { color: red; }'
 			)
 		);
 		expect(brief(check(sheet))).toEqual([
@@ -276,7 +281,8 @@ describe('sceneCssProblems', () => {
 			['global', ':is(:is(.root :global)) :is(:where(body :is(.root :global)))', 48],
 			['global', ':is(:is(.root :global)) :not(:is(body :is(.root :global)))', 49],
 			['global', ':is(:is(.root :global)) :is(body p)', 50],
-			['global', '.root :is(:global(body) p)', 51]
+			['global', '.root :is(:global(body) p)', 51],
+			['global', '.root:has(+ :global(p))', 57]
 		]);
 	});
 

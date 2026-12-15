@@ -143,6 +143,7 @@ const GLOBAL_KEYFRAMES_PREFIX = '-global-';
 const DOCUMENT_PSEUDOS = [':root', ':host', ':host-context'];
 const SIBLING_COMBINATORS = ['+', '~'];
 const PARENT_WRAPPERS = [':is', ':where'];
+const HAS_PSEUDO = ':has';
 
 /**
  * 한 장면의 장면 CSS 문제를 모두 모은다. 첫 문제에서 멈추지 않는다.
@@ -470,48 +471,63 @@ export function sceneCssProblems(
 	 * & 를 인자에 둔 :is()·:where() 가 든 복합 선택자의 자리는 인자마다 매긴 자리다(:is(& p) 는 확실히 안쪽, :is(&) 는 맨 위일 수 있음).
 	 * 인자 하나라도 장면 밖에 닿으면(:is(& + p), :is(& p, q)) 걸리고, 하나라도 맨 위일 수 있으면 맨 위일 수 있다. 다만 앞 요소에서
 	 * 확실히 안쪽으로 닿는 자리는 무엇을 고르든 장면 안이므로 그 자리 자신은 확실히 안쪽이다(:is(&) :is(&) + p, :is(&) :is(& p, q)).
-	 * 어느 자리든 의사 클래스(:global() 밖의 :is(), :where(), :not(), :has() 들)의 인자 안에서 마지막 복합 선택자 앞에 적은
+	 * 어느 자리든 의사 클래스(:global() 밖의 :is(), :where(), :not() 들)의 인자 안에서 마지막 복합 선택자 앞에 적은
 	 * 요소(조상·형제)는 따로 매겨, 장면 밖이면 걸린다(:is(&) :is(body &), :is(&) :not(:is(body &)), .root :is(:global(body) p)).
 	 * 인자의 마지막 복합 선택자는 그 자리 자신이라 앞 요소가 묶으므로 자리를 보지 않지만, 그 안의 의사 클래스는 거듭 본다.
+	 * :has() 의 인자는 그 자리(앵커)에서 닿는 상대 선택자라, 앵커의 자리에서 이어 인자 전체를 매긴다. 첫머리 결합자가 없으면
+	 * 자손이다(.root:has(:global(p) span), .root:has(> :global(p)) 는 통과, .root:has(+ :global(p)) 는 맨 위일 수 있는 앵커의
+	 * 형제라 걸린다).
 	 * 인자는 그 자리와 같은 범위로 읽는다. 범위 안이면 Svelte 가 인자에도 범위를 붙이고(.root :is(.a p) 는 통과),
 	 * 괄호 없는 :global 블록 안이거나 & 를 둔 인자면 범위가 없다(:is(&) :is(body p) 는 걸린다)
 	 */
-	const outsideWithin = (compound: CompoundSelector | null, inherited: 'global' | null): boolean =>
+	const outsideWithin = (
+		compound: CompoundSelector | null,
+		inherited: 'global' | null,
+		anchor: 'top' | 'deep'
+	): boolean =>
 		(compound?.parts ?? []).some(
 			(part) =>
 				part instanceof FunctionalPseudoPart &&
 				part.name !== GLOBAL_PSEUDO &&
 				part.selectors.some((argument) => {
 					const steps = stepsOf(argument, inherited ?? (holdsBareGlobal(part) ? 'global' : null));
+					if (part.name === HAS_PSEUDO) {
+						const [head] = argument.compounds;
+						const relative =
+							head !== undefined && head.parts.length === 0
+								? steps.slice(1)
+								: steps.map((step, index) => (index === 0 ? { ...step, combinator: '' } : step));
+						return placeOfSteps(relative, anchor) === 'outside';
+					}
 					const last = steps.at(-1);
 					return (
-						placeOfSteps(steps.slice(0, -1)) === 'outside' ||
-						outsideWithin(last?.source ?? null, null) ||
-						outsideWithin(last?.blockSource ?? null, 'global')
+						placeOfSteps(steps.slice(0, -1), null) === 'outside' ||
+						outsideWithin(last?.source ?? null, null, anchor) ||
+						outsideWithin(last?.blockSource ?? null, 'global', anchor)
 					);
 				})
 		);
-	const placeOfSteps = (steps: readonly SelectorStep[]): 'top' | 'deep' | 'outside' => {
-		let place: 'top' | 'deep' | null = null;
+	const placeOfSteps = (steps: readonly SelectorStep[], seed: 'top' | 'deep' | null): 'top' | 'deep' | 'outside' => {
+		let place: 'top' | 'deep' | null = seed;
 		for (const step of steps) {
-			if (outsideWithin(step.source, null) || outsideWithin(step.blockSource, 'global')) return 'outside';
 			const downward = step.combinator === '' || step.combinator === '>';
 			const inside: boolean = place === 'top' || place === 'deep';
 			const deep: boolean = (inside && downward) || place === 'deep';
-			if (deep) {
-				place = 'deep';
-				continue;
+			let here: 'top' | 'deep' = 'deep';
+			if (!deep) {
+				if (step.element === null) return 'outside';
+				const wrapped = step.element.parts
+					.filter(isParentWrapper)
+					.flatMap((part) => part.selectors.map((argument) => placeOfSteps(stepsOf(argument, 'global'), null)));
+				if (wrapped.includes('outside')) return 'outside';
+				here = wrapped.length > 0 && !wrapped.includes('top') ? 'deep' : 'top';
 			}
-			if (step.element === null) return 'outside';
-			const wrapped = step.element.parts
-				.filter(isParentWrapper)
-				.flatMap((part) => part.selectors.map((argument) => placeOfSteps(stepsOf(argument, 'global'))));
-			if (wrapped.includes('outside')) return 'outside';
-			place = wrapped.length > 0 && !wrapped.includes('top') ? 'deep' : 'top';
+			if (outsideWithin(step.source, null, here) || outsideWithin(step.blockSource, 'global', here)) return 'outside';
+			place = here;
 		}
 		return place ?? 'top';
 	};
-	const escapesRoot = (selector: ComplexSelector): boolean => placeOfSteps(stepsOf(selector, null)) === 'outside';
+	const escapesRoot = (selector: ComplexSelector): boolean => placeOfSteps(stepsOf(selector, null), null) === 'outside';
 	const globalProblems = (file: SourcePath, css: ThemeSheet): void => {
 		const reported = new Set<string>();
 		for (const rule of css.styleRules) {
