@@ -67,6 +67,76 @@ const WALK_DECK = `${JSON.stringify(
 	2
 )}\n`;
 
+// 구간을 넘는 앞으로 재생을 보는 덱: css-motion 장면 두 구간을 한 part 로 잇는다. 앞 구간은 range [0, 0.5] 에 멈춤점 0.25·0.5, 뒤
+// 구간은 range [0.5, 1] 에 멈춤점 1 이고 600ms 의 fade 로 들어온다. 정지 자리는 다섯(0·1·2 는 앞 구간, 3·4 는 뒤 구간)이고 기준
+// 시각은 0·1·2·2·3초다(같은 part 라 뒤 구간의 도착 화면은 앞 구간의 마지막 자리와 같은 2초다). 자리 2 에서 3 으로 가는 이동이 구간을
+// 넘는다. 계약 시험의 덱은 시험용 내용에 없는 장면을 써서 무대가 그 장면을 불러오지 못하므로 여기서 따로 짓는다
+const CROSS_DECK = `${JSON.stringify(
+	{
+		v: 1,
+		id: 'cross',
+		title: 'cross 덱',
+		canvas: { w: 1280, h: 720 },
+		theme: 'plain',
+		segments: [
+			{ id: 'first', scene: 'css-motion', sceneVersion: 1, seed: 1, props: { title: '첫 바늘' }, range: [0, 0.5], beats: [{ at: 0.25 }, { at: 0.5 }], part: 'walk' },
+			{
+				id: 'second',
+				scene: 'css-motion',
+				sceneVersion: 1,
+				seed: 2,
+				props: { title: '둘째 바늘' },
+				range: [0.5, 1],
+				beats: [{ at: 1 }],
+				enter: { kind: 'fade', dur: 600 },
+				part: 'walk'
+			}
+		]
+	},
+	null,
+	2
+)}\n`;
+
+/** 허브 문서가 받은 플레이어의 답(stop·stop-failed)을 차례로 적게 한다. 페이지를 열기 전에 부른다 */
+async function recordReplies(page: Page): Promise<void> {
+	await page.addInitScript(() => {
+		if (window !== window.top) return;
+		const replies: unknown[] = [];
+		Object.assign(window, { __playerReplies: replies });
+		window.addEventListener('message', (event) => {
+			const data: unknown = event.data;
+			if (typeof data !== 'object' || data === null || !('type' in data)) return;
+			if (data.type === 'stop' || data.type === 'stop-failed') replies.push(data);
+		});
+	});
+}
+
+/** 적어 둔 답과, 첫 답의 seq */
+async function repliesOf(page: Page): Promise<{ replies: unknown; seq: unknown }> {
+	const replies = await page.evaluate(() => Reflect.get(window, '__playerReplies'));
+	const [first] = Array.isArray(replies) ? replies : [];
+	const seq: unknown = typeof first === 'object' && first !== null && 'seq' in first ? first.seq : null;
+	return { replies, seq };
+}
+
+/** 플레이어 문서의 무대(구간)마다 보이는지, 제목, 그 안에서 도는 바늘(@keyframes spin)의 상태·시각·시작 시각(ms) */
+const stagesOf = (frame: Frame) =>
+	frame.evaluate(() =>
+		[...document.querySelectorAll('.ph-stage')].map((stage) => {
+			const spin = stage.getAnimations({ subtree: true }).find((a) => a instanceof CSSAnimation && a.animationName.includes('spin'));
+			const ms = (value: CSSNumberish | null | undefined): number | null => (typeof value === 'number' ? value : null);
+			return {
+				shown: !stage.hasAttribute('inert'),
+				title: stage.querySelector('h2')?.textContent ?? null,
+				spin: spin === undefined ? null : { playState: spin.playState, currentTime: ms(spin.currentTime), startTime: ms(spin.startTime) }
+			};
+		})
+	);
+
+/** 플레이어 문서의 시계(document.timeline.currentTime, ms) */
+const clockOf = (frame: Frame): Promise<number> =>
+	frame.evaluate(() => (typeof document.timeline.currentTime === 'number' ? document.timeline.currentTime : Number.NaN));
+
 test.describe('무대', () => {
 	let hub: Hub;
 	let cleanup: () => Promise<void>;
@@ -76,7 +146,8 @@ test.describe('무대', () => {
 		cleanup = content.cleanup;
 		await writeDeck(content.root, 'probe', deckJson('probe', Array.from({ length: PROBE_SEGMENTS }, () => ({ scene: 'webgl-probe' }))));
 		await writeDeck(content.root, 'walk', WALK_DECK);
-		hub = await startHub({ content: content.root, env: { HUB_TEST_PAGES: '1' } });
+		await writeDeck(content.root, 'cross', CROSS_DECK);
+		hub =await startHub({ content: content.root, env: { HUB_TEST_PAGES: '1' } });
 	});
 
 	test.afterAll(async () => {
@@ -219,23 +290,45 @@ test.describe('무대', () => {
 	// 다음 키는 건너뛰지 않고 앞으로 간다. 플레이어가 허브 문서에 보낸 답을 모두 적어 두고, 끝 자리까지 간 뒤 Home 으로 돌아와 그 사이
 	// 답을 본다. 정지 자리마다 그 자리에 닿았을 때 stop 이 하나씩, 자리의 차례대로 오고, 모두 처음 덱 메시지의 seq 를 단다
 	test('다음 키로 끝 자리까지 가면 정지 자리마다 stop 이 하나씩 차례대로 온다', async ({ page }) => {
-		await page.addInitScript(() => {
-			if (window !== window.top) return;
-			const replies: unknown[] = [];
-			Object.assign(window, { __playerReplies: replies });
-			window.addEventListener('message', (event) => {
-				const data: unknown = event.data;
-				if (typeof data !== 'object' || data === null || !('type' in data)) return;
-				if (data.type === 'stop' || data.type === 'stop-failed') replies.push(data);
-			});
-		});
+		await recordReplies(page);
 		await openAt(page, hub, 'walk', 0);
 		for (const at of [1, 2, 3]) await press(page, 'ArrowRight', at);
 		await press(page, 'Home', 0);
-		const replies = await page.evaluate(() => Reflect.get(window, '__playerReplies'));
-		const [first] = Array.isArray(replies) ? replies : [];
-		const seq: unknown = typeof first === 'object' && first !== null && 'seq' in first ? first.seq : null;
+		const { replies, seq } = await repliesOf(page);
 		expect(typeof seq).toBe('number');
 		expect(replies).toEqual([0, 1, 2, 3, 0].map((at) => ({ type: 'stop', seq, at })));
+	});
+
+	// 실제 재생으로 구간을 넘는다. 넘기 전 뒤 구간은 숨겨 띄운 채 그 도착 화면의 기준 시각(2초)에 멈춰 있고, 넘은 뒤에는 그 구간 하나만
+	// 보이며 그 바늘이 2초에서 이어 돈다: 키를 보내기 전의 시계보다 시작 시각이 이르다(0 에서 다시 돌면 시작 시각이 키 뒤다)
+	test('다음 키로 구간을 넘으면 정지 자리마다 stop 이 하나씩 오고, 넘은 뒤에는 새 구간만 보이며 그 움직임이 기준 시각에서 이어 흐른다', async ({ page }) => {
+		await recordReplies(page);
+		const frame = await openAt(page, hub, 'cross', 0);
+		for (const at of [1, 2]) await press(page, 'ArrowRight', at);
+		const before = await stagesOf(frame);
+		expect(before.map((s) => [s.shown, s.title])).toEqual([
+			[true, '첫 바늘'],
+			[false, '둘째 바늘']
+		]);
+		expect(before[1]?.spin).toMatchObject({ playState: 'paused', currentTime: 2000 });
+
+		const sent = await clockOf(frame);
+		await press(page, 'ArrowRight', 3);
+		const after = await stagesOf(frame);
+		expect(after.filter((s) => s.shown).map((s) => s.title)).toEqual(['둘째 바늘']);
+		const spin = after.find((s) => s.title === '둘째 바늘')?.spin;
+		expect(spin?.playState).toBe('running');
+		expect(spin?.currentTime).toBeGreaterThanOrEqual(2000);
+		expect(spin?.startTime).toBeLessThan(sent);
+		// 멈추지 않고 계속 흐른다
+		const flowing = async (): Promise<number> => (await stagesOf(frame)).find((s) => s.shown)?.spin?.currentTime ?? Number.NaN;
+		const first = await flowing();
+		await expect.poll(flowing).toBeGreaterThan(first);
+
+		await press(page, 'ArrowRight', 4);
+		await press(page, 'Home', 0);
+		const { replies, seq } = await repliesOf(page);
+		expect(typeof seq).toBe('number');
+		expect(replies).toEqual([0, 1, 2, 3, 4, 0].map((at) => ({ type: 'stop', seq, at })));
 	});
 });
