@@ -47,8 +47,9 @@ export type ThemeStyles = {
 	/**
 	 * load 길이 쓴다. apply 와 같은 차례로 테마를 정하되, 문서에서 효력이 있는 스타일은 바꾸지 않고 새 스타일을 읽어 둔다. 장면을 올리는
 	 * 순간에 commit 으로 바꾸고, 올리지 않고 그만두면 discard 로 읽어 둔 것을 거둔다. 그만두라는 신호가 오면 기다림을 거두고, 이 일이
-	 * 읽어 둔 것을 거둔 뒤 테마 없는 결과로 끝난다. 문서에 거는 일이나 한도에 걸린 글꼴을 떼는 일이 던지거나 스타일이 한도 안에 읽히지
-	 * 않으면 읽어 둔 것을 거두고 거절한다.
+	 * 읽어 둔 것을 거둔 뒤 테마 없는 결과로 끝난다. 문서에 거는 일이나 한도에 걸린 글꼴을 떼는 일이 던지면 읽어 둔 것을 거두고 거절한다.
+	 * apply 와 달리 스타일이 한도(THEME_STYLE_TIMEOUT_MS) 안에 읽히지 않으면 읽지 못한 스타일처럼 다음 후보로 간다(장면은 테마 없이라도
+	 * 올린다). 그 스타일은 떼고, 그 주소를 읽지 못한 것으로 기억하지는 않는다(다음에 고르면 다시 건다).
 	 */
 	prepare(chosen: ThemeName, library: ThemeLibrary, signal: AbortSignal): Promise<PreparedTheme>;
 };
@@ -196,9 +197,17 @@ export function createThemeStyles(o: ThemeStyleOptions): ThemeStyles {
 
 	/**
 	 * 기다리는 스타일이 읽히거나(걸리지 않고 버려졌으면 null) 그만두라는 신호가 오면(null) 끝난다. 한도 안에 읽히지 않으면 그 스타일을
-	 * 떼고 버린 뒤 거절한다. 늦게 읽혀도 걸리지 않는다(그 이름이 기다리는 스타일이 아니게 됐다). 읽지 못한 주소로 기억하지는 않는다
+	 * 떼고 버린 뒤 timedOut 이 돌려준 것으로 끝나고, timedOut 이 던지면 그것으로 거절한다(apply 는 그 까닭을 던지고, prepare 는 읽지 못한
+	 * 스타일처럼 null 을 돌려준다). 늦게
+	 * 읽혀도 걸리지 않는다(그 이름이 기다리는 스타일이 아니게 됐다). 읽지 못한 주소로 기억하지는 않는다
 	 */
-	const untilRead = (files: ThemeFiles, slot: Slot, sheet: Sheet, signal: AbortSignal): Promise<Sheet | null> => {
+	const untilRead = (
+		files: ThemeFiles,
+		slot: Slot,
+		sheet: Sheet,
+		signal: AbortSignal,
+		timedOut: (error: Error) => Sheet | null
+	): Promise<Sheet | null> => {
 		if (signal.aborted) return Promise.resolve(null);
 		return new Promise((resolve, reject) => {
 			let cancelTimer = (): void => {};
@@ -217,7 +226,11 @@ export function createThemeStyles(o: ThemeStyleOptions): ThemeStyles {
 					sheet.link.remove();
 					slot.next = null;
 				}
-				reject(new Error(`테마 ${files.name.text} 의 스타일을 ${THEME_STYLE_TIMEOUT_MS / 1000}초 안에 읽지 못했다`));
+				try {
+					resolve(timedOut(new Error(`테마 ${files.name.text} 의 스타일을 ${THEME_STYLE_TIMEOUT_MS / 1000}초 안에 읽지 못했다`)));
+				} catch (error) {
+					reject(error);
+				}
 			});
 			sheet.loaded.then(
 				(value) => {
@@ -351,7 +364,12 @@ export function createThemeStyles(o: ThemeStyleOptions): ThemeStyles {
 				const slot = slotOf(files);
 				const attached = attach(files, slot, signal, false, show(slot));
 				// 이미 정해진 스타일도 한 차례 뒤에 잇는다(걸기는 늘 부른 차례 뒤에 끝난다)
-				const sheet = 'waiting' in attached ? await untilRead(files, attached.slot, attached.waiting, signal) : await Promise.resolve(attached.settled);
+				const sheet =
+					'waiting' in attached
+						? await untilRead(files, attached.slot, attached.waiting, signal, (error) => {
+								throw error;
+							})
+						: await Promise.resolve(attached.settled);
 				if (signal.aborted) return new ThemeOutcome(new NoTheme(), []);
 				if (sheet !== null) {
 					applied = { files, sheet };
@@ -380,7 +398,11 @@ export function createThemeStyles(o: ThemeStyleOptions): ThemeStyles {
 					// 없으면 이 장치가 그린 화면에 그 이름을 단 테마 뿌리가 없어, 효력이 있어도 그리던 장면에 닿지 않는다
 					const attached = attach(files, slot, signal, slot.shown !== null, hold(slot));
 					// 이미 정해진 스타일도 한 차례 뒤에 잇는다(걸기는 늘 부른 차례 뒤에 끝난다)
-					const sheet = 'waiting' in attached ? await untilRead(files, attached.slot, attached.waiting, signal) : await Promise.resolve(attached.settled);
+					// 한도에 걸린 스타일은 읽지 못한 스타일처럼 다음 후보로 간다
+					const sheet =
+						'waiting' in attached
+							? await untilRead(files, attached.slot, attached.waiting, signal, () => null)
+							: await Promise.resolve(attached.settled);
 					if (sheet !== null) found = { files, slot, sheet };
 					if (signal.aborted) {
 						drop();
