@@ -959,6 +959,48 @@ describe('플레이어', () => {
 		expect(themeRootOf(player.root).textContent).toBe('a:제목');
 		expect(effectiveThemeStyles()).toEqual([{ href: shownCss, theme: 'default' }]);
 		expect(themeStyles()).toEqual([{ href: shownCss, theme: 'default' }]);
+		// 새 장면의 스타일도 문서에 남지 않는다
+		expect(stylesheets()).toEqual([shownCss]);
+		expect(timers.pending()).toBe(0);
+	});
+
+	it('읽어 둔 테마에 효력을 줄 채비를 보다 던지면, 앞 장면을 거두지 않고 새 장면의 스타일과 읽어 둔 테마를 뗀 뒤 failed 로 한 번 답한다', async () => {
+		const timers = manualTimers();
+		const NEXT = '/g/fedcba9876543210';
+		const nextTheme = { ...DEFAULT_THEME, css: `${NEXT}/themes/default/theme-33333333.css`, fonts: [] };
+		const shownCss = `${ORIGIN}${DEFAULT_THEME.css}`;
+		const nextCss = `${ORIGIN}${nextTheme.css}`;
+		const sceneCss = `${ORIGIN}${NEXT}/assets/a.css`;
+		const sceneRead = deferred<void>();
+		const log: string[] = [];
+		const player = startFake(
+			{ [`${ORIGIN}${GEN}/scenes/a.js`]: fakeScene('a', log), [`${ORIGIN}${NEXT}/scenes/a.js`]: fakeScene('a', log) },
+			(link) => (link.href === sceneCss ? sceneRead.promise : Promise.resolve()),
+			{ fontLoaded: async () => {}, after: timers.after }
+		);
+		player.send(loadMessage(1, 'a', `${GEN}/scenes/a.js`, { theme: DEFAULT_THEME }));
+		await settle();
+		player.send(loadMessage(2, 'a', `${NEXT}/scenes/a.js`, { theme: nextTheme, css: [`${NEXT}/assets/a.css`], props: { title: '둘' } }));
+		await settle();
+		// 읽어 둔 테마 스타일의 시트를 읽으면 던진다
+		const held = [...document.head.querySelectorAll<HTMLLinkElement>('link[data-theme-style]')].find((l) => l.href === nextCss);
+		if (held === undefined) throw new Error('읽어 둔 테마 스타일이 없다');
+		Object.defineProperty(held, 'sheet', {
+			configurable: true,
+			get: () => {
+				throw new Error('시트를 읽지 못했다');
+			}
+		});
+		sceneRead.resolve();
+		await settle();
+		expect(player.replies).toEqual([
+			{ type: 'mounted', seq: 1, scene: 'a' },
+			{ type: 'failed', seq: 2, scene: 'a', message: '시트를 읽지 못했다' }
+		]);
+		expect(log).toEqual(['configureMedia a', 'mount a']);
+		expect(themeRootOf(player.root).textContent).toBe('a:제목');
+		expect(themeStyles()).toEqual([{ href: shownCss, theme: 'default' }]);
+		expect(stylesheets()).toEqual([shownCss]);
 		expect(timers.pending()).toBe(0);
 	});
 

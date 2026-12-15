@@ -281,8 +281,9 @@ export function createPlayer(o: PlayerOptions): Player {
 				theme?.discard();
 				return;
 			}
-			// 읽어 둔 테마로 바꿀 수 있는지 앞 장면을 거두기 전에 본다. 바꿀 수 없으면 던져, 그리던 장면과 그 테마를 두고 failed 로 답한다
-			const reveal = theme === null ? () => {} : theme.arm();
+			// 읽어 둔 테마로 바꿀 수 있는지 앞 장면을 거두기 전에 본다. 바꿀 수 없으면(던지면) 붙인 장면 스타일을 떼고 던진다. 그리던 장면과
+			// 그 테마는 그대로 두고, 읽어 둔 테마는 아래 catch 가 거둔 뒤 failed 로 답한다
+			const reveal = armOrDetach(theme, prepared);
 			// 앞 장면(load 의 장면, 덱의 구간)을 거두고, 읽어 둔 테마로 바꾼 뒤 올린다. 이 구간에는 기다림이 없다
 			release();
 			decks.clear();
@@ -388,6 +389,19 @@ export function documentBoot(doc: Document): Boot {
 		throw new Error(`부트 값(#ph-boot)의 칸이 맞지 않다: ${read.fields.map((f) => f.text).join(', ')}`);
 	}
 	return read;
+}
+
+/**
+ * 읽어 둔 테마에 효력을 줄 채비를 보고 바꾸는 함수를 돌려준다(테마가 없으면 할 일이 없다). 앞 장면을 거두기 전에 부른다. 채비를 보다 던지면
+ * 붙여 둔 장면 스타일(prepared.links)을 떼고 던진다
+ */
+function armOrDetach(theme: PreparedTheme | null, prepared: Prepared): () => void {
+	try {
+		return theme === null ? () => {} : theme.arm();
+	} catch (error) {
+		detachLinks(prepared.links);
+		throw error;
+	}
 }
 
 /** 문서에 건 스타일이 읽히기를 기다린다 */
