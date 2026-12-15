@@ -367,7 +367,9 @@ const ZOOM_CARDS = `<div class="small" style="position:absolute;top:40px;left:40
  * 확대·축소(zoom)하거나 변형한 글이 잘리는 잘라 내는 상자 여섯. 높이 50px 를 2 배로 키운 상자(.crop), 2 배로 키운 조상 안의 높이
  * 50px 상자(.ancestor), 글 조각만 2 배로 키운 높이 100px 상자(.span). 키운 64px 글자(128px)는 100px 에 들지 않는다. 나머지 셋은
  * 두 줄(96px)을 78px 에 둔 돌리거나 늘인 상자다: 2 배로 키우고 변형으로 0.4 배로 줄인 상자(.turned, 화면의 두 줄은 38.4px
- * 떨어진다), 0.4 배로 줄이고 조금 돌린 상자(.shrunk)와 scale 속성으로만 0.4 배로 줄인 상자(.scaled, 둘 다 19px 쯤 떨어진다)
+ * 떨어진다), 0.4 배로 줄이고 조금 돌린 상자(.shrunk)와 scale 속성으로만 0.4 배로 줄인 상자(.scaled, 둘 다 19px 쯤 떨어진다).
+ * 끝의 둘은 변형이 걸리지 않는 조상 안의 같은 두 줄이다: 상자를 만들지 않는 조상(display: contents)에 scale 을 적은 상자
+ * (.boxless)와 글 속 인라인 조상에 scale 을 적은 상자(.inlined). 화면의 두 줄은 줄 높이 그대로 48px 떨어진다
  */
 const ZOOM_CUTS = `<div class="crop" style="position:absolute;top:20px;left:20px;height:50px;${TIGHT_CLIP};zoom:2">가나다 ABC gj</div>
 <div style="position:absolute;top:160px;left:20px;zoom:2"><div class="ancestor" style="height:50px;${TIGHT_CLIP}">가나다 ABC gj</div></div>
@@ -375,6 +377,8 @@ const ZOOM_CUTS = `<div class="crop" style="position:absolute;top:20px;left:20px
 <div class="turned" style="position:absolute;top:100px;left:100px;height:78px;${TWO_LINES};zoom:2;transform:scale(0.4)">가나다<br/>라마바</div>
 <div class="shrunk" style="position:absolute;top:1300px;left:2000px;height:78px;${TWO_LINES};zoom:0.4;transform:rotate(3deg)">가나다<br/>라마바</div>
 <div class="scaled" style="position:absolute;top:600px;left:700px;height:78px;${TWO_LINES};scale:0.4">가나다<br/>라마바</div>
+<div style="display:contents;scale:3"><div class="boxless" style="position:absolute;top:150px;left:860px;height:78px;${TWO_LINES}">가나다<br/>라마바</div></div>
+<span style="scale:3"><div class="inlined" style="position:absolute;top:600px;left:40px;height:78px;${TWO_LINES}">가나다<br/>라마바</div></span>
 `;
 
 /**
@@ -914,6 +918,9 @@ test.describe('pnpm check:scenes', () => {
 			expect(failure.message).toMatch(/div\.turned 의 글이 상자를 넘친다\(글 400×96, 상자 400×78\)/);
 			expect(failure.message).toMatch(/div\.shrunk 의 글이 상자를 넘친다\(글 400×96, 상자 400×78\)/);
 			expect(failure.message).toMatch(/div\.scaled 의 글이 상자를 넘친다\(글 400×96, 상자 400×78\)/);
+			// 상자를 만들지 않는 조상과 글 속 인라인 조상에 적은 변형은 걸리지 않는다. 그 값까지 거꾸로 걸면 두 줄을 한 줄로 센다
+			expect(failure.message).toMatch(/div\.boxless 의 글이 상자를 넘친다\(글 400×96, 상자 400×78\)/);
+			expect(failure.message).toMatch(/div\.inlined 의 글이 상자를 넘친다\(글 400×96, 상자 400×78\)/);
 		}
 		// 돌린 한 줄의 조각은 줄 방향으로 갈수록 화면에서 위아래로 어긋난다. 그 어긋남을 줄로 세면 한 줄(64px)이 둘(128px)이 되어
 		// 100px 상자에서 걸린다

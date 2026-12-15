@@ -227,10 +227,13 @@ const overflowsInPage = ({ w, h }: { w: number; h: number }): string | string[] 
 	// 위아래로 어긋난다(10도 돌린 줄은 100px 마다 17px). 그래서 그 상자와 조상(기준 상자 아래)의 변형을 거꾸로 걸어, 변형하기 전의
 	// 세로 자리를 잰다. 옮기는 양과 변형의 중심은 조각 사이의 거리를 바꾸지 않아 보지 않는다. 화면의 글자 상자는 변형한 네모를 두른
 	// 상자라 그 가운데가 변형하기 전 네모의 가운데이고, 그 점을 잰다. 원근은 보지 않는다. 거꾸로 걸 수 없는 변형(넓이를 0 으로
-	// 만든다)은 화면의 자리 그대로 둔다
+	// 만든다)은 화면의 자리 그대로 둔다. 상자를 만들지 않는 조상(display: contents)과 글 속 인라인 조상에 적은 변형은 화면에 걸리지
+	// 않으므로 곱하지 않는다
 	const unturned = (el: Element): ((rect: DOMRect) => number) => {
 		const chain: Element[] = [];
-		for (let p: Element | null = el; p !== null && p !== root; p = p.parentElement) chain.unshift(p);
+		for (let p: Element | null = el; p !== null && p !== root; p = p.parentElement) {
+			if (!inline(p)) chain.unshift(p);
+		}
 		const m = chain.reduce((matrix, p) => matrix.multiply(ownTurn(getComputedStyle(p))), new DOMMatrix());
 		const det = m.a * m.d - m.b * m.c;
 		if (Math.abs(det) < 1e-6) return (rect) => rect.top + rect.height / 2;
