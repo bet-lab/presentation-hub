@@ -502,7 +502,10 @@ const heldReceived = new WeakMap<HTMLLinkElement, Set<string>>();
  * 효력을 막아 읽어 둔 테마 CSS(link)의 글꼴 파일 url 을 받는다. 그 스타일의 @font-face 는 문서의 글꼴 목록에 없다(효력을 준 뒤에도
  * WebKit 은 다음 그리기 전까지 넣지 않는다). 그래서 src 에 url 이 있는 규칙마다 같은 서술자로 원천이 그 파일 하나인 FontFace 를 만들어,
  * 문서에 더하지 않고 받는다. 문서의 글꼴은 바뀌지 않는다(그리던 장면의 글꼴 그대로다). 효력을 준 뒤 그 스타일의 FontFace 는 같은 주소를
- * 다시 받는다. 판정은 themeFontLoaded 와 같다
+ * 다시 받는다. 이 판정(과 dropThemeFonts 가 쓰는 받은 열쇠)이 덱 길의 themeFontLoaded 와 같은 것은 @font-face 규칙 하나에 원천(src 의
+ * url())이 하나이고, 서술자가 같은 규칙이 둘 이상 없을 때다. 기본 테마는 이 범위 안이다(굵기마다 규칙 하나, 규칙마다 파일 하나). 그 밖에서는
+ * 다르다. 원천이 여럿인 규칙은 예비 원천의 파일도 따로 받아, 그것을 받지 못하면 받지 못한 글꼴로 알리거나 한도까지 기다린다(문서의 FontFace 는
+ * 앞 원천을 받으면 끝난다). 서술자가 같은 규칙들은 한 규칙이 받은 열쇠를 함께 써서, 늦은 쪽 규칙도 받은 것으로 보고 떼지 않는다
  */
 function heldFontLoaded(link: HTMLLinkElement, sheet: CSSStyleSheet, base: string, url: string): Promise<void> {
 	const faces: { key: string; face: FontFace }[] = [];
