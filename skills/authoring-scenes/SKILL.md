@@ -1,6 +1,6 @@
 ---
 name: presentation-hub-authoring-scenes
-description: 발표 허브의 내용 폴더에서 장면(scenes/<장면 id>/)을 새로 만들거나 고칠 때 쓴다. 장면 폴더의 파일과 scene.ts 선언(칸 여섯 종류), 장면이 받는 입력 일곱 값과 phase·data-progress-part, 되감기 불변식과 기준 시각에 맞춰지는 CSS 움직임, 쓰지 않는 Svelte 지시자, 금지한 시계·난수 API, 장면 CSS 의 규칙(테마 변수·글꼴·@keyframes·:global·단위), 준비 약속과 15초 한도, 판 옮기기(migrate), WebGL 정리, 씨앗 난수(seededRandom)와 이징(ease), 매체 주소(mediaUrl), 쓸 수 있는 import, 내용 폴더의 테마(themes/<테마 id>/theme.css)를 쓰는 규칙과 테마 검사의 규칙 이름, 검사 명령(.hub/check), 화면 규칙을 담는다.
+description: 발표 허브의 내용 폴더에서 장면(scenes/<장면 id>/)을 새로 만들거나 고칠 때 쓴다. 장면 폴더의 파일과 scene.ts 선언(칸 여섯 종류), 장면이 받는 입력 일곱 값과 phase·data-progress-part, 되감기 불변식과 기준 시각에 맞춰지는 CSS 움직임, 쓰지 않는 Svelte 지시자, 금지한 시계·난수 API, 장면 CSS 의 규칙(테마 변수·글꼴·@keyframes·장면 밖 선택자와 :global·@property·단위), 준비 약속과 15초 한도, 판 옮기기(migrate), WebGL 정리, 씨앗 난수(seededRandom)와 이징(ease), 매체 주소(mediaUrl), 쓸 수 있는 import, 내용 폴더의 테마(themes/<테마 id>/theme.css)를 쓰는 규칙과 테마 검사의 규칙 이름, 검사 명령(.hub/check), 화면 규칙을 담는다.
 ---
 
 # 장면 작성
@@ -208,7 +208,7 @@ export const mount: Mount<Props> = (target, input) => {
 - 지금 시각을 만드는 `new Date()`·`Date()`. 인자를 준 `new Date(0)`·`new Date('2026-01-01')` 은 정해진 시각이라 된다
 - `svelte/motion` 모듈 전체(`tweened`, `spring` 등), `svelte/transition`·`svelte/animate` 모듈과 그 지시자(위 「되감기 불변식과 움직임」)
 
-검사가 볼 수 없는 꼴도 같은 규칙으로 거절한다. 글을 코드로 돌리는 `eval`·`new Function`·`Function(…)`, 계산한 이름으로 전역 객체나 `Date`·`performance`·`Math` 를 읽는 것(`globalThis[name]`, `Reflect.get(globalThis, name)`. 이름을 문자열로 바로 적은 `Reflect.get(globalThis, 'setTimeout')` 은 그 이름으로 본다), 문자열이 아닌 이름으로 부르는 `import(name)` 이다. 이름은 코드에 그대로 적고, 동적으로 불러올 모듈은 문자열이나 템플릿 글(`` import(`./parts/${id}.ts`) ``)로 적는다.
+검사가 볼 수 없는 꼴도 같은 규칙으로 거절한다. 글을 코드로 돌리는 `eval`·`new Function`·`Function(…)`, 계산한 이름으로 전역 객체나 `Date`·`performance`·`Math` 를 읽는 것(`globalThis[name]`, `Reflect.get(globalThis, name)`. 이름을 문자열로 바로 적은 `Reflect.get(globalThis, 'setTimeout')` 은 그 이름으로 본다), 문자열이 아닌 이름으로 부르는 `import(name)` 이다. 이름은 코드에 그대로 적고(`Math[op]` 대신 `Math.sin`), 골라 부를 함수는 `const ops = { sin: Math.sin, cos: Math.cos }` 처럼 객체에 담아 그 객체에서 꺼낸다. 동적으로 불러올 모듈은 문자열이나 템플릿 글(`` import(`./parts/${id}.ts`) ``)로 적는다.
 
 한 프레임을 기다려야 하면 `scene-kit` 의 `nextFrame()` 을 쓴다. 다음 프레임이 그려진 뒤 끝나는 약속을 돌려주며, 탭이 뒤로 가 문서가 숨어 있을 때도 끝난다.
 
@@ -350,12 +350,13 @@ themes/<테마 id>/
 
 ## 장면 CSS
 
-장면의 스타일(Svelte 파일의 `<style>` 과 장면 폴더의 `.css` 파일)은 어느 테마로 그려도 같은 꼴이 나오게 테마 값을 부른다. 빌드가 아래를 보고, 걸린 장면은 그 장면 이름과 `파일:줄` 을 가리키는 거절이 된다. `@media`·`@supports`·`@layer`·`@container` 안의 규칙과 `@keyframes` 의 선언도 본다.
+장면의 스타일(Svelte 파일의 `<style>` 과 장면 폴더의 `.css` 파일)은 어느 테마로 그려도 같은 꼴이 나오게 테마 값을 부른다. 빌드가 아래를 보고, 걸린 장면은 그 장면 이름과 `파일:줄` 을 가리키는 거절이 된다. `@media`·`@supports`·`@layer`·`@container`·`@scope`·`@starting-style` 안의 규칙과 `@keyframes` 의 선언도 본다.
 
 - **변수.** `var()` 는 `THEME_CONTRACT` 의 이름이거나 그 장면이 스스로 선언한 `--scene-*` 만 부른다. 선언은 같은 장면의 어느 파일에 있어도 되고, `style:--scene-pan="{pan}px"` 처럼 Svelte 의 `style:` 지시자로 해도 된다. 허브의 변수(`--hub-*` 등), 다른 이름의 사용자 정의 속성(`--foo`), 선언하지 않은 `--scene-*` 는 걸린다(`scene-css-var`). 장면만의 값은 `--scene-*` 로 이름을 바꿔 선언하거나 값을 바로 적는다.
 - **글꼴.** `font-family` 와 `font` 의 가족은 테마의 글꼴 변수(`var(--font-sans)`·`var(--font-heading)`·`var(--font-mono)`)와 일반 가족(`sans-serif`, `serif`, `monospace`, `system-ui` 등)만 쓴다. 기기에 깔린 글꼴 이름(`'Helvetica Neue'`, `Arial`), 글꼴이 아닌 테마 변수(`var(--color-accent)`), `font` 의 시스템 글꼴 키워드(`caption`, `menu` 등)는 걸린다(`scene-css-font`). 값이 `var(--scene-*)` 를 거치면 그 장면이 선언한 값(과 `var()` 의 대체값)까지 풀어서 본다. `style:` 지시자로만 선언해 값을 알 수 없는 `--scene-*` 나 가족을 찾지 못한 `font` 값도 걸리므로, 가족은 값에 바로 적거나 CSS 에서 선언한 `--scene-*` 로 적는다.
 - **움직임 이름.** `animation-name` 과 `animation` 은 같은 파일의 `@keyframes` 이름을 값에 바로 적는다. 다른 파일의 `@keyframes` 를 부르거나 이름을 `var()` 로 넘기면 걸린다(`scene-css-keyframes`). Svelte 는 컴포넌트의 `@keyframes` 이름을 그 컴포넌트의 것으로 바꾸면서 그 파일에 바로 적힌 이름만 함께 바꾸므로, 다른 파일이나 변수에 둔 이름은 바뀐 `@keyframes` 를 찾지 못한다. 움직임은 그것을 쓰는 파일에 `@keyframes` 로 선언한다. 길이와 곡선은 `animation: rise var(--transition-fast) both` 처럼 테마 변수로 불러도 된다.
-- **`:global`.** `:global` 은 장면의 요소 아래에서만 쓴다(`.board :global(strong)`, `.board > :global(p) + :global(p)`, `.board > .item + :global(p)`, `div:global(.on)`). 요소를 고르는 조각(클래스·id·형·속성) 없이 `:global` 이 닿는 복합 선택자와 `:root`·`:host` 가 든 복합 선택자에는 Svelte 가 범위를 붙이지 않는다. 그런 복합 선택자가 맨 앞에 있거나(`:global(body)`, `:global(body):hover`, `:where(:global(*))`, `:root :global(*)`, `:global(.ph-theme) .x`) 장면 맨 위일 수 있는 요소에서 형제(`+`·`~`)로 닿으면(`.board + :global(div)`) 문서의 다른 요소를 고를 수 있어 걸린다. `:global(.x + div)` 안의 결합자는 바깥으로 펴지므로(`.board:global(.x + div)` 는 `.board` 의 형제 `div` 를 고른다) 같은 규칙으로 본다. 한 복합 선택자의 `:global()` 이 여럿이면 모두 펴고, 인자 첫머리의 결합자(`.board :global(+ p)`)는 바깥 결합자를 대신한다. 괄호 없는 `:global`(블록 꼴 `.board :global { … }`, `.board :global .x`)은 앞의 결합자와 함께 지워지고 뒤가 모두 전역이 되므로, 그 뒤가 자손·자식이면 통과하고(`.board :global p`) 형제면 걸린다(`.board :global ~ p`, `.board :global { + p { … } }`). 그 블록 안에 `&` 를 맨 앞이 아닌 자리에 둔 규칙은 `&` 밖의 요소가 모두 전역이라(`.board :global { body & + p { … } }` 는 `body .board + p`) 걸린다. `&` 를 다른 선택자와 묶거나(`:is(&, p)`) 부정해도(`:not(&)`) 장면 밖의 요소를 고를 수 있어 걸린다. `:is()`·`:where()` 안에서 `&` 의 자손·자식을 고르는 것(`:is(& p)`, `:where(& > p)`)은 통과하고, `&` 의 형제를 고르는 것(`:is(& + p)`)은 걸린다. 의사 클래스 인자 안에서 장면 밖 요소를 조상·형제로 부르는 것도(`:is(body &)`, `:not(:is(body &))`, `.board :is(:global(body) p)`) 겹친 깊이와 상관없이 걸린다. `:has()` 의 인자는 그 요소에서 닿는 상대 선택자로 본다(`.board:has(> :global(p))` 는 통과, `.board:has(+ :global(p))` 는 장면 밖 형제를 불러 걸린다). 문서 전체의 이름이 되는 `@keyframes -global-…` 도 걸린다(`scene-css-global`). 장면 폴더의 `.css` 파일은 Svelte 가 범위를 붙이지 않으므로 선택자를 장면 뿌리의 클래스에서 시작한다.
+- **장면 밖 선택자.** `:global` 은 장면의 요소 아래에서만 쓴다(`.board :global(strong)`, `.board > :global(p) + :global(p)`, `.board :global { h1 { … } }`). 빌드는 Svelte 가 실제로 내는 선택자를 본다. 범위가 붙지 않은 요소가 선택자의 맨 앞에 있거나(`:global(body)`, `:global(.ph-theme) .x`, `:root`, `:host`, `::view-transition-*`) 장면 맨 위 요소의 형제(`+`·`~`)로 닿으면(`.board + :global(div)`, `.board :global { + p { … } }`) 걸린다. `@keyframes -global-…` 도 걸린다. 장면 폴더의 `.css` 파일에는 범위가 붙지 않으므로, 그 선택자는 장면의 클래스로 시작한다(`.board h1`). `body`·`h1`·`*`·`:root` 처럼 클래스 없이 시작하면 걸린다. 마크업 안(요소·블록·`<svelte:head>` 안)에 둔 `<style>` 에는 Svelte 가 범위를 붙이지 않으므로 걸린다. 스타일은 파일 맨 위의 `<style>` 하나에 둔다. `@page`·`@counter-style` 처럼 문서 전체에 닿는 at 규칙도 걸린다(모두 `scene-css-global`). `@import`·`@charset`·`@namespace`·`@layer` 의 차례 선언은 쓸 수 있다.
+- **`@property`.** 등록은 문서 전체에 걸리므로 장면은 제 값만 `--scene-*` 이름으로 등록한다. 등록한 이름은 그 장면이 선언한 것으로 세고, `initial-value` 의 단위도 본다. 계약 이름(`--color-accent`)이나 다른 이름을 등록하면 걸린다(`scene-css-var`).
 - **`@font-face`.** 장면은 글꼴을 싣지 않는다. 글꼴은 테마가 싣고 장면은 테마의 글꼴 변수를 쓴다(`scene-font-face`).
 - **단위.** `vw`·`vh`·`rem`·`em` 과 그 갈래를 쓰지 않는다(`relative-unit`, 위 「캔버스, 단위, 키」). px 나 무대 기준의 % 로 적는다.
 
@@ -399,10 +400,10 @@ themes/<테마 id>/
 | 규칙 | 고칠 곳 |
 | --- | --- |
 | `forbidden-api` | 금지한 시계·난수 API, 지금 시각의 `new Date()`, Svelte 의 움직임 모듈·지시자, `eval`·`Function`·계산한 이름, 문자열이 아닌 `import()`, `import.meta.url`, 워커를 뺀다(위 「되감기 불변식과 움직임」). 시각은 `time`·`progress` 로, 난수는 `seed` 로, 등장은 `progress` 로, 계속 도는 움직임은 CSS `@keyframes` 로 쓴다 |
-| `scene-css-var` | 글에 적힌 `var()` 를 `THEME_CONTRACT` 의 이름으로 바꾸거나, 그 장면에서 `--scene-*` 로 선언해 부른다 |
+| `scene-css-var` | 글에 적힌 `var()` 를 `THEME_CONTRACT` 의 이름으로 바꾸거나, 그 장면에서 `--scene-*` 로 선언해 부른다. `@property` 는 `--scene-*` 이름만 등록한다 |
 | `scene-css-font` | 글꼴 가족을 테마의 글꼴 변수나 일반 가족으로 바꾼다. `--scene-*` 를 거친다면 그 값을 CSS 에서 선언한다 |
 | `scene-css-keyframes` | 같은 파일에 `@keyframes` 를 선언하고 그 이름을 값에 바로 적는다 |
-| `scene-css-global` | `:global` 을 장면의 요소 아래(자손·자식)로 옮기고, `@keyframes` 이름의 `-global-` 을 뺀다 |
+| `scene-css-global` | 선택자를 장면의 요소(클래스)에서 시작하고 `:global` 을 그 아래(자손·자식)로 옮긴다. `@keyframes` 이름의 `-global-` 을 빼고, 마크업 안의 `<style>` 은 맨 위 `<style>` 로, 문서 전체에 닿는 at 규칙은 지운다 |
 | `scene-font-face` | 장면의 `@font-face` 를 지우고 테마의 글꼴 변수를 쓴다 |
 | `relative-unit` | `vw`·`vh`·`rem`·`em` 과 그 갈래를 px 나 % 로 바꾼다 |
 | `import-outside-scene-root` | `scenes/` 밖의 파일, `package.json` 에 적지 않은 패키지, 주소를 import 한 줄을 지운다. 쓸 파일은 장면 폴더 안으로 옮기고, 패키지는 `pnpm add` 로 적는다 |
