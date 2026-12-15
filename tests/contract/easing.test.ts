@@ -59,6 +59,13 @@ describe.each(SIDES)('이징 계약: $side', ({ names, ease: curve }) => {
 		}
 	});
 
+	it('t 의 무한대는 0 과 1 로 자른다', () => {
+		for (const name of NAMES) {
+			expect(curve(name, Number.NEGATIVE_INFINITY), name).toBe(0);
+			expect(curve(name, Number.POSITIVE_INFINITY), name).toBe(1);
+		}
+	});
+
 	it('곡선 위의 점 999개가 CSS 의 3차 베지어와 1e-6 안에서 같다', () => {
 		for (const name of NAMES) {
 			const control = CONTROL[name];
@@ -68,6 +75,26 @@ describe.each(SIDES)('이징 계약: $side', ({ names, ease: curve }) => {
 					control === null ? [s, s] : [bezier(control[0], control[2], s), bezier(control[1], control[3], s)];
 				expect(Math.abs(curve(name, t) - value), `${name} t=${t}`).toBeLessThan(1e-6);
 			}
+		}
+	});
+});
+
+// 두 쪽이 일부러 다르게 다루는 입력. 맞추지 않고 지금의 차이를 묶어, 한쪽만 바뀌면 여기서 실패하게 한다.
+// timeline 은 덱 파일에 적힌 이름을 그대로 받으므로 모르는 이름을 ease-in-out 으로 그리고, t 가 NaN 이면 부른 쪽의 결함이라 던진다.
+// scene-kit 은 타입을 거치지 않은 장면 코드가 부를 수 있어 틀린 이름이 조용히 다른 곡선이 되지 않게 던지고, NaN 은 NaN 으로 돌려준다.
+describe('이징 계약: 두 쪽이 다르게 다루는 입력', () => {
+	it('모르는 이름: timeline 은 ease-in-out 으로 그리고, scene-kit 은 던진다', () => {
+		for (const t of [0.1, 0.5, 0.9]) {
+			expect(timelineEase('no-such-ease', t), `t=${t}`).toBe(timelineEase('ease-in-out', t));
+		}
+		// 장면 코드가 타입을 거치지 않고 부르는 것처럼 이름 자리에 아무 글이나 넘긴다
+		expect(() => Reflect.apply(ease, undefined, ['no-such-ease', 0.5])).toThrow();
+	});
+
+	it('t 가 NaN: timeline 은 던지고, scene-kit 은 NaN 을 돌려준다', () => {
+		for (const name of NAMES) {
+			expect(() => timelineEase(name, Number.NaN), name).toThrow(RangeError);
+			expect(ease(name, Number.NaN), name).toBeNaN();
 		}
 	});
 });
