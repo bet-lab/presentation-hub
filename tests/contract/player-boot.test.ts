@@ -1,0 +1,110 @@
+// 플레이어 문서의 부트 값 계약. 쓰는 쪽(stage-build 의 playerDocument 가 세대의 player.html 에 넣는 #ph-boot)과 읽는 쪽
+// (stage 의 readBoot)이 꼴을 따로 적는다. 여기서 둘이 같은지 본다: 타입이 대입되고, 실제로 빌드한 세대와 예제 덱으로 쓴 문서의
+// 부트 값을 플레이어가 받으며(덱을 연 경우와 열지 못한 경우), 읽은 값이 쓴 세대·장면·테마와 같다.
+// stage 의 공개 면은 부트 값을 읽는 함수를 드러내지 않으므로 그 파일(boot.wire.ts)을 직접 부른다.
+// build/ 없이 소스의 buildGeneration 을 이 프로세스에서 부른다. 시험이 만드는 것은 모두 리포 밖 임시 폴더에 둔다.
+import { mkdir, writeFile } from 'node:fs/promises';
+import { join } from 'node:path';
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { openDeck, type OpenDeckJson } from '../../src/slices/deck-catalog/index.server.ts';
+import { scanScenes } from '../../src/slices/scene-catalog/index.server.ts';
+import {
+	buildGeneration,
+	playerDocument,
+	sceneMetasOf,
+	type BuiltGenerationJson,
+	type PlayerBootJson
+} from '../../src/slices/stage-build/index.server.ts';
+import type { BootJson } from '../../src/slices/stage/index.ts';
+import { Boot, BootDeck, CaptureMode, DeckUnopened, PresentMode } from '../../src/slices/stage/boot.model.ts';
+import { readBoot } from '../../src/slices/stage/boot.wire.ts';
+import { copyExampleContent, HUB, quietLog, tempDir } from '../helpers/build.ts';
+import { HUB_THEME_CONTRACT } from '../helpers/theme.ts';
+
+// 쓰는 쪽의 꼴이 읽는 쪽의 꼴에 대입된다. 한쪽만 고치면 svelte-check 가 여기서 실패한다
+const written = (boot: PlayerBootJson): BootJson => boot;
+
+const BOOT = /<script type="application\/json" id="ph-boot">([\s\S]*?)<\/script>/;
+
+let content: { root: string; cleanup(): Promise<void> };
+let cache: { dir: string; cleanup(): Promise<void> };
+let built: BuiltGenerationJson;
+
+beforeAll(async () => {
+	content = await copyExampleContent();
+	await mkdir(join(content.root, 'decks/broken'));
+	await writeFile(join(content.root, 'decks/broken/deck.json'), '{ "v": 1, ');
+	cache = await tempDir('ph-contract-boot-');
+	const result = await buildGeneration({ hubRoot: HUB, contentRoot: content.root, cacheDir: cache.dir }, scanScenes, HUB_THEME_CONTRACT, quietLog);
+	if (!result.ok) throw new Error(`빌드가 거절됐다: ${JSON.stringify(result.errors.map((e) => [e.rule, e.scene]))}`);
+	built = { dir: result.dir, manifest: result.manifest, themeErrors: result.themeErrors };
+}, 180_000);
+
+afterAll(async () => {
+	await content?.cleanup();
+	await cache?.cleanup();
+});
+
+const open = (id: string): Promise<OpenDeckJson> =>
+	openDeck({ contentRoot: content.root, id, scenes: sceneMetasOf({ generation: built, lastBuild: null }) });
+
+/** 문서에 실린 부트 값의 글 */
+const bootText = (html: string): string => {
+	const found = BOOT.exec(html);
+	if (found === null) throw new Error('문서에 부트 값이 없다');
+	return found[1] ?? '';
+};
+
+const readFrom = (html: string, mode: string): Boot => {
+	const read = readBoot(bootText(html), `https://hub.test/decks/demo/${mode}`);
+	if (!(read instanceof Boot)) throw new Error(`플레이어가 부트 값을 받지 않는다: ${read.fields.map((f) => f.text).join(', ')}`);
+	return read;
+};
+
+describe('플레이어 문서의 부트 값 계약', () => {
+	it('쓰는 쪽의 꼴이 읽는 쪽의 꼴에 대입된다', () => {
+		expect(typeof written).toBe('function');
+	});
+
+	it.each(['present', 'capture'] as const)('예제 덱을 연 %s 문서의 부트 값을 플레이어가 받고, 세대·장면·테마가 같다', async (mode) => {
+		const opened = await open('demo');
+		expect(opened.ok, JSON.stringify(opened)).toBe(true);
+		if (!opened.ok) return;
+		const boot = readFrom(await playerDocument({ generation: built, mode, opened }), mode);
+		expect(boot.mode).toBeInstanceOf(mode === 'present' ? PresentMode : CaptureMode);
+		const read = boot.mode;
+		if (!(read instanceof PresentMode || read instanceof CaptureMode) || !(read.deck instanceof BootDeck)) {
+			throw new Error('덱을 실은 모드가 아니다');
+		}
+		const deck = read.deck;
+		const { id, scenes, themes } = built.manifest;
+		expect(deck.generation.text).toBe(id);
+		expect(deck.source.deck).toEqual(opened.deck);
+		expect(deck.source.sceneMetas).toEqual(sceneMetasOf({ generation: built, lastBuild: null }));
+		const file = (path: string): string => `https://hub.test/g/${id}/${path}`;
+		expect(deck.scenes.scenes.map((s) => [s.name.text, s.js.href, s.css.map((c) => c.href)]).sort()).toEqual(
+			Object.entries(scenes)
+				.map(([scene, f]) => [scene, file(f.js), f.css.map(file)])
+				.sort()
+		);
+		expect(deck.themes.themes.map((t) => [t.name.text, t.css.href, t.fonts.map((f) => f.href)]).sort()).toEqual(
+			Object.entries(themes)
+				.map(([theme, f]) => [theme, file(f.css), f.fonts.map(file)])
+				.sort()
+		);
+		// 덱이 쓰는 장면은 모두 세대에 있다
+		expect(deck.scenes.scenes.map((s) => s.name.text)).toEqual(expect.arrayContaining(['pan-board', 'title']));
+	});
+
+	it.each(['present', 'capture'] as const)('열지 못한 덱의 %s 문서는 덱 파일에서 찾은 것을 그대로 싣는다', async (mode) => {
+		const opened = await open('broken');
+		expect(opened.ok).toBe(false);
+		if (opened.ok) return;
+		const boot = readFrom(await playerDocument({ generation: built, mode, opened }), mode);
+		const read = boot.mode;
+		if (!(read instanceof PresentMode || read instanceof CaptureMode) || !(read.deck instanceof DeckUnopened)) {
+			throw new Error('열지 못한 덱을 실은 모드가 아니다');
+		}
+		expect(read.deck.issues.map((i) => ({ rule: i.rule.text, path: i.path.text, message: i.message.text }))).toEqual(opened.errors);
+	});
+});

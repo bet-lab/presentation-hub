@@ -1,20 +1,49 @@
-// 경계. 플레이어 문서의 부트 값(JSON) { mode: 'embed' | 'present' | 'capture'; fontTimeoutMs?: number } 를 읽는다.
-import { Boot, BootRejected, CaptureMode, EmbedMode, PresentMode, type PlayerMode } from './boot.model.ts';
-import { FieldName, FontTimeout } from './deck.values.ts';
-import { InvalidValue } from './scene-input.values.ts';
+// 경계. 플레이어 문서의 부트 값(JSON)을 읽는다. 꼴은 BootJson 이고, 모드 글자(mode)는 여기서 모드마다의 클래스로 바뀐다.
+// 발표·캡처 문서의 부트 값은 허브 서버(stage-build 의 playerBoot)가 쓴다. 둘이 같은 꼴인지는 계약 시험
+// (tests/contract/player-boot.test.ts)이 본다.
+import {
+	Boot,
+	BootDeck,
+	BootRejected,
+	CaptureMode,
+	DeckIssue,
+	DeckUnopened,
+	EmbedMode,
+	PresentMode
+} from './boot.model.ts';
+import { GenerationName, IssuePath, IssueRule } from './boot.values.ts';
+import { SceneLibrary, ThemeFiles, ThemeLibrary } from './deck.model.ts';
+import { DeckSource, Detail, FieldName, FontTimeout, ThemeName } from './deck.values.ts';
+import { SceneChunks } from './load.model.ts';
+import { ChunkUrl, InvalidValue, SceneName } from './scene-input.values.ts';
 
-/** 부트 값의 꼴 */
-export type BootJson = { mode: 'embed' | 'present' | 'capture'; fontTimeoutMs?: number };
+/** 덱 파일에서 찾은 것 하나. deck-catalog 의 DeckIssueJson 과 같은 꼴이다 */
+export type BootIssueJson = { rule: string; path: string; message: string };
 
-const MODES: Readonly<Record<BootJson['mode'], () => PlayerMode>> = {
-	embed: () => new EmbedMode(),
-	present: () => new PresentMode(),
-	capture: () => new CaptureMode()
-};
+/**
+ * 부트 값의 꼴.
+ * - embed: 허브 화면의 iframe. 덱은 부모 창의 deck 메시지로 받는다.
+ * - present·capture 의 덱 꼴: 서버가 연 덱(deck)과 지금 세대의 장면 메타 목록(sceneMetas), 세대 id, 장면·테마 주소(/g/<세대 id>/ 아래).
+ * - present·capture 의 오류 꼴: 서버가 덱을 열지 못한 까닭(하나 이상).
+ * 글꼴 한도(fontTimeoutMs)는 모든 꼴이 받고, 없으면 15초다. 꼴에 없는 열쇠는 거절한다
+ */
+export type BootJson =
+	| { mode: 'embed'; fontTimeoutMs?: number }
+	| {
+			mode: 'present' | 'capture';
+			fontTimeoutMs?: number;
+			deck: { [key: string]: unknown };
+			sceneMetas: unknown;
+			generation: string;
+			scenes: Record<string, { js: string; css: string[] }>;
+			themes: Record<string, { css: string; fonts: string[] }>;
+	  }
+	| { mode: 'present' | 'capture'; fontTimeoutMs?: number; errors: BootIssueJson[] };
 
-const isModeName = (raw: unknown): raw is BootJson['mode'] => typeof raw === 'string' && Object.hasOwn(MODES, raw);
+type DeckModeName = 'present' | 'capture';
 
-const KEYS = new Set(['mode', 'fontTimeoutMs']);
+const isRecord = (value: unknown): value is Record<string, unknown> =>
+	typeof value === 'object' && value !== null && !Array.isArray(value);
 
 const parseJson = (text: string): { value: unknown } | null => {
 	try {
@@ -24,25 +53,166 @@ const parseJson = (text: string): { value: unknown } | null => {
 	}
 };
 
+/** 읽은 칸은 값으로, 못 읽은 칸은 이름을 wrong 에 더하고 null 로 돌려준다 */
+const field =
+	(wrong: FieldName[]) =>
+	<T>(name: string, parsed: T | InvalidValue): T | null => {
+		if (parsed instanceof InvalidValue) {
+			wrong.push(FieldName.of(name));
+			return null;
+		}
+		return parsed;
+	};
+
+// ---------- 덱 꼴 ----------
+
+/** 세대 파일 주소 하나. 문서와 출처가 같고 그 세대 폴더 아래다(세대를 읽지 못했으면 출처와 /g/ 아래만 본다) */
+const generationUrl = (raw: unknown, base: string, generation: GenerationName | null): ChunkUrl | InvalidValue => {
+	const url = ChunkUrl.parse(raw, base);
+	if (url instanceof InvalidValue || generation === null) return url;
+	return new URL(url.href).pathname.startsWith(generation.folder()) ? url : new InvalidValue();
+};
+
+const generationUrls = (raw: unknown, base: string, generation: GenerationName | null): ChunkUrl[] | InvalidValue => {
+	if (!Array.isArray(raw)) return new InvalidValue();
+	const urls: ChunkUrl[] = [];
+	for (const item of raw) {
+		const url = generationUrl(item, base, generation);
+		if (url instanceof InvalidValue) return url;
+		urls.push(url);
+	}
+	return urls;
+};
+
+const readScenes = (wrong: FieldName[], raw: unknown, base: string, generation: GenerationName | null): SceneLibrary => {
+	const read = field(wrong);
+	const scenes: SceneChunks[] = [];
+	if (!isRecord(raw)) {
+		wrong.push(FieldName.of('scenes'));
+		return new SceneLibrary(scenes);
+	}
+	for (const [key, value] of Object.entries(raw)) {
+		const name = SceneName.parse(key);
+		if (name instanceof InvalidValue || !isRecord(value)) {
+			wrong.push(FieldName.of(`scenes.${key}`));
+			continue;
+		}
+		const js = read(`scenes.${key}.js`, generationUrl(value.js, base, generation));
+		const css = read(`scenes.${key}.css`, generationUrls(value.css, base, generation));
+		if (js !== null && css !== null) scenes.push(new SceneChunks(name, js, css));
+	}
+	return new SceneLibrary(scenes);
+};
+
+const readThemes = (wrong: FieldName[], raw: unknown, base: string, generation: GenerationName | null): ThemeLibrary => {
+	const read = field(wrong);
+	const themes: ThemeFiles[] = [];
+	if (!isRecord(raw)) {
+		wrong.push(FieldName.of('themes'));
+		return new ThemeLibrary(themes);
+	}
+	for (const [key, value] of Object.entries(raw)) {
+		const name = ThemeName.parse(key);
+		if (name instanceof InvalidValue || !isRecord(value)) {
+			wrong.push(FieldName.of(`themes.${key}`));
+			continue;
+		}
+		const css = read(`themes.${key}.css`, generationUrl(value.css, base, generation));
+		const fonts = read(`themes.${key}.fonts`, generationUrls(value.fonts, base, generation));
+		if (css !== null && fonts !== null) themes.push(new ThemeFiles(name, css, fonts));
+	}
+	return new ThemeLibrary(themes);
+};
+
+const DECK_KEYS = ['deck', 'sceneMetas', 'generation', 'scenes', 'themes'];
+
+/** 덱 꼴. 덱과 장면 메타 목록은 객체인지만 본다(펴는 일은 timeline 이 한다). base 가 없으면 장면·테마 주소를 읽지 못한다 */
+const readBootDeck = (wrong: FieldName[], raw: Record<string, unknown>, base: string | undefined): BootDeck | null => {
+	const before = wrong.length;
+	for (const key of DECK_KEYS) if (!(key in raw)) wrong.push(FieldName.of(key));
+	if (wrong.length > before) return null;
+	const read = field(wrong);
+	const deck = isRecord(raw.deck) ? raw.deck : read('deck', new InvalidValue());
+	const sceneMetas = isRecord(raw.sceneMetas) ? raw.sceneMetas : read('sceneMetas', new InvalidValue());
+	const generation = read('generation', GenerationName.parse(raw.generation));
+	if (base === undefined) {
+		wrong.push(FieldName.of('base'));
+		return null;
+	}
+	const scenes = readScenes(wrong, raw.scenes, base, generation);
+	const themes = readThemes(wrong, raw.themes, base, generation);
+	if (deck === null || sceneMetas === null || generation === null || wrong.length > before) return null;
+	return new BootDeck(new DeckSource(deck, sceneMetas), generation, scenes, themes);
+};
+
+// ---------- 오류 꼴 ----------
+
+const ISSUE_KEYS = new Set(['rule', 'path', 'message']);
+
+const readIssue = (raw: unknown): DeckIssue | InvalidValue => {
+	if (!isRecord(raw) || Object.keys(raw).some((key) => !ISSUE_KEYS.has(key))) return new InvalidValue();
+	const rule = IssueRule.parse(raw.rule);
+	const path = IssuePath.parse(raw.path);
+	const message = typeof raw.message === 'string' ? Detail.of(raw.message) : new InvalidValue();
+	if (rule instanceof InvalidValue || path instanceof InvalidValue || message instanceof InvalidValue) {
+		return new InvalidValue();
+	}
+	return new DeckIssue(rule, path, message);
+};
+
+/** 오류 꼴의 errors. 하나 이상이고 항목은 모두 rule·path·message 글이다 */
+const readUnopened = (raw: unknown): DeckUnopened | InvalidValue => {
+	if (!Array.isArray(raw)) return new InvalidValue();
+	const issues: DeckIssue[] = [];
+	for (const item of raw) {
+		const issue = readIssue(item);
+		if (issue instanceof InvalidValue) return issue;
+		issues.push(issue);
+	}
+	const [first, ...rest] = issues;
+	return first === undefined ? new InvalidValue() : new DeckUnopened(first, rest);
+};
+
+// ---------- 부트 값 ----------
+
+const MODE_NAMES = new Set(['embed', 'present', 'capture']);
+const COMMON_KEYS = ['mode', 'fontTimeoutMs'];
+
+/** 모드마다 받는 열쇠. 덱을 싣는 모드는 errors 가 있으면 오류 꼴, 없으면 덱 꼴이다 */
+const keysOf = (mode: unknown, raw: Record<string, unknown>): Set<string> => {
+	if (mode === 'embed' || !MODE_NAMES.has(String(mode))) return new Set(COMMON_KEYS);
+	return new Set('errors' in raw ? [...COMMON_KEYS, 'errors'] : [...COMMON_KEYS, ...DECK_KEYS]);
+};
+
+const deckMode = (name: DeckModeName, deck: BootDeck | DeckUnopened): PresentMode | CaptureMode =>
+	name === 'present' ? new PresentMode(deck) : new CaptureMode(deck);
+
 /**
- * 부트 값의 글. 없으면(null) embed 와 글꼴 한도 15초다.
+ * 부트 값의 글. 없으면(null) embed 와 글꼴 한도 15초다. base 는 플레이어 문서의 주소이고, present·capture 의 덱 꼴에서
+ * 장면·테마 주소가 이 주소와 출처가 같은지 본다(없으면 덱 꼴은 base 칸으로 거절한다).
  * 꼴이 틀리면 틀린 칸을 모두 담아 거절한다. 모르는 열쇠도 틀린 칸이다(잘못 적은 이름이 기본값 뒤로 숨지 않게).
  */
-export function readBoot(text: string | null): Boot | BootRejected {
+export function readBoot(text: string | null, base?: string): Boot | BootRejected {
 	if (text === null) return new Boot(new EmbedMode(), FontTimeout.standard());
 	const parsed = parseJson(text);
 	if (parsed === null) return new BootRejected([FieldName.of('json')]);
 	const raw = parsed.value;
-	if (typeof raw !== 'object' || raw === null || Array.isArray(raw)) return new BootRejected([FieldName.of('boot')]);
+	if (!isRecord(raw)) return new BootRejected([FieldName.of('boot')]);
 
 	const wrong: FieldName[] = [];
-	for (const key of Object.keys(raw)) if (!KEYS.has(key)) wrong.push(FieldName.of(key));
-	const modeName = 'mode' in raw ? raw.mode : undefined;
-	const mode = isModeName(modeName) ? MODES[modeName] : undefined;
-	if (mode === undefined) wrong.push(FieldName.of('mode'));
+	const modeName = raw.mode;
+	const keys = keysOf(modeName, raw);
+	for (const key of Object.keys(raw)) if (!keys.has(key)) wrong.push(FieldName.of(key));
 	const timeout = 'fontTimeoutMs' in raw ? FontTimeout.parse(raw.fontTimeoutMs) : FontTimeout.standard();
 	if (timeout instanceof InvalidValue) wrong.push(FieldName.of('fontTimeoutMs'));
 
-	if (mode === undefined || timeout instanceof InvalidValue || wrong.length > 0) return new BootRejected(wrong);
-	return new Boot(mode(), timeout);
+	let mode: EmbedMode | PresentMode | CaptureMode | null = null;
+	if (modeName === 'embed') mode = new EmbedMode();
+	else if (modeName === 'present' || modeName === 'capture') {
+		const deck = 'errors' in raw ? field(wrong)('errors', readUnopened(raw.errors)) : readBootDeck(wrong, raw, base);
+		mode = deck === null ? null : deckMode(modeName, deck);
+	} else wrong.push(FieldName.of('mode'));
+
+	if (mode === null || timeout instanceof InvalidValue || wrong.length > 0) return new BootRejected(wrong);
+	return new Boot(mode, timeout);
 }
