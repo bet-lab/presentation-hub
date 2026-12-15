@@ -357,11 +357,12 @@ const ONE_LINE = 'box-sizing:border-box;height:100px;padding-top:16px;overflow:h
 const TILTED_LINE = 'width:400px;overflow:hidden;font-size:40px;rotate:-10deg';
 
 /**
- * 확대·축소(zoom)하거나 변형한 잘라 내는 카드 여섯. 0.75 배로 줄인 카드(.small), 16px 테두리를 두르고 0.5 배로 줄인 카드(.framed),
+ * 확대·축소(zoom)하거나 변형한 잘라 내는 카드 일곱. 0.75 배로 줄인 카드(.small), 16px 테두리를 두르고 0.5 배로 줄인 카드(.framed),
  * 2 배로 키우고 변형으로 0.4 배로 줄인 두 줄을 96px 에 담은 카드(.fitted). 다음 둘은 조각 둘을 띄워 둔 한 줄을 10도 돌린 카드다:
  * 2 배로 키운 카드(.spun, 조각의 가운데가 100px 떨어져 화면에서 35px 쯤 어긋난다)와 키우지 않은 카드(.leaned, 200px 떨어져 같은
- * 만큼 어긋난다. 돌린 것은 그 카드를 담은 inline-block 조상이고 rotate 속성으로 돌렸다). 끝은 큰 수(56px)를 둔 한 줄을 68px 에
- * 담아 기울인 카드(.roomy)다. 글은 다 보인다
+ * 만큼 어긋난다. 돌린 것은 그 카드를 담은 inline-block 조상이고 rotate 속성으로 돌렸다). 다음은 큰 수(56px)를 둔 한 줄을 68px 에
+ * 담아 기울인 카드(.roomy)다. 끝은 줄(80px)을 글자(40px)의 두 배로 잡은 한 줄을 120px 에 담아 기울이고 글 조각을 8px 올린
+ * 카드(.aired)다: 글자 크기만큼의 띠는 위 가장자리에서 12px 안쪽이고, 줄 높이만큼의 띠로 재면 8px 나간다. 글은 다 보인다
  */
 const ZOOM_CARDS = `<div class="small" style="position:absolute;top:40px;left:40px;${TIGHT_CLIP};zoom:0.75">기온 변화</div>
 <div class="framed" style="position:absolute;top:320px;left:80px;${TIGHT_CLIP};zoom:0.5;border:16px solid navy">기온 변화</div>
@@ -369,6 +370,7 @@ const ZOOM_CARDS = `<div class="small" style="position:absolute;top:40px;left:40
 <div class="spun" style="position:absolute;top:30px;left:320px;width:300px;${ONE_LINE};zoom:2;transform:rotate(10deg)">기<span style="margin-left:36px">온</span></div>
 <div style="position:absolute;top:560px;left:40px"><div style="display:inline-block;rotate:10deg"><div class="leaned" style="width:400px;${ONE_LINE}">기<span style="margin-left:136px">온</span></div></div></div>
 <div class="roomy" style="position:absolute;top:580px;left:860px;height:68px;${TILTED_LINE};line-height:1.2">오늘 기온 <span style="font-size:56px">28℃</span></div>
+<div class="aired" style="position:absolute;top:400px;left:860px;height:120px;${TILTED_LINE};line-height:80px"><span style="position:relative;top:-8px">기온</span></div>
 `;
 
 /** 변형이 걸리지 않는 조상(display 가 kind)에 scale 을 적고 그 안에 두 줄(96px)을 78px 에 둔 상자(.name) */
@@ -952,7 +954,8 @@ test.describe('pnpm check:scenes', () => {
 			expect(failure.message).toMatch(/div\.topped 의 글이 상자를 넘친다\(글 300×100, 상자 300×100\)/);
 		}
 		// 돌린 한 줄의 조각은 줄 방향으로 갈수록 화면에서 위아래로 어긋난다. 그 어긋남을 줄로 세면 한 줄(64px)이 둘(128px)이 되어
-		// 위 안여백 아래의 84px 에서 걸린다. 큰 수를 둔 한 줄도 68px 에 담으면 통과한다
+		// 위 안여백 아래의 84px 에서 걸린다. 큰 수를 둔 한 줄도 68px 에 담으면 통과한다. 돌린 상자의 띠는 글자 크기뿐이라, 줄의 빈
+		// 자리만 가장자리를 넘는 글(줄 80px 의 40px 글자를 8px 올림)도 통과한다
 		const good = await goodScenes();
 		expect(good.code, good.output).toBe(0);
 		expect(drawnOf(good.output)).toContain('zoom-cards');
