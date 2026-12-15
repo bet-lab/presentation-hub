@@ -44,13 +44,16 @@ export function holdMotions(motions: Motions, time: SceneTime, paused: WeakSet<M
 
 /**
  * 앞으로 재생을 시작할 때 엔진이 멈춰 둔(paused 에 적힌) @keyframes 애니메이션을 그 시각에서 다시 흐르게 하고 적은 데서 지운다.
- * 장면이 멈춰 둔 것은 멈춘 채 둔다
+ * 장면이 멈춰 둔 것은 멈춘 채 둔다. play 는 시각이 효과의 끝 이상인 애니메이션을 처음(0)으로 되감으므로, 시각이 바뀌었으면 멈춰 둔
+ * 시각을 다시 넣는다. 끝을 지난 한 번짜리 애니메이션은 그래서 끝난 채로 남는다(playState 가 finished 가 된다)
  */
 export function resumeMotions(motions: Motions, paused: WeakSet<Motion>): void {
 	for (const motion of motions.list()) {
 		if (!motions.isKeyframes(motion) || !paused.has(motion)) continue;
 		paused.delete(motion);
+		const at = motion.currentTime;
 		motion.play();
+		if (at !== null && motion.currentTime !== at) motion.currentTime = at;
 	}
 }
 

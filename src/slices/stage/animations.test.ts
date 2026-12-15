@@ -12,9 +12,16 @@ const seconds = (raw: number): SceneTime => {
 
 /**
  * 받은 부름을 log 에 이름과 함께 적는 움직임. currentTime 을 넣은 것도 적는다. pause 하면 멈추고(paused) play 하면 흐른다(running).
- * state 를 paused 로 주면 장면이 처음부터 멈춰 둔 것이다
+ * state 를 paused 로 주면 장면이 처음부터 멈춰 둔 것이다. end 는 효과의 끝(ms)이다. 문서의 Animation 처럼 play 는 시각이 끝 이상이면
+ * 처음(0)으로 되감는다(되감기는 log 에 적지 않는다)
  */
-const motion = (name: string, log: string[], start: number | null = 120, state: AnimationPlayState = 'running'): Motion => {
+const motion = (
+	name: string,
+	log: string[],
+	start: number | null = 120,
+	state: AnimationPlayState = 'running',
+	end = Number.POSITIVE_INFINITY
+): Motion => {
 	let time: CSSNumberish | null = start;
 	let playState = state;
 	return {
@@ -34,6 +41,7 @@ const motion = (name: string, log: string[], start: number | null = 120, state: 
 		},
 		play: () => {
 			playState = 'running';
+			if (typeof time === 'number' && time >= end) time = 0;
 			log.push(`${name}.play`);
 		},
 		finish: () => log.push(`${name}.finish`)
@@ -128,6 +136,24 @@ describe('resumeMotions', () => {
 		resumeMotions(motions, paused);
 		expect(log).toEqual(['spin.play']);
 		expect(spin.currentTime).toBe(2250);
+	});
+
+	it('기준 시각이 효과의 끝을 지난 한 번짜리 애니메이션은 다시 흐르게 해도 처음으로 되감지 않고 그 시각에 남는다', () => {
+		const log: string[] = [];
+		// 1.5초에 끝나는 애니메이션을 2.25초의 기준 화면에 멈춰 두었다
+		const rise = motion('rise', log, 120, 'running', 1500);
+		const spin = motion('spin', log);
+		const motions = source({ keyframes: [rise, spin] });
+		const paused = new WeakSet<Motion>();
+		holdMotions(motions, seconds(2.25), paused);
+		log.length = 0;
+		resumeMotions(motions, paused);
+		expect(rise.currentTime).toBe(2250);
+		expect(rise.playState).toBe('running');
+		expect(paused.has(rise)).toBe(false);
+		// 끝을 지나지 않은 것은 play 만 한다(시각을 다시 넣지 않는다)
+		expect(spin.currentTime).toBe(2250);
+		expect(log).toEqual(['rise.play', 'rise.currentTime=2250', 'spin.play']);
 	});
 
 	it('적어 둔 것이 없으면 아무것도 다시 흐르게 하지 않는다', () => {
