@@ -91,7 +91,7 @@ const repaintInPage = async (): Promise<void> => {
  * 문서 안에서 돈다. 보이는 구간의 장면이 넘치는 곳을 요소마다 한 줄로 돌려준다. 기준은 보이는 무대(.ph-stage)가 장면에 내준
  * 상자(.ph-theme)다. 그 아래 모든 요소(맨 위 요소 여럿과 그 자손, SVG 요소도)는 캔버스 밖으로 나가지 않으며, 글을 담은 블록은
  * 제 상자 밖으로 글이 넘치지 않는다. 일부러 잘라 보이는 창(overflow 가 visible 이 아닌 조상) 안의 요소는 자리를 재지 않고 글만
- * 본다. 보이지 않는 요소(visibility 가 hidden·collapse)는 재지 않는다. 자리는 논리 캔버스 px 로 잰다.
+ * 본다. 보이지 않는 요소(visibility 가 hidden·collapse)는 재지 않고, 글 속 인라인 조각은 가로 자리만 잰다. 자리는 논리 캔버스 px 로 잰다.
  * 기준 상자가 없거나 캔버스 크기가 아니면 장면이 아니라 허브의 결함이라, 그 까닭을 글 하나로 돌려준다(그 캔버스의 render-failed)
  */
 const overflowsInPage = ({ w, h }: { w: number; h: number }): string | string[] => {
@@ -129,11 +129,22 @@ const overflowsInPage = ({ w, h }: { w: number; h: number }): string | string[] 
 		}
 		return false;
 	};
+	// 글 속 인라인 조각(옮기지 않은 인라인 HTML 요소. 그림·영상 같은 대체 요소는 아니다)은 가로 자리만 잰다. 그 상자의 높이는 글꼴의
+	// 글자 상자라 줄 상자보다 위아래로 조금 나간다(캔버스 위 끝에 붙인 64px 제목의 <span> 이 위로 3px). 그 글의 세로 자리는 글을 담은
+	// 블록의 상자가 본다. 옮긴 인라인(position 이 static 이 아님), inline-block·inline-flex, 대체 요소, SVG 요소는 두 축을 잰다
+	const REPLACED = new Set(['IMG', 'VIDEO', 'AUDIO', 'CANVAS', 'IFRAME', 'EMBED', 'OBJECT', 'INPUT', 'TEXTAREA', 'SELECT']);
+	const inlineRun = (el: Element): boolean => {
+		if (!(el instanceof HTMLElement) || REPLACED.has(el.tagName)) return false;
+		const style = getComputedStyle(el);
+		return style.display === 'inline' && style.position === 'static';
+	};
 	for (const el of root.querySelectorAll('*')) {
 		if (unseen(el)) continue;
 		const r = at(el);
 		const sized = r.right - r.left > 0 && r.bottom - r.top > 0;
-		if (sized && !cropped(el) && (r.left < -0.5 || r.top < -0.5 || r.right > w + 0.5 || r.bottom > h + 0.5)) {
+		const across = r.left < -0.5 || r.right > w + 0.5;
+		const down = !inlineRun(el) && (r.top < -0.5 || r.bottom > h + 0.5);
+		if (sized && !cropped(el) && (across || down)) {
 			problems.push(`${name(el)} 가 캔버스(${w}×${h}) 밖으로 나간다(${place(r)})`);
 		}
 	}

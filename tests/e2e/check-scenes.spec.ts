@@ -38,6 +38,9 @@ const once = <T>(make: () => Promise<T>): (() => Promise<T>) => {
 
 const GOOD_SCENES = [
 	'css-motion',
+	'edge-box',
+	'edge-label',
+	'edge-normal',
 	'hidden-measure',
 	'hidden-note',
 	'lazy-card',
@@ -88,6 +91,14 @@ const HIDDEN_MEASURE = `<script lang="ts">
 <article style:width="{canvas.width}px" style:height="{canvas.height}px">제목</article>
 <span style="position:absolute;left:-2000px;top:0;visibility:hidden;white-space:nowrap;font-size:48px">제목의 너비</span>
 `;
+
+/**
+ * 캔버스를 채우는 바탕 위, 캔버스 위 끝에 붙인 제목. top 은 제목 상자의 위, words 는 제목의 글이다. 글 속 인라인 조각(<span>)의
+ * 글자 상자가 줄 상자보다 조금 위로 나가도 글자는 잘리지 않는다
+ */
+const edgeTitle = (top: number, words: string): string =>
+	`<div style="position:absolute;inset:0;background:white"></div>\n<h1 style="position:absolute;top:${top}px;left:64px;margin:0;font-size:64px;line-height:70.4px">${words}</h1>\n`;
+const NAVY_WORDS = '<span style="color:navy">기온 변화</span>와 에너지 수요';
 /** 그림 하나를 둔 장면. 미리보기는 시험용 매체의 그림을 가리킨다. img 는 그 그림의 태그다(주소는 {image}) */
 async function writeImageScene(root: string, id: string, img: string): Promise<void> {
 	const dir = join(root, 'scenes', id);
@@ -162,6 +173,10 @@ const good = once(async () => {
 	await editScene(content.root, 'hidden-note/Scene.svelte', (text) =>
 		text.replace('.note {\n\t\tposition: absolute;', '.note {\n\t\tposition: absolute;\n\t\tvisibility: hidden;')
 	);
+	// 글 속 인라인 조각은 세로 자리를 재지 않는다. 그 글의 세로 자리는 글을 담은 블록(h1)이 본다
+	await writeScene(content.root, 'edge-label', edgeTitle(0, NAVY_WORDS));
+	await writeScene(content.root, 'edge-normal', edgeTitle(0, '기온 변화와 에너지 수요'));
+	await writeScene(content.root, 'edge-box', edgeTitle(20, NAVY_WORDS));
 	await writeImageScenes(content.root);
 	await linkContent(content.root);
 	return content.root;
@@ -185,7 +200,7 @@ async function keepImages(output: string): Promise<Kept[]> {
 
 /**
  * 그려 보면 걸리는 내용. 시험용 내용의 복사본에 위반 장면(rewind-break, overflow, path-break, missing-media, return-middle,
- * revisit-end, sibling-note, revealed-note, nested-title, trim-title, missing-background)을 넣고,
+ * revisit-end, sibling-note, revealed-note, wide-label, nested-title, trim-title, missing-background)을 넣고,
  * media-card·srcset-card·lazy-card 가 가리키는 그림의 바이트를 그림이 아닌 것으로 바꾸고, lerp-card 와 css-motion 의 미리보기를 틀린 값으로
  * 바꾼다. 타입 오류는 두지 않는다(그려 보는 실패만으로 끝 판정이 실패하는지 본다)
  */
@@ -201,6 +216,7 @@ const bad = once(async () => {
 		'revisit-end',
 		'sibling-note',
 		'revealed-note',
+		'wide-label',
 		'nested-title',
 		'trim-title',
 		'missing-background'
@@ -463,6 +479,20 @@ test.describe('pnpm check:scenes', () => {
 			expect(failure.message).toContain('오른쪽 1440');
 			expect(failure.message).not.toContain('div.probe');
 		}
+	});
+
+	test('글 속 인라인 조각은 가로 자리만 잰다: 캔버스 위 끝에 붙인 제목의 색만 준 조각은 통과, 캔버스 밖으로 가로로 나간 이름표는 canvas-overflow', async () => {
+		const good = await goodScenes();
+		expect(good.code, good.output).toBe(0);
+		for (const scene of ['edge-label', 'edge-normal', 'edge-box']) {
+			expect(drawnOf(good.output)).toContain(scene);
+			expect(of(failuresOf(good.output), scene)).toEqual([]);
+		}
+		const found = of(failuresOf((await badScenes()).output), 'wide-label');
+		expect(found.map((failure) => [failure.rule, failure.canvas, failure.message.split(':')[0]])).toEqual(
+			CANVASES.flatMap((canvas) => ['진행도 0', '진행도 0.5', '진행도 1'].map((at) => ['canvas-overflow', canvas, at]))
+		);
+		for (const failure of found) expect(failure.message).toMatch(/span\.name 가 캔버스\(1280×\d+\) 밖으로 나간다\(왼쪽 1180, /);
 	});
 
 	test('인라인 태그 안의 글이 잘리거나 줄 하나도 다 들지 않는 상자에서 잘리는 글은 canvas-overflow', async () => {
