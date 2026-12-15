@@ -168,7 +168,7 @@
 	/>
 
 	<!-- 세대가 없다는 것과 덱 오류는 따로 보인다. 지금 자리 줄은 그리는 중(대기)과 그린 자리를 가른다. 플레이어가 덱을 거절했거나
-	     첫 자리를 그리지 못했으면 그 줄 대신 아래 실패 글이 까닭을 적는다 -->
+	     첫 자리의 준비됨이 실패했으면 그 줄 대신 아래 실패 글이 까닭을 적는다 -->
 	<div class="grid gap-1 text-sm" aria-live="polite">
 		{#if page.generation === null}
 			<p class="text-muted-foreground" data-testid="embed-no-generation">빌드된 세대가 아직 없다</p>

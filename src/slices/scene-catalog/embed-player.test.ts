@@ -56,10 +56,13 @@ describe('createEmbedPlayer', () => {
 		expect(player.view.notices[1]?.text).toContain('2');
 		expect(player.view.failure).toBeNull();
 
+		// stop-failed 는 그 자리의 준비됨이 실패했다는 답이다(화면은 그려져 있을 수 있다). 글이 그렸는지를 단정하지 않는다
 		player.receive({ type: 'stop-failed', seq: 1, at: 1, message: '장면이 없다' });
-		expect(player.view.failure).toContain('장면이 없다');
+		expect(player.view.failure).toBe('정지 자리 2 의 준비됨이 실패했다. 장면이 없다');
+		// 지금 자리는 stop 에서만 옮긴다(마지막으로 준비된 자리)
+		expect(player.view.at).toBe(0);
 		player.receive({ type: 'deck-rejected', seq: 1, message: 'at 3 은 밖이다' });
-		expect(player.view.failure).toContain('at 3 은 밖이다');
+		expect(player.view.failure).toBe('덱을 그리지 못했다. at 3 은 밖이다');
 		expect(player.view.at).toBeNull();
 	});
 
@@ -80,10 +83,12 @@ describe('createEmbedPlayer', () => {
 		expect(player.view.at).toBe(2);
 	});
 
-	it('알림은 그 동작의 답에서 바뀐다. 같은 알림이 쌓이지 않고, 알림 없이 끝난 동작은 앞 알림을 걷는다', () => {
+	it('알림은 끝 답이 올 때 그 앞에 온 알림들로 바뀐다. 같은 알림이 쌓이지 않고, 알림 없이 온 끝 답은 앞 알림을 걷는다', () => {
 		const { player } = harness();
 		player.deck(generation, deck, 0);
 		player.receive({ type: 'font-unavailable', seq: 1, theme: 'brand', fonts: ['a'] });
+		// 끝 답이 오기 전에는 화면의 알림을 바꾸지 않는다
+		expect(player.view.notices).toEqual([]);
 		player.receive({ type: 'stop', seq: 1, at: 0 });
 		expect(player.view.notices.map((n) => n.kind)).toEqual(['font-unavailable']);
 		// 다음 자리도 같은 글꼴을 받지 못했다: 알림이 남고, 두 번 쌓이지 않는다
@@ -92,23 +97,90 @@ describe('createEmbedPlayer', () => {
 		player.receive({ type: 'font-unavailable', seq: 1, theme: 'brand', fonts: ['a'] });
 		player.receive({ type: 'stop', seq: 1, at: 1 });
 		expect(player.view.notices.map((n) => n.kind)).toEqual(['font-unavailable']);
-		// 다른 테마를 걸었다: 그 동작의 알림이 앞 알림을 바꾼다
+		// 다른 테마를 걸었다: 그 끝 답이 올 때 그 앞에 온 알림으로 바뀐다
 		player.theme('missing');
 		player.receive({ type: 'theme-unavailable', seq: 1, theme: 'missing' });
-		expect(player.view.notices.map((n) => n.kind)).toEqual(['theme-unavailable']);
+		expect(player.view.notices.map((n) => n.kind)).toEqual(['font-unavailable']);
 		player.receive({ type: 'stop', seq: 1, at: 1 });
 		expect(player.view.notices.map((n) => n.kind)).toEqual(['theme-unavailable']);
-		// 알림 없이 그린 동작은 앞 알림을 걷는다
+		// 알림 없이 온 끝 답은 앞 알림을 걷는다
 		player.theme('default');
 		player.receive({ type: 'stop', seq: 1, at: 1 });
 		expect(player.view.notices).toEqual([]);
-		// stop-failed 도 그 동작의 끝 답이다
+		// stop-failed 도 끝 답이다
 		player.theme('missing');
 		player.receive({ type: 'theme-unavailable', seq: 1, theme: 'missing' });
 		player.receive({ type: 'stop-failed', seq: 1, at: 1, message: 'x' });
 		expect(player.view.notices.map((n) => n.kind)).toEqual(['theme-unavailable']);
 		player.key({ type: 'key', code: 'ArrowRight', shiftKey: false });
 		player.receive({ type: 'stop-failed', seq: 1, at: 2, message: 'y' });
+		expect(player.view.notices).toEqual([]);
+		// deck-rejected 도 끝 답이다
+		player.receive({ type: 'theme-unavailable', seq: 1, theme: 'missing' });
+		player.receive({ type: 'stop', seq: 1, at: 2 });
+		expect(player.view.notices.map((n) => n.kind)).toEqual(['theme-unavailable']);
+		player.receive({ type: 'deck-rejected', seq: 1, message: 'z' });
+		expect(player.view.notices).toEqual([]);
+	});
+
+	it('끝 답 하나 앞에 같은 알림이 거듭 와도 한 번만 적는다', () => {
+		const { player } = harness();
+		player.deck(generation, deck, 0);
+		player.receive({ type: 'font-unavailable', seq: 1, theme: 'brand', fonts: ['a'] });
+		player.receive({ type: 'theme-unavailable', seq: 1, theme: 'missing' });
+		player.receive({ type: 'font-unavailable', seq: 1, theme: 'brand', fonts: ['a'] });
+		player.receive({ type: 'stop', seq: 1, at: 0 });
+		expect(player.view.notices.map((n) => n.kind)).toEqual(['font-unavailable', 'theme-unavailable']);
+	});
+
+	it('앞 동작의 답을 받기 전에 다음 동작을 보내도, 뒤 동작의 알림 없는 끝 답이 앞 동작의 알림을 걷는다', () => {
+		const { player, posted } = harness();
+		player.deck(generation, deck, 0);
+		player.receive({ type: 'stop', seq: 1, at: 0 });
+		// 없는 테마를 건다. 플레이어는 그 알림과 stop 을 보냈지만 아직 닿지 않았다
+		expect(player.theme('missing')).toBe(true);
+		// 그 답을 받기 전에 정상 테마를 건다
+		expect(player.theme('default')).toBe(true);
+		expect(posted.slice(1)).toEqual([
+			{ type: 'theme', theme: 'missing' },
+			{ type: 'theme', theme: 'default' }
+		]);
+		// 앞 동작의 알림과 stop 이 닿는다
+		player.receive({ type: 'theme-unavailable', seq: 1, theme: 'missing' });
+		player.receive({ type: 'stop', seq: 1, at: 0 });
+		expect(player.view.notices.map((n) => n.kind)).toEqual(['theme-unavailable']);
+		// 뒤 동작의 stop 은 알림 없이 온다. 화면에 앞 테마의 알림이 남지 않는다
+		player.receive({ type: 'stop', seq: 1, at: 0 });
+		expect(player.view.notices).toEqual([]);
+	});
+
+	it('효과 없는 키(답이 없다) 뒤에 자동 진행의 stop 이 알림과 함께 오면 알림이 남는다', () => {
+		const { player } = harness();
+		player.deck(generation, deck, 0);
+		player.receive({ type: 'font-unavailable', seq: 1, theme: 'brand', fonts: ['a'] });
+		player.receive({ type: 'stop', seq: 1, at: 0 });
+		// 처음 자리에서 이전 키: 플레이어는 답하지 않는다
+		player.key({ type: 'key', code: 'ArrowLeft', shiftKey: false });
+		expect(player.view.notices.map((n) => n.kind)).toEqual(['font-unavailable']);
+		// 자동 진행으로 다음 자리에 닿았다. 그 stop 앞에 그때 유효한 알림이 다시 온다
+		player.receive({ type: 'font-unavailable', seq: 1, theme: 'brand', fonts: ['a'] });
+		player.receive({ type: 'stop', seq: 1, at: 1 });
+		expect(player.view.notices.map((n) => n.kind)).toEqual(['font-unavailable']);
+		expect(player.view.at).toBe(1);
+	});
+
+	it('끝 답 없이 모으던 알림은 새 deck 을 보낼 때와 clear 에서 버린다', () => {
+		const { player } = harness();
+		player.deck(generation, deck, 0);
+		player.receive({ type: 'theme-unavailable', seq: 1, theme: 'missing' });
+		// 끝 답이 오기 전에 새 deck 을 보낸다. 새 덱의 stop 에 앞 덱의 알림이 실리지 않는다
+		player.deck(generation, deck, 0);
+		player.receive({ type: 'stop', seq: 2, at: 0 });
+		expect(player.view.notices).toEqual([]);
+		player.receive({ type: 'font-unavailable', seq: 2, theme: 'brand', fonts: ['a'] });
+		player.clear();
+		player.deck(generation, deck, 0);
+		player.receive({ type: 'stop', seq: 3, at: 0 });
 		expect(player.view.notices).toEqual([]);
 	});
 
@@ -182,7 +254,7 @@ describe('createEmbedPlayer', () => {
 		// 대기: deck 을 보내고 stop 을 기다린다
 		player.deck(generation, deck, 0);
 		expect(drawing(player.view)).toBe(true);
-		// 그리지 못함: 첫 deck 의 첫 자리를 그리지 못했다(자리 없음, 실패 글 있음)
+		// 준비 실패: 첫 deck 의 첫 자리의 준비됨이 실패했다(자리 없음, 실패 글 있음)
 		player.receive({ type: 'stop-failed', seq: 1, at: 0, message: '장면이 없다' });
 		expect(player.view.at).toBeNull();
 		expect(drawing(player.view)).toBe(false);
