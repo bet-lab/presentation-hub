@@ -134,9 +134,34 @@ describe('발표 문서: 시작', () => {
 		await flush();
 		tap('Home');
 		await flush();
-		expect(stops(h.replies)).toEqual([]);
+		// 끝 자리와 처음 자리에 닿아 준비되었다(그 사이에도 brand 를 다시 받지 않았다)
+		expect(h.remembered).toEqual([0, 0, 2, 0]);
+		await expect(h.deck.ready()).resolves.toBeUndefined();
 		expect(asked).toEqual(['brand', 'default']);
 		expect(themeLinks().map((l) => l.theme)).toEqual(['default']);
+	});
+
+	it('받지 못한 글꼴은 스스로 다시 받지 않고 대체 글꼴로 그린 그대로 둔다', async () => {
+		const h = await presenting(0, { fontLoaded: (url) => (url.endsWith('/b1.woff2') ? Promise.reject(new Error('404')) : Promise.resolve()) });
+		const asked = (name: string): number => h.fontCalls.filter((call) => call.url.endsWith(`/${name}`)).length;
+		// 덱의 테마 brand 를 걸었고, 그 글꼴 둘 가운데 b1 을 받지 못했다
+		expect(themeLinks().map((l) => l.theme)).toEqual(['brand']);
+		expect(asked('b1.woff2')).toBe(1);
+		expect(asked('b2.woff2')).toBe(1);
+		// 시간이 지나고, 탭이 숨었다 보이고, 자리를 옮겨도 받지 못한 글꼴은 다시 받지 않는다. 받은 글꼴은 자리마다 준비를 다시 본다
+		h.advance(600_000);
+		h.elapse();
+		h.setHidden(true);
+		h.setHidden(false);
+		tap('End');
+		await flush();
+		tap('Home');
+		await flush();
+		expect(h.remembered).toEqual([0, 0, 2, 0]);
+		await expect(h.deck.ready()).resolves.toBeUndefined();
+		expect(asked('b2.woff2')).toBe(3);
+		expect(asked('b1.woff2')).toBe(1);
+		expect(themeLinks().map((l) => l.theme)).toEqual(['brand']);
 	});
 });
 
