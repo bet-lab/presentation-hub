@@ -7,7 +7,9 @@ import {
 	fakeScene,
 	flush,
 	GEN,
+	isUpdate,
 	key,
+	lastInput,
 	passFrames,
 	start,
 	stops,
@@ -140,6 +142,51 @@ describe('전환을 그린다', () => {
 		expect(layer(h, 'a')).toMatchObject({ opacity: '0', inert: true });
 		expect(layer(h, 'b')).toMatchObject({ opacity: '', inert: false });
 		expect(themeRoot(h.root).textContent).toBe('b:둘');
+	});
+});
+
+describe('나가는 구간의 시각', () => {
+	it('앞으로 와서 머물던 구간은 전환이 시작돼도 그리던 시각에 서고, 기준 시각으로 되감기지 않는다', async () => {
+		const h = start({ heldFrames: true, playback: fakePlayback({ flowing: true }), expandDeck: () => entering({ kind: 'crossfade' }) });
+		h.send(deckMessage(1, { at: 0 }));
+		await passFrames(h);
+		// 자리 1(구간 0 의 끝 자리, 기준 시각 0.8초)로 앞으로 가서(800ms) 닿은 뒤 500ms 를 머문다. 머무는 동안 장면 시각이 흐른다
+		h.send(key('ArrowRight'));
+		await flush();
+		await tick(h, 16);
+		await tick(h, 800);
+		await passFrames(h);
+		expect(stops(h.replies).at(-1)).toEqual({ type: 'stop', seq: 1, at: 1 });
+		await tick(h, 500);
+		const dwelt = lastInput(h, 'a')?.time ?? 0;
+		expect(dwelt).toBeCloseTo(1.3, 5);
+		// 구간을 넘는 다음 키. 전환의 첫 프레임에서 나가는 구간은 phase 만 leaving 으로 바뀌고, 진행도와 시각은 그리던 그대로다
+		h.send(key('ArrowRight'));
+		await flush();
+		expect(h.playback.frames.at(-1)?.transition).toEqual({ from: 0, t: 0 });
+		expect(lastInput(h, 'a')).toMatchObject({ phase: 'leaving', progress: 0.5, time: dwelt });
+		// 전환이 가는 동안에도 그 시각에 서 있다(다시 그리지 않는다)
+		const drawn = h.updates.length;
+		await tick(h, 16);
+		await tick(h, 250);
+		expect(lastInput(h, 'a')).toMatchObject({ phase: 'leaving', progress: 0.5, time: dwelt });
+		expect(h.updates.slice(drawn).filter((u) => isUpdate(u) && u.label === 'a')).toEqual([]);
+	});
+
+	it('가는 도중의 다음으로 구간을 넘으면 나가는 구간은 그 이동을 끝낸 화면(끝 자리의 진행도와 기준 시각)이다', async () => {
+		const h = start({ heldFrames: true, playback: fakePlayback({ flowing: true }), expandDeck: () => entering({ kind: 'crossfade' }) });
+		h.send(deckMessage(1, { at: 0 }));
+		await passFrames(h);
+		// 자리 1 로 가는 도중(400ms, 시각 0.4초)에 다음 키를 누른다. 재생은 그 이동을 끝낸 것으로 보고 구간을 넘기 시작한다
+		h.send(key('ArrowRight'));
+		await flush();
+		await tick(h, 16);
+		await tick(h, 400);
+		expect(lastInput(h, 'a')?.time).toBeCloseTo(0.4, 5);
+		h.send(key('ArrowRight'));
+		await flush();
+		expect(h.playback.frames.at(-1)?.transition).toEqual({ from: 0, t: 0 });
+		expect(lastInput(h, 'a')).toMatchObject({ phase: 'leaving', progress: 0.5, time: 0.8 });
 	});
 });
 

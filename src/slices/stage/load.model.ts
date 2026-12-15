@@ -31,6 +31,11 @@ export class StageInput {
 	withProps(props: SceneProps): StageInput {
 		return new StageInput(this.progress, this.time, props, this.phase, this.mode, this.seed, this.canvas);
 	}
+
+	/** 시각만 바꾼 입력(전환으로 나가는 구간을 그리던 시각에 둘 때) */
+	withTime(time: SceneTime): StageInput {
+		return new StageInput(this.progress, time, this.props, this.phase, this.mode, this.seed, this.canvas);
+	}
 }
 
 /** 답을 보낼 곳: 그 load 의 번호와 장면 */

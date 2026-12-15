@@ -2,6 +2,7 @@ import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { expect, test, type Frame, type Page } from '@playwright/test';
 import { copyExampleContent, HUB } from '../helpers/build.ts';
+import { copyFixtureContent } from '../helpers/content.ts';
 import { startHub, type Hub } from '../helpers/hub.ts';
 
 // 구간을 넘는 이동(전환)에서 무대가 나가는 구간과 들어오는 구간을 겹쳐 그리는지. 겹친 모양은 구간의 무대 틀(.ph-stage)에 건 불투명도
@@ -11,6 +12,8 @@ import { startHub, type Hub } from '../helpers/hub.ts';
 // 가린다.
 // 짝이 안 맞는 이어 가기와 전환 도중의 다음은 예제 내용의 사본에 전환이 60초인 덱을 써 넣고 그 사본으로 허브를 띄운다. 전환이 길어
 // 도중의 모습을 그대로 읽을 수 있다. 도착 신호는 허브 문서의 embed-stop 에 적힌 플레이어의 답(stop)이다.
+// 나가는 구간의 시각은 시험용 내용의 css-motion 장면(4초에 한 바퀴 도는 바늘)으로 본다. 바늘의 애니메이션 시각이 곧 엔진이 그 구간에
+// 맞춘 장면 시각이다.
 
 type Look = { opacity: string; order: string; inert: boolean };
 type StageLook = Look & { mark: string };
@@ -286,6 +289,86 @@ test.describe('긴 전환', () => {
 		expect(looks[to + 1], where).toEqual({ leaving: HIDDEN, entering: SHOWN });
 		// 지나친 자리(3)는 답하지 않는다. 닿은 자리(4)만 답한다
 		expect(await page.evaluate(() => window.__stops ?? [])).toEqual([4]);
+		await expect(page.getByTestId('embed-failure')).toHaveCount(0);
+	});
+});
+
+test.describe('나가는 구간의 시각', () => {
+	let hub: Hub;
+	let cleanup: () => Promise<void>;
+	const DECK = 'leaving-time';
+	const FRONT = '앞 구간';
+	const BACK = '뒤 구간';
+	/** 앞 구간의 끝 자리(자리 1)의 기준 시각(ms). 멈춤점 하나를 장면의 beatDur(1000ms)로 간다 */
+	const REFERENCE = 1000;
+
+	test.beforeAll(async () => {
+		const content = await copyFixtureContent();
+		cleanup = content.cleanup;
+		// css-motion 구간 둘. 뒤 구간으로는 60초짜리 교차로 넘어간다. 정지 자리는 셋이다: 앞 구간 0·1, 뒤 구간 2
+		const deck = {
+			v: 1,
+			id: DECK,
+			title: '나가는 구간의 시각',
+			canvas: { w: 1280, h: 720 },
+			theme: 'plain',
+			segments: [
+				{ id: 'front', scene: 'css-motion', sceneVersion: 1, seed: 1, props: { title: FRONT }, beats: [{ at: 1 }] },
+				{
+					id: 'back',
+					scene: 'css-motion',
+					sceneVersion: 1,
+					seed: 2,
+					props: { title: BACK },
+					beats: [],
+					enter: { kind: 'crossfade', dur: 60_000, ease: 'linear' }
+				}
+			]
+		};
+		await mkdir(join(content.root, 'decks', DECK), { recursive: true });
+		await writeFile(join(content.root, 'decks', DECK, 'deck.json'), `${JSON.stringify(deck, null, 2)}\n`);
+		hub = await startHub({ content: content.root, env: { HUB_TEST_PAGES: '1' } });
+	});
+
+	test.afterAll(async () => {
+		await hub?.close();
+		await cleanup?.();
+	});
+
+	/** 앞 구간의 바늘(@keyframes spin)의 재생 상태와 시각(ms). 그 애니메이션이 없으면 null 이다 */
+	const hand = (frame: Frame): Promise<{ playState: string; time: number } | null> =>
+		frame.evaluate((mark) => {
+			const front = [...document.querySelectorAll('.ph-stage')].find((el) => (el.textContent ?? '').includes(mark));
+			const spin = document
+				.getAnimations()
+				.find(
+					(a) =>
+						a instanceof CSSAnimation &&
+						a.animationName.includes('spin') &&
+						a.effect instanceof KeyframeEffect &&
+						front?.contains(a.effect.target) === true
+				);
+			return spin === undefined || typeof spin.currentTime !== 'number' ? null : { playState: spin.playState, time: spin.currentTime };
+		}, FRONT);
+
+	test('앞으로 와서 머물던 구간은 전환으로 나가는 동안 그리던 시각에 서 있고, 기준 시각으로 되감기지 않는다', async ({ page }) => {
+		const frame = await openAt(page, hub.url, DECK, 0);
+		// 앞 구간의 끝 자리로 앞으로 가서 닿는다. 머무는 동안 장면 시각이 흘러 바늘이 기준 시각을 지나 계속 돈다
+		await next(page);
+		await arrived(page, 1);
+		await expect.poll(async () => (await hand(frame))?.time ?? 0).toBeGreaterThan(REFERENCE + 500);
+		// 구간을 넘는 다음 키. 앞 구간은 아래에 다 보이는 채로 나가기 시작한다
+		await next(page);
+		await expect
+			.poll(async () => (await stagesOf(frame, [FRONT, BACK])).find((s) => s.mark === FRONT))
+			.toEqual({ mark: FRONT, opacity: '', order: '1', inert: true });
+		// 나가는 구간의 바늘은 멈춰 있다. 멈춘 시각은 머물며 그리던 시각이다. 기준 시각(1000ms)으로 되돌아갔다면 화면이 되감긴 것이다
+		await expect.poll(async () => (await hand(frame))?.playState).toBe('paused');
+		const held = await hand(frame);
+		expect(held?.time).toBeGreaterThan(REFERENCE + 250);
+		// 전환이 가는 동안 그 시각에 그대로 서 있다
+		await expect.poll(async () => (await stagesOf(frame, [FRONT, BACK])).find((s) => s.mark === BACK)?.opacity ?? '').toMatch(/^0\.\d*[1-9]/);
+		expect(await hand(frame)).toEqual(held);
 		await expect(page.getByTestId('embed-failure')).toHaveCount(0);
 	});
 });

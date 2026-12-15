@@ -1,10 +1,10 @@
 import { describe, expect, it } from 'vitest';
 import { Fraction, SegmentIndex } from './deck.values.ts';
-import { InvalidValue, Progress } from './scene-input.values.ts';
+import { InvalidValue, Phase, Progress } from './scene-input.values.ts';
 import { PlanRejected } from './deck.model.ts';
 import { readPlan } from './deck-plan.wire.ts';
 import { readFrame } from './frame.wire.ts';
-import { frameSegments, type Bend } from './segment.decide.ts';
+import { frameSegments, leavingInput, type Bend } from './segment.decide.ts';
 import {
 	ContinueEnter,
 	CrossfadeEnter,
@@ -209,6 +209,54 @@ describe('이어 가기의 원본', () => {
 			segmentJson({ scene: 'board', seed: 7, kind: 'continue', continueFrom: null })
 		]);
 		expect(continueSource(plan, segmentAt(plan, 1))).toBeInstanceOf(NoSource);
+	});
+});
+
+// ---------- 나가는 구간의 입력 ----------
+
+describe('나가는 구간의 입력', () => {
+	// 구간 0 의 끝 자리는 진행도 0.5, 기준 시각 2초다. 구간 1 로 교차로 넘어간다
+	const read = readPlan({
+		canvas: { w: 1280, h: 720 },
+		theme: 'default',
+		segments: [
+			segmentJson({ scene: 'board', seed: 7, kind: 'cut', continueFrom: null }),
+			segmentJson({ scene: 'slide', seed: 2, kind: 'crossfade', continueFrom: null })
+		],
+		stops: [
+			{ segment: 0, progress: 0.5, at: 2 },
+			{ segment: 1, progress: 0, at: 5 }
+		]
+	});
+	if (read instanceof PlanRejected) throw new Error(read.detail.text);
+	const plan = read;
+	const inputOf = (draws: readonly SegmentDraw[], at: number) => {
+		const draw = draws.find((d) => d.segment.index.value === at);
+		if (draw === undefined) throw new Error(`시험의 결함: 구간 ${at} 을 띄우지 않는다`);
+		return draw.input;
+	};
+	/** 구간 0 이 지금 구간일 때 그린 입력 */
+	const drawnAt = (progress: number, time: number) =>
+		inputOf(frameSegments(plan, frameOf({ stop: 0, t: 1, time, transition: null }), progressOf(progress), straight), 0);
+	/** 구간 1 로 넘어가는 전환의 프레임에서 구간 0 에 줄 입력(끝 자리의 기준 화면) */
+	const planned = () =>
+		inputOf(frameSegments(plan, frameOf({ stop: 1, t: 0, time: 5, transition: { from: 0, t: 0 } }), progressOf(0), straight), 0);
+
+	it('전환의 프레임이 정한 것은 끝 자리의 기준 화면이다', () => {
+		const input = planned();
+		expect([input.progress.value, input.time.seconds, input.phase.is(Phase.leaving())]).toEqual([0.5, 2, true]);
+	});
+
+	it('머물며 기준 시각보다 뒤까지 그린 구간은 그리던 시각에 둔다(시각을 되감지 않는다)', () => {
+		const input = leavingInput(drawnAt(0.5, 3.5), planned());
+		expect([input.progress.value, input.time.seconds, input.phase.is(Phase.leaving())]).toEqual([0.5, 3.5, true]);
+	});
+
+	it('끝 자리에 닿기 전까지만 그린 구간은 끝 자리의 기준 화면으로 그린다(그 이동을 끝낸 화면)', () => {
+		const input = leavingInput(drawnAt(0.3, 1.2), planned());
+		expect([input.progress.value, input.time.seconds, input.phase.is(Phase.leaving())]).toEqual([0.5, 2, true]);
+		// 기준 시각에 서 있던 구간도 그대로다
+		expect(leavingInput(drawnAt(0.5, 2), planned()).time.seconds).toBe(2);
 	});
 });
 

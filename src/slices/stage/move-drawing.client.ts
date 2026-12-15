@@ -12,8 +12,8 @@ import { LOAD_TIMEOUT_MS } from './place.client.ts';
 import type { Readiness } from './ready.client.ts';
 import { SettleCancelled, SettleFailed, type SettleResult } from './ready.model.ts';
 import type { Ease, MoveProgress, TimelineJson } from './ports.ts';
-import { frameSegments, type Bend } from './segment.decide.ts';
-import type { Frame, SegmentDraw } from './segment.model.ts';
+import { frameSegments, leavingInput, type Bend } from './segment.decide.ts';
+import { LeavingLayer, type Frame, type SegmentDraw } from './segment.model.ts';
 import { createSegmentScreen, type Fresh, type Screen, type Segment } from './segment-screen.client.ts';
 import { createThemeStyles } from './theme.client.ts';
 
@@ -521,17 +521,19 @@ export function createMoveDrawing(o: MoveDrawingOptions): MoveDrawing {
 			const isCurrent = i === index;
 			const shown = target.segments.get(i);
 			if (shown !== undefined) {
-				if ((isCurrent && !work.currentDrawn) || !sameInput(shown.input, d.input)) {
+				// 화면에 있던 나가는 구간은 그리던 시각에서 되감지 않는다(segment.decide.ts 의 leavingInput)
+				const input = d.visibility instanceof LeavingLayer ? leavingInput(shown.input, d.input) : d.input;
+				if ((isCurrent && !work.currentDrawn) || !sameInput(shown.input, input)) {
 					let result: void | Promise<void> = undefined;
 					let thrown: { readonly error: unknown } | null = null;
 					try {
 						// 견주는 것은 편 덱의 입력이고, 장면에 넘기는 것은 올릴 때 옮긴 props 다
-						result = shown.placed.mounted.update(sceneInputJson(d.input.withProps(shown.props)));
+						result = shown.placed.mounted.update(sceneInputJson(input.withProps(shown.props)));
 					} catch (error) {
 						thrown = { error };
 					}
 					if (thrown === null) {
-						shown.input = d.input;
+						shown.input = input;
 						shown.held = false;
 						updated(work, i, d, shown, result);
 						if (target.segments.get(i) === shown) screen.note(shown);

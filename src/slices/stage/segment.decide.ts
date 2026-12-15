@@ -26,6 +26,7 @@ const inputOf = (plan: DeckPlan, segment: SegmentPlan, progress: Progress, time:
  *   구간이라 idle 이다.
  * - 지금 구간의 진행도는 진행도 포트로 얻은 progress, 시각은 프레임의 time 이다. 지금 구간보다 앞의 구간은 그 구간의 마지막 정지
  *   자리의, 뒤의 구간은 첫 정지 자리(도착 화면)의 기준 화면(그 자리의 진행도와 기준 시각)이다. 정지 자리가 없는 구간은 띄우지 않는다.
+ *   화면에 있던 나가는 구간의 시각은 그리는 쪽이 leavingInput 으로 되감기지 않게 맞춘다.
  * - 모습: 전환이 없으면 지금 구간만 다 보인다. 전환 중이면 나가는 구간과 들어오는 구간을 겹쳐 놓는다. 겹치는 모양은 들어오는 구간의
  *   전환이 정하고(transition.decide.ts), 그 t 는 프레임의 전환 t 를 들어오는 구간의 이징으로 굽힌(bend) 값이다. 이어 가기의 원본은
  *   덱을 편 쪽이 짝지은 구간과 씨앗을 견주어 가린다. 미리 띄운 구간은 숨긴다. bend 는 전환 중인 프레임에서만, 한 번 부른다.
@@ -57,6 +58,16 @@ export function frameSegments(plan: DeckPlan, frame: Frame, progress: Progress, 
 		draws.push(new SegmentDraw(segment, inputOf(plan, segment, reference.progress, reference.time, phase), shown));
 	}
 	return draws;
+}
+
+/**
+ * 전환으로 나가는 구간에 줄 입력. planned 는 프레임이 정한 입력(그 구간의 마지막 정지 자리의 기준 화면, phase 는 leaving)이고 onScreen 은
+ * 그 구간이 화면에 마지막으로 그려진 입력이다. 앞으로 와서 머물던 구간은 기준 시각보다 뒤까지 그려져 있다. 그 구간을 기준 시각으로
+ * 되돌리면 겹쳐 보이는 동안 화면이 되감기므로 그리던 시각에 둔다. 마지막 자리에 닿기 전에 나가는 구간(가는 도중의 다음)은 그 이동을
+ * 끝낸 화면, 곧 planned 그대로다. 진행도와 phase 는 늘 planned 의 것이다
+ */
+export function leavingInput(onScreen: StageInput, planned: StageInput): StageInput {
+	return onScreen.time.seconds > planned.time.seconds ? planned.withTime(onScreen.time) : planned;
 }
 
 /** 지금 구간으로 들어오는 전환의 이 프레임에서의 모습 */
