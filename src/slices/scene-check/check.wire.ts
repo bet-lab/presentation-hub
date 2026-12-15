@@ -229,10 +229,10 @@ const mismatchMessage = (mismatch: Mismatch): string => {
 	const at = `진행도 ${mismatch.shot.progress.value}`;
 	const count = `다른 화소 ${mismatch.differing.value}개`;
 	if (mismatch instanceof RewindMismatch) {
-		return `${at} 을 다른 진행도를 거친 뒤 다시 그린 화면이 처음 닿았을 때와 다르다(${count}). 장면은 같은 진행도에서 늘 같은 화면을 그린다`;
+		return `${at}: 다른 진행도를 거친 뒤 다시 그린 화면이 처음 닿았을 때와 다르다(${count}). 장면은 같은 진행도에서 늘 같은 화면을 그린다`;
 	}
 	if (mismatch instanceof PathMismatch) {
-		return `${at} 로 바로 건너뛴 화면이 차례로 걸어서 닿은 화면과 다르다(${count}). 화면은 지나온 길이 아니라 지금 진행도로만 정해진다`;
+		return `${at}: 사이의 진행도를 거치지 않고 바로 건너뛴 화면이 차례로 걸어서 닿은 화면과 다르다(${count}). 화면은 지나온 길이 아니라 지금 진행도로만 정해진다`;
 	}
 	const unreachable: never = mismatch;
 	return unreachable;

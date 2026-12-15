@@ -138,16 +138,17 @@ async function buildAndDraw(
 	}
 }
 
-/** 세대의 모든 장면 */
-const allScenes: PickScenes = (built) => Promise.resolve(Object.keys(built.manifest.scenes));
+const EXAMPLE_CONTENT = ['examples', 'content'];
 
 /**
- * 내용 폴더의 장면만 고른다. 허브가 가진 장면의 미리보기는 허브 예제 내용의 매체를 가리키므로 다른 내용 폴더에서는 그려 보지 않는다
- * (허브의 장면은 허브에서 pnpm check:scenes 로 본다)
+ * 그려 볼 장면을 고른다. 내용 폴더의 장면은 늘 그린다. 허브가 가진 장면은 허브의 예제 내용(examples/content)을 볼 때만 그린다:
+ * 그 장면들의 미리보기는 예제 내용의 매체를 가리키므로, 다른 내용 폴더에서는 매체가 없어 그릴 수 없다
  */
-const contentScenesOf =
+const scenesToDraw =
 	(hubRoot: string, contentRoot: string, listScenes: ListScenes): PickScenes =>
 	async (built) => {
+		const example = await realpath(join(hubRoot, ...EXAMPLE_CONTENT)).catch(() => null);
+		if (example === contentRoot) return Object.keys(built.manifest.scenes);
 		const listed = await listScenes({ hubScenes: join(hubRoot, 'src', SCENES), contentScenes: join(contentRoot, SCENES) });
 		if (!listed.ok) return [];
 		return listed.list.scenes
@@ -228,14 +229,16 @@ function reportBuild(step: BuildStep): boolean {
 /** 그려 보는 갈래의 결과를 알린다. 통과면 true */
 function reportDraw(step: DrawStep): boolean {
 	if (step instanceof ScenesPassed) {
+		const names = (scenes: readonly SceneName[]): string => scenes.map((scene) => scene.text).join(', ');
+		const drawn = step.drawn.length === 0 ? '그려 본 장면 0개' : `그려 본 장면 ${step.drawn.length}개: ${names(step.drawn)}`;
 		const skipped =
 			step.skipped.length === 0
 				? ''
-				: `, 미리보기(preview.json)가 없어 그려 보지 않은 장면 ${step.skipped.length}개: ${step.skipped.map((s) => s.text).join(', ')}`;
+				: `. 미리보기(preview.json)가 없어 그려 보지 않은 장면 ${step.skipped.length}개: ${names(step.skipped)}`;
 		say(
 			step.drawn.length === 0 && step.skipped.length === 0
 				? '그려 보는 검사: 그려 볼 장면이 없다'
-				: `그려 보는 검사: 통과(그려 본 장면 ${step.drawn.length}개${skipped})`
+				: `그려 보는 검사: 통과(${drawn}${skipped})`
 		);
 		return true;
 	}
@@ -304,7 +307,7 @@ export async function contentCheckMain(
 		contentRoot,
 		listScenes,
 		themeContract,
-		contentScenesOf(hubRoot, contentRoot, listScenes),
+		scenesToDraw(hubRoot, contentRoot, listScenes),
 		checkScenes
 	);
 	const built = reportBuild(build);
@@ -316,7 +319,6 @@ export async function contentCheckMain(
 }
 
 const CHECK_SCENES_USAGE = '쓰는 법: pnpm check:scenes [--content <내용 폴더>]';
-const EXAMPLE_CONTENT = ['examples', 'content'];
 
 /** 인자에서 내용 폴더를 읽는다. 인자가 없으면 빈 글(허브의 예제 내용), 쓰는 법과 다르면 null 이다 */
 function contentArg(args: readonly string[]): string | null {
@@ -327,9 +329,10 @@ function contentArg(args: readonly string[]): string | null {
 }
 
 /**
- * pnpm check:scenes 의 본체. 내용 폴더(--content. 없으면 허브의 examples/content)를 허브의 빌더로 빌드하고, 그 세대의 모든 장면
- * (허브의 장면과 그 내용 폴더의 장면)을 그려 본다. 상대 경로는 pnpm 을 부른 폴더(INIT_CWD) 기준이고, 그 값이 없으면 작업 폴더
- * 기준이다. 허브는 이 모듈의 자리에서 찾는다. 종료 코드를 돌려준다(0 통과, 1 실패, 2 쓰는 법).
+ * pnpm check:scenes 의 본체. 내용 폴더(--content. 없으면 허브의 examples/content)를 허브의 빌더로 빌드하고 그 세대의 장면을 그려
+ * 본다. 허브의 예제 내용을 볼 때는 허브가 가진 장면까지, 다른 내용 폴더를 볼 때는 그 폴더의 장면만 그린다(scenesToDraw).
+ * 상대 경로는 pnpm 을 부른 폴더(INIT_CWD) 기준이고, 그 값이 없으면 작업 폴더 기준이다. 허브는 이 모듈의 자리에서 찾는다.
+ * 종료 코드를 돌려준다(0 통과, 1 실패, 2 쓰는 법).
  */
 export async function checkScenesMain(
 	args: readonly string[],
@@ -354,7 +357,14 @@ export async function checkScenesMain(
 		process.stderr.write(`내용 폴더가 없다: ${given}\n${CHECK_SCENES_USAGE}\n`);
 		return 2;
 	}
-	const [build, draw] = await buildAndDraw(hubRoot, contentRoot, listScenes, themeContract, allScenes, checkScenes);
+	const [build, draw] = await buildAndDraw(
+		hubRoot,
+		contentRoot,
+		listScenes,
+		themeContract,
+		scenesToDraw(hubRoot, contentRoot, listScenes),
+		checkScenes
+	);
 	const built = reportBuild(build);
 	const drawn = reportDraw(draw);
 	const passed = built && drawn;

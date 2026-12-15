@@ -38,6 +38,22 @@ const settleInPage = async (at: number | null): Promise<number | string> => {
 	}
 };
 
+/**
+ * 문서 안에서 돈다. 출처를 가진 그림(<img>)이 모두 받아졌거나 받지 못한 것으로 끝났는지. 준비 신호로 그림을 기다리지 않는 장면도
+ * 그림이 든 화면으로 찍히게 한다. 화면에 닿을 때 받는 그림(loading="lazy")은 기다리지 않는다
+ */
+const imagesSettledInPage = (): boolean =>
+	[...document.images].every((img) => img.complete || img.loading === 'lazy' || (img.getAttribute('src') ?? '') === '');
+
+/** 문서 안에서 돈다. 받았지만 그리지 못하는 그림(폭이 0)의 주소 경로. 출처가 빈 그림은 세지 않는다 */
+const brokenImagesInPage = (): string[] =>
+	[...document.images]
+		.filter((img) => (img.getAttribute('src') ?? '') !== '' && img.complete && img.naturalWidth === 0)
+		.map((img) => new URL(img.currentSrc === '' ? img.src : img.currentSrc).pathname);
+
+/** 그림을 기다리는 한도(ms). 캡처 창구의 준비 한도와 같다 */
+const IMAGE_TIMEOUT = 15_000;
+
 /** 문서 안에서 돈다. 문서 전체를 감췄다 되돌려 다시 그리게 한다. 프레임을 두 번씩 기다려 감춘 화면과 되돌린 화면이 모두 그려진 뒤 끝난다 */
 const repaintInPage = async (): Promise<void> => {
 	const frame = (): Promise<void> => new Promise((done) => requestAnimationFrame(() => done()));
@@ -92,7 +108,11 @@ const overflowsInPage = ({ w, h }: { w: number; h: number }): string[] => {
 			problems.push(`${name(el)} 가 캔버스(${w}×${h}) 밖으로 나간다(${place(r)})`);
 		}
 		const text = [...el.childNodes].some((n) => n.nodeType === Node.TEXT_NODE && (n.textContent ?? '').trim() !== '');
-		if (text && el.clientWidth > 0 && (el.scrollWidth > el.clientWidth + 1 || el.scrollHeight > el.clientHeight + 1)) {
+		// 세로는 글자 크기의 절반까지 넘쳐도 둔다. 줄 높이를 글자보다 좁게 잡은 한 줄 제목은 글자의 상자가 줄 상자를 조금 넘지만
+		// 글이 잘리거나 밀려난 것이 아니다. 줄이 하나 더 생기면 줄 높이만큼 넘으므로 걸린다
+		const fontSize = Number.parseFloat(getComputedStyle(el).fontSize);
+		const slack = Number.isFinite(fontSize) ? Math.max(1, fontSize / 2) : 1;
+		if (text && el.clientWidth > 0 && (el.scrollWidth > el.clientWidth + 1 || el.scrollHeight > el.clientHeight + slack)) {
 			problems.push(`${name(el)} 의 글이 상자를 넘친다(글 ${el.scrollWidth}×${el.scrollHeight}, 상자 ${el.clientWidth}×${el.clientHeight})`);
 		}
 	}
@@ -128,6 +148,9 @@ async function draw(context: BrowserContext, url: string, canvas: Canvas, codec:
 	const settle = async (page: Page, at: number | null): Promise<number> => {
 		const settled = await page.evaluate(settleInPage, at);
 		if (typeof settled === 'string') throw new Error(at === null ? settled : `정지 자리 ${at}: ${settled}`);
+		await page.waitForFunction(imagesSettledInPage, undefined, { timeout: IMAGE_TIMEOUT });
+		const broken = await page.evaluate(brokenImagesInPage);
+		if (broken.length > 0) throw new Error(`받았지만 그리지 못하는 그림이 있다: ${broken.join(', ')}`);
 		return settled;
 	};
 	const open = async (): Promise<Page> => {
