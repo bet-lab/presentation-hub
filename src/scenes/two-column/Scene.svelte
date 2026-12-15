@@ -21,7 +21,8 @@
 
 <!--
 	논리 캔버스 px 로 그린다. 제목은 제목 자리(위 여백, 정렬, 최대 너비)에, 두 단은 제목 아래 제목 간격만큼 떨어져 바깥 여백 안을
-	단 간격으로 나눈다. 진행도와 무관한 낱장이라 data-progress-part 를 달지 않는다
+	단 간격으로 나눈다. 진행도와 무관한 낱장이라 data-progress-part 를 달지 않는다.
+	그림의 설명은 figcaption 이 읽는다. 같은 글을 대체 글로 또 두면 두 번 읽히므로 alt 는 비운다
 -->
 <section class="two-column" style:width="{canvas.width}px" style:height="{canvas.height}px">
 	<h2>{title}</h2>
@@ -36,7 +37,7 @@
 		<div class="column" data-column>
 			{#if image !== ''}
 				<figure>
-					<img bind:this={picture} src={image} alt={caption} width="964" height="484" />
+					<img bind:this={picture} src={image} alt="" width="964" height="484" />
 					<figcaption>{caption}</figcaption>
 				</figure>
 			{/if}
