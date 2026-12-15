@@ -18,15 +18,17 @@ type FakeWindow = {
 };
 
 // 가짜 창: postMessage 가 받는 창 쪽에 { data, ports } 로 도착한다.
-function fakeWindow(hash = ''): FakeWindow {
+// replaceState 에 넘긴 주소는 브라우저처럼 문서의 기준 주소(<base> 가 있으면 그것)로 푼다.
+function fakeWindow(hash = '', page = 'file:///deck/index.html', base = page): FakeWindow {
 	const listeners = new Set<(e: OfferEvent) => void>();
 	const win: FakeWindow = {
 		opener: null,
-		location: { href: `file:///deck/index.html${hash}`, hash },
+		location: { href: `${page}${hash}`, hash },
 		history: {
 			replaceState: (_data, _unused, url) => {
-				win.location.hash = url;
-				win.location.href = `file:///deck/index.html${url}`;
+				const resolved = new URL(url, base);
+				win.location.hash = resolved.hash;
+				win.location.href = resolved.href;
 			}
 		},
 		opens: [],
@@ -229,6 +231,25 @@ describe('발표 화면의 시작', () => {
 		at = 2;
 		link.remember();
 		expect(win.location.hash).toBe(`#s=${link.token}&at=2`);
+	});
+
+	it('<base> 가 있는 문서에서 remember() 뒤에도 경로가 그대로다', () => {
+		const page = 'https://hub.test/decks/demo/present';
+		const win = fakeWindow('', page, 'https://hub.test/g/gen-1/');
+		const link = startStageLink(win, source(2));
+		teardown.push(link.close);
+		link.remember();
+		expect(win.location.href).toBe(`${page}#s=${link.token}&at=2`);
+		link.publish();
+		expect(win.location.href).toBe(`${page}#s=${link.token}&at=2`);
+	});
+
+	it('#s=<맞는 토큰> 에 at 이 없으면 토큰을 지키고 자리 0 에서 연다', () => {
+		const win = fakeWindow(`#s=${TOKEN}`);
+		const link = startStageLink(win, source(0));
+		teardown.push(link.close);
+		expect(link.token).toBe(TOKEN);
+		expect(link.initialAt).toBe(0);
 	});
 
 	it('발표자 보기가 아닌 해시로는 발표자 연결이 아무것도 하지 않는다', async () => {

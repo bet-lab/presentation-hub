@@ -172,9 +172,9 @@ export function parseHash(hash: string): StageRole | PresenterRole | NoRole {
 	if (token instanceof InvalidToken) return new NoRole();
 	if (presenter) return new PresenterRole(token);
 	const rawAt = params.get('at') ?? '';
-	// 숫자가 아니거나 안전한 정수가 아니면 자리를 모르는 것으로 본다
+	// 자리가 없거나 안전한 정수가 아니면 첫 자리에서 연다. 토큰은 지켜야 발표자 보기와의 연결이 끊기지 않는다
 	const at = /^\d+$/.test(rawAt) ? StopIndex.parse(Number(rawAt)) : new InvalidNumber();
-	return at instanceof InvalidNumber ? new NoRole() : new StageRole(token, at);
+	return new StageRole(token, at instanceof InvalidNumber ? StopIndex.first() : at);
 }
 
 export function stageHash(token: SessionToken, at: StopIndex): string {
