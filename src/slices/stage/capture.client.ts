@@ -1,3 +1,4 @@
+import type { DeckFileProblem, PlayerFault } from './deck.model.ts';
 import { settleFailureText } from './place.client.ts';
 import { SettleFailed, type SettleTimedOut } from './ready.model.ts';
 
@@ -38,8 +39,11 @@ export type DeckWatch = {
 	arrived(at: number): void;
 	/** 가장 새 이동이 at 에서 준비되지 못했다(허브에는 stop-failed 로 답한다) */
 	failed(at: number, outcome: SettleTimedOut | SettleFailed): void;
-	/** 덱을 펴지 못했거나 재생과 어긋나 덱을 내렸다(허브에는 deck-rejected 로 답한다) */
-	rejected(why: string): void;
+	/**
+	 * 덱을 펴지 못했거나 재생과 어긋나 덱을 내렸다(허브에는 deck-rejected 로 답한다). 덱 파일의 문제인지 무대의 문제인지를 까닭의
+	 * 꼴로 가른다
+	 */
+	rejected(cause: DeckFileProblem | PlayerFault): void;
 	/** 덱을 내렸다(load 가 왔다, 읽지 못한 메시지가 왔다, 닫았다) */
 	forgotten(): void;
 };
@@ -169,7 +173,7 @@ export function createCaptureWindow(o: CaptureOptions): { window: DeckWindow; wa
 				endSeek(error);
 				settle(error);
 			},
-			rejected: (why) => dropped(failure('deck-rejected', why)),
+			rejected: (cause) => dropped(failure('deck-rejected', cause.detail.text)),
 			forgotten: () => dropped(failure('no-deck', NO_DECK))
 		}
 	};

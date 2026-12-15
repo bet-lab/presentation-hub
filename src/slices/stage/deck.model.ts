@@ -1,3 +1,4 @@
+import type { DeckIssue } from './boot.model.ts';
 import type { LogicalCanvas } from './canvas.values.ts';
 import type { DeckSource, Detail, FieldName, KeyCode, SegmentIndex, StopIndex, ThemeName } from './deck.values.ts';
 import type { ChunkUrl, LoadSeq, Progress, SceneName, SceneTime } from './scene-input.values.ts';
@@ -110,6 +111,26 @@ export class DeckPlan {
 
 /** 덱을 펴지 못했다(펴는 함수의 거절이나, 편 값이 이 무대가 읽는 꼴이 아니다) */
 export class PlanRejected {
+	declare private readonly nominal: void;
+	constructor(readonly detail: Detail) {}
+}
+
+// ---------- 덱을 열지 못했거나 내린 까닭 ----------
+
+/**
+ * 덱 파일의 문제로 덱을 열지 못했다: 덱 파일에서 찾은 것(서버나 펴는 함수가 찾은 규칙·자리·말), 또는 정지 자리가 하나도 없는 덱
+ * (찾은 것이 없다). detail 은 그 까닭을 이은 한 줄이다
+ */
+export class DeckFileProblem {
+	declare private readonly nominal: void;
+	constructor(
+		readonly detail: Detail,
+		readonly issues: readonly DeckIssue[]
+	) {}
+}
+
+/** 덱 파일이 아니라 무대가 덱을 재생하지 못했다: 넘겨받은 값이나 펴는 함수, 재생과 어긋났다 */
+export class PlayerFault {
 	declare private readonly nominal: void;
 	constructor(readonly detail: Detail) {}
 }

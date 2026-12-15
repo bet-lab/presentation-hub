@@ -3,8 +3,16 @@ import type { DeckWatch } from './capture.client.ts';
 import { Detail, StopIndex, type FontTimeout } from './deck.values.ts';
 import { InvalidValue, type Mode } from './scene-input.values.ts';
 import { stopAt } from './deck.decide.ts';
-import { PlanRejected, type DeckMessage, type DeckPlan, type KeyPress, type ThemeChange } from './deck.model.ts';
-import { readExpanderInput, readPlan } from './deck-plan.wire.ts';
+import {
+	DeckFileProblem,
+	PlanRejected,
+	PlayerFault,
+	type DeckMessage,
+	type DeckPlan,
+	type KeyPress,
+	type ThemeChange
+} from './deck.model.ts';
+import { readExpanderInput, readPlan, readRejected } from './deck-plan.wire.ts';
 import type { StageEffects } from './effects.client.ts';
 import { readFrame } from './frame.wire.ts';
 import { playKey } from './input.client.ts';
@@ -201,7 +209,7 @@ export function createDeckPlayer(o: DeckPlayerOptions): DeckPlayer {
 		o.begin();
 		o.reply(deckRejectedJson(current.showing.message.seq, text));
 		drop();
-		o.watch.rejected(text);
+		o.watch.rejected(new PlayerFault(Detail.of(text)));
 	};
 
 	/**
@@ -314,9 +322,9 @@ export function createDeckPlayer(o: DeckPlayerOptions): DeckPlayer {
 	};
 
 	/** 덱을 열지 못했다. 그 까닭을 deck-rejected 로 답하고 알린다 */
-	const reject = (message: DeckMessage, text: string): void => {
-		o.reply(deckRejectedJson(message.seq, text));
-		o.watch.rejected(text);
+	const reject = (message: DeckMessage, cause: DeckFileProblem | PlayerFault): void => {
+		o.reply(deckRejectedJson(message.seq, cause.detail.text));
+		o.watch.rejected(cause);
 	};
 
 	/** 덱 안의 자리 at 으로 건너뛴다 */
@@ -329,21 +337,21 @@ export function createDeckPlayer(o: DeckPlayerOptions): DeckPlayer {
 	};
 
 	/**
-	 * 덱을 편다. deck 메시지의 덱과 장면 메타 목록을 JSON 으로 읽어 받은 그대로 넘긴다. 읽지 못하거나, 펴는 함수가 거절하거나 던지면
-	 * (장면 메타 목록의 꼴이 틀리다) 그 까닭으로 거절한다
+	 * 덱을 편다. deck 메시지의 덱과 장면 메타 목록을 JSON 으로 읽어 받은 그대로 넘긴다. 펴는 함수가 덱 파일에서 찾은 것으로 거절하면
+	 * 덱 파일의 문제로, 읽지 못하거나 펴는 함수가 던지거나(장면 메타 목록의 꼴이 틀리다) 편 값을 읽지 못하면 무대의 문제로 거절한다
 	 */
-	const expand = (message: DeckMessage): { plan: DeckPlan; timeline: TimelineJson } | PlanRejected => {
+	const expand = (message: DeckMessage): { plan: DeckPlan; timeline: TimelineJson } | DeckFileProblem | PlayerFault => {
 		const input = readExpanderInput(message.source.deck, message.source.sceneMetas);
-		if (input instanceof PlanRejected) return input;
+		if (input instanceof PlanRejected) return new PlayerFault(input.detail);
 		try {
 			const result = o.expandDeck(input.deck, input.scenes);
+			if ('errors' in result) return readRejected(result);
 			const plan = readPlan(result);
-			if (plan instanceof PlanRejected) return plan;
-			// 거절이 아니면 readPlan 이 읽은 편 덱이다. 진행도 포트에는 받은 JSON 을 그대로 넘긴다
-			if ('errors' in result) return new PlanRejected(Detail.of('덱을 펴지 못했다'));
+			if (plan instanceof PlanRejected) return new PlayerFault(plan.detail);
+			// 진행도 포트에는 받은 JSON 을 그대로 넘긴다
 			return { plan, timeline: result };
 		} catch (error) {
-			return new PlanRejected(Detail.of(`덱을 펴지 못했다: ${errorMessage(error)}`));
+			return new PlayerFault(Detail.of(`덱을 펴지 못했다: ${errorMessage(error)}`));
 		}
 	};
 
@@ -356,18 +364,19 @@ export function createDeckPlayer(o: DeckPlayerOptions): DeckPlayer {
 		o.begin();
 		forget();
 		const expanded = expand(message);
-		if (expanded instanceof PlanRejected) {
-			reject(message, expanded.detail.text);
+		if (expanded instanceof DeckFileProblem || expanded instanceof PlayerFault) {
+			reject(message, expanded);
 			return;
 		}
 		const { plan, timeline } = expanded;
 		if (plan.stops.length === 0) {
-			reject(message, '이 덱에는 정지 자리가 하나도 없다');
+			reject(message, new DeckFileProblem(Detail.of('이 덱에는 정지 자리가 하나도 없다'), []));
 			return;
 		}
 		const inside = stopAt(plan, message.at) !== null;
 		if (!inside && outside === 'reject') {
-			reject(message, `at ${message.at.value} 은 이 덱의 정지 자리(0–${plan.stops.length - 1}) 밖이다`);
+			// 허브가 보낸 deck 의 at 이 틀렸다(덱 파일의 문제가 아니다)
+			reject(message, new PlayerFault(Detail.of(`at ${message.at.value} 은 이 덱의 정지 자리(0–${plan.stops.length - 1}) 밖이다`)));
 			return;
 		}
 		// 덱 밖의 자리로는 열지 않는다. 첫 자리는 정지 자리가 하나라도 있으면 덱 안이다
@@ -377,7 +386,7 @@ export function createDeckPlayer(o: DeckPlayerOptions): DeckPlayer {
 		try {
 			state = o.initialPlayback(timeline, at, o.effects.now());
 		} catch (error) {
-			reject(message, `재생을 시작하지 못했다: ${errorMessage(error)}`);
+			reject(message, new PlayerFault(Detail.of(`재생을 시작하지 못했다: ${errorMessage(error)}`)));
 			return;
 		}
 		const opened: Session = {

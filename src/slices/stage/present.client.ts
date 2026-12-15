@@ -1,10 +1,10 @@
 import { DeckUnopened, EmbedMode, PresentMode, type PlayerMode } from './boot.model.ts';
 import type { DeckWatch } from './capture.client.ts';
-import { DeckMessage, KeyPress } from './deck.model.ts';
-import { KeyCode, StopIndex } from './deck.values.ts';
+import { DeckFileProblem, DeckMessage, KeyPress, type PlayerFault } from './deck.model.ts';
+import { Detail, KeyCode, StopIndex } from './deck.values.ts';
 import type { DeckPlayer } from './deck-player.client.ts';
 import type { StageEffects } from './effects.client.ts';
-import { problemsOf, problemsText, showErrorScreen, type Problem } from './error-screen.client.ts';
+import { issuesText, showErrorScreen } from './error-screen.client.ts';
 import { createFullscreenControl, type Fullscreen, type FullscreenControl } from './fullscreen.client.ts';
 import { PLAYER_KEYS } from './message.wire.ts';
 import type { LinkSnapshotJson, LinkSource, RememberPlace } from './ports.ts';
@@ -82,13 +82,15 @@ export function createDeckDocument(o: DeckDocumentOptions): DeckDocument {
 	let stopKeys: (() => void) | null = null;
 	/** 전체화면 단추. 발표 문서가 덱을 열고, 브라우저가 문서를 전체화면에 넣을 수 있을 때만 있다 */
 	let screen: FullscreenControl | null = null;
-	// 오류 화면에는 넘길 덱이 없다. 전체화면 단추를 거두고 문서의 키도 그만 듣는다(방향키와 스페이스가 문제의 목록을 굴린다)
-	const fail = (problems: readonly Problem[]): void => {
+	// 오류 화면에는 넘길 덱이 없다. 전체화면 단추를 거두고 문서의 키도 그만 듣는다(방향키와 스페이스가 문제의 목록을 굴린다).
+	// 캡처 창구에는 그 까닭을 그대로 넘긴다
+	const rejected = (cause: DeckFileProblem | PlayerFault): void => {
 		stopKeys?.();
 		stopKeys = null;
 		screen?.close();
 		screen = null;
-		showErrorScreen(o.root, problems);
+		showErrorScreen(o.root, cause);
+		o.capture.rejected(cause);
 	};
 
 	return {
@@ -107,10 +109,7 @@ export function createDeckDocument(o: DeckDocumentOptions): DeckDocument {
 				remember?.();
 				o.capture.failed(at, outcome);
 			},
-			rejected: (why) => {
-				fail([{ message: why, where: null }]);
-				o.capture.rejected(why);
-			},
+			rejected,
 			forgotten: () => o.capture.forgotten()
 		},
 		linkSource: {
@@ -129,9 +128,7 @@ export function createDeckDocument(o: DeckDocumentOptions): DeckDocument {
 			started = true;
 			const deck = mode.deck;
 			if (deck instanceof DeckUnopened) {
-				const problems = problemsOf(deck.issues);
-				fail(problems);
-				o.capture.rejected(problemsText(problems));
+				rejected(new DeckFileProblem(Detail.of(issuesText(deck.issues)), deck.issues));
 				return;
 			}
 			const hashed = presenting && initialAt !== null ? StopIndex.parse(initialAt) : StopIndex.first();

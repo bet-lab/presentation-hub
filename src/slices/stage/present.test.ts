@@ -385,39 +385,65 @@ describe('오류 화면', () => {
 		{ rule: 'deck-version', path: '/v', message: '이 허브보다 새 판의 덱이다' },
 		{ rule: 'deck-json', path: '', message: '덱 파일을 JSON 으로 읽지 못했다' }
 	];
+	const FILE = { title: '덱을 열지 못했습니다', lead: '덱 파일을 고친 뒤 이 화면을 다시 불러오세요.' };
+	const PLAYER = { title: '덱을 재생하지 못했습니다', lead: '덱 파일의 문제가 아니라 허브가 이 덱을 재생하지 못했습니다. 이 화면을 다시 불러오세요.' };
+
+	/** 그린 오류 화면: 알리는 자리(제목과 안내)와 문제마다 말·규칙·자리 */
+	const screenOf = (h: Harness) => {
+		const screen = h.root.querySelector('.ph-error');
+		const alert = screen?.querySelector('[role="alert"]');
+		return {
+			title: alert?.querySelector('h1')?.textContent,
+			lead: alert?.querySelector('.ph-error-lead')?.textContent,
+			items: [...(screen?.querySelectorAll('li') ?? [])].map((li) => ({
+				message: li.querySelector('.ph-error-message')?.textContent,
+				where: [...li.querySelectorAll('.ph-error-where code')].map((code) => code.textContent)
+			}))
+		};
+	};
 
 	it.each(['present', 'capture'] as const)('서버가 열지 못한 덱(%s)은 문제마다 말·규칙·자리를 적은 오류 화면을 그린다', async (mode) => {
 		const h = start({ boot: errorBoot(mode, ISSUES) });
 		h.begin(null);
 		await flush();
-		const screen = h.root.querySelector('.ph-error');
-		expect(screen?.getAttribute('role')).toBe('alert');
-		expect(screen?.querySelector('h1')?.textContent).toBe('덱을 열지 못했습니다');
-		const items = [...(screen?.querySelectorAll('li') ?? [])].map((li) => ({
-			message: li.querySelector('.ph-error-message')?.textContent,
-			where: [...li.querySelectorAll('.ph-error-where code')].map((code) => code.textContent)
-		}));
-		expect(items).toEqual([
-			{ message: '이 허브보다 새 판의 덱이다', where: ['deck-version', '/v'] },
-			{ message: '덱 파일을 JSON 으로 읽지 못했다', where: ['deck-json', '파일 전체'] }
-		]);
-		// 무대는 없고, 캡처 창구는 그 까닭으로 거절한다
+		expect(screenOf(h)).toEqual({
+			...FILE,
+			items: [
+				{ message: '이 허브보다 새 판의 덱이다', where: ['deck-version', '/v'] },
+				{ message: '덱 파일을 JSON 으로 읽지 못했다', where: ['deck-json', '파일 전체'] }
+			]
+		});
+		// 무대는 없고, 캡처 창구는 그 까닭으로 거절한다. 자리가 빈 문제는 화면처럼 파일 전체라고 적는다
 		expect(h.root.querySelector('.ph-stage')).toBeNull();
 		expect(h.expandCalls).toEqual([]);
 		expect(h.deck.stops()).toBe(0);
 		await expect(h.deck.ready()).rejects.toMatchObject({
 			name: 'deck-rejected',
-			message: '[deck-version] /v 이 허브보다 새 판의 덱이다; [deck-json]  덱 파일을 JSON 으로 읽지 못했다'
+			message: '[deck-version] /v 이 허브보다 새 판의 덱이다; [deck-json] 파일 전체 덱 파일을 JSON 으로 읽지 못했다'
 		});
 		expect(h.remembered).toEqual([]);
+	});
+
+	it('알리는 자리는 제목과 안내뿐이고, 화면은 본문 랜드마크로 남아 초점을 받는다(키로 목록을 굴린다)', async () => {
+		const h = start({ boot: errorBoot('present', ISSUES) });
+		h.begin(null);
+		await flush();
+		const screen = h.root.querySelector('.ph-error');
+		expect(screen?.tagName).toBe('MAIN');
+		expect(screen?.hasAttribute('role')).toBe(false);
+		expect(screen?.getAttribute('tabindex')).toBe('-1');
+		expect(document.activeElement).toBe(screen);
+		const alerts = [...(screen?.querySelectorAll('[role="alert"]') ?? [])];
+		expect(alerts).toHaveLength(1);
+		expect(alerts[0]?.querySelector('ul')).toBeNull();
+		expect(alerts[0]?.textContent).toBe(`${FILE.title}${FILE.lead}`);
 	});
 
 	it('정지 자리가 하나도 없는 덱은 그 까닭을 적은 오류 화면을 그린다', async () => {
 		const h = start({ boot: deckBoot('present'), expandDeck: () => ({ ...PLAN, segments: [], stops: [] }) });
 		h.begin(null);
 		await flush();
-		expect([...h.root.querySelectorAll('.ph-error .ph-error-message')].map((p) => p.textContent)).toEqual(['이 덱에는 정지 자리가 하나도 없다']);
-		expect(h.root.querySelector('.ph-error-where')).toBeNull();
+		expect(screenOf(h)).toEqual({ ...FILE, items: [{ message: '이 덱에는 정지 자리가 하나도 없다', where: [] }] });
 		await expect(h.deck.ready()).rejects.toMatchObject({ name: 'deck-rejected', message: '이 덱에는 정지 자리가 하나도 없다' });
 	});
 
@@ -429,15 +455,64 @@ describe('오류 화면', () => {
 		for (const code of ['ArrowDown', 'Space', 'PageDown', 'End']) expect(press('keydown', { code, key: code })).toBe(false);
 	});
 
-	it('펴지 못한 덱은 편 쪽이 찾은 것을 적은 오류 화면을 그린다', async () => {
+	it('펴지 못한 덱은 편 쪽이 찾은 것을 문제마다 말·규칙·자리로 적은 오류 화면을 그린다', async () => {
 		const h = start({
 			boot: deckBoot('capture'),
-			expandDeck: () => ({ errors: [{ rule: 'deck-version', path: '/v', message: '이 허브보다 새 판의 덱이다' }] })
+			expandDeck: () => ({
+				errors: [
+					{ rule: 'deck-version', path: '/v', message: '이 허브보다 새 판의 덱이다' },
+					{ rule: 'deck-json', path: '', message: '덱 파일을 JSON 으로 읽지 못했다' }
+				]
+			})
 		});
 		h.begin(null);
 		await flush();
-		expect(h.root.querySelector('.ph-error .ph-error-message')?.textContent).toContain('이 허브보다 새 판의 덱이다');
+		expect(screenOf(h)).toEqual({
+			...FILE,
+			items: [
+				{ message: '이 허브보다 새 판의 덱이다', where: ['deck-version', '/v'] },
+				{ message: '덱 파일을 JSON 으로 읽지 못했다', where: ['deck-json', '파일 전체'] }
+			]
+		});
 		expect(h.root.querySelector('.ph-stage')).toBeNull();
+		await expect(h.deck.ready()).rejects.toMatchObject({
+			name: 'deck-rejected',
+			message: '덱을 펴지 못했다: [deck-version] /v 이 허브보다 새 판의 덱이다; [deck-json] 덱 파일을 JSON 으로 읽지 못했다'
+		});
+	});
+
+	it('재생과 어긋나 덱을 내리면 덱 파일이 아니라 재생의 문제라고 적은 오류 화면을 그린다', async () => {
+		const inner = fakePlayback();
+		let broken = false;
+		const h = await presenting(0, {
+			playback: {
+				...inner,
+				stepPlayback: (state, event) => {
+					if (broken) throw new TypeError('재생의 상태가 맞지 않다');
+					return inner.stepPlayback(state, event);
+				}
+			}
+		});
+		expect(h.root.querySelector('.ph-error')).toBeNull();
+		broken = true;
+		tap('ArrowRight');
+		await flush();
+		expect(screenOf(h)).toEqual({ ...PLAYER, items: [{ message: '재생이 사건을 받지 못했다: 재생의 상태가 맞지 않다', where: [] }] });
+		await expect(h.deck.ready()).rejects.toMatchObject({ name: 'deck-rejected', message: '재생이 사건을 받지 못했다: 재생의 상태가 맞지 않다' });
+		// 그 뒤의 키는 문서의 것이다(목록을 굴린다)
+		expect(press('keydown', { code: 'ArrowDown', key: 'ArrowDown' })).toBe(false);
+	});
+
+	it('펴는 쪽과 어긋나 덱을 펴지 못하면 재생의 문제라고 적는다', async () => {
+		const h = start({
+			boot: deckBoot('present'),
+			expandDeck: () => {
+				throw new TypeError('장면 메타 목록의 꼴이 맞지 않다');
+			}
+		});
+		h.begin(null);
+		await flush();
+		expect(screenOf(h)).toEqual({ ...PLAYER, items: [{ message: '덱을 펴지 못했다: 장면 메타 목록의 꼴이 맞지 않다', where: [] }] });
 	});
 
 	it('embed 문서는 덱을 펴지 못해도 오류 화면을 그리지 않고 허브에 답한다', async () => {

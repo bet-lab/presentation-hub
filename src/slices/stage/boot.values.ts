@@ -27,6 +27,10 @@ export class IssueRule {
 	static parse(raw: unknown): IssueRule | InvalidValue {
 		return typeof raw === 'string' ? new IssueRule(raw) : new InvalidValue();
 	}
+
+	static of(text: string): IssueRule {
+		return new IssueRule(text);
+	}
 }
 
 /** 덱 파일에서 찾은 것의 자리(JSON 포인터). 파일 전체면 빈 글이다 */
@@ -36,5 +40,9 @@ export class IssuePath {
 
 	static parse(raw: unknown): IssuePath | InvalidValue {
 		return typeof raw === 'string' ? new IssuePath(raw) : new InvalidValue();
+	}
+
+	static of(text: string): IssuePath {
+		return new IssuePath(text);
 	}
 }

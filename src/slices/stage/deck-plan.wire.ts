@@ -1,10 +1,12 @@
 // 경계. 덱을 펴는 함수(포트 ExpandDeck. 배선이 timeline 의 expandDeck 을 넘긴다)에 넘길 값과 그 함수가 내는 JSON 을 읽는다.
 // 이 파일은 ports.ts 를 import할 수 없으므로(.wire.ts 의 역할) 넘길 값의 꼴과 무대가 읽는 칸을 여기 다시 적는다. 이 꼴이 포트의
 // 꼴에 들어맞는지는 deck-player.client.ts 의 타입 검사가, 포트의 꼴이 timeline 의 것과 같은지는 계약 시험이 본다.
+import { DeckIssue } from './boot.model.ts';
+import { IssuePath, IssueRule } from './boot.values.ts';
 import { InvalidCanvas, LogicalCanvas } from './canvas.values.ts';
 import { Detail, EaseName, SegmentIndex, ThemeName } from './deck.values.ts';
 import { InvalidValue, Progress, SceneName, SceneProps, SceneTime, Seed } from './scene-input.values.ts';
-import { DeckPlan, PlanRejected, StopPlan } from './deck.model.ts';
+import { DeckFileProblem, DeckPlan, PlanRejected, StopPlan } from './deck.model.ts';
 import {
 	ContinueEnter,
 	CrossfadeEnter,
@@ -175,6 +177,14 @@ export type ExpandRejectedJson = {
 
 const rejectedText = (rejected: ExpandRejectedJson): string =>
 	`덱을 펴지 못했다: ${rejected.errors.map((e) => `[${e.rule}] ${e.path === '' ? '' : `${e.path} `}${e.message}`).join('; ')}`;
+
+/** 펴는 함수가 덱 파일에서 찾은 것으로 거절한 덱. 찾은 것마다 규칙·자리·말을 둔다. detail 은 readPlan 의 거절과 같은 글이다 */
+export function readRejected(rejected: ExpandRejectedJson): DeckFileProblem {
+	return new DeckFileProblem(
+		Detail.of(rejectedText(rejected)),
+		rejected.errors.map((e) => new DeckIssue(IssueRule.of(e.rule), IssuePath.of(e.path), Detail.of(e.message)))
+	);
+}
 
 /**
  * 덱을 편 결과를 읽는다. 펴지 못한 덱은 그 까닭으로, 편 값이 무대가 받는 값(캔버스, 테마 id, 진행도 등)이 아니면 틀린 칸으로
