@@ -18,7 +18,7 @@ import { InvalidValue, LoadSeq, Mode } from './scene-input.values.ts';
 //   밖이면 첫 자리), 시작할 때 한 번과 정지 자리에 닿을 때마다(준비되지 못한 자리도) remember 를 불러 해시에 자리를 적게 한다.
 //   문서의 키를 듣고, 발표자 보기의 명령(다음·이전·자리로·시계 다시)을 받는다.
 // - capture(화면을 찍는 문서): 부트 값의 덱을 첫 자리에서 연다. 해시를 읽지도 적지도 않고 키도 듣지 않는다. 캡처 창구
-//   (window.__deck)로만 움직인다.
+//   (window.__deck)로만 움직인다. 자동 진행 대기가 있는 자리에 서도 스스로 넘어가지 않아, 찍는 화면이 늘 청한 자리다.
 // 발표·캡처 문서가 덱을 그리지 못하면(서버가 덱을 열지 못했다, 펴지 못했다, 재생과 어긋나 내렸다) 빈 화면 대신 오류 화면을 그린다.
 // 받지 못한 테마 스타일과 글꼴은 다시 시도하지 않는다. 발표자가 문서를 다시 불러오면 해시의 자리로 열린다.
 
@@ -37,6 +37,8 @@ export type DeckDocumentOptions = {
 export type DeckDocument = {
 	/** 장면에 줄 mode */
 	readonly sceneMode: Mode;
+	/** 자동 진행 대기가 있는 자리에서 그 시간 뒤에 스스로 다음으로 가는지 */
+	readonly advances: boolean;
 	/** 덱 길이 덱과 이동에 생긴 일을 알리는 곳 */
 	readonly watch: DeckWatch;
 	/** 발표 주소의 해시와 발표자 보기를 잇는 쪽에 내는 면 */
@@ -55,7 +57,14 @@ const NOWHERE: LinkSnapshotJson = { at: 0, total: 0, time: 0, elapsedMs: 0 };
 export function createDeckDocument(o: DeckDocumentOptions): DeckDocument {
 	const mode = o.mode;
 	if (mode instanceof EmbedMode) {
-		return { sceneMode: Mode.edit(), watch: o.capture, linkSource: { state: () => NOWHERE, onCommand: () => {} }, start: () => {}, close: () => {} };
+		return {
+			sceneMode: Mode.edit(),
+			advances: true,
+			watch: o.capture,
+			linkSource: { state: () => NOWHERE, onCommand: () => {} },
+			start: () => {},
+			close: () => {}
+		};
 	}
 
 	const presenting = mode instanceof PresentMode;
@@ -82,6 +91,7 @@ export function createDeckDocument(o: DeckDocumentOptions): DeckDocument {
 
 	return {
 		sceneMode: presenting ? Mode.present() : Mode.capture(),
+		advances: presenting,
 		watch: {
 			opened: () => o.capture.opened(),
 			began: (move) => o.capture.began(move),

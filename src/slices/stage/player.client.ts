@@ -174,6 +174,7 @@ export function createPlayer(o: PlayerOptions): Player {
 		stepPlayback: o.stepPlayback,
 		keyCommand: o.keyCommand,
 		sceneMode: page.sceneMode,
+		advances: page.advances,
 		readiness,
 		begin,
 		reply,

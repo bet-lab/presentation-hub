@@ -34,7 +34,7 @@ import type {
 // - frame: 그 프레임을 이동 그리기에 넘긴다. 이동 번호가 바뀌면 새 이동을 시작하게 한다(앞 이동의 일은 그만둔다).
 // - settle: 그 이동의 준비됨을 기다리게 하고, 끝나면 그 결과를 재생에 넣는다. 시간 넘김과 실패는 그 자리로 stop-failed 를 답한다.
 //   취소(더 새 이동이 왔다)는 답하지 않고 재생에도 넣지 않는다.
-// - autoAfter: 그 ms 뒤에 autoDue 를 넣는다. 새 이동, 새 deck, 닫기가 그 대기를 푼다.
+// - autoAfter: 그 ms 뒤에 autoDue 를 넣는다. 새 이동, 새 deck, 닫기가 그 대기를 푼다. 화면을 찍는 문서(advances 가 false)는 걸지 않는다.
 // - arrived: 그 자리로 stop 을 답한다. 허브에 가는 stop 은 이것뿐이다.
 // 재생이 프레임을 내며 앞으로 가는 동안(다음 키, 자동 진행, 그 뒤의 tick)에는 문서가 보이는 동안 프레임마다 tick 을 넣는다. 건너뛰어
 // 서면 tick 을 멈춘다. 문서가 숨으면 tick 을 멈추고, 다시 보이면 가던 자리로 건너뛴다(숨은 동안의 시간은 넣지 않는다).
@@ -61,6 +61,8 @@ export type DeckPlayerOptions = {
 	keyCommand: KeyCommand;
 	/** 장면에 줄 mode. 문서의 모드가 정한다 */
 	sceneMode: Mode;
+	/** 재생이 낸 자동 진행 대기를 건다. 화면을 찍는 문서는 걸지 않아 청한 자리에 그대로 선다 */
+	advances: boolean;
 	readiness: Readiness;
 	/** 새 일을 시작한다. 앞 일을 그만두게 하고(앞 이동의 settle 도 취소한다) 새 일을 돌려준다 */
 	begin(): Job;
@@ -249,6 +251,7 @@ export function createDeckPlayer(o: DeckPlayerOptions): DeckPlayer {
 				move.settle();
 			} else if ('autoAfter' in effect) {
 				stopAuto();
+				if (!o.advances) continue;
 				const { move, ms } = effect.autoAfter;
 				cancelAuto = o.effects.after(ms, () => {
 					cancelAuto = null;

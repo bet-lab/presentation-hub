@@ -2,6 +2,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 import {
 	FLOW,
 	PLAN,
+	WAITING,
 	deckBoot,
 	deckMessage,
 	errorBoot,
@@ -304,6 +305,31 @@ describe('캡처 문서', () => {
 		expect(seen).toEqual(['a:하나', 'a:하나', 'b:둘']);
 		expect(new Set(modes(h))).toEqual(new Set(['capture']));
 		expect(h.remembered).toEqual([]);
+	});
+
+	it('자동 진행 대기가 있는 자리에 서도 대기를 걸지 않아, 찍는 사이에 다음 자리로 넘어가지 않는다', async () => {
+		const h = start({ boot: deckBoot('capture'), expandDeck: () => WAITING });
+		h.begin(null);
+		await flush();
+		await h.deck.seek(1);
+		await h.deck.ready();
+		expect(h.timers()).toEqual([]);
+		const before = h.playback.events.length;
+		h.fire(1500);
+		await flush();
+		expect(h.playback.events).toHaveLength(before);
+		await h.deck.ready();
+		expect(lastInput(h, 'a')).toMatchObject({ progress: WAITING.stops[1]?.progress, phase: 'active' });
+	});
+});
+
+describe('발표 문서: 자동 진행', () => {
+	it('자동 진행 대기가 있는 자리에 닿으면 그 시간 뒤에 다음 자리로 간다', async () => {
+		const h = await presenting(1, { expandDeck: () => WAITING });
+		expect(h.timers()).toEqual([1500]);
+		h.fire(1500);
+		await flush();
+		expect(h.playback.events.filter((e) => 'autoDue' in e)).toEqual([{ autoDue: 1 }]);
 	});
 });
 
