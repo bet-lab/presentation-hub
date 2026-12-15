@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { Motion, Motions } from './animations.client.ts';
 import { FontTimeout } from './deck.values.ts';
 import { InvalidValue } from './scene-input.values.ts';
@@ -2213,6 +2213,8 @@ describe('재생의 효과: 답과 자동 진행', () => {
 	});
 
 	it('시간 넘김으로 답한 뒤 늦게 온 거절은 화면도 답도 바꾸지 않는다', async () => {
+		const errors = vi.spyOn(console, 'error').mockImplementation(() => {});
+		cleanup.push(() => errors.mockRestore());
 		const ready = deferred<void>();
 		const h = start({
 			chunks: {
@@ -2236,6 +2238,8 @@ describe('재생의 효과: 답과 자동 진행', () => {
 		expect(h.replies).toHaveLength(1);
 		expect(themeRoot(h.root).textContent).toBe('a:하나');
 		expect(settledEvents(h)).toEqual([{ settled: 1, result: 'timeout' }]);
+		// 답으로 알릴 길이 없으므로 콘솔에 한 번 적는다
+		expect(errors).toHaveBeenCalledTimes(1);
 	});
 });
 
@@ -2449,6 +2453,69 @@ describe('재생의 효과: 앞으로 재생', () => {
 			{ settled: 1, result: 'ready' },
 			{ settled: 2, result: 'failed' }
 		]);
+	});
+
+	it.each<[string, () => Promise<void>]>([
+		[
+			'던지면',
+			() => {
+				throw new Error('머무는 중 update 가 던졌다');
+			}
+		],
+		['거절하면', () => Promise.reject(new Error('머무는 중 update 가 거절했다'))]
+	])('닿아 답한 뒤 머무는 동안 update 가 %s 화면과 답은 그대로 두고, 그 이동에서는 그 구간을 더 update 하지 않으며 콘솔에 한 번 적는다', async (_name, fail) => {
+		const errors = vi.spyOn(console, 'error').mockImplementation(() => {});
+		cleanup.push(() => errors.mockRestore());
+		let failing = false;
+		let updates = 0;
+		const h = start({
+			heldFrames: true,
+			playback: fakePlayback({ flowing: true }),
+			expandDeck: () => FLOW,
+			chunks: {
+				[abs(`${GEN}/scenes/a.js`)]: updatingScene(() => {
+					updates += 1;
+					return failing ? fail() : undefined;
+				}),
+				[abs(`${GEN}/scenes/b.js`)]: fakeScene('b')
+			}
+		});
+		h.send(deckMessage(1, { at: 0 }));
+		await passFrames(h);
+		h.send(key('ArrowRight'));
+		await flush();
+		for (let i = 0; i < 8; i++) {
+			h.advance(200);
+			h.frame();
+			await flush();
+		}
+		expect(h.replies).toEqual([
+			{ type: 'stop', seq: 1, at: 0 },
+			{ type: 'stop', seq: 1, at: 1 }
+		]);
+		// 머무는 동안의 다음 프레임부터 update 가 실패한다
+		failing = true;
+		const before = updates;
+		for (let i = 0; i < 4; i++) {
+			h.advance(200);
+			h.frame();
+			await flush();
+		}
+		expect(updates).toBe(before + 1);
+		expect(errors).toHaveBeenCalledTimes(1);
+		expect(themeRoot(h.root).textContent).toBe('a:하나');
+		expect(h.replies).toHaveLength(2);
+		expect(settledEvents(h)).toEqual([
+			{ settled: 1, result: 'ready' },
+			{ settled: 2, result: 'ready' }
+		]);
+		// 다음 이동은 그 구간을 다시 update 한다
+		failing = false;
+		h.send(key('Home'));
+		await passFrames(h);
+		expect(updates).toBe(before + 2);
+		expect(h.replies.at(-1)).toEqual({ type: 'stop', seq: 1, at: 0 });
+		expect(errors).toHaveBeenCalledTimes(1);
 	});
 
 	it('문서가 숨은 사이에는 tick 을 보내지 않고, 다시 보이면 지금 자리의 기준 화면을 그린다', async () => {

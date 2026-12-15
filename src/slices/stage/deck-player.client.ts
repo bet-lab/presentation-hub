@@ -144,6 +144,8 @@ type ThemeState = 'unknown' | 'applying' | 'known' | 'failed';
  * - ready: 구간마다 이 이동이 마지막으로 그린 일과 그 뒤의 움직임 맞추기의 약속. settle 이 기다린다.
  * - removed: 이 이동에서 실패해 거둔 구간. 같은 이동의 뒤 프레임은 다시 올리지 않는다. failure 는 이 이동의 첫 실패의 글이다.
  * - flowing: 이 이동에서 움직임을 흐르게 한 구간. 앞으로 가는 동안의 프레임마다 움직임을 다시 읽지 않는다.
+ * - broken: 답한 뒤(머무는 동안) 그리지 못한 구간. 화면은 그대로 두고 이 이동에서는 더 update 하지 않는다. 답으로 알릴 길이 없어
+ *   콘솔에 한 번 적는다.
  */
 type MoveWork = {
 	readonly session: Session;
@@ -161,6 +163,7 @@ type MoveWork = {
 	readonly ready: Map<number, Promise<unknown>>;
 	readonly removed: Set<number>;
 	readonly flowing: WeakSet<Segment>;
+	readonly broken: Set<number>;
 	failure: string | null;
 	settleAsked: boolean;
 	settling: boolean;
@@ -357,11 +360,19 @@ export function createDeckPlayer(o: DeckPlayerOptions): DeckPlayer {
 
 	/**
 	 * 구간 하나가 실패했다. 그 구간을 거두고 이 이동에서 다시 올리지 않으며 그 까닭을 적는다. 지금 구간은 원래 까닭, 앞뒤 구간은 그
-	 * 구간을 밝힌 까닭이다. 그만둔 일이나 이미 답한 이동이면 화면을 바꾸지 않는다(더 새 이동이 그 구간을 쓴다)
+	 * 구간을 밝힌 까닭이다. 그만둔 일이면 화면을 바꾸지 않는다(더 새 이동이 그 구간을 쓴다). 이미 답한 이동이면 화면을 바꾸지 않고, 그
+	 * 이동에서는 그 구간을 더 update 하지 않으며, 답으로 알릴 길이 없으므로 콘솔에 적는다(이동·구간마다 한 번)
 	 */
 	const failSegment = (work: MoveWork, index: number, draw: SegmentDraw, segment: Segment, error: unknown): Error => {
 		const reason = index === currentIndexOf(work) ? asError(error) : neighborError(draw, error);
-		if (aborted(work) || work.answered) return reason;
+		if (aborted(work)) return reason;
+		if (work.answered) {
+			if (!work.broken.has(index)) {
+				work.broken.add(index);
+				console.error(`답한 뒤 구간 ${index}(장면 ${draw.segment.scene.text})을 그리지 못해 이 이동에서는 더 update 하지 않는다`, reason);
+			}
+			return reason;
+		}
 		removeSegment(index, segment);
 		work.removed.add(index);
 		recordFailure(work, reason.message);
@@ -529,7 +540,8 @@ export function createDeckPlayer(o: DeckPlayerOptions): DeckPlayer {
 		const ordered = [...work.draws].sort((a, b) => Number(b.segment.index.value === index) - Number(a.segment.index.value === index));
 		for (const d of ordered) {
 			const i = d.segment.index.value;
-			if (work.removed.has(i)) continue;
+			// 답한 뒤 그리지 못한 구간은 이 이동에서 그대로 둔다(보일지는 위에서 맞췄다)
+			if (work.removed.has(i) || work.broken.has(i)) continue;
 			const isCurrent = i === index;
 			const shown = target.segments.get(i);
 			if (shown !== undefined) {
@@ -687,6 +699,7 @@ export function createDeckPlayer(o: DeckPlayerOptions): DeckPlayer {
 				ready: new Map(),
 				removed: new Set(),
 				flowing: new WeakSet(),
+				broken: new Set(),
 				failure: null,
 				settleAsked: false,
 				settling: false,
