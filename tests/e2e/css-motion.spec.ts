@@ -250,51 +250,5 @@ test.describe('기준 화면의 CSS 움직임', () => {
 	});
 });
 
-test.describe('Svelte 전환 지시자', () => {
-	let hub: Hub;
-	let cleanup: () => Promise<void>;
-
-	test.beforeAll(async () => {
-		// 지시자 장면은 공용 시험용 내용에 두지 않고 이 사본에만 넣는다
-		const content = await copyFixtureContent();
-		cleanup = content.cleanup;
-		await addFixtureScene(content.root, 'extra-scenes/svelte-transition');
-		await writeDeck(content.root, 'directive', deckJson('directive', 'svelte-transition', [{ at: 0.5 }, { at: 1 }]));
-		hub = await startHub({ content: content.root, env: { HUB_TEST_PAGES: '1' } });
-	});
-
-	test.afterAll(async () => {
-		await hub?.close();
-		await cleanup?.();
-	});
-
-	test('svelte-transition 장면의 transition:fade 가 getAnimations 에 잡히는지 기록한다', { tag: '@observe' }, async ({ page }) => {
-		const frame = await openAt(page, hub, 'directive', 0);
-		const read = (): Promise<(Seen & { target: string | null })[]> =>
-			frame.evaluate(() =>
-				document.getAnimations().map((a) => ({
-					kind: a.constructor.name,
-					name: a instanceof CSSAnimation ? a.animationName : '',
-					playState: a.playState,
-					currentTime: typeof a.currentTime === 'number' ? a.currentTime : null,
-					target:
-						a.effect instanceof KeyframeEffect && a.effect.target instanceof HTMLElement
-							? (a.effect.target.dataset.motion ?? a.effect.target.tagName)
-							: null
-				}))
-			);
-		const before = await read();
-		// 진행도가 끝(1)이 되어 글이 생긴다(들어오는 전환)
-		await press(page, 'End', 2);
-		await expect(frame.locator('[data-motion="fade"]')).toHaveCount(1);
-		const intro = await read();
-		// 진행도가 0 이 되어 글이 사라진다(나가는 전환이 도는 동안 요소가 남는다)
-		await press(page, 'Home', 0);
-		const outro = await read();
-		const outroElements = await frame.locator('[data-motion="fade"]').count();
-		const record = { before, intro, outro, outroElements };
-		test.info().annotations.push({ type: 'svelte-transition', description: JSON.stringify(record) });
-		console.log(`[${test.info().project.name}] svelte transition:fade ${JSON.stringify(record)}`);
-		expect(before).toEqual([]);
-	});
-});
+// Svelte 의 전환·움직임 지시자(transition:·in:·out:·animate:)는 세대 빌드가 forbidden-api 로 거절하므로 무대에 오르지 않는다.
+// 거절은 tests/integration/build-rejections.test.ts 의 「장면 정적 검사」가 tests/fixtures/bad-scenes/forbidden-svelte-transition 으로 본다.

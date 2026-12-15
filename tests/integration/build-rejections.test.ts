@@ -6,7 +6,7 @@ import { scanScenes } from '../../src/slices/scene-catalog/index.server.ts';
 import { buildGeneration, type BuildJson } from '../../src/slices/stage-build/index.server.ts';
 import { FIXTURE_CONTENT, HUB, quietLog, tempDir } from '../helpers/build.ts';
 import { HUB_THEME_CONTRACT } from '../helpers/theme.ts';
-import { copyFixtureContent, install } from '../helpers/content.ts';
+import { addFixtureScene, copyFixtureContent, install } from '../helpers/content.ts';
 
 const cleanups: (() => Promise<void>)[] = [];
 afterAll(async () => {
@@ -499,5 +499,29 @@ describe('buildGeneration 의 거절', () => {
 			const gens = join(cacheDir, 'generations');
 			expect(existsSync(gens) ? await readdir(gens) : []).toEqual([]);
 		}
+	});
+});
+
+// tests/fixtures/bad-scenes/ 의 위반 장면과 그 규칙. 장면 이름은 폴더 이름이다
+const BAD_SCENES: [string, string][] = [
+	['forbidden-date', 'forbidden-api'],
+	['forbidden-eval', 'forbidden-api'],
+	['forbidden-svelte-transition', 'forbidden-api']
+];
+
+describe('장면 정적 검사', () => {
+	it.each(BAD_SCENES)('bad-scenes/%s 를 %s 로 거절한다', async (name, rule) => {
+		const { result, cacheDir } = await rejected((root) => addFixtureScene(root, `bad-scenes/${name}`));
+		expect(result.ok).toBe(false);
+		if (result.ok) return;
+		// 한 장면에서 같은 규칙이 여러 번 걸릴 수 있다(import 와 지시자). 다른 규칙은 없다
+		expect([...new Set(result.errors.map((e) => e.rule))], JSON.stringify(result.errors)).toEqual([rule]);
+		for (const error of result.errors) {
+			expect(error.scene).toBe(name);
+			// 메시지는 내용 뿌리 기준의 파일 경로를 가리킨다
+			expect(error.message).toContain(`scenes/${name}/Scene.svelte`);
+		}
+		const gens = join(cacheDir, 'generations');
+		expect(existsSync(gens) ? await readdir(gens) : []).toEqual([]);
 	});
 });
