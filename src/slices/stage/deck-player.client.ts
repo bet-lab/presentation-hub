@@ -117,7 +117,9 @@ type Session = {
  * 띄운 구간 하나. input 은 마지막으로 그린 편 덱의 입력이고(다시 그릴지 가를 때 견준다), props 는 장면 판으로 옮긴 props 다(올릴 때
  * 한 번 옮기고, 장면에 넘기는 입력은 늘 이 props 를 쓴다). drawn 은 마지막으로 그린 일(mount 나 update)의 약속이고, held 는 그 약속
  * 뒤에 살아 있는 일이 움직임을 맞췄는지다. 맞추지 못한 채 남은 구간(그 일이 그만둬졌다)은 다음 이동이 그 약속을 다시 기다려 맞춘다.
- * aligned 는 올린 뒤 움직임을 한 번이라도 기준 시각에 맞췄는지다(올린 그대로면 CSS 움직임이 올린 때부터 흐르고 있다)
+ * aligned 는 움직임이 마지막으로 맞춘 시각에서 이어 흐르고 있는지다. 올린 그대로면 거짓이다(CSS 움직임이 올린 때부터 흐른다). 멈추려는
+ * 일(건너뛰기, 앞뒤 구간)이 그 구간을 맡으면 거짓으로 두고 멈춘 뒤 참으로 둔다. 그 일이 그만둬져 멈추지 못했으면 거짓으로 남는다.
+ * 앞으로 가는 이동이 흐르게 하는 동안에는 바꾸지 않는다(잇단 앞으로 가는 이동에서 다시 맞추지 않는다)
  */
 type Segment = {
 	readonly placed: Placed;
@@ -385,15 +387,19 @@ export function createDeckPlayer(o: DeckPlayerOptions): DeckPlayer {
 	/**
 	 * 구간이 마지막으로 그린 일의 약속을 이 이동의 준비로 둔다. 그 약속이 끝나고 이 일이 살아 있으면 움직임을 맞춘다(그 뒤에 그린 일이
 	 * 있으면 그 일이 맞춘다): 앞으로 가는 이동의 지금 구간은 엔진이 멈춘 애니메이션을 그 시각에서 다시 흐르게 하고(그 이동에서 한 번),
-	 * 그 밖에는 그 구간의 시각에 멈춘다. 앞으로 가는 이동 안에서 새로 올린 지금 구간은 아직 맞춘 적이 없으므로 먼저 그 프레임의 시각에
-	 * 맞춘 뒤 흐르게 한다. 거절되면 그 구간의 실패다. 약속마다 거절을 받아 두어 처리되지 않은 거절로 새지 않는다
+	 * 그 밖에는 그 구간의 시각에 멈춘다. 앞으로 가는 이동의 지금 구간이 맞춘 시각에서 이어 흐르고 있지 않으면(새로 올렸다, 멈추려던 일이
+	 * 그만둬졌다) 먼저 그 프레임의 시각에 맞춘 뒤 흐르게 한다. 거절되면 그 구간의 실패다. 약속마다 거절을 받아 두어 처리되지 않은 거절로
+	 * 새지 않는다
 	 */
 	const track = (work: MoveWork, index: number, draw: SegmentDraw, segment: Segment): void => {
 		const { drawn, input } = segment;
+		const flows = work.forward && index === currentIndexOf(work);
+		// 멈추려는 일이 맡은 구간은 멈출 때까지 맞춘 것이 아니다. 그 일이 그만둬지면 옛 시각으로 흐르고 있다
+		if (!flows) segment.aligned = false;
 		const ready = drawn.then(
 			() => {
 				if (aborted(work) || segment.drawn !== drawn) return;
-				if (work.forward && index === currentIndexOf(work)) {
+				if (flows) {
 					if (work.flowing.has(segment)) return;
 					work.flowing.add(segment);
 					const motions = o.motions(segment.placed.frame.target);

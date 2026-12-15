@@ -20,7 +20,8 @@ import {
 	stops,
 	themeRoot,
 	ticks,
-	updatingScene
+	updatingScene,
+	type Input
 } from './deck-player-harness.client.ts';
 import type { TimelineJson } from './ports.ts';
 
@@ -404,6 +405,108 @@ describe('재생의 효과: 앞으로 재생', () => {
 		// 올린 b 는 그때 프레임의 시각(2.25초에서 0.25초 흐른 2.5초)에 맞춘 뒤 흐른다. 장면이 멈춰 둔 still 은 시각만 맞춘다
 		expect(h.playback.frames.at(-1)).toMatchObject({ move: 2, stop: 2, time: 2.5 });
 		expect(m.take('b')).toEqual(['b:spin.pause', 'b:spin.currentTime=2500', 'b:still.currentTime=2500', 'b:spin.play']);
+	});
+
+	it('앞으로 가며 흐르던 구간을 건너뛰기가 update 하는 사이 다음 키가 그 건너뛰기를 그만두게 하면, 새 앞으로 가는 이동은 그 구간을 그 프레임의 시각에 맞춘 뒤 흐르게 한다', async () => {
+		// 자리 1·2 가 모두 구간 b 다. 자리 2 로는 같은 구간 안에서 500ms 간다
+		const ON_B: TimelineJson = {
+			...PLAN,
+			stops: [
+				{ segment: 0, progress: 0, at: 0, dur: 0, ease: 'ease-in-out', autoAfter: null },
+				{ segment: 1, progress: 0.5, at: 2.25, dur: 0, ease: 'ease-in-out', autoAfter: null },
+				{ segment: 1, progress: 1, at: 3, dur: 500, ease: 'ease-in-out', autoAfter: null }
+			]
+		};
+		const m = labelledMotions();
+		// b 의 update 는 pending 이 있으면 그 약속을 한 번 돌려준다(장면의 update 가 아직 끝나지 않았다)
+		let pending: Promise<void> | null = null;
+		const late = deferred<void>();
+		const b = {
+			...fakeScene('b'),
+			mount: (target: HTMLElement, input: Input) => {
+				const mounted = fakeScene('b').mount(target, input);
+				return {
+					...mounted,
+					update: (next: Input) => {
+						mounted.update(next);
+						const held = pending;
+						pending = null;
+						return held ?? undefined;
+					}
+				};
+			}
+		};
+		const h = start({
+			heldFrames: true,
+			playback: fakePlayback({ flowing: true }),
+			expandDeck: () => ON_B,
+			motions: m.motions,
+			chunks: { [abs(`${GEN}/scenes/a.js`)]: fakeScene('a'), [abs(`${GEN}/scenes/b.js`)]: b }
+		});
+		h.send(deckMessage(1, { at: 1 }));
+		await passFrames(h);
+		expect(h.replies).toEqual([{ type: 'stop', seq: 1, at: 1 }]);
+		expect(m.take('b')).toEqual(['b:spin.pause', 'b:spin.currentTime=2250', 'b:still.currentTime=2250']);
+		// 다음 키: b 가 지금 구간인 채 앞으로 간다. b 는 멈춘 시각에서 흐른다
+		h.send(key('ArrowRight'));
+		await flush();
+		h.advance(100);
+		h.frame();
+		await flush();
+		expect(m.take('b')).toEqual(['b:spin.play']);
+		// 이전 키(건너뛰기): b 를 자리 1 의 기준 화면으로 update 하지만 장면의 update 가 아직 끝나지 않아 아직 멈추지 않았다
+		pending = late.promise;
+		h.send(key('ArrowLeft'));
+		await flush();
+		expect(h.playback.frames.at(-1)).toMatchObject({ stop: 1, t: 1 });
+		expect(m.take('b')).toEqual([]);
+		// 그 사이 다음 키가 건너뛰기를 그만두게 한다. 새 앞으로 가는 이동은 b 를 그 첫 프레임의 시각(3초)에 맞춘 뒤 흐르게 한다
+		h.send(key('ArrowRight'));
+		await flush();
+		expect(h.playback.frames.at(-1)).toMatchObject({ stop: 2, t: 0, time: 3 });
+		expect(m.take('b')).toEqual(['b:spin.pause', 'b:spin.currentTime=3000', 'b:still.currentTime=3000', 'b:spin.play']);
+		// 그만둔 건너뛰기의 update 가 늦게 끝나도 b 를 다시 멈추지 않는다
+		late.resolve();
+		await flush();
+		expect(m.take('b')).toEqual([]);
+	});
+
+	it('같은 구간이 잇단 두 앞으로 가는 이동의 지금 구간이면, 둘째 이동은 흐르던 움직임을 멈추거나 시각을 다시 넣지 않는다', async () => {
+		// 세 자리가 모두 구간 a 다. 자리마다 같은 구간 안에서 800ms 간다
+		const ALONG_A: TimelineJson = {
+			...PLAN,
+			stops: [
+				{ segment: 0, progress: 0, at: 0, dur: 0, ease: 'ease-in-out', autoAfter: null },
+				{ segment: 0, progress: 0.5, at: 0.8, dur: 800, ease: 'ease-in-out', autoAfter: null },
+				{ segment: 0, progress: 1, at: 1.6, dur: 800, ease: 'ease-in-out', autoAfter: null }
+			]
+		};
+		const m = labelledMotions();
+		const h = start({ heldFrames: true, playback: fakePlayback({ flowing: true }), expandDeck: () => ALONG_A, motions: m.motions });
+		h.send(deckMessage(1, { at: 0 }));
+		await passFrames(h);
+		expect(m.take('a')).toEqual(['a:spin.pause', 'a:spin.currentTime=0', 'a:still.currentTime=0']);
+		h.send(key('ArrowRight'));
+		await flush();
+		expect(m.take('a')).toEqual(['a:spin.play']);
+		// 자리 1 에 닿아 머문다
+		for (let i = 0; i < 10; i++) {
+			h.advance(200);
+			h.frame();
+			await flush();
+		}
+		expect(h.replies.at(-1)).toEqual({ type: 'stop', seq: 1, at: 1 });
+		// 머무는 중의 다음 키: a 가 다시 지금 구간인 앞으로 가는 이동이다. 흐르던 a 는 그대로 흐른다
+		h.send(key('ArrowRight'));
+		await flush();
+		for (let i = 0; i < 10; i++) {
+			h.advance(200);
+			h.frame();
+			await flush();
+		}
+		expect(h.replies.at(-1)).toEqual({ type: 'stop', seq: 1, at: 2 });
+		expect(h.updates.filter(isUpdate).filter((u) => u.label === 'a').length).toBeGreaterThan(4);
+		expect(m.take('a')).toEqual([]);
 	});
 });
 
