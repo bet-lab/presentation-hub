@@ -20,7 +20,8 @@ const executables = (): Plugin => ({
 });
 
 // 빌더와 CLI 는 SvelteKit 앱과 따로 도는 Node 프로세스다. 진입점을 SSR 로 묶어 build/ 에 낸다.
-// builder.js 는 허브 서버가 띄우는 빌더, content-check.js 는 내용 폴더의 .hub/check, content-link.js 는 pnpm content:link 다.
+// builder.js 는 허브 서버가 띄우는 빌더, check-scenes.js 는 pnpm check:scenes, content-check.js 는 내용 폴더의 .hub/check,
+// content-link.js 는 pnpm content:link 다.
 export default defineConfig({
 	build: {
 		ssr: true,
@@ -30,6 +31,7 @@ export default defineConfig({
 		rollupOptions: {
 			input: {
 				builder: 'src/apps/builder/main.ts',
+				'check-scenes': 'src/apps/cli/check-scenes.ts',
 				'content-check': 'src/apps/cli/content-check.ts',
 				'content-link': 'src/apps/cli/content-link.ts'
 			},
