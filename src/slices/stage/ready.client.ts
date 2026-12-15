@@ -13,8 +13,8 @@ export type Readiness = {
 	/** 이동 move 가 시작했다. 더 작은 번호로 기다리는 settle 은 바로 취소로 끝난다 */
 	begin(move: number): void;
 	/**
-	 * 이동 move 의 준비됨을 기다린다. pending 은 그 이동의 모든 장면의 ready·update 약속이다. 약속과 글꼴 준비가 모두 끝나면
-	 * 프레임 둘을 지나 준비됨이다. 문서가 숨어 있으면 프레임을 기다리지 않고, 프레임을 기다리는 사이에 숨어도 그때 끝난다(숨은
+	 * 이동 move 의 준비됨을 기다린다. pending 은 그 이동의 모든 장면의 ready·update 약속이다. 약속이 모두 끝나면 글꼴 준비를 묻고,
+	 * 그것도 끝나면 프레임 둘을 지나 준비됨이다. 문서가 숨어 있으면 프레임을 기다리지 않고, 프레임을 기다리는 사이에 숨어도 그때 끝난다(숨은
 	 * 탭에서는 프레임이 오지 않는다). 약속 하나가 거절되면 실패이고 그 까닭을 싣는다. 한도를 넘으면 시간 넘김이다. 더 큰 번호가 오면
 	 * 취소이고, 취소는 그 뒤에 온 거절과 한도보다 앞선다. 이미 지나간 번호면 바로 취소다. 결과가 난 뒤에는 아무것도 하지 않는다.
 	 */
@@ -71,22 +71,19 @@ export function createReadiness(effects: StageEffects): Readiness {
 			};
 			waiting.add(entry);
 			cancelTimer = effects.after(SETTLE_TIMEOUT_MS, () => finish(new SettleTimedOut()));
-			let fonts: Promise<void>;
-			try {
-				fonts = effects.fontsReady();
-			} catch (error) {
-				fonts = Promise.reject(error);
-			}
-			Promise.all([...pending, fonts]).then(
-				() => {
-					if (finished) return;
-					stopListening = effects.onVisibilityChange(() => {
-						if (effects.hidden()) finish(new Settled());
-					});
-					frames(2);
-				},
-				(error: unknown) => finish(new SettleFailed(Detail.of(errorMessage(error))))
-			);
+			// 글꼴 준비는 장면 약속이 다 끝난 뒤에 묻는다. 다 그린 화면이 쓰는 글꼴을 보게 하기 위해서다
+			Promise.all(pending)
+				.then(() => (finished ? undefined : effects.fontsReady()))
+				.then(
+					() => {
+						if (finished) return;
+						stopListening = effects.onVisibilityChange(() => {
+							if (effects.hidden()) finish(new Settled());
+						});
+						frames(2);
+					},
+					(error: unknown) => finish(new SettleFailed(Detail.of(errorMessage(error))))
+				);
 		});
 	};
 

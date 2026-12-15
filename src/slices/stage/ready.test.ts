@@ -37,6 +37,8 @@ type Fake = {
 	hide(): void;
 	/** 가시성 바뀜을 듣는 수 */
 	listeners(): number;
+	/** 글꼴 준비를 물은 수 */
+	fontAsks(): number;
 	fonts: ReturnType<typeof deferred<void>>;
 };
 
@@ -47,6 +49,7 @@ function fake(o: { hidden?: boolean; fontsReady?: boolean } = {}): Fake {
 	const listeners = new Set<() => void>();
 	const fonts = deferred<void>();
 	if (o.fontsReady ?? true) fonts.resolve();
+	let fontAsks = 0;
 	return {
 		effects: {
 			now: () => 0,
@@ -71,7 +74,10 @@ function fake(o: { hidden?: boolean; fontsReady?: boolean } = {}): Fake {
 					listeners.delete(listener);
 				};
 			},
-			fontsReady: () => fonts.promise
+			fontsReady: () => {
+				fontAsks += 1;
+				return fonts.promise;
+			}
 		},
 		timers: () => timers.filter((t) => t.live).map((t) => t.ms),
 		elapse: () => {
@@ -92,6 +98,7 @@ function fake(o: { hidden?: boolean; fontsReady?: boolean } = {}): Fake {
 			for (const listener of [...listeners]) listener();
 		},
 		listeners: () => listeners.size,
+		fontAsks: () => fontAsks,
 		fonts
 	};
 }
@@ -137,6 +144,37 @@ describe('settle', () => {
 		// 한도 타이머와 가시성 듣기를 남기지 않는다
 		expect(f.timers()).toEqual([]);
 		expect(f.listeners()).toBe(0);
+	});
+
+	it('글꼴 준비는 장면 약속이 모두 끝난 뒤에 묻는다(그린 화면이 쓰는 글꼴을 본다)', async () => {
+		const f = fake();
+		const a = deferred<void>();
+		const done = track(createReadiness(f.effects).settle(1, [a.promise]));
+		await tick();
+		expect(f.fontAsks()).toBe(0);
+		a.resolve();
+		await tick();
+		expect(f.fontAsks()).toBe(1);
+		f.frame();
+		await tick();
+		f.frame();
+		await tick();
+		expect(done.result()).toBeInstanceOf(Settled);
+	});
+
+	it('글꼴 준비를 묻다가 던지면 그 까닭으로 실패다', async () => {
+		const f = fake();
+		const done = track(
+			createReadiness({
+				...f.effects,
+				fontsReady: () => {
+					throw new Error('글꼴 목록을 읽지 못했다');
+				}
+			}).settle(1, [])
+		);
+		await tick();
+		const result = done.result();
+		expect(result instanceof SettleFailed ? result.detail.text : null).toBe('글꼴 목록을 읽지 못했다');
 	});
 
 	it('장면 약속이 없어도 글꼴 준비와 프레임 둘을 기다린다', async () => {

@@ -12,9 +12,28 @@ export type StageEffects = {
 	hidden(): boolean;
 	/** 문서의 가시성이 바뀌면 listener 를 부른다. 돌려준 함수는 듣기를 그만둔다 */
 	onVisibilityChange(listener: () => void): () => void;
-	/** 문서가 받는 중인 글꼴이 다 끝나면 끝난다(document.fonts.ready) */
+	/** 문서가 받는 중인 글꼴이 다 끝나면 끝난다(document.fonts.ready 에 해당) */
 	fontsReady(): Promise<void>;
 };
+
+/**
+ * 문서가 받는 중인 글꼴이 다 끝나면 끝난다. document.fonts.ready 와, 문서의 글꼴 목록에 남은 받는 중인 FontFace 가 모두 끝난 때
+ * 가운데 먼저 오는 것이다. 테마는 한도 안에 오지 않은 글꼴의 @font-face 규칙을 떼고 그 FontFace 는 목록에서 빠지는데, Chrome 은 그
+ * 받기가 끝날 때까지 document.fonts 의 status 를 loading 으로 두고 ready 를 끝내지 않는다(WebKit 은 loaded 로 바꾸고 끝낸다). 그래서
+ * 목록을 직접 보고, 테마가 받지 못한 것으로 판정해 뗀 글꼴 때문에 준비됨이 멈추지 않게 한다. 목록을 보기 전에 레이아웃을 한 번 돌려
+ * 그린 화면이 쓰는 글꼴의 받기를 시작하게 한다(Chrome 은 레이아웃에서 받기를 시작한다). 받는 중에 새로 받기 시작한 것도 다시 본다
+ */
+function documentFontsReady(doc: Document): Promise<void> {
+	void doc.documentElement.getBoundingClientRect();
+	const listed = (): Promise<void> => {
+		const loading: Promise<unknown>[] = [];
+		doc.fonts.forEach((face) => {
+			if (face.status === 'loading') loading.push(face.loaded.catch(() => undefined));
+		});
+		return loading.length === 0 ? Promise.resolve() : Promise.all(loading).then(listed);
+	};
+	return Promise.race([doc.fonts.ready.then(() => undefined), listed()]);
+}
 
 /** 플레이어 문서의 창과 문서로 만든 묶음 */
 export function documentEffects(win: Window, doc: Document): StageEffects {
@@ -33,6 +52,6 @@ export function documentEffects(win: Window, doc: Document): StageEffects {
 			doc.addEventListener('visibilitychange', listener);
 			return () => doc.removeEventListener('visibilitychange', listener);
 		},
-		fontsReady: () => doc.fonts.ready.then(() => undefined)
+		fontsReady: () => documentFontsReady(doc)
 	};
 }
