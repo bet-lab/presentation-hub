@@ -77,6 +77,33 @@ export function differingPixelsIn(a: Buffer, b: Buffer, rect: Rect): number {
 	return count;
 }
 
+/**
+ * 크기가 같은 두 캡처의 차이: 채널(RGBA) 하나라도 다른 픽셀의 수와, 그 가운데 가장 큰 채널 하나의 차(0–255). rect 가 있으면 그 안만
+ * 본다. 크기가 다르거나 사각형이 캡처 밖이면 던진다
+ */
+export function pixelChange(a: Buffer, b: Buffer, rect?: Rect): { pixels: number; channel: number } {
+	const one = PNG.sync.read(a);
+	const two = PNG.sync.read(b);
+	if (one.width !== two.width || one.height !== two.height) {
+		throw new Error(`캡처의 크기가 다르다: ${one.width}×${one.height}, ${two.width}×${two.height}`);
+	}
+	const area = rect ?? { x: 0, y: 0, w: one.width, h: one.height };
+	if (area.x < 0 || area.y < 0 || area.x + area.w > one.width || area.y + area.h > one.height) {
+		throw new Error(`사각형이 캡처 밖이다: ${JSON.stringify(area)}, ${one.width}×${one.height}`);
+	}
+	let pixels = 0;
+	let channel = 0;
+	for (let y = area.y; y < area.y + area.h; y++)
+		for (let x = area.x; x < area.x + area.w; x++) {
+			const at = (y * one.width + x) * 4;
+			let most = 0;
+			for (let c = 0; c < 4; c++) most = Math.max(most, Math.abs((one.data[at + c] ?? 0) - (two.data[at + c] ?? 0)));
+			if (most > 0) pixels += 1;
+			channel = Math.max(channel, most);
+		}
+	return { pixels, channel };
+}
+
 /** 크기가 같은 두 캡처에서 채널(RGBA) 하나라도 다른 픽셀의 수. 크기가 다르면 던진다 */
 export function differingPixels(a: Buffer, b: Buffer): number {
 	const one = PNG.sync.read(a);

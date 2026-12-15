@@ -5,7 +5,7 @@ import type { DeckWindow } from '../../src/slices/stage/index.ts';
 import { copyExampleContent } from '../helpers/build.ts';
 import { startHub, type Hub } from '../helpers/hub.ts';
 import { overflowsOf } from '../helpers/overflow.ts';
-import { differingPixels, differingPixelsIn, pixelsUnlikeCorner, type Rect } from '../helpers/png.ts';
+import { differingPixels, differingPixelsIn, pixelChange, pixelsUnlikeCorner, type Rect } from '../helpers/png.ts';
 
 // 발표 주소(/decks/<id>/present). 플레이어 문서가 허브 화면 없이 혼자 서서 부트 값의 덱을 편다. 문서의 키로 넘기고, 주소의 해시
 // (#s=<토큰>&at=<자리>)에서 열고 정지 자리에 닿을 때마다 해시에 자리를 적는다.
@@ -20,6 +20,8 @@ import { differingPixels, differingPixelsIn, pixelsUnlikeCorner, type Rect } fro
 declare global {
 	interface Window {
 		__deck: DeckWindow;
+		/** 기록기가 모은 무대 틀의 모습. 바뀔 때마다 그때의 무대 틀 전부다 */
+		__stageRecord?: { heading: string; opacity: string; order: string; inert: boolean; pan: number | null }[][];
 	}
 }
 
@@ -90,6 +92,60 @@ const seen = (page: Page): Promise<Seen> =>
 		};
 	});
 
+/** 무대 틀 하나의 모습: 그 구간의 제목, 건 불투명도와 쌓는 차례(style), 입력을 받지 않는지, 패닝 보드면 옮겨 간 칸 수 */
+type StageLook = { heading: string; opacity: string; order: string; inert: boolean; pan: number | null };
+
+/** 지금 무대 틀 전부의 모습(놓인 차례) */
+const stagesOf = (page: Page): Promise<StageLook[]> =>
+	page.evaluate(() =>
+		[...document.querySelectorAll<HTMLElement>('.ph-stage')].map((el) => {
+			const section = el.querySelector('section');
+			const pan = section instanceof HTMLElement ? section.style.getPropertyValue('--scene-pan') : '';
+			return {
+				heading: el.querySelector('h1, h2')?.textContent ?? '',
+				opacity: el.style.opacity,
+				order: el.style.zIndex,
+				inert: el.hasAttribute('inert'),
+				pan: pan === '' ? null : Number(pan)
+			};
+		})
+	);
+
+/**
+ * 문서에 기록기를 심는다. 지금 모습을 먼저 적고, 그 뒤 무대 틀이 바뀔 때마다(틀이 늘거나 줄거나, style·inert 가 바뀌면) 무대 틀 전부를
+ * 적는다. 전환의 첫 프레임(t = 0)은 늘 그려지므로 그 모습이 남는다
+ */
+const recordStages = (page: Page): Promise<void> =>
+	page.evaluate(() => {
+		const root = document.querySelector('.ph-stage')?.parentElement;
+		if (root === null || root === undefined) throw new Error('무대 뿌리를 찾지 못했다');
+		const looks: StageLook[][] = [];
+		const read = (): void => {
+			looks.push(
+				[...root.querySelectorAll<HTMLElement>(':scope > .ph-stage')].map((el) => {
+					const section = el.querySelector('section');
+					const pan = section instanceof HTMLElement ? section.style.getPropertyValue('--scene-pan') : '';
+					return {
+						heading: el.querySelector('h1, h2')?.textContent ?? '',
+						opacity: el.style.opacity,
+						order: el.style.zIndex,
+						inert: el.hasAttribute('inert'),
+						pan: pan === '' ? null : Number(pan)
+					};
+				})
+			);
+		};
+		read();
+		new MutationObserver(read).observe(root, { subtree: true, childList: true, attributes: true, attributeFilter: ['style', 'inert'] });
+		window.__stageRecord = looks;
+	});
+
+/** 들어오는 구간(입력을 받는 구간)이 위에 놓여 있을 때 그 불투명도. 그렇게 놓인 구간이 없으면 -1 이다 */
+const enteringOnTop = async (page: Page): Promise<number> => {
+	const entering = (await stagesOf(page)).find((s) => !s.inert);
+	return entering !== undefined && entering.order === '2' ? Number(entering.opacity === '' ? '1' : entering.opacity) : -1;
+};
+
 /** 그 자리의 구간이 보이는지 */
 async function expectStop(page: Page, at: number): Promise<void> {
 	const look = await seen(page);
@@ -102,13 +158,13 @@ async function expectStop(page: Page, at: number): Promise<void> {
 }
 
 /**
- * 화면을 통째로 다시 그리게 한 뒤 찍는다. 한 픽셀도 다르지 않은지 견줄 화면은 이것으로 찍는다.
+ * 화면을 통째로 다시 그리게 한 뒤 찍는다.
  * Chrome 은 불투명도가 1 보다 작던 요소가 1 이 되어도 그 요소를 따로 그려 둔 면을 다시 그릴 때까지 쓰고, 멈춘 CSS 움직임도 합성 쪽이
  * 그리던 프레임을 그대로 둔다. 그 면을 거쳐 합성한 글의 가장자리는 바로 그린 것과 밝기 한두 단계가 다르다. 그래서 DOM 과 계산된 값이
  * 똑같은 두 화면(새로 연 문서와 옆 자리에서 넘어온 문서)의 픽셀이 수십 개 달라진다. 문서를 한 프레임 감췄다 다시 보이면 모두 새로
  * 그려 그 차이가 없어진다. 플레이어의 상태는 건드리지 않는다(문서의 가시성 사건이 아니라 body 의 visibility 스타일이다)
  */
-async function shot(page: Page): Promise<Buffer> {
+async function repainted(page: Page): Promise<Buffer> {
 	await page.evaluate(async () => {
 		const frame = (): Promise<void> => new Promise((resolve) => requestAnimationFrame(() => resolve()));
 		document.body.style.setProperty('visibility', 'hidden');
@@ -119,6 +175,32 @@ async function shot(page: Page): Promise<Buffer> {
 		await frame();
 	});
 	return page.screenshot();
+}
+
+/**
+ * 다시 그리기가 걷어도 되는 차이의 상한. 다시 그리기는 위의 래스터 차이를 걷지만, DOM 은 맞는데 합성기가 낡은 면을 계속 보이는
+ * 결함(청중이 보는 화면이 틀린 것)도 함께 걷는다. 그래서 다시 그리기 전후의 차이가 래스터 차이의 크기(밝기 몇 단계, 픽셀 몇십 개)를
+ * 넘으면 실패한다
+ */
+const REPAINT_LIMIT = { pixels: 128, channel: 4 };
+
+/** 전후 두 캡처의 차이가 다시 그리기의 상한 안인지 본다 */
+function expectRepaintWithin(before: Buffer, after: Buffer, rect?: Rect): void {
+	const change = pixelChange(before, after, rect);
+	const where = `다시 그리기 전후${rect === undefined ? '' : ` ${JSON.stringify(rect)}`}: ${JSON.stringify(change)}`;
+	expect(change.pixels, where).toBeLessThanOrEqual(REPAINT_LIMIT.pixels);
+	expect(change.channel, where).toBeLessThanOrEqual(REPAINT_LIMIT.channel);
+}
+
+/**
+ * 선 화면(시각이 흐르지 않는 화면)을 다시 그린 뒤 찍는다. 한 픽셀도 다르지 않은지 견줄 화면은 이것으로 찍는다. 다시 그리기 전에도
+ * 찍어 그 차이가 상한 안인지 본다
+ */
+async function shot(page: Page): Promise<Buffer> {
+	const before = await page.screenshot();
+	const after = await repainted(page);
+	expectRepaintWithin(before, after);
+	return after;
 }
 
 /** 저장해 둔 기준 이미지를 만든 플랫폼. 프로젝트마다 하나다 */
@@ -274,11 +356,14 @@ test.describe('예제 덱의 발표', () => {
 		for (let at = 1; at <= LAST; at++) {
 			await press(page, 'ArrowRight', at);
 			const parts = await partsOf(page);
-			const arrived = await shot(page);
+			// 머무는 화면은 시각이 흘러 화면 전체로는 다시 그리기 전후를 견줄 수 없다. 진행도로만 정해지는 단계 칸 안에서 견준다
+			const before = await page.screenshot();
+			const arrived = await repainted(page);
 			const want = reference[at];
 			if (want === undefined) throw new Error(`자리 ${at} 의 기준 화면이 없다`);
 			expect(parts, `자리 ${at}`).toEqual(want.parts);
 			for (const rect of stationRects(parts, view)) {
+				expectRepaintWithin(before, arrived, rect);
 				expect(differingPixelsIn(arrived, want.shot, rect), `자리 ${at}, ${JSON.stringify(rect)}`).toBe(0);
 				compared += 1;
 			}
@@ -416,10 +501,11 @@ test.describe('예제 덱의 발표', () => {
 		// 여덟째 자리(at 7)는 영상 칸이 보인다. 기준 화면은 건너뛰어 선 화면이다
 		await open(page, 7);
 		const reference = await shot(page);
-		// 앞으로 가서 닿으면 머무는 동안 시각이 흘러(영상이 돈다) 화면이 기준 화면에서 멀어진다
+		// 앞으로 가서 닿으면 머무는 동안 시각이 흘러(영상이 돈다) 화면이 기준 화면에서 멀어진다. 기준 화면과 같은 방식(다시 그린 뒤)으로
+		// 찍어, 래스터 차이가 아니라 화면이 정말 흐른 것만 센다. 흐르는 화면이라 다시 그리기 전후는 견주지 않는다
 		await open(page, 6);
 		await press(page, 'ArrowRight', 7);
-		await expect.poll(async () => differingPixels(await page.screenshot(), reference)).toBeGreaterThan(0);
+		await expect.poll(async () => differingPixels(await repainted(page), reference)).toBeGreaterThan(0);
 		await setHidden(page, true);
 		await setHidden(page, false);
 		await ready(page);
@@ -561,7 +647,28 @@ test.describe('덱 파일의 가장자리', () => {
 		return file;
 	}
 
-	// 없는 장면을 가리키는 구간, 이 허브가 모르는 전환 종류, 앞에 원본이 없는 이어 가기가 든 덱. 들여쓰기가 섞이고 끝에 줄바꿈이 없다
+	// 예제 덱의 패닝 보드와 같은 칸
+	const BOARD_PROPS = JSON.stringify({
+		title: BOARD,
+		steps: [
+			'칸마다 켜짐과 꺼짐, 두 상태만 있다',
+			'다음 상태는 바로 옆 이웃만 보고 정한다',
+			'모든 칸이 같은 규칙을 동시에 따른다',
+			'한 번의 계산을 수백 번 되풀이한다',
+			'누구도 그리지 않은 무늬가 나타난다'
+		],
+		clip: 'media:bac39c3ff3e1ab9c6f2502e18d691c2cc9ab8eecb92289d23458a8eae15ef449',
+		caption: '살아남는 조건은 이웃 둘이나 셋, 태어나는 조건은 이웃 셋'
+	});
+	const BETWEEN = '사이 낱장';
+
+	// 없는 장면을 가리키는 구간, 이 허브가 모르는 전환 종류, 앞에 원본이 없는 이어 가기, 원본 후보가 둘인 이어 가기가 든 덱. 들여쓰기가
+	// 섞이고 끝에 줄바꿈이 없다. 정지 자리는 열둘이다:
+	// 0 첫 낱장, 1·2 없는 장면의 구간, 3 끝 낱장,
+	// 4·5 패닝 보드 loop-far(0 에서 0.6 까지, 씨앗 7), 6·7·8 패닝 보드 loop-near(0 에서 0.4 까지, 씨앗 1. 0.2 로 가는 멈춤점은 60초),
+	// 9 사이 낱장(60초짜리 교차로 들어온다), 10·11 loop 를 이어 가는 loop-back(0.4 에서 1 까지, 씨앗 1).
+	// loop-back 의 원본 후보는 앞의 같은 part 둘이고, 가장 가까운 loop-near 와만 짝이 맞는다(끝 진행도 0.4, 같은 씨앗). 더 앞의
+	// loop-far 는 끝 진행도도 씨앗도 달라, 그것을 원본으로 골랐다면 짝이 맞지 않아 교차로 그린다
 	const EDGES = [
 		'{ "v": 1, "id": "edges", "title": "가장자리",',
 		'\t"canvas": { "w": 1280, "h": 720 }, "theme": "default",',
@@ -570,7 +677,15 @@ test.describe('덱 파일의 가장자리', () => {
 		'    { "id": "gone", "scene": "no-such-scene", "sceneVersion": 1, "seed": 2, "props": { "kept": [1, 2.50, "셋"] }, "beats": [{ "at": 0.5 }],',
 		'      "enter": { "kind": "wipe", "from": "left" } },',
 		'    { "id": "orphan", "scene": "title", "sceneVersion": 1, "seed": 3, "props": { "title": "끝 낱장" }, "beats": [],',
-		'      "enter": { "kind": "continue" }, "part": "z" }',
+		'      "enter": { "kind": "continue" }, "part": "z" },',
+		`\t\t{ "id": "loop-far", "scene": "pan-board", "sceneVersion": 1, "seed": 7, "props": ${BOARD_PROPS},`,
+		'\t\t  "range": [0, 0.6], "beats": [{ "at": 0.6 }], "part": "loop" },',
+		`    { "id": "loop-near", "scene": "pan-board", "sceneVersion": 1, "seed": 1, "props": ${BOARD_PROPS},`,
+		'      "range": [0, 0.4], "beats": [{ "at": 0.2, "dur": 60000, "ease": "linear" }, { "at": 0.4 }], "part": "loop" },',
+		`    { "id": "between", "scene": "title", "sceneVersion": 1, "seed": 4, "props": { "title": "${BETWEEN}" }, "beats": [],`,
+		'      "enter": { "kind": "crossfade", "dur": 60000, "ease": "linear" } },',
+		`    { "id": "loop-back", "scene": "pan-board", "sceneVersion": 1, "seed": 1, "props": ${BOARD_PROPS},`,
+		'      "range": [0.4, 1], "beats": [{ "at": 1 }], "enter": { "kind": "continue" }, "part": "loop" }',
 		'  ] }'
 	].join('\n');
 
@@ -581,6 +696,9 @@ test.describe('덱 파일의 가장자리', () => {
 		await writeDeck('empty', `${JSON.stringify({ v: 1, id: 'empty', title: '빈 덱', canvas: { w: 1280, h: 720 }, theme: 'default', segments: [] })}\n`);
 		await writeDeck('newer', `${JSON.stringify({ v: 2, id: 'newer', title: '새 판', canvas: { w: 1280, h: 720 }, theme: 'default', segments: [], extra: true })}\n`);
 		await writeDeck('edges', EDGES);
+		// 같은 id 의 구간 마흔: 뒤의 서른아홉이 저마다 거절이라 오류 화면의 목록이 화면보다 길다
+		const twins = Array.from({ length: 40 }, () => ({ id: 'twin', scene: 'title', sceneVersion: 1, seed: 1, props: { title: '같은 id' }, beats: [] }));
+		await writeDeck('many', `${JSON.stringify({ v: 1, id: 'many', title: '문제가 많은 덱', canvas: { w: 1280, h: 720 }, theme: 'default', segments: twins })}\n`);
 		hub = await startHub({ content: root });
 	});
 
@@ -639,8 +757,8 @@ test.describe('덱 파일의 가장자리', () => {
 
 		await open(page, undefined, hub.url, 'edges');
 		const stops = await page.evaluate(() => window.__deck.stops());
-		// 낱장 둘에 정지 자리가 하나씩, 없는 장면의 구간에 멈춤점까지 둘이다
-		expect(stops).toBe(4);
+		// 낱장 셋에 정지 자리가 하나씩, 없는 장면의 구간에 멈춤점까지 둘, 패닝 보드 셋에 둘·셋·둘이다
+		expect(stops).toBe(12);
 		const shown = page.locator('.ph-stage:not([inert])');
 		await expect(shown.locator('h1')).toHaveText('첫 낱장');
 		// 모르는 전환으로 들어가는 없는 장면의 구간: 그 자리만 장면 id 를 적은 상자로 알린다
@@ -655,14 +773,98 @@ test.describe('덱 파일의 가장자리', () => {
 		// 되돌아가고, 건너뛰고, 다시 읽어도 죽지 않는다
 		await press(page, 'ArrowLeft', 2);
 		await press(page, 'Home', 0);
-		await press(page, 'End', 3);
+		await press(page, 'End', 11);
 		await page.reload();
 		await ready(page);
-		await expect(shown.locator('h1')).toHaveText('끝 낱장');
+		await expect(shown.locator('h2')).toHaveText(BOARD);
 		await expect(page.locator('.ph-error')).toHaveCount(0);
 		expect(errors).toEqual([]);
 
 		// 발표하는 동안 덱 파일은 한 바이트도 바뀌지 않았다
 		expect((await readFile(file)).equals(before)).toBe(true);
+	});
+
+	test('원본 후보가 여럿인 이어 가기는 가장 가까운 원본이 멈췄던 자리를 아래에 드러낸다', async ({ page }) => {
+		const errors = watchErrors(page);
+		// 사이 낱장(at 9)에서 loop-back 의 도착 화면(at 10)으로 간다
+		await open(page, 9, hub.url, 'edges');
+		await recordStages(page);
+		await press(page, 'ArrowRight', 10);
+		const looks = await page.evaluate(() => window.__stageRecord ?? []);
+		// 전환의 첫 프레임(t = 0): 두 구간이 겹쳐 놓인 첫 모습
+		const first = looks.find((stages) => stages.some((s) => s.order !== ''));
+		const where = JSON.stringify(first);
+		const entering = first?.find((s) => !s.inert);
+		const leaving = first?.find((s) => s.inert && s.order !== '');
+		// 짝이 맞는 이어 가기다: 들어오는 패닝 보드가 아래에 다 보이게 놓이고, 나가는 사이 낱장이 그 위를 덮는다. 원본을 loop-far 로
+		// 골랐다면 짝이 맞지 않아 들어오는 구간이 위에서 짙어지는 교차가 된다
+		expect(entering, where).toEqual({ heading: BOARD, opacity: '', order: '1', inert: false, pan: 2 });
+		expect(leaving, where).toMatchObject({ heading: BETWEEN, order: '2', inert: true });
+		// 드러난 화면은 loop-near 가 멈췄던 자리(끝 진행도 0.4, 보드가 두 칸 옮겨 간 화면)이고, 패닝 보드는 그 하나뿐이다
+		expect(first?.filter((s) => s.heading === BOARD && s.opacity !== '0'), where).toHaveLength(1);
+		const look = await seen(page);
+		expect(look, JSON.stringify(look)).toMatchObject({ shown: 1, heading: BOARD, pan: 2 });
+		expect(errors).toEqual([]);
+	});
+
+	test('교차 전환 도중의 다음은 한 칸만 더 가서 마지막 키의 자리에 선다', async ({ page }) => {
+		const errors = watchErrors(page);
+		// loop-near 의 끝 자리(at 8)에서 60초짜리 교차로 사이 낱장(at 9)으로 가기 시작한다
+		await open(page, 8, hub.url, 'edges');
+		await page.keyboard.press('ArrowRight');
+		// 전환이 돌고 있다: 들어오는 낱장이 위에서 짙어지는 중이고, 아직 닿지 않았다
+		await expect.poll(() => enteringOnTop(page)).toBeGreaterThan(0);
+		expect(await enteringOnTop(page)).toBeLessThan(1);
+		expect(await placeOf(page)).toBe(8);
+		// 전환 도중의 다음: 전환을 끝내고 한 칸만 더 가서(at 10) 선다
+		await press(page, 'ArrowRight', 10);
+		const look = await seen(page);
+		expect(look, JSON.stringify(look)).toMatchObject({ shown: 1, heading: BOARD, pan: 2 });
+		// 겹침은 걷혔다. 사이 낱장은 숨었다
+		const stages = await stagesOf(page);
+		expect(stages.filter((s) => s.order !== ''), JSON.stringify(stages)).toEqual([]);
+		expect(stages.find((s) => s.heading === BETWEEN), JSON.stringify(stages)).toMatchObject({ opacity: '0', inert: true });
+		// 그 뒤에 기다려도 그 자리다
+		await ready(page);
+		expect(await placeOf(page)).toBe(10);
+		expect(errors).toEqual([]);
+	});
+
+	test('멈춤점으로 가는 도중의 이전은 떠난 자리로 돌아와 그 자리의 기준 화면에 선다', async ({ page }) => {
+		const errors = watchErrors(page);
+		// loop-near 의 도착 화면(at 6). 해시로 바로 연 화면이 기준이다
+		await open(page, 6, hub.url, 'edges');
+		const reference = await shot(page);
+		// 60초 걸리는 멈춤점(at 7)으로 가기 시작한다: 보드가 옮겨 가기 시작했다
+		await page.keyboard.press('ArrowRight');
+		await expect.poll(async () => (await seen(page)).pan ?? 0).toBeGreaterThan(0);
+		expect(await placeOf(page)).toBe(6);
+		// 가는 도중의 이전: 떠난 자리(at 6)로 돌아와 선다
+		await press(page, 'ArrowLeft', 6);
+		const look = await seen(page);
+		expect(look, JSON.stringify(look)).toMatchObject({ shown: 1, heading: BOARD, pan: 0 });
+		expect(differingPixels(await shot(page), reference)).toBe(0);
+		expect(errors).toEqual([]);
+	});
+
+	test('문제가 화면보다 긴 오류 화면은 초점을 받아 방향키와 PageDown 으로 목록을 굴린다', async ({ page }) => {
+		await page.goto('about:blank');
+		await page.goto(presentUrl(hub.url, 'many'));
+		const screen = page.locator('.ph-error');
+		await expect(screen).toBeVisible();
+		// 화면은 본문이고 그 안의 알림은 제목과 안내뿐이다
+		await expect(page.getByRole('main')).toHaveCount(1);
+		await expect(page.getByRole('alert')).toHaveText('덱을 열지 못했습니다덱 파일을 고친 뒤 이 화면을 다시 불러오세요.');
+		expect(await screen.locator('li').count()).toBeGreaterThan(20);
+		// 목록이 화면보다 길고, 화면이 초점을 받았다
+		expect(await screen.evaluate((el) => el.scrollHeight - el.clientHeight)).toBeGreaterThan(500);
+		await expect(screen).toBeFocused();
+		const top = (): Promise<number> => screen.evaluate((el) => el.scrollTop);
+		expect(await top()).toBe(0);
+		await page.keyboard.press('ArrowDown');
+		await expect.poll(top).toBeGreaterThan(0);
+		const down = await top();
+		await page.keyboard.press('PageDown');
+		await expect.poll(top).toBeGreaterThan(down);
 	});
 });
