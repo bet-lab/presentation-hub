@@ -259,6 +259,8 @@ export function createPlayer(o: PlayerOptions): Player {
 				// 불러온 차례와 이 차례 사이에 그 일을 그만뒀을 수 있다. 그만뒀으면 테마를 읽지 않는다
 				if (module === null || signal.aborted) return;
 				theme = await loadThemes.prepare(load.theme.name, new ThemeLibrary([load.theme]), signal);
+				// 테마가 정해진 때 알림을 잡아 둔다. 뒤에서 장면 스타일을 읽지 못해도 그 failed 바로 앞에 알린다
+				notices = theme.outcome.notices;
 				if (signal.aborted) {
 					theme.discard();
 					return;
@@ -269,7 +271,6 @@ export function createPlayer(o: PlayerOptions): Player {
 				prepared = await prepareScene(place, load.scene, signal);
 			}
 			const outcome = theme === null ? new ThemeOutcome(new NoTheme(), []) : theme.outcome;
-			notices = outcome.notices;
 			if (prepared === null) {
 				theme?.discard();
 				return;

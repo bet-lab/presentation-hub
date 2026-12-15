@@ -465,6 +465,53 @@ describe('플레이어', () => {
 		expect(themeRootOf(player.root).getAttribute('data-theme')).toBe('default');
 	});
 
+	it('테마 CSS 와 장면 스타일을 모두 읽지 못하면 theme-unavailable 뒤에 failed 로 답한다', async () => {
+		const timers = manualTimers();
+		const themeCss = `${ORIGIN}${DEFAULT_THEME.css}`;
+		const broken = `${ORIGIN}${GEN}/assets/a.css`;
+		const player = startFake(
+			{ [`${ORIGIN}${GEN}/scenes/a.js`]: fakeScene('a') },
+			async (link) => {
+				if (link.href === themeCss) throw new Error('테마 스타일을 받지 못했다');
+				if (link.href === broken) throw new Error('장면 스타일을 받지 못했다');
+			},
+			{ fontLoaded: async () => {}, after: timers.after }
+		);
+		player.send(loadMessage(1, 'a', `${GEN}/scenes/a.js`, { theme: DEFAULT_THEME, css: [`${GEN}/assets/a.css`] }));
+		await settle();
+		expect(player.replies).toEqual([
+			{ type: 'theme-unavailable', seq: 1, theme: 'default' },
+			{ type: 'failed', seq: 1, scene: 'a', message: '장면 스타일을 받지 못했다' }
+		]);
+		expect(themeStyles()).toEqual([]);
+		expect(timers.pending()).toBe(0);
+	});
+
+	it('테마 글꼴을 받지 못하고 장면 스타일도 읽지 못하면 font-unavailable 뒤에 failed 로 답하고, 읽어 둔 테마 스타일을 남기지 않는다', async () => {
+		const timers = manualTimers();
+		const missing = `${ORIGIN}${DEFAULT_THEME.fonts[1] ?? ''}`;
+		const broken = `${ORIGIN}${GEN}/assets/a.css`;
+		const player = startFake(
+			{ [`${ORIGIN}${GEN}/scenes/a.js`]: fakeScene('a') },
+			async (link) => {
+				if (link.href === broken) throw new Error('장면 스타일을 받지 못했다');
+			},
+			{
+				fontLoaded: async (_link, url) => {
+					if (url === missing) throw new Error('글꼴을 받지 못했다');
+				},
+				after: timers.after
+			}
+		);
+		player.send(loadMessage(1, 'a', `${GEN}/scenes/a.js`, { theme: DEFAULT_THEME, css: [`${GEN}/assets/a.css`] }));
+		await settle();
+		expect(player.replies).toEqual([
+			{ type: 'font-unavailable', seq: 1, theme: 'default', fonts: [missing] },
+			{ type: 'failed', seq: 1, scene: 'a', message: '장면 스타일을 받지 못했다' }
+		]);
+		expect(themeStyles()).toEqual([]);
+	});
+
 	it('테마 스타일이 한도 안에 읽히지 않으면 그 스타일을 떼고 장면을 테마 없이 올려, theme-unavailable 뒤에 mounted 로 답한다', async () => {
 		const timers = manualTimers();
 		const themeCss = `${ORIGIN}${DEFAULT_THEME.css}`;
