@@ -3,6 +3,7 @@ import type { Motion, Motions } from './animations.client.ts';
 import { FontTimeout } from './deck.values.ts';
 import { InvalidValue } from './scene-input.values.ts';
 import { createPlayer, type PlayerMessageEvent, type PlayerOptions, type PlayerWindow } from './player.client.ts';
+import type { TimelineJson } from './ports.ts';
 
 // 플레이어가 deck 을 펴서 정지 자리 하나를 그 덱의 테마로 그리고, 테마와 글꼴이 준비되면 stop 으로 답한다.
 // 창·효과 묶음(타이머·프레임·가시성·글꼴 준비)·글꼴 받기·덱 펴기·무대의 CSS 움직임은 가짜다. 실제 시간을 기다리지 않는다.
@@ -25,18 +26,40 @@ const BOTH_THEMES: ThemesJson = {
 	default: { css: THEME_CSS.default, fonts: [FONT.default1] }
 };
 
-/** expandDeck 이 내는 펴 놓은 덱(timeline 의 TimelineJson 에서 무대가 읽는 칸) */
-const PLAN = {
+/** expandDeck 이 내는 펴 놓은 덱(timeline 의 TimelineJson) */
+const PLAN: TimelineJson = {
 	canvas: { w: 1280, h: 800 },
 	theme: 'brand',
 	segments: [
-		{ id: 's1', scene: 'a', seed: 11, props: { title: '하나' } },
-		{ id: 's2', scene: 'b', seed: 22, props: { title: '둘' } }
+		{
+			id: 's1',
+			scene: 'a',
+			sceneFound: true,
+			sceneVersion: 1,
+			seed: 11,
+			props: { title: '하나' },
+			range: [0, 1],
+			enter: { kind: 'cut', dur: 0, ease: 'ease-in-out', params: null },
+			continueFrom: null,
+			warnings: []
+		},
+		{
+			id: 's2',
+			scene: 'b',
+			sceneFound: true,
+			sceneVersion: 1,
+			seed: 22,
+			props: { title: '둘' },
+			range: [0, 1],
+			enter: { kind: 'cut', dur: 0, ease: 'ease-in-out', params: null },
+			continueFrom: null,
+			warnings: []
+		}
 	],
 	stops: [
-		{ segment: 0, progress: 0, at: 0 },
-		{ segment: 0, progress: 0.5, at: 0.8 },
-		{ segment: 1, progress: 1, at: 2.25 }
+		{ segment: 0, progress: 0, at: 0, dur: 0, ease: 'ease-in-out', autoAfter: null },
+		{ segment: 0, progress: 0.5, at: 0.8, dur: 800, ease: 'ease-in-out', autoAfter: null },
+		{ segment: 1, progress: 1, at: 2.25, dur: 0, ease: 'ease-in-out', autoAfter: null }
 	]
 };
 
@@ -229,7 +252,14 @@ function start(o: HarnessOptions = {}): Harness {
 			((deck, metas) => {
 				expandCalls.push([deck, metas]);
 				return PLAN;
-			})
+			}),
+		// 정지 자리에 닿은(t = 1) 진행도는 그 자리의 진행도다. 이 파일은 기준 화면만 그린다
+		moveProgress: (timeline, to) => {
+			const stop = timeline.stops[to];
+			if (stop === undefined) throw new RangeError(`정지 자리 번호가 덱 밖이다: ${to}`);
+			return stop.progress;
+		},
+		ease: (_name, t) => t
 	});
 	cleanup.push(player.close);
 	return {
@@ -728,8 +758,28 @@ describe('deck 의 실패', () => {
 		expect(themeRoot(h.root).textContent).toBe('a:하나');
 	});
 
+	it('deck 메시지의 덱이 JSON 값이 아니거나 장면 메타 목록의 꼴이 아니면 펴는 함수에 넘기지 않고 deck-rejected 로 답한다', async () => {
+		const h = start();
+		const cyclic: Record<string, unknown> = { v: 1 };
+		cyclic.self = cyclic;
+		h.send({ ...deckMessage(1), deck: { v: 1, at: new Date(0) } });
+		h.send({ ...deckMessage(2), deck: cyclic });
+		h.send({ ...deckMessage(3), deck: { v: 1, segments: [undefined] } });
+		h.send({ ...deckMessage(4), sceneMetas: { scenes: [{ id: 'a' }] } });
+		h.send({ ...deckMessage(5), sceneMetas: [] });
+		await flush();
+		expect(h.replies).toEqual([
+			{ type: 'deck-rejected', seq: 1, message: '덱을 펴지 못했다: deck 이 JSON 값이 아니다' },
+			{ type: 'deck-rejected', seq: 2, message: '덱을 펴지 못했다: deck 이 JSON 값이 아니다' },
+			{ type: 'deck-rejected', seq: 3, message: '덱을 펴지 못했다: deck 이 JSON 값이 아니다' },
+			{ type: 'deck-rejected', seq: 4, message: '덱을 펴지 못했다: sceneMetas 의 장면 메타 0 의 꼴이 맞지 않다' },
+			{ type: 'deck-rejected', seq: 5, message: '덱을 펴지 못했다: sceneMetas 가 장면 메타 목록({ scenes: [...] })이 아니다' }
+		]);
+		expect(h.expandCalls).toEqual([]);
+	});
+
 	it('펴 놓은 덱의 값이 맞지 않으면 deck-rejected 로 답한다', async () => {
-		const bad = { ...PLAN, stops: [{ segment: 5, progress: 0, at: 0 }] };
+		const bad: TimelineJson = { ...PLAN, stops: [{ segment: 5, progress: 0, at: 0, dur: 0, ease: 'ease-in-out', autoAfter: null }] };
 		const h = start({ expandDeck: () => bad });
 		h.send(deckMessage(1, { at: 0 }));
 		await flush();

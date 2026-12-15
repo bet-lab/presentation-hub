@@ -15,7 +15,7 @@ import {
 	type DeckPlan,
 	type StopMove
 } from './deck.model.ts';
-import { readPlan, type ExpandedDeckJson, type ExpandRejectedJson } from './deck-plan.wire.ts';
+import { readExpanderInput, readPlan } from './deck-plan.wire.ts';
 import { documentEffects, type StageEffects } from './effects.client.ts';
 import { Load, LoadRejected, ReplyTarget, type SceneChunks, type StageInput } from './load.model.ts';
 import {
@@ -38,6 +38,7 @@ import {
 import { createStageFrame, mountSceneModule, type MountedSceneModule, type StageFrame } from './mount.client.ts';
 import { createReadiness, SETTLE_TIMEOUT_MS } from './ready.client.ts';
 import { SettleCancelled, SettleFailed, SettleTimedOut, Settled, type SettleResult } from './ready.model.ts';
+import type { Ease, ExpandDeck, MoveProgress } from './ports.ts';
 import { createThemeStyles, dropThemeFonts, themeFontLoaded } from './theme.client.ts';
 
 // 플레이어. 부모 창(허브 화면)이 보낸 load·deck 을 받아 장면 청크를 불러오고, 스타일을 건 뒤 무대에 mount 한다.
@@ -61,16 +62,17 @@ export type PlayerWindow = {
 	removeEventListener(type: 'resize', listener: () => void): void;
 };
 
-/** 배선이 넘기는 덱 펴기. 받은 deck·sceneMetas 를 뜯어보지 않고 그대로 넘긴다 */
-export type DeckExpander = {
-	/**
-	 * timeline 의 expandDeck 이다. 메서드로 적어 매개변수를 넓게 받는다: 무대는 허브 화면이 보낸 값을 그대로 넘기고, 꼴은 펴는 쪽이
-	 * 본다(덱은 거절로 답하고, 장면 메타 목록의 꼴이 틀리면 던진다. 플레이어는 둘 다 deck-rejected 로 답한다).
-	 */
-	expandDeck(deck: unknown, sceneMetas: unknown): ExpandedDeckJson | ExpandRejectedJson;
+/** 배선이 넘기는 timeline 의 함수(포트). 무대는 받은 JSON 을 그대로 넘기고 돌려받은 JSON 을 읽는다 */
+export type PlayerPorts = {
+	/** 덱을 편다. 덱은 거절로 답하고, 장면 메타 목록의 꼴이 틀리면 던진다. 플레이어는 둘 다 deck-rejected 로 답한다 */
+	expandDeck: ExpandDeck;
+	/** 정지 자리로 가는 움직임의 진행도 */
+	moveProgress: MoveProgress;
+	/** 전환의 이징. 전환을 그릴 때 쓴다 */
+	ease: Ease;
 };
 
-export type PlayerOptions = DeckExpander & {
+export type PlayerOptions = PlayerPorts & {
 	root: HTMLElement;
 	win: PlayerWindow;
 	resolver: (ref: string) => string;
@@ -369,10 +371,15 @@ export function createPlayer(o: PlayerOptions): { close(): void } {
 		}
 	};
 
-	/** 덱을 편다. 펴는 함수가 던지면(장면 메타 목록의 꼴이 틀리다) 그 까닭으로 거절한다 */
+	/**
+	 * 덱을 편다. deck 메시지의 덱과 장면 메타 목록을 JSON 으로 읽어 받은 그대로 넘긴다. 읽지 못하거나, 펴는 함수가 거절하거나 던지면
+	 * (장면 메타 목록의 꼴이 틀리다) 그 까닭으로 거절한다
+	 */
 	const expand = (message: DeckMessage): DeckPlan | PlanRejected => {
+		const input = readExpanderInput(message.source.deck, message.source.sceneMetas);
+		if (input instanceof PlanRejected) return input;
 		try {
-			return readPlan(o.expandDeck(message.source.deck, message.source.sceneMetas));
+			return readPlan(o.expandDeck(input.deck, input.scenes));
 		} catch (error) {
 			return new PlanRejected(Detail.of(`덱을 펴지 못했다: ${errorMessage(error)}`));
 		}
@@ -504,20 +511,22 @@ function linkLoaded(link: HTMLLinkElement): Promise<void> {
 /**
  * 플레이어 문서의 진입점이 부른다. 장면 청크는 이 한 곳의 import() 로 불러온다. 부트 값을 읽고(틀리면 던진다), 창과 문서로
  * 효과 묶음(시계, 타이머, 프레임, 가시성, 글꼴 준비)을 만들어 넘긴다. 테마 글꼴은 문서의 글꼴 목록으로 기다린다.
- * 8a 에서 행동을 갖는 모드는 embed 하나이고, 모드는 읽어 두기만 한다.
+ * ports 는 배선이 넘긴 timeline 의 함수와 매체 해석기(media)다. 8a 에서 행동을 갖는 모드는 embed 하나이고, 모드는 읽어 두기만 한다.
  */
-export function startPlayer(o: DeckExpander & { root: HTMLElement; win: Window; resolver: (ref: string) => string }): void {
-	const boot = documentBoot(o.root.ownerDocument);
+export function startPlayer(root: HTMLElement, win: Window, ports: PlayerPorts & { media: (ref: string) => string }): void {
+	const boot = documentBoot(root.ownerDocument);
 	createPlayer({
-		root: o.root,
-		win: o.win,
-		resolver: o.resolver,
-		expandDeck: (deck, sceneMetas) => o.expandDeck(deck, sceneMetas),
+		root,
+		win,
+		resolver: ports.media,
+		expandDeck: ports.expandDeck,
+		moveProgress: ports.moveProgress,
+		ease: ports.ease,
 		importChunk: (url) => import(/* @vite-ignore */ url),
 		styleLoaded: linkLoaded,
 		fontLoaded: themeFontLoaded,
 		dropFonts: dropThemeFonts,
-		effects: documentEffects(o.win, o.root.ownerDocument),
+		effects: documentEffects(win, root.ownerDocument),
 		fontTimeout: boot.fontTimeout,
 		motions: stageMotions
 	});

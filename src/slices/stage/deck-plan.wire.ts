@@ -1,10 +1,121 @@
-// 경계. 덱을 펴는 함수(배선이 timeline 의 expandDeck 을 넘긴다)가 내는 JSON 을 읽는다.
-// 이 슬라이스는 timeline 을 import할 수 없으므로 무대가 읽는 칸만 여기 다시 적는다. timeline 의 TimelineJson·TimelineRejectedJson 이
-// 이 꼴에 들어맞는지는 배선(src/apps/player/main.ts)의 타입 검사가 본다.
+// 경계. 덱을 펴는 함수(포트 ExpandDeck. 배선이 timeline 의 expandDeck 을 넘긴다)에 넘길 값과 그 함수가 내는 JSON 을 읽는다.
+// 이 파일은 ports.ts 를 import할 수 없으므로(.wire.ts 의 역할) 넘길 값의 꼴과 무대가 읽는 칸을 여기 다시 적는다. 이 꼴이 포트의
+// 꼴에 들어맞는지는 deck-player.client.ts 의 타입 검사가, 포트의 꼴이 timeline 의 것과 같은지는 계약 시험이 본다.
 import { InvalidCanvas, LogicalCanvas } from './canvas.values.ts';
 import { Detail, SegmentIndex, ThemeName } from './deck.values.ts';
 import { InvalidValue, Progress, SceneName, SceneProps, SceneTime, Seed } from './scene-input.values.ts';
 import { DeckPlan, PlanRejected, StopPlan } from './deck.model.ts';
+
+// ---------- 덱을 펴는 함수에 넘길 값 ----------
+
+type Json = string | number | boolean | null | Json[] | { [key: string]: Json };
+type FieldJson =
+	| { kind: 'text'; label: string }
+	| { kind: 'media'; label: string; pixels: boolean }
+	| { kind: 'list'; item: FieldJson }
+	| { kind: 'number'; label: string; min: number | null; max: number | null; step: number | null }
+	| { kind: 'color'; label: string; options: string[] }
+	| { kind: 'select'; label: string; options: string[] };
+type SceneMetaJson = {
+	id: string;
+	version: number;
+	name: string;
+	kind: 'continuous' | 'slide';
+	fields: Record<string, FieldJson>;
+	anchors: string[];
+	beats: number[] | null;
+	beatDur: number;
+	continuable: boolean;
+	variantOf: string | null;
+};
+
+/** 덱을 펴는 함수에 넘길 값: deck 메시지가 실어 온 덱과 장면 메타 목록을 받은 그대로 */
+export type ExpanderInputJson = { readonly deck: Json; readonly scenes: { scenes: SceneMetaJson[] } };
+
+// 창 사이 메시지는 구조화 복제라 JSON 밖의 값(undefined, Date, Map, 고리진 객체)도 닿는다. 그런 값은 덱을 펴는 함수에 넘기지 않는다.
+// 겹친 깊이에도 한도를 둔다. 덱의 값이 겹칠 수 있는 깊이(64)에 덱 자체의 겹침을 더해도 넉넉한 값이다
+const MAX_DEPTH = 256;
+
+const isPlainObject = (raw: object): raw is Record<string, unknown> => {
+	const proto: unknown = Object.getPrototypeOf(raw);
+	return proto === Object.prototype || proto === null;
+};
+
+/** JSON 값인지 본다. 지금 걷는 길의 객체(path)를 다시 만나면 고리라 아니다 */
+function isJson(raw: unknown, path: Set<object>): raw is Json {
+	if (raw === null || typeof raw === 'string' || typeof raw === 'boolean') return true;
+	if (typeof raw === 'number') return Number.isFinite(raw);
+	if (typeof raw !== 'object' || path.has(raw) || path.size >= MAX_DEPTH) return false;
+	path.add(raw);
+	try {
+		if (Array.isArray(raw)) {
+			// 빈 칸(구멍)은 undefined 라 JSON 이 아니다
+			for (let i = 0; i < raw.length; i++) if (!isJson(raw[i], path)) return false;
+			return true;
+		}
+		return isPlainObject(raw) && Object.values(raw).every((value) => isJson(value, path));
+	} finally {
+		path.delete(raw);
+	}
+}
+
+const isText = (raw: Json): raw is string => typeof raw === 'string';
+const isNumber = (raw: Json): raw is number => typeof raw === 'number';
+const isRecord = (raw: Json): raw is { [key: string]: Json } => typeof raw === 'object' && raw !== null && !Array.isArray(raw);
+const isTexts = (raw: Json): raw is string[] => Array.isArray(raw) && raw.every(isText);
+const orNull =
+	<T extends Json>(is: (raw: Json) => raw is T) =>
+	(raw: Json | undefined): raw is T | null =>
+		raw === null || (raw !== undefined && is(raw));
+const has = <T extends Json>(raw: Json | undefined, is: (raw: Json) => raw is T): raw is T => raw !== undefined && is(raw);
+
+/** 장면이 선언한 칸 하나의 꼴(종류마다 받는 열쇠와 그 타입). 값의 범위와 모르는 열쇠는 덱을 펴는 함수가 엄격하게 본다 */
+function isField(raw: Json): raw is FieldJson {
+	if (!isRecord(raw)) return false;
+	const label = has(raw.label, isText);
+	if (raw.kind === 'text') return label;
+	if (raw.kind === 'media') return label && typeof raw.pixels === 'boolean';
+	if (raw.kind === 'list') return has(raw.item, isField);
+	if (raw.kind === 'number') return label && orNull(isNumber)(raw.min) && orNull(isNumber)(raw.max) && orNull(isNumber)(raw.step);
+	if (raw.kind === 'color' || raw.kind === 'select') return label && has(raw.options, isTexts);
+	return false;
+}
+
+const isSceneMeta = (raw: Json): raw is SceneMetaJson =>
+	isRecord(raw) &&
+	has(raw.id, isText) &&
+	has(raw.version, isNumber) &&
+	has(raw.name, isText) &&
+	(raw.kind === 'continuous' || raw.kind === 'slide') &&
+	has(raw.fields, isRecord) &&
+	Object.values(raw.fields).every(isField) &&
+	has(raw.anchors, isTexts) &&
+	orNull((beats: Json): beats is number[] => Array.isArray(beats) && beats.every(isNumber))(raw.beats) &&
+	has(raw.beatDur, isNumber) &&
+	typeof raw.continuable === 'boolean' &&
+	orNull(isText)(raw.variantOf);
+
+const isSceneMetaList = (raw: { [key: string]: Json }): raw is { scenes: SceneMetaJson[] } =>
+	Array.isArray(raw.scenes) && raw.scenes.every(isSceneMeta);
+
+/**
+ * deck 메시지가 실어 온 덱과 장면 메타 목록을 덱을 펴는 함수에 넘길 꼴로 읽는다. 받은 값을 고치거나 복사하지 않고 그대로 돌려준다.
+ * 덱은 JSON 값인지만 본다(덱의 꼴은 펴는 함수가 보고 거절로 답한다). 장면 메타 목록은 열쇠마다의 타입만 보고, 값의 범위와 모르는
+ * 열쇠는 펴는 함수가 엄격하게 본다(틀리면 던진다). 어느 쪽이든 읽지 못하면 그 까닭으로 거절한다.
+ */
+export function readExpanderInput(deck: unknown, sceneMetas: unknown): ExpanderInputJson | PlanRejected {
+	const rejected = (why: string): PlanRejected => new PlanRejected(Detail.of(`덱을 펴지 못했다: ${why}`));
+	if (!isJson(deck, new Set())) return rejected('deck 이 JSON 값이 아니다');
+	if (!isJson(sceneMetas, new Set())) return rejected('sceneMetas 가 JSON 값이 아니다');
+	if (!isRecord(sceneMetas) || !Array.isArray(sceneMetas.scenes)) return rejected('sceneMetas 가 장면 메타 목록({ scenes: [...] })이 아니다');
+	if (!isSceneMetaList(sceneMetas)) {
+		const wrong = sceneMetas.scenes.findIndex((scene) => !isSceneMeta(scene));
+		return rejected(`sceneMetas 의 장면 메타 ${wrong} 의 꼴이 맞지 않다`);
+	}
+	return { deck, scenes: sceneMetas };
+}
+
+// ---------- 덱을 펴는 함수가 내는 값 ----------
 
 /** 편 덱에서 무대가 읽는 칸. 정지 자리의 at 은 기준 시각(초)이고 segment 는 구간 번호(0부터)다 */
 export type ExpandedDeckJson = {

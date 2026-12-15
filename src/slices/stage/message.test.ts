@@ -227,6 +227,12 @@ function startFake(
 		expandDeck: () => {
 			throw new Error('load 길이 덱을 폈다');
 		},
+		moveProgress: () => {
+			throw new Error('load 길이 진행도를 물었다');
+		},
+		ease: () => {
+			throw new Error('load 길이 이징을 물었다');
+		},
 		fontLoaded: () => Promise.reject(new Error('load 길이 테마 글꼴을 기다렸다')),
 		dropFonts: () => {
 			throw new Error('load 길이 테마 글꼴을 뗐다');
