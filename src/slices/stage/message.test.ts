@@ -630,6 +630,27 @@ describe('플레이어', () => {
 		expect(timers.pending()).toBe(0);
 	});
 
+	it('테마 스타일이 읽힌 바로 그 뒤에 더 새 load 가 앞 일을 그만두게 하면, 앞 일이 읽어 둔 테마 스타일은 문서에 남지 않는다', async () => {
+		const timers = manualTimers();
+		const themeCss = `${ORIGIN}${DEFAULT_THEME.css}`;
+		const read = deferred<void>();
+		const player = startFake(
+			{ [`${ORIGIN}${GEN}/scenes/a.js`]: fakeScene('a') },
+			(link) => (link.href === themeCss ? read.promise : Promise.resolve()),
+			{ fontLoaded: async () => {}, after: timers.after }
+		);
+		player.send(loadMessage(1, 'a', `${GEN}/scenes/a.js`, { theme: DEFAULT_THEME }));
+		await settle();
+		expect(themeStyles()).toEqual([{ href: themeCss, theme: 'default' }]);
+		// 읽기가 끝나 그 스타일을 앞 일이 쥐는 차례와, 앞 일이 읽기의 결과를 받는 차례 사이에 테마 없는 load 가 온다
+		read.resolve();
+		queueMicrotask(() => player.send(loadMessage(2, 'a', `${GEN}/scenes/a.js`)));
+		await settle();
+		expect(player.replies).toEqual([{ type: 'mounted', seq: 2, scene: 'a' }]);
+		expect(themeStyles()).toEqual([]);
+		expect(timers.pending()).toBe(0);
+	});
+
 	it('테마 칸이 없는 load 는 장면 청크를 불러온 그 차례에 장면 id 를 한 번 보고 바로 장면 스타일을 건다', async () => {
 		// 한 차례(동기 구간) 안의 scene.id 읽기를 확인 하나로 센다
 		const log: string[] = [];

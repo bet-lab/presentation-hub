@@ -423,6 +423,8 @@ export function createThemeStyles(o: ThemeStyleOptions): ThemeStyles {
 							: await Promise.resolve(attached.settled);
 					if (sheet !== null) found = { files, slot, sheet };
 					if (signal.aborted) {
+						// 읽힌 스타일을 이 일이 쥔 뒤, 그 결과를 받기 전에 그만두라는 신호가 기다림을 끝냈을 수 있다(sheet 가 null). 그것도 놓는다
+						if ('waiting' in attached) letGo(attached.slot, attached.waiting, signal);
 						drop();
 						return nothing;
 					}
