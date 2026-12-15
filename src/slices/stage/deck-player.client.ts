@@ -1,4 +1,4 @@
-import { holdMotions, type Motions } from './animations.client.ts';
+import { holdMotions, resumeMotions, type Motion, type Motions } from './animations.client.ts';
 import { Detail, StopIndex, ThemeName, type FontTimeout } from './deck.values.ts';
 import { InvalidValue, SceneProps } from './scene-input.values.ts';
 import { stopAt } from './deck.decide.ts';
@@ -130,6 +130,7 @@ type ThemeState = 'unknown' | 'applying' | 'known' | 'failed';
 /**
  * 이동 하나(재생의 이동 번호 하나)의 일. 같은 번호의 프레임은 이 일을 이어 간다.
  * - hub: 허브 메시지(deck·key·theme)가 시작한 이동이다. 테마 알림은 이런 이동에서만 보낸다(그 메시지마다 한 번).
+ * - forward: 앞으로 가는 이동이다(다음, 자동 진행). 지금 구간의 CSS 움직임을 멈추지 않고 다시 흐르게 한다. 건너뛴 이동은 멈춘다.
  * - noticing: 보낼 테마 알림을 아직 가리는 중이다. 알림이 stop·stop-failed 보다 먼저 가도록 settle 을 기다리게 한다.
  * - painted: 이 이동의 프레임을 한 번이라도 다 그렸다. currentDrawn: 지금 구간을 이 이동에서 그렸다(처음 그릴 때는 입력이 같아도 그린다).
  * - ready: 구간마다 이 이동이 마지막으로 그린 일과 그 뒤의 움직임 맞추기의 약속. settle 이 기다린다.
@@ -140,6 +141,7 @@ type MoveWork = {
 	readonly job: Job;
 	readonly move: number;
 	readonly hub: boolean;
+	readonly forward: boolean;
 	frame: Frame;
 	draws: readonly SegmentDraw[];
 	themeState: ThemeState;
@@ -221,6 +223,8 @@ export function createDeckPlayer(o: DeckPlayerOptions): DeckPlayer {
 	let cancelTick: (() => void) | null = null;
 	let cancelAuto: (() => void) | null = null;
 	let stopListening: (() => void) | null = null;
+	/** 엔진이 멈춘 @keyframes 애니메이션. 앞으로 가는 이동은 이것만 다시 흐르게 한다(animations.client.ts) */
+	const enginePaused = new WeakSet<Motion>();
 	const themes = createThemeStyles({
 		doc,
 		styleLoaded: (link) => o.styleLoaded(link),
@@ -336,15 +340,23 @@ export function createDeckPlayer(o: DeckPlayerOptions): DeckPlayer {
 	};
 
 	/**
-	 * 구간이 마지막으로 그린 일의 약속을 이 이동의 준비로 둔다. 그 약속이 끝나고 이 일이 살아 있으면 움직임을 그 구간의 시각에 맞춘다
-	 * (그 뒤에 그린 일이 있으면 그 일이 맞춘다). 거절되면 그 구간의 실패다. 약속마다 거절을 받아 두어 처리되지 않은 거절로 새지 않는다
+	 * 구간이 마지막으로 그린 일의 약속을 이 이동의 준비로 둔다. 그 약속이 끝나고 이 일이 살아 있으면 움직임을 맞춘다(그 뒤에 그린 일이
+	 * 있으면 그 일이 맞춘다): 앞으로 가는 이동의 지금 구간은 엔진이 멈춘 애니메이션을 그 시각에서 다시 흐르게 하고, 그 밖에는 그 구간의
+	 * 시각에 멈춘다. 거절되면 그 구간의 실패다. 약속마다 거절을 받아 두어 처리되지 않은 거절로 새지 않는다
 	 */
 	const track = (work: MoveWork, index: number, draw: SegmentDraw, segment: Segment): void => {
 		const { drawn, input } = segment;
 		const ready = drawn.then(
 			() => {
 				if (aborted(work) || segment.drawn !== drawn) return;
-				holdMotions(o.motions(segment.placed.frame.target), input.time);
+				const motions = o.motions(segment.placed.frame.target);
+				if (work.forward && index === currentIndexOf(work)) {
+					// 흐르는 구간은 다음 이동이 다시 멈출 때까지 맞춘 것이 아니다
+					resumeMotions(motions, enginePaused);
+					segment.held = false;
+					return;
+				}
+				holdMotions(motions, input.time, enginePaused);
 				segment.held = true;
 			},
 			(error: unknown) => {
@@ -610,8 +622,11 @@ export function createDeckPlayer(o: DeckPlayerOptions): DeckPlayer {
 		forget();
 	};
 
-	/** 프레임 효과를 실행한다. 이동 번호가 바뀌면 새 일을 시작한다. 프레임의 값이 맞지 않으면 덱을 없애고 false 다 */
-	const runFrame = (current: Session, json: FrameJson, hub: boolean): boolean => {
+	/**
+	 * 프레임 효과를 실행한다. 이동 번호가 바뀌면 새 일을 시작한다(그 사건이 허브 메시지였는지, 앞으로 가는 사건이었는지를 그 일에 둔다).
+	 * 프레임의 값이 맞지 않으면 덱을 없애고 false 다
+	 */
+	const runFrame = (current: Session, json: FrameJson, hub: boolean, forward: boolean): boolean => {
 		const frame = readFrame(json);
 		if (frame instanceof InvalidValue || stopAt(current.plan, frame.stop) === null) {
 			fatal(current, `재생이 낸 프레임의 값이 맞지 않다: ${JSON.stringify(json)}`);
@@ -626,6 +641,7 @@ export function createDeckPlayer(o: DeckPlayerOptions): DeckPlayer {
 				job: o.begin(),
 				move: json.move,
 				hub,
+				forward,
 				frame,
 				draws: [],
 				themeState: 'unknown',
@@ -671,11 +687,13 @@ export function createDeckPlayer(o: DeckPlayerOptions): DeckPlayer {
 			return;
 		}
 		current.state = result.state;
+		// 앞으로 가는 사건: 다음, 자동 진행, 그 뒤의 tick. 그 밖(seek·처음·끝·앞)은 건너뛰기다
+		const forward = 'next' in event || 'autoDue' in event || 'tick' in event;
 		let drew = false;
 		for (const effect of result.effects) {
 			if (session !== current) return;
 			if ('frame' in effect) {
-				if (!runFrame(current, effect.frame, hub)) return;
+				if (!runFrame(current, effect.frame, hub, forward)) return;
 				drew = true;
 			} else if ('settle' in effect) {
 				const work = current.work;
@@ -701,7 +719,7 @@ export function createDeckPlayer(o: DeckPlayerOptions): DeckPlayer {
 		if (session !== current) return;
 		// tick 은 앞으로 가는 동안만 넣는다: 다음·자동 진행이 프레임을 냈거나, tick 이 또 프레임을 냈다. 건너뛰면 멈춘다
 		if ('tick' in event) ticking = drew;
-		else if (drew) ticking = 'next' in event || 'autoDue' in event;
+		else if (drew) ticking = forward;
 		schedule();
 	};
 

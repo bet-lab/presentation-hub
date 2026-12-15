@@ -1220,22 +1220,34 @@ const updatingScene = (updated: () => void | Promise<void>, mounts: unknown[] = 
 
 /**
  * 무대의 CSS 움직임 가짜. @keyframes 애니메이션 spin 과 전환 hover 가 늘 하나씩 있다(구간마다 따로다). 부름마다 무엇을 했는지와 그때까지 온
- * 답의 수를 적고, motions 가 받은 무대 뿌리를 roots 에 적는다
+ * 답의 수를 적고, motions 가 받은 무대 뿌리를 roots 에 적는다. 움직임은 pause 하면 멈추고 play 하면 다시 흐른다
  */
 function fakeMotions(replies: () => number): { motions: PlayerOptions['motions']; log: unknown[]; roots: HTMLElement[] } {
 	const log: unknown[] = [];
 	const roots: HTMLElement[] = [];
-	const named = (name: string): Motion => ({
-		get currentTime() {
-			return null;
-		},
-		set currentTime(value) {
-			log.push({ [name]: `currentTime=${String(value)}`, replies: replies() });
-		},
-		pause: () => log.push({ [name]: 'pause', replies: replies() }),
-		play: () => log.push({ [name]: 'play', replies: replies() }),
-		finish: () => log.push({ [name]: 'finish', replies: replies() })
-	});
+	const named = (name: string): Motion => {
+		let playState: AnimationPlayState = 'running';
+		return {
+			get currentTime() {
+				return null;
+			},
+			set currentTime(value) {
+				log.push({ [name]: `currentTime=${String(value)}`, replies: replies() });
+			},
+			get playState() {
+				return playState;
+			},
+			pause: () => {
+				playState = 'paused';
+				log.push({ [name]: 'pause', replies: replies() });
+			},
+			play: () => {
+				playState = 'running';
+				log.push({ [name]: 'play', replies: replies() });
+			},
+			finish: () => log.push({ [name]: 'finish', replies: replies() })
+		};
+	};
 	const byRoot = new Map<HTMLElement, { spin: Motion; hover: Motion }>();
 	const motions = (root: HTMLElement): Motions => {
 		roots.push(root);
@@ -1515,6 +1527,67 @@ describe('같은 구간 안의 이동과 CSS 움직임', () => {
 		await flush();
 		expect(h.replies.at(-1)).toEqual({ type: 'mounted', seq: 2, scene: 'c' });
 		expect(fake.log).toHaveLength(6);
+	});
+
+	it('앞으로 가는 이동은 지금 구간에서 엔진이 멈춘 @keyframes 애니메이션만 다시 흐르게 하고, 장면이 멈춰 둔 것은 멈춘 채 둔다. 건너뛰면 다시 멈춘다', async () => {
+		const log: string[] = [];
+		const byRoot = new Map<HTMLElement, Motion[]>();
+		// 장면마다 흐르는 spin 과 장면이 멈춰 둔 still 이 있다. 적을 때 그 무대 뿌리가 그린 장면의 이름(a, b)을 붙인다
+		const motions = (root: HTMLElement): Motions => {
+			const label = (root.textContent ?? '').slice(0, 1);
+			const named = (name: string, state: AnimationPlayState): Motion => {
+				let playState = state;
+				return {
+					get currentTime() {
+						return null;
+					},
+					set currentTime(value) {
+						log.push(`${label}:${name}.currentTime=${String(value)}`);
+					},
+					get playState() {
+						return playState;
+					},
+					pause: () => {
+						playState = 'paused';
+						log.push(`${label}:${name}.pause`);
+					},
+					play: () => {
+						playState = 'running';
+						log.push(`${label}:${name}.play`);
+					},
+					finish: () => log.push(`${label}:${name}.finish`)
+				};
+			};
+			const own = byRoot.get(root) ?? [named('spin', 'running'), named('still', 'paused')];
+			byRoot.set(root, own);
+			return { list: () => own, isKeyframes: () => true, isTransition: () => false };
+		};
+		const h = start({ motions });
+		/** label 의 장면에 적힌 것을 꺼낸다(꺼낸 것은 log 에서 뺀다) */
+		const take = (label: string): string[] => {
+			const mine = (line: string): boolean => line.startsWith(`${label}:`);
+			const lines = log.filter(mine);
+			const rest = log.filter((line) => !mine(line));
+			log.splice(0, log.length, ...rest);
+			return lines;
+		};
+		h.send(deckMessage(1, { at: 0 }));
+		await flush();
+		expect(take('a')).toEqual(['a:spin.pause', 'a:spin.currentTime=0', 'a:still.currentTime=0']);
+		// 다음 키: 같은 구간 안에서 앞으로 간다. 엔진이 멈춘 spin 만 그 시각에서 다시 흐른다
+		h.send(key('ArrowRight'));
+		await flush();
+		expect(take('a')).toEqual(['a:spin.play']);
+		// 처음 키: 건너뛰어 다시 기준 시각에 멈춘다
+		h.send(key('Home'));
+		await flush();
+		expect(take('a')).toEqual(['a:spin.pause', 'a:spin.currentTime=0', 'a:still.currentTime=0']);
+		h.send(key('ArrowRight'));
+		await flush();
+		expect(take('a')).toEqual(['a:spin.play']);
+		// 다음 구간 b 는 숨겨 띄운 채 그 기준 시각에 멈춰 있다(다시 흐르게 하지 않는다)
+		expect(take('b')).toEqual(['b:spin.pause', 'b:spin.currentTime=2250', 'b:still.currentTime=2250']);
+		expect(stops(h.replies)).toHaveLength(4);
 	});
 });
 
