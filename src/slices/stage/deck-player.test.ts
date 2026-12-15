@@ -2196,6 +2196,92 @@ describe('재생의 효과: 답과 자동 진행', () => {
 		expect(h.playback.events.filter((e) => 'autoDue' in e)).toEqual([]);
 	});
 
+	it('효과가 없는 키가 와도 걸려 있던 자동 진행의 대기는 그대로이고, 그 시간이 지나면 다음 자리로 간다', async () => {
+		// 처음 자리(0)에 1.5초의 자동 진행 대기가 있는 덱
+		const waitingAtStart: TimelineJson = { ...PLAN, stops: PLAN.stops.map((stop, i) => (i === 0 ? { ...stop, autoAfter: 1500 } : stop)) };
+		const h = start({ expandDeck: () => waitingAtStart });
+		h.send(deckMessage(1, { at: 0 }));
+		await flush();
+		expect(h.replies).toEqual([{ type: 'stop', seq: 1, at: 0 }]);
+		expect(h.timers()).toEqual([1500]);
+		// 처음 자리에서 앞으로 가는 키는 효과가 없다
+		for (const code of ['ArrowLeft', 'ArrowUp', 'PageUp']) h.send(key(code));
+		await flush();
+		expect(h.playback.events.filter((e) => 'prev' in e)).toHaveLength(3);
+		expect(h.replies).toHaveLength(1);
+		expect(h.timers()).toEqual([1500]);
+		h.fire(1500);
+		await flush();
+		// 그 대기는 처음 자리의 이동(번호 1)의 것이다
+		expect(h.playback.events.filter((e) => 'autoDue' in e)).toEqual([{ autoDue: 1 }]);
+		expect(h.replies).toEqual([
+			{ type: 'stop', seq: 1, at: 0 },
+			{ type: 'stop', seq: 1, at: 1 }
+		]);
+		expect(h.timers()).toEqual([]);
+	});
+
+	it('숨은 사이 자동 진행의 대기가 지나면 그 이동의 첫 프레임만 그리고 tick 을 청하지 않으며, 다시 보이면 가던 자리로 건너뛰어 그 자리의 stop 하나로 답한다', async () => {
+		// FLOW 의 자리 1 에 1.5초의 자동 진행 대기가 있다. 자리 2 로 가는 이동은 구간을 넘는다
+		const waiting: TimelineJson = { ...FLOW, stops: FLOW.stops.map((stop, i) => (i === 1 ? { ...stop, autoAfter: 1500 } : stop)) };
+		const h = start({ heldFrames: true, playback: fakePlayback({ flowing: true }), expandDeck: () => waiting });
+		h.send(deckMessage(1, { at: 1 }));
+		await passFrames(h);
+		expect(h.replies).toEqual([{ type: 'stop', seq: 1, at: 1 }]);
+		expect(h.timers()).toEqual([1500]);
+		h.setHidden(true);
+		h.fire(1500);
+		await flush();
+		expect(h.playback.events.filter((e) => 'autoDue' in e)).toEqual([{ autoDue: 1 }]);
+		// 재생은 자리 2 로 가기 시작했다(첫 프레임 t = 0). 숨은 사이에는 프레임을 청하지 않고 답도 없다
+		expect(h.playback.frames.at(-1)).toMatchObject({ move: 2, stop: 2, t: 0 });
+		expect(h.frames()).toBe(0);
+		expect(h.replies).toHaveLength(1);
+		h.setHidden(false);
+		await passFrames(h);
+		// 가던 자리(2)로 건너뛰어 그 자리의 기준 화면을 그리고 stop 하나로 답한다. tick 은 한 번도 넣지 않았다
+		expect(h.playback.events.filter((e) => 'seek' in e)).toEqual([{ seek: 1 }, { seek: 2 }]);
+		expect(h.replies).toEqual([
+			{ type: 'stop', seq: 1, at: 1 },
+			{ type: 'stop', seq: 1, at: 2 }
+		]);
+		expect(ticks(h)).toBe(0);
+		expect(themeRoot(h.root).textContent).toBe('b:둘');
+		expect(lastInput(h, 'b')?.time).toBe(2.25);
+	});
+
+	it('재생이 던져 덱을 없앤 뒤에도 새 deck 은 처음부터 다시 그리고 답하며, 그 덱의 키도 받는다', async () => {
+		const inner = fakePlayback();
+		let broken = false;
+		const playback: FakePlayback = {
+			...inner,
+			stepPlayback: (state, event) => {
+				if (broken) throw new TypeError('재생의 상태가 맞지 않다');
+				return inner.stepPlayback(state, event);
+			}
+		};
+		const h = start({ playback });
+		h.send(deckMessage(1, { at: 1 }));
+		await flush();
+		broken = true;
+		h.send(key('End'));
+		await flush();
+		expect(h.replies.at(-1)).toEqual({ type: 'stop-failed', seq: 1, at: 1, message: '재생이 사건을 받지 못했다: 재생의 상태가 맞지 않다' });
+		broken = false;
+		h.send(deckMessage(2, { at: 0 }));
+		await flush();
+		expect(h.playback.starts).toHaveLength(2);
+		expect(h.replies.slice(2)).toEqual([{ type: 'stop', seq: 2, at: 0 }]);
+		expect(themeRoot(h.root).textContent).toBe('a:하나');
+		h.send(key('End'));
+		await flush();
+		expect(h.replies.slice(2)).toEqual([
+			{ type: 'stop', seq: 2, at: 0 },
+			{ type: 'stop', seq: 2, at: 2 }
+		]);
+		expect(themeRoot(h.root).textContent).toBe('b:둘');
+	});
+
 	it('준비됨이 프레임을 기다리는 동안 닫으면 답이 없다', async () => {
 		const h = start({ heldFrames: true });
 		h.send(deckMessage(1, { at: 1 }));
@@ -2672,16 +2758,28 @@ describe('재생의 효과: 앞으로 재생', () => {
 });
 
 describe('재생의 효과: 빠른 입력', () => {
-	it.each<[string, boolean, string[], number]>([
-		['정지 자리의 준비를 기다리는 사이 끝·이전·처음 키가 거듭 온다', false, ['End', 'ArrowLeft', 'Home'], 0],
-		['가는 중에 다음 키가 거듭 온다', true, ['ArrowRight', 'ArrowRight'], 2],
-		['가는 중에 이전 키가 온다', true, ['ArrowRight', 'ArrowLeft'], 0]
-	])('%s: 마지막 키의 자리 하나만 stop 으로 답하고, 앞 이동의 settle 은 재생에 돌려주지 않는다', async (_name, flowing, codes, at) => {
-		const h = start({ heldFrames: true, playback: fakePlayback({ flowing }), expandDeck: () => FLOW });
-		h.send(deckMessage(1, { at: 0 }));
+	/** FLOW 의 끝 구간에 자리 하나를 더 둔 덱. 자리 2 로 가는 이동은 구간을 넘고(전환), 자리 3 으로 가는 이동은 같은 구간 안이다 */
+	const CROSSING: TimelineJson = {
+		...PLAN,
+		stops: [
+			...FLOW.stops.slice(0, 2),
+			{ segment: 1, progress: 0.5, at: 2.25, dur: 1000, ease: 'ease-in-out', autoAfter: null },
+			{ segment: 1, progress: 1, at: 3, dur: 500, ease: 'ease-in-out', autoAfter: null }
+		]
+	};
+
+	it.each<[string, boolean, TimelineJson, number, string[], number, boolean, string]>([
+		['정지 자리의 준비를 기다리는 사이 끝·이전·처음 키가 거듭 온다', false, FLOW, 0, ['End', 'ArrowLeft', 'Home'], 0, false, 'a:하나'],
+		['구간을 넘어 가는(전환) 도중에 다음 키가 온다', true, CROSSING, 1, ['ArrowRight', 'ArrowRight'], 3, true, 'b:둘'],
+		['가는 중에 이전 키가 온다', true, FLOW, 0, ['ArrowRight', 'ArrowLeft'], 0, false, 'a:하나']
+	])('%s: 마지막 키의 자리 하나만 stop 으로 답하고, 앞 이동의 settle 은 재생에 돌려주지 않는다', async (_name, flowing, deck, from, codes, at, crossing, shown) => {
+		const h = start({ heldFrames: true, playback: fakePlayback({ flowing }), expandDeck: () => deck });
+		h.send(deckMessage(1, { at: from }));
 		await passFrames(h);
-		expect(h.replies).toEqual([{ type: 'stop', seq: 1, at: 0 }]);
-		for (const code of codes) {
+		expect(h.replies).toEqual([{ type: 'stop', seq: 1, at: from }]);
+		for (const [i, code] of codes.entries()) {
+			// 마지막 키를 보낼 때 가던 이동이 구간을 넘는 중(전환을 싣는 프레임)이었는지
+			if (i === codes.length - 1) expect((h.playback.frames.at(-1)?.transition ?? null) !== null).toBe(crossing);
 			h.send(key(code));
 			await flush();
 			h.advance(100);
@@ -2694,9 +2792,11 @@ describe('재생의 효과: 빠른 입력', () => {
 			await flush();
 		}
 		expect(h.replies).toEqual([
-			{ type: 'stop', seq: 1, at: 0 },
+			{ type: 'stop', seq: 1, at: from },
 			{ type: 'stop', seq: 1, at }
 		]);
+		// 보이는 구간은 닿은 자리의 구간 하나다
+		expect(themeRoot(h.root).textContent).toBe(shown);
 		// settle 의 결과는 처음 자리와 마지막 이동의 것만 재생에 넣었다(앞 이동은 취소로 끝나 넣지 않는다)
 		expect(settledEvents(h)).toHaveLength(2);
 		expect(settledEvents(h).map((e) => ('result' in e ? e.result : null))).toEqual(['ready', 'ready']);
