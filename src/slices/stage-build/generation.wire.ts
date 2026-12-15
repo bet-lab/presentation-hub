@@ -19,6 +19,20 @@ import {
 	type Rejection
 } from './build.model.ts';
 import type { ManifestJson, ThemeErrorJson } from './generation.values.ts';
+import {
+	SceneCssFontForeign,
+	SceneCssFontUnresolved,
+	SceneCssGlobalKeyframes,
+	SceneCssGlobalOutside,
+	SceneCssKeyframesForeign,
+	SceneCssKeyframesIndirect,
+	SceneCssSystemFont,
+	SceneCssUnreadable,
+	SceneCssVarUnknown,
+	SceneFontFace,
+	SceneRelativeUnit,
+	type SceneCssProblem
+} from './scene-css.model.ts';
 
 // ---------- 꼴 ----------
 
@@ -306,7 +320,99 @@ const errorJson = (rejection: Rejection, scope: PathScopeJson): BuildErrorJson =
 	if (rejection instanceof CatalogInvalid) {
 		return { rule: 'catalog-invalid', scene: null, message: rejection.detail.text };
 	}
-	const unreachable: never = rejection;
+	return sceneCssJson(rejection, scope);
+};
+
+/** 장면 CSS 검사(scene-css.decide.ts)의 문제. 자리는 파일과 그 파일의 줄이다 */
+const sceneCssJson = (problem: SceneCssProblem, scope: PathScopeJson): BuildErrorJson => {
+	const at = `${locationText(problem.file.text, scope)}:${problem.line.number}`;
+	const scene = problem.scene.text;
+	if (problem instanceof SceneCssUnreadable) {
+		return { rule: 'compile-failed', scene, message: `${at} 의 CSS 를 읽지 못했다. ${problem.detail.text}` };
+	}
+	if (problem instanceof SceneCssVarUnknown) {
+		return {
+			rule: 'scene-css-var',
+			scene,
+			message:
+				`${at} 의 ${problem.property.text} 가 var(${problem.name.text}) 를 부른다. 테마 값은 계약 이름(THEME_CONTRACT)으로 부르고, ` +
+				'장면만의 값은 그 장면에서 --scene-* 로 선언해 부른다.'
+		};
+	}
+	if (problem instanceof SceneCssFontForeign) {
+		return {
+			rule: 'scene-css-font',
+			scene,
+			message:
+				`${at} 의 ${problem.property.text} 에 테마가 싣지 않는 글꼴 ${problem.family.text} 가 있다. ` +
+				'글꼴은 var(--font-sans) 같은 테마의 글꼴 변수나 sans-serif 같은 일반 가족으로 적는다.'
+		};
+	}
+	if (problem instanceof SceneCssSystemFont) {
+		return {
+			rule: 'scene-css-font',
+			scene,
+			message: `${at} 의 font 가 운영체제의 글꼴(${problem.keyword.text})을 쓴다. 테마의 글꼴 변수와 크기를 적는다.`
+		};
+	}
+	if (problem instanceof SceneCssFontUnresolved) {
+		return {
+			rule: 'scene-css-font',
+			scene,
+			message:
+				`${at} 의 ${problem.property.text}: ${problem.value.text} 에서 글꼴 가족을 확정하지 못했다. ` +
+				'가족을 값에 바로 적거나, 그 장면의 CSS 에서 값을 선언한 --scene-* 로 적는다.'
+		};
+	}
+	if (problem instanceof SceneCssKeyframesForeign) {
+		return {
+			rule: 'scene-css-keyframes',
+			scene,
+			message:
+				`${at} 의 ${problem.property.text} 가 이 파일에 없는 @keyframes ${problem.name.text} 를 부른다. ` +
+				'움직임은 그것을 쓰는 파일에 @keyframes 로 선언한다.'
+		};
+	}
+	if (problem instanceof SceneCssKeyframesIndirect) {
+		return {
+			rule: 'scene-css-keyframes',
+			scene,
+			message: `${at} 의 ${problem.property.text}: ${problem.value.text} 가 움직임 이름을 var() 로 넘긴다. 이름은 값에 바로 적는다.`
+		};
+	}
+	if (problem instanceof SceneCssGlobalOutside) {
+		return {
+			rule: 'scene-css-global',
+			scene,
+			message:
+				`${at} 의 선택자 ${problem.selector.text} 가 장면 밖의 요소를 고를 수 있다. ` +
+				':global 은 장면의 요소 아래에서만 쓴다(.root :global(.x)).'
+		};
+	}
+	if (problem instanceof SceneCssGlobalKeyframes) {
+		return {
+			rule: 'scene-css-global',
+			scene,
+			message: `${at} 의 @keyframes ${problem.name.text} 는 문서 전체의 이름이 된다. -global- 을 빼고 그 컴포넌트의 이름으로 둔다.`
+		};
+	}
+	if (problem instanceof SceneFontFace) {
+		return {
+			rule: 'scene-font-face',
+			scene,
+			message: `${at} 에 @font-face 가 있다. 글꼴은 테마가 싣는다. 장면은 테마의 글꼴 변수를 쓴다.`
+		};
+	}
+	if (problem instanceof SceneRelativeUnit) {
+		return {
+			rule: 'relative-unit',
+			scene,
+			message:
+				`${at} 의 ${problem.property.text} 에 ${problem.value.text} 가 있다. 무대는 1280×720 이고 플레이어가 통째로 늘린다. ` +
+				'창 크기(vw·vh)와 글자 크기(rem·em)에 기대지 않고 px 이나 무대 기준의 % 로 적는다.'
+		};
+	}
+	const unreachable: never = problem;
 	return unreachable;
 };
 

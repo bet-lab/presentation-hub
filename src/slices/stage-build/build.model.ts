@@ -10,6 +10,7 @@ import type {
 	SourcePath,
 	ThemeName
 } from './generation.values.ts';
+import type { SceneCssProblem } from './scene-css.model.ts';
 
 // ---------- 다 만든 세대 ----------
 
@@ -124,7 +125,8 @@ export type Rejection =
 	| AsyncCss
 	| InstallFailed
 	| CompileFailed
-	| CatalogInvalid;
+	| CatalogInvalid
+	| SceneCssProblem;
 
 /** 거절을 모두 담는다. 하나만 고치고 다시 돌리는 일을 줄인다. */
 export class BuildRejected {

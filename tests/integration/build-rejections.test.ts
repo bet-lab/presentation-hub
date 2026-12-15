@@ -504,6 +504,12 @@ describe('buildGeneration 의 거절', () => {
 
 // tests/fixtures/bad-scenes/ 의 위반 장면과 그 규칙. 장면 이름은 폴더 이름이다
 const BAD_SCENES: [string, string][] = [
+	['bad-units', 'relative-unit'],
+	['bad-css-var', 'scene-css-var'],
+	['bad-font', 'scene-css-font'],
+	['bad-keyframes', 'scene-css-keyframes'],
+	['bad-global', 'scene-css-global'],
+	['bad-font-face', 'scene-font-face'],
 	['forbidden-date', 'forbidden-api'],
 	['forbidden-eval', 'forbidden-api'],
 	['forbidden-svelte-transition', 'forbidden-api']
@@ -523,5 +529,32 @@ describe('장면 정적 검사', () => {
 		}
 		const gens = join(cacheDir, 'generations');
 		expect(existsSync(gens) ? await readdir(gens) : []).toEqual([]);
+	});
+
+	it('테마 계약 이름과 그 장면이 선언한 --scene-* 만 부르는 장면은 통과한다', async () => {
+		const content = await copyFixtureContent();
+		cleanups.push(content.cleanup);
+		await addStyledScene(
+			content.root,
+			[
+				'\t.p {',
+				'\t\t--scene-gap: var(--spacing-4);',
+				'\t\t--scene-face: var(--font-heading);',
+				'\t\tpadding: var(--scene-gap) 5%;',
+				'\t\tcolor: var(--color-text-primary);',
+				'\t\tfont: 700 32px/1.2 var(--scene-face), sans-serif;',
+				'\t\tanimation: rise var(--transition-fast) both;',
+				'\t}',
+				'\t.p :global(strong) {',
+				'\t\tfont-family: var(--font-mono);',
+				'\t}',
+				'\t@keyframes rise {',
+				'\t\tfrom { opacity: 0; }',
+				'\t\tto { opacity: 1; }',
+				'\t}'
+			].join('\n')
+		);
+		const { result } = await build(content.root);
+		expect(result.ok, JSON.stringify(result)).toBe(true);
 	});
 });

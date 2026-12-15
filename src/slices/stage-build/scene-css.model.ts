@@ -1,0 +1,170 @@
+// 장면 CSS 검사(허브 화면 계획 10절 '장면 CSS')의 입력과 문제. 장면 폴더의 Svelte <style> 과 .css 파일을 읽은 꼴을 받아
+// scene-css.decide.ts 가 문제를 돌려준다. 문제는 세대 빌드의 거절이 된다(규칙 이름은 generation.wire.ts 가 붙인다).
+import type { SceneName, SourcePath } from './generation.values.ts';
+import type { ThemeCssRead } from './theme-css.model.ts';
+import type { CssLine, CssText, CssWord, KeyframesName, PropertyName } from './theme-css.values.ts';
+
+/**
+ * Svelte 컴포넌트의 <style> 하나. 줄 번호는 그 파일의 줄이다. Svelte 가 선택자에 범위를 붙이고 @keyframes 이름을 그 컴포넌트의
+ * 것으로 바꾼다. styleVars 는 그 파일의 style: 지시자로 선언한 사용자 정의 속성의 이름이다(style:--scene-pan={pan})
+ */
+export class SvelteStyleSheet {
+	declare private readonly nominal: void;
+	constructor(
+		readonly file: SourcePath,
+		readonly read: ThemeCssRead,
+		readonly styleVars: readonly PropertyName[]
+	) {}
+}
+
+/** 장면 폴더의 .css 파일 하나. 범위가 붙지 않고 이름도 바뀌지 않는다 */
+export class PlainCssSheet {
+	declare private readonly nominal: void;
+	constructor(
+		readonly file: SourcePath,
+		readonly read: ThemeCssRead
+	) {}
+}
+
+export type SceneStyleSheet = SvelteStyleSheet | PlainCssSheet;
+
+// ---------- 문제. 경우마다 클래스다 ----------
+
+/** CSS 로 읽지 못했다 */
+export class SceneCssUnreadable {
+	declare private readonly nominal: void;
+	constructor(
+		readonly scene: SceneName,
+		readonly file: SourcePath,
+		readonly line: CssLine,
+		readonly detail: CssText
+	) {}
+}
+
+/** var() 가 계약 이름도 그 장면이 선언한 --scene-* 도 아닌 이름을 부른다 */
+export class SceneCssVarUnknown {
+	declare private readonly nominal: void;
+	constructor(
+		readonly scene: SceneName,
+		readonly file: SourcePath,
+		readonly line: CssLine,
+		readonly property: PropertyName,
+		readonly name: PropertyName
+	) {}
+}
+
+/** 글꼴 가족이 테마의 글꼴 변수도 일반 가족도 아니다 */
+export class SceneCssFontForeign {
+	declare private readonly nominal: void;
+	constructor(
+		readonly scene: SceneName,
+		readonly file: SourcePath,
+		readonly line: CssLine,
+		readonly property: PropertyName,
+		readonly family: CssText
+	) {}
+}
+
+/** font 에 운영체제의 글꼴 키워드(caption 등)를 썼다 */
+export class SceneCssSystemFont {
+	declare private readonly nominal: void;
+	constructor(
+		readonly scene: SceneName,
+		readonly file: SourcePath,
+		readonly line: CssLine,
+		readonly keyword: CssWord
+	) {}
+}
+
+/** 값을 풀어 글꼴 가족을 가려낼 수 없다(풀 수 없는 --scene-*, 너무 많은 후보, 빈 값, 가족이 없는 font) */
+export class SceneCssFontUnresolved {
+	declare private readonly nominal: void;
+	constructor(
+		readonly scene: SceneName,
+		readonly file: SourcePath,
+		readonly line: CssLine,
+		readonly property: PropertyName,
+		readonly value: CssText
+	) {}
+}
+
+/** animation-name·animation 이 그 파일에서 선언하지 않은 @keyframes 이름을 부른다 */
+export class SceneCssKeyframesForeign {
+	declare private readonly nominal: void;
+	constructor(
+		readonly scene: SceneName,
+		readonly file: SourcePath,
+		readonly line: CssLine,
+		readonly property: PropertyName,
+		readonly name: CssText
+	) {}
+}
+
+/** 움직임 이름을 var() 를 거쳐 넘긴다. Svelte 는 사용자 정의 속성의 값에 든 이름을 바꾸지 않는다 */
+export class SceneCssKeyframesIndirect {
+	declare private readonly nominal: void;
+	constructor(
+		readonly scene: SceneName,
+		readonly file: SourcePath,
+		readonly line: CssLine,
+		readonly property: PropertyName,
+		readonly value: CssText
+	) {}
+}
+
+/** :global 이 장면 뿌리 밖에서 시작한다(선택자의 맨 앞 복합 선택자가 :global 뿐이다) */
+export class SceneCssGlobalOutside {
+	declare private readonly nominal: void;
+	constructor(
+		readonly scene: SceneName,
+		readonly file: SourcePath,
+		readonly line: CssLine,
+		readonly selector: CssText
+	) {}
+}
+
+/** 문서 전역 @keyframes(Svelte 의 -global- 이름) */
+export class SceneCssGlobalKeyframes {
+	declare private readonly nominal: void;
+	constructor(
+		readonly scene: SceneName,
+		readonly file: SourcePath,
+		readonly line: CssLine,
+		readonly name: KeyframesName
+	) {}
+}
+
+/** @font-face 를 썼다. 글꼴은 테마가 싣는다 */
+export class SceneFontFace {
+	declare private readonly nominal: void;
+	constructor(
+		readonly scene: SceneName,
+		readonly file: SourcePath,
+		readonly line: CssLine
+	) {}
+}
+
+/** 무대 밖의 크기에 기대는 단위(vw·vh·rem·em 등)를 썼다 */
+export class SceneRelativeUnit {
+	declare private readonly nominal: void;
+	constructor(
+		readonly scene: SceneName,
+		readonly file: SourcePath,
+		readonly line: CssLine,
+		readonly property: PropertyName,
+		readonly value: CssWord
+	) {}
+}
+
+export type SceneCssProblem =
+	| SceneCssUnreadable
+	| SceneCssVarUnknown
+	| SceneCssFontForeign
+	| SceneCssSystemFont
+	| SceneCssFontUnresolved
+	| SceneCssKeyframesForeign
+	| SceneCssKeyframesIndirect
+	| SceneCssGlobalOutside
+	| SceneCssGlobalKeyframes
+	| SceneFontFace
+	| SceneRelativeUnit;
