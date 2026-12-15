@@ -104,6 +104,11 @@ export class StopIndex {
 		return wholeNumber(raw) ? new StopIndex(raw) : new InvalidNumber();
 	}
 
+	/** 덱의 첫 정지 자리(0) */
+	static first(): StopIndex {
+		return new StopIndex(0);
+	}
+
 	/** 정지 자리가 total 개인 덱 안의 자리다 */
 	isWithin(total: StopIndex): boolean {
 		return this.value < total.value;

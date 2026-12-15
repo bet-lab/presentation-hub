@@ -1,0 +1,5 @@
+[
+	{ "rule": "wiring-logic", "path": "src/routes/+page.svelte", "line": 5, "message": "배선 .svelte 에 로직이 있다: {#key}" },
+	{ "rule": "wiring-logic", "path": "src/routes/+page.svelte", "line": 7, "message": "배선 .svelte 에 로직이 있다: {#snippet}" },
+	{ "rule": "wiring-logic", "path": "src/routes/+page.svelte", "line": 9, "message": "배선에 로직이 있다: &&" }
+]

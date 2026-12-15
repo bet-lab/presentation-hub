@@ -107,11 +107,12 @@ export function startStageLink(win: LinkWindow, o: StageSource): StageHandle {
 
 	// 새로고침해도 같은 세션과 자리를 잇도록 해시에 토큰과 지금 자리를 적는다. 보내기와 따로 둔다: 다시 불러온 문서가
 	// 복원할 것은 첫 상태를 보내기 전에도 있어야 한다. 막히면(Safari 의 횟수 제한 등) 그냥 둔다.
+	// 주소는 문서 주소를 앞에 붙인 절대 주소로 넘긴다. 조각만 넘기면 <base> 기준으로 풀려 경로가 바뀐다.
 	const writeHash = (at: StopIndex): void => {
 		const next = stageHash(token, at);
 		if (next === shownHash) return;
 		try {
-			win.history.replaceState(null, '', next);
+			win.history.replaceState(null, '', withoutHash(win.location.href) + next);
 			shownHash = next;
 		} catch {
 			// 주소를 못 고쳐도 발표는 이어진다

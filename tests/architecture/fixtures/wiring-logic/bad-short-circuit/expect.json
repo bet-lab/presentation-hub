@@ -1,0 +1,8 @@
+[
+	{ "rule": "wiring-logic", "path": "src/apps/hub-server/and.ts", "line": 1, "message": "배선에 로직이 있다: &&" },
+	{ "rule": "wiring-logic", "path": "src/apps/hub-server/or.ts", "line": 1, "message": "배선에 로직이 있다: ||" },
+	{ "rule": "wiring-logic", "path": "src/apps/hub-server/nullish.ts", "line": 1, "message": "배선에 로직이 있다: ??" },
+	{ "rule": "wiring-logic", "path": "src/apps/hub-server/assign.ts", "line": 2, "message": "배선에 로직이 있다: ??=" },
+	{ "rule": "wiring-logic", "path": "src/apps/hub-server/assign.ts", "line": 3, "message": "배선에 로직이 있다: ||=" },
+	{ "rule": "wiring-logic", "path": "src/apps/hub-server/assign.ts", "line": 4, "message": "배선에 로직이 있다: &&=" }
+]

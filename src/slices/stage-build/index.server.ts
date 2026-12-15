@@ -16,10 +16,14 @@ export type {
 	EmbedPageJson,
 	FieldJson,
 	GenerationsJson,
+	OpenedDeckJson,
+	PlayerBootJson,
+	PlayerModeJson,
 	SceneMetaJson,
 	SceneMetaListJson,
 	StageScreenJson
 } from './generation.wire.ts';
+export { playerDocument, presentDocument } from './serve.server.ts';
 export type { ListScenes, ListScenesResult, SceneListJson, ThemeContractJson } from './ports.ts';
 export { createGenerations, type Generations, type WatchChangeJson } from './watch.server.ts';
 export { type WatchMode } from './tree-watch.server.ts';

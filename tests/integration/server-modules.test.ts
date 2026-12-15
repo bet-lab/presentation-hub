@@ -74,7 +74,7 @@ async function readBuildEvent(url: string, match: (data: string) => boolean): Pr
 }
 
 describe('서버 프로세스', () => {
-	it('/scenes/ 가 200 이고 빌더 자식이 세대를 만든 뒤에도, 서버 프로세스가 푼 모듈 이름에 vite 가 없다', async () => {
+	it('/scenes/ 와 발표 주소가 200 이고 빌더 자식이 세대를 만든 뒤에도, 서버 프로세스가 푼 모듈 이름에 vite 가 없다', async () => {
 		const content = await copyExampleContent();
 		cleanups.push(content.cleanup);
 		const logs = await tempDir('ph-modules-');
@@ -95,6 +95,10 @@ describe('서버 프로세스', () => {
 		expect(player, hub.output()).not.toBeNull();
 		const served = await fetch(`${hub.url}/g/${player?.[1] ?? ''}/player.html`);
 		expect(served.status).toBe(200);
+		// 발표 주소는 덱을 열고 세대의 플레이어 문서에 부트 값을 넣는다. 그 길에서 푼 모듈도 본다
+		const present = await fetch(`${hub.url}/decks/demo/present`);
+		expect(present.status, hub.output()).toBe(200);
+		expect(await present.text()).toContain('id="ph-boot"');
 
 		const modules = (await readFile(log, 'utf8')).split('\n').filter((line) => line !== '');
 		expect(modules.some((m) => m.endsWith('/build/index.js'))).toBe(true);
