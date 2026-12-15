@@ -39,7 +39,9 @@
 
 ## Svelte 전환 지시자(관찰)
 
-`svelte-transition` 장면(진행도가 0.5 이상이면 글이 생기고, 그 글에 `transition:fade`, 길이 30초)을 그 시험의 사본에만 넣어 띄운다. 관문에서 빠지는 관찰 시험이고 따로 돈다(`pnpm test:e2e --project=chrome --project=webkit --grep @observe css-motion`). 자리 0 에서 `End` 로 끝 자리(진행도 1)로 가 글이 생긴 때와, `Home` 으로 0 에 돌아와 글이 사라지는 때의 `document.getAnimations()` 를 적는다.
+이 절은 관찰했던 때의 기록이다. 그 뒤 세대 빌드가 장면의 Svelte `transition:`·`in:`·`out:`·`animate:` 지시자와 `svelte/transition`·`svelte/animate`·`svelte/motion`의 import를 `forbidden-api`로 거절하게 되어, 이 관찰 시험과 `svelte-transition` 장면은 걷었다. 아래 명령은 이제 돌지 않는다. 거절은 통합 테스트(`tests/integration/build-rejections.test.ts`)가 위반 장면 `tests/fixtures/bad-scenes/forbidden-svelte-transition`으로 본다.
+
+`svelte-transition` 장면(진행도가 0.5 이상이면 글이 생기고, 그 글에 `transition:fade`, 길이 30초)을 그 시험의 사본에만 넣어 띄웠다. 관문에서 빠지는 관찰 시험이었고 따로 돌렸다(`pnpm test:e2e --project=chrome --project=webkit --grep @observe css-motion`). 자리 0 에서 `End` 로 끝 자리(진행도 1)로 가 글이 생긴 때와, `Home` 으로 0 에 돌아와 글이 사라지는 때의 `document.getAnimations()` 를 적는다.
 
 | 때 | Chrome 159.0.8154.59 | WebKit 27.2 (Playwright) |
 |---|---|---|
