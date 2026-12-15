@@ -1034,6 +1034,98 @@ describe('같은 구간 안의 이동과 CSS 움직임', () => {
 		expect(h.root.children).toHaveLength(0);
 	});
 
+	it('그만둔 update 가 늦게 거절해도 더 새 update 가 쓰는 장면을 거두지 않는다. 답은 마지막 자리의 stop 하나다', async () => {
+		const first = deferred<void>();
+		const second = deferred<void>();
+		const pending = [first, second];
+		const h = start({
+			chunks: {
+				[abs(`${GEN}/scenes/a.js`)]: updatingScene(() => pending.shift()?.promise),
+				[abs(`${GEN}/scenes/b.js`)]: fakeScene('b')
+			}
+		});
+		h.send(deckMessage(1, { at: 1 }));
+		await settle();
+		const before = themeRoot(h.root).querySelector('p');
+		h.send(key('ArrowLeft'));
+		await settle();
+		h.send(key('Home'));
+		await settle();
+		first.reject(new Error('앞 update 가 거절했다'));
+		await settle();
+		expect(before?.isConnected).toBe(true);
+		expect(themeRoot(h.root).querySelector('p')).toBe(before);
+		second.resolve();
+		await settle();
+		expect(h.replies).toEqual([
+			{ type: 'stop', seq: 1, at: 1 },
+			{ type: 'stop', seq: 1, at: 0 }
+		]);
+		expect(before?.isConnected).toBe(true);
+	});
+
+	it('더 새 update 가 이미 답한 뒤 그만둔 update 가 거절해도 장면은 남고 답은 더 가지 않는다', async () => {
+		const first = deferred<void>();
+		const pending: Array<Promise<void> | undefined> = [first.promise, undefined];
+		const h = start({
+			chunks: {
+				[abs(`${GEN}/scenes/a.js`)]: updatingScene(() => pending.shift()),
+				[abs(`${GEN}/scenes/b.js`)]: fakeScene('b')
+			}
+		});
+		h.send(deckMessage(1, { at: 1 }));
+		await settle();
+		const before = themeRoot(h.root).querySelector('p');
+		h.send(key('ArrowLeft'));
+		await settle();
+		h.send(key('Home'));
+		await settle();
+		expect(h.replies).toEqual([
+			{ type: 'stop', seq: 1, at: 1 },
+			{ type: 'stop', seq: 1, at: 0 }
+		]);
+		first.reject(new Error('앞 update 가 거절했다'));
+		await settle();
+		expect(h.replies).toHaveLength(2);
+		expect(before?.isConnected).toBe(true);
+		expect(themeRoot(h.root).querySelector('p')).toBe(before);
+	});
+
+	it('update 를 기다리는 사이 다른 구간으로 옮기고 그 update 가 거절하면, 새 구간이 올라올 때까지 앞 장면이 남고 답은 새 자리의 stop 이다', async () => {
+		const first = deferred<void>();
+		const bStyle = deferred<void>();
+		const h = start({
+			chunks: {
+				[abs(`${GEN}/scenes/a.js`)]: updatingScene(() => first.promise),
+				[abs(`${GEN}/scenes/b.js`)]: fakeScene('b')
+			},
+			styleLoaded: (link) => (link.href.endsWith('/assets/b.css') ? bStyle.promise : Promise.resolve())
+		});
+		const scenes = {
+			a: { js: `${GEN}/scenes/a.js`, css: [] },
+			b: { js: `${GEN}/scenes/b.js`, css: [`${GEN}/assets/b.css`] }
+		};
+		h.send(deckMessage(1, { at: 1, scenes }));
+		await settle();
+		const before = themeRoot(h.root).querySelector('p');
+		h.send(key('ArrowLeft'));
+		await settle();
+		h.send(key('End'));
+		await settle();
+		first.reject(new Error('앞 update 가 거절했다'));
+		await settle();
+		// b 의 스타일을 기다리는 동안 화면은 비지 않는다
+		expect(before?.isConnected).toBe(true);
+		expect(themeRoot(h.root).textContent).toBe('a:하나');
+		bStyle.resolve();
+		await settle();
+		expect(h.replies).toEqual([
+			{ type: 'stop', seq: 1, at: 1 },
+			{ type: 'stop', seq: 1, at: 2 }
+		]);
+		expect(themeRoot(h.root).textContent).toBe('b:둘');
+	});
+
 	it('정지 자리를 다 그린 뒤 stop 답 앞에서 무대의 CSS 움직임을 그 자리의 기준 시각으로 맞춘다. 올릴 때와 update 할 때 모두다', async () => {
 		let replies = (): number => 0;
 		const fake = fakeMotions(() => replies());

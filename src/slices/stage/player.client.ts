@@ -257,7 +257,9 @@ export function createPlayer(o: PlayerOptions): { close(): void } {
 
 	/**
 	 * 올려 둔 장면을 같은 곳의 다른 자리 입력으로 update 하고 그 일의 답을 보낸다. 요소를 다시 만들지 않으므로 걸려 있던 CSS 움직임이
-	 * 남고, 답 앞에서 그것을 기준 시각에 맞춘다. update 가 던지거나 거절하면 장면을 거두고 실패로 답한다. 그만둔 일이면 답하지 않는다
+	 * 남고, 답 앞에서 그것을 기준 시각에 맞춘다. update 가 던지거나 거절하면 장면을 거두고 실패로 답한다. 그만둔 일이면 답하지도 거두지도
+	 * 않는다. 같은 장면은 더 새 일이 update 하고 있거나(그 일이 같은 장면의 준비 약속과 자기 update 를 다시 기다린다), 다른 구간을 올리며
+	 * 갈아 끼울 것이라, 장면을 어떻게 할지는 더 새 일이 정한다
 	 */
 	const update = async (here: Shown, draw: Draw, signal: AbortSignal): Promise<void> => {
 		try {
@@ -267,8 +269,9 @@ export function createPlayer(o: PlayerOptions): { close(): void } {
 			hold(draw, here.frame);
 			reply(draw.done);
 		} catch (error) {
+			if (signal.aborted) return;
 			if (shown === here) clear();
-			if (!signal.aborted) reply(draw.failed(errorMessage(error)));
+			reply(draw.failed(errorMessage(error)));
 		}
 	};
 
