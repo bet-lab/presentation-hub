@@ -372,13 +372,19 @@ export function sceneCssProblems(
 	const isUnscoped = (compound: CompoundSelector): boolean =>
 		compound.parts.some(isDocumentPart) || (compound.parts.some(reachesGlobal) && !compound.parts.some(isScopingPart));
 	const isBareGlobal = (part: SimplePart): boolean => part instanceof PseudoPart && part.name === GLOBAL_PSEUDO;
+	/** 인자의 선택자 어딘가에 괄호 없는 :global 을 둔 함수형 의사 클래스. 중첩을 펼친 :is(.root :global) 이 이것이다 */
+	const holdsBareGlobal = (part: SimplePart): boolean =>
+		part instanceof FunctionalPseudoPart &&
+		part.name !== GLOBAL_PSEUDO &&
+		part.selectors.some((inner) => inner.compounds.some((c) => c.parts.some((p) => isBareGlobal(p) || holdsBareGlobal(p))));
 	/** 두 결합자 가운데 장면 밖으로 더 넓게 닿는 쪽. 형제(+, ~)가 있으면 그것이고, 맨 앞(null)이면 맨 앞이다 */
 	const wider = (first: string | null, second: string | null): string | null => {
 		if (first === null || second === null) return null;
 		return SIBLING_COMBINATORS.includes(first) ? first : second;
 	};
 	/**
-	 * Svelte 가 내는 꼴의 차례. outer 는 바깥의 복합 선택자이고, 범위가 없는 자리는 null 이다. combinator 는 앞과 잇는 결합자이고,
+	 * Svelte 가 내는 꼴의 차례. element 는 범위가 붙어 장면 요소를 고르는 복합 선택자이고, 범위 없이 문서의 요소를 고를 수 있는
+	 * 자리는 null 이다. combinator 는 앞과 잇는 결합자이고,
 	 * 맨 앞은 null 이다. Svelte 는 :global 을 이렇게 편다.
 	 * - :global(.x + div) 안의 결합자는 바깥 선택자로 펴진다(.root.x + div). 한 복합 선택자의 :global() 이 여럿이면 모두 펴진다
 	 *   (.root:global(.a):global(.x + div) 는 .root.a.x + div). 안의 둘째부터의 복합 선택자를 범위 없는 것으로 그 자리에 잇는다.
@@ -386,11 +392,17 @@ export function sceneCssProblems(
 	 *   둘 가운데 넓은 쪽으로 본다.
 	 * - 맨 :global(블록 꼴, :global.x)은 앞의 결합자와 함께 지워지고, 뒤의 복합 선택자는 모두 범위가 없다
 	 *   (.root :global ~ p 는 .root ~ p). 지운 결합자와 뒤의 결합자 가운데 넓은 쪽으로 잇는다. 맨 앞이면 그 자신이 범위 없는 자리다
+	 * - 괄호 없는 :global 블록 안의 규칙은 & 밖의 요소가 모두 범위가 없다(.root :global { body & + p } 는 body .root + p).
+	 *   & 가 맨 앞이 아니면 펼친 선택자에서 바깥 선택자가 :is() 안으로 들어가므로(body :is(.root :global) + p), 그런 :is() 가 든
+	 *   복합 선택자만 장면 요소로 두고 나머지를 모두 범위 없는 자리로 본다
 	 */
-	const stepsOf = (selector: ComplexSelector): { outer: CompoundSelector | null; combinator: string | null }[] => {
-		const steps: { outer: CompoundSelector | null; combinator: string | null }[] = [];
+	const stepsOf = (selector: ComplexSelector): { element: CompoundSelector | null; combinator: string | null }[] => {
+		const steps: { element: CompoundSelector | null; combinator: string | null }[] = [];
 		let carried: { combinator: string | null } | null = null;
-		let rest: 'global' | null = null;
+		const blockAt = selector.compounds.findIndex((compound) => compound.parts.some(holdsBareGlobal));
+		let rest: 'global' | null = blockAt === -1 ? null : 'global';
+		const sceneAt = (compound: CompoundSelector, index: number): boolean =>
+			index === blockAt ? !compound.parts.some(isDocumentPart) : rest === null && !isUnscoped(compound);
 		selector.compounds.forEach((compound, index) => {
 			const own = index === 0 ? null : (selector.combinators[index - 1]?.symbol.trim() ?? '');
 			let combinator = carried === null ? own : wider(carried.combinator, own);
@@ -409,10 +421,10 @@ export function sceneCssProblems(
 				const lead = inner.combinators[0]?.symbol.trim();
 				if (head !== undefined && head.parts.length === 0 && lead !== undefined) combinator = wider(combinator, lead);
 			}
-			steps.push({ outer: rest === null ? compound : null, combinator });
+			steps.push({ element: sceneAt(compound, index) ? compound : null, combinator });
 			for (const inner of inners) {
 				inner.compounds.slice(1).forEach((_, at) => {
-					steps.push({ outer: null, combinator: inner.combinators[at]?.symbol.trim() ?? '' });
+					steps.push({ element: null, combinator: inner.combinators[at]?.symbol.trim() ?? '' });
 				});
 			}
 		});
@@ -433,7 +445,7 @@ export function sceneCssProblems(
 			const downward = step.combinator === '' || step.combinator === '>';
 			const inside: boolean = place === 'top' || place === 'deep';
 			const deep: boolean = (inside && downward) || place === 'deep';
-			if (step.outer === null || isUnscoped(step.outer)) {
+			if (step.element === null) {
 				if (!deep) return true;
 				place = 'deep';
 			} else {

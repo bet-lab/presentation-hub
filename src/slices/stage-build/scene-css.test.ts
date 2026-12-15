@@ -208,7 +208,14 @@ describe('sceneCssProblems', () => {
 				'.root :global.x + p { color: red; }',
 				'.root :global ~ p { color: red; }',
 				'.root :global(> p) { color: red; }',
-				':global .a { color: red; }'
+				':global .a { color: red; }',
+				// 괄호 없는 :global 블록 안의 규칙은 & 밖의 요소가 모두 전역이다(.root { body & + p } 는 body .root + p)
+				'.root :global { body & + p { color: red; } }',
+				'.root { :global { body & ~ p { color: red; } } }',
+				'.root :global { .y& p { color: red; } }',
+				'.root :global { .y& + p { color: red; } }',
+				// :global() 블록 안의 규칙에는 범위가 붙는다(body.svelte-… .root .x + p.svelte-…)
+				'.root :global(.x) { body & + p { color: red; } }'
 			)
 		);
 		expect(brief(check(sheet))).toEqual([
@@ -225,7 +232,10 @@ describe('sceneCssProblems', () => {
 			['global', '.root :global+ p', 22],
 			['global', '.root :global.x + p', 23],
 			['global', '.root :global ~ p', 24],
-			['global', ':global .a', 26]
+			['global', ':global .a', 26],
+			['global', 'body :is(.root :global) + p', 27],
+			['global', 'body :is(.root :global) ~ p', 28],
+			['global', '.y:is(.root :global) + p', 30]
 		]);
 	});
 
