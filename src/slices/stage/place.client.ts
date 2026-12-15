@@ -8,7 +8,8 @@ import { SettleCancelled, SettleFailed, SettleTimedOut, Settled, type SettleResu
 import { canvasesIn, loseWebGLContexts } from './webgl.client.ts';
 
 // 장면 하나를 무대에 놓는 일의 조각. load 길과 덱 길이 함께 쓴다.
-// 청크를 불러 장면 id 를 보고 장면 스타일을 걸어 다 읽히기를 기다린다(prepareScene), 놓은 장면을 거둔다(removePlaced. 올라오지
+// 청크를 불러 장면 id 를 보고 장면 스타일을 걸어 다 읽히기를 기다린다(prepareScene. load 길은 그 사이에 테마를 걸려고 importScene 과
+// styleScene 으로 나눠 부른다), 놓은 장면을 거둔다(removePlaced. 올라오지
 // 못한 장면의 틀은 discardFrame), 준비됨(settle)의 결과로 답한다(answerSettle). 장면을 내리는 길은 이 둘뿐이고, 둘 다 그 틀 안
 // 캔버스의 WebGL 컨텍스트를 놓는다.
 
@@ -78,9 +79,29 @@ const attachStyles = async (o: PlaceOptions, scene: SceneChunks, signal: AbortSi
  * 뗀다)
  */
 export async function prepareScene(o: PlaceOptions, scene: SceneChunks, signal: AbortSignal): Promise<Prepared | null> {
+	const module = await importScene(o, scene, signal);
+	return module === null ? null : styleScene(o, scene, module, signal);
+}
+
+/**
+ * prepareScene 의 앞 절반: 장면 청크를 불러 장면 id 를 본다. 문서는 바꾸지 않는다. 그 일을 그만두었으면 null 이다. 불러오지 못하거나
+ * 장면이 다르면 던진다
+ */
+export async function importScene(o: PlaceOptions, scene: SceneChunks, signal: AbortSignal): Promise<SceneModule | null> {
 	const module = readSceneModule(await o.importChunk(scene.js.href));
 	if (signal.aborted) return null;
 	if (module === null) throw new Error('장면 청크가 mount 와 configureMedia 함수를 내보내지 않는다');
+	sameSceneOrThrow(module, scene.name);
+	return module;
+}
+
+/**
+ * prepareScene 의 뒤 절반: 불러온 장면의 스타일을 걸어 다 읽히기를 기다리고 장면 id 를 다시 본다. 그 일을 그만두었으면 건 스타일을
+ * 떼고 null 이다. 읽지 못하거나 장면이 다르면 건 스타일을 떼고 던진다
+ */
+export async function styleScene(o: PlaceOptions, scene: SceneChunks, module: SceneModule, signal: AbortSignal): Promise<Prepared | null> {
+	if (signal.aborted) return null;
+	// 불러온 뒤 다른 일(테마 걸기)을 기다렸을 수 있어, 스타일을 걸기 바로 앞에서 다시 본다
 	sameSceneOrThrow(module, scene.name);
 	const links = await attachStyles(o, scene, signal);
 	if (links === null) return null;

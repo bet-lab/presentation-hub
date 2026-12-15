@@ -411,8 +411,8 @@ describe('플레이어', () => {
 		expect(player.replies).toEqual([{ type: 'mounted', seq: 1, scene: 'a' }]);
 		expect(themeRootOf(player.root).getAttribute('data-theme')).toBe('default');
 		expect(themeRootOf(player.root).textContent).toBe('a:제목');
-		// 장면을 먼저 불러오고(장면 스타일) 그 뒤에 테마를 건다
-		expect(stylesheets()).toEqual([`${ORIGIN}${GEN}/assets/a.css`, `${ORIGIN}${DEFAULT_THEME.css}`]);
+		// 장면 청크를 불러온 뒤 테마를 걸고, 그 뒤에 장면 스타일을 건다
+		expect(stylesheets()).toEqual([`${ORIGIN}${DEFAULT_THEME.css}`, `${ORIGIN}${GEN}/assets/a.css`]);
 		expect(themeStyles()).toEqual([{ href: `${ORIGIN}${DEFAULT_THEME.css}`, theme: 'default' }]);
 		expect(fonts).toEqual(DEFAULT_THEME.fonts.map((font) => `${ORIGIN}${font}`));
 		// 테마 스타일과 글꼴의 한도 타이머는 다 거뒀다
@@ -516,6 +516,33 @@ describe('플레이어', () => {
 		expect(themeStyles()).toEqual([{ href: themeCss, theme: 'default' }]);
 		expect(player.imported).toEqual([`${ORIGIN}${GEN}/scenes/a.js`, `${ORIGIN}${GEN}/scenes/b.js`]);
 		expect(timers.pending()).toBe(0);
+	});
+
+	it('테마를 기다리는 동안에는 새 장면의 스타일을 문서에 걸지 않고, 테마가 정해진 뒤에 걸어 올린다', async () => {
+		const timers = manualTimers();
+		const themeCss = `${ORIGIN}${DEFAULT_THEME.css}`;
+		const theme = deferred<void>();
+		const player = startFake(
+			{ [`${ORIGIN}${GEN}/scenes/a.js`]: fakeScene('a'), [`${ORIGIN}${GEN}/scenes/b.js`]: fakeScene('b') },
+			(link) => (link.href === themeCss && player.replies.length > 0 ? theme.promise : Promise.resolve()),
+			{ fontLoaded: async () => {}, after: timers.after }
+		);
+		player.send(loadMessage(1, 'a', `${GEN}/scenes/a.js`, { css: [`${GEN}/assets/a.css`] }));
+		await settle();
+		expect(player.replies).toEqual([{ type: 'mounted', seq: 1, scene: 'a' }]);
+
+		player.send(loadMessage(2, 'b', `${GEN}/scenes/b.js`, { css: [`${GEN}/assets/b.css`], theme: DEFAULT_THEME }));
+		await settle();
+		// 테마 스타일이 읽히기를 기다리는 동안: 그리던 장면과 그 스타일만 있고, 새 장면의 스타일은 아직 없다
+		expect(player.imported).toContain(`${ORIGIN}${GEN}/scenes/b.js`);
+		expect(stylesheets()).toEqual([`${ORIGIN}${GEN}/assets/a.css`, themeCss]);
+		expect(themeRootOf(player.root).textContent).toBe('a:제목');
+
+		theme.resolve();
+		await settle();
+		expect(player.replies.at(-1)).toEqual({ type: 'mounted', seq: 2, scene: 'b' });
+		expect(stylesheets()).toEqual([themeCss, `${ORIGIN}${GEN}/assets/b.css`]);
+		expect(themeRootOf(player.root).getAttribute('data-theme')).toBe('default');
 	});
 
 	it('새 세대의 장면을 불러오지 못하면 그리던 장면도 앞 세대의 테마 스타일도 그대로 두고 failed 로 답한다', async () => {
