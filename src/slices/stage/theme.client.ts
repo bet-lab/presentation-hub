@@ -48,8 +48,8 @@ export type ThemeStyles = {
 	 * load 길이 쓴다. apply 와 같은 차례로 테마를 정하되, 문서에서 효력이 있는 스타일은 바꾸지 않고 새 스타일을 읽어 둔다. 장면을 올리는
 	 * 순간에 commit 으로 바꾸고, 올리지 않고 그만두면 discard 로 읽어 둔 것을 거둔다. 그만두라는 신호가 오면 기다림을 거두고, 이 일이
 	 * 읽어 둔 것을 거둔 뒤 테마 없는 결과로 끝난다. 문서에 거는 일이나 한도에 걸린 글꼴을 떼는 일이 던지면 읽어 둔 것을 거두고 거절한다.
-	 * apply 와 달리 스타일이 한도(THEME_STYLE_TIMEOUT_MS) 안에 읽히지 않으면 읽지 못한 스타일처럼 다음 후보로 간다(장면은 테마 없이라도
-	 * 올린다). 그 스타일은 떼고, 그 주소를 읽지 못한 것으로 기억하지는 않는다(다음에 고르면 다시 건다).
+	 * apply 와 달리 스타일이 한도(THEME_STYLE_TIMEOUT_MS) 안에 읽히지 않으면 읽지 못한 스타일처럼 다음 테마(default, 그다음
+	 * 테마 없음)로 간다(장면은 테마 없이라도 올린다). 그 스타일은 떼고, 그 주소를 읽지 못한 것으로 기억하지는 않는다(다음에 고르면 다시 건다).
 	 */
 	prepare(chosen: ThemeName, library: ThemeLibrary, signal: AbortSignal): Promise<PreparedTheme>;
 	/**
@@ -393,7 +393,7 @@ export function createThemeStyles(o: ThemeStyleOptions): ThemeStyles {
 					// 없으면 이 장치가 그린 화면에 그 이름을 단 테마 뿌리가 없어, 효력이 있어도 그리던 장면에 닿지 않는다
 					const attached = attach(files, slot, signal, slot.shown !== null, hold(slot));
 					// 이미 정해진 스타일도 한 차례 뒤에 잇는다(걸기는 늘 부른 차례 뒤에 끝난다)
-					// 한도에 걸린 스타일은 읽지 못한 스타일처럼 다음 후보로 간다
+					// 한도에 걸린 스타일은 읽지 못한 스타일처럼 다음 테마로 간다
 					const sheet =
 						'waiting' in attached
 							? await untilRead(files, attached.slot, attached.waiting, signal, () => null)
