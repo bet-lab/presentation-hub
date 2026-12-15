@@ -1,7 +1,7 @@
 import { spawn } from 'node:child_process';
 import { mkdtemp, readdir, readFile, realpath, rm, stat } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { hubRootFrom } from '../../platform/settings.server.ts';
 import { buildGeneration } from './builder.server.ts';
@@ -9,19 +9,26 @@ import {
 	BuildFailed,
 	BuildPassed,
 	NoSceneSources,
+	NothingToDraw,
 	OutsideContentFolder,
+	ScenesFailed,
+	ScenesNotRun,
+	ScenesPassed,
 	TsconfigMissing,
 	TypesFailed,
 	TypesPassed,
 	type BuildStep,
+	type DrawStep,
 	type TypeStep
 } from './content-check.model.ts';
-import { Detail, FsPath, InvalidPath, SceneName } from './generation.values.ts';
-import type { ListScenes, ThemeContractJson } from './ports.ts';
+import { Detail, FsPath, InvalidPath, SceneName, type JsonValue, type ManifestJson } from './generation.values.ts';
+import type { BuiltGenerationJson } from './generation.wire.ts';
+import type { CheckScenes, ListScenes, SceneCheckInputJson, SceneCheckJson, ThemeContractJson } from './ports.ts';
 
-// 내용 폴더에서 돌리는 검사(.hub/check). 허브의 빌더로 그 폴더를 빌드하고(금지한 API, import 규칙, 컴파일),
-// 그 폴더의 tsconfig.json 으로 허브의 svelte-check 를 돌린다. 3단계의 hub check 가 이것을 대신한다.
-// 허브는 이 모듈의 링크를 푼 자리에서 찾고, 검사할 내용 폴더는 작업 폴더다. 환경 변수로 허브를 찾지 않는다.
+// 내용 폴더에서 돌리는 검사(.hub/check)와 허브에서 돌리는 pnpm check:scenes. 둘 다 허브의 빌더로 내용 폴더를 빌드하고(금지한 API,
+// import 규칙, 컴파일) 그 세대의 장면을 실제 브라우저에 그려 본다(포트 CheckScenes). .hub/check 는 그 폴더의 tsconfig.json 으로
+// 허브의 svelte-check 도 돌린다. 3단계의 hub check 가 이것을 대신한다.
+// 허브는 이 모듈의 링크를 푼 자리에서 찾고, .hub/check 가 검사할 내용 폴더는 작업 폴더다. 환경 변수로 허브를 찾지 않는다.
 
 const TSCONFIG = 'tsconfig.json';
 const SCENES = 'scenes';
@@ -44,31 +51,135 @@ async function contentFolderOf(cwd: string, self: string): Promise<string | Outs
 	return linked !== null && linked === (await realpath(self)) ? real : new OutsideContentFolder(fsPath(real));
 }
 
+/** JSON 값인지 본다. preview.json 을 읽은 값이라 늘 JSON 이고, 여기서는 타입으로 굳힌다 */
+function isJsonValue(raw: unknown): raw is JsonValue {
+	if (raw === null || typeof raw === 'string' || typeof raw === 'boolean') return true;
+	if (typeof raw === 'number') return Number.isFinite(raw);
+	if (Array.isArray(raw)) return raw.every(isJsonValue);
+	return typeof raw === 'object' && Object.values(raw).every(isJsonValue);
+}
+
+/** 세대의 목록을 그려 보는 검사가 받는 꼴로 옮긴다. 미리보기가 JSON 값이 아니면 세대를 만든 쪽의 결함이라 던진다 */
+function manifestToDraw(manifest: ManifestJson): SceneCheckInputJson['manifest'] {
+	const scenes: SceneCheckInputJson['manifest']['scenes'] = {};
+	for (const [id, scene] of Object.entries(manifest.scenes)) {
+		if (!isJsonValue(scene.preview)) throw new Error(`세대의 목록에 적힌 미리보기가 JSON 값이 아니다: ${id}`);
+		scenes[id] = { js: scene.js, css: scene.css, preview: scene.preview, meta: scene.meta };
+	}
+	return { id: manifest.id, player: manifest.player, scenes, themes: manifest.themes };
+}
+
+const failureLine = (f: SceneCheckJson['failures'][number]): Detail =>
+	Detail.of(
+		`[${f.rule}] ${f.scene}${f.canvas === null ? '' : `(${f.canvas})`}: ${f.message}${f.image === null ? '' : ` 화면: ${f.image}`}`
+	);
+
+/** 그려 볼 장면의 id 와, 그 가운데 장면 폴더에 preview.json 을 둔 장면의 id */
+type PickedScenes = { scenes: string[]; withPreviewFile: string[] };
+
+/** 세대에서 그려 볼 장면을 고른다. 고르지 못하면 던진다 */
+type PickScenes = (built: BuiltGenerationJson) => Promise<PickedScenes>;
+
 /**
- * 허브의 빌더로 내용 폴더를 빌드한다. 세대는 이번 검사만의 임시 캐시에 쓰고 끝나면 지운다.
+ * preview.json 을 두었는데 그려 보지 않고 건너뛴 장면. 세대의 목록은 값이 null 인 preview.json 과 없는 미리보기를 가르지
+ * 않으므로, 장면 목록이 본 파일로 가른다. 건너뛴 통과로 두지 않고 그리지 못한 장면으로 적는다
+ */
+const nullPreviews = (picked: PickedScenes, skipped: readonly string[]): SceneCheckJson['failures'] =>
+	skipped
+		.filter((id) => picked.withPreviewFile.includes(id))
+		.map((scene) => ({
+			scene,
+			rule: 'render-failed',
+			canvas: null,
+			message: '미리보기(preview.json)의 값이 null 이다. 미리보기는 칸 이름을 열쇠로 둔 JSON 객체다',
+			image: null
+		}));
+
+/**
+ * 세대의 장면을 그려 본다. pickScenes 가 그려 볼 장면을 고른다. 그려 볼 장면이 없으면 브라우저를 띄우지 않고 통과한다.
+ * 장면을 고르지 못하거나 검사를 돌리지 못하면(브라우저를 띄우지 못했다 등) 던지지 않고 그 까닭을 결과로 돌려준다
+ */
+async function drawStep(
+	built: BuiltGenerationJson,
+	pickScenes: PickScenes,
+	contentRoot: string,
+	checkScenes: CheckScenes
+): Promise<DrawStep> {
+	try {
+		const picked = await pickScenes(built);
+		const { scenes } = picked;
+		const result = await checkScenes({ generationDir: built.dir, manifest: manifestToDraw(built.manifest), scenes, contentRoot });
+		const failures = [...result.failures, ...nullPreviews(picked, result.skipped)];
+		if (failures.length > 0) return new ScenesFailed(failures.map(failureLine));
+		if (!result.ok) throw new Error('그려 보는 검사가 찾은 것 없이 실패를 알렸다');
+		const skipped = new Set(result.skipped);
+		return new ScenesPassed(
+			scenes.filter((id) => !skipped.has(id)).map((id) => SceneName.of(id)),
+			result.skipped.map((id) => SceneName.of(id))
+		);
+	} catch (error) {
+		return new ScenesNotRun(Detail.of(error instanceof Error ? error.message : String(error)));
+	}
+}
+
+/**
+ * 허브의 빌더로 내용 폴더를 빌드하고, 성공하면 그 세대의 장면을 그려 본다. 세대는 이번 검사만의 임시 캐시에 쓰고 끝나면 지운다.
+ * 그려 보는 검사는 세대 폴더의 파일을 읽으므로 지우기 전에 끝까지 기다린다.
  * 설치와 Vite 의 기록은 표준 오류로 간다. 세대 빌드는 테마 정적 검사에 걸린 테마를 빼고 성공하지만, 이 검사는 그것도
  * 실패로 센다(작성자가 고칠 것이다).
  */
-async function buildStep(
+async function buildAndDraw(
 	hubRoot: string,
 	contentRoot: string,
 	listScenes: ListScenes,
-	themeContract: ThemeContractJson
-): Promise<BuildStep> {
+	themeContract: ThemeContractJson,
+	pickScenes: PickScenes,
+	checkScenes: CheckScenes
+): Promise<[BuildStep, DrawStep]> {
 	const cacheDir = await mkdtemp(join(await realpath(tmpdir()), 'ph-check-'));
 	try {
 		const result = await buildGeneration({ hubRoot, contentRoot, cacheDir }, listScenes, themeContract);
 		if (result.ok && result.themeErrors.length > 0) {
-			return new BuildFailed(result.themeErrors.map((e) => Detail.of(`[${e.rule}] 테마 ${e.theme}: ${e.message}`)));
+			return [
+				new BuildFailed(result.themeErrors.map((e) => Detail.of(`[${e.rule}] 테마 ${e.theme}: ${e.message}`))),
+				new NothingToDraw()
+			];
 		}
-		if (result.ok) return new BuildPassed(Object.keys(result.manifest.scenes).map((id) => SceneName.of(id)));
-		return new BuildFailed(
-			result.errors.map((e) => Detail.of(`[${e.rule}]${e.scene === null ? '' : ` ${e.scene}:`} ${e.message}`))
-		);
+		if (result.ok) {
+			return [
+				new BuildPassed(Object.keys(result.manifest.scenes).map((id) => SceneName.of(id))),
+				await drawStep(result, pickScenes, contentRoot, checkScenes)
+			];
+		}
+		return [
+			new BuildFailed(result.errors.map((e) => Detail.of(`[${e.rule}]${e.scene === null ? '' : ` ${e.scene}:`} ${e.message}`))),
+			new NothingToDraw()
+		];
 	} finally {
 		await rm(cacheDir, { recursive: true, force: true });
 	}
 }
+
+const EXAMPLE_CONTENT = ['examples', 'content'];
+
+/**
+ * 그려 볼 장면을 고른다. 내용 폴더의 장면은 늘 그린다. 허브가 가진 장면은 허브의 예제 내용(examples/content)을 볼 때만 그린다:
+ * 그 장면들의 미리보기는 예제 내용의 매체를 가리키므로, 다른 내용 폴더에서는 매체가 없어 그릴 수 없다.
+ * 장면 목록을 읽지 못하면 던진다(그릴 것이 없는 통과로 두지 않는다). 목록에는 있는데 세대에 없는 장면은 빼지 않고 넘겨,
+ * 그려 보는 검사가 그 장면의 실패로 적게 한다
+ */
+const scenesToDraw =
+	(hubRoot: string, contentRoot: string, listScenes: ListScenes): PickScenes =>
+	async () => {
+		const listed = await listScenes({ hubScenes: join(hubRoot, 'src', SCENES), contentScenes: join(contentRoot, SCENES) });
+		if (!listed.ok) throw new Error(`그려 볼 장면을 고르지 못했다. 장면 목록을 읽지 못했다: ${listed.errors.join('; ')}`);
+		const example = await realpath(join(hubRoot, ...EXAMPLE_CONTENT)).catch(() => null);
+		const mine = listed.list.scenes.filter((scene) => example === contentRoot || scene.root === 'content');
+		return {
+			scenes: mine.map((scene) => scene.id),
+			withPreviewFile: mine.filter((scene) => scene.preview !== null).map((scene) => scene.id)
+		};
+	};
 
 /** 허브에 깔린 svelte-check 의 실행 파일. 그 package.json 의 bin 에서 읽는다 */
 async function svelteCheckBin(hubRoot: string): Promise<string> {
@@ -140,6 +251,39 @@ function reportBuild(step: BuildStep): boolean {
 	return unreachable;
 }
 
+/** 그려 보는 갈래의 결과를 알린다. 통과면 true */
+function reportDraw(step: DrawStep): boolean {
+	if (step instanceof ScenesPassed) {
+		const names = (scenes: readonly SceneName[]): string => scenes.map((scene) => scene.text).join(', ');
+		const drawn = step.drawn.length === 0 ? '그려 본 장면 0개' : `그려 본 장면 ${step.drawn.length}개: ${names(step.drawn)}`;
+		const skipped =
+			step.skipped.length === 0
+				? ''
+				: `. 미리보기(preview.json)가 없어 그려 보지 않은 장면 ${step.skipped.length}개: ${names(step.skipped)}`;
+		say(
+			step.drawn.length === 0 && step.skipped.length === 0
+				? '그려 보는 검사: 그려 볼 장면이 없다'
+				: `그려 보는 검사: 통과(${drawn}${skipped})`
+		);
+		return true;
+	}
+	if (step instanceof ScenesFailed) {
+		for (const line of step.lines) say(line.text);
+		say(`그려 보는 검사: 실패(찾은 것 ${step.lines.length}건)`);
+		return false;
+	}
+	if (step instanceof ScenesNotRun) {
+		say(`그려 보는 검사: 실패. 검사를 돌리지 못했다: ${step.what.text}`);
+		return false;
+	}
+	if (step instanceof NothingToDraw) {
+		say('그려 보는 검사: 빌드가 실패해 그려 보지 않았다');
+		return false;
+	}
+	const unreachable: never = step;
+	return unreachable;
+}
+
 /** 타입 갈래의 결과를 알린다. 통과면 true */
 function reportTypes(step: TypeStep): boolean {
 	if (step instanceof TypesPassed) {
@@ -164,13 +308,15 @@ function reportTypes(step: TypeStep): boolean {
 
 /**
  * .hub/check 의 본체. moduleUrl 은 빌드한 content-check.js 의 주소이고 cwd 는 내용 폴더다. 테마 계약은 배선이 scene-kit 에서 읽어 넘긴다.
- * 빌드와 타입 검사를 둘 다 돌려 결과를 모두 알린다. 종료 코드를 돌려준다(0 통과, 1 실패, 2 내용 폴더 밖).
+ * 빌드, 그려 보는 검사(그 내용 폴더의 장면만), 타입 검사를 모두 돌려 결과를 모두 알린다. 빌드가 실패하면 그려 보지 않는다.
+ * 종료 코드를 돌려준다(0 통과, 1 실패, 2 내용 폴더 밖).
  */
 export async function contentCheckMain(
 	moduleUrl: string,
 	cwd: string,
 	listScenes: ListScenes,
-	themeContract: ThemeContractJson
+	themeContract: ThemeContractJson,
+	checkScenes: CheckScenes
 ): Promise<number> {
 	const self = fileURLToPath(moduleUrl);
 	const contentRoot = await contentFolderOf(cwd, self);
@@ -181,9 +327,72 @@ export async function contentCheckMain(
 		return 2;
 	}
 	const hubRoot = hubRootFrom(self);
-	const built = reportBuild(await buildStep(hubRoot, contentRoot, listScenes, themeContract));
+	const [build, draw] = await buildAndDraw(
+		hubRoot,
+		contentRoot,
+		listScenes,
+		themeContract,
+		scenesToDraw(hubRoot, contentRoot, listScenes),
+		checkScenes
+	);
+	const built = reportBuild(build);
+	const drawn = reportDraw(draw);
 	const typed = reportTypes(await typeStep(hubRoot, contentRoot));
-	const passed = built && typed;
+	const passed = built && drawn && typed;
 	say(passed ? '.hub/check: 통과' : '.hub/check: 실패');
+	return passed ? 0 : 1;
+}
+
+const CHECK_SCENES_USAGE = '쓰는 법: pnpm check:scenes [--content <내용 폴더>]';
+
+/** 인자에서 내용 폴더를 읽는다. 인자가 없으면 빈 글(허브의 예제 내용), 쓰는 법과 다르면 null 이다 */
+function contentArg(args: readonly string[]): string | null {
+	const [flag, dir, ...rest] = args;
+	if (flag === undefined) return '';
+	if (flag.startsWith('--content=') && dir === undefined && flag !== '--content=') return flag.slice('--content='.length);
+	return flag === '--content' && dir !== undefined && dir !== '' && rest.length === 0 ? dir : null;
+}
+
+/**
+ * pnpm check:scenes 의 본체. 내용 폴더(--content. 없으면 허브의 examples/content)를 허브의 빌더로 빌드하고 그 세대의 장면을 그려
+ * 본다. 허브의 예제 내용을 볼 때는 허브가 가진 장면까지, 다른 내용 폴더를 볼 때는 그 폴더의 장면만 그린다(scenesToDraw).
+ * 상대 경로는 pnpm 을 부른 폴더(INIT_CWD) 기준이고, 그 값이 없으면 작업 폴더 기준이다. 허브는 이 모듈의 자리에서 찾는다.
+ * 종료 코드를 돌려준다(0 통과, 1 실패, 2 쓰는 법).
+ */
+export async function checkScenesMain(
+	args: readonly string[],
+	env: NodeJS.ProcessEnv,
+	cwd: string,
+	moduleUrl: string,
+	listScenes: ListScenes,
+	themeContract: ThemeContractJson,
+	checkScenes: CheckScenes
+): Promise<number> {
+	// pnpm 이 스크립트 이름 뒤의 -- 를 그대로 넘길 수 있다
+	const dir = contentArg(args.filter((arg) => arg !== '--'));
+	if (dir === null) {
+		process.stderr.write(`${CHECK_SCENES_USAGE}\n`);
+		return 2;
+	}
+	const hubRoot = hubRootFrom(fileURLToPath(moduleUrl));
+	const base = env.INIT_CWD !== undefined && env.INIT_CWD !== '' ? env.INIT_CWD : cwd;
+	const given = dir === '' ? join(hubRoot, ...EXAMPLE_CONTENT) : resolve(base, dir);
+	const contentRoot = await realpath(given).catch(() => null);
+	if (contentRoot === null || !(await stat(contentRoot)).isDirectory()) {
+		process.stderr.write(`내용 폴더가 없다: ${given}\n${CHECK_SCENES_USAGE}\n`);
+		return 2;
+	}
+	const [build, draw] = await buildAndDraw(
+		hubRoot,
+		contentRoot,
+		listScenes,
+		themeContract,
+		scenesToDraw(hubRoot, contentRoot, listScenes),
+		checkScenes
+	);
+	const built = reportBuild(build);
+	const drawn = reportDraw(draw);
+	const passed = built && drawn;
+	say(passed ? 'check:scenes: 통과' : 'check:scenes: 실패');
 	return passed ? 0 : 1;
 }

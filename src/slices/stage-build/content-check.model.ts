@@ -41,5 +41,32 @@ export class NoSceneSources {
 	declare private readonly nominal: void;
 }
 
+/** 그려 본 장면에서 찾은 것이 없다. drawn 은 그려 본 장면, skipped 는 미리보기가 없어 그려 보지 않은 장면이다 */
+export class ScenesPassed {
+	declare private readonly nominal: void;
+	constructor(
+		readonly drawn: readonly SceneName[],
+		readonly skipped: readonly SceneName[]
+	) {}
+}
+
+/** 그려 본 장면에서 찾은 것이 있다. lines 는 찾은 것마다 한 줄(규칙, 장면, 캔버스, 글, 남긴 화면)이다 */
+export class ScenesFailed {
+	declare private readonly nominal: void;
+	constructor(readonly lines: readonly Detail[]) {}
+}
+
+/** 그려 보는 검사를 돌리지 못했다(브라우저를 띄우지 못했다 등). what 은 그 까닭이다 */
+export class ScenesNotRun {
+	declare private readonly nominal: void;
+	constructor(readonly what: Detail) {}
+}
+
+/** 빌드가 실패해 그려 볼 세대가 없다 */
+export class NothingToDraw {
+	declare private readonly nominal: void;
+}
+
 export type BuildStep = BuildPassed | BuildFailed;
+export type DrawStep = ScenesPassed | ScenesFailed | ScenesNotRun | NothingToDraw;
 export type TypeStep = TypesPassed | TypesFailed | TsconfigMissing | NoSceneSources;
