@@ -776,19 +776,21 @@ describe('앞뒤 구간의 준비와 실패', () => {
 		expect(stages(h.root)).toContainEqual({ text: 'c:구간2', hidden: true });
 	});
 
-	it('새로 드는 앞뒤 구간의 불러오기가 끝나지 않으면 한도에서 stop-failed(시간 넘김)이고 지금 구간은 그대로 보인다', async () => {
+	it('새로 드는 앞뒤 구간의 불러오기가 끝나지 않으면 한도에서 그 구간을 밝힌 stop-failed 로 한 번 답하고 지금 구간은 그대로 보인다', async () => {
 		const h = start({ chunk: (id) => (id === 'c' ? new Promise(() => {}) : undefined) });
 		h.send(deckMessage(1, 1));
 		await flush();
 		expect(visibleText(h.root)).toEqual(['b:구간1']);
 		expect(h.replies).toEqual([]);
-		expect(h.timers()).toEqual([15_000]);
+		// c 의 불러오기 한도와, 지금 구간을 그린 뒤부터 세는 준비됨의 한도
+		expect(h.timers()).toEqual([15_000, 15_000]);
 		h.elapse();
 		await flush();
 		expect(h.replies).toEqual([
-			{ type: 'stop-failed', seq: 1, at: 1, message: '15초 안에 준비되지 않았다(장면의 준비 약속, 문서의 글꼴, 프레임 둘)' }
+			{ type: 'stop-failed', seq: 1, at: 1, message: expect.stringMatching(/구간 2.*장면 c.*15초 안에 불러오지 못했다/) }
 		]);
 		expect(visibleText(h.root)).toEqual(['b:구간1']);
+		expect(h.timers()).toEqual([]);
 	});
 
 	it('앞뒤 구간을 불러오는 사이 더 새 이동이 오면, 늦게 끝난 불러오기는 구간을 올리지도 스타일을 남기지도 답하지도 않는다', async () => {

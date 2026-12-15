@@ -26,6 +26,12 @@ export type PlaceOptions = {
 	styleLoaded(link: HTMLLinkElement): Promise<void>;
 };
 
+/**
+ * 덱의 구간 하나의 장면을 불러오는 일(청크와 장면 스타일)의 시간 한도(ms). 불러오기를 시작한 때부터 센다. 준비됨의 한도
+ * (SETTLE_TIMEOUT_MS)는 그린 뒤부터 세므로, 그리기 전의 불러오기는 이 한도가 따로 끝낸다
+ */
+export const LOAD_TIMEOUT_MS = 15_000;
+
 export const detachLinks = (links: readonly HTMLLinkElement[]): void => {
 	for (const link of links) link.remove();
 };

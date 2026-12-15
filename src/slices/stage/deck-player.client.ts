@@ -12,6 +12,7 @@ import { deckRejectedJson, errorMessage, noticeJson, sceneInputJson, stopFailedJ
 import { migrateSegment } from './migrate.client.ts';
 import { createStageFrame, mountSceneModule, type MountedSceneModule, type ViewSource } from './mount.client.ts';
 import {
+	LOAD_TIMEOUT_MS,
 	detachLinks,
 	discardFrame,
 	prepareScene,
@@ -154,7 +155,7 @@ type Screen = { readonly message: DeckMessage; readonly theme: ThemeName | NoThe
  * 올리거나 버릴 때 claim 으로 그 떼기를 거둔다
  */
 type Fresh = { readonly prepared: Prepared; claim(): void } | { readonly missing: string } | { readonly error: unknown } | null;
-/** 이동 하나에서 구간 하나를 불러오는 일. fresh 는 끝나면 채운다. used 는 올렸거나 버렸는지다 */
+/** 이동 하나에서 구간 하나를 불러오는 일. fresh 는 끝나면(한도를 넘겨 끝낸 것도) 채우고 promise 도 그때 끝난다. used 는 올렸거나 버렸는지다 */
 type Loading = { readonly promise: Promise<Fresh>; fresh: Fresh | undefined; used: boolean };
 /** 테마: 아직 걸지 않음, 거는 중, 걸었음, 걸다 던짐 */
 type ThemeState = 'unknown' | 'applying' | 'known' | 'failed';
@@ -322,6 +323,11 @@ export function createDeckPlayer(o: DeckPlayerOptions): DeckPlayer {
 		try {
 			const prepared = await prepareScene(place, scene, signal);
 			if (prepared === null) return null;
+			// 불러오기가 끝난 차례와 이 차례 사이에 그 일을 그만뒀을 수 있다. 이미 그만둔 신호에 건 처리는 불리지 않으므로 여기서 뗀다
+			if (signal.aborted) {
+				detachLinks(prepared.links);
+				return null;
+			}
 			// 다른 구간을 기다리는 사이 그 일을 그만두면 이 스타일은 바로 뗀다
 			const drop = (): void => detachLinks(prepared.links);
 			signal.addEventListener('abort', drop, { once: true });
@@ -598,15 +604,41 @@ export function createDeckPlayer(o: DeckPlayerOptions): DeckPlayer {
 		work.tracks.set(index, { pending: new Set([rejected]), gate: null, adopted: false, drew: false });
 	};
 
-	/** 이 이동에서 구간 하나를 불러오기 시작한다. 끝나면 그 이동의 가장 새 프레임을 다시 그린다 */
+	/**
+	 * 이 이동에서 구간 하나를 불러오기 시작한다. 끝나면 그 이동의 가장 새 프레임을 다시 그린다. 한도(LOAD_TIMEOUT_MS) 안에 끝나지 않으면
+	 * 그 불러오기를 그만두게 하고(늦게 온 청크는 버리고 건 장면 스타일은 뗀다) 그 구간을 불러오지 못한 것으로 끝낸다. 준비됨의 한도는
+	 * 그린 뒤부터 세므로, 지금 구간을 그리지 못하게 막는 불러오기는 이 한도가 끝낸다. 그 이동을 그만두면 불러오기도 한도도 거둔다
+	 */
 	const startLoad = (work: MoveWork, draw: SegmentDraw): void => {
-		const promise = load(work.session.message, draw, work.job.signal);
+		// 이 불러오기만 그만두게 하는 신호. 이동을 그만둘 때와 한도를 넘긴 때에 그만둔다. 다 불러온 뒤에도 이동을 그만두면 이 신호로
+		// 알려, 불러 두고 아직 올리지 않은 장면의 스타일을 뗀다(load)
+		const limit = new AbortController();
+		let end: (fresh: Fresh) => void = () => {};
+		const promise = new Promise<Fresh>((resolve) => {
+			end = resolve;
+		});
 		const loading: Loading = { promise, fresh: undefined, used: false };
 		work.loads.set(draw.segment.index.value, loading);
-		void promise.then((fresh) => {
+		let cancelLimit = (): void => {};
+		const giveUp = (): void => {
+			cancelLimit();
+			limit.abort();
+		};
+		const finished = (fresh: Fresh): void => {
+			// 한도를 넘겨 이미 끝낸 불러오기가 늦게 끝났으면 버린다(그 신호로 그만뒀으므로 거리가 없다)
+			if (loading.fresh !== undefined) return;
+			cancelLimit();
 			loading.fresh = fresh;
+			end(fresh);
 			present(work);
+		};
+		cancelLimit = o.effects.after(LOAD_TIMEOUT_MS, () => {
+			limit.abort();
+			const seconds = LOAD_TIMEOUT_MS / 1000;
+			finished({ error: new Error(`장면 ${draw.segment.scene.text} 를 ${seconds}초 안에 불러오지 못했다(장면 청크와 장면 스타일)`) });
 		});
+		work.job.signal.addEventListener('abort', giveUp, { once: true });
+		void load(work.session.message, draw, limit.signal).then(finished);
 	};
 
 	/** 불러왔지만 올리지 않은 거리를 버린다. keep 이 참인 구간은 남긴다 */
