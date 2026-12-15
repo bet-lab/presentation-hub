@@ -144,8 +144,7 @@ const ANIMATION_KEYWORDS = [
  */
 const ALLOWED_AT_RULES = ['import', 'charset', 'namespace', 'layer', 'property'];
 
-/** 원문의 :global 과, 문서 전역 @keyframes 의 앞머리 */
-const GLOBAL_PSEUDO = ':global';
+/** 문서 전역 @keyframes 의 앞머리 */
 const GLOBAL_KEYFRAMES_PREFIX = '-global-';
 /** CSS 모듈이 이름을 주고받는 규칙. 요소를 고르지 않고, 모듈이 아닌 파일에서는 브라우저가 버린다 */
 const ICSS_PSEUDOS = [':import', ':export'];
@@ -377,18 +376,10 @@ export function sceneCssProblems(
 
 	// ---------- 장면 밖 선택자, 전역 @keyframes, @font-face ----------
 
-	/** 원문의 선택자 어딘가에 :global 이 있다 */
-	const mentionsGlobal = (selector: ComplexSelector): boolean =>
-		selector.compounds.some((compound) =>
-			compound.parts.some(
-				(part) =>
-					((part instanceof PseudoPart || part instanceof FunctionalPseudoPart) && part.name === GLOBAL_PSEUDO) ||
-					(part instanceof FunctionalPseudoPart && part.selectors.some(mentionsGlobal))
-			)
-		);
 	/**
 	 * Svelte 가 낸 CSS 에서 장면 밖에 닿을 수 있는 선택자를 찾는다. Svelte 가 범위를 붙이지 않은 요소는 장면 밖일 수 있다고 본다.
-	 * 원문은 메시지를 가르는 데만 본다(:global 을 썼는지)
+	 * :global 을 썼는지와 상관없이 한 가지 문제로 알린다(낸 규칙을 원문 규칙에 줄로 맞추면 한 줄에 규칙이 여럿이거나 Svelte 가
+	 * 줄바꿈을 지운 꼴에서 틀린다)
 	 */
 	const outsideProblems = (sheet: SvelteStyleSheet, css: ThemeSheet): void => {
 		const file = sheet.file;
@@ -455,18 +446,11 @@ export function sceneCssProblems(
 			CssText.of(selector.text.replaceAll(`:where(.${scope})`, '').replaceAll(`.${scope}`, ''));
 		const reported = new Set<string>();
 		for (const rule of compiled.styleRules) {
-			// 낸 CSS 는 원문을 제자리에서 고친 것이라 같은 줄의 원문 규칙이 그 규칙이다
-			const written = css.styleRules.filter((source) => source.line.number === rule.line.number);
-			const usesGlobal = written.some((source) => source.selectors.some(mentionsGlobal));
 			for (const selector of rule.selectors.filter((selector) => depthsOf(selector) === null)) {
 				const key = `${rule.line.number}\n${selector.text}`;
 				if (reported.has(key)) continue;
 				reported.add(key);
-				problems.push(
-					usesGlobal
-						? new SceneCssGlobalOutside(scene, file, rule.line, shown(selector))
-						: new SceneCssSelectorOutside(scene, file, rule.line, shown(selector))
-				);
+				problems.push(new SceneCssGlobalOutside(scene, file, rule.line, shown(selector)));
 			}
 		}
 	};

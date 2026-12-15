@@ -161,8 +161,9 @@ export class SceneCssKeyframesIndirect {
 }
 
 /**
- * :global 을 쓴 선택자가 Svelte 가 범위를 붙인 뒤에도 장면 밖의 요소를 고를 수 있다(범위가 붙지 않은 요소가 맨 앞이거나,
- * 장면 맨 위 요소의 형제다). selector 는 Svelte 가 낸 선택자에서 범위 클래스를 뺀 것이다
+ * Svelte 파일의 선택자가 Svelte 가 범위를 붙인 뒤에도 장면 밖의 요소를 고를 수 있다(범위가 붙지 않은 요소가 맨 앞이거나,
+ * 장면 맨 위 요소의 형제다). :global 을 썼는지와 상관없다(:root, :host, ::view-transition-* 도 여기다).
+ * selector 는 Svelte 가 낸 선택자에서 범위 클래스를 뺀 것이다
  */
 export class SceneCssGlobalOutside {
 	declare private readonly nominal: void;
@@ -175,9 +176,8 @@ export class SceneCssGlobalOutside {
 }
 
 /**
- * :global 없이도 장면 밖의 요소를 고를 수 있는 선택자. Svelte 파일에서는 Svelte 가 범위를 붙이지 않는 선택자(:root, :host,
- * ::view-transition-*)이고, selector 는 Svelte 가 낸 선택자에서 범위 클래스를 뺀 것이다. 장면 폴더의 .css 파일에서는
- * 첫 복합 선택자에 클래스가 없는 선택자(body, h1, *, :root)이고, selector 는 적힌 그대로다
+ * 장면 폴더의 .css 파일에서 장면 밖의 요소를 고를 수 있는 선택자. 첫 복합 선택자에 클래스가 없는 선택자(body, h1, *, :root)이고,
+ * selector 는 적힌 그대로다
  */
 export class SceneCssSelectorOutside {
 	declare private readonly nominal: void;

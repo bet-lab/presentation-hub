@@ -514,12 +514,20 @@ describe('장면 밖에 닿는 선택자', () => {
 		expect(brief(problems)).toEqual([]);
 	});
 
-	it(':global 없이 장면 밖에 닿는 선택자는 따로 알린다', async () => {
+	it('Svelte 파일의 장면 밖 선택자는 :global 을 썼는지와 상관없이 한 가지로 알린다', async () => {
 		const problems = await checkScene(SCOPE_MARKUP, lines(':root { --scene-x: 1px; }', ':is(:root) :global(p) { color: red; }'));
 		expect(brief(problems)).toEqual([
-			['selector', ':root', 4],
+			['global', ':root', 4],
 			['global', ':is(:root) p', 5]
 		]);
+		// 한 줄에 규칙이 여럿이거나 Svelte 가 선택자 사이의 줄바꿈을 지워도 같은 알림이다
+		const oneLine = await checkScene(SCOPE_MARKUP, ':global(body) { color: red; } :root { color: red; }');
+		expect(brief(oneLine)).toEqual([
+			['global', 'body', 4],
+			['global', ':root', 4]
+		]);
+		const joined = await checkScene(SCOPE_MARKUP, lines('.root', ':global { p { color: blue; } }', ':root { color: red; }'));
+		expect(brief(joined).map(([kind, selector]) => [kind, selector])).toEqual([['global', ':root']]);
 	});
 });
 

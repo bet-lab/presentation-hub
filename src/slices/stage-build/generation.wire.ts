@@ -397,7 +397,8 @@ const sceneCssJson = (problem: SceneCssProblem, scope: PathScopeJson): BuildErro
 			scene,
 			message:
 				`${at} 의 선택자가 장면 밖의 요소를 고를 수 있다(Svelte 가 낸 선택자: ${problem.selector.text}). ` +
-				':global 은 장면의 요소 아래에서만 쓴다(.root :global(.x)).'
+				'선택자는 장면의 요소(클래스)에서 시작하고, :global 은 장면의 요소 아래에서만 쓴다(.root :global(.x)). ' +
+				':root·:host 에 적던 것은 장면 뿌리 요소에 적는다.'
 		};
 	}
 	if (problem instanceof SceneCssSelectorOutside) {
