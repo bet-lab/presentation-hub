@@ -163,7 +163,8 @@ test.describe('무대', () => {
 		{ width: 641, height: 361 }
 	];
 
-	test('기기 픽셀 비율 1·2·3 에서 캔버스 밖으로 넘친 요소가 없다', async ({ browser }) => {
+	// 1px 이하의 자름은 넘침으로 치지 않는다(무대의 크기를 기기 픽셀에 맞추며 생긴다)
+	test('기기 픽셀 비율 1·2·3 에서 무대가 창 안에 들고 창이 스크롤되지 않으며, 캔버스의 비를 지키고 가장자리가 기기 픽셀 격자에 놓인다', async ({ browser }) => {
 		for (const dpr of [1, 2, 3]) {
 			const context = await browser.newContext({ deviceScaleFactor: dpr, viewport: { width: 1280, height: 900 } });
 			try {
@@ -229,8 +230,11 @@ test.describe('무대', () => {
 	// Chrome 은 살아 있는 컨텍스트가 한도를 넘으면 경고를 적고 가장 오래된 것을 잃게 한다. 놓은(WEBGL_lose_context) 컨텍스트는 세지 않는다.
 	// WebKit 은 놓은 컨텍스트도 쓰레기 수거가 거둘 때까지 센다. 그래서 놓아도 한도를 넘으면 가장 오래된 것을 거두며 적는다. 다만 무대가
 	// 놓았으면 그 가장 오래된 것은 이미 놓은 컨텍스트라 「이미 잃었다」 가 함께 적힌다(놓지 않으면 그 줄 없이 아직 놓지 않은 컨텍스트를
-	// 거둔다). WebKit 쪽은 그 짝만 있는지와, 스무 번 뒤에도 새 장면이 컨텍스트를 얻는지를 본다
-	test('webgl-probe 를 스무 번 올렸다 내려도 콘솔에 WebGL 컨텍스트 경고가 없다', async ({ page, browserName }) => {
+	// 거둔다). WebKit 쪽은 그 짝만 있는지와, 스무 번 옮긴 뒤에도 새 장면이 컨텍스트를 얻는지를 본다
+	test('webgl-probe 의 두 구간을 스무 번 옮기며 마흔 번 올렸다 내려도 WebGL 컨텍스트 경고가 Chrome 에는 없고 WebKit 에는 정해진 짝으로만 있다', async ({
+		page,
+		browserName
+	}) => {
 		const messages: string[] = [];
 		const listen = (message: ConsoleMessage): void => {
 			if (/webgl/i.test(message.text())) messages.push(`[${message.type()}] ${message.text()}`);
