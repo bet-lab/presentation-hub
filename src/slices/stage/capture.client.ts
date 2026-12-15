@@ -8,7 +8,8 @@ import { SettleFailed, type SettleTimedOut } from './ready.model.ts';
 // - ready(): 지금 이동의 준비됨을 기다린다. 그 이동이 닿으면 끝나고, 이미 닿았으면 바로 끝난다. 기다리는 사이 더 새 이동이 오면 그
 //   이동을 이어 기다린다(앞 이동의 준비됨은 취소되어 답이 없다).
 // 거절은 모두 Error 이고 name 이 까닭의 이름, message 가 한국어 글이다:
-// - no-deck: 연 덱이 없다(아직 열지 않았다, load 가 덱을 내렸다, 플레이어를 닫았다).
+// - no-deck: 연 덱이 없다(아직 열지 않았다, load 가 덱을 내렸다, 플레이어를 닫았다). embed 문서에서 허브가 다른 deck 을 보내 덱을
+//   갈아 끼워도 앞 덱을 내린 것이라, 그때 기다리던 seek·ready 는 이 이름으로 끝난다.
 // - deck-rejected: 덱을 펴지 못했거나 재생과 어긋나 덱을 내렸다. message 는 그 까닭이다.
 // - seek-out-of-range: at 이 0 이상의 정수가 아니거나 덱의 정지 자리 밖이다. 재생에 넣지 않는다.
 // - seek-superseded: 그 seek 의 이동이 화면을 두기 전에 더 새 이동이 왔다.
@@ -116,7 +117,13 @@ export function createCaptureWindow(o: CaptureOptions): { window: DeckWindow; wa
 					}
 					const before = move;
 					// 재생에 넣으면 그 차례 안에 새 이동이 시작한다(began). 기다릴 것이 없으면 화면도 그 차례 안에 놓인다
-					if (!o.seek(at) || move === before) {
+					const fed = o.seek(at);
+					// 그 차례 안에 재생과 어긋나 덱을 내렸으면(이동을 시작하기 전이든 뒤든) 그 까닭으로 거절한다
+					if (none !== null) {
+						reject(none);
+						return;
+					}
+					if (!fed || move === before) {
 						reject(failure('seek-out-of-range', `자리 ${at} 으로 건너뛰지 못했다`));
 						return;
 					}

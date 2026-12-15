@@ -17,6 +17,7 @@ import {
 	stops,
 	themeRoot,
 	updatingScene,
+	type FakePlayback,
 	type Harness,
 	type Input
 } from './deck-player-harness.client.ts';
@@ -174,6 +175,19 @@ describe('캡처 창구: ready', () => {
 		const waiting = watch(h.deck.ready());
 		await flush();
 		expect(waiting.end).toEqual({ name: 'ready-failed', message: '앞뒤 구간 1(장면 b)이 준비되지 못했다: 그림을 받지 못했다' });
+		expect(themeRoot(h.root).textContent).toBe('a:하나');
+	});
+
+	it('숨겨 미리 띄울 앞뒤 구간의 불러오기가 한도를 넘어도 그 자리의 실패다. 지금 구간은 그린 대로 보인다', async () => {
+		const h = start({ chunk: (url) => (url.endsWith('/scenes/b.js') ? new Promise(() => {}) : undefined) });
+		h.send(deckMessage(1, { at: 0 }));
+		await flush();
+		const waiting = watch(h.deck.ready());
+		await flush();
+		expect(waiting.end).toBe('pending');
+		h.fire(15_000);
+		await flush();
+		expect(waiting.end).toEqual({ name: 'ready-failed', message: expect.stringMatching(/^앞뒤 구간 1\(장면 b\).*15초 안에 불러오지 못했다/) });
 		expect(themeRoot(h.root).textContent).toBe('a:하나');
 	});
 
@@ -376,6 +390,47 @@ describe('캡처 창구: seek', () => {
 		const waiting = watch(h.deck.ready());
 		await flush();
 		expect(waiting.end).toEqual({ name: 'ready-failed', message: '앞뒤 구간 1(장면 b)이 준비되지 못했다: 그리다 멈췄다' });
+	});
+
+	it('그 이동을 시작한 뒤 재생과 어긋나 덱을 내리면 seek 는 기다리는 채로 남지 않고 deck-rejected 로 거절한다', async () => {
+		const inner = fakePlayback();
+		let broken = false;
+		// 건너뛰기의 프레임을 낸 뒤 맞지 않는 닿은 자리를 낸다: 새 이동은 시작했고, 그 차례 안에 덱을 내린다
+		const playback: FakePlayback = {
+			...inner,
+			stepPlayback: (state, event) => {
+				const result = inner.stepPlayback(state, event);
+				return broken && 'seek' in event ? { ...result, effects: [...result.effects, { arrived: -1 }] } : result;
+			}
+		};
+		const h = start({ playback });
+		h.send(deckMessage(1, { at: 0 }));
+		await flush();
+		broken = true;
+		const sought = watch(h.deck.seek(2));
+		await flush();
+		expect(h.replies.at(-1)).toEqual({ type: 'deck-rejected', seq: 1, message: '재생이 낸 닿은 자리가 맞지 않다: -1' });
+		expect(sought.end).toEqual({ name: 'deck-rejected', message: '재생이 낸 닿은 자리가 맞지 않다: -1' });
+		expect(await nameOf(h.deck.ready())).toBe('deck-rejected');
+	});
+
+	it('그 이동을 시작하기 전에 재생과 어긋나 덱을 내리면 seek 는 자리 밖이 아니라 deck-rejected 로 거절한다', async () => {
+		const inner = fakePlayback();
+		let broken = false;
+		const playback: FakePlayback = {
+			...inner,
+			stepPlayback: (state, event) => {
+				if (broken) throw new TypeError('재생의 상태가 맞지 않다');
+				return inner.stepPlayback(state, event);
+			}
+		};
+		const h = start({ playback });
+		h.send(deckMessage(1, { at: 0 }));
+		await flush();
+		broken = true;
+		const sought = watch(h.deck.seek(2));
+		await flush();
+		expect(sought.end).toEqual({ name: 'deck-rejected', message: '재생이 사건을 받지 못했다: 재생의 상태가 맞지 않다' });
 	});
 });
 
