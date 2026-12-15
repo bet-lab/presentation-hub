@@ -620,7 +620,7 @@ test('끝을 넘는 자리에 멈춰 세워 목록에서 빠진 유한 애니메
 test('앞으로 가는 동안 끝난 유한 애니메이션도, 같은 구간의 앞 자리로 건너뛰면 그 자리를 바로 연 화면과 같다', …)
 test('svelte-transition 장면의 transition:fade 가 getAnimations 에 잡히는지 기록한다', { tag: '@observe' }, …)   // 결과로 정한다. 이 시험만 복사본에 extra-scenes/svelte-transition 을 넣는다
 // tests/e2e/stage.spec.ts — css-motion.spec.ts 처럼 제 허브를 띄운다
-test('기기 픽셀 비율 1·2·3 에서 무대가 창 안에 들고 창이 스크롤되지 않으며, 캔버스의 비를 지키고 가장자리가 기기 픽셀 격자에 놓인다', …)          // 1px 이하 자름(SNAP_PX)을 넘침으로 치지 않는다
+test('기기 픽셀 비율 1·2·3 에서 무대가 창 안에 들고 창이 스크롤되지 않으며, 캔버스의 비를 지키고 창 안에 든 왼쪽·위 가장자리가 기기 픽셀 격자에 놓인다', …)          // 1px 이하 자름(SNAP_PX)을 넘침으로 치지 않는다
 test('webgl-probe 의 두 구간을 스무 번 옮기며 마흔 번 올렸다 내려도 WebGL 컨텍스트 경고가 Chrome 에는 없고 WebKit 에는 정해진 짝으로만 있다', …)
 ```
 
@@ -658,7 +658,7 @@ git add -A && git commit -m "feat: 무대가 구간 셋을 띄우고 준비됨�
 
 **Files:**
 - Create: `src/slices/playback/{millis.values.ts,state.model.ts,step.decide.ts,keys.decide.ts,step.wire.ts,index.ts}` 와 `*.test.ts`. 구현에서 키의 값(`KeyCode`·`PressedKey`·`RepeatedKey`)을 `keys.values.ts` 로 떼었다.
-- Create: `src/slices/stage/{input.client.ts,deck-player.test.ts}`; Modify: `src/slices/stage/deck-player.client.ts`, `src/apps/player/main.ts`. 구현: `deck-player.test.ts` 는 작업 8a에 이미 있었고, 무대의 시험은 작업 4a에서 적은 다섯 파일과 `deck-player-harness.client.ts` 로 나눴다.
+- Create: `src/slices/stage/{input.client.ts,deck-player.test.ts}`; Modify: `src/slices/stage/deck-player.client.ts`, `src/apps/player/main.ts`. 구현: `deck-player.test.ts` 는 작업 8a에 이미 있었고, 무대의 시험은 작업 4a에서 적은 여덟 파일과 `deck-player-harness.client.ts` 로 나눴다.
 - Modify: `tests/e2e/css-motion.spec.ts`(작업 4a의 제 허브와 시험용 페이지를 쓴다). 구현에서 `tests/e2e/stage.spec.ts`(끝까지 다음 키로 가며 정지 자리마다 `stop` 이 차례대로 오는지, 구간을 넘는 다음 키)도 고쳤다.
 - 구현에서 더한 것: 계약 시험 `tests/contract/playback.test.ts`(새 파일. 재생과 무대의 프레임 꼴, `timeline` 이 편 덱을 재생이 끝까지 도는지, 무대가 받는 키를 재생이 모두 사건으로 읽는지, 자동 넘김 대기)와 `tests/contract/easing.test.ts`(두 `ease` 가 모르는 이름과 NaN 을 다르게 다루는 지금의 차이와 무한대 자르기를 고정한다), `tests/contract/player-messages.test.ts`(허브가 보내는 `key` 를 무대가 건너뛰기 종류가 아니라 받은 `code` 를 그대로 실은 키 누름으로 읽는지 본다. 무슨 사건인지는 재생의 `keyCommand` 가 정한다), `tests/contract/playback-fake.test.ts`(무대 시험이 쓰는 재생의 가짜 `stage/playback-fake.client.ts` 와 실제 재생에 같은 사건 열을 넣어 낸 효과를 견준다. 같은 구간 안의 다음은 출발 자리의 시각이나 흐르던 시각을 잇고, 구간을 넘을 때만 도착 자리의 기준 시각에서 출발한다).
 
