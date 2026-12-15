@@ -568,6 +568,72 @@ describe('플레이어', () => {
 		expect(timers.pending()).toBe(0);
 	});
 
+	it('장면 스타일을 다 읽은 뒤 load 로 돌아오기 전에 닫으면, 장면을 올리지 않고 그 스타일을 문서에 남기지 않는다', async () => {
+		const log: string[] = [];
+		const real = fakeScene('a', log);
+		const sceneCss = `${ORIGIN}${GEN}/assets/a.css`;
+		let styled = false;
+		let close = (): void => {};
+		// 장면 스타일을 읽은 뒤 처음 scene.id 를 볼 때(스타일 뒤의 마지막 확인) 닫기를 예약한다
+		const scene = {
+			...real,
+			scene: {
+				get id(): string {
+					if (styled) {
+						styled = false;
+						queueMicrotask(() => close());
+					}
+					return 'a';
+				}
+			}
+		};
+		const player = startFake({ [`${ORIGIN}${GEN}/scenes/a.js`]: scene }, (link) =>
+			link.href === sceneCss
+				? Promise.resolve().then(() => {
+						styled = true;
+					})
+				: Promise.resolve()
+		);
+		close = player.close;
+		player.send(loadMessage(1, 'a', `${GEN}/scenes/a.js`, { css: [`${GEN}/assets/a.css`] }));
+		await settle();
+		expect(log).toEqual([]);
+		expect(player.replies).toEqual([]);
+		expect(player.root.textContent).toBe('');
+		expect(stylesheets()).toEqual([]);
+	});
+
+	it('장면 청크를 불러온 뒤 load 로 돌아오기 전에 닫으면, 테마를 읽지 않는다', async () => {
+		const timers = manualTimers();
+		const real = fakeScene('a');
+		let close = (): void => {};
+		let first = true;
+		const scene = {
+			...real,
+			scene: {
+				get id(): string {
+					if (first) {
+						first = false;
+						queueMicrotask(() => close());
+					}
+					return 'a';
+				}
+			}
+		};
+		// 테마 스타일은 읽히지 않는다(건 것이 있으면 문서에 남아 보인다)
+		const player = startFake(
+			{ [`${ORIGIN}${GEN}/scenes/a.js`]: scene },
+			(link) => (link.dataset.themeStyle === undefined ? Promise.resolve() : new Promise<void>(() => {})),
+			{ fontLoaded: async () => {}, after: timers.after }
+		);
+		close = player.close;
+		player.send(loadMessage(1, 'a', `${GEN}/scenes/a.js`, { theme: DEFAULT_THEME }));
+		await settle();
+		expect(player.replies).toEqual([]);
+		expect(themeStyles()).toEqual([]);
+		expect(timers.pending()).toBe(0);
+	});
+
 	it('테마 칸의 꼴이 틀린 load 는 장면을 불러오지 않고, 틀린 칸을 적은 failed 로 답한다', async () => {
 		const player = startFake({ [`${ORIGIN}${GEN}/scenes/a.js`]: fakeScene('a') });
 		player.send(loadMessage(1, 'a', `${GEN}/scenes/a.js`, { theme: { ...DEFAULT_THEME, css: '/themes/default/t.css' } }));

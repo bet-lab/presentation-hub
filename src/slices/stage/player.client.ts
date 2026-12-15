@@ -35,6 +35,7 @@ import { createStageFrame, mountSceneModule, type MountedSceneModule, type Stage
 import type { Job } from './move-drawing.client.ts';
 import {
 	answerSettle,
+	detachLinks,
 	discardFrame,
 	importScene,
 	removePlaced,
@@ -252,7 +253,8 @@ export function createPlayer(o: PlayerOptions): Player {
 			// 차례: 장면 청크(문서를 바꾸지 않는다) → 테마(효력 없이 읽어 둔다) → 장면 스타일. 청크를 불러오지 못한 load 는 테마를 읽지도
 			// 않고, 테마를 기다리는 동안에는 새 장면의 스타일이 문서에 걸리지 않는다
 			const module = await importScene(place, load.scene, signal);
-			if (module === null) return;
+			// 불러온 차례와 이 차례 사이에 그 일을 그만뒀을 수 있다. 그만뒀으면 테마를 읽지 않는다
+			if (module === null || signal.aborted) return;
 			if (load.theme instanceof ThemeFiles) theme = await loadThemes.prepare(load.theme.name, new ThemeLibrary([load.theme]), signal);
 			if (signal.aborted) {
 				theme?.discard();
@@ -262,6 +264,12 @@ export function createPlayer(o: PlayerOptions): Player {
 			notices = outcome.notices;
 			const prepared = await styleScene(place, load.scene, module, signal);
 			if (prepared === null) {
+				theme?.discard();
+				return;
+			}
+			// 스타일을 다 읽은 차례와 이 차례 사이에 그 일을 그만뒀을 수 있다. 이미 그만둔 신호에 건 처리는 불리지 않으므로 여기서 뗀다
+			if (signal.aborted) {
+				detachLinks(prepared.links);
 				theme?.discard();
 				return;
 			}
