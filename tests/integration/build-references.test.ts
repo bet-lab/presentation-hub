@@ -443,6 +443,14 @@ describe('CSS 에 넣은 SVG 의 주소', () => {
 		expect(await readdir(join(cacheDir, 'generations'))).toEqual([]);
 	});
 
+	it('굽기에서 장면 CSS 의 @font-face src 가 장면 밖 파일을 부르면 장면 경계에서 거절한다', async () => {
+		const root = await content();
+		await put(root, 'outside.woff2', MARK);
+		await withMainCss(root, "@font-face { font-family: Pf; src: url('../../outside.woff2') format('woff2'); }\n.p { font-family: Pf; }");
+		const { cacheDir } = await build(root);
+		expect(await bake(root, cacheDir)).toMatchObject({ ok: false, errors: [{ scene: BAD, rule: 'import-outside-scene-root' }] });
+	});
+
 	it('SVG 에도 나오는 없는 파일을 CSS 에서 직접 부르면 빌드에 실패한다', async () => {
 		const root = await content();
 		await withInlineSvg(root, '<desc>image-set(missing.png)</desc>', 'mask: url(missing.png);');
