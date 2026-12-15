@@ -1,6 +1,6 @@
 # 엔진이 CSS 움직임을 멈추고 맞추는 방식: Chrome과 WebKit
 
-무대는 정지 자리의 기준 화면을 다 그린 뒤(장면의 준비 약속이 끝난 뒤, `stop` 답 앞) 무대 뿌리 안의 움직임을 `getAnimations({ subtree: true })` 로 모은다. `CSSAnimation` 은 `pause()` 한 뒤 `currentTime` 을 그 자리의 기준 시각(ms)에 맞추고, `CSSTransition` 은 `finish()` 한다. 그 밖의 움직임은 건드리지 않는다(`src/slices/stage/animations.client.ts`). 같은 구간 안에서 자리를 옮기면 장면을 다시 올리지 않고 `update` 로 그리므로, 요소와 함께 걸려 있던 애니메이션과 전환이 남는다. 이 방식이 두 엔진에서 성립하는지를 `tests/e2e/css-motion.spec.ts` 가 본다. 성립하지 않으면 CSS 애니메이션을 `animation-play-state: paused` 와 음수 `animation-delay` 로 쓴 것만 허용하는 방식으로 바꿔야 한다(`docs/handbook/domain.md` 「움직임과 시계」).
+무대는 정지 자리의 기준 화면을 다 그린 뒤(구간마다 장면의 준비 약속이 끝난 뒤, `stop` 답 앞) 그 구간의 테마 뿌리 안 움직임을 `getAnimations({ subtree: true })` 로 모은다. `CSSAnimation` 은 `pause()` 한 뒤 `currentTime` 을 그 자리의 기준 시각(ms)에 맞추고, `CSSTransition` 은 `finish()` 한다. 그 밖의 움직임은 건드리지 않는다(`src/slices/stage/animations.client.ts`). 앞으로 재생하는 이동에서는 지금 구간의 애니메이션 가운데 엔진이 멈춘 것만 그 시각에서 다시 흐르게 한다(장면이 멈춰 둔 것은 그대로다). 같은 구간 안에서 자리를 옮기면 장면을 다시 올리지 않고 `update` 로 그리므로, 요소와 함께 걸려 있던 애니메이션과 전환이 남는다. 이 방식이 두 엔진에서 성립하는지를 `tests/e2e/css-motion.spec.ts` 가 본다. 성립하지 않으면 CSS 애니메이션을 `animation-play-state: paused` 와 음수 `animation-delay` 로 쓴 것만 허용하는 방식으로 바꿔야 한다(`docs/handbook/domain.md` 「움직임과 시계」).
 
 ## 무엇을 보는가
 
@@ -20,7 +20,7 @@
 | `호버 transition 이 걸린 채 건너뛰면 끝 상태로 넘긴 화면이다` | 통과. 건너뛴 뒤 같은 요소, `finished`, 남은 움직임 0, `90deg` | 통과. 건너뛴 뒤 같은 요소, `finished`, 남은 움직임 0, `90deg` |
 | `덱 메시지의 at 으로 건너뛴 기준 화면은 애니메이션이 멈춰 있다` | 통과. 네 자리 모두 `paused`, 0·1000·2000·3000 | 통과. 네 자리 모두 `paused`, 0·1000·2000·3000 |
 
-세 시험을 엔진마다 다섯 번씩 거듭 돌려 모두 통과했다(30/30). 두 엔진 모두 `instanceof CSSAnimation`·`instanceof CSSTransition` 으로 두 종류를 갈랐고, 넣은 `currentTime` 이 읽을 때 그대로였다.
+세 시험을 엔진마다 다섯 번씩 거듭 돌려 모두 통과했다(30/30). 같은 파일에는 앞으로 재생의 시험 둘(건너뛴 자리에서 다음 키를 보내면 애니메이션이 기준 시각에서 다시 흐르는지, 끝을 지난 한 번짜리 애니메이션 `css-once` 가 끝난 채 남는지)도 있고 관문의 e2e 로 돈다. 위 표는 관문의 세 시험만 적은 기록이다. 두 엔진 모두 `instanceof CSSAnimation`·`instanceof CSSTransition` 으로 두 종류를 갈랐고, 넣은 `currentTime` 이 읽을 때 그대로였다.
 
 ## 돌리며 본 것
 
