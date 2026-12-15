@@ -91,7 +91,7 @@ const repaintInPage = async (): Promise<void> => {
  * 문서 안에서 돈다. 보이는 구간의 장면이 넘치는 곳을 요소마다 한 줄로 돌려준다. 기준은 보이는 무대(.ph-stage)가 장면에 내준
  * 상자(.ph-theme)다. 그 아래 모든 요소(맨 위 요소 여럿과 그 자손, SVG 요소도)는 캔버스 밖으로 나가지 않으며, 글을 담은 블록은
  * 제 상자 밖으로 글이 넘치지 않는다. 일부러 잘라 보이는 창(overflow 가 visible 이 아닌 조상) 안의 요소는 자리를 재지 않고 글만
- * 본다. 자리는 논리 캔버스 px 로 잰다.
+ * 본다. 보이지 않는 요소(visibility 가 hidden·collapse)는 재지 않는다. 자리는 논리 캔버스 px 로 잰다.
  * 기준 상자가 없거나 캔버스 크기가 아니면 장면이 아니라 허브의 결함이라, 그 까닭을 글 하나로 돌려준다(그 캔버스의 render-failed)
  */
 const overflowsInPage = ({ w, h }: { w: number; h: number }): string | string[] => {
@@ -118,6 +118,9 @@ const overflowsInPage = ({ w, h }: { w: number; h: number }): string | string[] 
 		return `무대가 장면에 내준 상자(.ph-theme)가 캔버스(${w}×${h})와 다르다(${place(whole)})`;
 	}
 	const problems: string[] = [];
+	// 보이지 않는 요소(계산된 visibility 가 hidden·collapse)는 자리도 글도 재지 않는다. 글 너비를 재려고 숨겨 둔 요소가 그렇다.
+	// visibility 는 물려받는 값이라 요소마다 제 값을 본다: 숨긴 조상 안에서 visible 로 되돌린 자손은 잰다
+	const unseen = (el: Element): boolean => ['hidden', 'collapse'].includes(getComputedStyle(el).visibility);
 	// 조상 찾기는 기준 상자에서 멈춘다. 무대 자체가 잘라 보이는 것은 장면이 일부러 잘라 보이는 창이 아니다
 	const cropped = (el: Element): boolean => {
 		for (let p = el.parentElement; p !== null && p !== root; p = p.parentElement) {
@@ -127,6 +130,7 @@ const overflowsInPage = ({ w, h }: { w: number; h: number }): string | string[] 
 		return false;
 	};
 	for (const el of root.querySelectorAll('*')) {
+		if (unseen(el)) continue;
 		const r = at(el);
 		const sized = r.right - r.left > 0 && r.bottom - r.top > 0;
 		if (sized && !cropped(el) && (r.left < -0.5 || r.top < -0.5 || r.right > w + 0.5 || r.bottom > h + 0.5)) {
@@ -136,12 +140,13 @@ const overflowsInPage = ({ w, h }: { w: number; h: number }): string | string[] 
 
 	// 글 상자. 비지 않은 글 마디마다 그 글을 담는 블록(인라인이 아닌 가장 가까운 조상)이다. 글이 <strong>·<span> 같은 인라인
 	// 자손 안에만 있어도 그 블록을 본다. 그보다 위의 조상은 보지 않는다(일부러 움직이는 판이 제 글을 넘는다고 걸리지 않게).
-	// SVG 안의 글은 보지 않는다(그림의 일부다)
+	// SVG 안의 글은 보지 않는다(그림의 일부다). 보이지 않는 글(그 글을 둔 요소가 보이지 않는다)도 보지 않는다
 	const inline = (el: Element): boolean => ['inline', 'contents'].includes(getComputedStyle(el).display);
 	const texts = new Map<HTMLElement, Text[]>();
 	const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
 	for (let node = walker.nextNode(); node !== null; node = walker.nextNode()) {
-		if (!(node instanceof Text) || node.data.trim() === '' || node.parentElement?.closest('svg') !== null) continue;
+		if (!(node instanceof Text) || node.data.trim() === '' || node.parentElement === null) continue;
+		if (node.parentElement.closest('svg') !== null || unseen(node.parentElement)) continue;
 		let holder: Element | null = node.parentElement;
 		while (holder !== null && holder !== root && inline(holder)) holder = holder.parentElement;
 		if (holder instanceof HTMLElement && holder !== root) texts.set(holder, [...(texts.get(holder) ?? []), node]);

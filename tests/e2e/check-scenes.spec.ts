@@ -36,7 +36,19 @@ const once = <T>(make: () => Promise<T>): (() => Promise<T>) => {
 	return () => (made ??= make());
 };
 
-const GOOD_SCENES = ['css-motion', 'lazy-card', 'lerp-card', 'media-card', 'progress-part', 'sample-card', 'small-title', 'srcset-card', 'svg-board'];
+const GOOD_SCENES = [
+	'css-motion',
+	'hidden-measure',
+	'hidden-note',
+	'lazy-card',
+	'lerp-card',
+	'media-card',
+	'progress-part',
+	'sample-card',
+	'small-title',
+	'srcset-card',
+	'svg-board'
+];
 const HUB_SCENES = ['pan-board', 'placeholder', 'title', 'two-column'];
 const PROBE_HEX = PROBE_IMAGE.slice('media:'.length);
 const MISSING_REF = `media:${'0'.repeat(64)}`;
@@ -66,6 +78,16 @@ const SVG_BOARD = `<script lang="ts">
 <svg width={canvas.width} height={canvas.height}><rect width="80" height="80" x="40" y="40" fill="#e63946" /></svg>
 `;
 
+/** 보이는 판 밖에 글 너비를 재려고 숨겨 둔 글(visibility: hidden)이 있다. 보이지 않으니 넘침이 아니다 */
+const HIDDEN_MEASURE = `<script lang="ts">
+	import type { SceneInput } from '@presentation-hub/scene-kit';
+
+	let { canvas }: SceneInput = $props();
+</script>
+
+<article style:width="{canvas.width}px" style:height="{canvas.height}px">제목</article>
+<span style="position:absolute;left:-2000px;top:0;visibility:hidden;white-space:nowrap;font-size:48px">제목의 너비</span>
+`;
 /** 그림 하나를 둔 장면. 미리보기는 시험용 매체의 그림을 가리킨다. img 는 그 그림의 태그다(주소는 {image}) */
 async function writeImageScene(root: string, id: string, img: string): Promise<void> {
 	const dir = join(root, 'scenes', id);
@@ -133,6 +155,13 @@ const good = once(async () => {
 	// 넘침은 무대가 내준 상자를 기준으로 잰다. 장면의 맨 위 요소가 캔버스 크기일 필요는 없고 HTML 요소일 필요도 없다
 	await writeScene(content.root, 'small-title', SMALL_TITLE);
 	await writeScene(content.root, 'svg-board', SVG_BOARD);
+	// 보이지 않는 요소(visibility: hidden)는 자리도 글도 재지 않는다. 캔버스 밖으로 나가던 형제 주석을 숨긴 장면도 통과한다
+	await writeScene(content.root, 'hidden-measure', HIDDEN_MEASURE);
+	await cp(join(HUB, 'tests/fixtures/bad-scenes/sibling-note'), join(content.root, 'scenes/hidden-note'), { recursive: true });
+	await editScene(content.root, 'hidden-note/scene.ts', (text) => text.replace("id: 'sibling-note'", "id: 'hidden-note'"));
+	await editScene(content.root, 'hidden-note/Scene.svelte', (text) =>
+		text.replace('.note {\n\t\tposition: absolute;', '.note {\n\t\tposition: absolute;\n\t\tvisibility: hidden;')
+	);
 	await writeImageScenes(content.root);
 	await linkContent(content.root);
 	return content.root;
@@ -156,14 +185,26 @@ async function keepImages(output: string): Promise<Kept[]> {
 
 /**
  * 그려 보면 걸리는 내용. 시험용 내용의 복사본에 위반 장면(rewind-break, overflow, path-break, missing-media, return-middle,
- * revisit-end, sibling-note, nested-title, trim-title, missing-background)을 넣고,
+ * revisit-end, sibling-note, revealed-note, nested-title, trim-title, missing-background)을 넣고,
  * media-card·srcset-card·lazy-card 가 가리키는 그림의 바이트를 그림이 아닌 것으로 바꾸고, lerp-card 와 css-motion 의 미리보기를 틀린 값으로
  * 바꾼다. 타입 오류는 두지 않는다(그려 보는 실패만으로 끝 판정이 실패하는지 본다)
  */
 const bad = once(async () => {
 	const content = await copyFixtureContent();
 	cleanups.push(content.cleanup);
-	for (const scene of ['rewind-break', 'overflow', 'path-break', 'missing-media', 'return-middle', 'revisit-end', 'sibling-note', 'nested-title', 'trim-title', 'missing-background']) {
+	for (const scene of [
+		'rewind-break',
+		'overflow',
+		'path-break',
+		'missing-media',
+		'return-middle',
+		'revisit-end',
+		'sibling-note',
+		'revealed-note',
+		'nested-title',
+		'trim-title',
+		'missing-background'
+	]) {
 		await addFixtureScene(content.root, `bad-scenes/${scene}`);
 	}
 	await writeFile(join(content.root, 'media/objects', PROBE_HEX.slice(0, 2), PROBE_HEX), '그림이 아니다\n');
@@ -404,6 +445,24 @@ test.describe('pnpm check:scenes', () => {
 		expect(drawnOf(good.output)).toEqual(expect.arrayContaining(['small-title', 'svg-board']));
 		expect(of(failuresOf(good.output), 'small-title')).toEqual([]);
 		expect(of(failuresOf(good.output), 'svg-board')).toEqual([]);
+	});
+
+	test('보이지 않는 요소(visibility: hidden)는 자리와 글을 재지 않는다: 숨긴 측정용 글과 숨긴 형제는 통과, 숨긴 상자 안에서 다시 보이게 한 자손은 canvas-overflow', async () => {
+		const good = await goodScenes();
+		expect(good.code, good.output).toBe(0);
+		expect(drawnOf(good.output)).toEqual(expect.arrayContaining(['hidden-measure', 'hidden-note']));
+		expect(of(failuresOf(good.output), 'hidden-measure')).toEqual([]);
+		expect(of(failuresOf(good.output), 'hidden-note')).toEqual([]);
+		// 숨긴 상자는 재지 않고, 그 안에서 visibility: visible 로 되돌린 자손은 제 자리로 잰다
+		const found = of(failuresOf((await badScenes()).output), 'revealed-note');
+		expect(found.map((failure) => [failure.rule, failure.canvas, failure.message.split(':')[0]])).toEqual(
+			CANVASES.flatMap((canvas) => ['진행도 0', '진행도 0.5', '진행도 1'].map((at) => ['canvas-overflow', canvas, at]))
+		);
+		for (const failure of found) {
+			expect(failure.message).toContain('p.shown 가 캔버스');
+			expect(failure.message).toContain('오른쪽 1440');
+			expect(failure.message).not.toContain('div.probe');
+		}
 	});
 
 	test('인라인 태그 안의 글이 잘리거나 줄 하나도 다 들지 않는 상자에서 잘리는 글은 canvas-overflow', async () => {
