@@ -115,7 +115,8 @@ type ThemeState = 'unknown' | 'applying' | 'known' | 'failed';
  *   알림은 재생 구동이 끝 답(stop·stop-failed)마다 그 답 바로 앞에 보낸다.
  * - forward: 앞으로 가는 이동이다(다음, 자동 진행). 지금 구간의 CSS 움직임을 멈추지 않고 다시 흐르게 한다. 건너뛴 이동은 멈춘다.
  * - noticing: 이 이동의 테마 판정을 아직 기다리는 중이다. 답이 판정 뒤에 가도록 settle 을 기다리게 한다.
- * - painted: 이 이동의 프레임을 한 번이라도 다 그렸다. currentDrawn: 지금 구간을 이 이동에서 그렸다(처음 그릴 때는 입력이 같아도 그린다).
+ * - painted: 이 이동의 프레임을 한 번이라도 다 그렸다. currentDrawn: 지금 구간을 이 이동에서 그렸다(처음 그릴 때는 입력이 같아도 그린다.
+ *   같은 입력의 그리기가 아직 끝나지 않았으면 다시 그리지 않고 그 그리기를 이어 기다린다).
  * - tracks: 구간마다 이 이동이 기다리는 것(Tracking). settle 이 그 가운데 그때까지 끝나지 않은 것을 기다린다.
  * - removed: 이 이동에서 실패해 거둔 구간. 같은 이동의 뒤 프레임은 다시 올리지 않는다. failure 는 이 이동의 첫 실패의 글이다.
  * - flowing: 이 이동에서 움직임을 흐르게 한 구간. 앞으로 가는 동안의 프레임마다 다시 맞추거나 흐르게 하지 않는다.
@@ -481,8 +482,8 @@ export function createMoveDrawing(o: MoveDrawingOptions): MoveDrawing {
 	/**
 	 * 이 이동의 가장 새 프레임을 그린다. 테마를 정하고, 화면에 없는 구간을 불러오기 시작하고(같은 이동에서는 한 번만), 지금 구간이 화면에
 	 * 있거나 불러와졌으면 그 프레임으로 화면을 바꾼다: 다른 deck 이나 다른 테마면 앞 화면(load 의 장면도)을 거두고 새로 올리고, 셋 밖의
-	 * 구간을 거두고, 보일지를 맞추고, 지금 구간부터 남은 구간을 update 하거나(입력이 바뀐 구간, 이 이동에서 처음 그리는 지금 구간) 불러온
-	 * 구간을 올린다. 지금 구간을 불러오지 못하면 화면을 바꾸지 않고 그 이동의 실패다. 다 그렸으면 settle 을 시작할 수 있는지 본다
+	 * 구간을 거두고, 보일지를 맞추고, 지금 구간부터 남은 구간을 update 하거나(입력이 바뀐 구간, 이 이동에서 처음 그리는 지금 구간. 같은
+	 * 입력의 그리기가 끝나지 않은 지금 구간은 다시 그리지 않고 이어 기다린다) 불러온 구간을 올린다. 지금 구간을 불러오지 못하면 화면을 바꾸지 않고 그 이동의 실패다. 다 그렸으면 settle 을 시작할 수 있는지 본다
 	 */
 	const paint = (work: MoveWork): void => {
 		if (aborted(work) || !settleTheme(work)) return;
@@ -530,7 +531,11 @@ export function createMoveDrawing(o: MoveDrawingOptions): MoveDrawing {
 			if (shown !== undefined) {
 				// 화면에 있던 나가는 구간은 그리던 시각에서 되감지 않는다(segment.decide.ts 의 leavingInput)
 				const input = d.visibility instanceof LeavingLayer ? leavingInput(shown.input, d.input) : d.input;
-				if ((isCurrent && !work.currentDrawn) || !sameInput(shown.input, input)) {
+				const same = sameInput(shown.input, input);
+				// 같은 입력의 그리기가 아직 끝나지 않았으면(앞 이동이 같은 자리로 가다 그만둬졌다) 다시 그리지 않는다. 장면은 입력이 같으면
+				// 새 약속을 내지 않으므로, 다시 그리면 빈 답이 그 그리기를 대신해 준비됨이 그 그리기보다 먼저 끝난다. 아래 갈래가 이어 기다린다
+				const drawing = same && (shown.first === 'pending' || shown.latest === 'pending');
+				if ((isCurrent && !work.currentDrawn && !drawing) || !same) {
 					let result: void | Promise<void> = undefined;
 					let thrown: { readonly error: unknown } | null = null;
 					try {
@@ -548,7 +553,8 @@ export function createMoveDrawing(o: MoveDrawingOptions): MoveDrawing {
 						failSegment(work, i, d, shown, thrown.error);
 					}
 				} else if (!shown.held && !work.tracks.has(i)) {
-					// 앞 이동이 그리고 멈추지 못한 구간(그 일이 그만둬졌다). 이 이동이 그 그리기를 이어 기다려 멈춘다
+					// 앞 이동이 그리고 멈추지 못한 구간(그 일이 그만둬졌다), 또는 같은 입력을 그리다 만 지금 구간. 이 이동이 그 그리기를 이어
+					// 기다려 멈춘다
 					track(work, i, d, shown, 'kept');
 				}
 				if (isCurrent) work.currentDrawn = true;

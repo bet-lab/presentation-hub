@@ -1,8 +1,10 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { installDeckWindow } from './capture.client.ts';
+import type { TimelineJson } from './ports.ts';
 import {
 	FLOW,
 	GEN,
+	PLAN,
 	abs,
 	deckMessage,
 	deferred,
@@ -431,6 +433,112 @@ describe('캡처 창구: seek', () => {
 		const sought = watch(h.deck.seek(2));
 		await flush();
 		expect(sought.end).toEqual({ name: 'deck-rejected', message: '재생이 사건을 받지 못했다: 재생의 상태가 맞지 않다' });
+	});
+});
+
+describe('캡처 창구: 같은 자리로 다시 가기', () => {
+	/** 모두 구간 a 인 덱. 자리마다 진행도가 다르다 */
+	const ALL_A: TimelineJson = {
+		...PLAN,
+		stops: [
+			{ segment: 0, progress: 0, at: 0, dur: 0, ease: 'ease-in-out', autoAfter: null },
+			{ segment: 0, progress: 0.5, at: 0.8, dur: 0, ease: 'ease-in-out', autoAfter: null },
+			{ segment: 0, progress: 1, at: 1.6, dur: 0, ease: 'ease-in-out', autoAfter: null }
+		]
+	};
+
+	/**
+	 * 입력이 바뀐 update 에만 새 약속을 돌려주는 장면(Svelte 어댑터처럼 입력이 같으면 효과가 다시 돌지 않는다). 돌려준 약속은 pending 에
+	 * 차례로 쌓고, update 의 진행도는 updates 에 적는다
+	 */
+	const lazyScene = () => {
+		const pending: ReturnType<typeof deferred<void>>[] = [];
+		const updates: number[] = [];
+		const scene = {
+			scene: { id: 'a', version: 1 },
+			configureMedia: () => {},
+			mount: (target: HTMLElement, input: Input) => {
+				let last = JSON.stringify(input);
+				const p = target.ownerDocument.createElement('p');
+				p.textContent = `a:${String(input.props.title)}`;
+				target.append(p);
+				return {
+					update: (next: Input): Promise<void> | undefined => {
+						updates.push(next.progress);
+						const text = JSON.stringify(next);
+						if (text === last) return undefined;
+						last = text;
+						const drawing = deferred<void>();
+						pending.push(drawing);
+						return drawing.promise;
+					},
+					destroy: () => p.remove()
+				};
+			}
+		};
+		return { scene, pending, updates };
+	};
+
+	const opened = async (lazy: ReturnType<typeof lazyScene>): Promise<Harness> => {
+		const h = start({ heldFrames: true, expandDeck: () => ALL_A, chunks: { [abs(`${GEN}/scenes/a.js`)]: lazy.scene } });
+		h.send(deckMessage(1, { at: 0 }));
+		await passFrames(h);
+		expect(stops(h.replies)).toEqual([{ type: 'stop', seq: 1, at: 0 }]);
+		return h;
+	};
+
+	it('그리기가 끝나기 전에 같은 자리로 다시 가면, 두 번째 이동의 준비됨은 그 그리기가 끝난 뒤에 온다', async () => {
+		const lazy = lazyScene();
+		const h = await opened(lazy);
+		const first = watch(h.deck.seek(1));
+		await flush();
+		expect(first.end).toBe('resolved');
+		expect(lazy.pending).toHaveLength(1);
+		const second = watch(h.deck.seek(1));
+		const ready = watch(h.deck.ready());
+		await passFrames(h);
+		await passFrames(h);
+		expect(second.end).toBe('resolved');
+		expect(ready.end).toBe('pending');
+		lazy.pending[0]?.resolve();
+		await passFrames(h);
+		expect(ready.end).toBe('resolved');
+		expect(stops(h.replies).at(-1)).toEqual({ type: 'stop', seq: 1, at: 1 });
+	});
+
+	it('그리기가 끝나기 전에 다른 자리로 가면 새 그리기만 기다린다', async () => {
+		const lazy = lazyScene();
+		const h = await opened(lazy);
+		const first = watch(h.deck.seek(1));
+		await flush();
+		expect(first.end).toBe('resolved');
+		watch(h.deck.seek(2));
+		const ready = watch(h.deck.ready());
+		await passFrames(h);
+		expect(lazy.pending).toHaveLength(2);
+		expect(ready.end).toBe('pending');
+		lazy.pending[1]?.resolve();
+		await passFrames(h);
+		// 앞 자리의 그리기는 아직 끝나지 않았다
+		expect(ready.end).toBe('resolved');
+		expect(stops(h.replies).at(-1)).toEqual({ type: 'stop', seq: 1, at: 2 });
+	});
+
+	it('그리기가 끝난 자리로 다시 가면 그 구간을 다시 그린다', async () => {
+		const lazy = lazyScene();
+		const h = await opened(lazy);
+		watch(h.deck.seek(1));
+		await flush();
+		lazy.pending[0]?.resolve();
+		await passFrames(h);
+		expect(await nameOf(h.deck.ready())).toBe('resolved');
+		const before = lazy.updates.length;
+		const again = watch(h.deck.seek(1));
+		const ready = watch(h.deck.ready());
+		await passFrames(h);
+		expect(again.end).toBe('resolved');
+		expect(lazy.updates.slice(before, before + 1)).toEqual([0.5]);
+		expect(ready.end).toBe('resolved');
 	});
 });
 
