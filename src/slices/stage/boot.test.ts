@@ -3,7 +3,8 @@ import { Boot, BootDeck, BootRejected, CaptureMode, DeckUnopened, EmbedMode, Pre
 import { readBoot } from './boot.wire.ts';
 import { documentBoot } from './player.client.ts';
 
-// 플레이어 문서의 부트 값(<script type="application/json" id="ph-boot">). 8a 에서 넣는 것은 시험뿐이다.
+// 플레이어 문서의 부트 값(<script type="application/json" id="ph-boot">). 발표 주소의 문서는 허브 서버가, embed 문서는 넣지 않고,
+// 여기서는 시험이 넣는다. 모드와 덱(또는 덱을 열지 못한 까닭)을 읽는 법과, 문서에서 찾아 읽는 법을 본다.
 
 const bootOf = (read: Boot | BootRejected): Boot => {
 	if (!(read instanceof Boot)) throw new Error(`부트 값을 읽지 못했다: ${read.fields.map((f) => f.text).join(', ')}`);

@@ -297,7 +297,7 @@ export function createPlayer(o: PlayerOptions): Player {
 
 /**
  * 문서의 부트 값(<script type="application/json" id="ph-boot">). 없으면 embed 와 글꼴 한도 15초다.
- * 틀린 부트 값은 허브 서버(작업 6)나 시험이 넣은 값의 결함이라 던진다. 기본값으로 가면 present·capture 를 뜻한 문서가
+ * 틀린 부트 값은 허브 서버(발표 주소의 문서를 내는 쪽)나 시험이 넣은 값의 결함이라 던진다. 기본값으로 가면 present·capture 를 뜻한 문서가
  * embed 로 떠서 결함이 숨기 때문이다. 플레이어는 시작하지 않고, 까닭은 문서의 콘솔에 남는다.
  */
 export function documentBoot(doc: Document): Boot {
