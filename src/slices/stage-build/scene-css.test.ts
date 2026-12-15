@@ -171,6 +171,34 @@ describe('sceneCssProblems', () => {
 		expect(brief(check(plain('fonts.css', "@font-face { font-family: x; src: url('x.woff2'); }")))).toEqual([['font-face', '', 1]]);
 	});
 
+	it('범위가 붙은 요소의 자손이 아닌 자리를 고르는 :global 선택자를 거절한다', () => {
+		const sheet = svelte(
+			'Scene.svelte',
+			lines(
+				// 장면 요소의 자손·자식과 그 형제는 장면 안이다
+				'.root > :global(p) + :global(p) { color: red; }',
+				'.root :global(.a) ~ :global(.b) { color: red; }',
+				'div:global(.on) { color: red; }',
+				'.root :where(:global(.x)) { color: red; }',
+				'.root:not(:global(.x)) { color: red; }',
+				'.a:hover { color: red; }',
+				// Svelte 가 범위를 붙이지 않는 복합 선택자가 맨 앞이거나, 장면 요소의 형제다
+				':where(:global(*)) { color: red; }',
+				':global(body):hover { color: red; }',
+				':is(:global(html), .x) .y { color: red; }',
+				'.root + :global(div) { color: red; }',
+				'.root ~ :global(.x) .y { color: red; }'
+			)
+		);
+		expect(brief(check(sheet))).toEqual([
+			['global', ':where(:global(*))', 7],
+			['global', ':global(body):hover', 8],
+			['global', ':is(:global(html), .x) .y', 9],
+			['global', '.root + :global(div)', 10],
+			['global', '.root ~ :global(.x) .y', 11]
+		]);
+	});
+
 	it('vw·vh·rem·em 을 거절한다', () => {
 		const sheet = svelte(
 			'Scene.svelte',

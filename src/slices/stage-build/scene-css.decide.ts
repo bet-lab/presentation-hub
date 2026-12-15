@@ -21,14 +21,19 @@ import {
 } from './scene-css.model.ts';
 import { ThemeCssUnreadable, type CssDeclaration, type ThemeSheet } from './theme-css.model.ts';
 import {
+	AttributePart,
+	ClassPart,
 	CssFunction,
 	CssString,
 	CssText,
 	CssVar,
 	CssWord,
 	FunctionalPseudoPart,
+	IdPart,
 	PseudoPart,
+	TypePart,
 	type ComplexSelector,
+	type CompoundSelector,
 	type CssToken,
 	type PropertyName,
 	type SimplePart
@@ -347,11 +352,33 @@ export function sceneCssProblems(
 
 	const isGlobalPart = (part: SimplePart): boolean =>
 		(part instanceof PseudoPart || part instanceof FunctionalPseudoPart) && part.name === GLOBAL_PSEUDO;
-	/** 맨 앞 복합 선택자가 :global 뿐인데 :global 을 쓴 선택자. 범위가 붙은 요소 없이 문서의 아무 요소나 고른다 */
+	/** :global 이거나, 인자의 선택자 어딘가에 :global 을 둔 함수형 의사 클래스(:where(:global(*))) */
+	const reachesGlobal = (part: SimplePart): boolean =>
+		isGlobalPart(part) ||
+		(part instanceof FunctionalPseudoPart && part.selectors.some((inner) => inner.compounds.some((c) => c.parts.some(reachesGlobal))));
+	/** 요소를 고르는 조각(클래스, id, 형, 속성). 이것이 있는 복합 선택자에는 Svelte 가 범위를 붙인다(div:global(.on)) */
+	const isScopingPart = (part: SimplePart): boolean =>
+		part instanceof ClassPart || part instanceof IdPart || part instanceof TypePart || part instanceof AttributePart;
+	/** Svelte 가 범위를 붙이지 않는 복합 선택자. :global 이 닿고 요소를 고르는 조각이 없다(:global(body):hover) */
+	const isGlobalCompound = (compound: CompoundSelector): boolean =>
+		compound.parts.some(reachesGlobal) && !compound.parts.some(isScopingPart);
+	/**
+	 * 장면 밖을 고를 수 있는 선택자. 왼쪽부터 복합 선택자마다 자리를 매긴다. 범위가 붙은 것은 장면의 요소다.
+	 * 범위가 붙지 않은 것은 장면의 요소에서 자손(빈칸)·자식(>)으로 닿거나, 그렇게 닿은 요소에서 무엇으로든 닿으면 장면 안이다.
+	 * 맨 앞이거나 장면의 요소에서 형제(+, ~)로 닿으면 장면 밖일 수 있다(장면 맨 위 요소의 형제는 장면 밖이다).
+	 */
 	const escapesRoot = (selector: ComplexSelector): boolean => {
-		const usesGlobal = selector.compounds.some((compound) => compound.parts.some(isGlobalPart));
-		const [first] = selector.compounds;
-		return usesGlobal && (first === undefined || first.parts.every(isGlobalPart));
+		let place: 'scoped' | 'inside' | null = null;
+		for (const [index, compound] of selector.compounds.entries()) {
+			if (!isGlobalCompound(compound)) {
+				place = 'scoped';
+				continue;
+			}
+			const combinator = selector.combinators[index - 1]?.symbol.trim() ?? '';
+			if (place === null || (place === 'scoped' && combinator !== '' && combinator !== '>')) return true;
+			place = 'inside';
+		}
+		return false;
 	};
 	const globalProblems = (file: SourcePath, css: ThemeSheet): void => {
 		const reported = new Set<string>();
