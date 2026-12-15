@@ -1,4 +1,4 @@
-import { cp, mkdir, readFile, stat, writeFile } from 'node:fs/promises';
+import { cp, mkdir, readdir, readFile, rm, stat, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { expect, test } from '@playwright/test';
 import { PNG } from 'pngjs';
@@ -36,10 +36,65 @@ const once = <T>(make: () => Promise<T>): (() => Promise<T>) => {
 	return () => (made ??= make());
 };
 
-const GOOD_SCENES = ['css-motion', 'lerp-card', 'media-card', 'progress-part', 'sample-card'];
+const GOOD_SCENES = ['css-motion', 'lazy-card', 'lerp-card', 'media-card', 'progress-part', 'sample-card', 'small-title', 'srcset-card', 'svg-board'];
 const HUB_SCENES = ['pan-board', 'placeholder', 'title', 'two-column'];
 const PROBE_HEX = PROBE_IMAGE.slice('media:'.length);
 const MISSING_REF = `media:${'0'.repeat(64)}`;
+
+/** 복사본에 장면 하나를 쓴다. 칸 선언이 없고 미리보기가 빈 객체인 장면이다 */
+async function writeScene(root: string, id: string, svelte: string): Promise<void> {
+	const dir = join(root, 'scenes', id);
+	await mkdir(dir, { recursive: true });
+	await writeFile(
+		join(dir, 'scene.ts'),
+		`import { defineScene } from '@presentation-hub/scene-kit';\n\nexport default defineScene({ id: '${id}', version: 1, name: '${id}', kind: 'slide', props: {} });\n`
+	);
+	await writeFile(join(dir, 'preview.json'), '{}\n');
+	await writeFile(join(dir, 'Scene.svelte'), svelte);
+}
+
+/** 캔버스보다 작은 상자 하나가 장면의 전부다. 캔버스 안에 있으니 넘침이 아니다 */
+const SMALL_TITLE = '<h1 style="margin:0;width:600px;height:100px;font-size:40px;line-height:80px">제목</h1>\n';
+
+/** SVG 하나가 장면의 전부다 */
+const SVG_BOARD = `<script lang="ts">
+	import type { SceneInput } from '@presentation-hub/scene-kit';
+
+	let { canvas }: SceneInput = $props();
+</script>
+
+<svg width={canvas.width} height={canvas.height}><rect width="80" height="80" x="40" y="40" fill="#e63946" /></svg>
+`;
+
+/** 그림 하나를 둔 장면. 미리보기는 시험용 매체의 그림을 가리킨다. img 는 그 그림의 태그다(주소는 {image}) */
+async function writeImageScene(root: string, id: string, img: string): Promise<void> {
+	const dir = join(root, 'scenes', id);
+	await mkdir(dir, { recursive: true });
+	await writeFile(
+		join(dir, 'scene.ts'),
+		`import { defineScene, media } from '@presentation-hub/scene-kit';\n\nexport default defineScene({ id: '${id}', version: 1, name: '${id}', kind: 'slide', props: { image: media({ label: '그림' }) } });\n`
+	);
+	await writeFile(join(dir, 'preview.json'), `${JSON.stringify({ image: PROBE_IMAGE })}\n`);
+	await writeFile(
+		join(dir, 'Scene.svelte'),
+		`<script lang="ts">
+	import { mediaUrl, type SceneInput } from '@presentation-hub/scene-kit';
+
+	let { props }: SceneInput = $props();
+
+	const image = $derived(typeof props.image === 'string' ? mediaUrl(props.image) : '');
+</script>
+
+${img}
+`
+	);
+}
+
+/** 그림을 srcset 으로만 둔 장면(srcset-card)과, 화면에 닿을 때 받는 그림을 둔 장면(lazy-card) */
+async function writeImageScenes(root: string): Promise<void> {
+	await writeImageScene(root, 'srcset-card', '<img srcset={image} alt="" width="240" height="240" />');
+	await writeImageScene(root, 'lazy-card', '<img src={image} loading="lazy" alt="" width="240" height="240" />');
+}
 
 const allowedVar = (): string => {
 	const name = THEME_CONTRACT.find((n) => n.startsWith('--color-'));
@@ -75,6 +130,10 @@ const good = once(async () => {
 	await cp(join(HUB, 'tests/fixtures/bad-scenes/bad-css-var'), join(content.root, 'scenes/css-var'), { recursive: true });
 	await editScene(content.root, 'css-var/scene.ts', (text) => text.replace("id: 'bad-css-var'", "id: 'css-var'"));
 	await editScene(content.root, 'css-var/Scene.svelte', (text) => text.replace('var(--brand-red)', `var(${allowedVar()})`));
+	// 넘침은 무대가 내준 상자를 기준으로 잰다. 장면의 맨 위 요소가 캔버스 크기일 필요는 없고 HTML 요소일 필요도 없다
+	await writeScene(content.root, 'small-title', SMALL_TITLE);
+	await writeScene(content.root, 'svg-board', SVG_BOARD);
+	await writeImageScenes(content.root);
 	await linkContent(content.root);
 	return content.root;
 });
@@ -96,20 +155,36 @@ async function keepImages(output: string): Promise<Kept[]> {
 }
 
 /**
- * 그려 보면 걸리는 내용. 시험용 내용의 복사본에 위반 장면 넷(rewind-break, overflow, path-break, missing-media)을 넣고,
- * media-card 가 가리키는 그림의 바이트를 그림이 아닌 것으로 바꾸고, lerp-card 와 css-motion 의 미리보기를 틀린 값으로 바꾸고,
- * sample-card 에 타입 오류를 심는다(빌드는 타입을 보지 않는다)
+ * 그려 보면 걸리는 내용. 시험용 내용의 복사본에 위반 장면(rewind-break, overflow, path-break, missing-media, return-middle,
+ * revisit-end, sibling-note, nested-title, trim-title, missing-background)을 넣고,
+ * media-card·srcset-card·lazy-card 가 가리키는 그림의 바이트를 그림이 아닌 것으로 바꾸고, lerp-card 와 css-motion 의 미리보기를 틀린 값으로
+ * 바꾼다. 타입 오류는 두지 않는다(그려 보는 실패만으로 끝 판정이 실패하는지 본다)
  */
 const bad = once(async () => {
 	const content = await copyFixtureContent();
 	cleanups.push(content.cleanup);
-	for (const scene of ['rewind-break', 'overflow', 'path-break', 'missing-media']) {
+	for (const scene of ['rewind-break', 'overflow', 'path-break', 'missing-media', 'return-middle', 'revisit-end', 'sibling-note', 'nested-title', 'trim-title', 'missing-background']) {
 		await addFixtureScene(content.root, `bad-scenes/${scene}`);
 	}
 	await writeFile(join(content.root, 'media/objects', PROBE_HEX.slice(0, 2), PROBE_HEX), '그림이 아니다\n');
+	await writeImageScenes(content.root);
 	// 장면의 칸 선언과 맞지 않는 미리보기(글 칸에 수, 선언에 없는 열쇠)와 값이 null 인 미리보기
 	await writeFile(join(content.root, 'scenes/lerp-card/preview.json'), '{ "title": 3, "subtitle": "둘째 줄" }\n');
 	await writeFile(join(content.root, 'scenes/css-motion/preview.json'), 'null\n');
+	await linkContent(content.root);
+	return content.root;
+});
+
+/**
+ * 타입만 틀린 내용. 시험용 내용의 복사본에서 미리보기를 모두 지우고(그려 볼 장면이 없어 브라우저를 띄우지 않는다) sample-card 에
+ * 타입 오류를 심는다(빌드는 타입을 보지 않는다)
+ */
+const typeBroken = once(async () => {
+	const content = await copyFixtureContent();
+	cleanups.push(content.cleanup);
+	for (const scene of await readdir(join(content.root, 'scenes'))) {
+		await rm(join(content.root, 'scenes', scene, 'preview.json'), { force: true });
+	}
 	await editScene(content.root, 'sample-card/Scene.svelte', (text) =>
 		text.replace('const title = ', "const wrong: number = 'x';\n\tconst title = ")
 	);
@@ -300,6 +375,83 @@ test.describe('pnpm check:scenes', () => {
 		);
 	});
 
+	test('끝으로 건너뛴 뒤 처음 돌아온 가운데가 다르면 path-mismatch, 같은 문서에서 끝을 다시 밟은 화면이 다르면 rewind-mismatch', async () => {
+		const ran = await badScenes();
+		const failures = failuresOf(ran.output);
+		// 가운데를 본 적 없이 끝에서 돌아온 가운데 화면만 다르다. 처음과 끝의 화면은 길과 상관없다
+		expect(of(failures, 'return-middle').map((failure) => [failure.rule, failure.canvas, failure.message.split(':')[0]])).toEqual(
+			CANVASES.map((canvas) => ['path-mismatch', canvas, '진행도 0.5'])
+		);
+		for (const failure of of(failures, 'return-middle')) expect(failure.message).not.toContain('바로 건너뛴');
+		// 끝을 처음 밟은 화면은 어느 길로 왔든 같고, 같은 문서에서 끝을 다시 밟은 화면만 다르다
+		expect(of(failures, 'revisit-end').map((failure) => [failure.rule, failure.canvas, failure.message.split(':')[0]])).toEqual(
+			CANVASES.map((canvas) => ['rewind-mismatch', canvas, '진행도 1'])
+		);
+	});
+
+	test('넘침은 무대가 내준 상자 아래 모든 요소를 잰다: 캔버스 밖으로 나간 형제 요소는 canvas-overflow, 캔버스보다 작은 뿌리와 SVG 뿌리는 통과', async () => {
+		const ran = await badScenes();
+		const found = of(failuresOf(ran.output), 'sibling-note');
+		expect(found.map((failure) => [failure.rule, failure.canvas, failure.message.split(':')[0]])).toEqual(
+			CANVASES.flatMap((canvas) => ['진행도 0', '진행도 0.5', '진행도 1'].map((at) => ['canvas-overflow', canvas, at]))
+		);
+		for (const failure of found) {
+			expect(failure.message).toContain('aside.note 가 캔버스');
+			expect(failure.message).toContain('오른쪽 1440');
+		}
+		const good = await goodScenes();
+		expect(good.code, good.output).toBe(0);
+		expect(drawnOf(good.output)).toEqual(expect.arrayContaining(['small-title', 'svg-board']));
+		expect(of(failuresOf(good.output), 'small-title')).toEqual([]);
+		expect(of(failuresOf(good.output), 'svg-board')).toEqual([]);
+	});
+
+	test('인라인 태그 안의 글이 잘리거나 줄 하나도 다 들지 않는 상자에서 잘리는 글은 canvas-overflow', async () => {
+		const ran = await badScenes();
+		const failures = failuresOf(ran.output);
+		const steps = ['진행도 0', '진행도 0.5', '진행도 1'];
+		// 글이 <strong> 안에만 있어도, 그 글을 담은 블록(h1)의 상자로 본다
+		const nested = of(failures, 'nested-title');
+		expect(nested.map((failure) => [failure.rule, failure.canvas, failure.message.split(':')[0]])).toEqual(
+			CANVASES.flatMap((canvas) => steps.map((at) => ['canvas-overflow', canvas, at]))
+		);
+		for (const failure of nested) expect(failure.message).toMatch(/h1\.title 의 글이 상자를 넘친다\(글 \d+×\d+, 상자 120×/);
+		// 72px 줄을 48px 상자에 넣고 잘라 낸다. 글자 크기만큼의 여유로 넘기지 않는다
+		const trimmed = of(failures, 'trim-title');
+		expect(trimmed.map((failure) => [failure.rule, failure.canvas, failure.message.split(':')[0]])).toEqual(
+			CANVASES.flatMap((canvas) => steps.map((at) => ['canvas-overflow', canvas, at]))
+		);
+		for (const failure of trimmed) expect(failure.message).toMatch(/div\.title 의 글이 상자를 넘친다\(글 \d+×72, 상자 \d+×48\)/);
+	});
+
+	test('srcset 으로만 둔 그림도 받아지기를 기다리고, 받은 바이트가 그림이 아니면 render-failed', async () => {
+		const good = await goodScenes();
+		expect(good.code, good.output).toBe(0);
+		expect(drawnOf(good.output)).toContain('srcset-card');
+		expect(of(failuresOf(good.output), 'srcset-card')).toEqual([]);
+		const broken = await badScenes();
+		const found = of(failuresOf(broken.output), 'srcset-card');
+		expect(found.map((failure) => [failure.rule, failure.canvas])).toEqual(CANVASES.map((canvas) => ['render-failed', canvas]));
+		for (const failure of found) expect(failure.message).toContain(`그리지 못하는 그림이 있다: /media/${PROBE_HEX}`);
+	});
+
+	test('화면에 닿을 때 받는 그림(loading="lazy")은 기다리지 않지만, 받기를 마친 뒤 그림이 아니면 render-failed', async () => {
+		const good = await goodScenes();
+		expect(drawnOf(good.output)).toContain('lazy-card');
+		expect(of(failuresOf(good.output), 'lazy-card')).toEqual([]);
+		const found = of(failuresOf((await badScenes()).output), 'lazy-card');
+		expect(found.map((failure) => [failure.rule, failure.canvas])).toEqual(CANVASES.map((canvas) => ['render-failed', canvas]));
+		for (const failure of found) expect(failure.message).toContain(`그리지 못하는 그림이 있다: /media/${PROBE_HEX}`);
+	});
+
+	test('그린 문서가 받지 못한 파일(404)이 있으면 그 경로를 적고 render-failed', async () => {
+		// CSS 배경으로 부른 매체는 미리보기의 매체 확인이 보지 못한다. 그린 문서의 요청을 들어 잡는다
+		const ran = await badScenes();
+		const found = of(failuresOf(ran.output), 'missing-background');
+		expect(found.map((failure) => [failure.rule, failure.canvas])).toEqual(CANVASES.map((canvas) => ['render-failed', canvas]));
+		for (const failure of found) expect(failure.message).toContain(`받지 못한 파일(404): /media/${'f'.repeat(64)}`);
+	});
+
 	test('스킬 예제 장면이 check:scenes 를 통과한다', async () => {
 		const skills = await skillsWithExamples();
 		expect(skills.length).toBeGreaterThan(0);
@@ -335,6 +487,8 @@ test.describe('.hub/check', () => {
 		expect(failed.code, failed.output).toBe(1);
 		expect(failed.output).toMatch(/빌드 검사: 통과\(허브의 장면까지 \d+개\)/);
 		expect(failed.output).toMatch(/그려 보는 검사: 실패\(찾은 것 \d+건\)/);
+		// 이 복사본의 실패는 그려 보는 검사의 것뿐이다. 타입 검사는 통과해, 끝 판정이 그려 보는 실패를 따로 세는지를 본다
+		expect(failed.output).toContain('타입 검사: 통과');
 		expect(failed.output).toContain('.hub/check: 실패');
 		const failures = failuresOf(failed.output);
 		expect(of(failures, 'rewind-break').map((failure) => failure.rule)).toContain('rewind-mismatch');
@@ -376,10 +530,11 @@ test.describe('.hub/check', () => {
 	});
 
 	test('바깥 복사본의 장면에만 타입 오류를 심으면 그 폴더에서 돌린 .hub/check 가 실패한다', async () => {
-		// 빌드는 타입을 보지 않으므로 통과하고, 타입 검사가 그 파일을 짚는다
-		const ran = await badCheck();
+		// 빌드는 타입을 보지 않으므로 통과하고, 타입 검사가 그 파일을 짚는다. 그려 볼 장면이 없어 그려 보는 검사는 통과한다
+		const ran = await hubCheck(await typeBroken());
 		expect(ran.code, ran.output).toBe(1);
 		expect(ran.output).toMatch(/빌드 검사: 통과\(허브의 장면까지 \d+개\)/);
+		expect(ran.output).toMatch(/그려 보는 검사: 통과\(그려 본 장면 0개/);
 		expect(ran.output).toContain('sample-card/Scene.svelte');
 		expect(ran.output).toContain('타입 검사: 실패');
 		expect(ran.output).not.toContain('forbidden-api');

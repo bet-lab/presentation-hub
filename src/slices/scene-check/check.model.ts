@@ -9,17 +9,30 @@ export class Walked {
 	declare private readonly nominal: void;
 }
 
-/** 더 뒤의 진행도까지 갔다가 되감아 다시 닿았다 */
+/** 더 뒤의 진행도까지 갔다가 되감아 다시 닿았다. 견줄 기준은 걸어서 닿은 화면이다 */
 export class Rewound {
 	declare private readonly nominal: void;
 }
 
-/** 새 문서에서 사이의 진행도를 거치지 않고 바로 건너뛰어 닿았다 */
+/** 새 문서에서 사이의 진행도를 거치지 않고 바로 건너뛰어 닿았다. 견줄 기준은 걸어서 닿은 화면이다 */
 export class Jumped {
 	declare private readonly nominal: void;
 }
 
-export type Route = Walked | Rewound | Jumped;
+/** 바로 건너뛰어 닿은 진행도를, 같은 문서에서 다른 진행도를 거친 뒤 다시 밟았다. 견줄 기준은 그 문서가 처음 밟은 화면(Jumped)이다 */
+export class Revisited {
+	declare private readonly nominal: void;
+}
+
+/**
+ * 그 진행도를 본 적 없는 문서가 더 뒤의 진행도에서 처음 돌아와 닿았다. 견줄 기준은 그 진행도를 본 뒤 더 뒤에서 되감아 온
+ * 화면(Rewound)이다. 둘 다 뒤에서 왔고 지나온 길만 다르다
+ */
+export class Returned {
+	declare private readonly nominal: void;
+}
+
+export type Route = Walked | Rewound | Jumped | Revisited | Returned;
 
 /** 한 진행도에 한 길로 닿아 찍은 화면 */
 export class Shot {
@@ -33,7 +46,10 @@ export class Shot {
 
 // ---------- 견준 결과 ----------
 
-/** 되감아 다시 그린 화면이 처음 닿았을 때와 다르다. reference 는 걸어서 닿은 화면, shot 은 되감아 온 화면이다 */
+/**
+ * 다른 진행도를 거쳐 같은 진행도로 다시 닿은 화면이 처음 닿았을 때와 다르다. shot 은 되감아 오거나(Rewound) 다시 밟은(Revisited)
+ * 화면, reference 는 그 길이 견주는 처음 화면이다
+ */
 export class RewindMismatch {
 	declare private readonly nominal: void;
 	constructor(
@@ -43,7 +59,10 @@ export class RewindMismatch {
 	) {}
 }
 
-/** 바로 건너뛴 화면이 차례로 걸어서 닿은 화면과 다르다. reference 는 걸어서 닿은 화면, shot 은 건너뛴 화면이다 */
+/**
+ * 같은 진행도에 다른 길로 닿은 화면이 다르다. shot 은 바로 건너뛰었거나(Jumped) 그 진행도를 본 적 없이 뒤에서 돌아온(Returned)
+ * 화면, reference 는 그 길이 견주는 화면이다
+ */
 export class PathMismatch {
 	declare private readonly nominal: void;
 	constructor(

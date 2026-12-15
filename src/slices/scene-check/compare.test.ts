@@ -5,6 +5,8 @@ import {
 	Jumped,
 	PathMismatch,
 	RenderFailed,
+	Returned,
+	Revisited,
 	Rewound,
 	RewindMismatch,
 	ScreensDiffer,
@@ -91,6 +93,39 @@ describe('compareShots', () => {
 		expect(found).toBeInstanceOf(RewindMismatch);
 		expect(found?.reference).toBe(walked);
 		expect(found?.shot).toBe(rewound);
+	});
+
+	it('같은 문서에서 끝을 다시 밟은 화면은 그 문서가 끝을 처음 밟은 화면과 견주어 rewind-mismatch', () => {
+		const walkedEnd = shot(1, new Walked(), ...BLACK, ...BLACK);
+		const jumped = shot(1, new Jumped(), ...BLACK, ...BLACK);
+		const revisited = shot(1, new Revisited(), ...BLACK, ...WHITE);
+		const found = compareShots([walkedEnd, jumped, revisited]);
+		expect(rows(found)).toEqual([['rewind-mismatch', 1, 1]]);
+		expect(found[0]?.reference).toBe(jumped);
+		expect(found[0]?.shot).toBe(revisited);
+	});
+
+	it('끝에서 처음 돌아온 가운데 화면은 가운데를 본 뒤 끝에서 되감아 온 화면과 견주어 path-mismatch', () => {
+		const walked = shot(0.5, new Walked(), ...WHITE, ...WHITE);
+		const rewound = shot(0.5, new Rewound(), ...WHITE, ...WHITE);
+		const returned = shot(0.5, new Returned(), ...BLACK, ...WHITE);
+		const found = compareShots([walked, rewound, returned]);
+		expect(rows(found)).toEqual([['path-mismatch', 0.5, 1]]);
+		expect(found[0]?.reference).toBe(rewound);
+		expect(found[0]?.shot).toBe(returned);
+	});
+
+	it('되감아 온 화면이 이미 어긋났으면, 끝에서 처음 돌아온 화면이 그와 같을 때 같은 어긋남을 다시 세지 않는다', () => {
+		// 지나온 가장 큰 진행도를 붙드는 장면: 끝을 거친 뒤의 가운데는 어느 문서에서나 같고, 처음 닿은 가운데와만 다르다
+		const found = compareShots([
+			shot(0.5, new Walked(), ...WHITE, ...WHITE),
+			shot(1, new Walked(), ...BLACK, ...BLACK),
+			shot(0.5, new Rewound(), ...BLACK, ...WHITE),
+			shot(1, new Jumped(), ...BLACK, ...BLACK),
+			shot(1, new Revisited(), ...BLACK, ...BLACK),
+			shot(0.5, new Returned(), ...BLACK, ...WHITE)
+		]);
+		expect(rows(found)).toEqual([['rewind-mismatch', 0.5, 1]]);
 	});
 
 	it('크기가 다른 두 화면은 큰 쪽의 화소가 모두 다른 것으로 센다', () => {

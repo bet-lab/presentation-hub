@@ -1,15 +1,29 @@
 import type { BrowserContext, Page } from '@playwright/test';
-import { CanvasOverflow, Drawn, Jumped, RenderFailed, Rewound, Shot, Walked, type Rendering, type Route } from './check.model.ts';
+import {
+	CanvasOverflow,
+	Drawn,
+	Jumped,
+	RenderFailed,
+	Returned,
+	Revisited,
+	Rewound,
+	Shot,
+	Walked,
+	type Rendering,
+	type Route
+} from './check.model.ts';
 import { Detail, Progress, type Canvas } from './check.values.ts';
 import type { PngCodec } from './png.server.ts';
 
 // 캡처 문서를 Chrome 으로 열어 찍는다. 플레이어의 캡처 창구(window.__deck)로 정지 자리를 옮기고, 자리마다 화면을 찍고 넘침을 잰다.
 // Playwright 는 검사를 돌릴 때만 불러온다(openPainter 안의 import()). 서버가 불러오는 면에 들어가지 않는다.
 //
-// 찍는 길. 한 구간짜리 덱의 정지 자리 0·1·2 는 진행도 0·0.5·1 이다.
+// 찍는 길. 한 구간짜리 덱의 정지 자리 0·1·2 는 진행도 0·0.5·1 이다. 화면마다 닿은 길을 달고, 견줄 기준은 그 길이 정한다
+// (compare.decide.ts 의 referenceOf).
 // - 걷는 문서: 열어 선 0, 차례로 0.5, 1 을 찍는다(걸어서 처음 닿은 화면. 견줄 때의 기준이고 넘침도 여기서 잰다).
-//   그 뒤 0.5 와 0 으로 되감아 다시 찍는다.
-// - 건너뛰는 문서: 새 문서를 열어 0.5 를 거치지 않고 바로 1 로 가서 찍고, 거기서 바로 0 으로 되감아 찍는다.
+//   그 뒤 0.5 와 0 으로 되감아 다시 찍는다(Rewound).
+// - 건너뛰는 문서: 새 문서를 열어 0.5 를 거치지 않고 바로 1 로 가서 찍고(Jumped), 거기서 바로 0 으로 되감아 찍고(Rewound),
+//   다시 1 을 밟아 찍고(Revisited), 끝에서 처음으로 0.5 로 돌아와 찍는다(Returned). 이 문서는 0.5 를 그 전에 본 적이 없다.
 // 견주는 두 화면은 모두 같은 방법으로 찍는다: 문서 전체를 다시 그리게 한 뒤 찍는다. Chrome 의 합성기는 바뀐 곳만 다시 그려, 같은
 // 내용이라도 어떤 화면에서 왔는지에 따라 가장자리 화소가 달라질 수 있다. 다시 그리게 하면 화면이 지금의 DOM 과 스타일만으로 정해져,
 // 같은 엔진 안에서 화소 하나까지 같은지를 물을 수 있다.
@@ -39,17 +53,25 @@ const settleInPage = async (at: number | null): Promise<number | string> => {
 };
 
 /**
- * 문서 안에서 돈다. 출처를 가진 그림(<img>)이 모두 받아졌거나 받지 못한 것으로 끝났는지. 준비 신호로 그림을 기다리지 않는 장면도
- * 그림이 든 화면으로 찍히게 한다. 화면에 닿을 때 받는 그림(loading="lazy")은 기다리지 않는다
+ * 문서 안에서 돈다. 출처를 가진 그림(<img>)이 아직 받는 중이면 null, 모두 끝났으면 받았지만 그리지 못하는 그림(폭이 0)의 출처다.
+ * 기다림과 깨짐을 같은 기준으로 가린다. 출처는 고른 주소(currentSrc), src, srcset, <picture> 의 <source> 가운데 하나라도 있으면
+ * 있는 것이다. 고르는 중이거나 받는 중이면(complete 가 아니다) 끝나기를 기다린다. 준비 신호로 그림을 기다리지 않는 장면도 그림이
+ * 든 화면으로 찍히게 한다. 화면에 닿을 때 받는 그림(loading="lazy")은 기다리지 않는다. 그래도 받기를 마쳤으면(complete) 깨졌는지 본다
  */
-const imagesSettledInPage = (): boolean =>
-	[...document.images].every((img) => img.complete || img.loading === 'lazy' || (img.getAttribute('src') ?? '') === '');
-
-/** 문서 안에서 돈다. 받았지만 그리지 못하는 그림(폭이 0)의 주소 경로. 출처가 빈 그림은 세지 않는다 */
-const brokenImagesInPage = (): string[] =>
-	[...document.images]
-		.filter((img) => (img.getAttribute('src') ?? '') !== '' && img.complete && img.naturalWidth === 0)
-		.map((img) => new URL(img.currentSrc === '' ? img.src : img.currentSrc).pathname);
+const imagesInPage = (): string[] | null => {
+	const sourced = (img: HTMLImageElement): boolean =>
+		img.currentSrc !== '' ||
+		(img.getAttribute('src') ?? '') !== '' ||
+		(img.getAttribute('srcset') ?? '') !== '' ||
+		(img.parentElement instanceof HTMLPictureElement && img.parentElement.querySelector('source[srcset]') !== null);
+	const watched = [...document.images].filter(sourced);
+	if (watched.some((img) => img.loading !== 'lazy' && !img.complete)) return null;
+	const where = (img: HTMLImageElement): string => {
+		const url = img.currentSrc === '' ? img.src : img.currentSrc;
+		return url === '' ? `srcset ${img.getAttribute('srcset') ?? ''}` : new URL(url).pathname;
+	};
+	return watched.filter((img) => img.complete && img.naturalWidth === 0).map(where);
+};
 
 /** 그림을 기다리는 한도(ms). 캡처 창구의 준비 한도와 같다 */
 const IMAGE_TIMEOUT = 15_000;
@@ -66,14 +88,16 @@ const repaintInPage = async (): Promise<void> => {
 };
 
 /**
- * 문서 안에서 돈다. 보이는 구간의 장면이 넘치는 곳을 요소마다 한 줄로 돌려준다. 장면 뿌리는 캔버스와 같은 상자여야 하고, 그 안의
- * 요소는 캔버스 밖으로 나가지 않으며, 글이 든 요소는 제 상자 밖으로 글이 넘치지 않는다. 장면 뿌리 안에서 일부러 잘라 보이는 창
- * (overflow 가 visible 이 아닌 조상) 안의 요소는 자리를 재지 않고 글만 본다. 자리는 논리 캔버스 px 로 잰다
+ * 문서 안에서 돈다. 보이는 구간의 장면이 넘치는 곳을 요소마다 한 줄로 돌려준다. 기준은 보이는 무대(.ph-stage)가 장면에 내준
+ * 상자(.ph-theme)다. 그 아래 모든 요소(맨 위 요소 여럿과 그 자손, SVG 요소도)는 캔버스 밖으로 나가지 않으며, 글을 담은 블록은
+ * 제 상자 밖으로 글이 넘치지 않는다. 일부러 잘라 보이는 창(overflow 가 visible 이 아닌 조상) 안의 요소는 자리를 재지 않고 글만
+ * 본다. 자리는 논리 캔버스 px 로 잰다.
+ * 기준 상자가 없거나 캔버스 크기가 아니면 장면이 아니라 허브의 결함이라, 그 까닭을 글 하나로 돌려준다(그 캔버스의 render-failed)
  */
-const overflowsInPage = ({ w, h }: { w: number; h: number }): string[] => {
+const overflowsInPage = ({ w, h }: { w: number; h: number }): string | string[] => {
 	const shown = [...document.querySelectorAll('.ph-stage')].find((stage) => !stage.hasAttribute('inert'));
-	const root = shown?.firstElementChild?.firstElementChild;
-	if (shown === undefined || !(root instanceof HTMLElement)) return ['보이는 장면이 없다'];
+	const root = shown?.querySelector(':scope > .ph-theme');
+	if (shown === undefined || root === null || root === undefined) return '보이는 무대에 장면을 담는 상자(.ph-stage > .ph-theme)가 없다';
 	const box = shown.getBoundingClientRect();
 	const scale = box.width / w;
 	const round = (value: number): number => Math.round(value * 10) / 10;
@@ -89,11 +113,12 @@ const overflowsInPage = ({ w, h }: { w: number; h: number }): string[] => {
 	const name = (el: Element): string => [el.tagName.toLowerCase(), ...[...el.classList].filter((c) => !c.startsWith('svelte-'))].join('.');
 	const place = (r: { left: number; top: number; right: number; bottom: number }): string =>
 		`왼쪽 ${r.left}, 위 ${r.top}, 오른쪽 ${r.right}, 아래 ${r.bottom}`;
-	const problems: string[] = [];
 	const whole = at(root);
 	if ([whole.left, whole.top, whole.right - w, whole.bottom - h].some((d) => Math.abs(d) > 0.5)) {
-		problems.push(`장면 뿌리가 캔버스(${w}×${h})와 다르다(${place(whole)})`);
+		return `무대가 장면에 내준 상자(.ph-theme)가 캔버스(${w}×${h})와 다르다(${place(whole)})`;
 	}
+	const problems: string[] = [];
+	// 조상 찾기는 기준 상자에서 멈춘다. 무대 자체가 잘라 보이는 것은 장면이 일부러 잘라 보이는 창이 아니다
 	const cropped = (el: Element): boolean => {
 		for (let p = el.parentElement; p !== null && p !== root; p = p.parentElement) {
 			const style = getComputedStyle(p);
@@ -107,12 +132,53 @@ const overflowsInPage = ({ w, h }: { w: number; h: number }): string[] => {
 		if (sized && !cropped(el) && (r.left < -0.5 || r.top < -0.5 || r.right > w + 0.5 || r.bottom > h + 0.5)) {
 			problems.push(`${name(el)} 가 캔버스(${w}×${h}) 밖으로 나간다(${place(r)})`);
 		}
-		const text = [...el.childNodes].some((n) => n.nodeType === Node.TEXT_NODE && (n.textContent ?? '').trim() !== '');
-		// 세로는 글자 크기의 절반까지 넘쳐도 둔다. 줄 높이를 글자보다 좁게 잡은 한 줄 제목은 글자의 상자가 줄 상자를 조금 넘지만
-		// 글이 잘리거나 밀려난 것이 아니다. 줄이 하나 더 생기면 줄 높이만큼 넘으므로 걸린다
-		const fontSize = Number.parseFloat(getComputedStyle(el).fontSize);
-		const slack = Number.isFinite(fontSize) ? Math.max(1, fontSize / 2) : 1;
-		if (text && el.clientWidth > 0 && (el.scrollWidth > el.clientWidth + 1 || el.scrollHeight > el.clientHeight + slack)) {
+	}
+
+	// 글 상자. 비지 않은 글 마디마다 그 글을 담는 블록(인라인이 아닌 가장 가까운 조상)이다. 글이 <strong>·<span> 같은 인라인
+	// 자손 안에만 있어도 그 블록을 본다. 그보다 위의 조상은 보지 않는다(일부러 움직이는 판이 제 글을 넘는다고 걸리지 않게).
+	// SVG 안의 글은 보지 않는다(그림의 일부다)
+	const inline = (el: Element): boolean => ['inline', 'contents'].includes(getComputedStyle(el).display);
+	const texts = new Map<HTMLElement, Text[]>();
+	const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
+	for (let node = walker.nextNode(); node !== null; node = walker.nextNode()) {
+		if (!(node instanceof Text) || node.data.trim() === '' || node.parentElement?.closest('svg') !== null) continue;
+		let holder: Element | null = node.parentElement;
+		while (holder !== null && holder !== root && inline(holder)) holder = holder.parentElement;
+		if (holder instanceof HTMLElement && holder !== root) texts.set(holder, [...(texts.get(holder) ?? []), node]);
+	}
+	/** 글 마디들이 놓인 줄의 수. 글 조각의 위쪽이 그 줄의 첫 조각보다 줄 높이의 절반 넘게 아래면 새 줄이다 */
+	const linesOf = (nodes: readonly Text[], lineHeight: number): number => {
+		const tops = nodes
+			.flatMap((node) => {
+				const range = document.createRange();
+				range.selectNodeContents(node);
+				return [...range.getClientRects()].filter((r) => r.width > 0 && r.height > 0).map((r) => r.top / scale);
+			})
+			.toSorted((a, b) => a - b);
+		let lines = 0;
+		let lineTop = Number.NEGATIVE_INFINITY;
+		for (const top of tops) {
+			if (top - lineTop < lineHeight / 2) continue;
+			lines += 1;
+			lineTop = top;
+		}
+		return lines;
+	};
+	for (const [el, nodes] of texts) {
+		if (el.clientWidth <= 0) continue;
+		const style = getComputedStyle(el);
+		const fontSize = Number.parseFloat(style.fontSize);
+		const lineHeight = style.lineHeight === 'normal' ? fontSize * 1.2 : Number.parseFloat(style.lineHeight);
+		const lines = linesOf(nodes, lineHeight);
+		const wide = el.scrollWidth > el.clientWidth + 1;
+		// 세로로 1px 넘게 넘치면 넘침이다. 다만 상자가 글의 줄 상자를 모두 담고(줄 수 × 줄 높이, 반올림에 1px) 넘친 것이 글자 크기의
+		// 절반 이하면 둔다: 줄 높이를 글자보다 좁게 잡은 제목은 글자의 상자가 마지막 줄 상자를 조금 넘을 뿐 잘리거나 밀려나지 않는다.
+		// Chrome 에서 잰 그런 제목은 1~3px 넘쳤다(글자 64px·줄 70.4px 상자 70 에 글 73, 80px·88px 상자 88 에 글 91, 80px·92px 상자 92
+		// 에 글 93). 줄이 하나 더 생기거나(글 132, 상자 44, 줄 셋) 상자가 줄 하나도 다 담지 못하면(줄 72px, 상자 48) 걸린다
+		const excess = el.scrollHeight - el.clientHeight;
+		const holdsLines = el.clientHeight >= lines * lineHeight - 1;
+		const tall = excess > 1 && !(holdsLines && excess <= Math.max(1, fontSize / 2));
+		if (wide || tall) {
 			problems.push(`${name(el)} 의 글이 상자를 넘친다(글 ${el.scrollWidth}×${el.scrollHeight}, 상자 ${el.clientWidth}×${el.clientHeight})`);
 		}
 	}
@@ -148,8 +214,10 @@ async function draw(context: BrowserContext, url: string, canvas: Canvas, codec:
 	const settle = async (page: Page, at: number | null): Promise<number> => {
 		const settled = await page.evaluate(settleInPage, at);
 		if (typeof settled === 'string') throw new Error(at === null ? settled : `정지 자리 ${at}: ${settled}`);
-		await page.waitForFunction(imagesSettledInPage, undefined, { timeout: IMAGE_TIMEOUT });
-		const broken = await page.evaluate(brokenImagesInPage);
+		const images = await page.waitForFunction(imagesInPage, undefined, { timeout: IMAGE_TIMEOUT });
+		// 빈 목록도 참이라, 받는 중(null)이 아니게 된 때 끝난다
+		const broken = (await images.jsonValue()) ?? [];
+		await images.dispose();
 		if (broken.length > 0) throw new Error(`받았지만 그리지 못하는 그림이 있다: ${broken.join(', ')}`);
 		return settled;
 	};
@@ -171,6 +239,7 @@ async function draw(context: BrowserContext, url: string, canvas: Canvas, codec:
 	const overflows: CanvasOverflow[] = [];
 	const measure = async (page: Page, shot: Shot): Promise<void> => {
 		const found = await page.evaluate(overflowsInPage, { w: canvas.width, h: canvas.height });
+		if (typeof found === 'string') throw new Error(found);
 		if (found.length > 0) overflows.push(new CanvasOverflow(canvas, shot.progress, shot.screen, found.map((line) => Detail.of(line))));
 	};
 
@@ -191,6 +260,10 @@ async function draw(context: BrowserContext, url: string, canvas: Canvas, codec:
 	await shoot(jump, END, new Jumped());
 	await settle(jump, 0);
 	await shoot(jump, START, new Rewound());
+	await settle(jump, 2);
+	await shoot(jump, END, new Revisited());
+	await settle(jump, 1);
+	await shoot(jump, MIDDLE, new Returned());
 	await jump.close();
 
 	if (problems.length > 0) throw new Error([...new Set(problems)].join('; '));

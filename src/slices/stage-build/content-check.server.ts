@@ -23,7 +23,7 @@ import {
 } from './content-check.model.ts';
 import { Detail, FsPath, InvalidPath, SceneName, type JsonValue, type ManifestJson } from './generation.values.ts';
 import type { BuiltGenerationJson } from './generation.wire.ts';
-import type { CheckScenes, ListScenes, SceneCheckInputJson, SceneCheckJson, ThemeContractJson } from './ports.ts';
+import type { CheckScenes, ListScenes, SceneCheckInputJson, SceneCheckJson, SceneListJson, ThemeContractJson } from './ports.ts';
 
 // 내용 폴더에서 돌리는 검사(.hub/check)와 허브에서 돌리는 pnpm check:scenes. 둘 다 허브의 빌더로 내용 폴더를 빌드하고(금지한 API,
 // import 규칙, 컴파일) 그 세대의 장면을 실제 브라우저에 그려 본다(포트 CheckScenes). .hub/check 는 그 폴더의 tsconfig.json 으로
@@ -77,8 +77,8 @@ const failureLine = (f: SceneCheckJson['failures'][number]): Detail =>
 /** 그려 볼 장면의 id 와, 그 가운데 장면 폴더에 preview.json 을 둔 장면의 id */
 type PickedScenes = { scenes: string[]; withPreviewFile: string[] };
 
-/** 세대에서 그려 볼 장면을 고른다. 고르지 못하면 던진다 */
-type PickScenes = (built: BuiltGenerationJson) => Promise<PickedScenes>;
+/** 빌드가 읽은 장면 목록에서 그려 볼 장면을 고른다 */
+type PickScenes = (listed: SceneListJson) => Promise<PickedScenes>;
 
 /**
  * preview.json 을 두었는데 그려 보지 않고 건너뛴 장면. 세대의 목록은 값이 null 인 preview.json 과 없는 미리보기를 가르지
@@ -96,17 +96,20 @@ const nullPreviews = (picked: PickedScenes, skipped: readonly string[]): SceneCh
 		}));
 
 /**
- * 세대의 장면을 그려 본다. pickScenes 가 그려 볼 장면을 고른다. 그려 볼 장면이 없으면 브라우저를 띄우지 않고 통과한다.
- * 장면을 고르지 못하거나 검사를 돌리지 못하면(브라우저를 띄우지 못했다 등) 던지지 않고 그 까닭을 결과로 돌려준다
+ * 세대의 장면을 그려 본다. pickScenes 가 빌드가 읽은 장면 목록(listed)에서 그려 볼 장면을 고른다. 그려 볼 장면이 없으면 브라우저를
+ * 띄우지 않고 통과한다. 빌드가 남긴 목록이 없거나 검사를 돌리지 못하면(브라우저를 띄우지 못했다 등) 던지지 않고 그 까닭을 결과로
+ * 돌려준다
  */
 async function drawStep(
 	built: BuiltGenerationJson,
+	listed: SceneListJson | null,
 	pickScenes: PickScenes,
 	contentRoot: string,
 	checkScenes: CheckScenes
 ): Promise<DrawStep> {
 	try {
-		const picked = await pickScenes(built);
+		if (listed === null) throw new Error('그려 볼 장면을 고르지 못했다. 빌드가 읽은 장면 목록이 없다');
+		const picked = await pickScenes(listed);
 		const { scenes } = picked;
 		const result = await checkScenes({ generationDir: built.dir, manifest: manifestToDraw(built.manifest), scenes, contentRoot });
 		const failures = [...result.failures, ...nullPreviews(picked, result.skipped)];
@@ -137,8 +140,16 @@ async function buildAndDraw(
 	checkScenes: CheckScenes
 ): Promise<[BuildStep, DrawStep]> {
 	const cacheDir = await mkdtemp(join(await realpath(tmpdir()), 'ph-check-'));
+	// 빌드가 읽은 장면 목록을 붙잡아 두고 그것으로 그릴 장면을 고른다. 다시 읽으면 빌드 도중 바뀐 파일을 보아, 빌드한 세대와
+	// 다른 목록(빠진 장면, 그 세대에는 없는 미리보기)으로 고르게 된다
+	let listed: SceneListJson | null = null;
+	const listing: ListScenes = async (roots) => {
+		const result = await listScenes(roots);
+		if (result.ok) listed = result.list;
+		return result;
+	};
 	try {
-		const result = await buildGeneration({ hubRoot, contentRoot, cacheDir }, listScenes, themeContract);
+		const result = await buildGeneration({ hubRoot, contentRoot, cacheDir }, listing, themeContract);
 		if (result.ok && result.themeErrors.length > 0) {
 			return [
 				new BuildFailed(result.themeErrors.map((e) => Detail.of(`[${e.rule}] 테마 ${e.theme}: ${e.message}`))),
@@ -148,7 +159,7 @@ async function buildAndDraw(
 		if (result.ok) {
 			return [
 				new BuildPassed(Object.keys(result.manifest.scenes).map((id) => SceneName.of(id))),
-				await drawStep(result, pickScenes, contentRoot, checkScenes)
+				await drawStep(result, listed, pickScenes, contentRoot, checkScenes)
 			];
 		}
 		return [
@@ -163,18 +174,15 @@ async function buildAndDraw(
 const EXAMPLE_CONTENT = ['examples', 'content'];
 
 /**
- * 그려 볼 장면을 고른다. 내용 폴더의 장면은 늘 그린다. 허브가 가진 장면은 허브의 예제 내용(examples/content)을 볼 때만 그린다:
- * 그 장면들의 미리보기는 예제 내용의 매체를 가리키므로, 다른 내용 폴더에서는 매체가 없어 그릴 수 없다.
- * 장면 목록을 읽지 못하면 던진다(그릴 것이 없는 통과로 두지 않는다). 목록에는 있는데 세대에 없는 장면은 빼지 않고 넘겨,
- * 그려 보는 검사가 그 장면의 실패로 적게 한다
+ * 빌드가 읽은 장면 목록에서 그려 볼 장면을 고른다. 내용 폴더의 장면은 늘 그린다. 허브가 가진 장면은 허브의 예제
+ * 내용(examples/content)을 볼 때만 그린다: 그 장면들의 미리보기는 예제 내용의 매체를 가리키므로, 다른 내용 폴더에서는 매체가 없어
+ * 그릴 수 없다. 목록에는 있는데 세대에 없는 장면은 빼지 않고 넘겨, 그려 보는 검사가 그 장면의 실패로 적게 한다
  */
 const scenesToDraw =
-	(hubRoot: string, contentRoot: string, listScenes: ListScenes): PickScenes =>
-	async () => {
-		const listed = await listScenes({ hubScenes: join(hubRoot, 'src', SCENES), contentScenes: join(contentRoot, SCENES) });
-		if (!listed.ok) throw new Error(`그려 볼 장면을 고르지 못했다. 장면 목록을 읽지 못했다: ${listed.errors.join('; ')}`);
+	(hubRoot: string, contentRoot: string): PickScenes =>
+	async (listed) => {
 		const example = await realpath(join(hubRoot, ...EXAMPLE_CONTENT)).catch(() => null);
-		const mine = listed.list.scenes.filter((scene) => example === contentRoot || scene.root === 'content');
+		const mine = listed.scenes.filter((scene) => example === contentRoot || scene.root === 'content');
 		return {
 			scenes: mine.map((scene) => scene.id),
 			withPreviewFile: mine.filter((scene) => scene.preview !== null).map((scene) => scene.id)
@@ -332,7 +340,7 @@ export async function contentCheckMain(
 		contentRoot,
 		listScenes,
 		themeContract,
-		scenesToDraw(hubRoot, contentRoot, listScenes),
+		scenesToDraw(hubRoot, contentRoot),
 		checkScenes
 	);
 	const built = reportBuild(build);
@@ -387,7 +395,7 @@ export async function checkScenesMain(
 		contentRoot,
 		listScenes,
 		themeContract,
-		scenesToDraw(hubRoot, contentRoot, listScenes),
+		scenesToDraw(hubRoot, contentRoot),
 		checkScenes
 	);
 	const built = reportBuild(build);

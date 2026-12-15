@@ -62,27 +62,43 @@ describe('pnpm check:scenes 의 본체', { timeout: 300_000 }, () => {
 		expect(ran.output).toMatch(/그려 보지 않은 장면 \d+개: [a-z0-9, -]*raw-canvas/);
 	});
 
-	it('빌드한 뒤 그려 볼 장면을 고르는 장면 목록을 읽지 못하면 그릴 것이 없는 통과로 두지 않고 실패로 끝낸다', async () => {
+	it('그려 볼 장면은 빌드가 읽은 장면 목록으로 고른다. 목록을 다시 읽으면 다른 목록이 와도 그것을 쓰지 않는다', async () => {
 		const root = await content();
-		for (const second of [
+		let calls = 0;
+		// 빌드한 뒤의 읽기는 sample-card 가 빠지고 미리보기가 없던 raw-canvas 에 미리보기가 생긴 목록을 준다(빌드 도중 파일이 바뀐 꼴)
+		const listScenes: ListScenes = async (roots) => {
+			calls += 1;
+			const listed = await scanScenes(roots);
+			if (calls === 1 || !listed.ok) return listed;
+			const scenes = listed.list.scenes
+				.filter((scene) => scene.id !== 'sample-card')
+				.map((scene) => (scene.id === 'raw-canvas' ? { ...scene, preview: join(scene.dir, 'preview.json') } : scene));
+			return { ok: true, list: { scenes } };
+		};
+		const { draw, asked } = fakeDraw();
+		const ran = await run(root, listScenes, draw);
+		expect(ran.output).toContain('그려 보는 검사: 통과');
+		expect(ran.code).toBe(0);
+		expect(asked).toHaveLength(1);
+		expect(asked[0]).toContain('sample-card');
+		// 빌드한 세대에서 raw-canvas 는 미리보기가 없다. 빌드한 목록으로 보면 건너뛴 통과이고, 다시 읽은 목록으로 보면 null 미리보기의 실패다
+		expect(ran.output).toMatch(/그려 보지 않은 장면 \d+개: [a-z0-9, -]*raw-canvas/);
+		expect(ran.output).not.toContain('[render-failed] raw-canvas');
+	});
+
+	it('빌드가 장면 목록을 읽지 못하면 그려 보지 않고 실패로 끝낸다(그릴 것이 없는 통과로 두지 않는다)', async () => {
+		const root = await content();
+		for (const listScenes of [
 			async (): ReturnType<ListScenes> => ({ ok: false, errors: ['scenes/ 를 읽지 못했다'] }),
 			async (): ReturnType<ListScenes> => {
 				throw new Error('EACCES: scenes/');
 			}
 		]) {
-			let calls = 0;
-			const listScenes: ListScenes = (roots) => {
-				calls += 1;
-				return calls === 1 ? scanScenes(roots) : second();
-			};
 			const { draw, asked } = fakeDraw();
-			const ran = await run(root, listScenes, draw);
-			expect(calls).toBe(2);
-			expect(ran.output).toContain('빌드 검사: 통과');
-			expect(ran.output).toContain('그려 보는 검사: 실패. 검사를 돌리지 못했다');
+			const ran = await run(root, listScenes, draw).catch((error: unknown) => ({ code: null, output: String(error) }));
 			expect(ran.output).toContain('scenes/');
-			expect(ran.output).toContain('check:scenes: 실패');
-			expect(ran.code).toBe(1);
+			expect(ran.output).not.toContain('그려 보는 검사: 통과');
+			expect(ran.code).not.toBe(0);
 			expect(asked).toEqual([]);
 			vi.restoreAllMocks();
 		}
