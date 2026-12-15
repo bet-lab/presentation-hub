@@ -134,6 +134,8 @@ export function createPlayer(o: PlayerOptions): Player {
 	let latest: LoadSeq | null = null;
 	/** load 가 올린 장면 */
 	let shown: Placed | null = null;
+	/** 올린 장면에 건 테마. 테마 없이 올렸으면 NoTheme */
+	let shownTheme: ThemeFiles | NoTheme = new NoTheme();
 	// 지금 일. 새 일을 시작하거나 닫으면 앞 일을 그만두게 한다(그 일은 올리지 않고 답하지 않는다. 기다리던 장면 스타일도 뗀다)
 	let work = new AbortController();
 	// 지금 일의 이동 번호. 새 일마다 하나씩 올린다. 더 큰 번호가 오면 앞 이동의 준비됨(settle)은 취소로 끝난다
@@ -231,7 +233,8 @@ export function createPlayer(o: PlayerOptions): Player {
 	/**
 	 * load 의 장면 하나를 올리고 그 일의 답을 보낸다. load 가 테마를 실었으면 장면 청크를 불러온 뒤, 장면 스타일을 걸기 전에 덱 길처럼
 	 * 그 테마를 걸고(테마 스타일을 한도까지, 글꼴을 한도까지 기다린다) 테마 뿌리에 단다. 청크를 불러오지 못하면 테마를 걸지 않아 그리던
-	 * 장면의 테마가 그대로이고, 테마를 기다리는 동안에는 새 장면의 스타일이 문서에 없다. 테마 CSS 를 읽지 못하면 테마 없이 올리고, 받지 못한 테마·글꼴은 덱 길처럼 끝 답(mounted·
+	 * 장면의 테마가 그대로이고, 테마를 기다리는 동안에는 새 장면의 스타일이 문서에 없다. 테마를 건 뒤 실패하면(장면 스타일을 읽지 못함 등,
+	 * 이 일이 그만두게 한 일이 건 테마도 같다) failed 를 보내기 전에 그리던 장면의 테마를 다시 건다. 테마 CSS 를 읽지 못하면 테마 없이 올리고, 받지 못한 테마·글꼴은 덱 길처럼 끝 답(mounted·
 	 * failed) 바로 앞에 알린다. 테마를 걸다 던지면(스타일이 한도 안에 읽히지 않음 등) 올리지 않고 그 까닭으로 failed 를 보낸다.
 	 * 그 밖에는 장면의 준비 약속만 기다린다(덱의 이동이 아니라 프레임·문서의 글꼴을 기다리지 않고 움직임도 맞추지 않는다). 같은 장면이어도
 	 * 앞의 것을 destroy 하고 새 청크로 다시 mount 한다. 그만둔 일이면 올리지 않고 답하지 않는다
@@ -265,6 +268,7 @@ export function createPlayer(o: PlayerOptions): Player {
 			const mine: Placed = { mounted: mountOrRemove(frame, prepared, load), frame, links: prepared.links };
 			placed = mine;
 			shown = mine;
+			shownTheme = outcome.theme instanceof NoTheme ? new NoTheme() : load.theme;
 			const result = await settleOn(Promise.resolve(mine.mounted.ready));
 			if (signal.aborted) return;
 			// 준비 약속이 거절되면 이 일이 올린 장면을 거둔다. 더 새 일이 이미 갈아 끼웠거나 닫았으면 할 일이 없다
@@ -274,7 +278,21 @@ export function createPlayer(o: PlayerOptions): Player {
 		} catch (error) {
 			// 이 일이 올린 것은 거둔다. 더 새 일이 이미 갈아 끼웠거나 닫았으면 할 일이 없다
 			if (placed !== null && shown === placed) release();
+			if (signal.aborted) return;
+			// 이 일이나 이 일이 그만두게 한 일이 새 테마를 걸었을 수 있다. 그리던 장면의 테마를 같은 장치로 다시 건다(더 새 일이 오면 그 일이 이긴다)
+			await restoreShownTheme(signal);
 			if (!signal.aborted) answer(failedJson(target, errorMessage(error)));
+		}
+	};
+
+	/** 그리던 load 장면의 테마를 다시 건다. 그리던 장면이 없거나 테마 없이 그렸으면 할 일이 없다 */
+	const restoreShownTheme = async (signal: AbortSignal): Promise<void> => {
+		const theme = shownTheme;
+		if (shown === null || !(theme instanceof ThemeFiles)) return;
+		try {
+			await loadThemes.apply(theme.name, new ThemeLibrary([theme]), signal);
+		} catch (error) {
+			console.error('그리던 장면의 테마를 되돌리지 못했다', error);
 		}
 	};
 

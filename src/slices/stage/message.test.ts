@@ -545,6 +545,60 @@ describe('플레이어', () => {
 		expect(themeRootOf(player.root).getAttribute('data-theme')).toBe('default');
 	});
 
+	it('새 세대의 테마를 건 뒤 장면 스타일을 읽지 못하면, 그리던 장면의 테마를 되돌린 뒤 failed 로 답한다', async () => {
+		const timers = manualTimers();
+		const NEXT = '/g/fedcba9876543210';
+		const nextTheme = { ...DEFAULT_THEME, css: `${NEXT}/themes/default/theme-33333333.css`, fonts: [] };
+		const broken = `${ORIGIN}${NEXT}/assets/a.css`;
+		const player = startFake(
+			{ [`${ORIGIN}${GEN}/scenes/a.js`]: fakeScene('a'), [`${ORIGIN}${NEXT}/scenes/a.js`]: fakeScene('a') },
+			async (link) => {
+				if (link.href === broken) throw new Error('장면 스타일을 받지 못했다');
+			},
+			{ fontLoaded: async () => {}, after: timers.after }
+		);
+		player.send(loadMessage(1, 'a', `${GEN}/scenes/a.js`, { theme: DEFAULT_THEME }));
+		await settle();
+		player.send(loadMessage(2, 'a', `${NEXT}/scenes/a.js`, { theme: nextTheme, css: [`${NEXT}/assets/a.css`], props: { title: '둘' } }));
+		await settle();
+		expect(player.replies).toEqual([
+			{ type: 'mounted', seq: 1, scene: 'a' },
+			{ type: 'failed', seq: 2, scene: 'a', message: '장면 스타일을 받지 못했다' }
+		]);
+		expect(themeRootOf(player.root).textContent).toBe('a:제목');
+		expect(themeStyles()).toEqual([{ href: `${ORIGIN}${DEFAULT_THEME.css}`, theme: 'default' }]);
+		expect(stylesheets()).toEqual([`${ORIGIN}${DEFAULT_THEME.css}`]);
+		expect(timers.pending()).toBe(0);
+	});
+
+	it('새 세대의 테마를 건 load 를 더 새 load 가 그만두게 하고 그 load 도 실패하면, 그리던 장면의 테마를 되돌린다', async () => {
+		const timers = manualTimers();
+		const NEXT = '/g/fedcba9876543210';
+		const nextTheme = { ...DEFAULT_THEME, css: `${NEXT}/themes/default/theme-33333333.css`, fonts: [] };
+		const held = `${ORIGIN}${NEXT}/assets/a.css`;
+		const player = startFake(
+			{ [`${ORIGIN}${GEN}/scenes/a.js`]: fakeScene('a'), [`${ORIGIN}${NEXT}/scenes/a.js`]: fakeScene('a') },
+			(link) => (link.href === held ? new Promise<void>(() => {}) : Promise.resolve()),
+			{ fontLoaded: async () => {}, after: timers.after }
+		);
+		player.send(loadMessage(1, 'a', `${GEN}/scenes/a.js`, { theme: DEFAULT_THEME }));
+		await settle();
+		// 새 세대의 테마는 걸렸고 장면 스타일을 기다리는 중이다
+		player.send(loadMessage(2, 'a', `${NEXT}/scenes/a.js`, { theme: nextTheme, css: [`${NEXT}/assets/a.css`] }));
+		await settle();
+		expect(themeStyles()).toEqual([{ href: `${ORIGIN}${nextTheme.css}`, theme: 'default' }]);
+		// 더 새 load 는 청크를 불러오지 못한다
+		player.send(loadMessage(3, 'b', `${NEXT}/scenes/b.js`, { theme: nextTheme }));
+		await settle();
+		expect(player.replies).toEqual([
+			{ type: 'mounted', seq: 1, scene: 'a' },
+			{ type: 'failed', seq: 3, scene: 'b', message: `없는 청크: ${ORIGIN}${NEXT}/scenes/b.js` }
+		]);
+		expect(themeRootOf(player.root).textContent).toBe('a:제목');
+		expect(themeStyles()).toEqual([{ href: `${ORIGIN}${DEFAULT_THEME.css}`, theme: 'default' }]);
+		expect(stylesheets()).toEqual([`${ORIGIN}${DEFAULT_THEME.css}`]);
+	});
+
 	it('새 세대의 장면을 불러오지 못하면 그리던 장면도 앞 세대의 테마 스타일도 그대로 두고 failed 로 답한다', async () => {
 		const timers = manualTimers();
 		const NEXT = '/g/fedcba9876543210';
