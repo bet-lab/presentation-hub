@@ -1,0 +1,383 @@
+import { cp, mkdir, readFile, stat, writeFile } from 'node:fs/promises';
+import { join } from 'node:path';
+import { expect, test } from '@playwright/test';
+import { PNG } from 'pngjs';
+import { THEME_CONTRACT } from '../../src/scene-kit/core.ts';
+import { scanScenes } from '../../src/slices/scene-catalog/index.server.ts';
+import { buildGeneration } from '../../src/slices/stage-build/index.server.ts';
+import { HUB, quietLog, tempDir } from '../helpers/build.ts';
+import { addFixtureScene, copyFixtureContent } from '../helpers/content.ts';
+import { checkScenes, editScene, hubCheck, linkContent, type Run } from '../helpers/hub-commands.ts';
+import { PROBE_IMAGE } from '../helpers/media.ts';
+import { copySkillContent, skillsWithExamples, skillTsconfigs } from '../helpers/skill-content.ts';
+import { HUB_THEME_CONTRACT } from '../helpers/theme.ts';
+
+// 그려 보는 장면 검사. 명령(pnpm check:scenes)과 내용 폴더의 검사(.hub/check)를 프로세스로 돌려 종료 코드와 출력을 본다.
+// 검사가 스스로 Chrome 을 띄워 그리므로 시험의 page 는 쓰지 않고, chrome 프로젝트에서만 돈다.
+// 한 번 돌리는 데 빌드와 그리기가 들어 오래 걸린다. 그래서 시험용 내용의 복사본을 셋만 만들고(좋은 것, 그려 보면 걸리는 것,
+// 빌드가 거절하는 것) 복사본마다 명령을 한 번씩만 돌려 여러 시험이 그 결과를 함께 읽는다. 장면마다 찾은 것이 따로 적히므로,
+// 걸리는 장면을 한 복사본에 모아도 장면마다 제 규칙으로만 걸리는지를 볼 수 있다.
+// 기다림은 프로세스가 끝나는 것뿐이다. 고정 시간을 기다리지 않는다.
+
+test.beforeEach(({ browserName }, info) => {
+	test.skip(info.project.name !== 'chrome', `그려 보는 검사는 Chrome 으로 그린다(${browserName} 프로젝트에서는 돌리지 않는다)`);
+	// 빌드와 그리기를 끝까지 기다리는 한도다
+	test.setTimeout(300_000);
+});
+
+const cleanups: (() => Promise<void>)[] = [];
+test.afterAll(async () => {
+	for (const cleanup of cleanups.splice(0).toReversed()) await cleanup();
+});
+
+/** 처음 부를 때 한 번만 만들고, 그 뒤로는 같은 것을 돌려준다 */
+const once = <T>(make: () => Promise<T>): (() => Promise<T>) => {
+	let made: Promise<T> | undefined;
+	return () => (made ??= make());
+};
+
+const GOOD_SCENES = ['css-motion', 'lerp-card', 'media-card', 'progress-part', 'sample-card'];
+const HUB_SCENES = ['pan-board', 'placeholder', 'title', 'two-column'];
+const PROBE_HEX = PROBE_IMAGE.slice('media:'.length);
+const MISSING_REF = `media:${'0'.repeat(64)}`;
+
+const allowedVar = (): string => {
+	const name = THEME_CONTRACT.find((n) => n.startsWith('--color-'));
+	if (name === undefined) throw new Error('테마 계약에 색 변수가 없다');
+	return name;
+};
+
+/**
+ * 좋은 내용. 시험용 내용의 복사본에 두 가지를 더한다: 스킬대로 장면 폴더의 작은 자산(SVG·PNG·글꼴)을 import 하는 줄, 그리고
+ * 계약 밖 변수를 쓰던 장면(bad-css-var)을 허용한 테마 변수로 고친 장면(css-var)
+ */
+const good = once(async () => {
+	const content = await copyFixtureContent();
+	cleanups.push(content.cleanup);
+	const svg = '<svg xmlns="http://www.w3.org/2000/svg" width="8" height="8"><rect width="8" height="8"/></svg>\n';
+	await writeFile(join(content.root, 'scenes/sample-card/icon.svg'), svg);
+	await cp(join(HUB, 'tests/fixtures/media/dot.png'), join(content.root, 'scenes/raw-canvas/badge.png'));
+	// 글꼴은 타입 검사만 본다. 빌드는 import 한 파일을 산출물로 옮길 뿐이라 내용은 아무 바이트여도 된다
+	await writeFile(join(content.root, 'scenes/raw-canvas/face.woff2'), 'wOF2');
+	await editScene(content.root, 'sample-card/Scene.svelte', (text) =>
+		text
+			.replace('\tlet { props', "\timport icon from './icon.svg';\n\n\tlet { props")
+			.replace('<h2>{title}</h2>', '<h2>{title}</h2>\n\t<img src={icon} alt="" />')
+	);
+	await editScene(content.root, 'raw-canvas/mount.ts', (text) =>
+		text
+			.replace(
+				'type Props =',
+				"import badge from './badge.png';\nimport face from './face.woff2';\n\nconst BADGE: string = badge;\nconst FACE: string = face;\n\ntype Props ="
+			)
+			.replace('target.append(canvas);', 'target.append(canvas);\n\timage.dataset.badge = BADGE;\n\timage.dataset.face = FACE;')
+	);
+	await cp(join(HUB, 'tests/fixtures/bad-scenes/bad-css-var'), join(content.root, 'scenes/css-var'), { recursive: true });
+	await editScene(content.root, 'css-var/scene.ts', (text) => text.replace("id: 'bad-css-var'", "id: 'css-var'"));
+	await editScene(content.root, 'css-var/Scene.svelte', (text) => text.replace('var(--brand-red)', `var(${allowedVar()})`));
+	await linkContent(content.root);
+	return content.root;
+});
+const goodScenes = once(async () => checkScenes(await good()));
+const goodCheck = once(async () => hubCheck(await good()));
+
+type Kept = { file: string; width: number; height: number; reference: boolean };
+
+/** 출력이 가리키는 화면 파일을 바로 읽어 둔다. 다음 실행이 그 폴더를 비우기 때문이다 */
+async function keepImages(output: string): Promise<Kept[]> {
+	const kept: Kept[] = [];
+	for (const [, file] of output.matchAll(/ 화면: (\S+\.png)$/gm)) {
+		if (file === undefined) continue;
+		const png = PNG.sync.read(await readFile(file));
+		const reference = (await stat(file.replace(/\.png$/, '-reference.png')).catch(() => null))?.isFile() === true;
+		kept.push({ file, width: png.width, height: png.height, reference });
+	}
+	return kept;
+}
+
+/**
+ * 그려 보면 걸리는 내용. 시험용 내용의 복사본에 위반 장면 넷(rewind-break, overflow, path-break, missing-media)을 넣고,
+ * media-card 가 가리키는 그림의 바이트를 그림이 아닌 것으로 바꾸고, sample-card 에 타입 오류를 심는다(빌드는 타입을 보지 않는다)
+ */
+const bad = once(async () => {
+	const content = await copyFixtureContent();
+	cleanups.push(content.cleanup);
+	for (const scene of ['rewind-break', 'overflow', 'path-break', 'missing-media']) {
+		await addFixtureScene(content.root, `bad-scenes/${scene}`);
+	}
+	await writeFile(join(content.root, 'media/objects', PROBE_HEX.slice(0, 2), PROBE_HEX), '그림이 아니다\n');
+	await editScene(content.root, 'sample-card/Scene.svelte', (text) =>
+		text.replace('const title = ', "const wrong: number = 'x';\n\tconst title = ")
+	);
+	await linkContent(content.root);
+	return content.root;
+});
+const badScenes = once(async () => {
+	const ran = await checkScenes(await bad());
+	return { ...ran, images: await keepImages(ran.output) };
+});
+const badCheck = once(async () => hubCheck(await bad()));
+
+/**
+ * 빌드가 거절하는 내용. 시험용 내용의 복사본에 계약 밖 테마 변수를 쓰는 장면(bad-css-var)을 넣고, lerp-card 에 금지한 API 를 심는다
+ */
+const rejected = once(async () => {
+	const content = await copyFixtureContent();
+	cleanups.push(content.cleanup);
+	await addFixtureScene(content.root, 'bad-scenes/bad-css-var');
+	await editScene(content.root, 'lerp-card/Scene.svelte', (text) =>
+		text.replace('const title = ', 'const jitter = Math.random();\n\tconst title = ')
+	);
+	await linkContent(content.root);
+	return content.root;
+});
+const rejectedScenes = once(async () => checkScenes(await rejected()));
+const rejectedCheck = once(async () => hubCheck(await rejected()));
+
+type Failure = { rule: string; scene: string; canvas: string | null; message: string };
+
+/** 출력의 찾은 것 줄([규칙] 장면(캔버스): 글)을 읽는다 */
+const failuresOf = (output: string): Failure[] =>
+	[...output.matchAll(/^\[([a-z-]+)\] ([a-z0-9-]+)(?:\((\d+x\d+)\))?: (.*)$/gm)].map(([, rule = '', scene = '', canvas, message = '']) => ({
+		rule,
+		scene,
+		canvas: canvas ?? null,
+		message
+	}));
+
+const of = (failures: readonly Failure[], scene: string): Failure[] => failures.filter((failure) => failure.scene === scene);
+
+/** 통과 줄에 적힌 그려 본 장면 */
+const drawnOf = (output: string): string[] => /그려 본 장면 \d+개: ([a-z0-9, -]+)/.exec(output)?.[1]?.split(', ') ?? [];
+
+/** 통과 줄에 적힌, 미리보기가 없어 그려 보지 않은 장면 */
+const skippedOf = (output: string): string[] => /그려 보지 않은 장면 \d+개: ([a-z0-9, -]+)/.exec(output)?.[1]?.split(', ') ?? [];
+
+const CANVASES = ['1280x720', '1280x800'];
+
+test.describe('pnpm check:scenes', () => {
+	test('기본 장면 넷과 시험용 내용의 좋은 장면이 통과한다', async () => {
+		// 허브가 가진 장면은 허브의 예제 내용과 함께 본다(인자 없이). 그 장면들의 미리보기가 예제 내용의 매체를 가리킨다
+		const hub = await checkScenes();
+		expect(hub.code, hub.output).toBe(0);
+		expect(drawnOf(hub.output)).toEqual(expect.arrayContaining(HUB_SCENES));
+		expect(hub.output).toContain('check:scenes: 통과');
+		// 다른 내용 폴더에서는 그 폴더의 장면만 그린다
+		const ran = await goodScenes();
+		expect(ran.code, ran.output).toBe(0);
+		expect(drawnOf(ran.output)).toEqual(GOOD_SCENES);
+		expect(failuresOf(ran.output)).toEqual([]);
+		expect(ran.output).toContain('check:scenes: 통과');
+	});
+
+	test('미리보기의 그림이 실제로 받아진다(media-card 의 naturalWidth > 0)', async () => {
+		// media-card 의 미리보기는 시험용 매체의 그림을 가리킨다. 그림을 받아 그렸을 때만 통과한다
+		const ran = await goodScenes();
+		expect(ran.code, ran.output).toBe(0);
+		expect(drawnOf(ran.output)).toContain('media-card');
+		// 같은 주소가 그림이 아닌 바이트를 주면(받았지만 폭이 0) 통과하지 못한다. 깨진 그림인 채 찍은 화면을 통과로 두지 않는다
+		const broken = await badScenes();
+		const found = of(failuresOf(broken.output), 'media-card');
+		expect(found.map((failure) => [failure.rule, failure.canvas])).toEqual(CANVASES.map((canvas) => ['render-failed', canvas]));
+		for (const failure of found) expect(failure.message).toContain(`그리지 못하는 그림이 있다: /media/${PROBE_HEX}`);
+	});
+
+	test('없는 매체를 가리키는 미리보기는 preview-media-missing 으로 실패한다', async () => {
+		const ran = await badScenes();
+		expect(ran.code, ran.output).toBe(1);
+		// 그리기 전에 한 번 걸린다. 캔버스마다 그려서 받지 못한 파일로 걸리는 것이 아니다
+		const found = of(failuresOf(ran.output), 'missing-media');
+		expect(found.map((failure) => [failure.rule, failure.canvas])).toEqual([['preview-media-missing', null]]);
+		expect(found[0]?.message).toContain(MISSING_REF);
+	});
+
+	test('미리보기가 없는 장면(probe-media, raw-canvas)은 skipped 에 실리고 실패하지 않는다', async () => {
+		const ran = await goodScenes();
+		expect(ran.code, ran.output).toBe(0);
+		expect(skippedOf(ran.output)).toEqual(expect.arrayContaining(['probe-media', 'raw-canvas']));
+		expect(drawnOf(ran.output)).not.toEqual(expect.arrayContaining(['probe-media']));
+		expect(drawnOf(ran.output)).not.toEqual(expect.arrayContaining(['raw-canvas']));
+		expect(failuresOf(ran.output)).toEqual([]);
+	});
+
+	test('등록되지 않은 테마 변수를 쓴 장면(bad-css-var)은 허브의 세대 빌드, .hub/check, check:scenes 가 모두 scene-css-var 로 거절하고, 허용한 변수만 쓴 장면은 셋 다 통과한다', async () => {
+		const build = async (root: string) => {
+			const cache = await tempDir('ph-check-scenes-cache-');
+			try {
+				return await buildGeneration({ hubRoot: HUB, contentRoot: root, cacheDir: cache.dir }, scanScenes, HUB_THEME_CONTRACT, quietLog);
+			} finally {
+				await cache.cleanup();
+			}
+		};
+		const refused = await build(await rejected());
+		expect(refused.ok).toBe(false);
+		expect(refused.ok ? [] : refused.errors.map((e) => [e.rule, e.scene])).toContainEqual(['scene-css-var', 'bad-css-var']);
+		for (const ran of [await rejectedCheck(), await rejectedScenes()]) {
+			expect(ran.code, ran.output).toBe(1);
+			expect(ran.output).toMatch(/^\[scene-css-var\] bad-css-var: /m);
+			// 빌드가 거절한 세대는 그려 보지 않는다
+			expect(ran.output).toContain('그려 보는 검사: 빌드가 실패해 그려 보지 않았다');
+		}
+
+		// 같은 장면의 변수를 테마 계약의 이름으로 고치면 셋 다 통과한다
+		expect(await readFile(join(await good(), 'scenes/css-var/Scene.svelte'), 'utf8')).toContain(`var(${allowedVar()})`);
+		const built = await build(await good());
+		expect(built.ok, JSON.stringify(built.ok ? null : built.errors, null, 2)).toBe(true);
+		expect(built.ok ? Object.keys(built.manifest.scenes) : []).toContain('css-var');
+		for (const ran of [await goodCheck(), await goodScenes()]) {
+			expect(ran.code, ran.output).toBe(0);
+			expect(ran.output).not.toContain('scene-css-var');
+		}
+	});
+
+	test('rewind-break 는 rewind-mismatch, overflow 는 canvas-overflow 로 실패하고 PNG 를 남긴다', async () => {
+		const ran = await badScenes();
+		expect(ran.code, ran.output).toBe(1);
+		const failures = failuresOf(ran.output);
+
+		// 되감기를 깨는 장면은 두 캔버스에서 그 규칙으로만 걸린다. 되감은 진행도 0.5 와 0 이 처음 닿았을 때와 다르다
+		const rewind = of(failures, 'rewind-break');
+		expect([...new Set(rewind.map((failure) => failure.rule))]).toEqual(['rewind-mismatch']);
+		expect([...new Set(rewind.map((failure) => failure.canvas))]).toEqual(CANVASES);
+		expect(rewind.some((failure) => failure.message.startsWith('진행도 0.5:'))).toBe(true);
+		expect(rewind.some((failure) => failure.message.startsWith('진행도 0:'))).toBe(true);
+
+		// 캔버스를 넘는 장면은 넘는 진행도(0.5, 1)에서만 걸린다. 진행도 0 의 화면은 상자가 캔버스 안이고 글이 한 줄이다
+		const overflow = of(failures, 'overflow');
+		expect(overflow.map((failure) => [failure.rule, failure.canvas, failure.message.split(':')[0]])).toEqual(
+			CANVASES.flatMap((canvas) => [
+				['canvas-overflow', canvas, '진행도 0.5'],
+				['canvas-overflow', canvas, '진행도 1']
+			])
+		);
+		// 캔버스 밖으로 나간 상자와, 제 상자를 넘친 글을 요소 이름으로 짚는다
+		for (const failure of overflow) {
+			expect(failure.message).toContain('div.box 가 캔버스');
+			expect(failure.message).toContain('p.label 의 글이 상자를 넘친다');
+		}
+
+		// 걸린 화면마다 PNG 가 남고, 크기는 그 캔버스다. 어긋난 화면에는 견준 기준 화면도 함께 남는다
+		for (const scene of ['rewind-break', 'overflow']) {
+			for (const canvas of CANVASES) {
+				const images = ran.images.filter((image) => image.file.includes(`/reports/check-scenes/${scene}-${canvas}-`));
+				expect(images.length, `${scene} ${canvas}`).toBeGreaterThan(0);
+				for (const image of images) {
+					expect(`${image.width}x${image.height}`, image.file).toBe(canvas);
+					expect(image.reference, image.file).toBe(scene === 'rewind-break');
+				}
+			}
+		}
+	});
+
+	test('정지 자리로 바로 간 화면과 다른 자리를 거쳐 온 화면이 다르면 path-mismatch', async () => {
+		const ran = await badScenes();
+		// 지나온 길이 남는 장면은 끝(진행도 1)의 화면만 길에 따라 다르다. 되감은 화면은 같아 rewind-mismatch 로는 걸리지 않는다
+		const found = of(failuresOf(ran.output), 'path-break');
+		expect(found.map((failure) => [failure.rule, failure.canvas, failure.message.split(':')[0]])).toEqual(
+			CANVASES.map((canvas) => ['path-mismatch', canvas, '진행도 1'])
+		);
+	});
+
+	test('스킬 예제 장면이 check:scenes 를 통과한다', async () => {
+		const skills = await skillsWithExamples();
+		expect(skills.length).toBeGreaterThan(0);
+		for (const skill of skills) {
+			const content = await copySkillContent(skill);
+			try {
+				const ran = await checkScenes(content.root);
+				expect(ran.code, `${skill}: ${ran.output}`).toBe(0);
+				expect(content.scenes.length, skill).toBeGreaterThan(0);
+				expect(drawnOf(ran.output), skill).toEqual(content.scenes.toSorted());
+			} finally {
+				await content.cleanup();
+			}
+		}
+	});
+});
+
+test.describe('.hub/check', () => {
+	const passed = (ran: Run): void => {
+		expect(ran.code, ran.output).toBe(0);
+		expect(ran.output).toContain('.hub/check: 통과');
+	};
+
+	test('내용 폴더에서 .hub/check 가 check:scenes 를 돌린다', async () => {
+		// 그 폴더의 장면만 그린다. 허브가 가진 장면은 빌드만 한다
+		const ran = await goodCheck();
+		passed(ran);
+		expect(ran.output).toMatch(/빌드 검사: 통과\(허브의 장면까지 \d+개\)/);
+		expect(drawnOf(ran.output)).toEqual(GOOD_SCENES);
+		expect(skippedOf(ran.output)).toEqual(expect.arrayContaining(['probe-media', 'raw-canvas']));
+		// 그려서 걸리는 장면이 있으면 빌드가 통과해도 실패한다. 찾은 것은 check:scenes 와 같은 줄로 나온다
+		const failed = await badCheck();
+		expect(failed.code, failed.output).toBe(1);
+		expect(failed.output).toMatch(/빌드 검사: 통과\(허브의 장면까지 \d+개\)/);
+		expect(failed.output).toMatch(/그려 보는 검사: 실패\(찾은 것 \d+건\)/);
+		expect(failed.output).toContain('.hub/check: 실패');
+		const failures = failuresOf(failed.output);
+		expect(of(failures, 'rewind-break').map((failure) => failure.rule)).toContain('rewind-mismatch');
+		expect(of(failures, 'path-break').map((failure) => failure.rule)).toContain('path-mismatch');
+		expect(of(failures, 'overflow').map((failure) => failure.rule)).toContain('canvas-overflow');
+		expect(of(failures, 'missing-media').map((failure) => failure.rule)).toEqual(['preview-media-missing']);
+	});
+
+	test('content:link 를 한 시험용 내용에서 .hub/check 가 통과한다', async () => {
+		// lerp-card 는 내용 폴더만의 패키지(d3-interpolate)와 scene-kit 을 함께 import 한다
+		expect(await readFile(join(await good(), 'scenes/lerp-card/Scene.svelte'), 'utf8')).toContain("from 'd3-interpolate'");
+		const ran = await goodCheck();
+		passed(ran);
+		expect(ran.output).toContain('타입 검사: 통과');
+	});
+
+	test('장면 파일이 아직 없는 새 내용 폴더에서도 .hub/check 가 세 결과를 내고 통과한다', async () => {
+		const tmp = await tempDir('ph-empty-');
+		try {
+			// 의존성 없는 package.json 과 잠금 파일, 스킬의 tsconfig.json, 비어 있는 scenes/ 만 있다
+			const root = join(tmp.dir, 'content');
+			await mkdir(join(root, 'scenes'), { recursive: true });
+			await writeFile(join(root, 'scenes', '.gitkeep'), '');
+			for (const name of ['package.json', 'pnpm-lock.yaml']) await cp(join(HUB, 'examples/content', name), join(root, name));
+			const [tsconfig] = await skillTsconfigs();
+			expect(tsconfig).toBeDefined();
+			await writeFile(join(root, 'tsconfig.json'), `${JSON.stringify(tsconfig, null, '\t')}\n`);
+			await linkContent(root);
+
+			const ran = await hubCheck(root);
+			passed(ran);
+			expect(ran.output).toMatch(/빌드 검사: 통과\(허브의 장면까지 \d+개\)/);
+			// 그 폴더에 장면이 없으니 브라우저를 띄우지 않는다
+			expect(ran.output).toContain('그려 보는 검사: 그려 볼 장면이 없다');
+			expect(ran.output).toContain('타입 검사: 검사할 장면 파일이 없다');
+		} finally {
+			await tmp.cleanup();
+		}
+	});
+
+	test('바깥 복사본의 장면에만 타입 오류를 심으면 그 폴더에서 돌린 .hub/check 가 실패한다', async () => {
+		// 빌드는 타입을 보지 않으므로 통과하고, 타입 검사가 그 파일을 짚는다
+		const ran = await badCheck();
+		expect(ran.code, ran.output).toBe(1);
+		expect(ran.output).toMatch(/빌드 검사: 통과\(허브의 장면까지 \d+개\)/);
+		expect(ran.output).toContain('sample-card/Scene.svelte');
+		expect(ran.output).toContain('타입 검사: 실패');
+		expect(ran.output).not.toContain('forbidden-api');
+	});
+
+	test('스킬대로 장면 폴더의 작은 자산(SVG·PNG·글꼴)을 import 하면 .hub/check 의 빌드와 타입 검사가 함께 통과한다', async () => {
+		const root = await good();
+		expect(await readFile(join(root, 'scenes/sample-card/Scene.svelte'), 'utf8')).toContain("import icon from './icon.svg'");
+		expect(await readFile(join(root, 'scenes/raw-canvas/mount.ts'), 'utf8')).toContain("import face from './face.woff2'");
+		const ran = await goodCheck();
+		passed(ran);
+		expect(ran.output).toMatch(/빌드 검사: 통과\(허브의 장면까지 \d+개\)/);
+		expect(ran.output).toContain('타입 검사: 통과');
+		// 자산을 import 한 장면도 그려진다
+		expect(drawnOf(ran.output)).toContain('sample-card');
+	});
+
+	test('바깥 복사본의 장면에만 금지 API 를 심으면 .hub/check 가 forbidden-api 로 실패한다', async () => {
+		const ran = await rejectedCheck();
+		expect(ran.code, ran.output).toBe(1);
+		expect(ran.output).toMatch(/^\[forbidden-api\] lerp-card: /m);
+	});
+});

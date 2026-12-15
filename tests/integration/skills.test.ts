@@ -1,39 +1,19 @@
 // Handbook 「스킬 검사」. skills/ 의 글과 예제가 구현과 어긋나지 않는지, 내용 폴더에 허브의 것을 잇는
-// content:link 와 그 폴더에서 도는 .hub/check 가 약속대로 움직이는지 본다. 시험이 만드는 것은 모두 리포 밖 임시 폴더에 둔다.
-import { spawn } from 'node:child_process';
+// content:link 가 약속대로 움직이는지 본다. 시험이 만드는 것은 모두 리포 밖 임시 폴더에 둔다.
+// 그 폴더에서 도는 .hub/check 는 장면을 브라우저에 그려 보므로 브라우저 시험(tests/e2e/check-scenes.spec.ts)이 본다.
 import { cp, lstat, mkdir, readdir, readFile, readlink, realpath, stat, symlink, writeFile } from 'node:fs/promises';
-import { delimiter, dirname, join, relative } from 'node:path';
+import { join, relative } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { formatDeck, openDeck } from '../../src/slices/deck-catalog/index.server.ts';
 import { scanScenes } from '../../src/slices/scene-catalog/index.server.ts';
 import { buildGeneration, sceneMetasOf } from '../../src/slices/stage-build/index.server.ts';
 import { expandDeck, type JsonValue } from '../../src/slices/timeline/index.ts';
-import { HUB, listFiles, quietLog, tempDir } from '../helpers/build.ts';
+import { HUB, quietLog, tempDir } from '../helpers/build.ts';
+import { contentLink } from '../helpers/hub-commands.ts';
+import { copySkillContent, SKILLS, skillsWithExamples, skillTexts, skillTsconfigs } from '../helpers/skill-content.ts';
 import { HUB_THEME_CONTRACT } from '../helpers/theme.ts';
-import { copyFixtureContent, type FixtureContent } from '../helpers/content.ts';
 
-const SKILLS = join(HUB, 'skills');
 const CHECK_JS = join(HUB, 'build', 'content-check.js');
-
-/** skills/ 아래 글 파일과 그 내용. 없는 폴더는 빈 목록이다 */
-const skillTexts = async (): Promise<{ file: string; text: string }[]> => {
-	const files = (await listFiles(SKILLS)).filter((f) => /\.(?:md|ts|svelte|json|css)$/.test(f));
-	return Promise.all(files.map(async (file) => ({ file, text: await readFile(join(SKILLS, file), 'utf8') })));
-};
-
-/** skills/ 의 글에 든 ```json 블록 가운데 compilerOptions 가 있는 것(내용 폴더의 tsconfig.json) */
-const skillTsconfigs = async (): Promise<unknown[]> => {
-	const texts = await skillTexts();
-	const blocks = texts.flatMap(({ text }) => [...text.matchAll(/```json\n([\s\S]*?)```/g)].map((m) => m[1] ?? ''));
-	return blocks.flatMap((block) => {
-		try {
-			const parsed: unknown = JSON.parse(block);
-			return typeof parsed === 'object' && parsed !== null && 'compilerOptions' in parsed ? [parsed] : [];
-		} catch {
-			return [];
-		}
-	});
-};
 
 /** SKILL.md 가 있는 skills/<스킬>/ 의 이름. 이름 차례다 */
 const hubSkills = async (): Promise<string[]> => {
@@ -48,58 +28,10 @@ const hubSkills = async (): Promise<string[]> => {
 /** 내용 폴더에서 에이전트가 스킬을 찾는 두 자리 */
 const SKILL_HOMES = ['.agents/skills', '.claude/skills'] as const;
 
-type Run = { code: number | null; output: string };
-
-/** 명령 하나를 돌려 종료 코드와 표준 출력·오류를 합친 글을 받는다. 이 시험을 돌리는 Node 를 PATH 맨 앞에 둔다 */
-const run = (command: string, args: string[], cwd: string): Promise<Run> =>
-	new Promise((resolve, reject) => {
-		const child = spawn(command, args, {
-			cwd,
-			env: { ...process.env, PATH: `${dirname(process.execPath)}${delimiter}${process.env.PATH ?? ''}` },
-			stdio: ['ignore', 'pipe', 'pipe']
-		});
-		let output = '';
-		const keep = (chunk: Buffer): void => {
-			output += chunk.toString('utf8');
-		};
-		child.stdout.on('data', keep);
-		child.stderr.on('data', keep);
-		child.on('error', reject);
-		child.on('close', (code) => resolve({ code, output }));
-	});
-
-/** 허브 폴더에서 `pnpm content:link <내용 폴더>` 를 돌린다 */
-const contentLink = (dir: string): Promise<Run> => run('pnpm', ['--silent', 'content:link', dir], HUB);
-
-/** 내용 폴더에서 node 를 앞에 붙이지 않고 .hub/check 를 바로 돌린다 */
-const hubCheck = (root: string): Promise<Run> => run('./.hub/check', [], root);
-
 /** 링크를 푼 실제 경로가 같은지 견준다. 링크 자체인지도 본다 */
 const expectLink = async (at: string, target: string): Promise<void> => {
 	expect((await lstat(at)).isSymbolicLink(), at).toBe(true);
 	expect(await realpath(at)).toBe(await realpath(target));
-};
-
-/** 시험용 내용을 리포 밖으로 복사하고 content:link 를 건다. 링크가 실패하면 복사본을 지우고 던진다 */
-const linkedFixture = async (): Promise<FixtureContent> => {
-	const content = await copyFixtureContent();
-	try {
-		const linked = await contentLink(content.root);
-		if (linked.code !== 0) throw new Error(`content:link 가 실패했다(종료 코드 ${linked.code}).\n${linked.output}`);
-	} catch (error) {
-		await content.cleanup();
-		throw error;
-	}
-	return content;
-};
-
-/** 복사본의 장면 파일 하나를 고친다 */
-const editScene = async (root: string, file: string, edit: (text: string) => string): Promise<void> => {
-	const path = join(root, 'scenes', file);
-	const before = await readFile(path, 'utf8');
-	const after = edit(before);
-	expect(after).not.toBe(before);
-	await writeFile(path, after);
 };
 
 describe('스킬의 글과 예제', () => {
@@ -123,36 +55,24 @@ describe('스킬의 글과 예제', () => {
 	});
 
 	it('skills/*/examples/scenes/ 의 장면이 빌더를 통과한다', async () => {
-		const skills = (await readdir(SKILLS, { withFileTypes: true })).filter((e) => e.isDirectory());
-		const withExamples: string[] = [];
-		for (const skill of skills) {
-			const scenes = join(SKILLS, skill.name, 'examples', 'scenes');
-			if ((await stat(scenes).catch(() => null))?.isDirectory() === true) withExamples.push(skill.name);
-		}
+		const withExamples = await skillsWithExamples();
 		expect(withExamples.length).toBeGreaterThan(0);
 		for (const skill of withExamples) {
-			const tmp = await tempDir('ph-skill-');
+			// 예제 폴더를 내용 뿌리로 쓴다
+			const content = await copySkillContent(skill);
 			try {
-				// 예제 폴더를 내용 뿌리로 쓴다. 제 package.json 이 없으면 기본 예제 내용의 것(의존성 없음)을 둔다
-				const root = join(tmp.dir, 'content');
-				await cp(join(SKILLS, skill, 'examples'), root, { recursive: true });
-				for (const name of ['package.json', 'pnpm-lock.yaml']) {
-					if ((await stat(join(root, name)).catch(() => null)) === null) {
-						await cp(join(HUB, 'examples', 'content', name), join(root, name));
-					}
-				}
 				const result = await buildGeneration(
-					{ hubRoot: HUB, contentRoot: root, cacheDir: join(tmp.dir, 'cache') },
+					{ hubRoot: HUB, contentRoot: content.root, cacheDir: join(content.dir, 'cache') },
 					scanScenes,
 					HUB_THEME_CONTRACT,
 					quietLog
 				);
 				expect(result, `${skill}: ${JSON.stringify(result.ok ? null : result.errors, null, 2)}`).toMatchObject({ ok: true });
-				const scenes = (await readdir(join(root, 'scenes'), { withFileTypes: true })).filter((e) => e.isDirectory());
+				expect(content.scenes.length, skill).toBeGreaterThan(0);
 				const built = result.ok ? Object.keys(result.manifest.scenes) : [];
-				for (const scene of scenes) expect(built, skill).toContain(scene.name);
+				for (const scene of content.scenes) expect(built, skill).toContain(scene);
 			} finally {
-				await tmp.cleanup();
+				await content.cleanup();
 			}
 		}
 	});
@@ -370,97 +290,9 @@ describe('content:link', () => {
 });
 
 describe('.hub/check', () => {
-	it('content:link 를 한 시험용 내용에서 .hub/check 가 통과한다', async () => {
-		// lerp-card 는 내용 폴더만의 패키지(d3-interpolate)와 scene-kit 을 함께 import 한다
-		const content = await linkedFixture();
-		try {
-			expect(await readFile(join(content.root, 'scenes/lerp-card/Scene.svelte'), 'utf8')).toContain("from 'd3-interpolate'");
-			const checked = await hubCheck(content.root);
-			expect(checked.code, checked.output).toBe(0);
-		} finally {
-			await content.cleanup();
-		}
-	});
-
-	it('장면 파일이 아직 없는 새 내용 폴더에서도 .hub/check 가 두 결과를 내고 통과한다', async () => {
-		const tmp = await tempDir('ph-empty-');
-		try {
-			// 의존성 없는 package.json 과 잠금 파일, 스킬의 tsconfig.json, 비어 있는 scenes/ 만 있다
-			const root = join(tmp.dir, 'content');
-			await mkdir(join(root, 'scenes'), { recursive: true });
-			await writeFile(join(root, 'scenes', '.gitkeep'), '');
-			for (const name of ['package.json', 'pnpm-lock.yaml']) await cp(join(HUB, 'examples/content', name), join(root, name));
-			const [tsconfig] = await skillTsconfigs();
-			expect(tsconfig).toBeDefined();
-			await writeFile(join(root, 'tsconfig.json'), `${JSON.stringify(tsconfig, null, '\t')}\n`);
-			const linked = await contentLink(root);
-			expect(linked.code, linked.output).toBe(0);
-
-			const checked = await hubCheck(root);
-			expect(checked.code, checked.output).toBe(0);
-			expect(checked.output).toMatch(/빌드 검사: 통과\(허브의 장면까지 \d+개\)/);
-			expect(checked.output).toContain('타입 검사: 검사할 장면 파일이 없다');
-			expect(checked.output).toContain('.hub/check: 통과');
-		} finally {
-			await tmp.cleanup();
-		}
-	});
-
 	it('build/content-check.js 가 #!/usr/bin/env node 로 시작하고 실행 권한이 있다', async () => {
 		const [first] = (await readFile(CHECK_JS, 'utf8')).split('\n');
 		expect(first).toBe('#!/usr/bin/env node');
 		expect((await stat(CHECK_JS)).mode & 0o777).toBe(0o755);
-	});
-
-	it('바깥 복사본의 장면에만 타입 오류를 심으면 그 폴더에서 돌린 .hub/check 가 실패한다', async () => {
-		const content = await linkedFixture();
-		try {
-			// 빌드는 타입을 보지 않으므로 통과하고, 타입 검사만 걸린다
-			await editScene(content.root, 'sample-card/Scene.svelte', (text) =>
-				text.replace('const title = ', "const wrong: number = 'x';\n\tconst title = ")
-			);
-			const checked = await hubCheck(content.root);
-			expect(checked.code, checked.output).not.toBe(0);
-			expect(checked.output).toContain('sample-card/Scene.svelte');
-			expect(checked.output).not.toContain('forbidden-api');
-		} finally {
-			await content.cleanup();
-		}
-	});
-
-	it('스킬대로 장면 폴더의 작은 자산(SVG·PNG·글꼴)을 import 하면 .hub/check 의 빌드와 타입 검사가 함께 통과한다', async () => {
-		const content = await linkedFixture();
-		try {
-			const svg = '<svg xmlns="http://www.w3.org/2000/svg" width="8" height="8"><rect width="8" height="8"/></svg>\n';
-			await writeFile(join(content.root, 'scenes/sample-card/icon.svg'), svg);
-			await cp(join(HUB, 'tests/fixtures/media/dot.png'), join(content.root, 'scenes/raw-canvas/badge.png'));
-			// 글꼴은 타입 검사만 본다. 빌드는 import 한 파일을 산출물로 옮길 뿐이라 내용은 아무 바이트여도 된다
-			await writeFile(join(content.root, 'scenes/raw-canvas/face.woff2'), 'wOF2');
-			await editScene(content.root, 'sample-card/Scene.svelte', (text) =>
-				text.replace("\tlet { props", "\timport icon from './icon.svg';\n\n\tlet { props").replace('<h2>{title}</h2>', '<h2>{title}</h2>\n\t<img src={icon} alt="" />')
-			);
-			await editScene(content.root, 'raw-canvas/mount.ts', (text) =>
-				text.replace("type Props =", "import badge from './badge.png';\nimport face from './face.woff2';\n\nconst BADGE: string = badge;\nconst FACE: string = face;\n\ntype Props =").replace('target.append(canvas);', 'target.append(canvas);\n\timage.dataset.badge = BADGE;\n\timage.dataset.face = FACE;')
-			);
-			const checked = await hubCheck(content.root);
-			expect(checked.code, checked.output).toBe(0);
-			expect(checked.output).toContain('.hub/check: 통과');
-		} finally {
-			await content.cleanup();
-		}
-	});
-
-	it('바깥 복사본의 장면에만 금지 API 를 심으면 .hub/check 가 forbidden-api 로 실패한다', async () => {
-		const content = await linkedFixture();
-		try {
-			await editScene(content.root, 'lerp-card/Scene.svelte', (text) =>
-				text.replace('const title = ', 'const jitter = Math.random();\n\tconst title = ')
-			);
-			const checked = await hubCheck(content.root);
-			expect(checked.code, checked.output).not.toBe(0);
-			expect(checked.output).toContain('forbidden-api');
-		} finally {
-			await content.cleanup();
-		}
 	});
 });
