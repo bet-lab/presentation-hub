@@ -80,14 +80,16 @@ const repaintInPage = async (): Promise<void> => {
 };
 
 /**
- * 문서 안에서 돈다. 보이는 구간의 장면이 넘치는 곳을 요소마다 한 줄로 돌려준다. 장면 뿌리는 캔버스와 같은 상자여야 하고, 그 안의
- * 요소는 캔버스 밖으로 나가지 않으며, 글이 든 요소는 제 상자 밖으로 글이 넘치지 않는다. 장면 뿌리 안에서 일부러 잘라 보이는 창
- * (overflow 가 visible 이 아닌 조상) 안의 요소는 자리를 재지 않고 글만 본다. 자리는 논리 캔버스 px 로 잰다
+ * 문서 안에서 돈다. 보이는 구간의 장면이 넘치는 곳을 요소마다 한 줄로 돌려준다. 기준은 보이는 무대(.ph-stage)가 장면에 내준
+ * 상자(.ph-theme)다. 그 아래 모든 요소(맨 위 요소 여럿과 그 자손, SVG 요소도)는 캔버스 밖으로 나가지 않으며, 글이 든 요소는
+ * 제 상자 밖으로 글이 넘치지 않는다. 일부러 잘라 보이는 창(overflow 가 visible 이 아닌 조상) 안의 요소는 자리를 재지 않고 글만
+ * 본다. 자리는 논리 캔버스 px 로 잰다.
+ * 기준 상자가 없거나 캔버스 크기가 아니면 장면이 아니라 허브의 결함이라, 그 까닭을 글 하나로 돌려준다(그 캔버스의 render-failed)
  */
-const overflowsInPage = ({ w, h }: { w: number; h: number }): string[] => {
+const overflowsInPage = ({ w, h }: { w: number; h: number }): string | string[] => {
 	const shown = [...document.querySelectorAll('.ph-stage')].find((stage) => !stage.hasAttribute('inert'));
-	const root = shown?.firstElementChild?.firstElementChild;
-	if (shown === undefined || !(root instanceof HTMLElement)) return ['보이는 장면이 없다'];
+	const root = shown?.querySelector(':scope > .ph-theme');
+	if (shown === undefined || root === null || root === undefined) return '보이는 무대에 장면을 담는 상자(.ph-stage > .ph-theme)가 없다';
 	const box = shown.getBoundingClientRect();
 	const scale = box.width / w;
 	const round = (value: number): number => Math.round(value * 10) / 10;
@@ -103,11 +105,12 @@ const overflowsInPage = ({ w, h }: { w: number; h: number }): string[] => {
 	const name = (el: Element): string => [el.tagName.toLowerCase(), ...[...el.classList].filter((c) => !c.startsWith('svelte-'))].join('.');
 	const place = (r: { left: number; top: number; right: number; bottom: number }): string =>
 		`왼쪽 ${r.left}, 위 ${r.top}, 오른쪽 ${r.right}, 아래 ${r.bottom}`;
-	const problems: string[] = [];
 	const whole = at(root);
 	if ([whole.left, whole.top, whole.right - w, whole.bottom - h].some((d) => Math.abs(d) > 0.5)) {
-		problems.push(`장면 뿌리가 캔버스(${w}×${h})와 다르다(${place(whole)})`);
+		return `무대가 장면에 내준 상자(.ph-theme)가 캔버스(${w}×${h})와 다르다(${place(whole)})`;
 	}
+	const problems: string[] = [];
+	// 조상 찾기는 기준 상자에서 멈춘다. 무대 자체가 잘라 보이는 것은 장면이 일부러 잘라 보이는 창이 아니다
 	const cropped = (el: Element): boolean => {
 		for (let p = el.parentElement; p !== null && p !== root; p = p.parentElement) {
 			const style = getComputedStyle(p);
@@ -185,6 +188,7 @@ async function draw(context: BrowserContext, url: string, canvas: Canvas, codec:
 	const overflows: CanvasOverflow[] = [];
 	const measure = async (page: Page, shot: Shot): Promise<void> => {
 		const found = await page.evaluate(overflowsInPage, { w: canvas.width, h: canvas.height });
+		if (typeof found === 'string') throw new Error(found);
 		if (found.length > 0) overflows.push(new CanvasOverflow(canvas, shot.progress, shot.screen, found.map((line) => Detail.of(line))));
 	};
 
