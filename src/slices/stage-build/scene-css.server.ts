@@ -10,6 +10,7 @@ import {
 	CompiledStyle,
 	PlainCssSheet,
 	PropertyRegistration,
+	StyleInScript,
 	SvelteStyleSheet,
 	type SceneCssProblem,
 	type SceneStyleSheet
@@ -106,6 +107,17 @@ const errorLine = (error: unknown): number => {
 	return start.line;
 };
 
+/** 글자 위치의 줄 */
+const lineAt = (text: string, start: number): CssLine => CssLine.of(text.slice(0, start).split('\n').length);
+
+/** <svelte:options> 의 시작 자리. 없으면 null */
+const optionsStart = (ast: unknown): number | null => {
+	if (typeof ast !== 'object' || ast === null || !('options' in ast)) return null;
+	const options = ast.options;
+	if (typeof options !== 'object' || options === null || !('start' in options) || typeof options.start !== 'number') return null;
+	return options.start;
+};
+
 /** Svelte 파일의 <style> 을 그 파일의 줄 번호 그대로 읽는다. <style> 이 없으면 null. 읽지 못한 파일은 금지 API 검사가 알린다 */
 const svelteSheet = async (file: string, text: string): Promise<SvelteStyleSheet | null> => {
 	const { compile, parse } = await import('svelte/compiler');
@@ -127,7 +139,7 @@ const svelteSheet = async (file: string, text: string): Promise<SvelteStyleSheet
 	const content = ast.css.content;
 	const padding = '\n'.repeat(text.slice(0, content.start).split('\n').length - 1);
 	// Svelte 가 낸 CSS 는 <style> 안의 글을 제자리에서 고친 것이라 같은 채우기로 줄이 맞는다
-	let compiled: ThemeCssRead;
+	let compiled: CompiledStyle | StyleInScript;
 	try {
 		const result = compile(text, {
 			...SCENE_COMPILER_OPTIONS,
@@ -137,16 +149,23 @@ const svelteSheet = async (file: string, text: string): Promise<SvelteStyleSheet
 			css: 'external',
 			cssHash: () => SCOPE_CLASS
 		});
-		compiled = readSceneCss(padding + (result.css?.code ?? ''));
+		// <style> 이 있는데 CSS 를 따로 내지 않았으면 스크립트에 실은 것이다(빈 <style> 은 빈 글을 낸다)
+		compiled =
+			result.css === null
+				? new StyleInScript(lineAt(text, optionsStart(ast) ?? ast.css.start))
+				: new CompiledStyle(readSceneCss(padding + result.css.code), scope);
 	} catch (error) {
 		const reason = error instanceof Error ? (error.message.split('\n')[0] ?? '') : String(error);
-		compiled = new ThemeCssUnreadable(CssText.of(`Svelte 가 컴파일하지 못했다: ${reason}`), CssLine.of(errorLine(error)));
+		compiled = new CompiledStyle(
+			new ThemeCssUnreadable(CssText.of(`Svelte 가 컴파일하지 못했다: ${reason}`), CssLine.of(errorLine(error))),
+			scope
+		);
 	}
 	return new SvelteStyleSheet(
 		SourcePath.of(file),
 		readSceneCss(padding + content.styles),
 		vars,
-		new CompiledStyle(compiled, scope),
+		compiled,
 		markupStyles,
 		readProperties(padding + content.styles)
 	);

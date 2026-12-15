@@ -30,6 +30,7 @@ import {
 	SceneCssMarkupStyle,
 	SceneCssPropertyForeign,
 	SceneCssSelectorOutside,
+	SceneCssStyleInScript,
 	SceneCssSystemFont,
 	SceneCssUnreadable,
 	SceneCssVarUnknown,
@@ -429,6 +430,15 @@ const sceneCssJson = (problem: SceneCssProblem, scope: PathScopeJson): BuildErro
 			rule: 'scene-css-global',
 			scene,
 			message: `${at} 에 마크업 안의 <style> 이 있다. Svelte 는 여기에 범위를 붙이지 않는다. 스타일은 파일 맨 위의 <style> 하나에 둔다.`
+		};
+	}
+	if (problem instanceof SceneCssStyleInScript) {
+		return {
+			rule: 'scene-css-global',
+			scene,
+			message:
+				`${at} 의 <svelte:options> 가 css 나 customElement 로 이 장면의 스타일을 스크립트에 실어, 스타일이 범위 검사 없이 문서에 붙는다. ` +
+				'그 옵션을 지운다.'
 		};
 	}
 	if (problem instanceof SceneCssGlobalKeyframes) {

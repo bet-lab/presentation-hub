@@ -15,11 +15,13 @@ import {
 	SceneCssMarkupStyle,
 	SceneCssPropertyForeign,
 	SceneCssSelectorOutside,
+	SceneCssStyleInScript,
 	SceneCssSystemFont,
 	SceneCssUnreadable,
 	SceneCssVarUnknown,
 	SceneFontFace,
 	SceneRelativeUnit,
+	StyleInScript,
 	SvelteStyleSheet,
 	type SceneCssProblem,
 	type SceneStyleSheet
@@ -392,6 +394,10 @@ export function sceneCssProblems(
 	 */
 	const outsideProblems = (sheet: SvelteStyleSheet, css: ThemeSheet): void => {
 		const file = sheet.file;
+		if (sheet.compiled instanceof StyleInScript) {
+			problems.push(new SceneCssStyleInScript(scene, file, sheet.compiled.line));
+			return;
+		}
 		const compiled = sheet.compiled.read;
 		// 원문을 읽지 못했으면 그 까닭을 이미 알렸다
 		if (css.unreadable.length > 0) return;

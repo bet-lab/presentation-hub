@@ -27,8 +27,17 @@ export class CompiledStyle {
 }
 
 /**
+ * Svelte 가 그 컴포넌트의 CSS 를 따로 내지 않고 스크립트에 실었다(<svelte:options> 의 css="injected" 나 customElement).
+ * 스크립트가 그 CSS 를 문서에 붙이므로 낸 CSS 로 범위를 검사할 수 없다. line 은 <svelte:options> 의 줄이고, 알 수 없으면 <style> 의 줄이다
+ */
+export class StyleInScript {
+	declare private readonly nominal: void;
+	constructor(readonly line: CssLine) {}
+}
+
+/**
  * Svelte 컴포넌트의 <style> 하나. 줄 번호는 그 파일의 줄이다. Svelte 가 선택자에 범위를 붙이고 @keyframes 이름을 그 컴포넌트의
- * 것으로 바꾼다. read 는 적힌 글이고 compiled 는 Svelte 가 낸 글이다.
+ * 것으로 바꾼다. read 는 적힌 글이고 compiled 는 Svelte 가 낸 글이다(스크립트에 실었으면 그 자리).
  * styleVars 는 그 파일의 style: 지시자로 선언한 사용자 정의 속성의 이름이다(style:--scene-pan={pan}).
  * markupStyles 는 마크업 안(요소·블록·<svelte:head> 안)에 둔 <style> 요소의 줄이다. properties 는 그 글의 @property 다
  */
@@ -38,7 +47,7 @@ export class SvelteStyleSheet {
 		readonly file: SourcePath,
 		readonly read: ThemeCssRead,
 		readonly styleVars: readonly PropertyName[],
-		readonly compiled: CompiledStyle,
+		readonly compiled: CompiledStyle | StyleInScript,
 		readonly markupStyles: readonly CssLine[],
 		readonly properties: readonly PropertyRegistration[]
 	) {}
@@ -201,6 +210,16 @@ export class SceneCssMarkupStyle {
 	) {}
 }
 
+/** <svelte:options> 로 스타일을 스크립트에 실었다. 스크립트가 범위 검사 없이 문서에 붙인다 */
+export class SceneCssStyleInScript {
+	declare private readonly nominal: void;
+	constructor(
+		readonly scene: SceneName,
+		readonly file: SourcePath,
+		readonly line: CssLine
+	) {}
+}
+
 /** 문서 전역 @keyframes(Svelte 의 -global- 이름) */
 export class SceneCssGlobalKeyframes {
 	declare private readonly nominal: void;
@@ -245,6 +264,7 @@ export type SceneCssProblem =
 	| SceneCssGlobalOutside
 	| SceneCssSelectorOutside
 	| SceneCssMarkupStyle
+	| SceneCssStyleInScript
 	| SceneCssPropertyForeign
 	| SceneCssAtRule
 	| SceneCssGlobalKeyframes

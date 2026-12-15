@@ -15,6 +15,7 @@ import {
 	SceneCssMarkupStyle,
 	SceneCssPropertyForeign,
 	SceneCssSelectorOutside,
+	SceneCssStyleInScript,
 	SceneCssSystemFont,
 	SceneCssUnreadable,
 	SceneCssVarUnknown,
@@ -60,6 +61,7 @@ const brief = (problems: readonly SceneCssProblem[]): [string, string, number][]
 		if (problem instanceof SceneCssGlobalOutside) return ['global', problem.selector.text, problem.line.number];
 		if (problem instanceof SceneCssSelectorOutside) return ['selector', problem.selector.text, problem.line.number];
 		if (problem instanceof SceneCssMarkupStyle) return ['markup-style', '', problem.line.number];
+		if (problem instanceof SceneCssStyleInScript) return ['style-in-script', '', problem.line.number];
 		if (problem instanceof SceneCssPropertyForeign) return ['property', problem.name.text, problem.line.number];
 		if (problem instanceof SceneCssAtRule) return ['at-rule', problem.name.text, problem.line.number];
 		if (problem instanceof SceneCssGlobalKeyframes) return ['global-keyframes', problem.name.text, problem.line.number];
@@ -412,6 +414,28 @@ describe('장면 밖에 닿는 선택자', () => {
 			CONTRACT_JSON
 		);
 		expect(brief(only)).toEqual([['markup-style', '', 2]]);
+	});
+
+	it.each([['<svelte:options css="injected" />'], ['<svelte:options customElement="x-card" />']])(
+		'%s 처럼 스타일을 스크립트에 실으면 범위를 검사할 수 없어 거절한다',
+		async (options) => {
+			// Svelte 는 낸 CSS 를 따로 주지 않고 스크립트가 문서에 붙인다
+			const problems = await checkSceneCss(
+				[{ id: 'probe', dir: SCENE_DIR }],
+				new Map([[`${SCENE_DIR}/Scene.svelte`, Buffer.from(lines('<p>x</p>', options, '<style>:global(body) { color: red; }</style>', ''))]]),
+				CONTRACT_JSON
+			);
+			expect(brief(problems)).toEqual([['style-in-script', '', 2]]);
+		}
+	);
+
+	it('낸 CSS 가 빈 글이면 스크립트에 실은 것이 아니다', async () => {
+		const problems = await checkSceneCss(
+			[{ id: 'probe', dir: SCENE_DIR }],
+			new Map([[`${SCENE_DIR}/Scene.svelte`, Buffer.from('<p>x</p>\n<style></style>\n')]]),
+			CONTRACT_JSON
+		);
+		expect(brief(problems)).toEqual([]);
 	});
 
 	it(':global 없이 장면 밖에 닿는 선택자는 따로 알린다', async () => {
