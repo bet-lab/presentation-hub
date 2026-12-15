@@ -2,18 +2,32 @@
 // scene-css.decide.ts 가 문제를 돌려준다. 문제는 세대 빌드의 거절이 된다(규칙 이름은 generation.wire.ts 가 붙인다).
 import type { SceneName, SourcePath } from './generation.values.ts';
 import type { ThemeCssRead } from './theme-css.model.ts';
-import type { CssLine, CssText, CssWord, KeyframesName, PropertyName } from './theme-css.values.ts';
+import type { ClassPart, CssLine, CssText, CssWord, KeyframesName, PropertyName } from './theme-css.values.ts';
+
+/**
+ * Svelte 가 그 컴포넌트를 컴파일해 낸 CSS. 빌드와 같은 옵션으로 컴파일하고 범위 클래스만 scope 로 정해 둔다.
+ * 줄 번호는 그 파일의 줄이다. 컴파일하지 못했으면 read 가 그 까닭이다
+ */
+export class CompiledStyle {
+	declare private readonly nominal: void;
+	constructor(
+		readonly read: ThemeCssRead,
+		readonly scope: ClassPart
+	) {}
+}
 
 /**
  * Svelte 컴포넌트의 <style> 하나. 줄 번호는 그 파일의 줄이다. Svelte 가 선택자에 범위를 붙이고 @keyframes 이름을 그 컴포넌트의
- * 것으로 바꾼다. styleVars 는 그 파일의 style: 지시자로 선언한 사용자 정의 속성의 이름이다(style:--scene-pan={pan})
+ * 것으로 바꾼다. read 는 적힌 글이고 compiled 는 Svelte 가 낸 글이다.
+ * styleVars 는 그 파일의 style: 지시자로 선언한 사용자 정의 속성의 이름이다(style:--scene-pan={pan})
  */
 export class SvelteStyleSheet {
 	declare private readonly nominal: void;
 	constructor(
 		readonly file: SourcePath,
 		readonly read: ThemeCssRead,
-		readonly styleVars: readonly PropertyName[]
+		readonly styleVars: readonly PropertyName[],
+		readonly compiled: CompiledStyle
 	) {}
 }
 
@@ -112,8 +126,25 @@ export class SceneCssKeyframesIndirect {
 	) {}
 }
 
-/** :global 이 장면 뿌리 밖에서 시작한다(선택자의 맨 앞 복합 선택자가 :global 뿐이다) */
+/**
+ * :global 을 쓴 선택자가 Svelte 가 범위를 붙인 뒤에도 장면 밖의 요소를 고를 수 있다(범위가 붙지 않은 요소가 맨 앞이거나,
+ * 장면 맨 위 요소의 형제다). selector 는 Svelte 가 낸 선택자에서 범위 클래스를 뺀 것이다
+ */
 export class SceneCssGlobalOutside {
+	declare private readonly nominal: void;
+	constructor(
+		readonly scene: SceneName,
+		readonly file: SourcePath,
+		readonly line: CssLine,
+		readonly selector: CssText
+	) {}
+}
+
+/**
+ * :global 없이도 장면 밖의 요소를 고를 수 있는 선택자. Svelte 가 범위를 붙이지 않는 선택자(:root, :host, ::view-transition-*)다.
+ * selector 는 Svelte 가 낸 선택자에서 범위 클래스를 뺀 것이다
+ */
+export class SceneCssSelectorOutside {
 	declare private readonly nominal: void;
 	constructor(
 		readonly scene: SceneName,
@@ -165,6 +196,7 @@ export type SceneCssProblem =
 	| SceneCssKeyframesForeign
 	| SceneCssKeyframesIndirect
 	| SceneCssGlobalOutside
+	| SceneCssSelectorOutside
 	| SceneCssGlobalKeyframes
 	| SceneFontFace
 	| SceneRelativeUnit;

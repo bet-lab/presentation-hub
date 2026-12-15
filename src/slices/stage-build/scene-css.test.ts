@@ -3,6 +3,7 @@ import { SceneName, SourcePath } from './generation.values.ts';
 import { sceneCssProblems } from './scene-css.decide.ts';
 import { checkSceneCss } from './scene-css.server.ts';
 import {
+	CompiledStyle,
 	PlainCssSheet,
 	SceneCssFontForeign,
 	SceneCssFontUnresolved,
@@ -10,6 +11,7 @@ import {
 	SceneCssGlobalOutside,
 	SceneCssKeyframesForeign,
 	SceneCssKeyframesIndirect,
+	SceneCssSelectorOutside,
 	SceneCssSystemFont,
 	SceneCssUnreadable,
 	SceneCssVarUnknown,
@@ -20,7 +22,7 @@ import {
 	type SceneStyleSheet
 } from './scene-css.model.ts';
 import { readThemeCss } from './theme-css.server.ts';
-import { PropertyName } from './theme-css.values.ts';
+import { ClassPart, PropertyName } from './theme-css.values.ts';
 
 // 장면 CSS 검사(허브 화면 계획 10절 '장면 CSS'). 계약은 시험이 고른 몇 이름이다. 배선은 scene-kit 의 THEME_CONTRACT 와
 // THEME_FONT_FAMILY_NAMES 를 넘긴다.
@@ -28,8 +30,9 @@ const names = (...raw: string[]): PropertyName[] => raw.map((name) => PropertyNa
 const FONT_VARIABLES = names('--font-sans', '--font-heading', '--font-mono');
 const CONTRACT = [...FONT_VARIABLES, ...names('--color-accent', '--color-text-primary', '--spacing-4', '--transition-fast')];
 
+// 선택자의 범위는 Svelte 가 낸 CSS 로 본다. 이 꼴의 시트는 낸 CSS 가 비어 범위 판정을 받지 않는다(아래 「장면 밖에 닿는 선택자」가 본다)
 const svelte = (file: string, css: string, styleVars: string[] = []): SvelteStyleSheet =>
-	new SvelteStyleSheet(SourcePath.of(file), readThemeCss(css), names(...styleVars));
+	new SvelteStyleSheet(SourcePath.of(file), readThemeCss(css), names(...styleVars), new CompiledStyle(readThemeCss(''), ClassPart.of('s')));
 const plain = (file: string, css: string): PlainCssSheet => new PlainCssSheet(SourcePath.of(file), readThemeCss(css));
 
 const check = (...sheets: SceneStyleSheet[]): SceneCssProblem[] =>
@@ -45,6 +48,7 @@ const brief = (problems: readonly SceneCssProblem[]): [string, string, number][]
 		if (problem instanceof SceneCssKeyframesForeign) return ['keyframes', problem.name.text, problem.line.number];
 		if (problem instanceof SceneCssKeyframesIndirect) return ['keyframes-var', problem.value.text, problem.line.number];
 		if (problem instanceof SceneCssGlobalOutside) return ['global', problem.selector.text, problem.line.number];
+		if (problem instanceof SceneCssSelectorOutside) return ['selector', problem.selector.text, problem.line.number];
 		if (problem instanceof SceneCssGlobalKeyframes) return ['global-keyframes', problem.name.text, problem.line.number];
 		if (problem instanceof SceneFontFace) return ['font-face', '', problem.line.number];
 		if (problem instanceof SceneRelativeUnit) return ['unit', problem.value.text, problem.line.number];
@@ -144,153 +148,22 @@ describe('sceneCssProblems', () => {
 		]);
 	});
 
-	it(':global 은 장면 뿌리 안에서만, @font-face 는 쓰지 않는다', () => {
+	it('@font-face 는 쓰지 않는다', () => {
 		const sheet = svelte(
 			'Scene.svelte',
 			lines(
-				'.root :global(.x) { color: red; }',
-				'.root { :global { .y { color: red; } } }',
-				'.root:global(.z) { color: red; }',
-				':global(body) { margin: 0; }',
-				':global(.ph-theme) .w { color: red; }',
-				'@keyframes -global-spin { to { rotate: 1turn; } }',
 				"@font-face { font-family: x; src: url('x.woff2'); }",
 				"@media (min-width: 1px) { @font-face { font-family: y; src: url('y.woff2'); } }",
 				'.q { @font-face { font-family: z; } }'
 			)
 		);
 		expect(brief(check(sheet))).toEqual([
-			['global', ':global(body)', 4],
-			['global', ':global(.ph-theme) .w', 5],
-			['global-keyframes', '-global-spin', 6],
-			['font-face', '', 7],
-			['font-face', '', 8],
-			['font-face', '', 9]
+			['font-face', '', 1],
+			['font-face', '', 2],
+			['font-face', '', 3]
 		]);
 		// .css 파일의 @font-face 도 같다
 		expect(brief(check(plain('fonts.css', "@font-face { font-family: x; src: url('x.woff2'); }")))).toEqual([['font-face', '', 1]]);
-	});
-
-	it('범위가 붙은 요소의 자손이 아닌 자리를 고르는 :global 선택자를 거절한다', () => {
-		const sheet = svelte(
-			'Scene.svelte',
-			lines(
-				// 장면 요소의 자손·자식과 그 형제는 장면 안이다
-				'.root > :global(p) + :global(p) { color: red; }',
-				'.root :global(.a) ~ :global(.b) { color: red; }',
-				'div:global(.on) { color: red; }',
-				'.root :where(:global(.x)) { color: red; }',
-				'.root:not(:global(.x)) { color: red; }',
-				'.a:hover { color: red; }',
-				// 장면 요소의 자식의 형제도 장면 안이다
-				'.root > .child + :global(p) { color: red; }',
-				':hover :global(p) { color: red; }',
-				// Svelte 가 범위를 붙이지 않는 복합 선택자(:global 만 닿는 것, :root, :host)가 맨 앞이거나, 장면 요소의 형제다
-				':where(:global(*)) { color: red; }',
-				':global(body):hover { color: red; }',
-				':is(:global(html), .x) .y { color: red; }',
-				'.root + :global(div) { color: red; }',
-				'.root ~ :global(.x) .y { color: red; }',
-				':root :global(*) { color: red; }',
-				':host :global(p) { color: red; }',
-				// :global() 안의 결합자는 바깥 선택자로 펴진다(.root.x + div)
-				'.root:global(.x + div) { color: red; }',
-				'.root :global(.a + .b) { color: red; }',
-				// 한 복합 선택자의 :global() 이 여럿이면 모두 편다(.root.a.x + div)
-				'.root:global(.a):global(.x + div) { color: red; }',
-				// :global() 인자 첫머리의 결합자는 바깥 결합자를 대신한다(.root + p)
-				'.root :global(+ p) { color: red; }',
-				// 괄호 없는 :global 은 앞의 결합자와 함께 지워지고 뒤가 모두 전역이 된다. 뒤가 자손이면 장면 안(.root p, .root .a + p),
-				// 형제면 장면 밖(.root + p, .root.x + p, .root ~ p). 맨 앞이면 그 뒤 전체가 문서의 것이다(.a)
-				'.root :global { p { color: red; } }',
-				'.root :global .a + p { color: red; }',
-				'.root :global { + p { color: red; } }',
-				'.root :global.x + p { color: red; }',
-				'.root :global ~ p { color: red; }',
-				'.root :global(> p) { color: red; }',
-				':global .a { color: red; }',
-				// 괄호 없는 :global 블록 안의 규칙은 & 밖의 요소가 모두 전역이다(.root { body & + p } 는 body .root + p)
-				'.root :global { body & + p { color: red; } }',
-				'.root { :global { body & ~ p { color: red; } } }',
-				'.root :global { .y& p { color: red; } }',
-				'.root :global { .y& + p { color: red; } }',
-				// :global() 블록 안의 규칙에는 범위가 붙는다(body.svelte-… .root .x + p.svelte-…)
-				'.root :global(.x) { body & + p { color: red; } }',
-				// & 를 다른 선택자와 묶거나 부정하면 장면 요소라는 보장이 없다(:is(.root, p), :not(.root))
-				'.root :global { :is(&, p) { color: red; } }',
-				'.root :global { :not(&) { color: red; } }',
-				'.root :global { :where(&) p { color: red; } }',
-				// :is()·:where() 안에서 & 의 자손·자식을 고르면 장면 안이고, 그 형제도 장면 안이다. & 의 형제나 & 없는 인자는 장면 밖이다
-				'.root :global { :is(& p) { color: red; } }',
-				'.root :global { :where(& > p) { color: red; } }',
-				'.root :global { :is(& p, & > q) + i { color: red; } }',
-				'.root :global { :is(& + p) { color: red; } }',
-				'.root :global { :is(& p, q) { color: red; } }',
-				'.root :global { :where(&) + p { color: red; } }',
-				// 장면 요소의 자손·자식인 & 는 확실히 안쪽이라 그 형제도 장면 안이다. 맨 위일 수 있는 & 의 형제인 & 는 맨 위일 수 있다
-				'.root :global { :is(&) :is(&) + p { color: red; } }',
-				'.root :global { :is(&) > :where(&) ~ p { color: red; } }',
-				'.root :global { :is(&) + :is(&) + p { color: red; } }',
-				// 앞 요소에서 확실히 안쪽으로 닿으면 인자에 & 없는 선택자가 있어도 그 요소는 장면 안이다(.root .x 의 자손 q)
-				'.root :global { :is(&) :is(& p, q) { color: red; } }',
-				'.root :global { :is(&) :not(&) { color: red; } }',
-				// 그 자리에서도 인자 안의 앞 요소(조상·형제)가 장면 밖이면 걸린다
-				'.root :global { :is(&) :is(body &) { color: red; } }',
-				'.root :global { :is(&) :not(body &) { color: red; } }',
-				// 의사 클래스 인자 안의 조상은 겹친 의사 클래스 안에서도, & 없는 인자에서도 본다
-				'.root :global { :is(&) :is(:where(body &)) { color: red; } }',
-				'.root :global { :is(&) :not(:is(body &)) { color: red; } }',
-				'.root :global { :is(&) :is(body p) { color: red; } }',
-				'.root :is(:global(body) p) { color: red; }',
-				// 범위 안에서는 Svelte 가 인자에도 범위를 붙인다(:is(body.svelte-… p.svelte-…))
-				'.root :is(.a p) { color: red; }',
-				'.root:not(body .x) { color: red; }',
-				// :has() 의 인자는 그 자리(앵커)에서 닿는 상대 선택자다. 앵커의 자손·자식과 확실히 안쪽 앵커의 형제는 장면 안이다
-				'.root:has(:global(p) span) { color: red; }',
-				'.root:has(> :global(p)) { color: red; }',
-				'.root .x:has(~ :global(p)) { color: red; }',
-				'.root:has(+ :global(p)) { color: red; }',
-				// :global() 인자 첫머리의 결합자도 :has() 의 첫 결합자다(.root:has(+ p))
-				'.root:has(:global(+ p)) { color: red; }',
-				'.root:has(:global(~ p)) { color: red; }',
-				'.root .x:has(:global(+ p)) { color: red; }',
-				'.root:has(:global(> p)) { color: red; }'
-			)
-		);
-		expect(brief(check(sheet))).toEqual([
-			['global', ':where(:global(*))', 9],
-			['global', ':global(body):hover', 10],
-			['global', ':is(:global(html), .x) .y', 11],
-			['global', '.root + :global(div)', 12],
-			['global', '.root ~ :global(.x) .y', 13],
-			['global', ':root :global(*)', 14],
-			['global', ':host :global(p)', 15],
-			['global', '.root:global(.x + div)', 16],
-			['global', '.root:global(.a):global(.x + div)', 18],
-			['global', '.root :global(+ p)', 19],
-			['global', '.root :global+ p', 22],
-			['global', '.root :global.x + p', 23],
-			['global', '.root :global ~ p', 24],
-			['global', ':global .a', 26],
-			['global', 'body :is(.root :global) + p', 27],
-			['global', 'body :is(.root :global) ~ p', 28],
-			['global', '.y:is(.root :global) + p', 30],
-			['global', ':is(:is(.root :global), p)', 32],
-			['global', ':not(:is(.root :global))', 33],
-			['global', ':is(:is(.root :global) + p)', 38],
-			['global', ':is(:is(.root :global) p, q)', 39],
-			['global', ':where(:is(.root :global)) + p', 40],
-			['global', ':is(:is(.root :global)) + :is(:is(.root :global)) + p', 43],
-			['global', ':is(:is(.root :global)) :is(body :is(.root :global))', 46],
-			['global', ':is(:is(.root :global)) :not(body :is(.root :global))', 47],
-			['global', ':is(:is(.root :global)) :is(:where(body :is(.root :global)))', 48],
-			['global', ':is(:is(.root :global)) :not(:is(body :is(.root :global)))', 49],
-			['global', ':is(:is(.root :global)) :is(body p)', 50],
-			['global', '.root :is(:global(body) p)', 51],
-			['global', '.root:has(+ :global(p))', 57],
-			['global', '.root:has(:global(+ p))', 58],
-			['global', '.root:has(:global(~ p))', 59]
-		]);
 	});
 
 	it('vw·vh·rem·em 을 거절한다', () => {
@@ -322,6 +195,160 @@ describe('sceneCssProblems', () => {
 
 	it('읽지 못한 CSS 는 그 까닭과 줄로 알린다', () => {
 		expect(brief(check(svelte('Scene.svelte', '.a { color: red;')))).toEqual([['unreadable', 'Unclosed block', 1]]);
+	});
+});
+
+// :global 판정은 Svelte 가 실제로 낸 선택자를 본다. 마크업에 맞는 요소가 없는 규칙은 Svelte 가 지우므로(실리지 않는다),
+// 표의 선택자가 고르는 클래스와 요소를 마크업에 둔다.
+const SCOPE_MARKUP =
+	'<section><div class="root"><div class="child x"><p class="a"><span class="y"></span></p><q></q><i></i></div>' +
+	'<p class="w"></p><div class="on"></div></div><p></p></section>';
+const SCENE_DIR = '/hub/scenes/probe';
+const CONTRACT_JSON = { names: CONTRACT.map((name) => name.text), fontFamilies: FONT_VARIABLES.map((name) => name.text) };
+
+/** 마크업과 <style> 을 둔 Svelte 장면 하나를 실제 컴파일러를 거쳐 검사한다 */
+const checkScene = (markup: string, css: string): Promise<SceneCssProblem[]> =>
+	checkSceneCss(
+		[{ id: 'probe', dir: SCENE_DIR }],
+		new Map([[`${SCENE_DIR}/Scene.svelte`, Buffer.from(lines(markup, '', '<style>', css, '</style>', ''))]]),
+		CONTRACT_JSON
+	);
+/** <style> 의 첫 줄 */
+const STYLE_LINE = 4;
+
+/** 문제가 없으면 통과, 모두 그 줄의 장면 밖 선택자면 거절이다. 그 밖이면 문제를 그대로 보인다 */
+const verdictOf = (problems: readonly SceneCssProblem[]): string => {
+	if (problems.length === 0) return '통과';
+	const outside = problems.every(
+		(problem) =>
+			(problem instanceof SceneCssGlobalOutside || problem instanceof SceneCssSelectorOutside) && problem.line.number === STYLE_LINE
+	);
+	return outside ? '거절' : JSON.stringify(brief(problems));
+};
+
+describe('장면 밖에 닿는 선택자', () => {
+	it(':global 은 장면 뿌리 안에서만, @font-face 는 쓰지 않는다', async () => {
+		const problems = await checkScene(
+			SCOPE_MARKUP,
+			lines(
+				'.root :global(.x) { color: red; }',
+				'.root { :global { .y { color: red; } } }',
+				'.root:global(.z) { color: red; }',
+				':global(body) { margin: 0; }',
+				':global(.ph-theme) .w { color: red; }',
+				'@keyframes -global-spin { to { rotate: 1turn; } }',
+				"@font-face { font-family: x; src: url('x.woff2'); }"
+			)
+		);
+		// 선택자는 Svelte 가 낸 꼴에서 범위 클래스를 뺀 것이다
+		expect(brief(problems)).toEqual([
+			['global', 'body', 7],
+			['global', '.ph-theme .w', 8],
+			['global-keyframes', '-global-spin', 9],
+			['font-face', '', 10]
+		]);
+	});
+
+	// 칸마다 그 선택자 하나를 실제 컴파일러에 넣는다. {} 는 { color: red; } 다
+	it.each([
+		// 장면 요소의 자손·자식과 그 형제는 장면 안이다
+		['.root > :global(p) + :global(p) {}', '통과'],
+		['.root :global(.a) ~ :global(.b) {}', '통과'],
+		['div:global(.on) {}', '통과'],
+		['.root :where(:global(.x)) {}', '통과'],
+		['.root:not(:global(.x)) {}', '통과'],
+		['.a:hover {}', '통과'],
+		['.root > .child + :global(p) {}', '통과'],
+		[':hover :global(p) {}', '통과'],
+		// 범위가 붙지 않은 요소가 맨 앞이거나, 장면 맨 위 요소의 형제다
+		[':where(:global(*)) {}', '거절'],
+		[':global(body):hover {}', '거절'],
+		[':is(:global(html), .x) .y {}', '거절'],
+		['.root + :global(div) {}', '거절'],
+		['.root ~ :global(.x) {}', '거절'],
+		[':root :global(*) {}', '거절'],
+		[':host :global(p) {}', '거절'],
+		// :global() 안의 결합자는 바깥 선택자로 펴진다(.root.x + div, .root.a.x + div, .root + p)
+		['.root:global(.x + div) {}', '거절'],
+		['.root :global(.a + .b) {}', '통과'],
+		['.root:global(.a):global(.x + div) {}', '거절'],
+		['.root :global(+ p) {}', '거절'],
+		['.root :global(> p) {}', '통과'],
+		// :global() 의 선택자 목록은 목록 그대로 펴진다(.root { .a, + p })
+		['.root { :global(.a, + p) {} }', '거절'],
+		['.root { :global(i, ~ p) {} }', '거절'],
+		// 괄호 없는 :global 은 앞의 결합자와 함께 지워지고 뒤가 모두 전역이 된다
+		['.root :global { p {} }', '통과'],
+		['.root :global .a + p {}', '통과'],
+		['.root :global { + p {} }', '거절'],
+		['.root :global.x + p {}', '거절'],
+		['.root :global ~ p {}', '거절'],
+		[':global .a {}', '거절'],
+		// 괄호 없는 :global 블록 안의 규칙은 & 밖의 요소가 모두 전역이다(body .root + p)
+		['.root :global { body & + p {} }', '거절'],
+		['.root { :global { body & ~ p {} } }', '거절'],
+		['.root :global { .y& p {} }', '통과'],
+		['.root :global { .y& + p {} }', '거절'],
+		// :global() 블록 안의 규칙에는 범위가 붙는다(section.s :is(.root.s .x) + p.s)
+		['.root :global(.x) { section & + p {} }', '통과'],
+		// & 를 다른 선택자와 묶거나 부정하면 장면 요소라는 보장이 없다
+		['.root :global { :is(&, p) {} }', '거절'],
+		['.root :global { :not(&) {} }', '거절'],
+		['.root :global { :where(&) p {} }', '통과'],
+		// :is()·:where() 의 인자가 모두 장면 안이면 장면 요소이고, 모두 확실히 안쪽이면 확실히 안쪽이다
+		['.root :global { :is(& p) {} }', '통과'],
+		['.root :global { :where(& > p) {} }', '통과'],
+		['.root :global { :is(& p, & > q) + i {} }', '통과'],
+		['.root :global { :is(& + p) {} }', '거절'],
+		['.root :global { :is(& p, q) {} }', '거절'],
+		['.root :global { :where(&) + p {} }', '거절'],
+		['.root :global { :is(&) :is(&) + p {} }', '통과'],
+		['.root :global { :is(&) > :where(&) ~ p {} }', '통과'],
+		['.root :global { :is(&) + :is(&) + p {} }', '거절'],
+		['.root :global { :is(&) :is(& p, q) {} }', '통과'],
+		['.root :global { :is(&) :not(&) {} }', '통과'],
+		// 장면 요소 아래의 자리는 의사 클래스의 인자가 장면 밖 요소를 조건으로 불러도 장면 요소만 고른다
+		['.root :global { :is(&) :is(body &) {} }', '통과'],
+		['.root :global { :is(&) :not(body &) {} }', '통과'],
+		['.root :global { :is(&) :is(:where(body &)) {} }', '통과'],
+		['.root :global { :is(&) :not(:is(body &)) {} }', '통과'],
+		['.root :global { :is(&) :is(body p) {} }', '통과'],
+		['.root :is(:global(body) p) {}', '통과'],
+		['.root :is(.a p) {}', '통과'],
+		['.root:not(body .x) {}', '통과'],
+		// :has() 의 인자는 조건이다. 스타일은 앵커인 장면 요소에만 닿는다
+		['.root:has(:global(p) span) {}', '통과'],
+		['.root:has(> :global(p)) {}', '통과'],
+		['.root .x:has(~ :global(p)) {}', '통과'],
+		['.root:has(+ :global(p)) {}', '통과'],
+		['.root:has(:global(+ p)) {}', '통과'],
+		['.root:has(:global(~ p)) {}', '통과'],
+		['.root .x:has(:global(+ p)) {}', '통과'],
+		['.root:has(:global(> p)) {}', '통과'],
+		// :is()·:where() 안의 :root·:host 에는 Svelte 가 범위를 붙이지 않는다
+		[':is(:root) :global(p) {}', '거절'],
+		[':where(:root) :global(*) {}', '거절'],
+		[':is(:host) :global(p) {}', '거절'],
+		['.root { :is(&, :root) :global(p) {} }', '거절'],
+		// Svelte 는 ::view-transition-* 을 :root 처럼 전역으로 둔다
+		['::view-transition-old(root) { animation: none; }', '거절'],
+		['::view-transition-group(*) { animation-duration: 2s; }', '거절']
+	])('%s 는 %s', async (rule, verdict) => {
+		const problems = await checkScene(SCOPE_MARKUP, rule.replaceAll('{}', '{ color: red; }'));
+		expect(verdictOf(problems)).toBe(verdict);
+	});
+
+	it('Svelte 가 컴파일하지 못한 <style> 은 그 까닭과 줄로 알린다', async () => {
+		const problems = await checkScene(SCOPE_MARKUP, '.root ~ :global(.x) .y { color: red; }');
+		expect(brief(problems).map(([kind, , line]) => [kind, line])).toEqual([['unreadable', STYLE_LINE]]);
+	});
+
+	it(':global 없이 장면 밖에 닿는 선택자는 따로 알린다', async () => {
+		const problems = await checkScene(SCOPE_MARKUP, lines(':root { --scene-x: 1px; }', ':is(:root) :global(p) { color: red; }'));
+		expect(brief(problems)).toEqual([
+			['selector', ':root', 4],
+			['global', ':is(:root) p', 5]
+		]);
 	});
 });
 

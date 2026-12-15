@@ -1,6 +1,7 @@
 // 장면 CSS 검사(허브 화면 계획 10절 '장면 CSS'). 한 장면의 Svelte <style> 과 .css 파일을 읽은 꼴을 받아 문제를 모두 돌려준다.
 // 빈 차례면 통과다. 장면은 테마 값을 계약 이름(THEME_CONTRACT)으로 부르고, 제 예외 값은 스스로 선언한 --scene-* 로 둔다.
 // 글꼴은 테마가 싣는 가족(계약의 글꼴 변수)과 일반 가족만, 움직임 이름은 그 파일의 @keyframes 를 바로 적은 것만 쓴다.
+// 선택자가 장면 밖에 닿는지는 Svelte 가 범위를 붙여 낸 CSS 로 본다(범위 규칙을 이 파일에서 다시 짓지 않는다).
 // 테마 정적 검사의 읽기(theme-css.server.ts)와 값 도움 함수(theme-value.decide.ts)를 그대로 쓴다. 테마 검사의 판정은 바꾸지 않는다.
 import type { SceneName, SourcePath } from './generation.values.ts';
 import {
@@ -10,6 +11,7 @@ import {
 	SceneCssGlobalOutside,
 	SceneCssKeyframesForeign,
 	SceneCssKeyframesIndirect,
+	SceneCssSelectorOutside,
 	SceneCssSystemFont,
 	SceneCssUnreadable,
 	SceneCssVarUnknown,
@@ -21,7 +23,6 @@ import {
 } from './scene-css.model.ts';
 import { ThemeCssUnreadable, type CssDeclaration, type ThemeSheet } from './theme-css.model.ts';
 import {
-	AttributePart,
 	ClassPart,
 	CssFunction,
 	CssString,
@@ -29,14 +30,10 @@ import {
 	CssVar,
 	CssWord,
 	FunctionalPseudoPart,
-	IdPart,
 	PseudoPart,
-	TypePart,
 	type ComplexSelector,
-	type CompoundSelector,
 	type CssToken,
-	type PropertyName,
-	type SimplePart
+	type PropertyName
 } from './theme-css.values.ts';
 import { globalKeywordOf, splitByComma, styleDeclarations, varsIn } from './theme-value.decide.ts';
 
@@ -136,14 +133,14 @@ const ANIMATION_KEYWORDS = [
 	'auto'
 ];
 
-/** Svelte 가 범위를 붙이지 않는 선택자 조각과, 문서 전역 @keyframes 의 앞머리 */
+/** 원문의 :global 과, 문서 전역 @keyframes 의 앞머리 */
 const GLOBAL_PSEUDO = ':global';
 const GLOBAL_KEYFRAMES_PREFIX = '-global-';
-/** Svelte 가 범위를 붙이지 않는 의사 클래스. 문서의 뿌리와 그림자 뿌리의 주인을 고른다 */
-const DOCUMENT_PSEUDOS = [':root', ':host', ':host-context'];
+/** 고르는 요소가 인자들이 고르는 요소인 의사 클래스. Svelte 는 이것만 둔 복합 선택자에는 범위를 붙이지 않고 인자에 붙인다 */
+const WRAPPERS = [':is', ':where'];
+/** 앞 요소 아래로 닿는 결합자(자손, 자식)와 형제로 닿는 결합자 */
+const DOWNWARD_COMBINATORS = ['', '>'];
 const SIBLING_COMBINATORS = ['+', '~'];
-const PARENT_WRAPPERS = [':is', ':where'];
-const HAS_PSEUDO = ':has';
 
 /**
  * 한 장면의 장면 CSS 문제를 모두 모은다. 첫 문제에서 멈추지 않는다.
@@ -353,192 +350,82 @@ export function sceneCssProblems(
 		}
 	};
 
-	// ---------- :global, @font-face ----------
+	// ---------- 장면 밖 선택자, 전역 @keyframes, @font-face ----------
 
-	const isGlobalPart = (part: SimplePart): boolean =>
-		(part instanceof PseudoPart || part instanceof FunctionalPseudoPart) && part.name === GLOBAL_PSEUDO;
-	/** :global 이거나, 인자의 선택자 어딘가에 :global 을 둔 함수형 의사 클래스(:where(:global(*))) */
-	const reachesGlobal = (part: SimplePart): boolean =>
-		isGlobalPart(part) ||
-		(part instanceof FunctionalPseudoPart && part.selectors.some((inner) => inner.compounds.some((c) => c.parts.some(reachesGlobal))));
-	/** 요소를 고르는 조각(클래스, id, 형, 속성). 이것이 있는 복합 선택자에는 Svelte 가 범위를 붙인다(div:global(.on)) */
-	const isScopingPart = (part: SimplePart): boolean =>
-		part instanceof ClassPart || part instanceof IdPart || part instanceof TypePart || part instanceof AttributePart;
-	/** Svelte 가 범위를 붙이지 않는 조각. 이것이 있는 복합 선택자는 문서의 것을 고른다(:root *, :host p) */
-	const isDocumentPart = (part: SimplePart): boolean =>
-		(part instanceof PseudoPart || part instanceof FunctionalPseudoPart) && DOCUMENT_PSEUDOS.includes(part.name);
-	/**
-	 * Svelte 가 범위를 붙이지 않는 복합 선택자. :global 이 닿고 요소를 고르는 조각이 없거나(:global(body):hover),
-	 * :root·:host 가 있다. 그 밖의 복합 선택자에는 의사 클래스뿐이어도 범위가 붙는다(:hover 는 .svelte-…:hover)
-	 */
-	const isUnscoped = (compound: CompoundSelector): boolean =>
-		compound.parts.some(isDocumentPart) || (compound.parts.some(reachesGlobal) && !compound.parts.some(isScopingPart));
-	const isBareGlobal = (part: SimplePart): boolean => part instanceof PseudoPart && part.name === GLOBAL_PSEUDO;
-	/** 인자의 선택자 어딘가에 괄호 없는 :global 을 둔 함수형 의사 클래스. 중첩을 펼친 :is(.root :global) 이 이것이다 */
-	const holdsBareGlobal = (part: SimplePart): part is FunctionalPseudoPart =>
-		part instanceof FunctionalPseudoPart &&
-		part.name !== GLOBAL_PSEUDO &&
-		part.selectors.some((inner) => inner.compounds.some((c) => c.parts.some((p) => isBareGlobal(p) || holdsBareGlobal(p))));
-	/**
-	 * 괄호 없는 :global 블록의 바깥 선택자(&)를 인자에 둔 :is()·:where()(:is(.root :global), :is(:is(.root :global) p)). 이것이
-	 * 고르는 요소는 인자들이 고르는 요소이므로 인자마다 같은 자리 매김을 한다. :not(&) 은 & 아닌 요소를 고르므로 여기에 들지 않는다
-	 */
-	const isParentWrapper = (part: SimplePart): part is FunctionalPseudoPart =>
-		part instanceof FunctionalPseudoPart && PARENT_WRAPPERS.includes(part.name) && holdsBareGlobal(part);
-	/** 두 결합자 가운데 장면 밖으로 더 넓게 닿는 쪽. 형제(+, ~)가 있으면 그것이고, 맨 앞(null)이면 맨 앞이다 */
-	const wider = (first: string | null, second: string | null): string | null => {
-		if (first === null || second === null) return null;
-		return SIBLING_COMBINATORS.includes(first) ? first : second;
-	};
-	/**
-	 * Svelte 가 내는 꼴의 차례. element 는 범위가 붙어 장면 요소를 고르는 복합 선택자이고, 범위 없이 문서의 요소를 고를 수 있는
-	 * 자리는 null 이다. combinator 는 앞과 잇는 결합자이고,
-	 * 맨 앞은 null 이다. Svelte 는 :global 을 이렇게 편다.
-	 * - :global(.x + div) 안의 결합자는 바깥 선택자로 펴진다(.root.x + div). 한 복합 선택자의 :global() 이 여럿이면 모두 펴진다
-	 *   (.root:global(.a):global(.x + div) 는 .root.a.x + div). 안의 둘째부터의 복합 선택자를 범위 없는 것으로 그 자리에 잇는다.
-	 * - :global(+ p) 처럼 인자 첫머리에 결합자가 있으면 그것이 바깥 결합자를 대신한다(.root :global(+ p) 는 .root + p).
-	 *   둘 가운데 넓은 쪽으로 본다.
-	 * - 맨 :global(블록 꼴, :global.x)은 앞의 결합자와 함께 지워지고, 뒤의 복합 선택자는 모두 범위가 없다
-	 *   (.root :global ~ p 는 .root ~ p). 지운 결합자와 뒤의 결합자 가운데 넓은 쪽으로 잇는다. 맨 앞이면 그 자신이 범위 없는 자리다
-	 * - 괄호 없는 :global 블록 안의 규칙은 & 밖의 요소가 모두 범위가 없다(.root :global { body & + p } 는 body .root + p).
-	 *   & 가 맨 앞이 아니면 펼친 선택자에서 바깥 선택자가 :is() 안으로 들어가므로(body :is(.root :global) + p), 그 블록 안의
-	 *   선택자(inherited 가 global 이거나 그런 :is() 를 둔 것)는 그런 :is()·:where() 가 든 복합 선택자만 element 로 두고
-	 *   나머지를 모두 범위 없는 자리로 본다. 괄호 없는 :global 을 바로 둔 선택자는 블록의 바깥 선택자이므로 여느 규칙으로 본다
-	 */
-	/**
-	 * Svelte 가 내는 꼴의 한 자리. source 와 blockSource 는 그 자리의 원래 복합 선택자다(펼친 :global() 의 꼬리는 둘 다 null).
-	 * 범위 안이면 source 에, 괄호 없는 :global 블록 안이면 blockSource 에 둔다
-	 */
-	type SelectorStep = {
-		element: CompoundSelector | null;
-		source: CompoundSelector | null;
-		blockSource: CompoundSelector | null;
-		combinator: string | null;
-	};
-	const stepsOf = (
-		selector: ComplexSelector,
-		inherited: 'global' | null,
-		lead: string | null = null
-	): SelectorStep[] => {
-		const steps: SelectorStep[] = [];
-		let carried: { combinator: string | null } | null = null;
-		const outerOfBlock = selector.compounds.some((compound) => compound.parts.some(isBareGlobal));
-		const inBlock = inherited !== null || selector.compounds.some((compound) => compound.parts.some(holdsBareGlobal));
-		let rest: 'global' | null = inBlock && !outerOfBlock ? 'global' : null;
-		const sceneAt = (compound: CompoundSelector): boolean =>
-			compound.parts.some(holdsBareGlobal)
-				? compound.parts.some(isParentWrapper) && !compound.parts.some(isDocumentPart)
-				: rest === null && !isUnscoped(compound);
-		selector.compounds.forEach((compound, index) => {
-			const own = index === 0 ? lead : (selector.combinators[index - 1]?.symbol.trim() ?? '');
-			let combinator = carried === null ? own : wider(carried.combinator, own);
-			carried = null;
-			if (compound.parts.some(isBareGlobal) && steps.length > 0) {
-				carried = { combinator };
-				rest = 'global';
-				return;
-			}
-			if (compound.parts.some(isBareGlobal)) rest = 'global';
-			const inners = compound.parts.flatMap((part) =>
-				part instanceof FunctionalPseudoPart && part.name === GLOBAL_PSEUDO ? part.selectors.slice(0, 1) : []
-			);
-			for (const inner of inners) {
-				const [head] = inner.compounds;
-				const lead = inner.combinators[0]?.symbol.trim();
-				if (head !== undefined && head.parts.length === 0 && lead !== undefined) combinator = wider(combinator, lead);
-			}
-			steps.push({
-				element: sceneAt(compound) ? compound : null,
-				source: rest === null ? compound : null,
-				blockSource: rest === null ? null : compound,
-				combinator
-			});
-			for (const inner of inners) {
-				inner.compounds.slice(1).forEach((_, at) => {
-					steps.push({ element: null, source: null, blockSource: null, combinator: inner.combinators[at]?.symbol.trim() ?? '' });
-				});
-			}
-		});
-		return steps;
-	};
-	/**
-	 * 장면 밖에 닿는 선택자. 왼쪽부터 Svelte 가 내는 복합 선택자마다 자리를 매긴다.
-	 * - 범위가 붙은 것은 장면의 요소다. 앞 요소가 장면 안이고 자손(빈칸)·자식(>)으로 닿거나, 확실히 안쪽인 요소에서 형제(+, ~)로 닿으면
-	 *   확실히 안쪽(deep)이다. 그 밖에는 장면 맨 위 요소일 수 있다(top).
-	 * - 범위가 붙지 않은 것은 장면 요소에서 자손·자식으로 닿거나 확실히 안쪽인 요소에서 형제로 닿을 때만 장면 안(deep)이다.
-	 *   맨 앞이거나, 맨 위일 수 있는 요소의 형제이거나, 장면 밖 요소에서 닿으면 장면 밖이다.
-	 * 장면 밖인 자리가 하나라도 있으면 걸린다. 장면 밖 요소 아래의 장면 요소를 고르는 것(:global(.ph-theme) .w)도 장면 뿌리 밖의
-	 * :global 이므로 걸린다.
-	 * & 를 인자에 둔 :is()·:where() 가 든 복합 선택자의 자리는 인자마다 매긴 자리다(:is(& p) 는 확실히 안쪽, :is(&) 는 맨 위일 수 있음).
-	 * 인자 하나라도 장면 밖에 닿으면(:is(& + p), :is(& p, q)) 걸리고, 하나라도 맨 위일 수 있으면 맨 위일 수 있다. 다만 앞 요소에서
-	 * 확실히 안쪽으로 닿는 자리는 무엇을 고르든 장면 안이므로 그 자리 자신은 확실히 안쪽이다(:is(&) :is(&) + p, :is(&) :is(& p, q)).
-	 * 어느 자리든 의사 클래스(:global() 밖의 :is(), :where(), :not() 들)의 인자 안에서 마지막 복합 선택자 앞에 적은
-	 * 요소(조상·형제)는 따로 매겨, 장면 밖이면 걸린다(:is(&) :is(body &), :is(&) :not(:is(body &)), .root :is(:global(body) p)).
-	 * 인자의 마지막 복합 선택자는 그 자리 자신이라 앞 요소가 묶으므로 자리를 보지 않지만, 그 안의 의사 클래스는 거듭 본다.
-	 * :has() 의 인자는 그 자리(앵커)에서 닿는 상대 선택자라, 앵커의 자리에서 이어 인자 전체를 매긴다. 첫머리 결합자가 없으면
-	 * 자손이다(.root:has(:global(p) span), .root:has(> :global(p)) 는 통과, .root:has(+ :global(p)) 는 맨 위일 수 있는 앵커의
-	 * 형제라 걸린다).
-	 * 인자는 그 자리와 같은 범위로 읽는다. 범위 안이면 Svelte 가 인자에도 범위를 붙이고(.root :is(.a p) 는 통과),
-	 * 괄호 없는 :global 블록 안이거나 & 를 둔 인자면 범위가 없다(:is(&) :is(body p) 는 걸린다)
-	 */
-	const outsideWithin = (
-		compound: CompoundSelector | null,
-		inherited: 'global' | null,
-		anchor: 'top' | 'deep'
-	): boolean =>
-		(compound?.parts ?? []).some(
-			(part) =>
-				part instanceof FunctionalPseudoPart &&
-				part.name !== GLOBAL_PSEUDO &&
-				part.selectors.some((argument) => {
-					const mode = inherited ?? (holdsBareGlobal(part) ? 'global' : null);
-					if (part.name === HAS_PSEUDO) {
-						const relative = stepsOf(argument, mode, '');
-						const [head] = argument.compounds;
-						return placeOfSteps(head !== undefined && head.parts.length === 0 ? relative.slice(1) : relative, anchor) === 'outside';
-					}
-					const steps = stepsOf(argument, mode);
-					const last = steps.at(-1);
-					return (
-						placeOfSteps(steps.slice(0, -1), null) === 'outside' ||
-						outsideWithin(last?.source ?? null, null, anchor) ||
-						outsideWithin(last?.blockSource ?? null, 'global', anchor)
-					);
-				})
+	/** 원문의 선택자 어딘가에 :global 이 있다 */
+	const mentionsGlobal = (selector: ComplexSelector): boolean =>
+		selector.compounds.some((compound) =>
+			compound.parts.some(
+				(part) =>
+					((part instanceof PseudoPart || part instanceof FunctionalPseudoPart) && part.name === GLOBAL_PSEUDO) ||
+					(part instanceof FunctionalPseudoPart && part.selectors.some(mentionsGlobal))
+			)
 		);
-	const placeOfSteps = (steps: readonly SelectorStep[], seed: 'top' | 'deep' | null): 'top' | 'deep' | 'outside' => {
-		let place: 'top' | 'deep' | null = seed;
-		for (const step of steps) {
-			const downward = step.combinator === '' || step.combinator === '>';
-			const inside: boolean = place === 'top' || place === 'deep';
-			const deep: boolean = (inside && downward) || place === 'deep';
-			let here: 'top' | 'deep' = 'deep';
-			if (!deep) {
-				if (step.element === null) return 'outside';
-				const wrapped = step.element.parts
-					.filter(isParentWrapper)
-					.flatMap((part) => part.selectors.map((argument) => placeOfSteps(stepsOf(argument, 'global'), null)));
-				if (wrapped.includes('outside')) return 'outside';
-				here = wrapped.length > 0 && !wrapped.includes('top') ? 'deep' : 'top';
-			}
-			if (outsideWithin(step.source, null, here) || outsideWithin(step.blockSource, 'global', here)) return 'outside';
-			place = here;
+	/**
+	 * Svelte 가 낸 CSS 에서 장면 밖에 닿을 수 있는 선택자를 찾는다. Svelte 가 범위를 붙이지 않은 요소는 장면 밖일 수 있다고 본다.
+	 * 원문은 메시지를 가르는 데만 본다(:global 을 썼는지)
+	 */
+	const outsideProblems = (sheet: SvelteStyleSheet, css: ThemeSheet): void => {
+		const file = sheet.file;
+		const compiled = sheet.compiled.read;
+		// 원문을 읽지 못했으면 그 까닭을 이미 알렸다
+		if (css.unreadable.length > 0) return;
+		if (compiled instanceof ThemeCssUnreadable) {
+			problems.push(new SceneCssUnreadable(scene, file, compiled.line, compiled.detail));
+			return;
 		}
-		return place ?? 'top';
-	};
-	const escapesRoot = (selector: ComplexSelector): boolean => placeOfSteps(stepsOf(selector, null), null) === 'outside';
-	const globalProblems = (file: SourcePath, css: ThemeSheet): void => {
+		for (const part of compiled.unreadable) problems.push(new SceneCssUnreadable(scene, file, part.line, part.detail));
+		const scope = sheet.compiled.scope.name;
+		/**
+		 * 선택자의 복합 선택자마다 확실히 장면 안쪽인지. 장면 밖에 닿을 수 있는 자리가 있으면 null 이다. 왼쪽부터 매긴다.
+		 * - 앞 요소가 장면 요소이고 자손·자식으로 닿거나, 확실히 안쪽인 요소에서 형제로 닿으면 확실히 안쪽이다.
+		 * - 그 밖의 자리(맨 앞, 장면 맨 위 요소일 수 있는 요소의 형제)에는 범위가 붙어야 하고, 붙었으면 장면 맨 위 요소일 수 있다.
+		 *   범위가 붙었다는 것은 범위 클래스가 그 복합 선택자에 바로 있거나(.s, :where(.s)), :is()·:where() 의 인자가 모두 장면 안이라는
+		 *   것이다. 그 인자가 모두 확실히 안쪽이면 그 자리도 확실히 안쪽이다(:is(.root.s p, .root.s > q) + i).
+		 * 의사 클래스의 인자 안에서 장면 밖 요소를 조건으로 부르는 것(.root.s:has(+ p))은 스타일이 장면 요소에만 닿으므로 보지 않는다.
+		 */
+		const depthsOf = (selector: ComplexSelector): boolean[] | null => {
+			const depths: boolean[] = [];
+			for (const [index, compound] of selector.compounds.entries()) {
+				const before = depths.at(-1);
+				const combinator = selector.combinators[index - 1]?.symbol.trim() ?? '';
+				const reached =
+					before !== undefined &&
+					(DOWNWARD_COMBINATORS.includes(combinator) || (before && SIBLING_COMBINATORS.includes(combinator)));
+				const wrapped = compound.parts.flatMap((part) =>
+					part instanceof FunctionalPseudoPart && WRAPPERS.includes(part.name) && part.selectors.length > 0
+						? [part.selectors.map(depthsOf)]
+						: []
+				);
+				if (reached || wrapped.some((args) => args.every((inner) => inner?.at(-1) === true))) {
+					depths.push(true);
+					continue;
+				}
+				const scoped =
+					compound.parts.some((part) => part instanceof ClassPart && part.name === scope) ||
+					wrapped.some((args) => args.every((inner) => inner !== null));
+				if (!scoped) return null;
+				depths.push(false);
+			}
+			return depths;
+		};
+		const shown = (selector: ComplexSelector): CssText =>
+			CssText.of(selector.text.replaceAll(`:where(.${scope})`, '').replaceAll(`.${scope}`, ''));
 		const reported = new Set<string>();
-		for (const rule of css.styleRules) {
-			for (const selector of rule.selectors.filter(escapesRoot)) {
+		for (const rule of compiled.styleRules) {
+			// 낸 CSS 는 원문을 제자리에서 고친 것이라 같은 줄의 원문 규칙이 그 규칙이다
+			const written = css.styleRules.filter((source) => source.line.number === rule.line.number);
+			const usesGlobal = written.some((source) => source.selectors.some(mentionsGlobal));
+			for (const selector of rule.selectors.filter((selector) => depthsOf(selector) === null)) {
 				const key = `${rule.line.number}\n${selector.text}`;
 				if (reported.has(key)) continue;
 				reported.add(key);
-				problems.push(new SceneCssGlobalOutside(scene, file, rule.line, CssText.of(selector.text)));
+				problems.push(
+					usesGlobal
+						? new SceneCssGlobalOutside(scene, file, rule.line, shown(selector))
+						: new SceneCssSelectorOutside(scene, file, rule.line, shown(selector))
+				);
 			}
-		}
-		for (const rule of css.keyframes.filter((rule) => rule.name.text.startsWith(GLOBAL_KEYFRAMES_PREFIX))) {
-			problems.push(new SceneCssGlobalKeyframes(scene, file, rule.line, rule.name));
 		}
 	};
 
@@ -550,8 +437,11 @@ export function sceneCssProblems(
 		}
 		const css = sheet.read;
 		for (const part of css.unreadable) problems.push(new SceneCssUnreadable(scene, file, part.line, part.detail));
-		// .css 파일은 범위가 붙지 않으므로 :global 을 따로 보지 않는다
-		if (sheet instanceof SvelteStyleSheet) globalProblems(file, css);
+		if (sheet instanceof SvelteStyleSheet) outsideProblems(sheet, css);
+		// 전역 @keyframes 는 낸 CSS 에서 앞머리가 지워지므로 원문에서 본다
+		for (const rule of css.keyframes.filter((rule) => rule.name.text.startsWith(GLOBAL_KEYFRAMES_PREFIX))) {
+			problems.push(new SceneCssGlobalKeyframes(scene, file, rule.line, rule.name));
+		}
 		for (const face of css.fontFaces) problems.push(new SceneFontFace(scene, file, face.line));
 		for (const nested of css.nestedResources.filter((rule) => rule.name.text === 'font-face')) {
 			problems.push(new SceneFontFace(scene, file, nested.line));

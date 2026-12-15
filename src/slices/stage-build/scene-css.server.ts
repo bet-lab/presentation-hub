@@ -1,16 +1,21 @@
 // 장면 CSS 검사의 읽기. 장면 폴더의 Svelte <style> 과 .css 파일을 스냅샷에서 읽어 scene-css.decide.ts 에 넘긴다.
 // CSS 는 테마 정적 검사와 같은 읽기(theme-css.server.ts)로 읽는다. 세대 빌드가 금지 API 검사 뒤에 돌린다.
+// Svelte 파일은 빌드와 같은 옵션으로 컴파일해, Svelte 가 범위를 붙여 낸 CSS 도 함께 넘긴다.
 import { sep } from 'node:path';
 import postcss from 'postcss';
 import { SceneName, SourcePath } from './generation.values.ts';
 import type { ThemeContractJson } from './ports.ts';
 import { sceneCssProblems } from './scene-css.decide.ts';
-import { PlainCssSheet, SvelteStyleSheet, type SceneCssProblem, type SceneStyleSheet } from './scene-css.model.ts';
+import { CompiledStyle, PlainCssSheet, SvelteStyleSheet, type SceneCssProblem, type SceneStyleSheet } from './scene-css.model.ts';
 import { readThemeCss } from './theme-css.server.ts';
-import { PropertyName } from './theme-css.values.ts';
-import type { ThemeCssRead } from './theme-css.model.ts';
+import { ClassPart, CssLine, CssText, PropertyName } from './theme-css.values.ts';
+import { ThemeCssUnreadable, type ThemeCssRead } from './theme-css.model.ts';
+import { SCENE_COMPILER_OPTIONS, sceneDynamicOptions } from './svelte-options.server.ts';
 
 // svelte/compiler 는 쓸 때 불러온다. 서버가 이 슬라이스의 공개 면을 불러와도 싣지 않는다.
+
+/** 검사가 컴파일할 때 Svelte 가 붙이는 범위 클래스. 빌드의 해시 대신 정해 둔 이름이라 낸 CSS 에서 찾을 수 있다 */
+const SCOPE_CLASS = 'svelte-scene-scope';
 
 /**
  * 규칙을 묶기만 하는 at 규칙. 테마 읽기는 @media·@supports 밖의 at 규칙 안을 읽지 않으므로, 장면에서는 이름을 media 로 바꿔
@@ -55,9 +60,17 @@ const styleDirectiveVars = (ast: unknown): string[] => {
 	return names;
 };
 
+/** Svelte 의 컴파일 오류가 짚은 줄. 없으면 1 */
+const errorLine = (error: unknown): number => {
+	if (typeof error !== 'object' || error === null || !('start' in error)) return 1;
+	const start = error.start;
+	if (typeof start !== 'object' || start === null || !('line' in start) || typeof start.line !== 'number') return 1;
+	return start.line;
+};
+
 /** Svelte 파일의 <style> 을 그 파일의 줄 번호 그대로 읽는다. <style> 이 없으면 null. 읽지 못한 파일은 금지 API 검사가 알린다 */
 const svelteSheet = async (file: string, text: string): Promise<SvelteStyleSheet | null> => {
-	const { parse } = await import('svelte/compiler');
+	const { compile, parse } = await import('svelte/compiler');
 	let ast: ReturnType<typeof parse>;
 	try {
 		ast = parse(text, { modern: true, filename: file });
@@ -65,10 +78,31 @@ const svelteSheet = async (file: string, text: string): Promise<SvelteStyleSheet
 		return null;
 	}
 	const vars = styleDirectiveVars(ast.fragment).map((name) => PropertyName.of(name));
-	if (ast.css === null) return vars.length === 0 ? null : new SvelteStyleSheet(SourcePath.of(file), readThemeCss(''), vars);
+	const scope = ClassPart.of(SCOPE_CLASS);
+	if (ast.css === null) {
+		return vars.length === 0
+			? null
+			: new SvelteStyleSheet(SourcePath.of(file), readThemeCss(''), vars, new CompiledStyle(readThemeCss(''), scope));
+	}
 	const content = ast.css.content;
-	const lineBefore = text.slice(0, content.start).split('\n').length - 1;
-	return new SvelteStyleSheet(SourcePath.of(file), readSceneCss('\n'.repeat(lineBefore) + content.styles), vars);
+	const padding = '\n'.repeat(text.slice(0, content.start).split('\n').length - 1);
+	// Svelte 가 낸 CSS 는 <style> 안의 글을 제자리에서 고친 것이라 같은 채우기로 줄이 맞는다
+	let compiled: ThemeCssRead;
+	try {
+		const result = compile(text, {
+			...SCENE_COMPILER_OPTIONS,
+			...sceneDynamicOptions(file),
+			filename: file,
+			generate: 'client',
+			css: 'external',
+			cssHash: () => SCOPE_CLASS
+		});
+		compiled = readSceneCss(padding + (result.css?.code ?? ''));
+	} catch (error) {
+		const reason = error instanceof Error ? (error.message.split('\n')[0] ?? '') : String(error);
+		compiled = new ThemeCssUnreadable(CssText.of(`Svelte 가 컴파일하지 못했다: ${reason}`), CssLine.of(errorLine(error)));
+	}
+	return new SvelteStyleSheet(SourcePath.of(file), readSceneCss(padding + content.styles), vars, new CompiledStyle(compiled, scope));
 };
 
 /** 목록에 든 장면마다 그 폴더의 Svelte <style> 과 .css 파일을 검사한다 */
