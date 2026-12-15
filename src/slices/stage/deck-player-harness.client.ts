@@ -2,14 +2,18 @@ import { afterEach, expect } from 'vitest';
 import type { Motion, Motions } from './animations.client.ts';
 import { FontTimeout } from './deck.values.ts';
 import { InvalidValue } from './scene-input.values.ts';
+import { fakePlayback, type FakePlayback } from './playback-fake.client.ts';
 import { createPlayer, type PlayerMessageEvent, type PlayerOptions, type PlayerWindow } from './player.client.ts';
-import type { FrameJson, PlaybackEffectJson, PlaybackEventJson, TimelineJson } from './ports.ts';
+import type { PlaybackEventJson, TimelineJson } from './ports.ts';
+
+export { fakePlayback, type FakePlayback };
 
 // deck-player 의 시험 파일들(deck-player*.test.ts)이 함께 쓰는 가짜와 띄우기. 시험 파일만 부른다. 시험 파일의 접미사(.test.ts)를
 // 달면 vitest 가 시험이 없는 시험 파일로 돌려 실패하므로, vitest 를 부를 수 있는 역할 가운데 .client.ts 를 단다.
 // 플레이어가 deck 을 펴서 재생을 시작하고, 재생이 낸 효과(프레임·settle·autoAfter·arrived)를 실행한다. 정지 자리를 그 덱의 테마로
 // 그리고, 테마와 글꼴이 준비되면 settle 의 결과를 재생에 돌려주어 닿았다(arrived)는 효과가 나면 stop 으로 답한다.
 // 창·효과 묶음(시계·타이머·프레임·가시성·글꼴 준비)·글꼴 받기·덱 펴기·재생·무대의 CSS 움직임은 가짜다. 실제 시간을 기다리지 않는다.
+// 재생의 가짜는 playback-fake.client.ts 에 있다.
 
 const ORIGIN = 'http://hub.test';
 const BASE = `${ORIGIN}/g/0123456789abcdef/player.html`;
@@ -123,152 +127,6 @@ export const deferred = <T>(): { promise: Promise<T>; resolve(value: T): void; r
 	});
 	return { promise, resolve, reject };
 };
-
-/** 재생의 가짜와 그것이 받은 것 */
-export type FakePlayback = Pick<PlayerOptions, 'initialPlayback' | 'stepPlayback' | 'keyCommand'> & {
-	/** 처음 상태를 만든 부름(처음 자리와 그때의 시각) */
-	starts: { at: number; now: number }[];
-	/** 넣은 사건, 넣은 차례 */
-	events: PlaybackEventJson[];
-	/** 낸 프레임, 낸 차례 */
-	frames: FrameJson[];
-};
-
-const KEY_EVENTS: Readonly<Record<string, PlaybackEventJson>> = {
-	ArrowRight: { next: true },
-	ArrowDown: { next: true },
-	Space: { next: true },
-	PageDown: { next: true },
-	ArrowLeft: { prev: true },
-	ArrowUp: { prev: true },
-	PageUp: { prev: true },
-	Home: { first: true },
-	End: { last: true }
-};
-
-/**
- * 재생의 가짜. 상태는 가짜 안에 두고, 무대에 건네는 상태는 덱마다의 번호다(지난 덱의 상태를 넘기면 던진다).
- * - 건너뛰기(seek·first·last·prev)는 이동 번호를 올리고 그 자리의 기준 화면(t = 1, 기준 시각, 전환 없음), settle, 그 자리에 대기가 있으면
- *   autoAfter 를 낸다. 앞 자리가 없으면(prev) 효과가 없다. 가는 중의 prev 는 떠난 자리로 간다.
- * - flowing 이 아니면 다음(next·autoDue)은 다음 자리에 바로 닿는다(건너뛰기와 같은 효과). tick 은 효과가 없다.
- * - flowing 이면 다음은 그 자리의 dur 동안 간다: 첫 프레임은 t = 0 이고, 다음 tick 에 때를 잡아 tick 마다 t 를 올린다(구간이 바뀌면
- *   전환을 싣는다). 닿으면 t = 1 의 프레임과 settle·autoAfter 를 내고, 그 뒤로는 tick 마다 시각만 흐르는 프레임(같은 번호, t = 1)을
- *   낸다. 장면 시각은 가는 자리의 기준 시각에서 때를 잡은 뒤의 경과만큼 흐른다. 가는 중의 다음은 지금 이동을 끝낸 것으로 보고 다음
- *   이동을 시작하거나, 다음 자리가 없으면 같은 번호로 닿는다.
- * - settled 는 기다리는 이동의 것이면 받고, ready 면 arrived 다. 다음 자리가 없는 다음은 효과가 없다.
- */
-export function fakePlayback(o: { flowing?: boolean } = {}): FakePlayback {
-	const starts: FakePlayback['starts'] = [];
-	const events: PlaybackEventJson[] = [];
-	const frames: FrameJson[] = [];
-	let deck: TimelineJson | null = null;
-	let session = 0;
-	let move = 0;
-	let stop = 0;
-	let now = 0;
-	/** 건너뛰어 섬, 가는 중(떠난 자리, 때를 잡은 시각), 머묾(장면 시각을 잰 때) */
-	let place: { held: true } | { moving: true; from: number; start: number | null } | { dwelling: true; clock: number } = { held: true };
-	let awaiting: number | null = null;
-	const stopOf = (index: number): TimelineJson['stops'][number] | null => deck?.stops[index] ?? null;
-	const frame = (json: FrameJson): PlaybackEffectJson => {
-		frames.push(json);
-		return { frame: json };
-	};
-	const arrival = (index: number, time: number): PlaybackEffectJson[] => {
-		const at = stopOf(index);
-		if (at === null) throw new Error('시험의 결함: 덱 밖의 자리');
-		awaiting = move;
-		return [
-			frame({ move, stop: index, t: 1, time, transition: null }),
-			{ settle: move },
-			...(at.autoAfter === null ? [] : [{ autoAfter: { move, ms: at.autoAfter } }])
-		];
-	};
-	const skipTo = (index: number): PlaybackEffectJson[] => {
-		const at = stopOf(index);
-		if (at === null) return [];
-		move += 1;
-		stop = index;
-		place = { held: true };
-		return arrival(index, at.at);
-	};
-	const startNext = (from: number): PlaybackEffectJson[] => {
-		const to = stopOf(from + 1);
-		const here = stopOf(from);
-		if (to === null || here === null) return [];
-		move += 1;
-		stop = from + 1;
-		if (o.flowing !== true || to.dur === 0) {
-			place = o.flowing === true ? { dwelling: true, clock: now } : { held: true };
-			return arrival(stop, to.at);
-		}
-		place = { moving: true, from, start: null };
-		const transition = to.segment === here.segment ? null : { from: here.segment, t: 0 };
-		return [frame({ move, stop, t: 0, time: to.at, transition })];
-	};
-	const tick = (): PlaybackEffectJson[] => {
-		const to = stopOf(stop);
-		if (to === null) return [];
-		if ('dwelling' in place) return [frame({ move, stop, t: 1, time: to.at + (now - place.clock) / 1000, transition: null })];
-		if (!('moving' in place)) return [];
-		const start = place.start ?? now;
-		const time = to.at + (now - start) / 1000;
-		const t = Math.min(1, (now - start) / to.dur);
-		if (t === 1) {
-			place = { dwelling: true, clock: start };
-			return arrival(stop, time);
-		}
-		place = { ...place, start };
-		const here = stopOf(place.from);
-		const transition = here === null || here.segment === to.segment ? null : { from: here.segment, t };
-		return [frame({ move, stop, t, time, transition })];
-	};
-	const step = (event: PlaybackEventJson): PlaybackEffectJson[] => {
-		if ('tick' in event) {
-			now = Math.max(now, event.tick);
-			return tick();
-		}
-		if ('seek' in event) return skipTo(event.seek);
-		if ('first' in event) return skipTo(0);
-		if ('last' in event) return skipTo((deck?.stops.length ?? 1) - 1);
-		if ('prev' in event) return stop === 0 ? [] : skipTo(stop - 1);
-		if ('settled' in event) {
-			if (event.settled !== move || awaiting !== move) return [];
-			awaiting = null;
-			return event.result === 'ready' ? [{ arrived: stop }] : [];
-		}
-		if ('autoDue' in event && (event.autoDue !== move || 'moving' in place)) return [];
-		if (!('moving' in place)) return startNext(stop);
-		// 가는 중의 다음: 지금 이동을 끝낸 것으로 보고 다음 이동을 시작한다. 다음 자리가 없으면 같은 번호로 닿는다
-		if (stopOf(stop + 1) !== null) return startNext(stop);
-		const start = place.start ?? now;
-		place = { dwelling: true, clock: start };
-		return arrival(stop, (stopOf(stop)?.at ?? 0) + (now - start) / 1000);
-	};
-	return {
-		starts,
-		events,
-		frames,
-		initialPlayback: (timeline, at, clock) => {
-			if (at >= timeline.stops.length) throw new RangeError('시험의 결함: 덱 밖의 처음 자리');
-			starts.push({ at, now: clock });
-			deck = timeline;
-			session += 1;
-			move = 0;
-			stop = at;
-			now = clock;
-			place = { held: true };
-			awaiting = null;
-			return session;
-		},
-		stepPlayback: (state, event) => {
-			if (state !== session) throw new Error('지난 덱의 재생 상태를 받았다');
-			events.push(event);
-			return { state: session, effects: step(event) };
-		},
-		keyCommand: (key) => (key.repeat ? null : (KEY_EVENTS[key.code] ?? null))
-	};
-}
 
 /** 약속 사이의 일과 매크로태스크 몇 번을 흘린다(무대의 settle 과 다른 것이다) */
 export const flush = async (): Promise<void> => {

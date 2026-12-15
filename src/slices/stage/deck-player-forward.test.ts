@@ -460,11 +460,12 @@ describe('재생의 효과: 앞으로 재생', () => {
 		await flush();
 		expect(h.playback.frames.at(-1)).toMatchObject({ stop: 1, t: 1 });
 		expect(m.take('b')).toEqual([]);
-		// 그 사이 다음 키가 건너뛰기를 그만두게 한다. 새 앞으로 가는 이동은 b 를 그 첫 프레임의 시각(3초)에 맞춘 뒤 흐르게 한다
+		// 그 사이 다음 키가 건너뛰기를 그만두게 한다. 새 앞으로 가는 이동의 첫 프레임은 건너뛰어 선 자리 1 의 기준 시각(2.25초)이다. b 는
+		// 앞 이동에서 그보다 더 흐른 채이므로, 그 시각에 다시 맞춘 뒤 흐르게 한다
 		h.send(key('ArrowRight'));
 		await flush();
-		expect(h.playback.frames.at(-1)).toMatchObject({ stop: 2, t: 0, time: 3 });
-		expect(m.take('b')).toEqual(['b:spin.pause', 'b:spin.currentTime=3000', 'b:still.currentTime=3000', 'b:spin.play']);
+		expect(h.playback.frames.at(-1)).toMatchObject({ stop: 2, t: 0, time: 2.25 });
+		expect(m.take('b')).toEqual(['b:spin.pause', 'b:spin.currentTime=2250', 'b:still.currentTime=2250', 'b:spin.play']);
 		// 그만둔 건너뛰기의 update 가 늦게 끝나도 b 를 다시 멈추지 않는다
 		late.resolve();
 		await flush();
