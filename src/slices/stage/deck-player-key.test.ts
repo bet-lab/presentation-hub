@@ -492,6 +492,78 @@ describe('같은 구간 안의 이동과 CSS 움직임', () => {
 		expect(plays()).toEqual([{ spin: 'play', replies: 1 }]);
 	});
 
+	it('그리다 만 update 가 있는 자리에서 앞으로 가기 시작한 직후 다시 그 자리로 건너뛰면, 그 건너뛰기는 처음의 그리다 만 update 를 기다린다', async () => {
+		const first = deferred<void>();
+		let calls = 0;
+		const h = start({
+			heldFrames: true,
+			playback: fakePlayback({ flowing: true }),
+			expandDeck: () => FLOW,
+			moveProgress: SLOW_START,
+			chunks: {
+				[abs(`${GEN}/scenes/a.js`)]: updatingScene(() => {
+					calls += 1;
+					return calls === 1 ? first.promise : undefined;
+				}),
+				[abs(`${GEN}/scenes/b.js`)]: fakeScene('b')
+			}
+		});
+		h.send(deckMessage(1, { at: 1 }));
+		await passFrames(h);
+		h.send(key('ArrowLeft'));
+		await flush();
+		// 출발 프레임에서 같은 입력으로 다시 그린 것은 바로 끝난다. 첫 tick 전에 처음 자리로 건너뛴다
+		h.send(key('ArrowRight'));
+		await flush();
+		expect(calls).toBe(2);
+		h.send(key('Home'));
+		await passFrames(h);
+		expect(h.replies).toEqual([{ type: 'stop', seq: 1, at: 1 }]);
+		first.resolve();
+		await passFrames(h);
+		expect(h.replies).toEqual([
+			{ type: 'stop', seq: 1, at: 1 },
+			{ type: 'stop', seq: 1, at: 0 }
+		]);
+	});
+
+	it('그 그리다 만 update 가 거절하면, 같은 입력을 다시 그린 더 새 update 가 대신한 거절이라 그 건너뛰기는 장면을 둔 채 stop 으로 답한다', async () => {
+		const first = deferred<void>();
+		let calls = 0;
+		const h = start({
+			heldFrames: true,
+			playback: fakePlayback({ flowing: true }),
+			expandDeck: () => FLOW,
+			moveProgress: SLOW_START,
+			chunks: {
+				[abs(`${GEN}/scenes/a.js`)]: updatingScene(() => {
+					calls += 1;
+					return calls === 1 ? first.promise : undefined;
+				}),
+				[abs(`${GEN}/scenes/b.js`)]: fakeScene('b')
+			}
+		});
+		h.send(deckMessage(1, { at: 1 }));
+		await passFrames(h);
+		const before = themeRoot(h.root).querySelector('p');
+		h.send(key('ArrowLeft'));
+		await flush();
+		h.send(key('ArrowRight'));
+		await flush();
+		h.send(key('Home'));
+		await passFrames(h);
+		expect(h.replies).toEqual([{ type: 'stop', seq: 1, at: 1 }]);
+		first.reject(new Error('앞 update 가 거절했다'));
+		await passFrames(h);
+		expect(h.replies).toEqual([
+			{ type: 'stop', seq: 1, at: 1 },
+			{ type: 'stop', seq: 1, at: 0 }
+		]);
+		expect(calls).toBe(2);
+		expect(before?.isConnected).toBe(true);
+		expect(themeRoot(h.root).querySelector('p')).toBe(before);
+	});
+
 	it('update 를 기다리는 사이 다른 구간으로 옮기고 그만둔 update 가 늦게 거절해도 앞 구간을 거두지 않는다. 답은 새 자리의 stop 이다', async () => {
 		const first = deferred<void>();
 		const second = deferred<void>();
