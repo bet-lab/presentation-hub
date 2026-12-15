@@ -236,7 +236,15 @@ describe('sceneCssProblems', () => {
 				'.root :global { :is(&) :not(&) { color: red; } }',
 				// 그 자리에서도 인자 안의 앞 요소(조상·형제)가 장면 밖이면 걸린다
 				'.root :global { :is(&) :is(body &) { color: red; } }',
-				'.root :global { :is(&) :not(body &) { color: red; } }'
+				'.root :global { :is(&) :not(body &) { color: red; } }',
+				// 의사 클래스 인자 안의 조상은 겹친 의사 클래스 안에서도, & 없는 인자에서도 본다
+				'.root :global { :is(&) :is(:where(body &)) { color: red; } }',
+				'.root :global { :is(&) :not(:is(body &)) { color: red; } }',
+				'.root :global { :is(&) :is(body p) { color: red; } }',
+				'.root :is(:global(body) p) { color: red; }',
+				// 범위 안에서는 Svelte 가 인자에도 범위를 붙인다(:is(body.svelte-… p.svelte-…))
+				'.root :is(.a p) { color: red; }',
+				'.root:not(body .x) { color: red; }'
 			)
 		);
 		expect(brief(check(sheet))).toEqual([
@@ -264,7 +272,11 @@ describe('sceneCssProblems', () => {
 			['global', ':where(:is(.root :global)) + p', 40],
 			['global', ':is(:is(.root :global)) + :is(:is(.root :global)) + p', 43],
 			['global', ':is(:is(.root :global)) :is(body :is(.root :global))', 46],
-			['global', ':is(:is(.root :global)) :not(body :is(.root :global))', 47]
+			['global', ':is(:is(.root :global)) :not(body :is(.root :global))', 47],
+			['global', ':is(:is(.root :global)) :is(:where(body :is(.root :global)))', 48],
+			['global', ':is(:is(.root :global)) :not(:is(body :is(.root :global)))', 49],
+			['global', ':is(:is(.root :global)) :is(body p)', 50],
+			['global', '.root :is(:global(body) p)', 51]
 		]);
 	});
 

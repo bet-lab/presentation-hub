@@ -404,11 +404,21 @@ export function sceneCssProblems(
 	 *   선택자(inherited 가 global 이거나 그런 :is() 를 둔 것)는 그런 :is()·:where() 가 든 복합 선택자만 element 로 두고
 	 *   나머지를 모두 범위 없는 자리로 본다. 괄호 없는 :global 을 바로 둔 선택자는 블록의 바깥 선택자이므로 여느 규칙으로 본다
 	 */
+	/**
+	 * Svelte 가 내는 꼴의 한 자리. source 와 blockSource 는 그 자리의 원래 복합 선택자다(펼친 :global() 의 꼬리는 둘 다 null).
+	 * 범위 안이면 source 에, 괄호 없는 :global 블록 안이면 blockSource 에 둔다
+	 */
+	type SelectorStep = {
+		element: CompoundSelector | null;
+		source: CompoundSelector | null;
+		blockSource: CompoundSelector | null;
+		combinator: string | null;
+	};
 	const stepsOf = (
 		selector: ComplexSelector,
 		inherited: 'global' | null
-	): { element: CompoundSelector | null; source: CompoundSelector | null; combinator: string | null }[] => {
-		const steps: { element: CompoundSelector | null; source: CompoundSelector | null; combinator: string | null }[] = [];
+	): SelectorStep[] => {
+		const steps: SelectorStep[] = [];
 		let carried: { combinator: string | null } | null = null;
 		const outerOfBlock = selector.compounds.some((compound) => compound.parts.some(isBareGlobal));
 		const inBlock = inherited !== null || selector.compounds.some((compound) => compound.parts.some(holdsBareGlobal));
@@ -435,10 +445,15 @@ export function sceneCssProblems(
 				const lead = inner.combinators[0]?.symbol.trim();
 				if (head !== undefined && head.parts.length === 0 && lead !== undefined) combinator = wider(combinator, lead);
 			}
-			steps.push({ element: sceneAt(compound) ? compound : null, source: compound, combinator });
+			steps.push({
+				element: sceneAt(compound) ? compound : null,
+				source: rest === null ? compound : null,
+				blockSource: rest === null ? null : compound,
+				combinator
+			});
 			for (const inner of inners) {
 				inner.compounds.slice(1).forEach((_, at) => {
-					steps.push({ element: null, source: null, combinator: inner.combinators[at]?.symbol.trim() ?? '' });
+					steps.push({ element: null, source: null, blockSource: null, combinator: inner.combinators[at]?.symbol.trim() ?? '' });
 				});
 			}
 		});
@@ -455,22 +470,35 @@ export function sceneCssProblems(
 	 * & 를 인자에 둔 :is()·:where() 가 든 복합 선택자의 자리는 인자마다 매긴 자리다(:is(& p) 는 확실히 안쪽, :is(&) 는 맨 위일 수 있음).
 	 * 인자 하나라도 장면 밖에 닿으면(:is(& + p), :is(& p, q)) 걸리고, 하나라도 맨 위일 수 있으면 맨 위일 수 있다. 다만 앞 요소에서
 	 * 확실히 안쪽으로 닿는 자리는 무엇을 고르든 장면 안이므로 그 자리 자신은 확실히 안쪽이다(:is(&) :is(&) + p, :is(&) :is(& p, q)).
-	 * 그래도 & 를 둔 인자(:is(), :where(), :not() 들) 안에서 그 자리 앞에 적은 요소(조상·형제)는 따로 매겨, 장면 밖이면 걸린다
-	 * (:is(&) :is(body &), :is(&) :not(body &))
+	 * 어느 자리든 의사 클래스(:global() 밖의 :is(), :where(), :not(), :has() 들)의 인자 안에서 마지막 복합 선택자 앞에 적은
+	 * 요소(조상·형제)는 따로 매겨, 장면 밖이면 걸린다(:is(&) :is(body &), :is(&) :not(:is(body &)), .root :is(:global(body) p)).
+	 * 인자의 마지막 복합 선택자는 그 자리 자신이라 앞 요소가 묶으므로 자리를 보지 않지만, 그 안의 의사 클래스는 거듭 본다.
+	 * 인자는 그 자리와 같은 범위로 읽는다. 범위 안이면 Svelte 가 인자에도 범위를 붙이고(.root :is(.a p) 는 통과),
+	 * 괄호 없는 :global 블록 안이거나 & 를 둔 인자면 범위가 없다(:is(&) :is(body p) 는 걸린다)
 	 */
-	const placeOfSteps = (
-		steps: readonly { element: CompoundSelector | null; source: CompoundSelector | null; combinator: string | null }[]
-	): 'top' | 'deep' | 'outside' => {
+	const outsideWithin = (compound: CompoundSelector | null, inherited: 'global' | null): boolean =>
+		(compound?.parts ?? []).some(
+			(part) =>
+				part instanceof FunctionalPseudoPart &&
+				part.name !== GLOBAL_PSEUDO &&
+				part.selectors.some((argument) => {
+					const steps = stepsOf(argument, inherited ?? (holdsBareGlobal(part) ? 'global' : null));
+					const last = steps.at(-1);
+					return (
+						placeOfSteps(steps.slice(0, -1)) === 'outside' ||
+						outsideWithin(last?.source ?? null, null) ||
+						outsideWithin(last?.blockSource ?? null, 'global')
+					);
+				})
+		);
+	const placeOfSteps = (steps: readonly SelectorStep[]): 'top' | 'deep' | 'outside' => {
 		let place: 'top' | 'deep' | null = null;
 		for (const step of steps) {
+			if (outsideWithin(step.source, null) || outsideWithin(step.blockSource, 'global')) return 'outside';
 			const downward = step.combinator === '' || step.combinator === '>';
 			const inside: boolean = place === 'top' || place === 'deep';
 			const deep: boolean = (inside && downward) || place === 'deep';
 			if (deep) {
-				const before = (step.source?.parts ?? [])
-					.filter(holdsBareGlobal)
-					.flatMap((part) => part.selectors.map((argument) => placeOfSteps(stepsOf(argument, 'global').slice(0, -1))));
-				if (before.includes('outside')) return 'outside';
 				place = 'deep';
 				continue;
 			}
