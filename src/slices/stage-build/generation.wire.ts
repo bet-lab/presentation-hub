@@ -30,6 +30,7 @@ import {
 	SceneCssMarkupStyle,
 	SceneCssPropertyForeign,
 	SceneCssSelectorOutside,
+	SceneCssStyleInScript,
 	SceneCssSystemFont,
 	SceneCssUnreadable,
 	SceneCssVarUnknown,
@@ -396,7 +397,8 @@ const sceneCssJson = (problem: SceneCssProblem, scope: PathScopeJson): BuildErro
 			scene,
 			message:
 				`${at} 의 선택자가 장면 밖의 요소를 고를 수 있다(Svelte 가 낸 선택자: ${problem.selector.text}). ` +
-				':global 은 장면의 요소 아래에서만 쓴다(.root :global(.x)).'
+				'선택자는 장면의 요소(클래스)에서 시작하고, :global 은 장면의 요소 아래에서만 쓴다(.root :global(.x)). ' +
+				':root·:host 에 적던 것은 장면 뿌리 요소에 적는다.'
 		};
 	}
 	if (problem instanceof SceneCssSelectorOutside) {
@@ -428,14 +430,27 @@ const sceneCssJson = (problem: SceneCssProblem, scope: PathScopeJson): BuildErro
 		return {
 			rule: 'scene-css-global',
 			scene,
-			message: `${at} 에 마크업 안의 <style> 이 있다. Svelte 는 여기에 범위를 붙이지 않는다. 스타일은 파일 맨 위의 <style> 하나에 둔다.`
+			message:
+				`${at} 에 마크업 안의 스타일 요소(<style>, this 가 style 인 <svelte:element>, <style> 을 담은 {@html})가 있다. ` +
+				'Svelte 는 여기에 범위를 붙이지 않는다. 스타일은 파일 맨 위의 <style> 하나에 둔다.'
+		};
+	}
+	if (problem instanceof SceneCssStyleInScript) {
+		return {
+			rule: 'scene-css-global',
+			scene,
+			message:
+				`${at} 의 <svelte:options> 가 css 나 customElement 로 이 장면의 스타일을 스크립트에 실어, 스타일이 범위 검사 없이 문서에 붙는다. ` +
+				'그 옵션을 지운다.'
 		};
 	}
 	if (problem instanceof SceneCssGlobalKeyframes) {
 		return {
 			rule: 'scene-css-global',
 			scene,
-			message: `${at} 의 @keyframes ${problem.name.text} 는 문서 전체의 이름이 된다. -global- 을 빼고 그 컴포넌트의 이름으로 둔다.`
+			message:
+				`${at} 의 @keyframes ${problem.name.text} 는 문서 전체의 이름이 된다. 이름의 -global- 앞머리를 지우고, ` +
+				':global { … } 블록 안에 둔 @keyframes 는 블록 밖으로 옮겨 그 컴포넌트의 이름으로 둔다.'
 		};
 	}
 	if (problem instanceof SceneFontFace) {

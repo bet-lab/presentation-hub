@@ -15,11 +15,13 @@ import {
 	SceneCssMarkupStyle,
 	SceneCssPropertyForeign,
 	SceneCssSelectorOutside,
+	SceneCssStyleInScript,
 	SceneCssSystemFont,
 	SceneCssUnreadable,
 	SceneCssVarUnknown,
 	SceneFontFace,
 	SceneRelativeUnit,
+	StyleInScript,
 	SvelteStyleSheet,
 	type SceneCssProblem,
 	type SceneStyleSheet
@@ -142,8 +144,7 @@ const ANIMATION_KEYWORDS = [
  */
 const ALLOWED_AT_RULES = ['import', 'charset', 'namespace', 'layer', 'property'];
 
-/** 원문의 :global 과, 문서 전역 @keyframes 의 앞머리 */
-const GLOBAL_PSEUDO = ':global';
+/** 문서 전역 @keyframes 의 앞머리 */
 const GLOBAL_KEYFRAMES_PREFIX = '-global-';
 /** CSS 모듈이 이름을 주고받는 규칙. 요소를 고르지 않고, 모듈이 아닌 파일에서는 브라우저가 버린다 */
 const ICSS_PSEUDOS = [':import', ':export'];
@@ -171,9 +172,7 @@ export function sceneCssProblems(
 		.filter((registration) => registration.name.text.startsWith(SCENE_VAR_PREFIX));
 	// @property --scene-x { initial-value: … } 는 --scene-x: … 의 선언으로 센다
 	const registeredValues = registrations.flatMap((registration) =>
-		registration.initialValue === null
-			? []
-			: [new CssDeclaration(registration.name, registration.initialValue.value, registration.initialValue.priority, registration.initialValue.line)]
+		registration.initialValues.map((initial) => new CssDeclaration(registration.name, initial.value, initial.priority, initial.line))
 	);
 	const sceneDeclarations = [
 		...readSheets.flatMap((css) => styleDeclarations(css)).filter((decl) => decl.property.text.startsWith(SCENE_VAR_PREFIX)),
@@ -377,21 +376,17 @@ export function sceneCssProblems(
 
 	// ---------- 장면 밖 선택자, 전역 @keyframes, @font-face ----------
 
-	/** 원문의 선택자 어딘가에 :global 이 있다 */
-	const mentionsGlobal = (selector: ComplexSelector): boolean =>
-		selector.compounds.some((compound) =>
-			compound.parts.some(
-				(part) =>
-					((part instanceof PseudoPart || part instanceof FunctionalPseudoPart) && part.name === GLOBAL_PSEUDO) ||
-					(part instanceof FunctionalPseudoPart && part.selectors.some(mentionsGlobal))
-			)
-		);
 	/**
 	 * Svelte 가 낸 CSS 에서 장면 밖에 닿을 수 있는 선택자를 찾는다. Svelte 가 범위를 붙이지 않은 요소는 장면 밖일 수 있다고 본다.
-	 * 원문은 메시지를 가르는 데만 본다(:global 을 썼는지)
+	 * :global 을 썼는지와 상관없이 한 가지 문제로 알린다(낸 규칙을 원문 규칙에 줄로 맞추면 한 줄에 규칙이 여럿이거나 Svelte 가
+	 * 줄바꿈을 지운 꼴에서 틀린다)
 	 */
 	const outsideProblems = (sheet: SvelteStyleSheet, css: ThemeSheet): void => {
 		const file = sheet.file;
+		if (sheet.compiled instanceof StyleInScript) {
+			problems.push(new SceneCssStyleInScript(scene, file, sheet.compiled.line));
+			return;
+		}
 		const compiled = sheet.compiled.read;
 		// 원문을 읽지 못했으면 그 까닭을 이미 알렸다
 		if (css.unreadable.length > 0) return;
@@ -401,6 +396,26 @@ export function sceneCssProblems(
 		}
 		for (const part of compiled.unreadable) problems.push(new SceneCssUnreadable(scene, file, part.line, part.detail));
 		const scope = sheet.compiled.scope.name;
+		// 범위를 받지 않은 @keyframes 이름. 원문의 -global- 이름(맨 위와 at 규칙 안)은 아래에서 적힌 이름으로 알리므로 한 번만 센다.
+		// 같은 이름이 여럿이면 같은 줄의 것을 먼저 짝짓고, 남은 것은 이름으로 짝짓는다(Svelte 가 줄바꿈을 지워 줄이 당겨진 때)
+		const writtenGlobal = css.keyframes
+			.filter((rule) => rule.name.text.startsWith(GLOBAL_KEYFRAMES_PREFIX))
+			.map((rule) => ({ name: rule.name.text.slice(GLOBAL_KEYFRAMES_PREFIX.length), line: rule.line.number }));
+		const unpaired = sheet.compiled.keyframes
+			.filter((rule) => !rule.name.text.startsWith(`${scope}-`))
+			.filter((rule) => {
+				const same = writtenGlobal.findIndex((written) => written.name === rule.name.text && written.line === rule.line.number);
+				if (same !== -1) writtenGlobal.splice(same, 1);
+				return same === -1;
+			});
+		for (const keyframes of unpaired) {
+			const written = writtenGlobal.findIndex((candidate) => candidate.name === keyframes.name.text);
+			if (written !== -1) {
+				writtenGlobal.splice(written, 1);
+				continue;
+			}
+			problems.push(new SceneCssGlobalKeyframes(scene, file, keyframes.line, keyframes.name));
+		}
 		/**
 		 * 선택자의 복합 선택자마다 확실히 장면 안쪽인지. 장면 밖에 닿을 수 있는 자리가 있으면 null 이다. 왼쪽부터 매긴다.
 		 * - 앞 요소가 장면 요소이고 자손·자식으로 닿거나, 확실히 안쪽인 요소에서 형제로 닿으면 확실히 안쪽이다.
@@ -438,18 +453,11 @@ export function sceneCssProblems(
 			CssText.of(selector.text.replaceAll(`:where(.${scope})`, '').replaceAll(`.${scope}`, ''));
 		const reported = new Set<string>();
 		for (const rule of compiled.styleRules) {
-			// 낸 CSS 는 원문을 제자리에서 고친 것이라 같은 줄의 원문 규칙이 그 규칙이다
-			const written = css.styleRules.filter((source) => source.line.number === rule.line.number);
-			const usesGlobal = written.some((source) => source.selectors.some(mentionsGlobal));
 			for (const selector of rule.selectors.filter((selector) => depthsOf(selector) === null)) {
 				const key = `${rule.line.number}\n${selector.text}`;
 				if (reported.has(key)) continue;
 				reported.add(key);
-				problems.push(
-					usesGlobal
-						? new SceneCssGlobalOutside(scene, file, rule.line, shown(selector))
-						: new SceneCssSelectorOutside(scene, file, rule.line, shown(selector))
-				);
+				problems.push(new SceneCssGlobalOutside(scene, file, rule.line, shown(selector)));
 			}
 		}
 	};
@@ -502,11 +510,11 @@ export function sceneCssProblems(
 				problems.push(new SceneCssPropertyForeign(scene, file, registration.line, registration.name));
 				continue;
 			}
-			const initial = registration.initialValue;
-			if (initial === null) continue;
-			const decl = new CssDeclaration(registration.name, initial.value, initial.priority, initial.line);
-			varProblems(file, decl);
-			unitProblems(file, decl);
+			for (const initial of registration.initialValues) {
+				const decl = new CssDeclaration(registration.name, initial.value, initial.priority, initial.line);
+				varProblems(file, decl);
+				unitProblems(file, decl);
+			}
 		}
 		for (const rule of css.otherAtRules.filter((rule) => !ALLOWED_AT_RULES.includes(rule.name.text))) {
 			problems.push(new SceneCssAtRule(scene, file, rule.line, rule.name));

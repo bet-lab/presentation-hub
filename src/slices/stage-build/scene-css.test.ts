@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { SceneName, SourcePath } from './generation.values.ts';
 import { sceneCssProblems } from './scene-css.decide.ts';
-import { checkSceneCss } from './scene-css.server.ts';
+import { checkSceneCss, readSvelteSheet, sceneClassNames, sceneScopeName } from './scene-css.server.ts';
 import {
 	CompiledStyle,
 	PlainCssSheet,
@@ -15,6 +15,7 @@ import {
 	SceneCssMarkupStyle,
 	SceneCssPropertyForeign,
 	SceneCssSelectorOutside,
+	SceneCssStyleInScript,
 	SceneCssSystemFont,
 	SceneCssUnreadable,
 	SceneCssVarUnknown,
@@ -24,6 +25,7 @@ import {
 	type SceneCssProblem,
 	type SceneStyleSheet
 } from './scene-css.model.ts';
+import { ThemeSheet } from './theme-css.model.ts';
 import { readThemeCss } from './theme-css.server.ts';
 import { ClassPart, PropertyName } from './theme-css.values.ts';
 
@@ -39,7 +41,7 @@ const svelte = (file: string, css: string, styleVars: string[] = []): SvelteStyl
 		SourcePath.of(file),
 		readThemeCss(css),
 		names(...styleVars),
-		new CompiledStyle(readThemeCss(''), ClassPart.of('s')),
+		new CompiledStyle(readThemeCss(''), ClassPart.of('s'), []),
 		[],
 		[]
 	);
@@ -60,6 +62,7 @@ const brief = (problems: readonly SceneCssProblem[]): [string, string, number][]
 		if (problem instanceof SceneCssGlobalOutside) return ['global', problem.selector.text, problem.line.number];
 		if (problem instanceof SceneCssSelectorOutside) return ['selector', problem.selector.text, problem.line.number];
 		if (problem instanceof SceneCssMarkupStyle) return ['markup-style', '', problem.line.number];
+		if (problem instanceof SceneCssStyleInScript) return ['style-in-script', '', problem.line.number];
 		if (problem instanceof SceneCssPropertyForeign) return ['property', problem.name.text, problem.line.number];
 		if (problem instanceof SceneCssAtRule) return ['at-rule', problem.name.text, problem.line.number];
 		if (problem instanceof SceneCssGlobalKeyframes) return ['global-keyframes', problem.name.text, problem.line.number];
@@ -257,13 +260,20 @@ const SCOPE_MARKUP =
 const SCENE_DIR = '/hub/scenes/probe';
 const CONTRACT_JSON = { names: CONTRACT.map((name) => name.text), fontFamilies: FONT_VARIABLES.map((name) => name.text) };
 
+const sceneText = (markup: string, css: string): string => lines(markup, '', '<style>', css, '</style>', '');
 /** 마크업과 <style> 을 둔 Svelte 장면 하나를 실제 컴파일러를 거쳐 검사한다 */
 const checkScene = (markup: string, css: string): Promise<SceneCssProblem[]> =>
 	checkSceneCss(
 		[{ id: 'probe', dir: SCENE_DIR }],
-		new Map([[`${SCENE_DIR}/Scene.svelte`, Buffer.from(lines(markup, '', '<style>', css, '</style>', ''))]]),
+		new Map([[`${SCENE_DIR}/Scene.svelte`, Buffer.from(sceneText(markup, css))]]),
 		CONTRACT_JSON
 	);
+/** Svelte 가 낸 CSS 에 살아 있는 스타일 규칙의 수. 쓰이지 않아 주석으로 지운 규칙은 세지 않는다 */
+const liveRules = async (markup: string, css: string): Promise<number> => {
+	const sheet = await readSvelteSheet(`${SCENE_DIR}/Scene.svelte`, sceneText(markup, css));
+	const compiled = sheet?.compiled;
+	return compiled instanceof CompiledStyle && compiled.read instanceof ThemeSheet ? compiled.read.styleRules.length : 0;
+};
 /** <style> 의 첫 줄 */
 const STYLE_LINE = 4;
 
@@ -383,10 +393,22 @@ describe('장면 밖에 닿는 선택자', () => {
 		['.root { :is(&, :root) :global(p) {} }', '거절'],
 		// Svelte 는 ::view-transition-* 을 :root 처럼 전역으로 둔다
 		['::view-transition-old(root) { animation: none; }', '거절'],
-		['::view-transition-group(*) { animation-duration: 2s; }', '거절']
+		['::view-transition-group(*) { animation-duration: 2s; }', '거절'],
+		// 장면 밖 조상을 조건으로 거는 것도 :global 이 장면의 요소 아래에 있지 않다
+		[':global(body) .root {}', '거절'],
+		[':is(:global(body) .root) {}', '거절'],
+		[':where(:global(.dark) .root) {}', '거절']
 	])('%s 는 %s', async (rule, verdict) => {
-		const problems = await checkScene(SCOPE_MARKUP, rule.replaceAll('{}', '{ color: red; }'));
+		const css = rule.replaceAll('{}', '{ color: red; }');
+		const problems = await checkScene(SCOPE_MARKUP, css);
 		expect(verdictOf(problems)).toBe(verdict);
+		// 통과는 Svelte 가 그 규칙을 지워서가 아니다
+		if (verdict === '통과') expect(await liveRules(SCOPE_MARKUP, css)).toBeGreaterThan(0);
+	});
+
+	it('마크업에 맞는 요소가 없는 규칙은 Svelte 가 지워 살아 있는 규칙으로 세지 않는다', async () => {
+		expect(await liveRules(SCOPE_MARKUP, '.nowhere { color: red; }')).toBe(0);
+		expect(await liveRules(SCOPE_MARKUP, '.root { color: red; }')).toBe(1);
 	});
 
 	it('Svelte 가 컴파일하지 못한 <style> 은 그 까닭과 줄로 알린다', async () => {
@@ -399,11 +421,39 @@ describe('장면 밖에 닿는 선택자', () => {
 		const markups = [
 			'<div class="root"><style>body { margin: 0; width: 10vw; font-family: Arial; }</style></div>',
 			'<svelte:head><style>body { margin: 0; width: 10vw; }</style></svelte:head>',
-			'{#if true}<style>:root { --color-accent: red; }</style>{/if}'
+			'{#if true}<style>:root { --color-accent: red; }</style>{/if}',
+			// 태그 이름의 대소문자는 가리지 않는다
+			'<div><sTyle>p</sTyle></div>',
+			// 정적으로 읽히는 태그 이름과 HTML 조각
+			'<svelte:element this="style">{"body {color:red}"}</svelte:element>',
+			"<svelte:element this={'style'}></svelte:element>",
+			'<svelte:element this={"STYLE"}></svelte:element>',
+			'<svelte:element this={`style`}></svelte:element>',
+			'{@html "<style>body {color:red}</style>"}',
+			"{@html '<STYLE media=\"all\">body {color:red}</STYLE>'}",
+			'{@html `<b>x</b><style>${"body"} {color:red}</style>`}',
+			'{@html "<style/>"}',
+			// 타입만 붙인 식은 컴파일하면 그 리터럴이다
+			"<svelte:element this={'style' as const}></svelte:element>",
+			'{@html "<style>body {color:red}</style>" as const}',
+			'{@html ("<style>x</style>" satisfies string)}',
+			// 글에 여는 태그 꼴이 있으면 거절하는 쪽이다
+			'{@html "스타일은 <style> 을 쓰지 않는다"}'
 		];
 		for (const markup of markups) {
-			const problems = await checkScene(lines('<p class="root">x</p>', markup), '.root { color: red; }');
+			const problems = await checkScene(lines('<script lang="ts"></script>', markup, '<p class="root">x</p>'), '.root { color: red; }');
 			expect(brief(problems), markup).toEqual([['markup-style', '', 2]]);
+		}
+		// 스타일이 아닌 요소와 HTML 조각은 막지 않는다
+		const allowed = [
+			'{@html "<b>x</b>"}',
+			'{@html "<styles>x</styles>"}',
+			'<svelte:element this="div"></svelte:element>',
+			"<svelte:element this={'div'}></svelte:element>"
+		];
+		for (const markup of allowed) {
+			const problems = await checkScene(lines('<p class="root">x</p>', markup), '.root { color: red; }');
+			expect(brief(problems), markup).toEqual([]);
 		}
 		// 맨 위 <style> 이 없는 파일도 본다
 		const only = await checkSceneCss(
@@ -414,12 +464,109 @@ describe('장면 밖에 닿는 선택자', () => {
 		expect(brief(only)).toEqual([['markup-style', '', 2]]);
 	});
 
-	it(':global 없이 장면 밖에 닿는 선택자는 따로 알린다', async () => {
+	it.each([['<svelte:options css="injected" />'], ['<svelte:options customElement="x-card" />']])(
+		'%s 처럼 스타일을 스크립트에 실으면 범위를 검사할 수 없어 거절한다',
+		async (options) => {
+			// Svelte 는 낸 CSS 를 따로 주지 않고 스크립트가 문서에 붙인다
+			const problems = await checkSceneCss(
+				[{ id: 'probe', dir: SCENE_DIR }],
+				new Map([[`${SCENE_DIR}/Scene.svelte`, Buffer.from(lines('<p>x</p>', options, '<style>:global(body) { color: red; }</style>', ''))]]),
+				CONTRACT_JSON
+			);
+			expect(brief(problems)).toEqual([['style-in-script', '', 2]]);
+		}
+	);
+
+	it.each([
+		// :global { … } 블록 안의 @keyframes 에는 Svelte 가 범위를 붙이지 않는다
+		[':global { @keyframes pulse { to { opacity: 0; } } }', [['global-keyframes', 'pulse', STYLE_LINE]]],
+		[':global { @keyframes -global-pulse { to { opacity: 0; } } }', [['global-keyframes', 'pulse', STYLE_LINE]]],
+		['.root :global { @keyframes pulse { to { opacity: 0; } } }', [['global-keyframes', 'pulse', STYLE_LINE]]],
+		// 맨 위의 -global- 이름은 한 번만 알린다
+		['@keyframes -global-pulse { to { opacity: 0; } }', [['global-keyframes', '-global-pulse', STYLE_LINE]]],
+		// 같은 이름을 두 꼴로 적으면 저마다 제 줄로 알린다
+		[
+			lines(':global { @keyframes pulse { to { opacity: 0; } } }', '@keyframes -global-pulse { to { opacity: 0; } }'),
+			[
+				['global-keyframes', 'pulse', STYLE_LINE],
+				['global-keyframes', '-global-pulse', STYLE_LINE + 1]
+			]
+		],
+		[
+			lines('@keyframes -global-pulse { to { opacity: 0; } }', ':global { @keyframes pulse { to { opacity: 0; } } }'),
+			[
+				['global-keyframes', 'pulse', STYLE_LINE + 1],
+				['global-keyframes', '-global-pulse', STYLE_LINE]
+			]
+		],
+		// at 규칙 안과 맨 위의 @keyframes 에는 범위가 붙는다
+		['@media (min-width: 1px) { @keyframes pulse { to { opacity: 0; } } }', []],
+		['@keyframes pulse { to { opacity: 0; } }', []]
+	])('%s 의 키프레임 이름', async (css, expected) => {
+		expect(brief(await checkScene(SCOPE_MARKUP, css))).toEqual(expected);
+	});
+
+	it('원문에 적은 클래스는 범위로 보지 않는다', async () => {
+		// 다른 장면의 마크업에 같은 이름의 클래스를 두어도, 작성자가 적은 클래스는 Svelte 가 붙인 범위가 아니다
+		const problems = await checkSceneCss(
+			[
+				{ id: 'probe', dir: SCENE_DIR },
+				{ id: 'other', dir: '/hub/scenes/other' }
+			],
+			new Map([
+				[`${SCENE_DIR}/Scene.svelte`, Buffer.from(lines('<p>first</p>', '<style>:global(.svelte-scene-scope p) { color: red; }</style>', ''))],
+				['/hub/scenes/other/Scene.svelte', Buffer.from('<section class="svelte-scene-scope"><p>second</p></section>\n')]
+			]),
+			CONTRACT_JSON
+		);
+		expect(brief(problems)).toEqual([['global', '.svelte-scene-scope p', 2]]);
+		// 선택자 글은 범위만 뺀다. 작성자가 적은 글자는 그대로 보인다
+		const attribute = await checkScene(SCOPE_MARKUP, ':global([title=".svelte-scene-scope"]) { color: red; }');
+		expect(brief(attribute)).toEqual([['global', '[title=".svelte-scene-scope"]', STYLE_LINE]]);
+	});
+
+	it('범위 이름은 파일의 글과 그 파일이 쓰는 클래스 이름에 없는 것으로 고른다', () => {
+		const first = sceneScopeName('<p>x</p>', []);
+		expect(first).toMatch(/^svelte-[0-9a-z]+$/);
+		expect(sceneScopeName('<p>x</p>', [])).toBe(first);
+		// 이스케이프를 풀어야 보이는 클래스 이름과 겹치면 다른 이름을 고른다
+		const other = sceneScopeName('<p>x</p>', [`a ${first} b`]);
+		expect(other).not.toBe(first);
+		expect(other).toMatch(/^svelte-[0-9a-z]+$/);
+	});
+
+	it('범위 이름을 고를 때 원문 CSS 의 클래스는 이스케이프를 풀고 의사 클래스의 인자 안까지, 마크업의 class 값도 본다', async () => {
+		const text = lines(
+			'<p class="a &#98;" class:c={on}>x</p>',
+			'<style>.d\\65 :is(.f :global(.g)) { color: red; }</style>',
+			''
+		);
+		expect((await sceneClassNames('Scene.svelte', text)).toSorted()).toEqual(['a', 'b', 'c', 'de', 'f', 'g']);
+	});
+
+	it('낸 CSS 가 빈 글이면 스크립트에 실은 것이 아니다', async () => {
+		const problems = await checkSceneCss(
+			[{ id: 'probe', dir: SCENE_DIR }],
+			new Map([[`${SCENE_DIR}/Scene.svelte`, Buffer.from('<p>x</p>\n<style></style>\n')]]),
+			CONTRACT_JSON
+		);
+		expect(brief(problems)).toEqual([]);
+	});
+
+	it('Svelte 파일의 장면 밖 선택자는 :global 을 썼는지와 상관없이 한 가지로 알린다', async () => {
 		const problems = await checkScene(SCOPE_MARKUP, lines(':root { --scene-x: 1px; }', ':is(:root) :global(p) { color: red; }'));
 		expect(brief(problems)).toEqual([
-			['selector', ':root', 4],
+			['global', ':root', 4],
 			['global', ':is(:root) p', 5]
 		]);
+		// 한 줄에 규칙이 여럿이거나 Svelte 가 선택자 사이의 줄바꿈을 지워도 같은 알림이다
+		const oneLine = await checkScene(SCOPE_MARKUP, ':global(body) { color: red; } :root { color: red; }');
+		expect(brief(oneLine)).toEqual([
+			['global', 'body', 4],
+			['global', ':root', 4]
+		]);
+		const joined = await checkScene(SCOPE_MARKUP, lines('.root', ':global { p { color: blue; } }', ':root { color: red; }'));
+		expect(brief(joined).map(([kind, selector]) => [kind, selector])).toEqual([['global', ':root']]);
 	});
 });
 
@@ -460,6 +607,30 @@ describe('checkSceneCss', () => {
 			['unit', '10vh', 1]
 		]);
 		expect(problems.map((problem) => problem.file.text)).toEqual([`${dir}/Scene.svelte`, `${dir}/Scene.svelte`, `${dir}/extra.css`]);
+	});
+
+	it('@property 의 initial-value 가 여럿이면 모두 본다', async () => {
+		const css = lines(
+			'@property --scene-w {',
+			'  syntax: "<length>";',
+			'  inherits: false;',
+			'  initial-value: 1px;',
+			'  initial-value: 10vw;',
+			'}',
+			''
+		);
+		const problems = await checkSceneCss(
+			[{ id: 'probe', dir: SCENE_DIR }],
+			new Map([
+				[`${SCENE_DIR}/extra.css`, Buffer.from(css)],
+				[`${SCENE_DIR}/Scene.svelte`, Buffer.from(lines('<p>x</p>', '<style>', css, '</style>', ''))]
+			]),
+			CONTRACT_JSON
+		);
+		expect(brief(problems)).toEqual([
+			['unit', '10vw', 7],
+			['unit', '10vw', 5]
+		]);
 	});
 
 	it('@property 는 --scene-* 만 등록하고, 문서 전역에 닿는 그 밖의 at 규칙은 쓰지 않는다', async () => {

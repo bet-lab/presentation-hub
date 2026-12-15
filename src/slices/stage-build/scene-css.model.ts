@@ -4,31 +4,51 @@ import type { SceneName, SourcePath } from './generation.values.ts';
 import type { CssDeclaration, ThemeCssRead } from './theme-css.model.ts';
 import type { AtRuleName, ClassPart, CssLine, CssText, CssWord, KeyframesName, PropertyName } from './theme-css.values.ts';
 
-/** @property 하나. initialValue 는 initial-value 선언이고, 없으면 null 이다 */
+/** @property 하나. initialValues 는 그 안의 initial-value 선언 모두다(적힌 차례, 저마다 제 줄) */
 export class PropertyRegistration {
 	declare private readonly nominal: void;
 	constructor(
 		readonly name: PropertyName,
-		readonly initialValue: CssDeclaration | null,
+		readonly initialValues: readonly CssDeclaration[],
+		readonly line: CssLine
+	) {}
+}
+
+/** 글에 있는 @keyframes 하나. 규칙이나 at 규칙 안에 둔 것도 센다 */
+export class KeyframesAt {
+	declare private readonly nominal: void;
+	constructor(
+		readonly name: KeyframesName,
 		readonly line: CssLine
 	) {}
 }
 
 /**
  * Svelte 가 그 컴포넌트를 컴파일해 낸 CSS. 빌드와 같은 옵션으로 컴파일하고 범위 클래스만 scope 로 정해 둔다.
+ * Svelte 는 범위를 받는 @keyframes 이름 앞에 「scope-」 를 붙인다. keyframes 는 낸 글의 @keyframes 모두다.
  * 줄 번호는 그 파일의 줄이다. 컴파일하지 못했으면 read 가 그 까닭이다
  */
 export class CompiledStyle {
 	declare private readonly nominal: void;
 	constructor(
 		readonly read: ThemeCssRead,
-		readonly scope: ClassPart
+		readonly scope: ClassPart,
+		readonly keyframes: readonly KeyframesAt[]
 	) {}
 }
 
 /**
+ * Svelte 가 그 컴포넌트의 CSS 를 따로 내지 않고 스크립트에 실었다(<svelte:options> 의 css="injected" 나 customElement).
+ * 스크립트가 그 CSS 를 문서에 붙이므로 낸 CSS 로 범위를 검사할 수 없다. line 은 <svelte:options> 의 줄이고, 알 수 없으면 <style> 의 줄이다
+ */
+export class StyleInScript {
+	declare private readonly nominal: void;
+	constructor(readonly line: CssLine) {}
+}
+
+/**
  * Svelte 컴포넌트의 <style> 하나. 줄 번호는 그 파일의 줄이다. Svelte 가 선택자에 범위를 붙이고 @keyframes 이름을 그 컴포넌트의
- * 것으로 바꾼다. read 는 적힌 글이고 compiled 는 Svelte 가 낸 글이다.
+ * 것으로 바꾼다. read 는 적힌 글이고 compiled 는 Svelte 가 낸 글이다(스크립트에 실었으면 그 자리).
  * styleVars 는 그 파일의 style: 지시자로 선언한 사용자 정의 속성의 이름이다(style:--scene-pan={pan}).
  * markupStyles 는 마크업 안(요소·블록·<svelte:head> 안)에 둔 <style> 요소의 줄이다. properties 는 그 글의 @property 다
  */
@@ -38,7 +58,7 @@ export class SvelteStyleSheet {
 		readonly file: SourcePath,
 		readonly read: ThemeCssRead,
 		readonly styleVars: readonly PropertyName[],
-		readonly compiled: CompiledStyle,
+		readonly compiled: CompiledStyle | StyleInScript,
 		readonly markupStyles: readonly CssLine[],
 		readonly properties: readonly PropertyRegistration[]
 	) {}
@@ -141,8 +161,9 @@ export class SceneCssKeyframesIndirect {
 }
 
 /**
- * :global 을 쓴 선택자가 Svelte 가 범위를 붙인 뒤에도 장면 밖의 요소를 고를 수 있다(범위가 붙지 않은 요소가 맨 앞이거나,
- * 장면 맨 위 요소의 형제다). selector 는 Svelte 가 낸 선택자에서 범위 클래스를 뺀 것이다
+ * Svelte 파일의 선택자가 Svelte 가 범위를 붙인 뒤에도 장면 밖의 요소를 고를 수 있다(범위가 붙지 않은 요소가 맨 앞이거나,
+ * 장면 맨 위 요소의 형제다). :global 을 썼는지와 상관없다(:root, :host, ::view-transition-* 도 여기다).
+ * selector 는 Svelte 가 낸 선택자에서 범위 클래스를 뺀 것이다
  */
 export class SceneCssGlobalOutside {
 	declare private readonly nominal: void;
@@ -155,9 +176,8 @@ export class SceneCssGlobalOutside {
 }
 
 /**
- * :global 없이도 장면 밖의 요소를 고를 수 있는 선택자. Svelte 파일에서는 Svelte 가 범위를 붙이지 않는 선택자(:root, :host,
- * ::view-transition-*)이고, selector 는 Svelte 가 낸 선택자에서 범위 클래스를 뺀 것이다. 장면 폴더의 .css 파일에서는
- * 첫 복합 선택자에 클래스가 없는 선택자(body, h1, *, :root)이고, selector 는 적힌 그대로다
+ * 장면 폴더의 .css 파일에서 장면 밖의 요소를 고를 수 있는 선택자. 첫 복합 선택자에 클래스가 없는 선택자(body, h1, *, :root)이고,
+ * selector 는 적힌 그대로다
  */
 export class SceneCssSelectorOutside {
 	declare private readonly nominal: void;
@@ -191,7 +211,10 @@ export class SceneCssAtRule {
 	) {}
 }
 
-/** 마크업 안(요소·블록·<svelte:head> 안)에 <style> 을 두었다. Svelte 는 범위를 붙이지 않고 그대로 문서에 넣는다 */
+/**
+ * 마크업 안(요소·블록·<svelte:head> 안)에 스타일 요소를 두었다. <style>(대소문자 무시), this 가 정적으로 style 인 <svelte:element>,
+ * 스타일 여는 태그를 담은 문자열·템플릿 리터럴의 {@html} 이다. Svelte 는 범위를 붙이지 않고 그대로 문서에 넣는다
+ */
 export class SceneCssMarkupStyle {
 	declare private readonly nominal: void;
 	constructor(
@@ -201,7 +224,20 @@ export class SceneCssMarkupStyle {
 	) {}
 }
 
-/** 문서 전역 @keyframes(Svelte 의 -global- 이름) */
+/** <svelte:options> 로 스타일을 스크립트에 실었다. 스크립트가 범위 검사 없이 문서에 붙인다 */
+export class SceneCssStyleInScript {
+	declare private readonly nominal: void;
+	constructor(
+		readonly scene: SceneName,
+		readonly file: SourcePath,
+		readonly line: CssLine
+	) {}
+}
+
+/**
+ * 문서 전역 @keyframes. 원문의 -global- 이름이거나, Svelte 가 범위를 붙이지 않은 이름(:global { … } 블록 안)이다.
+ * name 은 원문의 -global- 이름이면 적힌 이름, 그 밖에는 Svelte 가 낸 이름이다
+ */
 export class SceneCssGlobalKeyframes {
 	declare private readonly nominal: void;
 	constructor(
@@ -245,6 +281,7 @@ export type SceneCssProblem =
 	| SceneCssGlobalOutside
 	| SceneCssSelectorOutside
 	| SceneCssMarkupStyle
+	| SceneCssStyleInScript
 	| SceneCssPropertyForeign
 	| SceneCssAtRule
 	| SceneCssGlobalKeyframes
