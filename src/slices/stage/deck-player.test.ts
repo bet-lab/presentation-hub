@@ -1939,6 +1939,53 @@ const lastInput = (h: Harness, label: string): Input | undefined => {
 const settledEvents = (h: Harness): PlaybackEventJson[] => h.playback.events.filter((e) => 'settled' in e);
 const ticks = (h: Harness): number => h.playback.events.filter((e) => 'tick' in e).length;
 
+/**
+ * 구간마다의 CSS 움직임 가짜. 장면마다 흐르는 spin 과 장면이 멈춰 둔 still 이 있다. 부름은 그 무대 뿌리가 그린 장면의 이름(a, b)을
+ * 붙여 적는다. take 는 한 장면의 줄을 꺼내고(꺼낸 것은 지운다), reads 는 그 장면의 움직임을 읽은 수다(motions 를 부른 수)
+ */
+function labelledMotions(): { motions: PlayerOptions['motions']; take(label: string): string[]; reads(label: string): number } {
+	const log: string[] = [];
+	const byRoot = new Map<HTMLElement, Motion[]>();
+	const counts = new Map<string, number>();
+	const motions = (root: HTMLElement): Motions => {
+		const label = (root.textContent ?? '').slice(0, 1);
+		counts.set(label, (counts.get(label) ?? 0) + 1);
+		const named = (name: string, state: AnimationPlayState): Motion => {
+			let playState = state;
+			return {
+				get currentTime() {
+					return null;
+				},
+				set currentTime(value) {
+					log.push(`${label}:${name}.currentTime=${String(value)}`);
+				},
+				get playState() {
+					return playState;
+				},
+				pause: () => {
+					playState = 'paused';
+					log.push(`${label}:${name}.pause`);
+				},
+				play: () => {
+					playState = 'running';
+					log.push(`${label}:${name}.play`);
+				},
+				finish: () => log.push(`${label}:${name}.finish`)
+			};
+		};
+		const own = byRoot.get(root) ?? [named('spin', 'running'), named('still', 'paused')];
+		byRoot.set(root, own);
+		return { list: () => own, isKeyframes: () => true, isTransition: () => false };
+	};
+	const take = (label: string): string[] => {
+		const mine = (line: string): boolean => line.startsWith(`${label}:`);
+		const lines = log.filter(mine);
+		log.splice(0, log.length, ...log.filter((line) => !mine(line)));
+		return lines;
+	};
+	return { motions, take, reads: (label) => counts.get(label) ?? 0 };
+}
+
 describe('재생의 효과: 답과 자동 진행', () => {
 	it('arrived 때만 stop 으로 답한다', async () => {
 		const inner = fakePlayback();
@@ -2451,6 +2498,61 @@ describe('재생의 효과: 앞으로 재생', () => {
 		h.close();
 		expect(h.frames()).toBe(0);
 		expect(h.timers()).toEqual([]);
+	});
+
+	it('숨겨 띄운 다음 구간은 기준 시각에 멈춰 있다가, 앞으로 가서 지금 구간이 되면 그 시각에서 다시 흐른다. 흐르게 하는 일은 이동마다 한 번이다', async () => {
+		const m = labelledMotions();
+		const h = start({ heldFrames: true, playback: fakePlayback({ flowing: true }), expandDeck: () => FLOW, motions: m.motions });
+		h.send(deckMessage(1, { at: 1 }));
+		await passFrames(h);
+		expect(h.replies).toEqual([{ type: 'stop', seq: 1, at: 1 }]);
+		// 다음 구간 b 는 숨겨 띄운 채 그 첫 정지 자리(2)의 기준 시각에 멈춰 있다
+		expect(m.take('b')).toEqual(['b:spin.pause', 'b:spin.currentTime=2250', 'b:still.currentTime=2250']);
+		m.take('a');
+		// 다음 키: 구간을 넘어 b 로 간다. b 는 멈춰 둔 그 시각에서 다시 흐른다(시각을 다시 넣지 않는다). 장면이 멈춰 둔 still 은 그대로다
+		h.send(key('ArrowRight'));
+		await flush();
+		expect(m.take('b')).toEqual(['b:spin.play']);
+		const reads = m.reads('b');
+		// 가는 동안과 닿은 뒤 머무는 동안의 틱마다 b 를 update 하지만, 그 이동에서 움직임을 다시 읽거나 흐르게 하지 않는다
+		for (let i = 0; i < 8; i++) {
+			h.advance(250);
+			h.frame();
+			await flush();
+		}
+		expect(h.replies.at(-1)).toEqual({ type: 'stop', seq: 1, at: 2 });
+		expect(h.updates.filter(isUpdate).filter((u) => u.label === 'b').length).toBeGreaterThan(4);
+		expect(m.take('b')).toEqual([]);
+		expect(m.reads('b')).toBe(reads);
+	});
+
+	it('앞으로 가는 이동에서 다음 구간이 미리 올라오기 전에 구간을 넘으면, 새로 올린 그 구간의 움직임을 그때 프레임의 시각에 맞춘 뒤 흐르게 한다', async () => {
+		const m = labelledMotions();
+		const b = deferred<void>();
+		const h = start({
+			heldFrames: true,
+			playback: fakePlayback({ flowing: true }),
+			expandDeck: () => FLOW,
+			motions: m.motions,
+			chunk: (url, real) => (url.endsWith('/scenes/b.js') ? b.promise.then(() => real) : undefined)
+		});
+		h.send(deckMessage(1, { at: 1 }));
+		await flush();
+		// b 를 불러오는 동안 다음 키로 구간을 넘는다. b 가 올라오기 전까지 화면은 a 다
+		h.send(key('ArrowRight'));
+		await flush();
+		for (const ms of [16, 250]) {
+			h.advance(ms);
+			h.frame();
+			await flush();
+		}
+		expect(themeRoot(h.root).textContent).toBe('a:하나');
+		expect(m.take('b')).toEqual([]);
+		b.resolve();
+		await flush();
+		// 올린 b 는 그때 프레임의 시각(2.25초에서 0.25초 흐른 2.5초)에 맞춘 뒤 흐른다. 장면이 멈춰 둔 still 은 시각만 맞춘다
+		expect(h.playback.frames.at(-1)).toMatchObject({ move: 2, stop: 2, time: 2.5 });
+		expect(m.take('b')).toEqual(['b:spin.pause', 'b:spin.currentTime=2500', 'b:still.currentTime=2500', 'b:spin.play']);
 	});
 });
 

@@ -113,9 +113,17 @@ type Session = {
 /**
  * 띄운 구간 하나. input 은 마지막으로 그린 편 덱의 입력이고(다시 그릴지 가를 때 견준다), props 는 장면 판으로 옮긴 props 다(올릴 때
  * 한 번 옮기고, 장면에 넘기는 입력은 늘 이 props 를 쓴다). drawn 은 마지막으로 그린 일(mount 나 update)의 약속이고, held 는 그 약속
- * 뒤에 살아 있는 일이 움직임을 맞췄는지다. 맞추지 못한 채 남은 구간(그 일이 그만둬졌다)은 다음 이동이 그 약속을 다시 기다려 맞춘다
+ * 뒤에 살아 있는 일이 움직임을 맞췄는지다. 맞추지 못한 채 남은 구간(그 일이 그만둬졌다)은 다음 이동이 그 약속을 다시 기다려 맞춘다.
+ * aligned 는 올린 뒤 움직임을 한 번이라도 기준 시각에 맞췄는지다(올린 그대로면 CSS 움직임이 올린 때부터 흐르고 있다)
  */
-type Segment = { readonly placed: Placed; input: StageInput; readonly props: SceneProps; drawn: Promise<unknown>; held: boolean };
+type Segment = {
+	readonly placed: Placed;
+	input: StageInput;
+	readonly props: SceneProps;
+	drawn: Promise<unknown>;
+	held: boolean;
+	aligned: boolean;
+};
 /** 화면에 띄운 구간들과 그것이 선 곳(deck, 건 테마, 고른 테마). 구간 번호마다 하나다 */
 type Screen = { readonly message: DeckMessage; readonly theme: ThemeName | NoTheme; chosen: ThemeName; readonly segments: Map<number, Segment> };
 /**
@@ -135,6 +143,7 @@ type ThemeState = 'unknown' | 'applying' | 'known' | 'failed';
  * - painted: 이 이동의 프레임을 한 번이라도 다 그렸다. currentDrawn: 지금 구간을 이 이동에서 그렸다(처음 그릴 때는 입력이 같아도 그린다).
  * - ready: 구간마다 이 이동이 마지막으로 그린 일과 그 뒤의 움직임 맞추기의 약속. settle 이 기다린다.
  * - removed: 이 이동에서 실패해 거둔 구간. 같은 이동의 뒤 프레임은 다시 올리지 않는다. failure 는 이 이동의 첫 실패의 글이다.
+ * - flowing: 이 이동에서 움직임을 흐르게 한 구간. 앞으로 가는 동안의 프레임마다 움직임을 다시 읽지 않는다.
  */
 type MoveWork = {
 	readonly session: Session;
@@ -152,6 +161,7 @@ type MoveWork = {
 	readonly loads: Map<number, Loading>;
 	readonly ready: Map<number, Promise<unknown>>;
 	readonly removed: Set<number>;
+	readonly flowing: WeakSet<Segment>;
 	failure: string | null;
 	settleAsked: boolean;
 	settling: boolean;
@@ -162,7 +172,19 @@ type Fed = { readonly event: PlaybackEventJson; readonly session: Session; reado
 
 const sameTheme = (a: ThemeName | NoTheme, b: ThemeName | NoTheme): boolean =>
 	a instanceof ThemeName ? b instanceof ThemeName && a.is(b) : !(b instanceof ThemeName);
-const sameInput = (a: StageInput, b: StageInput): boolean => JSON.stringify(sceneInputJson(a)) === JSON.stringify(sceneInputJson(b));
+/** props 를 값으로 견준다. 프레임마다 같은 편 덱의 props 를 그대로 넘기므로 같은 객체면 글로 바꾸지 않는다 */
+const sameProps = (a: SceneProps, b: SceneProps): boolean =>
+	a === b || a.entries === b.entries || JSON.stringify(a.entries) === JSON.stringify(b.entries);
+/** 장면에 넘길 입력이 값으로 같은지 */
+const sameInput = (a: StageInput, b: StageInput): boolean =>
+	a.time.seconds === b.time.seconds &&
+	a.progress.value === b.progress.value &&
+	a.phase.name === b.phase.name &&
+	a.mode.name === b.mode.name &&
+	a.seed.value === b.seed.value &&
+	a.canvas.width === b.canvas.width &&
+	a.canvas.height === b.canvas.height &&
+	sameProps(a.props, b.props);
 const asError = (error: unknown): Error => (error instanceof Error ? error : new Error(errorMessage(error)));
 
 /**
@@ -295,7 +317,8 @@ export function createDeckPlayer(o: DeckPlayerOptions): DeckPlayer {
 			input: draw.input,
 			props: draw.input.props,
 			drawn: Promise.resolve(),
-			held: false
+			held: false,
+			aligned: false
 		});
 		if (typeof fresh === 'string') return boxed(missingBox(frame.target, fresh));
 		if (!(props instanceof SceneProps)) {
@@ -306,7 +329,14 @@ export function createDeckPlayer(o: DeckPlayerOptions): DeckPlayer {
 			const mounted = mountSceneModule(frame.target, fresh.module, sceneInputJson(draw.input.withProps(props)), o.resolver, (m) =>
 				sameSceneOrThrow(m, draw.segment.scene)
 			);
-			return { placed: { mounted, frame, links: fresh.links }, input: draw.input, props, drawn: Promise.resolve(mounted.ready), held: false };
+			return {
+				placed: { mounted, frame, links: fresh.links },
+				input: draw.input,
+				props,
+				drawn: Promise.resolve(mounted.ready),
+				held: false,
+				aligned: false
+			};
 		} catch (error) {
 			discardFrame(frame, fresh.links);
 			throw error;
@@ -341,22 +371,30 @@ export function createDeckPlayer(o: DeckPlayerOptions): DeckPlayer {
 
 	/**
 	 * 구간이 마지막으로 그린 일의 약속을 이 이동의 준비로 둔다. 그 약속이 끝나고 이 일이 살아 있으면 움직임을 맞춘다(그 뒤에 그린 일이
-	 * 있으면 그 일이 맞춘다): 앞으로 가는 이동의 지금 구간은 엔진이 멈춘 애니메이션을 그 시각에서 다시 흐르게 하고, 그 밖에는 그 구간의
-	 * 시각에 멈춘다. 거절되면 그 구간의 실패다. 약속마다 거절을 받아 두어 처리되지 않은 거절로 새지 않는다
+	 * 있으면 그 일이 맞춘다): 앞으로 가는 이동의 지금 구간은 엔진이 멈춘 애니메이션을 그 시각에서 다시 흐르게 하고(그 이동에서 한 번),
+	 * 그 밖에는 그 구간의 시각에 멈춘다. 앞으로 가는 이동 안에서 새로 올린 지금 구간은 아직 맞춘 적이 없으므로 먼저 그 프레임의 시각에
+	 * 맞춘 뒤 흐르게 한다. 거절되면 그 구간의 실패다. 약속마다 거절을 받아 두어 처리되지 않은 거절로 새지 않는다
 	 */
 	const track = (work: MoveWork, index: number, draw: SegmentDraw, segment: Segment): void => {
 		const { drawn, input } = segment;
 		const ready = drawn.then(
 			() => {
 				if (aborted(work) || segment.drawn !== drawn) return;
-				const motions = o.motions(segment.placed.frame.target);
 				if (work.forward && index === currentIndexOf(work)) {
+					if (work.flowing.has(segment)) return;
+					work.flowing.add(segment);
+					const motions = o.motions(segment.placed.frame.target);
+					if (!segment.aligned) {
+						holdMotions(motions, input.time, enginePaused);
+						segment.aligned = true;
+					}
 					// 흐르는 구간은 다음 이동이 다시 멈출 때까지 맞춘 것이 아니다
 					resumeMotions(motions, enginePaused);
 					segment.held = false;
 					return;
 				}
-				holdMotions(motions, input.time, enginePaused);
+				holdMotions(o.motions(segment.placed.frame.target), input.time, enginePaused);
+				segment.aligned = true;
 				segment.held = true;
 			},
 			(error: unknown) => {
@@ -652,6 +690,7 @@ export function createDeckPlayer(o: DeckPlayerOptions): DeckPlayer {
 				loads: new Map(),
 				ready: new Map(),
 				removed: new Set(),
+				flowing: new WeakSet(),
 				failure: null,
 				settleAsked: false,
 				settling: false,
