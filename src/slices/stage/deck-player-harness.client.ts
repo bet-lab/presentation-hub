@@ -188,6 +188,8 @@ type HarnessOptions = {
 	playback?: FakePlayback;
 	/** 진행도 포트. 없으면 정지 자리의 진행도를 돌려준다(기준 화면만 그린다) */
 	moveProgress?: PlayerOptions['moveProgress'];
+	/** 이징 포트. 없으면 받은 t 를 그대로 돌려준다 */
+	ease?: PlayerOptions['ease'] | undefined;
 };
 
 export let cleanup: Array<() => void> = [];
@@ -297,7 +299,7 @@ export function start(o: HarnessOptions = {}): Harness {
 				if (stop === undefined) throw new RangeError(`정지 자리 번호가 덱 밖이다: ${to}`);
 				return stop.progress;
 			}),
-		ease: (_name, t) => t,
+		ease: o.ease ?? ((_name, t) => t),
 		initialPlayback: playback.initialPlayback,
 		stepPlayback: playback.stepPlayback,
 		keyCommand: playback.keyCommand

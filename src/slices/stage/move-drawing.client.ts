@@ -1,5 +1,5 @@
 import type { Motions } from './animations.client.ts';
-import { Detail, ThemeName, type FontTimeout, type StopIndex } from './deck.values.ts';
+import { Detail, Fraction, ThemeName, type FontTimeout, type StopIndex } from './deck.values.ts';
 import { InvalidValue, type SceneProps } from './scene-input.values.ts';
 import { stopAt } from './deck.decide.ts';
 import { NoTheme, type DeckMessage, type DeckPlan, type ThemeNotice } from './deck.model.ts';
@@ -11,8 +11,8 @@ import type { ViewSource } from './mount.client.ts';
 import { LOAD_TIMEOUT_MS } from './place.client.ts';
 import type { Readiness } from './ready.client.ts';
 import { SettleCancelled, SettleFailed, type SettleResult } from './ready.model.ts';
-import type { MoveProgress, TimelineJson } from './ports.ts';
-import { frameSegments } from './segment.decide.ts';
+import type { Ease, MoveProgress, TimelineJson } from './ports.ts';
+import { frameSegments, type Bend } from './segment.decide.ts';
 import type { Frame, SegmentDraw } from './segment.model.ts';
 import { createSegmentScreen, type Fresh, type Screen, type Segment } from './segment-screen.client.ts';
 import { createThemeStyles } from './theme.client.ts';
@@ -25,8 +25,9 @@ import { createThemeStyles } from './theme.client.ts';
 //   없으면 그 차례 안에 그린다.
 // - settle: 그때 그린 프레임의 모든 구간(앞뒤 구간의 불러오기와 올리기 포함)과 글꼴, 프레임 둘을 기다리고 그 결과를 알린다(settled).
 //   취소(더 새 이동이 왔다)는 알리지 않는다.
-// 프레임 하나는 구간 셋(지금 구간과 그 앞뒤, 전환 중이면 나가는 구간)으로 그린다. 보이는 구간은 하나다(segment.decide.ts 의
-// visibility). 같은 deck 과 같은 테마에서 남는 구간은 다시 올리지 않고 update 하며, 셋 밖의 구간은 destroy 한다. 진행도는 timeline 의
+// 프레임 하나는 구간 셋(지금 구간과 그 앞뒤, 전환 중이면 나가는 구간)으로 그린다. 전환이 없으면 지금 구간만 보이고, 전환 중이면 나가는
+// 구간과 들어오는 구간을 겹쳐 놓는다(불투명도와 쌓는 차례. segment.decide.ts 의 frameSegments 가 정한다). 전환의 t 는 timeline 의 이징
+// 포트로 굽힌다. 같은 deck 과 같은 테마에서 남는 구간은 다시 올리지 않고 update 하며, 셋 밖의 구간은 destroy 한다. 진행도는 timeline 의
 // 진행도 포트로 얻는다.
 // 지금 구간을 불러오는 대로 화면을 바꿔 보이고, 새로 드는 앞뒤 구간은 그 뒤 불러오는 대로 숨겨 올린다. 구간마다 장면의 약속이 끝나면
 // 무대의 CSS 움직임을 그 구간의 시각에 맞춘다. 어느 구간이든 실패하면 그 구간만 거두고 그 이동은 실패다. 장면 청크는 받은
@@ -73,6 +74,8 @@ export type MoveDrawingOptions = {
 	fontTimeout: FontTimeout;
 	motions(root: HTMLElement): Motions;
 	moveProgress: MoveProgress;
+	/** 전환의 t 를 굽히는 이징 */
+	ease: Ease;
 	readiness: Readiness;
 	/** 새 일을 시작한다. 앞 일을 그만두게 하고(앞 이동의 settle 도 취소한다) 새 일을 돌려준다 */
 	begin(): Job;
@@ -619,8 +622,10 @@ export function createMoveDrawing(o: MoveDrawingOptions): MoveDrawing {
 	};
 
 	/**
-	 * 이 이동의 프레임 하나를 그린다. 진행도 포트로 지금 구간의 진행도를 얻어 구간 셋을 정하고 그린다. 진행도를 얻지 못하면 그리지 않고
-	 * 그 이동의 실패로 적는다
+	 * 이 이동의 프레임 하나를 그린다. 진행도 포트로 지금 구간의 진행도를 얻어 구간 셋과 그 모습을 정하고 그린다. 진행도를 얻지 못하거나
+	 * 전환의 t 를 굽히지 못하면 그 프레임을 그리지 않고 그 이동의 실패로 적는다.
+	 * 전환의 t 는 이징 포트로 굽힌다. 포트가 0–1 밖의 값을 돌려주면(넘치는 곡선) 0–1 로 잘라 쓴다: 불투명도는 그 밖의 값을 갖지 못한다.
+	 * 포트가 던지거나 유한한 수가 아닌 값을 돌려주면 굽히지 못한 것이다
 	 */
 	const draw = (work: MoveWork, frame: Frame): void => {
 		work.frame = frame;
@@ -636,7 +641,30 @@ export function createMoveDrawing(o: MoveDrawingOptions): MoveDrawing {
 			recordFailure(work, `진행도 포트가 0–1 밖의 진행도를 돌려주었다: ${raw}`);
 			return;
 		}
-		work.draws = frameSegments(work.showing.plan, frame, progress);
+		// 굽히지 못한 까닭. 굽힘은 프레임마다 많아야 한 번 불린다
+		const unbent: string[] = [];
+		const bend: Bend = (ease, t) => {
+			let bent: number;
+			try {
+				bent = o.ease(ease.text, t.value);
+			} catch (error) {
+				unbent.push(`전환의 이징을 얻지 못했다: ${errorMessage(error)}`);
+				return t;
+			}
+			const clamped = Fraction.clamped(bent);
+			if (clamped instanceof InvalidValue) {
+				unbent.push(`이징 포트가 유한한 수가 아닌 값을 돌려주었다: ${String(bent)}`);
+				return t;
+			}
+			return clamped;
+		};
+		const draws = frameSegments(work.showing.plan, frame, progress, bend);
+		const why = unbent[0];
+		if (why !== undefined) {
+			recordFailure(work, why);
+			return;
+		}
+		work.draws = draws;
 		present(work);
 	};
 

@@ -1,0 +1,57 @@
+import { Fraction, SegmentIndex, StackOrder } from './deck.values.ts';
+import type { DeckPlan } from './deck.model.ts';
+import {
+	ContinueEnter,
+	CutEnter,
+	EnteringLayer,
+	FadeEnter,
+	LeavingLayer,
+	NoSource,
+	TransitionLook,
+	type Enter,
+	type SegmentPlan
+} from './segment.model.ts';
+
+// 전환의 모습. 나가는 구간과 들어오는 구간을 어떻게 겹쳐 놓을지는 전환의 종류와 t(이징으로 굽힌 뒤)만으로 정한다. 지나온 길을 기억하지
+// 않으므로 같은 t 로 다시 가면(되감기, 건너뛰기) 같은 모습이다. 구간의 무대는 불투명한 바탕을 가지므로 위에 쌓인 구간이 다 보이면 아래
+// 구간은 보이지 않는다.
+
+/**
+ * 이어 가기의 원본 구간. 덱을 편 쪽이 짝지은 원본이 있고 그 구간과 씨앗이 같을 때만 원본이다. 씨앗이 다르면 같은 장면이라도 앞부분의
+ * 마지막 화면이 그대로 나오지 않으므로 짝이 맞지 않는 것으로 본다
+ */
+export function continueSource(plan: DeckPlan, segment: SegmentPlan): SegmentIndex | NoSource {
+	const from = segment.entrance.continueFrom;
+	if (from instanceof NoSource) return from;
+	const source = plan.segments.find((candidate) => candidate.index.is(from));
+	return source !== undefined && source.seed.value === segment.seed.value ? from : new NoSource();
+}
+
+/**
+ * 전환이 t 만큼 지났을 때의 모습. source 는 이어 가기의 원본 구간이다(continueSource).
+ * - 자르기: t 와 무관하게 들어오는 구간만 보인다.
+ * - 페이드: 앞 절반에 나가는 구간이 다 사라지고, 뒤 절반에 들어오는 구간이 나타난다. 가운데에서는 무대 뒤의 바탕만 보인다.
+ * - 짝이 맞는 이어 가기: 들어오는 구간(원본의 마지막 화면과 같은 화면이다)을 아래에 다 보이게 두고, 나가는 구간이 그 위에서 물러난다.
+ * - 교차, 그리고 짝이 맞지 않는 이어 가기와 그 밖의 전환: 나가는 구간을 아래에 다 보이게 두고, 들어오는 구간이 그 위에서 나타난다.
+ */
+export function transitionLook(enter: Enter, source: SegmentIndex | NoSource, t: Fraction): TransitionLook {
+	if (enter instanceof CutEnter) {
+		return new TransitionLook(
+			new LeavingLayer(Fraction.zero(), StackOrder.below()),
+			new EnteringLayer(Fraction.one(), StackOrder.above())
+		);
+	}
+	if (enter instanceof FadeEnter) {
+		return new TransitionLook(
+			new LeavingLayer(t.through(0, 0.5).complement(), StackOrder.above()),
+			new EnteringLayer(t.through(0.5, 1), StackOrder.below())
+		);
+	}
+	if (enter instanceof ContinueEnter && source instanceof SegmentIndex) {
+		return new TransitionLook(
+			new LeavingLayer(t.complement(), StackOrder.above()),
+			new EnteringLayer(Fraction.one(), StackOrder.below())
+		);
+	}
+	return new TransitionLook(new LeavingLayer(Fraction.one(), StackOrder.below()), new EnteringLayer(t, StackOrder.above()));
+}

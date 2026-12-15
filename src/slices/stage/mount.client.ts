@@ -4,7 +4,7 @@ import { ThemeName } from './deck.values.ts';
 import type { NoTheme } from './deck.model.ts';
 import { fitCanvas } from './fit.decide.ts';
 import type { SceneModule } from './message.wire.ts';
-import { Hidden, type Visible } from './segment.model.ts';
+import { EnteringLayer, Hidden, LeavingLayer, type Shown } from './segment.model.ts';
 
 // 장면 모듈 하나를 mount 하고, 논리 캔버스 크기의 무대를 창에 맞춘다.
 
@@ -40,10 +40,12 @@ export type StageFrame = {
 	/** 창 크기가 바뀌면 다시 맞춘다 */
 	fit(): void;
 	/**
-	 * 무대를 보이거나 숨긴다. 숨긴 무대는 투명하고(opacity 0) 포커스와 입력을 받지 않는다(inert). display·visibility 는 쓰지 않는다:
-	 * display: none 은 그 안의 CSS 움직임을 멈추고, visibility 는 장면 안의 요소가 되돌려 보일 수 있다
+	 * 무대를 보이거나 숨기거나, 전환 중인 다른 무대와 겹쳐 놓는다. 숨긴 무대는 투명하고(opacity 0) 포커스와 입력을 받지 않는다(inert).
+	 * 겹쳐 놓은 무대에는 그 불투명도와 쌓는 차례(z-index)를 걸고, 입력은 들어오는 구간의 무대만 받는다(나가는 구간은 inert). 다 보이는
+	 * 무대에는 불투명도도 쌓는 차례도 걸지 않는다. display·visibility 는 쓰지 않는다: display: none 은 그 안의 CSS 움직임을 멈추고,
+	 * visibility 는 장면 안의 요소가 되돌려 보일 수 있다
 	 */
-	setVisibility(visibility: Visible | Hidden): void;
+	setVisibility(shown: Shown): void;
 	remove(): void;
 };
 
@@ -86,10 +88,13 @@ export function createStageFrame(
 		const placed = fitCanvas(canvas, size, ratio instanceof InvalidPixelRatio ? PixelRatio.one() : ratio);
 		stage.style.transform = `translate(${placed.offset.x}px, ${placed.offset.y}px) scale(${placed.scale.value})`;
 	};
-	const setVisibility = (visibility: Visible | Hidden): void => {
-		const hidden = visibility instanceof Hidden;
-		stage.style.opacity = hidden ? '0' : '';
-		stage.toggleAttribute('inert', hidden);
+	const setVisibility = (shown: Shown): void => {
+		const layer = shown instanceof EnteringLayer || shown instanceof LeavingLayer ? shown : null;
+		// 불투명도는 소수 셋째 자리까지 건다. 다 보이면(1) 걸지 않는다
+		const opacity = shown instanceof Hidden ? 0 : layer === null ? 1 : Math.round(layer.opacity.value * 1000) / 1000;
+		stage.style.opacity = opacity === 1 ? '' : String(opacity);
+		stage.style.zIndex = layer === null ? '' : String(layer.order.value);
+		stage.toggleAttribute('inert', shown instanceof Hidden || shown instanceof LeavingLayer);
 	};
 	fit();
 	root.append(stage);

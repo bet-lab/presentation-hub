@@ -52,7 +52,7 @@ export type PlayerPorts = {
 	expandDeck: ExpandDeck;
 	/** 정지 자리로 가는 움직임의 진행도 */
 	moveProgress: MoveProgress;
-	/** 전환의 이징. 전환을 그릴 때 쓴다 */
+	/** 전환의 이징. 구간을 넘는 이동의 프레임마다 전환의 t 를 그 전환의 이징 이름으로 굽힌다 */
 	ease: Ease;
 	/** 펴 놓은 덱과 처음 자리로 재생의 처음 상태를 만든다 */
 	initialPlayback: PlaybackInitial;
@@ -121,6 +121,7 @@ export function createPlayer(o: PlayerOptions): { close(): void } {
 		motions: (root) => o.motions(root),
 		expandDeck: o.expandDeck,
 		moveProgress: o.moveProgress,
+		ease: o.ease,
 		initialPlayback: o.initialPlayback,
 		stepPlayback: o.stepPlayback,
 		keyCommand: o.keyCommand,

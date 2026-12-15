@@ -2,10 +2,20 @@
 // 이 파일은 ports.ts 를 import할 수 없으므로(.wire.ts 의 역할) 넘길 값의 꼴과 무대가 읽는 칸을 여기 다시 적는다. 이 꼴이 포트의
 // 꼴에 들어맞는지는 deck-player.client.ts 의 타입 검사가, 포트의 꼴이 timeline 의 것과 같은지는 계약 시험이 본다.
 import { InvalidCanvas, LogicalCanvas } from './canvas.values.ts';
-import { Detail, SegmentIndex, ThemeName } from './deck.values.ts';
+import { Detail, EaseName, SegmentIndex, ThemeName } from './deck.values.ts';
 import { InvalidValue, Progress, SceneName, SceneProps, SceneTime, Seed } from './scene-input.values.ts';
 import { DeckPlan, PlanRejected, StopPlan } from './deck.model.ts';
-import { SegmentPlan } from './segment.model.ts';
+import {
+	ContinueEnter,
+	CrossfadeEnter,
+	CutEnter,
+	Entrance,
+	FadeEnter,
+	NoSource,
+	OtherEnter,
+	SegmentPlan,
+	type Enter
+} from './segment.model.ts';
 
 // ---------- 덱을 펴는 함수에 넘길 값 ----------
 
@@ -121,13 +131,42 @@ export function readExpanderInput(deck: unknown, sceneMetas: unknown): ExpanderI
 
 // ---------- 덱을 펴는 함수가 내는 값 ----------
 
-/** 편 덱에서 무대가 읽는 칸. 정지 자리의 at 은 기준 시각(초)이고 segment 는 구간 번호(0부터)다 */
+/**
+ * 편 덱에서 무대가 읽는 칸. 정지 자리의 at 은 기준 시각(초)이고 segment 는 구간 번호(0부터)다. 구간의 enter 는 그 구간으로 들어오는
+ * 전환의 종류와 이징 이름이고, continueFrom 은 덱을 편 쪽이 짝지은 이어 가기의 원본 구간 번호다(없으면 null)
+ */
 export type ExpandedDeckJson = {
 	readonly canvas: { readonly w: number; readonly h: number };
 	readonly theme: string;
-	readonly segments: readonly { readonly scene: string; readonly seed: number; readonly props: unknown }[];
+	readonly segments: readonly {
+		readonly scene: string;
+		readonly seed: number;
+		readonly props: unknown;
+		readonly enter: { readonly kind: string; readonly ease: string };
+		readonly continueFrom: number | null;
+	}[];
 	readonly stops: readonly { readonly segment: number; readonly progress: number; readonly at: number }[];
 };
+
+/**
+ * 전환의 종류를 읽는다. 무대가 제 모양으로 그리는 것은 자르기, 페이드, 교차, 이어 가기다. 그 밖의 이름(morph, push, zoom 과 모르는
+ * 이름)은 한데 묶어 읽고 무대가 교차로 그린다. 글이 아니면 값이 아니다
+ */
+function readEnter(kind: unknown): Enter | InvalidValue {
+	if (typeof kind !== 'string') return new InvalidValue();
+	if (kind === 'cut') return new CutEnter();
+	if (kind === 'fade') return new FadeEnter();
+	if (kind === 'crossfade') return new CrossfadeEnter();
+	if (kind === 'continue') return new ContinueEnter();
+	return new OtherEnter();
+}
+
+/** 이어 가기의 원본 구간을 읽는다. 원본은 그 구간(at)보다 앞의 구간이어야 한다. null 은 원본이 없다는 뜻이다 */
+function readContinueFrom(raw: unknown, at: number): SegmentIndex | NoSource | InvalidValue {
+	if (raw === null) return new NoSource();
+	const source = SegmentIndex.parse(raw);
+	return source instanceof InvalidValue || source.value >= at ? new InvalidValue() : source;
+}
 
 /** 펴지 못한 덱. 규칙 이름, 덱 안의 자리(JSON Pointer), 사람이 읽는 글 */
 export type ExpandRejectedJson = {
@@ -153,14 +192,18 @@ export function readPlan(result: ExpandedDeckJson | ExpandRejectedJson): DeckPla
 	};
 	const canvas = read('canvas', LogicalCanvas.parse(result.canvas.w, result.canvas.h));
 	const theme = read('theme', ThemeName.parse(result.theme));
-	// 구간마다 한 번 읽는다. 장면과 props·seed 는 구간에 두고, 정지 자리는 그 구간을 가리킨다
+	// 구간마다 한 번 읽는다. 장면과 props·seed, 들어오는 전환은 구간에 두고, 정지 자리는 그 구간을 가리킨다
 	const segments: (SegmentPlan | null)[] = result.segments.map((segment, i) => {
 		const index = SegmentIndex.parse(i);
 		const scene = read(`segments.${i}.scene`, SceneName.parse(segment.scene));
 		const props = read(`segments.${i}.props`, SceneProps.parse(segment.props));
 		const seed = read(`segments.${i}.seed`, Seed.parse(segment.seed));
+		const enter = read(`segments.${i}.enter.kind`, readEnter(segment.enter.kind));
+		const ease = read(`segments.${i}.enter.ease`, EaseName.parse(segment.enter.ease));
+		const continueFrom = read(`segments.${i}.continueFrom`, readContinueFrom(segment.continueFrom, i));
 		if (index instanceof InvalidValue || scene === null || props === null || seed === null) return null;
-		return new SegmentPlan(index, scene, props, seed);
+		if (enter === null || ease === null || continueFrom === null) return null;
+		return new SegmentPlan(index, scene, props, seed, new Entrance(enter, ease, continueFrom));
 	});
 	const stops: StopPlan[] = [];
 	result.stops.forEach((stop, i) => {

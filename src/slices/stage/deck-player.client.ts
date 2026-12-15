@@ -14,6 +14,7 @@ import { settleFailureText } from './place.client.ts';
 import type { Readiness } from './ready.client.ts';
 import { settledJson } from './ready.wire.ts';
 import type {
+	Ease,
 	ExpandDeck,
 	FrameJson,
 	KeyCommand,
@@ -50,6 +51,7 @@ export type DeckPlayerOptions = {
 	motions(root: HTMLElement): Motions;
 	expandDeck: ExpandDeck;
 	moveProgress: MoveProgress;
+	ease: Ease;
 	initialPlayback: PlaybackInitial;
 	stepPlayback: PlaybackStep;
 	keyCommand: KeyCommand;
@@ -122,6 +124,7 @@ export function createDeckPlayer(o: DeckPlayerOptions): DeckPlayer {
 		fontTimeout: o.fontTimeout,
 		motions: (root) => o.motions(root),
 		moveProgress: o.moveProgress,
+		ease: o.ease,
 		readiness: o.readiness,
 		begin: () => o.begin(),
 		release: () => o.release(),
