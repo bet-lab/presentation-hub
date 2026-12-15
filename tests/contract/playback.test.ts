@@ -49,6 +49,8 @@ const runner = (timeline: TimelineJson) => {
 	let state: PlaybackJson = initialPlayback(timeline, 0, 0);
 	const arrived: number[] = [];
 	const frames: FrameJson[] = [];
+	// 자동 진행 대기마다 그 대기를 건 도착 프레임의 정지 자리와 대기 시간
+	const waits: { stop: number; move: number; ms: number }[] = [];
 	const send = (event: PlaybackEventJson): number => {
 		const result = stepPlayback(state, event);
 		state = result.state;
@@ -56,10 +58,11 @@ const runner = (timeline: TimelineJson) => {
 			if ('frame' in effect) frames.push(effect.frame);
 			if ('arrived' in effect) arrived.push(effect.arrived);
 			if ('settle' in effect) send({ settled: effect.settle, result: 'ready' });
+			if ('autoAfter' in effect) waits.push({ stop: frames.at(-1)?.stop ?? -1, ...effect.autoAfter });
 		}
 		return result.effects.length;
 	};
-	return { send, arrived, frames };
+	return { send, arrived, frames, waits };
 };
 
 describe('재생의 계약', () => {
@@ -101,6 +104,55 @@ describe('재생의 계약', () => {
 			if (count > 1) walked += 1;
 		}
 		expect(walked).toBeGreaterThanOrEqual(5);
+	});
+
+	it('자동 넘김(auto)이 있는 자리에 앞으로 가서 도착하면 덱에 적은 ms 그대로 autoAfter 를 내고, 그 대기가 끝나면 다음으로 간다', async () => {
+		// 덱 모음의 auto 는 마지막 자리에만 있어 대기 뒤 갈 곳이 없다. 가운데 멈춤점에 auto 를 적은 덱을 짓는다
+		const metas: SceneMetaListJson = JSON.parse(await readFile(join(DECKS, 'scenes.json'), 'utf8'));
+		const deck: JsonValue = {
+			v: 1,
+			id: 'auto-wait',
+			title: '저절로 넘어가는 막대',
+			canvas: { w: 1280, h: 720 },
+			theme: 'default',
+			segments: [
+				{
+					id: 'chart',
+					scene: 'bar-chart',
+					sceneVersion: 3,
+					seed: 4,
+					props: { title: '계절별 강수량', values: [12, 48, 90, 30], scale: 1.5, backdrop: `media:${'c'.repeat(64)}` },
+					beats: [{ at: 0.5, dur: 600, auto: 1500 }, { at: 1 }]
+				}
+			]
+		};
+		const timeline = expandDeck(deck, metas);
+		if ('errors' in timeline) throw new Error(JSON.stringify(timeline.errors));
+		const autoStops = timeline.stops.flatMap((stop, i) => (stop.autoAfter === null ? [] : [i]));
+		expect(autoStops).toHaveLength(1);
+		const [autoStop = -1] = autoStops;
+		expect(autoStop + 1).toBeLessThan(timeline.stops.length);
+
+		// 처음부터 다음으로 그 자리까지 간다
+		const p = runner(timeline);
+		p.send({ seek: 0 });
+		let now = 0;
+		for (let stop = 1; stop <= autoStop; stop += 1) {
+			p.send({ next: true });
+			for (let i = 0; i < 1000 && p.arrived.at(-1) !== stop; i += 1) {
+				now += 50;
+				p.send({ tick: now });
+			}
+		}
+		expect(p.arrived.at(-1)).toBe(autoStop);
+		expect(p.waits).toHaveLength(1);
+		const [wait] = p.waits;
+		expect(wait).toMatchObject({ stop: autoStop, ms: 1500 });
+
+		// 무대가 그 대기 뒤 autoDue 를 넣으면 다음 자리로 가는 이동이 시작한다
+		const before = p.frames.length;
+		p.send({ autoDue: wait?.move ?? -1 });
+		expect(p.frames.slice(before).map((frame) => frame.stop)).toEqual([autoStop + 1]);
 	});
 
 	it('무대가 받는 키(PLAYER_KEYS)마다 keyCommand 가 사건을 돌려주고, 목록 밖의 키에는 null 이다', () => {
