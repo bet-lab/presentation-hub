@@ -151,8 +151,11 @@ const CLIP_TITLES = `<article class="board">
 	}
 </style>
 `;
-/** 그림 하나를 둔 장면. 미리보기는 시험용 매체의 그림을 가리킨다. img 는 그 그림의 태그다(주소는 {image}) */
-async function writeImageScene(root: string, id: string, img: string): Promise<void> {
+/**
+ * 그림 하나를 둔 장면. 미리보기는 시험용 매체의 그림을 가리킨다. img 는 그 그림의 태그다(주소는 {image}). kit 은 scene-kit 에서 더
+ * 불러올 이름, script 는 <script> 끝에 더할 줄이다
+ */
+async function writeImageScene(root: string, id: string, img: string, kit = '', script = ''): Promise<void> {
 	const dir = join(root, 'scenes', id);
 	await mkdir(dir, { recursive: true });
 	await writeFile(
@@ -163,22 +166,45 @@ async function writeImageScene(root: string, id: string, img: string): Promise<v
 	await writeFile(
 		join(dir, 'Scene.svelte'),
 		`<script lang="ts">
-	import { mediaUrl, type SceneInput } from '@presentation-hub/scene-kit';
+	import { mediaUrl, ${kit}type SceneInput } from '@presentation-hub/scene-kit';
 
 	let { props }: SceneInput = $props();
 
 	const image = $derived(typeof props.image === 'string' ? mediaUrl(props.image) : '');
-</script>
+${script}</script>
 
 ${img}
 `
 	);
 }
 
-/** 그림을 srcset 으로만 둔 장면(srcset-card)과, 화면에 닿을 때 받는 그림을 둔 장면(lazy-card) */
+/**
+ * 화면에 닿을 때 받는 그림(loading="lazy")이 받기를 마치거나(load) 받지 못할 때(error) 끝나는 준비 약속. 검사는 그런 그림을
+ * 기다리지 않으므로, 장면이 준비로 기다리게 해 검사가 볼 때 그림이 늘 받기를 마친 상태가 되게 한다. 받지 못해도 약속을 끝내야
+ * 검사가 그 그림의 깨짐을 본다
+ */
+const LAZY_HOLD = `
+	const hold = useHold();
+	let img: HTMLImageElement | undefined = $state();
+
+	$effect(() => {
+		const el = img;
+		if (el !== undefined && !el.complete) {
+			hold(
+				new Promise<void>((resolve) => {
+					const done = (): void => resolve();
+					el.addEventListener('load', done, { once: true });
+					el.addEventListener('error', done, { once: true });
+				})
+			);
+		}
+	});
+`;
+
+/** 그림을 srcset 으로만 둔 장면(srcset-card)과, 화면에 닿을 때 받는 그림을 받기를 마칠 때까지 준비로 기다리는 장면(lazy-card) */
 async function writeImageScenes(root: string): Promise<void> {
 	await writeImageScene(root, 'srcset-card', '<img srcset={image} alt="" width="240" height="240" />');
-	await writeImageScene(root, 'lazy-card', '<img src={image} loading="lazy" alt="" width="240" height="240" />');
+	await writeImageScene(root, 'lazy-card', '<img bind:this={img} src={image} loading="lazy" alt="" width="240" height="240" />', 'useHold, ', LAZY_HOLD);
 }
 
 const allowedVar = (): string => {
@@ -601,7 +627,8 @@ test.describe('pnpm check:scenes', () => {
 		for (const failure of found) expect(failure.message).toContain(`그리지 못하는 그림이 있다: /media/${PROBE_HEX}`);
 	});
 
-	test('화면에 닿을 때 받는 그림(loading="lazy")은 기다리지 않지만, 받기를 마친 뒤 그림이 아니면 render-failed', async () => {
+	test('화면에 닿을 때 받는 그림(loading="lazy")도 받기를 마쳤으면 같은 기준으로 본다: 그림이면 통과, 그림이 아니면 render-failed', async () => {
+		// lazy-card 는 그 그림이 받기를 마칠 때까지 준비로 기다린다. 그래서 검사가 볼 때 그림은 늘 받기를 마친 상태다
 		const good = await goodScenes();
 		expect(drawnOf(good.output)).toContain('lazy-card');
 		expect(of(failuresOf(good.output), 'lazy-card')).toEqual([]);
