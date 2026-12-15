@@ -7,7 +7,7 @@ import { differingPixels } from '../helpers/png.ts';
 
 // 무대가 장면의 CSS 움직임을 엔진의 시계에 맞추는지. 시험용 내용의 사본에 css-motion 장면으로 지은 덱을 써 넣고 그 사본으로 허브를
 // 띄운다(공유 서버는 예제 내용이라 이 장면이 없다). 시험용 페이지(/test-pages/embed)의 ?at= 이 덱 메시지의 at 이 되고, 문서 안에서는
-// 이전·Home·End 키로만 옮긴다. 플레이어의 답(stop)이 허브 문서의 embed-stop 에 적힌 것을 도착 신호로 기다린다.
+// 이전·Home·End 키로 건너뛰고 다음 키로 앞으로 간다. 플레이어의 답(stop)이 허브 문서의 embed-stop 에 적힌 것을 도착 신호로 기다린다.
 // css-motion 덱은 구간 하나에 정지 자리 넷(멈춤점 0.25·0.5·1, 이동 1000ms)이라 기준 시각이 0·1·2·3초이고, 자리를 옮겨도 장면을
 // 다시 올리지 않는다. 바늘은 4초에 한 바퀴 도는 @keyframes, 상자는 호버하면 30초에 걸쳐 90도 도는 transition 이다.
 
@@ -43,7 +43,7 @@ async function openAt(page: Page, hub: Hub, deck: string, at: number): Promise<F
 }
 
 /** 덮개에 키 하나를 보내고 그 자리의 stop 이 올 때까지 기다린다. 덮개에는 초점만 준다(포인터를 옮기지 않는다) */
-async function press(page: Page, key: 'ArrowLeft' | 'PageUp' | 'Home' | 'End', at: number): Promise<void> {
+async function press(page: Page, key: 'ArrowRight' | 'ArrowLeft' | 'PageUp' | 'Home' | 'End', at: number): Promise<void> {
 	await cover(page).focus();
 	await page.keyboard.press(key);
 	await expect(page.getByTestId('embed-stop')).toHaveAttribute('data-at', String(at));
@@ -157,6 +157,22 @@ test.describe('기준 화면의 CSS 움직임', () => {
 				{ kind: 'CSSAnimation', name: expect.stringContaining('spin'), playState: 'paused', currentTime: at * 1000 }
 			]);
 		}
+	});
+
+	test('건너뛴 자리에서 다음 키를 보내면 애니메이션이 기준 시각에서 다시 흐른다', async ({ page }) => {
+		const frame = await openAt(page, hub, 'motion', 1);
+		expect(await motionsOf(frame)).toEqual([
+			{ kind: 'CSSAnimation', name: expect.stringContaining('spin'), playState: 'paused', currentTime: 1000 }
+		]);
+		// 다음 자리(2)까지 1000ms 를 가고 닿은 뒤에 stop 이 온다
+		await press(page, 'ArrowRight', 2);
+		const [arrived] = await motionsOf(frame);
+		expect(arrived).toMatchObject({ kind: 'CSSAnimation', name: expect.stringContaining('spin'), playState: 'running' });
+		// 기준 시각(1000ms)에서 이동 시간만큼 흘렀으면 2000ms 를 넘는다. 처음(0)부터 다시 흘렀다면 아직 1000ms 언저리다
+		const at = arrived?.currentTime ?? 0;
+		expect(at).toBeGreaterThan(1500);
+		// 닿은 뒤 머무는 동안에도 흐른다
+		await expect.poll(async () => (await motionsOf(frame))[0]?.currentTime ?? 0).toBeGreaterThan(at);
 	});
 });
 

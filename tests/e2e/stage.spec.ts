@@ -4,9 +4,9 @@ import { expect, test, type ConsoleMessage, type Frame, type Page } from '@playw
 import { copyFixtureContent } from '../helpers/content.ts';
 import { startHub, type Hub } from '../helpers/hub.ts';
 
-// 무대가 구간을 올리고 내리는 일. 시험용 내용의 사본에 덱을 써 넣고 그 사본으로 허브를 띄운다(공유 서버는 예제 내용이라 시험용 장면이
-// 없다). 시험용 페이지(/test-pages/embed)의 ?at= 이 덱 메시지의 at 이 되고, 문서 안에서는 Home·End 키로만 옮긴다. 플레이어의 답
-// (stop)이 허브 문서의 embed-stop 에 적힌 것을 도착 신호로 기다린다.
+// 무대가 구간을 올리고 내리는 일과 앞으로 재생의 답. 시험용 내용의 사본에 덱을 써 넣고 그 사본으로 허브를 띄운다(공유 서버는 예제
+// 내용이라 시험용 장면이 없다). 시험용 페이지(/test-pages/embed)의 ?at= 이 덱 메시지의 at 이 되고, 문서 안에서는 Home·End 키로
+// 건너뛰고 다음 키로 앞으로 간다. 플레이어의 답(stop)이 허브 문서의 embed-stop 에 적힌 것을 도착 신호로 기다린다.
 
 type SegmentSpec = { scene: string; props?: Record<string, unknown> };
 
@@ -42,7 +42,7 @@ async function openAt(page: Page, hub: Hub, deck: string, at: number): Promise<F
 }
 
 /** 덮개에 키 하나를 보내고 그 자리의 stop 이 올 때까지 기다린다 */
-async function press(page: Page, key: 'Home' | 'End', at: number): Promise<void> {
+async function press(page: Page, key: 'ArrowRight' | 'Home' | 'End', at: number): Promise<void> {
 	await cover(page).focus();
 	await page.keyboard.press(key);
 	await expect(page.getByTestId('embed-stop')).toHaveAttribute('data-at', String(at));
@@ -53,6 +53,20 @@ async function press(page: Page, key: 'Home' | 'End', at: number): Promise<void>
 const PROBE_SEGMENTS = 5;
 const PROBE_LAST = PROBE_SEGMENTS - 1;
 
+// 앞으로 재생을 보는 덱: css-motion 장면 한 구간에 정지 자리 넷(멈춤점 0.25·0.5·1). 자리 사이를 1000ms 에 간다
+const WALK_DECK = `${JSON.stringify(
+	{
+		v: 1,
+		id: 'walk',
+		title: 'walk 덱',
+		canvas: { w: 1280, h: 720 },
+		theme: 'plain',
+		segments: [{ id: 'only', scene: 'css-motion', sceneVersion: 1, seed: 1, props: { title: '도는 바늘' }, beats: [{ at: 0.25 }, { at: 0.5 }, { at: 1 }] }]
+	},
+	null,
+	2
+)}\n`;
+
 test.describe('무대', () => {
 	let hub: Hub;
 	let cleanup: () => Promise<void>;
@@ -61,6 +75,7 @@ test.describe('무대', () => {
 		const content = await copyFixtureContent();
 		cleanup = content.cleanup;
 		await writeDeck(content.root, 'probe', deckJson('probe', Array.from({ length: PROBE_SEGMENTS }, () => ({ scene: 'webgl-probe' }))));
+		await writeDeck(content.root, 'walk', WALK_DECK);
 		hub = await startHub({ content: content.root, env: { HUB_TEST_PAGES: '1' } });
 	});
 
@@ -199,5 +214,28 @@ test.describe('무대', () => {
 				{ probe: 'blank', connected: false, twoD: true }
 			])
 		);
+	});
+
+	// 다음 키는 건너뛰지 않고 앞으로 간다. 플레이어가 허브 문서에 보낸 답을 모두 적어 두고, 끝 자리까지 간 뒤 Home 으로 돌아와 그 사이
+	// 답을 본다. 정지 자리마다 그 자리에 닿았을 때 stop 이 하나씩, 자리의 차례대로 오고, 모두 처음 덱 메시지의 seq 를 단다
+	test('다음 키로 끝 자리까지 가면 정지 자리마다 stop 이 하나씩 차례대로 온다', async ({ page }) => {
+		await page.addInitScript(() => {
+			if (window !== window.top) return;
+			const replies: unknown[] = [];
+			Object.assign(window, { __playerReplies: replies });
+			window.addEventListener('message', (event) => {
+				const data: unknown = event.data;
+				if (typeof data !== 'object' || data === null || !('type' in data)) return;
+				if (data.type === 'stop' || data.type === 'stop-failed') replies.push(data);
+			});
+		});
+		await openAt(page, hub, 'walk', 0);
+		for (const at of [1, 2, 3]) await press(page, 'ArrowRight', at);
+		await press(page, 'Home', 0);
+		const replies = await page.evaluate(() => Reflect.get(window, '__playerReplies'));
+		const [first] = Array.isArray(replies) ? replies : [];
+		const seq: unknown = typeof first === 'object' && first !== null && 'seq' in first ? first.seq : null;
+		expect(typeof seq).toBe('number');
+		expect(replies).toEqual([0, 1, 2, 3, 0].map((at) => ({ type: 'stop', seq, at })));
 	});
 });
