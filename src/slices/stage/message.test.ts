@@ -789,12 +789,14 @@ describe('플레이어', () => {
 	it('새 세대의 load 는 장면을 올리는 순간에 새 테마의 스타일로 바꾸고, 그 전에는 그리던 장면의 테마 스타일만 효력이 있다', async () => {
 		const timers = manualTimers();
 		const NEXT = '/g/fedcba9876543210';
-		const nextTheme = { ...DEFAULT_THEME, css: `${NEXT}/themes/default/theme-33333333.css`, fonts: [] };
+		const nextTheme = { ...DEFAULT_THEME, css: `${NEXT}/themes/default/theme-33333333.css`, fonts: [`${NEXT}/themes/default/fonts/d1.woff2`] };
 		const shownCss = `${ORIGIN}${DEFAULT_THEME.css}`;
 		const nextCss = `${ORIGIN}${nextTheme.css}`;
 		const sceneCss = `${ORIGIN}${NEXT}/assets/a.css`;
 		const sceneRead = deferred<void>();
 		const atMount: { href: string; theme: string | undefined }[][] = [];
+		// 새 테마의 글꼴을 받을 때: 그 글꼴을 싣는 스타일의 media, 그때 효력이 있는 테마 스타일
+		const atFont: { url: string; media: string | null; effective: { href: string; theme: string | undefined }[] }[] = [];
 		const next = fakeScene('a');
 		const recording = {
 			...next,
@@ -806,13 +808,21 @@ describe('플레이어', () => {
 		const player = startFake(
 			{ [`${ORIGIN}${GEN}/scenes/a.js`]: fakeScene('a'), [`${ORIGIN}${NEXT}/scenes/a.js`]: recording },
 			(link) => (link.href === sceneCss ? sceneRead.promise : Promise.resolve()),
-			{ fontLoaded: async () => {}, after: timers.after }
+			{
+				fontLoaded: async (link, url) => {
+					if (link.href === nextCss) atFont.push({ url, media: link.getAttribute('media'), effective: effectiveThemeStyles() });
+				},
+				after: timers.after
+			}
 		);
 		player.send(loadMessage(1, 'a', `${GEN}/scenes/a.js`, { theme: DEFAULT_THEME }));
 		await settle();
 		player.send(loadMessage(2, 'a', `${NEXT}/scenes/a.js`, { theme: nextTheme, css: [`${NEXT}/assets/a.css`], props: { title: '둘' } }));
 		await settle();
 		expect(effectiveThemeStyles()).toEqual([{ href: shownCss, theme: 'default' }]);
+		// 새 테마의 글꼴은 장면을 올리기 전에, 효력을 막아 읽어 둔 스타일로 받는다
+		expect(atFont).toEqual([{ url: `${ORIGIN}${nextTheme.fonts[0] ?? ''}`, media: 'not all', effective: [{ href: shownCss, theme: 'default' }] }]);
+		expect(atMount).toEqual([]);
 		sceneRead.resolve();
 		await settle();
 		expect(player.replies.at(-1)).toEqual({ type: 'mounted', seq: 2, scene: 'a' });

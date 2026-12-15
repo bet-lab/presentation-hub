@@ -61,15 +61,10 @@ export type ThemeStyles = {
 
 /** prepare 가 정한 테마. 장면을 올리는 순간까지 문서에서 효력이 있는 테마 스타일은 그리던 장면의 것 그대로다 */
 export type PreparedTheme = {
-	/** 건 테마(테마 없이 가면 NoTheme)와 올리기 전에 정해진 알림 */
+	/** 건 테마(테마 없이 가면 NoTheme)와 받지 못한 테마·글꼴의 알림. 글꼴은 이미 한도까지 기다렸다 */
 	readonly outcome: ThemeOutcome;
 	/** 장면을 올리는 그 동기 구간에서, 장면을 mount 하기 바로 앞에 부른다. 읽어 둔 스타일에 효력을 주고 같은 이름의 앞 스타일을 뗀다 */
 	commit(): void;
-	/**
-	 * commit 뒤에 부른다. 효력을 준 뒤에야 기다릴 수 있는 글꼴(같은 이름의 다른 스타일이 걸려 있어 미리 받지 않은 것)을 한도까지 기다려
-	 * 그 알림을 돌려준다. 그런 글꼴이 없으면 빈 목록이다
-	 */
-	lateFonts(signal: AbortSignal): Promise<readonly ThemeNotice[]>;
 	/** 올리지 않고 그만둘 때 부른다. 이 일이 읽어 둔 스타일을 뗀다(더 새 일이 이어받았으면 둔다). 걸려 있는 스타일은 건드리지 않는다 */
 	discard(): void;
 };
@@ -353,12 +348,7 @@ export function createThemeStyles(o: ThemeStyleOptions): ThemeStyles {
 		slot.held = null;
 	};
 
-	const nothing: PreparedTheme = {
-		outcome: new ThemeOutcome(new NoTheme(), []),
-		commit: () => {},
-		lateFonts: () => Promise.resolve([]),
-		discard: () => {}
-	};
+	const nothing: PreparedTheme = { outcome: new ThemeOutcome(new NoTheme(), []), commit: () => {}, discard: () => {} };
 
 	return {
 		async apply(chosen, library, signal) {
@@ -419,24 +409,14 @@ export function createThemeStyles(o: ThemeStyleOptions): ThemeStyles {
 				if (found === null || !found.files.name.is(chosen)) notices.push(new ThemeUnavailable(chosen));
 				if (found === null) return { ...nothing, outcome: new ThemeOutcome(new NoTheme(), notices) };
 				const { files, slot, sheet } = found;
-				const fontNotices = (missing: readonly ChunkUrl[]): ThemeNotice[] => (missing.length > 0 ? [new FontsUnavailable(files.name, missing)] : []);
-				const commit = (): void => reveal(slot, sheet);
-				// 효력을 막아 읽어 둔 스타일의 @font-face 는 문서의 글꼴 목록에 없다. 그 글꼴은 효력을 준 뒤에 기다린다
-				if (sheet.link.media === HELD_MEDIA) {
-					return {
-						outcome: new ThemeOutcome(files.name, notices),
-						commit,
-						lateFonts: (late) => waitFonts(sheet, files.fonts, late).then(fontNotices),
-						discard: drop
-					};
-				}
+				// 효력을 막아 읽어 둔 스타일의 글꼴도 지금 기다린다(fontLoaded 가 그 스타일의 글꼴을 문서 밖에서 받는다. themeFontLoaded)
 				const missing = await waitFonts(sheet, files.fonts, signal);
 				if (signal.aborted) {
 					drop();
 					return nothing;
 				}
-				notices.push(...fontNotices(missing));
-				return { outcome: new ThemeOutcome(files.name, notices), commit, lateFonts: () => Promise.resolve([]), discard: drop };
+				if (missing.length > 0) notices.push(new FontsUnavailable(files.name, missing));
+				return { outcome: new ThemeOutcome(files.name, notices), commit: () => reveal(slot, sheet), discard: drop };
 			} catch (error) {
 				drop();
 				throw error;
@@ -477,15 +457,42 @@ const URL_IN_SRC = /url\(\s*(?:"([^"]*)"|'([^']*)'|([^)\s]*))\s*\)/g;
  * @font-face 규칙과 같은 서술자로 만든 FontFace. 문서에 더하지 않고 받지도 않는다(받기는 load() 를 불러야 시작한다).
  * 규칙의 서술자 글을 엔진이 FontFace 에 적는 꼴(굵기의 normal 과 400 등)로 맞추는 데만 쓴다.
  */
-const probeOf = (rule: CSSFontFaceRule): FontFace => {
+const probeOf = (rule: CSSFontFaceRule): FontFace => faceOf(rule, rule.style.getPropertyValue('src').trim());
+
+/** @font-face 규칙과 같은 서술자로, 원천만 source 로 바꾼 FontFace. 문서에 더하지 않는다 */
+const faceOf = (rule: CSSFontFaceRule, source: string): FontFace => {
 	const get = (name: string): string => rule.style.getPropertyValue(name).trim();
 	const descriptors: FontFaceDescriptors = {};
 	if (get('font-style') !== '') descriptors.style = get('font-style');
 	if (get('font-weight') !== '') descriptors.weight = get('font-weight');
 	if (get('font-stretch') !== '') descriptors.stretch = get('font-stretch');
 	if (get('unicode-range') !== '') descriptors.unicodeRange = get('unicode-range');
-	return new FontFace(unquote(get('font-family')), get('src'), descriptors);
+	return new FontFace(unquote(get('font-family')), source, descriptors);
 };
+
+/** 효력을 막아 읽어 둔 테마 CSS(link)마다, 문서 밖의 FontFace 로 다 받은 @font-face 의 서술자 열쇠 */
+const heldReceived = new WeakMap<HTMLLinkElement, Set<string>>();
+
+/**
+ * 효력을 막아 읽어 둔 테마 CSS(link)의 글꼴 파일 url 을 받는다. 그 스타일의 @font-face 는 문서의 글꼴 목록에 없다(효력을 준 뒤에도
+ * WebKit 은 다음 그리기 전까지 넣지 않는다). 그래서 src 에 url 이 있는 규칙마다 같은 서술자로 원천이 그 파일 하나인 FontFace 를 만들어,
+ * 문서에 더하지 않고 받는다. 문서의 글꼴은 바뀌지 않는다(그리던 장면의 글꼴 그대로다). 효력을 준 뒤 그 스타일의 FontFace 는 같은 주소를
+ * 다시 받는다. 판정은 themeFontLoaded 와 같다
+ */
+function heldFontLoaded(link: HTMLLinkElement, sheet: CSSStyleSheet, base: string, url: string): Promise<void> {
+	const faces: { key: string; face: FontFace }[] = [];
+	for (const rule of Array.from(sheet.cssRules)) {
+		if (!(rule instanceof CSSFontFaceRule) || !sourcesOf(rule, base).includes(url)) continue;
+		const face = faceOf(rule, `url(${JSON.stringify(url)})`);
+		faces.push({ key: fontFaceKey(face), face });
+	}
+	if (faces.length === 0) return Promise.reject(new Error(`이 글꼴 파일을 싣는 @font-face 를 찾지 못했다: ${url}`));
+	const received = heldReceived.get(link) ?? new Set<string>();
+	heldReceived.set(link, received);
+	return Promise.allSettled(faces.map(({ key, face }) => face.load().then(() => received.add(key)))).then((results) => {
+		if (results.some((result) => result.status === 'rejected')) throw new Error(`이 글꼴 파일을 싣는 FontFace 를 받지 못했다: ${url}`);
+	});
+}
 
 /** @font-face 규칙의 src 에 적힌 url 들(절대 주소) */
 const sourcesOf = (rule: CSSFontFaceRule, base: string): string[] =>
@@ -502,6 +509,7 @@ export function themeFontLoaded(link: HTMLLinkElement, url: string): Promise<voi
 	const sheet = link.sheet;
 	if (sheet === null) return Promise.reject(new Error(`테마 스타일이 읽히지 않았다: ${link.href}`));
 	const base = sheet.href ?? link.href;
+	if (link.media === HELD_MEDIA) return heldFontLoaded(link, sheet, base, url);
 	const keys = new Set<string>();
 	for (const rule of Array.from(sheet.cssRules)) {
 		if (!(rule instanceof CSSFontFaceRule)) continue;
@@ -527,12 +535,17 @@ export function dropThemeFonts(link: HTMLLinkElement, urls: readonly string[]): 
 	const sheet = link.sheet;
 	if (sheet === null || urls.length === 0) return;
 	const base = sheet.href ?? link.href;
-	// 서술자 열쇠마다 그 열쇠의 FontFace 를 모두 받았는지
+	// 서술자 열쇠마다 그 열쇠의 FontFace 를 모두 받았는지. 효력을 막아 읽어 둔 스타일은 문서 밖에서 받은 것으로 본다(문서의 같은 열쇠는
+	// 그리던 장면의 스타일의 것이다)
 	const received = new Map<string, boolean>();
-	link.ownerDocument.fonts.forEach((face) => {
-		const key = fontFaceKey(face);
-		received.set(key, (received.get(key) ?? true) && face.status === 'loaded');
-	});
+	if (link.media === HELD_MEDIA) {
+		for (const key of heldReceived.get(link) ?? []) received.set(key, true);
+	} else {
+		link.ownerDocument.fonts.forEach((face) => {
+			const key = fontFaceKey(face);
+			received.set(key, (received.get(key) ?? true) && face.status === 'loaded');
+		});
+	}
 	for (let i = sheet.cssRules.length - 1; i >= 0; i--) {
 		const rule = sheet.cssRules.item(i);
 		if (!(rule instanceof CSSFontFaceRule) || !sourcesOf(rule, base).some((url) => urls.includes(url))) continue;

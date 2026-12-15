@@ -288,9 +288,7 @@ export function createPlayer(o: PlayerOptions): Player {
 			const mine: Placed = { mounted: mountOrRemove(frame, prepared, load), frame, links: prepared.links };
 			placed = mine;
 			shown = mine;
-			const settled = settleOn(Promise.resolve(mine.mounted.ready));
-			if (theme !== null) notices = [...notices, ...(await theme.lateFonts(signal))];
-			const result = await settled;
+			const result = await settleOn(Promise.resolve(mine.mounted.ready));
 			if (signal.aborted) return;
 			// 준비 약속이 거절되면 이 일이 올린 장면을 거둔다. 더 새 일이 이미 갈아 끼웠거나 닫았으면 할 일이 없다
 			answerSettle(result, answer, mountedJson(target), (text) => failedJson(target, text), () => {

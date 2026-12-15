@@ -226,6 +226,36 @@ describe('받지 못한 글꼴의 기억과 한도의 규칙 떼기', () => {
 		expect(world.asked).toEqual(['e.woff2']);
 	});
 
+	it('효력을 막아 읽어 둔 테마 CSS 의 글꼴은 문서 밖의 FontFace 로 그 파일만 받고, 한도의 규칙 떼기도 그것으로 판정한다', async () => {
+		vi.stubGlobal('CSSFontFaceRule', FakeFontFaceRule);
+		// 문서의 글꼴 목록에는 같은 서술자의, 그리던 장면의 FontFace 가 다 받은 채 있다(앞 세대의 테마 CSS)
+		const faces = [docFace('400', 'loads'), docFace('700', 'loads')];
+		for (const f of faces) await f.load();
+		Object.defineProperty(document, 'fonts', { configurable: true, value: { forEach: (f: (face: DocFace) => void) => faces.forEach((face) => f(face)) } });
+		// 문서 밖의 FontFace: 만든 것(가족, 원천)을 적고, a 는 받고 b 는 끝나지 않는다
+		const made: string[] = [];
+		function HeldFontFace(family: string, source: string, d: Descriptors = {}) {
+			made.push(`${family} ${d.weight ?? 'normal'} ${source}`);
+			return { ...ProbeFontFace(family, source, d), load: () => (source.includes('b.woff2') ? new Promise(() => {}) : Promise.resolve()) };
+		}
+		vi.stubGlobal('FontFace', HeldFontFace);
+		const sheet = fakeSheet([rule('400', ['a.woff2']), rule('700', ['b.woff2'])]);
+		const link = document.createElement('link');
+		link.media = 'not all';
+		link.href = '/g/fedcba9876543210/themes/brand/theme-22222222.css';
+		Object.defineProperty(link, 'sheet', { configurable: true, value: sheet });
+		const a = new URL('/g/fedcba9876543210/themes/brand/fonts/a.woff2', location.href).href;
+		const b = new URL('/g/fedcba9876543210/themes/brand/fonts/b.woff2', location.href).href;
+
+		await expect(themeFontLoaded(link, a)).resolves.toBeUndefined();
+		expect(made).toEqual([`brand__a 400 url(${JSON.stringify(a)})`]);
+		void themeFontLoaded(link, b);
+		await settleFonts();
+		// b 는 한도까지 오지 않았다. 문서의 700 FontFace(앞 세대의 것)가 다 받았어도 이 스타일의 700 규칙은 뗀다
+		dropThemeFonts(link, [b]);
+		expect(sheet.weights()).toEqual(['400']);
+	});
+
 	it('그만둔 기다림에서 판정이 나지 않은 파일은 다음에 다시 기다린다', async () => {
 		const world = fontWorld([rule('400', ['f.woff2'])], [docFace('400', 'never')], ['f.woff2']);
 		await world.applyAborted();
