@@ -217,7 +217,9 @@ describe('금지 API', () => {
 			'const b = (n: string) => import(`./parts/${n}.ts`)',
 			"const c = Reflect.get(target, 'value')",
 			// 타입 멤버의 이름은 부르는 것이 아니다
-			'type T = { eval: number; setTimeout(): void }'
+			'type T = { eval: number; setTimeout(): void }',
+			// 골라 부를 함수를 객체에 담아 그 객체에서 꺼내는 것은 계산한 이름으로 전역 객체를 읽는 것이 아니다
+			"const ops = { sin: Math.sin, cos: Math.cos }; const pick = (op: 'sin' | 'cos') => ops[op](1)"
 		].join(';\n');
 		expect(await inTs(code), '.ts').toEqual({ apis: [] });
 		expect(await inSvelte(code), 'Svelte').toEqual({ apis: [] });
