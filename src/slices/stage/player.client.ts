@@ -55,8 +55,8 @@ import { createThemeStyles, dropThemeFonts, themeFontLoaded, type PreparedTheme 
 // 플레이어. 문서의 모드(부트 값)가 embed 면 부모 창(허브 화면)이 보낸 메시지를 받아 번호를 보고 load 길과 덱 길로 나눈다.
 // present·capture 면 부모 창의 메시지를 듣지도 답하지도 않고, 부트 값의 덱으로 시작한다(present.client.ts). 덱과 이동에 생긴 일은
 // 어느 모드에서나 캡처 창구(capture.client.ts)에 알린다.
-// load 는 장면 하나를 이 파일에서 올린다. load 가 테마를 실었으면 덱 길과 같은 테마 장치(theme.client.ts)로 그 테마를 걸고, 싣지
-// 않았으면 테마 없이 올린다. deck·key·theme 은 덱 길(deck-player.client.ts)이 재생에 넣어 그린다.
+// load 는 장면 하나를 이 파일에서 올린다. load 가 테마를 실었으면 덱 길과 같은 테마 장치(theme.client.ts)로 그 테마를 읽어 두고
+// 장면을 올리는 순간에 바꿔 걸며, 싣지 않았으면 테마 없이 올린다. deck·key·theme 은 덱 길(deck-player.client.ts)이 재생에 넣어 그린다.
 // 일의 번호와 그만두기(begin), 준비됨(settle)은 이 파일이 가지고 덱 길에 넘긴다. 장면 청크를 부르는 계산한 import() 는 이 파일의
 // startPlayer 한 곳에만 있고, 두 길은 그것을 importChunk 로 받는다.
 // 가장 큰 seq 의 메시지만 화면에 올리고, 늦게 끝난 앞 일의 결과와 답은 버린다. 닫은 뒤에는 아무것도 올리지 않고 답하지 않는다.
@@ -400,7 +400,7 @@ function linkLoaded(link: HTMLLinkElement): Promise<void> {
 
 /**
  * 플레이어 문서의 진입점이 부른다. 장면 청크는 이 한 곳의 import() 로 불러온다. 부트 값을 읽고(틀리면 던진다), 창과 문서로
- * 효과 묶음(시계, 타이머, 프레임, 가시성, 글꼴 준비)을 만들어 넘긴다. 테마 글꼴은 문서의 글꼴 목록으로 기다린다.
+ * 효과 묶음(시계, 타이머, 프레임, 가시성, 글꼴 준비)을 만들어 넘긴다. 테마 글꼴은 문서의 글꼴 목록으로 기다린다(효력을 막아 읽어 둔 스타일의 글꼴은 theme.client.ts 가 문서 밖에서 받는다).
  * ports 는 배선이 넘긴 timeline·playback 의 함수와 매체 해석기(media)다. 캡처 창구(window.__deck)는 모드와 상관없이 창에 둔다.
  * 돌려준 linkSource 를 배선이 presenter-link 에 넘기고, 그것이 읽은 해시의 자리와 해시에 적는 함수로 start 를 부른다. 발표·캡처
  * 문서는 start 에서 부트 값의 덱을 열고, embed 문서는 부모 창의 메시지를 기다린다.
