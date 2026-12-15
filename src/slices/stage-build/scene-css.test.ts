@@ -215,7 +215,11 @@ describe('sceneCssProblems', () => {
 				'.root :global { .y& p { color: red; } }',
 				'.root :global { .y& + p { color: red; } }',
 				// :global() 블록 안의 규칙에는 범위가 붙는다(body.svelte-… .root .x + p.svelte-…)
-				'.root :global(.x) { body & + p { color: red; } }'
+				'.root :global(.x) { body & + p { color: red; } }',
+				// & 를 다른 선택자와 묶거나 부정하면 장면 요소라는 보장이 없다(:is(.root, p), :not(.root))
+				'.root :global { :is(&, p) { color: red; } }',
+				'.root :global { :not(&) { color: red; } }',
+				'.root :global { :where(&) p { color: red; } }'
 			)
 		);
 		expect(brief(check(sheet))).toEqual([
@@ -235,7 +239,9 @@ describe('sceneCssProblems', () => {
 			['global', ':global .a', 26],
 			['global', 'body :is(.root :global) + p', 27],
 			['global', 'body :is(.root :global) ~ p', 28],
-			['global', '.y:is(.root :global) + p', 30]
+			['global', '.y:is(.root :global) + p', 30],
+			['global', ':is(:is(.root :global), p)', 32],
+			['global', ':not(:is(.root :global))', 33]
 		]);
 	});
 

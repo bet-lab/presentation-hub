@@ -142,6 +142,7 @@ const GLOBAL_KEYFRAMES_PREFIX = '-global-';
 /** Svelte 가 범위를 붙이지 않는 의사 클래스. 문서의 뿌리와 그림자 뿌리의 주인을 고른다 */
 const DOCUMENT_PSEUDOS = [':root', ':host', ':host-context'];
 const SIBLING_COMBINATORS = ['+', '~'];
+const PARENT_WRAPPERS = [':is', ':where'];
 
 /**
  * 한 장면의 장면 CSS 문제를 모두 모은다. 첫 문제에서 멈추지 않는다.
@@ -377,6 +378,19 @@ export function sceneCssProblems(
 		part instanceof FunctionalPseudoPart &&
 		part.name !== GLOBAL_PSEUDO &&
 		part.selectors.some((inner) => inner.compounds.some((c) => c.parts.some((p) => isBareGlobal(p) || holdsBareGlobal(p))));
+	/**
+	 * 중첩을 펼쳐 바깥 선택자(&)만 감싼 :is()·:where(). 인자가 선택자 하나이고, 그 선택자가 괄호 없는 :global 을 바로 두거나 이런
+	 * 감싸개 하나뿐이다(:is(.root :global), :where(:is(.root :global))). 이것이 든 복합 선택자는 & 가 고르는 장면 요소다.
+	 * :is(&, p) 처럼 다른 선택자와 묶거나 :not(&) 처럼 부정하면 그 보장이 없다
+	 */
+	const wrapsParent = (part: SimplePart): boolean => {
+		if (!(part instanceof FunctionalPseudoPart) || !PARENT_WRAPPERS.includes(part.name)) return false;
+		const [only, ...others] = part.selectors;
+		if (only === undefined || others.length > 0) return false;
+		if (only.compounds.some((c) => c.parts.some(isBareGlobal))) return true;
+		const [compound, ...more] = only.compounds;
+		return compound !== undefined && more.length === 0 && compound.parts.some(wrapsParent);
+	};
 	/** 두 결합자 가운데 장면 밖으로 더 넓게 닿는 쪽. 형제(+, ~)가 있으면 그것이고, 맨 앞(null)이면 맨 앞이다 */
 	const wider = (first: string | null, second: string | null): string | null => {
 		if (first === null || second === null) return null;
@@ -402,7 +416,9 @@ export function sceneCssProblems(
 		const blockAt = selector.compounds.findIndex((compound) => compound.parts.some(holdsBareGlobal));
 		let rest: 'global' | null = blockAt === -1 ? null : 'global';
 		const sceneAt = (compound: CompoundSelector, index: number): boolean =>
-			index === blockAt ? !compound.parts.some(isDocumentPart) : rest === null && !isUnscoped(compound);
+			index === blockAt
+				? compound.parts.some(wrapsParent) && !compound.parts.some(isDocumentPart)
+				: rest === null && !isUnscoped(compound);
 		selector.compounds.forEach((compound, index) => {
 			const own = index === 0 ? null : (selector.combinators[index - 1]?.symbol.trim() ?? '');
 			let combinator = carried === null ? own : wider(carried.combinator, own);
