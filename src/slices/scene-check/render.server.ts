@@ -143,11 +143,15 @@ const overflowsInPage = ({ w, h }: { w: number; h: number }): string | string[] 
 	// 글자 상자(인라인 조각이나 글 마디가 한 줄에서 차지하는 상자) 하나에서 꼭 보여야 하는 세로 띠. 글자 상자는 글꼴이 정해 줄
 	// 상자보다 위아래로 조금 크다(64px 글자에 76px. 줄 70.4px 이면 위아래로 3px 씩 나간다). 줄 높이를 정한 글은 줄 높이와 글자 크기
 	// 가운데 큰 것만큼의 가운데 띠가 보이면 글자가 잘리지 않은 것으로 본다. 줄 높이가 normal 이면 줄 상자가 곧 글자 상자라 전부가
-	// 보여야 한다. 곧게 서지 않은 것(whole)도 전부로 본다. 자리는 기준 상자의 위에서 잰 논리 캔버스 px 다
-	const band = (rect: DOMRect, style: CSSStyleDeclaration, whole: boolean): { top: number; bottom: number } => {
+	// 보여야 한다. 곧게 서지 않은 것(whole)도 전부로 본다. 자리는 기준 상자의 위에서 잰 논리 캔버스 px 다.
+	// 계산된 줄 높이와 글자 크기는 확대·축소(CSS zoom)하기 전의 값이고 화면의 글자 상자는 한 뒤의 값이라, 그 글에 걸린 배율(zoom:
+	// 그 요소와 조상의 zoom 을 모두 곱한 currentCSSZoom)을 곱해 견준다. 2 배로 키운 64px 글은 128px 의 띠가 보여야 한다
+	const band = (rect: DOMRect, style: CSSStyleDeclaration, whole: boolean, zoom: number): { top: number; bottom: number } => {
 		const height = rect.height / scale;
 		const kept =
-			whole || style.lineHeight === 'normal' ? height : Math.max(Number.parseFloat(style.lineHeight), Number.parseFloat(style.fontSize));
+			whole || style.lineHeight === 'normal'
+				? height
+				: zoom * Math.max(Number.parseFloat(style.lineHeight), Number.parseFloat(style.fontSize));
 		const slack = Math.max(0, (height - kept) / 2);
 		return { top: (rect.top - box.top) / scale + slack, bottom: (rect.bottom - box.top) / scale - slack };
 	};
@@ -166,7 +170,7 @@ const overflowsInPage = ({ w, h }: { w: number; h: number }): string | string[] 
 		const whole = !upright(el);
 		return [...el.getClientRects()].some((rect) => {
 			if (rect.width <= 0 || rect.height <= 0) return false;
-			const kept = band(rect, style, whole);
+			const kept = band(rect, style, whole, el.currentCSSZoom);
 			return kept.top < -0.5 || kept.bottom > h + 0.5;
 		});
 	};
@@ -219,7 +223,8 @@ const overflowsInPage = ({ w, h }: { w: number; h: number }): string | string[] 
 		const style = getComputedStyle(el);
 		const fontSize = Number.parseFloat(style.fontSize);
 		const lineHeight = style.lineHeight === 'normal' ? fontSize * 1.2 : Number.parseFloat(style.lineHeight);
-		const lines = linesOf(nodes, lineHeight);
+		// 글 조각의 자리는 확대·축소한 뒤의 것이라, 줄을 가르는 높이도 상자의 배율을 곱한 줄 높이로 견준다
+		const lines = linesOf(nodes, lineHeight * el.currentCSSZoom);
 		const wide = el.scrollWidth > el.clientWidth + 1;
 		// 잘라 내지 않는 상자는 세로로 1px 넘게 넘치면 넘침이다. 다만 상자가 글의 줄 상자를 모두 담고(줄 수 × 줄 높이, 반올림에 1px)
 		// 넘친 것이 글자 크기의 절반 이하면 둔다: 줄 높이를 글자보다 좁게 잡은 제목은 글자의 상자가 마지막 줄 상자를 조금 넘을 뿐 잘리거나
@@ -232,16 +237,18 @@ const overflowsInPage = ({ w, h }: { w: number; h: number }): string | string[] 
 		// 가장자리(안여백 상자) 안에 드는지를 잰다(반올림에 1px). 위 안여백이 줄을 민 상자(줄 72px, 상자 72 가운데 안여백 24), 글자가
 		// 줄보다 큰 상자(글자 80px·줄 48px, 상자 48), 글꼴이 정한 줄보다 낮은 상자(글자 48px·줄 normal 약 58, 상자 50), 앞에 놓인
 		// 블록이 글을 민 상자는 걸린다. 줄 높이를 글자보다 조금 넓게 잡은 상자(글자 64px·줄 70.4px, 상자 70.4), 큰 수 옆에 작은 단위를
-		// 둔 한 줄, 글은 다 보이고 장식만 가장자리를 넘는 상자는 든다. 안여백 상자의 가장자리라 overflow 가 hidden 이든 clip 이든 같다
+		// 둔 한 줄, 글은 다 보이고 장식만 가장자리를 넘는 상자는 든다. 안여백 상자의 가장자리라 overflow 가 hidden 이든 clip 이든 같다.
+		// 계산된 테두리 두께도 확대·축소하기 전의 값이라 상자의 배율을 곱하고, 띠는 글 마디를 둔 요소의 배율로 잰다
 		const clips = style.overflowY !== 'visible';
 		const cutsText = (): boolean => {
 			const rect = el.getBoundingClientRect();
-			const top = (rect.top - box.top) / scale + Number.parseFloat(style.borderTopWidth);
-			const bottom = (rect.bottom - box.top) / scale - Number.parseFloat(style.borderBottomWidth);
+			const top = (rect.top - box.top) / scale + Number.parseFloat(style.borderTopWidth) * el.currentCSSZoom;
+			const bottom = (rect.bottom - box.top) / scale - Number.parseFloat(style.borderBottomWidth) * el.currentCSSZoom;
 			return nodes.some((node) => {
-				const written = node.parentElement === null ? style : getComputedStyle(node.parentElement);
+				const holder = node.parentElement ?? el;
+				const written = getComputedStyle(holder);
 				return fragmentsOf(node).some((fragment) => {
-					const kept = band(fragment, written, false);
+					const kept = band(fragment, written, false, holder.currentCSSZoom);
 					return kept.top < top - 1 || kept.bottom > bottom + 1;
 				});
 			});
