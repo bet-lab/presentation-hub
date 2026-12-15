@@ -297,12 +297,14 @@ const themeLinks = (): { href: string; theme: string | undefined }[] =>
 		theme: l.dataset.themeStyle
 	}));
 
+/** 보이는 구간의 테마 뿌리. 구간마다 무대(.ph-stage)가 하나이고 그 하나뿐인 자식이 테마 뿌리다. 보이는 무대는 하나다 */
 const themeRoot = (root: HTMLElement): HTMLElement => {
-	const stages = root.querySelectorAll(':scope > .ph-stage');
-	expect(stages).toHaveLength(1);
-	const theme = stages[0]?.firstElementChild;
+	const stages = [...root.querySelectorAll(':scope > .ph-stage')];
+	for (const stage of stages) expect(stage.children).toHaveLength(1);
+	const shown = stages.filter((stage) => !stage.hasAttribute('inert'));
+	expect(shown).toHaveLength(1);
+	const theme = shown[0]?.firstElementChild;
 	if (!(theme instanceof HTMLElement) || theme.className !== 'ph-theme') throw new Error('테마 뿌리가 없다');
-	expect(stages[0]?.children).toHaveLength(1);
 	return theme;
 };
 
@@ -317,7 +319,8 @@ describe('deck 그리기', () => {
 		expect(h.expandCalls).toEqual([[DECK, METAS]]);
 		expect(h.expandCalls[0]?.[0]).toBe(DECK);
 		expect(h.replies).toEqual([{ type: 'stop', seq: 4, at: 1 }]);
-		// 정지 자리 1: 구간 0 의 장면 a, 진행도 0.5, 기준 시각 0.8초. 멈춰 선 기준 화면(active), 허브에 넣은 플레이어(edit)
+		// 정지 자리 1: 구간 0 의 장면 a, 진행도 0.5, 기준 시각 0.8초. 멈춰 선 기준 화면(active), 허브에 넣은 플레이어(edit).
+		// 다음 구간 1(장면 b)은 그 첫 정지 자리(2)의 기준 화면으로 숨겨 띄운다(idle)
 		expect(h.mounts).toEqual([
 			{
 				label: 'a',
@@ -328,6 +331,19 @@ describe('deck 그리기', () => {
 					phase: 'active',
 					mode: 'edit',
 					seed: 11,
+					canvas: { width: 1280, height: 800 }
+				},
+				theme: 'brand'
+			},
+			{
+				label: 'b',
+				input: {
+					progress: 1,
+					time: 2.25,
+					props: { title: '둘' },
+					phase: 'idle',
+					mode: 'edit',
+					seed: 22,
 					canvas: { width: 1280, height: 800 }
 				},
 				theme: 'brand'
@@ -788,11 +804,12 @@ describe('deck 의 실패', () => {
 		]);
 	});
 
-	it('그 구간의 장면이 scenes 에 없거나 올라오지 못하면 stop-failed 로 답한다', async () => {
+	it('그 구간의 장면이 scenes 에 없으면 장면 id 를 적은 상자를 그리고 stop 으로, 장면 청크가 올라오지 못하면 stop-failed 로 답한다', async () => {
 		const h = start();
 		h.send(deckMessage(1, { at: 2, scenes: { a: { js: `${GEN}/scenes/a.js`, css: [] } } }));
 		await flush();
-		expect(h.replies).toEqual([{ type: 'stop-failed', seq: 1, at: 2, message: '정지 자리 2 의 장면 b 가 deck 메시지의 scenes 에 없다' }]);
+		expect(h.replies).toEqual([{ type: 'stop', seq: 1, at: 2 }]);
+		expect(themeRoot(h.root).textContent).toBe('장면 b 가 없습니다');
 		// 그 장면의 청크를 불러오지 못한다
 		h.send(deckMessage(2, { at: 2, scenes: { b: { js: `${GEN}/scenes/missing.js`, css: [] } } }));
 		await flush();
@@ -822,6 +839,7 @@ describe('deck 의 실패', () => {
 });
 
 const key = (code: string, shiftKey = false) => ({ type: 'key', code, shiftKey });
+const isUpdate = (u: unknown): u is { label: string; input: Input } => typeof u === 'object' && u !== null && 'label' in u && 'input' in u;
 const stops = (replies: unknown[]): unknown[] =>
 	replies.filter((r) => typeof r === 'object' && r !== null && 'type' in r && r.type === 'stop');
 
@@ -849,14 +867,31 @@ describe('key: 정지 자리 건너뛰기', () => {
 			expect(themeRoot(h.root).dataset.theme).toBe('brand');
 		}
 		expect(stops(h.replies)).toHaveLength(1 + steps.length);
-		// 자리를 옮겨도 덱은 다시 펴지 않는다. 같은 구간 안의 자리(ArrowRight 로 1, ArrowUp 으로 0, Space 로 1: 모두 구간 0 의 장면 a)는
-		// 다시 올리지 않고 그 자리의 입력으로 update 한다. 구간이 바뀌는 여섯 번은 다시 올린다
+		// 자리를 옮겨도 덱은 다시 펴지 않는다. 구간이 둘뿐이라 처음에 두 구간을 다 띄우고, 그 뒤로는 다시 올리지 않는다.
+		// 지금 구간은 그 자리의 입력으로 update 하고, 다른 구간은 입력이 바뀔 때만(지금 구간에서 앞뒤 구간이 될 때) update 한다
 		expect(h.expandCalls).toHaveLength(1);
-		expect(h.mounts).toHaveLength(7);
-		expect(h.updates).toEqual([
-			{ label: 'a', input: expect.objectContaining({ progress: 0.5, time: 0.8 }) },
-			{ label: 'a', input: expect.objectContaining({ progress: 0, time: 0 }) },
-			{ label: 'a', input: expect.objectContaining({ progress: 0.5, time: 0.8 }) }
+		expect(h.mounts).toHaveLength(2);
+		const A_HERE = ['a', 0.5, 0.8, 'active'];
+		const A_FIRST = ['a', 0, 0, 'active'];
+		const A_BEFORE = ['a', 0.5, 0.8, 'idle'];
+		const B_HERE = ['b', 1, 2.25, 'active'];
+		const B_NEXT = ['b', 1, 2.25, 'idle'];
+		expect(h.updates.map((u) => (isUpdate(u) ? [u.label, u.input.progress, u.input.time, u.input.phase] : u))).toEqual([
+			A_HERE,
+			A_BEFORE,
+			B_HERE,
+			A_HERE,
+			B_NEXT,
+			A_FIRST,
+			A_HERE,
+			A_BEFORE,
+			B_HERE,
+			A_HERE,
+			B_NEXT,
+			A_BEFORE,
+			B_HERE,
+			A_FIRST,
+			B_NEXT
 		]);
 	});
 
@@ -900,7 +935,8 @@ describe('key: 정지 자리 건너뛰기', () => {
 		h.send({ type: 'theme', theme: '../evil' });
 		await flush();
 		expect(h.replies).toEqual([{ type: 'stop', seq: 1, at: 0 }]);
-		expect(h.mounts).toHaveLength(1);
+		// 지금 구간 a 와 다음 구간 b 를 한 번씩 올렸을 뿐이다
+		expect(h.mounts).toHaveLength(2);
 	});
 
 	it('load 가 오거나 deck 이 거절되면 덱이 없어져 key 를 버린다', async () => {
@@ -935,41 +971,39 @@ describe('key: 정지 자리 건너뛰기', () => {
 
 	it('자리를 그리는 사이 다음 key 가 오면 앞 자리는 답하지 않고 마지막 key 의 자리만 답한다. 커서는 key 마다 바로 옮긴다', async () => {
 		const held = deferred<void>();
-		let hold = false;
-		const h = start({ styleLoaded: (link) => (hold && link.href.endsWith('/a.css') ? held.promise : Promise.resolve()) });
+		const h = start({ styleLoaded: (link) => (link.href.endsWith('/a.css') ? held.promise : Promise.resolve()) });
+		// 정지 자리 2(구간 1 의 장면 b)를 그리려면 앞 구간의 장면 a 도 올린다. a 의 스타일을 기다리는 사이 key 가 둘 온다.
+		// 일마다 a 의 스타일을 다시 걸고 기다린다
 		h.send(deckMessage(1, { at: 2 }));
 		await flush();
-		hold = true;
-		// 구간 1 의 장면 b 에서 구간 0 으로 가므로 장면 a 를 올린다. 둘 다 a 의 스타일을 기다린다
 		h.send(key('ArrowLeft'));
 		await flush();
 		h.send(key('ArrowLeft'));
 		await flush();
 		held.resolve();
 		await flush();
-		expect(h.replies).toEqual([
-			{ type: 'stop', seq: 1, at: 2 },
-			{ type: 'stop', seq: 1, at: 0 }
-		]);
+		expect(h.replies).toEqual([{ type: 'stop', seq: 1, at: 0 }]);
 		expect(themeRoot(h.root).textContent).toBe('a:하나');
-		// 앞 key 가 기다리던 장면 스타일은 뗐다. 남은 것은 마지막 key 가 건 하나다
+		// 앞 일들이 기다리던 장면 스타일은 뗐다. 남은 것은 마지막 key 가 건 하나다
 		expect(document.head.querySelectorAll('link[data-scene-style="a"]')).toHaveLength(1);
 		expect(h.mounts).toEqual([
-			expect.objectContaining({ label: 'b' }),
-			expect.objectContaining({ label: 'a', input: expect.objectContaining({ progress: 0, time: 0 }) })
+			expect.objectContaining({ label: 'a', input: expect.objectContaining({ progress: 0, time: 0, phase: 'active' }) }),
+			expect.objectContaining({ label: 'b', input: expect.objectContaining({ phase: 'idle' }) })
 		]);
 	});
 
 	it('그리던 자리가 stop-failed 여도 덱은 남아 key 로 다른 자리로 간다', async () => {
 		const h = start();
-		h.send(deckMessage(1, { at: 2, scenes: { a: { js: `${GEN}/scenes/a.js`, css: [] } } }));
+		h.send(deckMessage(1, { at: 2, scenes: { a: { js: `${GEN}/scenes/a.js`, css: [] }, b: { js: `${GEN}/scenes/missing.js`, css: [] } } }));
 		await flush();
 		h.send(key('Home'));
 		await flush();
+		// 다음 구간 b 를 불러오지 못해도 지금 자리의 답은 그대로다(그 구간만 띄우지 않는다)
 		expect(h.replies).toEqual([
-			{ type: 'stop-failed', seq: 1, at: 2, message: '정지 자리 2 의 장면 b 가 deck 메시지의 scenes 에 없다' },
+			{ type: 'stop-failed', seq: 1, at: 2, message: expect.stringContaining('없는 청크') },
 			{ type: 'stop', seq: 1, at: 0 }
 		]);
+		expect(themeRoot(h.root).textContent).toBe('a:하나');
 	});
 });
 
@@ -1025,7 +1059,8 @@ describe('같은 구간 안의 이동과 CSS 움직임', () => {
 			{ type: 'stop', seq: 1, at: 1 },
 			{ type: 'stop', seq: 1, at: 0 }
 		]);
-		expect(h.mounts).toHaveLength(1);
+		// 지금 구간 a 와 다음 구간 b 를 처음에 한 번씩 올렸고, 입력이 바뀐 a 만 update 한다
+		expect(h.mounts).toHaveLength(2);
 		expect(h.updates).toEqual([
 			{
 				label: 'a',
@@ -1045,7 +1080,7 @@ describe('같은 구간 안의 이동과 CSS 움직임', () => {
 		expect(themeRoot(h.root).querySelector('p')).toBe(before);
 	});
 
-	it('구간이 바뀌거나, 건 테마가 바뀌거나, 새 deck 이 오면 같은 구간이어도 다시 올린다', async () => {
+	it('건 테마가 바뀌거나 새 deck 이 오면 구간을 다시 올리고, 구간만 바뀌면 띄워 둔 구간을 update 한다', async () => {
 		const h = start();
 		h.send(deckMessage(1, { at: 2 }));
 		await flush();
@@ -1061,13 +1096,20 @@ describe('같은 구간 안의 이동과 CSS 움직임', () => {
 			{ type: 'stop', seq: 1, at: 0 },
 			{ type: 'stop', seq: 2, at: 1 }
 		]);
+		// 처음 deck 이 두 구간을 올리고, 테마를 바꾸면 두 구간을 그 테마로, 새 deck 이 오면 그 덱의 테마로 다시 올린다
 		expect(h.mounts.map((m) => (typeof m === 'object' && m !== null ? Reflect.get(m, 'theme') : null))).toEqual([
 			'brand',
 			'brand',
 			'default',
+			'default',
+			'brand',
 			'brand'
 		]);
-		expect(h.updates).toEqual([]);
+		// 구간 1 에서 구간 0 으로 간 Home 은 띄워 둔 두 구간을 update 한다(a 는 지금 구간으로, b 는 다음 구간으로)
+		expect(h.updates.map((u) => (isUpdate(u) ? [u.label, u.input.phase] : u))).toEqual([
+			['a', 'active'],
+			['b', 'idle']
+		]);
 	});
 
 	it('update 가 돌려준 약속이 끝난 뒤에 stop 으로 답한다. 그 사이 다음 key 가 오면 앞 자리는 답하지 않는다', async () => {
@@ -1178,39 +1220,37 @@ describe('같은 구간 안의 이동과 CSS 움직임', () => {
 		expect(themeRoot(h.root).querySelector('p')).toBe(before);
 	});
 
-	it('update 를 기다리는 사이 다른 구간으로 옮기고 그 update 가 거절하면, 새 구간이 올라올 때까지 앞 장면이 남고 답은 새 자리의 stop 이다', async () => {
+	it('update 를 기다리는 사이 다른 구간으로 옮기고 그만둔 update 가 늦게 거절해도 앞 구간을 거두지 않는다. 답은 새 자리의 stop 이다', async () => {
 		const first = deferred<void>();
-		const bStyle = deferred<void>();
+		const second = deferred<void>();
+		const pending = [first, second];
 		const h = start({
 			chunks: {
-				[abs(`${GEN}/scenes/a.js`)]: updatingScene(() => first.promise),
+				[abs(`${GEN}/scenes/a.js`)]: updatingScene(() => pending.shift()?.promise),
 				[abs(`${GEN}/scenes/b.js`)]: fakeScene('b')
-			},
-			styleLoaded: (link) => (link.href.endsWith('/assets/b.css') ? bStyle.promise : Promise.resolve())
+			}
 		});
-		const scenes = {
-			a: { js: `${GEN}/scenes/a.js`, css: [] },
-			b: { js: `${GEN}/scenes/b.js`, css: [`${GEN}/assets/b.css`] }
-		};
-		h.send(deckMessage(1, { at: 1, scenes }));
+		h.send(deckMessage(1, { at: 1 }));
 		await flush();
 		const before = themeRoot(h.root).querySelector('p');
 		h.send(key('ArrowLeft'));
 		await flush();
+		// 구간 1 로 가면 a 는 앞 구간이 되어 그 입력으로 update 한다(second). 새 자리는 그 약속까지 기다린다
 		h.send(key('End'));
 		await flush();
 		first.reject(new Error('앞 update 가 거절했다'));
 		await flush();
-		// b 의 스타일을 기다리는 동안 화면은 비지 않는다
 		expect(before?.isConnected).toBe(true);
-		expect(themeRoot(h.root).textContent).toBe('a:하나');
-		bStyle.resolve();
+		expect(h.replies).toEqual([{ type: 'stop', seq: 1, at: 1 }]);
+		second.resolve();
 		await flush();
 		expect(h.replies).toEqual([
 			{ type: 'stop', seq: 1, at: 1 },
 			{ type: 'stop', seq: 1, at: 2 }
 		]);
 		expect(themeRoot(h.root).textContent).toBe('b:둘');
+		// a 는 앞 구간으로 숨겨 둔다
+		expect(before?.isConnected).toBe(true);
 	});
 
 	it('정지 자리를 다 그린 뒤 stop 답 앞에서 무대의 CSS 움직임을 그 자리의 기준 시각으로 맞춘다. 올릴 때와 update 할 때 모두다', async () => {
@@ -1224,24 +1264,21 @@ describe('같은 구간 안의 이동과 CSS 움직임', () => {
 		await flush();
 		h.send(key('End'));
 		await flush();
-		// 자리 1(0.8초)에 올리고, 자리 0(0초)으로 update 하고, 자리 2(2.25초)에 다시 올렸다. 맞춘 때는 저마다 그 자리의 stop 앞이다
-		expect(fake.log).toEqual([
-			{ spin: 'pause', replies: 0 },
-			{ spin: 'currentTime=800', replies: 0 },
-			{ hover: 'finish', replies: 0 },
-			{ spin: 'pause', replies: 1 },
-			{ spin: 'currentTime=0', replies: 1 },
-			{ hover: 'finish', replies: 1 },
-			{ spin: 'pause', replies: 2 },
-			{ spin: 'currentTime=2250', replies: 2 },
-			{ hover: 'finish', replies: 2 }
-		]);
+		// 자리 1 에 a(0.8초)를 올리며 다음 구간 b(2.25초)를 함께 올리고, 자리 0(0초)으로 a 를 update 하고, 자리 2 로 가며 a(앞 구간의
+		// 마지막 자리 0.8초)와 b(2.25초)를 update 했다. 구간마다 그 구간의 시각으로 맞추고, 맞춘 때는 저마다 그 자리의 stop 앞이다
+		const held = (ms: number, replied: number) => [
+			{ spin: 'pause', replies: replied },
+			{ spin: `currentTime=${ms}`, replies: replied },
+			{ hover: 'finish', replies: replied }
+		];
+		expect(fake.log).toEqual([...held(800, 0), ...held(2250, 0), ...held(0, 1), ...held(800, 2), ...held(2250, 2)]);
 		expect(stops(h.replies)).toHaveLength(3);
-		// 무대 뿌리 안(장면을 올린 테마 뿌리)의 움직임이다. 같은 구간 안의 update 는 같은 뿌리를 본다
-		expect(fake.roots).toHaveLength(3);
-		expect(fake.roots[0]).toBe(fake.roots[1]);
-		expect(fake.roots[2]).toBe(themeRoot(h.root));
-		expect(fake.roots[0]?.isConnected).toBe(false);
+		// 무대 뿌리 안(장면을 올린 테마 뿌리)의 움직임이다. 같은 구간의 update 는 같은 뿌리를 본다
+		const [aRoot, bRoot] = fake.roots;
+		expect(fake.roots.map((r) => (r === aRoot ? 'a' : r === bRoot ? 'b' : '?'))).toEqual(['a', 'b', 'a', 'a', 'b']);
+		expect(bRoot).toBe(themeRoot(h.root));
+		// a 는 앞 구간으로 숨겨 둔다
+		expect(aRoot?.isConnected).toBe(true);
 	});
 
 	it('장면의 준비 약속이 끝나기 전에는 움직임을 맞추지 않고, load 는 움직임을 맞추지 않는다', async () => {
@@ -1282,9 +1319,9 @@ describe('준비됨(settle) 뒤의 답', () => {
 		replies = () => h.replies.length;
 		h.send(deckMessage(1, { at: 1 }));
 		await flush();
-		// 장면은 올렸고 움직임도 맞췄지만, 문서의 글꼴이 아직이라 답하지 않는다. 프레임도 아직 세지 않는다
+		// 장면은 올렸고 움직임도 맞췄지만(지금 구간 a 와 다음 구간 b), 문서의 글꼴이 아직이라 답하지 않는다. 프레임도 아직 세지 않는다
 		expect(themeRoot(h.root).textContent).toBe('a:하나');
-		expect(fake.log).toHaveLength(3);
+		expect(fake.log).toHaveLength(6);
 		expect(h.replies).toEqual([]);
 		expect(h.frames()).toBe(0);
 		expect(h.timers()).toEqual([15_000]);
@@ -1351,7 +1388,8 @@ describe('준비됨(settle) 뒤의 답', () => {
 		h.send(deckMessage(1, { at: 1 }));
 		await flush();
 		expect(h.replies).toEqual([{ type: 'stop-failed', seq: 1, at: 1, message: '장면이 준비되지 못했다' }]);
-		expect(h.root.children).toHaveLength(0);
+		// 지금 구간 a 를 거두고, 숨겨 띄운 다음 구간 b 만 남는다
+		expect([...h.root.children].map((stage) => [stage.textContent, stage.hasAttribute('inert')])).toEqual([['b:둘', true]]);
 		expect(h.timers()).toEqual([]);
 	});
 
@@ -1466,7 +1504,8 @@ describe('deck 의 경합과 닫기', () => {
 		expect(themeRoot(h.root).dataset.theme).toBe('default');
 		// 그만둔 앞 deck 만 기다리던 테마 스타일은 읽힌 뒤 걸지 않고 뗀다
 		expect(themeLinks().map((l) => l.theme)).toEqual(['default']);
-		expect(h.mounts).toHaveLength(1);
+		// 새 deck 의 두 구간만 올렸다
+		expect(h.mounts).toHaveLength(2);
 	});
 
 	it('글꼴을 기다리는 사이 더 새 load 가 오면 deck 은 답하지 않고 한도 타이머를 남기지 않는다', async () => {

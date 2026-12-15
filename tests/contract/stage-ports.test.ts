@@ -65,7 +65,7 @@ describe('무대의 포트 계약', () => {
 			if ('errors' in timeline) throw new Error(`${name}: ${JSON.stringify(timeline.errors)}`);
 			const plan = readPlan(timeline);
 			expect(plan, `${name}: ${'detail' in plan ? plan.detail.text : ''}`).not.toHaveProperty('detail');
-			expect(plan, name).toMatchObject({ stops: { length: timeline.stops.length } });
+			expect(plan, name).toMatchObject({ segments: { length: timeline.segments.length }, stops: { length: timeline.stops.length } });
 		}
 	});
 });

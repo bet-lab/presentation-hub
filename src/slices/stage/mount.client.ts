@@ -4,6 +4,7 @@ import { ThemeName } from './deck.values.ts';
 import type { NoTheme } from './deck.model.ts';
 import { fitCanvas } from './fit.decide.ts';
 import type { SceneModule } from './message.wire.ts';
+import { Hidden, type Visible } from './segment.model.ts';
 
 // 장면 모듈 하나를 mount 하고, 논리 캔버스 크기의 무대를 창에 맞춘다.
 
@@ -38,6 +39,11 @@ export type StageFrame = {
 	target: HTMLElement;
 	/** 창 크기가 바뀌면 다시 맞춘다 */
 	fit(): void;
+	/**
+	 * 무대를 보이거나 숨긴다. 숨긴 무대는 투명하고(opacity 0) 포커스와 입력을 받지 않는다(inert). display·visibility 는 쓰지 않는다:
+	 * display: none 은 그 안의 CSS 움직임을 멈추고, visibility 는 장면 안의 요소가 되돌려 보일 수 있다
+	 */
+	setVisibility(visibility: Visible | Hidden): void;
 	remove(): void;
 };
 
@@ -78,7 +84,12 @@ export function createStageFrame(
 		const placed = fitCanvas(canvas, size);
 		stage.style.transform = `translate(${placed.offset.x}px, ${placed.offset.y}px) scale(${placed.scale.value})`;
 	};
+	const setVisibility = (visibility: Visible | Hidden): void => {
+		const hidden = visibility instanceof Hidden;
+		stage.style.opacity = hidden ? '0' : '';
+		stage.toggleAttribute('inert', hidden);
+	};
 	fit();
 	root.append(stage);
-	return { target, fit, remove: () => stage.remove() };
+	return { target, fit, setVisibility, remove: () => stage.remove() };
 }

@@ -1,0 +1,136 @@
+import { Detail } from './deck.values.ts';
+import type { SceneName } from './scene-input.values.ts';
+import type { SceneChunks } from './load.model.ts';
+import { errorMessage, readSceneModule, sceneIdOfModule, type SceneModule } from './message.wire.ts';
+import type { MountedSceneModule, StageFrame } from './mount.client.ts';
+import { SETTLE_TIMEOUT_MS } from './ready.client.ts';
+import { SettleCancelled, SettleFailed, SettleTimedOut, Settled, type SettleResult } from './ready.model.ts';
+
+// 장면 하나를 무대에 놓는 일의 조각. load 길과 덱 길이 함께 쓴다.
+// 청크를 불러 장면 id 를 보고 장면 스타일을 걸어 다 읽히기를 기다린다(prepareScene), 놓은 장면을 거둔다(removePlaced),
+// 준비됨(settle)의 결과로 답한다(answerSettle).
+
+/** 불러와 스타일까지 건, 아직 mount 하지 않은 장면 */
+export type Prepared = { readonly module: SceneModule; readonly links: readonly HTMLLinkElement[] };
+
+/** 무대에 놓은 장면: mount 한 장면, 그 무대 틀, 그 장면에 건 스타일 */
+export type Placed = { readonly mounted: MountedSceneModule; readonly frame: StageFrame; readonly links: readonly HTMLLinkElement[] };
+
+export type PlaceOptions = {
+	readonly doc: Document;
+	/** 장면 청크를 불러온다 */
+	importChunk(url: string): Promise<unknown>;
+	/** 문서에 건 스타일이 읽히면 끝난다. 읽지 못하면 거절한다 */
+	styleLoaded(link: HTMLLinkElement): Promise<void>;
+};
+
+export const detachLinks = (links: readonly HTMLLinkElement[]): void => {
+	for (const link of links) link.remove();
+};
+
+/** 장면 코드가 scene.id 를 바꿀 수 있어, 불러온 장면과 같은지 여러 번 본다 */
+export const sameSceneOrThrow = (module: SceneModule, name: SceneName): void => {
+	const id = sceneIdOfModule(module);
+	if (id !== name.text) {
+		throw new Error(`장면 청크의 scene.id(${id ?? '없음'})가 불러온 장면(${name.text})과 다르다`);
+	}
+};
+
+/** 장면 스타일을 걸고 다 읽히기를 기다린다. 기다리는 동안 그 일을 그만두면(signal) 바로 떼고 null 을 돌려준다 */
+const attachStyles = async (o: PlaceOptions, scene: SceneChunks, signal: AbortSignal): Promise<HTMLLinkElement[] | null> => {
+	const links = scene.css.map((url) => {
+		const link = o.doc.createElement('link');
+		link.rel = 'stylesheet';
+		link.href = url.href;
+		link.dataset.sceneStyle = scene.name.text;
+		o.doc.head.append(link);
+		return link;
+	});
+	let onAbort = (): void => {};
+	const cancelled = new Promise<null>((resolve) => {
+		onAbort = () => {
+			detachLinks(links);
+			resolve(null);
+		};
+	});
+	signal.addEventListener('abort', onAbort, { once: true });
+	try {
+		return await Promise.race([Promise.all(links.map((link) => o.styleLoaded(link))).then(() => links), cancelled]);
+	} catch (error) {
+		detachLinks(links);
+		throw error;
+	} finally {
+		signal.removeEventListener('abort', onAbort);
+	}
+};
+
+/**
+ * 장면 청크를 불러 장면 id 를 보고 스타일을 걸어 기다린다. scene.id 는 스타일을 걸기 전과 기다린 뒤에 본다(mount 바로 앞에서 한 번 더
+ * 보는 것은 부른 쪽이다). 그 일을 그만두었으면 건 스타일을 떼고 null 을 돌려준다. 불러오지 못하거나 장면이 다르면 던진다(건 스타일은
+ * 뗀다)
+ */
+export async function prepareScene(o: PlaceOptions, scene: SceneChunks, signal: AbortSignal): Promise<Prepared | null> {
+	const module = readSceneModule(await o.importChunk(scene.js.href));
+	if (signal.aborted) return null;
+	if (module === null) throw new Error('장면 청크가 mount 와 configureMedia 함수를 내보내지 않는다');
+	sameSceneOrThrow(module, scene.name);
+	const links = await attachStyles(o, scene, signal);
+	if (links === null) return null;
+	if (signal.aborted) {
+		detachLinks(links);
+		return null;
+	}
+	try {
+		sameSceneOrThrow(module, scene.name);
+	} catch (error) {
+		detachLinks(links);
+		throw error;
+	}
+	return { module, links };
+}
+
+/**
+ * 놓은 장면을 거둔다. 장면의 destroy 는 플레이어가 건 스타일을 지우지 않으므로 여기서 뗀다.
+ * destroy 가 던져도 거두기는 끝까지 하고 그 오류는 적어 두기만 한다. 부른 쪽의 답(실패의 까닭, 다음 장면)을 바꾸지 않는다
+ */
+export function removePlaced(placed: Placed): void {
+	try {
+		placed.mounted.destroy();
+	} catch (error) {
+		console.error('장면의 destroy 가 실패했다', error);
+	} finally {
+		placed.frame.remove();
+		detachLinks(placed.links);
+	}
+}
+
+/** 약속이 끝나면 준비됨, 거절하면 그 까닭의 실패다(load 길은 프레임과 글꼴을 기다리지 않는다) */
+export const settleOn = (drawn: Promise<unknown>): Promise<SettleResult> =>
+	drawn.then(
+		() => new Settled(),
+		(error: unknown) => new SettleFailed(Detail.of(errorMessage(error)))
+	);
+
+/**
+ * settle 의 결과로 답한다. 준비됨이면 done 을, 실패면 discard 로 그 장면을 거둔 뒤 까닭을 실은 failed 를 보낸다.
+ * 시간 넘김은 그린 화면을 둔 채 failed 를 보낸다. 취소면 답하지 않는다(뒤 이동이 답한다)
+ */
+export function answerSettle<R>(
+	result: SettleResult,
+	reply: (message: R) => void,
+	done: R,
+	failed: (message: string) => R,
+	discard: () => void
+): void {
+	if (result instanceof Settled) {
+		reply(done);
+	} else if (result instanceof SettleFailed) {
+		discard();
+		reply(failed(result.detail.text));
+	} else if (result instanceof SettleTimedOut) {
+		reply(failed(`${SETTLE_TIMEOUT_MS / 1000}초 안에 준비되지 않았다(장면의 준비 약속, 문서의 글꼴, 프레임 둘)`));
+	} else if (!(result instanceof SettleCancelled)) {
+		const unreachable: never = result;
+		return unreachable;
+	}
+}

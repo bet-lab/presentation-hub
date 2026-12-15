@@ -61,6 +61,16 @@ export class SegmentIndex {
 	}
 }
 
+/** 0 에서 1 까지의 몫. 정지 자리로 가는 이동이 시간으로 지난 정도와 전환의 t(이징 전)다 */
+export class Fraction {
+	declare private readonly nominal: void;
+	private constructor(readonly value: number) {}
+
+	static parse(raw: unknown): Fraction | InvalidValue {
+		return typeof raw === 'number' && Number.isFinite(raw) && raw >= 0 && raw <= 1 ? new Fraction(raw) : new InvalidValue();
+	}
+}
+
 /** 덱의 정지 자리 수. 1 이상이다(펴진 덱에는 정지 자리가 늘 있다) */
 export class StopCount {
 	declare private readonly nominal: void;

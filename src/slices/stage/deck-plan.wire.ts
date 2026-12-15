@@ -5,6 +5,7 @@ import { InvalidCanvas, LogicalCanvas } from './canvas.values.ts';
 import { Detail, SegmentIndex, ThemeName } from './deck.values.ts';
 import { InvalidValue, Progress, SceneName, SceneProps, SceneTime, Seed } from './scene-input.values.ts';
 import { DeckPlan, PlanRejected, StopPlan } from './deck.model.ts';
+import { SegmentPlan } from './segment.model.ts';
 
 // ---------- 덱을 펴는 함수에 넘길 값 ----------
 
@@ -149,25 +150,31 @@ export function readPlan(result: ExpandedDeckJson | ExpandRejectedJson): DeckPla
 	};
 	const canvas = read('canvas', LogicalCanvas.parse(result.canvas.w, result.canvas.h));
 	const theme = read('theme', ThemeName.parse(result.theme));
+	// 구간마다 한 번 읽는다. 장면과 props·seed 는 구간에 두고, 정지 자리는 그 구간을 가리킨다
+	const segments: (SegmentPlan | null)[] = result.segments.map((segment, i) => {
+		const index = SegmentIndex.parse(i);
+		const scene = read(`segments.${i}.scene`, SceneName.parse(segment.scene));
+		const props = read(`segments.${i}.props`, SceneProps.parse(segment.props));
+		const seed = read(`segments.${i}.seed`, Seed.parse(segment.seed));
+		if (index instanceof InvalidValue || scene === null || props === null || seed === null) return null;
+		return new SegmentPlan(index, scene, props, seed);
+	});
 	const stops: StopPlan[] = [];
 	result.stops.forEach((stop, i) => {
-		const segment = result.segments[stop.segment];
-		const index = SegmentIndex.parse(stop.segment);
-		if (segment === undefined || index instanceof InvalidValue) {
+		const segment = segments[stop.segment];
+		if (segment === undefined) {
 			wrong.push(`stops.${i}.segment`);
 			return;
 		}
-		const scene = read(`segments.${stop.segment}.scene`, SceneName.parse(segment.scene));
-		const props = read(`segments.${stop.segment}.props`, SceneProps.parse(segment.props));
-		const seed = read(`segments.${stop.segment}.seed`, Seed.parse(segment.seed));
 		const progress = read(`stops.${i}.progress`, Progress.parse(stop.progress));
 		const time = read(`stops.${i}.at`, SceneTime.parse(stop.at));
-		if (scene !== null && props !== null && seed !== null && progress !== null && time !== null) {
-			stops.push(new StopPlan(index, scene, progress, time, props, seed));
+		if (segment !== null && progress !== null && time !== null) {
+			stops.push(new StopPlan(segment.index, progress, time));
 		}
 	});
-	if (canvas === null || theme === null || wrong.length > 0) {
+	const planned = segments.filter((segment) => segment !== null);
+	if (canvas === null || theme === null || wrong.length > 0 || planned.length !== segments.length) {
 		return new PlanRejected(Detail.of(`펴 놓은 덱의 값이 맞지 않다: ${[...new Set(wrong)].join(', ')}`));
 	}
-	return new DeckPlan(canvas, theme, stops);
+	return new DeckPlan(canvas, theme, planned, stops);
 }

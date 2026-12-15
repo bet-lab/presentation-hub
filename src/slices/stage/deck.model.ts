@@ -1,7 +1,8 @@
 import type { LogicalCanvas } from './canvas.values.ts';
 import type { DeckSource, Detail, FieldName, SegmentIndex, StopIndex, ThemeName } from './deck.values.ts';
-import type { ChunkUrl, LoadSeq, Progress, SceneName, SceneProps, SceneTime, Seed } from './scene-input.values.ts';
+import type { ChunkUrl, LoadSeq, Progress, SceneName, SceneTime } from './scene-input.values.ts';
 import type { NoReplyTarget, SceneChunks } from './load.model.ts';
+import type { SegmentPlan } from './segment.model.ts';
 
 // 허브 화면이 플레이어에 보내는 deck·key·theme 과 읽지 못한 deck 의 거절, 편 덱의 정지 자리, 테마를 건 결과.
 
@@ -102,25 +103,23 @@ export class OtherMessage {
 
 // ---------- 편 덱 ----------
 
-/** 정지 자리 하나: 그 자리의 구간과 장면, 그 자리의 기준 화면을 그리는 값(진행도, 기준 시각, 구간의 props·seed) */
+/** 정지 자리 하나: 그 자리의 구간과 그 자리의 기준 화면을 그리는 값(진행도, 기준 시각). 장면과 props·seed 는 구간(SegmentPlan)에 있다 */
 export class StopPlan {
 	declare private readonly nominal: void;
 	constructor(
 		readonly segment: SegmentIndex,
-		readonly scene: SceneName,
 		readonly progress: Progress,
-		readonly time: SceneTime,
-		readonly props: SceneProps,
-		readonly seed: Seed
+		readonly time: SceneTime
 	) {}
 }
 
-/** 편 덱. 정지 자리는 덱 차례다 */
+/** 편 덱. 구간과 정지 자리는 덱 차례다 */
 export class DeckPlan {
 	declare private readonly nominal: void;
 	constructor(
 		readonly canvas: LogicalCanvas,
 		readonly theme: ThemeName,
+		readonly segments: readonly SegmentPlan[],
 		readonly stops: readonly StopPlan[]
 	) {}
 }

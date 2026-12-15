@@ -117,6 +117,25 @@ export class Phase {
 	static active(): Phase {
 		return new Phase('active');
 	}
+
+	/** 전환으로 들어오는 구간 */
+	static entering(): Phase {
+		return new Phase('entering');
+	}
+
+	/** 전환으로 나가는 구간 */
+	static leaving(): Phase {
+		return new Phase('leaving');
+	}
+
+	/** 화면에 보이지 않게 미리 띄워 둔 구간(앞 구간, 다음 구간) */
+	static idle(): Phase {
+		return new Phase('idle');
+	}
+
+	is(other: Phase): boolean {
+		return this.name === other.name;
+	}
 }
 
 const MODES = ['present', 'edit', 'capture'] as const;
