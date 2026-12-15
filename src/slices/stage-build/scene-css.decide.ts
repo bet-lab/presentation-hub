@@ -139,6 +139,8 @@ const ANIMATION_KEYWORDS = [
 /** Svelte 가 범위를 붙이지 않는 선택자 조각과, 문서 전역 @keyframes 의 앞머리 */
 const GLOBAL_PSEUDO = ':global';
 const GLOBAL_KEYFRAMES_PREFIX = '-global-';
+/** Svelte 가 범위를 붙이지 않는 의사 클래스. 문서의 뿌리와 그림자 뿌리의 주인을 고른다 */
+const DOCUMENT_PSEUDOS = [':root', ':host', ':host-context'];
 
 /**
  * 한 장면의 장면 CSS 문제를 모두 모은다. 첫 문제에서 멈추지 않는다.
@@ -359,24 +361,53 @@ export function sceneCssProblems(
 	/** 요소를 고르는 조각(클래스, id, 형, 속성). 이것이 있는 복합 선택자에는 Svelte 가 범위를 붙인다(div:global(.on)) */
 	const isScopingPart = (part: SimplePart): boolean =>
 		part instanceof ClassPart || part instanceof IdPart || part instanceof TypePart || part instanceof AttributePart;
-	/** Svelte 가 범위를 붙이지 않는 복합 선택자. :global 이 닿고 요소를 고르는 조각이 없다(:global(body):hover) */
-	const isGlobalCompound = (compound: CompoundSelector): boolean =>
-		compound.parts.some(reachesGlobal) && !compound.parts.some(isScopingPart);
+	/** Svelte 가 범위를 붙이지 않는 조각. 이것이 있는 복합 선택자는 문서의 것을 고른다(:root *, :host p) */
+	const isDocumentPart = (part: SimplePart): boolean =>
+		(part instanceof PseudoPart || part instanceof FunctionalPseudoPart) && DOCUMENT_PSEUDOS.includes(part.name);
 	/**
-	 * 장면 밖을 고를 수 있는 선택자. 왼쪽부터 복합 선택자마다 자리를 매긴다. 범위가 붙은 것은 장면의 요소다.
-	 * 범위가 붙지 않은 것은 장면의 요소에서 자손(빈칸)·자식(>)으로 닿거나, 그렇게 닿은 요소에서 무엇으로든 닿으면 장면 안이다.
-	 * 맨 앞이거나 장면의 요소에서 형제(+, ~)로 닿으면 장면 밖일 수 있다(장면 맨 위 요소의 형제는 장면 밖이다).
+	 * Svelte 가 범위를 붙이지 않는 복합 선택자. :global 이 닿고 요소를 고르는 조각이 없거나(:global(body):hover),
+	 * :root·:host 가 있다. 그 밖의 복합 선택자에는 의사 클래스뿐이어도 범위가 붙는다(:hover 는 .svelte-…:hover)
+	 */
+	const isUnscoped = (compound: CompoundSelector): boolean =>
+		compound.parts.some(isDocumentPart) || (compound.parts.some(reachesGlobal) && !compound.parts.some(isScopingPart));
+	/**
+	 * Svelte 가 내는 꼴의 차례. :global(.x + div) 안의 결합자는 바깥 선택자로 펴지므로(.root.x + div), 안의 둘째부터의 복합
+	 * 선택자를 범위 없는 것으로 그 자리에 잇는다. :global() 의 인자는 선택자 하나다(Svelte 가 둘 이상을 받지 않는다).
+	 * outer 는 바깥의 복합 선택자이고, 편 안쪽 것은 null 이다(늘 범위가 없다). combinator 는 앞과 잇는 결합자이고, 맨 앞은 null 이다
+	 */
+	const stepsOf = (selector: ComplexSelector): { outer: CompoundSelector | null; combinator: string | null }[] =>
+		selector.compounds.flatMap((compound, index) => {
+			const combinator = index === 0 ? null : (selector.combinators[index - 1]?.symbol.trim() ?? '');
+			const [inner] = compound.parts.flatMap((part) =>
+				part instanceof FunctionalPseudoPart && part.name === GLOBAL_PSEUDO ? part.selectors.slice(0, 1) : []
+			);
+			const spliced = (inner?.compounds ?? []).slice(1).map((_, at) => ({
+				outer: null,
+				combinator: inner?.combinators[at]?.symbol.trim() ?? ''
+			}));
+			return [{ outer: compound, combinator }, ...spliced];
+		});
+	/**
+	 * 장면 밖에 닿는 선택자. 왼쪽부터 Svelte 가 내는 복합 선택자마다 자리를 매긴다.
+	 * - 범위가 붙은 것은 장면의 요소다. 앞 요소가 장면 안이고 자손(빈칸)·자식(>)으로 닿거나, 확실히 안쪽인 요소에서 형제(+, ~)로 닿으면
+	 *   확실히 안쪽(deep)이다. 그 밖에는 장면 맨 위 요소일 수 있다(top).
+	 * - 범위가 붙지 않은 것은 장면 요소에서 자손·자식으로 닿거나 확실히 안쪽인 요소에서 형제로 닿을 때만 장면 안(deep)이다.
+	 *   맨 앞이거나, 맨 위일 수 있는 요소의 형제이거나, 장면 밖 요소에서 닿으면 장면 밖이다.
+	 * 장면 밖인 자리가 하나라도 있으면 걸린다. 장면 밖 요소 아래의 장면 요소를 고르는 것(:global(.ph-theme) .w)도 장면 뿌리 밖의
+	 * :global 이므로 걸린다
 	 */
 	const escapesRoot = (selector: ComplexSelector): boolean => {
-		let place: 'scoped' | 'inside' | null = null;
-		for (const [index, compound] of selector.compounds.entries()) {
-			if (!isGlobalCompound(compound)) {
-				place = 'scoped';
-				continue;
+		let place: 'top' | 'deep' | null = null;
+		for (const step of stepsOf(selector)) {
+			const downward = step.combinator === '' || step.combinator === '>';
+			const inside: boolean = place === 'top' || place === 'deep';
+			const deep: boolean = (inside && downward) || place === 'deep';
+			if (step.outer === null || isUnscoped(step.outer)) {
+				if (!deep) return true;
+				place = 'deep';
+			} else {
+				place = deep ? 'deep' : 'top';
 			}
-			const combinator = selector.combinators[index - 1]?.symbol.trim() ?? '';
-			if (place === null || (place === 'scoped' && combinator !== '' && combinator !== '>')) return true;
-			place = 'inside';
 		}
 		return false;
 	};

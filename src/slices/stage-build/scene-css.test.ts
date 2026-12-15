@@ -182,20 +182,31 @@ describe('sceneCssProblems', () => {
 				'.root :where(:global(.x)) { color: red; }',
 				'.root:not(:global(.x)) { color: red; }',
 				'.a:hover { color: red; }',
-				// Svelte 가 범위를 붙이지 않는 복합 선택자가 맨 앞이거나, 장면 요소의 형제다
+				// 장면 요소의 자식의 형제도 장면 안이다
+				'.root > .child + :global(p) { color: red; }',
+				':hover :global(p) { color: red; }',
+				// Svelte 가 범위를 붙이지 않는 복합 선택자(:global 만 닿는 것, :root, :host)가 맨 앞이거나, 장면 요소의 형제다
 				':where(:global(*)) { color: red; }',
 				':global(body):hover { color: red; }',
 				':is(:global(html), .x) .y { color: red; }',
 				'.root + :global(div) { color: red; }',
-				'.root ~ :global(.x) .y { color: red; }'
+				'.root ~ :global(.x) .y { color: red; }',
+				':root :global(*) { color: red; }',
+				':host :global(p) { color: red; }',
+				// :global() 안의 결합자는 바깥 선택자로 펴진다(.root.x + div)
+				'.root:global(.x + div) { color: red; }',
+				'.root :global(.a + .b) { color: red; }'
 			)
 		);
 		expect(brief(check(sheet))).toEqual([
-			['global', ':where(:global(*))', 7],
-			['global', ':global(body):hover', 8],
-			['global', ':is(:global(html), .x) .y', 9],
-			['global', '.root + :global(div)', 10],
-			['global', '.root ~ :global(.x) .y', 11]
+			['global', ':where(:global(*))', 9],
+			['global', ':global(body):hover', 10],
+			['global', ':is(:global(html), .x) .y', 11],
+			['global', '.root + :global(div)', 12],
+			['global', '.root ~ :global(.x) .y', 13],
+			['global', ':root :global(*)', 14],
+			['global', ':host :global(p)', 15],
+			['global', '.root:global(.x + div)', 16]
 		]);
 	});
 
