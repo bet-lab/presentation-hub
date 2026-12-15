@@ -88,7 +88,10 @@ export type MoveDrawingOptions = {
 	 * 이동, 새 deck, 닫기)은 알리지 않는다
 	 */
 	settled(showing: Showing, move: number, at: StopIndex, result: SettleResult): void;
-	/** 이동 하나가 화면을 두었다(그 이동의 프레임 하나를 다 그렸다). 이동마다 한 번 알린다 */
+	/**
+	 * 이동 하나가 화면을 두었다(그 이동의 프레임 하나를 다 그렸다). 이동마다 많아야 한 번 알린다. 지금 구간을 올리지도 그리지도 못한
+	 * 이동은 알리지 않는다(앞뒤 구간만 못 올린 이동은 알린다)
+	 */
 	placed(showing: Showing, move: number): void;
 };
 
@@ -574,7 +577,8 @@ export function createMoveDrawing(o: MoveDrawingOptions): MoveDrawing {
 		dropLoads(work, (i) => wanted.has(i));
 		if (!work.painted) {
 			work.painted = true;
-			o.placed(showing, work.move);
+			// 지금 구간을 올리지도 그리지도 못했으면(mount 나 update 가 던졌다) 화면을 둔 것이 아니다. 그 이동은 준비되지 못한 것으로 끝난다
+			if (!work.removed.has(index)) o.placed(showing, work.move);
 		}
 		trySettle(work);
 	};

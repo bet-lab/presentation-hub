@@ -308,6 +308,75 @@ describe('캡처 창구: seek', () => {
 		expect(themeRoot(h.root).textContent).toBe('a:하나');
 		expect(await nameOf(h.deck.ready())).toBe('ready-failed');
 	});
+
+	it('지금 구간의 장면이 올라가다 던지면 화면을 두지 못한 것이라 그 까닭의 ready-failed 로 거절한다', async () => {
+		const h = start({
+			chunks: {
+				[abs(`${GEN}/scenes/a.js`)]: fakeScene('a'),
+				[abs(`${GEN}/scenes/b.js`)]: {
+					...fakeScene('b'),
+					mount: () => {
+						throw new Error('캔버스를 만들지 못했다');
+					}
+				}
+			}
+		});
+		h.send(deckMessage(1, { at: 0 }));
+		await flush();
+		const sought = watch(h.deck.seek(2));
+		await flush();
+		expect(sought.end).toEqual({ name: 'ready-failed', message: '캔버스를 만들지 못했다' });
+		expect(await nameOf(h.deck.ready())).toBe('ready-failed');
+	});
+
+	it('지금 구간의 장면이 그리다 던져도 화면을 두지 못한 것이라 그 까닭의 ready-failed 로 거절한다', async () => {
+		let broken = false;
+		const h = start({
+			chunks: {
+				[abs(`${GEN}/scenes/a.js`)]: updatingScene(() => {
+					if (broken) throw new Error('그리다 멈췄다');
+				}),
+				[abs(`${GEN}/scenes/b.js`)]: fakeScene('b')
+			}
+		});
+		h.send(deckMessage(1, { at: 0 }));
+		await flush();
+		expect(await nameOf(h.deck.ready())).toBe('resolved');
+		broken = true;
+		const sought = watch(h.deck.seek(1));
+		await flush();
+		expect(sought.end).toEqual({ name: 'ready-failed', message: '그리다 멈췄다' });
+		expect(await nameOf(h.deck.ready())).toBe('ready-failed');
+	});
+
+	it('화면에 있던 앞뒤 구간이 그리다 던져도 지금 구간을 그렸으면 seek 는 끝나고, 그 실패는 ready 가 받는다', async () => {
+		let broken = false;
+		const h = start({
+			chunks: {
+				[abs(`${GEN}/scenes/a.js`)]: fakeScene('a'),
+				[abs(`${GEN}/scenes/b.js`)]: {
+					...fakeScene('b'),
+					mount: (target: HTMLElement, input: Input) => ({
+						...fakeScene('b').mount(target, input),
+						update: () => {
+							if (broken) throw new Error('그리다 멈췄다');
+						}
+					})
+				}
+			}
+		});
+		h.send(deckMessage(1, { at: 2 }));
+		await flush();
+		expect(await nameOf(h.deck.ready())).toBe('resolved');
+		broken = true;
+		const sought = watch(h.deck.seek(1));
+		await flush();
+		expect(sought.end).toBe('resolved');
+		expect(themeRoot(h.root).textContent).toBe('a:하나');
+		const waiting = watch(h.deck.ready());
+		await flush();
+		expect(waiting.end).toEqual({ name: 'ready-failed', message: '앞뒤 구간 1(장면 b)이 준비되지 못했다: 그리다 멈췄다' });
+	});
 });
 
 describe('캡처 창구를 창에 둔다', () => {

@@ -14,7 +14,8 @@ import { SettleFailed, type SettleTimedOut } from './ready.model.ts';
 // - seek-superseded: 그 seek 의 이동이 화면을 두기 전에 더 새 이동이 왔다.
 // - ready-timeout: 그 이동의 준비됨이 15초 한도를 넘었다. 그린 화면은 그대로다.
 // - ready-failed: 그 이동이 준비되지 못했다(장면이나 앞뒤 구간의 실패, 불러오지 못함). message 는 그 까닭이다. seek 도 그 이동이
-//   화면을 두지 못하고 실패하면 이것으로 거절한다.
+//   화면을 두지 못하고 실패하면 이것으로 거절한다: 지금 구간을 불러오지 못했다, 그 장면의 mount 나 update 가 던졌다. 숨겨 띄운
+//   앞뒤 구간만 실패했으면 seek 는 끝나고 ready 가 그 실패를 받는다.
 // 덱과 이동에 생긴 일은 재생 구동(deck-player.client.ts)이 DeckWatch 로 알린다.
 
 /** 문서의 창에 두는 캡처 창구(window.__deck) */
@@ -30,7 +31,7 @@ export type DeckWatch = {
 	opened(): void;
 	/** 새 이동을 시작했다(앞 이동의 일은 그만뒀다) */
 	began(move: number): void;
-	/** 그 이동이 화면을 두었다(프레임 하나를 다 그렸다). 이동마다 한 번이다 */
+	/** 그 이동이 화면을 두었다(지금 구간까지 프레임 하나를 다 그렸다). 이동마다 많아야 한 번이다 */
 	placed(move: number): void;
 	/** 가장 새 이동이 at 에 닿았다(허브에는 stop 으로 답한다) */
 	arrived(at: number): void;
