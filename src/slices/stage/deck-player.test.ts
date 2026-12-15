@@ -1488,6 +1488,47 @@ describe('theme: 지금 자리의 테마 바꾸기', () => {
 });
 
 describe('deck 의 경합과 닫기', () => {
+	it('다른 구간을 그리는 일이 스타일을 기다리는 사이 그만둔 일의 준비 약속이 늦게 거절되어도 그리던 화면을 거두지 않고 답하지 않는다', async () => {
+		const aReady = deferred<void>();
+		const bStyle = deferred<void>();
+		let holdB = false;
+		let aMounts = 0;
+		const h = start({
+			chunks: {
+				[abs(`${GEN}/scenes/a.js`)]: {
+					...fakeScene('a'),
+					// 처음 올린 a 만 준비 약속을 쥔다
+					mount: (target: HTMLElement, input: Input) => {
+						aMounts += 1;
+						return { ...fakeScene('a').mount(target, input), ready: aMounts === 1 ? aReady.promise : undefined };
+					}
+				},
+				[abs(`${GEN}/scenes/b.js`)]: fakeScene('b')
+			},
+			styleLoaded: (link) => (holdB && link.href.endsWith('/assets/b.css') ? bStyle.promise : Promise.resolve())
+		});
+		const scenes = {
+			a: { js: `${GEN}/scenes/a.js`, css: [] },
+			b: { js: `${GEN}/scenes/b.js`, css: [`${GEN}/assets/b.css`] }
+		};
+		h.send(deckMessage(1, { at: 1, scenes }));
+		await flush();
+		// a 의 준비 약속을 기다리느라 아직 답이 없다
+		expect(h.replies).toEqual([]);
+		holdB = true;
+		h.send(deckMessage(2, { at: 2, scenes }));
+		await flush();
+		aReady.reject(new Error('앞 장면이 늦게 거절했다'));
+		await flush();
+		// 새 deck 이 b 의 스타일을 기다리는 동안 화면은 비지 않고, 그만둔 deck 은 답하지 않는다
+		expect(h.replies).toEqual([]);
+		expect(themeRoot(h.root).textContent).toBe('a:하나');
+		bStyle.resolve();
+		await flush();
+		expect(h.replies).toEqual([{ type: 'stop', seq: 2, at: 2 }]);
+		expect(themeRoot(h.root).textContent).toBe('b:둘');
+	});
+
 	it('테마 스타일을 기다리는 사이 더 새 deck 이 오면 앞 deck 은 답하지 않는다', async () => {
 		const held = deferred<void>();
 		const h = start({ styleLoaded: (link) => (link.href.includes('/brand/') ? held.promise : Promise.resolve()) });
