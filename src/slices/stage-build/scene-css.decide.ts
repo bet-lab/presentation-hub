@@ -417,7 +417,8 @@ export function sceneCssProblems(
 	};
 	const stepsOf = (
 		selector: ComplexSelector,
-		inherited: 'global' | null
+		inherited: 'global' | null,
+		lead: string | null = null
 	): SelectorStep[] => {
 		const steps: SelectorStep[] = [];
 		let carried: { combinator: string | null } | null = null;
@@ -429,7 +430,7 @@ export function sceneCssProblems(
 				? compound.parts.some(isParentWrapper) && !compound.parts.some(isDocumentPart)
 				: rest === null && !isUnscoped(compound);
 		selector.compounds.forEach((compound, index) => {
-			const own = index === 0 ? null : (selector.combinators[index - 1]?.symbol.trim() ?? '');
+			const own = index === 0 ? lead : (selector.combinators[index - 1]?.symbol.trim() ?? '');
 			let combinator = carried === null ? own : wider(carried.combinator, own);
 			carried = null;
 			if (compound.parts.some(isBareGlobal) && steps.length > 0) {
@@ -490,15 +491,13 @@ export function sceneCssProblems(
 				part instanceof FunctionalPseudoPart &&
 				part.name !== GLOBAL_PSEUDO &&
 				part.selectors.some((argument) => {
-					const steps = stepsOf(argument, inherited ?? (holdsBareGlobal(part) ? 'global' : null));
+					const mode = inherited ?? (holdsBareGlobal(part) ? 'global' : null);
 					if (part.name === HAS_PSEUDO) {
+						const relative = stepsOf(argument, mode, '');
 						const [head] = argument.compounds;
-						const relative =
-							head !== undefined && head.parts.length === 0
-								? steps.slice(1)
-								: steps.map((step, index) => (index === 0 ? { ...step, combinator: '' } : step));
-						return placeOfSteps(relative, anchor) === 'outside';
+						return placeOfSteps(head !== undefined && head.parts.length === 0 ? relative.slice(1) : relative, anchor) === 'outside';
 					}
+					const steps = stepsOf(argument, mode);
 					const last = steps.at(-1);
 					return (
 						placeOfSteps(steps.slice(0, -1), null) === 'outside' ||

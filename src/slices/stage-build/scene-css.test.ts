@@ -249,7 +249,12 @@ describe('sceneCssProblems', () => {
 				'.root:has(:global(p) span) { color: red; }',
 				'.root:has(> :global(p)) { color: red; }',
 				'.root .x:has(~ :global(p)) { color: red; }',
-				'.root:has(+ :global(p)) { color: red; }'
+				'.root:has(+ :global(p)) { color: red; }',
+				// :global() 인자 첫머리의 결합자도 :has() 의 첫 결합자다(.root:has(+ p))
+				'.root:has(:global(+ p)) { color: red; }',
+				'.root:has(:global(~ p)) { color: red; }',
+				'.root .x:has(:global(+ p)) { color: red; }',
+				'.root:has(:global(> p)) { color: red; }'
 			)
 		);
 		expect(brief(check(sheet))).toEqual([
@@ -282,7 +287,9 @@ describe('sceneCssProblems', () => {
 			['global', ':is(:is(.root :global)) :not(:is(body :is(.root :global)))', 49],
 			['global', ':is(:is(.root :global)) :is(body p)', 50],
 			['global', '.root :is(:global(body) p)', 51],
-			['global', '.root:has(+ :global(p))', 57]
+			['global', '.root:has(+ :global(p))', 57],
+			['global', '.root:has(:global(+ p))', 58],
+			['global', '.root:has(:global(~ p))', 59]
 		]);
 	});
 
