@@ -204,10 +204,42 @@ const overflowsInPage = ({ w, h }: { w: number; h: number }): string | string[] 
 		range.selectNodeContents(node);
 		return [...range.getClientRects()].filter((r) => r.width > 0 && r.height > 0);
 	};
-	/** 글 마디들이 놓인 줄의 수. 글 조각의 위쪽이 그 줄의 첫 조각보다 줄 높이의 절반 넘게 아래면 새 줄이다 */
-	const linesOf = (nodes: readonly Text[], lineHeight: number): number => {
+	/** 계산된 rotate 값을 변형 함수로 적은 것. 그 값은 「각」, 「축 이름 각」, 「x y z 각」 가운데 하나다 */
+	const spinOf = (rotate: string): string => {
+		const spin = rotate.split(' ');
+		const angle = spin.at(-1) ?? '0deg';
+		const [axis = 'z', y = '0', z = '0'] = spin;
+		if (spin.length === 1) return `rotate(${angle})`;
+		if (spin.length === 2) return `rotate${axis.toUpperCase()}(${angle})`;
+		return `rotate3d(${axis}, ${y}, ${z}, ${angle})`;
+	};
+	/** 요소 하나에 걸린 변형. rotate, scale, transform 을 브라우저가 거는 차례로 곱한 것이다 */
+	const ownTurn = (style: CSSStyleDeclaration): DOMMatrix => {
+		const [sx = '1', sy = sx, sz = '1'] = style.scale.split(' ');
+		const parts = [
+			style.rotate === 'none' ? '' : spinOf(style.rotate),
+			style.scale === 'none' ? '' : `scale3d(${sx}, ${sy}, ${sz})`,
+			style.transform === 'none' ? '' : style.transform
+		].filter((part) => part !== '');
+		return parts.length === 0 ? new DOMMatrix() : new DOMMatrix(parts.join(' '));
+	};
+	// 돌리거나 늘인 상자는 화면에서 줄 사이가 달라지고(0.4 배로 줄인 48px 줄은 19.2px 떨어진다), 한 줄의 조각도 줄 방향으로 갈수록
+	// 위아래로 어긋난다(10도 돌린 줄은 100px 마다 17px). 그래서 그 상자와 조상(기준 상자 아래)의 변형을 거꾸로 걸어, 변형하기 전의
+	// 세로 자리를 잰다. 옮기는 양과 변형의 중심은 조각 사이의 거리를 바꾸지 않아 보지 않는다. 화면의 글자 상자는 변형한 네모를 두른
+	// 상자라 그 가운데가 변형하기 전 네모의 가운데이고, 그 점을 잰다. 원근은 보지 않는다. 거꾸로 걸 수 없는 변형(넓이를 0 으로
+	// 만든다)은 화면의 자리 그대로 둔다
+	const unturned = (el: Element): ((rect: DOMRect) => number) => {
+		const chain: Element[] = [];
+		for (let p: Element | null = el; p !== null && p !== root; p = p.parentElement) chain.unshift(p);
+		const m = chain.reduce((matrix, p) => matrix.multiply(ownTurn(getComputedStyle(p))), new DOMMatrix());
+		const det = m.a * m.d - m.b * m.c;
+		if (Math.abs(det) < 1e-6) return (rect) => rect.top + rect.height / 2;
+		return (rect) => (m.a * (rect.top + rect.height / 2) - m.b * (rect.left + rect.width / 2)) / det;
+	};
+	/** 글 마디들이 놓인 줄의 수. 글 조각의 세로 자리(at)가 그 줄의 첫 조각보다 줄 높이의 절반 이상 아래면 새 줄이다 */
+	const linesOf = (nodes: readonly Text[], lineHeight: number, at: (rect: DOMRect) => number): number => {
 		const tops = nodes
-			.flatMap((node) => fragmentsOf(node).map((r) => r.top / scale))
+			.flatMap((node) => fragmentsOf(node).map((r) => at(r) / scale))
 			.toSorted((a, b) => a - b);
 		let lines = 0;
 		let lineTop = Number.NEGATIVE_INFINITY;
@@ -223,11 +255,10 @@ const overflowsInPage = ({ w, h }: { w: number; h: number }): string | string[] 
 		const style = getComputedStyle(el);
 		const fontSize = Number.parseFloat(style.fontSize);
 		const lineHeight = style.lineHeight === 'normal' ? fontSize * 1.2 : Number.parseFloat(style.lineHeight);
-		// 글 조각의 자리는 확대·축소한 뒤의 것이라, 줄을 가르는 높이도 상자의 배율을 곱한 줄 높이로 견준다. 돌리거나 늘인 상자는 변형이
-		// 화면의 줄 사이를 더 좁힐 수 있어(2 배로 키우고 0.4 배로 줄인 48px 줄은 38.4px 떨어진다), 줄인 배율만 곱하고 키운 배율로 그
-		// 높이를 키우지는 않는다
+		// 글 조각의 자리는 확대·축소한 뒤의 것이라, 줄을 가르는 높이도 상자의 배율을 곱한 줄 높이로 견준다. 곧게 선 상자는 화면에 놓인
+		// 조각의 위 자리로, 돌리거나 늘인 상자는 변형하기 전의 자리로 줄을 가른다
 		const straight = upright(el);
-		const lines = linesOf(nodes, lineHeight * (straight ? el.currentCSSZoom : Math.min(1, el.currentCSSZoom)));
+		const lines = linesOf(nodes, lineHeight * el.currentCSSZoom, straight ? (rect) => rect.top : unturned(el));
 		const wide = el.scrollWidth > el.clientWidth + 1;
 		// 잘라 내지 않는 상자는 세로로 1px 넘게 넘치면 넘침이다. 다만 상자가 글의 줄 상자를 모두 담고(줄 수 × 줄 높이, 반올림에 1px)
 		// 넘친 것이 글자 크기의 절반 이하면 둔다: 줄 높이를 글자보다 좁게 잡은 제목은 글자의 상자가 마지막 줄 상자를 조금 넘을 뿐 잘리거나
@@ -257,8 +288,8 @@ const overflowsInPage = ({ w, h }: { w: number; h: number }): string | string[] 
 			});
 		};
 		// 돌리거나 늘인 상자는 화면의 글자 상자로 잴 수 없어 상자 안의 치수로 본다. 줄 높이를 정했으면 위의 넘침에 더해, 줄마다 줄
-		// 높이와 글자 크기 가운데 큰 것이 위 안여백 아래에 드는지 센다. 다만 줄 수는 화면 자리로 어림한 것이라(크기가 다른 글이 섞인 한
-		// 줄을 둘로 센다), 줄이 글자 이상이고 내용이 실제로 넘치지 않았으면(1px 이하) 어림만으로 걸지 않는다. 줄 높이가 normal 이면
+		// 높이와 글자 크기 가운데 큰 것이 위 안여백 아래에 드는지 센다. 다만 줄 수는 글 조각의 가운데로 어림한 것이라(크기가 크게 다른
+		// 글이 섞인 한 줄을 둘로 셀 수 있다), 줄이 글자 이상이고 내용이 실제로 넘치지 않았으면(1px 이하) 어림만으로 걸지 않는다. 줄 높이가 normal 이면
 		// 글꼴이 정한 줄을 어림할 수 없어(글자 100px 에 119px) 상자 안의 내용 높이(scrollHeight)를 본다. 그 값에는 스크롤 상자
 		// (hidden·auto·scroll)일 때만 아래 안여백이 든다(clip 은 들지 않는다). 글이 아닌 자손이 있으면 내용 높이가 글의 높이가 아니라
 		// 위의 넘침으로 본다
