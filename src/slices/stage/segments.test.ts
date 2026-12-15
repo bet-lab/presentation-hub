@@ -452,7 +452,8 @@ describe('진행도 포트', () => {
 		const h = start({ timeline: { ...FOUR, stops: [] } });
 		h.send(deckMessage(1, 0));
 		await flush();
-		expect(h.replies).toEqual([{ type: 'deck-rejected', seq: 1, message: expect.stringContaining('없다') }]);
+		// 거절의 글은 그 조건을 그대로 말한다(at 이 덱 밖이라는 글이 아니다)
+		expect(h.replies).toEqual([{ type: 'deck-rejected', seq: 1, message: '이 덱에는 정지 자리가 하나도 없다' }]);
 		expect(h.progressCalls).toEqual([]);
 		expect(h.mounts).toEqual([]);
 	});

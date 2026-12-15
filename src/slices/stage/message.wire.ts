@@ -83,9 +83,11 @@ export type HubMessageJson = LoadMessageJson | DeckMessageJson | KeyMessageJson 
  * - theme-unavailable: 고른 테마(theme)를 걸지 못해 default(그것도 없으면 테마 없이)로 그린다.
  * - font-unavailable: 건 테마(theme)의 글꼴 파일(fonts, 절대 주소) 가운데 한도 안에 받지 못한 것. 그 테마의 다음 글꼴 가족으로 그린다.
  *   두 알림은 그 자리의 stop 보다 먼저 오고, 그 뒤에도 그리기는 이어진다.
- * - deck-rejected: deck 을 받지 못했다(칸이 틀림, 덱을 펴지 못함, at 이 덱 밖). 지금 덱은 없어진다.
- * - stop-failed: 덱은 받았지만 정지 자리 at 을 그리지 못했다(장면이 scenes 에 없음, 올라오지 못함, 테마를 걸다 던짐, 기준 입력을
- *   만들다 던짐). 지금 덱은 그대로다.
+ * - deck-rejected: deck 을 받지 못했거나(칸이 틀림, 덱을 펴지 못함, 정지 자리가 하나도 없음, at 이 덱 밖) 받은 덱을 더 재생하지
+ *   못한다(재생이 사건을 받지 못하고 던짐, 재생이 낸 값이 맞지 않음). 지금 덱은 없어진다. 그 뒤의 key·theme 은 버린다.
+ * - stop-failed: 덱은 받았지만 정지 자리 at 의 준비됨이 실패했다(장면을 불러오거나 올리지 못함, 테마를 걸다 던짐, 기준 입력을
+ *   만들다 던짐, 장면의 그리기 약속이 거절됨, 한도 안에 끝나지 않음). 그 자리의 화면은 그려져 있을 수 있다(숨겨 미리 띄운 앞뒤
+ *   구간의 실패, 그린 뒤의 시간 넘김). 지금 덱은 그대로다.
  */
 export type PlayerReplyJson =
 	| { type: 'mounted'; seq: number; scene: string }

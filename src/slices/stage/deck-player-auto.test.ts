@@ -152,7 +152,7 @@ describe('재생의 효과: 답과 자동 진행', () => {
 		expect(h.mounts).toEqual([]);
 	});
 
-	it('재생이 사건을 받지 못하고 던지면 지금 자리로 stop-failed 를 답하고 덱을 없앤다', async () => {
+	it('재생이 사건을 받지 못하고 던지면 deck-rejected 로 답하고 덱을 없앤다', async () => {
 		const inner = fakePlayback();
 		let broken = false;
 		const playback: FakePlayback = {
@@ -170,7 +170,7 @@ describe('재생의 효과: 답과 자동 진행', () => {
 		await flush();
 		expect(h.replies).toEqual([
 			{ type: 'stop', seq: 1, at: 1 },
-			{ type: 'stop-failed', seq: 1, at: 1, message: '재생이 사건을 받지 못했다: 재생의 상태가 맞지 않다' }
+			{ type: 'deck-rejected', seq: 1, message: '재생이 사건을 받지 못했다: 재생의 상태가 맞지 않다' }
 		]);
 		// 덱이 없어져 다음 키는 버린다. 화면은 그대로다
 		broken = false;
@@ -311,7 +311,7 @@ describe('재생의 효과: 답과 자동 진행', () => {
 		broken = true;
 		h.send(key('End'));
 		await flush();
-		expect(h.replies.at(-1)).toEqual({ type: 'stop-failed', seq: 1, at: 1, message: '재생이 사건을 받지 못했다: 재생의 상태가 맞지 않다' });
+		expect(h.replies.at(-1)).toEqual({ type: 'deck-rejected', seq: 1, message: '재생이 사건을 받지 못했다: 재생의 상태가 맞지 않다' });
 		broken = false;
 		h.send(deckMessage(2, { at: 0 }));
 		await flush();
@@ -491,7 +491,7 @@ describe('재생의 효과: 테마 알림', () => {
 		expect(h.replies.slice(3)).toEqual([unavailable, { type: 'stop', seq: 1, at: 1 }]);
 	});
 
-	it('걸지 못한 테마의 덱이라도 덱을 내리는 실패(재생이 던짐)의 stop-failed 앞에는 알림을 붙이지 않는다', async () => {
+	it('걸지 못한 테마의 덱이라도 덱을 내리는 실패(재생이 던짐)의 deck-rejected 앞에는 알림을 붙이지 않는다', async () => {
 		const inner = fakePlayback();
 		let broken = false;
 		const playback: FakePlayback = {
@@ -508,6 +508,6 @@ describe('재생의 효과: 테마 알림', () => {
 		broken = true;
 		h.send(key('End'));
 		await flush();
-		expect(h.replies.slice(2)).toEqual([{ type: 'stop-failed', seq: 1, at: 1, message: '재생이 사건을 받지 못했다: 재생의 상태가 맞지 않다' }]);
+		expect(h.replies.slice(2)).toEqual([{ type: 'deck-rejected', seq: 1, message: '재생이 사건을 받지 못했다: 재생의 상태가 맞지 않다' }]);
 	});
 });

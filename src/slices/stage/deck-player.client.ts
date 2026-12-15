@@ -902,10 +902,13 @@ export function createDeckPlayer(o: DeckPlayerOptions): DeckPlayer {
 		});
 	};
 
-	/** 재생과 무대가 어긋났다. 그리던 일을 그만두게 하고 지금 자리로 stop-failed 를 답한 뒤 덱을 없앤다. 화면은 그대로 둔다 */
+	/**
+	 * 재생과 무대가 어긋났다. 그리던 일을 그만두게 하고 deck-rejected 로 답한 뒤 덱을 없앤다(그 답의 뜻이 「지금 덱은 없어진다」다.
+	 * 허브는 그 뒤 이 덱에 키를 보내지 않는다). 알림은 붙이지 않는다. 화면은 그대로 둔다
+	 */
 	const fatal = (current: Session, text: string): void => {
 		o.begin();
-		o.reply(stopFailedJson(current.message.seq, current.place, text));
+		o.reply(deckRejectedJson(current.message.seq, text));
 		forget();
 	};
 
@@ -1065,7 +1068,7 @@ export function createDeckPlayer(o: DeckPlayerOptions): DeckPlayer {
 
 	/**
 	 * 새 deck: 앞 일을 그만두게 하고 앞 덱을 없앤 뒤, 덱을 펴서 at 과 지금 시각으로 재생을 시작하고 그 자리로 seek 을 넣는다. 펴지 못하거나
-	 * at 이 덱 밖이거나 재생을 시작하지 못하면 deck-rejected 로 답한다(그리던 화면은 그대로 둔다)
+	 * 정지 자리가 하나도 없거나 at 이 덱 밖이거나 재생을 시작하지 못하면 deck-rejected 로 답한다(그리던 화면은 그대로 둔다)
 	 */
 	const open = (message: DeckMessage): void => {
 		o.begin();
@@ -1076,9 +1079,12 @@ export function createDeckPlayer(o: DeckPlayerOptions): DeckPlayer {
 			return;
 		}
 		const { plan, timeline } = expanded;
+		if (plan.stops.length === 0) {
+			o.reply(deckRejectedJson(message.seq, '이 덱에는 정지 자리가 하나도 없다'));
+			return;
+		}
 		if (stopAt(plan, message.at) === null) {
-			const range = plan.stops.length === 0 ? '없다' : `0–${plan.stops.length - 1}`;
-			o.reply(deckRejectedJson(message.seq, `at ${message.at.value} 은 이 덱의 정지 자리(${range}) 밖이다`));
+			o.reply(deckRejectedJson(message.seq, `at ${message.at.value} 은 이 덱의 정지 자리(0–${plan.stops.length - 1}) 밖이다`));
 			return;
 		}
 		let state: PlaybackJson;
