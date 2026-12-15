@@ -48,7 +48,7 @@ import { documentFullscreen, type Fullscreen } from './fullscreen.client.ts';
 import { createDeckDocument } from './present.client.ts';
 import { createReadiness } from './ready.client.ts';
 import type { Ease, ExpandDeck, KeyCommand, LinkSource, MoveProgress, PlaybackInitial, PlaybackStep, RememberPlace } from './ports.ts';
-import { createThemeStyles, dropThemeFonts, themeFontLoaded } from './theme.client.ts';
+import { createThemeStyles, dropThemeFonts, themeFontLoaded, type PreparedTheme } from './theme.client.ts';
 
 // 플레이어. 문서의 모드(부트 값)가 embed 면 부모 창(허브 화면)이 보낸 메시지를 받아 번호를 보고 load 길과 덱 길로 나눈다.
 // present·capture 면 부모 창의 메시지를 듣지도 답하지도 않고, 부트 값의 덱으로 시작한다(present.client.ts). 덱과 이동에 생긴 일은
@@ -134,8 +134,6 @@ export function createPlayer(o: PlayerOptions): Player {
 	let latest: LoadSeq | null = null;
 	/** load 가 올린 장면 */
 	let shown: Placed | null = null;
-	/** 올린 장면에 건 테마. 테마 없이 올렸으면 NoTheme */
-	let shownTheme: ThemeFiles | NoTheme = new NoTheme();
 	// 지금 일. 새 일을 시작하거나 닫으면 앞 일을 그만두게 한다(그 일은 올리지 않고 답하지 않는다. 기다리던 장면 스타일도 뗀다)
 	let work = new AbortController();
 	// 지금 일의 이동 번호. 새 일마다 하나씩 올린다. 더 큰 번호가 오면 앞 이동의 준비됨(settle)은 취소로 끝난다
@@ -231,71 +229,63 @@ export function createPlayer(o: PlayerOptions): Player {
 	});
 
 	/**
-	 * load 의 장면 하나를 올리고 그 일의 답을 보낸다. load 가 테마를 실었으면 장면 청크를 불러온 뒤, 장면 스타일을 걸기 전에 덱 길처럼
-	 * 그 테마를 걸고(테마 스타일을 한도까지, 글꼴을 한도까지 기다린다) 테마 뿌리에 단다. 청크를 불러오지 못하면 테마를 걸지 않아 그리던
-	 * 장면의 테마가 그대로이고, 테마를 기다리는 동안에는 새 장면의 스타일이 문서에 없다. 테마를 건 뒤 실패하면(장면 스타일을 읽지 못함 등,
-	 * 이 일이 그만두게 한 일이 건 테마도 같다) failed 를 보내기 전에 그리던 장면의 테마를 다시 건다. 테마 CSS 를 읽지 못하면 테마 없이 올리고, 받지 못한 테마·글꼴은 덱 길처럼 끝 답(mounted·
-	 * failed) 바로 앞에 알린다. 테마를 걸다 던지면(스타일이 한도 안에 읽히지 않음 등) 올리지 않고 그 까닭으로 failed 를 보낸다.
-	 * 그 밖에는 장면의 준비 약속만 기다린다(덱의 이동이 아니라 프레임·문서의 글꼴을 기다리지 않고 움직임도 맞추지 않는다). 같은 장면이어도
-	 * 앞의 것을 destroy 하고 새 청크로 다시 mount 한다. 그만둔 일이면 올리지 않고 답하지 않는다
+	 * load 의 장면 하나를 올리고 그 일의 답을 보낸다. load 가 테마를 실었으면 장면 청크를 불러온 뒤, 장면 스타일을 걸기 전에 덱 길과 같은
+	 * 차례로 그 테마를 정한다(테마 스타일을 한도까지, 글꼴을 한도까지 기다린다). 새 테마의 스타일은 효력 없이 읽어 두고, 앞 장면을 거두고 새
+	 * 장면을 올리는 그 동기 구간에서 바꾼다(commit). 그래서 장면을 올리기 전까지 문서에서 효력이 있는 테마 스타일은 그리던 장면의 것 그대로이고,
+	 * 올리지 못하고 끝나면(장면 스타일을 읽지 못함, 더 새 일, 닫기) 읽어 둔 것만 거둔다(discard). 테마 CSS 를 읽지 못하면 테마 없이 올리고,
+	 * 받지 못한 테마·글꼴은 덱 길처럼 끝 답(mounted·failed) 바로 앞에 알린다. 테마를 걸다 던지면(스타일이 한도 안에 읽히지 않음 등)
+	 * 올리지 않고 그 까닭으로 failed 를 보낸다. 그 밖에는 장면의 준비 약속만 기다린다(덱의 이동이 아니라 프레임·문서의 글꼴을 기다리지
+	 * 않고 움직임도 맞추지 않는다). 같은 장면이어도 앞의 것을 destroy 하고 새 청크로 다시 mount 한다. 그만둔 일이면 올리지 않고 답하지 않는다
 	 */
 	const showLoad = async (load: Load, job: Job): Promise<void> => {
 		const { signal } = job;
 		const target = load.target();
 		let placed: Placed | null = null;
+		let theme: PreparedTheme | null = null;
 		let notices: readonly ThemeNotice[] = [];
 		const answer = (message: PlayerReplyJson): void => {
 			for (const notice of notices) reply(noticeJson(load.seq, notice));
 			reply(message);
 		};
 		try {
-			// 차례: 장면 청크(문서를 바꾸지 않는다) → 테마 → 장면 스타일. 테마를 걸면 같은 이름의 앞 세대 스타일이 떼이므로, 청크를
-			// 불러오지 못한 load 는 그리던 장면의 테마를 바꾸지 않는다. 테마를 기다리는 동안에는 새 장면의 스타일이 문서에 걸리지 않는다
+			// 차례: 장면 청크(문서를 바꾸지 않는다) → 테마(효력 없이 읽어 둔다) → 장면 스타일. 청크를 불러오지 못한 load 는 테마를 읽지도
+			// 않고, 테마를 기다리는 동안에는 새 장면의 스타일이 문서에 걸리지 않는다
 			const module = await importScene(place, load.scene, signal);
 			if (module === null) return;
-			const outcome =
-				load.theme instanceof ThemeFiles
-					? await loadThemes.apply(load.theme.name, new ThemeLibrary([load.theme]), signal)
-					: new ThemeOutcome(new NoTheme(), []);
-			if (signal.aborted) return;
+			if (load.theme instanceof ThemeFiles) theme = await loadThemes.prepare(load.theme.name, new ThemeLibrary([load.theme]), signal);
+			if (signal.aborted) {
+				theme?.discard();
+				return;
+			}
+			const outcome = theme === null ? new ThemeOutcome(new NoTheme(), []) : theme.outcome;
 			notices = outcome.notices;
 			const prepared = await styleScene(place, load.scene, module, signal);
-			if (prepared === null) return;
-			// 앞 장면(load 의 장면, 덱의 구간)을 거두고 올린다
+			if (prepared === null) {
+				theme?.discard();
+				return;
+			}
+			// 앞 장면(load 의 장면, 덱의 구간)을 거두고, 읽어 둔 테마로 바꾼 뒤 올린다. 이 구간에는 기다림이 없다
 			release();
 			decks.clear();
+			theme?.commit();
 			const frame = createStageFrame(o.root, o.win, load.input.canvas, outcome.theme);
 			const mine: Placed = { mounted: mountOrRemove(frame, prepared, load), frame, links: prepared.links };
 			placed = mine;
 			shown = mine;
-			shownTheme = outcome.theme instanceof NoTheme ? new NoTheme() : load.theme;
-			const result = await settleOn(Promise.resolve(mine.mounted.ready));
+			const settled = settleOn(Promise.resolve(mine.mounted.ready));
+			if (theme !== null) notices = [...notices, ...(await theme.lateFonts(signal))];
+			const result = await settled;
 			if (signal.aborted) return;
 			// 준비 약속이 거절되면 이 일이 올린 장면을 거둔다. 더 새 일이 이미 갈아 끼웠거나 닫았으면 할 일이 없다
 			answerSettle(result, answer, mountedJson(target), (text) => failedJson(target, text), () => {
 				if (shown === mine) release();
 			});
 		} catch (error) {
+			// 읽어 두고 올리지 못한 테마 스타일을 거둔다(이미 바꿨으면 할 일이 없다). 그리던 장면의 테마 스타일은 건드리지 않았다
+			theme?.discard();
 			// 이 일이 올린 것은 거둔다. 더 새 일이 이미 갈아 끼웠거나 닫았으면 할 일이 없다
 			if (placed !== null && shown === placed) release();
-			if (signal.aborted) return;
-			// 이 일이나 이 일이 그만두게 한 일이 새 테마를 걸었을 수 있다. 그리던 장면의 테마를 같은 장치로 다시 건다(더 새 일이 오면 그 일이 이긴다)
-			await restoreShownTheme(signal);
 			if (!signal.aborted) answer(failedJson(target, errorMessage(error)));
-		}
-	};
-
-	/** 그리던 load 장면에 건 테마. 그리던 장면이 없거나 테마 없이 그렸으면 null */
-	const shownThemeFiles = (): ThemeFiles | null => (shown !== null && shownTheme instanceof ThemeFiles ? shownTheme : null);
-
-	/** 그리던 load 장면의 테마를 다시 건다. 그리던 장면이 없거나 테마 없이 그렸으면 할 일이 없다 */
-	const restoreShownTheme = async (signal: AbortSignal): Promise<void> => {
-		const theme = shownThemeFiles();
-		if (theme === null) return;
-		try {
-			await loadThemes.apply(theme.name, new ThemeLibrary([theme]), signal);
-		} catch (error) {
-			console.error('그리던 장면의 테마를 되돌리지 못했다', error);
 		}
 	};
 
@@ -305,22 +295,13 @@ export function createPlayer(o: PlayerOptions): Player {
 		decks.open(message);
 	};
 
-	/**
-	 * 번호를 읽었지만 받지 못한 메시지. 더 새 번호면 앞 일을 그만두게 하고 지금 덱을 없앤 뒤 그 번호에 거절로 답한다. 그만두게 한 load 가
-	 * 새 테마를 걸었을 수 있으므로, 그리던 load 장면을 테마로 그렸으면 그 테마를 다시 건 뒤 답한다(그 사이 더 새 일이 오면 답하지 않는다)
-	 */
+	/** 번호를 읽었지만 받지 못한 메시지. 더 새 번호면 앞 일을 그만두게 하고 지금 덱을 없앤 뒤 그 번호에 거절로 답한다 */
 	const onRejected = (seq: LoadSeq, answer: PlayerReplyJson): void => {
 		if (latest !== null && !seq.isAfter(latest)) return;
 		latest = seq;
-		const { signal } = begin();
+		begin();
 		decks.forget();
-		if (shownThemeFiles() === null) {
-			reply(answer);
-			return;
-		}
-		void restoreShownTheme(signal).then(() => {
-			if (!signal.aborted) reply(answer);
-		});
+		reply(answer);
 	};
 
 	const onLoad = (load: Load): void => {

@@ -246,6 +246,12 @@ const themeStyles = (): { href: string; theme: string | undefined }[] =>
 		theme: l.dataset.themeStyle
 	}));
 
+/** 문서에 걸려 효력이 있는 테마 스타일. 효력 없이 읽어 둔 것(media 가 막은 것)은 뺀다 */
+const effectiveThemeStyles = (): { href: string; theme: string | undefined }[] =>
+	[...document.head.querySelectorAll<HTMLLinkElement>('link[rel="stylesheet"][data-theme-style]')]
+		.filter((l) => !l.disabled && !l.hasAttribute('media'))
+		.map((l) => ({ href: l.href, theme: l.dataset.themeStyle }));
+
 /** 무대 뿌리 하나와 그 아래 하나뿐인 테마 뿌리 */
 const themeRootOf = (root: HTMLElement): HTMLElement => {
 	const stages = root.querySelectorAll(':scope > .ph-stage');
@@ -545,33 +551,100 @@ describe('플레이어', () => {
 		expect(themeRootOf(player.root).getAttribute('data-theme')).toBe('default');
 	});
 
-	it('새 세대의 테마를 건 뒤 장면 스타일을 읽지 못하면, 그리던 장면의 테마를 되돌린 뒤 failed 로 답한다', async () => {
+	it('새 세대의 load 가 장면 스타일을 읽지 못하면, 그 load 를 받은 때부터 답할 때까지 그리던 장면의 테마 스타일만 효력이 있고 그 주소를 다시 청하지 않는다', async () => {
 		const timers = manualTimers();
 		const NEXT = '/g/fedcba9876543210';
 		const nextTheme = { ...DEFAULT_THEME, css: `${NEXT}/themes/default/theme-33333333.css`, fonts: [] };
+		const shownCss = `${ORIGIN}${DEFAULT_THEME.css}`;
+		const nextCss = `${ORIGIN}${nextTheme.css}`;
 		const broken = `${ORIGIN}${NEXT}/assets/a.css`;
+		const nextRead = deferred<void>();
+		let failBroken = (): void => {};
+		const brokenRead = new Promise<void>((_, reject) => {
+			failBroken = () => reject(new Error('장면 스타일을 받지 못했다'));
+		});
+		const asked: string[] = [];
 		const player = startFake(
 			{ [`${ORIGIN}${GEN}/scenes/a.js`]: fakeScene('a'), [`${ORIGIN}${NEXT}/scenes/a.js`]: fakeScene('a') },
-			async (link) => {
-				if (link.href === broken) throw new Error('장면 스타일을 받지 못했다');
+			(link) => {
+				asked.push(link.href);
+				// 그리던 장면의 테마 스타일을 다시 청하면 이번에는 읽지 못한다
+				if (link.href === shownCss && asked.filter((href) => href === shownCss).length > 1) {
+					return Promise.reject(new Error('앞 세대의 테마 스타일을 다시 받지 못했다'));
+				}
+				if (link.href === nextCss) return nextRead.promise;
+				if (link.href === broken) return brokenRead;
+				return Promise.resolve();
 			},
 			{ fontLoaded: async () => {}, after: timers.after }
 		);
 		player.send(loadMessage(1, 'a', `${GEN}/scenes/a.js`, { theme: DEFAULT_THEME }));
 		await settle();
+		const shownOnly = [{ href: shownCss, theme: 'default' }];
+		expect(effectiveThemeStyles()).toEqual(shownOnly);
+
 		player.send(loadMessage(2, 'a', `${NEXT}/scenes/a.js`, { theme: nextTheme, css: [`${NEXT}/assets/a.css`], props: { title: '둘' } }));
+		await settle();
+		// 새 테마의 스타일을 기다리는 동안
+		expect(effectiveThemeStyles()).toEqual(shownOnly);
+		expect(themeRootOf(player.root).getAttribute('data-theme')).toBe('default');
+		nextRead.resolve();
+		await settle();
+		// 새 테마의 스타일은 읽혔고, 새 장면의 스타일을 기다리는 동안
+		expect(effectiveThemeStyles()).toEqual(shownOnly);
+		expect(themeRootOf(player.root).textContent).toBe('a:제목');
+		failBroken();
 		await settle();
 		expect(player.replies).toEqual([
 			{ type: 'mounted', seq: 1, scene: 'a' },
 			{ type: 'failed', seq: 2, scene: 'a', message: '장면 스타일을 받지 못했다' }
 		]);
 		expect(themeRootOf(player.root).textContent).toBe('a:제목');
-		expect(themeStyles()).toEqual([{ href: `${ORIGIN}${DEFAULT_THEME.css}`, theme: 'default' }]);
-		expect(stylesheets()).toEqual([`${ORIGIN}${DEFAULT_THEME.css}`]);
+		// 읽어 둔 새 테마의 스타일은 거뒀다
+		expect(themeStyles()).toEqual(shownOnly);
+		expect(stylesheets()).toEqual([shownCss]);
+		expect(asked.filter((href) => href === shownCss)).toHaveLength(1);
 		expect(timers.pending()).toBe(0);
 	});
 
-	it('새 세대의 테마를 건 load 를 더 새 load 가 그만두게 하고 그 load 도 실패하면, 그리던 장면의 테마를 되돌린다', async () => {
+	it('새 세대의 load 는 장면을 올리는 순간에 새 테마의 스타일로 바꾸고, 그 전에는 그리던 장면의 테마 스타일만 효력이 있다', async () => {
+		const timers = manualTimers();
+		const NEXT = '/g/fedcba9876543210';
+		const nextTheme = { ...DEFAULT_THEME, css: `${NEXT}/themes/default/theme-33333333.css`, fonts: [] };
+		const shownCss = `${ORIGIN}${DEFAULT_THEME.css}`;
+		const nextCss = `${ORIGIN}${nextTheme.css}`;
+		const sceneCss = `${ORIGIN}${NEXT}/assets/a.css`;
+		const sceneRead = deferred<void>();
+		const atMount: { href: string; theme: string | undefined }[][] = [];
+		const next = fakeScene('a');
+		const recording = {
+			...next,
+			mount: (target: HTMLElement, input: FakeInput) => {
+				atMount.push(effectiveThemeStyles());
+				return next.mount(target, input);
+			}
+		};
+		const player = startFake(
+			{ [`${ORIGIN}${GEN}/scenes/a.js`]: fakeScene('a'), [`${ORIGIN}${NEXT}/scenes/a.js`]: recording },
+			(link) => (link.href === sceneCss ? sceneRead.promise : Promise.resolve()),
+			{ fontLoaded: async () => {}, after: timers.after }
+		);
+		player.send(loadMessage(1, 'a', `${GEN}/scenes/a.js`, { theme: DEFAULT_THEME }));
+		await settle();
+		player.send(loadMessage(2, 'a', `${NEXT}/scenes/a.js`, { theme: nextTheme, css: [`${NEXT}/assets/a.css`], props: { title: '둘' } }));
+		await settle();
+		expect(effectiveThemeStyles()).toEqual([{ href: shownCss, theme: 'default' }]);
+		sceneRead.resolve();
+		await settle();
+		expect(player.replies.at(-1)).toEqual({ type: 'mounted', seq: 2, scene: 'a' });
+		// 새 장면의 mount 가 불릴 때는 이미 새 테마의 스타일 하나만 효력이 있다
+		expect(atMount).toEqual([[{ href: nextCss, theme: 'default' }]]);
+		expect(themeStyles()).toEqual([{ href: nextCss, theme: 'default' }]);
+		expect(themeRootOf(player.root).textContent).toBe('a:둘');
+		expect(timers.pending()).toBe(0);
+	});
+
+	it('새 세대의 테마를 읽어 둔 load 를 더 새 load 가 그만두게 하고 그 load 도 실패하면, 그리던 장면의 테마 스타일은 그대로이고 읽어 둔 스타일은 남지 않는다', async () => {
 		const timers = manualTimers();
 		const NEXT = '/g/fedcba9876543210';
 		const nextTheme = { ...DEFAULT_THEME, css: `${NEXT}/themes/default/theme-33333333.css`, fonts: [] };
@@ -583,10 +656,14 @@ describe('플레이어', () => {
 		);
 		player.send(loadMessage(1, 'a', `${GEN}/scenes/a.js`, { theme: DEFAULT_THEME }));
 		await settle();
-		// 새 세대의 테마는 걸렸고 장면 스타일을 기다리는 중이다
+		// 새 세대의 테마는 읽어 두었고 장면 스타일을 기다리는 중이다. 효력이 있는 것은 그리던 장면의 테마 스타일이다
 		player.send(loadMessage(2, 'a', `${NEXT}/scenes/a.js`, { theme: nextTheme, css: [`${NEXT}/assets/a.css`] }));
 		await settle();
-		expect(themeStyles()).toEqual([{ href: `${ORIGIN}${nextTheme.css}`, theme: 'default' }]);
+		expect(effectiveThemeStyles()).toEqual([{ href: `${ORIGIN}${DEFAULT_THEME.css}`, theme: 'default' }]);
+		expect(themeStyles()).toEqual([
+			{ href: `${ORIGIN}${DEFAULT_THEME.css}`, theme: 'default' },
+			{ href: `${ORIGIN}${nextTheme.css}`, theme: 'default' }
+		]);
 		// 더 새 load 는 청크를 불러오지 못한다
 		player.send(loadMessage(3, 'b', `${NEXT}/scenes/b.js`, { theme: nextTheme }));
 		await settle();
@@ -599,7 +676,7 @@ describe('플레이어', () => {
 		expect(stylesheets()).toEqual([`${ORIGIN}${DEFAULT_THEME.css}`]);
 	});
 
-	it('새 세대의 테마를 건 load 를 칸이 틀린 더 새 load 가 그만두게 하면, 그리던 장면의 테마를 되돌린 뒤 거절로 답한다', async () => {
+	it('새 세대의 테마를 읽어 둔 load 를 칸이 틀린 더 새 load 가 그만두게 하면, 그리던 장면의 테마 스타일은 그대로 두고 읽어 둔 스타일을 뗀 뒤 거절로 답한다', async () => {
 		const timers = manualTimers();
 		const NEXT = '/g/fedcba9876543210';
 		const nextTheme = { ...DEFAULT_THEME, css: `${NEXT}/themes/default/theme-33333333.css`, fonts: [] };
@@ -613,7 +690,7 @@ describe('플레이어', () => {
 		await settle();
 		player.send(loadMessage(2, 'a', `${NEXT}/scenes/a.js`, { theme: nextTheme, css: [`${NEXT}/assets/a.css`] }));
 		await settle();
-		expect(themeStyles()).toEqual([{ href: `${ORIGIN}${nextTheme.css}`, theme: 'default' }]);
+		expect(effectiveThemeStyles()).toEqual([{ href: `${ORIGIN}${DEFAULT_THEME.css}`, theme: 'default' }]);
 		player.send(loadMessage(3, 'a', `${NEXT}/scenes/a.js`, { theme: { ...nextTheme, css: '/themes/default/t.css' } }));
 		await settle();
 		expect(player.replies).toEqual([

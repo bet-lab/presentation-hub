@@ -44,7 +44,32 @@ export type ThemeStyles = {
 	 * 읽히지 않아도 거절한다: 기다리던 스타일을 떼고, 그 주소를 읽지 못한 것으로 기억하지는 않는다(다음에 고르면 다시 건다).
 	 */
 	apply(chosen: ThemeName, library: ThemeLibrary, signal: AbortSignal): Promise<ThemeOutcome>;
+	/**
+	 * load 길이 쓴다. apply 와 같은 차례로 테마를 정하되, 문서에서 효력이 있는 스타일은 바꾸지 않고 새 스타일을 읽어 둔다. 장면을 올리는
+	 * 순간에 commit 으로 바꾸고, 올리지 않고 그만두면 discard 로 읽어 둔 것을 거둔다. 그만두라는 신호가 오면 기다림을 거두고, 이 일이
+	 * 읽어 둔 것을 거둔 뒤 테마 없는 결과로 끝난다. 문서에 거는 일이나 한도에 걸린 글꼴을 떼는 일이 던지거나 스타일이 한도 안에 읽히지
+	 * 않으면 읽어 둔 것을 거두고 거절한다.
+	 */
+	prepare(chosen: ThemeName, library: ThemeLibrary, signal: AbortSignal): Promise<PreparedTheme>;
 };
+
+/** prepare 가 정한 테마. 장면을 올리는 순간까지 문서에서 효력이 있는 테마 스타일은 그리던 장면의 것 그대로다 */
+export type PreparedTheme = {
+	/** 건 테마(테마 없이 가면 NoTheme)와 올리기 전에 정해진 알림 */
+	readonly outcome: ThemeOutcome;
+	/** 장면을 올리는 그 동기 구간에서, 장면을 mount 하기 바로 앞에 부른다. 읽어 둔 스타일에 효력을 주고 같은 이름의 앞 스타일을 뗀다 */
+	commit(): void;
+	/**
+	 * commit 뒤에 부른다. 효력을 준 뒤에야 기다릴 수 있는 글꼴(같은 이름의 다른 스타일이 걸려 있어 미리 받지 않은 것)을 한도까지 기다려
+	 * 그 알림을 돌려준다. 그런 글꼴이 없으면 빈 목록이다
+	 */
+	lateFonts(signal: AbortSignal): Promise<readonly ThemeNotice[]>;
+	/** 올리지 않고 그만둘 때 부른다. 이 일이 읽어 둔 스타일을 뗀다(더 새 일이 이어받았으면 둔다). 걸려 있는 스타일은 건드리지 않는다 */
+	discard(): void;
+};
+
+/** 읽어 두는 스타일의 효력을 막는 media. 문서는 그 스타일을 받아 읽지만 규칙과 @font-face 를 쓰지 않는다 */
+const HELD_MEDIA = 'not all';
 
 /**
  * 문서에 건 테마 스타일 하나. waiters 는 읽히기를 기다리는 일들의 그만두라는 신호이고, 읽기가 끝나면 비운다. unavailable 은 이
@@ -57,8 +82,12 @@ type Sheet = {
 	readonly waiters: Set<AbortSignal>;
 	readonly unavailable: Set<string>;
 };
-/** 테마 이름 하나의 스타일: 읽혀서 걸린 것과, 그 이름의 새 주소라 읽히기를 기다리는 것 */
-type Slot = { shown: Sheet | null; next: Sheet | null };
+/** prepare 가 읽어 두고 아직 올리지 않은 스타일과, 그것을 쥔 일들의 그만두라는 신호 */
+type Held = { readonly sheet: Sheet; readonly holders: Set<AbortSignal> };
+/**
+ * 테마 이름 하나의 스타일: 읽혀서 걸린 것, 그 이름의 새 주소라 읽히기를 기다리는 것, prepare 가 읽어 두고 장면을 올리기를 기다리는 것
+ */
+type Slot = { shown: Sheet | null; next: Sheet | null; held: Held | null };
 /** 테마 스타일을 건 결과: 기다릴 것 없이 정해졌거나(걸려 있는 스타일, 읽지 못한 주소면 null), 읽히기를 기다리는 스타일 */
 type Attached = { readonly settled: Sheet | null } | { readonly slot: Slot; readonly waiting: Sheet };
 
@@ -71,21 +100,46 @@ export function createThemeStyles(o: ThemeStyleOptions): ThemeStyles {
 	 * 그만두지 않은 일이 하나도 없어도 걸지 않고 뗀다(앞 스타일은 그대로다). 그만둔 일이 화면을 바꾸지 않게 하기 위해서다.
 	 * 읽히기 전에 같은 주소를 다시 고른 일은 그 읽기를 함께 기다려 결과를 받고(그때 이미 그만둔 일의 신호는 걷는다), 버려진 뒤에
 	 * 다시 고르면 새로 건다. 읽지 못한 주소는 다시 걸지 않는다.
+	 * prepare(load 길)는 읽힌 스타일을 바로 걸지 않고 읽어 둔다(held). 그 이름의 걸린 스타일이 있으면 새 스타일은 효력을 막아 읽고,
+	 * commit 에서 효력을 주며 앞의 것을 뗀다. 그만둔 일이 읽어 둔 스타일은 그 일이 discard 로 놓고, 더 새 일이 같은 주소를 고르면 이어받는다.
 	 */
 	const slots = new Map<string, Slot>();
 	const unreadable = new Set<string>();
 
-	const attach = (files: ThemeFiles, signal: AbortSignal): Attached => {
-		const href = files.css.href;
-		const slot = slots.get(files.name.text) ?? { shown: null, next: null };
+	const slotOf = (files: ThemeFiles): Slot => {
+		const slot = slots.get(files.name.text) ?? { shown: null, next: null, held: null };
 		slots.set(files.name.text, slot);
-		// 가장 나중에 고른 주소가 이긴다. 그 이름의 다른 주소를 기다리던 스타일은 뗀다(앞 세대로 돌아온 경우 포함)
+		return slot;
+	};
+
+	/**
+	 * 테마 스타일을 건다. 읽히면 adopt 가 그 스타일을 그 이름의 자리에 둔다(apply 는 바로 걸고 앞의 것을 떼며, prepare 는 읽어 둔다).
+	 * withheld 면 효력을 막아 건다(prepare 가 같은 이름의 걸린 스타일을 두고 새 주소를 읽을 때)
+	 */
+	const attach = (
+		files: ThemeFiles,
+		slot: Slot,
+		signal: AbortSignal,
+		withheld: boolean,
+		adopt: (sheet: Sheet, holders: AbortSignal[]) => Sheet
+	): Attached => {
+		const href = files.css.href;
+		// 가장 나중에 고른 주소가 이긴다. 그 이름의 다른 주소를 기다리던 스타일과 읽어 둔 스타일은 뗀다(앞 세대로 돌아온 경우 포함).
+		// 읽어 둔 스타일을 쥔 일은 그때 이미 그만둔 일이다(새 일을 시작하면 앞 일을 그만두게 한다)
 		if (slot.next !== null && slot.next.href !== href) {
 			slot.next.link.remove();
 			slot.next = null;
 		}
+		if (slot.held !== null && slot.held.sheet.href !== href) {
+			slot.held.sheet.link.remove();
+			slot.held = null;
+		}
 		if (unreadable.has(href)) return { settled: null };
 		if (slot.shown?.href === href) return { settled: slot.shown };
+		if (slot.held !== null) {
+			slot.held.holders.add(signal);
+			return { settled: slot.held.sheet };
+		}
 		if (slot.next !== null) {
 			const { waiters } = slot.next;
 			for (const waiter of waiters) if (waiter.aborted) waiters.delete(waiter);
@@ -94,6 +148,7 @@ export function createThemeStyles(o: ThemeStyleOptions): ThemeStyles {
 		}
 		const link = o.doc.createElement('link');
 		link.rel = 'stylesheet';
+		if (withheld) link.media = HELD_MEDIA;
 		link.href = href;
 		link.dataset.themeStyle = files.name.text;
 		o.doc.head.append(link);
@@ -111,21 +166,18 @@ export function createThemeStyles(o: ThemeStyleOptions): ThemeStyles {
 			unavailable: new Set(),
 			loaded: reading.then(
 				() => {
-					const waited = [...sheet.waiters].some((waiter) => !waiter.aborted);
+					const live = [...sheet.waiters].filter((waiter) => !waiter.aborted);
 					sheet.waiters.clear();
 					if (slot.next !== sheet) {
 						link.remove();
 						return null;
 					}
-					if (!waited) {
+					slot.next = null;
+					if (live.length === 0) {
 						link.remove();
-						slot.next = null;
 						return null;
 					}
-					slot.shown?.link.remove();
-					slot.shown = sheet;
-					slot.next = null;
-					return sheet;
+					return adopt(sheet, live);
 				},
 				() => {
 					sheet.waiters.clear();
@@ -246,13 +298,58 @@ export function createThemeStyles(o: ThemeStyleOptions): ThemeStyles {
 		});
 	};
 
+	/** apply 가 읽힌 스타일을 두는 법: 바로 걸고 같은 이름의 앞 스타일을 뗀다 */
+	const show =
+		(slot: Slot) =>
+		(sheet: Sheet): Sheet => {
+			slot.shown?.link.remove();
+			slot.shown = sheet;
+			return sheet;
+		};
+
+	/** prepare 가 읽힌 스타일을 두는 법: 효력은 그대로 두고 읽어 둔다. 기다리던 일들이 그 스타일을 쥔다 */
+	const hold =
+		(slot: Slot) =>
+		(sheet: Sheet, holders: AbortSignal[]): Sheet => {
+			slot.held = { sheet, holders: new Set(holders) };
+			return sheet;
+		};
+
+	/** 이 일(signal)이 쥔, 읽어 둔 스타일을 놓는다. 쥔 일이 그만두지 않은 다른 일이 없으면 문서에서 뗀다 */
+	const letGo = (slot: Slot, sheet: Sheet, signal: AbortSignal): void => {
+		const held = slot.held;
+		if (held === null || held.sheet !== sheet) return;
+		held.holders.delete(signal);
+		for (const holder of held.holders) if (holder.aborted) held.holders.delete(holder);
+		if (held.holders.size > 0) return;
+		sheet.link.remove();
+		slot.held = null;
+	};
+
+	/** 읽어 둔 스타일에 효력을 주고 같은 이름의 앞 스타일을 뗀다. 이미 걸린 스타일이면 할 일이 없다 */
+	const reveal = (slot: Slot, sheet: Sheet): void => {
+		if (slot.held === null || slot.held.sheet !== sheet) return;
+		sheet.link.removeAttribute('media');
+		if (slot.shown !== null && slot.shown !== sheet) slot.shown.link.remove();
+		slot.shown = sheet;
+		slot.held = null;
+	};
+
+	const nothing: PreparedTheme = {
+		outcome: new ThemeOutcome(new NoTheme(), []),
+		commit: () => {},
+		lateFonts: () => Promise.resolve([]),
+		discard: () => {}
+	};
+
 	return {
 		async apply(chosen, library, signal) {
 			let applied: { files: ThemeFiles; sheet: Sheet } | null = null;
 			for (const name of themeCandidates(chosen)) {
 				const files = library.find(name);
 				if (files === null) continue;
-				const attached = attach(files, signal);
+				const slot = slotOf(files);
+				const attached = attach(files, slot, signal, false, show(slot));
 				// 이미 정해진 스타일도 한 차례 뒤에 잇는다(걸기는 늘 부른 차례 뒤에 끝난다)
 				const sheet = 'waiting' in attached ? await untilRead(files, attached.slot, attached.waiting, signal) : await Promise.resolve(attached.settled);
 				if (signal.aborted) return new ThemeOutcome(new NoTheme(), []);
@@ -267,6 +364,56 @@ export function createThemeStyles(o: ThemeStyleOptions): ThemeStyles {
 			const missing = await waitFonts(applied.sheet, applied.files.fonts, signal);
 			if (missing.length > 0) notices.push(new FontsUnavailable(applied.files.name, missing));
 			return new ThemeOutcome(applied.files.name, notices);
+		},
+
+		async prepare(chosen, library, signal) {
+			let found: { files: ThemeFiles; slot: Slot; sheet: Sheet } | null = null;
+			const drop = (): void => {
+				if (found !== null) letGo(found.slot, found.sheet, signal);
+			};
+			try {
+				for (const name of themeCandidates(chosen)) {
+					const files = library.find(name);
+					if (files === null) continue;
+					const slot = slotOf(files);
+					// 이 장치가 그 이름의 스타일을 걸어 두었으면(그리던 장면이 그 테마로 그려졌을 수 있다) 새 주소는 효력을 막아 읽는다. 걸어 둔 것이
+					// 없으면 이 장치가 그린 화면에 그 이름을 단 테마 뿌리가 없어, 효력이 있어도 그리던 장면에 닿지 않는다
+					const attached = attach(files, slot, signal, slot.shown !== null, hold(slot));
+					// 이미 정해진 스타일도 한 차례 뒤에 잇는다(걸기는 늘 부른 차례 뒤에 끝난다)
+					const sheet = 'waiting' in attached ? await untilRead(files, attached.slot, attached.waiting, signal) : await Promise.resolve(attached.settled);
+					if (sheet !== null) found = { files, slot, sheet };
+					if (signal.aborted) {
+						drop();
+						return nothing;
+					}
+					if (sheet !== null) break;
+				}
+				const notices: ThemeNotice[] = [];
+				if (found === null || !found.files.name.is(chosen)) notices.push(new ThemeUnavailable(chosen));
+				if (found === null) return { ...nothing, outcome: new ThemeOutcome(new NoTheme(), notices) };
+				const { files, slot, sheet } = found;
+				const fontNotices = (missing: readonly ChunkUrl[]): ThemeNotice[] => (missing.length > 0 ? [new FontsUnavailable(files.name, missing)] : []);
+				const commit = (): void => reveal(slot, sheet);
+				// 효력을 막아 읽어 둔 스타일의 @font-face 는 문서의 글꼴 목록에 없다. 그 글꼴은 효력을 준 뒤에 기다린다
+				if (sheet.link.media === HELD_MEDIA) {
+					return {
+						outcome: new ThemeOutcome(files.name, notices),
+						commit,
+						lateFonts: (late) => waitFonts(sheet, files.fonts, late).then(fontNotices),
+						discard: drop
+					};
+				}
+				const missing = await waitFonts(sheet, files.fonts, signal);
+				if (signal.aborted) {
+					drop();
+					return nothing;
+				}
+				notices.push(...fontNotices(missing));
+				return { outcome: new ThemeOutcome(files.name, notices), commit, lateFonts: () => Promise.resolve([]), discard: drop };
+			} catch (error) {
+				drop();
+				throw error;
+			}
 		}
 	};
 }
