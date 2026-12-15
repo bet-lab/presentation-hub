@@ -583,6 +583,29 @@ test.describe('예제 덱의 발표', () => {
 		expect(errors).toEqual([]);
 	});
 
+	test('영상이 있는 자리로 잇달아 두 번 건너뛰어도 ready 는 영상 탐색이 끝난 뒤에 끝난다', async ({ page }) => {
+		const errors = watchErrors(page);
+		await open(page, 6);
+		const result = await page.evaluate(async (at) => {
+			const outcome = (sought: Promise<void>): Promise<string> =>
+				sought.then(
+					() => 'resolved',
+					(reason: unknown) => (reason instanceof Error ? reason.name : 'unknown')
+				);
+			// 앞 seek 의 영상 탐색이 끝나기 전에 같은 자리로 다시 간다
+			const first = outcome(window.__deck.seek(at));
+			const second = outcome(window.__deck.seek(at));
+			await window.__deck.ready();
+			const el = document.querySelector('.ph-stage:not([inert]) video');
+			const video = el instanceof HTMLVideoElement ? { seeking: el.seeking, time: el.currentTime } : null;
+			return { first: await first, second: await second, video };
+		}, LAST);
+		expect(result).toMatchObject({ first: 'resolved', second: 'resolved', video: { seeking: false } });
+		expect(result.video?.time).toBeCloseTo(0.5, 1);
+		await expectStop(page, LAST);
+		expect(errors).toEqual([]);
+	});
+
 	test('전체화면에 들어가고 나온다', async ({ page }, info) => {
 		const errors = watchErrors(page);
 		// WebKit 에서는 표준 길을 지워 webkit 접두사가 붙은 길로 가게 한다(표준 길이 없는 옛 Safari 의 길)

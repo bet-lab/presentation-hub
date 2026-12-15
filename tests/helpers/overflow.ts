@@ -47,3 +47,37 @@ export const overflowsOf = (frame: Frame, height: number): Promise<string[]> =>
 		},
 		{ w: 1280, h: height }
 	);
+
+/**
+ * 패닝 보드의 보드(.board)가 세로로 자르는 칸. 보드는 칸을 가로로 옮겨 보이므로 위의 넘침 판정은 보드 안의 자리를 재지 않는다. 그래서
+ * 보드와 가로로 겹쳐 보이는 칸(.station)마다 위·아래가 보드의 위·아래 안에 있는지 따로 잰다. 보이는 구간의 장면에 보드가 없으면 그것을
+ * 알린다. 자리는 논리 캔버스 px 로 잰다
+ */
+export const boardClipsOf = (frame: Frame): Promise<string[]> =>
+	frame.evaluate(
+		({ w }) => {
+			const shown = [...document.querySelectorAll('.ph-stage')].find((s) => !s.hasAttribute('inert'));
+			const board = shown?.querySelector('.board');
+			if (shown === undefined || board === null || board === undefined) return ['보이는 장면에 보드가 없다'];
+			const scale = shown.getBoundingClientRect().width / w;
+			const b = board.getBoundingClientRect();
+			const stations = [...board.querySelectorAll('.station')];
+			if (stations.length === 0) return ['보드에 칸이 없다'];
+			const problems: string[] = [];
+			let visible = 0;
+			for (const [i, station] of stations.entries()) {
+				const r = station.getBoundingClientRect();
+				if (r.right <= b.left || r.left >= b.right) continue;
+				visible += 1;
+				const above = (b.top - r.top) / scale;
+				const below = (r.bottom - b.bottom) / scale;
+				if (above > 0.5 || below > 0.5) {
+					const px = (v: number) => Math.round(((v - b.top) / scale) * 10) / 10;
+					problems.push(`칸 ${i + 1} 이 보드의 위·아래 밖으로 나간다: 위 ${px(r.top)}, 아래 ${px(r.bottom)}, 보드 높이 ${px(b.bottom)}`);
+				}
+			}
+			if (visible === 0) problems.push('보드에 보이는 칸이 없다');
+			return problems;
+		},
+		{ w: 1280 }
+	);

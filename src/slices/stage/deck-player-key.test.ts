@@ -324,7 +324,8 @@ describe('같은 구간 안의 이동과 CSS 움직임', () => {
 		const before = themeRoot(h.root).querySelector('p');
 		h.send(key('ArrowLeft'));
 		await flush();
-		h.send(key('Home'));
+		// 같은 구간의 다른 자리로 간다(입력이 달라 다시 그린다)
+		h.send(key('ArrowRight'));
 		await flush();
 		first.reject(new Error('앞 update 가 거절했다'));
 		await flush();
@@ -334,7 +335,7 @@ describe('같은 구간 안의 이동과 CSS 움직임', () => {
 		await flush();
 		expect(h.replies).toEqual([
 			{ type: 'stop', seq: 1, at: 1 },
-			{ type: 'stop', seq: 1, at: 0 }
+			{ type: 'stop', seq: 1, at: 1 }
 		]);
 		expect(before?.isConnected).toBe(true);
 	});
@@ -353,17 +354,46 @@ describe('같은 구간 안의 이동과 CSS 움직임', () => {
 		const before = themeRoot(h.root).querySelector('p');
 		h.send(key('ArrowLeft'));
 		await flush();
-		h.send(key('Home'));
+		// 같은 구간의 다른 자리로 간다(입력이 달라 다시 그린다)
+		h.send(key('ArrowRight'));
 		await flush();
 		expect(h.replies).toEqual([
 			{ type: 'stop', seq: 1, at: 1 },
-			{ type: 'stop', seq: 1, at: 0 }
+			{ type: 'stop', seq: 1, at: 1 }
 		]);
 		first.reject(new Error('앞 update 가 거절했다'));
 		await flush();
 		expect(h.replies).toHaveLength(2);
 		expect(before?.isConnected).toBe(true);
 		expect(themeRoot(h.root).querySelector('p')).toBe(before);
+	});
+
+	it('그리다 만 update 가 있는 같은 자리로 다시 가면 다시 그리지 않고 그 update 를 이어 기다린다. 그 거절은 이어받은 이동의 실패다', async () => {
+		const first = deferred<void>();
+		let calls = 0;
+		const h = start({
+			chunks: {
+				[abs(`${GEN}/scenes/a.js`)]: updatingScene(() => {
+					calls += 1;
+					return calls === 1 ? first.promise : undefined;
+				}),
+				[abs(`${GEN}/scenes/b.js`)]: fakeScene('b')
+			}
+		});
+		h.send(deckMessage(1, { at: 1 }));
+		await flush();
+		h.send(key('ArrowLeft'));
+		await flush();
+		h.send(key('Home'));
+		await flush();
+		expect(calls).toBe(1);
+		expect(h.replies).toEqual([{ type: 'stop', seq: 1, at: 1 }]);
+		first.reject(new Error('앞 update 가 거절했다'));
+		await flush();
+		expect(h.replies).toEqual([
+			{ type: 'stop', seq: 1, at: 1 },
+			{ type: 'stop-failed', seq: 1, at: 0, message: '앞 update 가 거절했다' }
+		]);
 	});
 
 	it('update 를 기다리는 사이 다른 구간으로 옮기고 그만둔 update 가 늦게 거절해도 앞 구간을 거두지 않는다. 답은 새 자리의 stop 이다', async () => {
