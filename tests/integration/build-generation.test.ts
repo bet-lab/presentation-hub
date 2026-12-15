@@ -99,6 +99,7 @@ describe('buildGeneration', () => {
 			'lerp-card',
 			'media-card',
 			'probe-media',
+			'progress-part',
 			'raw-canvas',
 			'sample-card',
 			'title'
@@ -370,6 +371,7 @@ describe('buildGeneration', () => {
 			'lerp-card',
 			'media-card',
 			'probe-media',
+			'progress-part',
 			'raw-canvas',
 			'sample-card',
 			'title'
