@@ -347,29 +347,44 @@ const TIGHT_CLIP = 'width:400px;overflow:hidden;font-size:64px;line-height:1';
 /** 줄 높이 48px 의 두 줄을 둔 너비 400px 의 잘라 내는 상자. 두 줄은 96px 를 쓴다 */
 const TWO_LINES = 'width:400px;overflow:hidden;font-size:40px;line-height:48px';
 
-/** 글자 64px·줄 48px 의 한 줄을 100px 에 둔 잘라 내는 상자. 한 줄은 들고, 두 줄(글자 둘의 128px)은 들지 않는다 */
-const ONE_LINE = 'height:100px;overflow:hidden;font-size:64px;line-height:48px';
+/**
+ * 글자 64px·줄 48px 의 한 줄을 위 안여백 16px 아래에 둔 높이 100px 의 잘라 내는 상자. 글자가 줄보다 위아래로 8px 씩 커서, 위
+ * 안여백이 없으면 글자의 위가 잘린다. 남은 84px 에 한 줄(64px)은 들고, 두 줄(글자 둘의 128px)은 들지 않는다
+ */
+const ONE_LINE = 'box-sizing:border-box;height:100px;padding-top:16px;overflow:hidden;font-size:64px;line-height:48px';
+
+/** 글자 40px·줄 48px 의 한 줄을 둔 너비 400px 의 잘라 내는 상자를 조금 돌린 것. 높이는 쓰는 쪽이 정한다 */
+const TILTED_LINE = 'width:400px;overflow:hidden;font-size:40px;rotate:-10deg';
 
 /**
- * 확대·축소(zoom)하거나 변형한 잘라 내는 카드 다섯. 0.75 배로 줄인 카드(.small), 16px 테두리를 두르고 0.5 배로 줄인 카드(.framed),
- * 2 배로 키우고 변형으로 0.4 배로 줄인 두 줄을 96px 에 담은 카드(.fitted). 나머지 둘은 조각 둘을 띄워 둔 한 줄을 10도 돌린 카드다:
+ * 확대·축소(zoom)하거나 변형한 잘라 내는 카드 여섯. 0.75 배로 줄인 카드(.small), 16px 테두리를 두르고 0.5 배로 줄인 카드(.framed),
+ * 2 배로 키우고 변형으로 0.4 배로 줄인 두 줄을 96px 에 담은 카드(.fitted). 다음 둘은 조각 둘을 띄워 둔 한 줄을 10도 돌린 카드다:
  * 2 배로 키운 카드(.spun, 조각의 가운데가 100px 떨어져 화면에서 35px 쯤 어긋난다)와 키우지 않은 카드(.leaned, 200px 떨어져 같은
- * 만큼 어긋난다. 돌린 것은 그 카드를 담은 조상이고 rotate 속성으로 돌렸다). 글은 다 보인다
+ * 만큼 어긋난다. 돌린 것은 그 카드를 담은 inline-block 조상이고 rotate 속성으로 돌렸다). 끝은 큰 수(56px)를 둔 한 줄을 68px 에
+ * 담아 기울인 카드(.roomy)다. 글은 다 보인다
  */
 const ZOOM_CARDS = `<div class="small" style="position:absolute;top:40px;left:40px;${TIGHT_CLIP};zoom:0.75">기온 변화</div>
 <div class="framed" style="position:absolute;top:320px;left:80px;${TIGHT_CLIP};zoom:0.5;border:16px solid navy">기온 변화</div>
 <div class="fitted" style="position:absolute;top:200px;left:200px;height:96px;${TWO_LINES};zoom:2;transform:scale(0.4)">가나다<br/>라마바</div>
 <div class="spun" style="position:absolute;top:30px;left:320px;width:300px;${ONE_LINE};zoom:2;transform:rotate(10deg)">기<span style="margin-left:36px">온</span></div>
-<div style="position:absolute;top:560px;left:40px;rotate:10deg"><div class="leaned" style="width:400px;${ONE_LINE}">기<span style="margin-left:136px">온</span></div></div>
+<div style="position:absolute;top:560px;left:40px"><div style="display:inline-block;rotate:10deg"><div class="leaned" style="width:400px;${ONE_LINE}">기<span style="margin-left:136px">온</span></div></div></div>
+<div class="roomy" style="position:absolute;top:580px;left:860px;height:68px;${TILTED_LINE};line-height:1.2">오늘 기온 <span style="font-size:56px">28℃</span></div>
 `;
 
+/** 변형이 걸리지 않는 조상(display 가 kind)에 scale 을 적고 그 안에 두 줄(96px)을 78px 에 둔 상자(.name) */
+const unturnedParent = (name: string, kind: string, top: number): string =>
+	`<div style="position:absolute;top:${top}px;left:440px;width:400px"><div style="display:${kind};scale:3;transform-origin:top left"><div class="${name}" style="height:78px;${TWO_LINES}">가나다<br/>라마바</div></div></div>`;
+
 /**
- * 확대·축소(zoom)하거나 변형한 글이 잘리는 잘라 내는 상자 여섯. 높이 50px 를 2 배로 키운 상자(.crop), 2 배로 키운 조상 안의 높이
- * 50px 상자(.ancestor), 글 조각만 2 배로 키운 높이 100px 상자(.span). 키운 64px 글자(128px)는 100px 에 들지 않는다. 나머지 셋은
+ * 확대·축소(zoom)하거나 변형한 글이 잘리는 잘라 내는 상자들. 높이 50px 를 2 배로 키운 상자(.crop), 2 배로 키운 조상 안의 높이
+ * 50px 상자(.ancestor), 글 조각만 2 배로 키운 높이 100px 상자(.span). 키운 64px 글자(128px)는 100px 에 들지 않는다. 다음 셋은
  * 두 줄(96px)을 78px 에 둔 돌리거나 늘인 상자다: 2 배로 키우고 변형으로 0.4 배로 줄인 상자(.turned, 화면의 두 줄은 38.4px
  * 떨어진다), 0.4 배로 줄이고 조금 돌린 상자(.shrunk)와 scale 속성으로만 0.4 배로 줄인 상자(.scaled, 둘 다 19px 쯤 떨어진다).
- * 끝의 둘은 변형이 걸리지 않는 조상 안의 같은 두 줄이다: 상자를 만들지 않는 조상(display: contents)에 scale 을 적은 상자
- * (.boxless)와 글 속 인라인 조상에 scale 을 적은 상자(.inlined). 화면의 두 줄은 줄 높이 그대로 48px 떨어진다
+ * 다음 다섯은 변형이 걸리지 않는 조상 안의 같은 두 줄이다: 상자를 만들지 않는 조상(display: contents)에 scale 을 적은 상자
+ * (.boxless), 글 속 인라인 조상에 적은 상자(.inlined), 줄을 따라 놓이는 다른 조상(inline list-item, ruby, ruby-text)에 적은 상자
+ * (.listed, .rubied, .glossed). 화면의 두 줄은 줄 높이 그대로 48px 떨어진다. 끝의 셋은 한 줄이 잘리는 돌린 상자다: 큰 수(56px)가
+ * 48px 상자의 아래로 잘리는 상자(.bignum), 아래로 15px 옮긴 조각이 잘리는 상자(.sunk), 글자(64px)가 줄(48px)보다 커 위 안여백
+ * 없는 상자의 위로 잘리는 상자(.topped, scale 속성으로 줄이고 돌렸다)
  */
 const ZOOM_CUTS = `<div class="crop" style="position:absolute;top:20px;left:20px;height:50px;${TIGHT_CLIP};zoom:2">가나다 ABC gj</div>
 <div style="position:absolute;top:160px;left:20px;zoom:2"><div class="ancestor" style="height:50px;${TIGHT_CLIP}">가나다 ABC gj</div></div>
@@ -379,6 +394,12 @@ const ZOOM_CUTS = `<div class="crop" style="position:absolute;top:20px;left:20px
 <div class="scaled" style="position:absolute;top:600px;left:700px;height:78px;${TWO_LINES};scale:0.4">가나다<br/>라마바</div>
 <div style="display:contents;scale:3"><div class="boxless" style="position:absolute;top:150px;left:860px;height:78px;${TWO_LINES}">가나다<br/>라마바</div></div>
 <span style="scale:3"><div class="inlined" style="position:absolute;top:600px;left:40px;height:78px;${TWO_LINES}">가나다<br/>라마바</div></span>
+${unturnedParent('listed', 'inline list-item', 320)}
+${unturnedParent('rubied', 'ruby', 440)}
+${unturnedParent('glossed', 'ruby-text', 560)}
+<div class="bignum" style="position:absolute;top:250px;left:860px;height:48px;${TILTED_LINE};line-height:1.2">오늘 기온 <span style="font-size:56px">28℃</span></div>
+<div class="sunk" style="position:absolute;top:380px;left:860px;height:48px;${TILTED_LINE};line-height:48px">오늘 기온 <span style="position:relative;top:15px">28℃</span></div>
+<div class="topped" style="position:absolute;top:470px;left:880px;width:300px;height:100px;overflow:hidden;font-size:64px;line-height:48px;scale:0.8;rotate:10deg">기온</div>
 `;
 
 /**
@@ -921,9 +942,17 @@ test.describe('pnpm check:scenes', () => {
 			// 상자를 만들지 않는 조상과 글 속 인라인 조상에 적은 변형은 걸리지 않는다. 그 값까지 거꾸로 걸면 두 줄을 한 줄로 센다
 			expect(failure.message).toMatch(/div\.boxless 의 글이 상자를 넘친다\(글 400×96, 상자 400×78\)/);
 			expect(failure.message).toMatch(/div\.inlined 의 글이 상자를 넘친다\(글 400×96, 상자 400×78\)/);
+			expect(failure.message).toMatch(/div\.listed 의 글이 상자를 넘친다\(글 400×96, 상자 400×78\)/);
+			expect(failure.message).toMatch(/div\.rubied 의 글이 상자를 넘친다\(글 400×96, 상자 400×78\)/);
+			expect(failure.message).toMatch(/div\.glossed 의 글이 상자를 넘친다\(글 400×96, 상자 400×78\)/);
+			// 돌린 상자의 한 줄은 줄 수와 상자 안의 치수로는 잘림이 보이지 않는다. 글 조각을 변형하기 전의 자리로 되돌려, 글자
+			// 크기만큼의 띠가 잘라 내는 위아래 가장자리를 넘는지로 잡는다
+			expect(failure.message).toMatch(/div\.bignum 의 글이 상자를 넘친다\(글 400×\d+, 상자 400×48\)/);
+			expect(failure.message).toMatch(/div\.sunk 의 글이 상자를 넘친다\(글 400×\d+, 상자 400×48\)/);
+			expect(failure.message).toMatch(/div\.topped 의 글이 상자를 넘친다\(글 300×100, 상자 300×100\)/);
 		}
 		// 돌린 한 줄의 조각은 줄 방향으로 갈수록 화면에서 위아래로 어긋난다. 그 어긋남을 줄로 세면 한 줄(64px)이 둘(128px)이 되어
-		// 100px 상자에서 걸린다
+		// 위 안여백 아래의 84px 에서 걸린다. 큰 수를 둔 한 줄도 68px 에 담으면 통과한다
 		const good = await goodScenes();
 		expect(good.code, good.output).toBe(0);
 		expect(drawnOf(good.output)).toContain('zoom-cards');

@@ -213,31 +213,37 @@ const overflowsInPage = ({ w, h }: { w: number; h: number }): string | string[] 
 		if (spin.length === 2) return `rotate${axis.toUpperCase()}(${angle})`;
 		return `rotate3d(${axis}, ${y}, ${z}, ${angle})`;
 	};
-	/** 요소 하나에 걸린 변형. rotate, scale, transform 을 브라우저가 거는 차례로 곱한 것이다 */
+	/**
+	 * 요소 하나에 걸린 변형. rotate, scale, transform 을 브라우저가 거는 차례로 곱한 것이다. 평면의 값(각 하나, 배율 둘 이하)은 평면의
+	 * 함수로 적어, 곱한 행렬이 평면인지(is2D)가 값 그대로 남게 한다
+	 */
 	const ownTurn = (style: CSSStyleDeclaration): DOMMatrix => {
-		const [sx = '1', sy = sx, sz = '1'] = style.scale.split(' ');
+		const [sx = '1', sy = sx, sz] = style.scale.split(' ');
 		const parts = [
 			style.rotate === 'none' ? '' : spinOf(style.rotate),
-			style.scale === 'none' ? '' : `scale3d(${sx}, ${sy}, ${sz})`,
+			style.scale === 'none' ? '' : sz === undefined ? `scale(${sx}, ${sy})` : `scale3d(${sx}, ${sy}, ${sz})`,
 			style.transform === 'none' ? '' : style.transform
 		].filter((part) => part !== '');
 		return parts.length === 0 ? new DOMMatrix() : new DOMMatrix(parts.join(' '));
 	};
+	// 변형은 상자 하나로 놓이는 요소에만 걸린다. 상자를 만들지 않는 요소(display: contents)와 줄을 따라 놓이는 인라인 상자(inline,
+	// inline list-item, ruby, ruby-text)에 적은 rotate·scale·transform 은 계산된 값에는 남지만 화면에 걸리지 않는다
+	const FLOWED = ['inline', 'contents', 'inline list-item', 'ruby', 'ruby-text'];
 	// 돌리거나 늘인 상자는 화면에서 줄 사이가 달라지고(0.4 배로 줄인 48px 줄은 19.2px 떨어진다), 한 줄의 조각도 줄 방향으로 갈수록
 	// 위아래로 어긋난다(10도 돌린 줄은 100px 마다 17px). 그래서 그 상자와 조상(기준 상자 아래)의 변형을 거꾸로 걸어, 변형하기 전의
-	// 세로 자리를 잰다. 옮기는 양과 변형의 중심은 조각 사이의 거리를 바꾸지 않아 보지 않는다. 화면의 글자 상자는 변형한 네모를 두른
-	// 상자라 그 가운데가 변형하기 전 네모의 가운데이고, 그 점을 잰다. 원근은 보지 않는다. 거꾸로 걸 수 없는 변형(넓이를 0 으로
-	// 만든다)은 화면의 자리 그대로 둔다. 상자를 만들지 않는 조상(display: contents)과 글 속 인라인 조상에 적은 변형은 화면에 걸리지
-	// 않으므로 곱하지 않는다
-	const unturned = (el: Element): ((rect: DOMRect) => number) => {
+	// 세로 자리(at)를 잰다. 옮기는 양과 변형의 중심은 두 자리 사이의 거리를 바꾸지 않아 보지 않는다. 화면의 상자는 변형한 네모를 두른
+	// 상자라 그 가운데가 변형하기 전 네모의 가운데이고, 그 점을 잰다. 변형이 걸리지 않는 조상(FLOWED)의 값은 곱하지 않는다. 곱한
+	// 변형이 모두 평면의 것이고 거꾸로 걸 수 있으면 그 자리는 정확하다(flat). 입체로 돌리거나 원근을 건 변형은 평면의 성분만 거꾸로
+	// 걸어 어림이고, 거꾸로 걸 수 없는 변형(넓이를 0 으로 만든다)은 화면의 자리 그대로 둔다
+	const unturned = (el: Element): { flat: boolean; at: (rect: DOMRect) => number } => {
 		const chain: Element[] = [];
 		for (let p: Element | null = el; p !== null && p !== root; p = p.parentElement) {
-			if (!inline(p)) chain.unshift(p);
+			if (!FLOWED.includes(getComputedStyle(p).display)) chain.unshift(p);
 		}
 		const m = chain.reduce((matrix, p) => matrix.multiply(ownTurn(getComputedStyle(p))), new DOMMatrix());
 		const det = m.a * m.d - m.b * m.c;
-		if (Math.abs(det) < 1e-6) return (rect) => rect.top + rect.height / 2;
-		return (rect) => (m.a * (rect.top + rect.height / 2) - m.b * (rect.left + rect.width / 2)) / det;
+		if (Math.abs(det) < 1e-6) return { flat: false, at: (rect) => rect.top + rect.height / 2 };
+		return { flat: m.is2D, at: (rect) => (m.a * (rect.top + rect.height / 2) - m.b * (rect.left + rect.width / 2)) / det };
 	};
 	/** 글 마디들이 놓인 줄의 수. 글 조각의 세로 자리(at)가 그 줄의 첫 조각보다 줄 높이의 절반 이상 아래면 새 줄이다 */
 	const linesOf = (nodes: readonly Text[], lineHeight: number, at: (rect: DOMRect) => number): number => {
@@ -261,7 +267,8 @@ const overflowsInPage = ({ w, h }: { w: number; h: number }): string | string[] 
 		// 글 조각의 자리는 확대·축소한 뒤의 것이라, 줄을 가르는 높이도 상자의 배율을 곱한 줄 높이로 견준다. 곧게 선 상자는 화면에 놓인
 		// 조각의 위 자리로, 돌리거나 늘인 상자는 변형하기 전의 자리로 줄을 가른다
 		const straight = upright(el);
-		const lines = linesOf(nodes, lineHeight * el.currentCSSZoom, straight ? (rect) => rect.top : unturned(el));
+		const local = unturned(el);
+		const lines = linesOf(nodes, lineHeight * el.currentCSSZoom, straight ? (rect) => rect.top : local.at);
 		const wide = el.scrollWidth > el.clientWidth + 1;
 		// 잘라 내지 않는 상자는 세로로 1px 넘게 넘치면 넘침이다. 다만 상자가 글의 줄 상자를 모두 담고(줄 수 × 줄 높이, 반올림에 1px)
 		// 넘친 것이 글자 크기의 절반 이하면 둔다: 줄 높이를 글자보다 좁게 잡은 제목은 글자의 상자가 마지막 줄 상자를 조금 넘을 뿐 잘리거나
@@ -306,7 +313,27 @@ const overflowsInPage = ({ w, h }: { w: number; h: number }): string | string[] 
 			const padded = style.overflowY === 'clip' ? 0 : Number.parseFloat(style.paddingBottom);
 			return el.scrollHeight - padded > el.clientHeight + 1;
 		};
-		const tall = clips ? (straight ? cutsText() : turnedCut()) : spills;
+		// 줄 수와 상자 안의 치수로는 보이지 않는 잘림이 있다: 줄보다 큰 글자가 위로 잘린 한 줄(글자 64px·줄 48px 을 위에 붙인 상자),
+		// 큰 조각이나 아래로 옮긴 조각이 글자 크기의 절반 안쪽으로 넘친 한 줄. 그래서 변형을 정확히 거꾸로 걸 수 있는 가로쓰기 상자는
+		// 글 조각의 가운데를 상자 안의 자리로 되돌려(테두리 상자의 가운데에서 잰다), 그 조각의 글자 크기만큼의 띠가 잘라 내는 위아래
+		// 가장자리(안여백 상자) 안에 드는지도 잰다(반올림에 1px). 글자 상자의 높이는 되돌릴 수 없어 띠는 글자 크기뿐이다. 곧게 선
+		// 상자의 띠(줄 높이와 글자 크기 가운데 큰 것)보다 좁으므로, 줄 높이를 글자보다 넓게 잡은 글이 그 차이만큼 잘리는 것은 놓친다
+		const turnedOut = (): boolean => {
+			if (!local.flat || style.writingMode !== 'horizontal-tb') return false;
+			const middle = local.at(el.getBoundingClientRect());
+			const half = (el.offsetHeight / 2) * el.currentCSSZoom;
+			const top = Number.parseFloat(style.borderTopWidth) * el.currentCSSZoom - half;
+			const bottom = half - Number.parseFloat(style.borderBottomWidth) * el.currentCSSZoom;
+			return nodes.some((node) => {
+				const holder = node.parentElement ?? el;
+				const kept = (Number.parseFloat(getComputedStyle(holder).fontSize) * holder.currentCSSZoom) / 2;
+				return fragmentsOf(node).some((fragment) => {
+					const y = (local.at(fragment) - middle) / scale;
+					return y - kept < top - 1 || y + kept > bottom + 1;
+				});
+			});
+		};
+		const tall = clips ? (straight ? cutsText() : turnedCut() || turnedOut()) : spills;
 		if (wide || tall) {
 			problems.push(`${name(el)} 의 글이 상자를 넘친다(글 ${el.scrollWidth}×${el.scrollHeight}, 상자 ${el.clientWidth}×${el.clientHeight})`);
 		}
