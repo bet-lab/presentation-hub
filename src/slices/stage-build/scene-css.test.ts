@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { SceneName, SourcePath } from './generation.values.ts';
 import { sceneCssProblems } from './scene-css.decide.ts';
-import { checkSceneCss } from './scene-css.server.ts';
+import { checkSceneCss, sceneClassNames, sceneScopeName } from './scene-css.server.ts';
 import {
 	CompiledStyle,
 	PlainCssSheet,
@@ -428,6 +428,44 @@ describe('장면 밖에 닿는 선택자', () => {
 			expect(brief(problems)).toEqual([['style-in-script', '', 2]]);
 		}
 	);
+
+	it('원문에 적은 클래스는 범위로 보지 않는다', async () => {
+		// 다른 장면의 마크업에 같은 이름의 클래스를 두어도, 작성자가 적은 클래스는 Svelte 가 붙인 범위가 아니다
+		const problems = await checkSceneCss(
+			[
+				{ id: 'probe', dir: SCENE_DIR },
+				{ id: 'other', dir: '/hub/scenes/other' }
+			],
+			new Map([
+				[`${SCENE_DIR}/Scene.svelte`, Buffer.from(lines('<p>first</p>', '<style>:global(.svelte-scene-scope p) { color: red; }</style>', ''))],
+				['/hub/scenes/other/Scene.svelte', Buffer.from('<section class="svelte-scene-scope"><p>second</p></section>\n')]
+			]),
+			CONTRACT_JSON
+		);
+		expect(brief(problems)).toEqual([['global', '.svelte-scene-scope p', 2]]);
+		// 선택자 글은 범위만 뺀다. 작성자가 적은 글자는 그대로 보인다
+		const attribute = await checkScene(SCOPE_MARKUP, ':global([title=".svelte-scene-scope"]) { color: red; }');
+		expect(brief(attribute)).toEqual([['global', '[title=".svelte-scene-scope"]', STYLE_LINE]]);
+	});
+
+	it('범위 이름은 파일의 글과 그 파일이 쓰는 클래스 이름에 없는 것으로 고른다', () => {
+		const first = sceneScopeName('<p>x</p>', []);
+		expect(first).toMatch(/^svelte-[0-9a-z]+$/);
+		expect(sceneScopeName('<p>x</p>', [])).toBe(first);
+		// 이스케이프를 풀어야 보이는 클래스 이름과 겹치면 다른 이름을 고른다
+		const other = sceneScopeName('<p>x</p>', [`a ${first} b`]);
+		expect(other).not.toBe(first);
+		expect(other).toMatch(/^svelte-[0-9a-z]+$/);
+	});
+
+	it('범위 이름을 고를 때 원문 CSS 의 클래스는 이스케이프를 풀고 의사 클래스의 인자 안까지, 마크업의 class 값도 본다', async () => {
+		const text = lines(
+			'<p class="a &#98;" class:c={on}>x</p>',
+			'<style>.d\\65 :is(.f :global(.g)) { color: red; }</style>',
+			''
+		);
+		expect((await sceneClassNames('Scene.svelte', text)).toSorted()).toEqual(['a', 'b', 'c', 'de', 'f', 'g']);
+	});
 
 	it('낸 CSS 가 빈 글이면 스크립트에 실은 것이 아니다', async () => {
 		const problems = await checkSceneCss(
