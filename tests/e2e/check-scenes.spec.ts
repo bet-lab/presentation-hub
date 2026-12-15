@@ -36,7 +36,24 @@ const once = <T>(make: () => Promise<T>): (() => Promise<T>) => {
 	return () => (made ??= make());
 };
 
-const GOOD_SCENES = ['css-motion', 'lazy-card', 'lerp-card', 'media-card', 'progress-part', 'sample-card', 'small-title', 'srcset-card', 'svg-board'];
+const GOOD_SCENES = [
+	'clip-cards',
+	'clip-titles',
+	'css-motion',
+	'edge-box',
+	'edge-label',
+	'edge-normal',
+	'hidden-measure',
+	'hidden-note',
+	'lazy-card',
+	'lerp-card',
+	'media-card',
+	'progress-part',
+	'sample-card',
+	'small-title',
+	'srcset-card',
+	'svg-board'
+];
 const HUB_SCENES = ['pan-board', 'placeholder', 'title', 'two-column'];
 const PROBE_HEX = PROBE_IMAGE.slice('media:'.length);
 const MISSING_REF = `media:${'0'.repeat(64)}`;
@@ -66,8 +83,268 @@ const SVG_BOARD = `<script lang="ts">
 <svg width={canvas.width} height={canvas.height}><rect width="80" height="80" x="40" y="40" fill="#e63946" /></svg>
 `;
 
-/** 그림 하나를 둔 장면. 미리보기는 시험용 매체의 그림을 가리킨다. img 는 그 그림의 태그다(주소는 {image}) */
-async function writeImageScene(root: string, id: string, img: string): Promise<void> {
+/** 보이는 판 밖에 글 너비를 재려고 숨겨 둔 글(visibility: hidden)이 있다. 보이지 않으니 넘침이 아니다 */
+const HIDDEN_MEASURE = `<script lang="ts">
+	import type { SceneInput } from '@presentation-hub/scene-kit';
+
+	let { canvas }: SceneInput = $props();
+</script>
+
+<article style:width="{canvas.width}px" style:height="{canvas.height}px">제목</article>
+<span style="position:absolute;left:-2000px;top:0;visibility:hidden;white-space:nowrap;font-size:48px">제목의 너비</span>
+`;
+
+/**
+ * 캔버스를 채우는 바탕 위, 캔버스 위 끝에 붙인 제목. top 은 제목 상자의 위, words 는 제목의 글이다. 글 속 인라인 조각(<span>)의
+ * 글자 상자가 줄 상자보다 조금 위로 나가도 글자는 잘리지 않는다
+ */
+const edgeTitle = (top: number, words: string): string =>
+	`<div style="position:absolute;inset:0;background:white"></div>\n<h1 style="position:absolute;top:${top}px;left:64px;margin:0;font-size:64px;line-height:70.4px">${words}</h1>\n`;
+const NAVY_WORDS = '<span style="color:navy">기온 변화</span>와 에너지 수요';
+
+/**
+ * 글이 다 보이는 제목 넷. 자르지 않는 상자(overflow: visible)에 위 안여백을 둔 제목, 그리고 세로로 잘라 내는 상자 셋: 줄 높이에 맞춘
+ * 상자, 위 안여백 아래로 줄이 다 드는 상자, 높이를 글에 맡기고 줄 높이를 정하지 않은(normal) 큰 글자의 두 줄 글. normal 의 줄 높이는
+ * 글꼴이 정해 글자 크기의 1.2 배보다 낮을 수 있다(글자 100px 에 119px). 그리고 높이를 글에 맡기고 90° 돌린 세로축 이름표
+ */
+const CLIP_TITLES = `<article class="board">
+	<div class="open">가나다 ABC gj</div>
+	<div class="fit">가나다 ABC gj</div>
+	<div class="room">가나다 ABC gj</div>
+	<p class="auto">두 줄로 접히는 큰 글</p>
+	<p class="turned">세로로 돌린 축 이름</p>
+</article>
+
+<style>
+	.board {
+		position: relative;
+		display: grid;
+		gap: 32px;
+		justify-items: start;
+		padding: 48px 64px;
+	}
+
+	.open {
+		height: 48px;
+		padding-top: 24px;
+		font-size: 60px;
+		line-height: 72px;
+	}
+
+	.fit {
+		height: 70.4px;
+		overflow: hidden;
+		font-size: 64px;
+		line-height: 70.4px;
+	}
+
+	.room {
+		height: 72px;
+		padding-top: 24px;
+		overflow: hidden;
+		font-size: 60px;
+		line-height: 72px;
+	}
+
+	.auto {
+		width: 760px;
+		margin: 0;
+		overflow: hidden;
+		font-size: 100px;
+	}
+
+	.turned {
+		position: absolute;
+		top: 300px;
+		left: 900px;
+		width: 300px;
+		margin: 0;
+		overflow: hidden;
+		font-size: 40px;
+		transform: rotate(90deg);
+	}
+</style>
+`;
+/**
+ * 글이 다 보이는 잘라 내는 카드 다섯. 큰 수 옆에 작은 단위를 둔 한 줄(.metric), 글 아래 가장자리에 걸친 장식이 10px 잘리는 높이를
+ * 정한 카드(.marked)와 높이를 글에 맡긴 카드(.under), overflow: clip 에 아래 안여백을 두어 글이 그 안여백까지 드는 카드(.padded),
+ * 그리고 조금 기울인 수 카드(.tilted)
+ */
+const CLIP_CARDS = `<article class="board">
+	<div class="metric">24<span>시간</span></div>
+	<div class="marked">서울의 기온<i></i></div>
+	<div class="under">서울의 기온<i></i></div>
+	<div class="padded">가나다 ABC gj</div>
+	<div class="metric tilted">24<span>시간</span></div>
+</article>
+
+<style>
+	.board {
+		display: grid;
+		gap: 40px;
+		justify-items: start;
+		padding: 48px 64px;
+	}
+
+	.board > div {
+		width: 400px;
+		border-radius: 12px;
+	}
+
+	.metric {
+		overflow: hidden;
+		font-size: 64px;
+		line-height: 1.2;
+	}
+
+	.metric span {
+		font-size: 20px;
+	}
+
+	.marked,
+	.under {
+		position: relative;
+		overflow: hidden;
+		font-size: 48px;
+	}
+
+	.marked {
+		height: 100px;
+	}
+
+	i {
+		position: absolute;
+		left: 0;
+		width: 100%;
+		height: 20px;
+		background: navy;
+	}
+
+	.marked i {
+		top: 90px;
+	}
+
+	.under i {
+		bottom: -10px;
+	}
+
+	.padded {
+		height: 50px;
+		padding-bottom: 20px;
+		overflow: clip;
+		font-size: 48px;
+	}
+
+	.tilted {
+		transform: rotate(-4deg);
+	}
+</style>
+`;
+
+/**
+ * 글이 잘리는 잘라 내는 상자 여섯. 앞에 놓인 88px 블록이 줄을 밀어 낸 100px 카드(.pushed), 줄 120px 인 조각을 둔 40px 상자
+ * (.tall-run), 96px 글자의 조각을 둔 40px 상자(.big-run), overflow: clip 에 높이 12px·아래 안여백 24px 인 상자(.short), 그리고
+ * 48px 줄 둘을 48px 상자에 넣고 90° 돌린 상자(.turned)와 0.4 배로 줄인 상자(.shrunk)
+ */
+const CUT_CARDS = `<article class="board">
+	<div class="pushed"><div class="bar"></div>서울의 기온</div>
+	<div class="tall-run"><span>기온 변화</span></div>
+	<div class="big-run"><span>기온 변화</span></div>
+	<div class="short">가나다 ABC gj</div>
+	<div class="two turned">가나다<br />라마바</div>
+	<div class="two shrunk">가나다<br />라마바</div>
+</article>
+
+<style>
+	.board {
+		position: relative;
+		display: grid;
+		gap: 40px;
+		justify-items: start;
+		padding: 48px 64px;
+	}
+
+	.board > div {
+		width: 400px;
+	}
+
+	.pushed {
+		height: 100px;
+		overflow: hidden;
+		border-radius: 12px;
+		font-size: 32px;
+		line-height: 40px;
+	}
+
+	.bar {
+		height: 88px;
+		background: navy;
+	}
+
+	.tall-run {
+		height: 40px;
+		overflow: hidden;
+		font-size: 24px;
+		line-height: 32px;
+	}
+
+	.tall-run span {
+		line-height: 120px;
+	}
+
+	.big-run {
+		height: 40px;
+		overflow: hidden;
+		font-size: 24px;
+		line-height: 1.2;
+	}
+
+	.big-run span {
+		font-size: 96px;
+	}
+
+	.short {
+		height: 12px;
+		padding-bottom: 24px;
+		overflow: clip;
+		font-size: 48px;
+	}
+
+	.two {
+		position: absolute;
+		left: 720px;
+		height: 48px;
+		overflow: hidden;
+		font-size: 40px;
+		line-height: 48px;
+	}
+
+	.turned {
+		top: 300px;
+		transform: rotate(90deg);
+	}
+
+	.shrunk {
+		top: 600px;
+		transform: scale(0.4);
+	}
+</style>
+`;
+
+/**
+ * 캔버스 위로 글자가 잘리는 글 속 인라인 조각 셋. 무대가 내준 상자에 바로 둔 96px 글자·줄 48px 의 조각(.bare), 줄 56px 블록 안의
+ * 112px 글자의 조각(.big), 캔버스 위로 40px 올려 숨긴 상자 안에서 다시 보이게 한 조각(.revived)
+ */
+const EDGE_RUNS = `<span class="bare" style="font-size:96px;line-height:48px">기온</span>
+<div style="position:absolute;top:0;left:400px;font-size:48px;line-height:56px"><span class="big" style="font-size:112px">변화</span></div>
+<div style="position:absolute;top:-40px;left:900px;visibility:hidden;font-size:48px"><span class="revived" style="visibility:visible">수요</span></div>
+`;
+
+/**
+ * 그림 하나를 둔 장면. 미리보기는 시험용 매체의 그림을 가리킨다. img 는 그 그림의 태그다(주소는 {image}). kit 은 scene-kit 에서 더
+ * 불러올 이름, script 는 <script> 끝에 더할 줄이다
+ */
+async function writeImageScene(root: string, id: string, img: string, kit = '', script = ''): Promise<void> {
 	const dir = join(root, 'scenes', id);
 	await mkdir(dir, { recursive: true });
 	await writeFile(
@@ -78,22 +355,45 @@ async function writeImageScene(root: string, id: string, img: string): Promise<v
 	await writeFile(
 		join(dir, 'Scene.svelte'),
 		`<script lang="ts">
-	import { mediaUrl, type SceneInput } from '@presentation-hub/scene-kit';
+	import { mediaUrl, ${kit}type SceneInput } from '@presentation-hub/scene-kit';
 
 	let { props }: SceneInput = $props();
 
 	const image = $derived(typeof props.image === 'string' ? mediaUrl(props.image) : '');
-</script>
+${script}</script>
 
 ${img}
 `
 	);
 }
 
-/** 그림을 srcset 으로만 둔 장면(srcset-card)과, 화면에 닿을 때 받는 그림을 둔 장면(lazy-card) */
+/**
+ * 화면에 닿을 때 받는 그림(loading="lazy")이 받기를 마치거나(load) 받지 못할 때(error) 끝나는 준비 약속. 검사는 그런 그림을
+ * 기다리지 않으므로, 장면이 준비로 기다리게 해 검사가 볼 때 그림이 늘 받기를 마친 상태가 되게 한다. 받지 못해도 약속을 끝내야
+ * 검사가 그 그림의 깨짐을 본다
+ */
+const LAZY_HOLD = `
+	const hold = useHold();
+	let img: HTMLImageElement | undefined = $state();
+
+	$effect(() => {
+		const el = img;
+		if (el !== undefined && !el.complete) {
+			hold(
+				new Promise<void>((resolve) => {
+					const done = (): void => resolve();
+					el.addEventListener('load', done, { once: true });
+					el.addEventListener('error', done, { once: true });
+				})
+			);
+		}
+	});
+`;
+
+/** 그림을 srcset 으로만 둔 장면(srcset-card)과, 화면에 닿을 때 받는 그림을 받기를 마칠 때까지 준비로 기다리는 장면(lazy-card) */
 async function writeImageScenes(root: string): Promise<void> {
 	await writeImageScene(root, 'srcset-card', '<img srcset={image} alt="" width="240" height="240" />');
-	await writeImageScene(root, 'lazy-card', '<img src={image} loading="lazy" alt="" width="240" height="240" />');
+	await writeImageScene(root, 'lazy-card', '<img bind:this={img} src={image} loading="lazy" alt="" width="240" height="240" />', 'useHold, ', LAZY_HOLD);
 }
 
 const allowedVar = (): string => {
@@ -133,6 +433,20 @@ const good = once(async () => {
 	// 넘침은 무대가 내준 상자를 기준으로 잰다. 장면의 맨 위 요소가 캔버스 크기일 필요는 없고 HTML 요소일 필요도 없다
 	await writeScene(content.root, 'small-title', SMALL_TITLE);
 	await writeScene(content.root, 'svg-board', SVG_BOARD);
+	// 보이지 않는 요소(visibility: hidden)는 자리도 글도 재지 않는다. 캔버스 밖으로 나가던 형제 주석을 숨긴 장면도 통과한다
+	await writeScene(content.root, 'hidden-measure', HIDDEN_MEASURE);
+	await cp(join(HUB, 'tests/fixtures/bad-scenes/sibling-note'), join(content.root, 'scenes/hidden-note'), { recursive: true });
+	await editScene(content.root, 'hidden-note/scene.ts', (text) => text.replace("id: 'sibling-note'", "id: 'hidden-note'"));
+	await editScene(content.root, 'hidden-note/Scene.svelte', (text) =>
+		text.replace('.note {\n\t\tposition: absolute;', '.note {\n\t\tposition: absolute;\n\t\tvisibility: hidden;')
+	);
+	// 글 속 인라인 조각은 글자 상자가 줄 상자보다 조금 위로 나가도 걸리지 않는다
+	await writeScene(content.root, 'edge-label', edgeTitle(0, NAVY_WORDS));
+	await writeScene(content.root, 'edge-normal', edgeTitle(0, '기온 변화와 에너지 수요'));
+	await writeScene(content.root, 'edge-box', edgeTitle(20, NAVY_WORDS));
+	// 세로로 잘라 내는 상자도 글이 다 보이면 통과한다
+	await writeScene(content.root, 'clip-titles', CLIP_TITLES);
+	await writeScene(content.root, 'clip-cards', CLIP_CARDS);
 	await writeImageScenes(content.root);
 	await linkContent(content.root);
 	return content.root;
@@ -156,16 +470,37 @@ async function keepImages(output: string): Promise<Kept[]> {
 
 /**
  * 그려 보면 걸리는 내용. 시험용 내용의 복사본에 위반 장면(rewind-break, overflow, path-break, missing-media, return-middle,
- * revisit-end, sibling-note, nested-title, trim-title, missing-background)을 넣고,
+ * revisit-end, sibling-note, revealed-note, wide-label, nested-title, trim-title, padding-title, flat-title, short-title,
+ * turned-title, missing-background)과 글이 잘리는 상자를 모은 장면(cut-cards), 캔버스 위로 잘리는 인라인 조각을 모은 장면
+ * (edge-runs)을 넣고,
  * media-card·srcset-card·lazy-card 가 가리키는 그림의 바이트를 그림이 아닌 것으로 바꾸고, lerp-card 와 css-motion 의 미리보기를 틀린 값으로
  * 바꾼다. 타입 오류는 두지 않는다(그려 보는 실패만으로 끝 판정이 실패하는지 본다)
  */
 const bad = once(async () => {
 	const content = await copyFixtureContent();
 	cleanups.push(content.cleanup);
-	for (const scene of ['rewind-break', 'overflow', 'path-break', 'missing-media', 'return-middle', 'revisit-end', 'sibling-note', 'nested-title', 'trim-title', 'missing-background']) {
+	for (const scene of [
+		'rewind-break',
+		'overflow',
+		'path-break',
+		'missing-media',
+		'return-middle',
+		'revisit-end',
+		'sibling-note',
+		'revealed-note',
+		'wide-label',
+		'nested-title',
+		'trim-title',
+		'padding-title',
+		'flat-title',
+		'short-title',
+		'turned-title',
+		'missing-background'
+	]) {
 		await addFixtureScene(content.root, `bad-scenes/${scene}`);
 	}
+	await writeScene(content.root, 'cut-cards', CUT_CARDS);
+	await writeScene(content.root, 'edge-runs', EDGE_RUNS);
 	await writeFile(join(content.root, 'media/objects', PROBE_HEX.slice(0, 2), PROBE_HEX), '그림이 아니다\n');
 	await writeImageScenes(content.root);
 	// 장면의 칸 선언과 맞지 않는 미리보기(글 칸에 수, 선언에 없는 열쇠)와 값이 null 인 미리보기
@@ -406,6 +741,46 @@ test.describe('pnpm check:scenes', () => {
 		expect(of(failuresOf(good.output), 'svg-board')).toEqual([]);
 	});
 
+	test('보이지 않는 요소(visibility: hidden)는 자리와 글을 재지 않는다: 숨긴 측정용 글과 숨긴 형제는 통과, 숨긴 상자 안에서 다시 보이게 한 자손은 canvas-overflow', async () => {
+		const good = await goodScenes();
+		expect(good.code, good.output).toBe(0);
+		expect(drawnOf(good.output)).toEqual(expect.arrayContaining(['hidden-measure', 'hidden-note']));
+		expect(of(failuresOf(good.output), 'hidden-measure')).toEqual([]);
+		expect(of(failuresOf(good.output), 'hidden-note')).toEqual([]);
+		// 숨긴 상자는 재지 않고, 그 안에서 visibility: visible 로 되돌린 자손은 제 자리로 잰다
+		const found = of(failuresOf((await badScenes()).output), 'revealed-note');
+		expect(found.map((failure) => [failure.rule, failure.canvas, failure.message.split(':')[0]])).toEqual(
+			CANVASES.flatMap((canvas) => ['진행도 0', '진행도 0.5', '진행도 1'].map((at) => ['canvas-overflow', canvas, at]))
+		);
+		for (const failure of found) {
+			expect(failure.message).toContain('p.shown 가 캔버스');
+			expect(failure.message).toContain('오른쪽 1440');
+			expect(failure.message).not.toContain('div.probe');
+		}
+	});
+
+	test('글 속 인라인 조각은 세로로 글자 상자의 가운데 띠만 캔버스에 들면 된다: 캔버스 위 끝에 붙인 제목의 색만 준 조각은 통과, 가로로 나간 이름표와 캔버스 위로 글자가 잘리는 조각은 canvas-overflow', async () => {
+		const good = await goodScenes();
+		expect(good.code, good.output).toBe(0);
+		for (const scene of ['edge-label', 'edge-normal', 'edge-box']) {
+			expect(drawnOf(good.output)).toContain(scene);
+			expect(of(failuresOf(good.output), scene)).toEqual([]);
+		}
+		const failures = failuresOf((await badScenes()).output);
+		const every = CANVASES.flatMap((canvas) => ['진행도 0', '진행도 0.5', '진행도 1'].map((at) => ['canvas-overflow', canvas, at]));
+		const found = of(failures, 'wide-label');
+		expect(found.map((failure) => [failure.rule, failure.canvas, failure.message.split(':')[0]])).toEqual(every);
+		for (const failure of found) expect(failure.message).toMatch(/span\.name 가 캔버스\(1280×\d+\) 밖으로 나간다\(왼쪽 1180, /);
+		// 줄보다 훨씬 큰 글자의 조각(무대가 내준 상자에 바로 둔 것, 블록 안의 것)과 숨긴 상자 안에서 다시 보이게 한 캔버스 위의 조각
+		const runs = of(failures, 'edge-runs');
+		expect(runs.map((failure) => [failure.rule, failure.canvas, failure.message.split(':')[0]])).toEqual(every);
+		for (const failure of runs) {
+			for (const name of ['bare', 'big', 'revived']) {
+				expect(failure.message).toMatch(new RegExp(`span\\.${name} 가 캔버스\\(1280×\\d+\\) 밖으로 나간다\\(왼쪽 \\d+, 위 -\\d`));
+			}
+		}
+	});
+
 	test('인라인 태그 안의 글이 잘리거나 줄 하나도 다 들지 않는 상자에서 잘리는 글은 canvas-overflow', async () => {
 		const ran = await badScenes();
 		const failures = failuresOf(ran.output);
@@ -424,6 +799,68 @@ test.describe('pnpm check:scenes', () => {
 		for (const failure of trimmed) expect(failure.message).toMatch(/div\.title 의 글이 상자를 넘친다\(글 \d+×72, 상자 \d+×48\)/);
 	});
 
+	test('세로로 잘라 내는 상자는 글자 크기 절반의 여유 없이 줄이 들어가는지 본다: 위 안여백 아래로 줄이 다 들지 않는 상자와 글자가 줄보다 큰 상자는 canvas-overflow, 줄이 다 드는 상자와 자르지 않는 제목은 통과', async () => {
+		const failures = failuresOf((await badScenes()).output);
+		const steps = ['진행도 0', '진행도 0.5', '진행도 1'];
+		// 72px 줄을 위 안여백 24px 아래 48px 에 넣는다. 상자(clientHeight)는 72px 이지만 줄이 들 자리는 48px 이다
+		const padded = of(failures, 'padding-title');
+		expect(padded.map((failure) => [failure.rule, failure.canvas, failure.message.split(':')[0]])).toEqual(
+			CANVASES.flatMap((canvas) => steps.map((at) => ['canvas-overflow', canvas, at]))
+		);
+		for (const failure of padded) expect(failure.message).toMatch(/div\.title 의 글이 상자를 넘친다\(글 \d+×\d+, 상자 600×72\)/);
+		// 48px 줄은 48px 상자에 들지만 80px 글자는 들지 않는다
+		const flat = of(failures, 'flat-title');
+		expect(flat.map((failure) => [failure.rule, failure.canvas, failure.message.split(':')[0]])).toEqual(
+			CANVASES.flatMap((canvas) => steps.map((at) => ['canvas-overflow', canvas, at]))
+		);
+		for (const failure of flat) expect(failure.message).toMatch(/div\.title 의 글이 상자를 넘친다\(글 \d+×\d+, 상자 \d+×48\)/);
+		const good = await goodScenes();
+		expect(good.code, good.output).toBe(0);
+		expect(drawnOf(good.output)).toContain('clip-titles');
+		expect(of(failuresOf(good.output), 'clip-titles')).toEqual([]);
+	});
+
+	test('줄 높이를 정하지 않은(normal) 글을 잘라 내는 상자는 글꼴이 정한 줄이 드는지 상자 안의 세로로 본다: 줄보다 낮은 상자는 돌려도 canvas-overflow, 높이를 글에 맡긴 큰 글자의 두 줄과 돌린 이름표는 통과', async () => {
+		// 48px 글자 한 줄을 50px 상자에 넣는다. 글자 크기(48)는 들지만 글꼴이 정한 줄(약 58)은 들지 않는다
+		const found = of(failuresOf((await badScenes()).output), 'short-title');
+		expect(found.map((failure) => [failure.rule, failure.canvas, failure.message.split(':')[0]])).toEqual(
+			CANVASES.flatMap((canvas) => ['진행도 0', '진행도 0.5', '진행도 1'].map((at) => ['canvas-overflow', canvas, at]))
+		);
+		for (const failure of found) expect(failure.message).toMatch(/div\.title 의 글이 상자를 넘친다\(글 \d+×\d+, 상자 \d+×50\)/);
+		// 상자를 90° 돌려도 상자 안의 세로로 본다. 48px 글자 한 줄을 32px 상자에 넣은 돌린 제목은 걸린다
+		const turned = of(failuresOf((await badScenes()).output), 'turned-title');
+		expect(turned.map((failure) => [failure.rule, failure.canvas, failure.message.split(':')[0]])).toEqual(
+			CANVASES.flatMap((canvas) => ['진행도 0', '진행도 0.5', '진행도 1'].map((at) => ['canvas-overflow', canvas, at]))
+		);
+		for (const failure of turned) expect(failure.message).toMatch(/div\.title 의 글이 상자를 넘친다\(글 \d+×\d+, 상자 480×32\)/);
+		// clip-titles 의 p.auto(글자 100px, 두 줄, 높이는 글에 맡김)와 높이를 글에 맡기고 돌린 p.turned 는 통과한다
+		const good = await goodScenes();
+		expect(of(failuresOf(good.output), 'clip-titles')).toEqual([]);
+	});
+
+	test('세로로 잘라 내는 상자는 글이 실제로 놓인 자리로 본다: 앞 블록이나 큰 조각이 민 글, overflow: clip 의 안여백 밖으로 나간 글, 돌리거나 줄인 두 줄은 canvas-overflow, 큰 수 옆의 작은 단위와 장식만 가장자리를 넘는 카드, 기울인 수 카드는 통과', async () => {
+		const found = of(failuresOf((await badScenes()).output), 'cut-cards');
+		expect(found.map((failure) => [failure.rule, failure.canvas, failure.message.split(':')[0]])).toEqual(
+			CANVASES.flatMap((canvas) => ['진행도 0', '진행도 0.5', '진행도 1'].map((at) => ['canvas-overflow', canvas, at]))
+		);
+		for (const failure of found) {
+			// 88px 블록 아래의 40px 줄은 100px 카드에 12px 만 든다
+			expect(failure.message).toContain('div.pushed 의 글이 상자를 넘친다(글 400×128, 상자 400×100)');
+			// 조각의 줄(120px)과 글자(96px)가 40px 상자보다 크다
+			expect(failure.message).toMatch(/div\.tall-run 의 글이 상자를 넘친다\(글 400×\d+, 상자 400×40\)/);
+			expect(failure.message).toMatch(/div\.big-run 의 글이 상자를 넘친다\(글 400×\d+, 상자 400×40\)/);
+			// overflow: clip 도 안여백 상자(12 + 24)에서 자른다
+			expect(failure.message).toMatch(/div\.short 의 글이 상자를 넘친다\(글 400×\d+, 상자 400×36\)/);
+			// 돌리거나 줄인 상자는 상자 안의 치수로 본다. 48px 줄 둘은 48px 상자에 들지 않는다
+			expect(failure.message).toContain('div.two.turned 의 글이 상자를 넘친다(글 400×96, 상자 400×48)');
+			expect(failure.message).toContain('div.two.shrunk 의 글이 상자를 넘친다(글 400×96, 상자 400×48)');
+		}
+		const good = await goodScenes();
+		expect(good.code, good.output).toBe(0);
+		expect(drawnOf(good.output)).toContain('clip-cards');
+		expect(of(failuresOf(good.output), 'clip-cards')).toEqual([]);
+	});
+
 	test('srcset 으로만 둔 그림도 받아지기를 기다리고, 받은 바이트가 그림이 아니면 render-failed', async () => {
 		const good = await goodScenes();
 		expect(good.code, good.output).toBe(0);
@@ -435,7 +872,8 @@ test.describe('pnpm check:scenes', () => {
 		for (const failure of found) expect(failure.message).toContain(`그리지 못하는 그림이 있다: /media/${PROBE_HEX}`);
 	});
 
-	test('화면에 닿을 때 받는 그림(loading="lazy")은 기다리지 않지만, 받기를 마친 뒤 그림이 아니면 render-failed', async () => {
+	test('화면에 닿을 때 받는 그림(loading="lazy")도 받기를 마쳤으면 같은 기준으로 본다: 그림이면 통과, 그림이 아니면 render-failed', async () => {
+		// lazy-card 는 그 그림이 받기를 마칠 때까지 준비로 기다린다. 그래서 검사가 볼 때 그림은 늘 받기를 마친 상태다
 		const good = await goodScenes();
 		expect(drawnOf(good.output)).toContain('lazy-card');
 		expect(of(failuresOf(good.output), 'lazy-card')).toEqual([]);
