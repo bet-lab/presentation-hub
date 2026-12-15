@@ -531,7 +531,8 @@ const sourcesOf = (rule: CSSFontFaceRule, base: string): string[] =>
  * (document.fonts)에서 서술자가 같은 FontFace 를 load() 한다. CSS 가 만든 FontFace 는 src 를 내보이지 않으므로 서술자로 짝짓는다.
  * 무대 글자가 쓰기 전에 받아 둔다. 판정은 딸린 FontFace 가 모두 끝난 뒤에 낸다. 하나가 먼저 실패해도 나머지를 기다려, 한도에 걸린
  * 받기가 「끝난 것」으로 빠지지 않게 한다(한도 안에 오지 않은 것은 dropThemeFonts 가 규칙째 떼므로 늦게 와도 stop 뒤에 글꼴이
- * 바뀌지 않는다). 그런 FontFace 가 없거나(뗀 글꼴 포함) 하나라도 받지 못하면 거절한다.
+ * 바뀌지 않는다). 그런 FontFace 가 없거나(뗀 글꼴 포함) 하나라도 받지 못하면 거절한다. 효력을 막아 읽어 둔 스타일(읽은 시트의 미디어로
+ * 가른다. 효력을 준 뒤에도 링크의 media 속성은 막은 그대로다)은 heldFontLoaded 로 받는다.
  */
 export function themeFontLoaded(link: HTMLLinkElement, url: string): Promise<void> {
 	const sheet = link.sheet;
