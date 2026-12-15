@@ -233,7 +233,7 @@ export function createPlayer(o: PlayerOptions): Player {
 	/**
 	 * load 의 장면 하나를 올리고 그 일의 답을 보낸다. load 가 테마를 실었으면 장면 청크를 불러온 뒤, 장면 스타일을 걸기 전에 덱 길과 같은
 	 * 차례로 그 테마를 정한다(테마 스타일을 한도까지, 글꼴을 한도까지 기다린다). 새 테마의 스타일은 효력 없이 읽어 두고, 앞 장면을 거두고 새
-	 * 장면을 올리는 그 동기 구간에서 바꾼다(commit). 그래서 장면을 올리기 전까지 문서에서 효력이 있는 테마 스타일은 그리던 장면의 것 그대로이고,
+	 * 장면을 올리는 그 동기 구간에서 바꾼다(arm 이 돌려준 함수. 바꿀 수 있는지는 앞 장면을 거두기 전에 본다). 그래서 장면을 올리기 전까지 문서에서 효력이 있는 테마 스타일은 그리던 장면의 것 그대로이고,
 	 * 올리지 못하고 끝나면(장면 스타일을 읽지 못함, 더 새 일, 닫기) 읽어 둔 것만 거둔다(discard). 테마 CSS 를 읽지 못하거나 한도 안에
 	 * 읽히지 않으면 테마 없이 올리고(덱 길은 한도에 걸리면 그 이동이 실패한다. 미리보기는 테마 때문에 비지 않게 한다), 받지 못한 테마·글꼴은
 	 * 덱 길처럼 끝 답(mounted·failed) 바로 앞에 알린다. 테마를 걸다 던지면(스타일을 문서에 걸지 못함, 한도에 걸린 글꼴을 떼지 못함)
@@ -281,10 +281,12 @@ export function createPlayer(o: PlayerOptions): Player {
 				theme?.discard();
 				return;
 			}
+			// 읽어 둔 테마로 바꿀 수 있는지 앞 장면을 거두기 전에 본다. 바꿀 수 없으면 던져, 그리던 장면과 그 테마를 두고 failed 로 답한다
+			const reveal = theme === null ? () => {} : theme.arm();
 			// 앞 장면(load 의 장면, 덱의 구간)을 거두고, 읽어 둔 테마로 바꾼 뒤 올린다. 이 구간에는 기다림이 없다
 			release();
 			decks.clear();
-			theme?.commit();
+			reveal();
 			const frame = createStageFrame(o.root, o.win, load.input.canvas, outcome.theme);
 			const mine: Placed = { mounted: mountOrRemove(frame, prepared, load), frame, links: prepared.links };
 			placed = mine;

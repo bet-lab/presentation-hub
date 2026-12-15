@@ -246,10 +246,21 @@ const themeStyles = (): { href: string; theme: string | undefined }[] =>
 		theme: l.dataset.themeStyle
 	}));
 
-/** 문서에 걸려 효력이 있는 테마 스타일. 효력 없이 읽어 둔 것(media 가 막은 것)은 뺀다 */
+/**
+ * 문서에 건 스타일의 읽은 시트의 대역. jsdom 은 스타일을 받지 않아 시트가 없다. 시트의 미디어는 읽는 때의 링크 media 속성으로 정해진다
+ * (브라우저가 시트를 만드는 때와 같다). 그 뒤 링크의 속성과 시트의 미디어는 따로 간다
+ */
+const giveSheet = (link: HTMLLinkElement): void => {
+	Object.defineProperty(link, 'sheet', { configurable: true, value: { media: { mediaText: link.getAttribute('media') ?? '' } } });
+};
+
+/** 링크의 읽은 시트의 미디어. 시트가 없으면 null */
+const sheetMedia = (link: HTMLLinkElement): string | null => link.sheet?.media.mediaText ?? null;
+
+/** 문서에 걸려 효력이 있는 테마 스타일. 읽은 시트가 없거나 시트의 미디어가 효력을 막은 것(읽어 둔 것)은 뺀다 */
 const effectiveThemeStyles = (): { href: string; theme: string | undefined }[] =>
 	[...document.head.querySelectorAll<HTMLLinkElement>('link[rel="stylesheet"][data-theme-style]')]
-		.filter((l) => !l.disabled && !l.hasAttribute('media'))
+		.filter((l) => !l.disabled && sheetMedia(l) !== null && sheetMedia(l) !== 'not all')
 		.map((l) => ({ href: l.href, theme: l.dataset.themeStyle }));
 
 /** 무대 뿌리 하나와 그 아래 하나뿐인 테마 뿌리 */
@@ -319,7 +330,11 @@ function startFake(
 			const chunk = chunks[url];
 			return chunk === undefined ? Promise.reject(new Error(`없는 청크: ${url}`)) : Promise.resolve(chunk);
 		},
-		styleLoaded,
+		// 건 스타일마다 읽은 시트의 대역을 단 뒤 시험의 읽기를 부른다(시험의 읽기가 그 시트를 바꿀 수 있다)
+		styleLoaded: (link) => {
+			giveSheet(link);
+			return styleLoaded(link);
+		},
 		// load 길은 덱을 펴지 않는다. 불리면 그 결함이 시험에 드러난다
 		expandDeck: () => {
 			throw new Error('load 길이 덱을 폈다');
@@ -842,8 +857,10 @@ describe('플레이어', () => {
 		const sceneCss = `${ORIGIN}${NEXT}/assets/a.css`;
 		const sceneRead = deferred<void>();
 		const atMount: { href: string; theme: string | undefined }[][] = [];
-		// 새 테마의 글꼴을 받을 때: 그 글꼴을 싣는 스타일의 media, 그때 효력이 있는 테마 스타일
+		// 새 테마의 글꼴을 받을 때: 그 글꼴을 싣는 스타일의 읽은 시트의 미디어, 그때 효력이 있는 테마 스타일
 		const atFont: { url: string; media: string | null; effective: { href: string; theme: string | undefined }[] }[] = [];
+		// 새 테마의 글꼴을 받을 때 그 스타일의 읽은 시트
+		const readSheets: unknown[] = [];
 		const next = fakeScene('a');
 		const recording = {
 			...next,
@@ -857,7 +874,9 @@ describe('플레이어', () => {
 			(link) => (link.href === sceneCss ? sceneRead.promise : Promise.resolve()),
 			{
 				fontLoaded: async (link, url) => {
-					if (link.href === nextCss) atFont.push({ url, media: link.getAttribute('media'), effective: effectiveThemeStyles() });
+					if (link.href !== nextCss) return;
+					atFont.push({ url, media: sheetMedia(link), effective: effectiveThemeStyles() });
+					readSheets.push(link.sheet);
 				},
 				after: timers.after
 			}
@@ -876,7 +895,49 @@ describe('플레이어', () => {
 		// 새 장면의 mount 가 불릴 때는 이미 새 테마의 스타일 하나만 효력이 있다
 		expect(atMount).toEqual([[{ href: nextCss, theme: 'default' }]]);
 		expect(themeStyles()).toEqual([{ href: nextCss, theme: 'default' }]);
+		// 효력은 읽어 둔 그 시트의 미디어를 바꿔 준다. 링크의 media 속성은 처음 건 그대로다(속성을 바꾸면 엔진이 시트를 새로 만들 수 있다)
+		const shownLink = document.head.querySelector<HTMLLinkElement>('link[data-theme-style]');
+		expect(shownLink?.getAttribute('media')).toBe('not all');
+		expect(shownLink === null ? null : sheetMedia(shownLink)).toBe('all');
+		expect(readSheets).toHaveLength(1);
+		expect(readSheets[0]).toBe(shownLink?.sheet);
 		expect(themeRootOf(player.root).textContent).toBe('a:둘');
+		expect(timers.pending()).toBe(0);
+	});
+
+	it('효력을 막아 읽어 둔 테마 스타일의 시트가 장면을 올릴 때 문서에 없으면, 그리던 장면과 그 테마를 그대로 두고 failed 로 한 번 답한다', async () => {
+		const timers = manualTimers();
+		const NEXT = '/g/fedcba9876543210';
+		const nextTheme = { ...DEFAULT_THEME, css: `${NEXT}/themes/default/theme-33333333.css`, fonts: [] };
+		const shownCss = `${ORIGIN}${DEFAULT_THEME.css}`;
+		const nextCss = `${ORIGIN}${nextTheme.css}`;
+		const sceneCss = `${ORIGIN}${NEXT}/assets/a.css`;
+		const sceneRead = deferred<void>();
+		const log: string[] = [];
+		const player = startFake(
+			{ [`${ORIGIN}${GEN}/scenes/a.js`]: fakeScene('a', log), [`${ORIGIN}${NEXT}/scenes/a.js`]: fakeScene('a', log) },
+			(link) => (link.href === sceneCss ? sceneRead.promise : Promise.resolve()),
+			{ fontLoaded: async () => {}, after: timers.after }
+		);
+		player.send(loadMessage(1, 'a', `${GEN}/scenes/a.js`, { theme: DEFAULT_THEME }));
+		await settle();
+		player.send(loadMessage(2, 'a', `${NEXT}/scenes/a.js`, { theme: nextTheme, css: [`${NEXT}/assets/a.css`], props: { title: '둘' } }));
+		await settle();
+		// 새 장면의 스타일을 기다리는 동안 엔진이 읽어 둔 시트를 버린다
+		const held = [...document.head.querySelectorAll<HTMLLinkElement>('link[data-theme-style]')].find((l) => l.href === nextCss);
+		if (held === undefined) throw new Error('읽어 둔 테마 스타일이 없다');
+		Object.defineProperty(held, 'sheet', { configurable: true, value: null });
+		sceneRead.resolve();
+		await settle();
+		expect(player.replies).toEqual([
+			{ type: 'mounted', seq: 1, scene: 'a' },
+			{ type: 'failed', seq: 2, scene: 'a', message: `테마 default 의 읽어 둔 스타일을 문서에서 찾지 못했다: ${nextCss}` }
+		]);
+		// 그리던 장면을 거두지 않았다
+		expect(log).toEqual(['configureMedia a', 'mount a']);
+		expect(themeRootOf(player.root).textContent).toBe('a:제목');
+		expect(effectiveThemeStyles()).toEqual([{ href: shownCss, theme: 'default' }]);
+		expect(themeStyles()).toEqual([{ href: shownCss, theme: 'default' }]);
 		expect(timers.pending()).toBe(0);
 	});
 

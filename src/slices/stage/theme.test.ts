@@ -52,9 +52,13 @@ const fontFaceRule = (declarations: Record<string, string>): FakeRule => {
 	return rule;
 };
 
-/** 규칙을 지울 수 있는 스타일시트의 대역. weights 는 남은 규칙의 굵기다 */
-const fakeSheet = (rules: FakeRule[]) => ({
+/**
+ * 규칙을 지울 수 있는 스타일시트의 대역. weights 는 남은 규칙의 굵기다. media 는 시트의 미디어다(효력을 막아 읽어 둔 시트는 'not all',
+ * 효력을 준 뒤에는 'all'. 링크의 media 속성과는 따로 간다)
+ */
+const fakeSheet = (rules: FakeRule[], mediaText = '') => ({
 	href: null,
+	media: { mediaText },
 	get cssRules(): FakeRule[] & { item(index: number): FakeRule | null } {
 		return Object.assign([...rules], { item: (index: number) => rules[index] ?? null });
 	},
@@ -239,7 +243,7 @@ describe('받지 못한 글꼴의 기억과 한도의 규칙 떼기', () => {
 			return { ...ProbeFontFace(family, source, d), load: () => (source.includes('b.woff2') ? new Promise(() => {}) : Promise.resolve()) };
 		}
 		vi.stubGlobal('FontFace', HeldFontFace);
-		const sheet = fakeSheet([rule('400', ['a.woff2']), rule('700', ['b.woff2'])]);
+		const sheet = fakeSheet([rule('400', ['a.woff2']), rule('700', ['b.woff2'])], 'not all');
 		const link = document.createElement('link');
 		link.media = 'not all';
 		link.href = '/g/fedcba9876543210/themes/brand/theme-22222222.css';
@@ -253,6 +257,37 @@ describe('받지 못한 글꼴의 기억과 한도의 규칙 떼기', () => {
 		await settleFonts();
 		// b 는 한도까지 오지 않았다. 문서의 700 FontFace(앞 세대의 것)가 다 받았어도 이 스타일의 700 규칙은 뗀다
 		dropThemeFonts(link, [b]);
+		expect(sheet.weights()).toEqual(['400']);
+	});
+
+	it('효력을 준 뒤의 테마 CSS 는 링크의 media 속성이 효력을 막은 그대로여도 시트의 미디어로 보아, 문서의 글꼴 목록으로 받고 뗀다', async () => {
+		vi.stubGlobal('CSSFontFaceRule', FakeFontFaceRule);
+		// 문서의 글꼴 목록: 400 은 받고, 700 은 끝나지 않는다
+		const faces = [docFace('400', 'loads'), docFace('700', 'never')];
+		Object.defineProperty(document, 'fonts', { configurable: true, value: { forEach: (f: (face: DocFace) => void) => faces.forEach((face) => f(face)) } });
+		// 문서 밖의 FontFace 를 만들면 적는다(효력을 준 스타일은 만들지 않아야 한다)
+		const made: string[] = [];
+		function HeldFontFace(family: string, source: string, d: Descriptors = {}) {
+			made.push(`${family} ${d.weight ?? 'normal'} ${source}`);
+			return { ...ProbeFontFace(family, source, d), load: () => Promise.resolve() };
+		}
+		vi.stubGlobal('FontFace', HeldFontFace);
+		const sheet = fakeSheet([rule('400', ['a.woff2']), rule('700', ['b.woff2'])], 'all');
+		const link = document.createElement('link');
+		link.media = 'not all';
+		link.href = '/g/fedcba9876543210/themes/brand/theme-22222222.css';
+		Object.defineProperty(link, 'sheet', { configurable: true, value: sheet });
+		const a = new URL('/g/fedcba9876543210/themes/brand/fonts/a.woff2', location.href).href;
+		const b = new URL('/g/fedcba9876543210/themes/brand/fonts/b.woff2', location.href).href;
+
+		await expect(themeFontLoaded(link, a)).resolves.toBeUndefined();
+		void themeFontLoaded(link, b);
+		await settleFonts();
+		// 굵기를 맞추는 데 쓴 것 말고는 문서 밖의 FontFace 로 받지 않았다
+		expect(made.filter((m) => m.includes('url("'))).toEqual([]);
+		expect(faces.map((f) => f.status)).toEqual(['loaded', 'loading']);
+		// 문서의 700 이 아직 받는 중이므로 그 규칙을 뗀다. 받은 400 은 남는다
+		dropThemeFonts(link, [a, b]);
 		expect(sheet.weights()).toEqual(['400']);
 	});
 
