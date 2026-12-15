@@ -2,7 +2,7 @@
 import type { Mount, SceneInput } from '@presentation-hub/scene-kit/core';
 import * as v from 'valibot';
 import { InvalidCanvas, LogicalCanvas, MediaHash } from './canvas.values.ts';
-import { DeckSource, FieldName, StopIndex, ThemeName } from './deck.values.ts';
+import { DeckSource, FieldName, KeyCode, StopIndex, ThemeName } from './deck.values.ts';
 import {
 	ChunkUrl,
 	InvalidValue,
@@ -19,18 +19,14 @@ import {
 	DeckMessage,
 	DeckRejected,
 	DeckReplyTarget,
-	FirstStop,
 	FontsUnavailable,
-	LastStop,
-	NextStop,
+	KeyPress,
 	OtherMessage,
-	PreviousStop,
 	SceneLibrary,
 	ThemeChange,
 	ThemeFiles,
 	ThemeLibrary,
 	ThemeUnavailable,
-	type StopMove,
 	type ThemeNotice
 } from './deck.model.ts';
 import { Load, LoadRejected, NoReplyTarget, ReplyTarget, SceneChunks, StageInput } from './load.model.ts';
@@ -234,27 +230,16 @@ function readDeckMessage(data: Record<string, unknown>, base: string): DeckMessa
 	return new DeckRejected(wrong, seq === null ? new NoReplyTarget() : new DeckReplyTarget(seq));
 }
 
-// 설계 6.5절의 키. 8a 는 건너뛰기만 한다
-const MOVES: Readonly<Record<string, () => StopMove>> = {
-	ArrowRight: () => new NextStop(),
-	ArrowDown: () => new NextStop(),
-	Space: () => new NextStop(),
-	PageDown: () => new NextStop(),
-	ArrowLeft: () => new PreviousStop(),
-	ArrowUp: () => new PreviousStop(),
-	PageUp: () => new PreviousStop(),
-	Home: () => new FirstStop(),
-	End: () => new LastStop()
-};
+/**
+ * 플레이어가 key 메시지에서 읽는 키(물리 키 code, 설계 6.5절). 키가 무엇을 할지는 재생(keyCommand)이 정한다. 허브 화면의 덮개가
+ * 넘기는 키와 같은지, 재생이 이 키를 모두 사건으로 읽는지는 계약 시험이 본다
+ */
+export const PLAYER_KEYS: readonly string[] = ['ArrowRight', 'ArrowDown', 'Space', 'PageDown', 'ArrowLeft', 'ArrowUp', 'PageUp', 'Home', 'End'];
 
-/** 플레이어가 key 메시지에서 읽는 키(물리 키 code). 허브 화면의 덮개가 넘기는 키와 같은지는 계약 시험이 본다 */
-export const PLAYER_KEYS: readonly string[] = Object.keys(MOVES);
-
-/** key 의 code 를 정지 자리 이동으로 읽는다. shiftKey 는 꼴만 본다. 모르는 code 와 틀린 꼴은 버린다 */
-function readKey(data: Record<string, unknown>): StopMove | OtherMessage {
+/** key 의 code 를 키 누름으로 읽는다. shiftKey 는 꼴만 본다. 모르는 code 와 틀린 꼴은 버린다 */
+function readKey(data: Record<string, unknown>): KeyPress | OtherMessage {
 	if (typeof data.code !== 'string' || typeof data.shiftKey !== 'boolean') return new OtherMessage();
-	const move = Object.hasOwn(MOVES, data.code) ? MOVES[data.code] : undefined;
-	return move === undefined ? new OtherMessage() : move();
+	return PLAYER_KEYS.includes(data.code) ? new KeyPress(KeyCode.of(data.code)) : new OtherMessage();
 }
 
 function readThemeChange(data: Record<string, unknown>): ThemeChange | OtherMessage {
@@ -266,7 +251,7 @@ function readThemeChange(data: Record<string, unknown>): ThemeChange | OtherMess
 export function readHubMessage(
 	data: unknown,
 	base: string
-): Load | LoadRejected | DeckMessage | DeckRejected | StopMove | ThemeChange | OtherMessage {
+): Load | LoadRejected | DeckMessage | DeckRejected | KeyPress | ThemeChange | OtherMessage {
 	if (!isRecord(data)) return new OtherMessage();
 	if (data.type === 'load') return readLoad(data, base);
 	if (data.type === 'deck') return readDeckMessage(data, base);

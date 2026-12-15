@@ -123,6 +123,15 @@ export const settleOn = (drawn: Promise<unknown>): Promise<SettleResult> =>
 		(error: unknown) => new SettleFailed(Detail.of(errorMessage(error)))
 	);
 
+/** settle 의 결과가 실패이면 답에 실을 까닭이다. 실패면 그 까닭, 시간 넘김이면 한도를 적은 글이다. 준비됨과 취소는 null 이다 */
+export function settleFailureText(result: SettleResult): string | null {
+	if (result instanceof SettleFailed) return result.detail.text;
+	if (result instanceof SettleTimedOut) return `${SETTLE_TIMEOUT_MS / 1000}초 안에 준비되지 않았다(장면의 준비 약속, 문서의 글꼴, 프레임 둘)`;
+	if (result instanceof Settled || result instanceof SettleCancelled) return null;
+	const unreachable: never = result;
+	return unreachable;
+}
+
 /**
  * settle 의 결과로 답한다. 준비됨이면 done 을, 실패면 discard 로 그 장면을 거둔 뒤 까닭을 실은 failed 를 보낸다.
  * 시간 넘김은 그린 화면을 둔 채 failed 를 보낸다. 취소면 답하지 않는다(뒤 이동이 답한다)
@@ -136,13 +145,10 @@ export function answerSettle<R>(
 ): void {
 	if (result instanceof Settled) {
 		reply(done);
-	} else if (result instanceof SettleFailed) {
-		discard();
-		reply(failed(result.detail.text));
-	} else if (result instanceof SettleTimedOut) {
-		reply(failed(`${SETTLE_TIMEOUT_MS / 1000}초 안에 준비되지 않았다(장면의 준비 약속, 문서의 글꼴, 프레임 둘)`));
-	} else if (!(result instanceof SettleCancelled)) {
-		const unreachable: never = result;
-		return unreachable;
+		return;
 	}
+	const text = settleFailureText(result);
+	if (text === null) return;
+	if (result instanceof SettleFailed) discard();
+	reply(failed(text));
 }

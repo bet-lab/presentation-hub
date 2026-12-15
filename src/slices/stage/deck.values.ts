@@ -30,20 +30,15 @@ export class StopIndex {
 	static parse(raw: unknown): StopIndex | InvalidValue {
 		return typeof raw === 'number' && Number.isSafeInteger(raw) && raw >= 0 ? new StopIndex(raw) : new InvalidValue();
 	}
+}
 
-	/** 정지 자리가 count 개인 덱 안의 번호다 */
-	isWithin(count: StopCount): boolean {
-		return this.value < count.value;
-	}
+/** 허브가 넘긴 키(물리 키의 code). 플레이어가 읽는 키(message.wire.ts 의 PLAYER_KEYS) 가운데 하나다 */
+export class KeyCode {
+	declare private readonly nominal: void;
+	private constructor(readonly text: string) {}
 
-	/** 다음 자리. 마지막 자리에서는 그 자리에 머문다 */
-	next(count: StopCount): StopIndex {
-		return mustIndex(Math.min(this.value + 1, count.value - 1));
-	}
-
-	/** 앞 자리. 첫 자리에서는 그 자리에 머문다 */
-	previous(): StopIndex {
-		return mustIndex(Math.max(this.value - 1, 0));
+	static of(text: string): KeyCode {
+		return new KeyCode(text);
 	}
 }
 
@@ -70,30 +65,6 @@ export class Fraction {
 		return typeof raw === 'number' && Number.isFinite(raw) && raw >= 0 && raw <= 1 ? new Fraction(raw) : new InvalidValue();
 	}
 }
-
-/** 덱의 정지 자리 수. 1 이상이다(펴진 덱에는 정지 자리가 늘 있다) */
-export class StopCount {
-	declare private readonly nominal: void;
-	private constructor(readonly value: number) {}
-
-	static parse(raw: number): StopCount | InvalidValue {
-		return Number.isSafeInteger(raw) && raw >= 1 ? new StopCount(raw) : new InvalidValue();
-	}
-
-	first(): StopIndex {
-		return mustIndex(0);
-	}
-
-	last(): StopIndex {
-		return mustIndex(this.value - 1);
-	}
-}
-
-const mustIndex = (n: number): StopIndex => {
-	const index = StopIndex.parse(n);
-	if (index instanceof InvalidValue) throw new RangeError(`정지 자리 번호가 아니다: ${n}`);
-	return index;
-};
 
 /** 테마 글꼴을 기다리는 한도(ms). 0 이상의 정수다 */
 export class FontTimeout {

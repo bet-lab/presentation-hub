@@ -83,7 +83,9 @@ describe('허브 화면과 플레이어의 메시지', () => {
 			const sent = keys.down({ code, key: code, shiftKey: false, ctrlKey: false, metaKey: false, altKey: false, repeat: false, isComposing: false }).send;
 			if (sent === null) throw new Error(`덮개가 ${code} 를 넘기지 않았다`);
 			keys.up({ code, key: code, shiftKey: false, ctrlKey: false, metaKey: false, altKey: false, repeat: false, isComposing: false });
-			expect(['NextStop', 'PreviousStop', 'FirstStop', 'LastStop'], code).toContain(kindOf(readHubMessage(sent, BASE)));
+			const read = readHubMessage(sent, BASE);
+			expect(kindOf(read), code).toBe('KeyPress');
+			expect(read, code).toMatchObject({ key: { text: code } });
 		}
 
 		const readTheme = readHubMessage(themeMessage('brand'), BASE);

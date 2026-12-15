@@ -1,5 +1,5 @@
 import type { LogicalCanvas } from './canvas.values.ts';
-import type { DeckSource, Detail, FieldName, SegmentIndex, StopIndex, ThemeName } from './deck.values.ts';
+import type { DeckSource, Detail, FieldName, KeyCode, SegmentIndex, StopIndex, ThemeName } from './deck.values.ts';
 import type { ChunkUrl, LoadSeq, Progress, SceneName, SceneTime } from './scene-input.values.ts';
 import type { NoReplyTarget, SceneChunks } from './load.model.ts';
 import type { SegmentPlan } from './segment.model.ts';
@@ -63,29 +63,13 @@ export class DeckRejected {
 	) {}
 }
 
-// ---------- key: 정지 자리 건너뛰기 ----------
+// ---------- key: 재생의 사건이 되는 키 ----------
 
-/** 다음 정지 자리(ArrowRight, ArrowDown, Space, PageDown) */
-export class NextStop {
+/** 허브가 넘긴 키 하나. 무엇을 할지(다음·이전·처음·끝)는 재생의 keyCommand 가 정한다 */
+export class KeyPress {
 	declare private readonly nominal: void;
+	constructor(readonly key: KeyCode) {}
 }
-
-/** 앞 정지 자리(ArrowLeft, ArrowUp, PageUp) */
-export class PreviousStop {
-	declare private readonly nominal: void;
-}
-
-/** 첫 정지 자리(Home) */
-export class FirstStop {
-	declare private readonly nominal: void;
-}
-
-/** 마지막 정지 자리(End) */
-export class LastStop {
-	declare private readonly nominal: void;
-}
-
-export type StopMove = NextStop | PreviousStop | FirstStop | LastStop;
 
 /** 지금 그린 자리의 테마를 바꿔 걸라는 메시지(테마 범위 시험용) */
 export class ThemeChange {

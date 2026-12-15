@@ -3,7 +3,7 @@ import { BootRejected, type Boot } from './boot.model.ts';
 import { readBoot } from './boot.wire.ts';
 import type { FontTimeout } from './deck.values.ts';
 import type { LoadSeq } from './scene-input.values.ts';
-import { DeckMessage, DeckRejected, DeckReplyTarget, NoTheme, OtherMessage, ThemeChange } from './deck.model.ts';
+import { DeckMessage, DeckRejected, DeckReplyTarget, KeyPress, NoTheme, ThemeChange } from './deck.model.ts';
 import { createDeckPlayer, type Job } from './deck-player.client.ts';
 import { documentEffects, type StageEffects } from './effects.client.ts';
 import { Load, LoadRejected, ReplyTarget } from './load.model.ts';
@@ -25,7 +25,7 @@ import type { Ease, ExpandDeck, KeyCommand, MoveProgress, PlaybackInitial, Playb
 import { dropThemeFonts, themeFontLoaded } from './theme.client.ts';
 
 // 플레이어. 부모 창(허브 화면)이 보낸 메시지를 받아 번호를 보고 load 길과 덱 길로 나눈다.
-// load 는 장면 하나를 테마 없이 이 파일에서 올린다. deck·key·theme 은 덱 길(deck-player.client.ts)이 그린다.
+// load 는 장면 하나를 테마 없이 이 파일에서 올린다. deck·key·theme 은 덱 길(deck-player.client.ts)이 재생에 넣어 그린다.
 // 일의 번호와 그만두기(begin), 준비됨(settle)은 이 파일이 가지고 덱 길에 넘긴다. 장면 청크를 부르는 계산한 import() 는 이 파일의
 // startPlayer 한 곳에만 있고, 두 길은 그것을 importChunk 로 받는다.
 // 가장 큰 seq 의 메시지만 화면에 올리고, 늦게 끝난 앞 일의 결과와 답은 버린다. 닫은 뒤에는 아무것도 올리지 않고 답하지 않는다.
@@ -120,6 +120,9 @@ export function createPlayer(o: PlayerOptions): { close(): void } {
 		motions: (root) => o.motions(root),
 		expandDeck: o.expandDeck,
 		moveProgress: o.moveProgress,
+		initialPlayback: o.initialPlayback,
+		stepPlayback: o.stepPlayback,
+		keyCommand: o.keyCommand,
 		readiness,
 		begin,
 		reply,
@@ -209,8 +212,8 @@ export function createPlayer(o: PlayerOptions): { close(): void } {
 			if (target instanceof DeckReplyTarget) onRejected(target.seq, deckRejectedJson(target.seq, deckRejectionMessage(read)));
 		} else if (read instanceof ThemeChange) {
 			decks.theme(read);
-		} else if (!(read instanceof OtherMessage)) {
-			decks.move(read);
+		} else if (read instanceof KeyPress) {
+			decks.key(read);
 		}
 	};
 

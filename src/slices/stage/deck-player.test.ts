@@ -3,10 +3,11 @@ import type { Motion, Motions } from './animations.client.ts';
 import { FontTimeout } from './deck.values.ts';
 import { InvalidValue } from './scene-input.values.ts';
 import { createPlayer, type PlayerMessageEvent, type PlayerOptions, type PlayerWindow } from './player.client.ts';
-import type { TimelineJson } from './ports.ts';
+import type { FrameJson, PlaybackEffectJson, PlaybackEventJson, TimelineJson } from './ports.ts';
 
-// 플레이어가 deck 을 펴서 정지 자리 하나를 그 덱의 테마로 그리고, 테마와 글꼴이 준비되면 stop 으로 답한다.
-// 창·효과 묶음(타이머·프레임·가시성·글꼴 준비)·글꼴 받기·덱 펴기·무대의 CSS 움직임은 가짜다. 실제 시간을 기다리지 않는다.
+// 플레이어가 deck 을 펴서 재생을 시작하고, 재생이 낸 효과(프레임·settle·autoAfter·arrived)를 실행한다. 정지 자리를 그 덱의 테마로
+// 그리고, 테마와 글꼴이 준비되면 settle 의 결과를 재생에 돌려주어 닿았다(arrived)는 효과가 나면 stop 으로 답한다.
+// 창·효과 묶음(시계·타이머·프레임·가시성·글꼴 준비)·글꼴 받기·덱 펴기·재생·무대의 CSS 움직임은 가짜다. 실제 시간을 기다리지 않는다.
 
 const ORIGIN = 'http://hub.test';
 const BASE = `${ORIGIN}/g/0123456789abcdef/player.html`;
@@ -121,6 +122,152 @@ const deferred = <T>(): { promise: Promise<T>; resolve(value: T): void; reject(e
 	return { promise, resolve, reject };
 };
 
+/** 재생의 가짜와 그것이 받은 것 */
+type FakePlayback = Pick<PlayerOptions, 'initialPlayback' | 'stepPlayback' | 'keyCommand'> & {
+	/** 처음 상태를 만든 부름(처음 자리와 그때의 시각) */
+	starts: { at: number; now: number }[];
+	/** 넣은 사건, 넣은 차례 */
+	events: PlaybackEventJson[];
+	/** 낸 프레임, 낸 차례 */
+	frames: FrameJson[];
+};
+
+const KEY_EVENTS: Readonly<Record<string, PlaybackEventJson>> = {
+	ArrowRight: { next: true },
+	ArrowDown: { next: true },
+	Space: { next: true },
+	PageDown: { next: true },
+	ArrowLeft: { prev: true },
+	ArrowUp: { prev: true },
+	PageUp: { prev: true },
+	Home: { first: true },
+	End: { last: true }
+};
+
+/**
+ * 재생의 가짜. 상태는 가짜 안에 두고, 무대에 건네는 상태는 덱마다의 번호다(지난 덱의 상태를 넘기면 던진다).
+ * - 건너뛰기(seek·first·last·prev)는 이동 번호를 올리고 그 자리의 기준 화면(t = 1, 기준 시각, 전환 없음), settle, 그 자리에 대기가 있으면
+ *   autoAfter 를 낸다. 앞 자리가 없으면(prev) 효과가 없다. 가는 중의 prev 는 떠난 자리로 간다.
+ * - flowing 이 아니면 다음(next·autoDue)은 다음 자리에 바로 닿는다(건너뛰기와 같은 효과). tick 은 효과가 없다.
+ * - flowing 이면 다음은 그 자리의 dur 동안 간다: 첫 프레임은 t = 0 이고, 다음 tick 에 때를 잡아 tick 마다 t 를 올린다(구간이 바뀌면
+ *   전환을 싣는다). 닿으면 t = 1 의 프레임과 settle·autoAfter 를 내고, 그 뒤로는 tick 마다 시각만 흐르는 프레임(같은 번호, t = 1)을
+ *   낸다. 장면 시각은 가는 자리의 기준 시각에서 때를 잡은 뒤의 경과만큼 흐른다. 가는 중의 다음은 지금 이동을 끝낸 것으로 보고 다음
+ *   이동을 시작하거나, 다음 자리가 없으면 같은 번호로 닿는다.
+ * - settled 는 기다리는 이동의 것이면 받고, ready 면 arrived 다. 다음 자리가 없는 다음은 효과가 없다.
+ */
+function fakePlayback(o: { flowing?: boolean } = {}): FakePlayback {
+	const starts: FakePlayback['starts'] = [];
+	const events: PlaybackEventJson[] = [];
+	const frames: FrameJson[] = [];
+	let deck: TimelineJson | null = null;
+	let session = 0;
+	let move = 0;
+	let stop = 0;
+	let now = 0;
+	/** 건너뛰어 섬, 가는 중(떠난 자리, 때를 잡은 시각), 머묾(장면 시각을 잰 때) */
+	let place: { held: true } | { moving: true; from: number; start: number | null } | { dwelling: true; clock: number } = { held: true };
+	let awaiting: number | null = null;
+	const stopOf = (index: number): TimelineJson['stops'][number] | null => deck?.stops[index] ?? null;
+	const frame = (json: FrameJson): PlaybackEffectJson => {
+		frames.push(json);
+		return { frame: json };
+	};
+	const arrival = (index: number, time: number): PlaybackEffectJson[] => {
+		const at = stopOf(index);
+		if (at === null) throw new Error('시험의 결함: 덱 밖의 자리');
+		awaiting = move;
+		return [
+			frame({ move, stop: index, t: 1, time, transition: null }),
+			{ settle: move },
+			...(at.autoAfter === null ? [] : [{ autoAfter: { move, ms: at.autoAfter } }])
+		];
+	};
+	const skipTo = (index: number): PlaybackEffectJson[] => {
+		const at = stopOf(index);
+		if (at === null) return [];
+		move += 1;
+		stop = index;
+		place = { held: true };
+		return arrival(index, at.at);
+	};
+	const startNext = (from: number): PlaybackEffectJson[] => {
+		const to = stopOf(from + 1);
+		const here = stopOf(from);
+		if (to === null || here === null) return [];
+		move += 1;
+		stop = from + 1;
+		if (o.flowing !== true || to.dur === 0) {
+			place = o.flowing === true ? { dwelling: true, clock: now } : { held: true };
+			return arrival(stop, to.at);
+		}
+		place = { moving: true, from, start: null };
+		const transition = to.segment === here.segment ? null : { from: here.segment, t: 0 };
+		return [frame({ move, stop, t: 0, time: to.at, transition })];
+	};
+	const tick = (): PlaybackEffectJson[] => {
+		const to = stopOf(stop);
+		if (to === null) return [];
+		if ('dwelling' in place) return [frame({ move, stop, t: 1, time: to.at + (now - place.clock) / 1000, transition: null })];
+		if (!('moving' in place)) return [];
+		const start = place.start ?? now;
+		const time = to.at + (now - start) / 1000;
+		const t = Math.min(1, (now - start) / to.dur);
+		if (t === 1) {
+			place = { dwelling: true, clock: start };
+			return arrival(stop, time);
+		}
+		place = { ...place, start };
+		const here = stopOf(place.from);
+		const transition = here === null || here.segment === to.segment ? null : { from: here.segment, t };
+		return [frame({ move, stop, t, time, transition })];
+	};
+	const step = (event: PlaybackEventJson): PlaybackEffectJson[] => {
+		if ('tick' in event) {
+			now = Math.max(now, event.tick);
+			return tick();
+		}
+		if ('seek' in event) return skipTo(event.seek);
+		if ('first' in event) return skipTo(0);
+		if ('last' in event) return skipTo((deck?.stops.length ?? 1) - 1);
+		if ('prev' in event) return stop === 0 ? [] : skipTo(stop - 1);
+		if ('settled' in event) {
+			if (event.settled !== move || awaiting !== move) return [];
+			awaiting = null;
+			return event.result === 'ready' ? [{ arrived: stop }] : [];
+		}
+		if ('autoDue' in event && (event.autoDue !== move || 'moving' in place)) return [];
+		if (!('moving' in place)) return startNext(stop);
+		// 가는 중의 다음: 지금 이동을 끝낸 것으로 보고 다음 이동을 시작한다. 다음 자리가 없으면 같은 번호로 닿는다
+		if (stopOf(stop + 1) !== null) return startNext(stop);
+		const start = place.start ?? now;
+		place = { dwelling: true, clock: start };
+		return arrival(stop, (stopOf(stop)?.at ?? 0) + (now - start) / 1000);
+	};
+	return {
+		starts,
+		events,
+		frames,
+		initialPlayback: (timeline, at, clock) => {
+			if (at >= timeline.stops.length) throw new RangeError('시험의 결함: 덱 밖의 처음 자리');
+			starts.push({ at, now: clock });
+			deck = timeline;
+			session += 1;
+			move = 0;
+			stop = at;
+			now = clock;
+			place = { held: true };
+			awaiting = null;
+			return session;
+		},
+		stepPlayback: (state, event) => {
+			if (state !== session) throw new Error('지난 덱의 재생 상태를 받았다');
+			events.push(event);
+			return { state: session, effects: step(event) };
+		},
+		keyCommand: (key) => (key.repeat ? null : (KEY_EVENTS[key.code] ?? null))
+	};
+}
+
 /** 약속 사이의 일과 매크로태스크 몇 번을 흘린다(무대의 settle 과 다른 것이다) */
 const flush = async (): Promise<void> => {
 	for (let i = 0; i < 8; i++) await new Promise((r) => setTimeout(r, 0));
@@ -141,20 +288,33 @@ type Harness = {
 	timers(): number[];
 	/** 걸린 타이머를 모두 부른다(한도가 지났다) */
 	elapse(): void;
+	/** 걸린 타이머 가운데 ms 인 것만 부른다 */
+	fire(ms: number): void;
 	/** 기다리는 프레임의 수(heldFrames 일 때). 거둔 것과 부른 것은 빠진다 */
 	frames(): number;
 	/** 기다리는 프레임을 모두 부른다(프레임 하나가 지났다) */
 	frame(): void;
+	/** 시계를 ms 만큼 옮긴다 */
+	advance(ms: number): void;
+	/** 문서를 숨기거나 다시 보이고, 가시성을 듣는 쪽에 알린다 */
+	setHidden(hidden: boolean): void;
+	/** 가시성을 듣는 쪽의 수 */
+	visibilityListeners(): number;
 	fontCalls: { theme: string | undefined; url: string }[];
 	/** 한도에 걸려 테마 스타일에서 뗀 글꼴(그 스타일의 주소와 글꼴 주소) */
 	dropped: { css: string; fonts: string[] }[];
 	expandCalls: unknown[][];
 	mounts: unknown[];
 	updates: unknown[];
+	playback: FakePlayback;
+	/** 불러온 장면 청크의 주소, 부른 차례 */
+	imported: string[];
 };
 
 type HarnessOptions = {
 	chunks?: Record<string, unknown>;
+	/** 장면 청크를 불러오는 약속을 바꾼다. undefined 면 그대로 */
+	chunk?: (url: string, real: unknown) => Promise<unknown> | undefined;
 	styleLoaded?: (link: HTMLLinkElement) => Promise<void>;
 	fontLoaded?: (url: string) => Promise<void>;
 	expandDeck?: PlayerOptions['expandDeck'];
@@ -164,6 +324,8 @@ type HarnessOptions = {
 	heldFrames?: boolean;
 	/** 문서의 글꼴 준비(document.fonts.ready). 없으면 늘 끝나 있다 */
 	fontsReady?: () => Promise<void>;
+	/** 재생의 가짜. 없으면 다음이 바로 닿는 가짜다 */
+	playback?: FakePlayback;
 };
 
 let cleanup: Array<() => void> = [];
@@ -204,13 +366,20 @@ function start(o: HarnessOptions = {}): Harness {
 	const fontCalls: Harness['fontCalls'] = [];
 	const dropped: Harness['dropped'] = [];
 	const expandCalls: unknown[][] = [];
+	const imported: string[] = [];
+	const playback = o.playback ?? fakePlayback();
+	let now = 0;
+	let hidden = false;
+	const visibility = new Set<() => void>();
 	const player = createPlayer({
 		root,
 		win,
 		resolver: (ref) => ref,
 		importChunk: (url) => {
+			imported.push(url);
 			const chunk = chunks[url];
-			return chunk === undefined ? Promise.reject(new Error(`없는 청크: ${url}`)) : Promise.resolve(chunk);
+			if (chunk === undefined) return Promise.reject(new Error(`없는 청크: ${url}`));
+			return o.chunk?.(url, chunk) ?? Promise.resolve(chunk);
 		},
 		styleLoaded: o.styleLoaded ?? (async () => {}),
 		fontLoaded: (link, url) => {
@@ -221,7 +390,7 @@ function start(o: HarnessOptions = {}): Harness {
 			dropped.push({ css: link.href, fonts: [...urls] });
 		},
 		effects: {
-			now: () => 0,
+			now: () => now,
 			after: (ms, done) => {
 				const timer = { ms, done, live: true };
 				timers.push(timer);
@@ -242,8 +411,12 @@ function start(o: HarnessOptions = {}): Harness {
 					frame.live = false;
 				};
 			},
-			hidden: () => false,
-			onVisibilityChange: () => () => {},
+			hidden: () => hidden,
+			onVisibilityChange: (listener) => {
+				const entry = (): void => listener();
+				visibility.add(entry);
+				return () => visibility.delete(entry);
+			},
 			fontsReady: o.fontsReady ?? (() => Promise.resolve())
 		},
 		fontTimeout: timeout(o.fontTimeoutMs ?? 15_000),
@@ -261,15 +434,9 @@ function start(o: HarnessOptions = {}): Harness {
 			return stop.progress;
 		},
 		ease: (_name, t) => t,
-		initialPlayback: () => {
-			throw new Error('덱 길이 아직 재생을 쓰지 않는다');
-		},
-		stepPlayback: () => {
-			throw new Error('덱 길이 아직 재생을 쓰지 않는다');
-		},
-		keyCommand: () => {
-			throw new Error('덱 길이 아직 재생을 쓰지 않는다');
-		}
+		initialPlayback: playback.initialPlayback,
+		stepPlayback: playback.stepPlayback,
+		keyCommand: playback.keyCommand
 	});
 	cleanup.push(player.close);
 	return {
@@ -286,6 +453,12 @@ function start(o: HarnessOptions = {}): Harness {
 				timer.done();
 			}
 		},
+		fire: (ms) => {
+			for (const timer of timers.filter((t) => t.live && t.ms === ms)) {
+				timer.live = false;
+				timer.done();
+			}
+		},
 		frames: () => frames.filter((f) => f.live).length,
 		frame: () => {
 			for (const frame of frames.filter((f) => f.live)) {
@@ -293,11 +466,21 @@ function start(o: HarnessOptions = {}): Harness {
 				frame.done();
 			}
 		},
+		advance: (ms) => {
+			now += ms;
+		},
+		setHidden: (value) => {
+			hidden = value;
+			for (const listener of [...visibility]) listener();
+		},
+		visibilityListeners: () => visibility.size,
 		fontCalls,
 		dropped,
 		expandCalls,
 		mounts,
-		updates
+		updates,
+		playback,
+		imported
 	};
 }
 
@@ -906,12 +1089,15 @@ describe('key: 정지 자리 건너뛰기', () => {
 		]);
 	});
 
-	it('끝에서 더 가면 그 자리에 머물러 같은 자리를 다시 그리고 stop 을 답한다. shiftKey 는 이동을 바꾸지 않는다', async () => {
+	it('끝에서 더 가는 키와 처음에서 더 돌아가는 키는 효과가 없어 답하지 않는다. 처음·끝 키는 그 자리에 있어도 다시 그려 답한다. shiftKey 는 이동을 바꾸지 않는다', async () => {
 		const h = start();
 		h.send(deckMessage(1, { at: 2 }));
 		await flush();
+		const updates = h.updates.length;
 		h.send(key('ArrowRight'));
 		await flush();
+		// 효과가 없는 키는 그리지 않는다
+		expect(h.updates).toHaveLength(updates);
 		h.send(key('End', true));
 		await flush();
 		h.send(key('Home'));
@@ -921,11 +1107,11 @@ describe('key: 정지 자리 건너뛰기', () => {
 		expect(h.replies).toEqual([
 			{ type: 'stop', seq: 1, at: 2 },
 			{ type: 'stop', seq: 1, at: 2 },
-			{ type: 'stop', seq: 1, at: 2 },
-			{ type: 'stop', seq: 1, at: 0 },
 			{ type: 'stop', seq: 1, at: 0 }
 		]);
 		expect(themeRoot(h.root).textContent).toBe('a:하나');
+		// 키는 모두 재생에 넣었다. 재생이 효과를 내지 않은 키(다음·앞)에는 답이 없다
+		expect(h.playback.events.filter((e) => !('settled' in e))).toEqual([{ seek: 2 }, { next: true }, { last: true }, { first: true }, { prev: true }]);
 	});
 
 	it('모르는 code 와 꼴이 틀린 key 는 버린다. 덱이 없으면 key 와 theme 을 버린다', async () => {
@@ -1033,8 +1219,8 @@ const updatingScene = (updated: () => void | Promise<void>, mounts: unknown[] = 
 });
 
 /**
- * 무대의 CSS 움직임 가짜. @keyframes 애니메이션 spin 과 전환 hover 가 늘 하나씩 있다. 부름마다 무엇을 했는지와 그때까지 온 답의 수를 적고,
- * motions 가 받은 무대 뿌리를 roots 에 적는다
+ * 무대의 CSS 움직임 가짜. @keyframes 애니메이션 spin 과 전환 hover 가 늘 하나씩 있다(구간마다 따로다). 부름마다 무엇을 했는지와 그때까지 온
+ * 답의 수를 적고, motions 가 받은 무대 뿌리를 roots 에 적는다
  */
 function fakeMotions(replies: () => number): { motions: PlayerOptions['motions']; log: unknown[]; roots: HTMLElement[] } {
 	const log: unknown[] = [];
@@ -1050,11 +1236,12 @@ function fakeMotions(replies: () => number): { motions: PlayerOptions['motions']
 		play: () => log.push({ [name]: 'play', replies: replies() }),
 		finish: () => log.push({ [name]: 'finish', replies: replies() })
 	});
-	const spin = named('spin');
-	const hover = named('hover');
+	const byRoot = new Map<HTMLElement, { spin: Motion; hover: Motion }>();
 	const motions = (root: HTMLElement): Motions => {
 		roots.push(root);
-		return { list: () => [spin, hover], isKeyframes: (m) => m === spin, isTransition: (m) => m === hover };
+		const own = byRoot.get(root) ?? { spin: named('spin'), hover: named('hover') };
+		byRoot.set(root, own);
+		return { list: () => [own.spin, own.hover], isKeyframes: (m) => m === own.spin, isTransition: (m) => m === own.hover };
 	};
 	return { motions, log, roots };
 }
@@ -1164,13 +1351,13 @@ describe('같은 구간 안의 이동과 CSS 움직임', () => {
 		h.send(key('Home'));
 		await flush();
 		next = () => Promise.reject(new Error('update 가 거절했다'));
-		h.send(deckMessage(2, { at: 0 }));
+		h.send(deckMessage(2, { at: 1 }));
 		await flush();
 		h.send(key('ArrowLeft'));
 		await flush();
 		expect(h.replies.slice(2)).toEqual([
 			{ type: 'stop', seq: 1, at: 0 },
-			{ type: 'stop', seq: 2, at: 0 },
+			{ type: 'stop', seq: 2, at: 1 },
 			{ type: 'stop-failed', seq: 2, at: 0, message: 'update 가 거절했다' }
 		]);
 		expect(mounts).toHaveLength(3);
@@ -1643,5 +1830,586 @@ describe('deck 의 경합과 닫기', () => {
 		third.send(deckMessage(1));
 		await flush();
 		expect(third.replies).toEqual([]);
+	});
+});
+
+// ---------- 재생의 효과 ----------
+
+/** 앞으로 재생을 보는 덱. 자리 1 은 같은 구간 안에서 800ms, 자리 2 는 구간을 넘어 1000ms 걸린다 */
+const FLOW: TimelineJson = {
+	...PLAN,
+	stops: [
+		{ segment: 0, progress: 0, at: 0, dur: 0, ease: 'ease-in-out', autoAfter: null },
+		{ segment: 0, progress: 0.5, at: 0.8, dur: 800, ease: 'ease-in-out', autoAfter: null },
+		{ segment: 1, progress: 1, at: 2.25, dur: 1000, ease: 'ease-in-out', autoAfter: null }
+	]
+};
+
+/** 자리 1 에 1.5초의 자동 진행 대기가 있는 덱 */
+const WAITING: TimelineJson = { ...PLAN, stops: PLAN.stops.map((stop, i) => (i === 1 ? { ...stop, autoAfter: 1500 } : stop)) };
+
+/** 프레임을 둘 지난다(준비됨이 기다리는 프레임 둘. 그 사이의 tick 도 함께 지난다) */
+const passFrames = async (h: Harness): Promise<void> => {
+	await flush();
+	h.frame();
+	await flush();
+	h.frame();
+	await flush();
+};
+
+/** 구간 label 의 장면이 마지막으로 받은 입력. update 한 적이 없으면 올릴 때의 입력이다 */
+const lastInput = (h: Harness, label: string): Input | undefined => {
+	const of = (list: unknown[]) => list.filter(isUpdate).filter((u) => u.label === label);
+	return (of(h.updates).at(-1) ?? of(h.mounts).at(-1))?.input;
+};
+
+const settledEvents = (h: Harness): PlaybackEventJson[] => h.playback.events.filter((e) => 'settled' in e);
+const ticks = (h: Harness): number => h.playback.events.filter((e) => 'tick' in e).length;
+
+describe('재생의 효과: 답과 자동 진행', () => {
+	it('arrived 때만 stop 으로 답한다', async () => {
+		const inner = fakePlayback();
+		let arrive = false;
+		// 재생이 arrived 를 내지 않으면 준비됨이 ready 로 끝나도 stop 을 보내지 않는다
+		const playback: FakePlayback = {
+			...inner,
+			stepPlayback: (state, event) => {
+				const result = inner.stepPlayback(state, event);
+				return arrive ? result : { state: result.state, effects: result.effects.filter((e) => !('arrived' in e)) };
+			}
+		};
+		const h = start({ playback });
+		h.send(deckMessage(1, { at: 1 }));
+		await flush();
+		expect(settledEvents(h)).toEqual([{ settled: 1, result: 'ready' }]);
+		expect(h.replies).toEqual([]);
+		arrive = true;
+		h.send(key('End'));
+		await flush();
+		expect(settledEvents(h)).toEqual([
+			{ settled: 1, result: 'ready' },
+			{ settled: 2, result: 'ready' }
+		]);
+		expect(h.replies).toEqual([{ type: 'stop', seq: 1, at: 2 }]);
+	});
+
+	it('settled 가 timeout·failed 면 stop-failed 로 답하고 그 결과를 재생에 돌려준다', async () => {
+		const late = start({ fontsReady: () => new Promise<void>(() => {}) });
+		late.send(deckMessage(1, { at: 1 }));
+		await flush();
+		late.elapse();
+		await flush();
+		expect(late.replies).toEqual([
+			{ type: 'stop-failed', seq: 1, at: 1, message: '15초 안에 준비되지 않았다(장면의 준비 약속, 문서의 글꼴, 프레임 둘)' }
+		]);
+		expect(settledEvents(late)).toEqual([{ settled: 1, result: 'timeout' }]);
+
+		const broken = start({
+			chunks: {
+				[abs(`${GEN}/scenes/a.js`)]: {
+					...fakeScene('a'),
+					mount: (target: HTMLElement, input: Input) => ({ ...fakeScene('a').mount(target, input), ready: Promise.reject(new Error('a 가 준비되지 못했다')) })
+				},
+				[abs(`${GEN}/scenes/b.js`)]: fakeScene('b')
+			}
+		});
+		broken.send(deckMessage(2, { at: 1 }));
+		await flush();
+		expect(broken.replies).toEqual([{ type: 'stop-failed', seq: 2, at: 1, message: 'a 가 준비되지 못했다' }]);
+		expect(settledEvents(broken)).toEqual([{ settled: 1, result: 'failed' }]);
+	});
+
+	it('효과가 없는 키는 그리지도, 알리지도, 답하지도 않는다', async () => {
+		const h = start();
+		// 고른 테마(brand)가 세대에 없어 deck 에는 알림이 붙는다
+		h.send(deckMessage(1, { at: 0, themes: { default: BOTH_THEMES.default ?? { css: '', fonts: [] } } }));
+		await flush();
+		expect(h.replies).toEqual([
+			{ type: 'theme-unavailable', seq: 1, theme: 'brand' },
+			{ type: 'stop', seq: 1, at: 0 }
+		]);
+		const drawn = (): number[] => [h.mounts.length, h.updates.length, h.imported.length, h.fontCalls.length, themeLinks().length];
+		const before = drawn();
+		// 처음 자리에서 앞으로 가는 키
+		for (const code of ['ArrowLeft', 'ArrowUp', 'PageUp']) h.send(key(code));
+		await flush();
+		expect(h.replies).toHaveLength(2);
+		expect(drawn()).toEqual(before);
+
+		h.send(key('End'));
+		await flush();
+		expect(h.replies).toHaveLength(4);
+		const atEnd = drawn();
+		// 끝 자리에서 다음으로 가는 키
+		for (const code of ['ArrowRight', 'ArrowDown', 'Space', 'PageDown']) h.send(key(code));
+		await flush();
+		expect(h.replies).toHaveLength(4);
+		expect(drawn()).toEqual(atEnd);
+		expect(h.timers()).toEqual([]);
+	});
+
+	it('덱 밖의 at 은 deck-rejected 로 답하고 재생을 시작하지 않는다', async () => {
+		const h = start();
+		h.send(deckMessage(1, { at: 3 }));
+		await flush();
+		expect(h.replies).toEqual([{ type: 'deck-rejected', seq: 1, message: 'at 3 은 이 덱의 정지 자리(0–2) 밖이다' }]);
+		expect(h.playback.starts).toEqual([]);
+		// 덱이 없으니 키도 재생에 넣지 않는다
+		h.send(key('ArrowRight'));
+		await flush();
+		expect(h.playback.events).toEqual([]);
+		expect(h.replies).toHaveLength(1);
+	});
+
+	it('deck 은 펴 놓은 덱과 at, 지금 시각으로 재생을 시작하고 그 자리로 seek 을 넣는다', async () => {
+		const h = start();
+		h.advance(1234);
+		h.send(deckMessage(1, { at: 2 }));
+		await flush();
+		expect(h.playback.starts).toEqual([{ at: 2, now: 1234 }]);
+		expect(h.playback.events).toEqual([{ seek: 2 }, { settled: 1, result: 'ready' }]);
+		expect(h.replies).toEqual([{ type: 'stop', seq: 1, at: 2 }]);
+	});
+
+	it('재생의 처음 상태를 만들지 못하면 deck-rejected 로 답한다', async () => {
+		const inner = fakePlayback();
+		const h = start({
+			playback: {
+				...inner,
+				initialPlayback: () => {
+					throw new TypeError('편 덱의 꼴이 맞지 않다');
+				}
+			}
+		});
+		h.send(deckMessage(1, { at: 0 }));
+		await flush();
+		expect(h.replies).toEqual([{ type: 'deck-rejected', seq: 1, message: '재생을 시작하지 못했다: 편 덱의 꼴이 맞지 않다' }]);
+		expect(h.mounts).toEqual([]);
+	});
+
+	it('재생이 사건을 받지 못하고 던지면 지금 자리로 stop-failed 를 답하고 덱을 없앤다', async () => {
+		const inner = fakePlayback();
+		let broken = false;
+		const playback: FakePlayback = {
+			...inner,
+			stepPlayback: (state, event) => {
+				if (broken) throw new TypeError('재생의 상태가 맞지 않다');
+				return inner.stepPlayback(state, event);
+			}
+		};
+		const h = start({ playback });
+		h.send(deckMessage(1, { at: 1 }));
+		await flush();
+		broken = true;
+		h.send(key('End'));
+		await flush();
+		expect(h.replies).toEqual([
+			{ type: 'stop', seq: 1, at: 1 },
+			{ type: 'stop-failed', seq: 1, at: 1, message: '재생이 사건을 받지 못했다: 재생의 상태가 맞지 않다' }
+		]);
+		// 덱이 없어져 다음 키는 버린다. 화면은 그대로다
+		broken = false;
+		h.send(key('Home'));
+		await flush();
+		expect(h.replies).toHaveLength(2);
+		expect(themeRoot(h.root).textContent).toBe('a:하나');
+	});
+
+	it('autoAfter 효과의 대기 시간이 지나면 autoDue 사건이 한 번 온다', async () => {
+		const h = start({ expandDeck: () => WAITING });
+		h.send(deckMessage(1, { at: 1 }));
+		await flush();
+		expect(h.replies).toEqual([{ type: 'stop', seq: 1, at: 1 }]);
+		// 그 이동의 대기 하나가 그 ms 로 걸린다
+		expect(h.timers()).toEqual([1500]);
+		expect(h.playback.events.filter((e) => 'autoDue' in e)).toEqual([]);
+		h.fire(1500);
+		await flush();
+		expect(h.playback.events.filter((e) => 'autoDue' in e)).toEqual([{ autoDue: 1 }]);
+		// 재생이 다음 자리로 보냈다. 대기는 다 썼다
+		expect(h.replies.at(-1)).toEqual({ type: 'stop', seq: 1, at: 2 });
+		expect(h.timers()).toEqual([]);
+		h.elapse();
+		await flush();
+		expect(h.playback.events.filter((e) => 'autoDue' in e)).toHaveLength(1);
+	});
+
+	it('건너뛰면 걸려 있던 autoAfter 타이머가 풀린다', async () => {
+		const h = start({ expandDeck: () => WAITING });
+		h.send(deckMessage(1, { at: 1 }));
+		await flush();
+		expect(h.timers()).toEqual([1500]);
+		h.send(key('Home'));
+		await flush();
+		expect(h.timers()).toEqual([]);
+		// 풀린 대기는 늦게라도 오지 않는다
+		h.elapse();
+		await flush();
+		expect(h.playback.events.filter((e) => 'autoDue' in e)).toEqual([]);
+		expect(stops(h.replies)).toEqual([
+			{ type: 'stop', seq: 1, at: 1 },
+			{ type: 'stop', seq: 1, at: 0 }
+		]);
+	});
+
+	it('자동 진행을 기다리는 사이 다음 키나 새 deck 이 오거나 닫으면 대기를 푼다', async () => {
+		const h = start({ expandDeck: () => WAITING });
+		h.send(deckMessage(1, { at: 1 }));
+		await flush();
+		h.send(key('ArrowRight'));
+		await flush();
+		expect(h.timers()).toEqual([]);
+		expect(h.replies.at(-1)).toEqual({ type: 'stop', seq: 1, at: 2 });
+
+		h.send(deckMessage(2, { at: 1 }));
+		await flush();
+		expect(h.timers()).toEqual([1500]);
+		h.send(deckMessage(3, { at: 0 }));
+		await flush();
+		expect(h.timers()).toEqual([]);
+
+		h.send(deckMessage(4, { at: 1 }));
+		await flush();
+		expect(h.timers()).toEqual([1500]);
+		h.close();
+		expect(h.timers()).toEqual([]);
+		expect(h.playback.events.filter((e) => 'autoDue' in e)).toEqual([]);
+	});
+
+	it('준비됨이 프레임을 기다리는 동안 닫으면 답이 없다', async () => {
+		const h = start({ heldFrames: true });
+		h.send(deckMessage(1, { at: 1 }));
+		await flush();
+		expect(h.frames()).toBe(1);
+		expect(h.timers()).toEqual([15_000]);
+		h.close();
+		expect(h.frames()).toBe(0);
+		expect(h.timers()).toEqual([]);
+		expect(h.visibilityListeners()).toBe(0);
+		h.frame();
+		await flush();
+		expect(h.replies).toEqual([]);
+		expect(settledEvents(h)).toEqual([]);
+	});
+
+	it('시간 넘김으로 답한 뒤 늦게 온 거절은 화면도 답도 바꾸지 않는다', async () => {
+		const ready = deferred<void>();
+		const h = start({
+			chunks: {
+				[abs(`${GEN}/scenes/a.js`)]: {
+					...fakeScene('a'),
+					mount: (target: HTMLElement, input: Input) => ({ ...fakeScene('a').mount(target, input), ready: ready.promise })
+				},
+				[abs(`${GEN}/scenes/b.js`)]: fakeScene('b')
+			}
+		});
+		h.send(deckMessage(1, { at: 1 }));
+		await flush();
+		expect(h.timers()).toEqual([15_000]);
+		h.elapse();
+		await flush();
+		expect(h.replies).toEqual([
+			{ type: 'stop-failed', seq: 1, at: 1, message: '15초 안에 준비되지 않았다(장면의 준비 약속, 문서의 글꼴, 프레임 둘)' }
+		]);
+		ready.reject(new Error('a 가 늦게 거절했다'));
+		await flush();
+		expect(h.replies).toHaveLength(1);
+		expect(themeRoot(h.root).textContent).toBe('a:하나');
+		expect(settledEvents(h)).toEqual([{ settled: 1, result: 'timeout' }]);
+	});
+});
+
+describe('재생의 효과: 앞으로 재생', () => {
+	it('앞으로 가는 동안 프레임마다 tick 을 넣고, 닿은 뒤 머무는 tick 이 이어져도 settle 은 한 번 끝나고 stop 은 하나다', async () => {
+		const h = start({ heldFrames: true, playback: fakePlayback({ flowing: true }), expandDeck: () => FLOW });
+		h.send(deckMessage(1, { at: 0 }));
+		await passFrames(h);
+		expect(h.replies).toEqual([{ type: 'stop', seq: 1, at: 0 }]);
+		// 건너뛰어 선 자리에서는 tick 을 넣지 않는다
+		expect(ticks(h)).toBe(0);
+		expect(h.frames()).toBe(0);
+
+		h.send(key('ArrowRight'));
+		await flush();
+		expect(h.frames()).toBe(1);
+		// 자리 1 까지 800ms. 닿은 뒤에도 머무는 동안 시각이 흐르는 프레임이 온다
+		for (let i = 0; i < 10; i++) {
+			h.advance(200);
+			h.frame();
+			await flush();
+		}
+		expect(ticks(h)).toBe(10);
+		expect(h.frames()).toBe(1);
+		expect(stops(h.replies)).toEqual([
+			{ type: 'stop', seq: 1, at: 0 },
+			{ type: 'stop', seq: 1, at: 1 }
+		]);
+		expect(settledEvents(h)).toEqual([
+			{ settled: 1, result: 'ready' },
+			{ settled: 2, result: 'ready' }
+		]);
+		// 머무는 프레임은 시각만 바뀐 지금 구간만 update 한다(다음 구간 b 는 그대로다)
+		const dwell = h.playback.frames.filter((f) => f.move === 2 && f.t === 1);
+		expect(dwell.length).toBeGreaterThan(2);
+		expect(h.updates.filter(isUpdate).map((u) => u.label)).not.toContain('b');
+		expect(lastInput(h, 'a')?.time).toBe(dwell.at(-1)?.time);
+
+		// 건너뛰면 tick 을 멈춘다
+		h.send(key('Home'));
+		await passFrames(h);
+		expect(h.replies.at(-1)).toEqual({ type: 'stop', seq: 1, at: 0 });
+		const after = ticks(h);
+		h.frame();
+		await flush();
+		expect(ticks(h)).toBe(after);
+		expect(h.frames()).toBe(0);
+	});
+
+	it('프레임은 온 차례대로, 기다릴 것이 없으면 그 차례 안에 그려진다', async () => {
+		const h = start({ heldFrames: true, playback: fakePlayback({ flowing: true }), expandDeck: () => FLOW });
+		h.send(deckMessage(1, { at: 0 }));
+		await passFrames(h);
+		const drawnTime = (): number | undefined => lastInput(h, 'a')?.time;
+		h.send(key('ArrowRight'));
+		// 키를 받은 그 차례에 첫 프레임을 그린다
+		expect(drawnTime()).toBe(h.playback.frames.at(-1)?.time);
+		for (const ms of [16, 200, 200, 200, 200, 200]) {
+			h.advance(ms);
+			h.frame();
+			// tick 의 프레임도 그 차례에 그린다
+			expect(drawnTime()).toBe(h.playback.frames.at(-1)?.time);
+			await flush();
+		}
+		// 그린 시각은 온 차례대로 늘기만 한다
+		const times = h.updates
+			.filter(isUpdate)
+			.filter((u) => u.label === 'a')
+			.map((u) => u.input.time);
+		expect(times).toEqual(times.toSorted((x, y) => x - y));
+		expect(new Set(times).size).toBeGreaterThan(4);
+	});
+
+	it('같은 번호의 프레임은 불러오기를 다시 시작하지 않고, 다 불러오면 그때의 가장 새 프레임으로 올린다', async () => {
+		const c = deferred<void>();
+		const mounts: unknown[] = [];
+		// 자리 1 은 구간 2(c). 정지 자리가 없는 구간 1 은 띄우지 않으므로 c 는 그 이동에서 처음 불러온다
+		const jump: TimelineJson = {
+			...PLAN,
+			segments: [...PLAN.segments, { ...PLAN.segments[0], id: 's3', scene: 'c', seed: 33, props: { title: '셋' } }],
+			stops: [
+				{ segment: 0, progress: 0, at: 0, dur: 0, ease: 'ease-in-out', autoAfter: null },
+				{ segment: 2, progress: 0, at: 5, dur: 1000, ease: 'ease-in-out', autoAfter: null }
+			]
+		};
+		const h = start({
+			heldFrames: true,
+			playback: fakePlayback({ flowing: true }),
+			expandDeck: () => jump,
+			chunks: {
+				[abs(`${GEN}/scenes/a.js`)]: fakeScene('a', mounts),
+				[abs(`${GEN}/scenes/b.js`)]: fakeScene('b', mounts),
+				[abs(`${GEN}/scenes/c.js`)]: fakeScene('c', mounts)
+			},
+			chunk: (url, real) => (url.endsWith('/scenes/c.js') ? c.promise.then(() => real) : undefined)
+		});
+		const scenes = {
+			a: { js: `${GEN}/scenes/a.js`, css: [] },
+			b: { js: `${GEN}/scenes/b.js`, css: [] },
+			c: { js: `${GEN}/scenes/c.js`, css: [] }
+		};
+		h.send(deckMessage(1, { at: 0, scenes }));
+		await passFrames(h);
+		h.send(key('ArrowRight'));
+		await flush();
+		for (const ms of [16, 200, 200]) {
+			h.advance(ms);
+			h.frame();
+			await flush();
+		}
+		expect(h.playback.frames.filter((f) => f.move === 2)).toHaveLength(4);
+		expect(h.imported.filter((url) => url.endsWith('/scenes/c.js'))).toHaveLength(1);
+		// c 를 불러오는 동안 화면은 그대로다
+		expect(themeRoot(h.root).textContent).toBe('a:하나');
+		c.resolve();
+		await flush();
+		const cMounts = mounts.filter((m) => typeof m === 'object' && m !== null && Reflect.get(m, 'label') === 'c');
+		expect(cMounts).toHaveLength(1);
+		expect(cMounts[0]).toMatchObject({ input: { time: h.playback.frames.at(-1)?.time, phase: 'entering' } });
+		expect(themeRoot(h.root).textContent).toBe('c:셋');
+	});
+
+	it('가는 중 update 가 거절되면 그 구간을 거두고 같은 이동에서 다시 올리지 않으며, 닿으면 그 이동은 stop-failed 다', async () => {
+		let updates = 0;
+		const mounts: unknown[] = [];
+		const h = start({
+			heldFrames: true,
+			playback: fakePlayback({ flowing: true }),
+			expandDeck: () => FLOW,
+			chunks: {
+				[abs(`${GEN}/scenes/a.js`)]: updatingScene(() => {
+					updates += 1;
+					return updates === 2 ? Promise.reject(new Error('가는 중 update 가 거절했다')) : undefined;
+				}, mounts),
+				[abs(`${GEN}/scenes/b.js`)]: fakeScene('b')
+			}
+		});
+		h.send(deckMessage(1, { at: 0 }));
+		await passFrames(h);
+		h.send(key('ArrowRight'));
+		await flush();
+		for (let i = 0; i < 3; i++) {
+			h.advance(250);
+			h.frame();
+			await flush();
+		}
+		expect(updates).toBe(2);
+		// a 를 거두었다. 같은 이동의 뒤 프레임은 a 를 다시 올리지 않는다
+		expect([...h.root.children].map((stage) => stage.textContent)).toEqual(['b:둘']);
+		expect(mounts).toHaveLength(1);
+		expect(h.replies).toEqual([{ type: 'stop', seq: 1, at: 0 }]);
+		for (let i = 0; i < 3; i++) {
+			h.advance(250);
+			h.frame();
+			await flush();
+		}
+		expect(mounts).toHaveLength(1);
+		expect(h.replies).toEqual([
+			{ type: 'stop', seq: 1, at: 0 },
+			{ type: 'stop-failed', seq: 1, at: 1, message: '가는 중 update 가 거절했다' }
+		]);
+		expect(settledEvents(h)).toEqual([
+			{ settled: 1, result: 'ready' },
+			{ settled: 2, result: 'failed' }
+		]);
+	});
+
+	it('문서가 숨은 사이에는 tick 을 보내지 않고, 다시 보이면 지금 자리의 기준 화면을 그린다', async () => {
+		const h = start({ heldFrames: true, playback: fakePlayback({ flowing: true }), expandDeck: () => FLOW });
+		h.send(deckMessage(1, { at: 0 }));
+		await passFrames(h);
+		h.send(key('ArrowRight'));
+		await flush();
+		for (const ms of [16, 400]) {
+			h.advance(ms);
+			h.frame();
+			await flush();
+		}
+		expect(ticks(h)).toBe(2);
+		expect(h.frames()).toBe(1);
+		h.setHidden(true);
+		// 숨으면 청한 프레임을 거두고 tick 을 넣지 않는다
+		expect(h.frames()).toBe(0);
+		h.advance(60_000);
+		await flush();
+		expect(ticks(h)).toBe(2);
+		const before = h.playback.events.length;
+		h.setHidden(false);
+		await flush();
+		// 다시 보이면 가던 자리(1)로 건너뛴다. 숨은 동안의 시간은 tick 으로 넣지 않는다
+		expect(h.playback.events.slice(before)).toEqual([{ seek: 1 }]);
+		await passFrames(h);
+		expect(h.replies).toEqual([
+			{ type: 'stop', seq: 1, at: 0 },
+			{ type: 'stop', seq: 1, at: 1 }
+		]);
+		expect(lastInput(h, 'a')).toMatchObject({ progress: 0.5, time: 0.8, phase: 'active' });
+		expect(ticks(h)).toBe(2);
+		expect(h.frames()).toBe(0);
+		// 건너뛰어 선 자리에서는 숨었다 다시 보여도 할 일이 없다
+		h.setHidden(true);
+		h.setHidden(false);
+		await flush();
+		expect(h.playback.events.at(-1)).toEqual({ settled: 3, result: 'ready' });
+		expect(h.replies).toHaveLength(2);
+	});
+
+	it('숨은 사이 온 다음 키는 첫 프레임만 그리고 tick 을 청하지 않으며, 다시 보이면 그 키가 가던 자리로 건너뛴다', async () => {
+		const h = start({ heldFrames: true, playback: fakePlayback({ flowing: true }), expandDeck: () => FLOW });
+		h.send(deckMessage(1, { at: 0 }));
+		await passFrames(h);
+		h.setHidden(true);
+		h.send(key('ArrowRight'));
+		await flush();
+		expect(h.playback.frames.at(-1)).toMatchObject({ move: 2, stop: 1, t: 0 });
+		expect(h.frames()).toBe(0);
+		h.advance(5000);
+		h.setHidden(false);
+		await passFrames(h);
+		expect(h.playback.events.filter((e) => 'seek' in e)).toEqual([{ seek: 0 }, { seek: 1 }]);
+		expect(ticks(h)).toBe(0);
+		expect(h.replies).toEqual([
+			{ type: 'stop', seq: 1, at: 0 },
+			{ type: 'stop', seq: 1, at: 1 }
+		]);
+	});
+
+	it('가는 중에 theme 이 오면 가던 자리의 기준 화면을 그 테마로 그리고, 새 deck 이 오거나 닫으면 tick 을 멈춘다', async () => {
+		const h = start({ heldFrames: true, playback: fakePlayback({ flowing: true }), expandDeck: () => FLOW });
+		h.send(deckMessage(1, { at: 0 }));
+		await passFrames(h);
+		h.send(key('ArrowRight'));
+		await flush();
+		h.advance(16);
+		h.frame();
+		await flush();
+		h.send({ type: 'theme', theme: 'default' });
+		await passFrames(h);
+		expect(h.playback.events.filter((e) => 'seek' in e)).toEqual([{ seek: 0 }, { seek: 1 }]);
+		expect(h.replies.at(-1)).toEqual({ type: 'stop', seq: 1, at: 1 });
+		expect(themeRoot(h.root).dataset.theme).toBe('default');
+		expect(h.frames()).toBe(0);
+
+		h.send(key('ArrowRight'));
+		await flush();
+		h.advance(16);
+		h.frame();
+		await flush();
+		expect(h.frames()).toBe(1);
+		h.send(deckMessage(2, { at: 0 }));
+		await flush();
+		const afterDeck = ticks(h);
+		await passFrames(h);
+		expect(ticks(h)).toBe(afterDeck);
+		expect(h.replies.at(-1)).toEqual({ type: 'stop', seq: 2, at: 0 });
+
+		h.send(key('ArrowRight'));
+		await flush();
+		expect(h.frames()).toBe(1);
+		h.close();
+		expect(h.frames()).toBe(0);
+		expect(h.timers()).toEqual([]);
+	});
+});
+
+describe('재생의 효과: 빠른 입력', () => {
+	it.each<[string, boolean, string[], number]>([
+		['정지 자리의 준비를 기다리는 사이 끝·이전·처음 키가 거듭 온다', false, ['End', 'ArrowLeft', 'Home'], 0],
+		['가는 중에 다음 키가 거듭 온다', true, ['ArrowRight', 'ArrowRight'], 2],
+		['가는 중에 이전 키가 온다', true, ['ArrowRight', 'ArrowLeft'], 0]
+	])('%s: 마지막 키의 자리 하나만 stop 으로 답하고, 앞 이동의 settle 은 재생에 돌려주지 않는다', async (_name, flowing, codes, at) => {
+		const h = start({ heldFrames: true, playback: fakePlayback({ flowing }), expandDeck: () => FLOW });
+		h.send(deckMessage(1, { at: 0 }));
+		await passFrames(h);
+		expect(h.replies).toEqual([{ type: 'stop', seq: 1, at: 0 }]);
+		for (const code of codes) {
+			h.send(key(code));
+			await flush();
+			h.advance(100);
+			h.frame();
+			await flush();
+		}
+		for (let i = 0; i < 10; i++) {
+			h.advance(400);
+			h.frame();
+			await flush();
+		}
+		expect(h.replies).toEqual([
+			{ type: 'stop', seq: 1, at: 0 },
+			{ type: 'stop', seq: 1, at }
+		]);
+		// settle 의 결과는 처음 자리와 마지막 이동의 것만 재생에 넣었다(앞 이동은 취소로 끝나 넣지 않는다)
+		expect(settledEvents(h)).toHaveLength(2);
+		expect(settledEvents(h).map((e) => ('result' in e ? e.result : null))).toEqual(['ready', 'ready']);
+		expect(h.timers()).toEqual([]);
 	});
 });

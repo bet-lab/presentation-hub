@@ -4,13 +4,13 @@ import { InvalidValue, Phase, Progress } from './scene-input.values.ts';
 import { PlanRejected } from './deck.model.ts';
 import { readPlan } from './deck-plan.wire.ts';
 import { readFrame } from './frame.wire.ts';
-import { createPlayer, type PlayerMessageEvent, type PlayerWindow } from './player.client.ts';
-import type { MoveProgress, TimelineJson } from './ports.ts';
+import { createPlayer, type PlayerMessageEvent, type PlayerOptions, type PlayerWindow } from './player.client.ts';
+import type { MoveProgress, PlaybackEffectJson, PlaybackEventJson, TimelineJson } from './ports.ts';
 import { frameSegments, visibility } from './segment.decide.ts';
 import { Hidden, Visible } from './segment.model.ts';
 
 // 무대가 한 프레임에서 띄우는 구간 셋(지금 구간과 그 앞뒤), 구간마다의 phase 와 보일지, 진행도 포트, 없는 장면의 상자.
-// 창·효과 묶음·덱 펴기·진행도 포트·장면 청크는 가짜다. 실제 시간을 기다리지 않는다.
+// 창·효과 묶음·덱 펴기·진행도 포트·재생·장면 청크는 가짜다. 실제 시간을 기다리지 않는다.
 
 const ORIGIN = 'http://hub.test';
 const BASE = `${ORIGIN}/g/0123456789abcdef/player.html`;
@@ -128,6 +128,53 @@ type StartOptions = {
 	ready?: (label: string, nth: number) => Promise<void> | undefined;
 };
 
+const KEY_EVENTS: Readonly<Record<string, PlaybackEventJson>> = {
+	ArrowRight: { next: true },
+	ArrowLeft: { prev: true },
+	Home: { first: true },
+	End: { last: true }
+};
+
+/**
+ * 재생의 가짜. 다음·앞·처음·끝·seek 은 그 자리의 기준 화면으로 바로 간다(이동 번호를 올린 t = 1 의 프레임과 settle). 다음 자리나 앞
+ * 자리가 없으면 효과가 없다. tick 은 효과가 없고, 기다리는 이동의 settled 가 ready 면 arrived 다. 이 파일은 구간 셋만 본다
+ */
+function instantPlayback(): Pick<PlayerOptions, 'initialPlayback' | 'stepPlayback' | 'keyCommand'> {
+	let stops: TimelineJson['stops'] = [];
+	let move = 0;
+	let stop = 0;
+	let awaiting: number | null = null;
+	const go = (index: number): PlaybackEffectJson[] => {
+		const at = stops[index];
+		if (at === undefined) return [];
+		move += 1;
+		stop = index;
+		awaiting = move;
+		return [{ frame: { move, stop, t: 1, time: at.at, transition: null } }, { settle: move }];
+	};
+	const step = (event: PlaybackEventJson): PlaybackEffectJson[] => {
+		if ('seek' in event) return go(event.seek);
+		if ('next' in event) return go(stop + 1);
+		if ('prev' in event) return stop === 0 ? [] : go(stop - 1);
+		if ('first' in event) return go(0);
+		if ('last' in event) return go(stops.length - 1);
+		if (!('settled' in event) || event.settled !== awaiting) return [];
+		awaiting = null;
+		return event.result === 'ready' ? [{ arrived: stop }] : [];
+	};
+	return {
+		initialPlayback: (timeline, at) => {
+			stops = timeline.stops;
+			move = 0;
+			stop = at;
+			awaiting = null;
+			return null;
+		},
+		stepPlayback: (state, event) => ({ state, effects: step(event) }),
+		keyCommand: (key) => KEY_EVENTS[key.code] ?? null
+	};
+}
+
 let cleanup: Array<() => void> = [];
 afterEach(() => {
 	for (const f of cleanup) f();
@@ -214,15 +261,7 @@ function start(o: StartOptions = {}): Harness {
 			return at.progress;
 		},
 		ease: (_name, t) => t,
-		initialPlayback: () => {
-			throw new Error('덱 길이 아직 재생을 쓰지 않는다');
-		},
-		stepPlayback: () => {
-			throw new Error('덱 길이 아직 재생을 쓰지 않는다');
-		},
-		keyCommand: () => {
-			throw new Error('덱 길이 아직 재생을 쓰지 않는다');
-		}
+		...instantPlayback()
 	});
 	cleanup.push(player.close);
 	return {
