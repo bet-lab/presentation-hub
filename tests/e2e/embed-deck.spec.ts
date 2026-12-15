@@ -3,6 +3,7 @@ import { join } from 'node:path';
 import { expect, test, type Frame, type Page, type Route } from '@playwright/test';
 import { copyFixtureContent } from '../helpers/content.ts';
 import { startHub, type Hub } from '../helpers/hub.ts';
+import { unlessNavigating } from '../helpers/navigating.ts';
 
 // 시험용 페이지(/test-pages/embed)가 덱의 거절, 새 플레이어 문서를 기다리는 동안, 덱을 열지 못한 세대를 어떻게 적는지.
 // 시험용 내용(plain, with-font 테마)의 사본에 덱 셋을 더하고 그 사본으로 허브를 띄운다. empty 는 구간이 없어 플레이어가 거절하고,
@@ -69,21 +70,11 @@ async function playerFrame(page: Page): Promise<Frame> {
 	return frame;
 }
 
-/** 문서가 새 문서로 넘어가 읽을 문서가 없는 동안 markOf 가 돌려주는 값. 「아직」이므로 poll 이 다시 묻는다 */
-const NAVIGATING = '새 문서로 넘어가는 중';
-
 /**
- * 지금 플레이어 문서에 남긴 표시(__mark, 없으면 null). 읽는 사이 문서가 새 문서로 넘어가 evaluate 가 던지면 NAVIGATING 을 돌려주고,
- * 다른 오류는 그대로 던진다
+ * 지금 플레이어 문서에 남긴 표시(__mark, 없으면 null). 읽는 사이 문서가 새 문서로 넘어가 evaluate 가 던지면 「넘어가는 중」이라는
+ * 값을 돌려주어 poll 이 다시 묻게 하고, 다른 오류는 그대로 던진다(helpers/navigating.ts)
  */
-async function markOf(player: Frame): Promise<unknown> {
-	try {
-		return await player.evaluate(() => Reflect.get(window, '__mark') ?? null);
-	} catch (error) {
-		if (error instanceof Error && error.message.includes('Execution context was destroyed')) return NAVIGATING;
-		throw error;
-	}
-}
+const markOf = (player: Frame): Promise<unknown> => unlessNavigating(() => player.evaluate(() => Reflect.get(window, '__mark') ?? null));
 
 /**
  * 지금 플레이어 문서가 받은 deck·key·theme 의 수. 허브 문서가 그 문서에 probe 를 보내고 그것이 닿을 때까지 기다린 뒤 읽는다.

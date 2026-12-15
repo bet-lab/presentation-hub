@@ -1,4 +1,5 @@
 import { expect, test, type Frame, type Page, type Route } from '@playwright/test';
+import { unlessNavigating } from '../helpers/navigating.ts';
 
 // playwright.config.ts 의 서버는 기본 예제 내용(examples/content)을 가리킨다. 이 시험은 내용을 고치지 않는다.
 // 목록은 장면 id 순이다.
@@ -163,10 +164,10 @@ test('플레이어 파일이 바뀐 세대가 오면 새 문서가 다 읽힐 �
 	expect(await player.evaluate(() => Reflect.get(window, '__mark'))).toBe('first-document');
 	expect(await loadsAfterProbe(page, player)).toBe(1);
 
-	// 풀면 새 문서가 load 를 한 번 받고 그 장면을 그린다
+	// 풀면 새 문서가 load 를 한 번 받고 그 장면을 그린다. 문서가 넘어가는 순간에 읽으면 던지므로, 그때는 「아직」으로 보고 다시 묻는다
 	release();
-	await expect.poll(() => player.evaluate(() => Reflect.get(window, '__mark') ?? null)).toBeNull();
-	await expect.poll(() => player.evaluate(() => Number(Reflect.get(window, '__loads')))).toBe(1);
+	await expect.poll(() => unlessNavigating(() => player.evaluate(() => Reflect.get(window, '__mark') ?? null))).toBeNull();
+	await expect.poll(() => unlessNavigating(() => player.evaluate(() => Number(Reflect.get(window, '__loads'))))).toBe(1);
 	await expect(page.frameLocator('[data-testid="scene-player"]').locator('h2')).toHaveText('에너지와 공간');
 	expect(await loadsAfterProbe(page, player)).toBe(1);
 });

@@ -1,5 +1,6 @@
 import { readFile } from 'node:fs/promises';
 import { expect, test, type Frame, type Page, type Route } from '@playwright/test';
+import { unlessNavigating } from '../helpers/navigating.ts';
 
 // 플레이어를 덮개 아래 넣은 시험용 페이지(/test-pages/embed). 공유 서버(예제 내용)의 demo 덱을 편다.
 // 공유 서버는 HUB_TEST_PAGES=1 로 뜬다(tests/helpers/e2e-server.ts). 이 시험은 내용을 고치지 않는다.
@@ -335,7 +336,8 @@ test('플레이어 파일이 바뀐 세대가 오면 iframe 을 다시 띄운다
 	announce({ id: renamed, rename: true });
 	await expect(page.getByTestId('embed-page')).toHaveAttribute('data-generation', renamed);
 	await expect(stage(page)).toHaveAttribute('src', `/g/${renamed}/player.html`);
-	await expect.poll(() => player.evaluate(() => Reflect.get(window, '__decks'))).toBe(1);
+	// 문서가 넘어가는 순간에 읽으면 던지므로, 그때는 「아직」으로 보고 다시 묻는다. 새 문서가 덱을 한 번 받은 뒤에 표시를 읽는다
+	await expect.poll(() => unlessNavigating(() => player.evaluate(() => Reflect.get(window, '__decks')))).toBe(1);
 	expect(await player.evaluate(() => Reflect.get(window, '__mark') ?? null)).toBeNull();
 	await expect(page.getByTestId('embed-stop')).toHaveAttribute('data-at', '0');
 });
