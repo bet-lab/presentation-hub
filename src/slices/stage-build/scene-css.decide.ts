@@ -145,6 +145,8 @@ const ALLOWED_AT_RULES = ['import', 'charset', 'namespace', 'layer', 'property']
 /** 원문의 :global 과, 문서 전역 @keyframes 의 앞머리 */
 const GLOBAL_PSEUDO = ':global';
 const GLOBAL_KEYFRAMES_PREFIX = '-global-';
+/** CSS 모듈이 이름을 주고받는 규칙. 요소를 고르지 않고, 모듈이 아닌 파일에서는 브라우저가 버린다 */
+const ICSS_PSEUDOS = [':import', ':export'];
 /** 고르는 요소가 인자들이 고르는 요소인 의사 클래스. Svelte 는 이것만 둔 복합 선택자에는 범위를 붙이지 않고 인자에 붙인다 */
 const WRAPPERS = [':is', ':where'];
 /** 앞 요소 아래로 닿는 결합자(자손, 자식)와 형제로 닿는 결합자 */
@@ -457,10 +459,17 @@ export function sceneCssProblems(
 	 * 장면 밖의 요소를 고를 수 있다. 클래스 이름이 다른 장면과 겹치는 것은 가리지 못한다
 	 */
 	const plainSelectorProblems = (file: SourcePath, css: ThemeSheet): void => {
+		const isIcssRule = (selector: ComplexSelector): boolean => {
+			const [only, ...rest] = selector.compounds;
+			const [part, ...others] = only?.parts ?? [];
+			return rest.length === 0 && others.length === 0
+				&& (part instanceof PseudoPart || part instanceof FunctionalPseudoPart) && ICSS_PSEUDOS.includes(part.name);
+		};
 		const reported = new Set<string>();
 		for (const rule of css.styleRules) {
 			for (const selector of rule.selectors) {
 				if (selector.compounds[0]?.parts.some((part) => part instanceof ClassPart) === true) continue;
+				if (isIcssRule(selector)) continue;
 				const key = `${rule.line.number}\n${selector.text}`;
 				if (reported.has(key)) continue;
 				reported.add(key);

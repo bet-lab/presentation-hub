@@ -178,7 +178,11 @@ describe('sceneCssProblems', () => {
 				'.card { & h1 { color: red; } }',
 				'@media (min-width: 1px) { div { color: red; } }',
 				'#main { color: red; }',
-				'[data-x] .card { color: red; }'
+				'[data-x] .card { color: red; }',
+				// CSS 모듈이 이름을 주고받는 규칙은 요소를 고르지 않는다. 다른 것과 묶이면 그 선택자는 본다
+				':import("./y.css") { i_b: b; }',
+				':export { x: 1; }',
+				':export, p { color: red; }'
 			)
 		);
 		expect(brief(check(sheet))).toEqual([
@@ -190,7 +194,8 @@ describe('sceneCssProblems', () => {
 			['selector', 'p', 6],
 			['selector', 'div', 11],
 			['selector', '#main', 12],
-			['selector', '[data-x] .card', 13]
+			['selector', '[data-x] .card', 13],
+			['selector', 'p', 16]
 		]);
 	});
 
