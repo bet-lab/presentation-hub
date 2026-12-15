@@ -82,8 +82,10 @@ export function createDeckDocument(o: DeckDocumentOptions): DeckDocument {
 	let stopKeys: (() => void) | null = null;
 	/** 전체화면 단추. 발표 문서가 덱을 열고, 브라우저가 문서를 전체화면에 넣을 수 있을 때만 있다 */
 	let screen: FullscreenControl | null = null;
-	// 오류 화면에는 넘길 덱이 없다. 전체화면 단추를 거둔다
+	// 오류 화면에는 넘길 덱이 없다. 전체화면 단추를 거두고 문서의 키도 그만 듣는다(방향키와 스페이스가 문제의 목록을 굴린다)
 	const fail = (problems: readonly Problem[]): void => {
+		stopKeys?.();
+		stopKeys = null;
 		screen?.close();
 		screen = null;
 		showErrorScreen(o.root, problems);

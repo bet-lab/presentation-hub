@@ -396,6 +396,14 @@ describe('오류 화면', () => {
 		await expect(h.deck.ready()).rejects.toMatchObject({ name: 'deck-rejected', message: '이 덱에는 정지 자리가 하나도 없다' });
 	});
 
+	it('펴지 못한 덱의 오류 화면에서는 문서의 키를 받지 않아, 방향키·스페이스·PageDown 이 목록을 굴린다', async () => {
+		const h = start({ boot: deckBoot('present'), expandDeck: () => ({ ...PLAN, segments: [], stops: [] }) });
+		h.begin(null);
+		await flush();
+		expect(h.root.querySelector('.ph-error')).not.toBeNull();
+		for (const code of ['ArrowDown', 'Space', 'PageDown', 'End']) expect(press('keydown', { code, key: code })).toBe(false);
+	});
+
 	it('펴지 못한 덱은 편 쪽이 찾은 것을 적은 오류 화면을 그린다', async () => {
 		const h = start({
 			boot: deckBoot('capture'),
