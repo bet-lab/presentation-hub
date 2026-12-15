@@ -202,7 +202,7 @@ type Answered = 'none' | 'kept' | 'failed';
 /**
  * 이동 하나가 구간 하나에서 기다리는 것.
  * - pending: 이 이동이 그 구간에서 시작해 아직 끝나지 않은 그리기와 그 뒤의 움직임 맞추기의 약속. 끝나면 뺀다. 거절된 것은 남아,
- *   준비됨이 그 거절을 본다.
+ *   준비됨이 그 거절을 본다. 준비됨이 기다릴 것을 모은 뒤에 시작한 update 의 약속은 넣지 않는다.
  * - gate: 이 이동이 시작하지 않았지만 끝나야 하는 것(올릴 때의 첫 그리기, 앞 이동이 시작한 가장 새 update)을 기다리는 약속. 구간마다
  *   하나만 두고 pending 에도 넣는다. 프레임마다 늘지 않는다.
  * - adopted: 이 이동이 그 구간을 그리지 않고 맡았다. 앞 이동이 시작한 가장 새 update 를 이어 기다린다.
@@ -386,8 +386,15 @@ export function createDeckPlayer(o: DeckPlayerOptions): DeckPlayer {
 				aligned: false,
 				seen: new Set()
 			};
-			// 첫 그리기의 약속에는 여기서 한 번만 처리를 건다. 그 결과는 구간에 적고, 그때 이 구간을 맡은 이동에 알린다
-			void Promise.resolve(mounted.ready).then(
+			// 첫 그리기의 약속에는 여기서 한 번만 처리를 건다. 그 결과는 구간에 적고, 그때 이 구간을 맡은 이동에 알린다. 장면이 이미
+			// 올라와 있으므로, 그 약속을 읽다 던지는 것도 거절로 받아 그 구간의 실패로 보낸다(구간을 거두는 길이 장면과 틀과 스타일을 거둔다)
+			let first: Promise<void>;
+			try {
+				first = Promise.resolve(mounted.ready);
+			} catch (error) {
+				first = Promise.reject(asError(error));
+			}
+			void first.then(
 				() => {
 					segment.first = 'done';
 					segment.watcher?.changed();
@@ -517,7 +524,8 @@ export function createDeckPlayer(o: DeckPlayerOptions): DeckPlayer {
 			watcher = {
 				work,
 				changed: () => {
-					if (!aborted(work) && segment.first === 'done' && screen?.segments.get(index) === segment) {
+					// 화면을 둔 답 뒤에 실패해 그대로 두기로 한 구간(broken)은 옛 약속이 늦게 끝나도 움직임을 건드리지 않는다
+					if (!aborted(work) && !work.broken.has(index) && segment.first === 'done' && screen?.segments.get(index) === segment) {
 						try {
 							if (flows) {
 								if (tracking.drew && !work.flowing.has(segment)) flow(work, segment);
@@ -603,7 +611,9 @@ export function createDeckPlayer(o: DeckPlayerOptions): DeckPlayer {
 			}
 		);
 		done.catch(() => {});
-		tracking.pending.add(done);
+		// 준비됨이 기다릴 것을 이미 모았으면(trySettle) 그 뒤의 약속은 모으지 않는다. 그 준비됨이 기다리지 않는 약속이고, 모으면 머무는
+		// 프레임마다 끝나지 않는 약속을 돌려주는 장면에서 끝없이 쌓인다. 늦은 거절은 위의 처리가 그 구간의 실패로 보낸다
+		if (!work.settling) tracking.pending.add(done);
 	};
 
 	/** 올리지 못한 구간(불러오지 못했다, mount 가 던졌다). 이 이동에서 다시 올리지 않고, 그 까닭으로 거절된 약속을 이 구간의 준비로 둔다 */

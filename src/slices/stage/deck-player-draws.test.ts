@@ -220,6 +220,39 @@ describe('첫 그리기의 약속', () => {
 		expect(updates).toBeGreaterThan(early.updates + 40);
 		expect(never.handlers()).toBe(early.handlers);
 	});
+
+	it('올린 장면의 ready 를 읽다 던지면 그 구간의 실패다. 그 구간의 무대 틀과 장면 스타일을 거두고 stop-failed 로 답한다', async () => {
+		const sceneStyles = (): number => document.head.querySelectorAll('link[data-scene-style="a"]').length;
+		const destroyed: string[] = [];
+		const thrower = {
+			scene: { id: 'a', version: 1 },
+			configureMedia: () => {},
+			mount: (target: HTMLElement, input: Input) => {
+				const p = target.ownerDocument.createElement('p');
+				p.textContent = `a:${String(input.props.title)}`;
+				target.append(p);
+				return {
+					get ready(): Promise<void> {
+						throw new Error('ready 를 읽지 못한다');
+					},
+					update: () => {},
+					destroy: () => {
+						destroyed.push('a');
+						p.remove();
+					}
+				};
+			}
+		};
+		const h = start({ chunks: { [A]: thrower, [B]: fakeScene('b') } });
+		h.send(deckMessage(1, { at: 0 }));
+		await flush();
+		expect(h.replies).toEqual([{ type: 'stop-failed', seq: 1, at: 0, message: 'ready 를 읽지 못한다' }]);
+		expect(staged(h.root)).toEqual(['b:둘']);
+		expect(sceneStyles()).toBe(0);
+		expect(destroyed).toEqual(['a']);
+		h.close();
+		expect(staged(h.root)).toEqual([]);
+	});
 });
 
 describe('느린 그리기 약속과 앞으로 재생의 CSS 움직임', () => {
@@ -319,6 +352,47 @@ describe('느린 그리기 약속과 앞으로 재생의 CSS 움직임', () => {
 		for (const wait of a.waits) wait.resolve();
 		await flush();
 		expect(m.take('a')).toEqual([]);
+	});
+
+	it('시간 넘김으로 답한 뒤 가장 새 약속이 거절돼 그대로 둔 구간은, 옛 약속이 늦게 끝나도 움직임을 맞추거나 흐르게 하지 않는다', async () => {
+		const errors = vi.spyOn(console, 'error').mockImplementation(() => {});
+		cleanup.push(() => errors.mockRestore());
+		const m = labelledMotions();
+		const a = slowScene();
+		const h = start({
+			heldFrames: true,
+			playback: fakePlayback({ flowing: true }),
+			expandDeck: () => ALONG_A,
+			motions: m.motions,
+			chunks: { [A]: a.scene, [B]: fakeScene('b') }
+		});
+		h.send(deckMessage(1, { at: 0 }));
+		await passFrames(h);
+		m.take('a');
+		// 다음 키로 자리 1 에 닿는다. 그 이동의 update 는 모두 약속을 쥐고 있다
+		a.state.slow = true;
+		h.send(key('ArrowRight'));
+		await flush();
+		for (let i = 0; i < 6; i++) {
+			h.advance(200);
+			h.frame();
+			await flush();
+		}
+		expect(h.playback.frames.at(-1)).toMatchObject({ move: 2, stop: 1, t: 1 });
+		h.fire(15_000);
+		await flush();
+		expect(h.replies.at(-1)).toMatchObject({ type: 'stop-failed', seq: 1, at: 1 });
+		expect(m.take('a')).toEqual([]);
+		// 가장 새 약속이 거절된다. 화면은 그대로 두고 콘솔에 한 번 적는다
+		a.waits.at(-1)?.reject(new Error('늦게 거절했다'));
+		await flush();
+		expect(errors).toHaveBeenCalledTimes(1);
+		expect(staged(h.root)).toContain('a:하나');
+		// 그 뒤 옛 약속이 끝나도 그 구간의 움직임은 건드리지 않는다
+		a.waits[0]?.resolve();
+		await flush();
+		expect(m.take('a')).toEqual([]);
+		expect(h.replies.filter((r) => typeof r === 'object' && r !== null && 'type' in r && r.type === 'stop-failed')).toHaveLength(1);
 	});
 });
 
