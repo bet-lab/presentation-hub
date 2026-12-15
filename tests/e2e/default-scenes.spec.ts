@@ -3,6 +3,7 @@ import { join } from 'node:path';
 import { expect, test, type Frame, type Page } from '@playwright/test';
 import { copyExampleContent, HUB } from '../helpers/build.ts';
 import { startHub, type Hub } from '../helpers/hub.ts';
+import { overflowsOf } from '../helpers/overflow.ts';
 
 // 허브의 기본 장면 넷(pan-board, placeholder, title, two-column)과 예제 덱. 장면을 두 캔버스에서 그리는 시험은 예제 내용의 사본에
 // 덱 둘을 써 넣고 그 사본으로 허브를 띄운다. 덱마다 네 장면을 한 구간씩 두고 멈춤점 0.5·1 을 주므로 정지 자리는 열둘이다.
@@ -52,53 +53,6 @@ async function press(page: Page, key: 'ArrowRight' | 'ArrowLeft' | 'Home' | 'End
 	await page.keyboard.press(key);
 	await expect(page.getByTestId('embed-stop')).toHaveAttribute('data-at', String(at));
 }
-
-/**
- * 보이는 구간의 장면이 넘치는 곳. 장면 뿌리는 캔버스와 같은 상자여야 하고, 그 안의 요소는 캔버스 밖으로 나가지 않으며, 글이 든 요소는
- * 제 상자 밖으로 글이 넘치지 않는다. 장면 뿌리 안에서 일부러 잘라 보이는 창(overflow 가 visible 이 아닌 조상) 안의 요소는 자리를 재지
- * 않고 글만 본다(패닝 보드의 보드처럼 창 밖에 놓인 부분이 있는 것이 그 장면의 모양이다). 자리는 논리 캔버스 px 로 잰다
- */
-const overflowsOf = (frame: Frame, height: number): Promise<string[]> =>
-	frame.evaluate(
-		({ w, h }) => {
-			const shown = [...document.querySelectorAll('.ph-stage')].find((s) => !s.hasAttribute('inert'));
-			const root = shown?.firstElementChild?.firstElementChild;
-			if (shown === undefined || !(root instanceof HTMLElement)) return ['보이는 장면이 없다'];
-			const box = shown.getBoundingClientRect();
-			const scale = box.width / w;
-			const at = (el: Element) => {
-				const r = el.getBoundingClientRect();
-				return { left: (r.left - box.left) / scale, top: (r.top - box.top) / scale, right: (r.right - box.left) / scale, bottom: (r.bottom - box.top) / scale };
-			};
-			const name = (el: Element): string =>
-				[el.tagName.toLowerCase(), ...[...el.classList].filter((c) => !c.startsWith('svelte-'))].join('.');
-			const problems: string[] = [];
-			const whole = at(root);
-			if ([whole.left, whole.top, whole.right - w, whole.bottom - h].some((d) => Math.abs(d) > 0.5)) {
-				problems.push(`장면 뿌리가 캔버스와 다르다: ${JSON.stringify(whole)}`);
-			}
-			const cropped = (el: Element): boolean => {
-				for (let p = el.parentElement; p !== null && p !== root; p = p.parentElement) {
-					const style = getComputedStyle(p);
-					if (style.overflowX !== 'visible' || style.overflowY !== 'visible') return true;
-				}
-				return false;
-			};
-			for (const el of root.querySelectorAll('*')) {
-				const r = at(el);
-				const sized = r.right - r.left > 0 && r.bottom - r.top > 0;
-				if (sized && !cropped(el) && (r.left < -0.5 || r.top < -0.5 || r.right > w + 0.5 || r.bottom > h + 0.5)) {
-					problems.push(`${name(el)} 가 캔버스 밖으로 나간다: ${JSON.stringify(r)}`);
-				}
-				const text = [...el.childNodes].some((n) => n.nodeType === Node.TEXT_NODE && (n.textContent ?? '').trim() !== '');
-				if (text && el.clientWidth > 0 && (el.scrollWidth > el.clientWidth + 1 || el.scrollHeight > el.clientHeight + 1)) {
-					problems.push(`${name(el)} 의 글이 상자를 넘친다: ${el.scrollWidth}×${el.scrollHeight} > ${el.clientWidth}×${el.clientHeight}`);
-				}
-			}
-			return problems;
-		},
-		{ w: 1280, h: height }
-	);
 
 test.describe('기본 장면', () => {
 	let hub: Hub;

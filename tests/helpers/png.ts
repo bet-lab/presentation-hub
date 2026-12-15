@@ -34,6 +34,49 @@ export function sampleColor(png: Buffer, rect: Rect): ColorName {
 	return classify(sampleRgb(png, rect));
 }
 
+/** 캡처에서 왼쪽 위 첫 픽셀과 색이 다른 픽셀의 수. 0 이면 한 가지 색뿐인 화면이다 */
+export function pixelsUnlikeCorner(png: Buffer): number {
+	const img = PNG.sync.read(png);
+	let count = 0;
+	for (let at = 4; at < img.data.length; at += 4) {
+		if (
+			img.data[at] !== img.data[0] ||
+			img.data[at + 1] !== img.data[1] ||
+			img.data[at + 2] !== img.data[2] ||
+			img.data[at + 3] !== img.data[3]
+		) {
+			count += 1;
+		}
+	}
+	return count;
+}
+
+/** 크기가 같은 두 캡처의 사각형 안에서 채널(RGBA) 하나라도 다른 픽셀의 수. 크기가 다르거나 사각형이 캡처 밖이면 던진다 */
+export function differingPixelsIn(a: Buffer, b: Buffer, rect: Rect): number {
+	const one = PNG.sync.read(a);
+	const two = PNG.sync.read(b);
+	if (one.width !== two.width || one.height !== two.height) {
+		throw new Error(`캡처의 크기가 다르다: ${one.width}×${one.height}, ${two.width}×${two.height}`);
+	}
+	if (rect.x < 0 || rect.y < 0 || rect.x + rect.w > one.width || rect.y + rect.h > one.height) {
+		throw new Error(`사각형이 캡처 밖이다: ${JSON.stringify(rect)}, ${one.width}×${one.height}`);
+	}
+	let count = 0;
+	for (let y = rect.y; y < rect.y + rect.h; y++)
+		for (let x = rect.x; x < rect.x + rect.w; x++) {
+			const at = (y * one.width + x) * 4;
+			if (
+				one.data[at] !== two.data[at] ||
+				one.data[at + 1] !== two.data[at + 1] ||
+				one.data[at + 2] !== two.data[at + 2] ||
+				one.data[at + 3] !== two.data[at + 3]
+			) {
+				count += 1;
+			}
+		}
+	return count;
+}
+
 /** 크기가 같은 두 캡처에서 채널(RGBA) 하나라도 다른 픽셀의 수. 크기가 다르면 던진다 */
 export function differingPixels(a: Buffer, b: Buffer): number {
 	const one = PNG.sync.read(a);
