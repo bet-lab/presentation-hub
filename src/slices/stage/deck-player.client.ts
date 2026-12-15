@@ -324,6 +324,9 @@ export function createDeckPlayer(o: DeckPlayerOptions): DeckPlayer {
 			target = kept;
 			const wanted = new Set(draws.map((draw) => draw.segment.index.value));
 			for (const [index, segment] of [...target.segments]) if (!wanted.has(index)) removeSegment(index, segment);
+			// 남겨 둔 구간의 보일지를 먼저 이 프레임에 맞춘다. 지금 구간의 update 가 바로 던져 아래에서 돌아가도, 약속의 거절로 실패한
+			// 때처럼 앞 프레임에서 보이던 구간이 보인 채 남지 않는다
+			for (const draw of draws) target.segments.get(draw.segment.index.value)?.placed.frame.setVisibility(draw.visibility);
 		}
 		let shown: Segment;
 		let currentReady: Promise<void> | null;

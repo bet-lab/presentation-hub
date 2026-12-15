@@ -589,6 +589,38 @@ describe('앞뒤 구간의 준비와 실패', () => {
 		expect(h.held).toContain('b:구간1');
 	});
 
+	it('미리 띄운 구간으로 옮길 때 그 구간의 update 가 바로 던지면 그 구간을 거두고, 보이던 구간은 이 프레임대로 숨기고 stop-failed 로 답한다', async () => {
+		const throwing = {
+			scene: { id: 'c', version: 1 },
+			configureMedia: () => {},
+			mount: (target: HTMLElement) => {
+				const p = target.ownerDocument.createElement('p');
+				p.textContent = 'c:구간2';
+				target.append(p);
+				return {
+					update: () => {
+						throw new Error('c 의 update 가 던졌다');
+					},
+					destroy: () => p.remove()
+				};
+			}
+		};
+		const h = start({ chunk: (id) => (id === 'c' ? Promise.resolve(throwing) : undefined) });
+		// 정지 자리 2 는 구간 1(b). 다음 구간 2(c)를 숨겨 띄워 둔다
+		h.send(deckMessage(1, 2));
+		await flush();
+		expect(h.replies).toEqual([{ type: 'stop', seq: 1, at: 2 }]);
+		expect(visibleText(h.root)).toEqual(['b:구간1']);
+		// 정지 자리 3(구간 2, c)으로 옮긴다. c 의 update 가 바로 던진다
+		h.send(key('ArrowRight'));
+		await flush();
+		expect(h.replies.at(-1)).toEqual({ type: 'stop-failed', seq: 1, at: 3, message: 'c 의 update 가 던졌다' });
+		expect(stages(h.root).map((s) => s.text)).not.toContain('c:구간2');
+		// b 는 이 프레임에서 앞 구간이라 숨는다(약속의 거절로 실패한 때와 같은 화면이다)
+		expect(stages(h.root)).toContainEqual({ text: 'b:구간1', hidden: true });
+		expect(visibleText(h.root)).toEqual([]);
+	});
+
 	it('같은 장면 모듈을 두 구간에 함께 올리고 하나를 내려도 다른 것이 남는다', async () => {
 		const mixed: TimelineJson = {
 			...FOUR,
