@@ -346,6 +346,39 @@ describe('settle', () => {
 		expect(f.timers()).toEqual([]);
 		expect(f.frames()).toBe(0);
 	});
+
+	it('닫힌 뒤나 지나간 번호라 바로 취소로 끝나는 settle 도 넘겨받은 약속에 거절 처리를 단다', async () => {
+		/** 약속에 then 으로 처리가 달린 수를 센다(catch 도 then 을 부른다) */
+		const watched = (promise: Promise<void>): { promise: Promise<void>; handlers(): number } => {
+			let handlers = 0;
+			const then = promise.then.bind(promise);
+			Object.defineProperty(promise, 'then', {
+				value: (fulfilled?: (value: void) => unknown, rejected?: (error: unknown) => unknown) => {
+					handlers += 1;
+					return then(fulfilled, rejected);
+				}
+			});
+			return { promise, handlers: () => handlers };
+		};
+		const f = fake();
+		const ready = createReadiness(f.effects);
+		ready.begin(2);
+		const past = deferred<void>();
+		const pastWatch = watched(past.promise);
+		const late = track(ready.settle(1, [pastWatch.promise]));
+		ready.close();
+		const closed = deferred<void>();
+		const closedWatch = watched(closed.promise);
+		const after = track(ready.settle(3, [closedWatch.promise]));
+		await tick();
+		expect(late.result()).toBeInstanceOf(SettleCancelled);
+		expect(after.result()).toBeInstanceOf(SettleCancelled);
+		expect([pastWatch.handlers(), closedWatch.handlers()]).toEqual([1, 1]);
+		// 늦게 거절되어도 처리된 거절이다(처리되지 않은 거절이면 시험 실행이 실패한다)
+		past.reject(new Error('지나간 이동의 늦은 거절'));
+		closed.reject(new Error('닫은 뒤의 늦은 거절'));
+		await tick();
+	});
 });
 
 describe('settledJson', () => {

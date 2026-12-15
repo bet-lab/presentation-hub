@@ -41,7 +41,12 @@ export function createReadiness(effects: StageEffects): Readiness {
 
 	const settle = (move: number, pending: readonly Promise<unknown>[]): Promise<SettleResult> => {
 		begin(move);
-		if (closed || (latest !== null && move < latest)) return Promise.resolve(new SettleCancelled());
+		if (closed || (latest !== null && move < latest)) {
+			// 기다리지 않고 취소로 끝나도 넘겨받은 약속의 늦은 거절은 여기서 받는다. 그리기를 기다린 뒤에 settle 을 부르는 쪽은 그 사이
+			// 더 새 이동이 왔어도 약속을 넘기므로, 받지 않으면 처리되지 않은 거절로 샌다. 거절의 까닭은 그 이동이 답하지 않으니 버린다
+			for (const promise of pending) promise.catch(() => {});
+			return Promise.resolve(new SettleCancelled());
+		}
 		return new Promise((resolve) => {
 			let finished = false;
 			let cancelTimer = (): void => {};
