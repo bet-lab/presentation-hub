@@ -270,28 +270,42 @@ const LOGIC: [ts.SyntaxKind, string][] = [
 	[ts.SyntaxKind.DoStatement, 'do…while'],
 	[ts.SyntaxKind.TryStatement, 'try'],
 	[ts.SyntaxKind.ClassDeclaration, '클래스 선언'],
-	[ts.SyntaxKind.ClassExpression, '클래스 선언']
+	[ts.SyntaxKind.ClassExpression, '클래스 식']
+];
+
+// 단락 평가도 분기다. 오른쪽을 셀지 왼쪽 값으로 가른다. 복합 대입(&&=, ||=, ??=)도 같다.
+const SHORT_CIRCUIT: [ts.SyntaxKind, string][] = [
+	[ts.SyntaxKind.AmpersandAmpersandToken, '&&'],
+	[ts.SyntaxKind.BarBarToken, '||'],
+	[ts.SyntaxKind.QuestionQuestionToken, '??'],
+	[ts.SyntaxKind.AmpersandAmpersandEqualsToken, '&&='],
+	[ts.SyntaxKind.BarBarEqualsToken, '||='],
+	[ts.SyntaxKind.QuestionQuestionEqualsToken, '??=']
 ];
 
 const wiringLogic: Rule = (files) => {
 	const a = analyze(files);
 	const out: Violation[] = [];
 	const kinds = new Map(LOGIC);
+	const operators = new Map(SHORT_CIRCUIT);
 	for (const p of a.code.filter((q) => a.isWiring(q))) {
 		const sf = a.parsed(p);
 		const visit = (node: ts.Node): void => {
-			const what = kinds.get(node.kind);
+			const what = ts.isBinaryExpression(node) ? operators.get(node.operatorToken.kind) : kinds.get(node.kind);
 			if (what !== undefined) {
 				out.push({ rule: 'wiring-logic', path: p, line: lineOf(sf, node), message: `배선에 로직이 있다: ${what}` });
 			}
 			ts.forEachChild(node, visit);
 		};
 		visit(sf);
-		// 템플릿의 블록: {#if}, {#each}, {#await}. 템플릿 식(삼항, 처리기 안의 if)은 위의 TypeScript 읽기가 본다.
+		// 템플릿의 블록: {#if}, {#each}, {#await}, {#key}(값이 바뀌면 다시 그린다), {#snippet}(배선 안에 조각 정의).
+		// 템플릿 식(삼항, 단락 평가, 처리기 안의 if)은 위의 TypeScript 읽기가 본다.
 		const blocks = new Map([
 			['IfBlock', '{#if}'],
 			['EachBlock', '{#each}'],
-			['AwaitBlock', '{#await}']
+			['AwaitBlock', '{#await}'],
+			['KeyBlock', '{#key}'],
+			['SnippetBlock', '{#snippet}']
 		]);
 		walkSvelte(a.svelteTemplate(p), (node) => {
 			const what = blocks.get(node.type);
