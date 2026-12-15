@@ -1,4 +1,4 @@
-import { cp, mkdir, readFile, stat, writeFile } from 'node:fs/promises';
+import { cp, mkdir, readdir, readFile, rm, stat, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { expect, test } from '@playwright/test';
 import { PNG } from 'pngjs';
@@ -151,8 +151,8 @@ async function keepImages(output: string): Promise<Kept[]> {
 /**
  * 그려 보면 걸리는 내용. 시험용 내용의 복사본에 위반 장면(rewind-break, overflow, path-break, missing-media, return-middle,
  * revisit-end, sibling-note, nested-title, trim-title)을 넣고,
- * media-card 와 srcset-card 가 가리키는 그림의 바이트를 그림이 아닌 것으로 바꾸고, lerp-card 와 css-motion 의 미리보기를 틀린 값으로 바꾸고,
- * sample-card 에 타입 오류를 심는다(빌드는 타입을 보지 않는다)
+ * media-card 와 srcset-card 가 가리키는 그림의 바이트를 그림이 아닌 것으로 바꾸고, lerp-card 와 css-motion 의 미리보기를 틀린 값으로
+ * 바꾼다. 타입 오류는 두지 않는다(그려 보는 실패만으로 끝 판정이 실패하는지 본다)
  */
 const bad = once(async () => {
 	const content = await copyFixtureContent();
@@ -165,6 +165,20 @@ const bad = once(async () => {
 	// 장면의 칸 선언과 맞지 않는 미리보기(글 칸에 수, 선언에 없는 열쇠)와 값이 null 인 미리보기
 	await writeFile(join(content.root, 'scenes/lerp-card/preview.json'), '{ "title": 3, "subtitle": "둘째 줄" }\n');
 	await writeFile(join(content.root, 'scenes/css-motion/preview.json'), 'null\n');
+	await linkContent(content.root);
+	return content.root;
+});
+
+/**
+ * 타입만 틀린 내용. 시험용 내용의 복사본에서 미리보기를 모두 지우고(그려 볼 장면이 없어 브라우저를 띄우지 않는다) sample-card 에
+ * 타입 오류를 심는다(빌드는 타입을 보지 않는다)
+ */
+const typeBroken = once(async () => {
+	const content = await copyFixtureContent();
+	cleanups.push(content.cleanup);
+	for (const scene of await readdir(join(content.root, 'scenes'))) {
+		await rm(join(content.root, 'scenes', scene, 'preview.json'), { force: true });
+	}
 	await editScene(content.root, 'sample-card/Scene.svelte', (text) =>
 		text.replace('const title = ', "const wrong: number = 'x';\n\tconst title = ")
 	);
@@ -450,6 +464,8 @@ test.describe('.hub/check', () => {
 		expect(failed.code, failed.output).toBe(1);
 		expect(failed.output).toMatch(/빌드 검사: 통과\(허브의 장면까지 \d+개\)/);
 		expect(failed.output).toMatch(/그려 보는 검사: 실패\(찾은 것 \d+건\)/);
+		// 이 복사본의 실패는 그려 보는 검사의 것뿐이다. 타입 검사는 통과해, 끝 판정이 그려 보는 실패를 따로 세는지를 본다
+		expect(failed.output).toContain('타입 검사: 통과');
 		expect(failed.output).toContain('.hub/check: 실패');
 		const failures = failuresOf(failed.output);
 		expect(of(failures, 'rewind-break').map((failure) => failure.rule)).toContain('rewind-mismatch');
@@ -491,10 +507,11 @@ test.describe('.hub/check', () => {
 	});
 
 	test('바깥 복사본의 장면에만 타입 오류를 심으면 그 폴더에서 돌린 .hub/check 가 실패한다', async () => {
-		// 빌드는 타입을 보지 않으므로 통과하고, 타입 검사가 그 파일을 짚는다
-		const ran = await badCheck();
+		// 빌드는 타입을 보지 않으므로 통과하고, 타입 검사가 그 파일을 짚는다. 그려 볼 장면이 없어 그려 보는 검사는 통과한다
+		const ran = await hubCheck(await typeBroken());
 		expect(ran.code, ran.output).toBe(1);
 		expect(ran.output).toMatch(/빌드 검사: 통과\(허브의 장면까지 \d+개\)/);
+		expect(ran.output).toMatch(/그려 보는 검사: 통과\(그려 본 장면 0개/);
 		expect(ran.output).toContain('sample-card/Scene.svelte');
 		expect(ran.output).toContain('타입 검사: 실패');
 		expect(ran.output).not.toContain('forbidden-api');
