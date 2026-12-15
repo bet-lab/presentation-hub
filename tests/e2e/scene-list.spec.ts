@@ -153,15 +153,27 @@ test('/scenes/ 는 장면을 그 세대의 기본 테마로 그리고, 새 세�
 		if (path === url.pathname) return route.fallback();
 		return route.fulfill({ response: await route.fetch({ url: `${url.origin}${path}` }) });
 	});
+	// 앞 세대가 올린 제목. 새 세대의 load 가 장면을 다시 올리면 이 노드는 문서에서 사라진다
+	const shownTitle = await player.evaluateHandle(() => document.querySelector('.ph-stage > .ph-theme h1'));
 	announce(next);
 	await expect(page.getByTestId('scene-list')).toHaveAttribute('data-generation', next);
-	// 새 세대의 load 는 새 세대 주소의 테마 스타일을 건다. 그것이 읽히면 앞 세대의 테마 스타일을 뗀다
-	const themeStyle = page.frameLocator('[data-testid="scene-player"]').locator('link[data-theme-style="default"]');
-	await expect(themeStyle).toHaveAttribute('href', new RegExp(`/g/${next}/themes/default/`));
-	await expect(themeStyle).toHaveCount(1);
+	await player.evaluate(
+		(node) =>
+			new Promise<void>((resolve) => {
+				if (node === null || !node.isConnected) return resolve();
+				const observer = new MutationObserver(() => {
+					if (node.isConnected) return;
+					observer.disconnect();
+					resolve();
+				});
+				observer.observe(document, { childList: true, subtree: true });
+			}),
+		shownTitle
+	);
+	// 새 세대의 load 가 다시 올린 제목: 새 세대 주소의 테마 스타일 하나만 남고, 제목 크기는 테마가 정한 크기다
 	await expect(page.frameLocator('[data-testid="scene-player"]').locator('h1')).toHaveText('발표 허브');
 	await expect(shown).toHaveAttribute('data-mounted', 'title');
-	expect((await themeOf(player)).theme).toBe('default');
+	expect(await themeOf(player)).toEqual({ theme: 'default', styles: [expect.stringMatching(new RegExp(`^/g/${next}/themes/default/`))] });
 	const after = await titleSizes(player);
 	expect(after.heading).toBe(after.theme);
 	expect(after.theme).toBe(sizes.theme);
