@@ -1,12 +1,16 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import {
 	FLOW,
+	GEN,
 	PLAN,
 	WAITING,
+	abs,
 	deckBoot,
 	deckMessage,
+	deferred,
 	errorBoot,
 	fakePlayback,
+	fakeScene,
 	flush,
 	isUpdate,
 	key,
@@ -18,6 +22,7 @@ import {
 	themeRoot,
 	type Harness
 } from './deck-player-harness.client.ts';
+import type { TimelineJson } from './ports.ts';
 
 // 발표·캡처 문서의 행동. 부모 창의 메시지를 기다리지 않고 부트 값의 덱으로 시작한다. 발표 문서는 해시의 자리에서 열고 정지 자리에
 // 닿을 때마다 해시에 자리를 적게 하며 문서의 키를 듣는다. 캡처 문서는 캡처 창구로만 움직인다. embed 문서는 그대로다.
@@ -296,6 +301,106 @@ describe('발표 문서: 발표자 보기와 잇는 면', () => {
 		h.linkSource.onCommand({ action: 'resetClock' });
 		h.advance(250);
 		expect(h.linkSource.state().elapsedMs).toBe(250);
+	});
+});
+
+describe('발표 문서: 같은 자리로 거듭 건너뛸 때의 준비됨', () => {
+	/** FLOW 의 진행도. 자리 1 로 가는 동안은 0 에서 0.5 로 오르므로 출발 프레임(t = 0)의 입력이 자리 0 의 것과 같다 */
+	const slowStart = (timeline: TimelineJson, stop: number, t: number): number => (stop === 1 ? 0.5 * t : (timeline.stops[stop]?.progress ?? 0));
+	/** 자리 1 에서 연 발표 문서. 장면 a 는 글 '1' 로 올라오고, update 마다 그 차례와 글 요소를 draw 에 넘겨 받은 것을 돌려준다 */
+	async function drawing(draw: (call: number, p: HTMLElement) => void | Promise<void>): Promise<Harness> {
+		let calls = 0;
+		const h = start({
+			boot: deckBoot('present'),
+			heldFrames: true,
+			playback: fakePlayback({ flowing: true }),
+			expandDeck: () => FLOW,
+			moveProgress: slowStart,
+			chunks: {
+				[abs(`${GEN}/scenes/a.js`)]: {
+					scene: { id: 'a', version: 1 },
+					configureMedia: () => {},
+					mount: (target: HTMLElement) => {
+						const p = target.ownerDocument.createElement('p');
+						p.textContent = '1';
+						target.append(p);
+						return {
+							update: () => {
+								calls += 1;
+								return draw(calls, p);
+							},
+							destroy: () => p.remove()
+						};
+					}
+				},
+				[abs(`${GEN}/scenes/b.js`)]: fakeScene('b')
+			}
+		});
+		h.begin(1);
+		await passFrames(h);
+		return h;
+	}
+	/** 약속이 끝나면 글 요소에 '0' 을 그린다 */
+	const drawsZero = (done: Promise<void>, p: HTMLElement): Promise<void> =>
+		done.then(() => {
+			p.textContent = '0';
+		});
+	/** 준비됨이 끝난 때마다 그때 화면의 글을 적는다 */
+	const shownWhenReady = (h: Harness): string[] => {
+		const seen: string[] = [];
+		void h.deck.ready().then(() => seen.push(h.root.querySelector('p')?.textContent ?? ''));
+		return seen;
+	};
+
+	for (const late of [false, true]) {
+		it(`움직임을 멈춘 구간에 끝나지 않은 그리기가 남아 있으면, 그 자리로 다시 건너뛴 이동의 준비됨이 그 그리기를 기다린다(앞으로 가며 다시 그린 것이 ${late ? '건너뛴 뒤에' : '바로'} 끝난다)`, async () => {
+			const first = deferred<void>();
+			const second = deferred<void>();
+			const h = await drawing((call, p) => {
+				if (call === 1) return drawsZero(first.promise, p);
+				return call === 2 && late ? second.promise : undefined;
+			});
+			// 자리 0 으로 건너뛰어 그리기 시작하고, 끝나기 전에 앞으로 가기 시작한다. 출발 프레임이 같은 입력으로 다시 그린다
+			await h.deck.seek(0);
+			h.linkSource.onCommand({ action: 'next' });
+			if (late) await flush();
+			// 첫 틱 전에 다시 자리 0 으로 건너뛴다. 다시 그린 것이 끝나면 이 이동이 움직임을 멈추지만, 처음의 그리기는 아직 남아 있다
+			await h.deck.seek(0);
+			second.resolve();
+			await passFrames(h);
+			await h.deck.seek(0);
+			const seen = shownWhenReady(h);
+			await passFrames(h);
+			expect(seen).toEqual([]);
+			first.resolve();
+			await passFrames(h);
+			expect(seen).toEqual(['0']);
+		});
+	}
+
+	it('같은 입력의 그리기 셋이 겹쳤을 때 가장 먼저 시작한 것이 끝나도, 준비됨은 그 사이의 그리기가 끝날 때까지 기다린다', async () => {
+		const first = deferred<void>();
+		const second = deferred<void>();
+		const h = await drawing((call, p) => {
+			if (call === 1) return first.promise;
+			return call === 2 ? drawsZero(second.promise, p) : undefined;
+		});
+		await h.deck.seek(0);
+		h.linkSource.onCommand({ action: 'next' });
+		await flush();
+		await h.deck.seek(0);
+		await passFrames(h);
+		// 한 번 더 앞으로 가기 시작했다가 돌아온다. 셋째 그리기는 바로 끝난다
+		h.linkSource.onCommand({ action: 'next' });
+		await flush();
+		await h.deck.seek(0);
+		const seen = shownWhenReady(h);
+		first.resolve();
+		await passFrames(h);
+		expect(seen).toEqual([]);
+		second.resolve();
+		await passFrames(h);
+		expect(seen).toEqual(['0']);
 	});
 });
 

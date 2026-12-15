@@ -116,7 +116,7 @@ type ThemeState = 'unknown' | 'applying' | 'known' | 'failed';
  * - forward: 앞으로 가는 이동이다(다음, 자동 진행). 지금 구간의 CSS 움직임을 멈추지 않고 다시 흐르게 한다. 건너뛴 이동은 멈춘다.
  * - noticing: 이 이동의 테마 판정을 아직 기다리는 중이다. 답이 판정 뒤에 가도록 settle 을 기다리게 한다.
  * - painted: 이 이동의 프레임을 한 번이라도 다 그렸다. currentDrawn: 지금 구간을 이 이동에서 그렸다(처음 그릴 때는 입력이 같아도 그린다.
- *   같은 입력의 그리기가 아직 끝나지 않았으면 다시 그리지 않고 그 그리기를 이어 기다린다).
+ *   기준 화면으로 가는 이동은 같은 입력의 그리기가 아직 끝나지 않았으면 다시 그리지 않고 그 그리기를 이어 기다린다).
  * - tracks: 구간마다 이 이동이 기다리는 것(Tracking). settle 이 그 가운데 그때까지 끝나지 않은 것을 기다린다.
  * - removed: 이 이동에서 실패해 거둔 구간. 같은 이동의 뒤 프레임은 다시 올리지 않는다. failure 는 이 이동의 첫 실패의 글이다.
  * - flowing: 이 이동에서 움직임을 흐르게 한 구간. 앞으로 가는 동안의 프레임마다 다시 맞추거나 흐르게 하지 않는다.
@@ -154,7 +154,8 @@ type Answered = 'none' | 'kept' | 'failed';
  *   준비됨이 그 거절을 본다. 준비됨이 기다릴 것을 모은 뒤에 시작한 update 의 약속은 넣지 않는다.
  * - gate: 이 이동이 시작하지 않았지만 끝나야 하는 것(올릴 때의 첫 그리기, 앞 이동이 시작한 가장 새 update)을 기다리는 약속. 구간마다
  *   하나만 두고 pending 에도 넣는다. 프레임마다 늘지 않는다.
- * - adopted: 이 이동이 그 구간을 그리지 않고 맡았다. 앞 이동이 시작한 가장 새 update 를 이어 기다린다.
+ * - adopted: 이 이동이 그 구간을 그리지 않고 맡았다. 앞 이동이 시작한 가장 새 update 와, 지금 입력을 그린 update 가운데 아직 끝나지
+ *   않은 것 모두(segment.drawing)를 이어 기다린다.
  * - drew: 이 이동이 시작한 그리기 가운데 update 까지 끝난 것이 있다(올리기는 update 가 없어 올린 때부터 참이다). 첫 그리기도 끝나
  *   있으면 이 이동의 프레임 하나가 그려진 것이다.
  */
@@ -254,7 +255,7 @@ export function createMoveDrawing(o: MoveDrawingOptions): MoveDrawing {
 
 	/** 이 이동이 그 구간에서 따로 기다리던 것(gate)이 다 끝났으면 그 기다림을 푼다 */
 	const release = (tracking: Tracking, segment: Segment): void => {
-		if (tracking.gate === null || segment.first !== 'done' || (tracking.adopted && segment.latest !== 'done')) return;
+		if (tracking.gate === null || segment.first !== 'done' || (tracking.adopted && (segment.latest !== 'done' || segment.drawing.pending > 0))) return;
 		tracking.pending.delete(tracking.gate.promise);
 		tracking.gate.resolve();
 		tracking.gate = null;
@@ -315,7 +316,7 @@ export function createMoveDrawing(o: MoveDrawingOptions): MoveDrawing {
 			tracking.pending.add(rejected);
 			return tracking;
 		}
-		if (segment.first === 'pending' || (tracking.adopted && segment.latest === 'pending')) {
+		if (segment.first === 'pending' || (tracking.adopted && (segment.latest === 'pending' || segment.drawing.pending > 0))) {
 			if (tracking.gate === null) {
 				let resolve = (): void => {};
 				let reject: (reason: Error) => void = () => {};
@@ -345,15 +346,22 @@ export function createMoveDrawing(o: MoveDrawingOptions): MoveDrawing {
 	 * 그 구간을 맡은 이동에 알린다. 거절되면, 이 이동이 아직 그 구간을 맡고 있거나 더 새 이동이 그 구간을 다시 그리지 않고 이어받았을
 	 * 때 그 이동의 실패다(그만둔 이동의 옛 update 가 늦게 거절해도 더 새 update 가 쓰는 구간을 거두지 않는다)
 	 */
-	const updated = (work: MoveWork, index: number, draw: SegmentDraw, segment: Segment, result: void | Promise<void>): void => {
+	const updated = (work: MoveWork, index: number, draw: SegmentDraw, segment: Segment, same: boolean, result: void | Promise<void>): void => {
 		segment.serial += 1;
 		const serial = segment.serial;
 		segment.latest = 'pending';
+		const drawn: Promise<void> = Promise.resolve(result);
+		// 같은 입력을 다시 그렸으면 그 입력의 끝나지 않은 update 에 하나를 더하고, 입력이 바뀌었으면 새로 센다(segment.drawing). 이
+		// update 는 시작할 때의 객체에서 빼므로, 입력이 바뀐 뒤 늦게 끝나도 새 입력의 수를 줄이지 않는다
+		if (!same) segment.drawing = { pending: 0 };
+		const drawing = segment.drawing;
+		drawing.pending += 1;
 		const tracking = track(work, index, draw, segment, 'updated');
-		const done: Promise<void> = Promise.resolve(result).then(
+		const done: Promise<void> = drawn.then(
 			() => {
 				tracking.pending.delete(done);
 				if (segment.serial === serial) segment.latest = 'done';
+				drawing.pending -= 1;
 				const watcher = segment.watcher;
 				if (watcher === null) return;
 				if (watcher.owner === work) tracking.drew = true;
@@ -362,8 +370,12 @@ export function createMoveDrawing(o: MoveDrawingOptions): MoveDrawing {
 			(error: unknown) => {
 				const newest = segment.serial === serial;
 				if (newest) segment.latest = { error };
+				const waited = segment.drawing === drawing;
+				drawing.pending -= 1;
 				const watcher = segment.watcher;
 				if (watcher !== null && (watcher.owner === work || newest)) throw watcher.failed(error);
+				// 더 새 update 가 같은 입력을 다시 그려 대신한 거절이다. 이 그리기를 이어 기다리던 이동(그 구간을 맡은 이동)에는 끝난 것이다
+				if (waited) watcher?.changed();
 				throw asError(error);
 			}
 		);
@@ -482,8 +494,8 @@ export function createMoveDrawing(o: MoveDrawingOptions): MoveDrawing {
 	/**
 	 * 이 이동의 가장 새 프레임을 그린다. 테마를 정하고, 화면에 없는 구간을 불러오기 시작하고(같은 이동에서는 한 번만), 지금 구간이 화면에
 	 * 있거나 불러와졌으면 그 프레임으로 화면을 바꾼다: 다른 deck 이나 다른 테마면 앞 화면(load 의 장면도)을 거두고 새로 올리고, 셋 밖의
-	 * 구간을 거두고, 보일지를 맞추고, 지금 구간부터 남은 구간을 update 하거나(입력이 바뀐 구간, 이 이동에서 처음 그리는 지금 구간. 같은
-	 * 입력의 그리기가 끝나지 않은 지금 구간은 다시 그리지 않고 이어 기다린다) 불러온 구간을 올린다. 지금 구간을 불러오지 못하면 화면을 바꾸지 않고 그 이동의 실패다. 다 그렸으면 settle 을 시작할 수 있는지 본다
+	 * 구간을 거두고, 보일지를 맞추고, 지금 구간부터 남은 구간을 update 하거나(입력이 바뀐 구간, 이 이동에서 처음 그리는 지금 구간. 기준
+	 * 화면으로 가는 이동에서 같은 입력의 그리기가 끝나지 않은 지금 구간은 다시 그리지 않고 이어 기다린다) 불러온 구간을 올린다. 지금 구간을 불러오지 못하면 화면을 바꾸지 않고 그 이동의 실패다. 다 그렸으면 settle 을 시작할 수 있는지 본다
 	 */
 	const paint = (work: MoveWork): void => {
 		if (aborted(work) || !settleTheme(work)) return;
@@ -532,10 +544,14 @@ export function createMoveDrawing(o: MoveDrawingOptions): MoveDrawing {
 				// 화면에 있던 나가는 구간은 그리던 시각에서 되감지 않는다(segment.decide.ts 의 leavingInput)
 				const input = d.visibility instanceof LeavingLayer ? leavingInput(shown.input, d.input) : d.input;
 				const same = sameInput(shown.input, input);
-				// 같은 입력의 그리기가 아직 끝나지 않았으면(앞 이동이 같은 자리로 가다 그만둬졌다) 다시 그리지 않는다. 장면은 입력이 같으면
-				// 새 약속을 내지 않으므로, 다시 그리면 빈 답이 그 그리기를 대신해 준비됨이 그 그리기보다 먼저 끝난다. 아래 갈래가 이어 기다린다
-				const drawing = same && (shown.first === 'pending' || shown.latest === 'pending');
-				if ((isCurrent && !work.currentDrawn && !drawing) || !same) {
+				// 기준 화면으로 가는 이동(건너뛰기)은 같은 입력의 그리기가 아직 끝나지 않았으면(앞 이동이 같은 자리로 가다 그만둬졌다) 다시
+				// 그리지 않는다. 장면은 입력이 같으면 새 약속을 내지 않을 수 있으므로, 다시 그리면 빈 답이 그 그리기를 대신해 준비됨이 그
+				// 그리기보다 먼저 끝난다. 아래 갈래가 이어 기다린다. 앞으로 가는 이동은 출발 프레임의 입력이 떠나는 자리의 것과 같아도 다시
+				// 그린다: 이어받으면 앞 그리기의 거절이 이 이동의 실패가 되고, 이 이동이 시작한 그리기가 없어 움직임이 도착까지 흐르지 않는다
+				// 앞으로 가는 이동이 같은 입력으로 다시 그려 앞 그리기를 대신했어도, 그 입력을 그린 update 가운데 끝나지 않은 것이 있으면
+				// (drawing) 이어 기다린다
+				const unfinished = !work.forward && same && (shown.first === 'pending' || shown.latest === 'pending' || shown.drawing.pending > 0);
+				if ((isCurrent && !work.currentDrawn && !unfinished) || !same) {
 					let result: void | Promise<void> = undefined;
 					let thrown: { readonly error: unknown } | null = null;
 					try {
@@ -547,14 +563,14 @@ export function createMoveDrawing(o: MoveDrawingOptions): MoveDrawing {
 					if (thrown === null) {
 						shown.input = input;
 						shown.held = false;
-						updated(work, i, d, shown, result);
+						updated(work, i, d, shown, same, result);
 						if (target.segments.get(i) === shown) screen.note(shown);
 					} else {
 						failSegment(work, i, d, shown, thrown.error);
 					}
-				} else if (!shown.held && !work.tracks.has(i)) {
+				} else if ((!shown.held || unfinished) && !work.tracks.has(i)) {
 					// 앞 이동이 그리고 멈추지 못한 구간(그 일이 그만둬졌다), 또는 같은 입력을 그리다 만 지금 구간. 이 이동이 그 그리기를 이어
-					// 기다려 멈춘다
+					// 기다려 멈춘다. 가장 새 그리기가 끝나 움직임을 이미 멈춘 구간도, 같은 입력의 더 앞선 그리기가 남아 있으면 이어 기다린다
 					track(work, i, d, shown, 'kept');
 				}
 				if (isCurrent) work.currentDrawn = true;

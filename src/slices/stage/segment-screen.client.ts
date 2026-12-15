@@ -33,6 +33,10 @@ export type Watcher = { readonly owner: object; changed(): void; failed(error: u
  * - first: 올릴 때의 첫 그리기(mount 의 ready)의 결과. 그 약속에는 올릴 때 한 번만 처리를 건다.
  * - serial·latest: 가장 새 update 의 번호와 그 결과. update 한 적이 없으면 끝난 것으로 둔다. 프레임 하나가 그려졌다는 것은 첫
  *   그리기가 끝났고 그 프레임의 update 도 끝났다는 것이다.
+ * - drawing: 지금 입력(input)을 그린 update 가운데 아직 끝나지 않은 것의 수(pending). 같은 입력으로 다시 update 하면 같은 객체에
+ *   더하고(장면은 입력이 같으면 새 약속을 내지 않을 수 있어, 앞 update 가 화면을 마저 그리고 있을 수 있다), 입력을 바꿔 update 하면
+ *   새 객체로 바꾼다. update 는 시작할 때의 객체에서 끝날 때(거절도) 하나를 빼므로, 앞 입력의 update 가 늦게 끝나도 지금 입력의 수는
+ *   줄지 않는다. 올릴 때의 첫 그리기는 first 가 따로 본다.
  * - watcher: 이 구간을 맡은 이동이 둔 듣는 쪽. 그리기를 시작한 이동이 그만둬져도, 그 뒤에 맡은 이동이 그 결과를 받는다.
  * - held: 가장 새 그리기 뒤에 살아 있는 일이 움직임을 기준 시각에 멈췄는지다. 멈추지 못한 채 남은 구간(그 일이 그만둬졌다)은 다음
  *   이동이 그 그리기를 이어 기다려 멈춘다. heldAt 은 엔진이 움직임을 멈춰 둔 시각(초)이고, 흐르고 있으면 null 이다.
@@ -49,6 +53,7 @@ export type Segment = {
 	first: DrawState;
 	serial: number;
 	latest: DrawState;
+	drawing: { pending: number };
 	watcher: Watcher | null;
 	held: boolean;
 	heldAt: number | null;
@@ -183,6 +188,7 @@ export function createSegmentScreen(o: SegmentScreenOptions): SegmentScreen {
 				first: 'pending',
 				serial: 0,
 				latest: 'done',
+				drawing: { pending: 0 },
 				watcher: null,
 				held: false,
 				heldAt: null,
