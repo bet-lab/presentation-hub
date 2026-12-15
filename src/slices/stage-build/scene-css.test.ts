@@ -195,7 +195,20 @@ describe('sceneCssProblems', () => {
 				':host :global(p) { color: red; }',
 				// :global() 안의 결합자는 바깥 선택자로 펴진다(.root.x + div)
 				'.root:global(.x + div) { color: red; }',
-				'.root :global(.a + .b) { color: red; }'
+				'.root :global(.a + .b) { color: red; }',
+				// 한 복합 선택자의 :global() 이 여럿이면 모두 편다(.root.a.x + div)
+				'.root:global(.a):global(.x + div) { color: red; }',
+				// :global() 인자 첫머리의 결합자는 바깥 결합자를 대신한다(.root + p)
+				'.root :global(+ p) { color: red; }',
+				// 괄호 없는 :global 은 앞의 결합자와 함께 지워지고 뒤가 모두 전역이 된다. 뒤가 자손이면 장면 안(.root p, .root .a + p),
+				// 형제면 장면 밖(.root + p, .root.x + p, .root ~ p). 맨 앞이면 그 뒤 전체가 문서의 것이다(.a)
+				'.root :global { p { color: red; } }',
+				'.root :global .a + p { color: red; }',
+				'.root :global { + p { color: red; } }',
+				'.root :global.x + p { color: red; }',
+				'.root :global ~ p { color: red; }',
+				'.root :global(> p) { color: red; }',
+				':global .a { color: red; }'
 			)
 		);
 		expect(brief(check(sheet))).toEqual([
@@ -206,7 +219,13 @@ describe('sceneCssProblems', () => {
 			['global', '.root ~ :global(.x) .y', 13],
 			['global', ':root :global(*)', 14],
 			['global', ':host :global(p)', 15],
-			['global', '.root:global(.x + div)', 16]
+			['global', '.root:global(.x + div)', 16],
+			['global', '.root:global(.a):global(.x + div)', 18],
+			['global', '.root :global(+ p)', 19],
+			['global', '.root :global+ p', 22],
+			['global', '.root :global.x + p', 23],
+			['global', '.root :global ~ p', 24],
+			['global', ':global .a', 26]
 		]);
 	});
 

@@ -141,6 +141,7 @@ const GLOBAL_PSEUDO = ':global';
 const GLOBAL_KEYFRAMES_PREFIX = '-global-';
 /** Svelte 가 범위를 붙이지 않는 의사 클래스. 문서의 뿌리와 그림자 뿌리의 주인을 고른다 */
 const DOCUMENT_PSEUDOS = [':root', ':host', ':host-context'];
+const SIBLING_COMBINATORS = ['+', '~'];
 
 /**
  * 한 장면의 장면 CSS 문제를 모두 모은다. 첫 문제에서 멈추지 않는다.
@@ -370,23 +371,53 @@ export function sceneCssProblems(
 	 */
 	const isUnscoped = (compound: CompoundSelector): boolean =>
 		compound.parts.some(isDocumentPart) || (compound.parts.some(reachesGlobal) && !compound.parts.some(isScopingPart));
+	const isBareGlobal = (part: SimplePart): boolean => part instanceof PseudoPart && part.name === GLOBAL_PSEUDO;
+	/** 두 결합자 가운데 장면 밖으로 더 넓게 닿는 쪽. 형제(+, ~)가 있으면 그것이고, 맨 앞(null)이면 맨 앞이다 */
+	const wider = (first: string | null, second: string | null): string | null => {
+		if (first === null || second === null) return null;
+		return SIBLING_COMBINATORS.includes(first) ? first : second;
+	};
 	/**
-	 * Svelte 가 내는 꼴의 차례. :global(.x + div) 안의 결합자는 바깥 선택자로 펴지므로(.root.x + div), 안의 둘째부터의 복합
-	 * 선택자를 범위 없는 것으로 그 자리에 잇는다. :global() 의 인자는 선택자 하나다(Svelte 가 둘 이상을 받지 않는다).
-	 * outer 는 바깥의 복합 선택자이고, 편 안쪽 것은 null 이다(늘 범위가 없다). combinator 는 앞과 잇는 결합자이고, 맨 앞은 null 이다
+	 * Svelte 가 내는 꼴의 차례. outer 는 바깥의 복합 선택자이고, 범위가 없는 자리는 null 이다. combinator 는 앞과 잇는 결합자이고,
+	 * 맨 앞은 null 이다. Svelte 는 :global 을 이렇게 편다.
+	 * - :global(.x + div) 안의 결합자는 바깥 선택자로 펴진다(.root.x + div). 한 복합 선택자의 :global() 이 여럿이면 모두 펴진다
+	 *   (.root:global(.a):global(.x + div) 는 .root.a.x + div). 안의 둘째부터의 복합 선택자를 범위 없는 것으로 그 자리에 잇는다.
+	 * - :global(+ p) 처럼 인자 첫머리에 결합자가 있으면 그것이 바깥 결합자를 대신한다(.root :global(+ p) 는 .root + p).
+	 *   둘 가운데 넓은 쪽으로 본다.
+	 * - 맨 :global(블록 꼴, :global.x)은 앞의 결합자와 함께 지워지고, 뒤의 복합 선택자는 모두 범위가 없다
+	 *   (.root :global ~ p 는 .root ~ p). 지운 결합자와 뒤의 결합자 가운데 넓은 쪽으로 잇는다. 맨 앞이면 그 자신이 범위 없는 자리다
 	 */
-	const stepsOf = (selector: ComplexSelector): { outer: CompoundSelector | null; combinator: string | null }[] =>
-		selector.compounds.flatMap((compound, index) => {
-			const combinator = index === 0 ? null : (selector.combinators[index - 1]?.symbol.trim() ?? '');
-			const [inner] = compound.parts.flatMap((part) =>
+	const stepsOf = (selector: ComplexSelector): { outer: CompoundSelector | null; combinator: string | null }[] => {
+		const steps: { outer: CompoundSelector | null; combinator: string | null }[] = [];
+		let carried: { combinator: string | null } | null = null;
+		let rest: 'global' | null = null;
+		selector.compounds.forEach((compound, index) => {
+			const own = index === 0 ? null : (selector.combinators[index - 1]?.symbol.trim() ?? '');
+			let combinator = carried === null ? own : wider(carried.combinator, own);
+			carried = null;
+			if (compound.parts.some(isBareGlobal) && steps.length > 0) {
+				carried = { combinator };
+				rest = 'global';
+				return;
+			}
+			if (compound.parts.some(isBareGlobal)) rest = 'global';
+			const inners = compound.parts.flatMap((part) =>
 				part instanceof FunctionalPseudoPart && part.name === GLOBAL_PSEUDO ? part.selectors.slice(0, 1) : []
 			);
-			const spliced = (inner?.compounds ?? []).slice(1).map((_, at) => ({
-				outer: null,
-				combinator: inner?.combinators[at]?.symbol.trim() ?? ''
-			}));
-			return [{ outer: compound, combinator }, ...spliced];
+			for (const inner of inners) {
+				const [head] = inner.compounds;
+				const lead = inner.combinators[0]?.symbol.trim();
+				if (head !== undefined && head.parts.length === 0 && lead !== undefined) combinator = wider(combinator, lead);
+			}
+			steps.push({ outer: rest === null ? compound : null, combinator });
+			for (const inner of inners) {
+				inner.compounds.slice(1).forEach((_, at) => {
+					steps.push({ outer: null, combinator: inner.combinators[at]?.symbol.trim() ?? '' });
+				});
+			}
 		});
+		return steps;
+	};
 	/**
 	 * 장면 밖에 닿는 선택자. 왼쪽부터 Svelte 가 내는 복합 선택자마다 자리를 매긴다.
 	 * - 범위가 붙은 것은 장면의 요소다. 앞 요소가 장면 안이고 자손(빈칸)·자식(>)으로 닿거나, 확실히 안쪽인 요소에서 형제(+, ~)로 닿으면
