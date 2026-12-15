@@ -3,7 +3,7 @@ import { join } from 'node:path';
 import { expect, test, type Frame, type Page } from '@playwright/test';
 import { copyExampleContent, HUB } from '../helpers/build.ts';
 import { startHub, type Hub } from '../helpers/hub.ts';
-import { overflowsOf } from '../helpers/overflow.ts';
+import { boardClipsOf, overflowsOf } from '../helpers/overflow.ts';
 
 // 허브의 기본 장면 넷(pan-board, placeholder, title, two-column)과 예제 덱. 장면을 두 캔버스에서 그리는 시험은 예제 내용의 사본에
 // 덱 둘을 써 넣고 그 사본으로 허브를 띄운다. 덱마다 네 장면을 한 구간씩 두고 멈춤점 0.5·1 을 주므로 정지 자리는 열둘이다.
@@ -87,8 +87,11 @@ test.describe('기본 장면', () => {
 			const frame = await openAt(page, hub.url, deck, last);
 			for (let at = last; at >= 0; at--) {
 				if (at < last) await press(page, 'ArrowLeft', at);
-				const where = `1280×${height}, ${SCENES[Math.floor(at / PROGRESSES.length)]}, 진행도 ${PROGRESSES[at % PROGRESSES.length]}`;
+				const scene = SCENES[Math.floor(at / PROGRESSES.length)];
+				const where = `1280×${height}, ${scene}, 진행도 ${PROGRESSES[at % PROGRESSES.length]}`;
 				expect(await overflowsOf(frame, height), where).toEqual([]);
+				// 보드 안은 위의 판정이 자리를 재지 않으므로, 보이는 칸이 보드에 세로로 잘리지 않는지 따로 본다
+				if (scene === 'pan-board') expect(await boardClipsOf(frame), where).toEqual([]);
 			}
 			await expect(page.getByTestId('embed-failure')).toHaveCount(0);
 		}
