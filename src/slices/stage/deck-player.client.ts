@@ -57,8 +57,8 @@ import { createThemeStyles } from './theme.client.ts';
 // 지금 구간을 불러오는 대로 화면을 바꿔 보이고, 새로 드는 앞뒤 구간은 그 뒤 불러오는 대로 숨겨 올린다. 구간마다 장면의 약속이 끝나면
 // 무대의 CSS 움직임을 그 구간의 시각에 맞춘다. 어느 구간이든 실패하면 그 구간만 거두고 그 이동은 stop-failed 다. 장면 청크는 받은
 // importChunk 로 불러온다(계산한 import() 는 player.client.ts 한 곳에 있다). 일의 번호와 그만두기(begin)와 준비됨은 플레이어가 가진다.
-// 장면이 돌려준 약속(mount 의 ready, update 의 약속)에는 그 약속마다 처리를 한 번만 건다. 그 결과는 구간에 적어 두고, 그 구간을 맡은
-// 이동이 둔 듣는 쪽으로 알린다(Segment, Watcher). 프레임마다 같은 약속에 처리를 더 걸지 않는다.
+// 장면이 돌려준 약속 가운데 mount 의 ready 에는 올릴 때 한 번, update 의 약속에는 부를 때마다 한 번 처리를 건다. 그 결과는 구간에 적어
+// 두고, 그 구간을 맡은 이동이 둔 듣는 쪽으로 알린다(Segment, Watcher). 같은 ready 에 프레임마다 처리를 더 걸지 않는다.
 
 /** 일 하나: 그 일을 그만두게 하는 신호와 그 일의 번호(준비됨이 이 번호로 묶인다) */
 export type Job = { readonly signal: AbortSignal; readonly move: number };
