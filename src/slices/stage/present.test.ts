@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, it } from 'vitest';
+import type { Motion, Motions } from './animations.client.ts';
 import {
 	FLOW,
 	GEN,
@@ -307,8 +308,53 @@ describe('발표 문서: 발표자 보기와 잇는 면', () => {
 describe('발표 문서: 같은 자리로 거듭 건너뛸 때의 준비됨', () => {
 	/** FLOW 의 진행도. 자리 1 로 가는 동안은 0 에서 0.5 로 오르므로 출발 프레임(t = 0)의 입력이 자리 0 의 것과 같다 */
 	const slowStart = (timeline: TimelineJson, stop: number, t: number): number => (stop === 1 ? 0.5 * t : (timeline.stops[stop]?.progress ?? 0));
+	/**
+	 * 장면 a 의 무대에 뒤늦게 생기는 CSS 움직임의 가짜. 처음에는 없고, add 한 것이 흐르는 채로 목록에 든다. 무대가 그 움직임에 한 일을
+	 * 이름을 붙여 log 에 적는다. 장면 b 의 무대에는 움직임이 없다
+	 */
+	function lateMotions(): { motions(root: HTMLElement): Motions; add(name: string, kind: 'keyframes' | 'transition'): void; log: string[] } {
+		const log: string[] = [];
+		const keyframes = new Set<Motion>();
+		const transitions = new Set<Motion>();
+		const add = (name: string, kind: 'keyframes' | 'transition'): void => {
+			let playState: AnimationPlayState = 'running';
+			const motion: Motion = {
+				get currentTime() {
+					return null;
+				},
+				set currentTime(value) {
+					log.push(`${name}.currentTime=${String(value)}`);
+				},
+				get playState() {
+					return playState;
+				},
+				pause: () => {
+					playState = 'paused';
+					log.push(`${name}.pause`);
+				},
+				play: () => {
+					playState = 'running';
+					log.push(`${name}.play`);
+				},
+				finish: () => {
+					playState = 'finished';
+					log.push(`${name}.finish`);
+				}
+			};
+			(kind === 'keyframes' ? keyframes : transitions).add(motion);
+		};
+		const motions = (root: HTMLElement): Motions => ({
+			list: () => ((root.textContent ?? '').startsWith('b') ? [] : [...keyframes, ...transitions]),
+			isKeyframes: (motion) => keyframes.has(motion),
+			isTransition: (motion) => transitions.has(motion)
+		});
+		return { motions, add, log };
+	}
 	/** 자리 1 에서 연 발표 문서. 장면 a 는 글 '1' 로 올라오고, update 마다 그 차례와 글 요소를 draw 에 넘겨 받은 것을 돌려준다 */
-	async function drawing(draw: (call: number, p: HTMLElement) => void | Promise<void>): Promise<Harness> {
+	async function drawing(
+		draw: (call: number, p: HTMLElement) => void | Promise<void>,
+		motions: (root: HTMLElement) => Motions = () => ({ list: () => [], isKeyframes: () => false, isTransition: () => false })
+	): Promise<Harness> {
 		let calls = 0;
 		const h = start({
 			boot: deckBoot('present'),
@@ -316,6 +362,7 @@ describe('발표 문서: 같은 자리로 거듭 건너뛸 때의 준비됨', ()
 			playback: fakePlayback({ flowing: true }),
 			expandDeck: () => FLOW,
 			moveProgress: slowStart,
+			motions,
 			chunks: {
 				[abs(`${GEN}/scenes/a.js`)]: {
 					scene: { id: 'a', version: 1 },
@@ -401,6 +448,62 @@ describe('발표 문서: 같은 자리로 거듭 건너뛸 때의 준비됨', ()
 		second.resolve();
 		await passFrames(h);
 		expect(seen).toEqual(['0']);
+	});
+
+	for (const again of [false, true]) {
+		it(`이어받은 그리기 가운데 가장 새 것이 먼저 끝나 움직임을 멈춘 뒤에도, 남은 그리기가 끝나며 건 애니메이션을 준비됨 전에 그 자리의 기준 시각에 멈춘다(${again ? '한 번 더 건너뛴 뒤' : '바로'})`, async () => {
+			const first = deferred<void>();
+			const second = deferred<void>();
+			const m = lateMotions();
+			const h = await drawing((call, p) => {
+				// 처음의 그리기는 끝날 때 글을 그리고 흐르는 애니메이션을 건다
+				if (call === 1) return drawsZero(first.promise, p).then(() => m.add('late', 'keyframes'));
+				return call === 2 ? second.promise : undefined;
+			}, m.motions);
+			await h.deck.seek(0);
+			h.linkSource.onCommand({ action: 'next' });
+			await flush();
+			// 다시 건너뛴 이동이 두 그리기를 이어받는다. 가장 새 그리기가 끝나 움직임을 멈추지만(아직 움직임이 없다) 처음의 그리기가 남아 있다
+			await h.deck.seek(0);
+			second.resolve();
+			await passFrames(h);
+			if (again) await h.deck.seek(0);
+			const held: string[][] = [];
+			void h.deck.ready().then(() => held.push([...m.log]));
+			await passFrames(h);
+			expect(held).toEqual([]);
+			first.resolve();
+			await passFrames(h);
+			expect(h.root.querySelector('p')?.textContent).toBe('0');
+			expect(held).toEqual([['late.pause', 'late.currentTime=0']]);
+		});
+	}
+
+	it('움직임을 멈춘 구간을 남은 그리기 때문에 다시 이어받아도, 다음에 앞으로 가는 이동이 멈춰 둔 시각에서 흐르게 할 뿐 그 사이에 시작된 전환을 끝내지 않는다', async () => {
+		const first = deferred<void>();
+		const second = deferred<void>();
+		const m = lateMotions();
+		const h = await drawing((call) => {
+			if (call === 1) return first.promise;
+			return call === 2 ? second.promise : undefined;
+		}, m.motions);
+		m.add('spin', 'keyframes');
+		await h.deck.seek(0);
+		h.linkSource.onCommand({ action: 'next' });
+		await flush();
+		await h.deck.seek(0);
+		second.resolve();
+		await passFrames(h);
+		expect(m.log.splice(0)).toEqual(['spin.pause', 'spin.currentTime=0']);
+		// 처음의 그리기가 남은 채 한 번 더 건너뛴다. 움직임은 이미 그 자리의 기준 시각에 멈춰 있다
+		await h.deck.seek(0);
+		await passFrames(h);
+		expect(m.log).toEqual([]);
+		// 그 사이 장면 밖에서 전환이 시작됐다. 앞으로 가는 이동은 멈춰 둔 애니메이션만 다시 흐르게 한다
+		m.add('fade', 'transition');
+		h.linkSource.onCommand({ action: 'next' });
+		await flush();
+		expect(m.log).toEqual(['spin.play']);
 	});
 });
 

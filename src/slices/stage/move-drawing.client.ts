@@ -266,13 +266,15 @@ export function createMoveDrawing(o: MoveDrawingOptions): MoveDrawing {
 	 * 적는다. 그리기가 끝날 때마다 이 일이 살아 있으면 움직임을 맞춘다:
 	 * - 앞으로 가는 이동의 지금 구간은 이 이동이 시작한 그리기 가운데 어느 것이든 처음 끝난 때(첫 그리기도 끝나 있을 때) 움직임을
 	 *   흐르게 한다(flow). 가장 새 그리기가 아니어도 된다. 약속이 다음 프레임보다 늦게 끝나는 장면에서도 그 이동 안에 흐르기 시작한다.
-	 * - 그 밖의 구간은 가장 새 그리기가 끝난 때 그 입력의 시각에 멈춘다(hold). 멈추는 쪽은 마지막 입력의 화면만 뜻이 있다.
+	 * - 그 밖의 구간은 가장 새 그리기가 끝난 때 그 입력의 시각에 멈춘다(hold). 멈추는 쪽은 마지막 입력의 화면만 뜻이 있다. 같은 입력의
+	 *   그리기를 이어받았으면 그 그리기가 다 끝난 때 한 번 더 멈춘다(늦게 끝난 그리기가 건 움직임도 그 시각에 맞춘다).
 	 * 거절은 어느 프레임의 약속이든 그 구간의 실패다. 맞추다 던지면 그 이동의 실패로 적는다(화면은 둔다)
 	 */
 	const track = (work: MoveWork, index: number, draw: SegmentDraw, segment: Segment, drawn: 'mounted' | 'updated' | 'kept'): Tracking => {
 		const flows = work.forward && index === currentIndexOf(work);
-		// 멈추려는 일이 맡은 구간은 멈출 때까지 맞춘 것이 아니다. 그 일이 그만둬지면 옛 시각으로 흐르고 있다
-		if (!flows) segment.aligned = false;
+		// 멈추려는 일이 맡은 구간은 멈출 때까지 맞춘 것이 아니다. 그 일이 그만둬지면 옛 시각으로 흐르고 있다. 이미 멈춰 둔 구간(남은
+		// 그리기 때문에 이어받았다)은 그 시각에 맞춘 그대로다. 맞추지 않은 것으로 두면 다음에 앞으로 갈 때 다시 맞추며 그 사이의 전환을 끝낸다
+		if (!flows && !segment.held) segment.aligned = false;
 		const tracking: Tracking = work.tracks.get(index) ?? { pending: new Set(), gate: null, adopted: drawn === 'kept', drew: false };
 		work.tracks.set(index, tracking);
 		if (drawn !== 'kept') tracking.adopted = false;
@@ -287,7 +289,8 @@ export function createMoveDrawing(o: MoveDrawingOptions): MoveDrawing {
 						try {
 							if (flows) {
 								if (tracking.drew && !work.flowing.has(segment)) flow(work, segment);
-							} else if (segment.latest === 'done' && !segment.held) {
+							} else if (segment.latest === 'done' && (!segment.held || (tracking.adopted && tracking.gate !== null && segment.drawing.pending === 0))) {
+								// 이어받은 그리기가 다 끝난 때에는 이미 멈춘 구간도 한 번 더 멈춘다. 가장 새 그리기보다 늦게 끝난 그리기가 건 움직임이 있다
 								screen.hold(segment);
 							}
 						} catch (error) {
