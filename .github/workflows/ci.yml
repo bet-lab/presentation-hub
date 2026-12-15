@@ -43,6 +43,7 @@ jobs:
       - run: pnpm exec playwright install --with-deps chrome
       - run: pnpm build
       - run: pnpm test:e2e --project=chrome --grep-invert @observe
+      - run: pnpm check:scenes
       # 감시 반영에 걸린 시간(기록만 하고 막지 않는다)
       - uses: actions/upload-artifact@v7
         if: always()
