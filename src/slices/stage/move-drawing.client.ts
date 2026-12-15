@@ -86,6 +86,8 @@ export type MoveDrawingOptions = {
 	 * 이동, 새 deck, 닫기)은 알리지 않는다
 	 */
 	settled(showing: Showing, move: number, at: StopIndex, result: SettleResult): void;
+	/** 이동 하나가 화면을 두었다(그 이동의 프레임 하나를 다 그렸다). 이동마다 한 번 알린다 */
+	placed(showing: Showing, move: number): void;
 };
 
 export type MoveDrawing = {
@@ -568,7 +570,10 @@ export function createMoveDrawing(o: MoveDrawingOptions): MoveDrawing {
 			if (isCurrent) work.currentDrawn = true;
 		}
 		dropLoads(work, (i) => wanted.has(i));
-		work.painted = true;
+		if (!work.painted) {
+			work.painted = true;
+			o.placed(showing, work.move);
+		}
 		trySettle(work);
 	};
 

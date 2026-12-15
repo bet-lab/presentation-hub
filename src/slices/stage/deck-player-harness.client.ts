@@ -1,5 +1,6 @@
 import { afterEach, expect } from 'vitest';
 import type { Motion, Motions } from './animations.client.ts';
+import type { DeckWindow } from './capture.client.ts';
 import { FontTimeout } from './deck.values.ts';
 import { InvalidValue } from './scene-input.values.ts';
 import { fakePlayback, type FakePlayback } from './playback-fake.client.ts';
@@ -169,6 +170,8 @@ export type Harness = {
 	playback: FakePlayback;
 	/** 불러온 장면 청크의 주소, 부른 차례 */
 	imported: string[];
+	/** 문서의 창에 두는 캡처 창구(window.__deck) */
+	deck: DeckWindow;
 };
 
 type HarnessOptions = {
@@ -346,7 +349,8 @@ export function start(o: HarnessOptions = {}): Harness {
 		mounts,
 		updates,
 		playback,
-		imported
+		imported,
+		deck: player.deck
 	};
 }
 

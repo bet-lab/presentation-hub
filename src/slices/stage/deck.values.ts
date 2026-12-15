@@ -30,9 +30,14 @@ export class StopIndex {
 	static parse(raw: unknown): StopIndex | InvalidValue {
 		return typeof raw === 'number' && Number.isSafeInteger(raw) && raw >= 0 ? new StopIndex(raw) : new InvalidValue();
 	}
+
+	/** 첫 정지 자리 */
+	static first(): StopIndex {
+		return new StopIndex(0);
+	}
 }
 
-/** 허브가 넘긴 키(물리 키의 code) */
+/** 허브가 넘긴 키나 발표 문서에서 누른 키(물리 키의 code) */
 export class KeyCode {
 	declare private readonly nominal: void;
 	private constructor(readonly text: string) {}

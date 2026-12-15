@@ -1,10 +1,11 @@
 import { stageMotions, type Motions } from './animations.client.ts';
 import { BootRejected, type Boot } from './boot.model.ts';
 import { readBoot } from './boot.wire.ts';
+import { createCaptureWindow, installDeckWindow, type DeckWindow } from './capture.client.ts';
 import type { FontTimeout } from './deck.values.ts';
 import type { LoadSeq } from './scene-input.values.ts';
 import { DeckMessage, DeckRejected, DeckReplyTarget, KeyPress, NoTheme, ThemeChange } from './deck.model.ts';
-import { createDeckPlayer } from './deck-player.client.ts';
+import { createDeckPlayer, type DeckPlayer } from './deck-player.client.ts';
 import { documentEffects, type StageEffects } from './effects.client.ts';
 import { Load, LoadRejected, ReplyTarget } from './load.model.ts';
 import {
@@ -82,7 +83,10 @@ export type PlayerOptions = PlayerPorts & {
 	motions(root: HTMLElement): Motions;
 };
 
-export function createPlayer(o: PlayerOptions): { close(): void } {
+/** 띄운 플레이어. deck 은 문서의 창에 두는 캡처 창구다 */
+export type Player = { close(): void; readonly deck: DeckWindow };
+
+export function createPlayer(o: PlayerOptions): Player {
 	const doc = o.root.ownerDocument;
 	let latest: LoadSeq | null = null;
 	/** load 가 올린 장면 */
@@ -108,7 +112,12 @@ export function createPlayer(o: PlayerOptions): { close(): void } {
 		shown = null;
 		removePlaced(last);
 	};
-	const decks = createDeckPlayer({
+	// 캡처 창구는 덱 길에 건너뛰기를 시키고, 덱 길은 덱과 이동에 생긴 일을 창구에 알린다
+	const capture = createCaptureWindow({
+		stops: () => decks.position()?.total ?? 0,
+		seek: (at) => decks.seek(at)
+	});
+	const decks: DeckPlayer = createDeckPlayer({
 		root: o.root,
 		view: o.win,
 		resolver: o.resolver,
@@ -128,6 +137,7 @@ export function createPlayer(o: PlayerOptions): { close(): void } {
 		readiness,
 		begin,
 		reply,
+		watch: capture.watch,
 		release
 	});
 	const place = { doc, importChunk: (url: string) => o.importChunk(url), styleLoaded: (link: HTMLLinkElement) => o.styleLoaded(link) };
@@ -235,7 +245,8 @@ export function createPlayer(o: PlayerOptions): { close(): void } {
 			o.win.removeEventListener('resize', onResize);
 			decks.clear();
 			release();
-		}
+		},
+		deck: capture.window
 	};
 }
 
@@ -268,11 +279,12 @@ function linkLoaded(link: HTMLLinkElement): Promise<void> {
 /**
  * 플레이어 문서의 진입점이 부른다. 장면 청크는 이 한 곳의 import() 로 불러온다. 부트 값을 읽고(틀리면 던진다), 창과 문서로
  * 효과 묶음(시계, 타이머, 프레임, 가시성, 글꼴 준비)을 만들어 넘긴다. 테마 글꼴은 문서의 글꼴 목록으로 기다린다.
- * ports 는 배선이 넘긴 timeline·playback 의 함수와 매체 해석기(media)다. 8a 에서 행동을 갖는 모드는 embed 하나이고, 모드는 읽어 두기만 한다.
+ * ports 는 배선이 넘긴 timeline·playback 의 함수와 매체 해석기(media)다. 행동을 갖는 모드는 embed 하나이고, 모드는 읽어 두기만 한다.
+ * 캡처 창구(window.__deck)는 모드와 상관없이 창에 둔다.
  */
 export function startPlayer(root: HTMLElement, win: Window, ports: PlayerPorts & { media: (ref: string) => string }): void {
 	const boot = documentBoot(root.ownerDocument);
-	createPlayer({
+	const player = createPlayer({
 		root,
 		win,
 		resolver: ports.media,
@@ -290,4 +302,5 @@ export function startPlayer(root: HTMLElement, win: Window, ports: PlayerPorts &
 		fontTimeout: boot.fontTimeout,
 		motions: stageMotions
 	});
+	installDeckWindow(win, player.deck);
 }

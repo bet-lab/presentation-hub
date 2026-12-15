@@ -1,0 +1,321 @@
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { installDeckWindow } from './capture.client.ts';
+import {
+	FLOW,
+	GEN,
+	abs,
+	deckMessage,
+	deferred,
+	fakePlayback,
+	fakeScene,
+	flush,
+	key,
+	lastInput,
+	loadMessage,
+	passFrames,
+	start,
+	stops,
+	themeRoot,
+	updatingScene,
+	type Harness,
+	type Input
+} from './deck-player-harness.client.ts';
+
+// 캡처 창구(window.__deck)의 계약. stops 는 연 덱의 정지 자리 수, seek 는 그 자리의 기준 화면으로 가서 그 이동이 화면을 둔 뒤 끝나고,
+// ready 는 지금 이동의 준비됨을 기다린다. 창구는 세 모드 모두에 있고, 여기서는 허브가 deck 메시지로 연 덱(embed)으로 본다.
+// 발표·캡처 문서가 부트 값의 덱으로 시작하는 길은 present.test.ts 가 본다.
+
+type End = 'pending' | 'resolved' | { name: string; message: string };
+
+/** 약속의 끝을 적어 둔다. 아직이면 pending, 거절이면 그 오류의 이름과 글이다 */
+const watch = (promise: Promise<void>): { end: End } => {
+	const seen: { end: End } = { end: 'pending' };
+	promise.then(
+		() => {
+			seen.end = 'resolved';
+		},
+		(error: unknown) => {
+			seen.end = error instanceof Error ? { name: error.name, message: error.message } : { name: 'not-an-error', message: String(error) };
+		}
+	);
+	return seen;
+};
+
+/** 약속이 거절되면 그 오류의 이름, 끝나면 resolved */
+const nameOf = async (promise: Promise<void>): Promise<string> => {
+	const seen = watch(promise);
+	await flush();
+	return typeof seen.end === 'string' ? seen.end : seen.end.name;
+};
+
+/** 시계를 ms 만큼 옮기고 프레임 하나를 지난다 */
+async function tick(h: Harness, ms: number): Promise<void> {
+	h.advance(ms);
+	h.frame();
+	await flush();
+}
+
+afterEach(() => {
+	vi.restoreAllMocks();
+});
+
+describe('캡처 창구: 덱과 자리', () => {
+	it('연 덱이 없으면 자리가 0개이고 seek 와 ready 는 no-deck 으로 거절한다', async () => {
+		const h = start();
+		expect(h.deck.stops()).toBe(0);
+		expect(await nameOf(h.deck.ready())).toBe('no-deck');
+		expect(await nameOf(h.deck.seek(0))).toBe('no-deck');
+	});
+
+	it('stops 는 연 덱의 정지 자리 수다. load 가 덱을 내리면 다시 0 이고 ready 는 no-deck 이다', async () => {
+		const h = start();
+		h.send(deckMessage(1, { at: 1 }));
+		await flush();
+		expect(h.deck.stops()).toBe(3);
+		expect(await nameOf(h.deck.ready())).toBe('resolved');
+		h.send(loadMessage(2, 'a'));
+		await flush();
+		expect(h.deck.stops()).toBe(0);
+		expect(await nameOf(h.deck.ready())).toBe('no-deck');
+	});
+
+	it('펴지 못한 덱은 그 까닭을 실은 deck-rejected 로 거절한다', async () => {
+		const h = start({ expandDeck: () => ({ errors: [{ rule: 'deck-version', path: '/v', message: '이 허브보다 새 판의 덱이다' }] }) });
+		h.send(deckMessage(1));
+		await flush();
+		expect(h.deck.stops()).toBe(0);
+		const seen = watch(h.deck.ready());
+		await flush();
+		expect(seen.end).toEqual({ name: 'deck-rejected', message: expect.stringContaining('이 허브보다 새 판의 덱이다') });
+		expect(await nameOf(h.deck.seek(0))).toBe('deck-rejected');
+	});
+});
+
+describe('캡처 창구: ready', () => {
+	it('지금 이동이 닿을 때까지 기다리고, 닿은 뒤에는 바로 끝난다', async () => {
+		const h = start({ heldFrames: true });
+		h.send(deckMessage(1, { at: 1 }));
+		await flush();
+		const first = watch(h.deck.ready());
+		await flush();
+		// 화면은 그렸지만 프레임 둘이 아직이라 준비됨이 끝나지 않았다
+		expect(themeRoot(h.root).textContent).toBe('a:하나');
+		expect(first.end).toBe('pending');
+		await passFrames(h);
+		expect(stops(h.replies)).toEqual([{ type: 'stop', seq: 1, at: 1 }]);
+		expect(first.end).toBe('resolved');
+		expect(await nameOf(h.deck.ready())).toBe('resolved');
+	});
+
+	it('기다리는 사이 더 새 이동이 오면 그 이동이 닿을 때 끝난다', async () => {
+		const h = start({ heldFrames: true });
+		h.send(deckMessage(1, { at: 0 }));
+		await flush();
+		const waiting = watch(h.deck.ready());
+		h.send(key('End'));
+		await flush();
+		expect(waiting.end).toBe('pending');
+		await passFrames(h);
+		// 앞 이동(자리 0)은 답하지 않았고 마지막 이동(자리 2)만 답했다
+		expect(stops(h.replies)).toEqual([{ type: 'stop', seq: 1, at: 2 }]);
+		expect(waiting.end).toBe('resolved');
+	});
+
+	it('15초 한도를 넘으면 ready-timeout 으로 거절하고 그린 화면은 그대로다', async () => {
+		const h = start({ fontsReady: () => new Promise<void>(() => {}) });
+		h.send(deckMessage(1, { at: 1 }));
+		await flush();
+		const waiting = watch(h.deck.ready());
+		await flush();
+		expect(waiting.end).toBe('pending');
+		expect(h.timers()).toEqual([15_000]);
+		h.elapse();
+		await flush();
+		expect(waiting.end).toEqual({ name: 'ready-timeout', message: '15초 안에 준비되지 않았다(장면의 준비 약속, 문서의 글꼴, 프레임 둘)' });
+		expect(themeRoot(h.root).textContent).toBe('a:하나');
+		// 그 뒤에 물어도 같은 답이다. 다른 자리로 가면 그 이동의 준비됨을 다시 기다린다
+		expect(await nameOf(h.deck.ready())).toBe('ready-timeout');
+		expect(h.deck.stops()).toBe(3);
+	});
+
+	it('장면이 준비되지 못하면 ready-failed 와 그 까닭으로 거절한다', async () => {
+		const h = start({
+			chunks: {
+				[abs(`${GEN}/scenes/a.js`)]: {
+					...fakeScene('a'),
+					mount: (target: HTMLElement, input: Input) => ({
+						...fakeScene('a').mount(target, input),
+						ready: Promise.reject(new Error('장면이 준비되지 못했다'))
+					})
+				},
+				[abs(`${GEN}/scenes/b.js`)]: fakeScene('b')
+			}
+		});
+		h.send(deckMessage(1, { at: 1 }));
+		const waiting = watch(h.deck.ready());
+		await flush();
+		expect(waiting.end).toEqual({ name: 'ready-failed', message: '장면이 준비되지 못했다' });
+	});
+
+	it('숨겨 미리 띄운 앞뒤 구간이 준비되지 못해도 그 자리의 실패다. 지금 구간은 그린 대로 보인다', async () => {
+		const h = start({
+			chunks: {
+				[abs(`${GEN}/scenes/a.js`)]: fakeScene('a'),
+				[abs(`${GEN}/scenes/b.js`)]: {
+					...fakeScene('b'),
+					mount: (target: HTMLElement, input: Input) => ({
+						...fakeScene('b').mount(target, input),
+						ready: Promise.reject(new Error('그림을 받지 못했다'))
+					})
+				}
+			}
+		});
+		h.send(deckMessage(1, { at: 1 }));
+		const waiting = watch(h.deck.ready());
+		await flush();
+		expect(waiting.end).toEqual({ name: 'ready-failed', message: '앞뒤 구간 1(장면 b)이 준비되지 못했다: 그림을 받지 못했다' });
+		expect(themeRoot(h.root).textContent).toBe('a:하나');
+	});
+
+	it('화면을 둔 답 뒤에 온 늦은 실패는 콘솔에만 적고 ready 는 끝난 그대로다', async () => {
+		const errors = vi.spyOn(console, 'error').mockImplementation(() => {});
+		let broken = false;
+		const scene = updatingScene(() => {
+			if (broken) throw new Error('늦게 깨졌다');
+		});
+		const h = start({
+			heldFrames: true,
+			playback: fakePlayback({ flowing: true }),
+			expandDeck: () => FLOW,
+			chunks: { [abs(`${GEN}/scenes/a.js`)]: scene, [abs(`${GEN}/scenes/b.js`)]: fakeScene('b') }
+		});
+		h.send(deckMessage(1, { at: 0 }));
+		await passFrames(h);
+		// 자리 1 로 앞으로 가서 닿는다(같은 구간 안, 800ms)
+		h.send(key('ArrowRight'));
+		await flush();
+		await tick(h, 16);
+		await tick(h, 800);
+		await passFrames(h);
+		expect(stops(h.replies).at(-1)).toEqual({ type: 'stop', seq: 1, at: 1 });
+		expect(await nameOf(h.deck.ready())).toBe('resolved');
+		// 닿은 뒤 머무는 프레임의 update 가 던진다. 답은 이미 갔다
+		broken = true;
+		await tick(h, 100);
+		expect(errors).toHaveBeenCalledTimes(1);
+		expect(h.replies.at(-1)).toEqual({ type: 'stop', seq: 1, at: 1 });
+		expect(await nameOf(h.deck.ready())).toBe('resolved');
+	});
+
+	it('머무는 프레임의 update 가 닿은 프레임의 약속을 미루면 엔진은 막지 않고, ready 는 한도에서 ready-timeout 이다', async () => {
+		// 뒤 update 가 앞 update 의 약속을 대신하는 장면: 약속은 그 뒤 update 가 오지 않은 채로 그리기가 끝나야 끝난다
+		let drawn = 0;
+		const scene = updatingScene(() => {
+			drawn += 1;
+			return new Promise<void>(() => {});
+		});
+		const h = start({
+			heldFrames: true,
+			playback: fakePlayback({ flowing: true }),
+			expandDeck: () => FLOW,
+			chunks: { [abs(`${GEN}/scenes/a.js`)]: scene, [abs(`${GEN}/scenes/b.js`)]: fakeScene('b') }
+		});
+		h.send(deckMessage(1, { at: 0 }));
+		await passFrames(h);
+		h.send(key('ArrowRight'));
+		await flush();
+		await tick(h, 16);
+		await tick(h, 800);
+		const waiting = watch(h.deck.ready());
+		const arrived = drawn;
+		// 닿은 프레임의 준비됨이 끝나기 전에도 머무는 프레임마다 update 가 간다
+		await tick(h, 16);
+		await tick(h, 16);
+		expect(drawn).toBe(arrived + 2);
+		expect(waiting.end).toBe('pending');
+		h.fire(15_000);
+		await flush();
+		expect(waiting.end).toEqual({ name: 'ready-timeout', message: expect.stringContaining('15초 안에 준비되지 않았다') });
+		expect(themeRoot(h.root).textContent).toBe('a:하나');
+	});
+});
+
+describe('캡처 창구: seek', () => {
+	it('그 자리의 기준 화면으로 가고, 그 이동이 화면을 둔 뒤 준비됨보다 먼저 끝난다', async () => {
+		const h = start({ heldFrames: true });
+		h.send(deckMessage(1, { at: 1 }));
+		await passFrames(h);
+		const sought = watch(h.deck.seek(2));
+		const ready = watch(h.deck.ready());
+		await flush();
+		expect(h.playback.events.filter((e) => 'seek' in e).at(-1)).toEqual({ seek: 2 });
+		expect(themeRoot(h.root).textContent).toBe('b:둘');
+		expect(lastInput(h, 'b')).toMatchObject({ progress: 1, time: 2.25, phase: 'active' });
+		expect(sought.end).toBe('resolved');
+		expect(ready.end).toBe('pending');
+		await passFrames(h);
+		expect(ready.end).toBe('resolved');
+		expect(stops(h.replies).at(-1)).toEqual({ type: 'stop', seq: 1, at: 2 });
+	});
+
+	it('그 자리의 장면을 아직 불러오는 중이면 화면을 둘 때까지 끝나지 않는다', async () => {
+		const chunk = deferred<unknown>();
+		const h = start({ chunk: (url) => (url.endsWith('/b.js') ? chunk.promise : undefined) });
+		h.send(deckMessage(1, { at: 0 }));
+		await flush();
+		const sought = watch(h.deck.seek(2));
+		await flush();
+		expect(sought.end).toBe('pending');
+		expect(themeRoot(h.root).textContent).toBe('a:하나');
+		chunk.resolve(fakeScene('b'));
+		await flush();
+		expect(sought.end).toBe('resolved');
+		expect(themeRoot(h.root).textContent).toBe('b:둘');
+	});
+
+	it('덱 밖의 자리와 정수가 아닌 자리는 seek-out-of-range 로 거절하고 재생에 넣지 않는다', async () => {
+		const h = start();
+		h.send(deckMessage(1, { at: 1 }));
+		await flush();
+		const fed = h.playback.events.length;
+		for (const at of [3, -1, 1.5, Number.NaN]) expect(await nameOf(h.deck.seek(at))).toBe('seek-out-of-range');
+		expect(h.playback.events).toHaveLength(fed);
+		expect(themeRoot(h.root).textContent).toBe('a:하나');
+	});
+
+	it('화면을 두기 전에 더 새 이동이 오면 앞 seek 는 seek-superseded 로 거절한다', async () => {
+		const chunk = deferred<unknown>();
+		const h = start({ chunk: (url) => (url.endsWith('/b.js') ? chunk.promise : undefined) });
+		h.send(deckMessage(1, { at: 0 }));
+		await flush();
+		const first = watch(h.deck.seek(2));
+		await flush();
+		expect(first.end).toBe('pending');
+		const second = watch(h.deck.seek(1));
+		await flush();
+		expect(first.end).toEqual({ name: 'seek-superseded', message: expect.any(String) });
+		expect(second.end).toBe('resolved');
+	});
+
+	it('그 이동이 화면을 두지 못하고 실패하면 그 까닭의 ready-failed 로 거절한다', async () => {
+		const h = start({ chunk: (url) => (url.endsWith('/b.js') ? Promise.reject(new Error('청크가 없다')) : undefined) });
+		h.send(deckMessage(1, { at: 0 }));
+		await flush();
+		const sought = watch(h.deck.seek(2));
+		await flush();
+		expect(sought.end).toEqual({ name: 'ready-failed', message: expect.stringContaining('청크가 없다') });
+		// 지금 구간을 불러오지 못했으면 화면을 바꾸지 않는다
+		expect(themeRoot(h.root).textContent).toBe('a:하나');
+		expect(await nameOf(h.deck.ready())).toBe('ready-failed');
+	});
+});
+
+describe('캡처 창구를 창에 둔다', () => {
+	it('창의 __deck 에 stops·seek·ready 를 둔다', async () => {
+		const h = start();
+		const win: Record<string, unknown> = {};
+		installDeckWindow(win, h.deck);
+		expect(win.__deck).toBe(h.deck);
+		expect(Object.keys(h.deck).sort()).toEqual(['ready', 'seek', 'stops']);
+	});
+});
