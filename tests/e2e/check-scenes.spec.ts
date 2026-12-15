@@ -104,17 +104,19 @@ const NAVY_WORDS = '<span style="color:navy">기온 변화</span>와 에너지 �
 /**
  * 글이 다 보이는 제목 넷. 자르지 않는 상자(overflow: visible)에 위 안여백을 둔 제목, 그리고 세로로 잘라 내는 상자 셋: 줄 높이에 맞춘
  * 상자, 위 안여백 아래로 줄이 다 드는 상자, 높이를 글에 맡기고 줄 높이를 정하지 않은(normal) 큰 글자의 두 줄 글. normal 의 줄 높이는
- * 글꼴이 정해 글자 크기의 1.2 배보다 낮을 수 있다(글자 100px 에 119px)
+ * 글꼴이 정해 글자 크기의 1.2 배보다 낮을 수 있다(글자 100px 에 119px). 그리고 높이를 글에 맡기고 90° 돌린 세로축 이름표
  */
 const CLIP_TITLES = `<article class="board">
 	<div class="open">가나다 ABC gj</div>
 	<div class="fit">가나다 ABC gj</div>
 	<div class="room">가나다 ABC gj</div>
 	<p class="auto">두 줄로 접히는 큰 글</p>
+	<p class="turned">세로로 돌린 축 이름</p>
 </article>
 
 <style>
 	.board {
+		position: relative;
 		display: grid;
 		gap: 32px;
 		justify-items: start;
@@ -148,6 +150,17 @@ const CLIP_TITLES = `<article class="board">
 		margin: 0;
 		overflow: hidden;
 		font-size: 100px;
+	}
+
+	.turned {
+		position: absolute;
+		top: 300px;
+		left: 900px;
+		width: 300px;
+		margin: 0;
+		overflow: hidden;
+		font-size: 40px;
+		transform: rotate(90deg);
 	}
 </style>
 `;
@@ -281,7 +294,7 @@ async function keepImages(output: string): Promise<Kept[]> {
 /**
  * 그려 보면 걸리는 내용. 시험용 내용의 복사본에 위반 장면(rewind-break, overflow, path-break, missing-media, return-middle,
  * revisit-end, sibling-note, revealed-note, wide-label, nested-title, trim-title, padding-title, flat-title, short-title,
- * missing-background)을 넣고,
+ * turned-title, missing-background)을 넣고,
  * media-card·srcset-card·lazy-card 가 가리키는 그림의 바이트를 그림이 아닌 것으로 바꾸고, lerp-card 와 css-motion 의 미리보기를 틀린 값으로
  * 바꾼다. 타입 오류는 두지 않는다(그려 보는 실패만으로 끝 판정이 실패하는지 본다)
  */
@@ -303,6 +316,7 @@ const bad = once(async () => {
 		'padding-title',
 		'flat-title',
 		'short-title',
+		'turned-title',
 		'missing-background'
 	]) {
 		await addFixtureScene(content.root, `bad-scenes/${scene}`);
@@ -618,14 +632,20 @@ test.describe('pnpm check:scenes', () => {
 		expect(of(failuresOf(good.output), 'clip-titles')).toEqual([]);
 	});
 
-	test('줄 높이를 정하지 않은(normal) 글을 잘라 내는 상자는 글꼴이 정한 줄이 드는지 본다: 줄보다 낮은 상자는 canvas-overflow, 높이를 글에 맡긴 큰 글자의 두 줄은 통과', async () => {
+	test('줄 높이를 정하지 않은(normal) 글을 잘라 내는 상자는 글꼴이 정한 줄이 드는지 상자 안의 세로로 본다: 줄보다 낮은 상자는 돌려도 canvas-overflow, 높이를 글에 맡긴 큰 글자의 두 줄과 돌린 이름표는 통과', async () => {
 		// 48px 글자 한 줄을 50px 상자에 넣는다. 글자 크기(48)는 들지만 글꼴이 정한 줄(약 58)은 들지 않는다
 		const found = of(failuresOf((await badScenes()).output), 'short-title');
 		expect(found.map((failure) => [failure.rule, failure.canvas, failure.message.split(':')[0]])).toEqual(
 			CANVASES.flatMap((canvas) => ['진행도 0', '진행도 0.5', '진행도 1'].map((at) => ['canvas-overflow', canvas, at]))
 		);
 		for (const failure of found) expect(failure.message).toMatch(/div\.title 의 글이 상자를 넘친다\(글 \d+×\d+, 상자 \d+×50\)/);
-		// clip-titles 의 p.auto(글자 100px, 두 줄, 높이는 글에 맡김)는 통과한다
+		// 상자를 90° 돌려도 상자 안의 세로로 본다. 48px 글자 한 줄을 32px 상자에 넣은 돌린 제목은 걸린다
+		const turned = of(failuresOf((await badScenes()).output), 'turned-title');
+		expect(turned.map((failure) => [failure.rule, failure.canvas, failure.message.split(':')[0]])).toEqual(
+			CANVASES.flatMap((canvas) => ['진행도 0', '진행도 0.5', '진행도 1'].map((at) => ['canvas-overflow', canvas, at]))
+		);
+		for (const failure of turned) expect(failure.message).toMatch(/div\.title 의 글이 상자를 넘친다\(글 \d+×\d+, 상자 480×32\)/);
+		// clip-titles 의 p.auto(글자 100px, 두 줄, 높이는 글에 맡김)와 높이를 글에 맡기고 돌린 p.turned 는 통과한다
 		const good = await goodScenes();
 		expect(of(failuresOf(good.output), 'clip-titles')).toEqual([]);
 	});

@@ -162,16 +162,15 @@ const overflowsInPage = ({ w, h }: { w: number; h: number }): string | string[] 
 		while (holder !== null && holder !== root && inline(holder)) holder = holder.parentElement;
 		if (holder instanceof HTMLElement && holder !== root) texts.set(holder, [...(texts.get(holder) ?? []), node]);
 	}
-	/** 글 마디들이 화면에 놓인 조각(줄마다 하나 이상). 자리는 화면 px 다 */
-	const fragmentsOf = (nodes: readonly Text[]): DOMRect[] =>
-		nodes.flatMap((node) => {
-			const range = document.createRange();
-			range.selectNodeContents(node);
-			return [...range.getClientRects()].filter((r) => r.width > 0 && r.height > 0);
-		});
-	/** 글 조각들이 놓인 줄의 수. 글 조각의 위쪽이 그 줄의 첫 조각보다 줄 높이의 절반 넘게 아래면 새 줄이다 */
-	const linesOf = (fragments: readonly DOMRect[], lineHeight: number): number => {
-		const tops = fragments.map((r) => r.top / scale).toSorted((a, b) => a - b);
+	/** 글 마디들이 놓인 줄의 수. 글 조각의 위쪽이 그 줄의 첫 조각보다 줄 높이의 절반 넘게 아래면 새 줄이다 */
+	const linesOf = (nodes: readonly Text[], lineHeight: number): number => {
+		const tops = nodes
+			.flatMap((node) => {
+				const range = document.createRange();
+				range.selectNodeContents(node);
+				return [...range.getClientRects()].filter((r) => r.width > 0 && r.height > 0).map((r) => r.top / scale);
+			})
+			.toSorted((a, b) => a - b);
 		let lines = 0;
 		let lineTop = Number.NEGATIVE_INFINITY;
 		for (const top of tops) {
@@ -186,8 +185,7 @@ const overflowsInPage = ({ w, h }: { w: number; h: number }): string | string[] 
 		const style = getComputedStyle(el);
 		const fontSize = Number.parseFloat(style.fontSize);
 		const lineHeight = style.lineHeight === 'normal' ? fontSize * 1.2 : Number.parseFloat(style.lineHeight);
-		const fragments = fragmentsOf(nodes);
-		const lines = linesOf(fragments, lineHeight);
+		const lines = linesOf(nodes, lineHeight);
 		const wide = el.scrollWidth > el.clientWidth + 1;
 		// 세로로 잘라 내는 상자(overflow-y 가 visible 이 아님)는 여유 없이 본다. 줄이 들 자리는 글이 시작하는 자리(위 안여백 아래)부터
 		// 잘라 내는 아래 가장자리까지이고, 줄마다 줄 높이와 글자 크기 가운데 큰 것이 들어야 한다(반올림에 1px). 위 안여백이 줄 자리를
@@ -196,14 +194,12 @@ const overflowsInPage = ({ w, h }: { w: number; h: number }): string | string[] 
 		const clips = style.overflowY !== 'visible';
 		const room = el.clientHeight - Number.parseFloat(style.paddingTop);
 		// 줄 높이가 normal 이면 그 값은 글꼴이 정해 어림할 수 없다(글자 40px 에 48px, 100px 에 119px 로 1.2 배보다 낮을 수 있다).
-		// 그래서 셈 대신 글 조각(글자 상자)이 잘라 내는 가장자리(안여백 상자의 위아래) 안에 드는지를 잰다. normal 의 줄은 글자 상자를
-		// 담으므로, 줄이 다 드는 상자의 글 조각은 늘 안에 든다(글자 100px 두 줄, 높이를 글에 맡긴 상자 238). 글꼴이 정한 줄보다 낮은
-		// 상자는 글 조각이 아래 가장자리를 넘어 걸린다(글자 48px 한 줄, 상자 50). 자리는 그 요소의 화면 배율(k)로 맞춘다
-		const box = el.getBoundingClientRect();
-		const k = el.offsetHeight > 0 ? box.height / el.offsetHeight : scale;
-		const clipTop = box.top + el.clientTop * k;
-		const clipBottom = clipTop + el.clientHeight * k;
-		const cut = fragments.some((r) => r.top < clipTop - k || r.bottom > clipBottom + k);
+		// 그래서 셈 대신 그 상자 안의 실제 내용 높이(scrollHeight. 아래 안여백까지 든다)를 잰다. normal 의 줄은 글자 상자를 담으므로
+		// 내용 높이가 곧 줄들의 높이다. 아래 안여백을 뺀 내용의 끝이 잘라 내는 아래 가장자리(clientHeight)를 넘으면 잘린다: 글꼴이
+		// 정한 줄보다 낮은 상자(글자 48px 한 줄, 상자 50 에 글 58)는 걸리고, 높이를 글에 맡긴 상자(글자 100px 두 줄, 238)는 든다.
+		// 레이아웃 값이라 상자를 돌려도(transform) 상자 안의 세로로 잰다
+		const paddingBottom = Number.parseFloat(style.paddingBottom);
+		const cut = el.scrollHeight - paddingBottom > el.clientHeight + 1;
 		const clipped = style.lineHeight === 'normal' ? cut : lines * Math.max(lineHeight, fontSize) > room + 1;
 		// 잘라 내지 않는 상자는 세로로 1px 넘게 넘치면 넘침이다. 다만 상자가 글의 줄 상자를 모두 담고(줄 수 × 줄 높이, 반올림에 1px)
 		// 넘친 것이 글자 크기의 절반 이하면 둔다: 줄 높이를 글자보다 좁게 잡은 제목은 글자의 상자가 마지막 줄 상자를 조금 넘을 뿐 잘리거나
