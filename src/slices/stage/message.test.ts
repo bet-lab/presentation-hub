@@ -599,6 +599,32 @@ describe('플레이어', () => {
 		expect(stylesheets()).toEqual([`${ORIGIN}${DEFAULT_THEME.css}`]);
 	});
 
+	it('새 세대의 테마를 건 load 를 칸이 틀린 더 새 load 가 그만두게 하면, 그리던 장면의 테마를 되돌린 뒤 거절로 답한다', async () => {
+		const timers = manualTimers();
+		const NEXT = '/g/fedcba9876543210';
+		const nextTheme = { ...DEFAULT_THEME, css: `${NEXT}/themes/default/theme-33333333.css`, fonts: [] };
+		const held = `${ORIGIN}${NEXT}/assets/a.css`;
+		const player = startFake(
+			{ [`${ORIGIN}${GEN}/scenes/a.js`]: fakeScene('a'), [`${ORIGIN}${NEXT}/scenes/a.js`]: fakeScene('a') },
+			(link) => (link.href === held ? new Promise<void>(() => {}) : Promise.resolve()),
+			{ fontLoaded: async () => {}, after: timers.after }
+		);
+		player.send(loadMessage(1, 'a', `${GEN}/scenes/a.js`, { theme: DEFAULT_THEME }));
+		await settle();
+		player.send(loadMessage(2, 'a', `${NEXT}/scenes/a.js`, { theme: nextTheme, css: [`${NEXT}/assets/a.css`] }));
+		await settle();
+		expect(themeStyles()).toEqual([{ href: `${ORIGIN}${nextTheme.css}`, theme: 'default' }]);
+		player.send(loadMessage(3, 'a', `${NEXT}/scenes/a.js`, { theme: { ...nextTheme, css: '/themes/default/t.css' } }));
+		await settle();
+		expect(player.replies).toEqual([
+			{ type: 'mounted', seq: 1, scene: 'a' },
+			{ type: 'failed', seq: 3, scene: 'a', message: 'load 메시지의 칸이 맞지 않다: theme.css' }
+		]);
+		expect(themeRootOf(player.root).textContent).toBe('a:제목');
+		expect(themeStyles()).toEqual([{ href: `${ORIGIN}${DEFAULT_THEME.css}`, theme: 'default' }]);
+		expect(stylesheets()).toEqual([`${ORIGIN}${DEFAULT_THEME.css}`]);
+	});
+
 	it('새 세대의 장면을 불러오지 못하면 그리던 장면도 앞 세대의 테마 스타일도 그대로 두고 failed 로 답한다', async () => {
 		const timers = manualTimers();
 		const NEXT = '/g/fedcba9876543210';

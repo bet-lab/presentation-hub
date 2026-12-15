@@ -285,10 +285,13 @@ export function createPlayer(o: PlayerOptions): Player {
 		}
 	};
 
+	/** 그리던 load 장면에 건 테마. 그리던 장면이 없거나 테마 없이 그렸으면 null */
+	const shownThemeFiles = (): ThemeFiles | null => (shown !== null && shownTheme instanceof ThemeFiles ? shownTheme : null);
+
 	/** 그리던 load 장면의 테마를 다시 건다. 그리던 장면이 없거나 테마 없이 그렸으면 할 일이 없다 */
 	const restoreShownTheme = async (signal: AbortSignal): Promise<void> => {
-		const theme = shownTheme;
-		if (shown === null || !(theme instanceof ThemeFiles)) return;
+		const theme = shownThemeFiles();
+		if (theme === null) return;
 		try {
 			await loadThemes.apply(theme.name, new ThemeLibrary([theme]), signal);
 		} catch (error) {
@@ -302,13 +305,22 @@ export function createPlayer(o: PlayerOptions): Player {
 		decks.open(message);
 	};
 
-	/** 번호를 읽었지만 받지 못한 메시지. 더 새 번호면 앞 일을 그만두게 하고 지금 덱을 없앤 뒤 그 번호에 거절로 답한다 */
+	/**
+	 * 번호를 읽었지만 받지 못한 메시지. 더 새 번호면 앞 일을 그만두게 하고 지금 덱을 없앤 뒤 그 번호에 거절로 답한다. 그만두게 한 load 가
+	 * 새 테마를 걸었을 수 있으므로, 그리던 load 장면을 테마로 그렸으면 그 테마를 다시 건 뒤 답한다(그 사이 더 새 일이 오면 답하지 않는다)
+	 */
 	const onRejected = (seq: LoadSeq, answer: PlayerReplyJson): void => {
 		if (latest !== null && !seq.isAfter(latest)) return;
 		latest = seq;
-		begin();
+		const { signal } = begin();
 		decks.forget();
-		reply(answer);
+		if (shownThemeFiles() === null) {
+			reply(answer);
+			return;
+		}
+		void restoreShownTheme(signal).then(() => {
+			if (!signal.aborted) reply(answer);
+		});
 	};
 
 	const onLoad = (load: Load): void => {
