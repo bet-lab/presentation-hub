@@ -8,6 +8,8 @@ import {
 	PreviewMediaMissing,
 	PreviewMediaUnreadable,
 	RenderFailed,
+	Returned,
+	Revisited,
 	RewindMismatch,
 	Rewound,
 	ScreensDiffer,
@@ -266,6 +268,32 @@ describe('sceneCheckJson', () => {
 		expect(messages[4]).toContain('세대에 이 장면이 없다');
 		expect(messages[5]).toContain(`media:${HASH_A}`);
 		expect(messages[6]).toContain('매체 메타가 깨졌다');
+	});
+
+	it('어긋난 화면의 글은 그 화면이 실제로 닿은 길을 말한다', () => {
+		const jumpedEnd = new Shot(END, new Jumped(), screen(5, 5, 5, 255));
+		const revisited = new Shot(END, new Revisited(), screen(6, 6, 6, 255));
+		const rewoundMiddle = new Shot(MIDDLE, new Rewound(), screen(7, 7, 7, 255));
+		const returned = new Shot(MIDDLE, new Returned(), screen(8, 8, 8, 255));
+		const json = sceneCheckJson(
+			[
+				new Checked(SceneName.of('paths'), [
+					path,
+					new ScreensDiffer(SMALL, new RewindMismatch(jumpedEnd, revisited, PixelCount.of(2))),
+					new ScreensDiffer(SMALL, new PathMismatch(rewoundMiddle, returned, PixelCount.of(3)))
+				])
+			],
+			new Map()
+		);
+		const [jumpedLine, revisitedLine, returnedLine] = json.failures.map((failure) => [failure.rule, failure.message]);
+		expect(jumpedLine?.[0]).toBe('path-mismatch');
+		expect(jumpedLine?.[1]).toContain('바로 건너뛴');
+		expect(revisitedLine?.[0]).toBe('rewind-mismatch');
+		expect(revisitedLine?.[1]).toMatch(/^진행도 1: .*다시 밟은 화면이 .*처음 밟았을 때와 다르다/);
+		expect(revisitedLine?.[1]).not.toContain('바로 건너뛴');
+		expect(returnedLine?.[0]).toBe('path-mismatch');
+		expect(returnedLine?.[1]).toMatch(/^진행도 0\.5: 이 진행도를 본 적 없이 .*돌아온 화면이/);
+		expect(returnedLine?.[1]).not.toContain('바로 건너뛴');
 	});
 
 	it('찾은 것이 없으면 ok 이고, 그려 보지 않은 장면은 skipped 에 실린다', () => {

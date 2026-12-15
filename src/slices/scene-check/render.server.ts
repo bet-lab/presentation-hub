@@ -1,15 +1,29 @@
 import type { BrowserContext, Page } from '@playwright/test';
-import { CanvasOverflow, Drawn, Jumped, RenderFailed, Rewound, Shot, Walked, type Rendering, type Route } from './check.model.ts';
+import {
+	CanvasOverflow,
+	Drawn,
+	Jumped,
+	RenderFailed,
+	Returned,
+	Revisited,
+	Rewound,
+	Shot,
+	Walked,
+	type Rendering,
+	type Route
+} from './check.model.ts';
 import { Detail, Progress, type Canvas } from './check.values.ts';
 import type { PngCodec } from './png.server.ts';
 
 // 캡처 문서를 Chrome 으로 열어 찍는다. 플레이어의 캡처 창구(window.__deck)로 정지 자리를 옮기고, 자리마다 화면을 찍고 넘침을 잰다.
 // Playwright 는 검사를 돌릴 때만 불러온다(openPainter 안의 import()). 서버가 불러오는 면에 들어가지 않는다.
 //
-// 찍는 길. 한 구간짜리 덱의 정지 자리 0·1·2 는 진행도 0·0.5·1 이다.
+// 찍는 길. 한 구간짜리 덱의 정지 자리 0·1·2 는 진행도 0·0.5·1 이다. 화면마다 닿은 길을 달고, 견줄 기준은 그 길이 정한다
+// (compare.decide.ts 의 referenceOf).
 // - 걷는 문서: 열어 선 0, 차례로 0.5, 1 을 찍는다(걸어서 처음 닿은 화면. 견줄 때의 기준이고 넘침도 여기서 잰다).
-//   그 뒤 0.5 와 0 으로 되감아 다시 찍는다.
-// - 건너뛰는 문서: 새 문서를 열어 0.5 를 거치지 않고 바로 1 로 가서 찍고, 거기서 바로 0 으로 되감아 찍는다.
+//   그 뒤 0.5 와 0 으로 되감아 다시 찍는다(Rewound).
+// - 건너뛰는 문서: 새 문서를 열어 0.5 를 거치지 않고 바로 1 로 가서 찍고(Jumped), 거기서 바로 0 으로 되감아 찍고(Rewound),
+//   다시 1 을 밟아 찍고(Revisited), 끝에서 처음으로 0.5 로 돌아와 찍는다(Returned). 이 문서는 0.5 를 그 전에 본 적이 없다.
 // 견주는 두 화면은 모두 같은 방법으로 찍는다: 문서 전체를 다시 그리게 한 뒤 찍는다. Chrome 의 합성기는 바뀐 곳만 다시 그려, 같은
 // 내용이라도 어떤 화면에서 왔는지에 따라 가장자리 화소가 달라질 수 있다. 다시 그리게 하면 화면이 지금의 DOM 과 스타일만으로 정해져,
 // 같은 엔진 안에서 화소 하나까지 같은지를 물을 수 있다.
@@ -191,6 +205,10 @@ async function draw(context: BrowserContext, url: string, canvas: Canvas, codec:
 	await shoot(jump, END, new Jumped());
 	await settle(jump, 0);
 	await shoot(jump, START, new Rewound());
+	await settle(jump, 2);
+	await shoot(jump, END, new Revisited());
+	await settle(jump, 1);
+	await shoot(jump, MIDDLE, new Returned());
 	await jump.close();
 
 	if (problems.length > 0) throw new Error([...new Set(problems)].join('; '));

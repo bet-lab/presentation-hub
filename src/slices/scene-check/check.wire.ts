@@ -4,14 +4,19 @@
 import {
 	CanvasOverflow,
 	Checked,
+	Jumped,
 	NotDrawable,
 	PathMismatch,
 	PreviewMediaMissing,
 	PreviewMediaUnreadable,
 	RenderFailed,
+	Returned,
+	Revisited,
 	RewindMismatch,
+	Rewound,
 	ScreensDiffer,
 	Skipped,
+	Walked,
 	type Finding,
 	type Mismatch,
 	type SceneResult
@@ -268,16 +273,26 @@ const mismatchRule = (mismatch: Mismatch): string => {
 	return unreachable;
 };
 
+const REWIND_RULE = '장면은 같은 진행도에서 늘 같은 화면을 그린다';
+const PATH_RULE = '화면은 지나온 길이 아니라 지금 진행도로만 정해진다';
+
+/** 어긋난 화면이 닿은 길과 견준 기준을 말한다. 찍은 길(render.server.ts)이 화면마다 단 길을 그대로 읽는다 */
 const mismatchMessage = (mismatch: Mismatch): string => {
 	const at = `진행도 ${mismatch.shot.progress.value}`;
 	const count = `다른 화소 ${mismatch.differing.value}개`;
-	if (mismatch instanceof RewindMismatch) {
-		return `${at}: 다른 진행도를 거친 뒤 다시 그린 화면이 처음 닿았을 때와 다르다(${count}). 장면은 같은 진행도에서 늘 같은 화면을 그린다`;
+	const route = mismatch.shot.route;
+	if (route instanceof Rewound) return `${at}: 다른 진행도를 거친 뒤 다시 그린 화면이 처음 닿았을 때와 다르다(${count}). ${REWIND_RULE}`;
+	if (route instanceof Revisited) {
+		return `${at}: 같은 문서에서 다른 진행도를 거쳐 이 진행도를 다시 밟은 화면이 처음 밟았을 때와 다르다(${count}). ${REWIND_RULE}`;
 	}
-	if (mismatch instanceof PathMismatch) {
-		return `${at}: 사이의 진행도를 거치지 않고 바로 건너뛴 화면이 차례로 걸어서 닿은 화면과 다르다(${count}). 화면은 지나온 길이 아니라 지금 진행도로만 정해진다`;
+	if (route instanceof Jumped) {
+		return `${at}: 사이의 진행도를 거치지 않고 바로 건너뛴 화면이 차례로 걸어서 닿은 화면과 다르다(${count}). ${PATH_RULE}`;
 	}
-	const unreachable: never = mismatch;
+	if (route instanceof Returned) {
+		return `${at}: 이 진행도를 본 적 없이 더 뒤의 진행도에서 처음 돌아온 화면이, 이 진행도를 본 뒤 더 뒤에서 되감아 온 화면과 다르다(${count}). ${PATH_RULE}`;
+	}
+	if (route instanceof Walked) throw new Error('걸어서 닿은 화면은 기준이다. 어긋난 화면이 아니다');
+	const unreachable: never = route;
 	return unreachable;
 };
 

@@ -96,14 +96,15 @@ async function keepImages(output: string): Promise<Kept[]> {
 }
 
 /**
- * 그려 보면 걸리는 내용. 시험용 내용의 복사본에 위반 장면 넷(rewind-break, overflow, path-break, missing-media)을 넣고,
+ * 그려 보면 걸리는 내용. 시험용 내용의 복사본에 위반 장면(rewind-break, overflow, path-break, missing-media, return-middle,
+ * revisit-end)을 넣고,
  * media-card 가 가리키는 그림의 바이트를 그림이 아닌 것으로 바꾸고, lerp-card 와 css-motion 의 미리보기를 틀린 값으로 바꾸고,
  * sample-card 에 타입 오류를 심는다(빌드는 타입을 보지 않는다)
  */
 const bad = once(async () => {
 	const content = await copyFixtureContent();
 	cleanups.push(content.cleanup);
-	for (const scene of ['rewind-break', 'overflow', 'path-break', 'missing-media']) {
+	for (const scene of ['rewind-break', 'overflow', 'path-break', 'missing-media', 'return-middle', 'revisit-end']) {
 		await addFixtureScene(content.root, `bad-scenes/${scene}`);
 	}
 	await writeFile(join(content.root, 'media/objects', PROBE_HEX.slice(0, 2), PROBE_HEX), '그림이 아니다\n');
@@ -297,6 +298,20 @@ test.describe('pnpm check:scenes', () => {
 		const found = of(failuresOf(ran.output), 'path-break');
 		expect(found.map((failure) => [failure.rule, failure.canvas, failure.message.split(':')[0]])).toEqual(
 			CANVASES.map((canvas) => ['path-mismatch', canvas, '진행도 1'])
+		);
+	});
+
+	test('끝으로 건너뛴 뒤 처음 돌아온 가운데가 다르면 path-mismatch, 같은 문서에서 끝을 다시 밟은 화면이 다르면 rewind-mismatch', async () => {
+		const ran = await badScenes();
+		const failures = failuresOf(ran.output);
+		// 가운데를 본 적 없이 끝에서 돌아온 가운데 화면만 다르다. 처음과 끝의 화면은 길과 상관없다
+		expect(of(failures, 'return-middle').map((failure) => [failure.rule, failure.canvas, failure.message.split(':')[0]])).toEqual(
+			CANVASES.map((canvas) => ['path-mismatch', canvas, '진행도 0.5'])
+		);
+		for (const failure of of(failures, 'return-middle')) expect(failure.message).not.toContain('바로 건너뛴');
+		// 끝을 처음 밟은 화면은 어느 길로 왔든 같고, 같은 문서에서 끝을 다시 밟은 화면만 다르다
+		expect(of(failures, 'revisit-end').map((failure) => [failure.rule, failure.canvas, failure.message.split(':')[0]])).toEqual(
+			CANVASES.map((canvas) => ['rewind-mismatch', canvas, '진행도 1'])
 		);
 	});
 
