@@ -92,7 +92,7 @@ type Input = { progress: number; time: number; props: Readonly<Record<string, un
 
 /** props.title 을 <p> 로 그리고, 받은 입력과 그때 테마 뿌리의 data-theme 을 적는다. update 는 받은 입력을 updates 에 적고 같은 <p> 를 고친다 */
 const fakeScene = (label: string, log: unknown[] = [], updates: unknown[] = []) => ({
-	scene: { id: label },
+	scene: { id: label, version: 1 },
 	configureMedia: () => {},
 	mount: (target: HTMLElement, input: Input) => {
 		const title = input.props.title;
@@ -1011,7 +1011,7 @@ describe('key: 정지 자리 건너뛰기', () => {
 
 /** a 와 같지만 update 가 updated() 가 돌려준 것을 돌려준다(약속을 쥐거나 던지게 한다) */
 const updatingScene = (updated: () => void | Promise<void>, mounts: unknown[] = []) => ({
-	scene: { id: 'a' },
+	scene: { id: 'a', version: 1 },
 	configureMedia: () => {},
 	mount: (target: HTMLElement, input: Input) => {
 		mounts.push(input);

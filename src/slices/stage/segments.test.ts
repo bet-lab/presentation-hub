@@ -66,7 +66,7 @@ type Log = { mounts: { label: string; input: Input }[]; updates: { label: string
 
 /** props.title 을 <p> 로 그리고 mount·update·destroy 를 적는다. ready 가 주면 그 장면의 n 번째 mount 의 준비 약속이다 */
 const fakeScene = (label: string, log: Log, ready: (label: string, nth: number) => Promise<void> | undefined) => ({
-	scene: { id: label },
+	scene: { id: label, version: 1 },
 	configureMedia: () => {},
 	mount: (target: HTMLElement, input: Input) => {
 		log.mounts.push({ label, input });
@@ -427,6 +427,103 @@ describe('엔진은 받은 값을 고치지 않는다', () => {
 		expect(frozen).toEqual(snapshot);
 		// 장면에 넘긴 props 는 그 구간의 props 와 같은 값이다
 		expect(h.mounts.find((m) => m.label === 'b')?.input.props).toEqual({ title: '구간1' });
+	});
+});
+
+/** 가짜 장면 모듈의 scene 만 바꾼다(장면 판과 migrate) */
+const withScene = (real: unknown, scene: Record<string, unknown>): unknown =>
+	typeof real === 'object' && real !== null ? { ...real, scene } : real;
+
+/** 판 2 의 장면. migrate 는 title 끝에 「(옮김)」 을 붙이고, 부른 장면과 from 을 migrations 에 적는다 */
+const version2 = (label: string, migrations: unknown[][]) => ({
+	id: label,
+	version: 2,
+	migrate: (props: Record<string, unknown>, from: number) => {
+		migrations.push([label, from]);
+		return { title: `${String(props.title)}(옮김)` };
+	}
+});
+
+describe('장면 판 옮기기', () => {
+	it('판이 낮은 구간은 옮긴 props 로 mount·update 한다. 구간을 띄운 동안 한 번만 옮긴다', async () => {
+		const migrations: unknown[][] = [];
+		const timeline = structuredClone(FOUR);
+		const h = start({ timeline, chunk: (id, real) => (id === 'b' ? Promise.resolve(withScene(real, version2('b', migrations))) : undefined) });
+		h.send(deckMessage(1, 1));
+		await flush();
+		expect(h.replies).toEqual([{ type: 'stop', seq: 1, at: 1 }]);
+		expect(h.mounts.find((m) => m.label === 'b')?.input.props).toEqual({ title: '구간1(옮김)' });
+		expect(visibleText(h.root)).toEqual(['b:구간1(옮김)']);
+		// 같은 구간 안에서 옮기면 update 도 옮긴 props 다
+		h.send(key('ArrowRight'));
+		await flush();
+		expect(h.replies.at(-1)).toEqual({ type: 'stop', seq: 1, at: 2 });
+		expect(h.updates.map((u) => [u.label, u.input.progress, u.input.props])).toEqual([['b', 0.75, { title: '구간1(옮김)' }]]);
+		expect(migrations).toEqual([['b', 1]]);
+		// 받은 덱의 props 는 그대로다
+		expect(timeline.segments[1]?.props).toEqual({ title: '구간1' });
+		expect(timeline.segments[1]?.sceneVersion).toBe(1);
+	});
+
+	it('옮긴 구간도 편 덱의 입력이 같으면 다시 update 하지 않는다', async () => {
+		const migrations: unknown[][] = [];
+		const h = start({
+			chunk: (id, real) => (id === 'b' || id === 'c' ? Promise.resolve(withScene(real, version2(id, migrations))) : undefined)
+		});
+		// 정지 자리 1·2 는 구간 1(b). 다음 구간 2(c)도 판을 옮겨 띄운다
+		h.send(deckMessage(1, 1));
+		await flush();
+		h.send(key('ArrowRight'));
+		await flush();
+		h.send(key('ArrowLeft'));
+		await flush();
+		expect(h.replies).toEqual([
+			{ type: 'stop', seq: 1, at: 1 },
+			{ type: 'stop', seq: 1, at: 2 },
+			{ type: 'stop', seq: 1, at: 1 }
+		]);
+		// 입력이 바뀐 지금 구간 b 만 update 한다. 입력이 같은 c 는 옮긴 props 와 편 덱의 props 가 달라도 다시 그리지 않는다
+		expect(h.updates.map((u) => u.label)).toEqual(['b', 'b']);
+		expect(h.mounts.find((m) => m.label === 'c')?.input.props).toEqual({ title: '구간2(옮김)' });
+		expect(migrations.sort()).toEqual([
+			['b', 1],
+			['c', 1]
+		]);
+	});
+
+	it('옮기지 못한 구간만 까닭을 적은 상자로 그리고 다른 구간은 그대로다. 그 자리의 답은 stop 이다', async () => {
+		const timeline = structuredClone(FOUR);
+		const c = timeline.segments[2];
+		if (c === undefined) throw new Error('구간 2 가 없다');
+		// 구간 2(c)는 장면(판 1)보다 새 판(3)으로 만들었다
+		c.sceneVersion = 3;
+		const h = start({
+			timeline,
+			// 구간 1(b)의 장면은 판 2 인데 옮기는 함수가 없다
+			chunk: (id, real) => (id === 'b' ? Promise.resolve(withScene(real, { id: 'b', version: 2 })) : undefined)
+		});
+		h.send(deckMessage(1, 1));
+		await flush();
+		expect(h.replies).toEqual([{ type: 'stop', seq: 1, at: 1 }]);
+		// 앞 구간 a 는 장면으로 띄운다. 지금 구간 b 와 다음 구간 c 는 상자다
+		expect(h.mounts.map((m) => m.label)).toEqual(['a']);
+		const box = (id: string): HTMLElement | null => h.root.querySelector(`.ph-stage > .ph-theme > [data-unmigrated-scene="${id}"]`);
+		expect(box('b')?.textContent).toMatch(/장면 b.*그리지 못했습니다.*판\(2\).*판\(1\).*migrate.*없다/s);
+		expect(box('c')?.textContent).toMatch(/장면 c.*그리지 못했습니다.*scene-version-newer.*판\(3\).*판\(1\)/s);
+		expect(visibleText(h.root)).toEqual([box('b')?.textContent]);
+		expect(h.root.querySelector('[data-missing-scene]')).toBeNull();
+	});
+
+	it('옮기지 못한 구간의 상자는 없는 장면의 상자와 같은 자리에 같은 모양이다', async () => {
+		const withoutA = Object.fromEntries(Object.entries(SCENES).filter(([id]) => id !== 'a'));
+		const h = start({ chunk: (id, real) => (id === 'b' ? Promise.resolve(withScene(real, { id: 'b', version: 2 })) : undefined) });
+		h.send(deckMessage(1, 1, withoutA));
+		await flush();
+		expect(h.replies).toEqual([{ type: 'stop', seq: 1, at: 1 }]);
+		const missing = h.root.querySelector<HTMLElement>('.ph-stage > .ph-theme > [data-missing-scene="a"]');
+		const unmigrated = h.root.querySelector<HTMLElement>('.ph-stage > .ph-theme > [data-unmigrated-scene="b"]');
+		expect(missing).not.toBeNull();
+		expect(unmigrated?.style.cssText).toBe(missing?.style.cssText);
 	});
 });
 

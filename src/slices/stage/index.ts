@@ -1,7 +1,8 @@
 // 브라우저에 실릴 수 있는 면. 세대의 플레이어 문서와 구운 셸이 장면을 mount 하는 길이다. 허브 화면의 메시지를 읽는 함수와
 // 플레이어가 받는 키는 계약 시험(tests/contract/player-messages.test.ts)이 보내는 쪽과 견주도록 드러낸다.
 // timeline 과 잇는 포트의 꼴과, deck 메시지의 값을 덱을 펴는 함수에 넘길 꼴로 읽고 편 덱을 읽는 함수는 계약 시험
-// (tests/contract/stage-ports.test.ts)이 timeline 과 견주도록 드러낸다.
+// (tests/contract/stage-ports.test.ts)이 timeline 과 견주도록 드러낸다. 편 덱의 구간을 장면 판으로 옮기는 함수는 덱을 쓰는 쪽이
+// 옮긴 결과를 파일에 쓸 수 있게 드러낸다.
 export type { Mount, SceneInput } from '@presentation-hub/scene-kit/core';
 export type { BootJson } from './boot.wire.ts';
 export { readExpanderInput, readPlan } from './deck-plan.wire.ts';
@@ -18,6 +19,7 @@ export type {
 } from './message.wire.ts';
 export { PLAYER_KEYS, readHubMessage } from './message.wire.ts';
 export { bakedMediaResolver, hubMediaResolver } from './media.client.ts';
+export { migrateSegment, type MigratedJson, type MigrateErrorJson } from './migrate.client.ts';
 export { mountSceneModule, type MountedSceneModule } from './mount.client.ts';
 export { startPlayer } from './player.client.ts';
 export type {
@@ -27,6 +29,7 @@ export type {
 	JsonValue,
 	MoveProgress,
 	SceneMetaListJson,
+	SegmentPlanJson,
 	TimelineJson,
 	TimelineRejectedJson
 } from './ports.ts';

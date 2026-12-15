@@ -1,6 +1,6 @@
 import { holdMotions, type Motions } from './animations.client.ts';
 import { Detail, ThemeName, type FontTimeout } from './deck.values.ts';
-import { InvalidValue } from './scene-input.values.ts';
+import { InvalidValue, SceneProps } from './scene-input.values.ts';
 import { moveStop, stopAt } from './deck.decide.ts';
 import { NoTheme, PlanRejected, type DeckMessage, type DeckPlan, type StopMove, type ThemeChange } from './deck.model.ts';
 import { readExpanderInput, readPlan } from './deck-plan.wire.ts';
@@ -16,6 +16,7 @@ import {
 	stopJson,
 	type PlayerReplyJson
 } from './message.wire.ts';
+import { migrateSegment } from './migrate.client.ts';
 import { createStageFrame, mountSceneModule, type MountedSceneModule, type ViewSource } from './mount.client.ts';
 import { answerSettle, detachLinks, prepareScene, removePlaced, sameSceneOrThrow, type Placed, type Prepared } from './place.client.ts';
 import type { Readiness } from './ready.client.ts';
@@ -29,6 +30,7 @@ import { createThemeStyles } from './theme.client.ts';
 // 프레임 하나는 구간 셋(지금 구간과 그 앞뒤, 전환 중이면 나가는 구간)으로 그린다. 구간마다 무대 틀(.ph-stage > .ph-theme)이 하나이고,
 // 보이는 구간은 하나다(segment.decide.ts 의 visibility). 같은 deck 과 같은 테마에서 남는 구간은 다시 올리지 않고 update 하며, 셋 밖의
 // 구간은 destroy 한다. 진행도는 timeline 의 진행도 포트로 얻는다. 장면이 deck 메시지에 없는 구간은 장면 id 를 적은 상자로 그린다.
+// 구간을 올릴 때 그 구간의 props 를 장면 판으로 한 번 옮기고(migrate.client.ts), 옮기지 못한 구간은 까닭을 적은 상자로 그린다.
 // 지금 구간을 불러오는 대로 화면을 바꿔 보이고, 새로 드는 앞뒤 구간은 그 뒤 불러오는 대로 숨겨 올린다 → 구간마다 장면의 약속이 끝나면
 // 무대의 CSS 움직임을 그 구간의 시각에 맞춘다 → 그 이동의 준비됨(settle)을 이 프레임의 모든 구간(앞뒤 구간의 불러오기와 올리기, 아직
 // 끝나지 않은 남은 구간의 약속 포함)에 걸어 기다린다 → 답한다의 차례다. 어느 구간이든 실패하면 stop-failed 이고 화면은 그 구간만
@@ -80,10 +82,11 @@ type CurrentDeck = {
 	readonly theme: ThemeName;
 };
 /**
- * 띄운 구간 하나. drawn 은 마지막으로 그린 일(mount 나 update)의 약속이고, held 는 그 약속 뒤에 살아 있는 일이 움직임을 맞췄는지다.
- * 맞추지 못한 채 남은 구간(그 일이 그만둬졌다)은 다음 이동이 그 약속을 다시 기다려 맞춘다
+ * 띄운 구간 하나. input 은 마지막으로 그린 편 덱의 입력이고(다시 그릴지 가를 때 견준다), props 는 장면 판으로 옮긴 props 다(올릴 때
+ * 한 번 옮기고, 장면에 넘기는 입력은 늘 이 props 를 쓴다). drawn 은 마지막으로 그린 일(mount 나 update)의 약속이고, held 는 그 약속
+ * 뒤에 살아 있는 일이 움직임을 맞췄는지다. 맞추지 못한 채 남은 구간(그 일이 그만둬졌다)은 다음 이동이 그 약속을 다시 기다려 맞춘다
  */
-type Segment = { readonly placed: Placed; input: StageInput; drawn: Promise<unknown>; held: boolean };
+type Segment = { readonly placed: Placed; input: StageInput; readonly props: SceneProps; drawn: Promise<unknown>; held: boolean };
 /** 화면에 띄운 구간들과 그것이 선 곳(deck, 건 테마). 구간 번호마다 하나다 */
 type Screen = { readonly message: DeckMessage; readonly theme: ThemeName | NoTheme; readonly segments: Map<number, Segment> };
 /**
@@ -97,26 +100,46 @@ const sameTheme = (a: ThemeName | NoTheme, b: ThemeName | NoTheme): boolean =>
 const sameInput = (a: StageInput, b: StageInput): boolean => JSON.stringify(sceneInputJson(a)) === JSON.stringify(sceneInputJson(b));
 
 /**
- * 장면이 deck 메시지에 없는 구간에 놓는 상자. 장면 id 를 적는다. update 할 것이 없고, destroy 하면 상자를 뗀다
+ * 장면을 그리지 못한 구간에 장면 대신 놓는 상자. 제목 줄과, 있으면 그 아래 작은 글의 까닭 줄을 적는다. 상자의 종류는 attribute
+ * (data-*)에 장면 id 로 단다. update 할 것이 없고, destroy 하면 상자를 뗀다
  */
-const missingBox = (target: HTMLElement, id: string): MountedSceneModule => {
+const sceneBox = (target: HTMLElement, attribute: string, id: string, heading: string, detail: string | null): MountedSceneModule => {
 	const doc = target.ownerDocument;
 	const box = doc.createElement('div');
-	box.dataset.missingScene = id;
+	const line = (text: string, font: string): void => {
+		const p = doc.createElement('p');
+		p.style.margin = '0';
+		p.style.font = font;
+		p.textContent = text;
+		box.append(p);
+	};
+	box.setAttribute(attribute, id);
 	box.style.position = 'absolute';
 	box.style.inset = '48px';
 	box.style.display = 'flex';
+	box.style.flexDirection = 'column';
 	box.style.alignItems = 'center';
 	box.style.justifyContent = 'center';
+	box.style.gap = '12px';
+	box.style.padding = '48px';
 	box.style.boxSizing = 'border-box';
 	box.style.border = '2px dashed #9ca3af';
 	box.style.color = '#4b5563';
 	box.style.background = '#f9fafb';
-	box.style.font = '600 32px/1.4 system-ui, sans-serif';
-	box.textContent = `장면 ${id} 가 없습니다`;
+	box.style.textAlign = 'center';
+	line(heading, '600 32px/1.4 system-ui, sans-serif');
+	if (detail !== null) line(detail, '400 22px/1.5 system-ui, sans-serif');
 	target.append(box);
 	return { update: () => {}, destroy: () => box.remove() };
 };
+
+/** 장면이 deck 메시지에 없는 구간의 상자. 장면 id 를 적는다 */
+const missingBox = (target: HTMLElement, id: string): MountedSceneModule =>
+	sceneBox(target, 'data-missing-scene', id, `장면 ${id} 가 없습니다`, null);
+
+/** 장면 판으로 props 를 옮기지 못한 구간의 상자. 장면 id 와 옮기지 못한 까닭을 적는다 */
+const unmigratedBox = (target: HTMLElement, id: string, reason: string): MountedSceneModule =>
+	sceneBox(target, 'data-unmigrated-scene', id, `장면 ${id} 를 그리지 못했습니다`, reason);
 
 export function createDeckPlayer(o: DeckPlayerOptions): DeckPlayer {
 	const doc = o.root.ownerDocument;
@@ -179,18 +202,41 @@ export function createDeckPlayer(o: DeckPlayerOptions): DeckPlayer {
 		detachLinks(fresh.prepared.links);
 	};
 
-	/** 이 구간을 이 프레임에 올린다. mount 가 던지면 무대 틀과 스타일을 거두고 던진다 */
-	const mount = (draw: SegmentDraw, fresh: Prepared | string, theme: ThemeName | NoTheme): Segment => {
+	/** 장면 모듈의 판으로 구간의 props 를 옮긴다. 편 덱(timeline)의 그 구간을 받은 그대로 넘긴다. 옮기지 못하면 그 까닭을 돌려준다 */
+	const migrated = (module: Prepared['module'], draw: SegmentDraw, timeline: TimelineJson): SceneProps | { error: string } => {
+		const planned = timeline.segments[draw.segment.index.value];
+		if (planned === undefined) return { error: `편 덱에 구간 ${draw.segment.index.value} 이 없다` };
+		const result = migrateSegment(module, planned);
+		if ('error' in result) return result;
+		const props = SceneProps.parse(result.props);
+		return props instanceof InvalidValue ? { error: '옮긴 props 가 객체가 아니다' } : props;
+	};
+
+	/**
+	 * 이 구간을 이 프레임에 올린다. 장면을 올리기 전에 그 구간의 props 를 장면 판으로 옮기고, 옮긴 props 로 mount 한다. 옮기지 못하면
+	 * 장면을 올리지 않고(스타일도 뗀다) 까닭을 적은 상자를 놓는다. mount 가 던지면 무대 틀과 스타일을 거두고 던진다
+	 */
+	const mount = (draw: SegmentDraw, fresh: Prepared | string, theme: ThemeName | NoTheme, timeline: TimelineJson): Segment => {
+		const props = typeof fresh === 'string' ? draw.input.props : migrated(fresh.module, draw, timeline);
 		const frame = createStageFrame(o.root, o.view, draw.input.canvas, theme);
 		frame.setVisibility(draw.visibility);
-		if (typeof fresh === 'string') {
-			return { placed: { mounted: missingBox(frame.target, fresh), frame, links: [] }, input: draw.input, drawn: Promise.resolve(), held: false };
+		const boxed = (mounted: MountedSceneModule): Segment => ({
+			placed: { mounted, frame, links: [] },
+			input: draw.input,
+			props: draw.input.props,
+			drawn: Promise.resolve(),
+			held: false
+		});
+		if (typeof fresh === 'string') return boxed(missingBox(frame.target, fresh));
+		if (!(props instanceof SceneProps)) {
+			detachLinks(fresh.links);
+			return boxed(unmigratedBox(frame.target, draw.segment.scene.text, props.error));
 		}
 		try {
-			const mounted = mountSceneModule(frame.target, fresh.module, sceneInputJson(draw.input), o.resolver, (m) =>
+			const mounted = mountSceneModule(frame.target, fresh.module, sceneInputJson(draw.input.withProps(props)), o.resolver, (m) =>
 				sameSceneOrThrow(m, draw.segment.scene)
 			);
-			return { placed: { mounted, frame, links: fresh.links }, input: draw.input, drawn: Promise.resolve(mounted.ready), held: false };
+			return { placed: { mounted, frame, links: fresh.links }, input: draw.input, props, drawn: Promise.resolve(mounted.ready), held: false };
 		} catch (error) {
 			frame.remove();
 			detachLinks(fresh.links);
@@ -216,7 +262,11 @@ export function createDeckPlayer(o: DeckPlayerOptions): DeckPlayer {
 		segment.placed.frame.setVisibility(draw.visibility);
 		if (force || !sameInput(segment.input, draw.input)) {
 			// 처음 그리기를 기다리던 일은 다음 key 가 그만두게 했을 수 있다. 그 약속과 이번 update 의 약속을 함께 기다린다
-			const drawn = Promise.all([segment.placed.mounted.ready, segment.placed.mounted.update(sceneInputJson(draw.input))]);
+			// 견주는 것은 편 덱의 입력이고, 장면에 넘기는 것은 올릴 때 옮긴 props 다
+			const drawn = Promise.all([
+				segment.placed.mounted.ready,
+				segment.placed.mounted.update(sceneInputJson(draw.input.withProps(segment.props)))
+			]);
 			segment.input = draw.input;
 			segment.drawn = drawn;
 			segment.held = false;
@@ -232,7 +282,14 @@ export function createDeckPlayer(o: DeckPlayerOptions): DeckPlayer {
 	 * 새로 드는 앞뒤 구간을 불러오는 대로 숨겨 올리고 그 준비를 기다린다. 이 약속 전체를 그 이동의 settle 이 기다린다. 불러오지 못하거나,
 	 * 올리다 던지거나, 준비 약속이 거절되면 그 구간을 거두고 그 구간의 까닭으로 거절한다. 그만둔 일이면 올리지 않고 스타일도 남기지 않는다
 	 */
-	const loadNeighbor = async (target: Screen, draw: SegmentDraw, loading: Promise<Fresh>, theme: ThemeName | NoTheme, signal: AbortSignal): Promise<void> => {
+	const loadNeighbor = async (
+		target: Screen,
+		draw: SegmentDraw,
+		loading: Promise<Fresh>,
+		theme: ThemeName | NoTheme,
+		timeline: TimelineJson,
+		signal: AbortSignal
+	): Promise<void> => {
 		const index = draw.segment.index.value;
 		const fresh = await loading;
 		if (fresh === null || signal.aborted || screen !== target || target.segments.has(index)) {
@@ -243,7 +300,7 @@ export function createDeckPlayer(o: DeckPlayerOptions): DeckPlayer {
 		if ('prepared' in fresh) fresh.claim();
 		let segment: Segment;
 		try {
-			segment = mount(draw, 'prepared' in fresh ? fresh.prepared : fresh.missing, theme);
+			segment = mount(draw, 'prepared' in fresh ? fresh.prepared : fresh.missing, theme, timeline);
 		} catch (error) {
 			throw neighborError(draw, error);
 		}
@@ -337,7 +394,7 @@ export function createDeckPlayer(o: DeckPlayerOptions): DeckPlayer {
 			} else {
 				if (currentFresh === null) throw new RangeError(`정지 자리 ${at.value} 의 구간을 불러오지 못했다`);
 				if ('prepared' in currentFresh) currentFresh.claim();
-				shown = mount(currentDraw, 'prepared' in currentFresh ? currentFresh.prepared : currentFresh.missing, theme);
+				shown = mount(currentDraw, 'prepared' in currentFresh ? currentFresh.prepared : currentFresh.missing, theme, current.timeline);
 				target.segments.set(currentIndex, shown);
 			}
 			currentReady = old === undefined ? settleSegment(shown, signal) : redrawSegment(old, currentDraw, signal, true);
@@ -366,7 +423,7 @@ export function createDeckPlayer(o: DeckPlayerOptions): DeckPlayer {
 			const old = target.segments.get(index);
 			const loading = loads.get(index);
 			if (old !== undefined) pendings.push(redrawNeighbor(old, draw, signal));
-			else if (loading !== undefined) pendings.push(loadNeighbor(target, draw, loading, theme, signal));
+			else if (loading !== undefined) pendings.push(loadNeighbor(target, draw, loading, theme, current.timeline, signal));
 		}
 		const placed = shown;
 		const result = await o.readiness.settle(job.move, pendings);

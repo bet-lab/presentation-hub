@@ -53,6 +53,21 @@ export class Hidden {
 	declare private readonly nominal: void;
 }
 
+/** 구간을 만든 장면 판이 지금 장면의 판과 같다. props 를 그대로 쓴다 */
+export class SameVersion {
+	declare private readonly nominal: void;
+}
+
+/** 구간을 만든 장면 판이 지금 장면의 판보다 낮다. 장면의 migrate 로 props 를 옮긴다 */
+export class OlderVersion {
+	declare private readonly nominal: void;
+}
+
+/** 구간을 만든 장면 판이 지금 장면의 판보다 높다. 옮길 길이 없어 그 구간을 그리지 못한다 */
+export class NewerVersion {
+	declare private readonly nominal: void;
+}
+
 /** 한 프레임에서 띄울 구간 하나와 그 구간에 줄 입력, 보일지 */
 export class SegmentDraw {
 	declare private readonly nominal: void;

@@ -37,6 +37,16 @@ export class SceneName {
 	}
 }
 
+/** 장면의 판(defineScene 의 version)과, 구간을 만든 장면 판(덱의 sceneVersion). 1 이상의 정수다 */
+export class SceneVersion {
+	declare private readonly nominal: void;
+	private constructor(readonly value: number) {}
+
+	static parse(raw: unknown): SceneVersion | InvalidValue {
+		return typeof raw === 'number' && Number.isSafeInteger(raw) && raw >= 1 ? new SceneVersion(raw) : new InvalidValue();
+	}
+}
+
 // 세대의 파일 주소: /g/<세대 id>/<세대 폴더 안의 경로>
 const GENERATION_PATH = /^\/g\/[0-9a-f]{16}\/[^?#]+$/;
 

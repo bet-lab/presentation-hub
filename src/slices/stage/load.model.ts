@@ -26,6 +26,11 @@ export class StageInput {
 		readonly seed: Seed,
 		readonly canvas: LogicalCanvas
 	) {}
+
+	/** props 만 바꾼 입력(장면 판을 옮긴 props 를 장면에 넘길 때) */
+	withProps(props: SceneProps): StageInput {
+		return new StageInput(this.progress, this.time, props, this.phase, this.mode, this.seed, this.canvas);
+	}
 }
 
 /** 답을 보낼 곳: 그 load 의 번호와 장면 */

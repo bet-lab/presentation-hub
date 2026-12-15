@@ -9,7 +9,7 @@ import { SegmentPlan } from './segment.model.ts';
 
 // ---------- 덱을 펴는 함수에 넘길 값 ----------
 
-type Json = string | number | boolean | null | Json[] | { [key: string]: Json };
+export type Json = string | number | boolean | null | Json[] | { [key: string]: Json };
 type FieldJson =
 	| { kind: 'text'; label: string }
 	| { kind: 'media'; label: string; pixels: boolean }
@@ -60,6 +60,9 @@ function isJson(raw: unknown, path: Set<object>): raw is Json {
 	}
 }
 
+/** JSON 값인지 본다(유한한 수, 평범한 객체와 배열, 고리 없음, 겹침 한도 안). 장면의 migrate 가 돌려준 값도 이것으로 본다 */
+export const isJsonValue = (raw: unknown): raw is Json => isJson(raw, new Set());
+
 const isText = (raw: Json): raw is string => typeof raw === 'string';
 const isNumber = (raw: Json): raw is number => typeof raw === 'number';
 const isRecord = (raw: Json): raw is { [key: string]: Json } => typeof raw === 'object' && raw !== null && !Array.isArray(raw);
@@ -106,8 +109,8 @@ const isSceneMetaList = (raw: { [key: string]: Json }): raw is { scenes: SceneMe
  */
 export function readExpanderInput(deck: unknown, sceneMetas: unknown): ExpanderInputJson | PlanRejected {
 	const rejected = (why: string): PlanRejected => new PlanRejected(Detail.of(`덱을 펴지 못했다: ${why}`));
-	if (!isJson(deck, new Set())) return rejected('deck 이 JSON 값이 아니다');
-	if (!isJson(sceneMetas, new Set())) return rejected('sceneMetas 가 JSON 값이 아니다');
+	if (!isJsonValue(deck)) return rejected('deck 이 JSON 값이 아니다');
+	if (!isJsonValue(sceneMetas)) return rejected('sceneMetas 가 JSON 값이 아니다');
 	if (!isRecord(sceneMetas) || !Array.isArray(sceneMetas.scenes)) return rejected('sceneMetas 가 장면 메타 목록({ scenes: [...] })이 아니다');
 	if (!isSceneMetaList(sceneMetas)) {
 		const wrong = sceneMetas.scenes.findIndex((scene) => !isSceneMeta(scene));
