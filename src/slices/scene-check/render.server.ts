@@ -56,7 +56,7 @@ const settleInPage = async (at: number | null): Promise<number | string> => {
  * 문서 안에서 돈다. 출처를 가진 그림(<img>)이 아직 받는 중이면 null, 모두 끝났으면 받았지만 그리지 못하는 그림(폭이 0)의 출처다.
  * 기다림과 깨짐을 같은 기준으로 가린다. 출처는 고른 주소(currentSrc), src, srcset, <picture> 의 <source> 가운데 하나라도 있으면
  * 있는 것이다. 고르는 중이거나 받는 중이면(complete 가 아니다) 끝나기를 기다린다. 준비 신호로 그림을 기다리지 않는 장면도 그림이
- * 든 화면으로 찍히게 한다. 화면에 닿을 때 받는 그림(loading="lazy")은 기다리지도 보지도 않는다
+ * 든 화면으로 찍히게 한다. 화면에 닿을 때 받는 그림(loading="lazy")은 기다리지 않는다. 그래도 받기를 마쳤으면(complete) 깨졌는지 본다
  */
 const imagesInPage = (): string[] | null => {
 	const sourced = (img: HTMLImageElement): boolean =>
@@ -64,13 +64,13 @@ const imagesInPage = (): string[] | null => {
 		(img.getAttribute('src') ?? '') !== '' ||
 		(img.getAttribute('srcset') ?? '') !== '' ||
 		(img.parentElement instanceof HTMLPictureElement && img.parentElement.querySelector('source[srcset]') !== null);
-	const watched = [...document.images].filter((img) => img.loading !== 'lazy' && sourced(img));
-	if (watched.some((img) => !img.complete)) return null;
+	const watched = [...document.images].filter(sourced);
+	if (watched.some((img) => img.loading !== 'lazy' && !img.complete)) return null;
 	const where = (img: HTMLImageElement): string => {
 		const url = img.currentSrc === '' ? img.src : img.currentSrc;
 		return url === '' ? `srcset ${img.getAttribute('srcset') ?? ''}` : new URL(url).pathname;
 	};
-	return watched.filter((img) => img.naturalWidth === 0).map(where);
+	return watched.filter((img) => img.complete && img.naturalWidth === 0).map(where);
 };
 
 /** 그림을 기다리는 한도(ms). 캡처 창구의 준비 한도와 같다 */
