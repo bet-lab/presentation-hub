@@ -33,7 +33,7 @@ import {
 } from './message.wire.ts';
 import { createStageFrame, mountSceneModule, type MountedSceneModule, type StageFrame } from './mount.client.ts';
 import type { Job } from './move-drawing.client.ts';
-import { answerSettle, discardFrame, prepareScene, removePlaced, sameSceneOrThrow, settleOn, type Placed, type Prepared } from './place.client.ts';
+import { answerSettle, detachLinks, discardFrame, prepareScene, removePlaced, sameSceneOrThrow, settleOn, type Placed, type Prepared } from './place.client.ts';
 import { documentFullscreen, type Fullscreen } from './fullscreen.client.ts';
 import { createDeckDocument } from './present.client.ts';
 import { createReadiness } from './ready.client.ts';
@@ -219,8 +219,8 @@ export function createPlayer(o: PlayerOptions): Player {
 	});
 
 	/**
-	 * load 의 장면 하나를 올리고 그 일의 답을 보낸다. load 가 테마를 실었으면 덱 길처럼 그 테마를 걸고(테마 스타일을 한도까지, 글꼴을
-	 * 한도까지 기다린다) 테마 뿌리에 단다. 테마 CSS 를 읽지 못하면 테마 없이 올리고, 받지 못한 테마·글꼴은 덱 길처럼 끝 답(mounted·
+	 * load 의 장면 하나를 올리고 그 일의 답을 보낸다. load 가 테마를 실었으면 장면을 불러온 뒤 덱 길처럼 그 테마를 걸고(테마 스타일을
+	 * 한도까지, 글꼴을 한도까지 기다린다) 테마 뿌리에 단다. 장면을 불러오지 못하면 테마를 걸지 않아 그리던 장면의 테마가 그대로다. 테마 CSS 를 읽지 못하면 테마 없이 올리고, 받지 못한 테마·글꼴은 덱 길처럼 끝 답(mounted·
 	 * failed) 바로 앞에 알린다. 테마를 걸다 던지면(스타일이 한도 안에 읽히지 않음 등) 올리지 않고 그 까닭으로 failed 를 보낸다.
 	 * 그 밖에는 장면의 준비 약속만 기다린다(덱의 이동이 아니라 프레임·문서의 글꼴을 기다리지 않고 움직임도 맞추지 않는다). 같은 장면이어도
 	 * 앞의 것을 destroy 하고 새 청크로 다시 mount 한다. 그만둔 일이면 올리지 않고 답하지 않는다
@@ -235,14 +235,25 @@ export function createPlayer(o: PlayerOptions): Player {
 			reply(message);
 		};
 		try {
-			const outcome =
-				load.theme instanceof ThemeFiles
-					? await loadThemes.apply(load.theme.name, new ThemeLibrary([load.theme]), signal)
-					: new ThemeOutcome(new NoTheme(), []);
-			if (signal.aborted) return;
-			notices = outcome.notices;
+			// 장면을 먼저 불러온다. 테마를 걸면 같은 이름의 앞 세대 스타일이 떼이므로, 장면을 불러오지 못한 load 가 그리던 장면의 테마를
+			// 바꾸지 않게 한다
 			const prepared = await prepareScene(place, load.scene, signal);
 			if (prepared === null) return;
+			let outcome: ThemeOutcome;
+			try {
+				outcome =
+					load.theme instanceof ThemeFiles
+						? await loadThemes.apply(load.theme.name, new ThemeLibrary([load.theme]), signal)
+						: new ThemeOutcome(new NoTheme(), []);
+			} catch (error) {
+				detachLinks(prepared.links);
+				throw error;
+			}
+			if (signal.aborted) {
+				detachLinks(prepared.links);
+				return;
+			}
+			notices = outcome.notices;
 			// 앞 장면(load 의 장면, 덱의 구간)을 거두고 올린다
 			release();
 			decks.clear();

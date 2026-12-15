@@ -411,7 +411,8 @@ describe('플레이어', () => {
 		expect(player.replies).toEqual([{ type: 'mounted', seq: 1, scene: 'a' }]);
 		expect(themeRootOf(player.root).getAttribute('data-theme')).toBe('default');
 		expect(themeRootOf(player.root).textContent).toBe('a:제목');
-		expect(stylesheets()).toEqual([`${ORIGIN}${DEFAULT_THEME.css}`, `${ORIGIN}${GEN}/assets/a.css`]);
+		// 장면을 먼저 불러오고(장면 스타일) 그 뒤에 테마를 건다
+		expect(stylesheets()).toEqual([`${ORIGIN}${GEN}/assets/a.css`, `${ORIGIN}${DEFAULT_THEME.css}`]);
 		expect(themeStyles()).toEqual([{ href: `${ORIGIN}${DEFAULT_THEME.css}`, theme: 'default' }]);
 		expect(fonts).toEqual(DEFAULT_THEME.fonts.map((font) => `${ORIGIN}${font}`));
 		// 테마 스타일과 글꼴의 한도 타이머는 다 거뒀다
@@ -467,7 +468,7 @@ describe('플레이어', () => {
 			(link) => (link.href === themeCss ? never : Promise.resolve()),
 			{ fontLoaded: async () => {}, after: timers.after }
 		);
-		player.send(loadMessage(1, 'a', `${GEN}/scenes/a.js`, { theme: DEFAULT_THEME }));
+		player.send(loadMessage(1, 'a', `${GEN}/scenes/a.js`, { theme: DEFAULT_THEME, css: [`${GEN}/assets/a.css`] }));
 		await settle();
 		expect(player.replies).toEqual([]);
 		timers.fire(THEME_STYLE_TIMEOUT_MS);
@@ -502,7 +503,7 @@ describe('플레이어', () => {
 			},
 			{ fontLoaded: async () => {}, after: timers.after }
 		);
-		player.send(loadMessage(1, 'a', `${GEN}/scenes/a.js`, { theme: DEFAULT_THEME }));
+		player.send(loadMessage(1, 'a', `${GEN}/scenes/a.js`, { theme: DEFAULT_THEME, css: [`${GEN}/assets/a.css`] }));
 		await settle();
 		player.send(loadMessage(2, 'b', `${GEN}/scenes/b.js`, { theme: DEFAULT_THEME }));
 		first.resolve();
@@ -510,8 +511,32 @@ describe('플레이어', () => {
 		expect(player.replies).toEqual([{ type: 'mounted', seq: 2, scene: 'b' }]);
 		expect(themeRootOf(player.root).textContent).toBe('b:제목');
 		expect(themeRootOf(player.root).getAttribute('data-theme')).toBe('default');
+		// 그만둔 앞 load 가 건 장면 스타일은 문서에 남지 않는다
+		expect(stylesheets()).toEqual([themeCss]);
 		expect(themeStyles()).toEqual([{ href: themeCss, theme: 'default' }]);
-		expect(player.imported).toEqual([`${ORIGIN}${GEN}/scenes/b.js`]);
+		expect(player.imported).toEqual([`${ORIGIN}${GEN}/scenes/a.js`, `${ORIGIN}${GEN}/scenes/b.js`]);
+		expect(timers.pending()).toBe(0);
+	});
+
+	it('새 세대의 장면을 불러오지 못하면 그리던 장면도 앞 세대의 테마 스타일도 그대로 두고 failed 로 답한다', async () => {
+		const timers = manualTimers();
+		const NEXT = '/g/fedcba9876543210';
+		const nextTheme = { ...DEFAULT_THEME, css: `${NEXT}/themes/default/theme-33333333.css`, fonts: [] };
+		const player = startFake({ [`${ORIGIN}${GEN}/scenes/a.js`]: fakeScene('a') }, async () => {}, {
+			fontLoaded: async () => {},
+			after: timers.after
+		});
+		player.send(loadMessage(1, 'a', `${GEN}/scenes/a.js`, { theme: DEFAULT_THEME }));
+		await settle();
+		// 새 세대의 청크는 없다(불러오기가 거절된다)
+		player.send(loadMessage(2, 'a', `${NEXT}/scenes/a.js`, { theme: nextTheme, props: { title: '둘' } }));
+		await settle();
+		expect(player.replies).toEqual([
+			{ type: 'mounted', seq: 1, scene: 'a' },
+			{ type: 'failed', seq: 2, scene: 'a', message: `없는 청크: ${ORIGIN}${NEXT}/scenes/a.js` }
+		]);
+		expect(themeRootOf(player.root).textContent).toBe('a:제목');
+		expect(themeStyles()).toEqual([{ href: `${ORIGIN}${DEFAULT_THEME.css}`, theme: 'default' }]);
 		expect(timers.pending()).toBe(0);
 	});
 
