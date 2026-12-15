@@ -64,8 +64,8 @@ const key = (code: string) => ({ type: 'key', code, shiftKey: false });
 type Input = { progress: number; time: number; props: Readonly<Record<string, unknown>>; phase: string; seed: number };
 type Log = { mounts: { label: string; input: Input }[]; updates: { label: string; input: Input }[]; destroys: string[] };
 
-/** props.title 을 <p> 로 그리고 mount·update·destroy 를 적는다 */
-const fakeScene = (label: string, log: Log) => ({
+/** props.title 을 <p> 로 그리고 mount·update·destroy 를 적는다. ready 가 주면 그 장면의 n 번째 mount 의 준비 약속이다 */
+const fakeScene = (label: string, log: Log, ready: (label: string, nth: number) => Promise<void> | undefined) => ({
 	scene: { id: label },
 	configureMedia: () => {},
 	mount: (target: HTMLElement, input: Input) => {
@@ -74,6 +74,7 @@ const fakeScene = (label: string, log: Log) => ({
 		p.textContent = `${label}:${String(input.props.title)}`;
 		target.append(p);
 		return {
+			ready: ready(label, log.mounts.filter((m) => m.label === label).length),
 			update: (next: Input) => {
 				log.updates.push({ label, input: next });
 			},
@@ -84,6 +85,16 @@ const fakeScene = (label: string, log: Log) => ({
 		};
 	}
 });
+
+const deferred = <T>(): { promise: Promise<T>; resolve(value: T): void; reject(error: unknown): void } => {
+	let resolve: (value: T) => void = () => {};
+	let reject: (error: unknown) => void = () => {};
+	const promise = new Promise<T>((res, rej) => {
+		resolve = res;
+		reject = rej;
+	});
+	return { promise, resolve, reject };
+};
 
 const flush = async (): Promise<void> => {
 	for (let i = 0; i < 8; i++) await new Promise((r) => setTimeout(r, 0));
@@ -100,6 +111,21 @@ type Harness = Log & {
 	replies: unknown[];
 	send(data: unknown): void;
 	progressCalls: { timeline: TimelineJson; to: number; t: number }[];
+	/** 걸린 타이머의 ms. 거둔 것과 부른 것은 빠진다 */
+	timers(): number[];
+	/** 걸린 타이머를 모두 부른다(한도가 지났다) */
+	elapse(): void;
+	/** 움직임을 맞춘 무대의 글(장면의 테마 뿌리마다), 맞춘 차례 */
+	held: string[];
+};
+
+type StartOptions = {
+	timeline?: TimelineJson;
+	moveProgress?: MoveProgress;
+	/** 장면 청크를 불러오는 약속을 바꾼다. real 은 가짜 장면이다. undefined 면 그대로 */
+	chunk?: (id: string, real: unknown) => Promise<unknown> | undefined;
+	styleLoaded?: (link: HTMLLinkElement) => Promise<void>;
+	ready?: (label: string, nth: number) => Promise<void> | undefined;
 };
 
 let cleanup: Array<() => void> = [];
@@ -110,7 +136,7 @@ afterEach(() => {
 	document.body.replaceChildren();
 });
 
-function start(o: { timeline?: TimelineJson; moveProgress?: MoveProgress } = {}): Harness {
+function start(o: StartOptions = {}): Harness {
 	const listeners = new Set<(event: PlayerMessageEvent) => void>();
 	const replies: unknown[] = [];
 	const parent = { postMessage: (message: unknown) => replies.push(message) };
@@ -129,23 +155,33 @@ function start(o: { timeline?: TimelineJson; moveProgress?: MoveProgress } = {})
 	const root = document.createElement('div');
 	document.body.append(root);
 	const log: Log = { mounts: [], updates: [], destroys: [] };
-	const chunks = Object.fromEntries(['a', 'b', 'c', 'd'].map((id) => [abs(`${GEN}/scenes/${id}.js`), fakeScene(id, log)]));
+	const ready = o.ready ?? (() => undefined);
+	const chunks = new Map(['a', 'b', 'c', 'd'].map((id) => [abs(`${GEN}/scenes/${id}.js`), { id, scene: fakeScene(id, log, ready) }]));
 	const progressCalls: Harness['progressCalls'] = [];
+	const timers: { ms: number; done(): void; live: boolean }[] = [];
+	const held: string[] = [];
 	const timeline = o.timeline ?? FOUR;
 	const player = createPlayer({
 		root,
 		win,
 		resolver: (ref) => ref,
 		importChunk: (url) => {
-			const chunk = chunks[url];
-			return chunk === undefined ? Promise.reject(new Error(`없는 청크: ${url}`)) : Promise.resolve(chunk);
+			const chunk = chunks.get(url);
+			if (chunk === undefined) return Promise.reject(new Error(`없는 청크: ${url}`));
+			return o.chunk?.(chunk.id, chunk.scene) ?? Promise.resolve(chunk.scene);
 		},
-		styleLoaded: async () => {},
+		styleLoaded: o.styleLoaded ?? (async () => {}),
 		fontLoaded: async () => {},
 		dropFonts: () => {},
 		effects: {
 			now: () => 0,
-			after: () => () => {},
+			after: (ms, done) => {
+				const timer = { ms, done, live: true };
+				timers.push(timer);
+				return () => {
+					timer.live = false;
+				};
+			},
 			frame: (done) => {
 				let live = true;
 				void Promise.resolve().then(() => {
@@ -160,7 +196,14 @@ function start(o: { timeline?: TimelineJson; moveProgress?: MoveProgress } = {})
 			fontsReady: () => Promise.resolve()
 		},
 		fontTimeout: fontTimeout(),
-		motions: () => ({ list: () => [], isKeyframes: () => false, isTransition: () => false }),
+		motions: (target) => ({
+			list: () => {
+				held.push(target.textContent ?? '');
+				return [];
+			},
+			isKeyframes: () => false,
+			isTransition: () => false
+		}),
 		expandDeck: () => timeline,
 		moveProgress: (given, to, t) => {
 			progressCalls.push({ timeline: given, to, t });
@@ -179,6 +222,14 @@ function start(o: { timeline?: TimelineJson; moveProgress?: MoveProgress } = {})
 			for (const listener of listeners) listener({ data, origin: ORIGIN, source: parent });
 		},
 		progressCalls,
+		timers: () => timers.filter((t) => t.live).map((t) => t.ms),
+		elapse: () => {
+			for (const timer of timers.filter((t) => t.live)) {
+				timer.live = false;
+				timer.done();
+			}
+		},
+		held,
 		...log
 	};
 }
@@ -232,7 +283,8 @@ describe('구간 셋', () => {
 		h.send(deckMessage(1, 3));
 		await flush();
 		expect(h.replies).toEqual([{ type: 'stop', seq: 1, at: 3 }]);
-		expect(h.mounts.map((m) => m.label)).toEqual(['b', 'c', 'd']);
+		// 지금 구간을 먼저 올리고 앞뒤 구간을 불러오는 대로 올린다
+		expect(h.mounts.map((m) => m.label)).toEqual(['c', 'b', 'd']);
 		expect(stages(h.root)).toHaveLength(3);
 		expect(visibleText(h.root)).toEqual(['c:구간2']);
 		// 처음(구간 0)으로 가면 셋은 a·b 다. c·d 는 destroy 하고, b 는 남아 다시 올리지 않는다
@@ -240,7 +292,7 @@ describe('구간 셋', () => {
 		await flush();
 		expect(h.replies.at(-1)).toEqual({ type: 'stop', seq: 1, at: 0 });
 		expect(h.destroys).toEqual(['c', 'd']);
-		expect(h.mounts.map((m) => m.label)).toEqual(['b', 'c', 'd', 'a']);
+		expect(h.mounts.map((m) => m.label)).toEqual(['c', 'b', 'd', 'a']);
 		expect(stages(h.root)).toHaveLength(2);
 		expect(visibleText(h.root)).toEqual(['a:구간0']);
 	});
@@ -261,7 +313,7 @@ describe('구간 셋', () => {
 		const h = start();
 		h.send(deckMessage(1, 1));
 		await flush();
-		expect(h.mounts.map((m) => m.label)).toEqual(['a', 'b', 'c']);
+		expect(h.mounts.map((m) => m.label)).toEqual(['b', 'a', 'c']);
 		h.send(key('ArrowRight'));
 		await flush();
 		expect(h.replies.at(-1)).toEqual({ type: 'stop', seq: 1, at: 2 });
@@ -312,8 +364,8 @@ describe('진행도 포트', () => {
 		expect(h.progressCalls[0]).toMatchObject({ to: 2, t: 1 });
 		// 지금 구간(b)은 포트의 진행도, 앞뒤 구간은 편 덱의 기준 화면이다
 		expect(h.mounts.map((m) => [m.label, m.input.progress])).toEqual([
-			['a', 0],
 			['b', 0.375],
+			['a', 0],
 			['c', 0]
 		]);
 	});
@@ -401,8 +453,8 @@ describe('구간이 적은 덱', () => {
 		await flush();
 		expect(h.replies).toEqual([{ type: 'stop', seq: 1, at: 1 }]);
 		expect(h.mounts.map((m) => [m.label, m.input.phase])).toEqual([
-			['a', 'idle'],
-			['b', 'active']
+			['b', 'active'],
+			['a', 'idle']
 		]);
 		expect(visibleText(h.root)).toEqual(['b:구간1']);
 		h.send(key('Home'));
@@ -411,5 +463,151 @@ describe('구간이 적은 덱', () => {
 		expect(h.mounts).toHaveLength(2);
 		expect(visibleText(h.root)).toEqual(['a:구간0']);
 		expect(h.destroys).toEqual([]);
+	});
+});
+
+describe('앞뒤 구간의 준비와 실패', () => {
+	it('앞뒤 구간의 준비 약속이 거절되면 그 구간의 장면을 실어 stop-failed 로 답하고, 그 구간만 거두고 지금 구간은 그대로 둔다', async () => {
+		const h = start({ ready: (label) => (label === 'c' ? Promise.reject(new Error('c 가 준비되지 못했다')) : undefined) });
+		h.send(deckMessage(1, 1));
+		await flush();
+		expect(h.replies).toEqual([
+			{ type: 'stop-failed', seq: 1, at: 1, message: expect.stringMatching(/구간 2.*장면 c.*c 가 준비되지 못했다/) }
+		]);
+		expect(h.destroys).toEqual(['c']);
+		expect(stages(h.root).map((s) => s.text)).not.toContain('c:구간2');
+		expect(visibleText(h.root)).toEqual(['b:구간1']);
+	});
+
+	it('앞뒤 구간의 청크를 불러오지 못하면 그 구간의 장면을 실어 stop-failed 로 답하고, 지금 구간은 그대로 둔다', async () => {
+		const h = start({ chunk: (id) => (id === 'c' ? Promise.reject(new Error('c 청크를 받지 못했다')) : undefined) });
+		h.send(deckMessage(1, 1));
+		await flush();
+		expect(h.replies).toEqual([
+			{ type: 'stop-failed', seq: 1, at: 1, message: expect.stringMatching(/구간 2.*장면 c.*c 청크를 받지 못했다/) }
+		]);
+		expect(h.mounts.map((m) => m.label)).not.toContain('c');
+		expect(visibleText(h.root)).toEqual(['b:구간1']);
+	});
+
+	it('앞뒤 구간이 없는 장면이면 상자로 띄우고 stop 으로 답한다', async () => {
+		const h = start();
+		const withoutC = Object.fromEntries(Object.entries(SCENES).filter(([id]) => id !== 'c'));
+		h.send(deckMessage(1, 1, withoutC));
+		await flush();
+		expect(h.replies).toEqual([{ type: 'stop', seq: 1, at: 1 }]);
+		expect(h.root.querySelector('[data-missing-scene="c"]')).not.toBeNull();
+	});
+
+	it('미리 띄운 구간으로 옮기면 새로 드는 앞뒤 구간의 스타일을 쥐고 있어도 지금 구간이 바로 보이고, 푼 뒤에 stop 이 간다', async () => {
+		const cStyle = deferred<void>();
+		const h = start({ styleLoaded: (link) => (link.href.endsWith('/assets/c.css') ? cStyle.promise : Promise.resolve()) });
+		const scenes = { ...SCENES, c: { js: `${GEN}/scenes/c.js`, css: [`${GEN}/assets/c.css`] } };
+		h.send(deckMessage(1, 0, scenes));
+		await flush();
+		expect(h.replies).toEqual([{ type: 'stop', seq: 1, at: 0 }]);
+		// 정지 자리 1 은 미리 띄운 구간 1(b). 새로 드는 다음 구간 2(c)의 스타일을 기다리는 동안에도 b 가 보인다
+		h.send(key('ArrowRight'));
+		await flush();
+		expect(visibleText(h.root)).toEqual(['b:구간1']);
+		expect(h.replies).toHaveLength(1);
+		cStyle.resolve();
+		await flush();
+		expect(h.replies.at(-1)).toEqual({ type: 'stop', seq: 1, at: 1 });
+		expect(stages(h.root)).toContainEqual({ text: 'c:구간2', hidden: true });
+	});
+
+	it('새로 드는 앞뒤 구간의 불러오기가 끝나지 않으면 한도에서 stop-failed(시간 넘김)이고 지금 구간은 그대로 보인다', async () => {
+		const h = start({ chunk: (id) => (id === 'c' ? new Promise(() => {}) : undefined) });
+		h.send(deckMessage(1, 1));
+		await flush();
+		expect(visibleText(h.root)).toEqual(['b:구간1']);
+		expect(h.replies).toEqual([]);
+		expect(h.timers()).toEqual([15_000]);
+		h.elapse();
+		await flush();
+		expect(h.replies).toEqual([
+			{ type: 'stop-failed', seq: 1, at: 1, message: '15초 안에 준비되지 않았다(장면의 준비 약속, 문서의 글꼴, 프레임 둘)' }
+		]);
+		expect(visibleText(h.root)).toEqual(['b:구간1']);
+	});
+
+	it('앞뒤 구간을 불러오는 사이 더 새 이동이 오면, 늦게 끝난 불러오기는 구간을 올리지도 스타일을 남기지도 답하지도 않는다', async () => {
+		const cStyle = deferred<void>();
+		const h = start({ styleLoaded: (link) => (link.href.endsWith('/assets/c.css') ? cStyle.promise : Promise.resolve()) });
+		const scenes = { ...SCENES, c: { js: `${GEN}/scenes/c.js`, css: [`${GEN}/assets/c.css`] } };
+		h.send(deckMessage(1, 1, scenes));
+		await flush();
+		expect(document.head.querySelectorAll('link[data-scene-style="c"]')).toHaveLength(1);
+		// 처음 자리(구간 0)로 가면 c 는 셋 밖이다. 기다리던 c 의 스타일은 바로 뗀다
+		h.send(key('Home'));
+		expect(document.head.querySelectorAll('link[data-scene-style="c"]')).toHaveLength(0);
+		await flush();
+		cStyle.resolve();
+		await flush();
+		expect(h.replies).toEqual([{ type: 'stop', seq: 1, at: 0 }]);
+		expect(h.mounts.map((m) => m.label)).not.toContain('c');
+		expect(document.head.querySelectorAll('link[data-scene-style="c"]')).toHaveLength(0);
+	});
+
+	it('그만둔 일이 다 불러 둔 앞뒤 구간의 스타일은 다른 구간의 불러오기를 기다리지 않고 그만둘 때 바로 뗀다', async () => {
+		const bChunk = deferred<unknown>();
+		const h = start({ chunk: (id, real) => (id === 'b' ? bChunk.promise.then(() => real) : undefined) });
+		const scenes = { ...SCENES, a: { js: `${GEN}/scenes/a.js`, css: [`${GEN}/assets/a.css`] } };
+		// 지금 구간 b 의 청크를 기다리는 동안 앞 구간 a 는 스타일까지 다 불러 두었다
+		h.send(deckMessage(1, 1, scenes));
+		await flush();
+		expect(document.head.querySelectorAll('link[data-scene-style="a"]')).toHaveLength(1);
+		h.send(key('End'));
+		expect(document.head.querySelectorAll('link[data-scene-style="a"]')).toHaveLength(0);
+		bChunk.resolve(null);
+		await flush();
+		expect(h.replies).toEqual([{ type: 'stop', seq: 1, at: 4 }]);
+		expect(h.mounts.map((m) => m.label)).not.toContain('a');
+	});
+
+	it('그만둔 일이 올린 앞뒤 구간의 끝나지 않은 준비 약속은 새 이동의 settle 이 기다리고, 끝나면 그 구간의 움직임을 맞춘다', async () => {
+		const bReady = deferred<void>();
+		const two: TimelineJson = {
+			...FOUR,
+			segments: [segment(0, 'a'), segment(1, 'b')],
+			stops: [stop(0, 0, 0), stop(0, 0.5, 0.5), stop(1, 1, 1)]
+		};
+		const h = start({ timeline: two, ready: (label, nth) => (label === 'b' && nth === 1 ? bReady.promise : undefined) });
+		h.send(deckMessage(1, 0));
+		await flush();
+		expect(h.replies).toEqual([]);
+		// 같은 구간 0 안에서 옮긴다. 다음 구간 b 의 입력은 같아 다시 그리지 않지만, 그 준비 약속은 아직이다
+		h.send(key('ArrowRight'));
+		await flush();
+		expect(h.updates.map((u) => u.label)).toEqual(['a']);
+		expect(h.replies).toEqual([]);
+		expect(h.held).not.toContain('b:구간1');
+		bReady.resolve();
+		await flush();
+		expect(h.replies).toEqual([{ type: 'stop', seq: 1, at: 1 }]);
+		expect(h.held).toContain('b:구간1');
+	});
+
+	it('같은 장면 모듈을 두 구간에 함께 올리고 하나를 내려도 다른 것이 남는다', async () => {
+		const mixed: TimelineJson = {
+			...FOUR,
+			segments: [segment(0, 'a'), segment(1, 'b'), segment(2, 'a'), segment(3, 'c')],
+			stops: [stop(0, 0, 0), stop(1, 0, 1), stop(2, 0, 2), stop(3, 0, 3)]
+		};
+		const h = start({ timeline: mixed });
+		h.send(deckMessage(1, 1));
+		await flush();
+		expect(h.mounts.map((m) => m.label).sort()).toEqual(['a', 'a', 'b']);
+		// 구간 2 로 가면 구간 0 의 a 를 내리고 구간 2 의 a 는 남아 지금 구간이 된다
+		h.send(key('ArrowRight'));
+		await flush();
+		expect(h.replies).toEqual([
+			{ type: 'stop', seq: 1, at: 1 },
+			{ type: 'stop', seq: 1, at: 2 }
+		]);
+		expect(h.destroys).toEqual(['a']);
+		expect(visibleText(h.root)).toEqual(['a:구간2']);
+		expect(stages(h.root).map((s) => s.text).sort()).toEqual(['a:구간2', 'b:구간1', 'c:구간3']);
 	});
 });

@@ -29,9 +29,11 @@ import { createThemeStyles } from './theme.client.ts';
 // 프레임 하나는 구간 셋(지금 구간과 그 앞뒤, 전환 중이면 나가는 구간)으로 그린다. 구간마다 무대 틀(.ph-stage > .ph-theme)이 하나이고,
 // 보이는 구간은 하나다(segment.decide.ts 의 visibility). 같은 deck 과 같은 테마에서 남는 구간은 다시 올리지 않고 update 하며, 셋 밖의
 // 구간은 destroy 한다. 진행도는 timeline 의 진행도 포트로 얻는다. 장면이 deck 메시지에 없는 구간은 장면 id 를 적은 상자로 그린다.
-// 그린다 → 구간마다 장면의 약속이 끝나면 무대의 CSS 움직임을 그 구간의 시각에 맞춘다 → 그 이동의 준비됨(settle)을 이 프레임에서 올리거나
-// update 한 모든 구간에 걸어 기다린다 → 답한다의 차례다. 장면 청크는 받은 importChunk 로 불러온다(계산한 import() 는 player.client.ts
-// 한 곳에 있다). 일의 번호와 그만두기(begin)와 준비됨은 플레이어가 가진다.
+// 지금 구간을 불러오는 대로 화면을 바꿔 보이고, 새로 드는 앞뒤 구간은 그 뒤 불러오는 대로 숨겨 올린다 → 구간마다 장면의 약속이 끝나면
+// 무대의 CSS 움직임을 그 구간의 시각에 맞춘다 → 그 이동의 준비됨(settle)을 이 프레임의 모든 구간(앞뒤 구간의 불러오기와 올리기, 아직
+// 끝나지 않은 남은 구간의 약속 포함)에 걸어 기다린다 → 답한다의 차례다. 어느 구간이든 실패하면 stop-failed 이고 화면은 그 구간만
+// 고친다. 장면 청크는 받은 importChunk 로 불러온다(계산한 import() 는 player.client.ts 한 곳에 있다). 일의 번호와 그만두기(begin)와
+// 준비됨은 플레이어가 가진다.
 
 /** 일 하나: 그 일을 그만두게 하는 신호와 그 일의 이동 번호 */
 export type Job = { readonly signal: AbortSignal; readonly move: number };
@@ -77,12 +79,18 @@ type CurrentDeck = {
 	readonly at: DeckMessage['at'];
 	readonly theme: ThemeName;
 };
-/** 띄운 구간 하나 */
-type Segment = { readonly placed: Placed; input: StageInput };
+/**
+ * 띄운 구간 하나. drawn 은 마지막으로 그린 일(mount 나 update)의 약속이고, held 는 그 약속 뒤에 살아 있는 일이 움직임을 맞췄는지다.
+ * 맞추지 못한 채 남은 구간(그 일이 그만둬졌다)은 다음 이동이 그 약속을 다시 기다려 맞춘다
+ */
+type Segment = { readonly placed: Placed; input: StageInput; drawn: Promise<unknown>; held: boolean };
 /** 화면에 띄운 구간들과 그것이 선 곳(deck, 건 테마). 구간 번호마다 하나다 */
 type Screen = { readonly message: DeckMessage; readonly theme: ThemeName | NoTheme; readonly segments: Map<number, Segment> };
-/** 구간을 올릴 거리: 불러온 장면, 장면이 deck 메시지에 없음, 불러오지 못함, 그만둠 */
-type Fresh = { readonly prepared: Prepared } | { readonly missing: string } | { readonly error: unknown } | null;
+/**
+ * 구간을 올릴 거리: 불러온 장면, 장면이 deck 메시지에 없음, 불러오지 못함, 그만둠. 불러온 장면의 스타일은 그 일을 그만두면 바로 뗀다.
+ * 올리거나 버릴 때 claim 으로 그 떼기를 거둔다
+ */
+type Fresh = { readonly prepared: Prepared; claim(): void } | { readonly missing: string } | { readonly error: unknown } | null;
 
 const sameTheme = (a: ThemeName | NoTheme, b: ThemeName | NoTheme): boolean =>
 	a instanceof ThemeName ? b instanceof ThemeName && a.is(b) : !(b instanceof ThemeName);
@@ -149,27 +157,40 @@ export function createDeckPlayer(o: DeckPlayerOptions): DeckPlayer {
 	};
 
 	/** 구간을 올릴 거리를 마련한다. 던지는 것은 받아 Fresh 로 돌려준다 */
-	const prepare = async (message: DeckMessage, draw: SegmentDraw, signal: AbortSignal): Promise<Fresh> => {
+	const load = async (message: DeckMessage, draw: SegmentDraw, signal: AbortSignal): Promise<Fresh> => {
 		const scene = message.scenes.find(draw.segment.scene);
 		if (scene === null) return { missing: draw.segment.scene.text };
 		try {
 			const prepared = await prepareScene(place, scene, signal);
-			return prepared === null ? null : { prepared };
+			if (prepared === null) return null;
+			// 다른 구간을 기다리는 사이 그 일을 그만두면 이 스타일은 바로 뗀다
+			const drop = (): void => detachLinks(prepared.links);
+			signal.addEventListener('abort', drop, { once: true });
+			return { prepared, claim: () => signal.removeEventListener('abort', drop) };
 		} catch (error) {
 			return { error };
 		}
+	};
+
+	/** 올리지 않을 거리의 스타일을 뗀다 */
+	const dropFresh = (fresh: Fresh): void => {
+		if (fresh === null || !('prepared' in fresh)) return;
+		fresh.claim();
+		detachLinks(fresh.prepared.links);
 	};
 
 	/** 이 구간을 이 프레임에 올린다. mount 가 던지면 무대 틀과 스타일을 거두고 던진다 */
 	const mount = (draw: SegmentDraw, fresh: Prepared | string, theme: ThemeName | NoTheme): Segment => {
 		const frame = createStageFrame(o.root, o.view, draw.input.canvas, theme);
 		frame.setVisibility(draw.visibility);
-		if (typeof fresh === 'string') return { placed: { mounted: missingBox(frame.target, fresh), frame, links: [] }, input: draw.input };
+		if (typeof fresh === 'string') {
+			return { placed: { mounted: missingBox(frame.target, fresh), frame, links: [] }, input: draw.input, drawn: Promise.resolve(), held: false };
+		}
 		try {
 			const mounted = mountSceneModule(frame.target, fresh.module, sceneInputJson(draw.input), o.resolver, (m) =>
 				sameSceneOrThrow(m, draw.segment.scene)
 			);
-			return { placed: { mounted, frame, links: fresh.links }, input: draw.input };
+			return { placed: { mounted, frame, links: fresh.links }, input: draw.input, drawn: Promise.resolve(mounted.ready), held: false };
 		} catch (error) {
 			frame.remove();
 			detachLinks(fresh.links);
@@ -177,11 +198,81 @@ export function createDeckPlayer(o: DeckPlayerOptions): DeckPlayer {
 		}
 	};
 
+	/** 구간이 마지막으로 그린 일의 약속을 기다리고, 그 일이 살아 있으면 움직임을 그 구간의 시각에 맞춘다 */
+	const settleSegment = (segment: Segment, signal: AbortSignal): Promise<void> => {
+		const { drawn, input } = segment;
+		return drawn.then(() => {
+			if (signal.aborted) return;
+			holdMotions(o.motions(segment.placed.frame.target), input.time);
+			if (segment.drawn === drawn) segment.held = true;
+		});
+	};
+
+	/**
+	 * 남겨 둔 구간을 이 프레임에 맞춘다. 보일지를 맞추고, 지금 구간이거나 입력이 바뀌었으면 update 한다. 기다릴 약속(장면의 준비 약속과
+	 * 이번 update 의 약속, 그 뒤의 움직임 맞추기)을 돌려준다. 입력이 같고 이미 움직임을 맞춘 구간이면 null 이다. update 가 던지면 던진다
+	 */
+	const redrawSegment = (segment: Segment, draw: SegmentDraw, signal: AbortSignal, force: boolean): Promise<void> | null => {
+		segment.placed.frame.setVisibility(draw.visibility);
+		if (force || !sameInput(segment.input, draw.input)) {
+			// 처음 그리기를 기다리던 일은 다음 key 가 그만두게 했을 수 있다. 그 약속과 이번 update 의 약속을 함께 기다린다
+			const drawn = Promise.all([segment.placed.mounted.ready, segment.placed.mounted.update(sceneInputJson(draw.input))]);
+			segment.input = draw.input;
+			segment.drawn = drawn;
+			segment.held = false;
+		}
+		return segment.held ? null : settleSegment(segment, signal);
+	};
+
+	/** 앞뒤 구간의 실패. 까닭에 그 구간과 장면, 원래 까닭을 싣는다 */
+	const neighborError = (draw: SegmentDraw, error: unknown): Error =>
+		new Error(`앞뒤 구간 ${draw.segment.index.value}(장면 ${draw.segment.scene.text})이 준비되지 못했다: ${errorMessage(error)}`);
+
+	/**
+	 * 새로 드는 앞뒤 구간을 불러오는 대로 숨겨 올리고 그 준비를 기다린다. 이 약속 전체를 그 이동의 settle 이 기다린다. 불러오지 못하거나,
+	 * 올리다 던지거나, 준비 약속이 거절되면 그 구간을 거두고 그 구간의 까닭으로 거절한다. 그만둔 일이면 올리지 않고 스타일도 남기지 않는다
+	 */
+	const loadNeighbor = async (target: Screen, draw: SegmentDraw, loading: Promise<Fresh>, theme: ThemeName | NoTheme, signal: AbortSignal): Promise<void> => {
+		const index = draw.segment.index.value;
+		const fresh = await loading;
+		if (fresh === null || signal.aborted || screen !== target || target.segments.has(index)) {
+			dropFresh(fresh);
+			return;
+		}
+		if ('error' in fresh) throw neighborError(draw, fresh.error);
+		if ('prepared' in fresh) fresh.claim();
+		let segment: Segment;
+		try {
+			segment = mount(draw, 'prepared' in fresh ? fresh.prepared : fresh.missing, theme);
+		} catch (error) {
+			throw neighborError(draw, error);
+		}
+		target.segments.set(index, segment);
+		try {
+			await settleSegment(segment, signal);
+		} catch (error) {
+			if (!signal.aborted) removeSegment(index, segment);
+			throw neighborError(draw, error);
+		}
+	};
+
+	/** 남겨 둔 앞뒤 구간을 이 프레임에 맞추고 그 준비를 기다린다. 실패하면 그 구간을 거두고 그 구간의 까닭으로 거절한다 */
+	const redrawNeighbor = async (segment: Segment, draw: SegmentDraw, signal: AbortSignal): Promise<void> => {
+		try {
+			await redrawSegment(segment, draw, signal, false);
+		} catch (error) {
+			if (!signal.aborted) removeSegment(draw.segment.index.value, segment);
+			throw neighborError(draw, error);
+		}
+	};
+
 	/**
 	 * 지금 덱의 정지 자리를 그 자리의 기준 화면으로 그린다. 프레임을 만들고, 진행도 포트로 진행도를 얻고, 띄울 구간을 정하고, 테마를
-	 * 걸고(알림은 바로 보낸다), 새로 올릴 구간을 함께 불러온 뒤 화면을 한 번에 바꾸고, 준비됨을 기다려 stop 으로 답한다.
-	 * 지금 구간을 불러오지 못하면 화면을 바꾸지 않고 stop-failed 로 답한다. 앞뒤 구간을 불러오지 못하면 그 구간만 띄우지 않는다.
-	 * 그만둔 일은 화면을 바꾸지 않고 답하지 않는다. 던지는 것은 drawStop 이 받는다.
+	 * 걸고(알림은 바로 보낸다), 지금 구간을 불러오는 대로 화면을 바꿔 보인다. 새로 드는 앞뒤 구간은 그 뒤에 불러오는 대로 숨겨 올린다.
+	 * 그 이동의 준비됨(settle)은 이 프레임의 모든 구간(앞뒤 구간의 불러오기와 올리기 포함)을 기다린다. 어느 구간이든 실패하면 준비됨은
+	 * 실패이고 stop-failed 로 답한다. 화면은 그 자리만 고친다: 실패한 앞뒤 구간은 거두고 지금 구간은 그린 대로 두며, 지금 구간 제 실패면
+	 * 지금 구간을 거둔다. 지금 구간을 불러오지 못하면 화면을 바꾸지 않는다. 그만둔 일은 화면을 바꾸지 않고 답하지 않는다.
+	 * 던지는 것은 drawStop 이 받는다.
 	 */
 	const drawFrame = async (current: CurrentDeck, job: Job): Promise<void> => {
 		const { message, plan, at } = current;
@@ -193,26 +284,32 @@ export function createDeckPlayer(o: DeckPlayerOptions): DeckPlayer {
 		const progress = readMoveProgress(raw);
 		if (progress instanceof InvalidValue) throw new RangeError(`진행도 포트가 0–1 밖의 진행도를 돌려주었다: ${raw}`);
 		const draws = frameSegments(plan, frame, progress);
+		const currentIndex = stopAt(plan, frame.stop)?.segment.value ?? -1;
+		const currentDraw = draws.find((draw) => draw.segment.index.value === currentIndex);
+		if (currentDraw === undefined) throw new RangeError(`정지 자리 ${at.value} 의 구간이 구간 셋에 없다`);
 		const outcome = await themes.apply(current.theme, message.themes, signal);
 		if (signal.aborted) return;
 		for (const notice of outcome.notices) o.reply(noticeJson(message.seq, notice));
 		const theme = outcome.theme;
 		const kept = screen !== null && screen.message === message && sameTheme(screen.theme, theme) ? screen : null;
-		const freshes = await Promise.all(
-			draws.map((draw) => (kept?.segments.has(draw.segment.index.value) === true ? Promise.resolve(null) : prepare(message, draw, signal)))
-		);
-		const preparedLinks = (): void => {
-			for (const fresh of freshes) if (fresh !== null && 'prepared' in fresh) detachLinks(fresh.prepared.links);
+		// 새로 드는 구간을 함께 불러오기 시작한다. 화면은 지금 구간만 기다려 바꾼다
+		const loads = new Map<number, Promise<Fresh>>();
+		for (const draw of draws) {
+			const index = draw.segment.index.value;
+			if (kept?.segments.has(index) !== true) loads.set(index, load(message, draw, signal));
+		}
+		const dropLoads = (): void => {
+			for (const [index, loading] of loads) if (index !== currentIndex) void loading.then(dropFresh);
 		};
+		const currentLoad = loads.get(currentIndex);
+		const currentFresh = currentLoad === undefined ? null : await currentLoad;
 		if (signal.aborted) {
-			preparedLinks();
+			dropFresh(currentFresh);
 			return;
 		}
 		// 지금 구간을 불러오지 못했으면 화면을 바꾸지 않는다(그리던 화면이 남는다)
-		const currentIndex = stopAt(plan, frame.stop)?.segment.value ?? -1;
-		const currentFresh = freshes[draws.findIndex((draw) => draw.segment.index.value === currentIndex)];
-		if (currentFresh !== undefined && currentFresh !== null && 'error' in currentFresh) {
-			preparedLinks();
+		if (currentFresh !== null && 'error' in currentFresh) {
+			dropLoads();
 			o.reply(failed(errorMessage(currentFresh.error)));
 			return;
 		}
@@ -228,83 +325,52 @@ export function createDeckPlayer(o: DeckPlayerOptions): DeckPlayer {
 			const wanted = new Set(draws.map((draw) => draw.segment.index.value));
 			for (const [index, segment] of [...target.segments]) if (!wanted.has(index)) removeSegment(index, segment);
 		}
-		const pendings: Promise<unknown>[] = [];
-		let shown: Segment | null = null;
-		let currentFailure: { readonly error: unknown } | null = null;
-		for (const [n, draw] of draws.entries()) {
-			const index = draw.segment.index.value;
-			const isCurrent = index === currentIndex;
-			let drawn: { readonly segment: Segment; readonly ready: Promise<unknown> } | null;
-			try {
-				drawn = drawSegment(target, draw, freshes[n] ?? null, theme, isCurrent);
-			} catch (error) {
-				// mount 나 update 가 바로 던졌다. 올려 둔 구간이면 거둔다
-				const old = target.segments.get(index);
-				if (old !== undefined) removeSegment(index, old);
-				if (isCurrent) currentFailure = { error };
-				else console.error('앞뒤 구간을 그리지 못했다', error);
-				continue;
-			}
-			if (drawn === null) continue;
-			const { segment } = drawn;
-			const held = drawn.ready.then(() => {
-				if (!signal.aborted) holdMotions(o.motions(segment.placed.frame.target), draw.input.time);
-			});
-			if (isCurrent) {
-				shown = segment;
-				pendings.push(held);
+		let shown: Segment;
+		let currentReady: Promise<void> | null;
+		try {
+			const old = target.segments.get(currentIndex);
+			if (old !== undefined) {
+				shown = old;
 			} else {
-				// 앞뒤 구간의 실패는 지금 자리의 답을 바꾸지 않는다. 그 구간만 거둔다(그만둔 일이면 거두지 않는다)
-				pendings.push(
-					held.catch((error: unknown) => {
-						if (signal.aborted) return;
-						console.error('앞뒤 구간의 준비가 실패했다', error);
-						removeSegment(index, segment);
-					})
-				);
+				if (currentFresh === null) throw new RangeError(`정지 자리 ${at.value} 의 구간을 불러오지 못했다`);
+				if ('prepared' in currentFresh) currentFresh.claim();
+				shown = mount(currentDraw, 'prepared' in currentFresh ? currentFresh.prepared : currentFresh.missing, theme);
+				target.segments.set(currentIndex, shown);
 			}
-		}
-		if (currentFailure !== null) {
-			o.reply(failed(errorMessage(currentFailure.error)));
+			currentReady = old === undefined ? settleSegment(shown, signal) : redrawSegment(old, currentDraw, signal, true);
+		} catch (error) {
+			// mount 나 update 가 바로 던졌다. 올려 둔 구간이면 거둔다
+			const old = target.segments.get(currentIndex);
+			if (old !== undefined) removeSegment(currentIndex, old);
+			dropLoads();
+			o.reply(failed(errorMessage(error)));
 			return;
 		}
-		if (shown === null) throw new RangeError(`정지 자리 ${at.value} 의 구간을 띄우지 못했다`);
+		// 지금 구간 제 실패만 지금 구간을 거둔다
+		let currentFailed = false;
+		const pendings: Promise<unknown>[] = [];
+		if (currentReady !== null) {
+			pendings.push(
+				currentReady.catch((error: unknown) => {
+					currentFailed = true;
+					throw error;
+				})
+			);
+		}
+		for (const draw of draws) {
+			const index = draw.segment.index.value;
+			if (index === currentIndex) continue;
+			const old = target.segments.get(index);
+			const loading = loads.get(index);
+			if (old !== undefined) pendings.push(redrawNeighbor(old, draw, signal));
+			else if (loading !== undefined) pendings.push(loadNeighbor(target, draw, loading, theme, signal));
+		}
 		const placed = shown;
 		const result = await o.readiness.settle(job.move, pendings);
 		if (signal.aborted) return;
-		answerSettle(result, o.reply, done, failed, () => removeSegment(currentIndex, placed));
-	};
-
-	/**
-	 * 구간 하나를 이 프레임에 그린다. 올려 둔 구간이면 보일지를 맞추고, 입력이 바뀌었거나 지금 구간이면 update 한다. 새 구간이면 올린다.
-	 * 기다릴 약속(장면의 준비 약속과 이번 update 의 약속)과 그 구간을 돌려준다. 그릴 것이 없으면(입력이 같은 앞뒤 구간, 불러오지 못한 앞뒤
-	 * 구간) null 이다. mount 나 update 가 던지면 그대로 던진다.
-	 */
-	const drawSegment = (
-		target: Screen,
-		draw: SegmentDraw,
-		fresh: Fresh,
-		theme: ThemeName | NoTheme,
-		isCurrent: boolean
-	): { readonly segment: Segment; readonly ready: Promise<unknown> } | null => {
-		const index = draw.segment.index.value;
-		const old = target.segments.get(index);
-		if (old !== undefined) {
-			old.placed.frame.setVisibility(draw.visibility);
-			if (!isCurrent && sameInput(old.input, draw.input)) return null;
-			old.input = draw.input;
-			// 처음 그리기를 기다리던 일은 다음 key 가 그만두게 했을 수 있다. 그 약속과 이번 update 의 약속을 함께 기다린다
-			const ready = Promise.all([old.placed.mounted.ready, old.placed.mounted.update(sceneInputJson(draw.input))]);
-			return { segment: old, ready };
-		}
-		if (fresh === null) return null;
-		if ('error' in fresh) {
-			console.error('앞뒤 구간의 장면을 불러오지 못했다', fresh.error);
-			return null;
-		}
-		const segment = mount(draw, 'prepared' in fresh ? fresh.prepared : fresh.missing, theme);
-		target.segments.set(index, segment);
-		return { segment, ready: Promise.resolve(segment.placed.mounted.ready) };
+		answerSettle(result, o.reply, done, failed, () => {
+			if (currentFailed) removeSegment(currentIndex, placed);
+		});
 	};
 
 	/** 정지 자리를 그린다. 그리다 던지면(프레임, 진행도, 테마 걸기) 그 까닭으로 stop-failed 를 답한다. 그만둔 일이면 답하지 않는다 */

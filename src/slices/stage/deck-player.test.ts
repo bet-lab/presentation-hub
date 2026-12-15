@@ -876,20 +876,21 @@ describe('key: 정지 자리 건너뛰기', () => {
 		const A_BEFORE = ['a', 0.5, 0.8, 'idle'];
 		const B_HERE = ['b', 1, 2.25, 'active'];
 		const B_NEXT = ['b', 1, 2.25, 'idle'];
+		// 한 이동 안에서는 지금 구간을 먼저 그리고 앞뒤 구간을 그린다
 		expect(h.updates.map((u) => (isUpdate(u) ? [u.label, u.input.progress, u.input.time, u.input.phase] : u))).toEqual([
 			A_HERE,
-			A_BEFORE,
 			B_HERE,
+			A_BEFORE,
 			A_HERE,
 			B_NEXT,
 			A_FIRST,
 			A_HERE,
-			A_BEFORE,
 			B_HERE,
+			A_BEFORE,
 			A_HERE,
 			B_NEXT,
-			A_BEFORE,
 			B_HERE,
+			A_BEFORE,
 			A_FIRST,
 			B_NEXT
 		]);
@@ -986,9 +987,10 @@ describe('key: 정지 자리 건너뛰기', () => {
 		expect(themeRoot(h.root).textContent).toBe('a:하나');
 		// 앞 일들이 기다리던 장면 스타일은 뗐다. 남은 것은 마지막 key 가 건 하나다
 		expect(document.head.querySelectorAll('link[data-scene-style="a"]')).toHaveLength(1);
+		// 첫 deck 은 지금 구간 b 를 a 를 기다리지 않고 올렸다. a 는 마지막 key 가 지금 구간으로 올렸다
 		expect(h.mounts).toEqual([
-			expect.objectContaining({ label: 'a', input: expect.objectContaining({ progress: 0, time: 0, phase: 'active' }) }),
-			expect.objectContaining({ label: 'b', input: expect.objectContaining({ phase: 'idle' }) })
+			expect.objectContaining({ label: 'b', input: expect.objectContaining({ phase: 'active' }) }),
+			expect.objectContaining({ label: 'a', input: expect.objectContaining({ progress: 0, time: 0, phase: 'active' }) })
 		]);
 	});
 
@@ -998,10 +1000,10 @@ describe('key: 정지 자리 건너뛰기', () => {
 		await flush();
 		h.send(key('Home'));
 		await flush();
-		// 다음 구간 b 를 불러오지 못해도 지금 자리의 답은 그대로다(그 구간만 띄우지 않는다)
+		// 덱은 남아 처음 자리로 가서 a 를 그린다. 다음 구간 b 를 불러오지 못하니 그 이동도 b 의 까닭으로 stop-failed 다
 		expect(h.replies).toEqual([
 			{ type: 'stop-failed', seq: 1, at: 2, message: expect.stringContaining('없는 청크') },
-			{ type: 'stop', seq: 1, at: 0 }
+			{ type: 'stop-failed', seq: 1, at: 0, message: expect.stringMatching(/앞뒤 구간 1\(장면 b\).*없는 청크/) }
 		]);
 		expect(themeRoot(h.root).textContent).toBe('a:하나');
 	});
@@ -1138,13 +1140,15 @@ describe('같은 구간 안의 이동과 CSS 움직임', () => {
 			throw new Error('update 가 던졌다');
 		};
 		const mounts: unknown[] = [];
-		const h = start({ chunks: { [abs(`${GEN}/scenes/a.js`)]: updatingScene(() => next(), mounts) } });
+		const h = start({ chunks: { [abs(`${GEN}/scenes/a.js`)]: updatingScene(() => next(), mounts), [abs(`${GEN}/scenes/b.js`)]: fakeScene('b') } });
 		h.send(deckMessage(1, { at: 1 }));
 		await flush();
 		h.send(key('ArrowLeft'));
 		await flush();
 		expect(h.replies.slice(1)).toEqual([{ type: 'stop-failed', seq: 1, at: 0, message: 'update 가 던졌다' }]);
-		expect(h.root.children).toHaveLength(0);
+		// a 를 거두고 숨겨 띄운 다음 구간 b 만 남는다
+		const onlyB = (): unknown => [...h.root.children].map((stage) => [stage.textContent, stage.hasAttribute('inert')]);
+		expect(onlyB()).toEqual([['b:둘', true]]);
 
 		// 거둔 뒤에는 같은 구간이어도 다시 올린다. 다시 올린 장면의 update 가 거절하면 같은 길로 답한다
 		h.send(key('Home'));
@@ -1160,7 +1164,7 @@ describe('같은 구간 안의 이동과 CSS 움직임', () => {
 			{ type: 'stop-failed', seq: 2, at: 0, message: 'update 가 거절했다' }
 		]);
 		expect(mounts).toHaveLength(3);
-		expect(h.root.children).toHaveLength(0);
+		expect(onlyB()).toEqual([['b:둘', true]]);
 	});
 
 	it('그만둔 update 가 늦게 거절해도 더 새 update 가 쓰는 장면을 거두지 않는다. 답은 마지막 자리의 stop 하나다', async () => {
@@ -1271,11 +1275,12 @@ describe('같은 구간 안의 이동과 CSS 움직임', () => {
 			{ spin: `currentTime=${ms}`, replies: replied },
 			{ hover: 'finish', replies: replied }
 		];
-		expect(fake.log).toEqual([...held(800, 0), ...held(2250, 0), ...held(0, 1), ...held(800, 2), ...held(2250, 2)]);
+		// 한 이동 안에서는 지금 구간을 먼저 맞춘다(자리 2 에서는 b 다음에 a)
+		expect(fake.log).toEqual([...held(800, 0), ...held(2250, 0), ...held(0, 1), ...held(2250, 2), ...held(800, 2)]);
 		expect(stops(h.replies)).toHaveLength(3);
 		// 무대 뿌리 안(장면을 올린 테마 뿌리)의 움직임이다. 같은 구간의 update 는 같은 뿌리를 본다
 		const [aRoot, bRoot] = fake.roots;
-		expect(fake.roots.map((r) => (r === aRoot ? 'a' : r === bRoot ? 'b' : '?'))).toEqual(['a', 'b', 'a', 'a', 'b']);
+		expect(fake.roots.map((r) => (r === aRoot ? 'a' : r === bRoot ? 'b' : '?'))).toEqual(['a', 'b', 'a', 'b', 'a']);
 		expect(bRoot).toBe(themeRoot(h.root));
 		// a 는 앞 구간으로 숨겨 둔다
 		expect(aRoot?.isConnected).toBe(true);
@@ -1291,6 +1296,11 @@ describe('같은 구간 안의 이동과 CSS 움직임', () => {
 					...fakeScene('a'),
 					mount: (target: HTMLElement, input: Input) => ({ ...fakeScene('a').mount(target, input), ready: ready.promise })
 				},
+				// 다음 구간 b 도 같은 준비 약속을 쥔다
+				[abs(`${GEN}/scenes/b.js`)]: {
+					...fakeScene('b'),
+					mount: (target: HTMLElement, input: Input) => ({ ...fakeScene('b').mount(target, input), ready: ready.promise })
+				},
 				[abs(`${GEN}/scenes/c.js`)]: fakeScene('c')
 			}
 		});
@@ -1300,13 +1310,14 @@ describe('같은 구간 안의 이동과 CSS 움직임', () => {
 		expect(h.replies).toEqual([]);
 		ready.resolve();
 		await flush();
-		expect(fake.log).toHaveLength(3);
+		// a 와 b 를 저마다 맞췄다
+		expect(fake.log).toHaveLength(6);
 		expect(h.replies).toEqual([{ type: 'stop', seq: 1, at: 1 }]);
 
 		h.send(loadMessage(2, 'c'));
 		await flush();
 		expect(h.replies.at(-1)).toEqual({ type: 'mounted', seq: 2, scene: 'c' });
-		expect(fake.log).toHaveLength(3);
+		expect(fake.log).toHaveLength(6);
 	});
 });
 
@@ -1576,6 +1587,7 @@ describe('deck 의 경합과 닫기', () => {
 		const h = start({
 			chunks: {
 				[abs(`${GEN}/scenes/a.js`)]: fakeScene('a'),
+				[abs(`${GEN}/scenes/b.js`)]: fakeScene('b'),
 				[abs(`${GEN}/scenes/c.js`)]: slow.promise
 			}
 		});

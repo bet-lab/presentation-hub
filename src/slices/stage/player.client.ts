@@ -120,11 +120,6 @@ export function createPlayer(o: PlayerOptions): { close(): void } {
 	});
 	const place = { doc, importChunk: (url: string) => o.importChunk(url), styleLoaded: (link: HTMLLinkElement) => o.styleLoaded(link) };
 
-	/**
-	 * load 의 장면 하나를 테마 없이 올리고 그 일의 답을 보낸다. 장면의 준비 약속만 기다린다(덱의 이동이 아니라 프레임·글꼴을 기다리지
-	 * 않고 움직임도 맞추지 않는다). 같은 장면이어도 앞의 것을 destroy 하고 새 청크로 다시 mount 한다. 그만둔 일이면 올리지 않고 답하지
-	 * 않는다
-	 */
 	/** load 의 장면을 mount 한다. 던지면 그 무대 틀과 스타일을 거두고 던진다 */
 	const mountOrRemove = (frame: StageFrame, prepared: Prepared, load: Load): MountedSceneModule => {
 		try {
@@ -138,6 +133,11 @@ export function createPlayer(o: PlayerOptions): { close(): void } {
 		}
 	};
 
+	/**
+	 * load 의 장면 하나를 테마 없이 올리고 그 일의 답을 보낸다. 장면의 준비 약속만 기다린다(덱의 이동이 아니라 프레임·글꼴을 기다리지
+	 * 않고 움직임도 맞추지 않는다). 같은 장면이어도 앞의 것을 destroy 하고 새 청크로 다시 mount 한다. 그만둔 일이면 올리지 않고 답하지
+	 * 않는다
+	 */
 	const showLoad = async (load: Load, job: Job): Promise<void> => {
 		const { signal } = job;
 		const target = load.target();
