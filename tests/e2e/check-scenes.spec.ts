@@ -125,14 +125,14 @@ async function keepImages(output: string): Promise<Kept[]> {
 
 /**
  * 그려 보면 걸리는 내용. 시험용 내용의 복사본에 위반 장면(rewind-break, overflow, path-break, missing-media, return-middle,
- * revisit-end, sibling-note)을 넣고,
+ * revisit-end, sibling-note, nested-title, trim-title)을 넣고,
  * media-card 가 가리키는 그림의 바이트를 그림이 아닌 것으로 바꾸고, lerp-card 와 css-motion 의 미리보기를 틀린 값으로 바꾸고,
  * sample-card 에 타입 오류를 심는다(빌드는 타입을 보지 않는다)
  */
 const bad = once(async () => {
 	const content = await copyFixtureContent();
 	cleanups.push(content.cleanup);
-	for (const scene of ['rewind-break', 'overflow', 'path-break', 'missing-media', 'return-middle', 'revisit-end', 'sibling-note']) {
+	for (const scene of ['rewind-break', 'overflow', 'path-break', 'missing-media', 'return-middle', 'revisit-end', 'sibling-note', 'nested-title', 'trim-title']) {
 		await addFixtureScene(content.root, `bad-scenes/${scene}`);
 	}
 	await writeFile(join(content.root, 'media/objects', PROBE_HEX.slice(0, 2), PROBE_HEX), '그림이 아니다\n');
@@ -358,6 +358,24 @@ test.describe('pnpm check:scenes', () => {
 		expect(drawnOf(good.output)).toEqual(expect.arrayContaining(['small-title', 'svg-board']));
 		expect(of(failuresOf(good.output), 'small-title')).toEqual([]);
 		expect(of(failuresOf(good.output), 'svg-board')).toEqual([]);
+	});
+
+	test('인라인 태그 안의 글이 잘리거나 줄 하나도 다 들지 않는 상자에서 잘리는 글은 canvas-overflow', async () => {
+		const ran = await badScenes();
+		const failures = failuresOf(ran.output);
+		const steps = ['진행도 0', '진행도 0.5', '진행도 1'];
+		// 글이 <strong> 안에만 있어도, 그 글을 담은 블록(h1)의 상자로 본다
+		const nested = of(failures, 'nested-title');
+		expect(nested.map((failure) => [failure.rule, failure.canvas, failure.message.split(':')[0]])).toEqual(
+			CANVASES.flatMap((canvas) => steps.map((at) => ['canvas-overflow', canvas, at]))
+		);
+		for (const failure of nested) expect(failure.message).toMatch(/h1\.title 의 글이 상자를 넘친다\(글 \d+×\d+, 상자 120×/);
+		// 72px 줄을 48px 상자에 넣고 잘라 낸다. 글자 크기만큼의 여유로 넘기지 않는다
+		const trimmed = of(failures, 'trim-title');
+		expect(trimmed.map((failure) => [failure.rule, failure.canvas, failure.message.split(':')[0]])).toEqual(
+			CANVASES.flatMap((canvas) => steps.map((at) => ['canvas-overflow', canvas, at]))
+		);
+		for (const failure of trimmed) expect(failure.message).toMatch(/div\.title 의 글이 상자를 넘친다\(글 \d+×72, 상자 \d+×48\)/);
 	});
 
 	test('스킬 예제 장면이 check:scenes 를 통과한다', async () => {

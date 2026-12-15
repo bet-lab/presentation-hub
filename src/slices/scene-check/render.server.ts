@@ -81,7 +81,7 @@ const repaintInPage = async (): Promise<void> => {
 
 /**
  * 문서 안에서 돈다. 보이는 구간의 장면이 넘치는 곳을 요소마다 한 줄로 돌려준다. 기준은 보이는 무대(.ph-stage)가 장면에 내준
- * 상자(.ph-theme)다. 그 아래 모든 요소(맨 위 요소 여럿과 그 자손, SVG 요소도)는 캔버스 밖으로 나가지 않으며, 글이 든 요소는
+ * 상자(.ph-theme)다. 그 아래 모든 요소(맨 위 요소 여럿과 그 자손, SVG 요소도)는 캔버스 밖으로 나가지 않으며, 글을 담은 블록은
  * 제 상자 밖으로 글이 넘치지 않는다. 일부러 잘라 보이는 창(overflow 가 visible 이 아닌 조상) 안의 요소는 자리를 재지 않고 글만
  * 본다. 자리는 논리 캔버스 px 로 잰다.
  * 기준 상자가 없거나 캔버스 크기가 아니면 장면이 아니라 허브의 결함이라, 그 까닭을 글 하나로 돌려준다(그 캔버스의 render-failed)
@@ -124,12 +124,53 @@ const overflowsInPage = ({ w, h }: { w: number; h: number }): string | string[] 
 		if (sized && !cropped(el) && (r.left < -0.5 || r.top < -0.5 || r.right > w + 0.5 || r.bottom > h + 0.5)) {
 			problems.push(`${name(el)} 가 캔버스(${w}×${h}) 밖으로 나간다(${place(r)})`);
 		}
-		const text = [...el.childNodes].some((n) => n.nodeType === Node.TEXT_NODE && (n.textContent ?? '').trim() !== '');
-		// 세로는 글자 크기의 절반까지 넘쳐도 둔다. 줄 높이를 글자보다 좁게 잡은 한 줄 제목은 글자의 상자가 줄 상자를 조금 넘지만
-		// 글이 잘리거나 밀려난 것이 아니다. 줄이 하나 더 생기면 줄 높이만큼 넘으므로 걸린다
-		const fontSize = Number.parseFloat(getComputedStyle(el).fontSize);
-		const slack = Number.isFinite(fontSize) ? Math.max(1, fontSize / 2) : 1;
-		if (text && el.clientWidth > 0 && (el.scrollWidth > el.clientWidth + 1 || el.scrollHeight > el.clientHeight + slack)) {
+	}
+
+	// 글 상자. 비지 않은 글 마디마다 그 글을 담는 블록(인라인이 아닌 가장 가까운 조상)이다. 글이 <strong>·<span> 같은 인라인
+	// 자손 안에만 있어도 그 블록을 본다. 그보다 위의 조상은 보지 않는다(일부러 움직이는 판이 제 글을 넘는다고 걸리지 않게).
+	// SVG 안의 글은 보지 않는다(그림의 일부다)
+	const inline = (el: Element): boolean => ['inline', 'contents'].includes(getComputedStyle(el).display);
+	const texts = new Map<HTMLElement, Text[]>();
+	const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
+	for (let node = walker.nextNode(); node !== null; node = walker.nextNode()) {
+		if (!(node instanceof Text) || node.data.trim() === '' || node.parentElement?.closest('svg') !== null) continue;
+		let holder: Element | null = node.parentElement;
+		while (holder !== null && holder !== root && inline(holder)) holder = holder.parentElement;
+		if (holder instanceof HTMLElement && holder !== root) texts.set(holder, [...(texts.get(holder) ?? []), node]);
+	}
+	/** 글 마디들이 놓인 줄의 수. 글 조각의 위쪽이 그 줄의 첫 조각보다 줄 높이의 절반 넘게 아래면 새 줄이다 */
+	const linesOf = (nodes: readonly Text[], lineHeight: number): number => {
+		const tops = nodes
+			.flatMap((node) => {
+				const range = document.createRange();
+				range.selectNodeContents(node);
+				return [...range.getClientRects()].filter((r) => r.width > 0 && r.height > 0).map((r) => r.top / scale);
+			})
+			.toSorted((a, b) => a - b);
+		let lines = 0;
+		let lineTop = Number.NEGATIVE_INFINITY;
+		for (const top of tops) {
+			if (top - lineTop < lineHeight / 2) continue;
+			lines += 1;
+			lineTop = top;
+		}
+		return lines;
+	};
+	for (const [el, nodes] of texts) {
+		if (el.clientWidth <= 0) continue;
+		const style = getComputedStyle(el);
+		const fontSize = Number.parseFloat(style.fontSize);
+		const lineHeight = style.lineHeight === 'normal' ? fontSize * 1.2 : Number.parseFloat(style.lineHeight);
+		const lines = linesOf(nodes, lineHeight);
+		const wide = el.scrollWidth > el.clientWidth + 1;
+		// 세로로 1px 넘게 넘치면 넘침이다. 다만 상자가 글의 줄 상자를 모두 담고(줄 수 × 줄 높이, 반올림에 1px) 넘친 것이 글자 크기의
+		// 절반 이하면 둔다: 줄 높이를 글자보다 좁게 잡은 제목은 글자의 상자가 마지막 줄 상자를 조금 넘을 뿐 잘리거나 밀려나지 않는다.
+		// Chrome 에서 잰 그런 제목은 1~3px 넘쳤다(글자 64px·줄 70.4px 상자 70 에 글 73, 80px·88px 상자 88 에 글 91, 80px·92px 상자 92
+		// 에 글 93). 줄이 하나 더 생기거나(글 132, 상자 44, 줄 셋) 상자가 줄 하나도 다 담지 못하면(줄 72px, 상자 48) 걸린다
+		const excess = el.scrollHeight - el.clientHeight;
+		const holdsLines = el.clientHeight >= lines * lineHeight - 1;
+		const tall = excess > 1 && !(holdsLines && excess <= Math.max(1, fontSize / 2));
+		if (wide || tall) {
 			problems.push(`${name(el)} 의 글이 상자를 넘친다(글 ${el.scrollWidth}×${el.scrollHeight}, 상자 ${el.clientWidth}×${el.clientHeight})`);
 		}
 	}
