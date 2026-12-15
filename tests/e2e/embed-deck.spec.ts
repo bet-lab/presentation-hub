@@ -69,6 +69,22 @@ async function playerFrame(page: Page): Promise<Frame> {
 	return frame;
 }
 
+/** 문서가 새 문서로 넘어가 읽을 문서가 없는 동안 markOf 가 돌려주는 값. 「아직」이므로 poll 이 다시 묻는다 */
+const NAVIGATING = '새 문서로 넘어가는 중';
+
+/**
+ * 지금 플레이어 문서에 남긴 표시(__mark, 없으면 null). 읽는 사이 문서가 새 문서로 넘어가 evaluate 가 던지면 NAVIGATING 을 돌려주고,
+ * 다른 오류는 그대로 던진다
+ */
+async function markOf(player: Frame): Promise<unknown> {
+	try {
+		return await player.evaluate(() => Reflect.get(window, '__mark') ?? null);
+	} catch (error) {
+		if (error instanceof Error && error.message.includes('Execution context was destroyed')) return NAVIGATING;
+		throw error;
+	}
+}
+
 /**
  * 지금 플레이어 문서가 받은 deck·key·theme 의 수. 허브 문서가 그 문서에 probe 를 보내고 그것이 닿을 때까지 기다린 뒤 읽는다.
  * 같은 창이 보낸 메시지는 보낸 차례로 닿으므로, 그 앞에 허브가 보낸 메시지는 모두 닿았다
@@ -217,7 +233,7 @@ test('플레이어 파일이 바뀐 세대의 새 문서를 기다리는 동안 
 
 	// 풀면 새 문서가 덱을 한 번 받고 stop 이 온다. 그 뒤의 방향키와 테마는 새 문서가 받는다
 	release();
-	await expect.poll(() => player.evaluate(() => Reflect.get(window, '__mark') ?? null)).toBeNull();
+	await expect.poll(() => markOf(player)).toBeNull();
 	await expect(page.getByTestId('embed-stop')).toHaveAttribute('data-at', '0');
 	await clickStage(page);
 	await page.keyboard.press('ArrowRight');
