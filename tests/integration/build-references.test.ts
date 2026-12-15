@@ -233,11 +233,12 @@ const REJECTED: Case[] = [
 		}
 	},
 	{
-		name: 'main.css 의 @font-face 가 ../../secret.woff2 를 부름',
+		// 장면은 @font-face 를 쓰지 않으므로(scene-font-face) 글꼴 파일도 url() 로 부른다
+		name: 'main.css 의 url() 이 ../../secret.woff2 를 부름',
 		rule: 'import-outside-scene-root',
 		setup: async (root) => {
 			await put(root, 'secret.woff2', bin(MARK));
-			await withMainCss(root, "@font-face { font-family: Pf; src: url('../../secret.woff2') format('woff2'); }\n.p { font-family: Pf; }");
+			await withMainCss(root, ".p { background: url('../../secret.woff2'); }");
 		}
 	},
 	// 워커는 따로 묶여 이 빌드의 규칙을 지나지 않는다
@@ -715,14 +716,15 @@ describe('장면이 파일을 부르는 모든 길', () => {
 			}
 		],
 		[
-			"@import './base.css', @font-face 의 './f.woff2', image-set('./img/i.png' 1x)",
+			"@import './base.css', url('./f.woff2'), image-set('./img/i.png' 1x)",
 			async (root) => {
 				await put(root, S('base.css'), css(`${MARK}-base`));
 				await put(root, S('f.woff2'), bin(`${MARK}-f`));
 				await put(root, S('img/i.png'), bin(`${MARK}-i`));
+				// 장면은 @font-face 를 쓰지 않으므로(scene-font-face) 글꼴 파일도 url() 로 부른다
 				await withMainCss(
 					root,
-					"@import './base.css';\n@font-face { font-family: Pf; src: url('./f.woff2'); }\n.p { font-family: Pf; background-image: image-set('./img/i.png' 1x); }"
+					"@import './base.css';\n.q { background: url('./f.woff2'); }\n.p { background-image: image-set('./img/i.png' 1x); }"
 				);
 				return [`${MARK}-base`, `${MARK}-f`, `${MARK}-i`];
 			}

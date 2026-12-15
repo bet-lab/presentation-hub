@@ -1,0 +1,98 @@
+// 장면 CSS 검사의 읽기. 장면 폴더의 Svelte <style> 과 .css 파일을 스냅샷에서 읽어 scene-css.decide.ts 에 넘긴다.
+// CSS 는 테마 정적 검사와 같은 읽기(theme-css.server.ts)로 읽는다. 세대 빌드가 금지 API 검사 뒤에 돌린다.
+import { sep } from 'node:path';
+import postcss from 'postcss';
+import { SceneName, SourcePath } from './generation.values.ts';
+import type { ThemeContractJson } from './ports.ts';
+import { sceneCssProblems } from './scene-css.decide.ts';
+import { PlainCssSheet, SvelteStyleSheet, type SceneCssProblem, type SceneStyleSheet } from './scene-css.model.ts';
+import { readThemeCss } from './theme-css.server.ts';
+import { PropertyName } from './theme-css.values.ts';
+import type { ThemeCssRead } from './theme-css.model.ts';
+
+// svelte/compiler 는 쓸 때 불러온다. 서버가 이 슬라이스의 공개 면을 불러와도 싣지 않는다.
+
+/**
+ * 규칙을 묶기만 하는 at 규칙. 테마 읽기는 @media·@supports 밖의 at 규칙 안을 읽지 않으므로, 장면에서는 이름을 media 로 바꿔
+ * 그 안의 규칙도 검사를 받게 한다. 이름만 바꾸므로 줄 번호는 그대로다.
+ */
+const GROUPING_AT_RULES = ['layer', 'container', 'scope', 'starting-style'];
+
+const readSceneCss = (text: string): ThemeCssRead => {
+	let rewritten = text;
+	try {
+		const root = postcss.parse(text);
+		let changed = false;
+		root.walkAtRules((atRule) => {
+			if (!GROUPING_AT_RULES.includes(atRule.name.toLowerCase()) || atRule.nodes === undefined) return;
+			atRule.name = 'media';
+			changed = true;
+		});
+		if (changed) rewritten = root.toString();
+	} catch {
+		// 읽지 못하는 글은 그대로 넘겨 읽기가 까닭과 줄을 알리게 한다
+	}
+	return readThemeCss(rewritten);
+};
+
+/** 마크업의 style: 지시자로 선언한 사용자 정의 속성의 이름 */
+const styleDirectiveVars = (ast: unknown): string[] => {
+	const names: string[] = [];
+	const seen = new Set<object>();
+	const visit = (node: unknown): void => {
+		if (typeof node !== 'object' || node === null || seen.has(node)) return;
+		seen.add(node);
+		if (Array.isArray(node)) {
+			for (const item of node) visit(item);
+			return;
+		}
+		if ('type' in node && node.type === 'StyleDirective' && 'name' in node && typeof node.name === 'string' && node.name.startsWith('--')) {
+			names.push(node.name);
+		}
+		for (const value of Object.values(node)) visit(value);
+	};
+	visit(ast);
+	return names;
+};
+
+/** Svelte 파일의 <style> 을 그 파일의 줄 번호 그대로 읽는다. <style> 이 없으면 null. 읽지 못한 파일은 금지 API 검사가 알린다 */
+const svelteSheet = async (file: string, text: string): Promise<SvelteStyleSheet | null> => {
+	const { parse } = await import('svelte/compiler');
+	let ast: ReturnType<typeof parse>;
+	try {
+		ast = parse(text, { modern: true, filename: file });
+	} catch {
+		return null;
+	}
+	const vars = styleDirectiveVars(ast.fragment).map((name) => PropertyName.of(name));
+	if (ast.css === null) return vars.length === 0 ? null : new SvelteStyleSheet(SourcePath.of(file), readThemeCss(''), vars);
+	const content = ast.css.content;
+	const lineBefore = text.slice(0, content.start).split('\n').length - 1;
+	return new SvelteStyleSheet(SourcePath.of(file), readSceneCss('\n'.repeat(lineBefore) + content.styles), vars);
+};
+
+/** 목록에 든 장면마다 그 폴더의 Svelte <style> 과 .css 파일을 검사한다 */
+export async function checkSceneCss(
+	scenes: readonly { id: string; dir: string }[],
+	sources: ReadonlyMap<string, Buffer>,
+	contract: ThemeContractJson
+): Promise<SceneCssProblem[]> {
+	const names = contract.names.map((name) => PropertyName.of(name));
+	const fonts = contract.fontFamilies.map((name) => PropertyName.of(name));
+	const problems: SceneCssProblem[] = [];
+	for (const scene of scenes) {
+		const sheets: SceneStyleSheet[] = [];
+		for (const file of [...sources.keys()].toSorted()) {
+			const bytes = sources.get(file);
+			if (bytes === undefined || !file.startsWith(scene.dir + sep)) continue;
+			if (file.endsWith('.svelte')) {
+				const sheet = await svelteSheet(file, bytes.toString('utf8'));
+				if (sheet !== null) sheets.push(sheet);
+			} else if (file.endsWith('.css')) {
+				sheets.push(new PlainCssSheet(SourcePath.of(file), readSceneCss(bytes.toString('utf8'))));
+			}
+		}
+		problems.push(...sceneCssProblems(SceneName.of(scene.id), sheets, names, fonts));
+	}
+	return problems;
+}

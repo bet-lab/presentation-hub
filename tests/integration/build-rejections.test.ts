@@ -6,7 +6,7 @@ import { scanScenes } from '../../src/slices/scene-catalog/index.server.ts';
 import { buildGeneration, type BuildJson } from '../../src/slices/stage-build/index.server.ts';
 import { FIXTURE_CONTENT, HUB, quietLog, tempDir } from '../helpers/build.ts';
 import { HUB_THEME_CONTRACT } from '../helpers/theme.ts';
-import { copyFixtureContent, install } from '../helpers/content.ts';
+import { addFixtureScene, copyFixtureContent, install } from '../helpers/content.ts';
 
 const cleanups: (() => Promise<void>)[] = [];
 afterAll(async () => {
@@ -499,5 +499,62 @@ describe('buildGeneration 의 거절', () => {
 			const gens = join(cacheDir, 'generations');
 			expect(existsSync(gens) ? await readdir(gens) : []).toEqual([]);
 		}
+	});
+});
+
+// tests/fixtures/bad-scenes/ 의 위반 장면과 그 규칙. 장면 이름은 폴더 이름이다
+const BAD_SCENES: [string, string][] = [
+	['bad-units', 'relative-unit'],
+	['bad-css-var', 'scene-css-var'],
+	['bad-font', 'scene-css-font'],
+	['bad-keyframes', 'scene-css-keyframes'],
+	['bad-global', 'scene-css-global'],
+	['bad-font-face', 'scene-font-face'],
+	['forbidden-date', 'forbidden-api'],
+	['forbidden-eval', 'forbidden-api'],
+	['forbidden-svelte-transition', 'forbidden-api']
+];
+
+describe('장면 정적 검사', () => {
+	it.each(BAD_SCENES)('bad-scenes/%s 를 %s 로 거절한다', async (name, rule) => {
+		const { result, cacheDir } = await rejected((root) => addFixtureScene(root, `bad-scenes/${name}`));
+		expect(result.ok).toBe(false);
+		if (result.ok) return;
+		// 한 장면에서 같은 규칙이 여러 번 걸릴 수 있다(import 와 지시자). 다른 규칙은 없다
+		expect([...new Set(result.errors.map((e) => e.rule))], JSON.stringify(result.errors)).toEqual([rule]);
+		for (const error of result.errors) {
+			expect(error.scene).toBe(name);
+			// 메시지는 내용 뿌리 기준의 파일 경로를 가리킨다
+			expect(error.message).toContain(`scenes/${name}/Scene.svelte`);
+		}
+		const gens = join(cacheDir, 'generations');
+		expect(existsSync(gens) ? await readdir(gens) : []).toEqual([]);
+	});
+
+	it('테마 계약 이름과 그 장면이 선언한 --scene-* 만 부르는 장면은 통과한다', async () => {
+		const content = await copyFixtureContent();
+		cleanups.push(content.cleanup);
+		await addStyledScene(
+			content.root,
+			[
+				'\t.p {',
+				'\t\t--scene-gap: var(--spacing-4);',
+				'\t\t--scene-face: var(--font-heading);',
+				'\t\tpadding: var(--scene-gap) 5%;',
+				'\t\tcolor: var(--color-text-primary);',
+				'\t\tfont: 700 32px/1.2 var(--scene-face), sans-serif;',
+				'\t\tanimation: rise var(--transition-fast) both;',
+				'\t}',
+				'\t.p :global(strong) {',
+				'\t\tfont-family: var(--font-mono);',
+				'\t}',
+				'\t@keyframes rise {',
+				'\t\tfrom { opacity: 0; }',
+				'\t\tto { opacity: 1; }',
+				'\t}'
+			].join('\n')
+		);
+		const { result } = await build(content.root);
+		expect(result.ok, JSON.stringify(result)).toBe(true);
 	});
 });

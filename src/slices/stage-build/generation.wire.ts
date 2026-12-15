@@ -19,6 +19,20 @@ import {
 	type Rejection
 } from './build.model.ts';
 import { GenerationId, InvalidGenerationId, type ManifestJson, type ThemeErrorJson } from './generation.values.ts';
+import {
+	SceneCssFontForeign,
+	SceneCssFontUnresolved,
+	SceneCssGlobalKeyframes,
+	SceneCssGlobalOutside,
+	SceneCssKeyframesForeign,
+	SceneCssKeyframesIndirect,
+	SceneCssSystemFont,
+	SceneCssUnreadable,
+	SceneCssVarUnknown,
+	SceneFontFace,
+	SceneRelativeUnit,
+	type SceneCssProblem
+} from './scene-css.model.ts';
 
 // ---------- 꼴 ----------
 
@@ -214,6 +228,26 @@ export function readBuildJson(data: unknown): BuildJson | null {
 
 // ---------- 거절을 JSON 으로 ----------
 
+/** 금지 API 의 갈래마다 고칠 길이 다르다. api 는 scene-source.server.ts 의 검사가 적은 이름이다 */
+const forbiddenMessage = (api: string, file: string): string => {
+	if (api === 'import.meta.url' || api === 'new Worker' || api === 'new SharedWorker' || api.startsWith('?')) {
+		return `${file}에서 ${api} 사용을 금지한다. 자산은 import로 불러오고 매체는 configureMedia로 받는다.`;
+	}
+	if (api === 'import()') {
+		return `${file}에서 문자열이 아닌 이름으로 import() 를 부른다. 불러올 모듈을 문자열이나 템플릿 글로 적는다.`;
+	}
+	if (api === 'eval' || api === 'Function' || api === 'Reflect.get' || api.endsWith('[…]')) {
+		return `${file}에서 ${api} 를 쓴다. 글을 코드로 돌리거나 계산한 이름으로 전역 객체를 읽으면 금지 API 검사가 볼 수 없다. 이름을 그대로 적는다.`;
+	}
+	if (api === 'svelte/transition' || api === 'svelte/animate' || /^(?:transition|in|out|animate):/.test(api)) {
+		return (
+			`${file}에서 ${api} 를 쓴다. Svelte 의 움직임 지시자는 엔진이 기준 시각에 맞추지 못해 건너뛰거나 되돌아간 화면이 달라진다. ` +
+			'등장은 progress 로, 계속 도는 움직임은 CSS @keyframes 로 쓴다.'
+		);
+	}
+	return `장면이 쓰지 않는 시계·난수 API 를 쓴다(${file}): ${api}. 시각은 time 과 progress 로, 난수는 seed 로, 한 프레임 기다리기는 nextFrame() 으로 한다`;
+};
+
 /** 빌드 거절을 규칙과 장면 이름, 작성자가 고칠 수 있는 안내로 바꾼다. 거절이 가리키는 경로는 locationText 로 싣는다. */
 const errorJson = (rejection: Rejection, scope: PathScopeJson): BuildErrorJson => {
 	if (rejection instanceof ImportOutsideSceneRoot) {
@@ -233,14 +267,7 @@ const errorJson = (rejection: Rejection, scope: PathScopeJson): BuildErrorJson =
 	if (rejection instanceof ForbiddenApi) {
 		const api = rejection.api.text;
 		const file = locationText(rejection.file.text, scope);
-		const fileApi = api === 'import.meta.url' || api === 'new Worker' || api === 'new SharedWorker' || api.startsWith('?');
-		return {
-			rule: 'forbidden-api',
-			scene: rejection.scene.text,
-			message: fileApi
-				? `${file}에서 ${api} 사용을 금지한다. 자산은 import로 불러오고 매체는 configureMedia로 받는다.`
-				: `장면이 쓰지 않는 시계·난수 API 를 쓴다(${file}): ${api}. 시각은 time 과 progress 로, 난수는 seed 로, 한 프레임 기다리기는 nextFrame() 으로 한다`
-		};
+		return { rule: 'forbidden-api', scene: rejection.scene.text, message: forbiddenMessage(api, file) };
 	}
 	if (rejection instanceof ContentDeclaresHubPackage) {
 		return {
@@ -293,7 +320,99 @@ const errorJson = (rejection: Rejection, scope: PathScopeJson): BuildErrorJson =
 	if (rejection instanceof CatalogInvalid) {
 		return { rule: 'catalog-invalid', scene: null, message: rejection.detail.text };
 	}
-	const unreachable: never = rejection;
+	return sceneCssJson(rejection, scope);
+};
+
+/** 장면 CSS 검사(scene-css.decide.ts)의 문제. 자리는 파일과 그 파일의 줄이다 */
+const sceneCssJson = (problem: SceneCssProblem, scope: PathScopeJson): BuildErrorJson => {
+	const at = `${locationText(problem.file.text, scope)}:${problem.line.number}`;
+	const scene = problem.scene.text;
+	if (problem instanceof SceneCssUnreadable) {
+		return { rule: 'compile-failed', scene, message: `${at} 의 CSS 를 읽지 못했다. ${problem.detail.text}` };
+	}
+	if (problem instanceof SceneCssVarUnknown) {
+		return {
+			rule: 'scene-css-var',
+			scene,
+			message:
+				`${at} 의 ${problem.property.text} 가 var(${problem.name.text}) 를 부른다. 테마 값은 계약 이름(THEME_CONTRACT)으로 부르고, ` +
+				'장면만의 값은 그 장면에서 --scene-* 로 선언해 부른다.'
+		};
+	}
+	if (problem instanceof SceneCssFontForeign) {
+		return {
+			rule: 'scene-css-font',
+			scene,
+			message:
+				`${at} 의 ${problem.property.text} 에 테마가 싣지 않는 글꼴 ${problem.family.text} 가 있다. ` +
+				'글꼴은 var(--font-sans) 같은 테마의 글꼴 변수나 sans-serif 같은 일반 가족으로 적는다.'
+		};
+	}
+	if (problem instanceof SceneCssSystemFont) {
+		return {
+			rule: 'scene-css-font',
+			scene,
+			message: `${at} 의 font 가 운영체제의 글꼴(${problem.keyword.text})을 쓴다. 테마의 글꼴 변수와 크기를 적는다.`
+		};
+	}
+	if (problem instanceof SceneCssFontUnresolved) {
+		return {
+			rule: 'scene-css-font',
+			scene,
+			message:
+				`${at} 의 ${problem.property.text}: ${problem.value.text} 에서 글꼴 가족을 확정하지 못했다. ` +
+				'가족을 값에 바로 적거나, 그 장면의 CSS 에서 값을 선언한 --scene-* 로 적는다.'
+		};
+	}
+	if (problem instanceof SceneCssKeyframesForeign) {
+		return {
+			rule: 'scene-css-keyframes',
+			scene,
+			message:
+				`${at} 의 ${problem.property.text} 가 이 파일에 없는 @keyframes ${problem.name.text} 를 부른다. ` +
+				'움직임은 그것을 쓰는 파일에 @keyframes 로 선언한다.'
+		};
+	}
+	if (problem instanceof SceneCssKeyframesIndirect) {
+		return {
+			rule: 'scene-css-keyframes',
+			scene,
+			message: `${at} 의 ${problem.property.text}: ${problem.value.text} 가 움직임 이름을 var() 로 넘긴다. 이름은 값에 바로 적는다.`
+		};
+	}
+	if (problem instanceof SceneCssGlobalOutside) {
+		return {
+			rule: 'scene-css-global',
+			scene,
+			message:
+				`${at} 의 선택자 ${problem.selector.text} 가 장면 밖의 요소를 고를 수 있다. ` +
+				':global 은 장면의 요소 아래에서만 쓴다(.root :global(.x)).'
+		};
+	}
+	if (problem instanceof SceneCssGlobalKeyframes) {
+		return {
+			rule: 'scene-css-global',
+			scene,
+			message: `${at} 의 @keyframes ${problem.name.text} 는 문서 전체의 이름이 된다. -global- 을 빼고 그 컴포넌트의 이름으로 둔다.`
+		};
+	}
+	if (problem instanceof SceneFontFace) {
+		return {
+			rule: 'scene-font-face',
+			scene,
+			message: `${at} 에 @font-face 가 있다. 글꼴은 테마가 싣는다. 장면은 테마의 글꼴 변수를 쓴다.`
+		};
+	}
+	if (problem instanceof SceneRelativeUnit) {
+		return {
+			rule: 'relative-unit',
+			scene,
+			message:
+				`${at} 의 ${problem.property.text} 에 ${problem.value.text} 가 있다. 무대는 1280×720 이고 플레이어가 통째로 늘린다. ` +
+				'창 크기(vw·vh)와 글자 크기(rem·em)에 기대지 않고 px 이나 무대 기준의 % 로 적는다.'
+		};
+	}
+	const unreachable: never = problem;
 	return unreachable;
 };
 

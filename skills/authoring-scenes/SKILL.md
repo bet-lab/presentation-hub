@@ -1,6 +1,6 @@
 ---
 name: presentation-hub-authoring-scenes
-description: 발표 허브의 내용 폴더에서 장면(scenes/<장면 id>/)을 새로 만들거나 고칠 때 쓴다. 장면 폴더의 파일과 scene.ts 선언(칸 여섯 종류), 장면이 받는 입력 일곱 값과 phase·data-progress-part, 되감기 불변식과 기준 시각에 맞춰지는 CSS 움직임, 쓰지 않는 Svelte 지시자, 금지한 시계·난수 API, 준비 약속과 15초 한도, 판 옮기기(migrate), WebGL 정리, 씨앗 난수(seededRandom)와 이징(ease), 매체 주소(mediaUrl), 쓸 수 있는 import, 내용 폴더의 테마(themes/<테마 id>/theme.css)를 쓰는 규칙과 테마 검사의 규칙 이름, 검사 명령(.hub/check), 화면 규칙을 담는다.
+description: 발표 허브의 내용 폴더에서 장면(scenes/<장면 id>/)을 새로 만들거나 고칠 때 쓴다. 장면 폴더의 파일과 scene.ts 선언(칸 여섯 종류), 장면이 받는 입력 일곱 값과 phase·data-progress-part, 되감기 불변식과 기준 시각에 맞춰지는 CSS 움직임, 쓰지 않는 Svelte 지시자, 금지한 시계·난수 API, 장면 CSS 의 규칙(테마 변수·글꼴·@keyframes·:global·단위), 준비 약속과 15초 한도, 판 옮기기(migrate), WebGL 정리, 씨앗 난수(seededRandom)와 이징(ease), 매체 주소(mediaUrl), 쓸 수 있는 import, 내용 폴더의 테마(themes/<테마 id>/theme.css)를 쓰는 규칙과 테마 검사의 규칙 이름, 검사 명령(.hub/check), 화면 규칙을 담는다.
 ---
 
 # 장면 작성
@@ -189,7 +189,7 @@ export const mount: Mount<Props> = (target, input) => {
 | 상호작용 움직임 | 호버, 누름 | CSS `transition` 으로 쓸 수 있다 |
 
 - 요소가 생기거나 속성이 바뀐 순간부터 흐르는 움직임("생기면 300ms 동안 나타나기")은 쓰지 않는다. 등장은 `progress` 로 쓴다.
-- Svelte 의 `transition:`·`in:`·`out:`·`animate:` 는 쓰지 않는다. 이 지시자는 요소가 생긴 순간부터 흐르고, 엔진이 시각을 맞추는 CSS 애니메이션·전환이 아니라서 건너뛰거나 되돌아가도 기준 시각에 맞춰지지 않는다.
+- Svelte 의 `transition:`·`in:`·`out:`·`animate:` 는 쓰지 않는다. 이 지시자는 요소가 생긴 순간부터 흐르고, 엔진이 시각을 맞추는 CSS 애니메이션·전환이 아니라서 건너뛰거나 되돌아가도 기준 시각에 맞춰지지 않는다. 빌드가 지시자와 `svelte/transition`·`svelte/animate` import 를 `forbidden-api` 로 거절한다.
 - 이야기는 `progress` 로만 끌고 간다. `time` 으로 흐르는 움직임은 머무는 동안 계속 흐르므로 이야기를 맡기지 않는다.
 - 다음 키로 가는 동안과 그렇게 닿아 머무는 동안에는 장면이 화면 프레임마다 새 입력을 받는다. 입력을 받을 때마다 하는 일(`mount.ts` 의 `update`, 입력을 읽는 `$effect`)은 가볍게 둔다. 영상은 프레임마다 탐색하지 않는다(`currentTime` 을 프레임마다 넣지 않는다). 영상의 시각이 장면 시각과 크게 어긋났을 때만 탐색한다.
 
@@ -201,11 +201,14 @@ export const mount: Mount<Props> = (target, input) => {
 - 앞으로 재생해 닿은 화면은 `progress` 로 정해지는 부분만 기준 화면과 같다. 계속 도는 움직임은 그동안 흐른 만큼 달라진다.
 
 
-**금지한 시계와 난수.** 장면 폴더의 파일은 아래를 쓰지 않는다. 한 번만 부르는 것, 다른 이름으로 받아 부르는 것, `window.`·`globalThis.` 를 거쳐 부르는 것도 같다. 빌드가 `forbidden-api` 로 거절한다.
+**금지한 시계와 난수.** 장면 폴더의 파일은 아래를 쓰지 않는다. 한 번만 부르는 것, 다른 이름으로 받아 부르는 것(별칭을 몇 번 거쳐도), `window.`·`globalThis.`·`self.` 를 거쳐 부르는 것, 구조 분해로 꺼내는 것(`const { now } = Date`, 매개변수의 기본값 `function f({ now } = Date)`)도 같다. 빌드가 `forbidden-api` 로 거절한다.
 
 - `setTimeout`, `setInterval`, `requestAnimationFrame`
 - `Date.now`, `performance.now`, `Math.random`
-- `svelte/motion` 모듈 전체(`tweened`, `spring` 등)
+- 지금 시각을 만드는 `new Date()`·`Date()`. 인자를 준 `new Date(0)`·`new Date('2026-01-01')` 은 정해진 시각이라 된다
+- `svelte/motion` 모듈 전체(`tweened`, `spring` 등), `svelte/transition`·`svelte/animate` 모듈과 그 지시자(위 「되감기 불변식과 움직임」)
+
+검사가 볼 수 없는 꼴도 같은 규칙으로 거절한다. 글을 코드로 돌리는 `eval`·`new Function`·`Function(…)`, 계산한 이름으로 전역 객체나 `Date`·`performance`·`Math` 를 읽는 것(`globalThis[name]`, `Reflect.get(globalThis, name)`. 이름을 문자열로 바로 적은 `Reflect.get(globalThis, 'setTimeout')` 은 그 이름으로 본다), 문자열이 아닌 이름으로 부르는 `import(name)` 이다. 이름은 코드에 그대로 적고, 동적으로 불러올 모듈은 문자열이나 템플릿 글(`` import(`./parts/${id}.ts`) ``)로 적는다.
 
 한 프레임을 기다려야 하면 `scene-kit` 의 `nextFrame()` 을 쓴다. 다음 프레임이 그려진 뒤 끝나는 약속을 돌려주며, 탭이 뒤로 가 문서가 숨어 있을 때도 끝난다.
 
@@ -288,7 +291,7 @@ export const enter = (progress: number): number => ease('ease-out', progress * 2
 | import | 풀리는 곳 |
 | --- | --- |
 | `@presentation-hub/scene-kit` | 허브의 것. `defineScene`, 칸(`text`, `media`, `number`, `color`, `select`, `list`), `mediaUrl`, `nextFrame`, `seededRandom`, `ease`·`EASE_NAMES`, `useHold`, `CANVASES`(두 캔버스 크기), `THEME_CONTRACT`·`THEME_COLOR_NAMES`(테마 변수 이름), 타입 `SceneInput`, `Mount`, `MountedScene`, `Canvas` |
-| `svelte`, `svelte/*` | 허브의 것. `svelte/motion` 은 안 된다 |
+| `svelte`, `svelte/*` | 허브의 것. `svelte/motion`·`svelte/transition`·`svelte/animate` 는 안 된다 |
 | 그 밖의 패키지 | 내용 폴더의 `package.json` 에 적은 것만. 적지 않은 패키지는 설치돼 있어도 거절한다 |
 | 상대 경로 | 링크를 푼 실제 경로가 `scenes/` 안이어야 한다 |
 
@@ -302,7 +305,7 @@ export const enter = (progress: number): number => ease('ease-out', progress * 2
 ## 캔버스, 단위, 키
 
 - 장면은 논리 캔버스(`canvas.width`×`canvas.height`)의 px 로 그린다. 캔버스는 1280×720 과 1280×800 둘이다. 크기를 글자로 박지 않고 입력의 `canvas` 에서 읽어, 높이가 달라져도 자리가 맞게 쓴다. 실제 화면에 맞추는 배율은 무대가 정한다.
-- `vw`, `vh`, `rem`, `em` 을 쓰지 않는다. 크기는 px 로 적는다.
+- `vw`, `vh`, `rem`, `em` 을 쓰지 않는다. 크기는 px 로 적는다. 빌드가 장면 CSS 에서 이 단위와 그 갈래(`vmin`·`vmax`·`vi`·`vb`, `svh`·`lvh`·`dvh` 같은 창 단위, `rex`·`rlh` 같은 뿌리 글자 단위)를 `relative-unit` 로 거절한다(아래 「장면 CSS」).
 - WebGL 장면은 `destroy()` 에서 제가 만든 버퍼·텍스처·프로그램을 지운다. 캔버스의 WebGL 컨텍스트는 엔진이 구간을 내린 뒤 놓으므로 장면이 따로 놓지 않아도 된다. 엔진은 `target` 아래의 캔버스만 찾으므로, 캔버스는 `target` 안에 두고 shadow DOM 안에 두지 않는다. 캔버스·렌더러·컨텍스트를 모듈의 맨 위(전역)에 두고 여러 `mount` 에서 다시 쓰지 않는다. 엔진은 구간을 내릴 때 그 구간의 캔버스 컨텍스트를 놓으므로, 다음 `mount` 에서 다시 쓴 캔버스는 이미 잃은 컨텍스트를 갖는다. 같은 장면이 앞뒤 구간에 함께 올라가 한 캔버스를 나눠 쓸 수도 없다. `mount` 마다 캔버스와 컨텍스트를 새로 만든다.
 - 슬라이드를 넘기는 키를 처리하지 않는다. 넘김은 허브가 맡는다.
 
@@ -345,6 +348,42 @@ themes/<테마 id>/
 
 예전 꼴처럼 `:root` 에 변수를 둔 테마는 `theme-selector`·`theme-var-place` 등에 걸려 빌드에 실리지 않는다. 뿌리 선택자로 옮긴다.
 
+## 장면 CSS
+
+장면의 스타일(Svelte 파일의 `<style>` 과 장면 폴더의 `.css` 파일)은 어느 테마로 그려도 같은 꼴이 나오게 테마 값을 부른다. 빌드가 아래를 보고, 걸린 장면은 그 장면 이름과 `파일:줄` 을 가리키는 거절이 된다. `@media`·`@supports`·`@layer`·`@container` 안의 규칙과 `@keyframes` 의 선언도 본다.
+
+- **변수.** `var()` 는 `THEME_CONTRACT` 의 이름이거나 그 장면이 스스로 선언한 `--scene-*` 만 부른다. 선언은 같은 장면의 어느 파일에 있어도 되고, `style:--scene-pan="{pan}px"` 처럼 Svelte 의 `style:` 지시자로 해도 된다. 허브의 변수(`--hub-*` 등), 다른 이름의 사용자 정의 속성(`--foo`), 선언하지 않은 `--scene-*` 는 걸린다(`scene-css-var`). 장면만의 값은 `--scene-*` 로 이름을 바꿔 선언하거나 값을 바로 적는다.
+- **글꼴.** `font-family` 와 `font` 의 가족은 테마의 글꼴 변수(`var(--font-sans)`·`var(--font-heading)`·`var(--font-mono)`)와 일반 가족(`sans-serif`, `serif`, `monospace`, `system-ui` 등)만 쓴다. 기기에 깔린 글꼴 이름(`'Helvetica Neue'`, `Arial`), 글꼴이 아닌 테마 변수(`var(--color-accent)`), `font` 의 시스템 글꼴 키워드(`caption`, `menu` 등)는 걸린다(`scene-css-font`). 값이 `var(--scene-*)` 를 거치면 그 장면이 선언한 값(과 `var()` 의 대체값)까지 풀어서 본다. `style:` 지시자로만 선언해 값을 알 수 없는 `--scene-*` 나 가족을 찾지 못한 `font` 값도 걸리므로, 가족은 값에 바로 적거나 CSS 에서 선언한 `--scene-*` 로 적는다.
+- **움직임 이름.** `animation-name` 과 `animation` 은 같은 파일의 `@keyframes` 이름을 값에 바로 적는다. 다른 파일의 `@keyframes` 를 부르거나 이름을 `var()` 로 넘기면 걸린다(`scene-css-keyframes`). Svelte 는 컴포넌트의 `@keyframes` 이름을 그 컴포넌트의 것으로 바꾸면서 그 파일에 바로 적힌 이름만 함께 바꾸므로, 다른 파일이나 변수에 둔 이름은 바뀐 `@keyframes` 를 찾지 못한다. 움직임은 그것을 쓰는 파일에 `@keyframes` 로 선언한다. 길이와 곡선은 `animation: rise var(--transition-fast) both` 처럼 테마 변수로 불러도 된다.
+- **`:global`.** `:global` 은 장면의 요소 아래에서만 쓴다(`.board :global(strong)`, `.board > :global(p) + :global(p)`, `.board > .item + :global(p)`, `div:global(.on)`). 요소를 고르는 조각(클래스·id·형·속성) 없이 `:global` 이 닿는 복합 선택자와 `:root`·`:host` 가 든 복합 선택자에는 Svelte 가 범위를 붙이지 않는다. 그런 복합 선택자가 맨 앞에 있거나(`:global(body)`, `:global(body):hover`, `:where(:global(*))`, `:root :global(*)`, `:global(.ph-theme) .x`) 장면 맨 위일 수 있는 요소에서 형제(`+`·`~`)로 닿으면(`.board + :global(div)`) 문서의 다른 요소를 고를 수 있어 걸린다. `:global(.x + div)` 안의 결합자는 바깥으로 펴지므로(`.board:global(.x + div)` 는 `.board` 의 형제 `div` 를 고른다) 같은 규칙으로 본다. 한 복합 선택자의 `:global()` 이 여럿이면 모두 펴고, 인자 첫머리의 결합자(`.board :global(+ p)`)는 바깥 결합자를 대신한다. 괄호 없는 `:global`(블록 꼴 `.board :global { … }`, `.board :global .x`)은 앞의 결합자와 함께 지워지고 뒤가 모두 전역이 되므로, 그 뒤가 자손·자식이면 통과하고(`.board :global p`) 형제면 걸린다(`.board :global ~ p`, `.board :global { + p { … } }`). 그 블록 안에 `&` 를 맨 앞이 아닌 자리에 둔 규칙은 `&` 밖의 요소가 모두 전역이라(`.board :global { body & + p { … } }` 는 `body .board + p`) 걸린다. `&` 를 다른 선택자와 묶거나(`:is(&, p)`) 부정해도(`:not(&)`) 장면 밖의 요소를 고를 수 있어 걸린다. `:is()`·`:where()` 안에서 `&` 의 자손·자식을 고르는 것(`:is(& p)`, `:where(& > p)`)은 통과하고, `&` 의 형제를 고르는 것(`:is(& + p)`)은 걸린다. 의사 클래스 인자 안에서 장면 밖 요소를 조상·형제로 부르는 것도(`:is(body &)`, `:not(:is(body &))`, `.board :is(:global(body) p)`) 겹친 깊이와 상관없이 걸린다. `:has()` 의 인자는 그 요소에서 닿는 상대 선택자로 본다(`.board:has(> :global(p))` 는 통과, `.board:has(+ :global(p))` 는 장면 밖 형제를 불러 걸린다). 문서 전체의 이름이 되는 `@keyframes -global-…` 도 걸린다(`scene-css-global`). 장면 폴더의 `.css` 파일은 Svelte 가 범위를 붙이지 않으므로 선택자를 장면 뿌리의 클래스에서 시작한다.
+- **`@font-face`.** 장면은 글꼴을 싣지 않는다. 글꼴은 테마가 싣고 장면은 테마의 글꼴 변수를 쓴다(`scene-font-face`).
+- **단위.** `vw`·`vh`·`rem`·`em` 과 그 갈래를 쓰지 않는다(`relative-unit`, 위 「캔버스, 단위, 키」). px 나 무대 기준의 % 로 적는다.
+
+```svelte
+<div class="card" style:--scene-lift="{progress * 24}px"><strong>제목</strong></div>
+
+<style>
+	.card {
+		--scene-gap: var(--spacing-4);
+		--scene-face: var(--font-heading);
+		padding: var(--scene-gap);
+		color: var(--color-text-primary);
+		font: 700 32px/1.2 var(--scene-face), sans-serif;
+		transform: translateY(var(--scene-lift));
+		animation: rise var(--transition-fast) both;
+	}
+
+	.card :global(strong) {
+		font-family: var(--font-mono);
+	}
+
+	@keyframes rise {
+		from { opacity: 0; }
+		to { opacity: 1; }
+	}
+</style>
+```
+
 ## 검사
 
 내용 폴더에서 돌린다.
@@ -353,13 +392,19 @@ themes/<테마 id>/
 ./.hub/check
 ```
 
-허브의 빌더로 이 폴더의 장면과 테마를 모두 빌드해 금지한 API, import 규칙, 컴파일, 테마 규칙(위 「테마」)을 보고, 이 폴더의 `tsconfig.json` 으로 `svelte-check` 를 돌린다. 둘 다 통과해야 `.hub/check: 통과` 를 내고 0 으로 끝난다. `scenes/` 에 `.ts`·`.svelte` 파일이 아직 없으면 타입 검사는 `검사할 장면 파일이 없다` 를 내고 통과로 센다. 처음 돌리거나 `package.json`·잠금 파일이 바뀌었으면 의존성을 잠금 파일대로 설치하느라 더 걸린다. 허브 쪽의 검사 명령은 이 폴더의 장면을 보지 않으므로 이 검사를 대신하지 못한다.
+허브의 빌더로 이 폴더의 장면과 테마를 모두 빌드해 금지한 API, import 규칙, 장면 CSS 규칙(위 「장면 CSS」), 컴파일, 테마 규칙(위 「테마」)을 보고, 이 폴더의 `tsconfig.json` 으로 `svelte-check` 를 돌린다. 둘 다 통과해야 `.hub/check: 통과` 를 내고 0 으로 끝난다. `scenes/` 에 `.ts`·`.svelte` 파일이 아직 없으면 타입 검사는 `검사할 장면 파일이 없다` 를 내고 통과로 센다. 처음 돌리거나 `package.json`·잠금 파일이 바뀌었으면 의존성을 잠금 파일대로 설치하느라 더 걸린다. 허브 쪽의 검사 명령은 이 폴더의 장면을 보지 않으므로 이 검사를 대신하지 못한다.
 
 빌드가 거절하면 거절마다 `[규칙] 장면: 글` 한 줄이 나온다.
 
 | 규칙 | 고칠 곳 |
 | --- | --- |
-| `forbidden-api` | 금지한 시계·난수 API, `import.meta.url`, 워커를 뺀다 |
+| `forbidden-api` | 금지한 시계·난수 API, 지금 시각의 `new Date()`, Svelte 의 움직임 모듈·지시자, `eval`·`Function`·계산한 이름, 문자열이 아닌 `import()`, `import.meta.url`, 워커를 뺀다(위 「되감기 불변식과 움직임」). 시각은 `time`·`progress` 로, 난수는 `seed` 로, 등장은 `progress` 로, 계속 도는 움직임은 CSS `@keyframes` 로 쓴다 |
+| `scene-css-var` | 글에 적힌 `var()` 를 `THEME_CONTRACT` 의 이름으로 바꾸거나, 그 장면에서 `--scene-*` 로 선언해 부른다 |
+| `scene-css-font` | 글꼴 가족을 테마의 글꼴 변수나 일반 가족으로 바꾼다. `--scene-*` 를 거친다면 그 값을 CSS 에서 선언한다 |
+| `scene-css-keyframes` | 같은 파일에 `@keyframes` 를 선언하고 그 이름을 값에 바로 적는다 |
+| `scene-css-global` | `:global` 을 장면의 요소 아래(자손·자식)로 옮기고, `@keyframes` 이름의 `-global-` 을 뺀다 |
+| `scene-font-face` | 장면의 `@font-face` 를 지우고 테마의 글꼴 변수를 쓴다 |
+| `relative-unit` | `vw`·`vh`·`rem`·`em` 과 그 갈래를 px 나 % 로 바꾼다 |
 | `import-outside-scene-root` | `scenes/` 밖의 파일, `package.json` 에 적지 않은 패키지, 주소를 import 한 줄을 지운다. 쓸 파일은 장면 폴더 안으로 옮기고, 패키지는 `pnpm add` 로 적는다 |
 | `hub-internal-import` | 허브 안의 모듈 대신 `@presentation-hub/scene-kit` 을 쓴다 |
 | `scene-id-mismatch` | `scene.ts` 의 `id` 를 폴더 이름과 같은 글자로 적는다 |
@@ -368,7 +413,7 @@ themes/<테마 id>/
 | `catalog-invalid` | 겹친 id, `Scene.svelte` 와 `mount.ts` 를 함께 둔 폴더를 고친다 |
 | `async-css` | 동적으로 불러오는 코드의 스타일을 장면에서 정적으로 import한다 |
 | `install-failed` | `package.json` 과 잠금 파일을 맞춘다 |
-| `compile-failed` | 글에 적힌 파일과 줄의 문법·import 를 고친다 |
+| `compile-failed` | 글에 적힌 파일과 줄의 문법·import 를 고친다. 장면 CSS 를 읽지 못한 것도 이 규칙으로 나온다 |
 
 허브가 이 내용 폴더를 가리키고 있으면, 허브의 장면 화면(`/scenes/`)에서 `preview.json` 의 값으로 장면을 그려 볼 수 있다.
 
