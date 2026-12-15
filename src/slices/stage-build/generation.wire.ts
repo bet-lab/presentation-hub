@@ -645,25 +645,34 @@ const SCRIPT_UNSAFE = new RegExp(`[<>&${LINE_BREAKS}]`, 'g');
 const scriptJson = (value: unknown): string =>
 	JSON.stringify(value).replace(SCRIPT_UNSAFE, (c) => `\\u${c.charCodeAt(0).toString(16).padStart(4, '0')}`);
 
-// 플레이어 문서의 head 여는 태그
+// 플레이어 문서의 head 여는 태그와 닫는 태그
 const HEAD_OPEN = /<head(?:\s[^>]*)?>/i;
+const HEAD_CLOSE = /<\/head\s*>/i;
 
 /**
  * 세대의 player.html 에 <base href="/g/<세대 id>/"> 와 부트 값(<script type="application/json" id="ph-boot">)을 넣는다.
- * 둘은 head 의 맨 앞에 둔다. <base> 가 문서가 쓰는 첫 상대 주소보다 앞에 있어야 세대 폴더 기준의 자산 주소가 풀린다.
+ * <base> 는 head 의 맨 앞에 둔다. 문서가 쓰는 첫 상대 주소보다 앞에 있어야 세대 폴더 기준의 자산 주소가 풀린다.
+ * 부트 값은 head 의 맨 끝에 둔다. 수 KB 인 부트 값이 앞에 오면 글자 집합 선언(<meta charset>)이 문서의 첫 1024바이트
+ * 밖으로 밀려, HTTP 머리 없이 연 문서(파일로 적어 연 캡처 문서)의 글이 다른 글자 집합으로 풀릴 수 있다.
  * 플레이어 문서에 부트 값을 넣는 곳은 여기 하나다. head 가 없거나 세대 id 꼴이 아니면 세대를 만든 코드의 결함이라 던진다
  */
 export function withBoot(playerHtml: string, generationId: string, boot: PlayerBootJson): string {
 	if (GenerationId.parse(generationId) instanceof InvalidGenerationId) {
 		throw new Error(`세대 id 꼴이 아니다: ${JSON.stringify(generationId)}`);
 	}
-	const head = HEAD_OPEN.exec(playerHtml);
-	if (head === null) throw new Error('세대의 플레이어 문서에 head 가 없다');
-	const end = head.index + head[0].length;
-	const inserted =
+	const open = HEAD_OPEN.exec(playerHtml);
+	if (open === null) throw new Error('세대의 플레이어 문서에 head 가 없다');
+	const start = open.index + open[0].length;
+	const close = HEAD_CLOSE.exec(playerHtml.slice(start));
+	if (close === null) throw new Error('세대의 플레이어 문서의 head 가 닫히지 않았다');
+	const end = start + close.index;
+	return (
+		playerHtml.slice(0, start) +
 		`\n\t\t<base href="${GENERATION_ROUTE}/${generationId}/">` +
-		`\n\t\t<script type="application/json" id="ph-boot">${scriptJson(boot)}</script>`;
-	return playerHtml.slice(0, end) + inserted + playerHtml.slice(end);
+		playerHtml.slice(start, end) +
+		`\t<script type="application/json" id="ph-boot">${scriptJson(boot)}</script>\n\t` +
+		playerHtml.slice(end)
+	);
 }
 
 /** 세대가 아직 없을 때 발표 주소가 내는 글. 마지막 빌드 시도의 거절을 한 줄씩 적는다(경로는 빌드가 이미 화면용으로 바꿨다) */
