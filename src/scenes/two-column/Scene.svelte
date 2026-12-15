@@ -65,6 +65,7 @@
 		letter-spacing: var(--tracking-title-content);
 		text-align: var(--layout-title-align);
 		word-break: keep-all;
+		text-wrap: balance;
 		color: var(--color-text-primary);
 	}
 
@@ -96,6 +97,7 @@
 		font-size: var(--font-size-md);
 		line-height: var(--list-line-height);
 		word-break: keep-all;
+		text-wrap: balance;
 		color: var(--color-text-primary);
 	}
 

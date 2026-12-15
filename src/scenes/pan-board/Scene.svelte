@@ -119,6 +119,7 @@
 		letter-spacing: var(--tracking-title-content);
 		text-align: var(--layout-title-align);
 		word-break: keep-all;
+		text-wrap: balance;
 		color: var(--color-text-primary);
 	}
 
@@ -172,6 +173,7 @@
 		font-weight: var(--font-weight-medium);
 		line-height: var(--leading-snug);
 		word-break: keep-all;
+		text-wrap: balance;
 		color: var(--color-text-primary);
 	}
 
