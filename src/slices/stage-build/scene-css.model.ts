@@ -143,8 +143,9 @@ export class SceneCssGlobalOutside {
 }
 
 /**
- * :global 없이도 장면 밖의 요소를 고를 수 있는 선택자. Svelte 가 범위를 붙이지 않는 선택자(:root, :host, ::view-transition-*)다.
- * selector 는 Svelte 가 낸 선택자에서 범위 클래스를 뺀 것이다
+ * :global 없이도 장면 밖의 요소를 고를 수 있는 선택자. Svelte 파일에서는 Svelte 가 범위를 붙이지 않는 선택자(:root, :host,
+ * ::view-transition-*)이고, selector 는 Svelte 가 낸 선택자에서 범위 클래스를 뺀 것이다. 장면 폴더의 .css 파일에서는
+ * 첫 복합 선택자에 클래스가 없는 선택자(body, h1, *, :root)이고, selector 는 적힌 그대로다
  */
 export class SceneCssSelectorOutside {
 	declare private readonly nominal: void;

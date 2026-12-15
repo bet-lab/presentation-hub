@@ -430,6 +430,23 @@ export function sceneCssProblems(
 		}
 	};
 
+	/**
+	 * .css 파일에는 범위가 붙지 않는다. 선택자의 첫 복합 선택자에 클래스가 없으면(형·*·id·속성·의사 클래스만, :root, :host)
+	 * 장면 밖의 요소를 고를 수 있다. 클래스 이름이 다른 장면과 겹치는 것은 가리지 못한다
+	 */
+	const plainSelectorProblems = (file: SourcePath, css: ThemeSheet): void => {
+		const reported = new Set<string>();
+		for (const rule of css.styleRules) {
+			for (const selector of rule.selectors) {
+				if (selector.compounds[0]?.parts.some((part) => part instanceof ClassPart) === true) continue;
+				const key = `${rule.line.number}\n${selector.text}`;
+				if (reported.has(key)) continue;
+				reported.add(key);
+				problems.push(new SceneCssSelectorOutside(scene, file, rule.line, CssText.of(selector.text.trim())));
+			}
+		}
+	};
+
 	for (const sheet of sheets) {
 		const file = sheet.file;
 		if (sheet instanceof SvelteStyleSheet) for (const line of sheet.markupStyles) problems.push(new SceneCssMarkupStyle(scene, file, line));
@@ -440,6 +457,7 @@ export function sceneCssProblems(
 		const css = sheet.read;
 		for (const part of css.unreadable) problems.push(new SceneCssUnreadable(scene, file, part.line, part.detail));
 		if (sheet instanceof SvelteStyleSheet) outsideProblems(sheet, css);
+		else plainSelectorProblems(file, css);
 		// 전역 @keyframes 는 낸 CSS 에서 앞머리가 지워지므로 원문에서 본다
 		for (const rule of css.keyframes.filter((rule) => rule.name.text.startsWith(GLOBAL_KEYFRAMES_PREFIX))) {
 			problems.push(new SceneCssGlobalKeyframes(scene, file, rule.line, rule.name));

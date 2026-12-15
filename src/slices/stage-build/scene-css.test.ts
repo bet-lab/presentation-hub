@@ -156,6 +156,39 @@ describe('sceneCssProblems', () => {
 		]);
 	});
 
+	it('장면 폴더 .css 파일의 선택자는 장면의 요소(클래스)에서 시작한다', () => {
+		// .css 파일에는 범위가 붙지 않는다. 플레이어 문서에는 여러 장면의 CSS 가 함께 실린다
+		const sheet = plain(
+			'extra.css',
+			lines(
+				'body { margin: 0; }',
+				'h1 { color: red; }',
+				'* { box-sizing: border-box; }',
+				':root { --scene-x: 1px; }',
+				':host { color: red; }',
+				'.card h1, p { color: red; }',
+				'.card { color: red; }',
+				'.card > h1 + p { color: red; }',
+				'h1.title:hover { color: red; }',
+				'.card { & h1 { color: red; } }',
+				'@media (min-width: 1px) { div { color: red; } }',
+				'#main { color: red; }',
+				'[data-x] .card { color: red; }'
+			)
+		);
+		expect(brief(check(sheet))).toEqual([
+			['selector', 'body', 1],
+			['selector', 'h1', 2],
+			['selector', '*', 3],
+			['selector', ':root', 4],
+			['selector', ':host', 5],
+			['selector', 'p', 6],
+			['selector', 'div', 11],
+			['selector', '#main', 12],
+			['selector', '[data-x] .card', 13]
+		]);
+	});
+
 	it('@font-face 는 쓰지 않는다', () => {
 		const sheet = svelte(
 			'Scene.svelte',

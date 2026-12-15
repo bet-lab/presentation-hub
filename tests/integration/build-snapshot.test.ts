@@ -133,7 +133,7 @@ describe('세대를 만드는 동안의 입력', () => {
 			await put(definition, `${kit}export default defineScene({ id: 'sample-card', name: 'ts-${mark}', version: 1, kind: 'slide', props: {} });`);
 			await put(`${card}/label.txt`, `raw-${mark}`);
 			await put(`${card}/a.css`, "@import './b.css';");
-			await put(`${card}/b.css`, `p { --name: 'css-${mark}'; background: url('./image.svg?inline'); }`);
+			await put(`${card}/b.css`, `.p { --name: 'css-${mark}'; background: url('./image.svg?inline'); }`);
 			await put(`${card}/image.svg`, `<svg xmlns="http://www.w3.org/2000/svg"><title>svg-${mark}</title></svg>`);
 			await put(`${card}/preview.json`, JSON.stringify({ title: `preview-${mark}` }));
 			await put('themes/plain/theme.css', themeCss('plain', `${themeRoot('plain')} { --name: 'theme-${mark}'; }`));
@@ -294,7 +294,7 @@ describe('세대를 만드는 동안의 입력', () => {
 
 	it.for(['./late.ts', './late.css'])('동적 import(%s) 로 오는 CSS 는 정적 import 를 안내하며 거절한다', async (spec, ctx) => {
 		const { put, build } = await fixture(ctx);
-		await put(`${card}/late.css`, 'p { color: red; }');
+		await put(`${card}/late.css`, '.p { color: red; }');
 		await put(`${card}/late.ts`, "import './late.css'; export const value = 1;");
 		await put(entry, `<script>void import('${spec}');</script><p>late</p>`);
 		expect(await build()).toMatchObject({
