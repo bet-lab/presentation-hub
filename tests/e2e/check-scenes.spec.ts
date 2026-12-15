@@ -280,7 +280,8 @@ async function keepImages(output: string): Promise<Kept[]> {
 
 /**
  * 그려 보면 걸리는 내용. 시험용 내용의 복사본에 위반 장면(rewind-break, overflow, path-break, missing-media, return-middle,
- * revisit-end, sibling-note, revealed-note, wide-label, nested-title, trim-title, padding-title, flat-title, missing-background)을 넣고,
+ * revisit-end, sibling-note, revealed-note, wide-label, nested-title, trim-title, padding-title, flat-title, short-title,
+ * missing-background)을 넣고,
  * media-card·srcset-card·lazy-card 가 가리키는 그림의 바이트를 그림이 아닌 것으로 바꾸고, lerp-card 와 css-motion 의 미리보기를 틀린 값으로
  * 바꾼다. 타입 오류는 두지 않는다(그려 보는 실패만으로 끝 판정이 실패하는지 본다)
  */
@@ -301,6 +302,7 @@ const bad = once(async () => {
 		'trim-title',
 		'padding-title',
 		'flat-title',
+		'short-title',
 		'missing-background'
 	]) {
 		await addFixtureScene(content.root, `bad-scenes/${scene}`);
@@ -613,6 +615,18 @@ test.describe('pnpm check:scenes', () => {
 		const good = await goodScenes();
 		expect(good.code, good.output).toBe(0);
 		expect(drawnOf(good.output)).toContain('clip-titles');
+		expect(of(failuresOf(good.output), 'clip-titles')).toEqual([]);
+	});
+
+	test('줄 높이를 정하지 않은(normal) 글을 잘라 내는 상자는 글꼴이 정한 줄이 드는지 본다: 줄보다 낮은 상자는 canvas-overflow, 높이를 글에 맡긴 큰 글자의 두 줄은 통과', async () => {
+		// 48px 글자 한 줄을 50px 상자에 넣는다. 글자 크기(48)는 들지만 글꼴이 정한 줄(약 58)은 들지 않는다
+		const found = of(failuresOf((await badScenes()).output), 'short-title');
+		expect(found.map((failure) => [failure.rule, failure.canvas, failure.message.split(':')[0]])).toEqual(
+			CANVASES.flatMap((canvas) => ['진행도 0', '진행도 0.5', '진행도 1'].map((at) => ['canvas-overflow', canvas, at]))
+		);
+		for (const failure of found) expect(failure.message).toMatch(/div\.title 의 글이 상자를 넘친다\(글 \d+×\d+, 상자 \d+×50\)/);
+		// clip-titles 의 p.auto(글자 100px, 두 줄, 높이는 글에 맡김)는 통과한다
+		const good = await goodScenes();
 		expect(of(failuresOf(good.output), 'clip-titles')).toEqual([]);
 	});
 
