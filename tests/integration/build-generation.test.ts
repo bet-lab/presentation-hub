@@ -102,7 +102,8 @@ describe('buildGeneration', () => {
 			'progress-part',
 			'raw-canvas',
 			'sample-card',
-			'title'
+			'title',
+			'webgl-probe'
 		]);
 		expect(scenes['probe-media']?.meta).toEqual({
 			id: 'probe-media',
@@ -374,7 +375,8 @@ describe('buildGeneration', () => {
 			'progress-part',
 			'raw-canvas',
 			'sample-card',
-			'title'
+			'title',
+			'webgl-probe'
 		]);
 		expect(one.manifest.id).not.toBe(two.manifest.id);
 	});

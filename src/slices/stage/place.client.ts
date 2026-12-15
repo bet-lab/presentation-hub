@@ -5,10 +5,12 @@ import { errorMessage, readSceneModule, sceneIdOfModule, type SceneModule } from
 import type { MountedSceneModule, StageFrame } from './mount.client.ts';
 import { SETTLE_TIMEOUT_MS } from './ready.client.ts';
 import { SettleCancelled, SettleFailed, SettleTimedOut, Settled, type SettleResult } from './ready.model.ts';
+import { canvasesIn, loseWebGLContexts } from './webgl.client.ts';
 
 // 장면 하나를 무대에 놓는 일의 조각. load 길과 덱 길이 함께 쓴다.
-// 청크를 불러 장면 id 를 보고 장면 스타일을 걸어 다 읽히기를 기다린다(prepareScene), 놓은 장면을 거둔다(removePlaced),
-// 준비됨(settle)의 결과로 답한다(answerSettle).
+// 청크를 불러 장면 id 를 보고 장면 스타일을 걸어 다 읽히기를 기다린다(prepareScene), 놓은 장면을 거둔다(removePlaced. 올라오지
+// 못한 장면의 틀은 discardFrame), 준비됨(settle)의 결과로 답한다(answerSettle). 장면을 내리는 길은 이 둘뿐이고, 둘 다 그 틀 안
+// 캔버스의 WebGL 컨텍스트를 놓는다.
 
 /** 불러와 스타일까지 건, 아직 mount 하지 않은 장면 */
 export type Prepared = { readonly module: SceneModule; readonly links: readonly HTMLLinkElement[] };
@@ -90,18 +92,28 @@ export async function prepareScene(o: PlaceOptions, scene: SceneChunks, signal: 
 }
 
 /**
- * 놓은 장면을 거둔다. 장면의 destroy 는 플레이어가 건 스타일을 지우지 않으므로 여기서 뗀다.
+ * 놓은 장면을 거둔다. 장면의 destroy 는 플레이어가 건 스타일을 지우지 않으므로 여기서 뗀다. 무대 틀 안 캔버스의 WebGL 컨텍스트는
+ * destroy 가 끝난 뒤 놓는다(캔버스는 destroy 가 떼기 전에 모은다).
  * destroy 가 던져도 거두기는 끝까지 하고 그 오류는 적어 두기만 한다. 부른 쪽의 답(실패의 까닭, 다음 장면)을 바꾸지 않는다
  */
 export function removePlaced(placed: Placed): void {
+	const canvases = canvasesIn(placed.frame.target);
 	try {
 		placed.mounted.destroy();
 	} catch (error) {
 		console.error('장면의 destroy 가 실패했다', error);
 	} finally {
+		loseWebGLContexts(canvases);
 		placed.frame.remove();
 		detachLinks(placed.links);
 	}
+}
+
+/** 장면이 올라오지 못한(mount 가 던진) 무대 틀을 거둔다. 그 사이 장면이 만든 WebGL 컨텍스트를 놓고, 틀과 건 스타일을 뗀다 */
+export function discardFrame(frame: StageFrame, links: readonly HTMLLinkElement[]): void {
+	loseWebGLContexts(canvasesIn(frame.target));
+	frame.remove();
+	detachLinks(links);
 }
 
 /** 약속이 끝나면 준비됨, 거절하면 그 까닭의 실패다(load 길은 프레임과 글꼴을 기다리지 않는다) */

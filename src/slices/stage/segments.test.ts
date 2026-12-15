@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { FontTimeout } from './deck.values.ts';
 import { InvalidValue, Phase, Progress } from './scene-input.values.ts';
 import { PlanRejected } from './deck.model.ts';
@@ -524,6 +524,119 @@ describe('장면 판 옮기기', () => {
 		const unmigrated = h.root.querySelector<HTMLElement>('.ph-stage > .ph-theme > [data-unmigrated-scene="b"]');
 		expect(missing).not.toBeNull();
 		expect(unmigrated?.style.cssText).toBe(missing?.style.cssText);
+	});
+});
+
+/**
+ * 컨텍스트의 종류를 하나만 갖는 가짜 캔버스. 처음 받은 종류(2d·webgl·webgl2)로 컨텍스트를 만들고, 그 뒤 다른 종류에는 null 을 준다
+ * (캔버스의 컨텍스트 규칙). getContext 를 부른 종류와 컨텍스트 놓기를 log 에 적는다. throws 면 getContext 가 던진다(화면 밖으로 넘긴
+ * 캔버스)
+ */
+const fakeCanvas = (doc: Document, name: string, mode: string | null, log: string[], throws = false): HTMLCanvasElement => {
+	const canvas = doc.createElement('canvas');
+	canvas.dataset.name = name;
+	let kind = mode;
+	let lost = false;
+	const gl = {
+		isContextLost: () => lost,
+		getExtension: (extension: string) =>
+			extension === 'WEBGL_lose_context'
+				? {
+						loseContext: () => {
+							log.push(`${name}:lose`);
+							lost = true;
+						}
+					}
+				: null
+	};
+	Object.defineProperty(canvas, 'getContext', {
+		value: (id: string) => {
+			log.push(`${name}:getContext(${id})`);
+			if (throws) throw new DOMException('넘긴 캔버스다', 'InvalidStateError');
+			if (kind === null && (id === '2d' || id === 'webgl' || id === 'webgl2')) kind = id;
+			if (id !== kind) return null;
+			return kind === '2d' ? {} : gl;
+		}
+	});
+	Object.defineProperty(canvas, 'kind', { get: () => kind });
+	return canvas;
+};
+
+/** WebGL·2D·컨텍스트 없는 캔버스(그리고 throws 면 getContext 가 던지는 캔버스)를 그리는 장면 c. destroy 는 제 캔버스를 DOM 에서 뗀다 */
+const canvasScene = (log: string[], o: { destroyThrows?: boolean; mountThrows?: boolean; transferred?: boolean } = {}) => ({
+	scene: { id: 'c', version: 1 },
+	configureMedia: () => {},
+	mount: (target: HTMLElement) => {
+		const doc = target.ownerDocument;
+		const canvases = [
+			...(o.transferred === true ? [fakeCanvas(doc, 'moved', null, log, true)] : []),
+			fakeCanvas(doc, 'gl', 'webgl', log),
+			fakeCanvas(doc, 'flat', '2d', log),
+			fakeCanvas(doc, 'blank', null, log)
+		];
+		target.append(...canvases);
+		if (o.mountThrows === true) throw new Error('c 의 mount 가 던졌다');
+		return {
+			update: () => {},
+			destroy: () => {
+				log.push('destroy');
+				for (const canvas of canvases) canvas.remove();
+				if (o.destroyThrows === true) throw new Error('c 의 destroy 가 던졌다');
+			}
+		};
+	}
+});
+
+describe('WebGL 컨텍스트 놓기', () => {
+	it('구간을 내릴 때 destroy 가 끝난 뒤 그 구간 캔버스의 WebGL 컨텍스트를 놓고, 2D 나 컨텍스트 없는 캔버스에는 WebGL 을 만들지 않는다', async () => {
+		const log: string[] = [];
+		const h = start({ chunk: (id) => (id === 'c' ? Promise.resolve(canvasScene(log)) : undefined) });
+		// 정지 자리 3 은 구간 2(c). 처음(구간 0)으로 가면 c 는 셋 밖이라 내린다
+		h.send(deckMessage(1, 3));
+		await flush();
+		expect(log).toEqual([]);
+		h.send(key('Home'));
+		await flush();
+		expect(h.replies.at(-1)).toEqual({ type: 'stop', seq: 1, at: 0 });
+		expect(log).toEqual([
+			'destroy',
+			// WebGL 캔버스: 2D 를 물으면 null 이라 WebGL 쪽을 묻고, 얻은 컨텍스트를 놓는다
+			'gl:getContext(2d)',
+			'gl:getContext(webgl2)',
+			'gl:getContext(webgl)',
+			'gl:lose',
+			// 2D 캔버스와 컨텍스트 없는 캔버스는 2D 를 물은 데서 그친다(없던 캔버스에 생기는 것은 2D 컨텍스트다)
+			'flat:getContext(2d)',
+			'blank:getContext(2d)'
+		]);
+	});
+
+	it('destroy 가 던져도, 넘긴 캔버스의 getContext 가 던져도 나머지 캔버스의 컨텍스트를 놓는다', async () => {
+		const errors = vi.spyOn(console, 'error').mockImplementation(() => {});
+		cleanup.push(() => errors.mockRestore());
+		const log: string[] = [];
+		const h = start({ chunk: (id) => (id === 'c' ? Promise.resolve(canvasScene(log, { destroyThrows: true, transferred: true })) : undefined) });
+		h.send(deckMessage(1, 3));
+		await flush();
+		h.send(key('Home'));
+		await flush();
+		expect(h.replies.at(-1)).toEqual({ type: 'stop', seq: 1, at: 0 });
+		expect(log.filter((line) => line === 'destroy' || line.endsWith(':lose') || line.startsWith('moved:'))).toEqual([
+			'destroy',
+			'moved:getContext(2d)',
+			'gl:lose'
+		]);
+		expect(errors).toHaveBeenCalledWith('장면의 destroy 가 실패했다', expect.any(Error));
+	});
+
+	it('mount 가 던져 거두는 구간의 캔버스도 컨텍스트를 놓는다', async () => {
+		const log: string[] = [];
+		const h = start({ chunk: (id) => (id === 'c' ? Promise.resolve(canvasScene(log, { mountThrows: true })) : undefined) });
+		h.send(deckMessage(1, 3));
+		await flush();
+		expect(h.replies).toEqual([{ type: 'stop-failed', seq: 1, at: 3, message: 'c 의 mount 가 던졌다' }]);
+		expect(log).toContain('gl:lose');
+		expect(log).not.toContain('blank:getContext(webgl)');
 	});
 });
 

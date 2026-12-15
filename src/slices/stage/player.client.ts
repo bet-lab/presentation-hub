@@ -19,7 +19,7 @@ import {
 	type PlayerReplyJson
 } from './message.wire.ts';
 import { createStageFrame, mountSceneModule, type MountedSceneModule, type StageFrame } from './mount.client.ts';
-import { answerSettle, detachLinks, prepareScene, removePlaced, sameSceneOrThrow, settleOn, type Placed, type Prepared } from './place.client.ts';
+import { answerSettle, discardFrame, prepareScene, removePlaced, sameSceneOrThrow, settleOn, type Placed, type Prepared } from './place.client.ts';
 import { createReadiness } from './ready.client.ts';
 import type { Ease, ExpandDeck, MoveProgress } from './ports.ts';
 import { dropThemeFonts, themeFontLoaded } from './theme.client.ts';
@@ -127,8 +127,7 @@ export function createPlayer(o: PlayerOptions): { close(): void } {
 				sameSceneOrThrow(m, load.scene.name)
 			);
 		} catch (error) {
-			frame.remove();
-			detachLinks(prepared.links);
+			discardFrame(frame, prepared.links);
 			throw error;
 		}
 	};

@@ -18,7 +18,7 @@ import {
 } from './message.wire.ts';
 import { migrateSegment } from './migrate.client.ts';
 import { createStageFrame, mountSceneModule, type MountedSceneModule, type ViewSource } from './mount.client.ts';
-import { answerSettle, detachLinks, prepareScene, removePlaced, sameSceneOrThrow, type Placed, type Prepared } from './place.client.ts';
+import { answerSettle, detachLinks, discardFrame, prepareScene, removePlaced, sameSceneOrThrow, type Placed, type Prepared } from './place.client.ts';
 import type { Readiness } from './ready.client.ts';
 import type { ExpandDeck, FrameJson, MoveProgress, TimelineJson } from './ports.ts';
 import { frameSegments } from './segment.decide.ts';
@@ -238,8 +238,7 @@ export function createDeckPlayer(o: DeckPlayerOptions): DeckPlayer {
 			);
 			return { placed: { mounted, frame, links: fresh.links }, input: draw.input, props, drawn: Promise.resolve(mounted.ready), held: false };
 		} catch (error) {
-			frame.remove();
-			detachLinks(fresh.links);
+			discardFrame(frame, fresh.links);
 			throw error;
 		}
 	};
