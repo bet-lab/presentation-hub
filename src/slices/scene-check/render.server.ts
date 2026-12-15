@@ -1,0 +1,195 @@
+import type { BrowserContext, Page } from '@playwright/test';
+import { CanvasOverflow, Drawn, Jumped, RenderFailed, Rewound, Shot, Walked, type Rendering, type Route } from './check.model.ts';
+import { Detail, Progress, type Canvas } from './check.values.ts';
+import type { PngCodec } from './png.server.ts';
+
+// 캡처 문서를 Chrome 으로 열어 찍는다. 플레이어의 캡처 창구(window.__deck)로 정지 자리를 옮기고, 자리마다 화면을 찍고 넘침을 잰다.
+// Playwright 는 검사를 돌릴 때만 불러온다(openPainter 안의 import()). 서버가 불러오는 면에 들어가지 않는다.
+//
+// 찍는 길. 한 구간짜리 덱의 정지 자리 0·1·2 는 진행도 0·0.5·1 이다.
+// - 걷는 문서: 열어 선 0, 차례로 0.5, 1 을 찍는다(걸어서 처음 닿은 화면. 견줄 때의 기준이고 넘침도 여기서 잰다).
+//   그 뒤 0.5 와 0 으로 되감아 다시 찍는다.
+// - 건너뛰는 문서: 새 문서를 열어 0.5 를 거치지 않고 바로 1 로 가서 찍고, 거기서 바로 0 으로 되감아 찍는다.
+// 견주는 두 화면은 모두 같은 방법으로 찍는다: 문서 전체를 다시 그리게 한 뒤 찍는다. Chrome 의 합성기는 바뀐 곳만 다시 그려, 같은
+// 내용이라도 어떤 화면에서 왔는지에 따라 가장자리 화소가 달라질 수 있다. 다시 그리게 하면 화면이 지금의 DOM 과 스타일만으로 정해져,
+// 같은 엔진 안에서 화소 하나까지 같은지를 물을 수 있다.
+
+export type Painter = {
+	/** 캡처 문서(url)를 그 캔버스 크기의 창에서 열어 모든 길을 찍는다. 그리지 못하면 그 까닭이다 */
+	render(url: string, canvas: Canvas): Promise<Rendering>;
+	close(): Promise<void>;
+};
+
+/**
+ * 문서 안에서 돈다. at 이 있으면 그 정지 자리로 가고, 준비되기를 기다린 뒤 덱의 정지 자리 수를 돌려준다.
+ * 캡처 창구가 거절하면 까닭의 이름과 글을 돌려준다(no-deck, deck-rejected, seek-out-of-range, seek-superseded, ready-timeout, ready-failed)
+ */
+const settleInPage = async (at: number | null): Promise<number | string> => {
+	const isDeck = (raw: unknown): raw is { stops(): number; seek(to: number): Promise<void>; ready(): Promise<void> } =>
+		typeof raw === 'object' && raw !== null && 'stops' in raw && 'seek' in raw && 'ready' in raw;
+	const deck: unknown = Reflect.get(window, '__deck');
+	if (!isDeck(deck)) return '플레이어 문서에 캡처 창구(window.__deck)가 없다';
+	try {
+		if (at !== null) await deck.seek(at);
+		await deck.ready();
+		return deck.stops();
+	} catch (reason) {
+		return reason instanceof Error ? `${reason.name}: ${reason.message}` : String(reason);
+	}
+};
+
+/** 문서 안에서 돈다. 문서 전체를 감췄다 되돌려 다시 그리게 한다. 프레임을 두 번씩 기다려 감춘 화면과 되돌린 화면이 모두 그려진 뒤 끝난다 */
+const repaintInPage = async (): Promise<void> => {
+	const frame = (): Promise<void> => new Promise((done) => requestAnimationFrame(() => done()));
+	document.body.style.setProperty('visibility', 'hidden');
+	await frame();
+	await frame();
+	document.body.style.removeProperty('visibility');
+	await frame();
+	await frame();
+};
+
+/**
+ * 문서 안에서 돈다. 보이는 구간의 장면이 넘치는 곳을 요소마다 한 줄로 돌려준다. 장면 뿌리는 캔버스와 같은 상자여야 하고, 그 안의
+ * 요소는 캔버스 밖으로 나가지 않으며, 글이 든 요소는 제 상자 밖으로 글이 넘치지 않는다. 장면 뿌리 안에서 일부러 잘라 보이는 창
+ * (overflow 가 visible 이 아닌 조상) 안의 요소는 자리를 재지 않고 글만 본다. 자리는 논리 캔버스 px 로 잰다
+ */
+const overflowsInPage = ({ w, h }: { w: number; h: number }): string[] => {
+	const shown = [...document.querySelectorAll('.ph-stage')].find((stage) => !stage.hasAttribute('inert'));
+	const root = shown?.firstElementChild?.firstElementChild;
+	if (shown === undefined || !(root instanceof HTMLElement)) return ['보이는 장면이 없다'];
+	const box = shown.getBoundingClientRect();
+	const scale = box.width / w;
+	const round = (value: number): number => Math.round(value * 10) / 10;
+	const at = (el: Element): { left: number; top: number; right: number; bottom: number } => {
+		const r = el.getBoundingClientRect();
+		return {
+			left: round((r.left - box.left) / scale),
+			top: round((r.top - box.top) / scale),
+			right: round((r.right - box.left) / scale),
+			bottom: round((r.bottom - box.top) / scale)
+		};
+	};
+	const name = (el: Element): string => [el.tagName.toLowerCase(), ...[...el.classList].filter((c) => !c.startsWith('svelte-'))].join('.');
+	const place = (r: { left: number; top: number; right: number; bottom: number }): string =>
+		`왼쪽 ${r.left}, 위 ${r.top}, 오른쪽 ${r.right}, 아래 ${r.bottom}`;
+	const problems: string[] = [];
+	const whole = at(root);
+	if ([whole.left, whole.top, whole.right - w, whole.bottom - h].some((d) => Math.abs(d) > 0.5)) {
+		problems.push(`장면 뿌리가 캔버스(${w}×${h})와 다르다(${place(whole)})`);
+	}
+	const cropped = (el: Element): boolean => {
+		for (let p = el.parentElement; p !== null && p !== root; p = p.parentElement) {
+			const style = getComputedStyle(p);
+			if (style.overflowX !== 'visible' || style.overflowY !== 'visible') return true;
+		}
+		return false;
+	};
+	for (const el of root.querySelectorAll('*')) {
+		const r = at(el);
+		const sized = r.right - r.left > 0 && r.bottom - r.top > 0;
+		if (sized && !cropped(el) && (r.left < -0.5 || r.top < -0.5 || r.right > w + 0.5 || r.bottom > h + 0.5)) {
+			problems.push(`${name(el)} 가 캔버스(${w}×${h}) 밖으로 나간다(${place(r)})`);
+		}
+		const text = [...el.childNodes].some((n) => n.nodeType === Node.TEXT_NODE && (n.textContent ?? '').trim() !== '');
+		if (text && el.clientWidth > 0 && (el.scrollWidth > el.clientWidth + 1 || el.scrollHeight > el.clientHeight + 1)) {
+			problems.push(`${name(el)} 의 글이 상자를 넘친다(글 ${el.scrollWidth}×${el.scrollHeight}, 상자 ${el.clientWidth}×${el.clientHeight})`);
+		}
+	}
+	return problems;
+};
+
+const [START, MIDDLE, END] = Progress.STEPS;
+
+/** 검사가 내주는 자리(세대 폴더와 매체)의 요청인지. 그 밖의 요청(브라우저가 스스로 청하는 것)은 세지 않는다 */
+const isOurs = (url: string): boolean => {
+	const path = new URL(url).pathname;
+	return path.startsWith('/g/') || path.startsWith('/media/');
+};
+
+/** 모든 길을 찍는다. 그리지 못하면 그 까닭을 글로 가진 오류를 던진다(render 가 잡아 그 캔버스의 실패로 적는다) */
+async function draw(context: BrowserContext, url: string, canvas: Canvas, codec: PngCodec): Promise<Drawn> {
+	if (START === undefined || MIDDLE === undefined || END === undefined) throw new Error('찍을 진행도가 셋이 아니다');
+	// 받지 못한 파일과 페이지 오류. 캡처 창구는 받지 못한 테마 스타일·글꼴을 알리지 않으므로 요청을 직접 듣는다
+	const problems: string[] = [];
+	const watch = (page: Page): void => {
+		page.on('pageerror', (error) => problems.push(`페이지 오류: ${error.message}`));
+		page.on('response', (response) => {
+			if (response.status() >= 400 && isOurs(response.url())) {
+				problems.push(`받지 못한 파일(${response.status()}): ${new URL(response.url()).pathname}`);
+			}
+		});
+		page.on('requestfailed', (request) => {
+			if (isOurs(request.url())) {
+				problems.push(`끊긴 요청(${request.failure()?.errorText ?? '까닭 모름'}): ${new URL(request.url()).pathname}`);
+			}
+		});
+	};
+	const settle = async (page: Page, at: number | null): Promise<number> => {
+		const settled = await page.evaluate(settleInPage, at);
+		if (typeof settled === 'string') throw new Error(at === null ? settled : `정지 자리 ${at}: ${settled}`);
+		return settled;
+	};
+	const open = async (): Promise<Page> => {
+		const page = await context.newPage();
+		watch(page);
+		await page.goto(url);
+		const stops = await settle(page, null);
+		if (stops !== Progress.STEPS.length) throw new Error(`덱의 정지 자리가 ${Progress.STEPS.length}개가 아니다: ${stops}개`);
+		return page;
+	};
+	const shots: Shot[] = [];
+	const shoot = async (page: Page, progress: Progress, route: Route): Promise<Shot> => {
+		await page.evaluate(repaintInPage);
+		const shot = new Shot(progress, route, codec.decode(await page.screenshot()));
+		shots.push(shot);
+		return shot;
+	};
+	const overflows: CanvasOverflow[] = [];
+	const measure = async (page: Page, shot: Shot): Promise<void> => {
+		const found = await page.evaluate(overflowsInPage, { w: canvas.width, h: canvas.height });
+		if (found.length > 0) overflows.push(new CanvasOverflow(canvas, shot.progress, shot.screen, found.map((line) => Detail.of(line))));
+	};
+
+	const walk = await open();
+	await measure(walk, await shoot(walk, START, new Walked()));
+	await settle(walk, 1);
+	await measure(walk, await shoot(walk, MIDDLE, new Walked()));
+	await settle(walk, 2);
+	await measure(walk, await shoot(walk, END, new Walked()));
+	await settle(walk, 1);
+	await shoot(walk, MIDDLE, new Rewound());
+	await settle(walk, 0);
+	await shoot(walk, START, new Rewound());
+	await walk.close();
+
+	const jump = await open();
+	await settle(jump, 2);
+	await shoot(jump, END, new Jumped());
+	await settle(jump, 0);
+	await shoot(jump, START, new Rewound());
+	await jump.close();
+
+	if (problems.length > 0) throw new Error([...new Set(problems)].join('; '));
+	return new Drawn(canvas, shots, overflows);
+}
+
+/** Chrome 을 띄운다. 창은 캔버스마다 따로 열고, 기기 배율은 1 이라 찍은 화면의 크기가 논리 캔버스와 같다 */
+export async function openPainter(codec: PngCodec): Promise<Painter> {
+	const { chromium } = await import('@playwright/test');
+	const browser = await chromium.launch({ channel: 'chrome' });
+	return {
+		async render(url, canvas) {
+			const context = await browser.newContext({ viewport: { width: canvas.width, height: canvas.height }, deviceScaleFactor: 1 });
+			try {
+				return await draw(context, url, canvas, codec);
+			} catch (error) {
+				// 장면 하나가 그려지지 않아도 검사 전체는 이어 간다
+				return new RenderFailed(canvas, Detail.of(error instanceof Error ? error.message : String(error)));
+			} finally {
+				await context.close();
+			}
+		},
+		close: () => browser.close()
+	};
+}
