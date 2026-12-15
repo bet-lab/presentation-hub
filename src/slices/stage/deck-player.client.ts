@@ -1,7 +1,7 @@
 import type { Motions } from './animations.client.ts';
 import type { DeckWatch } from './capture.client.ts';
 import { Detail, StopIndex, type FontTimeout } from './deck.values.ts';
-import { InvalidValue } from './scene-input.values.ts';
+import { InvalidValue, type Mode } from './scene-input.values.ts';
 import { stopAt } from './deck.decide.ts';
 import { PlanRejected, type DeckMessage, type DeckPlan, type KeyPress, type ThemeChange } from './deck.model.ts';
 import { readExpanderInput, readPlan } from './deck-plan.wire.ts';
@@ -59,6 +59,8 @@ export type DeckPlayerOptions = {
 	initialPlayback: PlaybackInitial;
 	stepPlayback: PlaybackStep;
 	keyCommand: KeyCommand;
+	/** 장면에 줄 mode. 문서의 모드가 정한다 */
+	sceneMode: Mode;
 	readiness: Readiness;
 	/** 새 일을 시작한다. 앞 일을 그만두게 하고(앞 이동의 settle 도 취소한다) 새 일을 돌려준다 */
 	begin(): Job;
@@ -146,6 +148,7 @@ export function createDeckPlayer(o: DeckPlayerOptions): DeckPlayer {
 		motions: (root) => o.motions(root),
 		moveProgress: o.moveProgress,
 		ease: o.ease,
+		sceneMode: o.sceneMode,
 		readiness: o.readiness,
 		begin: () => o.begin(),
 		release: () => o.release(),

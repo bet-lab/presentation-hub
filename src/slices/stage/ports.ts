@@ -118,3 +118,20 @@ export type PlaybackStep = (state: PlaybackJson, event: PlaybackEventJson) => { 
 
 /** 키(물리 키의 code)가 일으키는 사건. 되풀이되는 키와 목록 밖의 키는 null 이다 */
 export type KeyCommand = (key: { code: string; repeat: boolean }) => PlaybackEventJson | null;
+
+// ---------- 발표 주소의 해시와 발표자 보기를 잇는 쪽(presenter-link) ----------
+// 무대는 presenter-link 를 import하지 않는다. 배선이 무대가 내는 면(LinkSource)을 presenter-link 의 startStageLink 에 넘기고, 그것이
+// 돌려준 해시의 자리와 해시에 적는 함수를 무대의 start 에 넘긴다. 꼴이 presenter-link 의 StageSource 와 서로 대입되는지는 계약 시험
+// (tests/contract/stage-link.test.ts)이 본다.
+
+/** 무대의 지금 자리. at 은 정지 자리 번호(0부터), total 은 정지 자리 수, time 은 장면 시각(초), elapsedMs 는 발표 시계(ms)다 */
+export type LinkSnapshotJson = { at: number; total: number; time: number; elapsedMs: number };
+
+/** 발표자 보기가 보낸 명령. goto 는 at 을 싣는다 */
+export type LinkOrderJson = { action: 'next' | 'prev' | 'goto' | 'resetClock'; at?: number };
+
+/** 무대가 내는 면: 지금 자리를 읽게 하고 명령을 받는다 */
+export type LinkSource = { state(): LinkSnapshotJson; onCommand(order: LinkOrderJson): void };
+
+/** 주소의 해시에 토큰과 지금 자리를 적는다(presenter-link 의 remember) */
+export type RememberPlace = () => void;

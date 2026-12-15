@@ -1,7 +1,8 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { Motion } from './animations.client.ts';
+import { EmbedMode } from './boot.model.ts';
 import { FontTimeout } from './deck.values.ts';
-import { InvalidValue, Phase, Progress } from './scene-input.values.ts';
+import { InvalidValue, Mode, Phase, Progress } from './scene-input.values.ts';
 import { PlanRejected } from './deck.model.ts';
 import { readPlan } from './deck-plan.wire.ts';
 import { readFrame } from './frame.wire.ts';
@@ -272,6 +273,7 @@ function start(o: StartOptions = {}): Harness {
 			fontsReady: () => Promise.resolve()
 		},
 		fontTimeout: fontTimeout(),
+		mode: new EmbedMode(),
 		motions: (target) => ({ list: () => [spinOf(target)], isKeyframes: () => true, isTransition: () => false }),
 		expandDeck: () => timeline,
 		moveProgress: (given, to, t) => {
@@ -398,14 +400,14 @@ describe('구간 셋', () => {
 		const plan = planOf(FOUR);
 		const progress = progressOf(0.5);
 		// 전환이 없으면 지금 구간(정지 자리 3 의 구간 2)은 active, 앞뒤는 idle
-		const still = frameSegments(plan, frameOf({ stop: 3, t: 1, time: 2, transition: null }), progress, straight);
+		const still = frameSegments(plan, frameOf({ stop: 3, t: 1, time: 2, transition: null }), progress, straight, Mode.edit());
 		expect(still.map((d) => [d.segment.index.value, phaseName(d.input.phase)])).toEqual([
 			[1, 'idle'],
 			[2, 'active'],
 			[3, 'idle']
 		]);
 		// 구간 0 에서 구간 2 로 오는 전환: 나가는 구간 0 은 leaving, 들어오는 구간 2 는 entering, 앞뒤는 idle
-		const moving = frameSegments(plan, frameOf({ stop: 3, t: 0.5, time: 2, transition: { from: 0, t: 0.5 } }), progress, straight);
+		const moving = frameSegments(plan, frameOf({ stop: 3, t: 0.5, time: 2, transition: { from: 0, t: 0.5 } }), progress, straight, Mode.edit());
 		expect(moving.map((d) => [d.segment.index.value, phaseName(d.input.phase)])).toEqual([
 			[0, 'leaving'],
 			[1, 'idle'],
@@ -419,10 +421,10 @@ describe('구간 셋', () => {
 	it('전환이 없으면 지금 구간만 보이고 미리 띄운 구간은 숨긴다. 전환 중에도 미리 띄운 구간은 숨긴다', () => {
 		const plan = planOf(FOUR);
 		const progress = progressOf(0.5);
-		const still = frameSegments(plan, frameOf({ stop: 3, t: 1, time: 2, transition: null }), progress, straight);
+		const still = frameSegments(plan, frameOf({ stop: 3, t: 1, time: 2, transition: null }), progress, straight, Mode.edit());
 		expect(still.map((d) => d.visibility.constructor)).toEqual([Hidden, Visible, Hidden]);
 		// 구간 0 에서 구간 2 로 오는 전환: 나가는 구간과 들어오는 구간은 겹쳐 놓고(그 모양은 transition.test.ts), 앞뒤 구간은 숨긴다
-		const moving = frameSegments(plan, frameOf({ stop: 3, t: 0.5, time: 2, transition: { from: 0, t: 0.5 } }), progress, straight);
+		const moving = frameSegments(plan, frameOf({ stop: 3, t: 0.5, time: 2, transition: { from: 0, t: 0.5 } }), progress, straight, Mode.edit());
 		expect(moving.map((d) => d.visibility.constructor)).toEqual([LeavingLayer, Hidden, EnteringLayer, Hidden]);
 	});
 });

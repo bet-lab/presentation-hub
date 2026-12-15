@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { Fraction, SegmentIndex } from './deck.values.ts';
-import { InvalidValue, Phase, Progress } from './scene-input.values.ts';
+import { InvalidValue, Mode, Phase, Progress } from './scene-input.values.ts';
 import { PlanRejected } from './deck.model.ts';
 import { readPlan } from './deck-plan.wire.ts';
 import { readFrame } from './frame.wire.ts';
@@ -237,10 +237,10 @@ describe('나가는 구간의 입력', () => {
 	};
 	/** 구간 0 이 지금 구간일 때 그린 입력 */
 	const drawnAt = (progress: number, time: number) =>
-		inputOf(frameSegments(plan, frameOf({ stop: 0, t: 1, time, transition: null }), progressOf(progress), straight), 0);
+		inputOf(frameSegments(plan, frameOf({ stop: 0, t: 1, time, transition: null }), progressOf(progress), straight, Mode.edit()), 0);
 	/** 구간 1 로 넘어가는 전환의 프레임에서 구간 0 에 줄 입력(끝 자리의 기준 화면) */
 	const planned = () =>
-		inputOf(frameSegments(plan, frameOf({ stop: 1, t: 0, time: 5, transition: { from: 0, t: 0 } }), progressOf(0), straight), 0);
+		inputOf(frameSegments(plan, frameOf({ stop: 1, t: 0, time: 5, transition: { from: 0, t: 0 } }), progressOf(0), straight, Mode.edit()), 0);
 
 	it('전환의 프레임이 정한 것은 끝 자리의 기준 화면이다', () => {
 		const input = planned();
@@ -293,7 +293,7 @@ describe('프레임의 구간마다의 모습', () => {
 	]);
 
 	it('전환이 없으면 지금 구간만 다 보이고 미리 띄운 구간은 숨긴다', () => {
-		const draws = frameSegments(plan, frameOf({ stop: 1, t: 1, time: 0, transition: null }), progressOf(0), straight);
+		const draws = frameSegments(plan, frameOf({ stop: 1, t: 1, time: 0, transition: null }), progressOf(0), straight, Mode.edit());
 		expect(looksOf(draws)).toEqual([
 			[0, 'hidden'],
 			[1, 'visible'],
@@ -303,13 +303,13 @@ describe('프레임의 구간마다의 모습', () => {
 
 	it('전환 중에는 들어오는 구간의 전환으로 나가는 구간과 들어오는 구간을 겹쳐 놓고, 미리 띄운 구간은 숨긴다', () => {
 		// 구간 2 에서 구간 3 으로(교차): 나가는 구간은 아래에 다 보이고, 들어오는 구간이 위에서 t 만큼 보인다
-		const crossing = frameSegments(plan, frameOf({ stop: 3, t: 0.25, time: 0, transition: { from: 2, t: 0.25 } }), progressOf(0), straight);
+		const crossing = frameSegments(plan, frameOf({ stop: 3, t: 0.25, time: 0, transition: { from: 2, t: 0.25 } }), progressOf(0), straight, Mode.edit());
 		expect(looksOf(crossing)).toEqual([
 			[2, { layer: 'leaving', opacity: 1, order: 1 }],
 			[3, { layer: 'entering', opacity: 0.25, order: 2 }]
 		]);
 		// 구간 0 에서 구간 1 로(페이드): 앞 절반에는 나가는 구간만 옅어진다. 뒤의 구간 2 는 미리 띄운 채 숨긴다
-		const fading = frameSegments(plan, frameOf({ stop: 1, t: 0.25, time: 0, transition: { from: 0, t: 0.25 } }), progressOf(0), straight);
+		const fading = frameSegments(plan, frameOf({ stop: 1, t: 0.25, time: 0, transition: { from: 0, t: 0.25 } }), progressOf(0), straight, Mode.edit());
 		expect(looksOf(fading)).toEqual([
 			[0, { layer: 'leaving', opacity: 0.5, order: 2 }],
 			[1, { layer: 'entering', opacity: 0, order: 1 }],
@@ -323,19 +323,19 @@ describe('프레임의 구간마다의 모습', () => {
 			calls.push({ ease: ease.text, t: t.value });
 			return fraction(0.5);
 		};
-		const draws = frameSegments(plan, frameOf({ stop: 3, t: 0.1, time: 0, transition: { from: 2, t: 0.1 } }), progressOf(0), bend);
+		const draws = frameSegments(plan, frameOf({ stop: 3, t: 0.1, time: 0, transition: { from: 2, t: 0.1 } }), progressOf(0), bend, Mode.edit());
 		expect(calls).toEqual([{ ease: 'ease-out', t: 0.1 }]);
 		expect(looksOf(draws)).toEqual([
 			[2, { layer: 'leaving', opacity: 1, order: 1 }],
 			[3, { layer: 'entering', opacity: 0.5, order: 2 }]
 		]);
 		// 전환이 없는 프레임은 굽히지 않는다
-		frameSegments(plan, frameOf({ stop: 3, t: 1, time: 0, transition: null }), progressOf(0), bend);
+		frameSegments(plan, frameOf({ stop: 3, t: 1, time: 0, transition: null }), progressOf(0), bend, Mode.edit());
 		expect(calls).toHaveLength(1);
 	});
 
 	it('짝이 맞는 이어 가기는 들어오는 구간을 아래에 다 보이게 놓고 나가는 구간을 그 위에서 옅게 한다', () => {
-		const draws = frameSegments(plan, frameOf({ stop: 2, t: 0.25, time: 0, transition: { from: 1, t: 0.25 } }), progressOf(0), straight);
+		const draws = frameSegments(plan, frameOf({ stop: 2, t: 0.25, time: 0, transition: { from: 1, t: 0.25 } }), progressOf(0), straight, Mode.edit());
 		expect(looksOf(draws)).toEqual([
 			[1, { layer: 'leaving', opacity: 0.75, order: 2 }],
 			[2, { layer: 'entering', opacity: 1, order: 1 }],
@@ -349,7 +349,7 @@ describe('프레임의 구간마다의 모습', () => {
 			segmentJson({ scene: 'slide', seed: 2, kind: 'cut', continueFrom: null }),
 			segmentJson({ scene: 'board', seed: 8, kind: 'continue', continueFrom: 0 })
 		]);
-		const draws = frameSegments(mismatched, frameOf({ stop: 2, t: 0.25, time: 0, transition: { from: 1, t: 0.25 } }), progressOf(0), straight);
+		const draws = frameSegments(mismatched, frameOf({ stop: 2, t: 0.25, time: 0, transition: { from: 1, t: 0.25 } }), progressOf(0), straight, Mode.edit());
 		expect(looksOf(draws)).toEqual([
 			[1, { layer: 'leaving', opacity: 1, order: 1 }],
 			[2, { layer: 'entering', opacity: 0.25, order: 2 }]

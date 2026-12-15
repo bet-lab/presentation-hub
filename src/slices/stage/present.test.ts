@@ -1,0 +1,391 @@
+import { afterEach, describe, expect, it } from 'vitest';
+import {
+	FLOW,
+	PLAN,
+	deckBoot,
+	deckMessage,
+	errorBoot,
+	fakePlayback,
+	flush,
+	isUpdate,
+	key,
+	lastInput,
+	passFrames,
+	start,
+	stops,
+	themeLinks,
+	themeRoot,
+	type Harness
+} from './deck-player-harness.client.ts';
+
+// 발표·캡처 문서의 행동. 부모 창의 메시지를 기다리지 않고 부트 값의 덱으로 시작한다. 발표 문서는 해시의 자리에서 열고 정지 자리에
+// 닿을 때마다 해시에 자리를 적게 하며 문서의 키를 듣는다. 캡처 문서는 캡처 창구로만 움직인다. embed 문서는 그대로다.
+
+/** 문서에 키 사건을 낸다. 막았는지(preventDefault)를 돌려준다 */
+const press = (type: 'keydown' | 'keyup', init: KeyboardEventInit, target: EventTarget = document): boolean => {
+	const event = new KeyboardEvent(type, { bubbles: true, cancelable: true, ...init });
+	target.dispatchEvent(event);
+	return event.defaultPrevented;
+};
+/** 키를 한 번 눌렀다 뗀다 */
+const tap = (code: string): void => {
+	press('keydown', { code, key: code });
+	press('keyup', { code, key: code });
+};
+
+/** 발표 문서를 해시의 자리 at 에서 시작해 그 자리에 닿게 한다 */
+async function presenting(at: number | null, o: Parameters<typeof start>[0] = {}): Promise<Harness> {
+	const h = start({ boot: deckBoot('present'), ...o });
+	h.begin(at);
+	await flush();
+	return h;
+}
+
+const modes = (h: Harness): unknown[] => [...h.mounts, ...h.updates].filter(isUpdate).map((u) => u.input.mode);
+
+afterEach(() => {
+	document.body.replaceChildren();
+});
+
+describe('발표 문서: 시작', () => {
+	it('부모 창의 메시지 없이 부트 값의 덱을 펴서 해시의 자리에서 열고, 부모 창에 답하지 않는다', async () => {
+		const h = await presenting(2);
+		expect(h.expandCalls).toHaveLength(1);
+		expect(h.playback.starts).toEqual([{ at: 2, now: 0 }]);
+		expect(themeRoot(h.root).textContent).toBe('b:둘');
+		expect(lastInput(h, 'b')).toMatchObject({ progress: 1, time: 2.25, phase: 'active' });
+		expect(h.deck.stops()).toBe(3);
+		await expect(h.deck.ready()).resolves.toBeUndefined();
+		expect(h.replies).toEqual([]);
+	});
+
+	it('해시가 없으면 첫 자리에서 열고, 덱 밖의 자리도 첫 자리에서 연다', async () => {
+		const none = await presenting(null);
+		expect(none.playback.starts).toEqual([{ at: 0, now: 0 }]);
+		expect(themeRoot(none.root).textContent).toBe('a:하나');
+		none.close();
+		const outside = await presenting(9);
+		expect(outside.playback.starts).toEqual([{ at: 0, now: 0 }]);
+		expect(outside.remembered).toEqual([0, 0]);
+	});
+
+	it('시작할 때 한 번, 그리고 정지 자리에 닿을 때마다 해시에 자리를 적게 한다', async () => {
+		const h = start({ boot: deckBoot('present'), heldFrames: true });
+		h.begin(1);
+		// 닿기 전에 한 번 적는다(해시가 없던 주소에 토큰과 자리가 달린다)
+		expect(h.remembered).toEqual([1]);
+		await passFrames(h);
+		expect(h.remembered).toEqual([1, 1]);
+		tap('End');
+		await flush();
+		// 가는 중에는 적지 않고 닿은 뒤에 적는다
+		expect(h.remembered).toEqual([1, 1]);
+		await passFrames(h);
+		expect(h.remembered).toEqual([1, 1, 2]);
+	});
+
+	it('준비되지 못한 자리도 해시에 적어, 다시 불러오면 그 자리로 열리게 한다', async () => {
+		const h = start({ boot: deckBoot('present'), fontsReady: () => new Promise<void>(() => {}) });
+		h.begin(2);
+		await flush();
+		h.elapse();
+		await flush();
+		await expect(h.deck.ready()).rejects.toMatchObject({ name: 'ready-timeout' });
+		expect(h.remembered).toEqual([2, 2]);
+	});
+
+	it('허브의 메시지는 듣지 않는다', async () => {
+		const h = await presenting(0);
+		h.send(deckMessage(1, { at: 2 }));
+		h.send(key('End'));
+		await flush();
+		expect(h.expandCalls).toHaveLength(1);
+		expect(themeRoot(h.root).textContent).toBe('a:하나');
+		expect(h.replies).toEqual([]);
+	});
+
+	it('장면은 mode 로 present 를 받는다', async () => {
+		const h = await presenting(1);
+		tap('ArrowLeft');
+		await flush();
+		expect(modes(h).length).toBeGreaterThan(2);
+		expect(new Set(modes(h))).toEqual(new Set(['present']));
+	});
+
+	it('걸지 못한 테마 스타일은 스스로 다시 시도하지 않는다', async () => {
+		const asked: string[] = [];
+		const h = await presenting(0, {
+			styleLoaded: (link) => {
+				if (link.dataset.themeStyle === undefined) return Promise.resolve();
+				asked.push(link.dataset.themeStyle);
+				return link.dataset.themeStyle === 'brand' ? Promise.reject(new Error('받지 못했다')) : Promise.resolve();
+			}
+		});
+		// 덱의 테마 brand 를 걸지 못해 default 로 그렸다
+		expect(asked).toEqual(['brand', 'default']);
+		expect(themeLinks().map((l) => l.theme)).toEqual(['default']);
+		// 시간이 지나고, 탭이 숨었다 보이고, 자리를 옮겨도 brand 를 다시 받지 않는다
+		h.advance(600_000);
+		h.elapse();
+		h.setHidden(true);
+		h.setHidden(false);
+		tap('End');
+		await flush();
+		tap('Home');
+		await flush();
+		expect(stops(h.replies)).toEqual([]);
+		expect(asked).toEqual(['brand', 'default']);
+		expect(themeLinks().map((l) => l.theme)).toEqual(['default']);
+	});
+});
+
+describe('발표 문서: 키', () => {
+	it('문서의 키를 물리 키로 읽어 재생에 넣는다. Home·End 는 처음과 끝이다', async () => {
+		const h = await presenting(0);
+		const fed = (): unknown[] => h.playback.events.filter((e) => !('settled' in e) && !('seek' in e) && !('tick' in e));
+		tap('ArrowRight');
+		tap('PageDown');
+		await flush();
+		expect(fed()).toEqual([{ next: true }, { next: true }]);
+		tap('Home');
+		tap('End');
+		tap('ArrowLeft');
+		await flush();
+		expect(fed().slice(2)).toEqual([{ first: true }, { last: true }, { prev: true }]);
+		expect(themeRoot(h.root).textContent).toBe('a:하나');
+		expect(h.remembered.at(-1)).toBe(1);
+	});
+
+	it('누른 채로 두어 되풀이되는 키와 놓기 전에 다시 온 keydown 은 버린다', async () => {
+		const h = await presenting(0);
+		const nexts = (): number => h.playback.events.filter((e) => 'next' in e).length;
+		press('keydown', { code: 'ArrowRight', key: 'ArrowRight' });
+		for (let i = 0; i < 5; i++) press('keydown', { code: 'ArrowRight', key: 'ArrowRight', repeat: true });
+		press('keydown', { code: 'ArrowRight', key: 'ArrowRight' });
+		expect(nexts()).toBe(1);
+		press('keyup', { code: 'ArrowRight', key: 'ArrowRight' });
+		tap('ArrowRight');
+		expect(nexts()).toBe(2);
+	});
+
+	it('한글 입력 상태의 방향키(조합 중 표시가 붙은 keydown 과 보통의 keydown)도 한 번의 누름이다', async () => {
+		const h = await presenting(0);
+		press('keydown', { code: 'ArrowRight', key: 'Process', isComposing: true });
+		press('keydown', { code: 'ArrowRight', key: 'ArrowRight' });
+		press('keyup', { code: 'ArrowRight', key: 'ArrowRight' });
+		expect(h.playback.events.filter((e) => 'next' in e)).toHaveLength(1);
+	});
+
+	it('받는 키의 기본 동작을 막고, 그 밖의 키와 Ctrl·Meta·Alt 가 붙은 누름은 건드리지 않는다', async () => {
+		const h = await presenting(0);
+		const before = h.playback.events.length;
+		expect(press('keydown', { code: 'Space', key: ' ', repeat: true })).toBe(true);
+		expect(press('keydown', { code: 'KeyA', key: 'a' })).toBe(false);
+		expect(press('keydown', { code: 'ArrowRight', key: 'ArrowRight', metaKey: true })).toBe(false);
+		expect(press('keydown', { code: 'ArrowLeft', key: 'ArrowLeft', ctrlKey: true })).toBe(false);
+		expect(press('keydown', { code: 'End', key: 'End', altKey: true })).toBe(false);
+		expect(h.playback.events).toHaveLength(before);
+	});
+
+	it('Cmd 를 놓거나 창이 초점을 잃으면 놓기를 못 받은 키도 다음 누름에 받는다', async () => {
+		const h = await presenting(0);
+		const nexts = (): number => h.playback.events.filter((e) => 'next' in e).length;
+		press('keydown', { code: 'ArrowRight', key: 'ArrowRight' });
+		press('keyup', { code: 'MetaLeft', key: 'Meta' });
+		press('keydown', { code: 'ArrowRight', key: 'ArrowRight' });
+		expect(nexts()).toBe(2);
+		window.dispatchEvent(new Event('blur'));
+		press('keydown', { code: 'ArrowRight', key: 'ArrowRight' });
+		expect(nexts()).toBe(3);
+	});
+
+	it('글을 넣는 요소와 단추에 초점이 있을 때의 키는 그 요소의 것이다', async () => {
+		const h = await presenting(0);
+		const before = h.playback.events.length;
+		const input = document.createElement('input');
+		const button = document.createElement('button');
+		h.root.append(input, button);
+		expect(press('keydown', { code: 'ArrowRight', key: 'ArrowRight' }, input)).toBe(false);
+		expect(press('keydown', { code: 'Space', key: ' ' }, button)).toBe(false);
+		expect(h.playback.events).toHaveLength(before);
+	});
+
+	it('닫은 뒤에는 키를 듣지 않는다', async () => {
+		const h = await presenting(0);
+		const before = h.playback.events.length;
+		expect(press('keydown', { code: 'PageDown', key: 'PageDown', repeat: true })).toBe(true);
+		h.close();
+		// 키의 기본 동작도 더는 막지 않는다
+		expect(press('keydown', { code: 'ArrowRight', key: 'ArrowRight' })).toBe(false);
+		expect(h.playback.events).toHaveLength(before);
+	});
+});
+
+describe('발표 문서: 숨은 탭', () => {
+	it('앞으로 가서 머물던 문서가 숨었다 다시 보이면 지금 자리의 기준 화면으로 다시 그리고 해시를 다시 적는다', async () => {
+		const h = start({ boot: deckBoot('present'), heldFrames: true, playback: fakePlayback({ flowing: true }), expandDeck: () => FLOW });
+		h.begin(0);
+		await passFrames(h);
+		tap('ArrowRight');
+		await flush();
+		for (const ms of [16, 800]) {
+			h.advance(ms);
+			h.frame();
+			await flush();
+		}
+		await passFrames(h);
+		h.advance(500);
+		h.frame();
+		await flush();
+		// 머무는 동안 시각이 흘렀다
+		expect(lastInput(h, 'a')?.time).toBeGreaterThan(0.8);
+		expect(h.remembered).toEqual([0, 0, 1]);
+		h.setHidden(true);
+		h.setHidden(false);
+		await passFrames(h);
+		expect(h.playback.events.filter((e) => 'seek' in e).at(-1)).toEqual({ seek: 1 });
+		expect(lastInput(h, 'a')).toMatchObject({ progress: 0.5, time: 0.8, phase: 'active' });
+		expect(h.remembered).toEqual([0, 0, 1, 1]);
+	});
+});
+
+describe('발표 문서: 발표자 보기와 잇는 면', () => {
+	it('지금 자리와 정지 자리 수, 장면 시각, 발표 시계를 읽게 한다', async () => {
+		const h = await presenting(1);
+		h.advance(1234.4);
+		expect(h.linkSource.state()).toEqual({ at: 1, total: 3, time: 0.8, elapsedMs: 1234 });
+	});
+
+	it('다음·이전·자리로 명령을 재생에 넣고, 시계 다시 명령은 발표 시계를 0 으로 돌린다', async () => {
+		const h = await presenting(0);
+		h.linkSource.onCommand({ action: 'next' });
+		h.linkSource.onCommand({ action: 'goto', at: 2 });
+		h.linkSource.onCommand({ action: 'prev' });
+		// 덱 밖의 자리로는 가지 않는다
+		h.linkSource.onCommand({ action: 'goto', at: 9 });
+		h.linkSource.onCommand({ action: 'goto' });
+		await flush();
+		expect(h.playback.events.filter((e) => !('settled' in e)).slice(1)).toEqual([{ next: true }, { seek: 2 }, { prev: true }]);
+		h.advance(5000);
+		h.linkSource.onCommand({ action: 'resetClock' });
+		h.advance(250);
+		expect(h.linkSource.state().elapsedMs).toBe(250);
+	});
+});
+
+describe('캡처 문서', () => {
+	it('부트 값의 덱을 첫 자리에서 열고, 해시를 읽지도 적지도 않으며 문서의 키와 명령을 받지 않는다', async () => {
+		const h = start({ boot: deckBoot('capture') });
+		h.begin(2);
+		await flush();
+		expect(h.playback.starts).toEqual([{ at: 0, now: 0 }]);
+		expect(themeRoot(h.root).textContent).toBe('a:하나');
+		const before = h.playback.events.length;
+		tap('ArrowRight');
+		h.linkSource.onCommand({ action: 'next' });
+		h.send(key('End'));
+		await flush();
+		expect(h.playback.events).toHaveLength(before);
+		expect(h.remembered).toEqual([]);
+		expect(h.linkSource.state()).toEqual({ at: 0, total: 0, time: 0, elapsedMs: 0 });
+		expect(h.replies).toEqual([]);
+	});
+
+	it('캡처 창구로 자리를 차례로 찍고, 장면은 mode 로 capture 를 받는다', async () => {
+		const h = start({ boot: deckBoot('capture') });
+		h.begin(null);
+		await flush();
+		const seen: (string | null)[] = [];
+		for (let at = 0; at < h.deck.stops(); at++) {
+			await h.deck.seek(at);
+			await h.deck.ready();
+			seen.push(themeRoot(h.root).textContent);
+		}
+		expect(seen).toEqual(['a:하나', 'a:하나', 'b:둘']);
+		expect(new Set(modes(h))).toEqual(new Set(['capture']));
+		expect(h.remembered).toEqual([]);
+	});
+});
+
+describe('embed 문서', () => {
+	it('시작해도 덱을 열지 않고 부모 창의 메시지를 기다린다. 해시를 적지 않고 문서의 키와 명령을 받지 않는다', async () => {
+		const h = start();
+		h.begin(2);
+		await flush();
+		expect(h.expandCalls).toEqual([]);
+		expect(h.root.children).toHaveLength(0);
+		h.send(deckMessage(1, { at: 1 }));
+		await flush();
+		expect(stops(h.replies)).toEqual([{ type: 'stop', seq: 1, at: 1 }]);
+		const before = h.playback.events.length;
+		tap('ArrowRight');
+		h.linkSource.onCommand({ action: 'next' });
+		await flush();
+		expect(h.playback.events).toHaveLength(before);
+		expect(h.remembered).toEqual([]);
+		// 덱을 연 뒤에도 해시에 적을 자리를 내주지 않는다
+		expect(h.linkSource.state()).toEqual({ at: 0, total: 0, time: 0, elapsedMs: 0 });
+		expect(new Set(modes(h))).toEqual(new Set(['edit']));
+	});
+});
+
+describe('오류 화면', () => {
+	const ISSUES = [
+		{ rule: 'deck-version', path: '/v', message: '이 허브보다 새 판의 덱이다' },
+		{ rule: 'deck-json', path: '', message: '덱 파일을 JSON 으로 읽지 못했다' }
+	];
+
+	it.each(['present', 'capture'] as const)('서버가 열지 못한 덱(%s)은 문제마다 말·규칙·자리를 적은 오류 화면을 그린다', async (mode) => {
+		const h = start({ boot: errorBoot(mode, ISSUES) });
+		h.begin(null);
+		await flush();
+		const screen = h.root.querySelector('.ph-error');
+		expect(screen?.getAttribute('role')).toBe('alert');
+		expect(screen?.querySelector('h1')?.textContent).toBe('덱을 열지 못했습니다');
+		const items = [...(screen?.querySelectorAll('li') ?? [])].map((li) => ({
+			message: li.querySelector('.ph-error-message')?.textContent,
+			where: [...li.querySelectorAll('.ph-error-where code')].map((code) => code.textContent)
+		}));
+		expect(items).toEqual([
+			{ message: '이 허브보다 새 판의 덱이다', where: ['deck-version', '/v'] },
+			{ message: '덱 파일을 JSON 으로 읽지 못했다', where: ['deck-json', '파일 전체'] }
+		]);
+		// 무대는 없고, 캡처 창구는 그 까닭으로 거절한다
+		expect(h.root.querySelector('.ph-stage')).toBeNull();
+		expect(h.expandCalls).toEqual([]);
+		expect(h.deck.stops()).toBe(0);
+		await expect(h.deck.ready()).rejects.toMatchObject({
+			name: 'deck-rejected',
+			message: '[deck-version] /v 이 허브보다 새 판의 덱이다; [deck-json]  덱 파일을 JSON 으로 읽지 못했다'
+		});
+		expect(h.remembered).toEqual([]);
+	});
+
+	it('정지 자리가 하나도 없는 덱은 그 까닭을 적은 오류 화면을 그린다', async () => {
+		const h = start({ boot: deckBoot('present'), expandDeck: () => ({ ...PLAN, segments: [], stops: [] }) });
+		h.begin(null);
+		await flush();
+		expect([...h.root.querySelectorAll('.ph-error .ph-error-message')].map((p) => p.textContent)).toEqual(['이 덱에는 정지 자리가 하나도 없다']);
+		expect(h.root.querySelector('.ph-error-where')).toBeNull();
+		await expect(h.deck.ready()).rejects.toMatchObject({ name: 'deck-rejected', message: '이 덱에는 정지 자리가 하나도 없다' });
+	});
+
+	it('펴지 못한 덱은 편 쪽이 찾은 것을 적은 오류 화면을 그린다', async () => {
+		const h = start({
+			boot: deckBoot('capture'),
+			expandDeck: () => ({ errors: [{ rule: 'deck-version', path: '/v', message: '이 허브보다 새 판의 덱이다' }] })
+		});
+		h.begin(null);
+		await flush();
+		expect(h.root.querySelector('.ph-error .ph-error-message')?.textContent).toContain('이 허브보다 새 판의 덱이다');
+		expect(h.root.querySelector('.ph-stage')).toBeNull();
+	});
+
+	it('embed 문서는 덱을 펴지 못해도 오류 화면을 그리지 않고 허브에 답한다', async () => {
+		const h = start({ expandDeck: () => ({ ...PLAN, segments: [], stops: [] }) });
+		h.send(deckMessage(1));
+		await flush();
+		expect(h.root.querySelector('.ph-error')).toBeNull();
+		expect(h.replies).toEqual([{ type: 'deck-rejected', seq: 1, message: '이 덱에는 정지 자리가 하나도 없다' }]);
+	});
+});

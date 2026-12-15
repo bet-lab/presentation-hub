@@ -1,6 +1,6 @@
 import type { Motions } from './animations.client.ts';
 import { Detail, Fraction, ThemeName, type FontTimeout, type StopIndex } from './deck.values.ts';
-import { InvalidValue, type SceneProps } from './scene-input.values.ts';
+import { InvalidValue, type Mode, type SceneProps } from './scene-input.values.ts';
 import { stopAt } from './deck.decide.ts';
 import { NoTheme, type DeckMessage, type DeckPlan, type ThemeNotice } from './deck.model.ts';
 import type { StageEffects } from './effects.client.ts';
@@ -76,6 +76,8 @@ export type MoveDrawingOptions = {
 	moveProgress: MoveProgress;
 	/** 전환의 t 를 굽히는 이징 */
 	ease: Ease;
+	/** 장면에 줄 mode. 문서의 모드가 정한다(embed 는 edit, 발표는 present, 캡처는 capture) */
+	sceneMode: Mode;
 	readiness: Readiness;
 	/** 새 일을 시작한다. 앞 일을 그만두게 하고(앞 이동의 settle 도 취소한다) 새 일을 돌려준다 */
 	begin(): Job;
@@ -665,7 +667,7 @@ export function createMoveDrawing(o: MoveDrawingOptions): MoveDrawing {
 			}
 			return clamped;
 		};
-		const draws = frameSegments(work.showing.plan, frame, progress, bend);
+		const draws = frameSegments(work.showing.plan, frame, progress, bend, o.sceneMode);
 		const why = unbent[0];
 		if (why !== undefined) {
 			recordFailure(work, why);

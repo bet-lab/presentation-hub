@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { EmbedMode } from './boot.model.ts';
 import { FontTimeout } from './deck.values.ts';
 import { Load, LoadRejected, NoReplyTarget, ReplyTarget } from './load.model.ts';
 import { readLoad } from './message.wire.ts';
@@ -268,6 +269,7 @@ function startFake(
 			fontsReady: () => Promise.reject(new Error('load 길이 문서의 글꼴 준비를 기다렸다'))
 		},
 		fontTimeout: FontTimeout.standard(),
+		mode: new EmbedMode(),
 		motions: () => {
 			throw new Error('load 길이 무대의 CSS 움직임을 맞췄다');
 		}

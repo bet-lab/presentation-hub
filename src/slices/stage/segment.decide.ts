@@ -1,5 +1,5 @@
 import type { EaseName, Fraction, SegmentIndex } from './deck.values.ts';
-import { Mode, Phase, type Progress, type SceneTime } from './scene-input.values.ts';
+import { Phase, type Mode, type Progress, type SceneTime } from './scene-input.values.ts';
 import type { DeckPlan, StopPlan } from './deck.model.ts';
 import { StageInput } from './load.model.ts';
 import { Hidden, SegmentDraw, Transition, Visible, type Frame, type SegmentPlan, type Shown, type TransitionLook } from './segment.model.ts';
@@ -16,8 +16,8 @@ const firstStop = (plan: DeckPlan, segment: SegmentPlan): StopPlan | null => sto
 /** 구간의 마지막 정지 자리. 정지 자리가 없는 구간이면 null 이다 */
 const lastStop = (plan: DeckPlan, segment: SegmentPlan): StopPlan | null => stopsOf(plan, segment).at(-1) ?? null;
 
-const inputOf = (plan: DeckPlan, segment: SegmentPlan, progress: Progress, time: SceneTime, phase: Phase): StageInput =>
-	new StageInput(progress, time, segment.props, phase, Mode.edit(), segment.seed, plan.canvas);
+const inputOf = (plan: DeckPlan, segment: SegmentPlan, progress: Progress, time: SceneTime, phase: Phase, mode: Mode): StageInput =>
+	new StageInput(progress, time, segment.props, phase, mode, segment.seed, plan.canvas);
 
 /**
  * 프레임 하나에서 띄울 구간과 그 입력, 모습. 프레임의 정지 자리가 속한 구간(지금 구간)과 그 앞뒤 구간, 전환 중이면 나가는 구간까지를 덱
@@ -30,10 +30,11 @@ const inputOf = (plan: DeckPlan, segment: SegmentPlan, progress: Progress, time:
  * - 모습: 전환이 없으면 지금 구간만 다 보인다. 전환 중이면 나가는 구간과 들어오는 구간을 겹쳐 놓는다. 겹치는 모양은 들어오는 구간의
  *   전환이 정하고(transition.decide.ts), 그 t 는 프레임의 전환 t 를 들어오는 구간의 이징으로 굽힌(bend) 값이다. 이어 가기의 원본은
  *   덱을 편 쪽이 짝지은 구간과 씨앗을 견주어 가린다. 미리 띄운 구간은 숨긴다. bend 는 전환 중인 프레임에서만, 한 번 부른다.
- * - mode 는 허브 화면에 넣은 플레이어(embed)가 그리는 편집 화면(edit)이다.
+ * - mode 는 그 문서가 그리는 화면이다: 허브 화면에 넣은 플레이어(embed)는 편집 화면(edit), 발표 주소는 present, 캡처 화면은 capture.
+ *   모든 구간이 같은 mode 를 받는다.
  * 프레임의 정지 자리가 덱 밖이면 부른 쪽의 결함이라 던진다.
  */
-export function frameSegments(plan: DeckPlan, frame: Frame, progress: Progress, bend: Bend): readonly SegmentDraw[] {
+export function frameSegments(plan: DeckPlan, frame: Frame, progress: Progress, bend: Bend, mode: Mode): readonly SegmentDraw[] {
 	const stop = plan.stops[frame.stop.value];
 	if (stop === undefined) throw new RangeError(`정지 자리 번호가 덱 밖이다: ${frame.stop.value}`);
 	const current = stop.segment;
@@ -48,14 +49,14 @@ export function frameSegments(plan: DeckPlan, frame: Frame, progress: Progress, 
 		if (segment.index.is(current)) {
 			const phase = leaving === null ? Phase.active() : Phase.entering();
 			const shown: Shown = look === null ? new Visible() : look.entering;
-			draws.push(new SegmentDraw(segment, inputOf(plan, segment, progress, frame.time, phase), shown));
+			draws.push(new SegmentDraw(segment, inputOf(plan, segment, progress, frame.time, phase, mode), shown));
 			continue;
 		}
 		const reference = segment.index.value < current.value ? lastStop(plan, segment) : firstStop(plan, segment);
 		if (reference === null) continue;
 		const phase = isLeaving ? Phase.leaving() : Phase.idle();
 		const shown: Shown = isLeaving ? look.leaving : new Hidden();
-		draws.push(new SegmentDraw(segment, inputOf(plan, segment, reference.progress, reference.time, phase), shown));
+		draws.push(new SegmentDraw(segment, inputOf(plan, segment, reference.progress, reference.time, phase, mode), shown));
 	}
 	return draws;
 }

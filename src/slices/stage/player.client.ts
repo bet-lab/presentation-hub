@@ -1,5 +1,5 @@
 import { stageMotions, type Motions } from './animations.client.ts';
-import { BootRejected, type Boot } from './boot.model.ts';
+import { BootRejected, EmbedMode, type Boot, type PlayerMode } from './boot.model.ts';
 import { readBoot } from './boot.wire.ts';
 import { createCaptureWindow, installDeckWindow, type DeckWindow } from './capture.client.ts';
 import type { FontTimeout } from './deck.values.ts';
@@ -22,11 +22,14 @@ import {
 import { createStageFrame, mountSceneModule, type MountedSceneModule, type StageFrame } from './mount.client.ts';
 import type { Job } from './move-drawing.client.ts';
 import { answerSettle, discardFrame, prepareScene, removePlaced, sameSceneOrThrow, settleOn, type Placed, type Prepared } from './place.client.ts';
+import { createDeckDocument } from './present.client.ts';
 import { createReadiness } from './ready.client.ts';
-import type { Ease, ExpandDeck, KeyCommand, MoveProgress, PlaybackInitial, PlaybackStep } from './ports.ts';
+import type { Ease, ExpandDeck, KeyCommand, LinkSource, MoveProgress, PlaybackInitial, PlaybackStep, RememberPlace } from './ports.ts';
 import { dropThemeFonts, themeFontLoaded } from './theme.client.ts';
 
-// 플레이어. 부모 창(허브 화면)이 보낸 메시지를 받아 번호를 보고 load 길과 덱 길로 나눈다.
+// 플레이어. 문서의 모드(부트 값)가 embed 면 부모 창(허브 화면)이 보낸 메시지를 받아 번호를 보고 load 길과 덱 길로 나눈다.
+// present·capture 면 부모 창의 메시지를 듣지도 답하지도 않고, 부트 값의 덱으로 시작한다(present.client.ts). 덱과 이동에 생긴 일은
+// 어느 모드에서나 캡처 창구(capture.client.ts)에 알린다.
 // load 는 장면 하나를 테마 없이 이 파일에서 올린다. deck·key·theme 은 덱 길(deck-player.client.ts)이 재생에 넣어 그린다.
 // 일의 번호와 그만두기(begin), 준비됨(settle)은 이 파일이 가지고 덱 길에 넘긴다. 장면 청크를 부르는 계산한 import() 는 이 파일의
 // startPlayer 한 곳에만 있고, 두 길은 그것을 importChunk 로 받는다.
@@ -79,15 +82,29 @@ export type PlayerOptions = PlayerPorts & {
 	effects: StageEffects;
 	/** 테마 글꼴을 기다리는 한도(부트 값) */
 	fontTimeout: FontTimeout;
+	/** 문서의 모드(부트 값) */
+	mode: PlayerMode;
 	/** 무대 뿌리 안의 CSS 움직임 */
 	motions(root: HTMLElement): Motions;
 };
 
-/** 띄운 플레이어. deck 은 문서의 창에 두는 캡처 창구다 */
-export type Player = { close(): void; readonly deck: DeckWindow };
+/** 띄운 플레이어 */
+export type Player = {
+	close(): void;
+	/** 문서의 창에 두는 캡처 창구 */
+	readonly deck: DeckWindow;
+	/** 발표 주소의 해시와 발표자 보기를 잇는 쪽에 내는 면 */
+	readonly linkSource: LinkSource;
+	/**
+	 * 배선이 해시의 자리(없으면 null)와 해시에 자리를 적는 함수를 넘겨 시작한다. 발표 문서는 그 자리에서 부트 값의 덱을 열고
+	 * 캡처 문서는 첫 자리에서 연다. embed 문서는 할 일이 없다(부모 창의 메시지를 기다린다)
+	 */
+	start(initialAt: number | null, remember: RememberPlace): void;
+};
 
 export function createPlayer(o: PlayerOptions): Player {
 	const doc = o.root.ownerDocument;
+	const embedded = o.mode instanceof EmbedMode;
 	let latest: LoadSeq | null = null;
 	/** load 가 올린 장면 */
 	let shown: Placed | null = null;
@@ -97,7 +114,10 @@ export function createPlayer(o: PlayerOptions): Player {
 	let moves = 0;
 	const readiness = createReadiness(o.effects);
 
-	const reply = (message: PlayerReplyJson): void => o.win.parent.postMessage(message, o.win.location.origin);
+	// 답은 허브 화면(부모 창)에만 보낸다. 발표·캡처 문서는 혼자 선 문서라 답할 곳이 없고, 같은 일을 watch 로 안다
+	const reply = (message: PlayerReplyJson): void => {
+		if (embedded) o.win.parent.postMessage(message, o.win.location.origin);
+	};
 	/** 새 일을 시작한다. 앞 일을 그만두게 하고(앞 이동의 settle 도 취소한다) 새 일의 신호와 이동 번호를 돌려준다 */
 	const begin = (): Job => {
 		work.abort();
@@ -117,6 +137,21 @@ export function createPlayer(o: PlayerOptions): Player {
 		stops: () => decks.position()?.total ?? 0,
 		seek: (at) => decks.seek(at)
 	});
+	// 모드마다 다른 행동(시작, 해시, 키, 오류 화면). 덱 길이 알리는 일을 먼저 받고 캡처 창구에 넘긴다
+	const page = createDeckDocument({
+		root: o.root,
+		mode: o.mode,
+		effects: o.effects,
+		decks: {
+			open: (message, outside) => decks.open(message, outside),
+			key: (press) => decks.key(press),
+			next: () => decks.next(),
+			prev: () => decks.prev(),
+			seek: (at) => decks.seek(at),
+			position: () => decks.position()
+		},
+		capture: capture.watch
+	});
 	const decks: DeckPlayer = createDeckPlayer({
 		root: o.root,
 		view: o.win,
@@ -134,10 +169,11 @@ export function createPlayer(o: PlayerOptions): Player {
 		initialPlayback: o.initialPlayback,
 		stepPlayback: o.stepPlayback,
 		keyCommand: o.keyCommand,
+		sceneMode: page.sceneMode,
 		readiness,
 		begin,
 		reply,
-		watch: capture.watch,
+		watch: page.watch,
 		release
 	});
 	const place = { doc, importChunk: (url: string) => o.importChunk(url), styleLoaded: (link: HTMLLinkElement) => o.styleLoaded(link) };
@@ -234,19 +270,23 @@ export function createPlayer(o: PlayerOptions): Player {
 		decks.fit();
 	};
 
-	o.win.addEventListener('message', onMessage);
+	// 부모 창의 메시지는 embed 문서만 듣는다
+	if (embedded) o.win.addEventListener('message', onMessage);
 	o.win.addEventListener('resize', onResize);
 	return {
 		close: () => {
 			work.abort();
 			readiness.close();
+			page.close();
 			decks.forget();
 			o.win.removeEventListener('message', onMessage);
 			o.win.removeEventListener('resize', onResize);
 			decks.clear();
 			release();
 		},
-		deck: capture.window
+		deck: capture.window,
+		linkSource: page.linkSource,
+		start: (initialAt, remember) => page.start(initialAt, remember)
 	};
 }
 
@@ -279,10 +319,15 @@ function linkLoaded(link: HTMLLinkElement): Promise<void> {
 /**
  * 플레이어 문서의 진입점이 부른다. 장면 청크는 이 한 곳의 import() 로 불러온다. 부트 값을 읽고(틀리면 던진다), 창과 문서로
  * 효과 묶음(시계, 타이머, 프레임, 가시성, 글꼴 준비)을 만들어 넘긴다. 테마 글꼴은 문서의 글꼴 목록으로 기다린다.
- * ports 는 배선이 넘긴 timeline·playback 의 함수와 매체 해석기(media)다. 행동을 갖는 모드는 embed 하나이고, 모드는 읽어 두기만 한다.
- * 캡처 창구(window.__deck)는 모드와 상관없이 창에 둔다.
+ * ports 는 배선이 넘긴 timeline·playback 의 함수와 매체 해석기(media)다. 캡처 창구(window.__deck)는 모드와 상관없이 창에 둔다.
+ * 돌려준 linkSource 를 배선이 presenter-link 에 넘기고, 그것이 읽은 해시의 자리와 해시에 적는 함수로 start 를 부른다. 발표·캡처
+ * 문서는 start 에서 부트 값의 덱을 열고, embed 문서는 부모 창의 메시지를 기다린다.
  */
-export function startPlayer(root: HTMLElement, win: Window, ports: PlayerPorts & { media: (ref: string) => string }): void {
+export function startPlayer(
+	root: HTMLElement,
+	win: Window,
+	ports: PlayerPorts & { media: (ref: string) => string }
+): Pick<Player, 'linkSource' | 'start'> {
 	const boot = documentBoot(root.ownerDocument);
 	const player = createPlayer({
 		root,
@@ -300,7 +345,9 @@ export function startPlayer(root: HTMLElement, win: Window, ports: PlayerPorts &
 		dropFonts: dropThemeFonts,
 		effects: documentEffects(win, root.ownerDocument),
 		fontTimeout: boot.fontTimeout,
+		mode: boot.mode,
 		motions: stageMotions
 	});
 	installDeckWindow(win, player.deck);
+	return { linkSource: player.linkSource, start: player.start };
 }

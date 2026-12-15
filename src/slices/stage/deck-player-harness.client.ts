@@ -1,10 +1,12 @@
 import { afterEach, expect } from 'vitest';
 import type { Motion, Motions } from './animations.client.ts';
+import { BootRejected } from './boot.model.ts';
+import { readBoot } from './boot.wire.ts';
 import type { DeckWindow } from './capture.client.ts';
 import { FontTimeout } from './deck.values.ts';
 import { InvalidValue } from './scene-input.values.ts';
 import { fakePlayback, type FakePlayback } from './playback-fake.client.ts';
-import { createPlayer, type PlayerMessageEvent, type PlayerOptions, type PlayerWindow } from './player.client.ts';
+import { createPlayer, type Player, type PlayerMessageEvent, type PlayerOptions, type PlayerWindow } from './player.client.ts';
 import type { PlaybackEventJson, TimelineJson } from './ports.ts';
 
 export { fakePlayback, type FakePlayback };
@@ -85,6 +87,25 @@ export const deckMessage = (seq: number, o: { at?: number; themes?: ThemesJson; 
 	},
 	themes: o.themes ?? BOTH_THEMES,
 	at: o.at ?? 1
+});
+
+/** 서버가 발표·캡처 문서에 넣는 덱 꼴의 부트 값. 덱과 장면·테마는 deckMessage 의 것과 같다 */
+export const deckBoot = (mode: 'present' | 'capture', o: { themes?: ThemesJson } = {}): Record<string, unknown> => ({
+	mode,
+	deck: DECK,
+	sceneMetas: METAS,
+	generation: GEN.slice('/g/'.length),
+	scenes: {
+		a: { js: `${GEN}/scenes/a.js`, css: [`${GEN}/assets/a.css`] },
+		b: { js: `${GEN}/scenes/b.js`, css: [] }
+	},
+	themes: o.themes ?? BOTH_THEMES
+});
+
+/** 서버가 덱을 열지 못한 문서의 부트 값 */
+export const errorBoot = (mode: 'present' | 'capture', errors: { rule: string; path: string; message: string }[]): Record<string, unknown> => ({
+	mode,
+	errors
 });
 
 export const loadMessage = (seq: number, id: string) => ({
@@ -172,6 +193,12 @@ export type Harness = {
 	imported: string[];
 	/** 문서의 창에 두는 캡처 창구(window.__deck) */
 	deck: DeckWindow;
+	/** 발표 주소의 해시와 발표자 보기를 잇는 쪽에 내는 면 */
+	linkSource: Player['linkSource'];
+	/** 배선이 하듯 해시의 자리와 해시에 적는 함수를 넘겨 시작한다. remember 를 부른 때의 자리(linkSource.state().at)를 remembered 에 적는다 */
+	begin(initialAt: number | null): void;
+	/** remember 를 부른 때마다 그때의 자리 */
+	remembered: number[];
 };
 
 type HarnessOptions = {
@@ -193,6 +220,8 @@ type HarnessOptions = {
 	moveProgress?: PlayerOptions['moveProgress'];
 	/** 이징 포트. 없으면 받은 t 를 그대로 돌려준다 */
 	ease?: PlayerOptions['ease'] | undefined;
+	/** 문서의 부트 값(#ph-boot 의 JSON). 없으면 부트 값이 없는 문서(embed)다 */
+	boot?: Record<string, unknown>;
 };
 
 export let cleanup: Array<() => void> = [];
@@ -222,6 +251,9 @@ export function start(o: HarnessOptions = {}): Harness {
 	};
 	const root = document.createElement('div');
 	document.body.append(root);
+	const boot = readBoot(o.boot === undefined ? null : JSON.stringify(o.boot), BASE);
+	if (boot instanceof BootRejected) throw new Error(`시험의 결함: 부트 값이 맞지 않다(${boot.fields.map((f) => f.text).join(', ')})`);
+	const remembered: number[] = [];
 	const mounts: unknown[] = [];
 	const updates: unknown[] = [];
 	const chunks = o.chunks ?? {
@@ -241,6 +273,7 @@ export function start(o: HarnessOptions = {}): Harness {
 	const player = createPlayer({
 		root,
 		win,
+		mode: boot.mode,
 		resolver: (ref) => ref,
 		importChunk: (url) => {
 			imported.push(url);
@@ -350,7 +383,10 @@ export function start(o: HarnessOptions = {}): Harness {
 		updates,
 		playback,
 		imported,
-		deck: player.deck
+		deck: player.deck,
+		linkSource: player.linkSource,
+		begin: (initialAt) => player.start(initialAt, () => remembered.push(player.linkSource.state().at)),
+		remembered
 	};
 }
 
