@@ -5,6 +5,7 @@ import { checkSceneCss } from './scene-css.server.ts';
 import {
 	CompiledStyle,
 	PlainCssSheet,
+	SceneCssAtRule,
 	SceneCssFontForeign,
 	SceneCssFontUnresolved,
 	SceneCssGlobalKeyframes,
@@ -12,6 +13,7 @@ import {
 	SceneCssKeyframesForeign,
 	SceneCssKeyframesIndirect,
 	SceneCssMarkupStyle,
+	SceneCssPropertyForeign,
 	SceneCssSelectorOutside,
 	SceneCssSystemFont,
 	SceneCssUnreadable,
@@ -38,9 +40,10 @@ const svelte = (file: string, css: string, styleVars: string[] = []): SvelteStyl
 		readThemeCss(css),
 		names(...styleVars),
 		new CompiledStyle(readThemeCss(''), ClassPart.of('s')),
+		[],
 		[]
 	);
-const plain = (file: string, css: string): PlainCssSheet => new PlainCssSheet(SourcePath.of(file), readThemeCss(css));
+const plain = (file: string, css: string): PlainCssSheet => new PlainCssSheet(SourcePath.of(file), readThemeCss(css), []);
 
 const check = (...sheets: SceneStyleSheet[]): SceneCssProblem[] =>
 	sceneCssProblems(SceneName.of('probe'), sheets, CONTRACT, FONT_VARIABLES);
@@ -57,6 +60,8 @@ const brief = (problems: readonly SceneCssProblem[]): [string, string, number][]
 		if (problem instanceof SceneCssGlobalOutside) return ['global', problem.selector.text, problem.line.number];
 		if (problem instanceof SceneCssSelectorOutside) return ['selector', problem.selector.text, problem.line.number];
 		if (problem instanceof SceneCssMarkupStyle) return ['markup-style', '', problem.line.number];
+		if (problem instanceof SceneCssPropertyForeign) return ['property', problem.name.text, problem.line.number];
+		if (problem instanceof SceneCssAtRule) return ['at-rule', problem.name.text, problem.line.number];
 		if (problem instanceof SceneCssGlobalKeyframes) return ['global-keyframes', problem.name.text, problem.line.number];
 		if (problem instanceof SceneFontFace) return ['font-face', '', problem.line.number];
 		if (problem instanceof SceneRelativeUnit) return ['unit', problem.value.text, problem.line.number];
@@ -450,5 +455,50 @@ describe('checkSceneCss', () => {
 			['unit', '10vh', 1]
 		]);
 		expect(problems.map((problem) => problem.file.text)).toEqual([`${dir}/Scene.svelte`, `${dir}/Scene.svelte`, `${dir}/extra.css`]);
+	});
+
+	it('@property 는 --scene-* 만 등록하고, 문서 전역에 닿는 그 밖의 at 규칙은 쓰지 않는다', async () => {
+		const scene = lines(
+			'<p class="a">x</p>',
+			'',
+			'<style>',
+			'\t@property --scene-w { syntax: "<length>"; inherits: false; initial-value: 10vw; }',
+			'\t@property --color-accent { syntax: "<color>"; inherits: false; initial-value: red; }',
+			'\t@property --brand-x { syntax: "*"; inherits: false; }',
+			'\t.a { width: var(--scene-w); height: var(--scene-h); }',
+			'\t@page { margin: 0; }',
+			'\t@counter-style thumbs { system: cyclic; symbols: "x"; }',
+			'\t@layer base, top;',
+			'\t@layer base { .a { color: red; } }',
+			'</style>',
+			''
+		);
+		const css = lines(
+			'@charset "utf-8";',
+			"@import './x.css';",
+			'@namespace svg url(http://www.w3.org/2000/svg);',
+			'@property --scene-h { syntax: "<length>"; inherits: false; initial-value: 2rem; }',
+			'@font-feature-values Font One { @styleset { nice-style: 12; } }',
+			'.b { color: red; }',
+			''
+		);
+		const problems = await checkSceneCss(
+			[{ id: 'probe', dir: SCENE_DIR }],
+			new Map([
+				[`${SCENE_DIR}/Scene.svelte`, Buffer.from(scene)],
+				[`${SCENE_DIR}/extra.css`, Buffer.from(css)]
+			]),
+			CONTRACT_JSON
+		);
+		// --scene-w 는 등록으로 선언되었고, 다른 파일이 등록한 --scene-h 도 그 장면의 것이다
+		expect(brief(problems)).toEqual([
+			['unit', '10vw', 4],
+			['property', '--color-accent', 5],
+			['property', '--brand-x', 6],
+			['at-rule', 'page', 8],
+			['at-rule', 'counter-style', 9],
+			['unit', '2rem', 4],
+			['at-rule', 'font-feature-values', 5]
+		]);
 	});
 });

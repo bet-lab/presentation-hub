@@ -6,10 +6,17 @@ import postcss from 'postcss';
 import { SceneName, SourcePath } from './generation.values.ts';
 import type { ThemeContractJson } from './ports.ts';
 import { sceneCssProblems } from './scene-css.decide.ts';
-import { CompiledStyle, PlainCssSheet, SvelteStyleSheet, type SceneCssProblem, type SceneStyleSheet } from './scene-css.model.ts';
+import {
+	CompiledStyle,
+	PlainCssSheet,
+	PropertyRegistration,
+	SvelteStyleSheet,
+	type SceneCssProblem,
+	type SceneStyleSheet
+} from './scene-css.model.ts';
 import { readThemeCss } from './theme-css.server.ts';
 import { ClassPart, CssLine, CssText, PropertyName } from './theme-css.values.ts';
-import { ThemeCssUnreadable, type ThemeCssRead } from './theme-css.model.ts';
+import { ThemeCssUnreadable, type CssDeclaration, type ThemeCssRead } from './theme-css.model.ts';
 import { SCENE_COMPILER_OPTIONS, sceneDynamicOptions } from './svelte-options.server.ts';
 
 // svelte/compiler 는 쓸 때 불러온다. 서버가 이 슬라이스의 공개 면을 불러와도 싣지 않는다.
@@ -38,6 +45,30 @@ const readSceneCss = (text: string): ThemeCssRead => {
 		// 읽지 못하는 글은 그대로 넘겨 읽기가 까닭과 줄을 알리게 한다
 	}
 	return readThemeCss(rewritten);
+};
+
+/**
+ * 글의 @property 를 모은다. 테마 읽기는 @property 의 안을 읽지 않으므로 따로 읽는다. initial-value 선언은 그 줄에 둔 규칙 하나로
+ * 테마 읽기에 넣어, 다른 선언과 같은 낱말 읽기를 받게 한다. 읽지 못하는 글은 테마 읽기가 알린다
+ */
+const readProperties = (text: string): PropertyRegistration[] => {
+	const found: PropertyRegistration[] = [];
+	try {
+		postcss.parse(text).walkAtRules((atRule) => {
+			if (atRule.name.toLowerCase() !== 'property') return;
+			const line = atRule.source?.start?.line ?? 1;
+			const decl = (atRule.nodes ?? []).find((node) => node.type === 'decl' && node.prop.toLowerCase() === 'initial-value');
+			let initialValue: CssDeclaration | null = null;
+			if (decl !== undefined) {
+				const read = readThemeCss(`${'\n'.repeat((decl.source?.start?.line ?? line) - 1)}.x { ${decl.toString()} }`);
+				initialValue = read instanceof ThemeCssUnreadable ? null : (read.styleRules[0]?.declarations[0] ?? null);
+			}
+			found.push(new PropertyRegistration(PropertyName.of(atRule.params.trim()), initialValue, CssLine.of(line)));
+		});
+	} catch {
+		return [];
+	}
+	return found;
 };
 
 /**
@@ -91,7 +122,7 @@ const svelteSheet = async (file: string, text: string): Promise<SvelteStyleSheet
 	if (ast.css === null) {
 		return vars.length === 0 && markupStyles.length === 0
 			? null
-			: new SvelteStyleSheet(SourcePath.of(file), readThemeCss(''), vars, new CompiledStyle(readThemeCss(''), scope), markupStyles);
+			: new SvelteStyleSheet(SourcePath.of(file), readThemeCss(''), vars, new CompiledStyle(readThemeCss(''), scope), markupStyles, []);
 	}
 	const content = ast.css.content;
 	const padding = '\n'.repeat(text.slice(0, content.start).split('\n').length - 1);
@@ -116,7 +147,8 @@ const svelteSheet = async (file: string, text: string): Promise<SvelteStyleSheet
 		readSceneCss(padding + content.styles),
 		vars,
 		new CompiledStyle(compiled, scope),
-		markupStyles
+		markupStyles,
+		readProperties(padding + content.styles)
 	);
 };
 
@@ -138,7 +170,8 @@ export async function checkSceneCss(
 				const sheet = await svelteSheet(file, bytes.toString('utf8'));
 				if (sheet !== null) sheets.push(sheet);
 			} else if (file.endsWith('.css')) {
-				sheets.push(new PlainCssSheet(SourcePath.of(file), readSceneCss(bytes.toString('utf8'))));
+				const text = bytes.toString('utf8');
+				sheets.push(new PlainCssSheet(SourcePath.of(file), readSceneCss(text), readProperties(text)));
 			}
 		}
 		problems.push(...sceneCssProblems(SceneName.of(scene.id), sheets, names, fonts));

@@ -1,8 +1,18 @@
 // 장면 CSS 검사(허브 화면 계획 10절 '장면 CSS')의 입력과 문제. 장면 폴더의 Svelte <style> 과 .css 파일을 읽은 꼴을 받아
 // scene-css.decide.ts 가 문제를 돌려준다. 문제는 세대 빌드의 거절이 된다(규칙 이름은 generation.wire.ts 가 붙인다).
 import type { SceneName, SourcePath } from './generation.values.ts';
-import type { ThemeCssRead } from './theme-css.model.ts';
-import type { ClassPart, CssLine, CssText, CssWord, KeyframesName, PropertyName } from './theme-css.values.ts';
+import type { CssDeclaration, ThemeCssRead } from './theme-css.model.ts';
+import type { AtRuleName, ClassPart, CssLine, CssText, CssWord, KeyframesName, PropertyName } from './theme-css.values.ts';
+
+/** @property 하나. initialValue 는 initial-value 선언이고, 없으면 null 이다 */
+export class PropertyRegistration {
+	declare private readonly nominal: void;
+	constructor(
+		readonly name: PropertyName,
+		readonly initialValue: CssDeclaration | null,
+		readonly line: CssLine
+	) {}
+}
 
 /**
  * Svelte 가 그 컴포넌트를 컴파일해 낸 CSS. 빌드와 같은 옵션으로 컴파일하고 범위 클래스만 scope 로 정해 둔다.
@@ -20,7 +30,7 @@ export class CompiledStyle {
  * Svelte 컴포넌트의 <style> 하나. 줄 번호는 그 파일의 줄이다. Svelte 가 선택자에 범위를 붙이고 @keyframes 이름을 그 컴포넌트의
  * 것으로 바꾼다. read 는 적힌 글이고 compiled 는 Svelte 가 낸 글이다.
  * styleVars 는 그 파일의 style: 지시자로 선언한 사용자 정의 속성의 이름이다(style:--scene-pan={pan}).
- * markupStyles 는 마크업 안(요소·블록·<svelte:head> 안)에 둔 <style> 요소의 줄이다
+ * markupStyles 는 마크업 안(요소·블록·<svelte:head> 안)에 둔 <style> 요소의 줄이다. properties 는 그 글의 @property 다
  */
 export class SvelteStyleSheet {
 	declare private readonly nominal: void;
@@ -29,16 +39,18 @@ export class SvelteStyleSheet {
 		readonly read: ThemeCssRead,
 		readonly styleVars: readonly PropertyName[],
 		readonly compiled: CompiledStyle,
-		readonly markupStyles: readonly CssLine[]
+		readonly markupStyles: readonly CssLine[],
+		readonly properties: readonly PropertyRegistration[]
 	) {}
 }
 
-/** 장면 폴더의 .css 파일 하나. 범위가 붙지 않고 이름도 바뀌지 않는다 */
+/** 장면 폴더의 .css 파일 하나. 범위가 붙지 않고 이름도 바뀌지 않는다. properties 는 그 글의 @property 다 */
 export class PlainCssSheet {
 	declare private readonly nominal: void;
 	constructor(
 		readonly file: SourcePath,
-		readonly read: ThemeCssRead
+		readonly read: ThemeCssRead,
+		readonly properties: readonly PropertyRegistration[]
 	) {}
 }
 
@@ -157,6 +169,28 @@ export class SceneCssSelectorOutside {
 	) {}
 }
 
+/** @property 가 --scene-* 가 아닌 이름을 등록한다. 등록은 문서 전역이라 계약 이름의 상속과 초깃값을 바꾼다 */
+export class SceneCssPropertyForeign {
+	declare private readonly nominal: void;
+	constructor(
+		readonly scene: SceneName,
+		readonly file: SourcePath,
+		readonly line: CssLine,
+		readonly name: PropertyName
+	) {}
+}
+
+/** 장면 CSS 가 쓰지 않는 at 규칙(@page, @counter-style 등). 문서 전역에 닿는다 */
+export class SceneCssAtRule {
+	declare private readonly nominal: void;
+	constructor(
+		readonly scene: SceneName,
+		readonly file: SourcePath,
+		readonly line: CssLine,
+		readonly name: AtRuleName
+	) {}
+}
+
 /** 마크업 안(요소·블록·<svelte:head> 안)에 <style> 을 두었다. Svelte 는 범위를 붙이지 않고 그대로 문서에 넣는다 */
 export class SceneCssMarkupStyle {
 	declare private readonly nominal: void;
@@ -211,6 +245,8 @@ export type SceneCssProblem =
 	| SceneCssGlobalOutside
 	| SceneCssSelectorOutside
 	| SceneCssMarkupStyle
+	| SceneCssPropertyForeign
+	| SceneCssAtRule
 	| SceneCssGlobalKeyframes
 	| SceneFontFace
 	| SceneRelativeUnit;

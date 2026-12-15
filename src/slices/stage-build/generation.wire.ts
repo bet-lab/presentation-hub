@@ -26,7 +26,9 @@ import {
 	SceneCssGlobalOutside,
 	SceneCssKeyframesForeign,
 	SceneCssKeyframesIndirect,
+	SceneCssAtRule,
 	SceneCssMarkupStyle,
+	SceneCssPropertyForeign,
 	SceneCssSelectorOutside,
 	SceneCssSystemFont,
 	SceneCssUnreadable,
@@ -404,6 +406,22 @@ const sceneCssJson = (problem: SceneCssProblem, scope: PathScopeJson): BuildErro
 			message:
 				`${at} 의 선택자 ${problem.selector.text} 가 장면 밖의 요소를 고를 수 있다. ` +
 				'선택자는 장면의 요소(클래스)에서 시작하고, :root·:host 에 적던 것은 장면 뿌리 요소에 적는다.'
+		};
+	}
+	if (problem instanceof SceneCssPropertyForeign) {
+		return {
+			rule: 'scene-css-var',
+			scene,
+			message:
+				`${at} 의 @property 가 ${problem.name.text} 를 등록한다. 등록은 문서 전체에 걸려 테마 값의 상속과 초깃값을 바꾼다. ` +
+				'장면은 제 값만 --scene-* 이름으로 등록한다.'
+		};
+	}
+	if (problem instanceof SceneCssAtRule) {
+		return {
+			rule: 'scene-css-global',
+			scene,
+			message: `${at} 의 @${problem.name.text} 는 장면 밖 문서 전체에 닿는다. 장면 CSS 에서는 쓰지 않는다.`
 		};
 	}
 	if (problem instanceof SceneCssMarkupStyle) {

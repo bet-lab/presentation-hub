@@ -5,6 +5,7 @@
 // 테마 정적 검사의 읽기(theme-css.server.ts)와 값 도움 함수(theme-value.decide.ts)를 그대로 쓴다. 테마 검사의 판정은 바꾸지 않는다.
 import type { SceneName, SourcePath } from './generation.values.ts';
 import {
+	SceneCssAtRule,
 	SceneCssFontForeign,
 	SceneCssFontUnresolved,
 	SceneCssGlobalKeyframes,
@@ -12,6 +13,7 @@ import {
 	SceneCssKeyframesForeign,
 	SceneCssKeyframesIndirect,
 	SceneCssMarkupStyle,
+	SceneCssPropertyForeign,
 	SceneCssSelectorOutside,
 	SceneCssSystemFont,
 	SceneCssUnreadable,
@@ -22,7 +24,7 @@ import {
 	type SceneCssProblem,
 	type SceneStyleSheet
 } from './scene-css.model.ts';
-import { ThemeCssUnreadable, type CssDeclaration, type ThemeSheet } from './theme-css.model.ts';
+import { CssDeclaration, ThemeCssUnreadable, type ThemeSheet } from './theme-css.model.ts';
 import {
 	ClassPart,
 	CssFunction,
@@ -134,6 +136,12 @@ const ANIMATION_KEYWORDS = [
 	'auto'
 ];
 
+/**
+ * 테마 읽기가 따로 읽지 않는 at 규칙 가운데 장면이 써도 되는 것. @import 는 import 판정이 보고, @layer a, b; 는 층의 차례만 적는다.
+ * @property 는 이름을 따로 본다. 그 밖의 at 규칙(@page, @counter-style 등)은 문서 전역에 닿으므로 쓰지 않는다
+ */
+const ALLOWED_AT_RULES = ['import', 'charset', 'namespace', 'layer', 'property'];
+
 /** 원문의 :global 과, 문서 전역 @keyframes 의 앞머리 */
 const GLOBAL_PSEUDO = ':global';
 const GLOBAL_KEYFRAMES_PREFIX = '-global-';
@@ -156,15 +164,29 @@ export function sceneCssProblems(
 	fontVariables: readonly PropertyName[]
 ): SceneCssProblem[] {
 	const readSheets = sheets.flatMap((sheet) => (sheet.read instanceof ThemeCssUnreadable ? [] : [sheet.read]));
-	const sceneDeclarations = readSheets
-		.flatMap((css) => styleDeclarations(css))
-		.filter((decl) => decl.property.text.startsWith(SCENE_VAR_PREFIX));
+	const registrations = sheets
+		.flatMap((sheet) => sheet.properties)
+		.filter((registration) => registration.name.text.startsWith(SCENE_VAR_PREFIX));
+	// @property --scene-x { initial-value: … } 는 --scene-x: … 의 선언으로 센다
+	const registeredValues = registrations.flatMap((registration) =>
+		registration.initialValue === null
+			? []
+			: [new CssDeclaration(registration.name, registration.initialValue.value, registration.initialValue.priority, registration.initialValue.line)]
+	);
+	const sceneDeclarations = [
+		...readSheets.flatMap((css) => styleDeclarations(css)).filter((decl) => decl.property.text.startsWith(SCENE_VAR_PREFIX)),
+		...registeredValues
+	];
 	// style: 지시자의 값은 식이라 풀 수 없다. 이름만 선언된 것으로 센다
 	const directiveVars = sheets
 		.flatMap((sheet) => (sheet instanceof SvelteStyleSheet ? sheet.styleVars : []))
 		.map((name) => name.text)
 		.filter((name) => name.startsWith(SCENE_VAR_PREFIX));
-	const declaredSceneVars = new Set([...sceneDeclarations.map((decl) => decl.property.text), ...directiveVars]);
+	const declaredSceneVars = new Set([
+		...sceneDeclarations.map((decl) => decl.property.text),
+		...directiveVars,
+		...registrations.map((registration) => registration.name.text)
+	]);
 	const contractNames = new Set(contract.map((name) => name.text));
 	const fontNames = new Set(fontVariables.map((name) => name.text));
 
@@ -465,6 +487,20 @@ export function sceneCssProblems(
 		for (const face of css.fontFaces) problems.push(new SceneFontFace(scene, file, face.line));
 		for (const nested of css.nestedResources.filter((rule) => rule.name.text === 'font-face')) {
 			problems.push(new SceneFontFace(scene, file, nested.line));
+		}
+		for (const registration of sheet.properties) {
+			if (!registration.name.text.startsWith(SCENE_VAR_PREFIX)) {
+				problems.push(new SceneCssPropertyForeign(scene, file, registration.line, registration.name));
+				continue;
+			}
+			const initial = registration.initialValue;
+			if (initial === null) continue;
+			const decl = new CssDeclaration(registration.name, initial.value, initial.priority, initial.line);
+			varProblems(file, decl);
+			unitProblems(file, decl);
+		}
+		for (const rule of css.otherAtRules.filter((rule) => !ALLOWED_AT_RULES.includes(rule.name.text))) {
+			problems.push(new SceneCssAtRule(scene, file, rule.line, rule.name));
 		}
 		for (const decl of styleDeclarations(css)) {
 			varProblems(file, decl);
