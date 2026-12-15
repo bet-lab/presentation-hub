@@ -2239,6 +2239,54 @@ describe('재생의 효과: 답과 자동 진행', () => {
 	});
 });
 
+describe('재생의 효과: 테마 알림', () => {
+	/** 고른 테마(brand)가 세대에 없는 테마 목록. 덱은 default 로 그리고 theme-unavailable 을 알린다 */
+	const ONLY_DEFAULT: ThemesJson = { default: { css: THEME_CSS.default, fonts: [FONT.default1] } };
+	const unavailable = { type: 'theme-unavailable', seq: 1, theme: 'brand' };
+
+	it('걸지 못한 테마의 덱에서 효과 없는 키 뒤 자동 진행으로 닿으면, 그 이동도 theme-unavailable 을 그 stop 보다 먼저 보낸다', async () => {
+		// 처음 자리(0)에 1.5초의 자동 진행 대기가 있는 덱
+		const waitingAtStart: TimelineJson = { ...PLAN, stops: PLAN.stops.map((stop, i) => (i === 0 ? { ...stop, autoAfter: 1500 } : stop)) };
+		const h = start({ expandDeck: () => waitingAtStart });
+		h.send(deckMessage(1, { at: 0, themes: ONLY_DEFAULT }));
+		await flush();
+		expect(h.replies).toEqual([unavailable, { type: 'stop', seq: 1, at: 0 }]);
+		// 처음 자리의 앞 키는 효과가 없다. 답이 없고 자동 진행의 대기는 그대로 걸려 있다
+		h.send(key('ArrowLeft'));
+		await flush();
+		expect(h.replies).toHaveLength(2);
+		expect(h.timers()).toEqual([1500]);
+		h.fire(1500);
+		await flush();
+		expect(h.replies.slice(2)).toEqual([unavailable, { type: 'stop', seq: 1, at: 1 }]);
+	});
+
+	it('걸지 못한 테마의 덱에서 끝 자리에 머무는 중 효과 없는 다음 키 뒤 숨었다 보이면, 다시 그린 자리의 stop 보다 theme-unavailable 이 먼저 간다', async () => {
+		const h = start({ heldFrames: true, playback: fakePlayback({ flowing: true }), expandDeck: () => FLOW });
+		h.send(deckMessage(1, { at: 1, themes: ONLY_DEFAULT }));
+		await passFrames(h);
+		expect(h.replies).toEqual([unavailable, { type: 'stop', seq: 1, at: 1 }]);
+		// 다음 키로 끝 자리(2)까지 간다. 그 이동도 알림을 stop 보다 먼저 보낸다
+		h.send(key('ArrowRight'));
+		await flush();
+		for (let i = 0; i < 8; i++) {
+			h.advance(250);
+			h.frame();
+			await flush();
+		}
+		expect(h.replies.slice(2)).toEqual([unavailable, { type: 'stop', seq: 1, at: 2 }]);
+		// 끝 자리에 머무는 중의 다음 키는 효과가 없다
+		h.send(key('ArrowRight'));
+		await flush();
+		expect(h.replies).toHaveLength(4);
+		h.setHidden(true);
+		h.setHidden(false);
+		await passFrames(h);
+		expect(h.playback.events.filter((e) => 'seek' in e)).toEqual([{ seek: 1 }, { seek: 2 }]);
+		expect(h.replies.slice(4)).toEqual([unavailable, { type: 'stop', seq: 1, at: 2 }]);
+	});
+});
+
 describe('재생의 효과: 앞으로 재생', () => {
 	it('앞으로 가는 동안 프레임마다 tick 을 넣고, 닿은 뒤 머무는 tick 이 이어져도 settle 은 한 번 끝나고 stop 은 하나다', async () => {
 		const h = start({ heldFrames: true, playback: fakePlayback({ flowing: true }), expandDeck: () => FLOW });

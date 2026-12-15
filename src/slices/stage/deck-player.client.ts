@@ -136,8 +136,8 @@ type Loading = { readonly promise: Promise<Fresh>; fresh: Fresh | undefined; use
 /** 테마: 아직 걸지 않음, 거는 중, 걸었음, 걸다 던짐 */
 type ThemeState = 'unknown' | 'applying' | 'known' | 'failed';
 /**
- * 이동 하나(재생의 이동 번호 하나)의 일. 같은 번호의 프레임은 이 일을 이어 간다.
- * - hub: 허브 메시지(deck·key·theme)가 시작한 이동이다. 테마 알림은 이런 이동에서만 보낸다(그 메시지마다 한 번).
+ * 이동 하나(재생의 이동 번호 하나)의 일. 같은 번호의 프레임은 이 일을 이어 간다. 테마 알림은 이동마다 한 번, 그 이동의 답보다 먼저
+ *   보낸다(허브 메시지가 일으킨 이동이든, 자동 진행이나 다시 보일 때의 이동이든 같다).
  * - forward: 앞으로 가는 이동이다(다음, 자동 진행). 지금 구간의 CSS 움직임을 멈추지 않고 다시 흐르게 한다. 건너뛴 이동은 멈춘다.
  * - noticing: 보낼 테마 알림을 아직 가리는 중이다. 알림이 stop·stop-failed 보다 먼저 가도록 settle 을 기다리게 한다.
  * - painted: 이 이동의 프레임을 한 번이라도 다 그렸다. currentDrawn: 지금 구간을 이 이동에서 그렸다(처음 그릴 때는 입력이 같아도 그린다).
@@ -149,7 +149,6 @@ type MoveWork = {
 	readonly session: Session;
 	readonly job: Job;
 	readonly move: number;
-	readonly hub: boolean;
 	readonly forward: boolean;
 	frame: Frame;
 	draws: readonly SegmentDraw[];
@@ -167,8 +166,8 @@ type MoveWork = {
 	settling: boolean;
 	answered: boolean;
 };
-/** 재생에 넣을 사건 하나와 그것이 속한 덱, 허브 메시지가 일으킨 것인지 */
-type Fed = { readonly event: PlaybackEventJson; readonly session: Session; readonly hub: boolean };
+/** 재생에 넣을 사건 하나와 그것이 속한 덱 */
+type Fed = { readonly event: PlaybackEventJson; readonly session: Session };
 
 const sameTheme = (a: ThemeName | NoTheme, b: ThemeName | NoTheme): boolean =>
 	a instanceof ThemeName ? b instanceof ThemeName && a.is(b) : !(b instanceof ThemeName);
@@ -435,8 +434,9 @@ export function createDeckPlayer(o: DeckPlayerOptions): DeckPlayer {
 	};
 
 	/**
-	 * 테마를 정한다. 화면이 같은 deck 과 같은 고른 테마로 서 있으면 그 테마를 바로 쓰고, 허브 메시지가 시작한 이동이면 걸기를 다시 돌려
-	 * 알림만 가린다. 아니면 테마를 걸고(기다린다) 그 뒤 다시 그린다. 걸다 던지면 이 이동의 실패다. 정해지지 않았으면 false 다
+	 * 테마를 정하고 이 이동의 테마 알림을 가린다(이동마다 한 번, 답보다 먼저). 화면이 같은 deck 과 같은 고른 테마로 서 있으면 그 테마를
+	 * 바로 쓰고, 걸기를 뒤에서 다시 돌려 알림만 가린다(건 테마와 글꼴 판정은 기억돼 있어 다시 기다리지 않는다). 아니면 테마를 걸고
+	 * (기다린다) 그 뒤 다시 그린다. 걸다 던지면 이 이동의 실패다. 정해지지 않았으면 false 다
 	 */
 	const settleTheme = (work: MoveWork): boolean => {
 		if (work.themeState === 'known') return true;
@@ -444,7 +444,7 @@ export function createDeckPlayer(o: DeckPlayerOptions): DeckPlayer {
 		const { message, chosen } = work.session;
 		const shown = screen !== null && screen.message === message && screen.chosen.is(chosen) ? screen : null;
 		const notify = (notices: readonly ThemeNotice[]): void => {
-			if (work.hub) for (const notice of notices) o.reply(noticeJson(message.seq, notice));
+			for (const notice of notices) o.reply(noticeJson(message.seq, notice));
 		};
 		const failed = (error: unknown): void => {
 			if (aborted(work)) return;
@@ -452,22 +452,19 @@ export function createDeckPlayer(o: DeckPlayerOptions): DeckPlayer {
 			recordFailure(work, errorMessage(error));
 			trySettle(work);
 		};
+		work.noticing = true;
 		if (shown !== null) {
 			work.theme = shown.theme;
 			work.themeState = 'known';
-			if (work.hub) {
-				work.noticing = true;
-				void themes.apply(chosen, message.themes, work.job.signal).then((outcome) => {
-					if (aborted(work)) return;
-					notify(outcome.notices);
-					work.noticing = false;
-					trySettle(work);
-				}, failed);
-			}
+			void themes.apply(chosen, message.themes, work.job.signal).then((outcome) => {
+				if (aborted(work)) return;
+				notify(outcome.notices);
+				work.noticing = false;
+				trySettle(work);
+			}, failed);
 			return true;
 		}
 		work.themeState = 'applying';
-		work.noticing = work.hub;
 		void themes.apply(chosen, message.themes, work.job.signal).then(
 			(outcome) => {
 				if (aborted(work)) return;
@@ -624,7 +621,7 @@ export function createDeckPlayer(o: DeckPlayerOptions): DeckPlayer {
 		work.answered = true;
 		const text = settleFailureText(outcome);
 		if (text !== null) o.reply(stopFailedJson(work.session.message.seq, work.frame.stop, text));
-		feed(settledJson(work.move, outcome), work.session, false);
+		feed(settledJson(work.move, outcome), work.session);
 	};
 
 	// ---------- 재생 ----------
@@ -649,7 +646,7 @@ export function createDeckPlayer(o: DeckPlayerOptions): DeckPlayer {
 		const target = session;
 		cancelTick = o.effects.frame(() => {
 			cancelTick = null;
-			feed({ tick: o.effects.now() }, target, false);
+			feed({ tick: o.effects.now() }, target);
 		});
 	};
 
@@ -661,10 +658,10 @@ export function createDeckPlayer(o: DeckPlayerOptions): DeckPlayer {
 	};
 
 	/**
-	 * 프레임 효과를 실행한다. 이동 번호가 바뀌면 새 일을 시작한다(그 사건이 허브 메시지였는지, 앞으로 가는 사건이었는지를 그 일에 둔다).
+	 * 프레임 효과를 실행한다. 이동 번호가 바뀌면 새 일을 시작한다(그 사건이 앞으로 가는 사건이었는지를 그 일에 둔다).
 	 * 프레임의 값이 맞지 않으면 덱을 없애고 false 다
 	 */
-	const runFrame = (current: Session, json: FrameJson, hub: boolean, forward: boolean): boolean => {
+	const runFrame = (current: Session, json: FrameJson, forward: boolean): boolean => {
 		const frame = readFrame(json);
 		if (frame instanceof InvalidValue || stopAt(current.plan, frame.stop) === null) {
 			fatal(current, `재생이 낸 프레임의 값이 맞지 않다: ${JSON.stringify(json)}`);
@@ -678,7 +675,6 @@ export function createDeckPlayer(o: DeckPlayerOptions): DeckPlayer {
 				session: current,
 				job: o.begin(),
 				move: json.move,
-				hub,
 				forward,
 				frame,
 				draws: [],
@@ -717,7 +713,7 @@ export function createDeckPlayer(o: DeckPlayerOptions): DeckPlayer {
 	};
 
 	/** 사건 하나를 재생에 넣고 낸 효과를 차례로 실행한다. 그 뒤 tick 을 이어 갈지 정한다 */
-	const step = ({ event, session: current, hub }: Fed): void => {
+	const step = ({ event, session: current }: Fed): void => {
 		let result: ReturnType<PlaybackStep>;
 		try {
 			result = o.stepPlayback(current.state, event);
@@ -732,7 +728,7 @@ export function createDeckPlayer(o: DeckPlayerOptions): DeckPlayer {
 		for (const effect of result.effects) {
 			if (session !== current) return;
 			if ('frame' in effect) {
-				if (!runFrame(current, effect.frame, hub, forward)) return;
+				if (!runFrame(current, effect.frame, forward)) return;
 				drew = true;
 			} else if ('settle' in effect) {
 				const work = current.work;
@@ -744,7 +740,7 @@ export function createDeckPlayer(o: DeckPlayerOptions): DeckPlayer {
 				const { move, ms } = effect.autoAfter;
 				cancelAuto = o.effects.after(ms, () => {
 					cancelAuto = null;
-					feed({ autoDue: move }, current, false);
+					feed({ autoDue: move }, current);
 				});
 			} else {
 				const at = StopIndex.parse(effect.arrived);
@@ -763,8 +759,8 @@ export function createDeckPlayer(o: DeckPlayerOptions): DeckPlayer {
 	};
 
 	/** 사건을 줄에 넣고, 넣는 중이 아니면 줄이 빌 때까지 넣는다. 지난 덱의 사건은 버린다 */
-	const feed = (event: PlaybackEventJson, target: Session, hub: boolean): void => {
-		queue.push({ event, session: target, hub });
+	const feed = (event: PlaybackEventJson, target: Session): void => {
+		queue.push({ event, session: target });
 		if (draining) return;
 		draining = true;
 		try {
@@ -782,7 +778,7 @@ export function createDeckPlayer(o: DeckPlayerOptions): DeckPlayer {
 			stopTicks();
 			return;
 		}
-		if (session !== null && ticking) feed({ seek: session.place.value }, session, false);
+		if (session !== null && ticking) feed({ seek: session.place.value }, session);
 	};
 
 	const forget = (): void => {
@@ -842,7 +838,7 @@ export function createDeckPlayer(o: DeckPlayerOptions): DeckPlayer {
 		const opened: Session = { message, plan, timeline, state, chosen: plan.theme, place: message.at, work: null };
 		session = opened;
 		stopListening = o.effects.onVisibilityChange(onVisibility);
-		feed({ seek: message.at.value }, opened, true);
+		feed({ seek: message.at.value }, opened);
 	};
 
 	return {
@@ -850,14 +846,14 @@ export function createDeckPlayer(o: DeckPlayerOptions): DeckPlayer {
 		key: (press) => {
 			const current = session;
 			if (current === null) return;
-			playKey(press, o.keyCommand, (event) => feed(event, current, true));
+			playKey(press, o.keyCommand, (event) => feed(event, current));
 		},
 		// 고른 테마를 바꾸고 지금 자리(가는 중이면 가던 자리)로 건너뛰어 그 테마로 다시 그린다. key·theme 에는 번호가 없어 덱의 seq 로 답한다
 		theme: (change) => {
 			const current = session;
 			if (current === null) return;
 			current.chosen = change.theme;
-			feed({ seek: current.place.value }, current, true);
+			feed({ seek: current.place.value }, current);
 		},
 		forget,
 		clear,
