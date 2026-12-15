@@ -101,9 +101,26 @@ const classWords = (value: unknown): string[] => {
 	);
 };
 
+/** HTML 조각에서 스타일 요소를 여는 태그(<style 뒤에 빈칸·>·/ 나 끝). 대소문자는 가리지 않는다 */
+const STYLE_OPEN_TAG = /<style(?:[\s>/]|$)/i;
+
+/** 식이 문자열 리터럴이면 그 글, 템플릿 리터럴이면 보간 사이의 고정 조각들. 그 밖의 식은 null */
+const staticPieces = (expression: unknown): string[] | null => {
+	if (typeof expression !== 'object' || expression === null || !('type' in expression)) return null;
+	if (expression.type === 'Literal' && 'value' in expression) return typeof expression.value === 'string' ? [expression.value] : null;
+	if (expression.type !== 'TemplateLiteral' || !('quasis' in expression) || !Array.isArray(expression.quasis)) return null;
+	return expression.quasis.flatMap((quasi: unknown) => {
+		if (typeof quasi !== 'object' || quasi === null || !('value' in quasi)) return [];
+		const value = quasi.value;
+		return typeof value === 'object' && value !== null && 'cooked' in value && typeof value.cooked === 'string' ? [value.cooked] : [];
+	});
+};
+
 /**
- * 마크업을 훑어 style: 지시자로 선언한 사용자 정의 속성의 이름, 마크업 안 <style> 요소의 시작 자리(글자 위치), 적힌 클래스 이름
- * (class 속성의 글과 class: 지시자)을 모은다. 요소·블록·<svelte:head> 안의 <style> 은 모두 RegularElement 마디로 읽힌다
+ * 마크업을 훑어 style: 지시자로 선언한 사용자 정의 속성의 이름, 마크업 안 스타일 요소의 시작 자리(글자 위치), 적힌 클래스 이름
+ * (class 속성의 글과 class: 지시자)을 모은다. 요소·블록·<svelte:head> 안의 <style> 은 모두 RegularElement 마디로 읽힌다(태그 이름의
+ * 대소문자는 가리지 않는다). <svelte:element> 의 this 가 정적으로 읽히는 style 이거나, {@html} 의 식이 스타일 여는 태그를 담은
+ * 문자열·템플릿 리터럴이어도 스타일 요소로 센다
  */
 const scanMarkup = (ast: unknown): { vars: string[]; styles: number[]; classes: string[] } => {
 	const vars: string[] = [];
@@ -120,8 +137,22 @@ const scanMarkup = (ast: unknown): { vars: string[]; styles: number[]; classes: 
 		if ('type' in node && node.type === 'StyleDirective' && 'name' in node && typeof node.name === 'string' && node.name.startsWith('--')) {
 			vars.push(node.name);
 		}
-		if ('type' in node && node.type === 'RegularElement' && 'name' in node && node.name === 'style' && 'start' in node) {
+		if (
+			'type' in node &&
+			node.type === 'RegularElement' &&
+			'name' in node &&
+			typeof node.name === 'string' &&
+			node.name.toLowerCase() === 'style' &&
+			'start' in node
+		) {
 			if (typeof node.start === 'number') styles.push(node.start);
+		}
+		if ('type' in node && node.type === 'SvelteElement' && 'tag' in node && 'start' in node && typeof node.start === 'number') {
+			const tag = staticPieces(node.tag);
+			if (tag !== null && tag.length === 1 && tag[0]?.toLowerCase() === 'style') styles.push(node.start);
+		}
+		if ('type' in node && node.type === 'HtmlTag' && 'expression' in node && 'start' in node && typeof node.start === 'number') {
+			if ((staticPieces(node.expression) ?? []).some((piece) => STYLE_OPEN_TAG.test(piece))) styles.push(node.start);
 		}
 		if ('type' in node && node.type === 'Attribute' && 'name' in node && typeof node.name === 'string' && node.name.toLowerCase() === 'class') {
 			classes.push(...classWords('value' in node ? node.value : null));

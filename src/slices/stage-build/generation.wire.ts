@@ -429,7 +429,9 @@ const sceneCssJson = (problem: SceneCssProblem, scope: PathScopeJson): BuildErro
 		return {
 			rule: 'scene-css-global',
 			scene,
-			message: `${at} 에 마크업 안의 <style> 이 있다. Svelte 는 여기에 범위를 붙이지 않는다. 스타일은 파일 맨 위의 <style> 하나에 둔다.`
+			message:
+				`${at} 에 마크업 안의 스타일 요소(<style>, this 가 style 인 <svelte:element>, <style> 을 담은 {@html})가 있다. ` +
+				'Svelte 는 여기에 범위를 붙이지 않는다. 스타일은 파일 맨 위의 <style> 하나에 둔다.'
 		};
 	}
 	if (problem instanceof SceneCssStyleInScript) {

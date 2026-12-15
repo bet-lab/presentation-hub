@@ -401,11 +401,35 @@ describe('장면 밖에 닿는 선택자', () => {
 		const markups = [
 			'<div class="root"><style>body { margin: 0; width: 10vw; font-family: Arial; }</style></div>',
 			'<svelte:head><style>body { margin: 0; width: 10vw; }</style></svelte:head>',
-			'{#if true}<style>:root { --color-accent: red; }</style>{/if}'
+			'{#if true}<style>:root { --color-accent: red; }</style>{/if}',
+			// 태그 이름의 대소문자는 가리지 않는다
+			'<div><sTyle>p</sTyle></div>',
+			// 정적으로 읽히는 태그 이름과 HTML 조각
+			'<svelte:element this="style">{"body {color:red}"}</svelte:element>',
+			"<svelte:element this={'style'}></svelte:element>",
+			'<svelte:element this={"STYLE"}></svelte:element>',
+			'<svelte:element this={`style`}></svelte:element>',
+			'{@html "<style>body {color:red}</style>"}',
+			"{@html '<STYLE media=\"all\">body {color:red}</STYLE>'}",
+			'{@html `<b>x</b><style>${"body"} {color:red}</style>`}',
+			'{@html "<style/>"}',
+			// 글에 여는 태그 꼴이 있으면 거절하는 쪽이다
+			'{@html "스타일은 <style> 을 쓰지 않는다"}'
 		];
 		for (const markup of markups) {
 			const problems = await checkScene(lines('<p class="root">x</p>', markup), '.root { color: red; }');
 			expect(brief(problems), markup).toEqual([['markup-style', '', 2]]);
+		}
+		// 스타일이 아닌 요소와 HTML 조각은 막지 않는다
+		const allowed = [
+			'{@html "<b>x</b>"}',
+			'{@html "<styles>x</styles>"}',
+			'<svelte:element this="div"></svelte:element>',
+			"<svelte:element this={'div'}></svelte:element>"
+		];
+		for (const markup of allowed) {
+			const problems = await checkScene(lines('<p class="root">x</p>', markup), '.root { color: red; }');
+			expect(brief(problems), markup).toEqual([]);
 		}
 		// 맨 위 <style> 이 없는 파일도 본다
 		const only = await checkSceneCss(

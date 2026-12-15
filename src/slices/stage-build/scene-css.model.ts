@@ -211,7 +211,10 @@ export class SceneCssAtRule {
 	) {}
 }
 
-/** 마크업 안(요소·블록·<svelte:head> 안)에 <style> 을 두었다. Svelte 는 범위를 붙이지 않고 그대로 문서에 넣는다 */
+/**
+ * 마크업 안(요소·블록·<svelte:head> 안)에 스타일 요소를 두었다. <style>(대소문자 무시), this 가 정적으로 style 인 <svelte:element>,
+ * 스타일 여는 태그를 담은 문자열·템플릿 리터럴의 {@html} 이다. Svelte 는 범위를 붙이지 않고 그대로 문서에 넣는다
+ */
 export class SceneCssMarkupStyle {
 	declare private readonly nominal: void;
 	constructor(
