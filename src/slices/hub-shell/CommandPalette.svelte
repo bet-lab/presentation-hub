@@ -28,6 +28,10 @@
 	// 장면 줄의 아이콘은 사이드바의 장면 페이지와 같다
 	const SceneIcon = PAGE_ICONS.scenes;
 
+	// 찾는 칸(combobox)이 고를 목록(listbox)을 가리킨다. 부품은 목록 안에 Viewport 를 둘 때만 이 이름을 다는데, 이 목록은 Viewport 없이
+	// 목록 자체가 굴러간다. 가리키는 이름이 없으면 읽기 프로그램이 칸과 목록을 잇지 못한다
+	const LIST_ID = $props.id();
+
 	let decks = $state<readonly PaletteDeckJson[]>([]);
 
 	const DECKS_UNREADABLE = '덱 목록을 읽지 못했습니다.';
@@ -78,8 +82,8 @@
 	description="페이지, 덱, 장면을 찾습니다."
 	class="shadow-lg ring-border **:data-[slot=input-group]:bg-transparent sm:max-w-lg"
 >
-	<Command.Input placeholder="페이지, 덱, 장면 찾기" />
-	<Command.List>
+	<Command.Input placeholder="페이지, 덱, 장면 찾기" aria-controls={LIST_ID} />
+	<Command.List id={LIST_ID}>
 		<Command.Empty>찾는 것이 없습니다.</Command.Empty>
 		<Command.Group heading="페이지" class={GROUP}>
 			{#each PAGES as item (item.id.name)}
