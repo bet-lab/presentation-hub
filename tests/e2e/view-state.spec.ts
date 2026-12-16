@@ -56,6 +56,41 @@ test('보기 상태를 주소로 바꿔도 기록이 쌓이지 않고 초점이 
 	expect(asked).toEqual([]);
 });
 
+test('쉬지 않고 빠르게 친 글이 사라지거나 뒤섞이지 않고 주소와 같다', async ({ page }) => {
+	await openDecks(page, '/decks');
+	const before = await page.evaluate(() => history.length);
+	const field = filter(page);
+	await field.click();
+
+	// 글자 사이에 기다리지 않고 한 번에 친다
+	const typed = 'rules and patterns';
+	await field.pressSequentially(typed);
+	await expect(page).toHaveURL((url) => url.searchParams.get('q') === typed);
+	await expect(field).toHaveValue(typed);
+	await expect(field).toBeFocused();
+	expect(await caret(field)).toBe(typed.length);
+
+	// 글 가운데에 글쇠를 두고 한 글자를 끼워 넣는다
+	await field.evaluate((el) => {
+		if (el instanceof HTMLInputElement) el.setSelectionRange(5, 5);
+	});
+	await page.keyboard.type('X');
+	const inserted = 'rulesX and patterns';
+	await expect(page).toHaveURL((url) => url.searchParams.get('q') === inserted);
+	await expect(field).toHaveValue(inserted);
+	await expect(field).toBeFocused();
+	expect(await caret(field)).toBe(6);
+
+	// 끼운 뒤 이어 빠르게 쳐도 그 자리에 차례대로 들어간다
+	await field.pressSequentially('YZW');
+	const more = 'rulesXYZW and patterns';
+	await expect(page).toHaveURL((url) => url.searchParams.get('q') === more);
+	await expect(field).toHaveValue(more);
+	expect(await caret(field)).toBe(9);
+
+	expect(await page.evaluate(() => history.length)).toBe(before);
+});
+
 test('얕게 바꾼 보기 상태가 화면에 바로 보이고 다시 읽은 뒤에도 같다', async ({ page }) => {
 	await openDecks(page, '/decks');
 	const count = page.getByTestId('deck-count');
