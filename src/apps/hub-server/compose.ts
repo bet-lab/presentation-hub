@@ -3,7 +3,7 @@ import { join } from 'node:path';
 import { error } from '@sveltejs/kit';
 import { createNotifier } from '../../platform/notify.server.ts';
 import { readHubSettings } from '../../platform/settings.server.ts';
-import { openDeck } from '../../slices/deck-catalog/index.server.ts';
+import { listDecks, openDeck, type DeckListJson } from '../../slices/deck-catalog/index.server.ts';
 import { serveMedia } from '../../slices/media/index.server.ts';
 import {
 	buildNotice,
@@ -34,6 +34,11 @@ export type HubApp = {
 	embedTestPage(deck: string | null, at: string | null): Promise<EmbedPageJson>;
 	/** 발표 주소의 문서. id 는 주소의 덱 id 다. 첫 빌드가 끝날 때까지 기다린다 */
 	present(id: string): Promise<Response>;
+	/**
+	 * 덱 목록(/decks.json). 내용 뿌리의 덱을 지금 세대의 장면 메타로 연다. 첫 빌드가 끝날 때까지 기다린다.
+	 * 세대가 없으면 장면 메타는 빈 목록이다(sceneMetasOf 가 정한다)
+	 */
+	decks(): Promise<DeckListJson>;
 	/** 빌드 알림(SSE). 붙자마자 그때의 상태부터 보낸다 */
 	events(): Response;
 	/** 세대의 파일 */
@@ -65,6 +70,7 @@ export function compose(env: NodeJS.ProcessEnv): HubApp {
 				notFound: () => error(404, 'Not Found')
 			}),
 		present: async (id) => present({ contentRoot: settings.contentRoot, generations: await generations.current(), id }),
+		decks: async () => listDecks({ contentRoot: settings.contentRoot, scenes: sceneMetasOf(await generations.current()) }),
 		events: () => notifier.subscribe(generations.current().then(greeting)),
 		file: (generation, path) => generations.file(generation, path),
 		media: (sha, range) => serveMedia({ contentRoot: settings.contentRoot, sha, range }),

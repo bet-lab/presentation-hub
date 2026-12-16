@@ -91,7 +91,8 @@ export async function startHub(o: HubOptions): Promise<Hub> {
 			throw new Error(`허브가 뜨기 전에 끝났다:\n${output}`);
 		}
 		try {
-			const res = await fetch(url);
+			// 뜬 것은 첫 답으로 안다. 뿌리(/)는 덱 목록으로 보내므로 그 보냄을 따라가지 않는다
+			const res = await fetch(url, { redirect: 'manual' });
 			await res.body?.cancel();
 			break;
 		} catch {

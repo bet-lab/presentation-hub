@@ -97,7 +97,6 @@
 
 <main class="scenes">
 	<section class="list" data-testid="scene-list" data-generation={stage.generation?.id ?? ''}>
-		<h1>장면</h1>
 		<ul>
 			{#each scenes as scene (scene.id)}
 				<li>
@@ -158,11 +157,6 @@
 		padding: 32px;
 		font-family: system-ui, -apple-system, 'Apple SD Gothic Neo', 'Noto Sans KR', sans-serif;
 		color: #1b1b1b;
-	}
-
-	h1 {
-		margin: 0 0 16px;
-		font-size: 20px;
 	}
 
 	ul {
