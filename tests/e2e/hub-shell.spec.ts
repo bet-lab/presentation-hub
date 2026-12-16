@@ -33,13 +33,16 @@ async function expectNoHorizontalOverflow(page: Page): Promise<void> {
 }
 
 /**
- * Tab 만 눌러 target 에 초점을 옮긴다. limit 번 안에 닿지 못하면 실패한다.
+ * 초점을 다음(backward 면 앞) 요소로 옮기는 키.
  * Safari(WebKit)는 기본 설정에서 Tab 이 링크를 건너뛰고 Option+Tab 이 링크까지 돈다. 키보드만 쓰는 Safari 사용자가 누르는 키를 누른다
  */
-async function tabTo(page: Page, target: Locator, limit = 40): Promise<void> {
-	const tab = page.context().browser()?.browserType().name() === 'webkit' ? 'Alt+Tab' : 'Tab';
+const tabKey = (page: Page, backward = false): string =>
+	`${page.context().browser()?.browserType().name() === 'webkit' ? 'Alt+' : ''}${backward ? 'Shift+' : ''}Tab`;
+
+/** Tab 만 눌러 target 에 초점을 옮긴다(backward 면 Shift+Tab). limit 번 안에 닿지 못하면 실패한다 */
+async function tabTo(page: Page, target: Locator, limit = 40, backward = false): Promise<void> {
 	for (let i = 0; i < limit; i += 1) {
-		await page.keyboard.press(tab);
+		await page.keyboard.press(tabKey(page, backward));
 		if (await target.evaluate((el) => el === document.activeElement)) return;
 	}
 	throw new Error('Tab 으로 대상에 닿지 못했다');
@@ -169,6 +172,47 @@ test('키보드만으로 사이드바 → 페이지 → 동작 → 대화창 열
 		await page.keyboard.press('Escape');
 		await expect(palette(page)).toHaveCount(0);
 		await expect(find).toBeFocused();
+
+		// 덱 화면의 주요 동작. 사이드바에서 덱 화면으로 가서, Tab 차례가 거르개 → 목록의 꼴 → 첫 카드의 제목 링크다
+		const decks = page.locator('[data-slot="sidebar"]').getByRole('link', { name: '덱' });
+		await tabTo(page, decks, 40, true);
+		await page.keyboard.press('Enter');
+		await expect(page).toHaveURL(/\/decks$/);
+		await expect(page.locator('[data-deck-picture="demo"] [data-picture]')).toHaveAttribute('data-picture', 'drawn', { timeout: 45_000 });
+
+		const filter = page.getByRole('searchbox', { name: '덱 거르기' });
+		await tabTo(page, filter);
+		await page.keyboard.type('무늬');
+		await expect(page).toHaveURL(/\/decks\?q=/);
+		await expect(page.getByTestId('deck-count')).toHaveText('1개 가운데 1개');
+
+		const form = (name: string): Locator => page.getByRole('group', { name: '목록의 꼴' }).getByRole('radio', { name });
+		await page.keyboard.press(tabKey(page));
+		await expect(form('카드로 보기')).toBeFocused();
+		await page.keyboard.press('ArrowRight');
+		await expect(form('표로 보기')).toBeFocused();
+		await page.keyboard.press('Enter');
+		await expect(page).toHaveURL(/[?&]view=table/);
+		await expect(page.locator('[data-testid="deck-row"][data-deck-id="demo"]')).toBeVisible();
+		await page.keyboard.press('ArrowLeft');
+		await expect(form('카드로 보기')).toBeFocused();
+		await page.keyboard.press('Enter');
+		await expect(page).not.toHaveURL(/[?&]view=/);
+
+		// 카드의 플레이어 iframe 에는 초점이 서지 않는다. 꼴 바꾸기 다음은 카드의 제목 링크다
+		const title = page.locator('[data-testid="deck-card"][data-deck-id="demo"]').getByRole('link');
+		await page.keyboard.press(tabKey(page));
+		await expect(title).toBeFocused();
+		const opened = context.waitForEvent('page');
+		await page.keyboard.press('Enter');
+		const presenter = await opened;
+		// 경로만 견준다. 발표 문서는 뜨자마자 제 자리를 해시에 적는다
+		await presenter.waitForURL((url) => url.pathname === '/decks/demo/present');
+		await presenter.close();
+		await expect(page).toHaveURL(/\/decks\?q=/);
+		await expect(title).toBeFocused();
+		await page.keyboard.press(tabKey(page));
+		expect(await page.evaluate(() => document.activeElement?.tagName)).not.toBe('IFRAME');
 	} finally {
 		await context.close();
 	}
