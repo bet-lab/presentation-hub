@@ -1,8 +1,9 @@
 // 내용 폴더의 덱 파일을 읽는다. 덱 하나는 decks/<덱 id>/deck.json 이다. 읽기는 파일의 바이트를 바꾸지 않는다.
 import { readdir, readFile, stat } from 'node:fs/promises';
 import { join } from 'node:path';
-import { deckIdIssue, deckNotFound, deckUnreadable, readDeck, type DeckIssueJson, type DeckListJson } from './deck.wire.ts';
+import { deckIdIssue, deckNotFound, deckUnreadable, readDeck, type DeckIssueJson } from './deck.wire.ts';
 import type { DeckJson } from './format.wire.ts';
+import type { DeckListJson } from './list.wire.ts';
 import type { SceneMetaListJson } from './ports.ts';
 import type { SceneMetas } from './scene-meta.model.ts';
 import { readSceneMetas } from './scene-meta.wire.ts';
