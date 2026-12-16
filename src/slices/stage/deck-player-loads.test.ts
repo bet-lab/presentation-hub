@@ -137,26 +137,37 @@ describe('그리기 전 불러오기의 한도', () => {
 	it('장면을 불러온 바로 그 차례에 그 이동이 그만둬지면, 그 불러오기가 건 장면 스타일을 문서에 남기지 않는다', async () => {
 		const mounts: unknown[] = [];
 		const real = fakeScene('a', mounts);
-		let reads = 0;
+		let styled = false;
+		let renewed = false;
 		let renew = (): void => {};
-		// 불러오기가 스타일을 다 기다린 뒤 마지막으로 scene.id 를 보는 그때(셋째 읽기) 더 새 deck 이 온다. 그 불러오기는 그만둔 것을 보는
-		// 마지막 자리를 이미 지났다
+		// 불러오기가 a 의 장면 스타일을 다 읽은 뒤 처음 scene.id 를 보는 그때(스타일 뒤의 마지막 확인) 더 새 deck 이 온다. 그 불러오기는
+		// 그만둔 것을 보는 마지막 자리를 이미 지났다
 		const a = {
 			...real,
 			scene: {
 				version: 1,
 				get id(): string {
-					reads += 1;
-					if (reads === 3) renew();
+					if (styled && !renewed) {
+						renewed = true;
+						renew();
+					}
 					return 'a';
 				}
 			}
 		};
-		const h = start({ chunks: { [abs(`${GEN}/scenes/a.js`)]: a, [abs(`${GEN}/scenes/b.js`)]: fakeScene('b') } });
+		const h = start({
+			chunks: { [abs(`${GEN}/scenes/a.js`)]: a, [abs(`${GEN}/scenes/b.js`)]: fakeScene('b') },
+			styleLoaded: (link) =>
+				link.dataset.sceneStyle === 'a' && !renewed
+					? Promise.resolve().then(() => {
+							styled = true;
+						})
+					: Promise.resolve()
+		});
 		renew = () => h.send(deckMessage(2, { at: 0 }));
 		h.send(deckMessage(1, { at: 0 }));
 		await flush();
-		expect(reads).toBeGreaterThan(3);
+		expect(renewed).toBe(true);
 		expect(h.replies).toEqual([{ type: 'stop', seq: 2, at: 0 }]);
 		// 문서에 남은 a 의 스타일은 새 deck 이 올린 구간의 것 하나다
 		expect(sceneLinks()).toEqual(['a']);

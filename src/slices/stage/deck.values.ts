@@ -30,9 +30,14 @@ export class StopIndex {
 	static parse(raw: unknown): StopIndex | InvalidValue {
 		return typeof raw === 'number' && Number.isSafeInteger(raw) && raw >= 0 ? new StopIndex(raw) : new InvalidValue();
 	}
+
+	/** 첫 정지 자리 */
+	static first(): StopIndex {
+		return new StopIndex(0);
+	}
 }
 
-/** 허브가 넘긴 키(물리 키의 code) */
+/** 허브가 넘긴 키나 발표 문서에서 누른 키(물리 키의 code) */
 export class KeyCode {
 	declare private readonly nominal: void;
 	private constructor(readonly text: string) {}
@@ -60,13 +65,64 @@ export class SegmentIndex {
 	}
 }
 
-/** 0 에서 1 까지의 몫. 정지 자리로 가는 이동이 시간으로 지난 정도와 전환의 t(이징 전)다 */
+/**
+ * 0 에서 1 까지의 몫. 정지 자리로 가는 이동이 시간으로 지난 정도, 전환의 t(이징 전과 이징으로 굽힌 뒤), 전환 중에 겹쳐 놓은 구간의
+ * 불투명도다
+ */
 export class Fraction {
 	declare private readonly nominal: void;
 	private constructor(readonly value: number) {}
 
 	static parse(raw: unknown): Fraction | InvalidValue {
 		return typeof raw === 'number' && Number.isFinite(raw) && raw >= 0 && raw <= 1 ? new Fraction(raw) : new InvalidValue();
+	}
+
+	/** 유한한 수를 0–1 로 자른 몫. 유한한 수가 아니면 값이 아니다 */
+	static clamped(raw: unknown): Fraction | InvalidValue {
+		return typeof raw === 'number' && Number.isFinite(raw) ? new Fraction(Math.min(1, Math.max(0, raw))) : new InvalidValue();
+	}
+
+	static zero(): Fraction {
+		return new Fraction(0);
+	}
+
+	static one(): Fraction {
+		return new Fraction(1);
+	}
+
+	/** 남은 몫(1 에서 뺀 값) */
+	complement(): Fraction {
+		return new Fraction(1 - this.value);
+	}
+
+	/** 이 몫이 start 에서 end 까지를 얼마나 지났는지. start 앞이면 0, end 뒤면 1 이다. start 가 end 보다 작아야 한다 */
+	through(start: number, end: number): Fraction {
+		if (!(start < end)) throw new RangeError(`start 가 end 보다 작지 않다: ${start}, ${end}`);
+		return new Fraction(Math.min(1, Math.max(0, (this.value - start) / (end - start))));
+	}
+}
+
+/** 이징의 이름. 곡선은 이징 포트가 안다. 무대는 이름을 뜯어보지 않고 그대로 넘긴다 */
+export class EaseName {
+	declare private readonly nominal: void;
+	private constructor(readonly text: string) {}
+
+	static parse(raw: unknown): EaseName | InvalidValue {
+		return typeof raw === 'string' ? new EaseName(raw) : new InvalidValue();
+	}
+}
+
+/** 전환 중에 겹쳐 놓은 두 구간의 쌓는 차례. 큰 쪽이 위다 */
+export class StackOrder {
+	declare private readonly nominal: void;
+	private constructor(readonly value: number) {}
+
+	static below(): StackOrder {
+		return new StackOrder(1);
+	}
+
+	static above(): StackOrder {
+		return new StackOrder(2);
 	}
 }
 

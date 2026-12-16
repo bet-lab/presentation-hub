@@ -12,12 +12,14 @@ import {
 	ContentThemes,
 	HubScenes,
 	HubThemes,
+	ImportSpec,
 	SceneName,
 	SourcePath,
 	ThemeName,
 	TrackedPath,
 	type TrackedRoot
 } from './generation.values.ts';
+import { forbiddenModule } from './import-rule.decide.ts';
 
 // 장면·테마 뿌리의 소스를 읽는다. 세대 id 를 계산하고, 장면 파일의 AST 에서 금지한 API 를 찾는다.
 // typescript 와 svelte/compiler 는 쓸 때 불러온다. 서버가 이 슬라이스의 공개 면을 불러와도 이 둘을 싣지 않는다.
@@ -207,18 +209,24 @@ export async function captureSources(dir: string, hubRoot: string, contentRoot: 
 
 // ---------- 금지한 시계·난수 API, 파일을 import 밖에서 읽는 API ----------
 
-// 이름으로 막는 전역 함수. 한 번 부르는 rAF 와 루프를 가를 수 없어 이름을 막는다(scene-kit 의 nextFrame 을 쓴다)
-const FORBIDDEN_GLOBALS = new Set(['setTimeout', 'setInterval', 'requestAnimationFrame']);
+// 이름으로 막는 전역 함수. 한 번 부르는 rAF 와 루프를 가를 수 없어 이름을 막는다(scene-kit 의 nextFrame 을 쓴다).
+// eval 은 글을 코드로 돌려 이 검사가 보지 못하는 코드를 만든다
+const FORBIDDEN_GLOBALS = new Set(['setTimeout', 'setInterval', 'requestAnimationFrame', 'eval']);
 // 객체.이름 으로 막는 것. window.Math 처럼 거쳐 부르는 것도 마지막 이름으로 본다
 const CLOCK_MEMBERS = new Map([
 	['Date', new Set(['now'])],
 	['performance', new Set(['now'])],
 	['Math', new Set(['random'])]
 ]);
-const FORBIDDEN_MODULES = new Set(['svelte/motion']);
+// 전역 객체. 계산한 이름으로 읽으면(globalThis[k], Reflect.get(window, k)) 무엇을 읽는지 알 수 없다
+const GLOBAL_OBJECTS = new Set(['globalThis', 'window', 'self']);
+// 별칭을 배우는 객체. 시계·난수 객체, 만들거나 부르면 막는 Date·Function, 이름으로 읽는 Reflect, 전역 객체
+const ALIASABLE = new Set([...CLOCK_MEMBERS.keys(), 'Function', 'Reflect', ...GLOBAL_OBJECTS]);
 // import.meta.url 은 자산을 바로 읽을 수 있고, 워커의 import 는 별도 빌드로 넘어간다.
 const IMPORT_META_URL = 'import.meta.url';
 const WORKER_CLASSES = new Set(['Worker', 'SharedWorker']);
+// 문자열이 아닌 이름으로 부른 import(). 무엇을 묶는지 빌드가 따라가지 못한다(템플릿 글은 Vite 가 glob 으로 펴서 따라간다)
+const COMPUTED_IMPORT = 'import()';
 
 /**
  * 원문과 glob 확장 뒤의 모듈 id 에서 같은 워커 쿼리를 찾는다. 없으면 null.
@@ -235,34 +243,53 @@ export const workerQuery = (spec: string): string | null => {
 
 const moduleApis = (name: string): string[] => {
 	const worker = workerQuery(name);
-	return [...(FORBIDDEN_MODULES.has(name) ? [name] : []), ...(worker === null ? [] : [worker])];
+	const forbidden = forbiddenModule(ImportSpec.of(name));
+	return [...(forbidden === null ? [] : [forbidden.text]), ...(worker === null ? [] : [worker])];
 };
 
 /** 검사하는 코드 파일. Vite 가 JS 로 묶는 확장자 모두와 Svelte 다. 묶이는 장면 파일은 모두 이 검사를 거친다 */
 export const CODE_FILE = /\.(?:[cm]?[jt]sx?|svelte)$/;
 
-// 이름 → 그 이름이 가리키는 시계·난수 객체(const M = Math). 이름의 범위는 가리지 않는다: 같은 이름이면 막는 쪽으로 본다
-type Aliases = Map<string, string>;
+// 이름 → 그 이름이 가리킬 수 있는 객체들(const M = Math). 이름의 범위는 가리지 않는다: 같은 이름이면 막는 쪽으로 본다.
+// 한 이름에 여러 객체가 들어오면(let m = Math; m = performance) 모두 담는다
+type Aliases = Map<string, Set<string>>;
 
-const objectOf = (aliases: Aliases, name: string | null): string | null =>
-	name === null ? null : (aliases.get(name) ?? name);
-
-const memberApi = (object: string | null, member: string | null): string | null => {
-	if (object === null || member === null) return null;
-	if (CLOCK_MEMBERS.get(object)?.has(member) === true) return `${object}.${member}`;
-	return null;
+/** 이름이 가리킬 수 있는 객체. 별칭이 배운 것과, 이름 그 자체가 객체면 그것 */
+const objectsOf = (aliases: Aliases, name: string | null): Set<string> => {
+	if (name === null) return new Set();
+	const out = new Set(aliases.get(name));
+	if (ALIASABLE.has(name)) out.add(name);
+	return out;
 };
 
-// 별칭은 별칭의 별칭(const N = M)까지 따라가도록 바뀌지 않을 때까지 다시 모은다. 한 번에 하나는 늘므로 이름 수만큼이면 끝난다
+const memberApis = (objects: ReadonlySet<string>, member: string | null): string[] =>
+	member === null ? [] : [...objects].filter((object) => CLOCK_MEMBERS.get(object)?.has(member) === true).map((object) => `${object}.${member}`);
+
+/** 계산한 이름으로 읽으면 무엇을 읽는지 알 수 없는 객체(전역 객체, 시계·난수 객체) 하나. 없으면 null */
+const opaqueObject = (objects: ReadonlySet<string>): string | null =>
+	[...objects].find((object) => GLOBAL_OBJECTS.has(object) || CLOCK_MEMBERS.has(object)) ?? null;
+
+/** 만들거나 부른 객체가 막는 것이면 그 이름. Date 는 인자 없이(또는 펼친 인자로) 만들 때와 함수로 부를 때 지금 시각을 준다 */
+const constructedApis = (objects: ReadonlySet<string>, called: boolean, fixedArguments: boolean): string[] => [
+	...(objects.has('Date') && called ? ['Date()'] : []),
+	...(objects.has('Date') && !called && !fixedArguments ? ['new Date'] : []),
+	...(objects.has('Function') ? ['Function'] : [])
+];
+
+// 별칭은 별칭의 별칭(const N = M)까지 따라가도록 바뀌지 않을 때까지 다시 모은다. 배운 것은 줄지 않고 이름과 객체의 짝은 유한하므로 끝난다.
+// 차례를 거꾸로 적은 고리(const a2 = a1 이 const a1 = Date 보다 앞)는 한 번 훑을 때 하나씩 배우므로, 훑는 횟수에 한도를 두지 않는다
 const learnAliases = (learn: (aliases: Aliases) => boolean): Aliases => {
 	const aliases: Aliases = new Map();
-	for (let round = 0; round <= CLOCK_MEMBERS.size + 8 && learn(aliases); round++);
+	while (learn(aliases));
 	return aliases;
 };
 
-const addAlias = (aliases: Aliases, alias: string, object: string | null): boolean => {
-	if (object === null || !CLOCK_MEMBERS.has(object) || aliases.get(alias) === object) return false;
-	aliases.set(alias, object);
+const addAlias = (aliases: Aliases, alias: string, objects: ReadonlySet<string>): boolean => {
+	const known = aliases.get(alias) ?? new Set<string>();
+	const before = known.size;
+	for (const object of objects) known.add(object);
+	if (known.size === before) return false;
+	aliases.set(alias, known);
 	return true;
 };
 
@@ -294,35 +321,37 @@ const scanTs = (ts: typeof Ts, text: string, file: string): string[] => {
 		}
 		return null;
 	};
-	// const M = Math, M = Math, const { Math: M } = window
+	/** 값을 받는 이름과 그 값(변수, 매개변수와 구조 분해의 기본값). 구조 분해는 열쇠를 이름에 이은 것이다 */
+	const bindings = (node: Ts.Node): { name: Ts.BindingName; value: Ts.Expression }[] => {
+		if ((ts.isVariableDeclaration(node) || ts.isParameter(node) || ts.isBindingElement(node)) && node.initializer !== undefined) {
+			return [{ name: node.name, value: node.initializer }];
+		}
+		return [];
+	};
+	// const M = Math, M = Math, const { Math: M } = window, function f(M = Math), const { a = Math } = x
 	const aliases = learnAliases((known) => {
 		let changed = false;
 		const visit = (node: Ts.Node): void => {
-			if (ts.isVariableDeclaration(node) && node.initializer !== undefined) {
-				if (ts.isIdentifier(node.name)) {
-					changed = addAlias(known, node.name.text, objectOf(known, lastName(node.initializer))) || changed;
-				} else if (ts.isObjectBindingPattern(node.name)) {
-					for (const element of node.name.elements) {
-						const key = element.propertyName ?? element.name;
-						if (ts.isIdentifier(key) && ts.isIdentifier(element.name)) {
-							changed = addAlias(known, element.name.text, key.text) || changed;
-						}
-					}
-				}
+			for (const { name, value } of bindings(node)) {
+				if (ts.isIdentifier(name)) changed = addAlias(known, name.text, objectsOf(known, lastName(value))) || changed;
+			}
+			if (ts.isBindingElement(node) && ts.isIdentifier(node.name) && ts.isObjectBindingPattern(node.parent)) {
+				const key = node.propertyName ?? node.name;
+				if (ts.isIdentifier(key)) changed = addAlias(known, node.name.text, objectsOf(known, key.text)) || changed;
 			}
 			if (
 				ts.isBinaryExpression(node) &&
 				node.operatorToken.kind === ts.SyntaxKind.EqualsToken &&
 				ts.isIdentifier(node.left)
 			) {
-				changed = addAlias(known, node.left.text, objectOf(known, lastName(node.right))) || changed;
+				changed = addAlias(known, node.left.text, objectsOf(known, lastName(node.right))) || changed;
 			}
 			ts.forEachChild(node, visit);
 		};
 		visit(sf);
 		return changed;
 	});
-	const objectName = (node: Ts.Node): string | null => objectOf(aliases, lastName(node));
+	const objectsAt = (node: Ts.Node): Set<string> => objectsOf(aliases, lastName(node));
 	const isImportMeta = (raw: Ts.Node): boolean => {
 		const node = unwrap(raw);
 		return ts.isMetaProperty(node) && node.keywordToken === ts.SyntaxKind.ImportKeyword && node.name.text === 'meta';
@@ -341,45 +370,93 @@ const scanTs = (ts: typeof Ts, text: string, file: string): string[] => {
 			parent.name === node
 		);
 	};
+	/** 객체에서 이름 하나를 읽는 자리(obj.x, obj['x'], 구조 분해의 열쇠, Reflect.get(obj, 'x')) */
+	const readMember = (objects: ReadonlySet<string>, member: string, meta: boolean): void => {
+		if (FORBIDDEN_GLOBALS.has(member)) found.push(member);
+		found.push(...memberApis(objects, member));
+		if (meta && member === 'url') found.push(IMPORT_META_URL);
+	};
+	/** 구조 분해 { now, random: r } = 값. 열쇠마다 그 값에서 읽는 것이다 */
+	const readPattern = (keys: readonly string[], value: Ts.Expression): void => {
+		const objects = objectsAt(value);
+		const meta = isImportMeta(value);
+		for (const key of keys) readMember(objects, key, meta);
+	};
+	/** 인자가 정해진 차례(펼침 없이 하나 이상)인가. new Date(0) 은 정해진 시각이다 */
+	const fixedArguments = (args: readonly Ts.Expression[] | undefined): boolean =>
+		args !== undefined && args.length > 0 && !args.some((arg) => ts.isSpreadElement(arg));
+	/** Reflect.get(대상, 이름), Reflect.construct(대상, [인자]) */
+	const reflectCall = (call: Ts.CallExpression): void => {
+		const callee = unwrap(call.expression);
+		if (!(ts.isPropertyAccessExpression(callee) || ts.isElementAccessExpression(callee))) return;
+		if (!objectsAt(callee.expression).has('Reflect')) return;
+		const [target, second] = call.arguments;
+		if (target === undefined) return;
+		const objects = objectsAt(target);
+		const method = lastName(callee);
+		if (method === 'get' && second !== undefined && ts.isStringLiteralLike(second)) readMember(objects, second.text, isImportMeta(target));
+		else if (method === 'get' && opaqueObject(objects) !== null) found.push('Reflect.get');
+		if (method === 'construct') {
+			const args = second !== undefined && ts.isArrayLiteralExpression(second) ? [...second.elements] : undefined;
+			found.push(...constructedApis(objects, false, fixedArguments(args)));
+		}
+	};
 	const visit = (node: Ts.Node): void => {
 		if (ts.isIdentifier(node) && FORBIDDEN_GLOBALS.has(node.text) && !isDeclaredName(node)) found.push(node.text);
 		if (ts.isPropertyAccessExpression(node)) {
-			const api = memberApi(objectName(node.expression), node.name.text);
-			if (api !== null) found.push(api);
+			found.push(...memberApis(objectsAt(node.expression), node.name.text));
 			if (node.name.text === 'url' && isImportMeta(node.expression)) found.push(IMPORT_META_URL);
 		}
-		if (ts.isElementAccessExpression(node) && ts.isStringLiteralLike(node.argumentExpression)) {
-			const member = node.argumentExpression.text;
-			if (FORBIDDEN_GLOBALS.has(member)) found.push(member);
-			const api = memberApi(objectName(node.expression), member);
-			if (api !== null) found.push(api);
-			if (member === 'url' && isImportMeta(node.expression)) found.push(IMPORT_META_URL);
+		if (ts.isElementAccessExpression(node)) {
+			const objects = objectsAt(node.expression);
+			if (ts.isStringLiteralLike(node.argumentExpression)) readMember(objects, node.argumentExpression.text, isImportMeta(node.expression));
+			else {
+				// 계산한 이름으로 전역·시계 객체를 읽으면 무엇을 읽는지 알 수 없다
+				const opaque = opaqueObject(objects);
+				if (opaque !== null) found.push(`${opaque}[…]`);
+			}
 		}
-		// const { now } = Date, const { random: r } = window.Math, const { random } = M, const { url } = import.meta
-		if (ts.isVariableDeclaration(node) && ts.isObjectBindingPattern(node.name) && node.initializer !== undefined) {
-			const object = objectName(node.initializer);
-			const meta = isImportMeta(node.initializer);
-			for (const element of node.name.elements) {
+		// const { now } = Date, function f({ now } = Date), const { random: r } = window.Math, const { url } = import.meta
+		for (const { name, value } of bindings(node)) {
+			if (!ts.isObjectBindingPattern(name)) continue;
+			const keys = name.elements.flatMap((element) => {
 				const key = element.propertyName ?? element.name;
-				const api = ts.isIdentifier(key) ? memberApi(object, key.text) : null;
-				if (api !== null) found.push(api);
-				if (meta && ts.isIdentifier(key) && key.text === 'url') found.push(IMPORT_META_URL);
+				return ts.isIdentifier(key) || ts.isStringLiteralLike(key) ? [key.text] : [];
+			});
+			readPattern(keys, value);
+		}
+		// ({ now } = Date)
+		if (ts.isBinaryExpression(node) && node.operatorToken.kind === ts.SyntaxKind.EqualsToken) {
+			const left = unwrap(node.left);
+			if (ts.isObjectLiteralExpression(left)) {
+				const keys = left.properties.flatMap((property) =>
+					(ts.isShorthandPropertyAssignment(property) || ts.isPropertyAssignment(property)) &&
+					(ts.isIdentifier(property.name) || ts.isStringLiteralLike(property.name))
+						? [property.name.text]
+						: []
+				);
+				readPattern(keys, node.right);
 			}
 		}
 		if (ts.isNewExpression(node)) {
 			const name = lastName(node.expression);
 			if (name !== null && WORKER_CLASSES.has(name)) found.push(`new ${name}`);
+			found.push(...constructedApis(objectsAt(node.expression), false, fixedArguments(node.arguments)));
 		}
+		if (ts.isCallExpression(node) && node.expression.kind !== ts.SyntaxKind.ImportKeyword) {
+			found.push(...constructedApis(objectsAt(node.expression), true, true));
+			reflectCall(node);
+		}
+		const dynamic = ts.isCallExpression(node) && node.expression.kind === ts.SyntaxKind.ImportKeyword ? node.arguments[0] : undefined;
+		// 템플릿 글은 Vite 가 glob 으로 펴서 하나하나 판정한다
+		if (dynamic !== undefined && !ts.isStringLiteralLike(dynamic) && !ts.isTemplateExpression(dynamic)) found.push(COMPUTED_IMPORT);
 		const moduleName =
 			(ts.isImportDeclaration(node) || ts.isExportDeclaration(node)) &&
 			node.moduleSpecifier !== undefined &&
 			ts.isStringLiteral(node.moduleSpecifier)
 				? node.moduleSpecifier.text
-				: ts.isCallExpression(node) &&
-					  node.expression.kind === ts.SyntaxKind.ImportKeyword &&
-					  node.arguments[0] !== undefined &&
-					  ts.isStringLiteralLike(node.arguments[0])
-					? node.arguments[0].text
+				: dynamic !== undefined && ts.isStringLiteralLike(dynamic)
+					? dynamic.text
 					: null;
 		if (moduleName !== null) found.push(...moduleApis(moduleName));
 		ts.forEachChild(node, visit);
@@ -438,31 +515,84 @@ const eachEsNode = (root: unknown, visit: (node: EsNode) => void): void => {
 	go(root);
 };
 
+/** 열쇠 자리의 이름: 이름 그대로나 문자열 */
+const esKey = (node: unknown): string | null => esName(node) ?? esString(node);
+
+/** 값을 받는 자리와 그 값: 변수, 기본값(매개변수와 구조 분해의 a = Math), 대입 */
+const esBinding = (node: EsNode): { target: unknown; value: unknown } | null => {
+	if (node.type === 'VariableDeclarator' && node.init !== undefined && node.init !== null) return { target: node.id, value: node.init };
+	if (node.type === 'AssignmentPattern') return { target: node.left, value: node.right };
+	if (node.type === 'AssignmentExpression' && node.operator === '=') return { target: node.left, value: node.right };
+	return null;
+};
+
+/** 구조 분해 꼴의 열쇠와 그 열쇠를 받는 이름({ random: r = 0 } 의 random 과 r) */
+const esPatternEntries = (pattern: unknown): { key: string; name: string | null }[] => {
+	if (!isEsNode(pattern) || pattern.type !== 'ObjectPattern' || !Array.isArray(pattern.properties)) return [];
+	return pattern.properties.flatMap((property: unknown) => {
+		if (!isEsNode(property) || property.type !== 'Property') return [];
+		const key = property.computed === true ? esString(property.key) : esKey(property.key);
+		if (key === null) return [];
+		const value = isEsNode(property.value) && property.value.type === 'AssignmentPattern' ? property.value.left : property.value;
+		const name = isEsNode(value) && value.type === 'Identifier' ? esName(value) : null;
+		return [{ key, name }];
+	});
+};
+
+/** 인자가 정해진 차례(펼침 없이 하나 이상)인가 */
+const esFixedArguments = (args: unknown): boolean =>
+	Array.isArray(args) && args.length > 0 && !args.some((arg: unknown) => isEsNode(arg) && arg.type === 'SpreadElement');
+
+/** Svelte 의 움직임 지시자(transition:·in:·out:·animate:)를 적힌 꼴로 */
+const esDirective = (node: EsNode): string | null => {
+	if (typeof node.name !== 'string') return null;
+	if (node.type === 'AnimateDirective') return `animate:${node.name}`;
+	if (node.type !== 'TransitionDirective') return null;
+	if (node.intro === true && node.outro === true) return `transition:${node.name}`;
+	return node.intro === true ? `in:${node.name}` : `out:${node.name}`;
+};
+
 const scanSvelteAst = (root: unknown): string[] => {
 	const found: string[] = [];
 	const aliases = learnAliases((known) => {
 		let changed = false;
 		eachEsNode(root, (node) => {
-			if (node.type === 'VariableDeclarator' && isEsNode(node.id) && node.init !== undefined && node.init !== null) {
-				if (node.id.type === 'Identifier' && typeof node.id.name === 'string') {
-					changed = addAlias(known, node.id.name, objectOf(known, esName(node.init))) || changed;
-				} else if (node.id.type === 'ObjectPattern' && Array.isArray(node.id.properties)) {
-					for (const property of node.id.properties) {
-						if (!isEsNode(property) || property.type !== 'Property') continue;
-						const key = esName(property.key);
-						const name = esName(property.value);
-						if (key !== null && name !== null) changed = addAlias(known, name, key) || changed;
-					}
-				}
+			const binding = esBinding(node);
+			if (binding === null) return;
+			if (isEsNode(binding.target) && binding.target.type === 'Identifier') {
+				const name = esName(binding.target);
+				if (name !== null) changed = addAlias(known, name, objectsOf(known, esName(binding.value))) || changed;
 			}
-			if (node.type === 'AssignmentExpression' && node.operator === '=' && isEsNode(node.left)) {
-				const name = node.left.type === 'Identifier' ? esName(node.left) : null;
-				if (name !== null) changed = addAlias(known, name, objectOf(known, esName(node.right))) || changed;
+			// const { Math: M } = window
+			for (const { key, name } of esPatternEntries(binding.target)) {
+				if (name !== null) changed = addAlias(known, name, objectsOf(known, key)) || changed;
 			}
 		});
 		return changed;
 	});
-	const objectName = (node: unknown): string | null => objectOf(aliases, esName(node));
+	const objectsAt = (node: unknown): Set<string> => objectsOf(aliases, esName(node));
+	/** 객체에서 이름 하나를 읽는 자리(obj.x, obj['x'], 구조 분해의 열쇠, Reflect.get(obj, 'x')) */
+	const readMember = (objects: ReadonlySet<string>, member: string, meta: boolean): void => {
+		if (FORBIDDEN_GLOBALS.has(member)) found.push(member);
+		found.push(...memberApis(objects, member));
+		if (meta && member === 'url') found.push(IMPORT_META_URL);
+	};
+	/** Reflect.get(대상, 이름), Reflect.construct(대상, [인자]) */
+	const reflectCall = (call: EsNode): void => {
+		const callee = esUnwrap(call.callee);
+		if (!isEsNode(callee) || callee.type !== 'MemberExpression' || !objectsAt(callee.object).has('Reflect')) return;
+		const [target, second]: unknown[] = Array.isArray(call.arguments) ? call.arguments : [];
+		if (target === undefined) return;
+		const objects = objectsAt(target);
+		const method = esName(callee);
+		const key = esString(second);
+		if (method === 'get' && key !== null) readMember(objects, key, isEsImportMeta(target));
+		else if (method === 'get' && opaqueObject(objects) !== null) found.push('Reflect.get');
+		if (method === 'construct') {
+			const args = isEsNode(second) && second.type === 'ArrayExpression' ? second.elements : undefined;
+			found.push(...constructedApis(objects, false, esFixedArguments(args)));
+		}
+	};
 
 	const seen = new Set<unknown>();
 	const visit = (value: unknown, parent: EsNode | null, grand: EsNode | null, key: string): void => {
@@ -478,34 +608,57 @@ const scanSvelteAst = (root: unknown): string[] => {
 		}
 		const node = value;
 		if (node.type === 'Identifier' && typeof node.name === 'string' && FORBIDDEN_GLOBALS.has(node.name)) {
-			// 객체 리터럴의 열쇠와 클래스 멤버 이름은 부르는 것이 아니다. 구조 분해({ setTimeout: t } = window)는 읽는 것이다
+			// 객체 리터럴의 열쇠, 클래스 멤버와 타입 멤버의 이름은 부르는 것이 아니다. 구조 분해({ setTimeout: t } = window)는 읽는 것이다
 			const objectKey =
 				parent?.type === 'Property' && key === 'key' && parent.computed !== true && grand?.type === 'ObjectExpression';
 			const memberName =
-				(parent?.type === 'MethodDefinition' || parent?.type === 'PropertyDefinition') && key === 'key';
+				(parent?.type === 'MethodDefinition' ||
+					parent?.type === 'PropertyDefinition' ||
+					parent?.type === 'TSPropertySignature' ||
+					parent?.type === 'TSMethodSignature') &&
+				key === 'key';
 			if (!objectKey && !memberName) found.push(node.name);
 		}
 		if (node.type === 'MemberExpression') {
-			const member = node.computed === true ? esString(node.property) : esName(node.property);
-			if (member !== null && node.computed === true && FORBIDDEN_GLOBALS.has(member)) found.push(member);
-			const api = memberApi(objectName(node.object), member);
-			if (api !== null) found.push(api);
-			if (member === 'url' && isEsImportMeta(node.object)) found.push(IMPORT_META_URL);
-		}
-		if (node.type === 'VariableDeclarator' && isEsNode(node.id) && node.id.type === 'ObjectPattern') {
-			const object = objectName(node.init);
-			const meta = isEsImportMeta(node.init);
-			const properties = Array.isArray(node.id.properties) ? node.id.properties : [];
-			for (const property of properties) {
-				const key = isEsNode(property) && property.type === 'Property' ? esName(property.key) : null;
-				const api = memberApi(object, key);
-				if (api !== null) found.push(api);
-				if (meta && key === 'url') found.push(IMPORT_META_URL);
+			const objects = objectsAt(node.object);
+			const meta = isEsImportMeta(node.object);
+			if (node.computed !== true) {
+				const member = esName(node.property);
+				if (member !== null) {
+					found.push(...memberApis(objects, member));
+					if (member === 'url' && meta) found.push(IMPORT_META_URL);
+				}
+			} else {
+				const member = esString(node.property);
+				if (member !== null) readMember(objects, member, meta);
+				else {
+					// 계산한 이름으로 전역·시계 객체를 읽으면 무엇을 읽는지 알 수 없다
+					const opaque = opaqueObject(objects);
+					if (opaque !== null) found.push(`${opaque}[…]`);
+				}
 			}
+		}
+		// const { now } = Date, function f({ now } = Date), ({ now } = Date), const { url } = import.meta
+		const binding = esBinding(node);
+		if (binding !== null) {
+			const objects = objectsAt(binding.value);
+			const meta = isEsImportMeta(binding.value);
+			for (const { key } of esPatternEntries(binding.target)) readMember(objects, key, meta);
 		}
 		if (node.type === 'NewExpression') {
 			const name = esName(node.callee);
 			if (name !== null && WORKER_CLASSES.has(name)) found.push(`new ${name}`);
+			found.push(...constructedApis(objectsAt(node.callee), false, esFixedArguments(node.arguments)));
+		}
+		if (node.type === 'CallExpression') {
+			found.push(...constructedApis(objectsAt(node.callee), true, true));
+			reflectCall(node);
+		}
+		const directive = esDirective(node);
+		if (directive !== null) found.push(directive);
+		// 템플릿 글은 Vite 가 glob 으로 펴서 하나하나 판정한다
+		if (node.type === 'ImportExpression' && esString(node.source) === null && !(isEsNode(node.source) && node.source.type === 'TemplateLiteral')) {
+			found.push(COMPUTED_IMPORT);
 		}
 		const moduleName =
 			node.type === 'ImportDeclaration' ||

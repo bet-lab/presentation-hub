@@ -15,16 +15,22 @@ export function startPresenter(data: Record<string, unknown>): void {
 	view.className = 'probe-presenter';
 	const linkView = output('link', '기다리는 중');
 	const atView = output('at', '');
+	// 받은 상태마다 글이 바뀌는 수신 기록. 같은 자리를 다시 받아도 차례 번호가 달라 기록에 남는다
+	const receivedView = output('received', '');
+	receivedView.hidden = true;
+	let received = 0;
 	const note = document.createElement('p');
 	note.dataset.testid = 'note';
 	note.textContent = typeof data.note === 'string' ? data.note : '';
-	view.append(linkView, atView, note);
+	view.append(linkView, atView, receivedView, note);
 	document.body.append(view);
 
 	const handle = startPresenterLink(window, {
 		onState(s) {
 			linkView.textContent = s.connected ? '연결됨' : '기다리는 중';
 			atView.textContent = String(s.at);
+			received += 1;
+			receivedView.textContent = `${received} ${s.connected ? '연결됨' : '기다리는 중'} ${s.at}`;
 		}
 	});
 

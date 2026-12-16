@@ -1,17 +1,61 @@
-import type { Fraction, SegmentIndex, StopIndex } from './deck.values.ts';
+import type { EaseName, Fraction, SegmentIndex, StackOrder, StopIndex } from './deck.values.ts';
 import type { SceneName, SceneProps, SceneTime, Seed } from './scene-input.values.ts';
 import type { StageInput } from './load.model.ts';
 
-// 무대가 띄우는 구간. 편 덱의 구간 하나, 무대가 그리는 한 장면(프레임), 그 프레임에서 구간마다 줄 입력과 보일지다.
+// 무대가 띄우는 구간. 편 덱의 구간 하나와 그 구간으로 들어오는 전환, 무대가 그리는 한 장면(프레임), 그 프레임에서 구간마다 줄 입력과
+// 어떻게 보일지다.
 
-/** 편 덱의 구간 하나: 번호, 장면, 그 구간의 props·seed */
+/** 자르기로 들어온다. 겹치지 않고 바로 바뀐다 */
+export class CutEnter {
+	declare private readonly nominal: void;
+}
+
+/** 페이드로 들어온다. 앞 화면이 다 사라진 뒤에 나타난다 */
+export class FadeEnter {
+	declare private readonly nominal: void;
+}
+
+/** 교차로 들어온다. 앞 화면과 겹쳐 바뀐다 */
+export class CrossfadeEnter {
+	declare private readonly nominal: void;
+}
+
+/** 앞에서 나뉜 같은 장면을 이어 간다. 원본과 짝이 맞으면 앞 구간이 물러나며 원본의 마지막 화면이 드러난다 */
+export class ContinueEnter {
+	declare private readonly nominal: void;
+}
+
+/** 무대가 제 모양으로 그리지 않는 전환(morph, push, zoom)과 모르는 전환. 교차로 그린다 */
+export class OtherEnter {
+	declare private readonly nominal: void;
+}
+
+export type Enter = CutEnter | FadeEnter | CrossfadeEnter | ContinueEnter | OtherEnter;
+
+/** 이어 갈 원본 구간이 없다(덱을 편 쪽이 짝을 짓지 않았거나, 짝이 맞지 않는다) */
+export class NoSource {
+	declare private readonly nominal: void;
+}
+
+/** 구간으로 들어오는 전환: 종류, 전환의 t 를 굽힐 이징, 덱을 편 쪽이 짝지은 이어 가기의 원본 구간 */
+export class Entrance {
+	declare private readonly nominal: void;
+	constructor(
+		readonly enter: Enter,
+		readonly ease: EaseName,
+		readonly continueFrom: SegmentIndex | NoSource
+	) {}
+}
+
+/** 편 덱의 구간 하나: 번호, 장면, 그 구간의 props·seed, 그 구간으로 들어오는 전환 */
 export class SegmentPlan {
 	declare private readonly nominal: void;
 	constructor(
 		readonly index: SegmentIndex,
 		readonly scene: SceneName,
 		readonly props: SceneProps,
-		readonly seed: Seed
+		readonly seed: Seed,
+		readonly entrance: Entrance
 	) {}
 }
 
@@ -43,7 +87,7 @@ export class Frame {
 	) {}
 }
 
-/** 화면에 보이는 구간 */
+/** 화면에 다 보이는 구간. 겹친 구간이 없다 */
 export class Visible {
 	declare private readonly nominal: void;
 }
@@ -52,6 +96,36 @@ export class Visible {
 export class Hidden {
 	declare private readonly nominal: void;
 }
+
+/** 전환 중에 겹쳐 놓은 들어오는 구간: 불투명도와 쌓는 차례. 입력은 이 구간이 받는다 */
+export class EnteringLayer {
+	declare private readonly nominal: void;
+	constructor(
+		readonly opacity: Fraction,
+		readonly order: StackOrder
+	) {}
+}
+
+/** 전환 중에 겹쳐 놓은 나가는 구간: 불투명도와 쌓는 차례. 입력을 받지 않는다 */
+export class LeavingLayer {
+	declare private readonly nominal: void;
+	constructor(
+		readonly opacity: Fraction,
+		readonly order: StackOrder
+	) {}
+}
+
+/** 전환의 한 순간의 모습: 나가는 구간과 들어오는 구간을 어떻게 겹쳐 놓는지 */
+export class TransitionLook {
+	declare private readonly nominal: void;
+	constructor(
+		readonly leaving: LeavingLayer,
+		readonly entering: EnteringLayer
+	) {}
+}
+
+/** 띄운 구간이 한 프레임에서 어떻게 보이는지 */
+export type Shown = Visible | Hidden | EnteringLayer | LeavingLayer;
 
 /** 구간을 만든 장면 판이 지금 장면의 판과 같다. props 를 그대로 쓴다 */
 export class SameVersion {
@@ -68,12 +142,12 @@ export class NewerVersion {
 	declare private readonly nominal: void;
 }
 
-/** 한 프레임에서 띄울 구간 하나와 그 구간에 줄 입력, 보일지 */
+/** 한 프레임에서 띄울 구간 하나와 그 구간에 줄 입력, 어떻게 보일지 */
 export class SegmentDraw {
 	declare private readonly nominal: void;
 	constructor(
 		readonly segment: SegmentPlan,
 		readonly input: StageInput,
-		readonly visibility: Visible | Hidden
+		readonly visibility: Shown
 	) {}
 }

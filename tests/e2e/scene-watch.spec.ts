@@ -450,3 +450,99 @@ test.describe('매체를 쓰는 장면을 고친다', () => {
 		expect(await documentMark(page)).toBe(mark);
 	});
 });
+
+// ---------- 새 세대의 테마 글꼴(예제 내용의 복사본) ----------
+
+/** 플레이어 문서에 부트 값(#ph-boot)을 넣어 글꼴 한도를 줄인다. 한도를 기다리는 시간을 당긴다 */
+const FONT_TIMEOUT_MS = 1000;
+async function shortFontTimeout(page: Page): Promise<void> {
+	await page.route('**/player.html', async (route) => {
+		const response = await route.fetch();
+		const boot = `<script type="application/json" id="ph-boot">${JSON.stringify({ mode: 'embed', fontTimeoutMs: FONT_TIMEOUT_MS })}</script>`;
+		await route.fulfill({ response, body: (await response.text()).replace('</head>', `${boot}</head>`) });
+	});
+}
+
+test.describe('새 세대의 테마 글꼴 하나가 한도 안에 오지 않는다', () => {
+	let site: Site;
+
+	test.beforeAll(async () => {
+		test.setTimeout(120_000);
+		site = await openSite('example');
+	});
+
+	test.afterAll(async () => {
+		await site?.close();
+	});
+
+	test('한도에서 뗀 @font-face 는 장면을 올린 뒤에도 돌아오지 않는다. 읽어 둔 테마 스타일의 시트를 그대로 쓴다', async ({ page }) => {
+		await shortFontTimeout(page);
+		await openScenes(page, site);
+		await item(page, 'title').click();
+		await expect(playerElement(page)).toHaveAttribute('data-mounted', 'title');
+		const before = await generationOf(page);
+		const frame = await playerFrame(page);
+		// 문서의 글꼴 목록 밖에서 받는 굵기 600(새 세대의 테마 스타일을 효력 없이 읽어 둔 동안 받는 것)은 받기가 끝나지 않는다.
+		// 요청은 가로채지 않는다. 새 장면 스타일이 걸릴 때 읽어 둔 테마 스타일의 시트와 그 규칙 수를 적어 둔다
+		const shownTitle = await frame.evaluateHandle(() => {
+			const load = FontFace.prototype.load;
+			Object.defineProperty(FontFace.prototype, 'load', {
+				configurable: true,
+				value: function (this: FontFace): Promise<FontFace> {
+					if (this.weight === '600' && !document.fonts.has(this)) return new Promise<FontFace>(() => {});
+					return load.call(this);
+				}
+			});
+			const observer = new MutationObserver((records) => {
+				const added = records.flatMap((record) => [...record.addedNodes]);
+				if (!added.some((node) => node instanceof HTMLLinkElement && node.dataset.sceneStyle !== undefined)) return;
+				const held = [...document.querySelectorAll<HTMLLinkElement>('link[data-theme-style="default"]')].at(-1);
+				const sheet = held?.sheet ?? null;
+				if (sheet === null) return;
+				observer.disconnect();
+				Reflect.set(window, 'phHeldTheme', { sheet, rules: sheet.cssRules.length });
+			});
+			observer.observe(document.head, { childList: true });
+			return document.querySelector('.ph-stage > .ph-theme h1');
+		});
+
+		// 장면 하나를 더해 감시가 새 세대를 짓게 한다. 고른 장면(title)은 새 세대의 주소로 다시 올라온다
+		await writeScene(site.root, ownId(), '세대');
+		await expect(page.getByTestId('scene-list')).not.toHaveAttribute('data-generation', before, { timeout: WAIT });
+		await frame.evaluate(
+			(node) =>
+				new Promise<void>((resolve) => {
+					if (node === null || !node.isConnected) return resolve();
+					const observer = new MutationObserver(() => {
+						if (node.isConnected) return;
+						observer.disconnect();
+						resolve();
+					});
+					observer.observe(document, { childList: true, subtree: true });
+				}),
+			shownTitle
+		);
+		await expect(playerElement(page)).toHaveAttribute('data-mounted', 'title');
+		// 두 프레임과 문서의 글꼴 준비를 지난 뒤에 본다(WebKit 은 효력을 얻은 @font-face 를 다음 그리기에서 글꼴 목록에 넣는다)
+		const seen = await frame.evaluate(async () => {
+			await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+			await document.fonts.ready;
+			const held: unknown = Reflect.get(window, 'phHeldTheme');
+			const links = [...document.querySelectorAll<HTMLLinkElement>('link[data-theme-style="default"]')];
+			const sheet = links[0]?.sheet ?? null;
+			return {
+				links: links.length,
+				same: typeof held === 'object' && held !== null && Reflect.get(held, 'sheet') === sheet,
+				rules: [typeof held === 'object' && held !== null ? Reflect.get(held, 'rules') : null, sheet?.cssRules.length ?? null],
+				weights: [...document.fonts]
+					.filter((face) => face.family.replace(/["']/g, '') === 'default__pretendard')
+					.map((face) => face.weight)
+					.sort()
+			};
+		});
+		// 뗀 600 은 문서의 글꼴 목록에 없고, 걸린 시트는 읽어 둔 그 시트이며 규칙 수도 같다
+		const kept = seen.rules[0];
+		expect(typeof kept).toBe('number');
+		expect(seen).toEqual({ links: 1, same: true, rules: [kept, kept], weights: ['400', '700'] });
+	});
+});

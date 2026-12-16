@@ -83,12 +83,21 @@ beforeAll(async () => {
 });
 
 describe('buildGeneration', () => {
-	it('기본 예제 폴더를 빌드하면 manifest 에 title 과 sample-card 가 있다', async () => {
+	it('기본 예제 폴더를 빌드하면 manifest 에 허브의 기본 장면 넷과 sample-card 가 있다', async () => {
 		const example = await copyExampleContent();
 		cleanups.push(example.cleanup);
 		const result = await mustBuild(example.root, await newCache());
-		expect(Object.keys(result.manifest.scenes).sort()).toEqual(['sample-card', 'title']);
+		expect(Object.keys(result.manifest.scenes).sort()).toEqual(['pan-board', 'placeholder', 'sample-card', 'title', 'two-column']);
 		expect(result.manifest.scenes.title?.preview).toEqual({ title: '발표 허브' });
+		// 패닝 보드는 이어 가기를 받고, 제목 앵커와 단계마다의 멈춤점을 선언한다
+		expect(result.manifest.scenes['pan-board']?.meta).toMatchObject({
+			kind: 'continuous',
+			anchors: ['heading'],
+			beats: [0.2, 0.4, 0.6, 0.8, 1],
+			beatDur: 900,
+			continuable: true
+		});
+		expect(result.manifest.scenes.title?.meta).toMatchObject({ anchors: ['heading'] });
 		expect(result.manifest.id).toMatch(/^[0-9a-f]{16}$/);
 	});
 
@@ -98,11 +107,14 @@ describe('buildGeneration', () => {
 			'css-motion',
 			'lerp-card',
 			'media-card',
+			'pan-board',
+			'placeholder',
 			'probe-media',
 			'progress-part',
 			'raw-canvas',
 			'sample-card',
 			'title',
+			'two-column',
 			'webgl-probe'
 		]);
 		expect(scenes['probe-media']?.meta).toEqual({
@@ -366,16 +378,19 @@ describe('buildGeneration', () => {
 		};
 		const one = await viaBuilder(example.root);
 		const two = await viaBuilder(shared.root);
-		expect(Object.keys(one.manifest.scenes).sort()).toEqual(['sample-card', 'title']);
+		expect(Object.keys(one.manifest.scenes).sort()).toEqual(['pan-board', 'placeholder', 'sample-card', 'title', 'two-column']);
 		expect(Object.keys(two.manifest.scenes).sort()).toEqual([
 			'css-motion',
 			'lerp-card',
 			'media-card',
+			'pan-board',
+			'placeholder',
 			'probe-media',
 			'progress-part',
 			'raw-canvas',
 			'sample-card',
 			'title',
+			'two-column',
 			'webgl-probe'
 		]);
 		expect(one.manifest.id).not.toBe(two.manifest.id);

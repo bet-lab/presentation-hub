@@ -1,0 +1,78 @@
+// 밖에서 받는 함수의 꼴. 배선(src/apps/cli/check-scenes.ts, content-check.ts)이 timeline 의 expandDeck, 내용 뿌리를 묶은 media 의
+// readMedia, 세대와 캡처 모드를 묶은 stage-build 의 playerDocument 를 넘긴다.
+// 슬라이스끼리 import하지 않으므로 timeline 이 받고 내는 꼴(장면 메타 목록, 펴 놓은 덱, 거절)을 여기 다시 적는다.
+
+/** JSON 값 하나 */
+export type JsonValue = string | number | boolean | null | JsonValue[] | { [key: string]: JsonValue };
+
+/** 장면이 선언한 칸. 적지 않은 열쇠는 빠지지 않고 null·false 로 채워져 있다 */
+export type FieldJson =
+	| { kind: 'text'; label: string }
+	| { kind: 'media'; label: string; pixels: boolean }
+	| { kind: 'list'; item: FieldJson }
+	| { kind: 'number'; label: string; min: number | null; max: number | null; step: number | null }
+	| { kind: 'color'; label: string; options: string[] }
+	| { kind: 'select'; label: string; options: string[] };
+
+/** 장면 메타 하나. fields 의 열쇠 차례는 선언한 차례다 */
+export type SceneMetaJson = {
+	id: string;
+	version: number;
+	name: string;
+	kind: 'continuous' | 'slide';
+	fields: Record<string, FieldJson>;
+	anchors: string[];
+	beats: number[] | null;
+	beatDur: number;
+	continuable: boolean;
+	variantOf: string | null;
+};
+
+/** 덱을 펼 때 넘기는 장면 메타 목록 */
+export type SceneMetaListJson = { scenes: SceneMetaJson[] };
+
+/** 정지 자리 하나. segment 는 구간 번호(0부터), at 은 기준 시각(초), dur 는 앞 자리에서 여기까지의 이동 시간(ms)이다 */
+export type StopJson = { segment: number; progress: number; at: number; dur: number; ease: string; autoAfter: number | null };
+
+/** 구간의 계획 */
+export type SegmentPlanJson = {
+	id: string;
+	scene: string;
+	sceneFound: boolean;
+	sceneVersion: number;
+	seed: number;
+	props: JsonValue;
+	range: [number, number];
+	enter: { kind: string; dur: number; ease: string; params: JsonValue | null };
+	continueFrom: number | null;
+	warnings: string[];
+};
+
+/** 펴 놓은 덱. 정지 자리는 덱 차례이고 번호(0부터)로 가린다 */
+export type TimelineJson = {
+	canvas: { w: 1280; h: 720 | 800 };
+	theme: string;
+	segments: SegmentPlanJson[];
+	stops: StopJson[];
+};
+
+/** 펴지 못한 덱. 찾은 것마다 규칙 이름, 파일 안의 자리(JSON 포인터), 한국어 글이다 */
+export type TimelineRejectedJson = { errors: { rule: string; path: string; message: string }[] };
+
+/**
+ * 덱을 편다. 검사는 장면마다 만든 한 구간짜리 덱을 펴서, 찍을 진행도가 어느 정지 자리인지를 플레이어와 같은 계산으로 얻는다.
+ * 펴지 못하는 덱은 거절로 돌려준다
+ */
+export type ExpandDeck = (deck: JsonValue, scenes: SceneMetaListJson) => TimelineJson | TimelineRejectedJson;
+
+/** 매체의 바이트와 형식. 열쇠는 64자 소문자 sha256 이다. 없으면 null 이다. 매체 메타가 깨져 있으면 던진다 */
+export type ReadMedia = (sha256: string) => Promise<{ bytes: Uint8Array; type: string } | null>;
+
+/** 캡처 문서에 싣는 덱. 지금 판의 deck.json 꼴이다 */
+export type CaptureDeckJson = { title: string; theme: string; [key: string]: JsonValue };
+
+/**
+ * 검사하는 세대의 플레이어 문서에 캡처 모드의 부트 값과 이 덱을 넣은 문서 글. 문서는 세대의 파일을 /g/<세대 id>/ 아래에서,
+ * 매체를 /media/<sha256> 에서 찾는다. 문서에 부트 값을 넣는 일은 세대를 만든 쪽이 한다
+ */
+export type CaptureDocument = (deck: CaptureDeckJson) => Promise<string>;

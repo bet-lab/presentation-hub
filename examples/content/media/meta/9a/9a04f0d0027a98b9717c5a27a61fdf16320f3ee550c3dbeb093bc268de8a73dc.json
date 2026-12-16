@@ -1,0 +1,6 @@
+{
+	"sha256": "9a04f0d0027a98b9717c5a27a61fdf16320f3ee550c3dbeb093bc268de8a73dc",
+	"size": 8921,
+	"type": "image/png",
+	"source": "직접 만든 것. scripts/examples/make-media.sh 가 ffmpeg 로 만든 규칙 30 자동자 그림"
+}

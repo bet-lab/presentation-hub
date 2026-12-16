@@ -2,5 +2,5 @@
 	{ "rule": "wiring-logic", "path": "src/apps/hub-server/for.ts", "line": 3 },
 	{ "rule": "wiring-logic", "path": "src/apps/hub-server/for-in.ts", "line": 3 },
 	{ "rule": "wiring-logic", "path": "src/apps/hub-server/do-while.ts", "line": 2 },
-	{ "rule": "wiring-logic", "path": "src/apps/hub-server/class-expression.ts", "line": 1 }
+	{ "rule": "wiring-logic", "path": "src/apps/hub-server/class-expression.ts", "line": 1, "message": "배선에 로직이 있다: 클래스 식" }
 ]

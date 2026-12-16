@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { Motion, Motions } from './animations.client.ts';
 import {
+	FLOW,
 	GEN,
 	abs,
 	deckMessage,
@@ -19,8 +20,12 @@ import {
 	updatingScene,
 	type Input
 } from './deck-player-harness.client.ts';
+import type { TimelineJson } from './ports.ts';
 
 // 키로 정지 자리를 건너뛰는 일과, 같은 구간 안에서 옮길 때의 update 와 무대의 CSS 움직임. 가짜와 띄우기는 deck-player-harness.client.ts 에 있다.
+
+/** FLOW 의 진행도. 자리 1 로 가는 동안은 0 에서 0.5 로 오르므로 출발 프레임(t = 0)의 진행도가 자리 0 의 것과 같다. 다른 자리는 그 자리의 진행도다 */
+const SLOW_START = (timeline: TimelineJson, stop: number, t: number): number => (stop === 1 ? 0.5 * t : (timeline.stops[stop]?.progress ?? 0));
 
 describe('key: 정지 자리 건너뛰기', () => {
 	it('다음·앞·처음·끝 키로 정지 자리를 옮겨 그 자리의 기준 화면을 그리고, 덱의 seq 와 새 at 으로 stop 을 답한다', async () => {
@@ -324,7 +329,8 @@ describe('같은 구간 안의 이동과 CSS 움직임', () => {
 		const before = themeRoot(h.root).querySelector('p');
 		h.send(key('ArrowLeft'));
 		await flush();
-		h.send(key('Home'));
+		// 같은 구간의 다른 자리로 간다(입력이 달라 다시 그린다)
+		h.send(key('ArrowRight'));
 		await flush();
 		first.reject(new Error('앞 update 가 거절했다'));
 		await flush();
@@ -334,7 +340,7 @@ describe('같은 구간 안의 이동과 CSS 움직임', () => {
 		await flush();
 		expect(h.replies).toEqual([
 			{ type: 'stop', seq: 1, at: 1 },
-			{ type: 'stop', seq: 1, at: 0 }
+			{ type: 'stop', seq: 1, at: 1 }
 		]);
 		expect(before?.isConnected).toBe(true);
 	});
@@ -353,15 +359,207 @@ describe('같은 구간 안의 이동과 CSS 움직임', () => {
 		const before = themeRoot(h.root).querySelector('p');
 		h.send(key('ArrowLeft'));
 		await flush();
-		h.send(key('Home'));
+		// 같은 구간의 다른 자리로 간다(입력이 달라 다시 그린다)
+		h.send(key('ArrowRight'));
 		await flush();
 		expect(h.replies).toEqual([
 			{ type: 'stop', seq: 1, at: 1 },
-			{ type: 'stop', seq: 1, at: 0 }
+			{ type: 'stop', seq: 1, at: 1 }
 		]);
 		first.reject(new Error('앞 update 가 거절했다'));
 		await flush();
 		expect(h.replies).toHaveLength(2);
+		expect(before?.isConnected).toBe(true);
+		expect(themeRoot(h.root).querySelector('p')).toBe(before);
+	});
+
+	it('그리다 만 update 가 있는 같은 자리로 다시 가면 다시 그리지 않고 그 update 를 이어 기다린다. 그 거절은 이어받은 이동의 실패다', async () => {
+		const first = deferred<void>();
+		let calls = 0;
+		const h = start({
+			chunks: {
+				[abs(`${GEN}/scenes/a.js`)]: updatingScene(() => {
+					calls += 1;
+					return calls === 1 ? first.promise : undefined;
+				}),
+				[abs(`${GEN}/scenes/b.js`)]: fakeScene('b')
+			}
+		});
+		h.send(deckMessage(1, { at: 1 }));
+		await flush();
+		h.send(key('ArrowLeft'));
+		await flush();
+		h.send(key('Home'));
+		await flush();
+		expect(calls).toBe(1);
+		expect(h.replies).toEqual([{ type: 'stop', seq: 1, at: 1 }]);
+		first.reject(new Error('앞 update 가 거절했다'));
+		await flush();
+		expect(h.replies).toEqual([
+			{ type: 'stop', seq: 1, at: 1 },
+			{ type: 'stop-failed', seq: 1, at: 0, message: '앞 update 가 거절했다' }
+		]);
+	});
+
+	it('그리다 만 update 가 있는 자리에서 다음 키로 앞으로 가면 출발 프레임에서 다시 그린다. 앞 update 가 늦게 거절해도 장면은 남고 답은 도착 자리의 stop 이다', async () => {
+		const first = deferred<void>();
+		let calls = 0;
+		const h = start({
+			heldFrames: true,
+			playback: fakePlayback({ flowing: true }),
+			expandDeck: () => FLOW,
+			moveProgress: SLOW_START,
+			chunks: {
+				[abs(`${GEN}/scenes/a.js`)]: updatingScene(() => {
+					calls += 1;
+					return calls === 1 ? first.promise : undefined;
+				}),
+				[abs(`${GEN}/scenes/b.js`)]: fakeScene('b')
+			}
+		});
+		h.send(deckMessage(1, { at: 1 }));
+		await passFrames(h);
+		const before = themeRoot(h.root).querySelector('p');
+		h.send(key('ArrowLeft'));
+		await flush();
+		// 자리 1 로 가는 출발 프레임의 입력(진행도 0, 시각 0)은 자리 0 의 입력과 같다
+		h.send(key('ArrowRight'));
+		await flush();
+		first.reject(new Error('앞 update 가 거절했다'));
+		await flush();
+		expect(before?.isConnected).toBe(true);
+		expect(themeRoot(h.root).querySelector('p')).toBe(before);
+		for (const ms of [16, 16, 784]) {
+			h.advance(ms);
+			h.frame();
+			await flush();
+		}
+		await passFrames(h);
+		expect(calls).toBeGreaterThan(1);
+		expect(h.replies).toEqual([
+			{ type: 'stop', seq: 1, at: 1 },
+			{ type: 'stop', seq: 1, at: 1 }
+		]);
+		expect(before?.isConnected).toBe(true);
+		expect(themeRoot(h.root).querySelector('p')).toBe(before);
+	});
+
+	it('그리다 만 update 가 있는 자리에서 다음 키로 앞으로 가면 출발 프레임의 그리기가 끝난 때 지금 구간의 CSS 움직임이 흐른다(도착을 기다리지 않는다)', async () => {
+		const first = deferred<void>();
+		const later = deferred<void>();
+		let calls = 0;
+		let replies = (): number => 0;
+		const fake = fakeMotions(() => replies());
+		const h = start({
+			heldFrames: true,
+			playback: fakePlayback({ flowing: true }),
+			expandDeck: () => FLOW,
+			moveProgress: SLOW_START,
+			motions: fake.motions,
+			chunks: {
+				[abs(`${GEN}/scenes/a.js`)]: updatingScene(() => {
+					calls += 1;
+					// 자리 0 의 그리기는 쥐고, 출발 프레임의 다시 그리기는 바로 끝나며, 가는 도중의 그리기는 도착할 때까지 쥔다
+					if (calls === 1) return first.promise;
+					return calls === 2 ? undefined : later.promise;
+				}),
+				[abs(`${GEN}/scenes/b.js`)]: fakeScene('b')
+			}
+		});
+		replies = () => h.replies.length;
+		h.send(deckMessage(1, { at: 1 }));
+		await passFrames(h);
+		h.send(key('ArrowLeft'));
+		await flush();
+		h.send(key('ArrowRight'));
+		await flush();
+		first.resolve();
+		await flush();
+		const plays = (): unknown[] => fake.log.filter((entry) => typeof entry === 'object' && entry !== null && 'spin' in entry && entry.spin === 'play');
+		expect(plays()).toEqual([{ spin: 'play', replies: 1 }]);
+		for (const ms of [16, 16, 784]) {
+			h.advance(ms);
+			h.frame();
+			await flush();
+		}
+		later.resolve();
+		await passFrames(h);
+		expect(h.replies).toEqual([
+			{ type: 'stop', seq: 1, at: 1 },
+			{ type: 'stop', seq: 1, at: 1 }
+		]);
+		// 흐르기 시작한 것은 도착 답 앞이고, 그 이동에서 한 번이다
+		expect(plays()).toEqual([{ spin: 'play', replies: 1 }]);
+	});
+
+	it('그리다 만 update 가 있는 자리에서 앞으로 가기 시작한 직후 다시 그 자리로 건너뛰면, 그 건너뛰기는 처음의 그리다 만 update 를 기다린다', async () => {
+		const first = deferred<void>();
+		let calls = 0;
+		const h = start({
+			heldFrames: true,
+			playback: fakePlayback({ flowing: true }),
+			expandDeck: () => FLOW,
+			moveProgress: SLOW_START,
+			chunks: {
+				[abs(`${GEN}/scenes/a.js`)]: updatingScene(() => {
+					calls += 1;
+					return calls === 1 ? first.promise : undefined;
+				}),
+				[abs(`${GEN}/scenes/b.js`)]: fakeScene('b')
+			}
+		});
+		h.send(deckMessage(1, { at: 1 }));
+		await passFrames(h);
+		h.send(key('ArrowLeft'));
+		await flush();
+		// 출발 프레임에서 같은 입력으로 다시 그린 것은 바로 끝난다. 첫 tick 전에 처음 자리로 건너뛴다
+		h.send(key('ArrowRight'));
+		await flush();
+		expect(calls).toBe(2);
+		h.send(key('Home'));
+		await passFrames(h);
+		expect(h.replies).toEqual([{ type: 'stop', seq: 1, at: 1 }]);
+		first.resolve();
+		await passFrames(h);
+		expect(h.replies).toEqual([
+			{ type: 'stop', seq: 1, at: 1 },
+			{ type: 'stop', seq: 1, at: 0 }
+		]);
+	});
+
+	it('그 그리다 만 update 가 거절하면, 같은 입력을 다시 그린 더 새 update 가 대신한 거절이라 그 건너뛰기는 장면을 둔 채 stop 으로 답한다', async () => {
+		const first = deferred<void>();
+		let calls = 0;
+		const h = start({
+			heldFrames: true,
+			playback: fakePlayback({ flowing: true }),
+			expandDeck: () => FLOW,
+			moveProgress: SLOW_START,
+			chunks: {
+				[abs(`${GEN}/scenes/a.js`)]: updatingScene(() => {
+					calls += 1;
+					return calls === 1 ? first.promise : undefined;
+				}),
+				[abs(`${GEN}/scenes/b.js`)]: fakeScene('b')
+			}
+		});
+		h.send(deckMessage(1, { at: 1 }));
+		await passFrames(h);
+		const before = themeRoot(h.root).querySelector('p');
+		h.send(key('ArrowLeft'));
+		await flush();
+		h.send(key('ArrowRight'));
+		await flush();
+		h.send(key('Home'));
+		await passFrames(h);
+		expect(h.replies).toEqual([{ type: 'stop', seq: 1, at: 1 }]);
+		first.reject(new Error('앞 update 가 거절했다'));
+		await passFrames(h);
+		expect(h.replies).toEqual([
+			{ type: 'stop', seq: 1, at: 1 },
+			{ type: 'stop', seq: 1, at: 0 }
+		]);
+		expect(calls).toBe(2);
 		expect(before?.isConnected).toBe(true);
 		expect(themeRoot(h.root).querySelector('p')).toBe(before);
 	});

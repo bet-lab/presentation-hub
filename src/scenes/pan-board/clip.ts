@@ -1,0 +1,145 @@
+import { nextFrame } from '@presentation-hub/scene-kit';
+
+// 장면 시각을 따라가는 영상. 영상은 소리 없이 되풀이하고, 장면 시각을 영상 길이로 접은 자리를 보인다.
+//
+// 장면은 두 꼴로 입력을 받는다. 다음 키로 가는 동안과 닿아 머무는 동안에는 화면 프레임마다 흐르는 시각이 오고, 건너뛴 자리에서는
+// 그 자리의 기준 시각 하나가 오고 멈춘다. 시각이 흐르는 동안에는 영상을 재생하고 프레임마다 탐색하지 않는다. 장면 시각과 크게
+// 어긋났을 때만 탐색한다. 몇 프레임 동안 새 입력이 오지 않으면 멈춘 자리로 보고, 영상을 세워 그 시각으로 정확히 탐색한다.
+//
+// follow 가 돌려주는 약속은 그 입력의 일이 끝날 때 끝난다. 뒤 입력이 와도 앞 약속을 버리지 않는다: 뒤 입력이 오면 앞 입력은 할 일이
+// 없으므로 끝나고, 이미 건 탐색은 그 탐색이 끝날 때 끝난다. 영상을 읽지 못하거나 장면이 내려가도 끝낸다(거절하지 않는다).
+
+// 재생 중에 이만큼(초) 넘게 어긋나면 탐색한다
+const DRIFT = 0.25;
+// 앞 입력과 이만큼(초) 안에서 앞으로 간 시각이면 흐르는 시각으로 본다
+const FLOW_STEP = 0.5;
+// 새 입력을 기다리는 프레임 수. 그동안 오지 않으면 멈춘 자리다
+const REST_FRAMES = 3;
+// 탐색이 끝난 뒤 새 프레임이 화면에 나오기를 기다리는 프레임 수의 한도
+const SHOWN_FRAMES = 4;
+// 이만큼(초) 안이면 이미 그 자리에 있다
+const SAME_TIME = 0.001;
+
+export type Clip = {
+	/** 장면 시각 time 을 따라간다. canFlow 가 거짓이면(숨겨 올린 구간) 재생하지 않는다 */
+	follow(time: number, canFlow: boolean): Promise<void>;
+	/** 영상을 놓고 기다리는 약속을 모두 끝낸다 */
+	stop(): void;
+};
+
+const frames = async (n: number): Promise<void> => {
+	for (let i = 0; i < n; i++) await nextFrame();
+};
+
+/** 길이 d 인 고리 위에서 두 시각의 거리 */
+const apart = (a: number, b: number, d: number): number => {
+	const gap = Math.abs(a - b) % d;
+	return Math.min(gap, d - gap);
+};
+
+export function followClip(video: HTMLVideoElement, src: string): Clip {
+	// 입력마다 번호를 붙인다. 앞 입력은 제 번호가 마지막인지로 뒤 입력이 왔는지 안다
+	let seq = 0;
+	let last: number | null = null;
+	let stopped = false;
+	// 장면이 내려갈 때 기다리던 일을 끝낸다
+	const waiting = new Set<() => void>();
+
+	const loaded = new Promise<void>((resolve) => {
+		const done = (): void => {
+			video.removeEventListener('loadeddata', done);
+			video.removeEventListener('error', done);
+			waiting.delete(done);
+			resolve();
+		};
+		if (video.readyState >= HTMLMediaElement.HAVE_CURRENT_DATA) return resolve();
+		waiting.add(done);
+		video.addEventListener('loadeddata', done);
+		video.addEventListener('error', done);
+	});
+	video.src = src;
+
+	const length = (): number | null =>
+		Number.isFinite(video.duration) && video.duration > 0 ? video.duration : null;
+
+	const usable = (): boolean => !stopped && video.error === null;
+
+	// 영상을 세우고 t 로 정확히 탐색한다. 탐색이 끝나고 그 프레임이 화면에 나오면 끝난다
+	const rest = (t: number): Promise<void> =>
+		new Promise<void>((resolve) => {
+			video.pause();
+			if (!video.seeking && Math.abs(video.currentTime - t) <= SAME_TIME) {
+				void nextFrame().then(() => resolve());
+				return;
+			}
+			let over = false;
+			let shown = false;
+			let seeked = false;
+			let handle: number | null = null;
+			const finish = (): void => {
+				if (over) return;
+				over = true;
+				video.removeEventListener('seeked', onSeeked);
+				video.removeEventListener('error', finish);
+				if (handle !== null) video.cancelVideoFrameCallback(handle);
+				waiting.delete(finish);
+				resolve();
+			};
+			// 앞 탐색이 남긴 seeked 는 seeking 이 참인 채로 온다. 마지막 탐색의 seeked 를 기다린다
+			const onSeeked = (): void => {
+				if (seeked || video.seeking) return;
+				seeked = true;
+				if (shown) return finish();
+				void frames(SHOWN_FRAMES).then(finish);
+			};
+			if (typeof video.requestVideoFrameCallback === 'function') {
+				handle = video.requestVideoFrameCallback(() => {
+					handle = null;
+					shown = true;
+					if (seeked) finish();
+				});
+			}
+			waiting.add(finish);
+			video.addEventListener('seeked', onSeeked);
+			video.addEventListener('error', finish);
+			video.currentTime = t;
+		});
+
+	const settle = async (time: number, me: number): Promise<void> => {
+		await loaded;
+		// 기다리는 사이에 뒤 입력이 왔으면 이 입력의 일은 없다
+		for (let i = 0; i < REST_FRAMES; i++) {
+			if (me !== seq || !usable()) return;
+			await nextFrame();
+		}
+		const d = length();
+		if (me !== seq || !usable() || d === null) return;
+		await rest(((time % d) + d) % d);
+	};
+
+	return {
+		follow(time, canFlow) {
+			seq += 1;
+			const me = seq;
+			const flowing = canFlow && last !== null && time > last && time - last < FLOW_STEP;
+			last = time;
+			const d = length();
+			if (flowing && usable() && d !== null) {
+				const target = ((time % d) + d) % d;
+				if (video.paused) video.play().catch(() => {});
+				if (!video.seeking && apart(video.currentTime, target, d) > DRIFT) video.currentTime = target;
+			} else {
+				video.pause();
+			}
+			return settle(time, me);
+		},
+		stop() {
+			stopped = true;
+			seq += 1;
+			for (const end of [...waiting]) end();
+			video.pause();
+			video.removeAttribute('src');
+			video.load();
+		}
+	};
+}

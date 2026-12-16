@@ -19,6 +19,11 @@ export class LoadSeq {
 	isAfter(other: LoadSeq): boolean {
 		return this.value > other.value;
 	}
+
+	/** 부트 값의 덱에 붙이는 번호. 발표·캡처 문서는 부모 창의 메시지를 받지 않아 덱이 이것 하나다 */
+	static boot(): LoadSeq {
+		return new LoadSeq(0);
+	}
 }
 
 // 설계 6.3절의 장면 id. `--` 뒤는 변형이다
@@ -163,6 +168,16 @@ export class Mode {
 	/** 허브 화면(편집기, 장면 목록)에 넣은 플레이어가 그리는 화면 */
 	static edit(): Mode {
 		return new Mode('edit');
+	}
+
+	/** 발표 주소로 연 발표 화면 */
+	static present(): Mode {
+		return new Mode('present');
+	}
+
+	/** 화면을 찍으려고 연 캡처 화면 */
+	static capture(): Mode {
+		return new Mode('capture');
 	}
 }
 

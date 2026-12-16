@@ -1,14 +1,15 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { Motion } from './animations.client.ts';
+import { EmbedMode } from './boot.model.ts';
 import { FontTimeout } from './deck.values.ts';
-import { InvalidValue, Phase, Progress } from './scene-input.values.ts';
+import { InvalidValue, Mode, Phase, Progress } from './scene-input.values.ts';
 import { PlanRejected } from './deck.model.ts';
 import { readPlan } from './deck-plan.wire.ts';
 import { readFrame } from './frame.wire.ts';
 import { createPlayer, type PlayerMessageEvent, type PlayerOptions, type PlayerWindow } from './player.client.ts';
 import type { MoveProgress, PlaybackEffectJson, PlaybackEventJson, TimelineJson } from './ports.ts';
-import { frameSegments, visibility } from './segment.decide.ts';
-import { Hidden, Visible } from './segment.model.ts';
+import { frameSegments, type Bend } from './segment.decide.ts';
+import { EnteringLayer, Hidden, LeavingLayer, Visible } from './segment.model.ts';
 
 // 무대가 한 프레임에서 띄우는 구간 셋(지금 구간과 그 앞뒤), 구간마다의 phase 와 보일지, 진행도 포트, 없는 장면의 상자.
 // 창·효과 묶음·덱 펴기·진행도 포트·재생·장면 청크는 가짜다. 실제 시간을 기다리지 않는다.
@@ -272,6 +273,8 @@ function start(o: StartOptions = {}): Harness {
 			fontsReady: () => Promise.resolve()
 		},
 		fontTimeout: fontTimeout(),
+		mode: new EmbedMode(),
+		fullscreen: { supported: () => false, active: () => false, enter: () => {}, leave: () => {}, onChange: () => () => {} },
 		motions: (target) => ({ list: () => [spinOf(target)], isKeyframes: () => true, isTransition: () => false }),
 		expandDeck: () => timeline,
 		moveProgress: (given, to, t) => {
@@ -327,6 +330,8 @@ const frameOf = (json: Parameters<typeof readFrame>[0]) => {
 	if (frame instanceof InvalidValue) throw new Error('프레임이 아니다');
 	return frame;
 };
+/** 이징을 거치지 않는 굽힘 */
+const straight: Bend = (_ease, t) => t;
 const PHASES: [string, Phase][] = [
 	['entering', Phase.entering()],
 	['active', Phase.active()],
@@ -396,14 +401,14 @@ describe('구간 셋', () => {
 		const plan = planOf(FOUR);
 		const progress = progressOf(0.5);
 		// 전환이 없으면 지금 구간(정지 자리 3 의 구간 2)은 active, 앞뒤는 idle
-		const still = frameSegments(plan, frameOf({ stop: 3, t: 1, time: 2, transition: null }), progress);
+		const still = frameSegments(plan, frameOf({ stop: 3, t: 1, time: 2, transition: null }), progress, straight, Mode.edit());
 		expect(still.map((d) => [d.segment.index.value, phaseName(d.input.phase)])).toEqual([
 			[1, 'idle'],
 			[2, 'active'],
 			[3, 'idle']
 		]);
 		// 구간 0 에서 구간 2 로 오는 전환: 나가는 구간 0 은 leaving, 들어오는 구간 2 는 entering, 앞뒤는 idle
-		const moving = frameSegments(plan, frameOf({ stop: 3, t: 0.5, time: 2, transition: { from: 0, t: 0.5 } }), progress);
+		const moving = frameSegments(plan, frameOf({ stop: 3, t: 0.5, time: 2, transition: { from: 0, t: 0.5 } }), progress, straight, Mode.edit());
 		expect(moving.map((d) => [d.segment.index.value, phaseName(d.input.phase)])).toEqual([
 			[0, 'leaving'],
 			[1, 'idle'],
@@ -414,11 +419,14 @@ describe('구간 셋', () => {
 		expect(moving.find((d) => d.segment.index.value === 2)?.input.progress.value).toBe(0.5);
 	});
 
-	it('전환 중에는 들어오는 구간을 보이고 나가는 구간을 숨긴다(미리 띄운 구간도 숨기고, 전환이 없으면 지금 구간을 보인다)', () => {
-		expect(visibility(Phase.entering())).toBeInstanceOf(Visible);
-		expect(visibility(Phase.leaving())).toBeInstanceOf(Hidden);
-		expect(visibility(Phase.idle())).toBeInstanceOf(Hidden);
-		expect(visibility(Phase.active())).toBeInstanceOf(Visible);
+	it('전환이 없으면 지금 구간만 보이고 미리 띄운 구간은 숨긴다. 전환 중에도 미리 띄운 구간은 숨긴다', () => {
+		const plan = planOf(FOUR);
+		const progress = progressOf(0.5);
+		const still = frameSegments(plan, frameOf({ stop: 3, t: 1, time: 2, transition: null }), progress, straight, Mode.edit());
+		expect(still.map((d) => d.visibility.constructor)).toEqual([Hidden, Visible, Hidden]);
+		// 구간 0 에서 구간 2 로 오는 전환: 나가는 구간과 들어오는 구간은 겹쳐 놓고(그 모양은 transition.test.ts), 앞뒤 구간은 숨긴다
+		const moving = frameSegments(plan, frameOf({ stop: 3, t: 0.5, time: 2, transition: { from: 0, t: 0.5 } }), progress, straight, Mode.edit());
+		expect(moving.map((d) => d.visibility.constructor)).toEqual([LeavingLayer, Hidden, EnteringLayer, Hidden]);
 	});
 });
 

@@ -1,9 +1,12 @@
 import { afterEach, expect } from 'vitest';
 import type { Motion, Motions } from './animations.client.ts';
+import { BootRejected } from './boot.model.ts';
+import { readBoot } from './boot.wire.ts';
+import type { DeckWindow } from './capture.client.ts';
 import { FontTimeout } from './deck.values.ts';
 import { InvalidValue } from './scene-input.values.ts';
 import { fakePlayback, type FakePlayback } from './playback-fake.client.ts';
-import { createPlayer, type PlayerMessageEvent, type PlayerOptions, type PlayerWindow } from './player.client.ts';
+import { createPlayer, type Player, type PlayerMessageEvent, type PlayerOptions, type PlayerWindow } from './player.client.ts';
 import type { PlaybackEventJson, TimelineJson } from './ports.ts';
 
 export { fakePlayback, type FakePlayback };
@@ -84,6 +87,25 @@ export const deckMessage = (seq: number, o: { at?: number; themes?: ThemesJson; 
 	},
 	themes: o.themes ?? BOTH_THEMES,
 	at: o.at ?? 1
+});
+
+/** 서버가 발표·캡처 문서에 넣는 덱 꼴의 부트 값. 덱과 장면·테마는 deckMessage 의 것과 같다 */
+export const deckBoot = (mode: 'present' | 'capture', o: { themes?: ThemesJson } = {}): Record<string, unknown> => ({
+	mode,
+	deck: DECK,
+	sceneMetas: METAS,
+	generation: GEN.slice('/g/'.length),
+	scenes: {
+		a: { js: `${GEN}/scenes/a.js`, css: [`${GEN}/assets/a.css`] },
+		b: { js: `${GEN}/scenes/b.js`, css: [] }
+	},
+	themes: o.themes ?? BOTH_THEMES
+});
+
+/** 서버가 덱을 열지 못한 문서의 부트 값 */
+export const errorBoot = (mode: 'present' | 'capture', errors: { rule: string; path: string; message: string }[]): Record<string, unknown> => ({
+	mode,
+	errors
 });
 
 export const loadMessage = (seq: number, id: string) => ({
@@ -169,6 +191,16 @@ export type Harness = {
 	playback: FakePlayback;
 	/** 불러온 장면 청크의 주소, 부른 차례 */
 	imported: string[];
+	/** 문서의 창에 두는 캡처 창구(window.__deck) */
+	deck: DeckWindow;
+	/** 발표 주소의 해시와 발표자 보기를 잇는 쪽에 내는 면 */
+	linkSource: Player['linkSource'];
+	/** 배선이 하듯 해시의 자리와 해시에 적는 함수를 넘겨 시작한다. remember 를 부른 때의 자리(linkSource.state().at)를 remembered 에 적는다 */
+	begin(initialAt: number | null): void;
+	/** remember 를 부른 때마다 그때의 자리 */
+	remembered: number[];
+	/** 전체화면의 가짜. 넣고 빼기를 부른 차례(calls)를 적고, set 으로 전체화면 여부를 바꿔 듣는 쪽에 알린다 */
+	fullscreen: { calls: ('enter' | 'leave')[]; set(active: boolean): void; listeners(): number };
 };
 
 type HarnessOptions = {
@@ -188,6 +220,12 @@ type HarnessOptions = {
 	playback?: FakePlayback;
 	/** 진행도 포트. 없으면 정지 자리의 진행도를 돌려준다(기준 화면만 그린다) */
 	moveProgress?: PlayerOptions['moveProgress'];
+	/** 이징 포트. 없으면 받은 t 를 그대로 돌려준다 */
+	ease?: PlayerOptions['ease'] | undefined;
+	/** 문서의 부트 값(#ph-boot 의 JSON). 없으면 부트 값이 없는 문서(embed)다 */
+	boot?: Record<string, unknown>;
+	/** 문서를 전체화면에 넣을 수 있는 브라우저인지. 없으면 넣을 수 있다 */
+	fullscreenSupported?: boolean;
 };
 
 export let cleanup: Array<() => void> = [];
@@ -217,6 +255,9 @@ export function start(o: HarnessOptions = {}): Harness {
 	};
 	const root = document.createElement('div');
 	document.body.append(root);
+	const boot = readBoot(o.boot === undefined ? null : JSON.stringify(o.boot), BASE);
+	if (boot instanceof BootRejected) throw new Error(`시험의 결함: 부트 값이 맞지 않다(${boot.fields.map((f) => f.text).join(', ')})`);
+	const remembered: number[] = [];
 	const mounts: unknown[] = [];
 	const updates: unknown[] = [];
 	const chunks = o.chunks ?? {
@@ -233,9 +274,24 @@ export function start(o: HarnessOptions = {}): Harness {
 	let now = 0;
 	let hidden = false;
 	const visibility = new Set<() => void>();
+	const screenCalls: ('enter' | 'leave')[] = [];
+	const screenListeners = new Set<() => void>();
+	let fullscreen = false;
 	const player = createPlayer({
 		root,
 		win,
+		mode: boot.mode,
+		fullscreen: {
+			supported: () => o.fullscreenSupported ?? true,
+			active: () => fullscreen,
+			enter: () => void screenCalls.push('enter'),
+			leave: () => void screenCalls.push('leave'),
+			onChange: (listener) => {
+				const entry = (): void => listener();
+				screenListeners.add(entry);
+				return () => screenListeners.delete(entry);
+			}
+		},
 		resolver: (ref) => ref,
 		importChunk: (url) => {
 			imported.push(url);
@@ -297,7 +353,7 @@ export function start(o: HarnessOptions = {}): Harness {
 				if (stop === undefined) throw new RangeError(`정지 자리 번호가 덱 밖이다: ${to}`);
 				return stop.progress;
 			}),
-		ease: (_name, t) => t,
+		ease: o.ease ?? ((_name, t) => t),
 		initialPlayback: playback.initialPlayback,
 		stepPlayback: playback.stepPlayback,
 		keyCommand: playback.keyCommand
@@ -344,7 +400,19 @@ export function start(o: HarnessOptions = {}): Harness {
 		mounts,
 		updates,
 		playback,
-		imported
+		imported,
+		deck: player.deck,
+		linkSource: player.linkSource,
+		begin: (initialAt) => player.start(initialAt, () => remembered.push(player.linkSource.state().at)),
+		remembered,
+		fullscreen: {
+			calls: screenCalls,
+			set: (active) => {
+				fullscreen = active;
+				for (const listener of [...screenListeners]) listener();
+			},
+			listeners: () => screenListeners.size
+		}
 	};
 }
 
@@ -354,7 +422,10 @@ export const themeLinks = (): { href: string; theme: string | undefined }[] =>
 		theme: l.dataset.themeStyle
 	}));
 
-/** 보이는 구간의 테마 뿌리. 구간마다 무대(.ph-stage)가 하나이고 그 하나뿐인 자식이 테마 뿌리다. 보이는 무대는 하나다 */
+/**
+ * 입력을 받는 구간의 테마 뿌리. 구간마다 무대(.ph-stage)가 하나이고 그 하나뿐인 자식이 테마 뿌리다. 전환 중에는 무대 둘이 겹쳐
+ * 보이지만 입력을 받는(inert 가 아닌) 무대는 늘 하나다
+ */
 export const themeRoot = (root: HTMLElement): HTMLElement => {
 	const stages = [...root.querySelectorAll(':scope > .ph-stage')];
 	for (const stage of stages) expect(stage.children).toHaveLength(1);

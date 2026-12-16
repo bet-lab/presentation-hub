@@ -37,7 +37,7 @@ describe('/test-pages/embed', () => {
 			expect(res.status, hub.output()).toBe(200);
 			const html = await res.text();
 			expect(html).toMatch(/\/g\/[0-9a-f]{16}\/player\.html/);
-			expect(html).toContain('예제 덱');
+			expect(html).toContain('작은 규칙이 만드는 무늬');
 		} finally {
 			await hub.close();
 		}

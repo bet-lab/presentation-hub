@@ -28,6 +28,8 @@ import {
 	sceneMetasOf,
 	stageScreen,
 	startStopOf,
+	withBoot,
+	type PlayerBootJson,
 	type SceneMetaJson
 } from './generation.wire.ts';
 import { generationId } from './scene-source.server.ts';
@@ -716,6 +718,15 @@ describe('플레이어를 넣은 화면의 세대', () => {
 		]);
 	});
 
+	it('장면 화면은 세대의 테마를 세대 주소로 바꿔 id 순으로 싣는다(장면에 걸 기본 테마를 고르는 데 쓴다)', () => {
+		const themes = stageScreen(current).generation?.themes;
+		expect(themes).toEqual({
+			default: { css: '/g/0123456789abcdef/themes/default/theme-q.css', fonts: ['/g/0123456789abcdef/themes/default/fonts/a.woff2'] },
+			plain: { css: '/g/0123456789abcdef/themes/plain/theme-p.css', fonts: [] }
+		});
+		expect(Object.keys(themes ?? {})).toEqual(['default', 'plain']);
+	});
+
 	it('시험용 페이지는 플레이어 문서와 파일 이름, 세대 주소로 바꾼 장면·테마(id 순), 장면 메타, 연 덱, 처음 그릴 정지 자리를 싣는다', () => {
 		const page = embedPage(current, deck, 2);
 		expect(page.generation).toEqual({
@@ -752,6 +763,43 @@ describe('플레이어를 넣은 화면의 세대', () => {
 		expect(['0', '3', '12'].map(startStopOf)).toEqual([0, 3, 12]);
 		expect([null, '', '-1', '1.5', '01', ' 2', '2 ', '1e2', '0x2', 'abc', '9007199254740992'].map(startStopOf)).toEqual(
 			[0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
+		);
+	});
+});
+
+describe('withBoot', () => {
+	const PLAYER_HTML = [
+		'<!doctype html>',
+		'<html lang="ko">',
+		'\t<head>',
+		'\t\t<meta charset="utf-8" />',
+		'\t\t<title>장면</title>',
+		'\t\t<script type="module" src="./player.js"></script>',
+		'\t</head>',
+		'\t<body></body>',
+		'</html>',
+		''
+	].join('\n');
+	// 덱과 장면 메타를 실은 부트 값은 수 KB 다. 한글 2,000자면 UTF-8 로 6,000바이트다
+	const LARGE_BOOT: PlayerBootJson = {
+		mode: 'present',
+		errors: [{ rule: 'deck-shape', path: 'title', message: '가'.repeat(2000) }]
+	};
+
+	it('글자 집합 선언이 문서의 첫 1024바이트 안에 남는다. base 는 head 의 맨 앞, 부트 값은 head 의 맨 끝이다', () => {
+		const html = withBoot(PLAYER_HTML, '0123456789abcdef', LARGE_BOOT);
+		const first = new TextDecoder().decode(bytes(html).slice(0, 1024));
+		expect(first).toContain('<meta charset="utf-8" />');
+		expect(html).toMatch(/<head>\s*<base href="\/g\/0123456789abcdef\/">\s*<meta charset/);
+		expect(html).toMatch(/<script type="application\/json" id="ph-boot">[^<]*<\/script>\s*<\/head>/);
+		expect(html.match(/<base /g)).toHaveLength(1);
+		expect(html.match(/id="ph-boot"/g)).toHaveLength(1);
+	});
+
+	it('head 가 열리지 않았거나 닫히지 않은 문서는 던진다', () => {
+		expect(() => withBoot('<html><body></body></html>', '0123456789abcdef', LARGE_BOOT)).toThrow('head');
+		expect(() => withBoot('<html><head><title>장면</title><body></body></html>', '0123456789abcdef', LARGE_BOOT)).toThrow(
+			'head'
 		);
 	});
 });

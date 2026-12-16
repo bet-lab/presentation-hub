@@ -1,17 +1,82 @@
 {
   "v": 1,
   "id": "demo",
-  "title": "예제 덱",
+  "title": "작은 규칙이 만드는 무늬",
   "canvas": { "w": 1280, "h": 720 },
   "theme": "default",
   "segments": [
     {
-      "id": "card",
-      "scene": "sample-card",
+      "id": "board-rules",
+      "scene": "pan-board",
       "sceneVersion": 1,
       "seed": 1,
-      "props": { "title": "에너지와 공간" },
-      "beats": []
+      "props": {
+        "title": "작은 규칙이 무늬가 되기까지",
+        "steps": [
+          "칸마다 켜짐과 꺼짐, 두 상태만 있다",
+          "바로 옆 이웃만 보고 다음 상태를 정한다",
+          "모든 칸이 동시에 같은 규칙을 따른다",
+          "한 번의 계산을 수백 번 되풀이한다",
+          "누구도 그리지 않은 무늬가 나타난다"
+        ],
+        "clip": "media:bac39c3ff3e1ab9c6f2502e18d691c2cc9ab8eecb92289d23458a8eae15ef449",
+        "caption": "살아남는 조건은 이웃 둘이나 셋, 태어나는 조건은 이웃 셋"
+      },
+      "range": [0, 0.6],
+      "beats": [{ "at": 0.2 }, { "at": 0.4 }, { "at": 0.6 }],
+      "part": "a",
+      "notes": "격자의 칸 하나에서 시작한다. 넷째 단계까지 짚고, 규칙에는 전체 그림이 없다는 말로 넘어간다."
+    },
+    {
+      "id": "local-rule",
+      "scene": "title",
+      "sceneVersion": 1,
+      "seed": 2,
+      "props": { "title": "규칙은 전체를 모른다" },
+      "beats": [],
+      "enter": { "kind": "morph" },
+      "notes": "칸은 이웃만 본다. 그런데도 화면 전체에 질서가 생긴다는 점을 한 문장으로 남긴다."
+    },
+    {
+      "id": "rule-30",
+      "scene": "two-column",
+      "sceneVersion": 1,
+      "seed": 3,
+      "props": {
+        "title": "한 줄짜리 규칙, 끝없는 변화",
+        "points": [
+          "규칙 30은 세 칸의 무늬마다 다음 칸의 상태를 정해 둔다",
+          "왼쪽에는 줄무늬가 생기고 오른쪽에는 무질서가 남는다",
+          "가운데 세로줄은 불규칙해서 난수 생성기로도 쓰였다"
+        ],
+        "image": "media:9a04f0d0027a98b9717c5a27a61fdf16320f3ee550c3dbeb093bc268de8a73dc",
+        "caption": "규칙 30을 한 칸에서 시작해 아래로 펼친 모습"
+      },
+      "beats": [],
+      "notes": "그림의 위 끝이 시작한 한 칸이다. 아래로 내려가며 왼쪽과 오른쪽이 얼마나 다른지 보여 준다."
+    },
+    {
+      "id": "board-life",
+      "scene": "pan-board",
+      "sceneVersion": 1,
+      "seed": 1,
+      "props": {
+        "title": "작은 규칙이 무늬가 되기까지",
+        "steps": [
+          "칸마다 켜짐과 꺼짐, 두 상태만 있다",
+          "바로 옆 이웃만 보고 다음 상태를 정한다",
+          "모든 칸이 동시에 같은 규칙을 따른다",
+          "한 번의 계산을 수백 번 되풀이한다",
+          "누구도 그리지 않은 무늬가 나타난다"
+        ],
+        "clip": "media:bac39c3ff3e1ab9c6f2502e18d691c2cc9ab8eecb92289d23458a8eae15ef449",
+        "caption": "살아남는 조건은 이웃 둘이나 셋, 태어나는 조건은 이웃 셋"
+      },
+      "range": [0.6, 1],
+      "beats": [{ "at": 0.8 }, { "at": 1 }],
+      "enter": { "kind": "continue" },
+      "part": "a",
+      "notes": "보드로 돌아와 남은 한 단계를 지나고, 2차원 격자의 생명 게임으로 마무리한다."
     }
   ]
 }

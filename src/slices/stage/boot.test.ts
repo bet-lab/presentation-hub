@@ -1,9 +1,10 @@
 import { afterEach, describe, expect, it } from 'vitest';
-import { Boot, BootRejected, CaptureMode, EmbedMode, PresentMode } from './boot.model.ts';
+import { Boot, BootDeck, BootRejected, CaptureMode, DeckUnopened, EmbedMode, PresentMode } from './boot.model.ts';
 import { readBoot } from './boot.wire.ts';
 import { documentBoot } from './player.client.ts';
 
-// 플레이어 문서의 부트 값(<script type="application/json" id="ph-boot">). 8a 에서 넣는 것은 시험뿐이다.
+// 플레이어 문서의 부트 값(<script type="application/json" id="ph-boot">). 발표 주소의 문서는 허브 서버가, embed 문서는 넣지 않고,
+// 여기서는 시험이 넣는다. 모드와 덱(또는 덱을 열지 못한 까닭)을 읽는 법과, 문서에서 찾아 읽는 법을 본다.
 
 const bootOf = (read: Boot | BootRejected): Boot => {
 	if (!(read instanceof Boot)) throw new Error(`부트 값을 읽지 못했다: ${read.fields.map((f) => f.text).join(', ')}`);
@@ -14,6 +15,116 @@ const fieldsOf = (read: Boot | BootRejected): string[] => {
 	if (!(read instanceof BootRejected)) throw new Error('거절이 아니다');
 	return read.fields.map((f) => f.text).sort();
 };
+
+const GEN = '0123456789abcdef';
+/** 플레이어 문서의 주소. 발표 주소의 문서는 /decks/<id>/present 에 있고 세대 파일은 같은 출처의 /g/<세대>/ 아래다 */
+const BASE = 'https://hub.test/decks/demo/present';
+const DECK = { v: 1, id: 'demo', title: '덱', theme: 'default', segments: [] };
+const META_LIST = { scenes: [{ id: 'title' }] };
+
+/** 서버가 발표·캡처 문서에 넣는 덱 꼴의 부트 값 */
+const deckBoot = (mode: 'present' | 'capture'): Record<string, unknown> => ({
+	mode,
+	deck: DECK,
+	sceneMetas: META_LIST,
+	generation: GEN,
+	scenes: { title: { js: `/g/${GEN}/scenes/title.js`, css: [`/g/${GEN}/scenes/title.css`] } },
+	themes: { default: { css: `/g/${GEN}/themes/default/theme.css`, fonts: [`/g/${GEN}/themes/default/a.woff2`] } }
+});
+
+/** 덱을 열지 못한 문서의 부트 값 */
+const errorBoot = (mode: 'present' | 'capture'): Record<string, unknown> => ({
+	mode,
+	errors: [{ rule: 'deck-json', path: '/segments', message: '덱 파일을 JSON 으로 읽지 못했다' }]
+});
+
+const deckOf = (boot: Boot): BootDeck => {
+	const mode = boot.mode;
+	if (!(mode instanceof PresentMode || mode instanceof CaptureMode)) throw new Error('덱을 싣는 모드가 아니다');
+	if (!(mode.deck instanceof BootDeck)) throw new Error('덱이 아니다');
+	return mode.deck;
+};
+
+describe('readBoot 의 present·capture', () => {
+	it('덱 꼴은 덱과 장면 메타를 뜯지 않고 싣고, 세대와 장면·테마 주소를 문서 주소 기준 절대 주소로 읽는다', () => {
+		for (const mode of ['present', 'capture'] as const) {
+			const deck = deckOf(bootOf(readBoot(JSON.stringify(deckBoot(mode)), BASE)));
+			expect(deck.source.deck).toEqual(DECK);
+			expect(deck.source.sceneMetas).toEqual(META_LIST);
+			expect(deck.generation.text).toBe(GEN);
+			expect(deck.scenes.scenes.map((s) => [s.name.text, s.js.href, s.css.map((c) => c.href)])).toEqual([
+				['title', `https://hub.test/g/${GEN}/scenes/title.js`, [`https://hub.test/g/${GEN}/scenes/title.css`]]
+			]);
+			expect(deck.themes.themes.map((t) => [t.name.text, t.css.href, t.fonts.map((f) => f.href)])).toEqual([
+				['default', `https://hub.test/g/${GEN}/themes/default/theme.css`, [`https://hub.test/g/${GEN}/themes/default/a.woff2`]]
+			]);
+		}
+	});
+
+	it('오류 꼴은 덱을 열지 못한 까닭을 싣는다. 문서 주소 없이도 읽는다', () => {
+		for (const mode of ['present', 'capture'] as const) {
+			const boot = bootOf(readBoot(JSON.stringify({ ...errorBoot(mode), fontTimeoutMs: 100 })));
+			const read = boot.mode;
+			if (!(read instanceof PresentMode || read instanceof CaptureMode)) throw new Error('덱을 싣는 모드가 아니다');
+			expect(read).toBeInstanceOf(mode === 'present' ? PresentMode : CaptureMode);
+			expect(read.deck).toBeInstanceOf(DeckUnopened);
+			if (!(read.deck instanceof DeckUnopened)) return;
+			expect(read.deck.issues.map((i) => [i.rule.text, i.path.text, i.message.text])).toEqual([
+				['deck-json', '/segments', '덱 파일을 JSON 으로 읽지 못했다']
+			]);
+			expect(boot.fontTimeout.ms).toBe(100);
+		}
+	});
+
+	it('덱 꼴의 칸이 빠지거나 틀리면 그 칸을 모두 담아 거절한다', () => {
+		expect(fieldsOf(readBoot('{"mode":"present"}', BASE))).toEqual(['deck', 'generation', 'sceneMetas', 'scenes', 'themes']);
+		const boot = deckBoot('present');
+		expect(fieldsOf(readBoot(JSON.stringify({ ...boot, deck: [], sceneMetas: 'x', generation: 'G' }), BASE))).toEqual([
+			'deck',
+			'generation',
+			'sceneMetas'
+		]);
+		// 세대 파일은 같은 출처의 그 세대 폴더 아래에 있다
+		const elsewhere = {
+			...boot,
+			scenes: {
+				title: { js: 'https://other.test/g/0123456789abcdef/a.js', css: [] },
+				card: { js: '/g/fedcba9876543210/card.js', css: [] },
+				'bad id': { js: `/g/${GEN}/x.js`, css: [] }
+			},
+			themes: { default: { css: `/g/${GEN}/t.css`, fonts: ['/elsewhere.woff2'] } }
+		};
+		expect(fieldsOf(readBoot(JSON.stringify(elsewhere), BASE))).toEqual([
+			'scenes.bad id',
+			'scenes.card.js',
+			'scenes.title.js',
+			'themes.default.fonts'
+		]);
+		// 문서 주소가 없으면 장면·테마 주소를 읽을 수 없다
+		expect(fieldsOf(readBoot(JSON.stringify(boot)))).toEqual(['base']);
+	});
+
+	it('모드와 꼴에 없는 열쇠는 거절한다', () => {
+		expect(fieldsOf(readBoot(JSON.stringify({ mode: 'embed', deck: DECK }), BASE))).toEqual(['deck']);
+		expect(fieldsOf(readBoot(JSON.stringify({ ...deckBoot('present'), errors: [] }), BASE))).toEqual([
+			'deck',
+			'errors',
+			'generation',
+			'sceneMetas',
+			'scenes',
+			'themes'
+		]);
+		expect(fieldsOf(readBoot(JSON.stringify({ ...deckBoot('capture'), at: 2 }), BASE))).toEqual(['at']);
+	});
+
+	it('오류 꼴의 항목은 rule·path·message 글 셋이고 하나 이상이다', () => {
+		const issue = { rule: 'r', path: '', message: 'm' };
+		expect(readBoot(JSON.stringify({ mode: 'present', errors: [issue, issue] }))).toBeInstanceOf(Boot);
+		for (const errors of [[], [{ ...issue, extra: 1 }], [{ rule: 'r', message: 'm' }], [{ ...issue, rule: 3 }], 'x']) {
+			expect(fieldsOf(readBoot(JSON.stringify({ mode: 'present', errors }))), JSON.stringify(errors)).toEqual(['errors']);
+		}
+	});
+});
 
 describe('readBoot', () => {
 	it('부트 값이 없으면 embed 와 글꼴 한도 15초다', () => {
@@ -26,10 +137,10 @@ describe('readBoot', () => {
 		const embed = bootOf(readBoot('{"mode":"embed","fontTimeoutMs":250}'));
 		expect(embed.mode).toBeInstanceOf(EmbedMode);
 		expect(embed.fontTimeout.ms).toBe(250);
-		const present = bootOf(readBoot('{"mode":"present"}'));
+		const present = bootOf(readBoot(JSON.stringify(deckBoot('present')), BASE));
 		expect(present.mode).toBeInstanceOf(PresentMode);
 		expect(present.fontTimeout.ms).toBe(15_000);
-		const capture = bootOf(readBoot(' {"mode":"capture","fontTimeoutMs":0} '));
+		const capture = bootOf(readBoot(` ${JSON.stringify({ ...deckBoot('capture'), fontTimeoutMs: 0 })} `, BASE));
 		expect(capture.mode).toBeInstanceOf(CaptureMode);
 		expect(capture.fontTimeout.ms).toBe(0);
 	});
@@ -70,10 +181,19 @@ describe('documentBoot', () => {
 	});
 
 	it('문서의 #ph-boot 를 읽는다', () => {
-		putBoot('{"mode":"capture","fontTimeoutMs":40}');
+		putBoot('{"mode":"embed","fontTimeoutMs":40}');
 		const boot = documentBoot(document);
-		expect(boot.mode).toBeInstanceOf(CaptureMode);
+		expect(boot.mode).toBeInstanceOf(EmbedMode);
 		expect(boot.fontTimeout.ms).toBe(40);
+	});
+
+	it('발표 문서의 덱 꼴 부트 값을 문서 주소로 읽는다(장면·테마 주소는 문서와 출처가 같다)', () => {
+		const origin = new URL(document.URL).origin;
+		putBoot(JSON.stringify(deckBoot('present')));
+		const boot = documentBoot(document);
+		const deck = deckOf(boot);
+		expect(boot.mode).toBeInstanceOf(PresentMode);
+		expect(deck.scenes.scenes.map((s) => s.js.href)).toEqual([`${origin}/g/${GEN}/scenes/title.js`]);
 	});
 
 	it('틀린 부트 값이면 틀린 칸을 적어 던진다. 플레이어는 시작하지 않는다', () => {

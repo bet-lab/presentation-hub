@@ -18,7 +18,26 @@ import {
 	type BuildOutcome,
 	type Rejection
 } from './build.model.ts';
-import type { ManifestJson, ThemeErrorJson } from './generation.values.ts';
+import { GenerationId, InvalidGenerationId, type ManifestJson, type ThemeErrorJson } from './generation.values.ts';
+import {
+	SceneCssFontForeign,
+	SceneCssFontUnresolved,
+	SceneCssGlobalKeyframes,
+	SceneCssGlobalOutside,
+	SceneCssKeyframesForeign,
+	SceneCssKeyframesIndirect,
+	SceneCssAtRule,
+	SceneCssMarkupStyle,
+	SceneCssPropertyForeign,
+	SceneCssSelectorOutside,
+	SceneCssStyleInScript,
+	SceneCssSystemFont,
+	SceneCssUnreadable,
+	SceneCssVarUnknown,
+	SceneFontFace,
+	SceneRelativeUnit,
+	type SceneCssProblem
+} from './scene-css.model.ts';
 
 // ---------- 꼴 ----------
 
@@ -214,6 +233,32 @@ export function readBuildJson(data: unknown): BuildJson | null {
 
 // ---------- 거절을 JSON 으로 ----------
 
+/** 금지 API 의 갈래마다 고칠 길이 다르다. api 는 scene-source.server.ts 의 검사가 적은 이름이다 */
+const forbiddenMessage = (api: string, file: string): string => {
+	if (api === 'import.meta.url' || api === 'new Worker' || api === 'new SharedWorker' || api.startsWith('?')) {
+		return `${file}에서 ${api} 사용을 금지한다. 자산은 import로 불러오고 매체는 configureMedia로 받는다.`;
+	}
+	if (api === 'import()') {
+		return `${file}에서 문자열이 아닌 이름으로 import() 를 부른다. 불러올 모듈을 문자열이나 템플릿 글로 적는다.`;
+	}
+	if (api === 'Reflect.get' || api.endsWith('[…]')) {
+		return (
+			`${file}에서 ${api} 를 쓴다. 전역 객체나 시계·난수 객체(Math 등)를 계산한 이름으로 읽으면 금지 API 검사가 무엇을 읽는지 볼 수 없다. ` +
+			'Math.sin 처럼 이름을 그대로 적거나, 고를 함수를 객체에 담아 그 객체에서 꺼낸다. self 라는 지역 이름은 다른 이름으로 바꾼다.'
+		);
+	}
+	if (api === 'eval' || api === 'Function') {
+		return `${file}에서 ${api} 를 쓴다. 글을 코드로 돌리면 금지 API 검사가 볼 수 없다. 코드를 그대로 적는다.`;
+	}
+	if (api === 'svelte/transition' || api === 'svelte/animate' || /^(?:transition|in|out|animate):/.test(api)) {
+		return (
+			`${file}에서 ${api} 를 쓴다. Svelte 의 움직임 지시자는 엔진이 기준 시각에 맞추지 못해 건너뛰거나 되돌아간 화면이 달라진다. ` +
+			'등장은 progress 로, 계속 도는 움직임은 CSS @keyframes 로 쓴다.'
+		);
+	}
+	return `장면이 쓰지 않는 시계·난수 API 를 쓴다(${file}): ${api}. 시각은 time 과 progress 로, 난수는 seed 로, 한 프레임 기다리기는 nextFrame() 으로 한다`;
+};
+
 /** 빌드 거절을 규칙과 장면 이름, 작성자가 고칠 수 있는 안내로 바꾼다. 거절이 가리키는 경로는 locationText 로 싣는다. */
 const errorJson = (rejection: Rejection, scope: PathScopeJson): BuildErrorJson => {
 	if (rejection instanceof ImportOutsideSceneRoot) {
@@ -233,14 +278,7 @@ const errorJson = (rejection: Rejection, scope: PathScopeJson): BuildErrorJson =
 	if (rejection instanceof ForbiddenApi) {
 		const api = rejection.api.text;
 		const file = locationText(rejection.file.text, scope);
-		const fileApi = api === 'import.meta.url' || api === 'new Worker' || api === 'new SharedWorker' || api.startsWith('?');
-		return {
-			rule: 'forbidden-api',
-			scene: rejection.scene.text,
-			message: fileApi
-				? `${file}에서 ${api} 사용을 금지한다. 자산은 import로 불러오고 매체는 configureMedia로 받는다.`
-				: `장면이 쓰지 않는 시계·난수 API 를 쓴다(${file}): ${api}. 시각은 time 과 progress 로, 난수는 seed 로, 한 프레임 기다리기는 nextFrame() 으로 한다`
-		};
+		return { rule: 'forbidden-api', scene: rejection.scene.text, message: forbiddenMessage(api, file) };
 	}
 	if (rejection instanceof ContentDeclaresHubPackage) {
 		return {
@@ -293,7 +331,145 @@ const errorJson = (rejection: Rejection, scope: PathScopeJson): BuildErrorJson =
 	if (rejection instanceof CatalogInvalid) {
 		return { rule: 'catalog-invalid', scene: null, message: rejection.detail.text };
 	}
-	const unreachable: never = rejection;
+	return sceneCssJson(rejection, scope);
+};
+
+/** 장면 CSS 검사(scene-css.decide.ts)의 문제. 자리는 파일과 그 파일의 줄이다 */
+const sceneCssJson = (problem: SceneCssProblem, scope: PathScopeJson): BuildErrorJson => {
+	const at = `${locationText(problem.file.text, scope)}:${problem.line.number}`;
+	const scene = problem.scene.text;
+	if (problem instanceof SceneCssUnreadable) {
+		return { rule: 'compile-failed', scene, message: `${at} 의 CSS 를 읽지 못했다. ${problem.detail.text}` };
+	}
+	if (problem instanceof SceneCssVarUnknown) {
+		return {
+			rule: 'scene-css-var',
+			scene,
+			message:
+				`${at} 의 ${problem.property.text} 가 var(${problem.name.text}) 를 부른다. 테마 값은 계약 이름(THEME_CONTRACT)으로 부르고, ` +
+				'장면만의 값은 그 장면에서 --scene-* 로 선언해 부른다.'
+		};
+	}
+	if (problem instanceof SceneCssFontForeign) {
+		return {
+			rule: 'scene-css-font',
+			scene,
+			message:
+				`${at} 의 ${problem.property.text} 에 테마가 싣지 않는 글꼴 ${problem.family.text} 가 있다. ` +
+				'글꼴은 var(--font-sans) 같은 테마의 글꼴 변수나 sans-serif 같은 일반 가족으로 적는다.'
+		};
+	}
+	if (problem instanceof SceneCssSystemFont) {
+		return {
+			rule: 'scene-css-font',
+			scene,
+			message: `${at} 의 font 가 운영체제의 글꼴(${problem.keyword.text})을 쓴다. 테마의 글꼴 변수와 크기를 적는다.`
+		};
+	}
+	if (problem instanceof SceneCssFontUnresolved) {
+		return {
+			rule: 'scene-css-font',
+			scene,
+			message:
+				`${at} 의 ${problem.property.text}: ${problem.value.text} 에서 글꼴 가족을 확정하지 못했다. ` +
+				'가족을 값에 바로 적거나, 그 장면의 CSS 에서 값을 선언한 --scene-* 로 적는다.'
+		};
+	}
+	if (problem instanceof SceneCssKeyframesForeign) {
+		return {
+			rule: 'scene-css-keyframes',
+			scene,
+			message:
+				`${at} 의 ${problem.property.text} 가 이 파일에 없는 @keyframes ${problem.name.text} 를 부른다. ` +
+				'움직임은 그것을 쓰는 파일에 @keyframes 로 선언한다.'
+		};
+	}
+	if (problem instanceof SceneCssKeyframesIndirect) {
+		return {
+			rule: 'scene-css-keyframes',
+			scene,
+			message: `${at} 의 ${problem.property.text}: ${problem.value.text} 가 움직임 이름을 var() 로 넘긴다. 이름은 값에 바로 적는다.`
+		};
+	}
+	if (problem instanceof SceneCssGlobalOutside) {
+		return {
+			rule: 'scene-css-global',
+			scene,
+			message:
+				`${at} 의 선택자가 장면 밖의 요소를 고를 수 있다(Svelte 가 낸 선택자: ${problem.selector.text}). ` +
+				'선택자는 장면의 요소(클래스)에서 시작하고, :global 은 장면의 요소 아래에서만 쓴다(.root :global(.x)). ' +
+				':root·:host 에 적던 것은 장면 뿌리 요소에 적는다.'
+		};
+	}
+	if (problem instanceof SceneCssSelectorOutside) {
+		return {
+			rule: 'scene-css-global',
+			scene,
+			message:
+				`${at} 의 선택자 ${problem.selector.text} 가 장면 밖의 요소를 고를 수 있다. ` +
+				'선택자는 장면의 요소(클래스)에서 시작하고, :root·:host 에 적던 것은 장면 뿌리 요소에 적는다.'
+		};
+	}
+	if (problem instanceof SceneCssPropertyForeign) {
+		return {
+			rule: 'scene-css-var',
+			scene,
+			message:
+				`${at} 의 @property 가 ${problem.name.text} 를 등록한다. 등록은 문서 전체에 걸려 테마 값의 상속과 초깃값을 바꾼다. ` +
+				'장면은 제 값만 --scene-* 이름으로 등록한다.'
+		};
+	}
+	if (problem instanceof SceneCssAtRule) {
+		return {
+			rule: 'scene-css-global',
+			scene,
+			message: `${at} 의 @${problem.name.text} 는 장면 밖 문서 전체에 닿는다. 장면 CSS 에서는 쓰지 않는다.`
+		};
+	}
+	if (problem instanceof SceneCssMarkupStyle) {
+		return {
+			rule: 'scene-css-global',
+			scene,
+			message:
+				`${at} 에 마크업 안의 스타일 요소(<style>, this 가 style 인 <svelte:element>, <style> 을 담은 {@html})가 있다. ` +
+				'Svelte 는 여기에 범위를 붙이지 않는다. 스타일은 파일 맨 위의 <style> 하나에 둔다.'
+		};
+	}
+	if (problem instanceof SceneCssStyleInScript) {
+		return {
+			rule: 'scene-css-global',
+			scene,
+			message:
+				`${at} 의 <svelte:options> 가 css 나 customElement 로 이 장면의 스타일을 스크립트에 실어, 스타일이 범위 검사 없이 문서에 붙는다. ` +
+				'그 옵션을 지운다.'
+		};
+	}
+	if (problem instanceof SceneCssGlobalKeyframes) {
+		return {
+			rule: 'scene-css-global',
+			scene,
+			message:
+				`${at} 의 @keyframes ${problem.name.text} 는 문서 전체의 이름이 된다. 이름의 -global- 앞머리를 지우고, ` +
+				':global { … } 블록 안에 둔 @keyframes 는 블록 밖으로 옮겨 그 컴포넌트의 이름으로 둔다.'
+		};
+	}
+	if (problem instanceof SceneFontFace) {
+		return {
+			rule: 'scene-font-face',
+			scene,
+			message: `${at} 에 @font-face 가 있다. 글꼴은 테마가 싣는다. 장면은 테마의 글꼴 변수를 쓴다.`
+		};
+	}
+	if (problem instanceof SceneRelativeUnit) {
+		return {
+			rule: 'relative-unit',
+			scene,
+			message:
+				`${at} 의 ${problem.property.text} 에 ${problem.value.text} 가 있다. 무대는 1280×720 이고 플레이어가 통째로 늘린다. ` +
+				'창 크기(vw·vh)와 글자 크기(rem·em)에 기대지 않고 px 이나 무대 기준의 % 로 적는다.'
+		};
+	}
+	const unreachable: never = problem;
 	return unreachable;
 };
 
@@ -430,7 +606,8 @@ const GENERATION_ROUTE = '/g';
 
 /**
  * 화면이 쓰는 세대. 기기의 경로 없이 세대 id 와 세대 파일의 주소만 싣는다. playerFiles 는 플레이어 문서가 싣는 js·css 의
- * 세대 안 이름이다(주소가 아니다). 화면은 이것이 바뀐 세대가 올 때만 iframe 을 다시 띄운다
+ * 세대 안 이름이다(주소가 아니다). 화면은 이것이 바뀐 세대가 올 때만 iframe 을 다시 띄운다. themes 는 세대의 테마(id 순, 주소는
+ * /g/<세대 id>/ 아래)이고, 화면은 그 가운데 기본 테마를 장면에 걸어 그린다
  */
 export type StageScreenJson = {
 	generation: {
@@ -438,6 +615,7 @@ export type StageScreenJson = {
 		player: string;
 		playerFiles: string[];
 		scenes: { id: string; js: string; css: string[]; preview: unknown }[];
+		themes: Record<string, { css: string; fonts: string[] }>;
 	} | null;
 	lastBuild: BuildEventJson | null;
 };
@@ -469,10 +647,23 @@ export function stageScreen(current: GenerationsJson): StageScreenJson {
 					js: url(files.js),
 					css: files.css.map(url),
 					preview: files.preview
-				}))
+				})),
+			themes: themeUrls(generation.manifest.themes, url)
 		},
 		lastBuild: current.lastBuild
 	};
+}
+
+/** 세대의 테마를 id 순으로, 파일 이름을 세대 주소로 바꿔 싣는다. 장면 화면과 시험용 페이지가 같은 꼴로 받는다 */
+function themeUrls(
+	themes: Record<string, { css: string; fonts: string[] }>,
+	url: (path: string) => string
+): Record<string, { css: string; fonts: string[] }> {
+	return Object.fromEntries(
+		Object.entries(themes)
+			.toSorted(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
+			.map(([theme, files]) => [theme, { css: url(files.css), fonts: files.fonts.map(url) }])
+	);
 }
 
 /**
@@ -542,11 +733,7 @@ export function embedPage(current: GenerationsJson, deck: OpenedDeckJson, at: nu
 					.toSorted(byKey)
 					.map(([scene, files]) => [scene, { js: url(files.js), css: files.css.map(url) }])
 			),
-			themes: Object.fromEntries(
-				Object.entries(themes)
-					.toSorted(byKey)
-					.map(([theme, files]) => [theme, { css: url(files.css), fonts: files.fonts.map(url) }])
-			),
+			themes: themeUrls(themes, url),
 			sceneMetas: sceneMetasOf(current)
 		},
 		deck,
@@ -566,6 +753,125 @@ export function startStopOf(raw: string | null): number {
 /** 주소에서 덱을 고르지 않았을 때 덱 대신 싣는 거절 */
 export function deckNotChosen(): OpenedDeckJson {
 	return { ok: false, errors: [{ rule: 'deck-not-chosen', path: '', message: '주소의 ?deck=<덱 id> 로 덱을 고른다' }] };
+}
+
+// ---------- 플레이어 문서의 부트 값(발표 화면과 캡처 화면) ----------
+
+/** 부트 값을 싣는 플레이어 문서의 모드. embed 는 서버가 부트 값을 넣지 않는다(허브 화면의 iframe 이 메시지로 덱을 보낸다) */
+export type PlayerModeJson = 'present' | 'capture';
+
+/**
+ * 플레이어 문서의 #ph-boot. 덱을 열었으면 덱과 지금 세대의 장면 메타, 세대 id, 장면·테마 주소(/g/<세대 id>/ 아래)를 싣고,
+ * 열지 못했으면 덱 파일에서 찾은 것을 싣는다. stage 의 boot.wire.ts 가 읽고, 계약 시험이 둘을 견준다
+ */
+export type PlayerBootJson =
+	| {
+			mode: PlayerModeJson;
+			deck: { [key: string]: unknown };
+			sceneMetas: SceneMetaListJson;
+			generation: string;
+			scenes: Record<string, { js: string; css: string[] }>;
+			themes: Record<string, { css: string; fonts: string[] }>;
+	  }
+	| { mode: PlayerModeJson; errors: DeckIssueJson[] };
+
+const IssueShape = v.object({ rule: v.string(), path: v.string(), message: v.string() });
+
+// 덱은 화면이 적는 title 과 처음 고를 theme 말고는 뜯어보지 않는다. 나머지 열쇠는 그대로 둔다
+const OpenedDeckShape = v.variant('ok', [
+	v.object({
+		ok: v.literal(true),
+		deck: v.looseObject({ title: v.string(), theme: v.string() }),
+		warnings: v.array(IssueShape)
+	}),
+	v.object({ ok: v.literal(false), errors: v.array(IssueShape) })
+]);
+
+/** 덱을 연 결과(deck-catalog 의 openDeck)를 다시 읽는다. 슬라이스 사이로 온 JSON 이다. 꼴이 맞지 않으면 null */
+export function readOpenedDeck(raw: unknown): OpenedDeckJson | null {
+	const result = v.safeParse(OpenedDeckShape, raw);
+	return result.success ? result.output : null;
+}
+
+/** 덱 파일이 없거나 덱 id 꼴이 아니라서 열지 못했다(그 주소에 덱이 없다) */
+const NOT_FOUND_RULES = new Set(['invalid-deck-id', 'deck-not-found']);
+
+export function deckIsMissing(opened: OpenedDeckJson): DeckIssueJson[] | null {
+	if (opened.ok) return null;
+	const missing = opened.errors.filter((issue) => NOT_FOUND_RULES.has(issue.rule));
+	return missing.length > 0 ? missing : null;
+}
+
+/** 세대 하나와 덱을 연 결과로 만든 부트 값. 장면과 테마는 id 순이다 */
+export function playerBoot(mode: PlayerModeJson, generation: BuiltGenerationJson, opened: OpenedDeckJson): PlayerBootJson {
+	if (!opened.ok) return { mode, errors: opened.errors };
+	const { id, scenes, themes } = generation.manifest;
+	const url = (path: string): string => `${GENERATION_ROUTE}/${id}/${path}`;
+	return {
+		mode,
+		deck: opened.deck,
+		sceneMetas: sceneMetasOf({ generation, lastBuild: null }),
+		generation: id,
+		scenes: Object.fromEntries(
+			Object.entries(scenes)
+				.toSorted(byKey)
+				.map(([scene, files]) => [scene, { js: url(files.js), css: files.css.map(url) }])
+		),
+		themes: Object.fromEntries(
+			Object.entries(themes)
+				.toSorted(byKey)
+				.map(([theme, files]) => [theme, { css: url(files.css), fonts: files.fonts.map(url) }])
+		)
+	};
+}
+
+// HTML 의 스크립트 요소 안에서 뜻을 갖는 글자(<, >, &)와 JS 글에서 줄바꿈인 두 글자를 JSON 의 유니코드 이스케이프로 적는다.
+// JSON.parse 한 값은 같다. 덱 글의 </script> 나 <!-- 가 요소를 끝내거나 문서의 해석을 바꾸지 못한다
+const LINE_BREAKS = String.fromCharCode(0x2028, 0x2029);
+const SCRIPT_UNSAFE = new RegExp(`[<>&${LINE_BREAKS}]`, 'g');
+const scriptJson = (value: unknown): string =>
+	JSON.stringify(value).replace(SCRIPT_UNSAFE, (c) => `\\u${c.charCodeAt(0).toString(16).padStart(4, '0')}`);
+
+// 플레이어 문서의 head 여는 태그와 닫는 태그
+const HEAD_OPEN = /<head(?:\s[^>]*)?>/i;
+const HEAD_CLOSE = /<\/head\s*>/i;
+
+/**
+ * 세대의 player.html 에 <base href="/g/<세대 id>/"> 와 부트 값(<script type="application/json" id="ph-boot">)을 넣는다.
+ * <base> 는 head 의 맨 앞에 둔다. 문서가 쓰는 첫 상대 주소보다 앞에 있어야 세대 폴더 기준의 자산 주소가 풀린다.
+ * 부트 값은 head 의 맨 끝에 둔다. 수 KB 인 부트 값이 앞에 오면 글자 집합 선언(<meta charset>)이 문서의 첫 1024바이트
+ * 밖으로 밀려, HTTP 머리 없이 연 문서(파일로 적어 연 캡처 문서)의 글이 다른 글자 집합으로 풀릴 수 있다.
+ * 플레이어 문서에 부트 값을 넣는 곳은 여기 하나다. head 가 없거나 세대 id 꼴이 아니면 세대를 만든 코드의 결함이라 던진다
+ */
+export function withBoot(playerHtml: string, generationId: string, boot: PlayerBootJson): string {
+	if (GenerationId.parse(generationId) instanceof InvalidGenerationId) {
+		throw new Error(`세대 id 꼴이 아니다: ${JSON.stringify(generationId)}`);
+	}
+	const open = HEAD_OPEN.exec(playerHtml);
+	if (open === null) throw new Error('세대의 플레이어 문서에 head 가 없다');
+	const start = open.index + open[0].length;
+	const close = HEAD_CLOSE.exec(playerHtml.slice(start));
+	if (close === null) throw new Error('세대의 플레이어 문서의 head 가 닫히지 않았다');
+	const end = start + close.index;
+	return (
+		playerHtml.slice(0, start) +
+		`\n\t\t<base href="${GENERATION_ROUTE}/${generationId}/">` +
+		playerHtml.slice(start, end) +
+		`\t<script type="application/json" id="ph-boot">${scriptJson(boot)}</script>\n\t` +
+		playerHtml.slice(end)
+	);
+}
+
+/** 세대가 아직 없을 때 발표 주소가 내는 글. 마지막 빌드 시도의 거절을 한 줄씩 적는다(경로는 빌드가 이미 화면용으로 바꿨다) */
+export function noGenerationText(lastBuild: BuildEventJson | null): string {
+	const errors = lastBuild === null || lastBuild.ok ? [] : lastBuild.errors;
+	const lines = errors.map((e) => `- ${e.rule}${e.scene === null ? '' : ` (${e.scene})`}: ${e.message}`);
+	return ['아직 성공한 세대가 없어 발표 화면을 낼 수 없다.', ...(lines.length > 0 ? ['마지막 빌드의 오류:', ...lines] : [])].join('\n');
+}
+
+/** 그 주소에 덱이 없을 때 발표 주소가 내는 글 */
+export function missingDeckText(issues: readonly DeckIssueJson[]): string {
+	return ['덱을 찾을 수 없다.', ...issues.map((issue) => `- ${issue.rule}: ${issue.message}`)].join('\n');
 }
 
 export function buildNotice(event: BuildEventJson): BuildNoticeJson {

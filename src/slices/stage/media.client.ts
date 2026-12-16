@@ -2,7 +2,7 @@ import { mediaHashOf, readBakedMedia, type BakedMediaJson } from './message.wire
 
 // 장면의 media:<sha256> 를 실제 주소로 바꾸는 해석기. 장면 청크마다 configureMedia 로 건다.
 
-/** 허브에서는 /media/<sha256> 다. 그 주소를 내주는 서버 쪽은 2단계다. */
+/** 허브에서는 /media/<sha256> 다. 허브 서버가 내용 뿌리의 매체를 그 주소로 내준다. */
 export function hubMediaResolver(): (ref: string) => string {
 	return (ref) => `/media/${mediaHashOf(ref)}`;
 }

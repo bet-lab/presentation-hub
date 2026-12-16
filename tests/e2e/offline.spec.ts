@@ -60,8 +60,9 @@ const videoSource = (page: Page): Promise<{ src: string; doc: string }> =>
 type Mark = { page: Page; testid: string; text: string; t: number };
 
 /**
- * 이 컨텍스트의 모든 창(다시 불러온 문서와 새 창 포함)에서 link·at·video-time 표식의 글이 바뀔 때마다 기록한다.
- * 지나간 상태를 나중에 기다리지 않고, 바뀐 차례를 그대로 본다.
+ * 이 컨텍스트의 모든 창(다시 불러온 문서와 새 창 포함)에서 link·at·video-time·received 표식의 글이 바뀔 때마다 기록한다.
+ * 지나간 상태를 나중에 기다리지 않고, 바뀐 차례를 그대로 본다. 같은 글은 다시 적지 않으므로, 발표자 창이 같은 자리를
+ * 다시 받았는지는 at 이 아니라 받을 때마다 글이 바뀌는 received(수신 기록)로 본다.
  */
 async function watchMarks(context: BrowserContext): Promise<Mark[]> {
 	const marks: Mark[] = [];
@@ -73,7 +74,8 @@ async function watchMarks(context: BrowserContext): Promise<Mark[]> {
 		const scan = (): void => {
 			const report: unknown = Reflect.get(window, '__phMark');
 			if (typeof report !== 'function') return;
-			for (const el of document.querySelectorAll('[data-testid="link"], [data-testid="at"], [data-testid="video-time"]')) {
+			const watched = '[data-testid="link"], [data-testid="at"], [data-testid="video-time"], [data-testid="received"]';
+			for (const el of document.querySelectorAll(watched)) {
 				const id = el.getAttribute('data-testid') ?? '';
 				const text = el.textContent ?? '';
 				if (last.get(id) === text) continue;
@@ -89,16 +91,39 @@ async function watchMarks(context: BrowserContext): Promise<Mark[]> {
 const marksOf = (marks: Mark[], from: number, page: Page, testid: string): Mark[] =>
 	marks.slice(from).filter((m) => m.page === page && m.testid === testid);
 
-/** from 뒤로 그 창의 link 가 기다리는 중을 거쳐 연결됨 이 되기를 기다리고, 연결됨 의 기록을 돌려준다 */
+/**
+ * mark 와 같은 창에서 그 뒤에 남은 수신 기록의 글(차례 번호를 뺀 '연결됨 1' 꼴). 한 창의 기록은 적힌 차례대로 오므로
+ * 시각이 아니라 기록의 차례로 가른다. mark 와 같은 받기에서 적힌 수신 기록도 든다(표식은 문서 차례로 적는다).
+ */
+const receivedAfter = (marks: Mark[], mark: Mark): string[] =>
+	marks
+		.slice(marks.indexOf(mark) + 1)
+		.filter((m) => m.page === mark.page && m.testid === 'received')
+		.map((m) => m.text.split(' ').slice(1).join(' '));
+
+/** from 뒤로 그 창의 testid 표식이 text 로 적힌 기록이 오기를 기다려 그 기록을 돌려준다 */
+async function markArrived(marks: Mark[], from: number, page: Page, testid: string, text: string): Promise<Mark> {
+	const found = (): Mark | undefined => marksOf(marks, from, page, testid).find((m) => m.text === text);
+	await expect.poll(() => found() !== undefined, LINK_WAIT).toBe(true);
+	const mark = found();
+	if (mark === undefined) throw new Error(`${testid} ${text} 의 기록이 없다`);
+	return mark;
+}
+
+/**
+ * from 뒤로 그 창의 link 가 기다리는 중을 거쳐 연결됨 이 되기를 기다리고, 연결됨 의 기록을 돌려준다. 기다리는 중 뒤에 온 연결됨
+ * 만 센다(기다리는 중 앞에 늦게 온 앞 연결의 기록으로는 풀리지 않는다)
+ */
 async function relinked(marks: Mark[], from: number, presenter: Page): Promise<Mark> {
-	const history = (): string[] => marksOf(marks, from, presenter, 'link').map((m) => m.text);
-	await expect.poll(history, LINK_WAIT).toEqual(expect.arrayContaining(['기다리는 중', '연결됨']));
-	const link = marksOf(marks, from, presenter, 'link');
-	const waiting = link.findIndex((m) => m.text === '기다리는 중');
-	const connected = link.findIndex((m, i) => i > waiting && m.text === '연결됨');
-	expect(waiting, `link 의 차례: ${JSON.stringify(history())}`).toBeGreaterThanOrEqual(0);
-	expect(connected, `link 의 차례: ${JSON.stringify(history())}`).toBeGreaterThan(waiting);
-	const found = link[connected];
+	const link = (): Mark[] => marksOf(marks, from, presenter, 'link');
+	const connectedAt = (): number => {
+		const texts = link().map((m) => m.text);
+		const waiting = texts.indexOf('기다리는 중');
+		return waiting < 0 ? -1 : texts.indexOf('연결됨', waiting + 1);
+	};
+	// 아직이면 그때까지의 link 의 차례를 돌려주어, 시간을 넘기면 그 차례가 실패 글에 남는다
+	await expect.poll(() => (connectedAt() > 0 ? '다시 이어짐' : link().map((m) => m.text)), LINK_WAIT).toBe('다시 이어짐');
+	const found = link()[connectedAt()];
 	if (found === undefined) throw new Error('연결됨 의 기록이 없다');
 	return found;
 }
@@ -473,24 +498,35 @@ for (const form of PROBE_FORMS) {
 			await expect(presenter.getByTestId('at')).toHaveText('2');
 		});
 
-		formTest('다시 불러온 발표 화면은 영상이 복원한 자리를 그린 뒤에 발표자 창에 알린다', async ({ page, context }) => {
+		formTest('영상 복원 뒤 다시 연결한 발표자가 자리 1을 받는다', async ({
+			page,
+			context
+		}) => {
 			const marks = await watchMarks(context);
 			await delayRestoredVideo(context, RESTORE_DELAY_MS);
 			await openStage(page, context);
 			await page.keyboard.press('ArrowRight');
 			const presenter = await openPresenter(page);
 			await expect(presenter.getByTestId('at')).toHaveText('1');
+			// 다시 불러오기 전의 기록(앞 문서의 video-time 1.0, 발표자 창의 첫 연결됨)이 다 온 뒤에 경계를 잡는다. 늦게 온 앞 기록을
+			// 다시 불러온 문서의 기록으로 읽지 않는다
+			await markArrived(marks, 0, page, 'video-time', '1.0');
+			await markArrived(marks, 0, presenter, 'link', '연결됨');
 
 			const from = marks.length;
 			await page.reload();
 			const connected = await relinked(marks, from, presenter);
 			await expect(page.getByTestId('video-time')).toHaveText('1.0');
-			const restored = marksOf(marks, from, page, 'video-time').find((m) => m.text === '1.0');
-			if (restored === undefined) throw new Error('다시 불러온 발표 화면이 video-time 1.0 을 적지 않았다');
+			// 표식의 기록은 화면의 글보다 늦게 올 수 있으므로 그 기록이 오기를 기다린다
+			const restored = await markArrived(marks, from, page, 'video-time', '1.0');
 			// 발표자 보기가 다시 이어져 자리를 받은 때는 발표 화면의 영상이 그 자리를 그린 뒤다
 			expect(connected.t, `연결됨 ${connected.t}, video-time 1.0 ${restored.t}`).toBeGreaterThanOrEqual(restored.t);
-			const presenterAt = marksOf(marks, from, presenter, 'at').filter((m) => m.t >= connected.t);
-			expect(presenterAt.map((m) => m.text).every((text) => text === '1')).toBe(true);
+			// 다시 이은 뒤 받은 상태가 하나 이상 있고, 모두 연결된 자리 1 이다. at 의 글은 같은 1 이면 다시 적히지 않아
+			// 받지 못해도 빈 기록이 되므로 받을 때마다 남는 수신 기록으로 본다. 그 기록이 오기를 먼저 기다린다
+			await expect.poll(() => receivedAfter(marks, connected).length, LINK_WAIT).toBeGreaterThan(0);
+			const received = receivedAfter(marks, connected);
+			expect(received.length, `다시 이은 뒤의 수신 기록: ${JSON.stringify(received)}`).toBeGreaterThan(0);
+			expect(received).toEqual(received.map(() => '연결됨 1'));
 			await expectVideoColor(page, STOP_COLORS[1]);
 		});
 

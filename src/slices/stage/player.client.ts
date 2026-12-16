@@ -1,10 +1,22 @@
 import { stageMotions, type Motions } from './animations.client.ts';
-import { BootRejected, type Boot } from './boot.model.ts';
+import { BootRejected, EmbedMode, type Boot, type PlayerMode } from './boot.model.ts';
 import { readBoot } from './boot.wire.ts';
+import { createCaptureWindow, installDeckWindow, type DeckWindow } from './capture.client.ts';
 import type { FontTimeout } from './deck.values.ts';
 import type { LoadSeq } from './scene-input.values.ts';
-import { DeckMessage, DeckRejected, DeckReplyTarget, KeyPress, NoTheme, ThemeChange } from './deck.model.ts';
-import { createDeckPlayer, type Job } from './deck-player.client.ts';
+import {
+	DeckMessage,
+	DeckRejected,
+	DeckReplyTarget,
+	KeyPress,
+	NoTheme,
+	ThemeChange,
+	ThemeFiles,
+	ThemeLibrary,
+	ThemeOutcome,
+	type ThemeNotice
+} from './deck.model.ts';
+import { createDeckPlayer, type DeckPlayer } from './deck-player.client.ts';
 import { documentEffects, type StageEffects } from './effects.client.ts';
 import { Load, LoadRejected, ReplyTarget } from './load.model.ts';
 import {
@@ -13,19 +25,38 @@ import {
 	errorMessage,
 	failedJson,
 	mountedJson,
+	noticeJson,
 	readHubMessage,
 	rejectionMessage,
 	sceneInputJson,
 	type PlayerReplyJson
 } from './message.wire.ts';
 import { createStageFrame, mountSceneModule, type MountedSceneModule, type StageFrame } from './mount.client.ts';
-import { answerSettle, discardFrame, prepareScene, removePlaced, sameSceneOrThrow, settleOn, type Placed, type Prepared } from './place.client.ts';
+import type { Job } from './move-drawing.client.ts';
+import {
+	answerSettle,
+	detachLinks,
+	discardFrame,
+	importScene,
+	prepareScene,
+	removePlaced,
+	sameSceneOrThrow,
+	settleOn,
+	styleScene,
+	type Placed,
+	type Prepared
+} from './place.client.ts';
+import { documentFullscreen, type Fullscreen } from './fullscreen.client.ts';
+import { createDeckDocument } from './present.client.ts';
 import { createReadiness } from './ready.client.ts';
-import type { Ease, ExpandDeck, KeyCommand, MoveProgress, PlaybackInitial, PlaybackStep } from './ports.ts';
-import { dropThemeFonts, themeFontLoaded } from './theme.client.ts';
+import type { Ease, ExpandDeck, KeyCommand, LinkSource, MoveProgress, PlaybackInitial, PlaybackStep, RememberPlace } from './ports.ts';
+import { createThemeStyles, dropThemeFonts, themeFontLoaded, type PreparedTheme } from './theme.client.ts';
 
-// 플레이어. 부모 창(허브 화면)이 보낸 메시지를 받아 번호를 보고 load 길과 덱 길로 나눈다.
-// load 는 장면 하나를 테마 없이 이 파일에서 올린다. deck·key·theme 은 덱 길(deck-player.client.ts)이 재생에 넣어 그린다.
+// 플레이어. 문서의 모드(부트 값)가 embed 면 부모 창(허브 화면)이 보낸 메시지를 받아 번호를 보고 load 길과 덱 길로 나눈다.
+// present·capture 면 부모 창의 메시지를 듣지도 답하지도 않고, 부트 값의 덱으로 시작한다(present.client.ts). 덱과 이동에 생긴 일은
+// 어느 모드에서나 캡처 창구(capture.client.ts)에 알린다.
+// load 는 장면 하나를 이 파일에서 올린다. load 가 테마를 실었으면 덱 길과 같은 테마 장치(theme.client.ts)로 그 테마를 읽어 두고
+// 장면을 올리는 순간에 바꿔 걸며, 싣지 않았으면 테마 없이 올린다. deck·key·theme 은 덱 길(deck-player.client.ts)이 재생에 넣어 그린다.
 // 일의 번호와 그만두기(begin), 준비됨(settle)은 이 파일이 가지고 덱 길에 넘긴다. 장면 청크를 부르는 계산한 import() 는 이 파일의
 // startPlayer 한 곳에만 있고, 두 길은 그것을 importChunk 로 받는다.
 // 가장 큰 seq 의 메시지만 화면에 올리고, 늦게 끝난 앞 일의 결과와 답은 버린다. 닫은 뒤에는 아무것도 올리지 않고 답하지 않는다.
@@ -51,7 +82,7 @@ export type PlayerPorts = {
 	expandDeck: ExpandDeck;
 	/** 정지 자리로 가는 움직임의 진행도 */
 	moveProgress: MoveProgress;
-	/** 전환의 이징. 전환을 그릴 때 쓴다 */
+	/** 전환의 이징. 구간을 넘는 이동의 프레임마다 전환의 t 를 그 전환의 이징 이름으로 굽힌다 */
 	ease: Ease;
 	/** 펴 놓은 덱과 처음 자리로 재생의 처음 상태를 만든다 */
 	initialPlayback: PlaybackInitial;
@@ -77,12 +108,31 @@ export type PlayerOptions = PlayerPorts & {
 	effects: StageEffects;
 	/** 테마 글꼴을 기다리는 한도(부트 값) */
 	fontTimeout: FontTimeout;
+	/** 문서의 모드(부트 값) */
+	mode: PlayerMode;
+	/** 문서를 전체화면에 넣고 빼는 길. 발표 문서만 쓴다 */
+	fullscreen: Fullscreen;
 	/** 무대 뿌리 안의 CSS 움직임 */
 	motions(root: HTMLElement): Motions;
 };
 
-export function createPlayer(o: PlayerOptions): { close(): void } {
+/** 띄운 플레이어 */
+export type Player = {
+	close(): void;
+	/** 문서의 창에 두는 캡처 창구 */
+	readonly deck: DeckWindow;
+	/** 발표 주소의 해시와 발표자 보기를 잇는 쪽에 내는 면 */
+	readonly linkSource: LinkSource;
+	/**
+	 * 배선이 해시의 자리(없으면 null)와 해시에 자리를 적는 함수를 넘겨 시작한다. 발표 문서는 그 자리에서 부트 값의 덱을 열고
+	 * 캡처 문서는 첫 자리에서 연다. embed 문서는 할 일이 없다(부모 창의 메시지를 기다린다)
+	 */
+	start(initialAt: number | null, remember: RememberPlace): void;
+};
+
+export function createPlayer(o: PlayerOptions): Player {
 	const doc = o.root.ownerDocument;
+	const embedded = o.mode instanceof EmbedMode;
 	let latest: LoadSeq | null = null;
 	/** load 가 올린 장면 */
 	let shown: Placed | null = null;
@@ -92,7 +142,10 @@ export function createPlayer(o: PlayerOptions): { close(): void } {
 	let moves = 0;
 	const readiness = createReadiness(o.effects);
 
-	const reply = (message: PlayerReplyJson): void => o.win.parent.postMessage(message, o.win.location.origin);
+	// 답은 허브 화면(부모 창)에만 보낸다. 발표·캡처 문서는 혼자 선 문서라 답할 곳이 없고, 같은 일을 watch 로 안다
+	const reply = (message: PlayerReplyJson): void => {
+		if (embedded) o.win.parent.postMessage(message, o.win.location.origin);
+	};
 	/** 새 일을 시작한다. 앞 일을 그만두게 하고(앞 이동의 settle 도 취소한다) 새 일의 신호와 이동 번호를 돌려준다 */
 	const begin = (): Job => {
 		work.abort();
@@ -107,7 +160,28 @@ export function createPlayer(o: PlayerOptions): { close(): void } {
 		shown = null;
 		removePlaced(last);
 	};
-	const decks = createDeckPlayer({
+	// 캡처 창구는 덱 길에 건너뛰기를 시키고, 덱 길은 덱과 이동에 생긴 일을 창구에 알린다
+	const capture = createCaptureWindow({
+		stops: () => decks.position()?.total ?? 0,
+		seek: (at) => decks.seek(at)
+	});
+	// 모드마다 다른 행동(시작, 해시, 키, 오류 화면). 덱 길이 알리는 일을 먼저 받고 캡처 창구에 넘긴다
+	const page = createDeckDocument({
+		root: o.root,
+		mode: o.mode,
+		effects: o.effects,
+		fullscreen: o.fullscreen,
+		decks: {
+			open: (message, outside) => decks.open(message, outside),
+			key: (press) => decks.key(press),
+			next: () => decks.next(),
+			prev: () => decks.prev(),
+			seek: (at) => decks.seek(at),
+			position: () => decks.position()
+		},
+		capture: capture.watch
+	});
+	const decks: DeckPlayer = createDeckPlayer({
 		root: o.root,
 		view: o.win,
 		resolver: o.resolver,
@@ -120,12 +194,16 @@ export function createPlayer(o: PlayerOptions): { close(): void } {
 		motions: (root) => o.motions(root),
 		expandDeck: o.expandDeck,
 		moveProgress: o.moveProgress,
+		ease: o.ease,
 		initialPlayback: o.initialPlayback,
 		stepPlayback: o.stepPlayback,
 		keyCommand: o.keyCommand,
+		sceneMode: page.sceneMode,
+		advances: page.advances,
 		readiness,
 		begin,
 		reply,
+		watch: page.watch,
 		release
 	});
 	const place = { doc, importChunk: (url: string) => o.importChunk(url), styleLoaded: (link: HTMLLinkElement) => o.styleLoaded(link) };
@@ -142,35 +220,90 @@ export function createPlayer(o: PlayerOptions): { close(): void } {
 		}
 	};
 
+	// load 의 테마를 거는 장치. 덱 길과 같은 것(theme.client.ts)을 같은 손(스타일·글꼴 받기, 한도 타이머)으로 띄운다
+	const loadThemes = createThemeStyles({
+		doc,
+		styleLoaded: (link) => o.styleLoaded(link),
+		fontLoaded: (link, url) => o.fontLoaded(link, url),
+		dropFonts: (link, urls) => o.dropFonts(link, urls),
+		after: (ms, done) => o.effects.after(ms, done),
+		fontTimeout: o.fontTimeout
+	});
+
 	/**
-	 * load 의 장면 하나를 테마 없이 올리고 그 일의 답을 보낸다. 장면의 준비 약속만 기다린다(덱의 이동이 아니라 프레임·글꼴을 기다리지
-	 * 않고 움직임도 맞추지 않는다). 같은 장면이어도 앞의 것을 destroy 하고 새 청크로 다시 mount 한다. 그만둔 일이면 올리지 않고 답하지
-	 * 않는다
+	 * load 의 장면 하나를 올리고 그 일의 답을 보낸다. load 가 테마를 실었으면 장면 청크를 불러온 뒤, 장면 스타일을 걸기 전에 덱 길과 같은
+	 * 차례로 그 테마를 정한다(테마 스타일을 한도까지, 글꼴을 한도까지 기다린다). 새 테마의 스타일은 효력 없이 읽어 두고, 앞 장면을 거두고 새
+	 * 장면을 올리는 그 동기 구간에서 바꾼다(arm 이 돌려준 함수. 바꿀 수 있는지는 앞 장면을 거두기 전에 본다). 그래서 장면을 올리기 전까지 문서에서 효력이 있는 테마 스타일은 그리던 장면의 것 그대로이고,
+	 * 올리지 못하고 끝나면(장면 스타일을 읽지 못함, 더 새 일, 닫기) 읽어 둔 것만 거둔다(discard). 테마 CSS 를 읽지 못하거나 한도 안에
+	 * 읽히지 않으면 테마 없이 올리고(덱 길은 한도에 걸리면 그 이동이 실패한다. 미리보기는 테마 때문에 비지 않게 한다), 받지 못한 테마·글꼴은
+	 * 덱 길처럼 끝 답(mounted·failed) 바로 앞에 알린다. 테마를 걸다 던지면(스타일을 문서에 걸지 못함, 한도에 걸린 글꼴을 떼지 못함)
+	 * 올리지 않고 그 까닭으로 failed 를 보낸다. 그 밖에는 장면의 준비 약속만 기다린다(덱의 이동이 아니라 프레임·문서의 글꼴을 기다리지
+	 * 않고 움직임도 맞추지 않는다). 같은 장면이어도 앞의 것을 destroy 하고 새 청크로 다시 mount 한다. 그만둔 일이면 올리지 않고 답하지 않는다
 	 */
 	const showLoad = async (load: Load, job: Job): Promise<void> => {
 		const { signal } = job;
 		const target = load.target();
 		let placed: Placed | null = null;
+		let theme: PreparedTheme | null = null;
+		let notices: readonly ThemeNotice[] = [];
+		const answer = (message: PlayerReplyJson): void => {
+			for (const notice of notices) reply(noticeJson(load.seq, notice));
+			reply(message);
+		};
 		try {
-			const prepared = await prepareScene(place, load.scene, signal);
-			if (prepared === null) return;
-			// 앞 장면(load 의 장면, 덱의 구간)을 거두고 올린다
+			let prepared: Prepared | null;
+			if (load.theme instanceof ThemeFiles) {
+				// 차례: 장면 청크(문서를 바꾸지 않는다) → 테마(효력 없이 읽어 둔다) → 장면 스타일. 청크를 불러오지 못한 load 는 테마를 읽지도
+				// 않고, 테마를 기다리는 동안에는 새 장면의 스타일이 문서에 걸리지 않는다
+				const module = await importScene(place, load.scene, signal);
+				// 불러온 차례와 이 차례 사이에 그 일을 그만뒀을 수 있다. 그만뒀으면 테마를 읽지 않는다
+				if (module === null || signal.aborted) return;
+				theme = await loadThemes.prepare(load.theme.name, new ThemeLibrary([load.theme]), signal);
+				// 테마가 정해진 때 알림을 잡아 둔다. 뒤에서 장면 스타일을 읽지 못해도 그 failed 바로 앞에 알린다
+				notices = theme.outcome.notices;
+				if (signal.aborted) {
+					theme.discard();
+					return;
+				}
+				prepared = await styleScene(place, load.scene, module, signal);
+			} else {
+				// 테마가 없으면 청크와 장면 스타일을 한 번에 불러온다(덱의 구간과 같은 차례)
+				prepared = await prepareScene(place, load.scene, signal);
+			}
+			const outcome = theme === null ? new ThemeOutcome(new NoTheme(), []) : theme.outcome;
+			if (prepared === null) {
+				theme?.discard();
+				return;
+			}
+			// 스타일을 다 읽은 차례와 이 차례 사이에 그 일을 그만뒀을 수 있다. 이미 그만둔 신호에 건 처리는 불리지 않으므로 여기서 뗀다
+			if (signal.aborted) {
+				detachLinks(prepared.links);
+				theme?.discard();
+				return;
+			}
+			// 읽어 둔 테마로 바꿀 수 있는지 앞 장면을 거두기 전에 본다. 바꿀 수 없으면(던지면) 붙인 장면 스타일을 떼고 던진다. 그리던 장면과
+			// 그 테마는 그대로 두고, 읽어 둔 테마는 아래 catch 가 거둔 뒤 failed 로 답한다
+			const reveal = armOrDetach(theme, prepared);
+			// 앞 장면(load 의 장면, 덱의 구간)을 거두고, 읽어 둔 테마로 바꾼 뒤 올린다. 이 구간에는 기다림이 없다
 			release();
 			decks.clear();
-			const frame = createStageFrame(o.root, o.win, load.input.canvas, new NoTheme());
+			reveal();
+			const frame = createStageFrame(o.root, o.win, load.input.canvas, outcome.theme);
 			const mine: Placed = { mounted: mountOrRemove(frame, prepared, load), frame, links: prepared.links };
 			placed = mine;
 			shown = mine;
 			const result = await settleOn(Promise.resolve(mine.mounted.ready));
 			if (signal.aborted) return;
 			// 준비 약속이 거절되면 이 일이 올린 장면을 거둔다. 더 새 일이 이미 갈아 끼웠거나 닫았으면 할 일이 없다
-			answerSettle(result, reply, mountedJson(target), (text) => failedJson(target, text), () => {
+			answerSettle(result, answer, mountedJson(target), (text) => failedJson(target, text), () => {
 				if (shown === mine) release();
 			});
 		} catch (error) {
+			// 읽어 두고 올리지 못한 테마 스타일을 거둔다(이미 바꿨으면 할 일이 없다). 그리던 장면의 테마 스타일은 건드리지 않았다
+			theme?.discard();
 			// 이 일이 올린 것은 거둔다. 더 새 일이 이미 갈아 끼웠거나 닫았으면 할 일이 없다
 			if (placed !== null && shown === placed) release();
-			if (!signal.aborted) reply(failedJson(target, errorMessage(error)));
+			if (!signal.aborted) answer(failedJson(target, errorMessage(error)));
 		}
 	};
 
@@ -222,33 +355,53 @@ export function createPlayer(o: PlayerOptions): { close(): void } {
 		decks.fit();
 	};
 
-	o.win.addEventListener('message', onMessage);
+	// 부모 창의 메시지는 embed 문서만 듣는다
+	if (embedded) o.win.addEventListener('message', onMessage);
 	o.win.addEventListener('resize', onResize);
 	return {
 		close: () => {
 			work.abort();
 			readiness.close();
+			page.close();
 			decks.forget();
 			o.win.removeEventListener('message', onMessage);
 			o.win.removeEventListener('resize', onResize);
 			decks.clear();
 			release();
-		}
+			loadThemes.close();
+		},
+		deck: capture.window,
+		linkSource: page.linkSource,
+		start: (initialAt, remember) => page.start(initialAt, remember)
 	};
 }
 
 /**
  * 문서의 부트 값(<script type="application/json" id="ph-boot">). 없으면 embed 와 글꼴 한도 15초다.
- * 틀린 부트 값은 허브 서버(작업 6)나 시험이 넣은 값의 결함이라 던진다. 기본값으로 가면 present·capture 를 뜻한 문서가
+ * 틀린 부트 값은 허브 서버(발표 주소의 문서를 내는 쪽)나 시험이 넣은 값의 결함이라 던진다. 기본값으로 가면 present·capture 를 뜻한 문서가
  * embed 로 떠서 결함이 숨기 때문이다. 플레이어는 시작하지 않고, 까닭은 문서의 콘솔에 남는다.
  */
 export function documentBoot(doc: Document): Boot {
 	const script = doc.querySelector('script#ph-boot[type="application/json"]');
-	const read = readBoot(script === null ? null : (script.textContent ?? ''));
+	// 발표·캡처 문서의 장면·테마 주소는 문서와 출처가 같은지 문서 주소로 본다
+	const read = readBoot(script === null ? null : (script.textContent ?? ''), doc.URL);
 	if (read instanceof BootRejected) {
 		throw new Error(`부트 값(#ph-boot)의 칸이 맞지 않다: ${read.fields.map((f) => f.text).join(', ')}`);
 	}
 	return read;
+}
+
+/**
+ * 읽어 둔 테마에 효력을 줄 채비를 보고 바꾸는 함수를 돌려준다(테마가 없으면 할 일이 없다). 앞 장면을 거두기 전에 부른다. 채비를 보다 던지면
+ * 붙여 둔 장면 스타일(prepared.links)을 떼고 던진다
+ */
+function armOrDetach(theme: PreparedTheme | null, prepared: Prepared): () => void {
+	try {
+		return theme === null ? () => {} : theme.arm();
+	} catch (error) {
+		detachLinks(prepared.links);
+		throw error;
+	}
 }
 
 /** 문서에 건 스타일이 읽히기를 기다린다 */
@@ -264,12 +417,18 @@ function linkLoaded(link: HTMLLinkElement): Promise<void> {
 
 /**
  * 플레이어 문서의 진입점이 부른다. 장면 청크는 이 한 곳의 import() 로 불러온다. 부트 값을 읽고(틀리면 던진다), 창과 문서로
- * 효과 묶음(시계, 타이머, 프레임, 가시성, 글꼴 준비)을 만들어 넘긴다. 테마 글꼴은 문서의 글꼴 목록으로 기다린다.
- * ports 는 배선이 넘긴 timeline·playback 의 함수와 매체 해석기(media)다. 8a 에서 행동을 갖는 모드는 embed 하나이고, 모드는 읽어 두기만 한다.
+ * 효과 묶음(시계, 타이머, 프레임, 가시성, 글꼴 준비)을 만들어 넘긴다. 테마 글꼴은 문서의 글꼴 목록으로 기다린다(효력을 막아 읽어 둔 스타일의 글꼴은 theme.client.ts 가 문서 밖에서 받는다).
+ * ports 는 배선이 넘긴 timeline·playback 의 함수와 매체 해석기(media)다. 캡처 창구(window.__deck)는 모드와 상관없이 창에 둔다.
+ * 돌려준 linkSource 를 배선이 presenter-link 에 넘기고, 그것이 읽은 해시의 자리와 해시에 적는 함수로 start 를 부른다. 발표·캡처
+ * 문서는 start 에서 부트 값의 덱을 열고, embed 문서는 부모 창의 메시지를 기다린다.
  */
-export function startPlayer(root: HTMLElement, win: Window, ports: PlayerPorts & { media: (ref: string) => string }): void {
+export function startPlayer(
+	root: HTMLElement,
+	win: Window,
+	ports: PlayerPorts & { media: (ref: string) => string }
+): Pick<Player, 'linkSource' | 'start'> {
 	const boot = documentBoot(root.ownerDocument);
-	createPlayer({
+	const player = createPlayer({
 		root,
 		win,
 		resolver: ports.media,
@@ -285,6 +444,10 @@ export function startPlayer(root: HTMLElement, win: Window, ports: PlayerPorts &
 		dropFonts: dropThemeFonts,
 		effects: documentEffects(win, root.ownerDocument),
 		fontTimeout: boot.fontTimeout,
+		mode: boot.mode,
+		fullscreen: documentFullscreen(root.ownerDocument),
 		motions: stageMotions
 	});
+	installDeckWindow(win, player.deck);
+	return { linkSource: player.linkSource, start: player.start };
 }

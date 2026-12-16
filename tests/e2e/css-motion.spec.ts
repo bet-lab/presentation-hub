@@ -12,8 +12,10 @@ import { differingPixels } from '../helpers/png.ts';
 // 다시 올리지 않는다. 바늘은 4초에 한 바퀴 도는 @keyframes, 상자는 호버하면 30초에 걸쳐 90도 도는 transition 이다. 조각은 1.5초에
 // 한 번 내려오고 끝난 뒤 효과를 남기지 않는 @keyframes 라, 끝나거나 끝을 넘는 시각에 멈춰 세우면 문서의 움직임 목록에서 빠진다.
 // once 덱은 같은 꼴의 덱을 이 시험만 쓰는 css-once 장면으로 짓는다. 막대는 1.5초에 한 번 오르고 끝 상태에 머무는 @keyframes 다.
+// late 덱은 이 시험만 쓰는 late-paint 장면 하나에 멈춤점 하나(0.5, 800ms)다. 첫 update 의 약속이 문서에 late-paint 사건이 올 때까지
+// 끝나지 않는 장면이라, 같은 자리로 거듭 건너뛸 때 끝나지 않은 그리기가 남는다. 이 덱은 캡처 창구(window.__deck)가 있는 발표 주소로 연다.
 
-const deckJson = (id: string, scene: string, beats: { at: number }[]): string =>
+const deckJson = (id: string, scene: string, beats: { at: number; dur?: number; ease?: string }[]): string =>
 	`${JSON.stringify(
 		{
 			v: 1,
@@ -42,6 +44,12 @@ async function openAt(page: Page, hub: Hub, deck: string, at: number): Promise<F
 	const frame = await (await stage(page).elementHandle())?.contentFrame();
 	if (frame === null || frame === undefined) throw new Error('플레이어 iframe 의 문서를 찾지 못했다');
 	return frame;
+}
+
+/** late 덱의 발표 주소를 둘째 자리(1)에서 열고 준비될 때까지 기다린다. 장면은 올리기만 했고 아직 update 를 받지 않았다 */
+async function presentLate(page: Page, hub: Hub): Promise<void> {
+	await page.goto(`${hub.url}/decks/late/present#s=${'0123456789abcdef'.repeat(2)}&at=1`);
+	await page.evaluate(() => window.__deck.ready());
 }
 
 /** 덮개에 키 하나를 보내고 그 자리의 stop 이 올 때까지 기다린다. 덮개에는 초점만 준다(포인터를 옮기지 않는다) */
@@ -104,8 +112,10 @@ test.describe('기준 화면의 CSS 움직임', () => {
 		const content = await copyFixtureContent();
 		cleanup = content.cleanup;
 		await addFixtureScene(content.root, 'extra-scenes/css-once');
+		await addFixtureScene(content.root, 'extra-scenes/late-paint');
 		await writeDeck(content.root, 'motion', deckJson('motion', 'css-motion', [{ at: 0.25 }, { at: 0.5 }, { at: 1 }]));
 		await writeDeck(content.root, 'once', deckJson('once', 'css-once', [{ at: 0.25 }, { at: 0.5 }, { at: 1 }]));
+		await writeDeck(content.root, 'late', deckJson('late', 'late-paint', [{ at: 0.5, dur: 800, ease: 'linear' }]));
 		hub = await startHub({ content: content.root, env: { HUB_TEST_PAGES: '1' } });
 	});
 
@@ -248,53 +258,76 @@ test.describe('기준 화면의 CSS 움직임', () => {
 		expect(arrived).toMatchObject({ kind: 'CSSAnimation', name: expect.stringContaining('rise'), playState: 'finished' });
 		expect(arrived?.currentTime ?? 0).toBeGreaterThanOrEqual(2000);
 	});
+
+	test('같은 자리로 거듭 건너뛴 구간에서 가장 새 그리기보다 늦게 끝난 그리기가 건 애니메이션도, 준비됐을 때 기준 시각에 멈춰 있다', async ({ page }) => {
+		await presentLate(page, hub);
+		await page.addStyleTag({
+			content: '@keyframes late-paint { from { translate: 0 } to { translate: 500px } } .painted { animation: late-paint 1s infinite linear }'
+		});
+		const seen = await page.evaluate(async () => {
+			const frame = (): Promise<void> => new Promise((resolve) => requestAnimationFrame(() => resolve()));
+			const late = (): { playState: string; currentTime: unknown } | null => {
+				const found = document.getAnimations().find((a) => a instanceof CSSAnimation && a.animationName === 'late-paint');
+				return found === undefined ? null : { playState: found.playState, currentTime: found.currentTime };
+			};
+			// 자리 0 으로 건너뛰어 그리기 시작하고(그 약속은 아직 끝나지 않는다), 다음 키로 앞으로 가기 시작한 뒤 첫 프레임 전에 다시
+			// 자리 0 으로 건너뛴다. 출발 프레임이 같은 입력으로 다시 그린 것은 바로 끝나, 이 이동이 움직임을 멈춘다
+			await window.__deck.seek(0);
+			for (const type of ['keydown', 'keyup']) {
+				document.dispatchEvent(new KeyboardEvent(type, { key: 'ArrowRight', code: 'ArrowRight', bubbles: true, cancelable: true }));
+			}
+			await window.__deck.seek(0);
+			await frame();
+			await frame();
+			// 한 번 더 건너뛴 뒤 처음의 그리기를 끝낸다. 그 그리기가 글을 바꾸고 애니메이션을 건다
+			await window.__deck.seek(0);
+			const ready = window.__deck.ready();
+			document.dispatchEvent(new Event('late-paint'));
+			await ready;
+			const text = document.querySelector('.ph-stage:not([inert]) p.late')?.textContent ?? null;
+			const arrived = late();
+			await frame();
+			await frame();
+			return { text, arrived, stayed: late() };
+		});
+		expect(seen).toEqual({ text: '0', arrived: { playState: 'paused', currentTime: 0 }, stayed: { playState: 'paused', currentTime: 0 } });
+	});
+
+	test('움직임을 멈춘 구간으로 끝나지 않은 그리기가 남은 채 한 번 더 건너뛴 뒤 앞으로 가도, 그 사이에 시작된 transition 을 끝내지 않는다', async ({ page }) => {
+		await presentLate(page, hub);
+		const seen = await page.evaluate(async () => {
+			const frame = (): Promise<void> => new Promise((resolve) => requestAnimationFrame(() => resolve()));
+			const next = (): void => {
+				for (const type of ['keydown', 'keyup']) {
+					document.dispatchEvent(new KeyboardEvent(type, { key: 'ArrowRight', code: 'ArrowRight', bubbles: true, cancelable: true }));
+				}
+			};
+			await window.__deck.seek(0);
+			next();
+			await window.__deck.seek(0);
+			await frame();
+			await frame();
+			// 처음의 그리기가 남은 채 한 번 더 건너뛴다. 움직임은 이미 이 자리의 기준 시각에 멈춰 있다
+			await window.__deck.seek(0);
+			await frame();
+			await frame();
+			const p = document.querySelector('.ph-stage:not([inert]) p.late');
+			if (!(p instanceof HTMLElement)) return null;
+			const fading = (): string | null => p.getAnimations().find((a) => a instanceof CSSTransition)?.playState ?? null;
+			p.style.transition = 'opacity 10s linear';
+			const from = getComputedStyle(p).opacity;
+			p.style.opacity = '0.2';
+			const started = { from, opacity: Number(getComputedStyle(p).opacity), state: fading() };
+			// 다음 키: 출발 프레임이 멈춰 둔 시각에서 흐르게 한다. 다시 맞추면 전환이 끝 상태로 넘어간다
+			next();
+			await frame();
+			return { started, state: fading(), opacity: Number(getComputedStyle(p).opacity) };
+		});
+		expect(seen?.started).toMatchObject({ from: '1', state: 'running' });
+		expect(seen?.state).toBe('running');
+		expect(seen?.opacity).toBeGreaterThan(0.9);
+	});
 });
 
-test.describe('Svelte 전환 지시자', () => {
-	let hub: Hub;
-	let cleanup: () => Promise<void>;
-
-	test.beforeAll(async () => {
-		// 지시자 장면은 공용 시험용 내용에 두지 않고 이 사본에만 넣는다
-		const content = await copyFixtureContent();
-		cleanup = content.cleanup;
-		await addFixtureScene(content.root, 'extra-scenes/svelte-transition');
-		await writeDeck(content.root, 'directive', deckJson('directive', 'svelte-transition', [{ at: 0.5 }, { at: 1 }]));
-		hub = await startHub({ content: content.root, env: { HUB_TEST_PAGES: '1' } });
-	});
-
-	test.afterAll(async () => {
-		await hub?.close();
-		await cleanup?.();
-	});
-
-	test('svelte-transition 장면의 transition:fade 가 getAnimations 에 잡히는지 기록한다', { tag: '@observe' }, async ({ page }) => {
-		const frame = await openAt(page, hub, 'directive', 0);
-		const read = (): Promise<(Seen & { target: string | null })[]> =>
-			frame.evaluate(() =>
-				document.getAnimations().map((a) => ({
-					kind: a.constructor.name,
-					name: a instanceof CSSAnimation ? a.animationName : '',
-					playState: a.playState,
-					currentTime: typeof a.currentTime === 'number' ? a.currentTime : null,
-					target:
-						a.effect instanceof KeyframeEffect && a.effect.target instanceof HTMLElement
-							? (a.effect.target.dataset.motion ?? a.effect.target.tagName)
-							: null
-				}))
-			);
-		const before = await read();
-		// 진행도가 끝(1)이 되어 글이 생긴다(들어오는 전환)
-		await press(page, 'End', 2);
-		await expect(frame.locator('[data-motion="fade"]')).toHaveCount(1);
-		const intro = await read();
-		// 진행도가 0 이 되어 글이 사라진다(나가는 전환이 도는 동안 요소가 남는다)
-		await press(page, 'Home', 0);
-		const outro = await read();
-		const outroElements = await frame.locator('[data-motion="fade"]').count();
-		const record = { before, intro, outro, outroElements };
-		test.info().annotations.push({ type: 'svelte-transition', description: JSON.stringify(record) });
-		console.log(`[${test.info().project.name}] svelte transition:fade ${JSON.stringify(record)}`);
-		expect(before).toEqual([]);
-	});
-});
+// Svelte 의 전환·움직임 지시자(transition:·in:·out:·animate:)는 세대 빌드가 forbidden-api 로 거절하므로 무대에 오르지 않는다.
+// 거절은 tests/integration/build-rejections.test.ts 의 「장면 정적 검사」가 tests/fixtures/bad-scenes/forbidden-svelte-transition 으로 본다.

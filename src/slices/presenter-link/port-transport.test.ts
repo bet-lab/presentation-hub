@@ -37,7 +37,10 @@ function fakeWindow(hash = ''): FakeWindow {
 		location: { href: `file:///deck/index.html${hash}`, hash },
 		history: {
 			replaceState: (_data, _unused, url) => {
-				win.location.hash = url;
+				// 브라우저처럼 문서 주소로 푼다
+				const resolved = new URL(url, win.location.href);
+				win.location.hash = resolved.hash;
+				win.location.href = resolved.href;
 			}
 		},
 		offers: 0,

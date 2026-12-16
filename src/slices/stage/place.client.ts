@@ -8,7 +8,8 @@ import { SettleCancelled, SettleFailed, SettleTimedOut, Settled, type SettleResu
 import { canvasesIn, loseWebGLContexts } from './webgl.client.ts';
 
 // 장면 하나를 무대에 놓는 일의 조각. load 길과 덱 길이 함께 쓴다.
-// 청크를 불러 장면 id 를 보고 장면 스타일을 걸어 다 읽히기를 기다린다(prepareScene), 놓은 장면을 거둔다(removePlaced. 올라오지
+// 청크를 불러 장면 id 를 보고 장면 스타일을 걸어 다 읽히기를 기다린다(prepareScene. 테마를 실은 load 는 그 사이에 테마를 정하려고
+// importScene 과 styleScene 으로 나눠 부른다), 놓은 장면을 거둔다(removePlaced. 올라오지
 // 못한 장면의 틀은 discardFrame), 준비됨(settle)의 결과로 답한다(answerSettle). 장면을 내리는 길은 이 둘뿐이고, 둘 다 그 틀 안
 // 캔버스의 WebGL 컨텍스트를 놓는다.
 
@@ -72,18 +73,15 @@ const attachStyles = async (o: PlaceOptions, scene: SceneChunks, signal: AbortSi
 	}
 };
 
-/**
- * 장면 청크를 불러 장면 id 를 보고 스타일을 걸어 기다린다. scene.id 는 스타일을 걸기 전과 기다린 뒤에 본다(mount 바로 앞에서 한 번 더
- * 보는 것은 부른 쪽이다). 그 일을 그만두었으면 건 스타일을 떼고 null 을 돌려준다. 불러오지 못하거나 장면이 다르면 던진다(건 스타일은
- * 뗀다)
- */
-export async function prepareScene(o: PlaceOptions, scene: SceneChunks, signal: AbortSignal): Promise<Prepared | null> {
-	const module = readSceneModule(await o.importChunk(scene.js.href));
-	if (signal.aborted) return null;
+/** 불러온 청크를 장면 모듈로 읽어 장면 id 를 본다. 모듈이 아니거나 장면이 다르면 던진다 */
+const checkedModule = (module: SceneModule | null, scene: SceneChunks): SceneModule => {
 	if (module === null) throw new Error('장면 청크가 mount 와 configureMedia 함수를 내보내지 않는다');
 	sameSceneOrThrow(module, scene.name);
-	const links = await attachStyles(o, scene, signal);
-	if (links === null) return null;
+	return module;
+};
+
+/** 장면 스타일을 다 읽은 뒤: 그 일을 그만두었으면 건 스타일을 떼고 null 이다. 장면 id 를 다시 보고, 다르면 건 스타일을 떼고 던진다 */
+const styled = (module: SceneModule, scene: SceneChunks, links: HTMLLinkElement[], signal: AbortSignal): Prepared | null => {
 	if (signal.aborted) {
 		detachLinks(links);
 		return null;
@@ -95,6 +93,40 @@ export async function prepareScene(o: PlaceOptions, scene: SceneChunks, signal: 
 		throw error;
 	}
 	return { module, links };
+};
+
+/**
+ * 장면 청크를 불러 장면 id 를 보고 스타일을 걸어 기다린다. scene.id 는 청크를 불러온 그 차례(스타일을 걸기 바로 앞)와 스타일을 기다린
+ * 뒤에 본다(mount 바로 앞에서 한 번 더 보는 것은 부른 쪽이다). 그 일을 그만두었으면 건 스타일을 떼고 null 을 돌려준다. 불러오지 못하거나
+ * 장면이 다르면 던진다(건 스타일은 뗀다)
+ */
+export async function prepareScene(o: PlaceOptions, scene: SceneChunks, signal: AbortSignal): Promise<Prepared | null> {
+	const module = readSceneModule(await o.importChunk(scene.js.href));
+	if (signal.aborted) return null;
+	const checked = checkedModule(module, scene);
+	const links = await attachStyles(o, scene, signal);
+	return links === null ? null : styled(checked, scene, links, signal);
+}
+
+/**
+ * 장면 청크를 불러 장면 id 를 본다. 문서는 바꾸지 않는다. 그 일을 그만두었으면 null 이다. 불러오지 못하거나 장면이 다르면 던진다.
+ * 청크와 장면 스타일 사이에 다른 일(load 길의 테마)을 기다릴 때 prepareScene 대신 styleScene 과 함께 쓴다
+ */
+export async function importScene(o: PlaceOptions, scene: SceneChunks, signal: AbortSignal): Promise<SceneModule | null> {
+	const module = readSceneModule(await o.importChunk(scene.js.href));
+	if (signal.aborted) return null;
+	return checkedModule(module, scene);
+}
+
+/**
+ * importScene 으로 불러온 장면의 스타일을 걸어 다 읽히기를 기다린다. 그 사이 다른 일을 기다렸으므로 스타일을 걸기 바로 앞에서 장면 id 를
+ * 다시 보고, 기다린 뒤에도 본다. 그 일을 그만두었으면 건 스타일을 떼고 null 이다. 읽지 못하거나 장면이 다르면 건 스타일을 떼고 던진다
+ */
+export async function styleScene(o: PlaceOptions, scene: SceneChunks, module: SceneModule, signal: AbortSignal): Promise<Prepared | null> {
+	if (signal.aborted) return null;
+	sameSceneOrThrow(module, scene.name);
+	const links = await attachStyles(o, scene, signal);
+	return links === null ? null : styled(module, scene, links, signal);
 }
 
 /**

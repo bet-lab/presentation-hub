@@ -2,6 +2,18 @@ import { readFile, realpath, stat } from 'node:fs/promises';
 import { extname, isAbsolute, join, relative, sep } from 'node:path';
 import { generationsDir } from './builder.server.ts';
 import { GenerationId, InvalidGenerationId } from './generation.values.ts';
+import {
+	deckIsMissing,
+	missingDeckText,
+	noGenerationText,
+	playerBoot,
+	readOpenedDeck,
+	withBoot,
+	type BuiltGenerationJson,
+	type GenerationsJson,
+	type OpenedDeckJson,
+	type PlayerModeJson
+} from './generation.wire.ts';
 
 // 세대 폴더의 파일을 내준다. 세대 폴더 밖으로 나가는 경로, 없는 파일, 폴더는 모두 404 다.
 // 열려 있는 플레이어 문서가 앞 세대의 것일 수 있으므로 지금 세대가 아니어도 캐시에 있는 세대는 내준다.
@@ -43,6 +55,46 @@ const isInside = (dir: string, file: string): boolean => {
 	const rel = relative(dir, file);
 	return rel !== '' && rel !== '..' && !rel.startsWith(`..${sep}`) && !isAbsolute(rel);
 };
+
+const plainText = (status: number, text: string): Response =>
+	new Response(text, {
+		status,
+		headers: { 'content-type': 'text/plain; charset=utf-8', 'cache-control': 'no-store', 'x-content-type-options': 'nosniff' }
+	});
+
+/**
+ * 세대 하나의 플레이어 문서에 부트 값을 넣은 글. 덱을 열었으면 덱과 세대를, 열지 못했으면 덱 파일에서 찾은 것을 싣는다.
+ * 발표 주소와 캡처 화면이 같은 문서를 쓴다. opened 는 deck-catalog 의 openDeck 이 낸 JSON 이고, 꼴이 맞지 않으면 던진다
+ */
+export async function playerDocument(o: {
+	generation: BuiltGenerationJson;
+	mode: PlayerModeJson;
+	opened: OpenedDeckJson;
+}): Promise<string> {
+	const opened = readOpenedDeck(o.opened);
+	if (opened === null) throw new Error('덱을 연 결과의 꼴이 맞지 않다');
+	const { manifest, dir } = o.generation;
+	const html = await readFile(join(dir, manifest.player.html), 'utf8');
+	return withBoot(html, manifest.id, playerBoot(o.mode, o.generation, opened));
+}
+
+/**
+ * 발표 주소(/decks/<id>/present)의 답. 덱 id 꼴이 아니거나 덱 파일이 없으면 404, 아직 성공한 세대가 없으면 503 과 마지막
+ * 빌드의 거절을 적은 글이다. 그 밖에는 지금 세대의 플레이어 문서에 present 부트 값을 넣어 낸다(덱을 읽지 못했으면 그 까닭을 싣는다).
+ * 문서는 덱 파일에 따라 바뀌므로 저장해 두지 않게 한다
+ */
+export async function presentDocument(o: { generations: GenerationsJson; opened: OpenedDeckJson }): Promise<Response> {
+	const opened = readOpenedDeck(o.opened);
+	if (opened === null) throw new Error('덱을 연 결과의 꼴이 맞지 않다');
+	const missing = deckIsMissing(opened);
+	if (missing !== null) return plainText(404, missingDeckText(missing));
+	const generation = o.generations.generation;
+	if (generation === null) return plainText(503, noGenerationText(o.generations.lastBuild));
+	const html = await playerDocument({ generation, mode: 'present', opened });
+	return new Response(html, {
+		headers: { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store', 'x-content-type-options': 'nosniff' }
+	});
+}
 
 /** path 는 세대 폴더 기준의 상대 경로다(/ 로 나눈다). */
 export async function serveGenerationFile(cacheDir: string, generation: string, path: string): Promise<Response> {

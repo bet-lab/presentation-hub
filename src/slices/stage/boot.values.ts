@@ -1,0 +1,48 @@
+import { InvalidValue } from './scene-input.values.ts';
+
+// 부트 값에만 나오는 값. 서버가 발표·캡처 문서에 실은 세대와, 덱을 열지 못한 까닭의 칸이다.
+
+const GENERATION_ID = /^[0-9a-f]{16}$/;
+
+/** 플레이어 문서가 속한 세대의 id(16자리 16진수). 장면·테마 주소는 /g/<이 id>/ 아래다 */
+export class GenerationName {
+	declare private readonly nominal: void;
+	private constructor(readonly text: string) {}
+
+	static parse(raw: unknown): GenerationName | InvalidValue {
+		return typeof raw === 'string' && GENERATION_ID.test(raw) ? new GenerationName(raw) : new InvalidValue();
+	}
+
+	/** 이 세대의 파일을 내주는 주소의 앞부분 */
+	folder(): string {
+		return `/g/${this.text}/`;
+	}
+}
+
+/** 덱 파일에서 찾은 것의 규칙 이름(deck-catalog 의 rule) */
+export class IssueRule {
+	declare private readonly nominal: void;
+	private constructor(readonly text: string) {}
+
+	static parse(raw: unknown): IssueRule | InvalidValue {
+		return typeof raw === 'string' ? new IssueRule(raw) : new InvalidValue();
+	}
+
+	static of(text: string): IssueRule {
+		return new IssueRule(text);
+	}
+}
+
+/** 덱 파일에서 찾은 것의 자리(JSON 포인터). 파일 전체면 빈 글이다 */
+export class IssuePath {
+	declare private readonly nominal: void;
+	private constructor(readonly text: string) {}
+
+	static parse(raw: unknown): IssuePath | InvalidValue {
+		return typeof raw === 'string' ? new IssuePath(raw) : new InvalidValue();
+	}
+
+	static of(text: string): IssuePath {
+		return new IssuePath(text);
+	}
+}

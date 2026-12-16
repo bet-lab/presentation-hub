@@ -97,9 +97,11 @@ describe('주소 해시', () => {
 		}
 	});
 
-	it('자리가 없거나 정수가 아니면 발표 화면의 해시가 아니다', () => {
+	it('#s=<맞는 토큰> 에 at 이 없거나 틀리면 토큰을 지키고 at 0 이다', () => {
 		for (const at of ['', '&at=', '&at=-1', '&at=1.5', '&at=x', '&at=99999999999999999999']) {
-			expect(parseHash(`#s=${TOKEN}${at}`), at).toBeInstanceOf(NoRole);
+			const role = parseHash(`#s=${TOKEN}${at}`);
+			expect(role, at).toBeInstanceOf(StageRole);
+			expect(role).toEqual(new StageRole(token(), stop(0)));
 		}
 	});
 
