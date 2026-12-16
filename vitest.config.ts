@@ -10,8 +10,12 @@ export default defineConfig({
 				// 컴포넌트를 jsdom 에서 mount 한다. 플러그인이 없으면 .svelte 를 읽지 못하고,
 				// browser 조건이 없으면 Svelte 의 서버용 mount 가 풀려 던진다.
 				// 이 리포는 svelte.config.js 를 두지 않으므로 찾지 않게 한다.
+				// SvelteKit 의 $app/state 는 앱 밖에 없으므로, 읽으면 던지는 자리로 잇는다. page 를 읽는 시험은 vi.mock 으로 대역을 건다
 				plugins: [svelte({ configFile: false })],
-				resolve: { conditions: ['browser'] },
+				resolve: {
+					conditions: ['browser'],
+					alias: { '$app/state': fileURLToPath(new URL('./tests/helpers/app-state.ts', import.meta.url)) }
+				},
 				test: {
 					name: 'unit',
 					environment: 'jsdom',
