@@ -73,7 +73,7 @@
 			role="img"
 			aria-label="정지 자리 {stop + 1}"
 			data-standing={standing === stop ? stop + 1 : undefined}
-			class="relative overflow-hidden rounded-sm bg-canvas shadow-sm ring-1 ring-foreground/10"
+			class="relative overflow-hidden bg-canvas ring-1 ring-stage-line"
 			style:aspect-ratio="{deck.canvas.w} / {deck.canvas.h}"
 			style:width="min(100cqw, 100cqh * {deck.canvas.w} / {deck.canvas.h})"
 		>

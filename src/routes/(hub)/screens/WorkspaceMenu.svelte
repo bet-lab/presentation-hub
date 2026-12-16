@@ -13,11 +13,11 @@
 <DropdownMenu.Root>
 	<DropdownMenu.Trigger>
 		{#snippet child({ props })}
-			<Button variant="outline" size="sm" aria-label="작업 공간" {...props}>
+			<Button variant="outline" aria-label="작업 공간" {...props}>
 				{#if current === LIVE}
 					<span>라이브</span>
 				{:else}
-					<span class="font-mono text-xs">{current}</span>
+					<span class="font-mono text-2xs">{current}</span>
 				{/if}
 				<ChevronsUpDownIcon class="text-muted-foreground" />
 			</Button>
@@ -29,7 +29,7 @@
 			<DropdownMenu.RadioGroup bind:value={current}>
 				<DropdownMenu.RadioItem value={LIVE}>라이브</DropdownMenu.RadioItem>
 				{#each WORKSPACES as name (name)}
-					<DropdownMenu.RadioItem value={name}><span class="font-mono text-xs">{name}</span></DropdownMenu.RadioItem>
+					<DropdownMenu.RadioItem value={name}><span class="font-mono text-2xs">{name}</span></DropdownMenu.RadioItem>
 				{/each}
 			</DropdownMenu.RadioGroup>
 		</DropdownMenu.Group>

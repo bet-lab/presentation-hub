@@ -25,12 +25,13 @@
 	const sidebar = Sidebar.useSidebar();
 </script>
 
-<header class="sticky top-0 z-10 flex h-bar shrink-0 items-center gap-2 border-b bg-background px-3">
-	<Button variant="ghost" size="icon-sm" aria-label="사이드바 접기" onclick={() => sidebar.toggle()}>
+<!-- 접기 단추의 아이콘과 오른쪽 끝의 단추가 본문의 좌우 여백(px-page)과 같은 세로줄에 선다 -->
+<header class="sticky top-0 z-10 flex h-bar shrink-0 items-center gap-2 border-b bg-background pr-page pl-2.5">
+	<Button variant="ghost" size="icon-sm" aria-label="사이드바 접기" class="text-muted-foreground" onclick={() => sidebar.toggle()}>
 		<PanelLeftIcon />
 	</Button>
 	<Separator orientation="vertical" class="my-auto h-4 self-auto!" />
-	<h1 class="min-w-0 truncate pl-1 text-xl font-semibold" {title}>{title}</h1>
+	<h1 class="min-w-0 truncate pl-1 text-base font-semibold" {title}>{title}</h1>
 	{@render status?.()}
 	<div class="ml-auto flex shrink-0 items-center gap-2 pl-2">
 		{@render actions?.()}

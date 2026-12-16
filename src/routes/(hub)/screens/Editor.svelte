@@ -47,13 +47,13 @@
 <div class="flex h-svh min-w-0 flex-col">
 	<PageHeader title={view.deck.title}>
 		{#snippet status()}
-			<p class="hidden shrink-0 items-center gap-1 text-xs text-muted-foreground sm:flex">
+			<p class="hidden shrink-0 items-center gap-1 text-2xs text-muted-foreground sm:flex">
 				<CheckIcon class="size-3.5" aria-hidden="true" />
 				저장됨
 			</p>
 		{/snippet}
 		{#snippet actions()}
-			<Button size="sm" href={resolve('/decks/[id]/present', { id: view.deck.id })} target="_blank" rel="noopener">
+			<Button href={resolve('/decks/[id]/present', { id: view.deck.id })} target="_blank" rel="noopener">
 				<PlayIcon data-icon="inline-start" />
 				발표
 			</Button>
@@ -62,7 +62,7 @@
 
 	{#if segment === undefined}
 		<div class="flex flex-1 items-center justify-center bg-canvas p-pane text-center">
-			<p class="text-lg font-semibold text-balance">구간이 없습니다.</p>
+			<p class="text-sm font-semibold text-balance">구간이 없습니다.</p>
 		</div>
 	{:else if layout === 'narrow'}
 		<div class="flex min-h-0 flex-1 flex-col overflow-y-auto">
@@ -81,14 +81,14 @@
 				<SegmentList {view} {stop} onselect={select} />
 			</Resizable.Pane>
 			<Resizable.Handle />
-			<Resizable.Pane defaultSize={54} minSize={30}>
+			<Resizable.Pane defaultSize={52} minSize={30}>
 				<div class="flex h-full min-h-0 flex-col">
 					<StageCanvas deck={view.deck} {stop} live={layout === 'wide'} class="flex-1" />
 					<StopBar {segment} {stop} total={view.stops} onselect={select} />
 				</div>
 			</Resizable.Pane>
 			<Resizable.Handle />
-			<Resizable.Pane defaultSize={24} minSize={18} maxSize={38}>
+			<Resizable.Pane defaultSize={26} minSize={18} maxSize={38}>
 				<ContentPanel {segment} />
 			</Resizable.Pane>
 		</Resizable.PaneGroup>

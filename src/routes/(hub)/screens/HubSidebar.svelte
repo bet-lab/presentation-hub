@@ -1,6 +1,7 @@
 <!--
 	사이드바. 위에 허브 이름, 가운데에 페이지 목록(pages.ts), 아래에 찾기와 밝기 단추를 둔다. 접으면 아이콘 줄이 된다.
 	화면이 없는 페이지는 생김새는 같되 눌러도 이동하지 않는다.
+	머리의 높이는 머리줄(h-bar)과 같아 두 줄의 아래 선이 한 줄로 이어진다. 지금 페이지는 회색 칠과 굵기로만 보인다.
 -->
 <script lang="ts">
 	import MoonIcon from '@lucide/svelte/icons/moon';
@@ -15,19 +16,22 @@
 	import { isCurrentPage, PAGES } from './pages.ts';
 
 	let { onfind }: { onfind: () => void } = $props();
+
+	// 아이콘은 글보다 한 단 흐리고, 지금 페이지에서만 글과 같은 짙기다
+	const ITEM = '[&_svg]:text-muted-foreground data-active:[&_svg]:text-sidebar-accent-foreground';
 </script>
 
 <Sidebar.Root collapsible="icon">
-	<Sidebar.Header>
+	<Sidebar.Header class="h-bar justify-center border-b border-sidebar-border py-0">
 		<Sidebar.Menu>
 			<Sidebar.MenuItem>
-				<Sidebar.MenuButton size="lg" tooltipContent="발표 허브">
+				<Sidebar.MenuButton size="sm" tooltipContent="발표 허브" class="group-data-[collapsible=icon]:p-1.5!">
 					{#snippet child({ props })}
 						<a href={resolve('/(hub)/decks')} {...props}>
-							<span class="flex aspect-square size-8 items-center justify-center rounded-lg bg-primary text-primary-foreground">
-								<PresentationIcon class="size-4" />
+							<span class="flex size-5 shrink-0 items-center justify-center rounded-sm bg-primary text-primary-foreground">
+								<PresentationIcon class="size-3!" />
 							</span>
-							<span class="truncate text-base font-semibold">발표 허브</span>
+							<span class="truncate font-semibold">발표 허브</span>
 						</a>
 					{/snippet}
 				</Sidebar.MenuButton>
@@ -36,12 +40,12 @@
 	</Sidebar.Header>
 
 	<Sidebar.Content>
-		<Sidebar.Group>
+		<Sidebar.Group class="py-2">
 			<Sidebar.GroupContent>
 				<Sidebar.Menu>
 					{#each PAGES as item (item.id)}
 						<Sidebar.MenuItem>
-							<Sidebar.MenuButton isActive={isCurrentPage(item, page.url.pathname)} tooltipContent={item.label}>
+							<Sidebar.MenuButton size="sm" isActive={isCurrentPage(item, page.url.pathname)} tooltipContent={item.label} class={ITEM}>
 								{#snippet child({ props })}
 									{#if item.href === null}
 										<button type="button" {...props}>
@@ -63,17 +67,17 @@
 		</Sidebar.Group>
 	</Sidebar.Content>
 
-	<Sidebar.Footer>
+	<Sidebar.Footer class="border-t border-sidebar-border">
 		<Sidebar.Menu>
 			<Sidebar.MenuItem>
-				<Sidebar.MenuButton onclick={onfind} tooltipContent="찾기">
+				<Sidebar.MenuButton size="sm" onclick={onfind} tooltipContent="찾기" class={ITEM}>
 					<SearchIcon />
 					<span class="flex-1 truncate">찾기</span>
-					<Kbd class="group-data-[collapsible=icon]:hidden">⌘K</Kbd>
+					<Kbd class="border bg-background text-3xs group-data-[collapsible=icon]:hidden">⌘K</Kbd>
 				</Sidebar.MenuButton>
 			</Sidebar.MenuItem>
 			<Sidebar.MenuItem>
-				<Sidebar.MenuButton onclick={toggleMode} tooltipContent="밝기 바꾸기">
+				<Sidebar.MenuButton size="sm" onclick={toggleMode} tooltipContent="밝기 바꾸기" class={ITEM}>
 					<MoonIcon class="dark:hidden" />
 					<SunIcon class="hidden dark:block" />
 					<span class="truncate dark:hidden">어둡게</span>

@@ -8,7 +8,6 @@
 	import { goto, refreshAll } from '$app/navigation';
 	import { resolve } from '$app/paths';
 	import { page } from '$app/state';
-	import { cn } from '$hub-ui/cn.ts';
 	import { Button } from '$hub-ui/ui/button/index.ts';
 	import * as InputGroup from '$hub-ui/ui/input-group/index.ts';
 	import type { DeckListJson } from '../../../slices/deck-catalog/index.ts';
@@ -36,17 +35,17 @@
 
 <PageHeader title="덱">
 	{#snippet actions()}
-		<Button variant="outline" size="sm" onclick={() => void refreshAll()}>
+		<Button variant="outline" onclick={() => void refreshAll()}>
 			<RefreshCwIcon data-icon="inline-start" />
 			다시 읽기
 		</Button>
 	{/snippet}
 </PageHeader>
 
-<!-- 표는 아주 넓은 화면에서 칸이 늘어지지 않게 폭을 묶는다. 카드 격자는 칸 수가 늘어나므로 묶지 않는다 -->
-<div class={cn('flex w-full min-w-0 flex-1 flex-col gap-4 px-page py-4', view === 'table' && 'max-w-7xl')}>
-	<div class="flex items-center justify-between gap-4">
-		<InputGroup.Root class="max-w-xs">
+<!-- 거르개 줄과 목록은 여백 없이 본문 폭을 다 쓴다. 줄 사이의 선이 본문의 끝에서 끝까지 이어진다 -->
+<div class="flex w-full min-w-0 flex-1 flex-col">
+	<div class="flex h-bar shrink-0 items-center justify-between gap-4 border-b px-page">
+		<InputGroup.Root class="max-w-xs bg-background dark:bg-background">
 			<InputGroup.Addon>
 				<SearchIcon />
 			</InputGroup.Addon>
@@ -58,7 +57,7 @@
 				oninput={(event) => setQuery(event.currentTarget.value)}
 			/>
 		</InputGroup.Root>
-		<p class="shrink-0 text-xs text-muted-foreground tabular-nums">
+		<p class="shrink-0 text-2xs text-muted-foreground tabular-nums">
 			{#if query.trim() === ''}
 				덱 {total}개
 			{:else}
@@ -68,15 +67,15 @@
 	</div>
 
 	{#if total === 0}
-		<div class="flex flex-1 flex-col items-center justify-center gap-2 py-16 text-center">
-			<p class="text-lg font-semibold text-balance">덱이 없습니다.</p>
+		<div class="flex flex-1 flex-col items-center justify-center gap-1.5 px-page py-16 text-center">
+			<p class="text-sm font-semibold text-balance">덱이 없습니다.</p>
 			<p class="max-w-md text-pretty text-muted-foreground">
-				내용 폴더의 <code class="font-mono text-xs">decks/</code> 아래에 덱 폴더를 두면 여기에 보입니다.
+				내용 폴더의 <code class="font-mono text-2xs">decks/</code> 아래에 덱 폴더를 두면 여기에 보입니다.
 			</p>
 		</div>
 	{:else if count === 0}
-		<div class="flex flex-1 flex-col items-center justify-center gap-2 py-16 text-center">
-			<p class="text-lg font-semibold text-balance">거르개에 맞는 덱이 없습니다.</p>
+		<div class="flex flex-1 flex-col items-center justify-center gap-1.5 px-page py-16 text-center">
+			<p class="text-sm font-semibold text-balance">거르개에 맞는 덱이 없습니다.</p>
 		</div>
 	{:else if view === 'grid'}
 		<DeckGrid list={shown} />
