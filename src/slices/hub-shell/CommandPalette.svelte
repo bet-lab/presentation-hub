@@ -1,0 +1,90 @@
+<!--
+	명령 팔레트. 페이지와 덱을 한곳에서 찾는다. 페이지를 고르면 그 페이지로 가고, 덱을 고르면 그 덱의 발표 주소를 새 창으로 연다.
+	덱 목록은 팔레트가 열릴 때마다 받는다. 받지 못하면 실패 알림을 띄우고, 알림의 다시 하기는 팔레트를 다시 열어 다시 받는다.
+-->
+<script lang="ts">
+	import ClapperboardIcon from '@lucide/svelte/icons/clapperboard';
+	import GalleryVerticalEndIcon from '@lucide/svelte/icons/gallery-vertical-end';
+	import PresentationIcon from '@lucide/svelte/icons/presentation';
+	import { untrack, type Component } from 'svelte';
+	import { goto } from '$app/navigation';
+	import { resolve } from '$app/paths';
+	import { showFailure } from '$hub-ui/parts/failure-toast.ts';
+	import * as Command from '$hub-ui/ui/command/index.ts';
+	import { PAGES, type HubPage, type PageId } from './pages.values.ts';
+	import { loadPaletteDecks } from './palette-decks.client.ts';
+	import type { PaletteDeckJson } from './palette-decks.wire.ts';
+
+	let { open = $bindable(false) }: { open?: boolean } = $props();
+
+	const ICONS: Record<PageId['name'], Component<{ class?: string }>> = {
+		decks: GalleryVerticalEndIcon,
+		scenes: ClapperboardIcon
+	};
+
+	// 묶음의 이름은 표의 머리와 같은 작은 라벨이다. 줄의 아이콘은 글보다 한 단 흐리다
+	const GROUP =
+		'**:data-command-group-heading:text-3xs **:data-command-group-heading:font-semibold **:data-command-group-heading:tracking-wide [&_[data-slot=command-item]>svg]:text-muted-foreground';
+	// 가리킨 줄은 고른 것과 같은 회색 칠이다
+	const ITEM = 'data-selected:bg-accent';
+
+	let decks = $state<readonly PaletteDeckJson[]>([]);
+
+	// fetch 는 창에 묶인 함수라 그대로 넘겨 다른 this 로 부르면 던진다. 감싸서 넘긴다
+	const load = async (): Promise<void> => {
+		const got = await loadPaletteDecks({ url: resolve('/decks.json'), fetch: (input) => fetch(input) });
+		if (got === null) {
+			showFailure('덱 목록을 읽지 못했습니다.', () => {
+				if (open) void load();
+				else open = true;
+			});
+		} else {
+			decks = got;
+		}
+	};
+
+	$effect(() => {
+		if (open) untrack(() => void load());
+	});
+
+	const go = (target: HubPage): void => {
+		open = false;
+		void goto(resolve(target.route.id));
+	};
+
+	const present = (deck: PaletteDeckJson): void => {
+		open = false;
+		window.open(resolve('/decks/[id]/present', { id: deck.id }), '_blank', 'noopener');
+	};
+</script>
+
+<!-- 뜬 것은 그림자와 선으로 선다. 찾는 칸의 바탕은 대화창과 같은 면이다 -->
+<Command.Dialog
+	bind:open
+	title="명령 팔레트"
+	description="페이지와 덱을 찾습니다."
+	class="shadow-lg ring-border **:data-[slot=input-group]:bg-transparent sm:max-w-lg"
+>
+	<Command.Input placeholder="페이지나 덱 찾기" />
+	<Command.List>
+		<Command.Empty>찾는 것이 없습니다.</Command.Empty>
+		<Command.Group heading="페이지" class={GROUP}>
+			{#each PAGES as item (item.id.name)}
+				{@const Icon = ICONS[item.id.name]}
+				<Command.Item value={`page ${item.id.name}`} keywords={[item.label]} onSelect={() => go(item)} class={ITEM}>
+					<Icon />
+					<span>{item.label}</span>
+				</Command.Item>
+			{/each}
+		</Command.Group>
+		<Command.Group heading="덱" class={GROUP}>
+			{#each decks as deck (deck.id)}
+				<Command.Item value={`deck ${deck.id}`} keywords={[deck.title, deck.id]} onSelect={() => present(deck)} class={ITEM}>
+					<PresentationIcon />
+					<span class="min-w-0 flex-1 truncate">{deck.title}</span>
+					<span class="shrink-0 font-mono text-2xs text-muted-foreground">{deck.id}</span>
+				</Command.Item>
+			{/each}
+		</Command.Group>
+	</Command.List>
+</Command.Dialog>
