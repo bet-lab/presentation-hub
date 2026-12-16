@@ -43,15 +43,31 @@
 	// 보이지 않는 툴팁이 열려 Esc 하나를 먹는다(시트 위의 대화창을 닫은 뒤 Esc 가 시트를 닫지 못한다)
 	const tip = <T,>(content: T): T | undefined => (sidebar.state === 'collapsed' && !sidebar.isMobile ? content : undefined);
 
+	// 툴팁을 달고 떼면 부품이 단추를 새로 그려 초점이 사라진다. 접고 펴기 전에 초점이 있던 단추의 이름(data-shell-item)을 적어 두고,
+	// 새로 그린 뒤 같은 이름의 단추에 초점을 돌려준다
+	let root = $state<HTMLElement | null>(null);
+	let focused: string | null = null;
+	$effect.pre(() => {
+		void sidebar.state;
+		const active = document.activeElement;
+		focused = active === null ? null : (active.closest('[data-shell-item]')?.getAttribute('data-shell-item') ?? null);
+	});
+	$effect(() => {
+		void sidebar.state;
+		if (focused === null || root === null) return;
+		const again = root.querySelector<HTMLElement>(`[data-shell-item="${focused}"]`);
+		if (again !== null && again !== document.activeElement) again.focus();
+	});
+
 	// 좁은 화면의 시트에서 페이지로 가면 시트를 닫는다. 단추 부품에 넘겨 툴팁의 손잡이와 합친다(링크에 바로 달면 펼친 속성이 덮는다)
 	const leave = (): void => sidebar.setOpenMobile(false);
 </script>
 
-<SidebarPart.Root collapsible="icon">
+<SidebarPart.Root collapsible="icon" bind:ref={root}>
 	<SidebarPart.Header class="h-bar justify-center border-b border-sidebar-border py-0">
 		<SidebarPart.Menu>
 			<SidebarPart.MenuItem>
-				<SidebarPart.MenuButton size="sm" tooltipContent={tip('발표 허브')} class="group-data-[collapsible=icon]:p-1.5!" onclick={leave}>
+				<SidebarPart.MenuButton size="sm" data-shell-item="brand" tooltipContent={tip('발표 허브')} class="group-data-[collapsible=icon]:p-1.5!" onclick={leave}>
 					{#snippet child({ props })}
 						<a href={resolve(DECKS.route.id)} {...props}>
 							<span class="flex size-5 shrink-0 items-center justify-center rounded-sm bg-primary text-primary-foreground">
@@ -74,6 +90,7 @@
 						<SidebarPart.MenuItem>
 							<SidebarPart.MenuButton
 								size="sm"
+								data-shell-item={item.id.name}
 								isActive={item === current}
 								aria-current={item === current ? 'page' : undefined}
 								tooltipContent={tip(item.label)}
@@ -97,7 +114,7 @@
 	<SidebarPart.Footer class="border-t border-sidebar-border">
 		<SidebarPart.Menu>
 			<SidebarPart.MenuItem>
-				<SidebarPart.MenuButton size="sm" onclick={onfind} tooltipContent={tip('찾기')} class={ITEM}>
+				<SidebarPart.MenuButton size="sm" data-shell-item="find" onclick={onfind} tooltipContent={tip('찾기')} class={ITEM}>
 					<SearchIcon />
 					<span class="flex-1 truncate">찾기</span>
 					{#if modifier !== null}
@@ -107,7 +124,7 @@
 			</SidebarPart.MenuItem>
 			<SidebarPart.MenuItem>
 				<!-- 단추의 글은 누르면 될 밝기다. 두 글을 .dark 로 가려 하이드레이션 전에도 맞는 글이 보인다 -->
-				<SidebarPart.MenuButton size="sm" onclick={toggleMode} tooltipContent={tip(modeLabel)} class={ITEM}>
+				<SidebarPart.MenuButton size="sm" data-shell-item="mode" onclick={toggleMode} tooltipContent={tip(modeLabel)} class={ITEM}>
 					<MoonIcon class="dark:hidden" />
 					<SunIcon class="hidden dark:block" />
 					<span class="truncate dark:hidden">어둡게</span>

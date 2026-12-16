@@ -1,5 +1,5 @@
 import { CommandKey, ComposingKey, OtherKey, TypedKey, type KeyPress } from './key-press.values.ts';
-import { CharacterChord, CommandChord, PartChord, type Shortcut } from './shortcuts.values.ts';
+import { CharacterChord, CommandChord, SharedCommandChord, type Shortcut } from './shortcuts.values.ts';
 
 /** 누른 키가 shortcut 의 키이면 shortcut, 아니면 null 이다(허브 화면 계획 6.4절) */
 function matched(shortcut: Shortcut, press: CommandKey | TypedKey): Shortcut | null {
@@ -10,9 +10,9 @@ function matched(shortcut: Shortcut, press: CommandKey | TypedKey): Shortcut | n
 	} else if (chord instanceof CharacterChord) {
 		// 한 글자 단축키는 페이지 본문에서만 듣는다
 		return press instanceof TypedKey && press.place.onPage && press.character.equals(chord.character) ? shortcut : null;
-	} else if (chord instanceof PartChord) {
-		// 화면 부품이 스스로 듣는다
-		return null;
+	} else if (chord instanceof SharedCommandChord) {
+		// 부품이 듣는 글자의 누름은 부품에 두고, 같은 물리 키의 나머지(한글 입력 상태, Caps Lock)를 듣는다. 자리는 부품처럼 가리지 않는다
+		return press instanceof CommandKey && press.key.equals(chord.key) && !press.character.equals(chord.partCharacter) ? shortcut : null;
 	} else {
 		const never: never = chord;
 		return never;

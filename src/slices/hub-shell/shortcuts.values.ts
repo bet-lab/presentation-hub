@@ -1,5 +1,5 @@
 // 허브의 단축키 표. 단축키 표 화면과 키 처리기(shortcut.decide.ts)가 이 한 파일을 읽는다(허브 화면 계획 6.4절).
-// 표는 페이지 id 로 그 페이지의 단축키를 찾는다. 이 단계에 페이지가 따로 가진 단축키는 없고 틀의 단축키 셋뿐이다.
+// 표는 페이지 id 로 그 페이지의 단축키를 찾는다. 틀의 단축키는 어느 페이지에서나 듣고, 페이지가 따로 가진 단축키는 그 뒤에 붙는다.
 // 표에 없는 단축키는 두지 않는다.
 import { KeyCharacter, PhysicalKey } from './key-press.values.ts';
 import type { HubPage, PageId } from './pages.values.ts';
@@ -35,17 +35,23 @@ export class CharacterChord {
 	}
 }
 
-/** 화면 부품이 스스로 듣는 ⌘·Ctrl 단축키. 표에는 보이되 틀의 처리기는 고르지 않는다 */
-export class PartChord {
+/**
+ * 화면 부품과 나눠 듣는 ⌘·Ctrl 단축키. 부품은 글자(partCharacter)로 맞춰 듣고, 틀은 같은 물리 키에서 그 글자가 아닌 누름을
+ * 듣는다(한글 입력 상태, Caps Lock). 듣는 차례가 아니라 누름의 값으로 가르므로 한 누름을 둘이 함께 듣지 않는다
+ */
+export class SharedCommandChord {
 	declare private readonly nominal: void;
-	constructor(readonly key: PhysicalKey) {}
+	constructor(
+		readonly key: PhysicalKey,
+		readonly partCharacter: KeyCharacter
+	) {}
 
 	keys(modifier: ModifierKeyLabel): readonly string[] {
 		return [modifier.text, this.key.label];
 	}
 }
 
-export type KeyChord = CommandChord | CharacterChord | PartChord;
+export type KeyChord = CommandChord | CharacterChord | SharedCommandChord;
 
 /** 단축키 하나. label 은 표의 줄 이름이다 */
 export class Shortcut {
@@ -68,8 +74,9 @@ export class Shortcut {
 
 export const OPEN_PALETTE = new Shortcut('명령 팔레트 열기', new CommandChord(PhysicalKey.of('KeyK')));
 export const OPEN_SHORTCUT_TABLE = new Shortcut('단축키 표 열기', new CharacterChord(KeyCharacter.of('?')));
-// 사이드바 부품(hub-ui 의 sidebar)이 ⌘B·Ctrl+B 를 스스로 듣는다. 표에 없는 단축키를 두지 않으려고 여기에 적는다
-export const TOGGLE_SIDEBAR = new Shortcut('사이드바 접기·펴기', new PartChord(PhysicalKey.of('KeyB')));
+// 사이드바 부품(hub-ui 의 sidebar)은 key 가 b 인 ⌘B·Ctrl+B 를 스스로 듣는다(받은 부품의 SIDEBAR_KEYBOARD_SHORTCUT).
+// 틀은 같은 물리 키의 나머지를 들어, 한글 입력 상태와 Caps Lock 에서도 같게 돈다
+export const TOGGLE_SIDEBAR = new Shortcut('사이드바 접기·펴기', new SharedCommandChord(PhysicalKey.of('KeyB'), KeyCharacter.of('b')));
 
 /** 허브 틀의 단축키. 어느 페이지에서나 듣는다 */
 export const SHELL_SHORTCUTS: readonly Shortcut[] = [OPEN_PALETTE, OPEN_SHORTCUT_TABLE, TOGGLE_SIDEBAR];

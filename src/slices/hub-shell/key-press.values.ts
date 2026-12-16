@@ -50,10 +50,13 @@ export class KeyPlace {
 	}
 }
 
-/** ⌘ 나 Ctrl 과 함께 누른 키(Alt·Shift 없이) */
+/** ⌘ 나 Ctrl 과 함께 누른 키(Alt·Shift 없이). key 는 물리 키, character 는 그때 나온 글자다(한글 입력 상태면 ㅠ, Caps Lock 이면 B) */
 export class CommandKey {
 	declare private readonly nominal: void;
-	constructor(readonly key: PhysicalKey) {}
+	constructor(
+		readonly key: PhysicalKey,
+		readonly character: KeyCharacter
+	) {}
 }
 
 /** ⌘·Ctrl·Alt 없이 친 글자 하나. 글자를 치는 데 쓴 Shift 는 수정자로 보지 않는다 */

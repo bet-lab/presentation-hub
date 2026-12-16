@@ -79,12 +79,35 @@ describe('단축키 표 열기', () => {
 	});
 });
 
-describe('표에 없는 키', () => {
-	it('사이드바 접기(⌘B)는 사이드바 부품이 스스로 들으므로 틀의 처리기는 고르지 않는다', () => {
+describe('사이드바 접기·펴기', () => {
+	// 사이드바 부품은 key 가 b 인 ⌘B·Ctrl+B 만 듣는다. 틀은 같은 물리 키의 나머지(한글 입력 상태, Caps Lock)를 듣는다
+	it('한글 입력 상태(ㅠ)와 Caps Lock(B)의 ⌘B·Ctrl+B 는 틀이 듣는다', () => {
+		expect(hit({ key: 'ㅠ', code: 'KeyB', metaKey: true })).toBe(TOGGLE_SIDEBAR);
+		expect(hit({ key: 'ㅠ', code: 'KeyB', ctrlKey: true })).toBe(TOGGLE_SIDEBAR);
+		expect(hit({ key: 'B', code: 'KeyB', metaKey: true })).toBe(TOGGLE_SIDEBAR);
+		expect(hit({ key: 'B', code: 'KeyB', ctrlKey: true })).toBe(TOGGLE_SIDEBAR);
+	});
+
+	it('key 가 b 인 누름은 부품이 들으므로 틀은 고르지 않는다(한 번 누르면 한 번만 바뀐다)', () => {
 		expect(hit({ key: 'b', code: 'KeyB', metaKey: true })).toBeNull();
 		expect(hit({ key: 'b', code: 'KeyB', ctrlKey: true })).toBeNull();
 	});
 
+	it('부품처럼 입력 칸, 열린 층, 사이드바 안에서도 듣는다', () => {
+		for (const place of ['field', 'layer', 'sidebar'] as const) {
+			expect(hit({ key: 'ㅠ', code: 'KeyB', metaKey: true, place }), place).toBe(TOGGLE_SIDEBAR);
+		}
+	});
+
+	it('Shift 나 Alt 를 더한 것, 수정자 없는 것, 한글 조합 중인 것은 듣지 않는다', () => {
+		expect(hit({ key: 'B', code: 'KeyB', metaKey: true, shiftKey: true })).toBeNull();
+		expect(hit({ key: 'ㅠ', code: 'KeyB', ctrlKey: true, altKey: true })).toBeNull();
+		expect(hit({ key: 'ㅠ', code: 'KeyB' })).toBeNull();
+		expect(hit({ key: 'Process', code: 'KeyB', metaKey: true, isComposing: true })).toBeNull();
+	});
+});
+
+describe('표에 없는 키', () => {
 	it('표에 없는 키는 고르지 않는다', () => {
 		expect(hit({ key: 'k', code: 'KeyK' })).toBeNull();
 		expect(hit({ key: 'ㅏ', code: 'KeyK' })).toBeNull();
@@ -98,7 +121,7 @@ describe('표에 없는 키', () => {
 });
 
 describe('단축키 표', () => {
-	it('페이지마다 그 페이지의 단축키를 찾는다. 이 단계는 틀의 단축키 셋뿐이다', () => {
+	it('페이지마다 그 페이지의 단축키를 찾는다. 어느 페이지에서나 틀의 단축키 셋을 듣는다', () => {
 		expect(shortcutsOf(DECKS)).toEqual([OPEN_PALETTE, OPEN_SHORTCUT_TABLE, TOGGLE_SIDEBAR]);
 		expect(shortcutsOf(SCENES)).toEqual([OPEN_PALETTE, OPEN_SHORTCUT_TABLE, TOGGLE_SIDEBAR]);
 		expect(shortcutsOf(null)).toEqual([OPEN_PALETTE, OPEN_SHORTCUT_TABLE, TOGGLE_SIDEBAR]);
