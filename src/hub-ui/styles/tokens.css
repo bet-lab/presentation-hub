@@ -36,6 +36,16 @@
 	--sidebar-accent-foreground: oklch(0.205 0 0);
 	--sidebar-border: oklch(0.922 0 0);
 	--sidebar-ring: oklch(0.708 0 0);
+	/*
+	 * shadcn 역할 이름에 없는 허브의 역할. 다른 역할을 가리키는 이름이라 밝게·어둡게를 따로 적지 않아도 함께 바뀐다.
+	 * --canvas: 편집기에서 무대 둘레에 남는 자리의 바탕
+	 * --selected, --selected-foreground: 고른 것의 표시(고른 구간, 고른 정지 자리, 진행도의 채움과 손잡이, 멈춤점)
+	 * --warning: 경고의 글과 아이콘
+	 */
+	--canvas: var(--muted);
+	--selected: var(--primary);
+	--selected-foreground: var(--primary-foreground);
+	--warning: var(--foreground);
 }
 
 /* 어둡게. mode-watcher 가 <html> 에 .dark 를 단다(허브 화면 계획 4.3절) */

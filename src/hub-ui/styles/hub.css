@@ -30,7 +30,8 @@
 		overflow-wrap: anywhere;
 	}
 
+	/* 본문의 기본 크기는 사다리의 text-sm(13px)이다 */
 	body {
-		@apply bg-background text-foreground;
+		@apply bg-background text-sm text-foreground;
 	}
 }
