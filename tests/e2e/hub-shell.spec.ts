@@ -67,6 +67,60 @@ async function recordKeys(page: Page): Promise<() => Promise<{ key: string; prev
 		});
 }
 
+/** 저장해 둔 기준 이미지를 만든 플랫폼. 프로젝트마다 하나다(발표 화면의 기준 이미지와 같다) */
+const BASELINE_PLATFORM: Record<string, string> = { chrome: 'linux', webkit: 'darwin' };
+
+/** 허브 화면의 기준 이미지를 찍는 창의 크기와 밝기. 이름은 기준 이미지 파일 이름의 뒷부분이다 */
+const BASELINE_SHOTS = [
+	{ name: '1440-light', viewport: WIDE, colorScheme: 'light' },
+	{ name: '1440-dark', viewport: WIDE, colorScheme: 'dark' },
+	{ name: '1100-light', viewport: { width: 1100, height: 800 }, colorScheme: 'light' },
+	{ name: '1920-light', viewport: { width: 1920, height: 1080 }, colorScheme: 'light' }
+] as const;
+
+/** 덱 목록 화면에서 그림 자리가 화면에 보이는 카드의 상태(data-picture). 위에 붙은 조작부 줄에 가린 부분은 보이지 않는 것으로 친다 */
+const visiblePictures = (page: Page): Promise<string[]> =>
+	page.evaluate(() => {
+		const top = document.querySelector('[data-testid="deck-toolbar"]')?.getBoundingClientRect().bottom ?? 0;
+		return [...document.querySelectorAll('[data-deck-picture] [data-picture]')]
+			.filter((el) => {
+				const r = el.getBoundingClientRect();
+				return r.bottom > top && r.top < window.innerHeight;
+			})
+			.map((el) => el.getAttribute('data-picture') ?? '');
+	});
+
+test('/decks/ 와 /scenes/ 의 기준 이미지가 1440 밝게·어둡게, 1100, 1920 에서 맞는다', async ({ browser, baseURL }, info) => {
+	test.setTimeout(180_000);
+	for (const screen of ['decks', 'scenes'] as const) {
+		for (const shot of BASELINE_SHOTS) {
+			await test.step(`${screen}-${shot.name}`, async () => {
+				const context = await browser.newContext({ baseURL, viewport: shot.viewport, colorScheme: shot.colorScheme });
+				try {
+					const page = await context.newPage();
+					await open(page, `/${screen}`);
+					await expect(page.locator('html')).toHaveClass(shot.colorScheme === 'dark' ? /\bdark\b/ : /^(?!.*\bdark\b)/);
+					if (screen === 'decks') {
+						// 예제 내용의 덱은 demo 하나다. 그 카드가 그렸고, 보이는 카드 가운데 그리는 중인 것이 없다
+						await expect(page.locator('[data-deck-picture="demo"] [data-picture]')).toHaveAttribute('data-picture', 'drawn', { timeout: 45_000 });
+						await expect.poll(() => visiblePictures(page)).not.toContain('drawing');
+					} else {
+						// 고른 장면(목록의 첫 장면)을 플레이어가 그렸다
+						await expect(page.getByTestId('scene-player')).toHaveAttribute('data-mounted', 'pan-board');
+					}
+					// 허브 문서와 플레이어 문서의 글꼴이 모두 준비됐다
+					for (const frame of page.frames()) await frame.evaluate(() => document.fonts.ready.then(() => undefined));
+					// 기준 이미지는 그 이미지를 만든 플랫폼에서만 견준다. 다른 플랫폼에서는 글꼴과 래스터가 달라 이 단언만 건너뛴다
+					if (BASELINE_PLATFORM[info.project.name] !== process.platform) return;
+					await expect(page).toHaveScreenshot(`${screen}-${shot.name}.png`, { animations: 'disabled', caret: 'hide', maxDiffPixelRatio: 0.001 });
+				} finally {
+					await context.close();
+				}
+			});
+		}
+	}
+});
+
 test('390px 폭에서 가로로 넘치지 않고 사이드바가 시트로 바뀐다', async ({ browser, baseURL }) => {
 	const context = await browser.newContext({ baseURL, viewport: NARROW });
 	try {
