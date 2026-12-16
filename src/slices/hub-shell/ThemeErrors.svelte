@@ -17,7 +17,7 @@
 	<Button
 		variant="ghost"
 		size="sm"
-		class="ml-auto shrink-0 text-warning tabular-nums hover:text-warning aria-expanded:text-warning"
+		class="ml-auto shrink-0 text-warning tabular-nums hover:text-warning"
 		aria-haspopup="dialog"
 		onclick={() => (open = true)}
 	>
@@ -31,8 +31,8 @@
 				<Dialog.Title class="font-semibold">테마 오류</Dialog.Title>
 				<Dialog.Description class="text-pretty">지금 세대를 만들 때 테마 정적 검사에 걸린 테마입니다. 걸린 테마는 세대에 싣지 않습니다.</Dialog.Description>
 			</Dialog.Header>
-			<!-- 줄 사이를 선으로 가른다. 걸린 것이 많으면 목록 안에서 굴린다 -->
-			<ul class="max-h-96 divide-y overflow-y-auto border-y">
+			<!-- 줄과 줄 사이만 선으로 가른다(마지막 줄 아래에는 선이 없다). 걸린 것이 많으면 목록 안에서 굴린다 -->
+			<ul class="max-h-96 divide-y overflow-y-auto">
 				{#each errors as error, i (i)}
 					<li class="flex flex-col gap-1 py-2" data-testid="theme-error">
 						<p class="flex min-w-0 items-baseline gap-2">
