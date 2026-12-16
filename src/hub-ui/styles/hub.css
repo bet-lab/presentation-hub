@@ -4,7 +4,7 @@
  */
 @import 'tailwindcss' source(none);
 @import 'tw-animate-css';
-/* nova 프리셋 부품이 쓰는 변형(data-open: 등)과 움직임. shadcn-svelte CLI 의 init 이 싣는 것과 같다 */
+/* 부품이 쓰는 변형(data-open: 등)과 움직임. shadcn-svelte CLI 의 init 이 싣는 것과 같다 */
 @import 'shadcn-svelte/tailwind.css';
 /* 허브 UI 의 글꼴(허브 화면 계획 5절). 동적 하위 집합이라 쓰는 글자의 조각만 받는다 */
 @import 'pretendard/dist/web/variable/pretendardvariable-dynamic-subset.css';
@@ -30,7 +30,18 @@
 		overflow-wrap: anywhere;
 	}
 
+	/* 본문의 기본 크기는 사다리의 text-xs(13px / 20px)이다 */
 	body {
-		@apply bg-background text-foreground;
+		@apply bg-background text-xs text-foreground;
 	}
+}
+
+/*
+ * 대화창과 시트의 가림막은 부품 안에서 만들어져 class 를 받지 않는다. 그 짙기를 토큰(--scrim)으로 덮고,
+ * 뒤 화면을 흐리지 않는다. 유틸리티 층보다 앞서야 하므로 층 밖에 둔다.
+ */
+[data-slot='dialog-overlay'],
+[data-slot='sheet-overlay'] {
+	background-color: var(--scrim);
+	backdrop-filter: none;
 }
