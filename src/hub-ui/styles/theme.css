@@ -49,32 +49,37 @@
 	--color-selected: var(--selected);
 	--color-selected-foreground: var(--selected-foreground);
 	--color-warning: var(--warning);
+	--color-stage-line: var(--stage-line);
 }
 
 /*
- * 글자 크기 사다리(허브 화면 계획 5절). 화면 코드와 부품은 이 이름만 쓴다: text-2xs … text-2xl.
- * 부품이 쓰는 Tailwind 이름(text-xs, text-sm, text-base)이 이 사다리로 풀리므로 부품 소스를 고치지 않고도 크기가 맞는다.
- * 줄 높이는 본문 1.5, 제목 1.25 이고, 19px 이상 제목은 자간 -0.01em 이다.
+ * 글자 크기 사다리(허브 화면 계획 5절). 화면 코드와 부품은 이 이름만 쓴다: text-3xs … text-2xl.
+ * 이 스타일의 부품은 본문과 조작부(단추, 입력 칸, 표, 메뉴)에 text-xs 를, 강조한 제목에 text-sm 을 쓴다. 그래서 본문 13px 을
+ * text-xs 에 두고 사다리를 그 이름에 맞춘다. 부품 소스를 고치지 않아도 본문과 조작부의 글자가 같은 크기로 선다.
+ * 줄 높이는 4px 격자에 맞춘다(본문 13 / 20).
  *
- *   text-2xs  11px  보조(표의 머리, 단축키, 차례 번호)
- *   text-xs   12px  캡션(id, 덧붙인 값, 배지)
- *   text-sm   13px  본문(기본)
- *   text-base 14px  강조 본문
- *   text-lg   15px  절 제목
- *   text-xl   19px  페이지 제목
- *   text-2xl  22px  큰 제목
+ *   text-3xs  11px / 16  라벨(표의 머리, 칸 이름, 단축키, 차례 번호)
+ *   text-2xs  12px / 18  캡션(id, 덧붙인 값)
+ *   text-xs   13px / 20  본문(기본)과 조작부
+ *   text-sm   14px / 20  강조 본문, 대화창의 제목
+ *   text-base 15px / 20  페이지 제목
+ *   text-lg   17px / 24  절 제목
+ *   text-xl   19px       큰 제목
+ *   text-2xl  22px       가장 큰 제목
  */
 @theme {
-	--text-2xs: 0.6875rem;
+	--text-3xs: 0.6875rem;
+	--text-3xs--line-height: calc(16 / 11);
+	--text-2xs: 0.75rem;
 	--text-2xs--line-height: 1.5;
-	--text-xs: 0.75rem;
-	--text-xs--line-height: 1.5;
-	--text-sm: 0.8125rem;
-	--text-sm--line-height: 1.5;
-	--text-base: 0.875rem;
-	--text-base--line-height: 1.5;
-	--text-lg: 0.9375rem;
-	--text-lg--line-height: 1.25;
+	--text-xs: 0.8125rem;
+	--text-xs--line-height: calc(20 / 13);
+	--text-sm: 0.875rem;
+	--text-sm--line-height: calc(20 / 14);
+	--text-base: 0.9375rem;
+	--text-base--line-height: calc(20 / 15);
+	--text-lg: 1.0625rem;
+	--text-lg--line-height: calc(24 / 17);
 	--text-xl: 1.1875rem;
 	--text-xl--line-height: 1.25;
 	--text-xl--letter-spacing: -0.01em;
@@ -85,28 +90,31 @@
 
 /*
  * 밀도. 높이와 여백은 이 이름으로만 쓴다(h-control, h-row, h-bar, p-pane, px-page, w-thumb, gap-field …).
- * --spacing 은 Tailwind 의 간격 한 칸이고, 부품의 높이와 여백(h-8, px-2.5 …)이 모두 이 값의 배수다. 이 한 줄을 바꾸면
+ * --spacing 은 Tailwind 의 간격 한 칸이고, 부품의 높이와 여백(h-7, px-2 …)이 모두 이 값의 배수다. 이 한 줄을 바꾸면
  * 부품과 화면이 함께 촘촘해지거나 넉넉해진다. 아래 이름들은 화면 코드가 쓰는 자리마다의 값이다.
+ * 부품이 같은 속성을 이미 정한 자리에서는 h-(--spacing-row) 꼴로 적어야 클래스 합치기가 부품의 값을 걷어낸다.
  */
 @theme {
 	--spacing: 0.25rem;
-	/* 조작부(단추, 입력 칸, 고르기)의 높이. 부품의 기본 크기(h-8)와 같게 둔다 */
-	--spacing-control: calc(var(--spacing) * 8);
-	/* 목록과 표의 한 줄 */
-	--spacing-row: calc(var(--spacing) * 10);
-	/* 머리줄과 칸 머리의 높이 */
-	--spacing-bar: calc(var(--spacing) * 12);
+	/* 조작부(단추, 입력 칸, 고르기)의 높이. 부품의 기본 크기(h-7)와 같게 둔다 */
+	--spacing-control: calc(var(--spacing) * 7);
+	/* 목록과 표의 한 줄, 칸 머리 */
+	--spacing-row: calc(var(--spacing) * 8);
+	/* 머리줄과 사이드바 머리의 높이 */
+	--spacing-bar: calc(var(--spacing) * 10);
 	/* 칸(구간 목록, 내용 칸, 카드)의 안쪽 여백 */
 	--spacing-pane: calc(var(--spacing) * 3);
 	/* 페이지 본문의 좌우 여백 */
-	--spacing-page: calc(var(--spacing) * 6);
+	--spacing-page: calc(var(--spacing) * 4);
 	/* 입력 칸 묶음 사이 */
-	--spacing-field: calc(var(--spacing) * 4);
+	--spacing-field: calc(var(--spacing) * 2);
+	/* 내용 칸에서 라벨이 서는 왼쪽 단의 폭 */
+	--spacing-label: calc(var(--spacing) * 16);
 	/* 구간 목록의 정지 자리 썸네일 폭 */
 	--spacing-thumb: calc(var(--spacing) * 22);
 	/* 덱 카드의 가장 좁은 폭 */
 	--spacing-card: calc(var(--spacing) * 68);
 	/* 사이드바의 폭(펼침, 아이콘 줄) */
-	--spacing-sidebar: calc(var(--spacing) * 60);
+	--spacing-sidebar: calc(var(--spacing) * 58);
 	--spacing-sidebar-icon: calc(var(--spacing) * 12);
 }
