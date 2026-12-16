@@ -3,24 +3,18 @@
 	덱 목록은 팔레트가 열릴 때마다 받는다. 받지 못하면 실패 알림을 띄우고, 알림의 다시 하기는 팔레트를 다시 열어 다시 받는다.
 -->
 <script lang="ts">
-	import ClapperboardIcon from '@lucide/svelte/icons/clapperboard';
-	import GalleryVerticalEndIcon from '@lucide/svelte/icons/gallery-vertical-end';
 	import PresentationIcon from '@lucide/svelte/icons/presentation';
-	import { untrack, type Component } from 'svelte';
+	import { untrack } from 'svelte';
 	import { goto } from '$app/navigation';
 	import { resolve } from '$app/paths';
 	import { showFailure } from '$hub-ui/parts/failure-toast.ts';
 	import * as Command from '$hub-ui/ui/command/index.ts';
-	import { PAGES, type HubPage, type PageId } from './pages.values.ts';
+	import { PAGE_ICONS } from './page-icons.svelte.ts';
+	import { PAGES, type HubPage } from './pages.values.ts';
 	import { loadPaletteDecks } from './palette-decks.client.ts';
 	import type { PaletteDeckJson } from './palette-decks.wire.ts';
 
 	let { open = $bindable(false) }: { open?: boolean } = $props();
-
-	const ICONS: Record<PageId['name'], Component<{ class?: string }>> = {
-		decks: GalleryVerticalEndIcon,
-		scenes: ClapperboardIcon
-	};
 
 	// 묶음의 이름은 표의 머리와 같은 작은 라벨이다. 줄의 아이콘은 글보다 한 단 흐리다
 	const GROUP =
@@ -70,7 +64,7 @@
 		<Command.Empty>찾는 것이 없습니다.</Command.Empty>
 		<Command.Group heading="페이지" class={GROUP}>
 			{#each PAGES as item (item.id.name)}
-				{@const Icon = ICONS[item.id.name]}
+				{@const Icon = PAGE_ICONS[item.id.name]}
 				<Command.Item value={`page ${item.id.name}`} keywords={[item.label]} onSelect={() => go(item)} class={ITEM}>
 					<Icon />
 					<span>{item.label}</span>

@@ -4,18 +4,16 @@
 	머리의 높이는 머리줄(h-bar)과 같아 두 줄의 아래 선이 한 줄로 이어진다. 지금 페이지는 회색 칠과 굵기로만 보인다.
 -->
 <script lang="ts">
-	import ClapperboardIcon from '@lucide/svelte/icons/clapperboard';
-	import GalleryVerticalEndIcon from '@lucide/svelte/icons/gallery-vertical-end';
 	import MoonIcon from '@lucide/svelte/icons/moon';
 	import PresentationIcon from '@lucide/svelte/icons/presentation';
 	import SearchIcon from '@lucide/svelte/icons/search';
 	import SunIcon from '@lucide/svelte/icons/sun';
 	import { toggleMode } from 'mode-watcher';
-	import type { Component } from 'svelte';
 	import { resolve } from '$app/paths';
 	import { Kbd } from '$hub-ui/ui/kbd/index.ts';
 	import * as SidebarPart from '$hub-ui/ui/sidebar/index.ts';
-	import { DECKS, PAGES, type HubPage, type PageId } from './pages.values.ts';
+	import { PAGE_ICONS } from './page-icons.svelte.ts';
+	import { DECKS, PAGES, type HubPage } from './pages.values.ts';
 	import { OPEN_PALETTE, type ModifierKeyLabel } from './shortcuts.values.ts';
 	import type { SidebarWidth } from './sidebar-width.values.ts';
 	import WidthHandle from './WidthHandle.svelte';
@@ -37,11 +35,6 @@
 	} = $props();
 
 	const sidebar = SidebarPart.useSidebar();
-
-	const ICONS: Record<PageId['name'], Component<{ class?: string }>> = {
-		decks: GalleryVerticalEndIcon,
-		scenes: ClapperboardIcon
-	};
 
 	// 아이콘은 글보다 한 단 흐리고, 지금 페이지에서만 글과 같은 짙기다. 지금 페이지는 굵기 600 이다
 	const ITEM = '[&_svg]:text-muted-foreground data-active:font-semibold data-active:[&_svg]:text-sidebar-accent-foreground';
@@ -77,7 +70,7 @@
 			<SidebarPart.GroupContent>
 				<SidebarPart.Menu>
 					{#each PAGES as item (item.id.name)}
-						{@const Icon = ICONS[item.id.name]}
+						{@const Icon = PAGE_ICONS[item.id.name]}
 						<SidebarPart.MenuItem>
 							<SidebarPart.MenuButton
 								size="sm"
