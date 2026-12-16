@@ -113,7 +113,7 @@
 | C 허브 스택과 플레이어 넣기 | 8a | 없음(시험용 페이지만) | B |
 | D1 무대와 재생 | 4a, 4b(이 차례로. 4a의 CSS 애니메이션 관문 판정까지 든다). 4a와 4b의 구현이 끝났다 | 없음(시험용 페이지만) | C |
 | D2 기본 장면과 발표 | 7, 5, 6, 9(이 차례로). 넷의 구현이 끝났다. 지은 차례는 아래 「D2를 지은 차례」 | 발표 화면(정지 자리 아홉) | D1 |
-| P1 시안 | P1 | 후보 둘이나 셋. 머지하지 않는다 | D2 |
+| P1 시안 | P1. 후보 셋을 지어 소유자가 골랐다(2026-12-16) | 후보 셋(`design/p1-ledger`, `design/p1-darkroom`, `design/p1-soft`). 머지하지 않는다 | D2 |
 | E 허브 틀과 작업 공간 | 8b, 11, 12 | 허브 틀, `/decks/`, `/scenes/`, 작업 공간 | D2와 P1의 결정 |
 
 - **실제 Safari.** B(작업 2가 장면 계약을 바꾼다), D1(무대), D2(발표)는 저마다 머지 전에 발표용 Mac의 Safari 확인을 거친다(Global Constraints). C(작업 8a)는 굽기와 같은 빌더와 플레이어 파일을 고친다. 작업 8a가 굽기 산출물이나 오프라인 발표에 닿으면 C도 B·D1·D2와 같이 머지 전에 자동 시험(`pnpm test:safari --tagsFilter '!observe'`)과 소유자의 수동 체크리스트를 모두 거친다. 닿지 않으면 무엇을 견주어 그렇게 보았는지(예: 고치기 전과 뒤에 구운 파일이 같다)를 PR에 적는다. B는 소유자 결정(2026-12-14)으로 이 확인 없이 머지했다. `main` 과 견주어 구운 탐침에서 달라진 코드는 장면 선언의 검사(브라우저 기능을 쓰지 않는다)와 `nextFrame`(숨은 문서에서 기다림을 끝낸다) 둘이고, `file://` 로 열 때만 다른 코드(`presenter-link`, `bake`, 시험용 셸)는 B가 건드리지 않았다. `nextFrame` 의 변경은 실제 Safari에서 아직 보지 않았다. C는 굽기 산출물에 닿지 않아 실제 Safari 자동 시험과 수동 체크리스트를 돌리지 않았다. 브랜치 끝과 `main` 에서 저마다 `pnpm build && pnpm safari:bake` 로 구운 세 꼴(`inline-blob`, `inline-data`, `folder` 와 영상 파일)이 바이트까지 같았다(2026-12-15. 굽기는 테마와 테마 뿌리를 싣지 않고, 굽는 셸이 쓰는 코드는 바뀌지 않았다). 그래서 다음에 Safari 확인을 거치는 묶음은 D1이고, D1의 자동 시험이 같은 탐침으로 `nextFrame` 을 함께 본다. D1은 머지 전에 자동 시험을 돌려 통과했고(2026-12-15, Safari 27.2. `inline+blob` 과 `folder` 의 시험 여덟), 그 시험이 `nextFrame` 의 변경이 든 탐침을 실제 Safari에서 돌렸다. 수동 체크리스트는 소유자 결정(2026-12-15)으로 D2의 머지 전으로 미뤘다. 브랜치 끝과 `main` 에서 저마다 구운 세 꼴이 바이트까지 같아, D1이 바꾼 무대와 재생의 코드는 굽기 산출물에 들어가지 않는다. D2는 머지 전에 자동 시험과 수동 체크리스트를 모두 거쳤다(2026-12-16, Safari 27.2. 자동 시험은 `inline+blob` 과 `folder` 의 시험 여덟이고, 수동 체크리스트는 소유자가 네트워크를 끈 채 세 꼴을 보았다. `docs/checks/safari-manual.md`). 이것으로 D1이 미룬 수동 체크리스트도 닫혔다.
@@ -1091,17 +1091,23 @@ git add -A && git commit -m "feat: 허브를 사용자 LaunchAgent 와 테일넷
 
 **Files:** 후보마다 브랜치 하나(`design/p1-<후보>`). 머지하지 않는다. 고른 값은 8b가 들인다.
 
-- [ ] **Step 1: 후보를 짓는다**
+- [x] **Step 1: 후보를 짓는다**
 
 허브 화면 계획 9절대로, 좋은 웹 페이지와 발표 자료에서 색, 밀도, 강조색을 쓰는 법을 재어 후보 둘이나 셋을 서로 다른 방향으로 짓는다. 대표 화면은 허브 틀 + `/decks/` + 예제 덱을 띄운 편집기 세 칸(움직이지 않는 판)이다. 고르는 것은 shadcn 스타일 프리셋, 밀도(글자와 줄 높이), 강조색을 쓰는 자리, 어두운 모드다. 참고 자료 자체는 공개 리포에 넣지 않는다.
 
-- [ ] **Step 2: 보인다**
+지은 후보는 셋이다. A 선 구획(`design/p1-ledger`), B 작업대(`design/p1-darkroom`), C 둥근 판(`design/p1-soft`).
+
+- [x] **Step 2: 보인다**
 
 「화면 작업의 PoC」대로 후보마다 1440×900 캡처(밝게·어둡게, 1100px도 함께), 차이 목록, 테일넷 주소를 낸다. 지금 화면이 없으므로 `A | B (| C)` 를 한 줄로 놓는다. 첫 화면에서 다름이 보이지 않으면 새로 짓는다. 먼저 큰 방향 하나를 고르고, 다듬을 것은 하나씩 묻는다.
 
-- [ ] **Step 3: 고른 것을 적는다**
+소유자가 2026-12-16에 A 선 구획을 골랐다. 그 뒤 다듬을 것 셋을 하나씩 정했다. 덱 목록은 카드 격자가 기본이고 표로 바꿔 본다. 지금 위치와 초점의 색은 파랑 그대로 둔다. 페이지 제목은 15px, 칸 제목은 13px다.
+
+- [x] **Step 3: 고른 것을 적는다**
 
 고른 결과와 까닭을 허브 화면 계획의 해당 절(9절, 13절의 2)과 설계 19절에 적는다.
+
+허브 화면 계획 9.1절에 결과와 까닭을, 4.1절·5절·6.2절·8절에 값을 적었다. 설계는 14절과 19절이다. 다음 묶음이 넘겨받을 것은 아래 작업 8b의 「P1에서 넘긴 것」에 적었다.
 
 ---
 
@@ -1111,8 +1117,10 @@ git add -A && git commit -m "feat: 허브를 사용자 LaunchAgent 와 테일넷
 
 > **PR C에서 넘긴 것.** 세대 빌드는 걸린 테마를 빌드 결과, 빌드 알림, 장면 화면이 받는 마지막 빌드 값, 내용 검사의 출력에 `themeErrors` 로 싣지만, 화면에 그리지는 않는다. 틀이 테마 오류를 보인다. `/scenes/` 미리보기는 세대의 기본 테마(`default`)를 `load` 에 실어 장면을 기본 테마로 그린다. 콘텐츠 리포지토리의 테마를 골라 미리보기에 걸게 할지는 이 작업(허브 틀)이 정한다. 토큰 정책 시험(`tests/integration/package-policy.test.ts` 의 `STAGE_1_SCREENS`)과 디자인 린트(`lint/design-scope.ts` 의 `RAW_VALUE_EXCEPTIONS`)가 1단계 화면 `SceneList.svelte` 를 예외로 둔다. `/scenes/` 를 허브 스택으로 다시 지으며 두 예외를 지운다. `@axe-core/playwright` 는 PR C에서 들이지 않았다(아래 Files대로 이 작업이 들인다). `/scenes/` 가 하이드레이션 때와 `load` 이벤트 때 같은 문서를 두 번 세어 첫 `load` 를 두 번 보내던 것(1단계부터)과, 플레이어 파일이 바뀐 세대에서 새 문서를 기다리지 않고 앞 문서에 `load` 를 보내던 것은 PR C에서 고쳤다. 두 화면이 `scene-catalog` 의 `player-documents.svelte.ts` 로 같은 판정을 쓰고, `tests/e2e/scene-list.spec.ts` 가 새 문서의 응답을 붙잡아 둔 동안 `load` 가 늘지 않는지 본다. 틀로 옮길 때 이 판정을 그대로 쓴다. 디자인 규칙 린트와 `hub-ui-no-io` 가 보지 않는 자리(`docs/handbook/verification.md` 의 두 규칙 자리)는 이 작업이 화면을 늘리기 전에 넓힐 후보다. 표본은 이렇다. 이름 있는 색과 Tailwind 기본 팔레트 클래스(`bg-red-500`, `text-white`, `style:color="red"`), 부품이 따로 받는 클래스 속성(`contentClass="rounded-md border-l-4"`)과 `tv()` 가 지은 클래스(`class={box()}`)의 둥근 모서리·한쪽 강조선·화살표, 전역 값을 다른 이름에 담아 부르는 통신 API(`const w = window; w.fetch(…)`)와 목록 밖의 통신 API(`XMLHttpRequest`). 시험용 페이지의 화면 부품(`EmbedPage.svelte`, `embed-player.svelte.ts`, `cover-keys.client.ts`)과 다시 띄우기 판정(`player-frame.*`)은 `scene-catalog` 에 있다. 틀을 지을 때 자리를 다시 본다. bits-ui의 메뉴류는 기본값(`preventScroll` 참)으로 열린 동안 문서 본문에 `overflow: hidden` 과 `pointer-events: none` 을 걸어 포인터를 잠근다. 그대로 두면 「메뉴를 연 채 무대를 누른다」에서 덮개가 하는 일이 없고, 그 시험이 덮개 없이도 통과한다. 시험용 페이지는 메뉴에 `preventScroll={false}` 를 주어 잠금을 풀었고(그래서 덮개를 걷으면 입력 시험 넷이 모두 실패한다), 그 대가로 메뉴가 열린 동안 페이지가 굴러간다. 허브 틀의 메뉴를 어느 쪽으로 둘지 여기서 정한다. 덮개(`src/hub-ui/parts/CoveredFrame.svelte`)는 Svelte가 역할 `application` 을 상호작용 역할로 보지 않아 내는 a11y 경고 둘을 까닭을 적은 `svelte-ignore` 로 막았다(리포에서 처음이다). 지금 허브 스택(`hub.css`, `HubProviders`)은 `src/routes/test-pages/+layout.svelte` 만 싣고 뿌리 레이아웃은 그대로다. 틀의 레이아웃으로 올린다. 기본 테마의 차트 계열 색은 3단계에 차트 장면을 지을 때 다시 고를 수 있다.
 
+> **P1에서 넘긴 것.** 소유자가 2026-12-16에 A 선 구획을 골랐다(허브 화면 계획 9.1절). 값은 브랜치 `design/p1-ledger` 에 있고, 그 브랜치는 머지하지 않는다. 이 작업이 값을 `main` 으로 옮긴다. 옮길 파일은 넷이다. `components.json`(프리셋 `mira`, 기본 색 `neutral`), `src/hub-ui/styles/tokens.css`(색, 반지름, shadcn의 역할 이름에 없는 역할 다섯), `src/hub-ui/styles/theme.css`(글자 크기 사다리와 밀도), `src/hub-ui/styles/hub.css` 다. 그 브랜치의 부품 스물둘은 shadcn-svelte CLI 1.8.2로 2026-12-16에 `mira` 로 받은 것이다(`main` 에는 넷이 있다). 이 작업은 쓰는 부품만 다시 받고, Handbook `operations.md` 의 부품 받기 줄(지금은 `nova`)을 함께 고친다. `mira` 의 부품은 본문과 조작부에 `text-xs` 를 쓴다. 그래서 사다리는 `text-xs` 를 13px에 두고 나머지 이름을 그에 맞췄다(허브 화면 계획 5절). 허브 CSS를 싣는 시험용 페이지(`/test-pages/embed`)의 글자 크기도 따라 바뀌는데, 후보에서는 그 화면을 보지 않았다. 그 브랜치의 화면 코드는 그대로 옮기지 않는다. 화면 파일이 슬라이스가 아니라 `src/routes/(hub)/screens/` 에 있어 아키텍처 시험의 `wiring-logic` 규칙에 걸린다. 아래 Files대로 슬라이스에 새로 짓고, 그 브랜치는 생김새의 기준으로 쓴다. 그 브랜치의 편집기 화면(`/decks/<id>/edit`)과 그것이 쓰는 `paneforge` 는 6단계의 것이라 이 작업에 들이지 않는다. 덱 목록은 카드 격자가 기본이고 표로 바꿔 본다(허브 화면 계획 6.2절). 그 브랜치는 표가 기본이고(`?view=grid` 가 카드 격자다) 보기를 바꾸는 조작부가 없다. 조작부의 꼴과 자리는 Step 4의 PoC에서 소유자에게 보인다. 그 브랜치의 카드 그림은 미리 찍어 둔 파일(`static/thumbs/`)이라 옮기지 않는다. 썸네일이 생기는 5단계 전에는 화면에 보이는 카드만 살아 있는 플레이어로 띄우고 한 번에 띄우는 수에 한도를 둔다. 한도의 값, 한도를 넘은 카드와 플레이어를 띄우지 못한 카드의 모습도 PoC에서 보인다. 1440px의 카드 격자는 slop 검사의 '내용을 전부 카드에' 신호에 걸렸다. 덱마다 그림이 붙는 목록이라 카드가 내용인 자리로 보았고, 화면을 지은 뒤 다시 돌려 판단을 PR에 적는다. 그 브랜치는 `/` 를 `/decks/` 로 보낸다(307). 시안을 띄우려고 둔 것이고 정한 것이 아니다. `ops/macos/install.sh` 는 설치 끝에 HTTPS 주소의 `/` 가 200으로 답하는지 보므로, 후보의 서비스 설치는 서비스와 Serve 항목을 만든 뒤 종료 코드 1로 끝났다. `/` 를 보내기로 하면 그 확인과 `tests/helpers/hub.ts`, `tests/e2e/home.spec.ts` 를 함께 고친다.
+
 **Files:**
-- Modify: `components.json`(P1의 프리셋), `src/hub-ui/ui/…`(다시 만든 부품), `src/hub-ui/styles/tokens.css`(P1의 값)
+- Modify: `components.json`(P1의 프리셋), `src/hub-ui/ui/…`(다시 만든 부품), `src/hub-ui/styles/tokens.css`(P1의 값), `src/hub-ui/styles/theme.css`(P1의 글자 크기 사다리와 밀도), `src/hub-ui/styles/hub.css`
 - Create: `src/slices/hub-shell/{pages.values.ts,shortcuts.values.ts,view-state.svelte.ts,HubShell.svelte,Sidebar.svelte,Header.svelte,CommandPalette.svelte,ShortcutTable.svelte,index.ts}` 와 시험
 - Create: `src/slices/deck-catalog/DeckList.svelte`; Modify: `src/slices/deck-catalog/index.ts`
 - Create: `src/routes/(hub)/+layout.svelte`, `src/routes/(hub)/decks/{+page.server.ts,+page.svelte}`; Move: `src/routes/scenes/` → `src/routes/(hub)/scenes/`, `src/routes/+page.svelte` → `src/routes/(hub)/+page.svelte`
@@ -1123,7 +1131,7 @@ git add -A && git commit -m "feat: 허브를 사용자 LaunchAgent 와 테일넷
 - Consumes: 작업 8a의 `HubProviders.svelte`, 작업 1의 `listDecks`·`DeckListJson`, 작업 2의 `sceneMetasOf`(세대가 없으면 빈 목록이므로 배선이 가르지 않는다).
 - Produces: `pages.values.ts` 의 페이지 목록(데이터 한 파일. 이 단계는 `/decks/`, `/scenes/`). `shortcuts.values.ts` 의 페이지별 단축키 표를 단축키 표 화면과 처리기가 함께 읽는다.
 - Produces: 보기 상태. 주소의 `?` 뒤가 정본이고 `page.shallow?.url ?? page.url` 에서 읽는다. 바꿀 때는 `goto(url, { replace: true, reset: false })`, `load` 가 읽지 않는 것은 `shallow: true` 를 더한다. 허브 화면은 해시를 쓰지 않는다.
-- Produces: `/decks/` 는 읽기만 한다. 덱을 고르면 `/decks/<id>/present` 를 새 창으로 연다. 거르개 한 줄이 제목과 id로 목록을 거르고, 거르개의 글은 보기 상태 `q` 로 주소에 둔다(`?q=<글>`). 목록을 300ms 안에 받지 못할 때만 자리 잡은 뼈대를 띄운다(허브 화면 계획 6.2절). 읽지 못한 덱은 줄마다 알리고 나머지를 보인다. 덱이 없으면 내용 리포의 `decks/` 에 덱을 두는 법을 적은 문서 링크를 보인다. 새 세대 알림을 받으면 목록을 조용히 다시 읽는다. 덱 파일의 바뀜 알림은 1단계 감시가 덱 경로를 보지 않으므로 없다. 3단계 작업 3(바뀜 알림)이 더한다.
+- Produces: `/decks/` 는 읽기만 한다. 목록은 카드 격자가 기본이고 표로 바꿔 볼 수 있다. 어느 꼴인지는 보기 상태 `view` 로 주소에 둔다(P1의 결정. 허브 화면 계획 6.2절). 덱을 고르면 `/decks/<id>/present` 를 새 창으로 연다. 거르개 한 줄이 제목과 id로 목록을 거르고, 거르개의 글은 보기 상태 `q` 로 주소에 둔다(`?q=<글>`). 목록을 300ms 안에 받지 못할 때만 자리 잡은 뼈대를 띄운다(허브 화면 계획 6.2절). 읽지 못한 덱은 그 카드(표에서는 그 줄)에서 알리고 나머지를 보인다. 덱이 없으면 내용 리포의 `decks/` 에 덱을 두는 법을 적은 문서 링크를 보인다. 새 세대 알림을 받으면 목록을 조용히 다시 읽는다. 덱 파일의 바뀜 알림은 1단계 감시가 덱 경로를 보지 않으므로 없다. 3단계 작업 3(바뀜 알림)이 더한다.
 
 - [ ] **Step 1: 실패하는 시험을 쓴다**
 
@@ -1148,7 +1156,8 @@ it('목록이 300ms 안에 오면 뼈대를 띄우지 않고, 넘으면 띄운�
 test('덱을 고르면 발표 화면이 새 창으로 열린다', …)
 test('거르개에 쓴 글로 목록이 걸러지고 주소의 q 에 남는다', …)
 test('목록 요청을 page.route 로 붙잡아 둔 동안 뼈대가 보이고, 풀면 목록으로 바뀐다', …)   // 300ms 문턱 자체는 위 단위 시험이 본다
-test('읽지 못한 덱은 그 줄만 오류로 보이고 나머지는 보인다', …)
+test('읽지 못한 덱은 그 카드(표에서는 그 줄)만 오류로 보이고 나머지는 보인다', …)
+test('카드 격자가 기본이고, 표로 바꾼 보기가 주소의 view 에 남아 다시 읽어도 같다', …)
 test('새 세대 알림을 받으면 목록이 조용히 다시 읽힌다', …)                 // 장면을 고쳐 새 세대를 만든다. 감시에 기대므로 Global Constraints 의 선행 조건을 따른다
 ```
 
