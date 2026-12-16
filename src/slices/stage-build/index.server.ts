@@ -24,7 +24,7 @@ export type {
 	SceneMetaListJson,
 	StageScreenJson
 } from './generation.wire.ts';
-export { playerDocument, presentDocument } from './serve.server.ts';
+export { cardDocument, playerDocument, presentDocument } from './serve.server.ts';
 export type {
 	CheckScenes,
 	ListScenes,

@@ -78,4 +78,21 @@ describe('readHubSettings', () => {
 		}
 		expect(readHubSettings({ HUB_TEST_PAGES: '1' }).testPages).toBe(true);
 	});
+
+	it('HUB_CARD_PLAYER_LIMIT 가 없으면 덱 카드의 플레이어 한도는 기본값 8 이다', () => {
+		expect(readHubSettings({}).cardPlayerLimit).toBe(8);
+		expect(readHubSettings({ HUB_CARD_PLAYER_LIMIT: '' }).cardPlayerLimit).toBe(8);
+	});
+
+	it('HUB_CARD_PLAYER_LIMIT 는 0 부터 16 까지의 정수를 그대로 쓰고, 0 이면 플레이어를 띄우지 않는다', () => {
+		expect(readHubSettings({ HUB_CARD_PLAYER_LIMIT: '0' }).cardPlayerLimit).toBe(0);
+		expect(readHubSettings({ HUB_CARD_PLAYER_LIMIT: '3' }).cardPlayerLimit).toBe(3);
+		expect(readHubSettings({ HUB_CARD_PLAYER_LIMIT: '16' }).cardPlayerLimit).toBe(16);
+	});
+
+	it('HUB_CARD_PLAYER_LIMIT 의 꼴이 틀리거나 위 끝 16 을 넘으면 기본값이다', () => {
+		for (const value of ['-1', '3.5', '1e1', 'abc', ' 3', '3 ', '0x4', '+3', '17', '100']) {
+			expect(readHubSettings({ HUB_CARD_PLAYER_LIMIT: value }).cardPlayerLimit, JSON.stringify(value)).toBe(8);
+		}
+	});
 });

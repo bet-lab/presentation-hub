@@ -23,6 +23,7 @@ it('셸이 다른 PRESENTATION_CONTENT·HUB_CACHE_DIR 를 물려줘도, 공유 �
 	vi.stubEnv('PRESENTATION_CONTENT', '/Users/someone/private-content');
 	vi.stubEnv('HUB_CACHE_DIR', '/Users/someone/Library/Caches/presentation-hub');
 	vi.stubEnv('HUB_TEST_PAGES', '0');
+	vi.stubEnv('HUB_CARD_PLAYER_LIMIT', '2');
 
 	const { default: config } = await import('../../playwright.config.ts');
 	const server = Array.isArray(config.webServer) ? config.webServer[0] : config.webServer;
@@ -33,6 +34,8 @@ it('셸이 다른 PRESENTATION_CONTENT·HUB_CACHE_DIR 를 물려줘도, 공유 �
 	expect(env.HOST).toBe('127.0.0.1');
 	// 공유 서버는 시험용 페이지(/test-pages/embed)를 연다
 	expect(env.HUB_TEST_PAGES).toBe('1');
+	// 덱 카드의 플레이어 한도는 셸의 값을 쓰지 않고 기본값이다(빈 값)
+	expect(env.HUB_CARD_PLAYER_LIMIT).toBe('');
 });
 
 it('물려받은 캐시 값이 시험이 만든 폴더가 아니면 OS 임시 폴더 아래에 새로 만든 캐시를 쓴다', async () => {
