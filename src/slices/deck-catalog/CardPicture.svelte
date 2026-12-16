@@ -46,7 +46,7 @@
 		const stopWatching = watchFrame(frame, (next) => {
 			outcome = next;
 		});
-		const stopGuarding = keepFocusOut(frame);
+		const stopGuarding = keepFocusOut(frame, (run) => queueMicrotask(run));
 		return () => {
 			stopWatching();
 			stopGuarding();

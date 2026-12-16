@@ -1,0 +1,88 @@
+import { afterEach, describe, expect, it } from 'vitest';
+import { keepFocusOut } from './frame-focus.client.ts';
+
+/** 허브 화면의 입력 칸과 단추, 카드의 iframe 하나. 미루는 일은 시험이 모아 두었다가 flush 로 돌린다 */
+const setup = () => {
+	const input = document.createElement('input');
+	const button = document.createElement('button');
+	const frame = document.createElement('iframe');
+	frame.tabIndex = -1;
+	document.body.append(input, button, frame);
+	const queue: (() => void)[] = [];
+	const flush = (): void => {
+		for (let run = queue.shift(); run !== undefined; run = queue.shift()) run();
+	};
+	const stop = keepFocusOut(frame, (run) => {
+		queue.push(run);
+	});
+	frame.dispatchEvent(new Event('load'));
+	/** iframe 의 문서가 스스로 초점을 가져간다: 허브 화면의 초점이 iframe 으로 가고 그 창이 focus 를 받는다 */
+	const take = (): void => {
+		frame.focus();
+		frame.contentWindow?.dispatchEvent(new FocusEvent('focus'));
+	};
+	return { input, button, frame, flush, stop, take };
+};
+
+afterEach(() => {
+	document.body.replaceChildren();
+});
+
+describe('카드의 iframe 에 초점이 머물지 않게 한다', () => {
+	it('iframe 의 문서가 초점을 가져가면, 미룬 뒤에 허브 화면에서 마지막으로 초점을 가졌던 요소로 돌려준다', () => {
+		const { input, frame, flush, take } = setup();
+		input.focus();
+		take();
+		expect(document.activeElement).toBe(frame);
+		flush();
+		expect(document.activeElement).toBe(input);
+	});
+
+	it('초점이 다른 허브 요소로 옮겨 갔으면 그 요소로 돌려준다', () => {
+		const { input, button, flush, take } = setup();
+		input.focus();
+		button.focus();
+		flush();
+		take();
+		flush();
+		expect(document.activeElement).toBe(button);
+	});
+
+	it('허브 화면에서 초점을 가졌던 요소가 없으면 iframe 에서 초점만 뺀다', () => {
+		const { flush, take } = setup();
+		take();
+		flush();
+		expect(document.activeElement).toBe(document.body);
+	});
+
+	it('사용자가 초점을 놓아 문서 몸으로 간 뒤에 가져가면, 오래전에 초점을 가졌던 요소로 돌려주지 않고 iframe 에서 초점만 뺀다', () => {
+		const { input, flush, take } = setup();
+		input.focus();
+		input.blur();
+		flush();
+		expect(document.activeElement).toBe(document.body);
+		take();
+		flush();
+		expect(document.activeElement).toBe(document.body);
+	});
+
+	it('문서가 읽히기 전에 이미 초점을 가져갔으면 load 때 돌려준다', () => {
+		const { input, frame, flush } = setup();
+		input.focus();
+		frame.focus();
+		flush();
+		expect(document.activeElement).toBe(frame);
+		frame.dispatchEvent(new Event('load'));
+		flush();
+		expect(document.activeElement).toBe(input);
+	});
+
+	it('그만 본 뒤에는 초점을 돌려주지 않는다', () => {
+		const { input, frame, flush, stop, take } = setup();
+		input.focus();
+		take();
+		stop();
+		flush();
+		expect(document.activeElement).toBe(frame);
+	});
+});

@@ -2,8 +2,11 @@
 // 플레이어 문서가 스스로 요소에 focus() 를 부르면(오류 화면이 그렇다) 초점이 문서째 iframe 으로 넘어간다(iframe 의 inert 도 막지
 // 못한다). 그러면 허브 화면에 친 키가 그 문서로 간다. 그래서 iframe 의 문서가 초점을 받으면 허브 화면에서 마지막으로 초점을 가졌던
 // 요소로 돌려준다(그런 요소가 없으면 iframe 에서 초점을 뺀다). 문서가 load 전에 이미 초점을 가져갔으면 load 때 돌려준다.
+// 사용자가 초점을 놓아 초점이 문서 몸으로 가면 돌려줄 요소가 없는 것으로 본다. 그래야 그 뒤에 문서가 초점을 가져갔을 때 오래전에 초점을
+// 가졌던 요소로 초점이 튀지 않는다.
 
-export function keepFocusOut(frame: HTMLIFrameElement): () => void {
+/** frame 은 카드의 iframe, defer 는 초점 옮기기가 끝난 뒤로 일을 미룬다(브라우저에서는 queueMicrotask) */
+export function keepFocusOut(frame: HTMLIFrameElement, defer: (run: () => void) => void): () => void {
 	const doc = frame.ownerDocument;
 	/** 초점을 돌려줄 수 있는 허브 화면의 요소다(iframe 과 문서 몸은 아니다) */
 	const usable = (el: EventTarget | null): el is HTMLElement => el instanceof HTMLElement && el !== frame && el !== doc.body;
@@ -15,13 +18,19 @@ export function keepFocusOut(frame: HTMLIFrameElement): () => void {
 	const noted = (event: FocusEvent): void => {
 		if (usable(event.target)) last = event.target;
 	};
+	// 초점이 떠난 직후에는 어디로 가든 activeElement 가 문서 몸이다. 옮기기가 끝난 뒤에도 문서 몸이면(iframe 이나 다른 요소가 아니면)
+	// 사용자가 초점을 놓은 것이다
+	const released = (): void => {
+		if (doc.activeElement === null || doc.activeElement === doc.body) last = null;
+	};
+	const left = (): void => defer(released);
 	const giveBack = (): void => {
 		if (stopped) return;
 		if (last !== null && last.isConnected) last.focus({ preventScroll: true });
 		else frame.blur();
 	};
 	// focus 사건은 초점을 옮기는 도중에 온다. 옮기기가 끝난 뒤에 돌려주어야 브라우저가 키를 보내는 문서도 돌아온다
-	const taken = (): void => queueMicrotask(giveBack);
+	const taken = (): void => defer(giveBack);
 	const loaded = (): void => {
 		inner?.removeEventListener('focus', taken, true);
 		inner = frame.contentWindow;
@@ -30,10 +39,12 @@ export function keepFocusOut(frame: HTMLIFrameElement): () => void {
 	};
 
 	doc.addEventListener('focusin', noted, true);
+	doc.addEventListener('focusout', left, true);
 	frame.addEventListener('load', loaded);
 	return () => {
 		stopped = true;
 		doc.removeEventListener('focusin', noted, true);
+		doc.removeEventListener('focusout', left, true);
 		frame.removeEventListener('load', loaded);
 		inner?.removeEventListener('focus', taken, true);
 		inner = null;
