@@ -377,3 +377,124 @@ test('플레이어 파일이 바뀐 세대가 오면 새 문서가 다 읽힐 �
 	await expect(page.frameLocator('[data-testid="scene-player"]').locator('h2')).toHaveText(FIRST_TITLE);
 	expect(await loadsAfterProbe(page, player)).toBe(1);
 });
+
+// ---------- 고른 장면과 주소 ----------
+
+/** 장면 화면을 열고, 첫 load 의 답을 받을 때까지 기다린다(하이드레이션이 끝나 고르기를 듣는다) */
+async function openScenes(page: Page, path: string, mounted: string): Promise<void> {
+	await page.goto(path);
+	await expect(page.getByTestId('scene-player')).toHaveAttribute('data-mounted', mounted);
+}
+
+const sceneItem = (page: Page, id: string) => page.locator(`[data-testid="scene-item"][data-scene-id="${id}"]`);
+
+test('고른 장면이 주소의 scene 에 남고 다시 읽어도 같다', async ({ page }) => {
+	await openScenes(page, '/scenes', 'pan-board');
+	await sceneItem(page, 'sample-card').click();
+	await expect(page).toHaveURL(/\/scenes\?scene=sample-card$/);
+	await expect(page.getByTestId('scene-player')).toHaveAttribute('data-mounted', 'sample-card');
+
+	await page.reload();
+	await expect(page).toHaveURL(/\/scenes\?scene=sample-card$/);
+	// 서버가 그린 첫 그림부터 그 장면이 골라져 있다
+	await expect(sceneItem(page, 'sample-card')).toHaveAttribute('aria-pressed', 'true');
+	await expect(sceneItem(page, 'pan-board')).toHaveAttribute('aria-pressed', 'false');
+	await expect(page.getByTestId('scene-player')).toHaveAttribute('data-mounted', 'sample-card');
+	await expect(page.frameLocator('[data-testid="scene-player"]').locator('h2')).toHaveText('에너지와 공간');
+});
+
+test('장면을 바꿔 골라도 기록이 쌓이지 않고 초점이 고른 줄에 남는다', async ({ page, browserName }) => {
+	await openScenes(page, '/scenes', 'pan-board');
+	const before = await page.evaluate(() => history.length);
+	// 얕은 이동이면 서버에 페이지 데이터를 다시 묻지 않는다
+	const asked: string[] = [];
+	page.on('request', (request) => {
+		if (new URL(request.url()).pathname.endsWith('/__data.json')) asked.push(request.url());
+	});
+
+	// 키보드로 고른다. Safari(WebKit)는 Tab 이 단추를 건너뛰지 않게 Option+Tab 을 누른다
+	const tab = browserName === 'webkit' ? 'Alt+Tab' : 'Tab';
+	await sceneItem(page, 'pan-board').focus();
+	await page.keyboard.press(tab);
+	await page.keyboard.press(tab);
+	await expect(sceneItem(page, 'sample-card')).toBeFocused();
+	await page.keyboard.press('Enter');
+	await expect(page).toHaveURL(/\/scenes\?scene=sample-card$/);
+	await expect(page.getByTestId('scene-player')).toHaveAttribute('data-mounted', 'sample-card');
+	await expect(sceneItem(page, 'sample-card')).toHaveAttribute('aria-pressed', 'true');
+	await expect(sceneItem(page, 'sample-card')).toBeFocused();
+
+	await page.keyboard.press(tab);
+	await expect(sceneItem(page, 'title')).toBeFocused();
+	await page.keyboard.press('Space');
+	await expect(page).toHaveURL(/\/scenes\?scene=title$/);
+	await expect(page.getByTestId('scene-player')).toHaveAttribute('data-mounted', 'title');
+	await expect(sceneItem(page, 'title')).toBeFocused();
+
+	// 포인터로 골라도 같다
+	await sceneItem(page, 'pan-board').click();
+	await expect(page).toHaveURL(/\/scenes\?scene=pan-board$/);
+	await expect(page.getByTestId('scene-player')).toHaveAttribute('data-mounted', 'pan-board');
+
+	expect(await page.evaluate(() => history.length)).toBe(before);
+	expect(asked).toEqual([]);
+});
+
+test('주소의 scene 이 목록에 없는 id 면 첫 장면을 고른다', async ({ page }) => {
+	await openScenes(page, '/scenes?scene=gone', 'pan-board');
+	await expect(sceneItem(page, 'pan-board')).toHaveAttribute('aria-pressed', 'true');
+	await expect(page.locator('[data-testid="scene-item"][aria-pressed="true"]')).toHaveCount(1);
+	await expect(page.frameLocator('[data-testid="scene-player"]').locator('h2')).toHaveText(FIRST_TITLE);
+});
+
+test('명령 팔레트에서 장면을 고르면 그 장면이 골라진 장면 화면으로 간다', async ({ page }) => {
+	const palette = page.getByRole('dialog', { name: '명령 팔레트' });
+	await page.goto('/decks');
+	await expect(page.locator('[data-slot="sidebar"] [data-slot="kbd"]').first()).toBeVisible();
+
+	await page.keyboard.press('ControlOrMeta+k');
+	await expect(palette).toBeVisible();
+	await expect(palette.getByText('장면', { exact: true }).last()).toBeVisible();
+	await expect(palette.getByRole('option', { name: 'sample-card' })).toBeVisible();
+	await page.keyboard.type('sample-card');
+	await expect(palette.getByRole('option', { name: 'sample-card' })).toHaveAttribute('aria-selected', 'true');
+	await page.keyboard.press('Enter');
+	await expect(page).toHaveURL(/\/scenes\?scene=sample-card$/);
+	await expect(palette).toHaveCount(0);
+	await expect(page.getByTestId('scene-player')).toHaveAttribute('data-mounted', 'sample-card');
+	await expect(sceneItem(page, 'sample-card')).toHaveAttribute('aria-pressed', 'true');
+
+	// 이미 장면 화면에 있어도, 목록에서 얕게 고른 뒤여도 팔레트가 고른 장면으로 바뀐다
+	await sceneItem(page, 'pan-board').click();
+	await expect(page.getByTestId('scene-player')).toHaveAttribute('data-mounted', 'pan-board');
+	await page.keyboard.press('ControlOrMeta+k');
+	await expect(palette).toBeVisible();
+	await page.keyboard.type('two-column');
+	await expect(palette.getByRole('option', { name: 'two-column' })).toHaveAttribute('aria-selected', 'true');
+	await page.keyboard.press('Enter');
+	await expect(page).toHaveURL(/\/scenes\?scene=two-column$/);
+	await expect(page.getByTestId('scene-player')).toHaveAttribute('data-mounted', 'two-column');
+	await expect(sceneItem(page, 'two-column')).toHaveAttribute('aria-pressed', 'true');
+	await expect(page.locator('[data-testid="scene-item"][aria-pressed="true"]')).toHaveCount(1);
+});
+
+test('390px 폭에서 장면 화면이 가로로 넘치지 않는다', async ({ browser, baseURL }) => {
+	const context = await browser.newContext({ baseURL, viewport: { width: 390, height: 844 } });
+	try {
+		const page = await context.newPage();
+		await openScenes(page, '/scenes', 'pan-board');
+		// 좁은 화면에서는 붙박이 사이드바가 없다(하이드레이션이 끝났다)
+		await expect(page.locator('[data-slot="sidebar-container"]')).toHaveCount(0);
+		const overflow = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
+		expect(overflow).toBeLessThanOrEqual(0);
+		// 목록과 무대가 모두 화면 폭 안에 있다
+		for (const target of [page.getByTestId('scene-list'), page.getByTestId('scene-player')]) {
+			const box = await target.boundingBox();
+			expect(box).not.toBeNull();
+			expect((box?.x ?? -1) >= 0 && (box?.x ?? 0) + (box?.width ?? Infinity) <= 390).toBe(true);
+		}
+		await expect(page.getByTestId('scene-player')).toBeInViewport();
+	} finally {
+		await context.close();
+	}
+});

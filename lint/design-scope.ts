@@ -30,11 +30,5 @@ export const HUB_STYLE_FILES = [
 	'src/slices/**/*.svelte'
 ];
 
-/** 규칙 1(색 값과 px 글자 크기)에서만 빼는 파일과 까닭. 다른 규칙은 이 파일에도 건다 */
-export const RAW_VALUE_EXCEPTIONS = [
-	{
-		file: 'src/slices/scene-catalog/SceneList.svelte',
-		reason:
-			'1단계 /scenes/ 화면은 허브 스택 없이 그 컴포넌트의 작은 CSS 로 그린다. 8b 가 허브 틀 안으로 옮겨 다시 지으면 이 예외를 지운다'
-	}
-];
+/** 규칙 1(색 값과 px 글자 크기)에서만 빼는 파일과 까닭. 다른 규칙은 이 파일에도 건다. 지금은 빼는 파일이 없다 */
+export const RAW_VALUE_EXCEPTIONS: readonly { file: string; reason: string }[] = [];

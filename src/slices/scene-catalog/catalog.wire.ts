@@ -146,6 +146,23 @@ export function buildErrors(build: ScreenBuildJson | null): ScreenErrorJson[] {
 	return build === null || build.ok ? [] : build.errors;
 }
 
+/** 고른 장면을 담는 보기 상태(주소의 ? 뒤)의 이름 */
+export const SCENE_VIEW = 'scene';
+
+/**
+ * 장면 화면이 받는 보기 상태(주소의 ? 뒤). 읽기는 반응형이라 화면이 읽으면 주소가 바뀔 때 다시 그린다.
+ * 바꿀 때 shallow 를 켜면 load 를 다시 돌리지 않는다. 배선이 지어 넘긴다
+ */
+export type SceneView = {
+	get(name: string): string | null;
+	set(name: string, value: string | null, o?: { shallow?: boolean }): Promise<void>;
+};
+
+/** 고른 장면. 주소의 scene 이 없거나 목록에 없는 id 면 첫 장면이고, 장면이 없으면 null 이다 */
+export function chosenScene(scenes: readonly ScreenSceneJson[], wanted: string | null): ScreenSceneJson | null {
+	return scenes.find((scene) => scene.id === wanted) ?? scenes[0] ?? null;
+}
+
 export type PlayerReplyJson =
 	| { type: 'mounted'; seq: number; scene: string }
 	| { type: 'failed'; seq: number; scene: string; message: string };

@@ -49,8 +49,8 @@ export default ts.config(
 		files: HUB_COMPONENT_FILES,
 		rules: { 'max-lines': ['warn', { max: 400, skipBlankLines: false, skipComments: false }] }
 	},
-	{
-		files: RAW_VALUE_EXCEPTIONS.map((e) => e.file),
-		rules: { 'design/no-raw-design-value': 'off' }
-	}
+	// 규칙 1 의 예외 파일. ESLint 는 빈 files 를 받지 않으므로 예외가 있을 때만 건다
+	...(RAW_VALUE_EXCEPTIONS.length > 0
+		? [{ files: RAW_VALUE_EXCEPTIONS.map((e) => e.file), rules: { 'design/no-raw-design-value': 'off' } }]
+		: [])
 );

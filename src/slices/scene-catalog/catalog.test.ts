@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { loadMessage, readBuildEvent, toScanResult, type RawFolder } from './catalog.wire.ts';
+import { chosenScene, loadMessage, readBuildEvent, toScanResult, type RawFolder } from './catalog.wire.ts';
 
 const folder = (name: string, base: string, files: string[]): RawFolder => ({ name, dir: `${base}/${name}`, files });
 
@@ -64,5 +64,30 @@ describe('readBuildEvent', () => {
 		const event = { ok: true, generation: '0123456789abcdef', themeErrors: [{ theme: 'a', rule: 'theme-contract', message: 'x' }] };
 		expect(readBuildEvent(JSON.stringify(event))).toEqual({ ok: true, generation: '0123456789abcdef' });
 		expect(readBuildEvent(JSON.stringify({ ...event, themeErrors: [] }))).toEqual({ ok: true, generation: '0123456789abcdef' });
+	});
+});
+
+describe('chosenScene', () => {
+	const scene = (id: string) => ({ id, js: `/g/0123456789abcdef/scenes/${id}.js`, css: [], preview: null });
+	const scenes = [scene('pan-board'), scene('sample-card'), scene('title')];
+
+	it('주소의 scene 이 목록에 있으면 그 장면이다', () => {
+		expect(chosenScene(scenes, 'sample-card')).toBe(scenes[1]);
+		expect(chosenScene(scenes, 'title')).toBe(scenes[2]);
+	});
+
+	it('주소에 scene 이 없으면 첫 장면이다', () => {
+		expect(chosenScene(scenes, null)).toBe(scenes[0]);
+	});
+
+	it('주소의 scene 이 목록에 없는 id 면 첫 장면이다', () => {
+		expect(chosenScene(scenes, 'gone')).toBe(scenes[0]);
+		expect(chosenScene(scenes, '')).toBe(scenes[0]);
+		expect(chosenScene(scenes, 'Pan-Board')).toBe(scenes[0]);
+	});
+
+	it('장면이 없으면 고른 장면도 없다', () => {
+		expect(chosenScene([], null)).toBeNull();
+		expect(chosenScene([], 'title')).toBeNull();
 	});
 });
