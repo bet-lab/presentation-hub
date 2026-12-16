@@ -107,6 +107,12 @@ describe('카드의 그림 자리가 보이는지', () => {
 		expect(seen.at(-1)).toEqual(['b']);
 	});
 
+	it('같은 카드에는 늘 같은 attachment 를 돌려주어, 목록을 다시 받아도 화면이 그 카드를 다시 붙이지 않는다', () => {
+		const { sight } = setup();
+		expect(sight.watch('a')).toBe(sight.watch('a'));
+		expect(sight.watch('a')).not.toBe(sight.watch('b'));
+	});
+
 	it('멈춘 뒤에는 관찰자를 끊고 더 알리지 않는다', () => {
 		const { fakes, seen, sight } = setup();
 		const a = element();

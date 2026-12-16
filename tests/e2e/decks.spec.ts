@@ -59,16 +59,17 @@ const stageSeen = (frame: Frame): Promise<{ shown: number; heading: string; pan:
 		return { shown: shown.length, heading: shown[0]?.querySelector('h1, h2')?.textContent ?? '', pan: pan === '' ? null : Number(pan) };
 	});
 
-/** 그 카드의 플레이어 문서가 쓰는 세대 id(<base href="/g/<세대>/">). 문서가 없거나 바뀌는 중이면 빈 글이다 */
+/**
+ * 그 카드의 플레이어 문서가 쓰는 세대 id(<base href="/g/<세대>/">). iframe 이 없거나 문서에 세대가 없으면 그렇다고 적은 글을 돌려준다.
+ * 문서가 바뀌는 중이면 문서를 읽다가 던지고, expect.poll 이 그 오류를 실패 글에 남기고 다시 묻는다
+ */
 async function playerGeneration(page: Page, id: string): Promise<string> {
-	try {
-		const frame = await picture(page, id).locator('iframe').elementHandle({ timeout: 1000 });
-		const doc = await frame?.contentFrame();
-		const href = (await doc?.evaluate(() => document.querySelector('base')?.getAttribute('href'))) ?? '';
-		return /^\/g\/([0-9a-f]+)\/$/.exec(href)?.[1] ?? '';
-	} catch {
-		return '';
-	}
+	const [frame] = await picture(page, id).locator('iframe').elementHandles();
+	if (frame === undefined) return '(iframe 없음)';
+	const doc = await frame.contentFrame();
+	if (doc === null) return '(iframe 에 문서 없음)';
+	const href = await doc.evaluate(() => document.querySelector('base')?.getAttribute('href') ?? null);
+	return /^\/g\/([0-9a-f]+)\/$/.exec(href ?? '')?.[1] ?? `(세대가 없는 문서: base ${String(href)})`;
 }
 
 /** 덱 목록을 열고 첫 목록이 그려질 때까지 기다린다. 목록은 브라우저가 받으므로 그려졌으면 하이드레이션도 끝났다 */
@@ -683,6 +684,79 @@ test.describe('덱이 한도보다 많은 목록', () => {
 		await expect(toast(page)).toHaveCount(0);
 		// 못 그린 카드도 발표 링크는 그대로다
 		await expect(card(page, 'deck-02').getByRole('link')).toHaveCount(1);
+	});
+
+	test('새 세대 알림을 받아 목록을 다시 읽어도, 문서 차례보다 뒤에서 자리를 지키던 카드가 자리를 그대로 지키고 새 세대의 문서를 그린다', async ({
+		page
+	}) => {
+		test.setTimeout(150_000);
+		await page.setViewportSize(WIDE);
+		await openDecks(page, `${site.hub.url}/decks`, 'deck-01');
+		expect(await settledSeats(page)).toEqual(['deck-01', 'deck-02', 'deck-03']);
+
+		// 둘째 줄의 그림 자리가 조작부 줄 바로 아래에 오게 내린다. 첫째 줄은 가려져 둘째 줄의 앞 카드들이 자리를 받는다
+		const firstRow = await page.evaluate(() => {
+			const tops = [...document.querySelectorAll('[data-deck-picture]')].map((el) => el.getBoundingClientRect().top);
+			return tops.filter((top) => top === tops[0]).length;
+		});
+		const held = IDS.slice(firstRow, firstRow + LIMIT);
+		const toolbarBottom = (): Promise<number> =>
+			page.evaluate(() => document.querySelector('[data-testid="deck-toolbar"]')?.getBoundingClientRect().bottom ?? 0);
+		const scrollBy = async (id: string, edge: 'top' | 'bottom', gap: number): Promise<void> => {
+			const bar = await toolbarBottom();
+			await page.evaluate(
+				({ id, edge, at }) => {
+					const box = document.querySelector(`[data-deck-picture="${id}"]`)?.getBoundingClientRect();
+					window.scrollBy(0, (box?.[edge] ?? 0) - at);
+				},
+				{ id, edge, at: bar + gap }
+			);
+		};
+		await scrollBy(held[0] ?? '', 'top', 4);
+		expect(await settledSeats(page)).toEqual(held);
+		for (const id of held) await expect(pictureState(page, id)).toHaveAttribute('data-picture', 'drawn', { timeout: WAIT });
+
+		// 조금 올려 첫째 줄의 그림 자리 아래쪽이 보이게 한다. 보이는 카드가 문서 차례로 앞에 생겨도 자리를 가진 카드가 자리를 지킨다
+		await scrollBy('deck-01', 'bottom', 40);
+		for (const id of IDS.slice(0, firstRow)) {
+			await expect(pictureState(page, id)).toBeInViewport();
+			await expect(pictureState(page, id)).toHaveAttribute('data-picture', 'unseated');
+		}
+		expect(await settledSeats(page)).toEqual(held);
+		const first = await page.getByTestId('deck-list').getAttribute('data-generation');
+		for (const id of held) expect(await playerGeneration(page, id)).toBe(first);
+
+		// 이제부터 붙고 걷히는 플레이어를 카드마다 적는다
+		await page.evaluate(() => {
+			const log: string[] = [];
+			Object.assign(window, { __frames: log });
+			new MutationObserver((records) => {
+				for (const record of records) {
+					// 걷힌 iframe 은 이미 문서 밖이므로 카드는 걷어 낸 부모(record.target)에서 찾는다
+					const parent = record.target instanceof Element ? record.target.closest('[data-deck-picture]') : null;
+					const id = parent?.getAttribute('data-deck-picture') ?? '';
+					for (const node of record.addedNodes) if (node instanceof HTMLIFrameElement) log.push(`added ${id}`);
+					for (const node of record.removedNodes) if (node instanceof HTMLIFrameElement) log.push(`removed ${id}`);
+				}
+			}).observe(document.body, { childList: true, subtree: true });
+		});
+
+		const scene = join(site.root, 'scenes', 'sample-card', 'Scene.svelte');
+		await writeFile(scene, `${await readFile(scene, 'utf8')}\n<!-- 자리 고침 -->\n`);
+		const list = page.getByTestId('deck-list');
+		await expect(list).not.toHaveAttribute('data-generation', first ?? '', { timeout: WAIT });
+		const next = (await list.getAttribute('data-generation')) ?? '';
+		for (const id of held) {
+			await expect.poll(() => playerGeneration(page, id), { timeout: WAIT }).toBe(next);
+			await expect(pictureState(page, id)).toHaveAttribute('data-picture', 'drawn', { timeout: WAIT });
+		}
+		expect(await settledSeats(page)).toEqual(held);
+		// 자리를 가진 카드마다 새 세대의 문서를 한 번 띄웠고, 그 밖의 카드에는 플레이어가 붙지 않았다
+		const frames = await page.evaluate(() => {
+			const log: unknown = Reflect.get(window, '__frames');
+			return Array.isArray(log) ? log.map(String).sort() : [];
+		});
+		expect(frames).toEqual(held.flatMap((id) => [`added ${id}`, `removed ${id}`]).sort());
 	});
 });
 

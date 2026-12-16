@@ -1,6 +1,10 @@
 // 덱 카드의 그림 자리가 화면에 보이는지 본다. 조금이라도 보이면 보이는 것이다. 화면 위에 붙어 있는 줄들(틀의 머리줄과 목록의 조작부
 // 줄)에 가린 부분은 보이는 것으로 치지 않으므로, 그 높이를 뺀 화면을 관찰자의 뿌리로 쓴다. 관찰자는 처음 볼 때 하나 만든다.
+// 가린 높이는 관찰자를 만들 때 한 번만 잰다. 머리줄과 조작부 줄의 높이는 한 토큰(h-bar)으로 정해져 화면 폭이나 스크롤로 바뀌지 않는다고
+// 보기 때문이다. 그 높이가 바뀌게 되면 관찰자를 새로 만들어야 한다.
 // 보이는 카드가 바뀔 때마다 보이는 카드의 id 를 알린다. 그만 본 카드(화면에서 걷힌 카드)는 보이지 않는 것이다.
+// 같은 카드에는 늘 같은 attachment 를 돌려준다. 화면은 attachment 함수가 앞과 다를 때만 떼었다 다시 붙이므로, 목록을 다시 받아 덱
+// 객체가 새것이 되어도 카드가 보이지 않는 것으로 바뀌었다가 돌아오지 않는다(그러면 자리를 지키던 카드가 자리를 잃는다).
 
 type ObserverInit = { rootMargin: string; threshold: number };
 type Entry = { readonly target: Element; readonly isIntersecting: boolean };
@@ -56,8 +60,11 @@ export function createCardSight(o: { observer: MakeObserver; covered(): number; 
 		return observer;
 	};
 
-	return {
-		watch: (id) => (el) => {
+	/** 카드의 id 마다 한 번 지은 attachment */
+	const attachments = new Map<string, (el: Element) => () => void>();
+	const attachment =
+		(id: string) =>
+		(el: Element): (() => void) => {
 			if (stopped) return () => {};
 			ids.set(el, id);
 			observerOf().observe(el);
@@ -66,12 +73,22 @@ export function createCardSight(o: { observer: MakeObserver; covered(): number; 
 				observer?.unobserve(el);
 				if (visible.delete(id)) tell();
 			};
+		};
+
+	return {
+		watch: (id) => {
+			const made = attachments.get(id);
+			if (made !== undefined) return made;
+			const fresh = attachment(id);
+			attachments.set(id, fresh);
+			return fresh;
 		},
 		stop: () => {
 			stopped = true;
 			observer?.disconnect();
 			ids.clear();
 			visible.clear();
+			attachments.clear();
 		}
 	};
 }
