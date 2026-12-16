@@ -48,7 +48,8 @@
 						</button>
 					{/if}
 					<div aria-current={chosen ? 'true' : undefined}>
-						<div class={cn('flex h-row items-center gap-1.5 px-pane', chosen && 'bg-selected text-selected-foreground')}>
+						<!-- 고른 줄은 강조색 면이라, 그 안의 초점 테두리는 강조색 대신 그 위의 글 색으로 두른다 -->
+						<div class={cn('flex h-row items-center gap-1.5 px-pane', chosen && 'bg-selected text-selected-foreground [--ring:var(--selected-foreground)]')}>
 							<button
 								type="button"
 								aria-label="구간 {segment.index + 1} 옮기기"
