@@ -70,10 +70,14 @@
 					{:else if field.kind === 'list'}
 						<!--
 							목록의 줄마다 손잡이는 라벨 단의 오른쪽 끝에, 입력 칸은 값 단에 선다. 그래서 목록의 입력 칸도 다른 칸과
-							같은 세로줄에서 시작한다. 라벨은 첫 줄의 왼쪽에 얹고, 손잡이의 자리는 비워 둔다
+							같은 세로줄에서 시작한다. 라벨은 첫 줄의 왼쪽에 얹고, 손잡이의 자리는 비워 둔다.
+							얹은 라벨의 상자가 첫 손잡이를 덮으므로 라벨은 포인터 입력을 받지 않는다
 						-->
 						<div class="relative grid min-w-0 gap-1" role="group" aria-labelledby={id}>
-							<p {id} class="{LABEL} flex items-center gap-1.5 @3xs:absolute @3xs:top-0 @3xs:left-0 @3xs:w-label @3xs:pr-5">
+							<p
+								{id}
+								class="{LABEL} flex items-center gap-1.5 @3xs:pointer-events-none @3xs:absolute @3xs:top-0 @3xs:left-0 @3xs:w-label @3xs:pr-5"
+							>
 								<span class="truncate">{field.label}</span>
 								<span class="text-3xs font-normal tabular-nums">{field.items.length}</span>
 							</p>
