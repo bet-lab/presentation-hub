@@ -1,4 +1,3 @@
-import { readFile } from 'node:fs/promises';
 import { expect, test, type Locator, type Page } from '@playwright/test';
 
 // 허브 틀(사이드바, 머리줄, 명령 팔레트, 단축키 표, 어두운 모드 단추, 실패 알림). 공유 서버(예제 내용)의 /decks 와 /scenes 를 연다.
@@ -68,21 +67,6 @@ async function recordKeys(page: Page): Promise<() => Promise<{ key: string; prev
 		});
 }
 
-/** tokens.css 의 --popover 값. 밝게는 :root, 어둡게는 .dark 의 것이다 */
-async function popoverToken(): Promise<{ light: string; dark: string }> {
-	const css = await readFile(new URL('../../src/hub-ui/styles/tokens.css', import.meta.url), 'utf8');
-	const block = (selector: string): string => {
-		const start = css.indexOf(`${selector} {`);
-		return css.slice(start, css.indexOf('}', start));
-	};
-	const value = (text: string): string => {
-		const found = /--popover:\s*([^;]+);/.exec(text);
-		if (found === null) throw new Error('tokens.css 에 --popover 가 없다');
-		return found[1].trim();
-	};
-	return { light: value(block(':root')), dark: value(block('.dark')) };
-}
-
 test('390px 폭에서 가로로 넘치지 않고 사이드바가 시트로 바뀐다', async ({ browser, baseURL }) => {
 	const context = await browser.newContext({ baseURL, viewport: NARROW });
 	try {
@@ -136,7 +120,7 @@ test('키보드만으로 사이드바 → 페이지 → 동작 → 대화창 열
 	}
 });
 
-test('한글 입력 상태에서 ? 로 단축키 표를 연다', async ({ browser, baseURL }) => {
+test('한글 입력 상태에서도 ?, ⌘K, ⌘B 를 듣는다', async ({ browser, baseURL }) => {
 	const context = await browser.newContext({ baseURL, viewport: WIDE });
 	try {
 		const page = await context.newPage();
@@ -161,6 +145,47 @@ test('한글 입력 상태에서 ? 로 단축키 표를 연다', async ({ browse
 			await page.keyboard.press('Escape');
 			await expect(palette(page)).toHaveCount(0);
 		}
+
+		// B 자리의 글자는 ㅠ 다. 접히고 다시 펴진다
+		const state = page.locator('[data-slot="sidebar"][data-state]');
+		await expect(state).toHaveAttribute('data-state', 'expanded');
+		for (const modifier of [{ metaKey: true }, { ctrlKey: true }]) {
+			expect(await dispatchKey(page, { key: 'ㅠ', code: 'KeyB', ...modifier })).toBe(false);
+			await expect(state).toHaveAttribute('data-state', 'collapsed');
+			expect(await dispatchKey(page, { key: 'ㅠ', code: 'KeyB', ...modifier })).toBe(false);
+			await expect(state).toHaveAttribute('data-state', 'expanded');
+		}
+
+		// 영문 b 는 한 번 눌러 한 번만 바뀐다(두 번 바뀌어 제자리로 오지 않는다)
+		await state.evaluate((el) => {
+			const seen: string[] = [];
+			new MutationObserver(() => seen.push(el.getAttribute('data-state') ?? '')).observe(el, { attributeFilter: ['data-state'] });
+			Object.assign(window, { __flips: seen });
+		});
+		await page.keyboard.press('ControlOrMeta+b');
+		await expect(state).toHaveAttribute('data-state', 'collapsed');
+		await page.keyboard.press('ControlOrMeta+b');
+		await expect(state).toHaveAttribute('data-state', 'expanded');
+		expect(await page.evaluate(() => Reflect.get(window, '__flips'))).toEqual(['collapsed', 'expanded']);
+	} finally {
+		await context.close();
+	}
+});
+
+test('사이드바의 단추에서 ⌘B 로 접고 펴도 초점은 같은 일을 하는 단추에 남는다', async ({ browser, baseURL }) => {
+	const context = await browser.newContext({ baseURL, viewport: WIDE });
+	try {
+		const page = await context.newPage();
+		await open(page, '/decks');
+		const state = page.locator('[data-slot="sidebar"][data-state]');
+		const find = page.locator('[data-slot="sidebar"]').getByRole('button', { name: '찾기' });
+		await find.focus();
+		await page.keyboard.press('ControlOrMeta+b');
+		await expect(state).toHaveAttribute('data-state', 'collapsed');
+		await expect(find).toBeFocused();
+		await page.keyboard.press('ControlOrMeta+b');
+		await expect(state).toHaveAttribute('data-state', 'expanded');
+		await expect(find).toBeFocused();
 	} finally {
 		await context.close();
 	}
@@ -176,6 +201,9 @@ test('⌘K·Ctrl+K 로 명령 팔레트를 열어 페이지와 덱으로 간다'
 		await expect(palette(page)).toBeVisible();
 		await expect(palette(page).getByText('페이지', { exact: true })).toBeVisible();
 		await expect(palette(page).getByText('덱', { exact: true }).first()).toBeVisible();
+		// 대화창은 그려진 뒤에 찾는 칸으로 초점을 옮긴다. 초점이 오기 전에 친 글자는 칸에 들어가지 않는다
+		const search = page.getByPlaceholder('페이지나 덱 찾기');
+		await expect(search).toBeFocused();
 		await page.keyboard.type('장면');
 		await expect(palette(page).getByRole('option', { name: '장면' })).toHaveAttribute('aria-selected', 'true');
 		await page.keyboard.press('Enter');
@@ -187,6 +215,7 @@ test('⌘K·Ctrl+K 로 명령 팔레트를 열어 페이지와 덱으로 간다'
 		await expect(palette(page)).toBeVisible();
 		const deck = palette(page).getByRole('option', { name: /작은 규칙이 만드는 무늬/ });
 		await expect(deck).toBeVisible();
+		await expect(search).toBeFocused();
 		await page.keyboard.type('무늬');
 		await expect(deck).toHaveAttribute('aria-selected', 'true');
 		const opened = context.waitForEvent('page');
@@ -264,11 +293,12 @@ test('사이드바 너비를 끌어 200–420px 로 바꾸고 다시 읽어도 �
 });
 
 test('어두운 모드 단추가 고른 값을 기억한다', async ({ browser, baseURL }) => {
-	const token = await popoverToken();
 	for (const colorScheme of ['light', 'dark'] as const) {
 		const context = await browser.newContext({ baseURL, viewport: WIDE, colorScheme });
 		try {
 			const page = await context.newPage();
+			// 밝기마다 문서가 지금 가진 --popover 값. 두 밝기의 값은 서로 달라야 대화창의 바탕으로 밝기를 가릴 수 있다
+			const popover: Partial<Record<'light' | 'dark', string>> = {};
 			await open(page, '/decks');
 			const html = page.locator('html');
 			// 처음에는 OS 설정을 따른다
@@ -297,18 +327,22 @@ test('어두운 모드 단추가 고른 값을 기억한다', async ({ browser, 
 				// 옮겨 붙은 대화창에도 그 밝기가 걸린다
 				await page.keyboard.press('Shift+Slash');
 				await expect(table(page)).toBeVisible();
-				const seen = await table(page).evaluate((el, expected) => {
+				const seen = await table(page).evaluate((el) => {
+					const token = getComputedStyle(document.documentElement).getPropertyValue('--popover').trim();
 					const probe = document.createElement('div');
-					probe.style.backgroundColor = expected;
+					probe.style.backgroundColor = token;
 					document.body.append(probe);
 					const want = getComputedStyle(probe).backgroundColor;
 					probe.remove();
-					return { portaled: el.closest('[data-slot="sidebar-wrapper"]') === null, background: getComputedStyle(el).backgroundColor === want };
-				}, token[mode]);
-				expect(seen, `${colorScheme} 의 OS 에서 ${label}`).toEqual({ portaled: true, background: true });
+					return { token, portaled: el.closest('[data-slot="sidebar-wrapper"]') === null, background: getComputedStyle(el).backgroundColor === want };
+				});
+				expect(seen.token, `${colorScheme} 의 OS 에서 ${label} 의 --popover`).not.toBe('');
+				expect({ portaled: seen.portaled, background: seen.background }, `${colorScheme} 의 OS 에서 ${label}`).toEqual({ portaled: true, background: true });
+				popover[mode] = seen.token;
 				await page.keyboard.press('Escape');
 				await expect(table(page)).toHaveCount(0);
 			}
+			expect(popover.light).not.toBe(popover.dark);
 		} finally {
 			await context.close();
 		}
@@ -349,13 +383,84 @@ test('실패 토스트는 오른쪽 아래에 남고 다시 하기를 준다', a
 		expect(box.x).toBeGreaterThan(WIDE.width / 2);
 		expect(box.y + box.height).toBeGreaterThan(WIDE.height - 64);
 
-		// 다시 하기는 덱 목록을 다시 받는다. 받으면 덱이 팔레트에 보이고 실패 알림은 없다
+		// 다시 하기는 팔레트를 다시 열어 덱 목록을 다시 받는다. 받으면 덱이 팔레트에 보이고 실패 알림은 걷힌다
 		failing = false;
 		await toast.getByRole('button', { name: '다시 하기' }).click();
 		await expect(palette(page)).toBeVisible();
 		await expect(palette(page).getByRole('option', { name: /작은 규칙이 만드는 무늬/ })).toBeVisible();
 		expect(asked).toBe(2);
+		await expect(toast).toHaveCount(0);
+		await page.keyboard.press('Escape');
+		await expect(palette(page)).toHaveCount(0);
+
+		// 다시 하기를 누르지 않고 나중에 연 팔레트가 덱 목록을 받아도 실패 알림은 걷힌다
+		failing = true;
+		await page.keyboard.press('ControlOrMeta+k');
+		await expect(toast).toHaveCount(1);
+		expect(asked).toBe(3);
+		await page.keyboard.press('Escape');
+		await expect(palette(page)).toHaveCount(0);
+		failing = false;
+		await page.keyboard.press('ControlOrMeta+k');
+		await expect(palette(page)).toBeVisible();
+		await expect.poll(() => asked).toBe(4);
+		await expect(toast).toHaveCount(0);
+	} finally {
+		await context.close();
+	}
+});
+
+test('겹친 덱 목록 요청은 나중에 시작한 것의 결과만 쓴다', async ({ browser, baseURL }) => {
+	const context = await browser.newContext({ baseURL, viewport: WIDE });
+	try {
+		const page = await context.newPage();
+		// 덱 목록 요청이 끝나고 그 뒤의 마이크로태스크(팔레트의 처리와 화면 갱신)까지 돈 횟수를 센다
+		await page.addInitScript(() => {
+			const original = window.fetch.bind(window);
+			let settled = 0;
+			Object.assign(window, { __settled: () => settled });
+			const mark = (): void => {
+				setTimeout(() => {
+					settled += 1;
+				}, 0);
+			};
+			window.fetch = (input, init) => {
+				const pending = original(input, init);
+				if (typeof input === 'string' && input.endsWith('/decks.json')) pending.then(mark, mark);
+				return pending;
+			};
+		});
+		let release = (): void => {};
+		const held = new Promise<void>((resolve) => {
+			release = resolve;
+		});
+		let asked = 0;
+		await page.route('**/decks.json', async (route) => {
+			asked += 1;
+			if (asked === 1) {
+				// 먼저 시작한 요청은 늦게, 실패로 끝난다
+				await held;
+				await route.fulfill({ status: 500, body: 'no' });
+			} else {
+				await route.continue();
+			}
+		});
+		const settled = (): Promise<unknown> => page.evaluate(() => Reflect.apply(Reflect.get(window, '__settled'), window, []));
+		await open(page, '/decks');
+
+		await page.keyboard.press('ControlOrMeta+k');
+		await expect(palette(page)).toBeVisible();
+		await expect.poll(() => asked).toBe(1);
+		await page.keyboard.press('Escape');
+		await expect(palette(page)).toHaveCount(0);
+		await page.keyboard.press('ControlOrMeta+k');
+		await expect(palette(page).getByRole('option', { name: /작은 규칙이 만드는 무늬/ })).toBeVisible();
+		await expect.poll(settled).toBe(1);
+
+		release();
+		await expect.poll(settled).toBe(2);
 		await expect(page.locator('[data-sonner-toast]')).toHaveCount(0);
+		await expect(palette(page).getByRole('option', { name: /작은 규칙이 만드는 무늬/ })).toBeVisible();
 	} finally {
 		await context.close();
 	}
