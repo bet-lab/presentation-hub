@@ -10,7 +10,7 @@
 </script>
 
 <div
-	class="mx-page mt-page max-h-64 shrink-0 overflow-y-auto rounded-lg border border-destructive/50 bg-background p-pane"
+	class="max-h-64 shrink-0 overflow-y-auto rounded-lg border border-destructive/50 bg-background p-pane"
 	data-testid="build-error"
 	role="alert"
 >

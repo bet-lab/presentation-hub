@@ -487,11 +487,14 @@ test('390px 폭에서 장면 화면이 가로로 넘치지 않는다', async ({ 
 		await expect(page.locator('[data-slot="sidebar-container"]')).toHaveCount(0);
 		const overflow = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
 		expect(overflow).toBeLessThanOrEqual(0);
-		// 목록과 무대가 모두 화면 폭 안에 있다
-		for (const target of [page.getByTestId('scene-list'), page.getByTestId('scene-player')]) {
-			const box = await target.boundingBox();
-			expect(box).not.toBeNull();
-			expect((box?.x ?? -1) >= 0 && (box?.x ?? 0) + (box?.width ?? Infinity) <= 390).toBe(true);
+		// 목록과 무대가 모두 화면 폭 안에 있다. 어긋나면 어느 상자의 어느 끝이 몇 px 인지 보인다
+		for (const testId of ['scene-list', 'scene-player']) {
+			const box = await page.getByTestId(testId).boundingBox();
+			expect(box, `${testId} 의 상자`).not.toBeNull();
+			const left = box?.x ?? Number.NaN;
+			const right = left + (box?.width ?? Number.NaN);
+			expect(left, `${testId} 의 왼쪽 끝(px)`).toBeGreaterThanOrEqual(0);
+			expect(right, `${testId} 의 오른쪽 끝(px)`).toBeLessThanOrEqual(390);
 		}
 		await expect(page.getByTestId('scene-player')).toBeInViewport();
 	} finally {

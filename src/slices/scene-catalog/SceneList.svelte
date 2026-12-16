@@ -6,6 +6,7 @@
 -->
 <script lang="ts">
 	import { onMount, tick } from 'svelte';
+	import CircleAlertIcon from '@lucide/svelte/icons/circle-alert';
 	import { invalidateAll } from '$app/navigation';
 	import BuildErrors from './BuildErrors.svelte';
 	import {
@@ -121,7 +122,7 @@
 </script>
 
 <!-- 본문 자리의 남은 높이를 채운다. 좁은 화면에서는 무대 칸이 아래까지 캔버스 바탕으로 이어진다 -->
-<div class="flex min-h-[calc(100svh_-_var(--spacing-bar))] flex-col md:h-[calc(100svh_-_var(--spacing-bar))] md:min-h-0 md:flex-row">
+<div class="flex min-h-body flex-col md:h-body md:min-h-0 md:flex-row">
 	<section
 		aria-label="장면 목록"
 		class="flex max-h-60 shrink-0 flex-col overflow-y-auto border-b md:max-h-none md:w-56 md:border-r md:border-b-0"
@@ -151,15 +152,30 @@
 					href={AUTHORING_GUIDE}
 					target="_blank"
 					rel="noopener noreferrer"
-					class="rounded-sm font-medium underline-offset-4 outline-none hover:underline focus-visible:ring-2 focus-visible:ring-ring">장면 작성 문서</a
+					class="rounded-sm font-medium underline decoration-muted-foreground underline-offset-4 outline-none hover:decoration-foreground hover:decoration-2 focus-visible:ring-2 focus-visible:ring-ring">장면 작성 문서</a
 				>
 			</div>
 		{/if}
 	</section>
 
 	<section aria-label="무대" class="flex min-h-0 min-w-0 flex-1 flex-col bg-canvas">
-		{#if errors.length > 0}
-			<BuildErrors {errors} />
+		<!-- 알림 자리. 빌드 거절과 그리기 실패를 무대 위에 쌓는다. 무대는 남은 자리에 맞춰 선다 -->
+		{#if errors.length > 0 || failure !== null}
+			<div class="flex shrink-0 flex-col gap-pane px-page pt-page">
+				{#if errors.length > 0}
+					<BuildErrors {errors} />
+				{/if}
+				{#if failure !== null}
+					<p
+						class="flex items-start gap-1.5 rounded-lg border border-destructive/50 bg-background p-pane text-destructive"
+						data-testid="scene-failure"
+						role="status"
+					>
+						<CircleAlertIcon class="mt-0.75 size-3.5 shrink-0" aria-hidden="true" />
+						<span>장면을 그리지 못했습니다. {failure}</span>
+					</p>
+				{/if}
+			</div>
 		{/if}
 
 		<!-- 넓은 화면에서는 이 칸의 크기에 맞춰 무대의 폭을 정한다(칸에 16:9 로 들어가는 가장 큰 폭) -->
@@ -176,9 +192,5 @@
 				></iframe>
 			</div>
 		</div>
-
-		{#if failure !== null}
-			<p class="shrink-0 px-page pb-page text-destructive" data-testid="scene-failure" role="status">장면을 그리지 못했습니다. {failure}</p>
-		{/if}
 	</section>
 </div>

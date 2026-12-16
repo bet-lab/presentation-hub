@@ -102,6 +102,8 @@
 	--spacing-row: calc(var(--spacing) * 8);
 	/* 머리줄과 사이드바 머리의 높이 */
 	--spacing-bar: calc(var(--spacing) * 10);
+	/* 머리줄 아래 본문 자리의 높이(창 높이에서 머리줄을 뺀 값). 본문을 창에 꼭 맞출 때 h-body, min-h-body 로 쓴다 */
+	--spacing-body: calc(100svh - var(--spacing-bar));
 	/* 칸과 카드의 안쪽 여백 */
 	--spacing-pane: calc(var(--spacing) * 3);
 	/* 페이지 본문의 좌우 여백 */
