@@ -27,7 +27,13 @@
 	};
 </script>
 
-<Command.Dialog bind:open title="명령 팔레트" description="페이지와 덱을 찾습니다." class="sm:max-w-lg">
+<!-- 찾는 칸에도 다른 입력 칸과 같은 면과 테두리를 준다. 부품이 그 칸의 클래스를 받지 않아 대화창에서 내려 준다 -->
+<Command.Dialog
+	bind:open
+	title="명령 팔레트"
+	description="페이지와 덱을 찾습니다."
+	class="rounded-2xl! sm:max-w-lg **:data-[slot=input-group]:rounded-lg **:data-[slot=input-group]:border-field-border **:data-[slot=input-group]:bg-card"
+>
 	<Command.Input placeholder="페이지나 덱 찾기" />
 	<Command.List>
 		<Command.Empty>찾는 것이 없습니다.</Command.Empty>

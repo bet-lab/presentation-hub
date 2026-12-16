@@ -2,6 +2,7 @@
 	편집기의 캔버스. 발표 화면을 같은 출처 iframe 으로 넣고, 캡처 창구(window.__deck)로 고른 정지 자리에 세운다.
 	넣은 문서는 보이기만 한다(inert, 초점과 포인터를 받지 않는다). 그 자리에 닿기 전과 세우지 못했을 때는 같은 자리의 그림이 보인다.
 	무대는 덱의 캔버스 비율을 지키고, 남는 자리는 캔버스 바탕(--canvas)이다. 무대의 모습은 허브의 밝게·어둡게와 무관하다.
+	캔버스 바탕은 본문 판에서 한 단 물러난 둥근 면이고, 무대는 그 위에 작은 반지름과 낮은 그림자로 선다.
 -->
 <script lang="ts">
 	import { cn } from '$hub-ui/cn.ts';
@@ -67,13 +68,13 @@
 	});
 </script>
 
-<div class={cn('min-h-0 min-w-0 bg-canvas p-4', className)}>
+<div class={cn('min-h-0 min-w-0 rounded-xl bg-canvas p-5', className)}>
 	<div class="flex size-full items-center justify-center" style:container-type="size">
 		<div
 			role="img"
 			aria-label="정지 자리 {stop + 1}"
 			data-standing={standing === stop ? stop + 1 : undefined}
-			class="relative overflow-hidden rounded-sm bg-canvas shadow-sm ring-1 ring-foreground/10"
+			class="relative overflow-hidden rounded-md bg-canvas shadow-md ring-1 ring-foreground/5 dark:ring-foreground/10"
 			style:aspect-ratio="{deck.canvas.w} / {deck.canvas.h}"
 			style:width="min(100cqw, 100cqh * {deck.canvas.w} / {deck.canvas.h})"
 		>

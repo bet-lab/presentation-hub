@@ -13,7 +13,7 @@
 <DropdownMenu.Root>
 	<DropdownMenu.Trigger>
 		{#snippet child({ props })}
-			<Button variant="outline" size="sm" aria-label="작업 공간" {...props}>
+			<Button variant="outline" aria-label="작업 공간" {...props}>
 				{#if current === LIVE}
 					<span>라이브</span>
 				{:else}

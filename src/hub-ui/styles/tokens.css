@@ -1,84 +1,103 @@
 /*
  * 허브 토큰(허브 화면 계획 4.1절). 색 값과 px 글자 크기는 이 파일과 theme.css 에만 둔다.
- * 이름은 shadcn-svelte 의 역할 이름이고 부품이 그대로 읽는다. 값은 shadcn-svelte 기본 프리셋(nova, neutral)의 것이다.
+ * 이름은 shadcn-svelte 의 역할 이름이고 부품(스타일 rhea)이 그대로 읽는다.
  * 플레이어 문서도 이 파일을 싣는다(발표자 보기와 캡처 화면의 조작부). 그래서 Tailwind 문법 없이 평범한 CSS 변수만 둔다.
+ *
+ * 면은 세 단이다. 앱 바탕(--sidebar) 위에 본문 판(--background)이 뜨고, 그 안에 카드(--card)가 뜬다.
+ * 무채색은 살짝 따뜻한 회색이고, 색은 하나(보라와 남보라 사이, --primary)다. 그 색은 주 단추의 채움, 고른 것의 표시,
+ * 진행도, 초점 테두리, 지금 페이지의 아이콘에만 쓴다.
  */
 :root {
-	--radius: 0.625rem;
+	--radius: 0.5625rem;
 	--background: oklch(1 0 0);
-	--foreground: oklch(0.145 0 0);
+	--foreground: oklch(0.22 0.006 70);
 	--card: oklch(1 0 0);
-	--card-foreground: oklch(0.145 0 0);
+	--card-foreground: oklch(0.22 0.006 70);
 	--popover: oklch(1 0 0);
-	--popover-foreground: oklch(0.145 0 0);
-	--primary: oklch(0.205 0 0);
-	--primary-foreground: oklch(0.985 0 0);
-	--secondary: oklch(0.97 0 0);
-	--secondary-foreground: oklch(0.205 0 0);
-	--muted: oklch(0.97 0 0);
-	--muted-foreground: oklch(0.556 0 0);
-	--accent: oklch(0.97 0 0);
-	--accent-foreground: oklch(0.205 0 0);
-	--destructive: oklch(0.577 0.245 27.325);
-	--border: oklch(0.922 0 0);
-	--input: oklch(0.922 0 0);
-	--ring: oklch(0.708 0 0);
+	--popover-foreground: oklch(0.22 0.006 70);
+	--primary: oklch(0.5 0.2 285);
+	--primary-foreground: oklch(0.99 0.005 285);
+	--secondary: oklch(0.955 0.003 90);
+	--secondary-foreground: oklch(0.22 0.006 70);
+	--muted: oklch(0.962 0.003 90);
+	--muted-foreground: oklch(0.49 0.008 70);
+	--accent: oklch(0.95 0.004 90);
+	--accent-foreground: oklch(0.22 0.006 70);
+	--destructive: oklch(0.55 0.2 27);
+	--border: oklch(0.925 0.004 90);
+	--input: oklch(0.925 0.004 90);
+	--ring: oklch(0.5 0.2 285);
 	--chart-1: oklch(0.87 0 0);
 	--chart-2: oklch(0.556 0 0);
 	--chart-3: oklch(0.439 0 0);
 	--chart-4: oklch(0.371 0 0);
 	--chart-5: oklch(0.269 0 0);
-	--sidebar: oklch(0.985 0 0);
-	--sidebar-foreground: oklch(0.145 0 0);
-	--sidebar-primary: oklch(0.205 0 0);
-	--sidebar-primary-foreground: oklch(0.985 0 0);
-	--sidebar-accent: oklch(0.97 0 0);
-	--sidebar-accent-foreground: oklch(0.205 0 0);
-	--sidebar-border: oklch(0.922 0 0);
-	--sidebar-ring: oklch(0.708 0 0);
+	--sidebar: oklch(0.972 0.002 95);
+	--sidebar-foreground: oklch(0.22 0.006 70);
+	--sidebar-primary: oklch(0.5 0.2 285);
+	--sidebar-primary-foreground: oklch(0.99 0.005 285);
+	--sidebar-accent: oklch(0.935 0.004 90);
+	--sidebar-accent-foreground: oklch(0.22 0.006 70);
+	--sidebar-border: oklch(0.925 0.004 90);
+	--sidebar-ring: oklch(0.5 0.2 285);
 	/*
-	 * shadcn 역할 이름에 없는 허브의 역할. 다른 역할을 가리키는 이름이라 밝게·어둡게를 따로 적지 않아도 함께 바뀐다.
-	 * --canvas: 편집기에서 무대 둘레에 남는 자리의 바탕
-	 * --selected, --selected-foreground: 고른 것의 표시(고른 구간, 고른 정지 자리, 진행도의 채움과 손잡이, 멈춤점)
+	 * shadcn 역할 이름에 없는 허브의 역할.
+	 * --canvas: 편집기에서 무대 둘레에 남는 자리의 바탕. 본문 판에서 한 단 물러난 면이다
+	 * --selected, --selected-foreground: 고른 것의 표시(고른 구간의 번호, 고른 정지 자리, 진행도의 채움과 손잡이, 멈춤점)
+	 * --selected-tint: 고른 줄에 까는 옅은 면
+	 * --field-border: 입력 칸의 테두리. 놓이는 면과 3:1 이상 벌어진다
 	 * --warning: 경고의 글과 아이콘
+	 * --shadow-tint: 그림자의 색. 진하기는 theme.css 의 그림자 단계가 정한다
 	 */
-	--canvas: var(--muted);
+	--canvas: oklch(0.955 0.003 90);
 	--selected: var(--primary);
 	--selected-foreground: var(--primary-foreground);
-	--warning: var(--foreground);
+	--selected-tint: oklch(0.962 0.018 285);
+	--field-border: oklch(0.652 0.006 80);
+	--warning: oklch(0.53 0.12 65);
+	--shadow-tint: oklch(0.25 0.02 60);
 }
 
-/* 어둡게. mode-watcher 가 <html> 에 .dark 를 단다(허브 화면 계획 4.3절) */
+/*
+ * 어둡게. mode-watcher 가 <html> 에 .dark 를 단다(허브 화면 계획 4.3절).
+ * 그림자가 보이지 않으므로 뜬 면은 밝기 단(앱 바탕 < 캔버스 둘레 < 본문 판 < 카드 < 팝오버)과 가는 테두리로 가른다.
+ * 색은 밝기를 올리고 채도를 낮춰 어두운 판 위에서 읽히게 한다. 그 위의 글은 어두운 색이다.
+ */
 .dark {
-	--background: oklch(0.145 0 0);
-	--foreground: oklch(0.985 0 0);
-	--card: oklch(0.205 0 0);
-	--card-foreground: oklch(0.985 0 0);
-	--popover: oklch(0.205 0 0);
-	--popover-foreground: oklch(0.985 0 0);
-	--primary: oklch(0.922 0 0);
-	--primary-foreground: oklch(0.205 0 0);
-	--secondary: oklch(0.269 0 0);
-	--secondary-foreground: oklch(0.985 0 0);
-	--muted: oklch(0.269 0 0);
-	--muted-foreground: oklch(0.708 0 0);
-	--accent: oklch(0.269 0 0);
-	--accent-foreground: oklch(0.985 0 0);
-	--destructive: oklch(0.704 0.191 22.216);
-	--border: oklch(1 0 0 / 10%);
-	--input: oklch(1 0 0 / 15%);
-	--ring: oklch(0.556 0 0);
+	--background: oklch(0.228 0.004 286);
+	--foreground: oklch(0.94 0.003 90);
+	--card: oklch(0.262 0.004 286);
+	--card-foreground: oklch(0.94 0.003 90);
+	--popover: oklch(0.275 0.004 286);
+	--popover-foreground: oklch(0.94 0.003 90);
+	--primary: oklch(0.76 0.13 285);
+	--primary-foreground: oklch(0.2 0.04 285);
+	--secondary: oklch(0.285 0.004 286);
+	--secondary-foreground: oklch(0.94 0.003 90);
+	--muted: oklch(0.275 0.004 286);
+	--muted-foreground: oklch(0.72 0.006 286);
+	--accent: oklch(0.31 0.004 286);
+	--accent-foreground: oklch(0.94 0.003 90);
+	--destructive: oklch(0.72 0.17 22);
+	--border: oklch(1 0 0 / 9%);
+	--input: oklch(1 0 0 / 12%);
+	--ring: oklch(0.76 0.13 285);
 	--chart-1: oklch(0.87 0 0);
 	--chart-2: oklch(0.556 0 0);
 	--chart-3: oklch(0.439 0 0);
 	--chart-4: oklch(0.371 0 0);
 	--chart-5: oklch(0.269 0 0);
-	--sidebar: oklch(0.205 0 0);
-	--sidebar-foreground: oklch(0.985 0 0);
-	--sidebar-primary: oklch(0.488 0.243 264.376);
-	--sidebar-primary-foreground: oklch(0.985 0 0);
-	--sidebar-accent: oklch(0.269 0 0);
-	--sidebar-accent-foreground: oklch(0.985 0 0);
-	--sidebar-border: oklch(1 0 0 / 10%);
-	--sidebar-ring: oklch(0.556 0 0);
+	--sidebar: oklch(0.178 0.002 286);
+	--sidebar-foreground: oklch(0.94 0.003 90);
+	--sidebar-primary: oklch(0.76 0.13 285);
+	--sidebar-primary-foreground: oklch(0.2 0.04 285);
+	--sidebar-accent: oklch(0.25 0.004 286);
+	--sidebar-accent-foreground: oklch(0.94 0.003 90);
+	--sidebar-border: oklch(1 0 0 / 9%);
+	--sidebar-ring: oklch(0.76 0.13 285);
+	--canvas: oklch(0.2 0.003 286);
+	--selected-tint: oklch(0.31 0.045 285);
+	--field-border: oklch(0.56 0.006 286);
+	--warning: oklch(0.82 0.13 80);
+	--shadow-tint: oklch(0 0 0);
 }

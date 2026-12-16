@@ -16,6 +16,7 @@
 	import DeckTable from './DeckTable.svelte';
 	import { filterDecks, queryOf, viewOf } from './deck-list.ts';
 	import PageHeader from './PageHeader.svelte';
+	import { FIELD } from './surface.ts';
 
 	let { list }: { list: DeckListJson } = $props();
 
@@ -36,7 +37,7 @@
 
 <PageHeader title="덱">
 	{#snippet actions()}
-		<Button variant="outline" size="sm" onclick={() => void refreshAll()}>
+		<Button variant="outline" onclick={() => void refreshAll()}>
 			<RefreshCwIcon data-icon="inline-start" />
 			다시 읽기
 		</Button>
@@ -44,9 +45,9 @@
 </PageHeader>
 
 <!-- 표는 아주 넓은 화면에서 칸이 늘어지지 않게 폭을 묶는다. 카드 격자는 칸 수가 늘어나므로 묶지 않는다 -->
-<div class={cn('flex w-full min-w-0 flex-1 flex-col gap-4 px-page py-4', view === 'table' && 'max-w-7xl')}>
+<div class={cn('flex w-full min-w-0 flex-1 flex-col gap-4 px-page pt-2 pb-page', view === 'table' && 'max-w-7xl')}>
 	<div class="flex items-center justify-between gap-4">
-		<InputGroup.Root class="max-w-xs">
+		<InputGroup.Root class={cn(FIELD, 'max-w-xs')}>
 			<InputGroup.Addon>
 				<SearchIcon />
 			</InputGroup.Addon>

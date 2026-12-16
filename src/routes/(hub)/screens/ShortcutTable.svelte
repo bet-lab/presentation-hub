@@ -8,7 +8,7 @@
 </script>
 
 <Dialog.Root bind:open>
-	<Dialog.Content showCloseButton={false}>
+	<Dialog.Content showCloseButton={false} class="rounded-2xl">
 		<Dialog.Header>
 			<Dialog.Title class="text-lg font-semibold">단축키</Dialog.Title>
 			<Dialog.Description class="sr-only">이 화면에서 쓰는 단축키입니다.</Dialog.Description>
@@ -19,7 +19,7 @@
 					<dt class="truncate">{shortcut.label}</dt>
 					<dd class="flex shrink-0 items-center gap-1">
 						{#each shortcut.keys as key (key)}
-							<Kbd>{key}</Kbd>
+							<Kbd class="bg-accent">{key}</Kbd>
 						{/each}
 					</dd>
 				</div>

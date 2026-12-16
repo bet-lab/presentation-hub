@@ -1,6 +1,7 @@
 <!--
 	사이드바. 위에 허브 이름, 가운데에 페이지 목록(pages.ts), 아래에 찾기와 밝기 단추를 둔다. 접으면 아이콘 줄이 된다.
 	화면이 없는 페이지는 생김새는 같되 눌러도 이동하지 않는다.
+	사이드바는 앱 바탕에 놓이고, 지금 페이지만 그 위에 뜬 칩과 색 있는 아이콘으로 드러난다.
 -->
 <script lang="ts">
 	import MoonIcon from '@lucide/svelte/icons/moon';
@@ -15,16 +16,20 @@
 	import { isCurrentPage, PAGES } from './pages.ts';
 
 	let { onfind }: { onfind: () => void } = $props();
+
+	// 지금 페이지: 앱 바탕에서 한 단 뜬 면, 색 있는 아이콘
+	const CURRENT = 'data-active:bg-card data-active:shadow-xs data-active:hover:bg-card data-active:[&_svg]:text-selected';
 </script>
 
-<Sidebar.Root collapsible="icon">
+<Sidebar.Root variant="inset" collapsible="icon">
 	<Sidebar.Header>
 		<Sidebar.Menu>
 			<Sidebar.MenuItem>
-				<Sidebar.MenuButton size="lg" tooltipContent="발표 허브">
+				<!-- 허브 표시의 왼쪽 끝을 아래 항목의 아이콘과 같은 선에 둔다 -->
+				<Sidebar.MenuButton size="lg" tooltipContent="발표 허브" class="pl-2.5">
 					{#snippet child({ props })}
 						<a href={resolve('/(hub)/decks')} {...props}>
-							<span class="flex aspect-square size-8 items-center justify-center rounded-lg bg-primary text-primary-foreground">
+							<span class="flex aspect-square size-8 items-center justify-center rounded-lg bg-foreground text-background">
 								<PresentationIcon class="size-4" />
 							</span>
 							<span class="truncate text-base font-semibold">발표 허브</span>
@@ -41,7 +46,7 @@
 				<Sidebar.Menu>
 					{#each PAGES as item (item.id)}
 						<Sidebar.MenuItem>
-							<Sidebar.MenuButton isActive={isCurrentPage(item, page.url.pathname)} tooltipContent={item.label}>
+							<Sidebar.MenuButton isActive={isCurrentPage(item, page.url.pathname)} tooltipContent={item.label} class={CURRENT}>
 								{#snippet child({ props })}
 									{#if item.href === null}
 										<button type="button" {...props}>
@@ -69,7 +74,7 @@
 				<Sidebar.MenuButton onclick={onfind} tooltipContent="찾기">
 					<SearchIcon />
 					<span class="flex-1 truncate">찾기</span>
-					<Kbd class="group-data-[collapsible=icon]:hidden">⌘K</Kbd>
+					<Kbd class="bg-sidebar-accent group-data-[collapsible=icon]:hidden">⌘K</Kbd>
 				</Sidebar.MenuButton>
 			</Sidebar.MenuItem>
 			<Sidebar.MenuItem>

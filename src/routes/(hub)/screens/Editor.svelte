@@ -9,6 +9,7 @@
 	import { goto } from '$app/navigation';
 	import { resolve } from '$app/paths';
 	import { page } from '$app/state';
+	import { cn } from '$hub-ui/cn.ts';
 	import { IsMobile } from '$hub-ui/hooks/is-mobile.svelte.ts';
 	import { Button } from '$hub-ui/ui/button/index.ts';
 	import * as Resizable from '$hub-ui/ui/resizable/index.ts';
@@ -18,6 +19,7 @@
 	import SegmentList from './SegmentList.svelte';
 	import StageCanvas from './StageCanvas.svelte';
 	import StopBar from './StopBar.svelte';
+	import { FOCUS } from './surface.ts';
 
 	let { view }: { view: EditorView } = $props();
 
@@ -36,6 +38,9 @@
 	});
 	const segment = $derived(view.segments.find((item) => item.stops.some((at) => at.index === stop)) ?? view.segments[0]);
 
+	// 나눔 손잡이는 평소에 보이지 않고, 가리키거나 끌 때만 가는 선으로 드러난다
+	const HANDLE = 'bg-transparent transition-colors hover:bg-border data-[active=pointer]:bg-ring focus-visible:ring-2';
+
 	const select = (next: number): void => {
 		if (next < 0 || next >= view.stops) return;
 		const kept = [...url.searchParams].filter(([key]) => key !== 'stop');
@@ -44,7 +49,7 @@
 	};
 </script>
 
-<div class="flex h-svh min-w-0 flex-col">
+<div class="flex min-h-0 min-w-0 flex-1 flex-col">
 	<PageHeader title={view.deck.title}>
 		{#snippet status()}
 			<p class="hidden shrink-0 items-center gap-1 text-xs text-muted-foreground sm:flex">
@@ -53,7 +58,13 @@
 			</p>
 		{/snippet}
 		{#snippet actions()}
-			<Button size="sm" href={resolve('/decks/[id]/present', { id: view.deck.id })} target="_blank" rel="noopener">
+			<!-- 채운 단추는 초점 테두리가 채움에 묻히므로, 옅은 후광 대신 바깥에 띄운 선을 둔다 -->
+			<Button
+				href={resolve('/decks/[id]/present', { id: view.deck.id })}
+				target="_blank"
+				rel="noopener"
+				class={cn(FOCUS, 'focus-visible:ring-0')}
+			>
 				<PlayIcon data-icon="inline-start" />
 				발표
 			</Button>
@@ -61,33 +72,36 @@
 	</PageHeader>
 
 	{#if segment === undefined}
-		<div class="flex flex-1 items-center justify-center bg-canvas p-pane text-center">
+		<div class="m-2 mt-0 flex flex-1 items-center justify-center rounded-xl bg-canvas p-pane text-center">
 			<p class="text-lg font-semibold text-balance">구간이 없습니다.</p>
 		</div>
 	{:else if layout === 'narrow'}
 		<div class="flex min-h-0 flex-1 flex-col overflow-y-auto">
-			<StageCanvas deck={view.deck} {stop} live class="aspect-4/3 shrink-0" />
-			<StopBar {segment} {stop} total={view.stops} onselect={select} />
-			<div class="shrink-0 border-t">
+			<div class="shrink-0 px-page">
+				<StageCanvas deck={view.deck} {stop} live class="aspect-4/3" />
+				<StopBar {segment} {stop} total={view.stops} onselect={select} />
+			</div>
+			<div class="shrink-0">
 				<SegmentList {view} {stop} onselect={select} />
 			</div>
-			<div class="shrink-0 border-t">
+			<div class="shrink-0">
 				<ContentPanel {segment} />
 			</div>
 		</div>
 	{:else}
-		<Resizable.PaneGroup direction="horizontal" class="min-h-0 flex-1">
-			<Resizable.Pane defaultSize={22} minSize={16} maxSize={34}>
+		<!-- 세 칸은 선 없이 나뉜다. 가운데 칸의 캔버스 둘레만 옅은 면으로 물러나 양옆의 칸을 가른다 -->
+		<Resizable.PaneGroup direction="horizontal" class="min-h-0 flex-1 pt-2">
+			<Resizable.Pane defaultSize={23} minSize={16} maxSize={34}>
 				<SegmentList {view} {stop} onselect={select} />
 			</Resizable.Pane>
-			<Resizable.Handle />
-			<Resizable.Pane defaultSize={54} minSize={30}>
+			<Resizable.Handle class={HANDLE} />
+			<Resizable.Pane defaultSize={53} minSize={30}>
 				<div class="flex h-full min-h-0 flex-col">
 					<StageCanvas deck={view.deck} {stop} live={layout === 'wide'} class="flex-1" />
 					<StopBar {segment} {stop} total={view.stops} onselect={select} />
 				</div>
 			</Resizable.Pane>
-			<Resizable.Handle />
+			<Resizable.Handle class={HANDLE} />
 			<Resizable.Pane defaultSize={24} minSize={18} maxSize={38}>
 				<ContentPanel {segment} />
 			</Resizable.Pane>

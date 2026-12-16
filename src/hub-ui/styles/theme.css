@@ -1,8 +1,11 @@
 /*
  * 허브 토큰(tokens.css)을 Tailwind 테마 이름에 잇는다(허브 화면 계획 4.1절). 색은 tokens.css 의 변수 이름만 잇는다.
- * 여기서 값을 정하는 것은 넷이다. 글꼴 가족 목록(--font-sans, 허브 화면 계획 5절의 Pretendard Variable)과, tokens.css 의
+ * 여기서 값을 정하는 것은 다섯이다. 글꼴 가족 목록(--font-sans, 허브 화면 계획 5절의 Pretendard Variable)과, tokens.css 의
  * --radius 에 배수를 곱한 반지름 단계(--radius-sm … --radius-4xl)다. 이 꼴은 shadcn-svelte CLI 가 init 때 쓰는 것과 같다.
- * 나머지 둘은 이 파일의 아래쪽에 있는 글자 크기 사다리와 밀도다.
+ * 셋째는 그림자 단계이고, 나머지 둘은 이 파일의 아래쪽에 있는 글자 크기 사다리와 밀도다.
+ *
+ * 반지름(--radius 9px): lg 9px 는 입력 칸, xl 12.6px 는 본문 판·카드·목록의 줄, 2xl 16.2px 는 팝오버와 대화창이다.
+ * 단추와 배지는 높이의 절반을 넘는 2xl 이라 알약이 된다.
  */
 @theme inline {
 	--font-sans: 'Pretendard Variable', Pretendard, ui-sans-serif, system-ui, sans-serif;
@@ -48,13 +51,38 @@
 	--color-canvas: var(--canvas);
 	--color-selected: var(--selected);
 	--color-selected-foreground: var(--selected-foreground);
+	--color-selected-tint: var(--selected-tint);
+	--color-field-border: var(--field-border);
 	--color-warning: var(--warning);
+	/*
+	 * 그림자 단계. 낮고 넓게, 옅게 깐다. 색은 tokens.css 의 --shadow-tint 이고 여기서는 번짐과 진하기만 정한다.
+	 *   xs  지금 페이지의 칩, 무대
+	 *   sm  본문 판, 카드
+	 *   md  가리킨 카드, 진행도의 손잡이
+	 *   lg… 팝오버, 대화창
+	 * 어둡게에서는 그림자가 거의 보이지 않는다. 뜬 면은 tokens.css 의 밝기 단과 부품의 가는 테두리가 가른다.
+	 */
+	--shadow-2xs: 0 1px 1px color-mix(in oklab, var(--shadow-tint) 5%, transparent);
+	--shadow-xs: 0 1px 2px color-mix(in oklab, var(--shadow-tint) 7%, transparent);
+	--shadow-sm:
+		0 1px 2px color-mix(in oklab, var(--shadow-tint) 5%, transparent),
+		0 4px 14px -2px color-mix(in oklab, var(--shadow-tint) 6%, transparent);
+	--shadow-md:
+		0 2px 4px color-mix(in oklab, var(--shadow-tint) 5%, transparent),
+		0 10px 26px -4px color-mix(in oklab, var(--shadow-tint) 11%, transparent);
+	--shadow-lg:
+		0 4px 8px -2px color-mix(in oklab, var(--shadow-tint) 6%, transparent),
+		0 18px 44px -8px color-mix(in oklab, var(--shadow-tint) 16%, transparent);
+	--shadow-xl:
+		0 6px 12px -2px color-mix(in oklab, var(--shadow-tint) 7%, transparent),
+		0 28px 64px -12px color-mix(in oklab, var(--shadow-tint) 20%, transparent);
+	--shadow-2xl: 0 36px 80px -16px color-mix(in oklab, var(--shadow-tint) 26%, transparent);
 }
 
 /*
  * 글자 크기 사다리(허브 화면 계획 5절). 화면 코드와 부품은 이 이름만 쓴다: text-2xs … text-2xl.
  * 부품이 쓰는 Tailwind 이름(text-xs, text-sm, text-base)이 이 사다리로 풀리므로 부품 소스를 고치지 않고도 크기가 맞는다.
- * 줄 높이는 본문 1.5, 제목 1.25 이고, 19px 이상 제목은 자간 -0.01em 이다.
+ * 줄 높이는 본문 20px(13px 의 20/13), 그 밖의 본문 크기 1.5, 제목 1.25 이고, 19px 이상 제목은 자간 -0.01em 이다.
  *
  *   text-2xs  11px  보조(표의 머리, 단축키, 차례 번호)
  *   text-xs   12px  캡션(id, 덧붙인 값, 배지)
@@ -70,7 +98,7 @@
 	--text-xs: 0.75rem;
 	--text-xs--line-height: 1.5;
 	--text-sm: 0.8125rem;
-	--text-sm--line-height: 1.5;
+	--text-sm--line-height: calc(20 / 13);
 	--text-base: 0.875rem;
 	--text-base--line-height: 1.5;
 	--text-lg: 0.9375rem;
@@ -92,14 +120,14 @@
 	--spacing: 0.25rem;
 	/* 조작부(단추, 입력 칸, 고르기)의 높이. 부품의 기본 크기(h-8)와 같게 둔다 */
 	--spacing-control: calc(var(--spacing) * 8);
-	/* 목록과 표의 한 줄 */
-	--spacing-row: calc(var(--spacing) * 10);
+	/* 목록과 표의 한 줄, 칸 머리 */
+	--spacing-row: calc(var(--spacing) * 9);
 	/* 머리줄과 칸 머리의 높이 */
 	--spacing-bar: calc(var(--spacing) * 12);
 	/* 칸(구간 목록, 내용 칸, 카드)의 안쪽 여백 */
-	--spacing-pane: calc(var(--spacing) * 3);
-	/* 페이지 본문의 좌우 여백 */
-	--spacing-page: calc(var(--spacing) * 6);
+	--spacing-pane: calc(var(--spacing) * 4);
+	/* 페이지 본문의 좌우 여백. 칸의 안쪽 여백과 같아 머리줄, 덱 목록, 편집기의 칸이 한 왼쪽 선에 선다 */
+	--spacing-page: calc(var(--spacing) * 4);
 	/* 입력 칸 묶음 사이 */
 	--spacing-field: calc(var(--spacing) * 4);
 	/* 구간 목록의 정지 자리 썸네일 폭 */

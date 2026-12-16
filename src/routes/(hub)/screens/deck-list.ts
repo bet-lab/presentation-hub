@@ -4,7 +4,7 @@ import type { DeckListJson } from '../../../slices/deck-catalog/index.ts';
 export type DeckListView = 'table' | 'grid';
 
 /** 주소에 ?view= 가 없을 때의 꼴 */
-export const DEFAULT_VIEW: DeckListView = 'table';
+export const DEFAULT_VIEW: DeckListView = 'grid';
 
 export const viewOf = (url: URL): DeckListView => {
 	const view = url.searchParams.get('view');

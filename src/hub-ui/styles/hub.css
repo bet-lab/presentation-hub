@@ -4,7 +4,7 @@
  */
 @import 'tailwindcss' source(none);
 @import 'tw-animate-css';
-/* nova 프리셋 부품이 쓰는 변형(data-open: 등)과 움직임. shadcn-svelte CLI 의 init 이 싣는 것과 같다 */
+/* 부품(스타일 rhea)이 쓰는 변형(data-open: 등)과 움직임. shadcn-svelte CLI 의 init 이 싣는 것과 같다 */
 @import 'shadcn-svelte/tailwind.css';
 /* 허브 UI 의 글꼴(허브 화면 계획 5절). 동적 하위 집합이라 쓰는 글자의 조각만 받는다 */
 @import 'pretendard/dist/web/variable/pretendardvariable-dynamic-subset.css';
