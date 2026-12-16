@@ -1,7 +1,8 @@
 /*
  * 허브 토큰(tokens.css)을 Tailwind 테마 이름에 잇는다(허브 화면 계획 4.1절). 색은 tokens.css 의 변수 이름만 잇는다.
- * 여기서 값을 정하는 것은 넷이다. 글꼴 가족 목록(--font-sans, 허브 화면 계획 5절의 Pretendard Variable)과, tokens.css 의
+ * 여기서 값을 정하는 것은 다섯이다. 글꼴 가족 목록(--font-sans, 허브 화면 계획 5절의 Pretendard Variable)과, tokens.css 의
  * --radius 에 배수를 곱한 반지름 단계(--radius-sm … --radius-4xl)다. 이 꼴은 shadcn-svelte CLI 가 init 때 쓰는 것과 같다.
+ * 반지름은 0 이라 단계가 모두 직각이다. 그림자는 뜬 것(메뉴, 대화창, 시트)에만 얕게 지고, 색은 tokens.css 의 --shadow 다.
  * 나머지 둘은 이 파일의 아래쪽에 있는 글자 크기 사다리와 밀도다.
  */
 @theme inline {
@@ -13,6 +14,12 @@
 	--radius-2xl: calc(var(--radius) * 1.8);
 	--radius-3xl: calc(var(--radius) * 2.2);
 	--radius-4xl: calc(var(--radius) * 2.6);
+	--shadow-2xs: 0 0 0 0 var(--shadow);
+	--shadow-xs: 0 0 0 0 var(--shadow);
+	--shadow-sm: 0 1px 2px 0 var(--shadow);
+	--shadow-md: 0 2px 6px -1px var(--shadow);
+	--shadow-lg: 0 6px 16px -4px var(--shadow);
+	--shadow-xl: 0 6px 16px -4px var(--shadow);
 	--color-background: var(--background);
 	--color-foreground: var(--foreground);
 	--color-card: var(--card);
@@ -46,9 +53,12 @@
 	--color-sidebar-ring: var(--sidebar-ring);
 	/* shadcn 역할 이름에 없는 허브의 역할(tokens.css 의 끝) */
 	--color-canvas: var(--canvas);
+	--color-canvas-foreground: var(--canvas-foreground);
+	--color-canvas-border: var(--canvas-border);
 	--color-selected: var(--selected);
 	--color-selected-foreground: var(--selected-foreground);
 	--color-warning: var(--warning);
+	--color-warning-foreground: var(--warning-foreground);
 }
 
 /*
@@ -84,29 +94,33 @@
 }
 
 /*
- * 밀도. 높이와 여백은 이 이름으로만 쓴다(h-control, h-row, h-bar, p-pane, px-page, w-thumb, gap-field …).
- * --spacing 은 Tailwind 의 간격 한 칸이고, 부품의 높이와 여백(h-8, px-2.5 …)이 모두 이 값의 배수다. 이 한 줄을 바꾸면
+ * 밀도. 높이와 여백은 이 이름으로만 쓴다(h-control, h-row, h-head, h-bar, p-pane, px-page, gap-field …).
+ * --spacing 은 Tailwind 의 간격 한 칸이고, 부품의 높이와 여백(h-7, px-2.5 …)이 모두 이 값의 배수다. 이 한 줄을 바꾸면
  * 부품과 화면이 함께 촘촘해지거나 넉넉해진다. 아래 이름들은 화면 코드가 쓰는 자리마다의 값이다.
  */
 @theme {
 	--spacing: 0.25rem;
-	/* 조작부(단추, 입력 칸, 고르기)의 높이. 부품의 기본 크기(h-8)와 같게 둔다 */
-	--spacing-control: calc(var(--spacing) * 8);
+	/* 조작부(단추, 입력 칸, 고르기)의 높이. 부품의 작은 크기(h-7)와 같게 둔다 */
+	--spacing-control: calc(var(--spacing) * 7);
 	/* 목록과 표의 한 줄 */
-	--spacing-row: calc(var(--spacing) * 10);
-	/* 머리줄과 칸 머리의 높이 */
-	--spacing-bar: calc(var(--spacing) * 12);
+	--spacing-row: calc(var(--spacing) * 7.5);
+	/* 칸 머리(구간, 내용)와 구간의 줄. 사이드바 항목의 높이와 같다 */
+	--spacing-head: calc(var(--spacing) * 8);
+	/* 머리줄의 높이 */
+	--spacing-bar: calc(var(--spacing) * 11);
 	/* 칸(구간 목록, 내용 칸, 카드)의 안쪽 여백 */
-	--spacing-pane: calc(var(--spacing) * 3);
+	--spacing-pane: calc(var(--spacing) * 2.5);
 	/* 페이지 본문의 좌우 여백 */
-	--spacing-page: calc(var(--spacing) * 6);
+	--spacing-page: calc(var(--spacing) * 5);
 	/* 입력 칸 묶음 사이 */
-	--spacing-field: calc(var(--spacing) * 4);
-	/* 구간 목록의 정지 자리 썸네일 폭 */
-	--spacing-thumb: calc(var(--spacing) * 22);
+	--spacing-field: calc(var(--spacing) * 2.5);
+	/* 내용 칸에서 라벨이 서는 열의 폭 */
+	--spacing-label: calc(var(--spacing) * 15);
+	/* 구간 목록의 정지 자리 썸네일이 줄어들 수 있는 가장 좁은 폭 */
+	--spacing-thumb: calc(var(--spacing) * 20);
 	/* 덱 카드의 가장 좁은 폭 */
-	--spacing-card: calc(var(--spacing) * 68);
+	--spacing-card: calc(var(--spacing) * 64);
 	/* 사이드바의 폭(펼침, 아이콘 줄) */
-	--spacing-sidebar: calc(var(--spacing) * 60);
+	--spacing-sidebar: calc(var(--spacing) * 56);
 	--spacing-sidebar-icon: calc(var(--spacing) * 12);
 }

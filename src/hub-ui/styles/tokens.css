@@ -1,84 +1,125 @@
 /*
  * 허브 토큰(허브 화면 계획 4.1절). 색 값과 px 글자 크기는 이 파일과 theme.css 에만 둔다.
- * 이름은 shadcn-svelte 의 역할 이름이고 부품이 그대로 읽는다. 값은 shadcn-svelte 기본 프리셋(nova, neutral)의 것이다.
+ * 이름은 shadcn-svelte 의 역할 이름이고 부품이 그대로 읽는다. 부품의 프리셋은 lyra 이고, 값은 이 허브가 정한 것이다.
  * 플레이어 문서도 이 파일을 싣는다(발표자 보기와 캡처 화면의 조작부). 그래서 Tailwind 문법 없이 평범한 CSS 변수만 둔다.
+ *
+ * 면은 셋으로 나뉜다. 밝은 작업면(표, 내용 칸, 머리줄), 숯색 틀(사이드바), 숯색 우물(편집기의 구간 목록과 캔버스 둘레).
+ * 밝게에서도 틀과 우물은 숯색이고, 어둡게에서는 작업면이 내려오되 우물이 가장 어둡고 뜬 것이 가장 밝다.
+ * 강조색(--primary)은 하나다. 쓰는 자리는 주 단추, 지금 페이지, 고른 구간의 줄, 고른 정지 자리, 진행도의 재생 머리와 채움, 초점 테두리다.
  */
 :root {
-	--radius: 0.625rem;
+	--radius: 0rem;
 	--background: oklch(1 0 0);
-	--foreground: oklch(0.145 0 0);
+	--foreground: oklch(0.21 0.006 286);
 	--card: oklch(1 0 0);
-	--card-foreground: oklch(0.145 0 0);
+	--card-foreground: oklch(0.21 0.006 286);
 	--popover: oklch(1 0 0);
-	--popover-foreground: oklch(0.145 0 0);
-	--primary: oklch(0.205 0 0);
-	--primary-foreground: oklch(0.985 0 0);
-	--secondary: oklch(0.97 0 0);
-	--secondary-foreground: oklch(0.205 0 0);
-	--muted: oklch(0.97 0 0);
-	--muted-foreground: oklch(0.556 0 0);
-	--accent: oklch(0.97 0 0);
-	--accent-foreground: oklch(0.205 0 0);
-	--destructive: oklch(0.577 0.245 27.325);
-	--border: oklch(0.922 0 0);
-	--input: oklch(0.922 0 0);
-	--ring: oklch(0.708 0 0);
+	--popover-foreground: oklch(0.21 0.006 286);
+	--primary: oklch(0.65 0.22 36);
+	--primary-foreground: oklch(0.16 0.005 286);
+	--secondary: oklch(0.962 0.002 286);
+	--secondary-foreground: oklch(0.21 0.006 286);
+	--muted: oklch(0.962 0.002 286);
+	--muted-foreground: oklch(0.52 0.012 286);
+	/* 메뉴와 팔레트에서 가리킨 줄. 먹색으로 뒤집는다 */
+	--accent: oklch(0.21 0.006 286);
+	--accent-foreground: oklch(0.985 0 0);
+	--destructive: oklch(0.53 0.21 12);
+	--border: oklch(0.9 0.004 286);
+	--input: oklch(0.62 0.01 286);
+	--ring: oklch(0.65 0.22 36);
 	--chart-1: oklch(0.87 0 0);
 	--chart-2: oklch(0.556 0 0);
 	--chart-3: oklch(0.439 0 0);
 	--chart-4: oklch(0.371 0 0);
 	--chart-5: oklch(0.269 0 0);
-	--sidebar: oklch(0.985 0 0);
-	--sidebar-foreground: oklch(0.145 0 0);
-	--sidebar-primary: oklch(0.205 0 0);
-	--sidebar-primary-foreground: oklch(0.985 0 0);
-	--sidebar-accent: oklch(0.97 0 0);
-	--sidebar-accent-foreground: oklch(0.205 0 0);
-	--sidebar-border: oklch(0.922 0 0);
-	--sidebar-ring: oklch(0.708 0 0);
+	--sidebar: oklch(0.21 0.006 286);
+	--sidebar-foreground: oklch(0.87 0.005 286);
+	--sidebar-primary: oklch(0.65 0.22 36);
+	--sidebar-primary-foreground: oklch(0.16 0.005 286);
+	--sidebar-accent: oklch(0.29 0.006 286);
+	--sidebar-accent-foreground: oklch(0.985 0 0);
+	--sidebar-border: oklch(0.21 0.006 286);
+	--sidebar-ring: oklch(0.65 0.22 36);
 	/*
-	 * shadcn 역할 이름에 없는 허브의 역할. 다른 역할을 가리키는 이름이라 밝게·어둡게를 따로 적지 않아도 함께 바뀐다.
-	 * --canvas: 편집기에서 무대 둘레에 남는 자리의 바탕
-	 * --selected, --selected-foreground: 고른 것의 표시(고른 구간, 고른 정지 자리, 진행도의 채움과 손잡이, 멈춤점)
-	 * --warning: 경고의 글과 아이콘
+	 * shadcn 역할 이름에 없는 허브의 역할.
+	 * --canvas: 편집기의 우물(구간 목록과 무대 둘레)의 바탕. 아래 --canvas-* 는 그 면 위의 글, 보조 글, 선, 조작부 테두리, 한 단 올린 면이다
+	 * --selected, --selected-foreground: 고른 것의 표시(고른 구간의 줄, 고른 정지 자리, 진행도의 재생 머리와 채움)
+	 * --warning, --warning-foreground: 경고 꼬리표의 바탕과 그 위의 글
+	 * --shadow: 뜬 것(메뉴, 대화창)의 그림자 색
+	 * --scrim: 대화창과 시트가 떴을 때 뒤 화면을 눌러 두는 덮개
 	 */
-	--canvas: var(--muted);
+	--canvas: oklch(0.27 0.006 286);
+	--canvas-foreground: oklch(0.93 0.003 286);
+	--canvas-muted-foreground: oklch(0.72 0.008 286);
+	--canvas-border: oklch(0.37 0.006 286);
+	--canvas-input: oklch(0.56 0.008 286);
+	--canvas-raised: oklch(0.33 0.006 286);
 	--selected: var(--primary);
 	--selected-foreground: var(--primary-foreground);
-	--warning: var(--foreground);
+	--warning: oklch(0.86 0.17 95);
+	--warning-foreground: oklch(0.21 0.006 286);
+	--shadow: oklch(0.21 0.006 286 / 16%);
+	--scrim: oklch(0.21 0.006 286 / 45%);
 }
 
 /* 어둡게. mode-watcher 가 <html> 에 .dark 를 단다(허브 화면 계획 4.3절) */
 .dark {
-	--background: oklch(0.145 0 0);
-	--foreground: oklch(0.985 0 0);
-	--card: oklch(0.205 0 0);
-	--card-foreground: oklch(0.985 0 0);
-	--popover: oklch(0.205 0 0);
-	--popover-foreground: oklch(0.985 0 0);
-	--primary: oklch(0.922 0 0);
-	--primary-foreground: oklch(0.205 0 0);
-	--secondary: oklch(0.269 0 0);
-	--secondary-foreground: oklch(0.985 0 0);
-	--muted: oklch(0.269 0 0);
-	--muted-foreground: oklch(0.708 0 0);
-	--accent: oklch(0.269 0 0);
+	--background: oklch(0.225 0.004 286);
+	--foreground: oklch(0.94 0.003 286);
+	--card: oklch(0.225 0.004 286);
+	--card-foreground: oklch(0.94 0.003 286);
+	--popover: oklch(0.26 0.005 286);
+	--popover-foreground: oklch(0.94 0.003 286);
+	--primary: oklch(0.7 0.19 40);
+	--primary-foreground: oklch(0.16 0.005 286);
+	--secondary: oklch(0.275 0.005 286);
+	--secondary-foreground: oklch(0.94 0.003 286);
+	--muted: oklch(0.275 0.005 286);
+	--muted-foreground: oklch(0.7 0.008 286);
+	--accent: oklch(0.36 0.006 286);
 	--accent-foreground: oklch(0.985 0 0);
-	--destructive: oklch(0.704 0.191 22.216);
-	--border: oklch(1 0 0 / 10%);
-	--input: oklch(1 0 0 / 15%);
-	--ring: oklch(0.556 0 0);
+	--destructive: oklch(0.72 0.16 12);
+	--border: oklch(0.31 0.005 286);
+	--input: oklch(0.53 0.008 286);
+	--ring: oklch(0.7 0.19 40);
 	--chart-1: oklch(0.87 0 0);
 	--chart-2: oklch(0.556 0 0);
 	--chart-3: oklch(0.439 0 0);
 	--chart-4: oklch(0.371 0 0);
 	--chart-5: oklch(0.269 0 0);
-	--sidebar: oklch(0.205 0 0);
-	--sidebar-foreground: oklch(0.985 0 0);
-	--sidebar-primary: oklch(0.488 0.243 264.376);
-	--sidebar-primary-foreground: oklch(0.985 0 0);
-	--sidebar-accent: oklch(0.269 0 0);
+	--sidebar: oklch(0.185 0.004 286);
+	--sidebar-foreground: oklch(0.87 0.005 286);
+	--sidebar-primary: oklch(0.7 0.19 40);
+	--sidebar-primary-foreground: oklch(0.16 0.005 286);
+	--sidebar-accent: oklch(0.275 0.005 286);
 	--sidebar-accent-foreground: oklch(0.985 0 0);
-	--sidebar-border: oklch(1 0 0 / 10%);
-	--sidebar-ring: oklch(0.556 0 0);
+	--sidebar-border: oklch(0.31 0.005 286);
+	--sidebar-ring: oklch(0.7 0.19 40);
+	--canvas: oklch(0.145 0.003 286);
+	--canvas-foreground: oklch(0.94 0.003 286);
+	--canvas-muted-foreground: oklch(0.7 0.008 286);
+	--canvas-border: oklch(0.27 0.005 286);
+	--canvas-input: oklch(0.5 0.008 286);
+	--canvas-raised: oklch(0.21 0.004 286);
+	--warning: oklch(0.84 0.16 95);
+	--warning-foreground: oklch(0.16 0.005 286);
+	--shadow: oklch(0 0 0 / 0%);
+	--scrim: oklch(0 0 0 / 60%);
+}
+
+/*
+ * 우물 위에 놓인 것. 이 묶음 안에서는 부품이 읽는 역할 이름이 우물의 값으로 풀린다. 그래서 단추·슬라이더·스크롤 같은 부품을
+ * 고치지 않고도 숯색 면에 맞는 글·선·호버를 얻는다. 밝게·어둡게의 값은 위 --canvas-* 가 정한다.
+ */
+.on-canvas {
+	--background: var(--canvas);
+	--foreground: var(--canvas-foreground);
+	--muted: var(--canvas-raised);
+	--muted-foreground: var(--canvas-muted-foreground);
+	--secondary: var(--canvas-raised);
+	--secondary-foreground: var(--canvas-foreground);
+	--border: var(--canvas-border);
+	--input: var(--canvas-input);
+	color: var(--canvas-foreground);
 }
