@@ -91,7 +91,8 @@ export async function startHub(o: HubOptions): Promise<Hub> {
 			throw new Error(`허브가 뜨기 전에 끝났다:\n${output}`);
 		}
 		try {
-			const res = await fetch(url);
+			// 루트 주소는 덱 목록으로 보낸다. 덱 목록은 세대가 다 지어져야 답하므로, 보낸 곳까지 따라가지 않고 서버의 첫 답만 본다
+			const res = await fetch(url, { redirect: 'manual' });
 			await res.body?.cancel();
 			break;
 		} catch {
