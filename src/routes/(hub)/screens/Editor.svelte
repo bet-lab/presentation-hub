@@ -7,6 +7,7 @@
 	import PlayIcon from '@lucide/svelte/icons/play';
 	import { onMount } from 'svelte';
 	import { goto } from '$app/navigation';
+	import { resolve } from '$app/paths';
 	import { page } from '$app/state';
 	import { IsMobile } from '$hub-ui/hooks/is-mobile.svelte.ts';
 	import { Button } from '$hub-ui/ui/button/index.ts';
@@ -37,9 +38,9 @@
 
 	const select = (next: number): void => {
 		if (next < 0 || next >= view.stops) return;
-		const to = new URL(url);
-		to.searchParams.set('stop', String(next + 1));
-		void goto(to, { replace: true, reset: false, shallow: true });
+		const kept = [...url.searchParams].filter(([key]) => key !== 'stop');
+		const search = new URLSearchParams([...kept, ['stop', String(next + 1)]]).toString();
+		void goto(resolve(`/(hub)/decks/[id]/edit?${search}`, { id: view.deck.id }), { replace: true, reset: false, shallow: true });
 	};
 </script>
 
@@ -52,7 +53,7 @@
 			</p>
 		{/snippet}
 		{#snippet actions()}
-			<Button size="sm" href="/decks/{view.deck.id}/present" target="_blank" rel="noopener">
+			<Button size="sm" href={resolve('/decks/[id]/present', { id: view.deck.id })} target="_blank" rel="noopener">
 				<PlayIcon data-icon="inline-start" />
 				발표
 			</Button>

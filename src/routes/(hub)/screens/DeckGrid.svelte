@@ -5,6 +5,7 @@
 <script lang="ts">
 	import CircleAlertIcon from '@lucide/svelte/icons/circle-alert';
 	import TriangleAlertIcon from '@lucide/svelte/icons/triangle-alert';
+	import { resolve } from '$app/paths';
 	import { Button } from '$hub-ui/ui/button/index.ts';
 	import * as Card from '$hub-ui/ui/card/index.ts';
 	import type { DeckListJson } from '../../../slices/deck-catalog/index.ts';
@@ -18,7 +19,7 @@
 		<li class="min-w-0">
 			<Card.Root class="h-full gap-0 py-0">
 				<a
-					href="/decks/{deck.id}/present"
+					href={resolve('/decks/[id]/present', { id: deck.id })}
 					target="_blank"
 					rel="noopener"
 					tabindex="-1"
@@ -30,7 +31,7 @@
 				<div class="flex min-w-0 flex-1 flex-col gap-1.5 p-pane">
 					<div class="flex min-w-0 items-center gap-2">
 						<a
-							href="/decks/{deck.id}/present"
+							href={resolve('/decks/[id]/present', { id: deck.id })}
 							target="_blank"
 							rel="noopener"
 							title={deck.title}
@@ -38,7 +39,7 @@
 						>
 							{deck.title}
 						</a>
-						<Button variant="outline" size="sm" href="/decks/{deck.id}/edit">편집</Button>
+						<Button variant="outline" size="sm" href={resolve('/(hub)/decks/[id]/edit', { id: deck.id })}>편집</Button>
 					</div>
 					<p class="flex min-w-0 items-center gap-2 text-xs text-muted-foreground">
 						<span class="truncate font-mono" title={deck.id}>{deck.id}</span>

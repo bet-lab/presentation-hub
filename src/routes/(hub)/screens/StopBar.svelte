@@ -80,9 +80,11 @@
 		</div>
 	</div>
 	<div class="flex min-w-0 items-center gap-2">
+		<!-- design-lint: arrow-only — 앞 정지 자리로 옮기는 조작부다 -->
 		<Button variant="outline" size="icon-sm" aria-label="앞 정지 자리로" disabled={stop <= 0} onclick={() => onselect(stop - 1)}>
 			<ChevronLeftIcon />
 		</Button>
+		<!-- design-lint: arrow-only — 뒤 정지 자리로 옮기는 조작부다 -->
 		<Button variant="outline" size="icon-sm" aria-label="뒤 정지 자리로" disabled={stop >= total - 1} onclick={() => onselect(stop + 1)}>
 			<ChevronRightIcon />
 		</Button>

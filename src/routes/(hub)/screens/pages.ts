@@ -11,13 +11,13 @@ import type { Component } from 'svelte';
 export type HubPage = {
 	id: string;
 	label: string;
-	/** 이 페이지의 주소. 주소가 이 값으로 시작하면 지금 페이지다 */
-	href: string | null;
+	/** 이 페이지의 라우트. 주소가 이 라우트의 경로로 시작하면 지금 페이지다 */
+	href: '/(hub)/decks' | null;
 	icon: Component<{ class?: string }>;
 };
 
 export const PAGES: readonly HubPage[] = [
-	{ id: 'decks', label: '덱', href: '/decks/', icon: GalleryVerticalEndIcon },
+	{ id: 'decks', label: '덱', href: '/(hub)/decks', icon: GalleryVerticalEndIcon },
 	{ id: 'scenes', label: '장면', href: null, icon: ClapperboardIcon },
 	{ id: 'library', label: '참고', href: null, icon: LibraryIcon },
 	{ id: 'themes', label: '테마', href: null, icon: PaletteIcon },
@@ -28,6 +28,7 @@ export const PAGES: readonly HubPage[] = [
 /** 주소의 경로가 그 페이지 안인지. 끝 슬래시가 있든 없든 같게 본다 */
 export const isCurrentPage = (page: HubPage, pathname: string): boolean => {
 	if (page.href === null) return false;
-	const root = page.href.replace(/\/$/, '');
+	// 라우트 이름에서 묶음 폴더((hub))를 뺀 것이 주소의 경로다
+	const root = page.href.replace(/\/\([^)]*\)/g, '');
 	return pathname === root || pathname.startsWith(`${root}/`);
 };

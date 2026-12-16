@@ -5,8 +5,9 @@
 <script lang="ts">
 	import GalleryVerticalEndIcon from '@lucide/svelte/icons/gallery-vertical-end';
 	import { goto } from '$app/navigation';
+	import { resolve } from '$app/paths';
 	import * as Command from '$hub-ui/ui/command/index.ts';
-	import { PAGES } from './pages.ts';
+	import { PAGES, type HubPage } from './pages.ts';
 
 	let {
 		open = $bindable(false),
@@ -16,9 +17,13 @@
 		decks: readonly { id: string; title: string }[];
 	} = $props();
 
-	const go = (href: string | null): void => {
+	const go = (href: HubPage['href']): void => {
 		open = false;
-		if (href !== null) void goto(href);
+		if (href !== null) void goto(resolve(href));
+	};
+	const edit = (id: string): void => {
+		open = false;
+		void goto(resolve('/(hub)/decks/[id]/edit', { id }));
 	};
 </script>
 
@@ -36,7 +41,7 @@
 		</Command.Group>
 		<Command.Group heading="덱">
 			{#each decks as deck (deck.id)}
-				<Command.Item value={`deck ${deck.id}`} keywords={[deck.title, deck.id]} onSelect={() => go(`/decks/${deck.id}/edit`)}>
+				<Command.Item value={`deck ${deck.id}`} keywords={[deck.title, deck.id]} onSelect={() => edit(deck.id)}>
 					<GalleryVerticalEndIcon />
 					<span class="min-w-0 flex-1 truncate">{deck.title}</span>
 					<span class="shrink-0 font-mono text-xs text-muted-foreground">{deck.id}</span>

@@ -6,6 +6,7 @@
 	import RefreshCwIcon from '@lucide/svelte/icons/refresh-cw';
 	import SearchIcon from '@lucide/svelte/icons/search';
 	import { goto, refreshAll } from '$app/navigation';
+	import { resolve } from '$app/paths';
 	import { page } from '$app/state';
 	import { cn } from '$hub-ui/cn.ts';
 	import { Button } from '$hub-ui/ui/button/index.ts';
@@ -27,10 +28,9 @@
 	const count = $derived(shown.decks.length + shown.unreadable.length);
 
 	const setQuery = (text: string): void => {
-		const next = new URL(url);
-		if (text === '') next.searchParams.delete('q');
-		else next.searchParams.set('q', text);
-		void goto(next, { replace: true, reset: false, shallow: true });
+		const kept = [...url.searchParams].filter(([key]) => key !== 'q');
+		const search = new URLSearchParams(text === '' ? kept : [...kept, ['q', text]]).toString();
+		void goto(search === '' ? resolve('/(hub)/decks') : resolve(`/(hub)/decks?${search}`), { replace: true, reset: false, shallow: true });
 	};
 </script>
 

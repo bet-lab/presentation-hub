@@ -8,6 +8,7 @@
 	import SearchIcon from '@lucide/svelte/icons/search';
 	import SunIcon from '@lucide/svelte/icons/sun';
 	import { toggleMode } from 'mode-watcher';
+	import { resolve } from '$app/paths';
 	import { page } from '$app/state';
 	import { Kbd } from '$hub-ui/ui/kbd/index.ts';
 	import * as Sidebar from '$hub-ui/ui/sidebar/index.ts';
@@ -22,7 +23,7 @@
 			<Sidebar.MenuItem>
 				<Sidebar.MenuButton size="lg" tooltipContent="발표 허브">
 					{#snippet child({ props })}
-						<a href="/decks/" {...props}>
+						<a href={resolve('/(hub)/decks')} {...props}>
 							<span class="flex aspect-square size-8 items-center justify-center rounded-lg bg-primary text-primary-foreground">
 								<PresentationIcon class="size-4" />
 							</span>
@@ -48,7 +49,7 @@
 											<span>{item.label}</span>
 										</button>
 									{:else}
-										<a href={item.href} aria-current={isCurrentPage(item, page.url.pathname) ? 'page' : undefined} {...props}>
+										<a href={resolve(item.href)} aria-current={isCurrentPage(item, page.url.pathname) ? 'page' : undefined} {...props}>
 											<item.icon />
 											<span>{item.label}</span>
 										</a>

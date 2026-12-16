@@ -2,6 +2,7 @@
 <script lang="ts">
 	import CircleAlertIcon from '@lucide/svelte/icons/circle-alert';
 	import TriangleAlertIcon from '@lucide/svelte/icons/triangle-alert';
+	import { resolve } from '$app/paths';
 	import { Button } from '$hub-ui/ui/button/index.ts';
 	import * as Table from '$hub-ui/ui/table/index.ts';
 	import type { DeckListJson } from '../../../slices/deck-catalog/index.ts';
@@ -28,7 +29,7 @@
 			<Table.Row class="h-row">
 				<Table.Cell class="whitespace-normal">
 					<a
-						href="/decks/{deck.id}/present"
+						href={resolve('/decks/[id]/present', { id: deck.id })}
 						target="_blank"
 						rel="noopener"
 						title={deck.title}
@@ -56,7 +57,7 @@
 					{/if}
 				</Table.Cell>
 				<Table.Cell class="text-right">
-					<Button variant="outline" size="sm" href="/decks/{deck.id}/edit">편집</Button>
+					<Button variant="outline" size="sm" href={resolve('/(hub)/decks/[id]/edit', { id: deck.id })}>편집</Button>
 				</Table.Cell>
 			</Table.Row>
 		{/each}
