@@ -712,28 +712,29 @@ describe('generationSummary', () => {
 	];
 	const failed = { ok: false as const, errors: [{ rule: 'compile-failed', scene: null, message: 'x' }] };
 
-	it('아직 세대가 없으면 테마 오류도 장면도 없다. 마지막 시도가 실패였어도 같다', () => {
-		expect(generationSummary({ generation: null, lastBuild: null })).toEqual({ themeErrors: [], scenes: [] });
-		expect(generationSummary({ generation: null, lastBuild: failed })).toEqual({ themeErrors: [], scenes: [] });
+	it('아직 세대가 없으면 세대 id 가 null 이고 테마 오류도 장면도 없다. 마지막 시도가 실패였어도 같다', () => {
+		expect(generationSummary({ generation: null, lastBuild: null })).toEqual({ id: null, themeErrors: [], scenes: [] });
+		expect(generationSummary({ generation: null, lastBuild: failed })).toEqual({ id: null, themeErrors: [], scenes: [] });
 	});
 
-	it('걸린 테마가 없는 세대는 테마 오류가 비고, 장면 id 를 id 순으로 싣는다', () => {
+	it('걸린 테마가 없는 세대는 테마 오류가 비고, 세대 id 와 장면 id 를 id 순으로 싣는다', () => {
 		const summary = generationSummary({
 			generation: { dir, manifest, themeErrors: [] },
 			lastBuild: { ok: true, generation: manifest.id, themeErrors: [] }
 		});
-		expect(summary).toEqual({ themeErrors: [], scenes: ['sample-card', 'title'] });
+		expect(summary).toEqual({ id: manifest.id, themeErrors: [], scenes: ['sample-card', 'title'] });
 		expect(JSON.stringify(summary)).not.toMatch(/somewhere|scenes\/|player/);
 	});
 
 	it('걸린 테마가 여럿이면 그 세대가 낸 차례대로 모두 싣는다', () => {
 		expect(
 			generationSummary({ generation: { dir, manifest, themeErrors }, lastBuild: { ok: true, generation: manifest.id, themeErrors } })
-		).toEqual({ themeErrors, scenes: ['sample-card', 'title'] });
+		).toEqual({ id: manifest.id, themeErrors, scenes: ['sample-card', 'title'] });
 	});
 
-	it('뒤의 빌드가 실패해도 지금 세대가 그대로이므로 그 세대의 테마 오류와 장면을 싣는다', () => {
+	it('뒤의 빌드가 실패해도 지금 세대가 그대로이므로 그 세대의 id, 테마 오류, 장면을 싣는다', () => {
 		expect(generationSummary({ generation: { dir, manifest, themeErrors }, lastBuild: failed })).toEqual({
+			id: manifest.id,
 			themeErrors,
 			scenes: ['sample-card', 'title']
 		});

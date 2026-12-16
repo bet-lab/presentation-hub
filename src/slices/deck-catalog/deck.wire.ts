@@ -64,9 +64,9 @@ import { DeckDocument, DeckVersion, SceneVersion } from './version.values.ts';
 /** 덱에서 찾은 것 하나. path 는 파일 안의 자리(JSON 포인터, 문서 전체는 "")다 */
 export type DeckIssueJson = { rule: string; path: string; message: string };
 
-/** 덱 목록. 읽지 못한 덱은 제목이나 캔버스를 지어내지 않고 unreadable 에 싣는다 */
+/** 덱 목록. 읽지 못한 덱은 제목이나 캔버스를 지어내지 않고 unreadable 에 싣는다. segmentCount 는 그 덱의 구간 수다 */
 export type DeckListJson = {
-	decks: { id: string; title: string; canvas: { w: 1280; h: 720 | 800 }; theme: string; warnings: DeckIssueJson[] }[];
+	decks: { id: string; title: string; canvas: { w: 1280; h: 720 | 800 }; theme: string; segmentCount: number; warnings: DeckIssueJson[] }[];
 	unreadable: { id: string; errors: DeckIssueJson[] }[];
 };
 

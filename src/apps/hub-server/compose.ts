@@ -33,7 +33,8 @@ export type HubApp = {
 	/** 장면 화면이 그릴 세대. 첫 빌드가 끝날 때까지 기다린다 */
 	stage(): Promise<StageScreenJson>;
 	/**
-	 * 허브 틀이 지금 세대에서 쓰는 것(테마 정적 검사에 걸린 것, 장면 id). 허브 화면의 레이아웃이 싣는다. 장면 화면과 같이 첫 빌드가
+	 * 허브 화면이 지금 세대에서 쓰는 것(세대 id, 테마 정적 검사에 걸린 것, 장면 id). 허브 화면의 레이아웃이 싣는다. 세대 id 는 덱 목록이
+	 * 빌드 알림의 세대와 견준다. 장면 화면과 같이 첫 빌드가
 	 * 끝날 때까지 기다린다. 세대가 없거나 마지막 빌드가 실패했을 때의 값은 stage-build 의 generationSummary 가 정한다
 	 */
 	summary(): Promise<GenerationSummaryJson>;

@@ -5,7 +5,7 @@ import { readPaletteDecks } from './palette-decks.wire.ts';
 describe('팔레트가 읽는 덱 목록', () => {
 	it('덱의 id 와 제목만 읽는다', () => {
 		const list = {
-			decks: [{ id: 'demo', title: '작은 규칙이 만드는 무늬', canvas: { w: 1280, h: 720 }, theme: 'default', warnings: [] }],
+			decks: [{ id: 'demo', title: '작은 규칙이 만드는 무늬', canvas: { w: 1280, h: 720 }, theme: 'default', segmentCount: 4, warnings: [] }],
 			unreadable: [{ id: 'broken', errors: [] }]
 		};
 		expect(readPaletteDecks(list)).toEqual([{ id: 'demo', title: '작은 규칙이 만드는 무늬' }]);

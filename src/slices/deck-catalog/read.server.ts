@@ -78,8 +78,8 @@ export async function listDecks(o: { contentRoot: string; scenes: SceneMetaListJ
 	for (const { id, failed } of await deckFolders(join(o.contentRoot, 'decks'))) {
 		const opened = failed ?? (await open(o.contentRoot, id, scenes));
 		if (opened.ok) {
-			const { title, canvas, theme } = opened.deck;
-			list.decks.push({ id, title, canvas: { w: canvas.w, h: canvas.h }, theme, warnings: opened.warnings });
+			const { title, canvas, theme, segments } = opened.deck;
+			list.decks.push({ id, title, canvas: { w: canvas.w, h: canvas.h }, theme, segmentCount: segments.length, warnings: opened.warnings });
 		} else {
 			list.unreadable.push({ id, errors: opened.errors });
 		}
