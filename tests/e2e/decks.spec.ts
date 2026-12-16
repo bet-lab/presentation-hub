@@ -1,6 +1,6 @@
 import { mkdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
-import { expect, test, type Locator, type Page } from '@playwright/test';
+import { expect, test, type Frame, type FrameLocator, type Locator, type Page } from '@playwright/test';
 import { copyExampleContent } from '../helpers/build.ts';
 import { startHub, type Hub } from '../helpers/hub.ts';
 
@@ -19,6 +19,52 @@ const filter = (page: Page): Locator => page.getByRole('searchbox', { name: '덱
 const formGroup = (page: Page): Locator => page.getByRole('group', { name: '목록의 꼴' });
 const formItem = (page: Page, name: '카드로 보기' | '표로 보기'): Locator => formGroup(page).getByRole('radio', { name });
 const toast = (page: Page): Locator => page.locator('[data-sonner-toast]');
+const picture = (page: Page, id: string): Locator => page.locator(`[data-deck-picture="${id}"]`);
+/** 그 카드의 그림 자리 상태(drawing, drawn, unseated, failed, no-segments)를 적은 요소 */
+const pictureState = (page: Page, id: string): Locator => picture(page, id).locator('[data-picture]');
+/** 그 카드의 플레이어 문서 */
+const playerOf = (page: Page, id: string): FrameLocator => picture(page, id).locator('iframe').contentFrame();
+
+/**
+ * 플레이어가 붙은 카드의 id(문서 차례)와, 그 가운데 그림 자리가 화면에 조금도 보이지 않는 카드의 id. 위에 붙은 머리줄과 조작부 줄에
+ * 가린 부분은 보이지 않는 것으로 친다
+ */
+const seatsOnScreen = (page: Page): Promise<{ seated: string[]; offscreen: string[] }> =>
+	page.evaluate(() => {
+		const top = document.querySelector('[data-testid="deck-toolbar"]')?.getBoundingClientRect().bottom ?? 0;
+		const pictures = [...document.querySelectorAll('[data-deck-picture] iframe')].map((frame) => frame.closest('[data-deck-picture]'));
+		const idOf = (el: Element | null): string => el?.getAttribute('data-deck-picture') ?? '';
+		return {
+			seated: pictures.map(idOf),
+			offscreen: pictures
+				.filter((el) => {
+					const r = el?.getBoundingClientRect();
+					return r === undefined || r.bottom < top || r.top > window.innerHeight;
+				})
+				.map(idOf)
+		};
+	});
+
+/** 지금 보이는(입력을 받는) 무대 틀의 제목과 패닝 보드의 칸. 덱 목록의 카드가 띄운 플레이어 문서에서 읽는다 */
+const stageSeen = (frame: Frame): Promise<{ shown: number; heading: string; pan: number | null }> =>
+	frame.evaluate(() => {
+		const shown = [...document.querySelectorAll<HTMLElement>('.ph-stage')].filter((s) => !s.hasAttribute('inert'));
+		const section = shown[0]?.querySelector('section');
+		const pan = section instanceof HTMLElement ? section.style.getPropertyValue('--scene-pan') : '';
+		return { shown: shown.length, heading: shown[0]?.querySelector('h1, h2')?.textContent ?? '', pan: pan === '' ? null : Number(pan) };
+	});
+
+/** 그 카드의 플레이어 문서가 쓰는 세대 id(<base href="/g/<세대>/">). 문서가 없거나 바뀌는 중이면 빈 글이다 */
+async function playerGeneration(page: Page, id: string): Promise<string> {
+	try {
+		const frame = await picture(page, id).locator('iframe').elementHandle({ timeout: 1000 });
+		const doc = await frame?.contentFrame();
+		const href = (await doc?.evaluate(() => document.querySelector('base')?.getAttribute('href'))) ?? '';
+		return /^\/g\/([0-9a-f]+)\/$/.exec(href)?.[1] ?? '';
+	} catch {
+		return '';
+	}
+}
 
 /** 덱 목록을 열고 첫 목록이 그려질 때까지 기다린다. 목록은 브라우저가 받으므로 그려졌으면 하이드레이션도 끝났다 */
 async function openDecks(page: Page, path: string, first: string): Promise<void> {
@@ -60,13 +106,19 @@ async function putDeck(root: string, id: string, text: string): Promise<void> {
 	await writeFile(join(root, 'decks', id, 'deck.json'), text);
 }
 
-/** 예제 내용을 복사해 prepare 로 고친 뒤 허브를 띄운다 */
-async function openSite(prepare: (root: string) => Promise<void>): Promise<Site> {
+/** 예제 내용의 demo 덱을 id 와 제목만 바꿔 더한다 */
+async function copyDemo(root: string, id: string, title: string): Promise<void> {
+	const demo: unknown = JSON.parse(await readFile(join(root, 'decks', 'demo', 'deck.json'), 'utf8'));
+	await putDeck(root, id, `${JSON.stringify(Object.assign({}, demo, { id, title }), null, 2)}\n`);
+}
+
+/** 예제 내용을 복사해 prepare 로 고친 뒤 허브를 띄운다. env 는 허브에 더 줄 환경 변수다 */
+async function openSite(prepare: (root: string) => Promise<void>, env: Record<string, string> = {}): Promise<Site> {
 	const content = await copyExampleContent();
 	let hub: Hub;
 	try {
 		await prepare(content.root);
-		hub = await startHub({ content: content.root });
+		hub = await startHub({ content: content.root, env });
 	} catch (error) {
 		await content.cleanup();
 		throw error;
@@ -416,6 +468,217 @@ test.describe('덱이 여럿인 목록', () => {
 		await expect(row(page, 'warned-deck').getByTestId('deck-warning-count')).toHaveText('경고 1');
 		await expect(row(page, 'quarterly-review')).not.toContainText('읽지 못했습니다');
 	});
+
+	test('카드의 플레이어가 그 덱의 첫 정지 자리를 그린다', async ({ page }) => {
+		await page.setViewportSize(WIDE);
+		await openDecks(page, `${site.hub.url}/decks`, 'demo');
+		const state = pictureState(page, 'demo');
+		await expect(state).toHaveAttribute('data-picture', 'drawn', { timeout: WAIT });
+		const frame = picture(page, 'demo').locator('iframe');
+		await expect(frame).toHaveAttribute('src', '/decks/demo/card');
+		await expect(frame).toBeVisible();
+		// 무대 틀(16:9)을 꼭 맞게 채운다
+		const [frameBox, stageBox] = await Promise.all([frame.boundingBox(), state.boundingBox()]);
+		for (const key of ['x', 'y', 'width', 'height'] as const) {
+			expect(Math.abs((frameBox?.[key] ?? Number.NaN) - (stageBox?.[key] ?? Number.NaN)), key).toBeLessThanOrEqual(1);
+		}
+		// 캡처 모드의 플레이어 문서이고, 덱의 첫 정지 자리(첫 구간의 처음)를 그렸다
+		const doc = await (await frame.elementHandle())?.contentFrame();
+		if (doc === null || doc === undefined) throw new Error('카드의 플레이어 문서가 없다');
+		expect(await doc.evaluate(() => JSON.parse(document.getElementById('ph-boot')?.textContent ?? '{}').mode)).toBe('capture');
+		expect(await stageSeen(doc)).toEqual({ shown: 1, heading: '작은 규칙이 무늬가 되기까지', pan: 0 });
+		await expect(playerOf(page, 'demo').getByRole('heading', { name: '작은 규칙이 무늬가 되기까지' })).toBeVisible();
+	});
+
+	test('구간이 없는 덱의 카드는 플레이어를 띄우지 않고 그림 자리에 구간이 없다고 적는다', async ({ page }) => {
+		const asked: string[] = [];
+		page.on('request', (request) => {
+			const path = new URL(request.url()).pathname;
+			if (path.endsWith('/card')) asked.push(path);
+		});
+		await page.setViewportSize(WIDE);
+		await openDecks(page, `${site.hub.url}/decks`, 'quarterly-review');
+		const empty = pictureState(page, 'quarterly-review');
+		await expect(empty).toHaveAttribute('data-picture', 'no-segments');
+		await expect(empty).toHaveText('구간이 없습니다');
+		// 같은 화면의 다른 카드는 플레이어를 띄워 그린다
+		await expect(pictureState(page, 'demo')).toHaveAttribute('data-picture', 'drawn', { timeout: WAIT });
+		await expect(picture(page, 'quarterly-review').locator('iframe')).toHaveCount(0);
+		expect(asked).toContain('/decks/demo/card');
+		expect(asked).not.toContain('/decks/quarterly-review/card');
+		// 카드의 링크는 그대로 제목 하나다
+		await expect(card(page, 'quarterly-review').getByRole('link')).toHaveCount(1);
+	});
+
+	test('카드의 플레이어는 초점과 키 입력을 받지 않는다', async ({ page }) => {
+		await page.setViewportSize(WIDE);
+		await openDecks(page, `${site.hub.url}/decks`, 'demo');
+		await expect(pictureState(page, 'demo')).toHaveAttribute('data-picture', 'drawn', { timeout: WAIT });
+		const frame = picture(page, 'demo').locator('iframe');
+		await expect(frame).toHaveAttribute('tabindex', '-1');
+		await expect(frame).toHaveAttribute('aria-hidden', 'true');
+		expect(await frame.evaluate((el) => getComputedStyle(el).pointerEvents)).toBe('none');
+		const doc = await (await frame.elementHandle())?.contentFrame();
+		if (doc === null || doc === undefined) throw new Error('카드의 플레이어 문서가 없다');
+		// 플레이어 문서에 닿은 키를 센다
+		await doc.evaluate(() => {
+			Object.assign(window, { __keys: 0 });
+			document.addEventListener('keydown', () => Object.assign(window, { __keys: Number(Reflect.get(window, '__keys')) + 1 }), true);
+		});
+		const keys = (): Promise<unknown> => doc.evaluate(() => Reflect.get(window, '__keys'));
+
+		// 허브 화면에 친 키는 플레이어 문서에 닿지 않는다
+		await page.evaluate(() => {
+			if (document.activeElement instanceof HTMLElement) document.activeElement.blur();
+		});
+		for (const key of ['ArrowRight', 'ArrowLeft', 'Enter']) await page.keyboard.press(key);
+		expect(await keys()).toBe(0);
+
+		// 플레이어 문서가 스스로 초점을 가져가려 해도(오류 화면이 그렇다) 거르개의 초점과 입력이 그대로다
+		await filter(page).focus();
+		await doc.evaluate(() => {
+			const screen = document.createElement('main');
+			screen.tabIndex = -1;
+			document.body.append(screen);
+			screen.focus();
+		});
+		await expect(filter(page)).toBeFocused();
+		await page.keyboard.type('de');
+		await expect(filter(page)).toHaveValue('de');
+		await expect(pictureState(page, 'demo')).toHaveAttribute('data-picture', 'drawn');
+
+		// Tab 으로 화면을 돌아도 초점이 플레이어에 들어가지 않는다
+		for (let step = 0; step < 30; step += 1) {
+			await page.keyboard.press('Tab');
+			expect(await page.evaluate(() => document.activeElement?.tagName), `Tab ${step + 1}번째`).not.toBe('IFRAME');
+		}
+		expect(await doc.evaluate(() => document.hasFocus())).toBe(false);
+		expect(await keys()).toBe(0);
+	});
+});
+
+// ---------- 덱이 한도보다 많은 목록 ----------
+
+test.describe('덱이 한도보다 많은 목록', () => {
+	/** 시험 허브의 카드 플레이어 한도 */
+	const LIMIT = 3;
+	/** demo 덱을 옮긴 덱 스물넷. 문서 차례로 demo 앞에 선다 */
+	const IDS = Array.from({ length: 24 }, (_, n) => `deck-${String(n + 1).padStart(2, '0')}`);
+	let site: Site;
+
+	test.beforeAll(async () => {
+		test.setTimeout(120_000);
+		site = await openSite(
+			async (root) => {
+				for (const id of IDS) await copyDemo(root, id, `무늬 ${id.slice(5)}`);
+			},
+			{ HUB_CARD_PLAYER_LIMIT: String(LIMIT) }
+		);
+	});
+
+	test.afterAll(async () => {
+		await site?.close();
+	});
+
+	const scrollTo = (page: Page, where: 'top' | 'middle' | 'bottom'): Promise<void> =>
+		page.evaluate((to) => {
+			const height = document.documentElement.scrollHeight;
+			window.scrollTo(0, to === 'top' ? 0 : to === 'middle' ? height / 2 : height);
+		}, where);
+
+	/** 플레이어가 붙은 카드가 한도만큼이고 모두 화면 안에 있을 때까지 기다리고, 붙은 카드의 id 를 돌려준다 */
+	async function settledSeats(page: Page): Promise<string[]> {
+		let seated: string[] = [];
+		await expect
+			.poll(
+				async () => {
+					const seats = await seatsOnScreen(page);
+					seated = seats.seated;
+					return { count: seats.seated.length, offscreen: seats.offscreen };
+				},
+				{ timeout: WAIT }
+			)
+			.toEqual({ count: LIMIT, offscreen: [] });
+		return seated;
+	}
+
+	test('한도보다 덱이 많은 목록에서 처음 열었을 때와 스크롤한 뒤에 플레이어가 붙은 카드가 모두 화면 안에 있고, 그 수가 한도를 넘지 않는다', async ({
+		page
+	}) => {
+		await page.setViewportSize(WIDE);
+		await openDecks(page, `${site.hub.url}/decks`, 'deck-01');
+		// 처음에는 문서 차례로 앞의 카드가 자리를 받는다
+		expect(await settledSeats(page)).toEqual(['deck-01', 'deck-02', 'deck-03']);
+		// 보이지만 자리가 없는 카드는 글 없는 빈 무대 틀이다
+		const over = pictureState(page, 'deck-04');
+		await expect(over).toBeInViewport();
+		await expect(over).toHaveAttribute('data-picture', 'unseated');
+		await expect(over).toHaveText('');
+		await expect(picture(page, 'deck-04').locator('iframe')).toHaveCount(0);
+
+		await scrollTo(page, 'middle');
+		await expect(picture(page, 'deck-01').locator('iframe')).toHaveCount(0);
+		const middle = await settledSeats(page);
+		expect(middle).not.toContain('deck-01');
+
+		await scrollTo(page, 'bottom');
+		await expect(picture(page, middle[0] ?? '').locator('iframe')).toHaveCount(0);
+		const bottom = await settledSeats(page);
+		expect(bottom).not.toEqual(middle);
+		// 플레이어가 붙은 카드는 그 덱의 첫 정지 자리를 그린다
+		for (const id of bottom) await expect(pictureState(page, id)).toHaveAttribute('data-picture', 'drawn', { timeout: WAIT });
+		await expect(page.locator('iframe')).toHaveCount(LIMIT);
+	});
+
+	test('스크롤·거르기·표로 바꾸기 뒤에 화면 밖 카드와 걸러진 카드의 플레이어가 걷히고, 표 보기에는 플레이어가 없다', async ({ page }) => {
+		await page.setViewportSize(WIDE);
+		await openDecks(page, `${site.hub.url}/decks`, 'deck-01');
+		expect(await settledSeats(page)).toEqual(['deck-01', 'deck-02', 'deck-03']);
+
+		// 화면 밖으로 나간 카드의 플레이어는 DOM 에서 걷힌다
+		await scrollTo(page, 'bottom');
+		for (const id of ['deck-01', 'deck-02', 'deck-03']) await expect(picture(page, id).locator('iframe')).toHaveCount(0);
+		await settledSeats(page);
+		await expect(page.locator('iframe')).toHaveCount(LIMIT);
+
+		// 다시 올라오면 앞의 카드가 다시 자리를 받는다
+		await scrollTo(page, 'top');
+		expect(await settledSeats(page)).toEqual(['deck-01', 'deck-02', 'deck-03']);
+
+		// 걸러진 카드의 플레이어는 카드와 함께 걷히고, 남은 카드가 문서 차례로 자리를 받는다
+		await filter(page).fill('deck-1');
+		await expect(page.getByTestId('deck-card')).toHaveCount(10);
+		expect(await settledSeats(page)).toEqual(['deck-10', 'deck-11', 'deck-12']);
+		await expect(page.locator('iframe')).toHaveCount(LIMIT);
+
+		// 표 보기에는 플레이어가 하나도 없다
+		await formItem(page, '표로 보기').click();
+		await expect(row(page, 'deck-10')).toBeVisible();
+		await expect(page.locator('iframe')).toHaveCount(0);
+
+		// 카드로 돌아오면 다시 띄운다
+		await formItem(page, '카드로 보기').click();
+		expect(await settledSeats(page)).toEqual(['deck-10', 'deck-11', 'deck-12']);
+	});
+
+	test('플레이어가 그리지 못한 카드는 그 카드만 알리고 나머지 카드는 그린다', async ({ page }) => {
+		await page.route('**/decks/deck-02/card', (route) =>
+			route.fulfill({ status: 503, contentType: 'text/plain; charset=utf-8', body: '아직 성공한 세대가 없어 발표 화면을 낼 수 없다.' })
+		);
+		await page.setViewportSize(WIDE);
+		await openDecks(page, `${site.hub.url}/decks`, 'deck-01');
+		const failed = pictureState(page, 'deck-02');
+		await expect(failed).toHaveAttribute('data-picture', 'failed', { timeout: WAIT });
+		await expect(failed).toHaveText('그리지 못했습니다');
+		for (const id of ['deck-01', 'deck-03']) {
+			await expect(pictureState(page, id)).toHaveAttribute('data-picture', 'drawn', { timeout: WAIT });
+		}
+		// 그 카드에서만 알린다. 알림 띄우기나 다른 카드의 글은 없다
+		await expect(page.getByText('그리지 못했습니다')).toHaveCount(1);
+		await expect(toast(page)).toHaveCount(0);
+		// 못 그린 카드도 발표 링크는 그대로다
+		await expect(card(page, 'deck-02').getByRole('link')).toHaveCount(1);
+	});
 });
 
 // ---------- 덱이 없는 목록 ----------
@@ -512,5 +775,29 @@ test.describe('새 세대', () => {
 		await expect(card(page, 'demo')).toBeVisible();
 		await expect(page.getByTestId('deck-list-failure')).toHaveCount(0);
 		expect(await skeletons()).toEqual([]);
+	});
+
+	test('새 세대 알림을 받으면 카드의 플레이어가 새 세대의 문서로 바뀐다', async ({ page }) => {
+		test.setTimeout(150_000);
+		await page.setViewportSize(WIDE);
+		// 알림 연결은 목록 화면의 것 하나다. 카드의 플레이어 문서는 알림을 구독하지 않는다
+		const streams: string[] = [];
+		page.on('request', (request) => {
+			if (new URL(request.url()).pathname === '/events') streams.push(request.frame() === page.mainFrame() ? 'list' : 'player');
+		});
+		await openDecks(page, `${site.hub.url}/decks`, 'demo');
+		const list = page.getByTestId('deck-list');
+		await expect(pictureState(page, 'demo')).toHaveAttribute('data-picture', 'drawn', { timeout: WAIT });
+		const first = (await list.getAttribute('data-generation')) ?? '';
+		expect(first).not.toBe('');
+		expect(await playerGeneration(page, 'demo')).toBe(first);
+
+		const scene = join(site.root, 'scenes', 'sample-card', 'Scene.svelte');
+		await writeFile(scene, `${await readFile(scene, 'utf8')}\n<!-- 카드 고침 -->\n`);
+		await expect(list).not.toHaveAttribute('data-generation', first, { timeout: WAIT });
+		const next = (await list.getAttribute('data-generation')) ?? '';
+		await expect.poll(() => playerGeneration(page, 'demo'), { timeout: WAIT }).toBe(next);
+		await expect(pictureState(page, 'demo')).toHaveAttribute('data-picture', 'drawn', { timeout: WAIT });
+		expect(streams).toEqual(['list']);
 	});
 });

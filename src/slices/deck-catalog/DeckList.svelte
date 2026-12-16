@@ -5,6 +5,8 @@
 	목록의 꼴(?view=)과 거르개의 글(?q=)은 주소의 보기 상태이고 화면이 따로 들고 있지 않는다. 둘 다 load 가 읽지 않아 얕게 바꾼다.
 	빌드 알림(eventsUrl)을 구독해 화면이 아는 세대(generation)와 다른 세대가 오면, 뼈대 없이 목록을 조용히 다시 받고 레이아웃을
 	다시 읽는다(틀의 테마 오류와 팔레트의 장면, generation 이 함께 새로워진다). 탭 하나의 알림 연결은 이것 하나다.
+	카드 격자의 카드는 그 덱의 첫 정지 자리를 카드의 문서(cardUrl)로 그린다. 화면에 보이는 카드만 playerLimit 까지 띄우고, 새 세대가
+	오면(generation 이 바뀌면) 새 세대의 문서로 다시 띄운다. 카드의 문서는 알림을 구독하지 않는다.
 -->
 <script lang="ts">
 	import CircleAlertIcon from '@lucide/svelte/icons/circle-alert';
@@ -12,6 +14,7 @@
 	import { invalidateAll } from '$app/navigation';
 	import { clearFailure, showFailure } from '$hub-ui/parts/failure-toast.ts';
 	import { Button } from '$hub-ui/ui/button/index.ts';
+	import { stuckBottom } from './card-sight.client.ts';
 	import DeckGrid from './DeckGrid.svelte';
 	import DeckSkeleton from './DeckSkeleton.svelte';
 	import DeckTable from './DeckTable.svelte';
@@ -26,6 +29,8 @@
 		listUrl,
 		eventsUrl,
 		presentUrl,
+		cardUrl,
+		playerLimit,
 		view,
 		generation
 	}: {
@@ -35,6 +40,10 @@
 		eventsUrl: string;
 		/** 덱의 발표 주소 */
 		presentUrl: (id: string) => string;
+		/** 덱 카드의 문서 주소. 캡처 모드의 플레이어 문서로 그 덱의 첫 정지 자리를 그린다 */
+		cardUrl: (id: string) => string;
+		/** 카드 격자가 한 번에 띄우는 플레이어의 수. 0 이면 띄우지 않는다 */
+		playerLimit: number;
 		/** 주소의 보기 상태. 목록의 꼴을 FORM_VIEW, 거르개의 글을 QUERY_VIEW 이름으로 읽고 바꾼다 */
 		view: DeckView;
 		/** 페이지를 그릴 때의 세대 id. 레이아웃을 다시 읽으면 새 값이 된다 */
@@ -119,12 +128,16 @@
 		void view.set(FORM_VIEW, next.search, { shallow: true });
 	};
 
+	/** 조작부 줄. 틀의 머리줄 바로 아래에 붙으므로, 붙은 줄의 아래 끝까지가 목록을 가리는 높이다 */
+	let toolbar = $state<HTMLElement | null>(null);
+	const covered = (): number => (toolbar === null ? 0 : stuckBottom(toolbar, window));
+
 	// 빈 상태와 실패의 자리. 목록 자리의 가운데에 선다
 	const STATE = 'flex flex-col items-center gap-1.5 px-page py-16 text-center';
 </script>
 
 <div class="flex min-w-0 flex-col" data-testid="deck-list" data-generation={generation ?? ''}>
-	<DeckToolbar {query} {form} {count} onquery={setQuery} onform={setForm} />
+	<DeckToolbar {query} {form} {count} onquery={setQuery} onform={setForm} bind:element={toolbar} />
 
 	{#if list !== null && shown !== null}
 		{#if list.decks.length + list.unreadable.length === 0}
@@ -147,7 +160,7 @@
 		{:else if form === ListForm.TABLE}
 			<DeckTable list={shown} {presentUrl} />
 		{:else}
-			<DeckGrid list={shown} {presentUrl} />
+			<DeckGrid list={shown} {presentUrl} {cardUrl} {playerLimit} {generation} {covered} />
 		{/if}
 	{:else if skeleton}
 		<DeckSkeleton {form} />

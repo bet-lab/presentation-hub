@@ -18,7 +18,8 @@
 		form,
 		count,
 		onquery,
-		onform
+		onform,
+		element = $bindable(null)
 	}: {
 		query: DeckQuery;
 		form: ListForm;
@@ -26,6 +27,8 @@
 		count: string | null;
 		onquery: (text: string) => void;
 		onform: (form: ListForm) => void;
+		/** 조작부 줄의 요소. 목록이 이 줄에 가린 높이를 잰다 */
+		element?: HTMLElement | null;
 	} = $props();
 
 	const FORMS = [
@@ -39,7 +42,11 @@
 	};
 </script>
 
-<div class="sticky top-bar z-5 flex h-bar shrink-0 items-center justify-between gap-4 border-b bg-background px-page" data-testid="deck-toolbar">
+<div
+	bind:this={element}
+	class="sticky top-bar z-5 flex h-bar shrink-0 items-center justify-between gap-4 border-b bg-background px-page"
+	data-testid="deck-toolbar"
+>
 	<InputGroup.Root class="max-w-xs bg-background dark:bg-background">
 		<InputGroup.Addon>
 			<SearchIcon />

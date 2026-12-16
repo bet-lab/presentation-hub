@@ -19,6 +19,8 @@
 	listUrl={resolve('/decks.json')}
 	eventsUrl={resolve('/events')}
 	presentUrl={(id) => resolve('/decks/[id]/present', { id })}
+	cardUrl={(id) => resolve('/decks/[id]/card', { id })}
+	playerLimit={data.playerLimit}
 	{view}
 	generation={data.generation.id}
 />
