@@ -361,7 +361,8 @@ test('실패 토스트는 오른쪽 아래에 남고 다시 하기를 준다', a
 			if (failing) await route.fulfill({ status: 500, body: 'no' });
 			else await route.continue();
 		});
-		await open(page, '/decks');
+		// 덱 목록 화면은 열릴 때 덱 목록을 스스로 받으므로, 팔레트만 덱 목록을 받는 장면 화면에서 본다
+		await open(page, '/scenes');
 
 		await page.keyboard.press('ControlOrMeta+k');
 		await expect(palette(page)).toBeVisible();
@@ -446,7 +447,8 @@ test('겹친 덱 목록 요청은 나중에 시작한 것의 결과만 쓴다', 
 			}
 		});
 		const settled = (): Promise<unknown> => page.evaluate(() => Reflect.apply(Reflect.get(window, '__settled'), window, []));
-		await open(page, '/decks');
+		// 덱 목록 화면은 열릴 때 덱 목록을 스스로 받으므로, 팔레트만 덱 목록을 받는 장면 화면에서 본다
+		await open(page, '/scenes');
 
 		await page.keyboard.press('ControlOrMeta+k');
 		await expect(palette(page)).toBeVisible();
