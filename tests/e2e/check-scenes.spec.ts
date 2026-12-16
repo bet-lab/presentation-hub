@@ -353,7 +353,7 @@ const TWO_LINES = 'width:400px;overflow:hidden;font-size:40px;line-height:48px';
  */
 const ONE_LINE = 'box-sizing:border-box;height:100px;padding-top:16px;overflow:hidden;font-size:64px;line-height:48px';
 
-/** 글자 40px·줄 48px 의 한 줄을 둔 너비 400px 의 잘라 내는 상자를 조금 돌린 것. 높이는 쓰는 쪽이 정한다 */
+/** 글자 40px 의 한 줄을 둔 너비 400px 의 잘라 내는 상자를 조금 돌린 것. 높이와 줄 높이는 쓰는 쪽이 정한다 */
 const TILTED_LINE = 'width:400px;overflow:hidden;font-size:40px;rotate:-10deg';
 
 /**
