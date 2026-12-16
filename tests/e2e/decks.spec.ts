@@ -230,6 +230,54 @@ test('목록을 받지 못하면 실패 알림과 다시 하기가 보이고, �
 	await expect(toast(page)).toHaveCount(1);
 });
 
+test('덱 목록 화면을 떠난 뒤에 끝난 받기는 실패 알림을 띄우지 않는다', async ({ page }) => {
+	// 덱 목록 요청이 끝나고 그 뒤의 마이크로태스크(화면의 처리)까지 돈 횟수를 센다
+	await page.addInitScript(() => {
+		const original = window.fetch.bind(window);
+		let settled = 0;
+		Object.assign(window, { __settled: () => settled });
+		const mark = (): void => {
+			setTimeout(() => {
+				settled += 1;
+			}, 0);
+		};
+		window.fetch = (input, init) => {
+			const pending = original(input, init);
+			if (typeof input === 'string' && input.endsWith('/decks.json')) pending.then(mark, mark);
+			return pending;
+		};
+	});
+	let release = (): void => {};
+	const held = new Promise<void>((resolve) => {
+		release = resolve;
+	});
+	let asked = 0;
+	await page.route('**/decks.json', async (route) => {
+		asked += 1;
+		await held;
+		await route.fulfill({ status: 500, body: 'no' });
+	});
+	const settled = (): Promise<unknown> => page.evaluate(() => Reflect.apply(Reflect.get(window, '__settled'), window, []));
+
+	await page.goto('/decks');
+	// 브라우저가 목록을 묻기 시작했으면 하이드레이션이 끝났다
+	await expect.poll(() => asked).toBe(1);
+	await expect(page.getByTestId('deck-skeleton')).toBeVisible();
+	// 사이드바로 장면 화면에 간다. 문서를 다시 읽지 않는 이동이다
+	await page.evaluate(() => Object.assign(window, { __stayed: true }));
+	await page.locator('[data-slot="sidebar"]').getByRole('link', { name: '장면' }).click();
+	await expect(page).toHaveURL(/\/scenes$/);
+	await expect(page.getByTestId('deck-list')).toHaveCount(0);
+	expect(await page.evaluate(() => Reflect.get(window, '__stayed'))).toBe(true);
+
+	release();
+	await expect.poll(settled).toBe(1);
+	// 알림을 띄웠다면 그려질 때까지 두 프레임을 넘긴다
+	await page.evaluate(() => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+	await expect(toast(page)).toHaveCount(0);
+	expect(asked).toBe(1);
+});
+
 test('거르개에 맞는 덱이 없으면 그렇게 적는다', async ({ page }) => {
 	await openDecks(page, '/decks', 'demo');
 	await expect(page.getByTestId('deck-count')).toHaveText('덱 1개');

@@ -8,7 +8,7 @@
 -->
 <script lang="ts">
 	import CircleAlertIcon from '@lucide/svelte/icons/circle-alert';
-	import { tick, untrack } from 'svelte';
+	import { onDestroy, tick, untrack } from 'svelte';
 	import { invalidateAll } from '$app/navigation';
 	import { clearFailure, showFailure } from '$hub-ui/parts/failure-toast.ts';
 	import { Button } from '$hub-ui/ui/button/index.ts';
@@ -18,6 +18,7 @@
 	import DeckToolbar from './DeckToolbar.svelte';
 	import { loadDeckList, revealWhenSlow } from './list-load.client.ts';
 	import { createListSync } from './list-sync.client.ts';
+	import { createLoadTurns } from './load-turns.client.ts';
 	import { DeckQuery, FORM_VIEW, ListForm, QUERY_VIEW } from './list-view.values.ts';
 	import { countText, filterList, readBuildGeneration, type DeckListJson, type DeckView } from './list.wire.ts';
 
@@ -52,20 +53,21 @@
 	const shown = $derived(list === null ? null : filterList(list, query));
 	const count = $derived(list === null || shown === null ? null : countText(list, shown, query));
 
-	// 몇 번째로 시작한 받기인지 센다. 받기가 겹치면 마지막에 시작한 것의 결과만 쓴다(먼저 시작한 것이 늦게 끝나도 덮지 않는다)
-	let started = 0;
+	// 받기가 겹치면 마지막에 시작한 것의 결과만 쓴다(먼저 시작한 것이 늦게 끝나도 덮지 않는다). 화면이 사라진 뒤에는 어느 받기의
+	// 결과도 쓰지 않고 알리지 않으며, 새 받기를 시작하지 않는다
+	const turns = createLoadTurns();
 
 	/** 목록을 받는다. quiet 이면 뼈대를 띄우지 않고, 받지 못해도 앞 목록을 그대로 둔다 */
 	const load = async (url: string, quiet: boolean): Promise<void> => {
-		started += 1;
-		const mine = started;
+		const current = turns.start();
+		if (!current()) return;
 		// fetch 는 창에 묶인 함수라 그대로 넘겨 다른 this 로 부르면 던진다. 감싸서 넘긴다
 		const pending = loadDeckList({ url, fetch: (input) => fetch(input) });
 		const reveal = (): void => {
-			if (mine === started && list === null) skeleton = true;
+			if (current() && list === null) skeleton = true;
 		};
 		const got = quiet ? await pending : await revealWhenSlow(pending, { win: window, slow: reveal });
-		if (mine !== started) return;
+		if (!current()) return;
 		skeleton = false;
 		if (got === null) {
 			failed = true;
@@ -93,6 +95,11 @@
 			await Promise.all([load(listUrl, true), invalidateAll()]);
 			await tick();
 		}
+	});
+
+	onDestroy(() => {
+		turns.stop();
+		sync.stop();
 	});
 
 	$effect(() => {

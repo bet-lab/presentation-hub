@@ -94,6 +94,23 @@ describe('새 세대 알림에 목록 다시 받기', () => {
 		expect(h.refreshes()).toBe(2);
 	});
 
+	it('멈춘 뒤에 온 알림에는 다시 받지 않는다', () => {
+		const h = harness('A');
+		h.sync.stop();
+		h.sync.built('B');
+		expect(h.refreshes()).toBe(0);
+	});
+
+	it('다시 받는 동안 멈추면, 그 사이 새 알림이 와 있어도 끝난 뒤 더 받지 않는다', async () => {
+		const h = harness('A');
+		h.sync.built('B');
+		h.sync.built('C');
+		expect(h.refreshes()).toBe(1);
+		h.sync.stop();
+		await h.finish('B');
+		expect(h.refreshes()).toBe(1);
+	});
+
 	it('다시 받기가 던져도 다음 알림에 다시 받는다', async () => {
 		const h = harness('A');
 		h.sync.built('B');
