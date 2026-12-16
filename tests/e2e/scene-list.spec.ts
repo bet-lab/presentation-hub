@@ -68,6 +68,200 @@ test('플레이어 문서가 받는 응답에 Tailwind 변수(--tw-)가 없다',
 	expect(received.filter((r) => r.text.includes('--tw-')).map((r) => r.url)).toEqual([]);
 });
 
+/** 플레이어 문서의 테마 뿌리에 단 테마와, 그 문서에 건 기본 테마 스타일의 주소 */
+async function themeOf(player: Frame): Promise<{ theme: string | null; styles: string[] }> {
+	return player.evaluate(() => ({
+		theme: document.querySelector('.ph-stage > .ph-theme')?.getAttribute('data-theme') ?? null,
+		styles: [...document.querySelectorAll<HTMLLinkElement>('link[rel="stylesheet"][data-theme-style="default"]')].map(
+			(link) => new URL(link.href).pathname
+		)
+	}));
+}
+
+/** pan-board 의 칸마다 계산된 왼쪽 자리(px) */
+async function stationLefts(player: Frame): Promise<number[]> {
+	return player.evaluate(() =>
+		[...document.querySelectorAll('.ph-theme .station')].map((station) => Number.parseFloat(getComputedStyle(station).left))
+	);
+}
+
+/** title 의 제목에 계산된 글자 크기와, 테마 뿌리에서 읽은 테마의 제목 크기 변수(--font-size-6xl)의 값(px) */
+async function titleSizes(player: Frame): Promise<{ heading: number; theme: number }> {
+	return player.evaluate(() => {
+		const root = document.querySelector('.ph-stage > .ph-theme');
+		const heading = root?.querySelector('h1');
+		if (root === null || heading === null || heading === undefined) throw new Error('제목을 찾지 못했다');
+		return {
+			heading: Number.parseFloat(getComputedStyle(heading).fontSize),
+			theme: Number.parseFloat(getComputedStyle(root).getPropertyValue('--font-size-6xl'))
+		};
+	});
+}
+
+test('/scenes/ 는 장면을 그 세대의 기본 테마로 그리고, 새 세대가 와도 새 세대의 기본 테마로 다시 그린다', async ({ page }) => {
+	// /events 는 시험이 알릴 때까지 답을 미룬다. 알리면 build 알림 하나를 보내고 끝내며, EventSource 가 다시 붙는다
+	let announce: (generation: string) => void = () => {};
+	const announced = new Promise<string>((resolve) => {
+		announce = resolve;
+	});
+	let served: string | null = null;
+	await page.route('**/events', async (route: Route) => {
+		const generation = await announced;
+		served = generation;
+		await route
+			.fulfill({
+				status: 200,
+				headers: { 'content-type': 'text/event-stream', 'cache-control': 'no-store' },
+				body: `retry: 60000\nevent: build\ndata: ${JSON.stringify({ ok: true, generation, themeErrors: [] })}\n\n`
+			})
+			.catch(() => {});
+	});
+
+	await page.goto('/scenes/');
+	const items = page.getByTestId('scene-item');
+	const shown = page.getByTestId('scene-player');
+	await expect(shown).toHaveAttribute('data-mounted', 'pan-board');
+	const first = await page.getByTestId('scene-list').getAttribute('data-generation');
+	if (first === null || first === '') throw new Error('지금 세대를 읽지 못했다');
+	const player = await playerFrame(page);
+
+	// pan-board: 테마 뿌리에 기본 테마가 달리고, 칸마다 테마의 배치 값으로 왼쪽 자리가 서로 다르다
+	expect(await themeOf(player)).toEqual({ theme: 'default', styles: [expect.stringMatching(new RegExp(`^/g/${first}/themes/default/`))] });
+	const lefts = await stationLefts(player);
+	expect(lefts).toHaveLength(6);
+	expect(new Set(lefts).size).toBe(lefts.length);
+	expect(lefts.every((left) => left === 0)).toBe(false);
+
+	// title: 제목의 글자 크기가 테마가 정한 제목 크기다
+	await items.filter({ hasText: 'title' }).click();
+	await expect(shown).toHaveAttribute('data-mounted', 'title');
+	expect((await themeOf(player)).theme).toBe('default');
+	const sizes = await titleSizes(player);
+	expect(sizes.theme).toBeGreaterThan(0);
+	expect(sizes.heading).toBe(sizes.theme);
+
+	// 새 세대: 페이지 데이터의 세대 id 를 바꾸고(플레이어 파일은 같아 문서는 그대로다), 그 세대의 파일은 처음 세대의 것을 내준다
+	const next = '0000000000000004';
+	await page.route('**/__data.json*', async (route) => {
+		const response = await route.fetch();
+		if (served === null) return route.fulfill({ response });
+		return route.fulfill({ response, body: (await response.text()).replaceAll(first, served) });
+	});
+	await page.route('**/g/**', async (route) => {
+		const url = new URL(route.request().url());
+		const path = url.pathname.replace(/^\/g\/[0-9a-f]{16}\//, `/g/${first}/`);
+		if (path === url.pathname) return route.fallback();
+		return route.fulfill({ response: await route.fetch({ url: `${url.origin}${path}` }) });
+	});
+	// 앞 세대가 올린 제목. 새 세대의 load 가 장면을 다시 올리면 이 노드는 문서에서 사라진다
+	const shownTitle = await player.evaluateHandle(() => document.querySelector('.ph-stage > .ph-theme h1'));
+	announce(next);
+	await expect(page.getByTestId('scene-list')).toHaveAttribute('data-generation', next);
+	await player.evaluate(
+		(node) =>
+			new Promise<void>((resolve) => {
+				if (node === null || !node.isConnected) return resolve();
+				const observer = new MutationObserver(() => {
+					if (node.isConnected) return;
+					observer.disconnect();
+					resolve();
+				});
+				observer.observe(document, { childList: true, subtree: true });
+			}),
+		shownTitle
+	);
+	// 새 세대의 load 가 다시 올린 제목: 새 세대 주소의 테마 스타일 하나만 남고, 제목 크기는 테마가 정한 크기다
+	await expect(page.frameLocator('[data-testid="scene-player"]').locator('h1')).toHaveText('발표 허브');
+	await expect(shown).toHaveAttribute('data-mounted', 'title');
+	expect(await themeOf(player)).toEqual({ theme: 'default', styles: [expect.stringMatching(new RegExp(`^/g/${next}/themes/default/`))] });
+	const after = await titleSizes(player);
+	expect(after.heading).toBe(after.theme);
+	expect(after.theme).toBe(sizes.theme);
+
+	// 새 세대에서 pan-board 를 다시 고르면 그 세대의 기본 테마로 그린다
+	await items.filter({ hasText: 'pan-board' }).click();
+	await expect(shown).toHaveAttribute('data-mounted', 'pan-board');
+	expect(await themeOf(player)).toEqual({ theme: 'default', styles: [expect.stringMatching(new RegExp(`^/g/${next}/themes/default/`))] });
+	expect(await stationLefts(player)).toEqual(lefts);
+});
+
+test('새 세대의 기본 테마 CSS 는 한 번만 청하고, 읽어 둔 그 스타일로 장면을 올린다. 같은 주소를 다시 청하면 실패해도 새 테마로 그린다', async ({
+	page
+}) => {
+	// /events 는 시험이 알릴 때까지 답을 미룬다. 알리면 build 알림 하나를 보내고 끝내며, EventSource 가 다시 붙는다
+	let announce: (generation: string) => void = () => {};
+	const announced = new Promise<string>((resolve) => {
+		announce = resolve;
+	});
+	let served: string | null = null;
+	await page.route('**/events', async (route: Route) => {
+		const generation = await announced;
+		served = generation;
+		await route
+			.fulfill({
+				status: 200,
+				headers: { 'content-type': 'text/event-stream', 'cache-control': 'no-store' },
+				body: `retry: 60000\nevent: build\ndata: ${JSON.stringify({ ok: true, generation, themeErrors: [] })}\n\n`
+			})
+			.catch(() => {});
+	});
+
+	await page.goto('/scenes/');
+	const shown = page.getByTestId('scene-player');
+	await expect(shown).toHaveAttribute('data-mounted', 'pan-board');
+	const first = await page.getByTestId('scene-list').getAttribute('data-generation');
+	if (first === null || first === '') throw new Error('지금 세대를 읽지 못했다');
+	const player = await playerFrame(page);
+	await page.getByTestId('scene-item').filter({ hasText: 'title' }).click();
+	await expect(shown).toHaveAttribute('data-mounted', 'title');
+	const sizes = await titleSizes(player);
+	expect(sizes.heading).toBe(sizes.theme);
+
+	// 새 세대: 그 세대의 파일은 처음 세대의 것을 내준다. 기본 테마 CSS 만은 제목 크기를 바꿔 내주고, 두 번째 요청부터는 실패시킨다
+	const next = '0000000000000005';
+	const bigger = sizes.theme + 11;
+	await page.route('**/__data.json*', async (route) => {
+		const response = await route.fetch();
+		if (served === null) return route.fulfill({ response });
+		return route.fulfill({ response, body: (await response.text()).replaceAll(first, served) });
+	});
+	const themeCss: string[] = [];
+	await page.route('**/g/**', async (route) => {
+		const url = new URL(route.request().url());
+		const path = url.pathname.replace(/^\/g\/[0-9a-f]{16}\//, `/g/${first}/`);
+		if (path === url.pathname) return route.fallback();
+		const response = await route.fetch({ url: `${url.origin}${path}` });
+		if (!/^\/g\/[0-9a-f]{16}\/themes\/default\/[^/]+\.css$/.test(url.pathname)) return route.fulfill({ response });
+		themeCss.push(url.pathname);
+		if (themeCss.length > 1) return route.abort();
+		const css = await response.text();
+		const changed = css.replace(/--font-size-6xl:\s*[\d.]+px/, `--font-size-6xl: ${bigger}px`);
+		if (changed === css) throw new Error('기본 테마 CSS 에서 제목 크기 변수를 찾지 못했다');
+		return route.fulfill({ response, body: changed });
+	});
+	// 앞 세대가 올린 제목. 새 세대의 load 가 장면을 다시 올리면 이 노드는 문서에서 사라진다
+	const shownTitle = await player.evaluateHandle(() => document.querySelector('.ph-stage > .ph-theme h1'));
+	announce(next);
+	await expect(page.getByTestId('scene-list')).toHaveAttribute('data-generation', next);
+	await player.evaluate(
+		(node) =>
+			new Promise<void>((resolve) => {
+				if (node === null || !node.isConnected) return resolve();
+				const observer = new MutationObserver(() => {
+					if (node.isConnected) return;
+					observer.disconnect();
+					resolve();
+				});
+				observer.observe(document, { childList: true, subtree: true });
+			}),
+		shownTitle
+	);
+	await expect(shown).toHaveAttribute('data-mounted', 'title');
+	expect(await themeOf(player)).toEqual({ theme: 'default', styles: [expect.stringMatching(new RegExp(`^/g/${next}/themes/default/`))] });
+	expect(await titleSizes(player)).toEqual({ heading: bigger, theme: bigger });
+	expect(themeCss).toEqual([expect.stringMatching(new RegExp(`^/g/${next}/themes/default/`))]);
+});
+
 /** 장면 화면의 플레이어 문서의 Frame */
 async function playerFrame(page: Page): Promise<Frame> {
 	const frame = await (await page.getByTestId('scene-player').elementHandle())?.contentFrame();

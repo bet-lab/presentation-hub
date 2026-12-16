@@ -4,7 +4,18 @@ import { readBoot } from './boot.wire.ts';
 import { createCaptureWindow, installDeckWindow, type DeckWindow } from './capture.client.ts';
 import type { FontTimeout } from './deck.values.ts';
 import type { LoadSeq } from './scene-input.values.ts';
-import { DeckMessage, DeckRejected, DeckReplyTarget, KeyPress, NoTheme, ThemeChange } from './deck.model.ts';
+import {
+	DeckMessage,
+	DeckRejected,
+	DeckReplyTarget,
+	KeyPress,
+	NoTheme,
+	ThemeChange,
+	ThemeFiles,
+	ThemeLibrary,
+	ThemeOutcome,
+	type ThemeNotice
+} from './deck.model.ts';
 import { createDeckPlayer, type DeckPlayer } from './deck-player.client.ts';
 import { documentEffects, type StageEffects } from './effects.client.ts';
 import { Load, LoadRejected, ReplyTarget } from './load.model.ts';
@@ -14,6 +25,7 @@ import {
 	errorMessage,
 	failedJson,
 	mountedJson,
+	noticeJson,
 	readHubMessage,
 	rejectionMessage,
 	sceneInputJson,
@@ -21,17 +33,30 @@ import {
 } from './message.wire.ts';
 import { createStageFrame, mountSceneModule, type MountedSceneModule, type StageFrame } from './mount.client.ts';
 import type { Job } from './move-drawing.client.ts';
-import { answerSettle, discardFrame, prepareScene, removePlaced, sameSceneOrThrow, settleOn, type Placed, type Prepared } from './place.client.ts';
+import {
+	answerSettle,
+	detachLinks,
+	discardFrame,
+	importScene,
+	prepareScene,
+	removePlaced,
+	sameSceneOrThrow,
+	settleOn,
+	styleScene,
+	type Placed,
+	type Prepared
+} from './place.client.ts';
 import { documentFullscreen, type Fullscreen } from './fullscreen.client.ts';
 import { createDeckDocument } from './present.client.ts';
 import { createReadiness } from './ready.client.ts';
 import type { Ease, ExpandDeck, KeyCommand, LinkSource, MoveProgress, PlaybackInitial, PlaybackStep, RememberPlace } from './ports.ts';
-import { dropThemeFonts, themeFontLoaded } from './theme.client.ts';
+import { createThemeStyles, dropThemeFonts, themeFontLoaded, type PreparedTheme } from './theme.client.ts';
 
 // 플레이어. 문서의 모드(부트 값)가 embed 면 부모 창(허브 화면)이 보낸 메시지를 받아 번호를 보고 load 길과 덱 길로 나눈다.
 // present·capture 면 부모 창의 메시지를 듣지도 답하지도 않고, 부트 값의 덱으로 시작한다(present.client.ts). 덱과 이동에 생긴 일은
 // 어느 모드에서나 캡처 창구(capture.client.ts)에 알린다.
-// load 는 장면 하나를 테마 없이 이 파일에서 올린다. deck·key·theme 은 덱 길(deck-player.client.ts)이 재생에 넣어 그린다.
+// load 는 장면 하나를 이 파일에서 올린다. load 가 테마를 실었으면 덱 길과 같은 테마 장치(theme.client.ts)로 그 테마를 읽어 두고
+// 장면을 올리는 순간에 바꿔 걸며, 싣지 않았으면 테마 없이 올린다. deck·key·theme 은 덱 길(deck-player.client.ts)이 재생에 넣어 그린다.
 // 일의 번호와 그만두기(begin), 준비됨(settle)은 이 파일이 가지고 덱 길에 넘긴다. 장면 청크를 부르는 계산한 import() 는 이 파일의
 // startPlayer 한 곳에만 있고, 두 길은 그것을 importChunk 로 받는다.
 // 가장 큰 seq 의 메시지만 화면에 올리고, 늦게 끝난 앞 일의 결과와 답은 버린다. 닫은 뒤에는 아무것도 올리지 않고 답하지 않는다.
@@ -195,35 +220,90 @@ export function createPlayer(o: PlayerOptions): Player {
 		}
 	};
 
+	// load 의 테마를 거는 장치. 덱 길과 같은 것(theme.client.ts)을 같은 손(스타일·글꼴 받기, 한도 타이머)으로 띄운다
+	const loadThemes = createThemeStyles({
+		doc,
+		styleLoaded: (link) => o.styleLoaded(link),
+		fontLoaded: (link, url) => o.fontLoaded(link, url),
+		dropFonts: (link, urls) => o.dropFonts(link, urls),
+		after: (ms, done) => o.effects.after(ms, done),
+		fontTimeout: o.fontTimeout
+	});
+
 	/**
-	 * load 의 장면 하나를 테마 없이 올리고 그 일의 답을 보낸다. 장면의 준비 약속만 기다린다(덱의 이동이 아니라 프레임·글꼴을 기다리지
-	 * 않고 움직임도 맞추지 않는다). 같은 장면이어도 앞의 것을 destroy 하고 새 청크로 다시 mount 한다. 그만둔 일이면 올리지 않고 답하지
-	 * 않는다
+	 * load 의 장면 하나를 올리고 그 일의 답을 보낸다. load 가 테마를 실었으면 장면 청크를 불러온 뒤, 장면 스타일을 걸기 전에 덱 길과 같은
+	 * 차례로 그 테마를 정한다(테마 스타일을 한도까지, 글꼴을 한도까지 기다린다). 새 테마의 스타일은 효력 없이 읽어 두고, 앞 장면을 거두고 새
+	 * 장면을 올리는 그 동기 구간에서 바꾼다(arm 이 돌려준 함수. 바꿀 수 있는지는 앞 장면을 거두기 전에 본다). 그래서 장면을 올리기 전까지 문서에서 효력이 있는 테마 스타일은 그리던 장면의 것 그대로이고,
+	 * 올리지 못하고 끝나면(장면 스타일을 읽지 못함, 더 새 일, 닫기) 읽어 둔 것만 거둔다(discard). 테마 CSS 를 읽지 못하거나 한도 안에
+	 * 읽히지 않으면 테마 없이 올리고(덱 길은 한도에 걸리면 그 이동이 실패한다. 미리보기는 테마 때문에 비지 않게 한다), 받지 못한 테마·글꼴은
+	 * 덱 길처럼 끝 답(mounted·failed) 바로 앞에 알린다. 테마를 걸다 던지면(스타일을 문서에 걸지 못함, 한도에 걸린 글꼴을 떼지 못함)
+	 * 올리지 않고 그 까닭으로 failed 를 보낸다. 그 밖에는 장면의 준비 약속만 기다린다(덱의 이동이 아니라 프레임·문서의 글꼴을 기다리지
+	 * 않고 움직임도 맞추지 않는다). 같은 장면이어도 앞의 것을 destroy 하고 새 청크로 다시 mount 한다. 그만둔 일이면 올리지 않고 답하지 않는다
 	 */
 	const showLoad = async (load: Load, job: Job): Promise<void> => {
 		const { signal } = job;
 		const target = load.target();
 		let placed: Placed | null = null;
+		let theme: PreparedTheme | null = null;
+		let notices: readonly ThemeNotice[] = [];
+		const answer = (message: PlayerReplyJson): void => {
+			for (const notice of notices) reply(noticeJson(load.seq, notice));
+			reply(message);
+		};
 		try {
-			const prepared = await prepareScene(place, load.scene, signal);
-			if (prepared === null) return;
-			// 앞 장면(load 의 장면, 덱의 구간)을 거두고 올린다
+			let prepared: Prepared | null;
+			if (load.theme instanceof ThemeFiles) {
+				// 차례: 장면 청크(문서를 바꾸지 않는다) → 테마(효력 없이 읽어 둔다) → 장면 스타일. 청크를 불러오지 못한 load 는 테마를 읽지도
+				// 않고, 테마를 기다리는 동안에는 새 장면의 스타일이 문서에 걸리지 않는다
+				const module = await importScene(place, load.scene, signal);
+				// 불러온 차례와 이 차례 사이에 그 일을 그만뒀을 수 있다. 그만뒀으면 테마를 읽지 않는다
+				if (module === null || signal.aborted) return;
+				theme = await loadThemes.prepare(load.theme.name, new ThemeLibrary([load.theme]), signal);
+				// 테마가 정해진 때 알림을 잡아 둔다. 뒤에서 장면 스타일을 읽지 못해도 그 failed 바로 앞에 알린다
+				notices = theme.outcome.notices;
+				if (signal.aborted) {
+					theme.discard();
+					return;
+				}
+				prepared = await styleScene(place, load.scene, module, signal);
+			} else {
+				// 테마가 없으면 청크와 장면 스타일을 한 번에 불러온다(덱의 구간과 같은 차례)
+				prepared = await prepareScene(place, load.scene, signal);
+			}
+			const outcome = theme === null ? new ThemeOutcome(new NoTheme(), []) : theme.outcome;
+			if (prepared === null) {
+				theme?.discard();
+				return;
+			}
+			// 스타일을 다 읽은 차례와 이 차례 사이에 그 일을 그만뒀을 수 있다. 이미 그만둔 신호에 건 처리는 불리지 않으므로 여기서 뗀다
+			if (signal.aborted) {
+				detachLinks(prepared.links);
+				theme?.discard();
+				return;
+			}
+			// 읽어 둔 테마로 바꿀 수 있는지 앞 장면을 거두기 전에 본다. 바꿀 수 없으면(던지면) 붙인 장면 스타일을 떼고 던진다. 그리던 장면과
+			// 그 테마는 그대로 두고, 읽어 둔 테마는 아래 catch 가 거둔 뒤 failed 로 답한다
+			const reveal = armOrDetach(theme, prepared);
+			// 앞 장면(load 의 장면, 덱의 구간)을 거두고, 읽어 둔 테마로 바꾼 뒤 올린다. 이 구간에는 기다림이 없다
 			release();
 			decks.clear();
-			const frame = createStageFrame(o.root, o.win, load.input.canvas, new NoTheme());
+			reveal();
+			const frame = createStageFrame(o.root, o.win, load.input.canvas, outcome.theme);
 			const mine: Placed = { mounted: mountOrRemove(frame, prepared, load), frame, links: prepared.links };
 			placed = mine;
 			shown = mine;
 			const result = await settleOn(Promise.resolve(mine.mounted.ready));
 			if (signal.aborted) return;
 			// 준비 약속이 거절되면 이 일이 올린 장면을 거둔다. 더 새 일이 이미 갈아 끼웠거나 닫았으면 할 일이 없다
-			answerSettle(result, reply, mountedJson(target), (text) => failedJson(target, text), () => {
+			answerSettle(result, answer, mountedJson(target), (text) => failedJson(target, text), () => {
 				if (shown === mine) release();
 			});
 		} catch (error) {
+			// 읽어 두고 올리지 못한 테마 스타일을 거둔다(이미 바꿨으면 할 일이 없다). 그리던 장면의 테마 스타일은 건드리지 않았다
+			theme?.discard();
 			// 이 일이 올린 것은 거둔다. 더 새 일이 이미 갈아 끼웠거나 닫았으면 할 일이 없다
 			if (placed !== null && shown === placed) release();
-			if (!signal.aborted) reply(failedJson(target, errorMessage(error)));
+			if (!signal.aborted) answer(failedJson(target, errorMessage(error)));
 		}
 	};
 
@@ -288,6 +368,7 @@ export function createPlayer(o: PlayerOptions): Player {
 			o.win.removeEventListener('resize', onResize);
 			decks.clear();
 			release();
+			loadThemes.close();
 		},
 		deck: capture.window,
 		linkSource: page.linkSource,
@@ -310,6 +391,19 @@ export function documentBoot(doc: Document): Boot {
 	return read;
 }
 
+/**
+ * 읽어 둔 테마에 효력을 줄 채비를 보고 바꾸는 함수를 돌려준다(테마가 없으면 할 일이 없다). 앞 장면을 거두기 전에 부른다. 채비를 보다 던지면
+ * 붙여 둔 장면 스타일(prepared.links)을 떼고 던진다
+ */
+function armOrDetach(theme: PreparedTheme | null, prepared: Prepared): () => void {
+	try {
+		return theme === null ? () => {} : theme.arm();
+	} catch (error) {
+		detachLinks(prepared.links);
+		throw error;
+	}
+}
+
 /** 문서에 건 스타일이 읽히기를 기다린다 */
 function linkLoaded(link: HTMLLinkElement): Promise<void> {
 	if (link.sheet !== null) return Promise.resolve();
@@ -323,7 +417,7 @@ function linkLoaded(link: HTMLLinkElement): Promise<void> {
 
 /**
  * 플레이어 문서의 진입점이 부른다. 장면 청크는 이 한 곳의 import() 로 불러온다. 부트 값을 읽고(틀리면 던진다), 창과 문서로
- * 효과 묶음(시계, 타이머, 프레임, 가시성, 글꼴 준비)을 만들어 넘긴다. 테마 글꼴은 문서의 글꼴 목록으로 기다린다.
+ * 효과 묶음(시계, 타이머, 프레임, 가시성, 글꼴 준비)을 만들어 넘긴다. 테마 글꼴은 문서의 글꼴 목록으로 기다린다(효력을 막아 읽어 둔 스타일의 글꼴은 theme.client.ts 가 문서 밖에서 받는다).
  * ports 는 배선이 넘긴 timeline·playback 의 함수와 매체 해석기(media)다. 캡처 창구(window.__deck)는 모드와 상관없이 창에 둔다.
  * 돌려준 linkSource 를 배선이 presenter-link 에 넘기고, 그것이 읽은 해시의 자리와 해시에 적는 함수로 start 를 부른다. 발표·캡처
  * 문서는 start 에서 부트 값의 덱을 열고, embed 문서는 부모 창의 메시지를 기다린다.

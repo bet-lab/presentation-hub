@@ -1,4 +1,5 @@
 import type { LogicalCanvas } from './canvas.values.ts';
+import type { NoTheme, ThemeFiles } from './deck.model.ts';
 import type { FieldName } from './deck.values.ts';
 import type { ChunkUrl, LoadSeq, Mode, Phase, Progress, SceneName, SceneProps, SceneTime, Seed } from './scene-input.values.ts';
 
@@ -52,12 +53,17 @@ export class NoReplyTarget {
 	declare private readonly nominal: void;
 }
 
+/**
+ * 장면 하나를 주어진 입력으로 올리라는 메시지. theme 은 그 장면에 걸 테마의 파일이다. NoTheme 이면 테마 없이 올린다(theme 칸이 없는
+ * load)
+ */
 export class Load {
 	declare private readonly nominal: void;
 	constructor(
 		readonly seq: LoadSeq,
 		readonly scene: SceneChunks,
-		readonly input: StageInput
+		readonly input: StageInput,
+		readonly theme: ThemeFiles | NoTheme
 	) {}
 
 	target(): ReplyTarget {

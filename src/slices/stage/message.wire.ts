@@ -21,6 +21,7 @@ import {
 	DeckReplyTarget,
 	FontsUnavailable,
 	KeyPress,
+	NoTheme,
 	OtherMessage,
 	SceneLibrary,
 	ThemeChange,
@@ -44,12 +45,17 @@ export type BootScenes = Record<string, SceneModule>;
 /** 구운 HTML 의 ph-data.media. 열쇠는 매체의 sha256 이다 */
 export type BakedMediaJson = Record<string, { url: string } | { type: string; base64: string }>;
 
-/** 허브 화면이 플레이어에 보내는 load(1단계). 장면 하나를 주어진 입력으로 올린다 */
+/**
+ * 허브 화면이 플레이어에 보내는 load(1단계). 장면 하나를 주어진 입력으로 올린다. theme 은 없어도 되는 칸이다. 있으면 그 테마를 걸고
+ * 장면을 올리고(deck 의 테마와 같은 꼴: 테마 id, 테마 CSS 와 그 CSS 가 싣는 글꼴의 주소. 주소는 플레이어 문서와 출처가 같은
+ * /g/<세대 id>/ 아래다), 없으면 테마 없이 올린다
+ */
 export type LoadMessageJson = {
 	type: 'load';
 	seq: number;
 	scene: { id: string; js: string; css: string[] };
 	input: SceneInput;
+	theme?: { id: string; css: string; fonts: string[] };
 };
 
 /**
@@ -78,7 +84,8 @@ export type HubMessageJson = LoadMessageJson | DeckMessageJson | KeyMessageJson 
 
 /**
  * 플레이어가 허브 화면에 보내는 답. mounted·failed 는 load 의 답(1단계 그대로)이다. 나머지는 deck 과, 지금 덱에 대한
- * key·theme 의 답이고 seq 는 지금 덱의 번호다.
+ * key·theme 의 답이고 seq 는 지금 덱의 번호다. 테마를 실은 load 에도 theme-unavailable·font-unavailable 이 그 load 의 번호로
+ * 오고, 그 load 의 끝 답(mounted·failed)보다 먼저 온다.
  * - stop: 정지 자리 at 을 테마와 함께 다 그렸다(테마 스타일이 읽히고, 글꼴을 한도까지 기다리고, 장면의 ready 가 끝났다).
  * - theme-unavailable: 고른 테마(theme)를 걸지 못해 default(그것도 없으면 테마 없이)로 그린다.
  * - font-unavailable: 건 테마(theme)의 글꼴 파일(fonts, 절대 주소) 가운데 한도 안에 받지 못한 것. 그 테마의 다음 글꼴 가족으로 그린다.
@@ -133,7 +140,24 @@ const readUrls = (raw: unknown, base: string): ChunkUrl[] | InvalidValue => {
 };
 
 /**
- * 허브 화면이 보낸 load. base 는 플레이어 문서의 주소다. 장면 주소가 그 문서와 출처가 같고 /g/<세대 id>/ 아래가 아니면
+ * load 의 theme 칸. 없으면 테마 없이 올린다. 있으면 deck 의 테마 하나와 같은 잣대로 읽는다(테마 id, 같은 출처의 /g/<세대 id>/ 아래인
+ * CSS·글꼴 주소). 표가 아니면 칸 전체가, 읽지 못한 칸은 그 칸이 틀린 칸이다
+ */
+const readLoadTheme = (wrong: FieldName[], raw: unknown, base: string): ThemeFiles | NoTheme | null => {
+	if (raw === undefined) return new NoTheme();
+	if (!isRecord(raw)) {
+		wrong.push(FieldName.of('theme'));
+		return null;
+	}
+	const read = field(wrong);
+	const name = read('theme.id', ThemeName.parse(raw.id));
+	const css = read('theme.css', ChunkUrl.parse(raw.css, base));
+	const fonts = read('theme.fonts', readUrls(raw.fonts, base));
+	return name !== null && css !== null && fonts !== null ? new ThemeFiles(name, css, fonts) : null;
+};
+
+/**
+ * 허브 화면이 보낸 load. base 는 플레이어 문서의 주소다. 장면·테마 주소가 그 문서와 출처가 같고 /g/<세대 id>/ 아래가 아니면
  * 거절한다. 거절은 틀린 칸을 모두 담고, 번호와 장면을 읽었으면 답할 곳을 함께 담는다.
  */
 export function readLoad(data: unknown, base: string): Load | LoadRejected {
@@ -157,15 +181,18 @@ export function readLoad(data: unknown, base: string): Load | LoadRejected {
 	const mode = input === null ? null : read('input.mode', Mode.parse(input.mode));
 	const seed = input === null ? null : read('input.seed', Seed.parse(input.seed));
 	const canvas = input === null ? null : read('input.canvas', readCanvas(input.canvas));
+	const theme = readLoadTheme(wrong, data.theme, base);
 
 	if (
 		seq !== null && name !== null && js !== null && css !== null &&
-		progress !== null && time !== null && props !== null && phase !== null && mode !== null && seed !== null && canvas !== null
+		progress !== null && time !== null && props !== null && phase !== null && mode !== null && seed !== null && canvas !== null &&
+		theme !== null
 	) {
 		return new Load(
 			seq,
 			new SceneChunks(name, js, css),
-			new StageInput(progress, time, props, phase, mode, seed, canvas)
+			new StageInput(progress, time, props, phase, mode, seed, canvas),
+			theme
 		);
 	}
 	const replyTo = seq !== null && name !== null ? new ReplyTarget(seq, name) : new NoReplyTarget();

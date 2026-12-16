@@ -2,7 +2,8 @@
 // stage 를 import하지 않으므로 꼴을 따로 적는다(catalog.wire.ts 의 load, embed.wire.ts 의 deck·key·theme 과 답).
 // 여기서 둘이 맞는지 본다. 한쪽만 고치면 svelte-check 가 이 파일에서 실패한다. 값으로는 scene-catalog 가 지은 메시지를 stage 가
 // 읽는지, 덮개가 넘기는 키와 플레이어가 받는 키가 같은지, 답을 읽는 함수가 stage 의 답을 모두 읽는지 본다.
-// 시험용 페이지의 데이터(stage-build 의 EmbedPageJson)가 scene-catalog 가 받는 꼴에 대입되는지도 본다.
+// 시험용 페이지의 데이터(stage-build 의 EmbedPageJson)와 장면 화면의 데이터(StageScreenJson)가 scene-catalog 가 받는 꼴에 대입되는지,
+// 장면 화면이 load 에 싣는 기본 테마를 stage 가 deck 의 테마와 같은 꼴로 읽는지도 본다.
 import { describe, expect, it } from 'vitest';
 import {
 	COVER_KEYS,
@@ -18,9 +19,10 @@ import {
 	type KeyMessageJson as SentKey,
 	type LoadMessageJson as SentLoad,
 	type LoadReplyJson,
+	type SceneScreenJson as ShownScreen,
 	type ThemeMessageJson as SentTheme
 } from '../../src/slices/scene-catalog/index.ts';
-import type { EmbedPageJson as ServedPage } from '../../src/slices/stage-build/index.server.ts';
+import type { EmbedPageJson as ServedPage, StageScreenJson as ServedScreen } from '../../src/slices/stage-build/index.server.ts';
 import {
 	PLAYER_KEYS,
 	readHubMessage,
@@ -43,6 +45,10 @@ const theme: Same<SentTheme, ThemeMessageJson> = true;
 const replies: Same<PlayerReplyJson, LoadReplyJson | EmbedReplyJson> = true;
 // 서버가 내는 시험용 페이지의 데이터는 화면이 받는 꼴에 대입된다
 const page: Assignable<ServedPage, ShownPage> = true;
+// 서버가 내는 장면 화면의 데이터(load 에 실을 테마 포함)는 장면 화면이 받는 꼴과 같다
+const screen: Assignable<ServedScreen, ShownScreen> = true;
+// 장면 화면이 load 에 싣는 테마는 stage 가 읽는 theme 칸과 같은 꼴이다
+const loadTheme: Same<NonNullable<Extract<SentLoad, { theme: unknown }>['theme']>, NonNullable<LoadMessageJson['theme']>> = true;
 
 /** 메시지가 싣는 장면·테마 파일의 세대 */
 const GEN = '/g/0123456789abcdef';
@@ -65,7 +71,7 @@ const kindOf = (read: object): string => read.constructor.name;
 
 describe('허브 화면과 플레이어의 메시지', () => {
 	it('타입이 맞는다(svelte-check 가 본다)', () => {
-		expect([deck, load, key, theme, replies, page]).toEqual([true, true, true, true, true, true]);
+		expect([deck, load, key, theme, replies, page, screen, loadTheme]).toEqual([true, true, true, true, true, true, true, true]);
 	});
 
 	it('덮개가 넘기는 키와 플레이어가 받는 키가 같다', () => {
@@ -92,10 +98,36 @@ describe('허브 화면과 플레이어의 메시지', () => {
 		expect(kindOf(readTheme)).toBe('ThemeChange');
 		expect(readTheme).toMatchObject({ theme: { text: 'brand' } });
 
-		const sentLoad = loadMessage(4, { id: 'card', js: `${GEN}/scenes/card-a.js`, css: [`${GEN}/assets/card-b.css`], preview: { title: '카드' } });
+		const card = { id: 'card', js: `${GEN}/scenes/card-a.js`, css: [`${GEN}/assets/card-b.css`], preview: { title: '카드' } };
+		const sentLoad = loadMessage(4, card, generation.themes);
 		const readLoad = readHubMessage(sentLoad, BASE);
 		expect(kindOf(readLoad)).toBe('Load');
 		expect(readLoad).toMatchObject({ seq: { value: 4 } });
+	});
+
+	it('장면 화면이 load 에 실은 기본 테마를 stage 가 deck 의 테마와 같은 꼴로 읽고, 없으면 테마 없이 읽는다', () => {
+		const card = { id: 'card', js: `${GEN}/scenes/card-a.js`, css: [], preview: null };
+		const themes = {
+			...generation.themes,
+			default: { css: `${GEN}/themes/default/theme-4e5f6a7b.css`, fonts: [`${GEN}/themes/default/fonts/d.woff2`] }
+		};
+		const withTheme = readHubMessage(loadMessage(5, card, themes), BASE);
+		expect(kindOf(withTheme)).toBe('Load');
+		const theme: unknown = Reflect.get(withTheme, 'theme');
+		if (typeof theme !== 'object' || theme === null) throw new Error('load 의 테마를 읽지 못했다');
+		expect(kindOf(theme)).toBe('ThemeFiles');
+		expect(theme).toMatchObject({
+			name: { text: 'default' },
+			css: { href: `http://hub.test${themes.default.css}` },
+			fonts: [{ href: `http://hub.test${themes.default.fonts[0] ?? ''}` }]
+		});
+
+		// 세대에 기본 테마가 없으면 theme 칸 없이 보내고, stage 는 테마 없이 올린다
+		const without = readHubMessage(loadMessage(6, card, generation.themes), BASE);
+		expect(kindOf(without)).toBe('Load');
+		const none: unknown = Reflect.get(without, 'theme');
+		if (typeof none !== 'object' || none === null) throw new Error('load 의 테마 자리를 읽지 못했다');
+		expect(kindOf(none)).toBe('NoTheme');
 	});
 
 	it('플레이어를 넣은 화면은 deck·key·theme 의 답 다섯 가지를 모두 읽고, load 의 답은 읽지 않는다', () => {
