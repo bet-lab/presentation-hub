@@ -496,6 +496,24 @@ test.describe('덱이 여럿인 목록', () => {
 		await expect(playerOf(page, 'demo').getByRole('heading', { name: '작은 규칙이 무늬가 되기까지' })).toBeVisible();
 	});
 
+	test('16:10 덱의 카드는 플레이어를 캔버스의 비율로 무대 틀 가운데에 가장 크게 놓는다', async ({ page }) => {
+		await page.setViewportSize(WIDE);
+		await openDecks(page, `${site.hub.url}/decks`, 'warned-deck');
+		const frame = picture(page, 'warned-deck').locator('iframe');
+		await expect(frame).toHaveCount(1, { timeout: WAIT });
+		const [inner, outer] = await Promise.all([frame.boundingBox(), pictureState(page, 'warned-deck').boundingBox()]);
+		if (inner === null || outer === null) throw new Error('카드의 플레이어나 무대 틀의 상자가 없다');
+		// 캔버스(1280×800)의 비율이다
+		expect(Math.abs(inner.width - (inner.height * 1280) / 800)).toBeLessThanOrEqual(1);
+		// 높이를 채우고, 좌우에 같은 틈을 두고 틀 안에 든다
+		expect(Math.abs(inner.height - outer.height)).toBeLessThanOrEqual(1);
+		expect(Math.abs(inner.y - outer.y)).toBeLessThanOrEqual(1);
+		const left = inner.x - outer.x;
+		const right = outer.x + outer.width - (inner.x + inner.width);
+		expect(left).toBeGreaterThan(1);
+		expect(Math.abs(left - right)).toBeLessThanOrEqual(1);
+	});
+
 	test('구간이 없는 덱의 카드는 플레이어를 띄우지 않고 그림 자리에 구간이 없다고 적는다', async ({ page }) => {
 		const asked: string[] = [];
 		page.on('request', (request) => {

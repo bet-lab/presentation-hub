@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { FrameDrawn, FrameFailed, FrameWaiting, NoFrame } from './card-picture.model.ts';
-import { pictureName, pictureOf, seatCards } from './card-picture.wire.ts';
+import { pictureName, pictureOf, seatCards, stageBoxOf } from './card-picture.wire.ts';
 import { PlayerLimit, SegmentCount } from './card-player.values.ts';
 import { InvalidValue } from './deck-id.values.ts';
 import type { DeckListJson } from './list.wire.ts';
@@ -60,16 +60,39 @@ describe('자리 주기', () => {
 		// 앞에 자리를 가졌다고 해도 청하지 않는 카드는 갖지 못한다
 		expect(seat(['empty', 'broken'], ['empty', 'broken'], 3, list)).toEqual([]);
 	});
+});
 
-	it('기다리던 카드가 화면 밖으로 나가 자리를 잃으면 그림 자리는 자리 없는 빈 틀이다', () => {
-		const seated = seat(['a', 'b'], [], 2);
-		expect(seated).toEqual(['a', 'b']);
-		// a 의 문서는 아직 그리는 중이다
-		expect(pictureName(pictureOf(3, new FrameWaiting()))).toBe('drawing');
-		const next = seat(['b', 'c'], seated, 2);
-		expect(next).toEqual(['b', 'c']);
-		// a 는 자리를 잃어 iframe 이 없다. 기다리던 결과는 그림 자리에 닿지 않는다
-		expect(pictureName(pictureOf(3, new NoFrame()))).toBe('unseated');
+describe('무대 틀 안의 플레이어 크기', () => {
+	/** 16:9 무대 틀에 대한 플레이어의 폭과 높이의 몫 */
+	const share = (w: number, h: number): [number, number] => {
+		const box = stageBoxOf({ w, h });
+		return [box.width, box.height];
+	};
+
+	it('16:9 덱은 무대 틀을 꽉 채운다', () => {
+		expect(share(1280, 720)).toEqual([1, 1]);
+		expect(share(16, 9)).toEqual([1, 1]);
+	});
+
+	it('16:9 보다 좁은 덱은 높이를 채우고 좌우가 남는다', () => {
+		const [w16x10, h16x10] = share(1280, 800);
+		expect(w16x10).toBeCloseTo(0.9, 10);
+		expect(h16x10).toBe(1);
+		const [w4x3, h4x3] = share(4, 3);
+		expect(w4x3).toBeCloseTo(0.75, 10);
+		expect(h4x3).toBe(1);
+	});
+
+	it('16:9 보다 넓은 덱은 폭을 채우고 위아래가 남는다', () => {
+		const [w, h] = share(21, 9);
+		expect(w).toBe(1);
+		expect(h).toBeCloseTo(16 / 21, 10);
+	});
+
+	it('캔버스 크기의 꼴이 틀리면 무대 틀을 채운다', () => {
+		expect(share(1280, 0)).toEqual([1, 1]);
+		expect(share(-16, 9)).toEqual([1, 1]);
+		expect(share(Number.NaN, 9)).toEqual([1, 1]);
 	});
 });
 

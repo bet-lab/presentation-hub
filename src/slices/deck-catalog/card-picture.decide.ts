@@ -10,11 +10,12 @@ import {
 	PictureFailed,
 	PictureNoSegments,
 	PictureUnseated,
+	StageBox,
 	type CardFrame,
 	type CardPicture,
 	type DeckCard
 } from './card-picture.model.ts';
-import type { PlayerLimit, SegmentCount } from './card-player.values.ts';
+import { Share, type Aspect, type PlayerLimit, type SegmentCount } from './card-player.values.ts';
 import type { DeckId } from './deck-id.values.ts';
 
 /**
@@ -34,6 +35,16 @@ export function seatPlayers(o: { visible: readonly DeckCard[]; seated: readonly 
 		return true;
 	});
 	return chosen.map((card) => card.id);
+}
+
+/**
+ * 무대 틀 안의 플레이어 크기. 플레이어를 덱 캔버스의 비율로 틀 안에 가장 크게 놓는다. 틀보다 좁은 캔버스는 높이를 채우고 좌우가 남고,
+ * 넓은 캔버스는 폭을 채우고 위아래가 남는다. 그래서 플레이어 문서가 제 안에서 비율을 맞추며 남기는 바탕이 보이지 않는다
+ */
+export function fitStage(canvas: Aspect, frame: Aspect): StageBox {
+	if (canvas.ratio < frame.ratio) return new StageBox(Share.fitting(canvas, frame), Share.WHOLE);
+	if (canvas.ratio > frame.ratio) return new StageBox(Share.WHOLE, Share.fitting(frame, canvas));
+	return StageBox.FULL;
 }
 
 /** 그림 자리의 상태. 구간이 없는 덱은 늘 구간 없음이고, 그 밖에는 자리와 플레이어 문서의 상태로 정한다 */

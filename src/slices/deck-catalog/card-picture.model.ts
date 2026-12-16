@@ -1,5 +1,6 @@
-// 덱 카드의 그림 자리: 카드가 자리를 청할 때 쓰는 사실, 카드의 플레이어 문서(iframe)의 상태, 그림 자리의 다섯 상태.
-import type { SegmentCount } from './card-player.values.ts';
+// 덱 카드의 그림 자리: 카드가 자리를 청할 때 쓰는 사실, 카드의 플레이어 문서(iframe)의 상태, 그림 자리의 다섯 상태, 무대 틀 안의
+// 플레이어 크기.
+import { Share, type SegmentCount } from './card-player.values.ts';
 import type { DeckId } from './deck-id.values.ts';
 
 /** 읽은 덱의 카드. 자리를 청할지는 구간 수로 정한다 */
@@ -45,7 +46,7 @@ export class PictureDrawing {
 	declare private readonly nominal: void;
 }
 
-/** 그렸다. iframe 이 무대 틀을 채운다 */
+/** 그렸다. iframe 이 무대 틀 안에 덱 캔버스의 비율로 가장 크게 선다 */
 export class PictureDrawn {
 	declare private readonly nominal: void;
 }
@@ -66,3 +67,15 @@ export class PictureNoSegments {
 }
 
 export type CardPicture = PictureDrawing | PictureDrawn | PictureUnseated | PictureFailed | PictureNoSegments;
+
+/** 무대 틀 안에서 플레이어(iframe)가 차지하는 폭과 높이의 몫. 남는 쪽은 틀 가운데에 놓아 양쪽에 같게 나눈다 */
+export class StageBox {
+	declare private readonly nominal: void;
+	constructor(
+		readonly width: Share,
+		readonly height: Share
+	) {}
+
+	/** 무대 틀을 꽉 채운다 */
+	static readonly FULL = new StageBox(Share.WHOLE, Share.WHOLE);
+}

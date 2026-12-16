@@ -66,7 +66,7 @@
 		{#each list.decks as deck (deck.id)}
 			<li class="flex min-w-0 flex-col border-r border-b" data-testid="deck-card" data-deck-id={deck.id}>
 				<div class="relative border-b bg-canvas p-pane" data-deck-picture={deck.id} {@attach sight.watch(deck.id)}>
-					<CardPicture title={deck.title} src={cardUrl(deck.id)} segmentCount={deck.segmentCount} seated={seated.includes(deck.id)} {generation} />
+					<CardPicture title={deck.title} src={cardUrl(deck.id)} canvas={deck.canvas} segmentCount={deck.segmentCount} seated={seated.includes(deck.id)} {generation} />
 					<a href={presentUrl(deck.id)} target="_blank" rel="external noopener" tabindex="-1" aria-hidden="true" class="absolute inset-0"></a>
 				</div>
 				<div class="flex min-w-0 flex-col gap-1 px-pane py-2">
