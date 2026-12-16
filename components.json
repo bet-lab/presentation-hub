@@ -2,7 +2,7 @@
 	"$schema": "https://shadcn-svelte.com/schema.json",
 	"tailwind": {
 		"css": "src/hub-ui/styles/hub.css",
-		"baseColor": "neutral"
+		"baseColor": "zinc"
 	},
 	"aliases": {
 		"lib": "$hub-ui",
@@ -13,7 +13,7 @@
 	},
 	"typescript": true,
 	"registry": "https://shadcn-svelte.com/registry",
-	"style": "nova",
+	"style": "lyra",
 	"iconLibrary": "lucide",
 	"menuColor": "default",
 	"menuAccent": "subtle"
