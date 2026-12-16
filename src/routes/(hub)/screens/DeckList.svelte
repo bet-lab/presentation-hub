@@ -36,7 +36,7 @@
 
 <PageHeader title="덱">
 	{#snippet actions()}
-		<Button variant="outline" size="sm" onclick={() => void refreshAll()}>
+		<Button variant="outline" size="sm" class="border-input" onclick={() => void refreshAll()}>
 			<RefreshCwIcon data-icon="inline-start" />
 			다시 읽기
 		</Button>
@@ -44,9 +44,9 @@
 </PageHeader>
 
 <!-- 표는 아주 넓은 화면에서 칸이 늘어지지 않게 폭을 묶는다. 카드 격자는 칸 수가 늘어나므로 묶지 않는다 -->
-<div class={cn('flex w-full min-w-0 flex-1 flex-col gap-4 px-page py-4', view === 'table' && 'max-w-7xl')}>
+<div class={cn('flex w-full min-w-0 flex-1 flex-col gap-3 px-page py-3', view === 'table' && 'max-w-7xl')}>
 	<div class="flex items-center justify-between gap-4">
-		<InputGroup.Root class="max-w-xs">
+		<InputGroup.Root class="h-control max-w-xs">
 			<InputGroup.Addon>
 				<SearchIcon />
 			</InputGroup.Addon>
@@ -55,6 +55,7 @@
 				value={query}
 				placeholder="제목이나 id 로 거르기"
 				aria-label="덱 거르기"
+				class="h-full text-sm md:text-sm"
 				oninput={(event) => setQuery(event.currentTarget.value)}
 			/>
 		</InputGroup.Root>

@@ -67,13 +67,14 @@
 	});
 </script>
 
-<div class={cn('min-h-0 min-w-0 bg-canvas p-4', className)}>
+<!-- 무대는 테두리도 그림자도 없이 우물 위에 선다. 화면에서 가장 밝은 면이 무대다 -->
+<div class={cn('min-h-0 min-w-0 bg-canvas p-5', className)}>
 	<div class="flex size-full items-center justify-center" style:container-type="size">
 		<div
 			role="img"
 			aria-label="정지 자리 {stop + 1}"
 			data-standing={standing === stop ? stop + 1 : undefined}
-			class="relative overflow-hidden rounded-sm bg-canvas shadow-sm ring-1 ring-foreground/10"
+			class="relative overflow-hidden bg-canvas"
 			style:aspect-ratio="{deck.canvas.w} / {deck.canvas.h}"
 			style:width="min(100cqw, 100cqh * {deck.canvas.w} / {deck.canvas.h})"
 		>

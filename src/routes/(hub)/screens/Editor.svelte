@@ -61,33 +61,36 @@
 	</PageHeader>
 
 	{#if segment === undefined}
-		<div class="flex flex-1 items-center justify-center bg-canvas p-pane text-center">
+		<div class="on-canvas flex flex-1 items-center justify-center bg-canvas p-pane text-center">
 			<p class="text-lg font-semibold text-balance">구간이 없습니다.</p>
 		</div>
 	{:else if layout === 'narrow'}
 		<div class="flex min-h-0 flex-1 flex-col overflow-y-auto">
-			<StageCanvas deck={view.deck} {stop} live class="aspect-4/3 shrink-0" />
-			<StopBar {segment} {stop} total={view.stops} onselect={select} />
-			<div class="shrink-0 border-t">
-				<SegmentList {view} {stop} onselect={select} />
+			<div class="on-canvas flex shrink-0 flex-col bg-canvas">
+				<StageCanvas deck={view.deck} {stop} live class="aspect-4/3 shrink-0" />
+				<StopBar {segment} {stop} total={view.stops} onselect={select} />
+				<div class="shrink-0 border-t">
+					<SegmentList {view} {stop} onselect={select} />
+				</div>
 			</div>
-			<div class="shrink-0 border-t">
+			<div class="shrink-0">
 				<ContentPanel {segment} />
 			</div>
 		</div>
 	{:else}
+		<!-- 구간 목록과 캔버스는 한 우물이다. 둘 사이의 손잡이는 우물의 선으로 그린다 -->
 		<Resizable.PaneGroup direction="horizontal" class="min-h-0 flex-1">
-			<Resizable.Pane defaultSize={22} minSize={16} maxSize={34}>
+			<Resizable.Pane defaultSize={22} minSize={16} maxSize={34} class="on-canvas bg-canvas">
 				<SegmentList {view} {stop} onselect={select} />
 			</Resizable.Pane>
-			<Resizable.Handle />
-			<Resizable.Pane defaultSize={54} minSize={30}>
+			<Resizable.Handle class="bg-canvas-border" />
+			<Resizable.Pane defaultSize={54} minSize={30} class="on-canvas bg-canvas">
 				<div class="flex h-full min-h-0 flex-col">
 					<StageCanvas deck={view.deck} {stop} live={layout === 'wide'} class="flex-1" />
 					<StopBar {segment} {stop} total={view.stops} onselect={select} />
 				</div>
 			</Resizable.Pane>
-			<Resizable.Handle />
+			<Resizable.Handle class="bg-canvas" />
 			<Resizable.Pane defaultSize={24} minSize={18} maxSize={38}>
 				<ContentPanel {segment} />
 			</Resizable.Pane>
