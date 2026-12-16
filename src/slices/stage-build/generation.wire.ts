@@ -684,8 +684,10 @@ export function sceneMetasOf(current: GenerationsJson): SceneMetaListJson {
 	return { scenes };
 }
 
-/** 허브 틀이 지금 세대에서 쓰는 것. 그 세대를 만들 때 테마 정적 검사에 걸린 것과, 장면 id(id 순)다 */
-/** 지금 세대의 요약. id 는 그 세대의 id 이고, 세대가 없으면 null 이다 */
+/**
+ * 허브 화면이 지금 세대에서 쓰는 것. id 는 그 세대의 id(세대가 없으면 null), themeErrors 는 그 세대를 만들 때 테마 정적 검사에
+ * 걸린 것, scenes 는 장면 id(id 순)다
+ */
 export type GenerationSummaryJson = { id: string | null; themeErrors: ThemeErrorJson[]; scenes: string[] };
 
 /**
