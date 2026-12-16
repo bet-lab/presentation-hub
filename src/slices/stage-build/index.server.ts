@@ -5,7 +5,7 @@ export { checkScenesMain, contentCheckMain } from './content-check.server.ts';
 export { contentLinkMain } from './content-link.server.ts';
 export { embedTestPage, type OpenDeck } from './embed-page.server.ts';
 export type { ManifestJson } from './generation.values.ts';
-export { buildNotice, greeting, sceneMetasOf, stageScreen } from './generation.wire.ts';
+export { buildNotice, generationSummary, greeting, sceneMetasOf, stageScreen } from './generation.wire.ts';
 export type {
 	BuildErrorJson,
 	BuildEventJson,
@@ -16,6 +16,7 @@ export type {
 	EmbedPageJson,
 	FieldJson,
 	GenerationsJson,
+	GenerationSummaryJson,
 	OpenedDeckJson,
 	PlayerBootJson,
 	PlayerModeJson,

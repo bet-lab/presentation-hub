@@ -684,6 +684,23 @@ export function sceneMetasOf(current: GenerationsJson): SceneMetaListJson {
 	return { scenes };
 }
 
+/** 허브 틀이 지금 세대에서 쓰는 것. 그 세대를 만들 때 테마 정적 검사에 걸린 것과, 장면 id(id 순)다 */
+export type GenerationSummaryJson = { themeErrors: ThemeErrorJson[]; scenes: string[] };
+
+/**
+ * 지금 세대의 요약. 아직 성공한 세대가 없으면 테마 오류도 장면도 없다.
+ * 테마 오류는 빌드 알림이 아니라 세대가 들고 있는 것을 싣는다. 뒤의 빌드가 실패해도 지금 세대는 그대로이고(화면도 그 세대를
+ * 그린다) 그 세대의 테마 오류도 여전히 맞으므로, 마지막 시도가 실패여도 같은 값이다. 차례는 stageScreen 과 같이 id 순이다
+ */
+export function generationSummary(current: GenerationsJson): GenerationSummaryJson {
+	const generation = current.generation;
+	if (generation === null) return { themeErrors: [], scenes: [] };
+	return {
+		themeErrors: generation.themeErrors,
+		scenes: Object.keys(generation.manifest.scenes).toSorted((a, b) => (a < b ? -1 : a > b ? 1 : 0))
+	};
+}
+
 // ---------- 플레이어를 넣은 시험용 페이지 ----------
 
 /** 덱 파일에서 찾은 것 하나. path 는 파일 안의 자리(JSON 포인터)다. deck-catalog 의 DeckIssueJson 과 같은 꼴이다 */
