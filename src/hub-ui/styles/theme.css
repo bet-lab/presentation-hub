@@ -102,15 +102,15 @@
 	--spacing-row: calc(var(--spacing) * 8);
 	/* 머리줄과 사이드바 머리의 높이 */
 	--spacing-bar: calc(var(--spacing) * 10);
-	/* 칸(구간 목록, 내용 칸, 카드)의 안쪽 여백 */
+	/* 칸과 카드의 안쪽 여백 */
 	--spacing-pane: calc(var(--spacing) * 3);
 	/* 페이지 본문의 좌우 여백 */
 	--spacing-page: calc(var(--spacing) * 4);
 	/* 입력 칸 묶음 사이 */
 	--spacing-field: calc(var(--spacing) * 2);
-	/* 내용 칸에서 라벨이 서는 왼쪽 단의 폭 */
+	/* 라벨과 입력 칸을 나란히 둘 때 라벨이 서는 왼쪽 단의 폭 */
 	--spacing-label: calc(var(--spacing) * 16);
-	/* 구간 목록의 정지 자리 썸네일 폭 */
+	/* 목록의 한 줄에 서는 썸네일의 폭 */
 	--spacing-thumb: calc(var(--spacing) * 22);
 	/* 덱 카드의 가장 좁은 폭 */
 	--spacing-card: calc(var(--spacing) * 68);
