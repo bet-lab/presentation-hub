@@ -1,6 +1,6 @@
 <!--
-	덱 목록의 뼈대. 목록을 받는 데 오래 걸릴 때만 띄운다. 지금 꼴(카드 격자나 표)의 자리를 그 꼴과 같은 칸과 줄로 잡아, 목록이 오면
-	배치가 밀리지 않는다.
+	덱 목록의 뼈대. 목록을 받는 데 오래 걸릴 때만 띄운다. 지금 꼴(카드 격자나 표)의 자리를 그 꼴과 같은 칸과 줄로 잡는다. 카드는
+	경고 없는 덱의 카드와, 표의 줄은 경고 없는 덱의 줄과 높이가 같아, 목록이 오면 배치가 밀리지 않는다.
 -->
 <script lang="ts">
 	import { Skeleton } from '$hub-ui/ui/skeleton/index.ts';
@@ -48,10 +48,11 @@
 						<div class="border-b bg-canvas p-pane">
 							<Skeleton class="aspect-video w-full rounded-none" />
 						</div>
-						<div class="flex min-w-0 flex-col gap-2 px-pane py-2.5">
-							<Skeleton class="h-3 w-3/5" />
-							<Skeleton class="h-2.5 w-2/5" />
-							<Skeleton class="h-2.5 w-4/5" />
+						<!-- 글 자리는 카드의 글 세 줄(제목, id, 덧붙인 값)과 같은 줄 높이와 간격으로 잡고, 막대는 줄 가운데에 둔다 -->
+						<div class="flex min-w-0 flex-col gap-1 px-pane py-2">
+							<div class="flex h-lh items-center"><Skeleton class="h-3 w-3/5" /></div>
+							<div class="flex h-lh items-center text-2xs"><Skeleton class="h-2.5 w-2/5" /></div>
+							<div class="flex h-lh items-center text-2xs"><Skeleton class="h-2.5 w-4/5" /></div>
 						</div>
 					</li>
 				{/each}

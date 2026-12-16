@@ -144,10 +144,16 @@ test('목록 요청을 page.route 로 붙잡아 둔 동안 뼈대가 보이고, 
 		await expect(skeleton).toHaveAttribute('data-form', form);
 		await expect(page.getByTestId('deck-toolbar')).toBeVisible();
 		await expect(page.locator('[data-deck-id="demo"]')).toHaveCount(0);
+		// 뼈대의 첫 칸(표에서는 첫 줄)은 목록이 온 뒤의 경고 없는 첫 칸과 높이가 같아 배치가 밀리지 않는다
+		const place = form === 'grid' ? skeleton.locator('li').first() : skeleton.locator('tbody tr').first();
+		const placeHeight = await place.evaluate((el) => el.getBoundingClientRect().height);
 
 		release();
-		await expect(page.locator('[data-deck-id="demo"]').first()).toBeVisible();
+		const first = page.locator('[data-deck-id="demo"]').first();
+		await expect(first).toBeVisible();
 		await expect(skeleton).toHaveCount(0);
+		const firstHeight = await first.evaluate((el) => el.getBoundingClientRect().height);
+		expect(Math.abs(firstHeight - placeHeight), `${form} 의 뼈대 칸 ${placeHeight}px, 목록의 칸 ${firstHeight}px`).toBeLessThanOrEqual(1);
 		await page.unrouteAll({ behavior: 'wait' });
 	}
 });
