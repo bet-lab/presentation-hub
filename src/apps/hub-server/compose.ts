@@ -3,8 +3,8 @@ import { join } from 'node:path';
 import { error } from '@sveltejs/kit';
 import { createNotifier } from '../../platform/notify.server.ts';
 import { readHubSettings } from '../../platform/settings.server.ts';
-import { openDeck } from '../../slices/deck-catalog/index.server.ts';
-import { serveMedia } from '../../slices/media/index.server.ts';
+import { listDecks, openDeck, type DeckListJson, type OpenDeckJson, type SceneMetaListJson } from '../../slices/deck-catalog/index.server.ts';
+import { readMedia, serveMedia } from '../../slices/media/index.server.ts';
 import {
 	buildNotice,
 	createGenerations,
@@ -34,6 +34,12 @@ export type HubApp = {
 	embedTestPage(deck: string | null, at: string | null): Promise<EmbedPageJson>;
 	/** 발표 주소의 문서. id 는 주소의 덱 id 다. 첫 빌드가 끝날 때까지 기다린다 */
 	present(id: string): Promise<Response>;
+	/** 덱 목록. 지금 세대의 장면 메타로 읽는다. 첫 빌드가 끝날 때까지 기다린다 */
+	decks(): Promise<DeckListJson>;
+	/** 덱 하나를 연 결과와 그 덱을 읽은 장면 메타. 편집기 화면이 쓴다 */
+	deck(id: string): Promise<{ opened: OpenDeckJson; scenes: SceneMetaListJson }>;
+	/** 매체의 형식(image/png 같은 이름). 없는 매체면 null 이다 */
+	mediaType(sha: string): Promise<string | null>;
 	/** 빌드 알림(SSE). 붙자마자 그때의 상태부터 보낸다 */
 	events(): Response;
 	/** 세대의 파일 */
@@ -65,6 +71,12 @@ export function compose(env: NodeJS.ProcessEnv): HubApp {
 				notFound: () => error(404, 'Not Found')
 			}),
 		present: async (id) => present({ contentRoot: settings.contentRoot, generations: await generations.current(), id }),
+		decks: async () => listDecks({ contentRoot: settings.contentRoot, scenes: sceneMetasOf(await generations.current()) }),
+		deck: async (id) => {
+			const scenes = sceneMetasOf(await generations.current());
+			return { opened: await openDeck({ contentRoot: settings.contentRoot, id, scenes }), scenes };
+		},
+		mediaType: async (sha) => (await readMedia({ contentRoot: settings.contentRoot, sha }))?.type ?? null,
 		events: () => notifier.subscribe(generations.current().then(greeting)),
 		file: (generation, path) => generations.file(generation, path),
 		media: (sha, range) => serveMedia({ contentRoot: settings.contentRoot, sha, range }),

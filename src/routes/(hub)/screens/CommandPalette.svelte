@@ -1,0 +1,47 @@
+<!--
+	명령 팔레트. 페이지와 덱을 한곳에서 찾는다. 덱 페이지를 고르면 덱 목록으로, 덱을 고르면 그 덱의 편집기로 간다.
+	화면이 없는 페이지는 고르면 팔레트만 닫힌다.
+-->
+<script lang="ts">
+	import GalleryVerticalEndIcon from '@lucide/svelte/icons/gallery-vertical-end';
+	import { goto } from '$app/navigation';
+	import * as Command from '$hub-ui/ui/command/index.ts';
+	import { PAGES } from './pages.ts';
+
+	let {
+		open = $bindable(false),
+		decks
+	}: {
+		open?: boolean;
+		decks: readonly { id: string; title: string }[];
+	} = $props();
+
+	const go = (href: string | null): void => {
+		open = false;
+		if (href !== null) void goto(href);
+	};
+</script>
+
+<Command.Dialog bind:open title="명령 팔레트" description="페이지와 덱을 찾습니다." class="sm:max-w-lg">
+	<Command.Input placeholder="페이지나 덱 찾기" />
+	<Command.List>
+		<Command.Empty>찾는 것이 없습니다.</Command.Empty>
+		<Command.Group heading="페이지">
+			{#each PAGES as item (item.id)}
+				<Command.Item value={`page ${item.label}`} keywords={[item.label]} onSelect={() => go(item.href)}>
+					<item.icon />
+					<span>{item.label}</span>
+				</Command.Item>
+			{/each}
+		</Command.Group>
+		<Command.Group heading="덱">
+			{#each decks as deck (deck.id)}
+				<Command.Item value={`deck ${deck.id}`} keywords={[deck.title, deck.id]} onSelect={() => go(`/decks/${deck.id}/edit`)}>
+					<GalleryVerticalEndIcon />
+					<span class="min-w-0 flex-1 truncate">{deck.title}</span>
+					<span class="shrink-0 font-mono text-xs text-muted-foreground">{deck.id}</span>
+				</Command.Item>
+			{/each}
+		</Command.Group>
+	</Command.List>
+</Command.Dialog>
