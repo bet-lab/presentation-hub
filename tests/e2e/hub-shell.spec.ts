@@ -221,7 +221,8 @@ test('⌘K·Ctrl+K 로 명령 팔레트를 열어 페이지와 덱으로 간다'
 		const opened = context.waitForEvent('page');
 		await page.keyboard.press('Enter');
 		const presenter = await opened;
-		await presenter.waitForURL(/\/decks\/demo\/present$/);
+		// 경로만 견준다. 발표 문서는 뜨자마자 제 자리를 해시(#s=…&at=0)에 적어, 새 창이 빨리 뜨면 시험이 주소를 보기 전에 해시가 붙는다
+		await presenter.waitForURL((url) => url.pathname === '/decks/demo/present');
 		expect(new URL(presenter.url()).pathname).toBe('/decks/demo/present');
 		// 허브의 창은 그 자리에 남는다
 		await expect(page).toHaveURL(/\/scenes$/);
