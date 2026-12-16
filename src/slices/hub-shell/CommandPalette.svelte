@@ -1,13 +1,14 @@
 <!--
 	명령 팔레트. 페이지와 덱을 한곳에서 찾는다. 페이지를 고르면 그 페이지로 가고, 덱을 고르면 그 덱의 발표 주소를 새 창으로 연다.
 	덱 목록은 팔레트가 열릴 때마다 받는다. 받지 못하면 실패 알림을 띄우고, 알림의 다시 하기는 팔레트를 다시 열어 다시 받는다.
+	나중에 받으면 그 알림을 걷는다.
 -->
 <script lang="ts">
 	import PresentationIcon from '@lucide/svelte/icons/presentation';
 	import { untrack } from 'svelte';
 	import { goto } from '$app/navigation';
 	import { resolve } from '$app/paths';
-	import { showFailure } from '$hub-ui/parts/failure-toast.ts';
+	import { clearFailure, showFailure } from '$hub-ui/parts/failure-toast.ts';
 	import * as Command from '$hub-ui/ui/command/index.ts';
 	import { PAGE_ICONS } from './page-icons.svelte.ts';
 	import { PAGES, type HubPage } from './pages.values.ts';
@@ -24,16 +25,24 @@
 
 	let decks = $state<readonly PaletteDeckJson[]>([]);
 
-	// fetch 는 창에 묶인 함수라 그대로 넘겨 다른 this 로 부르면 던진다. 감싸서 넘긴다
+	const DECKS_UNREADABLE = '덱 목록을 읽지 못했습니다.';
+	// 몇 번째로 시작한 받기인지 센다. 받기가 겹치면 마지막에 시작한 것의 결과만 쓴다(먼저 시작한 것이 늦게 끝나도 덮지 않는다)
+	let started = 0;
+
+	// fetch 는 창에 묶인 함수라 그대로 넘겨 다른 this 로 부르면 던진다. 감싸서 넘긴다.
+	// 알림의 다시 하기는 팔레트가 닫혀 있을 때만 누를 수 있다(열린 동안은 대화창이 바깥의 누름과 초점을 막는다). 그래서 팔레트를 열기만 한다
 	const load = async (): Promise<void> => {
+		started += 1;
+		const mine = started;
 		const got = await loadPaletteDecks({ url: resolve('/decks.json'), fetch: (input) => fetch(input) });
+		if (mine !== started) return;
 		if (got === null) {
-			showFailure('덱 목록을 읽지 못했습니다.', () => {
-				if (open) void load();
-				else open = true;
+			showFailure(DECKS_UNREADABLE, () => {
+				open = true;
 			});
 		} else {
 			decks = got;
+			clearFailure(DECKS_UNREADABLE);
 		}
 	};
 

@@ -14,3 +14,8 @@ export function showFailure(message: string, retry: () => void): void {
 		action: { label: '다시 하기', onClick: retry }
 	});
 }
+
+/** message 의 실패 알림을 걷는다. 실패했던 일이 나중에 이루어지면 부른다. 떠 있지 않으면 아무 일도 하지 않는다 */
+export function clearFailure(message: string): void {
+	toast.dismiss(message);
+}
