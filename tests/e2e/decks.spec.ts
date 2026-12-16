@@ -24,6 +24,11 @@ const picture = (page: Page, id: string): Locator => page.locator(`[data-deck-pi
 const pictureState = (page: Page, id: string): Locator => picture(page, id).locator('[data-picture]');
 /** 그 카드의 플레이어 문서 */
 const playerOf = (page: Page, id: string): FrameLocator => picture(page, id).locator('iframe').contentFrame();
+/**
+ * demo 의 발표 주소다. 경로만 견준다. 발표 문서는 뜨자마자 제 자리를 해시(#s=…&at=0)에 적는데, 카드의 플레이어가 같은 플레이어 파일을
+ * 먼저 받아 두면 새 창이 빨리 떠서 해시가 시험이 주소를 보기 전에 붙는다
+ */
+const isDemoPresent = (url: URL): boolean => url.pathname === '/decks/demo/present';
 
 /**
  * 플레이어가 붙은 카드의 id(문서 차례)와, 그 가운데 그림 자리가 화면에 조금도 보이지 않는 카드의 id. 위에 붙은 머리줄과 조작부 줄에
@@ -151,7 +156,7 @@ test('덱을 고르면 발표 화면이 새 창으로 열린다', async ({ page,
 	const opened = context.waitForEvent('page');
 	await title.click();
 	const presenter = await opened;
-	await presenter.waitForURL(/\/decks\/demo\/present$/);
+	await presenter.waitForURL(isDemoPresent);
 	await presenter.close();
 	// 허브의 창은 그 자리에 남는다
 	await expect(page).toHaveURL(/\/decks$/);
@@ -162,7 +167,7 @@ test('덱을 고르면 발표 화면이 새 창으로 열린다', async ({ page,
 	const again = context.waitForEvent('page');
 	await picture.click({ position: { x: 20, y: 20 } });
 	const second = await again;
-	await second.waitForURL(/\/decks\/demo\/present$/);
+	await second.waitForURL(isDemoPresent);
 	await second.close();
 
 	// 표에서도 제목이 발표 링크다
@@ -173,7 +178,7 @@ test('덱을 고르면 발표 화면이 새 창으로 열린다', async ({ page,
 	const fromTable = context.waitForEvent('page');
 	await tableTitle.click();
 	const third = await fromTable;
-	await third.waitForURL(/\/decks\/demo\/present$/);
+	await third.waitForURL(isDemoPresent);
 	await third.close();
 });
 
