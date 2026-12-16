@@ -1,0 +1,235 @@
+import { mkdir, readFile, writeFile } from 'node:fs/promises';
+import { dirname, join } from 'node:path';
+import AxeBuilder from '@axe-core/playwright';
+import { expect, test, type Browser, type Page } from '@playwright/test';
+import { copyExampleContent } from '../helpers/build.ts';
+import { startHub, type Hub } from '../helpers/hub.ts';
+import { themeCss } from '../helpers/theme.ts';
+
+// 허브 화면의 접근성. 화면(덱 목록의 카드 격자와 표, 장면 화면)과 연 상태(명령 팔레트, 단축키 표, 테마 오류 대화창, 좁은 폭의
+// 사이드바 시트)를 밝게·어둡게 연 뒤 axe 로 보고, impact 가 serious·critical 인 위반이 없어야 한다. 그보다 낮은 것은 시험의
+// 첨부(axe-*.json)에 남기기만 한다.
+// 화면은 공유 서버(예제 내용)로 본다. 테마 오류 대화창과 카드의 상태가 섞인 덱 목록은 예제 내용을 리포 밖에 복사해 고친 사본에
+// 허브를 따로 띄워 본다. 사본에는 정적 검사에 걸리는 테마 하나와, 구간이 없는 덱·읽지 못하는 덱·경고가 있는 덱·플레이어가
+// 그리지 못할 덱을 더한다.
+
+const WIDE = { width: 1440, height: 900 };
+const NARROW = { width: 390, height: 844 };
+const WAIT = 45_000;
+const SCHEMES = [
+	['light', '밝게'],
+	['dark', '어둡게']
+] as const;
+type Scheme = (typeof SCHEMES)[number][0];
+
+/** 카드의 플레이어가 그리지 못하게 할 덱. 그 카드 문서의 요청을 503 으로 돌린다 */
+const UNDRAWN = 'undrawn-deck';
+
+const palette = (page: Page) => page.getByRole('dialog', { name: '명령 팔레트' });
+const shortcuts = (page: Page) => page.getByRole('dialog', { name: '단축키' });
+const pictureState = (page: Page, id: string) => page.locator(`[data-deck-picture="${id}"] [data-picture]`);
+const row = (page: Page, id: string) => page.locator(`[data-testid="deck-row"][data-deck-id="${id}"]`);
+
+/**
+ * 화면에서 끝이 있는 움직임(대화창이 열리는 움직임 등)이 모두 끝날 때까지 기다린다. 도중의 불투명도로 대비를 재지 않게 한다.
+ * 끝없이 도는 움직임은 기다리지 않는다
+ */
+const settled = (page: Page): Promise<void> =>
+	page.evaluate(async () => {
+		const finite = document.getAnimations().filter((animation) => animation.effect?.getComputedTiming().endTime !== Infinity);
+		await Promise.all(finite.map((animation) => animation.finished.catch(() => undefined)));
+	});
+
+/** 허브 틀의 하이드레이션이 끝날 때까지 기다린다(찾기 단추에 수정자 글자가 붙으면 끝난 것이다) */
+const hydrated = (page: Page): Promise<void> => expect(page.locator('[data-slot="sidebar"] [data-slot="kbd"]').first()).toBeVisible({ timeout: WAIT });
+
+/** 고른 밝기가 문서에 걸렸는지 본다 */
+const expectScheme = (page: Page, scheme: Scheme): Promise<void> =>
+	expect(page.locator('html')).toHaveClass(scheme === 'dark' ? /\bdark\b/ : /^(?!.*\bdark\b)/);
+
+/**
+ * 지금 화면을 axe 로 보고 serious·critical 위반이 없는지 본다. 실패 글에는 규칙 id 와 걸린 요소의 선택자가 실린다.
+ * 모든 위반(낮은 등급 포함)은 name 으로 첨부해 둔다
+ */
+async function expectNoSeriousViolations(page: Page, name: string): Promise<void> {
+	await settled(page);
+	// 플레이어 iframe 의 안(장면이 그린 내용)은 내용 리포의 것이라 허브 화면의 관문에서 빼고, iframe 요소 자체(이름, 숨김, 초점)만 본다
+	const result = await new AxeBuilder({ page }).options({ iframes: false }).analyze();
+	const found = result.violations.map((v) => ({
+		rule: v.id,
+		impact: v.impact ?? 'unknown',
+		targets: v.nodes.map((node) => node.target.map(String).join(' '))
+	}));
+	await test.info().attach(`axe-${name}.json`, { body: JSON.stringify(found, null, 2), contentType: 'application/json' });
+	const serious = found
+		.filter((v) => v.impact === 'serious' || v.impact === 'critical')
+		.flatMap((v) => v.targets.map((target) => `${v.rule} (${v.impact}): ${target}`));
+	// 한 경우가 걸려도 나머지 경우를 마저 보아, 한 번에 걸린 것을 모두 보인다
+	expect.soft(serious, name).toEqual([]);
+}
+
+/** 밝기를 고른 새 브라우저 문맥에서 일한다. 고른 밝기는 localStorage 에 남으므로 경우마다 새 문맥이다 */
+async function inContext(
+	browser: Browser,
+	baseURL: string | undefined,
+	o: { scheme: Scheme; viewport: { width: number; height: number } },
+	run: (page: Page) => Promise<void>
+): Promise<void> {
+	const context = await browser.newContext({ baseURL, viewport: o.viewport, colorScheme: o.scheme });
+	try {
+		await run(await context.newPage());
+	} finally {
+		await context.close();
+	}
+}
+
+// ---------- 고친 내용 사본 ----------
+
+type Site = { hub: Hub; close(): Promise<void> };
+let site: Site;
+
+const deckJson = (o: { id: string; title: string; canvas?: { w: number; h: number }; segments?: unknown[] }): string =>
+	`${JSON.stringify({ v: 1, id: o.id, title: o.title, canvas: o.canvas ?? { w: 1280, h: 720 }, theme: 'default', segments: o.segments ?? [] }, null, 2)}\n`;
+
+async function putDeck(root: string, id: string, text: string): Promise<void> {
+	await mkdir(join(root, 'decks', id), { recursive: true });
+	await writeFile(join(root, 'decks', id, 'deck.json'), text);
+}
+
+test.beforeAll(async () => {
+	test.setTimeout(120_000);
+	const content = await copyExampleContent();
+	try {
+		const root = content.root;
+		// 계약 이름 하나를 빼 정적 검사에 걸리는 테마
+		await mkdir(dirname(join(root, 'themes', 'no-accent', 'theme.css')), { recursive: true });
+		await writeFile(join(root, 'themes', 'no-accent', 'theme.css'), themeCss('no-accent', '', ['--color-accent']));
+		await putDeck(root, 'empty-deck', deckJson({ id: 'empty-deck', title: '구간이 없는 덱' }));
+		await putDeck(root, 'broken-deck', '{ "v": 1');
+		await putDeck(
+			root,
+			'warned-deck',
+			deckJson({
+				id: 'warned-deck',
+				title: '경고가 붙은 덱',
+				canvas: { w: 1280, h: 800 },
+				segments: [{ id: 'gone', scene: 'no-such-scene', sceneVersion: 1, seed: 0, props: {}, beats: [] }]
+			})
+		);
+		const demo: unknown = JSON.parse(await readFile(join(root, 'decks', 'demo', 'deck.json'), 'utf8'));
+		await putDeck(root, UNDRAWN, `${JSON.stringify(Object.assign({}, demo, { id: UNDRAWN, title: '그리지 못한 덱' }), null, 2)}\n`);
+		const hub = await startHub({ content: root });
+		site = {
+			hub,
+			close: async () => {
+				await hub.close();
+				await content.cleanup();
+			}
+		};
+	} catch (error) {
+		await content.cleanup();
+		throw error;
+	}
+});
+
+test.afterAll(async () => {
+	await site?.close();
+});
+
+test('화면마다 밝게·어둡게, 대화창·메뉴·명령 팔레트를 연 상태에서 axe serious·critical 이 0 이다', async ({ browser, baseURL }) => {
+	test.setTimeout(300_000);
+	for (const [scheme, label] of SCHEMES) {
+		await inContext(browser, baseURL, { scheme, viewport: WIDE }, async (page) => {
+			await test.step(`/decks 카드 격자 · ${label}`, async () => {
+				await page.goto('/decks');
+				await expect(pictureState(page, 'demo')).toHaveAttribute('data-picture', 'drawn', { timeout: WAIT });
+				await hydrated(page);
+				await expectScheme(page, scheme);
+				await expectNoSeriousViolations(page, `decks-grid-${scheme}`);
+			});
+
+			await test.step(`/decks?view=table · ${label}`, async () => {
+				await page.goto('/decks?view=table');
+				await expect(row(page, 'demo')).toBeVisible({ timeout: WAIT });
+				await hydrated(page);
+				await expectNoSeriousViolations(page, `decks-table-${scheme}`);
+			});
+
+			await test.step(`/scenes · ${label}`, async () => {
+				await page.goto('/scenes');
+				await expect(page.getByTestId('scene-player')).toHaveAttribute('data-mounted', 'pan-board', { timeout: WAIT });
+				await hydrated(page);
+				await expectNoSeriousViolations(page, `scenes-${scheme}`);
+			});
+
+			await test.step(`명령 팔레트를 연 /scenes · ${label}`, async () => {
+				await page.keyboard.press('ControlOrMeta+k');
+				await expect(palette(page)).toBeVisible();
+				await expect(palette(page).getByRole('option', { name: /작은 규칙이 만드는 무늬/ })).toBeVisible();
+				await expectNoSeriousViolations(page, `palette-${scheme}`);
+				await page.keyboard.press('Escape');
+				await expect(palette(page)).toHaveCount(0);
+			});
+
+			await test.step(`단축키 표를 연 /scenes · ${label}`, async () => {
+				await page.locator('main').last().click({ position: { x: 4, y: 4 } });
+				await page.keyboard.press('Shift+Slash');
+				await expect(shortcuts(page)).toBeVisible();
+				await expectNoSeriousViolations(page, `shortcuts-${scheme}`);
+				await page.keyboard.press('Escape');
+				await expect(shortcuts(page)).toHaveCount(0);
+			});
+
+			await test.step(`테마 오류 대화창을 연 /scenes(걸린 테마가 있는 내용) · ${label}`, async () => {
+				await page.goto(`${site.hub.url}/scenes`);
+				await expect(page.getByTestId('scene-player')).toHaveAttribute('data-mounted', 'pan-board', { timeout: WAIT });
+				await hydrated(page);
+				const button = page.locator('header').getByRole('button', { name: /^테마 오류/ });
+				await button.click();
+				const dialog = page.getByRole('dialog', { name: '테마 오류' });
+				await expect(dialog).toBeVisible();
+				await expect(dialog.getByTestId('theme-error')).toHaveCount(1);
+				await expectNoSeriousViolations(page, `theme-errors-${scheme}`);
+				await page.keyboard.press('Escape');
+				await expect(dialog).toHaveCount(0);
+			});
+
+			await test.step(`카드의 상태가 섞인 /decks · ${label}`, async () => {
+				await page.route(`**/decks/${UNDRAWN}/card`, (route) =>
+					route.fulfill({ status: 503, contentType: 'text/plain; charset=utf-8', body: '아직 성공한 세대가 없어 발표 화면을 낼 수 없다.' })
+				);
+				await page.goto(`${site.hub.url}/decks`);
+				await expect(pictureState(page, 'demo')).toHaveAttribute('data-picture', 'drawn', { timeout: WAIT });
+				await expect(pictureState(page, 'warned-deck')).toHaveAttribute('data-picture', 'drawn', { timeout: WAIT });
+				await expect(pictureState(page, UNDRAWN)).toHaveAttribute('data-picture', 'failed', { timeout: WAIT });
+				await expect(pictureState(page, 'empty-deck')).toHaveAttribute('data-picture', 'no-segments');
+				await expect(page.locator('[data-testid="deck-card"][data-deck-id="broken-deck"]')).toContainText('읽지 못했습니다');
+				await hydrated(page);
+				await expectNoSeriousViolations(page, `decks-mixed-grid-${scheme}`);
+			});
+
+			await test.step(`카드의 상태가 섞인 /decks?view=table · ${label}`, async () => {
+				await page.goto(`${site.hub.url}/decks?view=table`);
+				for (const id of ['demo', 'empty-deck', 'broken-deck', 'warned-deck', UNDRAWN]) await expect(row(page, id)).toBeVisible({ timeout: WAIT });
+				await expect(row(page, 'warned-deck').getByTestId('deck-warning-count')).toHaveText('경고 1');
+				await hydrated(page);
+				await expectNoSeriousViolations(page, `decks-mixed-table-${scheme}`);
+				await page.unrouteAll({ behavior: 'wait' });
+			});
+		});
+
+		await inContext(browser, baseURL, { scheme, viewport: NARROW }, async (page) => {
+			await test.step(`390px 폭의 사이드바 시트를 연 /decks · ${label}`, async () => {
+				await page.goto('/decks');
+				// 좁은 화면에서는 붙박이 사이드바가 없다(하이드레이션이 끝났다)
+				await expect(page.locator('[data-slot="sidebar-container"]')).toHaveCount(0);
+				await expect(pictureState(page, 'demo')).toHaveAttribute('data-picture', 'drawn', { timeout: WAIT });
+				await page.getByRole('button', { name: '사이드바 펴기' }).click();
+				const sheet = page.getByRole('dialog').filter({ has: page.getByRole('link', { name: '장면' }) });
+				await expect(sheet).toBeVisible();
+				await expectScheme(page, scheme);
+				await expectNoSeriousViolations(page, `sheet-${scheme}`);
+			});
+		});
+	}
+});
