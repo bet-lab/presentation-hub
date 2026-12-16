@@ -1,0 +1,42 @@
+{
+  "v": 1,
+  "id": "symmetry-notes",
+  "title": "대칭을 찾는 법",
+  "canvas": {
+    "w": 1280,
+    "h": 720
+  },
+  "theme": "default",
+  "segments": [
+    {
+      "id": "fold-line",
+      "scene": "title",
+      "sceneVersion": 1,
+      "seed": 71,
+      "props": {
+        "title": "접는 선을 먼저 찾는다"
+      },
+      "beats": [],
+      "notes": "무늬를 반으로 접었을 때 겹치는 선을 찾게 한다."
+    },
+    {
+      "id": "left-and-right",
+      "scene": "two-column",
+      "sceneVersion": 1,
+      "seed": 72,
+      "props": {
+        "title": "왼쪽과 오른쪽이 닮은 곳",
+        "points": [
+          "가운데 줄을 기준으로 양쪽을 견준다",
+          "닮은 곳과 어긋난 곳을 따로 표시한다"
+        ],
+        "image": "media:9a04f0d0027a98b9717c5a27a61fdf16320f3ee550c3dbeb093bc268de8a73dc"
+      },
+      "beats": [],
+      "enter": {
+        "kind": "fade"
+      },
+      "notes": "어긋난 곳이 어디서 시작하는지 짚는다."
+    }
+  ]
+}

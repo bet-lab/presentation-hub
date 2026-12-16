@@ -1,0 +1,76 @@
+{
+  "v": 1,
+  "id": "life-board",
+  "title": "생명 게임을 한 걸음씩 따라가기",
+  "canvas": {
+    "w": 1280,
+    "h": 800
+  },
+  "theme": "default",
+  "segments": [
+    {
+      "id": "short-rule",
+      "scene": "title",
+      "sceneVersion": 1,
+      "seed": 21,
+      "props": {
+        "title": "규칙은 짧고 결과는 길다"
+      },
+      "beats": [],
+      "notes": "규칙을 외우게 하지 않는다. 한 걸음씩 같이 세어 보자고 말한다."
+    },
+    {
+      "id": "board-steps",
+      "scene": "pan-board",
+      "sceneVersion": 1,
+      "seed": 22,
+      "props": {
+        "title": "한 걸음씩 따라가는 생명 게임",
+        "steps": [
+          "살아 있는 칸과 빈 칸을 격자에 놓는다",
+          "칸마다 둘레의 살아 있는 이웃을 센다",
+          "이웃이 너무 적거나 많으면 칸이 빈다",
+          "빈 칸도 이웃이 알맞으면 살아난다",
+          "모든 칸을 한꺼번에 바꾸고 다시 센다"
+        ],
+        "clip": "media:bac39c3ff3e1ab9c6f2502e18d691c2cc9ab8eecb92289d23458a8eae15ef449",
+        "caption": "같은 규칙을 되풀이한 격자의 모습"
+      },
+      "beats": [
+        {
+          "at": 0.2
+        },
+        {
+          "at": 0.4
+        },
+        {
+          "at": 0.6
+        },
+        {
+          "at": 0.8
+        },
+        {
+          "at": 1
+        }
+      ],
+      "enter": {
+        "kind": "fade"
+      },
+      "notes": "단계마다 멈춰서 손으로 한 칸을 세어 보인다. 마지막 칸에서 영상을 끝까지 본다."
+    },
+    {
+      "id": "draw-next",
+      "scene": "title",
+      "sceneVersion": 1,
+      "seed": 23,
+      "props": {
+        "title": "다음 걸음은 직접 그려 본다"
+      },
+      "beats": [],
+      "enter": {
+        "kind": "crossfade"
+      },
+      "notes": "모눈종이를 나눠 주고 한 걸음을 직접 그리게 한다."
+    }
+  ]
+}

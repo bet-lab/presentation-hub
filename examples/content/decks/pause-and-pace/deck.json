@@ -1,0 +1,52 @@
+{
+  "v": 1,
+  "id": "pause-and-pace",
+  "title": "멈춤과 속도",
+  "canvas": {
+    "w": 1280,
+    "h": 720
+  },
+  "theme": "default",
+  "segments": [
+    {
+      "id": "screen-speaks",
+      "scene": "title",
+      "sceneVersion": 1,
+      "seed": 51,
+      "props": {
+        "title": "말을 멈추면 화면이 말한다"
+      },
+      "beats": [],
+      "notes": "이 장에서는 실제로 잠깐 말을 멈춘다."
+    },
+    {
+      "id": "one-thing",
+      "scene": "title",
+      "sceneVersion": 1,
+      "seed": 52,
+      "props": {
+        "title": "한 장에는 한 가지만"
+      },
+      "beats": [],
+      "enter": {
+        "kind": "crossfade"
+      },
+      "notes": "두 가지를 말하고 싶으면 장을 나눈다."
+    },
+    {
+      "id": "change-pace",
+      "scene": "placeholder",
+      "sceneVersion": 1,
+      "seed": 53,
+      "props": {
+        "name": "빠르기를 바꾸는 자리",
+        "note": "설명이 길어지는 곳마다 화면을 한 번씩 바꿔 숨을 고른다"
+      },
+      "beats": [],
+      "enter": {
+        "kind": "fade"
+      },
+      "notes": "긴 설명 앞뒤로 짧은 장을 하나씩 끼운 차례를 보여 준다."
+    }
+  ]
+}

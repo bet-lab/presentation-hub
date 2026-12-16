@@ -1,0 +1,52 @@
+{
+  "v": 1,
+  "id": "first-slide",
+  "title": "첫 장에 무엇을 둘까",
+  "canvas": {
+    "w": 1280,
+    "h": 800
+  },
+  "theme": "default",
+  "segments": [
+    {
+      "id": "promise",
+      "scene": "title",
+      "sceneVersion": 1,
+      "seed": 41,
+      "props": {
+        "title": "첫 장은 약속이다"
+      },
+      "beats": [],
+      "notes": "제목을 읽지 않는다. 오늘 무엇을 들고 돌아가게 될지 한 문장으로 말한다."
+    },
+    {
+      "id": "one-question",
+      "scene": "placeholder",
+      "sceneVersion": 1,
+      "seed": 42,
+      "props": {
+        "name": "오늘의 질문 한 줄",
+        "note": "듣는 사람이 끝까지 붙들 물음을 한 문장으로 적는다"
+      },
+      "beats": [],
+      "enter": {
+        "kind": "fade"
+      },
+      "notes": "질문은 화면에 크게 두고 말로 되풀이하지 않는다."
+    },
+    {
+      "id": "return",
+      "scene": "title",
+      "sceneVersion": 1,
+      "seed": 43,
+      "props": {
+        "title": "끝 장에서 그 약속으로 돌아온다"
+      },
+      "beats": [],
+      "enter": {
+        "kind": "fade"
+      },
+      "notes": "첫 장의 문장을 그대로 다시 보여 주고 답을 붙인다."
+    }
+  ]
+}

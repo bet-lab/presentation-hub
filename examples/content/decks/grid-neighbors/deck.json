@@ -1,0 +1,59 @@
+{
+  "v": 1,
+  "id": "grid-neighbors",
+  "title": "격자와 이웃",
+  "canvas": {
+    "w": 1280,
+    "h": 720
+  },
+  "theme": "default",
+  "segments": [
+    {
+      "id": "stacked-rows",
+      "scene": "two-column",
+      "sceneVersion": 1,
+      "seed": 11,
+      "props": {
+        "title": "한 줄을 쌓으면 그림이 된다",
+        "points": [
+          "맨 윗줄이 처음 상태다",
+          "아랫줄은 윗줄의 이웃 세 칸을 보고 정한다",
+          "줄을 쌓아 가면 시간이 아래로 흐른다"
+        ],
+        "image": "media:9a04f0d0027a98b9717c5a27a61fdf16320f3ee550c3dbeb093bc268de8a73dc",
+        "caption": "한 칸에서 시작해 아래로 쌓아 내려간 줄들"
+      },
+      "beats": [],
+      "notes": "그림의 맨 위 한 칸을 먼저 짚는다. 줄 하나가 한 번의 계산이라는 점을 말한다."
+    },
+    {
+      "id": "who-is-neighbor",
+      "scene": "title",
+      "sceneVersion": 1,
+      "seed": 12,
+      "props": {
+        "title": "누가 이웃인가"
+      },
+      "beats": [],
+      "enter": {
+        "kind": "fade"
+      },
+      "notes": "이웃을 어디까지로 잡느냐가 규칙의 절반이라는 말로 넘어간다."
+    },
+    {
+      "id": "neighbor-diagram",
+      "scene": "placeholder",
+      "sceneVersion": 1,
+      "seed": 13,
+      "props": {
+        "name": "이웃 여덟 칸 그림",
+        "note": "가운데 칸을 두고 둘레의 여덟 칸을 같은 색으로 칠한다"
+      },
+      "beats": [],
+      "enter": {
+        "kind": "crossfade"
+      },
+      "notes": "그림이 들어오면 위아래 네 칸만 세는 방법과 견준다."
+    }
+  ]
+}
