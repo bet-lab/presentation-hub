@@ -9,12 +9,14 @@ import {
 	buildNotice,
 	createGenerations,
 	embedTestPage,
+	generationSummary,
 	greeting,
 	presentDocument,
 	sceneMetasOf,
 	stageScreen,
 	type EmbedPageJson,
 	type GenerationsJson,
+	type GenerationSummaryJson,
 	type StageScreenJson
 } from '../../slices/stage-build/index.server.ts';
 
@@ -30,6 +32,11 @@ export async function present(o: { contentRoot: string; generations: Generations
 export type HubApp = {
 	/** 장면 화면이 그릴 세대. 첫 빌드가 끝날 때까지 기다린다 */
 	stage(): Promise<StageScreenJson>;
+	/**
+	 * 허브 틀이 지금 세대에서 쓰는 것(테마 정적 검사에 걸린 것, 장면 id). 허브 화면의 레이아웃이 싣는다. 장면 화면과 같이 첫 빌드가
+	 * 끝날 때까지 기다린다. 세대가 없거나 마지막 빌드가 실패했을 때의 값은 stage-build 의 generationSummary 가 정한다
+	 */
+	summary(): Promise<GenerationSummaryJson>;
 	/** 플레이어를 넣은 시험용 페이지의 데이터. deck·at 은 주소의 ?deck=·?at= 값이다. 허브 설정이 열지 않았으면 404 를 던진다 */
 	embedTestPage(deck: string | null, at: string | null): Promise<EmbedPageJson>;
 	/** 발표 주소의 문서. id 는 주소의 덱 id 다. 첫 빌드가 끝날 때까지 기다린다 */
@@ -61,6 +68,7 @@ export function compose(env: NodeJS.ProcessEnv): HubApp {
 	});
 	return {
 		stage: async () => stageScreen(await generations.current()),
+		summary: async () => generationSummary(await generations.current()),
 		embedTestPage: (deck, at) =>
 			embedTestPage(settings, {
 				current: () => generations.current(),

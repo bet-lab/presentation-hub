@@ -9,7 +9,7 @@
 </script>
 
 <HubProviders>
-	<HubShell settings={data.settings}>
+	<HubShell settings={data.settings} generation={data.generation}>
 		{@render children()}
 	</HubShell>
 </HubProviders>

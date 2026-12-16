@@ -111,7 +111,7 @@ test('키보드만으로 사이드바 → 페이지 → 동작 → 대화창 열
 		await tabTo(page, find);
 		await page.keyboard.press('Enter');
 		await expect(palette(page)).toBeVisible();
-		await expect(page.getByPlaceholder('페이지나 덱 찾기')).toBeFocused();
+		await expect(page.getByPlaceholder('페이지, 덱, 장면 찾기')).toBeFocused();
 		await page.keyboard.press('Escape');
 		await expect(palette(page)).toHaveCount(0);
 		await expect(find).toBeFocused();
@@ -202,7 +202,7 @@ test('⌘K·Ctrl+K 로 명령 팔레트를 열어 페이지와 덱으로 간다'
 		await expect(palette(page).getByText('페이지', { exact: true })).toBeVisible();
 		await expect(palette(page).getByText('덱', { exact: true }).first()).toBeVisible();
 		// 대화창은 그려진 뒤에 찾는 칸으로 초점을 옮긴다. 초점이 오기 전에 친 글자는 칸에 들어가지 않는다
-		const search = page.getByPlaceholder('페이지나 덱 찾기');
+		const search = page.getByPlaceholder('페이지, 덱, 장면 찾기');
 		await expect(search).toBeFocused();
 		await page.keyboard.type('장면');
 		await expect(palette(page).getByRole('option', { name: '장면' })).toHaveAttribute('aria-selected', 'true');
@@ -488,7 +488,7 @@ test('사이드바와 명령 팔레트 안에서 누른 ? 는 단축키 표를 �
 		await keys();
 		await page.keyboard.press('Shift+Slash');
 		expect((await keys()).filter((k) => k.key === '?')).toEqual([{ key: '?', prevented: false }]);
-		await expect(page.getByPlaceholder('페이지나 덱 찾기')).toHaveValue('?');
+		await expect(page.getByPlaceholder('페이지, 덱, 장면 찾기')).toHaveValue('?');
 		await expect(table(page)).toHaveCount(0);
 		await page.keyboard.press('Escape');
 		await expect(palette(page)).toHaveCount(0);

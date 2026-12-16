@@ -6,6 +6,7 @@ import { expect, test, type Frame, type Page } from '@playwright/test';
 import { copyExampleContent } from '../helpers/build.ts';
 import { copyFixtureContent, realContentRoot } from '../helpers/content.ts';
 import { startHub, type Hub } from '../helpers/hub.ts';
+import { themeCss } from '../helpers/theme.ts';
 import { worktreeChanges, worktreeSnapshot, type WorktreeSnapshot } from '../helpers/worktree.ts';
 
 // 서버를 한 번 띄우고 내용을 고치며 본다. 서버는 시험 사이에 다시 띄우지 않는다.
@@ -544,5 +545,93 @@ test.describe('새 세대의 테마 글꼴 하나가 한도 안에 오지 않는
 		const kept = seen.rules[0];
 		expect(typeof kept).toBe('number');
 		expect(seen).toEqual({ links: 1, same: true, rules: [kept, kept], weights: ['400', '700'] });
+	});
+});
+
+// ---------- 걸린 테마(예제 내용의 복사본) ----------
+
+test.describe('테마 정적 검사에 걸린 테마', () => {
+	let site: Site;
+	// 계약 이름 하나씩을 빼 정적 검사에 걸리는 테마 둘
+	const BROKEN_THEMES = [
+		{ id: 'no-accent', omit: '--color-accent' },
+		{ id: 'no-surface', omit: '--color-surface' }
+	];
+	const themeFile = (root: string, id: string): string => join(root, 'themes', id, 'theme.css');
+	const themeErrorsButton = (page: Page) => page.locator('header').getByRole('button', { name: /^테마 오류/ });
+
+	test.beforeAll(async () => {
+		test.setTimeout(120_000);
+		// 허브를 띄우기 전에 걸린 테마를 넣어, 첫 세대부터 테마 오류가 있다
+		const content = await copyExampleContent();
+		try {
+			for (const theme of BROKEN_THEMES) {
+				await mkdir(dirname(themeFile(content.root, theme.id)), { recursive: true });
+				await writeFile(themeFile(content.root, theme.id), themeCss(theme.id, '', [theme.omit]));
+			}
+			const hub = await startHub({ content: content.root });
+			site = {
+				hub,
+				root: content.root,
+				close: async () => {
+					await hub.close();
+					await content.cleanup();
+				}
+			};
+		} catch (error) {
+			await content.cleanup();
+			throw error;
+		}
+	});
+
+	test.afterAll(async () => {
+		await site?.close();
+	});
+
+	test('걸린 테마가 있는 세대에서 머리줄에 테마 오류가 보이고, 대화창이 테마·규칙·글을 보인다', async ({ page }) => {
+		await openScenes(page, site);
+		await expect(playerElement(page)).toHaveAttribute('data-mounted', 'pan-board');
+		const button = themeErrorsButton(page);
+		await expect(button).toHaveText('테마 오류 2건');
+
+		// 키보드로 연다. Safari 는 누른 단추에 초점을 주지 않아, 마우스로 열면 돌아올 초점이 없다
+		await button.focus();
+		await page.keyboard.press('Enter');
+		const dialog = page.getByRole('dialog', { name: '테마 오류' });
+		await expect(dialog).toBeVisible();
+		const rows = dialog.getByTestId('theme-error');
+		await expect(rows).toHaveCount(2);
+		for (const [i, theme] of BROKEN_THEMES.entries()) {
+			const row = rows.nth(i);
+			await expect(row.getByTestId('theme-error-theme')).toHaveText(theme.id);
+			await expect(row.getByTestId('theme-error-rule')).toHaveText('theme-contract');
+			await expect(row.getByTestId('theme-error-message')).toContainText(theme.omit);
+		}
+		expect(await dialog.textContent()).not.toContain(site.root);
+
+		// 닫으면 초점이 단추로 돌아온다
+		await page.keyboard.press('Escape');
+		await expect(dialog).toHaveCount(0);
+		await expect(button).toBeFocused();
+	});
+
+	test('걸린 테마를 고치면 테마 오류 단추가 사라진다', async ({ page }) => {
+		await openScenes(page, site);
+		const button = themeErrorsButton(page);
+		await expect(button).toHaveText('테마 오류 2건');
+		const before = await generationOf(page);
+
+		// 하나를 고치면 새 세대가 오고 남은 하나만 센다. 다시 읽지 않은 같은 화면이다
+		const [first, second] = BROKEN_THEMES;
+		if (first === undefined || second === undefined) throw new Error('걸린 테마가 둘이 아니다');
+		await page.evaluate(() => Reflect.set(window, 'phSamePage', true));
+		await writeFile(themeFile(site.root, first.id), themeCss(first.id));
+		await expect(page.getByTestId('scene-list')).not.toHaveAttribute('data-generation', before, { timeout: WAIT });
+		await expect(button).toHaveText('테마 오류 1건', { timeout: WAIT });
+
+		await writeFile(themeFile(site.root, second.id), themeCss(second.id));
+		await expect(button).toHaveCount(0, { timeout: WAIT });
+		await expect(page.getByTestId('build-error')).toHaveCount(0);
+		expect(await page.evaluate(() => Reflect.get(window, 'phSamePage'))).toBe(true);
 	});
 });

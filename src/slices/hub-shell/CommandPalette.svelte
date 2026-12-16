@@ -1,7 +1,8 @@
 <!--
-	명령 팔레트. 페이지와 덱을 한곳에서 찾는다. 페이지를 고르면 그 페이지로 가고, 덱을 고르면 그 덱의 발표 주소를 새 창으로 연다.
+	명령 팔레트. 페이지, 덱, 장면을 한곳에서 찾는다. 페이지를 고르면 그 페이지로 가고, 덱을 고르면 그 덱의 발표 주소를 새 창으로 열고,
+	장면을 고르면 그 장면을 고른 장면 화면으로 간다(장면 화면에 있어도 고른 장면이 바뀐다).
 	덱 목록은 팔레트가 열릴 때마다 받는다. 받지 못하면 실패 알림을 띄우고, 알림의 다시 하기는 팔레트를 다시 열어 다시 받는다.
-	나중에 받으면 그 알림을 걷는다.
+	나중에 받으면 그 알림을 걷는다. 장면 목록은 틀이 레이아웃에서 받아 넘긴다(장면은 세대가 바뀔 때만 바뀐다). 장면이 없으면 묶음이 없다.
 -->
 <script lang="ts">
 	import PresentationIcon from '@lucide/svelte/icons/presentation';
@@ -14,14 +15,18 @@
 	import { PAGES, type HubPage } from './pages.values.ts';
 	import { loadPaletteDecks } from './palette-decks.client.ts';
 	import type { PaletteDeckJson } from './palette-decks.wire.ts';
+	import type { PaletteSceneJson } from './shell-generation.wire.ts';
 
-	let { open = $bindable(false) }: { open?: boolean } = $props();
+	let { open = $bindable(false), scenes }: { open?: boolean; scenes: readonly PaletteSceneJson[] } = $props();
 
 	// 묶음의 이름은 표의 머리와 같은 작은 라벨이다. 줄의 아이콘은 글보다 한 단 흐리다
 	const GROUP =
 		'**:data-command-group-heading:text-3xs **:data-command-group-heading:font-semibold **:data-command-group-heading:tracking-wide [&_[data-slot=command-item]>svg]:text-muted-foreground';
 	// 가리킨 줄은 고른 것과 같은 회색 칠이다
 	const ITEM = 'data-selected:bg-accent';
+
+	// 장면 줄의 아이콘은 사이드바의 장면 페이지와 같다
+	const SceneIcon = PAGE_ICONS.scenes;
 
 	let decks = $state<readonly PaletteDeckJson[]>([]);
 
@@ -59,16 +64,21 @@
 		open = false;
 		window.open(resolve('/decks/[id]/present', { id: deck.id }), '_blank', 'noopener');
 	};
+
+	const pick = (scene: PaletteSceneJson): void => {
+		open = false;
+		void goto(resolve(`/(hub)/scenes${scene.search}`));
+	};
 </script>
 
 <!-- 뜬 것은 그림자와 선으로 선다. 찾는 칸의 바탕은 대화창과 같은 면이다 -->
 <Command.Dialog
 	bind:open
 	title="명령 팔레트"
-	description="페이지와 덱을 찾습니다."
+	description="페이지, 덱, 장면을 찾습니다."
 	class="shadow-lg ring-border **:data-[slot=input-group]:bg-transparent sm:max-w-lg"
 >
-	<Command.Input placeholder="페이지나 덱 찾기" />
+	<Command.Input placeholder="페이지, 덱, 장면 찾기" />
 	<Command.List>
 		<Command.Empty>찾는 것이 없습니다.</Command.Empty>
 		<Command.Group heading="페이지" class={GROUP}>
@@ -89,5 +99,15 @@
 				</Command.Item>
 			{/each}
 		</Command.Group>
+		{#if scenes.length > 0}
+			<Command.Group heading="장면" class={GROUP}>
+				{#each scenes as scene (scene.id)}
+					<Command.Item value={`scene ${scene.id}`} keywords={[scene.id]} onSelect={() => pick(scene)} class={ITEM}>
+						<SceneIcon />
+						<span class="min-w-0 flex-1 truncate font-mono">{scene.id}</span>
+					</Command.Item>
+				{/each}
+			</Command.Group>
+		{/if}
 	</Command.List>
 </Command.Dialog>
