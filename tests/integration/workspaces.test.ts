@@ -1,6 +1,6 @@
 import { execFile } from 'node:child_process';
-import { chmod, mkdir, readdir, readFile, rm, writeFile } from 'node:fs/promises';
-import { dirname, join } from 'node:path';
+import { chmod, mkdir, readdir, readFile, rm, symlink, writeFile } from 'node:fs/promises';
+import { basename, dirname, join } from 'node:path';
 import { promisify } from 'node:util';
 import { isHttpError } from '@sveltejs/kit';
 import { afterEach, describe, expect, it } from 'vitest';
@@ -323,6 +323,72 @@ describe('작업 공간 목록', () => {
 		const content = await repo();
 		const draft = await content.addWorktree('draft', 'draft');
 		await expectKeptThrough(content, draft, (check) => withFailingGit('rev-parse', 128, check));
+	});
+
+	it('잠근 워크트리의 폴더가 비어 .git 이 없으면 폴더가 없는 것으로 치고, 열려 있던 감시를 걷는다', async () => {
+		const content = await repo();
+		const draft = await content.addWorktree('draft', 'draft');
+		// 잠근 워크트리는 git 이 폴더가 없어도 prunable 로 내지 않는다(빠진 외장 디스크의 빈 마운트 폴더가 이렇다)
+		await content.git('worktree', 'lock', draft);
+		const ports = fakePorts();
+		const opening = gate(content.root, ports);
+		expect(await opening.open('draft')).toEqual({ name: 'draft', path: draft });
+
+		await rm(draft, { recursive: true, force: true });
+		await mkdir(draft);
+		expect((await listWorkspaces(content.root))?.workspaces).toEqual([{ name: 'draft', path: draft, branch: 'draft', openable: false }]);
+		expect(await opening.open('draft')).toBeNull();
+		expect(ports.calls).toEqual(['start draft', 'stop draft']);
+	});
+
+	it('등록된 폴더가 다른 리포의 체크아웃으로 가는 링크로 바뀌면 폴더가 없는 것으로 치고, 링크의 이름으로도 대상의 이름으로도 열지 않는다', async () => {
+		const content = await repo();
+		const draft = await content.addWorktree('draft', 'draft');
+		const elsewhere = await repo();
+		await rm(draft, { recursive: true, force: true });
+		await symlink(elsewhere.root, draft);
+		expect((await listWorkspaces(content.root))?.workspaces).toEqual([{ name: 'draft', path: draft, branch: 'draft', openable: false }]);
+		const ports = fakePorts();
+		const opening = gate(content.root, ports);
+		expect(await opening.open('draft')).toBeNull();
+		expect(await opening.open(basename(elsewhere.root))).toBeNull();
+		expect(ports.calls).toEqual([]);
+	});
+
+	it('등록된 폴더가 같은 리포의 다른 워크트리로 가는 링크로 바뀌면 그 폴더는 없는 것으로 치고, 링크 대상의 워크트리는 그대로 연다', async () => {
+		const content = await repo();
+		const draft = await content.addWorktree('draft', 'draft');
+		const review = await content.addWorktree('review', 'review');
+		await rm(draft, { recursive: true, force: true });
+		await symlink(review, draft);
+		expect((await listWorkspaces(content.root))?.workspaces).toEqual([
+			{ name: 'draft', path: draft, branch: 'draft', openable: false },
+			{ name: 'review', path: review, branch: 'review', openable: true }
+		]);
+		const ports = fakePorts();
+		const opening = gate(content.root, ports);
+		expect(await opening.open('draft')).toBeNull();
+		expect(await opening.open('review')).toEqual({ name: 'review', path: review });
+		expect(ports.calls).toEqual(['start review']);
+	});
+
+	it('내용 폴더나 그 부모로 가는 링크로 내용 폴더를 주어도 워크트리를 열고, 워크트리를 내용 폴더로 주면 주 워크트리를 연다', async () => {
+		const content = await repo();
+		const draft = await content.addWorktree('draft', 'draft');
+		const links = await tempDir('ph-content-link-');
+		cleanups.push(links.cleanup);
+		await symlink(content.root, join(links.dir, 'root'));
+		await symlink(dirname(content.root), join(links.dir, 'parent'));
+		for (const root of [join(links.dir, 'root'), join(links.dir, 'parent', basename(content.root))]) {
+			expect((await listWorkspaces(root))?.workspaces, root).toEqual([{ name: 'draft', path: draft, branch: 'draft', openable: true }]);
+			const ports = fakePorts();
+			expect(await gate(root, ports).open('draft')).toEqual({ name: 'draft', path: draft });
+			expect(ports.calls).toEqual(['start draft']);
+		}
+		const main = basename(content.root);
+		expect((await listWorkspaces(draft))?.workspaces).toEqual([{ name: main, path: content.root, branch: 'main', openable: true }]);
+		const ports = fakePorts();
+		expect(await gate(draft, ports).open(main)).toEqual({ name: main, path: content.root });
 	});
 
 	it.skipIf(process.getuid?.() === 0)('워크트리 폴더의 실제 경로를 권한 때문에 읽지 못하면 없는 것이 아니라 읽지 못한 것이고, 감시를 멈추지 않는다', async () => {
