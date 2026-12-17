@@ -4,9 +4,10 @@
 // 2. 다시 받는 동안 새 알림이 왔으면, 끝났을 때 아는 세대가 마지막으로 알린 세대와 같아도 한 번 더 받는다. 함께 받은 덱 목록이 앞
 //    세대로 지어졌을 수 있다. 그동안 온 알림이 여럿이어도 한 번이다.
 // 3. 새 알림 없이 끝났는데 아는 세대가 받기 전과 같고 알린 세대와 다르면, 받은 것이 쓰이지 않은 것이다(받는 동안 시작된 이동이 레이아웃
-//    다시 읽기를 버린다. 갔다가 되돌아온 이동도, 같은 주소로 가는 이동도 버린다). 다시 받는다. 받는 동안 이동이 시작된 받기는 횟수에
-//    세지 않고 다시 받는다. 이동은 사람이 거르개를 칠 때처럼 화면을 다룰 때만 시작되므로 그만큼만 더 받는다. 이동도 새 알림도 없이
-//    받는 것은 IDLE_REFRESHES 번까지다. 그래서 끝없이 돌지 않는다.
+//    다시 읽기를 버린다. 갔다가 되돌아온 이동도, 같은 주소로 가는 이동도 버린다). 다시 받는다. 받는 동안 이동이 시작됐거나 진행 중인
+//    이동이 바뀐(끝났거나 다른 이동이 밀어낸) 받기는 횟수에 세지 않고 다시 받는다. 이동은 사람이 거르개를 칠 때처럼 화면을 다룰 때만
+//    시작되고 끝나므로 그만큼만 더 받는다. 끝나지 않는 이동 하나가 멈춰 있기만 한 받기는 횟수에 센다. 이동도 새 알림도 없이 받는
+//    것은 IDLE_REFRESHES 번까지다. 그래서 끝없이 돌지 않는다.
 // 4. 새 알림도 이동도 없이 끝났는데 아는 세대가 받기 전과도 알린 세대와도 다른 값으로 바뀌었으면 멈추고 다음 알림을 기다린다.
 // 5. 받기가 던지면 멈추고 다음 알림을 기다린다. 던진 받기가 도는 동안 새 알림이 와 있었으면, 아는 세대가 마지막으로 알린 세대와
 //    같아도 한 번 받는다(2번과 같은 까닭이다. 던진 받기가 목록만 앞 세대의 것으로 바꿔 놓았을 수 있다).
@@ -24,10 +25,16 @@ export type ListSync = {
 };
 
 /**
- * known 은 화면이 지금 아는 세대(레이아웃이 실은 세대 id), moves 는 화면이 떠 있는 동안 시작된 이동의 수(같은 주소로 가는 이동도
- * 센다), refresh 는 목록을 조용히 다시 받고 레이아웃을 다시 읽는 일이다
+ * known 은 화면이 지금 아는 세대(레이아웃이 실은 세대 id), moves 는 화면이 떠 있는 동안 시작을 들은 이동의 수(같은 주소로 가는 이동도
+ * 센다), pending 은 지금 진행 중인 이동을 가리키는 값(이동마다 다른 값이고 진행 중인 이동이 없으면 null), refresh 는 목록을 조용히
+ * 다시 받고 레이아웃을 다시 읽는 일이다
  */
-export function createListSync(o: { known(): string | null; moves(): number; refresh(): Promise<void> }): ListSync {
+export function createListSync(o: {
+	known(): string | null;
+	moves(): number;
+	pending(): object | null;
+	refresh(): Promise<void>;
+}): ListSync {
 	let wanted: string | null = null;
 	let revision = 0;
 	let refreshing = false;
@@ -49,6 +56,7 @@ export function createListSync(o: { known(): string | null; moves(): number; ref
 				started = revision;
 				const before = o.known();
 				const moved = o.moves();
+				const underway = o.pending();
 				await o.refresh();
 				if (revision !== started) {
 					again = true;
@@ -56,8 +64,8 @@ export function createListSync(o: { known(): string | null; moves(): number; ref
 					continue;
 				}
 				again = false;
-				// 받는 동안 이동이 시작됐다. 그 이동이 이 받기를 버렸을 수 있어 횟수에 세지 않는다
-				if (o.moves() !== moved) continue;
+				// 받는 동안 이동이 시작됐거나 진행 중인 이동이 바뀌었다. 그 이동이 이 받기를 버렸을 수 있어 횟수에 세지 않는다
+				if (o.moves() !== moved || o.pending() !== underway) continue;
 				idle += 1;
 				const after = o.known();
 				if (after !== before || idle >= IDLE_REFRESHES) break;

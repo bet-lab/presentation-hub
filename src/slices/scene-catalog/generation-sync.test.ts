@@ -15,14 +15,22 @@ const harness = (start: string | null): {
 	fail(): Promise<void>;
 	/** 화면에서 이동이 한 번 시작됐다(장면을 고른 것처럼) */
 	move(): void;
+	/** 다른 페이지로 가는 이동이 시작돼 끝나지 않고 있다. 화면은 이 이동의 시작을 들었다 */
+	hang(): void;
+	/** 끝나지 않은 이동 위에 다른 이동이 겹쳐 시작됐다. 화면은 이 이동의 시작을 듣지 못하고, 진행 중인 이동만 바뀐다 */
+	overlap(): void;
+	/** 끝나지 않은 이동 위에 얕은 이동이 겹쳐 시작돼 끝났다. 화면은 이 이동의 시작을 듣지 못하고, 진행 중인 이동이 없어진다 */
+	settle(): void;
 } => {
 	let rendered = start;
 	let count = 0;
 	let moves = 0;
+	let underway: object | null = null;
 	const pending: { resolve(): void; reject(error: Error): void }[] = [];
 	const sync = createGenerationSync({
 		rendered: () => rendered,
 		moves: () => moves,
+		pending: () => underway,
 		refresh: () => {
 			count += 1;
 			return new Promise<void>((resolve, reject) => pending.push({ resolve, reject }));
@@ -46,6 +54,16 @@ const harness = (start: string | null): {
 		},
 		move: () => {
 			moves += 1;
+		},
+		hang: () => {
+			moves += 1;
+			underway = {};
+		},
+		overlap: () => {
+			underway = {};
+		},
+		settle: () => {
+			underway = null;
 		}
 	};
 };
@@ -158,6 +176,38 @@ describe('createGenerationSync', () => {
 		await h.finish('B');
 		expect(h.refreshes()).toBe(7);
 		expect(h.rendered()).toBe('B');
+	});
+
+	it('끝나지 않은 이동 위에 겹쳐 시작된 이동은 화면이 시작을 듣지 못해도, 그 읽기는 횟수에 세지 않는다', async () => {
+		const h = harness('A');
+		// 사이드바의 다른 페이지를 눌렀고 그 이동이 끝나지 않는다
+		h.hang();
+		h.sync.built('B');
+		for (let n = 1; n <= 3; n++) {
+			expect(h.refreshes()).toBe(n);
+			// 같은 링크를 다시 눌렀다. 새 이동이 이 읽기를 버린다
+			h.overlap();
+			await h.finish('A');
+		}
+		expect(h.refreshes()).toBe(4);
+		// 장면을 골랐다. 얕은 이동이 앞 이동을 밀어내고 끝나며 이 읽기를 버린다
+		h.settle();
+		await h.finish('A');
+		expect(h.refreshes()).toBe(5);
+		await h.finish('B');
+		expect(h.refreshes()).toBe(5);
+		expect(h.rendered()).toBe('B');
+	});
+
+	it('이동 하나가 끝나지 않고 멈춰 있기만 하면 읽기는 네 번까지다(끝없이 돌지 않는다)', async () => {
+		const h = harness('A');
+		h.hang();
+		h.sync.built('B');
+		for (let n = 1; n <= 4; n++) {
+			expect(h.refreshes()).toBe(n);
+			await h.finish('A');
+		}
+		expect(h.refreshes()).toBe(4);
 	});
 
 	it('이동이 있었던 읽기가 섞여도 이동 없는 읽기는 네 번까지다', async () => {

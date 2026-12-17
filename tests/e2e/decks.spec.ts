@@ -963,7 +963,7 @@ test.describe('새 세대', () => {
 		expect(await skeletons()).toEqual([]);
 	});
 
-	test('빌드 알림으로 다시 읽는 동안 거르개에 글을 쳤다 지워도 새 세대를 안다', async ({ page }) => {
+	test('빌드 알림으로 다시 읽는 동안 거르개에 글을 쳤다 지우고 다시 쳐도 새 세대를 알고, 친 글이 남는다', async ({ page }) => {
 		test.setTimeout(150_000);
 		await page.setViewportSize(WIDE);
 		await openDecks(page, `${site.hub.url}/decks`, 'demo');
@@ -982,20 +982,86 @@ test.describe('새 세대', () => {
 		await writeFile(scene, `${await readFile(scene, 'utf8')}\n<!-- 거르는 동안 고침 -->\n`);
 
 		// 다시 읽기가 붙잡힐 때마다 거르개에 글자 하나를 쳤다가 지우고 놓아 준다. 보기 상태를 얕게 바꾸는 두 이동이 붙잡힌 다시 읽기를
-		// 버리고, 화면은 다시 읽는다. 놓아 줄 때의 주소는 읽기 전과 같다. 이동 없이 다시 읽는 횟수의 위 끝(넷)보다 많이 되풀이한다
-		const ROUNDS = 5;
+		// 버리고, 화면은 다시 읽는다. 놓아 줄 때의 주소는 읽기 전과 같다. 이동 없이 다시 읽는 횟수의 위 끝(넷)만큼 되풀이한 뒤,
+		// 다섯째에는 글자를 치기만 하고 놓아 준다. 이때의 주소는 읽기 전과 다르다
+		const ROUND_TRIPS = 4;
 		let released = 0;
-		for (let round = 1; round <= ROUNDS; round++) {
+		for (let round = 1; round <= ROUND_TRIPS; round++) {
 			await expect.poll(() => held.length, { timeout: WAIT }).toBeGreaterThan(released);
 			await filter(page).press('d');
 			await expect(page).toHaveURL(/\/decks\?q=d$/);
 			await filter(page).press('Backspace');
 			await expect(page).toHaveURL(/\/decks$/);
-			if (round === ROUNDS) holding = false;
 			while (released < held.length) held[released++]?.();
 		}
+		await expect.poll(() => held.length, { timeout: WAIT }).toBeGreaterThan(released);
+		await filter(page).press('d');
+		await expect(page).toHaveURL(/\/decks\?q=d$/);
+		holding = false;
+		while (released < held.length) held[released++]?.();
+
 		await expect(list).not.toHaveAttribute('data-generation', first, { timeout: WAIT });
+		// 다시 읽는 동안 친 글과 그 주소가 새 세대에서도 그대로다
+		await expect(page).toHaveURL(/\/decks\?q=d$/);
+		await expect(filter(page)).toHaveValue('d');
 		await expect(card(page, 'demo')).toBeVisible();
+	});
+
+	test('끝나지 않는 페이지 이동 위에서 링크를 다시 누르고 거르개를 쳐도, 다시 읽어 새 세대를 안다', async ({ page }) => {
+		test.setTimeout(150_000);
+		await page.setViewportSize(WIDE);
+		await openDecks(page, `${site.hub.url}/decks`, 'demo');
+		const list = page.getByTestId('deck-list');
+		const first = (await list.getAttribute('data-generation')) ?? '';
+		expect(first).not.toBe('');
+
+		// 장면 화면으로 가는 이동의 페이지 데이터는 시험이 끝날 때까지 붙잡아 그 이동이 끝나지 않게 한다. 덱 화면의 레이아웃 다시 읽기는
+		// 하나씩 붙잡아 둔다. 거르개를 치고 나면 붙잡지 않는다
+		const stuck: (() => void)[] = [];
+		const held: (() => void)[] = [];
+		let holding = true;
+		await page.route('**/__data.json*', async (route) => {
+			if (new URL(route.request().url()).pathname.startsWith('/scenes/')) await new Promise<void>((resolve) => stuck.push(resolve));
+			else if (holding) await new Promise<void>((resolve) => held.push(resolve));
+			await route.continue();
+		});
+		// 링크는 자판으로 누른다. 포인터를 올리면 SvelteKit 이 페이지 데이터를 미리 읽어 두고 뒤의 이동들이 그 요청 하나를 함께 써서,
+		// 새 이동이 시작됐는지를 요청의 수로 알 수 없다
+		const scenes = page.locator('[data-slot="sidebar"]').getByRole('link', { name: '장면' });
+		const leave = async (nth: number): Promise<void> => {
+			await scenes.focus();
+			await page.keyboard.press('Enter');
+			await expect.poll(() => stuck.length, { timeout: WAIT }).toBe(nth);
+			await expect(page).toHaveURL(/\/decks$/);
+		};
+		await leave(1);
+
+		const scene = join(site.root, 'scenes', 'sample-card', 'Scene.svelte');
+		await writeFile(scene, `${await readFile(scene, 'utf8')}\n<!-- 다른 화면으로 가는 동안 고침 -->\n`);
+
+		// 다시 읽기가 붙잡힐 때마다 같은 링크를 다시 누르고 놓아 준다. 앞 이동이 끝나지 않았으므로 화면은 새 이동의 시작을 듣지 못하는데,
+		// 새 이동은 붙잡힌 다시 읽기를 버린다. 넷째에는 거르개에 글자를 친다. 얕은 이동이 앞 이동들을 밀어내고 끝나며 다시 읽기를 버린다.
+		// 버려진 다시 읽기가 이동 없이 다시 읽는 횟수의 위 끝(넷)과 같다
+		const AGAIN = 3;
+		let released = 0;
+		for (let round = 1; round <= AGAIN; round++) {
+			await expect.poll(() => held.length, { timeout: WAIT }).toBeGreaterThan(released);
+			await leave(round + 1);
+			while (released < held.length) held[released++]?.();
+		}
+		await expect.poll(() => held.length, { timeout: WAIT }).toBeGreaterThan(released);
+		await filter(page).press('d');
+		await expect(page).toHaveURL(/\/decks\?q=d$/);
+		holding = false;
+		while (released < held.length) held[released++]?.();
+
+		await expect(list).not.toHaveAttribute('data-generation', first, { timeout: WAIT });
+		await expect(filter(page)).toHaveValue('d');
+		await expect(card(page, 'demo')).toBeVisible();
+		// 밀려난 이동의 페이지 데이터가 뒤늦게 와도 덱 화면에 남는다
+		for (const release of stuck) release();
+		await expect(page).toHaveURL(/\/decks\?q=d$/);
+		await expect(page.getByRole('heading', { level: 1 })).toHaveText('덱');
 	});
 
 	test('새 세대 알림을 받으면 카드의 플레이어가 새 세대의 문서로 바뀐다', async ({ page }) => {

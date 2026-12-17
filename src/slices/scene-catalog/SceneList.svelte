@@ -9,6 +9,7 @@
 	import { onDestroy, onMount, tick } from 'svelte';
 	import CircleAlertIcon from '@lucide/svelte/icons/circle-alert';
 	import { beforeNavigate, invalidateAll } from '$app/navigation';
+	import { navigating } from '$app/state';
 	import CoveredFrame from '$hub-ui/parts/CoveredFrame.svelte';
 	import BuildErrors from './BuildErrors.svelte';
 	import {
@@ -86,9 +87,10 @@
 		target.postMessage(loadMessage(seq, current, stage.generation?.themes ?? {}), location.origin);
 	});
 
-	// 이 화면이 떠 있는 동안 시작된 이동의 수. 장면을 고르는 얕은 이동도, 갔다가 되돌아오거나 고른 장면을 다시 고르는 이동도 센다.
-	// 이동이 시작되면 돌고 있던 다시 읽기의 결과가 버려진다. 앞 이동이 끝나기 전에 겹쳐 시작된 이동은 SvelteKit 이 알리지 않는데,
-	// 얕은 이동은 화면을 한 번 그리면 끝나서 사람이 화면을 다루는 간격으로는 겹치지 않는다
+	// 이 화면이 떠 있는 동안 시작을 들은 이동의 수. 장면을 고르는 얕은 이동도, 갔다가 되돌아오거나 고른 장면을 다시 고르는 이동도 센다.
+	// 이동이 시작되면 돌고 있던 다시 읽기의 결과가 버려진다. 앞 이동이 끝나기 전에 겹쳐 시작된 이동(느린 페이지 이동 중에 누른 링크나
+	// 고른 장면)은 SvelteKit 이 시작을 알리지 않는다. 그런 이동은 진행 중인 이동을 가리키는 값(navigating.complete. 이동마다 새
+	// 약속이고 끝나면 null)이 바뀐 것으로 안다
 	let moves = 0;
 	beforeNavigate(() => {
 		moves += 1;
@@ -100,6 +102,7 @@
 	const sync = createGenerationSync({
 		rendered: () => renderedGeneration(stage.generation?.id ?? null, generation),
 		moves: () => moves,
+		pending: () => navigating.complete,
 		refresh: async () => {
 			await invalidateAll();
 			await tick();
