@@ -38,6 +38,19 @@ it('셸이 다른 PRESENTATION_CONTENT·HUB_CACHE_DIR 를 물려줘도, 공유 �
 	expect(env.HUB_CARD_PLAYER_LIMIT).toBe('');
 });
 
+it('시험이 띄우는 허브는 바깥 환경의 카드 플레이어 한도를 물려받지 않는다', async () => {
+	vi.stubEnv('HUB_CARD_PLAYER_LIMIT', '2');
+	const { hubEnv } = await import('../helpers/hub.ts');
+	// 시험이 따로 주지 않으면 빈 값이라 기본값이다
+	const env = hubEnv({ content: '/content' }, { port: 4321, cacheDir: '/cache' });
+	expect(env.HUB_CARD_PLAYER_LIMIT).toBe('');
+	expect(env.PRESENTATION_CONTENT).toBe('/content');
+	expect(env.HUB_CACHE_DIR).toBe('/cache');
+	expect(env.PORT).toBe('4321');
+	// 시험이 준 값은 이긴다
+	expect(hubEnv({ content: '/content', env: { HUB_CARD_PLAYER_LIMIT: '3' } }, { port: 4321, cacheDir: '/cache' }).HUB_CARD_PLAYER_LIMIT).toBe('3');
+});
+
 it('물려받은 캐시 값이 시험이 만든 폴더가 아니면 OS 임시 폴더 아래에 새로 만든 캐시를 쓴다', async () => {
 	vi.stubEnv('PH_E2E_CACHE', '/Users/someone/Library/Caches/presentation-hub');
 	vi.stubEnv('PH_E2E_PORT', '4321');
