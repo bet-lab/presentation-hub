@@ -268,8 +268,8 @@ src/
     scene-check/
       check.model.ts · compare.decide.ts · capture-server.server.ts · render.server.ts · run.server.ts · ports.ts · index.server.ts · *.test.ts
     workspaces/
-      workspace-name.values.ts · worktree.model.ts · worktrees.server.ts · gate.server.ts · evict.decide.ts · ports.ts
-      WorkspaceBadge.svelte · index.ts · index.server.ts · *.test.ts
+      workspace-name.values.ts · worktree.model.ts · worktrees.decide.ts · worktrees.server.ts · gate.server.ts
+      evict.values.ts · evict.model.ts · evict.decide.ts · ports.ts · index.server.ts · *.test.ts   // 서버 면만. 머리줄의 이름과 메뉴는 hub-shell 이 그린다
     hub-shell/                                     // 8b
       pages.values.ts · shortcuts.values.ts · view-state.svelte.ts
       HubShell.svelte · Sidebar.svelte · Header.svelte · CommandPalette.svelte · ShortcutTable.svelte · index.ts · *.test.ts
@@ -279,8 +279,9 @@ src/
     cli/check-scenes.ts
   routes/
     decks/[id]/present/+server.ts · media/[sha]/+server.ts
-    (hub)/+layout.svelte · (hub)/decks/+page.server.ts · (hub)/decks/+page.svelte · (hub)/scenes/…   // 8b
-    w/[name]/{+layout.server.ts,+page.server.ts,scenes/…,decks/…,decks/[id]/present/+server.ts,events/+server.ts}  // 11
+    (hub)/+layout.svelte · (hub)/(live)/{+layout.server.ts,+layout.svelte,decks/…,scenes/…}   // 8b. 라이브 화면을 (live) 묶음으로 나눈 것은 11
+    (hub)/w/[name]/{+layout.server.ts,+layout.svelte,decks/…,scenes/…}   // 11. 작업 공간의 화면
+    w/[name]/{+page.server.ts,decks.json/+server.ts,decks/[id]/present/+server.ts,decks/[id]/card/+server.ts,events/+server.ts}  // 11. 화면이 아닌 주소
     test-pages/embed/{+page.server.ts,+page.svelte}     // 8a
   scenes/{title,two-column,pan-board,placeholder}/
 examples/content/
@@ -1225,21 +1226,22 @@ git add -A && git commit -m "feat: 허브 틀과 읽기 전용 /decks/ 를 짓�
 ### 작업 11: 작업 공간 보기(`workspaces`)
 
 **Files:**
-- Create: `src/slices/workspaces/{workspace-name.values.ts,worktree.model.ts,worktrees.server.ts,gate.server.ts,WorkspaceBadge.svelte,index.ts,index.server.ts}` 와 시험
-- Create: `src/routes/w/[name]/{+layout.server.ts,+page.server.ts,scenes/…,decks/…,decks/[id]/present/+server.ts,events/+server.ts}`(`/w/<이름>/` 는 그 작업 공간의 `decks/` 로 보낸다)
-- Create: `src/slices/stage-build/generation-pool.server.ts`, `src/slices/workspaces/{evict.decide.ts,ports.ts}`; Modify: `src/slices/stage-build/index.server.ts`
-- Modify: `src/apps/hub-server/compose.ts`, `src/platform/settings.server.ts`(감시 한도 `HUB_WATCH_LIMIT`, 기본 4), `src/slices/hub-shell/Header.svelte`(작업 공간 이름과 작업 공간 목록 메뉴)
+- Create: `src/slices/workspaces/{workspace-name.values.ts,worktree.model.ts,worktrees.decide.ts,worktrees.server.ts,gate.server.ts,index.server.ts}` 와 시험(서버 면만 둔다. 슬라이스 사이에는 화면 부품을 끼울 자리가 없으므로, 머리줄의 작업 공간 이름과 메뉴는 `hub-shell` 이 그린다)
+- Create: 화면은 `src/routes/(hub)/w/[name]/{+layout.server.ts,+layout.svelte,scenes/…,decks/…}`, 화면이 아닌 주소는 묶음 밖 `src/routes/w/[name]/{+page.server.ts,decks.json/+server.ts,decks/[id]/present/+server.ts,decks/[id]/card/+server.ts,events/+server.ts}`(`/w/<이름>/` 는 그 작업 공간의 `decks` 로 보낸다). 라이브 화면은 `src/routes/(hub)/(live)/` 로 옮기고, 두 묶음의 레이아웃이 저마다 제 세대를 싣고 허브 틀을 그린다
+- Create: `src/slices/stage-build/generation-pool.server.ts`, `src/slices/workspaces/{evict.values.ts,evict.model.ts,evict.decide.ts,ports.ts}`; Modify: `src/slices/stage-build/index.server.ts`
+- Modify: `src/apps/hub-server/compose.ts`, `src/platform/settings.server.ts`(감시 한도 `HUB_WATCH_LIMIT`, 기본 4), `src/slices/hub-shell/{HubShell,Header,Sidebar,CommandPalette}.svelte`·`pages.values.ts`(작업 공간 이름과 작업 공간 목록 메뉴. 페이지마다 라이브와 작업 공간의 경로 이름을 두어, 작업 공간 화면에서는 틀 안의 링크가 모두 그 작업 공간 안을 가리킨다)
 - Modify: `src/slices/scene-catalog/SceneList.svelte`, `src/slices/deck-catalog/DeckList.svelte`(작업 8b가 두 화면이 `eventsUrl` 을, `DeckList` 가 `listUrl`·`presentUrl`·`cardUrl` 을 기본값 없는 속성으로 받게 지었다. 값이 바뀌면 앞 구독을 닫고 새로 연다. 두 화면은 틀이 아는 세대 id(`generation`. 레이아웃 값에서 온다)도 받아 빌드 알림의 세대와 견준다. 작업 공간 화면은 `/w/<이름>/events`, `/w/<이름>/decks.json`, `/w/<이름>/decks/<id>/present`, `/w/<이름>/decks/<id>/card` 와 그 작업 공간의 세대 id를 넘긴다. 그러지 않으면 작업 공간 목록에서 고른 덱이 라이브 덱으로 열린다)
-- Test: `tests/integration/workspaces.test.ts`, `tests/e2e/workspaces.spec.ts`
+- Test: `tests/integration/{workspaces,generation-pool,hub-workspaces}.test.ts`, `tests/e2e/workspaces.spec.ts`, 임시 내용 리포의 도우미 `tests/helpers/content-repo.ts`
 - Modify: `tests/e2e/scene-watch.spec.ts`(작업 공간의 감시 반영 시간도 잰다. 내용 경로가 링크인 허브에서 네 동작이 화면에 따라오는 시험을 더한다), `tests/integration/scene-scan.test.ts`(파일 링크의 위치 검사), `docs/checks/watch-latency.md`. 감시에 기대는 시험은 Global Constraints 의 선행 조건을 따른다
 
 **Interfaces:**
-- 세대 핸들의 자리: `createGenerations` 가 돌려주는 핸들(메서드와 `Response` 를 가진다)은 포트로 넘길 수 없으므로 `stage-build` 안에 둔다. `stage-build` 의 `index.server.ts` 가 `createGenerationPool(o: { settings; builderJs: string; onBuild }): GenerationPool` 을 내보낸다. `GenerationPool = { start(o: { name: string; contentRoot: string }): Promise<{ ok: true } | { ok: false; message: string }>; stop(o: { name: string }): Promise<void>; current(o: { name: string }): Promise<GenerationsJson>; events(o: { name: string }): Response; file(generation: string, path: string): Promise<Response>; closeStreams(): void; close(): Promise<void> }`. `start` 는 처음 열 때 의존성을 설치하고, 작업 공간마다 1단계 `createGenerations` 를 그대로 쓴다(감시를 첫 빌드보다 먼저 건다). 이미 시작한 이름이면 바로 `ok` 다. `current` 는 1단계 `Generations.current()` 처럼 첫 빌드를 기다린 뒤 그 작업 공간의 세대를 준다. `events` 는 그 작업 공간의 빌드 알림을 1단계 `/events` 와 같은 꼴로 흘린다(작업 공간마다 `platform/notify.server.ts` 의 알림 하나). `stop` 은 그 작업 공간의 알림 스트림도 닫는다. `closeStreams` 는 모든 작업 공간의 알림 스트림을 닫고, `compose.ts` 의 `closeStreams` 가 라이브 알림과 함께 부른다(종료 신호에서 스트림부터 닫는 1단계 차례). `current` 는 시작하지 않은 이름이면 던진다. 아래 `requireWorkspace` 가 늘 먼저 연다. `events` 는 작업 공간을 열지 않는다. 시작하지 않았거나 감시 한도로 멈춘 이름이면 204를 돌려준다. 브라우저의 `EventSource` 는 끊기면 저절로 다시 붙는데, 204를 받으면 다시 붙지 않는다(HTML 표준의 SSE 재연결 규칙). 그래서 밀려난 작업 공간을 연 탭이 감시를 되살려 다른 작업 공간을 연달아 밀어내지 않는다. 그 탭은 화면을 다시 읽을 때 페이지의 load가 `requireWorkspace` 로 다시 연다. `file` 은 라이브와 모든 작업 공간이 만든 세대를 세대 id로 찾는다. 라이브는 1단계의 `createGenerations` 를 그대로 쓴다.
+- 세대 핸들의 자리: `createGenerations` 가 돌려주는 핸들(메서드와 `Response` 를 가진다)은 포트로 넘길 수 없으므로 `stage-build` 안에 둔다. `stage-build` 의 `index.server.ts` 가 `createGenerationPool(o: { settings; builderJs: string }): GenerationPool` 을 내보낸다(빌드 알림은 풀 안의 작업 공간마다의 알림으로 가므로 바깥 `onBuild` 는 받지 않는다). `GenerationPool = { start(o: { name: string; contentRoot: string }): Promise<{ ok: true } | { ok: false; message: string }>; stop(o: { name: string }): Promise<void>; current(o: { name: string }): Promise<GenerationsJson>; events(o: { name: string }): Response; closeStreams(): void; close(): Promise<void> }`. `start` 는 작업 공간마다 1단계 `createGenerations` 를 그대로 쓴다(감시를 첫 빌드보다 먼저 건다. 의존성 설치는 첫 빌드가 한다). 이미 시작한 이름이면 바로 `ok` 다. `current` 는 1단계 `Generations.current()` 처럼 첫 빌드를 기다린 뒤 그 작업 공간의 세대를 준다. `events` 는 그 작업 공간의 빌드 알림을 1단계 `/events` 와 같은 꼴로 흘린다(작업 공간마다 `platform/notify.server.ts` 의 알림 하나). `stop` 은 그 작업 공간의 알림 스트림도 닫는다. `closeStreams` 는 모든 작업 공간의 알림 스트림을 닫고, `compose.ts` 의 `closeStreams` 가 라이브 알림과 함께 부른다(종료 신호에서 스트림부터 닫는 1단계 차례). `current` 는 시작하지 않은 이름이나 기다리는 사이에 멈춘 이름이면 503을 던진다. 아래 `requireWorkspace` 가 늘 먼저 연다. `events` 는 작업 공간을 열지 않는다. 시작하지 않았거나 감시 한도로 멈춘 이름이면 204를 돌려준다. 브라우저의 `EventSource` 는 끊기면 저절로 다시 붙는데, 204를 받으면 다시 붙지 않는다(HTML 표준의 SSE 재연결 규칙). 그래서 밀려난 작업 공간을 연 탭이 감시를 되살려 다른 작업 공간을 연달아 밀어내지 않는다. 그 탭은 화면을 다시 읽을 때 페이지의 load가 `requireWorkspace` 로 다시 연다. 풀은 라이브와 같은 세대 캐시를 쓰므로, 세대 파일(`/g/<세대 id>/…`)은 라이브의 `Generations.file` 이 작업 공간의 세대까지 세대 id로 찾는다(풀에는 `file` 이 없다). 라이브는 1단계의 `createGenerations` 를 그대로 쓴다.
 - `workspaces` 의 포트(`ports.ts`, JSON만): `StartWorkspaceBuild = (o: { name: string; contentRoot: string }) => Promise<{ ok: true } | { ok: false; message: string }>`, `StopWorkspaceBuild = (o: { name: string }) => Promise<void>`. 배선이 `GenerationPool` 의 `start`·`stop` 을 넣는다.
 - Produces(`workspaces/index.server.ts`): `listWorkspaces(contentRoot: string): Promise<WorkspaceListJson>`, `WorkspaceListJson = { workspaces: { name: string; path: string; branch: string | null; openable: boolean }[] }`. `createWorkspaceGate(o: { contentRoot: string; limit: number }, ports: { start: StartWorkspaceBuild; stop: StopWorkspaceBuild }): WorkspaceGate`, `WorkspaceGate = { open(name: string): Promise<{ name: string; path: string } | null>; close(): Promise<void> }`. `open` 은 이름을 목록에서 찾아 경로로 풀고, 한도를 넘으면 가장 오래 열지 않은 것을 `evict.decide.ts` 가 골라 `stop` 한다. 오래된 차례는 `open` 마다 올리는 차례 번호로 정하고 벽시계를 읽지 않는다. 감시 한도의 결정은 `workspaces` 가, 감시와 세대는 `stage-build` 가 갖는다.
 - `workspaces/index.server.ts` 는 `requireWorkspace(gate: WorkspaceGate, name: string): Promise<{ name: string; path: string }>` 도 내보낸다. `open` 이 `null` 이면 `@sveltejs/kit` 의 `error(404)` 를 던진다. 배선에는 분기가 없으므로 404 판단은 이 함수가 한다. `.server.ts` 는 바깥 패키지를 import할 수 있으므로 규칙을 고치지 않는다.
-- 배선: `/w/[name]/` 아래의 load와 `+server.ts` 는 `events/+server.ts` 만 빼고 저마다 먼저 `requireWorkspace(gate, name)` 을 부른다. 레이아웃의 load와 페이지의 load는 함께 돌고, `+server.ts` 는 레이아웃을 거치지 않기 때문이다. `events/+server.ts` 는 작업 공간을 열지 않고 `pool.events` 만 부른다. 그다음 `scenes/` 는 1단계 `/scenes/` 의 화면 함수에 `await pool.current({ name })` 을 넘기고, `events/+server.ts` 는 `pool.events({ name })` 을 돌려준다. `decks/[id]/present/+server.ts` 는 작업 6의 `present` 에 그 작업 공간의 경로와 `pool.current({ name })` 을, `decks/` 는 `listDecks({ contentRoot: <그 작업 공간의 경로>, scenes: sceneMetasOf(await pool.current({ name })) })` 를 부른다. 작업 공간 목록은 허브 틀 머리줄의 메뉴가 `listWorkspaces` 로 보인다.
+- 배선: `/w/[name]/` 아래의 load와 `+server.ts` 는 `locals.hub` 의 작업 공간 메서드를 부른다(라우트는 `gate`·`pool` 에 닿지 않는다). 레이아웃의 load와 페이지의 load는 함께 돌고 `+server.ts` 는 레이아웃을 거치지 않으므로, `compose.ts` 의 메서드는 `events` 만 빼고 저마다 먼저 `requireWorkspace(gate, name)` 을 부른다. 그 뒤로 메서드는 둘로 갈린다. 문만 여는 것은 `/w/<이름>` 의 307(`workspaceHome`, 문이 돌려준 이름만 준다)과 덱 목록 화면의 페이지 load(`workspaceDeckScreen`, 카드 플레이어의 한도만 준다)다. 나머지는 문이 돌려준 이름으로 `pool.current({ name })` 을 이어 첫 빌드를 기다린다. 레이아웃의 load(`workspaceShell`, 이름과 세대 요약), `scenes/` 의 페이지 load(`workspaceStage`, 1단계 `/scenes/` 의 화면 함수에 그 세대를 넘긴다), `decks.json/+server.ts`(`workspaceDecks`, `listDecks({ contentRoot: <그 작업 공간의 경로>, scenes: sceneMetasOf(<그 세대>) })`), `decks/[id]/present/+server.ts` 와 `decks/[id]/card/+server.ts`(`workspacePresent`·`workspaceCard`, 발표 문서와 카드 문서에 그 작업 공간의 경로와 세대를 넘긴다)다. 이쪽은 감시를 시작하지 않았거나 기다리는 사이 멈춘 작업 공간이면 `pool.current` 가 503 을 던진다. 덱 목록 화면의 목록은 페이지 load가 아니라 화면이 `decks.json` 에서 따로 받는다. `events/+server.ts` 는 작업 공간을 열지 않고 `pool.events({ name })` 만 돌려준다. 작업 공간 목록은 허브 틀 머리줄의 메뉴가 `listWorkspaces` 로 보인다.
 - Produces: `/w/<이름>/…` 화면은 머리줄에 작업 공간 이름을 보인다. 라이브 화면에는 보이지 않는다.
+- 한계: 매체(`/media/<sha256>`)는 작업 공간 화면에서도 라이브 내용 뿌리만 읽는다. 플레이어가 매체 주소를 늘 출처 뿌리의 `/media/<sha256>` 로 짓고 이 단계에서 플레이어를 고치지 않으므로, 워크트리에만 넣은 매체는 작업 공간 화면에서 404다. 모든 워크트리가 함께 쓰는 기기의 미디어 폴더는 3단계의 일이다.
 - Produces: 감시가 멈춘 작업 공간의 탭은 그 사실과 다시 읽으면 감시가 이어진다는 것을 화면에 알린다. 화면은 응답 코드를 볼 수 없다(`EventSource` 가 알려 주지 않는다). `SceneList`·`DeckList` 는 구독의 `error` 사건에서 `readyState` 가 `CLOSED` 이면 구독이 끝난 것으로 보고 알린다(204를 받으면 브라우저가 다시 붙지 않고 닫는다). `CONNECTING` 이면 다시 붙는 중이므로 알리지 않는다. `CLOSED` 는 204가 아닌 실패 응답에서도 오므로, 문구는 알림이 끊겼다는 것과 다시 읽으면 이어진다는 것을 말하고 감시 한도 때문이라고 단정하지 않는다. 문구는 이 작업이 정하고, Step 4의 PoC에서 소유자가 본다.
 
 - [ ] **Step 1: 실패하는 시험을 쓴다**
@@ -1250,22 +1252,22 @@ it('git worktree list 로 찾은 워크트리가 목록에 나오고 라이브�
 it('브랜치 이름에 / 가 든 워크트리도 폴더 이름으로 연다', …)
 it('폴더 이름이 소문자·숫자·하이픈 꼴이 아니면 openable 이 false 이고 /w/ 로 열리지 않는다', …)
 it('다섯째 작업 공간을 열면 가장 오래 열지 않은 것의 감시만 멈춘다', …)   // 같은 밀리초에 연달아 열어도 여는 차례로 고른다
-// tests/integration/scene-scan.test.ts 에 더한다(시험 감사)
-it('장면 폴더 안의 파일 링크는 목록에 들고, 장면 폴더 밖을 가리키는 파일 링크는 들지 않는다', …)
 it('열어 둔 사이에 지워진 워크트리는 null 로 답하고 감시를 걷는다', …)
 it('목록에 없는 이름, .. 이나 % 로 감싼 / 가 든 이름은 어느 폴더로도 풀리지 않는다', …)
 it('장면·테마·잠금 파일이 라이브와 같은 작업 공간은 라이브의 세대를 그대로 쓴다', …)
+// tests/integration/scene-scan.test.ts 에 더한다(시험 감사)
+it('장면 폴더 안의 파일 링크는 목록에 들고, 장면 폴더 밖을 가리키는 파일 링크는 들지 않는다', …)
 // tests/e2e/workspaces.spec.ts
 test('머리줄의 작업 공간 메뉴에 워크트리가 나오고, 고르면 /w/<이름>/ 이 그 작업 공간의 덱 목록으로 열린다', …)
 test('/w/<이름>/scenes/ 가 열리고 머리줄에 작업 공간 이름이 있다', …)
 test('워크트리의 장면을 고치면 그 화면이 따라오고 라이브의 화면은 그대로다', …)   // 작업 공간의 /scenes/ 는 /w/<이름>/events 를 구독한다
 test('작업 공간을 바꿔 열면 앞 작업 공간의 알림 구독이 닫힌다', …)
 test('작업 공간 다섯을 탭 다섯에 열어 두면 첫째의 감시가 멈추고, 그 탭의 알림 재연결이 204 를 받아 감시를 되살리지 않으며, 그 탭에 감시가 멈췄다는 알림이 보인다', …)   // HUB_WATCH_LIMIT 4. 다섯째 탭을 열기 전에, 첫째 탭에서 그 작업 공간의 events 주소로 가는 204 응답을 기다리는 waitForResponse 를 걸어 둔다(연 뒤에 걸면 놓친다). 서버가 retry: 를 보내지 않아 브라우저 기본 간격만큼 걸리므로 이 시험의 시간 한도를 그만큼 둔다
-// tests/e2e/scene-watch.spec.ts 에 더한다(시험 감사)
-test('내용 경로가 링크인 허브에서 더하기·고치기·이름 바꾸기·지우기가 화면에 따라온다', …)
 test('/w/<이름>/decks/demo/present 가 그 작업 공간의 덱으로 열린다', …)
 test('작업 공간의 덱 목록에서 덱을 고르면 새 창이 그 워크트리의 덱을 연다', …)
 test('작업 공간의 덱 목록에서 카드의 그림이 라이브의 덱이 아니라 그 워크트리의 덱을 그린다', …)   // 라이브와 워크트리에 id 가 같고 첫 정지 자리가 다른 덱을 둔다. 작업 8b가 고른 카드 그림의 길을 따른다
+// tests/e2e/scene-watch.spec.ts 에 더한다(시험 감사)
+test('내용 경로가 링크인 허브에서 더하기·고치기·이름 바꾸기·지우기가 화면에 따라온다', …)
 ```
 
 - [ ] **Step 2: 시험이 실패하는지 본다**
