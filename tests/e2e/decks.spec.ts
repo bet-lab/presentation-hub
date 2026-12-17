@@ -1,6 +1,6 @@
 import { mkdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
-import { expect, test, type Frame, type FrameLocator, type Locator, type Page } from '@playwright/test';
+import { expect, test, type Frame, type FrameLocator, type Locator, type Page, type Request } from '@playwright/test';
 import { copyExampleContent } from '../helpers/build.ts';
 import { startHub, type Hub } from '../helpers/hub.ts';
 
@@ -1015,13 +1015,14 @@ test.describe('새 세대', () => {
 		const first = (await list.getAttribute('data-generation')) ?? '';
 		expect(first).not.toBe('');
 
-		// 장면 화면으로 가는 이동의 페이지 데이터는 시험이 끝날 때까지 붙잡아 그 이동이 끝나지 않게 한다. 덱 화면의 레이아웃 다시 읽기는
+		// 장면 화면으로 가는 이동의 페이지 데이터는 맨 끝에 놓아 줄 때까지 붙잡아 그 이동이 끝나지 않게 한다. 덱 화면의 레이아웃 다시 읽기는
 		// 하나씩 붙잡아 둔다. 거르개를 치고 나면 붙잡지 않는다
-		const stuck: (() => void)[] = [];
+		const stuck: { request: Request; release(): void }[] = [];
 		const held: (() => void)[] = [];
 		let holding = true;
 		await page.route('**/__data.json*', async (route) => {
-			if (new URL(route.request().url()).pathname.startsWith('/scenes/')) await new Promise<void>((resolve) => stuck.push(resolve));
+			const request = route.request();
+			if (new URL(request.url()).pathname.startsWith('/scenes/')) await new Promise<void>((release) => stuck.push({ request, release }));
 			else if (holding) await new Promise<void>((resolve) => held.push(resolve));
 			await route.continue();
 		});
@@ -1058,8 +1059,10 @@ test.describe('새 세대', () => {
 		await expect(list).not.toHaveAttribute('data-generation', first, { timeout: WAIT });
 		await expect(filter(page)).toHaveValue('d');
 		await expect(card(page, 'demo')).toBeVisible();
-		// 밀려난 이동의 페이지 데이터가 뒤늦게 와도 덱 화면에 남는다
-		for (const release of stuck) release();
+		// 밀려난 이동들의 페이지 데이터를 놓아 주고 브라우저가 그 응답을 끝까지 받기를 기다린다. 다 받은 뒤에도 덱 화면이다
+		const late = stuck.map(async ({ request }) => (await request.response())?.finished());
+		for (const { release } of stuck) release();
+		expect(await Promise.all(late)).toEqual(stuck.map(() => null));
 		await expect(page).toHaveURL(/\/decks\?q=d$/);
 		await expect(page.getByRole('heading', { level: 1 })).toHaveText('덱');
 	});
