@@ -32,7 +32,7 @@ const liveItem = (page: Page): Locator => menu(page).getByTestId('workspace-menu
 const workspaceItem = (page: Page, name: string): Locator => menu(page).locator(`[data-testid="workspace-menu-item"][data-workspace-name="${name}"]`);
 
 /** 감시가 멈췄다는 알림의 문장 */
-const STOPPED = '변경 알림이 끊겼습니다. 다시 읽으면 이어집니다.';
+const STOPPED = '파일을 고쳐도 이 화면이 따라오지 않습니다. 다시 읽으면 다시 따라옵니다.';
 const stoppedNotice = (page: Page): Locator => page.locator('[data-sonner-toast]').filter({ hasText: STOPPED });
 
 /** 머리줄의 작업 공간 메뉴를 열고, 열 때 받은 목록의 응답을 기다린다 */
