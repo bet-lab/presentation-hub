@@ -505,6 +505,33 @@ test('작업 공간을 바꾸면 명령 팔레트에 앞 작업 공간의 덱이
 	}
 });
 
+test('명령 팔레트를 연 채 뒤로 가기로 다른 작업 공간에 가면 그 작업 공간의 덱을 받아 보인다', async ({ page }) => {
+	await page.setViewportSize(WIDE);
+	const draftOnly = palette(page).getByRole('option', { name: /palette-draft/ });
+	const demo = palette(page).getByRole('option', { name: /작은 규칙이 만드는 무늬/ });
+	await putDeck(site.draft, 'palette-draft', deckJson({ id: 'palette-draft', title: '초안에만 있는 덱' }));
+	try {
+		await open(page, `${site.hub.url}/w/other/scenes`);
+		await addLink(page, '/w/draft/scenes');
+		await page.getByTestId('switch-workspace').click();
+		await expect(workspaceName(page)).toHaveText('draft');
+		await page.keyboard.press('Control+k');
+		await expect(palette(page)).toBeVisible();
+		await expect(draftOnly).toBeVisible();
+
+		// 팔레트를 연 채 뒤로 간다
+		const asked = page.waitForRequest((request) => new URL(request.url()).pathname === '/w/other/decks.json');
+		await page.goBack();
+		await expect(workspaceName(page)).toHaveText('other');
+		await asked;
+		await expect(palette(page)).toBeVisible();
+		await expect(demo).toBeVisible();
+		await expect(draftOnly).toHaveCount(0);
+	} finally {
+		await rm(join(site.draft, 'decks', 'palette-draft'), { recursive: true, force: true });
+	}
+});
+
 test('같은 작업 공간의 세대가 바뀌어 화면을 다시 읽어도 열린 명령 팔레트의 덱 목록은 그대로다', async ({ page }) => {
 	await page.setViewportSize(WIDE);
 	const scene = join(site.edit, 'scenes', 'sample-card', 'Scene.svelte');
