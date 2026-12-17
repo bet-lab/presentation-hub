@@ -47,20 +47,42 @@ function rawGet(base: string, path: string): Promise<{ status: number; location:
 	});
 }
 
-/** EventSource 를 감싸 만든 것을 창에 모은다. 페이지를 열기 전에 건다 */
+/** EventSource 를 감싸 만든 것과, 그것마다 받은 빌드 알림의 수를 창에 모은다. 페이지를 열기 전에 건다 */
 async function recordEventSources(page: Page): Promise<void> {
 	await page.addInitScript(() => {
 		const made: EventSource[] = [];
+		const builds: number[] = [];
 		const Original = window.EventSource;
 		class Recorded extends Original {
 			constructor(url: string | URL, init?: EventSourceInit) {
 				super(url, init);
-				made.push(this);
+				const index = made.push(this) - 1;
+				builds[index] = 0;
+				this.addEventListener('build', () => {
+					builds[index] = (builds[index] ?? 0) + 1;
+				});
 			}
 		}
-		Object.assign(window, { EventSource: Recorded, __eventSources: made });
+		Object.assign(window, { EventSource: Recorded, __eventSources: made, __eventBuilds: builds });
 	});
 }
+
+/** 만든 EventSource 마다 받은 빌드 알림의 수 */
+const eventBuilds = (page: Page): Promise<number[]> =>
+	page.evaluate(() => {
+		const builds: unknown = Reflect.get(window, '__eventBuilds');
+		return Array.isArray(builds) ? builds.map(Number) : [];
+	});
+
+/** 본문에 같은 출처의 링크를 하나 넣는다. 누르면 SvelteKit 이 받아 문서를 다시 읽지 않는 이동으로 처리한다 */
+const addLink = (page: Page, href: string): Promise<void> =>
+	page.evaluate((target) => {
+		const link = document.createElement('a');
+		link.href = target;
+		link.textContent = target;
+		link.dataset.testid = 'switch-workspace';
+		document.querySelector('main')?.append(link);
+	}, href);
 
 /** 만든 EventSource 마다 주소의 경로와 readyState(0 연결 중, 1 열림, 2 닫힘) */
 const eventSources = (page: Page): Promise<{ path: string; state: number }[]> =>
@@ -81,6 +103,9 @@ test.beforeAll(async () => {
 		const draft = await repo.addWorktree('draft', 'draft');
 		await repo.addWorktree('other', 'other');
 		const edit = await repo.addWorktree('edit', 'edit');
+		// 워크트리 broken 은 장면 하나의 문법이 깨져 빌드가 거절된다
+		const broken = await repo.addWorktree('broken', 'broken');
+		await writeFile(join(broken, 'scenes', 'sample-card', 'Scene.svelte'), '<p>깨짐</p>\n</div>\n');
 		// 워크트리 draft 의 demo 는 첫 구간의 제목만 다르다. 장면이 같아 세대는 라이브와 같다
 		const demo: unknown = JSON.parse(await readFile(join(draft, 'decks', 'demo', 'deck.json'), 'utf8'));
 		const segments: unknown = Reflect.get(Object(demo), 'segments');
@@ -181,6 +206,44 @@ test('작업 공간을 바꿔 열면 앞 작업 공간의 알림 구독이 닫�
 			{ path: '/w/draft/events', state: 2 },
 			{ path: '/w/other/events', state: 1 }
 		]);
+});
+
+test('장면 화면에서 작업 공간을 바꿔 열면 앞 작업 공간의 빌드 알림이 새 화면에 남지 않고 앞 구독이 닫힌다', async ({ page }) => {
+	await page.setViewportSize(WIDE);
+	await recordEventSources(page);
+	await open(page, `${site.hub.url}/w/broken/scenes`);
+	await expect(page.getByTestId('build-error')).toBeVisible({ timeout: WAIT });
+	// 앞 작업 공간의 구독이 열려 거절된 빌드의 알림을 받았다
+	await expect.poll(() => eventSources(page)).toEqual([{ path: '/w/broken/events', state: 1 }]);
+	await expect.poll(() => eventBuilds(page)).toEqual([1]);
+	await page.evaluate(() => Reflect.set(window, '__sameDocument', true));
+
+	// 다음 작업 공간의 알림 연결을 붙잡아 둔다. 그 작업 공간의 첫 알림이 오기 전의 화면을 본다
+	let release = (): void => {};
+	const held = new Promise<void>((resolve) => {
+		release = resolve;
+	});
+	const asked = page.waitForRequest((request) => new URL(request.url()).pathname === '/w/other/events');
+	await page.route('**/w/other/events', async (route) => {
+		await held;
+		await route.continue();
+	});
+	await addLink(page, '/w/other/scenes');
+	await page.getByTestId('switch-workspace').click();
+	await expect(workspaceName(page)).toHaveText('other');
+	await asked;
+	await expect(page.getByTestId('build-error')).toHaveCount(0);
+	expect(await page.evaluate(() => Reflect.get(window, '__sameDocument'))).toBe(true);
+
+	release();
+	await expect
+		.poll(() => eventSources(page))
+		.toEqual([
+			{ path: '/w/broken/events', state: 2 },
+			{ path: '/w/other/events', state: 1 }
+		]);
+	await expect(sceneItem(page, 'sample-card')).toBeVisible({ timeout: WAIT });
+	await expect(page.getByTestId('build-error')).toHaveCount(0);
 });
 
 test('작업 공간을 바꿔 열면 새 목록을 받기 전에도 앞 작업 공간의 덱이 남지 않는다', async ({ page }) => {
