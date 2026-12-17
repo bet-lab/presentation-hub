@@ -289,6 +289,25 @@ test('사이드바의 단추에서 ⌘B 로 접고 펴도 초점은 같은 일�
 	}
 });
 
+test('장면 화면의 무대를 누른 뒤에도 틀의 단축키가 듣는다', async ({ browser, baseURL }) => {
+	const context = await browser.newContext({ baseURL, viewport: WIDE });
+	try {
+		const page = await context.newPage();
+		await open(page, '/scenes');
+		const stage = page.getByTestId('scene-player');
+		await expect(stage).toHaveAttribute('data-mounted', 'pan-board');
+		const box = await stage.boundingBox();
+		if (box === null) throw new Error('무대의 자리를 읽지 못했다');
+		await page.mouse.click(box.x + box.width / 2, box.y + box.height / 2);
+		// 누른 자리의 초점은 허브 문서에 남는다(플레이어 문서로 들어가지 않는다)
+		expect(await page.evaluate(() => document.activeElement?.tagName ?? null)).not.toBe('IFRAME');
+		await page.keyboard.press('Shift+Slash');
+		await expect(table(page)).toBeVisible();
+	} finally {
+		await context.close();
+	}
+});
+
 test('⌘K·Ctrl+K 로 명령 팔레트를 열어 페이지와 덱으로 간다', async ({ browser, baseURL }) => {
 	const context = await browser.newContext({ baseURL, viewport: WIDE });
 	try {

@@ -1,6 +1,7 @@
 <!--
 	장면 화면. 허브 틀의 본문 자리에 왼쪽 장면 목록과 오른쪽 무대를 둔다. 무대를 담는 칸의 바탕은 캔버스(--canvas)이고, 무대는 16:9 로
-	그 칸에 맞게 커지되 넘치지 않는다. 좁은 화면에서는 목록 아래에 무대를 쌓는다.
+	그 칸에 맞게 커지되 넘치지 않는다. 좁은 화면에서는 목록 아래에 무대를 쌓는다. 무대는 덮개를 얹은 iframe 이라, 무대를 눌러도 초점이
+	플레이어 문서로 들어가지 않는다. 이 화면은 플레이어에 키를 넘기지 않는다.
 	고른 장면은 주소의 보기 상태(?scene=)에 있고, 화면은 따로 들고 있지 않는다. 고르면 얕게 바꿔 load 를 다시 돌리지 않는다.
 	주소의 장면이 없거나 목록에 없으면 첫 장면을 고른 것으로 본다.
 -->
@@ -8,6 +9,7 @@
 	import { onDestroy, onMount, tick } from 'svelte';
 	import CircleAlertIcon from '@lucide/svelte/icons/circle-alert';
 	import { invalidateAll } from '$app/navigation';
+	import CoveredFrame from '$hub-ui/parts/CoveredFrame.svelte';
 	import BuildErrors from './BuildErrors.svelte';
 	import {
 		buildErrors,
@@ -181,17 +183,16 @@
 
 		<!-- 넓은 화면에서는 이 칸의 크기에 맞춰 무대의 폭을 정한다(칸에 16:9 로 들어가는 가장 큰 폭) -->
 		<div class="flex min-h-0 flex-1 items-start justify-center p-page md:items-center md:[container-type:size]">
-			<div class="aspect-video w-full bg-canvas ring-1 ring-stage-line md:w-[min(100cqw,_100cqh_*_16_/_9)]">
-				<iframe
-					bind:this={frame}
-					title="장면"
-					src={playerSrc}
-					class="block size-full border-0"
-					data-testid="scene-player"
-					data-mounted={mounted ?? undefined}
-					onload={notePlayerDocument}
-				></iframe>
-			</div>
+			<!-- 무대는 덮개를 얹은 iframe 이다. 무대를 눌러도 초점이 플레이어 문서로 들어가지 않아 틀의 단축키가 계속 듣는다 -->
+			<CoveredFrame
+				bind:frame
+				src={playerSrc}
+				title="장면"
+				label="장면 무대"
+				class="aspect-video w-full bg-canvas ring-1 ring-stage-line md:w-[min(100cqw,_100cqh_*_16_/_9)]"
+				frameData={{ 'data-testid': 'scene-player', 'data-mounted': mounted ?? undefined }}
+				onload={notePlayerDocument}
+			/>
 		</div>
 	</section>
 </div>
