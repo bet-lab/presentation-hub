@@ -433,9 +433,10 @@ async function measure(page: Page, at: Measured, newId: () => string): Promise<L
 			`(${RENAMED})(${JSON.stringify([id, moved])})`,
 			null
 		);
-		const scenes = await page.getByTestId('scene-item').count();
+		// 시험용 장면은 세지 않는다. 같은 묶음의 앞 시험이 더해 둔 것도 목록에 남아 있다
+		const scenes = await page.locator('[data-testid="scene-item"]:not([data-scene-id^="hub-test-"])').count();
 		const deleteMs = await timed(page, () => removeOwn(at.root, moved), `(${NO_ITEM})(${JSON.stringify(moved)})`, null);
-		return { addMs, editMs, renameMs, deleteMs, scenes: scenes - 1, measuredAt: new Date().toISOString() };
+		return { addMs, editMs, renameMs, deleteMs, scenes, measuredAt: new Date().toISOString() };
 	} finally {
 		// 앞의 지우기가 실패해도 뒤의 것을 지운다
 		try {
