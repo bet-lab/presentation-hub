@@ -653,6 +653,53 @@ describe('작업 공간을 여는 문', () => {
 		expect(calls.slice(2)).toEqual(['stop two']);
 	});
 
+	it('다른 감시를 멈추느라 기다린 사이에 여는 폴더가 다른 체크아웃으로 가는 링크로 바뀌거나 다시 만들어지면 감시를 시작하지 않는다', async () => {
+		const content = await repo();
+		const one = await content.addWorktree('one', 'one');
+		const two = await content.addWorktree('two', 'two');
+		await content.addWorktree('three', 'three');
+		const elsewhere = await repo();
+		// 멈추는 동안 시험의 일을 끼우는 가짜 포트. 실제 빌더는 멈추는 데 몇 초가 걸릴 수 있다
+		const calls: string[] = [];
+		let whileStopping: (() => Promise<void>) | null = null;
+		const opening = gate(
+			content.root,
+			{
+				start: async ({ name }) => {
+					calls.push(`start ${name}`);
+					return { ok: true };
+				},
+				stop: async ({ name }) => {
+					calls.push(`stop ${name}`);
+					const work = whileStopping;
+					whileStopping = null;
+					await work?.();
+				}
+			},
+			1
+		);
+		expect((await opening.open('one'))?.name).toBe('one');
+
+		// one 을 멈추는 사이 two 의 폴더가 다른 리포의 체크아웃으로 가는 링크가 된다
+		whileStopping = async () => {
+			await rm(two, { recursive: true, force: true });
+			await symlink(elsewhere.root, two);
+		};
+		expect(await opening.open('two')).toBeNull();
+		expect(calls).toEqual(['start one', 'stop one']);
+
+		// three 를 열어 두고, 그것을 멈추는 사이 one 을 지우고 같은 경로에 다시 만든다
+		expect((await opening.open('three'))?.name).toBe('three');
+		whileStopping = async () => {
+			await content.git('worktree', 'remove', '--force', one);
+			await content.git('worktree', 'add', one, 'one');
+		};
+		expect(await opening.open('one')).toBeNull();
+		expect(calls).toEqual(['start one', 'stop one', 'start three', 'stop three']);
+		// 다음 요청은 목록을 새로 읽어 다시 만든 폴더를 연다
+		expect(await opening.open('one')).toEqual({ name: 'one', path: one });
+	});
+
 	it('닫은 문은 열지 않고, 닫기 전에 줄 서 있던 열기도 닫힌 뒤에 감시를 시작하지 않는다', async () => {
 		const content = await repo();
 		for (const name of ['one', 'two']) await content.addWorktree(name, name);

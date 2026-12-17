@@ -24,7 +24,8 @@ export type WorkspaceGate = {
 	 * 이름의 꼴이 틀리거나, 목록에 열 수 있는 항목으로 없거나, 목록을 읽지 못했거나, 감시 빌드를 시작하지 못하거나, 문이 닫혔으면 null 이다.
 	 * 멈추지 못한 감시로 자리가 찼거나 그 이름의 앞 감시를 멈추지 못했으면(다시 멈춰 봐도) 다른 감시를 밀어내지 않고 null 이다.
 	 * 열려 있던 이름이 목록에서 사라졌거나, 목록을 읽은 뒤 그 폴더가 사라졌거나 링크로 바뀌었으면 그 감시를 멈춘다. 목록을 읽지 못했을
-	 * 때와, 목록을 읽은 뒤 그 폴더를 권한 등으로 다시 읽지 못했을 때는 어느 감시도 건드리지 않는다
+	 * 때와, 목록을 읽은 뒤 그 폴더를 권한 등으로 다시 읽지 못했을 때는 어느 감시도 건드리지 않는다.
+	 * 새 감시는 시작 바로 앞에서 그 폴더를 한 번 더 보고, 처음 본 것과 다르면 시작하지 않고 null 이다
 	 */
 	open(name: string): Promise<{ name: string; path: string } | null>;
 	/** 문을 닫고 연 작업 공간의 감시를 모두 멈춘다. 멈추지 못했던 감시도 다시 멈춘다 */
@@ -150,6 +151,12 @@ export function createWorkspaceGate(
 		}
 		// 밀어낸 뒤에 시작이 실패하면 밀린 것은 헛되이 멈춘 것이다. 시작 전에 밀어내야 한도를 넘지 않으므로 이 차례를 둔다
 		if (closed) return null;
+		// 감시를 멈추느라 기다린 사이(빌더가 끝나기까지 몇 초가 걸릴 수 있다)에 그 폴더가 바뀌었을 수 있다. 시작 바로 앞에서 다시 보고,
+		// 처음 본 것과 다르면(사라졌다, 링크로 바뀌었다, 다시 만들어졌다, 읽지 못했다) 이번 요청은 열지 않는다. 다음 요청이 목록을 새로 읽는다
+		if ((await lookAt(path)) !== look) {
+			console.error(`작업 공간 ${name.text} 의 폴더가 여는 사이에 바뀌어 열지 않는다`);
+			return null;
+		}
 		const started = await ports.start({ name: name.text, contentRoot: path });
 		if (!started.ok) {
 			console.error(`작업 공간 ${name.text} 의 감시 빌드를 시작하지 못했다: ${started.message}`);
