@@ -95,7 +95,7 @@ TypeScript는 6.x 버전에 고정한다. SvelteKit 3.5는 TypeScript 6 또는 7
 | `hub check` | 반영의 검사를 미리 실행해 결과를 보인다. 라이브는 바꾸지 않는다 |
 | `hub scenes`, `hub themes` | 쓸 수 있는 장면과 테마를 JSON으로 낸다 |
 | `hub deck new <덱 id>` | 작업 사본에 빈 덱을 만든다 |
-| `hub shot <덱 id> [정지 지점]` | 정지 지점의 기준 화면을 그림 파일로 낸다(5단계) |
+| `hub shot <덱 id> [정지 자리]` | 정지 자리의 기준 화면을 그림 파일로 낸다(5단계) |
 
 `hub check`와 `hub shot`은 `hub land`처럼 남은 변경을 먼저 저장하고 그 커밋을 대상으로 하며, 결과에 커밋 id를 함께 낸다. `hub deck new`는 작업 사본 안에서만 실행되고 명령이 직접 파일을 만든다. 서버는 작업 사본에 파일을 쓰지 않는다.
 
