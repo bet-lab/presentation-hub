@@ -1249,7 +1249,7 @@ git add -A && git commit -m "feat: 허브 틀과 읽기 전용 /decks/ 를 짓�
 - 한계: 매체(`/media/<sha256>`)는 작업 공간 화면에서도 라이브 내용 뿌리만 읽는다. 플레이어가 매체 주소를 늘 출처 뿌리의 `/media/<sha256>` 로 짓고 이 단계에서 플레이어를 고치지 않으므로, 워크트리에만 넣은 매체는 작업 공간 화면에서 404다. 모든 워크트리가 함께 쓰는 기기의 미디어 폴더는 3단계의 일이다.
 - Produces: 감시가 멈춘 작업 공간의 탭은 그 사실과 다시 읽으면 감시가 이어진다는 것을 화면에 알린다. 화면은 응답 코드를 볼 수 없다(`EventSource` 가 알려 주지 않는다). `SceneList`·`DeckList` 는 구독의 `error` 사건에서 `readyState` 가 `CLOSED` 이면 구독이 끝난 것으로 보고 알린다(204를 받으면 브라우저가 다시 붙지 않고 닫는다). `CONNECTING` 이면 다시 붙는 중이므로 알리지 않는다. `CLOSED` 는 204가 아닌 실패 응답에서도 오므로, 문구는 보는 사람에게 생기는 일(파일을 고쳐도 화면이 따라오지 않는다, 다시 읽으면 다시 따라온다)을 말하고 감시 한도 때문이라고 단정하지 않는다. 문구는 Step 4의 PoC에서 소유자가 골랐다(위 「PoC에서 고른 것」).
 
-- [ ] **Step 1: 실패하는 시험을 쓴다**
+- [x] **Step 1: 실패하는 시험을 쓴다**
 
 ```ts
 // tests/integration/workspaces.test.ts — 예제 내용을 복사해 git init 한 임시 내용 리포
@@ -1275,25 +1275,25 @@ test('작업 공간의 덱 목록에서 카드의 그림이 라이브의 덱이 
 test('내용 경로가 링크인 허브에서 더하기·고치기·이름 바꾸기·지우기가 화면에 따라온다', …)
 ```
 
-- [ ] **Step 2: 시험이 실패하는지 본다**
+- [x] **Step 2: 시험이 실패하는지 본다**
 
 Run: `pnpm build && pnpm test:integration workspaces scene-scan`
 Expected: FAIL(`workspaces`). `scene-scan` 의 파일 링크 시험은 지금 동작을 굳히는 시험이라 고치지 않은 코드에서 통과한다. `scan.server.ts` 의 `isInside` 검사를 뺀 상태에서 실패하는 것으로 그 시험이 거르는지 본다
 
-- [ ] **Step 3: 짓는다**
+- [x] **Step 3: 짓는다**
 
 이름은 `workspace-name.values.ts` 가 꼴을 지키고, 주소의 이름은 목록에 있는 이름일 때만 경로로 푼다. 실제 경로가 내용 리포의 워크트리 목록 밖으로 풀리면 거절한다.
 
-- [ ] **Step 4: PoC를 보이고 감시 반영을 잰다**
+- [x] **Step 4: PoC를 보이고 감시 반영을 잰다**
 
 작업 공간 이름이 보이는 머리줄을 「화면 작업의 PoC」대로 보인다. 발표용 Mac에서 실제 내용 리포의 워크트리로 라이브와 작업 공간 하나의 감시 반영(네 경우, 3회 중앙값)을 재어 `docs/checks/watch-latency.md` 를 고친다. 2초를 넘는 값이 있으면 머지하지 않고 원인을 찾는다.
 
-- [ ] **Step 5: 통과하는지 본다**
+- [x] **Step 5: 통과하는지 본다**
 
 Run: `pnpm check && pnpm lint && pnpm test:unit && pnpm build && pnpm test:integration && pnpm test:e2e --project=chrome --project=webkit --grep-invert @observe`
 Expected: PASS
 
-- [ ] **Step 6: 커밋한다**
+- [x] **Step 6: 커밋한다**
 
 ```bash
 git add -A && git commit -m "feat: 워크트리를 작업 공간으로 읽기 전용으로 여는 workspaces 를 더한다"
@@ -1311,11 +1311,11 @@ git add -A && git commit -m "feat: 워크트리를 작업 공간으로 읽기 �
 
 각 PR은 그 PR이 바꾼 현재 상태를 같은 PR에서 Handbook에 맞춘다(`AGENTS.md`). 이 작업은 마지막 PR에서 남은 것을 맞추고 단계를 닫는다.
 
-- [ ] **Step 1: 스킬을 맞춘다**
+- [x] **Step 1: 스킬을 맞춘다**
 
 스킬은 그것을 바꾼 PR이 함께 고쳤다(작업 1·3·6은 `authoring-decks`, 작업 2·4a·9는 `authoring-scenes`). 이 작업은 두 스킬이 지금 구현과 맞는지 다시 읽고, 전환 종류와 2단계에 교차로 그리는 것처럼 여러 작업에 걸친 줄을 맞춘다. 스킬에는 git 명령과 기기 경로를 적지 않는다.
 
-- [ ] **Step 2: Handbook과 로드맵을 맞춘다**
+- [x] **Step 2: Handbook과 로드맵을 맞춘다**
 
 | 파일 | 고칠 곳 |
 |---|---|
@@ -1329,12 +1329,12 @@ git add -A && git commit -m "feat: 워크트리를 작업 공간으로 읽기 �
 | 로드맵 | 진행 기록의 2단계 줄, 2단계 절의 세부 계획 문장 |
 | 허브 화면 계획 | P1의 결정. 10절 표의 실행 자리 칸에서 shadcn 연기 시험(설치·`svelte-check`·빌드는 `check`, 대화창은 e2e 잡)과 장면 CSS(정적 규칙은 `check`, 그려 보기는 `e2e-chrome`) |
 
-- [ ] **Step 3: 관문 전체를 돌린다**
+- [x] **Step 3: 관문 전체를 돌린다**
 
 Run: `pnpm check && pnpm lint && pnpm test:unit && pnpm build && pnpm test:integration && pnpm test:e2e --project=chrome --project=webkit --grep-invert @observe && pnpm check:scenes`
 Expected: 모두 통과
 
-- [ ] **Step 4: 커밋한다**
+- [x] **Step 4: 커밋한다**
 
 ```bash
 git add -A && git commit -m "docs: 2단계가 바꾼 현재 상태를 스킬과 Handbook, 로드맵에 맞춘다"
