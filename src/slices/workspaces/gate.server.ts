@@ -16,7 +16,9 @@ import { InvalidValue, WorkspaceName } from './workspace-name.values.ts';
 // 벽시계는 읽지 않는다. open 은 한 번에 하나만 돌아, 동시에 온 요청이 같은 것을 두 번 밀어내거나 한도를 넘기지 않는다.
 // 멈추기가 던져 멈췄는지 모르는 감시도 자리를 차지한다. 새 감시를 시작하기 전에 그것을 다시 멈춰 보고, 그래도 자리가 없거나 여는
 // 이름의 앞 감시가 그런 것이면 새로 열지 않고 null 로 답한다. 그래서 시작했고 멈춤이 확인되지 않은 감시는 한도를 넘지 않는다.
-// 닫은 문은 더 열지 않는다. 닫기 전에 줄 서 있던 open 도 닫힌 뒤에는 감시를 시작하지 않고 null 로 답한다.
+// 닫은 문은 더 열지 않는다. 닫기 전에 줄 서 있던 open 도, 돌던 도중에 닫힌 open 도 닫힌 뒤에는 감시를 시작하지 않고 null 로 답한다.
+// 닫혔는지는 목록을 읽은 뒤와 폴더를 본 뒤에 다시 보고, 마지막으로 시작 바로 앞에서 기다림 없이 본다.
+// 시작을 부른 뒤에 닫힌 감시는 닫기가 멈춘다(닫기는 그 open 뒤에 돈다).
 
 export type WorkspaceGate = {
 	/**
@@ -110,6 +112,8 @@ export function createWorkspaceGate(
 		);
 		const path = entry?.path.text;
 		const look = path === undefined ? GONE : await lookAt(path);
+		// 폴더를 보는 사이에 닫혔으면 연 것으로 답하지 않는다. 열려 있던 감시는 닫기가 멈춘다
+		if (closed) return null;
 		if (path === undefined || look === GONE) {
 			await release(name);
 			return null;
@@ -149,11 +153,13 @@ export function createWorkspaceGate(
 			const unreachable: never = eviction;
 			return unreachable;
 		}
-		// 밀어낸 뒤에 시작이 실패하면 밀린 것은 헛되이 멈춘 것이다. 시작 전에 밀어내야 한도를 넘지 않으므로 이 차례를 둔다
-		if (closed) return null;
+		// 밀어낸 뒤에 시작이 실패하면 밀린 것은 헛되이 멈춘 것이다. 시작 전에 밀어내야 한도를 넘지 않으므로 이 차례를 둔다.
 		// 감시를 멈추느라 기다린 사이(빌더가 끝나기까지 몇 초가 걸릴 수 있다)에 그 폴더가 바뀌었을 수 있다. 시작 바로 앞에서 다시 보고,
 		// 처음 본 것과 다르면(사라졌다, 링크로 바뀌었다, 다시 만들어졌다, 읽지 못했다) 이번 요청은 열지 않는다. 다음 요청이 목록을 새로 읽는다
-		if ((await lookAt(path)) !== look) {
+		const again = await lookAt(path);
+		// 닫혔는지는 기다림을 모두 지난 뒤, 시작 바로 앞에서 본다. 이 줄과 시작 사이에는 기다림을 두지 않는다
+		if (closed) return null;
+		if (again !== look) {
 			console.error(`작업 공간 ${name.text} 의 폴더가 여는 사이에 바뀌어 열지 않는다`);
 			return null;
 		}

@@ -36,6 +36,24 @@ vi.mock('../../src/slices/workspaces/worktrees.server.ts', async (importOriginal
 	};
 });
 
+// 문이 걸어 둔 경로를 다시 볼 때(realpath) 시험의 일을 한 번 끼운다. 새 감시를 시작하기 바로 앞에서 폴더를 다시 보는 사이의
+// 변화를 본다. 끼울 일이 없으면 파일 시스템 읽기는 그대로다
+const duringLook = vi.hoisted(() => ({ path: null as string | null, work: null as (() => void) | null }));
+vi.mock('node:fs/promises', async (importOriginal) => {
+	const original = await importOriginal<typeof import('node:fs/promises')>();
+	return {
+		...original,
+		realpath: (...args: Parameters<typeof original.realpath>) => {
+			if (duringLook.work !== null && args[0] === duringLook.path) {
+				const work = duringLook.work;
+				duringLook.work = null;
+				work();
+			}
+			return original.realpath(...args);
+		}
+	};
+});
+
 const run = promisify(execFile);
 const cleanups: (() => Promise<void>)[] = [];
 afterEach(() => cleanAll(cleanups.splice(0).toReversed()));
@@ -698,6 +716,64 @@ describe('작업 공간을 여는 문', () => {
 		expect(calls).toEqual(['start one', 'stop one', 'start three', 'stop three']);
 		// 다음 요청은 목록을 새로 읽어 다시 만든 폴더를 연다
 		expect(await opening.open('one')).toEqual({ name: 'one', path: one });
+	});
+
+	it('새 감시를 시작하기 바로 앞에서 폴더를 다시 보는 사이에 문이 닫히면 감시를 시작하지 않는다', async () => {
+		const content = await repo();
+		await content.addWorktree('one', 'one');
+		const two = await content.addWorktree('two', 'two');
+		const calls: string[] = [];
+		const closing: { done: Promise<void> | null } = { done: null };
+		cleanups.push(async () => {
+			duringLook.work = null;
+		});
+		const opening = gate(
+			content.root,
+			{
+				start: async ({ name }) => {
+					calls.push(`start ${name}`);
+					return { ok: true };
+				},
+				stop: async ({ name }) => {
+					calls.push(`stop ${name}`);
+					if (name !== 'one') return;
+					// one 을 멈춘 뒤 문이 two 의 폴더를 다시 볼 때 문을 닫는다
+					duringLook.path = two;
+					duringLook.work = () => {
+						closing.done = opening.close();
+					};
+				}
+			},
+			1
+		);
+		expect((await opening.open('one'))?.name).toBe('one');
+		expect(await opening.open('two')).toBeNull();
+		expect(closing.done).not.toBeNull();
+		await closing.done;
+		expect(calls).toEqual(['start one', 'stop one']);
+	});
+
+	it('열려 있는 작업 공간을 다시 여는 요청이 목록을 읽은 뒤 폴더를 보는 사이에 문이 닫히면 연 것으로 답하지 않는다', async () => {
+		const content = await repo();
+		const one = await content.addWorktree('one', 'one');
+		const ports = fakePorts();
+		const opening = gate(content.root, ports);
+		expect((await opening.open('one'))?.name).toBe('one');
+		const closing: { done: Promise<void> | null } = { done: null };
+		cleanups.push(async () => {
+			duringLook.work = null;
+		});
+		// 목록을 읽은 뒤 문이 one 의 폴더를 볼 때 문을 닫는다
+		afterList.work = async () => {
+			duringLook.path = one;
+			duringLook.work = () => {
+				closing.done = opening.close();
+			};
+		};
+		expect(await opening.open('one')).toBeNull();
+		expect(closing.done).not.toBeNull();
+		await closing.done;
+		expect(ports.calls).toEqual(['start one', 'stop one']);
 	});
 
 	it('닫은 문은 열지 않고, 닫기 전에 줄 서 있던 열기도 닫힌 뒤에 감시를 시작하지 않는다', async () => {
