@@ -3,6 +3,7 @@ import { dirname, join } from 'node:path';
 import AxeBuilder from '@axe-core/playwright';
 import { expect, test, type Browser, type Page } from '@playwright/test';
 import { copyExampleContent } from '../helpers/build.ts';
+import { deckJson, putDeck } from '../helpers/decks.ts';
 import { startHub, type Hub } from '../helpers/hub.ts';
 import { themeCss } from '../helpers/theme.ts';
 
@@ -87,14 +88,6 @@ async function inContext(
 
 type Site = { hub: Hub; close(): Promise<void> };
 let site: Site;
-
-const deckJson = (o: { id: string; title: string; canvas?: { w: number; h: number }; segments?: unknown[] }): string =>
-	`${JSON.stringify({ v: 1, id: o.id, title: o.title, canvas: o.canvas ?? { w: 1280, h: 720 }, theme: 'default', segments: o.segments ?? [] }, null, 2)}\n`;
-
-async function putDeck(root: string, id: string, text: string): Promise<void> {
-	await mkdir(join(root, 'decks', id), { recursive: true });
-	await writeFile(join(root, 'decks', id, 'deck.json'), text);
-}
 
 test.beforeAll(async () => {
 	test.setTimeout(120_000);
