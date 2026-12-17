@@ -2,6 +2,7 @@ import { isHttpError } from '@sveltejs/kit';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { createGenerationPool, type GenerationPool } from '../../src/slices/stage-build/index.server.ts';
 import { BUILDER, copyExampleContent, HUB, tempDir } from '../helpers/build.ts';
+import { cleanAll } from '../helpers/clean-all.ts';
 
 // 작업 공간마다 감시 빌드를 돌리는 풀. 실제 빌더(build/builder.js)로 돈다. 내용은 리포 밖 복사본이고 세대 캐시도 새 임시 폴더다.
 // 이름들이 같은 내용 폴더를 가리키고 캐시를 함께 쓰므로, 첫 빌드 뒤로는 캐시의 세대를 그대로 쓴다.
@@ -72,11 +73,7 @@ describe('createGenerationPool', () => {
 		pool = createGenerationPool({ settings: { hubRoot: HUB, cacheDir: cache.dir }, builderJs: BUILDER });
 	});
 
-	afterAll(async () => {
-		await pool.close();
-		await cache.cleanup();
-		await content.cleanup();
-	});
+	afterAll(() => cleanAll([() => pool.close(), () => cache.cleanup(), () => content.cleanup()]));
 
 	it('같은 이름을 두 번 시작해도 감시 빌드는 하나이고, current 는 그 첫 빌드의 세대를 준다', async () => {
 		const before = made.count;

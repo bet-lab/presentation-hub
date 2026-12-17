@@ -1,9 +1,9 @@
 import { execFile } from 'node:child_process';
-import { chmod, mkdir, readdir, readFile, rm, writeFile } from 'node:fs/promises';
-import { dirname, join } from 'node:path';
+import { chmod, mkdir, readdir, readFile, rm, symlink, writeFile } from 'node:fs/promises';
+import { basename, dirname, join } from 'node:path';
 import { promisify } from 'node:util';
 import { isHttpError } from '@sveltejs/kit';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { createGenerationPool, createGenerations } from '../../src/slices/stage-build/index.server.ts';
 import {
 	createWorkspaceGate,
@@ -13,16 +13,32 @@ import {
 	type WorkspaceGate
 } from '../../src/slices/workspaces/index.server.ts';
 import { BUILDER, HUB, tempDir } from '../helpers/build.ts';
+import { cleanAll } from '../helpers/clean-all.ts';
 import { contentRepo, type ContentRepo } from '../helpers/content-repo.ts';
 
 // 작업 공간의 목록과 여는 문. 내용 리포는 예제 내용을 리포 밖 임시 폴더에 복사해 git init 한 것이고, 워크트리는 그 옆에 둔다.
 // 감시 빌드를 부르는 포트는 부른 차례를 적는 가짜다. 세대를 함께 쓰는 시험만 실제 풀과 실제 빌더로 돈다.
 
+// 문이 목록을 읽은 바로 뒤에 시험의 일을 끼운다. 목록을 읽은 뒤 문이 폴더를 다시 볼 때까지 사이의 변화를 본다.
+// 끼울 일이 없으면 목록 읽기는 그대로다
+const afterList = vi.hoisted(() => ({ work: null as (() => Promise<void>) | null }));
+vi.mock('../../src/slices/workspaces/worktrees.server.ts', async (importOriginal) => {
+	const original = await importOriginal<typeof import('../../src/slices/workspaces/worktrees.server.ts')>();
+	return {
+		...original,
+		listWorktrees: async (...args: Parameters<typeof original.listWorktrees>) => {
+			const listed = await original.listWorktrees(...args);
+			const work = afterList.work;
+			afterList.work = null;
+			await work?.();
+			return listed;
+		}
+	};
+});
+
 const run = promisify(execFile);
 const cleanups: (() => Promise<void>)[] = [];
-afterEach(async () => {
-	for (const cleanup of cleanups.splice(0).toReversed()) await cleanup();
-});
+afterEach(() => cleanAll(cleanups.splice(0).toReversed()));
 
 async function repo(): Promise<ContentRepo> {
 	const made = await contentRepo();
@@ -49,7 +65,45 @@ function fakePorts(): {
 	};
 }
 
-function gate(root: string, ports: ReturnType<typeof fakePorts>, limit = 4): WorkspaceGate {
+/**
+ * 멈추기가 던질 수 있는 가짜 포트. failures 에 이름마다 남은 실패 횟수를 두면 그 이름의 stop 이 그만큼 던진다(감시는 그대로 돈다).
+ * 시작했고 아직 멈춤이 확인되지 않은 감시를 이름마다 세고, 그 합의 최댓값을 most 에 둔다. stop 이 되면 그 이름의 감시가 모두 멈춘다
+ */
+function flakyPorts(): {
+	calls: string[];
+	failures: Map<string, number>;
+	running(): number;
+	most: number;
+	start(o: { name: string; contentRoot: string }): Promise<{ ok: true }>;
+	stop(o: { name: string }): Promise<void>;
+} {
+	const live = new Map<string, number>();
+	const running = (): number => [...live.values()].reduce((sum, count) => sum + count, 0);
+	const made = {
+		calls: [] as string[],
+		failures: new Map<string, number>(),
+		running,
+		most: 0,
+		start: async ({ name }: { name: string }) => {
+			made.calls.push(`start ${name}`);
+			live.set(name, (live.get(name) ?? 0) + 1);
+			made.most = Math.max(made.most, running());
+			return { ok: true } as const;
+		},
+		stop: async ({ name }: { name: string }) => {
+			made.calls.push(`stop ${name}`);
+			const left = made.failures.get(name) ?? 0;
+			if (left > 0) {
+				made.failures.set(name, left - 1);
+				throw new Error(`${name} 의 감시를 멈추지 못했다`);
+			}
+			live.delete(name);
+		}
+	};
+	return made;
+}
+
+function gate(root: string, ports: Pick<ReturnType<typeof fakePorts>, 'start' | 'stop'>, limit = 4): WorkspaceGate {
 	const made = createWorkspaceGate({ contentRoot: root, limit }, ports);
 	cleanups.push(() => made.close());
 	return made;
@@ -144,8 +198,15 @@ function sseReader(response: Response): { until(found: (text: string) => boolean
 	};
 }
 
-/** 받은 글에 든 빌드 알림의 수 */
-const builds = (text: string): number => text.split('event: build\n').length - 1;
+/** 받은 글에 든 빌드 알림 가운데 성공한 것의 세대 id. 받은 차례대로다 */
+const builtGenerations = (text: string): string[] =>
+	text.split('\n\n').flatMap((frame) => {
+		const data = /^event: build\ndata: (.*)$/m.exec(frame)?.[1];
+		if (data === undefined) return [];
+		const event: unknown = JSON.parse(data);
+		const generation: unknown = Reflect.get(Object(event), 'generation');
+		return Reflect.get(Object(event), 'ok') === true && typeof generation === 'string' ? [generation] : [];
+	});
 
 /** PATH 를 빈 폴더 하나로 두고 work 를 돌린다. git 을 띄우지 못한다 */
 async function withoutGit(work: () => Promise<void>): Promise<void> {
@@ -318,6 +379,72 @@ describe('작업 공간 목록', () => {
 		await expectKeptThrough(content, draft, (check) => withFailingGit('rev-parse', 128, check));
 	});
 
+	it('잠근 워크트리의 폴더가 비어 .git 이 없으면 폴더가 없는 것으로 치고, 열려 있던 감시를 걷는다', async () => {
+		const content = await repo();
+		const draft = await content.addWorktree('draft', 'draft');
+		// 잠근 워크트리는 git 이 폴더가 없어도 prunable 로 내지 않는다(빠진 외장 디스크의 빈 마운트 폴더가 이렇다)
+		await content.git('worktree', 'lock', draft);
+		const ports = fakePorts();
+		const opening = gate(content.root, ports);
+		expect(await opening.open('draft')).toEqual({ name: 'draft', path: draft });
+
+		await rm(draft, { recursive: true, force: true });
+		await mkdir(draft);
+		expect((await listWorkspaces(content.root))?.workspaces).toEqual([{ name: 'draft', path: draft, branch: 'draft', openable: false }]);
+		expect(await opening.open('draft')).toBeNull();
+		expect(ports.calls).toEqual(['start draft', 'stop draft']);
+	});
+
+	it('등록된 폴더가 다른 리포의 체크아웃으로 가는 링크로 바뀌면 폴더가 없는 것으로 치고, 링크의 이름으로도 대상의 이름으로도 열지 않는다', async () => {
+		const content = await repo();
+		const draft = await content.addWorktree('draft', 'draft');
+		const elsewhere = await repo();
+		await rm(draft, { recursive: true, force: true });
+		await symlink(elsewhere.root, draft);
+		expect((await listWorkspaces(content.root))?.workspaces).toEqual([{ name: 'draft', path: draft, branch: 'draft', openable: false }]);
+		const ports = fakePorts();
+		const opening = gate(content.root, ports);
+		expect(await opening.open('draft')).toBeNull();
+		expect(await opening.open(basename(elsewhere.root))).toBeNull();
+		expect(ports.calls).toEqual([]);
+	});
+
+	it('등록된 폴더가 같은 리포의 다른 워크트리로 가는 링크로 바뀌면 그 폴더는 없는 것으로 치고, 링크 대상의 워크트리는 그대로 연다', async () => {
+		const content = await repo();
+		const draft = await content.addWorktree('draft', 'draft');
+		const review = await content.addWorktree('review', 'review');
+		await rm(draft, { recursive: true, force: true });
+		await symlink(review, draft);
+		expect((await listWorkspaces(content.root))?.workspaces).toEqual([
+			{ name: 'draft', path: draft, branch: 'draft', openable: false },
+			{ name: 'review', path: review, branch: 'review', openable: true }
+		]);
+		const ports = fakePorts();
+		const opening = gate(content.root, ports);
+		expect(await opening.open('draft')).toBeNull();
+		expect(await opening.open('review')).toEqual({ name: 'review', path: review });
+		expect(ports.calls).toEqual(['start review']);
+	});
+
+	it('내용 폴더나 그 부모로 가는 링크로 내용 폴더를 주어도 워크트리를 열고, 워크트리를 내용 폴더로 주면 주 워크트리를 연다', async () => {
+		const content = await repo();
+		const draft = await content.addWorktree('draft', 'draft');
+		const links = await tempDir('ph-content-link-');
+		cleanups.push(links.cleanup);
+		await symlink(content.root, join(links.dir, 'root'));
+		await symlink(dirname(content.root), join(links.dir, 'parent'));
+		for (const root of [join(links.dir, 'root'), join(links.dir, 'parent', basename(content.root))]) {
+			expect((await listWorkspaces(root))?.workspaces, root).toEqual([{ name: 'draft', path: draft, branch: 'draft', openable: true }]);
+			const ports = fakePorts();
+			expect(await gate(root, ports).open('draft')).toEqual({ name: 'draft', path: draft });
+			expect(ports.calls).toEqual(['start draft']);
+		}
+		const main = basename(content.root);
+		expect((await listWorkspaces(draft))?.workspaces).toEqual([{ name: main, path: content.root, branch: 'main', openable: true }]);
+		const ports = fakePorts();
+		expect(await gate(draft, ports).open(main)).toEqual({ name: main, path: content.root });
+	});
+
 	it.skipIf(process.getuid?.() === 0)('워크트리 폴더의 실제 경로를 권한 때문에 읽지 못하면 없는 것이 아니라 읽지 못한 것이고, 감시를 멈추지 않는다', async () => {
 		const content = await repo();
 		const draft = await content.addWorktree('nest/draft', 'draft');
@@ -328,6 +455,45 @@ describe('작업 공간 목록', () => {
 		const content = await repo();
 		const draft = await content.addWorktree('draft', 'draft');
 		await expectKeptThrough(content, draft, (check) => withLockedFolder(draft, check));
+	});
+
+	it.skipIf(process.getuid?.() === 0)('목록을 읽은 뒤 문이 워크트리 폴더를 다시 볼 때 권한 때문에 읽지 못하면 그 요청만 null 로 답하고, 감시를 멈추지 않는다', async () => {
+		const content = await repo();
+		const draft = await content.addWorktree('nest/draft', 'draft');
+		const ports = fakePorts();
+		const opening = gate(content.root, ports);
+		expect(await opening.open('draft')).toEqual({ name: 'draft', path: draft });
+		const nest = dirname(draft);
+		try {
+			afterList.work = () => chmod(nest, 0o000);
+			const logged = await errorsDuring(async () => {
+				expect(await opening.open('draft')).toBeNull();
+			});
+			expect(logged).toContain('EACCES');
+		} finally {
+			await chmod(nest, 0o755);
+		}
+		expect(ports.calls).toEqual(['start draft']);
+		expect(await opening.open('draft')).toEqual({ name: 'draft', path: draft });
+		expect(ports.calls).toEqual(['start draft']);
+	});
+
+	it('목록을 읽은 뒤 문이 워크트리 폴더를 다시 볼 때 폴더가 사라졌거나 링크로 바뀌었으면 null 로 답하고 감시를 걷는다', async () => {
+		const content = await repo();
+		const draft = await content.addWorktree('draft', 'draft');
+		const review = await content.addWorktree('review', 'review');
+		const ports = fakePorts();
+		const opening = gate(content.root, ports);
+		for (const name of ['draft', 'review']) expect((await opening.open(name))?.name).toBe(name);
+		afterList.work = () => rm(draft, { recursive: true, force: true });
+		expect(await opening.open('draft')).toBeNull();
+		const elsewhere = await repo();
+		afterList.work = async () => {
+			await rm(review, { recursive: true, force: true });
+			await symlink(elsewhere.root, review);
+		};
+		expect(await opening.open('review')).toBeNull();
+		expect(ports.calls).toEqual(['start draft', 'start review', 'stop draft', 'stop review']);
 	});
 
 	it.skipIf(process.getuid?.() === 0)('내용 폴더의 실제 경로를 권한 때문에 읽지 못하면 리포가 아닌 것이 아니라 읽지 못한 것이고, 감시를 멈추지 않는다', async () => {
@@ -396,6 +562,47 @@ describe('작업 공간을 여는 문', () => {
 		expect(ports.calls).toHaveLength(4);
 	});
 
+	it('사이에 여는 요청 없이 지우고 같은 경로에 다시 만든 워크트리는 앞 감시를 멈추고 새로 연다', async () => {
+		const content = await repo();
+		const draft = await content.addWorktree('draft', 'draft');
+		const ports = fakePorts();
+		const opening = gate(content.root, ports);
+		expect(await opening.open('draft')).toEqual({ name: 'draft', path: draft });
+
+		await content.git('worktree', 'remove', '--force', draft);
+		expect(await content.addWorktree('draft', 'again')).toBe(draft);
+		expect(await opening.open('draft')).toEqual({ name: 'draft', path: draft });
+		expect(ports.calls).toEqual(['start draft', 'stop draft', 'start draft']);
+		// 그대로인 폴더는 다시 시작하지 않는다
+		expect(await opening.open('draft')).toEqual({ name: 'draft', path: draft });
+		expect(ports.calls).toHaveLength(3);
+	});
+
+	it('같은 경로에 다시 만든 워크트리는 새 첫 빌드를 기다리고, 그 빌드가 실패하면 앞 워크트리의 세대를 주지 않는다', async () => {
+		const content = await repo();
+		const draft = await content.addWorktree('draft', 'draft');
+		const cache = await tempDir('ph-workspace-cache-');
+		cleanups.push(cache.cleanup);
+		const pool = createGenerationPool({ settings: { hubRoot: HUB, cacheDir: cache.dir }, builderJs: BUILDER });
+		cleanups.push(() => pool.close());
+		const opening = createWorkspaceGate({ contentRoot: content.root, limit: 4 }, { start: pool.start, stop: pool.stop });
+		cleanups.push(() => opening.close());
+
+		expect(await opening.open('draft')).toEqual({ name: 'draft', path: draft });
+		const before = await pool.current({ name: 'draft' });
+		expect(before.lastBuild?.ok, JSON.stringify(before.lastBuild)).toBe(true);
+		expect(before.generation).not.toBeNull();
+
+		// 새로 만든 워크트리는 장면 하나의 문법이 깨져 빌드가 거절된다
+		await content.git('worktree', 'remove', '--force', draft);
+		await content.addWorktree('draft', 'again');
+		await writeFile(join(draft, 'scenes', 'sample-card', 'Scene.svelte'), '<p>깨짐</p>\n</div>\n');
+		expect(await opening.open('draft')).toEqual({ name: 'draft', path: draft });
+		const after = await pool.current({ name: 'draft' });
+		expect(after.lastBuild?.ok, JSON.stringify(after.lastBuild)).toBe(false);
+		expect(after.generation).toBeNull();
+	}, 60_000);
+
 	it('목록에 없는 이름, .. 이나 % 로 감싼 / 가 든 이름은 어느 폴더로도 풀리지 않는다', async () => {
 		const content = await repo();
 		await content.addWorktree('draft', 'draft');
@@ -459,38 +666,83 @@ describe('작업 공간을 여는 문', () => {
 		expect(ports.calls).toEqual([]);
 	});
 
-	it('감시를 멈추다 던지면 로그에 적고 여는 일을 이어 가며, 닫을 때 그 감시를 다시 멈춘다', async () => {
+	it('밀어내다 멈추지 못한 감시도 자리를 차지해, 자리가 없으면 새로 열지 않고 null 로 답하며 로그에 적는다', async () => {
 		const content = await repo();
 		for (const name of ['one', 'two']) await content.addWorktree(name, name);
-		const calls: string[] = [];
-		let failures = 1;
-		const opening = createWorkspaceGate(
-			{ contentRoot: content.root, limit: 1 },
-			{
-				start: async ({ name }) => {
-					calls.push(`start ${name}`);
-					return { ok: true };
-				},
-				stop: async ({ name }) => {
-					calls.push(`stop ${name}`);
-					if (failures > 0) {
-						failures -= 1;
-						throw new Error(`${name} 의 감시를 멈추지 못했다`);
-					}
-				}
-			}
-		);
-		cleanups.push(() => opening.close());
+		const ports = flakyPorts();
+		const opening = gate(content.root, ports, 1);
 		expect((await opening.open('one'))?.name).toBe('one');
+		ports.failures.set('one', 1);
 		const logged = await errorsDuring(async () => {
-			// 한도가 1 이라 one 을 밀어내다 던진다. two 는 그래도 연다
-			expect((await opening.open('two'))?.name).toBe('two');
+			// 한도가 1 이라 one 을 밀어내다 던진다. one 이 멈췄는지 모르므로 two 는 열지 않는다
+			expect(await opening.open('two')).toBeNull();
 		});
 		expect(logged).toContain('one 의 감시를 멈추지 못했다');
-		expect(calls).toEqual(['start one', 'stop one', 'start two']);
-		// 멈추지 못한 one 을 잊지 않고, 닫을 때 다시 멈춘다
+		expect(logged).toContain('two');
+		expect(ports.calls).toEqual(['start one', 'stop one']);
+		// 다음 요청은 시작하기 전에 one 을 다시 멈춰 보고, 멈추면 자리가 나 two 를 연다
+		expect((await opening.open('two'))?.name).toBe('two');
+		expect(ports.calls.slice(2)).toEqual(['stop one', 'start two']);
 		await opening.close();
-		expect(calls.slice(3).toSorted()).toEqual(['stop one', 'stop two']);
+		expect(ports.calls.slice(4)).toEqual(['stop two']);
+		expect(ports.running()).toBe(0);
+		expect(ports.most).toBe(1);
+	});
+
+	it('멈추지 못한 감시는 닫을 때 다시 멈춘다', async () => {
+		const content = await repo();
+		for (const name of ['one', 'two']) await content.addWorktree(name, name);
+		const ports = flakyPorts();
+		const opening = gate(content.root, ports, 1);
+		expect((await opening.open('one'))?.name).toBe('one');
+		ports.failures.set('one', 1);
+		await errorsDuring(async () => {
+			expect(await opening.open('two')).toBeNull();
+		});
+		await opening.close();
+		expect(ports.calls).toEqual(['start one', 'stop one', 'stop one']);
+		expect(ports.running()).toBe(0);
+	});
+
+	it('멈추지 못한 이름은 다시 멈추는 데 성공하기 전에는 그 이름을 다시 여는 요청에도 시작하지 않는다', async () => {
+		const content = await repo();
+		for (const name of ['one', 'two']) await content.addWorktree(name, name);
+		const ports = flakyPorts();
+		const opening = gate(content.root, ports, 1);
+		expect((await opening.open('one'))?.name).toBe('one');
+		ports.failures.set('one', 2);
+		await errorsDuring(async () => {
+			expect(await opening.open('two')).toBeNull();
+			// 다시 멈춰 보지만 또 던진다. one 이 아직 돌 수 있으므로 one 을 새로 시작하지 않는다
+			expect(await opening.open('one')).toBeNull();
+		});
+		expect(ports.calls).toEqual(['start one', 'stop one', 'stop one']);
+		expect(ports.most).toBe(1);
+		// 다시 멈추면 그때 새로 연다
+		expect((await opening.open('one'))?.name).toBe('one');
+		expect(ports.calls.slice(3)).toEqual(['stop one', 'start one']);
+		expect(ports.most).toBe(1);
+	});
+
+	it('멈추기가 거듭 던져도 시작했고 멈춤이 확인되지 않은 감시의 수는 한도를 넘지 않는다', async () => {
+		const content = await repo();
+		const names = ['one', 'two', 'three', 'four', 'five'];
+		for (const name of names) await content.addWorktree(name, name);
+		const ports = flakyPorts();
+		const opening = gate(content.root, ports, 2);
+		await errorsDuring(async () => {
+			for (let round = 0; round < 3; round += 1) {
+				for (const name of names) {
+					// 이름마다 한 번씩 멈추기가 던진다
+					if (round === 0) ports.failures.set(name, 1);
+					await opening.open(name);
+					expect(ports.running(), `${round} ${name}`).toBeLessThanOrEqual(2);
+				}
+			}
+		});
+		expect(ports.most).toBe(2);
+		await opening.close();
+		expect(ports.running()).toBe(0);
 	});
 
 	it('열려 있는 작업 공간은 목록 읽기 실패를 한 번 지나도 감시와 알림 구독이 살아 있다', async () => {
@@ -514,11 +766,16 @@ describe('작업 공간을 여는 문', () => {
 		cleanups.push(() => opening.close());
 
 		expect(await opening.open('draft')).toEqual({ name: 'draft', path: draft });
+		// 구독하기 전에 첫 빌드가 끝나 성공한 세대를 받아 둔다
+		const first = await pool.current({ name: 'draft' });
+		expect(first.lastBuild?.ok, JSON.stringify(first.lastBuild)).toBe(true);
+		const firstId = first.generation?.manifest.id;
+		expect(firstId).toMatch(/^[0-9a-f]{16}$/);
 		const events = pool.events({ name: 'draft' });
 		expect(events.status).toBe(200);
 		const stream = sseReader(events);
-		// 인사로 지금 세대의 빌드 알림이 온다
-		await stream.until((text) => builds(text) === 1);
+		// 인사로 그 세대의 빌드 알림이 온다
+		await stream.until((text) => builtGenerations(text).includes(firstId ?? ''));
 
 		await withFailingWorktreeList(async () => {
 			await errorsDuring(async () => {
@@ -528,10 +785,10 @@ describe('작업 공간을 여는 문', () => {
 		expect(stopped).toEqual([]);
 		expect(pool.events({ name: 'draft' }).status).toBe(200);
 
-		// 감시가 살아 있어 장면을 고치면 다시 빌드하고, 앞서 붙은 구독이 그 알림을 받는다
+		// 감시가 살아 있어 장면을 고치면 다시 빌드하고, 앞서 붙은 구독이 처음과 다른 세대의 성공 알림을 받는다
 		const scene = join(draft, 'scenes', 'sample-card', 'Scene.svelte');
 		await writeFile(scene, (await readFile(scene, 'utf8')).replace('<h2>{title}</h2>', '<h2>고친 뒤: {title}</h2>'));
-		await stream.until((text) => builds(text) === 2);
+		await stream.until((text) => builtGenerations(text).some((id) => id !== firstId));
 		// git 이 돌아오면 그 감시 그대로 연다
 		expect(await opening.open('draft')).toEqual({ name: 'draft', path: draft });
 		expect(stopped).toEqual([]);

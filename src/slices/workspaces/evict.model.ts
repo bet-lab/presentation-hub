@@ -22,4 +22,9 @@ export class RoomLeft {
 	declare private readonly nominal: void;
 }
 
-export type Eviction = EvictWorkspace | RoomLeft;
+/** 멈추지 못한 감시만으로 한도에 찼다. 연 것을 밀어내도 자리가 나지 않는다 */
+export class NoRoom {
+	declare private readonly nominal: void;
+}
+
+export type Eviction = EvictWorkspace | RoomLeft | NoRoom;
