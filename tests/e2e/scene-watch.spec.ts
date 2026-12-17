@@ -1,10 +1,11 @@
 import { randomBytes } from 'node:crypto';
-import { mkdir, readFile, rename, rm, symlink, writeFile } from 'node:fs/promises';
-import { dirname, join } from 'node:path';
+import { mkdir, readFile, realpath, rename, rm, symlink, writeFile } from 'node:fs/promises';
+import { basename, dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { expect, test, type Frame, type Page } from '@playwright/test';
 import { copyExampleContent, tempDir } from '../helpers/build.ts';
-import { copyFixtureContent, realContentRoot } from '../helpers/content.ts';
+import { copyFixtureContent, realContentRoot, realWorkspaceRoot } from '../helpers/content.ts';
+import { contentRepo } from '../helpers/content-repo.ts';
 import { startHub, type Hub } from '../helpers/hub.ts';
 import { themeCss } from '../helpers/theme.ts';
 import { worktreeChanges, worktreeSnapshot, type WorktreeSnapshot } from '../helpers/worktree.ts';
@@ -13,6 +14,8 @@ import { worktreeChanges, worktreeSnapshot, type WorktreeSnapshot } from '../hel
 // 내용은 리포 밖 복사본이다. @real 시험만 HUB_TEST_CONTENT 가 있으면 그 폴더에서 돌고, 제 이름(hub-test-<무작위>)으로
 // 더한 장면만 다룬 뒤 지운다. 있는 장면(media-card)을 고치는 시험은 언제나 복사본에서 돈다.
 // 실제 내용으로 돌 때는 허브를 띄우기 전과 닫은 뒤의 워크트리(추적하지 않는 파일과 git status 포함)가 같아야 한다.
+// HUB_TEST_CONTENT 와 함께 HUB_TEST_WORKSPACE(같은 리포의 다른 워크트리)를 주면, 걸린 시간을 그 작업 공간 화면에서도 재고
+// 그 워크트리에도 같은 약속을 지킨다.
 
 const DOT_PNG = fileURLToPath(new URL('../fixtures/media/dot.png', import.meta.url));
 const LATENCY = fileURLToPath(new URL('../../reports/watch-latency.json', import.meta.url));
@@ -123,42 +126,80 @@ async function markDocument(page: Page): Promise<string> {
 const documentMark = async (page: Page): Promise<unknown> =>
 	(await playerFrame(page)).evaluate(() => Reflect.get(window, 'phDocumentMark'));
 
-async function openScenes(page: Page, site: Site): Promise<void> {
-	await page.goto(`${site.hub.url}/scenes/`);
+/** 장면 화면(라이브의 /scenes/ 나 작업 공간의 /w/<이름>/scenes/)을 열고 첫 장면이 보일 때까지 기다린다 */
+async function openScenesAt(page: Page, url: string): Promise<void> {
+	await page.goto(url);
 	await expect(page.getByTestId('scene-item').first()).toBeVisible({ timeout: WAIT });
+}
+
+const openScenes = (page: Page, site: Site): Promise<void> => openScenesAt(page, `${site.hub.url}/scenes/`);
+
+/**
+ * 워크트리 하나를 작업 공간으로 연 장면 화면의 주소. 이름은 워크트리 폴더(링크를 푼 경로)의 이름이다.
+ * 허브가 그 워크트리를 작업 공간으로 내지 않으면 무엇을 볼지 적어 던진다
+ */
+async function workspaceScenes(hub: Hub, worktree: string): Promise<string> {
+	const name = basename(await realpath(worktree));
+	const url = `${hub.url}/w/${encodeURIComponent(name)}/scenes/`;
+	const response = await fetch(url);
+	await response.body?.cancel();
+	if (!response.ok) {
+		throw new Error(
+			`작업 공간 화면 /w/${name}/scenes/ 가 열리지 않는다(응답 ${response.status}). 허브가 ${worktree} 를 이름이 ${name} 인 작업 공간으로 내지 않는다. ` +
+				'그 폴더가 허브의 내용 경로와 같은 리포의 다른 워크트리인지, 폴더 이름이 소문자·숫자를 하이픈으로 이은 꼴인지 본다'
+		);
+	}
+	return url;
 }
 
 // ---------- 제 이름으로 더한 장면 ----------
 
 test.describe('제 이름으로 더한 장면', () => {
 	let site: Site;
+	// 내용 뿌리에 더한 장면과, 실제 내용의 작업 공간 워크트리에 더한 장면. 시험이 중간에 끊겨도 afterAll 이 지운다
 	const created = new Set<string>();
-	const own = (): string => {
-		const id = ownId();
-		created.add(id);
-		return id;
-	};
+	const createdInWorkspace = new Set<string>();
+	const ownIn =
+		(made: Set<string>) =>
+		(): string => {
+			const id = ownId();
+			made.add(id);
+			return id;
+		};
+	const own = ownIn(created);
 
-	// 실제 내용 워크트리의 처음 모습. 실제 내용이 아니면 없다
+	// 실제 내용 워크트리와 실제 내용의 작업 공간 워크트리의 처음 모습. 실제 내용이 아니면 없다
 	let started: WorktreeSnapshot | undefined;
+	let startedWorkspace: WorktreeSnapshot | undefined;
 
 	test.beforeAll(async () => {
 		test.setTimeout(120_000);
 		const real = realContentRoot();
+		const workspace = realWorkspaceRoot();
 		if (real !== undefined) started = await worktreeSnapshot(real);
+		if (workspace !== undefined) startedWorkspace = await worktreeSnapshot(workspace);
 		site = await openSite(real === undefined ? 'fixture' : 'real');
 	});
 
 	test.afterAll(async () => {
+		const workspace = realWorkspaceRoot();
 		try {
 			for (const id of created) await removeOwn(site.root, id);
+			if (workspace !== undefined) for (const id of createdInWorkspace) await removeOwn(workspace, id);
 		} finally {
 			await site?.close();
 		}
+		const changed: string[] = [];
 		const real = realContentRoot();
-		if (real === undefined || started === undefined) return;
-		const changes = worktreeChanges(started, await worktreeSnapshot(real));
-		if (changes.length > 0) throw new Error(`시험이 끝난 뒤 실제 내용 워크트리가 처음과 다르다:\n${changes.join('\n')}`);
+		if (real !== undefined && started !== undefined) {
+			const changes = worktreeChanges(started, await worktreeSnapshot(real));
+			if (changes.length > 0) changed.push(`시험이 끝난 뒤 실제 내용 워크트리가 처음과 다르다:\n${changes.join('\n')}`);
+		}
+		if (workspace !== undefined && startedWorkspace !== undefined) {
+			const changes = worktreeChanges(startedWorkspace, await worktreeSnapshot(workspace));
+			if (changes.length > 0) changed.push(`시험이 끝난 뒤 실제 내용의 작업 공간 워크트리가 처음과 다르다:\n${changes.join('\n')}`);
+		}
+		if (changed.length > 0) throw new Error(changed.join('\n'));
 	});
 
 	test('장면 폴더를 더하면 목록에 나타난다', { tag: '@real' }, async ({ page }) => {
@@ -309,15 +350,23 @@ test.describe('제 이름으로 더한 장면', () => {
 	test('저장에서 화면까지 걸린 시간을 reports/watch-latency.json 에 적는다', { tag: '@real' }, async ({ page }) => {
 		test.setTimeout(300_000);
 		const key = realContentRoot() === undefined ? 'fixture' : 'real';
-		const results: Record<string, Latency> = { [key]: await measure(page, site, own) };
-		// 기본 예제 내용의 복사본도 잰다. 실제 내용을 도는 회차에서는 그 열쇠만 고친다
+		const live = { url: `${site.hub.url}/scenes/`, root: site.root };
+		const results: Record<string, Latency> = { [key]: await measure(page, live, own) };
+		const workspace = realWorkspaceRoot();
+		if (key === 'real' && workspace !== undefined) {
+			// 실제 내용의 다른 워크트리를 같은 허브의 작업 공간 화면에서 잰다
+			const at = { url: await workspaceScenes(site.hub, workspace), root: workspace };
+			results['real-workspace'] = await measure(page, at, ownIn(createdInWorkspace));
+		}
+		// 기본 예제 내용의 복사본과, 임시 내용 리포의 워크트리를 연 작업 공간 화면도 잰다. 실제 내용을 도는 회차에서는 그 열쇠만 고친다
 		if (key === 'fixture') {
 			const example = await openSite('example');
 			try {
-				results.example = await measure(page, example, ownId);
+				results.example = await measure(page, { url: `${example.hub.url}/scenes/`, root: example.root }, ownId);
 			} finally {
 				await example.close();
 			}
+			results.workspace = await measureWorkspace(page);
 		}
 		await writeLatency(results);
 		for (const value of Object.values(results)) {
@@ -343,35 +392,58 @@ const NO_ITEM = `(id) => document.querySelector('[data-testid="scene-item"][data
 const RENAMED = `([from, to]) => document.querySelector('[data-testid="scene-item"][data-scene-id="' + to + '"]') !== null && document.querySelector('[data-testid="scene-item"][data-scene-id="' + from + '"]') === null`;
 const PROBE = `(text) => document.querySelector('[data-testid="scene-player"]')?.contentDocument?.querySelector('.probe')?.textContent === text`;
 
-async function measure(page: Page, site: Site, newId: () => string): Promise<Latency> {
-	await openScenes(page, site);
+/** 잴 화면의 주소(url)와 파일을 쓰는 내용 뿌리(root) */
+type Measured = { url: string; root: string };
+
+async function measure(page: Page, at: Measured, newId: () => string): Promise<Latency> {
+	await openScenesAt(page, at.url);
 	const id = newId();
 	const moved = newId();
 	try {
-		const addMs = await timed(page, () => writeScene(site.root, id, '잼'), `(${HAS_ITEM})(${JSON.stringify(id)})`, null);
+		const addMs = await timed(page, () => writeScene(at.root, id, '잼'), `(${HAS_ITEM})(${JSON.stringify(id)})`, null);
 		await item(page, id).click();
 		await expect(player(page).locator('.probe')).toHaveText('잼 미리보기', { timeout: WAIT });
 		const editMs = await timed(
 			page,
-			() => writeFile(join(sceneDir(site.root, id), 'Scene.svelte'), sceneSvelte('다시')),
+			() => writeFile(join(sceneDir(at.root, id), 'Scene.svelte'), sceneSvelte('다시')),
 			`(${PROBE})(${JSON.stringify('다시 미리보기')})`,
 			null
 		);
 		const renameMs = await timed(
 			page,
 			async () => {
-				await rename(sceneDir(site.root, id), sceneDir(site.root, moved));
-				await writeFile(join(sceneDir(site.root, moved), 'scene.ts'), sceneTs(moved));
+				await rename(sceneDir(at.root, id), sceneDir(at.root, moved));
+				await writeFile(join(sceneDir(at.root, moved), 'scene.ts'), sceneTs(moved));
 			},
 			`(${RENAMED})(${JSON.stringify([id, moved])})`,
 			null
 		);
 		const scenes = await page.getByTestId('scene-item').count();
-		const deleteMs = await timed(page, () => removeOwn(site.root, moved), `(${NO_ITEM})(${JSON.stringify(moved)})`, null);
+		const deleteMs = await timed(page, () => removeOwn(at.root, moved), `(${NO_ITEM})(${JSON.stringify(moved)})`, null);
 		return { addMs, editMs, renameMs, deleteMs, scenes: scenes - 1, measuredAt: new Date().toISOString() };
 	} finally {
-		await removeOwn(site.root, id);
-		await removeOwn(site.root, moved);
+		await removeOwn(at.root, id);
+		await removeOwn(at.root, moved);
+	}
+}
+
+/**
+ * 임시 내용 리포(예제 내용)에 워크트리 하나를 더하고, 허브를 그 리포의 주 워크트리로 띄워 그 워크트리를 연 작업 공간 화면에서 잰다.
+ * 재고 나면 허브와 리포를 지운다
+ */
+async function measureWorkspace(page: Page): Promise<Latency> {
+	const repo = await contentRepo();
+	let hub: Hub | undefined;
+	try {
+		const worktree = await repo.addWorktree('watch', 'watch');
+		hub = await startHub({ content: repo.root });
+		return await measure(page, { url: await workspaceScenes(hub, worktree), root: worktree }, ownId);
+	} finally {
+		try {
+			await hub?.close();
+		} finally {
+			await repo.cleanup();
+		}
 	}
 }
 
