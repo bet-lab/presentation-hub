@@ -25,7 +25,12 @@ import {
 	type OpenedDeckJson,
 	type StageScreenJson
 } from '../../slices/stage-build/index.server.ts';
-import { createWorkspaceGate, requireWorkspace } from '../../slices/workspaces/index.server.ts';
+import {
+	createWorkspaceGate,
+	listWorkspacesForBrowser,
+	requireWorkspace,
+	type BrowserWorkspaceListJson
+} from '../../slices/workspaces/index.server.ts';
 
 type DeckPageInput = { contentRoot: string; generations: GenerationsJson; id: string };
 
@@ -85,6 +90,11 @@ export type HubApp = {
 	file(generation: string, path: string): Promise<Response>;
 	/** 라이브 내용 뿌리의 매체(/media/<sha256>). range 는 요청의 Range 머리다. 작업 공간의 내용 뿌리에서는 찾지 않는다 */
 	media(sha: string, range: string | null): Promise<Response>;
+	/**
+	 * 작업 공간 목록(/workspaces.json). 브라우저로 가는 값이라 기기의 경로를 싣지 않는다. 부를 때마다 목록을 새로 읽고 작업 공간을
+	 * 열지 않는다(감시를 시작하지 않는다). 목록을 읽지 못했으면 503 을 던진다
+	 */
+	workspaces(): Promise<BrowserWorkspaceListJson>;
 	/**
 	 * 작업 공간(/w/<이름>)을 열고 그 이름을 준다. name 은 주소의 이름이다. 열 수 없으면 404 를 던진다.
 	 * 아래 작업 공간 메서드(workspaceEvents 빼고)는 모두 이렇게 먼저 한 번 연다. 열면 그 작업 공간의 감시 빌드가 돌고,
@@ -149,6 +159,7 @@ export function compose(env: NodeJS.ProcessEnv): HubApp {
 		events: () => notifier.subscribe(generations.current().then(greeting)),
 		file: (generation, path) => generations.file(generation, path),
 		media: (sha, range) => serveMedia({ contentRoot: settings.contentRoot, sha, range }),
+		workspaces: () => listWorkspacesForBrowser(settings.contentRoot),
 		workspaceHome: async (name) => ({ name: (await requireWorkspace(gate, name)).name }),
 		workspaceShell: async (name) => {
 			const opened = await openWorkspace(name);

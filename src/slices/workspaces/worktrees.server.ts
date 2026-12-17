@@ -2,6 +2,8 @@ import { execFile } from 'node:child_process';
 import { realpath } from 'node:fs/promises';
 import { basename } from 'node:path';
 import { promisify } from 'node:util';
+import { error } from '@sveltejs/kit';
+import { branchJson, browserWorkspaceList, type BrowserWorkspaceListJson } from './browser-list.wire.ts';
 import {
 	Detached,
 	DuplicateWorktree,
@@ -131,13 +133,6 @@ export async function listWorktrees(contentRoot: string): Promise<WorktreeEntry[
 	return classifyWorktrees(listed);
 }
 
-const branchJson = (branch: Branch): string | null => {
-	if (branch instanceof BranchName) return branch.text;
-	if (branch instanceof Detached) return null;
-	const unreachable: never = branch;
-	return unreachable;
-};
-
 const entryJson = (entry: WorktreeEntry): WorkspaceListJson['workspaces'][number] => {
 	if (entry instanceof OpenableWorkspace) {
 		return { name: entry.name.text, path: entry.path.text, branch: branchJson(entry.branch), openable: true };
@@ -159,4 +154,14 @@ const entryJson = (entry: WorktreeEntry): WorkspaceListJson['workspaces'][number
 export async function listWorkspaces(contentRoot: string): Promise<WorkspaceListJson | null> {
 	const entries = await listWorktrees(contentRoot);
 	return entries === null ? null : { workspaces: entries.map(entryJson) };
+}
+
+/**
+ * 브라우저로 가는 작업 공간 목록(/workspaces.json). 부를 때마다 목록을 새로 읽고, 작업 공간을 열지 않는다(감시를 시작하지 않는다).
+ * 기기의 경로를 싣지 않는다. 목록을 읽지 못했으면 빈 목록이 아니라 503 을 던진다
+ */
+export async function listWorkspacesForBrowser(contentRoot: string): Promise<BrowserWorkspaceListJson> {
+	const entries = await listWorktrees(contentRoot);
+	if (entries === null) error(503, '작업 공간 목록을 읽지 못했습니다');
+	return browserWorkspaceList(entries);
 }

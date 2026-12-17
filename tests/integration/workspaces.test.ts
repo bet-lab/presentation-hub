@@ -1,11 +1,17 @@
 import { execFile } from 'node:child_process';
 import { chmod, mkdir, readdir, readFile, rm, writeFile } from 'node:fs/promises';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { promisify } from 'node:util';
 import { isHttpError } from '@sveltejs/kit';
 import { afterEach, describe, expect, it } from 'vitest';
 import { createGenerationPool, createGenerations } from '../../src/slices/stage-build/index.server.ts';
-import { createWorkspaceGate, listWorkspaces, requireWorkspace, type WorkspaceGate } from '../../src/slices/workspaces/index.server.ts';
+import {
+	createWorkspaceGate,
+	listWorkspaces,
+	listWorkspacesForBrowser,
+	requireWorkspace,
+	type WorkspaceGate
+} from '../../src/slices/workspaces/index.server.ts';
 import { BUILDER, HUB, tempDir } from '../helpers/build.ts';
 import { contentRepo, type ContentRepo } from '../helpers/content-repo.ts';
 
@@ -213,6 +219,49 @@ describe('작업 공간 목록', () => {
 		expect(ports.calls).toEqual([]);
 		// git 이 다시 읽히면 연다
 		expect((await opening.open('draft'))?.name).toBe('draft');
+	});
+
+	it('브라우저로 가는 목록은 기기의 경로를 싣지 않고, 열 수 없는 것은 그 까닭을 싣는다', async () => {
+		const content = await repo();
+		await content.addWorktree('draft', 'feature/draft');
+		await content.addWorktree('Draft_1', 'upper');
+		await content.addWorktree('one/twin', 'first');
+		await content.addWorktree('two/twin', 'second');
+		await rm(await content.addWorktree('gone', 'gone'), { recursive: true, force: true });
+		const list = await listWorkspacesForBrowser(content.root);
+		expect(list).toEqual({
+			workspaces: [
+				{ name: 'Draft_1', branch: 'upper', openable: false, blocked: '이름은 소문자·숫자·하이픈으로 64자까지 쓸 수 있습니다' },
+				{ name: 'draft', branch: 'feature/draft', openable: true, blocked: null },
+				{ name: 'gone', branch: 'gone', openable: false, blocked: '폴더가 없습니다' },
+				{ name: 'twin', branch: 'first', openable: false, blocked: '같은 이름의 폴더가 둘 있습니다' },
+				{ name: 'twin', branch: 'second', openable: false, blocked: '같은 이름의 폴더가 둘 있습니다' }
+			]
+		});
+		const text = JSON.stringify(list);
+		expect(text).not.toContain('"path"');
+		expect(text).not.toContain(dirname(content.root));
+		// 워크트리가 없는 리포와 git 리포가 아닌 폴더는 빈 목록이다
+		const plain = await tempDir('ph-plain-');
+		cleanups.push(plain.cleanup);
+		expect(await listWorkspacesForBrowser(plain.dir)).toEqual({ workspaces: [] });
+		expect(await listWorkspacesForBrowser((await repo()).root)).toEqual({ workspaces: [] });
+	});
+
+	it('브라우저로 가는 목록은 목록을 읽지 못하면 빈 목록 대신 503 을 던진다', async () => {
+		const content = await repo();
+		await content.addWorktree('draft', 'draft');
+		await withFailingWorktreeList(async () => {
+			await errorsDuring(async () => {
+				expect(isHttpError(await rejection(listWorkspacesForBrowser(content.root)), 503)).toBe(true);
+			});
+		});
+		await withoutGit(async () => {
+			await errorsDuring(async () => {
+				expect(isHttpError(await rejection(listWorkspacesForBrowser(content.root)), 503)).toBe(true);
+			});
+		});
+		expect((await listWorkspacesForBrowser(content.root)).workspaces.map((w) => w.name)).toEqual(['draft']);
 	});
 
 	it('git 을 띄우지 못하면 목록을 읽지 못한 것(null)이고, 열려 있던 작업 공간의 감시를 멈추지 않는다', async () => {
