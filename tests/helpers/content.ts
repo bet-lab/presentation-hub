@@ -42,6 +42,15 @@ export function realContentRoot(): string | undefined {
 	return value === undefined || value === '' ? undefined : value;
 }
 
+/**
+ * HUB_TEST_WORKSPACE 가 가리키는 실제 내용 리포의 다른 워크트리. 그 폴더 이름이 작업 공간 이름이다.
+ * HUB_TEST_CONTENT 가 없으면 이것만 있어도 undefined 다. @real 시험만 읽는다.
+ */
+export function realWorkspaceRoot(): string | undefined {
+	const value = process.env.HUB_TEST_WORKSPACE;
+	return realContentRoot() === undefined || value === undefined || value === '' ? undefined : value;
+}
+
 // 설치의 출력은 모아 두었다가 실패할 때만 오류에 싣는다. 시험 출력을 어지럽히지 않는다.
 export function install(dir: string, args: string[] = ['--frozen-lockfile']): Promise<void> {
 	return new Promise((resolve, reject) => {

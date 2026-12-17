@@ -3,3 +3,4 @@ export { default as HubShell } from './HubShell.svelte';
 export { createViewState, type ViewGo, type ViewMove, type ViewState } from './view-state.svelte.ts';
 export type { ShellGenerationJson } from './shell-generation.wire.ts';
 export type { ShellSettingsJson } from './shell-settings.wire.ts';
+export type { ShellWorkspaceJson } from './shell-workspace.wire.ts';

@@ -2,13 +2,13 @@
 <script lang="ts">
 	import { goto } from '$app/navigation';
 	import { resolve } from '$app/paths';
-	import { createViewState } from '../../../slices/hub-shell/index.ts';
-	import { SceneList } from '../../../slices/scene-catalog/index.ts';
+	import { createViewState } from '../../../../slices/hub-shell/index.ts';
+	import { SceneList } from '../../../../slices/scene-catalog/index.ts';
 	import type { PageProps } from './$types';
 
 	let { data }: PageProps = $props();
 
-	const view = createViewState((search, options) => goto(resolve(`/(hub)/scenes${search}`), options));
+	const view = createViewState((search, options) => goto(resolve(`/(hub)/(live)/scenes${search}`), options));
 </script>
 
 <svelte:head>

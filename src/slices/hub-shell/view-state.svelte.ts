@@ -1,7 +1,7 @@
 // 보기 상태(허브 화면 계획 6.1절). 주소의 ? 뒤가 정본이고, 화면 부품이 따로 들고 있지 않는다. 해시는 쓰지 않는다.
 // 다른 슬라이스의 화면은 이 파일을 import하지 못하므로, 공개 면이 이 함수 묶음을 짓는 함수를 내주고 배선이 페이지 화면의 속성으로 넘긴다.
 // 실제 이동은 지을 때 받은 함수가 한다. 이 모듈은 지금 경로를 resolve() 에 넣지 못한다(경로 이름 리터럴이 아니다).
-// 페이지의 배선이 제 경로 이름으로 그 함수를 짓는다. 예: (search, options) => goto(resolve(`/(hub)/decks${search}`), options)
+// 페이지의 배선이 제 경로 이름으로 그 함수를 짓는다. 예: (search, options) => goto(resolve(`/(hub)/(live)/decks${search}`), options)
 import { page } from '$app/state';
 import { ViewQuery } from './view-query.values.ts';
 

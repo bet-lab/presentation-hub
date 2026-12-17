@@ -1,0 +1,110 @@
+import { error } from '@sveltejs/kit';
+import { createNotifier, type Notifier } from '../../platform/notify.server.ts';
+import { buildNotice, greeting, type GenerationsJson } from './generation.wire.ts';
+import { createGenerations, type Generations } from './watch.server.ts';
+
+// 작업 공간마다 감시 빌드를 돌린다. 작업 공간 하나에 감시 빌드(createGenerations) 하나와 알리미 하나를 둔다.
+// 세대 캐시는 라이브와 같은 것을 쓴다. 세대 id 는 내용 뿌리의 절대 경로를 넣지 않으므로, 장면·테마·패키지 파일이 같은 작업 공간은
+// 같은 세대를 얻고 빌더가 캐시의 것을 그대로 쓴다. 세대의 파일은 라이브의 Generations.file 이 같은 캐시에서 id 로 찾는다.
+// 어느 작업 공간을 언제 시작하고 멈출지는 이 풀이 정하지 않는다(부르는 쪽의 몫이다).
+
+export type GenerationPool = {
+	/** 그 이름의 감시 빌드를 시작한다. 이미 시작한 이름이면 바로 ok 다. 의존성 설치는 첫 빌드가 한다 */
+	start(o: { name: string; contentRoot: string }): Promise<{ ok: true } | { ok: false; message: string }>;
+	/**
+	 * 그 이름의 알림 스트림을 닫고 감시와 도는 빌드를 멈춘다. 시작하지 않은 이름이면 아무것도 하지 않는다.
+	 * 감시를 닫다 던지면 그 감시를 기억하고 던진다. 그 이름의 다음 stop 과 풀의 close 가 다시 닫는다
+	 */
+	stop(o: { name: string }): Promise<void>;
+	/**
+	 * 그 이름의 첫 빌드를 기다린 뒤 마지막으로 성공한 세대와 마지막 빌드 시도의 결과를 준다.
+	 * 시작하지 않은 이름이거나 기다리는 사이에 멈춘 이름이면 503 을 던진다(연 직후에 다른 요청이 그 이름을 밀어냈다.
+	 * 화면을 다시 읽으면 다시 연다)
+	 */
+	current(o: { name: string }): Promise<GenerationsJson>;
+	/**
+	 * 그 이름의 빌드 알림 스트림. 라이브의 알림과 같은 꼴이고, 붙으면 지금 세대부터 받는다. 작업 공간을 열지 않는다.
+	 * 시작하지 않은 이름이면 본문 없는 204 다. 브라우저의 EventSource 는 204 를 받으면 다시 붙지 않는다
+	 */
+	events(o: { name: string }): Response;
+	/** 모든 작업 공간의 알림 스트림을 닫는다. 감시는 그대로 둔다. 서버가 끝나기 시작할 때 부른다 */
+	closeStreams(): void;
+	/** 모든 작업 공간을 멈추고(앞서 닫기에 실패한 감시도 다시 닫는다) 풀을 닫는다. 닫은 뒤의 start 는 시작하지 않고 ok: false 다 */
+	close(): Promise<void>;
+};
+
+type Running = { generations: Generations; notifier: Notifier };
+
+/** 시작하지 않았거나 멈춘 작업 공간의 세대를 청했다 */
+const STOPPED = '작업 공간의 감시가 멈췄습니다. 화면을 다시 읽으면 이어집니다';
+
+/** 닫은 풀에 시작을 청했다 */
+const CLOSED = '허브가 끝나는 중이라 작업 공간의 감시를 시작하지 않습니다';
+
+export function createGenerationPool(o: { settings: { hubRoot: string; cacheDir: string }; builderJs: string }): GenerationPool {
+	const running = new Map<string, Running>();
+	/** 닫기가 던진 감시. 이름의 표에서는 빠졌지만 감시가 남아 있을 수 있어, 그 이름의 다음 stop 과 풀의 close 가 다시 닫는다 */
+	const unclosed = new Map<string, Generations[]>();
+	let closed = false;
+
+	const stop = async (name: string): Promise<void> => {
+		const workspace = running.get(name);
+		const closing = unclosed.get(name) ?? [];
+		unclosed.delete(name);
+		if (workspace !== undefined) {
+			// 표에서 먼저 뺀다. 멈추는 동안 온 요청은 시작하지 않은 이름으로 본다(start 는 새로 시작한다)
+			running.delete(name);
+			workspace.notifier.close();
+			closing.push(workspace.generations);
+		}
+		const results = await Promise.allSettled(closing.map((generations) => generations.close()));
+		const failed = closing.filter((_, i) => results[i]?.status === 'rejected');
+		const reason = results.find((result): result is PromiseRejectedResult => result.status === 'rejected')?.reason;
+		if (failed.length === 0) return;
+		unclosed.set(name, [...(unclosed.get(name) ?? []), ...failed]);
+		throw reason;
+	};
+
+	return {
+		start: async ({ name, contentRoot }) => {
+			if (closed) return { ok: false, message: CLOSED };
+			if (running.has(name)) return { ok: true };
+			const notifier = createNotifier();
+			try {
+				const generations = createGenerations({
+					settings: { hubRoot: o.settings.hubRoot, contentRoot, cacheDir: o.settings.cacheDir },
+					builderJs: o.builderJs,
+					onBuild: (event) => notifier.publish(buildNotice(event))
+				});
+				running.set(name, { generations, notifier });
+				return { ok: true };
+			} catch (cause) {
+				notifier.close();
+				return { ok: false, message: cause instanceof Error ? cause.message : String(cause) };
+			}
+		},
+		stop: ({ name }) => stop(name),
+		current: async ({ name }) => {
+			const workspace = running.get(name);
+			if (workspace === undefined) error(503, STOPPED);
+			const current = await workspace.generations.current();
+			// 기다리는 사이에 멈췄으면 첫 빌드가 끊겨 세대가 비어 있을 수 있다. 그 값을 주지 않는다
+			if (running.get(name) !== workspace) error(503, STOPPED);
+			return current;
+		},
+		events: ({ name }) => {
+			const workspace = running.get(name);
+			if (workspace === undefined) return new Response(null, { status: 204 });
+			return workspace.notifier.subscribe(workspace.generations.current().then(greeting));
+		},
+		closeStreams: () => {
+			for (const workspace of running.values()) workspace.notifier.close();
+		},
+		close: async () => {
+			closed = true;
+			// 도는 감시와, 앞서 닫기에 실패한 감시를 함께 닫는다
+			const names = new Set([...running.keys(), ...unclosed.keys()]);
+			await Promise.all([...names].map((name) => stop(name)));
+		}
+	};
+}

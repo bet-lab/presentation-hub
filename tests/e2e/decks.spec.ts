@@ -1,7 +1,8 @@
-import { mkdir, readFile, rm, writeFile } from 'node:fs/promises';
+import { readFile, rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { expect, test, type Frame, type FrameLocator, type Locator, type Page, type Request } from '@playwright/test';
 import { copyExampleContent } from '../helpers/build.ts';
+import { putDeck } from '../helpers/decks.ts';
 import { startHub, type Hub } from '../helpers/hub.ts';
 
 // 덱 목록 화면(/decks/). 덱이 하나인 목록은 공유 서버(예제 내용)로 본다. 덱이 여럿인 목록, 읽지 못한 덱, 덱이 없는 목록, 새 세대는
@@ -106,11 +107,6 @@ const warnedDeck = (id: string, title: string): string =>
 		null,
 		2
 	)}\n`;
-
-async function putDeck(root: string, id: string, text: string): Promise<void> {
-	await mkdir(join(root, 'decks', id), { recursive: true });
-	await writeFile(join(root, 'decks', id, 'deck.json'), text);
-}
 
 /** 예제 내용의 demo 덱을 id 와 제목만 바꿔 더한다 */
 async function copyDemo(root: string, id: string, title: string): Promise<void> {

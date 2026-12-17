@@ -50,6 +50,8 @@ export function hubEnv(o: Pick<HubOptions, 'content' | 'env'>, at: { port: numbe
 		HUB_CACHE_DIR: at.cacheDir,
 		// 빈 값이라 덱 카드의 플레이어 한도는 기본값이다
 		HUB_CARD_PLAYER_LIMIT: '',
+		// 빈 값이라 동시에 감시하는 작업 공간의 한도는 기본값이다
+		HUB_WATCH_LIMIT: '',
 		// 열린 SSE 연결이 있어도 1초 뒤에는 끝낸다
 		SHUTDOWN_TIMEOUT: '1',
 		...o.env

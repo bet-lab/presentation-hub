@@ -4,6 +4,8 @@
 	플레이어 문서로 들어가지 않는다. 이 화면은 플레이어에 키를 넘기지 않는다.
 	고른 장면은 주소의 보기 상태(?scene=)에 있고, 화면은 따로 들고 있지 않는다. 고르면 얕게 바꿔 load 를 다시 돌리지 않는다.
 	주소의 장면이 없거나 목록에 없으면 첫 장면을 고른 것으로 본다.
+	빌드 알림 구독이 다시 붙지 않고 끝나면(감시가 멈춘 작업 공간은 204 로 답한다) 화면이 더 따라오지 않는다는 알림과 다시 읽기를 띄운다. 구독을 새로
+	만들거나 화면이 사라지면 그 알림을 걷는다.
 -->
 <script lang="ts">
 	import { onDestroy, onMount, tick } from 'svelte';
@@ -11,7 +13,9 @@
 	import { beforeNavigate, invalidateAll } from '$app/navigation';
 	import { navigating } from '$app/state';
 	import CoveredFrame from '$hub-ui/parts/CoveredFrame.svelte';
+	import { clearFailure, showFailure } from '$hub-ui/parts/failure-toast.ts';
 	import BuildErrors from './BuildErrors.svelte';
+	import { EVENTS_ENDED, watchEventsEnd } from './events-end.client.ts';
 	import {
 		buildErrors,
 		chosenScene,
@@ -118,7 +122,14 @@
 			live = build;
 			if (build.ok) sync.built(build.generation);
 		});
-		return () => events.close();
+		watchEventsEnd(events, {
+			show: (notice) => showFailure(notice.message, notice.run, notice.action),
+			reload: () => location.reload()
+		});
+		return () => {
+			events.close();
+			clearFailure(EVENTS_ENDED);
+		};
 	});
 
 	onMount(() => {

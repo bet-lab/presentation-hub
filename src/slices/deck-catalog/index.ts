@@ -3,3 +3,4 @@ export type { DeckIssueJson } from './deck.wire.ts';
 export type { BeatJson, DeckJson, JsonObject, JsonValue, SegmentJson, TransitionJson } from './format.wire.ts';
 export type { DeckListJson, DeckView } from './list.wire.ts';
 export { default as DeckList } from './DeckList.svelte';
+export { default as SourcedDeckList } from './SourcedDeckList.svelte';

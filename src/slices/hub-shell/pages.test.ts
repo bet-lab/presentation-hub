@@ -9,19 +9,29 @@ describe('페이지 목록', () => {
 		]);
 	});
 
-	it('페이지마다 링크를 지을 경로 이름을 갖는다', () => {
-		expect(DECKS.route.id).toBe('/(hub)/decks');
-		expect(SCENES.route.id).toBe('/(hub)/scenes');
+	it('페이지마다 라이브와 작업 공간의 링크를 지을 경로 이름을 갖는다', () => {
+		expect([DECKS.route.live.id, DECKS.route.workspace.id]).toEqual(['/(hub)/(live)/decks', '/(hub)/w/[name]/decks']);
+		expect([SCENES.route.live.id, SCENES.route.workspace.id]).toEqual(['/(hub)/(live)/scenes', '/(hub)/w/[name]/scenes']);
 	});
 
 	it('지금 페이지는 그 페이지의 경로 이름과 그 아래다', () => {
-		expect(pageAt('/(hub)/decks')).toBe(DECKS);
-		expect(pageAt('/(hub)/decks/[id]/edit')).toBe(DECKS);
-		expect(pageAt('/(hub)/scenes')).toBe(SCENES);
+		expect(pageAt('/(hub)/(live)/decks')).toBe(DECKS);
+		expect(pageAt('/(hub)/(live)/decks/[id]/edit')).toBe(DECKS);
+		expect(pageAt('/(hub)/(live)/scenes')).toBe(SCENES);
+	});
+
+	it('작업 공간 화면에서도 지금 페이지를 안다', () => {
+		expect(pageAt('/(hub)/w/[name]/decks')).toBe(DECKS);
+		expect(pageAt('/(hub)/w/[name]/decks/[id]/edit')).toBe(DECKS);
+		expect(pageAt('/(hub)/w/[name]/scenes')).toBe(SCENES);
 	});
 
 	it('이름이 앞만 같은 경로 이름, 목록에 없는 경로 이름, 경로 이름이 없는 화면은 지금 페이지가 아니다', () => {
-		expect(pageAt('/(hub)/decksx')).toBeNull();
+		expect(pageAt('/(hub)/(live)/decksx')).toBeNull();
+		expect(pageAt('/(hub)/w/[name]/scenesx')).toBeNull();
+		expect(pageAt('/(hub)/decks')).toBeNull();
+		expect(pageAt('/w/[name]')).toBeNull();
+		expect(pageAt('/w/[name]/decks/[id]/present')).toBeNull();
 		expect(pageAt('/')).toBeNull();
 		expect(pageAt('/decks/[id]/present')).toBeNull();
 		expect(pageAt('/test-pages/embed')).toBeNull();
