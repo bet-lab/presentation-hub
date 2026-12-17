@@ -9,7 +9,7 @@
 	import TriangleAlertIcon from '@lucide/svelte/icons/triangle-alert';
 	import * as Table from '$hub-ui/ui/table/index.ts';
 	import IssueLines from './IssueLines.svelte';
-	import { canvasText, type DeckListJson } from './list.wire.ts';
+	import { canvasText, deckName, type DeckListJson } from './list.wire.ts';
 
 	let { list, presentUrl }: { list: DeckListJson; presentUrl: (id: string) => string } = $props();
 
@@ -35,15 +35,16 @@
 	</Table.Header>
 	<Table.Body>
 		{#each list.decks as deck (deck.id)}
+			{@const name = deckName(deck)}
 			<Table.Row class={ROW} data-testid="deck-row" data-deck-id={deck.id}>
 				<Table.Cell class="{CELL} {FIRST} py-1.5 whitespace-normal">
 					<a
 						href={presentUrl(deck.id)}
 						target="_blank"
 						rel="external noopener"
-						title={deck.title}
+						title={name}
 						class="-mx-1 block truncate rounded-xs px-1 font-medium underline-offset-4 outline-none hover:underline focus-visible:ring-2 focus-visible:ring-ring"
-						data-testid="deck-present">{deck.title}</a
+						data-testid="deck-present">{name}</a
 					>
 					{#if deck.warnings.length > 0}
 						<div class="mt-0.5">

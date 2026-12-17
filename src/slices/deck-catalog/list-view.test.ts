@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { DeckQuery, ListForm } from './list-view.values.ts';
-import { canvasText, countText, filterList, readBuildGeneration, readDeckList, type DeckListJson } from './list.wire.ts';
+import { canvasText, countText, deckName, filterList, readBuildGeneration, readDeckList, type DeckListJson } from './list.wire.ts';
 
 const issue = (rule: string): { rule: string; path: string; message: string } => ({ rule, path: '', message: `${rule} 의 글` });
 
@@ -126,5 +126,21 @@ describe('빌드 알림 읽기', () => {
 		expect(readBuildGeneration(JSON.stringify({ generation: 'abc' }))).toBeNull();
 		expect(readBuildGeneration('null')).toBeNull();
 		expect(readBuildGeneration('{ "ok": tr')).toBeNull();
+	});
+});
+
+describe('덱의 이름', () => {
+	it('제목에 공백 아닌 글자가 있으면 제목이다', () => {
+		expect(deckName({ id: 'demo', title: '작은 규칙이 만드는 무늬' })).toBe('작은 규칙이 만드는 무늬');
+		expect(deckName({ id: 'demo', title: ' 앞뒤 공백 ' })).toBe(' 앞뒤 공백 ');
+	});
+
+	it('제목이 빈 글이면 덱 id 다', () => {
+		expect(deckName({ id: 'blank-title', title: '' })).toBe('blank-title');
+	});
+
+	it('제목이 공백뿐이면 덱 id 다', () => {
+		expect(deckName({ id: 'space-title', title: '   ' })).toBe('space-title');
+		expect(deckName({ id: 'tab-title', title: '\t\n　' })).toBe('tab-title');
 	});
 });

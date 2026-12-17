@@ -15,7 +15,7 @@
 	import { seatCards } from './card-picture.wire.ts';
 	import { createCardSight } from './card-sight.client.ts';
 	import IssueLines from './IssueLines.svelte';
-	import { canvasText, type DeckListJson } from './list.wire.ts';
+	import { canvasText, deckName, type DeckListJson } from './list.wire.ts';
 
 	let {
 		list,
@@ -64,9 +64,10 @@
 <div class="overflow-hidden">
 	<ul class="-mr-px grid grid-cols-[repeat(auto-fill,minmax(min(100%,var(--spacing-card)),1fr))]" aria-label="덱">
 		{#each list.decks as deck (deck.id)}
+			{@const name = deckName(deck)}
 			<li class="flex min-w-0 flex-col border-r border-b" data-testid="deck-card" data-deck-id={deck.id}>
 				<div class="relative border-b bg-canvas p-pane" data-deck-picture={deck.id} {@attach sight.watch(deck.id)}>
-					<CardPicture title={deck.title} src={cardUrl(deck.id)} canvas={deck.canvas} segmentCount={deck.segmentCount} seated={seated.includes(deck.id)} {generation} />
+					<CardPicture title={name} src={cardUrl(deck.id)} canvas={deck.canvas} segmentCount={deck.segmentCount} seated={seated.includes(deck.id)} {generation} />
 					<a href={presentUrl(deck.id)} target="_blank" rel="external noopener" tabindex="-1" aria-hidden="true" class="absolute inset-0"></a>
 				</div>
 				<div class="flex min-w-0 flex-col gap-1 px-pane py-2">
@@ -75,9 +76,9 @@
 							href={presentUrl(deck.id)}
 							target="_blank"
 							rel="external noopener"
-							title={deck.title}
+							title={name}
 							class={['-mx-1 min-w-0 flex-1 truncate px-1 font-medium underline-offset-4 hover:underline', LINK]}
-							data-testid="deck-present">{deck.title}</a
+							data-testid="deck-present">{name}</a
 						>
 						{#if deck.warnings.length > 0}
 							<span class="inline-flex shrink-0 items-center gap-1 text-2xs font-medium text-warning tabular-nums" data-testid="deck-warning-count">

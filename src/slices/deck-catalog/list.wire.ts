@@ -71,6 +71,14 @@ export function filterList(list: DeckListJson, query: DeckQuery): DeckListJson {
 	};
 }
 
+/**
+ * 덱 목록 화면이 보이는 덱의 이름. 제목에 공백 아닌 글자가 있으면 제목이고, 없으면 덱 id 다.
+ * 덱 검사는 빈 제목을 받아들이므로, 그대로 그리면 링크의 높이가 0 이거나 이름이 없다
+ */
+export function deckName(deck: { id: string; title: string }): string {
+	return deck.title.trim() === '' ? deck.id : deck.title;
+}
+
 const sizeOf = (list: DeckListJson): number => list.decks.length + list.unreadable.length;
 
 /** 덱 수의 문장. 거르지 않을 때는 「덱 N개」, 거를 때는 「N개 가운데 M개」다. 읽지 못한 덱도 센다 */

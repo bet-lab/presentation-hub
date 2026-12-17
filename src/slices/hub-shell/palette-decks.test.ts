@@ -1,6 +1,20 @@
 import { describe, expect, it } from 'vitest';
 import { loadPaletteDecks } from './palette-decks.client.ts';
-import { readPaletteDecks } from './palette-decks.wire.ts';
+import { paletteDeckName, readPaletteDecks } from './palette-decks.wire.ts';
+
+describe('팔레트의 덱 이름', () => {
+	it('제목에 공백 아닌 글자가 있으면 제목이다', () => {
+		expect(paletteDeckName({ id: 'demo', title: '작은 규칙이 만드는 무늬' })).toBe('작은 규칙이 만드는 무늬');
+	});
+
+	it('제목이 빈 글이면 덱 id 다', () => {
+		expect(paletteDeckName({ id: 'blank-title', title: '' })).toBe('blank-title');
+	});
+
+	it('제목이 공백뿐이면 덱 id 다', () => {
+		expect(paletteDeckName({ id: 'space-title', title: '  \t ' })).toBe('space-title');
+	});
+});
 
 describe('팔레트가 읽는 덱 목록', () => {
 	it('덱의 id 와 제목만 읽는다', () => {

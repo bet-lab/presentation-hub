@@ -819,6 +819,44 @@ test.describe('덱이 없는 목록', () => {
 
 // ---------- 새 세대 ----------
 
+test.describe('제목이 빈 덱', () => {
+	/** 제목이 빈 글인 덱과 공백뿐인 덱 */
+	const BLANK = ['blank-title', 'space-title'];
+	let site: Site;
+
+	test.beforeAll(async () => {
+		test.setTimeout(120_000);
+		site = await openSite(async (root) => {
+			await copyDemo(root, 'blank-title', '');
+			await putDeck(root, 'space-title', emptyDeck('space-title', '   '));
+		});
+	});
+
+	test.afterAll(async () => {
+		await site?.close();
+	});
+
+	test('제목이 빈 덱은 id 를 이름으로 보이고, 표와 격자에서 그 링크로 발표를 열 수 있다', async ({ page, context }) => {
+		await page.setViewportSize(WIDE);
+		await openDecks(page, `${site.hub.url}/decks`, 'demo');
+		const openFrom = async (link: Locator, id: string): Promise<void> => {
+			await expect(link).toBeVisible();
+			const box = await link.boundingBox();
+			expect(box?.height ?? 0, `${id} 링크의 높이`).toBeGreaterThan(0);
+			await expect(link).toHaveAttribute('title', id);
+			const opened = context.waitForEvent('page');
+			await link.click();
+			const presenter = await opened;
+			await presenter.waitForURL((url) => url.pathname === `/decks/${id}/present`);
+			await presenter.close();
+		};
+
+		for (const id of BLANK) await openFrom(card(page, id).getByRole('link', { name: id, exact: true }), id);
+		await formItem(page, '표로 보기').click();
+		for (const id of BLANK) await openFrom(row(page, id).getByRole('link', { name: id, exact: true }), id);
+	});
+});
+
 test.describe('새 세대', () => {
 	let site: Site;
 

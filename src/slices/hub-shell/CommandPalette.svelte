@@ -14,7 +14,7 @@
 	import { PAGE_ICONS } from './page-icons.svelte.ts';
 	import { PAGES, type HubPage } from './pages.values.ts';
 	import { loadPaletteDecks } from './palette-decks.client.ts';
-	import type { PaletteDeckJson } from './palette-decks.wire.ts';
+	import { paletteDeckName, type PaletteDeckJson } from './palette-decks.wire.ts';
 	import type { PaletteSceneJson } from './shell-generation.wire.ts';
 
 	let { open = $bindable(false), scenes }: { open?: boolean; scenes: readonly PaletteSceneJson[] } = $props();
@@ -98,7 +98,7 @@
 			{#each decks as deck (deck.id)}
 				<Command.Item value={`deck ${deck.id}`} keywords={[deck.title, deck.id]} onSelect={() => present(deck)} class={ITEM}>
 					<PresentationIcon />
-					<span class="min-w-0 flex-1 truncate">{deck.title}</span>
+					<span class="min-w-0 flex-1 truncate">{paletteDeckName(deck)}</span>
 					<span class="shrink-0 font-mono text-2xs text-muted-foreground">{deck.id}</span>
 				</Command.Item>
 			{/each}
