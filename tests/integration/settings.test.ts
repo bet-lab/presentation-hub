@@ -95,4 +95,21 @@ describe('readHubSettings', () => {
 			expect(readHubSettings({ HUB_CARD_PLAYER_LIMIT: value }).cardPlayerLimit, JSON.stringify(value)).toBe(12);
 		}
 	});
+
+	it('HUB_WATCH_LIMIT 가 없으면 동시에 감시하는 작업 공간의 한도는 기본값 4 이다', () => {
+		expect(readHubSettings({}).watchLimit).toBe(4);
+		expect(readHubSettings({ HUB_WATCH_LIMIT: '' }).watchLimit).toBe(4);
+	});
+
+	it('HUB_WATCH_LIMIT 는 1 부터 16 까지의 정수를 그대로 쓴다', () => {
+		expect(readHubSettings({ HUB_WATCH_LIMIT: '1' }).watchLimit).toBe(1);
+		expect(readHubSettings({ HUB_WATCH_LIMIT: '7' }).watchLimit).toBe(7);
+		expect(readHubSettings({ HUB_WATCH_LIMIT: '16' }).watchLimit).toBe(16);
+	});
+
+	it('HUB_WATCH_LIMIT 가 0 이거나 꼴이 틀리거나 위 끝 16 을 넘으면 기본값이다', () => {
+		for (const value of ['0', '00', '-1', '3.5', '1e1', 'abc', ' 3', '3 ', '0x4', '+3', '17', '100']) {
+			expect(readHubSettings({ HUB_WATCH_LIMIT: value }).watchLimit, JSON.stringify(value)).toBe(4);
+		}
+	});
 });
