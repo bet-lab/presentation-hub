@@ -1,5 +1,7 @@
-import { mkdir, readdir, rm } from 'node:fs/promises';
+import { execFile } from 'node:child_process';
+import { chmod, mkdir, readdir, rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
+import { promisify } from 'node:util';
 import { isHttpError } from '@sveltejs/kit';
 import { afterEach, describe, expect, it } from 'vitest';
 import { createGenerationPool, createGenerations } from '../../src/slices/stage-build/index.server.ts';
@@ -10,6 +12,7 @@ import { contentRepo, type ContentRepo } from '../helpers/content-repo.ts';
 // 작업 공간의 목록과 여는 문. 내용 리포는 예제 내용을 리포 밖 임시 폴더에 복사해 git init 한 것이고, 워크트리는 그 옆에 둔다.
 // 감시 빌드를 부르는 포트는 부른 차례를 적는 가짜다. 세대를 함께 쓰는 시험만 실제 풀과 실제 빌더로 돈다.
 
+const run = promisify(execFile);
 const cleanups: (() => Promise<void>)[] = [];
 afterEach(async () => {
 	for (const cleanup of cleanups.splice(0).toReversed()) await cleanup();
@@ -51,6 +54,38 @@ const rejection = async (promise: Promise<unknown>): Promise<unknown> =>
 		() => null,
 		(error: unknown) => error
 	);
+
+/** work 가 도는 동안 console.error 에 쓴 것을 모은다 */
+async function errorsDuring(work: () => Promise<void>): Promise<string> {
+	const logged: unknown[][] = [];
+	const original = console.error;
+	console.error = (...args: unknown[]) => logged.push(args);
+	try {
+		await work();
+	} finally {
+		console.error = original;
+	}
+	return JSON.stringify(logged);
+}
+
+/**
+ * PATH 의 맨 앞에 git 을 감싼 스크립트를 두고 work 를 돌린다. 감싼 git 은 worktree 를 부르면 실패하고, 그 밖은 진짜 git 에 넘긴다
+ */
+async function withFailingWorktreeList(work: () => Promise<void>): Promise<void> {
+	const real = (await run('sh', ['-c', 'command -v git'])).stdout.trim();
+	const bin = await tempDir('ph-fake-git-');
+	cleanups.push(bin.cleanup);
+	const script = join(bin.dir, 'git');
+	await writeFile(script, `#!/bin/sh\nfor a in "$@"; do\n\tif [ "$a" = worktree ]; then echo "worktree 를 읽지 못했다" >&2; exit 1; fi\ndone\nexec '${real}' "$@"\n`);
+	await chmod(script, 0o755);
+	const path = process.env.PATH;
+	process.env.PATH = `${bin.dir}:${path ?? ''}`;
+	try {
+		await work();
+	} finally {
+		process.env.PATH = path;
+	}
+}
 
 describe('작업 공간 목록', () => {
 	it('git worktree list 로 찾은 워크트리가 목록에 나오고 라이브는 빠진다', async () => {
@@ -123,6 +158,23 @@ describe('작업 공간 목록', () => {
 		const ports = fakePorts();
 		expect(await gate(join(content.root, 'scenes'), ports).open('draft')).toBeNull();
 		expect(ports.calls).toEqual([]);
+	});
+
+	it('git worktree list 가 실패하면 목록이 비어 있고 로그에 적으며, 문은 404 로 답한다', async () => {
+		const content = await repo();
+		await content.addWorktree('draft', 'draft');
+		const ports = fakePorts();
+		const opening = gate(content.root, ports);
+		await withFailingWorktreeList(async () => {
+			const logged = await errorsDuring(async () => {
+				expect(await listWorkspaces(content.root)).toEqual({ workspaces: [] });
+				expect(isHttpError(await rejection(requireWorkspace(opening, 'draft')), 404)).toBe(true);
+			});
+			expect(logged).toContain('worktree 를 읽지 못했다');
+		});
+		expect(ports.calls).toEqual([]);
+		// git 이 다시 읽히면 연다
+		expect((await opening.open('draft'))?.name).toBe('draft');
 	});
 });
 
@@ -233,6 +285,53 @@ describe('작업 공간을 여는 문', () => {
 		expect(calls).toEqual(['start one', 'start two']);
 		await opening.close();
 		expect(calls.slice(2)).toEqual(['stop two']);
+	});
+
+	it('닫은 문은 열지 않고, 닫기 전에 줄 서 있던 열기도 닫힌 뒤에 감시를 시작하지 않는다', async () => {
+		const content = await repo();
+		for (const name of ['one', 'two']) await content.addWorktree(name, name);
+		const ports = fakePorts();
+		const opening = gate(content.root, ports);
+		const queued = [opening.open('one'), opening.open('two')];
+		const closing = opening.close();
+		expect(await Promise.all(queued)).toEqual([null, null]);
+		await closing;
+		expect(await opening.open('one')).toBeNull();
+		expect(ports.calls).toEqual([]);
+	});
+
+	it('감시를 멈추다 던지면 로그에 적고 여는 일을 이어 가며, 닫을 때 그 감시를 다시 멈춘다', async () => {
+		const content = await repo();
+		for (const name of ['one', 'two']) await content.addWorktree(name, name);
+		const calls: string[] = [];
+		let failures = 1;
+		const opening = createWorkspaceGate(
+			{ contentRoot: content.root, limit: 1 },
+			{
+				start: async ({ name }) => {
+					calls.push(`start ${name}`);
+					return { ok: true };
+				},
+				stop: async ({ name }) => {
+					calls.push(`stop ${name}`);
+					if (failures > 0) {
+						failures -= 1;
+						throw new Error(`${name} 의 감시를 멈추지 못했다`);
+					}
+				}
+			}
+		);
+		cleanups.push(() => opening.close());
+		expect((await opening.open('one'))?.name).toBe('one');
+		const logged = await errorsDuring(async () => {
+			// 한도가 1 이라 one 을 밀어내다 던진다. two 는 그래도 연다
+			expect((await opening.open('two'))?.name).toBe('two');
+		});
+		expect(logged).toContain('one 의 감시를 멈추지 못했다');
+		expect(calls).toEqual(['start one', 'stop one', 'start two']);
+		// 멈추지 못한 one 을 잊지 않고, 닫을 때 다시 멈춘다
+		await opening.close();
+		expect(calls.slice(3).toSorted()).toEqual(['stop one', 'stop two']);
 	});
 
 	it('장면·테마·잠금 파일이 라이브와 같은 작업 공간은 라이브의 세대를 그대로 쓴다', async () => {

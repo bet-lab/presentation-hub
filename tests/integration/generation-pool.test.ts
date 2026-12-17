@@ -124,6 +124,18 @@ describe('createGenerationPool', () => {
 		await pool.stop({ name: 'never' });
 	});
 
+	it('닫은 풀은 새 이름을 시작하지 않는다', async () => {
+		const closed = createGenerationPool({ settings: { hubRoot: HUB, cacheDir: cache.dir }, builderJs: BUILDER });
+		await closed.close();
+		const before = made.count;
+		const started = await closed.start({ name: 'zeta', contentRoot: content.root });
+		// 시험이 실패해 감시가 생겼으면 걷는다
+		await closed.stop({ name: 'zeta' });
+		expect(started.ok).toBe(false);
+		expect(made.count).toBe(before);
+		expect(closed.events({ name: 'zeta' }).status).toBe(204);
+	});
+
 	it('closeStreams 는 모든 작업 공간의 스트림을 닫고 감시는 그대로 둔다', async () => {
 		await pool.start({ name: 'gamma', contentRoot: content.root });
 		await pool.start({ name: 'delta', contentRoot: content.root });

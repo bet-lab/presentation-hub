@@ -4,22 +4,24 @@ import { chooseEviction } from './evict.decide.ts';
 import { EvictWorkspace, OpenedWorkspace, RoomLeft } from './evict.model.ts';
 import type { StartWorkspaceBuild, StopWorkspaceBuild } from './ports.ts';
 import { OpenableWorkspace } from './worktree.model.ts';
+import { OpenTurn, WatchLimit } from './evict.values.ts';
 import { listWorktrees } from './worktrees.server.ts';
-import { InvalidValue, OpenTurn, WatchLimit, WorkspaceName } from './workspace-name.values.ts';
+import { InvalidValue, WorkspaceName } from './workspace-name.values.ts';
 
 // 주소의 작업 공간 이름을 워크트리 경로로 푸는 문. 이름을 경로에 잇지 않는다: 이름의 꼴을 보고, 워크트리 목록을 새로 읽어
 // 같은 이름의 열 수 있는 항목을 찾을 때만 그 경로를 준다. 연 작업 공간은 감시 빌드를 돌리고, 그 수는 한도까지다.
 // 한도에 찼으면 가장 오래 열지 않은 것(마지막으로 연 차례가 가장 이른 것)의 감시를 멈춘다. 차례는 open 마다 오르고
 // 벽시계는 읽지 않는다. open 은 한 번에 하나만 돌아, 동시에 온 요청이 같은 것을 두 번 밀어내거나 한도를 넘기지 않는다.
+// 닫은 문은 더 열지 않는다. 닫기 전에 줄 서 있던 open 도 닫힌 뒤에는 감시를 시작하지 않고 null 로 답한다.
 
 export type WorkspaceGate = {
 	/**
 	 * 그 이름의 작업 공간을 열고(감시 빌드를 시작하거나 차례만 올리고) 이름과 실제 경로를 준다.
-	 * 이름의 꼴이 틀리거나, 목록에 열 수 있는 항목으로 없거나, 감시 빌드를 시작하지 못하면 null 이다.
+	 * 이름의 꼴이 틀리거나, 목록에 열 수 있는 항목으로 없거나, 감시 빌드를 시작하지 못하거나, 문이 닫혔으면 null 이다.
 	 * 열려 있던 이름이 목록에서 사라졌으면 그 감시를 멈춘다
 	 */
 	open(name: string): Promise<{ name: string; path: string } | null>;
-	/** 연 작업 공간의 감시를 모두 멈춘다 */
+	/** 문을 닫고 연 작업 공간의 감시를 모두 멈춘다. 멈추지 못했던 감시도 다시 멈춘다 */
 	close(): Promise<void>;
 };
 
@@ -41,7 +43,10 @@ export function createWorkspaceGate(
 	const limit = WatchLimit.parse(o.limit);
 	if (limit instanceof InvalidValue) throw new Error(`감시 한도는 1 이상의 정수여야 한다: ${o.limit}`);
 	const held = new Map<string, Held>();
+	/** 표에서 뺐지만 stop 포트가 던져 멈췄는지 모르는 이름. 닫을 때 다시 멈춘다 */
+	const unstopped = new Set<string>();
 	let turn = OpenTurn.NONE;
+	let closed = false;
 	/** open 과 close 를 한 줄로 세운다. 앞 일이 실패해도 다음 일은 돈다 */
 	let queue: Promise<unknown> = Promise.resolve();
 	const inTurn = <T>(work: () => Promise<T>): Promise<T> => {
@@ -50,18 +55,30 @@ export function createWorkspaceGate(
 		return next;
 	};
 
+	/** 감시를 멈춘다. stop 포트가 던지면 로그에 적고 그 이름을 기억해 이어 간다(여는 요청을 실패로 만들지 않는다) */
+	const stopNow = async (name: string): Promise<void> => {
+		try {
+			await ports.stop({ name });
+			unstopped.delete(name);
+		} catch (cause) {
+			unstopped.add(name);
+			console.error(`작업 공간 ${name} 의 감시를 멈추지 못했다:`, cause);
+		}
+	};
+
 	const release = async (name: string): Promise<void> => {
 		if (!held.delete(name)) return;
-		await ports.stop({ name });
+		await stopNow(name);
 	};
 
 	const openNow = async (raw: string, at: OpenTurn): Promise<{ name: string; path: string } | null> => {
 		const name = WorkspaceName.parse(raw);
-		if (name instanceof InvalidValue) return null;
+		if (closed || name instanceof InvalidValue) return null;
 		const entry = (await listWorktrees(o.contentRoot)).find(
 			(candidate): candidate is OpenableWorkspace => candidate instanceof OpenableWorkspace && candidate.name.equals(name)
 		);
 		const path = entry?.path.text;
+		if (closed) return null;
 		if (path === undefined || !(await stillAt(path))) {
 			await release(name.text);
 			return null;
@@ -83,12 +100,16 @@ export function createWorkspaceGate(
 			const unreachable: never = eviction;
 			return unreachable;
 		}
+		// 밀어낸 뒤에 시작이 실패하면 밀린 것은 헛되이 멈춘 것이다. 시작 전에 밀어내야 한도를 넘지 않으므로 이 차례를 둔다
+		if (closed) return null;
 		const started = await ports.start({ name: name.text, contentRoot: path });
 		if (!started.ok) {
 			console.error(`작업 공간 ${name.text} 의 감시 빌드를 시작하지 못했다: ${started.message}`);
 			return null;
 		}
 		held.set(name.text, { workspace: new OpenedWorkspace(name, at), path });
+		// 다시 시작했으니 그 이름의 감시는 이제 표에 있다
+		unstopped.delete(name.text);
 		return { name: name.text, path };
 	};
 
@@ -99,10 +120,14 @@ export function createWorkspaceGate(
 			const at = turn;
 			return inTurn(() => openNow(name, at));
 		},
-		close: () =>
-			inTurn(async () => {
+		close: () => {
+			// 닫음은 부른 때에 건다. 줄 서 있던 open 은 돌 때 이 표시를 보고 감시를 시작하지 않는다
+			closed = true;
+			return inTurn(async () => {
 				for (const name of [...held.keys()]) await release(name);
-			})
+				for (const name of [...unstopped]) await stopNow(name);
+			});
+		}
 	};
 }
 

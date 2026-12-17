@@ -1,5 +1,6 @@
 // 감시 한도: 연 작업 공간과, 새로 열 때 밀어낼 것.
-import type { OpenTurn, WorkspaceName } from './workspace-name.values.ts';
+import type { OpenTurn } from './evict.values.ts';
+import type { WorkspaceName } from './workspace-name.values.ts';
 
 /** 감시 빌드를 돌리는 작업 공간. turn 은 마지막으로 연 차례다 */
 export class OpenedWorkspace {

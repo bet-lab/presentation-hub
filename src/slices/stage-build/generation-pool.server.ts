@@ -26,7 +26,7 @@ export type GenerationPool = {
 	events(o: { name: string }): Response;
 	/** 모든 작업 공간의 알림 스트림을 닫는다. 감시는 그대로 둔다. 서버가 끝나기 시작할 때 부른다 */
 	closeStreams(): void;
-	/** 모든 작업 공간을 멈춘다 */
+	/** 모든 작업 공간을 멈추고 풀을 닫는다. 닫은 뒤의 start 는 시작하지 않고 ok: false 다 */
 	close(): Promise<void>;
 };
 
@@ -35,8 +35,12 @@ type Running = { generations: Generations; notifier: Notifier };
 /** 시작하지 않았거나 멈춘 작업 공간의 세대를 청했다 */
 const STOPPED = '작업 공간의 감시가 멈췄습니다. 화면을 다시 읽으면 이어집니다';
 
+/** 닫은 풀에 시작을 청했다 */
+const CLOSED = '허브가 끝나는 중이라 작업 공간의 감시를 시작하지 않습니다';
+
 export function createGenerationPool(o: { settings: { hubRoot: string; cacheDir: string }; builderJs: string }): GenerationPool {
 	const running = new Map<string, Running>();
+	let closed = false;
 
 	const stop = async (name: string): Promise<void> => {
 		const workspace = running.get(name);
@@ -49,6 +53,7 @@ export function createGenerationPool(o: { settings: { hubRoot: string; cacheDir:
 
 	return {
 		start: async ({ name, contentRoot }) => {
+			if (closed) return { ok: false, message: CLOSED };
 			if (running.has(name)) return { ok: true };
 			const notifier = createNotifier();
 			try {
@@ -82,6 +87,7 @@ export function createGenerationPool(o: { settings: { hubRoot: string; cacheDir:
 			for (const workspace of running.values()) workspace.notifier.close();
 		},
 		close: async () => {
+			closed = true;
 			await Promise.all([...running.keys()].map((name) => stop(name)));
 		}
 	};

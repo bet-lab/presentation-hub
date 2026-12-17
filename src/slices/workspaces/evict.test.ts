@@ -1,7 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import { chooseEviction } from './evict.decide.ts';
 import { EvictWorkspace, OpenedWorkspace, RoomLeft } from './evict.model.ts';
-import { InvalidValue, OpenTurn, WatchLimit, WorkspaceName } from './workspace-name.values.ts';
+import { OpenTurn, WatchLimit } from './evict.values.ts';
+import { InvalidValue, WorkspaceName } from './workspace-name.values.ts';
 
 const parsed = <T>(value: T | InvalidValue): T => {
 	if (value instanceof InvalidValue) throw new Error('값을 읽지 못했다');
@@ -23,6 +24,25 @@ const chosen = (turns: Record<string, number>, limit: number): string | null => 
 	const unreachable: never = eviction;
 	return unreachable;
 };
+
+describe('여는 차례와 감시 한도', () => {
+	it('여는 차례는 하나씩 오르고 앞선 차례를 가린다', () => {
+		const first = OpenTurn.NONE.next();
+		const second = first.next();
+		expect(first.isBefore(second)).toBe(true);
+		expect(second.isBefore(first)).toBe(false);
+		expect(first.isBefore(first)).toBe(false);
+	});
+
+	it('감시 한도는 1 이상의 정수이고, 연 수가 한도에 닿으면 찼다', () => {
+		for (const raw of [0, -1, 1.5, Number.NaN, '4', null]) expect(WatchLimit.parse(raw), String(raw)).toBeInstanceOf(InvalidValue);
+		const limit = WatchLimit.parse(4);
+		if (!(limit instanceof WatchLimit)) throw new Error('한도를 읽지 못했다');
+		expect(limit.isFullAt(3)).toBe(false);
+		expect(limit.isFullAt(4)).toBe(true);
+		expect(limit.isFullAt(5)).toBe(true);
+	});
+});
 
 describe('밀어낼 작업 공간 고르기', () => {
 	it('연 수가 한도보다 적으면 멈출 것이 없다', () => {

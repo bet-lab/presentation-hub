@@ -1,6 +1,6 @@
 // 감시 한도가 찼을 때 밀어낼 작업 공간을 고른다. 가장 오래 열지 않은 것(마지막으로 연 차례가 가장 이른 것)이다.
 import { EvictWorkspace, RoomLeft, type Eviction, type OpenedWorkspace } from './evict.model.ts';
-import type { WatchLimit } from './workspace-name.values.ts';
+import type { WatchLimit } from './evict.values.ts';
 
 /**
  * 새 작업 공간 하나를 열기 전에 부른다. 연 수가 한도보다 적으면 멈출 것이 없다. 한도에 찼으면 차례가 가장 이른 것을 고른다.

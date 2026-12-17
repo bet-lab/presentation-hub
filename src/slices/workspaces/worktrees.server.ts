@@ -106,7 +106,14 @@ const listedOf = async (block: Block, live: string): Promise<ListedWorktree | nu
 export async function listWorktrees(contentRoot: string): Promise<WorktreeEntry[]> {
 	const live = await topLevel(contentRoot);
 	if (live === null) return [];
-	const output = await git(live, 'worktree', 'list', '--porcelain', '-z');
+	let output: string;
+	try {
+		output = await git(live, 'worktree', 'list', '--porcelain', '-z');
+	} catch (cause) {
+		// 목록을 읽지 못하면 작업 공간이 없는 것으로 답한다. 주소는 500 이 아니라 404 가 된다
+		console.error('내용 리포의 워크트리 목록을 읽지 못했다:', cause);
+		return [];
+	}
 	const listed: ListedWorktree[] = [];
 	for (const block of blocksOf(output)) {
 		const worktree = await listedOf(block, live);
