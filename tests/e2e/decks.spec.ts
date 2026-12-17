@@ -694,6 +694,9 @@ test.describe('덱이 한도보다 많은 목록', () => {
 		const failed = pictureState(page, 'deck-02');
 		await expect(failed).toHaveAttribute('data-picture', 'failed', { timeout: WAIT });
 		await expect(failed).toHaveText('그리지 못했습니다');
+		// 읽지 못한 덱의 카드처럼 아이콘과 글이 함께 선다
+		await expect(failed.locator('svg')).toHaveCount(1);
+		await expect(failed.locator('svg')).toBeVisible();
 		for (const id of ['deck-01', 'deck-03']) {
 			await expect(pictureState(page, id)).toHaveAttribute('data-picture', 'drawn', { timeout: WAIT });
 		}
