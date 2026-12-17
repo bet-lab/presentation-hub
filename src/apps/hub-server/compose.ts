@@ -1,4 +1,7 @@
 // 허브 서버의 조립. 설정, 알림, 감시 빌드를 서버가 뜰 때 한 번 만들고 라우트가 부를 함수로 묶는다.
+// 라이브는 내용 뿌리 하나를 감시 빌드한다. 작업 공간(/w/<이름>/)은 문(workspaces 의 WorkspaceGate)이 이름을 워크트리 경로로 풀어
+// 열고, 세대 풀(stage-build 의 GenerationPool)이 작업 공간마다 감시 빌드를 돌린다. 작업 공간의 메서드는 문을 먼저 한 번 연 뒤
+// 문이 돌려준 이름과 경로로 풀의 세대를 잇는다. 404 는 requireWorkspace 가, 503 은 풀의 current 가 던진다.
 import { join } from 'node:path';
 import { error } from '@sveltejs/kit';
 import { createNotifier } from '../../platform/notify.server.ts';
@@ -8,6 +11,7 @@ import { serveMedia } from '../../slices/media/index.server.ts';
 import {
 	buildNotice,
 	cardDocument,
+	createGenerationPool,
 	createGenerations,
 	embedTestPage,
 	generationSummary,
@@ -21,6 +25,7 @@ import {
 	type OpenedDeckJson,
 	type StageScreenJson
 } from '../../slices/stage-build/index.server.ts';
+import { createWorkspaceGate, requireWorkspace } from '../../slices/workspaces/index.server.ts';
 
 type DeckPageInput = { contentRoot: string; generations: GenerationsJson; id: string };
 
@@ -49,6 +54,9 @@ export function card(o: DeckPageInput): Promise<Response> {
 /** 덱 목록 화면(/decks/)이 서버에서 받는 값. playerLimit 는 한 번에 띄우는 카드 플레이어의 수다 */
 export type DeckScreenJson = { playerLimit: number };
 
+/** 작업 공간 화면의 레이아웃 값. 이름은 주소의 글이 아니라 문이 연 작업 공간의 이름이다 */
+export type WorkspaceShellJson = { workspace: { name: string }; generation: GenerationSummaryJson };
+
 export type HubApp = {
 	/** 장면 화면이 그릴 세대. 첫 빌드가 끝날 때까지 기다린다 */
 	stage(): Promise<StageScreenJson>;
@@ -73,24 +81,56 @@ export type HubApp = {
 	decks(): Promise<DeckListJson>;
 	/** 빌드 알림(SSE). 붙자마자 그때의 상태부터 보낸다 */
 	events(): Response;
-	/** 세대의 파일 */
+	/** 세대의 파일. 라이브와 작업 공간이 같은 캐시에 만든 세대를 id 로 찾는다 */
 	file(generation: string, path: string): Promise<Response>;
-	/** 내용 뿌리의 매체(/media/<sha256>). range 는 요청의 Range 머리다 */
+	/** 라이브 내용 뿌리의 매체(/media/<sha256>). range 는 요청의 Range 머리다. 작업 공간의 내용 뿌리에서는 찾지 않는다 */
 	media(sha: string, range: string | null): Promise<Response>;
-	/** 열린 알림 연결을 닫는다. 서버가 끝나기 시작할 때 부른다 */
+	/**
+	 * 작업 공간(/w/<이름>)을 열고 그 이름을 준다. name 은 주소의 이름이다. 열 수 없으면 404 를 던진다.
+	 * 아래 작업 공간 메서드(workspaceEvents 빼고)는 모두 이렇게 먼저 한 번 연다. 열면 그 작업 공간의 감시 빌드가 돌고,
+	 * 감시 한도에 찼으면 가장 오래 열지 않은 작업 공간의 감시가 멈춘다
+	 */
+	workspaceHome(name: string): Promise<{ name: string }>;
+	/** 작업 공간 화면의 레이아웃 값. 그 작업 공간의 첫 빌드를 기다린다 */
+	workspaceShell(name: string): Promise<WorkspaceShellJson>;
+	/** 작업 공간의 장면 화면이 그릴 세대. 첫 빌드를 기다린다 */
+	workspaceStage(name: string): Promise<StageScreenJson>;
+	/** 작업 공간의 덱 목록 화면의 값 */
+	workspaceDeckScreen(name: string): Promise<DeckScreenJson>;
+	/** 작업 공간의 덱 목록(/w/<이름>/decks.json). 그 워크트리의 덱을 그 작업 공간의 세대의 장면 메타로 연다 */
+	workspaceDecks(name: string): Promise<DeckListJson>;
+	/** 작업 공간의 발표 주소의 문서. 그 워크트리의 덱을 그 작업 공간의 세대로 연다 */
+	workspacePresent(name: string, id: string): Promise<Response>;
+	/** 작업 공간의 덱 카드의 문서 */
+	workspaceCard(name: string, id: string): Promise<Response>;
+	/**
+	 * 작업 공간의 빌드 알림(SSE). 작업 공간을 열지 않는다. 감시를 시작하지 않았거나 멈춘 이름, 꼴이 틀린 이름이면 본문 없는 204 다
+	 * (브라우저는 다시 붙지 않는다)
+	 */
+	workspaceEvents(name: string): Response;
+	/** 열린 알림 연결을 닫는다(라이브와 작업 공간). 서버가 끝나기 시작할 때 부른다 */
 	closeStreams(): void;
-	/** 감시와 도는 빌드를 멈춘다 */
+	/** 작업 공간의 문을 닫고(더 열지 않는다) 라이브와 작업 공간의 감시와 도는 빌드를 멈춘다 */
 	close(): Promise<void>;
 };
 
 export function compose(env: NodeJS.ProcessEnv): HubApp {
 	const settings = readHubSettings(env);
+	const builderJs = join(settings.hubRoot, 'build', 'builder.js');
 	const notifier = createNotifier();
 	const generations = createGenerations({
 		settings,
-		builderJs: join(settings.hubRoot, 'build', 'builder.js'),
+		builderJs,
 		onBuild: (event) => notifier.publish(buildNotice(event))
 	});
+	// 작업 공간의 세대는 라이브와 같은 캐시에 둔다. 세대 파일(/g/<세대>/…)은 라이브의 generations.file 이 id 로 찾는다
+	const pool = createGenerationPool({ settings, builderJs });
+	const gate = createWorkspaceGate({ contentRoot: settings.contentRoot, limit: settings.watchLimit }, { start: pool.start, stop: pool.stop });
+	/** 작업 공간을 열고, 문이 돌려준 이름의 지금 세대와 함께 준다 */
+	const openWorkspace = async (name: string): Promise<{ name: string; path: string; generations: GenerationsJson }> => {
+		const opened = await requireWorkspace(gate, name);
+		return { ...opened, generations: await pool.current({ name: opened.name }) };
+	};
 	return {
 		stage: async () => stageScreen(await generations.current()),
 		summary: async () => generationSummary(await generations.current()),
@@ -109,10 +149,37 @@ export function compose(env: NodeJS.ProcessEnv): HubApp {
 		events: () => notifier.subscribe(generations.current().then(greeting)),
 		file: (generation, path) => generations.file(generation, path),
 		media: (sha, range) => serveMedia({ contentRoot: settings.contentRoot, sha, range }),
-		closeStreams: () => notifier.close(),
+		workspaceHome: async (name) => ({ name: (await requireWorkspace(gate, name)).name }),
+		workspaceShell: async (name) => {
+			const opened = await openWorkspace(name);
+			return { workspace: { name: opened.name }, generation: generationSummary(opened.generations) };
+		},
+		workspaceStage: async (name) => stageScreen((await openWorkspace(name)).generations),
+		workspaceDeckScreen: async (name) => {
+			await requireWorkspace(gate, name);
+			return { playerLimit: settings.cardPlayerLimit };
+		},
+		workspaceDecks: async (name) => {
+			const opened = await openWorkspace(name);
+			return listDecks({ contentRoot: opened.path, scenes: sceneMetasOf(opened.generations) });
+		},
+		workspacePresent: async (name, id) => {
+			const opened = await openWorkspace(name);
+			return present({ contentRoot: opened.path, generations: opened.generations, id });
+		},
+		workspaceCard: async (name, id) => {
+			const opened = await openWorkspace(name);
+			return card({ contentRoot: opened.path, generations: opened.generations, id });
+		},
+		workspaceEvents: (name) => pool.events({ name }),
+		closeStreams: () => {
+			notifier.close();
+			pool.closeStreams();
+		},
 		close: async () => {
 			notifier.close();
-			await generations.close();
+			// 문을 먼저 닫는다(부르는 때에 닫힌다). 줄 서 있던 열기도 감시를 새로 시작하지 않는다
+			await Promise.all([gate.close(), pool.close(), generations.close()]);
 		}
 	};
 }
