@@ -83,7 +83,7 @@
 	class="shadow-lg ring-border **:data-[slot=input-group]:bg-transparent sm:max-w-lg"
 >
 	<Command.Input placeholder="페이지, 덱, 장면 찾기" aria-controls={LIST_ID} />
-	<Command.List id={LIST_ID}>
+	<Command.List id={LIST_ID} aria-label="페이지, 덱, 장면">
 		<Command.Empty>찾는 것이 없습니다.</Command.Empty>
 		<Command.Group heading="페이지" class={GROUP}>
 			{#each PAGES as item (item.id.name)}

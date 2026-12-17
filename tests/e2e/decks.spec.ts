@@ -342,6 +342,53 @@ test('덱 목록 화면을 떠난 뒤에 끝난 받기는 실패 알림을 띄�
 	expect(asked).toBe(1);
 });
 
+test('덱 목록을 읽지 못한 알림은 덱 화면을 떠나면 걷힌다', async ({ page }) => {
+	await page.route('**/decks.json', (route) => route.fulfill({ status: 503, body: 'no' }));
+	await page.goto('/decks');
+	await expect(page.getByTestId('deck-list-failure')).toBeVisible();
+	await expect(toast(page)).toHaveCount(1);
+	await expect(toast(page)).toContainText('덱 목록을 읽지 못했습니다.');
+
+	// 사이드바로 장면 화면에 간다. 덱 화면의 다시 하기는 거기서 할 일이 없다
+	await page.locator('[data-slot="sidebar"]').getByRole('link', { name: '장면' }).click();
+	await expect(page).toHaveURL(/\/scenes$/);
+	await expect(page.getByTestId('deck-list')).toHaveCount(0);
+	await expect(toast(page)).toHaveCount(0);
+});
+
+test('첫 목록을 받는 동안 빌드 알림이 와도 늦으면 뼈대가 뜬다', async ({ page }) => {
+	// 알림 연결은 붙자마자 화면이 모르는 세대를 알린다. 그래서 첫 목록을 받는 도중에 다시 받기가 시작된다
+	await page.route('**/events', (route) =>
+		route
+			.fulfill({
+				status: 200,
+				headers: { 'content-type': 'text/event-stream', 'cache-control': 'no-store' },
+				body: `retry: 60000\nevent: build\ndata: ${JSON.stringify({ ok: true, generation: 'ffffffffffffffff', themeErrors: [] })}\n\n`
+			})
+			.catch(() => {})
+	);
+	let release = (): void => {};
+	const held = new Promise<void>((resolve) => {
+		release = resolve;
+	});
+	let asked = 0;
+	await page.route('**/decks.json', async (route) => {
+		asked += 1;
+		await held;
+		await route.continue();
+	});
+	await page.goto('/decks');
+	// 첫 받기와 알림이 시작한 받기
+	await expect.poll(() => asked).toBe(2);
+	const skeleton = page.getByTestId('deck-skeleton');
+	await expect(skeleton).toBeVisible();
+	await expect(page.locator('[data-deck-id="demo"]')).toHaveCount(0);
+
+	release();
+	await expect(card(page, 'demo')).toBeVisible();
+	await expect(skeleton).toHaveCount(0);
+});
+
 test('거르개에 맞는 덱이 없으면 그렇게 적는다', async ({ page }) => {
 	await openDecks(page, '/decks', 'demo');
 	await expect(page.getByTestId('deck-count')).toHaveText('덱 1개');

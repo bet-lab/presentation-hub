@@ -692,6 +692,34 @@ test.describe('테마 정적 검사에 걸린 테마', () => {
 		await expect(page.getByTestId('build-error')).toHaveCount(0);
 		expect(await page.evaluate(() => Reflect.get(window, 'phSamePage'))).toBe(true);
 	});
+
+	test('테마 오류 대화창을 연 채 오류가 사라졌다가 다시 생겨도 대화창이 저절로 열리지 않는다', async ({ page }) => {
+		test.setTimeout(150_000);
+		const [first] = BROKEN_THEMES;
+		if (first === undefined) throw new Error('걸린 테마가 없다');
+		// 걸린 테마 둘로 시작한다(앞 시험이 고쳤으면 다시 건다)
+		for (const theme of BROKEN_THEMES) await writeFile(themeFile(site.root, theme.id), themeCss(theme.id, '', [theme.omit]));
+		await openScenes(page, site);
+		const button = themeErrorsButton(page);
+		await expect(button).toHaveText('테마 오류 2건', { timeout: WAIT });
+
+		await button.focus();
+		await page.keyboard.press('Enter');
+		const dialog = page.getByRole('dialog', { name: '테마 오류' });
+		await expect(dialog).toBeVisible();
+
+		// 연 채로 모두 고치면 단추와 대화창이 걷힌다
+		for (const theme of BROKEN_THEMES) await writeFile(themeFile(site.root, theme.id), themeCss(theme.id));
+		await expect(button).toHaveCount(0, { timeout: WAIT });
+		await expect(dialog).toHaveCount(0);
+
+		// 다시 걸면 단추만 보인다
+		await writeFile(themeFile(site.root, first.id), themeCss(first.id, '', [first.omit]));
+		await expect(button).toHaveText('테마 오류 1건', { timeout: WAIT });
+		// 대화창이 열렸다면 그려질 때까지 두 프레임을 넘긴다
+		await page.evaluate(() => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+		await expect(dialog).toHaveCount(0);
+	});
 });
 
 // ---------- 첫 빌드가 거절된 내용(예제 내용의 복사본) ----------

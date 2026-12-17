@@ -316,6 +316,8 @@ test('⌘K·Ctrl+K 로 명령 팔레트를 열어 페이지와 덱으로 간다'
 
 		await page.keyboard.press('Meta+k');
 		await expect(palette(page)).toBeVisible();
+		// 고를 목록에는 한국어 이름이 있다
+		await expect(palette(page).getByRole('listbox', { name: '페이지, 덱, 장면' })).toBeVisible();
 		await expect(palette(page).getByText('페이지', { exact: true })).toBeVisible();
 		await expect(palette(page).getByText('덱', { exact: true }).first()).toBeVisible();
 		// 대화창은 그려진 뒤에 찾는 칸으로 초점을 옮긴다. 초점이 오기 전에 친 글자는 칸에 들어가지 않는다
