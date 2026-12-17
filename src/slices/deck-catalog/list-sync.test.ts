@@ -83,14 +83,47 @@ describe('새 세대 알림에 목록 다시 받기', () => {
 		expect(h.known()).toBe('B');
 	});
 
-	it('다시 받아도 아는 세대가 그대로면 다음 알림까지 다시 받지 않는다(끝없이 돌지 않는다)', async () => {
+	it('다시 받아도 아는 세대가 그대로면 네 번까지만 받고 다음 알림을 기다린다(끝없이 돌지 않는다)', async () => {
+		const h = harness('A');
+		h.sync.built('B');
+		for (let n = 1; n <= 4; n++) {
+			expect(h.refreshes()).toBe(n);
+			await h.finish('A');
+		}
+		expect(h.refreshes()).toBe(4);
+		h.sync.built('B');
+		expect(h.refreshes()).toBe(5);
+		await h.finish('B');
+		expect(h.refreshes()).toBe(5);
+	});
+
+	it('다시 받은 것이 쓰이지 않아 아는 세대가 그대로면 다시 받아 알린 세대를 안다', async () => {
 		const h = harness('A');
 		h.sync.built('B');
 		await h.finish('A');
-		expect(h.refreshes()).toBe(1);
-		h.sync.built('B');
 		expect(h.refreshes()).toBe(2);
 		await h.finish('B');
+		expect(h.refreshes()).toBe(2);
+		expect(h.known()).toBe('B');
+	});
+
+	it('다시 받는 동안 새 알림이 오면, 끝났을 때 아는 세대가 알린 세대와 같아도 한 번 더 받는다', async () => {
+		const h = harness('A');
+		h.sync.built('B');
+		h.sync.built('C');
+		await h.finish('C');
+		// 함께 받은 덱 목록은 앞 세대로 지어졌을 수 있다
+		expect(h.refreshes()).toBe(2);
+		await h.finish('C');
+		expect(h.refreshes()).toBe(2);
+	});
+
+	it('다시 받은 뒤 아는 세대가 알린 세대도 앞 세대도 아닌 것으로 바뀌면 다음 알림을 기다린다', async () => {
+		const h = harness('A');
+		h.sync.built('C');
+		await h.finish('B');
+		expect(h.refreshes()).toBe(1);
+		h.sync.built('C');
 		expect(h.refreshes()).toBe(2);
 	});
 

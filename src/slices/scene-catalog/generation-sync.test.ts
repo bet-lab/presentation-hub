@@ -81,14 +81,63 @@ describe('createGenerationSync', () => {
 		expect(h.rendered()).toBe('B');
 	});
 
-	it('다시 읽어도 그리는 세대가 그대로면 다음 알림까지 다시 읽지 않는다', async () => {
+	it('다시 읽어도 그리는 세대가 그대로면 네 번까지만 읽고 다음 알림을 기다린다(끝없이 돌지 않는다)', async () => {
+		const h = harness('A');
+		h.sync.built('B');
+		for (let n = 1; n <= 4; n++) {
+			expect(h.refreshes()).toBe(n);
+			await h.finish('A');
+		}
+		expect(h.refreshes()).toBe(4);
+		h.sync.built('B');
+		expect(h.refreshes()).toBe(5);
+		await h.finish('B');
+		expect(h.refreshes()).toBe(5);
+	});
+
+	it('다시 읽은 것이 쓰이지 않아 그리는 세대가 그대로면 다시 읽어 알린 세대를 그린다', async () => {
 		const h = harness('A');
 		h.sync.built('B');
 		await h.finish('A');
-		expect(h.refreshes()).toBe(1);
-		h.sync.built('B');
 		expect(h.refreshes()).toBe(2);
 		await h.finish('B');
 		expect(h.refreshes()).toBe(2);
+		expect(h.rendered()).toBe('B');
+	});
+
+	it('다시 읽는 동안 새 알림이 오면, 끝났을 때 그리는 세대가 알린 세대와 같아도 한 번 더 읽는다', async () => {
+		const h = harness('A');
+		h.sync.built('B');
+		h.sync.built('C');
+		await h.finish('C');
+		expect(h.refreshes()).toBe(2);
+		await h.finish('C');
+		expect(h.refreshes()).toBe(2);
+	});
+
+	it('다시 읽은 뒤 그리는 세대가 알린 세대도 앞 세대도 아닌 것으로 바뀌면 다음 알림을 기다린다', async () => {
+		const h = harness('A');
+		h.sync.built('C');
+		await h.finish('B');
+		expect(h.refreshes()).toBe(1);
+		h.sync.built('C');
+		expect(h.refreshes()).toBe(2);
+	});
+
+	it('멈춘 뒤에 온 알림에는 다시 읽지 않는다', () => {
+		const h = harness('A');
+		h.sync.stop();
+		h.sync.built('B');
+		expect(h.refreshes()).toBe(0);
+	});
+
+	it('다시 읽는 동안 멈추면, 그 사이 새 알림이 와 있어도 끝난 뒤 더 읽지 않는다', async () => {
+		const h = harness('A');
+		h.sync.built('B');
+		h.sync.built('C');
+		expect(h.refreshes()).toBe(1);
+		h.sync.stop();
+		await h.finish('B');
+		expect(h.refreshes()).toBe(1);
 	});
 });

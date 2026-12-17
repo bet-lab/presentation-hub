@@ -877,6 +877,37 @@ test.describe('새 세대', () => {
 		expect(await skeletons()).toEqual([]);
 	});
 
+	test('빌드 알림으로 다시 읽는 동안 거르개에 글을 쳐도 새 세대를 안다', async ({ page }) => {
+		test.setTimeout(150_000);
+		await page.setViewportSize(WIDE);
+		await openDecks(page, `${site.hub.url}/decks`, 'demo');
+		const list = page.getByTestId('deck-list');
+		const first = (await list.getAttribute('data-generation')) ?? '';
+		expect(first).not.toBe('');
+
+		// 레이아웃 다시 읽기(페이지 데이터 요청)를 붙잡아 둔다
+		let release = (): void => {};
+		const held = new Promise<void>((resolve) => {
+			release = resolve;
+		});
+		let holding = 0;
+		await page.route('**/__data.json*', async (route) => {
+			holding += 1;
+			await held;
+			await route.continue();
+		});
+		const scene = join(site.root, 'scenes', 'sample-card', 'Scene.svelte');
+		await writeFile(scene, `${await readFile(scene, 'utf8')}\n<!-- 거르는 동안 고침 -->\n`);
+		await expect.poll(() => holding, { timeout: WAIT }).toBeGreaterThan(0);
+
+		// 붙잡힌 동안 거르개에 글자 하나를 친다. 보기 상태를 얕게 바꾸는 이동이다
+		await filter(page).pressSequentially('d');
+		await expect(page).toHaveURL(/\/decks\?q=d$/);
+		release();
+		await expect(list).not.toHaveAttribute('data-generation', first, { timeout: WAIT });
+		await expect(card(page, 'demo')).toBeVisible();
+	});
+
 	test('새 세대 알림을 받으면 카드의 플레이어가 새 세대의 문서로 바뀐다', async ({ page }) => {
 		test.setTimeout(150_000);
 		await page.setViewportSize(WIDE);

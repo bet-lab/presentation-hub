@@ -1,7 +1,12 @@
+import { readFile, writeFile } from 'node:fs/promises';
+import { join } from 'node:path';
 import { expect, test, type Frame, type Page, type Route } from '@playwright/test';
+import { copyExampleContent } from '../helpers/build.ts';
+import { startHub, type Hub } from '../helpers/hub.ts';
 import { unlessNavigating } from '../helpers/navigating.ts';
 
-// playwright.config.ts 의 서버는 기본 예제 내용(examples/content)을 가리킨다. 이 시험은 내용을 고치지 않는다.
+// playwright.config.ts 의 서버는 기본 예제 내용(examples/content)을 가리킨다. 그 서버를 쓰는 시험은 내용을 고치지 않는다.
+// 장면을 고쳐 빌드를 일으키는 시험은 예제 내용을 리포 밖에 복사한 사본에 허브를 따로 띄운다.
 // 목록은 장면 id 순이다.
 
 // 목록의 첫 장면(허브의 pan-board)이 preview.json 으로 그리는 제목
@@ -500,4 +505,69 @@ test('390px 폭에서 장면 화면이 가로로 넘치지 않는다', async ({ 
 	} finally {
 		await context.close();
 	}
+});
+
+// ---------- 빌드 알림과 장면 고르기(예제 내용의 사본) ----------
+
+test.describe('장면을 고친 사본', () => {
+	const WAIT = 45_000;
+	let site: { hub: Hub; root: string; close(): Promise<void> };
+
+	test.beforeAll(async () => {
+		test.setTimeout(120_000);
+		const content = await copyExampleContent();
+		try {
+			const hub = await startHub({ content: content.root });
+			site = {
+				hub,
+				root: content.root,
+				close: async () => {
+					await hub.close();
+					await content.cleanup();
+				}
+			};
+		} catch (error) {
+			await content.cleanup();
+			throw error;
+		}
+	});
+
+	test.afterAll(async () => {
+		await site?.close();
+	});
+
+	test('빌드 알림으로 다시 읽는 동안 다른 장면을 골라도 새 세대의 장면을 그린다', async ({ page }) => {
+		test.setTimeout(150_000);
+		await page.goto(`${site.hub.url}/scenes`);
+		await expect(page.getByTestId('scene-player')).toHaveAttribute('data-mounted', 'pan-board', { timeout: WAIT });
+		const list = page.getByTestId('scene-list');
+		const first = (await list.getAttribute('data-generation')) ?? '';
+		expect(first).not.toBe('');
+
+		// 다시 읽기(페이지 데이터 요청)를 붙잡아 둔다
+		let release = (): void => {};
+		const held = new Promise<void>((resolve) => {
+			release = resolve;
+		});
+		let holding = 0;
+		await page.route('**/__data.json*', async (route) => {
+			holding += 1;
+			await held;
+			await route.continue();
+		});
+		const scene = join(site.root, 'scenes', 'sample-card', 'Scene.svelte');
+		const original = await readFile(scene, 'utf8');
+		const changed = original.replace('<h2>{title}</h2>', '<h2>{title} 고친 뒤</h2>');
+		if (changed === original) throw new Error('sample-card 의 제목 줄을 찾지 못했다');
+		await writeFile(scene, changed);
+		await expect.poll(() => holding, { timeout: WAIT }).toBeGreaterThan(0);
+
+		// 붙잡힌 동안 다른 장면을 고른다. 보기 상태를 얕게 바꾸는 이동이다
+		await sceneItem(page, 'sample-card').click();
+		await expect(page).toHaveURL(/\/scenes\?scene=sample-card$/);
+		release();
+		await expect(page.frameLocator('[data-testid="scene-player"]').locator('h2')).toHaveText('에너지와 공간 고친 뒤', { timeout: WAIT });
+		await expect(list).not.toHaveAttribute('data-generation', first);
+		await expect(page.getByTestId('scene-player')).toHaveAttribute('data-mounted', 'sample-card');
+	});
 });

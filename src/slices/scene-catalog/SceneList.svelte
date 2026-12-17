@@ -5,7 +5,7 @@
 	주소의 장면이 없거나 목록에 없으면 첫 장면을 고른 것으로 본다.
 -->
 <script lang="ts">
-	import { onMount, tick } from 'svelte';
+	import { onDestroy, onMount, tick } from 'svelte';
 	import CircleAlertIcon from '@lucide/svelte/icons/circle-alert';
 	import { invalidateAll } from '$app/navigation';
 	import BuildErrors from './BuildErrors.svelte';
@@ -80,7 +80,7 @@
 		target.postMessage(loadMessage(seq, current, stage.generation?.themes ?? {}), location.origin);
 	});
 
-	// 다시 읽는 동안 세대가 또 바뀌면, 다 읽은 뒤 마지막으로 알린 세대에 맞춰 다시 읽는다
+	// 다시 읽는 동안 세대가 또 바뀌면, 다 읽은 뒤 마지막으로 알린 세대에 맞춰 다시 읽는다. 화면이 사라지면 더 읽지 않는다
 	const sync = createGenerationSync({
 		rendered: () => stage.generation?.id ?? null,
 		refresh: async () => {
@@ -88,6 +88,7 @@
 			await tick();
 		}
 	});
+	onDestroy(() => sync.stop());
 
 	$effect(() => {
 		const events = new EventSource(eventsUrl);
