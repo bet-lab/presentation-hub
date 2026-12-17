@@ -55,9 +55,6 @@ it('0.x 판 의존성(cn 등)은 범위 기호 없이 정확한 판이다', () =
 const TOKEN_FILES = ['src/hub-ui/styles/tokens.css', 'src/hub-ui/styles/theme.css'];
 // shadcn-svelte CLI 가 만든 부품. 손으로 고치지 않으므로 이 검사에서 뺀다(ADR-0017 규칙 4)
 const GENERATED = 'src/hub-ui/ui/';
-// 1단계 장면 화면(/scenes/)은 hub-ui 없이 그 컴포넌트의 작은 CSS로 그린다(Handbook 「장면 화면」).
-// 8b 가 이 화면을 hub-ui 로 다시 지으면 이 예외를 지운다. 그 전에 hub-ui 를 쓰기 시작하면 아래 시험이 실패한다
-const STAGE_1_SCREENS = ['src/slices/scene-catalog/SceneList.svelte'];
 
 const listFiles = (dir: string): string[] =>
 	existsSync(dir)
@@ -126,19 +123,14 @@ it('허브 토큰 두 파일만 값을 가진다', () => {
 
 	const sources = hubSources();
 	// 보는 자리가 비면 시험이 아무것도 보지 않는다
-	for (const p of ['src/hub-ui/styles/hub.css', 'src/hub-ui/cn.ts', 'src/hub-ui/parts/HubProviders.svelte']) {
+	// 장면 화면도 보는 자리에 든다(예외로 빼는 화면이 없다)
+	for (const p of ['src/hub-ui/styles/hub.css', 'src/hub-ui/cn.ts', 'src/hub-ui/parts/HubProviders.svelte', 'src/slices/scene-catalog/SceneList.svelte']) {
 		expect(sources).toContain(p);
 	}
 	const found = sources
-		.filter((p) => !TOKEN_FILES.includes(p) && !STAGE_1_SCREENS.includes(p))
+		.filter((p) => !TOKEN_FILES.includes(p))
 		.flatMap((p) => tokenValues(readFileSync(p, 'utf8')).map((value) => `${p}: ${value}`));
 	expect(found).toEqual([]);
-
-	// 예외로 둔 1단계 화면은 hub-ui 를 쓰지 않는다. 쓰기 시작하면 예외를 지우고 토큰으로 옮긴다
-	for (const p of STAGE_1_SCREENS) {
-		expect(existsSync(p), p).toBe(true);
-		expect(readFileSync(p, 'utf8'), p).not.toMatch(/\$hub-ui|hub-ui\//);
-	}
 });
 
 it('pnpm 작업 공간은 src/scene-kit 하나만 담는다', () => {

@@ -1,0 +1,117 @@
+<!--
+	명령 팔레트. 페이지, 덱, 장면을 한곳에서 찾는다. 페이지를 고르면 그 페이지로 가고, 덱을 고르면 그 덱의 발표 주소를 새 창으로 열고,
+	장면을 고르면 그 장면을 고른 장면 화면으로 간다(장면 화면에 있어도 고른 장면이 바뀐다).
+	덱 목록은 팔레트가 열릴 때마다 받는다. 받지 못하면 실패 알림을 띄우고, 알림의 다시 하기는 팔레트를 다시 열어 다시 받는다.
+	나중에 받으면 그 알림을 걷는다. 장면 목록은 틀이 레이아웃에서 받아 넘긴다(장면은 세대가 바뀔 때만 바뀐다). 장면이 없으면 묶음이 없다.
+-->
+<script lang="ts">
+	import PresentationIcon from '@lucide/svelte/icons/presentation';
+	import { untrack } from 'svelte';
+	import { goto } from '$app/navigation';
+	import { resolve } from '$app/paths';
+	import { clearFailure, showFailure } from '$hub-ui/parts/failure-toast.ts';
+	import * as Command from '$hub-ui/ui/command/index.ts';
+	import { PAGE_ICONS } from './page-icons.svelte.ts';
+	import { PAGES, type HubPage } from './pages.values.ts';
+	import { loadPaletteDecks } from './palette-decks.client.ts';
+	import { paletteDeckName, type PaletteDeckJson } from './palette-decks.wire.ts';
+	import type { PaletteSceneJson } from './shell-generation.wire.ts';
+
+	let { open = $bindable(false), scenes }: { open?: boolean; scenes: readonly PaletteSceneJson[] } = $props();
+
+	// 묶음의 이름은 표의 머리와 같은 작은 라벨이다. 줄의 아이콘은 글보다 한 단 흐리다
+	const GROUP =
+		'**:data-command-group-heading:text-3xs **:data-command-group-heading:font-semibold **:data-command-group-heading:tracking-wide [&_[data-slot=command-item]>svg]:text-muted-foreground';
+	// 가리킨 줄은 고른 것과 같은 회색 칠이다
+	const ITEM = 'data-selected:bg-accent';
+
+	// 장면 줄의 아이콘은 사이드바의 장면 페이지와 같다
+	const SceneIcon = PAGE_ICONS.scenes;
+
+	// 찾는 칸(combobox)이 고를 목록(listbox)을 가리킨다. 부품은 목록 안에 Viewport 를 둘 때만 이 이름을 다는데, 이 목록은 Viewport 없이
+	// 목록 자체가 굴러간다. 가리키는 이름이 없으면 읽기 프로그램이 칸과 목록을 잇지 못한다
+	const LIST_ID = $props.id();
+
+	let decks = $state<readonly PaletteDeckJson[]>([]);
+
+	const DECKS_UNREADABLE = '덱 목록을 읽지 못했습니다.';
+	// 몇 번째로 시작한 받기인지 센다. 받기가 겹치면 마지막에 시작한 것의 결과만 쓴다(먼저 시작한 것이 늦게 끝나도 덮지 않는다)
+	let started = 0;
+
+	// fetch 는 창에 묶인 함수라 그대로 넘겨 다른 this 로 부르면 던진다. 감싸서 넘긴다.
+	// 알림의 다시 하기는 팔레트가 닫혀 있을 때만 누를 수 있다(열린 동안은 대화창이 바깥의 누름과 초점을 막는다). 그래서 팔레트를 열기만 한다
+	const load = async (): Promise<void> => {
+		started += 1;
+		const mine = started;
+		const got = await loadPaletteDecks({ url: resolve('/decks.json'), fetch: (input) => fetch(input) });
+		if (mine !== started) return;
+		if (got === null) {
+			showFailure(DECKS_UNREADABLE, () => {
+				open = true;
+			});
+		} else {
+			decks = got;
+			clearFailure(DECKS_UNREADABLE);
+		}
+	};
+
+	$effect(() => {
+		if (open) untrack(() => void load());
+	});
+
+	const go = (target: HubPage): void => {
+		open = false;
+		void goto(resolve(target.route.id));
+	};
+
+	const present = (deck: PaletteDeckJson): void => {
+		open = false;
+		window.open(resolve('/decks/[id]/present', { id: deck.id }), '_blank', 'noopener');
+	};
+
+	const pick = (scene: PaletteSceneJson): void => {
+		open = false;
+		void goto(resolve(`/(hub)/scenes${scene.search}`));
+	};
+</script>
+
+<!-- 뜬 것은 그림자와 선으로 선다. 찾는 칸의 바탕은 대화창과 같은 면이다 -->
+<Command.Dialog
+	bind:open
+	title="명령 팔레트"
+	description="페이지, 덱, 장면을 찾습니다."
+	class="shadow-lg ring-border **:data-[slot=input-group]:bg-transparent sm:max-w-lg"
+>
+	<Command.Input placeholder="페이지, 덱, 장면 찾기" aria-controls={LIST_ID} />
+	<Command.List id={LIST_ID} aria-label="페이지, 덱, 장면">
+		<Command.Empty>찾는 것이 없습니다.</Command.Empty>
+		<Command.Group heading="페이지" class={GROUP}>
+			{#each PAGES as item (item.id.name)}
+				{@const Icon = PAGE_ICONS[item.id.name]}
+				<Command.Item value={`page ${item.id.name}`} keywords={[item.label]} onSelect={() => go(item)} class={ITEM}>
+					<Icon />
+					<span>{item.label}</span>
+				</Command.Item>
+			{/each}
+		</Command.Group>
+		<Command.Group heading="덱" class={GROUP}>
+			{#each decks as deck (deck.id)}
+				<Command.Item value={`deck ${deck.id}`} keywords={[deck.title, deck.id]} onSelect={() => present(deck)} class={ITEM}>
+					<PresentationIcon />
+					<span class="min-w-0 flex-1 truncate">{paletteDeckName(deck)}</span>
+					<span class="shrink-0 font-mono text-2xs text-muted-foreground">{deck.id}</span>
+				</Command.Item>
+			{/each}
+		</Command.Group>
+		{#if scenes.length > 0}
+			<Command.Group heading="장면" class={GROUP}>
+				{#each scenes as scene (scene.id)}
+					<Command.Item value={`scene ${scene.id}`} keywords={[scene.id]} onSelect={() => pick(scene)} class={ITEM}>
+						<SceneIcon />
+						<span class="min-w-0 flex-1 truncate font-mono">{scene.id}</span>
+					</Command.Item>
+				{/each}
+			</Command.Group>
+		{/if}
+	</Command.List>
+</Command.Dialog>

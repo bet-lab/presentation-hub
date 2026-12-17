@@ -146,6 +146,31 @@ export function buildErrors(build: ScreenBuildJson | null): ScreenErrorJson[] {
 	return build === null || build.ok ? [] : build.errors;
 }
 
+/** 고른 장면을 담는 보기 상태(주소의 ? 뒤)의 이름 */
+export const SCENE_VIEW = 'scene';
+
+/**
+ * 장면 화면이 받는 보기 상태(주소의 ? 뒤). 읽기는 반응형이라 화면이 읽으면 주소가 바뀔 때 다시 그린다.
+ * 바꿀 때 shallow 를 켜면 load 를 다시 돌리지 않는다. 배선이 지어 넘긴다
+ */
+export type SceneView = {
+	get(name: string): string | null;
+	set(name: string, value: string | null, o?: { shallow?: boolean }): Promise<void>;
+};
+
+/** 고른 장면. 주소의 scene 이 없거나 목록에 없는 id 면 첫 장면이고, 장면이 없으면 null 이다 */
+export function chosenScene(scenes: readonly ScreenSceneJson[], wanted: string | null): ScreenSceneJson | null {
+	return scenes.find((scene) => scene.id === wanted) ?? scenes[0] ?? null;
+}
+
+/**
+ * 장면 화면이 그리는 세대. 장면 목록의 세대와 틀이 아는 세대가 같을 때만 그 세대다. 다르면 틀의 테마 오류와 명령 팔레트가 목록과
+ * 다른 세대의 것이라 어느 세대도 그리는 것이 아니다(null)
+ */
+export function renderedGeneration(list: string | null, shell: string | null): string | null {
+	return list === shell ? list : null;
+}
+
 export type PlayerReplyJson =
 	| { type: 'mounted'; seq: number; scene: string }
 	| { type: 'failed'; seq: number; scene: string; message: string };

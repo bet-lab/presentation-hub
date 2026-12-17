@@ -37,6 +37,25 @@ export function freePort(): Promise<number> {
 	});
 }
 
+/**
+ * 시험이 띄우는 허브의 환경. 셸의 환경을 물려주되, 시험의 결과를 바꾸는 허브 설정은 빈 값으로 덮어 기본값을 쓰게 한다.
+ * o.env 가 준 값은 그 뒤에 와서 이긴다
+ */
+export function hubEnv(o: Pick<HubOptions, 'content' | 'env'>, at: { port: number; cacheDir: string }): NodeJS.ProcessEnv {
+	return {
+		...process.env,
+		HOST: '127.0.0.1',
+		PORT: String(at.port),
+		PRESENTATION_CONTENT: o.content,
+		HUB_CACHE_DIR: at.cacheDir,
+		// 빈 값이라 덱 카드의 플레이어 한도는 기본값이다
+		HUB_CARD_PLAYER_LIMIT: '',
+		// 열린 SSE 연결이 있어도 1초 뒤에는 끝낸다
+		SHUTDOWN_TIMEOUT: '1',
+		...o.env
+	};
+}
+
 export async function startHub(o: HubOptions): Promise<Hub> {
 	// 포트를 먼저 얻어, 포트를 얻지 못해도 임시 폴더가 남지 않게 한다
 	const port = await freePort();
@@ -44,16 +63,7 @@ export async function startHub(o: HubOptions): Promise<Hub> {
 	const url = `http://127.0.0.1:${port}`;
 	const child = spawn(process.execPath, [...(o.nodeArgs ?? []), join(HUB, 'build', 'index.js')], {
 		cwd: HUB,
-		env: {
-			...process.env,
-			HOST: '127.0.0.1',
-			PORT: String(port),
-			PRESENTATION_CONTENT: o.content,
-			HUB_CACHE_DIR: o.cacheDir ?? cache?.dir ?? '',
-			// 열린 SSE 연결이 있어도 1초 뒤에는 끝낸다
-			SHUTDOWN_TIMEOUT: '1',
-			...o.env
-		},
+		env: hubEnv(o, { port, cacheDir: o.cacheDir ?? cache?.dir ?? '' }),
 		stdio: ['ignore', 'pipe', 'pipe']
 	});
 	let output = '';
@@ -91,7 +101,8 @@ export async function startHub(o: HubOptions): Promise<Hub> {
 			throw new Error(`허브가 뜨기 전에 끝났다:\n${output}`);
 		}
 		try {
-			const res = await fetch(url);
+			// 뜬 것은 첫 답으로 안다. 뿌리(/)는 덱 목록으로 보내므로 그 보냄을 따라가지 않는다
+			const res = await fetch(url, { redirect: 'manual' });
 			await res.body?.cancel();
 			break;
 		} catch {

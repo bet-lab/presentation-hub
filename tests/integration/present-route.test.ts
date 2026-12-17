@@ -6,6 +6,7 @@ import { startHub, type Hub } from '../helpers/hub.ts';
 
 // 발표 주소(/decks/<id>/present). 지금 세대의 플레이어 문서에 <base href="/g/<세대>/"> 와 부트 값(#ph-boot)을 넣어 낸다.
 // 덱 id 꼴이 아니거나 없는 덱은 404, 읽지 못한 덱은 오류를 실은 같은 문서, 세대가 없으면 503 과 빌드 오류를 적은 글이다.
+// 덱 카드의 문서(/decks/<id>/card)는 같은 문서를 캡처 모드로 낸다.
 
 const BOOT = /<script type="application\/json" id="ph-boot">([\s\S]*?)<\/script>/;
 /** JS 글에서는 줄바꿈인 두 글자(U+2028, U+2029) */
@@ -119,6 +120,37 @@ describe('/decks/<id>/present', () => {
 	});
 });
 
+// 덱 카드의 문서(/decks/<id>/card). 발표 주소와 같은 문서를 캡처 모드로 낸다. 갈림도 같다
+describe('/decks/<id>/card', () => {
+	it('/decks/demo/card 가 capture 부트 값을 넣은 플레이어 문서를 저장하지 않는 답으로 낸다', async () => {
+		const res = await fetch(`${hub.url}/decks/demo/card`);
+		expect(res.status, hub.output()).toBe(200);
+		expect(res.headers.get('content-type')).toBe('text/html; charset=utf-8');
+		expect(res.headers.get('cache-control')).toBe('no-store');
+		const html = await res.text();
+		const base = /<head>\s*<base href="\/g\/([0-9a-f]{16})\/">/.exec(html);
+		expect(base, html).not.toBeNull();
+		const boot = record(bootOf(html));
+		expect(boot).toMatchObject({ mode: 'capture', generation: base?.[1], deck: { id: 'demo', title: '작은 규칙이 만드는 무늬' } });
+		expect(Object.keys(boot).sort()).toEqual(['deck', 'generation', 'mode', 'sceneMetas', 'scenes', 'themes']);
+	});
+
+	it('id 꼴이 아니거나 없는 덱은 404, 읽지 못한 덱은 오류를 실은 capture 문서', async () => {
+		for (const id of ['Not%20An%20Id', 'no-such-deck', '..%2Fdemo']) {
+			const res = await fetch(`${hub.url}/decks/${id}/card`);
+			expect(res.status, id).toBe(404);
+			expect(res.headers.get('content-type'), id).toBe('text/plain; charset=utf-8');
+			await res.body?.cancel();
+		}
+
+		const res = await fetch(`${hub.url}/decks/broken/card`);
+		expect(res.status, hub.output()).toBe(200);
+		const boot = record(bootOf(await res.text()));
+		expect(Object.keys(boot).sort()).toEqual(['errors', 'mode']);
+		expect(boot).toMatchObject({ mode: 'capture', errors: [{ rule: expect.any(String) }] });
+	});
+});
+
 describe('세대가 없을 때', () => {
 	it('첫 빌드가 실패해 세대가 없으면 503 과 빌드 오류를 적은 글이다', async ({ onTestFinished }) => {
 		const broken = await copyExampleContent();
@@ -135,5 +167,11 @@ describe('세대가 없을 때', () => {
 		expect(text).toContain('compile-failed');
 		expect(text).toContain('scenes/sample-card/scene.ts');
 		expect(text).not.toContain(broken.root);
+
+		// 카드의 문서도 같은 갈림이다
+		const card = await fetch(`${failing.url}/decks/demo/card`);
+		expect(card.status, failing.output()).toBe(503);
+		expect(card.headers.get('content-type')).toBe('text/plain; charset=utf-8');
+		expect(await card.text()).toContain('compile-failed');
 	});
 });

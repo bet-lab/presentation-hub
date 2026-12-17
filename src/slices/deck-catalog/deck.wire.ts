@@ -61,14 +61,8 @@ import { DeckDocument, DeckVersion, SceneVersion } from './version.values.ts';
 
 // ---------- 나가는 꼴 ----------
 
-/** 덱에서 찾은 것 하나. path 는 파일 안의 자리(JSON 포인터, 문서 전체는 "")다 */
+/** 덱에서 찾은 것 하나. path 는 파일 안의 자리(JSON 포인터, 문서 전체는 "")다. 덱 목록의 꼴(DeckListJson)은 list.wire.ts 가 적는다 */
 export type DeckIssueJson = { rule: string; path: string; message: string };
-
-/** 덱 목록. 읽지 못한 덱은 제목이나 캔버스를 지어내지 않고 unreadable 에 싣는다 */
-export type DeckListJson = {
-	decks: { id: string; title: string; canvas: { w: 1280; h: 720 | 800 }; theme: string; warnings: DeckIssueJson[] }[];
-	unreadable: { id: string; errors: DeckIssueJson[] }[];
-};
 
 // ---------- JSON 포인터 ----------
 

@@ -1,0 +1,192 @@
+<!--
+	덱 목록 화면(/decks/). 읽기만 한다. 허브 틀의 본문 자리(<main>)에 조작부 줄과 목록을 그린다. 페이지 제목은 틀의 머리줄이 그린다.
+	목록은 브라우저가 listUrl 에서 받는다. 300ms 안에 받으면 뼈대를 띄우지 않고, 넘으면 지금 꼴의 뼈대를 띄운다. 받지 못하면 실패
+	알림을 띄우고, 앞 목록이 없으면 목록 자리에 같은 문장과 다시 하기를 둔다. 겹친 받기는 마지막에 시작한 것의 결과만 쓴다.
+	목록의 꼴(?view=)과 거르개의 글(?q=)은 주소의 보기 상태이고 화면이 따로 들고 있지 않는다. 둘 다 load 가 읽지 않아 얕게 바꾼다.
+	빌드 알림(eventsUrl)을 구독해 화면이 아는 세대(generation)와 다른 세대가 오면, 목록을 다시 받고 레이아웃을 다시 읽는다(틀의
+	테마 오류와 팔레트의 장면, generation 이 함께 새로워진다). 목록이 이미 있으면 뼈대 없이 조용히 받고, 첫 목록을 받는 도중이면 첫
+	받기처럼 늦을 때 뼈대를 띄운다. 화면을 떠나면 제 실패 알림을 걷는다. 탭 하나의 알림 연결은 이것 하나다.
+	카드 격자의 카드는 그 덱의 첫 정지 자리를 카드의 문서(cardUrl)로 그린다. 화면에 보이는 카드만 playerLimit 까지 띄우고, 새 세대가
+	오면(generation 이 바뀌면) 새 세대의 문서로 다시 띄운다. 카드의 문서는 알림을 구독하지 않는다.
+-->
+<script lang="ts">
+	import CircleAlertIcon from '@lucide/svelte/icons/circle-alert';
+	import { onDestroy, tick, untrack } from 'svelte';
+	import { beforeNavigate, invalidateAll } from '$app/navigation';
+	import { navigating } from '$app/state';
+	import { clearFailure, showFailure } from '$hub-ui/parts/failure-toast.ts';
+	import { Button } from '$hub-ui/ui/button/index.ts';
+	import { stuckBottom } from './card-sight.client.ts';
+	import DeckGrid from './DeckGrid.svelte';
+	import DeckSkeleton from './DeckSkeleton.svelte';
+	import DeckTable from './DeckTable.svelte';
+	import DeckToolbar from './DeckToolbar.svelte';
+	import { loadDeckList, revealWhenSlow } from './list-load.client.ts';
+	import { createListSync } from './list-sync.client.ts';
+	import { createLoadTurns } from './load-turns.client.ts';
+	import { DeckQuery, FORM_VIEW, ListForm, QUERY_VIEW } from './list-view.values.ts';
+	import { countText, filterList, readBuildGeneration, type DeckListJson, type DeckView } from './list.wire.ts';
+
+	let {
+		listUrl,
+		eventsUrl,
+		presentUrl,
+		cardUrl,
+		playerLimit,
+		view,
+		generation
+	}: {
+		/** 덱 목록 JSON 의 주소 */
+		listUrl: string;
+		/** 빌드 알림(SSE)의 주소. 바뀌면 앞 구독을 닫고 새로 연다 */
+		eventsUrl: string;
+		/** 덱의 발표 주소 */
+		presentUrl: (id: string) => string;
+		/** 덱 카드의 문서 주소. 캡처 모드의 플레이어 문서로 그 덱의 첫 정지 자리를 그린다 */
+		cardUrl: (id: string) => string;
+		/** 카드 격자가 한 번에 띄우는 플레이어의 수. 0 이면 띄우지 않는다 */
+		playerLimit: number;
+		/** 주소의 보기 상태. 목록의 꼴을 FORM_VIEW, 거르개의 글을 QUERY_VIEW 이름으로 읽고 바꾼다 */
+		view: DeckView;
+		/** 페이지를 그릴 때의 세대 id. 레이아웃을 다시 읽으면 새 값이 된다 */
+		generation: string | null;
+	} = $props();
+
+	const AUTHORING_GUIDE = 'https://github.com/bet-lab/presentation-hub/blob/main/skills/authoring-decks/SKILL.md';
+	const DECKS_UNREADABLE = '덱 목록을 읽지 못했습니다.';
+
+	let list = $state<DeckListJson | null>(null);
+	let failed = $state(false);
+	let skeleton = $state(false);
+
+	const form = $derived(ListForm.of(view.get(FORM_VIEW)));
+	const query = $derived(DeckQuery.of(view.get(QUERY_VIEW)));
+	const shown = $derived(list === null ? null : filterList(list, query));
+	const count = $derived(list === null || shown === null ? null : countText(list, shown, query));
+
+	// 받기가 겹치면 마지막에 시작한 것의 결과만 쓴다(먼저 시작한 것이 늦게 끝나도 덮지 않는다). 화면이 사라진 뒤에는 어느 받기의
+	// 결과도 쓰지 않고 알리지 않으며, 새 받기를 시작하지 않는다
+	const turns = createLoadTurns();
+
+	/** 목록을 받는다. quiet 이면 뼈대를 띄우지 않고, 받지 못해도 앞 목록을 그대로 둔다 */
+	const load = async (url: string, quiet: boolean): Promise<void> => {
+		const current = turns.start();
+		if (!current()) return;
+		// fetch 는 창에 묶인 함수라 그대로 넘겨 다른 this 로 부르면 던진다. 감싸서 넘긴다
+		const pending = loadDeckList({ url, fetch: (input) => fetch(input) });
+		const reveal = (): void => {
+			if (current() && list === null) skeleton = true;
+		};
+		const got = quiet ? await pending : await revealWhenSlow(pending, { win: window, slow: reveal });
+		if (!current()) return;
+		skeleton = false;
+		if (got === null) {
+			failed = true;
+			showFailure(DECKS_UNREADABLE, retry);
+		} else {
+			list = got;
+			failed = false;
+			clearFailure(DECKS_UNREADABLE);
+		}
+	};
+
+	const retry = (): void => {
+		void load(listUrl, list !== null);
+	};
+
+	$effect(() => {
+		const url = listUrl;
+		untrack(() => void load(url, false));
+	});
+
+	// 이 화면이 떠 있는 동안 시작을 들은 이동의 수. 거르개를 치는 얕은 이동도, 갔다가 되돌아오거나 같은 주소로 가는 이동도 센다. 이동이
+	// 시작되면 돌고 있던 레이아웃 다시 읽기의 결과가 버려진다. 앞 이동이 끝나기 전에 겹쳐 시작된 이동(느린 페이지 이동 중에 누른
+	// 링크나 친 거르개)은 SvelteKit 이 시작을 알리지 않는다. 그런 이동은 진행 중인 이동을 가리키는 값(navigating.complete. 이동마다
+	// 새 약속이고 끝나면 null)이 바뀐 것으로 안다
+	let moves = 0;
+	beforeNavigate(() => {
+		moves += 1;
+	});
+
+	// 다시 받는 동안 새 세대가 또 오면, 다 받은 뒤 마지막으로 알린 세대에 맞춰 다시 받는다. 조용히 받는 것은 목록이 이미 있을 때만이다.
+	// 첫 목록을 받는 도중이면 이 받기가 첫 받기를 대신하므로, 늦으면 뼈대를 띄운다
+	const sync = createListSync({
+		known: () => generation,
+		moves: () => moves,
+		pending: () => navigating.complete,
+		refresh: async () => {
+			await Promise.all([load(listUrl, list !== null), invalidateAll()]);
+			await tick();
+		}
+	});
+
+	// 화면을 떠나면 제 실패 알림도 걷는다. 다른 화면에서는 그 알림의 다시 하기가 할 일이 없다
+	onDestroy(() => {
+		turns.stop();
+		sync.stop();
+		clearFailure(DECKS_UNREADABLE);
+	});
+
+	$effect(() => {
+		const events = new EventSource(eventsUrl);
+		events.addEventListener('build', (event: MessageEvent<string>) => {
+			const built = readBuildGeneration(event.data);
+			if (built !== null) sync.built(built);
+		});
+		return () => events.close();
+	});
+
+	const setQuery = (text: string): void => {
+		void view.set(QUERY_VIEW, text, { shallow: true });
+	};
+
+	const setForm = (next: ListForm): void => {
+		void view.set(FORM_VIEW, next.search, { shallow: true });
+	};
+
+	/** 조작부 줄. 틀의 머리줄 바로 아래에 붙으므로, 붙은 줄의 아래 끝까지가 목록을 가리는 높이다 */
+	let toolbar = $state<HTMLElement | null>(null);
+	const covered = (): number => (toolbar === null ? 0 : stuckBottom(toolbar, window));
+
+	// 빈 상태와 실패의 자리. 목록 자리의 가운데에 선다
+	const STATE = 'flex flex-col items-center gap-1.5 px-page py-16 text-center';
+</script>
+
+<div class="flex min-w-0 flex-col" data-testid="deck-list" data-generation={generation ?? ''}>
+	<DeckToolbar {query} {form} {count} onquery={setQuery} onform={setForm} bind:element={toolbar} />
+
+	{#if list !== null && shown !== null}
+		{#if list.decks.length + list.unreadable.length === 0}
+			<div class={STATE} data-testid="deck-list-empty">
+				<p class="text-sm font-semibold text-balance">덱이 없습니다.</p>
+				<p class="max-w-md text-pretty text-muted-foreground">
+					내용 폴더의 <code class="font-mono text-2xs">decks/</code> 아래에 덱 폴더를 두면 여기에 보입니다.
+				</p>
+				<a
+					href={AUTHORING_GUIDE}
+					target="_blank"
+					rel="noopener noreferrer"
+					class="mt-1 rounded-sm font-medium underline decoration-muted-foreground underline-offset-4 outline-none hover:decoration-foreground hover:decoration-2 focus-visible:ring-2 focus-visible:ring-ring">덱 작성 문서</a
+				>
+			</div>
+		{:else if shown.decks.length + shown.unreadable.length === 0}
+			<div class={STATE} data-testid="deck-list-no-match">
+				<p class="text-sm font-semibold text-balance">거르개에 맞는 덱이 없습니다.</p>
+			</div>
+		{:else if form === ListForm.TABLE}
+			<DeckTable list={shown} {presentUrl} />
+		{:else}
+			<DeckGrid list={shown} {presentUrl} {cardUrl} {playerLimit} {generation} {covered} />
+		{/if}
+	{:else if skeleton}
+		<DeckSkeleton {form} />
+	{:else if failed}
+		<div class={STATE} data-testid="deck-list-failure">
+			<p class="flex items-center gap-1.5 text-sm font-semibold text-balance">
+				<CircleAlertIcon class="size-4 shrink-0 text-destructive" aria-hidden="true" />
+				{DECKS_UNREADABLE}
+			</p>
+			<Button variant="outline" class="mt-1.5" onclick={retry}>다시 하기</Button>
+		</div>
+	{/if}
+</div>

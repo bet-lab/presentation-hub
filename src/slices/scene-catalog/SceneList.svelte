@@ -1,26 +1,55 @@
+<!--
+	장면 화면. 허브 틀의 본문 자리에 왼쪽 장면 목록과 오른쪽 무대를 둔다. 무대를 담는 칸의 바탕은 캔버스(--canvas)이고, 무대는 16:9 로
+	그 칸에 맞게 커지되 넘치지 않는다. 좁은 화면에서는 목록 아래에 무대를 쌓는다. 무대는 덮개를 얹은 iframe 이라, 무대를 눌러도 초점이
+	플레이어 문서로 들어가지 않는다. 이 화면은 플레이어에 키를 넘기지 않는다.
+	고른 장면은 주소의 보기 상태(?scene=)에 있고, 화면은 따로 들고 있지 않는다. 고르면 얕게 바꿔 load 를 다시 돌리지 않는다.
+	주소의 장면이 없거나 목록에 없으면 첫 장면을 고른 것으로 본다.
+-->
 <script lang="ts">
-	import { onMount, tick } from 'svelte';
-	import { invalidateAll } from '$app/navigation';
+	import { onDestroy, onMount, tick } from 'svelte';
+	import CircleAlertIcon from '@lucide/svelte/icons/circle-alert';
+	import { beforeNavigate, invalidateAll } from '$app/navigation';
+	import { navigating } from '$app/state';
+	import CoveredFrame from '$hub-ui/parts/CoveredFrame.svelte';
+	import BuildErrors from './BuildErrors.svelte';
 	import {
 		buildErrors,
+		chosenScene,
 		loadMessage,
 		readBuildEvent,
 		readPlayerReply,
+		renderedGeneration,
+		SCENE_VIEW,
 		type SceneScreenJson,
+		type SceneView,
 		type ScreenBuildJson
 	} from './catalog.wire.ts';
 	import { createGenerationSync } from './generation-sync.client.ts';
 	import { createPlayerDocuments } from './player-documents.svelte.ts';
 	import { framePlayer, playerDocumentOf, type PlayerDocumentJson } from './player-frame.wire.ts';
 
-	// 장면 목록과 플레이어. load 에는 그 세대의 기본 테마를 실어, 플레이어가 장면을 기본 테마로 그린다.
+	// load 에는 그 세대의 기본 테마를 실어, 플레이어가 장면을 기본 테마로 그린다.
 	// 서버의 build 알림(SSE)을 받아 새 세대면 목록을 다시 읽고 load 를 다시 보낸다(테마 주소도 새 세대의 것이다).
 	// 실패면 거절을 보이고 화면은 그대로 둔다. 플레이어 파일이 바뀐 세대면 플레이어 문서를 다시 띄우고, 새 문서가 다 읽힌 뒤에만
 	// load 를 보낸다(그동안 iframe 에 남은 앞 문서에는 보내지 않는다).
 
-	let { stage }: { stage: SceneScreenJson } = $props();
+	let {
+		stage,
+		generation,
+		view,
+		eventsUrl
+	}: {
+		stage: SceneScreenJson;
+		/** 틀이 아는 세대(레이아웃이 실은 세대 id). 틀의 테마 오류와 명령 팔레트의 장면이 이 세대의 것이다 */
+		generation: string | null;
+		/** 주소의 보기 상태. 고른 장면을 SCENE_VIEW 이름으로 읽고 바꾼다 */
+		view: SceneView;
+		/** 빌드 알림(SSE)의 주소. 바뀌면 앞 구독을 닫고 새로 연다 */
+		eventsUrl: string;
+	} = $props();
 
-	let selected = $state<string | null>(null);
+	const AUTHORING_GUIDE = 'https://github.com/bet-lab/presentation-hub/blob/main/skills/authoring-scenes/SKILL.md';
+
 	let live = $state<ScreenBuildJson | null>(null);
 	let frame = $state<HTMLIFrameElement | null>(null);
 	// 다 읽힌 플레이어 문서. 띄우려는 문서가 다 읽히면 지금 장면을 보내고, 새 문서가 다 읽힐 때마다 다시 보낸다
@@ -35,7 +64,7 @@
 		return shown?.src ?? null;
 	});
 	const scenes = $derived(stage.generation?.scenes ?? []);
-	const current = $derived(scenes.find((s) => s.id === selected) ?? scenes[0] ?? null);
+	const current = $derived(chosenScene(scenes, view.get(SCENE_VIEW)));
 	const errors = $derived(buildErrors(live ?? stage.lastBuild));
 
 	let seq = 0;
@@ -45,6 +74,10 @@
 		documents.note(frame?.contentDocument);
 	};
 
+	const choose = (id: string): void => {
+		void view.set(SCENE_VIEW, id, { shallow: true });
+	};
+
 	$effect(() => {
 		const target = frame?.contentWindow;
 		if (!documents.ready(playerSrc) || target === null || target === undefined || current === null) return;
@@ -52,6 +85,40 @@
 		sent = seq;
 		failure = null;
 		target.postMessage(loadMessage(seq, current, stage.generation?.themes ?? {}), location.origin);
+	});
+
+	// 이 화면이 떠 있는 동안 시작을 들은 이동의 수. 장면을 고르는 얕은 이동도, 갔다가 되돌아오거나 고른 장면을 다시 고르는 이동도 센다.
+	// 이동이 시작되면 돌고 있던 다시 읽기의 결과가 버려진다. 앞 이동이 끝나기 전에 겹쳐 시작된 이동(느린 페이지 이동 중에 누른 링크나
+	// 고른 장면)은 SvelteKit 이 시작을 알리지 않는다. 그런 이동은 진행 중인 이동을 가리키는 값(navigating.complete. 이동마다 새
+	// 약속이고 끝나면 null)이 바뀐 것으로 안다
+	let moves = 0;
+	beforeNavigate(() => {
+		moves += 1;
+	});
+
+	// 다시 읽는 동안 세대가 또 바뀌면, 다 읽은 뒤 마지막으로 알린 세대에 맞춰 다시 읽는다. 화면이 사라지면 더 읽지 않는다.
+	// 장면 목록의 세대와 틀이 아는 세대가 다르면 어느 세대도 그리는 것이 아니다. 알림이 오면 다시 읽어 둘을 맞춘다(다른 화면에서
+	// 알림을 놓친 채 이 화면으로 오면 목록만 새 세대다)
+	const sync = createGenerationSync({
+		rendered: () => renderedGeneration(stage.generation?.id ?? null, generation),
+		moves: () => moves,
+		pending: () => navigating.complete,
+		refresh: async () => {
+			await invalidateAll();
+			await tick();
+		}
+	});
+	onDestroy(() => sync.stop());
+
+	$effect(() => {
+		const events = new EventSource(eventsUrl);
+		events.addEventListener('build', (event: MessageEvent<string>) => {
+			const build = readBuildEvent(event.data);
+			if (build === null) return;
+			live = build;
+			if (build.ok) sync.built(build.generation);
+		});
+		return () => events.close();
 	});
 
 	onMount(() => {
@@ -71,192 +138,79 @@
 			}
 		};
 		addEventListener('message', onMessage);
-
-		// 다시 읽는 동안 세대가 또 바뀌면, 다 읽은 뒤 마지막으로 알린 세대에 맞춰 다시 읽는다
-		const sync = createGenerationSync({
-			rendered: () => stage.generation?.id ?? null,
-			refresh: async () => {
-				await invalidateAll();
-				await tick();
-			}
-		});
-		const events = new EventSource('/events');
-		events.addEventListener('build', (event: MessageEvent<string>) => {
-			const build = readBuildEvent(event.data);
-			if (build === null) return;
-			live = build;
-			if (build.ok) sync.built(build.generation);
-		});
-
-		return () => {
-			removeEventListener('message', onMessage);
-			events.close();
-		};
+		return () => removeEventListener('message', onMessage);
 	});
 </script>
 
-<main class="scenes">
-	<section class="list" data-testid="scene-list" data-generation={stage.generation?.id ?? ''}>
-		<h1>장면</h1>
-		<ul>
-			{#each scenes as scene (scene.id)}
-				<li>
-					<button
-						type="button"
-						data-testid="scene-item"
-						data-scene-id={scene.id}
-						aria-pressed={scene.id === current?.id}
-						onclick={() => (selected = scene.id)}>{scene.id}</button
-					>
-				</li>
-			{:else}
-				<li class="empty">장면이 없다</li>
-			{/each}
-		</ul>
+<!-- 본문 자리의 남은 높이를 채운다. 좁은 화면에서는 무대 칸이 아래까지 캔버스 바탕으로 이어진다 -->
+<div class="flex min-h-body flex-col md:h-body md:min-h-0 md:flex-row">
+	<section
+		aria-label="장면 목록"
+		class="flex max-h-60 shrink-0 flex-col overflow-y-auto border-b md:max-h-none md:w-56 md:border-r md:border-b-0"
+		data-testid="scene-list"
+		data-generation={stage.generation?.id ?? ''}
+	>
+		{#if scenes.length > 0}
+			<ul class="flex flex-col py-1">
+				{#each scenes as scene (scene.id)}
+					<li>
+						<!-- 고른 줄은 회색 칠과 굵기로만 보인다. 파랑은 초점 고리에만 쓴다 -->
+						<button
+							type="button"
+							data-testid="scene-item"
+							data-scene-id={scene.id}
+							aria-pressed={scene.id === current?.id}
+							class="flex h-row w-full items-center px-pane text-left font-mono outline-none hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset aria-pressed:bg-accent aria-pressed:font-semibold aria-pressed:text-accent-foreground"
+							onclick={() => choose(scene.id)}><span class="truncate" title={scene.id}>{scene.id}</span></button
+						>
+					</li>
+				{/each}
+			</ul>
+		{:else}
+			<div class="flex flex-col items-start gap-1 p-pane">
+				<p class="text-sm text-balance">장면이 없습니다.</p>
+				<a
+					href={AUTHORING_GUIDE}
+					target="_blank"
+					rel="noopener noreferrer"
+					class="rounded-sm font-medium underline decoration-muted-foreground underline-offset-4 outline-none hover:decoration-foreground hover:decoration-2 focus-visible:ring-2 focus-visible:ring-ring">장면 작성 문서</a
+				>
+			</div>
+		{/if}
 	</section>
 
-	<section class="view">
-		{#if errors.length > 0}
-			<div class="build-error" data-testid="build-error" role="alert">
-				<h2>빌드가 거절됐다</h2>
-				<ul>
-					{#each errors as error, i (i)}
-						<li>
-							<p class="where">
-								<code>{error.rule}</code>
-								{#if error.scene !== null}<span>{error.scene}</span>{/if}
-							</p>
-							<pre>{error.message}</pre>
-						</li>
-					{/each}
-				</ul>
+	<section aria-label="무대" class="flex min-h-0 min-w-0 flex-1 flex-col bg-canvas">
+		<!-- 알림 자리. 빌드 거절과 그리기 실패를 무대 위에 쌓는다. 무대는 남은 자리에 맞춰 선다 -->
+		{#if errors.length > 0 || failure !== null}
+			<div class="flex shrink-0 flex-col gap-pane px-page pt-page">
+				{#if errors.length > 0}
+					<BuildErrors {errors} />
+				{/if}
+				{#if failure !== null}
+					<p
+						class="flex items-start gap-1.5 rounded-lg border border-destructive/50 bg-background p-pane text-destructive"
+						data-testid="scene-failure"
+						role="status"
+					>
+						<CircleAlertIcon class="mt-0.75 size-3.5 shrink-0" aria-hidden="true" />
+						<span>장면을 그리지 못했습니다. {failure}</span>
+					</p>
+				{/if}
 			</div>
 		{/if}
 
-		<div class="player">
-			<iframe
-				bind:this={frame}
-				title="장면"
+		<!-- 넓은 화면에서는 이 칸의 크기에 맞춰 무대의 폭을 정한다(칸에 16:9 로 들어가는 가장 큰 폭) -->
+		<div class="flex min-h-0 flex-1 items-start justify-center p-page md:items-center md:[container-type:size]">
+			<!-- 무대는 덮개를 얹은 iframe 이다. 무대를 눌러도 초점이 플레이어 문서로 들어가지 않아 틀의 단축키가 계속 듣는다 -->
+			<CoveredFrame
+				bind:frame
 				src={playerSrc}
-				data-testid="scene-player"
-				data-mounted={mounted ?? undefined}
+				title="장면"
+				label="장면 무대"
+				class="aspect-video w-full bg-canvas ring-1 ring-stage-line md:w-[min(100cqw,_100cqh_*_16_/_9)]"
+				frameData={{ 'data-testid': 'scene-player', 'data-mounted': mounted ?? undefined }}
 				onload={notePlayerDocument}
-			></iframe>
+			/>
 		</div>
-
-		{#if failure !== null}
-			<p class="failure" data-testid="scene-failure" role="status">장면을 그리지 못했다. {failure}</p>
-		{/if}
 	</section>
-</main>
-
-<style>
-	.scenes {
-		display: grid;
-		grid-template-columns: 220px minmax(0, 1fr);
-		gap: 32px;
-		padding: 32px;
-		font-family: system-ui, -apple-system, 'Apple SD Gothic Neo', 'Noto Sans KR', sans-serif;
-		color: #1b1b1b;
-	}
-
-	h1 {
-		margin: 0 0 16px;
-		font-size: 20px;
-	}
-
-	ul {
-		margin: 0;
-		padding: 0;
-		list-style: none;
-	}
-
-	.list ul {
-		display: grid;
-		gap: 4px;
-	}
-
-	button {
-		width: 100%;
-		padding: 8px 12px;
-		border: 1px solid #d4d4d4;
-		background: #fff;
-		color: inherit;
-		font: inherit;
-		font-size: 14px;
-		text-align: left;
-		cursor: pointer;
-	}
-
-	button:hover {
-		background: #f3f3f3;
-	}
-
-	button[aria-pressed='true'] {
-		border-color: #1b1b1b;
-		background: #1b1b1b;
-		color: #fff;
-	}
-
-	.empty {
-		color: #666;
-		font-size: 14px;
-	}
-
-	.view {
-		display: grid;
-		gap: 16px;
-		align-content: start;
-	}
-
-	/* 흰 장면이 흰 화면에 묻히지 않게 무대의 가장자리를 사방 같은 선으로 보인다 */
-	.player {
-		aspect-ratio: 16 / 9;
-		border: 1px solid #d4d4d4;
-		background: #111;
-	}
-
-	iframe {
-		display: block;
-		width: 100%;
-		height: 100%;
-		border: 0;
-	}
-
-	.build-error {
-		padding: 16px 20px;
-		border: 1px solid #b3261e;
-		background: #fdf0ef;
-		color: #5c1410;
-	}
-
-	.build-error h2 {
-		margin: 0 0 8px;
-		font-size: 16px;
-	}
-
-	.build-error li + li {
-		margin-top: 12px;
-	}
-
-	.where {
-		display: flex;
-		gap: 12px;
-		margin: 0;
-		font-size: 14px;
-	}
-
-	pre {
-		margin: 4px 0 0;
-		font-family: ui-monospace, 'SF Mono', Menlo, monospace;
-		font-size: 13px;
-		white-space: pre-wrap;
-		overflow-wrap: anywhere;
-	}
-
-	.failure {
-		margin: 0;
-		font-size: 14px;
-		color: #5c1410;
-	}
-</style>
+</div>

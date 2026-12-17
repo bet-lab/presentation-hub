@@ -210,6 +210,7 @@ describe('listDecks', () => {
 			};
 			const text = (name: string): string => accept.find((d) => d.name === name)?.text ?? '';
 			await put('tall-canvas', text('tall-canvas'));
+			await put('no-segments', text('no-segments'));
 			await put('unknown-scene', text('unknown-scene'));
 			await put('broken', '{ "v": 1');
 			await put('beat-order-descending', reject.find((d) => d.name === 'beat-order--descending')?.text ?? '');
@@ -222,13 +223,16 @@ describe('listDecks', () => {
 			await mkdir(join(decks, 'folder-in-place', 'deck.json'), { recursive: true });
 
 			const list = await listDecks({ contentRoot: content.dir, scenes });
+			// 덱마다 구간 수를 싣는다. 구간이 없는 덱은 0 이다
 			expect(list.decks).toEqual([
-				{ id: 'tall-canvas', title: '16:10 캔버스', canvas: { w: 1280, h: 800 }, theme: 'default', warnings: [] },
+				{ id: 'no-segments', title: '빈 덱', canvas: { w: 1280, h: 720 }, theme: 'default', segmentCount: 0, warnings: [] },
+				{ id: 'tall-canvas', title: '16:10 캔버스', canvas: { w: 1280, h: 800 }, theme: 'default', segmentCount: 2, warnings: [] },
 				{
 					id: 'unknown-scene',
 					title: '없는 장면',
 					canvas: { w: 1280, h: 720 },
 					theme: 'default',
+					segmentCount: 2,
 					warnings: [expect.objectContaining({ rule: 'unknown-scene', path: '/segments/1/scene' })]
 				}
 			]);

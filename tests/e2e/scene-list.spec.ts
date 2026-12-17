@@ -1,7 +1,12 @@
-import { expect, test, type Frame, type Page, type Route } from '@playwright/test';
+import { cp, readFile, writeFile } from 'node:fs/promises';
+import { join } from 'node:path';
+import { expect, test, type Frame, type Page, type Request, type Route } from '@playwright/test';
+import { copyExampleContent } from '../helpers/build.ts';
+import { startHub, type Hub } from '../helpers/hub.ts';
 import { unlessNavigating } from '../helpers/navigating.ts';
 
-// playwright.config.ts 의 서버는 기본 예제 내용(examples/content)을 가리킨다. 이 시험은 내용을 고치지 않는다.
+// playwright.config.ts 의 서버는 기본 예제 내용(examples/content)을 가리킨다. 그 서버를 쓰는 시험은 내용을 고치지 않는다.
+// 장면을 고쳐 빌드를 일으키는 시험은 예제 내용을 리포 밖에 복사한 사본에 허브를 따로 띄운다.
 // 목록은 장면 id 순이다.
 
 // 목록의 첫 장면(허브의 pan-board)이 preview.json 으로 그리는 제목
@@ -376,4 +381,306 @@ test('플레이어 파일이 바뀐 세대가 오면 새 문서가 다 읽힐 �
 	await expect.poll(() => unlessNavigating(() => player.evaluate(() => Number(Reflect.get(window, '__loads'))))).toBe(1);
 	await expect(page.frameLocator('[data-testid="scene-player"]').locator('h2')).toHaveText(FIRST_TITLE);
 	expect(await loadsAfterProbe(page, player)).toBe(1);
+});
+
+// ---------- 고른 장면과 주소 ----------
+
+/** 장면 화면을 열고, 첫 load 의 답을 받을 때까지 기다린다(하이드레이션이 끝나 고르기를 듣는다) */
+async function openScenes(page: Page, path: string, mounted: string): Promise<void> {
+	await page.goto(path);
+	await expect(page.getByTestId('scene-player')).toHaveAttribute('data-mounted', mounted);
+}
+
+const sceneItem = (page: Page, id: string) => page.locator(`[data-testid="scene-item"][data-scene-id="${id}"]`);
+
+test('고른 장면이 주소의 scene 에 남고 다시 읽어도 같다', async ({ page }) => {
+	await openScenes(page, '/scenes', 'pan-board');
+	await sceneItem(page, 'sample-card').click();
+	await expect(page).toHaveURL(/\/scenes\?scene=sample-card$/);
+	await expect(page.getByTestId('scene-player')).toHaveAttribute('data-mounted', 'sample-card');
+
+	await page.reload();
+	await expect(page).toHaveURL(/\/scenes\?scene=sample-card$/);
+	// 서버가 그린 첫 그림부터 그 장면이 골라져 있다
+	await expect(sceneItem(page, 'sample-card')).toHaveAttribute('aria-pressed', 'true');
+	await expect(sceneItem(page, 'pan-board')).toHaveAttribute('aria-pressed', 'false');
+	await expect(page.getByTestId('scene-player')).toHaveAttribute('data-mounted', 'sample-card');
+	await expect(page.frameLocator('[data-testid="scene-player"]').locator('h2')).toHaveText('에너지와 공간');
+});
+
+test('장면을 바꿔 골라도 기록이 쌓이지 않고 초점이 고른 줄에 남는다', async ({ page, browserName }) => {
+	await openScenes(page, '/scenes', 'pan-board');
+	const before = await page.evaluate(() => history.length);
+	// 얕은 이동이면 서버에 페이지 데이터를 다시 묻지 않는다
+	const asked: string[] = [];
+	page.on('request', (request) => {
+		if (new URL(request.url()).pathname.endsWith('/__data.json')) asked.push(request.url());
+	});
+
+	// 키보드로 고른다. Safari(WebKit)는 Tab 이 단추를 건너뛰지 않게 Option+Tab 을 누른다
+	const tab = browserName === 'webkit' ? 'Alt+Tab' : 'Tab';
+	await sceneItem(page, 'pan-board').focus();
+	await page.keyboard.press(tab);
+	await page.keyboard.press(tab);
+	await expect(sceneItem(page, 'sample-card')).toBeFocused();
+	await page.keyboard.press('Enter');
+	await expect(page).toHaveURL(/\/scenes\?scene=sample-card$/);
+	await expect(page.getByTestId('scene-player')).toHaveAttribute('data-mounted', 'sample-card');
+	await expect(sceneItem(page, 'sample-card')).toHaveAttribute('aria-pressed', 'true');
+	await expect(sceneItem(page, 'sample-card')).toBeFocused();
+
+	await page.keyboard.press(tab);
+	await expect(sceneItem(page, 'title')).toBeFocused();
+	await page.keyboard.press('Space');
+	await expect(page).toHaveURL(/\/scenes\?scene=title$/);
+	await expect(page.getByTestId('scene-player')).toHaveAttribute('data-mounted', 'title');
+	await expect(sceneItem(page, 'title')).toBeFocused();
+
+	// 포인터로 골라도 같다
+	await sceneItem(page, 'pan-board').click();
+	await expect(page).toHaveURL(/\/scenes\?scene=pan-board$/);
+	await expect(page.getByTestId('scene-player')).toHaveAttribute('data-mounted', 'pan-board');
+
+	expect(await page.evaluate(() => history.length)).toBe(before);
+	expect(asked).toEqual([]);
+});
+
+test('주소의 scene 이 목록에 없는 id 면 첫 장면을 고른다', async ({ page }) => {
+	await openScenes(page, '/scenes?scene=gone', 'pan-board');
+	await expect(sceneItem(page, 'pan-board')).toHaveAttribute('aria-pressed', 'true');
+	await expect(page.locator('[data-testid="scene-item"][aria-pressed="true"]')).toHaveCount(1);
+	await expect(page.frameLocator('[data-testid="scene-player"]').locator('h2')).toHaveText(FIRST_TITLE);
+});
+
+test('명령 팔레트에서 장면을 고르면 그 장면이 골라진 장면 화면으로 간다', async ({ page }) => {
+	const palette = page.getByRole('dialog', { name: '명령 팔레트' });
+	await page.goto('/decks');
+	await expect(page.locator('[data-slot="sidebar"] [data-slot="kbd"]').first()).toBeVisible();
+
+	await page.keyboard.press('ControlOrMeta+k');
+	await expect(palette).toBeVisible();
+	await expect(palette.getByText('장면', { exact: true }).last()).toBeVisible();
+	await expect(palette.getByRole('option', { name: 'sample-card' })).toBeVisible();
+	await page.keyboard.type('sample-card');
+	await expect(palette.getByRole('option', { name: 'sample-card' })).toHaveAttribute('aria-selected', 'true');
+	await page.keyboard.press('Enter');
+	await expect(page).toHaveURL(/\/scenes\?scene=sample-card$/);
+	await expect(palette).toHaveCount(0);
+	await expect(page.getByTestId('scene-player')).toHaveAttribute('data-mounted', 'sample-card');
+	await expect(sceneItem(page, 'sample-card')).toHaveAttribute('aria-pressed', 'true');
+
+	// 이미 장면 화면에 있어도, 목록에서 얕게 고른 뒤여도 팔레트가 고른 장면으로 바뀐다
+	await sceneItem(page, 'pan-board').click();
+	await expect(page.getByTestId('scene-player')).toHaveAttribute('data-mounted', 'pan-board');
+	await page.keyboard.press('ControlOrMeta+k');
+	await expect(palette).toBeVisible();
+	await page.keyboard.type('two-column');
+	await expect(palette.getByRole('option', { name: 'two-column' })).toHaveAttribute('aria-selected', 'true');
+	await page.keyboard.press('Enter');
+	await expect(page).toHaveURL(/\/scenes\?scene=two-column$/);
+	await expect(page.getByTestId('scene-player')).toHaveAttribute('data-mounted', 'two-column');
+	await expect(sceneItem(page, 'two-column')).toHaveAttribute('aria-pressed', 'true');
+	await expect(page.locator('[data-testid="scene-item"][aria-pressed="true"]')).toHaveCount(1);
+});
+
+test('390px 폭에서 장면 화면이 가로로 넘치지 않는다', async ({ browser, baseURL }) => {
+	const context = await browser.newContext({ baseURL, viewport: { width: 390, height: 844 } });
+	try {
+		const page = await context.newPage();
+		await openScenes(page, '/scenes', 'pan-board');
+		// 좁은 화면에서는 붙박이 사이드바가 없다(하이드레이션이 끝났다)
+		await expect(page.locator('[data-slot="sidebar-container"]')).toHaveCount(0);
+		const overflow = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
+		expect(overflow).toBeLessThanOrEqual(0);
+		// 목록과 무대가 모두 화면 폭 안에 있다. 어긋나면 어느 상자의 어느 끝이 몇 px 인지 보인다
+		for (const testId of ['scene-list', 'scene-player']) {
+			const box = await page.getByTestId(testId).boundingBox();
+			expect(box, `${testId} 의 상자`).not.toBeNull();
+			const left = box?.x ?? Number.NaN;
+			const right = left + (box?.width ?? Number.NaN);
+			expect(left, `${testId} 의 왼쪽 끝(px)`).toBeGreaterThanOrEqual(0);
+			expect(right, `${testId} 의 오른쪽 끝(px)`).toBeLessThanOrEqual(390);
+		}
+		await expect(page.getByTestId('scene-player')).toBeInViewport();
+	} finally {
+		await context.close();
+	}
+});
+
+// ---------- 빌드 알림과 장면 고르기(예제 내용의 사본) ----------
+
+test.describe('장면을 고친 사본', () => {
+	const WAIT = 45_000;
+	let site: { hub: Hub; root: string; close(): Promise<void> };
+
+	test.beforeAll(async () => {
+		test.setTimeout(120_000);
+		const content = await copyExampleContent();
+		try {
+			const hub = await startHub({ content: content.root });
+			site = {
+				hub,
+				root: content.root,
+				close: async () => {
+					await hub.close();
+					await content.cleanup();
+				}
+			};
+		} catch (error) {
+			await content.cleanup();
+			throw error;
+		}
+	});
+
+	test.afterAll(async () => {
+		await site?.close();
+	});
+
+	/** sample-card 의 제목 뒤에 붙는 글을 suffix 로 바꿔 새 세대를 만든다. 앞 시험이 글을 붙여 둔 줄도 바꾼다 */
+	const retitle = async (suffix: string): Promise<void> => {
+		const scene = join(site.root, 'scenes', 'sample-card', 'Scene.svelte');
+		const original = await readFile(scene, 'utf8');
+		const changed = original.replace(/<h2>\{title\}[^<]*<\/h2>/, `<h2>{title} ${suffix}</h2>`);
+		if (changed === original) throw new Error('sample-card 의 제목 줄을 찾지 못했다');
+		await writeFile(scene, changed);
+	};
+
+	test('빌드 알림으로 다시 읽는 동안 고른 장면을 다시 고르고 다른 장면을 골라도, 새 세대의 그 장면을 그린다', async ({ page }) => {
+		test.setTimeout(150_000);
+		await page.goto(`${site.hub.url}/scenes?scene=pan-board`);
+		await expect(page.getByTestId('scene-player')).toHaveAttribute('data-mounted', 'pan-board', { timeout: WAIT });
+		const list = page.getByTestId('scene-list');
+		const first = (await list.getAttribute('data-generation')) ?? '';
+		expect(first).not.toBe('');
+
+		// 다시 읽기(페이지 데이터 요청)를 하나씩 붙잡아 둔다. 장면을 다 고르고 나면 붙잡지 않는다
+		const held: (() => void)[] = [];
+		let holding = true;
+		await page.route('**/__data.json*', async (route) => {
+			if (holding) await new Promise<void>((resolve) => held.push(resolve));
+			await route.continue();
+		});
+		await retitle('고친 뒤');
+
+		// 다시 읽기가 붙잡힐 때마다 이미 고른 장면을 다시 누르고 놓아 준다. 같은 주소로 가는 얕은 이동도 붙잡힌 다시 읽기를 버리고,
+		// 화면은 다시 읽는다. 주소는 바뀌지 않는다. 이동 없이 다시 읽는 횟수의 위 끝(넷)만큼 누른 뒤, 다섯째에는 다른 장면을 고르고
+		// 놓아 준다. 이때의 주소는 읽기 전과 다르다
+		const SAME = 4;
+		let released = 0;
+		for (let round = 1; round <= SAME; round++) {
+			await expect.poll(() => held.length, { timeout: WAIT }).toBeGreaterThan(released);
+			await sceneItem(page, 'pan-board').click();
+			await expect(page).toHaveURL(/\/scenes\?scene=pan-board$/);
+			while (released < held.length) held[released++]?.();
+		}
+		await expect.poll(() => held.length, { timeout: WAIT }).toBeGreaterThan(released);
+		await sceneItem(page, 'sample-card').click();
+		await expect(page).toHaveURL(/\/scenes\?scene=sample-card$/);
+		holding = false;
+		while (released < held.length) held[released++]?.();
+
+		// 다시 읽는 동안 고른 장면이 새 세대의 것으로 그려지고, 고른 것과 주소가 그대로다
+		await expect(page.frameLocator('[data-testid="scene-player"]').locator('h2')).toHaveText('에너지와 공간 고친 뒤', { timeout: WAIT });
+		await expect(list).not.toHaveAttribute('data-generation', first);
+		await expect(page.getByTestId('scene-player')).toHaveAttribute('data-mounted', 'sample-card');
+		await expect(sceneItem(page, 'sample-card')).toHaveAttribute('aria-pressed', 'true');
+		await expect(page).toHaveURL(/\/scenes\?scene=sample-card$/);
+	});
+
+	test('끝나지 않는 페이지 이동 위에서 링크를 다시 누르고 장면을 골라도, 다시 읽어 새 세대의 그 장면을 그린다', async ({ page }) => {
+		test.setTimeout(150_000);
+		await page.setViewportSize({ width: 1440, height: 900 });
+		await page.goto(`${site.hub.url}/scenes?scene=pan-board`);
+		await expect(page.getByTestId('scene-player')).toHaveAttribute('data-mounted', 'pan-board', { timeout: WAIT });
+		const list = page.getByTestId('scene-list');
+		const first = (await list.getAttribute('data-generation')) ?? '';
+		expect(first).not.toBe('');
+
+		// 덱 화면으로 가는 이동의 페이지 데이터는 맨 끝에 놓아 줄 때까지 붙잡아 그 이동이 끝나지 않게 한다. 장면 화면의 다시 읽기는 하나씩
+		// 붙잡아 둔다. 장면을 고르고 나면 붙잡지 않는다
+		const stuck: { request: Request; release(): void }[] = [];
+		const held: (() => void)[] = [];
+		let holding = true;
+		await page.route('**/__data.json*', async (route) => {
+			const request = route.request();
+			if (new URL(request.url()).pathname.startsWith('/decks/')) await new Promise<void>((release) => stuck.push({ request, release }));
+			else if (holding) await new Promise<void>((resolve) => held.push(resolve));
+			await route.continue();
+		});
+		// 링크는 자판으로 누른다. 포인터를 올리면 SvelteKit 이 페이지 데이터를 미리 읽어 두고 뒤의 이동들이 그 요청 하나를 함께 써서,
+		// 새 이동이 시작됐는지를 요청의 수로 알 수 없다
+		const decks = page.locator('[data-slot="sidebar"]').getByRole('link', { name: '덱' });
+		const leave = async (nth: number): Promise<void> => {
+			await decks.focus();
+			await page.keyboard.press('Enter');
+			await expect.poll(() => stuck.length, { timeout: WAIT }).toBe(nth);
+			await expect(page).toHaveURL(/\/scenes\?scene=pan-board$/);
+		};
+		await leave(1);
+		await retitle('가는 동안 고친 뒤');
+
+		// 다시 읽기가 붙잡힐 때마다 같은 링크를 다시 누르고 놓아 준다. 앞 이동이 끝나지 않았으므로 화면은 새 이동의 시작을 듣지 못하는데,
+		// 새 이동은 붙잡힌 다시 읽기를 버린다. 넷째에는 다른 장면을 고른다. 얕은 이동이 앞 이동들을 밀어내고 끝나며 다시 읽기를 버린다.
+		// 버려진 다시 읽기가 이동 없이 다시 읽는 횟수의 위 끝(넷)과 같다
+		const AGAIN = 3;
+		let released = 0;
+		for (let round = 1; round <= AGAIN; round++) {
+			await expect.poll(() => held.length, { timeout: WAIT }).toBeGreaterThan(released);
+			await leave(round + 1);
+			while (released < held.length) held[released++]?.();
+		}
+		await expect.poll(() => held.length, { timeout: WAIT }).toBeGreaterThan(released);
+		await sceneItem(page, 'sample-card').click();
+		await expect(page).toHaveURL(/\/scenes\?scene=sample-card$/);
+		holding = false;
+		while (released < held.length) held[released++]?.();
+
+		await expect(page.frameLocator('[data-testid="scene-player"]').locator('h2')).toHaveText('에너지와 공간 가는 동안 고친 뒤', { timeout: WAIT });
+		await expect(list).not.toHaveAttribute('data-generation', first);
+		await expect(page.getByTestId('scene-player')).toHaveAttribute('data-mounted', 'sample-card');
+		// 밀려난 이동들의 페이지 데이터를 놓아 주고 브라우저가 그 응답(200)을 끝까지 받기를 기다린다. 다 받은 뒤에도 장면 화면이다
+		const late = stuck.map(async ({ request }) => {
+			const response = await request.response();
+			return { url: request.url(), status: response?.status(), failure: await response?.finished() };
+		});
+		for (const { release } of stuck) release();
+		expect(await Promise.all(late)).toEqual(stuck.map(({ request }) => ({ url: request.url(), status: 200, failure: null })));
+		await expect(page).toHaveURL(/\/scenes\?scene=sample-card$/);
+		await expect(page.getByRole('heading', { level: 1 })).toHaveText('장면');
+	});
+
+	test('덱 화면에서 빌드 알림을 놓친 채 장면 화면으로 오면 명령 팔레트도 새 세대의 장면을 보인다', async ({ page }) => {
+		test.setTimeout(150_000);
+		// 이 탭의 알림 연결을 붙잡아 둔다. 덱 화면은 빌드 알림을 듣지 못한다
+		const parked: Route[] = [];
+		await page.route('**/events', (route) => {
+			parked.push(route);
+		});
+		await page.goto(`${site.hub.url}/decks`);
+		await expect(page.locator('[data-slot="sidebar"] [data-slot="kbd"]').first()).toBeVisible();
+		await expect.poll(() => parked.length, { timeout: WAIT }).toBe(1);
+
+		// 장면을 하나 더해 새 세대를 만든다. 허브가 새 세대를 냈는지는 이 탭 밖에서 장면 화면의 문서를 받아 본다
+		const added = join(site.root, 'scenes', 'late-card');
+		await cp(join(site.root, 'scenes', 'sample-card'), added, { recursive: true });
+		const meta = join(added, 'scene.ts');
+		await writeFile(meta, (await readFile(meta, 'utf8')).replace("id: 'sample-card'", "id: 'late-card'"));
+		await expect
+			.poll(async () => (await (await page.request.get(`${site.hub.url}/scenes`)).text()).includes('data-scene-id="late-card"'), {
+				timeout: WAIT
+			})
+			.toBe(true);
+
+		// 사이드바로 장면 화면에 간다. 장면 목록은 새 세대로 읽히고, 틀의 값(명령 팔레트의 장면)은 앞 세대의 것이 남는다
+		await page.locator('[data-slot="sidebar"]').getByRole('link', { name: '장면' }).click();
+		await expect(sceneItem(page, 'late-card')).toBeVisible({ timeout: WAIT });
+
+		// 장면 화면의 알림 연결을 놓아 준다. 연결 직후의 알림이 새 세대를 알리고, 화면은 틀의 세대가 다른 것을 보고 다시 읽는다
+		await expect.poll(() => parked.length, { timeout: WAIT }).toBe(2);
+		await parked[1]?.continue();
+		const palette = page.getByRole('dialog', { name: '명령 팔레트' });
+		await page.keyboard.press('ControlOrMeta+k');
+		await expect(palette).toBeVisible();
+		await expect(palette.getByRole('option', { name: 'late-card' })).toBeVisible({ timeout: WAIT });
+	});
 });

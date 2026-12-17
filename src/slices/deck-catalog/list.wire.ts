@@ -1,0 +1,92 @@
+// 경계. 덱 목록 JSON(/decks.json)의 꼴과, 덱 목록 화면이 받는 값(목록, 빌드 알림, 보기 상태)을 읽는다.
+// 목록은 서버의 listDecks 가 짓고, 화면은 브라우저가 받은 것을 여기서 다시 읽는다(받은 값을 믿지 않는다).
+import * as v from 'valibot';
+import type { DeckQuery } from './list-view.values.ts';
+
+/** 덱에서 찾은 것 하나. deck.wire.ts 의 DeckIssueJson 과 같은 꼴이다 */
+type ListedIssueJson = { rule: string; path: string; message: string };
+
+/**
+ * 덱 목록. 읽지 못한 덱은 제목이나 캔버스를 지어내지 않고 unreadable 에 싣는다. segmentCount 는 그 덱의 구간 수다.
+ * warnings 와 errors 의 항목은 deck.wire.ts 의 DeckIssueJson 이다
+ */
+export type DeckListJson = {
+	decks: { id: string; title: string; canvas: { w: 1280; h: 720 | 800 }; theme: string; segmentCount: number; warnings: ListedIssueJson[] }[];
+	unreadable: { id: string; errors: ListedIssueJson[] }[];
+};
+
+const IssueShape = v.object({ rule: v.string(), path: v.string(), message: v.string() });
+const ListShape = v.object({
+	decks: v.array(
+		v.object({
+			id: v.string(),
+			title: v.string(),
+			canvas: v.object({ w: v.literal(1280), h: v.picklist([720, 800]) }),
+			theme: v.string(),
+			segmentCount: v.pipe(v.number(), v.integer(), v.minValue(0)),
+			warnings: v.array(IssueShape)
+		})
+	),
+	unreadable: v.array(v.object({ id: v.string(), errors: v.array(IssueShape) }))
+});
+
+/** 받은 덱 목록을 읽는다. 꼴이 틀리면 null 이다. 모르는 열쇠는 버린다 */
+export function readDeckList(raw: unknown): DeckListJson | null {
+	const parsed = v.safeParse(ListShape, raw);
+	if (!parsed.success) return null;
+	// 읽은 값은 목록의 꼴에 맞는다. 둘이 어긋나면 여기서 타입 검사가 실패한다
+	const list: DeckListJson = parsed.output;
+	return list;
+}
+
+const BuiltShape = v.object({ ok: v.literal(true), generation: v.string() });
+
+/** 빌드 알림(SSE 의 build 이벤트 글)에서 새 세대의 id 를 읽는다. 실패한 빌드이거나 꼴이 틀리면 null 이다 */
+export function readBuildGeneration(text: string): string | null {
+	let data: unknown;
+	try {
+		data = JSON.parse(text);
+	} catch {
+		return null;
+	}
+	const parsed = v.safeParse(BuiltShape, data);
+	return parsed.success ? parsed.output.generation : null;
+}
+
+/**
+ * 덱 목록 화면이 받는 보기 상태(주소의 ? 뒤). 읽기는 반응형이라 화면이 읽으면 주소가 바뀔 때 다시 그린다.
+ * 바꿀 때 shallow 를 켜면 load 를 다시 돌리지 않는다. 배선이 지어 넘긴다
+ */
+export type DeckView = {
+	get(name: string): string | null;
+	set(name: string, value: string | null, o?: { shallow?: boolean }): Promise<void>;
+};
+
+/** 거르개에 맞는 덱. 읽은 덱은 제목과 id 로, 읽지 못한 덱은 id 로 거른다 */
+export function filterList(list: DeckListJson, query: DeckQuery): DeckListJson {
+	if (!query.active) return list;
+	return {
+		decks: list.decks.filter((deck) => query.hits(deck.title, deck.id)),
+		unreadable: list.unreadable.filter((deck) => query.hits(deck.id))
+	};
+}
+
+/**
+ * 덱 목록 화면이 보이는 덱의 이름. 제목에 공백 아닌 글자가 있으면 제목이고, 없으면 덱 id 다.
+ * 덱 검사는 빈 제목을 받아들이므로, 그대로 그리면 링크의 높이가 0 이거나 이름이 없다
+ */
+export function deckName(deck: { id: string; title: string }): string {
+	return deck.title.trim() === '' ? deck.id : deck.title;
+}
+
+const sizeOf = (list: DeckListJson): number => list.decks.length + list.unreadable.length;
+
+/** 덱 수의 문장. 거르지 않을 때는 「덱 N개」, 거를 때는 「N개 가운데 M개」다. 읽지 못한 덱도 센다 */
+export function countText(all: DeckListJson, shown: DeckListJson, query: DeckQuery): string {
+	return query.active ? `${sizeOf(all)}개 가운데 ${sizeOf(shown)}개` : `덱 ${sizeOf(all)}개`;
+}
+
+/** 캔버스의 크기. 폭×높이 */
+export function canvasText(canvas: { w: number; h: number }): string {
+	return `${canvas.w}×${canvas.h}`;
+}

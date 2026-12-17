@@ -36,6 +36,8 @@ export function sharedServerEnv(o: { port: string; cacheDir: string }): Record<s
 		HUB_CACHE_DIR: o.cacheDir,
 		// 플레이어를 넣은 시험용 페이지(/test-pages/embed)를 연다
 		HUB_TEST_PAGES: '1',
+		// 빈 값이라 덱 카드의 플레이어 한도는 기본값이다
+		HUB_CARD_PLAYER_LIMIT: '',
 		// 열린 알림 연결이 있어도 1초 뒤에는 끝낸다
 		SHUTDOWN_TIMEOUT: '1'
 	};

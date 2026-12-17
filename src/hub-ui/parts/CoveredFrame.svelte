@@ -16,6 +16,7 @@
 		label,
 		interactive = false,
 		frame = $bindable(null),
+		frameData = {},
 		class: className,
 		onload,
 		onkeydown,
@@ -34,6 +35,8 @@
 		label: string;
 		interactive?: boolean;
 		frame?: HTMLIFrameElement | null;
+		/** iframe 요소에 얹을 data- 속성. 값이 undefined 인 속성은 얹지 않는다 */
+		frameData?: Record<`data-${string}`, string | undefined>;
 		class?: string;
 		onload?: () => void;
 		onkeydown?: (event: KeyboardEvent) => void;
@@ -73,6 +76,7 @@
 		{src}
 		{title}
 		{...frameFocus}
+		{...frameData}
 		class="absolute inset-0 block size-full border-0"
 		data-slot="covered-frame-document"
 		{onload}

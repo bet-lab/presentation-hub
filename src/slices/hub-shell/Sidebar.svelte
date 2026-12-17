@@ -1,0 +1,143 @@
+<!--
+	사이드바. 위에 허브 이름(덱 페이지로 가는 링크), 가운데에 페이지 목록(pages.values.ts), 아래에 찾기와 밝기 단추를 둔다.
+	접으면 아이콘 줄이 되고, 좁은 화면에서는 시트가 된다. 펼친 동안 오른쪽 가장자리의 손잡이로 너비를 바꾼다.
+	머리의 높이는 머리줄(h-bar)과 같아 두 줄의 아래 선이 한 줄로 이어진다. 지금 페이지는 회색 칠과 굵기로만 보인다.
+-->
+<script lang="ts">
+	import MoonIcon from '@lucide/svelte/icons/moon';
+	import PresentationIcon from '@lucide/svelte/icons/presentation';
+	import SearchIcon from '@lucide/svelte/icons/search';
+	import SunIcon from '@lucide/svelte/icons/sun';
+	import { toggleMode } from 'mode-watcher';
+	import { resolve } from '$app/paths';
+	import { Kbd } from '$hub-ui/ui/kbd/index.ts';
+	import * as SidebarPart from '$hub-ui/ui/sidebar/index.ts';
+	import { PAGE_ICONS } from './page-icons.svelte.ts';
+	import { DECKS, PAGES, type HubPage } from './pages.values.ts';
+	import { OPEN_PALETTE, type ModifierKeyLabel } from './shortcuts.values.ts';
+	import type { SidebarWidth } from './sidebar-width.values.ts';
+	import WidthHandle from './WidthHandle.svelte';
+
+	let {
+		current,
+		modifier,
+		width = $bindable(),
+		resizing = $bindable(false),
+		onfind
+	}: {
+		/** 지금 페이지. 목록에 없는 주소면 null 이다 */
+		current: HubPage | null;
+		/** 단축키 표의 수정자 글자. 하이드레이션 전에는 null 이다 */
+		modifier: ModifierKeyLabel | null;
+		width: SidebarWidth;
+		resizing?: boolean;
+		onfind: () => void;
+	} = $props();
+
+	const sidebar = SidebarPart.useSidebar();
+
+	// 아이콘은 글보다 한 단 흐리고, 지금 페이지에서만 글과 같은 짙기다. 지금 페이지는 굵기 600 이다
+	const ITEM = '[&_svg]:text-muted-foreground data-active:font-semibold data-active:[&_svg]:text-sidebar-accent-foreground';
+
+	// 툴팁은 아이콘 줄로 접혔을 때만 단다. 부품은 펼친 사이드바와 시트에서 툴팁의 글을 가리기만 하므로, 초점이 돌아온 단추에
+	// 보이지 않는 툴팁이 열려 Esc 하나를 먹는다(시트 위의 대화창을 닫은 뒤 Esc 가 시트를 닫지 못한다)
+	const tip = <T,>(content: T): T | undefined => (sidebar.state === 'collapsed' && !sidebar.isMobile ? content : undefined);
+
+	// 툴팁을 달고 떼면 부품이 단추를 새로 그려 초점이 사라진다. 접고 펴기 전에 초점이 있던 단추의 이름(data-shell-item)을 적어 두고,
+	// 새로 그린 뒤 같은 이름의 단추에 초점을 돌려준다
+	let root = $state<HTMLElement | null>(null);
+	let focused: string | null = null;
+	$effect.pre(() => {
+		void sidebar.state;
+		const active = document.activeElement;
+		focused = active === null ? null : (active.closest('[data-shell-item]')?.getAttribute('data-shell-item') ?? null);
+	});
+	$effect(() => {
+		void sidebar.state;
+		if (focused === null || root === null) return;
+		const again = root.querySelector<HTMLElement>(`[data-shell-item="${focused}"]`);
+		if (again !== null && again !== document.activeElement) again.focus();
+	});
+
+	// 좁은 화면의 시트에서 페이지로 가면 시트를 닫는다. 단추 부품에 넘겨 툴팁의 손잡이와 합친다(링크에 바로 달면 펼친 속성이 덮는다)
+	const leave = (): void => sidebar.setOpenMobile(false);
+</script>
+
+<SidebarPart.Root collapsible="icon" bind:ref={root}>
+	<SidebarPart.Header class="h-bar justify-center border-b border-sidebar-border py-0">
+		<SidebarPart.Menu>
+			<SidebarPart.MenuItem>
+				<SidebarPart.MenuButton size="sm" data-shell-item="brand" tooltipContent={tip('발표 허브')} class="group-data-[collapsible=icon]:p-1.5!" onclick={leave}>
+					{#snippet child({ props })}
+						<a href={resolve(DECKS.route.id)} {...props}>
+							<span class="flex size-5 shrink-0 items-center justify-center rounded-sm bg-primary text-primary-foreground">
+								<PresentationIcon class="size-3!" />
+							</span>
+							<span class="truncate font-semibold">발표 허브</span>
+						</a>
+					{/snippet}
+				</SidebarPart.MenuButton>
+			</SidebarPart.MenuItem>
+		</SidebarPart.Menu>
+	</SidebarPart.Header>
+
+	<SidebarPart.Content>
+		<SidebarPart.Group class="py-2">
+			<SidebarPart.GroupContent>
+				<SidebarPart.Menu>
+					{#each PAGES as item (item.id.name)}
+						{@const Icon = PAGE_ICONS[item.id.name]}
+						<SidebarPart.MenuItem>
+							<SidebarPart.MenuButton
+								size="sm"
+								data-shell-item={item.id.name}
+								isActive={item === current}
+								aria-current={item === current ? 'page' : undefined}
+								tooltipContent={tip(item.label)}
+								class={ITEM}
+								onclick={leave}
+							>
+								{#snippet child({ props })}
+									<a href={resolve(item.route.id)} {...props}>
+										<Icon />
+										<span>{item.label}</span>
+									</a>
+								{/snippet}
+							</SidebarPart.MenuButton>
+						</SidebarPart.MenuItem>
+					{/each}
+				</SidebarPart.Menu>
+			</SidebarPart.GroupContent>
+		</SidebarPart.Group>
+	</SidebarPart.Content>
+
+	<SidebarPart.Footer class="border-t border-sidebar-border">
+		<SidebarPart.Menu>
+			<SidebarPart.MenuItem>
+				<SidebarPart.MenuButton size="sm" data-shell-item="find" onclick={onfind} tooltipContent={tip('찾기')} class={ITEM}>
+					<SearchIcon />
+					<span class="flex-1 truncate">찾기</span>
+					{#if modifier !== null}
+						<Kbd class="border bg-background text-3xs group-data-[collapsible=icon]:hidden">{OPEN_PALETTE.text(modifier)}</Kbd>
+					{/if}
+				</SidebarPart.MenuButton>
+			</SidebarPart.MenuItem>
+			<SidebarPart.MenuItem>
+				<!-- 단추의 글은 누르면 될 밝기다. 두 글을 .dark 로 가려 하이드레이션 전에도 맞는 글이 보인다 -->
+				<SidebarPart.MenuButton size="sm" data-shell-item="mode" onclick={toggleMode} tooltipContent={tip(modeLabel)} class={ITEM}>
+					<MoonIcon class="dark:hidden" />
+					<SunIcon class="hidden dark:block" />
+					<span class="truncate dark:hidden">어둡게</span>
+					<span class="hidden truncate dark:inline">밝게</span>
+				</SidebarPart.MenuButton>
+			</SidebarPart.MenuItem>
+		</SidebarPart.Menu>
+	</SidebarPart.Footer>
+
+	<WidthHandle bind:width bind:resizing />
+</SidebarPart.Root>
+
+{#snippet modeLabel()}
+	<span class="dark:hidden">어둡게</span>
+	<span class="hidden dark:inline">밝게</span>
+{/snippet}

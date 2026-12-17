@@ -20,6 +20,7 @@ import {
 	buildMessage,
 	deckNotChosen,
 	embedPage,
+	generationSummary,
 	greeting,
 	readBuildJson,
 	readManifestJson,
@@ -691,6 +692,52 @@ describe('sceneMetasOf', () => {
 		if (read === null) throw new Error('manifest 를 읽지 못했다');
 		const list = sceneMetasOf({ generation: { dir: '/somewhere', manifest: read, themeErrors: [] }, lastBuild: null });
 		expect(list.scenes.map((scene) => scene.id)).toEqual(['__proto__', 'constructor']);
+	});
+});
+
+describe('generationSummary', () => {
+	const manifest: ManifestJson = {
+		id: '0123456789abcdef',
+		player: { html: 'player.html', js: 'assets/player-a.js', css: [] },
+		scenes: {
+			title: { js: 'scenes/title-b.js', css: [], preview: null, meta: metaOf('title') },
+			'sample-card': { js: 'scenes/sample-card-d.js', css: [], preview: null, meta: metaOf('sample-card') }
+		},
+		themes: { plain: { css: 'themes/plain/theme-0a1b2c3d.css', fonts: [] } }
+	};
+	const dir = '/somewhere/generations/0123456789abcdef';
+	const themeErrors = [
+		{ theme: 'brand', rule: 'theme-contract', message: '계약 이름 1개를 테마 뿌리에서 조건 없이 선언하지 않았다: --color-accent' },
+		{ theme: 'night', rule: 'theme-font-file', message: '@font-face 의 src 가 부르는 글꼴 파일이 테마 폴더에 없다: fonts/a.woff2.' }
+	];
+	const failed = { ok: false as const, errors: [{ rule: 'compile-failed', scene: null, message: 'x' }] };
+
+	it('아직 세대가 없으면 세대 id 가 null 이고 테마 오류도 장면도 없다. 마지막 시도가 실패였어도 같다', () => {
+		expect(generationSummary({ generation: null, lastBuild: null })).toEqual({ id: null, themeErrors: [], scenes: [] });
+		expect(generationSummary({ generation: null, lastBuild: failed })).toEqual({ id: null, themeErrors: [], scenes: [] });
+	});
+
+	it('걸린 테마가 없는 세대는 테마 오류가 비고, 세대 id 와 장면 id 를 id 순으로 싣는다', () => {
+		const summary = generationSummary({
+			generation: { dir, manifest, themeErrors: [] },
+			lastBuild: { ok: true, generation: manifest.id, themeErrors: [] }
+		});
+		expect(summary).toEqual({ id: manifest.id, themeErrors: [], scenes: ['sample-card', 'title'] });
+		expect(JSON.stringify(summary)).not.toMatch(/somewhere|scenes\/|player/);
+	});
+
+	it('걸린 테마가 여럿이면 그 세대가 낸 차례대로 모두 싣는다', () => {
+		expect(
+			generationSummary({ generation: { dir, manifest, themeErrors }, lastBuild: { ok: true, generation: manifest.id, themeErrors } })
+		).toEqual({ id: manifest.id, themeErrors, scenes: ['sample-card', 'title'] });
+	});
+
+	it('뒤의 빌드가 실패해도 지금 세대가 그대로이므로 그 세대의 id, 테마 오류, 장면을 싣는다', () => {
+		expect(generationSummary({ generation: { dir, manifest, themeErrors }, lastBuild: failed })).toEqual({
+			id: manifest.id,
+			themeErrors,
+			scenes: ['sample-card', 'title']
+		});
 	});
 });
 

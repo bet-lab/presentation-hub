@@ -1,0 +1,42 @@
+<!--
+	머리줄. 사이드바 여닫기 단추와 지금 페이지의 제목을 한 줄에 두고, 오른쪽 끝에 틀의 테마 오류 단추를 둔다. 제목은 한 줄이고
+	자리가 모자라면 말줄임으로 자른다.
+	여닫기 단추의 이름은 사이드바의 상태를 따른다. 좁은 화면에서는 사이드바가 시트이므로 시트의 열림을 따른다.
+-->
+<script lang="ts">
+	import PanelLeftIcon from '@lucide/svelte/icons/panel-left';
+	import { Button } from '$hub-ui/ui/button/index.ts';
+	import { Separator } from '$hub-ui/ui/separator/index.ts';
+	import * as SidebarPart from '$hub-ui/ui/sidebar/index.ts';
+	import type { ShellThemeErrorJson } from './shell-generation.wire.ts';
+	import ThemeErrors from './ThemeErrors.svelte';
+
+	let {
+		title,
+		themeErrors
+	}: {
+		title: string;
+		/** 지금 세대를 만들 때 테마 정적 검사에 걸린 것 */
+		themeErrors: readonly ShellThemeErrorJson[];
+	} = $props();
+
+	const sidebar = SidebarPart.useSidebar();
+	const shown = $derived(sidebar.isMobile ? sidebar.openMobile : sidebar.open);
+</script>
+
+<!-- 여닫기 단추의 아이콘이 사이드바 머리의 아이콘과 같은 세로줄에, 오른쪽 끝이 본문의 좌우 여백(px-page)에 선다 -->
+<header class="sticky top-0 z-10 flex h-bar shrink-0 items-center gap-2 border-b bg-background pr-page pl-2.5">
+	<Button
+		variant="ghost"
+		size="icon-sm"
+		aria-label={shown ? '사이드바 접기' : '사이드바 펴기'}
+		aria-expanded={shown}
+		class="text-muted-foreground"
+		onclick={() => sidebar.toggle()}
+	>
+		<PanelLeftIcon />
+	</Button>
+	<Separator orientation="vertical" class="my-auto h-4 self-auto!" />
+	<h1 class="min-w-0 truncate pl-1 text-base font-semibold" {title}>{title}</h1>
+	<ThemeErrors errors={themeErrors} />
+</header>

@@ -5,6 +5,7 @@ import { resolve } from 'node:path';
 import { ESLint } from 'eslint';
 import stylelint from 'stylelint';
 import { expect, it } from 'vitest';
+import { RAW_VALUE_EXCEPTIONS } from '../../lint/design-scope.ts';
 
 const FIXTURES = 'tests/fixtures/design-lint';
 // 허브 화면 소스 안의 자리. 실제 파일은 없고, 린트에 넘기는 경로로만 쓴다
@@ -102,7 +103,7 @@ it('토큰 파일 밖의 색 리터럴과 px 글자 크기, 둥근 모서리와 
 	}
 });
 
-it('대상 밖(장면, 플레이어, 테마, CLI 가 만든 부품)에는 걸지 않고, 1단계 장면 화면은 규칙 1 만 빠진다', async () => {
+it('대상 밖(장면, 플레이어, 테마, CLI 가 만든 부품)에는 걸지 않고, 장면 화면을 포함한 허브 화면에는 모든 규칙을 건다', async () => {
 	const svelte = read('bad', 'StyleBlock.svelte');
 	const tailwind = read('bad', 'TailwindValues.svelte');
 	for (const dir of ['src/scenes/demo', 'src/apps/player', 'src/themes/demo', 'src/hub-ui/ui/button']) {
@@ -119,15 +120,11 @@ it('대상 밖(장면, 플레이어, 테마, CLI 가 만든 부품)에는 걸지
 	expect(await lint(tailwind, 'src/routes/demo/+page.svelte')).toEqual(BAD['TailwindValues.svelte']);
 	expect(await lint(svelte, 'src/slices/demo/Panel.svelte')).toEqual(await lint(svelte, `${TARGET}/StyleBlock.svelte`));
 
-	// SceneList.svelte 는 색과 px 글자 크기만 예외다. 나머지 규칙은 걸린다
+	// 예외로 둔 파일이 없다. 장면 화면도 다른 슬라이스 화면처럼 모든 규칙이 걸린다
+	expect(RAW_VALUE_EXCEPTIONS).toEqual([]);
 	const sceneList = 'src/slices/scene-catalog/SceneList.svelte';
-	expect(await lint(tailwind, sceneList)).toEqual([]);
-	expect(await lint(svelte, sceneList)).toEqual([
-		...errors(SCENE, 2),
-		...errors(ROUNDED, 10),
-		...errors(SCENE, 11),
-		...errors(ARROW, 14)
-	]);
+	expect(await lint(tailwind, sceneList)).toEqual(BAD['TailwindValues.svelte']);
+	expect(await lint(svelte, sceneList)).toEqual(await lint(svelte, `${TARGET}/StyleBlock.svelte`));
 });
 
 /** n 줄짜리 부품. 마지막 줄 뒤에 줄바꿈이 있다 */

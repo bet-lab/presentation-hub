@@ -1,6 +1,7 @@
 <script lang="ts">
 	import { onMount, tick, untrack } from 'svelte';
-	import { invalidateAll } from '$app/navigation';
+	import { beforeNavigate, invalidateAll } from '$app/navigation';
+	import { navigating } from '$app/state';
 	import { setMode, userPrefersMode } from 'mode-watcher';
 	import CoveredFrame from '$hub-ui/parts/CoveredFrame.svelte';
 	import { buttonVariants } from '$hub-ui/ui/button/index.ts';
@@ -44,6 +45,13 @@
 
 	const embed = createEmbedPlayer({ post: (message) => frame?.contentWindow?.postMessage(message, location.origin) });
 	const keys = createCoverKeys();
+
+	// 이 페이지가 떠 있는 동안 시작을 들은 이동의 수. 이동이 시작되면 돌고 있던 다시 읽기의 결과가 버려진다. 앞 이동이 끝나기 전에
+	// 겹쳐 시작된 이동은 진행 중인 이동을 가리키는 값(navigating.complete)이 바뀐 것으로 안다
+	let moves = 0;
+	beforeNavigate(() => {
+		moves += 1;
+	});
 
 	const noteDocument = (): void => {
 		documents.note(frame?.contentDocument);
@@ -98,6 +106,8 @@
 
 		const sync = createGenerationSync({
 			rendered: () => page.generation?.id ?? null,
+			moves: () => moves,
+			pending: () => navigating.complete,
 			refresh: async () => {
 				await invalidateAll();
 				await tick();
@@ -112,6 +122,7 @@
 		return () => {
 			removeEventListener('message', onMessage);
 			events.close();
+			sync.stop();
 		};
 	});
 </script>
