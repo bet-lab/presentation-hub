@@ -13,7 +13,7 @@ const harness = (start: string | null): {
 	finish(rendered: string | null): Promise<void>;
 	/** 가장 먼저 시작해 아직 안 끝난 다시 읽기를 실패로 끝낸다 */
 	fail(): Promise<void>;
-	/** 화면의 주소를 바꾼다(다른 장면을 고른 것처럼) */
+	/** 화면에서 이동이 한 번 시작됐다(장면을 고른 것처럼) */
 	move(): void;
 } => {
 	let rendered = start;
@@ -22,7 +22,7 @@ const harness = (start: string | null): {
 	const pending: { resolve(): void; reject(error: Error): void }[] = [];
 	const sync = createGenerationSync({
 		rendered: () => rendered,
-		address: () => `/scenes?scene=s${moves}`,
+		moves: () => moves,
 		refresh: () => {
 			count += 1;
 			return new Promise<void>((resolve, reject) => pending.push({ resolve, reject }));
@@ -129,7 +129,7 @@ describe('createGenerationSync', () => {
 		expect(h.rendered()).toBe('B');
 	});
 
-	it('읽는 동안 주소가 바뀐 읽기는 횟수에 세지 않고, 주소가 멈춘 뒤의 읽기로 알린 세대를 그린다', async () => {
+	it('읽는 동안 이동이 있었던 읽기는 횟수에 세지 않고, 이동이 멈춘 뒤의 읽기로 알린 세대를 그린다', async () => {
 		const h = harness('A');
 		h.sync.built('B');
 		for (let n = 1; n <= 6; n++) {
@@ -144,7 +144,23 @@ describe('createGenerationSync', () => {
 		expect(h.rendered()).toBe('B');
 	});
 
-	it('주소가 바뀐 읽기가 섞여도 주소가 그대로인 읽기는 네 번까지다', async () => {
+	it('한 읽기 동안 갔다가 되돌아와 주소가 읽기 전과 같아도, 그 읽기는 횟수에 세지 않는다', async () => {
+		const h = harness('A');
+		h.sync.built('B');
+		for (let n = 1; n <= 6; n++) {
+			expect(h.refreshes()).toBe(n);
+			// 다른 장면을 골랐다가 처음 장면을 다시 골랐다. 두 이동 모두 이 읽기를 버린다
+			h.move();
+			h.move();
+			await h.finish('A');
+		}
+		expect(h.refreshes()).toBe(7);
+		await h.finish('B');
+		expect(h.refreshes()).toBe(7);
+		expect(h.rendered()).toBe('B');
+	});
+
+	it('이동이 있었던 읽기가 섞여도 이동 없는 읽기는 네 번까지다', async () => {
 		const h = harness('A');
 		h.sync.built('B');
 		h.move();
@@ -158,7 +174,7 @@ describe('createGenerationSync', () => {
 		expect(h.refreshes()).toBe(6);
 	});
 
-	it('주소가 바뀐 읽기는 그리는 세대가 알린 세대도 앞 세대도 아닌 것으로 끝나도 한 번 더 읽는다', async () => {
+	it('이동이 있었던 읽기는 그리는 세대가 알린 세대도 앞 세대도 아닌 것으로 끝나도 한 번 더 읽는다', async () => {
 		const h = harness('A');
 		h.sync.built('C');
 		h.move();

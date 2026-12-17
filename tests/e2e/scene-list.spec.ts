@@ -536,10 +536,10 @@ test.describe('장면을 고친 사본', () => {
 		await site?.close();
 	});
 
-	test('빌드 알림으로 다시 읽는 동안 다른 장면을 골라도 새 세대의 장면을 그린다', async ({ page }) => {
+	test('빌드 알림으로 다시 읽는 동안 고른 장면을 다시 골라도 새 세대의 장면을 그린다', async ({ page }) => {
 		test.setTimeout(150_000);
-		await page.goto(`${site.hub.url}/scenes`);
-		await expect(page.getByTestId('scene-player')).toHaveAttribute('data-mounted', 'pan-board', { timeout: WAIT });
+		await page.goto(`${site.hub.url}/scenes?scene=sample-card`);
+		await expect(page.getByTestId('scene-player')).toHaveAttribute('data-mounted', 'sample-card', { timeout: WAIT });
 		const list = page.getByTestId('scene-list');
 		const first = (await list.getAttribute('data-generation')) ?? '';
 		expect(first).not.toBe('');
@@ -557,15 +557,15 @@ test.describe('장면을 고친 사본', () => {
 		if (changed === original) throw new Error('sample-card 의 제목 줄을 찾지 못했다');
 		await writeFile(scene, changed);
 
-		// 다시 읽기가 붙잡힐 때마다 다른 장면을 고르고 놓아 준다. 보기 상태를 얕게 바꾸는 이동이 붙잡힌 다시 읽기를 버리고, 화면은
-		// 다시 읽는다. 주소가 그대로일 때 다시 읽는 횟수의 위 끝(넷)보다 많이 고른다
-		const picks = ['sample-card', 'title', 'two-column', 'placeholder', 'sample-card'];
+		// 다시 읽기가 붙잡힐 때마다 이미 고른 장면을 다시 누르고 놓아 준다. 같은 주소로 가는 얕은 이동도 붙잡힌 다시 읽기를 버리고,
+		// 화면은 다시 읽는다. 주소는 한 번도 바뀌지 않는다. 이동 없이 다시 읽는 횟수의 위 끝(넷)보다 많이 누른다
+		const ROUNDS = 5;
 		let released = 0;
-		for (const [at, id] of picks.entries()) {
+		for (let round = 1; round <= ROUNDS; round++) {
 			await expect.poll(() => held.length, { timeout: WAIT }).toBeGreaterThan(released);
-			await sceneItem(page, id).click();
-			await expect(page).toHaveURL(new RegExp(`/scenes\\?scene=${id}$`));
-			if (at === picks.length - 1) holding = false;
+			await sceneItem(page, 'sample-card').click();
+			await expect(page).toHaveURL(/\/scenes\?scene=sample-card$/);
+			if (round === ROUNDS) holding = false;
 			while (released < held.length) held[released++]?.();
 		}
 		await expect(page.frameLocator('[data-testid="scene-player"]').locator('h2')).toHaveText('에너지와 공간 고친 뒤', { timeout: WAIT });

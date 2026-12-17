@@ -13,7 +13,7 @@ const harness = (start: string | null): {
 	finish(known: string | null): Promise<void>;
 	/** 가장 먼저 시작해 아직 안 끝난 다시 받기를 실패로 끝낸다 */
 	fail(): Promise<void>;
-	/** 화면의 주소를 바꾼다(거르개에 글자를 친 것처럼) */
+	/** 화면에서 이동이 한 번 시작됐다(거르개에 글자를 친 것처럼) */
 	move(): void;
 } => {
 	let known = start;
@@ -22,7 +22,7 @@ const harness = (start: string | null): {
 	const pending: { resolve(): void; reject(error: Error): void }[] = [];
 	const sync = createListSync({
 		known: () => known,
-		address: () => `/decks?q=${'d'.repeat(moves)}`,
+		moves: () => moves,
 		refresh: () => {
 			count += 1;
 			return new Promise<void>((resolve, reject) => pending.push({ resolve, reject }));
@@ -127,7 +127,7 @@ describe('새 세대 알림에 목록 다시 받기', () => {
 		expect(h.known()).toBe('B');
 	});
 
-	it('받는 동안 주소가 바뀐 받기는 횟수에 세지 않고, 주소가 멈춘 뒤의 받기로 알린 세대를 안다', async () => {
+	it('받는 동안 이동이 있었던 받기는 횟수에 세지 않고, 이동이 멈춘 뒤의 받기로 알린 세대를 안다', async () => {
 		const h = harness('A');
 		h.sync.built('B');
 		for (let n = 1; n <= 6; n++) {
@@ -142,7 +142,23 @@ describe('새 세대 알림에 목록 다시 받기', () => {
 		expect(h.known()).toBe('B');
 	});
 
-	it('주소가 바뀐 받기가 섞여도 주소가 그대로인 받기는 네 번까지다', async () => {
+	it('한 받기 동안 갔다가 되돌아와 주소가 받기 전과 같아도, 그 받기는 횟수에 세지 않는다', async () => {
+		const h = harness('A');
+		h.sync.built('B');
+		for (let n = 1; n <= 6; n++) {
+			expect(h.refreshes()).toBe(n);
+			// 글자를 쳤다가 지웠다. 두 이동 모두 이 받기를 버린다
+			h.move();
+			h.move();
+			await h.finish('A');
+		}
+		expect(h.refreshes()).toBe(7);
+		await h.finish('B');
+		expect(h.refreshes()).toBe(7);
+		expect(h.known()).toBe('B');
+	});
+
+	it('이동이 있었던 받기가 섞여도 이동 없는 받기는 네 번까지다', async () => {
 		const h = harness('A');
 		h.sync.built('B');
 		h.move();
@@ -156,7 +172,7 @@ describe('새 세대 알림에 목록 다시 받기', () => {
 		expect(h.refreshes()).toBe(6);
 	});
 
-	it('주소가 바뀐 받기는 아는 세대가 알린 세대도 앞 세대도 아닌 것으로 끝나도 한 번 더 받는다', async () => {
+	it('이동이 있었던 받기는 아는 세대가 알린 세대도 앞 세대도 아닌 것으로 끝나도 한 번 더 받는다', async () => {
 		const h = harness('A');
 		h.sync.built('C');
 		h.move();

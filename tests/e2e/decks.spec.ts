@@ -963,7 +963,7 @@ test.describe('새 세대', () => {
 		expect(await skeletons()).toEqual([]);
 	});
 
-	test('빌드 알림으로 다시 읽는 동안 거르개에 글을 쳐도 새 세대를 안다', async ({ page }) => {
+	test('빌드 알림으로 다시 읽는 동안 거르개에 글을 쳤다 지워도 새 세대를 안다', async ({ page }) => {
 		test.setTimeout(150_000);
 		await page.setViewportSize(WIDE);
 		await openDecks(page, `${site.hub.url}/decks`, 'demo');
@@ -981,15 +981,17 @@ test.describe('새 세대', () => {
 		const scene = join(site.root, 'scenes', 'sample-card', 'Scene.svelte');
 		await writeFile(scene, `${await readFile(scene, 'utf8')}\n<!-- 거르는 동안 고침 -->\n`);
 
-		// 다시 읽기가 붙잡힐 때마다 거르개의 글을 한 번 바꾸고 놓아 준다. 보기 상태를 얕게 바꾸는 이동이 붙잡힌 다시 읽기를 버리고,
-		// 화면은 다시 읽는다. 주소가 그대로일 때 다시 읽는 횟수의 위 끝(넷)보다 많이 바꾼다
-		const typed = ['d', 'de', 'dem', 'demo', 'dem'];
+		// 다시 읽기가 붙잡힐 때마다 거르개에 글자 하나를 쳤다가 지우고 놓아 준다. 보기 상태를 얕게 바꾸는 두 이동이 붙잡힌 다시 읽기를
+		// 버리고, 화면은 다시 읽는다. 놓아 줄 때의 주소는 읽기 전과 같다. 이동 없이 다시 읽는 횟수의 위 끝(넷)보다 많이 되풀이한다
+		const ROUNDS = 5;
 		let released = 0;
-		for (const [at, q] of typed.entries()) {
+		for (let round = 1; round <= ROUNDS; round++) {
 			await expect.poll(() => held.length, { timeout: WAIT }).toBeGreaterThan(released);
-			await filter(page).press(q.length > (typed[at - 1]?.length ?? 0) ? q.slice(-1) : 'Backspace');
-			await expect(page).toHaveURL(new RegExp(`/decks\\?q=${q}$`));
-			if (at === typed.length - 1) holding = false;
+			await filter(page).press('d');
+			await expect(page).toHaveURL(/\/decks\?q=d$/);
+			await filter(page).press('Backspace');
+			await expect(page).toHaveURL(/\/decks$/);
+			if (round === ROUNDS) holding = false;
 			while (released < held.length) held[released++]?.();
 		}
 		await expect(list).not.toHaveAttribute('data-generation', first, { timeout: WAIT });

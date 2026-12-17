@@ -8,7 +8,7 @@
 <script lang="ts">
 	import { onDestroy, onMount, tick } from 'svelte';
 	import CircleAlertIcon from '@lucide/svelte/icons/circle-alert';
-	import { invalidateAll } from '$app/navigation';
+	import { beforeNavigate, invalidateAll } from '$app/navigation';
 	import CoveredFrame from '$hub-ui/parts/CoveredFrame.svelte';
 	import BuildErrors from './BuildErrors.svelte';
 	import {
@@ -86,12 +86,20 @@
 		target.postMessage(loadMessage(seq, current, stage.generation?.themes ?? {}), location.origin);
 	});
 
+	// 이 화면이 떠 있는 동안 시작된 이동의 수. 장면을 고르는 얕은 이동도, 갔다가 되돌아오거나 고른 장면을 다시 고르는 이동도 센다.
+	// 이동이 시작되면 돌고 있던 다시 읽기의 결과가 버려진다. 앞 이동이 끝나기 전에 겹쳐 시작된 이동은 SvelteKit 이 알리지 않는데,
+	// 얕은 이동은 화면을 한 번 그리면 끝나서 사람이 화면을 다루는 간격으로는 겹치지 않는다
+	let moves = 0;
+	beforeNavigate(() => {
+		moves += 1;
+	});
+
 	// 다시 읽는 동안 세대가 또 바뀌면, 다 읽은 뒤 마지막으로 알린 세대에 맞춰 다시 읽는다. 화면이 사라지면 더 읽지 않는다.
 	// 장면 목록의 세대와 틀이 아는 세대가 다르면 어느 세대도 그리는 것이 아니다. 알림이 오면 다시 읽어 둘을 맞춘다(다른 화면에서
 	// 알림을 놓친 채 이 화면으로 오면 목록만 새 세대다)
 	const sync = createGenerationSync({
 		rendered: () => renderedGeneration(stage.generation?.id ?? null, generation),
-		address: () => location.href,
+		moves: () => moves,
 		refresh: async () => {
 			await invalidateAll();
 			await tick();

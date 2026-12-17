@@ -12,7 +12,7 @@
 <script lang="ts">
 	import CircleAlertIcon from '@lucide/svelte/icons/circle-alert';
 	import { onDestroy, tick, untrack } from 'svelte';
-	import { invalidateAll } from '$app/navigation';
+	import { beforeNavigate, invalidateAll } from '$app/navigation';
 	import { clearFailure, showFailure } from '$hub-ui/parts/failure-toast.ts';
 	import { Button } from '$hub-ui/ui/button/index.ts';
 	import { stuckBottom } from './card-sight.client.ts';
@@ -98,11 +98,19 @@
 		untrack(() => void load(url, false));
 	});
 
+	// 이 화면이 떠 있는 동안 시작된 이동의 수. 거르개를 치는 얕은 이동도, 갔다가 되돌아오거나 같은 주소로 가는 이동도 센다. 이동이
+	// 시작되면 돌고 있던 레이아웃 다시 읽기의 결과가 버려진다. 앞 이동이 끝나기 전에 겹쳐 시작된 이동은 SvelteKit 이 알리지 않는데,
+	// 얕은 이동은 화면을 한 번 그리면 끝나서 사람이 화면을 다루는 간격으로는 겹치지 않는다
+	let moves = 0;
+	beforeNavigate(() => {
+		moves += 1;
+	});
+
 	// 다시 받는 동안 새 세대가 또 오면, 다 받은 뒤 마지막으로 알린 세대에 맞춰 다시 받는다. 조용히 받는 것은 목록이 이미 있을 때만이다.
 	// 첫 목록을 받는 도중이면 이 받기가 첫 받기를 대신하므로, 늦으면 뼈대를 띄운다
 	const sync = createListSync({
 		known: () => generation,
-		address: () => location.href,
+		moves: () => moves,
 		refresh: async () => {
 			await Promise.all([load(listUrl, list !== null), invalidateAll()]);
 			await tick();
