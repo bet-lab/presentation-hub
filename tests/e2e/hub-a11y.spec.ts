@@ -7,7 +7,7 @@ import { deckJson, putDeck } from '../helpers/decks.ts';
 import { startHub, type Hub } from '../helpers/hub.ts';
 import { themeCss } from '../helpers/theme.ts';
 
-// 허브 화면의 접근성. 화면(덱 목록의 카드 격자와 표, 장면 화면)과 연 상태(명령 팔레트, 단축키 표, 테마 오류 대화창, 좁은 폭의
+// 허브 화면의 접근성. 화면(덱 목록의 카드 격자와 표, 장면 화면)과 연 상태(명령 팔레트, 단축키 표, 작업 공간 메뉴, 테마 오류 대화창, 좁은 폭의
 // 사이드바 시트)를 밝게·어둡게 연 뒤 axe 로 보고, impact 가 serious·critical 인 위반이 없어야 한다. 그보다 낮은 것은 시험의
 // 첨부(axe-*.json)에 남기기만 한다.
 // 화면은 공유 서버(예제 내용)로 본다. 테마 오류 대화창과 카드의 상태가 섞인 덱 목록은 예제 내용을 리포 밖에 복사해 고친 사본에
@@ -171,6 +171,29 @@ test('화면마다 밝게·어둡게, 대화창·메뉴·명령 팔레트를 연
 				await expectNoSeriousViolations(page, `shortcuts-${scheme}`);
 				await page.keyboard.press('Escape');
 				await expect(shortcuts(page)).toHaveCount(0);
+			});
+
+			await test.step(`작업 공간 메뉴를 연 /scenes(열 수 있는 줄과 열 수 없는 줄) · ${label}`, async () => {
+				await page.route('**/workspaces.json', (route) =>
+					route.fulfill({
+						json: {
+							workspaces: [
+								{ name: 'draft', branch: 'draft', openable: true, blocked: null },
+								{ name: 'Bad_Name', branch: null, openable: false, blocked: '이름은 소문자·숫자·하이픈으로 64자까지 쓸 수 있습니다' }
+							]
+						}
+					})
+				);
+				const trigger = page.getByTestId('workspace-menu');
+				await trigger.click();
+				const menu = page.getByRole('menu');
+				await expect(menu).toBeVisible();
+				await expect(menu.getByTestId('workspace-menu-item')).toHaveCount(2);
+				await expect(menu.locator('[data-workspace-name="Bad_Name"]')).toHaveAttribute('aria-disabled', 'true');
+				await expectNoSeriousViolations(page, `workspace-menu-${scheme}`);
+				await page.keyboard.press('Escape');
+				await expect(menu).toHaveCount(0);
+				await page.unrouteAll({ behavior: 'wait' });
 			});
 
 			await test.step(`테마 오류 대화창을 연 /scenes(걸린 테마가 있는 내용) · ${label}`, async () => {
