@@ -433,8 +433,10 @@ async function measure(page: Page, at: Measured, newId: () => string): Promise<L
 			`(${RENAMED})(${JSON.stringify([id, moved])})`,
 			null
 		);
-		// 시험용 장면은 세지 않는다. 같은 묶음의 앞 시험이 더해 둔 것도 목록에 남아 있다
-		const scenes = await page.locator('[data-testid="scene-item"]:not([data-scene-id^="hub-test-"])').count();
+		// 시험이 만든 이름의 꼴(OWN)인 장면은 세지 않는다. 같은 묶음의 앞 시험이 더해 둔 것도 목록에 남아 있다. 그 꼴이 아니면
+		// 이름이 같은 말로 시작해도 원래 있던 장면이라 센다
+		const ids = await page.locator('[data-testid="scene-item"]').evaluateAll((items) => items.map((item) => item.getAttribute('data-scene-id') ?? ''));
+		const scenes = ids.filter((sceneId) => !OWN.test(sceneId)).length;
 		const deleteMs = await timed(page, () => removeOwn(at.root, moved), `(${NO_ITEM})(${JSON.stringify(moved)})`, null);
 		return { addMs, editMs, renameMs, deleteMs, scenes, measuredAt: new Date().toISOString() };
 	} finally {
