@@ -1,9 +1,9 @@
 import { randomBytes } from 'node:crypto';
-import { mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises';
+import { mkdir, readFile, rename, rm, symlink, writeFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { expect, test, type Frame, type Page } from '@playwright/test';
-import { copyExampleContent } from '../helpers/build.ts';
+import { copyExampleContent, tempDir } from '../helpers/build.ts';
 import { copyFixtureContent, realContentRoot } from '../helpers/content.ts';
 import { startHub, type Hub } from '../helpers/hub.ts';
 import { themeCss } from '../helpers/theme.ts';
@@ -387,6 +387,85 @@ async function writeLatency(results: Record<string, Latency>): Promise<void> {
 	await mkdir(dirname(LATENCY), { recursive: true });
 	await writeFile(LATENCY, `${JSON.stringify({ ...existing, ...results }, null, '\t')}\n`);
 }
+
+// ---------- 링크인 내용 경로(복사본을 가리키는 링크) ----------
+
+/**
+ * 내용 복사본을 가리키는 링크를 다른 임시 폴더에 두고, 허브에 그 링크 경로를 내용 경로로 준다. root 도 링크 경로라
+ * 시험은 파일을 링크를 거쳐 쓴다. close() 는 허브, 링크를 둔 폴더, 복사본을 모두 치운다. 허브가 뜨지 못해도 치운다
+ */
+async function openLinkedSite(): Promise<Site> {
+	const content = await copyFixtureContent();
+	let linkDir: { dir: string; cleanup(): Promise<void> } | undefined;
+	const cleanup = async (): Promise<void> => {
+		try {
+			await linkDir?.cleanup();
+		} finally {
+			await content.cleanup();
+		}
+	};
+	try {
+		linkDir = await tempDir('ph-link-');
+		const root = join(linkDir.dir, 'content');
+		await symlink(content.root, root, 'dir');
+		const hub = await startHub({ content: root });
+		return {
+			hub,
+			root,
+			close: async () => {
+				try {
+					await hub.close();
+				} finally {
+					await cleanup();
+				}
+			}
+		};
+	} catch (error) {
+		await cleanup();
+		throw error;
+	}
+}
+
+test.describe('링크인 내용 경로', () => {
+	let site: Site;
+
+	test.beforeAll(async () => {
+		test.setTimeout(120_000);
+		site = await openLinkedSite();
+	});
+
+	test.afterAll(async () => {
+		await site?.close();
+	});
+
+	test('내용 경로가 링크인 허브에서 더하기·고치기·이름 바꾸기·지우기가 화면에 따라온다', async ({ page }) => {
+		const id = ownId();
+		const moved = ownId();
+		await openScenes(page, site);
+
+		// 더한다
+		await writeScene(site.root, id, '링크');
+		await expect(item(page, id)).toBeVisible({ timeout: WAIT });
+		await item(page, id).click();
+		const probe = player(page).locator('.probe');
+		await expect(probe).toHaveText('링크 미리보기', { timeout: WAIT });
+
+		// 고친다
+		await writeFile(join(sceneDir(site.root, id), 'Scene.svelte'), sceneSvelte('고침'));
+		await expect(probe).toHaveText('고침 미리보기', { timeout: WAIT });
+
+		// 폴더 이름과 scene.ts 의 id 를 함께 바꾼다
+		await rename(sceneDir(site.root, id), sceneDir(site.root, moved));
+		await writeFile(join(sceneDir(site.root, moved), 'scene.ts'), sceneTs(moved));
+		await expect(item(page, moved)).toBeVisible({ timeout: WAIT });
+		await expect(item(page, id)).toHaveCount(0);
+		await expect(page.getByTestId('build-error')).toHaveCount(0, { timeout: WAIT });
+
+		// 지운다
+		await removeOwn(site.root, moved);
+		await expect(item(page, moved)).toHaveCount(0, { timeout: WAIT });
+	});
+});
 
 // ---------- 있는 장면을 고치는 시험(언제나 복사본) ----------
 
