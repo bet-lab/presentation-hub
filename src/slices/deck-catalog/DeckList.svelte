@@ -102,6 +102,7 @@
 	// 첫 목록을 받는 도중이면 이 받기가 첫 받기를 대신하므로, 늦으면 뼈대를 띄운다
 	const sync = createListSync({
 		known: () => generation,
+		address: () => location.href,
 		refresh: async () => {
 			await Promise.all([load(listUrl, list !== null), invalidateAll()]);
 			await tick();

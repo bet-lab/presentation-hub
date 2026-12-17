@@ -971,25 +971,27 @@ test.describe('새 세대', () => {
 		const first = (await list.getAttribute('data-generation')) ?? '';
 		expect(first).not.toBe('');
 
-		// 레이아웃 다시 읽기(페이지 데이터 요청)를 붙잡아 둔다
-		let release = (): void => {};
-		const held = new Promise<void>((resolve) => {
-			release = resolve;
-		});
-		let holding = 0;
+		// 레이아웃 다시 읽기(페이지 데이터 요청)를 하나씩 붙잡아 둔다. 글을 다 치고 나면 붙잡지 않는다
+		const held: (() => void)[] = [];
+		let holding = true;
 		await page.route('**/__data.json*', async (route) => {
-			holding += 1;
-			await held;
+			if (holding) await new Promise<void>((resolve) => held.push(resolve));
 			await route.continue();
 		});
 		const scene = join(site.root, 'scenes', 'sample-card', 'Scene.svelte');
 		await writeFile(scene, `${await readFile(scene, 'utf8')}\n<!-- 거르는 동안 고침 -->\n`);
-		await expect.poll(() => holding, { timeout: WAIT }).toBeGreaterThan(0);
 
-		// 붙잡힌 동안 거르개에 글자 하나를 친다. 보기 상태를 얕게 바꾸는 이동이다
-		await filter(page).pressSequentially('d');
-		await expect(page).toHaveURL(/\/decks\?q=d$/);
-		release();
+		// 다시 읽기가 붙잡힐 때마다 거르개의 글을 한 번 바꾸고 놓아 준다. 보기 상태를 얕게 바꾸는 이동이 붙잡힌 다시 읽기를 버리고,
+		// 화면은 다시 읽는다. 주소가 그대로일 때 다시 읽는 횟수의 위 끝(넷)보다 많이 바꾼다
+		const typed = ['d', 'de', 'dem', 'demo', 'dem'];
+		let released = 0;
+		for (const [at, q] of typed.entries()) {
+			await expect.poll(() => held.length, { timeout: WAIT }).toBeGreaterThan(released);
+			await filter(page).press(q.length > (typed[at - 1]?.length ?? 0) ? q.slice(-1) : 'Backspace');
+			await expect(page).toHaveURL(new RegExp(`/decks\\?q=${q}$`));
+			if (at === typed.length - 1) holding = false;
+			while (released < held.length) held[released++]?.();
+		}
 		await expect(list).not.toHaveAttribute('data-generation', first, { timeout: WAIT });
 		await expect(card(page, 'demo')).toBeVisible();
 	});

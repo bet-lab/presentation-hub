@@ -13,12 +13,16 @@ const harness = (start: string | null): {
 	finish(rendered: string | null): Promise<void>;
 	/** 가장 먼저 시작해 아직 안 끝난 다시 읽기를 실패로 끝낸다 */
 	fail(): Promise<void>;
+	/** 화면의 주소를 바꾼다(다른 장면을 고른 것처럼) */
+	move(): void;
 } => {
 	let rendered = start;
 	let count = 0;
+	let moves = 0;
 	const pending: { resolve(): void; reject(error: Error): void }[] = [];
 	const sync = createGenerationSync({
 		rendered: () => rendered,
+		address: () => `/scenes?scene=s${moves}`,
 		refresh: () => {
 			count += 1;
 			return new Promise<void>((resolve, reject) => pending.push({ resolve, reject }));
@@ -39,6 +43,9 @@ const harness = (start: string | null): {
 		fail: async () => {
 			pending.shift()?.reject(new Error('끊김'));
 			await drain();
+		},
+		move: () => {
+			moves += 1;
 		}
 	};
 };
@@ -48,6 +55,14 @@ describe('createGenerationSync', () => {
 		const h = harness('A');
 		h.sync.built('A');
 		expect(h.refreshes()).toBe(0);
+	});
+
+	it('그리는 세대와 다른 세대가 오면 한 번 다시 읽는다', async () => {
+		const h = harness('A');
+		h.sync.built('B');
+		expect(h.refreshes()).toBe(1);
+		await h.finish('B');
+		expect(h.refreshes()).toBe(1);
 	});
 
 	it('다시 읽는 동안 세대가 되돌아가면, 다 읽은 뒤 다시 읽어 마지막으로 알린 세대에 맞춘다', async () => {
@@ -114,6 +129,46 @@ describe('createGenerationSync', () => {
 		expect(h.rendered()).toBe('B');
 	});
 
+	it('읽는 동안 주소가 바뀐 읽기는 횟수에 세지 않고, 주소가 멈춘 뒤의 읽기로 알린 세대를 그린다', async () => {
+		const h = harness('A');
+		h.sync.built('B');
+		for (let n = 1; n <= 6; n++) {
+			expect(h.refreshes()).toBe(n);
+			// 읽는 동안의 얕은 이동이 이 읽기를 버린다. 그리는 세대는 그대로다
+			h.move();
+			await h.finish('A');
+		}
+		expect(h.refreshes()).toBe(7);
+		await h.finish('B');
+		expect(h.refreshes()).toBe(7);
+		expect(h.rendered()).toBe('B');
+	});
+
+	it('주소가 바뀐 읽기가 섞여도 주소가 그대로인 읽기는 네 번까지다', async () => {
+		const h = harness('A');
+		h.sync.built('B');
+		h.move();
+		await h.finish('A');
+		h.move();
+		await h.finish('A');
+		for (let n = 3; n <= 6; n++) {
+			expect(h.refreshes()).toBe(n);
+			await h.finish('A');
+		}
+		expect(h.refreshes()).toBe(6);
+	});
+
+	it('주소가 바뀐 읽기는 그리는 세대가 알린 세대도 앞 세대도 아닌 것으로 끝나도 한 번 더 읽는다', async () => {
+		const h = harness('A');
+		h.sync.built('C');
+		h.move();
+		await h.finish('B');
+		expect(h.refreshes()).toBe(2);
+		await h.finish('C');
+		expect(h.refreshes()).toBe(2);
+		expect(h.rendered()).toBe('C');
+	});
+
 	it('다시 읽는 동안 새 알림이 오면, 끝났을 때 그리는 세대가 알린 세대와 같아도 한 번 더 읽는다', async () => {
 		const h = harness('A');
 		h.sync.built('B');
@@ -159,5 +214,38 @@ describe('createGenerationSync', () => {
 		expect(h.refreshes()).toBe(2);
 		await h.finish('B');
 		expect(h.refreshes()).toBe(2);
+	});
+
+	it('던진 다시 읽기가 도는 동안 새 알림이 와 있었으면 한 번 다시 읽는다', async () => {
+		const h = harness('A');
+		h.sync.built('B');
+		h.sync.built('C');
+		expect(h.refreshes()).toBe(1);
+		await h.fail();
+		expect(h.refreshes()).toBe(2);
+		await h.finish('C');
+		expect(h.refreshes()).toBe(2);
+		expect(h.rendered()).toBe('C');
+	});
+
+	it('그렇게 다시 읽은 것도 던지면 다음 알림을 기다린다', async () => {
+		const h = harness('A');
+		h.sync.built('B');
+		h.sync.built('C');
+		await h.fail();
+		expect(h.refreshes()).toBe(2);
+		await h.fail();
+		expect(h.refreshes()).toBe(2);
+		h.sync.built('C');
+		expect(h.refreshes()).toBe(3);
+	});
+
+	it('던진 다시 읽기가 도는 동안 멈췄으면, 새 알림이 와 있었어도 다시 읽지 않는다', async () => {
+		const h = harness('A');
+		h.sync.built('B');
+		h.sync.built('C');
+		h.sync.stop();
+		await h.fail();
+		expect(h.refreshes()).toBe(1);
 	});
 });

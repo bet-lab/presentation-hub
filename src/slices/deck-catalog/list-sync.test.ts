@@ -13,12 +13,16 @@ const harness = (start: string | null): {
 	finish(known: string | null): Promise<void>;
 	/** 가장 먼저 시작해 아직 안 끝난 다시 받기를 실패로 끝낸다 */
 	fail(): Promise<void>;
+	/** 화면의 주소를 바꾼다(거르개에 글자를 친 것처럼) */
+	move(): void;
 } => {
 	let known = start;
 	let count = 0;
+	let moves = 0;
 	const pending: { resolve(): void; reject(error: Error): void }[] = [];
 	const sync = createListSync({
 		known: () => known,
+		address: () => `/decks?q=${'d'.repeat(moves)}`,
 		refresh: () => {
 			count += 1;
 			return new Promise<void>((resolve, reject) => pending.push({ resolve, reject }));
@@ -39,6 +43,9 @@ const harness = (start: string | null): {
 		fail: async () => {
 			pending.shift()?.reject(new Error('끊김'));
 			await drain();
+		},
+		move: () => {
+			moves += 1;
 		}
 	};
 };
@@ -56,6 +63,19 @@ describe('새 세대 알림에 목록 다시 받기', () => {
 		expect(h.refreshes()).toBe(1);
 		await h.finish('B');
 		expect(h.refreshes()).toBe(1);
+	});
+
+	it('다시 받는 동안 세대가 되돌아가면, 다 받은 뒤 다시 받아 마지막으로 알린 세대에 맞춘다', async () => {
+		const h = harness('A');
+		h.sync.built('B');
+		expect(h.refreshes()).toBe(1);
+		// A 를 아는 중이지만 마지막으로 알린 세대는 A 다. 도는 다시 받기가 B 를 가져올 수 있다
+		h.sync.built('A');
+		expect(h.refreshes()).toBe(1);
+		await h.finish('B');
+		expect(h.refreshes()).toBe(2);
+		await h.finish('A');
+		expect(h.refreshes()).toBe(2);
 	});
 
 	it('다시 받는 동안 새 알림이 여럿 와도 끝난 뒤 한 번만 더 받는다', async () => {
@@ -107,6 +127,46 @@ describe('새 세대 알림에 목록 다시 받기', () => {
 		expect(h.known()).toBe('B');
 	});
 
+	it('받는 동안 주소가 바뀐 받기는 횟수에 세지 않고, 주소가 멈춘 뒤의 받기로 알린 세대를 안다', async () => {
+		const h = harness('A');
+		h.sync.built('B');
+		for (let n = 1; n <= 6; n++) {
+			expect(h.refreshes()).toBe(n);
+			// 받는 동안의 얕은 이동이 이 받기를 버린다. 아는 세대는 그대로다
+			h.move();
+			await h.finish('A');
+		}
+		expect(h.refreshes()).toBe(7);
+		await h.finish('B');
+		expect(h.refreshes()).toBe(7);
+		expect(h.known()).toBe('B');
+	});
+
+	it('주소가 바뀐 받기가 섞여도 주소가 그대로인 받기는 네 번까지다', async () => {
+		const h = harness('A');
+		h.sync.built('B');
+		h.move();
+		await h.finish('A');
+		h.move();
+		await h.finish('A');
+		for (let n = 3; n <= 6; n++) {
+			expect(h.refreshes()).toBe(n);
+			await h.finish('A');
+		}
+		expect(h.refreshes()).toBe(6);
+	});
+
+	it('주소가 바뀐 받기는 아는 세대가 알린 세대도 앞 세대도 아닌 것으로 끝나도 한 번 더 받는다', async () => {
+		const h = harness('A');
+		h.sync.built('C');
+		h.move();
+		await h.finish('B');
+		expect(h.refreshes()).toBe(2);
+		await h.finish('C');
+		expect(h.refreshes()).toBe(2);
+		expect(h.known()).toBe('C');
+	});
+
 	it('다시 받는 동안 새 알림이 오면, 끝났을 때 아는 세대가 알린 세대와 같아도 한 번 더 받는다', async () => {
 		const h = harness('A');
 		h.sync.built('B');
@@ -153,5 +213,38 @@ describe('새 세대 알림에 목록 다시 받기', () => {
 		expect(h.refreshes()).toBe(2);
 		await h.finish('B');
 		expect(h.refreshes()).toBe(2);
+	});
+
+	it('던진 다시 받기가 도는 동안 새 알림이 와 있었으면 한 번 다시 받는다', async () => {
+		const h = harness('A');
+		h.sync.built('B');
+		h.sync.built('C');
+		expect(h.refreshes()).toBe(1);
+		await h.fail();
+		expect(h.refreshes()).toBe(2);
+		await h.finish('C');
+		expect(h.refreshes()).toBe(2);
+		expect(h.known()).toBe('C');
+	});
+
+	it('그렇게 다시 받은 것도 던지면 다음 알림을 기다린다', async () => {
+		const h = harness('A');
+		h.sync.built('B');
+		h.sync.built('C');
+		await h.fail();
+		expect(h.refreshes()).toBe(2);
+		await h.fail();
+		expect(h.refreshes()).toBe(2);
+		h.sync.built('C');
+		expect(h.refreshes()).toBe(3);
+	});
+
+	it('던진 다시 받기가 도는 동안 멈췄으면, 새 알림이 와 있었어도 다시 받지 않는다', async () => {
+		const h = harness('A');
+		h.sync.built('B');
+		h.sync.built('C');
+		h.sync.stop();
+		await h.fail();
+		expect(h.refreshes()).toBe(1);
 	});
 });

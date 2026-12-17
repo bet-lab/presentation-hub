@@ -98,6 +98,7 @@
 
 		const sync = createGenerationSync({
 			rendered: () => page.generation?.id ?? null,
+			address: () => location.href,
 			refresh: async () => {
 				await invalidateAll();
 				await tick();

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { chosenScene, loadMessage, readBuildEvent, toScanResult, type RawFolder } from './catalog.wire.ts';
+import { chosenScene, loadMessage, readBuildEvent, renderedGeneration, toScanResult, type RawFolder } from './catalog.wire.ts';
 
 const folder = (name: string, base: string, files: string[]): RawFolder => ({ name, dir: `${base}/${name}`, files });
 
@@ -64,6 +64,19 @@ describe('readBuildEvent', () => {
 		const event = { ok: true, generation: '0123456789abcdef', themeErrors: [{ theme: 'a', rule: 'theme-contract', message: 'x' }] };
 		expect(readBuildEvent(JSON.stringify(event))).toEqual({ ok: true, generation: '0123456789abcdef' });
 		expect(readBuildEvent(JSON.stringify({ ...event, themeErrors: [] }))).toEqual({ ok: true, generation: '0123456789abcdef' });
+	});
+});
+
+describe('renderedGeneration', () => {
+	it('장면 목록의 세대와 틀이 아는 세대가 같으면 그 세대다', () => {
+		expect(renderedGeneration('0123456789abcdef', '0123456789abcdef')).toBe('0123456789abcdef');
+		expect(renderedGeneration(null, null)).toBeNull();
+	});
+
+	it('둘이 다르면 어느 세대도 아니다', () => {
+		expect(renderedGeneration('fedcba9876543210', '0123456789abcdef')).toBeNull();
+		expect(renderedGeneration('0123456789abcdef', null)).toBeNull();
+		expect(renderedGeneration(null, '0123456789abcdef')).toBeNull();
 	});
 });
 

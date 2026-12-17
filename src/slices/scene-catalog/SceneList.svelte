@@ -17,6 +17,7 @@
 		loadMessage,
 		readBuildEvent,
 		readPlayerReply,
+		renderedGeneration,
 		SCENE_VIEW,
 		type SceneScreenJson,
 		type SceneView,
@@ -33,10 +34,13 @@
 
 	let {
 		stage,
+		generation,
 		view,
 		eventsUrl
 	}: {
 		stage: SceneScreenJson;
+		/** 틀이 아는 세대(레이아웃이 실은 세대 id). 틀의 테마 오류와 명령 팔레트의 장면이 이 세대의 것이다 */
+		generation: string | null;
 		/** 주소의 보기 상태. 고른 장면을 SCENE_VIEW 이름으로 읽고 바꾼다 */
 		view: SceneView;
 		/** 빌드 알림(SSE)의 주소. 바뀌면 앞 구독을 닫고 새로 연다 */
@@ -82,9 +86,12 @@
 		target.postMessage(loadMessage(seq, current, stage.generation?.themes ?? {}), location.origin);
 	});
 
-	// 다시 읽는 동안 세대가 또 바뀌면, 다 읽은 뒤 마지막으로 알린 세대에 맞춰 다시 읽는다. 화면이 사라지면 더 읽지 않는다
+	// 다시 읽는 동안 세대가 또 바뀌면, 다 읽은 뒤 마지막으로 알린 세대에 맞춰 다시 읽는다. 화면이 사라지면 더 읽지 않는다.
+	// 장면 목록의 세대와 틀이 아는 세대가 다르면 어느 세대도 그리는 것이 아니다. 알림이 오면 다시 읽어 둘을 맞춘다(다른 화면에서
+	// 알림을 놓친 채 이 화면으로 오면 목록만 새 세대다)
 	const sync = createGenerationSync({
-		rendered: () => stage.generation?.id ?? null,
+		rendered: () => renderedGeneration(stage.generation?.id ?? null, generation),
+		address: () => location.href,
 		refresh: async () => {
 			await invalidateAll();
 			await tick();

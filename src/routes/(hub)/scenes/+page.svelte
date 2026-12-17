@@ -1,4 +1,4 @@
-<!-- 장면 화면. 고른 장면은 주소의 보기 상태이고, 이동은 이 페이지의 경로 이름으로 짓는다 -->
+<!-- 장면 화면. 고른 장면은 주소의 보기 상태이고, 이동은 이 페이지의 경로 이름으로 짓는다. 틀이 아는 세대 id 는 레이아웃 값에서 온다 -->
 <script lang="ts">
 	import { goto } from '$app/navigation';
 	import { resolve } from '$app/paths';
@@ -15,4 +15,4 @@
 	<title>장면 · 발표 허브</title>
 </svelte:head>
 
-<SceneList stage={data.stage} {view} eventsUrl={resolve('/events')} />
+<SceneList stage={data.stage} generation={data.generation.id} {view} eventsUrl={resolve('/events')} />

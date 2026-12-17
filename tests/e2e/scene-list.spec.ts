@@ -1,4 +1,4 @@
-import { readFile, writeFile } from 'node:fs/promises';
+import { cp, readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { expect, test, type Frame, type Page, type Route } from '@playwright/test';
 import { copyExampleContent } from '../helpers/build.ts';
@@ -544,15 +544,11 @@ test.describe('장면을 고친 사본', () => {
 		const first = (await list.getAttribute('data-generation')) ?? '';
 		expect(first).not.toBe('');
 
-		// 다시 읽기(페이지 데이터 요청)를 붙잡아 둔다
-		let release = (): void => {};
-		const held = new Promise<void>((resolve) => {
-			release = resolve;
-		});
-		let holding = 0;
+		// 다시 읽기(페이지 데이터 요청)를 하나씩 붙잡아 둔다. 장면을 다 고르고 나면 붙잡지 않는다
+		const held: (() => void)[] = [];
+		let holding = true;
 		await page.route('**/__data.json*', async (route) => {
-			holding += 1;
-			await held;
+			if (holding) await new Promise<void>((resolve) => held.push(resolve));
 			await route.continue();
 		});
 		const scene = join(site.root, 'scenes', 'sample-card', 'Scene.svelte');
@@ -560,14 +556,55 @@ test.describe('장면을 고친 사본', () => {
 		const changed = original.replace('<h2>{title}</h2>', '<h2>{title} 고친 뒤</h2>');
 		if (changed === original) throw new Error('sample-card 의 제목 줄을 찾지 못했다');
 		await writeFile(scene, changed);
-		await expect.poll(() => holding, { timeout: WAIT }).toBeGreaterThan(0);
 
-		// 붙잡힌 동안 다른 장면을 고른다. 보기 상태를 얕게 바꾸는 이동이다
-		await sceneItem(page, 'sample-card').click();
-		await expect(page).toHaveURL(/\/scenes\?scene=sample-card$/);
-		release();
+		// 다시 읽기가 붙잡힐 때마다 다른 장면을 고르고 놓아 준다. 보기 상태를 얕게 바꾸는 이동이 붙잡힌 다시 읽기를 버리고, 화면은
+		// 다시 읽는다. 주소가 그대로일 때 다시 읽는 횟수의 위 끝(넷)보다 많이 고른다
+		const picks = ['sample-card', 'title', 'two-column', 'placeholder', 'sample-card'];
+		let released = 0;
+		for (const [at, id] of picks.entries()) {
+			await expect.poll(() => held.length, { timeout: WAIT }).toBeGreaterThan(released);
+			await sceneItem(page, id).click();
+			await expect(page).toHaveURL(new RegExp(`/scenes\\?scene=${id}$`));
+			if (at === picks.length - 1) holding = false;
+			while (released < held.length) held[released++]?.();
+		}
 		await expect(page.frameLocator('[data-testid="scene-player"]').locator('h2')).toHaveText('에너지와 공간 고친 뒤', { timeout: WAIT });
 		await expect(list).not.toHaveAttribute('data-generation', first);
 		await expect(page.getByTestId('scene-player')).toHaveAttribute('data-mounted', 'sample-card');
+	});
+
+	test('덱 화면에서 빌드 알림을 놓친 채 장면 화면으로 오면 명령 팔레트도 새 세대의 장면을 보인다', async ({ page }) => {
+		test.setTimeout(150_000);
+		// 이 탭의 알림 연결을 붙잡아 둔다. 덱 화면은 빌드 알림을 듣지 못한다
+		const parked: Route[] = [];
+		await page.route('**/events', (route) => {
+			parked.push(route);
+		});
+		await page.goto(`${site.hub.url}/decks`);
+		await expect(page.locator('[data-slot="sidebar"] [data-slot="kbd"]').first()).toBeVisible();
+		await expect.poll(() => parked.length, { timeout: WAIT }).toBe(1);
+
+		// 장면을 하나 더해 새 세대를 만든다. 허브가 새 세대를 냈는지는 이 탭 밖에서 장면 화면의 문서를 받아 본다
+		const added = join(site.root, 'scenes', 'late-card');
+		await cp(join(site.root, 'scenes', 'sample-card'), added, { recursive: true });
+		const meta = join(added, 'scene.ts');
+		await writeFile(meta, (await readFile(meta, 'utf8')).replace("id: 'sample-card'", "id: 'late-card'"));
+		await expect
+			.poll(async () => (await (await page.request.get(`${site.hub.url}/scenes`)).text()).includes('data-scene-id="late-card"'), {
+				timeout: WAIT
+			})
+			.toBe(true);
+
+		// 사이드바로 장면 화면에 간다. 장면 목록은 새 세대로 읽히고, 틀의 값(명령 팔레트의 장면)은 앞 세대의 것이 남는다
+		await page.locator('[data-slot="sidebar"]').getByRole('link', { name: '장면' }).click();
+		await expect(sceneItem(page, 'late-card')).toBeVisible({ timeout: WAIT });
+
+		// 장면 화면의 알림 연결을 놓아 준다. 연결 직후의 알림이 새 세대를 알리고, 화면은 틀의 세대가 다른 것을 보고 다시 읽는다
+		await expect.poll(() => parked.length, { timeout: WAIT }).toBe(2);
+		await parked[1]?.continue();
+		const palette = page.getByRole('dialog', { name: '명령 팔레트' });
+		await page.keyboard.press('ControlOrMeta+k');
+		await expect(palette).toBeVisible();
+		await expect(palette.getByRole('option', { name: 'late-card' })).toBeVisible({ timeout: WAIT });
 	});
 });
