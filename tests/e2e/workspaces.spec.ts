@@ -4,7 +4,7 @@ import { homedir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { expect, test, type Browser, type BrowserContext, type Locator, type Page } from '@playwright/test';
 import { contentRepo, type ContentRepo } from '../helpers/content-repo.ts';
-import { putDeck } from '../helpers/decks.ts';
+import { deckJson, putDeck } from '../helpers/decks.ts';
 import { startHub, type Hub } from '../helpers/hub.ts';
 
 // 작업 공간(내용 리포의 다른 워크트리)의 화면. 예제 내용을 git 리포로 만든 임시 내용 리포와 그 옆의 워크트리로 허브 하나를 띄운다.
@@ -422,6 +422,89 @@ test('작업 공간 화면의 사이드바 링크와 명령 팔레트는 모두 
 	await page.keyboard.press('Enter');
 	await expect(page).toHaveURL(`${site.hub.url}/w/draft/scenes?scene=sample-card`);
 	await expect(workspaceName(page)).toHaveText('draft');
+});
+
+/** 페이지가 부른 fetch 가운데 응답이나 실패로 끝난 것의 주소 경로를, 부른 쪽이 그 결과를 받기 전에 창에 모은다. 페이지를 열기 전에 건다 */
+async function recordSettledFetches(page: Page): Promise<void> {
+	await page.addInitScript(() => {
+		const settled: string[] = [];
+		const original = window.fetch.bind(window);
+		Object.assign(window, {
+			__settled: settled,
+			fetch: (input: RequestInfo | URL, init?: RequestInit) => {
+				const path = new URL(input instanceof Request ? input.url : input, location.href).pathname;
+				return original(input, init).finally(() => settled.push(path));
+			}
+		});
+	});
+}
+
+/** 끝난 fetch 의 주소 경로 */
+const settledPaths = (page: Page): Promise<string[]> =>
+	page.evaluate(() => {
+		const settled: unknown = Reflect.get(window, '__settled');
+		return Array.isArray(settled) ? settled.map(String) : [];
+	});
+
+/** 주소의 응답을 붙잡아 두었다가, 놓아 줄 때 503 으로 답한다 */
+async function holdThenFail(page: Page, glob: string): Promise<() => void> {
+	let release = (): void => {};
+	const held = new Promise<void>((resolve) => {
+		release = resolve;
+	});
+	await page.route(glob, async (route) => {
+		await held;
+		await route.fulfill({ status: 503, contentType: 'text/plain; charset=utf-8', body: '읽지 못했습니다' });
+	});
+	return release;
+}
+
+test('작업 공간을 바꾸면 명령 팔레트에 앞 작업 공간의 덱이 남지 않고, 앞 작업 공간에서 늦게 실패한 받기는 알림을 띄우지 않는다', async ({ page }) => {
+	await page.setViewportSize(WIDE);
+	const decksUnreadable = page.locator('[data-sonner-toast]').filter({ hasText: '덱 목록을 읽지 못했습니다.' });
+	const draftOnly = (): Locator => palette(page).getByRole('option', { name: /palette-draft/ });
+	// draft 에만 있는 덱을 둔다
+	await putDeck(site.draft, 'palette-draft', deckJson({ id: 'palette-draft', title: '초안에만 있는 덱' }));
+	try {
+		await recordSettledFetches(page);
+		await open(page, `${site.hub.url}/w/draft/decks`);
+		await page.keyboard.press('Control+k');
+		await expect(palette(page)).toBeVisible();
+		await expect(draftOnly()).toBeVisible();
+		await page.keyboard.press('Escape');
+		await expect(palette(page)).toHaveCount(0);
+
+		// draft 에서 시작한 받기를 붙잡아 둔 채 팔레트를 닫고 other 로 옮긴다
+		const releaseDraft = await holdThenFail(page, '**/w/draft/decks.json');
+		const askedDraft = page.waitForRequest((request) => new URL(request.url()).pathname === '/w/draft/decks.json');
+		await page.keyboard.press('Control+k');
+		await askedDraft;
+		await page.keyboard.press('Escape');
+		await expect(palette(page)).toHaveCount(0);
+		const releaseOther = await holdThenFail(page, '**/w/other/decks.json');
+		await addLink(page, '/w/other/scenes');
+		await page.getByTestId('switch-workspace').click();
+		await expect(workspaceName(page)).toHaveText('other');
+
+		// 앞 작업 공간의 받기가 늦게 실패해도 알림을 띄우지 않는다
+		releaseDraft();
+		await expect.poll(() => settledPaths(page)).toContain('/w/draft/decks.json');
+		await expect(decksUnreadable).toHaveCount(0);
+
+		// other 의 받기가 늦는 동안 앞 작업 공간의 덱 줄이 없다
+		const askedOther = page.waitForRequest((request) => new URL(request.url()).pathname === '/w/other/decks.json');
+		await page.keyboard.press('Control+k');
+		await expect(palette(page)).toBeVisible();
+		await askedOther;
+		await expect(draftOnly()).toHaveCount(0);
+
+		// other 의 받기가 실패한 뒤에도 없다. 실패 알림은 이 작업 공간의 것이라 뜬다
+		releaseOther();
+		await expect(decksUnreadable).toHaveCount(1);
+		await expect(draftOnly()).toHaveCount(0);
+	} finally {
+		await rm(join(site.draft, 'decks', 'palette-draft'), { recursive: true, force: true });
+	}
 });
 
 // ---------- 머리줄의 작업 공간 메뉴 ----------
