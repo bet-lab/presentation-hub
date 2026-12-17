@@ -3,7 +3,7 @@ import { realpath, stat } from 'node:fs/promises';
 import { join } from 'node:path';
 import { error } from '@sveltejs/kit';
 import { chooseEviction } from './evict.decide.ts';
-import { EvictWorkspace, OpenedWorkspace, RoomLeft } from './evict.model.ts';
+import { EvictWorkspace, NoRoom, OpenedWorkspace, RoomLeft } from './evict.model.ts';
 import type { StartWorkspaceBuild, StopWorkspaceBuild } from './ports.ts';
 import { OpenableWorkspace } from './worktree.model.ts';
 import { OpenTurn, WatchLimit } from './evict.values.ts';
@@ -14,12 +14,15 @@ import { InvalidValue, WorkspaceName } from './workspace-name.values.ts';
 // 같은 이름의 열 수 있는 항목을 찾을 때만 그 경로를 준다. 연 작업 공간은 감시 빌드를 돌리고, 그 수는 한도까지다.
 // 한도에 찼으면 가장 오래 열지 않은 것(마지막으로 연 차례가 가장 이른 것)의 감시를 멈춘다. 차례는 open 마다 오르고
 // 벽시계는 읽지 않는다. open 은 한 번에 하나만 돌아, 동시에 온 요청이 같은 것을 두 번 밀어내거나 한도를 넘기지 않는다.
+// 멈추기가 던져 멈췄는지 모르는 감시도 자리를 차지한다. 새 감시를 시작하기 전에 그것을 다시 멈춰 보고, 그래도 자리가 없거나 여는
+// 이름의 앞 감시가 그런 것이면 새로 열지 않고 null 로 답한다. 그래서 시작했고 멈춤이 확인되지 않은 감시는 한도를 넘지 않는다.
 // 닫은 문은 더 열지 않는다. 닫기 전에 줄 서 있던 open 도 닫힌 뒤에는 감시를 시작하지 않고 null 로 답한다.
 
 export type WorkspaceGate = {
 	/**
 	 * 그 이름의 작업 공간을 열고(감시 빌드를 시작하거나 차례만 올리고) 이름과 실제 경로를 준다.
 	 * 이름의 꼴이 틀리거나, 목록에 열 수 있는 항목으로 없거나, 목록을 읽지 못했거나, 감시 빌드를 시작하지 못하거나, 문이 닫혔으면 null 이다.
+	 * 멈추지 못한 감시로 자리가 찼거나 그 이름의 앞 감시를 멈추지 못했으면(다시 멈춰 봐도) 다른 감시를 밀어내지 않고 null 이다.
 	 * 열려 있던 이름이 목록에서 사라졌거나, 목록을 읽은 뒤 그 폴더가 사라졌거나 링크로 바뀌었으면 그 감시를 멈춘다. 목록을 읽지 못했을
 	 * 때와, 목록을 읽은 뒤 그 폴더를 권한 등으로 다시 읽지 못했을 때는 어느 감시도 건드리지 않는다
 	 */
@@ -63,8 +66,11 @@ export function createWorkspaceGate(
 	const limit = WatchLimit.parse(o.limit);
 	if (limit instanceof InvalidValue) throw new Error(`감시 한도는 1 이상의 정수여야 한다: ${o.limit}`);
 	const held = new Map<string, Held>();
-	/** 표에서 뺐지만 stop 포트가 던져 멈췄는지 모르는 이름. 닫을 때 다시 멈춘다 */
-	const unstopped = new Set<string>();
+	/**
+	 * 표에서 뺐지만 stop 포트가 던져 멈췄는지 모르는 감시. 아직 돌 수 있으므로 한도의 자리를 차지한다.
+	 * 새 감시를 시작하기 전과 닫을 때 다시 멈춘다
+	 */
+	const unstopped = new Map<string, WorkspaceName>();
 	let turn = OpenTurn.NONE;
 	let closed = false;
 	/** open 과 close 를 한 줄로 세운다. 앞 일이 실패해도 다음 일은 돈다 */
@@ -75,19 +81,19 @@ export function createWorkspaceGate(
 		return next;
 	};
 
-	/** 감시를 멈춘다. stop 포트가 던지면 로그에 적고 그 이름을 기억해 이어 간다(여는 요청을 실패로 만들지 않는다) */
-	const stopNow = async (name: string): Promise<void> => {
+	/** 감시를 멈춘다. stop 포트가 던지면 로그에 적고 그 이름을 멈추지 못한 것으로 기억한다(던지지 않는다) */
+	const stopNow = async (name: WorkspaceName): Promise<void> => {
 		try {
-			await ports.stop({ name });
-			unstopped.delete(name);
+			await ports.stop({ name: name.text });
+			unstopped.delete(name.text);
 		} catch (cause) {
-			unstopped.add(name);
-			console.error(`작업 공간 ${name} 의 감시를 멈추지 못했다:`, cause);
+			unstopped.set(name.text, name);
+			console.error(`작업 공간 ${name.text} 의 감시를 멈추지 못했다:`, cause);
 		}
 	};
 
-	const release = async (name: string): Promise<void> => {
-		if (!held.delete(name)) return;
+	const release = async (name: WorkspaceName): Promise<void> => {
+		if (!held.delete(name.text)) return;
 		await stopNow(name);
 	};
 
@@ -104,7 +110,7 @@ export function createWorkspaceGate(
 		const path = entry?.path.text;
 		const look = path === undefined ? GONE : await lookAt(path);
 		if (path === undefined || look === GONE) {
-			await release(name.text);
+			await release(name);
 			return null;
 		}
 		// 다시 볼 때 읽지 못했으면 그 폴더가 있는지 모른다. 목록을 읽지 못했을 때와 같이 감시는 두고 이번 요청만 열지 못한 것으로 답한다
@@ -119,13 +125,25 @@ export function createWorkspaceGate(
 		}
 		// 같은 이름이 다른 폴더를 가리키게 됐다(워크트리를 지우고 같은 이름으로 다른 곳에, 또는 같은 경로에 다시 만들었다).
 		// 앞 감시를 멈추고 새로 연다. 새 감시의 첫 빌드가 끝나기 전에는 앞 워크트리의 세대를 주지 않는다
-		await release(name.text);
+		await release(name);
+		// 새 감시를 시작하기 전에 멈추지 못한 감시를 다시 멈춰 본다
+		for (const stuck of [...unstopped.values()]) await stopNow(stuck);
+		// 그 이름의 앞 감시가 아직 돌 수 있다. 같은 이름의 감시를 둘 돌리지 않는다
+		if (unstopped.has(name.text)) {
+			console.error(`작업 공간 ${name.text} 의 앞 감시를 멈추지 못해 새로 열지 않는다`);
+			return null;
+		}
 		for (;;) {
-			const eviction = chooseEviction({ opened: [...held.values()].map((h) => h.workspace), limit });
+			const eviction = chooseEviction({ opened: [...held.values()].map((h) => h.workspace), unstopped: [...unstopped.values()], limit });
 			if (eviction instanceof RoomLeft) break;
 			if (eviction instanceof EvictWorkspace) {
-				await release(eviction.name.text);
+				await release(eviction.name);
 				continue;
+			}
+			// 멈추지 못한 감시로 자리가 찼다. 연 것을 밀어내도 자리가 나지 않으므로 밀어내지 않는다
+			if (eviction instanceof NoRoom) {
+				console.error(`감시 한도 ${limit.count} 가 멈추지 못한 감시로 차서 작업 공간 ${name.text} 을 열지 않는다`);
+				return null;
 			}
 			const unreachable: never = eviction;
 			return unreachable;
@@ -138,8 +156,6 @@ export function createWorkspaceGate(
 			return null;
 		}
 		held.set(name.text, { workspace: new OpenedWorkspace(name, at), path, mark: look });
-		// 다시 시작했으니 그 이름의 감시는 이제 표에 있다
-		unstopped.delete(name.text);
 		return { name: name.text, path };
 	};
 
@@ -154,8 +170,8 @@ export function createWorkspaceGate(
 			// 닫음은 부른 때에 건다. 줄 서 있던 open 은 돌 때 이 표시를 보고 감시를 시작하지 않는다
 			closed = true;
 			return inTurn(async () => {
-				for (const name of [...held.keys()]) await release(name);
-				for (const name of [...unstopped]) await stopNow(name);
+				for (const { workspace } of [...held.values()]) await release(workspace.name);
+				for (const stuck of [...unstopped.values()]) await stopNow(stuck);
 			});
 		}
 	};

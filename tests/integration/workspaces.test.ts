@@ -66,7 +66,45 @@ function fakePorts(): {
 	};
 }
 
-function gate(root: string, ports: ReturnType<typeof fakePorts>, limit = 4): WorkspaceGate {
+/**
+ * 멈추기가 던질 수 있는 가짜 포트. failures 에 이름마다 남은 실패 횟수를 두면 그 이름의 stop 이 그만큼 던진다(감시는 그대로 돈다).
+ * 시작했고 아직 멈춤이 확인되지 않은 감시를 이름마다 세고, 그 합의 최댓값을 most 에 둔다. stop 이 되면 그 이름의 감시가 모두 멈춘다
+ */
+function flakyPorts(): {
+	calls: string[];
+	failures: Map<string, number>;
+	running(): number;
+	most: number;
+	start(o: { name: string; contentRoot: string }): Promise<{ ok: true }>;
+	stop(o: { name: string }): Promise<void>;
+} {
+	const live = new Map<string, number>();
+	const running = (): number => [...live.values()].reduce((sum, count) => sum + count, 0);
+	const made = {
+		calls: [] as string[],
+		failures: new Map<string, number>(),
+		running,
+		most: 0,
+		start: async ({ name }: { name: string }) => {
+			made.calls.push(`start ${name}`);
+			live.set(name, (live.get(name) ?? 0) + 1);
+			made.most = Math.max(made.most, running());
+			return { ok: true } as const;
+		},
+		stop: async ({ name }: { name: string }) => {
+			made.calls.push(`stop ${name}`);
+			const left = made.failures.get(name) ?? 0;
+			if (left > 0) {
+				made.failures.set(name, left - 1);
+				throw new Error(`${name} 의 감시를 멈추지 못했다`);
+			}
+			live.delete(name);
+		}
+	};
+	return made;
+}
+
+function gate(root: string, ports: Pick<ReturnType<typeof fakePorts>, 'start' | 'stop'>, limit = 4): WorkspaceGate {
 	const made = createWorkspaceGate({ contentRoot: root, limit }, ports);
 	cleanups.push(() => made.close());
 	return made;
@@ -629,38 +667,83 @@ describe('작업 공간을 여는 문', () => {
 		expect(ports.calls).toEqual([]);
 	});
 
-	it('감시를 멈추다 던지면 로그에 적고 여는 일을 이어 가며, 닫을 때 그 감시를 다시 멈춘다', async () => {
+	it('밀어내다 멈추지 못한 감시도 자리를 차지해, 자리가 없으면 새로 열지 않고 null 로 답하며 로그에 적는다', async () => {
 		const content = await repo();
 		for (const name of ['one', 'two']) await content.addWorktree(name, name);
-		const calls: string[] = [];
-		let failures = 1;
-		const opening = createWorkspaceGate(
-			{ contentRoot: content.root, limit: 1 },
-			{
-				start: async ({ name }) => {
-					calls.push(`start ${name}`);
-					return { ok: true };
-				},
-				stop: async ({ name }) => {
-					calls.push(`stop ${name}`);
-					if (failures > 0) {
-						failures -= 1;
-						throw new Error(`${name} 의 감시를 멈추지 못했다`);
-					}
-				}
-			}
-		);
-		cleanups.push(() => opening.close());
+		const ports = flakyPorts();
+		const opening = gate(content.root, ports, 1);
 		expect((await opening.open('one'))?.name).toBe('one');
+		ports.failures.set('one', 1);
 		const logged = await errorsDuring(async () => {
-			// 한도가 1 이라 one 을 밀어내다 던진다. two 는 그래도 연다
-			expect((await opening.open('two'))?.name).toBe('two');
+			// 한도가 1 이라 one 을 밀어내다 던진다. one 이 멈췄는지 모르므로 two 는 열지 않는다
+			expect(await opening.open('two')).toBeNull();
 		});
 		expect(logged).toContain('one 의 감시를 멈추지 못했다');
-		expect(calls).toEqual(['start one', 'stop one', 'start two']);
-		// 멈추지 못한 one 을 잊지 않고, 닫을 때 다시 멈춘다
+		expect(logged).toContain('two');
+		expect(ports.calls).toEqual(['start one', 'stop one']);
+		// 다음 요청은 시작하기 전에 one 을 다시 멈춰 보고, 멈추면 자리가 나 two 를 연다
+		expect((await opening.open('two'))?.name).toBe('two');
+		expect(ports.calls.slice(2)).toEqual(['stop one', 'start two']);
 		await opening.close();
-		expect(calls.slice(3).toSorted()).toEqual(['stop one', 'stop two']);
+		expect(ports.calls.slice(4)).toEqual(['stop two']);
+		expect(ports.running()).toBe(0);
+		expect(ports.most).toBe(1);
+	});
+
+	it('멈추지 못한 감시는 닫을 때 다시 멈춘다', async () => {
+		const content = await repo();
+		for (const name of ['one', 'two']) await content.addWorktree(name, name);
+		const ports = flakyPorts();
+		const opening = gate(content.root, ports, 1);
+		expect((await opening.open('one'))?.name).toBe('one');
+		ports.failures.set('one', 1);
+		await errorsDuring(async () => {
+			expect(await opening.open('two')).toBeNull();
+		});
+		await opening.close();
+		expect(ports.calls).toEqual(['start one', 'stop one', 'stop one']);
+		expect(ports.running()).toBe(0);
+	});
+
+	it('멈추지 못한 이름은 다시 멈추는 데 성공하기 전에는 그 이름을 다시 여는 요청에도 시작하지 않는다', async () => {
+		const content = await repo();
+		for (const name of ['one', 'two']) await content.addWorktree(name, name);
+		const ports = flakyPorts();
+		const opening = gate(content.root, ports, 1);
+		expect((await opening.open('one'))?.name).toBe('one');
+		ports.failures.set('one', 2);
+		await errorsDuring(async () => {
+			expect(await opening.open('two')).toBeNull();
+			// 다시 멈춰 보지만 또 던진다. one 이 아직 돌 수 있으므로 one 을 새로 시작하지 않는다
+			expect(await opening.open('one')).toBeNull();
+		});
+		expect(ports.calls).toEqual(['start one', 'stop one', 'stop one']);
+		expect(ports.most).toBe(1);
+		// 다시 멈추면 그때 새로 연다
+		expect((await opening.open('one'))?.name).toBe('one');
+		expect(ports.calls.slice(3)).toEqual(['stop one', 'start one']);
+		expect(ports.most).toBe(1);
+	});
+
+	it('멈추기가 거듭 던져도 시작했고 멈춤이 확인되지 않은 감시의 수는 한도를 넘지 않는다', async () => {
+		const content = await repo();
+		const names = ['one', 'two', 'three', 'four', 'five'];
+		for (const name of names) await content.addWorktree(name, name);
+		const ports = flakyPorts();
+		const opening = gate(content.root, ports, 2);
+		await errorsDuring(async () => {
+			for (let round = 0; round < 3; round += 1) {
+				for (const name of names) {
+					// 이름마다 한 번씩 멈추기가 던진다
+					if (round === 0) ports.failures.set(name, 1);
+					await opening.open(name);
+					expect(ports.running(), `${round} ${name}`).toBeLessThanOrEqual(2);
+				}
+			}
+		});
+		expect(ports.most).toBe(2);
+		await opening.close();
+		expect(ports.running()).toBe(0);
 	});
 
 	it('열려 있는 작업 공간은 목록 읽기 실패를 한 번 지나도 감시와 알림 구독이 살아 있다', async () => {

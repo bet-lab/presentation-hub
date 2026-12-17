@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { chooseEviction } from './evict.decide.ts';
-import { EvictWorkspace, OpenedWorkspace, RoomLeft } from './evict.model.ts';
+import { EvictWorkspace, NoRoom, OpenedWorkspace, RoomLeft } from './evict.model.ts';
 import { OpenTurn, WatchLimit } from './evict.values.ts';
 import { InvalidValue, WorkspaceName } from './workspace-name.values.ts';
 
@@ -17,10 +17,16 @@ const opened = (turns: Record<string, number>): OpenedWorkspace[] =>
 		return new OpenedWorkspace(parsed(WorkspaceName.parse(name)), turn);
 	});
 
-const chosen = (turns: Record<string, number>, limit: number): string | null => {
-	const eviction = chooseEviction({ opened: opened(turns), limit: parsed(WatchLimit.parse(limit)) });
+/** 고른 이름. 멈출 것이 없으면 null, 자리가 날 수 없으면 '자리 없음' 이다. unstopped 는 멈추지 못한 감시의 이름이다 */
+const chosen = (turns: Record<string, number>, limit: number, unstopped: string[] = []): string | null => {
+	const eviction = chooseEviction({
+		opened: opened(turns),
+		unstopped: unstopped.map((name) => parsed(WorkspaceName.parse(name))),
+		limit: parsed(WatchLimit.parse(limit))
+	});
 	if (eviction instanceof EvictWorkspace) return eviction.name.text;
 	if (eviction instanceof RoomLeft) return null;
+	if (eviction instanceof NoRoom) return '자리 없음';
 	const unreachable: never = eviction;
 	return unreachable;
 };
@@ -64,5 +70,17 @@ describe('밀어낼 작업 공간 고르기', () => {
 
 	it('한도보다 많이 열려 있어도 가장 이른 것부터 고른다', () => {
 		expect(chosen({ a: 3, b: 1, c: 2 }, 2)).toBe('b');
+	});
+
+	it('멈추지 못한 감시도 자리를 차지한다', () => {
+		expect(chosen({ a: 1 }, 2, ['x'])).toBe('a');
+		expect(chosen({ a: 1, b: 2 }, 4, ['x'])).toBeNull();
+		expect(chosen({ a: 1, b: 2 }, 3, ['x'])).toBe('a');
+	});
+
+	it('멈추지 못한 감시만으로 한도에 찼으면 연 것을 밀어내지 않고 자리가 없다', () => {
+		expect(chosen({ a: 1 }, 1, ['x'])).toBe('자리 없음');
+		expect(chosen({}, 1, ['x'])).toBe('자리 없음');
+		expect(chosen({ a: 1, b: 2 }, 2, ['x', 'y'])).toBe('자리 없음');
 	});
 });
