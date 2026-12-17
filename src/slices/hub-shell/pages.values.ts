@@ -1,6 +1,7 @@
 // 허브의 페이지 목록. 사이드바, 머리줄의 제목, 명령 팔레트, 단축키 표가 이 한 파일을 읽는다(허브 화면 계획 6.1절).
 // 화면이 있는 페이지만 올린다. 주소는 화면 파일이 경로 이름을 resolve() 에 넣어 짓고, 지금 페이지는 page.route.id 로 가린다.
-// 페이지의 아이콘은 화면 파일이 페이지 id 로 잇는다.
+// 페이지마다 경로 이름이 둘이다. 라이브 화면의 것과, 작업 공간(/w/<이름>/) 화면의 것이다. 작업 공간 화면에서는 틀 안의 링크가
+// 모두 그 작업 공간 안을 가리킨다. 페이지의 아이콘은 화면 파일이 페이지 id 로 잇는다.
 
 /** 페이지 id. 사이드바의 아이콘과 페이지별 단축키 표가 이 이름으로 잇는다 */
 export class PageId {
@@ -11,17 +12,41 @@ export class PageId {
 	static readonly SCENES = new PageId('scenes');
 }
 
-/** 페이지의 경로 이름(SvelteKit 의 route id). 화면 파일이 이것을 resolve() 에 넣어 링크를 짓는다 */
-export class PageRoute {
+/** 지금 경로 이름이 route 이거나 그 아래인지 */
+const under = (routeId: string, route: string): boolean => routeId === route || routeId.startsWith(`${route}/`);
+
+/** 라이브 화면의 경로 이름(SvelteKit 의 route id). 화면 파일이 이것을 resolve() 에 넣어 링크를 짓는다 */
+export class LiveRoute {
 	declare private readonly nominal: void;
 	private constructor(readonly id: '/(hub)/(live)/decks' | '/(hub)/(live)/scenes') {}
 
-	static readonly DECKS = new PageRoute('/(hub)/(live)/decks');
-	static readonly SCENES = new PageRoute('/(hub)/(live)/scenes');
+	static readonly DECKS = new LiveRoute('/(hub)/(live)/decks');
+	static readonly SCENES = new LiveRoute('/(hub)/(live)/scenes');
+}
 
-	/** 지금 경로 이름이 이 페이지이거나 그 아래인지. 경로 이름이 없으면(맞는 라우트가 없는 오류 화면) 아니다 */
+/** 작업 공간 화면의 경로 이름. 화면 파일이 이것과 작업 공간의 이름(매개변수 name)을 resolve() 에 넣어 링크를 짓는다 */
+export class WorkspaceRoute {
+	declare private readonly nominal: void;
+	private constructor(readonly id: '/(hub)/w/[name]/decks' | '/(hub)/w/[name]/scenes') {}
+
+	static readonly DECKS = new WorkspaceRoute('/(hub)/w/[name]/decks');
+	static readonly SCENES = new WorkspaceRoute('/(hub)/w/[name]/scenes');
+}
+
+/** 페이지의 경로 이름 둘. 라이브 화면의 것과 작업 공간 화면의 것이다 */
+export class PageRoute {
+	declare private readonly nominal: void;
+	private constructor(
+		readonly live: LiveRoute,
+		readonly workspace: WorkspaceRoute
+	) {}
+
+	static readonly DECKS = new PageRoute(LiveRoute.DECKS, WorkspaceRoute.DECKS);
+	static readonly SCENES = new PageRoute(LiveRoute.SCENES, WorkspaceRoute.SCENES);
+
+	/** 지금 경로 이름이 이 페이지(라이브나 작업 공간)이거나 그 아래인지. 경로 이름이 없으면(맞는 라우트가 없는 오류 화면) 아니다 */
 	holds(routeId: string | null): boolean {
-		return routeId === this.id || (routeId ?? '').startsWith(`${this.id}/`);
+		return routeId !== null && (under(routeId, this.live.id) || under(routeId, this.workspace.id));
 	}
 }
 

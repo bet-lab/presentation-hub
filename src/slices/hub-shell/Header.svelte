@@ -1,6 +1,7 @@
 <!--
 	머리줄. 사이드바 여닫기 단추와 지금 페이지의 제목을 한 줄에 두고, 오른쪽 끝에 틀의 테마 오류 단추를 둔다. 제목은 한 줄이고
-	자리가 모자라면 말줄임으로 자른다.
+	자리가 모자라면 말줄임으로 자른다. 작업 공간 화면에서는 제목 뒤 같은 줄에 나눔선과 작업 공간 이름을 둔다. 이름은 작은 흐린 글이고,
+	자리가 모자라면 제목보다 먼저 말줄임으로 자른다.
 	여닫기 단추의 이름은 사이드바의 상태를 따른다. 좁은 화면에서는 사이드바가 시트이므로 시트의 열림을 따른다.
 -->
 <script lang="ts">
@@ -9,13 +10,17 @@
 	import { Separator } from '$hub-ui/ui/separator/index.ts';
 	import * as SidebarPart from '$hub-ui/ui/sidebar/index.ts';
 	import type { ShellThemeErrorJson } from './shell-generation.wire.ts';
+	import type { ShellWorkspaceJson } from './shell-workspace.wire.ts';
 	import ThemeErrors from './ThemeErrors.svelte';
 
 	let {
 		title,
+		workspace,
 		themeErrors
 	}: {
 		title: string;
+		/** 작업 공간 화면이면 그 작업 공간, 라이브 화면이면 null 이다 */
+		workspace: ShellWorkspaceJson | null;
 		/** 지금 세대를 만들 때 테마 정적 검사에 걸린 것 */
 		themeErrors: readonly ShellThemeErrorJson[];
 	} = $props();
@@ -38,5 +43,9 @@
 	</Button>
 	<Separator orientation="vertical" class="my-auto h-4 self-auto!" />
 	<h1 class="min-w-0 truncate pl-1 text-base font-semibold" {title}>{title}</h1>
+	{#if workspace !== null}
+		<Separator orientation="vertical" class="my-auto h-4 self-auto!" />
+		<span class="min-w-0 flex-1 truncate text-sm text-muted-foreground" title={workspace.name} data-testid="workspace-name">{workspace.name}</span>
+	{/if}
 	<ThemeErrors errors={themeErrors} />
 </header>

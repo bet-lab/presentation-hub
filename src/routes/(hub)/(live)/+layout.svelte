@@ -6,6 +6,6 @@
 	let { data, children }: LayoutProps = $props();
 </script>
 
-<HubShell settings={data.settings} generation={data.generation}>
+<HubShell settings={data.settings} generation={data.generation} workspace={null}>
 	{@render children()}
 </HubShell>
