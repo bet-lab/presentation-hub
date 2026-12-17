@@ -3,13 +3,39 @@ import { readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { promisify } from 'node:util';
 import { isHttpError } from '@sveltejs/kit';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { compose, type HubApp } from '../../src/apps/hub-server/compose.ts';
+import type { WatchMode } from '../../src/slices/stage-build/index.server.ts';
 import { tempDir } from '../helpers/build.ts';
 import { contentRepo, type ContentRepo } from '../helpers/content-repo.ts';
 
 // 허브 조립(compose)이 라이브와 작업 공간을 함께 닫는지 본다. 실제 세대 풀과 실제 빌더(build/builder.js)로 돈다.
 // 내용 리포는 예제 내용을 리포 밖 임시 폴더에 복사해 git init 한 것이고, 워크트리는 그 옆에 둔다.
+
+// 감시(watchTree)를 감싸 건 감시마다 그 폴더와 닫혔는지를 적는다. mode 가 있으면 감시의 방식을 그것으로 바꾼다(이 기기와 다른
+// 방식의 길도 본다). 그 밖의 동작은 그대로다
+const watches = vi.hoisted(() => ({
+	mode: null as WatchMode | null,
+	made: [] as { dir: string; base: string; closed: boolean }[]
+}));
+vi.mock('../../src/slices/stage-build/tree-watch.server.ts', async (importOriginal) => {
+	const original = await importOriginal<typeof import('../../src/slices/stage-build/tree-watch.server.ts')>();
+	return {
+		...original,
+		watchTree: (...args: Parameters<typeof original.watchTree>) => {
+			const [dir, base, mode, ...rest] = args;
+			const handle = original.watchTree(dir, base, watches.mode ?? mode, ...rest);
+			const made = { dir, base, closed: false };
+			watches.made.push(made);
+			return {
+				close: () => {
+					handle.close();
+					made.closed = true;
+				}
+			};
+		}
+	};
+});
 
 const run = promisify(execFile);
 const cleanups: (() => Promise<void>)[] = [];
@@ -61,8 +87,8 @@ async function builderChildren(): Promise<number[]> {
 	});
 }
 
-/** 감시가 쥐는 자원(운영체제의 파일 감시와 훑어 견주는 감시의 타이머)의 수 */
-const watchResources = (): number => process.getActiveResourcesInfo().filter((kind) => kind === 'FSEventWrap' || kind === 'Timeout').length;
+/** 건 감시 가운데 아직 닫지 않은 것의 폴더와 뿌리 */
+const openWatches = (): { dir: string; base: string }[] => watches.made.filter((made) => !made.closed).map(({ dir, base }) => ({ dir, base }));
 
 const rejection = async (promise: Promise<unknown>): Promise<unknown> =>
 	promise.then(
@@ -85,23 +111,33 @@ describe('허브 조립의 작업 공간', () => {
 		expect((await hub.workspaceStage('draft')).generation?.scenes.length).toBeGreaterThan(0);
 	});
 
-	it('close 뒤에는 작업 공간을 열지 않고, 라이브와 작업 공간의 감시와 빌더가 남지 않는다', async () => {
-		const before = watchResources();
-		const { hub, draft } = await hubOn();
-		await hub.stage();
-		await hub.workspaceStage('draft');
-		expect(watchResources()).toBeGreaterThan(before);
+	it.each(['native', 'poll'] as const)('close 뒤에는 작업 공간을 열지 않고, 라이브와 작업 공간의 감시와 빌더가 남지 않는다(감시 방식 %s)', async (mode) => {
+		watches.mode = mode;
+		watches.made.length = 0;
+		try {
+			const { hub, content, draft } = await hubOn();
+			await hub.stage();
+			await hub.workspaceStage('draft');
+			// 라이브와 작업 공간이 저마다 내용 뿌리에 감시를 걸었다
+			expect(openWatches()).toEqual(
+				expect.arrayContaining([
+					{ dir: content.root, base: 'content' },
+					{ dir: draft, base: 'content' }
+				])
+			);
 
-		// 작업 공간이 빌드하는 동안 닫는다
-		const scene = join(draft, 'scenes', 'sample-card', 'Scene.svelte');
-		await writeFile(scene, `${await readFile(scene, 'utf8')}\n<!-- 닫기 전 고침 -->\n`);
-		await expect.poll(builderChildren, { timeout: 30_000 }).not.toEqual([]);
+			// 작업 공간이 빌드하는 동안 닫는다
+			const scene = join(draft, 'scenes', 'sample-card', 'Scene.svelte');
+			await writeFile(scene, `${await readFile(scene, 'utf8')}\n<!-- 닫기 전 고침 -->\n`);
+			await expect.poll(builderChildren, { timeout: 30_000 }).not.toEqual([]);
 
-		await hub.close();
-		expect(await builderChildren()).toEqual([]);
-		// 처음에 있던 다른 타이머가 그사이 끝났을 수 있어 처음보다 많지 않은지 본다
-		expect(watchResources()).toBeLessThanOrEqual(before);
-		expect(isHttpError(await rejection(hub.workspaceStage('draft')), 404)).toBe(true);
-		expect(hub.workspaceEvents('draft').status).toBe(204);
+			await hub.close();
+			expect(await builderChildren()).toEqual([]);
+			expect(openWatches()).toEqual([]);
+			expect(isHttpError(await rejection(hub.workspaceStage('draft')), 404)).toBe(true);
+			expect(hub.workspaceEvents('draft').status).toBe(204);
+		} finally {
+			watches.mode = null;
+		}
 	});
 });
