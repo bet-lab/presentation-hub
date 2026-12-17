@@ -7,6 +7,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { compose, type HubApp } from '../../src/apps/hub-server/compose.ts';
 import type { WatchMode } from '../../src/slices/stage-build/index.server.ts';
 import { tempDir } from '../helpers/build.ts';
+import { cleanAll } from '../helpers/clean-all.ts';
 import { contentRepo, type ContentRepo } from '../helpers/content-repo.ts';
 
 // 허브 조립(compose)이 라이브와 작업 공간을 함께 닫는지 본다. 실제 세대 풀과 실제 빌더(build/builder.js)로 돈다.
@@ -39,9 +40,7 @@ vi.mock('../../src/slices/stage-build/tree-watch.server.ts', async (importOrigin
 
 const run = promisify(execFile);
 const cleanups: (() => Promise<void>)[] = [];
-afterEach(async () => {
-	for (const cleanup of cleanups.splice(0).toReversed()) await cleanup();
-});
+afterEach(() => cleanAll(cleanups.splice(0).toReversed()));
 
 async function hubOn(): Promise<{ hub: HubApp; content: ContentRepo; draft: string }> {
 	const content = await contentRepo();

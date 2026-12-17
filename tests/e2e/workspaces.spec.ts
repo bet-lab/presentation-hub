@@ -3,6 +3,7 @@ import { readFile, rm, writeFile } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { expect, test, type Browser, type BrowserContext, type Locator, type Page } from '@playwright/test';
+import { cleanAll } from '../helpers/clean-all.ts';
 import { contentRepo, type ContentRepo } from '../helpers/content-repo.ts';
 import { deckJson, putDeck } from '../helpers/decks.ts';
 import { startHub, type Hub } from '../helpers/hub.ts';
@@ -166,10 +167,7 @@ test.beforeAll(async () => {
 	}
 });
 
-test.afterAll(async () => {
-	await site?.hub.close();
-	await site?.repo.cleanup();
-});
+test.afterAll(() => cleanAll([async () => site?.hub.close(), async () => site?.repo.cleanup()]));
 
 test('/w/<이름>/scenes/ 가 열리고 머리줄에 작업 공간 이름이 있다', async ({ page }) => {
 	await page.setViewportSize(WIDE);
@@ -745,13 +743,7 @@ test.describe('감시 한도 1', () => {
 		}
 	});
 
-	test.afterAll(async () => {
-		try {
-			await pair?.hub.close();
-		} finally {
-			await pair?.repo.cleanup();
-		}
-	});
+	test.afterAll(() => cleanAll([async () => pair?.hub.close(), async () => pair?.repo.cleanup()]));
 
 	/** 그 탭의 path 알림 구독이 닫힐 때까지 기다린다(서버가 다시 붙는 요청을 204 로 받아 주지 않았다) */
 	const closedEvents = (page: Page, path: string): Promise<void> =>
@@ -848,10 +840,7 @@ test.describe('감시 한도', () => {
 		}
 	});
 
-	test.afterAll(async () => {
-		await crowd?.hub.close();
-		await crowd?.repo.cleanup();
-	});
+	test.afterAll(() => cleanAll([async () => crowd?.hub.close(), async () => crowd?.repo.cleanup()]));
 
 	/**
 	 * 제 브라우저 문맥에 탭 하나를 열고 그 작업 공간의 화면을 띄운다. 알림 구독이 열릴 때까지 기다린다. prepare 는 화면을 띄우기 전에

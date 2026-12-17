@@ -13,6 +13,7 @@ import {
 	type WorkspaceGate
 } from '../../src/slices/workspaces/index.server.ts';
 import { BUILDER, HUB, tempDir } from '../helpers/build.ts';
+import { cleanAll } from '../helpers/clean-all.ts';
 import { contentRepo, type ContentRepo } from '../helpers/content-repo.ts';
 
 // 작업 공간의 목록과 여는 문. 내용 리포는 예제 내용을 리포 밖 임시 폴더에 복사해 git init 한 것이고, 워크트리는 그 옆에 둔다.
@@ -37,9 +38,7 @@ vi.mock('../../src/slices/workspaces/worktrees.server.ts', async (importOriginal
 
 const run = promisify(execFile);
 const cleanups: (() => Promise<void>)[] = [];
-afterEach(async () => {
-	for (const cleanup of cleanups.splice(0).toReversed()) await cleanup();
-});
+afterEach(() => cleanAll(cleanups.splice(0).toReversed()));
 
 async function repo(): Promise<ContentRepo> {
 	const made = await contentRepo();
