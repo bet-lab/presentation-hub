@@ -6,15 +6,27 @@ import { BUILDER, copyExampleContent, HUB, tempDir } from '../helpers/build.ts';
 // 작업 공간마다 감시 빌드를 돌리는 풀. 실제 빌더(build/builder.js)로 돈다. 내용은 리포 밖 복사본이고 세대 캐시도 새 임시 폴더다.
 // 이름들이 같은 내용 폴더를 가리키고 캐시를 함께 쓰므로, 첫 빌드 뒤로는 캐시의 세대를 그대로 쓴다.
 
-// 풀이 작업 공간마다 감시 빌드를 몇 번 만드는지 센다. 동작은 그대로다
-const made = vi.hoisted(() => ({ count: 0 }));
+// 풀이 작업 공간마다 감시 빌드를 몇 번 만드는지와 닫기가 감시에 닿은 횟수를 센다. failClose 가 0 보다 크면 그만큼 닫기가
+// 감시에 닿지 않고 던진다(감시는 그대로 돈다). 그 밖의 동작은 그대로다
+const made = vi.hoisted(() => ({ count: 0, closed: 0, failClose: 0 }));
 vi.mock('../../src/slices/stage-build/watch.server.ts', async (importOriginal) => {
 	const original = await importOriginal<typeof import('../../src/slices/stage-build/watch.server.ts')>();
 	return {
 		...original,
 		createGenerations: (...args: Parameters<typeof original.createGenerations>) => {
 			made.count += 1;
-			return original.createGenerations(...args);
+			const generations = original.createGenerations(...args);
+			return {
+				...generations,
+				close: async () => {
+					if (made.failClose > 0) {
+						made.failClose -= 1;
+						throw new Error('감시를 닫지 못했다');
+					}
+					made.closed += 1;
+					await generations.close();
+				}
+			};
 		}
 	};
 });
@@ -147,5 +159,53 @@ describe('createGenerationPool', () => {
 		// 감시와 세대는 남아 있다
 		expect((await pool.current({ name: 'gamma' })).generation).not.toBeNull();
 		expect((await pool.current({ name: 'delta' })).generation).not.toBeNull();
+	});
+
+	it('닫기에 실패한 감시를 잊지 않고, 그 이름을 다시 stop 하면 다시 닫는다', async () => {
+		await pool.start({ name: 'eta', contentRoot: content.root });
+		await pool.current({ name: 'eta' });
+		const closed = made.closed;
+		made.failClose = 1;
+		const thrown = await pool.stop({ name: 'eta' }).then(
+			() => null,
+			(error: unknown) => error
+		);
+		expect(String(thrown)).toContain('감시를 닫지 못했다');
+		expect(made.closed).toBe(closed);
+		// 멈추는 중인 이름은 시작하지 않은 이름으로 본다
+		expect(pool.events({ name: 'eta' }).status).toBe(204);
+		expect(isHttpError(await pool.current({ name: 'eta' }).then(() => null, (error: unknown) => error), 503)).toBe(true);
+
+		await pool.stop({ name: 'eta' });
+		expect(made.closed).toBe(closed + 1);
+		// 닫은 것은 다시 닫지 않는다
+		await pool.stop({ name: 'eta' });
+		expect(made.closed).toBe(closed + 1);
+	});
+
+	it('닫기에 실패한 감시를 둔 채 같은 이름을 다시 시작하면 새로 시작하고, 다음 stop 이 둘 다 닫는다', async () => {
+		await pool.start({ name: 'theta', contentRoot: content.root });
+		await pool.current({ name: 'theta' });
+		made.failClose = 1;
+		await pool.stop({ name: 'theta' }).catch(() => undefined);
+		const before = made.count;
+		expect(await pool.start({ name: 'theta', contentRoot: content.root })).toEqual({ ok: true });
+		expect(made.count).toBe(before + 1);
+		expect(pool.events({ name: 'theta' }).status).toBe(200);
+
+		const closed = made.closed;
+		await pool.stop({ name: 'theta' });
+		expect(made.closed).toBe(closed + 2);
+	});
+
+	it('닫기에 실패한 감시는 풀의 close 가 다시 닫는다', async () => {
+		const own = createGenerationPool({ settings: { hubRoot: HUB, cacheDir: cache.dir }, builderJs: BUILDER });
+		await own.start({ name: 'iota', contentRoot: content.root });
+		await own.current({ name: 'iota' });
+		made.failClose = 1;
+		await own.stop({ name: 'iota' }).catch(() => undefined);
+		const closed = made.closed;
+		await own.close();
+		expect(made.closed).toBe(closed + 1);
 	});
 });

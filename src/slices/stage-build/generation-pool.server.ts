@@ -11,7 +11,10 @@ import { createGenerations, type Generations } from './watch.server.ts';
 export type GenerationPool = {
 	/** 그 이름의 감시 빌드를 시작한다. 이미 시작한 이름이면 바로 ok 다. 의존성 설치는 첫 빌드가 한다 */
 	start(o: { name: string; contentRoot: string }): Promise<{ ok: true } | { ok: false; message: string }>;
-	/** 그 이름의 알림 스트림을 닫고 감시와 도는 빌드를 멈춘다. 시작하지 않은 이름이면 아무것도 하지 않는다 */
+	/**
+	 * 그 이름의 알림 스트림을 닫고 감시와 도는 빌드를 멈춘다. 시작하지 않은 이름이면 아무것도 하지 않는다.
+	 * 감시를 닫다 던지면 그 감시를 기억하고 던진다. 그 이름의 다음 stop 과 풀의 close 가 다시 닫는다
+	 */
 	stop(o: { name: string }): Promise<void>;
 	/**
 	 * 그 이름의 첫 빌드를 기다린 뒤 마지막으로 성공한 세대와 마지막 빌드 시도의 결과를 준다.
@@ -26,7 +29,7 @@ export type GenerationPool = {
 	events(o: { name: string }): Response;
 	/** 모든 작업 공간의 알림 스트림을 닫는다. 감시는 그대로 둔다. 서버가 끝나기 시작할 때 부른다 */
 	closeStreams(): void;
-	/** 모든 작업 공간을 멈추고 풀을 닫는다. 닫은 뒤의 start 는 시작하지 않고 ok: false 다 */
+	/** 모든 작업 공간을 멈추고(앞서 닫기에 실패한 감시도 다시 닫는다) 풀을 닫는다. 닫은 뒤의 start 는 시작하지 않고 ok: false 다 */
 	close(): Promise<void>;
 };
 
@@ -40,15 +43,26 @@ const CLOSED = '허브가 끝나는 중이라 작업 공간의 감시를 시작�
 
 export function createGenerationPool(o: { settings: { hubRoot: string; cacheDir: string }; builderJs: string }): GenerationPool {
 	const running = new Map<string, Running>();
+	/** 닫기가 던진 감시. 이름의 표에서는 빠졌지만 감시가 남아 있을 수 있어, 그 이름의 다음 stop 과 풀의 close 가 다시 닫는다 */
+	const unclosed = new Map<string, Generations[]>();
 	let closed = false;
 
 	const stop = async (name: string): Promise<void> => {
 		const workspace = running.get(name);
-		if (workspace === undefined) return;
-		// 표에서 먼저 뺀다. 멈추는 동안 온 요청은 시작하지 않은 이름으로 본다
-		running.delete(name);
-		workspace.notifier.close();
-		await workspace.generations.close();
+		const closing = unclosed.get(name) ?? [];
+		unclosed.delete(name);
+		if (workspace !== undefined) {
+			// 표에서 먼저 뺀다. 멈추는 동안 온 요청은 시작하지 않은 이름으로 본다(start 는 새로 시작한다)
+			running.delete(name);
+			workspace.notifier.close();
+			closing.push(workspace.generations);
+		}
+		const results = await Promise.allSettled(closing.map((generations) => generations.close()));
+		const failed = closing.filter((_, i) => results[i]?.status === 'rejected');
+		const reason = results.find((result): result is PromiseRejectedResult => result.status === 'rejected')?.reason;
+		if (failed.length === 0) return;
+		unclosed.set(name, [...(unclosed.get(name) ?? []), ...failed]);
+		throw reason;
 	};
 
 	return {
@@ -88,7 +102,9 @@ export function createGenerationPool(o: { settings: { hubRoot: string; cacheDir:
 		},
 		close: async () => {
 			closed = true;
-			await Promise.all([...running.keys()].map((name) => stop(name)));
+			// 도는 감시와, 앞서 닫기에 실패한 감시를 함께 닫는다
+			const names = new Set([...running.keys(), ...unclosed.keys()]);
+			await Promise.all([...names].map((name) => stop(name)));
 		}
 	};
 }
