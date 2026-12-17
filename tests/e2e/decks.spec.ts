@@ -1059,10 +1059,13 @@ test.describe('새 세대', () => {
 		await expect(list).not.toHaveAttribute('data-generation', first, { timeout: WAIT });
 		await expect(filter(page)).toHaveValue('d');
 		await expect(card(page, 'demo')).toBeVisible();
-		// 밀려난 이동들의 페이지 데이터를 놓아 주고 브라우저가 그 응답을 끝까지 받기를 기다린다. 다 받은 뒤에도 덱 화면이다
-		const late = stuck.map(async ({ request }) => (await request.response())?.finished());
+		// 밀려난 이동들의 페이지 데이터를 놓아 주고 브라우저가 그 응답(200)을 끝까지 받기를 기다린다. 다 받은 뒤에도 덱 화면이다
+		const late = stuck.map(async ({ request }) => {
+			const response = await request.response();
+			return { url: request.url(), status: response?.status(), failure: await response?.finished() };
+		});
 		for (const { release } of stuck) release();
-		expect(await Promise.all(late)).toEqual(stuck.map(() => null));
+		expect(await Promise.all(late)).toEqual(stuck.map(({ request }) => ({ url: request.url(), status: 200, failure: null })));
 		await expect(page).toHaveURL(/\/decks\?q=d$/);
 		await expect(page.getByRole('heading', { level: 1 })).toHaveText('덱');
 	});

@@ -638,10 +638,13 @@ test.describe('장면을 고친 사본', () => {
 		await expect(page.frameLocator('[data-testid="scene-player"]').locator('h2')).toHaveText('에너지와 공간 가는 동안 고친 뒤', { timeout: WAIT });
 		await expect(list).not.toHaveAttribute('data-generation', first);
 		await expect(page.getByTestId('scene-player')).toHaveAttribute('data-mounted', 'sample-card');
-		// 밀려난 이동들의 페이지 데이터를 놓아 주고 브라우저가 그 응답을 끝까지 받기를 기다린다. 다 받은 뒤에도 장면 화면이다
-		const late = stuck.map(async ({ request }) => (await request.response())?.finished());
+		// 밀려난 이동들의 페이지 데이터를 놓아 주고 브라우저가 그 응답(200)을 끝까지 받기를 기다린다. 다 받은 뒤에도 장면 화면이다
+		const late = stuck.map(async ({ request }) => {
+			const response = await request.response();
+			return { url: request.url(), status: response?.status(), failure: await response?.finished() };
+		});
 		for (const { release } of stuck) release();
-		expect(await Promise.all(late)).toEqual(stuck.map(() => null));
+		expect(await Promise.all(late)).toEqual(stuck.map(({ request }) => ({ url: request.url(), status: 200, failure: null })));
 		await expect(page).toHaveURL(/\/scenes\?scene=sample-card$/);
 		await expect(page.getByRole('heading', { level: 1 })).toHaveText('장면');
 	});
