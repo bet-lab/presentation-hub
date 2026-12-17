@@ -1,0 +1,48 @@
+import { describe, expect, it } from 'vitest';
+import { chooseEviction } from './evict.decide.ts';
+import { EvictWorkspace, OpenedWorkspace, RoomLeft } from './evict.model.ts';
+import { InvalidValue, OpenTurn, WatchLimit, WorkspaceName } from './workspace-name.values.ts';
+
+const parsed = <T>(value: T | InvalidValue): T => {
+	if (value instanceof InvalidValue) throw new Error('값을 읽지 못했다');
+	return value;
+};
+
+/** 이름마다 연 차례. 차례는 1 부터다 */
+const opened = (turns: Record<string, number>): OpenedWorkspace[] =>
+	Object.entries(turns).map(([name, count]) => {
+		let turn = OpenTurn.NONE;
+		for (let i = 0; i < count; i += 1) turn = turn.next();
+		return new OpenedWorkspace(parsed(WorkspaceName.parse(name)), turn);
+	});
+
+const chosen = (turns: Record<string, number>, limit: number): string | null => {
+	const eviction = chooseEviction({ opened: opened(turns), limit: parsed(WatchLimit.parse(limit)) });
+	if (eviction instanceof EvictWorkspace) return eviction.name.text;
+	if (eviction instanceof RoomLeft) return null;
+	const unreachable: never = eviction;
+	return unreachable;
+};
+
+describe('밀어낼 작업 공간 고르기', () => {
+	it('연 수가 한도보다 적으면 멈출 것이 없다', () => {
+		expect(chosen({}, 1)).toBeNull();
+		expect(chosen({ a: 1, b: 2, c: 3 }, 4)).toBeNull();
+	});
+
+	it('한도에 찼으면 마지막으로 연 차례가 가장 이른 것을 고른다', () => {
+		expect(chosen({ a: 1, b: 2, c: 3, d: 4 }, 4)).toBe('a');
+		// 다시 연 것은 차례가 오른다
+		expect(chosen({ a: 5, b: 2, c: 3, d: 4 }, 4)).toBe('b');
+		// 고르는 것은 넣은 차례가 아니라 여는 차례다
+		expect(chosen({ d: 4, c: 3, b: 2, a: 6 }, 4)).toBe('b');
+	});
+
+	it('한도가 1 이면 열려 있는 하나를 고른다', () => {
+		expect(chosen({ only: 9 }, 1)).toBe('only');
+	});
+
+	it('한도보다 많이 열려 있어도 가장 이른 것부터 고른다', () => {
+		expect(chosen({ a: 3, b: 1, c: 2 }, 2)).toBe('b');
+	});
+});
