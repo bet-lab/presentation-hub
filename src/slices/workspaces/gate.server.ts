@@ -17,8 +17,8 @@ import { InvalidValue, WorkspaceName } from './workspace-name.values.ts';
 export type WorkspaceGate = {
 	/**
 	 * 그 이름의 작업 공간을 열고(감시 빌드를 시작하거나 차례만 올리고) 이름과 실제 경로를 준다.
-	 * 이름의 꼴이 틀리거나, 목록에 열 수 있는 항목으로 없거나, 감시 빌드를 시작하지 못하거나, 문이 닫혔으면 null 이다.
-	 * 열려 있던 이름이 목록에서 사라졌으면 그 감시를 멈춘다
+	 * 이름의 꼴이 틀리거나, 목록에 열 수 있는 항목으로 없거나, 목록을 읽지 못했거나, 감시 빌드를 시작하지 못하거나, 문이 닫혔으면 null 이다.
+	 * 열려 있던 이름이 목록에서 사라졌으면 그 감시를 멈춘다. 목록을 읽지 못했을 때는 어느 감시도 건드리지 않는다
 	 */
 	open(name: string): Promise<{ name: string; path: string } | null>;
 	/** 문을 닫고 연 작업 공간의 감시를 모두 멈춘다. 멈추지 못했던 감시도 다시 멈춘다 */
@@ -74,11 +74,14 @@ export function createWorkspaceGate(
 	const openNow = async (raw: string, at: OpenTurn): Promise<{ name: string; path: string } | null> => {
 		const name = WorkspaceName.parse(raw);
 		if (closed || name instanceof InvalidValue) return null;
-		const entry = (await listWorktrees(o.contentRoot)).find(
+		const listed = await listWorktrees(o.contentRoot);
+		if (closed) return null;
+		// 목록을 읽지 못했으면 그 이름이 있는지 모른다. 열려 있던 감시는 그대로 두고 이번 요청만 열지 못한 것으로 답한다
+		if (listed === null) return null;
+		const entry = listed.find(
 			(candidate): candidate is OpenableWorkspace => candidate instanceof OpenableWorkspace && candidate.name.equals(name)
 		);
 		const path = entry?.path.text;
-		if (closed) return null;
 		if (path === undefined || !(await stillAt(path))) {
 			await release(name.text);
 			return null;

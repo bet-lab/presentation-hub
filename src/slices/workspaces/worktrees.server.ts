@@ -19,7 +19,8 @@ import { BranchName, FolderName, InvalidValue, WorktreePath } from './workspace-
 
 // 내용 리포의 워크트리를 git 에게 묻는다. 등록 절차가 없어 에이전트가 직접 만든 워크트리도 나온다.
 // 내용 폴더가 그 리포 워크트리의 맨 위일 때만 목록을 낸다. 하위 폴더이면(허브 리포 안의 예제 내용처럼) 다른 워크트리의
-// 같은 자리가 내용 폴더라는 보장이 없으므로 빈 목록이다. git 리포가 아니어도 빈 목록이다.
+// 같은 자리가 내용 폴더라는 보장이 없으므로 빈 목록이다. git 리포가 아니어도 빈 목록이다. git 을 띄우지 못했거나 목록을 읽다
+// 실패하면 목록을 읽지 못한 것(null)이다. 워크트리가 없는 것과 가르기 위해서다.
 
 /** 작업 공간 목록. path 는 기기의 경로라 서버 안에서만 쓴다. 차례는 이름 순이다 */
 export type WorkspaceListJson = { workspaces: { name: string; path: string; branch: string | null; openable: boolean }[] };
@@ -42,16 +43,23 @@ const realOrNull = async (path: string): Promise<string | null> => {
 	}
 };
 
-/** 내용 폴더의 실제 경로. 그 폴더가 git 워크트리의 맨 위가 아니면 null 이다 */
+/**
+ * git 이 돌아 0 이 아닌 코드로 끝났다(리포가 아니거나 .git 안이다). git 을 띄우지 못한 것(코드가 ENOENT 같은 글)이나 신호로
+ * 끝난 것(코드가 없다)과는 오류 글을 읽지 않고 코드의 꼴로 가른다
+ */
+const exitedWithCode = (cause: unknown): boolean => cause instanceof Error && 'code' in cause && typeof cause.code === 'number';
+
+/** 내용 폴더의 실제 경로. 그 폴더가 git 워크트리의 맨 위가 아니면 null 이다. git 을 띄우지 못했으면 던진다 */
 const topLevel = async (contentRoot: string): Promise<string | null> => {
 	const root = await realOrNull(contentRoot);
 	if (root === null) return null;
 	let shown: string;
 	try {
 		shown = await git(root, 'rev-parse', '--show-toplevel');
-	} catch {
-		// git 리포가 아니거나(.git 안이거나) git 을 부르지 못했다
-		return null;
+	} catch (cause) {
+		// git 리포가 아니다(.git 안이다). 띄우지 못한 것은 목록을 읽지 못한 것이다
+		if (exitedWithCode(cause)) return null;
+		throw cause;
 	}
 	const top = await realOrNull(shown.replace(/\n$/, ''));
 	return top === root ? root : null;
@@ -101,18 +109,19 @@ const listedOf = async (block: Block, live: string): Promise<ListedWorktree | nu
 
 /**
  * 내용 리포의 워크트리를 목록의 항목으로 가른다. 라이브(내용 폴더 자신)와 작업 트리가 없는 것(bare)은 뺀다.
- * 폴더가 있는 워크트리의 경로는 실제 경로다. 차례는 이름 순이다
+ * 폴더가 있는 워크트리의 경로는 실제 경로다. 차례는 이름 순이다.
+ * 목록을 읽지 못했으면(git 을 띄우지 못했거나 worktree list 가 실패했다) 로그에 적고 null 이다. 워크트리가 없는 것(빈 목록)과 다르다
  */
-export async function listWorktrees(contentRoot: string): Promise<WorktreeEntry[]> {
-	const live = await topLevel(contentRoot);
-	if (live === null) return [];
+export async function listWorktrees(contentRoot: string): Promise<WorktreeEntry[] | null> {
+	let live: string | null;
 	let output: string;
 	try {
+		live = await topLevel(contentRoot);
+		if (live === null) return [];
 		output = await git(live, 'worktree', 'list', '--porcelain', '-z');
 	} catch (cause) {
-		// 목록을 읽지 못하면 작업 공간이 없는 것으로 답한다. 주소는 500 이 아니라 404 가 된다
 		console.error('내용 리포의 워크트리 목록을 읽지 못했다:', cause);
-		return [];
+		return null;
 	}
 	const listed: ListedWorktree[] = [];
 	for (const block of blocksOf(output)) {
@@ -143,7 +152,11 @@ const entryJson = (entry: WorktreeEntry): WorkspaceListJson['workspaces'][number
 	return unreachable;
 };
 
-/** 내용 리포의 작업 공간 목록. 라이브는 빠진다. 이름은 폴더 이름이고, 열 수 없는 것도 openable: false 로 싣는다 */
-export async function listWorkspaces(contentRoot: string): Promise<WorkspaceListJson> {
-	return { workspaces: (await listWorktrees(contentRoot)).map(entryJson) };
+/**
+ * 내용 리포의 작업 공간 목록. 라이브는 빠진다. 이름은 폴더 이름이고, 열 수 없는 것도 openable: false 로 싣는다.
+ * 목록을 읽지 못했으면 null 이다
+ */
+export async function listWorkspaces(contentRoot: string): Promise<WorkspaceListJson | null> {
+	const entries = await listWorktrees(contentRoot);
+	return entries === null ? null : { workspaces: entries.map(entryJson) };
 }
