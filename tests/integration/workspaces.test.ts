@@ -144,8 +144,15 @@ function sseReader(response: Response): { until(found: (text: string) => boolean
 	};
 }
 
-/** 받은 글에 든 빌드 알림의 수 */
-const builds = (text: string): number => text.split('event: build\n').length - 1;
+/** 받은 글에 든 빌드 알림 가운데 성공한 것의 세대 id. 받은 차례대로다 */
+const builtGenerations = (text: string): string[] =>
+	text.split('\n\n').flatMap((frame) => {
+		const data = /^event: build\ndata: (.*)$/m.exec(frame)?.[1];
+		if (data === undefined) return [];
+		const event: unknown = JSON.parse(data);
+		const generation: unknown = Reflect.get(Object(event), 'generation');
+		return Reflect.get(Object(event), 'ok') === true && typeof generation === 'string' ? [generation] : [];
+	});
 
 /** PATH 를 빈 폴더 하나로 두고 work 를 돌린다. git 을 띄우지 못한다 */
 async function withoutGit(work: () => Promise<void>): Promise<void> {
@@ -514,11 +521,16 @@ describe('작업 공간을 여는 문', () => {
 		cleanups.push(() => opening.close());
 
 		expect(await opening.open('draft')).toEqual({ name: 'draft', path: draft });
+		// 구독하기 전에 첫 빌드가 끝나 성공한 세대를 받아 둔다
+		const first = await pool.current({ name: 'draft' });
+		expect(first.lastBuild?.ok, JSON.stringify(first.lastBuild)).toBe(true);
+		const firstId = first.generation?.manifest.id;
+		expect(firstId).toMatch(/^[0-9a-f]{16}$/);
 		const events = pool.events({ name: 'draft' });
 		expect(events.status).toBe(200);
 		const stream = sseReader(events);
-		// 인사로 지금 세대의 빌드 알림이 온다
-		await stream.until((text) => builds(text) === 1);
+		// 인사로 그 세대의 빌드 알림이 온다
+		await stream.until((text) => builtGenerations(text).includes(firstId ?? ''));
 
 		await withFailingWorktreeList(async () => {
 			await errorsDuring(async () => {
@@ -528,10 +540,10 @@ describe('작업 공간을 여는 문', () => {
 		expect(stopped).toEqual([]);
 		expect(pool.events({ name: 'draft' }).status).toBe(200);
 
-		// 감시가 살아 있어 장면을 고치면 다시 빌드하고, 앞서 붙은 구독이 그 알림을 받는다
+		// 감시가 살아 있어 장면을 고치면 다시 빌드하고, 앞서 붙은 구독이 처음과 다른 세대의 성공 알림을 받는다
 		const scene = join(draft, 'scenes', 'sample-card', 'Scene.svelte');
 		await writeFile(scene, (await readFile(scene, 'utf8')).replace('<h2>{title}</h2>', '<h2>고친 뒤: {title}</h2>'));
-		await stream.until((text) => builds(text) === 2);
+		await stream.until((text) => builtGenerations(text).some((id) => id !== firstId));
 		// git 이 돌아오면 그 감시 그대로 연다
 		expect(await opening.open('draft')).toEqual({ name: 'draft', path: draft });
 		expect(stopped).toEqual([]);
