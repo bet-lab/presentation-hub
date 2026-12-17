@@ -75,14 +75,14 @@ async function errorsDuring(work: () => Promise<void>): Promise<string> {
 }
 
 /**
- * PATH 의 맨 앞에 git 을 감싼 스크립트를 두고 work 를 돌린다. 감싼 git 은 worktree 를 부르면 실패하고, 그 밖은 진짜 git 에 넘긴다
+ * PATH 의 맨 앞에 git 을 감싼 스크립트를 두고 work 를 돌린다. 감싼 git 은 인자에 word 가 있으면 code 로 끝나고, 그 밖은 진짜 git 에 넘긴다
  */
-async function withFailingWorktreeList(work: () => Promise<void>): Promise<void> {
+async function withFailingGit(word: string, code: number, work: () => Promise<void>): Promise<void> {
 	const real = (await run('sh', ['-c', 'command -v git'])).stdout.trim();
 	const bin = await tempDir('ph-fake-git-');
 	cleanups.push(bin.cleanup);
 	const script = join(bin.dir, 'git');
-	await writeFile(script, `#!/bin/sh\nfor a in "$@"; do\n\tif [ "$a" = worktree ]; then echo "worktree 를 읽지 못했다" >&2; exit 1; fi\ndone\nexec '${real}' "$@"\n`);
+	await writeFile(script, `#!/bin/sh\nfor a in "$@"; do\n\tif [ "$a" = ${word} ]; then echo "${word} 를 읽지 못했다" >&2; exit ${code}; fi\ndone\nexec '${real}' "$@"\n`);
 	await chmod(script, 0o755);
 	const path = process.env.PATH;
 	process.env.PATH = `${bin.dir}:${path ?? ''}`;
@@ -91,6 +91,35 @@ async function withFailingWorktreeList(work: () => Promise<void>): Promise<void>
 	} finally {
 		process.env.PATH = path;
 	}
+}
+
+/** git worktree list 가 실패하는 동안 work 를 돌린다 */
+const withFailingWorktreeList = (work: () => Promise<void>): Promise<void> => withFailingGit('worktree', 1, work);
+
+/** 폴더의 권한을 잠시 0 으로 두고 work 를 돌린다. 그 아래 경로는 실제 경로를 읽지 못한다(EACCES) */
+async function withLockedFolder(folder: string, work: () => Promise<void>): Promise<void> {
+	await chmod(folder, 0o000);
+	try {
+		await work();
+	} finally {
+		await chmod(folder, 0o755);
+	}
+}
+
+/** 열려 있던 draft 가 work 동안 목록을 읽지 못하고(null, 404) 감시가 멈추지 않으며, 뒤에 다시 시작하지 않고 그대로 열리는지 본다 */
+async function expectKeptThrough(content: ContentRepo, draft: string, work: (check: () => Promise<void>) => Promise<void>): Promise<void> {
+	const ports = fakePorts();
+	const opening = gate(content.root, ports);
+	expect(await opening.open('draft')).toEqual({ name: 'draft', path: draft });
+	await work(async () => {
+		await errorsDuring(async () => {
+			expect(await listWorkspaces(content.root)).toBeNull();
+			expect(isHttpError(await rejection(requireWorkspace(opening, 'draft')), 404)).toBe(true);
+		});
+	});
+	expect(ports.calls).toEqual(['start draft']);
+	expect(await opening.open('draft')).toEqual({ name: 'draft', path: draft });
+	expect(ports.calls).toEqual(['start draft']);
 }
 
 /** 알림 스트림을 읽는다. 받은 글을 모아 두고 조건이 맞을 때까지 기다린다. 스트림이 끝나면 실패한다 */
@@ -281,6 +310,24 @@ describe('작업 공간 목록', () => {
 		// git 이 돌아오면 그 감시 그대로 연다(다시 시작하지 않는다)
 		expect(await opening.open('draft')).toEqual({ name: 'draft', path: draft });
 		expect(ports.calls).toEqual(['start draft']);
+	});
+
+	it('내용 폴더에 .git 이 있는데 git rev-parse 가 0 이 아닌 코드로 끝나면 읽지 못한 것이고, 열려 있던 감시를 멈추지 않는다', async () => {
+		const content = await repo();
+		const draft = await content.addWorktree('draft', 'draft');
+		await expectKeptThrough(content, draft, (check) => withFailingGit('rev-parse', 128, check));
+	});
+
+	it.skipIf(process.getuid?.() === 0)('워크트리 폴더의 실제 경로를 권한 때문에 읽지 못하면 없는 것이 아니라 읽지 못한 것이고, 감시를 멈추지 않는다', async () => {
+		const content = await repo();
+		const draft = await content.addWorktree('nest/draft', 'draft');
+		await expectKeptThrough(content, draft, (check) => withLockedFolder(dirname(draft), check));
+	});
+
+	it.skipIf(process.getuid?.() === 0)('내용 폴더의 실제 경로를 권한 때문에 읽지 못하면 리포가 아닌 것이 아니라 읽지 못한 것이고, 감시를 멈추지 않는다', async () => {
+		const content = await repo();
+		const draft = await content.addWorktree('draft', 'draft');
+		await expectKeptThrough(content, draft, (check) => withLockedFolder(dirname(content.root), check));
 	});
 });
 
