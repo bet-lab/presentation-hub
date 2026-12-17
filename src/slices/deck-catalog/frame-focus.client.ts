@@ -4,6 +4,7 @@
 // 요소로 돌려준다(그런 요소가 없으면 iframe 에서 초점을 뺀다). 문서가 load 전에 이미 초점을 가져갔으면 load 때 돌려준다.
 // 사용자가 초점을 놓아 초점이 문서 몸으로 가면 돌려줄 요소가 없는 것으로 본다. 그래야 그 뒤에 문서가 초점을 가져갔을 때 오래전에 초점을
 // 가졌던 요소로 초점이 튀지 않는다.
+// 다른 출처의 문서를 띄운 창에 듣기를 걸거나 걷다가 던져도 허브 문서 쪽의 듣기와 되돌리기는 이어진다.
 
 /** frame 은 카드의 iframe, defer 는 초점 옮기기가 끝난 뒤로 일을 미룬다(브라우저에서는 queueMicrotask) */
 export function keepFocusOut(frame: HTMLIFrameElement, defer: (run: () => void) => void): () => void {
@@ -31,10 +32,25 @@ export function keepFocusOut(frame: HTMLIFrameElement, defer: (run: () => void) 
 	};
 	// focus 사건은 초점을 옮기는 도중에 온다. 옮기기가 끝난 뒤에 돌려주어야 브라우저가 키를 보내는 문서도 돌아온다
 	const taken = (): void => defer(giveBack);
+	// 다른 출처의 문서(브라우저의 연결 오류 문서 등)를 띄운 창은 듣기를 걸거나 걷으면 던진다. 그 창은 듣지 못하고 지나가며, 허브 문서
+	// 쪽의 듣기와 되돌리기는 그대로 이어진다
+	const unlisten = (): void => {
+		try {
+			inner?.removeEventListener('focus', taken, true);
+		} catch {
+			// 걷지 못한 창은 이미 다른 문서로 바뀌었다
+		}
+		inner = null;
+	};
 	const loaded = (): void => {
-		inner?.removeEventListener('focus', taken, true);
-		inner = frame.contentWindow;
-		inner?.addEventListener('focus', taken, true);
+		unlisten();
+		const next = frame.contentWindow;
+		try {
+			next?.addEventListener('focus', taken, true);
+			inner = next;
+		} catch {
+			inner = null;
+		}
 		if (doc.activeElement === frame) giveBack();
 	};
 
@@ -46,7 +62,6 @@ export function keepFocusOut(frame: HTMLIFrameElement, defer: (run: () => void) 
 		doc.removeEventListener('focusin', noted, true);
 		doc.removeEventListener('focusout', left, true);
 		frame.removeEventListener('load', loaded);
-		inner?.removeEventListener('focus', taken, true);
-		inner = null;
+		unlisten();
 	};
 }

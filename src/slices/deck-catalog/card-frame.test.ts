@@ -80,6 +80,32 @@ describe('카드의 iframe 이 그렸는지 알기', () => {
 		expect(outcomes[0]).toBeInstanceOf(FrameFailed);
 	});
 
+	it('문서의 창을 읽다가 던지면 못 그린 것으로 알린다', async () => {
+		// 다른 출처의 문서(브라우저의 연결 오류 문서 등)를 띄운 창은 속성을 읽으면 던진다
+		const foreign = new Proxy(
+			{},
+			{
+				get: () => {
+					throw new DOMException('다른 출처의 창이다', 'SecurityError');
+				}
+			}
+		);
+		const frame = fakeFrame();
+		const { outcomes } = watched(frame);
+		frame.load(foreign);
+		await settle();
+		expect(outcomes).toHaveLength(1);
+		expect(outcomes[0]).toBeInstanceOf(FrameFailed);
+
+		// 빈 문서 판정은 지났는데 창구를 읽다가 던져도 못 그렸다
+		const late = fakeFrame();
+		const seen = watched(late);
+		late.load({ location: { href: 'http://hub.test/decks/a/card' }, get __deck(): unknown { throw new DOMException('다른 출처의 창이다', 'SecurityError'); } });
+		await settle();
+		expect(seen.outcomes).toHaveLength(1);
+		expect(seen.outcomes[0]).toBeInstanceOf(FrameFailed);
+	});
+
 	it('src 를 싣기 전의 빈 문서(about:blank)의 load 는 보지 않는다', async () => {
 		const frame = fakeFrame();
 		const { outcomes } = watched(frame);
