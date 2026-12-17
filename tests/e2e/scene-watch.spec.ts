@@ -182,24 +182,39 @@ test.describe('제 이름으로 더한 장면', () => {
 	});
 
 	test.afterAll(async () => {
-		const workspace = realWorkspaceRoot();
-		try {
-			for (const id of created) await removeOwn(site.root, id);
-			if (workspace !== undefined) for (const id of createdInWorkspace) await removeOwn(workspace, id);
-		} finally {
-			await site?.close();
-		}
-		const changed: string[] = [];
+		// 지우기 하나, 허브 닫기, 워크트리 견주기 가운데 무엇이 실패해도 나머지를 끝까지 한다. 실패와 차이는 모아 두었다가 끝에 함께 던진다
+		const failed: string[] = [];
+		const attempt = async (what: string, run: () => Promise<void>): Promise<void> => {
+			try {
+				await run();
+			} catch (error) {
+				failed.push(`${what}: ${error instanceof Error ? error.message : String(error)}`);
+			}
+		};
 		const real = realContentRoot();
+		const workspace = realWorkspaceRoot();
+		for (const id of created) await attempt(`더한 장면 ${id} 지우기`, () => removeOwn(site.root, id));
+		if (workspace !== undefined) {
+			for (const id of createdInWorkspace) await attempt(`작업 공간에 더한 장면 ${id} 지우기`, () => removeOwn(workspace, id));
+		}
+		await attempt('허브 닫기', async () => {
+			await site?.close();
+		});
 		if (real !== undefined && started !== undefined) {
-			const changes = worktreeChanges(started, await worktreeSnapshot(real));
-			if (changes.length > 0) changed.push(`시험이 끝난 뒤 실제 내용 워크트리가 처음과 다르다:\n${changes.join('\n')}`);
+			const before = started;
+			await attempt('실제 내용 워크트리 견주기', async () => {
+				const changes = worktreeChanges(before, await worktreeSnapshot(real));
+				if (changes.length > 0) failed.push(`시험이 끝난 뒤 실제 내용 워크트리가 처음과 다르다:\n${changes.join('\n')}`);
+			});
 		}
 		if (workspace !== undefined && startedWorkspace !== undefined) {
-			const changes = worktreeChanges(startedWorkspace, await worktreeSnapshot(workspace));
-			if (changes.length > 0) changed.push(`시험이 끝난 뒤 실제 내용의 작업 공간 워크트리가 처음과 다르다:\n${changes.join('\n')}`);
+			const before = startedWorkspace;
+			await attempt('실제 내용의 작업 공간 워크트리 견주기', async () => {
+				const changes = worktreeChanges(before, await worktreeSnapshot(workspace));
+				if (changes.length > 0) failed.push(`시험이 끝난 뒤 실제 내용의 작업 공간 워크트리가 처음과 다르다:\n${changes.join('\n')}`);
+			});
 		}
-		if (changed.length > 0) throw new Error(changed.join('\n'));
+		if (failed.length > 0) throw new Error(failed.join('\n'));
 	});
 
 	test('장면 폴더를 더하면 목록에 나타난다', { tag: '@real' }, async ({ page }) => {
@@ -422,8 +437,12 @@ async function measure(page: Page, at: Measured, newId: () => string): Promise<L
 		const deleteMs = await timed(page, () => removeOwn(at.root, moved), `(${NO_ITEM})(${JSON.stringify(moved)})`, null);
 		return { addMs, editMs, renameMs, deleteMs, scenes: scenes - 1, measuredAt: new Date().toISOString() };
 	} finally {
-		await removeOwn(at.root, id);
-		await removeOwn(at.root, moved);
+		// 앞의 지우기가 실패해도 뒤의 것을 지운다
+		try {
+			await removeOwn(at.root, id);
+		} finally {
+			await removeOwn(at.root, moved);
+		}
 	}
 }
 
@@ -511,6 +530,8 @@ test.describe('링크인 내용 경로', () => {
 	});
 
 	test('내용 경로가 링크인 허브에서 더하기·고치기·이름 바꾸기·지우기가 화면에 따라온다', async ({ page }) => {
+		// 한 시험이 네 번의 반영을 차례로 기다린다
+		test.setTimeout(120_000);
 		const id = ownId();
 		const moved = ownId();
 		await openScenes(page, site);
