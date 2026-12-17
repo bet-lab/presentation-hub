@@ -8,7 +8,8 @@
 <script lang="ts">
 	import { onDestroy, onMount, tick } from 'svelte';
 	import CircleAlertIcon from '@lucide/svelte/icons/circle-alert';
-	import { invalidateAll } from '$app/navigation';
+	import { beforeNavigate, invalidateAll } from '$app/navigation';
+	import { navigating } from '$app/state';
 	import CoveredFrame from '$hub-ui/parts/CoveredFrame.svelte';
 	import BuildErrors from './BuildErrors.svelte';
 	import {
@@ -17,6 +18,7 @@
 		loadMessage,
 		readBuildEvent,
 		readPlayerReply,
+		renderedGeneration,
 		SCENE_VIEW,
 		type SceneScreenJson,
 		type SceneView,
@@ -33,10 +35,13 @@
 
 	let {
 		stage,
+		generation,
 		view,
 		eventsUrl
 	}: {
 		stage: SceneScreenJson;
+		/** 틀이 아는 세대(레이아웃이 실은 세대 id). 틀의 테마 오류와 명령 팔레트의 장면이 이 세대의 것이다 */
+		generation: string | null;
 		/** 주소의 보기 상태. 고른 장면을 SCENE_VIEW 이름으로 읽고 바꾼다 */
 		view: SceneView;
 		/** 빌드 알림(SSE)의 주소. 바뀌면 앞 구독을 닫고 새로 연다 */
@@ -82,9 +87,22 @@
 		target.postMessage(loadMessage(seq, current, stage.generation?.themes ?? {}), location.origin);
 	});
 
-	// 다시 읽는 동안 세대가 또 바뀌면, 다 읽은 뒤 마지막으로 알린 세대에 맞춰 다시 읽는다. 화면이 사라지면 더 읽지 않는다
+	// 이 화면이 떠 있는 동안 시작을 들은 이동의 수. 장면을 고르는 얕은 이동도, 갔다가 되돌아오거나 고른 장면을 다시 고르는 이동도 센다.
+	// 이동이 시작되면 돌고 있던 다시 읽기의 결과가 버려진다. 앞 이동이 끝나기 전에 겹쳐 시작된 이동(느린 페이지 이동 중에 누른 링크나
+	// 고른 장면)은 SvelteKit 이 시작을 알리지 않는다. 그런 이동은 진행 중인 이동을 가리키는 값(navigating.complete. 이동마다 새
+	// 약속이고 끝나면 null)이 바뀐 것으로 안다
+	let moves = 0;
+	beforeNavigate(() => {
+		moves += 1;
+	});
+
+	// 다시 읽는 동안 세대가 또 바뀌면, 다 읽은 뒤 마지막으로 알린 세대에 맞춰 다시 읽는다. 화면이 사라지면 더 읽지 않는다.
+	// 장면 목록의 세대와 틀이 아는 세대가 다르면 어느 세대도 그리는 것이 아니다. 알림이 오면 다시 읽어 둘을 맞춘다(다른 화면에서
+	// 알림을 놓친 채 이 화면으로 오면 목록만 새 세대다)
 	const sync = createGenerationSync({
-		rendered: () => stage.generation?.id ?? null,
+		rendered: () => renderedGeneration(stage.generation?.id ?? null, generation),
+		moves: () => moves,
+		pending: () => navigating.complete,
 		refresh: async () => {
 			await invalidateAll();
 			await tick();

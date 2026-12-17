@@ -163,6 +163,14 @@ export function chosenScene(scenes: readonly ScreenSceneJson[], wanted: string |
 	return scenes.find((scene) => scene.id === wanted) ?? scenes[0] ?? null;
 }
 
+/**
+ * 장면 화면이 그리는 세대. 장면 목록의 세대와 틀이 아는 세대가 같을 때만 그 세대다. 다르면 틀의 테마 오류와 명령 팔레트가 목록과
+ * 다른 세대의 것이라 어느 세대도 그리는 것이 아니다(null)
+ */
+export function renderedGeneration(list: string | null, shell: string | null): string | null {
+	return list === shell ? list : null;
+}
+
 export type PlayerReplyJson =
 	| { type: 'mounted'; seq: number; scene: string }
 	| { type: 'failed'; seq: number; scene: string; message: string };

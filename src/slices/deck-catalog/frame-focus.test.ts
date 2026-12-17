@@ -114,6 +114,47 @@ describe('카드의 iframe 에 초점이 머물지 않게 한다', () => {
 		}
 	});
 
+	it('문서의 창에서 듣기를 걷다가 던져도 초점 지키기는 이어진다', () => {
+		const { input, frame, flush, stop } = setup();
+		// 듣기는 걸리지만 걷을 때 던지는 창. 듣기를 건 뒤에 다른 출처의 문서로 바뀐 창이 그렇다
+		let removals = 0;
+		const inner = {
+			addEventListener: (): void => {},
+			removeEventListener: (): never => {
+				removals += 1;
+				throw new DOMException('다른 출처의 창이다', 'SecurityError');
+			}
+		};
+		Object.defineProperty(frame, 'contentWindow', { configurable: true, get: () => inner });
+		// load 처리기가 던지면 문서가 창의 error 사건으로 알린다
+		const errors: unknown[] = [];
+		const onError = (event: ErrorEvent): void => {
+			errors.push(event.error);
+			event.preventDefault();
+		};
+		window.addEventListener('error', onError);
+		try {
+			// 이 load 에서 그 창에 듣기를 건다
+			frame.dispatchEvent(new Event('load'));
+			expect(removals).toBe(0);
+
+			// 다음 load 에서 앞에 건 듣기를 걷다가 던진다. 그래도 그 문서가 이미 가져간 초점은 돌려준다
+			input.focus();
+			frame.focus();
+			frame.dispatchEvent(new Event('load'));
+			flush();
+			expect(removals).toBe(1);
+			expect(document.activeElement).toBe(input);
+
+			// 그만 볼 때 걷다가 던져도 밖으로 던지지 않는다
+			expect(() => stop()).not.toThrow();
+			expect(removals).toBe(2);
+			expect(errors).toEqual([]);
+		} finally {
+			window.removeEventListener('error', onError);
+		}
+	});
+
 	it('그만 본 뒤에는 초점을 돌려주지 않는다', () => {
 		const { input, frame, flush, stop, take } = setup();
 		input.focus();
