@@ -228,6 +228,19 @@ describe('createGenerationSync', () => {
 		expect(h.rendered()).toBe('C');
 	});
 
+	it('던진 다시 읽기가 도는 동안 세대가 되돌아와 알린 세대가 그리는 세대와 같아도 한 번 다시 읽는다', async () => {
+		const h = harness('A');
+		h.sync.built('B');
+		h.sync.built('A');
+		expect(h.refreshes()).toBe(1);
+		// 던진 읽기가 일부만 B 의 것으로 바꿔 놓았을 수 있다
+		await h.fail();
+		expect(h.refreshes()).toBe(2);
+		await h.finish('A');
+		expect(h.refreshes()).toBe(2);
+		expect(h.rendered()).toBe('A');
+	});
+
 	it('그렇게 다시 읽은 것도 던지면 다음 알림을 기다린다', async () => {
 		const h = harness('A');
 		h.sync.built('B');

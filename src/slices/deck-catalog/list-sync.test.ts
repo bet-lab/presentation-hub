@@ -227,6 +227,19 @@ describe('새 세대 알림에 목록 다시 받기', () => {
 		expect(h.known()).toBe('C');
 	});
 
+	it('던진 다시 받기가 도는 동안 세대가 되돌아와 알린 세대가 아는 세대와 같아도 한 번 다시 받는다', async () => {
+		const h = harness('A');
+		h.sync.built('B');
+		h.sync.built('A');
+		expect(h.refreshes()).toBe(1);
+		// 던진 받기가 목록만 B 의 것으로 바꿔 놓았을 수 있다
+		await h.fail();
+		expect(h.refreshes()).toBe(2);
+		await h.finish('A');
+		expect(h.refreshes()).toBe(2);
+		expect(h.known()).toBe('A');
+	});
+
 	it('그렇게 다시 받은 것도 던지면 다음 알림을 기다린다', async () => {
 		const h = harness('A');
 		h.sync.built('B');

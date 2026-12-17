@@ -8,7 +8,8 @@
 //    화면을 다룰 때만 바뀌므로 그만큼만 더 읽는다. 주소가 그대로인 채 새 알림 없이 읽는 것은 IDLE_REFRESHES 번까지다. 그래서 끝없이
 //    돌지 않는다.
 // 4. 새 알림 없이, 주소도 그대로 끝났는데 그리는 세대가 읽기 전과도 알린 세대와도 다른 값으로 바뀌었으면 멈추고 다음 알림을 기다린다.
-// 5. 읽기가 던지면 멈추고 다음 알림을 기다린다. 던진 읽기가 도는 동안 온 알림은 아직 다뤄지지 않았으므로 한 번 다룬다.
+// 5. 읽기가 던지면 멈추고 다음 알림을 기다린다. 던진 읽기가 도는 동안 새 알림이 와 있었으면, 그리는 세대가 마지막으로 알린 세대와
+//    같아도 한 번 읽는다(2번과 같은 까닭이다. 던진 읽기가 일부만 앞 세대의 것으로 바꿔 놓았을 수 있다).
 // 알린 세대의 글만 비교하면, 읽는 동안 A 와 B 가 다시 와서 마지막으로 알린 세대가 처음과 같은 B 일 때 새 알림을 놓친다.
 // 화면이 사라지면 멈춘다. 그 뒤로는 알림이 와도, 읽는 중에 새 알림이 와 있었어도 다시 읽기를 새로 시작하지 않는다.
 
@@ -33,7 +34,8 @@ export function createGenerationSync(o: {
 	let refreshing = false;
 	let stopped = false;
 
-	const reconcile = async (): Promise<void> => {
+	/** force 면 그리는 세대가 알린 세대와 같아도 한 번은 읽는다 */
+	const reconcile = async (force: boolean): Promise<void> => {
 		if (refreshing) return;
 		refreshing = true;
 		// 지금 도는 읽기가 시작할 때의 알림 차례
@@ -41,7 +43,7 @@ export function createGenerationSync(o: {
 		let failed = false;
 		try {
 			// 읽는 동안 새 알림이 와서 한 번 더 읽어야 한다
-			let again = false;
+			let again = force;
 			// 주소가 그대로인 채 새 알림 없이 읽은 횟수
 			let idle = 0;
 			while (!stopped && wanted !== null && (again || wanted !== o.rendered())) {
@@ -67,14 +69,14 @@ export function createGenerationSync(o: {
 		} finally {
 			refreshing = false;
 		}
-		if (failed && !stopped && revision !== started) void reconcile();
+		if (failed && !stopped && revision !== started) void reconcile(true);
 	};
 
 	return {
 		built: (generation) => {
 			wanted = generation;
 			revision += 1;
-			void reconcile();
+			void reconcile(false);
 		},
 		stop: () => {
 			stopped = true;
