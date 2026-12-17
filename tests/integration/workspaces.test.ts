@@ -525,6 +525,47 @@ describe('작업 공간을 여는 문', () => {
 		expect(ports.calls).toHaveLength(4);
 	});
 
+	it('사이에 여는 요청 없이 지우고 같은 경로에 다시 만든 워크트리는 앞 감시를 멈추고 새로 연다', async () => {
+		const content = await repo();
+		const draft = await content.addWorktree('draft', 'draft');
+		const ports = fakePorts();
+		const opening = gate(content.root, ports);
+		expect(await opening.open('draft')).toEqual({ name: 'draft', path: draft });
+
+		await content.git('worktree', 'remove', '--force', draft);
+		expect(await content.addWorktree('draft', 'again')).toBe(draft);
+		expect(await opening.open('draft')).toEqual({ name: 'draft', path: draft });
+		expect(ports.calls).toEqual(['start draft', 'stop draft', 'start draft']);
+		// 그대로인 폴더는 다시 시작하지 않는다
+		expect(await opening.open('draft')).toEqual({ name: 'draft', path: draft });
+		expect(ports.calls).toHaveLength(3);
+	});
+
+	it('같은 경로에 다시 만든 워크트리는 새 첫 빌드를 기다리고, 그 빌드가 실패하면 앞 워크트리의 세대를 주지 않는다', async () => {
+		const content = await repo();
+		const draft = await content.addWorktree('draft', 'draft');
+		const cache = await tempDir('ph-workspace-cache-');
+		cleanups.push(cache.cleanup);
+		const pool = createGenerationPool({ settings: { hubRoot: HUB, cacheDir: cache.dir }, builderJs: BUILDER });
+		cleanups.push(() => pool.close());
+		const opening = createWorkspaceGate({ contentRoot: content.root, limit: 4 }, { start: pool.start, stop: pool.stop });
+		cleanups.push(() => opening.close());
+
+		expect(await opening.open('draft')).toEqual({ name: 'draft', path: draft });
+		const before = await pool.current({ name: 'draft' });
+		expect(before.lastBuild?.ok, JSON.stringify(before.lastBuild)).toBe(true);
+		expect(before.generation).not.toBeNull();
+
+		// 새로 만든 워크트리는 장면 하나의 문법이 깨져 빌드가 거절된다
+		await content.git('worktree', 'remove', '--force', draft);
+		await content.addWorktree('draft', 'again');
+		await writeFile(join(draft, 'scenes', 'sample-card', 'Scene.svelte'), '<p>깨짐</p>\n</div>\n');
+		expect(await opening.open('draft')).toEqual({ name: 'draft', path: draft });
+		const after = await pool.current({ name: 'draft' });
+		expect(after.lastBuild?.ok, JSON.stringify(after.lastBuild)).toBe(false);
+		expect(after.generation).toBeNull();
+	}, 60_000);
+
 	it('목록에 없는 이름, .. 이나 % 로 감싼 / 가 든 이름은 어느 폴더로도 풀리지 않는다', async () => {
 		const content = await repo();
 		await content.addWorktree('draft', 'draft');

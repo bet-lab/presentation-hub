@@ -28,7 +28,11 @@ export type WorkspaceGate = {
 	close(): Promise<void>;
 };
 
-type Held = { workspace: OpenedWorkspace; path: string };
+/**
+ * 연 작업 공간. path 는 연 폴더의 실제 경로이고, mark 는 그때 본 폴더와 그 안의 .git 의 파일 식별 정보다. 같은 이름이 다른 폴더를
+ * 가리키게 됐는지를 경로 글과 이것으로 함께 가린다. 요청이 없는 동안은 보지 않고 다음 open 에서만 본다
+ */
+type Held = { workspace: OpenedWorkspace; path: string; mark: string };
 
 /** 목록을 읽은 뒤 그 자리의 폴더가 사라졌거나 링크로 바뀌었다 */
 const GONE = Symbol('gone');
@@ -109,11 +113,12 @@ export function createWorkspaceGate(
 			return null;
 		}
 		const mine = held.get(name.text);
-		if (mine !== undefined && mine.path === path) {
+		if (mine !== undefined && mine.path === path && mine.mark === look) {
 			mine.workspace = new OpenedWorkspace(name, at);
 			return { name: name.text, path };
 		}
-		// 같은 이름이 다른 폴더를 가리키게 됐다(워크트리를 지우고 같은 이름으로 다시 만들었다). 앞 감시를 멈추고 새로 연다
+		// 같은 이름이 다른 폴더를 가리키게 됐다(워크트리를 지우고 같은 이름으로 다른 곳에, 또는 같은 경로에 다시 만들었다).
+		// 앞 감시를 멈추고 새로 연다. 새 감시의 첫 빌드가 끝나기 전에는 앞 워크트리의 세대를 주지 않는다
 		await release(name.text);
 		for (;;) {
 			const eviction = chooseEviction({ opened: [...held.values()].map((h) => h.workspace), limit });
@@ -132,7 +137,7 @@ export function createWorkspaceGate(
 			console.error(`작업 공간 ${name.text} 의 감시 빌드를 시작하지 못했다: ${started.message}`);
 			return null;
 		}
-		held.set(name.text, { workspace: new OpenedWorkspace(name, at), path });
+		held.set(name.text, { workspace: new OpenedWorkspace(name, at), path, mark: look });
 		// 다시 시작했으니 그 이름의 감시는 이제 표에 있다
 		unstopped.delete(name.text);
 		return { name: name.text, path };
