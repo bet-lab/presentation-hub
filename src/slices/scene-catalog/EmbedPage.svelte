@@ -112,6 +112,7 @@
 		return () => {
 			removeEventListener('message', onMessage);
 			events.close();
+			sync.stop();
 		};
 	});
 </script>

@@ -11,25 +11,34 @@ const harness = (start: string | null): {
 	rendered(): string | null;
 	/** 가장 먼저 시작해 아직 안 끝난 다시 읽기를 끝낸다. 끝난 화면은 그 세대를 그린다 */
 	finish(rendered: string | null): Promise<void>;
+	/** 가장 먼저 시작해 아직 안 끝난 다시 읽기를 실패로 끝낸다 */
+	fail(): Promise<void>;
 } => {
 	let rendered = start;
 	let count = 0;
-	const pending: (() => void)[] = [];
+	const pending: { resolve(): void; reject(error: Error): void }[] = [];
 	const sync = createGenerationSync({
 		rendered: () => rendered,
 		refresh: () => {
 			count += 1;
-			return new Promise<void>((resolve) => pending.push(resolve));
+			return new Promise<void>((resolve, reject) => pending.push({ resolve, reject }));
 		}
 	});
+	const drain = async (): Promise<void> => {
+		for (let i = 0; i < 5; i++) await Promise.resolve();
+	};
 	return {
 		sync,
 		refreshes: () => count,
 		rendered: () => rendered,
 		finish: async (next) => {
 			rendered = next;
-			pending.shift()?.();
-			for (let i = 0; i < 5; i++) await Promise.resolve();
+			pending.shift()?.resolve();
+			await drain();
+		},
+		fail: async () => {
+			pending.shift()?.reject(new Error('끊김'));
+			await drain();
 		}
 	};
 };
@@ -139,5 +148,16 @@ describe('createGenerationSync', () => {
 		h.sync.stop();
 		await h.finish('B');
 		expect(h.refreshes()).toBe(1);
+	});
+
+	it('다시 읽기가 던져도 다음 알림에 다시 읽는다', async () => {
+		const h = harness('A');
+		h.sync.built('B');
+		await h.fail();
+		expect(h.refreshes()).toBe(1);
+		h.sync.built('B');
+		expect(h.refreshes()).toBe(2);
+		await h.finish('B');
+		expect(h.refreshes()).toBe(2);
 	});
 });
