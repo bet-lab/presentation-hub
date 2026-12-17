@@ -437,12 +437,12 @@ async function recordSettledFetches(page: Page): Promise<void> {
 	});
 }
 
-/** 끝난 fetch 의 주소 경로 */
-const settledPaths = (page: Page): Promise<string[]> =>
-	page.evaluate(() => {
+/** 끝난 fetch 가운데 주소 경로가 이것인 것의 수 */
+const settledCount = (page: Page, path: string): Promise<number> =>
+	page.evaluate((wanted) => {
 		const settled: unknown = Reflect.get(window, '__settled');
-		return Array.isArray(settled) ? settled.map(String) : [];
-	});
+		return Array.isArray(settled) ? settled.filter((one) => one === wanted).length : 0;
+	}, path);
 
 /** 주소의 응답을 붙잡아 두었다가, 놓아 줄 때 503 으로 답한다 */
 async function holdThenFail(page: Page, glob: string): Promise<() => void> {
@@ -484,9 +484,13 @@ test('작업 공간을 바꾸면 명령 팔레트에 앞 작업 공간의 덱이
 		await page.getByTestId('switch-workspace').click();
 		await expect(workspaceName(page)).toHaveText('other');
 
-		// 앞 작업 공간의 받기가 늦게 실패해도 알림을 띄우지 않는다
+		// 앞 작업 공간의 받기가 늦게 실패해도 알림을 띄우지 않는다. 같은 주소의 받기가 앞에서 한 번 끝났으므로, 붙잡아 둔 것이 끝나
+		// 하나 더 늘 때까지 기다린다. 알림을 띄웠다면 그려질 때까지 두 프레임을 넘긴 뒤, other 에서 팔레트를 열기 전에 본다
+		// (other 의 받기가 실패하면 같은 알림이 뜨므로, 그 뒤에는 어느 받기의 알림인지 가를 수 없다)
+		const settledBefore = await settledCount(page, '/w/draft/decks.json');
 		releaseDraft();
-		await expect.poll(() => settledPaths(page)).toContain('/w/draft/decks.json');
+		await expect.poll(() => settledCount(page, '/w/draft/decks.json')).toBe(settledBefore + 1);
+		await page.evaluate(() => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))));
 		await expect(decksUnreadable).toHaveCount(0);
 
 		// other 의 받기가 늦는 동안 앞 작업 공간의 덱 줄이 없다
@@ -802,7 +806,7 @@ test.describe('감시 한도 1', () => {
 			.poll(async () => (await eventSources(page)).filter((source) => source.path === path).map((source) => source.state), { timeout: 30_000 })
 			.toEqual([2]);
 
-	test('밀려난 탭의 틀과 장면 목록의 링크에 포인터를 올려도 그 작업 공간을 다시 열지 않고, 누르면 그 작업 공간으로 옮겨 간다', async ({ browser }) => {
+	test('밀려난 탭의 틀의 링크와 장면 목록의 줄에 포인터를 올려도 그 작업 공간을 다시 열지 않고, 틀의 링크를 누르면 그 작업 공간으로 옮겨 간다', async ({ browser }) => {
 		test.setTimeout(120_000);
 		const contexts: BrowserContext[] = [];
 		try {
