@@ -324,6 +324,12 @@ describe('작업 공간 목록', () => {
 		await expectKeptThrough(content, draft, (check) => withLockedFolder(dirname(draft), check));
 	});
 
+	it.skipIf(process.getuid?.() === 0)('워크트리 폴더 자신을 잠가 그 안의 .git 을 읽지 못하면(git 이 prunable 로 내도) 없는 것이 아니라 읽지 못한 것이고, 감시를 멈추지 않는다', async () => {
+		const content = await repo();
+		const draft = await content.addWorktree('draft', 'draft');
+		await expectKeptThrough(content, draft, (check) => withLockedFolder(draft, check));
+	});
+
 	it.skipIf(process.getuid?.() === 0)('내용 폴더의 실제 경로를 권한 때문에 읽지 못하면 리포가 아닌 것이 아니라 읽지 못한 것이고, 감시를 멈추지 않는다', async () => {
 		const content = await repo();
 		const draft = await content.addWorktree('draft', 'draft');

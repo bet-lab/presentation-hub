@@ -109,12 +109,15 @@ const branchOf = (block: Block): Branch => {
 };
 
 /**
- * git 이 낸 덩이 하나를 사실로 바꾼다. 작업 트리가 없는 것(bare)과 라이브 자신은 뺀다. 폴더가 있는지 읽지 못했으면 던진다 —
- * git 이 prunable 로 낸 것도 그렇다(git 은 폴더를 읽지 못한 것도 prunable 로 낸다). 없는 폴더로 치면 열려 있던 감시를 멈춘다
+ * git 이 낸 덩이 하나를 사실로 바꾼다. 작업 트리가 없는 것(bare)과 라이브 자신은 뺀다. 폴더나 그 안의 .git 이 있는지 읽지
+ * 못했으면 던진다 — git 이 prunable 로 낸 것도 그렇다(git 은 폴더나 .git 을 읽지 못한 것도 prunable 로 낸다). 없는 폴더로 치면
+ * 열려 있던 감시를 멈춘다. 둘 다 읽혔는데 git 이 prunable 로 낸 것은 git 의 판단대로 없는 것으로 본다
  */
 const listedOf = async (block: Block, live: string): Promise<ListedWorktree | null> => {
 	if (has(block, 'bare')) return null;
 	const found = await realOrNull(block.path);
+	// 폴더가 있으면 그 안의 .git 을 읽어 본다. 권한 등으로 읽지 못하면 여기서 던진다(없는 것은 null 이라 지나간다)
+	if (found !== null) await realOrNull(join(found, '.git'));
 	const real = has(block, 'prunable') ? null : found;
 	if (real === live) return null;
 	const path = WorktreePath.parse(real ?? block.path);
