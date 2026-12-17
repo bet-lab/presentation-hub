@@ -487,6 +487,30 @@ test('작업 공간 메뉴에서 열 수 없는 워크트리는 까닭과 함께
 	}
 });
 
+test('작업 공간 메뉴의 열 수 없는 까닭은 메뉴의 줄보다 길어도 잘리지 않고 메뉴 안에서 줄을 바꿔 끝까지 보인다', async ({ page }) => {
+	await page.setViewportSize(WIDE);
+	await open(page, `${site.hub.url}/decks`);
+	await openMenu(page);
+	const details = menu(page).locator('[data-testid="workspace-menu-item"][aria-disabled="true"] [data-testid="workspace-menu-detail"]');
+	await expect(details).toHaveCount(4);
+	const box = await menu(page).boundingBox();
+	if (box === null) throw new Error('메뉴의 상자를 읽지 못했다');
+	for (const detail of await details.all()) {
+		// 글이 제 상자를 넘지 않는다(넘치는 글을 숨긴 한 줄이면 scrollWidth 가 더 크다)
+		expect(await detail.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true);
+		const own = await detail.boundingBox();
+		if (own === null) throw new Error('까닭 글의 상자를 읽지 못했다');
+		expect(own.x).toBeGreaterThanOrEqual(box.x);
+		expect(own.x + own.width).toBeLessThanOrEqual(box.x + box.width);
+	}
+	// 가장 긴 까닭은 한 줄에 들어가지 않아 두 줄 이상이다
+	const long = workspaceItem(page, 'Bad_Name').getByTestId('workspace-menu-detail');
+	const short = workspaceItem(page, 'gone').getByTestId('workspace-menu-detail');
+	const [tall, one] = [await long.boundingBox(), await short.boundingBox()];
+	if (tall === null || one === null) throw new Error('까닭 글의 상자를 읽지 못했다');
+	expect(tall.height).toBeGreaterThan(one.height * 1.5);
+});
+
 test('작업 공간 메뉴의 열 수 있는 작업 공간 링크는 모두 미리 읽기를 끈다', async ({ page }) => {
 	await page.setViewportSize(WIDE);
 	await open(page, `${site.hub.url}/decks`);

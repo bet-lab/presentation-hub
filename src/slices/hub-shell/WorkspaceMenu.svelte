@@ -5,7 +5,8 @@
 	고를 수 있는 줄은 링크다(라이브는 /, 작업 공간은 /w/<이름>). 그냥 누르면 문서를 다시 읽지 않는 이동이고 새 탭으로도 열린다.
 	작업 공간 링크는 미리 읽지 않는다. 그 주소의 서버 load 는 작업 공간을 열고(감시를 시작하고, 한도를 넘으면 가장 오래 열지 않은
 	것의 감시를 멈춘다), 포인터만 올려도 미리 읽으면 고르지 않은 작업 공간이 열린다.
-	열 수 없는 워크트리는 흐리게, 고를 수 없게 두고 둘째 줄에 브랜치 대신 그 까닭을 적는다. 지금 있는 곳의 줄에는 체크 표시와
+	열 수 없는 워크트리는 흐리게, 고를 수 없게 두고 둘째 줄에 브랜치 대신 그 까닭을 적는다. 이름과 브랜치는 한 줄에서 말줄임하지만
+	까닭은 읽어야 하는 문장이라 자르지 않고, 줄보다 길면 어절 단위로 줄을 바꾼다. 지금 있는 곳의 줄에는 체크 표시와
 	aria-current 를 둔다. 목록의 이름은 하나뿐이지 않아(이름이 겹친 둘) 키로 쓰지 않는다.
 	고르개의 모습(단추의 글과 폭, 메뉴의 폭, 줄의 꼴과 문구)은 이 파일에서만 정한다.
 -->
@@ -132,7 +133,7 @@
 							<CheckIcon class="{CHECK} invisible" aria-hidden="true" />
 							<span class="flex min-w-0 flex-col">
 								<span class="truncate" title={item.name} data-testid="workspace-menu-name">{item.name}</span>
-								<span class="truncate text-2xs text-muted-foreground" data-testid="workspace-menu-detail">{item.blocked}</span>
+								<span class="text-2xs text-balance break-keep text-muted-foreground" data-testid="workspace-menu-detail">{item.blocked}</span>
 							</span>
 						</DropdownMenu.Item>
 					{/if}
