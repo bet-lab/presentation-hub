@@ -505,6 +505,30 @@ test('작업 공간을 바꾸면 명령 팔레트에 앞 작업 공간의 덱이
 	}
 });
 
+test('같은 작업 공간의 세대가 바뀌어 화면을 다시 읽어도 열린 명령 팔레트의 덱 목록은 그대로다', async ({ page }) => {
+	await page.setViewportSize(WIDE);
+	const scene = join(site.edit, 'scenes', 'sample-card', 'Scene.svelte');
+	const original = await readFile(scene, 'utf8');
+	try {
+		await open(page, `${site.hub.url}/w/edit/scenes?scene=sample-card`);
+		const list = page.getByTestId('scene-list');
+		await expect(list).toHaveAttribute('data-generation', /^[0-9a-f]{16}$/, { timeout: WAIT });
+		const before = await list.getAttribute('data-generation');
+		await page.keyboard.press('Control+k');
+		await expect(palette(page)).toBeVisible();
+		const deck = palette(page).getByRole('option', { name: /작은 규칙이 만드는 무늬/ });
+		await expect(deck).toBeVisible();
+
+		// 열어 둔 채 그 워크트리의 장면을 고친다. 새 세대 알림에 화면이 레이아웃을 다시 읽는다
+		await writeFile(scene, original.replace('<h2>', '<h2 data-palette-reload>'));
+		await expect(list).not.toHaveAttribute('data-generation', before ?? '', { timeout: WAIT });
+		await expect(palette(page)).toBeVisible();
+		await expect(deck).toBeVisible();
+	} finally {
+		await writeFile(scene, original);
+	}
+});
+
 // ---------- 머리줄의 작업 공간 메뉴 ----------
 
 test('머리줄의 작업 공간 메뉴에 워크트리가 나오고, 고르면 /w/<이름>/ 이 그 작업 공간의 덱 목록으로 열린다', async ({ page }) => {
