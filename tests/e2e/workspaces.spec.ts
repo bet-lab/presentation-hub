@@ -726,6 +726,105 @@ test('/workspaces.json 은 기기의 경로를 싣지 않는다', async ({ reque
 	expect(text).not.toContain(homedir());
 });
 
+// ---------- 감시 한도 1 과 미리 읽기 ----------
+
+// 감시 한도가 1 인 허브에 작업 공간 둘을 둔다. 한 탭이 다른 작업 공간을 열면 앞 탭의 감시가 멈춘다
+test.describe('감시 한도 1', () => {
+	let pair: { hub: Hub; repo: ContentRepo };
+
+	test.beforeAll(async () => {
+		test.setTimeout(120_000);
+		const repo = await contentRepo();
+		try {
+			for (const name of ['left', 'right']) await repo.addWorktree(name, name);
+			const hub = await startHub({ content: repo.root, env: { HUB_WATCH_LIMIT: '1' } });
+			pair = { hub, repo };
+		} catch (error) {
+			await repo.cleanup();
+			throw error;
+		}
+	});
+
+	test.afterAll(async () => {
+		try {
+			await pair?.hub.close();
+		} finally {
+			await pair?.repo.cleanup();
+		}
+	});
+
+	/** 그 탭의 path 알림 구독이 닫힐 때까지 기다린다(서버가 다시 붙는 요청을 204 로 받아 주지 않았다) */
+	const closedEvents = (page: Page, path: string): Promise<void> =>
+		expect
+			.poll(async () => (await eventSources(page)).filter((source) => source.path === path).map((source) => source.state), { timeout: 30_000 })
+			.toEqual([2]);
+
+	test('밀려난 탭의 틀과 장면 목록의 링크에 포인터를 올려도 그 작업 공간을 다시 열지 않고, 누르면 그 작업 공간으로 옮겨 간다', async ({ browser }) => {
+		test.setTimeout(120_000);
+		const contexts: BrowserContext[] = [];
+		try {
+			const tab = async (path: string, prepare?: (page: Page) => Promise<void>): Promise<Page> => {
+				const context = await browser.newContext({ viewport: WIDE });
+				contexts.push(context);
+				const page = await context.newPage();
+				await recordEventSources(page);
+				await prepare?.(page);
+				await open(page, `${pair.hub.url}${path}`);
+				return page;
+			};
+			// 왼쪽 탭은 시계를 시험이 돌릴 수 있게 하고, 그 탭이 부르는 fetch 를 모은다
+			const left = await tab('/w/left/scenes', async (page) => {
+				await page.clock.install();
+				await recordFetches(page);
+			});
+			await expect(sceneItem(left, 'sample-card')).toBeVisible({ timeout: WAIT });
+			await expect.poll(() => eventSources(left)).toEqual([{ path: '/w/left/events', state: 1 }]);
+			const right = await tab('/w/right/scenes');
+			await expect.poll(() => eventSources(right)).toEqual([{ path: '/w/right/events', state: 1 }]);
+			await closedEvents(left, '/w/left/events');
+
+			const before = (await fetchedPaths(left)).length;
+			const sidebar = left.locator('[data-slot="sidebar"]');
+			for (const link of [
+				sidebar.locator('[data-shell-item="brand"]'),
+				sidebar.locator('a[data-shell-item="decks"]'),
+				sidebar.locator('a[data-shell-item="scenes"]'),
+				sceneItem(left, 'sample-card')
+			]) {
+				await link.hover();
+				// 링크 위에 포인터가 머물면 미리 읽기는 짧은 타이머 뒤에 시작하고, 그 타이머에서 서버 데이터를 부르는 fetch 까지 네트워크를
+				// 기다리지 않는다. 시계를 그 타이머 너머로 돌리고 나면, 미리 읽었다면 fetch 는 이미 불렸다
+				await left.clock.runFor(1_000);
+			}
+			expect((await fetchedPaths(left)).slice(before).filter((path) => path.startsWith('/w/'))).toEqual([]);
+			// 왼쪽을 다시 열지 않았다: 오른쪽의 구독은 열려 있고 왼쪽의 알림 주소는 204 다
+			expect(await eventSources(right)).toEqual([{ path: '/w/right/events', state: 1 }]);
+			expect((await rawGet(pair.hub.url, '/w/left/events')).status).toBe(204);
+
+			// 누르면 왼쪽으로 옮겨 가 왼쪽을 다시 열고, 오른쪽의 감시가 멈춘다
+			await sidebar.locator('a[data-shell-item="decks"]').click();
+			await expect(left).toHaveURL(`${pair.hub.url}/w/left/decks`);
+			await closedEvents(right, '/w/right/events');
+		} finally {
+			for (const context of contexts) await context.close();
+		}
+	});
+
+	test('라이브 화면의 링크는 포인터를 올리면 미리 읽고, 작업 공간 화면에 갔다 와도 그대로다', async ({ page }) => {
+		await page.setViewportSize(WIDE);
+		await open(page, `${pair.hub.url}/w/left/decks`);
+		await expect(page.locator('body')).toHaveAttribute('data-sveltekit-preload-data', 'false');
+		await addLink(page, '/decks');
+		await page.getByTestId('switch-workspace').click();
+		await expect(page).toHaveURL(`${pair.hub.url}/decks`);
+		await expect(page.locator('body')).toHaveAttribute('data-sveltekit-preload-data', 'hover');
+		const scenes = page.locator('[data-slot="sidebar"] a[data-shell-item="scenes"]');
+		const preloaded = page.waitForRequest((request) => new URL(request.url()).pathname === '/scenes/__data.json');
+		await scenes.hover();
+		await preloaded;
+	});
+});
+
 // ---------- 감시 한도와 감시가 멈춘 탭 ----------
 
 // 감시 한도가 4 인 허브에 작업 공간 다섯을 둔다. 탭마다 제 브라우저 문맥을 쓴다. 한 문맥이 한 출처에 여는 연결 수에는 상한
