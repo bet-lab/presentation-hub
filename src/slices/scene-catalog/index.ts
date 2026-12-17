@@ -15,4 +15,5 @@ export { loadMessage } from './catalog.wire.ts';
 export { deckMessage, readEmbedReply, themeMessage } from './embed.wire.ts';
 export { COVER_KEYS, createCoverKeys } from './cover-keys.client.ts';
 export { default as SceneList } from './SceneList.svelte';
+export { default as SourcedSceneList } from './SourcedSceneList.svelte';
 export { default as EmbedPage } from './EmbedPage.svelte';
