@@ -15,7 +15,8 @@ export type GenerationPool = {
 	stop(o: { name: string }): Promise<void>;
 	/**
 	 * 그 이름의 첫 빌드를 기다린 뒤 마지막으로 성공한 세대와 마지막 빌드 시도의 결과를 준다.
-	 * 시작하지 않은 이름이면 503 을 던진다(연 직후에 다른 요청이 그 이름을 밀어냈다. 화면을 다시 읽으면 다시 연다)
+	 * 시작하지 않은 이름이거나 기다리는 사이에 멈춘 이름이면 503 을 던진다(연 직후에 다른 요청이 그 이름을 밀어냈다.
+	 * 화면을 다시 읽으면 다시 연다)
 	 */
 	current(o: { name: string }): Promise<GenerationsJson>;
 	/**
@@ -30,6 +31,9 @@ export type GenerationPool = {
 };
 
 type Running = { generations: Generations; notifier: Notifier };
+
+/** 시작하지 않았거나 멈춘 작업 공간의 세대를 청했다 */
+const STOPPED = '작업 공간의 감시가 멈췄습니다. 화면을 다시 읽으면 이어집니다';
 
 export function createGenerationPool(o: { settings: { hubRoot: string; cacheDir: string }; builderJs: string }): GenerationPool {
 	const running = new Map<string, Running>();
@@ -63,8 +67,11 @@ export function createGenerationPool(o: { settings: { hubRoot: string; cacheDir:
 		stop: ({ name }) => stop(name),
 		current: async ({ name }) => {
 			const workspace = running.get(name);
-			if (workspace === undefined) error(503, '작업 공간의 감시가 멈췄습니다. 화면을 다시 읽으면 이어집니다');
-			return workspace.generations.current();
+			if (workspace === undefined) error(503, STOPPED);
+			const current = await workspace.generations.current();
+			// 기다리는 사이에 멈췄으면 첫 빌드가 끊겨 세대가 비어 있을 수 있다. 그 값을 주지 않는다
+			if (running.get(name) !== workspace) error(503, STOPPED);
+			return current;
 		},
 		events: ({ name }) => {
 			const workspace = running.get(name);

@@ -90,6 +90,17 @@ describe('createGenerationPool', () => {
 		expect(isHttpError(thrown, 503)).toBe(true);
 	});
 
+	it('첫 빌드를 기다리는 사이에 멈춘 이름의 current 는 빈 세대 대신 503 을 던진다', async () => {
+		await pool.start({ name: 'epsilon', contentRoot: content.root });
+		// 빌더 프로세스가 아직 돌기 전에 멈춘다. 멈추면 첫 빌드가 끊기고 기다리던 쪽이 풀린다
+		const waiting = pool.current({ name: 'epsilon' }).then(
+			() => null,
+			(error: unknown) => error
+		);
+		await pool.stop({ name: 'epsilon' });
+		expect(isHttpError(await waiting, 503)).toBe(true);
+	});
+
 	it('시작한 이름의 events 는 빌드 알림을 흘리고, stop 하면 그 스트림이 끝나고 events 는 204 가 된다', async () => {
 		await pool.start({ name: 'beta', contentRoot: content.root });
 		const response = pool.events({ name: 'beta' });
