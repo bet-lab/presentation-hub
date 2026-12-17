@@ -183,6 +183,38 @@ test('작업 공간을 바꿔 열면 앞 작업 공간의 알림 구독이 닫�
 		]);
 });
 
+test('작업 공간을 바꿔 열면 새 목록을 받기 전에도 앞 작업 공간의 덱이 남지 않는다', async ({ page }) => {
+	await page.setViewportSize(WIDE);
+	await open(page, `${site.hub.url}/w/draft/decks`);
+	await expect(card(page, 'demo')).toBeVisible({ timeout: WAIT });
+
+	// 다음 작업 공간의 목록 응답을 붙잡아 둔다
+	let release = (): void => {};
+	const held = new Promise<void>((resolve) => {
+		release = resolve;
+	});
+	const asked = page.waitForRequest((request) => new URL(request.url()).pathname === '/w/other/decks.json');
+	await page.route('**/w/other/decks.json', async (route) => {
+		await held;
+		await route.continue();
+	});
+	await page.evaluate(() => {
+		const link = document.createElement('a');
+		link.href = '/w/other/decks';
+		link.textContent = 'other';
+		link.dataset.testid = 'switch-workspace';
+		document.querySelector('main')?.append(link);
+	});
+	await page.getByTestId('switch-workspace').click();
+	await expect(workspaceName(page)).toHaveText('other');
+	await asked;
+	await expect(card(page, 'demo')).toHaveCount(0);
+
+	release();
+	await expect(card(page, 'demo')).toBeVisible({ timeout: WAIT });
+	await expect(card(page, 'demo').getByTestId('deck-present')).toHaveAttribute('href', '/w/other/decks/demo/present');
+});
+
 test('/w/<이름>/decks/demo/present 가 그 작업 공간의 덱으로 열린다', async ({ page }) => {
 	await page.goto(`${site.hub.url}/w/draft/decks/demo/present`);
 	await expect(page.getByRole('heading', { name: DRAFT_TITLE })).toBeVisible({ timeout: WAIT });
