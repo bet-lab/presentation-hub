@@ -14,10 +14,10 @@ export class PageId {
 /** 페이지의 경로 이름(SvelteKit 의 route id). 화면 파일이 이것을 resolve() 에 넣어 링크를 짓는다 */
 export class PageRoute {
 	declare private readonly nominal: void;
-	private constructor(readonly id: '/(hub)/decks' | '/(hub)/scenes') {}
+	private constructor(readonly id: '/(hub)/(live)/decks' | '/(hub)/(live)/scenes') {}
 
-	static readonly DECKS = new PageRoute('/(hub)/decks');
-	static readonly SCENES = new PageRoute('/(hub)/scenes');
+	static readonly DECKS = new PageRoute('/(hub)/(live)/decks');
+	static readonly SCENES = new PageRoute('/(hub)/(live)/scenes');
 
 	/** 지금 경로 이름이 이 페이지이거나 그 아래인지. 경로 이름이 없으면(맞는 라우트가 없는 오류 화면) 아니다 */
 	holds(routeId: string | null): boolean {

@@ -71,7 +71,7 @@
 
 	const pick = (scene: PaletteSceneJson): void => {
 		open = false;
-		void goto(resolve(`/(hub)/scenes${scene.search}`));
+		void goto(resolve(`/(hub)/(live)/scenes${scene.search}`));
 	};
 </script>
 
