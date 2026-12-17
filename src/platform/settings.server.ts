@@ -11,7 +11,7 @@ export type HubSettings = { hubRoot: string; contentRoot: string; cacheDir: stri
 const HUB_PACKAGE = 'presentation-hub';
 
 /** HUB_CARD_PLAYER_LIMIT 가 없거나 꼴이 틀리거나 위 끝을 넘을 때의 한도. 잰 결과로 다시 정할 값이라 여기 한 곳에 둔다 */
-const DEFAULT_CARD_PLAYER_LIMIT = 8;
+const DEFAULT_CARD_PLAYER_LIMIT = 12;
 /** 카드 플레이어 한도의 위 끝. 플레이어 문서마다 WebGL 맥락을 쓸 수 있고, 브라우저가 한 번에 살려 두는 맥락의 수에는 끝이 있다 */
 const MAX_CARD_PLAYER_LIMIT = 16;
 
