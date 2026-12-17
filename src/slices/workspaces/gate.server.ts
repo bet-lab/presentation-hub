@@ -1,11 +1,13 @@
-import { realpath } from 'node:fs/promises';
+import type { Stats } from 'node:fs';
+import { realpath, stat } from 'node:fs/promises';
+import { join } from 'node:path';
 import { error } from '@sveltejs/kit';
 import { chooseEviction } from './evict.decide.ts';
 import { EvictWorkspace, OpenedWorkspace, RoomLeft } from './evict.model.ts';
 import type { StartWorkspaceBuild, StopWorkspaceBuild } from './ports.ts';
 import { OpenableWorkspace } from './worktree.model.ts';
 import { OpenTurn, WatchLimit } from './evict.values.ts';
-import { listWorktrees } from './worktrees.server.ts';
+import { isMissing, listWorktrees } from './worktrees.server.ts';
 import { InvalidValue, WorkspaceName } from './workspace-name.values.ts';
 
 // 주소의 작업 공간 이름을 워크트리 경로로 푸는 문. 이름을 경로에 잇지 않는다: 이름의 꼴을 보고, 워크트리 목록을 새로 읽어
@@ -18,7 +20,8 @@ export type WorkspaceGate = {
 	/**
 	 * 그 이름의 작업 공간을 열고(감시 빌드를 시작하거나 차례만 올리고) 이름과 실제 경로를 준다.
 	 * 이름의 꼴이 틀리거나, 목록에 열 수 있는 항목으로 없거나, 목록을 읽지 못했거나, 감시 빌드를 시작하지 못하거나, 문이 닫혔으면 null 이다.
-	 * 열려 있던 이름이 목록에서 사라졌으면 그 감시를 멈춘다. 목록을 읽지 못했을 때는 어느 감시도 건드리지 않는다
+	 * 열려 있던 이름이 목록에서 사라졌거나, 목록을 읽은 뒤 그 폴더가 사라졌거나 링크로 바뀌었으면 그 감시를 멈춘다. 목록을 읽지 못했을
+	 * 때와, 목록을 읽은 뒤 그 폴더를 권한 등으로 다시 읽지 못했을 때는 어느 감시도 건드리지 않는다
 	 */
 	open(name: string): Promise<{ name: string; path: string } | null>;
 	/** 문을 닫고 연 작업 공간의 감시를 모두 멈춘다. 멈추지 못했던 감시도 다시 멈춘다 */
@@ -27,12 +30,25 @@ export type WorkspaceGate = {
 
 type Held = { workspace: OpenedWorkspace; path: string };
 
-/** 경로를 다시 풀어 목록의 실제 경로와 같은지 본다. 목록을 읽은 뒤 폴더가 링크로 바뀌었거나 사라졌으면 false 다 */
-const stillAt = async (path: string): Promise<boolean> => {
+/** 목록을 읽은 뒤 그 자리의 폴더가 사라졌거나 링크로 바뀌었다 */
+const GONE = Symbol('gone');
+/** 그 자리를 권한이나 입출력 오류로 읽지 못했다. 있는지 모른다 */
+type Unreadable = { readonly unreadable: unknown };
+
+/** 폴더와 그 안의 .git 의 파일 식별 정보. 같은 경로라도 지우고 다시 만들면 달라진다 */
+const markOf = (s: Stats): string => `${s.dev}:${s.ino}:${s.birthtimeMs}`;
+
+/**
+ * 목록의 실제 경로를 다시 본다. 그대로 그 자리에 폴더가 있으면 폴더와 그 안의 .git 의 파일 식별 정보를 준다.
+ * 사라졌거나(ENOENT 등) 링크로 바뀌었으면 GONE 이고, 읽지 못했으면(EACCES, EIO 등) 그 오류다
+ */
+const lookAt = async (path: string): Promise<string | typeof GONE | Unreadable> => {
 	try {
-		return (await realpath(path)) === path;
-	} catch {
-		return false;
+		if ((await realpath(path)) !== path) return GONE;
+		const [folder, dotGit] = await Promise.all([stat(path), stat(join(path, '.git'))]);
+		return `${markOf(folder)} ${markOf(dotGit)}`;
+	} catch (cause) {
+		return isMissing(cause) ? GONE : { unreadable: cause };
 	}
 };
 
@@ -82,8 +98,14 @@ export function createWorkspaceGate(
 			(candidate): candidate is OpenableWorkspace => candidate instanceof OpenableWorkspace && candidate.name.equals(name)
 		);
 		const path = entry?.path.text;
-		if (path === undefined || !(await stillAt(path))) {
+		const look = path === undefined ? GONE : await lookAt(path);
+		if (path === undefined || look === GONE) {
 			await release(name.text);
+			return null;
+		}
+		// 다시 볼 때 읽지 못했으면 그 폴더가 있는지 모른다. 목록을 읽지 못했을 때와 같이 감시는 두고 이번 요청만 열지 못한 것으로 답한다
+		if (typeof look !== 'string') {
+			console.error(`작업 공간 ${name.text} 의 폴더를 다시 읽지 못했다:`, look.unreadable);
 			return null;
 		}
 		const mine = held.get(name.text);

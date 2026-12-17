@@ -38,7 +38,7 @@ const git = async (dir: string, ...args: string[]): Promise<string> =>
 	(await run('git', ['-C', dir, ...args], { env: gitEnv(), maxBuffer: MAX_BUFFER, encoding: 'utf8' })).stdout;
 
 /** 그 경로가 없다는 오류다(ENOENT·ENOTDIR). 권한이나 자원 때문에 읽지 못한 것과는 오류 글이 아니라 코드로 가른다 */
-const isMissing = (cause: unknown): boolean =>
+export const isMissing = (cause: unknown): boolean =>
 	cause instanceof Error && 'code' in cause && (cause.code === 'ENOENT' || cause.code === 'ENOTDIR');
 
 /** 실제 경로. 그 경로가 없으면 null 이고, 있는지 읽지 못했으면(권한 등) 던진다 */

@@ -3,7 +3,7 @@ import { chmod, mkdir, readdir, readFile, rm, symlink, writeFile } from 'node:fs
 import { basename, dirname, join } from 'node:path';
 import { promisify } from 'node:util';
 import { isHttpError } from '@sveltejs/kit';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { createGenerationPool, createGenerations } from '../../src/slices/stage-build/index.server.ts';
 import {
 	createWorkspaceGate,
@@ -17,6 +17,23 @@ import { contentRepo, type ContentRepo } from '../helpers/content-repo.ts';
 
 // 작업 공간의 목록과 여는 문. 내용 리포는 예제 내용을 리포 밖 임시 폴더에 복사해 git init 한 것이고, 워크트리는 그 옆에 둔다.
 // 감시 빌드를 부르는 포트는 부른 차례를 적는 가짜다. 세대를 함께 쓰는 시험만 실제 풀과 실제 빌더로 돈다.
+
+// 문이 목록을 읽은 바로 뒤에 시험의 일을 끼운다. 목록을 읽은 뒤 문이 폴더를 다시 볼 때까지 사이의 변화를 본다.
+// 끼울 일이 없으면 목록 읽기는 그대로다
+const afterList = vi.hoisted(() => ({ work: null as (() => Promise<void>) | null }));
+vi.mock('../../src/slices/workspaces/worktrees.server.ts', async (importOriginal) => {
+	const original = await importOriginal<typeof import('../../src/slices/workspaces/worktrees.server.ts')>();
+	return {
+		...original,
+		listWorktrees: async (...args: Parameters<typeof original.listWorktrees>) => {
+			const listed = await original.listWorktrees(...args);
+			const work = afterList.work;
+			afterList.work = null;
+			await work?.();
+			return listed;
+		}
+	};
+});
 
 const run = promisify(execFile);
 const cleanups: (() => Promise<void>)[] = [];
@@ -401,6 +418,45 @@ describe('작업 공간 목록', () => {
 		const content = await repo();
 		const draft = await content.addWorktree('draft', 'draft');
 		await expectKeptThrough(content, draft, (check) => withLockedFolder(draft, check));
+	});
+
+	it.skipIf(process.getuid?.() === 0)('목록을 읽은 뒤 문이 워크트리 폴더를 다시 볼 때 권한 때문에 읽지 못하면 그 요청만 null 로 답하고, 감시를 멈추지 않는다', async () => {
+		const content = await repo();
+		const draft = await content.addWorktree('nest/draft', 'draft');
+		const ports = fakePorts();
+		const opening = gate(content.root, ports);
+		expect(await opening.open('draft')).toEqual({ name: 'draft', path: draft });
+		const nest = dirname(draft);
+		try {
+			afterList.work = () => chmod(nest, 0o000);
+			const logged = await errorsDuring(async () => {
+				expect(await opening.open('draft')).toBeNull();
+			});
+			expect(logged).toContain('EACCES');
+		} finally {
+			await chmod(nest, 0o755);
+		}
+		expect(ports.calls).toEqual(['start draft']);
+		expect(await opening.open('draft')).toEqual({ name: 'draft', path: draft });
+		expect(ports.calls).toEqual(['start draft']);
+	});
+
+	it('목록을 읽은 뒤 문이 워크트리 폴더를 다시 볼 때 폴더가 사라졌거나 링크로 바뀌었으면 null 로 답하고 감시를 걷는다', async () => {
+		const content = await repo();
+		const draft = await content.addWorktree('draft', 'draft');
+		const review = await content.addWorktree('review', 'review');
+		const ports = fakePorts();
+		const opening = gate(content.root, ports);
+		for (const name of ['draft', 'review']) expect((await opening.open(name))?.name).toBe(name);
+		afterList.work = () => rm(draft, { recursive: true, force: true });
+		expect(await opening.open('draft')).toBeNull();
+		const elsewhere = await repo();
+		afterList.work = async () => {
+			await rm(review, { recursive: true, force: true });
+			await symlink(elsewhere.root, review);
+		};
+		expect(await opening.open('review')).toBeNull();
+		expect(ports.calls).toEqual(['start draft', 'start review', 'stop draft', 'stop review']);
 	});
 
 	it.skipIf(process.getuid?.() === 0)('내용 폴더의 실제 경로를 권한 때문에 읽지 못하면 리포가 아닌 것이 아니라 읽지 못한 것이고, 감시를 멈추지 않는다', async () => {
