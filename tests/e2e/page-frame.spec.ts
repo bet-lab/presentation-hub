@@ -67,7 +67,8 @@ async function press(page: Page, key: string, at: number): Promise<void> {
 }
 
 /**
- * 무대 틀 하나의 쪽 틀. layers 는 그 틀 안의 쪽 틀 층의 수, onTop 은 층이 테마 뿌리의 마지막 자식인지(장면 위에 놓였는지)다.
+ * 무대 틀 하나의 쪽 틀. layers 는 그 틀의 쪽 틀 층의 수다. 층은 테마 뿌리의 그림자 트리에 든다. onTop 은 층이 그 안에서 장면의
+ * 자식을 보이는 slot 뒤의 마지막 요소이고(장면 위에 놓였다), 장면의 자리(테마 뿌리의 자식)에는 섞이지 않았는지다.
  * 층이 없으면 onTop 은 null 이다
  */
 type StageFrame = Drawn & { heading: string; inert: boolean; layers: number; onTop: boolean | null };
@@ -76,14 +77,17 @@ type StageFrame = Drawn & { heading: string; inert: boolean; layers: number; onT
 const stageFrames = (page: Page): Promise<StageFrame[]> =>
 	page.evaluate(() =>
 		[...document.querySelectorAll<HTMLElement>('.ph-stage')].map((stage) => {
-			const theme = stage.querySelector(':scope > .ph-theme');
-			const layers = stage.querySelectorAll('.ph-page-frame');
+			const tree = stage.querySelector(':scope > .ph-theme')?.shadowRoot ?? null;
+			const layers = [...(tree?.querySelectorAll('.ph-page-frame') ?? [])];
 			const layer = layers[0];
 			return {
 				heading: stage.querySelector('h1, h2')?.textContent ?? '',
 				inert: stage.hasAttribute('inert'),
 				layers: layers.length,
-				onTop: layer === undefined ? null : theme?.lastElementChild === layer,
+				onTop:
+					layer === undefined
+						? null
+						: tree?.firstElementChild?.localName === 'slot' && tree.lastElementChild === layer && stage.querySelector('.ph-page-frame') === null,
 				page: layer?.querySelector('.ph-page-number')?.textContent ?? null,
 				source: layer?.querySelector('.ph-page-source')?.textContent ?? null
 			};
@@ -170,8 +174,8 @@ const measure = (page: Page, tweak: Record<string, string> = {}): Promise<{ numb
 		({ tweak, width }) => {
 			const stage = [...document.querySelectorAll<HTMLElement>('.ph-stage')].find((s) => !s.hasAttribute('inert'));
 			const theme = stage?.querySelector<HTMLElement>(':scope > .ph-theme');
-			const number = theme?.querySelector<HTMLElement>('.ph-page-number');
-			const source = theme?.querySelector<HTMLElement>('.ph-page-source');
+			const number = theme?.shadowRoot?.querySelector<HTMLElement>('.ph-page-number');
+			const source = theme?.shadowRoot?.querySelector<HTMLElement>('.ph-page-source');
 			if (stage === undefined || theme === null || theme === undefined || number === null || number === undefined || source === null || source === undefined) {
 				throw new Error('보이는 구간에 쪽 번호 줄과 출처 줄이 없다');
 			}

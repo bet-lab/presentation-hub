@@ -500,12 +500,16 @@ describe('쪽 틀', () => {
 			stop(3, 1, 3, { page: 4, source: null })
 		]
 	};
+	/** 무대마다의 테마 뿌리. 놓인 차례다 */
+	const themesOf = (root: HTMLElement): HTMLElement[] => [...root.querySelectorAll<HTMLElement>(':scope > .ph-stage > .ph-theme')];
+	/** 테마 뿌리 하나의 쪽 틀 층 전부. 층은 테마 뿌리의 그림자 트리에 든다 */
+	const layersIn = (theme: HTMLElement | null | undefined): Element[] => [...(theme?.shadowRoot?.querySelectorAll('.ph-page-frame') ?? [])];
 	/** 구간마다의 무대에 그린 것: 장면의 글, 쪽 번호, 출처 줄. 놓인 차례다 */
 	const drawn = (root: HTMLElement): { scene: string; page: string | null; source: string | null }[] =>
-		[...root.querySelectorAll<HTMLElement>(':scope > .ph-stage')].map((stage) => ({
-			scene: stage.querySelector(':scope > .ph-theme > p')?.textContent ?? '',
-			page: stage.querySelector(':scope > .ph-theme > .ph-page-frame > .ph-page-number')?.textContent ?? null,
-			source: stage.querySelector(':scope > .ph-theme > .ph-page-frame > .ph-page-source')?.textContent ?? null
+		themesOf(root).map((theme) => ({
+			scene: theme.querySelector(':scope > p')?.textContent ?? '',
+			page: layersIn(theme).at(0)?.querySelector(':scope > .ph-page-number')?.textContent ?? null,
+			source: layersIn(theme).at(0)?.querySelector(':scope > .ph-page-source')?.textContent ?? null
 		}));
 
 	it('띄운 구간마다 그 구간의 쪽 번호와 출처 줄을 테마 뿌리 안, 장면이 그린 것 위에 그린다. 쪽 틀을 끈 구간에는 그리지 않는다', async () => {
@@ -518,22 +522,26 @@ describe('쪽 틀', () => {
 			{ scene: 'a:구간0', page: '1', source: null },
 			{ scene: 'c:구간2', page: null, source: null }
 		]);
-		// 쪽 틀을 끈 구간의 테마 뿌리 안에는 장면이 그린 것뿐이다
-		const themes = [...h.root.querySelectorAll<HTMLElement>(':scope > .ph-stage > .ph-theme')];
-		expect(themes.map((theme) => theme.children.length)).toEqual([2, 2, 1]);
-		// 층은 장면이 그린 것 뒤에 놓여 그 위에 겹친다
-		expect(themes[0]?.lastElementChild?.className).toBe('ph-page-frame');
+		// 어느 구간이든 테마 뿌리의 자식은 장면이 그린 것뿐이다. 층은 그림자 트리에 들고, 쪽 틀을 끈 구간에는 그림자 뿌리도 없다
+		const themes = themesOf(h.root);
+		expect(themes.map((theme) => theme.children.length)).toEqual([1, 1, 1]);
+		expect(themes.map((theme) => layersIn(theme).length)).toEqual([1, 1, 0]);
+		expect(themes.map((theme) => theme.shadowRoot === null)).toEqual([false, false, true]);
+		// 층은 장면이 그린 것을 보이는 slot 뒤에 놓여 그 위에 겹친다
+		expect([...(themes[0]?.shadowRoot?.children ?? [])].map((el) => el.localName)).toEqual(['slot', 'div']);
+		expect(themes[0]?.shadowRoot?.lastElementChild?.className).toBe('ph-page-frame');
 	});
 
 	it('같은 구간 안에서 옮기면 그려 둔 쪽 틀을 그대로 두고, 구간을 넘으면 그 구간의 쪽 틀이 구간과 함께 보이고 숨는다', async () => {
 		const h = start({ timeline: FRAMED });
 		h.send(deckMessage(1, 1));
 		await flush();
-		const layerOfB = h.root.querySelector('.ph-page-frame');
+		const layerOfB = layersIn(themesOf(h.root).at(0)).at(0);
+		expect(layerOfB).toBeDefined();
 		h.send(key('ArrowRight'));
 		await flush();
 		expect(h.replies.at(-1)).toEqual({ type: 'stop', seq: 1, at: 2 });
-		expect(h.root.querySelector('.ph-page-frame')).toBe(layerOfB);
+		expect(layersIn(themesOf(h.root).at(0))).toEqual([layerOfB]);
 		// 쪽 틀을 끈 구간 2(c)로 넘어가면 보이는 무대에 쪽 틀이 없다. 구간 1(b)과 구간 3(d)은 제 쪽 틀을 단 채 숨어 있다
 		h.send(key('ArrowRight'));
 		await flush();
@@ -607,10 +615,39 @@ describe('쪽 틀', () => {
 		await flush();
 		expect(h.replies.at(-1)).toEqual({ type: 'stop', seq: 1, at: 2 });
 		expect(shownDraw(h.root)).toEqual(framed);
-		// 층은 장면이 다시 그린 것 뒤에 하나만 놓인다
+		// 층은 하나이고, 장면의 자리에는 장면이 다시 그린 것만 있다
 		const theme = [...h.root.querySelectorAll<HTMLElement>(':scope > .ph-stage:not([inert]) > .ph-theme')].at(0);
-		expect(theme?.querySelectorAll(':scope > .ph-page-frame')).toHaveLength(1);
-		expect(theme?.lastElementChild?.className).toBe('ph-page-frame');
+		expect(layersIn(theme)).toHaveLength(1);
+		expect(theme?.innerHTML).toBe('<p>b:구간1</p>');
+	});
+
+	it('제 자리에 자식이 하나만 남게 지켜보는 장면과 다투지 않는다. 그 장면이 볼 변화를 만들지 않는다', async () => {
+		/** 지켜보는 쪽이 불린 횟수. 다툼이 끝없이 돌지 않게 열두 번에서 끊는다 */
+		let calls = 0;
+		const guarding = {
+			scene: { id: 'b', version: 1 },
+			configureMedia: () => {},
+			mount: (target: HTMLElement, input: Input) => {
+				const p = target.ownerDocument.createElement('p');
+				p.textContent = `b:${String(input.props.title)}`;
+				target.replaceChildren(p);
+				const guard = new MutationObserver(() => {
+					calls += 1;
+					if (calls >= 12) guard.disconnect();
+					if (target.children.length !== 1 || target.firstElementChild !== p) target.replaceChildren(p);
+				});
+				guard.observe(target, { childList: true });
+				return { update: () => {}, destroy: () => guard.disconnect() };
+			}
+		};
+		const h = start({ timeline: FRAMED, chunk: (id) => (id === 'b' ? Promise.resolve(guarding) : undefined) });
+		h.send(deckMessage(1, 1));
+		await flush();
+		h.send(key('ArrowRight'));
+		await flush();
+		expect(h.replies.at(-1)).toEqual({ type: 'stop', seq: 1, at: 2 });
+		expect(calls).toBe(0);
+		expect(shownDraw(h.root)).toEqual([{ scene: 'b:구간1', page: '2', source: '기상청, 2024' }]);
 	});
 
 	it('준비가 늦게 끝나는 장면이 그때 제 자리를 비우고 다시 그려도, 닿았다고 알린 화면에 쪽 틀이 있다', async () => {
@@ -629,6 +666,7 @@ describe('쪽 틀', () => {
 		const h = start();
 		h.send(deckMessage(1, 1));
 		await flush();
+		expect(themesOf(h.root).map((theme) => theme.shadowRoot)).toEqual([null, null, null]);
 		expect(h.root.querySelector('.ph-page-frame')).toBeNull();
 		expect(visibleText(h.root)).toEqual(['b:구간1']);
 	});
@@ -639,9 +677,9 @@ describe('쪽 틀', () => {
 		h.send(deckMessage(1, 1, withoutB));
 		await flush();
 		expect(h.replies).toEqual([{ type: 'stop', seq: 1, at: 1 }]);
-		const theme = h.root.querySelector('[data-missing-scene="b"]')?.parentElement;
-		expect(theme?.querySelector(':scope > .ph-page-frame > .ph-page-number')?.textContent).toBe('2');
-		expect(theme?.querySelector(':scope > .ph-page-frame > .ph-page-source')?.textContent).toBe('기상청, 2024');
+		const layer = layersIn(h.root.querySelector('[data-missing-scene="b"]')?.parentElement).at(0);
+		expect(layer?.querySelector(':scope > .ph-page-number')?.textContent).toBe('2');
+		expect(layer?.querySelector(':scope > .ph-page-source')?.textContent).toBe('기상청, 2024');
 	});
 });
 

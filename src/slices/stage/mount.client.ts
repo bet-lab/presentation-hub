@@ -48,9 +48,9 @@ export type StageFrame = {
 	 */
 	setVisibility(shown: Shown): void;
 	/**
-	 * 이 무대에 그릴 쪽 틀(쪽 번호와 출처 줄)을 맞춘다. 쪽 틀은 테마 뿌리 안에서 장면 위에 겹친 층이다(page-frame.client.ts).
-	 * 장면을 mount 한 뒤에 부른다. 쪽 틀이 없으면 층을 두지 않아 테마 뿌리 안은 장면이 그린 것뿐이다. 건 뒤에 장면이 제 자리를
-	 * 통째로 비우며 다시 그려도 층은 다시 붙는다
+	 * 이 무대에 그릴 쪽 틀(쪽 번호와 출처 줄)을 맞춘다. 쪽 틀은 테마 뿌리 안에서 장면 위에 겹친 층이고, 테마 뿌리의 자식이 아니라
+	 * 그림자 트리에 든다(page-frame.client.ts). 그래서 테마 뿌리의 자식은 늘 장면이 그린 것뿐이고, 장면이 제 자리를 통째로 비우며
+	 * 다시 그려도 층은 그대로다. 쪽 틀이 없으면 층도 그림자 트리도 두지 않는다
 	 */
 	setPageFrame(frame: PageFrame | NoPageFrame): void;
 	remove(): void;
@@ -60,7 +60,7 @@ export type StageFrame = {
  * 논리 캔버스 크기의 무대를 root 에 붙이고, 잘리지 않게 줄이거나 늘려 창 가운데에 놓는다.
  * 무대 뿌리(.ph-stage) 바로 아래 하나뿐인 자식이 테마 뿌리(.ph-theme)다. 테마 뿌리는 무대를 꽉 채우는 같은 상자이고
  * (절대 위치라 장면의 배치 기준과 여백 접힘이 무대 뿌리 바로 아래와 같다), 물려주는 속성은 걸지 않는다.
- * 테마 뿌리 안에는 장면이 그린 것과, 쪽 틀을 건 무대라면 그 위에 겹친 쪽 틀 층(.ph-page-frame)이 든다.
+ * 테마 뿌리의 자식은 장면이 그린 것뿐이다. 쪽 틀을 건 무대라면 테마 뿌리의 그림자 트리에 장면 위로 겹친 쪽 틀 층(.ph-page-frame)이 든다.
  * 테마는 테마 뿌리의 data-theme 에만 단다. NoTheme 이면 달지 않는다(테마를 싣지 않은 load, 테마를 걸지 못한 load·덱).
  */
 export function createStageFrame(
@@ -107,9 +107,5 @@ export function createStageFrame(
 	const pageFrame = createPageFrameLayer(target);
 	fit();
 	root.append(stage);
-	const remove = (): void => {
-		pageFrame.remove();
-		stage.remove();
-	};
-	return { target, fit, setVisibility, setPageFrame: (frame) => pageFrame.set(frame), remove };
+	return { target, fit, setVisibility, setPageFrame: (frame) => pageFrame.set(frame), remove: () => stage.remove() };
 }
