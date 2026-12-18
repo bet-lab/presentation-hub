@@ -205,9 +205,10 @@ describe('쪽 틀 층', () => {
 			el.textContent = text;
 			return el;
 		};
-		/** 층이 그대로이고, 장면의 자리에는 장면이 둔 것만 있는지 본다 */
+		/** 그려 둔 바로 그 층이 하나 그대로이고, 장면의 자리에는 장면이 둔 것만 있는지 본다 */
 		const kept = (html: string): void => {
-			expect(layersOf(root)).toEqual([first]);
+			expect(layersOf(root)).toHaveLength(1);
+			expect(layersOf(root).at(0)).toBe(first);
 			expect(root.shadowRoot?.lastElementChild).toBe(first);
 			expect(root.innerHTML).toBe(html);
 		};

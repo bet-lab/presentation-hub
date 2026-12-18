@@ -541,7 +541,10 @@ describe('쪽 틀', () => {
 		h.send(key('ArrowRight'));
 		await flush();
 		expect(h.replies.at(-1)).toEqual({ type: 'stop', seq: 1, at: 2 });
-		expect(layersIn(themesOf(h.root).at(0))).toEqual([layerOfB]);
+		// 새로 그린 같은 꼴의 층이 아니라 그려 둔 바로 그 층이다
+		const kept = layersIn(themesOf(h.root).at(0));
+		expect(kept).toHaveLength(1);
+		expect(kept.at(0)).toBe(layerOfB);
 		// 쪽 틀을 끈 구간 2(c)로 넘어가면 보이는 무대에 쪽 틀이 없다. 구간 1(b)과 구간 3(d)은 제 쪽 틀을 단 채 숨어 있다
 		h.send(key('ArrowRight'));
 		await flush();
