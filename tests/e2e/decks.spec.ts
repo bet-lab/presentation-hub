@@ -388,10 +388,11 @@ test('첫 목록을 받는 동안 빌드 알림이 와도 늦으면 뼈대가 �
 
 test('거르개에 맞는 덱이 없으면 그렇게 적는다', async ({ page }) => {
 	await openDecks(page, '/decks', 'demo');
-	await expect(page.getByTestId('deck-count')).toHaveText('덱 1개');
+	// 예제 내용의 덱은 demo 와 pages 둘이다
+	await expect(page.getByTestId('deck-count')).toHaveText('덱 2개');
 	await filter(page).fill('없는 덱');
 	await expect(page.getByTestId('deck-list-no-match')).toHaveText('거르개에 맞는 덱이 없습니다.');
-	await expect(page.getByTestId('deck-count')).toHaveText('1개 가운데 0개');
+	await expect(page.getByTestId('deck-count')).toHaveText('2개 가운데 0개');
 	await expect(card(page, 'demo')).toHaveCount(0);
 	// 조작부 줄은 그대로다
 	await expect(formGroup(page)).toBeVisible();
@@ -453,15 +454,16 @@ test.describe('덱이 여럿인 목록', () => {
 
 	test('거르개에 쓴 글로 목록이 걸러지고 주소의 q 에 남는다', async ({ page }) => {
 		await openDecks(page, `${site.hub.url}/decks`, 'demo');
-		await expect(page.getByTestId('deck-card')).toHaveCount(4);
-		await expect(page.getByTestId('deck-count')).toHaveText('덱 4개');
+		// 예제 내용의 둘(demo, pages)에 이 묶음이 더한 셋이다
+		await expect(page.getByTestId('deck-card')).toHaveCount(5);
+		await expect(page.getByTestId('deck-count')).toHaveText('덱 5개');
 
 		// 제목을 대소문자 가리지 않고 거른다
 		await filter(page).fill('QUARTER');
 		await expect(page).toHaveURL(/\/decks\?q=QUARTER$/);
 		await expect(page.getByTestId('deck-card')).toHaveCount(1);
 		await expect(card(page, 'quarterly-review')).toBeVisible();
-		await expect(page.getByTestId('deck-count')).toHaveText('4개 가운데 1개');
+		await expect(page.getByTestId('deck-count')).toHaveText('5개 가운데 1개');
 
 		// id 로도 거르고, 읽지 못한 덱은 id 로 거른다
 		await filter(page).fill(' deck ');
@@ -478,8 +480,8 @@ test.describe('덱이 여럿인 목록', () => {
 		// 비우면 주소에서 q 를 지운다
 		await filter(page).fill('');
 		await expect(page).toHaveURL(/\/decks$/);
-		await expect(page.getByTestId('deck-card')).toHaveCount(4);
-		await expect(page.getByTestId('deck-count')).toHaveText('덱 4개');
+		await expect(page.getByTestId('deck-card')).toHaveCount(5);
+		await expect(page.getByTestId('deck-count')).toHaveText('덱 5개');
 	});
 
 	test('읽지 못한 덱은 그 카드(표에서는 그 줄)만 오류로 보이고 나머지는 보인다', async ({ page }) => {
@@ -891,24 +893,25 @@ test.describe('제목이 빈 덱', () => {
 		await site?.close();
 	});
 
-	test('제목이 빈 덱은 id 를 이름으로 보이고, 표와 격자에서 그 링크로 발표를 열 수 있다', async ({ page, context }) => {
+	test('제목이 비었거나 공백뿐인 덱은 읽지 못한 덱으로 보이고, 이름 없는 링크를 그리지 않는다', async ({ page }) => {
 		await page.setViewportSize(WIDE);
 		await openDecks(page, `${site.hub.url}/decks`, 'demo');
-		const openFrom = async (link: Locator, id: string): Promise<void> => {
-			await expect(link).toBeVisible();
-			const box = await link.boundingBox();
-			expect(box?.height ?? 0, `${id} 링크의 높이`).toBeGreaterThan(0);
-			await expect(link).toHaveAttribute('title', id);
-			const opened = context.waitForEvent('page');
-			await link.click();
-			const presenter = await opened;
-			await presenter.waitForURL((url) => url.pathname === `/decks/${id}/present`);
-			await presenter.close();
+		// 덱 검사가 제목을 거절하므로, 격자와 표 어디에도 높이가 0 이거나 이름이 없는 발표 링크가 생기지 않는다
+		const unreadable = async (item: Locator, id: string): Promise<void> => {
+			await expect(item, id).toContainText('읽지 못했습니다');
+			await expect(item, id).toContainText(id);
+			await expect(item.getByTestId('deck-issue'), id).toContainText('deck-shape');
+			await expect(item.getByRole('link'), id).toHaveCount(0);
 		};
 
-		for (const id of BLANK) await openFrom(card(page, id).getByRole('link', { name: id, exact: true }), id);
+		for (const id of BLANK) {
+			await unreadable(card(page, id), id);
+			await expect(page.locator(`[data-deck-picture="${id}"]`)).toHaveCount(0);
+		}
 		await formItem(page, '표로 보기').click();
-		for (const id of BLANK) await openFrom(row(page, id).getByRole('link', { name: id, exact: true }), id);
+		for (const id of BLANK) await unreadable(row(page, id), id);
+		// 제목이 있는 덱은 그대로 열 수 있다
+		await expect(row(page, 'demo').getByRole('link', { name: DEMO_TITLE })).toBeVisible();
 	});
 });
 

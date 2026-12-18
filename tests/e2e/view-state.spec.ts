@@ -99,17 +99,18 @@ test('얕게 바꾼 보기 상태가 화면에 바로 보이고 다시 읽은 �
 	await expect(page).toHaveURL((url) => url.searchParams.get('q') === '없는 덱');
 	await expect(page.getByTestId('deck-list-no-match')).toBeVisible();
 	await expect(demo(page)).toHaveCount(0);
-	await expect(count).toHaveText('1개 가운데 0개');
+	// 예제 내용의 덱은 demo 와 pages 둘이고, 「무늬」는 demo 의 제목에만 있다
+	await expect(count).toHaveText('2개 가운데 0개');
 
 	await filter(page).fill('무늬');
 	await expect(page).toHaveURL((url) => url.searchParams.get('q') === '무늬');
 	await expect(demo(page)).toBeVisible();
-	await expect(count).toHaveText('1개 가운데 1개');
+	await expect(count).toHaveText('2개 가운데 1개');
 
 	await page.reload();
 	await expect(filter(page)).toHaveValue('무늬');
 	await expect(demo(page)).toBeVisible();
-	await expect(count).toHaveText('1개 가운데 1개');
+	await expect(count).toHaveText('2개 가운데 1개');
 	await expect(page).toHaveURL((url) => url.searchParams.get('q') === '무늬');
 
 	await page.goto('/decks?q=%EC%97%86%EB%8A%94');
