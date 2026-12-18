@@ -28,7 +28,9 @@ export function keepFocusOut(frame: HTMLIFrameElement, defer: (run: () => void) 
 	const giveBack = (): void => {
 		if (stopped) return;
 		if (last !== null && last.isConnected) last.focus({ preventScroll: true });
-		else frame.blur();
+		// 돌려줄 요소가 없으면 허브의 창에 초점을 준다. 그러면 초점이 iframe 의 문서에서 허브 문서의 몸으로 온다.
+		// iframe 의 blur() 는 Chrome 에서만 초점을 옮기고 WebKit 에서는 옮기지 않는다
+		else doc.defaultView?.focus();
 	};
 	// focus 사건은 초점을 옮기는 도중에 온다. 옮기기가 끝난 뒤에 돌려주어야 브라우저가 키를 보내는 문서도 돌아온다
 	const taken = (): void => defer(giveBack);
