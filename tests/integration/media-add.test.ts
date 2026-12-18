@@ -1,7 +1,8 @@
 // 그림·영상을 들이는 명령과 그 본체(addMedia). 예제 내용을 git 리포로 만든 임시 내용 리포와 그 워크트리에서 본다.
 // 허브 리포 노릇은 임시 리포가 한다(이 허브 리포에는 쓰지 않는다). 먼저 pnpm build 가 있어야 한다.
 import { createHash, randomBytes } from 'node:crypto';
-import { mkdir, readdir, readFile, stat, writeFile } from 'node:fs/promises';
+import { existsSync } from 'node:fs';
+import { mkdir, readdir, readFile, stat, symlink, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { afterAll, describe, expect, it } from 'vitest';
 import { addMedia, openMediaShelf, type AddMediaJson } from '../../src/slices/media/index.server.ts';
@@ -154,9 +155,10 @@ describe('매체 들이기', { timeout: 120_000 }, () => {
 		}
 		expect(sha256(await readFile(objectAt(deviceMedia(content.root), sha)))).toBe(sha);
 		expect(JSON.parse(await readFile(metaAt(draft, sha), 'utf8'))).toEqual({ sha256: sha, size: big.length, type: 'video/mp4' });
-		// 임시 파일도, 메타 파일 옆의 쓰다 만 파일도 남지 않는다
+		// 임시 파일도, 메타 파일 옆의 쓰다 만 파일도 남지 않는다. 그 폴더에는 앞 두 자가 같은 다른 매체의 메타 파일이 있을 수 있다
 		expect(await readdir(join(deviceMedia(content.root), 'tmp'))).toEqual([]);
-		expect(await readdir(join(draft, 'media/meta', sha.slice(0, 2)))).toEqual([`${sha}.json`]);
+		const beside = await readdir(join(draft, 'media/meta', sha.slice(0, 2)));
+		expect(beside.filter((name) => name.startsWith(sha))).toEqual([`${sha}.json`]);
 	});
 
 	it('들인 매체는 라이브를 보는 허브와 새 워크트리에서 바로 읽힌다', async () => {
@@ -294,6 +296,143 @@ describe('매체 들이기', { timeout: 120_000 }, () => {
 		);
 		expect(await listFiles(join(hub.root, '.git/hub'))).toEqual([]);
 		expect(await readdir(join(hub.example, 'media/tmp'))).toEqual([]);
+
+		// 같은 출처로 다시 넣으면 그대로다. 다른 출처로 넣으면 있던 메타 파일을 바꾸지 않고 거절한다
+		const metaBytes = await readFile(metaAt(hub.example, sha));
+		added(await add(hub.example, [from.path('figure.png')], { hubRoot: hub.root, source: '직접 만든 것' }));
+		const other = refused(await add(hub.example, [from.path('figure.png')], { hubRoot: hub.root, source: '다른 출처' }));
+		expect(other).toContain('있던 메타 파일의 값이 들이려는 것과 다르다(source)');
+		expect(other).toContain('그 메타 파일을 직접 고친다');
+		expect((await readFile(metaAt(hub.example, sha))).equals(metaBytes)).toBe(true);
+	});
+
+	it('브랜치와 같은 이름의 태그가 있어도 라이브를 알아보고 거절한다', async () => {
+		const content = await repo();
+		const draft = await content.addWorktree('draft', 'draft');
+		// 같은 이름의 태그가 있으면 git 은 브랜치의 줄인 이름을 heads/<이름> 으로 적는다
+		await content.git('update-ref', 'refs/tags/main', 'HEAD');
+		await content.git('update-ref', 'refs/tags/draft', 'HEAD');
+		const from = await files({ 'ok.png': media(PNG_HEAD) });
+		const before = await worktreeSnapshot(content.root);
+		expect(refused(await add(content.root, [from.path('ok.png')]))).toContain('라이브');
+		expect(worktreeChanges(before, await worktreeSnapshot(content.root))).toEqual([]);
+		expect(await listFiles(join(content.root, '.git/hub'))).toEqual([]);
+		// 다른 브랜치의 워크트리는 같은 이름의 태그가 있어도 들인다
+		expect(added(await add(draft, [from.path('ok.png')])).added).toHaveLength(1);
+	});
+
+	it('기기의 매체 폴더가 링크를 따라가면 리포 밖이면 거절하고 어디에도 쓰지 않는다', async () => {
+		const outside = await tempDir('ph-media-outside-');
+		cleanups.push(outside.cleanup);
+		const png = media(PNG_HEAD);
+		const sha = sha256(png);
+		const from = await files({ 'figure.png': png });
+		const refusedUntouched = async (content: ContentRepo, draft: string): Promise<void> => {
+			const before = await worktreeSnapshot(draft);
+			const message = refused(await add(draft, [from.path('figure.png')]));
+			expect(message).toContain('허용한 폴더 밖이라 들이지 않았다');
+			expect(worktreeChanges(before, await worktreeSnapshot(draft))).toEqual([]);
+			expect(await listFiles(outside.dir)).toEqual([]);
+			expect(await isFile(metaAt(draft, sha))).toBe(false);
+			expect(await isFile(objectAt(deviceMedia(content.root), sha))).toBe(false);
+		};
+
+		// 매체 폴더의 윗폴더가 밖을 가리킨다
+		const first = await repo();
+		const firstDraft = await first.addWorktree('draft', 'draft');
+		await symlink(outside.dir, join(first.root, '.git/hub'));
+		await refusedUntouched(first, firstDraft);
+
+		// 그 해시가 들어갈 폴더만 밖을 가리킨다. 임시 파일은 썼다가 지운다
+		const second = await repo();
+		const secondDraft = await second.addWorktree('draft', 'draft');
+		await mkdir(join(deviceMedia(second.root), 'objects'), { recursive: true });
+		await symlink(outside.dir, join(deviceMedia(second.root), 'objects', sha.slice(0, 2)));
+		await refusedUntouched(second, secondDraft);
+		expect(await readdir(join(deviceMedia(second.root), 'tmp'))).toEqual([]);
+
+		// 끊긴 링크도 같다
+		const third = await repo();
+		const thirdDraft = await third.addWorktree('draft', 'draft');
+		await symlink(join(outside.dir, 'none'), join(third.root, '.git/hub'));
+		await refusedUntouched(third, thirdDraft);
+	});
+
+	it('메타 파일을 둘 폴더가 링크를 따라가면 워크트리 밖이면 거절하고 매체도 걸지 않는다', async () => {
+		const outside = await tempDir('ph-media-outside-');
+		cleanups.push(outside.cleanup);
+		const content = await repo();
+		const draft = await content.addWorktree('draft', 'draft');
+		// 해시의 앞 두 자 폴더가 워크트리에 아직 없는 매체를 고른다. 그 자리에 링크를 둔다
+		let png = media(PNG_HEAD);
+		while (existsSync(join(draft, 'media/meta', sha256(png).slice(0, 2)))) png = media(PNG_HEAD);
+		const sha = sha256(png);
+		const other = media(PNG_HEAD);
+		const from = await files({ 'figure.png': png, 'other.png': other });
+		await symlink(outside.dir, join(draft, 'media/meta', sha.slice(0, 2)));
+		const before = await worktreeSnapshot(draft);
+		// 함께 넘긴 다른 파일도 들이지 않는다
+		const message = refused(await add(draft, [from.path('other.png'), from.path('figure.png')]));
+		expect(message).toContain('허용한 폴더 밖이라 들이지 않았다');
+		expect(message).toContain('아무것도 들이지 않았다');
+		expect(worktreeChanges(before, await worktreeSnapshot(draft))).toEqual([]);
+		expect(await listFiles(outside.dir)).toEqual([]);
+		expect(await listFiles(join(deviceMedia(content.root), 'objects'))).toEqual([]);
+		expect(await readdir(join(deviceMedia(content.root), 'tmp'))).toEqual([]);
+	});
+
+	it('있던 메타 파일은 바꾸지 않는다. 값이 같으면 그대로 두고, 이 매체와 다르면 거절한다', async () => {
+		const content = await repo();
+		const draft = await content.addWorktree('draft', 'draft');
+		const [png, fresh] = [media(PNG_HEAD), media(PNG_HEAD)];
+		const sha = sha256(png);
+		const from = await files({ 'figure.png': png, 'fresh.png': fresh });
+		added(await add(draft, [from.path('figure.png')]));
+		const meta = metaAt(draft, sha);
+
+		// 손으로 칸을 더하고 꼴을 바꾼 메타 파일. 바이트로 정해지는 값이 같으면 그대로 둔다
+		const edited = `${JSON.stringify({ type: 'image/png', sha256: sha, note: '손으로 더한 칸', size: png.length })}\n`;
+		await writeFile(meta, edited);
+		expect(added(await add(draft, [from.path('figure.png')])).commit).toEqual([`media/meta/${sha.slice(0, 2)}/${sha}.json`]);
+		expect(await readFile(meta, 'utf8')).toBe(edited);
+
+		// 값이 다르거나 읽을 수 없는 메타 파일은 그대로 두고 거절한다. 함께 넘긴 새 파일도 들이지 않는다
+		const wrong: [text: string, reason: string][] = [
+			[`${JSON.stringify({ sha256: sha, size: png.length + 1, type: 'image/png' })}\n`, '있던 메타 파일의 값이 들이려는 것과 다르다(size)'],
+			['{ 쓰다 만 글', '있던 메타 파일을 읽지 못했다'],
+			['[]\n', '있던 메타 파일을 읽지 못했다']
+		];
+		for (const [text, reason] of wrong) {
+			await writeFile(meta, text);
+			const before = await worktreeSnapshot(draft);
+			const message = refused(await add(draft, [from.path('fresh.png'), from.path('figure.png')]));
+			expect(message, text).toContain(reason);
+			expect(message, text).toContain('있던 파일은 그대로 두었고 아무것도 들이지 않았다');
+			expect(await readFile(meta, 'utf8'), text).toBe(text);
+			expect(worktreeChanges(before, await worktreeSnapshot(draft)), text).toEqual([]);
+			expect(await isFile(objectAt(deviceMedia(content.root), sha256(fresh))), text).toBe(false);
+		}
+		expect(await readdir(join(deviceMedia(content.root), 'tmp'))).toEqual([]);
+	});
+
+	it('같은 해시 이름으로 있던 파일의 바이트가 다르면(크기가 같아도) 그대로 두고 거절한다', async () => {
+		const content = await repo();
+		const draft = await content.addWorktree('draft', 'draft');
+		const png = media(PNG_HEAD);
+		const sha = sha256(png);
+		const from = await files({ 'figure.png': png });
+		added(await add(draft, [from.path('figure.png')]));
+		const object = objectAt(deviceMedia(content.root), sha);
+		// 크기는 같고 한 바이트가 다른 깨진 파일
+		const broken = Buffer.from(png);
+		broken[broken.length - 1] = (broken.at(-1) ?? 0) ^ 0xff;
+		await writeFile(object, broken);
+		const before = await worktreeSnapshot(draft);
+		const message = refused(await add(draft, [from.path('figure.png')]));
+		expect(message).toContain(`바이트가 그 해시 이름과 다르다(깨진 파일이다): ${object}`);
+		expect((await readFile(object)).equals(broken)).toBe(true);
+		expect(worktreeChanges(before, await worktreeSnapshot(draft))).toEqual([]);
+		expect(await readdir(join(deviceMedia(content.root), 'tmp'))).toEqual([]);
 	});
 });
 

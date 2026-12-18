@@ -1,5 +1,5 @@
 import { createHash, randomBytes } from 'node:crypto';
-import { link, mkdir, open, readFile, realpath, rename, rm, stat, writeFile } from 'node:fs/promises';
+import { link, lstat, mkdir, open, readFile, realpath, rm, stat, writeFile } from 'node:fs/promises';
 import { basename, dirname, join, relative, sep } from 'node:path';
 import { contentMediaDir, deviceMediaDir, exampleContentDir, metaFile, objectFile, objectsDir, tmpDir } from './homes.server.ts';
 import { chooseHome } from './ingest-home.decide.ts';
@@ -22,14 +22,16 @@ import { InvalidMediaHash, MediaHash, UnsupportedFormat, type MediaType } from '
 import { BranchName, FsPath, InvalidPlace } from './media-place.values.ts';
 import type { CheckoutJson, ReadCheckout } from './ports.ts';
 
-// 그림과 영상을 내용 폴더에 들인다. 파일을 매체 폴더의 임시 이름으로 흘려 쓰며 sha256 과 크기를 재고, 머리에서 형식을 읽은 뒤
-// 해시 이름으로 건다. 같은 해시가 이미 있으면 임시 파일만 버린다. 메타 파일(sha256, size, type)은 내용 폴더에 쓴다.
-// 메타 파일의 글은 그 매체의 바이트만으로 정해지므로 같은 경로에는 언제나 같은 글이 쓰인다(예제 매체의 출처 칸은 예외다).
-// 커밋하지 않고, 있던 파일을 지우지 않는다. 쓸 수 있는 내용 폴더는 ingest-home.decide.ts 가 정한다.
+// 그림과 영상을 내용 폴더에 들인다. 차례는 셋이다.
+// 1. 파일을 모두 매체 폴더의 임시 이름으로 흘려 쓰며 sha256 과 크기를 재고 머리에서 형식을 읽는다.
+// 2. 쓸 자리를 모두 본다. 자리가 허용한 폴더 안인가, 같은 해시 이름의 파일이나 메타 파일이 이미 있으면 이 매체와 맞는가.
+//    하나라도 어긋나면 아무것도 걸지 않는다.
+// 3. 해시 이름과 메타 파일을 건다(하드 링크). 이미 있는 것은 건드리지 않는다.
+// 있던 파일을 덮어쓰지도 지우지도 않고, 커밋하지 않는다. 쓸 수 있는 내용 폴더는 ingest-home.decide.ts 가 정한다.
 
 /**
  * 들인 결과. added 는 넘긴 파일 차례이고 name 은 원래 파일 이름, ref 는 덱에 적을 참조(media:<sha256>)다.
- * commit 은 커밋에 담을 파일(내용 폴더 기준의 경로)이다. 들이지 못했으면 아무것도 쓰지 않았고 message 가 그 까닭이다
+ * commit 은 커밋에 담을 파일(내용 폴더 기준의 경로)이다. 들이지 못했으면 매체도 메타 파일도 쓰지 않았고 message 가 그 까닭이다
  */
 export type AddMediaJson =
 	| { ok: true; added: { name: string; ref: string; type: string; size: number }[]; commit: string[] }
@@ -102,8 +104,12 @@ const refusal = (refused: HomeRefused): string => {
 	return unreachable;
 };
 
-/** 쓸 자리. mediaDir 은 바이트를 둘 매체 폴더, tracked 는 그 바이트를 git 이 추적하는가(예제 매체), source 는 메타 파일에 적을 출처다 */
-type Target = { contentRoot: string; mediaDir: string; tracked: boolean; source: string | null };
+/**
+ * 쓸 자리. mediaDir 은 바이트를 둘 매체 폴더이고 mediaRoot 는 그 매체 폴더가 벗어나면 안 되는 폴더다(기기의 매체 폴더는
+ * git 공용 폴더, 예제 매체는 내용 폴더). 메타 파일은 내용 폴더(contentRoot)를 벗어나면 안 된다. 두 폴더는 실제 경로다.
+ * tracked 는 그 바이트를 git 이 추적하는가(예제 매체), source 는 메타 파일에 적을 출처다
+ */
+type Target = { contentRoot: string; mediaDir: string; mediaRoot: string; tracked: boolean; source: string | null };
 
 /** 고른 자리와 출처가 맞는지 본다. 예제 매체는 출처를 적어야 하고, 내용 리포의 메타 파일은 바이트로 정해지는 값만 가진다 */
 const targetOf = (home: IngestHome, source: string | null): Target | string => {
@@ -111,11 +117,13 @@ const targetOf = (home: IngestHome, source: string | null): Target | string => {
 		if (source === null || source.trim() === '') {
 			return '허브의 예제 매체는 출처를 적어야 한다. --source <출처> 를 붙인다(직접 만들었거나 공개 라이선스가 분명한 작은 파일만 둔다).';
 		}
-		return { contentRoot: home.folder.text, mediaDir: contentMediaDir(home.folder.text), tracked: true, source };
+		const contentRoot = home.folder.text;
+		return { contentRoot, mediaDir: contentMediaDir(contentRoot), mediaRoot: contentRoot, tracked: true, source };
 	}
 	if (home instanceof DeviceHome) {
 		if (source !== null) return '--source 는 허브의 예제 매체에만 쓴다. 내용 리포의 메타 파일은 바이트로 정해지는 값만 가진다.';
-		return { contentRoot: home.folder.text, mediaDir: deviceMediaDir(home.commonDir.text), tracked: false, source: null };
+		const commonDir = home.commonDir.text;
+		return { contentRoot: home.folder.text, mediaDir: deviceMediaDir(commonDir), mediaRoot: commonDir, tracked: false, source: null };
 	}
 	const unreachable: never = home;
 	return unreachable;
@@ -154,32 +162,46 @@ const problemsOf = async (files: readonly string[]): Promise<string[]> => {
 	return [...missing, ...unsupported, ...(unsupported.length > 0 ? [UNSUPPORTED] : [])];
 };
 
-type Stored = { hash: MediaHash; type: MediaType; size: number };
+const isInside = (root: string, path: string): boolean => path === root || path.startsWith(root + sep);
 
 /**
- * 임시 파일을 해시 이름으로 건다(하드 링크). 있던 파일을 덮어쓰지 않는다. 같은 해시가 이미 있으면 그대로 둔다.
- * 이름이 내용의 해시라 같은 바이트다. 크기가 다르면 있던 파일이 깨진 것이라 던진다
+ * 폴더(dir)를 만들면 root 안에 생기는가. dir 에서 위로 올라가며 처음 만나는 있는 것의 실제 경로를 본다.
+ * 링크를 따라가면 root 밖이거나 끊긴 링크면 아니다. root 는 실제 경로다
  */
-const place = async (temp: string, dest: string, size: number): Promise<void> => {
-	try {
-		await link(temp, dest);
-	} catch (error) {
-		if (codeOf(error) !== 'EEXIST') throw error;
-		const existing = await stat(dest);
-		if (!existing.isFile() || existing.size !== size) {
-			throw new Error(`매체 폴더에 같은 해시 이름의 다른 파일이 있다: ${dest}`, { cause: error });
-		}
+const staysInside = async (root: string, dir: string): Promise<boolean> => {
+	let at = dir;
+	for (;;) {
+		const real = await orNull(realpath(at));
+		if (real !== null) return isInside(root, real);
+		const found = await orNull(lstat(at));
+		// 실제 경로는 없는데 링크는 있다. 끊긴 링크다
+		if (found?.isSymbolicLink() === true) return false;
+		// 링크가 아닌 것이 있다. 방금 본 뒤에 다른 실행이 만든 것이라 같은 자리를 다시 본다
+		if (found !== null) continue;
+		if (dirname(at) === at) return false;
+		at = dirname(at);
 	}
 };
 
-/** 파일을 매체 폴더에 넣는다. 다 쓴 뒤에 형식을 읽어, 받지 않는 형식이면 넣지 않는다 */
-const store = async (mediaDir: string, file: string): Promise<Stored | UnsupportedFormat> => {
-	const tmp = tmpDir(mediaDir);
-	await mkdir(tmp, { recursive: true });
+/** root 안에 폴더를 만든다. 만들 자리가 root 밖이면 만들지 않고 false 다 */
+const makeDirInside = async (root: string, dir: string): Promise<boolean> => {
+	if (!(await staysInside(root, dir))) return false;
+	await mkdir(dir, { recursive: true });
+	return isInside(root, await realpath(dir));
+};
+
+const outside = (dir: string, root: string): string =>
+	`매체를 쓸 자리가 링크를 따라가면 허용한 폴더 밖이라 들이지 않았다: ${dir}\n쓰는 곳은 ${root} 안이어야 한다.`;
+
+type Staged = { file: string; temp: string; hash: MediaHash; type: MediaType; size: number };
+
+/** 파일을 임시 이름으로 흘려 쓰며 해시와 크기를 잰다. 다 쓴 뒤에 형식을 읽어, 받지 않는 형식이면 임시 파일을 버린다 */
+const stage = async (tmp: string, file: string): Promise<Staged | UnsupportedFormat> => {
 	const temp = join(tmp, `${process.pid}-${randomBytes(8).toString('hex')}`);
 	const hashing = createHash('sha256');
 	const head = new Uint8Array(FORMAT_HEAD_BYTES);
 	let size = 0;
+	let kept = false;
 	try {
 		const from = await open(file, 'r');
 		try {
@@ -207,39 +229,161 @@ const store = async (mediaDir: string, file: string): Promise<Stored | Unsupport
 		if (type instanceof UnsupportedFormat) return type;
 		const hash = MediaHash.parse(hashing.digest('hex'));
 		if (hash instanceof InvalidMediaHash) throw new Error('sha256 을 읽지 못했다');
-		const dest = objectFile(objectsDir(mediaDir), hash);
-		await mkdir(dirname(dest), { recursive: true });
-		await place(temp, dest, size);
-		return { hash, type, size };
+		kept = true;
+		return { file, temp, hash, type, size };
+	} finally {
+		if (!kept) await rm(temp, { force: true });
+	}
+};
+
+/** 파일의 바이트를 끝까지 읽어 잰 sha256(16진수) */
+const sha256Of = async (file: string): Promise<string> => {
+	const hashing = createHash('sha256');
+	const handle = await open(file, 'r');
+	try {
+		const buffer = new Uint8Array(COPY_BYTES);
+		for (;;) {
+			const { bytesRead } = await handle.read(buffer, 0, buffer.length, null);
+			if (bytesRead === 0) break;
+			hashing.update(buffer.subarray(0, bytesRead));
+		}
+	} finally {
+		await handle.close();
+	}
+	return hashing.digest('hex');
+};
+
+/**
+ * 같은 해시 이름의 파일이 이미 있는가. 있으면 그 바이트의 해시를 다시 잰다. 크기만 같고 바이트가 다른 깨진 파일을 온전한 것으로
+ * 보지 않으려는 것이다. 있고 맞으면 true, 없으면 false, 이 매체가 아닌 것이 있으면 그 까닭(글)이다
+ */
+const existingObject = async (dest: string, hash: MediaHash): Promise<boolean | string> => {
+	const found = await orNull(lstat(dest));
+	if (found === null) return false;
+	if (!found.isFile()) return `매체 폴더의 해시 이름 자리에 파일이 아닌 것이 있다: ${dest}`;
+	if ((await sha256Of(dest)) !== hash.hex) return `매체 폴더에 있는 파일의 바이트가 그 해시 이름과 다르다(깨진 파일이다): ${dest}`;
+	return true;
+};
+
+/** 메타 파일에 적을 값. 키는 이 차례로 쓴다. 출처는 예제 매체에만 있다 */
+const metaOf = (staged: Staged, source: string | null): [key: string, value: string | number][] => {
+	const wanted: [key: string, value: string | number][] = [
+		['sha256', staged.hash.hex],
+		['size', staged.size],
+		['type', staged.type.text]
+	];
+	if (source !== null) wanted.push(['source', source]);
+	return wanted;
+};
+
+/** 메타 파일의 글. 줄바꿈으로 끝낸다 */
+const metaText = (wanted: readonly [key: string, value: string | number][]): string =>
+	`${JSON.stringify(Object.fromEntries(wanted), null, '\t')}\n`;
+
+const readJsonObject = (text: string): Map<string, unknown> | null => {
+	try {
+		const read: unknown = JSON.parse(text);
+		return typeof read === 'object' && read !== null && !Array.isArray(read) ? new Map<string, unknown>(Object.entries(read)) : null;
+	} catch {
+		return null;
+	}
+};
+
+/**
+ * 메타 파일이 이미 있는가. 있으면 적을 값(wanted)이 그 파일에 같은 값으로 있는지 본다. 그 밖의 칸은 보지 않는다.
+ * 있고 맞으면 true(그 파일은 그대로 둔다), 없으면 false, 이 매체와 맞지 않으면 그 까닭(글)이다
+ */
+const existingMeta = async (file: string, wanted: readonly [key: string, value: string | number][]): Promise<boolean | string> => {
+	const found = await orNull(lstat(file));
+	if (found === null) return false;
+	if (!found.isFile()) return `메타 파일 자리에 파일이 아닌 것이 있다: ${file}`;
+	const read = readJsonObject(await readFile(file, 'utf8'));
+	if (read === null) return `있던 메타 파일을 읽지 못했다: ${file}`;
+	const differing = wanted.filter(([key, value]) => read.get(key) !== value).map(([key]) => key);
+	if (differing.length === 0) return true;
+	return (
+		`있던 메타 파일의 값이 들이려는 것과 다르다(${differing.join(', ')}): ${file}` +
+		(differing.includes('source') ? '\n출처를 바꾸려면 그 메타 파일을 직접 고친다.' : '')
+	);
+};
+
+/** 한 매체를 걸 자리와, 그 자리에 이미 있는 것 */
+type Plan = {
+	staged: Staged;
+	object: string;
+	meta: string;
+	wanted: [key: string, value: string | number][];
+	hasObject: boolean;
+	hasMeta: boolean;
+};
+
+/** 걸기 전에 자리를 본다. 걸 수 없으면 그 까닭(글)이다. 아무것도 쓰지 않는다 */
+const planOf = async (target: Target, staged: Staged): Promise<Plan | string> => {
+	const object = objectFile(objectsDir(target.mediaDir), staged.hash);
+	const meta = metaFile(target.contentRoot, staged.hash);
+	if (!(await staysInside(target.mediaRoot, dirname(object)))) return outside(dirname(object), target.mediaRoot);
+	if (!(await staysInside(target.contentRoot, dirname(meta)))) return outside(dirname(meta), target.contentRoot);
+	const hasObject = await existingObject(object, staged.hash);
+	if (typeof hasObject === 'string') return hasObject;
+	const wanted = metaOf(staged, target.source);
+	const hasMeta = await existingMeta(meta, wanted);
+	if (typeof hasMeta === 'string') return hasMeta;
+	return { staged, object, meta, wanted, hasObject, hasMeta };
+};
+
+/**
+ * 임시 파일을 해시 이름으로 건다(하드 링크). 있던 파일을 덮어쓰지 않는다. 자리를 본 뒤에 다른 실행이 같은 이름을 걸었으면
+ * 그 바이트가 맞는지 보고 그대로 둔다
+ */
+const placeObject = async (plan: Plan): Promise<void> => {
+	try {
+		await link(plan.staged.temp, plan.object);
+	} catch (error) {
+		if (codeOf(error) !== 'EEXIST') throw error;
+		const existing = await existingObject(plan.object, plan.staged.hash);
+		if (existing !== true) throw new Error(existing === false ? `걸려던 자리가 사라졌다: ${plan.object}` : existing, { cause: error });
+	}
+};
+
+/** 메타 파일을 건다. 옆 이름으로 다 쓴 뒤 제 이름으로 건다(하드 링크). 있던 파일을 덮어쓰지 않는다 */
+const placeMeta = async (plan: Plan): Promise<void> => {
+	const temp = `${plan.meta}.${process.pid}-${randomBytes(8).toString('hex')}.tmp`;
+	try {
+		await writeFile(temp, metaText(plan.wanted), { flag: 'wx' });
+		try {
+			await link(temp, plan.meta);
+		} catch (error) {
+			if (codeOf(error) !== 'EEXIST') throw error;
+			const existing = await existingMeta(plan.meta, plan.wanted);
+			if (existing !== true) throw new Error(existing === false ? `걸려던 자리가 사라졌다: ${plan.meta}` : existing, { cause: error });
+		}
 	} finally {
 		await rm(temp, { force: true });
 	}
 };
 
-/** 메타 파일의 글. 키는 정해진 차례로 쓰고 줄바꿈으로 끝낸다 */
-const metaText = (stored: Stored, source: string | null): string => {
-	const meta = { sha256: stored.hash.hex, size: stored.size, type: stored.type.text };
-	return `${JSON.stringify(source === null ? meta : { ...meta, source }, null, '\t')}\n`;
-};
-
-/** 메타 파일을 쓴다. 같은 글이 이미 있으면 건드리지 않는다. 옆 이름으로 쓴 뒤 제자리로 옮긴다 */
-const writeMeta = async (file: string, text: string): Promise<void> => {
-	if ((await orNull(readFile(file, 'utf8'))) === text) return;
-	await mkdir(dirname(file), { recursive: true });
-	const temp = `${file}.${process.pid}-${randomBytes(8).toString('hex')}.tmp`;
-	try {
-		await writeFile(temp, text, { flag: 'wx' });
-		await rename(temp, file);
-	} finally {
-		await rm(temp, { force: true });
+/** 본 자리에 건다. 이미 있는 것은 건드리지 않는다 */
+const apply = async (target: Target, plan: Plan): Promise<void> => {
+	if (!plan.hasObject) {
+		const dir = dirname(plan.object);
+		if (!(await makeDirInside(target.mediaRoot, dir))) throw new Error(outside(dir, target.mediaRoot));
+		await placeObject(plan);
+	}
+	if (!plan.hasMeta) {
+		const dir = dirname(plan.meta);
+		if (!(await makeDirInside(target.contentRoot, dir))) throw new Error(outside(dir, target.contentRoot));
+		await placeMeta(plan);
 	}
 };
 
 const posix = (path: string): string => path.split(sep).join('/');
 
+const KEPT = '있던 파일은 그대로 두었고 아무것도 들이지 않았다.';
+
 /**
  * 파일들을 내용 폴더(contentDir)에 들인다. hubRoot 는 이 허브 체크아웃이고, source 는 예제 매체의 출처다(내용 리포에는 null).
- * 들일 수 없는 폴더이거나 파일 가운데 하나라도 없거나 받지 않는 형식이면 아무것도 쓰지 않는다.
+ * 들일 수 없는 폴더이거나, 파일 가운데 하나라도 없거나 받지 않는 형식이거나, 쓸 자리 가운데 하나라도 허용한 폴더 밖이거나
+ * 이미 있는 파일과 맞지 않으면 매체도 메타 파일도 쓰지 않는다.
  * 커밋하지 않는다. 부르는 쪽이 commit 의 파일을 덱과 함께 커밋한다
  */
 export async function addMedia(
@@ -254,17 +398,37 @@ export async function addMedia(
 	if (typeof target === 'string') return { ok: false, message: target };
 	const problems = await problemsOf(o.files);
 	if (problems.length > 0) return { ok: false, message: problems.join('\n') };
-	const added: { name: string; ref: string; type: string; size: number }[] = [];
-	const commit = new Set<string>();
-	for (const file of o.files) {
-		const stored = await store(target.mediaDir, file);
-		// 앞에서 본 뒤에 파일이 바뀌었다
-		if (stored instanceof UnsupportedFormat) throw new Error(`들이는 사이에 파일이 바뀌어 형식을 읽지 못했다: ${file}`);
-		const meta = metaFile(target.contentRoot, stored.hash);
-		await writeMeta(meta, metaText(stored, target.source));
-		commit.add(posix(relative(target.contentRoot, meta)));
-		if (target.tracked) commit.add(posix(relative(target.contentRoot, objectFile(objectsDir(target.mediaDir), stored.hash))));
-		added.push({ name: basename(file), ref: `media:${stored.hash.hex}`, type: stored.type.text, size: stored.size });
+	const tmp = tmpDir(target.mediaDir);
+	if (!(await makeDirInside(target.mediaRoot, tmp))) return { ok: false, message: outside(tmp, target.mediaRoot) };
+	const staged: Staged[] = [];
+	try {
+		for (const file of o.files) {
+			const one = await stage(tmp, file);
+			// 앞에서 본 뒤에 파일이 바뀌었다
+			if (one instanceof UnsupportedFormat) throw new Error(`들이는 사이에 파일이 바뀌어 형식을 읽지 못했다: ${file}`);
+			staged.push(one);
+		}
+		// 같은 바이트를 여러 이름으로 넘겼으면 한 번만 건다
+		const plans: Plan[] = [];
+		const conflicts: string[] = [];
+		for (const one of new Map(staged.map((each) => [each.hash.hex, each])).values()) {
+			const plan = await planOf(target, one);
+			if (typeof plan === 'string') conflicts.push(plan);
+			else plans.push(plan);
+		}
+		if (conflicts.length > 0) return { ok: false, message: [...conflicts, KEPT].join('\n') };
+		for (const plan of plans) await apply(target, plan);
+		const commit = new Set<string>();
+		for (const one of staged) {
+			commit.add(posix(relative(target.contentRoot, metaFile(target.contentRoot, one.hash))));
+			if (target.tracked) commit.add(posix(relative(target.contentRoot, objectFile(objectsDir(target.mediaDir), one.hash))));
+		}
+		return {
+			ok: true,
+			added: staged.map((one) => ({ name: basename(one.file), ref: `media:${one.hash.hex}`, type: one.type.text, size: one.size })),
+			commit: [...commit]
+		};
+	} finally {
+		for (const one of staged) await rm(one.temp, { force: true });
 	}
-	return { ok: true, added, commit: [...commit] };
 }

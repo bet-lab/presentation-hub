@@ -85,10 +85,16 @@ const topLevel = async (contentRoot: string): Promise<Repo | null> => {
 /** git 워크트리의 맨 위인 폴더. commonDir 는 그 리포의 공용 git 폴더의 실제 경로, branch 는 체크아웃한 브랜치(분리된 HEAD 면 null)다 */
 export type CheckoutJson = { commonDir: string; branch: string | null };
 
-/** 체크아웃한 브랜치의 이름. 분리된 HEAD 면 null 이다. 커밋이 아직 없는 브랜치도 이름을 준다 */
+const HEADS = 'refs/heads/';
+
+/**
+ * 체크아웃한 브랜치의 이름. 분리된 HEAD 면 null 이다. 커밋이 아직 없는 브랜치도 이름을 준다. 줄인 이름(--short)을 읽지 않는다:
+ * 같은 이름의 태그가 있으면 git 이 줄인 이름을 heads/<이름> 으로 늘려 적어, 브랜치 이름과 달라진다
+ */
 const currentBranch = async (root: string): Promise<string | null> => {
 	try {
-		return (await git(root, 'symbolic-ref', '--quiet', '--short', 'HEAD')).trim();
+		const ref = (await git(root, 'symbolic-ref', '--quiet', 'HEAD')).trim();
+		return ref.startsWith(HEADS) ? ref.slice(HEADS.length) : null;
 	} catch (cause) {
 		// --quiet 는 HEAD 가 브랜치를 가리키지 않으면 글 없이 1 로 끝난다. 그 밖의 실패는 읽지 못한 것이다
 		if (cause instanceof Error && 'code' in cause && cause.code === 1) return null;

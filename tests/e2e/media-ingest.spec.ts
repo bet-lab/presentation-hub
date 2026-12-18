@@ -107,7 +107,9 @@ test('워크트리에서 들인 그림과 영상을 가리키는 덱이 작업 �
 
 	// 바이트는 워크트리에도 라이브의 내용 폴더에도 없다. 기기의 매체 폴더에만 있다
 	for (const root of [draft, repo.root]) {
-		expect(await isFile(join(root, 'media/objects', IMAGE_HEX.slice(0, 2), IMAGE_HEX)), root).toBe(false);
+		for (const hex of [IMAGE_HEX, VIDEO_HEX]) {
+			expect(await isFile(join(root, 'media/objects', hex.slice(0, 2), hex)), `${root} ${hex}`).toBe(false);
+		}
 	}
 
 	// 작업 공간 주소: 커밋하기 전의 워크트리 그대로 그려진다

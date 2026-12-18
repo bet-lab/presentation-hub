@@ -43,8 +43,9 @@ const MP4_BRANDS = new Set([
 	'f4v ',
 	'XAVC'
 ]);
-// 받지 않는 파일의 으뜸 상표: 소리만 든 파일(M4A 들)과 HEIF 그림·그림 묶음. 함께 읽을 수 있는 상표에 mp4 의 것이 있어도
-// 영상으로 받지 않는다
+// 받지 않는 파일의 으뜸 상표: 소리만 든 파일(M4A 들), HEIF 그림·그림 묶음, 3GPP 파일(3g 로 시작하는 상표). 함께 읽을 수 있는
+// 상표에 mp4 의 것이 있어도 영상으로 받지 않는다
+const REFUSED_3GPP = /^3g/;
 const REFUSED_MAJORS = new Set([
 	'M4A ',
 	'M4B ',
@@ -76,7 +77,7 @@ const isoFormat = (brands: readonly string[]): MediaType | UnsupportedFormat => 
 	const [major = ''] = brands;
 	if (brands.some((brand) => AVIF_BRANDS.has(brand))) return MediaType.AVIF;
 	if (major === QUICKTIME) return MediaType.MOV;
-	if (REFUSED_MAJORS.has(major)) return new UnsupportedFormat();
+	if (REFUSED_MAJORS.has(major) || REFUSED_3GPP.test(major)) return new UnsupportedFormat();
 	if (brands.some((brand) => MP4_BRANDS.has(brand))) return MediaType.MP4;
 	return brands.includes(QUICKTIME) ? MediaType.MOV : new UnsupportedFormat();
 };
@@ -95,7 +96,10 @@ const ebmlDocType = (head: Uint8Array): string | null => {
 	return null;
 };
 
-/** 뿌리 요소 앞에 올 수 있는 것 하나(XML 선언·처리 지시, 주석, DOCTYPE)를 건너뛴 글. 건너뛸 것이 없으면 null 이다 */
+/**
+ * 뿌리 요소 앞에 올 수 있는 것 하나(XML 선언·처리 지시, 주석, DOCTYPE)를 건너뛴 글. 건너뛸 것이 없으면 null 이다.
+ * svg 문서일 수 없는 것을 만나면 빈 글이다
+ */
 const skipProlog = (text: string): string | null => {
 	const after = (close: string): string | null => {
 		const end = text.indexOf(close);
@@ -104,6 +108,8 @@ const skipProlog = (text: string): string | null => {
 	if (text.startsWith('<?')) return after('?>');
 	if (text.startsWith('<!--')) return after('-->');
 	if (!/^<!DOCTYPE/i.test(text)) return null;
+	// DOCTYPE 이 적는 뿌리 요소의 이름이 svg 가 아니면 svg 문서가 아니다. HTML 문서(<!DOCTYPE html>) 안의 svg 요소를 받지 않는다
+	if (/^<!DOCTYPE\s+([^\s>[]*)/i.exec(text)?.[1] !== 'svg') return '';
 	// 안쪽 선언([ … ])이 있는 DOCTYPE 은 ]> 로 끝난다
 	const close = text.indexOf('>');
 	const inner = text.indexOf('[');
