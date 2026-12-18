@@ -1,13 +1,17 @@
 // pnpm check:scenes 의 본체(checkScenesMain)가 빌드한 세대에서 그려 볼 장면을 고르고 결과를 알리는 길. 실제 빌더로 시험용
 // 내용의 복사본을 빌드하고, 그려 보는 일은 가짜에 맡긴다(브라우저가 필요 없다). 실제 Chrome 으로 그리는 것은 e2e 가 본다.
-import { writeFile } from 'node:fs/promises';
+// 덱이 가리키는 매체가 빠졌는지 보는 검사는 명령이 쓰는 것 그대로 건다.
+import { rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { afterAll, afterEach, describe, expect, it, vi } from 'vitest';
+import { checkMedia } from '../../src/apps/cli/check-media.ts';
 import { scanScenes } from '../../src/slices/scene-catalog/index.server.ts';
-import { checkScenesMain, type CheckScenes } from '../../src/slices/stage-build/index.server.ts';
+import { checkScenesMain, type CheckMedia, type CheckScenes } from '../../src/slices/stage-build/index.server.ts';
 import { HUB } from '../helpers/build.ts';
 import { copyFixtureContent } from '../helpers/content.ts';
+import { deckJson, putDeck } from '../helpers/decks.ts';
+import { PROBE_IMAGE, PROBE_VIDEO } from '../helpers/media.ts';
 import { HUB_THEME_CONTRACT } from '../helpers/theme.ts';
 
 const cleanups: (() => Promise<void>)[] = [];
@@ -38,16 +42,28 @@ async function content(): Promise<string> {
 	return copy.root;
 }
 
-/** 표준 출력에 쓴 글을 모으며 명령의 본체를 돌린다 */
-async function run(root: string, listScenes: ListScenes, draw: CheckScenes): Promise<{ code: number; output: string }> {
+/** 표준 출력에 쓴 글을 모으며 명령의 본체를 돌린다. 매체 검사는 주지 않으면 명령이 쓰는 것이다 */
+async function run(
+	root: string,
+	listScenes: ListScenes,
+	draw: CheckScenes,
+	media: CheckMedia = checkMedia
+): Promise<{ code: number; output: string }> {
 	const lines: string[] = [];
 	vi.spyOn(process.stdout, 'write').mockImplementation((chunk) => {
 		lines.push(String(chunk));
 		return true;
 	});
-	const code = await checkScenesMain(['--content', root], {}, HUB, MODULE, listScenes, HUB_THEME_CONTRACT, draw);
+	const code = await checkScenesMain(['--content', root], {}, HUB, MODULE, listScenes, HUB_THEME_CONTRACT, draw, media);
 	return { code, output: lines.join('') };
 }
+
+/** 매체 칸 하나에 그 참조를 둔 구간 */
+const mediaSegment = (id: string, ref: string): unknown => ({ id, scene: 'media-card', sceneVersion: 1, seed: 1, props: { image: ref }, beats: [] });
+
+const hexOf = (ref: string): string => ref.slice('media:'.length);
+const metaPath = (hex: string): string => `media/meta/${hex.slice(0, 2)}/${hex}.json`;
+const objectPath = (hex: string): string => `media/objects/${hex.slice(0, 2)}/${hex}`;
 
 describe('pnpm check:scenes 의 본체', { timeout: 300_000 }, () => {
 	it('시험용 내용에서는 그 폴더의 장면만 그리라고 넘기고, 미리보기가 없는 장면은 건너뛴 것으로 알리며 통과한다', async () => {
@@ -112,6 +128,62 @@ describe('pnpm check:scenes 의 본체', { timeout: 300_000 }, () => {
 		expect(ran.output).toMatch(/^\[render-failed\] sample-card: .*preview\.json/m);
 		expect(ran.output).toContain('그려 보는 검사: 실패(찾은 것 1건)');
 		expect(ran.output).not.toMatch(/그려 보지 않은 장면[^\n]*sample-card/);
+		expect(ran.code).toBe(1);
+	});
+});
+
+describe('pnpm check:scenes 의 매체 검사', { timeout: 300_000 }, () => {
+	it('덱이 가리키는 매체의 바이트와 메타 파일이 모두 있으면 본 덱과 매체의 수를 알리며 통과한다', async () => {
+		const root = await content();
+		await putDeck(root, 'album', deckJson({ id: 'album', title: '앨범', segments: [mediaSegment('one', PROBE_IMAGE), mediaSegment('two', PROBE_VIDEO), mediaSegment('again', PROBE_IMAGE)] }));
+		await putDeck(root, 'plain', deckJson({ id: 'plain', title: '글만' }));
+		const ran = await run(root, scanScenes, fakeDraw().draw);
+		expect(ran.output).toContain('매체 검사: 통과(덱 2개가 가리키는 매체 2개)');
+		expect(ran.output).toContain('check:scenes: 통과');
+		expect(ran.code).toBe(0);
+	});
+
+	it('이 기기에 바이트가 없는 매체와 메타 파일이 없는 매체를 덱 id, 구간 id 와 함께 알리고 실패한다', async () => {
+		const root = await content();
+		const [image, video] = [hexOf(PROBE_IMAGE), hexOf(PROBE_VIDEO)];
+		const nowhere = 'f'.repeat(64);
+		await putDeck(root, 'album', deckJson({ id: 'album', title: '앨범', segments: [mediaSegment('cover', PROBE_IMAGE), mediaSegment('clip', PROBE_VIDEO)] }));
+		await putDeck(root, 'ghost', deckJson({ id: 'ghost', title: '없는 매체', segments: [mediaSegment('gone', `media:${nowhere}`)] }));
+		// 그림은 메타 파일만 없고(바이트는 있다), 영상은 바이트만 없다(메타 파일은 받았다)
+		await rm(join(root, metaPath(image)));
+		await rm(join(root, objectPath(video)));
+		const ran = await run(root, scanScenes, fakeDraw().draw);
+		const lines = ran.output.split('\n');
+		expect(lines).toContainEqual(expect.stringMatching(new RegExp(`^\\[media-meta-missing\\] 덱 album 구간 cover: media:${image} 의 메타 파일이 이 내용 폴더에 없다\\(${metaPath(image)}\\)`)));
+		const clip = lines.find((line) => line.startsWith(`[media-missing] 덱 album 구간 clip: media:${video} 의 바이트가 이 기기에 없다.`));
+		expect(clip).toBeDefined();
+		expect(clip).not.toContain('메타 파일');
+		expect(lines).toContainEqual(expect.stringMatching(new RegExp(`^\\[media-missing\\] 덱 ghost 구간 gone: media:${nowhere} 의 바이트가 이 기기에 없다\\. 메타 파일\\(${metaPath(nowhere)}\\)도 없다\\.`)));
+		expect(ran.output).toContain('매체 검사: 실패(찾은 것 3건)');
+		// 빌드와 그려 보는 검사가 통과해도 명령은 실패다
+		expect(ran.output).toContain('그려 보는 검사: 통과');
+		expect(ran.output).toContain('check:scenes: 실패');
+		expect(ran.code).toBe(1);
+	});
+
+	it('읽지 못한 덱은 가리키는 매체를 보지 못한 것이라 실패로 알린다', async () => {
+		const root = await content();
+		await putDeck(root, 'broken', '{ "segments": [');
+		await putDeck(root, 'fine', deckJson({ id: 'fine', title: '멀쩡한 덱', segments: [mediaSegment('cover', PROBE_IMAGE)] }));
+		const ran = await run(root, scanScenes, fakeDraw().draw);
+		expect(ran.output).toMatch(/^\[deck-unreadable\] 덱 broken: /m);
+		expect(ran.output).toContain('매체 검사: 실패(찾은 것 1건)');
+		expect(ran.code).toBe(1);
+	});
+
+	it('매체 검사를 돌리지 못하면 그 까닭을 알리고 실패한다. 다른 갈래의 결과는 그대로 알린다', async () => {
+		const failing: CheckMedia = async () => {
+			throw new Error('git 을 띄우지 못했다');
+		};
+		const ran = await run(await content(), scanScenes, fakeDraw().draw, failing);
+		expect(ran.output).toContain('그려 보는 검사: 통과');
+		expect(ran.output).toContain('매체 검사: 실패. 검사를 돌리지 못했다: git 을 띄우지 못했다');
+		expect(ran.output).toContain('check:scenes: 실패');
 		expect(ran.code).toBe(1);
 	});
 });

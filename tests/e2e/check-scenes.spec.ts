@@ -7,6 +7,7 @@ import { scanScenes } from '../../src/slices/scene-catalog/index.server.ts';
 import { buildGeneration } from '../../src/slices/stage-build/index.server.ts';
 import { HUB, quietLog, tempDir } from '../helpers/build.ts';
 import { addFixtureScene, copyFixtureContent } from '../helpers/content.ts';
+import { deckJson, putDeck } from '../helpers/decks.ts';
 import { checkScenes, editScene, hubCheck, linkContent, type Run } from '../helpers/hub-commands.ts';
 import { PROBE_IMAGE } from '../helpers/media.ts';
 import { copySkillContent, skillsWithExamples, skillTsconfigs } from '../helpers/skill-content.ts';
@@ -1044,7 +1045,7 @@ test.describe('.hub/check', () => {
 		expect(ran.output).toContain('타입 검사: 통과');
 	});
 
-	test('장면 파일이 아직 없는 새 내용 폴더에서도 .hub/check 가 세 결과를 내고 통과한다', async () => {
+	test('장면 파일이 아직 없는 새 내용 폴더에서도 .hub/check 가 네 결과를 내고 통과하고, 덱이 빠진 매체를 가리키면 실패한다', async () => {
 		const tmp = await tempDir('ph-empty-');
 		try {
 			// 의존성 없는 package.json 과 잠금 파일, 스킬의 tsconfig.json, 비어 있는 scenes/ 만 있다
@@ -1062,7 +1063,19 @@ test.describe('.hub/check', () => {
 			expect(ran.output).toMatch(/빌드 검사: 통과\(허브의 장면까지 \d+개\)/);
 			// 그 폴더에 장면이 없으니 브라우저를 띄우지 않는다
 			expect(ran.output).toContain('그려 보는 검사: 그려 볼 장면이 없다');
+			expect(ran.output).toContain('매체 검사: 통과(덱 0개가 가리키는 매체 0개)');
 			expect(ran.output).toContain('타입 검사: 검사할 장면 파일이 없다');
+
+			// 이 기기에 없는 매체를 가리키는 덱. 다른 갈래가 모두 통과해도 검사는 실패한다
+			const absent = 'e'.repeat(64);
+			const segment = { id: 'cover', scene: 'two-column', sceneVersion: 1, seed: 1, props: { image: `media:${absent}` }, beats: [] };
+			await putDeck(root, 'talk', deckJson({ id: 'talk', title: '발표', segments: [segment] }));
+			const missing = await hubCheck(root);
+			expect(missing.code, missing.output).toBe(1);
+			expect(missing.output).toContain(`[media-missing] 덱 talk 구간 cover: media:${absent} 의 바이트가 이 기기에 없다.`);
+			expect(missing.output).toContain('매체 검사: 실패(찾은 것 1건)');
+			expect(missing.output).toMatch(/빌드 검사: 통과\(허브의 장면까지 \d+개\)/);
+			expect(missing.output).toContain('.hub/check: 실패');
 		} finally {
 			await tmp.cleanup();
 		}
