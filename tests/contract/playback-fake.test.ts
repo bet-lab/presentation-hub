@@ -27,7 +27,8 @@ const stop = (at: number, dur: number, o: { segment?: number; autoAfter?: number
 	at,
 	dur,
 	ease: 'ease-in-out',
-	autoAfter: o.autoAfter ?? null
+	autoAfter: o.autoAfter ?? null,
+	pageFrame: null
 });
 
 // 구간 0 에 자리 셋(같은 구간 안의 이동 둘), 구간 1 에 자리 넷(구간을 넘는 이동, 같은 구간 안의 이동, 이동 시간 0, 자동 진행 대기)

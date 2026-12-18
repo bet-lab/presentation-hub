@@ -98,7 +98,9 @@ describe('덱 계약', () => {
 				'continue-without-source',
 				'unknown-transition',
 				'unknown-scene',
-				'variant-theme'
+				'variant-theme',
+				'page-frame',
+				'page-frame-off'
 			])
 		);
 		for (const { id } of accept) {
@@ -121,6 +123,28 @@ describe('덱 계약', () => {
 		expect(timeline.stops).toHaveLength(9);
 		expect([timeline.stops[6]?.at, timeline.stops[6]?.progress]).toEqual([timeline.stops[3]?.at, timeline.stops[3]?.progress]);
 		expect(timeline.segments[3]?.continueFrom).toBe(0);
+	});
+
+	it('timeline 은 page-frame 의 정지 자리마다 구간 차례의 쪽 번호와 출처 줄을 싣고, 쪽 틀을 끈 구간과 끈 덱에는 싣지 않는다', async () => {
+		const framesOf = async (id: string): Promise<unknown[]> => {
+			// deck-catalog 가 연 덱을 그대로 넘긴다(허브가 플레이어에 싣는 값과 같다)
+			const opened = await openDeck({ contentRoot: content.dir, id, scenes });
+			if (!opened.ok) throw new Error(JSON.stringify(opened.errors));
+			const sent: JsonValue = JSON.parse(JSON.stringify(opened.deck));
+			const timeline = expandDeck(sent, scenes);
+			if ('errors' in timeline) throw new Error(JSON.stringify(timeline.errors));
+			return timeline.stops.map((stop) => stop.pageFrame);
+		};
+		const source = '기상청 기후통계, 2024';
+		expect(await framesOf('page-frame')).toEqual([
+			// 쪽 틀을 끈 첫 구간도 번호 1을 차지한다
+			null,
+			{ page: 2, source },
+			{ page: 2, source },
+			{ page: 2, source },
+			{ page: 3, source: null }
+		]);
+		expect(await framesOf('page-frame-off')).toEqual([null, null]);
 	});
 
 	it('timeline 은 reject/ 의 덱마다 판·꼴·멈춤점 규칙에서 deck-catalog 와 같은 규칙과 자리로 거절한다', async () => {
