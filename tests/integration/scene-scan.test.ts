@@ -88,6 +88,33 @@ describe('scanScenes', () => {
 		expect(result.ok && result.list.scenes.filter((s) => s.root === 'content').map((s) => s.id)).toEqual(['ok']);
 	});
 
+	it('장면 폴더 안의 파일 링크는 목록에 들고, 장면 폴더 밖을 가리키는 파일 링크는 들지 않는다', async () => {
+		const real = join(tmp, 'content');
+		// 진입 파일과 미리 보기가 같은 폴더 안의 파일을 가리키는 링크다
+		writeScene(real, 'inside', ['scene.ts', 'body.svelte', 'props.json']);
+		symlinkSync(join(real, 'scenes', 'inside', 'body.svelte'), join(real, 'scenes', 'inside', 'Scene.svelte'));
+		symlinkSync('props.json', join(real, 'scenes', 'inside', 'preview.json'));
+		// 진입 파일이 장면 폴더 밖(내용 뿌리 밖)을 가리킨다. 진입 파일이 없는 폴더라 장면이 아니다
+		writeScene(join(tmp, 'elsewhere'), 'outside', ['Scene.svelte', 'preview.json']);
+		writeScene(real, 'leaky', ['scene.ts']);
+		symlinkSync(join(tmp, 'elsewhere', 'scenes', 'outside', 'Scene.svelte'), join(real, 'scenes', 'leaky', 'Scene.svelte'));
+		// 미리 보기만 밖을 가리킨다. 장면이지만 미리 보기는 없다
+		writeScene(real, 'peek', ['scene.ts', 'Scene.svelte']);
+		symlinkSync(join(tmp, 'elsewhere', 'scenes', 'outside', 'preview.json'), join(real, 'scenes', 'peek', 'preview.json'));
+		// 같은 내용 뿌리 안이어도 다른 장면 폴더의 파일이면 그 장면 폴더 밖이다
+		writeScene(real, 'sibling', ['scene.ts']);
+		symlinkSync(join(real, 'scenes', 'inside', 'body.svelte'), join(real, 'scenes', 'sibling', 'Scene.svelte'));
+
+		const result = await scan({ PRESENTATION_CONTENT: real });
+		expect(result.ok).toBe(true);
+		if (!result.ok) return;
+		const content = result.list.scenes.filter((s) => s.root === 'content');
+		expect(content.map((s) => [s.id, s.entry, s.preview])).toEqual([
+			['inside', 'svelte', join(real, 'scenes', 'inside', 'preview.json')],
+			['peek', 'svelte', null]
+		]);
+	});
+
 	it('두 뿌리에 같은 id 가 있으면 실패로 돌려준다', async () => {
 		const real = join(tmp, 'content');
 		writeScene(real, 'title', ['scene.ts', 'Scene.svelte']);

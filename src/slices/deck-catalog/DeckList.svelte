@@ -6,6 +6,7 @@
 	빌드 알림(eventsUrl)을 구독해 화면이 아는 세대(generation)와 다른 세대가 오면, 목록을 다시 받고 레이아웃을 다시 읽는다(틀의
 	테마 오류와 팔레트의 장면, generation 이 함께 새로워진다). 목록이 이미 있으면 뼈대 없이 조용히 받고, 첫 목록을 받는 도중이면 첫
 	받기처럼 늦을 때 뼈대를 띄운다. 화면을 떠나면 제 실패 알림을 걷는다. 탭 하나의 알림 연결은 이것 하나다.
+	알림 구독이 다시 붙지 않고 끝나면(감시가 멈춘 작업 공간은 204 로 답한다) 화면이 더 따라오지 않는다는 알림과 다시 읽기를 띄운다.
 	카드 격자의 카드는 그 덱의 첫 정지 자리를 카드의 문서(cardUrl)로 그린다. 화면에 보이는 카드만 playerLimit 까지 띄우고, 새 세대가
 	오면(generation 이 바뀌면) 새 세대의 문서로 다시 띄운다. 카드의 문서는 알림을 구독하지 않는다.
 -->
@@ -21,6 +22,7 @@
 	import DeckSkeleton from './DeckSkeleton.svelte';
 	import DeckTable from './DeckTable.svelte';
 	import DeckToolbar from './DeckToolbar.svelte';
+	import { EVENTS_ENDED, watchEventsEnd } from './events-end.client.ts';
 	import { loadDeckList, revealWhenSlow } from './list-load.client.ts';
 	import { createListSync } from './list-sync.client.ts';
 	import { createLoadTurns } from './load-turns.client.ts';
@@ -127,13 +129,21 @@
 		clearFailure(DECKS_UNREADABLE);
 	});
 
+	// 구독이 끝나면(다시 붙지 않고 닫히면) 그 사실과 다시 읽기를 알린다. 구독을 새로 만들거나 화면이 사라지면 그 알림을 걷는다
 	$effect(() => {
 		const events = new EventSource(eventsUrl);
 		events.addEventListener('build', (event: MessageEvent<string>) => {
 			const built = readBuildGeneration(event.data);
 			if (built !== null) sync.built(built);
 		});
-		return () => events.close();
+		watchEventsEnd(events, {
+			show: (notice) => showFailure(notice.message, notice.run, notice.action),
+			reload: () => location.reload()
+		});
+		return () => {
+			events.close();
+			clearFailure(EVENTS_ENDED);
+		};
 	});
 
 	const setQuery = (text: string): void => {

@@ -6,7 +6,15 @@ import { fileURLToPath } from 'node:url';
 // 환경 변수에서 허브의 설정을 읽는다. 경로는 모두 실제 경로로 푼다(심볼릭 링크, 상대 경로, 끝 슬래시를 정리한다).
 // testPages 는 시험용 페이지(/test-pages/)를 여는지다. HUB_TEST_PAGES 의 값이 정확히 1 일 때만 연다(브라우저 시험과 시험용 페이지의 통합 시험이 켠다).
 // cardPlayerLimit 는 덱 목록이 한 번에 띄우는 카드 플레이어(iframe)의 수다. 0 이면 띄우지 않는다.
-export type HubSettings = { hubRoot: string; contentRoot: string; cacheDir: string; testPages: boolean; cardPlayerLimit: number };
+// watchLimit 는 라이브 말고 동시에 감시 빌드를 돌리는 작업 공간의 수다.
+export type HubSettings = {
+	hubRoot: string;
+	contentRoot: string;
+	cacheDir: string;
+	testPages: boolean;
+	cardPlayerLimit: number;
+	watchLimit: number;
+};
 
 const HUB_PACKAGE = 'presentation-hub';
 
@@ -19,6 +27,18 @@ const readCardPlayerLimit = (raw: string | undefined): number => {
 	if (raw === undefined || !/^[0-9]+$/.test(raw)) return DEFAULT_CARD_PLAYER_LIMIT;
 	const limit = Number(raw);
 	return limit <= MAX_CARD_PLAYER_LIMIT ? limit : DEFAULT_CARD_PLAYER_LIMIT;
+};
+
+/** HUB_WATCH_LIMIT 가 없거나 꼴이 틀리거나 범위 밖일 때의 한도. 잰 결과로 다시 정할 값이라 여기 한 곳에 둔다 */
+const DEFAULT_WATCH_LIMIT = 4;
+/** 감시 한도의 위 끝. 작업 공간 하나가 감시 둘(허브의 src/, 그 내용 뿌리)과 빌더 프로세스를 쓴다. 잘못 준 값이 기기를 막지 않게 한다 */
+const MAX_WATCH_LIMIT = 16;
+
+// 0 은 뜻이 없다(열자마자 제 것을 밀어내거나 아무것도 못 연다). 그래서 1 부터다
+const readWatchLimit = (raw: string | undefined): number => {
+	if (raw === undefined || !/^[0-9]+$/.test(raw)) return DEFAULT_WATCH_LIMIT;
+	const limit = Number(raw);
+	return limit >= 1 && limit <= MAX_WATCH_LIMIT ? limit : DEFAULT_WATCH_LIMIT;
 };
 
 /**
@@ -92,6 +112,7 @@ const resolveCacheDir = (env: NodeJS.ProcessEnv, cwd: string): string => {
  * PRESENTATION_CONTENT 가 없으면 허브의 examples/content 를 쓴다. HUB_CACHE_DIR 가 없으면 사용자 캐시 폴더 아래
  * presentation-hub/ 다. 상대 경로는 cwd 기준으로 푼다. 내용 폴더가 없거나 폴더가 아니면 던진다(설정 오류).
  * HUB_CARD_PLAYER_LIMIT 는 0 이상 16 이하의 정수(숫자만)다. 없거나 꼴이 틀리거나 16 을 넘으면 기본값이다.
+ * HUB_WATCH_LIMIT 는 1 이상 16 이하의 정수(숫자만)다. 없거나 꼴이 틀리거나 0 이거나 16 을 넘으면 기본값이다.
  */
 export function readHubSettings(env: NodeJS.ProcessEnv, cwd: string = process.cwd()): HubSettings {
 	const hubRoot = hubRootFrom(fileURLToPath(import.meta.url));
@@ -100,6 +121,7 @@ export function readHubSettings(env: NodeJS.ProcessEnv, cwd: string = process.cw
 		contentRoot: resolveContentRoot(env, hubRoot, cwd),
 		cacheDir: resolveCacheDir(env, cwd),
 		testPages: env.HUB_TEST_PAGES === '1',
-		cardPlayerLimit: readCardPlayerLimit(env.HUB_CARD_PLAYER_LIMIT)
+		cardPlayerLimit: readCardPlayerLimit(env.HUB_CARD_PLAYER_LIMIT),
+		watchLimit: readWatchLimit(env.HUB_WATCH_LIMIT)
 	};
 }

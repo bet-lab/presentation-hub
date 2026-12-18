@@ -1,5 +1,6 @@
 <!--
 	사이드바. 위에 허브 이름(덱 페이지로 가는 링크), 가운데에 페이지 목록(pages.values.ts), 아래에 찾기와 밝기 단추를 둔다.
+	작업 공간 화면에서는 두 링크가 모두 그 작업 공간의 페이지를 가리킨다.
 	접으면 아이콘 줄이 되고, 좁은 화면에서는 시트가 된다. 펼친 동안 오른쪽 가장자리의 손잡이로 너비를 바꾼다.
 	머리의 높이는 머리줄(h-bar)과 같아 두 줄의 아래 선이 한 줄로 이어진다. 지금 페이지는 회색 칠과 굵기로만 보인다.
 -->
@@ -14,12 +15,14 @@
 	import * as SidebarPart from '$hub-ui/ui/sidebar/index.ts';
 	import { PAGE_ICONS } from './page-icons.svelte.ts';
 	import { DECKS, PAGES, type HubPage } from './pages.values.ts';
+	import type { ShellWorkspaceJson } from './shell-workspace.wire.ts';
 	import { OPEN_PALETTE, type ModifierKeyLabel } from './shortcuts.values.ts';
 	import type { SidebarWidth } from './sidebar-width.values.ts';
 	import WidthHandle from './WidthHandle.svelte';
 
 	let {
 		current,
+		workspace,
 		modifier,
 		width = $bindable(),
 		resizing = $bindable(false),
@@ -27,6 +30,8 @@
 	}: {
 		/** 지금 페이지. 목록에 없는 주소면 null 이다 */
 		current: HubPage | null;
+		/** 작업 공간 화면이면 그 작업 공간이다. 링크가 그 작업 공간 안을 가리킨다. 라이브 화면이면 null 이다 */
+		workspace: ShellWorkspaceJson | null;
 		/** 단축키 표의 수정자 글자. 하이드레이션 전에는 null 이다 */
 		modifier: ModifierKeyLabel | null;
 		width: SidebarWidth;
@@ -69,7 +74,7 @@
 			<SidebarPart.MenuItem>
 				<SidebarPart.MenuButton size="sm" data-shell-item="brand" tooltipContent={tip('발표 허브')} class="group-data-[collapsible=icon]:p-1.5!" onclick={leave}>
 					{#snippet child({ props })}
-						<a href={resolve(DECKS.route.id)} {...props}>
+						<a href={workspace === null ? resolve(DECKS.route.live.id) : resolve(DECKS.route.workspace.id, { name: workspace.name })} {...props}>
 							<span class="flex size-5 shrink-0 items-center justify-center rounded-sm bg-primary text-primary-foreground">
 								<PresentationIcon class="size-3!" />
 							</span>
@@ -98,7 +103,7 @@
 								onclick={leave}
 							>
 								{#snippet child({ props })}
-									<a href={resolve(item.route.id)} {...props}>
+									<a href={workspace === null ? resolve(item.route.live.id) : resolve(item.route.workspace.id, { name: workspace.name })} {...props}>
 										<Icon />
 										<span>{item.label}</span>
 									</a>

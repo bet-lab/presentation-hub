@@ -1,5 +1,5 @@
 <!--
-	테마 오류. 지금 세대를 만들 때 테마 정적 검사에 걸린 테마가 있으면 머리줄 오른쪽 끝에 경고 단추를 두고, 누르면 대화창이
+	테마 오류. 지금 세대를 만들 때 테마 정적 검사에 걸린 테마가 있으면 머리줄 오른쪽 끝(작업 공간 고르개의 오른쪽)에 경고 단추를 두고, 누르면 대화창이
 	걸린 것을 줄마다(테마, 규칙, 글) 보인다. 걸린 테마가 없으면 아무것도 그리지 않고, 열려 있던 대화창도 닫힌 것으로 둔다.
 -->
 <script lang="ts">
@@ -22,7 +22,7 @@
 	<Button
 		variant="ghost"
 		size="sm"
-		class="ml-auto shrink-0 text-warning tabular-nums hover:text-warning"
+		class="shrink-0 text-warning tabular-nums hover:text-warning"
 		aria-haspopup="dialog"
 		onclick={() => (open = true)}
 	>

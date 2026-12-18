@@ -10,7 +10,7 @@
 
 **Spec:** `docs/superpowers/specs/2026-12-11-presentation-hub-design.md` 의 18절 2단계. 덱은 6.2절, 장면 계약·움직임·기준 시각·준비됨은 6.3절, 전환은 6.4절, 입력은 6.5절, `part` 는 6.6절, 발표 주소와 플레이어 문서는 9절·9.2절, 테마는 13절, 허브 틀은 14절, 운영과 작업 공간은 15.1·15.2절, 하위 호환은 16절, 검사는 17절이다. 단계의 작업과 검사는 `docs/superpowers/plans/2026-12-11-presentation-hub-roadmap.md` 「2단계 재생」이 정하고, 허브 화면은 `docs/superpowers/plans/2026-12-11-hub-interface-and-design-stack.md`(이하 '허브 화면 계획')를 따른다.
 
-**승인 근거:** 로드맵 「모든 단계에 걸리는 약속」의 첫 줄(단계마다 세부 계획을 소유자에게 보인 뒤 짓는다). 소유자가 2026-12-13에 이 계획을 승인하고, PR 묶음은 추천안을, 배치 값과 차트 꼴은 2단계에 넣기를 골랐다. 2026-12-14에는 승인 뒤의 고침(독립 검토와 1단계 시험 감사의 지적 반영)을 승인하고, 「재생과 발표」 PR을 둘(D1 무대와 재생, D2 기본 장면과 발표)로 나누기를 골랐다. 2026-12-16에는 P1에서 고른 것을 적은 고침(P1 절, 「PR 묶음」의 P1 줄, 작업 8b, 작업 11의 시험 목록)을 승인했다(승인한 판 `318d14b`). 2026-12-17에는 작업 8b의 PoC를 보고 목록 꼴 조작부(아이콘 단추 둘, 조작부 줄의 오른쪽 끝), 한도를 넘은 카드(글 없는 빈 무대 틀), 그리지 못한 카드(아이콘과 글), 카드 플레이어 한도의 기본값(12)을 골랐고, E를 둘(E1 허브 틀, E2 작업 공간과 마무리)로 나누기를 골랐다. 같은 날 E1에 든 이 계획과 허브 화면 계획의 고침(「PR 묶음」, 「기본 장면과 발표 묶음이 미룬 것」에서 테마 정적 검사를 맡을 묶음, 「허브 틀 묶음이 미룬 것」, 작업 8b, 작업 11의 Files, 작업 12의 표)을 승인했다(승인한 판 `1a7f727`). E1의 허브 화면을 실제 Safari로 여는 확인은 2단계를 마칠 때 상시 서비스를 다시 깔고 점검하는 자리에서 작업 공간 화면과 함께 하기로 했다. 이 계획이 딛는 코드는 1단계 세 PR(#13–#15)을 쌓은 마지막 브랜치 `feat/stage-1c-bake-offline` 이다.
+**승인 근거:** 로드맵 「모든 단계에 걸리는 약속」의 첫 줄(단계마다 세부 계획을 소유자에게 보인 뒤 짓는다). 소유자가 2026-12-13에 이 계획을 승인하고, PR 묶음은 추천안을, 배치 값과 차트 꼴은 2단계에 넣기를 골랐다. 2026-12-14에는 승인 뒤의 고침(독립 검토와 1단계 시험 감사의 지적 반영)을 승인하고, 「재생과 발표」 PR을 둘(D1 무대와 재생, D2 기본 장면과 발표)로 나누기를 골랐다. 2026-12-16에는 P1에서 고른 것을 적은 고침(P1 절, 「PR 묶음」의 P1 줄, 작업 8b, 작업 11의 시험 목록)을 승인했다(승인한 판 `318d14b`). 2026-12-17에는 작업 8b의 PoC를 보고 목록 꼴 조작부(아이콘 단추 둘, 조작부 줄의 오른쪽 끝), 한도를 넘은 카드(글 없는 빈 무대 틀), 그리지 못한 카드(아이콘과 글), 카드 플레이어 한도의 기본값(12)을 골랐고, E를 둘(E1 허브 틀, E2 작업 공간과 마무리)로 나누기를 골랐다. 같은 날 E1에 든 이 계획과 허브 화면 계획의 고침(「PR 묶음」, 「기본 장면과 발표 묶음이 미룬 것」에서 테마 정적 검사를 맡을 묶음, 「허브 틀 묶음이 미룬 것」, 작업 8b, 작업 11의 Files, 작업 12의 표)을 승인했다(승인한 판 `1a7f727`). E1의 허브 화면을 실제 Safari로 여는 확인은 2단계를 마칠 때 상시 서비스를 다시 깔고 점검하는 자리에서 작업 공간 화면과 함께 하기로 했다. 같은 날 작업 11의 PoC를 보고 작업 공간 고르개(머리줄 오른쪽 끝의 테두리 단추), 감시가 멈춘 탭의 알림 자리(화면 오른쪽 아래)와 문구를 골랐고, `/scenes/` 의 무대 안을 조작하게 여는 단추는 지금 두지 않기로 했다. 메뉴의 열 수 없는 까닭을 자르지 않고 줄을 바꿔 끝까지 보이는 고침도 화면을 보고 승인했다. E2에 든 이 계획과 허브 화면 계획, 로드맵의 고침(작업 11의 Files·Interfaces와 「PoC에서 고른 것」, 「허브 틀 묶음이 미룬 것」, 작업 11의 한계 한 줄, 허브 화면 계획 6.1절의 머리줄과 10절의 「도는 곳」, 로드맵의 2단계 세부 계획 문장과 진행 기록)을 승인했다(승인한 판 `a364274`). 그 뒤 독립 검토가 짚은 사실 고침은 승인을 받을 때 알린 대로 더했다. 서버 안의 목록과 브라우저로 가는 목록의 구분, 파일 구조와 Files 의 빠진 파일, 세대 풀이 받는 설정의 꼴, 첫 빌드를 기다리는 레이아웃의 자리, 다섯 탭 시험의 주석, 미룬 것 표에서 닫힌 두 줄이다. 같은 날 E2를 머지한 뒤 2단계를 닫는 고침 다섯을 고칠 자리의 표로 보고 승인했다. 이 문단, 「PR 묶음」의 E2 줄, 미룬 것 표의 로그아웃·로그인 줄과 `e2e-webkit` 시간 상한 줄, 로드맵 진행 기록의 2단계 줄이다. 확인 결과는 받은 그대로 적고, 통과하지 못한 확인이 있으면 마쳤다고 적지 않기로 했다. 소유자는 발표용 Mac의 실제 Safari로 발표 주소와 허브·작업 공간 화면을 열어 보고 통과라고 알렸다(`docs/checks/hub-service.md`). 상시 서비스 `live` 가 가리킬 내용은 예제 내용에 그대로 두고, 실제 내용 리포로 바꾸는 일은 그 리포가 `package.json` 을 갖춘 뒤 따로 하기로 했다. 2026-12-18에는 허브 서비스의 로그아웃·로그인 확인을 실제 로그아웃 대신 로그인 때의 적재를 재현한 결과로 갈음하기로 했다. 로그아웃하면 발표용 Mac에서 돌던 다른 작업이 모두 끝나기 때문이다. 소유자는 재현의 결과와 재현이 보지 못하는 것(로그인 때 서비스 정의를 실제로 읽는지, 로그인 직후의 순서)을 보고 골랐다. 그에 맞춰 「2단계를 마치는 기준」의 서비스 확인 줄과 미룬 것 표의 로그아웃·로그인 줄을 고쳤다. 이 계획이 딛는 코드는 1단계 세 PR(#13–#15)을 쌓은 마지막 브랜치 `feat/stage-1c-bake-offline` 이다.
 
 ## 넘겨받는 사람에게
 
@@ -115,7 +115,7 @@
 | D2 기본 장면과 발표 | 7, 5, 6, 9(이 차례로). 넷의 구현이 끝났다. 지은 차례는 아래 「D2를 지은 차례」 | 발표 화면(정지 자리 아홉) | D1 |
 | P1 시안 | P1. 후보 셋을 지어 소유자가 골랐다(2026-12-16) | 후보 셋(`design/p1-ledger`, `design/p1-darkroom`, `design/p1-soft`). 머지하지 않는다 | D2 |
 | E1 허브 틀 | 8b. 구현이 끝났다 | 허브 틀, `/decks/`, `/scenes/` | D2와 P1의 결정 |
-| E2 작업 공간과 마무리 | 11, 12 | 작업 공간 | E1 |
+| E2 작업 공간과 마무리 | 11, 12. 구현이 끝났고 `main` 에 머지했다 | 작업 공간 | E1 |
 
 - **실제 Safari.** B(작업 2가 장면 계약을 바꾼다), D1(무대), D2(발표)는 저마다 머지 전에 발표용 Mac의 Safari 확인을 거친다(Global Constraints). C(작업 8a)는 굽기와 같은 빌더와 플레이어 파일을 고친다. 작업 8a가 굽기 산출물이나 오프라인 발표에 닿으면 C도 B·D1·D2와 같이 머지 전에 자동 시험(`pnpm test:safari --tagsFilter '!observe'`)과 소유자의 수동 체크리스트를 모두 거친다. 닿지 않으면 무엇을 견주어 그렇게 보았는지(예: 고치기 전과 뒤에 구운 파일이 같다)를 PR에 적는다. B는 소유자 결정(2026-12-14)으로 이 확인 없이 머지했다. `main` 과 견주어 구운 탐침에서 달라진 코드는 장면 선언의 검사(브라우저 기능을 쓰지 않는다)와 `nextFrame`(숨은 문서에서 기다림을 끝낸다) 둘이고, `file://` 로 열 때만 다른 코드(`presenter-link`, `bake`, 시험용 셸)는 B가 건드리지 않았다. `nextFrame` 의 변경은 실제 Safari에서 아직 보지 않았다. C는 굽기 산출물에 닿지 않아 실제 Safari 자동 시험과 수동 체크리스트를 돌리지 않았다. 브랜치 끝과 `main` 에서 저마다 `pnpm build && pnpm safari:bake` 로 구운 세 꼴(`inline-blob`, `inline-data`, `folder` 와 영상 파일)이 바이트까지 같았다(2026-12-15. 굽기는 테마와 테마 뿌리를 싣지 않고, 굽는 셸이 쓰는 코드는 바뀌지 않았다). 그래서 다음에 Safari 확인을 거치는 묶음은 D1이고, D1의 자동 시험이 같은 탐침으로 `nextFrame` 을 함께 본다. D1은 머지 전에 자동 시험을 돌려 통과했고(2026-12-15, Safari 27.2. `inline+blob` 과 `folder` 의 시험 여덟), 그 시험이 `nextFrame` 의 변경이 든 탐침을 실제 Safari에서 돌렸다. 수동 체크리스트는 소유자 결정(2026-12-15)으로 D2의 머지 전으로 미뤘다. 브랜치 끝과 `main` 에서 저마다 구운 세 꼴이 바이트까지 같아, D1이 바꾼 무대와 재생의 코드는 굽기 산출물에 들어가지 않는다. D2는 머지 전에 자동 시험과 수동 체크리스트를 모두 거쳤다(2026-12-16, Safari 27.2. 자동 시험은 `inline+blob` 과 `folder` 의 시험 여덟이고, 수동 체크리스트는 소유자가 네트워크를 끈 채 세 꼴을 보았다. `docs/checks/safari-manual.md`). 이것으로 D1이 미룬 수동 체크리스트도 닫혔다.
 - **감시 시험의 선행 조건.** E1과 E2의 감시에 기대는 시험은 1단계 감시의 중복 빌드 수정이 `main` 에 들어온 뒤에 더한다(Global Constraints). 다시 일으키지 못한 다른 감시 실패는 이 조건에 들지 않는다.
@@ -150,14 +150,14 @@
 | 서버를 `SIGKILL` 로 끝내면 돌던 빌더가 남는다(210) | 받아들임. 작업 10의 시험(`ops.test.ts`)이 남은 빌더와 다시 뜬 서버의 빌더를 세대를 내기 직전에 함께 붙잡았다가 남은 빌더부터 내게 한다. 다시 뜬 서버가 이미 있는 세대를 그리고, 세대 하나만 남고 파일이 모두 맞는 것을 본다. 제품 코드는 바꾸지 않았다(세대는 임시 폴더에 쓴 뒤 이름을 바꾸고, 부딪히면 이미 있는 세대를 쓴다). 하면서 안 것: 실제로 남은 빌더는 끝난 서버로 이어진 파이프에 처음 쓸 때 끝날 수 있어, 시험이 쥐는 빌더가 출력을 옮기며 그 빌더를 끝까지 살려 둔다 | 작업 10 |
 | 시간에 기대는 통합 시험 셋(시험 감사 순위 1·3·5): `safari-host.test.ts` 의 모의 `ps` 가 1초 안에 pid를 적고 400ms 안에 손자를 띄워야 한다. `builder-process.test.ts` 가 손자 회수, 1초 제한, 5초 기한, 200ms 취소, 500ms 관찰 같은 짧은 시간에 기댄다. `safari-host.test.ts` 가 자식이 끝난(`exit`) 직후 출력을 읽는다 | 닫힘(작업 10). 순위 1은 부모가 받은 자식 핸들의 끝난 신호로, 순위 5는 출력 흐름이 끝난 뒤에 읽는다. 순위 3은 제한 시간의 시계를 가짜 시계로 쥐고 빌더가 끝난 것을 본 뒤에 진행시키며, 그룹 안 손자의 회수는 돌려받은 때에 그 pid가 사라졌는지로 본다. 고치기 전후의 지연 주입 결과는 PR A의 설명에 있다 | 작업 10 |
 | CI 세 잡에 시간 상한(`timeout-minutes`)이 없어 GitHub 기본 360분을 쓴다. CI가 쓰는 `reports/watch-latency.json` 을 올리지 않는다(시험 감사) | 닫힘(작업 10). `check` 35분, `e2e-chrome` 10분, `e2e-webkit` 15분. 두 e2e 잡이 잰 시간을 성패와 무관하게 올린다 | 작업 10 |
-| 감시: 내용 경로가 링크인 경우의 통합 시험이 미리보기 고치기 하나뿐이고, 링크를 거친 네 동작(더하기, 고치기, 이름 바꾸기, 지우기)의 화면 시험이 없다(시험 감사) | 열림 | 작업 11: 감시를 작업 공간으로 넓히며 `scene-watch.spec.ts` 에 더한다 |
-| 장면 목록: 파일 링크의 위치 검사(`src/slices/scene-catalog/scan.server.ts` 의 `isInside`)를 빼도 시험이 통과한다(89의 일부, 시험 감사) | 열림 | 작업 11: 작업 공간 경로를 푸는 일과 같은 성질이라 함께 시험을 더한다. 밖을 가리키는 링크를 조용히 빼는 동작 자체는 아래 표대로 4단계다 |
+| 감시: 내용 경로가 링크인 경우의 통합 시험이 미리보기 고치기 하나뿐이고, 링크를 거친 네 동작(더하기, 고치기, 이름 바꾸기, 지우기)의 화면 시험이 없다(시험 감사) | 닫힘(작업 11). `tests/e2e/scene-watch.spec.ts` 의 「내용 경로가 링크인 허브에서 더하기·고치기·이름 바꾸기·지우기가 화면에 따라온다」가 링크를 거친 네 동작을 화면에서 본다 | 작업 11: 감시를 작업 공간으로 넓히며 `scene-watch.spec.ts` 에 더한다 |
+| 장면 목록: 파일 링크의 위치 검사(`src/slices/scene-catalog/scan.server.ts` 의 `isInside`)를 빼도 시험이 통과한다(89의 일부, 시험 감사) | 닫힘(작업 11). `tests/integration/scene-scan.test.ts` 의 「장면 폴더 안의 파일 링크는 목록에 들고, 장면 폴더 밖을 가리키는 파일 링크는 들지 않는다」가 장면 폴더의 안, 밖, 이웃 장면 폴더를 가리키는 파일 링크를 가른다. 파일 링크의 그 검사를 빼면 이 시험이 실패한다 | 작업 11: 작업 공간 경로를 푸는 일과 같은 성질이라 함께 시험을 더한다. 밖을 가리키는 링크를 조용히 빼는 동작 자체는 아래 표대로 4단계다 |
 | `offline.spec.ts` 가 같은 글을 다시 기록하지 않아, 다시 이어진 발표자 보기가 자리 1을 받았는지 보는 단언(`every`)이 빈 기록에서도 참이다(시험 감사) | 닫힘(작업 6). 받을 때마다 남는 수신 기록으로 본다. 연결과 시각 비교는 따로 본다 | 작업 6: 해시와 토큰 동작을 바꾸며 이 시험을 함께 돌린다. 새 상태는 수신 기록으로 본다 |
 | 시간·순서 후보 순위 2: `watch.test.ts` 가 다음 알림, 울타리, 알림 없는 구간, 시작·오류 횟수를 조합한다(시험 감사) | 조합은 열림. 작업 8a는 이 파일에서 테마를 쓰는 줄을 바꾸고 테마 검사의 알림을 보는 사례를 더했지만, 이 조합은 다시 보지 않았다. 더한 사례가 `theme.css` 를 쓰는 도중의 빈 파일을 감시 빌드가 읽어 깨질 수 있던 경합은 닫힘(작업 8a). 그 사례는 감시 폴더 밖(같은 파일 시스템의 임시 폴더)에서 다 쓴 테마 폴더를 이름 바꾸기로 넣는다 | 조합은 다음에 그 파일을 고치는 작업에서 함께 본다(지금 계획에는 그 파일을 고치는 작업이 없다) |
 | 시간·순서 후보 순위 4: `offline.spec.ts` 가 복원 지연, 색·연결 한도, 다른 창의 밀리초를 견준다(시험 감사) | 열림 | 그 파일을 고치는 작업 6에서 함께 본다 |
 | 시간·순서 후보 순위 6: `scene-watch.spec.ts` 가 서버를 공유하며 여러 파일을 차례로 쓰고 DOM과 요청을 견준다(시험 감사) | 열림 | 그 파일을 고치는 작업 11에서 함께 본다 |
 | 시간·순서 후보 순위 7: 빈 포트를 돌려받은 뒤 다시 묶기, HTTP·SSE 준비와 프로세스 종료 기다리기(`build-output.test.ts`, `tests/helpers/hub.ts`, `server-modules.test.ts`, `safari-host.test.ts`, `playwright.config.ts`)(시험 감사) | 열림 | 그 파일을 고치는 작업(작업 6의 `server-modules`, 작업 10의 `safari-host`)에서 함께 본다 |
-| 허브 서비스의 로그아웃·로그인 확인(작업 10). 작업 10에서 소유자가 한 로그아웃이 끝까지 가지 않아(서비스의 pid와 시작 시각이 그대로였다) 확인하지 못했다 | 열림 | 「2단계를 마치는 기준」의 서비스 확인 네 줄. 서비스가 로그인 때 새 pid로 뜨는지 본다 |
+| 허브 서비스의 로그아웃·로그인 확인(작업 10). 작업 10에서 소유자가 한 로그아웃이 끝까지 가지 않아(서비스의 pid와 시작 시각이 그대로였다) 확인하지 못했다 | 닫힘(2단계를 마칠 때). 실제 로그아웃·로그인 대신 로그인 때의 적재를 재현한 결과로 갈음했다(소유자 결정, 2026-12-18). 서비스를 내렸다가 서비스 정의만 다시 올리자 0.59초 만에 새 pid로 떴다. 실제 로그아웃·로그인은 하지 않았고, 재현이 보지 못하는 것은 `docs/checks/hub-service.md` 에 적었다 | 「2단계를 마치는 기준」의 서비스 확인 네 줄 |
 | 시간·순서 후보 순위 8: 실행별 임시 폴더와 같은 경로의 동시 빌드(`tests/helpers/build.ts`, `tests/helpers/content.ts`, `build-snapshot.test.ts`, `build-generation.test.ts`)(시험 감사) | 열림. 작업 8a는 두 통합 시험에서 테마 계약 인자와 테마를 쓰는 줄만 고치고 이 조합은 보지 않았다 | 그 파일을 고치는 작업(작업 4a의 `content.ts`, 다음에 두 통합 시험을 고치는 작업)에서 함께 본다 |
 
 **2단계가 다루지 않는 것**
@@ -195,7 +195,7 @@ D2(작업 7, 5, 6, 9)를 지으며 미룬 항목이다. 지은 뒤의 코드와 
 | 배선 논리 규칙이 선택적 연결(`?.`), 매개변수의 기본값, 구조 분해의 기본값을 세지 않는다 | 열림 | 아직 정하지 않았다 |
 | 계약 시험 `player-boot.test.ts` 가 `stage` 의 안쪽 파일(`boot.wire.ts`)을 직접 import한다 | 열림 | `stage` 의 공개 면에 부트 값 읽기를 드러내면 공개 면만 본다 |
 | `open` 의 `outside` 인자가 문자열 리터럴 둘로 나뉘어 있다 | 열림 | 아직 정하지 않았다 |
-| `e2e-webkit` 잡의 시간 상한(15분) | 열림. 이 묶음이 처음 CI에서 돈 실행이 9분 11초였다. 같은 실행에서 10분에 닿은 `e2e-chrome` 은 20분으로 올렸다 | 다음 운영 변경이 최근 실행의 시간을 보고 다시 정한다 |
+| `e2e-webkit` 잡의 시간 상한(15분) | 닫힘(E2). 30분으로 다시 정했다. 이 묶음이 처음 CI에서 돈 실행은 9분 11초였는데, 작업 공간 화면의 브라우저 테스트가 더해진 E2의 첫 CI 실행이 15분에 닿아 끝나지 못했다. `e2e-chrome` 때처럼 닿은 상한의 두 배로 올렸고, 시험을 바꾸지 않고 다시 돈 실행은 13분 38초에 통과했다. 기준 이미지 워크플로(`snapshots.yml`)의 두 잡도 같은 값(20분, 30분)으로 맞췄다. 근거는 `verification.md` 「정적 검사와 테스트」의 실행 절차에 있다 | E2 |
 | 기본 장면이 매체 읽기 실패를 삼킨다. `two-column` 은 그림을 풀지 못해도, `pan-board` 는 영상이 오류를 내도 준비됨으로 끝나고, 캡처 창구의 `ready()` 도 성공으로 끝난다 | 열림. 발표에서 거절된 준비 약속은 그 구간을 거두므로, 발표 중에 화면이 비지 않게 삼킨다 | 캡처로 화면을 굽는 일(3단계)보다 앞서, 캡처에서만 실패를 알릴지 정한다 |
 | `pan-board` 의 영상 탐색 확인(`clip.ts`)이 탐색 전에 프레임 콜백을 건다. 앞 프레임의 콜백이 먼저 오면 이 탐색의 프레임이 화면에 나오기 전에 끝날 수 있다 | 열림. 무대가 준비 뒤 프레임을 더 기다려 발표 화면에서는 드러나지 않는다 | 캡처로 화면을 굽는 일보다 앞서, 콜백이 알리는 영상 시각을 실제 Safari에서 재고 고친다 |
 | 열린 발표 탭에서 주소의 `at` 을 손으로 고치면 화면은 그대로이고, 다음 이동이 닿는 자리가 마지막으로 적은 자리와 같으면 주소를 다시 쓰지 않아 주소와 화면이 어긋난 채 남는다 | 열림. 해시는 문서를 열 때만 읽는다. 덱 스킬은 새 탭에 열거나 다시 읽으라고 적는다 | 아직 정하지 않았다 |
@@ -210,9 +210,9 @@ E1(작업 8b)을 지으며 미룬 항목이다. 지은 뒤의 코드와 대조�
 | 항목 | 지금 | 맡는 작업 |
 |---|---|---|
 | 새 세대에 화면을 맞추는 다시 읽기 루프가 `deck-catalog` 의 `list-sync.client.ts` 와 `scene-catalog` 의 `generation-sync.client.ts` 에 같은 꼴로 둘 있다 | 열림. 슬라이스끼리 import하지 않는 값이다. 두 단위 시험이 같은 경우를 본다 | 규칙을 바꾸면 두 곳을 함께 고친다. 화면들이 함께 쓰는 브라우저 쪽 논리의 자리를 정하면 한 곳으로 모은다 |
-| `(hub)` 레이아웃의 `load` 가 첫 빌드를 기다려, 서버가 막 뜬 뒤에는 허브 화면의 첫 그림이 늦다 | 열림. 세대 값을 읽는 길을 하나로 두었다(`/scenes/` 는 1단계부터 그렇다) | 작업 11: 작업 공간마다 첫 빌드가 생기므로 그때 다시 본다 |
-| `/scenes/` 의 무대 안을 직접 조작할 수 없다(덮개가 입력을 받는다) | 열림. 시험용 페이지에는 무대 안에서 조작하게 여는 단추가 있다 | E2의 PoC에서 단추를 둘지 본다. 두지 않으면 `/scenes/` 를 완성하는 4단계 |
-| 덱 목록(`/decks.json`)이 세대 id를 싣지 않아, 목록과 레이아웃이 다른 세대로 지어졌는지 화면이 알 수 없다. 서버가 세대를 바꾸는 순간에 걸친 다시 읽기에서는 앞 세대로 지은 목록(빠진 장면 경고)이 다음 빌드까지 남을 수 있다 | 열림. 다시 읽는 동안 온 알림에는 한 번 더 받는다 | 작업 11이 작업 공간의 목록 길을 지을 때 다시 본다 |
+| 허브 화면 레이아웃의 `load` 가 첫 빌드를 기다려, 서버가 막 뜬 뒤에는 허브 화면의 첫 그림이 늦다. 작업 11부터 `(hub)` 의 레이아웃은 쿠키의 설정만 읽고, 그 아래 라이브(`(live)`)와 작업 공간(`w/[name]`)의 레이아웃이 저마다 제 첫 빌드를 기다린다 | 열림. 세대 값을 읽는 길을 하나로 두었다(`/scenes/` 는 1단계부터 그렇다). 작업 11이 다시 봤다. 작업 공간 화면의 레이아웃도 그 작업 공간의 첫 빌드를 기다린다. 작업 공간을 고른 때부터 덱 목록이 뜰 때까지가 2초 아래라(작업 11의 「PoC에서 고른 것」) 틀이 먼저 뜨는 길은 내지 않았다 | 아직 정하지 않았다. 장면이 많은 내용이나 의존성 설치가 드는 첫 열기에서 느리면 틀이 먼저 뜨는 길을 낸다 |
+| `/scenes/` 의 무대 안을 직접 조작할 수 없다(덮개가 입력을 받는다) | 열림. 시험용 페이지에는 무대 안에서 조작하게 여는 단추가 있다. 소유자가 2026-12-17에 E2의 PoC를 보고 지금은 단추를 두지 않기로 했다 | `/scenes/` 를 완성하는 4단계 |
+| 덱 목록(`/decks.json`)이 세대 id를 싣지 않아, 목록과 레이아웃이 다른 세대로 지어졌는지 화면이 알 수 없다. 서버가 세대를 바꾸는 순간에 걸친 다시 읽기에서는 앞 세대로 지은 목록(빠진 장면 경고)이 다음 빌드까지 남을 수 있다 | 열림. 다시 읽는 동안 온 알림에는 한 번 더 받는다. 작업 11이 지은 작업 공간의 목록(`/w/<이름>/decks.json`)도 같은 꼴이라 같은 틈이 있다 | 아직 정하지 않았다. 고치면 목록 값에 세대 id 한 칸을 싣고 화면이 견준다 |
 | 명령 팔레트와 덱 목록 화면이 덱 목록을 읽지 못했다는 알림을 같은 글 하나로 나눠 쓴다. 덱 목록 화면을 떠나면 팔레트가 띄운 알림도 함께 걷힌다 | 열림. 둘로 나누면 같은 글의 알림이 둘 쌓인다 | 아직 정하지 않았다 |
 | 명령 팔레트로 장면을 고르면 기록이 하나 쌓인다(장면 목록에서 고르면 쌓이지 않는다). 좁은 화면에서 사이드바 시트를 연 채 팔레트로 옮기면 시트가 남는다 | 열림 | 아직 정하지 않았다 |
 | 덱 검사가 비었거나 공백뿐인 제목을 받는다 | 열림. 덱 목록과 명령 팔레트는 그런 덱을 덱 id로 보인다 | 덱 계약을 고치는 작업. 덱 스킬과 함께 고친다 |
@@ -268,19 +268,22 @@ src/
     scene-check/
       check.model.ts · compare.decide.ts · capture-server.server.ts · render.server.ts · run.server.ts · ports.ts · index.server.ts · *.test.ts
     workspaces/
-      workspace-name.values.ts · worktree.model.ts · worktrees.server.ts · gate.server.ts · evict.decide.ts · ports.ts
-      WorkspaceBadge.svelte · index.ts · index.server.ts · *.test.ts
+      workspace-name.values.ts · worktree.model.ts · worktrees.decide.ts · worktrees.server.ts · browser-list.wire.ts · gate.server.ts
+      evict.values.ts · evict.model.ts · evict.decide.ts · ports.ts · index.server.ts · *.test.ts   // 서버 면만. 머리줄의 이름과 메뉴는 hub-shell 이 그린다
     hub-shell/                                     // 8b
       pages.values.ts · shortcuts.values.ts · view-state.svelte.ts
       HubShell.svelte · Sidebar.svelte · Header.svelte · CommandPalette.svelte · ShortcutTable.svelte · index.ts · *.test.ts
+      WorkspaceMenu.svelte · workspace-menu.client.ts · workspace-menu.wire.ts · shell-workspace.wire.ts   // 11. 머리줄의 작업 공간 고르개
   apps/
     player/main.ts                                 // timeline·playback·stage 를 잇는다
     hub-server/compose.ts                          // 덱, 매체, 작업 공간을 더한다
     cli/check-scenes.ts
   routes/
     decks/[id]/present/+server.ts · media/[sha]/+server.ts
-    (hub)/+layout.svelte · (hub)/decks/+page.server.ts · (hub)/decks/+page.svelte · (hub)/scenes/…   // 8b
-    w/[name]/{+layout.server.ts,+page.server.ts,scenes/…,decks/…,decks/[id]/present/+server.ts,events/+server.ts}  // 11
+    (hub)/+layout.svelte · (hub)/(live)/{+layout.server.ts,+layout.svelte,decks/…,scenes/…}   // 8b. 라이브 화면을 (live) 묶음으로 나눈 것은 11
+    (hub)/w/[name]/{+layout.server.ts,+layout.svelte,decks/…,scenes/…}   // 11. 작업 공간의 화면
+    w/[name]/{+page.server.ts,decks.json/+server.ts,decks/[id]/present/+server.ts,decks/[id]/card/+server.ts,events/+server.ts}  // 11. 화면이 아닌 주소
+    workspaces.json/+server.ts                     // 11. 고르개의 메뉴가 받는 작업 공간 목록
     test-pages/embed/{+page.server.ts,+page.svelte}     // 8a
   scenes/{title,two-column,pan-board,placeholder}/
 examples/content/
@@ -1224,25 +1227,29 @@ git add -A && git commit -m "feat: 허브 틀과 읽기 전용 /decks/ 를 짓�
 
 ### 작업 11: 작업 공간 보기(`workspaces`)
 
+> **PoC에서 고른 것(2026-12-17).** 소유자가 Step 4의 PoC를 보고 넷을 골랐다. 작업 공간 고르개는 머리줄 오른쪽 끝의 테두리 단추이고, 지금 있는 곳의 이름(「라이브」 또는 작업 공간 이름)을 글로 보인다. 누르면 그 아래에 메뉴(폭 256px)가 열리고, 워크트리마다 이름과 브랜치를 두 줄로 적는다. 감시가 멈춘 탭의 알림은 다른 실패 알림과 같은 자리(화면 오른쪽 아래)에 뜨고 닫을 때까지 남는다. 그 문구는 「파일을 고쳐도 이 화면이 따라오지 않습니다. 다시 읽으면 다시 따라옵니다.」이고 단추는 「다시 읽기」다. `/scenes/` 의 무대 안을 직접 조작하게 여는 단추는 이번에도 두지 않고, `/scenes/` 를 완성하는 4단계에서 다시 본다. PoC에서 잰 값은 작업 공간을 고른 때부터 그 덱 목록이 뜰 때까지이고, 5회 중앙값이 라이브와 세대가 같은 작업 공간 383ms, 세대를 새로 짓는 작업 공간 713ms, 한 번 연 작업 공간을 다시 열 때 96ms였다(덱 서른넷의 작은 내용, 의존성이 깔린 워크트리, Chromium, 허브와 같은 기기). 2초 아래라 옮겨 가는 동안의 표시는 두지 않았다. 메뉴의 열 수 없는 까닭은 PoC에서 가장 긴 문장이 한 줄(210px)에서 잘려 다 읽을 길이 없었다. 자르지 않고 어절 단위로 줄을 바꾸게 고쳤다.
+
 **Files:**
-- Create: `src/slices/workspaces/{workspace-name.values.ts,worktree.model.ts,worktrees.server.ts,gate.server.ts,WorkspaceBadge.svelte,index.ts,index.server.ts}` 와 시험
-- Create: `src/routes/w/[name]/{+layout.server.ts,+page.server.ts,scenes/…,decks/…,decks/[id]/present/+server.ts,events/+server.ts}`(`/w/<이름>/` 는 그 작업 공간의 `decks/` 로 보낸다)
-- Create: `src/slices/stage-build/generation-pool.server.ts`, `src/slices/workspaces/{evict.decide.ts,ports.ts}`; Modify: `src/slices/stage-build/index.server.ts`
-- Modify: `src/apps/hub-server/compose.ts`, `src/platform/settings.server.ts`(감시 한도 `HUB_WATCH_LIMIT`, 기본 4), `src/slices/hub-shell/Header.svelte`(작업 공간 이름과 작업 공간 목록 메뉴)
+- Create: `src/slices/workspaces/{workspace-name.values.ts,worktree.model.ts,worktrees.decide.ts,worktrees.server.ts,browser-list.wire.ts,gate.server.ts,index.server.ts}` 와 시험(서버 면만 둔다. 슬라이스 사이에는 화면 부품을 끼울 자리가 없으므로, 머리줄의 작업 공간 이름과 메뉴는 `hub-shell` 이 그린다)
+- Create: `src/slices/hub-shell/{WorkspaceMenu.svelte,workspace-menu.client.ts,workspace-menu.wire.ts,shell-workspace.wire.ts}`(머리줄의 작업 공간 고르개와 그 메뉴), `src/routes/workspaces.json/+server.ts`(메뉴가 받는 목록)
+- Create: 화면은 `src/routes/(hub)/w/[name]/{+layout.server.ts,+layout.svelte,scenes/…,decks/…}`, 화면이 아닌 주소는 묶음 밖 `src/routes/w/[name]/{+page.server.ts,decks.json/+server.ts,decks/[id]/present/+server.ts,decks/[id]/card/+server.ts,events/+server.ts}`(`/w/<이름>/` 는 그 작업 공간의 `decks` 로 보낸다). 라이브 화면은 `src/routes/(hub)/(live)/` 로 옮기고, 두 묶음의 레이아웃이 저마다 제 세대를 싣고 허브 틀을 그린다
+- Create: `src/slices/stage-build/generation-pool.server.ts`, `src/slices/workspaces/{evict.values.ts,evict.model.ts,evict.decide.ts,ports.ts}`; Modify: `src/slices/stage-build/index.server.ts`
+- Modify: `src/apps/hub-server/compose.ts`, `src/platform/settings.server.ts`(감시 한도 `HUB_WATCH_LIMIT`, 기본 4), `src/slices/hub-shell/{HubShell,Header,Sidebar,CommandPalette}.svelte`·`pages.values.ts`(작업 공간 이름과 작업 공간 목록 메뉴. 페이지마다 라이브와 작업 공간의 경로 이름을 두어, 작업 공간 화면에서는 사이드바와 명령 팔레트의 이동이 그 작업 공간 안에 머문다. 다른 곳으로 가는 길은 고르개의 메뉴다)
 - Modify: `src/slices/scene-catalog/SceneList.svelte`, `src/slices/deck-catalog/DeckList.svelte`(작업 8b가 두 화면이 `eventsUrl` 을, `DeckList` 가 `listUrl`·`presentUrl`·`cardUrl` 을 기본값 없는 속성으로 받게 지었다. 값이 바뀌면 앞 구독을 닫고 새로 연다. 두 화면은 틀이 아는 세대 id(`generation`. 레이아웃 값에서 온다)도 받아 빌드 알림의 세대와 견준다. 작업 공간 화면은 `/w/<이름>/events`, `/w/<이름>/decks.json`, `/w/<이름>/decks/<id>/present`, `/w/<이름>/decks/<id>/card` 와 그 작업 공간의 세대 id를 넘긴다. 그러지 않으면 작업 공간 목록에서 고른 덱이 라이브 덱으로 열린다)
-- Test: `tests/integration/workspaces.test.ts`, `tests/e2e/workspaces.spec.ts`
+- Test: `tests/integration/{workspaces,generation-pool,hub-workspaces}.test.ts`, `tests/e2e/workspaces.spec.ts`, 임시 내용 리포의 도우미 `tests/helpers/content-repo.ts`
 - Modify: `tests/e2e/scene-watch.spec.ts`(작업 공간의 감시 반영 시간도 잰다. 내용 경로가 링크인 허브에서 네 동작이 화면에 따라오는 시험을 더한다), `tests/integration/scene-scan.test.ts`(파일 링크의 위치 검사), `docs/checks/watch-latency.md`. 감시에 기대는 시험은 Global Constraints 의 선행 조건을 따른다
 
 **Interfaces:**
-- 세대 핸들의 자리: `createGenerations` 가 돌려주는 핸들(메서드와 `Response` 를 가진다)은 포트로 넘길 수 없으므로 `stage-build` 안에 둔다. `stage-build` 의 `index.server.ts` 가 `createGenerationPool(o: { settings; builderJs: string; onBuild }): GenerationPool` 을 내보낸다. `GenerationPool = { start(o: { name: string; contentRoot: string }): Promise<{ ok: true } | { ok: false; message: string }>; stop(o: { name: string }): Promise<void>; current(o: { name: string }): Promise<GenerationsJson>; events(o: { name: string }): Response; file(generation: string, path: string): Promise<Response>; closeStreams(): void; close(): Promise<void> }`. `start` 는 처음 열 때 의존성을 설치하고, 작업 공간마다 1단계 `createGenerations` 를 그대로 쓴다(감시를 첫 빌드보다 먼저 건다). 이미 시작한 이름이면 바로 `ok` 다. `current` 는 1단계 `Generations.current()` 처럼 첫 빌드를 기다린 뒤 그 작업 공간의 세대를 준다. `events` 는 그 작업 공간의 빌드 알림을 1단계 `/events` 와 같은 꼴로 흘린다(작업 공간마다 `platform/notify.server.ts` 의 알림 하나). `stop` 은 그 작업 공간의 알림 스트림도 닫는다. `closeStreams` 는 모든 작업 공간의 알림 스트림을 닫고, `compose.ts` 의 `closeStreams` 가 라이브 알림과 함께 부른다(종료 신호에서 스트림부터 닫는 1단계 차례). `current` 는 시작하지 않은 이름이면 던진다. 아래 `requireWorkspace` 가 늘 먼저 연다. `events` 는 작업 공간을 열지 않는다. 시작하지 않았거나 감시 한도로 멈춘 이름이면 204를 돌려준다. 브라우저의 `EventSource` 는 끊기면 저절로 다시 붙는데, 204를 받으면 다시 붙지 않는다(HTML 표준의 SSE 재연결 규칙). 그래서 밀려난 작업 공간을 연 탭이 감시를 되살려 다른 작업 공간을 연달아 밀어내지 않는다. 그 탭은 화면을 다시 읽을 때 페이지의 load가 `requireWorkspace` 로 다시 연다. `file` 은 라이브와 모든 작업 공간이 만든 세대를 세대 id로 찾는다. 라이브는 1단계의 `createGenerations` 를 그대로 쓴다.
+- 세대 핸들의 자리: `createGenerations` 가 돌려주는 핸들(메서드와 `Response` 를 가진다)은 포트로 넘길 수 없으므로 `stage-build` 안에 둔다. `stage-build` 의 `index.server.ts` 가 `createGenerationPool(o: { settings: { hubRoot: string; cacheDir: string }; builderJs: string }): GenerationPool` 을 내보낸다(빌드 알림은 풀 안의 작업 공간마다의 알림으로 가므로 바깥 `onBuild` 는 받지 않는다). `GenerationPool = { start(o: { name: string; contentRoot: string }): Promise<{ ok: true } | { ok: false; message: string }>; stop(o: { name: string }): Promise<void>; current(o: { name: string }): Promise<GenerationsJson>; events(o: { name: string }): Response; closeStreams(): void; close(): Promise<void> }`. `start` 는 작업 공간마다 1단계 `createGenerations` 를 그대로 쓴다(감시를 첫 빌드보다 먼저 건다. 의존성 설치는 첫 빌드가 한다). 이미 시작한 이름이면 바로 `ok` 다. `current` 는 1단계 `Generations.current()` 처럼 첫 빌드를 기다린 뒤 그 작업 공간의 세대를 준다. `events` 는 그 작업 공간의 빌드 알림을 1단계 `/events` 와 같은 꼴로 흘린다(작업 공간마다 `platform/notify.server.ts` 의 알림 하나). `stop` 은 그 작업 공간의 알림 스트림도 닫는다. `closeStreams` 는 모든 작업 공간의 알림 스트림을 닫고, `compose.ts` 의 `closeStreams` 가 라이브 알림과 함께 부른다(종료 신호에서 스트림부터 닫는 1단계 차례). `current` 는 시작하지 않은 이름이나 기다리는 사이에 멈춘 이름이면 503을 던진다. 아래 `requireWorkspace` 가 늘 먼저 연다. `events` 는 작업 공간을 열지 않는다. 시작하지 않았거나 감시 한도로 멈춘 이름이면 204를 돌려준다. 브라우저의 `EventSource` 는 끊기면 저절로 다시 붙는데, 204를 받으면 다시 붙지 않는다(HTML 표준의 SSE 재연결 규칙). 그래서 밀려난 작업 공간을 연 탭이 감시를 되살려 다른 작업 공간을 연달아 밀어내지 않는다. 그 탭은 화면을 다시 읽을 때 페이지의 load가 `requireWorkspace` 로 다시 연다. 풀은 라이브와 같은 세대 캐시를 쓰므로, 세대 파일(`/g/<세대 id>/…`)은 라이브의 `Generations.file` 이 작업 공간의 세대까지 세대 id로 찾는다(풀에는 `file` 이 없다). 라이브는 1단계의 `createGenerations` 를 그대로 쓴다.
 - `workspaces` 의 포트(`ports.ts`, JSON만): `StartWorkspaceBuild = (o: { name: string; contentRoot: string }) => Promise<{ ok: true } | { ok: false; message: string }>`, `StopWorkspaceBuild = (o: { name: string }) => Promise<void>`. 배선이 `GenerationPool` 의 `start`·`stop` 을 넣는다.
-- Produces(`workspaces/index.server.ts`): `listWorkspaces(contentRoot: string): Promise<WorkspaceListJson>`, `WorkspaceListJson = { workspaces: { name: string; path: string; branch: string | null; openable: boolean }[] }`. `createWorkspaceGate(o: { contentRoot: string; limit: number }, ports: { start: StartWorkspaceBuild; stop: StopWorkspaceBuild }): WorkspaceGate`, `WorkspaceGate = { open(name: string): Promise<{ name: string; path: string } | null>; close(): Promise<void> }`. `open` 은 이름을 목록에서 찾아 경로로 풀고, 한도를 넘으면 가장 오래 열지 않은 것을 `evict.decide.ts` 가 골라 `stop` 한다. 오래된 차례는 `open` 마다 올리는 차례 번호로 정하고 벽시계를 읽지 않는다. 감시 한도의 결정은 `workspaces` 가, 감시와 세대는 `stage-build` 가 갖는다.
+- Produces(`workspaces/index.server.ts`): `listWorkspaces(contentRoot: string): Promise<WorkspaceListJson | null>`, `WorkspaceListJson = { workspaces: { name: string; path: string; branch: string | null; openable: boolean }[] }`. 이 목록은 기기의 경로를 실으므로 서버 안에서만 쓰고, 목록을 읽지 못하면 `null` 이다. 브라우저로 가는 목록은 따로 낸다. `listWorkspacesForBrowser(contentRoot: string): Promise<BrowserWorkspaceListJson>`, `BrowserWorkspaceListJson = { workspaces: { name: string; branch: string | null; openable: boolean; blocked: string | null }[] }`. 경로 없이 이름, 브랜치, 열 수 있는지, 열 수 없는 까닭(`blocked`)을 싣고, 목록을 읽지 못하면 빈 목록이 아니라 503을 던진다. `createWorkspaceGate(o: { contentRoot: string; limit: number }, ports: { start: StartWorkspaceBuild; stop: StopWorkspaceBuild }): WorkspaceGate`, `WorkspaceGate = { open(name: string): Promise<{ name: string; path: string } | null>; close(): Promise<void> }`. `open` 은 이름을 목록에서 찾아 경로로 풀고, 한도를 넘으면 가장 오래 열지 않은 것을 `evict.decide.ts` 가 골라 `stop` 한다. 오래된 차례는 `open` 마다 올리는 차례 번호로 정하고 벽시계를 읽지 않는다. 감시 한도의 결정은 `workspaces` 가, 감시와 세대는 `stage-build` 가 갖는다.
 - `workspaces/index.server.ts` 는 `requireWorkspace(gate: WorkspaceGate, name: string): Promise<{ name: string; path: string }>` 도 내보낸다. `open` 이 `null` 이면 `@sveltejs/kit` 의 `error(404)` 를 던진다. 배선에는 분기가 없으므로 404 판단은 이 함수가 한다. `.server.ts` 는 바깥 패키지를 import할 수 있으므로 규칙을 고치지 않는다.
-- 배선: `/w/[name]/` 아래의 load와 `+server.ts` 는 `events/+server.ts` 만 빼고 저마다 먼저 `requireWorkspace(gate, name)` 을 부른다. 레이아웃의 load와 페이지의 load는 함께 돌고, `+server.ts` 는 레이아웃을 거치지 않기 때문이다. `events/+server.ts` 는 작업 공간을 열지 않고 `pool.events` 만 부른다. 그다음 `scenes/` 는 1단계 `/scenes/` 의 화면 함수에 `await pool.current({ name })` 을 넘기고, `events/+server.ts` 는 `pool.events({ name })` 을 돌려준다. `decks/[id]/present/+server.ts` 는 작업 6의 `present` 에 그 작업 공간의 경로와 `pool.current({ name })` 을, `decks/` 는 `listDecks({ contentRoot: <그 작업 공간의 경로>, scenes: sceneMetasOf(await pool.current({ name })) })` 를 부른다. 작업 공간 목록은 허브 틀 머리줄의 메뉴가 `listWorkspaces` 로 보인다.
+- 배선: `/w/[name]/` 아래의 load와 `+server.ts` 는 `locals.hub` 의 작업 공간 메서드를 부른다(라우트는 `gate`·`pool` 에 닿지 않는다). 레이아웃의 load와 페이지의 load는 함께 돌고 `+server.ts` 는 레이아웃을 거치지 않으므로, `compose.ts` 의 메서드는 `events` 만 빼고 저마다 먼저 `requireWorkspace(gate, name)` 을 부른다. 그 뒤로 메서드는 둘로 갈린다. 문만 여는 것은 `/w/<이름>` 의 307(`workspaceHome`, 문이 돌려준 이름만 준다)과 덱 목록 화면의 페이지 load(`workspaceDeckScreen`, 카드 플레이어의 한도만 준다)다. 나머지는 문이 돌려준 이름으로 `pool.current({ name })` 을 이어 첫 빌드를 기다린다. 레이아웃의 load(`workspaceShell`, 이름과 세대 요약), `scenes/` 의 페이지 load(`workspaceStage`, 1단계 `/scenes/` 의 화면 함수에 그 세대를 넘긴다), `decks.json/+server.ts`(`workspaceDecks`, `listDecks({ contentRoot: <그 작업 공간의 경로>, scenes: sceneMetasOf(<그 세대>) })`), `decks/[id]/present/+server.ts` 와 `decks/[id]/card/+server.ts`(`workspacePresent`·`workspaceCard`, 발표 문서와 카드 문서에 그 작업 공간의 경로와 세대를 넘긴다)다. 이쪽은 감시를 시작하지 않았거나 기다리는 사이 멈춘 작업 공간이면 `pool.current` 가 503 을 던진다. 덱 목록 화면의 목록은 페이지 load가 아니라 화면이 `decks.json` 에서 따로 받는다. `events/+server.ts` 는 작업 공간을 열지 않고 `pool.events({ name })` 만 돌려준다. 작업 공간 목록은 허브 틀 머리줄의 메뉴가 열 때마다 `GET /workspaces.json` 에서 받는다(`workspaces.json/+server.ts` 가 `locals.hub.workspaces()` 를 부르고, 그것이 `listWorkspacesForBrowser` 를 부른다). 이 주소는 작업 공간을 열지 않는다.
 - Produces: `/w/<이름>/…` 화면은 머리줄에 작업 공간 이름을 보인다. 라이브 화면에는 보이지 않는다.
-- Produces: 감시가 멈춘 작업 공간의 탭은 그 사실과 다시 읽으면 감시가 이어진다는 것을 화면에 알린다. 화면은 응답 코드를 볼 수 없다(`EventSource` 가 알려 주지 않는다). `SceneList`·`DeckList` 는 구독의 `error` 사건에서 `readyState` 가 `CLOSED` 이면 구독이 끝난 것으로 보고 알린다(204를 받으면 브라우저가 다시 붙지 않고 닫는다). `CONNECTING` 이면 다시 붙는 중이므로 알리지 않는다. `CLOSED` 는 204가 아닌 실패 응답에서도 오므로, 문구는 알림이 끊겼다는 것과 다시 읽으면 이어진다는 것을 말하고 감시 한도 때문이라고 단정하지 않는다. 문구는 이 작업이 정하고, Step 4의 PoC에서 소유자가 본다.
+- 한계: 매체(`/media/<sha256>`)는 작업 공간 화면에서도 라이브 내용 뿌리만 읽는다. 플레이어가 매체 주소를 늘 출처 뿌리의 `/media/<sha256>` 로 짓고 이 단계에서 플레이어를 고치지 않으므로, 워크트리에만 넣은 매체는 작업 공간 화면에서 404다. 모든 워크트리가 함께 쓰는 기기의 미디어 폴더는 3단계의 일이다.
+- Produces: 감시가 멈춘 작업 공간의 탭은 그 사실과 다시 읽으면 감시가 이어진다는 것을 화면에 알린다. 화면은 응답 코드를 볼 수 없다(`EventSource` 가 알려 주지 않는다). `SceneList`·`DeckList` 는 구독의 `error` 사건에서 `readyState` 가 `CLOSED` 이면 구독이 끝난 것으로 보고 알린다(204를 받으면 브라우저가 다시 붙지 않고 닫는다). `CONNECTING` 이면 다시 붙는 중이므로 알리지 않는다. `CLOSED` 는 204가 아닌 실패 응답에서도 오므로, 문구는 보는 사람에게 생기는 일(파일을 고쳐도 화면이 따라오지 않는다, 다시 읽으면 다시 따라온다)을 말하고 감시 한도 때문이라고 단정하지 않는다. 문구는 Step 4의 PoC에서 소유자가 골랐다(위 「PoC에서 고른 것」).
 
-- [ ] **Step 1: 실패하는 시험을 쓴다**
+- [x] **Step 1: 실패하는 시험을 쓴다**
 
 ```ts
 // tests/integration/workspaces.test.ts — 예제 내용을 복사해 git init 한 임시 내용 리포
@@ -1250,43 +1257,43 @@ it('git worktree list 로 찾은 워크트리가 목록에 나오고 라이브�
 it('브랜치 이름에 / 가 든 워크트리도 폴더 이름으로 연다', …)
 it('폴더 이름이 소문자·숫자·하이픈 꼴이 아니면 openable 이 false 이고 /w/ 로 열리지 않는다', …)
 it('다섯째 작업 공간을 열면 가장 오래 열지 않은 것의 감시만 멈춘다', …)   // 같은 밀리초에 연달아 열어도 여는 차례로 고른다
-// tests/integration/scene-scan.test.ts 에 더한다(시험 감사)
-it('장면 폴더 안의 파일 링크는 목록에 들고, 장면 폴더 밖을 가리키는 파일 링크는 들지 않는다', …)
 it('열어 둔 사이에 지워진 워크트리는 null 로 답하고 감시를 걷는다', …)
 it('목록에 없는 이름, .. 이나 % 로 감싼 / 가 든 이름은 어느 폴더로도 풀리지 않는다', …)
 it('장면·테마·잠금 파일이 라이브와 같은 작업 공간은 라이브의 세대를 그대로 쓴다', …)
+// tests/integration/scene-scan.test.ts 에 더한다(시험 감사)
+it('장면 폴더 안의 파일 링크는 목록에 들고, 장면 폴더 밖을 가리키는 파일 링크는 들지 않는다', …)
 // tests/e2e/workspaces.spec.ts
 test('머리줄의 작업 공간 메뉴에 워크트리가 나오고, 고르면 /w/<이름>/ 이 그 작업 공간의 덱 목록으로 열린다', …)
 test('/w/<이름>/scenes/ 가 열리고 머리줄에 작업 공간 이름이 있다', …)
 test('워크트리의 장면을 고치면 그 화면이 따라오고 라이브의 화면은 그대로다', …)   // 작업 공간의 /scenes/ 는 /w/<이름>/events 를 구독한다
 test('작업 공간을 바꿔 열면 앞 작업 공간의 알림 구독이 닫힌다', …)
-test('작업 공간 다섯을 탭 다섯에 열어 두면 첫째의 감시가 멈추고, 그 탭의 알림 재연결이 204 를 받아 감시를 되살리지 않으며, 그 탭에 감시가 멈췄다는 알림이 보인다', …)   // HUB_WATCH_LIMIT 4. 다섯째 탭을 열기 전에, 첫째 탭에서 그 작업 공간의 events 주소로 가는 204 응답을 기다리는 waitForResponse 를 걸어 둔다(연 뒤에 걸면 놓친다). 서버가 retry: 를 보내지 않아 브라우저 기본 간격만큼 걸리므로 이 시험의 시간 한도를 그만큼 둔다
-// tests/e2e/scene-watch.spec.ts 에 더한다(시험 감사)
-test('내용 경로가 링크인 허브에서 더하기·고치기·이름 바꾸기·지우기가 화면에 따라온다', …)
+test('작업 공간 다섯을 탭 다섯에 열어 두면 첫째의 감시가 멈추고, 그 탭의 알림 재연결이 204 를 받아 감시를 되살리지 않으며, 그 탭에 감시가 멈췄다는 알림이 보인다', …)   // HUB_WATCH_LIMIT 4. 다섯째 탭을 열기 전에, 첫째 탭에서 그 작업 공간의 events 주소로 가는 재요청을 가로채 두고(연 뒤에 걸면 놓친다), 가로챈 요청을 그대로 보내(route.fetch) 받은 응답이 204 인지 본 뒤 돌려준다. 응답을 기다리는 waitForResponse 는 WebKit 에서 이 응답을 취소된 것으로 보아 놓친다. 재요청이 간 것과 구독이 닫힌 것도 함께 본다. 서버가 retry: 를 보내지 않아 브라우저 기본 간격만큼 걸리므로 이 시험의 시간 한도를 그만큼 둔다
 test('/w/<이름>/decks/demo/present 가 그 작업 공간의 덱으로 열린다', …)
 test('작업 공간의 덱 목록에서 덱을 고르면 새 창이 그 워크트리의 덱을 연다', …)
 test('작업 공간의 덱 목록에서 카드의 그림이 라이브의 덱이 아니라 그 워크트리의 덱을 그린다', …)   // 라이브와 워크트리에 id 가 같고 첫 정지 자리가 다른 덱을 둔다. 작업 8b가 고른 카드 그림의 길을 따른다
+// tests/e2e/scene-watch.spec.ts 에 더한다(시험 감사)
+test('내용 경로가 링크인 허브에서 더하기·고치기·이름 바꾸기·지우기가 화면에 따라온다', …)
 ```
 
-- [ ] **Step 2: 시험이 실패하는지 본다**
+- [x] **Step 2: 시험이 실패하는지 본다**
 
 Run: `pnpm build && pnpm test:integration workspaces scene-scan`
 Expected: FAIL(`workspaces`). `scene-scan` 의 파일 링크 시험은 지금 동작을 굳히는 시험이라 고치지 않은 코드에서 통과한다. `scan.server.ts` 의 `isInside` 검사를 뺀 상태에서 실패하는 것으로 그 시험이 거르는지 본다
 
-- [ ] **Step 3: 짓는다**
+- [x] **Step 3: 짓는다**
 
 이름은 `workspace-name.values.ts` 가 꼴을 지키고, 주소의 이름은 목록에 있는 이름일 때만 경로로 푼다. 실제 경로가 내용 리포의 워크트리 목록 밖으로 풀리면 거절한다.
 
-- [ ] **Step 4: PoC를 보이고 감시 반영을 잰다**
+- [x] **Step 4: PoC를 보이고 감시 반영을 잰다**
 
 작업 공간 이름이 보이는 머리줄을 「화면 작업의 PoC」대로 보인다. 발표용 Mac에서 실제 내용 리포의 워크트리로 라이브와 작업 공간 하나의 감시 반영(네 경우, 3회 중앙값)을 재어 `docs/checks/watch-latency.md` 를 고친다. 2초를 넘는 값이 있으면 머지하지 않고 원인을 찾는다.
 
-- [ ] **Step 5: 통과하는지 본다**
+- [x] **Step 5: 통과하는지 본다**
 
 Run: `pnpm check && pnpm lint && pnpm test:unit && pnpm build && pnpm test:integration && pnpm test:e2e --project=chrome --project=webkit --grep-invert @observe`
 Expected: PASS
 
-- [ ] **Step 6: 커밋한다**
+- [x] **Step 6: 커밋한다**
 
 ```bash
 git add -A && git commit -m "feat: 워크트리를 작업 공간으로 읽기 전용으로 여는 workspaces 를 더한다"
@@ -1304,11 +1311,11 @@ git add -A && git commit -m "feat: 워크트리를 작업 공간으로 읽기 �
 
 각 PR은 그 PR이 바꾼 현재 상태를 같은 PR에서 Handbook에 맞춘다(`AGENTS.md`). 이 작업은 마지막 PR에서 남은 것을 맞추고 단계를 닫는다.
 
-- [ ] **Step 1: 스킬을 맞춘다**
+- [x] **Step 1: 스킬을 맞춘다**
 
 스킬은 그것을 바꾼 PR이 함께 고쳤다(작업 1·3·6은 `authoring-decks`, 작업 2·4a·9는 `authoring-scenes`). 이 작업은 두 스킬이 지금 구현과 맞는지 다시 읽고, 전환 종류와 2단계에 교차로 그리는 것처럼 여러 작업에 걸친 줄을 맞춘다. 스킬에는 git 명령과 기기 경로를 적지 않는다.
 
-- [ ] **Step 2: Handbook과 로드맵을 맞춘다**
+- [x] **Step 2: Handbook과 로드맵을 맞춘다**
 
 | 파일 | 고칠 곳 |
 |---|---|
@@ -1322,12 +1329,12 @@ git add -A && git commit -m "feat: 워크트리를 작업 공간으로 읽기 �
 | 로드맵 | 진행 기록의 2단계 줄, 2단계 절의 세부 계획 문장 |
 | 허브 화면 계획 | P1의 결정. 10절 표의 실행 자리 칸에서 shadcn 연기 시험(설치·`svelte-check`·빌드는 `check`, 대화창은 e2e 잡)과 장면 CSS(정적 규칙은 `check`, 그려 보기는 `e2e-chrome`) |
 
-- [ ] **Step 3: 관문 전체를 돌린다**
+- [x] **Step 3: 관문 전체를 돌린다**
 
 Run: `pnpm check && pnpm lint && pnpm test:unit && pnpm build && pnpm test:integration && pnpm test:e2e --project=chrome --project=webkit --grep-invert @observe && pnpm check:scenes`
 Expected: 모두 통과
 
-- [ ] **Step 4: 커밋한다**
+- [x] **Step 4: 커밋한다**
 
 ```bash
 git add -A && git commit -m "docs: 2단계가 바꾼 현재 상태를 스킬과 Handbook, 로드맵에 맞춘다"
@@ -1439,7 +1446,7 @@ git add -A && git commit -m "docs: 2단계가 바꾼 현재 상태를 스킬과 
 
 - CI의 `check`, `e2e-chrome`(`check:scenes` 포함), `e2e-webkit` 이 통과한다. 아키텍처 시험의 규칙이 모두 위반 예시에서 걸리고(이 단계에 더한 `hub-ui` 규칙, 넓힌 `engine-no-svelte`·`wiring-logic` 포함), `src/` 의 위반이 0이다. 계약 시험이 통과한다.
 - Handbook 「2단계 재생」의 관문 열 줄이 모두 통과한다. CSS 애니메이션 관문이 통과하지 못했으면 설계를 다시 정한 결정 기록이 있다.
-- 발표용 Mac에서 서비스 확인 네 줄(`docs/checks/hub-service.md`)을 마지막 PR까지 들어간 빌드로 다시 돌려 통과한다. 로그아웃·로그인은 작업 10에서 확인하지 못했으므로 이때 처음 확인한다(서비스가 로그인 때 새 pid로 뜬다). 이때는 발표 주소, `/decks/`, `/media/`, `/w/<이름>/` 와 그 자원까지 받아지는지 본다. 또 실제 내용 리포의 워크트리로 잰 감시 반영(라이브와 작업 공간, 네 경우 3회 중앙값)이 모두 2초 이하다.
+- 발표용 Mac에서 서비스 확인 네 줄(`docs/checks/hub-service.md`)을 마지막 PR까지 들어간 빌드로 다시 돌려 통과한다. 로그아웃·로그인은 작업 10에서 확인하지 못했으므로 이때 처음 확인한다(서비스가 로그인 때 새 pid로 뜬다). 소유자는 이 줄을 실제 로그아웃 대신 로그인 때의 적재를 재현해 확인하기로 했다(2026-12-18. 서비스를 내렸다가 서비스 정의만 다시 올려 저절로 새 pid로 뜨는지 본다). 이때는 발표 주소, `/decks/`, `/media/`, `/w/<이름>/` 와 그 자원까지 받아지는지 본다. 또 실제 내용 리포의 워크트리로 잰 감시 반영(라이브와 작업 공간, 네 경우 3회 중앙값)이 모두 2초 이하다.
 - 발표용 Mac의 실제 Safari로 발표 주소와 허브 화면을 한 번씩 열어 본 결과를 PR에 적었다.
 - 소유자가 P1에서 방향을 골랐고, 발표 화면(정지 자리 아홉), `/decks/` 와 허브 틀, 작업 공간 표시의 PoC와 테일넷 주소를 보았다.
 - 스킬, Handbook, 로드맵의 진행 기록이 2단계의 현재 실재와 맞는다.

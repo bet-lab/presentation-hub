@@ -2,7 +2,8 @@
 	명령 팔레트. 페이지, 덱, 장면을 한곳에서 찾는다. 페이지를 고르면 그 페이지로 가고, 덱을 고르면 그 덱의 발표 주소를 새 창으로 열고,
 	장면을 고르면 그 장면을 고른 장면 화면으로 간다(장면 화면에 있어도 고른 장면이 바뀐다).
 	덱 목록은 팔레트가 열릴 때마다 받는다. 받지 못하면 실패 알림을 띄우고, 알림의 다시 하기는 팔레트를 다시 열어 다시 받는다.
-	나중에 받으면 그 알림을 걷는다. 장면 목록은 틀이 레이아웃에서 받아 넘긴다(장면은 세대가 바뀔 때만 바뀐다). 장면이 없으면 묶음이 없다.
+	나중에 받으면 그 알림을 걷는다. 작업 공간이 바뀌면 받아 둔 덱을 비우고 진행 중인 받기를 버린다(그 결과로 목록도 알림도 쓰지 않는다). 열린 채 바뀌었으면 새 작업 공간의 덱을 받는다. 장면 목록은 틀이 레이아웃에서 받아 넘긴다(장면은 세대가 바뀔 때만 바뀐다). 장면이 없으면 묶음이 없다.
+	작업 공간 화면에서는 덱 목록을 그 작업 공간에서 받고, 페이지·발표 주소·장면 화면이 모두 그 작업 공간의 것이다.
 -->
 <script lang="ts">
 	import PresentationIcon from '@lucide/svelte/icons/presentation';
@@ -16,8 +17,18 @@
 	import { loadPaletteDecks } from './palette-decks.client.ts';
 	import { paletteDeckName, type PaletteDeckJson } from './palette-decks.wire.ts';
 	import type { PaletteSceneJson } from './shell-generation.wire.ts';
+	import type { ShellWorkspaceJson } from './shell-workspace.wire.ts';
 
-	let { open = $bindable(false), scenes }: { open?: boolean; scenes: readonly PaletteSceneJson[] } = $props();
+	let {
+		open = $bindable(false),
+		scenes,
+		workspace
+	}: {
+		open?: boolean;
+		scenes: readonly PaletteSceneJson[];
+		/** 작업 공간 화면이면 그 작업 공간이다. 덱 목록과 모든 이동이 그 작업 공간 안이다. 라이브 화면이면 null 이다 */
+		workspace: ShellWorkspaceJson | null;
+	} = $props();
 
 	// 묶음의 이름은 표의 머리와 같은 작은 라벨이다. 줄의 아이콘은 글보다 한 단 흐리다
 	const GROUP =
@@ -43,7 +54,8 @@
 	const load = async (): Promise<void> => {
 		started += 1;
 		const mine = started;
-		const got = await loadPaletteDecks({ url: resolve('/decks.json'), fetch: (input) => fetch(input) });
+		const url = workspace === null ? resolve('/decks.json') : resolve('/w/[name]/decks.json', { name: workspace.name });
+		const got = await loadPaletteDecks({ url, fetch: (input) => fetch(input) });
 		if (mine !== started) return;
 		if (got === null) {
 			showFailure(DECKS_UNREADABLE, () => {
@@ -55,23 +67,41 @@
 		}
 	};
 
+	// 작업 공간이 바뀌거나 부품이 없어지면 앞 작업 공간의 덱을 비우고, 진행 중인 받기의 결과를 버린다(늦게 와도 목록을 쓰지 않고
+	// 실패 알림을 띄우지 않는다). 레이아웃이 같은 작업 공간 화면 사이에서는 이 부품이 남아 앞 작업 공간의 목록을 들고 있다.
+	// 같은 작업 공간의 새 세대에 레이아웃을 다시 읽으면 작업 공간 값은 새 객체로 오지만 이름은 같다. 이름이 바뀔 때만 비운다
+	const source = $derived(workspace?.name ?? null);
+	$effect.pre(() => {
+		void source;
+		return () => {
+			started += 1;
+			decks = [];
+		};
+	});
+
+	// 열릴 때 받고, 열린 채 작업 공간이 바뀌어도(뒤로 가기 등) 새 작업 공간의 것을 받는다. 위의 비우기가 먼저 돈다
 	$effect(() => {
+		void source;
 		if (open) untrack(() => void load());
 	});
 
 	const go = (target: HubPage): void => {
 		open = false;
-		void goto(resolve(target.route.id));
+		void goto(workspace === null ? resolve(target.route.live.id) : resolve(target.route.workspace.id, { name: workspace.name }));
 	};
 
 	const present = (deck: PaletteDeckJson): void => {
 		open = false;
-		window.open(resolve('/decks/[id]/present', { id: deck.id }), '_blank', 'noopener');
+		const url =
+			workspace === null
+				? resolve('/decks/[id]/present', { id: deck.id })
+				: resolve('/w/[name]/decks/[id]/present', { name: workspace.name, id: deck.id });
+		window.open(url, '_blank', 'noopener');
 	};
 
 	const pick = (scene: PaletteSceneJson): void => {
 		open = false;
-		void goto(resolve(`/(hub)/scenes${scene.search}`));
+		void goto(workspace === null ? resolve(`/(hub)/(live)/scenes${scene.search}`) : resolve(`/(hub)/w/[name]/scenes${scene.search}`, { name: workspace.name }));
 	};
 </script>
 

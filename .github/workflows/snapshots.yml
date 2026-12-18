@@ -4,6 +4,7 @@ name: snapshots
 # 돌릴 브랜치는 실행할 때 고르고(Use workflow from), 고른 프로젝트와 시험 거르개로 --update-snapshots 를 돌린다.
 # 바뀌거나 새로 생긴 기준 이미지만 산출물로 올린다. 바뀐 것이 없으면 산출물 없이 성공으로 끝난다.
 # 받은 이미지는 그 브랜치에 커밋한다. 러너는 ci.yml 의 e2e 잡과 같은 판이다.
+# 시험 거르개를 비우면 그 잡과 같은 시험을 모두 돌리므로, 시간 상한도 그 잡과 같게 둔다.
 on:
   workflow_dispatch:
     inputs:
@@ -24,7 +25,7 @@ jobs:
   chrome:
     if: inputs.project == 'both' || inputs.project == 'chrome'
     runs-on: ubuntu-26.04
-    timeout-minutes: 10
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@v7
       - uses: pnpm/action-setup@v6
@@ -55,7 +56,7 @@ jobs:
   webkit:
     if: inputs.project == 'both' || inputs.project == 'webkit'
     runs-on: macos-26
-    timeout-minutes: 15
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v7
       - uses: pnpm/action-setup@v6
