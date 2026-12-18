@@ -221,6 +221,23 @@ const missingLine = (m: MediaCheckJson['missing'][number]): Detail => {
 };
 
 /**
+ * 빠진 파생본 하나의 줄. 그 역할로 쓸 파생본의 바이트가 이 기기에 없으면 media-derived-missing, 쓸 파생본의 메타 파일만 없으면
+ * media-derived-meta-missing 이다. 둘 다 원본을 다시 들이면 풀린다(파생본을 다시 만들거나, 있던 파생본의 메타 파일을 다시 쓴다)
+ */
+const derivedLine = (m: MediaCheckJson['derived'][number]): Detail => {
+	const where = `덱 ${m.deck}${m.segment === null ? '' : ` 구간 ${m.segment}`}: media:${m.sha256} 의 파생본(${m.role})`;
+	if (m.bytes) {
+		return Detail.of(
+			`[media-derived-meta-missing] ${where} media:${m.derived} 의 메타 파일이 이 내용 폴더에 없다(${metaAt(m.derived)}). 원본 파일을 들이기 명령(.hub/media-add)으로 다시 넣고 그 메타 파일을 커밋에 담는다`
+		);
+	}
+	const meta = m.meta ? '' : ` 메타 파일(${metaAt(m.derived)})도 없다.`;
+	return Detail.of(
+		`[media-derived-missing] ${where}의 바이트가 이 기기에 없다.${meta} 원본 파일을 들이기 명령(.hub/media-add)으로 다시 넣는다(파생본을 다시 만든다)`
+	);
+};
+
+/**
  * 내용 폴더의 덱이 가리키는 매체가 빠졌는지 본다. 빌드와 무관하게 돈다. 읽지 못한 덱은 가리키는 매체를 보지 못한 것이라 찾은
  * 것으로 센다. 검사를 돌리지 못하면 던지지 않고 그 까닭을 결과로 돌려준다
  */
@@ -231,7 +248,8 @@ async function mediaStep(hubRoot: string, contentRoot: string, checkMedia: Check
 			...result.unreadable.map((deck) =>
 				Detail.of(`[deck-unreadable] 덱 ${deck}: 덱 파일을 읽지 못해 가리키는 매체를 보지 못했다(JSON 이 아니거나 읽을 수 없다)`)
 			),
-			...result.missing.map(missingLine)
+			...result.missing.map(missingLine),
+			...result.derived.map(derivedLine)
 		];
 		return lines.length > 0 ? new MediaFailed(lines) : new MediaPassed(Detail.of(`덱 ${result.decks}개가 가리키는 매체 ${result.media}개`));
 	} catch (error) {

@@ -70,7 +70,9 @@ describe('/decks/<id>/present', () => {
 
 		const boot = record(bootOf(html));
 		expect(boot).toMatchObject({ mode: 'present', generation, deck: { id: 'demo', title: '작은 규칙이 만드는 무늬' } });
-		expect(Object.keys(boot).sort()).toEqual(['deck', 'generation', 'mode', 'sceneMetas', 'scenes', 'themes']);
+		expect(Object.keys(boot).sort()).toEqual(['deck', 'derived', 'generation', 'mode', 'sceneMetas', 'scenes', 'themes']);
+		// 예제 매체에는 관계 파일이 없다. 파생본 표는 비어 있고 플레이어는 원본을 쓴다
+		expect(boot.derived).toEqual([]);
 		const metaIds = list(record(boot.sceneMetas).scenes).map((s) => record(s).id);
 		expect(metaIds).toEqual(expect.arrayContaining(['pan-board', 'sample-card', 'title']));
 		const scenes = record(boot.scenes);
@@ -132,7 +134,7 @@ describe('/decks/<id>/card', () => {
 		expect(base, html).not.toBeNull();
 		const boot = record(bootOf(html));
 		expect(boot).toMatchObject({ mode: 'capture', generation: base?.[1], deck: { id: 'demo', title: '작은 규칙이 만드는 무늬' } });
-		expect(Object.keys(boot).sort()).toEqual(['deck', 'generation', 'mode', 'sceneMetas', 'scenes', 'themes']);
+		expect(Object.keys(boot).sort()).toEqual(['deck', 'derived', 'generation', 'mode', 'sceneMetas', 'scenes', 'themes']);
 	});
 
 	it('id 꼴이 아니거나 없는 덱은 404, 읽지 못한 덱은 오류를 실은 capture 문서', async () => {

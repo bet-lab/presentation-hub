@@ -782,8 +782,8 @@ export function deckNotChosen(): OpenedDeckJson {
 export type PlayerModeJson = 'present' | 'capture';
 
 /**
- * 플레이어 문서의 #ph-boot. 덱을 열었으면 덱과 지금 세대의 장면 메타, 세대 id, 장면·테마 주소(/g/<세대 id>/ 아래)를 싣고,
- * 열지 못했으면 덱 파일에서 찾은 것을 싣는다. stage 의 boot.wire.ts 가 읽고, 계약 시험이 둘을 견준다
+ * 플레이어 문서의 #ph-boot. 덱을 열었으면 덱과 지금 세대의 장면 메타, 세대 id, 장면·테마 주소(/g/<세대 id>/ 아래), 덱이
+ * 가리키는 원본의 파생본 표를 싣고, 열지 못했으면 덱 파일에서 찾은 것을 싣는다. stage 의 boot.wire.ts 가 읽고, 계약 시험이 둘을 견준다
  */
 export type PlayerBootJson =
 	| {
@@ -793,8 +793,26 @@ export type PlayerBootJson =
 			generation: string;
 			scenes: Record<string, { js: string; css: string[] }>;
 			themes: Record<string, { css: string; fonts: string[] }>;
+			derived: DerivedMediaJson;
 	  }
 	| { mode: PlayerModeJson; errors: DeckIssueJson[] };
+
+/**
+ * 덱이 가리키는 원본(original, sha256)마다 고른 파생본. play 는 영상의 재생용, poster 는 포스터 그림의 sha256 이다(없으면 null).
+ * 배선이 media 의 창구(openMediaShelf 의 derived)가 낸 표를 넘긴다. 플레이어는 영상 원본의 주소 자리에 play 의 주소를 준다
+ */
+export type DerivedMediaJson = { original: string; play: string | null; poster: string | null }[];
+
+const Sha256Shape = v.pipe(v.string(), v.regex(/^[0-9a-f]{64}$/));
+const DerivedMediaShape = v.array(
+	v.strictObject({ original: Sha256Shape, play: v.nullable(Sha256Shape), poster: v.nullable(Sha256Shape) })
+);
+
+/** 파생본 표를 다시 읽는다. 슬라이스 사이로 온 JSON 이다. 꼴이 맞지 않으면 null */
+export function readDerivedMedia(raw: unknown): DerivedMediaJson | null {
+	const result = v.safeParse(DerivedMediaShape, raw);
+	return result.success ? result.output : null;
+}
 
 const IssueShape = v.object({ rule: v.string(), path: v.string(), message: v.string() });
 
@@ -823,8 +841,13 @@ export function deckIsMissing(opened: OpenedDeckJson): DeckIssueJson[] | null {
 	return missing.length > 0 ? missing : null;
 }
 
-/** 세대 하나와 덱을 연 결과로 만든 부트 값. 장면과 테마는 id 순이다 */
-export function playerBoot(mode: PlayerModeJson, generation: BuiltGenerationJson, opened: OpenedDeckJson): PlayerBootJson {
+/** 세대 하나와 덱을 연 결과, 그 덱의 파생본 표로 만든 부트 값. 장면과 테마는 id 순이다 */
+export function playerBoot(
+	mode: PlayerModeJson,
+	generation: BuiltGenerationJson,
+	opened: OpenedDeckJson,
+	derived: DerivedMediaJson
+): PlayerBootJson {
 	if (!opened.ok) return { mode, errors: opened.errors };
 	const { id, scenes, themes } = generation.manifest;
 	const url = (path: string): string => `${GENERATION_ROUTE}/${id}/${path}`;
@@ -842,7 +865,8 @@ export function playerBoot(mode: PlayerModeJson, generation: BuiltGenerationJson
 			Object.entries(themes)
 				.toSorted(byKey)
 				.map(([theme, files]) => [theme, { css: url(files.css), fonts: files.fonts.map(url) }])
-		)
+		),
+		derived
 	};
 }
 

@@ -29,14 +29,8 @@ const refsIn = (value: unknown): string[] => {
 	return [...found];
 };
 
-/** 덱 파일의 글이 가리키는 매체. 구간 차례다. 글이 JSON 이 아니면 null 이다. 구간 목록이나 props 가 없는 덱은 가리키는 것이 없다 */
-export function readDeckMediaRefs(text: string): DeckMediaRefJson[] | null {
-	let deck: unknown;
-	try {
-		deck = JSON.parse(text);
-	} catch {
-		return null;
-	}
+/** 덱(JSON 으로 읽은 값)이 가리키는 매체. 구간 차례다. 구간 목록이나 props 가 없는 덱은 가리키는 것이 없다 */
+const refsOfDeck = (deck: unknown): DeckMediaRefJson[] => {
 	const segments = isObject(deck) && Array.isArray(deck.segments) ? deck.segments : [];
 	const refs: DeckMediaRefJson[] = [];
 	for (const segment of segments) {
@@ -45,4 +39,18 @@ export function readDeckMediaRefs(text: string): DeckMediaRefJson[] | null {
 		for (const sha256 of refsIn(segment.props)) refs.push({ segment: id, sha256 });
 	}
 	return refs;
+};
+
+/** 덱 파일의 글이 가리키는 매체. 구간 차례다. 글이 JSON 이 아니면 null 이다 */
+export function readDeckMediaRefs(text: string): DeckMediaRefJson[] | null {
+	try {
+		return refsOfDeck(JSON.parse(text));
+	} catch {
+		return null;
+	}
+}
+
+/** 덱(JSON 으로 읽은 값)이 가리키는 매체의 sha256. 처음 나온 차례이고 여러 구간이 함께 가리키는 것은 한 번만 적는다 */
+export function deckMediaHashes(deck: unknown): string[] {
+	return [...new Set(refsOfDeck(deck).map((ref) => ref.sha256))];
 }

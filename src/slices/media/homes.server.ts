@@ -9,6 +9,7 @@ import type { ReadCheckout } from './ports.ts';
 // - 내용 폴더의 media/. git 이 추적하는 매체(이 허브 리포의 예제 매체가 그렇다)를 둔다.
 // - 이 허브 체크아웃의 예제 내용의 media/. 허브 기본 장면의 미리보기가 가리키는 매체가 여기 있다.
 // 메타 파일은 내용 폴더의 media/meta/<앞 두 자>/<sha256>.json 이고 git 이 추적한다.
+// 원본과 파생본의 관계 파일은 내용 폴더의 media/derived/<원본 sha256>/ 에 있고 git 이 추적한다.
 
 const OBJECTS = 'objects';
 const TMP = 'tmp';
@@ -34,6 +35,9 @@ export const objectFile = (objects: string, hash: MediaHash): string => join(obj
 /** 내용 폴더에서 그 해시의 메타 파일 */
 export const metaFile = (contentRoot: string, hash: MediaHash): string =>
 	join(contentRoot, 'media', 'meta', hash.head, `${hash.hex}.json`);
+
+/** 내용 폴더에서 그 원본의 관계 파일을 두는 폴더. 관계 파일 하나가 그 원본의 파생본 하나다(이름은 derived.wire.ts) */
+export const derivedDir = (contentRoot: string, original: MediaHash): string => join(contentRoot, 'media', 'derived', original.hex);
 
 /**
  * 매체의 바이트를 찾는 폴더들(objects). 앞에서부터 차례로 찾는다: 기기의 매체 폴더(내용 폴더가 git 워크트리의 맨 위일 때만),
