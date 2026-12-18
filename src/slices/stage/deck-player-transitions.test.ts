@@ -276,7 +276,7 @@ describe('전환 도중의 다음', () => {
 	/** 구간 1(b)에 자리 하나를 더 둔 덱. 자리 2 로는 교차로 넘어가고, 자리 3 은 같은 구간 안이다 */
 	const longer: TimelineJson = {
 		...entering({ kind: 'crossfade' }),
-		stops: [...FLOW.stops, { segment: 1, progress: 1, at: 3, dur: 800, ease: 'ease-in-out', autoAfter: null }]
+		stops: [...FLOW.stops, { segment: 1, progress: 1, at: 3, dur: 800, ease: 'ease-in-out', autoAfter: null, pageFrame: null }]
 	};
 
 	it('전환을 끝내고 다음 이동을 시작한다: 겹침을 거두고 들어온 구간만 보이며, 지나친 자리는 답하지 않는다', async () => {

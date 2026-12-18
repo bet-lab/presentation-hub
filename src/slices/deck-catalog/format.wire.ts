@@ -30,6 +30,10 @@ export type SegmentJson = {
 	enter?: TransitionJson;
 	part?: string;
 	notes?: string;
+	/** 출처 줄. 쪽 틀이 이 구간의 화면 아래에 적는다 */
+	source?: string;
+	/** 이 구간에서 쪽 틀을 끈다. 켜는 것은 덱의 pageFrame 이라 false 만 적는다 */
+	pageFrame?: false;
 };
 
 /** 덱 파일 하나(decks/<id>/deck.json). 지금 판이다 */
@@ -40,6 +44,8 @@ export type DeckJson = {
 	canvas: { w: 1280; h: 720 | 800 };
 	theme: string;
 	derivedFrom?: string;
+	/** 쪽 틀. true 면 구간마다 쪽 번호(구간 차례)와 출처 줄을 그린다. 적지 않으면 그리지 않는다 */
+	pageFrame?: boolean;
 	segments: SegmentJson[];
 };
 
@@ -78,7 +84,9 @@ const segmentOut = (segment: SegmentJson) =>
 		['beats', segment.beats.map(beatOut)],
 		['enter', transitionOut(segment.enter)],
 		['part', segment.part],
-		['notes', segment.notes]
+		['notes', segment.notes],
+		['source', segment.source],
+		['pageFrame', segment.pageFrame]
 	]);
 
 /**
@@ -94,6 +102,7 @@ export function formatDeck(deck: DeckJson): string {
 		['canvas', ordered([['w', deck.canvas.w], ['h', deck.canvas.h]])],
 		['theme', deck.theme],
 		['derivedFrom', deck.derivedFrom],
+		['pageFrame', deck.pageFrame],
 		['segments', deck.segments.map(segmentOut)]
 	]);
 	return `${JSON.stringify(out, null, 2)}\n`;

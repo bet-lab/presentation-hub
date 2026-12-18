@@ -169,6 +169,75 @@ describe('정지 자리', () => {
 	});
 });
 
+describe('쪽 틀', () => {
+	const framed = (pageFrame: boolean, ...segments: JsonValue[]) => ({ ...deck(...segments), pageFrame });
+	const frames = (value: JsonValue) => expanded(value).stops.map((s) => [s.segment, s.pageFrame]);
+
+	it('쪽 틀을 켜지 않은 덱은 정지 자리마다 쪽 틀이 없다. 구간에 출처 줄을 적어도 같다', () => {
+		expect(expanded(NINE).stops.map((s) => s.pageFrame)).toEqual(Array.from({ length: 9 }, () => null));
+		expect(frames(framed(false, segment('a', 'quote-card', { source: '기상청, 2024' })))).toEqual([[0, null]]);
+		expect(frames(deck(segment('a', 'quote-card', { source: '기상청, 2024', pageFrame: false })))).toEqual([[0, null]]);
+	});
+
+	it('쪽 틀을 켠 덱은 정지 자리마다 그 구간의 쪽 번호(구간 차례, 1부터)와 출처 줄을 싣는다', () => {
+		const timeline = framed(
+			true,
+			segment('a', 'quote-card', { beats: [{ at: 0.5 }, { at: 1 }], source: '기상청, 2024' }),
+			segment('b', 'bar-chart'),
+			segment('c', 'no-such-scene', { source: ' 앞뒤 공백은 그대로 ' })
+		);
+		expect(frames(timeline)).toEqual([
+			[0, { page: 1, source: '기상청, 2024' }],
+			[0, { page: 1, source: '기상청, 2024' }],
+			[0, { page: 1, source: '기상청, 2024' }],
+			[1, { page: 2, source: null }],
+			[2, { page: 3, source: ' 앞뒤 공백은 그대로 ' }]
+		]);
+	});
+
+	it('쪽 틀을 끈 구간(pageFrame: false)은 쪽 틀이 없고 쪽 번호는 차지한다', () => {
+		const timeline = framed(
+			true,
+			segment('a', 'quote-card'),
+			segment('b', 'bar-chart', { pageFrame: false, source: '그리지 않는 출처', beats: [{ at: 1 }] }),
+			segment('c', 'quote-card')
+		);
+		expect(frames(timeline)).toEqual([
+			[0, { page: 1, source: null }],
+			[1, null],
+			[1, null],
+			[2, { page: 3, source: null }]
+		]);
+	});
+
+	it('구간의 순서를 바꾸면 쪽 번호가 따라 바뀐다', () => {
+		const a = segment('a', 'quote-card', { source: '가' });
+		const b = segment('b', 'bar-chart', { source: '나' });
+		expect(frames(framed(true, a, b))).toEqual([
+			[0, { page: 1, source: '가' }],
+			[1, { page: 2, source: '나' }]
+		]);
+		expect(frames(framed(true, b, a))).toEqual([
+			[0, { page: 1, source: '나' }],
+			[1, { page: 2, source: '가' }]
+		]);
+	});
+
+	it('나눈 장면의 뒷부분도 제 구간 차례의 쪽 번호를 갖는다', () => {
+		expect(expanded({ ...NINE, pageFrame: true }).stops.map((s) => [s.segment, s.pageFrame?.page])).toEqual([
+			[0, 1],
+			[0, 1],
+			[0, 1],
+			[0, 1],
+			[1, 2],
+			[2, 3],
+			[3, 4],
+			[3, 4],
+			[3, 4]
+		]);
+	});
+});
+
 describe('정지 자리의 이동', () => {
 	it('멈춤점의 dur·ease·auto 를 싣고, 없으면 장면의 beatDur·ease-in-out·null 이다', () => {
 		const { stops } = expanded(NINE);
@@ -177,7 +246,7 @@ describe('정지 자리의 이동', () => {
 			[1200, 'ease-in-out', null],
 			[900, 'ease-in-out', null]
 		]);
-		expect(stops[8]).toEqual({ segment: 3, progress: 1, at: 4.8, dur: 900, ease: 'ease-in-out', autoAfter: 2000 });
+		expect(stops[8]).toEqual({ segment: 3, progress: 1, at: 4.8, dur: 900, ease: 'ease-in-out', autoAfter: 2000, pageFrame: null });
 	});
 
 	it('구간의 첫 자리는 그 구간 enter 의 dur·ease 로 들어오고, 자르기가 아닌 전환에 dur 가 없으면 500 이다', () => {

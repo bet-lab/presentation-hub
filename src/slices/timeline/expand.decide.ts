@@ -3,17 +3,24 @@
 // 그 자리까지 멈춤점의 이동 시간을 더한 값이다. 도착 화면은 시간을 더하지 않으므로, 나눈 장면 앞부분의 마지막 자리와
 // 뒷부분의 도착 화면은 기준 시각이 같고, 그 사이 낱장에서 쓴 시간은 뒷부분으로 넘어가지 않는다.
 // 정지 자리로 오는 이동 시간도 여기서 모두 정한다(자르기는 0, 그 밖의 전환은 적힌 dur 나 500, 멈춤점은 적힌 dur 나 장면의 beatDur).
+// 정지 자리마다 그 구간의 쪽 틀(쪽 번호와 출처 줄, 또는 없음)도 싣는다(설계 13절).
 import { DEFAULT_EASE } from './ease.decide.ts';
 import { bodyOf, pairContinuation } from './pair.decide.ts';
 import {
 	AutoBeat,
 	ContinueEnter,
 	CutEnter,
+	FollowsDeckFrame,
 	FoundScene,
+	FrameOff,
+	FrameOn,
+	HidesFrame,
 	ManualBeat,
 	MissingScene,
 	Move,
+	NoPageFrame,
 	OtherEnter,
+	PageFrame,
 	PartSegment,
 	PlannedEnter,
 	SegmentPlan,
@@ -22,12 +29,14 @@ import {
 	Unset,
 	type Beat,
 	type Deck,
+	type DeckFrame,
 	type Enter,
 	type SceneLookup,
 	type SceneMetas,
+	type SegmentFrame,
 	type WrittenMove
 } from './plan.model.ts';
-import { Millis, Position } from './progress.values.ts';
+import { Millis, PageNumber, Position } from './progress.values.ts';
 import { EaseName, TransitionName } from './segment.values.ts';
 
 /** 장면 메타에 없는 장면의 멈춤점 이동 시간(설계 6.3절의 예) */
@@ -65,6 +74,22 @@ const beatDurOf = (scene: SceneLookup): Millis => {
 	return unreachable;
 };
 
+/**
+ * 그 자리 구간의 쪽 틀. 덱이 쪽 틀을 켰고 구간이 끄지 않았을 때만 있다. 쪽 번호는 구간 차례라, 앞 구간이 쪽 틀을 껐어도
+ * 건너뛰어 세지 않는다(구간 하나를 꺼도 뒤 구간의 번호가 바뀌지 않는다)
+ */
+const pageFrameOf = (deck: DeckFrame, segment: SegmentFrame, at: Position): PageFrame | NoPageFrame => {
+	if (deck instanceof FrameOff) return new NoPageFrame();
+	if (deck instanceof FrameOn) {
+		if (segment instanceof HidesFrame) return new NoPageFrame();
+		if (segment instanceof FollowsDeckFrame) return new PageFrame(PageNumber.of(at), segment.source);
+		const unreachable: never = segment;
+		return unreachable;
+	}
+	const unreachable: never = deck;
+	return unreachable;
+};
+
 /** 덱을 구간의 계획과 정지 자리로 편다 */
 export function expandDeck(deck: Deck, scenes: SceneMetas): Timeline {
 	// part 마다 지금까지 센 이동 시간. part 가 없는 구간은 0 에서 세고 여기 남기지 않는다
@@ -75,13 +100,14 @@ export function expandDeck(deck: Deck, scenes: SceneMetas): Timeline {
 		const body = bodyOf(segment);
 		const scene = scenes.find(body.scene);
 		const enter = plannedEnter(body.enter);
+		const pageFrame = pageFrameOf(deck.frame, body.frame, at);
 		const part = segment instanceof PartSegment ? segment.part.text : null;
 		let total = (part === null ? undefined : partElapsed.get(part)) ?? Millis.zero();
-		stops.push(new Stop(at, body.range.start, total, enter.move, new Unset()));
+		stops.push(new Stop(at, body.range.start, total, enter.move, new Unset(), pageFrame));
 		for (const beat of body.beats) {
 			const move = resolve(beat.move, beatDurOf(scene));
 			total = total.plus(move.dur);
-			stops.push(new Stop(at, beat.at, total, move, waitOf(beat)));
+			stops.push(new Stop(at, beat.at, total, move, waitOf(beat), pageFrame));
 		}
 		if (part !== null) partElapsed.set(part, total);
 		plans.push(new SegmentPlan(segment, scene, enter, pairContinuation(deck.segments, at, scene)));

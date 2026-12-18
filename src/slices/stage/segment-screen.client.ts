@@ -181,6 +181,8 @@ export function createSegmentScreen(o: SegmentScreenOptions): SegmentScreen {
 		const frame = createStageFrame(o.root, o.view, draw.input.canvas, theme);
 		frame.setVisibility(draw.visibility);
 		const placed = (mounted: MountedSceneModule, links: readonly HTMLLinkElement[], shown: SceneProps): Segment => {
+			// 쪽 틀은 장면(또는 장면 대신 놓은 상자)을 올린 뒤에 그 위로 얹는다
+			frame.setPageFrame(draw.pageFrame);
 			const segment: Segment = {
 				placed: { mounted, frame, links },
 				input: draw.input,

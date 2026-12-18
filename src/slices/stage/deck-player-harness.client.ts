@@ -67,9 +67,9 @@ export const PLAN: TimelineJson = {
 		}
 	],
 	stops: [
-		{ segment: 0, progress: 0, at: 0, dur: 0, ease: 'ease-in-out', autoAfter: null },
-		{ segment: 0, progress: 0.5, at: 0.8, dur: 800, ease: 'ease-in-out', autoAfter: null },
-		{ segment: 1, progress: 1, at: 2.25, dur: 0, ease: 'ease-in-out', autoAfter: null }
+		{ segment: 0, progress: 0, at: 0, dur: 0, ease: 'ease-in-out', autoAfter: null, pageFrame: null },
+		{ segment: 0, progress: 0.5, at: 0.8, dur: 800, ease: 'ease-in-out', autoAfter: null, pageFrame: null },
+		{ segment: 1, progress: 1, at: 2.25, dur: 0, ease: 'ease-in-out', autoAfter: null, pageFrame: null }
 	]
 };
 
@@ -501,9 +501,9 @@ export function fakeMotions(replies: () => number): { motions: PlayerOptions['mo
 export const FLOW: TimelineJson = {
 	...PLAN,
 	stops: [
-		{ segment: 0, progress: 0, at: 0, dur: 0, ease: 'ease-in-out', autoAfter: null },
-		{ segment: 0, progress: 0.5, at: 0.8, dur: 800, ease: 'ease-in-out', autoAfter: null },
-		{ segment: 1, progress: 1, at: 2.25, dur: 1000, ease: 'ease-in-out', autoAfter: null }
+		{ segment: 0, progress: 0, at: 0, dur: 0, ease: 'ease-in-out', autoAfter: null, pageFrame: null },
+		{ segment: 0, progress: 0.5, at: 0.8, dur: 800, ease: 'ease-in-out', autoAfter: null, pageFrame: null },
+		{ segment: 1, progress: 1, at: 2.25, dur: 1000, ease: 'ease-in-out', autoAfter: null, pageFrame: null }
 	]
 };
 

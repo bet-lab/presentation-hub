@@ -32,6 +32,8 @@ const inputOf = (plan: DeckPlan, segment: SegmentPlan, progress: Progress, time:
  *   덱을 편 쪽이 짝지은 구간과 씨앗을 견주어 가린다. 미리 띄운 구간은 숨긴다. bend 는 전환 중인 프레임에서만, 한 번 부른다.
  * - mode 는 그 문서가 그리는 화면이다: 허브 화면에 넣은 플레이어(embed)는 편집 화면(edit), 발표 주소는 present, 캡처 화면은 capture.
  *   모든 구간이 같은 mode 를 받는다.
+ * - 쪽 틀: 구간마다 입력을 얻은 정지 자리의 쪽 틀이다(지금 구간은 프레임의 정지 자리, 앞뒤 구간은 기준 화면의 정지 자리). 구간에
+ *   붙어 그 구간과 함께 겹치고 숨는다.
  * 프레임의 정지 자리가 덱 밖이면 부른 쪽의 결함이라 던진다.
  */
 export function frameSegments(plan: DeckPlan, frame: Frame, progress: Progress, bend: Bend, mode: Mode): readonly SegmentDraw[] {
@@ -49,14 +51,14 @@ export function frameSegments(plan: DeckPlan, frame: Frame, progress: Progress, 
 		if (segment.index.is(current)) {
 			const phase = leaving === null ? Phase.active() : Phase.entering();
 			const shown: Shown = look === null ? new Visible() : look.entering;
-			draws.push(new SegmentDraw(segment, inputOf(plan, segment, progress, frame.time, phase, mode), shown));
+			draws.push(new SegmentDraw(segment, inputOf(plan, segment, progress, frame.time, phase, mode), shown, stop.pageFrame));
 			continue;
 		}
 		const reference = segment.index.value < current.value ? lastStop(plan, segment) : firstStop(plan, segment);
 		if (reference === null) continue;
 		const phase = isLeaving ? Phase.leaving() : Phase.idle();
 		const shown: Shown = isLeaving ? look.leaving : new Hidden();
-		draws.push(new SegmentDraw(segment, inputOf(plan, segment, reference.progress, reference.time, phase, mode), shown));
+		draws.push(new SegmentDraw(segment, inputOf(plan, segment, reference.progress, reference.time, phase, mode), shown, reference.pageFrame));
 	}
 	return draws;
 }

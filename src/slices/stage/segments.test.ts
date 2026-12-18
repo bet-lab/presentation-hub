@@ -31,13 +31,14 @@ const segment = (index: number, scene: string): TimelineJson['segments'][number]
 	continueFrom: null,
 	warnings: []
 });
-const stop = (seg: number, progress: number, at: number): TimelineJson['stops'][number] => ({
+const stop = (seg: number, progress: number, at: number, pageFrame: TimelineJson['stops'][number]['pageFrame'] = null): TimelineJson['stops'][number] => ({
 	segment: seg,
 	progress,
 	at,
 	dur: 0,
 	ease: 'ease-in-out',
-	autoAfter: null
+	autoAfter: null,
+	pageFrame
 });
 
 /** 구간 넷(장면 a·b·c·d). 구간 1 에는 정지 자리가 둘이다 */
@@ -484,6 +485,204 @@ describe('없는 장면', () => {
 		await flush();
 		expect(h.replies.at(-1)).toEqual({ type: 'stop', seq: 1, at: 4 });
 		expect(h.root.querySelector('[data-missing-scene]')).toBeNull();
+	});
+});
+
+describe('쪽 틀', () => {
+	/** 구간 0·1·3 은 쪽 틀이 있고(구간 1 에는 출처 줄), 구간 2 는 쪽 틀을 껐다 */
+	const FRAMED: TimelineJson = {
+		...FOUR,
+		stops: [
+			stop(0, 0, 0, { page: 1, source: null }),
+			stop(1, 0.25, 1, { page: 2, source: '기상청, 2024' }),
+			stop(1, 0.75, 1.5, { page: 2, source: '기상청, 2024' }),
+			stop(2, 0, 2),
+			stop(3, 1, 3, { page: 4, source: null })
+		]
+	};
+	/** 무대마다의 테마 뿌리. 놓인 차례다 */
+	const themesOf = (root: HTMLElement): HTMLElement[] => [...root.querySelectorAll<HTMLElement>(':scope > .ph-stage > .ph-theme')];
+	/** 테마 뿌리 하나의 쪽 틀 층 전부. 층은 테마 뿌리의 그림자 트리에 든다 */
+	const layersIn = (theme: HTMLElement | null | undefined): Element[] => [...(theme?.shadowRoot?.querySelectorAll('.ph-page-frame') ?? [])];
+	/** 구간마다의 무대에 그린 것: 장면의 글, 쪽 번호, 출처 줄. 놓인 차례다 */
+	const drawn = (root: HTMLElement): { scene: string; page: string | null; source: string | null }[] =>
+		themesOf(root).map((theme) => ({
+			scene: theme.querySelector(':scope > p')?.textContent ?? '',
+			page: layersIn(theme).at(0)?.querySelector(':scope > .ph-page-number')?.textContent ?? null,
+			source: layersIn(theme).at(0)?.querySelector(':scope > .ph-page-source')?.textContent ?? null
+		}));
+
+	it('띄운 구간마다 그 구간의 쪽 번호와 출처 줄을 테마 뿌리 안, 장면이 그린 것 위에 그린다. 쪽 틀을 끈 구간에는 그리지 않는다', async () => {
+		const h = start({ timeline: FRAMED });
+		h.send(deckMessage(1, 1));
+		await flush();
+		expect(h.replies).toEqual([{ type: 'stop', seq: 1, at: 1 }]);
+		expect(drawn(h.root)).toEqual([
+			{ scene: 'b:구간1', page: '2', source: '기상청, 2024' },
+			{ scene: 'a:구간0', page: '1', source: null },
+			{ scene: 'c:구간2', page: null, source: null }
+		]);
+		// 어느 구간이든 테마 뿌리의 자식은 장면이 그린 것뿐이다. 층은 그림자 트리에 들고, 쪽 틀을 끈 구간에는 그림자 뿌리도 없다
+		const themes = themesOf(h.root);
+		expect(themes.map((theme) => theme.children.length)).toEqual([1, 1, 1]);
+		expect(themes.map((theme) => layersIn(theme).length)).toEqual([1, 1, 0]);
+		expect(themes.map((theme) => theme.shadowRoot === null)).toEqual([false, false, true]);
+		// 층은 장면이 그린 것을 보이는 slot 뒤에 놓여 그 위에 겹친다
+		expect([...(themes[0]?.shadowRoot?.children ?? [])].map((el) => el.localName)).toEqual(['slot', 'div']);
+		expect(themes[0]?.shadowRoot?.lastElementChild?.className).toBe('ph-page-frame');
+	});
+
+	it('같은 구간 안에서 옮기면 그려 둔 쪽 틀을 그대로 두고, 구간을 넘으면 그 구간의 쪽 틀이 구간과 함께 보이고 숨는다', async () => {
+		const h = start({ timeline: FRAMED });
+		h.send(deckMessage(1, 1));
+		await flush();
+		const layerOfB = layersIn(themesOf(h.root).at(0)).at(0);
+		expect(layerOfB).toBeDefined();
+		h.send(key('ArrowRight'));
+		await flush();
+		expect(h.replies.at(-1)).toEqual({ type: 'stop', seq: 1, at: 2 });
+		// 새로 그린 같은 꼴의 층이 아니라 그려 둔 바로 그 층이다
+		const kept = layersIn(themesOf(h.root).at(0));
+		expect(kept).toHaveLength(1);
+		expect(kept.at(0)).toBe(layerOfB);
+		// 쪽 틀을 끈 구간 2(c)로 넘어가면 보이는 무대에 쪽 틀이 없다. 구간 1(b)과 구간 3(d)은 제 쪽 틀을 단 채 숨어 있다
+		h.send(key('ArrowRight'));
+		await flush();
+		expect(h.replies.at(-1)).toEqual({ type: 'stop', seq: 1, at: 3 });
+		const shown = [...h.root.querySelectorAll<HTMLElement>(':scope > .ph-stage')].filter((stage) => !stage.hasAttribute('inert'));
+		expect(shown.map((stage) => stage.textContent)).toEqual(['c:구간2']);
+		expect(drawn(h.root).map((d) => [d.scene, d.page])).toEqual([
+			['b:구간1', '2'],
+			['c:구간2', null],
+			['d:구간3', '4']
+		]);
+	});
+
+	it('쪽 틀은 정지 자리의 값이다. 한 구간의 두 자리가 다른 쪽 틀을 실으면 옮길 때 그 자리의 것으로 바꿔 그린다', async () => {
+		const perStop: TimelineJson = {
+			...FOUR,
+			segments: [segment(0, 'a')],
+			stops: [stop(0, 0, 0, { page: 1, source: '앞 자리' }), stop(0, 0.5, 0.5, { page: 1, source: '뒤 자리' }), stop(0, 1, 1)]
+		};
+		const h = start({ timeline: perStop });
+		h.send(deckMessage(1, 0));
+		await flush();
+		expect(drawn(h.root)).toEqual([{ scene: 'a:구간0', page: '1', source: '앞 자리' }]);
+		h.send(key('ArrowRight'));
+		await flush();
+		expect(drawn(h.root)).toEqual([{ scene: 'a:구간0', page: '1', source: '뒤 자리' }]);
+		h.send(key('ArrowRight'));
+		await flush();
+		expect(h.replies.at(-1)).toEqual({ type: 'stop', seq: 1, at: 2 });
+		expect(drawn(h.root)).toEqual([{ scene: 'a:구간0', page: null, source: null }]);
+		expect(h.mounts).toHaveLength(1);
+	});
+
+	/**
+	 * 그릴 때마다 제 자리(target)를 통째로 비우고 다시 그리는 장면. mount 와 update 에서 그렇게 그리고, late 를 주면 그 약속이
+	 * 끝날 때(준비가 늦게 끝나는 장면) 한 번 더 그렇게 그린다
+	 */
+	const redrawingScene = (label: string, late?: Promise<void>) => ({
+		scene: { id: label, version: 1 },
+		configureMedia: () => {},
+		mount: (target: HTMLElement, input: Input) => {
+			const paint = (now: Input): void => {
+				const p = target.ownerDocument.createElement('p');
+				p.textContent = `${label}:${String(now.props.title)}`;
+				target.replaceChildren(p);
+			};
+			paint(input);
+			return { ready: late?.then(() => paint(input)), update: paint, destroy: () => target.replaceChildren() };
+		}
+	});
+	/** 보이는 무대(숨기지 않은 구간)에 그린 것 */
+	const shownDraw = (root: HTMLElement): ReturnType<typeof drawn> =>
+		drawn(root).filter((_, index) => !root.querySelectorAll(':scope > .ph-stage')[index]?.hasAttribute('inert'));
+
+	it('장면이 update 마다 제 자리를 통째로 비우고 다시 그려도, 그 구간의 쪽 틀이 남는다. 다른 구간을 거쳐 돌아와도 같다', async () => {
+		const h = start({ timeline: FRAMED, chunk: (id) => (id === 'b' ? Promise.resolve(redrawingScene('b')) : undefined) });
+		const framed = [{ scene: 'b:구간1', page: '2', source: '기상청, 2024' }];
+		h.send(deckMessage(1, 1));
+		await flush();
+		expect(shownDraw(h.root)).toEqual(framed);
+		// 같은 구간의 다음 자리: update 가 자리를 비우고 다시 그린다
+		h.send(key('ArrowRight'));
+		await flush();
+		expect(h.replies.at(-1)).toEqual({ type: 'stop', seq: 1, at: 2 });
+		expect(shownDraw(h.root)).toEqual(framed);
+		// 쪽 틀을 끈 구간으로 갔다가 돌아온다
+		h.send(key('ArrowRight'));
+		await flush();
+		expect(shownDraw(h.root)).toEqual([{ scene: 'c:구간2', page: null, source: null }]);
+		h.send(key('ArrowLeft'));
+		await flush();
+		expect(h.replies.at(-1)).toEqual({ type: 'stop', seq: 1, at: 2 });
+		expect(shownDraw(h.root)).toEqual(framed);
+		// 층은 하나이고, 장면의 자리에는 장면이 다시 그린 것만 있다
+		const theme = [...h.root.querySelectorAll<HTMLElement>(':scope > .ph-stage:not([inert]) > .ph-theme')].at(0);
+		expect(layersIn(theme)).toHaveLength(1);
+		expect(theme?.innerHTML).toBe('<p>b:구간1</p>');
+	});
+
+	it('제 자리에 자식이 하나만 남게 지켜보는 장면과 다투지 않는다. 그 장면이 볼 변화를 만들지 않는다', async () => {
+		/** 지켜보는 쪽이 불린 횟수. 다툼이 끝없이 돌지 않게 열두 번에서 끊는다 */
+		let calls = 0;
+		const guarding = {
+			scene: { id: 'b', version: 1 },
+			configureMedia: () => {},
+			mount: (target: HTMLElement, input: Input) => {
+				const p = target.ownerDocument.createElement('p');
+				p.textContent = `b:${String(input.props.title)}`;
+				target.replaceChildren(p);
+				const guard = new MutationObserver(() => {
+					calls += 1;
+					if (calls >= 12) guard.disconnect();
+					if (target.children.length !== 1 || target.firstElementChild !== p) target.replaceChildren(p);
+				});
+				guard.observe(target, { childList: true });
+				return { update: () => {}, destroy: () => guard.disconnect() };
+			}
+		};
+		const h = start({ timeline: FRAMED, chunk: (id) => (id === 'b' ? Promise.resolve(guarding) : undefined) });
+		h.send(deckMessage(1, 1));
+		await flush();
+		h.send(key('ArrowRight'));
+		await flush();
+		expect(h.replies.at(-1)).toEqual({ type: 'stop', seq: 1, at: 2 });
+		expect(calls).toBe(0);
+		expect(shownDraw(h.root)).toEqual([{ scene: 'b:구간1', page: '2', source: '기상청, 2024' }]);
+	});
+
+	it('준비가 늦게 끝나는 장면이 그때 제 자리를 비우고 다시 그려도, 닿았다고 알린 화면에 쪽 틀이 있다', async () => {
+		const late = deferred<void>();
+		const h = start({ timeline: FRAMED, chunk: (id) => (id === 'b' ? Promise.resolve(redrawingScene('b', late.promise)) : undefined) });
+		h.send(deckMessage(1, 1));
+		await flush();
+		expect(h.replies).toEqual([]);
+		late.resolve();
+		await flush();
+		expect(h.replies).toEqual([{ type: 'stop', seq: 1, at: 1 }]);
+		expect(shownDraw(h.root)).toEqual([{ scene: 'b:구간1', page: '2', source: '기상청, 2024' }]);
+	});
+
+	it('쪽 틀이 없는 덱의 무대에는 쪽 틀 층이 없다', async () => {
+		const h = start();
+		h.send(deckMessage(1, 1));
+		await flush();
+		expect(themesOf(h.root).map((theme) => theme.shadowRoot)).toEqual([null, null, null]);
+		expect(h.root.querySelector('.ph-page-frame')).toBeNull();
+		expect(visibleText(h.root)).toEqual(['b:구간1']);
+	});
+
+	it('없는 장면의 상자 위에도 그 구간의 쪽 틀을 그린다', async () => {
+		const h = start({ timeline: FRAMED });
+		const withoutB = Object.fromEntries(Object.entries(SCENES).filter(([id]) => id !== 'b'));
+		h.send(deckMessage(1, 1, withoutB));
+		await flush();
+		expect(h.replies).toEqual([{ type: 'stop', seq: 1, at: 1 }]);
+		const layer = layersIn(h.root.querySelector('[data-missing-scene="b"]')?.parentElement).at(0);
+		expect(layer?.querySelector(':scope > .ph-page-number')?.textContent).toBe('2');
+		expect(layer?.querySelector(':scope > .ph-page-source')?.textContent).toBe('기상청, 2024');
 	});
 });
 

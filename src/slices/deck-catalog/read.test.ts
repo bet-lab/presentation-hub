@@ -132,6 +132,41 @@ describe('꼴', () => {
 		expect(rules(read({ ...deck(), id: 'other' }))).toEqual([['deck-shape', '/id']]);
 	});
 
+	it('제목은 비었거나 공백뿐이면 받지 않는다', () => {
+		for (const title of ['', ' ', '\t\n', '　']) {
+			expect(rules(read(deck({ title }))), JSON.stringify(title)).toEqual([['deck-shape', '/title']]);
+		}
+		expect(read(deck({ title: ' 물 ' }))).toMatchObject({ ok: true, deck: { title: ' 물 ' } });
+	});
+
+	it('덱의 pageFrame 은 true 나 false 를 받고, 구간은 출처 줄(source)과 pageFrame: false 를 받는다', () => {
+		const framed = deck({ pageFrame: true, segments: [segment({ source: '기상청, 2024' }), segment({ id: 'two', pageFrame: false })] });
+		const result = read(framed);
+		expect(result).toMatchObject({ ok: true, warnings: [] });
+		if (!result.ok) return;
+		expect(result.deck).toEqual(framed);
+		// 쓴 글을 다시 읽으면 같은 덱이다
+		expect(read(formatDeck(result.deck))).toEqual(result);
+		expect(read(deck({ pageFrame: false }))).toMatchObject({ ok: true, deck: { pageFrame: false } });
+		// 쪽 틀을 켜지 않은 덱의 구간에 적은 source 와 pageFrame: false 도 받는다(그리지 않을 뿐이다)
+		expect(read(deck({ segments: [segment({ source: '기상청', pageFrame: false })] })).ok).toBe(true);
+	});
+
+	it('구간의 pageFrame 에 true 를 적으면 거절한다. 켜는 것은 덱의 pageFrame 이다', () => {
+		const result = read(deck({ pageFrame: true, segments: [segment({ pageFrame: true })] }));
+		expect(rules(result)).toEqual([['deck-shape', '/segments/0/pageFrame']]);
+		expect(result.ok ? '' : result.errors[0]?.message).toContain('false');
+	});
+
+	it('pageFrame 이 참·거짓이 아니거나 출처 줄이 글이 아니거나 비었으면 그 자리의 deck-shape 다', () => {
+		expect(rules(read(deck({ pageFrame: 'on' })))).toEqual([['deck-shape', '/pageFrame']]);
+		expect(rules(read(deck({ pageFrame: 1 })))).toEqual([['deck-shape', '/pageFrame']]);
+		for (const source of [7, '', '  ', '\n']) {
+			expect(rules(read(deck({ segments: [segment({ source })] }))), JSON.stringify(source)).toEqual([['deck-shape', '/segments/0/source']]);
+		}
+		expect(rules(read(deck({ segments: [segment({ pageFrame: 0 })] })))).toEqual([['deck-shape', '/segments/0/pageFrame']]);
+	});
+
 	it('seed 는 0 이상 2³²−1 이하의 정수다(R13)', () => {
 		for (const seed of [0, 4294967295]) expect(read(deck({ segments: [segment({ seed })] })).ok, String(seed)).toBe(true);
 		for (const seed of [-1, 4294967296, 1.5]) {

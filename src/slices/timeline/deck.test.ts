@@ -53,6 +53,22 @@ describe('덱의 꼴', () => {
 		}
 	});
 
+	it('제목은 비었거나 공백뿐이면 덱을 여는 쪽과 같게 받지 않는다', () => {
+		for (const title of ['', ' ', '\t\n', 3]) expect(issues(deck({ title })), JSON.stringify(title)).toEqual([['deck-shape', '/title']]);
+		expect(issues(deck({ title: ' 물 ' }))).toEqual([]);
+	});
+
+	it('쪽 틀의 열쇠(덱의 pageFrame, 구간의 source 와 pageFrame: false)는 덱을 여는 쪽과 같은 꼴로 받고 거절한다', () => {
+		expect(issues(deck({ pageFrame: true, segments: [segment({ source: '기상청, 2024' }), segment({ id: 'two', pageFrame: false })] }))).toEqual([]);
+		expect(issues(deck({ pageFrame: false, segments: [segment({ source: '기상청', pageFrame: false })] }))).toEqual([]);
+		expect(issues(deck({ pageFrame: 'on' }))).toEqual([['deck-shape', '/pageFrame']]);
+		// 구간은 끄기만 한다
+		expect(issues(deck({ pageFrame: true, segments: [segment({ pageFrame: true })] }))).toEqual([['deck-shape', '/segments/0/pageFrame']]);
+		for (const source of [7, '', ' ', '\n']) {
+			expect(issues(deck({ segments: [segment({ source })] })), JSON.stringify(source)).toEqual([['deck-shape', '/segments/0/source']]);
+		}
+	});
+
 	it('없는 열쇠, 모르는 열쇠, 틀린 캔버스와 range, dur 를 적은 cut 은 deck-shape 다', () => {
 		const noTheme = Object.fromEntries(Object.entries(deck()).filter(([key]) => key !== 'theme'));
 		expect(issues(noTheme)).toEqual([['deck-shape', '/theme']]);

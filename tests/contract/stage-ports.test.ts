@@ -68,4 +68,21 @@ describe('무대의 포트 계약', () => {
 			expect(plan, name).toMatchObject({ segments: { length: timeline.segments.length }, stops: { length: timeline.stops.length } });
 		}
 	});
+
+	it('timeline 이 쪽 틀을 실어 편 덱(page-frame)을 무대가 읽고, 쪽 틀 값이 이 계약에서 벗어나면 그 정지 자리를 짚어 거절한다', async () => {
+		const metas: unknown = JSON.parse(await readFile(join(DECKS, 'scenes.json'), 'utf8'));
+		const deck: unknown = JSON.parse(await readFile(join(DECKS, 'accept', 'page-frame.json'), 'utf8'));
+		const input = readExpanderInput(deck, metas);
+		if (!('deck' in input)) throw new Error(input.detail.text);
+		const timeline = expandPort(input.deck, input.scenes);
+		if ('errors' in timeline) throw new Error(JSON.stringify(timeline.errors));
+		// 이 덱은 쪽 틀이 있는 정지 자리와 없는 정지 자리를 모두 가진다
+		expect(timeline.stops.map((stop) => stop.pageFrame?.page ?? null)).toEqual([null, 2, 2, 2, 3]);
+		expect(readPlan(timeline)).not.toHaveProperty('detail');
+		// 쪽 번호는 1부터이고 출처 줄은 비지 않은 글이나 null 이다
+		for (const pageFrame of [{ page: 0, source: null }, { page: 2, source: '' }]) {
+			const broken = { ...timeline, stops: timeline.stops.map((stop, i) => (i === 1 ? { ...stop, pageFrame } : stop)) };
+			expect(readPlan(broken), JSON.stringify(pageFrame)).toMatchObject({ detail: { text: expect.stringContaining('stops.1.pageFrame') } });
+		}
+	});
 });

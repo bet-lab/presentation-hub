@@ -44,6 +44,7 @@ const KEY_ORDER = [
 	'  },',
 	'  "theme": "default",',
 	'  "derivedFrom": "base",',
+	'  "pageFrame": true,',
 	'  "segments": [',
 	'    {',
 	'      "id": "two",',
@@ -77,7 +78,9 @@ const KEY_ORDER = [
 	'        "edge": "soft"',
 	'      },',
 	'      "part": "river",',
-	'      "notes": "노트"',
+	'      "notes": "노트",',
+	'      "source": "기상청, 2024",',
+	'      "pageFrame": false',
 	'    }',
 	'  ]',
 	'}',
@@ -91,6 +94,8 @@ describe('formatDeck', () => {
 			JSON.stringify({
 				segments: [
 					{
+						pageFrame: false,
+						source: '기상청, 2024',
 						notes: '노트',
 						part: 'river',
 						enter: { edge: 'soft', params: { b: 1 }, ease: 'linear', dur: 300, kind: 'wipe' },
@@ -103,6 +108,7 @@ describe('formatDeck', () => {
 						id: 'two'
 					}
 				],
+				pageFrame: true,
 				derivedFrom: 'base',
 				theme: 'default',
 				canvas: { h: 720, w: 1280 },
@@ -121,6 +127,9 @@ describe('formatDeck', () => {
 		expect(text.split('\n')[1]).toBe('  "v": 1,');
 		expect(JSON.parse(text)).toEqual(DECK);
 		expect(text).not.toContain('derivedFrom');
+		// 쪽 틀을 적지 않은 덱에는 쪽 틀의 열쇠를 더하지 않는다
+		expect(text).not.toContain('pageFrame');
+		expect(text).not.toContain('source');
 		expect(formatDeck(JSON.parse(text))).toBe(text);
 	});
 });

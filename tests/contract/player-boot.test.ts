@@ -119,6 +119,21 @@ describe('플레이어 문서의 부트 값 계약', () => {
 		expect(deck.scenes.scenes.map((s) => s.name.text)).toEqual(expect.arrayContaining(['pan-board', 'title']));
 	});
 
+	it('쪽 틀을 켠 예제 덱(pages)을 연 문서의 부트 값이 덱의 pageFrame 과 구간의 source·pageFrame 을 그대로 싣는다', async () => {
+		const opened = await open('pages');
+		expect(opened.ok, JSON.stringify(opened)).toBe(true);
+		if (!opened.ok) return;
+		const boot = readFrom(await playerDocument({ generation: built, mode: 'present', opened, derived: [] }), 'present');
+		const read = boot.mode;
+		if (!(read instanceof PresentMode) || !(read.deck instanceof BootDeck)) throw new Error('덱을 실은 모드가 아니다');
+		expect(read.deck.source.deck).toEqual(opened.deck);
+		// 플레이어는 이 값을 그대로 펴므로, 쪽 틀의 열쇠가 빠지면 쪽 번호와 출처 줄이 그려지지 않는다
+		expect(read.deck.source.deck).toMatchObject({
+			pageFrame: true,
+			segments: [{ id: 'cover', pageFrame: false }, { id: 'life', source: expect.stringContaining('Scientific American') }, {}, {}, {}]
+		});
+	});
+
 	it.each(['present', 'capture'] as const)('열지 못한 덱의 %s 문서는 덱 파일에서 찾은 것을 그대로 싣는다', async (mode) => {
 		const opened = await open('broken');
 		expect(opened.ok).toBe(false);
