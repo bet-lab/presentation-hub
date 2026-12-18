@@ -568,7 +568,10 @@ const bad = once(async () => {
 	await writeScene(content.root, 'cut-cards', CUT_CARDS);
 	await writeScene(content.root, 'edge-runs', EDGE_RUNS);
 	await writeScene(content.root, 'zoom-cuts', ZOOM_CUTS);
-	await writeFile(join(content.root, 'media/objects', PROBE_HEX.slice(0, 2), PROBE_HEX), '그림이 아니다\n');
+	// 머리는 PNG 인데 그 뒤가 그림이 아닌 바이트. 형식은 머리에서 읽으므로 매체로 나가지만 브라우저는 그리지 못한다
+	// (머리부터 받는 형식이 아닌 바이트는 없는 매체다. 그 갈래는 missing-media 가 본다)
+	const brokenPng = Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]), Buffer.from('그림이 아니다\n')]);
+	await writeFile(join(content.root, 'media/objects', PROBE_HEX.slice(0, 2), PROBE_HEX), brokenPng);
 	await writeImageScenes(content.root);
 	// 장면의 칸 선언과 맞지 않는 미리보기(글 칸에 수, 선언에 없는 열쇠)와 값이 null 인 미리보기
 	await writeFile(join(content.root, 'scenes/lerp-card/preview.json'), '{ "title": 3, "subtitle": "둘째 줄" }\n');
