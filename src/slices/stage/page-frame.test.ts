@@ -180,17 +180,59 @@ describe('쪽 틀 층', () => {
 		expect(root.querySelector('.ph-page-source')).toBeNull();
 	});
 
-	it('장면이 테마 뿌리를 비워 층이 떨어졌으면 같은 쪽 틀을 맞출 때 다시 붙인다', () => {
+	/** 테마 뿌리의 자식이 바뀐 것을 지켜보던 쪽이 일을 마칠 때까지 기다린다 */
+	const settled = (): Promise<void> => new Promise((resolve) => setTimeout(resolve, 0));
+	/** 장면이 제 자리를 통째로 비우고 다시 그린다 */
+	const redraw = (root: HTMLElement, text: string): void => {
+		const redrawn = document.createElement('section');
+		redrawn.textContent = text;
+		root.replaceChildren(redrawn);
+	};
+
+	it('장면이 테마 뿌리를 비워 층이 떨어지면, 쪽 틀을 다시 맞추지 않아도 그려 둔 층을 장면 뒤에 다시 붙인다', async () => {
 		const root = themeRoot();
 		const layer = createPageFrameLayer(root);
 		layer.set(frameOf(7, '가'));
 		const first = layerOf(root);
-		const redrawn = document.createElement('section');
-		redrawn.textContent = '다시 그린 장면';
-		root.replaceChildren(redrawn);
+		redraw(root, '다시 그린 장면');
 		expect(layerOf(root)).toBeNull();
+		await settled();
+		expect(layerOf(root)).toBe(first);
+		expect(root.lastElementChild).toBe(first);
+		expect(root.textContent).toBe('다시 그린 장면가7');
+		// 몇 번을 비워도 층은 하나다
+		redraw(root, '또 그린 장면');
+		redraw(root, '끝으로 그린 장면');
+		await settled();
+		expect(root.querySelectorAll('.ph-page-frame')).toHaveLength(1);
+		expect(root.lastElementChild).toBe(first);
+	});
+
+	it('층이 떨어진 사이에 같은 쪽 틀을 맞추면 그 자리에서 바로 다시 붙인다', () => {
+		const root = themeRoot();
+		const layer = createPageFrameLayer(root);
+		layer.set(frameOf(7, '가'));
+		const first = layerOf(root);
+		redraw(root, '다시 그린 장면');
 		layer.set(frameOf(7, '가'));
 		expect(layerOf(root)).toBe(first);
 		expect(root.lastElementChild).toBe(first);
+	});
+
+	it('쪽 틀을 걷은 뒤와 층을 치운 뒤에는 장면이 자리를 비워도 층을 다시 붙이지 않는다', async () => {
+		const root = themeRoot();
+		const layer = createPageFrameLayer(root);
+		layer.set(frameOf(7, '가'));
+		layer.set(new NoPageFrame());
+		redraw(root, '쪽 틀 없이 그린 장면');
+		await settled();
+		expect(root.textContent).toBe('쪽 틀 없이 그린 장면');
+
+		layer.set(frameOf(8));
+		layer.remove();
+		expect(layerOf(root)).toBeNull();
+		redraw(root, '치운 뒤에 그린 장면');
+		await settled();
+		expect(root.textContent).toBe('치운 뒤에 그린 장면');
 	});
 });

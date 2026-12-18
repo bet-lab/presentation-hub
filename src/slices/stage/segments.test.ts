@@ -567,6 +567,64 @@ describe('쪽 틀', () => {
 		expect(h.mounts).toHaveLength(1);
 	});
 
+	/**
+	 * 그릴 때마다 제 자리(target)를 통째로 비우고 다시 그리는 장면. mount 와 update 에서 그렇게 그리고, late 를 주면 그 약속이
+	 * 끝날 때(준비가 늦게 끝나는 장면) 한 번 더 그렇게 그린다
+	 */
+	const redrawingScene = (label: string, late?: Promise<void>) => ({
+		scene: { id: label, version: 1 },
+		configureMedia: () => {},
+		mount: (target: HTMLElement, input: Input) => {
+			const paint = (now: Input): void => {
+				const p = target.ownerDocument.createElement('p');
+				p.textContent = `${label}:${String(now.props.title)}`;
+				target.replaceChildren(p);
+			};
+			paint(input);
+			return { ready: late?.then(() => paint(input)), update: paint, destroy: () => target.replaceChildren() };
+		}
+	});
+	/** 보이는 무대(숨기지 않은 구간)에 그린 것 */
+	const shownDraw = (root: HTMLElement): ReturnType<typeof drawn> =>
+		drawn(root).filter((_, index) => !root.querySelectorAll(':scope > .ph-stage')[index]?.hasAttribute('inert'));
+
+	it('장면이 update 마다 제 자리를 통째로 비우고 다시 그려도, 그 구간의 쪽 틀이 남는다. 다른 구간을 거쳐 돌아와도 같다', async () => {
+		const h = start({ timeline: FRAMED, chunk: (id) => (id === 'b' ? Promise.resolve(redrawingScene('b')) : undefined) });
+		const framed = [{ scene: 'b:구간1', page: '2', source: '기상청, 2024' }];
+		h.send(deckMessage(1, 1));
+		await flush();
+		expect(shownDraw(h.root)).toEqual(framed);
+		// 같은 구간의 다음 자리: update 가 자리를 비우고 다시 그린다
+		h.send(key('ArrowRight'));
+		await flush();
+		expect(h.replies.at(-1)).toEqual({ type: 'stop', seq: 1, at: 2 });
+		expect(shownDraw(h.root)).toEqual(framed);
+		// 쪽 틀을 끈 구간으로 갔다가 돌아온다
+		h.send(key('ArrowRight'));
+		await flush();
+		expect(shownDraw(h.root)).toEqual([{ scene: 'c:구간2', page: null, source: null }]);
+		h.send(key('ArrowLeft'));
+		await flush();
+		expect(h.replies.at(-1)).toEqual({ type: 'stop', seq: 1, at: 2 });
+		expect(shownDraw(h.root)).toEqual(framed);
+		// 층은 장면이 다시 그린 것 뒤에 하나만 놓인다
+		const theme = [...h.root.querySelectorAll<HTMLElement>(':scope > .ph-stage:not([inert]) > .ph-theme')].at(0);
+		expect(theme?.querySelectorAll(':scope > .ph-page-frame')).toHaveLength(1);
+		expect(theme?.lastElementChild?.className).toBe('ph-page-frame');
+	});
+
+	it('준비가 늦게 끝나는 장면이 그때 제 자리를 비우고 다시 그려도, 닿았다고 알린 화면에 쪽 틀이 있다', async () => {
+		const late = deferred<void>();
+		const h = start({ timeline: FRAMED, chunk: (id) => (id === 'b' ? Promise.resolve(redrawingScene('b', late.promise)) : undefined) });
+		h.send(deckMessage(1, 1));
+		await flush();
+		expect(h.replies).toEqual([]);
+		late.resolve();
+		await flush();
+		expect(h.replies).toEqual([{ type: 'stop', seq: 1, at: 1 }]);
+		expect(shownDraw(h.root)).toEqual([{ scene: 'b:구간1', page: '2', source: '기상청, 2024' }]);
+	});
+
 	it('쪽 틀이 없는 덱의 무대에는 쪽 틀 층이 없다', async () => {
 		const h = start();
 		h.send(deckMessage(1, 1));

@@ -49,7 +49,8 @@ export type StageFrame = {
 	setVisibility(shown: Shown): void;
 	/**
 	 * 이 무대에 그릴 쪽 틀(쪽 번호와 출처 줄)을 맞춘다. 쪽 틀은 테마 뿌리 안에서 장면 위에 겹친 층이다(page-frame.client.ts).
-	 * 장면을 mount 한 뒤에 부른다. 쪽 틀이 없으면 층을 두지 않아 테마 뿌리 안은 장면이 그린 것뿐이다
+	 * 장면을 mount 한 뒤에 부른다. 쪽 틀이 없으면 층을 두지 않아 테마 뿌리 안은 장면이 그린 것뿐이다. 건 뒤에 장면이 제 자리를
+	 * 통째로 비우며 다시 그려도 층은 다시 붙는다
 	 */
 	setPageFrame(frame: PageFrame | NoPageFrame): void;
 	remove(): void;
@@ -106,5 +107,9 @@ export function createStageFrame(
 	const pageFrame = createPageFrameLayer(target);
 	fit();
 	root.append(stage);
-	return { target, fit, setVisibility, setPageFrame: (frame) => pageFrame.set(frame), remove: () => stage.remove() };
+	const remove = (): void => {
+		pageFrame.remove();
+		stage.remove();
+	};
+	return { target, fit, setVisibility, setPageFrame: (frame) => pageFrame.set(frame), remove };
 }

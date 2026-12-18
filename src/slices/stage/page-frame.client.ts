@@ -6,13 +6,19 @@ import { NoPageFrame, NoSourceLine, type PageFrame } from './segment.model.ts';
 // 테마를 걸지 못한 화면에서도 자리를 잡도록 이름마다 기본 테마와 같은 값을 대체값으로 둔다.
 // 층에는 CSS 움직임이 없다. 그래서 기준 시각에 움직임을 멈추는 일(animations.client.ts)과 되감기 불변식에 걸리지 않는다.
 
+// 테마 뿌리는 장면이 그리는 자리(mount 의 target)이기도 하다. 장면은 그 자리를 통째로 비우며 다시 그릴 수 있고
+// (target.replaceChildren(), innerHTML), 그러면 층도 함께 떨어진다. 그래서 쪽 틀을 그려 둔 동안에는 테마 뿌리의 자식이 바뀌는 것을
+// 지켜보다가, 층이 떨어졌으면 끝에 다시 붙인다. 다시 붙이는 일은 자식이 바뀐 작업이 끝나자마자, 화면을 그리기 전에 한다.
+
 /** 쪽 틀을 그리는 층 */
 export type PageFrameLayer = {
 	/**
-	 * 그릴 쪽 틀을 맞춘다. 쪽 틀이 없으면 층을 걷는다. 그려 둔 것과 같은 쪽 틀이면 DOM 을 바꾸지 않는다. 다만 층이 테마 뿌리에서
-	 * 떨어져 있으면(장면이 제 자리를 비웠다) 다시 붙인다
+	 * 그릴 쪽 틀을 맞춘다. 쪽 틀이 없으면 층을 걷고 테마 뿌리를 지켜보지 않는다. 그려 둔 것과 같은 쪽 틀이면 그 층을 그대로 둔다.
+	 * 층이 테마 뿌리에서 떨어져 있으면(장면이 제 자리를 비웠다) 그 자리에서 다시 붙인다
 	 */
 	set(frame: PageFrame | NoPageFrame): void;
+	/** 층을 걷고 테마 뿌리를 지켜보기를 멈춘다. 무대 틀을 걷을 때 부른다 */
+	remove(): void;
 };
 
 /** 장면이 쌓는 차례를 얼마로 두든 그 위에 온다(무대 뿌리의 쌓임 맥락 안에서 가장 큰 값) */
@@ -87,24 +93,45 @@ const same = (a: PageFrame, b: PageFrame): boolean => {
 	return !(b.source instanceof NoSourceLine) && a.source.is(b.source);
 };
 
-/** 테마 뿌리 하나의 쪽 틀 층을 맡는다. 처음에는 아무것도 그리지 않는다. 층은 테마 뿌리의 자식으로 붙는다 */
+/**
+ * 테마 뿌리 하나의 쪽 틀 층을 맡는다. 처음에는 아무것도 그리지 않는다. 층은 테마 뿌리의 마지막 자식으로 붙고, 그려 둔 동안
+ * 장면이 테마 뿌리를 비워 층이 떨어지면 다시 붙는다
+ */
 export function createPageFrameLayer(themeRoot: HTMLElement): PageFrameLayer {
 	let drawn: { readonly frame: PageFrame; readonly layer: HTMLElement } | null = null;
+	/** 그려 둔 층이 테마 뿌리에서 떨어졌으면 끝에 다시 붙인다 */
+	const attach = (): void => {
+		if (drawn !== null && drawn.layer.parentNode !== themeRoot) themeRoot.append(drawn.layer);
+	};
+	// 창이 없는 문서(떼어 둔 문서)에서는 지켜보지 못한다. 그때는 set 을 부를 때만 다시 붙인다
+	const Observer = themeRoot.ownerDocument.defaultView?.MutationObserver;
+	const keeper = Observer === undefined ? null : new Observer(attach);
+	let watching = false;
+	/** 테마 뿌리의 자식이 바뀌는 것을 지켜보거나 멈춘다 */
+	const watch = (on: boolean): void => {
+		if (keeper === null || watching === on) return;
+		if (on) keeper.observe(themeRoot, { childList: true });
+		else keeper.disconnect();
+		watching = on;
+	};
+	const clear = (): void => {
+		watch(false);
+		drawn?.layer.remove();
+		drawn = null;
+	};
 	return {
 		set: (frame) => {
 			if (frame instanceof NoPageFrame) {
+				clear();
+				return;
+			}
+			if (drawn === null || !same(drawn.frame, frame)) {
 				drawn?.layer.remove();
-				drawn = null;
-				return;
+				drawn = { frame, layer: draw(themeRoot.ownerDocument, frame) };
 			}
-			if (drawn !== null && same(drawn.frame, frame)) {
-				if (drawn.layer.parentNode !== themeRoot) themeRoot.append(drawn.layer);
-				return;
-			}
-			const layer = draw(themeRoot.ownerDocument, frame);
-			drawn?.layer.remove();
-			themeRoot.append(layer);
-			drawn = { frame, layer };
-		}
+			attach();
+			watch(true);
+		},
+		remove: clear
 	};
 }
