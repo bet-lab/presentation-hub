@@ -252,7 +252,7 @@ export const enter = (progress: number): number => ease('ease-out', progress * 2
 - `mediaUrl()` 은 장면이 올라간 뒤(컴포넌트 안, `mount` 안)에만 부른다. 모듈의 맨 위에서 부르면 해석기가 아직 없어 던진다.
 - 받은 주소는 `<img>`, `<video>`, 텍스처의 출처로만 쓴다. `fetch` 로 읽지 않는다. 발표는 네트워크 없이 돈다.
 - 영상은 소리 없이(`muted`) 재생한다.
-- 장면 폴더에 둔 작은 자산은 `import url from './icon.svg'` 처럼 import로 불러온다. 값은 그 파일의 주소(글)다. 타입 검사가 아는 것은 그림(`svg`, `png`, `jpg`, `jpeg`, `gif`, `webp`, `avif`)과 글꼴(`woff`, `woff2`, `ttf`, `otf`)이다. 영상과 소리는 import 하지 않고 `mediaUrl()` 로 받는다. `new URL(…, import.meta.url)` 은 쓰지 않는다.
+- 장면 폴더에 둔 작은 자산은 `import url from './icon.svg'` 처럼 import로 불러온다. 값은 그 파일의 주소(글)다. 타입 검사가 아는 것은 그림(`svg`, `png`, `jpg`, `jpeg`, `gif`, `webp`, `avif`)과 글꼴(`woff`, `woff2`, `ttf`, `otf`)이다. 영상은 import 하지 않고 `mediaUrl()` 로 받는다. 소리 파일은 받는 매체가 아니다. `new URL(…, import.meta.url)` 은 쓰지 않는다.
 
 **매체 들이기.** 참조는 그림이나 영상 파일을 들이기 명령에 넣어 받는다. `preview.json` 의 매체 칸에 적을 참조도 이렇게 받는다.
 
