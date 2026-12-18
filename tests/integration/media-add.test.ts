@@ -2,7 +2,7 @@
 // 허브 리포 노릇은 임시 리포가 한다(이 허브 리포에는 쓰지 않는다). 먼저 pnpm build 가 있어야 한다.
 import { createHash, randomBytes } from 'node:crypto';
 import { existsSync } from 'node:fs';
-import { mkdir, readdir, readFile, stat, symlink, writeFile } from 'node:fs/promises';
+import { mkdir, readdir, readFile, rm, stat, symlink, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { afterAll, describe, expect, it } from 'vitest';
 import { addMedia, openMediaShelf, type AddMediaJson } from '../../src/slices/media/index.server.ts';
@@ -379,6 +379,44 @@ describe('매체 들이기', { timeout: 120_000 }, () => {
 		expect(await listFiles(outside.dir)).toEqual([]);
 		expect(await listFiles(join(deviceMedia(content.root), 'objects'))).toEqual([]);
 		expect(await readdir(join(deviceMedia(content.root), 'tmp'))).toEqual([]);
+	});
+
+	it('쓸 폴더 자리에 폴더가 아닌 것이 있으면 거절하고, 함께 넘긴 파일도 걸지 않는다', async () => {
+		const content = await repo();
+		const draft = await content.addWorktree('draft', 'draft');
+		// 해시의 앞 두 자 폴더가 워크트리에 아직 없는 매체를 고른다. 그 자리를 막는다
+		let png = media(PNG_HEAD);
+		while (existsSync(join(draft, 'media/meta', sha256(png).slice(0, 2)))) png = media(PNG_HEAD);
+		const head = sha256(png).slice(0, 2);
+		const other = media(PNG_HEAD);
+		const from = await files({ 'figure.png': png, 'other.png': other });
+		const refusedUntouched = async (what: string): Promise<void> => {
+			const before = await worktreeSnapshot(draft);
+			// 막힌 파일을 뒤에 넘긴다. 앞의 파일도 걸리지 않아야 한다
+			const message = refused(await add(draft, [from.path('other.png'), from.path('figure.png')]));
+			expect(message, what).toContain('폴더가 아닌 것이 그 자리에 있다');
+			expect(message, what).toContain('아무것도 들이지 않았다');
+			expect(worktreeChanges(before, await worktreeSnapshot(draft)), what).toEqual([]);
+			for (const bytes of [png, other]) {
+				expect(await isFile(objectAt(deviceMedia(content.root), sha256(bytes))), what).toBe(false);
+				expect(await isFile(metaAt(draft, sha256(bytes))), what).toBe(false);
+			}
+			expect(await readdir(join(deviceMedia(content.root), 'tmp')), what).toEqual([]);
+		};
+
+		const metaDir = join(draft, 'media/meta', head);
+		await writeFile(metaDir, 'x');
+		await refusedUntouched('메타 폴더 자리의 파일');
+
+		await rm(metaDir);
+		await writeFile(join(draft, 'blocker.txt'), 'x');
+		await symlink(join(draft, 'blocker.txt'), metaDir);
+		await refusedUntouched('메타 폴더 자리에서 파일을 가리키는 링크');
+
+		await rm(metaDir);
+		await mkdir(join(deviceMedia(content.root), 'objects'), { recursive: true });
+		await writeFile(join(deviceMedia(content.root), 'objects', head), 'x');
+		await refusedUntouched('매체 폴더에서 그 해시가 들어갈 폴더 자리의 파일');
 	});
 
 	it('있던 메타 파일은 바꾸지 않는다. 값이 같으면 그대로 두고, 이 매체와 다르면 거절한다', async () => {

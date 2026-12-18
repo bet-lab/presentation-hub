@@ -86,6 +86,8 @@ describe('readFormat', () => {
 			['3GP', ftyp('3gp4', '3gp4')],
 			['mp4 상표를 함께 적은 3GP', ftyp('3gp4', '3gp4', 'isom', 'mp41')],
 			['mp4 상표를 함께 적은 3G2', ftyp('3g2a', '3g2a', 'isom')],
+			['avif 상표를 함께 적은 3GP', ftyp('3gp4', '3gp4', 'avif')],
+			['avis 상표를 함께 적은 3G2', ftyp('3g2a', 'avis')],
 			['상표를 모르는 ftyp', ftyp('zzzz', 'yyyy')],
 			['ZIP', bytes('PK', [3, 4, 0x14, 0])],
 			['PNG 서명의 앞부분만', bytes([0x89], 'PNG')]

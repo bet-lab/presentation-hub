@@ -75,9 +75,11 @@ const brandsOf = (head: Uint8Array): string[] | null => {
 
 const isoFormat = (brands: readonly string[]): MediaType | UnsupportedFormat => {
 	const [major = ''] = brands;
+	// 3GPP 파일은 함께 적은 상표가 무엇이든 받지 않는다. HEIF 의 으뜸 상표(mif1 등)는 avif 상표를 함께 적은 AVIF 일 수 있어 그 뒤에 본다
+	if (REFUSED_3GPP.test(major)) return new UnsupportedFormat();
 	if (brands.some((brand) => AVIF_BRANDS.has(brand))) return MediaType.AVIF;
 	if (major === QUICKTIME) return MediaType.MOV;
-	if (REFUSED_MAJORS.has(major) || REFUSED_3GPP.test(major)) return new UnsupportedFormat();
+	if (REFUSED_MAJORS.has(major)) return new UnsupportedFormat();
 	if (brands.some((brand) => MP4_BRANDS.has(brand))) return MediaType.MP4;
 	return brands.includes(QUICKTIME) ? MediaType.MOV : new UnsupportedFormat();
 };

@@ -1,5 +1,5 @@
 import { createHash, randomBytes } from 'node:crypto';
-import { link, lstat, mkdir, open, readFile, realpath, rm, stat, writeFile } from 'node:fs/promises';
+import { link, lstat, mkdir, open, readFile, realpath, rm, stat } from 'node:fs/promises';
 import { basename, dirname, join, relative, sep } from 'node:path';
 import { contentMediaDir, deviceMediaDir, exampleContentDir, metaFile, objectFile, objectsDir, tmpDir } from './homes.server.ts';
 import { chooseHome } from './ingest-home.decide.ts';
@@ -24,9 +24,9 @@ import type { CheckoutJson, ReadCheckout } from './ports.ts';
 
 // 그림과 영상을 내용 폴더에 들인다. 차례는 셋이다.
 // 1. 파일을 모두 매체 폴더의 임시 이름으로 흘려 쓰며 sha256 과 크기를 재고 머리에서 형식을 읽는다.
-// 2. 쓸 자리를 모두 본다. 자리가 허용한 폴더 안인가, 같은 해시 이름의 파일이나 메타 파일이 이미 있으면 이 매체와 맞는가.
-//    하나라도 어긋나면 아무것도 걸지 않는다.
-// 3. 해시 이름과 메타 파일을 건다(하드 링크). 이미 있는 것은 건드리지 않는다.
+// 2. 쓸 자리를 모두 본다. 폴더를 허용한 폴더 안에 만들 수 있는가, 같은 해시 이름의 파일이나 메타 파일이 이미 있으면 이 매체와
+//    맞는가. 하나라도 어긋나면 아무것도 걸지 않는다.
+// 3. 폴더를 만들고 메타 파일을 옆 이름으로 모두 써 둔 뒤에 해시 이름과 메타 파일을 건다(하드 링크). 이미 있는 것은 건드리지 않는다.
 // 있던 파일을 덮어쓰지도 지우지도 않고, 커밋하지 않는다. 쓸 수 있는 내용 폴더는 ingest-home.decide.ts 가 정한다.
 
 /**
@@ -164,34 +164,45 @@ const problemsOf = async (files: readonly string[]): Promise<string[]> => {
 
 const isInside = (root: string, path: string): boolean => path === root || path.startsWith(root + sep);
 
+const outside = (dir: string, root: string): string =>
+	`매체를 쓸 자리가 링크를 따라가면 허용한 폴더 밖이라 들이지 않았다: ${dir}\n쓰는 곳은 ${root} 안이어야 한다.`;
+
+const blocked = (dir: string, at: string): string =>
+	`매체를 쓸 폴더를 만들 수 없어 들이지 않았다: ${dir}\n폴더가 아닌 것이 그 자리에 있다: ${at}`;
+
 /**
- * 폴더(dir)를 만들면 root 안에 생기는가. dir 에서 위로 올라가며 처음 만나는 있는 것의 실제 경로를 본다.
- * 링크를 따라가면 root 밖이거나 끊긴 링크면 아니다. root 는 실제 경로다
+ * 폴더(dir)를 root 안에 만들 수 없는 까닭. 만들 수 있으면 null 이다. dir 에서 위로 올라가며 처음 만나는 있는 것을 본다.
+ * 그것이 폴더이고 실제 경로가 root 안이어야 한다. 링크를 따라가면 root 밖이거나 끊긴 링크이거나 폴더가 아닌 것이면 만들 수 없다.
+ * root 는 실제 경로다
  */
-const staysInside = async (root: string, dir: string): Promise<boolean> => {
+const dirProblem = async (root: string, dir: string): Promise<string | null> => {
 	let at = dir;
 	for (;;) {
 		const real = await orNull(realpath(at));
-		if (real !== null) return isInside(root, real);
+		if (real !== null) {
+			if (!isInside(root, real)) return outside(dir, root);
+			const info = await orNull(stat(real));
+			// 방금 본 뒤에 사라졌다. 같은 자리를 다시 본다
+			if (info === null) continue;
+			return info.isDirectory() ? null : blocked(dir, at);
+		}
 		const found = await orNull(lstat(at));
 		// 실제 경로는 없는데 링크는 있다. 끊긴 링크다
-		if (found?.isSymbolicLink() === true) return false;
+		if (found?.isSymbolicLink() === true) return outside(dir, root);
 		// 링크가 아닌 것이 있다. 방금 본 뒤에 다른 실행이 만든 것이라 같은 자리를 다시 본다
 		if (found !== null) continue;
-		if (dirname(at) === at) return false;
+		if (dirname(at) === at) return outside(dir, root);
 		at = dirname(at);
 	}
 };
 
-/** root 안에 폴더를 만든다. 만들 자리가 root 밖이면 만들지 않고 false 다 */
-const makeDirInside = async (root: string, dir: string): Promise<boolean> => {
-	if (!(await staysInside(root, dir))) return false;
+/** root 안에 폴더를 만든다. 만들 수 없으면 만들지 않고 그 까닭(글)이다. 만들었으면 null 이다 */
+const makeDirInside = async (root: string, dir: string): Promise<string | null> => {
+	const problem = await dirProblem(root, dir);
+	if (problem !== null) return problem;
 	await mkdir(dir, { recursive: true });
-	return isInside(root, await realpath(dir));
+	return isInside(root, await realpath(dir)) ? null : outside(dir, root);
 };
-
-const outside = (dir: string, root: string): string =>
-	`매체를 쓸 자리가 링크를 따라가면 허용한 폴더 밖이라 들이지 않았다: ${dir}\n쓰는 곳은 ${root} 안이어야 한다.`;
 
 type Staged = { file: string; temp: string; hash: MediaHash; type: MediaType; size: number };
 
@@ -201,11 +212,14 @@ const stage = async (tmp: string, file: string): Promise<Staged | UnsupportedFor
 	const hashing = createHash('sha256');
 	const head = new Uint8Array(FORMAT_HEAD_BYTES);
 	let size = 0;
+	// 이 실행이 만든 임시 파일만 지운다. 같은 이름이 이미 있어 만들지 못했으면 남의 파일이다
+	let created = false;
 	let kept = false;
 	try {
 		const from = await open(file, 'r');
 		try {
 			const to = await open(temp, 'wx');
+			created = true;
 			try {
 				const buffer = new Uint8Array(COPY_BYTES);
 				for (;;) {
@@ -232,7 +246,7 @@ const stage = async (tmp: string, file: string): Promise<Staged | UnsupportedFor
 		kept = true;
 		return { file, temp, hash, type, size };
 	} finally {
-		if (!kept) await rm(temp, { force: true });
+		if (created && !kept) await rm(temp, { force: true });
 	}
 };
 
@@ -321,8 +335,8 @@ type Plan = {
 const planOf = async (target: Target, staged: Staged): Promise<Plan | string> => {
 	const object = objectFile(objectsDir(target.mediaDir), staged.hash);
 	const meta = metaFile(target.contentRoot, staged.hash);
-	if (!(await staysInside(target.mediaRoot, dirname(object)))) return outside(dirname(object), target.mediaRoot);
-	if (!(await staysInside(target.contentRoot, dirname(meta)))) return outside(dirname(meta), target.contentRoot);
+	const noPlace = (await dirProblem(target.mediaRoot, dirname(object))) ?? (await dirProblem(target.contentRoot, dirname(meta)));
+	if (noPlace !== null) return noPlace;
 	const hasObject = await existingObject(object, staged.hash);
 	if (typeof hasObject === 'string') return hasObject;
 	const wanted = metaOf(staged, target.source);
@@ -345,35 +359,42 @@ const placeObject = async (plan: Plan): Promise<void> => {
 	}
 };
 
-/** 메타 파일을 건다. 옆 이름으로 다 쓴 뒤 제 이름으로 건다(하드 링크). 있던 파일을 덮어쓰지 않는다 */
-const placeMeta = async (plan: Plan): Promise<void> => {
-	const temp = `${plan.meta}.${process.pid}-${randomBytes(8).toString('hex')}.tmp`;
+/**
+ * 옆 이름으로 다 써 둔 메타 파일(temp)을 제 이름으로 건다(하드 링크). 있던 파일을 덮어쓰지 않는다. 자리를 본 뒤에 다른 실행이
+ * 같은 이름을 걸었으면 그 값이 맞는지 보고 그대로 둔다
+ */
+const placeMeta = async (plan: Plan, temp: string): Promise<void> => {
 	try {
-		await writeFile(temp, metaText(plan.wanted), { flag: 'wx' });
-		try {
-			await link(temp, plan.meta);
-		} catch (error) {
-			if (codeOf(error) !== 'EEXIST') throw error;
-			const existing = await existingMeta(plan.meta, plan.wanted);
-			if (existing !== true) throw new Error(existing === false ? `걸려던 자리가 사라졌다: ${plan.meta}` : existing, { cause: error });
-		}
-	} finally {
-		await rm(temp, { force: true });
+		await link(temp, plan.meta);
+	} catch (error) {
+		if (codeOf(error) !== 'EEXIST') throw error;
+		const existing = await existingMeta(plan.meta, plan.wanted);
+		if (existing !== true) throw new Error(existing === false ? `걸려던 자리가 사라졌다: ${plan.meta}` : existing, { cause: error });
 	}
 };
 
-/** 본 자리에 건다. 이미 있는 것은 건드리지 않는다 */
-const apply = async (target: Target, plan: Plan): Promise<void> => {
+/**
+ * 걸 준비를 한다. 폴더를 만들고 메타 파일을 옆 이름으로 다 써 둔다. 보이는 이름은 아직 걸지 않는다. 폴더를 만들 수 없거나
+ * 쓸 수 없으면 여기서 던지므로, 그때는 매체도 메타 파일도 걸리지 않았다.
+ * 옆 이름을 돌려준다(메타 파일이 이미 있으면 null). 옆 이름은 만든 바로 뒤에 temps 에 적어, 부르는 쪽이 어느 갈래에서도 지운다
+ */
+const prepare = async (target: Target, plan: Plan, temps: string[]): Promise<string | null> => {
 	if (!plan.hasObject) {
-		const dir = dirname(plan.object);
-		if (!(await makeDirInside(target.mediaRoot, dir))) throw new Error(outside(dir, target.mediaRoot));
-		await placeObject(plan);
+		const problem = await makeDirInside(target.mediaRoot, dirname(plan.object));
+		if (problem !== null) throw new Error(problem);
 	}
-	if (!plan.hasMeta) {
-		const dir = dirname(plan.meta);
-		if (!(await makeDirInside(target.contentRoot, dir))) throw new Error(outside(dir, target.contentRoot));
-		await placeMeta(plan);
+	if (plan.hasMeta) return null;
+	const problem = await makeDirInside(target.contentRoot, dirname(plan.meta));
+	if (problem !== null) throw new Error(problem);
+	const temp = `${plan.meta}.${process.pid}-${randomBytes(8).toString('hex')}.tmp`;
+	const handle = await open(temp, 'wx');
+	temps.push(temp);
+	try {
+		await handle.writeFile(metaText(plan.wanted));
+	} finally {
+		await handle.close();
 	}
+	return temp;
 };
 
 const posix = (path: string): string => path.split(sep).join('/');
@@ -399,8 +420,10 @@ export async function addMedia(
 	const problems = await problemsOf(o.files);
 	if (problems.length > 0) return { ok: false, message: problems.join('\n') };
 	const tmp = tmpDir(target.mediaDir);
-	if (!(await makeDirInside(target.mediaRoot, tmp))) return { ok: false, message: outside(tmp, target.mediaRoot) };
+	const noTmp = await makeDirInside(target.mediaRoot, tmp);
+	if (noTmp !== null) return { ok: false, message: noTmp };
 	const staged: Staged[] = [];
+	const metaTemps: string[] = [];
 	try {
 		for (const file of o.files) {
 			const one = await stage(tmp, file);
@@ -417,7 +440,11 @@ export async function addMedia(
 			else plans.push(plan);
 		}
 		if (conflicts.length > 0) return { ok: false, message: [...conflicts, KEPT].join('\n') };
-		for (const plan of plans) await apply(target, plan);
+		// 폴더를 만들고 메타 파일을 옆 이름으로 써 두는 일을 모두 마친 뒤에야 보이는 이름을 건다
+		const ready: { plan: Plan; metaTemp: string | null }[] = [];
+		for (const plan of plans) ready.push({ plan, metaTemp: await prepare(target, plan, metaTemps) });
+		for (const { plan } of ready) if (!plan.hasObject) await placeObject(plan);
+		for (const { plan, metaTemp } of ready) if (metaTemp !== null) await placeMeta(plan, metaTemp);
 		const commit = new Set<string>();
 		for (const one of staged) {
 			commit.add(posix(relative(target.contentRoot, metaFile(target.contentRoot, one.hash))));
@@ -429,6 +456,6 @@ export async function addMedia(
 			commit: [...commit]
 		};
 	} finally {
-		for (const one of staged) await rm(one.temp, { force: true });
+		for (const temp of [...staged.map((one) => one.temp), ...metaTemps]) await rm(temp, { force: true });
 	}
 }
