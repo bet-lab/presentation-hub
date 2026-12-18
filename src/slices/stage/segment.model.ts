@@ -1,9 +1,9 @@
-import type { EaseName, Fraction, SegmentIndex, StackOrder, StopIndex } from './deck.values.ts';
+import type { EaseName, Fraction, PageNumber, SegmentIndex, SourceText, StackOrder, StopIndex } from './deck.values.ts';
 import type { SceneName, SceneProps, SceneTime, Seed } from './scene-input.values.ts';
 import type { StageInput } from './load.model.ts';
 
 // 무대가 띄우는 구간. 편 덱의 구간 하나와 그 구간으로 들어오는 전환, 무대가 그리는 한 장면(프레임), 그 프레임에서 구간마다 줄 입력과
-// 어떻게 보일지다.
+// 어떻게 보일지, 그 구간 위에 그리는 쪽 틀이다.
 
 /** 자르기로 들어온다. 겹치지 않고 바로 바뀐다 */
 export class CutEnter {
@@ -142,12 +142,32 @@ export class NewerVersion {
 	declare private readonly nominal: void;
 }
 
-/** 한 프레임에서 띄울 구간 하나와 그 구간에 줄 입력, 어떻게 보일지 */
+/** 출처 줄을 적지 않은 구간. 쪽 틀에 쪽 번호만 그린다 */
+export class NoSourceLine {
+	declare private readonly nominal: void;
+}
+
+/** 구간의 화면 위에 그리는 쪽 틀: 쪽 번호와 출처 줄. 장면이 아니라 무대가 그린다 */
+export class PageFrame {
+	declare private readonly nominal: void;
+	constructor(
+		readonly page: PageNumber,
+		readonly source: SourceText | NoSourceLine
+	) {}
+}
+
+/** 쪽 틀을 그리지 않는다. 덱이 쪽 틀을 켜지 않았거나 그 구간이 껐다 */
+export class NoPageFrame {
+	declare private readonly nominal: void;
+}
+
+/** 한 프레임에서 띄울 구간 하나와 그 구간에 줄 입력, 어떻게 보일지, 그 위에 그릴 쪽 틀 */
 export class SegmentDraw {
 	declare private readonly nominal: void;
 	constructor(
 		readonly segment: SegmentPlan,
 		readonly input: StageInput,
-		readonly visibility: Shown
+		readonly visibility: Shown,
+		readonly pageFrame: PageFrame | NoPageFrame
 	) {}
 }

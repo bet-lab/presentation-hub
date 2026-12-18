@@ -1,4 +1,4 @@
-// 무대의 값. deck 메시지와 테마의 값, 정지 자리와 구간 번호, 글꼴 한도, 실패의 글이다.
+// 무대의 값. deck 메시지와 테마의 값, 정지 자리와 구간 번호, 쪽 번호와 출처 줄, 글꼴 한도, 실패의 글이다.
 import { InvalidValue, SCENE_ID } from './scene-input.values.ts';
 
 // ---------- deck 메시지와 테마의 값 ----------
@@ -62,6 +62,34 @@ export class SegmentIndex {
 
 	is(other: SegmentIndex): boolean {
 		return this.value === other.value;
+	}
+}
+
+/** 쪽 번호. 덱의 구간 차례를 1 부터 센 수이고, 덱을 편 쪽이 정한다 */
+export class PageNumber {
+	declare private readonly nominal: void;
+	private constructor(readonly value: number) {}
+
+	static parse(raw: unknown): PageNumber | InvalidValue {
+		return typeof raw === 'number' && Number.isSafeInteger(raw) && raw >= 1 ? new PageNumber(raw) : new InvalidValue();
+	}
+
+	is(other: PageNumber): boolean {
+		return this.value === other.value;
+	}
+}
+
+/** 쪽 틀에 적는 출처 줄. 덱에 적힌 그대로의 글이고, 비었거나 공백뿐이면 값이 아니다 */
+export class SourceText {
+	declare private readonly nominal: void;
+	private constructor(readonly text: string) {}
+
+	static parse(raw: unknown): SourceText | InvalidValue {
+		return typeof raw === 'string' && raw.trim().length > 0 ? new SourceText(raw) : new InvalidValue();
+	}
+
+	is(other: SourceText): boolean {
+		return this.text === other.text;
 	}
 }
 

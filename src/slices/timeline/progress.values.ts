@@ -1,4 +1,4 @@
-// 펴기가 다루는 수: 진행도와 그 범위, 시간(ms), 움직임의 진행 t, 목록 안의 자리.
+// 펴기가 다루는 수: 진행도와 그 범위, 시간(ms), 움직임의 진행 t, 목록 안의 자리, 쪽 번호.
 
 /** 값의 꼴이 맞지 않다. 이 슬라이스의 값 클래스가 함께 쓴다 */
 export class InvalidValue {
@@ -107,5 +107,16 @@ export class Position {
 	/** 목록의 항목마다 그 자리를 붙인다 */
 	static each<T>(items: readonly T[]): (readonly [T, Position])[] {
 		return items.map((item, index) => [item, new Position(index)] as const);
+	}
+}
+
+/** 쪽 번호(1부터). 덱의 구간 차례를 센 수라, 쪽 틀을 끈 구간도 제 번호를 차지한다 */
+export class PageNumber {
+	declare private readonly nominal: void;
+	private constructor(readonly value: number) {}
+
+	/** 그 자리 구간의 쪽 번호. 첫 구간이 1 이다 */
+	static of(segment: Position): PageNumber {
+		return new PageNumber(segment.index + 1);
 	}
 }

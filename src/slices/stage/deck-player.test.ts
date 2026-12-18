@@ -510,7 +510,7 @@ describe('deck 의 실패', () => {
 	});
 
 	it('펴 놓은 덱의 값이 맞지 않으면 deck-rejected 로 답한다', async () => {
-		const bad: TimelineJson = { ...PLAN, stops: [{ segment: 5, progress: 0, at: 0, dur: 0, ease: 'ease-in-out', autoAfter: null }] };
+		const bad: TimelineJson = { ...PLAN, stops: [{ segment: 5, progress: 0, at: 0, dur: 0, ease: 'ease-in-out', autoAfter: null, pageFrame: null }] };
 		const h = start({ expandDeck: () => bad });
 		h.send(deckMessage(1, { at: 0 }));
 		await flush();

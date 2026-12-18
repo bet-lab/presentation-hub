@@ -7,7 +7,7 @@ export type PaletteDeckJson = { id: string; title: string };
 
 const DeckList = v.object({ decks: v.array(v.object({ id: v.string(), title: v.string() })) });
 
-/** 팔레트가 보이는 덱의 이름. 제목에 공백 아닌 글자가 있으면 제목이고, 없으면 덱 id 다(덱 검사는 빈 제목을 받아들인다) */
+/** 팔레트가 보이는 덱의 이름. 제목에 공백 아닌 글자가 있으면 제목이고, 없으면 덱 id 다(덱 검사는 빈 제목을 거절하지만, 받은 목록에 빈 제목이 실려 와도 이름이 비지 않게 한다) */
 export function paletteDeckName(deck: PaletteDeckJson): string {
 	return deck.title.trim() === '' ? deck.id : deck.title;
 }

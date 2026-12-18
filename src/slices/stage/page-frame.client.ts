@@ -1,0 +1,110 @@
+import { NoPageFrame, NoSourceLine, type PageFrame } from './segment.model.ts';
+
+// 쪽 틀: 쪽 번호와 출처 줄. 장면이 아니라 무대가 그린다(설계 13절). 구간의 테마 뿌리(.ph-theme) 안에 장면 위로 겹친 층 하나라,
+// 그 구간의 무대 틀과 함께 겹치고 숨고 걷힌다. 자리와 글자는 테마 계약의 --layout-page-number-* 넷과 --layout-source-* 넷을 읽고,
+// 두 줄 모두 좌우 바깥 여백(--layout-margin-left, --layout-margin-right) 사이에 놓는다. 글꼴은 본문 글꼴(--font-sans)이다.
+// 테마를 걸지 못한 화면에서도 자리를 잡도록 이름마다 기본 테마와 같은 값을 대체값으로 둔다.
+// 층에는 CSS 움직임이 없다. 그래서 기준 시각에 움직임을 멈추는 일(animations.client.ts)과 되감기 불변식에 걸리지 않는다.
+
+/** 쪽 틀을 그리는 층 */
+export type PageFrameLayer = {
+	/**
+	 * 그릴 쪽 틀을 맞춘다. 쪽 틀이 없으면 층을 걷는다. 그려 둔 것과 같은 쪽 틀이면 DOM 을 바꾸지 않는다. 다만 층이 테마 뿌리에서
+	 * 떨어져 있으면(장면이 제 자리를 비웠다) 다시 붙인다
+	 */
+	set(frame: PageFrame | NoPageFrame): void;
+};
+
+/** 장면이 쌓는 차례를 얼마로 두든 그 위에 온다(무대 뿌리의 쌓임 맥락 안에서 가장 큰 값) */
+const TOP = '2147483647';
+/** 출처 줄이 쪽 번호와 같은 높이에 놓일 때 쪽 번호의 자리로 비워 두는 폭(쪽 번호 글자 크기의 배수) */
+const NUMBER_ROOM = 6;
+
+const MARGIN_LEFT = 'var(--layout-margin-left, 80px)';
+const MARGIN_RIGHT = 'var(--layout-margin-right, 80px)';
+const NUMBER_SIZE = 'var(--layout-page-number-font-size, 16px)';
+
+/** 좌우 바깥 여백 사이에, 캔버스 아래 가장자리에서 bottom 만큼 띄운 줄 하나 */
+const row = (doc: Document, name: string, o: { bottom: string; align: string; size: string; color: string }): HTMLElement => {
+	const line = doc.createElement('div');
+	line.className = name;
+	line.style.position = 'absolute';
+	line.style.left = MARGIN_LEFT;
+	line.style.right = MARGIN_RIGHT;
+	line.style.bottom = o.bottom;
+	line.style.margin = '0';
+	line.style.textAlign = o.align;
+	line.style.fontSize = o.size;
+	line.style.color = o.color;
+	return line;
+};
+
+/** 쪽 틀 하나를 그린 층. 출처 줄이 없으면 쪽 번호 줄만 둔다 */
+const draw = (doc: Document, frame: PageFrame): HTMLElement => {
+	const layer = doc.createElement('div');
+	layer.className = 'ph-page-frame';
+	layer.style.position = 'absolute';
+	layer.style.inset = '0';
+	layer.style.zIndex = TOP;
+	// 장면의 조작(누르기, 고르기)을 가로채지 않는다
+	layer.style.pointerEvents = 'none';
+	layer.style.fontFamily = 'var(--font-sans)';
+	layer.style.lineHeight = '1.4';
+	if (!(frame.source instanceof NoSourceLine)) {
+		const source = row(doc, 'ph-page-source', {
+			bottom: 'var(--layout-source-bottom, 24px)',
+			align: 'var(--layout-source-align, start)',
+			size: 'var(--layout-source-font-size, 16px)',
+			color: 'var(--layout-source-color, currentColor)'
+		});
+		// 긴 출처는 쪽 번호의 자리를 남기고 줄을 바꿔 위로 자란다
+		const text = doc.createElement('span');
+		text.style.display = 'inline-block';
+		text.style.maxWidth = `calc(100% - ${NUMBER_ROOM} * ${NUMBER_SIZE})`;
+		text.style.overflowWrap = 'anywhere';
+		text.textContent = frame.source.text;
+		source.append(text);
+		layer.append(source);
+	}
+	const number = row(doc, 'ph-page-number', {
+		bottom: 'var(--layout-page-number-bottom, 24px)',
+		align: 'var(--layout-page-number-align, end)',
+		size: NUMBER_SIZE,
+		color: 'var(--layout-page-number-color, currentColor)'
+	});
+	number.style.whiteSpace = 'nowrap';
+	// 자릿수가 같은 쪽 번호는 폭이 같아, 쪽을 넘겨도 번호의 자리가 흔들리지 않는다
+	number.style.fontVariantNumeric = 'tabular-nums';
+	number.textContent = String(frame.page.value);
+	layer.append(number);
+	return layer;
+};
+
+/** 두 쪽 틀의 쪽 번호와 출처 줄이 모두 같은지. 같으면 그려 둔 층을 다시 그리지 않는다 */
+const same = (a: PageFrame, b: PageFrame): boolean => {
+	if (!a.page.is(b.page)) return false;
+	if (a.source instanceof NoSourceLine) return b.source instanceof NoSourceLine;
+	return !(b.source instanceof NoSourceLine) && a.source.is(b.source);
+};
+
+/** 테마 뿌리 하나의 쪽 틀 층을 맡는다. 처음에는 아무것도 그리지 않는다. 층은 테마 뿌리의 자식으로 붙는다 */
+export function createPageFrameLayer(themeRoot: HTMLElement): PageFrameLayer {
+	let drawn: { readonly frame: PageFrame; readonly layer: HTMLElement } | null = null;
+	return {
+		set: (frame) => {
+			if (frame instanceof NoPageFrame) {
+				drawn?.layer.remove();
+				drawn = null;
+				return;
+			}
+			if (drawn !== null && same(drawn.frame, frame)) {
+				if (drawn.layer.parentNode !== themeRoot) themeRoot.append(drawn.layer);
+				return;
+			}
+			const layer = draw(themeRoot.ownerDocument, frame);
+			drawn?.layer.remove();
+			themeRoot.append(layer);
+			drawn = { frame, layer };
+		}
+	};
+}

@@ -1,4 +1,4 @@
-// 덱과 구간이 지닌 값: 캔버스, 덱·테마·구간·장면의 id, 장면 판, 씨앗, props, part, 전환과 이징의 이름.
+// 덱과 구간이 지닌 값: 캔버스, 덱·테마·구간·장면의 id, 제목, 출처 줄, 장면 판, 씨앗, props, part, 전환과 이징의 이름.
 // 꼴은 덱을 여는 deck-catalog 의 값 클래스와 같다. 두 parser 가 같은 덱을 받는지는 계약 시험의 덱 모음이 본다.
 // 펴기는 장면 id 와 part 를 견주고, 나머지는 받은 그대로 계획에 싣는다.
 import { InvalidValue } from './progress.values.ts';
@@ -79,6 +79,28 @@ const SCENE_NAME = /^[a-z0-9]+(?:-[a-z0-9]+)*(?:--[a-z0-9]+(?:-[a-z0-9]+)*)?$/;
 
 const named = (raw: unknown, pattern: RegExp): raw is string => typeof raw === 'string' && pattern.test(raw);
 const nonEmpty = (raw: unknown): raw is string => typeof raw === 'string' && raw.length > 0;
+// 공백과 줄바꿈만 있는 글은 화면에 아무것도 그리지 않으므로 빈 글로 친다
+const nonBlank = (raw: unknown): raw is string => typeof raw === 'string' && raw.trim().length > 0;
+
+/** 덱의 제목. 비었거나 공백뿐이면 받지 않는다. 펴기는 쓰지 않고 꼴만 본다 */
+export class DeckTitle {
+	declare private readonly nominal: void;
+	private constructor(readonly text: string) {}
+
+	static parse(raw: unknown): DeckTitle | InvalidValue {
+		return nonBlank(raw) ? new DeckTitle(raw) : new InvalidValue();
+	}
+}
+
+/** 구간의 출처 줄. 쪽 틀이 그 구간의 화면 아래에 적힌 그대로 적는다. 비었거나 공백뿐이면 받지 않는다 */
+export class SourceLine {
+	declare private readonly nominal: void;
+	private constructor(readonly text: string) {}
+
+	static parse(raw: unknown): SourceLine | InvalidValue {
+		return nonBlank(raw) ? new SourceLine(raw) : new InvalidValue();
+	}
+}
 
 /** 논리 캔버스. 폭 1280, 높이 720(16:9) 또는 800(16:10) */
 export class Canvas {

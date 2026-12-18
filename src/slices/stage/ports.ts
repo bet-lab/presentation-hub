@@ -34,8 +34,22 @@ export type SceneMetaJson = {
 /** 한 세대의 장면 메타 전부. id 순이다 */
 export type SceneMetaListJson = { scenes: SceneMetaJson[] };
 
-/** 정지 자리 하나. segment 는 구간 번호(0부터), at 은 기준 시각(초), dur 는 앞 자리에서 여기까지의 이동 시간(ms)이다 */
-export type StopJson = { segment: number; progress: number; at: number; dur: number; ease: string; autoAfter: number | null };
+/** 정지 자리에 그릴 쪽 틀. page 는 쪽 번호(구간 차례, 1부터)이고, 출처 줄을 적지 않은 구간은 source 가 null 이다 */
+export type PageFrameJson = { page: number; source: string | null };
+
+/**
+ * 정지 자리 하나. segment 는 구간 번호(0부터), at 은 기준 시각(초), dur 는 앞 자리에서 여기까지의 이동 시간(ms)이다.
+ * pageFrame 은 그 구간의 쪽 틀이고, 덱이 쪽 틀을 켜지 않았거나 구간이 껐으면 null 이다
+ */
+export type StopJson = {
+	segment: number;
+	progress: number;
+	at: number;
+	dur: number;
+	ease: string;
+	autoAfter: number | null;
+	pageFrame: PageFrameJson | null;
+};
 
 /** 구간의 계획. continueFrom 은 짝이 맞는 이어 가기의 원본 구간 번호다. props·params 는 받은 덱의 객체를 그대로 가리킨다 */
 export type SegmentPlanJson = {

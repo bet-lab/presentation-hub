@@ -9,7 +9,7 @@ import type { JsonValue } from './segment.values.ts';
 
 export { EASE_NAMES } from './ease.decide.ts';
 export type { TimelineRejectedJson } from './deck.wire.ts';
-export { ease, moveProgress, type SegmentPlanJson, type StopJson, type TimelineJson } from './plan.wire.ts';
+export { ease, moveProgress, type PageFrameJson, type SegmentPlanJson, type StopJson, type TimelineJson } from './plan.wire.ts';
 export type { FieldJson, SceneMetaJson, SceneMetaListJson } from './scene-meta.wire.ts';
 export type { JsonValue } from './segment.values.ts';
 

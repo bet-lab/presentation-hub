@@ -142,7 +142,7 @@ const planOf = (segments: ReturnType<typeof segmentJson>[]) => {
 		canvas: { w: 1280, h: 720 },
 		theme: 'default',
 		segments,
-		stops: segments.map((_segment, i) => ({ segment: i, progress: 0, at: 0 }))
+		stops: segments.map((_segment, i) => ({ segment: i, progress: 0, at: 0, pageFrame: null }))
 	});
 	if (plan instanceof PlanRejected) throw new Error(plan.detail.text);
 	return plan;
@@ -224,8 +224,8 @@ describe('나가는 구간의 입력', () => {
 			segmentJson({ scene: 'slide', seed: 2, kind: 'crossfade', continueFrom: null })
 		],
 		stops: [
-			{ segment: 0, progress: 0.5, at: 2 },
-			{ segment: 1, progress: 0, at: 5 }
+			{ segment: 0, progress: 0.5, at: 2, pageFrame: null },
+			{ segment: 1, progress: 0, at: 5, pageFrame: null }
 		]
 	});
 	if (read instanceof PlanRejected) throw new Error(read.detail.text);

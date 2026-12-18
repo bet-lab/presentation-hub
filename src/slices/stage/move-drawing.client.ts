@@ -534,7 +534,12 @@ export function createMoveDrawing(o: MoveDrawingOptions): MoveDrawing {
 			target.chosen = showing.chosen;
 			for (const [i, segment] of [...target.segments]) if (!wanted.has(i)) screen.remove(i, segment);
 			// 남겨 둔 구간의 보일지를 먼저 이 프레임에 맞춘다. 지금 구간의 update 가 바로 던져도 앞 프레임에서 보이던 구간이 보인 채 남지 않는다
-			for (const d of work.draws) target.segments.get(d.segment.index.value)?.placed.frame.setVisibility(d.visibility);
+			for (const d of work.draws) {
+				const frame = target.segments.get(d.segment.index.value)?.placed.frame;
+				frame?.setVisibility(d.visibility);
+				// 쪽 틀도 이 프레임의 것으로 맞춘다. 같은 쪽 틀이면 그려 둔 층을 그대로 둔다
+				frame?.setPageFrame(d.pageFrame);
+			}
 		}
 		const ordered = [...work.draws].sort((a, b) => Number(b.segment.index.value === index) - Number(a.segment.index.value === index));
 		for (const d of ordered) {
