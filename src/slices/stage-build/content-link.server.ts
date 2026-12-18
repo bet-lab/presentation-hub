@@ -34,7 +34,9 @@ const HUB_LINKS: readonly Planned[] = [
 	{ at: '.hub/scene-kit', target: 'node_modules/@presentation-hub/scene-kit' },
 	{ at: '.hub/svelte', target: 'node_modules/svelte' },
 	// 내용 폴더에서 돌리는 검사
-	{ at: '.hub/check', target: 'build/content-check.js' }
+	{ at: '.hub/check', target: 'build/content-check.js' },
+	// 내용 폴더에서 그림·영상을 들이는 명령
+	{ at: '.hub/media-add', target: 'build/media-add.js' }
 ];
 
 const USAGE = '쓰는 법: pnpm content:link <내용 폴더>';

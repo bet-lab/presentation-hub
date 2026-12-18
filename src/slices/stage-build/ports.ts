@@ -19,7 +19,8 @@ export type ThemeContractJson = { names: readonly string[]; fontFamilies: readon
 
 /**
  * 그려 보는 검사에 넘기는 세대. generationDir 는 세대 폴더, manifest 는 그 목록(장면의 preview 는 preview.json 의 JSON 값이고
- * 미리보기가 없으면 null), scenes 는 그려 볼 장면의 id, contentRoot 는 미리보기의 매체를 읽을 내용 뿌리다
+ * 미리보기가 없으면 null), scenes 는 그려 볼 장면의 id 다. 미리보기의 매체는 내용 뿌리(contentRoot)의 매체를 찾는 곳에서 읽고,
+ * hubRoot 는 그 가운데 예제 매체가 있는 이 허브 체크아웃이다
  */
 export type SceneCheckInputJson = {
 	generationDir: string;
@@ -31,6 +32,7 @@ export type SceneCheckInputJson = {
 	};
 	scenes: string[];
 	contentRoot: string;
+	hubRoot: string;
 };
 
 /**
@@ -45,6 +47,24 @@ export type SceneCheckJson = {
 
 /**
  * 세대의 장면을 실제 브라우저에 그려 본다. 배선이 scene-check 의 checkScenes 에 timeline 의 expandDeck, 내용 뿌리를 묶은 media 의
- * readMedia, 세대와 캡처 모드를 묶은 이 슬라이스의 playerDocument 를 걸어 넘긴다. 브라우저를 띄우지 못하면 던진다
+ * 창구(openMediaShelf)의 read, 세대와 캡처 모드를 묶은 이 슬라이스의 playerDocument 를 걸어 넘긴다. 브라우저를 띄우지 못하면 던진다
  */
 export type CheckScenes = (o: SceneCheckInputJson) => Promise<SceneCheckJson>;
+
+/**
+ * 내용 폴더의 덱이 가리키는 매체 가운데 빠진 것. missing 은 구간이 가리키는 매체마다 덱 id, 구간 id(적지 않았으면 null), 해시,
+ * 이 기기에 바이트가 있는가(bytes), 그 내용 폴더에 메타 파일이 있는가(meta)다. unreadable 은 덱 파일을 읽지 못해 보지 못한 덱의
+ * id, decks 와 media 는 본 덱의 수와 가리킨 매체의 수다
+ */
+export type MediaCheckJson = {
+	missing: { deck: string; segment: string | null; sha256: string; bytes: boolean; meta: boolean }[];
+	unreadable: string[];
+	decks: number;
+	media: number;
+};
+
+/**
+ * 내용 폴더의 덱이 가리키는 매체가 빠졌는지 본다. 배선이 deck-catalog 의 listDeckMedia 가 모은 참조를 media 의 checkDeckMedia 에
+ * 넘겨 건다. hubRoot 는 이 허브 체크아웃이다(매체를 찾는 곳 가운데 예제 매체가 거기 있다). 보지 못하면 던진다
+ */
+export type CheckMedia = (o: { hubRoot: string; contentRoot: string }) => Promise<MediaCheckJson>;
