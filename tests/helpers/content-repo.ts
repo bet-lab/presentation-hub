@@ -16,6 +16,12 @@ const GIT_CONFIG = ['-c', 'user.name=hub-test', '-c', 'user.email=hub-test@examp
 const gitEnv = (): NodeJS.ProcessEnv =>
 	Object.fromEntries(Object.entries(process.env).filter(([key]) => !key.startsWith('GIT_')));
 
+/** 그 폴더에서 git 을 부르는 함수. 기기의 git 설정과 바깥의 GIT_ 환경에 기대지 않는다 */
+export const gitIn =
+	(dir: string) =>
+	async (...args: string[]): Promise<string> =>
+		(await run('git', [...GIT_CONFIG, '-C', dir, ...args], { env: gitEnv() })).stdout;
+
 export type ContentRepo = {
 	/** 주 워크트리(main). 허브의 내용 뿌리로 쓴다 */
 	root: string;
@@ -31,8 +37,7 @@ export type ContentRepo = {
 
 export async function contentRepo(): Promise<ContentRepo> {
 	const content = await copyExampleContent();
-	const git = async (...args: string[]): Promise<string> =>
-		(await run('git', [...GIT_CONFIG, '-C', content.root, ...args], { env: gitEnv() })).stdout;
+	const git = gitIn(content.root);
 	try {
 		// 빌더가 내용 뿌리에 설치하는 의존성은 커밋하지 않는다
 		await writeFile(join(content.root, '.gitignore'), 'node_modules/\n');

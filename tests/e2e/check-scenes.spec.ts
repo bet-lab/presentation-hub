@@ -7,6 +7,7 @@ import { scanScenes } from '../../src/slices/scene-catalog/index.server.ts';
 import { buildGeneration } from '../../src/slices/stage-build/index.server.ts';
 import { HUB, quietLog, tempDir } from '../helpers/build.ts';
 import { addFixtureScene, copyFixtureContent } from '../helpers/content.ts';
+import { deckJson, putDeck } from '../helpers/decks.ts';
 import { checkScenes, editScene, hubCheck, linkContent, type Run } from '../helpers/hub-commands.ts';
 import { PROBE_IMAGE } from '../helpers/media.ts';
 import { copySkillContent, skillsWithExamples, skillTsconfigs } from '../helpers/skill-content.ts';
@@ -567,7 +568,10 @@ const bad = once(async () => {
 	await writeScene(content.root, 'cut-cards', CUT_CARDS);
 	await writeScene(content.root, 'edge-runs', EDGE_RUNS);
 	await writeScene(content.root, 'zoom-cuts', ZOOM_CUTS);
-	await writeFile(join(content.root, 'media/objects', PROBE_HEX.slice(0, 2), PROBE_HEX), '그림이 아니다\n');
+	// 머리는 PNG 인데 그 뒤가 그림이 아닌 바이트. 형식은 머리에서 읽으므로 매체로 나가지만 브라우저는 그리지 못한다
+	// (머리부터 받는 형식이 아닌 바이트는 없는 매체다. 그 갈래는 missing-media 가 본다)
+	const brokenPng = Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]), Buffer.from('그림이 아니다\n')]);
+	await writeFile(join(content.root, 'media/objects', PROBE_HEX.slice(0, 2), PROBE_HEX), brokenPng);
 	await writeImageScenes(content.root);
 	// 장면의 칸 선언과 맞지 않는 미리보기(글 칸에 수, 선언에 없는 열쇠)와 값이 null 인 미리보기
 	await writeFile(join(content.root, 'scenes/lerp-card/preview.json'), '{ "title": 3, "subtitle": "둘째 줄" }\n');
@@ -1044,7 +1048,7 @@ test.describe('.hub/check', () => {
 		expect(ran.output).toContain('타입 검사: 통과');
 	});
 
-	test('장면 파일이 아직 없는 새 내용 폴더에서도 .hub/check 가 세 결과를 내고 통과한다', async () => {
+	test('장면 파일이 아직 없는 새 내용 폴더에서도 .hub/check 가 네 결과를 내고 통과하고, 덱이 빠진 매체를 가리키면 실패한다', async () => {
 		const tmp = await tempDir('ph-empty-');
 		try {
 			// 의존성 없는 package.json 과 잠금 파일, 스킬의 tsconfig.json, 비어 있는 scenes/ 만 있다
@@ -1062,7 +1066,19 @@ test.describe('.hub/check', () => {
 			expect(ran.output).toMatch(/빌드 검사: 통과\(허브의 장면까지 \d+개\)/);
 			// 그 폴더에 장면이 없으니 브라우저를 띄우지 않는다
 			expect(ran.output).toContain('그려 보는 검사: 그려 볼 장면이 없다');
+			expect(ran.output).toContain('매체 검사: 통과(덱 0개가 가리키는 매체 0개)');
 			expect(ran.output).toContain('타입 검사: 검사할 장면 파일이 없다');
+
+			// 이 기기에 없는 매체를 가리키는 덱. 다른 갈래가 모두 통과해도 검사는 실패한다
+			const absent = 'e'.repeat(64);
+			const segment = { id: 'cover', scene: 'two-column', sceneVersion: 1, seed: 1, props: { image: `media:${absent}` }, beats: [] };
+			await putDeck(root, 'talk', deckJson({ id: 'talk', title: '발표', segments: [segment] }));
+			const missing = await hubCheck(root);
+			expect(missing.code, missing.output).toBe(1);
+			expect(missing.output).toContain(`[media-missing] 덱 talk 구간 cover: media:${absent} 의 바이트가 이 기기에 없다.`);
+			expect(missing.output).toContain('매체 검사: 실패(찾은 것 1건)');
+			expect(missing.output).toMatch(/빌드 검사: 통과\(허브의 장면까지 \d+개\)/);
+			expect(missing.output).toContain('.hub/check: 실패');
 		} finally {
 			await tmp.cleanup();
 		}

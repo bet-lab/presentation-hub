@@ -27,9 +27,11 @@ export type {
 } from './generation.wire.ts';
 export { cardDocument, playerDocument, presentDocument } from './serve.server.ts';
 export type {
+	CheckMedia,
 	CheckScenes,
 	ListScenes,
 	ListScenesResult,
+	MediaCheckJson,
 	SceneCheckInputJson,
 	SceneCheckJson,
 	SceneListJson,

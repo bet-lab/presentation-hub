@@ -1,6 +1,6 @@
 import type { Detail, FsPath, SceneName } from './generation.values.ts';
 
-// 내용 폴더에서 돌리는 검사(.hub/check)의 결과. 검사는 빌드와 타입 검사 두 갈래이고, 경우마다 클래스다.
+// 내용 폴더에서 돌리는 검사(.hub/check)의 결과. 검사는 빌드, 그려 보기, 매체, 타입 검사 네 갈래이고, 경우마다 클래스다.
 
 /** 작업 폴더의 .hub/check 가 이 검사로 가지 않는다. 내용 폴더에서 돌리지 않았다 */
 export class OutsideContentFolder {
@@ -67,6 +67,25 @@ export class NothingToDraw {
 	declare private readonly nominal: void;
 }
 
+/** 덱이 가리키는 매체가 모두 있다. seen 은 본 것(덱의 수, 가리킨 매체의 수)이다 */
+export class MediaPassed {
+	declare private readonly nominal: void;
+	constructor(readonly seen: Detail) {}
+}
+
+/** 빠진 매체가 있거나 읽지 못한 덱이 있다. lines 는 찾은 것마다 한 줄(규칙, 덱, 구간, 매체, 글)이다 */
+export class MediaFailed {
+	declare private readonly nominal: void;
+	constructor(readonly lines: readonly Detail[]) {}
+}
+
+/** 매체 검사를 돌리지 못했다(내용 폴더가 git 워크트리인지 읽지 못했다 등). what 은 그 까닭이다 */
+export class MediaNotRun {
+	declare private readonly nominal: void;
+	constructor(readonly what: Detail) {}
+}
+
 export type BuildStep = BuildPassed | BuildFailed;
 export type DrawStep = ScenesPassed | ScenesFailed | ScenesNotRun | NothingToDraw;
+export type MediaStep = MediaPassed | MediaFailed | MediaNotRun;
 export type TypeStep = TypesPassed | TypesFailed | TsconfigMissing | NoSceneSources;

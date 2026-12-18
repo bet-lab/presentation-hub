@@ -30,12 +30,28 @@ export class InvalidMediaType {
 // 형식 이름은 type/subtype 만 받는다. 매개변수(;)나 줄바꿈이 든 글은 응답 머리에 넣지 않는다
 const MIME = /^[a-z0-9][a-z0-9.+-]*\/[a-z0-9][a-z0-9.+-]*$/;
 
-/** 매체 메타의 type. 응답의 content-type 이 된다 */
+/** 매체의 형식 이름. 응답의 content-type 이고 메타 파일의 type 이다 */
 export class MediaType {
 	declare private readonly nominal: void;
 	private constructor(readonly text: string) {}
 
+	// 허브가 받는 형식. 바이트의 머리에서 읽는 판별 표(media-format.wire.ts)가 이 가운데 하나를 고른다
+	static readonly PNG = new MediaType('image/png');
+	static readonly JPEG = new MediaType('image/jpeg');
+	static readonly WEBP = new MediaType('image/webp');
+	static readonly AVIF = new MediaType('image/avif');
+	static readonly GIF = new MediaType('image/gif');
+	static readonly SVG = new MediaType('image/svg+xml');
+	static readonly MP4 = new MediaType('video/mp4');
+	static readonly WEBM = new MediaType('video/webm');
+	static readonly MOV = new MediaType('video/quicktime');
+
 	static parse(text: string): MediaType | InvalidMediaType {
 		return MIME.test(text) ? new MediaType(text) : new InvalidMediaType();
 	}
+}
+
+/** 허브가 받지 않는 형식의 바이트(판별 표에 없다) */
+export class UnsupportedFormat {
+	declare private readonly nominal: void;
 }
