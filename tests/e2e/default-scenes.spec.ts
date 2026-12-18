@@ -38,6 +38,41 @@ async function writeScenesDeck(root: string, height: number): Promise<string> {
 	return id;
 }
 
+// 매체 저장소에 없는 매체. 허브는 이 주소에 404 로 답한다
+const MISSING_MEDIA = `media:${'0'.repeat(64)}`;
+
+/** 읽지 못하는 매체를 둔 덱의 정의: 덱 이름, 장면, 매체를 받는 칸 */
+const UNREAD = [
+	{ id: 'unread-image', scene: 'two-column', field: 'image' },
+	{ id: 'unread-clip', scene: 'pan-board', field: 'clip' }
+] as const;
+
+/** 장면 하나를 preview.json 의 props 로 두되, 매체 칸만 저장소에 없는 매체로 바꾼 덱을 써 넣는다 */
+async function writeUnreadDeck(root: string, { id, scene, field }: (typeof UNREAD)[number]): Promise<void> {
+	const preview = await previewOf(scene);
+	if (typeof preview !== 'object' || preview === null) throw new Error(`${scene} 의 preview.json 이 객체가 아니다`);
+	const props = { ...preview, [field]: MISSING_MEDIA };
+	const deck = { v: 1, id, title: id, canvas: { w: 1280, h: 720 }, theme: 'default', segments: [{ id: scene, scene, sceneVersion: 1, seed: 1, props, beats: [] }] };
+	await mkdir(join(root, 'decks', id), { recursive: true });
+	await writeFile(join(root, 'decks', id, 'deck.json'), `${JSON.stringify(deck, null, 2)}\n`);
+}
+
+/** 문서를 새로 열고 캡처 창구가 놓일 때까지 기다린다 */
+async function openDocument(page: Page, url: string): Promise<void> {
+	await page.goto('about:blank');
+	await page.goto(url);
+	await page.waitForFunction(() => typeof window.__deck === 'object');
+}
+
+/** 지금 이동의 준비됨. 끝나면 null, 거절되면 그 까닭의 이름과 글이다 */
+const settled = (page: Page): Promise<{ name: string; message: string } | null> =>
+	page.evaluate(() =>
+		window.__deck.ready().then(
+			() => null,
+			(error: unknown) => (error instanceof Error ? { name: error.name, message: error.message } : { name: 'unknown', message: String(error) })
+		)
+	);
+
 /** 시험용 페이지에서 덱을 정지 자리 at 부터 펴고, 그 자리의 stop 이 올 때까지 기다린다 */
 async function openAt(page: Page, base: string, deck: string, at: number): Promise<Frame> {
 	await page.goto(`${base}/test-pages/embed?deck=${deck}&at=${at}`);
@@ -63,6 +98,7 @@ test.describe('기본 장면', () => {
 		const content = await copyExampleContent();
 		cleanup = content.cleanup;
 		for (const height of CANVASES) decks.set(height, await writeScenesDeck(content.root, height));
+		for (const unread of UNREAD) await writeUnreadDeck(content.root, unread);
 		hub = await startHub({ content: content.root, env: { HUB_TEST_PAGES: '1' } });
 	});
 
@@ -94,6 +130,25 @@ test.describe('기본 장면', () => {
 				if (scene === 'pan-board') expect(await boardClipsOf(frame), where).toEqual([]);
 			}
 			await expect(page.getByTestId('embed-failure')).toHaveCount(0);
+		}
+	});
+
+	test('읽지 못한 매체는 캡처에서 준비를 실패로 끝내고, 발표에서는 같은 자리에 자리 표시를 그린 뒤 준비된다', async ({ page }) => {
+		for (const { id, scene } of UNREAD) {
+			// 캡처 문서(덱 카드가 여는 문서)는 그 자리를 찍지 못했다고 알린다
+			await openDocument(page, `${hub.url}/decks/${id}/card`);
+			const failure = await settled(page);
+			expect(failure, `${scene} 캡처`).toEqual({ name: 'ready-failed', message: expect.stringContaining('매체를 읽지 못했다') });
+
+			// 발표 문서는 매체 대신 자리 표시를 그리고 준비를 마친다
+			await openDocument(page, `${hub.url}/decks/${id}/present`);
+			expect(await settled(page), `${scene} 발표`).toBeNull();
+			const shown = page.locator('.ph-stage:not([inert])');
+			await expect(shown.locator('[data-media-unread]'), `${scene} 발표`).toHaveCount(1);
+			await expect(shown.locator('img, video'), `${scene} 발표`).toHaveCount(0);
+			const box = await shown.locator('[data-media-unread]').boundingBox();
+			expect(box?.width ?? 0, `${scene} 자리 표시의 너비`).toBeGreaterThan(0);
+			expect(box?.height ?? 0, `${scene} 자리 표시의 높이`).toBeGreaterThan(0);
 		}
 	});
 });
