@@ -53,7 +53,7 @@ catalog_schema: 1
 | `.github/workflows/**`, `.github/scripts/**` | CI 워크플로(`ci.yml`)와 기준 이미지 워크플로(`snapshots.yml`), 워크플로가 부르는 스크립트 | 관문이나 러너 판이 바뀔 때. 같은 PR에서 검증 topic도 함께 수정한다 | 코드 PR |
 | `docs/checks/**` | 수동 체크리스트와 확인 근거 기록 | 수동 점검 절차가 바뀔 때 | 코드 PR |
 | `docs/superpowers/specs/*.md` | 승인된 설계 문서 | 설계를 변경할 때 | 설계 PR(소유자 승인) |
-| `docs/superpowers/plans/*.md` | 실행 로드맵, 허브 화면 계획, 단계별 세부 계획과 진행 기록 | 단계에 들어가기 전, 단계가 끝날 때 | 계획 PR(소유자 승인) |
+| `docs/superpowers/plans/*.md` | 실행 로드맵(짓는 차례 포함), 허브 화면 계획, 단계별·묶음별 세부 계획과 진행 기록 | 단계나 묶음에 들어가기 전, 끝날 때, 짓는 차례를 바꿀 때 | 계획 PR(소유자 승인) |
 | `docs/handbook/**` | 이 Handbook | 구현이 현재 상태를 바꾸거나 결정이 바뀔 때 | 해당 변경의 PR |
 | `docs/adr/**` | 결정 기록(ADR). 번호가 붙은 기록은 승인 후 본문을 수정하지 않는다 | 결정을 새로 내리거나 변경할 때 | 결정 PR |
 | `AGENTS.md` | 이 리포지토리에서 작업하는 에이전트의 진입 안내 | Handbook 진입 방법이나 이 리포지토리의 작업 규칙이 바뀔 때 | 해당 변경의 PR |
