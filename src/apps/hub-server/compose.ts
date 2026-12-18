@@ -7,7 +7,7 @@ import { error } from '@sveltejs/kit';
 import { createNotifier } from '../../platform/notify.server.ts';
 import { readHubSettings } from '../../platform/settings.server.ts';
 import { listDecks, openDeck, type DeckListJson } from '../../slices/deck-catalog/index.server.ts';
-import { serveMedia } from '../../slices/media/index.server.ts';
+import { openMediaShelf } from '../../slices/media/index.server.ts';
 import {
 	buildNotice,
 	cardDocument,
@@ -28,6 +28,7 @@ import {
 import {
 	createWorkspaceGate,
 	listWorkspacesForBrowser,
+	readCheckout,
 	requireWorkspace,
 	type BrowserWorkspaceListJson
 } from '../../slices/workspaces/index.server.ts';
@@ -88,7 +89,11 @@ export type HubApp = {
 	events(): Response;
 	/** 세대의 파일. 라이브와 작업 공간이 같은 캐시에 만든 세대를 id 로 찾는다 */
 	file(generation: string, path: string): Promise<Response>;
-	/** 라이브 내용 뿌리의 매체(/media/<sha256>). range 는 요청의 Range 머리다. 작업 공간의 내용 뿌리에서는 찾지 않는다 */
+	/**
+	 * 매체(/media/<sha256>). range 는 요청의 Range 머리다. 라이브 내용 뿌리의 매체를 찾는 곳(기기의 매체 폴더, 그 내용 폴더, 이 허브의
+	 * 예제 매체)에서 찾는다. 기기의 매체 폴더는 그 리포의 워크트리가 함께 쓰므로 작업 공간에서 들인 매체도 이 주소로 나간다.
+	 * 작업 공간의 내용 폴더(media/objects/)에서는 찾지 않는다
+	 */
 	media(sha: string, range: string | null): Promise<Response>;
 	/**
 	 * 작업 공간 목록(/workspaces.json). 브라우저로 가는 값이라 기기의 경로를 싣지 않는다. 부를 때마다 목록을 새로 읽고 작업 공간을
@@ -136,6 +141,8 @@ export function compose(env: NodeJS.ProcessEnv): HubApp {
 	// 작업 공간의 세대는 라이브와 같은 캐시에 둔다. 세대 파일(/g/<세대>/…)은 라이브의 generations.file 이 id 로 찾는다
 	const pool = createGenerationPool({ settings, builderJs });
 	const gate = createWorkspaceGate({ contentRoot: settings.contentRoot, limit: settings.watchLimit }, { start: pool.start, stop: pool.stop });
+	// 매체를 찾는 곳은 처음 읽을 때 한 번 정한다(그때 내용 뿌리가 git 워크트리인지 읽는다)
+	const shelf = openMediaShelf({ contentRoot: settings.contentRoot, hubRoot: settings.hubRoot }, { readCheckout });
 	/** 작업 공간을 열고, 문이 돌려준 이름의 지금 세대와 함께 준다 */
 	const openWorkspace = async (name: string): Promise<{ name: string; path: string; generations: GenerationsJson }> => {
 		const opened = await requireWorkspace(gate, name);
@@ -158,7 +165,7 @@ export function compose(env: NodeJS.ProcessEnv): HubApp {
 		decks: async () => listDecks({ contentRoot: settings.contentRoot, scenes: sceneMetasOf(await generations.current()) }),
 		events: () => notifier.subscribe(generations.current().then(greeting)),
 		file: (generation, path) => generations.file(generation, path),
-		media: (sha, range) => serveMedia({ contentRoot: settings.contentRoot, sha, range }),
+		media: (sha, range) => shelf.serve(sha, range),
 		workspaces: () => listWorkspacesForBrowser(settings.contentRoot),
 		workspaceHome: async (name) => ({ name: (await requireWorkspace(gate, name)).name }),
 		workspaceShell: async (name) => {

@@ -1,16 +1,26 @@
-import { open, readFile, realpath, stat } from 'node:fs/promises';
-import { isAbsolute, join, relative, sep } from 'node:path';
+import { open, realpath, type FileHandle } from 'node:fs/promises';
+import { isAbsolute, relative, sep } from 'node:path';
 import { ByteSize, InvalidByteSize, PartialBody, UnsatisfiableRange, WholeBody } from './byte-range.values.ts';
 import { readRange } from './byte-range.wire.ts';
-import { InvalidMediaHash, InvalidMediaType, MediaHash, MediaType } from './media-hash.values.ts';
+import { objectFile, objectHomes } from './homes.server.ts';
+import { FORMAT_HEAD_BYTES, readFormat } from './media-format.wire.ts';
+import { InvalidMediaHash, MediaHash, UnsupportedFormat, type MediaType } from './media-hash.values.ts';
+import type { ReadCheckout } from './ports.ts';
 
-// 내용 뿌리의 매체를 읽는다. 바이트는 <내용 뿌리>/media/objects/<앞 두 자>/<sha256>, 형식은 media/meta/<앞 두 자>/<sha256>.json 의
-// type 이다. 메타와 파일 가운데 하나라도 없거나, 링크를 풀어 내용 뿌리 밖으로 나가거나, 파일이 아니면 없는 매체다.
+// 매체를 읽어 내준다. 바이트는 찾는 폴더들(homes.server.ts 의 objectHomes)에서 차례로 찾고, 형식은 바이트의 머리에서 읽는다
+// (media-format.wire.ts). 메타 파일은 보지 않는다: 메타 파일은 넣은 브랜치에만 있고, 형식은 바이트로 정해지는 값이다.
+// 파일이 없거나, 링크를 풀어 찾는 폴더 밖으로 나가거나, 파일이 아니거나, 받지 않는 형식이면 그 폴더에는 없는 매체다.
 // 이름이 내용의 해시이므로 같은 주소는 언제나 같은 바이트다. 그래서 오래 캐시하게 한다.
 
 const IMMUTABLE = 'public, max-age=31536000, immutable';
 
-/** 찾은 매체. 파일은 링크를 푼 실제 경로다 */
+// 매체 주소를 문서로 바로 열어도(SVG) 스크립트가 돌지 않고 다른 자원을 받지 않는다. SVG 안의 스타일은 그대로 걸린다
+const NO_SCRIPT = "default-src 'none'; style-src 'unsafe-inline'; sandbox";
+
+// 흐름으로 내줄 때 한 번에 읽는 크기
+const CHUNK_BYTES = 64 * 1024;
+
+/** 찾은 매체. file 은 링크를 푼 실제 경로다 */
 type Found = { file: string; type: MediaType; size: ByteSize };
 
 // 없다는 답. 파일이 없거나(ENOENT), 길의 중간이 폴더가 아닌 것(ENOTDIR)이다
@@ -23,89 +33,154 @@ const isInside = (dir: string, file: string): boolean => {
 	return rel !== '' && rel !== '..' && !rel.startsWith(`..${sep}`) && !isAbsolute(rel);
 };
 
-/** 링크를 푼 실제 경로가 root 안의 파일이면 그 경로, 없거나 밖이거나 파일이 아니면 null 이다 */
-const fileInside = async (root: string, path: string): Promise<string | null> => {
+/** 없으면 null 로 바꾼다. 읽지 못한 다른 까닭(권한 등)은 그대로 던진다 */
+const orNull = async <T>(found: Promise<T>): Promise<T | null> => {
 	try {
-		const real = await realpath(path);
-		return isInside(root, real) && (await stat(real)).isFile() ? real : null;
+		return await found;
 	} catch (error) {
 		if (isNotFound(error)) return null;
 		throw error;
 	}
 };
 
-/** 메타 파일의 type. 메타가 JSON 이 아니거나 type 이 형식 이름이 아니면 내용의 결함이라 던진다 */
-const typeOf = async (metaFile: string, hash: MediaHash): Promise<MediaType> => {
-	const meta: unknown = JSON.parse(await readFile(metaFile, 'utf8'));
-	const raw = typeof meta === 'object' && meta !== null && 'type' in meta ? meta.type : undefined;
-	const type = typeof raw === 'string' ? MediaType.parse(raw) : new InvalidMediaType();
-	if (type instanceof InvalidMediaType) throw new Error(`매체 메타의 type 이 형식 이름이 아니다: ${hash.hex}`);
-	return type;
+/** buffer 를 파일의 처음부터 채운다. 파일이 그보다 짧으면 읽은 만큼만 든 조각을 준다 */
+const readHead = async (handle: FileHandle, buffer: Uint8Array<ArrayBuffer>): Promise<Uint8Array<ArrayBuffer>> => {
+	let done = 0;
+	while (done < buffer.length) {
+		const { bytesRead } = await handle.read(buffer, done, buffer.length - done, done);
+		if (bytesRead === 0) break;
+		done += bytesRead;
+	}
+	return buffer.subarray(0, done);
 };
 
-const locate = async (contentRoot: string, sha: string): Promise<Found | null> => {
-	const hash = MediaHash.parse(sha);
-	if (hash instanceof InvalidMediaHash) return null;
-	let root: string;
-	try {
-		root = await realpath(contentRoot);
-	} catch (error) {
-		if (isNotFound(error)) return null;
-		throw error;
-	}
-	const metaFile = await fileInside(root, join(root, 'media', 'meta', hash.head, `${hash.hex}.json`));
-	const file = await fileInside(root, join(root, 'media', 'objects', hash.head, hash.hex));
-	if (metaFile === null || file === null) return null;
-	const size = ByteSize.parse((await stat(file)).size);
+/** 열어 둔 파일의 크기와 형식. 파일이 아니거나 받지 않는 형식이면 null 이다 */
+const describe = async (handle: FileHandle, hash: MediaHash): Promise<{ type: MediaType; size: ByteSize } | null> => {
+	const stats = await handle.stat();
+	if (!stats.isFile()) return null;
+	const size = ByteSize.parse(stats.size);
 	if (size instanceof InvalidByteSize) throw new Error(`매체 파일의 크기를 읽지 못했다: ${hash.hex}`);
-	return { file, type: await typeOf(metaFile, hash), size };
+	const type = readFormat(await readHead(handle, new Uint8Array(Math.min(FORMAT_HEAD_BYTES, size.bytes))));
+	return type instanceof UnsupportedFormat ? null : { type, size };
 };
 
-/** 파일의 한 범위를 읽는다 */
-const readPart = async (file: string, part: PartialBody): Promise<Uint8Array<ArrayBuffer>> => {
-	const handle = await open(file, 'r');
+/** 찾는 폴더 하나(objects)에서 그 해시의 매체를 찾는다 */
+const findIn = async (objects: string, hash: MediaHash): Promise<Found | null> => {
+	const root = await orNull(realpath(objects));
+	if (root === null) return null;
+	const file = await orNull(realpath(objectFile(root, hash)));
+	if (file === null || !isInside(root, file)) return null;
+	const handle = await orNull(open(file, 'r'));
+	if (handle === null) return null;
 	try {
-		const bytes = new Uint8Array(part.length);
-		let done = 0;
-		while (done < part.length) {
-			const { bytesRead } = await handle.read(bytes, done, part.length - done, part.start + done);
-			if (bytesRead === 0) throw new Error('매체 파일이 읽는 사이에 짧아졌다');
-			done += bytesRead;
-		}
-		return bytes;
+		const described = await describe(handle, hash);
+		return described === null ? null : { file, ...described };
 	} finally {
 		await handle.close();
 	}
+};
+
+const locate = async (homes: readonly string[], sha: string): Promise<Found | null> => {
+	const hash = MediaHash.parse(sha);
+	if (hash instanceof InvalidMediaHash) return null;
+	for (const objects of homes) {
+		const found = await findIn(objects, hash);
+		if (found !== null) return found;
+	}
+	return null;
+};
+
+/**
+ * 파일의 한 범위를 흐름으로 낸다. 읽는 쪽이 달라는 만큼만 읽고(받는 쪽이 느리면 기다린다), 파일은 처음 읽을 때 연다.
+ * 다 냈거나, 읽다 실패했거나, 읽는 쪽이 그만두면 파일을 닫는다
+ */
+const streamOf = (file: string, start: number, length: number): ReadableStream<Uint8Array> => {
+	let handle: FileHandle | null = null;
+	let ended = false;
+	let at = start;
+	let left = length;
+	const end = async (): Promise<void> => {
+		ended = true;
+		const opened = handle;
+		handle = null;
+		await opened?.close();
+	};
+	/** 다음 조각. 읽는 쪽이 그만둔 뒤면 null 이다 */
+	const next = async (): Promise<Uint8Array | null> => {
+		if (handle === null) {
+			const opened = await open(file, 'r');
+			// 여는 사이에 읽는 쪽이 그만두었으면 연 것을 닫고 끝낸다
+			if (ended) {
+				await opened.close();
+				return null;
+			}
+			handle = opened;
+		}
+		const chunk = new Uint8Array(Math.min(CHUNK_BYTES, left));
+		const { bytesRead } = await handle.read(chunk, 0, chunk.length, at);
+		if (bytesRead === 0) throw new Error('매체 파일이 읽는 사이에 짧아졌다');
+		at += bytesRead;
+		left -= bytesRead;
+		return chunk.subarray(0, bytesRead);
+	};
+	return new ReadableStream<Uint8Array>(
+		{
+			async pull(controller) {
+				try {
+					const chunk = left > 0 ? await next() : null;
+					if (ended) return;
+					if (chunk !== null) controller.enqueue(chunk);
+					if (left === 0) {
+						await end();
+						controller.close();
+					}
+				} catch (error) {
+					await end().catch(() => undefined);
+					controller.error(error);
+				}
+			},
+			cancel: end
+		},
+		// 읽는 쪽이 달라기 전에는 읽지 않는다. 본문을 읽지 않고 버린 응답은 파일을 열지 않는다
+		{ highWaterMark: 0 }
+	);
 };
 
 const notFound = (): Response =>
 	new Response('찾을 수 없다', { status: 404, headers: { 'content-type': 'text/plain; charset=utf-8' } });
 
 /** 매체의 바이트와 형식. sha 가 64자 소문자 16진수가 아니거나 매체가 없으면 null 이다 */
-export async function readMedia(o: { contentRoot: string; sha: string }): Promise<{ bytes: Uint8Array; type: string } | null> {
-	const found = await locate(o.contentRoot, o.sha);
+const readMedia = async (homes: readonly string[], sha: string): Promise<{ bytes: Uint8Array; type: string } | null> => {
+	const found = await locate(homes, sha);
 	if (found === null) return null;
-	const bytes = await readFile(found.file);
-	return { bytes: new Uint8Array(bytes.buffer, bytes.byteOffset, bytes.byteLength), type: found.type.text };
-}
+	const handle = await open(found.file, 'r');
+	try {
+		const bytes = await handle.readFile();
+		return { bytes: new Uint8Array(bytes.buffer, bytes.byteOffset, bytes.byteLength), type: found.type.text };
+	} finally {
+		await handle.close();
+	}
+};
 
-/** GET /media/<sha256>. range 는 요청의 Range 머리다(없으면 null) */
-export async function serveMedia(o: { contentRoot: string; sha: string; range: string | null }): Promise<Response> {
-	const found = await locate(o.contentRoot, o.sha);
+/** GET /media/<sha256>. range 는 요청의 Range 머리다(없으면 null). 200 과 206 은 바이트를 흐름으로 낸다 */
+const serveMedia = async (homes: readonly string[], sha: string, range: string | null): Promise<Response> => {
+	const found = await locate(homes, sha);
 	if (found === null) return notFound();
 	const headers = {
 		'content-type': found.type.text,
 		'cache-control': IMMUTABLE,
 		'accept-ranges': 'bytes',
-		'x-content-type-options': 'nosniff'
+		'x-content-type-options': 'nosniff',
+		'content-security-policy': NO_SCRIPT
 	};
-	const body = readRange(o.range, found.size);
+	const body = readRange(range, found.size);
 	if (body instanceof WholeBody) {
-		const bytes = await readFile(found.file);
-		return new Response(bytes, { status: 200, headers: { ...headers, 'content-length': String(bytes.byteLength) } });
+		return new Response(streamOf(found.file, 0, found.size.bytes), {
+			status: 200,
+			headers: { ...headers, 'content-length': String(found.size.bytes) }
+		});
 	} else if (body instanceof PartialBody) {
-		const bytes = await readPart(found.file, body);
-		return new Response(bytes, {
+		return new Response(streamOf(found.file, body.start, body.length), {
 			status: 206,
 			headers: {
 				...headers,
@@ -114,9 +189,40 @@ export async function serveMedia(o: { contentRoot: string; sha: string; range: s
 			}
 		});
 	} else if (body instanceof UnsatisfiableRange) {
-		return new Response(null, { status: 416, headers: { ...headers, 'content-range': `bytes */${body.size}` } });
+		// 보낼 바이트가 없다. 크기만 알린다
+		return new Response(null, { status: 416, headers: { 'content-range': `bytes */${body.size}` } });
 	} else {
 		const unknown: never = body;
 		return unknown;
 	}
+};
+
+/** 한 내용 폴더의 매체를 읽는 창구 */
+export type MediaShelf = {
+	/** GET /media/<sha256> 의 응답. range 는 요청의 Range 머리다(없으면 null) */
+	serve(sha: string, range: string | null): Promise<Response>;
+	/** 매체의 바이트와 형식. 없으면 null 이다 */
+	read(sha: string): Promise<{ bytes: Uint8Array; type: string } | null>;
+	/** 그 매체의 바이트가 이 기기에 있는가 */
+	has(sha: string): Promise<boolean>;
+};
+
+/**
+ * 내용 폴더의 매체를 읽는 창구를 연다. 찾는 폴더들은 처음 읽을 때 한 번 정해 그 뒤로 그대로 쓴다(내용 폴더가 git 워크트리인지는
+ * 도는 동안 바뀌지 않는다고 본다). 정하다 실패하면(git 을 띄우지 못했다 등) 그 읽기는 던지고, 다음 읽기가 다시 정한다
+ */
+export function openMediaShelf(o: { contentRoot: string; hubRoot: string }, ports: { readCheckout: ReadCheckout }): MediaShelf {
+	let settled: Promise<string[]> | null = null;
+	const homes = (): Promise<string[]> => {
+		settled ??= objectHomes(o, ports.readCheckout).catch((error: unknown) => {
+			settled = null;
+			throw error;
+		});
+		return settled;
+	};
+	return {
+		serve: async (sha, range) => serveMedia(await homes(), sha, range),
+		read: async (sha) => readMedia(await homes(), sha),
+		has: async (sha) => (await locate(await homes(), sha)) !== null
+	};
 }

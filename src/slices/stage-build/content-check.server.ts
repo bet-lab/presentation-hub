@@ -8,6 +8,9 @@ import { buildGeneration } from './builder.server.ts';
 import {
 	BuildFailed,
 	BuildPassed,
+	MediaFailed,
+	MediaNotRun,
+	MediaPassed,
 	NoSceneSources,
 	NothingToDraw,
 	OutsideContentFolder,
@@ -19,15 +22,26 @@ import {
 	TypesPassed,
 	type BuildStep,
 	type DrawStep,
+	type MediaStep,
 	type TypeStep
 } from './content-check.model.ts';
 import { Detail, FsPath, InvalidPath, SceneName, type JsonValue, type ManifestJson } from './generation.values.ts';
 import type { BuiltGenerationJson } from './generation.wire.ts';
-import type { CheckScenes, ListScenes, SceneCheckInputJson, SceneCheckJson, SceneListJson, ThemeContractJson } from './ports.ts';
+import type {
+	CheckMedia,
+	CheckScenes,
+	ListScenes,
+	MediaCheckJson,
+	SceneCheckInputJson,
+	SceneCheckJson,
+	SceneListJson,
+	ThemeContractJson
+} from './ports.ts';
 
 // 내용 폴더에서 돌리는 검사(.hub/check)와 허브에서 돌리는 pnpm check:scenes. 둘 다 허브의 빌더로 내용 폴더를 빌드하고(금지한 API,
-// import 규칙, 컴파일) 그 세대의 장면을 실제 브라우저에 그려 본다(포트 CheckScenes). .hub/check 는 그 폴더의 tsconfig.json 으로
-// 허브의 svelte-check 도 돌린다. 3단계의 hub check 가 이것을 대신한다.
+// import 규칙, 컴파일) 그 세대의 장면을 실제 브라우저에 그려 보며(포트 CheckScenes), 그 폴더의 덱이 가리키는 매체가 빠졌는지
+// 본다(포트 CheckMedia). .hub/check 는 그 폴더의 tsconfig.json 으로 허브의 svelte-check 도 돌린다. 3단계의 hub check 가 이것을
+// 대신한다.
 // 허브는 이 모듈의 링크를 푼 자리에서 찾고, .hub/check 가 검사할 내용 폴더는 작업 폴더다. 환경 변수로 허브를 찾지 않는다.
 
 const TSCONFIG = 'tsconfig.json';
@@ -104,14 +118,14 @@ async function drawStep(
 	built: BuiltGenerationJson,
 	listed: SceneListJson | null,
 	pickScenes: PickScenes,
-	contentRoot: string,
+	roots: { hubRoot: string; contentRoot: string },
 	checkScenes: CheckScenes
 ): Promise<DrawStep> {
 	try {
 		if (listed === null) throw new Error('그려 볼 장면을 고르지 못했다. 빌드가 읽은 장면 목록이 없다');
 		const picked = await pickScenes(listed);
 		const { scenes } = picked;
-		const result = await checkScenes({ generationDir: built.dir, manifest: manifestToDraw(built.manifest), scenes, contentRoot });
+		const result = await checkScenes({ generationDir: built.dir, manifest: manifestToDraw(built.manifest), scenes, ...roots });
 		const failures = [...result.failures, ...nullPreviews(picked, result.skipped)];
 		if (failures.length > 0) return new ScenesFailed(failures.map(failureLine));
 		if (!result.ok) throw new Error('그려 보는 검사가 찾은 것 없이 실패를 알렸다');
@@ -159,7 +173,7 @@ async function buildAndDraw(
 		if (result.ok) {
 			return [
 				new BuildPassed(Object.keys(result.manifest.scenes).map((id) => SceneName.of(id))),
-				await drawStep(result, listed, pickScenes, contentRoot, checkScenes)
+				await drawStep(result, listed, pickScenes, { hubRoot, contentRoot }, checkScenes)
 			];
 		}
 		return [
@@ -175,8 +189,8 @@ const EXAMPLE_CONTENT = ['examples', 'content'];
 
 /**
  * 빌드가 읽은 장면 목록에서 그려 볼 장면을 고른다. 내용 폴더의 장면은 늘 그린다. 허브가 가진 장면은 허브의 예제
- * 내용(examples/content)을 볼 때만 그린다: 그 장면들의 미리보기는 예제 내용의 매체를 가리키므로, 다른 내용 폴더에서는 매체가 없어
- * 그릴 수 없다. 목록에는 있는데 세대에 없는 장면은 빼지 않고 넘겨, 그려 보는 검사가 그 장면의 실패로 적게 한다
+ * 내용(examples/content)을 볼 때만 그린다: 허브의 장면은 허브의 검사가 보는 것이고, 내용 폴더의 검사는 그 폴더가 고칠 수 있는
+ * 장면만 본다. 목록에는 있는데 세대에 없는 장면은 빼지 않고 넘겨, 그려 보는 검사가 그 장면의 실패로 적게 한다
  */
 const scenesToDraw =
 	(hubRoot: string, contentRoot: string): PickScenes =>
@@ -188,6 +202,42 @@ const scenesToDraw =
 			withPreviewFile: mine.filter((scene) => scene.preview !== null).map((scene) => scene.id)
 		};
 	};
+
+/** 메타 파일의 자리(내용 폴더 기준). media 슬라이스가 쓰는 자리와 같다 */
+const metaAt = (sha256: string): string => `media/meta/${sha256.slice(0, 2)}/${sha256}.json`;
+
+/** 빠진 매체 하나의 줄. 바이트가 없으면 media-missing, 메타 파일만 없으면 media-meta-missing 이다 */
+const missingLine = (m: MediaCheckJson['missing'][number]): Detail => {
+	const where = `덱 ${m.deck}${m.segment === null ? '' : ` 구간 ${m.segment}`}: media:${m.sha256}`;
+	if (m.bytes) {
+		return Detail.of(
+			`[media-meta-missing] ${where} 의 메타 파일이 이 내용 폴더에 없다(${metaAt(m.sha256)}). 원본 파일을 들이기 명령(.hub/media-add)으로 넣고 그 메타 파일을 커밋에 담는다`
+		);
+	}
+	const meta = m.meta ? '' : ` 메타 파일(${metaAt(m.sha256)})도 없다.`;
+	return Detail.of(
+		`[media-missing] ${where} 의 바이트가 이 기기에 없다.${meta} 원본 파일을 들이기 명령(.hub/media-add)으로 다시 넣는다(같은 바이트면 같은 참조다)`
+	);
+};
+
+/**
+ * 내용 폴더의 덱이 가리키는 매체가 빠졌는지 본다. 빌드와 무관하게 돈다. 읽지 못한 덱은 가리키는 매체를 보지 못한 것이라 찾은
+ * 것으로 센다. 검사를 돌리지 못하면 던지지 않고 그 까닭을 결과로 돌려준다
+ */
+async function mediaStep(hubRoot: string, contentRoot: string, checkMedia: CheckMedia): Promise<MediaStep> {
+	try {
+		const result = await checkMedia({ hubRoot, contentRoot });
+		const lines = [
+			...result.unreadable.map((deck) =>
+				Detail.of(`[deck-unreadable] 덱 ${deck}: 덱 파일을 읽지 못해 가리키는 매체를 보지 못했다(JSON 이 아니거나 읽을 수 없다)`)
+			),
+			...result.missing.map(missingLine)
+		];
+		return lines.length > 0 ? new MediaFailed(lines) : new MediaPassed(Detail.of(`덱 ${result.decks}개가 가리키는 매체 ${result.media}개`));
+	} catch (error) {
+		return new MediaNotRun(Detail.of(error instanceof Error ? error.message : String(error)));
+	}
+}
 
 /** 허브에 깔린 svelte-check 의 실행 파일. 그 package.json 의 bin 에서 읽는다 */
 async function svelteCheckBin(hubRoot: string): Promise<string> {
@@ -292,6 +342,25 @@ function reportDraw(step: DrawStep): boolean {
 	return unreachable;
 }
 
+/** 매체 갈래의 결과를 알린다. 통과면 true */
+function reportMedia(step: MediaStep): boolean {
+	if (step instanceof MediaPassed) {
+		say(`매체 검사: 통과(${step.seen.text})`);
+		return true;
+	}
+	if (step instanceof MediaFailed) {
+		for (const line of step.lines) say(line.text);
+		say(`매체 검사: 실패(찾은 것 ${step.lines.length}건)`);
+		return false;
+	}
+	if (step instanceof MediaNotRun) {
+		say(`매체 검사: 실패. 검사를 돌리지 못했다: ${step.what.text}`);
+		return false;
+	}
+	const unreachable: never = step;
+	return unreachable;
+}
+
 /** 타입 갈래의 결과를 알린다. 통과면 true */
 function reportTypes(step: TypeStep): boolean {
 	if (step instanceof TypesPassed) {
@@ -316,7 +385,7 @@ function reportTypes(step: TypeStep): boolean {
 
 /**
  * .hub/check 의 본체. moduleUrl 은 빌드한 content-check.js 의 주소이고 cwd 는 내용 폴더다. 테마 계약은 배선이 scene-kit 에서 읽어 넘긴다.
- * 빌드, 그려 보는 검사(그 내용 폴더의 장면만), 타입 검사를 모두 돌려 결과를 모두 알린다. 빌드가 실패하면 그려 보지 않는다.
+ * 빌드, 그려 보는 검사(그 내용 폴더의 장면만), 매체 검사, 타입 검사를 모두 돌려 결과를 모두 알린다. 빌드가 실패하면 그려 보지 않는다.
  * 종료 코드를 돌려준다(0 통과, 1 실패, 2 내용 폴더 밖).
  */
 export async function contentCheckMain(
@@ -324,7 +393,8 @@ export async function contentCheckMain(
 	cwd: string,
 	listScenes: ListScenes,
 	themeContract: ThemeContractJson,
-	checkScenes: CheckScenes
+	checkScenes: CheckScenes,
+	checkMedia: CheckMedia
 ): Promise<number> {
 	const self = fileURLToPath(moduleUrl);
 	const contentRoot = await contentFolderOf(cwd, self);
@@ -345,8 +415,9 @@ export async function contentCheckMain(
 	);
 	const built = reportBuild(build);
 	const drawn = reportDraw(draw);
+	const stocked = reportMedia(await mediaStep(hubRoot, contentRoot, checkMedia));
 	const typed = reportTypes(await typeStep(hubRoot, contentRoot));
-	const passed = built && drawn && typed;
+	const passed = built && drawn && stocked && typed;
 	say(passed ? '.hub/check: 통과' : '.hub/check: 실패');
 	return passed ? 0 : 1;
 }
@@ -364,6 +435,7 @@ function contentArg(args: readonly string[]): string | null {
 /**
  * pnpm check:scenes 의 본체. 내용 폴더(--content. 없으면 허브의 examples/content)를 허브의 빌더로 빌드하고 그 세대의 장면을 그려
  * 본다. 허브의 예제 내용을 볼 때는 허브가 가진 장면까지, 다른 내용 폴더를 볼 때는 그 폴더의 장면만 그린다(scenesToDraw).
+ * 그 폴더의 덱이 가리키는 매체가 빠졌는지도 본다.
  * 상대 경로는 pnpm 을 부른 폴더(INIT_CWD) 기준이고, 그 값이 없으면 작업 폴더 기준이다. 허브는 이 모듈의 자리에서 찾는다.
  * 종료 코드를 돌려준다(0 통과, 1 실패, 2 쓰는 법).
  */
@@ -374,7 +446,8 @@ export async function checkScenesMain(
 	moduleUrl: string,
 	listScenes: ListScenes,
 	themeContract: ThemeContractJson,
-	checkScenes: CheckScenes
+	checkScenes: CheckScenes,
+	checkMedia: CheckMedia
 ): Promise<number> {
 	// pnpm 이 스크립트 이름 뒤의 -- 를 그대로 넘길 수 있다
 	const dir = contentArg(args.filter((arg) => arg !== '--'));
@@ -400,7 +473,8 @@ export async function checkScenesMain(
 	);
 	const built = reportBuild(build);
 	const drawn = reportDraw(draw);
-	const passed = built && drawn;
+	const stocked = reportMedia(await mediaStep(hubRoot, contentRoot, checkMedia));
+	const passed = built && drawn && stocked;
 	say(passed ? 'check:scenes: 통과' : 'check:scenes: 실패');
 	return passed ? 0 : 1;
 }

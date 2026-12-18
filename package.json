@@ -16,6 +16,7 @@
 		"start": "node build/index.js",
 		"content:link": "node build/content-link.js",
 		"check:scenes": "node build/check-scenes.js",
+		"media:add": "node build/media-add.js",
 		"test:e2e": "playwright test"
 	},
 	"dependencies": {

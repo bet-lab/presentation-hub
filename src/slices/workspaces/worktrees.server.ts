@@ -82,6 +82,36 @@ const topLevel = async (contentRoot: string): Promise<Repo | null> => {
 	return { live: root, common: await realpath(common) };
 };
 
+/** git 워크트리의 맨 위인 폴더. commonDir 는 그 리포의 공용 git 폴더의 실제 경로, branch 는 체크아웃한 브랜치(분리된 HEAD 면 null)다 */
+export type CheckoutJson = { commonDir: string; branch: string | null };
+
+const HEADS = 'refs/heads/';
+
+/**
+ * 체크아웃한 브랜치의 이름. 분리된 HEAD 면 null 이다. 커밋이 아직 없는 브랜치도 이름을 준다. 줄인 이름(--short)을 읽지 않는다:
+ * 같은 이름의 태그가 있으면 git 이 줄인 이름을 heads/<이름> 으로 늘려 적어, 브랜치 이름과 달라진다
+ */
+const currentBranch = async (root: string): Promise<string | null> => {
+	try {
+		const ref = (await git(root, 'symbolic-ref', '--quiet', 'HEAD')).trim();
+		return ref.startsWith(HEADS) ? ref.slice(HEADS.length) : null;
+	} catch (cause) {
+		// --quiet 는 HEAD 가 브랜치를 가리키지 않으면 글 없이 1 로 끝난다. 그 밖의 실패는 읽지 못한 것이다
+		if (cause instanceof Error && 'code' in cause && cause.code === 1) return null;
+		throw cause;
+	}
+};
+
+/**
+ * 폴더가 git 워크트리의 맨 위이면 그 체크아웃(공용 git 폴더와 브랜치), 아니면(하위 폴더, 리포가 아님, 없는 폴더) null 이다.
+ * 기기의 매체 폴더가 공용 git 폴더 아래에 있어, 배선이 매체를 읽고 들이는 쪽(media)에 넘긴다. 읽지 못했으면(git 을 띄우지
+ * 못했다 등) 던진다
+ */
+export async function readCheckout(folder: string): Promise<CheckoutJson | null> {
+	const repo = await topLevel(folder);
+	return repo === null ? null : { commonDir: repo.common, branch: await currentBranch(repo.live) };
+}
+
 /** 파일의 글. 그 파일이 없으면 null 이고, 읽지 못했으면(권한 등) 던진다 */
 const textOrNull = async (path: string): Promise<string | null> => {
 	try {

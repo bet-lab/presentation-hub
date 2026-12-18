@@ -3,7 +3,8 @@ import { join } from 'node:path';
 import type { ReadMedia } from '../../src/slices/bake/index.server.ts';
 
 // 시험용 내용의 매체(scripts/fixtures/make-probe-media.sh 가 만든다). 메타는 media/meta/<앞 두 자>/<sha256>.json,
-// 바이트는 media/objects/<앞 두 자>/<sha256> 에 있다. 기기의 매체 폴더를 읽는 media 슬라이스는 3단계다.
+// 바이트는 media/objects/<앞 두 자>/<sha256> 에 있다. 굽기 시험이 쓰는 읽기라 시험용 내용의 폴더만 본다(media 슬라이스의
+// 창구처럼 기기의 매체 폴더를 찾지 않는다).
 
 /** 4초 H.264 무음 영상. 1초마다 화면 전체가 다른 단색이다 */
 export const PROBE_VIDEO = 'media:b08ddba1ec1df0f77bab55afb5ef9f47d2bfd1153febe84e4687779faaa8cd00';

@@ -88,7 +88,7 @@ TypeScript는 6.x 버전에 고정한다. SvelteKit 3.5는 TypeScript 6 또는 7
 | `hub land` | 실험을 라이브에 반영한다 |
 | `hub drop` | 실험을 버린다 |
 | `hub share` | 실험을 원격에 올린다 |
-| `hub media add <파일>` | 미디어를 넣는다 |
+| `hub media add <파일>` | 미디어를 넣는다. 이 명령이 들어오기 전에는 내용 리포지토리의 작업 워크트리에서 `.hub/media-add <파일>`이 같은 일을 한다. 서버를 거치지 않고 커밋하지 않는다([구조와 불변식](architecture.md#2단계-뒤에-들어온-것)) |
 | `hub request reply` | 요청에 답한다 |
 | `hub sync` | 원격과 지금 동기화한다 |
 | `hub catchup` | 라이브의 `main`을 실험에 병합한다. `--abort`는 따라잡기를 그만둔다 |
