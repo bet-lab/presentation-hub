@@ -594,6 +594,15 @@ test.describe('덱이 여럿인 목록', () => {
 			document.addEventListener('keydown', () => Object.assign(window, { __keys: Number(Reflect.get(window, '__keys')) + 1 }), true);
 		});
 		const keys = (): Promise<unknown> => doc.evaluate(() => Reflect.get(window, '__keys'));
+		/** 플레이어 문서가 스스로 초점을 가져간다(오류 화면이 그렇다). 가져간 바로 그때 그 문서가 초점을 가졌는지 돌려준다 */
+		const takeFocus = (): Promise<boolean> =>
+			doc.evaluate(() => {
+				const screen = document.createElement('main');
+				screen.tabIndex = -1;
+				document.body.append(screen);
+				screen.focus();
+				return document.hasFocus();
+			});
 
 		// 허브 화면에 친 키는 플레이어 문서에 닿지 않는다
 		await page.evaluate(() => {
@@ -602,14 +611,16 @@ test.describe('덱이 여럿인 목록', () => {
 		for (const key of ['ArrowRight', 'ArrowLeft', 'Enter']) await page.keyboard.press(key);
 		expect(await keys()).toBe(0);
 
-		// 플레이어 문서가 스스로 초점을 가져가려 해도(오류 화면이 그렇다) 거르개의 초점과 입력이 그대로다
+		// 허브 화면에 초점을 가진 요소가 없을 때 플레이어 문서가 초점을 가져가면 iframe 에서 초점을 뺀다. 그 뒤에 친 키도 닿지 않는다
+		expect(await takeFocus()).toBe(true);
+		await expect.poll(() => page.evaluate(() => document.activeElement?.tagName)).toBe('BODY');
+		expect(await doc.evaluate(() => document.hasFocus())).toBe(false);
+		for (const key of ['ArrowRight', 'ArrowLeft', 'Enter']) await page.keyboard.press(key);
+		expect(await keys()).toBe(0);
+
+		// 플레이어 문서가 스스로 초점을 가져가려 해도 거르개의 초점과 입력이 그대로다
 		await filter(page).focus();
-		await doc.evaluate(() => {
-			const screen = document.createElement('main');
-			screen.tabIndex = -1;
-			document.body.append(screen);
-			screen.focus();
-		});
+		expect(await takeFocus()).toBe(true);
 		await expect(filter(page)).toBeFocused();
 		await page.keyboard.type('de');
 		await expect(filter(page)).toHaveValue('de');
