@@ -1,4 +1,4 @@
-// 덱 파일 안의 이름들: 덱·테마·장면·구간의 id, part, 이징과 전환의 이름.
+// 덱 파일 안의 이름들: 덱·테마·장면·구간의 id, part, 이징과 전환의 이름. 그리고 화면에 그대로 적히는 글(제목, 출처 줄).
 
 /** 값의 꼴이 맞지 않다. 이 슬라이스의 값 클래스가 함께 쓴다 */
 export class InvalidValue {
@@ -13,6 +13,28 @@ const SCENE_NAME = /^[a-z0-9]+(?:-[a-z0-9]+)*(?:--[a-z0-9]+(?:-[a-z0-9]+)*)?$/;
 
 const named = (raw: unknown, pattern: RegExp): raw is string => typeof raw === 'string' && pattern.test(raw);
 const nonEmpty = (raw: unknown): raw is string => typeof raw === 'string' && raw.length > 0;
+// 공백과 줄바꿈만 있는 글은 화면에 아무것도 그리지 않으므로 빈 글로 친다
+const nonBlank = (raw: unknown): raw is string => typeof raw === 'string' && raw.trim().length > 0;
+
+/** 덱의 제목. 덱 목록과 창 제목에 그대로 적힌다. 비었거나 공백뿐이면 받지 않고, 앞뒤 공백은 적힌 그대로 둔다 */
+export class DeckTitle {
+	declare private readonly nominal: void;
+	private constructor(readonly text: string) {}
+
+	static parse(raw: unknown): DeckTitle | InvalidValue {
+		return nonBlank(raw) ? new DeckTitle(raw) : new InvalidValue();
+	}
+}
+
+/** 구간의 출처 줄. 쪽 틀이 그 구간의 화면 아래에 그대로 적는다. 비었거나 공백뿐이면 받지 않는다(출처가 없으면 열쇠를 지운다) */
+export class SourceLine {
+	declare private readonly nominal: void;
+	private constructor(readonly text: string) {}
+
+	static parse(raw: unknown): SourceLine | InvalidValue {
+		return nonBlank(raw) ? new SourceLine(raw) : new InvalidValue();
+	}
+}
 
 /** 덱 id. 내용 폴더의 decks/<덱 id>/ 폴더 이름과 같다 */
 export class DeckId {

@@ -73,7 +73,8 @@ export function filterList(list: DeckListJson, query: DeckQuery): DeckListJson {
 
 /**
  * 덱 목록 화면이 보이는 덱의 이름. 제목에 공백 아닌 글자가 있으면 제목이고, 없으면 덱 id 다.
- * 덱 검사는 빈 제목을 받아들이므로, 그대로 그리면 링크의 높이가 0 이거나 이름이 없다
+ * 덱 검사는 비었거나 공백뿐인 제목을 거절하지만, 목록은 따로 받아 읽는 값이다. 빈 제목이 실려 와도
+ * 링크의 높이가 0 이 되거나 이름이 없어지지 않게 한다
  */
 export function deckName(deck: { id: string; title: string }): string {
 	return deck.title.trim() === '' ? deck.id : deck.title;

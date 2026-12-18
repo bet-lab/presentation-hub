@@ -106,8 +106,8 @@ describe('재생의 효과: 앞으로 재생', () => {
 			...PLAN,
 			segments: [...PLAN.segments, { ...PLAN.segments[0], id: 's3', scene: 'c', seed: 33, props: { title: '셋' } }],
 			stops: [
-				{ segment: 0, progress: 0, at: 0, dur: 0, ease: 'ease-in-out', autoAfter: null },
-				{ segment: 2, progress: 0, at: 5, dur: 1000, ease: 'ease-in-out', autoAfter: null }
+				{ segment: 0, progress: 0, at: 0, dur: 0, ease: 'ease-in-out', autoAfter: null, pageFrame: null },
+				{ segment: 2, progress: 0, at: 5, dur: 1000, ease: 'ease-in-out', autoAfter: null, pageFrame: null }
 			]
 		};
 		const h = start({
@@ -413,9 +413,9 @@ describe('재생의 효과: 앞으로 재생', () => {
 		const ON_B: TimelineJson = {
 			...PLAN,
 			stops: [
-				{ segment: 0, progress: 0, at: 0, dur: 0, ease: 'ease-in-out', autoAfter: null },
-				{ segment: 1, progress: 0.5, at: 2.25, dur: 0, ease: 'ease-in-out', autoAfter: null },
-				{ segment: 1, progress: 1, at: 3, dur: 500, ease: 'ease-in-out', autoAfter: null }
+				{ segment: 0, progress: 0, at: 0, dur: 0, ease: 'ease-in-out', autoAfter: null, pageFrame: null },
+				{ segment: 1, progress: 0.5, at: 2.25, dur: 0, ease: 'ease-in-out', autoAfter: null, pageFrame: null },
+				{ segment: 1, progress: 1, at: 3, dur: 500, ease: 'ease-in-out', autoAfter: null, pageFrame: null }
 			]
 		};
 		const m = labelledMotions();
@@ -478,9 +478,9 @@ describe('재생의 효과: 앞으로 재생', () => {
 		const ALONG_A: TimelineJson = {
 			...PLAN,
 			stops: [
-				{ segment: 0, progress: 0, at: 0, dur: 0, ease: 'ease-in-out', autoAfter: null },
-				{ segment: 0, progress: 0.5, at: 0.8, dur: 800, ease: 'ease-in-out', autoAfter: null },
-				{ segment: 0, progress: 1, at: 1.6, dur: 800, ease: 'ease-in-out', autoAfter: null }
+				{ segment: 0, progress: 0, at: 0, dur: 0, ease: 'ease-in-out', autoAfter: null, pageFrame: null },
+				{ segment: 0, progress: 0.5, at: 0.8, dur: 800, ease: 'ease-in-out', autoAfter: null, pageFrame: null },
+				{ segment: 0, progress: 1, at: 1.6, dur: 800, ease: 'ease-in-out', autoAfter: null, pageFrame: null }
 			]
 		};
 		const m = labelledMotions();
@@ -518,8 +518,8 @@ describe('재생의 효과: 빠른 입력', () => {
 		...PLAN,
 		stops: [
 			...FLOW.stops.slice(0, 2),
-			{ segment: 1, progress: 0.5, at: 2.25, dur: 1000, ease: 'ease-in-out', autoAfter: null },
-			{ segment: 1, progress: 1, at: 3, dur: 500, ease: 'ease-in-out', autoAfter: null }
+			{ segment: 1, progress: 0.5, at: 2.25, dur: 1000, ease: 'ease-in-out', autoAfter: null, pageFrame: null },
+			{ segment: 1, progress: 1, at: 3, dur: 500, ease: 'ease-in-out', autoAfter: null, pageFrame: null }
 		]
 	};
 

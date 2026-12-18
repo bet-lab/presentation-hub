@@ -6,11 +6,13 @@ import * as v from 'valibot';
 import { checkDeck } from './check.decide.ts';
 import {
 	DeckId,
+	DeckTitle,
 	EaseName,
 	InvalidValue,
 	PartName,
 	SceneId,
 	SegmentId,
+	SourceLine,
 	ThemeId,
 	TransitionName
 } from './deck-id.values.ts';
@@ -202,9 +204,14 @@ const SegmentShape = v.strictObject(
 		beats: v.array(BeatShape, 'beats 는 멈춤점의 배열이다. 멈춤점이 없으면 [] 로 둔다'),
 		enter: v.optional(TransitionShape),
 		part: v.optional(Named(PartName.parse, 'part 는 비지 않은 글이다')),
-		notes: v.optional(Text('발표자 노트(notes)는 글이다'))
+		notes: v.optional(Text('발표자 노트(notes)는 글이다')),
+		source: v.optional(Named(SourceLine.parse, '출처 줄(source)은 비지 않은 글이다. 출처가 없으면 열쇠를 지운다')),
+		// 구간은 쪽 틀을 끄기만 한다. 덱이 켜지 않은 쪽 틀을 구간 하나가 켜는 길은 없다
+		pageFrame: v.optional(
+			v.literal(false, '구간의 pageFrame 에는 false 만 적는다(이 구간에서 쪽 틀을 끈다). 쪽 틀을 켜는 것은 덱의 pageFrame 이다')
+		)
 	},
-	'구간은 객체다. 열쇠는 id·scene·sceneVersion·seed·props·range·beats·enter·part·notes 다'
+	'구간은 객체다. 열쇠는 id·scene·sceneVersion·seed·props·range·beats·enter·part·notes·source·pageFrame 이다'
 );
 
 const DECK_ID = '덱 id 는 소문자·숫자 덩어리를 하이픈으로 잇는다';
@@ -215,16 +222,17 @@ const DeckShape = v.strictObject(
 	{
 		v: v.literal(1, `판(v)은 ${CURRENT} 이다`),
 		id: Named(DeckId.parse, DECK_ID),
-		title: Text('제목(title)은 글이다'),
+		title: Named(DeckTitle.parse, '제목(title)은 비지 않은 글이다. 공백만 적지 않는다'),
 		canvas: v.strictObject(
 			{ w: v.literal(1280, '캔버스 폭(w)은 1280 이다'), h: v.picklist([720, 800], '캔버스 높이(h)는 720 이나 800 이다') },
 			'canvas 는 { "w": 1280, "h": 720 또는 800 } 이다'
 		),
 		theme: Named(ThemeId.parse, '테마 id 는 소문자·숫자 덩어리를 하이픈으로 잇는다(변형은 <원본>--<변형>)'),
 		derivedFrom: v.optional(Named(DeckId.parse, `derivedFrom 은 원본 덱의 id 다. ${DECK_ID}`)),
+		pageFrame: v.optional(v.boolean('쪽 틀(pageFrame)은 true 나 false 다. true 면 구간마다 쪽 번호와 출처 줄을 그린다')),
 		segments: v.array(SegmentShape, 'segments 는 구간의 배열이다. 구간이 없으면 [] 로 둔다')
 	},
-	'덱은 객체다. 열쇠는 v·id·title·canvas·theme·derivedFrom·segments 다'
+	'덱은 객체다. 열쇠는 v·id·title·canvas·theme·derivedFrom·pageFrame·segments 다'
 );
 
 /** 지금 판의 덱 파일을 읽은 값. 꼴은 format.wire.ts 의 DeckJson 과 같다 */

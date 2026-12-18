@@ -1,6 +1,6 @@
 // 펴기의 입력(지금 판의 덱, 장면 메타)과 결과(구간의 계획, 정지 자리). 파일의 kind 와 선택 열쇠의 유무는 경우별 클래스로 나눈다.
 // 덱의 제목·노트처럼 펴기에 쓰지 않는 글은 싣지 않는다.
-import type { Millis, Position, Progress, ProgressRange } from './progress.values.ts';
+import type { Millis, PageNumber, Position, Progress, ProgressRange } from './progress.values.ts';
 import type {
 	Canvas,
 	EaseName,
@@ -10,6 +10,7 @@ import type {
 	SceneVersion,
 	Seed,
 	SegmentId,
+	SourceLine,
 	ThemeId,
 	TransitionName,
 	TransitionParams
@@ -78,6 +79,19 @@ export class OtherEnter {
 
 export type Enter = CutEnter | ContinueEnter | OtherEnter;
 
+/** 덱의 쪽 틀을 따르는 구간. 덱이 쪽 틀을 켰으면 쪽 번호와 이 출처 줄을 그린다. 출처 줄을 적지 않았으면 Unset 이다 */
+export class FollowsDeckFrame {
+	declare private readonly nominal: void;
+	constructor(readonly source: SourceLine | Unset) {}
+}
+
+/** 쪽 틀을 끈 구간(pageFrame: false). 덱이 쪽 틀을 켰어도 그리지 않는다. 적어 둔 출처 줄은 쓰지 않으므로 싣지 않는다 */
+export class HidesFrame {
+	declare private readonly nominal: void;
+}
+
+export type SegmentFrame = FollowsDeckFrame | HidesFrame;
+
 /** 구간이 part 와 상관없이 갖는 것 */
 export class SegmentBody {
 	declare private readonly nominal: void;
@@ -89,7 +103,8 @@ export class SegmentBody {
 		readonly props: Props,
 		readonly range: ProgressRange,
 		readonly beats: readonly Beat[],
-		readonly enter: Enter
+		readonly enter: Enter,
+		readonly frame: SegmentFrame
 	) {}
 }
 
@@ -110,11 +125,24 @@ export class PartSegment {
 
 export type Segment = StandaloneSegment | PartSegment;
 
+/** 쪽 틀을 켠 덱(pageFrame: true). 구간마다 쪽 번호와 출처 줄을 그린다 */
+export class FrameOn {
+	declare private readonly nominal: void;
+}
+
+/** 쪽 틀을 켜지 않은 덱(pageFrame 을 적지 않았거나 false). 어느 구간에도 쪽 틀을 그리지 않는다 */
+export class FrameOff {
+	declare private readonly nominal: void;
+}
+
+export type DeckFrame = FrameOn | FrameOff;
+
 export class Deck {
 	declare private readonly nominal: void;
 	constructor(
 		readonly canvas: Canvas,
 		readonly theme: ThemeId,
+		readonly frame: DeckFrame,
 		readonly segments: readonly Segment[]
 	) {}
 }
@@ -166,9 +194,24 @@ export class Move {
 	) {}
 }
 
+/** 정지 자리에 그릴 쪽 틀. page 는 그 구간의 쪽 번호이고, 출처 줄을 적지 않은 구간은 source 가 Unset 이다 */
+export class PageFrame {
+	declare private readonly nominal: void;
+	constructor(
+		readonly page: PageNumber,
+		readonly source: SourceLine | Unset
+	) {}
+}
+
+/** 쪽 틀을 그리지 않는 정지 자리. 덱이 쪽 틀을 켜지 않았거나 그 구간이 껐다 */
+export class NoPageFrame {
+	declare private readonly nominal: void;
+}
+
 /**
  * 정지 자리 하나. at 은 기준 시각(같은 part 를 이어 붙인 이동 시간의 합)이고, move 는 앞 자리에서 여기로 오는 움직임이다.
  * 구간의 첫 자리는 전환으로 들어오므로 move 가 그 구간 enter 의 것이다. wait 는 자동 넘김까지의 시간이고, 누를 때만 넘어가면 Unset 이다.
+ * pageFrame 은 그 구간의 쪽 틀이라 한 구간의 정지 자리는 모두 같은 값을 갖는다.
  */
 export class Stop {
 	declare private readonly nominal: void;
@@ -177,7 +220,8 @@ export class Stop {
 		readonly progress: Progress,
 		readonly at: Millis,
 		readonly move: Move,
-		readonly wait: Millis | Unset
+		readonly wait: Millis | Unset,
+		readonly pageFrame: PageFrame | NoPageFrame
 	) {}
 }
 

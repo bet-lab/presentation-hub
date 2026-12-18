@@ -1,0 +1,77 @@
+{
+  "v": 1,
+  "id": "pages",
+  "title": "세포 자동자를 알린 세 편의 글",
+  "canvas": { "w": 1280, "h": 720 },
+  "theme": "default",
+  "pageFrame": true,
+  "segments": [
+    {
+      "id": "cover",
+      "scene": "title",
+      "sceneVersion": 1,
+      "seed": 1,
+      "props": { "title": "세포 자동자를 알린 세 편의 글" },
+      "beats": [],
+      "notes": "1970년의 칼럼, 1983년과 2004년의 논문을 차례로 짚는다고 말한다.",
+      "pageFrame": false
+    },
+    {
+      "id": "life",
+      "scene": "pan-board",
+      "sceneVersion": 1,
+      "seed": 2,
+      "props": {
+        "title": "생명 게임의 규칙은 두 줄이다",
+        "steps": [
+          "살아 있는 칸은 이웃이 둘이나 셋이면 살아남는다",
+          "죽은 칸은 이웃이 꼭 셋이면 살아난다"
+        ],
+        "clip": "media:bac39c3ff3e1ab9c6f2502e18d691c2cc9ab8eecb92289d23458a8eae15ef449",
+        "caption": "칸의 30%를 무작위로 채워 시작한 생명 게임"
+      },
+      "beats": [{ "at": 0.5 }, { "at": 1 }],
+      "notes": "가드너의 칼럼이 콘웨이의 놀이를 처음 알렸다. 규칙 두 줄을 읽고 영상으로 넘어간다.",
+      "source": "M. Gardner, Mathematical Games, Scientific American 223(4), 120–123 (1970)"
+    },
+    {
+      "id": "rule-30",
+      "scene": "two-column",
+      "sceneVersion": 1,
+      "seed": 3,
+      "props": {
+        "title": "한 줄 규칙 256개에 번호가 붙다",
+        "points": [
+          "무늬는 여덟 가지뿐이지만, 규칙은 256개나 된다",
+          "번호 30을 이진수로 쓴 00011110이 곧 규칙표다",
+          "한 칸에서 시작해도, 오른쪽은 무질서해 보인다"
+        ],
+        "image": "media:9a04f0d0027a98b9717c5a27a61fdf16320f3ee550c3dbeb093bc268de8a73dc",
+        "caption": "규칙 30을 한 칸에서 시작해 아래로 펼친 모습"
+      },
+      "beats": [],
+      "enter": { "kind": "crossfade", "dur": 400 },
+      "notes": "울프럼의 번호 붙이기를 설명한다. 그림의 위 끝이 시작한 한 칸이다.",
+      "source": "S. Wolfram, Statistical mechanics of cellular automata, Rev. Mod. Phys. 55, 601 (1983)"
+    },
+    {
+      "id": "rule-110",
+      "scene": "title",
+      "sceneVersion": 1,
+      "seed": 4,
+      "props": { "title": "규칙 110은 범용 계산기다" },
+      "beats": [],
+      "notes": "쿡의 증명이다. 이웃 세 칸만 보는 규칙으로도 계산할 수 있는 것은 모두 계산한다.",
+      "source": "M. Cook, Universality in elementary cellular automata, Complex Systems 15(1), 1–40 (2004)"
+    },
+    {
+      "id": "closing",
+      "scene": "title",
+      "sceneVersion": 1,
+      "seed": 5,
+      "props": { "title": "규칙은 짧고, 따라가 본 결과는 길다" },
+      "beats": [],
+      "notes": "세 편 모두 규칙보다 결과를 따라가는 데 지면을 썼다는 말로 맺는다."
+    }
+  ]
+}

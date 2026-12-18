@@ -104,8 +104,10 @@ test('/decks/ 와 /scenes/ 의 기준 이미지가 1440 밝게·어둡게, 1100,
 					await open(page, `/${screen}`);
 					await expect(page.locator('html')).toHaveClass(shot.colorScheme === 'dark' ? /\bdark\b/ : /^(?!.*\bdark\b)/);
 					if (screen === 'decks') {
-						// 예제 내용의 덱은 demo 하나다. 그 카드가 그렸고, 보이는 카드 가운데 그리는 중인 것이 없다
-						await expect(page.locator('[data-deck-picture="demo"] [data-picture]')).toHaveAttribute('data-picture', 'drawn', { timeout: 45_000 });
+						// 예제 내용의 덱은 demo 와 pages 둘이다. 두 카드가 그렸고, 보이는 카드 가운데 그리는 중인 것이 없다
+						for (const deck of ['demo', 'pages']) {
+							await expect(page.locator(`[data-deck-picture="${deck}"] [data-picture]`)).toHaveAttribute('data-picture', 'drawn', { timeout: 45_000 });
+						}
 						await expect.poll(() => visiblePictures(page)).not.toContain('drawing');
 					} else {
 						// 고른 장면(목록의 첫 장면)을 플레이어가 그렸다
@@ -184,7 +186,7 @@ test('키보드만으로 사이드바 → 페이지 → 동작 → 대화창 열
 		await tabTo(page, filter);
 		await page.keyboard.type('무늬');
 		await expect(page).toHaveURL(/\/decks\?q=/);
-		await expect(page.getByTestId('deck-count')).toHaveText('1개 가운데 1개');
+		await expect(page.getByTestId('deck-count')).toHaveText('2개 가운데 1개');
 
 		const form = (name: string): Locator => page.getByRole('group', { name: '목록의 꼴' }).getByRole('radio', { name });
 		await page.keyboard.press(tabKey(page));

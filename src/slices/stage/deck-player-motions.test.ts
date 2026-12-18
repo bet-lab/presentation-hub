@@ -13,9 +13,9 @@ const B = abs(`${GEN}/scenes/b.js`);
 const ALONG_A: TimelineJson = {
 	...PLAN,
 	stops: [
-		{ segment: 0, progress: 0, at: 0, dur: 0, ease: 'ease-in-out', autoAfter: null },
-		{ segment: 0, progress: 0.5, at: 0.8, dur: 800, ease: 'ease-in-out', autoAfter: null },
-		{ segment: 0, progress: 1, at: 1.6, dur: 800, ease: 'ease-in-out', autoAfter: null }
+		{ segment: 0, progress: 0, at: 0, dur: 0, ease: 'ease-in-out', autoAfter: null, pageFrame: null },
+		{ segment: 0, progress: 0.5, at: 0.8, dur: 800, ease: 'ease-in-out', autoAfter: null, pageFrame: null },
+		{ segment: 0, progress: 1, at: 1.6, dur: 800, ease: 'ease-in-out', autoAfter: null, pageFrame: null }
 	]
 };
 

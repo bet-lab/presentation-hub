@@ -4,7 +4,7 @@
 import { DeckIssue } from './boot.model.ts';
 import { IssuePath, IssueRule } from './boot.values.ts';
 import { InvalidCanvas, LogicalCanvas } from './canvas.values.ts';
-import { Detail, EaseName, SegmentIndex, ThemeName } from './deck.values.ts';
+import { Detail, EaseName, PageNumber, SegmentIndex, SourceText, ThemeName } from './deck.values.ts';
 import { InvalidValue, Progress, SceneName, SceneProps, SceneTime, Seed } from './scene-input.values.ts';
 import { DeckFileProblem, DeckPlan, PlanRejected, StopPlan } from './deck.model.ts';
 import {
@@ -13,8 +13,11 @@ import {
 	CutEnter,
 	Entrance,
 	FadeEnter,
+	NoPageFrame,
 	NoSource,
+	NoSourceLine,
 	OtherEnter,
+	PageFrame,
 	SegmentPlan,
 	type Enter
 } from './segment.model.ts';
@@ -147,8 +150,23 @@ export type ExpandedDeckJson = {
 		readonly enter: { readonly kind: string; readonly ease: string };
 		readonly continueFrom: number | null;
 	}[];
-	readonly stops: readonly { readonly segment: number; readonly progress: number; readonly at: number }[];
+	readonly stops: readonly {
+		readonly segment: number;
+		readonly progress: number;
+		readonly at: number;
+		/** 그 구간의 쪽 틀: 쪽 번호(1부터)와 출처 줄(없으면 null). 쪽 틀을 그리지 않는 자리는 null 이다 */
+		readonly pageFrame: { readonly page: number; readonly source: string | null } | null;
+	}[];
 };
+
+/** 정지 자리의 쪽 틀을 읽는다. null 은 쪽 틀을 그리지 않는다는 뜻이다. 쪽 번호가 1 이상의 정수가 아니거나 출처 줄이 빈 글이면 값이 아니다 */
+function readPageFrame(raw: unknown): PageFrame | NoPageFrame | InvalidValue {
+	if (raw === null) return new NoPageFrame();
+	if (typeof raw !== 'object' || !('page' in raw) || !('source' in raw)) return new InvalidValue();
+	const page = PageNumber.parse(raw.page);
+	const source = raw.source === null ? new NoSourceLine() : SourceText.parse(raw.source);
+	return page instanceof InvalidValue || source instanceof InvalidValue ? new InvalidValue() : new PageFrame(page, source);
+}
 
 /**
  * 전환의 종류를 읽는다. 무대가 제 모양으로 그리는 것은 자르기, 페이드, 교차, 이어 가기다. 그 밖의 이름(morph, push, zoom 과 모르는
@@ -224,8 +242,9 @@ export function readPlan(result: ExpandedDeckJson | ExpandRejectedJson): DeckPla
 		}
 		const progress = read(`stops.${i}.progress`, Progress.parse(stop.progress));
 		const time = read(`stops.${i}.at`, SceneTime.parse(stop.at));
-		if (segment !== null && progress !== null && time !== null) {
-			stops.push(new StopPlan(segment.index, progress, time));
+		const pageFrame = read(`stops.${i}.pageFrame`, readPageFrame(stop.pageFrame));
+		if (segment !== null && progress !== null && time !== null && pageFrame !== null) {
+			stops.push(new StopPlan(segment.index, progress, time, pageFrame));
 		}
 	});
 	const planned = segments.filter((segment) => segment !== null);

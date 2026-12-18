@@ -1,0 +1,67 @@
+{
+  "v": 1,
+  "id": "page-frame",
+  "title": "쪽 틀",
+  "canvas": {
+    "w": 1280,
+    "h": 720
+  },
+  "theme": "default",
+  "pageFrame": true,
+  "segments": [
+    {
+      "id": "cover",
+      "scene": "quote-card",
+      "sceneVersion": 1,
+      "seed": 11,
+      "props": {
+        "quote": "물은 낮은 곳으로 흐른다",
+        "accent": "--color-accent",
+        "align": "center"
+      },
+      "beats": [],
+      "pageFrame": false
+    },
+    {
+      "id": "rainfall",
+      "scene": "bar-chart",
+      "sceneVersion": 3,
+      "seed": 3,
+      "props": {
+        "title": "월별 강수량",
+        "values": [
+          12,
+          30,
+          18
+        ],
+        "scale": 1,
+        "backdrop": "media:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
+      },
+      "beats": [
+        {
+          "at": 0.5
+        },
+        {
+          "at": 1
+        }
+      ],
+      "source": "기상청 기후통계, 2024"
+    },
+    {
+      "id": "closing",
+      "scene": "quote-card",
+      "sceneVersion": 1,
+      "seed": 11,
+      "props": {
+        "quote": "물은 낮은 곳으로 흐른다",
+        "accent": "--color-accent",
+        "align": "center"
+      },
+      "beats": [],
+      "enter": {
+        "kind": "crossfade",
+        "dur": 300
+      }
+    }
+  ]
+}
