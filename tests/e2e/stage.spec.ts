@@ -236,8 +236,12 @@ test.describe('무대', () => {
 		browserName
 	}) => {
 		const messages: string[] = [];
+		// Chrome 은 GPU 드라이버가 적은 성능 알림도 컨텍스트를 가진 문서의 콘솔로 넘긴다(`[.WebGL-…]GL Driver Message …`). 리눅스
+		// 러너의 「GPU stall due to ReadPixels」 는 브라우저마다 한 번만 적혀, 평소에는 앞선 시험에서 지나간다. 앞선 시험이 실패해
+		// 새 브라우저로 이어 돌면 이 시험에 닿는다. 컨텍스트 한도의 경고가 아니므로 세지 않는다
 		const listen = (message: ConsoleMessage): void => {
-			if (/webgl/i.test(message.text())) messages.push(`[${message.type()}] ${message.text()}`);
+			const text = message.text();
+			if (/webgl/i.test(text) && !text.includes('GL Driver Message')) messages.push(`[${message.type()}] ${text}`);
 		};
 		page.on('console', listen);
 		const frame = await openAt(page, hub, 'probe', 0);

@@ -823,7 +823,8 @@ test.describe('테마 정적 검사에 걸린 테마', () => {
 
 	test('걸린 테마가 있는 세대에서 머리줄에 테마 오류가 보이고, 대화창이 테마·규칙·글을 보인다', async ({ page }) => {
 		await openScenes(page, site);
-		await expect(playerElement(page)).toHaveAttribute('data-mounted', 'pan-board');
+		// 장면 화면은 목록의 첫 장면을 그린다
+		await expect(playerElement(page)).toHaveAttribute('data-mounted', 'big-number');
 		const button = themeErrorsButton(page);
 		await expect(button).toHaveText('테마 오류 2건');
 
