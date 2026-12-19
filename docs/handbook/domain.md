@@ -99,7 +99,7 @@
 
 `board-rules`와 `board-life`는 같은 `part`와 같은 `seed`를 가진다. 모핑의 모양은 아직 없으므로 지금 `local-rule`은 교차로 들어온다(「[전환](#전환)」).
 
-예제 내용에는 페이지 프레임을 켠 덱이 하나 더 있다. `examples/content/decks/pages/deck.json`(「세포 자동자를 알린 세 편의 글」, 1280×720, `default` 테마, `pageFrame: true`)이고, 구간은 아홉, 정지 자리는 열하나다. 뼈대의 완료 기준은 여전히 `demo`의 9개 정지 자리이고, 이 덱은 페이지 프레임과 기본 장면 여덟을 한 덱에서 보는 관문을 맡는다.
+예제 내용에는 페이지 프레임을 켠 덱이 하나 더 있다. `examples/content/decks/pages/deck.json`(「세포 자동자를 알린 세 편의 글」, 1280×720, `default` 테마, `pageFrame: true`)이고, 구간은 아홉, 정지 자리는 열하나다. 뼈대의 완료 기준은 여전히 `demo`의 9개 정지 자리이고, 이 덱은 페이지 프레임과, 기본 장면 가운데 자리 표시 장면 `placeholder` 를 뺀 일곱을 한 덱에서 보는 관문을 맡는다. `placeholder` 는 기본 장면 시험(`tests/e2e/default-scenes.spec.ts`)이 두 캔버스에서 본다.
 
 | 구간 | 장면 | 멈춤점 | 진입 | 페이지 프레임 |
 | --- | --- | --- | --- | --- |

@@ -35,9 +35,39 @@ describe('axisFor', () => {
 		expect(axis.max).toBeGreaterThan(50);
 	});
 
-	it('값이 없거나 모두 0 이면 0~1 을 고른다', () => {
+	it('값이 없거나 모두 0 이면 막대와 선 모두 0~1 을 고른다', () => {
 		expect(axisFor([], { zero: true })).toEqual({ min: 0, max: 1, step: 0.2, ticks: [0, 0.2, 0.4, 0.6, 0.8, 1] });
 		expect(axisFor([0, 0], { zero: true })).toEqual(axisFor([], { zero: true }));
+		expect(axisFor([], { zero: false })).toEqual(axisFor([], { zero: true }));
+		expect(axisFor([0, 0], { zero: false })).toEqual(axisFor([], { zero: true }));
+	});
+
+	it('아주 작은 값도 서로 다른 눈금으로 끊는다', () => {
+		expect(axisFor([1e-9, 2e-9], { zero: false })).toEqual({
+			min: 1e-9,
+			max: 2e-9,
+			step: 2e-10,
+			ticks: [1e-9, 1.2e-9, 1.4e-9, 1.6e-9, 1.8e-9, 2e-9]
+		});
+		const tiny = axisFor([1e-100, 2e-100], { zero: false });
+		expect(new Set(tiny.ticks).size).toBe(tiny.ticks.length);
+		expect(tiny.ticks.length).toBeGreaterThanOrEqual(2);
+	});
+
+	it('가장 큰 유한한 수 가까이의 값도 유한한 눈금과 자리로 그린다', () => {
+		for (const values of [[-1e308, 1e308], [1.7e308], [-1.7e308], [1e-320, 3e-320]]) {
+			for (const zero of [true, false]) {
+				const axis = axisFor(values, { zero });
+				const where = JSON.stringify({ values, zero, axis });
+				expect(axis.ticks.length, where).toBeGreaterThanOrEqual(2);
+				expect(new Set(axis.ticks).size, where).toBe(axis.ticks.length);
+				for (const v of [...axis.ticks, ...values]) {
+					expect(Number.isFinite(v), where).toBe(true);
+					expect(fromTop(v, axis), where).toBeGreaterThanOrEqual(-1e-9);
+					expect(fromTop(v, axis), where).toBeLessThanOrEqual(1 + 1e-9);
+				}
+			}
+		}
 	});
 
 	it('유한하지 않은 값은 보지 않는다', () => {
@@ -115,5 +145,13 @@ describe('tickText', () => {
 		expect(tickText(0.4, 0.2)).toBe('0.4');
 		expect(tickText(1, 0.25)).toBe('1.00');
 		expect(tickText(0.05, 0.05)).toBe('0.05');
+	});
+
+	it('소수 자리가 여섯을 넘는 간격과 10 의 21 제곱 이상의 값은 지수 꼴로 적는다', () => {
+		expect(tickText(1.2e-9, 2e-10)).toBe('1.2e-9');
+		expect(tickText(0, 2e-10)).toBe('0');
+		expect(tickText(-5e-101, 2e-101)).toBe('-5e-101');
+		expect(tickText(1.5e21, 5e20)).toBe('1.5e21');
+		expect(tickText(0.000002, 0.000001)).toBe('0.000002');
 	});
 });

@@ -47,11 +47,11 @@
 			</ul>
 		{/if}
 		<div class="figure">
-			{#each axis.ticks as value (value)}
+			{#each axis.ticks as value, i (i)}
 				<span class="tick" style:top="{y(value)}%">{tickText(value, axis.step)}</span>
 			{/each}
 			<svg class="plot" aria-hidden="true">
-				{#each axis.ticks as value (value)}
+				{#each axis.ticks as value, i (i)}
 					<line class="grid" x1="0" x2="100%" y1="{y(value)}%" y2="{y(value)}%" />
 				{/each}
 				{#if form === 'bar'}
@@ -242,7 +242,9 @@
 		font-size: var(--chart-label-font-size);
 		line-height: var(--leading-snug);
 		text-align: center;
+		/* 어절 사이에서 줄을 바꾸고, 범주 칸보다 긴 어절만 칸 안에서 끊어 이웃 범주 글과 겹치지 않게 한다 */
 		word-break: keep-all;
+		overflow-wrap: anywhere;
 		color: var(--chart-label-color);
 		transform: translateX(-50%);
 	}

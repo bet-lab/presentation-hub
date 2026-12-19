@@ -6,7 +6,7 @@ import { startHub, type Hub } from '../helpers/hub.ts';
 import { boardClipsOf, overflowsOf } from '../helpers/overflow.ts';
 
 // 허브의 기본 장면 여덟과 예제 덱. 장면을 두 캔버스에서 그리는 시험은 예제 내용의 사본에 덱 둘을 써 넣고 그 사본으로 허브를
-// 띄운다. 덱마다 여덟 장면을 한 구간씩 두고 멈춤점 0.5·1 을 주므로 정지 자리는 스물넷이다. 같은 사본에 매체를 읽지 못하는 덱 둘과,
+// 띄운다. 덱마다 여덟 장면을 한 구간씩 두고 멈춤점 0.5·1 을 주므로 정지 자리는 스물넷이다. 같은 사본에 매체를 읽지 못하는 덱 셋과,
 // 차트 값만 바꾼 테마로 차트를 그리는 덱 하나도 둔다.
 // 예제 덱의 시험은 공유 서버(예제 내용)의 demo 덱을 연다. 도착 신호는 허브 문서의 embed-stop 에 적힌 플레이어의 답(stop)이다.
 
@@ -45,6 +45,7 @@ const MISSING_MEDIA = `media:${'0'.repeat(64)}`;
 /** 읽지 못하는 매체를 둔 덱의 정의: 덱 이름, 장면, 매체를 받는 칸 */
 const UNREAD = [
 	{ id: 'unread-image', scene: 'two-column', field: 'image' },
+	{ id: 'unread-full-image', scene: 'full-image', field: 'image' },
 	{ id: 'unread-clip', scene: 'pan-board', field: 'clip' }
 ] as const;
 
@@ -251,15 +252,25 @@ test.describe('기본 장면', () => {
 			const failure = await settled(page);
 			expect(failure, `${scene} 캡처`).toEqual({ name: 'ready-failed', message: expect.stringContaining('매체를 읽지 못했다') });
 
-			// 발표 문서는 매체 대신 자리 표시를 그리고 준비를 마친다
+			// 발표 문서는 매체 대신 자리 표시를 그린 뒤에 준비를 마친다. 준비가 끝난 그 순간의 화면을 잰다
 			await openDocument(page, `${hub.url}/decks/${id}/present`);
-			expect(await settled(page), `${scene} 발표`).toBeNull();
-			const shown = page.locator('.ph-stage:not([inert])');
-			await expect(shown.locator('[data-media-unread]'), `${scene} 발표`).toHaveCount(1);
-			await expect(shown.locator('img, video'), `${scene} 발표`).toHaveCount(0);
-			const box = await shown.locator('[data-media-unread]').boundingBox();
-			expect(box?.width ?? 0, `${scene} 자리 표시의 너비`).toBeGreaterThan(0);
-			expect(box?.height ?? 0, `${scene} 자리 표시의 높이`).toBeGreaterThan(0);
+			const atReady = await page.evaluate(() =>
+				window.__deck.ready().then(
+					() => {
+						const shown = [...document.querySelectorAll('.ph-stage')].find((s) => !s.hasAttribute('inert'));
+						const unread = shown?.querySelectorAll('[data-media-unread]') ?? [];
+						const box = unread[0]?.getBoundingClientRect();
+						return {
+							failure: null,
+							unread: unread.length,
+							media: shown?.querySelectorAll('img, video').length ?? 0,
+							drawn: box !== undefined && box.width > 0 && box.height > 0
+						};
+					},
+					(error: unknown) => ({ failure: String(error), unread: 0, media: 0, drawn: false })
+				)
+			);
+			expect(atReady, `${scene} 발표`).toEqual({ failure: null, unread: 1, media: 0, drawn: true });
 		}
 	});
 
