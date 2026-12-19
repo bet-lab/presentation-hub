@@ -832,6 +832,15 @@ export function readOpenedDeck(raw: unknown): OpenedDeckJson | null {
 	return result.success ? result.output : null;
 }
 
+const Pixels = v.pipe(v.number(), v.integer(), v.minValue(1));
+const DeckCanvasShape = v.object({ canvas: v.object({ w: Pixels, h: Pixels }) });
+
+/** 연 덱의 논리 캔버스(px). 덱 파일의 canvas 다. 연 덱이 그 열쇠를 갖지 않거나 꼴이 맞지 않으면 null */
+export function deckCanvas(deck: { [key: string]: unknown }): { w: number; h: number } | null {
+	const result = v.safeParse(DeckCanvasShape, deck);
+	return result.success ? result.output.canvas : null;
+}
+
 /** 덱 파일이 없거나 덱 id 꼴이 아니라서 열지 못했다(그 주소에 덱이 없다) */
 const NOT_FOUND_RULES = new Set(['invalid-deck-id', 'deck-not-found']);
 

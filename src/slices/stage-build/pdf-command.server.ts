@@ -1,0 +1,220 @@
+import { randomBytes } from 'node:crypto';
+import { mkdir, mkdtemp, realpath, rename, rm, stat, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { dirname, join, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { hubRootFrom, resolveCacheDir } from '../../platform/settings.server.ts';
+import { buildGeneration } from './builder.server.ts';
+import { deckCanvas, sceneMetasOf, type DerivedMediaJson, type OpenedDeckJson, type SceneMetaListJson } from './generation.wire.ts';
+import type { ListScenes, ThemeContractJson } from './ports.ts';
+import { playerDocument } from './serve.server.ts';
+
+// 덱의 정지 자리마다 한 쪽인 PDF 를 만드는 명령. 허브에서는 pnpm pdf, 내용 폴더에서는 링크 .hub/pdf 로 부른다. 허브 서버 없이 돈다:
+// 허브의 빌더로 내용 폴더를 이번 명령만의 임시 캐시에 빌드하고, 덱을 그 세대의 장면 메타로 열어, 발표 화면과 같은 부트 값(파생본 표
+// 포함)을 캡처 모드의 플레이어 문서에 넣어 찍는다(포트 CapturePdf). 찍지 못하면 파일을 남기지 않는다.
+// 허브는 이 모듈의 링크를 푼 자리에서 찾는다. 환경 변수로 허브를 찾지 않는다.
+
+const USAGE = [
+	'쓰는 법:',
+	'  .hub/pdf <덱 id> [--out <파일>] [--engine chromium|webkit]                       내용 리포의 작업 워크트리 맨 위에서',
+	'  pnpm pdf <덱 id> [--content <내용 폴더>] [--out <파일>] [--engine chromium|webkit]   허브 폴더에서',
+	'--content 가 없으면 허브의 예제 내용(examples/content), --out 이 없으면 허브 캐시의 exports/<덱 id>.pdf 에 쓴다.',
+	'--engine webkit 은 WebKit 이 찍은 화면을 깐 그림 PDF 다(두 엔진의 결과를 견주는 데만 쓴다).'
+].join('\n');
+
+const EXAMPLE_CONTENT = ['examples', 'content'];
+
+export type PdfEngineJson = 'chromium' | 'webkit';
+
+/**
+ * 덱 하나를 그 세대의 장면 메타로 열고, 그 덱이 가리키는 원본의 파생본 표를 함께 받는다. 배선이 deck-catalog 의 openDeck 으로 열고,
+ * openedDeckMedia 로 고른 원본을 내용 뿌리를 묶은 media 의 창구(openMediaShelf 의 derived)에 묻는다. 발표 화면과 같은 길이다
+ */
+export type OpenPrintDeck = (o: {
+	contentRoot: string;
+	hubRoot: string;
+	id: string;
+	scenes: SceneMetaListJson;
+}) => Promise<{ opened: OpenedDeckJson; derived: DerivedMediaJson }>;
+
+/**
+ * 찍을 것. 세대(generationDir, generationId), 캡처 모드의 플레이어 문서, 덱의 논리 캔버스, PDF 의 제목, 엔진이다.
+ * contentRoot 와 hubRoot 는 매체를 찾을 뿌리다(배선이 그 뿌리를 묶은 media 의 창구를 연다)
+ */
+export type PdfRequestJson = {
+	generationDir: string;
+	generationId: string;
+	document: string;
+	canvas: { w: number; h: number };
+	title: string;
+	engine: PdfEngineJson;
+	contentRoot: string;
+	hubRoot: string;
+};
+
+/** 찍은 PDF 와 쪽 수, 또는 실패한 정지 자리(0부터. 덱을 열지 못했으면 null)와 까닭 */
+export type PdfResultJson = { ok: true; pdf: Uint8Array; pages: number } | { ok: false; stop: number | null; message: string };
+
+/** 덱의 PDF 를 찍는다. 배선이 capture 의 capturePdf 에 그 뿌리의 매체 창구를 묶어 건다. 덱과 무관한 실패(브라우저를 띄우지 못했다 등)는 던진다 */
+export type CapturePdf = (o: PdfRequestJson) => Promise<PdfResultJson>;
+
+/** PDF 명령이 받는 함수. 빌드에 쓰는 장면 목록과 테마 계약, 덱을 여는 함수, 찍는 함수다 */
+export type PdfPorts = { listScenes: ListScenes; themeContract: ThemeContractJson; openDeck: OpenPrintDeck; capturePdf: CapturePdf };
+
+/** 읽은 인자. content 와 out 은 적지 않았으면 null 이다 */
+type Args = { deck: string; content: string | null; out: string | null; engine: PdfEngineJson };
+
+/** 값을 받는 선택 인자(--이름 <값>, --이름=<값>)의 값과 그 뒤에 볼 자리. 그 인자가 아니면 null, 값이 없으면 빈 글이다 */
+const optionAt = (args: readonly string[], at: number, name: string): { value: string; next: number } | null => {
+	const arg = args[at] ?? '';
+	if (arg === name) return { value: args[at + 1] ?? '', next: at + 2 };
+	return arg.startsWith(`${name}=`) ? { value: arg.slice(name.length + 1), next: at + 1 } : null;
+};
+
+const OPTIONS = ['--content', '--out', '--engine'] as const;
+
+/** 인자를 읽는다. 쓰는 법과 다르면 null 이다 */
+const readArgs = (given: readonly string[]): Args | null => {
+	// pnpm 이 스크립트 이름 뒤의 -- 를 그대로 넘길 수 있다
+	const args = given.filter((arg) => arg !== '--');
+	const options = new Map<string, string>();
+	const decks: string[] = [];
+	for (let at = 0; at < args.length; ) {
+		const found = OPTIONS.map((name) => ({ name, option: optionAt(args, at, name) })).find((o) => o.option !== null);
+		if (found !== undefined && found.option !== null) {
+			if (found.option.value === '' || options.has(found.name)) return null;
+			options.set(found.name, found.option.value);
+			at = found.option.next;
+			continue;
+		}
+		const arg = args[at] ?? '';
+		if (arg.startsWith('-')) return null;
+		decks.push(arg);
+		at += 1;
+	}
+	const engine = options.get('--engine') ?? 'chromium';
+	const [deck] = decks;
+	if (deck === undefined || decks.length !== 1 || (engine !== 'chromium' && engine !== 'webkit')) return null;
+	return { deck, content: options.get('--content') ?? null, out: options.get('--out') ?? null, engine };
+};
+
+/** 작업 폴더의 .hub/pdf 가 이 모듈로 가면 그 폴더의 실제 경로(내용 폴더에서 링크로 불렀다), 아니면 null */
+const linkedFolder = async (cwd: string, self: string): Promise<string | null> => {
+	const real = await realpath(cwd);
+	const linked = await realpath(join(real, '.hub', 'pdf')).catch(() => null);
+	return linked !== null && linked === (await realpath(self)) ? real : null;
+};
+
+/** 같은 폴더의 임시 파일에 다 쓴 뒤 이름을 바꾼다. 도중에 멈춰도 반쯤 쓴 PDF 가 그 자리에 남지 않는다 */
+async function writeWhole(file: string, bytes: Uint8Array): Promise<void> {
+	await mkdir(dirname(file), { recursive: true });
+	const partial = `${file}.${randomBytes(6).toString('hex')}.partial`;
+	try {
+		await writeFile(partial, bytes, { flag: 'wx' });
+		await rename(partial, file);
+	} catch (error) {
+		await rm(partial, { force: true });
+		throw error;
+	}
+}
+
+const fail = (lines: readonly string[]): number => {
+	process.stderr.write(`${lines.join('\n')}\n`);
+	return 1;
+};
+
+/** 빌드하고 덱을 열어 찍는다. 세대는 이번 명령만의 임시 캐시에 쓰고 끝나면 지운다. 종료 코드를 돌려준다 */
+async function buildAndPrint(
+	read: Args,
+	roots: { hubRoot: string; contentRoot: string; out: (id: string) => string },
+	ports: PdfPorts
+): Promise<number> {
+	const { hubRoot, contentRoot } = roots;
+	const cacheDir = await mkdtemp(join(await realpath(tmpdir()), 'ph-pdf-'));
+	try {
+		const built = await buildGeneration({ hubRoot, contentRoot, cacheDir }, ports.listScenes, ports.themeContract);
+		if (!built.ok) {
+			return fail([
+				...built.errors.map((e) => `[${e.rule}]${e.scene === null ? '' : ` ${e.scene}:`} ${e.message}`),
+				`pdf: 빌드가 실패해 찍지 않았다(거절 ${built.errors.length}건)`
+			]);
+		}
+		const { opened, derived } = await ports.openDeck({
+			contentRoot,
+			hubRoot,
+			id: read.deck,
+			scenes: sceneMetasOf({ generation: built, lastBuild: null })
+		});
+		if (!opened.ok) {
+			return fail([
+				...opened.errors.map((e) => `[${e.rule}]${e.path === '' ? '' : ` ${e.path}`} ${e.message}`),
+				`pdf: 덱 ${read.deck} 을 열지 못했다`
+			]);
+		}
+		const themeErrors = built.themeErrors.filter((e) => e.theme === opened.deck.theme);
+		if (themeErrors.length > 0) {
+			return fail([...themeErrors.map((e) => `[${e.rule}] 테마 ${e.theme}: ${e.message}`), `pdf: 덱의 테마 ${opened.deck.theme} 가 검사에 걸렸다`]);
+		}
+		const canvas = deckCanvas(opened.deck);
+		if (canvas === null) throw new Error('연 덱에 논리 캔버스(canvas)가 없다');
+		const document = await playerDocument({ generation: built, mode: 'capture', opened, derived });
+		const result = await ports.capturePdf({
+			generationDir: built.dir,
+			generationId: built.manifest.id,
+			document,
+			canvas,
+			title: opened.deck.title,
+			engine: read.engine,
+			contentRoot,
+			hubRoot
+		});
+		if (!result.ok) {
+			const where = result.stop === null ? '덱을 열지 못했다' : `정지 자리 ${result.stop}(PDF ${result.stop + 1}쪽)`;
+			return fail([`${where}: ${result.message}`, `pdf: 덱 ${read.deck} 을 찍지 못했다. 파일을 쓰지 않았다`]);
+		}
+		const out = roots.out(read.deck);
+		await writeWhole(out, result.pdf);
+		process.stdout.write(`pdf: 덱 ${read.deck} 의 ${result.pages}쪽(${read.engine})을 썼다: ${out}\n`);
+		return 0;
+	} finally {
+		await rm(cacheDir, { recursive: true, force: true });
+	}
+}
+
+/**
+ * PDF 명령의 본체. moduleUrl 은 빌드한 pdf.js 의 주소다. 내용 폴더는 --content 로 적은 폴더, 적지 않았으면 링크로 부른 작업
+ * 폴더(.hub/pdf), 그것도 아니면 이 허브 체크아웃의 예제 내용이다. 상대 경로는 링크로 불렀으면 작업 폴더, 아니면 pnpm 을 부른
+ * 폴더(INIT_CWD. 없으면 작업 폴더) 기준이다. --out 이 없으면 허브 캐시(HUB_CACHE_DIR, 없으면 사용자 캐시의 presentation-hub)의
+ * exports/<덱 id>.pdf 에 쓴다. 테마 계약은 배선이 scene-kit 에서 읽어 넘긴다.
+ * 종료 코드를 돌려준다(0 썼다, 1 쓰지 않았다, 2 쓰는 법)
+ */
+export async function pdfMain(
+	args: readonly string[],
+	env: NodeJS.ProcessEnv,
+	cwd: string,
+	moduleUrl: string,
+	ports: PdfPorts
+): Promise<number> {
+	const read = readArgs(args);
+	if (read === null) {
+		process.stderr.write(`${USAGE}\n`);
+		return 2;
+	}
+	const self = fileURLToPath(moduleUrl);
+	const hubRoot = hubRootFrom(self);
+	const linked = await linkedFolder(cwd, self);
+	const base = linked ?? (env.INIT_CWD !== undefined && env.INIT_CWD !== '' ? env.INIT_CWD : cwd);
+	const given = read.content !== null ? resolve(base, read.content) : (linked ?? join(hubRoot, ...EXAMPLE_CONTENT));
+	const contentRoot = await realpath(given).catch(() => null);
+	if (contentRoot === null || !(await stat(contentRoot)).isDirectory()) {
+		process.stderr.write(`내용 폴더가 없다: ${given}\n${USAGE}\n`);
+		return 2;
+	}
+	const out = (id: string): string =>
+		read.out !== null ? resolve(base, read.out) : join(resolveCacheDir(env, cwd), 'exports', `${id}.pdf`);
+	try {
+		return await buildAndPrint(read, { hubRoot, contentRoot, out }, ports);
+	} catch (error) {
+		return fail([`pdf: 찍지 못했다: ${error instanceof Error ? error.message : String(error)}`]);
+	}
+}
