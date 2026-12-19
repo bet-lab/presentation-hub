@@ -16,6 +16,7 @@ import {
 	type OpenedDeckJson,
 	type PlayerModeJson
 } from './generation.wire.ts';
+import type { SceneCheckInputJson } from './ports.ts';
 
 // 세대 폴더의 파일을 내준다. 세대 폴더 밖으로 나가는 경로, 없는 파일, 폴더는 모두 404 다.
 // 열려 있는 플레이어 문서가 앞 세대의 것일 수 있으므로 지금 세대가 아니어도 캐시에 있는 세대는 내준다.
@@ -82,6 +83,24 @@ export async function playerDocument(o: {
 	const { manifest, dir } = o.generation;
 	const html = await readFile(join(dir, manifest.player.html), 'utf8');
 	return withBoot(html, manifest.id, playerBoot(o.mode, o.generation, opened, derived));
+}
+
+/**
+ * 부른 쪽이 지은 덱 하나를 실은 캡처 모드의 플레이어 문서. 덱 파일을 열지 않고 받은 덱을 연 덱으로 싣는다(그려 보는 검사가 장면마다
+ * 짓는 한 구간짜리 덱). generationDir 와 manifest 는 그려 보는 검사에 넘긴 세대(SceneCheckInputJson)다. 파생본은 고르지 않는다:
+ * 매체는 원본의 주소로 그린다
+ */
+export function captureDocument(o: {
+	generationDir: string;
+	manifest: SceneCheckInputJson['manifest'];
+	deck: { title: string; theme: string; [key: string]: unknown };
+}): Promise<string> {
+	return playerDocument({
+		generation: { dir: o.generationDir, manifest: o.manifest, themeErrors: [] },
+		mode: 'capture',
+		opened: { ok: true, deck: o.deck, warnings: [] },
+		derived: []
+	});
 }
 
 /** 덱 하나의 문서를 짓는 데 받는 것. 세대, 덱을 연 결과, 그 덱이 가리키는 원본의 파생본 표다 */
