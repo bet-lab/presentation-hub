@@ -1,5 +1,5 @@
 #!/bin/sh
-# 예제 덱의 매체 둘(영상 하나, 그림 하나)을 만들어 <매체 폴더>/objects/<해시 앞 두 자>/<sha256> 에 두고,
+# 예제 덱의 매체 셋(영상 하나, 그림 둘)을 만들어 <매체 폴더>/objects/<해시 앞 두 자>/<sha256> 에 두고,
 # 메타 파일을 <매체 폴더>/meta/<해시 앞 두 자>/<sha256>.json 에 쓴다.
 #
 #   sh scripts/examples/make-media.sh examples/content/media
@@ -8,6 +8,8 @@
 #       640×360, 24fps, H.264 main, yuv420p, -g 12, +faststart, 소리 없음. 산 칸 0x0072b2, 빈 칸 0xf4f4f5.
 # 그림: 규칙 30 의 1차원 세포 자동자. 가운데 한 칸에서 시작해 241칸 폭으로 121줄을 펼치고, 칸마다 4배로 키운 PNG(964×484).
 #       산 칸 0x0072b2, 빈 칸 0xf4f4f5.
+# 큰 그림: 규칙 90 의 1차원 세포 자동자. 가운데 한 칸에서 시작해 320칸 폭으로 160줄을 펼치고(끝 줄이 양옆 끝에 닿는다), 칸마다 4배로 키운 PNG(1280×640).
+#       산 칸 0x0072b2, 빈 칸 0xf4f4f5. 기본 장면 full-image 의 미리보기 그림이다.
 # 만든 파일은 커밋한다. CI 는 ffmpeg 없이 그 파일을 쓴다.
 set -eu
 
@@ -42,6 +44,13 @@ ffmpeg -hide_banner -loglevel error -nostdin -y \
 	-frames:v 1 -c:v png $exact \
 	"$work/rule30.png"
 
+# shellcheck disable=SC2086
+ffmpeg -hide_banner -loglevel error -nostdin -y \
+	-f lavfi -i 'cellauto=p=O:s=320x160:rule=90:start_full=1:scroll=0:r=1' \
+	-vf 'format=rgb24,lutrgb=r=if(gt(val\,127)\,0\,244):g=if(gt(val\,127)\,114\,244):b=if(gt(val\,127)\,178\,245),scale=iw*4:ih*4:flags=neighbor' \
+	-frames:v 1 -c:v png $exact \
+	"$work/rule90.png"
+
 sha256_of() {
 	if command -v sha256sum >/dev/null 2>&1; then sha256sum "$1"; else shasum -a 256 "$1"; fi | cut -d ' ' -f 1
 }
@@ -66,3 +75,4 @@ place() {
 
 place "$work/life.mp4" video/mp4 '직접 만든 것. scripts/examples/make-media.sh 가 ffmpeg 로 만든 생명 게임 영상'
 place "$work/rule30.png" image/png '직접 만든 것. scripts/examples/make-media.sh 가 ffmpeg 로 만든 규칙 30 자동자 그림'
+place "$work/rule90.png" image/png '직접 만든 것. scripts/examples/make-media.sh 가 ffmpeg 로 만든 규칙 90 자동자 그림'

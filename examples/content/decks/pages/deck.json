@@ -17,6 +17,19 @@
       "pageFrame": false
     },
     {
+      "id": "part",
+      "scene": "section",
+      "sceneVersion": 1,
+      "seed": 6,
+      "props": {
+        "index": "01",
+        "title": "생명 게임에서 규칙 110까지",
+        "subtitle": "1970년의 칼럼부터 2004년의 논문까지"
+      },
+      "beats": [],
+      "notes": "세 편의 글을 나온 차례로 따라간다고 말한다."
+    },
+    {
       "id": "life",
       "scene": "pan-board",
       "sceneVersion": 1,
@@ -53,6 +66,46 @@
       "enter": { "kind": "crossfade", "dur": 400 },
       "notes": "울프럼의 번호 붙이기를 설명한다. 그림의 위 끝이 시작한 한 칸이다.",
       "source": "S. Wolfram, Statistical mechanics of cellular automata, Rev. Mod. Phys. 55, 601 (1983)"
+    },
+    {
+      "id": "count",
+      "scene": "big-number",
+      "sceneVersion": 1,
+      "seed": 7,
+      "props": { "value": "256", "unit": "가지", "description": "세 칸의 무늬로 다음 칸을 정하는 1차원 규칙의 수" },
+      "beats": [],
+      "notes": "무늬 여덟 가지마다 다음 칸을 켜거나 끄므로 2의 8제곱이다.",
+      "source": "S. Wolfram, Statistical mechanics of cellular automata, Rev. Mod. Phys. 55, 601 (1983)"
+    },
+    {
+      "id": "rule-90",
+      "scene": "full-image",
+      "sceneVersion": 1,
+      "seed": 8,
+      "props": {
+        "image": "media:fffa7f97b54be645c45ec17f6dc9815413e777d6950e68372ca0dfcf6de50946",
+        "caption": "규칙 90을 한 칸에서 시작해 펼치면 시에르핀스키 삼각형이 나타난다"
+      },
+      "beats": [],
+      "notes": "규칙 30과 달리 규칙 90은 되풀이되는 무늬를 그린다."
+    },
+    {
+      "id": "density",
+      "scene": "chart",
+      "sceneVersion": 1,
+      "seed": 9,
+      "props": {
+        "title": "세대가 지나도 켜진 칸은 절반 근처에 머문다(%)",
+        "form": "line",
+        "categories": ["0세대", "20세대", "40세대", "60세대", "80세대", "100세대", "120세대"],
+        "series": ["규칙 30", "규칙 110"],
+        "values": [
+          [49.4, 52.7, 52.7, 50.2, 44.8, 43.2, 53.9],
+          [49.4, 57.7, 57.7, 58.5, 56.4, 56.8, 57.7]
+        ]
+      },
+      "beats": [],
+      "notes": "241칸 줄의 절반을 무작위로 켜고 시작해 20세대마다 켜진 칸을 센 값이다."
     },
     {
       "id": "rule-110",

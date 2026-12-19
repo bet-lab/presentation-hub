@@ -7,7 +7,8 @@ import { nextFrame } from '@presentation-hub/scene-kit';
 // 어긋났을 때만 탐색한다. 몇 프레임 동안 새 입력이 오지 않으면 멈춘 자리로 보고, 영상을 세워 그 시각으로 정확히 탐색한다.
 //
 // follow 가 돌려주는 약속은 그 입력의 일이 끝날 때 끝난다. 뒤 입력이 와도 앞 약속을 버리지 않는다: 뒤 입력이 오면 앞 입력은 할 일이
-// 없으므로 끝나고, 이미 건 탐색은 그 탐색이 끝날 때 끝난다. 영상을 읽지 못하거나 장면이 내려가도 끝낸다(거절하지 않는다).
+// 없으므로 끝나고, 이미 건 탐색은 그 탐색이 끝날 때 끝난다. 그 입력의 일이 끝났을 때 영상이 오류 상태면(첫 프레임 뒤의 탐색이나
+// 디코딩이 실패한 것 포함) 거절된다. 장면이 내려가 영상을 놓았으면 거절하지 않고 끝난다. 첫 프레임을 읽었는지는 read 가 따로 알린다.
 
 // 재생 중에 이만큼(초) 넘게 어긋나면 탐색한다
 const DRIFT = 0.25;
@@ -21,7 +22,15 @@ const SHOWN_FRAMES = 4;
 const SAME_TIME = 0.001;
 
 export type Clip = {
-	/** 장면 시각 time 을 따라간다. canFlow 가 거짓이면(숨겨 올린 구간) 재생하지 않는다 */
+	/**
+	 * 영상의 첫 프레임을 읽으면 끝나고, 영상을 읽지 못하면 거절된다. 읽기 전에 장면이 내려가 영상을 놓은 것은 읽지 못한 것이
+	 * 아니라서 거절하지 않고 끝난다
+	 */
+	readonly read: Promise<void>;
+	/**
+	 * 장면 시각 time 을 따라간다. canFlow 가 거짓이면(숨겨 올린 구간) 재생하지 않는다. 그 입력의 일이 끝났을 때 영상이 오류
+	 * 상태면 거절되고, 영상을 놓았으면 거절하지 않고 끝난다
+	 */
 	follow(time: number, canFlow: boolean): Promise<void>;
 	/** 영상을 놓고 기다리는 약속을 모두 끝낸다 */
 	stop(): void;
@@ -58,6 +67,13 @@ export function followClip(video: HTMLVideoElement, src: string): Clip {
 		video.addEventListener('error', done);
 	});
 	video.src = src;
+
+	// stop 은 stopped 를 먼저 세우고 기다리던 일을 끝내므로, 놓은 영상은 여기서 읽지 못한 것으로 세지 않는다
+	const read = loaded.then(() => {
+		if (!stopped && video.error !== null) throw new Error('영상을 읽지 못했다', { cause: video.error });
+	});
+	// 이 약속을 아무도 받지 않아도 처리되지 않은 거절로 새지 않게 한다. 받는 쪽에는 그대로 거절된다
+	read.catch(() => {});
 
 	const length = (): number | null =>
 		Number.isFinite(video.duration) && video.duration > 0 ? video.duration : null;
@@ -118,6 +134,7 @@ export function followClip(video: HTMLVideoElement, src: string): Clip {
 	};
 
 	return {
+		read,
 		follow(time, canFlow) {
 			seq += 1;
 			const me = seq;
@@ -131,7 +148,9 @@ export function followClip(video: HTMLVideoElement, src: string): Clip {
 			} else {
 				video.pause();
 			}
-			return settle(time, me);
+			return settle(time, me).then(() => {
+				if (!stopped && video.error !== null) throw new Error('영상을 읽지 못했다', { cause: video.error });
+			});
 		},
 		stop() {
 			stopped = true;

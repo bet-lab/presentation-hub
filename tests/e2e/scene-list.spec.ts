@@ -9,27 +9,38 @@ import { unlessNavigating } from '../helpers/navigating.ts';
 // 장면을 고쳐 빌드를 일으키는 시험은 예제 내용을 리포 밖에 복사한 사본에 허브를 따로 띄운다.
 // 목록은 장면 id 순이다.
 
-// 목록의 첫 장면(허브의 pan-board)이 preview.json 으로 그리는 제목
-const FIRST_TITLE = '작은 규칙이 무늬가 되기까지';
+// 목록의 첫 장면(허브의 big-number)과, 그 장면이 preview.json 으로 그리는 숫자
+const FIRST = 'big-number';
+const FIRST_VALUE = '256';
 
-test('/scenes/ 에 허브의 기본 장면 넷과 sample-card 가 보이고, 고르면 플레이어가 그 장면을 그린다', async ({ page }) => {
+test('/scenes/ 에 허브의 기본 장면 여덟과 sample-card 가 보이고, 고르면 플레이어가 그 장면을 그린다', async ({ page }) => {
 	const response = await page.goto('/scenes/');
 	expect(response?.status()).toBe(200);
 	const items = page.getByTestId('scene-item');
-	await expect(items).toHaveText(['pan-board', 'placeholder', 'sample-card', 'title', 'two-column']);
+	await expect(items).toHaveText([
+		'big-number',
+		'chart',
+		'full-image',
+		'pan-board',
+		'placeholder',
+		'sample-card',
+		'section',
+		'title',
+		'two-column'
+	]);
 	await expect(page.getByTestId('build-error')).toHaveCount(0);
 
 	const player = page.frameLocator('[data-testid="scene-player"]');
 	// 처음에는 첫 장면을 그린다
-	await expect(player.locator('h2')).toHaveText(FIRST_TITLE);
-	await expect(page.getByTestId('scene-player')).toHaveAttribute('data-mounted', 'pan-board');
-	await expect(items.filter({ hasText: 'pan-board' })).toHaveAttribute('aria-pressed', 'true');
+	await expect(player.locator('.value')).toHaveText(FIRST_VALUE);
+	await expect(page.getByTestId('scene-player')).toHaveAttribute('data-mounted', FIRST);
+	await expect(items.filter({ hasText: FIRST })).toHaveAttribute('aria-pressed', 'true');
 
 	await items.filter({ hasText: 'sample-card' }).click();
 	await expect(player.locator('h2')).toHaveText('에너지와 공간');
 	await expect(page.getByTestId('scene-player')).toHaveAttribute('data-mounted', 'sample-card');
 	await expect(items.filter({ hasText: 'sample-card' })).toHaveAttribute('aria-pressed', 'true');
-	await expect(items.filter({ hasText: 'pan-board' })).toHaveAttribute('aria-pressed', 'false');
+	await expect(items.filter({ hasText: FIRST })).toHaveAttribute('aria-pressed', 'false');
 
 	// 1280×720 논리 캔버스가 iframe 의 폭에 맞춰 줄거나 늘어난다
 	const frame = await page.getByTestId('scene-player').boundingBox();
@@ -56,7 +67,7 @@ test('플레이어 문서가 받는 응답에 Tailwind 변수(--tw-)가 없다',
 	});
 	await page.goto('/scenes/');
 	const player = page.frameLocator('[data-testid="scene-player"]');
-	await expect(player.locator('h2')).toHaveText(FIRST_TITLE);
+	await expect(player.locator('.value')).toHaveText(FIRST_VALUE);
 	await page.getByTestId('scene-item').filter({ hasText: 'sample-card' }).click();
 	await expect(player.locator('h2')).toHaveText('에너지와 공간');
 	await page.getByTestId('scene-item').filter({ hasText: 'title' }).click();
@@ -66,7 +77,7 @@ test('플레이어 문서가 받는 응답에 Tailwind 변수(--tw-)가 없다',
 	const paths = received.map((r) => new URL(r.url).pathname);
 	// 플레이어 문서, 그 스크립트, 세 장면의 청크와 스타일을 받았다
 	expect(paths.some((p) => p.endsWith('/player.html'))).toBe(true);
-	expect(paths.some((p) => /\/scenes\/pan-board-[^/]+\.js$/.test(p))).toBe(true);
+	expect(paths.some((p) => /\/scenes\/big-number-[^/]+\.js$/.test(p))).toBe(true);
 	expect(paths.some((p) => /\/scenes\/title-[^/]+\.js$/.test(p))).toBe(true);
 	expect(paths.some((p) => /\/scenes\/sample-card-[^/]+\.js$/.test(p))).toBe(true);
 	expect(paths.some((p) => p.endsWith('.css'))).toBe(true);
@@ -125,10 +136,12 @@ test('/scenes/ 는 장면을 그 세대의 기본 테마로 그리고, 새 세�
 	await page.goto('/scenes/');
 	const items = page.getByTestId('scene-item');
 	const shown = page.getByTestId('scene-player');
-	await expect(shown).toHaveAttribute('data-mounted', 'pan-board');
+	await expect(shown).toHaveAttribute('data-mounted', FIRST);
 	const first = await page.getByTestId('scene-list').getAttribute('data-generation');
 	if (first === null || first === '') throw new Error('지금 세대를 읽지 못했다');
 	const player = await playerFrame(page);
+	await items.filter({ hasText: 'pan-board' }).click();
+	await expect(shown).toHaveAttribute('data-mounted', 'pan-board');
 
 	// pan-board: 테마 뿌리에 기본 테마가 달리고, 칸마다 테마의 배치 값으로 왼쪽 자리가 서로 다르다
 	expect(await themeOf(player)).toEqual({ theme: 'default', styles: [expect.stringMatching(new RegExp(`^/g/${first}/themes/default/`))] });
@@ -213,7 +226,7 @@ test('새 세대의 기본 테마 CSS 는 한 번만 청하고, 읽어 둔 그 �
 
 	await page.goto('/scenes/');
 	const shown = page.getByTestId('scene-player');
-	await expect(shown).toHaveAttribute('data-mounted', 'pan-board');
+	await expect(shown).toHaveAttribute('data-mounted', FIRST);
 	const first = await page.getByTestId('scene-list').getAttribute('data-generation');
 	if (first === null || first === '') throw new Error('지금 세대를 읽지 못했다');
 	const player = await playerFrame(page);
@@ -331,7 +344,7 @@ test('플레이어 파일이 바뀐 세대가 오면 새 문서가 다 읽힐 �
 	});
 
 	await page.goto('/scenes/');
-	await expect(page.getByTestId('scene-player')).toHaveAttribute('data-mounted', 'pan-board');
+	await expect(page.getByTestId('scene-player')).toHaveAttribute('data-mounted', FIRST);
 	const first = await page.getByTestId('scene-list').getAttribute('data-generation');
 	if (first === null || first === '') throw new Error('지금 세대를 읽지 못했다');
 	const player = await playerFrame(page);
@@ -379,7 +392,7 @@ test('플레이어 파일이 바뀐 세대가 오면 새 문서가 다 읽힐 �
 	release();
 	await expect.poll(() => unlessNavigating(() => player.evaluate(() => Reflect.get(window, '__mark') ?? null))).toBeNull();
 	await expect.poll(() => unlessNavigating(() => player.evaluate(() => Number(Reflect.get(window, '__loads'))))).toBe(1);
-	await expect(page.frameLocator('[data-testid="scene-player"]').locator('h2')).toHaveText(FIRST_TITLE);
+	await expect(page.frameLocator('[data-testid="scene-player"]').locator('.value')).toHaveText(FIRST_VALUE);
 	expect(await loadsAfterProbe(page, player)).toBe(1);
 });
 
@@ -394,7 +407,7 @@ async function openScenes(page: Page, path: string, mounted: string): Promise<vo
 const sceneItem = (page: Page, id: string) => page.locator(`[data-testid="scene-item"][data-scene-id="${id}"]`);
 
 test('고른 장면이 주소의 scene 에 남고 다시 읽어도 같다', async ({ page }) => {
-	await openScenes(page, '/scenes', 'pan-board');
+	await openScenes(page, '/scenes', FIRST);
 	await sceneItem(page, 'sample-card').click();
 	await expect(page).toHaveURL(/\/scenes\?scene=sample-card$/);
 	await expect(page.getByTestId('scene-player')).toHaveAttribute('data-mounted', 'sample-card');
@@ -403,13 +416,13 @@ test('고른 장면이 주소의 scene 에 남고 다시 읽어도 같다', asyn
 	await expect(page).toHaveURL(/\/scenes\?scene=sample-card$/);
 	// 서버가 그린 첫 그림부터 그 장면이 골라져 있다
 	await expect(sceneItem(page, 'sample-card')).toHaveAttribute('aria-pressed', 'true');
-	await expect(sceneItem(page, 'pan-board')).toHaveAttribute('aria-pressed', 'false');
+	await expect(sceneItem(page, FIRST)).toHaveAttribute('aria-pressed', 'false');
 	await expect(page.getByTestId('scene-player')).toHaveAttribute('data-mounted', 'sample-card');
 	await expect(page.frameLocator('[data-testid="scene-player"]').locator('h2')).toHaveText('에너지와 공간');
 });
 
 test('장면을 바꿔 골라도 기록이 쌓이지 않고 초점이 고른 줄에 남는다', async ({ page, browserName }) => {
-	await openScenes(page, '/scenes', 'pan-board');
+	await openScenes(page, '/scenes', FIRST);
 	const before = await page.evaluate(() => history.length);
 	// 얕은 이동이면 서버에 페이지 데이터를 다시 묻지 않는다
 	const asked: string[] = [];
@@ -430,11 +443,11 @@ test('장면을 바꿔 골라도 기록이 쌓이지 않고 초점이 고른 줄
 	await expect(sceneItem(page, 'sample-card')).toBeFocused();
 
 	await page.keyboard.press(tab);
-	await expect(sceneItem(page, 'title')).toBeFocused();
+	await expect(sceneItem(page, 'section')).toBeFocused();
 	await page.keyboard.press('Space');
-	await expect(page).toHaveURL(/\/scenes\?scene=title$/);
-	await expect(page.getByTestId('scene-player')).toHaveAttribute('data-mounted', 'title');
-	await expect(sceneItem(page, 'title')).toBeFocused();
+	await expect(page).toHaveURL(/\/scenes\?scene=section$/);
+	await expect(page.getByTestId('scene-player')).toHaveAttribute('data-mounted', 'section');
+	await expect(sceneItem(page, 'section')).toBeFocused();
 
 	// 포인터로 골라도 같다
 	await sceneItem(page, 'pan-board').click();
@@ -446,10 +459,10 @@ test('장면을 바꿔 골라도 기록이 쌓이지 않고 초점이 고른 줄
 });
 
 test('주소의 scene 이 목록에 없는 id 면 첫 장면을 고른다', async ({ page }) => {
-	await openScenes(page, '/scenes?scene=gone', 'pan-board');
-	await expect(sceneItem(page, 'pan-board')).toHaveAttribute('aria-pressed', 'true');
+	await openScenes(page, '/scenes?scene=gone', FIRST);
+	await expect(sceneItem(page, FIRST)).toHaveAttribute('aria-pressed', 'true');
 	await expect(page.locator('[data-testid="scene-item"][aria-pressed="true"]')).toHaveCount(1);
-	await expect(page.frameLocator('[data-testid="scene-player"]').locator('h2')).toHaveText(FIRST_TITLE);
+	await expect(page.frameLocator('[data-testid="scene-player"]').locator('.value')).toHaveText(FIRST_VALUE);
 });
 
 test('명령 팔레트에서 장면을 고르면 그 장면이 골라진 장면 화면으로 간다', async ({ page }) => {
@@ -487,7 +500,7 @@ test('390px 폭에서 장면 화면이 가로로 넘치지 않는다', async ({ 
 	const context = await browser.newContext({ baseURL, viewport: { width: 390, height: 844 } });
 	try {
 		const page = await context.newPage();
-		await openScenes(page, '/scenes', 'pan-board');
+		await openScenes(page, '/scenes', FIRST);
 		// 좁은 화면에서는 붙박이 사이드바가 없다(하이드레이션이 끝났다)
 		await expect(page.locator('[data-slot="sidebar-container"]')).toHaveCount(0);
 		const overflow = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);

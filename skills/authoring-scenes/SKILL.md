@@ -1,6 +1,6 @@
 ---
 name: presentation-hub-authoring-scenes
-description: 발표 허브의 내용 폴더에서 장면(scenes/<장면 id>/)을 새로 만들거나 고칠 때 쓴다. 장면 폴더의 파일과 scene.ts 선언(칸 여섯 종류), 장면이 받는 입력 일곱 값과 phase·data-progress-part, 되감기 불변식과 기준 시각에 맞춰지는 CSS 움직임, 쓰지 않는 Svelte 지시자, 금지한 시계·난수 API, 장면 CSS 의 규칙(테마 변수·글꼴·@keyframes·장면 밖 선택자와 :global·@property·단위), 준비 약속과 15초 한도, 판 옮기기(migrate), WebGL 정리, 씨앗 난수(seededRandom)와 이징(ease), 매체 주소(mediaUrl)와 그림·영상을 들이는 명령(.hub/media-add), 쓸 수 있는 import, 내용 폴더의 테마(themes/<테마 id>/theme.css)를 쓰는 규칙과 테마 검사의 규칙 이름, 검사 명령(.hub/check), 장면을 preview.json 으로 실제 Chrome 에 그려 되감기·지나온 길·캔버스 넘침·미리보기 매체를 보는 그려 보는 검사(pnpm check:scenes)와 그 규칙 이름, 화면 규칙을 담는다.
+description: 발표 허브의 내용 폴더에서 장면(scenes/<장면 id>/)을 새로 만들거나 고칠 때 쓴다. 장면 폴더의 파일과 scene.ts 선언(칸 여섯 종류), 장면이 받는 입력 일곱 값과 phase·data-progress-part, 되감기 불변식과 기준 시각에 맞춰지는 CSS 움직임, 쓰지 않는 Svelte 지시자, 금지한 시계·난수 API, 장면 CSS 의 규칙(테마 변수·글꼴·@keyframes·장면 밖 선택자와 :global·@property·단위), 준비 약속과 15초 한도, 매체를 읽지 못할 때의 준비(mediaReady)와 자리 표시, 판 옮기기(migrate), WebGL 정리, 씨앗 난수(seededRandom)와 이징(ease), 매체 주소(mediaUrl)와 그림·영상을 들이는 명령(.hub/media-add), 쓸 수 있는 import, 내용 폴더의 테마(themes/<테마 id>/theme.css)를 쓰는 규칙과 테마 검사의 규칙 이름, 검사 명령(.hub/check), 장면을 preview.json 으로 실제 Chrome 에 그려 되감기·지나온 길·캔버스 넘침·미리보기 매체를 보는 그려 보는 검사(pnpm check:scenes)와 그 규칙 이름, 화면 규칙을 담는다.
 ---
 
 # 장면 작성
@@ -58,7 +58,7 @@ scenes/<장면 id>/
 ```
 
 - **id.** 폴더 이름이 장면 id 다. 소문자·숫자 덩어리를 `-` 로 잇는다(`title-card`, `energy-map-2`). 다른 장면을 크게 고친 변형은 원본을 덮어쓰지 않고 `<원본 id>--<변형 이름>` 폴더에 새로 만들고, `scene.ts` 의 `variantOf` 에 원본 id 를 적는다.
-- **겹침.** 허브에도 기본 장면(`title`, `two-column`, `pan-board`, `placeholder`)이 있다. 같은 id 가 두 곳에 있으면 빌드가 거절한다. `Scene.svelte` 와 `mount.ts` 가 함께 있어도 거절한다.
+- **겹침.** 허브에도 기본 장면(`title`, `section`, `two-column`, `big-number`, `chart`, `full-image`, `pan-board`, `placeholder`)이 있다. 같은 id 가 두 곳에 있으면 빌드가 거절한다. `Scene.svelte` 와 `mount.ts` 가 함께 있어도 거절한다.
 - **`preview.json`.** `props` 와 같은 꼴의 JSON 객체다. 허브는 이 값을 바꾸지 않고 화면으로 보내므로 기기의 경로를 적지 않는다.
 - **장면이 아닌 폴더.** `scene.ts` 나 그리는 파일이 없는 폴더, 이름이 규칙 밖인 폴더는 장면으로 보지 않는다. 장면끼리 함께 쓰는 코드는 이런 폴더(`scenes/_shared/`)에 둔다. `.` 으로 시작하는 폴더와 `node_modules` 아래의 파일은 장면이 import할 수 없다.
 
@@ -178,6 +178,8 @@ export const mount: Mount<Props> = (target, input) => {
 - `update(input)` 는 입력이 바뀔 때마다 불린다. 받은 값으로 다시 그린다. 다음 키로 가는 동안과 그렇게 닿아 머무는 동안에는 `time` 이 흐르므로 화면 프레임마다 불린다. 그때 하는 일은 가볍게 둔다.
 - `destroy()` 는 `mount` 가 `target` 에 넣은 것을 모두 걷는다.
 
+**받은 자리 자체는 엔진의 것이다.** Svelte 장면이 올라가는 자리와 `mount` 가 받는 `target` 에는 그 자체에 그림자 뿌리(`attachShadow`)를 붙이지 않는다. 덱이 쪽 틀을 켠 구간에서는 엔진이 그 자리의 그림자 뿌리에 쪽 번호와 출처 줄을 그린다(덱 작성 스킬의 「쪽 틀」). 장면이 먼저 붙이면 그 구간에 쪽 틀이 그려지지 않고, 엔진보다 늦게 붙이면 브라우저가 거절해 장면이 던진다. 그림자 트리가 필요하면 자리 안에 제 요소를 하나 두고 그 요소에 붙인다. 같은 까닭으로 장면의 맨 위 요소에는 `slot` 속성을 달지 않는다(쪽 틀을 켠 구간에서 그 요소가 보이지 않는다).
+
 ## 되감기 불변식과 움직임
 
 같은 `props`, `progress`, `time`, `seed` 를 받으면 장면은 앞서 어떤 진행도를 거쳐 왔든 언제나 같은 화면을 그린다. 뒤로 가기, 건너뛰기, 썸네일, PDF, 새 빌드로 다시 올리기가 모두 "이 값으로 다시 그리기" 하나에 기댄다.
@@ -280,12 +282,13 @@ export const enter = (progress: number): number => ease('ease-out', progress * 2
 
     let { props }: SceneInput = $props();
     const hold = useHold();
-    let image: HTMLImageElement | undefined = $state();
+    // 요소가 내려가면 bind:this 가 null 을 넣는다
+    let image: HTMLImageElement | null = $state(null);
     const photo = $derived(typeof props.photo === 'string' ? mediaUrl(props.photo) : '');
 
     // 그림이 풀려 그릴 수 있을 때까지 이번 준비를 미룬다
     $effect(() => {
-      if (image !== undefined && photo !== '') hold(image.decode());
+      if (image !== null && photo !== '') hold(image.decode());
     });
   </script>
 
@@ -293,6 +296,42 @@ export const enter = (progress: number): number => ease('ease-out', progress * 2
   ```
 
 - 등록 함수를 그 밖의 때(이벤트 처리기, 다른 약속의 `then`)에 부르면 그 장면의 다음 `update` 가 실패한다.
+- **매체를 읽지 못할 때.** 그림의 `decode()` 나 영상의 첫 프레임을 기다리는 약속을 그대로 넘기면, 매체를 읽지 못했을 때 그 약속이 거절되어 발표 중에 그 구간이 거둬진다(아래). 매체를 읽는 약속은 `mediaReady(약속, mode)` 로 감싸 넘긴다. 읽었으면 `true` 로 끝난다. 읽지 못했으면 `mode` 가 `capture` 일 때는 거절되어(까닭은 `cause`) 캡처 창구의 `ready()` 가 실패로 끝나므로, 빈 그림이 든 화면이 캡처나 PDF 로 남지 않는다. `present`·`edit` 에서는 `false` 로 끝나므로, 장면이 매체 자리에 자리 표시를 그린 뒤 준비를 끝낸다. 자리 표시에는 글을 넣지 않는다(아래 「화면 규칙」).
+
+  ```svelte
+  <script lang="ts">
+    import { tick } from 'svelte';
+    import { mediaReady, mediaUrl, useHold, type SceneInput } from '@presentation-hub/scene-kit';
+
+    let { props, mode }: SceneInput = $props();
+    const hold = useHold();
+    let image: HTMLImageElement | null = $state(null);
+    // 읽지 못한 그림의 주소. 이 주소를 그리는 동안에는 그림 대신 자리 표시를 둔다
+    let unread = $state('');
+    const photo = $derived(typeof props.photo === 'string' ? mediaUrl(props.photo) : '');
+
+    $effect(() => {
+      if (image === null || photo === '') return;
+      const from = photo;
+      hold(
+        mediaReady(image.decode(), mode).then(async (read) => {
+          if (read) return;
+          unread = from;
+          // 자리 표시를 그린 뒤에 준비를 끝낸다
+          await tick();
+        })
+      );
+    });
+  </script>
+
+  {#if unread === photo}
+    <div class="unread"></div>
+  {:else}
+    <img bind:this={image} src={photo} alt="" width="640" height="360" />
+  {/if}
+  ```
+
+  자리 표시로 바뀌면 그림 요소가 내려가 `image` 가 `null` 이 되므로, 그 뒤의 재실행은 준비를 미루지 않는다. 허브의 기본 장면 `two-column`, `full-image`(그림), `pan-board`(영상)가 이 꼴이다.
 - `mount.ts` 장면은 `mount` 가 돌려주는 값의 `ready`(첫 그리기의 약속)와 `update` 가 돌려주는 약속으로 알린다. 약속을 돌려주지 않으면 돌아온 순간 준비된 것이다.
 - 무대는 한 이동에서 장면이 넘긴 약속 가운데 도착했을 때 아직 끝나지 않은 것을 모두 기다린다. 가는 도중의 프레임에서 넘긴 약속(진행도 0.5 에서 풀기 시작한 그림)도 든다. 도착한 뒤 머무는 프레임에서 넘긴 약속은 그 이동의 준비에 들지 않는다.
 - 넘긴 약속은 다음 입력이 와도 제 일이 끝날 때 끝낸다. 다음 키로 가는 동안과 그렇게 닿아 머무는 동안에는 입력이 화면 프레임마다 오므로, 뒤 `update` 가 앞 `update` 의 약속을 버리고 대신하는 장면(프레임마다 영상을 탐색해 앞 탐색을 끝내지 않는 꼴)은 도착한 프레임의 약속이 끝나지 않아 아래 15초를 넘긴다.
@@ -304,7 +343,7 @@ export const enter = (progress: number): number => ease('ease-out', progress * 2
 
 | import | 풀리는 곳 |
 | --- | --- |
-| `@presentation-hub/scene-kit` | 허브의 것. `defineScene`, 칸(`text`, `media`, `number`, `color`, `select`, `list`), `mediaUrl`, `nextFrame`, `seededRandom`, `ease`·`EASE_NAMES`, `useHold`, `CANVASES`(두 캔버스 크기), `THEME_CONTRACT`·`THEME_COLOR_NAMES`(테마 변수 이름), 타입 `SceneInput`, `Mount`, `MountedScene`, `Canvas` |
+| `@presentation-hub/scene-kit` | 허브의 것. `defineScene`, 칸(`text`, `media`, `number`, `color`, `select`, `list`), `mediaUrl`, `mediaReady`, `nextFrame`, `seededRandom`, `ease`·`EASE_NAMES`, `useHold`, `CANVASES`(두 캔버스 크기), `THEME_CONTRACT`·`THEME_COLOR_NAMES`(테마 변수 이름), 타입 `SceneInput`, `Mount`, `MountedScene`, `Canvas` |
 | `svelte`, `svelte/*` | 허브의 것. `svelte/motion`·`svelte/transition`·`svelte/animate` 는 안 된다 |
 | 그 밖의 패키지 | 내용 폴더의 `package.json` 에 적은 것만. 적지 않은 패키지는 설치돼 있어도 거절한다 |
 | 상대 경로 | 링크를 푼 실제 경로가 `scenes/` 안이어야 한다 |
