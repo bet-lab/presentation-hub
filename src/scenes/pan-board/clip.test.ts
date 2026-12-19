@@ -155,11 +155,14 @@ describe('멈춘 자리로 탐색한다', () => {
 		expect(followed.done).toBe(true);
 	});
 
-	it('영상 길이로 접은 자리는 고리 위의 거리로 견준다(끝 가까운 자리와 0 초 가까운 프레임은 0.03 초 떨어져 있다)', async () => {
+	it('영상 길이로 접은 끝 가까운 자리에서 0 초 가까운 앞 프레임은 그 자리의 프레임으로 받지 않는다', async () => {
 		const { fake, followed } = await jumped(7.99);
 		expect(fake.log.filter((entry) => entry.startsWith('seek')).map((entry) => Number(entry.slice(5)).toFixed(2))).toEqual(['3.99']);
 		fake.finishSeek();
 		fake.present(0.02);
+		await vi.advanceTimersByTimeAsync(0);
+		expect(followed.done).toBe(false);
+		fake.present(3.96);
 		await vi.advanceTimersByTimeAsync(0);
 		expect(followed.done).toBe(true);
 	});

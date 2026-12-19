@@ -100,9 +100,8 @@ export function followClip(video: HTMLVideoElement, src: string): Clip {
 				handle = video.requestVideoFrameCallback((_now, meta) => {
 					handle = null;
 					if (over) return;
-					const d = length();
-					const gap = d === null ? Math.abs(meta.mediaTime - t) : apart(meta.mediaTime, t, d);
-					if (gap > SHOWN_NEAR) return watchFrame();
+					// 고리 위의 거리로 견주지 않는다: 끝 가까운 자리를 찾을 때 0 초 가까운 앞 프레임을 그 자리로 받게 된다
+					if (Math.abs(meta.mediaTime - t) > SHOWN_NEAR) return watchFrame();
 					shown = true;
 					if (seeked) finish();
 				});
