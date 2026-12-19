@@ -17,6 +17,7 @@
 		"content:link": "node build/content-link.js",
 		"check:scenes": "node build/check-scenes.js",
 		"media:add": "node build/media-add.js",
+		"pdf": "node build/pdf.js",
 		"test:e2e": "playwright test"
 	},
 	"dependencies": {
@@ -50,6 +51,8 @@
 		"globals": "^17.15.0",
 		"jsdom": "^31.3.0",
 		"mode-watcher": "^1.1.0",
+		"pdf-lib": "^1.17.1",
+		"pdfjs-dist": "^6.5.438",
 		"pngjs": "^7.0.0",
 		"postcss-html": "^2.0.1",
 		"pretendard": "^1.3.9",

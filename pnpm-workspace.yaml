@@ -8,3 +8,7 @@ allowBuilds:
 peerDependencyRules:
   allowedVersions:
     runed>@sveltejs/kit: '3'
+# 시험이 PDF 의 글과 쪽 그림을 읽는 pdfjs-dist 는 Node 에서 쪽을 그릴 때 쓰는 @napi-rs/canvas 를 선택 의존성으로 둔다. 시험은 쪽을
+# 브라우저 안에서 그리므로 받지 않는다. 받으면 jsdom 이 그것을 캔버스로 써 단위 시험의 환경이 바뀐다
+overrides:
+  pdfjs-dist>@napi-rs/canvas: '-'
