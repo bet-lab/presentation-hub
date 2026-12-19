@@ -179,7 +179,10 @@ async function buildAndPrint(
 		process.stdout.write(`pdf: ${read.deck} 덱의 ${result.pages}쪽(${read.engine})을 썼다: ${out}\n`);
 		return 0;
 	} finally {
-		await rm(cacheDir, { recursive: true, force: true });
+		// 임시 캐시를 지우지 못해도 쓴 PDF 와 종료 코드는 그대로다(시스템의 임시 폴더 안이다)
+		await rm(cacheDir, { recursive: true, force: true }).catch((error: unknown) => {
+			process.stderr.write(`pdf: 임시 캐시를 지우지 못했다(${cacheDir}): ${error instanceof Error ? error.message : String(error)}\n`);
+		});
 	}
 }
 

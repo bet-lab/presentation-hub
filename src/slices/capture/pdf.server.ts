@@ -148,8 +148,9 @@ async function shootAll(page: Page, url: string, o: CapturePdfInputJson): Promis
 		if (typeof settled === 'string') return { ok: false, stop: at, message: settled };
 		const shot = await shoot(page, o);
 		if (typeof shot === 'string') return { ok: false, stop: at, message: shot };
+		// 찍는 사이에 온 받지 못한 파일과 페이지 오류도 그 자리의 실패다(준비된 뒤라 그 전의 것은 settle 이 이미 걸렀다)
+		if (problems.length > 0) return { ok: false, stop: at, message: [...new Set(problems)].join('; ') };
 		shots.push(shot);
-		problems.length = 0;
 	}
 	const pdf = o.engine === 'webkit' ? await imagePages(shots, o.canvas, o.title) : await joinPages(shots, o.title);
 	return { ok: true, pdf, pages: shots.length };
