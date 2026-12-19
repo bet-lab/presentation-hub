@@ -73,6 +73,8 @@ describe('/decks/<id>/present', () => {
 		expect(Object.keys(boot).sort()).toEqual(['deck', 'derived', 'generation', 'mode', 'presenter', 'sceneMetas', 'scenes', 'themes']);
 		// 발표 문서는 발표자 보기를 그 덱의 발표자 보기 주소로 연다
 		expect(boot.presenter).toBe('/decks/demo/presenter');
+		// 탭은 덱의 제목을 보인다
+		expect(html).toContain('<title>작은 규칙이 만드는 무늬</title>');
 		// 예제 매체에는 관계 파일이 없다. 파생본 표는 비어 있고 플레이어는 원본을 쓴다
 		expect(boot.derived).toEqual([]);
 		const metaIds = list(record(boot.sceneMetas).scenes).map((s) => record(s).id);
@@ -101,6 +103,8 @@ describe('/decks/<id>/present', () => {
 		expect(bootOf(html)).toMatchObject({ mode: 'present', deck: { title: SNEAKY_TITLE } });
 		// 덱 글이 문서에 스크립트 요소를 만들지 않았다
 		expect(html).not.toContain('<script>alert(1)');
+		// 탭 제목에도 글자로 들어간다
+		expect(html).toContain('<title>&lt;/script&gt;&lt;script&gt;alert(1)&lt;/script&gt;&lt;!--');
 	});
 
 	it('id 꼴이 아니거나 없는 덱은 404, 읽지 못한 덱은 오류를 실은 문서', async () => {
@@ -117,6 +121,8 @@ describe('/decks/<id>/present', () => {
 		expect(html).toMatch(/<head>\s*<base href="\/g\/[0-9a-f]{16}\/">/);
 		const boot = record(bootOf(html));
 		expect(Object.keys(boot).sort()).toEqual(['errors', 'mode']);
+		// 읽지 못한 덱에는 제목이 없어 탭 제목을 바꾸지 않는다
+		expect(html).toContain('<title>장면</title>');
 		expect(boot).toMatchObject({
 			mode: 'present',
 			errors: [{ rule: expect.any(String), path: expect.any(String), message: expect.any(String) }]
@@ -137,6 +143,8 @@ describe('/decks/<id>/card', () => {
 		const boot = record(bootOf(html));
 		expect(boot).toMatchObject({ mode: 'capture', generation: base?.[1], deck: { id: 'demo', title: '작은 규칙이 만드는 무늬' } });
 		expect(Object.keys(boot).sort()).toEqual(['deck', 'derived', 'generation', 'mode', 'sceneMetas', 'scenes', 'themes']);
+		// 덱 카드의 문서는 탭에 뜨지 않아 제목을 바꾸지 않는다
+		expect(html).toContain('<title>장면</title>');
 	});
 
 	it('id 꼴이 아니거나 없는 덱은 404, 읽지 못한 덱은 오류를 실은 capture 문서', async () => {
@@ -152,6 +160,36 @@ describe('/decks/<id>/card', () => {
 		const boot = record(bootOf(await res.text()));
 		expect(Object.keys(boot).sort()).toEqual(['errors', 'mode']);
 		expect(boot).toMatchObject({ mode: 'capture', errors: [{ rule: expect.any(String) }] });
+	});
+});
+
+// 발표자 보기의 문서(/decks/<id>/presenter). 같은 플레이어 문서를 presenter 모드로 낸다. 갈림은 발표 주소와 같다
+describe('/decks/<id>/presenter', () => {
+	it('/decks/demo/presenter 가 제목·캔버스·노트를 실은 presenter 부트 값과, 덱 제목이 든 탭 제목의 문서를 낸다', async () => {
+		const res = await fetch(`${hub.url}/decks/demo/presenter`);
+		expect(res.status, hub.output()).toBe(200);
+		expect(res.headers.get('content-type')).toBe('text/html; charset=utf-8');
+		expect(res.headers.get('cache-control')).toBe('no-store');
+		const html = await res.text();
+		expect(html).toMatch(/<head>\s*<base href="\/g\/[0-9a-f]{16}\/">/);
+		const boot = record(bootOf(html));
+		expect(Object.keys(boot).sort()).toEqual(['canvas', 'frame', 'mode', 'stops', 'title']);
+		expect(boot).toMatchObject({ mode: 'presenter', title: '작은 규칙이 만드는 무늬', frame: '/decks/demo/card' });
+		expect(list(boot.stops).length).toBeGreaterThan(0);
+		expect(html).toContain('<title>발표자 보기 · 작은 규칙이 만드는 무늬</title>');
+	});
+
+	it('id 꼴이 아니거나 없는 덱은 404, 읽지 못한 덱은 오류를 실은 presenter 문서', async () => {
+		for (const id of ['Not%20An%20Id', 'no-such-deck', '..%2Fdemo']) {
+			const res = await fetch(`${hub.url}/decks/${id}/presenter`);
+			expect(res.status, id).toBe(404);
+			await res.body?.cancel();
+		}
+		const res = await fetch(`${hub.url}/decks/broken/presenter`);
+		expect(res.status, hub.output()).toBe(200);
+		const boot = record(bootOf(await res.text()));
+		expect(Object.keys(boot).sort()).toEqual(['errors', 'mode']);
+		expect(boot).toMatchObject({ mode: 'presenter', errors: [{ rule: expect.any(String) }] });
 	});
 });
 

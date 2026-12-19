@@ -11,6 +11,7 @@ import {
 	readDerivedMedia,
 	readOpenedDeck,
 	withBoot,
+	withTitle,
 	type BuiltGenerationJson,
 	type DerivedMediaJson,
 	type GenerationsJson,
@@ -127,7 +128,8 @@ async function deckDocument(o: DeckDocumentInput & { mode: PlayerModeJson }): Pr
 	if (generation === null) return plainText(503, noGenerationText(o.generations.lastBuild));
 	const presenter = o.mode === 'present' ? o.presenter : undefined;
 	const html = await playerDocument({ generation, mode: o.mode, opened, derived: o.derived, ...(presenter === undefined ? {} : { presenter }) });
-	return htmlResponse(html);
+	// 발표 문서의 탭은 덱의 제목을 보인다. 덱 카드의 문서는 탭에 뜨지 않는다
+	return htmlResponse(o.mode === 'present' && opened.ok ? withTitle(html, opened.deck.title) : html);
 }
 
 const htmlResponse = (html: string): Response =>
@@ -166,8 +168,8 @@ export async function presenterDocument(o: {
 	const generation = o.generations.generation;
 	if (generation === null) return plainText(503, noGenerationText(o.generations.lastBuild));
 	const { manifest, dir } = generation;
-	const html = await readFile(join(dir, manifest.player.html), 'utf8');
-	return htmlResponse(withBoot(html, manifest.id, presenterBoot(opened, o.deck, o.frame)));
+	const html = withBoot(await readFile(join(dir, manifest.player.html), 'utf8'), manifest.id, presenterBoot(opened, o.deck, o.frame));
+	return htmlResponse(opened.ok ? withTitle(html, `발표자 보기 · ${opened.deck.title}`) : html);
 }
 
 /** path 는 세대 폴더 기준의 상대 경로다(/ 로 나눈다). */

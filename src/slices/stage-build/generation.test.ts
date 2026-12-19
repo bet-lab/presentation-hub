@@ -30,6 +30,7 @@ import {
 	stageScreen,
 	startStopOf,
 	withBoot,
+	withTitle,
 	type PlayerBootJson,
 	type SceneMetaJson
 } from './generation.wire.ts';
@@ -841,6 +842,19 @@ describe('withBoot', () => {
 		expect(html).toMatch(/<script type="application\/json" id="ph-boot">[^<]*<\/script>\s*<\/head>/);
 		expect(html.match(/<base /g)).toHaveLength(1);
 		expect(html.match(/id="ph-boot"/g)).toHaveLength(1);
+	});
+
+	it('withTitle 은 탭 제목만 바꾸고, 제목의 <, >, & 를 글자로 적는다', () => {
+		const html = withTitle(withBoot(PLAYER_HTML, '0123456789abcdef', LARGE_BOOT), '분기 실적 <요약> & 전망');
+		expect(html).toContain('<title>분기 실적 &lt;요약&gt; &amp; 전망</title>');
+		expect(html.match(/<title>/g)).toHaveLength(1);
+		expect(html).toMatch(/<script type="application\/json" id="ph-boot">[^<]*<\/script>\s*<\/head>/);
+		// 바꿀 글에 $ 가 있어도 그대로 적는다
+		expect(withTitle(PLAYER_HTML, '$& $1 가격')).toContain('<title>$&amp; $1 가격</title>');
+	});
+
+	it('title 이 없는 문서에 withTitle 을 부르면 던진다', () => {
+		expect(() => withTitle('<html><head></head><body></body></html>', '덱')).toThrow('title');
 	});
 
 	it('head 가 열리지 않았거나 닫히지 않은 문서는 던진다', () => {

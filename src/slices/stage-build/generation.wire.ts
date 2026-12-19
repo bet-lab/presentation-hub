@@ -942,6 +942,19 @@ export function withBoot(playerHtml: string, generationId: string, boot: PlayerB
 	);
 }
 
+const TITLE = /<title>[^<]*<\/title>/i;
+
+const escapeText = (text: string): string => text.replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;');
+
+/**
+ * 플레이어 문서의 탭 제목을 title 로 바꾼다. 발표 문서와 발표자 보기 문서가 덱의 제목을 탭에 보인다. 문서에 title 요소가 없으면
+ * 던진다
+ */
+export function withTitle(playerHtml: string, title: string): string {
+	if (!TITLE.test(playerHtml)) throw new Error('세대의 플레이어 문서에 title 이 없다');
+	return playerHtml.replace(TITLE, () => `<title>${escapeText(title)}</title>`);
+}
+
 /** 세대가 아직 없을 때 발표 주소가 내는 글. 마지막 빌드 시도의 거절을 한 줄씩 적는다(경로는 빌드가 이미 화면용으로 바꿨다) */
 export function noGenerationText(lastBuild: BuildEventJson | null): string {
 	const errors = lastBuild === null || lastBuild.ok ? [] : lastBuild.errors;
