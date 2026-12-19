@@ -277,21 +277,23 @@ html[data-presenter] body {
 }
 
 /*
- * 배치. 왼쪽에 지금 화면을 크게 두고, 오른쪽 위에 다음 화면, 그 아래에 노트를 둔다. 머리 띠와 자리 띠는 폭 전체다.
- * 다음 화면은 오른쪽 칸의 폭을 다 쓰고, 노트가 남은 높이를 받는다
+ * 배치. 오른쪽에 노트를 크게 두고, 왼쪽 위에 지금 화면, 그 아래에 다음 화면을 둔다. 머리 띠와 자리 띠는 폭 전체다.
+ * 두 화면 틀은 저마다의 칸 안에서 비율을 지키며 가장 크게 선다
  */
 .ph-presenter {
-	grid-template-columns: minmax(0, 2fr) minmax(0, 1fr);
-	grid-template-rows: auto auto minmax(0, 1fr) auto;
+	grid-template-columns: minmax(0, 1fr) minmax(0, 1.2fr);
+	grid-template-rows: auto minmax(0, 1.45fr) minmax(0, 1fr) auto;
 	grid-template-areas:
 		'bar bar'
-		'now next'
 		'now notes'
+		'next notes'
 		'nav nav';
 }
-.ph-presenter-next .ph-presenter-fit {
-	container-type: normal;
+.ph-presenter-notes-body {
+	gap: 1rem;
+	font-size: 1.625rem;
+	line-height: 1.55;
 }
-.ph-presenter-next .ph-presenter-frame {
-	width: 100%;
+.ph-presenter-beat-note + .ph-presenter-note {
+	padding-top: 1rem;
 }

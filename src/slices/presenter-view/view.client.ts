@@ -185,8 +185,8 @@ const paragraphs = (doc: Document, text: string, className: string): HTMLParagra
 		.filter((part) => part !== '')
 		.map((part) => element(doc, 'p', className, part));
 
-/** 발표자 보기를 어둡게 그린다. 발표장은 어둡고, 발표자의 화면이 밝으면 청중 쪽으로 빛이 샌다 */
-const DARK = true;
+/** 발표자 보기를 밝게 그린다. 허브 화면과 같은 바탕이다 */
+const DARK = false;
 
 const STATUS = {
 	waiting: '발표 화면을 기다리는 중입니다',
