@@ -94,12 +94,13 @@ const INERT_STAGE: StageHandle = {
 
 /**
  * 발표 화면 쪽을 시작한다. presenter 는 발표자 보기를 여는 주소(같은 출처의 경로)다. null 이면 이 문서의 주소에 발표자 보기의 해시를
- * 붙여 연다(구운 파일은 한 파일이 두 역할을 한다). 주소의 해시가 발표자 보기를 가리키면 이 문서는 발표 화면이 아니므로 아무것도 하지
- * 않는 손잡이를 돌려준다
+ * 붙여 연다(구운 파일은 한 파일이 두 역할을 한다). 그래서 presenter 가 null 인 문서에서 주소의 해시가 발표자 보기를 가리키면 이 문서는
+ * 발표 화면이 아니므로 아무것도 하지 않는 손잡이를 돌려준다. presenter 가 있는 문서(허브의 발표 문서)는 발표자 보기와 주소가 따로라
+ * 해시가 발표자 보기를 가리켜도 발표 화면이다. 그 해시는 새 토큰과 지금 자리로 다시 적힌다
  */
 export function startStageLink(win: LinkWindow, o: StageSource, presenter: string | null = null): StageHandle {
 	const role = parseHash(win.location.hash);
-	if (role instanceof PresenterRole) return INERT_STAGE;
+	if (role instanceof PresenterRole && presenter === null) return INERT_STAGE;
 	const token = role instanceof StageRole ? role.token : SessionToken.random();
 	const initialAt = role instanceof StageRole ? role.at.value : null;
 	const restart = RestartId.random(); // 문서를 불러올 때마다 새로 발급한다
@@ -189,11 +190,12 @@ export function startStageLink(win: LinkWindow, o: StageSource, presenter: strin
 	win.addEventListener('pagehide', onLeave);
 
 	// 열린 발표 탭에서 주소의 자리를 고치면(문서는 다시 불러오지 않는다) 그 자리로 간다. 해시에는 이 세션의 토큰과 간 자리를 다시
-	// 적는다. 이 문서가 replaceState 로 적은 해시는 이 사건을 내지 않는다
+	// 적는다. 토큰이 다른 해시(다른 세션의 주소)로는 가지 않고 지금 자리를 다시 적는다. 이 문서가 replaceState 로 적은 해시는 이
+	// 사건을 내지 않는다
 	const onHash = (): void => {
 		shownHash = win.location.hash;
 		const role = parseHash(win.location.hash);
-		if (role instanceof StageRole) {
+		if (role instanceof StageRole && role.token.equals(token)) {
 			o.onCommand({ action: 'goto', at: role.at.value });
 			if (published) publish();
 			else remember();

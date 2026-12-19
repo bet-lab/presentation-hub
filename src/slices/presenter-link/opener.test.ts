@@ -266,6 +266,29 @@ describe('발표 화면의 시작', () => {
 		expect(link.initialAt).toBe(0);
 	});
 
+	it('발표자 보기 주소를 따로 받은 문서(허브의 발표 문서)는 해시가 발표자 보기를 가리켜도 발표 화면으로 서고, 해시를 새 토큰으로 다시 적는다', () => {
+		const win = fakeWindow(`#presenter&s=${TOKEN}`, 'https://hub.test/decks/demo/present');
+		const link = startStageLink(win, source(2), '/decks/demo/presenter');
+		teardown.push(link.close);
+		expect(link.initialAt).toBeNull();
+		expect(link.token).not.toBe(TOKEN);
+		link.publish();
+		expect(win.location.hash).toBe(`#s=${link.token}&at=2`);
+		expect(link.openPresenter()).toBe('opened');
+		expect(win.opens[0]?.url).toBe(`/decks/demo/presenter#presenter&s=${link.token}`);
+	});
+
+	it('발표자 보기 주소가 없는 문서(구운 파일)는 해시가 발표자 보기를 가리키면 발표 화면 쪽이 아무것도 하지 않는다', () => {
+		const win = fakeWindow(`#presenter&s=${TOKEN}`);
+		const link = startStageLink(win, source(2));
+		teardown.push(link.close);
+		link.publish();
+		link.remember();
+		expect(win.location.hash).toBe(`#presenter&s=${TOKEN}`);
+		expect(link.openPresenter()).toBe('blocked');
+		expect(win.opens).toEqual([]);
+	});
+
 	it('발표자 보기가 아닌 해시로는 발표자 연결이 아무것도 하지 않는다', async () => {
 		const stage = fakeWindow();
 		const link = startStageLink(stage, source());
@@ -335,14 +358,17 @@ describe('열린 발표 탭에서 주소의 자리를 고치기', () => {
 		expect(orders).toEqual([]);
 	});
 
-	it('토큰을 바꿔 적어도 이 세션의 토큰을 지킨다', () => {
-		const win = fakeWindow(`#s=${TOKEN}&at=0`);
-		const { source: src } = moving();
+	it('다른 세션의 토큰으로 고치면 가지 않고, 이 세션의 토큰과 지금 자리를 다시 적는다', () => {
+		const win = fakeWindow(`#s=${TOKEN}&at=1`);
+		const { orders, source: src } = moving();
 		const link = startStageLink(win, src);
 		teardown.push(link.close);
+		src.onCommand({ action: 'goto', at: 1 });
+		orders.length = 0;
 		link.publish();
 		win.editHash('#s=00000000000000000000000000000001&at=2');
-		expect(win.location.hash).toBe(`#s=${TOKEN}&at=2`);
+		expect(orders).toEqual([]);
+		expect(win.location.hash).toBe(`#s=${TOKEN}&at=1`);
 	});
 
 	it('발표 화면을 닫은 뒤에는 해시를 고쳐도 아무것도 하지 않는다', () => {

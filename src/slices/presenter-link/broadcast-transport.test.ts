@@ -403,6 +403,49 @@ describe('허브의 채널 운반', () => {
 		expect(again.orders).toEqual([{ action: 'next' }]);
 	});
 
+	it('다시 불러온 발표 화면의 첫 상태로 이은 발표자 보기는 다음 박동을 기다리지 않고 살아 있다고 알린다', async () => {
+		const bus = fakeBus();
+		const first = stage(bus);
+		first.link.publish();
+		const v = presenter(bus);
+		await run(300);
+		first.win.fire('pagehide');
+		first.link.close();
+		await settle();
+		const again = stage(bus);
+		const hellos = sentBy(bus, 'hello');
+		again.link.publish();
+		await settle();
+		expect(v.last()?.connected).toBe(true);
+		expect(sentBy(bus, 'hello')).toBe(hellos + 1);
+		// 그 알림으로 발표 화면이 이 창을 알므로, 곧바로 떠나도 떠남 알림이 닿는다
+		again.win.fire('pagehide');
+		await settle();
+		expect(v.last()?.connected).toBe(false);
+	});
+
+	it('살아 있다고 알리기 전에 명령부터 보낸 발표자 보기도 붙여, 처리한 뒤의 상태와 떠남 알림을 보낸다', async () => {
+		const bus = fakeBus();
+		const s = stage(bus);
+		s.link.publish(); // 붙은 창이 없어도 첫 상태 하나는 채널에 나간다
+		await settle();
+		const announced = bus.sent.map((m) => parseMessage(m.data)).find((m) => m instanceof StateMessage);
+		const token = SessionToken.parse(TOKEN);
+		const seq = CommandSeq.parse(1);
+		if (!(announced instanceof StateMessage) || token instanceof InvalidToken || seq instanceof InvalidNumber) throw new Error('값이 아니다');
+		const states = sentBy(bus, 'state');
+		const command = new Command(WindowId.random(), seq, announced.state.restart, new Next());
+		bus.inject(channelName(token), serializeMessage(new CommandMessage(command)));
+		await settle();
+		expect(s.orders).toEqual([{ action: 'next' }]);
+		const after = bus.sent.slice(-1).map((m) => parseMessage(m.data));
+		expect(sentBy(bus, 'state')).toBeGreaterThan(states);
+		expect(after[0] instanceof StateMessage ? after[0].state.at.value : null).toBe(1);
+		s.win.fire('pagehide');
+		await settle();
+		expect(bus.sent.some((m) => parseMessage(m.data) instanceof StageGone)).toBe(true);
+	});
+
 	it('같은 토큰의 다른 발표 화면이 떠난다고 알려도 이어진 연결은 그대로다', async () => {
 		const bus = fakeBus();
 		const s = stage(bus);

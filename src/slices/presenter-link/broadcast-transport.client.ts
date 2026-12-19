@@ -27,7 +27,7 @@ export type OpenChannel = (name: string) => Channel;
 export type StageBroadcast = { announce(m: StateMessage): void; stop(): void };
 
 /**
- * 발표 화면 쪽. 처음 보는 발표자 보기가 살아 있다고 알리면 link 를 부른다. 그 발표자 보기가 떠난다고 알리거나 quietMs 동안
+ * 발표 화면 쪽. 처음 보는 발표자 보기가 살아 있다고 알리거나 명령을 보내면 link 를 부른다. 그 발표자 보기가 떠난다고 알리거나 quietMs 동안
  * 아무것도 보내지 않으면 잊고, 모두 잊으면 unlink 를 부른다. 한 채널에 붙은 발표자 보기 모두가 같은 상태를 받는다.
  */
 export function acceptBroadcast(open: OpenChannel, token: SessionToken, on: StageListener, t: Partial<Timing> = {}): StageBroadcast {
@@ -61,15 +61,20 @@ export function acceptBroadcast(open: OpenChannel, token: SessionToken, on: Stag
 		if (beat !== null) end.send(beat);
 	};
 
+	// 그 창이 살아 있다고 센다. 처음 보는 창이면 붙이고 link 를 부른다
+	const alive = (win: string): void => {
+		const known = presenters.has(win);
+		presenters.set(win, 0);
+		if (known) return;
+		timer ??= setInterval(tick, timing.heartbeatMs);
+		on.link(end);
+	};
+
 	channel.addEventListener('message', (e) => {
 		if (closed) return;
 		const m = parseMessage(e.data);
 		if (m instanceof Hello) {
-			const known = presenters.has(m.win.value);
-			presenters.set(m.win.value, 0);
-			if (known) return;
-			timer ??= setInterval(tick, timing.heartbeatMs);
-			on.link(end);
+			alive(m.win.value);
 			return;
 		}
 		if (m instanceof Bye) {
@@ -77,8 +82,9 @@ export function acceptBroadcast(open: OpenChannel, token: SessionToken, on: Stag
 			return;
 		}
 		if (m instanceof CommandMessage) {
-			const win = m.command.win.value;
-			if (presenters.has(win)) presenters.set(win, 0);
+			// 다시 불러온 발표 화면의 첫 상태(announce)로 이은 발표자 보기는 다음 알림 전에 명령부터 보낼 수 있다. 명령을 보낸 창도
+			// 살아 있는 창으로 붙여, 처리한 뒤의 상태와 떠남 알림이 그 창에 닿게 한다
+			alive(m.command.win.value);
 			on.message(m);
 		}
 		// 다른 창이 보낸 상태(같은 토큰의 발표 화면이 또 있을 때)는 듣지 않는다
@@ -161,6 +167,8 @@ export function connectBroadcast(open: OpenChannel, token: SessionToken, me: Win
 			};
 			armQuiet();
 			on.open(end, m.state);
+			// 다시 불러온 발표 화면의 첫 상태로 이었으면 그 화면은 아직 이 창을 모른다. 다음 박동을 기다리지 않고 알린다
+			hello();
 			return;
 		}
 		armQuiet();

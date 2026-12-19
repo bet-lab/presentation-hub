@@ -53,12 +53,13 @@ export function createStopFrame(box: HTMLElement, src: string, label: string): S
 
 	const apply = (): void => {
 		if (closed || deck === null || wanted === undefined) return;
+		// 끝도 하나의 청함이다. 차례를 올려 늦게 끝난 앞 옮기기가 끝 표시를 덮지 않게 한다
+		const mine = ++turn;
 		if (wanted === null) {
 			box.dataset.state = 'end';
 			return;
 		}
 		const at = wanted;
-		const mine = ++turn;
 		if (at >= deck.stops()) {
 			box.dataset.state = 'failed';
 			return;
