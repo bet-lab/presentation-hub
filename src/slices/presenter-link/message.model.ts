@@ -1,5 +1,5 @@
 import type { Command } from './command.model.ts';
-import type { Elapsed, RestartId, Revision, SceneTime, SessionToken, StopIndex } from './session.values.ts';
+import type { Elapsed, RestartId, Revision, SceneTime, SessionToken, StopIndex, WindowId } from './session.values.ts';
 
 /** 발표 화면이 정본으로 가진 상태. 발표자 보기는 받은 값을 그대로 그린다. */
 export class PresenterState {
@@ -14,9 +14,27 @@ export class PresenterState {
 	) {}
 }
 
-// 포트로 오가는 메시지
+// 두 운반으로 오가는 메시지
 export class Ack {
 	declare private readonly nominal: void;
+}
+
+/** 발표자 보기가 살아 있다는 알림. 연결을 맺을 때와 박동마다 보낸다. 발표 화면은 이 알림이 끊긴 창을 잊는다 */
+export class Hello {
+	declare private readonly nominal: void;
+	constructor(readonly win: WindowId) {}
+}
+
+/** 발표자 보기가 떠난다는 알림. 창을 닫거나 다시 불러올 때 보낸다 */
+export class Bye {
+	declare private readonly nominal: void;
+	constructor(readonly win: WindowId) {}
+}
+
+/** 발표 화면이 떠난다는 알림. 그 문서의 재시작 번호를 싣는다. 발표자 보기는 그 문서와 이어져 있었으면 끊긴 것으로 본다 */
+export class StageGone {
+	declare private readonly nominal: void;
+	constructor(readonly restart: RestartId) {}
 }
 
 export class StateMessage {

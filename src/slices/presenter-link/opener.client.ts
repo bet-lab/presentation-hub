@@ -4,14 +4,10 @@ import { decide } from './gate.decide.ts';
 import { Accepted, Gate } from './gate.model.ts';
 import { Command, GoTo, Next, Prev, ResetClock } from './command.model.ts';
 import { parseHash, presenterHash, stageHash } from './link.wire.ts';
-import { CommandMessage, PresenterRole, PresenterState, StageRole, StateMessage } from './message.model.ts';
-import {
-	acceptPresenter,
-	connectToOpener,
-	type PresenterEnd,
-	type StageEnd,
-	type TransportWindow
-} from './port-transport.client.ts';
+import { CommandMessage, PresenterRole, PresenterState, StageGone, StageRole, StateMessage } from './message.model.ts';
+import { acceptBroadcast, connectBroadcast, type Channel } from './broadcast-transport.client.ts';
+import { acceptPresenter, connectToOpener, type TransportWindow } from './port-transport.client.ts';
+import type { PresenterEnd, PresenterListener, StageEnd } from './transport.client.ts';
 import {
 	CommandSeq,
 	Elapsed,
@@ -30,6 +26,11 @@ export type LinkWindow = TransportWindow & {
 	readonly history: { replaceState(data: null, unused: string, url: string): void };
 	// 팝업이 막히면 null 이다
 	open(url: string, target: string, features: string): unknown;
+	// 허브의 운반. 없는 브라우저면 포트로 잇는다
+	readonly BroadcastChannel?: new (name: string) => Channel;
+	// 발표 화면은 주소의 해시가 바뀌는 것을, 발표자 보기는 문서가 떠나는 것을 듣는다
+	addEventListener(type: 'hashchange' | 'pagehide', listener: () => void): void;
+	removeEventListener(type: 'hashchange' | 'pagehide', listener: () => void): void;
 };
 
 export type Action = 'next' | 'prev' | 'goto' | 'resetClock';
@@ -105,7 +106,8 @@ export function startStageLink(win: LinkWindow, o: StageSource, presenter: strin
 	let gate = Gate.empty();
 	let rev = 0;
 	let published = false;
-	let end: StageEnd | null = null;
+	// 발표자 보기가 붙은 끝. 포트 연결마다 하나, 허브의 채널에 하나다
+	const ends = new Set<StageEnd>();
 	let shownHash = win.location.hash;
 
 	// 지금 상태를 읽어 보낼 메시지로 만든다. 읽은 값이 값 범위를 벗어나면 보내지 않는다.
@@ -146,21 +148,27 @@ export function startStageLink(win: LinkWindow, o: StageSource, presenter: strin
 	};
 
 	const publish = (): void => {
+		const first = !published;
 		published = true;
 		const m = capture();
 		if (m === null) return;
 		if (m.state.at.isWithin(m.state.total)) writeHash(m.state.at);
-		end?.send(m);
+		for (const end of ends) end.send(m);
+		if (first) channel?.announce(m);
 	};
 
-	const stopAccepting = acceptPresenter(win, token, {
-		link: (l) => {
-			end = l;
+	// 두 운반이 같은 관문을 지난다. 어느 운반으로 온 명령이든 한 번만 처리하고, 처리할 때마다 붙은 끝 모두에 전체 상태를 보낸다
+	const listener = {
+		link: (l: StageEnd) => {
+			ends.add(l);
 			// 늦게 연 발표자 보기도 그때까지의 경과 시간이 든 첫 상태를 받는다. 첫 publish 전에는 보내지 않는다.
 			const m = published ? capture() : null;
 			if (m !== null) l.send(m);
 		},
-		message: (cm) => {
+		unlink: (l: StageEnd) => {
+			ends.delete(l);
+		},
+		message: (cm: CommandMessage) => {
 			const decision = decide(gate, cm.command, restart);
 			if (!(decision instanceof Accepted)) return;
 			gate = decision.gate;
@@ -168,7 +176,32 @@ export function startStageLink(win: LinkWindow, o: StageSource, presenter: strin
 			publish(); // 처리할 때마다 전체 상태를 회신한다
 		},
 		beat: () => (published ? capture() : null)
-	});
+	};
+	const stopPorts = acceptPresenter(win, token, listener);
+	const Broadcast = win.BroadcastChannel;
+	const channel = Broadcast === undefined ? null : acceptBroadcast((name) => new Broadcast(name), token, listener);
+
+	// 문서가 떠나면(닫기, 다시 불러오기) 붙은 발표자 보기에게 알린다. 다시 불러오는 동안 발표자 보기가 앞 문서를 보고 명령을 보내지 않는다
+	const onLeave = (): void => {
+		const gone = new StageGone(restart);
+		for (const end of ends) end.send(gone);
+	};
+	win.addEventListener('pagehide', onLeave);
+
+	// 열린 발표 탭에서 주소의 자리를 고치면(문서는 다시 불러오지 않는다) 그 자리로 간다. 해시에는 이 세션의 토큰과 간 자리를 다시
+	// 적는다. 이 문서가 replaceState 로 적은 해시는 이 사건을 내지 않는다
+	const onHash = (): void => {
+		shownHash = win.location.hash;
+		const role = parseHash(win.location.hash);
+		if (role instanceof StageRole) {
+			o.onCommand({ action: 'goto', at: role.at.value });
+			if (published) publish();
+			else remember();
+			return;
+		}
+		remember();
+	};
+	win.addEventListener('hashchange', onHash);
 
 	const name = `ph-presenter-${token.value}`;
 	// features 가 없으면 Chromium·Safari 는 탭으로 연다. 탭이면 발표 화면이 가려지거나 전체 화면에서 밀려나고,
@@ -189,8 +222,11 @@ export function startStageLink(win: LinkWindow, o: StageSource, presenter: strin
 		// 한글 자판에서도 KeyP 는 KeyP 다. 조합 중의 키와 단축키 조합은 입력이 아니다.
 		isOpenKey: (e) => e.code === 'KeyP' && !e.metaKey && !e.ctrlKey && !e.altKey && !e.isComposing,
 		close() {
-			stopAccepting();
-			end = null;
+			win.removeEventListener('hashchange', onHash);
+			win.removeEventListener('pagehide', onLeave);
+			stopPorts();
+			channel?.stop();
+			ends.clear();
 		}
 	};
 }
@@ -223,7 +259,7 @@ export function startPresenterLink(win: LinkWindow, o: { onState(s: PresenterSna
 		show(true);
 	};
 
-	const stop = connectToOpener(win, role.token, {
+	const listener: PresenterListener = {
 		open: (l, first) => {
 			end = l;
 			take(first);
@@ -233,7 +269,17 @@ export function startPresenterLink(win: LinkWindow, o: { onState(s: PresenterSna
 			end = null;
 			show(false);
 		}
-	});
+	};
+	// 구운 파일(file://)은 BroadcastChannel 이 브라우저마다 닿지 않을 수 있어 window.opener 와 포트로 잇는다. 허브는 채널로 잇는다:
+	// 발표 화면이 연 창이 아니어도(주소를 옮겨 연 창) 이어진다
+	const Broadcast = win.BroadcastChannel;
+	const transport =
+		win.location.href.startsWith('file:') || Broadcast === undefined
+			? connectToOpener(win, role.token, me, listener)
+			: connectBroadcast((name) => new Broadcast(name), role.token, me, listener);
+	// 창을 닫거나 다시 불러오면 발표 화면이 이 창을 바로 잊도록 떠난다고 알린다
+	const onLeave = (): void => transport.leave();
+	win.addEventListener('pagehide', onLeave);
 
 	return {
 		send(action, at) {
@@ -246,7 +292,8 @@ export function startPresenterLink(win: LinkWindow, o: { onState(s: PresenterSna
 			end.send(new CommandMessage(new Command(me, next, last.restart, order)));
 		},
 		close() {
-			stop();
+			win.removeEventListener('pagehide', onLeave);
+			transport.stop();
 			end = null;
 		}
 	};

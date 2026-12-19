@@ -13,14 +13,23 @@ type FakeWindow = {
 	blockOpen: boolean;
 	open(url: string, name: string, features: string): unknown;
 	postMessage(data: unknown, targetOrigin: string, transfer: MessagePort[]): void;
-	addEventListener(type: 'message', listener: (e: OfferEvent) => void): void;
-	removeEventListener(type: 'message', listener: (e: OfferEvent) => void): void;
+	addEventListener: LinkWindow['addEventListener'];
+	removeEventListener: LinkWindow['removeEventListener'];
+	/** 사람이 주소 창에서 해시를 고친 것처럼 해시를 바꾸고 hashchange 를 일으킨다 */
+	editHash(hash: string): void;
 };
 
 // 가짜 창: postMessage 가 받는 창 쪽에 { data, ports } 로 도착한다.
 // replaceState 에 넘긴 주소는 브라우저처럼 문서의 기준 주소(<base> 가 있으면 그것)로 푼다.
 function fakeWindow(hash = '', page = 'file:///deck/index.html', base = page): FakeWindow {
-	const listeners = new Set<(e: OfferEvent) => void>();
+	const byType = new Map<string, Set<(e: OfferEvent) => void>>();
+	const listenersOf = (type: string): Set<(e: OfferEvent) => void> => {
+		const found = byType.get(type);
+		if (found !== undefined) return found;
+		const made = new Set<(e: OfferEvent) => void>();
+		byType.set(type, made);
+		return made;
+	};
 	const win: FakeWindow = {
 		opener: null,
 		location: { href: `${page}${hash}`, hash },
@@ -39,14 +48,19 @@ function fakeWindow(hash = '', page = 'file:///deck/index.html', base = page): F
 		},
 		postMessage: (data, _targetOrigin, transfer) => {
 			queueMicrotask(() => {
-				for (const l of listeners) l({ data, ports: transfer });
+				for (const l of listenersOf('message')) l({ data, ports: transfer });
 			});
 		},
-		addEventListener: (_type, l) => {
-			listeners.add(l);
+		addEventListener: (type: string, l: (e: OfferEvent) => void) => {
+			listenersOf(type).add(l);
 		},
-		removeEventListener: (_type, l) => {
-			listeners.delete(l);
+		removeEventListener: (type: string, l: (e: OfferEvent) => void) => {
+			listenersOf(type).delete(l);
+		},
+		editHash: (next) => {
+			win.location.hash = next;
+			win.location.href = `${page}${next}`;
+			for (const l of listenersOf('hashchange')) l({ data: null, ports: [] });
 		}
 	};
 	return win;
@@ -264,6 +278,81 @@ describe('발표 화면의 시작', () => {
 		await vi.advanceTimersByTimeAsync(2000);
 		expect(states).toEqual([]);
 		p.close();
+	});
+});
+
+describe('열린 발표 탭에서 주소의 자리를 고치기', () => {
+	// 받은 명령대로 자리를 옮기는 발표 화면. 덱 밖의 자리로는 가지 않는다
+	const moving = (total = 5) => {
+		let at = 0;
+		const orders: { action: string; at?: number }[] = [];
+		return {
+			orders,
+			source: {
+				state: () => ({ at, total, time: 0, elapsedMs: 0 }),
+				onCommand: (c: { action: 'next' | 'prev' | 'goto' | 'resetClock'; at?: number }) => {
+					orders.push(c);
+					if (c.action === 'goto' && c.at !== undefined && c.at < total) at = c.at;
+				}
+			}
+		};
+	};
+
+	it('해시의 at 을 고치면 그 자리로 가는 명령을 내고, 해시에 이 세션의 토큰과 간 자리를 적는다', () => {
+		const win = fakeWindow(`#s=${TOKEN}&at=1`);
+		const { orders, source: src } = moving();
+		const link = startStageLink(win, src);
+		teardown.push(link.close);
+		link.publish();
+		win.editHash(`#s=${TOKEN}&at=3`);
+		expect(orders).toEqual([{ action: 'goto', at: 3 }]);
+		expect(win.location.hash).toBe(`#s=${TOKEN}&at=3`);
+	});
+
+	it('고친 해시가 덱 밖의 자리면 가지 않고, 해시를 지금 자리로 되돌린다', () => {
+		const win = fakeWindow(`#s=${TOKEN}&at=2`);
+		const { source: src } = moving();
+		const link = startStageLink(win, src);
+		teardown.push(link.close);
+		src.onCommand({ action: 'goto', at: 2 });
+		link.publish();
+		win.editHash(`#s=${TOKEN}&at=40`);
+		expect(win.location.hash).toBe(`#s=${TOKEN}&at=2`);
+	});
+
+	it('해시를 지우거나 발표 화면이 아닌 해시로 고치면 움직이지 않고 지금 자리를 다시 적는다', () => {
+		const win = fakeWindow(`#s=${TOKEN}&at=1`);
+		const { orders, source: src } = moving();
+		const link = startStageLink(win, src);
+		teardown.push(link.close);
+		src.onCommand({ action: 'goto', at: 1 });
+		orders.length = 0;
+		link.publish();
+		win.editHash('');
+		expect(win.location.hash).toBe(`#s=${TOKEN}&at=1`);
+		win.editHash(`#presenter&s=${TOKEN}`);
+		expect(win.location.hash).toBe(`#s=${TOKEN}&at=1`);
+		expect(orders).toEqual([]);
+	});
+
+	it('토큰을 바꿔 적어도 이 세션의 토큰을 지킨다', () => {
+		const win = fakeWindow(`#s=${TOKEN}&at=0`);
+		const { source: src } = moving();
+		const link = startStageLink(win, src);
+		teardown.push(link.close);
+		link.publish();
+		win.editHash('#s=00000000000000000000000000000001&at=2');
+		expect(win.location.hash).toBe(`#s=${TOKEN}&at=2`);
+	});
+
+	it('발표 화면을 닫은 뒤에는 해시를 고쳐도 아무것도 하지 않는다', () => {
+		const win = fakeWindow(`#s=${TOKEN}&at=0`);
+		const { orders, source: src } = moving();
+		const link = startStageLink(win, src);
+		link.publish();
+		link.close();
+		win.editHash(`#s=${TOKEN}&at=2`);
+		expect(orders).toEqual([]);
 	});
 });
 

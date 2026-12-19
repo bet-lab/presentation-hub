@@ -4,9 +4,12 @@ import * as v from 'valibot';
 import { Command, GoTo, Next, Prev, ResetClock } from './command.model.ts';
 import {
 	Ack,
+	Bye,
 	CommandMessage,
+	Hello,
 	InvalidMessage,
 	NoRole,
+	StageGone,
 	Offer,
 	PresenterRole,
 	PresenterState,
@@ -49,6 +52,9 @@ const CommandShape = v.variant('kind', [
 
 const MessageShape = v.variant('t', [
 	v.object({ t: v.literal('ack') }),
+	v.object({ t: v.literal('hello'), win: v.string() }),
+	v.object({ t: v.literal('bye'), win: v.string() }),
+	v.object({ t: v.literal('gone'), restart: v.string() }),
 	v.object({ t: v.literal('state'), state: StateShape }),
 	v.object({ t: v.literal('cmd'), cmd: CommandShape })
 ]);
@@ -94,13 +100,25 @@ const readCommand = (raw: CommandWire): Command | InvalidMessage => {
 	}
 };
 
-export function parseMessage(data: unknown): Ack | StateMessage | CommandMessage | InvalidMessage {
+export type LinkMessage = Ack | Hello | Bye | StageGone | StateMessage | CommandMessage;
+
+export function parseMessage(data: unknown): LinkMessage | InvalidMessage {
 	const result = v.safeParse(MessageShape, data);
 	if (!result.success) return new InvalidMessage();
 	const message = result.output;
 	switch (message.t) {
 		case 'ack':
 			return new Ack();
+		case 'hello':
+		case 'bye': {
+			const win = WindowId.parse(message.win);
+			if (win instanceof InvalidId) return new InvalidMessage();
+			return message.t === 'hello' ? new Hello(win) : new Bye(win);
+		}
+		case 'gone': {
+			const restart = RestartId.parse(message.restart);
+			return restart instanceof InvalidId ? new InvalidMessage() : new StageGone(restart);
+		}
 		case 'state': {
 			const state = readState(message.state);
 			return state instanceof InvalidMessage ? state : new StateMessage(state);
@@ -123,8 +141,11 @@ const commandWire = (c: Command): CommandWire => {
 	return unreachable;
 };
 
-export function serializeMessage(m: Ack | StateMessage | CommandMessage): unknown {
+export function serializeMessage(m: LinkMessage): unknown {
 	if (m instanceof Ack) return { t: 'ack' };
+	if (m instanceof Hello) return { t: 'hello', win: m.win.value };
+	if (m instanceof Bye) return { t: 'bye', win: m.win.value };
+	if (m instanceof StageGone) return { t: 'gone', restart: m.restart.value };
 	if (m instanceof StateMessage) {
 		const s = m.state;
 		return {
@@ -154,6 +175,13 @@ export function parseOffer(data: unknown): Offer | InvalidMessage {
 	if (!result.success) return new InvalidMessage();
 	const token = SessionToken.parse(result.output.token);
 	return token instanceof InvalidToken ? new InvalidMessage() : new Offer(token);
+}
+
+// ---------- 허브의 채널 ----------
+
+/** 허브에서 두 창이 함께 여는 BroadcastChannel 의 이름. 세션 토큰이 들어가 같은 덱의 두 세션이 섞이지 않는다 */
+export function channelName(token: SessionToken): string {
+	return `ph-presenter-link-${token.value}`;
 }
 
 // ---------- 주소 해시 ----------

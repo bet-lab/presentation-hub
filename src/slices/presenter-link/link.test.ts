@@ -1,13 +1,16 @@
 import { describe, expect, it } from 'vitest';
 import { Command, GoTo, Next, Prev, ResetClock } from './command.model.ts';
-import { parseHash, parseMessage, presenterHash, serializeMessage, stageHash } from './link.wire.ts';
+import { channelName, parseHash, parseMessage, presenterHash, serializeMessage, stageHash } from './link.wire.ts';
 import {
 	Ack,
+	Bye,
 	CommandMessage,
+	Hello,
 	InvalidMessage,
 	NoRole,
 	PresenterRole,
 	PresenterState,
+	StageGone,
 	StageRole,
 	StateMessage
 } from './message.model.ts';
@@ -120,6 +123,9 @@ describe('메시지', () => {
 
 	const messages = [
 		new Ack(),
+		new Hello(win('w1')),
+		new Bye(win('w1')),
+		new StageGone(restart('r1')),
 		new StateMessage(state),
 		new CommandMessage(command(new Next())),
 		new CommandMessage(command(new Prev())),
@@ -141,6 +147,20 @@ describe('메시지', () => {
 		});
 	});
 
+	it('살아 있다는 알림과 떠난다는 알림은 { t, win } 꼴이다', () => {
+		expect(serializeMessage(new Hello(win('w1')))).toEqual({ t: 'hello', win: 'w1' });
+		expect(serializeMessage(new Bye(win('w1')))).toEqual({ t: 'bye', win: 'w1' });
+		expect(serializeMessage(new StageGone(restart('r1')))).toEqual({ t: 'gone', restart: 'r1' });
+	});
+
+	it('허브의 채널 이름에 세션 토큰이 들어가 토큰마다 다르다', () => {
+		const a = SessionToken.parse('a1b2c3d4e5f60718293a4b5c6d7e8f90');
+		const b = SessionToken.parse('00000000000000000000000000000001');
+		if (a instanceof InvalidToken || b instanceof InvalidToken) throw new Error('토큰이 아니다');
+		expect(channelName(a)).toContain(a.value);
+		expect(channelName(a)).not.toBe(channelName(b));
+	});
+
 	it('t 가 없거나 cmd.kind 가 모르는 값이면 InvalidMessage 다', () => {
 		const cmd = { win: 'w1', seq: 1, restart: 'r1' };
 		for (const data of [
@@ -148,6 +168,11 @@ describe('메시지', () => {
 			'ack',
 			{},
 			{ t: 'nope' },
+			{ t: 'hello' },
+			{ t: 'hello', win: '' },
+			{ t: 'bye', win: 7 },
+			{ t: 'gone' },
+			{ t: 'gone', restart: '' },
 			{ t: 'cmd', cmd: { ...cmd, kind: 'jump' } },
 			{ t: 'cmd', cmd: { ...cmd } },
 			{ t: 'cmd', cmd: { ...cmd, kind: 'goto' } },
