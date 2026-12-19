@@ -106,10 +106,13 @@ function watch(page: Page, problems: string[]): void {
 	});
 }
 
+/** 준비되지 못한 까닭 뒤에 그때까지 모은 받지 못한 파일과 페이지 오류를 붙인다. 장면은 어느 매체를 읽지 못했는지 알리지 않는다 */
+const withProblems = (reason: string, problems: readonly string[]): string => [...new Set([reason, ...problems])].join('; ');
+
 /** 그 자리로 가서 준비되기를 기다린다. 정지 자리 수, 또는 실패의 까닭이다 */
 async function settle(page: Page, at: number | null, problems: readonly string[]): Promise<number | string> {
 	const settled = await within(page.evaluate(settleInPage, at), STOP_LIMIT, `${STOP_LIMIT / 1000}초 안에 준비되지 않았다`);
-	if (typeof settled === 'string') return settled;
+	if (typeof settled === 'string') return withProblems(settled, problems);
 	const media = await page.waitForFunction(brokenMediaInPage, undefined, { timeout: IMAGE_LIMIT });
 	// 빈 목록도 참이라, 받는 중(null)이 아니게 된 때 끝난다
 	const broken = (await media.jsonValue()) ?? [];
@@ -141,7 +144,7 @@ async function shootAll(page: Page, url: string, o: CapturePdfInputJson): Promis
 	// 캡처 문서는 정지 자리 0 에서 연다. 준비되지 못했으면 그 자리의 실패이고, 덱을 펴지 못했으면 자리 없는 실패다.
 	// 연 자리의 받지 못한 파일과 그리지 못한 매체는 아래 첫 자리에서 센다
 	const stops = await within(page.evaluate(settleInPage, null), STOP_LIMIT, `${STOP_LIMIT / 1000}초 안에 덱을 열지 못했다`);
-	if (typeof stops === 'string') return { ok: false, stop: stops.startsWith('ready-') ? 0 : null, message: stops };
+	if (typeof stops === 'string') return { ok: false, stop: stops.startsWith('ready-') ? 0 : null, message: withProblems(stops, problems) };
 	const shots: Uint8Array[] = [];
 	for (let at = 0; at < stops; at++) {
 		const settled = await settle(page, at, problems);

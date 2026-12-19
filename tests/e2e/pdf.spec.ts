@@ -55,9 +55,23 @@ function overLimits(what: string, d: PixelDifference, lumaLimit: number): string
 }
 /** 빠진 매체를 가리키는 덱이 쓰는 참조. 꼴은 맞지만 어디에도 없는 바이트다 */
 const MISSING = '0'.repeat(64);
+/** 매체 칸이 있는 기본 장면과 그 칸. 그 칸만 저장소에 없는 매체로 바꾼 덱을 찍는다 */
+const LOST = [
+	{ scene: 'two-column', field: 'image' },
+	{ scene: 'full-image', field: 'image' },
+	{ scene: 'pan-board', field: 'clip' }
+] as const;
 
 const BOARD = '작은 규칙이 무늬가 되기까지';
+const COVER = '세포 자동자를 알린 세 편의 글';
+const PART = '생명 게임에서 규칙 110까지';
 const LIFE = '생명 게임의 규칙은 두 줄이다';
+const RULE_30 = '한 줄 규칙 256개에 번호가 붙다';
+const COUNT = '256';
+const RULE_90 = '규칙 90을 한 칸에서 시작해 펼치면 시에르핀스키 삼각형이 나타난다';
+const DENSITY = '세대가 지나도 켜진 칸은 절반 근처에 머문다(%)';
+const RULE_110 = '규칙 110은 범용 계산기다';
+const CLOSING = '규칙은 짧고, 따라가 본 결과는 길다';
 const GARDNER = 'M. Gardner, Mathematical Games, Scientific American 223(4), 120–123 (1970)';
 const WOLFRAM = 'S. Wolfram, Statistical mechanics of cellular automata, Rev. Mod. Phys. 55, 601 (1983)';
 const COOK = 'M. Cook, Universality in elementary cellular automata, Complex Systems 15(1), 1–40 (2004)';
@@ -75,13 +89,17 @@ const DECKS: Record<string, { title: string; stops: Expected[] }> = {
 	pages: {
 		title: '세포 자동자를 알린 세 편의 글',
 		stops: [
-			{ heading: '세포 자동자를 알린 세 편의 글', unnumbered: true },
-			{ heading: LIFE, number: '2', source: GARDNER },
-			{ heading: LIFE, number: '2', source: GARDNER },
-			{ heading: LIFE, number: '2', source: GARDNER },
-			{ heading: '한 줄 규칙 256개에 번호가 붙다', number: '3', source: WOLFRAM },
-			{ heading: '규칙 110은 범용 계산기다', number: '4', source: COOK },
-			{ heading: '규칙은 짧고, 따라가 본 결과는 길다', number: '5' }
+			{ heading: COVER, unnumbered: true },
+			{ heading: PART, number: '2' },
+			{ heading: LIFE, number: '3', source: GARDNER },
+			{ heading: LIFE, number: '3', source: GARDNER },
+			{ heading: LIFE, number: '3', source: GARDNER },
+			{ heading: RULE_30, number: '4', source: WOLFRAM },
+			{ heading: COUNT, number: '5', source: WOLFRAM },
+			{ heading: RULE_90, number: '6' },
+			{ heading: DENSITY, number: '7' },
+			{ heading: RULE_110, number: '8', source: COOK },
+			{ heading: CLOSING, number: '9' }
 		]
 	}
 };
@@ -169,18 +187,12 @@ test.beforeAll(async () => {
 	await mkdir(scene, { recursive: true });
 	for (const [name, text] of Object.entries(NEVER_READY)) await writeFile(join(scene, name), text);
 	await putDeck(content.root, 'stuck', afterThree('stuck', { id: 'stuck', scene: 'never-ready', sceneVersion: 1, seed: 1, props: {}, beats: [] }));
-	await putDeck(
-		content.root,
-		'lost',
-		afterThree('lost', {
-			id: 'lost',
-			scene: 'two-column',
-			sceneVersion: 1,
-			seed: 1,
-			props: { title: '그림이 없는 낱장', points: ['그림은 이 기기에 없다'], image: `media:${MISSING}`, caption: '빠진 그림' },
-			beats: []
-		})
-	);
+	for (const { scene, field } of LOST) {
+		const preview: unknown = JSON.parse(await readFile(join(HUB, 'src/scenes', scene, 'preview.json'), 'utf8'));
+		if (typeof preview !== 'object' || preview === null) throw new Error(`${scene} 의 preview.json 이 객체가 아니다`);
+		const props = { ...preview, [field]: `media:${MISSING}` };
+		await putDeck(content.root, `lost-${scene}`, afterThree(`lost-${scene}`, { id: 'lost', scene, sceneVersion: 1, seed: 1, props, beats: [] }));
+	}
 });
 
 test.afterAll(() => site?.cleanup());
@@ -248,17 +260,23 @@ test('준비 약속이 끝나지 않는 장면을 띄우는 정지 자리에서 
 	expect(await isFile(out)).toBe(false);
 });
 
-test('읽지 못하는 매체를 가리키는 덱은 그 매체를 띄우는 정지 자리에서 그 번호와 매체를 알리고 실패한다', async () => {
-	test.setTimeout(90_000);
-	const engine = engineOf(test.info());
-	const out = join(where().out, `lost-${engine}.pdf`);
-	const ran = await printDeck({ deck: 'lost', content: where().content, out, engine });
-	expect(ran.code, ran.output).toBe(1);
-	expect(ran.output).toContain('정지 자리 2(PDF 3쪽)에서 멈췄다(그 자리의 구간이나 앞뒤 구간): ');
-	expect(ran.output).toContain(`받지 못한 파일(404): /media/${MISSING}`);
-	expect(ran.output).toContain('pdf: lost 덱을 찍지 못했다. 파일을 쓰지 않았다');
-	expect(await isFile(out)).toBe(false);
-});
+for (const { scene, field } of LOST) {
+	test(`${scene} 의 ${field} 칸이 읽지 못하는 매체를 가리키는 덱은 그 장면이 준비되지 못한 정지 자리에서 그 번호와 매체를 알리고 실패한다`, async () => {
+		test.setTimeout(90_000);
+		const engine = engineOf(test.info());
+		const deck = `lost-${scene}`;
+		const out = join(where().out, `${deck}-${engine}.pdf`);
+		const ran = await printDeck({ deck, content: where().content, out, engine });
+		expect(ran.code, ran.output).toBe(1);
+		// 매체를 읽지 못한 기본 장면은 캡처에서 준비를 실패로 끝낸다. 앞뒤 구간을 미리 띄우므로 셋째 구간의 자리에서 멈춘다
+		expect(ran.output).toContain(
+			`정지 자리 2(PDF 3쪽)에서 멈췄다(그 자리의 구간이나 앞뒤 구간): ready-failed: 앞뒤 구간 3(장면 ${scene})이 준비되지 못했다: 매체를 읽지 못했다`
+		);
+		expect(ran.output).toContain(`받지 못한 파일(404): /media/${MISSING}`);
+		expect(ran.output).toContain(`pdf: ${deck} 덱을 찍지 못했다. 파일을 쓰지 않았다`);
+		expect(await isFile(out)).toBe(false);
+	});
+}
 
 test('두 브라우저가 함께 재생하지 못하는 영상(mov)을 가리키는 덱의 PDF 는 재생용 파생본으로 그린다', async ({ page }, info) => {
 	test.setTimeout(180_000);
@@ -288,8 +306,8 @@ test('두 브라우저가 함께 재생하지 못하는 영상(mov)을 가리키
 		expect(ran.code, ran.output).toBe(0);
 		const drawn = await drawPdf(page, new Uint8Array(await readFile(out)), PX_PER_PT);
 		expect(drawn).toHaveLength(DECKS.pages?.stops.length ?? 0);
-		// 영상 칸이 보이는 자리(pages 의 넷째 쪽)에 빨간 영상이 그려졌다. 영상이 없는 첫 쪽에는 빨강이 없다
-		const [first, , , videoPage] = drawn;
+		// 영상 칸이 보이는 자리(pages 의 다섯째 쪽, 영상 구간의 마지막 정지 자리)에 빨간 영상이 그려졌다. 영상이 없는 첫 쪽에는 빨강이 없다
+		const [first, , , , videoPage] = drawn;
 		if (first === undefined || videoPage === undefined) throw new Error('쪽이 모자란다');
 		expect(redPixels(videoPage), `재생용 파생본 ${play.sha} 의 빨강`).toBeGreaterThan(20_000);
 		expect(redPixels(first)).toBe(0);
