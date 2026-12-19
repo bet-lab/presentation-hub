@@ -8,7 +8,7 @@
 | **결정일** | 2026-12-19 |
 | **결정자** | 리포 소유자 |
 | **부분 대체** | ADR-0001 「결정 — 축별 채택과 이탈」 축 4에서 검수 층에 실제 Safari를 둔 조항과, 「Trade-off」에서 실제 Safari 확인에 발표하는 기기에서 손이 든다고 한 문장. ADR-0005 「Trade-off」에서 실제 Safari의 `file://` 동작을 발표하는 기기에서 따로 확인한다는 문장과, 「결과」 첫 줄에서 오프라인 최소판을 실제 Safari에서도 확인한다는 부분. ADR-0006 「결과」 첫 줄에서 최소판을 실제 Safari에서도 연다는 부분 |
-| **출처** | 2026-12-19 소유자 결정. 발표에 쓰는 브라우저를 묻자 「대부분 chrome이나 edge임」이라고 답했고, 이어서 「safari 실행확인 앞으로 스킵해. 의사결정에 실어」라고 정했다 |
+| **출처** | 2026-12-19 리포 소유자 결정. 발표에 쓰는 브라우저는 대부분 Chrome이나 Edge이므로, 실제 Safari 실행 확인은 앞으로 하지 않고 결정 기록에 남긴다 |
 
 ## 맥락
 
@@ -18,7 +18,7 @@
 
 손 점검표에 기록이 있는 열 묶음(2단계 묶음 B부터 3단계 묶음 다까지) 가운데, 자동 시험을 머지 전에 돌린 묶음은 셋(D1, D2, 다)이고 손 점검까지 한 묶음은 하나(D2)다. 넷(C, E1, E2, 나2)은 구운 파일이 `main` 과 같아 돌리지 않았다. 셋(B, 가2, 라)은 소유자 결정으로 미뤘다. 소유자는 묶음 라와 다에서 왜 Safari를 보느냐고 물었다.
 
-2026-12-19 소유자는 발표에 대부분 Chrome이나 Edge를 쓴다고 답했다. 발표 브라우저가 Safari라는 전제가 맞지 않는다. CI의 `e2e-chrome` 잡은 공식 Chrome 채널(`playwright.config.ts` 의 `channel: 'chrome'`), 곧 진짜 Google Chrome으로 브라우저 시험을 모두 돌린다. 그 안에는 구운 파일을 네트워크를 끈 채 `file://` 로 여는 오프라인 시험(`tests/e2e/offline.spec.ts`)도 든다. Edge는 같은 Chromium 엔진이다. `e2e-webkit` 잡은 macOS 러너에서 Playwright의 WebKit으로 같은 시험을 돌린다.
+2026-12-19 소유자는 발표에 대부분 Chrome이나 Edge를 쓴다고 답했다. 발표 브라우저가 Safari라는 전제가 맞지 않는다. CI의 `e2e-chrome` 잡은 공식 Chrome 채널(`playwright.config.ts` 의 `channel: 'chrome'`), 곧 진짜 Google Chrome으로 관찰용(`@observe`)을 뺀 브라우저 시험을 돌린다. 그 안에는 굽기의 기본값인 두 꼴(`inline` 의 blob URL, `folder`)로 구운 파일을 네트워크를 끈 채 `file://` 로 여는 오프라인 시험(`tests/e2e/offline.spec.ts`)도 든다. Edge는 같은 Chromium 엔진이다. `e2e-webkit` 잡은 macOS 러너에서 Playwright의 WebKit으로 같은 시험을 돌린다.
 
 [ADR-0011](0011-framework-neutral-scene-contract-and-engine-clock.md) 「결과」의 「Chromium과 Safari에서」 실증은 2단계의 한 번짜리 확인이었고, Chrome과 WebKit(Playwright)으로 마쳤다. 이 기록은 그 조항을 바꾸지 않는다.
 
@@ -42,7 +42,7 @@
 
 - Safari로 발표할 때만 드러나는 차이는 확인하지 않은 채 남는다. 출처가 `"null"` 인 `file://` 문서에서 발표자 창을 열고 잇는 일, 영상 디코딩과 탐색한 자리의 프레임, 팝업 차단이 그렇다. Playwright의 WebKit은 엔진을 Safari와 같이 쓰지만 이 동작들은 보지 않는다.
 - 기본 장면 `pan-board` 의 영상 탐색 고침(PR #37)이 실제 Safari에서 보았던 결함(탐색 앞의 프레임을 내는 것)을 고쳤는지는 확정하지 않는다. 단위 시험과 WebKit의 브라우저 시험으로 확인한 상태로 둔다.
-- 도구로 남긴 시험은 돌지 않으므로, Safari나 macOS의 판이 올라 깨져도 바로 알지 못한다. 그 시험이 쓰는 도움 파일(정적 서버, WebDriver, 화면 색 읽기)의 단위 시험은 CI의 `check` 잡에서 그대로 돈다.
+- 도구로 남긴 시험은 돌지 않으므로, Safari나 macOS의 판이 올라 깨져도 바로 알지 못한다. 그 시험이 쓰는 도움 파일(정적 서버, WebDriver, 화면 색 읽기)의 통합 시험은 CI의 `check` 잡에서 그대로 돈다.
 
 ## 대안
 
@@ -55,7 +55,7 @@
 ## 결과
 
 - Handbook 「검증」에서 오프라인 파일 검증 층, 현재 `main` 관문의 합격 기준, 오프라인 발표 최소 검증판의 절차와 합격 기준, 5단계의 「실제 Safari」 줄, 증거 표를 이 기록에 맞춘다. `AGENTS.md` 와 Handbook의 목록·진행 상태도 맞춘다.
-- 설계 문서 2절의 기준 7, 17절의 실제 Safari 줄, 18절의 5단계, 19절과, 허브 화면 계획 10절의 「실제 Safari」 줄, 실행 로드맵 5단계의 작업 5를 이 기록에 맞춘다.
+- 설계 문서 2절의 기준 7, 4절의 브라우저, 5.5절의 화면 시험 줄, 17절의 실제 Safari 줄과 CI 문단, 18절의 5단계, 19절과, 허브 화면 계획 10절의 「실제 Safari」 줄, 실행 로드맵 5단계의 작업 5를 이 기록에 맞춘다.
 - `docs/checks/safari-manual.md` 의 머리말에 관문이 아니라고 적는다. 지난 묶음의 기록은 그때의 관문에 따른 것이라 그대로 둔다.
 - 묶음 계획(`docs/superpowers/plans/2026-12-18-deck-work-first.md`) 「미룬 것」에서 실제 Safari 검사를 기다리던 두 줄(`pan-board` 의 탐색 고침을 실제 Safari에서 재기, 묶음 다의 손 점검)을 닫는다.
 - Safari로 발표할 일이 생기면 남겨 둔 시험과 점검표로 그 발표 전에 확인할 수 있다. 그것을 다시 관문으로 둘지는 새 결정 기록으로 정한다.
