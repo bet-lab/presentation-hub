@@ -356,9 +356,11 @@ test.describe('발표자 보기', () => {
 			});
 			await presenter.mouse.move(0, 0);
 			if (BASELINE_PLATFORM[info.project.name] !== process.platform) return;
+			// 흐르는 경과 시간은 가린다. mask 는 맨 위 층의 popover 로 덮는데, 플레이어 문서의 ::backdrop 규칙이 그 뒤를 무대 바깥 색으로
+			// 칠해 화면 전체가 지워진다. 그래서 찍는 동안만 숨긴다
 			await expect(presenter).toHaveScreenshot(`presenter-${size.width}x${size.height}.png`, {
 				animations: 'disabled',
-				mask: [presenter.locator('.ph-presenter-clock')],
+				style: '.ph-presenter-clock { visibility: hidden; }',
 				maxDiffPixelRatio: 0.001
 			});
 		});
