@@ -6,7 +6,7 @@ import { join } from 'node:path';
 import { error } from '@sveltejs/kit';
 import { createNotifier } from '../../platform/notify.server.ts';
 import { readHubSettings } from '../../platform/settings.server.ts';
-import { listDecks, openDeck, openedDeckMedia, type DeckListJson } from '../../slices/deck-catalog/index.server.ts';
+import { listDecks, openDeck, openedDeckMedia, presenterDeck, type DeckListJson } from '../../slices/deck-catalog/index.server.ts';
 import { openMediaShelf, type MediaShelf } from '../../slices/media/index.server.ts';
 import {
 	buildNotice,
@@ -17,6 +17,7 @@ import {
 	generationSummary,
 	greeting,
 	presentDocument,
+	presenterDocument,
 	sceneMetasOf,
 	stageScreen,
 	type DerivedMediaJson,
@@ -34,8 +35,15 @@ import {
 	type BrowserWorkspaceListJson
 } from '../../slices/workspaces/index.server.ts';
 
-/** shelf 는 매체 창구다. 그 덱이 가리키는 원본의 파생본을 고르는 데 쓴다 */
-type DeckPageInput = { contentRoot: string; generations: GenerationsJson; id: string; shelf: MediaShelf };
+/**
+ * shelf 는 매체 창구다. 그 덱이 가리키는 원본의 파생본을 고르는 데 쓴다. base 는 그 덱의 주소가 놓이는 자리(라이브는 /decks/<id>,
+ * 작업 공간은 /w/<이름>/decks/<id>)이고, 발표 문서가 여는 발표자 보기와 발표자 보기가 그리는 덱 카드의 주소를 그 아래에 짓는다
+ */
+type DeckPageInput = { contentRoot: string; generations: GenerationsJson; id: string; shelf: MediaShelf; base: string };
+
+/** 덱 주소가 놓이는 자리. 덱 id 꼴이 아니면 그 덱은 열리지 않아(404) 이 주소가 문서에 실리지 않는다 */
+const liveDeckBase = (id: string): string => `/decks/${encodeURIComponent(id)}`;
+const workspaceDeckBase = (name: string, id: string): string => `/w/${encodeURIComponent(name)}/decks/${encodeURIComponent(id)}`;
 
 /**
  * 덱을 그 세대의 장면 메타로 열고, 그 덱이 가리키는 원본의 파생본 표를 매체 창구에서 받아(관계 파일은 그 내용 폴더에서 읽는다),
@@ -55,7 +63,16 @@ async function deckPage(
  * 라이브는 설정의 내용 뿌리와 지금 세대를 넘긴다
  */
 export function present(o: DeckPageInput): Promise<Response> {
-	return deckPage(o, presentDocument);
+	return deckPage(o, (p) => presentDocument({ ...p, presenter: `${o.base}/presenter` }));
+}
+
+/**
+ * 발표자 보기의 문서(/decks/<id>/presenter). 덱을 그 세대의 장면 메타로 열고, 연 덱의 제목·캔버스·노트와 덱 카드의 주소를 stage-build 의
+ * presenterDocument 에 넘긴다. 404·503 과 오류를 실은 문서의 갈림은 그쪽이 한다
+ */
+export async function presenter(o: Omit<DeckPageInput, 'shelf'>): Promise<Response> {
+	const opened = await openDeck({ contentRoot: o.contentRoot, id: o.id, scenes: sceneMetasOf(o.generations) });
+	return presenterDocument({ generations: o.generations, opened, deck: presenterDeck(opened), frame: `${o.base}/card` });
 }
 
 /** 덱 카드의 문서(/decks/<id>/card). 발표 주소와 같은 갈림으로 capture 모드의 문서를 낸다(stage-build 의 cardDocument) */
@@ -84,6 +101,8 @@ export type HubApp = {
 	present(id: string): Promise<Response>;
 	/** 덱 카드의 문서(capture 모드). id 는 주소의 덱 id 다. 첫 빌드가 끝날 때까지 기다린다 */
 	card(id: string): Promise<Response>;
+	/** 발표자 보기의 문서(presenter 모드). id 는 주소의 덱 id 다. 첫 빌드가 끝날 때까지 기다린다 */
+	presenter(id: string): Promise<Response>;
 	/** 덱 목록 화면의 값. 카드 플레이어의 한도는 설정(HUB_CARD_PLAYER_LIMIT)에서 온다 */
 	deckScreen(): DeckScreenJson;
 	/**
@@ -124,6 +143,8 @@ export type HubApp = {
 	workspacePresent(name: string, id: string): Promise<Response>;
 	/** 작업 공간의 덱 카드의 문서 */
 	workspaceCard(name: string, id: string): Promise<Response>;
+	/** 작업 공간의 발표자 보기의 문서 */
+	workspacePresenter(name: string, id: string): Promise<Response>;
 	/**
 	 * 작업 공간의 빌드 알림(SSE). 작업 공간을 열지 않는다. 감시를 시작하지 않았거나 멈춘 이름, 꼴이 틀린 이름이면 본문 없는 204 다
 	 * (브라우저는 다시 붙지 않는다)
@@ -166,8 +187,11 @@ export function compose(env: NodeJS.ProcessEnv): HubApp {
 				at,
 				notFound: () => error(404, 'Not Found')
 			}),
-		present: async (id) => present({ contentRoot: settings.contentRoot, generations: await generations.current(), id, shelf }),
-		card: async (id) => card({ contentRoot: settings.contentRoot, generations: await generations.current(), id, shelf }),
+		present: async (id) =>
+			present({ contentRoot: settings.contentRoot, generations: await generations.current(), id, shelf, base: liveDeckBase(id) }),
+		card: async (id) => card({ contentRoot: settings.contentRoot, generations: await generations.current(), id, shelf, base: liveDeckBase(id) }),
+		presenter: async (id) =>
+			presenter({ contentRoot: settings.contentRoot, generations: await generations.current(), id, base: liveDeckBase(id) }),
 		deckScreen: () => ({ playerLimit: settings.cardPlayerLimit }),
 		decks: async () => listDecks({ contentRoot: settings.contentRoot, scenes: sceneMetasOf(await generations.current()) }),
 		events: () => notifier.subscribe(generations.current().then(greeting)),
@@ -190,11 +214,15 @@ export function compose(env: NodeJS.ProcessEnv): HubApp {
 		},
 		workspacePresent: async (name, id) => {
 			const opened = await openWorkspace(name);
-			return present({ contentRoot: opened.path, generations: opened.generations, id, shelf });
+			return present({ contentRoot: opened.path, generations: opened.generations, id, shelf, base: workspaceDeckBase(opened.name, id) });
 		},
 		workspaceCard: async (name, id) => {
 			const opened = await openWorkspace(name);
-			return card({ contentRoot: opened.path, generations: opened.generations, id, shelf });
+			return card({ contentRoot: opened.path, generations: opened.generations, id, shelf, base: workspaceDeckBase(opened.name, id) });
+		},
+		workspacePresenter: async (name, id) => {
+			const opened = await openWorkspace(name);
+			return presenter({ contentRoot: opened.path, generations: opened.generations, id, base: workspaceDeckBase(opened.name, id) });
 		},
 		workspaceEvents: (name) => pool.events({ name }),
 		closeStreams: () => {

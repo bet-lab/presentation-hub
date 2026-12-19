@@ -1,0 +1,334 @@
+import type { PresenterDeck, StopNotes } from './boot.model.ts';
+import { createStopFrame, type StopFrame } from './frame.client.ts';
+import { listenViewKeys } from './keys.client.ts';
+
+// 발표자 보기 화면. 발표 화면이 보낸 상태만 그린다: 지금 자리, 전체 자리 수, 경과 시간, 이어져 있는지. 스스로 자리를 정하지 않고,
+// 누른 단추와 키는 명령으로 보내기만 한다(발표 화면이 처리하고 새 상태로 답한다).
+// 화면은 머리 띠(덱 제목, 전체 위치, 경과 시간과 다시 재기), 지금 화면, 다음 화면, 노트, 자리 띠(정지 자리마다 단추), 이전·다음 단추와
+// 이음 상태다. 배치와 밝기는 플레이어 문서의 presenter.css 가 정한다.
+// 경과 시간은 받은 값에 받은 뒤 지난 시간을 더해 그린다. 끊기면 마지막 값에서 멈춘다.
+
+/** 발표 화면이 보낸 상태(presenter-link 의 PresenterSnapshot 과 같은 꼴) */
+export type LinkState = { at: number; total: number; time: number; elapsedMs: number; connected: boolean };
+export type LinkAction = 'next' | 'prev' | 'goto' | 'resetClock';
+/** 발표 화면과 잇는 쪽(presenter-link 의 PresenterHandle 과 같은 꼴) */
+export type LinkPort = { send(action: LinkAction, at?: number): void; close(): void };
+
+export type ViewOptions = {
+	/** 발표 화면과 잇는다. 상태를 받을 때마다 onState 를 부른다 */
+	connect(onState: (state: LinkState) => void): LinkPort;
+	/** 지금 시각(ms, 단조) */
+	now(): number;
+	/** ms 마다 부른다. 돌려준 함수가 그만 부른다 */
+	every(ms: number, tick: () => void): () => void;
+};
+
+const pad = (n: number): string => String(n).padStart(2, '0');
+
+/** 경과 시간을 글로. 한 시간이 안 되면 분:초, 넘으면 시:분:초다 */
+export function clockText(ms: number): string {
+	const total = Math.max(0, Math.floor(ms / 1000));
+	const hours = Math.floor(total / 3600);
+	const minutes = Math.floor((total % 3600) / 60);
+	const seconds = total % 60;
+	return hours > 0 ? `${hours}:${pad(minutes)}:${pad(seconds)}` : `${pad(minutes)}:${pad(seconds)}`;
+}
+
+/** 경과 시간을 화면 읽기 프로그램이 읽는 글로 */
+const clockLabel = (ms: number): string => {
+	const total = Math.max(0, Math.floor(ms / 1000));
+	const hours = Math.floor(total / 3600);
+	const minutes = Math.floor((total % 3600) / 60);
+	const seconds = total % 60;
+	return [hours > 0 ? `${hours}시간` : '', minutes > 0 || hours > 0 ? `${minutes}분` : '', `${seconds}초`].filter((part) => part !== '').join(' ');
+};
+
+/** 그 자리가 구간 안 어디인지. 도착 화면은 「도착」, 멈춤점은 「멈춤 k / n」이다 */
+const beatText = (stop: StopNotes, beats: number): string => (stop.beat.value === 0 ? '도착' : `멈춤 ${stop.beat.value} / ${beats}`);
+
+type Parts = {
+	readonly main: HTMLElement;
+	readonly place: HTMLElement;
+	readonly placeNow: HTMLElement;
+	readonly clock: HTMLTimeElement;
+	readonly reset: HTMLButtonElement;
+	readonly where: HTMLElement;
+	readonly nextWhere: HTMLElement;
+	readonly notes: HTMLElement;
+	readonly status: HTMLElement;
+	readonly prev: HTMLButtonElement;
+	readonly next: HTMLButtonElement;
+	readonly stops: readonly HTMLButtonElement[];
+	readonly nowFrame: HTMLElement;
+	readonly nextFrame: HTMLElement;
+};
+
+const element = <K extends keyof HTMLElementTagNameMap>(
+	doc: Document,
+	tag: K,
+	className: string,
+	text?: string
+): HTMLElementTagNameMap[K] => {
+	const made = doc.createElement(tag);
+	if (className !== '') made.className = className;
+	if (text !== undefined) made.textContent = text;
+	return made;
+};
+
+const button = (doc: Document, className: string, text: string): HTMLButtonElement => {
+	const made = element(doc, 'button', className, text);
+	made.type = 'button';
+	return made;
+};
+
+/** 구간마다 멈춤점 수 */
+const beatsBySegment = (deck: PresenterDeck): Map<number, number> => {
+	const beats = new Map<number, number>();
+	for (const stop of deck.stops) beats.set(stop.segment.value, Math.max(beats.get(stop.segment.value) ?? 0, stop.beat.value));
+	return beats;
+};
+
+/** 화면의 뼈대를 만든다. 값은 render 가 채운다 */
+function build(root: HTMLElement, deck: PresenterDeck): Parts {
+	const doc = root.ownerDocument;
+	const main = element(doc, 'main', 'ph-presenter');
+	main.style.setProperty('--ph-canvas', `${deck.canvas.w} / ${deck.canvas.h}`);
+	main.style.setProperty('--ph-ratio', String(deck.canvas.w / deck.canvas.h));
+	main.dataset.link = 'waiting';
+
+	const bar = element(doc, 'header', 'ph-presenter-bar');
+	const title = element(doc, 'h1', 'ph-presenter-title', deck.title.text);
+	const place = element(doc, 'p', 'ph-presenter-place');
+	const placeNow = element(doc, 'span', 'ph-presenter-place-now', '–');
+	place.append(placeNow, element(doc, 'span', 'ph-presenter-place-total', ` / ${deck.stops.length}`));
+	const timer = element(doc, 'div', 'ph-presenter-timer');
+	const clock = element(doc, 'time', 'ph-presenter-clock', clockText(0));
+	clock.setAttribute('role', 'timer');
+	clock.setAttribute('aria-label', '지난 시간 0초');
+	const reset = button(doc, 'ph-presenter-reset', '다시 재기');
+	timer.append(clock, reset);
+	bar.append(title, place, timer);
+
+	const nowBox = element(doc, 'section', 'ph-presenter-now');
+	nowBox.setAttribute('aria-labelledby', 'ph-presenter-now-label');
+	const nowHead = element(doc, 'div', 'ph-presenter-head');
+	const nowLabel = element(doc, 'h2', 'ph-presenter-label', '지금');
+	nowLabel.id = 'ph-presenter-now-label';
+	const where = element(doc, 'p', 'ph-presenter-where');
+	nowHead.append(nowLabel, where);
+	const nowFrame = element(doc, 'div', 'ph-presenter-frame');
+	const nowFit = element(doc, 'div', 'ph-presenter-fit');
+	nowFit.append(nowFrame);
+	nowBox.append(nowHead, nowFit);
+
+	const nextBox = element(doc, 'section', 'ph-presenter-next');
+	nextBox.setAttribute('aria-labelledby', 'ph-presenter-next-label');
+	const nextHead = element(doc, 'div', 'ph-presenter-head');
+	const nextLabel = element(doc, 'h2', 'ph-presenter-label', '다음');
+	nextLabel.id = 'ph-presenter-next-label';
+	const nextWhere = element(doc, 'p', 'ph-presenter-where');
+	nextHead.append(nextLabel, nextWhere);
+	const nextFrame = element(doc, 'div', 'ph-presenter-frame');
+	nextFrame.append(element(doc, 'p', 'ph-presenter-end', '마지막 화면입니다'));
+	const nextFit = element(doc, 'div', 'ph-presenter-fit');
+	nextFit.append(nextFrame);
+	nextBox.append(nextHead, nextFit);
+
+	const notesBox = element(doc, 'section', 'ph-presenter-notes');
+	notesBox.setAttribute('aria-labelledby', 'ph-presenter-notes-label');
+	const notesLabel = element(doc, 'h2', 'ph-presenter-label', '노트');
+	notesLabel.id = 'ph-presenter-notes-label';
+	const notes = element(doc, 'div', 'ph-presenter-notes-body');
+	notesBox.append(notesLabel, notes);
+
+	const nav = element(doc, 'nav', 'ph-presenter-nav');
+	nav.setAttribute('aria-label', '정지 자리');
+	const steps = element(doc, 'div', 'ph-presenter-steps');
+	const prev = button(doc, 'ph-presenter-step', '이전');
+	const next = button(doc, 'ph-presenter-step', '다음');
+	steps.append(prev, next);
+	const strip = element(doc, 'ol', 'ph-presenter-strip');
+	const beats = beatsBySegment(deck);
+	const stops: HTMLButtonElement[] = [];
+	let group: HTMLOListElement | null = null;
+	deck.stops.forEach((stop, at) => {
+		if (stop.beat.value === 0 || group === null) {
+			const item = element(doc, 'li', 'ph-presenter-segment');
+			group = element(doc, 'ol', 'ph-presenter-segment-stops');
+			item.append(group);
+			strip.append(item);
+		}
+		const entry = element(doc, 'li', '');
+		const go = button(doc, 'ph-presenter-stop', String(at + 1));
+		go.dataset.at = String(at);
+		go.dataset.beat = String(stop.beat.value);
+		go.setAttribute('aria-label', `${at + 1}번 자리, 구간 ${stop.segment.value + 1} ${beatText(stop, beats.get(stop.segment.value) ?? 0)}`);
+		entry.append(go);
+		group.append(entry);
+		stops.push(go);
+	});
+	nav.append(steps, strip);
+
+	const status = element(doc, 'p', 'ph-presenter-status');
+	status.setAttribute('role', 'status');
+
+	main.append(bar, nowBox, nextBox, notesBox, nav, status);
+	root.append(main);
+	return { main, place, placeNow, clock, reset, where, nextWhere, notes, status, prev, next, stops, nowFrame, nextFrame };
+}
+
+/** 노트 글을 문단으로. 빈 줄이 문단을 가르고, 문단 안의 줄바꿈은 그대로 둔다 */
+const paragraphs = (doc: Document, text: string, className: string): HTMLParagraphElement[] =>
+	text
+		.split(/\n\s*\n/)
+		.map((part) => part.trim())
+		.filter((part) => part !== '')
+		.map((part) => element(doc, 'p', className, part));
+
+/** 발표자 보기를 어둡게 그린다. 발표장은 어둡고, 발표자의 화면이 밝으면 청중 쪽으로 빛이 샌다 */
+const DARK = true;
+
+const STATUS = {
+	waiting: '발표 화면을 기다리는 중입니다',
+	lost: '발표 화면과 끊겼습니다. 다시 잇는 중입니다',
+	stale: '발표 화면의 덱이 바뀌었습니다. 이 창을 다시 불러오세요',
+	linked: ''
+};
+
+/** 발표자 보기를 root 에 그리고 발표 화면과 잇는다. 돌려준 함수가 화면을 거두고 잇기를 그만둔다 */
+export function startView(root: HTMLElement, deck: PresenterDeck, o: ViewOptions): () => void {
+	const doc = root.ownerDocument;
+	doc.title = `발표자 보기 · ${deck.title.text}`;
+	doc.documentElement.dataset.presenter = '';
+	doc.documentElement.classList.toggle('dark', DARK);
+	const parts = build(root, deck);
+	const beats = beatsBySegment(deck);
+	const nowFrame: StopFrame = createStopFrame(parts.nowFrame, deck.frame.href, '지금 화면');
+	const nextFrame: StopFrame = createStopFrame(parts.nextFrame, deck.frame.href, '다음 화면');
+	const segments = Math.max(0, ...deck.stops.map((stop) => stop.segment.value + 1));
+
+	let last: LinkState | null = null;
+	/** 마지막 상태를 받은 시각 */
+	let receivedAt = 0;
+	let shownClock = '';
+	let shownAt: number | null = null;
+
+	const elapsed = (): number => {
+		if (last === null) return 0;
+		return last.connected ? last.elapsedMs + Math.max(0, o.now() - receivedAt) : last.elapsedMs;
+	};
+
+	const drawClock = (): void => {
+		const ms = elapsed();
+		const text = clockText(ms);
+		if (text === shownClock) return;
+		shownClock = text;
+		parts.clock.textContent = text;
+		parts.clock.dateTime = `PT${Math.floor(ms / 1000)}S`;
+		// 초마다 바뀌는 글을 읽게 하지 않는다. 이름은 분이 바뀔 때만 고친다
+		if (text.endsWith(':00') || parts.clock.getAttribute('aria-label') === '지난 시간 0초') {
+			parts.clock.setAttribute('aria-label', `지난 시간 ${clockLabel(ms)}`);
+		}
+	};
+
+	const whereText = (at: number): string => {
+		const stop = deck.stops[at];
+		return stop === undefined ? '' : `구간 ${stop.segment.value + 1} / ${segments} · ${beatText(stop, beats.get(stop.segment.value) ?? 0)}`;
+	};
+
+	const drawNotes = (at: number): void => {
+		const stop = deck.stops[at];
+		const blocks: HTMLElement[] = [];
+		if (stop?.beatNotes !== null && stop?.beatNotes !== undefined) {
+			blocks.push(...paragraphs(doc, stop.beatNotes.text, 'ph-presenter-beat-note'));
+		}
+		if (stop?.notes !== null && stop?.notes !== undefined) blocks.push(...paragraphs(doc, stop.notes.text, 'ph-presenter-note'));
+		parts.main.dataset.notes = blocks.length > 0 ? 'some' : 'none';
+		if (blocks.length === 0) blocks.push(element(doc, 'p', 'ph-presenter-no-notes', '이 화면에는 노트가 없습니다'));
+		parts.notes.replaceChildren(...blocks);
+	};
+
+	const drawPlace = (at: number, total: number): void => {
+		if (at === shownAt) return;
+		shownAt = at;
+		parts.placeNow.textContent = String(at + 1);
+		parts.place.setAttribute('aria-label', `전체 ${total}개 가운데 ${at + 1}번째 자리`);
+		parts.where.textContent = whereText(at);
+		const following = at + 1 < total ? at + 1 : null;
+		parts.nextWhere.textContent = following === null ? '' : whereText(following);
+		parts.main.dataset.last = following === null ? 'true' : 'false';
+		nowFrame.show(at);
+		nextFrame.show(following);
+		drawNotes(at);
+		for (const go of parts.stops) {
+			if (Number(go.dataset.at) === at) go.setAttribute('aria-current', 'step');
+			else go.removeAttribute('aria-current');
+		}
+		parts.stops[at]?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+	};
+
+	const draw = (): void => {
+		const state = last;
+		const link = state === null ? 'waiting' : !state.connected ? 'lost' : state.total !== deck.stops.length ? 'stale' : 'linked';
+		parts.main.dataset.link = link;
+		parts.status.textContent = STATUS[link];
+		const usable = link === 'linked';
+		parts.prev.disabled = !usable || state === null || state.at <= 0;
+		parts.next.disabled = !usable || state === null || state.at >= state.total - 1;
+		parts.reset.disabled = !usable;
+		for (const go of parts.stops) go.disabled = !usable;
+		if (state !== null && state.at < deck.stops.length) drawPlace(state.at, deck.stops.length);
+		drawClock();
+	};
+
+	const port = o.connect((state) => {
+		last = state;
+		receivedAt = o.now();
+		draw();
+	});
+
+	const send = (action: LinkAction, at?: number): void => {
+		if (last === null || !last.connected) return;
+		port.send(action, at);
+	};
+
+	const press = (action: LinkAction, at?: number) => (event: Event): void => {
+		event.preventDefault();
+		send(action, at);
+	};
+	const onPrev = press('prev');
+	const onNext = press('next');
+	const onReset = press('resetClock');
+	parts.prev.addEventListener('click', onPrev);
+	parts.next.addEventListener('click', onNext);
+	parts.reset.addEventListener('click', onReset);
+	const onStops = parts.stops.map((go, at) => {
+		const listener = press('goto', at);
+		go.addEventListener('click', listener);
+		return listener;
+	});
+	const stopKeys = listenViewKeys(doc, {
+		next: () => send('next'),
+		prev: () => send('prev'),
+		first: () => send('goto', 0),
+		last: () => send('goto', deck.stops.length - 1)
+	});
+	const stopTicking = o.every(250, drawClock);
+	draw();
+
+	return () => {
+		stopTicking();
+		stopKeys();
+		port.close();
+		nowFrame.close();
+		nextFrame.close();
+		parts.prev.removeEventListener('click', onPrev);
+		parts.next.removeEventListener('click', onNext);
+		parts.reset.removeEventListener('click', onReset);
+		parts.stops.forEach((go, at) => {
+			const listener = onStops[at];
+			if (listener !== undefined) go.removeEventListener('click', listener);
+		});
+		parts.main.remove();
+	};
+}

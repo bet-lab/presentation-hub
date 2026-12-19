@@ -11,7 +11,14 @@ import {
 	type StageSnapshot,
 	type StageSource
 } from '../../src/slices/presenter-link/index.ts';
-import type { LinkOrderJson, LinkSnapshotJson, LinkSource, RememberPlace, startPlayer } from '../../src/slices/stage/index.ts';
+import type {
+	LinkOrderJson,
+	LinkSnapshotJson,
+	LinkSource,
+	OpenPresenter,
+	RememberPlace,
+	startPlayer
+} from '../../src/slices/stage/index.ts';
 
 type Same<A, B> = [A] extends [B] ? ([B] extends [A] ? true : false) : false;
 type Assignable<A, B> = [A] extends [B] ? true : false;
@@ -22,8 +29,11 @@ const sameSnapshot: Same<LinkSnapshotJson, StageSnapshot> = true;
 const sameOrder: Same<LinkOrderJson, StageOrder> = true;
 // startStageLink 가 돌려준 자리와 함수가 무대의 start 가 받는 꼴에 대입된다(배선이 하는 넘김)
 type Start = ReturnType<typeof startPlayer>['start'];
-const startTakes: Assignable<[StageHandle['initialAt'], StageHandle['remember']], Parameters<Start>> = true;
+const startTakes: Assignable<[StageHandle['initialAt'], StageHandle['remember'], StageHandle['openPresenter']], Parameters<Start>> = true;
 const sameRemember: Same<RememberPlace, StageHandle['remember']> = true;
+const sameOpen: Same<OpenPresenter, StageHandle['openPresenter']> = true;
+// 무대가 내는 발표자 보기의 주소가 startStageLink 가 받는 꼴에 대입된다
+const presenterGoes: Assignable<ReturnType<typeof startPlayer>['presenter'], Parameters<typeof startStageLink>[2]> = true;
 // 무대가 내는 면이 startStageLink 가 받는 꼴에 대입된다
 const sourceGoes: Assignable<ReturnType<typeof startPlayer>['linkSource'], Parameters<typeof startStageLink>[1]> = true;
 
@@ -48,7 +58,16 @@ function fakeWindow(hash: string): Parameters<typeof startStageLink>[0] & { loca
 
 describe('무대와 presenter-link 의 계약', () => {
 	it('무대가 내는 면과 presenter-link 가 받는 면, 자리와 명령의 꼴이 같고, 돌려준 자리와 함수가 무대의 start 에 대입된다', () => {
-		expect([sameSource, sameSnapshot, sameOrder, startTakes, sameRemember, sourceGoes]).toEqual([true, true, true, true, true, true]);
+		expect([sameSource, sameSnapshot, sameOrder, startTakes, sameRemember, sameOpen, presenterGoes, sourceGoes]).toEqual([
+			true,
+			true,
+			true,
+			true,
+			true,
+			true,
+			true,
+			true
+		]);
 	});
 
 	it('무대가 내는 자리 그대로 해시에 토큰과 자리를 적고, 연 덱이 없을 때의 자리(정지 자리 0 개)는 적지 않는다', () => {

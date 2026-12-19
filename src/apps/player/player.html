@@ -75,6 +75,29 @@
 					transition: none;
 				}
 			}
+			/* 발표자 보기 열기 단추. 브라우저가 발표자 보기의 창을 막았을 때만 무대 밖 오른쪽 위에 보인다 */
+			.ph-presenter-open {
+				position: fixed;
+				top: 1rem;
+				right: 1rem;
+				z-index: 6;
+				padding: 0.5rem 0.875rem;
+				border: 1px solid var(--border);
+				border-radius: var(--radius);
+				background: var(--background);
+				color: var(--foreground);
+				font: inherit;
+				font-size: 0.875rem;
+				cursor: pointer;
+			}
+			.ph-presenter-open:hover {
+				background: var(--accent);
+				color: var(--accent-foreground);
+			}
+			.ph-presenter-open:focus-visible {
+				outline: 2px solid var(--ring);
+				outline-offset: 2px;
+			}
 			/* 오류 화면. 발표·캡처 문서가 덱을 그리지 못할 때 무대 자리를 덮는다. 색과 모서리는 허브 토큰이다 */
 			.ph-error {
 				position: fixed;

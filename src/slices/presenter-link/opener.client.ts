@@ -80,8 +80,25 @@ const withoutHash = (href: string): string => {
 	return i < 0 ? href : href.slice(0, i);
 };
 
-export function startStageLink(win: LinkWindow, o: StageSource): StageHandle {
+/** 발표자 보기로 뜬 문서의 발표 화면 쪽. 그 문서는 발표 화면이 아니므로 아무것도 받지도 적지도 않는다 */
+const INERT_STAGE: StageHandle = {
+	token: '',
+	initialAt: null,
+	openPresenter: () => 'blocked',
+	remember: () => {},
+	publish: () => {},
+	isOpenKey: () => false,
+	close: () => {}
+};
+
+/**
+ * 발표 화면 쪽을 시작한다. presenter 는 발표자 보기를 여는 주소(같은 출처의 경로)다. null 이면 이 문서의 주소에 발표자 보기의 해시를
+ * 붙여 연다(구운 파일은 한 파일이 두 역할을 한다). 주소의 해시가 발표자 보기를 가리키면 이 문서는 발표 화면이 아니므로 아무것도 하지
+ * 않는 손잡이를 돌려준다
+ */
+export function startStageLink(win: LinkWindow, o: StageSource, presenter: string | null = null): StageHandle {
 	const role = parseHash(win.location.hash);
+	if (role instanceof PresenterRole) return INERT_STAGE;
 	const token = role instanceof StageRole ? role.token : SessionToken.random();
 	const initialAt = role instanceof StageRole ? role.at.value : null;
 	const restart = RestartId.random(); // 문서를 불러올 때마다 새로 발급한다
@@ -164,7 +181,7 @@ export function startStageLink(win: LinkWindow, o: StageSource): StageHandle {
 			// 발표자 보기는 이 토큰으로 이어진다. 첫 상태를 보내기 전에 다시 불러와도 같은 토큰으로 서게 먼저 적는다
 			remember();
 			// 같은 이름이라 이미 열린 발표자 보기가 있으면 새 창을 더 만들지 않고 그 창을 쓴다
-			const opened = win.open(withoutHash(win.location.href) + presenterHash(token), name, features);
+			const opened = win.open((presenter ?? withoutHash(win.location.href)) + presenterHash(token), name, features);
 			return opened === null || opened === undefined ? 'blocked' : 'opened';
 		},
 		remember,

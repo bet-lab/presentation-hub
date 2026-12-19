@@ -50,7 +50,17 @@ import {
 import { documentFullscreen, type Fullscreen } from './fullscreen.client.ts';
 import { createDeckDocument } from './present.client.ts';
 import { createReadiness } from './ready.client.ts';
-import type { Ease, ExpandDeck, KeyCommand, LinkSource, MoveProgress, PlaybackInitial, PlaybackStep, RememberPlace } from './ports.ts';
+import type {
+	Ease,
+	ExpandDeck,
+	KeyCommand,
+	LinkSource,
+	MoveProgress,
+	OpenPresenter,
+	PlaybackInitial,
+	PlaybackStep,
+	RememberPlace
+} from './ports.ts';
 import { createThemeStyles, dropThemeFonts, themeFontLoaded, type PreparedTheme } from './theme.client.ts';
 
 // 플레이어. 문서의 모드(부트 값)가 embed 면 부모 창(허브 화면)이 보낸 메시지를 받아 번호를 보고 load 길과 덱 길로 나눈다.
@@ -125,10 +135,11 @@ export type Player = {
 	/** 발표 주소의 해시와 발표자 보기를 잇는 쪽에 내는 면 */
 	readonly linkSource: LinkSource;
 	/**
-	 * 배선이 해시의 자리(없으면 null)와 해시에 자리를 적는 함수를 넘겨 시작한다. 발표 문서는 그 자리에서 부트 값의 덱을 열고
-	 * 캡처 문서는 첫 자리에서 연다. embed 문서는 할 일이 없다(부모 창의 메시지를 기다린다)
+	 * 배선이 해시의 자리(없으면 null), 해시에 자리를 적는 함수, 발표자 보기를 여는 함수를 넘겨 시작한다. 발표 문서는 그 자리에서
+	 * 부트 값의 덱을 열고 캡처 문서는 첫 자리에서 연다. embed 문서는 할 일이 없다(부모 창의 메시지를 기다린다). 발표자 보기 문서도
+	 * 할 일이 없다
 	 */
-	start(initialAt: number | null, remember: RememberPlace): void;
+	start(initialAt: number | null, remember: RememberPlace, openPresenter: OpenPresenter): void;
 };
 
 export function createPlayer(o: PlayerOptions): Player {
@@ -373,7 +384,7 @@ export function createPlayer(o: PlayerOptions): Player {
 		},
 		deck: capture.window,
 		linkSource: page.linkSource,
-		start: (initialAt, remember) => page.start(initialAt, remember)
+		start: (initialAt, remember, openPresenter) => page.start(initialAt, remember, openPresenter)
 	};
 }
 
@@ -421,14 +432,15 @@ function linkLoaded(link: HTMLLinkElement): Promise<void> {
  * 효과 묶음(시계, 타이머, 프레임, 가시성, 글꼴 준비)을 만들어 넘긴다. 테마 글꼴은 문서의 글꼴 목록으로 기다린다(효력을 막아 읽어 둔 스타일의 글꼴은 theme.client.ts 가 문서 밖에서 받는다).
  * ports 는 배선이 넘긴 timeline·playback 의 함수와 매체 해석기(media)다. 부트 값이 파생본 표를 실었으면 영상 원본의 참조를 그 재생용
  * 파생본의 참조로 바꿔 media 에 넘긴다(장면은 언제나 원본을 가리킨다). 캡처 창구(window.__deck)는 모드와 상관없이 창에 둔다.
- * 돌려준 linkSource 를 배선이 presenter-link 에 넘기고, 그것이 읽은 해시의 자리와 해시에 적는 함수로 start 를 부른다. 발표·캡처
- * 문서는 start 에서 부트 값의 덱을 열고, embed 문서는 부모 창의 메시지를 기다린다.
+ * 돌려준 linkSource 와 발표자 보기의 주소(presenter, 발표 문서에 서버가 실은 경로. 없으면 null)를 배선이 presenter-link 에 넘기고,
+ * 그것이 읽은 해시의 자리, 해시에 적는 함수, 발표자 보기를 여는 함수로 start 를 부른다. 발표·캡처 문서는 start 에서 부트 값의 덱을
+ * 열고, embed 문서는 부모 창의 메시지를 기다린다. 발표자 보기 문서에서는 아무것도 하지 않는다.
  */
 export function startPlayer(
 	root: HTMLElement,
 	win: Window,
 	ports: PlayerPorts & { media: (ref: string) => string }
-): Pick<Player, 'linkSource' | 'start'> {
+): Pick<Player, 'linkSource' | 'start'> & { presenter: string | null } {
 	const boot = documentBoot(root.ownerDocument);
 	const player = createPlayer({
 		root,
@@ -452,5 +464,5 @@ export function startPlayer(
 		motions: stageMotions
 	});
 	installDeckWindow(win, player.deck);
-	return { linkSource: player.linkSource, start: player.start };
+	return { linkSource: player.linkSource, start: player.start, presenter: boot.presenter?.path ?? null };
 }

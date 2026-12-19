@@ -22,11 +22,13 @@ export type {
 	OpenedDeckJson,
 	PlayerBootJson,
 	PlayerModeJson,
+	PresenterBootJson,
+	PresenterDeckJson,
 	SceneMetaJson,
 	SceneMetaListJson,
 	StageScreenJson
 } from './generation.wire.ts';
-export { cardDocument, playerDocument, presentDocument } from './serve.server.ts';
+export { cardDocument, playerDocument, presentDocument, presenterDocument } from './serve.server.ts';
 export type {
 	CheckMedia,
 	CheckScenes,

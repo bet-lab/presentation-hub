@@ -7,7 +7,7 @@ import { FontTimeout } from './deck.values.ts';
 import { InvalidValue } from './scene-input.values.ts';
 import { fakePlayback, type FakePlayback } from './playback-fake.client.ts';
 import { createPlayer, type Player, type PlayerMessageEvent, type PlayerOptions, type PlayerWindow } from './player.client.ts';
-import type { PlaybackEventJson, TimelineJson } from './ports.ts';
+import type { OpenPresenter, PlaybackEventJson, TimelineJson } from './ports.ts';
 
 export { fakePlayback, type FakePlayback };
 
@@ -196,8 +196,11 @@ export type Harness = {
 	deck: DeckWindow;
 	/** 발표 주소의 해시와 발표자 보기를 잇는 쪽에 내는 면 */
 	linkSource: Player['linkSource'];
-	/** 배선이 하듯 해시의 자리와 해시에 적는 함수를 넘겨 시작한다. remember 를 부른 때의 자리(linkSource.state().at)를 remembered 에 적는다 */
-	begin(initialAt: number | null): void;
+	/**
+	 * 배선이 하듯 해시의 자리, 해시에 적는 함수, 발표자 보기를 여는 함수를 넘겨 시작한다. remember 를 부른 때의 자리
+	 * (linkSource.state().at)를 remembered 에 적는다. open 이 없으면 발표자 보기는 늘 열린다
+	 */
+	begin(initialAt: number | null, open?: OpenPresenter): void;
 	/** remember 를 부른 때마다 그때의 자리 */
 	remembered: number[];
 	/** 전체화면의 가짜. 넣고 빼기를 부른 차례(calls)를 적고, set 으로 전체화면 여부를 바꿔 듣는 쪽에 알린다 */
@@ -404,7 +407,8 @@ export function start(o: HarnessOptions = {}): Harness {
 		imported,
 		deck: player.deck,
 		linkSource: player.linkSource,
-		begin: (initialAt) => player.start(initialAt, () => remembered.push(player.linkSource.state().at)),
+		begin: (initialAt, open = () => 'opened') =>
+			player.start(initialAt, () => remembered.push(player.linkSource.state().at), open),
 		remembered,
 		fullscreen: {
 			calls: screenCalls,

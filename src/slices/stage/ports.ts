@@ -149,3 +149,6 @@ export type LinkSource = { state(): LinkSnapshotJson; onCommand(order: LinkOrder
 
 /** 주소의 해시에 토큰과 지금 자리를 적는다(presenter-link 의 remember) */
 export type RememberPlace = () => void;
+
+/** 발표자 보기를 연다(presenter-link 의 openPresenter). 브라우저가 창을 막으면 blocked 다 */
+export type OpenPresenter = () => 'opened' | 'blocked';
