@@ -1,5 +1,9 @@
 # 실제 Safari 손 점검
 
+이 손 점검과 실제 Safari 자동 시험(`pnpm test:safari`)은 머지 관문이 아니다(2026-12-19 소유자 결정, `docs/adr/0023-skip-real-safari-run-check.md`). 발표는 대부분 Chrome이나 Edge로 하고, CI의 `e2e-chrome` 이 진짜 Google Chrome으로 구운 파일을 네트워크를 끈 채 `file://` 로 연다. 아래 절차는 Safari로 발표할 일이 있을 때 쓰는 도구로 남긴다. 뒤쪽의 묶음별 기록은 그때의 관문에 따라 적은 것이다.
+
+자동 시험은 발표하는 Mac의 리포 뿌리에서 `pnpm test:safari --tagsFilter '!observe'`(`tests/safari/`)로 돌린다. 평소 쓰는 Safari를 끈 채 돌린다. 켜져 있으면 시험은 그 Safari를 건드리지 않고 이유를 적어 실패한다. 처음 한 번은 `sudo safaridriver --enable` 로 자동화를 켠다. GitHub의 macOS 러너에서는 Safari가 `file://` 을 열지 못하고 캡처 색 공간도 달라, 이 시험은 CI에 넣지 않았다.
+
 발표하는 Mac에서 구운 최소판을 Safari로 직접 열어 본다. 자동 시험(`pnpm test:safari`)이 볼 수 없는 두 가지를 여기서 본다.
 
 - 자동화된 Safari는 `file://` 문서를 열지 못한다. 그래서 자동 시험은 구운 폴더를 `127.0.0.1` 정적 서버로 연다. 발표할 때처럼 Finder에서 파일을 열어 `file://` 로 뜨는 것은 여기서 본다. 문서의 출처가 `"null"` 일 때 발표자 창을 열고 잇는 일, `folder` 가 옆 `media/` 의 영상을 상대 주소로 읽는 일이 그렇다.
