@@ -1,0 +1,91 @@
+import { describe, expect, it } from 'vitest';
+import { NotPresenter, PresenterBootRejected, PresenterDeck, PresenterUnopened } from './boot.model.ts';
+import { readPresenterBoot } from './boot.wire.ts';
+
+const BASE = 'https://hub.test/decks/demo/presenter';
+
+const deck = (over: Record<string, unknown> = {}): string =>
+	JSON.stringify({
+		mode: 'presenter',
+		title: '작은 규칙이 만드는 무늬',
+		canvas: { w: 1280, h: 720 },
+		stops: [
+			{ segment: 0, beat: 0, notes: '구간 노트', beatNotes: null },
+			{ segment: 0, beat: 1, notes: '구간 노트', beatNotes: '멈춤점 노트' },
+			{ segment: 1, beat: 0, notes: null, beatNotes: null }
+		],
+		frame: '/decks/demo/card',
+		...over
+	});
+
+const rejectedFields = (text: string): string[] => {
+	const read = readPresenterBoot(text, BASE);
+	if (!(read instanceof PresenterBootRejected)) throw new Error('거절해야 한다');
+	return read.fields.map((f) => f.text);
+};
+
+describe('발표자 보기의 부트 값', () => {
+	it('덱을 연 부트 값에서 제목, 캔버스, 정지 자리마다의 노트, 같은 출처의 덱 카드 주소를 읽는다', () => {
+		const read = readPresenterBoot(deck(), BASE);
+		if (!(read instanceof PresenterDeck)) throw new Error('덱을 읽어야 한다');
+		expect(read.title.text).toBe('작은 규칙이 만드는 무늬');
+		expect([read.canvas.w, read.canvas.h]).toEqual([1280, 720]);
+		expect(read.frame.href).toBe('https://hub.test/decks/demo/card');
+		expect(read.stops.map((s) => [s.segment.value, s.beat.value, s.notes?.text ?? null, s.beatNotes?.text ?? null])).toEqual([
+			[0, 0, '구간 노트', null],
+			[0, 1, '구간 노트', '멈춤점 노트'],
+			[1, 0, null, null]
+		]);
+	});
+
+	it('글꼴 한도는 받기만 한다', () => {
+		expect(readPresenterBoot(deck({ fontTimeoutMs: 3000 }), BASE)).toBeInstanceOf(PresenterDeck);
+	});
+
+	it('부트 값이 없거나, JSON 이 아니거나, 다른 모드면 발표자 보기 문서가 아니다', () => {
+		expect(readPresenterBoot(null, BASE)).toBeInstanceOf(NotPresenter);
+		expect(readPresenterBoot('{', BASE)).toBeInstanceOf(NotPresenter);
+		expect(readPresenterBoot(JSON.stringify({ mode: 'present', errors: [] }), BASE)).toBeInstanceOf(NotPresenter);
+		expect(readPresenterBoot('[]', BASE)).toBeInstanceOf(NotPresenter);
+	});
+
+	it('열지 못한 덱의 부트 값은 찾은 것을 모두 담는다', () => {
+		const read = readPresenterBoot(
+			JSON.stringify({
+				mode: 'presenter',
+				errors: [
+					{ rule: 'deck-shape', path: 'title', message: '제목이 없다' },
+					{ rule: 'deck-shape', path: 'canvas', message: '캔버스가 틀렸다' }
+				]
+			}),
+			BASE
+		);
+		if (!(read instanceof PresenterUnopened)) throw new Error('열지 못한 덱이어야 한다');
+		expect(read.issues.map((i) => i.path.text)).toEqual(['title', 'canvas']);
+	});
+
+	it('찾은 것이 없는 오류 목록과 모르는 열쇠는 거절한다', () => {
+		expect(rejectedFields(JSON.stringify({ mode: 'presenter', errors: [] }))).toEqual(['errors']);
+		expect(rejectedFields(deck({ extra: 1 }))).toEqual(['extra']);
+	});
+
+	it('틀린 칸을 모두 담아 거절한다: 빈 제목, 모르는 캔버스, 다른 출처나 경로가 아닌 덱 카드 주소, 꼴이 틀린 정지 자리', () => {
+		expect(
+			rejectedFields(
+				deck({
+					title: ' ',
+					canvas: { w: 1920, h: 1080 },
+					frame: 'https://elsewhere.test/decks/demo/card',
+					stops: [{ segment: 0, beat: 0, notes: '', beatNotes: null }, { segment: -1, beat: 0, notes: null, beatNotes: null }, { segment: 0 }]
+				})
+			).sort()
+		).toEqual(['canvas', 'frame', 'stops.0', 'stops.1', 'stops.2', 'title'].sort());
+		expect(rejectedFields(deck({ frame: '//elsewhere.test/card' }))).toEqual(['frame']);
+		expect(rejectedFields(deck({ stops: 'none' }))).toEqual(['stops']);
+	});
+
+	it('빠진 칸도 틀린 칸이다', () => {
+		const text = JSON.stringify({ mode: 'presenter', title: '덱', canvas: { w: 1280, h: 800 }, stops: [] });
+		expect(rejectedFields(text)).toEqual(['frame']);
+	});
+});

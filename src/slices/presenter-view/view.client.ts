@@ -162,7 +162,8 @@ function build(root: HTMLElement, deck: PresenterDeck): Parts {
 		const go = button(doc, 'ph-presenter-stop', String(at + 1));
 		go.dataset.at = String(at);
 		go.dataset.beat = String(stop.beat.value);
-		go.setAttribute('aria-label', `${at + 1}번 자리, 구간 ${stop.segment.value + 1} ${beatText(stop, beats.get(stop.segment.value) ?? 0)}`);
+		// 이름은 단추에 보이는 수를 낱말로 품는다(보이는 글로 단추를 부르는 음성 조작이 닿는다)
+		go.setAttribute('aria-label', `자리 ${at + 1}, 구간 ${stop.segment.value + 1} ${beatText(stop, beats.get(stop.segment.value) ?? 0)}`);
 		entry.append(go);
 		group.append(entry);
 		stops.push(go);
@@ -267,9 +268,12 @@ export function startView(root: HTMLElement, deck: PresenterDeck, o: ViewOptions
 		parts.stops[at]?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
 	};
 
+	const linkOf = (state: LinkState | null): keyof typeof STATUS =>
+		state === null ? 'waiting' : !state.connected ? 'lost' : state.total !== deck.stops.length ? 'stale' : 'linked';
+
 	const draw = (): void => {
 		const state = last;
-		const link = state === null ? 'waiting' : !state.connected ? 'lost' : state.total !== deck.stops.length ? 'stale' : 'linked';
+		const link = linkOf(state);
 		parts.main.dataset.link = link;
 		parts.status.textContent = STATUS[link];
 		const usable = link === 'linked';
@@ -287,8 +291,9 @@ export function startView(root: HTMLElement, deck: PresenterDeck, o: ViewOptions
 		draw();
 	});
 
+	// 키도 단추와 같은 때에만 보낸다. 덱이 바뀌었으면 이 창의 자리 번호가 발표 화면의 것과 다르다
 	const send = (action: LinkAction, at?: number): void => {
-		if (last === null || !last.connected) return;
+		if (linkOf(last) !== 'linked') return;
 		port.send(action, at);
 	};
 
