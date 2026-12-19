@@ -282,7 +282,9 @@ test.describe('발표자 보기', () => {
 		await expectBoth(page, presenter, 4);
 	});
 
-	test('키보드만으로 발표자 보기를 걷는다: 단추마다 초점이 보이고, 자리 단추를 Enter 로 누르면 그 자리로 간다', async ({ page }) => {
+	test('키보드만으로 발표자 보기를 걷는다: 단추마다 초점이 보이고, 자리 단추를 Enter 로 누르면 그 자리로 간다', async ({ page, browserName }) => {
+		// Safari(WebKit)는 Tab 이 단추를 건너뛰지 않게 Option+Tab 을 누른다
+		const tab = browserName === 'webkit' ? 'Alt+Tab' : 'Tab';
 		await openStage(page);
 		const presenter = await openByKey(page);
 		// P 를 누른 발표 화면의 창에서 발표자 보기의 창으로 옮겨 간다(창 사이를 옮기는 것은 이 문서의 키가 아니다)
@@ -293,7 +295,7 @@ test.describe('발표자 보기', () => {
 		await expectBoth(page, presenter, 1);
 		const names: string[] = [];
 		for (let i = 0; i < 3 + STOPS; i++) {
-			await presenter.keyboard.press('Tab');
+			await presenter.keyboard.press(tab);
 			const focused = await presenter.evaluate(() => {
 				const el = document.activeElement;
 				if (!(el instanceof HTMLElement)) return null;
