@@ -23,8 +23,11 @@ export type Channel = {
 };
 export type OpenChannel = (name: string) => Channel;
 
-/** 발표 화면 쪽 운반의 손잡이. announce 는 붙은 발표자 보기가 없어도 상태 하나를 채널에 보낸다. stop 은 박동을 멈추고 채널을 닫는다 */
-export type StageBroadcast = { announce(m: StateMessage): void; stop(): void };
+/**
+ * 발표 화면 쪽 운반의 손잡이. announce 와 leave 는 붙은 발표자 보기가 없을 때만 상태 하나, 떠남 알림 하나를 채널에 보낸다(있으면 붙은
+ * 끝이 보낸다). stop 은 박동을 멈추고 채널을 닫는다
+ */
+export type StageBroadcast = { announce(m: StateMessage): void; leave(m: StageGone): void; stop(): void };
 
 /**
  * 발표 화면 쪽. 처음 보는 발표자 보기가 살아 있다고 알리거나 명령을 보내면 link 를 부른다. 그 발표자 보기가 떠난다고 알리거나 quietMs 동안
@@ -95,6 +98,11 @@ export function acceptBroadcast(open: OpenChannel, token: SessionToken, on: Stag
 		announce(m) {
 			if (!closed && presenters.size === 0) channel.postMessage(serializeMessage(m));
 		},
+		// 떠남 알림. 붙은 창이 있으면 그 끝(end)이 이미 보냈다. 첫 상태(announce)로만 이은 발표자 보기가 아직 살아 있다고 알리기 전에
+		// 떠나도 그 창이 박동을 기다리지 않고 끊긴 것을 알게 채널에 한 번 보낸다
+		leave(m) {
+			if (!closed && presenters.size === 0) channel.postMessage(serializeMessage(m));
+		},
 		stop() {
 			closed = true;
 			if (timer !== null) clearInterval(timer);
@@ -151,6 +159,8 @@ export function connectBroadcast(open: OpenChannel, token: SessionToken, me: Win
 		}
 		// 다른 발표자 보기의 알림과 명령은 듣지 않는다
 		if (!(m instanceof StateMessage)) return;
+		// 처음 보는 재시작 번호면 그 발표 화면은 아직 이 창을 모른다(다시 불러온 화면의 첫 상태). 다음 박동을 기다리지 않고 알린다
+		const fresh = restart === null || !restart.equals(m.state.restart);
 		restart = m.state.restart;
 		if (link === null) {
 			let alive = true;
@@ -167,12 +177,14 @@ export function connectBroadcast(open: OpenChannel, token: SessionToken, me: Win
 			};
 			armQuiet();
 			on.open(end, m.state);
-			// 다시 불러온 발표 화면의 첫 상태로 이었으면 그 화면은 아직 이 창을 모른다. 다음 박동을 기다리지 않고 알린다
+			// 끊긴 뒤 다시 이었으면 그 화면이 이 창을 잊었을 수 있다
 			hello();
 			return;
 		}
 		armQuiet();
 		on.message(m);
+		// 앞 화면의 떠남 알림을 놓쳐 연결이 남은 채 새 화면의 상태를 받은 때다
+		if (fresh) hello();
 	});
 
 	const hello = (): void => {

@@ -186,6 +186,7 @@ export function startStageLink(win: LinkWindow, o: StageSource, presenter: strin
 	const onLeave = (): void => {
 		const gone = new StageGone(restart);
 		for (const end of ends) end.send(gone);
+		channel?.leave(gone);
 	};
 	win.addEventListener('pagehide', onLeave);
 

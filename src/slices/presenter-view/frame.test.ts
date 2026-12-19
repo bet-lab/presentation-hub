@@ -153,9 +153,12 @@ describe('지금 화면과 다음 화면의 틀', () => {
 		deck.readiness.resolve();
 		await settle();
 		frame.show(5);
+		expect(deck.seeks.map((s) => s.at)).toEqual([5]);
 		frame.show(null);
 		expect(box.dataset.state).toBe('end');
-		deck.seeks[0]?.resolve();
+		const late = deck.seeks[0];
+		if (late === undefined) throw new Error('옮기기가 없다');
+		late.resolve();
 		await settle();
 		expect(box.dataset.state).toBe('end');
 	});

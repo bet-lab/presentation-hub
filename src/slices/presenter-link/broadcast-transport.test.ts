@@ -424,6 +424,34 @@ describe('허브의 채널 운반', () => {
 		expect(v.last()?.connected).toBe(false);
 	});
 
+	it('앞 발표 화면의 떠남 알림을 놓친 채 새 화면의 상태를 받으면, 다음 박동을 기다리지 않고 살아 있다고 알린다', async () => {
+		const bus = fakeBus();
+		const first = stage(bus);
+		first.link.publish();
+		const v = presenter(bus);
+		await run(300);
+		first.link.close(); // pagehide 없이 사라진다: 떠남 알림이 없다
+		const again = stage(bus);
+		const hellos = sentBy(bus, 'hello');
+		again.link.publish();
+		await settle();
+		expect(v.last()).toEqual({ at: 0, total: 9, time: 0, elapsedMs: expect.any(Number), connected: true });
+		expect(sentBy(bus, 'hello')).toBe(hellos + 1);
+	});
+
+	it('아직 아무 창도 살아 있다고 알리지 않은 발표 화면이 떠나도 떠남 알림을 채널에 한 번 보낸다', async () => {
+		const bus = fakeBus();
+		const s = stage(bus);
+		s.link.publish();
+		await settle();
+		const announced = bus.sent.map((m) => parseMessage(m.data)).find((m) => m instanceof StateMessage);
+		if (!(announced instanceof StateMessage)) throw new Error('첫 상태가 없다');
+		s.win.fire('pagehide');
+		await settle();
+		const gone = bus.sent.map((m) => parseMessage(m.data)).filter((m) => m instanceof StageGone);
+		expect(gone.map((m) => m.restart.equals(announced.state.restart))).toEqual([true]);
+	});
+
 	it('살아 있다고 알리기 전에 명령부터 보낸 발표자 보기도 붙여, 처리한 뒤의 상태와 떠남 알림을 보낸다', async () => {
 		const bus = fakeBus();
 		const s = stage(bus);
