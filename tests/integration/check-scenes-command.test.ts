@@ -1,7 +1,7 @@
 // pnpm check:scenes 의 본체(checkScenesMain)가 빌드한 세대에서 그려 볼 장면을 고르고 결과를 알리는 길. 실제 빌더로 시험용
 // 내용의 복사본을 빌드하고, 그려 보는 일은 가짜에 맡긴다(브라우저가 필요 없다). 실제 Chrome 으로 그리는 것은 e2e 가 본다.
 // 덱이 가리키는 매체가 빠졌는지 보는 검사는 명령이 쓰는 것 그대로 건다.
-import { rm, writeFile } from 'node:fs/promises';
+import { mkdir, rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { afterAll, afterEach, describe, expect, it, vi } from 'vitest';
@@ -162,6 +162,45 @@ describe('pnpm check:scenes 의 매체 검사', { timeout: 300_000 }, () => {
 		expect(ran.output).toContain('매체 검사: 실패(찾은 것 3건)');
 		// 빌드와 그려 보는 검사가 통과해도 명령은 실패다
 		expect(ran.output).toContain('그려 보는 검사: 통과');
+		expect(ran.output).toContain('check:scenes: 실패');
+		expect(ran.code).toBe(1);
+	});
+
+	it('관계 파일이 가리키는 파생본의 바이트나 메타 파일이 없으면 원본, 역할과 함께 알리고 실패한다', async () => {
+		const root = await content();
+		const [image, video] = [hexOf(PROBE_IMAGE), hexOf(PROBE_VIDEO)];
+		const nowhere = 'f'.repeat(64);
+		const relate = async (name: string): Promise<void> => {
+			await mkdir(join(root, 'media/derived', video), { recursive: true });
+			await writeFile(join(root, 'media/derived', video, name), '{}\n');
+		};
+		await putDeck(root, 'film', deckJson({ id: 'film', title: '영상', segments: [mediaSegment('clip', PROBE_VIDEO)] }));
+
+		// 쓸 파생본의 바이트와 메타 파일이 있으면 통과한다. 그 뒤의 차례에 빠진 것이 있어도 플레이어가 쓰지 않으므로 알리지 않는다
+		await relate(`play.v2.${image}.json`);
+		await relate(`play.v1.${nowhere}.json`);
+		const fine = await run(root, scanScenes, fakeDraw().draw);
+		expect(fine.output).toContain('매체 검사: 통과(덱 1개가 가리키는 매체 1개)');
+		expect(fine.code).toBe(0);
+
+		// 재생용: 쓸 차례의 맨 앞 것부터 바이트가 이 기기에 하나도 없다. 포스터: 바이트는 있는데 메타 파일이 없다
+		await rm(join(root, 'media/derived', video, `play.v2.${image}.json`));
+		await relate(`poster.v1.${image}.json`);
+		await rm(join(root, metaPath(image)));
+		const ran = await run(root, scanScenes, fakeDraw().draw);
+		const lines = ran.output.split('\n');
+		expect(lines).toContainEqual(
+			`[media-derived-missing] 덱 film 구간 clip: media:${video} 의 파생본(play)의 바이트가 이 기기에 없다. 메타 파일(${metaPath(nowhere)})도 없다. ` +
+				'원본 파일을 들이기 명령(.hub/media-add)으로 다시 넣는다(파생본을 다시 만든다)'
+		);
+		expect(lines).toContainEqual(
+			`[media-derived-meta-missing] 덱 film 구간 clip: media:${video} 의 파생본(poster) media:${image} 의 메타 파일이 이 내용 폴더에 없다(${metaPath(image)}). ` +
+				'원본 파일을 들이기 명령(.hub/media-add)으로 다시 넣고 그 메타 파일을 커밋에 담는다'
+		);
+		// 원본은 온전하다. 찾은 것은 파생본 둘뿐이다
+		expect(ran.output).not.toContain('[media-missing]');
+		expect(ran.output).not.toContain('[media-meta-missing]');
+		expect(ran.output).toContain('매체 검사: 실패(찾은 것 2건)');
 		expect(ran.output).toContain('check:scenes: 실패');
 		expect(ran.code).toBe(1);
 	});

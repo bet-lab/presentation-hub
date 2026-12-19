@@ -2,7 +2,16 @@
 import { readdir, readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { deckIdIssue } from './deck.wire.ts';
-import { readDeckMediaRefs, type DeckMediaRefJson } from './media-refs.wire.ts';
+import { deckMediaHashes, readDeckMediaRefs, type DeckMediaRefJson } from './media-refs.wire.ts';
+import type { OpenDeckJson } from './read.server.ts';
+
+/**
+ * 연 덱이 가리키는 매체의 sha256. 처음 나온 차례이고 겹친 것은 한 번만 적는다. 열지 못한 덱은 가리키는 것이 없다.
+ * 배선이 이 목록을 media 의 창구에 넘겨 그 덱의 파생본 표를 짓는다
+ */
+export function openedDeckMedia(opened: OpenDeckJson): string[] {
+	return opened.ok ? deckMediaHashes(opened.deck) : [];
+}
 
 /**
  * 덱마다 가리키는 매체. decks 는 이름 차례이고, 매체를 가리키지 않는 덱도 든다. unreadable 은 덱 파일을 읽지 못했거나 그 글이

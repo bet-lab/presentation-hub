@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import { Boot, BootDeck, BootRejected, CaptureMode, DeckUnopened, EmbedMode, PresentMode } from './boot.model.ts';
 import { readBoot } from './boot.wire.ts';
+import { MediaHash } from './canvas.values.ts';
 import { documentBoot } from './player.client.ts';
 
 // 플레이어 문서의 부트 값(<script type="application/json" id="ph-boot">). 발표 주소의 문서는 허브 서버가, embed 문서는 넣지 않고,
@@ -29,8 +30,17 @@ const deckBoot = (mode: 'present' | 'capture'): Record<string, unknown> => ({
 	sceneMetas: META_LIST,
 	generation: GEN,
 	scenes: { title: { js: `/g/${GEN}/scenes/title.js`, css: [`/g/${GEN}/scenes/title.css`] } },
-	themes: { default: { css: `/g/${GEN}/themes/default/theme.css`, fonts: [`/g/${GEN}/themes/default/a.woff2`] } }
+	themes: { default: { css: `/g/${GEN}/themes/default/theme.css`, fonts: [`/g/${GEN}/themes/default/a.woff2`] } },
+	derived: []
 });
+
+const hexOf = (letter: string): string => letter.repeat(64);
+
+const hashOf = (hex: string): MediaHash => {
+	const hash = MediaHash.parse(hex);
+	if (!(hash instanceof MediaHash)) throw new Error(`해시가 아니다: ${hex}`);
+	return hash;
+};
 
 /** 덱을 열지 못한 문서의 부트 값 */
 const errorBoot = (mode: 'present' | 'capture'): Record<string, unknown> => ({
@@ -77,7 +87,7 @@ describe('readBoot 의 present·capture', () => {
 	});
 
 	it('덱 꼴의 칸이 빠지거나 틀리면 그 칸을 모두 담아 거절한다', () => {
-		expect(fieldsOf(readBoot('{"mode":"present"}', BASE))).toEqual(['deck', 'generation', 'sceneMetas', 'scenes', 'themes']);
+		expect(fieldsOf(readBoot('{"mode":"present"}', BASE))).toEqual(['deck', 'derived', 'generation', 'sceneMetas', 'scenes', 'themes']);
 		const boot = deckBoot('present');
 		expect(fieldsOf(readBoot(JSON.stringify({ ...boot, deck: [], sceneMetas: 'x', generation: 'G' }), BASE))).toEqual([
 			'deck',
@@ -104,10 +114,48 @@ describe('readBoot 의 present·capture', () => {
 		expect(fieldsOf(readBoot(JSON.stringify(boot)))).toEqual(['base']);
 	});
 
+	it('파생본 표는 원본마다 서버가 고른 재생용과 포스터를 싣고, 원본의 주소 자리에 줄 매체를 답한다', () => {
+		const [video, play, poster, still, image] = [hexOf('a'), hexOf('b'), hexOf('c'), hexOf('d'), hexOf('e')];
+		const derived = [
+			{ original: video, play, poster },
+			{ original: still, play: null, poster }
+		];
+		const boot = bootOf(readBoot(JSON.stringify({ ...deckBoot('present'), derived }), BASE));
+		expect(deckOf(boot).derived).toBe(boot.derived);
+		// 재생용이 있는 원본은 그 파생본을, 재생용이 없거나 표에 없는 원본은 원본을 쓴다
+		expect(boot.derived.playable(hashOf(video)).hex).toBe(play);
+		expect(boot.derived.playable(hashOf(still)).hex).toBe(still);
+		expect(boot.derived.playable(hashOf(image)).hex).toBe(image);
+	});
+
+	it('부트 값으로 덱을 받지 않은 문서의 파생본 표는 비어 있다', () => {
+		for (const text of [null, '{"mode":"embed"}', JSON.stringify(errorBoot('capture'))]) {
+			expect(bootOf(readBoot(text, BASE)).derived.playable(hashOf(hexOf('a'))).hex, String(text)).toBe(hexOf('a'));
+		}
+	});
+
+	it('파생본 표가 목록이 아니거나 줄의 꼴이 틀리면 그 칸을 담아 거절한다', () => {
+		const row = { original: hexOf('a'), play: hexOf('b'), poster: null };
+		const wrong = (derived: unknown): string[] => fieldsOf(readBoot(JSON.stringify({ ...deckBoot('capture'), derived }), BASE));
+		expect(wrong({})).toEqual(['derived']);
+		expect(wrong(null)).toEqual(['derived']);
+		expect(
+			wrong([
+				row,
+				{ ...row, play: `media:${hexOf('b')}` },
+				{ ...row, original: hexOf('A') },
+				{ original: hexOf('a'), play: null },
+				{ ...row, extra: 1 },
+				'x'
+			])
+		).toEqual(['derived.1', 'derived.2', 'derived.3', 'derived.4', 'derived.5']);
+	});
+
 	it('모드와 꼴에 없는 열쇠는 거절한다', () => {
 		expect(fieldsOf(readBoot(JSON.stringify({ mode: 'embed', deck: DECK }), BASE))).toEqual(['deck']);
 		expect(fieldsOf(readBoot(JSON.stringify({ ...deckBoot('present'), errors: [] }), BASE))).toEqual([
 			'deck',
+			'derived',
 			'errors',
 			'generation',
 			'sceneMetas',

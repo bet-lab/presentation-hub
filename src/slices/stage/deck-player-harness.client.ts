@@ -99,7 +99,8 @@ export const deckBoot = (mode: 'present' | 'capture', o: { themes?: ThemesJson }
 		a: { js: `${GEN}/scenes/a.js`, css: [`${GEN}/assets/a.css`] },
 		b: { js: `${GEN}/scenes/b.js`, css: [] }
 	},
-	themes: o.themes ?? BOTH_THEMES
+	themes: o.themes ?? BOTH_THEMES,
+	derived: []
 });
 
 /** 서버가 덱을 열지 못한 문서의 부트 값 */

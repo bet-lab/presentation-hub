@@ -18,7 +18,9 @@ export const drawScenes = (o: SceneCheckInputJson): Promise<SceneCheckJson> => {
 				playerDocument({
 					generation: { dir: o.generationDir, manifest: o.manifest, themeErrors: [] },
 					mode: 'capture',
-					opened: { ok: true, deck, warnings: [] }
+					opened: { ok: true, deck, warnings: [] },
+					// 그려 보는 검사는 원본을 그대로 쓴다(readMedia 가 원본의 바이트를 준다)
+					derived: []
 				})
 		}
 	);

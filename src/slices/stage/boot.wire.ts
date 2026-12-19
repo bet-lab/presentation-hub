@@ -8,10 +8,13 @@ import {
 	CaptureMode,
 	DeckIssue,
 	DeckUnopened,
+	DerivedMedia,
+	DerivedOriginal,
 	EmbedMode,
 	PresentMode
 } from './boot.model.ts';
 import { GenerationName, IssuePath, IssueRule } from './boot.values.ts';
+import { MediaHash } from './canvas.values.ts';
 import { SceneLibrary, ThemeFiles, ThemeLibrary } from './deck.model.ts';
 import { DeckSource, Detail, FieldName, FontTimeout, ThemeName } from './deck.values.ts';
 import { SceneChunks } from './load.model.ts';
@@ -23,7 +26,8 @@ export type BootIssueJson = { rule: string; path: string; message: string };
 /**
  * 부트 값의 꼴.
  * - embed: 허브 화면의 iframe. 덱은 부모 창의 deck 메시지로 받는다.
- * - present·capture 의 덱 꼴: 서버가 연 덱(deck)과 지금 세대의 장면 메타 목록(sceneMetas), 세대 id, 장면·테마 주소(/g/<세대 id>/ 아래).
+ * - present·capture 의 덱 꼴: 서버가 연 덱(deck)과 지금 세대의 장면 메타 목록(sceneMetas), 세대 id, 장면·테마 주소(/g/<세대 id>/ 아래),
+ *   덱이 가리키는 원본마다 서버가 고른 파생본(derived. play 는 영상의 재생용, poster 는 포스터 그림의 sha256 이고 없으면 null).
  * - present·capture 의 오류 꼴: 서버가 덱을 열지 못한 까닭(하나 이상).
  * 글꼴 한도(fontTimeoutMs)는 모든 꼴이 받고, 없으면 15초다. 꼴에 없는 열쇠는 거절한다
  */
@@ -37,6 +41,7 @@ export type BootJson =
 			generation: string;
 			scenes: Record<string, { js: string; css: string[] }>;
 			themes: Record<string, { css: string; fonts: string[] }>;
+			derived: { original: string; play: string | null; poster: string | null }[];
 	  }
 	| { mode: 'present' | 'capture'; fontTimeoutMs?: number; errors: BootIssueJson[] };
 
@@ -124,7 +129,34 @@ const readThemes = (wrong: FieldName[], raw: unknown, base: string, generation: 
 	return new ThemeLibrary(themes);
 };
 
-const DECK_KEYS = ['deck', 'sceneMetas', 'generation', 'scenes', 'themes'];
+const DERIVED_KEYS = new Set(['original', 'play', 'poster']);
+
+/** 파생본 표의 한 줄. 원본은 해시이고, 재생용과 포스터는 해시이거나 null 이다. 모르는 열쇠가 있으면 틀린 줄이다 */
+const readDerivedRow = (raw: unknown): DerivedOriginal | InvalidValue => {
+	if (!isRecord(raw) || Object.keys(raw).some((key) => !DERIVED_KEYS.has(key))) return new InvalidValue();
+	const original = MediaHash.parse(raw.original);
+	const play = raw.play === null ? null : MediaHash.parse(raw.play);
+	const poster = raw.poster === null ? null : MediaHash.parse(raw.poster);
+	if (original instanceof InvalidValue || play instanceof InvalidValue || poster instanceof InvalidValue) return new InvalidValue();
+	return new DerivedOriginal(original, play, poster);
+};
+
+/** 덱이 가리키는 원본마다 서버가 고른 파생본의 표. 목록이 아니거나 한 줄이라도 틀리면 그 칸을 틀린 칸으로 적는다 */
+const readDerived = (wrong: FieldName[], raw: unknown): DerivedMedia => {
+	const rows: DerivedOriginal[] = [];
+	if (!Array.isArray(raw)) {
+		wrong.push(FieldName.of('derived'));
+		return new DerivedMedia(rows);
+	}
+	raw.forEach((item, at) => {
+		const row = readDerivedRow(item);
+		if (row instanceof InvalidValue) wrong.push(FieldName.of(`derived.${at}`));
+		else rows.push(row);
+	});
+	return new DerivedMedia(rows);
+};
+
+const DECK_KEYS = ['deck', 'sceneMetas', 'generation', 'scenes', 'themes', 'derived'];
 
 /** 덱 꼴. 덱과 장면 메타 목록은 객체인지만 본다(펴는 일은 timeline 이 한다). base 가 없으면 장면·테마 주소를 읽지 못한다 */
 const readBootDeck = (wrong: FieldName[], raw: Record<string, unknown>, base: string | undefined): BootDeck | null => {
@@ -135,6 +167,7 @@ const readBootDeck = (wrong: FieldName[], raw: Record<string, unknown>, base: st
 	const deck = isRecord(raw.deck) ? raw.deck : read('deck', new InvalidValue());
 	const sceneMetas = isRecord(raw.sceneMetas) ? raw.sceneMetas : read('sceneMetas', new InvalidValue());
 	const generation = read('generation', GenerationName.parse(raw.generation));
+	const derived = readDerived(wrong, raw.derived);
 	if (base === undefined) {
 		wrong.push(FieldName.of('base'));
 		return null;
@@ -142,7 +175,7 @@ const readBootDeck = (wrong: FieldName[], raw: Record<string, unknown>, base: st
 	const scenes = readScenes(wrong, raw.scenes, base, generation);
 	const themes = readThemes(wrong, raw.themes, base, generation);
 	if (deck === null || sceneMetas === null || generation === null || wrong.length > before) return null;
-	return new BootDeck(new DeckSource(deck, sceneMetas), generation, scenes, themes);
+	return new BootDeck(new DeckSource(deck, sceneMetas), generation, scenes, themes, derived);
 };
 
 // ---------- 오류 꼴 ----------

@@ -1,7 +1,22 @@
 import { createHash, randomBytes } from 'node:crypto';
 import { link, lstat, mkdir, open, readFile, realpath, rm, stat } from 'node:fs/promises';
 import { basename, dirname, join, relative, sep } from 'node:path';
-import { contentMediaDir, deviceMediaDir, exampleContentDir, metaFile, objectFile, objectsDir, tmpDir } from './homes.server.ts';
+import { derive, hasFfmpeg, type DeriveFailedJson, type EncodingJson } from './derive.server.ts';
+import { rankDerived } from './derived.decide.ts';
+import { Derivative } from './derived.model.ts';
+import { readRelations } from './derived.server.ts';
+import { DerivedRole, InvalidDerived, PolicyVersion } from './derived.values.ts';
+import { relationName, RELATION_TEXT } from './derived.wire.ts';
+import {
+	contentMediaDir,
+	derivedDir,
+	deviceMediaDir,
+	exampleContentDir,
+	metaFile,
+	objectFile,
+	objectsDir,
+	tmpDir
+} from './homes.server.ts';
 import { chooseHome } from './ingest-home.decide.ts';
 import {
 	Checkout,
@@ -22,16 +37,20 @@ import { InvalidMediaHash, MediaHash, UnsupportedFormat, type MediaType } from '
 import { BranchName, FsPath, InvalidPlace } from './media-place.values.ts';
 import type { CheckoutJson, ReadCheckout } from './ports.ts';
 
-// 그림과 영상을 내용 폴더에 들인다. 차례는 셋이다.
+// 그림과 영상을 내용 폴더에 들인다. 차례는 넷이다.
 // 1. 파일을 모두 매체 폴더의 임시 이름으로 흘려 쓰며 sha256 과 크기를 재고 머리에서 형식을 읽는다.
-// 2. 쓸 자리를 모두 본다. 폴더를 허용한 폴더 안에 만들 수 있는가, 같은 해시 이름의 파일이나 메타 파일이 이미 있으면 이 매체와
+// 2. 영상마다 파생본(재생용, 포스터)을 임시 이름으로 만든다(derive.server.ts). 지금 정책의 판으로 만든 파생본이 관계 파일에
+//    적혀 있고 그 바이트가 매체 폴더에 있으면 다시 만들지 않고 그것을 쓴다. 파생본도 해시 이름의 매체다.
+// 3. 쓸 자리를 모두 본다. 폴더를 허용한 폴더 안에 만들 수 있는가, 같은 해시 이름의 파일이나 메타 파일이 이미 있으면 이 매체와
 //    맞는가. 하나라도 어긋나면 아무것도 걸지 않는다.
-// 3. 폴더를 만들고 메타 파일을 옆 이름으로 모두 써 둔 뒤에 해시 이름과 메타 파일을 건다(하드 링크). 이미 있는 것은 건드리지 않는다.
+// 4. 폴더를 만들고 메타 파일과 관계 파일을 옆 이름으로 모두 써 둔 뒤에 해시 이름, 메타 파일, 관계 파일의 차례로 건다(하드 링크).
+//    이미 있는 것은 건드리지 않는다.
 // 있던 파일을 덮어쓰지도 지우지도 않고, 커밋하지 않는다. 쓸 수 있는 내용 폴더는 ingest-home.decide.ts 가 정한다.
 
 /**
- * 들인 결과. added 는 넘긴 파일 차례이고 name 은 원래 파일 이름, ref 는 덱에 적을 참조(media:<sha256>)다.
- * commit 은 커밋에 담을 파일(내용 폴더 기준의 경로)이다. 들이지 못했으면 매체도 메타 파일도 쓰지 않았고 message 가 그 까닭이다
+ * 들인 결과. added 는 넘긴 파일 차례이고 name 은 원래 파일 이름, ref 는 덱에 적을 참조(media:<sha256>)다. 덱은 언제나 원본을
+ * 가리키므로 파생본은 added 에 없다. commit 은 커밋에 담을 파일(내용 폴더 기준의 경로)이다: 원본의 메타 파일, 영상이면 파생본의
+ * 메타 파일과 관계 파일. 들이지 못했으면 매체도 메타 파일도 관계 파일도 쓰지 않았고 message 가 그 까닭이다
  */
 export type AddMediaJson =
 	| { ok: true; added: { name: string; ref: string; type: string; size: number }[]; commit: string[] }
@@ -129,6 +148,26 @@ const targetOf = (home: IngestHome, source: string | null): Target | string => {
 	return unreachable;
 };
 
+/** 내용 폴더를 읽어 쓸 자리를 정한다. 들일 수 없는 폴더면 그 까닭(글)이다. 아무것도 쓰지 않는다 */
+const resolveTarget = async (
+	o: { contentDir: string; hubRoot: string; source: string | null },
+	readCheckout: ReadCheckout
+): Promise<Target | string> => {
+	const site = await siteOf(o.contentDir, o.hubRoot, readCheckout);
+	if (site === null) return `내용 폴더가 없거나 폴더가 아니다: ${o.contentDir}`;
+	const home = chooseHome(site);
+	if (!(home instanceof DeviceHome) && !(home instanceof ExampleHome)) return refusal(home);
+	return targetOf(home, o.source);
+};
+
+const sameTarget = (a: Target, b: Target): boolean =>
+	a.contentRoot === b.contentRoot && a.mediaDir === b.mediaDir && a.mediaRoot === b.mediaRoot && a.tracked === b.tracked;
+
+/** 들이는 사이에 쓸 자리가 바뀌었을 때(now 는 다시 정한 자리나 거절의 까닭)의 알림 */
+const movedRefusal = (contentDir: string, now: Target | string): string =>
+	`들이는 사이에 내용 폴더의 상태가 바뀌어 아무것도 들이지 않았다: ${contentDir}\n` +
+	(typeof now === 'string' ? now : `쓸 자리가 처음과 다르다: ${now.contentRoot}`);
+
 /** 파일의 머리(형식을 읽을 만큼). 파일이 없거나 파일이 아니면 null 이다 */
 const headOf = async (file: string): Promise<Uint8Array | null> => {
 	const handle = await orNull(open(file, 'r'));
@@ -150,17 +189,29 @@ const headOf = async (file: string): Promise<Uint8Array | null> => {
 
 const UNSUPPORTED = '받는 형식은 그림 png·jpeg·webp·avif·gif·svg 와 영상 mp4·webm·mov 다. 형식은 파일 이름이 아니라 바이트의 머리에서 읽는다.';
 
-/** 들이기 전에 파일을 모두 본다. 없는 파일과 받지 않는 형식을 한 줄씩 적는다. 다 받을 수 있으면 빈 목록이다 */
-const problemsOf = async (files: readonly string[]): Promise<string[]> => {
-	const missing: string[] = [];
-	const unsupported: string[] = [];
+/** 파일마다 머리에서 읽은 형식. 파일이 없거나 파일이 아니면 null 이다 */
+const formatsOf = async (files: readonly string[]): Promise<(MediaType | UnsupportedFormat | null)[]> => {
+	const formats: (MediaType | UnsupportedFormat | null)[] = [];
 	for (const file of files) {
 		const head = await headOf(file);
-		if (head === null) missing.push(`파일이 없거나 파일이 아니다: ${file}`);
-		else if (readFormat(head) instanceof UnsupportedFormat) unsupported.push(`받지 않는 형식이다: ${file}`);
+		formats.push(head === null ? null : readFormat(head));
 	}
+	return formats;
+};
+
+/** 들이기 전에 파일을 모두 본다. 없는 파일과 받지 않는 형식을 한 줄씩 적는다. 다 받을 수 있으면 빈 목록이다 */
+const problemsOf = (files: readonly string[], formats: readonly (MediaType | UnsupportedFormat | null)[]): string[] => {
+	const missing = files.filter((_, at) => formats[at] === null).map((file) => `파일이 없거나 파일이 아니다: ${file}`);
+	const unsupported = files.filter((_, at) => formats[at] instanceof UnsupportedFormat).map((file) => `받지 않는 형식이다: ${file}`);
 	return [...missing, ...unsupported, ...(unsupported.length > 0 ? [UNSUPPORTED] : [])];
 };
+
+/** 파생본을 만드는 형식(영상)인가 */
+const isVideo = (type: MediaType): boolean => type.text.startsWith('video/');
+
+const noFfmpeg = (ffmpeg: string): string =>
+	`영상을 들이려면 ffmpeg 가 있어야 한다(재생용 파생본과 포스터 그림을 만든다). 부르지 못했다: ${ffmpeg}\n` +
+	'ffmpeg 를 설치한 뒤 다시 들인다(macOS: brew install ffmpeg, Debian·Ubuntu: sudo apt install ffmpeg). 아무것도 들이지 않았다.';
 
 const isInside = (root: string, path: string): boolean => path === root || path.startsWith(root + sep);
 
@@ -204,7 +255,13 @@ const makeDirInside = async (root: string, dir: string): Promise<string | null> 
 	return isInside(root, await realpath(dir)) ? null : outside(dir, root);
 };
 
-type Staged = { file: string; temp: string; hash: MediaHash; type: MediaType; size: number };
+/**
+ * 걸 매체 하나. temp 는 그 바이트가 든 임시 파일이다. 매체 폴더에 이미 있는 파생본을 다시 쓸 때는 걸 것이 없으므로 null 이다
+ */
+type Piece = { temp: string | null; hash: MediaHash; type: MediaType; size: number };
+
+/** 임시 이름으로 옮겨 쓴 원본. file 은 넘겨받은 경로다 */
+type Staged = Piece & { temp: string; file: string };
 
 /** 파일을 임시 이름으로 흘려 쓰며 해시와 크기를 잰다. 다 쓴 뒤에 형식을 읽어, 받지 않는 형식이면 임시 파일을 버린다 */
 const stage = async (tmp: string, file: string): Promise<Staged | UnsupportedFormat> => {
@@ -250,21 +307,32 @@ const stage = async (tmp: string, file: string): Promise<Staged | UnsupportedFor
 	}
 };
 
-/** 파일의 바이트를 끝까지 읽어 잰 sha256(16진수) */
-const sha256Of = async (file: string): Promise<string> => {
+/**
+ * 파일의 바이트를 끝까지 읽어 잰 것: sha256, 크기, 머리에서 읽은 형식. durable 이면 다 읽은 뒤 디스크에 내린다(다른 프로그램이
+ * 방금 쓴 파일에 해시 이름을 걸기 전에 쓴다)
+ */
+const measure = async (file: string, durable = false): Promise<{ hash: MediaHash; type: MediaType | UnsupportedFormat; size: number }> => {
 	const hashing = createHash('sha256');
+	const head = new Uint8Array(FORMAT_HEAD_BYTES);
+	let size = 0;
 	const handle = await open(file, 'r');
 	try {
 		const buffer = new Uint8Array(COPY_BYTES);
 		for (;;) {
 			const { bytesRead } = await handle.read(buffer, 0, buffer.length, null);
 			if (bytesRead === 0) break;
-			hashing.update(buffer.subarray(0, bytesRead));
+			const chunk = buffer.subarray(0, bytesRead);
+			if (size < head.length) head.set(chunk.subarray(0, head.length - size), size);
+			hashing.update(chunk);
+			size += bytesRead;
 		}
+		if (durable) await handle.sync();
 	} finally {
 		await handle.close();
 	}
-	return hashing.digest('hex');
+	const hash = MediaHash.parse(hashing.digest('hex'));
+	if (hash instanceof InvalidMediaHash) throw new Error('sha256 을 읽지 못했다');
+	return { hash, type: readFormat(head.subarray(0, Math.min(size, head.length))), size };
 };
 
 /**
@@ -275,16 +343,16 @@ const existingObject = async (dest: string, hash: MediaHash): Promise<boolean | 
 	const found = await orNull(lstat(dest));
 	if (found === null) return false;
 	if (!found.isFile()) return `매체 폴더의 해시 이름 자리에 파일이 아닌 것이 있다: ${dest}`;
-	if ((await sha256Of(dest)) !== hash.hex) return `매체 폴더에 있는 파일의 바이트가 그 해시 이름과 다르다(깨진 파일이다): ${dest}`;
+	if ((await measure(dest)).hash.hex !== hash.hex) return `매체 폴더에 있는 파일의 바이트가 그 해시 이름과 다르다(깨진 파일이다): ${dest}`;
 	return true;
 };
 
-/** 메타 파일에 적을 값. 키는 이 차례로 쓴다. 출처는 예제 매체에만 있다 */
-const metaOf = (staged: Staged, source: string | null): [key: string, value: string | number][] => {
+/** 메타 파일에 적을 값. 키는 이 차례로 쓴다. 출처는 예제 매체에만 있다(파생본의 출처는 그 원본의 것과 같다) */
+const metaOf = (piece: Piece, source: string | null): [key: string, value: string | number][] => {
 	const wanted: [key: string, value: string | number][] = [
-		['sha256', staged.hash.hex],
-		['size', staged.size],
-		['type', staged.type.text]
+		['sha256', piece.hash.hex],
+		['size', piece.size],
+		['type', piece.type.text]
 	];
 	if (source !== null) wanted.push(['source', source]);
 	return wanted;
@@ -323,7 +391,7 @@ const existingMeta = async (file: string, wanted: readonly [key: string, value: 
 
 /** 한 매체를 걸 자리와, 그 자리에 이미 있는 것 */
 type Plan = {
-	staged: Staged;
+	piece: Piece;
 	object: string;
 	meta: string;
 	wanted: [key: string, value: string | number][];
@@ -332,17 +400,19 @@ type Plan = {
 };
 
 /** 걸기 전에 자리를 본다. 걸 수 없으면 그 까닭(글)이다. 아무것도 쓰지 않는다 */
-const planOf = async (target: Target, staged: Staged): Promise<Plan | string> => {
-	const object = objectFile(objectsDir(target.mediaDir), staged.hash);
-	const meta = metaFile(target.contentRoot, staged.hash);
+const planOf = async (target: Target, piece: Piece): Promise<Plan | string> => {
+	const object = objectFile(objectsDir(target.mediaDir), piece.hash);
+	const meta = metaFile(target.contentRoot, piece.hash);
 	const noPlace = (await dirProblem(target.mediaRoot, dirname(object))) ?? (await dirProblem(target.contentRoot, dirname(meta)));
 	if (noPlace !== null) return noPlace;
-	const hasObject = await existingObject(object, staged.hash);
+	const hasObject = await existingObject(object, piece.hash);
 	if (typeof hasObject === 'string') return hasObject;
-	const wanted = metaOf(staged, target.source);
+	// 다시 쓰려던 파생본이 그 사이에 사라졌다
+	if (!hasObject && piece.temp === null) return `매체 폴더에 있던 파생본이 들이는 사이에 사라졌다: ${object}`;
+	const wanted = metaOf(piece, target.source);
 	const hasMeta = await existingMeta(meta, wanted);
 	if (typeof hasMeta === 'string') return hasMeta;
-	return { staged, object, meta, wanted, hasObject, hasMeta };
+	return { piece, object, meta, wanted, hasObject, hasMeta };
 };
 
 /**
@@ -350,11 +420,13 @@ const planOf = async (target: Target, staged: Staged): Promise<Plan | string> =>
  * 그 바이트가 맞는지 보고 그대로 둔다
  */
 const placeObject = async (plan: Plan): Promise<void> => {
+	const temp = plan.piece.temp;
+	if (temp === null) throw new Error(`걸 바이트가 없다: ${plan.object}`);
 	try {
-		await link(plan.staged.temp, plan.object);
+		await link(temp, plan.object);
 	} catch (error) {
 		if (codeOf(error) !== 'EEXIST') throw error;
-		const existing = await existingObject(plan.object, plan.staged.hash);
+		const existing = await existingObject(plan.object, plan.piece.hash);
 		if (existing !== true) throw new Error(existing === false ? `걸려던 자리가 사라졌다: ${plan.object}` : existing, { cause: error });
 	}
 };
@@ -374,81 +446,245 @@ const placeMeta = async (plan: Plan, temp: string): Promise<void> => {
 };
 
 /**
- * 걸 준비를 한다. 폴더를 만들고 메타 파일을 옆 이름으로 다 써 둔다. 보이는 이름은 아직 걸지 않는다. 폴더를 만들 수 없거나
- * 쓸 수 없으면 여기서 던지므로, 그때는 매체도 메타 파일도 걸리지 않았다.
- * 옆 이름을 돌려준다(메타 파일이 이미 있으면 null). 옆 이름은 만든 바로 뒤에 temps 에 적어, 부르는 쪽이 어느 갈래에서도 지운다
+ * 내용 폴더의 파일(file)에 걸 글을 그 옆 이름으로 다 써 둔다. 그 폴더가 없으면 만든다. 만들 수 없거나 쓸 수 없으면 던진다.
+ * 옆 이름을 돌려준다. 옆 이름은 만든 바로 뒤에 temps 에 적어, 부르는 쪽이 어느 갈래에서도 지운다
  */
-const prepare = async (target: Target, plan: Plan, temps: string[]): Promise<string | null> => {
-	if (!plan.hasObject) {
-		const problem = await makeDirInside(target.mediaRoot, dirname(plan.object));
-		if (problem !== null) throw new Error(problem);
-	}
-	if (plan.hasMeta) return null;
-	const problem = await makeDirInside(target.contentRoot, dirname(plan.meta));
+const writeBeside = async (target: Target, file: string, text: string, temps: string[]): Promise<string> => {
+	const problem = await makeDirInside(target.contentRoot, dirname(file));
 	if (problem !== null) throw new Error(problem);
-	const temp = `${plan.meta}.${process.pid}-${randomBytes(8).toString('hex')}.tmp`;
+	const temp = `${file}.${process.pid}-${randomBytes(8).toString('hex')}.tmp`;
 	const handle = await open(temp, 'wx');
 	temps.push(temp);
 	try {
-		await handle.writeFile(metaText(plan.wanted));
+		await handle.writeFile(text);
 	} finally {
 		await handle.close();
 	}
 	return temp;
 };
 
+/**
+ * 걸 준비를 한다. 폴더를 만들고 메타 파일을 옆 이름으로 다 써 둔다. 보이는 이름은 아직 걸지 않는다. 폴더를 만들 수 없거나
+ * 쓸 수 없으면 여기서 던지므로, 그때는 매체도 메타 파일도 걸리지 않았다.
+ * 옆 이름을 돌려준다(메타 파일이 이미 있으면 null)
+ */
+const prepare = async (target: Target, plan: Plan, temps: string[]): Promise<string | null> => {
+	if (!plan.hasObject) {
+		const problem = await makeDirInside(target.mediaRoot, dirname(plan.object));
+		if (problem !== null) throw new Error(problem);
+	}
+	return plan.hasMeta ? null : writeBeside(target, plan.meta, metaText(plan.wanted), temps);
+};
+
+// ---------- 영상의 파생본 ----------
+
+/** 원본 하나의 파생본 하나. piece 는 그 파생본의 매체다 */
+type Made = { original: MediaHash; derivative: Derivative; piece: Piece };
+
+/** 영상에서 만드는 파생본의 역할 */
+const ROLES = [DerivedRole.PLAY, DerivedRole.POSTER];
+
+/** 매체 폴더에 있는 그 해시의 매체. 없거나, 파일이 아니거나, 바이트가 그 해시가 아니거나, 받지 않는 형식이면 null 이다 */
+const storedPiece = async (file: string, hash: MediaHash): Promise<Piece | null> => {
+	const found = await orNull(lstat(file));
+	if (found === null || !found.isFile()) return null;
+	const measured = await measure(file);
+	if (measured.hash.hex !== hash.hex || measured.type instanceof UnsupportedFormat) return null;
+	return { temp: null, hash, type: measured.type, size: measured.size };
+};
+
+/**
+ * 다시 쓸 수 있는 파생본. 그 원본의 그 역할로 지금 정책의 판(또는 그 뒤의 판)에서 만든 것이 관계 파일에 적혀 있고 그 바이트가
+ * 매체 폴더에 온전히 있으면 그것이다(쓸 차례의 앞에서부터 본다). 없으면 null 이고, 그때는 새로 만든다
+ */
+const reusable = async (target: Target, original: MediaHash, role: DerivedRole, version: PolicyVersion): Promise<Made | null> => {
+	for (const derivative of rankDerived(await readRelations(target.contentRoot, original), role)) {
+		// 쓸 차례는 판이 큰 것부터다. 지금 판보다 앞선 판이 나오면 그 뒤도 모두 앞선 판이다
+		if (derivative.version.compare(version) < 0) return null;
+		const piece = await storedPiece(objectFile(objectsDir(target.mediaDir), derivative.hash), derivative.hash);
+		if (piece !== null) return { original, derivative, piece };
+	}
+	return null;
+};
+
+const roleLabel = (role: DerivedRole): string => (role.equals(DerivedRole.PLAY) ? '재생용' : role.equals(DerivedRole.POSTER) ? '포스터' : role.text);
+
+const deriveRefusal = (file: string, role: DerivedRole, failed: DeriveFailedJson): string =>
+	failed.noVideo
+		? `영상 트랙이 없어 들이지 않았다(소리만 든 파일이다): ${file}`
+		: `영상의 파생본(${roleLabel(role)})을 만들지 못해 들이지 않았다: ${file}\n${failed.detail}`;
+
+/**
+ * 영상 원본 하나의 파생본들. 다시 쓸 수 있는 것은 그대로 쓰고, 없는 것은 원본의 임시 파일에서 ffmpeg 로 임시 이름에 만들어
+ * 해시와 크기를 잰다. 만들지 못하면 그 까닭(글)이다. 만든 임시 이름은 만든 바로 뒤에 temps 에 적는다.
+ * 새로 만들기 전에 한 번 announce 를 부른다(인코딩은 오래 걸릴 수 있다)
+ */
+const derivativesOf = async (
+	target: Target,
+	original: Staged,
+	o: { tmp: string; ffmpeg: string; version: PolicyVersion },
+	temps: string[],
+	announce: () => void
+): Promise<Made[] | string> => {
+	const made: Made[] = [];
+	let announced = false;
+	for (const role of ROLES) {
+		const reused = await reusable(target, original.hash, role, o.version);
+		if (reused !== null) {
+			made.push(reused);
+			continue;
+		}
+		if (!announced) announce();
+		announced = true;
+		const temp = join(o.tmp, `${process.pid}-${randomBytes(8).toString('hex')}`);
+		// 이름을 먼저 차지한다. 같은 이름이 이미 있으면 남의 파일이라 던진다
+		await (await open(temp, 'wx')).close();
+		temps.push(temp);
+		const failed = await derive(o.ffmpeg, role, original.temp, temp);
+		if (failed !== null) return deriveRefusal(original.file, role, failed);
+		const measured = await measure(temp, true);
+		if (measured.type instanceof UnsupportedFormat) throw new Error(`만든 파생본(${role.text})의 형식을 읽지 못했다: ${original.file}`);
+		made.push({
+			original: original.hash,
+			derivative: new Derivative(role, o.version, measured.hash),
+			piece: { temp, hash: measured.hash, type: measured.type, size: measured.size }
+		});
+	}
+	return made;
+};
+
+/** 그 파생본의 관계 파일 */
+const relationFile = (target: Target, made: Made): string => join(derivedDir(target.contentRoot, made.original), relationName(made.derivative));
+
+/** 관계 파일 하나를 걸 자리와, 그 자리에 이미 있는가 */
+type RelationPlan = { file: string; has: boolean };
+
+/** 관계 파일이 이미 있는가. 내용은 언제나 같으므로 파일이면 맞는 것이다. 파일이 아닌 것이 있으면 그 까닭(글)이다 */
+const existingRelation = async (file: string): Promise<boolean | string> => {
+	const found = await orNull(lstat(file));
+	if (found === null) return false;
+	return found.isFile() ? true : `관계 파일 자리에 파일이 아닌 것이 있다: ${file}`;
+};
+
+/** 걸기 전에 관계 파일의 자리를 본다. 걸 수 없으면 그 까닭(글)이다. 아무것도 쓰지 않는다 */
+const relationPlanOf = async (target: Target, made: Made): Promise<RelationPlan | string> => {
+	const file = relationFile(target, made);
+	const noPlace = await dirProblem(target.contentRoot, dirname(file));
+	if (noPlace !== null) return noPlace;
+	const has = await existingRelation(file);
+	return typeof has === 'string' ? has : { file, has };
+};
+
+/** 옆 이름으로 써 둔 관계 파일(temp)을 제 이름으로 건다(하드 링크). 다른 실행이 먼저 걸었으면 그대로 둔다 */
+const placeRelation = async (plan: RelationPlan, temp: string): Promise<void> => {
+	try {
+		await link(temp, plan.file);
+	} catch (error) {
+		if (codeOf(error) !== 'EEXIST') throw error;
+		const existing = await existingRelation(plan.file);
+		if (existing !== true) throw new Error(existing === false ? `걸려던 자리가 사라졌다: ${plan.file}` : existing, { cause: error });
+	}
+};
+
 const posix = (path: string): string => path.split(sep).join('/');
 
 const KEPT = '있던 파일은 그대로 두었고 아무것도 들이지 않았다.';
 
+/** 같은 해시는 처음 나온 것 하나만 남긴다 */
+const uniqueByHash = <T extends Piece>(pieces: readonly T[]): T[] => {
+	const first = new Map<string, T>();
+	for (const piece of pieces) if (!first.has(piece.hash.hex)) first.set(piece.hash.hex, piece);
+	return [...first.values()];
+};
+
 /**
  * 파일들을 내용 폴더(contentDir)에 들인다. hubRoot 는 이 허브 체크아웃이고, source 는 예제 매체의 출처다(내용 리포에는 null).
- * 들일 수 없는 폴더이거나, 파일 가운데 하나라도 없거나 받지 않는 형식이거나, 쓸 자리 가운데 하나라도 허용한 폴더 밖이거나
- * 이미 있는 파일과 맞지 않으면 매체도 메타 파일도 쓰지 않는다.
+ * encoding 은 영상의 파생본을 만드는 정책이다(derive.server.ts 의 ENCODING).
+ * 들일 수 없는 폴더이거나, 파일 가운데 하나라도 없거나 받지 않는 형식이거나, 영상이 있는데 ffmpeg 를 부르지 못하거나 영상의
+ * 파생본을 만들지 못하거나, 들이는 사이에 그 폴더의 상태가 바뀌어 쓸 자리가 처음과 다르거나, 쓸 자리 가운데 하나라도 허용한
+ * 폴더 밖이거나 이미 있는 파일과 맞지 않으면 매체도 메타 파일도 관계 파일도 쓰지 않는다.
+ * 파생본을 새로 만들기 시작할 때 ports.report 로 한 줄 알린다(인코딩은 오래 걸릴 수 있다).
  * 커밋하지 않는다. 부르는 쪽이 commit 의 파일을 덱과 함께 커밋한다
  */
 export async function addMedia(
-	o: { contentDir: string; hubRoot: string; files: readonly string[]; source: string | null },
-	ports: { readCheckout: ReadCheckout }
+	o: { contentDir: string; hubRoot: string; files: readonly string[]; source: string | null; encoding: EncodingJson },
+	ports: { readCheckout: ReadCheckout; report: (line: string) => void }
 ): Promise<AddMediaJson> {
-	const site = await siteOf(o.contentDir, o.hubRoot, ports.readCheckout);
-	if (site === null) return { ok: false, message: `내용 폴더가 없거나 폴더가 아니다: ${o.contentDir}` };
-	const home = chooseHome(site);
-	if (!(home instanceof DeviceHome) && !(home instanceof ExampleHome)) return { ok: false, message: refusal(home) };
-	const target = targetOf(home, o.source);
+	const version = PolicyVersion.of(o.encoding.version);
+	if (version instanceof InvalidDerived) throw new Error(`인코딩 정책의 판이 1 이상의 정수가 아니다: ${o.encoding.version}`);
+	const target = await resolveTarget(o, ports.readCheckout);
 	if (typeof target === 'string') return { ok: false, message: target };
-	const problems = await problemsOf(o.files);
+	const formats = await formatsOf(o.files);
+	const problems = problemsOf(o.files, formats);
 	if (problems.length > 0) return { ok: false, message: problems.join('\n') };
+	// 영상을 옮겨 쓰기 전에 본다. 큰 파일을 다 옮긴 뒤에 거절하지 않으려는 것이다
+	const hasVideo = formats.some((format) => format !== null && !(format instanceof UnsupportedFormat) && isVideo(format));
+	if (hasVideo && !(await hasFfmpeg(o.encoding.ffmpeg))) return { ok: false, message: noFfmpeg(o.encoding.ffmpeg) };
 	const tmp = tmpDir(target.mediaDir);
 	const noTmp = await makeDirInside(target.mediaRoot, tmp);
 	if (noTmp !== null) return { ok: false, message: noTmp };
 	const staged: Staged[] = [];
-	const metaTemps: string[] = [];
+	// 이 실행이 만든 임시 파일(옮겨 쓴 원본, 만든 파생본, 옆 이름으로 쓴 메타 파일과 관계 파일). 어느 갈래에서도 지운다
+	const temps: string[] = [];
 	try {
 		for (const file of o.files) {
 			const one = await stage(tmp, file);
 			// 앞에서 본 뒤에 파일이 바뀌었다
 			if (one instanceof UnsupportedFormat) throw new Error(`들이는 사이에 파일이 바뀌어 형식을 읽지 못했다: ${file}`);
+			temps.push(one.temp);
 			staged.push(one);
 		}
-		// 같은 바이트를 여러 이름으로 넘겼으면 한 번만 건다
+		// 같은 바이트를 여러 이름으로 넘겼으면 한 번만 다룬다
+		const originals = uniqueByHash(staged);
+		const made: Made[] = [];
+		for (const one of originals.filter((each) => isVideo(each.type))) {
+			const announce = (): void => ports.report(`영상의 파생본(재생용, 포스터)을 만든다: ${basename(one.file)}`);
+			const derived = await derivativesOf(target, one, { tmp, ffmpeg: o.encoding.ffmpeg, version }, temps, announce);
+			if (typeof derived === 'string') return { ok: false, message: derived };
+			made.push(...derived);
+		}
+		// 두 원본의 파생본이 같은 바이트일 수 있다(같은 포스터). 그 매체는 한 번만 걸고, 관계 파일은 원본마다 건다
 		const plans: Plan[] = [];
+		const relationPlans: RelationPlan[] = [];
 		const conflicts: string[] = [];
-		for (const one of new Map(staged.map((each) => [each.hash.hex, each])).values()) {
-			const plan = await planOf(target, one);
+		for (const piece of uniqueByHash<Piece>([...originals, ...made.map((one) => one.piece)])) {
+			const plan = await planOf(target, piece);
 			if (typeof plan === 'string') conflicts.push(plan);
 			else plans.push(plan);
 		}
+		for (const one of made) {
+			const plan = await relationPlanOf(target, one);
+			if (typeof plan === 'string') conflicts.push(plan);
+			else relationPlans.push(plan);
+		}
 		if (conflicts.length > 0) return { ok: false, message: [...conflicts, KEPT].join('\n') };
-		// 폴더를 만들고 메타 파일을 옆 이름으로 써 두는 일을 모두 마친 뒤에야 보이는 이름을 건다
+		// 처음 정한 뒤로 시간이 흘렀다(인코딩과, 이미 있는 큰 매체의 해시 재기는 오래 걸릴 수 있다). 그 사이에 그 폴더가 라이브의
+		// 브랜치로 바뀌었거나 다른 리포를 가리키게 되었으면 아무것도 쓰지 않는다. 첫 쓰기 바로 앞에서 쓸 자리를 다시 정해 처음과 견준다
+		const now = await resolveTarget(o, ports.readCheckout);
+		if (typeof now === 'string' || !sameTarget(target, now)) return { ok: false, message: movedRefusal(o.contentDir, now) };
+		// 폴더를 만들고 메타 파일과 관계 파일을 옆 이름으로 써 두는 일을 모두 마친 뒤에야 보이는 이름을 건다.
+		// 관계 파일은 맨 뒤에 건다. 걸린 관계 파일이 가리키는 파생본은 이 기기에 바이트와 메타 파일이 있다
 		const ready: { plan: Plan; metaTemp: string | null }[] = [];
-		for (const plan of plans) ready.push({ plan, metaTemp: await prepare(target, plan, metaTemps) });
+		for (const plan of plans) ready.push({ plan, metaTemp: await prepare(target, plan, temps) });
+		const relations: { plan: RelationPlan; temp: string }[] = [];
+		for (const plan of relationPlans.filter((each) => !each.has)) {
+			relations.push({ plan, temp: await writeBeside(target, plan.file, RELATION_TEXT, temps) });
+		}
 		for (const { plan } of ready) if (!plan.hasObject) await placeObject(plan);
 		for (const { plan, metaTemp } of ready) if (metaTemp !== null) await placeMeta(plan, metaTemp);
+		for (const { plan, temp } of relations) await placeRelation(plan, temp);
+		const inContent = (file: string): string => posix(relative(target.contentRoot, file));
+		const filesOf = (hash: MediaHash): string[] => [
+			inContent(metaFile(target.contentRoot, hash)),
+			...(target.tracked ? [inContent(objectFile(objectsDir(target.mediaDir), hash))] : [])
+		];
 		const commit = new Set<string>();
 		for (const one of staged) {
-			commit.add(posix(relative(target.contentRoot, metaFile(target.contentRoot, one.hash))));
-			if (target.tracked) commit.add(posix(relative(target.contentRoot, objectFile(objectsDir(target.mediaDir), one.hash))));
+			for (const file of filesOf(one.hash)) commit.add(file);
+			for (const derived of made.filter((each) => each.original.hex === one.hash.hex)) {
+				for (const file of filesOf(derived.piece.hash)) commit.add(file);
+				commit.add(inContent(relationFile(target, derived)));
+			}
 		}
 		return {
 			ok: true,
@@ -456,6 +692,6 @@ export async function addMedia(
 			commit: [...commit]
 		};
 	} finally {
-		for (const temp of [...staged.map((one) => one.temp), ...metaTemps]) await rm(temp, { force: true });
+		for (const temp of temps) await rm(temp, { force: true });
 	}
 }

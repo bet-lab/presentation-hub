@@ -1,10 +1,24 @@
+import type { DerivedMedia } from './boot.model.ts';
+import { MediaHash } from './canvas.values.ts';
 import { mediaHashOf, readBakedMedia, type BakedMediaJson } from './message.wire.ts';
+import { InvalidValue } from './scene-input.values.ts';
 
 // 장면의 media:<sha256> 를 실제 주소로 바꾸는 해석기. 장면 청크마다 configureMedia 로 건다.
 
 /** 허브에서는 /media/<sha256> 다. 허브 서버가 내용 뿌리의 매체를 그 주소로 내준다. */
 export function hubMediaResolver(): (ref: string) => string {
 	return (ref) => `/media/${mediaHashOf(ref)}`;
+}
+
+/**
+ * 서버가 고른 파생본으로 주소를 주는 해석기. 장면이 넘긴 참조가 재생용 파생본이 있는 영상 원본이면 그 파생본의 참조로 바꿔
+ * inner 에 넘기고, 그 밖의 참조(그림, 파생본이 없는 영상, 꼴이 틀린 글)는 그대로 넘긴다. 장면은 언제나 원본을 가리킨다
+ */
+export function derivedMediaResolver(derived: DerivedMedia, inner: (ref: string) => string): (ref: string) => string {
+	return (ref) => {
+		const original = MediaHash.parseRef(ref);
+		return inner(original instanceof InvalidValue ? ref : derived.playable(original).ref);
+	};
 }
 
 const decodeBase64 = (text: string): Uint8Array<ArrayBuffer> => Uint8Array.from(atob(text), (c) => c.charCodeAt(0));

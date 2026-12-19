@@ -93,6 +93,7 @@ export class Fit {
 // ---------- 매체 ----------
 
 const MEDIA_REF = /^media:([0-9a-f]{64})$/;
+const MEDIA_HEX = /^[0-9a-f]{64}$/;
 
 /** 매체의 sha256(소문자 16진수 64자). 장면은 media:<sha256> 꼴로 가리킨다. */
 export class MediaHash {
@@ -102,5 +103,19 @@ export class MediaHash {
 	static parseRef(raw: string): MediaHash | InvalidValue {
 		const hex = MEDIA_REF.exec(raw)?.[1];
 		return hex === undefined ? new InvalidValue() : new MediaHash(hex);
+	}
+
+	/** 해시만 적은 글(부트 값의 파생본 표) */
+	static parse(raw: unknown): MediaHash | InvalidValue {
+		return typeof raw === 'string' && MEDIA_HEX.test(raw) ? new MediaHash(raw) : new InvalidValue();
+	}
+
+	/** 이 매체를 가리키는 참조(media:<sha256>) */
+	get ref(): string {
+		return `media:${this.hex}`;
+	}
+
+	equals(other: MediaHash): boolean {
+		return this.hex === other.hex;
 	}
 }

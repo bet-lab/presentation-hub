@@ -2,6 +2,8 @@ import { open, realpath, type FileHandle } from 'node:fs/promises';
 import { isAbsolute, relative, sep } from 'node:path';
 import { ByteSize, InvalidByteSize, PartialBody, UnsatisfiableRange, WholeBody } from './byte-range.values.ts';
 import { readRange } from './byte-range.wire.ts';
+import { derivedMedia } from './derived.server.ts';
+import type { DerivedMediaJson } from './derived.wire.ts';
 import { objectFile, objectHomes } from './homes.server.ts';
 import { FORMAT_HEAD_BYTES, readFormat } from './media-format.wire.ts';
 import { InvalidMediaHash, MediaHash, UnsupportedFormat, type MediaType } from './media-hash.values.ts';
@@ -205,6 +207,12 @@ export type MediaShelf = {
 	read(sha: string): Promise<{ bytes: Uint8Array; type: string } | null>;
 	/** 그 매체의 바이트가 이 기기에 있는가 */
 	has(sha: string): Promise<boolean>;
+	/**
+	 * 덱이 가리키는 원본(originals, sha256)마다 고른 파생본의 표. 관계 파일은 그 덱이 든 내용 폴더(contentRoot. 작업 공간이면 그
+	 * 워크트리)에서 읽고, 한 역할에 여럿이면 정책의 판이 가장 큰 것, 판이 같으면 해시가 가장 작은 것 가운데 이 창구가 바이트를
+	 * 내줄 수 있는 첫 것을 고른다. 발표 화면과 PDF 가 이 함수 하나로 같은 파생본을 쓴다
+	 */
+	derived(o: { contentRoot: string; originals: readonly string[] }): Promise<DerivedMediaJson>;
 };
 
 /**
@@ -223,6 +231,10 @@ export function openMediaShelf(o: { contentRoot: string; hubRoot: string }, port
 	return {
 		serve: async (sha, range) => serveMedia(await homes(), sha, range),
 		read: async (sha) => readMedia(await homes(), sha),
-		has: async (sha) => (await locate(await homes(), sha)) !== null
+		has: async (sha) => (await locate(await homes(), sha)) !== null,
+		derived: async (wanted) => {
+			const found = await homes();
+			return derivedMedia(wanted, async (sha) => (await locate(found, sha)) !== null);
+		}
 	};
 }
