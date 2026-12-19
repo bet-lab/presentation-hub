@@ -169,12 +169,14 @@ async function buildAndPrint(
 			hubRoot
 		});
 		if (!result.ok) {
-			const where = result.stop === null ? '덱을 열지 못했다' : `정지 자리 ${result.stop}(PDF ${result.stop + 1}쪽)`;
-			return fail([`${where}: ${result.message}`, `pdf: 덱 ${read.deck} 을 찍지 못했다. 파일을 쓰지 않았다`]);
+			// 캡처 창구는 숨겨 미리 띄운 앞뒤 구간의 실패도 그 자리의 실패로 알리므로, 까닭이 된 구간은 그 자리의 구간이나 앞뒤 구간이다
+			const where =
+				result.stop === null ? '덱을 열지 못했다' : `정지 자리 ${result.stop}(PDF ${result.stop + 1}쪽)에서 멈췄다(그 자리의 구간이나 앞뒤 구간)`;
+			return fail([`${where}: ${result.message}`, `pdf: ${read.deck} 덱을 찍지 못했다. 파일을 쓰지 않았다`]);
 		}
 		const out = roots.out(read.deck);
 		await writeWhole(out, result.pdf);
-		process.stdout.write(`pdf: 덱 ${read.deck} 의 ${result.pages}쪽(${read.engine})을 썼다: ${out}\n`);
+		process.stdout.write(`pdf: ${read.deck} 덱의 ${result.pages}쪽(${read.engine})을 썼다: ${out}\n`);
 		return 0;
 	} finally {
 		await rm(cacheDir, { recursive: true, force: true });

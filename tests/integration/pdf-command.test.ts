@@ -90,7 +90,7 @@ describe('PDF 명령의 본체', { timeout: 300_000 }, () => {
 		expect(ran.err).not.toContain('pdf: 찍지 못했다');
 		expect(ran.code).toBe(0);
 		expect(new Uint8Array(await readFile(join(dir, 'demo.pdf')))).toEqual(PDF_BYTES);
-		expect(ran.out).toBe(`pdf: 덱 demo 의 9쪽(chromium)을 썼다: ${join(dir, 'demo.pdf')}\n`);
+		expect(ran.out).toBe(`pdf: demo 덱의 9쪽(chromium)을 썼다: ${join(dir, 'demo.pdf')}\n`);
 		expect(asked).toHaveLength(1);
 		const [request] = asked;
 		expect(request).toMatchObject({
@@ -132,7 +132,7 @@ describe('PDF 명령의 본체', { timeout: 300_000 }, () => {
 		const failed = fakeCapture({ ok: false, stop: 3, message: 'ready-timeout: 15초 안에 준비되지 않았다' });
 		const first = await run(['demo', '--content', root, '--out', fresh], { capture: failed.capture });
 		expect(first.code).toBe(1);
-		expect(first.err).toContain('정지 자리 3(PDF 4쪽): ready-timeout: 15초 안에 준비되지 않았다');
+		expect(first.err).toContain('정지 자리 3(PDF 4쪽)에서 멈췄다(그 자리의 구간이나 앞뒤 구간): ready-timeout: 15초 안에 준비되지 않았다');
 		expect(first.err).toContain('파일을 쓰지 않았다');
 		expect(await stat(fresh).catch(() => null)).toBeNull();
 		const second = await run(['demo', '--content', root, '--out', old], { capture: failed.capture });
