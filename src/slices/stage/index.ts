@@ -39,6 +39,7 @@ export type {
 	PlaybackInitial,
 	PlaybackJson,
 	PlaybackStep,
+	OpenPresenter,
 	RememberPlace,
 	SceneMetaListJson,
 	SegmentPlanJson,

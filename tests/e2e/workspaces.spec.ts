@@ -330,6 +330,15 @@ test('/w/<이름>/decks/demo/present 가 그 작업 공간의 덱으로 열린�
 	await expect(page.getByRole('heading', { name: LIVE_TITLE })).toBeVisible({ timeout: WAIT });
 });
 
+test('/w/<이름>/decks/demo/presenter 가 열리고, 지금 화면이 그 작업 공간의 덱 카드를 그린다', async ({ page }) => {
+	await page.goto(`${site.hub.url}/w/draft/decks/demo/presenter#presenter&s=0123456789abcdef0123456789abcdef`);
+	await expect(page).toHaveTitle(/^발표자 보기 · /);
+	const now = page.locator('.ph-presenter-now iframe');
+	await expect(now).toHaveAttribute('src', `${site.hub.url}/w/draft/decks/demo/card`);
+	await expect(now.contentFrame().getByText(DRAFT_TITLE)).toBeVisible({ timeout: WAIT });
+	await expect(now.contentFrame().getByText(LIVE_TITLE)).toHaveCount(0);
+});
+
 test('작업 공간의 덱 목록에서 덱을 고르면 새 창이 그 워크트리의 덱을 연다', async ({ page, context }) => {
 	await page.setViewportSize(WIDE);
 	await open(page, `${site.hub.url}/w/draft/decks`);
@@ -364,7 +373,7 @@ test('/w/<이름> 은 그 작업 공간의 덱 목록으로 간다', async ({ pa
 test('없는 이름과 꼴이 틀린 이름의 작업 공간 주소는 404 이고 알림은 204 이다', async () => {
 	// a%2Fb 는 주소의 조각 하나로 오고 매개변수로 풀리면 a/b 가 된다. a%20b 는 빈칸이 든 이름, Draft 는 대문자, missing 은 목록에 없다
 	for (const name of ['a%2Fb', 'a%20b', 'Draft', 'missing']) {
-		for (const rest of ['', '/decks', '/scenes', '/decks.json', '/decks/demo/present', '/decks/demo/card']) {
+		for (const rest of ['', '/decks', '/scenes', '/decks.json', '/decks/demo/present', '/decks/demo/card', '/decks/demo/presenter']) {
 			const path = `/w/${name}${rest}`;
 			expect(await rawGet(site.hub.url, path), path).toEqual({ status: 404, location: null });
 		}

@@ -1,11 +1,18 @@
 // file:// 에서 서버 없이 두 창을 잇는다. 발표자 보기가 MessageChannel 의 한쪽 포트를 window.opener 에 보내고,
-// 그 포트로 ack → ack → state 를 주고받은 뒤에만 상태와 명령이 오간다. 타이머와 포트는 여기에만 있다.
+// 그 포트로 ack → ack → state 를 주고받은 뒤에만 상태와 명령이 오간다. 연결된 발표자 보기는 박동마다 살아 있다고 알리고,
+// 떠날 때 떠난다고 알린다. 타이머와 포트는 여기에만 있다.
 import { parseMessage, parseOffer, serializeMessage, serializeOffer } from './link.wire.ts';
-import { Ack, CommandMessage, InvalidMessage, PresenterState, StateMessage } from './message.model.ts';
-import type { SessionToken } from './session.values.ts';
-
-export type Timing = { heartbeatMs: number; quietMs: number; retryMs: number };
-export const LINK_TIMING: Timing = { heartbeatMs: 1000, quietMs: 3000, retryMs: 1000 };
+import { Ack, Bye, CommandMessage, Hello, InvalidMessage, StageGone, StateMessage } from './message.model.ts';
+import type { RestartId, SessionToken, WindowId } from './session.values.ts';
+import {
+	LINK_TIMING,
+	type PresenterEnd,
+	type PresenterListener,
+	type PresenterTransport,
+	type StageEnd,
+	type StageListener,
+	type Timing
+} from './transport.client.ts';
 
 // 창에서 쓰는 면만 적는다. 실제 Window 가 그대로 들어가고, 시험은 이 모양의 가짜를 쓴다.
 export type OfferEvent = { readonly data: unknown; readonly ports: readonly MessagePort[] };
@@ -18,74 +25,76 @@ export type TransportWindow = {
 	removeEventListener(type: 'message', listener: (e: OfferEvent) => void): void;
 };
 
-// 발표 화면 쪽 연결의 끝. 상태를 보낸다.
-export type StageEnd = { send(m: StateMessage): void; close(): void };
-// 발표자 보기 쪽 연결의 끝. 명령을 보낸다.
-export type PresenterEnd = { send(m: CommandMessage): void; close(): void };
+/** 발표 화면이 한꺼번에 쥐는 포트의 수. 넘으면 가장 먼저 맺은 연결을 닫는다 */
+export const MAX_PORTS = 8;
 
 /**
- * 발표 화면 쪽. 제안을 받아 포트를 잡고, 둘째 ack 를 받으면 연결을 내준다.
- * 박동마다 beat() 가 준 상태를 보내고, 새 제안은 앞 연결을 바꾼다. 앞 포트로 늦게 온 명령은 처리하지 않는다.
- * 돌려주는 함수가 듣기를 멈추고 연결을 닫는다.
+ * 발표 화면 쪽. 제안을 받아 포트를 잡고, 둘째 ack 를 받으면 연결을 내준다. 한 토큰의 발표자 보기 여럿이 저마다 연결을 쥔다.
+ * 연결마다 박동이 beat() 가 준 상태를 보낸다. 발표자 보기가 떠난다고 알리거나 quietMs 동안 아무것도 보내지 않으면 그 연결을 닫는다.
+ * 형식이나 토큰이 맞지 않는 제안의 포트는 받지 않고 닫는다. 돌려주는 함수가 듣기를 멈추고 모든 연결을 닫는다.
  */
-export function acceptPresenter(
-	win: TransportWindow,
-	token: SessionToken,
-	on: {
-		link(l: StageEnd): void;
-		message(m: CommandMessage): void;
-		beat(): StateMessage | null;
-	},
-	t: Partial<Timing> = {}
-): () => void {
+export function acceptPresenter(win: TransportWindow, token: SessionToken, on: StageListener, t: Partial<Timing> = {}): () => void {
 	const timing = { ...LINK_TIMING, ...t };
-	let current: { port: MessagePort; stop(): void } | null = null;
-
-	const drop = (): void => {
-		current?.stop();
-		current = null;
-	};
+	const links: Array<{ port: MessagePort; drop(): void }> = [];
 
 	const onOffer = (e: OfferEvent): void => {
 		const port = e.ports[0];
 		if (port === undefined) return;
 		const offer = parseOffer(e.data);
-		if (offer instanceof InvalidMessage || !offer.token.equals(token)) return;
-		drop(); // 새 제안은 앞 연결을 바꾼다
+		if (offer instanceof InvalidMessage || !offer.token.equals(token)) {
+			port.close();
+			return;
+		}
+		if (links.length >= MAX_PORTS) links[0]?.drop();
 		let opened = false;
 		let alive = true;
+		// 발표자 보기에게서 아무것도 오지 않은 박동의 수
+		let silent = 0;
 		let timer: ReturnType<typeof setInterval> | null = null;
-		const stop = (): void => {
+		const end: StageEnd = {
+			send(m) {
+				if (alive && opened) port.postMessage(serializeMessage(m));
+			}
+		};
+		const drop = (): void => {
+			if (!alive) return;
 			alive = false;
 			if (timer !== null) clearInterval(timer);
 			timer = null;
 			port.close();
+			const i = links.findIndex((l) => l.port === port);
+			if (i >= 0) links.splice(i, 1);
+			if (opened) on.unlink(end);
 		};
-		const end: StageEnd = {
-			send(m) {
-				if (alive && opened) port.postMessage(serializeMessage(m));
-			},
-			close() {
-				if (current?.port === port) current = null;
-				stop();
-			}
-		};
-		current = { port, stop };
+		links.push({ port, drop });
 		port.onmessage = (ev: MessageEvent) => {
 			if (!alive) return;
 			const m = parseMessage(ev.data);
+			if (m instanceof Bye) {
+				drop();
+				return;
+			}
 			if (!opened) {
 				// 둘째 ack 가 오기 전에는 아무것도 열지 않는다
 				if (!(m instanceof Ack)) return;
 				opened = true;
 				timer = setInterval(() => {
+					silent += 1;
+					if (silent * timing.heartbeatMs > timing.quietMs) {
+						drop();
+						return;
+					}
 					const beat = on.beat();
 					if (beat !== null) end.send(beat);
 				}, timing.heartbeatMs);
 				on.link(end);
 				return;
 			}
-			if (m instanceof CommandMessage) on.message(m);
+			if (m instanceof Hello) silent = 0;
+			if (m instanceof CommandMessage) {
+				silent = 0;
+				on.message(m);
+			}
 		};
 		port.postMessage(serializeMessage(new Ack()));
 	};
@@ -93,28 +102,21 @@ export function acceptPresenter(
 	win.addEventListener('message', onOffer);
 	return () => {
 		win.removeEventListener('message', onOffer);
-		drop();
+		for (const l of [...links]) l.drop();
 	};
 }
 
 /**
- * 발표자 보기 쪽. 연결되지 않은 동안 retryMs 마다 새 채널로 제안하고,
- * ack 를 주고받은 뒤 첫 상태를 받으면 open, quietMs 동안 상태가 없으면 lost 를 부른다.
- * 돌려주는 함수가 모두 멈추고 포트를 닫는다.
+ * 발표자 보기 쪽. 연결되지 않은 동안 retryMs 마다 새 채널로 제안하고, ack 를 주고받은 뒤 첫 상태를 받으면 open, quietMs 동안
+ * 상태가 없거나 이어진 발표 화면이 떠난다고 알리면 lost 를 부른다. 연결된 동안 heartbeatMs 마다 살아 있다고 알린다. 포트를 놓을 때는
+ * 떠난다고 알리고 닫는다.
  */
-export function connectToOpener(
-	win: TransportWindow,
-	token: SessionToken,
-	on: {
-		open(l: PresenterEnd, first: PresenterState): void;
-		message(m: StateMessage): void;
-		lost(): void;
-	},
-	t: Partial<Timing> = {}
-): () => void {
+export function connectToOpener(win: TransportWindow, token: SessionToken, me: WindowId, on: PresenterListener, t: Partial<Timing> = {}): PresenterTransport {
 	const timing = { ...LINK_TIMING, ...t };
 	let port: MessagePort | null = null;
 	let link: { end: PresenterEnd; kill(): void } | null = null;
+	// 이어진 발표 화면의 재시작 번호. 마지막으로 받은 상태의 것이다
+	let restart: RestartId | null = null;
 	let quiet: ReturnType<typeof setTimeout> | null = null;
 	let stopped = false;
 
@@ -123,10 +125,12 @@ export function connectToOpener(
 		quiet = null;
 	};
 
+	// 포트를 놓는다. 발표 화면이 그 연결을 바로 닫도록 떠난다고 알린 뒤 닫는다
 	const release = (): void => {
 		clearQuiet();
 		link?.kill();
 		link = null;
+		port?.postMessage(serializeMessage(new Bye(me)));
 		port?.close();
 		port = null;
 	};
@@ -143,7 +147,7 @@ export function connectToOpener(
 
 	const offer = (): void => {
 		if (stopped || link !== null) return;
-		port?.close();
+		release();
 		const channel = new MessageChannel();
 		const mine = channel.port1;
 		port = mine;
@@ -159,18 +163,20 @@ export function connectToOpener(
 				}
 				return;
 			}
+			if (m instanceof StageGone) {
+				if (link === null || restart === null || !restart.equals(m.restart)) return;
+				release();
+				on.lost();
+				return;
+			}
 			if (!(m instanceof StateMessage)) return;
+			restart = m.state.restart;
 			if (link === null) {
 				if (!acked) return;
 				let alive = true;
 				const end: PresenterEnd = {
 					send(msg) {
 						if (alive) mine.postMessage(serializeMessage(msg));
-					},
-					// 부탁해서 닫는 것은 잃은 것이 아니다. 포트와 조용함 시계를 놓고 다시 제안하는 길을 연다.
-					close() {
-						if (link?.end === end) release();
-						alive = false;
 					}
 				};
 				link = {
@@ -189,11 +195,26 @@ export function connectToOpener(
 		win.opener?.postMessage(serializeOffer(token), '*', [channel.port2]);
 	};
 
+	const hello = (): void => {
+		if (link !== null) port?.postMessage(serializeMessage(new Hello(me)));
+	};
+
 	offer();
 	const retry = setInterval(offer, timing.retryMs);
-	return () => {
-		stopped = true;
-		clearInterval(retry);
-		release();
+	const beat = setInterval(hello, timing.heartbeatMs);
+	return {
+		leave() {
+			if (stopped) return;
+			const had = link !== null;
+			release();
+			if (had) on.lost();
+		},
+		stop() {
+			if (stopped) return;
+			stopped = true;
+			clearInterval(retry);
+			clearInterval(beat);
+			release();
+		}
 	};
 }

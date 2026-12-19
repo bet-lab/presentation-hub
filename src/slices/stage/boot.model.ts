@@ -1,4 +1,4 @@
-import type { GenerationName, IssuePath, IssueRule } from './boot.values.ts';
+import type { GenerationName, IssuePath, IssueRule, PresenterAddress } from './boot.values.ts';
 import type { MediaHash } from './canvas.values.ts';
 import type { SceneLibrary, ThemeLibrary } from './deck.model.ts';
 import type { DeckSource, Detail, FieldName, FontTimeout } from './deck.values.ts';
@@ -47,7 +47,9 @@ export class BootDeck {
 		readonly generation: GenerationName,
 		readonly scenes: SceneLibrary,
 		readonly themes: ThemeLibrary,
-		readonly derived: DerivedMedia
+		readonly derived: DerivedMedia,
+		/** 발표 문서가 발표자 보기를 여는 주소. 서버가 싣지 않았으면 null 이다(제 주소에 발표자 보기의 해시를 붙여 연다) */
+		readonly presenter: PresenterAddress | null
 	) {}
 }
 
@@ -91,7 +93,12 @@ export class CaptureMode {
 	constructor(readonly deck: BootDeck | DeckUnopened) {}
 }
 
-export type PlayerMode = EmbedMode | PresentMode | CaptureMode;
+/** 발표자 보기 문서. 무대는 아무것도 그리지 않는다(그 문서는 presenter-view 가 그린다) */
+export class PresenterMode {
+	declare private readonly nominal: void;
+}
+
+export type PlayerMode = EmbedMode | PresentMode | CaptureMode | PresenterMode;
 
 export class Boot {
 	declare private readonly nominal: void;
@@ -103,8 +110,14 @@ export class Boot {
 
 	/** 이 문서의 덱에 서버가 고른 파생본의 표. 부트 값으로 덱을 받지 않았으면 빈 표다 */
 	get derived(): DerivedMedia {
-		const deck = this.mode instanceof EmbedMode ? null : this.mode.deck;
+		const deck = this.mode instanceof PresentMode || this.mode instanceof CaptureMode ? this.mode.deck : null;
 		return deck instanceof BootDeck ? deck.derived : DerivedMedia.none();
+	}
+
+	/** 발표 문서가 발표자 보기를 여는 주소. 발표 문서가 아니거나 서버가 싣지 않았으면 null 이다 */
+	get presenter(): PresenterAddress | null {
+		const deck = this.mode instanceof PresentMode ? this.mode.deck : null;
+		return deck instanceof BootDeck ? deck.presenter : null;
 	}
 }
 

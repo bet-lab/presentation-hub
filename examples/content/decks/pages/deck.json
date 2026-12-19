@@ -43,7 +43,10 @@
         "clip": "media:bac39c3ff3e1ab9c6f2502e18d691c2cc9ab8eecb92289d23458a8eae15ef449",
         "caption": "칸의 30%를 무작위로 채워 시작한 생명 게임"
       },
-      "beats": [{ "at": 0.5 }, { "at": 1 }],
+      "beats": [
+        { "at": 0.5, "notes": "칼럼의 첫 쪽에서 규칙 두 줄을 읽는다. 이웃이 셋이면 태어나고, 둘이나 셋이면 산다." },
+        { "at": 1, "notes": "칸의 30%를 채워 시작한 판이다. 몇 세대 뒤 움직이지 않는 무늬와 깜빡이는 무늬만 남는다." }
+      ],
       "notes": "가드너의 칼럼이 콘웨이의 놀이를 처음 알렸다. 규칙 두 줄을 읽고 영상으로 넘어간다.",
       "source": "M. Gardner, Mathematical Games, Scientific American 223(4), 120–123 (1970)"
     },

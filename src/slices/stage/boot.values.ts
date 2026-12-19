@@ -46,3 +46,16 @@ export class IssuePath {
 		return new IssuePath(text);
 	}
 }
+
+/** 발표 문서가 발표자 보기를 여는 주소. 같은 출처의 경로(/ 로 시작하고 // 로 시작하지 않는다)이고 해시가 없다 */
+export class PresenterAddress {
+	declare private readonly nominal: void;
+	private constructor(readonly path: string) {}
+
+	static parse(raw: unknown): PresenterAddress | InvalidValue {
+		if (typeof raw !== 'string' || !raw.startsWith('/') || raw.startsWith('//') || raw.includes('#') || raw.includes('\\')) {
+			return new InvalidValue();
+		}
+		return new PresenterAddress(raw);
+	}
+}

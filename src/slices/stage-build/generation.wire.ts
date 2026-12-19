@@ -794,8 +794,25 @@ export type PlayerBootJson =
 			scenes: Record<string, { js: string; css: string[] }>;
 			themes: Record<string, { css: string; fonts: string[] }>;
 			derived: DerivedMediaJson;
+			/** 발표 문서가 발표자 보기를 여는 주소(같은 출처의 경로). 발표 문서만 싣고, 없으면 제 주소에 발표자 보기의 해시를 붙여 연다 */
+			presenter?: string;
 	  }
-	| { mode: PlayerModeJson; errors: DeckIssueJson[] };
+	| { mode: PlayerModeJson; errors: DeckIssueJson[] }
+	| PresenterBootJson;
+
+/** 발표자 보기 문서의 정지 자리 하나. deck-catalog 의 PresenterStopJson 과 같은 꼴이다 */
+export type PresenterStopJson = { segment: number; beat: number; notes: string | null; beatNotes: string | null };
+
+/** 발표자 보기가 그릴 덱. deck-catalog 의 PresenterDeckJson 과 같은 꼴이다 */
+export type PresenterDeckJson = { title: string; canvas: { w: 1280; h: 720 | 800 }; stops: PresenterStopJson[] };
+
+/**
+ * 발표자 보기 문서(presenter 모드)의 #ph-boot. 덱을 열었으면 덱의 제목·캔버스·정지 자리마다의 노트와, 지금 화면과 다음 화면을 그릴
+ * 덱 카드의 문서 주소(frame, 같은 출처의 경로)를 싣고, 열지 못했으면 덱 파일에서 찾은 것을 싣는다. presenter-view 가 읽는다
+ */
+export type PresenterBootJson =
+	| ({ mode: 'presenter'; frame: string } & PresenterDeckJson)
+	| { mode: 'presenter'; errors: DeckIssueJson[] };
 
 /**
  * 덱이 가리키는 원본(original, sha256)마다 고른 파생본. play 는 영상의 재생용, poster 는 포스터 그림의 sha256 이다(없으면 null).
@@ -855,7 +872,8 @@ export function playerBoot(
 	mode: PlayerModeJson,
 	generation: BuiltGenerationJson,
 	opened: OpenedDeckJson,
-	derived: DerivedMediaJson
+	derived: DerivedMediaJson,
+	presenter?: string
 ): PlayerBootJson {
 	if (!opened.ok) return { mode, errors: opened.errors };
 	const { id, scenes, themes } = generation.manifest;
@@ -875,8 +893,16 @@ export function playerBoot(
 				.toSorted(byKey)
 				.map(([theme, files]) => [theme, { css: url(files.css), fonts: files.fonts.map(url) }])
 		),
-		derived
+		derived,
+		...(presenter === undefined ? {} : { presenter })
 	};
+}
+
+/** 덱을 연 결과와 그 덱의 발표자 보기 덱, 덱 카드의 문서 주소로 만든 발표자 보기 문서의 부트 값 */
+export function presenterBoot(opened: OpenedDeckJson, deck: PresenterDeckJson | null, frame: string): PresenterBootJson {
+	if (!opened.ok) return { mode: 'presenter', errors: opened.errors };
+	if (deck === null) throw new Error('연 덱의 발표자 보기 덱이 없다');
+	return { mode: 'presenter', title: deck.title, canvas: deck.canvas, stops: deck.stops, frame };
 }
 
 // HTML 의 스크립트 요소 안에서 뜻을 갖는 글자(<, >, &)와 JS 글에서 줄바꿈인 두 글자를 JSON 의 유니코드 이스케이프로 적는다.
@@ -914,6 +940,19 @@ export function withBoot(playerHtml: string, generationId: string, boot: PlayerB
 		`\t<script type="application/json" id="ph-boot">${scriptJson(boot)}</script>\n\t` +
 		playerHtml.slice(end)
 	);
+}
+
+const TITLE = /<title>[^<]*<\/title>/i;
+
+const escapeText = (text: string): string => text.replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;');
+
+/**
+ * 플레이어 문서의 탭 제목을 title 로 바꾼다. 발표 문서와 발표자 보기 문서가 덱의 제목을 탭에 보인다. 문서에 title 요소가 없으면
+ * 던진다
+ */
+export function withTitle(playerHtml: string, title: string): string {
+	if (!TITLE.test(playerHtml)) throw new Error('세대의 플레이어 문서에 title 이 없다');
+	return playerHtml.replace(TITLE, () => `<title>${escapeText(title)}</title>`);
 }
 
 /** 세대가 아직 없을 때 발표 주소가 내는 글. 마지막 빌드 시도의 거절을 한 줄씩 적는다(경로는 빌드가 이미 화면용으로 바꿨다) */

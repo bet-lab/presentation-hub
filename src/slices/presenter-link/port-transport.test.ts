@@ -1,9 +1,10 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { LINK_TIMING, startPresenterLink, startStageLink } from './index.ts';
 import { parseMessage, serializeMessage, serializeOffer } from './link.wire.ts';
-import { Ack, PresenterState, StateMessage } from './message.model.ts';
-import { acceptPresenter, type OfferEvent } from './port-transport.client.ts';
+import { Ack, Bye, Hello, PresenterState, StateMessage } from './message.model.ts';
+import { MAX_PORTS, acceptPresenter, connectToOpener, type OfferEvent } from './port-transport.client.ts';
 import type { LinkWindow } from './opener.client.ts';
+import type { StageEnd } from './transport.client.ts';
 import {
 	Elapsed,
 	InvalidNumber,
@@ -12,7 +13,8 @@ import {
 	Revision,
 	SceneTime,
 	SessionToken,
-	StopIndex
+	StopIndex,
+	WindowId
 } from './session.values.ts';
 
 const TOKEN = 'a1b2c3d4e5f60718293a4b5c6d7e8f90';
@@ -25,13 +27,22 @@ type FakeWindow = {
 	offers: number;
 	open(url: string, name: string): unknown;
 	postMessage(data: unknown, targetOrigin: string, transfer: MessagePort[]): void;
-	addEventListener(type: 'message', listener: (e: OfferEvent) => void): void;
-	removeEventListener(type: 'message', listener: (e: OfferEvent) => void): void;
+	addEventListener: LinkWindow['addEventListener'];
+	removeEventListener: LinkWindow['removeEventListener'];
+	/** 창의 사건(문서가 떠남 등)을 일으킨다 */
+	fire(type: 'pagehide' | 'hashchange'): void;
 };
 
 // 가짜 창: postMessage 가 받는 창 쪽에 { data, ports } 로 도착한다. 받은 제안의 수를 센다.
 function fakeWindow(hash = ''): FakeWindow {
-	const listeners = new Set<(e: OfferEvent) => void>();
+	const byType = new Map<string, Set<(e: OfferEvent) => void>>();
+	const listenersOf = (type: string): Set<(e: OfferEvent) => void> => {
+		const found = byType.get(type);
+		if (found !== undefined) return found;
+		const made = new Set<(e: OfferEvent) => void>();
+		byType.set(type, made);
+		return made;
+	};
 	const win: FakeWindow = {
 		opener: null,
 		location: { href: `file:///deck/index.html${hash}`, hash },
@@ -48,17 +59,55 @@ function fakeWindow(hash = ''): FakeWindow {
 		postMessage: (data, _targetOrigin, transfer) => {
 			win.offers += 1;
 			queueMicrotask(() => {
-				for (const l of listeners) l({ data, ports: transfer });
+				for (const l of listenersOf('message')) l({ data, ports: transfer });
 			});
 		},
-		addEventListener: (_type, l) => {
-			listeners.add(l);
+		addEventListener: (type: string, l: (e: OfferEvent) => void) => {
+			listenersOf(type).add(l);
 		},
-		removeEventListener: (_type, l) => {
-			listeners.delete(l);
+		removeEventListener: (type: string, l: (e: OfferEvent) => void) => {
+			listenersOf(type).delete(l);
+		},
+		fire: (type) => {
+			for (const l of listenersOf(type)) l({ data: null, ports: [] });
 		}
 	};
 	return win;
+}
+
+const sessionToken = (): SessionToken => {
+	const token = SessionToken.parse(TOKEN);
+	if (token instanceof InvalidToken) throw new Error('토큰이 아니다');
+	return token;
+};
+
+// 발표 화면 쪽 운반만 띄워 붙고 떨어지는 것을 센다
+function stageOnly() {
+	const stage = fakeWindow();
+	const linked: StageEnd[] = [];
+	const unlinked: StageEnd[] = [];
+	teardown.push(
+		acceptPresenter(stage, sessionToken(), {
+			link: (l) => linked.push(l),
+			unlink: (l) => unlinked.push(l),
+			message: () => {},
+			beat: () => null
+		})
+	);
+	// 발표자 보기 대신 손으로 제안하고 ack 를 주고받는다. 발표 화면이 포트를 닫으면 closed 가 참이 된다
+	const offer = async (): Promise<{ port: MessagePort; closed: () => boolean }> => {
+		const ch = new MessageChannel();
+		let closed = false;
+		ch.port1.addEventListener('close', () => (closed = true));
+		ch.port1.onmessage = () => {};
+		stage.postMessage(serializeOffer(sessionToken()), '*', [ch.port2]);
+		await settle();
+		ch.port1.postMessage(serializeMessage(new Ack()));
+		await settle();
+		teardown.push(() => ch.port1.close());
+		return { port: ch.port1, closed: () => closed };
+	};
+	return { stage, linked, unlinked, offer };
 }
 
 // 실제 MessagePort 전달은 가짜 시계와 무관하게 비동기다. 타이머를 0ms 만큼 돌려 대기 중인 일을 끝낸다.
@@ -107,22 +156,25 @@ function rig(options: { stageHash?: string } = {}) {
 }
 
 describe('포트 운반', () => {
-	it('토큰이 다른 제안은 포트를 받지 않는다', async () => {
+	it('토큰이 다른 제안은 포트를 받지 않고 닫는다', async () => {
 		const stage = fakeWindow();
 		const linked: unknown[] = [];
 		const token = SessionToken.parse(TOKEN);
 		const other = SessionToken.parse(OTHER);
 		if (token instanceof InvalidToken || other instanceof InvalidToken) throw new Error('토큰이 아니다');
-		teardown.push(acceptPresenter(stage, token, { link: (l) => linked.push(l), message: () => {}, beat: () => null }));
+		teardown.push(acceptPresenter(stage, token, { link: (l) => linked.push(l), unlink: () => {}, message: () => {}, beat: () => null }));
 
 		const wrong = new MessageChannel();
 		const received: unknown[] = [];
+		let closed = false;
+		wrong.port1.addEventListener('close', () => (closed = true));
 		wrong.port1.onmessage = (e) => received.push(e.data);
 		stage.postMessage(serializeOffer(other), '*', [wrong.port2]);
 		await vi.advanceTimersByTimeAsync(5000);
 		await settle();
 		expect(received).toEqual([]);
 		expect(linked).toEqual([]);
+		expect(closed).toBe(true);
 		wrong.port1.close();
 
 		const right = new MessageChannel();
@@ -134,19 +186,23 @@ describe('포트 운반', () => {
 		right.port1.close();
 	});
 
-	it('발표자 보기가 아닌 형식의 제안은 받지 않는다', async () => {
+	it('발표자 보기가 아닌 형식의 제안은 받지 않고 포트를 닫는다', async () => {
 		const stage = fakeWindow();
 		const token = SessionToken.parse(TOKEN);
 		if (token instanceof InvalidToken) throw new Error('토큰이 아니다');
-		teardown.push(acceptPresenter(stage, token, { link: () => {}, message: () => {}, beat: () => null }));
-		const ch = new MessageChannel();
-		const received: unknown[] = [];
-		ch.port1.onmessage = (e) => received.push(e.data);
-		stage.postMessage({ ph: 'presenter-link', v: 2, token: TOKEN }, '*', [ch.port2]);
-		stage.postMessage({ ph: 'other', v: 1, token: TOKEN }, '*', [ch.port2]);
-		await settle();
-		expect(received).toEqual([]);
-		ch.port1.close();
+		teardown.push(acceptPresenter(stage, token, { link: () => {}, unlink: () => {}, message: () => {}, beat: () => null }));
+		for (const data of [{ ph: 'presenter-link', v: 2, token: TOKEN }, { ph: 'other', v: 1, token: TOKEN }]) {
+			const ch = new MessageChannel();
+			const received: unknown[] = [];
+			let closed = false;
+			ch.port1.addEventListener('close', () => (closed = true));
+			ch.port1.onmessage = (e) => received.push(e.data);
+			stage.postMessage(data, '*', [ch.port2]);
+			await settle();
+			expect(received).toEqual([]);
+			expect(closed).toBe(true);
+			ch.port1.close();
+		}
 	});
 
 	it('ack → ack 를 주고받기 전에는 상태가 나가지 않고, 주고받은 뒤에는 박동이 상태를 다시 보낸다', async () => {
@@ -163,6 +219,7 @@ describe('포트 운반', () => {
 		teardown.push(
 			acceptPresenter(stage, token, {
 				link: (l) => l.send(message),
+				unlink: () => {},
 				message: () => {},
 				beat: () => message
 			})
@@ -347,27 +404,114 @@ describe('포트 운반', () => {
 		expect(later).toBeLessThanOrEqual(2000);
 	});
 
-	it('제안이 겹치면 발표 화면이 새 포트로 바꾸고, 앞 포트로 늦게 온 명령은 처리하지 않는다', async () => {
-		const { link, orders, presenter, stage } = rig();
+	it('한 토큰의 발표자 보기 둘이 저마다 연결을 쥐어 번갈아 끊기지 않고, 둘의 명령을 모두 처리한다', async () => {
+		const { link, orders, presenter, setAt } = rig();
 		link.publish();
 		const one = presenter();
-		await settle();
-		await vi.advanceTimersByTimeAsync(100);
-		await settle();
-		expect(one.shown.length).toBeGreaterThan(0);
-
 		const two = presenter();
-		await settle();
-		await vi.advanceTimersByTimeAsync(100);
-		await settle();
-		expect(two.shown.length).toBeGreaterThan(0);
-		expect(stage.offers).toBeGreaterThanOrEqual(2);
+		for (let i = 0; i < 100; i++) {
+			await vi.advanceTimersByTimeAsync(100);
+			await settle();
+		}
+		expect(one.shown.length).toBeGreaterThan(5);
+		expect(two.shown.length).toBeGreaterThan(5);
+		expect(one.shown.every((s) => s.connected)).toBe(true);
+		expect(two.shown.every((s) => s.connected)).toBe(true);
 
-		one.p.send('next'); // 앞 포트로 늦게 온 명령
+		one.p.send('next');
 		await settle();
-		expect(orders).toEqual([]);
 		two.p.send('prev');
 		await settle();
-		expect(orders).toEqual([{ action: 'prev' }]);
+		expect(orders).toEqual([{ action: 'next' }, { action: 'prev' }]);
+		// 처리마다 보낸 상태를 두 창이 함께 받는다
+		setAt(3);
+		link.publish();
+		await settle();
+		expect(one.shown.at(-1)?.at).toBe(3);
+		expect(two.shown.at(-1)?.at).toBe(3);
+	});
+
+	it('발표자 보기가 떠난다고 알리면 발표 화면이 그 연결을 닫고 unlink 한다', async () => {
+		const { linked, unlinked, offer } = stageOnly();
+		const one = await offer();
+		expect(linked).toHaveLength(1);
+		one.port.postMessage(serializeMessage(new Bye(WindowId.random())));
+		await settle();
+		expect(unlinked).toEqual(linked);
+		expect(one.closed()).toBe(true);
+	});
+
+	it('발표자 보기에게서 quietMs 넘게 아무것도 오지 않으면 그 연결을 닫고, 살아 있다는 알림이 오는 동안은 쥔다', async () => {
+		const { linked, unlinked, offer } = stageOnly();
+		const silent = await offer();
+		const alive = await offer();
+		expect(linked).toHaveLength(2);
+		for (let i = 0; i < 10; i++) {
+			alive.port.postMessage(serializeMessage(new Hello(WindowId.random())));
+			await vi.advanceTimersByTimeAsync(LINK_TIMING.heartbeatMs);
+			await settle();
+		}
+		expect(unlinked).toEqual([linked[0]]);
+		expect(silent.closed()).toBe(true);
+		expect(alive.closed()).toBe(false);
+	});
+
+	it(`발표 화면은 포트를 ${MAX_PORTS} 개까지만 쥐고, 넘으면 가장 먼저 맺은 연결을 닫는다`, async () => {
+		const { linked, unlinked, offer } = stageOnly();
+		const ports = [];
+		for (let i = 0; i <= MAX_PORTS; i++) ports.push(await offer());
+		expect(linked).toHaveLength(MAX_PORTS + 1);
+		expect(unlinked).toEqual([linked[0]]);
+		expect(ports[0]?.closed()).toBe(true);
+		expect(ports.slice(1).every((p) => !p.closed())).toBe(true);
+	});
+
+	it('발표 화면의 문서가 떠나면 발표자 보기가 조용함을 기다리지 않고 끊긴 것으로 보고, 다시 뜬 발표 화면에 다시 붙는다', async () => {
+		const first = rig();
+		const { p, shown } = first.presenter();
+		first.link.publish();
+		await vi.advanceTimersByTimeAsync(1500);
+		await settle();
+		expect(shown.at(-1)?.connected).toBe(true);
+		first.stage.fire('pagehide');
+		await settle();
+		expect(shown.at(-1)?.connected).toBe(false);
+		first.link.close();
+
+		const orders: Order[] = [];
+		const again = startStageLink(first.stage, { state: () => ({ at: 2, total: 5, time: 0, elapsedMs: 0 }), onCommand: (c) => orders.push(c) });
+		teardown.push(again.close);
+		again.publish();
+		await vi.advanceTimersByTimeAsync(LINK_TIMING.retryMs + 500);
+		await settle();
+		expect(shown.at(-1)).toEqual({ at: 2, total: 5, time: 0, elapsedMs: 0, connected: true });
+		p.send('next');
+		await settle();
+		expect(orders).toEqual([{ action: 'next' }]);
+	});
+
+	it('발표자 보기의 문서가 떠나면 떠난다고 알리고 connected 가 거짓이 된다', async () => {
+		const { link, presenter } = rig();
+		const { shown, win } = presenter();
+		link.publish();
+		await vi.advanceTimersByTimeAsync(1500);
+		await settle();
+		expect(shown.at(-1)?.connected).toBe(true);
+		win.fire('pagehide');
+		expect(shown.at(-1)?.connected).toBe(false);
+	});
+
+	it('발표자 보기 쪽 운반을 멈추면 발표 화면이 그 연결을 바로 잊는다', async () => {
+		const { stage, linked, unlinked } = stageOnly();
+		const win = fakeWindow(`#presenter&s=${TOKEN}`);
+		win.opener = stage;
+		const transport = connectToOpener(win, sessionToken(), WindowId.random(), { open: () => {}, message: () => {}, lost: () => {} });
+		await settle();
+		await vi.advanceTimersByTimeAsync(100);
+		await settle();
+		expect(linked).toHaveLength(1);
+		transport.stop();
+		await settle();
+		expect(unlinked).toEqual(linked);
 	});
 });

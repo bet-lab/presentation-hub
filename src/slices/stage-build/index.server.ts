@@ -22,6 +22,8 @@ export type {
 	OpenedDeckJson,
 	PlayerBootJson,
 	PlayerModeJson,
+	PresenterBootJson,
+	PresenterDeckJson,
 	SceneMetaJson,
 	SceneMetaListJson,
 	StageScreenJson
@@ -35,7 +37,7 @@ export {
 	type PdfRequestJson,
 	type PdfResultJson
 } from './pdf-command.server.ts';
-export { captureDocument, cardDocument, playerDocument, presentDocument } from './serve.server.ts';
+export { captureDocument, cardDocument, playerDocument, presentDocument, presenterDocument } from './serve.server.ts';
 export type {
 	CheckMedia,
 	CheckScenes,

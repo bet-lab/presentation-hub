@@ -1,0 +1,370 @@
+import AxeBuilder from '@axe-core/playwright';
+import { expect, test, type BrowserContext, type Page, type TestInfo } from '@playwright/test';
+import type { DeckWindow } from '../../src/slices/stage/index.ts';
+
+// 발표자 보기(/decks/<id>/presenter). 발표 화면(/decks/<id>/present)이 정본이고, 발표자 보기는 받은 자리와 시간을 그린다. 허브에서는
+// 두 창이 세션 토큰을 이름에 넣은 BroadcastChannel 로 잇는다. 예제 덱(demo)은 정지 자리가 아홉이다.
+// 발표 화면의 도착 신호는 캡처 창구의 ready() 이고, 해시의 at 은 그보다 먼저 적힌다. 발표자 보기는 받은 자리를 「지금 자리 / 전체」로
+// 적는다(1 부터 센다). 고정 시간을 기다리는 곳은 「아무것도 더 오지 않는지」를 보는 자리뿐이다.
+
+declare global {
+	interface Window {
+		__deck: DeckWindow;
+		__spy?: { seen: unknown[]; channel: BroadcastChannel };
+	}
+}
+
+const TOKEN = '0123456789abcdef0123456789abcdef';
+const OTHER = 'fedcba9876543210fedcba9876543210';
+const TITLE = '작은 규칙이 만드는 무늬';
+const STOPS = 9;
+// 발표자 보기가 끊긴 것을 알아채고(조용함 3 초) 다시 잇는(1 초마다 알림) 데 걸리는 시간을 넉넉히 잡는다
+const LINK_WAIT = { timeout: 10_000 };
+
+const stageUrl = (token: string, at = 0, deck = 'demo'): string => `/decks/${deck}/present#s=${token}&at=${at}`;
+const presenterUrl = (token: string, deck = 'demo'): string => `/decks/${deck}/presenter#presenter&s=${token}`;
+const channelOf = (token: string): string => `ph-presenter-link-${token}`;
+
+const ready = (page: Page): Promise<void> => page.evaluate(() => window.__deck.ready());
+
+/** 발표 화면을 새 문서로 열고 닿을 때까지 기다린다 */
+async function openStage(page: Page, token = TOKEN, at = 0): Promise<void> {
+	await page.goto('about:blank');
+	await page.goto(stageUrl(token, at));
+	await ready(page);
+}
+
+/** 해시에 적힌 자리. 없으면 null */
+const placeOf = (page: Page): Promise<number | null> =>
+	page.evaluate(() => {
+		const found = /[#&]at=(\d+)(?:&|$)/.exec(location.hash);
+		return found === null ? null : Number(found[1]);
+	});
+
+const view = (presenter: Page) => presenter.locator('main.ph-presenter');
+
+/** 발표자 보기가 발표 화면과 이어질 때까지 기다린다 */
+const linked = (presenter: Page): Promise<void> => expect(view(presenter)).toHaveAttribute('data-link', 'linked', LINK_WAIT);
+
+/** 발표 화면에서 P 로 발표자 보기를 연다(발표 화면이 연 창) */
+async function openByKey(stage: Page): Promise<Page> {
+	const [presenter] = await Promise.all([stage.waitForEvent('popup'), stage.keyboard.press('p')]);
+	await presenter.setViewportSize({ width: 1440, height: 900 });
+	await linked(presenter);
+	return presenter;
+}
+
+/** 발표자 보기의 주소를 같은 브라우저의 새 창에서 연다(발표 화면이 열지 않은 창. 허브는 채널로 잇는다) */
+async function openByUrl(context: BrowserContext, token = TOKEN): Promise<Page> {
+	const presenter = await context.newPage();
+	await presenter.setViewportSize({ width: 1440, height: 900 });
+	await presenter.goto(presenterUrl(token));
+	await linked(presenter);
+	return presenter;
+}
+
+/** 두 창이 자리 at 을 가리킨다: 발표 화면의 해시가 at 이고 그 자리에 닿았으며, 발표자 보기가 at + 1 번째 자리를 적는다 */
+async function expectBoth(stage: Page, presenter: Page, at: number): Promise<void> {
+	await expect.poll(() => placeOf(stage), { message: '발표 화면의 자리' }).toBe(at);
+	await ready(stage);
+	await expect(presenter.locator('.ph-presenter-place-now')).toHaveText(String(at + 1));
+	await expect(presenter.locator('.ph-presenter-stop[aria-current="step"]')).toHaveAttribute('data-at', String(at));
+}
+
+/** 발표자 보기의 지금 화면과 다음 화면이 그 자리를 다 그렸다 */
+async function framesShown(presenter: Page, last = false): Promise<void> {
+	await expect(presenter.locator('.ph-presenter-now .ph-presenter-frame')).toHaveAttribute('data-state', 'shown', LINK_WAIT);
+	await expect(presenter.locator('.ph-presenter-next .ph-presenter-frame')).toHaveAttribute('data-state', last ? 'end' : 'shown', LINK_WAIT);
+}
+
+/** 발표자 보기의 경과 시간(초) */
+async function clockSeconds(presenter: Page): Promise<number> {
+	const text = (await presenter.locator('.ph-presenter-clock').textContent()) ?? '';
+	return text.split(':').reduce((sum, part) => sum * 60 + Number(part), 0);
+}
+
+/** 문서 안에 채널 하나를 더 열어, 다른 창들이 보낸 메시지를 모은다 */
+const spy = (page: Page, token: string): Promise<void> =>
+	page.evaluate((name) => {
+		const channel = new BroadcastChannel(name);
+		const seen: unknown[] = [];
+		channel.onmessage = (e: MessageEvent) => seen.push(e.data);
+		window.__spy = { seen, channel };
+	}, channelOf(token));
+
+const spied = (page: Page, kind: string): Promise<number> =>
+	page.evaluate((t) => (window.__spy?.seen ?? []).filter((m) => typeof m === 'object' && m !== null && Reflect.get(m, 't') === t).length, kind);
+
+/** 문서의 콘솔 오류와 잡히지 않은 예외를 모은다 */
+function watchErrors(page: Page): string[] {
+	const errors: string[] = [];
+	page.on('console', (message) => {
+		if (message.type() === 'error') errors.push(`console: ${message.text()}`);
+	});
+	page.on('pageerror', (error) => errors.push(`pageerror: ${error.message}`));
+	return errors;
+}
+
+/** 저장해 둔 기준 이미지를 만든 플랫폼. 프로젝트마다 하나다 */
+const BASELINE_PLATFORM: Record<string, string> = { chrome: 'linux', webkit: 'darwin' };
+
+test.describe('발표자 보기', () => {
+	test('P 로 연 발표자 보기가 지금·다음 화면, 노트, 자리, 경과 시간을 보이고 탭 제목에 덱의 제목이 있다', async ({ page }) => {
+		const errors = watchErrors(page);
+		await openStage(page);
+		await expect(page).toHaveTitle(TITLE);
+		const presenter = await openByKey(page);
+		const presenterErrors = watchErrors(presenter);
+		await expect(presenter).toHaveTitle(`발표자 보기 · ${TITLE}`);
+		await expectBoth(page, presenter, 0);
+		await framesShown(presenter);
+		await expect(presenter.locator('.ph-presenter-place-total')).toHaveText(` / ${STOPS}`);
+		await expect(presenter.locator('.ph-presenter-notes-body')).toContainText('격자의 칸 하나에서 시작한다');
+		await expect(presenter.locator('.ph-presenter-stop')).toHaveCount(STOPS);
+		await expect.poll(() => clockSeconds(presenter), { timeout: 5_000 }).toBeGreaterThanOrEqual(1);
+		// 발표장의 화면이라 늘 어둡게 그린다
+		await expect(presenter.locator('html')).toHaveClass(/\bdark\b/);
+		expect([...errors, ...presenterErrors]).toEqual([]);
+	});
+
+	test('두 창에서 번갈아 넘겨도 두 창이 늘 같은 자리를 가리킨다', async ({ page }) => {
+		await openStage(page);
+		const presenter = await openByKey(page);
+		for (let at = 0; at < 6; at += 2) {
+			await presenter.keyboard.press('ArrowRight');
+			await expectBoth(page, presenter, at + 1);
+			await page.keyboard.press('ArrowRight');
+			await expectBoth(page, presenter, at + 2);
+		}
+		await presenter.keyboard.press('ArrowLeft');
+		await expectBoth(page, presenter, 5);
+		await page.keyboard.press('ArrowLeft');
+		await expectBoth(page, presenter, 4);
+	});
+
+	test('두 창에서 거의 함께 누른 입력은 저마다 한 번씩 처리되고 두 창이 같은 자리에 선다', async ({ page }) => {
+		await openStage(page);
+		const presenter = await openByKey(page);
+		await Promise.all([presenter.keyboard.press('ArrowRight'), page.keyboard.press('ArrowRight')]);
+		await expectBoth(page, presenter, 2);
+		await Promise.all([presenter.keyboard.press('ArrowRight'), page.keyboard.press('ArrowLeft')]);
+		await expectBoth(page, presenter, 2);
+	});
+
+	test('같은 명령이 두 번 닿아도 한 번만 처리한다', async ({ page }) => {
+		await openStage(page);
+		const presenter = await openByKey(page);
+		await spy(presenter, TOKEN);
+		await presenter.keyboard.press('ArrowRight');
+		await expectBoth(page, presenter, 1);
+		// 발표자 보기가 보낸 그 명령을 같은 채널에 두 번 더 보낸다
+		await presenter.evaluate(() => {
+			const spyState = window.__spy;
+			const command = spyState?.seen.find((m) => typeof m === 'object' && m !== null && Reflect.get(m, 't') === 'cmd');
+			if (spyState === undefined || command === undefined) throw new Error('명령을 보지 못했다');
+			spyState.channel.postMessage(command);
+			spyState.channel.postMessage(command);
+		});
+		// 더 움직이지 않는지 본다: 박동 두 번 동안 자리가 그대로다
+		await page.waitForTimeout(2_000);
+		await expectBoth(page, presenter, 1);
+	});
+
+	test('늦게 연 발표자 보기가 지금 자리와 그때까지의 경과 시간으로 선다', async ({ page }) => {
+		await openStage(page);
+		for (let i = 0; i < 3; i++) {
+			await page.keyboard.press('ArrowRight');
+			await ready(page);
+		}
+		await page.waitForTimeout(3_000);
+		const presenter = await openByKey(page);
+		await expectBoth(page, presenter, 3);
+		expect(await clockSeconds(presenter)).toBeGreaterThanOrEqual(3);
+	});
+
+	test('발표 화면을 다시 불러오면 발표자 보기가 저절로 다시 붙어 같은 자리를 가리키고, 그 뒤 한 번 누른 것은 한 번 간다', async ({ page }) => {
+		await openStage(page);
+		const presenter = await openByKey(page);
+		await presenter.keyboard.press('ArrowRight');
+		await presenter.keyboard.press('ArrowRight');
+		await expectBoth(page, presenter, 2);
+		await page.reload();
+		await ready(page);
+		await linked(presenter);
+		await expectBoth(page, presenter, 2);
+		await presenter.keyboard.press('ArrowRight');
+		await expectBoth(page, presenter, 3);
+		await page.waitForTimeout(1_500);
+		await expectBoth(page, presenter, 3);
+	});
+
+	test('발표자 보기를 다시 불러오면 같은 자리로 다시 붙고, 그 뒤 한 번 누른 것은 한 번 간다', async ({ page }) => {
+		await openStage(page);
+		const presenter = await openByKey(page);
+		await page.keyboard.press('ArrowRight');
+		await expectBoth(page, presenter, 1);
+		await presenter.reload();
+		await linked(presenter);
+		await expectBoth(page, presenter, 1);
+		await presenter.keyboard.press('ArrowRight');
+		await expectBoth(page, presenter, 2);
+		await page.waitForTimeout(1_500);
+		await expectBoth(page, presenter, 2);
+	});
+
+	test('같은 덱을 두 세션으로 띄우면 서로의 자리가 섞이지 않는다', async ({ page, context }) => {
+		await openStage(page, TOKEN);
+		const second = await context.newPage();
+		await openStage(second, OTHER);
+		const one = await openByUrl(context, TOKEN);
+		const two = await openByUrl(context, OTHER);
+		await one.keyboard.press('ArrowRight');
+		await expectBoth(page, one, 1);
+		await one.keyboard.press('ArrowRight');
+		await expectBoth(page, one, 2);
+		await two.keyboard.press('End');
+		await expectBoth(second, two, STOPS - 1);
+		await page.waitForTimeout(1_500);
+		await expectBoth(page, one, 2);
+		await expectBoth(second, two, STOPS - 1);
+	});
+
+	test('한 세션의 발표자 보기 둘이 함께 붙어 끊기지 않고, 둘의 명령을 모두 처리한다', async ({ page, context }) => {
+		await openStage(page);
+		const one = await openByKey(page);
+		const two = await openByUrl(context, TOKEN);
+		await one.keyboard.press('ArrowRight');
+		await expectBoth(page, one, 1);
+		await expectBoth(page, two, 1);
+		await two.keyboard.press('ArrowRight');
+		await expectBoth(page, one, 2);
+		await expectBoth(page, two, 2);
+		// 박동 여럿이 지나도 어느 쪽도 끊기지 않는다
+		await page.waitForTimeout(5_000);
+		await expect(view(one)).toHaveAttribute('data-link', 'linked');
+		await expect(view(two)).toHaveAttribute('data-link', 'linked');
+	});
+
+	test('발표자 보기가 모두 떠나면 발표 화면이 상태 보내기를 멈춘다', async ({ page }) => {
+		await openStage(page);
+		const presenter = await openByKey(page);
+		await spy(page, TOKEN);
+		await page.waitForTimeout(2_000);
+		expect(await spied(page, 'state')).toBeGreaterThan(0);
+		await presenter.close();
+		// 떠난다는 알림이 없었어도 조용함(3 초) 뒤에는 잊는다
+		await page.waitForTimeout(4_500);
+		const before = await spied(page, 'state');
+		await page.waitForTimeout(3_000);
+		expect(await spied(page, 'state')).toBe(before);
+	});
+
+	test('발표 탭의 주소에서 자리를 고치면 발표 화면이 그 자리로 가고 발표자 보기가 따라온다', async ({ page }) => {
+		await openStage(page);
+		const presenter = await openByKey(page);
+		await page.evaluate((token) => {
+			location.hash = `#s=${token}&at=5`;
+		}, TOKEN);
+		await expectBoth(page, presenter, 5);
+		expect(await page.evaluate(() => location.hash)).toBe(`#s=${TOKEN}&at=5`);
+	});
+
+	test('발표 화면이 사라지면 끊겼다고 알리고 조작을 막으며, 다시 뜨면 저절로 다시 붙는다', async ({ page, context }) => {
+		await openStage(page);
+		const presenter = await openByUrl(context);
+		await page.goto('about:blank');
+		await expect(view(presenter)).toHaveAttribute('data-link', 'lost', LINK_WAIT);
+		await expect(presenter.getByRole('status')).toHaveText('발표 화면과 끊겼습니다. 다시 잇는 중입니다');
+		await expect(presenter.getByRole('button', { name: '다음', exact: true })).toBeDisabled();
+		await page.goto(stageUrl(TOKEN, 4));
+		await ready(page);
+		await linked(presenter);
+		await expectBoth(page, presenter, 4);
+	});
+
+	test('키보드만으로 발표자 보기를 걷는다: 단추마다 초점이 보이고, 자리 단추를 Enter 로 누르면 그 자리로 간다', async ({ page, browserName }) => {
+		// Safari(WebKit)는 Tab 이 단추를 건너뛰지 않게 Option+Tab 을 누른다
+		const tab = browserName === 'webkit' ? 'Alt+Tab' : 'Tab';
+		await openStage(page);
+		const presenter = await openByKey(page);
+		// P 를 누른 발표 화면의 창에서 발표자 보기의 창으로 옮겨 간다(창 사이를 옮기는 것은 이 문서의 키가 아니다)
+		await presenter.bringToFront();
+		await presenter.evaluate(() => window.focus());
+		// 첫 자리에서는 이전 단추가 꺼져 있어 Tab 이 건너뛴다. 방향키로 둘째 자리로 옮겨 단추를 모두 켠다
+		await presenter.keyboard.press('ArrowRight');
+		await expectBoth(page, presenter, 1);
+		const names: string[] = [];
+		for (let i = 0; i < 3 + STOPS; i++) {
+			await presenter.keyboard.press(tab);
+			const focused = await presenter.evaluate(() => {
+				const el = document.activeElement;
+				if (!(el instanceof HTMLElement)) return null;
+				return { name: el.getAttribute('aria-label') ?? el.textContent ?? '', visible: el.matches(':focus-visible'), outline: getComputedStyle(el).outlineStyle };
+			});
+			expect(focused, `${i + 1}번째 Tab`).not.toBeNull();
+			expect(focused?.visible, `${focused?.name} 의 초점이 보인다`).toBe(true);
+			expect(focused?.outline, `${focused?.name} 의 초점 테두리`).not.toBe('none');
+			names.push(focused?.name ?? '');
+		}
+		expect(names.slice(0, 3)).toEqual(['다시 재기', '이전', '다음']);
+		expect(names.slice(3).map((n) => /^자리 (\d+),/.exec(n)?.[1])).toEqual(Array.from({ length: STOPS }, (_, i) => String(i + 1)));
+		// 마지막 자리 단추에 초점이 있다. 여섯째 자리 단추로 돌아가 Enter 로 누른다
+		await presenter.locator('.ph-presenter-stop[data-at="5"]').focus();
+		await presenter.keyboard.press('Enter');
+		await expectBoth(page, presenter, 5);
+		await presenter.keyboard.press('Home');
+		await expectBoth(page, presenter, 0);
+		await presenter.keyboard.press('End');
+		await expectBoth(page, presenter, STOPS - 1);
+	});
+
+	test('axe 로 본 발표자 보기에 serious·critical 위반이 없다', async ({ page }) => {
+		await openStage(page);
+		const presenter = await openByKey(page);
+		await framesShown(presenter);
+		for (const at of [0, STOPS - 1]) {
+			if (at > 0) {
+				await presenter.keyboard.press('End');
+				await expectBoth(page, presenter, at);
+				await framesShown(presenter, true);
+			}
+			// 지금·다음 화면의 iframe 안은 덱의 내용이라 빼고, iframe 요소 자체만 본다
+			const result = await new AxeBuilder({ page: presenter }).options({ iframes: false }).analyze();
+			const serious = result.violations
+				.filter((v) => v.impact === 'serious' || v.impact === 'critical')
+				.flatMap((v) => v.nodes.map((node) => `${v.id} (${v.impact}): ${node.target.map(String).join(' ')}`));
+			expect.soft(serious, `자리 ${at + 1}`).toEqual([]);
+		}
+	});
+
+	for (const size of [
+		{ width: 1440, height: 900 },
+		{ width: 1280, height: 800 }
+	]) {
+		test(`${size.width}×${size.height} 의 발표자 보기가 기준 이미지와 같다`, async ({ page }, info: TestInfo) => {
+			await openStage(page);
+			const presenter = await openByKey(page);
+			await presenter.setViewportSize(size);
+			// 제목 낱장(다섯째 자리)과 두 단 낱장은 시각이 흐르지 않는 화면이다
+			await presenter.locator('.ph-presenter-stop[data-at="4"]').click();
+			await expectBoth(page, presenter, 4);
+			await framesShown(presenter);
+			await presenter.evaluate(() => document.fonts.ready.then(() => undefined));
+			// 초점과 마우스가 남긴 모습을 지운다
+			await presenter.evaluate(() => {
+				if (document.activeElement instanceof HTMLElement) document.activeElement.blur();
+			});
+			await presenter.mouse.move(0, 0);
+			if (BASELINE_PLATFORM[info.project.name] !== process.platform) return;
+			// 흐르는 경과 시간은 숨긴다. mask 는 맨 위 층의 popover 로 덮는데, 플레이어 문서의 ::backdrop 규칙이 그 뒤를 무대 바깥 색으로
+			// 칠해 화면 전체가 지워진다. 시계는 글자만 바꾸고 숫자의 폭이 같아 숨겨도 배치는 그대로다
+			await presenter.locator('.ph-presenter-clock').evaluate((el) => {
+				if (el instanceof HTMLElement) el.style.visibility = 'hidden';
+			});
+			await expect(presenter).toHaveScreenshot(`presenter-${size.width}x${size.height}.png`, {
+				animations: 'disabled',
+				maxDiffPixelRatio: 0.001
+			});
+		});
+	}
+});

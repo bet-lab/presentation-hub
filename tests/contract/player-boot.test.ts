@@ -1,21 +1,28 @@
 // 플레이어 문서의 부트 값 계약. 쓰는 쪽(stage-build 의 playerDocument 가 세대의 player.html 에 넣는 #ph-boot)과 읽는 쪽
 // (stage 의 readBoot)이 꼴을 따로 적는다. 여기서 둘이 같은지 본다: 타입이 대입되고, 실제로 빌드한 세대와 예제 덱으로 쓴 문서의
 // 부트 값을 플레이어가 받으며(덱을 연 경우와 열지 못한 경우), 읽은 값이 쓴 세대·장면·테마와 같다.
+// 발표자 보기 문서(stage-build 의 presenterDocument)의 부트 값은 presenter-view 의 readPresenterBoot 가 읽는다. 노트는 deck-catalog 의
+// presenterDeck 이 연 덱에서 짓는다. 세 쪽의 꼴도 함께 본다.
 // stage 의 공개 면은 부트 값을 읽는 함수를 드러내지 않으므로 그 파일(boot.wire.ts)을 직접 부른다.
 // build/ 없이 소스의 buildGeneration 을 이 프로세스에서 부른다. 시험이 만드는 것은 모두 리포 밖 임시 폴더에 둔다.
 import { mkdir, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { openDeck, type OpenDeckJson } from '../../src/slices/deck-catalog/index.server.ts';
+import { openDeck, presenterDeck, type OpenDeckJson, type PresenterDeckJson as CatalogPresenterDeckJson } from '../../src/slices/deck-catalog/index.server.ts';
 import type { DerivedMediaJson } from '../../src/slices/media/index.server.ts';
 import { scanScenes } from '../../src/slices/scene-catalog/index.server.ts';
 import {
 	buildGeneration,
 	playerDocument,
+	presenterDocument,
 	sceneMetasOf,
 	type BuiltGenerationJson,
-	type PlayerBootJson
+	type PlayerBootJson,
+	type PresenterBootJson as WrittenPresenterBootJson,
+	type PresenterDeckJson as BuildPresenterDeckJson
 } from '../../src/slices/stage-build/index.server.ts';
+import { readPresenterBoot, type PresenterBootJson as ReadPresenterBootJson } from '../../src/slices/presenter-view/index.ts';
+import { PresenterDeck, PresenterUnopened } from '../../src/slices/presenter-view/boot.model.ts';
 import type { BootJson } from '../../src/slices/stage/index.ts';
 import { Boot, BootDeck, CaptureMode, DeckUnopened, PresentMode } from '../../src/slices/stage/boot.model.ts';
 import { readBoot } from '../../src/slices/stage/boot.wire.ts';
@@ -25,6 +32,10 @@ import { HUB_THEME_CONTRACT } from '../helpers/theme.ts';
 
 // 쓰는 쪽의 꼴이 읽는 쪽의 꼴에 대입된다. 한쪽만 고치면 svelte-check 가 여기서 실패한다
 const written = (boot: PlayerBootJson): BootJson => boot;
+
+// 발표자 보기의 부트 값: 서버가 쓰는 꼴이 발표자 보기가 읽는 꼴에, 덱 모음이 지은 노트의 꼴이 서버가 받는 꼴에 대입된다
+const presenterWritten = (boot: WrittenPresenterBootJson): ReadPresenterBootJson => boot;
+const notesHanded = (deck: CatalogPresenterDeckJson): BuildPresenterDeckJson => deck;
 
 // 파생본 표는 media 의 창구가 짓고 배선이 stage-build 에 넘긴다. 두 슬라이스가 꼴을 따로 적으므로 여기서 대입되는지 본다
 const handed = (table: DerivedMediaJson): Parameters<typeof playerDocument>[0]['derived'] => table;
@@ -84,7 +95,34 @@ const readFrom = (html: string, mode: string): Boot => {
 
 describe('플레이어 문서의 부트 값 계약', () => {
 	it('쓰는 쪽의 꼴이 읽는 쪽의 꼴에 대입된다', () => {
-		expect(typeof written).toBe('function');
+		expect([typeof written, typeof presenterWritten, typeof notesHanded]).toEqual(['function', 'function', 'function']);
+	});
+
+	it('노트가 있는 예제 덱(pages)의 발표자 보기 문서를 발표자 보기가 받고, 정지 자리마다의 노트가 덱과 같다', async () => {
+		const opened = await open('pages');
+		expect(opened.ok, JSON.stringify(opened)).toBe(true);
+		if (!opened.ok) return;
+		const deck = presenterDeck(opened);
+		const res = await presenterDocument({ generations: { generation: built, lastBuild: null }, opened, deck, frame: '/decks/pages/card' });
+		const read = readPresenterBoot(bootText(await res.text()), 'https://hub.test/decks/pages/presenter');
+		if (!(read instanceof PresenterDeck)) throw new Error('발표자 보기가 부트 값을 받지 않는다');
+		expect(read.title.text).toBe(opened.deck.title);
+		expect(read.frame.href).toBe('https://hub.test/decks/pages/card');
+		expect(read.stops.map((s) => [s.segment.value, s.beat.value, s.notes?.text ?? null, s.beatNotes?.text ?? null])).toEqual(
+			(deck?.stops ?? []).map((s) => [s.segment, s.beat, s.notes, s.beatNotes])
+		);
+		// 멈춤점 노트가 그 멈춤점에서만 실린다
+		expect(read.stops.some((s) => s.beatNotes?.text.startsWith('칼럼의 첫 쪽에서') === true)).toBe(true);
+	});
+
+	it('열지 못한 덱의 발표자 보기 문서는 덱 파일에서 찾은 것을 그대로 싣는다', async () => {
+		const opened = await open('broken');
+		expect(opened.ok).toBe(false);
+		if (opened.ok) return;
+		const res = await presenterDocument({ generations: { generation: built, lastBuild: null }, opened, deck: null, frame: '/decks/broken/card' });
+		const read = readPresenterBoot(bootText(await res.text()), 'https://hub.test/decks/broken/presenter');
+		if (!(read instanceof PresenterUnopened)) throw new Error('열지 못한 덱을 실은 부트 값이 아니다');
+		expect(read.issues.map((i) => ({ rule: i.rule.text, path: i.path.text, message: i.message.text }))).toEqual(opened.errors);
 	});
 
 	it.each(['present', 'capture'] as const)('예제 덱을 연 %s 문서의 부트 값을 플레이어가 받고, 세대·장면·테마가 같다', async (mode) => {

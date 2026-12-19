@@ -5,4 +5,5 @@ export { formatDeck, replaceSegmentProps } from './format.wire.ts';
 export type { BeatJson, DeckJson, JsonObject, JsonValue, SegmentJson, TransitionJson } from './format.wire.ts';
 export type { DeckListJson } from './list.wire.ts';
 export type { FieldJson, SceneMetaJson, SceneMetaListJson } from './ports.ts';
+export { presenterDeck, type PresenterDeckJson, type PresenterStopJson } from './presenter-notes.server.ts';
 export { listDecks, openDeck, type OpenDeckJson } from './read.server.ts';

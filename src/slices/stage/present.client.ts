@@ -1,4 +1,4 @@
-import { DeckUnopened, EmbedMode, PresentMode, type PlayerMode } from './boot.model.ts';
+import { DeckUnopened, EmbedMode, PresentMode, PresenterMode, type PlayerMode } from './boot.model.ts';
 import type { DeckWatch } from './capture.client.ts';
 import { DeckFileProblem, DeckMessage, KeyPress, type PlayerFault } from './deck.model.ts';
 import { Detail, KeyCode, StopIndex } from './deck.values.ts';
@@ -7,7 +7,8 @@ import type { StageEffects } from './effects.client.ts';
 import { issuesText, showErrorScreen } from './error-screen.client.ts';
 import { createFullscreenControl, type Fullscreen, type FullscreenControl } from './fullscreen.client.ts';
 import { PLAYER_KEYS } from './message.wire.ts';
-import type { LinkSnapshotJson, LinkSource, RememberPlace } from './ports.ts';
+import type { LinkSnapshotJson, LinkSource, OpenPresenter, RememberPlace } from './ports.ts';
+import { showPresenterButton, type PresenterButton } from './presenter-button.client.ts';
 import { listenPresentKeys } from './present-keys.client.ts';
 import { InvalidValue, LoadSeq, Mode } from './scene-input.values.ts';
 
@@ -16,9 +17,11 @@ import { InvalidValue, LoadSeq, Mode } from './scene-input.values.ts';
 //   않는다. 발표자 보기의 명령도 받지 않는다.
 // - present(발표 주소): 부모 창의 메시지를 기다리지 않고 부트 값의 덱을 펴서 시작한다. 주소의 해시가 가리킨 자리에서 열고(없거나 덱
 //   밖이면 첫 자리), 시작할 때 한 번과 정지 자리에 닿을 때마다(준비되지 못한 자리도) remember 를 불러 해시에 자리를 적게 한다.
-//   문서의 키를 듣고, 발표자 보기의 명령(다음·이전·자리로·시계 다시)을 받는다.
+//   문서의 키를 듣고, 발표자 보기의 명령(다음·이전·자리로·시계 다시)을 받는다. P 키로 발표자 보기를 연다. 브라우저가 창을 막으면
+//   「발표자 보기 열기」 단추를 보이고, 그 단추를 누르면 다시 연다.
 // - capture(화면을 찍는 문서): 부트 값의 덱을 첫 자리에서 연다. 해시를 읽지도 적지도 않고 키도 듣지 않는다. 캡처 창구
 //   (window.__deck)로만 움직인다. 자동 진행 대기가 있는 자리에 서도 스스로 넘어가지 않아, 찍는 화면이 늘 청한 자리다.
+// - presenter(발표자 보기 문서): 무대는 아무것도 하지 않는다. 그 문서는 presenter-view 가 그린다.
 // 발표·캡처 문서가 덱을 그리지 못하면(서버가 덱을 열지 못했다, 펴지 못했다, 재생과 어긋나 내렸다) 빈 화면 대신 오류 화면을 그린다.
 // 받지 못한 테마 스타일과 글꼴은 다시 시도하지 않는다. 발표자가 문서를 다시 불러오면 해시의 자리로 열린다.
 
@@ -43,19 +46,31 @@ export type DeckDocument = {
 	readonly watch: DeckWatch;
 	/** 발표 주소의 해시와 발표자 보기를 잇는 쪽에 내는 면 */
 	readonly linkSource: LinkSource;
-	/** 배선이 해시의 자리(없으면 null)와 해시에 자리를 적는 함수를 넘겨 시작한다. 한 번만 받는다 */
-	start(initialAt: number | null, remember: RememberPlace): void;
+	/** 배선이 해시의 자리(없으면 null), 해시에 자리를 적는 함수, 발표자 보기를 여는 함수를 넘겨 시작한다. 한 번만 받는다 */
+	start(initialAt: number | null, remember: RememberPlace, openPresenter: OpenPresenter): void;
 	close(): void;
 };
 
 /** 전체화면에 넣고 빼는 물리 키(F) */
 const FULLSCREEN_KEY = 'KeyF';
+/** 발표자 보기를 여는 물리 키(P). 한글 자판에서도 KeyP 다 */
+const PRESENTER_KEY = 'KeyP';
 
 /** 연 덱이 없을 때의 자리. 정지 자리가 0 개라 어느 자리도 덱 안이 아니다 */
 const NOWHERE: LinkSnapshotJson = { at: 0, total: 0, time: 0, elapsedMs: 0 };
 
 export function createDeckDocument(o: DeckDocumentOptions): DeckDocument {
 	const mode = o.mode;
+	if (mode instanceof PresenterMode) {
+		return {
+			sceneMode: Mode.capture(),
+			advances: false,
+			watch: o.capture,
+			linkSource: { state: () => NOWHERE, onCommand: () => {} },
+			start: () => {},
+			close: () => {}
+		};
+	}
 	if (mode instanceof EmbedMode) {
 		return {
 			sceneMode: Mode.edit(),
@@ -82,6 +97,10 @@ export function createDeckDocument(o: DeckDocumentOptions): DeckDocument {
 	let stopKeys: (() => void) | null = null;
 	/** 전체화면 단추. 발표 문서가 덱을 열고, 브라우저가 문서를 전체화면에 넣을 수 있을 때만 있다 */
 	let screen: FullscreenControl | null = null;
+	/** 브라우저가 발표자 보기의 창을 막았을 때 보이는 단추 */
+	let presenterButton: PresenterButton | null = null;
+	/** 발표자 보기를 연다. 막히면 단추를 보이고, 열리면 단추를 거둔다 */
+	let openPresenter: (() => void) | null = null;
 	// 오류 화면에는 넘길 덱이 없다. 전체화면 단추를 거두고 문서의 키도 그만 듣는다(방향키와 스페이스가 문제의 목록을 굴린다).
 	// 캡처 창구에는 그 까닭을 그대로 넘긴다
 	const rejected = (cause: DeckFileProblem | PlayerFault): void => {
@@ -89,6 +108,9 @@ export function createDeckDocument(o: DeckDocumentOptions): DeckDocument {
 		stopKeys = null;
 		screen?.close();
 		screen = null;
+		presenterButton?.close();
+		presenterButton = null;
+		openPresenter = null;
 		showErrorScreen(o.root, cause);
 		o.capture.rejected(cause);
 	};
@@ -123,7 +145,7 @@ export function createDeckDocument(o: DeckDocumentOptions): DeckDocument {
 				else if (order.at !== undefined) o.decks.seek(order.at);
 			}
 		},
-		start: (initialAt, rememberPlace) => {
+		start: (initialAt, rememberPlace, open) => {
 			if (started) return;
 			started = true;
 			const deck = mode.deck;
@@ -137,10 +159,19 @@ export function createDeckDocument(o: DeckDocumentOptions): DeckDocument {
 				clockFrom = o.effects.now();
 				remember = rememberPlace;
 				screen = o.fullscreen.supported() ? createFullscreenControl({ root: o.root, effects: o.effects, fullscreen: o.fullscreen }) : null;
+				openPresenter = () => {
+					if (open() === 'opened') {
+						presenterButton?.close();
+						presenterButton = null;
+					} else if (presenterButton === null) {
+						presenterButton = showPresenterButton(o.root, () => openPresenter?.());
+					}
+				};
 				stopKeys = listenPresentKeys(o.root.ownerDocument, {
-					handles: (code) => PLAYER_KEYS.includes(code) || (code === FULLSCREEN_KEY && screen !== null),
+					handles: (code) => PLAYER_KEYS.includes(code) || code === PRESENTER_KEY || (code === FULLSCREEN_KEY && screen !== null),
 					press: (code) => {
 						if (code === FULLSCREEN_KEY) screen?.toggle();
+						else if (code === PRESENTER_KEY) openPresenter?.();
 						else o.decks.key(new KeyPress(KeyCode.of(code)));
 					}
 				});
@@ -154,6 +185,9 @@ export function createDeckDocument(o: DeckDocumentOptions): DeckDocument {
 			stopKeys = null;
 			screen?.close();
 			screen = null;
+			presenterButton?.close();
+			presenterButton = null;
+			openPresenter = null;
 			remember = null;
 		}
 	};
