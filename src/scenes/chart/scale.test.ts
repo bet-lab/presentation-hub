@@ -11,6 +11,33 @@ const niceStep = (step: number): boolean => {
 	return [1, 2, 5].some((m) => Math.abs(mantissa - m) < 1e-9);
 };
 
+/**
+ * 값들의 축이 그릴 수 있는 축인지 본다: 눈금이 둘 이상이고 유한하게 오르며, 눈금 글이 서로 다르고, 축이 값을 모두 담으며, 값과 눈금의
+ * 세로 자리가 0~1 이다
+ */
+function expectSoundAxis(values: readonly number[], zero: boolean): void {
+	const axis = axisFor(values, { zero });
+	const where = JSON.stringify({ values, zero, axis });
+	expect(axis.ticks.length, where).toBeGreaterThanOrEqual(2);
+	for (let i = 0; i < axis.ticks.length; i++) {
+		expect(Number.isFinite(axis.ticks[i]), where).toBe(true);
+		if (i > 0) expect(axis.ticks[i], where).toBeGreaterThan(axis.ticks[i - 1] ?? Number.NaN);
+	}
+	const labels = axis.ticks.map((t) => tickText(t, axis.step));
+	expect(new Set(labels).size, `${where} ${JSON.stringify(labels)}`).toBe(labels.length);
+	// 끝 눈금은 간격의 10억분의 1 까지 값 안쪽에 설 수 있다(나눗셈의 떠돌이 오차를 덮는 여유)
+	const slack = Number.isFinite(axis.step) ? axis.step * 1e-9 : 0;
+	for (const v of values) {
+		expect(v, where).toBeGreaterThanOrEqual(axis.min - slack);
+		expect(v, where).toBeLessThanOrEqual(axis.max + slack);
+	}
+	for (const v of [...values, ...axis.ticks]) {
+		const top = fromTop(v, axis);
+		expect(top, where).toBeGreaterThanOrEqual(-1e-9);
+		expect(top, where).toBeLessThanOrEqual(1 + 1e-9);
+	}
+}
+
 describe('axisFor', () => {
 	it('막대의 값 축은 0 에서 시작해 값을 다 담는 1·2·5 간격으로 끊는다', () => {
 		expect(axisFor([72, 86, 95], { zero: true })).toEqual({ min: 0, max: 100, step: 20, ticks: [0, 20, 40, 60, 80, 100] });
@@ -67,6 +94,32 @@ describe('axisFor', () => {
 					expect(fromTop(v, axis), where).toBeLessThanOrEqual(1 + 1e-9);
 				}
 			}
+		}
+	});
+
+	it('수로 나눌 수 없을 만큼 작은 값, 차가 아주 작은 큰 값, 촘촘한 눈금에서도 값을 다 담고 서로 다른 글의 눈금을 낸다', () => {
+		const cases = [[-1e-320, 1e-320], [Number.MIN_VALUE], [-Number.MIN_VALUE], [1e14, 1e14 + 0.11], [1, 1.000000000001]];
+		for (const values of cases) for (const zero of [true, false]) expectSoundAxis(values, zero);
+	});
+
+	it('어떤 크기의 값이든 축이 값을 다 담고, 눈금은 유한하게 오르며 글이 서로 다르고, 세로 자리는 0~1 이다', () => {
+		const random = seededRandom(1219);
+		/** 10 의 -323 제곱부터 308 제곱 사이의 크기를 고르게 고른 유한한 수 */
+		const anyFinite = (): number => {
+			const value = (random() < 0.5 ? -1 : 1) * (1 + random() * 8.9) * 10 ** Math.floor(random() * 632 - 323);
+			return Number.isFinite(value) ? value : Number.MAX_VALUE;
+		};
+		for (let run = 0; run < 2000; run++) {
+			const base = anyFinite();
+			const form = Math.floor(random() * 3);
+			// 값 하나, 서로 몇 ulp 만 다른 값 둘, 아무 크기의 값 여럿
+			const values =
+				form === 0
+					? [base]
+					: form === 1
+						? [base, base + Math.abs(base) * Number.EPSILON * Math.ceil(random() * 1000)]
+						: Array.from({ length: 2 + Math.floor(random() * 6) }, anyFinite);
+			for (const zero of [true, false]) expectSoundAxis(values.filter(Number.isFinite), zero);
 		}
 	});
 
