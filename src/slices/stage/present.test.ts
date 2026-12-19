@@ -683,9 +683,10 @@ describe('오류 화면', () => {
 			]
 		});
 		expect(h.root.querySelector('.ph-stage')).toBeNull();
+		// 캡처 창구의 거절 글은 서버가 열지 못한 덱과 같은 꼴이다. 캡처하는 쪽은 길을 가리지 않고 같은 글을 받는다
 		await expect(h.deck.ready()).rejects.toMatchObject({
 			name: 'deck-rejected',
-			message: '덱을 펴지 못했다: [deck-version] /v 이 허브보다 새 판의 덱이다; [deck-json] 덱 파일을 JSON 으로 읽지 못했다'
+			message: '[deck-version] /v 이 허브보다 새 판의 덱이다; [deck-json] 파일 전체 덱 파일을 JSON 으로 읽지 못했다'
 		});
 	});
 

@@ -1,14 +1,13 @@
 import { readFile } from 'node:fs/promises';
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http';
 import { extname, join, resolve, sep } from 'node:path';
-import { InvalidValue, MediaHash } from './check.values.ts';
-import type { ReadMedia } from './ports.ts';
 
-// 그려 보는 동안만 뜨는 작은 서버. 이 기기(127.0.0.1)의 빈 포트에서 세 가지를 내준다.
+// 플레이어 문서를 찍는 동안만 뜨는 작은 서버. 허브 서버 없이 캡처 문서를 브라우저로 여는 일(그려 보는 검사, PDF)이 함께 쓴다.
+// 이 기기(127.0.0.1)의 빈 포트에서 세 가지를 내준다.
 // - /g/<세대 id>/<경로>: 세대 폴더의 파일. 플레이어 문서의 <base> 가 이 자리를 가리킨다.
-// - /media/<sha256>: 포트 readMedia 로 읽은 매체의 바이트. 없는 해시와 꼴이 틀린 주소는 404 다.
-// - /capture/<번호>: 검사가 올려 둔 캡처 문서(덱 하나를 실은 플레이어 문서).
-// 그 밖의 주소는 404 다. 답은 저장해 두지 않게 한다.
+// - /media/<sha256>: readMedia 로 읽은 매체의 바이트. 없는 해시와 꼴이 틀린 주소는 404 다.
+// - /capture/<번호>: 부른 쪽이 올려 둔 캡처 문서(덱 하나를 실은 플레이어 문서).
+// 그 밖의 주소는 404 다. 답은 저장해 두지 않게 한다. 덱과 장면은 모른다: 문서의 글과 매체의 바이트를 받은 그대로 낸다.
 
 const TYPES: Readonly<Record<string, string>> = {
 	'.html': 'text/html; charset=utf-8',
@@ -33,6 +32,11 @@ const TYPES: Readonly<Record<string, string>> = {
 };
 const FALLBACK_TYPE = 'application/octet-stream';
 const HTML = 'text/html; charset=utf-8';
+// 매체 주소의 끝 조각. 64자 소문자 sha256 이다
+const MEDIA_HASH = /^[0-9a-f]{64}$/;
+
+/** 매체의 바이트와 형식. 열쇠는 64자 소문자 sha256 이다. 없으면 null 이다. 읽다 던지면 그 요청에 500 으로 답한다 */
+export type ReadCaptureMedia = (sha256: string) => Promise<{ bytes: Uint8Array; type: string } | null>;
 
 export type CaptureServer = {
 	/** 캡처 문서 하나를 올리고 그 주소를 돌려준다 */
@@ -104,12 +108,12 @@ function decoded(pathname: string): string | null {
 
 /**
  * 서버를 띄운다. generationId 는 세대 목록의 id 이고 generationDir 는 그 세대의 폴더다. 매체를 읽다 던져진 오류는 그 요청의
- * 500 으로 답한다(검사는 그리기 전에 매체를 따로 확인한다)
+ * 500 으로 답한다
  */
 export async function startCaptureServer(o: {
 	generationDir: string;
 	generationId: string;
-	readMedia: ReadMedia;
+	readMedia: ReadCaptureMedia;
 }): Promise<CaptureServer> {
 	const documents: string[] = [];
 	const generationPrefix = `/g/${o.generationId}/`;
@@ -124,8 +128,8 @@ export async function startCaptureServer(o: {
 			return html === undefined ? notFound(res) : send(res, HTML, Buffer.from(html, 'utf8'));
 		}
 		if (path.startsWith(MEDIA_PREFIX)) {
-			const hash = MediaHash.parseHex(path.slice(MEDIA_PREFIX.length));
-			const media = hash instanceof InvalidValue ? null : await o.readMedia(hash.hex);
+			const hash = path.slice(MEDIA_PREFIX.length);
+			const media = MEDIA_HASH.test(hash) ? await o.readMedia(hash) : null;
 			return media === null ? notFound(res) : sendMedia(req, res, media);
 		}
 		if (path.startsWith(generationPrefix)) {

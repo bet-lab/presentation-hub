@@ -1,8 +1,8 @@
 import { mkdir, rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { startCaptureServer } from '../../platform/capture-server.server.ts';
 import { hubRootFrom } from '../../platform/settings.server.ts';
-import { startCaptureServer } from './capture-server.server.ts';
 import {
 	CanvasOverflow,
 	Checked,

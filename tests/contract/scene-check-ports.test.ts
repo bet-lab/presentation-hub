@@ -1,0 +1,47 @@
+// 그려 보는 검사의 포트 계약. 검사(scene-check/ports.ts)는 timeline 과 stage-build 를 import하지 않으므로 그 둘이 내고 받는 꼴을 따로
+// 적는다. 배선(src/apps/cli/draw-scenes.ts)이 timeline 의 expandDeck 과 stage-build 의 captureDocument 를 그 포트로 넘긴다.
+// 여기서 둘이 맞는지 본다: 펴 놓은 덱(정지 자리의 쪽 틀 값 포함)·거절·장면 메타 목록·JSON 값의 타입이 두 방향으로 대입되고,
+// 함수가 포트 타입에 대입되며, 검사가 짓는 캡처 덱을 stage-build 의 캡처 문서가 받는다. 한쪽만 고치면 svelte-check 가 여기서 실패한다.
+import { describe, expect, it } from 'vitest';
+import {
+	type CaptureDeckJson,
+	type CaptureDocument,
+	type ExpandDeck,
+	type JsonValue as CheckJsonValue,
+	type SceneMetaListJson as CheckSceneMetaListJson,
+	type StopJson as CheckStopJson,
+	type TimelineJson as CheckTimelineJson,
+	type TimelineRejectedJson as CheckTimelineRejectedJson
+} from '../../src/slices/scene-check/index.server.ts';
+import { captureDocument, type SceneCheckInputJson } from '../../src/slices/stage-build/index.server.ts';
+import {
+	expandDeck,
+	type JsonValue,
+	type SceneMetaListJson,
+	type StopJson,
+	type TimelineJson,
+	type TimelineRejectedJson
+} from '../../src/slices/timeline/index.ts';
+
+type Same<A, B> = [A] extends [B] ? ([B] extends [A] ? true : false) : false;
+
+const sameTimeline: Same<CheckTimelineJson, TimelineJson> = true;
+const sameStop: Same<CheckStopJson, StopJson> = true;
+const samePageFrame: Same<CheckStopJson['pageFrame'], StopJson['pageFrame']> = true;
+const sameRejected: Same<CheckTimelineRejectedJson, TimelineRejectedJson> = true;
+const sameMetas: Same<CheckSceneMetaListJson, SceneMetaListJson> = true;
+const sameJson: Same<CheckJsonValue, JsonValue> = true;
+// timeline 의 함수가 검사의 포트에 대입된다(배선이 하는 넘김)
+const expandPort: ExpandDeck = expandDeck;
+// 세대를 묶은 stage-build 의 캡처 문서가 검사의 포트에 대입된다. 검사가 짓는 캡처 덱을 그대로 받는다
+const capturePort = (generation: Pick<SceneCheckInputJson, 'generationDir' | 'manifest'>): CaptureDocument => {
+	return (deck: CaptureDeckJson) => captureDocument({ ...generation, deck });
+};
+
+describe('그려 보는 검사의 포트 계약', () => {
+	it('검사와 timeline 이 적은 펴 놓은 덱(쪽 틀 값 포함), 거절, 장면 메타 목록, JSON 값의 타입이 같고, 함수가 포트에 대입된다', () => {
+		expect([sameTimeline, sameStop, samePageFrame, sameRejected, sameMetas, sameJson]).toEqual([true, true, true, true, true, true]);
+		expect(expandPort).toBe(expandDeck);
+		expect(typeof capturePort).toBe('function');
+	});
+});

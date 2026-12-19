@@ -102,7 +102,8 @@ const userCacheHome = (env: NodeJS.ProcessEnv): string => {
 	return env.XDG_CACHE_HOME !== undefined && env.XDG_CACHE_HOME !== '' ? env.XDG_CACHE_HOME : join(homedir(), '.cache');
 };
 
-const resolveCacheDir = (env: NodeJS.ProcessEnv, cwd: string): string => {
+/** 허브의 캐시 폴더. HUB_CACHE_DIR 가 없으면 사용자 캐시 폴더 아래 presentation-hub/ 다. 상대 경로는 cwd 기준으로 푼다 */
+export const resolveCacheDir = (env: NodeJS.ProcessEnv, cwd: string): string => {
 	const given = env.HUB_CACHE_DIR;
 	const wanted = given === undefined || given === '' ? join(userCacheHome(env), 'presentation-hub') : resolve(cwd, given);
 	return realPathLoose(wanted);

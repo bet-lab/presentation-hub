@@ -28,7 +28,16 @@ export type {
 	SceneMetaListJson,
 	StageScreenJson
 } from './generation.wire.ts';
-export { cardDocument, playerDocument, presentDocument, presenterDocument } from './serve.server.ts';
+export {
+	pdfMain,
+	type CapturePdf,
+	type OpenPrintDeck,
+	type PdfEngineJson,
+	type PdfPorts,
+	type PdfRequestJson,
+	type PdfResultJson
+} from './pdf-command.server.ts';
+export { captureDocument, cardDocument, playerDocument, presentDocument, presenterDocument } from './serve.server.ts';
 export type {
 	CheckMedia,
 	CheckScenes,

@@ -1,4 +1,5 @@
-import type { DeckFileProblem, PlayerFault } from './deck.model.ts';
+import { DeckFileProblem, type PlayerFault } from './deck.model.ts';
+import { issuesText } from './error-screen.client.ts';
 import { settleFailureText } from './place.client.ts';
 import { SettleFailed, type SettleTimedOut } from './ready.model.ts';
 
@@ -11,7 +12,8 @@ import { SettleFailed, type SettleTimedOut } from './ready.model.ts';
 // 거절은 모두 Error 이고 name 이 까닭의 이름, message 가 한국어 글이다:
 // - no-deck: 연 덱이 없다(아직 열지 않았다, load 가 덱을 내렸다, 플레이어를 닫았다). embed 문서에서 허브가 다른 deck 을 보내 덱을
 //   갈아 끼워도 앞 덱을 내린 것이라, 그때 기다리던 seek·ready 는 이 이름으로 끝난다.
-// - deck-rejected: 덱을 펴지 못했거나 재생과 어긋나 덱을 내렸다. message 는 그 까닭이다.
+// - deck-rejected: 덱을 펴지 못했거나 재생과 어긋나 덱을 내렸다. message 는 그 까닭이다. 덱 파일에서 찾은 것이면 서버가 열지 못한
+//   덱이든 플레이어가 펴지 못한 덱이든 같은 꼴(찾은 것마다 [규칙] 자리 말, 오류 화면의 차례)이다.
 // - seek-out-of-range: at 이 0 이상의 정수가 아니거나 덱의 정지 자리 밖이다. 재생에 넣지 않는다.
 // - seek-superseded: 그 seek 의 이동이 화면을 두기 전에 더 새 이동이 왔다.
 // - ready-timeout: 그 이동의 준비됨이 15초 한도를 넘었다. 그린 화면은 그대로다.
@@ -65,6 +67,13 @@ const failure = (name: string, message: string): Error => {
 };
 
 const NO_DECK = '연 덱이 없다';
+
+/**
+ * deck-rejected 의 글. 덱 파일에서 찾은 것이 있으면 찾은 길(서버가 덱을 열지 못했다, 펴는 함수가 거절했다)과 상관없이 같은 꼴로
+ * 잇는다. 찾은 것이 없으면(정지 자리가 하나도 없는 덱, 무대의 문제) 그 까닭 한 줄이다
+ */
+const rejectionText = (cause: DeckFileProblem | PlayerFault): string =>
+	cause instanceof DeckFileProblem && cause.issues.length > 0 ? issuesText(cause.issues) : cause.detail.text;
 
 export function createCaptureWindow(o: CaptureOptions): { window: DeckWindow; watch: DeckWatch } {
 	/** 덱이 없는 까닭. 덱이 있으면 null 이다 */
@@ -173,7 +182,7 @@ export function createCaptureWindow(o: CaptureOptions): { window: DeckWindow; wa
 				endSeek(error);
 				settle(error);
 			},
-			rejected: (cause) => dropped(failure('deck-rejected', cause.detail.text)),
+			rejected: (cause) => dropped(failure('deck-rejected', rejectionText(cause))),
 			forgotten: () => dropped(failure('no-deck', NO_DECK))
 		}
 	};

@@ -89,7 +89,7 @@ describe('캡처 창구: 덱과 자리', () => {
 		expect(h.deck.stops()).toBe(0);
 		const seen = watch(h.deck.ready());
 		await flush();
-		expect(seen.end).toEqual({ name: 'deck-rejected', message: expect.stringContaining('이 허브보다 새 판의 덱이다') });
+		expect(seen.end).toEqual({ name: 'deck-rejected', message: '[deck-version] /v 이 허브보다 새 판의 덱이다' });
 		expect(await nameOf(h.deck.seek(0))).toBe('deck-rejected');
 	});
 });
