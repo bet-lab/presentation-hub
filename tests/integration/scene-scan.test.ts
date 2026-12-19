@@ -28,14 +28,18 @@ const writeScene = (root: string, name: string, files: string[]): void => {
 };
 
 describe('scanScenes', () => {
-	it('기본 예제 폴더에서 허브의 기본 장면 넷과 sample-card 를 얻는다', async () => {
+	it('기본 예제 폴더에서 허브의 기본 장면 여덟과 sample-card 를 얻는다', async () => {
 		const result = await scan({});
 		expect(result.ok).toBe(true);
 		if (!result.ok) return;
 		expect(result.list.scenes.map((s) => [s.id, s.root, s.entry])).toEqual([
+			['big-number', 'hub', 'svelte'],
+			['chart', 'hub', 'svelte'],
+			['full-image', 'hub', 'svelte'],
 			['pan-board', 'hub', 'svelte'],
 			['placeholder', 'hub', 'svelte'],
 			['sample-card', 'content', 'svelte'],
+			['section', 'hub', 'svelte'],
 			['title', 'hub', 'svelte'],
 			['two-column', 'hub', 'svelte']
 		]);
@@ -64,7 +68,7 @@ describe('scanScenes', () => {
 	it('scenes 폴더가 없는 내용 폴더는 허브 장면만 얻는다', async () => {
 		mkdirSync(join(tmp, 'content'));
 		const result = await scan({ PRESENTATION_CONTENT: join(tmp, 'content') });
-		expect(result.ok && result.list.scenes.map((s) => s.id)).toEqual(['pan-board', 'placeholder', 'title', 'two-column']);
+		expect(result.ok && result.list.scenes.map((s) => s.id)).toEqual(['big-number', 'chart', 'full-image', 'pan-board', 'placeholder', 'section', 'title', 'two-column']);
 	});
 
 	it('운영체제 파일과 쓰다 만 폴더와 파일은 건너뛴다', async () => {
@@ -130,7 +134,10 @@ describe('scanScenes', () => {
 		try {
 			const result = await scan({ PRESENTATION_CONTENT: content.root });
 			expect(result.ok && result.list.scenes.map((s) => s.id)).toEqual([
+				'big-number',
+				'chart',
 				'css-motion',
+				'full-image',
 				'lerp-card',
 				'media-card',
 				'pan-board',
@@ -139,6 +146,7 @@ describe('scanScenes', () => {
 				'progress-part',
 				'raw-canvas',
 				'sample-card',
+				'section',
 				'title',
 				'two-column',
 				'webgl-probe'

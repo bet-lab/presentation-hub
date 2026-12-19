@@ -1,0 +1,119 @@
+import { describe, expect, it } from 'vitest';
+import { seededRandom } from '../../scene-kit/random.ts';
+import { axisFor, bandCenter, barSlot, fromTop, tickText } from './scale.ts';
+
+// 차트 장면의 자리 계산. 값 축의 눈금, 축 위 값의 세로 자리, 범주 칸과 막대의 가로 자리, 눈금 글을 값으로 본다.
+
+/** 눈금 간격이 1·2·5 에 10 의 거듭제곱을 곱한 수인가 */
+const niceStep = (step: number): boolean => {
+	const exponent = Math.floor(Math.log10(step) + 1e-9);
+	const mantissa = step / 10 ** exponent;
+	return [1, 2, 5].some((m) => Math.abs(mantissa - m) < 1e-9);
+};
+
+describe('axisFor', () => {
+	it('막대의 값 축은 0 에서 시작해 값을 다 담는 1·2·5 간격으로 끊는다', () => {
+		expect(axisFor([72, 86, 95], { zero: true })).toEqual({ min: 0, max: 100, step: 20, ticks: [0, 20, 40, 60, 80, 100] });
+	});
+
+	it('선의 값 축은 0 을 넣지 않고 값의 범위만 담는다', () => {
+		expect(axisFor([42, 47, 55, 61], { zero: false })).toEqual({ min: 40, max: 65, step: 5, ticks: [40, 45, 50, 55, 60, 65] });
+	});
+
+	it('음수가 있으면 0 을 사이에 두고 양쪽을 담는다', () => {
+		expect(axisFor([-12, 30], { zero: true })).toEqual({ min: -20, max: 30, step: 10, ticks: [-20, -10, 0, 10, 20, 30] });
+	});
+
+	it('소수 간격의 눈금은 떠돌이 소수 오차 없이 그 자리에서 끊는다', () => {
+		// 3 × 0.2 는 그대로 곱하면 0.6000000000000001 이다
+		expect(axisFor([0.3, 0.9], { zero: false })).toEqual({ min: 0.2, max: 1, step: 0.2, ticks: [0.2, 0.4, 0.6, 0.8, 1] });
+	});
+
+	it('값이 하나뿐이면 그 값을 가운데 두고 넓힌다', () => {
+		const axis = axisFor([50, 50], { zero: false });
+		expect(axis.min).toBeLessThan(50);
+		expect(axis.max).toBeGreaterThan(50);
+	});
+
+	it('값이 없거나 모두 0 이면 0~1 을 고른다', () => {
+		expect(axisFor([], { zero: true })).toEqual({ min: 0, max: 1, step: 0.2, ticks: [0, 0.2, 0.4, 0.6, 0.8, 1] });
+		expect(axisFor([0, 0], { zero: true })).toEqual(axisFor([], { zero: true }));
+	});
+
+	it('유한하지 않은 값은 보지 않는다', () => {
+		expect(axisFor([10, Number.NaN, Number.POSITIVE_INFINITY, 20], { zero: true })).toEqual(axisFor([10, 20], { zero: true }));
+	});
+
+	it('어떤 값들이든 값을 다 담고, 양 끝을 포함해 고른 간격으로 2~8 개의 눈금을 낸다', () => {
+		const random = seededRandom(20261219);
+		for (let run = 0; run < 2000; run++) {
+			const scale = 10 ** Math.floor(random() * 10 - 4);
+			const shift = (random() - 0.5) * 4 * scale;
+			const values = Array.from({ length: 1 + Math.floor(random() * 12) }, () => shift + (random() - 0.5) * 2 * scale);
+			for (const zero of [true, false]) {
+				const axis = axisFor(values, { zero });
+				const where = JSON.stringify({ values, zero, axis });
+				const slack = axis.step * 1e-9;
+				for (const v of values) {
+					expect(v, where).toBeGreaterThanOrEqual(axis.min - slack);
+					expect(v, where).toBeLessThanOrEqual(axis.max + slack);
+				}
+				expect(niceStep(axis.step), where).toBe(true);
+				expect(axis.ticks.length, where).toBeGreaterThanOrEqual(2);
+				expect(axis.ticks.length, where).toBeLessThanOrEqual(8);
+				expect(axis.ticks[0], where).toBe(axis.min);
+				expect(axis.ticks.at(-1), where).toBe(axis.max);
+				for (let i = 1; i < axis.ticks.length; i++) {
+					expect((axis.ticks[i] ?? 0) - (axis.ticks[i - 1] ?? 0), where).toBeCloseTo(axis.step, 9);
+				}
+				if (zero) expect(axis.ticks, where).toContain(0);
+			}
+		}
+	});
+});
+
+describe('fromTop', () => {
+	it('축의 위 끝은 0, 아래 끝은 1, 그 사이는 값에 비례한다', () => {
+		const axis = axisFor([0, 100], { zero: true });
+		expect(fromTop(100, axis)).toBe(0);
+		expect(fromTop(0, axis)).toBe(1);
+		expect(fromTop(25, axis)).toBeCloseTo(0.75, 12);
+	});
+});
+
+describe('bandCenter', () => {
+	it('범주 칸 n 개의 가운데는 1/2n 에서 시작해 1/n 씩 떨어진다', () => {
+		expect([0, 1, 2, 3].map((i) => bandCenter(i, 4))).toEqual([0.125, 0.375, 0.625, 0.875]);
+	});
+});
+
+describe('barSlot', () => {
+	it('계열이 하나면 막대는 범주 칸 가운데에 칸 너비의 절반으로 선다', () => {
+		const slot = barSlot(1, 4, 0, 1);
+		expect(slot.left + slot.width / 2).toBeCloseTo(bandCenter(1, 4), 12);
+		expect(slot.width).toBeCloseTo(0.25 * 0.5, 12);
+	});
+
+	it('계열이 여럿이면 범주 칸 가운데를 중심으로 겹치지 않게 차례로 늘어선다', () => {
+		const slots = [0, 1, 2].map((j) => barSlot(2, 5, j, 3));
+		const group = { left: slots[0]?.left ?? 0, right: (slots[2]?.left ?? 0) + (slots[2]?.width ?? 0) };
+		expect((group.left + group.right) / 2).toBeCloseTo(bandCenter(2, 5), 12);
+		for (let j = 1; j < slots.length; j++) {
+			expect(slots[j]?.left ?? 0).toBeGreaterThan((slots[j - 1]?.left ?? 0) + (slots[j - 1]?.width ?? 0));
+		}
+		// 묶음은 범주 칸 안에 들고 이웃 칸과 띄어 있다
+		expect(group.left).toBeGreaterThan(2 / 5);
+		expect(group.right).toBeLessThan(3 / 5);
+	});
+});
+
+describe('tickText', () => {
+	it('간격의 소수 자리만큼 적고 천 단위마다 쉼표를 둔다', () => {
+		expect(tickText(0, 20)).toBe('0');
+		expect(tickText(12000, 2000)).toBe('12,000');
+		expect(tickText(-1500000, 500000)).toBe('-1,500,000');
+		expect(tickText(0.4, 0.2)).toBe('0.4');
+		expect(tickText(1, 0.25)).toBe('1.00');
+		expect(tickText(0.05, 0.05)).toBe('0.05');
+	});
+});

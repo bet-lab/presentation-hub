@@ -5,11 +5,12 @@ import { copyExampleContent, HUB } from '../helpers/build.ts';
 import { startHub, type Hub } from '../helpers/hub.ts';
 import { boardClipsOf, overflowsOf } from '../helpers/overflow.ts';
 
-// 허브의 기본 장면 넷(pan-board, placeholder, title, two-column)과 예제 덱. 장면을 두 캔버스에서 그리는 시험은 예제 내용의 사본에
-// 덱 둘을 써 넣고 그 사본으로 허브를 띄운다. 덱마다 네 장면을 한 구간씩 두고 멈춤점 0.5·1 을 주므로 정지 자리는 열둘이다.
+// 허브의 기본 장면 여덟과 예제 덱. 장면을 두 캔버스에서 그리는 시험은 예제 내용의 사본에 덱 둘을 써 넣고 그 사본으로 허브를
+// 띄운다. 덱마다 여덟 장면을 한 구간씩 두고 멈춤점 0.5·1 을 주므로 정지 자리는 스물넷이다. 같은 사본에 매체를 읽지 못하는 덱 둘과,
+// 차트 값만 바꾼 테마로 차트를 그리는 덱 하나도 둔다.
 // 예제 덱의 시험은 공유 서버(예제 내용)의 demo 덱을 연다. 도착 신호는 허브 문서의 embed-stop 에 적힌 플레이어의 답(stop)이다.
 
-const SCENES = ['pan-board', 'placeholder', 'title', 'two-column'] as const;
+const SCENES = ['big-number', 'chart', 'full-image', 'pan-board', 'placeholder', 'section', 'title', 'two-column'] as const;
 const CANVASES = [720, 800] as const;
 const PROGRESSES = [0, 0.5, 1] as const;
 
@@ -57,6 +58,115 @@ async function writeUnreadDeck(root: string, { id, scene, field }: (typeof UNREA
 	await writeFile(join(root, 'decks', id, 'deck.json'), `${JSON.stringify(deck, null, 2)}\n`);
 }
 
+/** 차트 값만 바꾼 테마의 값. 기본 테마의 값과 모두 다르다 */
+const CHART_THEME = {
+	'--chart-axis-color': '#dc2626',
+	'--chart-axis-width': '3px',
+	'--chart-grid-color': '#16a34a',
+	'--chart-grid-width': '2px',
+	'--chart-series-1': '#111111',
+	'--chart-series-2': '#c026d3',
+	'--chart-tick-font-size': '20px',
+	'--chart-tick-color': '#1d4ed8',
+	'--chart-label-font-size': '24px',
+	'--chart-label-color': '#065f46'
+} as const;
+
+/**
+ * 기본 테마를 본떠 차트 값만 CHART_THEME 으로 바꾼 테마(chart-alt)와, 그 테마로 차트의 두 꼴(막대, 선)을 그리는 덱(chart-alt)을 써
+ * 넣는다. 글꼴 파일은 옮기지 않으므로 글꼴은 이름 없는 sans-serif 로 둔다
+ */
+async function writeChartTheme(root: string): Promise<void> {
+	const base = await readFile(join(HUB, 'src/themes/default/theme.css'), 'utf8');
+	let css = base
+		.replace(/@font-face\s*\{[^}]*\}\s*/g, '')
+		.replaceAll('[data-theme="default"]', '[data-theme="chart-alt"]')
+		.replaceAll('default__pretendard, ', '');
+	for (const [name, value] of Object.entries(CHART_THEME)) {
+		const swapped = css.replace(new RegExp(`(\\n\\t${name}: )[^;]+;`), `$1${value};`);
+		if (swapped === css) throw new Error(`기본 테마에서 ${name} 를 찾지 못했다`);
+		css = swapped;
+	}
+	await mkdir(join(root, 'themes', 'chart-alt'), { recursive: true });
+	await writeFile(join(root, 'themes', 'chart-alt', 'theme.css'), css);
+	const props = await previewOf('chart');
+	if (typeof props !== 'object' || props === null) throw new Error('chart 의 preview.json 이 객체가 아니다');
+	const segments = (['bar', 'line'] as const).map((form, i) => ({
+		id: form,
+		scene: 'chart',
+		sceneVersion: 1,
+		seed: i + 1,
+		props: { ...props, form },
+		beats: []
+	}));
+	for (const [id, theme] of [
+		['chart-default', 'default'],
+		['chart-alt', 'chart-alt']
+	] as const) {
+		const deck = { v: 1, id, title: id, canvas: { w: 1280, h: 720 }, theme, segments };
+		await mkdir(join(root, 'decks', id), { recursive: true });
+		await writeFile(join(root, 'decks', id, 'deck.json'), `${JSON.stringify(deck, null, 2)}\n`);
+	}
+}
+
+/** 보이는 구간의 장면 안에서 고른 요소의 자리(논리 캔버스 px) */
+type Box = { left: number; top: number; right: number; bottom: number };
+
+/**
+ * 보이는 구간의 장면에서 이름마다 셀렉터에 맞는 요소를 모두 찾아 그 자리를 잰다. 테마 뿌리에서 읽은 배치 값(px)도 함께 돌려준다.
+ * 자리는 무대의 배율을 되돌린 논리 캔버스 px 다
+ */
+async function boxesOf(
+	frame: Frame,
+	selectors: Record<string, string>
+): Promise<{ layout: Record<string, number>; boxes: Record<string, Box[]> }> {
+	return frame.evaluate((wanted) => {
+		const shown = [...document.querySelectorAll('.ph-stage')].find((s) => !s.hasAttribute('inert'));
+		const theme = shown?.firstElementChild;
+		if (shown === undefined || !(theme instanceof HTMLElement)) throw new Error('보이는 구간이 없다');
+		const stageBox = shown.getBoundingClientRect();
+		const scale = stageBox.width / 1280;
+		const style = getComputedStyle(theme);
+		const layout: Record<string, number> = {};
+		for (const name of ['margin-top', 'margin-bottom', 'margin-left', 'margin-right', 'title-top', 'title-max-width', 'title-gap']) {
+			layout[name] = Number.parseFloat(style.getPropertyValue(`--layout-${name}`));
+		}
+		const boxes: Record<string, { left: number; top: number; right: number; bottom: number }[]> = {};
+		for (const [name, selector] of Object.entries(wanted)) {
+			boxes[name] = [...theme.querySelectorAll(selector)].map((el) => {
+				const r = el.getBoundingClientRect();
+				return {
+					left: (r.left - stageBox.left) / scale,
+					top: (r.top - stageBox.top) / scale,
+					right: (r.right - stageBox.left) / scale,
+					bottom: (r.bottom - stageBox.top) / scale
+				};
+			});
+		}
+		return { layout, boxes };
+	}, selectors);
+}
+
+/** 상자 목록의 첫 상자. 없으면 그 이름으로 던진다 */
+const only = (boxes: Record<string, Box[]>, name: string): Box => {
+	const box = boxes[name]?.[0];
+	if (box === undefined) throw new Error(`${name} 을 찾지 못했다`);
+	return box;
+};
+
+/** 보이는 구간의 장면에서 셀렉터에 맞는 요소마다 계산된 스타일 속성의 값 */
+const stylesOf = (frame: Frame, selector: string, properties: readonly string[]): Promise<Record<string, string>[]> =>
+	frame.evaluate(
+		({ selector, properties }) => {
+			const shown = [...document.querySelectorAll('.ph-stage')].find((s) => !s.hasAttribute('inert'));
+			return [...(shown?.querySelectorAll(selector) ?? [])].map((el) => {
+				const style = getComputedStyle(el);
+				return Object.fromEntries(properties.map((p) => [p, style.getPropertyValue(p)]));
+			});
+		},
+		{ selector, properties }
+	);
+
 /** 문서를 새로 열고 캡처 창구가 놓일 때까지 기다린다 */
 async function openDocument(page: Page, url: string): Promise<void> {
 	await page.goto('about:blank');
@@ -99,6 +209,7 @@ test.describe('기본 장면', () => {
 		cleanup = content.cleanup;
 		for (const height of CANVASES) decks.set(height, await writeScenesDeck(content.root, height));
 		for (const unread of UNREAD) await writeUnreadDeck(content.root, unread);
+		await writeChartTheme(content.root);
 		hub = await startHub({ content: content.root, env: { HUB_TEST_PAGES: '1' } });
 	});
 
@@ -107,8 +218,8 @@ test.describe('기본 장면', () => {
 		await cleanup?.();
 	});
 
-	test('기본 장면 넷이 두 캔버스에서 진행도 0·0.5·1 을 넘침 없이 그린다', async ({ page }) => {
-		// 장면 목록(/scenes/)은 네 장면을 preview.json 으로 그린다
+	test('기본 장면 여덟이 두 캔버스에서 진행도 0·0.5·1 을 넘침 없이 그린다', async ({ page }) => {
+		// 장면 목록(/scenes/)은 여덟 장면을 preview.json 으로 그린다
 		await page.goto(`${hub.url}/scenes/`);
 		await expect(page.getByTestId('build-error')).toHaveCount(0);
 		for (const scene of SCENES) {
@@ -149,6 +260,129 @@ test.describe('기본 장면', () => {
 			const box = await shown.locator('[data-media-unread]').boundingBox();
 			expect(box?.width ?? 0, `${scene} 자리 표시의 너비`).toBeGreaterThan(0);
 			expect(box?.height ?? 0, `${scene} 자리 표시의 높이`).toBeGreaterThan(0);
+		}
+	});
+
+	test('새 낱장 넷이 두 캔버스에서 테마의 배치 값 자리에 놓인다', async ({ page }) => {
+		/** 장면의 끝 정지 자리(진행도 1) */
+		const lastStopOf = (scene: (typeof SCENES)[number]): number => SCENES.indexOf(scene) * PROGRESSES.length + 2;
+		for (const height of CANVASES) {
+			const deck = decks.get(height) ?? '';
+			const bottom = (layout: Record<string, number>): number => height - (layout['margin-bottom'] ?? 0);
+
+			// 큰 숫자: 숫자와 설명이 왼쪽 여백에서 시작하고, 묶음이 바깥 여백 안의 세로 가운데에 선다
+			let frame = await openAt(page, hub.url, deck, lastStopOf('big-number'));
+			let { layout, boxes } = await boxesOf(frame, { figure: '.figure', description: '.description' });
+			let where = `1280×${height} big-number ${JSON.stringify(boxes)}`;
+			const figure = only(boxes, 'figure');
+			const description = only(boxes, 'description');
+			expect(figure.left, where).toBeCloseTo(layout['margin-left'] ?? 0, 0);
+			expect(description.left, where).toBeCloseTo(layout['margin-left'] ?? 0, 0);
+			expect(description.right - description.left, where).toBeLessThanOrEqual((layout['title-max-width'] ?? 0) + 0.5);
+			expect((figure.top + description.bottom) / 2, where).toBeCloseTo(((layout['margin-top'] ?? 0) + bottom(layout)) / 2, 0);
+
+			// 간지: 번호가 제목 자리의 위에, 제목 묶음이 아래 여백 위에 붙는다
+			frame = await openAt(page, hub.url, deck, lastStopOf('section'));
+			({ layout, boxes } = await boxesOf(frame, { index: '.index', heading: '.heading', title: 'h2' }));
+			where = `1280×${height} section ${JSON.stringify(boxes)}`;
+			expect(only(boxes, 'index').top, where).toBeCloseTo(layout['title-top'] ?? 0, 0);
+			expect(only(boxes, 'index').left, where).toBeCloseTo(layout['margin-left'] ?? 0, 0);
+			expect(only(boxes, 'heading').bottom, where).toBeCloseTo(bottom(layout), 0);
+			expect(only(boxes, 'title').left, where).toBeCloseTo(layout['margin-left'] ?? 0, 0);
+			expect(only(boxes, 'title').right - only(boxes, 'title').left, where).toBeLessThanOrEqual((layout['title-max-width'] ?? 0) + 0.5);
+
+			// 큰 그림: 그림이 위와 양옆 끝까지 채우고, 설명은 아래 여백 위에서 왼쪽 여백에 맞춘다
+			frame = await openAt(page, hub.url, deck, lastStopOf('full-image'));
+			({ layout, boxes } = await boxesOf(frame, { image: 'img', caption: 'figcaption' }));
+			where = `1280×${height} full-image ${JSON.stringify(boxes)}`;
+			expect(only(boxes, 'image'), where).toMatchObject({ left: 0, top: 0, right: 1280 });
+			expect(only(boxes, 'caption').bottom, where).toBeCloseTo(bottom(layout), 0);
+			expect(only(boxes, 'caption').top, where).toBeGreaterThan(only(boxes, 'image').bottom);
+			const [captionStyle] = await stylesOf(frame, 'figcaption', ['padding-left']);
+			expect(Number.parseFloat(captionStyle?.['padding-left'] ?? ''), where).toBe(layout['margin-left']);
+
+			// 차트: 제목 자리 아래에 범례와 그림이 바깥 여백 안을 채운다. 눈금 글은 그 눈금선 높이에, 범주 글은 그 막대 묶음 가운데에 선다
+			frame = await openAt(page, hub.url, deck, lastStopOf('chart'));
+			({ layout, boxes } = await boxesOf(frame, {
+				title: 'h2',
+				legend: '.legend',
+				plot: '.plot',
+				ticks: '.tick',
+				grid: '.grid',
+				categories: '.category',
+				bars: '.bar'
+			}));
+			where = `1280×${height} chart ${JSON.stringify(boxes)}`;
+			expect(only(boxes, 'title').left, where).toBeCloseTo(layout['margin-left'] ?? 0, 0);
+			expect(only(boxes, 'title').top, where).toBeCloseTo(layout['title-top'] ?? 0, 0);
+			expect(only(boxes, 'legend').top, where).toBeCloseTo(only(boxes, 'title').bottom + (layout['title-gap'] ?? 0), 0);
+			expect(only(boxes, 'plot').right, where).toBeCloseTo(1280 - (layout['margin-right'] ?? 0), 0);
+			const ticks = boxes.ticks ?? [];
+			const grid = boxes.grid ?? [];
+			const categories = boxes.categories ?? [];
+			const bars = boxes.bars ?? [];
+			expect(ticks.length, where).toBeGreaterThanOrEqual(2);
+			expect(grid, where).toHaveLength(ticks.length);
+			for (const [i, tick] of ticks.entries()) {
+				expect(tick.left, where).toBeGreaterThanOrEqual((layout['margin-left'] ?? 0) - 0.5);
+				const line = grid[i];
+				expect((tick.top + tick.bottom) / 2, where).toBeCloseTo(((line?.top ?? 0) + (line?.bottom ?? 0)) / 2, 0);
+			}
+			// 미리보기는 범주 넷, 계열 둘이다
+			expect(categories, where).toHaveLength(4);
+			expect(bars, where).toHaveLength(8);
+			for (const [i, category] of categories.entries()) {
+				const first = bars[i];
+				const second = bars[categories.length + i];
+				expect((category.left + category.right) / 2, where).toBeCloseTo(((first?.left ?? 0) + (second?.right ?? 0)) / 2, 0);
+				expect(category.bottom, where).toBeCloseTo(bottom(layout), 0);
+			}
+		}
+	});
+
+	test('차트는 축, 눈금선, 계열 색, 눈금과 범례의 글자를 테마의 차트 값에서 읽는다', async ({ page }) => {
+		/** 막대(at 0)와 선(at 1)에서 읽은 차트의 모양 */
+		const lookOf = async (deck: string) => {
+			let frame = await openAt(page, hub.url, deck, 0);
+			const bars = await stylesOf(frame, '.bar', ['fill']);
+			const grid = await stylesOf(frame, '.grid', ['stroke', 'stroke-width']);
+			const axis = await stylesOf(frame, '.axis', ['stroke', 'stroke-width']);
+			const tick = await stylesOf(frame, '.tick', ['color', 'font-size']);
+			const label = await stylesOf(frame, '.legend li, .category', ['color', 'font-size']);
+			frame = await openAt(page, hub.url, deck, 1);
+			const segments = await stylesOf(frame, '.segment', ['stroke']);
+			const points = await stylesOf(frame, '.point', ['fill']);
+			return { bars, grid, axis, tick, label, segments, points };
+		};
+		/** 계산된 스타일 목록에서 속성 하나의 서로 다른 값들 */
+		const values = (list: Record<string, string>[], property: string): string[] => [...new Set(list.map((s) => s[property] ?? ''))];
+		const rgb = (hex: string): string => {
+			const n = Number.parseInt(hex.slice(1), 16);
+			return `rgb(${(n >> 16) & 255}, ${(n >> 8) & 255}, ${n & 255})`;
+		};
+
+		const plain = await lookOf('chart-default');
+		const alt = await lookOf('chart-alt');
+		// 막대: 계열마다 범주 넷. 앞 넷이 첫 계열, 뒤 넷이 둘째 계열이다
+		expect(values(alt.bars.slice(0, 4), 'fill')).toEqual([rgb(CHART_THEME['--chart-series-1'])]);
+		expect(values(alt.bars.slice(4), 'fill')).toEqual([rgb(CHART_THEME['--chart-series-2'])]);
+		expect(values(alt.grid, 'stroke')).toEqual([rgb(CHART_THEME['--chart-grid-color'])]);
+		expect(values(alt.grid, 'stroke-width')).toEqual([CHART_THEME['--chart-grid-width']]);
+		expect(values(alt.axis, 'stroke')).toEqual([rgb(CHART_THEME['--chart-axis-color'])]);
+		expect(values(alt.axis, 'stroke-width')).toEqual([CHART_THEME['--chart-axis-width']]);
+		expect(values(alt.tick, 'color')).toEqual([rgb(CHART_THEME['--chart-tick-color'])]);
+		expect(values(alt.tick, 'font-size')).toEqual([CHART_THEME['--chart-tick-font-size']]);
+		expect(values(alt.label, 'color')).toEqual([rgb(CHART_THEME['--chart-label-color'])]);
+		expect(values(alt.label, 'font-size')).toEqual([CHART_THEME['--chart-label-font-size']]);
+		// 선: 계열마다 선과 점이 그 계열의 색이다
+		expect(values(alt.segments, 'stroke').toSorted()).toEqual(
+			[rgb(CHART_THEME['--chart-series-1']), rgb(CHART_THEME['--chart-series-2'])].toSorted()
+		);
+		expect(values(alt.points, 'fill').toSorted()).toEqual(values(alt.segments, 'stroke').toSorted());
+		// 기본 테마로 그린 같은 차트는 이 값들과 하나도 겹치지 않는다
+		for (const key of ['bars', 'grid', 'axis', 'tick', 'label', 'segments'] as const) {
+			const property = key === 'bars' ? 'fill' : key === 'tick' || key === 'label' ? 'color' : 'stroke';
+			expect(values(plain[key], property).some((v) => values(alt[key], property).includes(v)), key).toBe(false);
 		}
 	});
 });

@@ -7,17 +7,22 @@ import { overflowsOf } from '../helpers/overflow.ts';
 import { differingPixels, pixelChange } from '../helpers/png.ts';
 
 // 쪽 틀: 무대가 구간의 장면 위에 그리는 쪽 번호와 출처 줄. 덱의 pageFrame 이 켜고, 구간의 pageFrame: false 가 그 구간에서 끈다.
-// 예제 덱 pages 는 쪽 틀을 켠 덱이고 정지 자리가 일곱이다: 표지(쪽 틀을 껐다), 생명 게임의 패닝 보드 셋(출처 줄), 규칙 30 의 두 단
-// (출처 줄, 교차로 들어온다), 규칙 110 의 제목 낱장(출처 줄), 맺음 낱장(쪽 번호만). 쪽 번호는 구간의 차례라 표지가 1 을 차지하고
-// 보이는 번호는 2 부터다.
+// 예제 덱 pages 는 쪽 틀을 켠 덱이고 정지 자리가 열하나다: 표지(쪽 틀을 껐다), 간지(쪽 번호만), 생명 게임의 패닝 보드 셋(출처 줄),
+// 규칙 30 의 두 단(출처 줄, 교차로 들어온다), 큰 숫자(출처 줄), 큰 그림과 차트(쪽 번호만), 규칙 110 의 제목 낱장(출처 줄), 맺음
+// 낱장(쪽 번호만). 쪽 번호는 구간의 차례라 표지가 1 을 차지하고 보이는 번호는 2 부터다. 구간은 그 장면의 제목(h1·h2)으로 가린다.
+// 제목이 없는 장면은 큰 숫자의 숫자, 큰 그림의 설명으로 가린다.
 // 도착 신호와 화면을 견주는 법은 발표 화면의 시험(present.spec.ts)과 같다. 닿아 준비되면 window.__deck.ready() 가 끝나고, 같은 실행
 // 안의 두 화면은 한 픽셀도 다르지 않아야 하며, 저장해 둔 기준 이미지와는 그 이미지를 만든 플랫폼에서만 견준다.
 
 const TOKEN = '0123456789abcdef0123456789abcdef';
-const LAST = 6;
+const LAST = 10;
 const COVER = '세포 자동자를 알린 세 편의 글';
+const PART = '생명 게임에서 규칙 110까지';
 const LIFE = '생명 게임의 규칙은 두 줄이다';
 const RULE_30 = '한 줄 규칙 256개에 번호가 붙다';
+const COUNT = '256';
+const RULE_90 = '규칙 90을 한 칸에서 시작해 펼치면 시에르핀스키 삼각형이 나타난다';
+const DENSITY = '세대가 지나도 켜진 칸은 절반 근처에 머문다(%)';
 const RULE_110 = '규칙 110은 범용 계산기다';
 const CLOSING = '규칙은 짧고, 따라가 본 결과는 길다';
 const GARDNER = 'M. Gardner, Mathematical Games, Scientific American 223(4), 120–123 (1970)';
@@ -30,14 +35,18 @@ type Drawn = { page: string | null; source: string | null };
 /** 구간의 제목마다 그 구간의 쪽 틀 */
 const FRAMES: Record<string, Drawn> = {
 	[COVER]: { page: null, source: null },
-	[LIFE]: { page: '2', source: GARDNER },
-	[RULE_30]: { page: '3', source: WOLFRAM },
-	[RULE_110]: { page: '4', source: COOK },
-	[CLOSING]: { page: '5', source: null }
+	[PART]: { page: '2', source: null },
+	[LIFE]: { page: '3', source: GARDNER },
+	[RULE_30]: { page: '4', source: WOLFRAM },
+	[COUNT]: { page: '5', source: WOLFRAM },
+	[RULE_90]: { page: '6', source: null },
+	[DENSITY]: { page: '7', source: null },
+	[RULE_110]: { page: '8', source: COOK },
+	[CLOSING]: { page: '9', source: null }
 };
 
 /** 정지 자리마다 보이는 구간의 제목 */
-const STOPS: readonly string[] = [COVER, LIFE, LIFE, LIFE, RULE_30, RULE_110, CLOSING];
+const STOPS: readonly string[] = [COVER, PART, LIFE, LIFE, LIFE, RULE_30, COUNT, RULE_90, DENSITY, RULE_110, CLOSING];
 
 const presentUrl = (base: string, deck: string, at?: number): string =>
 	`${base}/decks/${deck}/present${at === undefined ? '' : `#s=${TOKEN}&at=${at}`}`;
@@ -81,7 +90,7 @@ const stageFrames = (page: Page): Promise<StageFrame[]> =>
 			const layers = [...(tree?.querySelectorAll('.ph-page-frame') ?? [])];
 			const layer = layers[0];
 			return {
-				heading: stage.querySelector('h1, h2')?.textContent ?? '',
+				heading: (stage.querySelector('h1, h2') ?? stage.querySelector('.value, figcaption'))?.textContent ?? '',
 				inert: stage.hasAttribute('inert'),
 				layers: layers.length,
 				onTop:
@@ -244,7 +253,7 @@ test.describe('예제 덱 pages 의 쪽 틀', () => {
 			await expectFrames(page, STOPS[at] ?? '', FRAMES, `돌아온 자리 ${at}`);
 		}
 		// 해시로 바로 열어도 같다
-		for (const at of [5, 2, 6, 0, 4]) {
+		for (const at of [7, 2, 9, 0, 5, 10]) {
 			await open(page, at);
 			await expectFrames(page, STOPS[at] ?? '', FRAMES, `바로 연 자리 ${at}`);
 		}
@@ -259,7 +268,7 @@ test.describe('예제 덱 pages 의 쪽 틀', () => {
 	});
 
 	test('쪽 번호와 출처 줄이 테마가 정한 자리와 글자로 그려지고, 테마의 값을 바꾸면 따라 바뀐다', async ({ page }) => {
-		await open(page, 4);
+		await open(page, 5);
 		const { number, source, theme } = await measure(page);
 		const near = (got: number, want: number, what: string): void => expect(Math.abs(got - want), `${what}: ${got} 대 ${want}`).toBeLessThanOrEqual(0.5);
 		// 기본 테마: 두 줄 모두 좌우 바깥 여백 사이, 아래 가장자리에서 테마가 정한 만큼 위다

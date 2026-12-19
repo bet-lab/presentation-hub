@@ -111,7 +111,7 @@ test('/decks/ 와 /scenes/ 의 기준 이미지가 1440 밝게·어둡게, 1100,
 						await expect.poll(() => visiblePictures(page)).not.toContain('drawing');
 					} else {
 						// 고른 장면(목록의 첫 장면)을 플레이어가 그렸다
-						await expect(page.getByTestId('scene-player')).toHaveAttribute('data-mounted', 'pan-board');
+						await expect(page.getByTestId('scene-player')).toHaveAttribute('data-mounted', 'big-number');
 					}
 					// 허브 문서와 플레이어 문서의 글꼴이 모두 준비됐다
 					for (const frame of page.frames()) await frame.evaluate(() => document.fonts.ready.then(() => undefined));
@@ -297,7 +297,7 @@ test('장면 화면의 무대를 누른 뒤에도 틀의 단축키가 듣는다'
 		const page = await context.newPage();
 		await open(page, '/scenes');
 		const stage = page.getByTestId('scene-player');
-		await expect(stage).toHaveAttribute('data-mounted', 'pan-board');
+		await expect(stage).toHaveAttribute('data-mounted', 'big-number');
 		const box = await stage.boundingBox();
 		if (box === null) throw new Error('무대의 자리를 읽지 못했다');
 		await page.mouse.click(box.x + box.width / 2, box.y + box.height / 2);

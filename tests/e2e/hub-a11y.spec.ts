@@ -150,7 +150,7 @@ test('화면마다 밝게·어둡게, 대화창·메뉴·명령 팔레트를 연
 
 			await test.step(`/scenes · ${label}`, async () => {
 				await page.goto('/scenes');
-				await expect(page.getByTestId('scene-player')).toHaveAttribute('data-mounted', 'pan-board', { timeout: WAIT });
+				await expect(page.getByTestId('scene-player')).toHaveAttribute('data-mounted', 'big-number', { timeout: WAIT });
 				await hydrated(page);
 				await expectNoSeriousViolations(page, `scenes-${scheme}`);
 			});
@@ -198,7 +198,7 @@ test('화면마다 밝게·어둡게, 대화창·메뉴·명령 팔레트를 연
 
 			await test.step(`테마 오류 대화창을 연 /scenes(걸린 테마가 있는 내용) · ${label}`, async () => {
 				await page.goto(`${site.hub.url}/scenes`);
-				await expect(page.getByTestId('scene-player')).toHaveAttribute('data-mounted', 'pan-board', { timeout: WAIT });
+				await expect(page.getByTestId('scene-player')).toHaveAttribute('data-mounted', 'big-number', { timeout: WAIT });
 				await hydrated(page);
 				const button = page.locator('header').getByRole('button', { name: /^테마 오류/ });
 				await button.click();
