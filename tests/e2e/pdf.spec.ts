@@ -32,8 +32,11 @@ const ENGINE: Record<string, string> = { chrome: 'chromium', webkit: 'webkit' };
 const BASELINE_PLATFORM: Record<string, string> = { chrome: 'linux', webkit: 'darwin' };
 /** 쪽 그림을 그리는 배율. CSS px 은 0.75pt 이므로 960×540pt 쪽이 1280×720 이 된다 */
 const PX_PER_PT = 4 / 3;
-/** 발표 화면과 견줄 때의 밝기 한도. 기준 이미지와는 엔진의 판이 다를 수 있어 넓게 둔다 */
-const LIVE_LUMA = 32;
+/**
+ * 발표 화면과 견줄 때의 밝기 한도. 서브픽셀과 회색조 글자의 가장자리 차이는 대부분 48 아래이고, 지워진 글의 픽셀은 64 를 훨씬 넘는다.
+ * 기준 이미지와는 엔진의 판이 다를 수 있어 넓게 둔다
+ */
+const LIVE_LUMA = 48;
 const BASELINE_LUMA = 64;
 /** 밝기가 같은 다른 색을 잡는 채널 한도 */
 const COLOR_LIMIT = 96;
