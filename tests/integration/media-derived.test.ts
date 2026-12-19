@@ -340,7 +340,7 @@ describe('영상을 들이지 못하는 경우', { timeout: 180_000 }, () => {
 		await content.git('switch', '--quiet', '--detach');
 		const env = Object.fromEntries(Object.entries(process.env).filter(([key]) => !key.startsWith('GIT_')));
 		// 인코딩을 시작한다고 알리는 그때(파생본을 만들기 바로 전) 그 워크트리를 main 으로 옮긴다
-		const toLive = (): void => void execFileSync('git', ['-C', draft, 'switch', '--quiet', 'main'], { env });
+		const toLive = (): void => void execFileSync('git', ['-c', 'core.hooksPath=/dev/null', '-C', draft, 'switch', '--quiet', 'main'], { env });
 		const result = addMedia(
 			{ contentDir: draft, hubRoot: HUB, files: [from.path('figure.png'), from.path('talk.mp4')], source: null, encoding: ENCODING },
 			{ readCheckout, report: toLive }

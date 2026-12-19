@@ -643,10 +643,6 @@ export async function addMedia(
 			if (typeof derived === 'string') return { ok: false, message: derived };
 			made.push(...derived);
 		}
-		// 처음 정한 뒤로 시간이 흘렀다(인코딩은 오래 걸릴 수 있다). 그 사이에 그 폴더가 라이브의 브랜치로 바뀌었거나 다른 리포를
-		// 가리키게 되었으면 아무것도 쓰지 않는다. 쓸 자리를 다시 정해 처음과 견준다
-		const now = await resolveTarget(o, ports.readCheckout);
-		if (typeof now === 'string' || !sameTarget(target, now)) return { ok: false, message: movedRefusal(o.contentDir, now) };
 		// 두 원본의 파생본이 같은 바이트일 수 있다(같은 포스터). 그 매체는 한 번만 걸고, 관계 파일은 원본마다 건다
 		const plans: Plan[] = [];
 		const relationPlans: RelationPlan[] = [];
@@ -662,6 +658,10 @@ export async function addMedia(
 			else relationPlans.push(plan);
 		}
 		if (conflicts.length > 0) return { ok: false, message: [...conflicts, KEPT].join('\n') };
+		// 처음 정한 뒤로 시간이 흘렀다(인코딩과, 이미 있는 큰 매체의 해시 재기는 오래 걸릴 수 있다). 그 사이에 그 폴더가 라이브의
+		// 브랜치로 바뀌었거나 다른 리포를 가리키게 되었으면 아무것도 쓰지 않는다. 첫 쓰기 바로 앞에서 쓸 자리를 다시 정해 처음과 견준다
+		const now = await resolveTarget(o, ports.readCheckout);
+		if (typeof now === 'string' || !sameTarget(target, now)) return { ok: false, message: movedRefusal(o.contentDir, now) };
 		// 폴더를 만들고 메타 파일과 관계 파일을 옆 이름으로 써 두는 일을 모두 마친 뒤에야 보이는 이름을 건다.
 		// 관계 파일은 맨 뒤에 건다. 걸린 관계 파일이 가리키는 파생본은 이 기기에 바이트와 메타 파일이 있다
 		const ready: { plan: Plan; metaTemp: string | null }[] = [];
