@@ -148,12 +148,12 @@ async function buildAndPrint(
 		if (!opened.ok) {
 			return fail([
 				...opened.errors.map((e) => `[${e.rule}]${e.path === '' ? '' : ` ${e.path}`} ${e.message}`),
-				`pdf: 덱 ${read.deck} 을 열지 못했다`
+				`pdf: ${read.deck} 덱을 열지 못했다`
 			]);
 		}
 		const themeErrors = built.themeErrors.filter((e) => e.theme === opened.deck.theme);
 		if (themeErrors.length > 0) {
-			return fail([...themeErrors.map((e) => `[${e.rule}] 테마 ${e.theme}: ${e.message}`), `pdf: 덱의 테마 ${opened.deck.theme} 가 검사에 걸렸다`]);
+			return fail([...themeErrors.map((e) => `[${e.rule}] 테마 ${e.theme}: ${e.message}`), `pdf: 덱이 쓰는 테마(${opened.deck.theme})가 검사에 걸렸다`]);
 		}
 		const canvas = deckCanvas(opened.deck);
 		if (canvas === null) throw new Error('연 덱에 논리 캔버스(canvas)가 없다');
