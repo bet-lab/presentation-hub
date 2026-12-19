@@ -277,21 +277,40 @@ html[data-presenter] body {
 }
 
 /*
- * 배치. 왼쪽에 지금 화면을 크게 두고, 오른쪽 위에 다음 화면, 그 아래에 노트를 둔다. 머리 띠와 자리 띠는 폭 전체다.
- * 다음 화면은 오른쪽 칸의 폭을 다 쓰고, 노트가 남은 높이를 받는다
+ * 배치. 지금 화면과 다음 화면을 나란히 두고, 그 아래 왼쪽에 노트, 오른쪽에 경과 시간을 크게 둔다. 덱 제목과 전체 위치는 맨 위
+ * 한 줄이다. 두 화면 틀은 저마다의 칸 안에서 비율을 지키며 가장 크게 선다
  */
 .ph-presenter {
-	grid-template-columns: minmax(0, 2fr) minmax(0, 1fr);
-	grid-template-rows: auto auto minmax(0, 1fr) auto;
+	grid-template-columns: minmax(0, 3fr) minmax(0, 2fr);
+	grid-template-rows: auto minmax(0, 1.5fr) minmax(0, 1fr) auto;
 	grid-template-areas:
-		'bar bar'
+		'title place'
 		'now next'
-		'now notes'
+		'notes timer'
 		'nav nav';
 }
-.ph-presenter-next .ph-presenter-fit {
-	container-type: normal;
+.ph-presenter-bar {
+	display: contents;
 }
-.ph-presenter-next .ph-presenter-frame {
-	width: 100%;
+.ph-presenter-title {
+	grid-area: title;
+}
+.ph-presenter-place {
+	grid-area: place;
+	justify-self: end;
+}
+.ph-presenter-notes,
+.ph-presenter-timer {
+	padding-top: 1rem;
+	border-top: 1px solid var(--border);
+}
+.ph-presenter-timer {
+	grid-area: timer;
+	flex-direction: column;
+	align-items: flex-end;
+	justify-content: flex-start;
+	gap: 1rem;
+}
+.ph-presenter-clock {
+	font-size: 4.5rem;
 }
