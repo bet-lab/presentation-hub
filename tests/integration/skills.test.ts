@@ -15,6 +15,7 @@ import { HUB_THEME_CONTRACT } from '../helpers/theme.ts';
 
 const CHECK_JS = join(HUB, 'build', 'content-check.js');
 const MEDIA_ADD_JS = join(HUB, 'build', 'media-add.js');
+const PDF_JS = join(HUB, 'build', 'pdf.js');
 
 /** SKILL.md 가 있는 skills/<스킬>/ 의 이름. 이름 차례다 */
 const hubSkills = async (): Promise<string[]> => {
@@ -191,7 +192,8 @@ describe('content:link', () => {
 			await expectLink(join(root, '.hub/svelte'), join(HUB, 'node_modules/svelte'));
 			await expectLink(join(root, '.hub/check'), CHECK_JS);
 			await expectLink(join(root, '.hub/media-add'), MEDIA_ADD_JS);
-			expect((await readdir(join(root, '.hub'))).sort()).toEqual(['check', 'media-add', 'scene-kit', 'svelte']);
+			await expectLink(join(root, '.hub/pdf'), PDF_JS);
+			expect((await readdir(join(root, '.hub'))).sort()).toEqual(['check', 'media-add', 'pdf', 'scene-kit', 'svelte']);
 		} finally {
 			await tmp.cleanup();
 		}
@@ -293,8 +295,8 @@ describe('content:link', () => {
 });
 
 describe('.hub/ 의 명령', () => {
-	it('build/content-check.js 와 build/media-add.js 가 #!/usr/bin/env node 로 시작하고 실행 권한이 있다', async () => {
-		for (const file of [CHECK_JS, MEDIA_ADD_JS]) {
+	it('build/content-check.js, build/media-add.js, build/pdf.js 가 #!/usr/bin/env node 로 시작하고 실행 권한이 있다', async () => {
+		for (const file of [CHECK_JS, MEDIA_ADD_JS, PDF_JS]) {
 			const [first] = (await readFile(file, 'utf8')).split('\n');
 			expect(first, file).toBe('#!/usr/bin/env node');
 			expect((await stat(file)).mode & 0o777, file).toBe(0o755);
