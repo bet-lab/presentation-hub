@@ -9,16 +9,17 @@ import { contentRepo } from '../helpers/content-repo.ts';
 import { deckJson, putDeck } from '../helpers/decks.ts';
 import { linkContent, run, type Run } from '../helpers/hub-commands.ts';
 import { clip, deviceMedia, objectAt, onlyRelation, rewrapped, sha256 } from '../helpers/media-add.ts';
-import { drawPdf, farPixelShare, pageText, readPdf, type PdfPage } from '../helpers/pdf.ts';
+import { drawPdf, pageText, pixelDifference, readPdf, type PdfPage, type PixelDifference } from '../helpers/pdf.ts';
 
 // PDF 명령(build/pdf.js)이 만든 PDF 를 읽어 본다. chrome 프로젝트는 Chromium PDF(글이 든 PDF)를, webkit 프로젝트는 WebKit 그림
 // PDF(쪽마다 화면 캡처 한 장)를 만든다. 쪽 그림은 그 브라우저의 pdf.js 로 캔버스 크기(1280×720)에 그려, 같은 브라우저가 공용 허브의
 // 발표 주소에서 찍은 같은 자리의 화면과 견준다. 저장해 둔 기준 이미지와는 그 이미지를 만든 플랫폼에서만 견준다(chrome 은 Linux,
 // webkit 은 macOS). 다른 플랫폼에서는 글꼴과 래스터가 달라 그 단언만 건너뛴다.
-// 견주는 값은 채널 하나라도 정한 차이보다 더 다른 픽셀의 몫이다. pdf.js 가 그린 글자의 가장자리는 브라우저가 그린 것과 조금씩
-// 다르므로 픽셀 하나까지 같기를 바라지 않는다. 2026-12-19 macOS 에서 잰 값: Chromium PDF 대 발표 화면은 차이 32 를 넘는 픽셀이
-// 0.04% 이하, 64 를 넘는 픽셀이 0.011% 이하다. WebKit 그림 PDF 대 발표 화면은 한 픽셀도 다르지 않고, webkit 기준 이미지와는 64 를
-// 넘는 픽셀이 없다(영상이 든 두 자리에서 32 를 넘는 픽셀이 0.2% 남짓이다).
+// 견주는 값은 둘이다. 밝기 차이가 한도를 넘는 픽셀의 몫과, 채널 하나라도 큰 한도(96)를 넘는 픽셀의 몫이다. pdf.js 가 그린 글자의
+// 가장자리는 브라우저가 그린 것과 조금씩 다르므로 픽셀 하나까지 같기를 바라지 않는다. Linux 의 Chrome 은 발표 화면의 글자를 서브픽셀
+// 안티앨리어싱으로 그려 가장자리에 색을 넣고 PDF 의 글자는 회색조라, 채널마다 견주면 글자의 가장자리가 모두 걸린다. 그래서 모양은
+// 밝기로 보고, 밝기가 같은 다른 색은 채널의 큰 한도로 본다. 잰 값(2026-12-19)은 verification.md 의 「PDF」 줄에 있다. 쪽마다의 값은
+// 늘 pdf-difference.json 으로 붙인다.
 
 declare global {
 	interface Window {
@@ -31,12 +32,13 @@ const ENGINE: Record<string, string> = { chrome: 'chromium', webkit: 'webkit' };
 const BASELINE_PLATFORM: Record<string, string> = { chrome: 'linux', webkit: 'darwin' };
 /** 쪽 그림을 그리는 배율. CSS px 은 0.75pt 이므로 960×540pt 쪽이 1280×720 이 된다 */
 const PX_PER_PT = 4 / 3;
-/** 발표 화면과 견줄 때: 채널 차이가 이보다 큰 픽셀이 LIVE_SHARE 를 넘지 않는다 */
-const LIVE_LIMIT = 32;
-const LIVE_SHARE = 0.001;
-/** 기준 이미지와 견줄 때: 채널 차이가 이보다 큰 픽셀이 BASELINE_SHARE 를 넘지 않는다 */
-const BASELINE_LIMIT = 64;
-const BASELINE_SHARE = 0.001;
+/** 발표 화면과 견줄 때의 밝기 한도. 기준 이미지와는 엔진의 판이 다를 수 있어 넓게 둔다 */
+const LIVE_LUMA = 32;
+const BASELINE_LUMA = 64;
+/** 밝기가 같은 다른 색을 잡는 채널 한도 */
+const COLOR_LIMIT = 96;
+/** 두 값 모두 한도를 넘는 픽셀이 이 몫을 넘지 않는다 */
+const SHARE = 0.001;
 /** 빠진 매체를 가리키는 덱이 쓰는 참조. 꼴은 맞지만 어디에도 없는 바이트다 */
 const MISSING = '0'.repeat(64);
 
@@ -194,21 +196,30 @@ for (const [deck, want] of Object.entries(DECKS)) {
 			else expect(one.text, `${at + 1}쪽`).toEqual([]);
 		}
 
+		// 쪽마다 견준 값을 모은 뒤 끝에서 본다. 한 쪽이 걸려도 모든 쪽의 값과 걸린 쪽의 그림이 남는다
 		const drawn = await drawPdf(page, bytes, PX_PER_PT);
+		const measured: { page: number; live: PixelDifference; baseline: PixelDifference | null }[] = [];
+		const over: string[] = [];
+		const withBaseline = BASELINE_PLATFORM[info.project.name] === process.platform;
 		for (const [at, png] of drawn.entries()) {
 			const live = await presentShot(page, deck, at);
 			expect(live.stops, '발표 주소의 정지 자리 수').toBe(drawn.length);
-			const share = farPixelShare(png, live.png, LIVE_LIMIT);
-			if (share > LIVE_SHARE) {
-				await info.attach(`${deck}-${at + 1}-pdf.png`, { body: png, contentType: 'image/png' });
-				await info.attach(`${deck}-${at + 1}-present.png`, { body: live.png, contentType: 'image/png' });
-			}
-			expect(share, `${at + 1}쪽과 발표 화면에서 채널 차이가 ${LIVE_LIMIT} 를 넘는 픽셀의 몫`).toBeLessThanOrEqual(LIVE_SHARE);
-			if (BASELINE_PLATFORM[info.project.name] === process.platform) {
-				const base = farPixelShare(png, await baselineOf(deck, at, info), BASELINE_LIMIT);
-				expect(base, `${at + 1}쪽과 기준 이미지에서 채널 차이가 ${BASELINE_LIMIT} 를 넘는 픽셀의 몫`).toBeLessThanOrEqual(BASELINE_SHARE);
-			}
+			const toLive = pixelDifference(png, live.png, LIVE_LUMA, COLOR_LIMIT);
+			const toBaseline = withBaseline ? pixelDifference(png, await baselineOf(deck, at, info), BASELINE_LUMA, COLOR_LIMIT) : null;
+			measured.push({ page: at + 1, live: toLive, baseline: toBaseline });
+			const misses = [
+				...(toLive.luma > SHARE ? [`발표 화면과 밝기 차이가 ${LIVE_LUMA} 를 넘는 픽셀 ${toLive.luma}`] : []),
+				...(toLive.color > SHARE ? [`발표 화면과 채널 차이가 ${COLOR_LIMIT} 를 넘는 픽셀 ${toLive.color}`] : []),
+				...(toBaseline !== null && toBaseline.luma > SHARE ? [`기준 이미지와 밝기 차이가 ${BASELINE_LUMA} 를 넘는 픽셀 ${toBaseline.luma}`] : []),
+				...(toBaseline !== null && toBaseline.color > SHARE ? [`기준 이미지와 채널 차이가 ${COLOR_LIMIT} 를 넘는 픽셀 ${toBaseline.color}`] : [])
+			];
+			if (misses.length === 0) continue;
+			over.push(`${at + 1}쪽: ${misses.join(', ')}`);
+			await info.attach(`${deck}-${at + 1}-pdf.png`, { body: png, contentType: 'image/png' });
+			await info.attach(`${deck}-${at + 1}-present.png`, { body: live.png, contentType: 'image/png' });
 		}
+		await info.attach('pdf-difference.json', { body: JSON.stringify(measured, null, '\t'), contentType: 'application/json' });
+		expect(over, `쪽 그림이 한도(몫 ${SHARE})를 넘은 쪽`).toEqual([]);
 	});
 }
 

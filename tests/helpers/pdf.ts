@@ -102,24 +102,34 @@ export async function drawPdf(page: Page, bytes: Uint8Array, scale: number): Pro
 	}
 }
 
+/** 두 그림이 얼마나 다른지. luma 는 밝기 차이가 lumaLimit 를 넘는 픽셀의 몫, color 는 채널(RGB) 하나라도 colorLimit 를 넘는 픽셀의 몫(0–1) */
+export type PixelDifference = { luma: number; color: number };
+
+/** 픽셀 하나의 밝기(Rec. 601) */
+const lumaAt = (data: Buffer, at: number): number => 0.299 * (data[at] ?? 0) + 0.587 * (data[at + 1] ?? 0) + 0.114 * (data[at + 2] ?? 0);
+
 /**
- * 크기가 같은 두 그림에서 채널(RGB) 하나라도 limit 보다 더 다른 픽셀의 몫(0–1). 글자의 가장자리처럼 그리는 길마다 조금씩 다른
- * 픽셀은 limit 안에 들고, 빠지거나 옮겨 간 그림은 넘는다. 크기가 다르면 던진다
+ * 크기가 같은 두 그림의 차이. 글자의 가장자리처럼 그리는 길마다 조금씩 다른 픽셀은 한도 안에 들고, 빠지거나 옮겨 간 그림은 넘는다.
+ * 밝기로 견주는 것은 글자의 서브픽셀 안티앨리어싱(가장자리에 색을 넣는다) 때문이다. 같은 글자를 회색조로 그린 그림과는 채널마다
+ * 크게 다르지만 밝기는 가깝다. 밝기가 같은 다른 색(빨강과 초록)은 채널의 큰 한도로 잡는다. 크기가 다르면 던진다
  */
-export function farPixelShare(a: Buffer, b: Buffer, limit: number): number {
+export function pixelDifference(a: Buffer, b: Buffer, lumaLimit: number, colorLimit: number): PixelDifference {
 	const one = PNG.sync.read(a);
 	const two = PNG.sync.read(b);
 	if (one.width !== two.width || one.height !== two.height) {
 		throw new Error(`그림의 크기가 다르다: ${one.width}×${one.height}, ${two.width}×${two.height}`);
 	}
-	let far = 0;
+	let farLuma = 0;
+	let farColor = 0;
 	for (let at = 0; at < one.data.length; at += 4) {
+		if (Math.abs(lumaAt(one.data, at) - lumaAt(two.data, at)) > lumaLimit) farLuma += 1;
 		for (let c = 0; c < 3; c++) {
-			if (Math.abs((one.data[at + c] ?? 0) - (two.data[at + c] ?? 0)) > limit) {
-				far += 1;
+			if (Math.abs((one.data[at + c] ?? 0) - (two.data[at + c] ?? 0)) > colorLimit) {
+				farColor += 1;
 				break;
 			}
 		}
 	}
-	return far / (one.width * one.height);
+	const pixels = one.width * one.height;
+	return { luma: farLuma / pixels, color: farColor / pixels };
 }
