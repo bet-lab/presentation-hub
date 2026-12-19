@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { Command, GoTo, Next, ResetClock } from './command.model.ts';
-import { Accepted, Duplicate, Gate, StaleRestart } from './gate.model.ts';
+import { Accepted, Duplicate, GATE_WINDOWS, Gate, StaleRestart } from './gate.model.ts';
 import { decide } from './gate.decide.ts';
 import { CommandSeq, InvalidId, InvalidNumber, RestartId, StopIndex, WindowId } from './session.values.ts';
 
@@ -53,7 +53,7 @@ describe('명령 관문', () => {
 		const gate = first.gate;
 		expect(decide(gate, command('w', 1, 'old'), current)).toBeInstanceOf(StaleRestart);
 		// 관문은 그대로이고, 같은 (win, seq) 의 지금 restart 명령은 새 명령으로 받는다
-		expect(gate.seen).toHaveLength(1);
+		expect(gate.windows).toHaveLength(1);
 		expect(decide(gate, command('w', 1, 'r1'), current)).toBeInstanceOf(Accepted);
 	});
 
@@ -71,6 +71,57 @@ describe('명령 관문', () => {
 		if (!(first instanceof Accepted)) throw new Error('받아야 한다');
 		expect(first.gate).not.toBe(gate);
 		expect(decide(gate, command('w', 1, 'r1'), current)).toBeInstanceOf(Accepted);
+	});
+
+	it('같은 창에서 마지막으로 받은 번호보다 작은 명령은 이미 받은 것이라 Duplicate 다', () => {
+		const current = restart('r1');
+		const first = decide(Gate.empty(), command('w', 1, 'r1'), current);
+		if (!(first instanceof Accepted)) throw new Error('받아야 한다');
+		const second = decide(first.gate, command('w', 2, 'r1'), current);
+		if (!(second instanceof Accepted)) throw new Error('받아야 한다');
+		expect(decide(second.gate, command('w', 1, 'r1'), current)).toBeInstanceOf(Duplicate);
+		expect(decide(second.gate, command('w', 2, 'r1'), current)).toBeInstanceOf(Duplicate);
+		expect(decide(second.gate, command('w', 3, 'r1'), current)).toBeInstanceOf(Accepted);
+	});
+
+	it('기억은 창마다 하나라 명령을 아무리 받아도 창 수만큼만 남는다', () => {
+		const current = restart('r1');
+		let gate = Gate.empty();
+		for (let n = 1; n <= 500; n++) {
+			const next = decide(gate, command(n % 2 === 0 ? 'w' : 'v', n, 'r1'), current);
+			if (!(next instanceof Accepted)) throw new Error('받아야 한다');
+			gate = next.gate;
+		}
+		expect(gate.windows).toHaveLength(2);
+	});
+
+	it(`창이 ${GATE_WINDOWS} 개를 넘으면 가장 오래 명령이 없던 창부터 잊는다`, () => {
+		const current = restart('r1');
+		let gate = Gate.empty();
+		for (let n = 0; n <= GATE_WINDOWS; n++) {
+			const next = decide(gate, command(`w${n}`, 5, 'r1'), current);
+			if (!(next instanceof Accepted)) throw new Error('받아야 한다');
+			gate = next.gate;
+		}
+		expect(gate.windows).toHaveLength(GATE_WINDOWS);
+		// 맨 처음 창은 잊었고, 둘째 창은 기억한다
+		expect(decide(gate, command('w0', 5, 'r1'), current)).toBeInstanceOf(Accepted);
+		expect(decide(gate, command('w1', 5, 'r1'), current)).toBeInstanceOf(Duplicate);
+	});
+
+	it('명령을 받은 창은 맨 뒤로 가서 잊히는 차례가 늦어진다', () => {
+		const current = restart('r1');
+		let gate = Gate.empty();
+		const take = (w: string, n: number): void => {
+			const next = decide(gate, command(w, n, 'r1'), current);
+			if (!(next instanceof Accepted)) throw new Error('받아야 한다');
+			gate = next.gate;
+		};
+		for (let n = 0; n < GATE_WINDOWS; n++) take(`w${n}`, 1);
+		take('w0', 2); // 가장 오래된 창이 다시 보낸다
+		take('new', 1); // 창이 하나 넘친다
+		expect(decide(gate, command('w0', 2, 'r1'), current)).toBeInstanceOf(Duplicate);
+		expect(decide(gate, command('w1', 1, 'r1'), current)).toBeInstanceOf(Accepted);
 	});
 
 	it('GoTo·ResetClock 도 같은 관문을 지난다', () => {

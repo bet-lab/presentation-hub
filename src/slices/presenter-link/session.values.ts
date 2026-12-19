@@ -93,6 +93,10 @@ export class CommandSeq {
 	equals(other: CommandSeq): boolean {
 		return this.value === other.value;
 	}
+
+	isAfter(other: CommandSeq): boolean {
+		return this.value > other.value;
+	}
 }
 
 /** 멈춤점의 자리와 전체 개수 */
