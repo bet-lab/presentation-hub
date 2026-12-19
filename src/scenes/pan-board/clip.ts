@@ -19,6 +19,8 @@ const REST_FRAMES = 3;
 const SHOWN_FRAMES = 4;
 // 이만큼(초) 안이면 이미 그 자리에 있다
 const SAME_TIME = 0.001;
+// 화면에 나온 프레임의 영상 시각이 탐색한 자리에서 이만큼(초) 안이면 그 자리의 프레임이다. 24fps 의 한 프레임(0.042초)보다 조금 넓다
+const SHOWN_NEAR = 0.05;
 
 export type Clip = {
 	/** 장면 시각 time 을 따라간다. canFlow 가 거짓이면(숨겨 올린 구간) 재생하지 않는다 */
@@ -64,7 +66,8 @@ export function followClip(video: HTMLVideoElement, src: string): Clip {
 
 	const usable = (): boolean => !stopped && video.error === null;
 
-	// 영상을 세우고 t 로 정확히 탐색한다. 탐색이 끝나고 그 프레임이 화면에 나오면 끝난다
+	// 영상을 세우고 t 로 정확히 탐색한다. 탐색이 끝나고 그 자리의 프레임이 화면에 나오면 끝난다. 프레임 콜백이 그 자리의 프레임을
+	// 알리지 않으면(콜백이 없는 브라우저, 프레임 사이가 넓은 영상) 탐색이 끝난 뒤 몇 프레임을 기다려 끝낸다
 	const rest = (t: number): Promise<void> =>
 		new Promise<void>((resolve) => {
 			video.pause();
@@ -92,17 +95,24 @@ export function followClip(video: HTMLVideoElement, src: string): Clip {
 				if (shown) return finish();
 				void frames(SHOWN_FRAMES).then(finish);
 			};
-			if (typeof video.requestVideoFrameCallback === 'function') {
-				handle = video.requestVideoFrameCallback(() => {
+			// 재생하다 세운 영상은 탐색 앞의 프레임을 아직 화면에 낼 수 있다. 그 프레임의 콜백은 버리고 다음 프레임을 다시 기다린다
+			const watchFrame = (): void => {
+				handle = video.requestVideoFrameCallback((_now, meta) => {
 					handle = null;
+					if (over) return;
+					const d = length();
+					const gap = d === null ? Math.abs(meta.mediaTime - t) : apart(meta.mediaTime, t, d);
+					if (gap > SHOWN_NEAR) return watchFrame();
 					shown = true;
 					if (seeked) finish();
 				});
-			}
+			};
 			waiting.add(finish);
 			video.addEventListener('seeked', onSeeked);
 			video.addEventListener('error', finish);
 			video.currentTime = t;
+			// 콜백은 탐색을 건 뒤에 건다
+			if (typeof video.requestVideoFrameCallback === 'function') watchFrame();
 		});
 
 	const settle = async (time: number, me: number): Promise<void> => {
