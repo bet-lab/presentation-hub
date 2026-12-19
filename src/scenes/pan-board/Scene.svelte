@@ -1,8 +1,9 @@
 <script lang="ts">
-	import { mediaUrl, useHold, type SceneInput } from '@presentation-hub/scene-kit';
+	import { tick } from 'svelte';
+	import { mediaReady, mediaUrl, useHold, type SceneInput } from '@presentation-hub/scene-kit';
 	import { followClip, type Clip } from './clip.ts';
 
-	let { props, progress, time, phase, canvas }: SceneInput = $props();
+	let { props, progress, time, phase, mode, canvas }: SceneInput = $props();
 	const hold = useHold();
 
 	const title = $derived(typeof props.title === 'string' ? props.title : '');
@@ -20,12 +21,40 @@
 	/** 칸 i 가 보드의 첫 자리에 얼마나 가까운가(0~1) */
 	const nearness = (i: number): number => Math.max(0, 1 - Math.abs(pan - i));
 
-	let video: HTMLVideoElement | undefined = $state();
+	// 영상 요소. 자리 표시로 바뀌어 영상이 내려가면 다시 null 이 된다
+	let video: HTMLVideoElement | null = $state(null);
 	let clip: Clip | undefined = $state.raw();
+	// 읽지 못한 영상의 열쇠(방식과 주소). 지금 열쇠와 같은 동안에는 영상 자리에 자리 표시를 둔다
+	let unread = $state('');
+	const key = $derived(`${mode}\n${src}`);
 
-	// 영상 요소와 주소가 정해지면 영상을 붙이고, 바뀌거나 장면이 내려가면 놓는다
+	// 방식이나 주소가 바뀌면 앞의 실패를 잊고 새로 읽는다
 	$effect(() => {
-		if (video === undefined || src === '') return;
+		if (unread !== '' && unread !== key) unread = '';
+	});
+
+	/**
+	 * 영상의 일(loading)을 준비에 건다. 읽지 못하면 캡처에서는 준비가 실패로 끝나고, 발표와 편집에서는 영상을 자리 표시로
+	 * 바꾼 뒤에 준비된다. 돌려주는 함수를 부른 뒤(효과가 다시 돌거나 내려간 뒤)에 온 실패는 자리 표시로 바꾸지 않는다
+	 */
+	const holdMedia = (loading: Promise<void>): (() => void) => {
+		const from = key;
+		let live = true;
+		hold(
+			mediaReady(loading, mode).then(async (read) => {
+				if (read || !live) return;
+				unread = from;
+				await tick();
+			})
+		);
+		return () => {
+			live = false;
+		};
+	};
+
+	// 영상 요소와 주소가 정해지면 영상을 붙이고, 바뀌거나 영상이 내려가거나 장면이 내려가면 놓는다
+	$effect(() => {
+		if (video === null || src === '') return;
 		const current = followClip(video, src);
 		clip = current;
 		return () => {
@@ -34,9 +63,17 @@
 		};
 	});
 
-	// 입력마다 영상을 장면 시각에 맞추고, 그 입력의 일이 끝날 때까지 준비를 미룬다
+	// 붙인 영상의 첫 프레임을 읽을 때까지 준비를 미룬다
 	$effect(() => {
-		if (clip !== undefined) hold(clip.follow(time, phase !== 'idle'));
+		if (clip === undefined) return;
+		return holdMedia(clip.read);
+	});
+
+	// 입력마다 영상을 장면 시각에 맞추고, 그 입력의 일이 끝날 때까지 준비를 미룬다. 첫 프레임 뒤에 탐색이나 디코딩이 실패한
+	// 것도 읽지 못한 것으로 센다
+	$effect(() => {
+		if (clip === undefined) return;
+		return holdMedia(clip.follow(time, phase !== 'idle'));
 	});
 </script>
 
@@ -69,7 +106,11 @@
 			{/each}
 			{#if src !== ''}
 				<li class="station clip" style:--scene-index={steps.length}>
-					<video bind:this={video} width="640" height="360" muted loop playsinline preload="auto"></video>
+					{#if unread === key}
+						<div class="unread" data-media-unread></div>
+					{:else}
+						<video bind:this={video} width="640" height="360" muted loop playsinline preload="auto"></video>
+					{/if}
 					<p class="caption">{caption}</p>
 				</li>
 			{/if}
@@ -185,13 +226,20 @@
 		padding: var(--spacing-6);
 	}
 
-	video {
+	/* 읽지 못한 영상의 자리(.unread)는 영상이 놓일 크기 그대로 비워 둔다 */
+	video,
+	.unread {
 		display: block;
 		flex: none;
 		width: 640px;
 		height: 360px;
 		border-radius: var(--radius-sm);
 		background: var(--color-slide-bg);
+	}
+
+	.unread {
+		box-sizing: border-box;
+		border: 1px solid var(--color-border);
 	}
 
 	.caption {

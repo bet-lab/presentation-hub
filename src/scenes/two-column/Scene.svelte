@@ -1,7 +1,8 @@
 <script lang="ts">
-	import { mediaUrl, useHold, type SceneInput } from '@presentation-hub/scene-kit';
+	import { tick } from 'svelte';
+	import { mediaReady, mediaUrl, useHold, type SceneInput } from '@presentation-hub/scene-kit';
 
-	let { props, canvas }: SceneInput = $props();
+	let { props, mode, canvas }: SceneInput = $props();
 	const hold = useHold();
 
 	const title = $derived(typeof props.title === 'string' ? props.title : '');
@@ -11,11 +12,40 @@
 	const image = $derived(typeof props.image === 'string' ? mediaUrl(props.image) : '');
 	const caption = $derived(typeof props.caption === 'string' ? props.caption : '');
 
-	let picture: HTMLImageElement | undefined = $state();
+	// 그림 요소. 자리 표시로 바뀌어 그림이 내려가면 다시 null 이 된다
+	let picture: HTMLImageElement | null = $state(null);
+	// 읽지 못한 그림의 열쇠(방식과 주소). 지금 열쇠와 같은 동안에는 그림 자리에 자리 표시를 둔다
+	let unread = $state('');
+	const key = $derived(`${mode}\n${image}`);
 
-	// 그림이 풀려 그릴 수 있을 때까지 준비를 미룬다. 그림을 읽지 못해도 장면은 그린 대로 둔다
+	// 방식이나 주소가 바뀌면 앞의 실패를 잊고 새로 읽는다
 	$effect(() => {
-		if (picture !== undefined && image !== '') hold(picture.decode().catch(() => {}));
+		if (unread !== '' && unread !== key) unread = '';
+	});
+
+	// 그림이 풀려 그릴 수 있을 때까지 준비를 미룬다. 읽지 못하면 캡처에서는 준비가 실패로 끝나고, 발표와 편집에서는 그림을
+	// 자리 표시로 바꾼 뒤에 준비된다. 그림이 내려간 뒤의 재실행은 준비를 미루지 않는다. 이 실행이 끝난 뒤(주소가 바뀌어 디코딩이
+	// 끊긴 것 등)에 온 실패는 읽지 못한 것으로 세지 않는다
+	$effect(() => {
+		if (picture === null || image === '') return;
+		const from = key;
+		let live = true;
+		const decoding = picture.decode().then(
+			() => undefined,
+			(cause: unknown) => {
+				if (live) throw cause;
+			}
+		);
+		hold(
+			mediaReady(decoding, mode).then(async (read) => {
+				if (read || !live) return;
+				unread = from;
+				await tick();
+			})
+		);
+		return () => {
+			live = false;
+		};
 	});
 </script>
 
@@ -37,7 +67,11 @@
 		<div class="column" data-column>
 			{#if image !== ''}
 				<figure>
-					<img bind:this={picture} src={image} alt="" width="964" height="484" />
+					{#if unread === key}
+						<div class="unread" data-media-unread></div>
+					{:else}
+						<img bind:this={picture} src={image} alt="" width="964" height="484" />
+					{/if}
 					<figcaption>{caption}</figcaption>
 				</figure>
 			{/if}
@@ -123,6 +157,15 @@
 		height: auto;
 		border: 1px solid var(--color-border);
 		border-radius: var(--radius-md);
+	}
+
+	/* 읽지 못한 그림의 자리. 그림이 놓일 크기와 테두리를 그대로 두고 안을 비운다 */
+	.unread {
+		box-sizing: border-box;
+		aspect-ratio: 964 / 484;
+		border: 1px solid var(--color-border);
+		border-radius: var(--radius-md);
+		background: var(--color-surface);
 	}
 
 	figcaption {

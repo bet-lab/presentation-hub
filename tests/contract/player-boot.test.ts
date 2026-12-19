@@ -130,7 +130,7 @@ describe('플레이어 문서의 부트 값 계약', () => {
 		// 플레이어는 이 값을 그대로 펴므로, 쪽 틀의 열쇠가 빠지면 쪽 번호와 출처 줄이 그려지지 않는다
 		expect(read.deck.source.deck).toMatchObject({
 			pageFrame: true,
-			segments: [{ id: 'cover', pageFrame: false }, { id: 'life', source: expect.stringContaining('Scientific American') }, {}, {}, {}]
+			segments: [{ id: 'cover', pageFrame: false }, { id: 'part' }, { id: 'life', source: expect.stringContaining('Scientific American') }, {}, {}, {}, {}, {}, {}]
 		});
 	});
 

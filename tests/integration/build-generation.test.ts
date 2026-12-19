@@ -83,11 +83,21 @@ beforeAll(async () => {
 });
 
 describe('buildGeneration', () => {
-	it('기본 예제 폴더를 빌드하면 manifest 에 허브의 기본 장면 넷과 sample-card 가 있다', async () => {
+	it('기본 예제 폴더를 빌드하면 manifest 에 허브의 기본 장면 여덟과 sample-card 가 있다', async () => {
 		const example = await copyExampleContent();
 		cleanups.push(example.cleanup);
 		const result = await mustBuild(example.root, await newCache());
-		expect(Object.keys(result.manifest.scenes).sort()).toEqual(['pan-board', 'placeholder', 'sample-card', 'title', 'two-column']);
+		expect(Object.keys(result.manifest.scenes).sort()).toEqual([
+			'big-number',
+			'chart',
+			'full-image',
+			'pan-board',
+			'placeholder',
+			'sample-card',
+			'section',
+			'title',
+			'two-column'
+		]);
 		expect(result.manifest.scenes.title?.preview).toEqual({ title: '발표 허브' });
 		// 패닝 보드는 이어 가기를 받고, 제목 앵커와 단계마다의 멈춤점을 선언한다
 		expect(result.manifest.scenes['pan-board']?.meta).toMatchObject({
@@ -104,7 +114,10 @@ describe('buildGeneration', () => {
 	it('manifest 의 장면마다 scene.ts 를 평가해 얻은 meta 가 있고, 평가에 쓴 묶음은 세대 폴더에 남지 않는다', async () => {
 		const scenes = sharedBuild.manifest.scenes;
 		expect(Object.keys(scenes).sort()).toEqual([
+			'big-number',
+			'chart',
 			'css-motion',
+			'full-image',
 			'lerp-card',
 			'media-card',
 			'pan-board',
@@ -113,6 +126,7 @@ describe('buildGeneration', () => {
 			'progress-part',
 			'raw-canvas',
 			'sample-card',
+			'section',
 			'title',
 			'two-column',
 			'webgl-probe'
@@ -378,9 +392,22 @@ describe('buildGeneration', () => {
 		};
 		const one = await viaBuilder(example.root);
 		const two = await viaBuilder(shared.root);
-		expect(Object.keys(one.manifest.scenes).sort()).toEqual(['pan-board', 'placeholder', 'sample-card', 'title', 'two-column']);
+		expect(Object.keys(one.manifest.scenes).sort()).toEqual([
+			'big-number',
+			'chart',
+			'full-image',
+			'pan-board',
+			'placeholder',
+			'sample-card',
+			'section',
+			'title',
+			'two-column'
+		]);
 		expect(Object.keys(two.manifest.scenes).sort()).toEqual([
+			'big-number',
+			'chart',
 			'css-motion',
+			'full-image',
 			'lerp-card',
 			'media-card',
 			'pan-board',
@@ -389,6 +416,7 @@ describe('buildGeneration', () => {
 			'progress-part',
 			'raw-canvas',
 			'sample-card',
+			'section',
 			'title',
 			'two-column',
 			'webgl-probe'

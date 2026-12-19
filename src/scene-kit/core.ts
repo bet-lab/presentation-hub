@@ -18,6 +18,7 @@ export type {
 export { text, media, number, color, select, list } from './fields.ts';
 export type { MediaResolver } from './media.ts';
 export { configureMedia, mediaUrl } from './media.ts';
+export { mediaReady } from './media-ready.ts';
 export { nextFrame } from './frame.ts';
 export type { EaseName } from './easing.ts';
 export { EASE_NAMES, ease } from './easing.ts';

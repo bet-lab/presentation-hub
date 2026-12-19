@@ -174,6 +174,7 @@ describe('scene-kit 의 두 면', () => {
 				'ease',
 				'list',
 				'media',
+				'mediaReady',
 				'mediaUrl',
 				'nextFrame',
 				'number',
