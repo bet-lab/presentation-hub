@@ -31,6 +31,7 @@ import {
 	sceneInputJson,
 	type PlayerReplyJson
 } from './message.wire.ts';
+import { derivedMediaResolver } from './media.client.ts';
 import { createStageFrame, mountSceneModule, type MountedSceneModule, type StageFrame } from './mount.client.ts';
 import type { Job } from './move-drawing.client.ts';
 import {
@@ -418,7 +419,8 @@ function linkLoaded(link: HTMLLinkElement): Promise<void> {
 /**
  * 플레이어 문서의 진입점이 부른다. 장면 청크는 이 한 곳의 import() 로 불러온다. 부트 값을 읽고(틀리면 던진다), 창과 문서로
  * 효과 묶음(시계, 타이머, 프레임, 가시성, 글꼴 준비)을 만들어 넘긴다. 테마 글꼴은 문서의 글꼴 목록으로 기다린다(효력을 막아 읽어 둔 스타일의 글꼴은 theme.client.ts 가 문서 밖에서 받는다).
- * ports 는 배선이 넘긴 timeline·playback 의 함수와 매체 해석기(media)다. 캡처 창구(window.__deck)는 모드와 상관없이 창에 둔다.
+ * ports 는 배선이 넘긴 timeline·playback 의 함수와 매체 해석기(media)다. 부트 값이 파생본 표를 실었으면 영상 원본의 참조를 그 재생용
+ * 파생본의 참조로 바꿔 media 에 넘긴다(장면은 언제나 원본을 가리킨다). 캡처 창구(window.__deck)는 모드와 상관없이 창에 둔다.
  * 돌려준 linkSource 를 배선이 presenter-link 에 넘기고, 그것이 읽은 해시의 자리와 해시에 적는 함수로 start 를 부른다. 발표·캡처
  * 문서는 start 에서 부트 값의 덱을 열고, embed 문서는 부모 창의 메시지를 기다린다.
  */
@@ -431,7 +433,8 @@ export function startPlayer(
 	const player = createPlayer({
 		root,
 		win,
-		resolver: ports.media,
+		// 서버가 부트 값에 실은 파생본 표를 먼저 본다. 영상 원본에는 재생용 파생본의 주소를 준다
+		resolver: derivedMediaResolver(boot.derived, ports.media),
 		expandDeck: ports.expandDeck,
 		moveProgress: ports.moveProgress,
 		ease: ports.ease,

@@ -1,10 +1,40 @@
 import type { GenerationName, IssuePath, IssueRule } from './boot.values.ts';
+import type { MediaHash } from './canvas.values.ts';
 import type { SceneLibrary, ThemeLibrary } from './deck.model.ts';
 import type { DeckSource, Detail, FieldName, FontTimeout } from './deck.values.ts';
 
 // 플레이어 문서의 부트 값. 서버가 HTML 에 넣는 <script type="application/json" id="ph-boot"> 다.
 // 허브 화면의 iframe(embed)은 부트 값을 받지 않거나 글꼴 한도만 받고, 덱은 부모 창의 메시지로 받는다.
 // 발표 주소(present)와 캡처 화면(capture)은 서버가 연 덱이나 열지 못한 까닭을 부트 값으로 받는다.
+
+/** 원본 하나에 서버가 고른 파생본. play 는 영상의 재생용, poster 는 포스터 그림이다(없으면 null) */
+export class DerivedOriginal {
+	declare private readonly nominal: void;
+	constructor(
+		readonly original: MediaHash,
+		readonly play: MediaHash | null,
+		readonly poster: MediaHash | null
+	) {}
+}
+
+/**
+ * 덱이 가리키는 원본마다 서버가 고른 파생본의 표. 덱과 장면은 언제나 원본을 가리키고, 플레이어가 주소를 줄 때 이 표를 본다.
+ * 표에 없는 원본(그림, 파생본이 없는 영상)은 원본 그대로 쓴다
+ */
+export class DerivedMedia {
+	declare private readonly nominal: void;
+	constructor(private readonly rows: readonly DerivedOriginal[]) {}
+
+	/** 파생본이 하나도 없는 표. 부트 값으로 덱을 받지 않은 문서(embed, 덱을 열지 못한 문서)가 쓴다 */
+	static none(): DerivedMedia {
+		return new DerivedMedia([]);
+	}
+
+	/** 장면이 그 원본의 주소를 달라고 할 때 줄 매체. 재생용 파생본이 있으면 그것이고, 없으면 원본이다 */
+	playable(original: MediaHash): MediaHash {
+		return this.rows.find((row) => row.original.equals(original))?.play ?? original;
+	}
+}
 
 /**
  * 서버가 문서에 실은 덱. 덱과 장면 메타 목록은 deck 메시지처럼 뜯어보지 않고 덱을 펴는 함수에 넘긴다.
@@ -16,7 +46,8 @@ export class BootDeck {
 		readonly source: DeckSource,
 		readonly generation: GenerationName,
 		readonly scenes: SceneLibrary,
-		readonly themes: ThemeLibrary
+		readonly themes: ThemeLibrary,
+		readonly derived: DerivedMedia
 	) {}
 }
 
@@ -69,6 +100,12 @@ export class Boot {
 		/** 테마 글꼴을 기다리는 한도. 모든 모드가 받는다 */
 		readonly fontTimeout: FontTimeout
 	) {}
+
+	/** 이 문서의 덱에 서버가 고른 파생본의 표. 부트 값으로 덱을 받지 않았으면 빈 표다 */
+	get derived(): DerivedMedia {
+		const deck = this.mode instanceof EmbedMode ? null : this.mode.deck;
+		return deck instanceof BootDeck ? deck.derived : DerivedMedia.none();
+	}
 }
 
 /** 읽지 못한 부트 값. 틀린 칸을 모두 담는다 */

@@ -14,6 +14,7 @@ export type {
 	BuildNoticeJson,
 	BuildRequestJson,
 	BuiltGenerationJson,
+	DerivedMediaJson,
 	EmbedPageJson,
 	FieldJson,
 	GenerationsJson,

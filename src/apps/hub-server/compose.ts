@@ -6,8 +6,8 @@ import { join } from 'node:path';
 import { error } from '@sveltejs/kit';
 import { createNotifier } from '../../platform/notify.server.ts';
 import { readHubSettings } from '../../platform/settings.server.ts';
-import { listDecks, openDeck, type DeckListJson } from '../../slices/deck-catalog/index.server.ts';
-import { openMediaShelf } from '../../slices/media/index.server.ts';
+import { listDecks, openDeck, openedDeckMedia, type DeckListJson } from '../../slices/deck-catalog/index.server.ts';
+import { openMediaShelf, type MediaShelf } from '../../slices/media/index.server.ts';
 import {
 	buildNotice,
 	cardDocument,
@@ -19,6 +19,7 @@ import {
 	presentDocument,
 	sceneMetasOf,
 	stageScreen,
+	type DerivedMediaJson,
 	type EmbedPageJson,
 	type GenerationsJson,
 	type GenerationSummaryJson,
@@ -33,15 +34,20 @@ import {
 	type BrowserWorkspaceListJson
 } from '../../slices/workspaces/index.server.ts';
 
-type DeckPageInput = { contentRoot: string; generations: GenerationsJson; id: string };
+/** shelf 는 매체 창구다. 그 덱이 가리키는 원본의 파생본을 고르는 데 쓴다 */
+type DeckPageInput = { contentRoot: string; generations: GenerationsJson; id: string; shelf: MediaShelf };
 
-/** 덱을 그 세대의 장면 메타로 열고, 연 결과와 세대를 문서를 짓는 함수(stage-build 의 presentDocument·cardDocument)에 넘긴다 */
+/**
+ * 덱을 그 세대의 장면 메타로 열고, 그 덱이 가리키는 원본의 파생본 표를 매체 창구에서 받아(관계 파일은 그 내용 폴더에서 읽는다),
+ * 연 결과와 세대와 함께 문서를 짓는 함수(stage-build 의 presentDocument·cardDocument)에 넘긴다
+ */
 async function deckPage(
 	o: DeckPageInput,
-	document: (p: { generations: GenerationsJson; opened: OpenedDeckJson }) => Promise<Response>
+	document: (p: { generations: GenerationsJson; opened: OpenedDeckJson; derived: DerivedMediaJson }) => Promise<Response>
 ): Promise<Response> {
 	const opened = await openDeck({ contentRoot: o.contentRoot, id: o.id, scenes: sceneMetasOf(o.generations) });
-	return document({ generations: o.generations, opened });
+	const derived = await o.shelf.derived({ contentRoot: o.contentRoot, originals: openedDeckMedia(opened) });
+	return document({ generations: o.generations, opened, derived });
 }
 
 /**
@@ -141,7 +147,8 @@ export function compose(env: NodeJS.ProcessEnv): HubApp {
 	// 작업 공간의 세대는 라이브와 같은 캐시에 둔다. 세대 파일(/g/<세대>/…)은 라이브의 generations.file 이 id 로 찾는다
 	const pool = createGenerationPool({ settings, builderJs });
 	const gate = createWorkspaceGate({ contentRoot: settings.contentRoot, limit: settings.watchLimit }, { start: pool.start, stop: pool.stop });
-	// 매체를 찾는 곳은 처음 읽을 때 한 번 정한다(그때 내용 뿌리가 git 워크트리인지 읽는다)
+	// 매체를 찾는 곳은 처음 읽을 때 한 번 정한다(그때 내용 뿌리가 git 워크트리인지 읽는다). 작업 공간의 덱도 이 창구에서 파생본을
+	// 고른다: 관계 파일은 그 워크트리에서 읽고, 바이트는 /media/ 가 내주는 이 창구에 있는 것만 쓴다
 	const shelf = openMediaShelf({ contentRoot: settings.contentRoot, hubRoot: settings.hubRoot }, { readCheckout });
 	/** 작업 공간을 열고, 문이 돌려준 이름의 지금 세대와 함께 준다 */
 	const openWorkspace = async (name: string): Promise<{ name: string; path: string; generations: GenerationsJson }> => {
@@ -159,8 +166,8 @@ export function compose(env: NodeJS.ProcessEnv): HubApp {
 				at,
 				notFound: () => error(404, 'Not Found')
 			}),
-		present: async (id) => present({ contentRoot: settings.contentRoot, generations: await generations.current(), id }),
-		card: async (id) => card({ contentRoot: settings.contentRoot, generations: await generations.current(), id }),
+		present: async (id) => present({ contentRoot: settings.contentRoot, generations: await generations.current(), id, shelf }),
+		card: async (id) => card({ contentRoot: settings.contentRoot, generations: await generations.current(), id, shelf }),
 		deckScreen: () => ({ playerLimit: settings.cardPlayerLimit }),
 		decks: async () => listDecks({ contentRoot: settings.contentRoot, scenes: sceneMetasOf(await generations.current()) }),
 		events: () => notifier.subscribe(generations.current().then(greeting)),
@@ -183,11 +190,11 @@ export function compose(env: NodeJS.ProcessEnv): HubApp {
 		},
 		workspacePresent: async (name, id) => {
 			const opened = await openWorkspace(name);
-			return present({ contentRoot: opened.path, generations: opened.generations, id });
+			return present({ contentRoot: opened.path, generations: opened.generations, id, shelf });
 		},
 		workspaceCard: async (name, id) => {
 			const opened = await openWorkspace(name);
-			return card({ contentRoot: opened.path, generations: opened.generations, id });
+			return card({ contentRoot: opened.path, generations: opened.generations, id, shelf });
 		},
 		workspaceEvents: (name) => pool.events({ name }),
 		closeStreams: () => {

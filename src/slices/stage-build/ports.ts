@@ -53,11 +53,14 @@ export type CheckScenes = (o: SceneCheckInputJson) => Promise<SceneCheckJson>;
 
 /**
  * 내용 폴더의 덱이 가리키는 매체 가운데 빠진 것. missing 은 구간이 가리키는 매체마다 덱 id, 구간 id(적지 않았으면 null), 해시,
- * 이 기기에 바이트가 있는가(bytes), 그 내용 폴더에 메타 파일이 있는가(meta)다. unreadable 은 덱 파일을 읽지 못해 보지 못한 덱의
+ * 이 기기에 바이트가 있는가(bytes), 그 내용 폴더에 메타 파일이 있는가(meta)다. derived 는 구간이 가리키는 원본(sha256)의
+ * 파생본 가운데 빠진 것이다: 역할(role), 그 파생본의 해시(derived), 그 역할로 쓸 파생본의 바이트가 이 기기에 있는가(bytes),
+ * 그 파생본의 메타 파일이 내용 폴더에 있는가(meta). unreadable 은 덱 파일을 읽지 못해 보지 못한 덱의
  * id, decks 와 media 는 본 덱의 수와 가리킨 매체의 수다
  */
 export type MediaCheckJson = {
 	missing: { deck: string; segment: string | null; sha256: string; bytes: boolean; meta: boolean }[];
+	derived: { deck: string; segment: string | null; sha256: string; role: string; derived: string; bytes: boolean; meta: boolean }[];
 	unreadable: string[];
 	decks: number;
 	media: number;

@@ -33,6 +33,8 @@ jobs:
         with:
           node-version-file: .node-version
           cache: pnpm
+      # 영상을 들이는 브라우저 시험이 ffmpeg 로 파생본을 만든다(ci.yml 과 같다)
+      - run: command -v ffmpeg || (sudo apt-get update && sudo apt-get install -y --no-install-recommends ffmpeg)
       - run: pnpm install --frozen-lockfile
       - run: pnpm exec playwright install --with-deps chrome
       - run: pnpm build
@@ -64,6 +66,9 @@ jobs:
         with:
           node-version-file: .node-version
           cache: pnpm
+      - run: command -v ffmpeg || brew install ffmpeg
+        env:
+          HOMEBREW_NO_AUTO_UPDATE: '1'
       - run: pnpm install --frozen-lockfile
       - run: pnpm exec playwright install webkit
       - run: pnpm build

@@ -7,11 +7,13 @@ import { contentRepo, gitIn, type ContentRepo } from '../helpers/content-repo.ts
 import { deckJson, putDeck } from '../helpers/decks.ts';
 import { linkContent, run } from '../helpers/hub-commands.ts';
 import { startHub, type Hub } from '../helpers/hub.ts';
+import { onlyRelation } from '../helpers/media-add.ts';
 import { PROBE_IMAGE, PROBE_VIDEO } from '../helpers/media.ts';
 
 // 내용 리포의 워크트리에서 들인 그림과 영상을 가리키는 덱이 그 작업 공간의 주소와 발표 주소에서 그려지는지 본다.
 // 예제 내용을 git 리포로 만든 임시 내용 리포(라이브)와 그 옆의 워크트리 draft 로 허브 하나를 띄운다. 들이는 파일은 시험용 내용의
 // 그림(64×64 PNG)과 영상(H.264)이다. 예제 내용에는 없는 바이트라, 그려졌다면 기기의 매체 폴더에서 나간 것이다.
+// 덱은 영상의 원본을 가리키고, 영상 요소가 받는 주소는 들일 때 만든 재생용 파생본이다.
 // 도착 신호는 캡처 창구(window.__deck)의 ready() 다. 고정 시간을 기다리지 않는다.
 
 declare global {
@@ -73,13 +75,13 @@ const videoOf = (page: Page): Promise<{ ready: boolean; width: number; path: str
 		};
 	});
 
-/** 덱의 두 구간(그림, 영상)이 들인 매체로 그려졌는지 본다 */
-async function expectDrawn(page: Page, url: string): Promise<void> {
+/** 덱의 두 구간(그림, 영상)이 들인 매체로 그려졌는지 본다. 그림은 원본, 영상은 재생용 파생본(play)의 주소를 받는다 */
+async function expectDrawn(page: Page, url: string, play: string): Promise<void> {
 	await open(page, url);
 	expect(await page.evaluate(() => window.__deck.stops())).toBe(2);
 	expect(await imageOf(page), url).toEqual({ complete: true, width: 64, height: 64, path: `/media/${IMAGE_HEX}` });
 	await page.evaluate(() => window.__deck.seek(1).then(() => window.__deck.ready()));
-	await expect.poll(() => videoOf(page), { timeout: WAIT, message: url }).toMatchObject({ ready: true, path: `/media/${VIDEO_HEX}` });
+	await expect.poll(() => videoOf(page), { timeout: WAIT, message: url }).toMatchObject({ ready: true, path: `/media/${play}` });
 	expect((await videoOf(page))?.width).toBeGreaterThan(0);
 }
 
@@ -97,6 +99,14 @@ test('워크트리에서 들인 그림과 영상을 가리키는 덱이 작업 �
 	const refs = ran.output.split('\n').flatMap((line) => /^(media:[0-9a-f]{64})\t/.exec(line)?.[1] ?? []);
 	expect(refs).toEqual([PROBE_IMAGE, PROBE_VIDEO]);
 	const [image = '', clip = ''] = refs;
+	// 명령이 커밋에 담으라고 찍은 파일: 메타 파일과, 영상의 파생본마다 메타 파일과 관계 파일
+	const lines = ran.output.split('\n');
+	const listed = lines.slice(lines.findIndex((line) => line.startsWith('커밋에 담을 파일')) + 1).flatMap((line) => (line.trim() === '' ? [] : [line.trim()]));
+	expect(listed).toEqual(expect.arrayContaining([metaPath(IMAGE_HEX), metaPath(VIDEO_HEX)]));
+	// 영상의 재생용 파생본. 원본과 다른 매체다
+	const play = await onlyRelation(draft, VIDEO_HEX, 'play');
+	expect(play.sha).not.toBe(VIDEO_HEX);
+	expect(listed).toEqual(expect.arrayContaining([play.path, metaPath(play.sha)]));
 	const preview = async (scene: string): Promise<Record<string, unknown>> =>
 		JSON.parse(await readFile(join(HUB, 'src/scenes', scene, 'preview.json'), 'utf8'));
 	const segments = [
@@ -107,20 +117,20 @@ test('워크트리에서 들인 그림과 영상을 가리키는 덱이 작업 �
 
 	// 바이트는 워크트리에도 라이브의 내용 폴더에도 없다. 기기의 매체 폴더에만 있다
 	for (const root of [draft, repo.root]) {
-		for (const hex of [IMAGE_HEX, VIDEO_HEX]) {
+		for (const hex of [IMAGE_HEX, VIDEO_HEX, play.sha]) {
 			expect(await isFile(join(root, 'media/objects', hex.slice(0, 2), hex)), `${root} ${hex}`).toBe(false);
 		}
 	}
 
 	// 작업 공간 주소: 커밋하기 전의 워크트리 그대로 그려진다
-	await expectDrawn(page, `${hub.url}/w/draft/decks/${DECK}/present`);
+	await expectDrawn(page, `${hub.url}/w/draft/decks/${DECK}/present`, play.sha);
 	// 라이브에는 아직 이 덱이 없다
 	expect((await page.request.get(`${hub.url}/decks/${DECK}/present`)).status()).toBe(404);
 
-	// 덱과 메타 파일을 한 커밋에 담아 main 에 합친다. 발표 주소가 같은 매체로 그린다
+	// 덱과 명령이 찍은 파일을 한 커밋에 담아 main 에 합친다. 발표 주소가 같은 매체로 그린다
 	const git = gitIn(draft);
-	await git('add', '--', `decks/${DECK}/deck.json`, metaPath(IMAGE_HEX), metaPath(VIDEO_HEX));
+	await git('add', '--', `decks/${DECK}/deck.json`, ...listed);
 	await git('commit', '--quiet', '-m', 'deck with media');
 	await repo.git('merge', '--quiet', '--ff-only', 'draft');
-	await expectDrawn(page, `${hub.url}/decks/${DECK}/present`);
+	await expectDrawn(page, `${hub.url}/decks/${DECK}/present`, play.sha);
 });

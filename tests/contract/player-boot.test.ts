@@ -7,6 +7,7 @@ import { mkdir, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { openDeck, type OpenDeckJson } from '../../src/slices/deck-catalog/index.server.ts';
+import type { DerivedMediaJson } from '../../src/slices/media/index.server.ts';
 import { scanScenes } from '../../src/slices/scene-catalog/index.server.ts';
 import {
 	buildGeneration,
@@ -18,11 +19,31 @@ import {
 import type { BootJson } from '../../src/slices/stage/index.ts';
 import { Boot, BootDeck, CaptureMode, DeckUnopened, PresentMode } from '../../src/slices/stage/boot.model.ts';
 import { readBoot } from '../../src/slices/stage/boot.wire.ts';
+import { MediaHash } from '../../src/slices/stage/canvas.values.ts';
 import { copyExampleContent, HUB, quietLog, tempDir } from '../helpers/build.ts';
 import { HUB_THEME_CONTRACT } from '../helpers/theme.ts';
 
 // 쓰는 쪽의 꼴이 읽는 쪽의 꼴에 대입된다. 한쪽만 고치면 svelte-check 가 여기서 실패한다
 const written = (boot: PlayerBootJson): BootJson => boot;
+
+// 파생본 표는 media 의 창구가 짓고 배선이 stage-build 에 넘긴다. 두 슬라이스가 꼴을 따로 적으므로 여기서 대입되는지 본다
+const handed = (table: DerivedMediaJson): Parameters<typeof playerDocument>[0]['derived'] => table;
+
+const VIDEO = 'a'.repeat(64);
+const PLAY = 'b'.repeat(64);
+const POSTER = 'c'.repeat(64);
+const STILL = 'd'.repeat(64);
+const OTHER = 'e'.repeat(64);
+const DERIVED: DerivedMediaJson = [
+	{ original: VIDEO, play: PLAY, poster: POSTER },
+	{ original: STILL, play: null, poster: POSTER }
+];
+
+const hashOf = (hex: string): MediaHash => {
+	const hash = MediaHash.parse(hex);
+	if (!(hash instanceof MediaHash)) throw new Error(`해시가 아니다: ${hex}`);
+	return hash;
+};
 
 const BOOT = /<script type="application\/json" id="ph-boot">([\s\S]*?)<\/script>/;
 
@@ -70,8 +91,10 @@ describe('플레이어 문서의 부트 값 계약', () => {
 		const opened = await open('demo');
 		expect(opened.ok, JSON.stringify(opened)).toBe(true);
 		if (!opened.ok) return;
-		const boot = readFrom(await playerDocument({ generation: built, mode, opened }), mode);
+		const boot = readFrom(await playerDocument({ generation: built, mode, opened, derived: handed(DERIVED) }), mode);
 		expect(boot.mode).toBeInstanceOf(mode === 'present' ? PresentMode : CaptureMode);
+		// 서버가 고른 파생본: 재생용이 있는 원본은 그 파생본을, 없는 원본과 표에 없는 원본은 원본을 쓴다
+		expect([VIDEO, STILL, OTHER].map((hex) => boot.derived.playable(hashOf(hex)).hex)).toEqual([PLAY, STILL, OTHER]);
 		const read = boot.mode;
 		if (!(read instanceof PresentMode || read instanceof CaptureMode) || !(read.deck instanceof BootDeck)) {
 			throw new Error('덱을 실은 모드가 아니다');
@@ -100,7 +123,7 @@ describe('플레이어 문서의 부트 값 계약', () => {
 		const opened = await open('pages');
 		expect(opened.ok, JSON.stringify(opened)).toBe(true);
 		if (!opened.ok) return;
-		const boot = readFrom(await playerDocument({ generation: built, mode: 'present', opened }), 'present');
+		const boot = readFrom(await playerDocument({ generation: built, mode: 'present', opened, derived: [] }), 'present');
 		const read = boot.mode;
 		if (!(read instanceof PresentMode) || !(read.deck instanceof BootDeck)) throw new Error('덱을 실은 모드가 아니다');
 		expect(read.deck.source.deck).toEqual(opened.deck);
@@ -115,7 +138,7 @@ describe('플레이어 문서의 부트 값 계약', () => {
 		const opened = await open('broken');
 		expect(opened.ok).toBe(false);
 		if (opened.ok) return;
-		const boot = readFrom(await playerDocument({ generation: built, mode, opened }), mode);
+		const boot = readFrom(await playerDocument({ generation: built, mode, opened, derived: [] }), mode);
 		const read = boot.mode;
 		if (!(read instanceof PresentMode || read instanceof CaptureMode) || !(read.deck instanceof DeckUnopened)) {
 			throw new Error('열지 못한 덱을 실은 모드가 아니다');

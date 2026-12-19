@@ -1,97 +1,69 @@
 // 그림·영상을 들이는 명령과 그 본체(addMedia). 예제 내용을 git 리포로 만든 임시 내용 리포와 그 워크트리에서 본다.
 // 허브 리포 노릇은 임시 리포가 한다(이 허브 리포에는 쓰지 않는다). 먼저 pnpm build 가 있어야 한다.
-import { createHash, randomBytes } from 'node:crypto';
 import { existsSync } from 'node:fs';
 import { mkdir, readdir, readFile, rm, stat, symlink, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { afterAll, describe, expect, it } from 'vitest';
-import { addMedia, openMediaShelf, type AddMediaJson } from '../../src/slices/media/index.server.ts';
+import { addMedia, ENCODING, openMediaShelf, type AddMediaJson } from '../../src/slices/media/index.server.ts';
 import { readCheckout } from '../../src/slices/workspaces/index.server.ts';
 import { HUB, isFile, listFiles, tempDir } from '../helpers/build.ts';
-import { contentRepo, gitIn, type ContentRepo } from '../helpers/content-repo.ts';
+import { gitIn, type ContentRepo } from '../helpers/content-repo.ts';
 import { linkContent, run } from '../helpers/hub-commands.ts';
 import { startHub } from '../helpers/hub.ts';
+import {
+	added,
+	deviceMedia,
+	fakeHubRepo as makeFakeHubRepo,
+	fakeMedia as media,
+	JPEG_HEAD,
+	mediaFiles,
+	metaAt,
+	objectAt,
+	PNG_HEAD,
+	refused,
+	sha256,
+	tempContentRepo,
+	type Cleanups
+} from '../helpers/media-add.ts';
 import { worktreeChanges, worktreeSnapshot } from '../helpers/worktree.ts';
+
+// 영상의 파생본은 media-derived.test.ts 가 본다. 여기서 들이는 것은 그림뿐이다.
 
 const MEDIA_ADD = join(HUB, 'build/media-add.js');
 
-const cleanups: (() => Promise<void>)[] = [];
+const cleanups: Cleanups = [];
 afterAll(async () => {
 	for (const cleanup of cleanups.toReversed()) await cleanup();
 });
 
-const PNG_HEAD = [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a];
-/** mp4 의 첫 상자(ftyp isom) */
-const MP4_HEAD = [0, 0, 0, 0x18, ...Buffer.from('ftypisom'), 0, 0, 2, 0, ...Buffer.from('isommp41')];
-
-/** 머리만 그 형식이고 나머지는 무작위인 바이트. 부를 때마다 다른 매체다 */
-const media = (head: number[], bytes = 2000): Buffer => Buffer.concat([Buffer.from(head), randomBytes(bytes)]);
-const sha256 = (bytes: Uint8Array): string => createHash('sha256').update(bytes).digest('hex');
-
-async function repo(): Promise<ContentRepo> {
-	const made = await contentRepo();
-	cleanups.push(made.cleanup);
-	return made;
-}
-
-/** 들일 파일을 두는 임시 폴더. 내용 리포 밖이다 */
-async function files(entries: Record<string, Uint8Array | string>): Promise<{ dir: string; path(name: string): string }> {
-	const tmp = await tempDir('ph-media-files-');
-	cleanups.push(tmp.cleanup);
-	for (const [name, bytes] of Object.entries(entries)) await writeFile(join(tmp.dir, name), bytes);
-	return { dir: tmp.dir, path: (name) => join(tmp.dir, name) };
-}
-
-/** 허브 리포 노릇을 하는 임시 리포. 예제 내용 폴더(examples/content)를 가진다 */
-async function fakeHubRepo(): Promise<{ root: string; example: string; git(...args: string[]): Promise<string> }> {
-	const tmp = await tempDir('ph-media-hub-');
-	cleanups.push(tmp.cleanup);
-	const root = join(tmp.dir, 'hub');
-	const example = join(root, 'examples/content');
-	await mkdir(join(example, 'decks'), { recursive: true });
-	await writeFile(join(example, 'package.json'), '{}\n');
-	const git = gitIn(root);
-	await git('init', '--quiet', '-b', 'main');
-	await git('add', '--all');
-	await git('commit', '--quiet', '-m', 'hub');
-	return { root, example, git };
-}
+const repo = (): Promise<ContentRepo> => tempContentRepo(cleanups);
+const files = (entries: Record<string, Uint8Array | string>): ReturnType<typeof mediaFiles> => mediaFiles(cleanups, entries);
+const fakeHubRepo = (): ReturnType<typeof makeFakeHubRepo> => makeFakeHubRepo(cleanups);
 
 const add = (contentDir: string, paths: string[], o: { hubRoot?: string; source?: string | null } = {}): Promise<AddMediaJson> =>
-	addMedia({ contentDir, hubRoot: o.hubRoot ?? HUB, files: paths, source: o.source ?? null }, { readCheckout });
-
-const added = (result: AddMediaJson): Extract<AddMediaJson, { ok: true }> => {
-	if (!result.ok) throw new Error(`들이지 못했다: ${result.message}`);
-	return result;
-};
-
-const refused = (result: AddMediaJson): string => {
-	if (result.ok) throw new Error('거절해야 하는데 들였다');
-	return result.message;
-};
-
-const objectAt = (mediaDir: string, sha: string): string => join(mediaDir, 'objects', sha.slice(0, 2), sha);
-const metaAt = (contentRoot: string, sha: string): string => join(contentRoot, 'media/meta', sha.slice(0, 2), `${sha}.json`);
-const deviceMedia = (repoRoot: string): string => join(repoRoot, '.git/hub/media');
+	addMedia(
+		{ contentDir, hubRoot: o.hubRoot ?? HUB, files: paths, source: o.source ?? null, encoding: ENCODING },
+		{ readCheckout, report: () => {} }
+	);
 
 describe('매체 들이기', { timeout: 120_000 }, () => {
 	it('들인 파일은 기기의 매체 폴더에 있고 워크트리에는 메타 파일만 생긴다', async () => {
 		const content = await repo();
 		const draft = await content.addWorktree('draft', 'draft');
 		const png = media(PNG_HEAD);
-		const mp4 = media(MP4_HEAD, 300_000);
-		const from = await files({ 'figure.png': png, 'clip.mp4': mp4 });
+		const jpeg = media(JPEG_HEAD, 300_000);
+		const from = await files({ 'figure.png': png, 'photo.jpg': jpeg });
 		const before = await worktreeSnapshot(draft);
-		const result = added(await add(draft, [from.path('figure.png'), from.path('clip.mp4')]));
+		const result = added(await add(draft, [from.path('figure.png'), from.path('photo.jpg')]));
 
 		expect(result.added).toEqual([
 			{ name: 'figure.png', ref: `media:${sha256(png)}`, type: 'image/png', size: png.length },
-			{ name: 'clip.mp4', ref: `media:${sha256(mp4)}`, type: 'video/mp4', size: mp4.length }
+			{ name: 'photo.jpg', ref: `media:${sha256(jpeg)}`, type: 'image/jpeg', size: jpeg.length }
 		]);
-		const metas = [sha256(png), sha256(mp4)].map((sha) => `media/meta/${sha.slice(0, 2)}/${sha}.json`);
+		const metas = [sha256(png), sha256(jpeg)].map((sha) => `media/meta/${sha.slice(0, 2)}/${sha}.json`);
 		expect(result.commit).toEqual(metas);
 		// 바이트는 리포의 git 공용 폴더 아래 기기의 매체 폴더에 그대로 있다
-		for (const bytes of [png, mp4]) {
+		for (const bytes of [png, jpeg]) {
 			expect((await readFile(objectAt(deviceMedia(content.root), sha256(bytes)))).equals(bytes)).toBe(true);
 		}
 		// 워크트리에 생긴 것은 메타 파일 둘뿐이다. 매체 파일은 워크트리 어디에도 없다
@@ -143,18 +115,18 @@ describe('매체 들이기', { timeout: 120_000 }, () => {
 		const content = await repo();
 		const draft = await content.addWorktree('draft', 'draft');
 		// 쓰는 동안 겹치도록 큰 파일을 쓴다
-		const big = media(MP4_HEAD, 24 * 1024 * 1024);
-		const from = await files({ 'big.mp4': big });
+		const big = media(PNG_HEAD, 24 * 1024 * 1024);
+		const from = await files({ 'big.png': big });
 		const sha = sha256(big);
 		const runs = await Promise.all(
-			[0, 1, 2, 3].map(() => run(process.execPath, [MEDIA_ADD, '--content', draft, from.path('big.mp4')], HUB))
+			[0, 1, 2, 3].map(() => run(process.execPath, [MEDIA_ADD, '--content', draft, from.path('big.png')], HUB))
 		);
 		for (const ran of runs) {
 			expect(ran.code, ran.output).toBe(0);
-			expect(ran.output).toContain(`media:${sha}\tvideo/mp4\t${big.length}\tbig.mp4`);
+			expect(ran.output).toContain(`media:${sha}\timage/png\t${big.length}\tbig.png`);
 		}
 		expect(sha256(await readFile(objectAt(deviceMedia(content.root), sha)))).toBe(sha);
-		expect(JSON.parse(await readFile(metaAt(draft, sha), 'utf8'))).toEqual({ sha256: sha, size: big.length, type: 'video/mp4' });
+		expect(JSON.parse(await readFile(metaAt(draft, sha), 'utf8'))).toEqual({ sha256: sha, size: big.length, type: 'image/png' });
 		// 임시 파일도, 메타 파일 옆의 쓰다 만 파일도 남지 않는다. 그 폴더에는 앞 두 자가 같은 다른 매체의 메타 파일이 있을 수 있다
 		expect(await readdir(join(deviceMedia(content.root), 'tmp'))).toEqual([]);
 		const beside = await readdir(join(draft, 'media/meta', sha.slice(0, 2)));
@@ -193,8 +165,8 @@ describe('매체 들이기', { timeout: 120_000 }, () => {
 		const content = await repo();
 		const left = await content.addWorktree('left', 'left');
 		const right = await content.addWorktree('right', 'right');
-		const [one, two, shared] = [media(PNG_HEAD), media(MP4_HEAD), media(PNG_HEAD)];
-		const from = await files({ 'one.png': one, 'two.mp4': two, 'shared-left.png': shared, 'shared-right.png': shared });
+		const [one, two, shared] = [media(PNG_HEAD), media(JPEG_HEAD), media(PNG_HEAD)];
+		const from = await files({ 'one.png': one, 'two.jpg': two, 'shared-left.png': shared, 'shared-right.png': shared });
 		const commit = async (worktree: string, paths: string[]): Promise<void> => {
 			const result = added(await add(worktree, paths));
 			const git = gitIn(worktree);
@@ -202,7 +174,7 @@ describe('매체 들이기', { timeout: 120_000 }, () => {
 			await git('commit', '--quiet', '-m', 'media');
 		};
 		await commit(left, [from.path('one.png'), from.path('shared-left.png')]);
-		await commit(right, [from.path('two.mp4'), from.path('shared-right.png')]);
+		await commit(right, [from.path('two.jpg'), from.path('shared-right.png')]);
 		// 두 브랜치의 같은 매체는 메타 파일의 경로도 바이트도 같다
 		const sharedMeta = `media/meta/${sha256(shared).slice(0, 2)}/${sha256(shared)}.json`;
 		expect(await gitIn(left)('show', `left:${sharedMeta}`)).toBe(await gitIn(right)('show', `right:${sharedMeta}`));

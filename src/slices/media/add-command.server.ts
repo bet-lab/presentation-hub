@@ -2,6 +2,7 @@ import { realpath } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { hubRootFrom } from '../../platform/settings.server.ts';
+import { ENCODING } from './derive.server.ts';
 import { exampleContentDir } from './homes.server.ts';
 import { addMedia } from './ingest.server.ts';
 import type { ReadCheckout } from './ports.ts';
@@ -61,7 +62,8 @@ const linkedFolder = async (cwd: string, self: string): Promise<string | null> =
  * 들이기 명령의 본체. moduleUrl 은 빌드한 media-add.js 의 주소다. 들일 내용 폴더는 --content 로 적은 폴더, 적지 않았으면
  * 링크로 부른 작업 폴더(.hub/media-add), 그것도 아니면 이 허브 체크아웃의 예제 내용이다. 상대 경로는 링크로 불렀으면 작업 폴더,
  * 아니면 pnpm 을 부른 폴더(INIT_CWD. 없으면 작업 폴더) 기준이다.
- * 파일마다 참조(media:<sha256>), 형식, 크기, 원래 이름을 한 줄로 찍고 커밋에 담을 파일을 찍는다.
+ * 파일마다 참조(media:<sha256>), 형식, 크기, 원래 이름을 한 줄로 찍고 커밋에 담을 파일을 찍는다. 영상이면 파생본(재생용,
+ * 포스터)을 ffmpeg 로 만들고, 만들기 시작할 때 표준 오류에 한 줄 알린다. 파생본의 메타 파일과 관계 파일도 커밋에 담을 파일에 든다.
  * 종료 코드를 돌려준다(0 들였다, 1 들이지 않았다, 2 쓰는 법)
  */
 export async function mediaAddMain(
@@ -82,8 +84,8 @@ export async function mediaAddMain(
 	const base = linked ?? (env.INIT_CWD !== undefined && env.INIT_CWD !== '' ? env.INIT_CWD : cwd);
 	const contentDir = read.content !== null ? resolve(base, read.content) : (linked ?? exampleContentDir(hubRoot));
 	const result = await addMedia(
-		{ contentDir, hubRoot, files: read.files.map((file) => resolve(base, file)), source: read.source },
-		ports
+		{ contentDir, hubRoot, files: read.files.map((file) => resolve(base, file)), source: read.source, encoding: ENCODING },
+		{ ...ports, report: (line) => void process.stderr.write(`${line}\n`) }
 	);
 	if (!result.ok) {
 		process.stderr.write(`${result.message}\n`);

@@ -7,9 +7,11 @@ import {
 	missingDeckText,
 	noGenerationText,
 	playerBoot,
+	readDerivedMedia,
 	readOpenedDeck,
 	withBoot,
 	type BuiltGenerationJson,
+	type DerivedMediaJson,
 	type GenerationsJson,
 	type OpenedDeckJson,
 	type PlayerModeJson
@@ -64,40 +66,47 @@ const plainText = (status: number, text: string): Response =>
 
 /**
  * 세대 하나의 플레이어 문서에 부트 값을 넣은 글. 덱을 열었으면 덱과 세대를, 열지 못했으면 덱 파일에서 찾은 것을 싣는다.
- * 발표 주소와 캡처 화면이 같은 문서를 쓴다. opened 는 deck-catalog 의 openDeck 이 낸 JSON 이고, 꼴이 맞지 않으면 던진다
+ * 발표 주소와 캡처 화면이 같은 문서를 쓴다. opened 는 deck-catalog 의 openDeck 이 낸 JSON 이고, derived 는 그 덱이 가리키는
+ * 원본의 파생본 표(media 의 창구가 낸 JSON. 원본을 그대로 쓰게 하려면 빈 목록)다. 꼴이 맞지 않으면 던진다
  */
 export async function playerDocument(o: {
 	generation: BuiltGenerationJson;
 	mode: PlayerModeJson;
 	opened: OpenedDeckJson;
+	derived: DerivedMediaJson;
 }): Promise<string> {
 	const opened = readOpenedDeck(o.opened);
 	if (opened === null) throw new Error('덱을 연 결과의 꼴이 맞지 않다');
+	const derived = readDerivedMedia(o.derived);
+	if (derived === null) throw new Error('파생본 표의 꼴이 맞지 않다');
 	const { manifest, dir } = o.generation;
 	const html = await readFile(join(dir, manifest.player.html), 'utf8');
-	return withBoot(html, manifest.id, playerBoot(o.mode, o.generation, opened));
+	return withBoot(html, manifest.id, playerBoot(o.mode, o.generation, opened, derived));
 }
+
+/** 덱 하나의 문서를 짓는 데 받는 것. 세대, 덱을 연 결과, 그 덱이 가리키는 원본의 파생본 표다 */
+export type DeckDocumentInput = { generations: GenerationsJson; opened: OpenedDeckJson; derived: DerivedMediaJson };
 
 /**
  * 덱 하나를 연 플레이어 문서의 답. 덱 id 꼴이 아니거나 덱 파일이 없으면 404, 아직 성공한 세대가 없으면 503 과 마지막 빌드의
  * 거절을 적은 글이다. 그 밖에는 지금 세대의 플레이어 문서에 그 모드의 부트 값을 넣어 낸다(덱을 읽지 못했으면 그 까닭을 싣는다).
  * 문서는 덱 파일에 따라 바뀌므로 저장해 두지 않게 한다
  */
-async function deckDocument(o: { generations: GenerationsJson; opened: OpenedDeckJson; mode: PlayerModeJson }): Promise<Response> {
+async function deckDocument(o: DeckDocumentInput & { mode: PlayerModeJson }): Promise<Response> {
 	const opened = readOpenedDeck(o.opened);
 	if (opened === null) throw new Error('덱을 연 결과의 꼴이 맞지 않다');
 	const missing = deckIsMissing(opened);
 	if (missing !== null) return plainText(404, missingDeckText(missing));
 	const generation = o.generations.generation;
 	if (generation === null) return plainText(503, noGenerationText(o.generations.lastBuild));
-	const html = await playerDocument({ generation, mode: o.mode, opened });
+	const html = await playerDocument({ generation, mode: o.mode, opened, derived: o.derived });
 	return new Response(html, {
 		headers: { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store', 'x-content-type-options': 'nosniff' }
 	});
 }
 
 /** 발표 주소(/decks/<id>/present)의 답. present 모드의 문서다. 갈림은 deckDocument 가 정한다 */
-export function presentDocument(o: { generations: GenerationsJson; opened: OpenedDeckJson }): Promise<Response> {
+export function presentDocument(o: DeckDocumentInput): Promise<Response> {
 	return deckDocument({ ...o, mode: 'present' });
 }
 
@@ -105,7 +114,7 @@ export function presentDocument(o: { generations: GenerationsJson; opened: Opene
  * 덱 카드의 문서(/decks/<id>/card)의 답. 덱 목록의 카드가 iframe 으로 띄워 첫 정지 자리를 그린다. 발표 주소와 같은 문서를
  * capture 모드로 낸다(키를 듣지 않고 스스로 넘기지 않는다). 갈림은 deckDocument 가 정한다
  */
-export function cardDocument(o: { generations: GenerationsJson; opened: OpenedDeckJson }): Promise<Response> {
+export function cardDocument(o: DeckDocumentInput): Promise<Response> {
 	return deckDocument({ ...o, mode: 'capture' });
 }
 
