@@ -148,6 +148,26 @@ const targetOf = (home: IngestHome, source: string | null): Target | string => {
 	return unreachable;
 };
 
+/** 내용 폴더를 읽어 쓸 자리를 정한다. 들일 수 없는 폴더면 그 까닭(글)이다. 아무것도 쓰지 않는다 */
+const resolveTarget = async (
+	o: { contentDir: string; hubRoot: string; source: string | null },
+	readCheckout: ReadCheckout
+): Promise<Target | string> => {
+	const site = await siteOf(o.contentDir, o.hubRoot, readCheckout);
+	if (site === null) return `내용 폴더가 없거나 폴더가 아니다: ${o.contentDir}`;
+	const home = chooseHome(site);
+	if (!(home instanceof DeviceHome) && !(home instanceof ExampleHome)) return refusal(home);
+	return targetOf(home, o.source);
+};
+
+const sameTarget = (a: Target, b: Target): boolean =>
+	a.contentRoot === b.contentRoot && a.mediaDir === b.mediaDir && a.mediaRoot === b.mediaRoot && a.tracked === b.tracked;
+
+/** 들이는 사이에 쓸 자리가 바뀌었을 때(now 는 다시 정한 자리나 거절의 까닭)의 알림 */
+const movedRefusal = (contentDir: string, now: Target | string): string =>
+	`들이는 사이에 내용 폴더의 상태가 바뀌어 아무것도 들이지 않았다: ${contentDir}\n` +
+	(typeof now === 'string' ? now : `쓸 자리가 처음과 다르다: ${now.contentRoot}`);
+
 /** 파일의 머리(형식을 읽을 만큼). 파일이 없거나 파일이 아니면 null 이다 */
 const headOf = async (file: string): Promise<Uint8Array | null> => {
 	const handle = await orNull(open(file, 'r'));
@@ -581,8 +601,8 @@ const uniqueByHash = <T extends Piece>(pieces: readonly T[]): T[] => {
  * 파일들을 내용 폴더(contentDir)에 들인다. hubRoot 는 이 허브 체크아웃이고, source 는 예제 매체의 출처다(내용 리포에는 null).
  * encoding 은 영상의 파생본을 만드는 정책이다(derive.server.ts 의 ENCODING).
  * 들일 수 없는 폴더이거나, 파일 가운데 하나라도 없거나 받지 않는 형식이거나, 영상이 있는데 ffmpeg 를 부르지 못하거나 영상의
- * 파생본을 만들지 못하거나, 쓸 자리 가운데 하나라도 허용한 폴더 밖이거나 이미 있는 파일과 맞지 않으면 매체도 메타 파일도
- * 관계 파일도 쓰지 않는다.
+ * 파생본을 만들지 못하거나, 들이는 사이에 그 폴더의 상태가 바뀌어 쓸 자리가 처음과 다르거나, 쓸 자리 가운데 하나라도 허용한
+ * 폴더 밖이거나 이미 있는 파일과 맞지 않으면 매체도 메타 파일도 관계 파일도 쓰지 않는다.
  * 파생본을 새로 만들기 시작할 때 ports.report 로 한 줄 알린다(인코딩은 오래 걸릴 수 있다).
  * 커밋하지 않는다. 부르는 쪽이 commit 의 파일을 덱과 함께 커밋한다
  */
@@ -592,11 +612,7 @@ export async function addMedia(
 ): Promise<AddMediaJson> {
 	const version = PolicyVersion.of(o.encoding.version);
 	if (version instanceof InvalidDerived) throw new Error(`인코딩 정책의 판이 1 이상의 정수가 아니다: ${o.encoding.version}`);
-	const site = await siteOf(o.contentDir, o.hubRoot, ports.readCheckout);
-	if (site === null) return { ok: false, message: `내용 폴더가 없거나 폴더가 아니다: ${o.contentDir}` };
-	const home = chooseHome(site);
-	if (!(home instanceof DeviceHome) && !(home instanceof ExampleHome)) return { ok: false, message: refusal(home) };
-	const target = targetOf(home, o.source);
+	const target = await resolveTarget(o, ports.readCheckout);
 	if (typeof target === 'string') return { ok: false, message: target };
 	const formats = await formatsOf(o.files);
 	const problems = problemsOf(o.files, formats);
@@ -627,6 +643,10 @@ export async function addMedia(
 			if (typeof derived === 'string') return { ok: false, message: derived };
 			made.push(...derived);
 		}
+		// 처음 정한 뒤로 시간이 흘렀다(인코딩은 오래 걸릴 수 있다). 그 사이에 그 폴더가 라이브의 브랜치로 바뀌었거나 다른 리포를
+		// 가리키게 되었으면 아무것도 쓰지 않는다. 쓸 자리를 다시 정해 처음과 견준다
+		const now = await resolveTarget(o, ports.readCheckout);
+		if (typeof now === 'string' || !sameTarget(target, now)) return { ok: false, message: movedRefusal(o.contentDir, now) };
 		// 두 원본의 파생본이 같은 바이트일 수 있다(같은 포스터). 그 매체는 한 번만 걸고, 관계 파일은 원본마다 건다
 		const plans: Plan[] = [];
 		const relationPlans: RelationPlan[] = [];

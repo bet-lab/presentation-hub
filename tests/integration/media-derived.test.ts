@@ -1,6 +1,7 @@
 // 영상을 들일 때 만드는 파생본(재생용, 포스터)과 그 관계 파일, 그리고 플레이어가 쓸 파생본을 고르는 일.
 // ffmpeg 로 만든 작은 진짜 영상을 예제 내용을 git 리포로 만든 임시 내용 리포의 워크트리에 들여 본다. 허브 리포 노릇은 임시
 // 리포가 한다(이 허브 리포에는 쓰지 않는다). 먼저 pnpm build 가 있어야 한다.
+import { execFileSync } from 'node:child_process';
 import { mkdir, readdir, readFile, rm, stat, symlink, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
@@ -328,6 +329,26 @@ describe('영상을 들이지 못하는 경우', { timeout: 180_000 }, () => {
 		expect(taken).toContain(`관계 파일 자리에 파일이 아닌 것이 있다: ${join(draft, play.path)}`);
 		expect(taken).toContain('있던 파일은 그대로 두었고 아무것도 들이지 않았다');
 		expect(await isFile(metaAt(draft, original))).toBe(false);
+		expect(await readdir(join(deviceMedia(content.root), 'tmp'))).toEqual([]);
+	});
+
+	it('파생본을 만드는 사이에 그 워크트리가 라이브의 브랜치로 바뀌면 거절하고 아무것도 쓰지 않는다', async () => {
+		const content = await repo();
+		const draft = await content.addWorktree('draft', 'draft');
+		const from = await files({ 'figure.png': fakeMedia(PNG_HEAD), 'talk.mp4': await clip(work, [BLUE]) });
+		// main 을 비워 둔다. 리포의 첫 체크아웃이 main 을 쥐고 있으면 워크트리가 그리로 옮겨 가지 못한다
+		await content.git('switch', '--quiet', '--detach');
+		const env = Object.fromEntries(Object.entries(process.env).filter(([key]) => !key.startsWith('GIT_')));
+		// 인코딩을 시작한다고 알리는 그때(파생본을 만들기 바로 전) 그 워크트리를 main 으로 옮긴다
+		const toLive = (): void => void execFileSync('git', ['-C', draft, 'switch', '--quiet', 'main'], { env });
+		const result = addMedia(
+			{ contentDir: draft, hubRoot: HUB, files: [from.path('figure.png'), from.path('talk.mp4')], source: null, encoding: ENCODING },
+			{ readCheckout, report: toLive }
+		);
+		const message = await refusedUntouched(content, draft, result);
+		expect(message).toContain(`들이는 사이에 내용 폴더의 상태가 바뀌어 아무것도 들이지 않았다: ${draft}`);
+		expect(message).toContain('라이브(main 을 체크아웃한 작업 공간)라 들이지 않았다');
+		expect((await gitIn(draft)('branch', '--show-current')).trim()).toBe('main');
 		expect(await readdir(join(deviceMedia(content.root), 'tmp'))).toEqual([]);
 	});
 });
