@@ -102,16 +102,45 @@ export async function drawPdf(page: Page, bytes: Uint8Array, scale: number): Pro
 	}
 }
 
-/** 두 그림이 얼마나 다른지. luma 는 밝기 차이가 lumaLimit 를 넘는 픽셀의 몫, color 는 채널(RGB) 하나라도 colorLimit 를 넘는 픽셀의 몫(0–1) */
-export type PixelDifference = { luma: number; color: number };
+/**
+ * 두 그림이 얼마나 다른지.
+ * - luma: 밝기 차이가 lumaLimit 를 넘는 픽셀의 몫(0–1)
+ * - color: 채널(RGB) 하나라도 colorLimit 를 넘게 다른 픽셀의 몫(0–1)
+ * - area: AREA 픽셀 네모 칸마다 채널의 평균을 견준 차이 가운데 가장 큰 값(0–255)
+ * - shift: 그림 전체에서 채널의 평균을 견준 차이 가운데 가장 큰 값(0–255)
+ */
+export type PixelDifference = { luma: number; color: number; area: number; shift: number };
+
+/** area 를 재는 네모 칸의 한 변(px) */
+const AREA = 16;
 
 /** 픽셀 하나의 밝기(Rec. 601) */
 const lumaAt = (data: Buffer, at: number): number => 0.299 * (data[at] ?? 0) + 0.587 * (data[at + 1] ?? 0) + 0.114 * (data[at + 2] ?? 0);
 
+/** 그림에서 [x0, x1)×[y0, y1) 칸의 채널마다 합 */
+function channelSums(data: Buffer, width: number, x0: number, y0: number, x1: number, y1: number): [number, number, number] {
+	const sums: [number, number, number] = [0, 0, 0];
+	for (let y = y0; y < y1; y++) {
+		for (let x = x0; x < x1; x++) {
+			const at = (y * width + x) * 4;
+			sums[0] += data[at] ?? 0;
+			sums[1] += data[at + 1] ?? 0;
+			sums[2] += data[at + 2] ?? 0;
+		}
+	}
+	return sums;
+}
+
+/** 두 합을 픽셀 수로 나눈 평균의 채널 차이 가운데 가장 큰 값 */
+const meanGap = (one: [number, number, number], two: [number, number, number], pixels: number): number =>
+	Math.max(...one.map((sum, c) => Math.abs(sum - (two[c] ?? 0)) / pixels));
+
 /**
- * 크기가 같은 두 그림의 차이. 글자의 가장자리처럼 그리는 길마다 조금씩 다른 픽셀은 한도 안에 들고, 빠지거나 옮겨 간 그림은 넘는다.
- * 밝기로 견주는 것은 글자의 서브픽셀 안티앨리어싱(가장자리에 색을 넣는다) 때문이다. 같은 글자를 회색조로 그린 그림과는 채널마다
- * 크게 다르지만 밝기는 가깝다. 밝기가 같은 다른 색(빨강과 초록)은 채널의 큰 한도로 잡는다. 크기가 다르면 던진다
+ * 크기가 같은 두 그림의 차이. 글자의 가장자리처럼 그리는 길마다 조금씩 다른 픽셀은 한도 안에 들고, 빠지거나 옮겨 가거나 색이 바뀐
+ * 그림은 넘는다. 밝기로 견주는 것은 글자의 서브픽셀 안티앨리어싱(가장자리에 색을 넣는다) 때문이다. 같은 글자를 회색조로 그린 그림과는
+ * 채널마다 크게 다르지만 밝기는 가깝다. 밝기가 같은 다른 색(빨강과 초록)은 채널의 큰 한도로, 넓은 곳의 옅은 색 변화(흰 바탕이 연한
+ * 노랑으로)는 칸과 그림 전체의 평균으로 잡는다. 글자 가장자리의 색은 몇 픽셀 안에서 서로 지워져 평균에는 거의 남지 않는다. 크기가
+ * 다르면 던진다
  */
 export function pixelDifference(a: Buffer, b: Buffer, lumaLimit: number, colorLimit: number): PixelDifference {
 	const one = PNG.sync.read(a);
@@ -130,6 +159,17 @@ export function pixelDifference(a: Buffer, b: Buffer, lumaLimit: number, colorLi
 			}
 		}
 	}
-	const pixels = one.width * one.height;
-	return { luma: farLuma / pixels, color: farColor / pixels };
+	const { width, height } = one;
+	let area = 0;
+	for (let y = 0; y < height; y += AREA) {
+		for (let x = 0; x < width; x += AREA) {
+			const x1 = Math.min(width, x + AREA);
+			const y1 = Math.min(height, y + AREA);
+			const gap = meanGap(channelSums(one.data, width, x, y, x1, y1), channelSums(two.data, width, x, y, x1, y1), (x1 - x) * (y1 - y));
+			area = Math.max(area, gap);
+		}
+	}
+	const pixels = width * height;
+	const shift = meanGap(channelSums(one.data, width, 0, 0, width, height), channelSums(two.data, width, 0, 0, width, height), pixels);
+	return { luma: farLuma / pixels, color: farColor / pixels, area, shift };
 }

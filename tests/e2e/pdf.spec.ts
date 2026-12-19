@@ -15,11 +15,11 @@ import { drawPdf, pageText, pixelDifference, readPdf, type PdfPage, type PixelDi
 // PDF(쪽마다 화면 캡처 한 장)를 만든다. 쪽 그림은 그 브라우저의 pdf.js 로 캔버스 크기(1280×720)에 그려, 같은 브라우저가 공용 허브의
 // 발표 주소에서 찍은 같은 자리의 화면과 견준다. 저장해 둔 기준 이미지와는 그 이미지를 만든 플랫폼에서만 견준다(chrome 은 Linux,
 // webkit 은 macOS). 다른 플랫폼에서는 글꼴과 래스터가 달라 그 단언만 건너뛴다.
-// 견주는 값은 둘이다. 밝기 차이가 한도를 넘는 픽셀의 몫과, 채널 하나라도 큰 한도(96)를 넘는 픽셀의 몫이다. pdf.js 가 그린 글자의
-// 가장자리는 브라우저가 그린 것과 조금씩 다르므로 픽셀 하나까지 같기를 바라지 않는다. Linux 의 Chrome 은 발표 화면의 글자를 서브픽셀
-// 안티앨리어싱으로 그려 가장자리에 색을 넣고 PDF 의 글자는 회색조라, 채널마다 견주면 글자의 가장자리가 모두 걸린다. 그래서 모양은
-// 밝기로 보고, 밝기가 같은 다른 색은 채널의 큰 한도로 본다. 잰 값(2026-12-19)은 verification.md 의 「PDF」 줄에 있다. 쪽마다의 값은
-// 늘 pdf-difference.json 으로 붙인다.
+// 견주는 값은 넷이다(tests/helpers/pdf.ts 의 pixelDifference). pdf.js 가 그린 글자의 가장자리는 브라우저가 그린 것과 조금씩 다르므로
+// 픽셀 하나까지 같기를 바라지 않는다. Linux 의 Chrome 은 발표 화면의 글자를 서브픽셀 안티앨리어싱으로 그려 가장자리에 색을 넣고 PDF 의
+// 글자는 회색조라, 채널마다 견주면 글자의 가장자리가 모두 걸린다. 그래서 모양은 밝기로 보고, 밝기가 같은 다른 색은 채널의 큰 한도로,
+// 넓은 곳의 옅은 색 변화는 16px 칸과 그림 전체의 채널 평균으로 본다. 잰 값(2026-12-19)은 verification.md 의 「PDF」 줄에 있다. 쪽마다의
+// 값은 늘 pdf-difference.json 으로 붙인다.
 
 declare global {
 	interface Window {
@@ -37,8 +37,22 @@ const LIVE_LUMA = 32;
 const BASELINE_LUMA = 64;
 /** 밝기가 같은 다른 색을 잡는 채널 한도 */
 const COLOR_LIMIT = 96;
-/** 두 값 모두 한도를 넘는 픽셀이 이 몫을 넘지 않는다 */
+/** 밝기와 채널의 한도를 넘는 픽셀이 각각 이 몫을 넘지 않는다 */
 const SHARE = 0.001;
+/** 16px 칸마다 채널 평균의 차이가 이 값을 넘지 않는다. 그림이나 영상이 든 쪽은 pdf.js 가 다시 그린 그림의 평균이 조금 어긋난다 */
+const AREA_LIMIT = 16;
+/** 그림 전체의 채널 평균의 차이가 이 값을 넘지 않는다 */
+const SHIFT_LIMIT = 3;
+
+/** 쪽 그림과 견준 그림(what)의 차이에서 한도를 넘은 값마다 한 줄 */
+function overLimits(what: string, d: PixelDifference, lumaLimit: number): string[] {
+	return [
+		...(d.luma > SHARE ? [`${what}에 견준 밝기 차이가 ${lumaLimit} 를 넘는 픽셀 ${d.luma}`] : []),
+		...(d.color > SHARE ? [`${what}에 견준 채널 차이가 ${COLOR_LIMIT} 를 넘는 픽셀 ${d.color}`] : []),
+		...(d.area > AREA_LIMIT ? [`${what}에 견준 16px 칸의 채널 평균 차이 ${d.area}(한도 ${AREA_LIMIT})`] : []),
+		...(d.shift > SHIFT_LIMIT ? [`${what}에 견준 그림 전체의 채널 평균 차이 ${d.shift}(한도 ${SHIFT_LIMIT})`] : [])
+	];
+}
 /** 빠진 매체를 가리키는 덱이 쓰는 참조. 꼴은 맞지만 어디에도 없는 바이트다 */
 const MISSING = '0'.repeat(64);
 
@@ -208,10 +222,8 @@ for (const [deck, want] of Object.entries(DECKS)) {
 			const toBaseline = withBaseline ? pixelDifference(png, await baselineOf(deck, at, info), BASELINE_LUMA, COLOR_LIMIT) : null;
 			measured.push({ page: at + 1, live: toLive, baseline: toBaseline });
 			const misses = [
-				...(toLive.luma > SHARE ? [`발표 화면과 밝기 차이가 ${LIVE_LUMA} 를 넘는 픽셀 ${toLive.luma}`] : []),
-				...(toLive.color > SHARE ? [`발표 화면과 채널 차이가 ${COLOR_LIMIT} 를 넘는 픽셀 ${toLive.color}`] : []),
-				...(toBaseline !== null && toBaseline.luma > SHARE ? [`기준 이미지와 밝기 차이가 ${BASELINE_LUMA} 를 넘는 픽셀 ${toBaseline.luma}`] : []),
-				...(toBaseline !== null && toBaseline.color > SHARE ? [`기준 이미지와 채널 차이가 ${COLOR_LIMIT} 를 넘는 픽셀 ${toBaseline.color}`] : [])
+				...overLimits('발표 화면', toLive, LIVE_LUMA),
+				...(toBaseline === null ? [] : overLimits('기준 이미지', toBaseline, BASELINE_LUMA))
 			];
 			if (misses.length === 0) continue;
 			over.push(`${at + 1}쪽: ${misses.join(', ')}`);
@@ -219,7 +231,7 @@ for (const [deck, want] of Object.entries(DECKS)) {
 			await info.attach(`${deck}-${at + 1}-present.png`, { body: live.png, contentType: 'image/png' });
 		}
 		await info.attach('pdf-difference.json', { body: JSON.stringify(measured, null, '\t'), contentType: 'application/json' });
-		expect(over, `쪽 그림이 한도(몫 ${SHARE})를 넘은 쪽`).toEqual([]);
+		expect(over, `쪽 그림이 한도를 넘은 쪽`).toEqual([]);
 	});
 }
 
