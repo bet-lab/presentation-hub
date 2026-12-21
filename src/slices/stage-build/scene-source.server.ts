@@ -77,6 +77,31 @@ export type SourceSnapshot = {
 	materializeAssets(): Promise<void>;
 };
 
+/** 공개하는 세대 목록에는 사본의 경로나 모듈 이름을 쓰지 않는다. */
+export const scenePathKey = (base: 'content' | 'hub-src', path: string): string =>
+	createHash('sha256').update(base + '/' + path).digest('hex');
+
+/** 같은 파일을 가리키는 링크도 감시한다. 폴더 교체나 새 파일 알림에는 가장 가까운 상위 폴더의 범위를 쓴다. */
+export function sceneInputs(snapshot: SourceSnapshot, modules: Map<string, Set<string>>): [string, string[]][] {
+	const paths = new Map<string, Set<string>>();
+	for (const { path, target } of snapshot.files) {
+		if (!(path.root instanceof HubScenes || path.root instanceof ContentScenes)) continue;
+		const hub = path.root instanceof HubScenes;
+		const root = hub ? join(snapshot.hub, 'src') : snapshot.content;
+		const owners = modules.get(join(root, 'scenes', target ?? path.path));
+		if (!owners) continue;
+		const parts = ['scenes', ...path.path.split('/')];
+		while (parts.length) {
+			const key = scenePathKey(hub ? 'hub-src' : 'content', parts.join('/'));
+			const scenes = paths.get(key) ?? new Set<string>();
+			for (const id of owners) scenes.add(id);
+			paths.set(key, scenes);
+			parts.pop();
+		}
+	}
+	return [...paths].sort(([a], [b]) => a.localeCompare(b)).map(([key, scenes]) => [key, [...scenes].sort()]);
+}
+
 /** 없는 최상위 폴더나 패키지 파일만 빈 것으로 본다. 권한 오류는 그대로 알린다. */
 async function optionalPath(path: string) {
 	try {
