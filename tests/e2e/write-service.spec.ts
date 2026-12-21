@@ -1,9 +1,10 @@
-/** 실제 빌드한 허브를 예제 복사본의 별도 Git에 연결한다. 공유 서버에서는 읽기만 한다. */
+/** 실제 빌드한 허브를 예제 복사본의 별도 Git에만 연결한다. */
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { expect, test, type Page } from '@playwright/test';
 import { cleanAll } from '../helpers/clean-all.ts';
-import { contentRepo } from '../helpers/content-repo.ts';
+import { copyExampleContent } from '../helpers/build.ts';
+import { contentRepo, gitIn } from '../helpers/content-repo.ts';
 import { startHub, type Hub } from '../helpers/hub.ts';
 
 const review = '/api/hub/write-review';
@@ -28,12 +29,21 @@ async function change(page: Page, path: string, method: string, tag: string | nu
 	}, { path, method, tag, body });
 }
 
-test('예제의 정상 목록을 유지하고 시험 허가가 없는 서버와 작업 공간에서는 시험 경로를 열지 않는다', async ({ request }) => {
-	const snapshot = await request.get(review);
-	expect(snapshot.status()).toBe(200);
-	expect(await snapshot.json()).toMatchObject({ state: 'disabled', changes: [] });
-	expect((await request.get(resource)).status()).toBe(404);
-	expect((await request.get('/decks')).ok()).toBe(true);
+test('다른 Git 안에 든 예제 목록은 그대로 읽고 시험 허가가 없으면 시험 경로를 열지 않는다', async ({ request }) => {
+	const example = await copyExampleContent();
+	let server: Hub | undefined;
+	try {
+		await gitIn(dirname(example.root))('init', '-q', '-b', 'main');
+		server = await startHub({ content: example.root, env: { HUB_TEST_WRITE_RESOURCES: '' } });
+		const snapshot = await request.get(server.url + review);
+		expect(snapshot.status()).toBe(200);
+		expect(await snapshot.json()).toMatchObject({ state: 'disabled', changes: [] });
+		expect((await request.get(server.url + resource)).status()).toBe(404);
+		const list = await request.get(server.url + '/decks.json');
+		expect(await list.json()).toMatchObject({ decks: expect.arrayContaining([expect.objectContaining({ id: 'demo' })]) });
+	} finally {
+		await cleanAll([async () => { await server?.close(); }, example.cleanup]);
+	}
 });
 
 test('저장 결과를 새 탭에서 읽고 외부 변경을 다시 확인한다. 실패한 후보의 원본과 커밋은 유지된다', async ({ page }, info) => {
