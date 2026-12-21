@@ -1,5 +1,5 @@
 import { getEventListeners } from 'node:events';
-import { readdir, rename, utimes, writeFile } from 'node:fs/promises';
+import { readdir, rename, unlink, utimes, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { setImmediate, setTimeout as delay } from 'node:timers/promises';
 import { PNG } from 'pngjs';
@@ -17,10 +17,10 @@ vi.mock('../../src/platform/capture-browser.server.ts', () => ({
 	createCaptureBrowser: () => ({ version, withPage, close })
 }));
 vi.mock('../../src/slices/capture/stops.server.ts', () => ({ captureScreens: draw }));
-// 저장 오류 시험에서만 한 번 실패시킨다. 임시 파일과 재시도는 실제 캐시 폴더에서 확인한다.
+// 저장과 삭제 순서를 시험할 때만 한 번씩 가로챈다. 임시 파일과 재시도는 실제 캐시 폴더에서 확인한다.
 vi.mock('node:fs/promises', async (importOriginal) => {
 	const fs = await importOriginal<typeof import('node:fs/promises')>();
-	return { ...fs, writeFile: vi.fn(fs.writeFile), rename: vi.fn(fs.rename) };
+	return { ...fs, writeFile: vi.fn(fs.writeFile), rename: vi.fn(fs.rename), unlink: vi.fn(fs.unlink) };
 });
 
 const canvas = { w: 4, h: 3 };
@@ -212,6 +212,28 @@ it.each(changes)('촬영 중 $action 변경은 캐시와 임시 파일을 남기
 	} else {
 		expect((await pictures.serve(request(), read('first'))).headers.get('x-thumbnail-cache')).toBe('miss');
 	}
+});
+
+it.each(['입력 변경', '취소', '종료'])('저장 직전 마지막 입력이 바뀌면 임시 파일을 걷되 취소와 종료는 먼저 답한다 (%s)', async (action) => {
+	const cleanup = pausedRead();
+	const fs = await vi.importActual<typeof import('node:fs/promises')>('node:fs/promises');
+	vi.mocked(unlink).mockImplementationOnce(async (file) => {
+		await cleanup.wait();
+		await fs.unlink(file);
+	});
+	let reads = 0;
+	const controller = new AbortController();
+	const pending = pictures.serve(request(controller.signal), (document) => read(++reads === 3 ? 'changed' : 'one')(document));
+	await cleanup.entered;
+	if (action === '취소') controller.abort();
+	const closing = action === '종료' ? pictures.close() : undefined;
+	const early = await Promise.race([pending, setImmediate()]);
+	cleanup.release();
+	const response = await pending;
+	expect(early).toBe(action === '입력 변경' ? undefined : response);
+	expect(response.status).toBe(409);
+	await (closing ?? pictures.close());
+	expect(await files()).toEqual([]);
 });
 
 it('매체가 미정이면 같은 서명의 기존 파일과 병렬 작업을 쓰지 않고 각각 새로 찍는다', async () => {
