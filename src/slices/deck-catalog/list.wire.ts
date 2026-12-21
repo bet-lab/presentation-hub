@@ -3,7 +3,7 @@
 import * as v from 'valibot';
 import type { DeckQuery } from './list-view.values.ts';
 
-/** 덱에서 찾은 것 하나. deck.wire.ts 의 DeckIssueJson 과 같은 꼴이다 */
+/** 덱에서 찾은 것 하나. deck.values.ts 의 DeckIssueJson 과 같은 꼴이다 */
 type ListedIssueJson = { rule: string; path: string; message: string };
 
 /** 라이브에서만 오는 굽기 판정. 차이와 촬영 실패 번호는 1부터 센다. */
@@ -16,7 +16,7 @@ export type DeckBakeJson = {
 
 /**
  * 덱 목록. 읽지 못한 덱은 제목이나 캔버스를 지어내지 않고 unreadable 에 싣는다. segmentCount 는 그 덱의 구간 수다.
- * warnings 와 errors 의 항목은 deck.wire.ts 의 DeckIssueJson 이다
+ * warnings 와 errors 의 항목은 deck.values.ts 의 DeckIssueJson 이다
  */
 export type DeckListJson = {
 	generation?: string | null;

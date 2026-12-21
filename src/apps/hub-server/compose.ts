@@ -17,7 +17,9 @@ import { createBakeVerifier, createThumbnails } from '../../slices/capture/index
 import { previewDeck } from '../../slices/scene-catalog/index.server.ts';
 import { specimenDeck, specimenDiagram } from '../../slices/themes/index.server.ts';
 import { expandDeck } from '../../slices/timeline/index.ts';
-import { checkPreview, deckSourcePaths, listDecks, openDeck, openDeckText, segmentMediaUses, type DeckListJson } from '../../slices/deck-catalog/index.server.ts';
+import { checkPreview, openDeckText } from '../../slices/deck-editing/index.server.ts';
+import { deckSourcePaths, listDecks, openDeck } from '../decks.server.ts';
+import { segmentMediaUses, type DeckListJson } from '../../slices/deck-catalog/index.server.ts';
 import {
 	bakeCandidates, cleanupDeviceMedia, mediaSourcePaths, mediaTransferPlan, objectHomes, openMediaShelf, withBuiltinSvg, verifyExperimentMedia, verifyReferenceMedia,
 	type MediaShelf

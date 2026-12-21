@@ -1,10 +1,9 @@
 // 덱 글 하나를 읽는 일(판 옮기기, 꼴, 장면 칸 검사로 가는 길)을 파일 없이 본다. 파일과 폴더를 읽는 경우는
 // tests/integration/deck-catalog.test.ts 가 본다.
 import { describe, expect, it } from 'vitest';
-import { readDeck } from './deck.wire.ts';
+import { readDeck, readSceneMetas } from './deck.wire.ts';
 import { UpgradeStep, UpgradeSteps } from './deck.model.ts';
 import { formatDeck } from './format.wire.ts';
-import { readSceneMetas } from './scene-meta.wire.ts';
 import { InvalidValue } from './deck-id.values.ts';
 import { DeckVersion } from './version.values.ts';
 

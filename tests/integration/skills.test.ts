@@ -5,7 +5,8 @@ import { cp, lstat, mkdir, readdir, readFile, readlink, realpath, stat, symlink,
 import { join, relative } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { readLibraryFolder, themeApi } from '../../src/apps/library.server.ts';
-import { formatDeck, openDeck } from '../../src/slices/deck-catalog/index.server.ts';
+import { formatDeck } from '../../src/slices/deck-editing/index.server.ts';
+import { openDeck } from '../../src/apps/decks.server.ts';
 import { scanScenes } from '../../src/slices/scene-catalog/index.server.ts';
 import { buildGeneration, sceneMetasOf } from '../../src/slices/stage-build/index.server.ts';
 import { expandDeck, type JsonValue } from '../../src/slices/timeline/index.ts';

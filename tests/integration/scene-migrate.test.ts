@@ -3,7 +3,8 @@
 // 덱 저장의 몫이라 여기서는 글까지만 본다. 장면은 이 시험 안에서 defineScene 으로 짓는다(장면 청크 없이 scene 만 넘긴다).
 import { defineScene, sceneMeta, text } from '@presentation-hub/scene-kit/core';
 import { describe, expect, it } from 'vitest';
-import { formatDeck, replaceSegmentProps, type DeckJson } from '../../src/slices/deck-catalog/index.server.ts';
+import { formatDeck, replaceSegmentProps } from '../../src/slices/deck-editing/index.server.ts';
+import type { DeckJson } from '../../src/slices/deck-catalog/index.server.ts';
 import { migrateSegment } from '../../src/slices/stage/index.ts';
 import { expandDeck } from '../../src/slices/timeline/index.ts';
 
