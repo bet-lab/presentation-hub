@@ -85,7 +85,7 @@
 	</Sheet.Root>
 {:else}
 	<SidebarPart.Root collapsible="icon" bind:ref={root}>
-		{@render menu()}
+		<nav aria-label="허브" class="flex h-full w-full flex-col">{@render menu()}</nav>
 	</SidebarPart.Root>
 {/if}
 

@@ -34,6 +34,7 @@
 		presentUrl,
 		firstThumbnail,
 		view,
+		firstSkeleton = false,
 		generation
 	}: {
 		/** 덱 목록 JSON 의 주소 */
@@ -46,6 +47,8 @@
 		firstThumbnail: (id: string) => string;
 		/** 주소의 보기 상태. 목록의 꼴을 FORM_VIEW, 거르개의 글을 QUERY_VIEW 이름으로 읽고 바꾼다 */
 		view: DeckView;
+		/** 첫 문서에서 이미 보이던 뼈대는 목록이 도착할 때까지 유지한다. */
+		firstSkeleton?: boolean;
 		/** 페이지를 그릴 때의 세대 id. 레이아웃을 다시 읽으면 새 값이 된다 */
 		generation: string | null;
 	} = $props();
@@ -65,7 +68,7 @@
 	};
 
 	let failed = $state(false);
-	let skeleton = $state(false);
+	let skeleton = $state(untrack(() => firstSkeleton));
 
 	const form = $derived(ListForm.of(view.get(FORM_VIEW)));
 	const query = $derived(DeckQuery.of(view.get(QUERY_VIEW)));
@@ -221,7 +224,7 @@
 			<DeckGrid list={shown} {presentUrl} {thumbnailUrl} {covered} />
 		{/if}
 	{:else if skeleton}
-		<DeckSkeleton {form} {live} />
+		<DeckSkeleton {form} live={live || firstSkeleton} />
 	{:else if failed}
 		<div class={STATE} data-testid="deck-list-failure">
 			<p class="flex items-center gap-1.5 text-sm font-semibold text-balance">
