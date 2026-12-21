@@ -1,0 +1,201 @@
+/** 격리한 Git 저장소에서 빌드한 서버와 작업 사본 명령을 함께 실행한다. */
+import { createHash, randomUUID } from 'node:crypto';
+import { readFile, unlink, writeFile } from 'node:fs/promises';
+import { join } from 'node:path';
+import { describe, expect, it } from 'vitest';
+import { inWriteQueue } from '../../src/platform/write-queue.server.ts';
+import { commandRepositoryId, createExperimentOwner, prepareWriter } from '../../src/slices/content-landing/index.server.ts';
+import { readCheckout } from '../../src/slices/workspaces/index.server.ts';
+import { copyExampleContent, HUB } from '../helpers/build.ts';
+import { gitIn } from '../helpers/content-repo.ts';
+import type { Hub } from '../helpers/hub.ts';
+import { cli, fixture, post, put, site } from './theme-fixture.ts';
+
+const api = '/api/requests';
+const draft = { deck: 'book', text: '이 문단을 줄여 주세요.', target: { segment: 'first' } };
+const answer = { status: 'done', reply: '한 줄로 줄였습니다.' };
+const etag = (raw: string) => '"' + createHash('sha256').update(raw).digest('hex') + '"';
+
+function save(hub: Hub, path: string, body: unknown, tag?: string | null, origin = hub.url) {
+	return fetch(hub.url + path, {
+		method: tag === undefined ? 'POST' : 'PUT',
+		headers: { origin, 'content-type': 'application/json', ...(tag && { 'if-match': tag }) },
+		body: typeof body === 'string' ? body : JSON.stringify(body)
+	});
+}
+
+async function get(hub: Hub, path = api) {
+	const response = await fetch(hub.url + path);
+	const raw = await response.text();
+	expect(response.status, path + raw + hub.output()).toBe(200);
+	expect(response.headers.get('cache-control')).toBe('no-store');
+	return { tag: response.headers.get('etag'), raw, value: JSON.parse(raw) };
+}
+
+async function live(hub: Hub, repo: Awaited<ReturnType<typeof fixture>>) {
+	const response = await fetch(hub.url + '/decks.json');
+	expect(response.status, hub.output()).toBe(200);
+	const { generation } = await response.json();
+	expect(generation).toMatch(/^[a-f0-9]{16}$/);
+	return { head: await repo.head(), index: await repo.git('ls-files', '-s'), status: await repo.git('status', '--porcelain'), generation };
+}
+
+const invalid = [
+	{ deck: 'book', target: { segment: 'lost' } }, { deck: 'book', target: { scene: 'lost' } },
+	{ deck: null, target: { item: 'site-lost' } }, { deck: null, target: { item: site.id, piece: 'page-1' } },
+	{ deck: null, target: { set: 'lost' } }, { deck: null, target: { theme: 'lost' } }
+];
+const record = (id: string, target: object) => ({ id, at: '2026-12-22T00:00:00.000Z', text: draft.text, target, status: 'open' });
+
+describe('작업 공간별 요청', { timeout: 150_000 }, () => {
+	it('없는 여섯 대상과 잘못된 범위는 저장·검사·반영에서 모두 거절하고 파일과 세대를 보존한다', async () => {
+		const repo = await fixture();
+		const hub = await repo.start();
+		const before = await live(hub, repo);
+		expect((await get(hub)).value).toEqual({ workspace: null, writable: true, requests: [] });
+		for (const input of [
+			...invalid, { deck: 'book', target: { theme: 'ink' } }, { deck: null, target: { scene: 'title' } },
+			{ deck: 'missing', target: { scene: 'title' } }, { deck: 'book', target: { segment: 'first', beat: 0.5 } },
+			{ deck: 'book', target: { segment: 'first', region: { x: 1280, y: 0, w: 5, h: 10 } } }
+		]) {
+			const result = await save(hub, api, { ...draft, ...input });
+			expect(result.status, JSON.stringify(input) + hub.output()).toBe(422);
+			expect((await result.json()).issues.length).toBeGreaterThan(0);
+		}
+		expect((await save(hub, api, draft, undefined, 'https://other.example')).status).toBe(403);
+		expect((await save(hub, api, { ...draft, id: randomUUID() })).status).toBe(400);
+		expect((await save(hub, api, '{"deck":null,"deck":"book"}')).status).toBe(400);
+		expect(await live(hub, repo)).toEqual(before);
+
+		await cli(hub, repo.dir, 0, 'try', 'paper');
+		const root = repo.root + '.workspaces/paper';
+		const names = [];
+		for (const { deck, target } of invalid) {
+			const id = randomUUID();
+			const file = (deck ? 'decks/' + deck : 'library') + '/requests/' + id + '.json';
+			names.push(file);
+			await put(root, file, record(id, target));
+		}
+		const list = (await get(hub, '/api/w/paper/requests')).value;
+		expect(list).toMatchObject({ workspace: 'paper', writable: false });
+		expect(list.requests).toHaveLength(6);
+		for (const row of list.requests) {
+			expect(row.raw).toBe(await readFile(join(root, row.file), 'utf8'));
+			expect(row.request).toEqual(JSON.parse(row.raw));
+			expect(row.issues[0].file).toBe(row.file);
+		}
+		const checked = await cli(hub, root, 1, 'check');
+		for (const file of names) expect(checked).toContain(file);
+		await cli(hub, root, 1, 'land');
+		expect(await live(hub, repo)).toEqual(before);
+	});
+
+	it('UUID와 시각을 발급하고 한 태그로 겹친 답 하나만 저장한다. 요청 알림만 보낸다', async () => {
+		const repo = await fixture();
+		const hub = await repo.start();
+		const before = await live(hub, repo);
+		const stream = await fetch(hub.url + '/events', { signal: AbortSignal.timeout(100_000) });
+		const reader = stream.body!.getReader();
+		try {
+			const result = await save(hub, api, draft);
+			expect(result.status, hub.output()).toBe(201);
+			const saved = await result.json();
+			expect(saved).toMatchObject({ target: draft.target, text: draft.text, status: 'open' });
+			expect(saved.id).toMatch(/^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/);
+			expect(new Date(saved.at).toISOString()).toBe(saved.at);
+			const path = api + '/decks/book/' + saved.id;
+			const file = 'decks/book/requests/' + saved.id + '.json';
+			const first = await get(hub, path);
+			expect(first.value).toEqual(saved);
+			expect(first.tag).toBe(etag(first.raw));
+			expect(first.tag).toBe(result.headers.get('etag'));
+			expect(first.raw).toBe(await readFile(join(repo.root, file), 'utf8'));
+			expect((await fetch(hub.url + api + '/library/' + saved.id)).status).toBe(404);
+			expect((await save(hub, path, answer, null)).status).toBe(428);
+			expect((await save(hub, path, answer, 'W/' + first.tag)).status).toBe(412);
+			const writes = await Promise.all([answer, { ...answer, reply: '반영했습니다.' }].map((patch) => save(hub, path, patch, first.tag)));
+			expect(writes.map(({ status }) => status).sort(), hub.output()).toEqual([200, 412]);
+			const after = await get(hub, path);
+			expect(after.value).toMatchObject({ ...saved, status: 'done' });
+			expect(after.tag).toBe(etag(after.raw));
+			expect((await save(hub, path, { status: 'done', reply: after.value.reply }, after.tag)).status).toBe(200);
+			expect((await repo.git('rev-list', '--count', before.head + '..HEAD')).trim()).toBe('2');
+			expect((await repo.git('diff', '--name-only', before.head, 'HEAD')).trim()).toBe(file);
+			expect((await live(hub, repo)).generation).toBe(before.generation);
+			let events = '';
+			while ((events.match(/event: requests\n/g) ?? []).length < 2) {
+				const chunk = await reader.read();
+				if (chunk.done) throw new Error('알림이 끊겼습니다.');
+				events += new TextDecoder().decode(chunk.value);
+			}
+			const changes = events.slice(events.indexOf('event: requests'));
+			expect(changes).not.toMatch(/event: (build|decks|library)\n/);
+			expect(changes).toContain(JSON.stringify({ deck: 'book', id: saved.id }));
+		} finally {
+			await reader.cancel();
+		}
+	});
+
+	it('읽기 전용 공개 예제는 빈 목록을 보이고 새 요청을 받지 않는다', async () => {
+		const repo = await fixture();
+		const example = await copyExampleContent();
+		repo.close.push(example.cleanup);
+		const hub = await repo.start(example.root);
+		expect((await get(hub)).value).toEqual({ workspace: null, writable: false, requests: [] });
+		expect((await save(hub, api, { deck: null, target: { theme: 'default' }, text: draft.text })).status).toBe(403);
+		expect((await fetch(hub.url + '/decks')).status).toBe(200);
+	});
+
+	it('인계 전후 소유권과 같은 이름의 요청을 구별하고 다른 저장소·오래된 판·중단 상태를 막는다', async () => {
+		const repo = await fixture();
+		const tree = await inWriteQueue(async () => {
+			const live = await prepareWriter({ contentRoot: repo.root, hubRoot: HUB }, { readCheckout });
+			if ('message' in live) throw new Error(live.message);
+			const owner = createExperimentOwner(HUB, { readCheckout, prepare: async () => true, resolving: async () => false });
+			const tree = await owner.take(live, 'paper', 'hub');
+			if ('message' in tree) throw new Error(tree.message);
+			return tree;
+		});
+		const hub = await repo.start();
+		const branch = '/api/w/paper/requests';
+		const request = { deck: null, target: { theme: 'ink' }, text: draft.text };
+		const result = await save(hub, branch, request);
+		expect(result.status, hub.output()).toBe(201);
+		const { id } = await result.json();
+		const path = branch + '/library/' + id;
+		const { tag, raw } = await get(hub, path);
+		expect((await fetch(hub.url + api + '/library/' + id)).status).toBe(404);
+		const file = 'library/requests/' + id + '.json';
+		const original = await live(hub, repo);
+		const git = gitIn(tree.root);
+		const head = async () => (await git('rev-parse', 'HEAD')).trim();
+		const before = await head();
+		const checkout = { repository: commandRepositoryId(tree.commonDir), commit: before };
+		const input = { root: tree.root, branch: 'paper', checkout, deck: null, id };
+		expect((await post(hub, 'request', { ...input, action: 'read' })).status).toBe(403);
+		const marker = join(tree.gitDir, 'hub-catchup.json');
+		await writeFile(marker, '중단', { flag: 'wx' });
+		expect((await fetch(hub.url + path)).status).toBe(503);
+		expect((await save(hub, path, answer, tag)).status).toBe(409);
+		await unlink(marker);
+		expect((await post(hub, 'experiment', { action: 'try', name: 'paper' })).status).toBe(200);
+		expect((await get(hub, branch)).value.writable).toBe(false);
+		expect((await save(hub, path, answer, tag)).status).toBe(403);
+		const command = { ...input, action: 'reply', ...answer };
+		for (const bad of [
+			{ ...command, root: repo.root }, { ...command, branch: 'main' },
+			{ ...command, checkout: { ...checkout, repository: '0'.repeat(64) } }
+		]) expect((await post(hub, 'request', bad, tag!)).status).toBe(403);
+		expect(await head()).toBe(before);
+		expect(await readFile(join(tree.root, file), 'utf8')).toBe(raw);
+		const read = await post(hub, 'request', { ...input, action: 'read' });
+		expect(await read.json()).toMatchObject({ state: 'read', head: before, request: JSON.parse(raw) });
+		expect(read.headers.get('etag')).toBe(tag);
+		const first = await post(hub, 'request', command, tag!);
+		expect(first.status, hub.output()).toBe(200);
+		expect(await first.json()).toMatchObject({ state: 'saved', head: await head(), request: { ...answer, id } });
+		expect((await post(hub, 'request', command, tag!)).status).toBe(412);
+		expect((await git('rev-list', '--count', before + '..HEAD')).trim()).toBe('1');
+		expect(await live(hub, repo)).toEqual(original);
+	});
+});

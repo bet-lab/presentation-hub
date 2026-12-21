@@ -50,3 +50,24 @@ export type ReplyPorts = {
 		value: { id: string; at: string; target: JsonValue; text: string; status: string; reply?: string };
 	};
 };
+
+/** 저장소가 정한 파일과 경로만 넘긴다. 대상과 상태의 해석은 requests가 맡는다. */
+export type RequestFiles = {
+	requests: readonly LibraryFile[];
+	library: readonly LibraryFile[];
+	themes: readonly LibraryFile[];
+	decks: readonly LibraryFile[];
+	scenePaths: readonly string[];
+};
+type RequestChange = { target: unknown; text: string } | { status: 'open' | 'doing' | 'done'; reply?: string };
+export type RequestBook = {
+	rows: { file: string; deck: string | null; id: string | null; request: object | null; issues: SourceIssue[] }[];
+	change(file: string, patch: RequestChange):
+		{ ok: true; request: object; bytes: Uint8Array | null } | { ok: false; issues: SourceIssue[] };
+};
+export type RequestPorts = {
+	path(deck: string | null, id: string): string | null;
+	open(workspace: string | null, files: RequestFiles): Promise<RequestBook>;
+	folder(workspace: string | null, root: string): Promise<{ requests: readonly LibraryFile[]; rows: RequestBook['rows'] }>;
+	changed(name: string | undefined, target: { deck: string | null; id: string }): void;
+};
