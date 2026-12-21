@@ -5,9 +5,10 @@ import { request } from 'node:http';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
-import { afterEach, expect, it } from 'vitest';
-import { commandRepositoryId } from '../../src/slices/content-landing/index.server.ts';
+import { afterEach, expect, it, vi } from 'vitest';
+import { commandRepositoryId, createWriteService } from '../../src/slices/content-landing/index.server.ts';
 import type { LiveListJson } from '../../src/slices/stage-build/index.server.ts';
+import { readCheckout } from '../../src/slices/workspaces/index.server.ts';
 import { HUB } from '../helpers/build.ts';
 import { builderBarrier, type BuilderBarrier } from '../helpers/builder-barrier.ts';
 import { cleanAll } from '../helpers/clean-all.ts';
@@ -71,7 +72,7 @@ async function setup() {
 	return { root, git, head, initial, draft, start, cli };
 }
 
-const headers = (hub: Hub) => ({ origin: hub.url, 'content-type': 'application/json', 'x-hub-command-version': '1' });
+const headers = (hub: Pick<Hub, 'url'>) => ({ origin: hub.url, 'content-type': 'application/json', 'x-hub-command-version': '1' });
 const post = (hub: Hub, value: unknown, extra: Record<string, string> = {}) => fetch(hub.url + land, {
 	method: 'POST', headers: { ...headers(hub), ...extra }, body: typeof value === 'string' ? value : JSON.stringify(value)
 });
@@ -310,7 +311,10 @@ it.each(['다음 저장', '서버 재시작'])('인덱스를 맞추다가 끊긴
 	const record = await readFile(join(root, journal), 'utf8');
 	expect(JSON.parse(record)).toMatchObject({ from: initial, to: target });
 	expect(await (await fetch(hub.url + review)).json()).toMatchObject({ state: 'blocked' });
-	for (const path of ['/decks.json', '/decks/book/present', '/decks/book/card', '/decks/book/capture', '/decks/book/presenter']) {
+	for (const path of [
+		'/decks.json', '/decks/book/present', '/decks/book/card', '/decks/book/capture', '/decks/book/presenter',
+		'/decks/book/thumbnails/0', '/scenes/title/thumbnail', '/test-pages/embed?deck=book'
+	]) {
 		expect((await fetch(hub.url + path)).status, path).toBe(503);
 	}
 	await putDeck(draft, 'book', book('다음 판'));
@@ -338,4 +342,79 @@ it.each(['다음 저장', '서버 재시작'])('인덱스를 맞추다가 끊긴
 	expect(await git('status', '--porcelain')).toBe('');
 	await expect(stat(join(root, journal))).rejects.toMatchObject({ code: 'ENOENT' });
 	expect(await (await fetch(hub.url + review)).json()).toMatchObject({ state: 'clean' });
+});
+
+it('허가를 잃거나 검사 도중 바깥 파일이 달라지면 이미 확인한 후보도 라이브에 쓰지 않는다', { timeout: 120_000 }, async () => {
+	const { start, draft, root, git, head, initial } = await setup();
+	await putDeck(draft, 'book', book('후보'));
+	await commit(draft);
+	const barrier = await builderBarrier();
+	cleanup.push(barrier.cleanup);
+	const hub = await start(barrier);
+	const before = await list(hub);
+	const builds = await barrier.starts();
+	await barrier.hold();
+	const landing = post(hub, { branch });
+	await barrier.started(builds + 1);
+	await writeFile(join(root, file), title('검사 중 외부 변경'));
+	await barrier.open();
+	const late = await landing;
+	expect(late.status, hub.output()).toBe(409);
+	expect(await late.json()).toMatchObject({ state: 'rejected', code: 'external' });
+	expect(await readFile(join(root, file), 'utf8')).toBe(title('검사 중 외부 변경'));
+	expect(await head()).toBe(initial);
+	expect(await list(hub)).toEqual(before);
+	await writeFile(join(root, file), title('처음'));
+	await git('config', 'core.hooksPath', 'local-hooks');
+	const disabled = await post(hub, { branch });
+	expect(disabled.status).toBe(403);
+	expect(await disabled.json()).toMatchObject({ state: 'rejected', code: 'read-only' });
+	expect(await barrier.starts()).toBe(builds + 1);
+	expect(await head()).toBe(initial);
+});
+
+it('관리 실험은 저장소를 확인한 뒤 저장 전 커밋을 넘기고 저장 후 고정한 커밋을 다시 대조한다', async () => {
+	const { root, draft, head, initial } = await setup();
+	const home = dirname(root);
+	vi.stubEnv('HOME', home);
+	vi.stubEnv('XDG_CONFIG_HOME', home);
+	cleanup.push(async () => { vi.unstubAllEnvs(); });
+	const repository = commandRepositoryId(join(root, '.git'));
+	const url = 'https://hub.test.ts.net';
+	const expected = { branch, checkout: { repository, commit: initial } };
+	const calls: unknown[] = [];
+	const checked: string[] = [];
+	let saved = '';
+	const writes = createWriteService({ hubRoot: HUB, contentRoot: root }, {
+		readCheckout, validate: async () => false,
+		landing: {
+			prepareLand: async (command) => {
+				calls.push(command);
+				if (calls.length === 1) return { message: '충돌을 먼저 해결하세요.' };
+				if (calls.length === 2) return { commit: '0'.repeat(40) };
+				saved = await commit(draft);
+				return { commit: saved };
+			},
+			withCandidate: async (commit, use) => {
+				checked.push(commit);
+				await use({ commit });
+				return true;
+			},
+			publish: async (_, apply) => await apply() === true
+		}
+	}, { testResources: true });
+	const submit = (value: unknown) => writes.land(new Request(url + land, {
+		method: 'POST', headers: headers({ url }), body: JSON.stringify(value)
+	}));
+	await writeFile(join(draft, file), title('미저장 변경'));
+	expect((await submit({ branch, checkout: { ...expected.checkout, repository: '0'.repeat(64) } })).status).toBe(409);
+	expect(calls).toEqual([]);
+	expect(await (await submit(expected)).json()).toMatchObject({ state: 'rejected', code: 'experiment' });
+	expect(await (await submit(expected)).json()).toMatchObject({ state: 'rejected', code: 'conflict' });
+	expect(checked).toEqual([]);
+	const result = await submit(expected);
+	expect(await result.json()).toEqual({ state: 'landed', head: saved });
+	expect(calls).toEqual([expected, expected, expected]);
+	expect(checked).toEqual([saved]);
+	expect(await head()).toBe(saved);
 });
