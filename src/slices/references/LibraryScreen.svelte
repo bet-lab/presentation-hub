@@ -6,6 +6,7 @@
 	import { Button } from '$hub-ui/ui/button/index.ts';
 	import type Library from './Library.svelte';
 	import { librarySession } from './library.svelte.ts';
+	import { panelEscape } from './keyboard.client.ts';
 	import { builtGeneration } from './screen.wire.ts';
 	import { tiles, marking, type Tile } from './browser.client.ts';
 	import { readFilters, matches, kinds, emptyText } from './filters.client.ts';
@@ -127,10 +128,7 @@
 
 	/** 상위 대화창, 입력과 한글 조합이 먼저 키를 받는다. */
 	function escape(event: KeyboardEvent) {
-		if (event.key !== 'Escape' || !selected || event.isComposing || event.defaultPrevented ||
-			document.querySelector('[role="dialog"], [role="alertdialog"], [role="menu"]') ||
-			!(event.target instanceof Element && event.target.closest('[data-library]')) ||
-			event.target.closest('input, textarea, select, [contenteditable]')) return;
+		if (!selected || !panelEscape(event)) return;
 		event.preventDefault();
 		void close();
 	}
