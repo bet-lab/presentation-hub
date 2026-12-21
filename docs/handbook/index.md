@@ -21,7 +21,7 @@ catalog_schema: 1
 
 > 차례 8 B에서는 [`hub land`](../../skills/landing-content/SKILL.md)로 실험에 커밋한 내용을 라이브에 반영한다. [쓰기 순서와 중단 복구](architecture.md#쓰기-순서와-중단-복구), [구독과 여러 창](architecture.md#읽기와-여러-창의-알림), [반영 검사](verification.md#실험-반영과-라이브-갱신)에서 처리와 확인 방법을 볼 수 있다.
 
-> 차례 8 C에서는 [같은 기기의 작업 사본](operations.md#작업-공간과-실험)을 `hub try`로 받아 파일을 고친다. 허브가 자동 저장하며 [따라잡기와 복구](architecture.md#짓는-차례-8-관리-작업-사본)를 맡는다. [작업 사본 검사](verification.md#관리-작업-사본과-따라잡기)는 충돌 중 새로 연 발표도 확인한다.
+> 차례 8 C에서는 [같은 기기의 작업 사본](operations.md#작업-공간과-실험)을 `hub try`로 받아 파일을 고친다. 허브가 자동 저장하며 [시작 복구와 따라잡기](architecture.md#짓는-차례-8-관리-작업-사본)를 맡는다. [작업 사본 검사](verification.md#관리-작업-사본과-따라잡기)는 충돌 중 새로 연 발표와 재시작 뒤의 읽기 중단을 확인한다.
 
 ## Catalog
 
