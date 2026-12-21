@@ -2,7 +2,7 @@ import { mkdirSync, renameSync, statSync, symlinkSync, unlinkSync, utimesSync, w
 import { dirname, join } from 'node:path';
 import { describe, expect, it, onTestFinished, vi } from 'vitest';
 import { watchBakeInputs, type BakeChangeJson } from '../../src/slices/stage-build/bake-watch.server.ts';
-import type { WatchMode } from '../../src/slices/stage-build/tree-watch.server.ts';
+import { DEFAULT_WATCH_MODE, type WatchMode } from '../../src/slices/stage-build/tree-watch.server.ts';
 import { tempDir } from '../helpers/build.ts';
 
 // 실제 감시 손잡이에 파일 이름 없는 알림과 운영체제 오류를 보낸다.
@@ -22,7 +22,7 @@ const DECK = { kind: 'deck', id: 'demo' } as const;
 const RESCAN = { kind: 'rescan' } as const;
 
 /** 실제 폴더와 그 폴더를 가리키는 링크를 함께 쓴다. 두 번 주어진 매체 폴더는 한 번만 알린다. */
-async function fixture(watchMode: WatchMode, existing: string[] = []) {
+async function fixture(watchMode: WatchMode, existing: string[] = [], prepare?: (path: (name: string) => string) => void) {
 	const tmp = await tempDir('ph-bake-watch-');
 	onTestFinished(tmp.cleanup);
 	const contentRoot = join(tmp.dir, 'link');
@@ -37,6 +37,7 @@ async function fixture(watchMode: WatchMode, existing: string[] = []) {
 		writeFileSync(path(name), text);
 	};
 	for (const name of existing) put(name);
+	prepare?.(path);
 	const changes: BakeChangeJson[] = [];
 	const errors: unknown[] = [];
 	const objectHomes = [...HOMES, HOMES[1]].map((home) => join(contentRoot, home));
@@ -71,6 +72,52 @@ describe.each(['native', 'poll'] as const)('자동 굽기 %s 감시', (mode) => 
 		await observe(() => put(deck), DECK);
 		await observe(() => renameSync(path('decks/demo'), path('decks/new-id')), DECK, { kind: 'deck', id: 'new-id' });
 		expect(errors).toEqual([]);
+	});
+
+	it.each(['폴더', '파일'])('%s 링크의 대상이 뒤늦게 생기거나 교체·삭제·복구돼도 해당 덱만 알린다', async (kind) => {
+		const folder = kind === '폴더';
+		const link = folder ? 'decks/demo' : 'decks/demo/deck.json';
+		const target = folder ? 'outside/deck.json' : 'outside.json';
+		const other = folder ? 'next/deck.json' : 'next.json';
+		const { path, put, observe, changes, errors } = await fixture(mode, ['decks/direct/deck.json', other], (at) => {
+			if (!folder) mkdirSync(at('decks/demo'));
+			symlinkSync(at(folder ? 'outside' : target), at(link), folder ? 'dir' : 'file');
+		});
+		await observe(() => put(target), DECK);
+		await observe(() => put(target, 'saved'), DECK);
+		await observe(() => {
+			put('incoming', 'replacement');
+			renameSync(path('incoming'), path(target));
+		}, DECK);
+		await observe(() => unlinkSync(path(target)), DECK);
+		await observe(() => put(target, 'restored'), DECK);
+		await observe(() => {
+			symlinkSync(path(folder ? 'next' : other), path('incoming'), folder ? 'dir' : 'file');
+			renameSync(path('incoming'), path(link));
+		}, DECK);
+		await observe(() => put(other, 'retargeted'), DECK);
+		expect(changes).toEqual([DECK]);
+		expect(errors).toEqual([]);
+	});
+
+	it('일반 덱이 파일 링크로 바뀌면 새 대상을 읽고 닫은 뒤에는 알리지 않는다', async () => {
+		const file = 'decks/demo/deck.json';
+		const { path, put, observe, changes, close } = await fixture(mode, [file, 'target']);
+		await observe(() => {
+			symlinkSync(path('target'), path('incoming'));
+			renameSync(path('incoming'), path(file));
+		}, DECK);
+		await observe(() => put('target', 'saved'), DECK);
+		changes.length = 0;
+		const later: BakeChangeJson[] = [];
+		const next = watchBakeInputs({
+			contentRoot: path('.'), objectHomes: [], watchMode: mode, onChange: (event) => later.push(event)
+		});
+		onTestFinished(next.close);
+		close();
+		put('target', 'after');
+		await expect.poll(() => later, { timeout: 5000 }).toEqual([DECK]);
+		expect(changes).toEqual([]);
 	});
 
 	it('같은 해시 이름과 길이로 바이트를 바꾸고 시각을 되돌려도 기기·내용·예제 각각에서 알린다', async () => {
@@ -191,4 +238,29 @@ it('이름 없는 알림과 운영체제 오류는 대조를 청하고 감시가
 	await observe(() => handle.emit('error', failure), RESCAN);
 	expect(errors).toEqual([failure]);
 	await observe(() => put('decks/demo/deck.json', 'again'), DECK);
+});
+
+it.skipIf(DEFAULT_WATCH_MODE !== 'native')('재귀 감시의 첫 대조 뒤에는 링크가 있는 덱만 주기적으로 확인한다', async () => {
+	vi.useFakeTimers();
+	onTestFinished(() => { vi.useRealTimers(); });
+	const { path, put, changes } = await fixture('native', ['decks/direct/deck.json', 'target'], (at) => {
+		mkdirSync(at('decks/demo'));
+		symlinkSync(at('target'), at('decks/demo/deck.json'));
+	});
+	const handle = lastWatch();
+	vi.advanceTimersByTime(500);
+	put('decks/direct/deck.json', 'direct');
+	put('target', 'linked');
+	vi.advanceTimersByTime(500);
+	expect(changes).toEqual([DECK]);
+	// 링크를 일반 파일로 바꾸는 알림을 받으면 다음 눈금부터 이 덱도 훑지 않는다.
+	const file = path('decks/demo/deck.json');
+	unlinkSync(file);
+	writeFileSync(file, 'normal');
+	handle.emit('change', 'rename', 'demo/deck.json');
+	expect(changes).toEqual([DECK, DECK]);
+	changes.length = 0;
+	writeFileSync(file, 'again');
+	vi.advanceTimersByTime(500);
+	expect(changes).toEqual([]);
 });

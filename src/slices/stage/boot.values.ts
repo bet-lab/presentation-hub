@@ -19,6 +19,17 @@ export class GenerationName {
 	}
 }
 
+/** 라이브 발표 문서의 입력을 식별한다. 세대와 달리 노트나 선택한 매체가 달라도 바뀐다. */
+export class DeckInput {
+	declare private readonly nominal: void;
+	private constructor(readonly text: string) {}
+
+	/** 서버가 보낸 64자리 소문자 16진수만 입력 판으로 받는다. */
+	static parse(raw: unknown): DeckInput | InvalidValue {
+		return typeof raw === 'string' && /^[0-9a-f]{64}$/.test(raw) ? new DeckInput(raw) : new InvalidValue();
+	}
+}
+
 /** 덱 파일에서 찾은 것의 규칙 이름(deck-catalog 의 rule) */
 export class IssueRule {
 	declare private readonly nominal: void;

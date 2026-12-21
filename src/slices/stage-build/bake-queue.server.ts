@@ -2,6 +2,8 @@
 export type BakeJob = {
 	id: string;
 	signal: AbortSignal;
+	/** 재저장과 삭제 때는 그룹이 빌 때까지 기다린다. 큐를 닫을 때만 그 대기를 끊는다. */
+	shutdown: AbortSignal;
 	/** 이 실행의 결과를 아직 반영할 수 있는가. 게시 직전 호출부가 입력 서명도 대조한다. */
 	isCurrent(): boolean;
 };
@@ -27,7 +29,7 @@ export function createBakeQueue(o: {
 	run(job: BakeJob): Promise<void | 'busy'>;
 	onError?(id: string, error: unknown): void;
 }): BakeQueue {
-	let closed = false;
+	const shutdown = new AbortController();
 	let active: { id: string; stop: AbortController } | null = null;
 	const timers = new Map<string, ReturnType<typeof setTimeout>>();
 	// 기다린 차례대로 실행한다. 값은 이 시도도 잠금을 못 얻었을 때 기다릴 시간이다.
@@ -80,7 +82,7 @@ export function createBakeQueue(o: {
 			/** 같은 덱의 다음 실행과도 구분한다. */
 			const isCurrent = (): boolean => active?.stop === stop && !stop.signal.aborted;
 			try {
-				const result = await o.run({ id, signal: stop.signal, isCurrent });
+				const result = await o.run({ id, signal: stop.signal, shutdown: shutdown.signal, isCurrent });
 				if (result === 'busy' && isCurrent()) schedule(id, retry, Math.min(retry * 2, MAX_RETRY_MS));
 			} catch (error) {
 				if (isCurrent()) report(id, error);
@@ -93,7 +95,7 @@ export function createBakeQueue(o: {
 
 	return {
 		invalidate(id) {
-			if (closed) return;
+			if (shutdown.signal.aborted) return;
 			forget(id);
 			schedule(id, o.settleMs ?? 1000, FIRST_RETRY_MS);
 			if (active?.id === id) active.stop.abort();
@@ -105,7 +107,7 @@ export function createBakeQueue(o: {
 		},
 		idle,
 		close() {
-			closed = true;
+			shutdown.abort();
 			for (const timer of timers.values()) clearTimeout(timer);
 			timers.clear();
 			ready.clear();

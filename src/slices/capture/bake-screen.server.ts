@@ -1,5 +1,5 @@
 /** 한 문서의 열기·탐색·촬영. 세 문서가 각각 이 수명 안에서 모든 자리를 순서대로 방문한다. */
-import type { Page } from '@playwright/test';
+import type { Page, Request } from '@playwright/test';
 import { mediaProblems, repaintInPage, within } from '../../platform/capture-browser.server.ts';
 import { decodeFrame, type BakeComparisonInput, type BakeFailure } from './bake-comparison.server.ts';
 import { settleInPage, STOP_LIMIT } from './stops.server.ts';
@@ -28,20 +28,35 @@ export function bakeScreen(page: Page, source: BakeSource, input: BakeComparison
 	const { format, url, files } = source;
 	let place = { stop: 0, segmentId: input.segmentIds[0] ?? '' };
 	let phase: BakeFailure['phase'] = 'open';
-	const fail = (at: BakeFailure['phase'], error: unknown) => failures.push(captureFailure(format, at, error, at === 'open' ? undefined : place));
+	// 세 문서는 실패 기록만 함께 쓴다. 늦게 도착한 응답도 요청을 시작한 자리에 귀속한다.
+	const requested = new WeakMap<Request, typeof place>();
+	let failed = false;
+	let stopped = false;
+	const fail = (at: BakeFailure['phase'], error: unknown, origin = place) => {
+		if (stopped) return;
+		if (origin.stop === place.stop) failed = true;
+		failures.push(captureFailure(format, at, error, at === 'open' || at === 'count' ? undefined : origin));
+	};
 	page.on('pageerror', (error) => fail('capture', error));
 	page.on('request', (request) => {
+		requested.set(request, place);
 		if (!files) return;
 		const target = new URL(request.url());
 		target.hash = '';
 		if (target.protocol === 'data:' || target.protocol === 'blob:' || files.has(target.href)) return;
 		fail('request', `구운 파일 밖의 요청: ${target.protocol} ${request.resourceType()}`);
 	});
+	// 주 문서의 탐색 실패는 goto가 자리 없는 열기 오류로 기록한다.
+	const opening = (request: Request) =>
+		phase === 'open' && request.resourceType() === 'document' && request.url().split('#')[0] === url.split('#')[0];
 	page.on('requestfailed', (request) => {
-		fail('request', `끊긴 요청(${request.failure()?.errorText ?? '까닭 모름'}): ${request.resourceType()}`);
+		if (opening(request)) return;
+		fail('request', `끊긴 요청(${request.failure()?.errorText ?? '까닭 모름'}): ${request.resourceType()}`, requested.get(request));
 	});
 	page.on('response', (response) => {
-		if (response.status() >= 400) fail('request', `받지 못한 파일(${response.status()}): ${response.request().resourceType()}`);
+		const request = response.request();
+		if (opening(request)) return;
+		if (response.status() >= 400) fail('request', `받지 못한 파일(${response.status()}): ${request.resourceType()}`, requested.get(request));
 	});
 
 	/** 캡처 창구 밖의 글꼴·매체 실패도 따로 확인한다. */
@@ -57,36 +72,50 @@ export function bakeScreen(page: Page, source: BakeSource, input: BakeComparison
 	async function settle(stop: number | null): Promise<boolean> {
 		phase = 'ready';
 		const count = await page.evaluate(settleInPage, stop);
-		if (typeof count === 'string') {
+		if (page.url() !== url) {
+			fail('open', '캡처 문서의 주소가 바뀌었다');
+			stopped = true;
+		} else if (typeof count === 'string') {
 			fail('ready', count);
+			// 첫 준비가 거절되면 자리 수를 모른다. 시간 초과 뒤에는 장면의 작업이 남아 있을 수 있다.
+			if (stop === null || /^(ready-timeout|no-deck|deck-rejected):/.test(count)) stopped = true;
 		} else if (count !== input.segmentIds.length) {
-			failures.push(captureFailure(format, 'count', `정지 자리가 ${input.segmentIds.length}개가 아니다: ${count}개`));
-			return false;
+			fail('count', `정지 자리가 ${input.segmentIds.length}개가 아니다: ${count}개`);
+			stopped = true;
 		}
-		if (page.url() !== url) fail('open', '캡처 문서의 주소가 바뀌었다');
-		await assets();
-		return typeof count === 'number';
+		if (!stopped) await assets();
+		return !stopped;
 	}
 
 	/** 첫 자리부터 seek한다. 준비와 두 번의 촬영에 하나의 시간 한도를 쓴다. */
 	async function shoot(stop: number) {
-		const previous = failures.length;
-		if (!await settle(stop) || previous !== failures.length) return;
+		if (!await settle(stop) || failed) return;
 		phase = 'capture';
-		const before = await page.screenshot();
-		await page.evaluate(repaintInPage);
-		const after = await page.screenshot();
-		await assets();
-		phase = 'capture';
-		return { before: await decodeFrame(before, input.canvas), after: await decodeFrame(after, input.canvas) };
+		try {
+			const before = await page.screenshot();
+			await page.evaluate(repaintInPage);
+			const after = await page.screenshot();
+			await assets();
+			phase = 'capture';
+			const shots = { before: await decodeFrame(before, input.canvas), after: await decodeFrame(after, input.canvas) };
+			return failed ? undefined : shots;
+		} catch (error) {
+			// 끝난 촬영·해독의 실패는 이 자리만 건너뛴다.
+			if (phase !== 'capture' || page.isClosed() || (error instanceof Error && error.name === 'TimeoutError')) throw error;
+			fail(phase, error);
+			return;
+		}
 	}
 
 	/** 현재 단계와 자리로 기록하고 시간 초과 뒤에는 호출자가 문맥을 닫는다. */
 	async function limited<T>(run: () => Promise<T>, limit: number): Promise<T | undefined> {
+		if (stopped) return;
 		try {
 			return await within(run(), limit, '60초 안에 자리의 준비와 촬영을 마치지 못했다');
 		} catch (error) {
+			// within은 진행 중인 호출을 취소하지 않는다. 이 문서에서는 더 이상 이동하지 않는다.
 			fail(phase, error);
+			stopped = true;
 			return;
 		}
 	}
@@ -94,16 +123,21 @@ export function bakeScreen(page: Page, source: BakeSource, input: BakeComparison
 	let firstDeadline = 0;
 	return {
 		format,
+		get stopped() { return stopped; },
 		/** 처음 열린 자리도 준비 실패를 놓치지 않고 확인한 뒤 세 문서의 수가 맞을 때까지 기다린다. */
 		open: () => limited(async () => {
-			await page.goto(url, { waitUntil: 'domcontentloaded' });
+			const response = await page.goto(url, { waitUntil: 'domcontentloaded' });
+			if (response && response.status() >= 400) throw new Error(`캡처 문서를 열지 못했다(${response.status()})`);
 			firstDeadline = performance.now() + STOP_LIMIT;
 			return settle(null);
 		}, STOP_LIMIT),
 		/** 다음 자리에 갈 때 이전 자리의 PNG나 해독한 화면을 보관하지 않는다. */
 		capture(stop: number, segmentId: string) {
+			if (stopped) return;
+			if (stop !== place.stop) failed = false;
 			place = { stop, segmentId };
-			return limited(() => shoot(stop), stop ? STOP_LIMIT : Math.max(0, firstDeadline - performance.now()));
+			const limit = stop ? STOP_LIMIT : Math.max(0, firstDeadline - performance.now());
+			return limited(() => shoot(stop), limit);
 		}
 	};
 }
