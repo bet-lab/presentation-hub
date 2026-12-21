@@ -612,7 +612,7 @@ export function createMoveDrawing(o: MoveDrawingOptions): MoveDrawing {
 			const isCurrent = i === index;
 			const shown = target.segments.get(i);
 			if (shown !== undefined) {
-				// 모핑 이외의 전환에서는 화면에 있던 나가는 구간을 그리던 시각에서 되감지 않는다(segment.decide.ts 의 leavingInput)
+				// 모핑 후보가 없으면 나가는 구간을 그리던 시각에서 되감지 않는다(segment.decide.ts 의 leavingInput)
 				const input = work.morph === null && d.visibility instanceof LeavingLayer ? leavingInput(shown.input, d.input) : d.input;
 				const same = sameInput(shown.input, input);
 				// 기준 화면으로 가는 이동(건너뛰기)은 같은 입력의 그리기가 아직 끝나지 않았으면(앞 이동이 같은 자리로 가다 그만둬졌다) 다시
@@ -809,7 +809,7 @@ export function createMoveDrawing(o: MoveDrawingOptions): MoveDrawing {
 		return loads;
 	};
 
-	/** 전환이 있는 첫 프레임에서만 짝을 판정한다. 이어 가기는 씨앗까지 맞으면 곧바로, 모핑은 두 그림을 본 뒤에 알린다. */
+	/** 전환의 첫 프레임에 선언 짝을 판정한다. 모핑 후보가 있을 때만 두 기준 그림을 기다린다. */
 	const beginTransition = (showing: Showing, frame: Frame, move: number, job: Job): AnchorTransition | null => {
 		if (!(frame.transition instanceof Transition)) return null;
 		const to = stopAt(showing.plan, frame.stop)?.segment.value;
@@ -827,6 +827,13 @@ export function createMoveDrawing(o: MoveDrawingOptions): MoveDrawing {
 			});
 		}
 		if ((typeof __PH_MORPH__ === 'undefined' || __PH_MORPH__) && enter instanceof MorphEnter) {
+			if (enter.candidates.length === 0) {
+				o.transition({
+					type: 'transition', seq, move, segment: planned.id, requested: 'morph', actual: 'crossfade',
+					matched: [], excluded: [], reason: '공통으로 선언한 앵커가 없다'
+				});
+				return null;
+			}
 			return prepareAnchors({
 				job, readiness: o.readiness, from: frame.transition.from.value, to, candidates: enter.candidates,
 				hold: (segment) => screen.hold(segment),

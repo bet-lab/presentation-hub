@@ -172,8 +172,8 @@ describe('전환을 그린다', () => {
 });
 
 describe('나가는 구간의 시각', () => {
-	it('앞으로 와서 머물던 구간은 전환이 시작돼도 그리던 시각에 서고, 기준 시각으로 되감기지 않는다', async () => {
-		const h = start({ heldFrames: true, playback: fakePlayback({ flowing: true }), expandDeck: () => entering({ kind: 'crossfade' }) });
+	it.each(['crossfade', 'morph'])('공통 앵커 없는 %s 전환에서 앞 구간은 머물던 시각에 서고 기준 시각으로 되감기지 않는다', async (kind) => {
+		const h = start({ heldFrames: true, playback: fakePlayback({ flowing: true }), expandDeck: () => entering({ kind }) });
 		h.send(deckMessage(1, { at: 0 }));
 		await passFrames(h);
 		// 자리 1(구간 0 의 끝 자리, 기준 시각 0.8초)로 앞으로 가서(800ms) 닿은 뒤 500ms 를 머문다. 머무는 동안 장면 시각이 흐른다
@@ -340,11 +340,12 @@ const morph: TimelineJson = {
 };
 
 /** 들어오는 기준 그림에서만 준비를 늦춘다. 활성·대기 화면의 그리기는 별개다. */
-async function waitingForEntry() {
+async function waitingForEntry(timeline: TimelineJson = morph) {
 	const entry = deferred<void>();
+	const inputs: Input[] = [];
 	const b = fakeScene('b');
 	const h = start({
-		heldFrames: true, playback: fakePlayback({ flowing: true }), expandDeck: () => morph,
+		heldFrames: true, playback: fakePlayback({ flowing: true }), expandDeck: () => timeline,
 		chunks: {
 			[abs(`${GEN}/scenes/a.js`)]: fakeScene('a'),
 			[abs(`${GEN}/scenes/b.js`)]: {
@@ -354,6 +355,7 @@ async function waitingForEntry() {
 					return {
 						...mounted,
 						update(next: Input) {
+							inputs.push(next);
 							mounted.update(next);
 							if (next.phase === 'entering') return entry.promise;
 						}
@@ -366,13 +368,29 @@ async function waitingForEntry() {
 	await passFrames(h);
 	h.send(key('ArrowRight'));
 	await flush();
-	return { h, entry };
+	return { h, entry, inputs };
 }
 
 /** 도착 답과 별도로 보낸 실제 전환 선택만 고른다. */
 const reports = (h: Harness) => h.replies.filter((reply) => typeof reply === 'object' && reply !== null && 'type' in reply && reply.type === 'transition');
 
 describe('모핑의 두 기준 화면과 재생 시계', () => {
+	it('후보가 비면 첫 프레임에 교차를 알리고 준비 약속이 남아 있어도 들어오는 장면의 시각이 흐른다', async () => {
+		const { h, entry, inputs } = await waitingForEntry(entering({ kind: 'morph' }));
+		expect(reports(h)).toEqual([expect.objectContaining({
+			seq: 1, move: 2, segment: 's2', requested: 'morph', actual: 'crossfade',
+			matched: [], excluded: [], reason: '공통으로 선언한 앵커가 없다'
+		})]);
+		await tick(h, 16);
+		await tick(h, 500);
+		expect(layer(h, 'b')?.opacity).toBe('0.5');
+		expect(inputs.at(-1)).toMatchObject({ phase: 'entering', time: 2.75 });
+		entry.resolve();
+		await tick(h, 500);
+		expect(inputs.at(-1)).toMatchObject({ phase: 'active', time: 3.25 });
+		expect(reports(h)).toHaveLength(1);
+	});
+
 	it('오래 머문 앞 구간을 마지막 기준 시각으로 되돌리고 두 장면의 입력을 고정한다', async () => {
 		const h = start({ heldFrames: true, playback: fakePlayback({ flowing: true }), expandDeck: () => morph });
 		h.send(deckMessage(1, { at: 0 }));
@@ -397,6 +415,7 @@ describe('모핑의 두 기준 화면과 재생 시계', () => {
 			excluded: [expect.objectContaining({ name: 'heading', reason: expect.any(String) })]
 		})]);
 		await tick(h, 500);
+		expect(lastInput(h, 'b')).toMatchObject({ phase: 'active', time: 2.25 });
 		await passFrames(h);
 		expect(lastInput(h, 'b')).toMatchObject({ phase: 'active' });
 		expect(stops(h.replies).at(-1)).toMatchObject({ at: 2 });
