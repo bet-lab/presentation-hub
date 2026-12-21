@@ -180,34 +180,46 @@ export function itemPieces(value: LibraryItemJson): string[] {
 	return pieces(modelOf(value)).map((piece) => piece.text);
 }
 
-/** 글과 메모 안의 'media:' 문자열을 매체로 잘못 세지 않도록 세부 값 중 실제 매체 칸만 읽는다. */
-function mediaIssues(file: string, value: LibraryItemJson) {
-	const declared = new Set(value.media);
-	const issues: ReturnType<typeof issue>[] = [];
-	/** 빠진 매체는 항목의 목록 대신 실제로 사용한 칸을 짚는다. */
-	function check(field: string, ref?: string) {
-		if (ref !== undefined && !declared.has(ref)) {
-			issues.push(issue(file, '/detail/' + field, 'missing-media', '세부 값에서 쓴 매체를 media 목록에도 적는다.'));
-		}
+type MediaRole = 'image' | 'video' | 'svg' | 'pdf' | 'extraction';
+
+/** 메모 안의 문자열은 빼고 실제 매체 칸을 읽는다. 같은 해시라도 쓰인 위치와 용도는 합치지 않는다. */
+export function itemMediaUses(value: LibraryItemJson) {
+	const file = checked(ItemId.parse(value.id)).path();
+	const uses: { file: string; path: string; sha256: string; role: MediaRole }[] = [];
+	function add(path: string, role: MediaRole, ref?: string) {
+		if (ref !== undefined) uses.push({ file, path, role, sha256: ref.slice('media:'.length) });
 	}
 	if (value.kind === 'site' || value.kind === 'effect') {
-		check('recording', value.detail?.recording);
-		value.detail?.captures?.forEach((ref, i) => check('captures/' + i, ref));
+		add('/detail/recording', 'video', value.detail?.recording);
+		value.detail?.captures?.forEach((ref, i) => add('/detail/captures/' + i, 'image', ref));
 	} else if (value.kind === 'deck') {
-		check('pdf', value.detail?.pdf);
-		check('extraction', value.detail?.extraction);
+		add('/detail/pdf', 'pdf', value.detail?.pdf);
+		add('/detail/extraction', 'extraction', value.detail?.extraction);
 		value.detail?.pages.forEach((entry, i) => {
-			check(`pages/${i}/image`, entry.image);
-			check(`pages/${i}/overlay`, entry.overlay);
+			add(`/detail/pages/${i}/image`, 'image', entry.image);
+			add(`/detail/pages/${i}/overlay`, 'image', entry.overlay);
 		});
 	} else if (value.kind === 'asset') {
 		const detail = value.detail;
-		if (detail && (detail.kind === 'image' || detail.kind === 'video' || detail.kind === 'svg')) check('value', detail.value);
-	} else if (value.kind !== 'taste') {
+		if (detail && (detail.kind === 'image' || detail.kind === 'video' || detail.kind === 'svg')) {
+			add('/detail/value', detail.kind, detail.value);
+		}
+	} else if (value.kind === 'taste') {
+		// 캔버스에서 쓴 그림의 주소와 이 목록은 checkCanvases에서 대조한다.
+		value.media.forEach((ref, i) => add('/media/' + i, 'image', ref));
+	} else {
 		const exhaustive: never = value;
 		return exhaustive;
 	}
-	return issues;
+	return uses;
+}
+
+/** 빠진 매체는 항목의 목록 대신 실제로 사용한 칸을 짚는다. */
+function mediaIssues(file: string, value: LibraryItemJson) {
+	const declared = new Set(value.media);
+	return itemMediaUses(value).flatMap(({ path, sha256 }) => declared.has('media:' + sha256) ? [] : [
+		issue(file, path, 'missing-media', '세부 값에서 쓴 매체를 media 목록에도 적는다.')
+	]);
 }
 
 /** null과 생략은 저장할 때 구별하되, 둘 다 까닭을 고를 수 없다. */

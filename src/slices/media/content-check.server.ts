@@ -6,7 +6,8 @@ import { readRelationName } from './derived.wire.ts';
 import { InvalidDerived } from './derived.values.ts';
 import { isDocument } from './document.server.ts';
 import { derivedDir, metaFile, objectFile, objectHomes } from './homes.server.ts';
-import type { DeckMediaJson, ReadCheckout } from './ports.ts';
+import { mediaUseIssue } from './item-media.server.ts';
+import type { DeckMediaJson, LibraryMediaUse, ReadCheckout } from './ports.ts';
 import { openMediaShelf } from './serve.server.ts';
 import { storeHash } from './store.server.ts';
 import { mediaTransferPlan, type MediaFileJson } from './transfer-plan.server.ts';
@@ -15,7 +16,7 @@ import { mediaTransferPlan, type MediaFileJson } from './transfer-plan.server.ts
 type Issue = { file: string; path: string; rule: string; message: string };
 type Use = { at: Pick<Issue, 'file' | 'path'> } & ({ kind: 'deck'; deck: string; segment: string | null } | { kind: 'item' });
 /** 검증된 항목에서만 매체를 읽고 라이브러리 오류는 원래 경로 그대로 보낸다. */
-type Library = { ok: true; value: { items: readonly { id: string; media: readonly string[] }[] } }
+type Library = { ok: true; mediaUses: readonly LibraryMediaUse[]; value: { items: readonly { id: string; media: readonly string[] }[] } }
 	| { ok: false; issues: Issue[] };
 
 const absent = (error: unknown) => error instanceof Error && 'code' in error && error.code === 'ENOENT';
@@ -94,6 +95,7 @@ export async function checkContentMedia(
 		}));
 	}
 	const shelf = openMediaShelf(roots, ports);
+	const verified = new Map<string, string>();
 	let homes: string[] | undefined;
 	for (const [sha, locations] of uses) {
 		/** 누락된 덱 매체는 기존 명령의 덱·구간·역할 진단을 쓴다. 항목은 JSON 포인터를 유지한다. */
@@ -123,7 +125,10 @@ export async function checkContentMedia(
 			for (const object of plan) {
 				if (!await shelf.verified(object.sha256, object)) {
 					await report(object.sha256, roles.get(object.sha256), true);
-				} else if (isDocument(object.type)) {
+					continue;
+				}
+				if (object.sha256 === sha) verified.set(sha, object.type);
+				if (isDocument(object.type)) {
 					const message = `덱에서는 그림·영상만 쓸 수 있다. media:${object.sha256}`;
 					for (const { kind, at } of locations) {
 						if (kind === 'deck') issues.push({ ...at, rule: 'media-format', message });
@@ -134,6 +139,15 @@ export async function checkContentMedia(
 			for (const { at } of locations) issues.push({
 				...at, rule: 'media-metadata-invalid', message: `media:${sha}의 메타와 파생본 관계를 확인한다`
 			});
+		}
+	}
+	// 누락·훼손은 위에서 /media 위치에 보고했다. 용도는 바이트까지 확인한 원본과만 대조한다.
+	if (library.ok) {
+		for (const use of library.mediaUses) {
+			const type = verified.get(use.sha256);
+			if (type === undefined) continue;
+			const issue = mediaUseIssue(use, type);
+			if (issue) issues.push(issue);
 		}
 	}
 	return {

@@ -1,7 +1,7 @@
 /** 조립부에 공개하는 동기 경계. 한 판의 입력만 받고 파일을 직접 읽거나 쓰지 않는다. */
 import { issue, REASONS_PATH } from './file.values.ts';
 import { decodeFile, itemPath, referenceInputs } from './files.wire.ts';
-import { editItem, itemPieces, readItems, type LibraryItemJson } from './item.wire.ts';
+import { editItem, itemMediaUses, itemPieces, readItems, type LibraryItemJson } from './item.wire.ts';
 import type { ChangeItem, HasReference, ReferenceFile, ReferenceResult, ReferenceTarget } from './ports.ts';
 import { readReasons, reasonBook, type ReasonsJson } from './reasons.wire.ts';
 
@@ -17,6 +17,11 @@ export type ReferenceCatalog = {
 	targets: ReferenceTarget[];
 	hashes: string[];
 };
+
+/** 사용처는 검사에만 넘기고 조회와 편집에 쓰는 목록에는 넣지 않는다. */
+export function withMediaUses<T extends ReferenceCatalog>(result: ReferenceResult<T>) {
+	return result.ok ? { ...result, mediaUses: result.value.items.flatMap(itemMediaUses) } : result;
+}
 
 /** 원본이 없는 항목을 읽지 않도록 같은 판의 원본 id와 까닭을 주입한다. */
 export function readLibraryItem(

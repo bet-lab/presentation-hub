@@ -79,12 +79,21 @@ async function validate(
 		if (path.startsWith('library/taste/') && !folders.has(path.slice(0, path.lastIndexOf('/')))) throw changed();
 	}
 	if ([...media].some((ref) => !used.has(ref))) throw changed();
-	if (plan.media) await verify(site.root, plan.media);
+	const changedFiles = new Set(plan.files.map(({ path }) => path));
+	const uses = after.mediaUses.filter(({ file }) => changedFiles.has(file));
+	if (plan.media) {
+		await verify(site.root, plan.media);
+		library.verifyMediaUses(
+			uses.filter(({ sha256 }) => media.has('media:' + sha256)),
+			plan.media.added.map(({ ref, type }) => ({ sha256: ref.slice('media:'.length), type }))
+		);
+	}
 	// 재측정에서 새로 준비하지 않은 기존 첨부물도 원래 커밋의 메타와 기기 바이트로 확인한다.
 	const retained = [...used].filter((ref) => !media.has(ref)).map((ref) => ref.slice('media:'.length));
 	if (retained.length) {
 		const source = await readTransferFiles(site, base, 'library');
-		await library.verifyMedia(site.root, site.commonDir, source.media, retained);
+		await library.verifyMedia(site.root, site.commonDir, source.media, retained,
+			uses.filter(({ sha256 }) => !media.has('media:' + sha256)));
 	}
 }
 

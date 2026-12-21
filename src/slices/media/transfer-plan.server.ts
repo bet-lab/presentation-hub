@@ -1,6 +1,8 @@
 import { DerivedRole, InvalidDerived } from './derived.values.ts';
 import { imageType, readRelationName, RELATION_TEXT } from './derived.wire.ts';
 import { isDocument } from './document.server.ts';
+import { verifyMediaUses } from './item-media.server.ts';
+import type { LibraryMediaUse } from './ports.ts';
 import { MediaType } from './media-hash.values.ts';
 import { storeHash, storeObject, type MediaObjectJson } from './store.server.ts';
 
@@ -81,7 +83,7 @@ export function mediaTransferPlan(files: readonly MediaFileJson[], originals?: r
 /** 공유·동기화에서는 미사용 메타도 전송한다. 원본이 메타 목록에서 통째로 빠진 경우도 전송 전에 잡는다. */
 export function contentTransferPlan(
 	files: readonly MediaFileJson[],
-	library: { ok: true; value: { hashes: readonly string[] } } | { ok: false },
+	library: { ok: true; mediaUses: readonly LibraryMediaUse[]; value: { hashes: readonly string[] } } | { ok: false },
 	deckHashes: readonly string[]
 ): MediaObjectJson[] {
 	if (!library.ok) throw new Error('라이브러리의 참조를 확인하세요.');
@@ -90,5 +92,6 @@ export function contentTransferPlan(
 	for (const hash of [...deckHashes, ...library.value.hashes]) {
 		if (!registered.has(hash)) throw new Error(`참조한 매체의 메타가 없습니다. ${hash}`);
 	}
+	verifyMediaUses(library.mediaUses, all);
 	return all;
 }
