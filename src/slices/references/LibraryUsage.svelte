@@ -1,4 +1,6 @@
 <script lang="ts">
+	import { resolve } from '$app/paths';
+	import { page } from '$app/state';
 	import { Button } from '$hub-ui/ui/button/index.ts';
 	import type { Catalog } from './browser.client.ts';
 	import { usageFor, type UsageTarget } from './usage.client.ts';
@@ -8,6 +10,7 @@
 	} = $props();
 	const usage = $derived(usageFor(data, target));
 	const heading = $props.id();
+	const workspace = $derived(page.params.name);
 </script>
 
 <section aria-labelledby={heading} class="min-w-0 space-y-2">
@@ -35,7 +38,12 @@
 				{#each usage.rows as row (row.id)}
 					<li class="flex flex-wrap items-center justify-between gap-x-3 gap-y-1 py-2">
 						<div class="min-w-0 flex-1 basis-40">
-							<p><span class="font-medium">{row.name}</span> <span class="text-muted-foreground">· {row.status}</span></p>
+							<p>
+								<a class="font-medium underline underline-offset-4 hover:text-selected" href={workspace
+									? resolve(`/(hub)/w/[name]/themes?theme=${row.id}`, { name: workspace })
+									: resolve(`/(hub)/(live)/themes?theme=${row.id}`)}>{row.name}</a>
+								<span class="text-muted-foreground"> · {row.status}</span>
+							</p>
 							{#if row.routes.length}<p>{row.routes.join(' · ')}</p>{/if}
 							<p class="text-muted-foreground">{row.decks.length ? '덱 · ' + row.decks.join(', ') : '사용 덱 없음'}</p>
 						</div>
