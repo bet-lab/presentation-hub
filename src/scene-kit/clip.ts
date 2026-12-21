@@ -77,9 +77,14 @@ export function followClip(video: HTMLVideoElement, src: string): Clip {
 		video.src = src;
 	} else {
 		const earlier = firstFrames.get(src);
+		// 무대가 이 주소를 조건부 매체로 보고 다른 영상 요소를 따로 열지 않도록 알린다.
+		if (earlier) video.dataset.phQueuedSrc = src;
 		// 대기 중에 stop으로 내 읽기가 끝나도 뒤 요소는 내 앞 순서가 끝날 때까지 기다린다.
 		const turn = earlier ? earlier.then(() => {
-			if (!stopped) video.src = src;
+			if (!stopped) {
+				delete video.dataset.phQueuedSrc;
+				video.src = src;
+			}
 			return loaded;
 		}) : loaded;
 		if (!earlier) video.src = src;
@@ -198,6 +203,7 @@ export function followClip(video: HTMLVideoElement, src: string): Clip {
 			endRead?.();
 			endSeek?.();
 			video.pause();
+			delete video.dataset.phQueuedSrc;
 			video.removeAttribute('src');
 			video.load();
 		}

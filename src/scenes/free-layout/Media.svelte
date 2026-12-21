@@ -12,6 +12,7 @@
 	const hold = useHold();
 	const src = $derived(mediaUrl(box.src));
 	let image: HTMLImageElement | null = $state(null);
+	let decoded = $state(false);
 	let video: HTMLVideoElement | null = $state(null);
 	let still: HTMLCanvasElement | null = $state(null);
 	let clip: Clip | undefined = $state.raw();
@@ -36,7 +37,7 @@
 	}
 
 	$effect(() => {
-		if (image) return holdMedia(image.decode());
+		if (image) return holdMedia(image.decode(), () => { decoded = true; });
 	});
 
 	$effect(() => {
@@ -76,7 +77,7 @@
 {#if unread}
 	<div data-media-unread role="img" aria-label={box.alt}></div>
 {:else if box.kind === 'image'}
-	<img bind:this={image} {src} alt={box.alt} />
+	<img bind:this={image} {src} alt={box.alt} data-decoding={mode === 'capture' && !decoded ? '' : undefined} />
 {:else}
 	<video bind:this={video} class:capturing={mode === 'capture'} aria-label={box.alt} muted loop playsinline preload="auto"></video>
 	{#if visible && mode === 'capture'}

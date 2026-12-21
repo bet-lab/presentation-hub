@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { beat, defineScene, list, media, sceneMeta, text, variant } from '@presentation-hub/scene-kit/core';
+import { beat, defineScene, followClip, list, media, sceneMeta, text, variant } from '@presentation-hub/scene-kit/core';
 import { segmentMedia } from './deck-plan.wire.ts';
 import { abs, deckMessage, fakeScene, flush, GEN, PLAN, start } from './deck-player-harness.client.ts';
 import { createPreloads } from './preload.client.ts';
@@ -129,6 +129,40 @@ describe('구간의 조건부 매체 준비', () => {
 		await pending;
 		expect(ready).toBe(true);
 		user.abort();
+	});
+
+	it('앞 구간의 첫 프레임을 기다리는 영상은 장면이 읽고 나머지 주소만 미리 받는다', async () => {
+		const head = vi.fn(async () => new Response(null, { status: 404 }));
+		vi.stubGlobal('fetch', head);
+		vi.spyOn(HTMLMediaElement.prototype, 'pause').mockImplementation(() => {});
+		vi.spyOn(HTMLMediaElement.prototype, 'load').mockImplementation(() => {});
+		const current = document.createElement('video');
+		const next = document.createElement('video');
+		Object.defineProperty(current, 'error', { value: null });
+		current.preload = next.preload = 'auto';
+		const target = document.createElement('div');
+		target.append(next);
+		const first = followClip(current, '/media/one');
+		const queued = followClip(next, '/media/one');
+		const preload = createPreloads(document, (ref) => ref === one ? '/media/one' : '/media/two');
+		const cancel = new AbortController();
+		try {
+			expect(next.hasAttribute('src')).toBe(false);
+			await preload(target, [one], Mode.capture(), cancel.signal);
+			expect(head).not.toHaveBeenCalled();
+			await expect(preload(target, [one, two], Mode.capture(), cancel.signal)).rejects.toThrow('매체를 읽지 못했다');
+			expect(head).toHaveBeenCalledExactlyOnceWith('/media/two', expect.anything());
+			current.dispatchEvent(new Event('loadeddata'));
+			await first.read;
+			expect(next.getAttribute('src')).toBe('/media/one');
+			Object.defineProperty(next, 'error', { value: { code: 2 } });
+			next.dispatchEvent(new Event('error'));
+			await expect(queued.read).rejects.toThrow('영상을 읽지 못했다');
+		} finally {
+			cancel.abort();
+			queued.stop();
+			first.stop();
+		}
 	});
 
 	it('장면이 올린 요소의 주소는 다시 받지 않고, 읽지 못한 별도 매체는 캡처에서만 거절한다', async () => {
