@@ -255,6 +255,45 @@ it('바깥 워크트리와 인수한 작업 사본에서는 미저장 원문까�
 	await expect(stat(hook)).rejects.toMatchObject({ code: 'ENOENT' });
 });
 
+it('읽기 전용으로 시작해도 실험별 중단 기록과 끊긴 링크만 조회를 막고 외부 사본은 계속 읽는다', async () => {
+	const { root, git, addWorktree, start } = await fixture();
+	const outside = await addWorktree('outside', 'manual');
+	const draft = JSON.stringify({ ...site, title: '외부 편집' });
+	await writeFile(join(outside, file), draft);
+	const tree = await hubExperiment(root);
+	await git('config', '--local', 'core.hooksPath', 'custom-hooks');
+	const hub = await start();
+	const prefix = '/api/w/paper/library';
+	const drops = join(tree.commonDir, 'presentation-hub-drops');
+	await mkdir(drops, { recursive: true });
+	const journal = join(tree.gitDir, 'hub-collect.json');
+	await symlink(join(tree.gitDir, 'missing'), journal);
+	expect((await fetch(hub.url + prefix)).status).toBe(503);
+	expect((await get(hub, '/api/w/outside/library' + item)).text).toBe(draft);
+	await unlink(journal);
+	const records = [
+		join(tree.gitDir, 'hub-catchup.json'), join(tree.gitDir, 'hub-media-add.json'),
+		join(tree.gitDir, 'hub-write.json'), join(drops, tree.name)
+	];
+	for (const path of records) {
+		await writeFile(path, '중단', { flag: 'wx' });
+		expect((await fetch(hub.url + prefix + item)).status).toBe(503);
+		expect(await readFile(path, 'utf8')).toBe('중단');
+		await unlink(path);
+	}
+	expect(await (await fetch(hub.url + prefix)).json()).toMatchObject({ writable: false, items: [site] });
+	expect((await put(hub, prefix + item, firstTag, { favorite: true })).status).toBe(403);
+	await hub.close();
+
+	const direct = await start(tree.root);
+	expect((await get(direct, api + item)).text).toBe(source);
+	await writeFile(journal, '중단', { flag: 'wx' });
+	expect((await fetch(direct.url + api)).status).toBe(503);
+	await unlink(journal);
+	await gitIn(tree.root)('symbolic-ref', 'HEAD', 'refs/heads/unborn');
+	expect((await fetch(direct.url + api)).status).toBe(503);
+});
+
 it('Git 밖의 예제는 읽기만 하고 링크를 파일로 따라가지 않는다', async () => {
 	const { root, start, at } = await fixture();
 	const example = join(dirname(root), 'example');

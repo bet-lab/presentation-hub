@@ -302,6 +302,57 @@ it('기존 항목을 옮기고 새 파일을 연결하다 끊겨도 인수·보�
 	await expect(resumeCollection(retry)).rejects.toThrow(/기록/);
 });
 
+it('읽기 전용으로 재시작해도 일부만 설치된 수집의 목록·원문·캔버스를 열거나 기록을 바꾸지 않는다', async () => {
+	const { root, live, hub, git, head, gitDir, options, open } = await fixture();
+	const first = await collectReferences(options, async () => single('낮'));
+	const next = single('밤', true).files[0];
+	const extra = { path: 'library/items/site-second.json', text: JSON.stringify({ ...site, id: 'site-second' }) };
+	const token = await interrupt(options, { files: [next, extra] });
+	const staged = join(gitDir, 'hub-collect-' + token);
+	await rename(join(root, path), staged + '-0-old');
+	await rename(staged + '-0', join(root, path));
+	const prefix = '/api/w/' + name + '/library';
+	expect((await fetch(hub.url + prefix)).status).toBe(503);
+	await hub.close();
+
+	const hook = join(live, '.git/hooks/pre-commit');
+	await rename(hook, hook + '.old');
+	await git('config', '--local', 'core.hooksPath', 'custom-hooks');
+	const records = [
+		join(gitDir, 'hub-collect.json'), join(gitDir, 'presentation-hub-writer'),
+		join(live, '.git/presentation-hub-experiments', name), join(gitDir, 'index'), staged + '-0-old', staged + '-1'
+	];
+	const before = await Promise.all(records.map((file) => readFile(file)));
+	const viewer = await open();
+	for (const suffix of ['', '/items/site-day', '/items/site-second', '/reasons', '/taste/day/index.html', '/taste/day/canvas.js']) {
+		const response = await fetch(viewer.url + prefix + suffix);
+		expect(response.status, suffix).toBe(503);
+		expect(response.headers.has('etag')).toBe(false);
+		expect(await response.text()).not.toMatch(/낮|밤|site-day|site-second/);
+	}
+	expect((await fetch(viewer.url + prefix + '/items/site-day', { method: 'HEAD' })).status).toBe(503);
+	expect((await fetch(viewer.url + '/api/library')).status).toBe(200);
+	await git('config', '--local', '--unset', 'core.hooksPath');
+	expect((await fetch(viewer.url + prefix)).status).toBe(503);
+	expect(await head()).toBe(first.commit);
+	expect(await readFile(join(root, path), 'utf8')).toBe(next.text);
+	expect(existsSync(join(root, extra.path))).toBe(false);
+	expect(await Promise.all(records.map((file) => readFile(file)))).toEqual(before);
+	expect(existsSync(hook)).toBe(false);
+	expect(existsSync(join(live, 'custom-hooks'))).toBe(false);
+	await viewer.close();
+
+	await rename(hook + '.old', hook);
+	const again = await open();
+	expect((await fetch(again.url + prefix)).status).toBe(503);
+	const result = await resumeCollection({ ...options, server: again.url });
+	expect(await head()).toBe(result.commit);
+	expect((await git('rev-parse', name + '^')).trim()).toBe(first.commit);
+	expect(await (await fetch(again.url + prefix)).json()).toMatchObject({
+		items: [{ id: 'site-day', title: '밤' }, { id: 'site-second' }], writable: false
+	});
+});
+
 it('설치 후 저장 전에 인덱스가 잠기면 기존 항목과 인덱스를 보존한다', async () => {
 	const { options, root, gitDir, head } = await fixture();
 	const first = await collectReferences(options, async () => single('낮'));

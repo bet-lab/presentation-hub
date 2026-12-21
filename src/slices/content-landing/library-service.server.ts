@@ -1,4 +1,6 @@
 /** 요청 본문은 큐 밖에서 받는다. 그 외의 목록·원문·수정은 한 차례에 확인한 소유권과 같은 판에서 처리한다. */
+import { lstatSync } from 'node:fs';
+import { basename, join } from 'node:path';
 import { inWriteQueue } from '../../platform/write-queue.server.ts';
 import { catchupActive } from './catchup.server.ts';
 import { bindCheckout } from './checkout.server.ts';
@@ -6,6 +8,7 @@ import { readLibraryFiles } from './committed-files.server.ts';
 import { dropPending } from './drop.server.ts';
 import { mediaPending } from './experiment-media.server.ts';
 import type { ExperimentOwner } from './experiment-owner.server.ts';
+import { inspectWorkspaceHold } from './experiment-service.server.ts';
 import { libraryResource, type LibraryTarget } from './library.wire.ts';
 import type { CanvasTarget, LibraryFile, LibraryPorts, LibraryResult, ValidateWrite } from './ports.ts';
 import { openWriteTransaction, type WriteTransaction } from './transaction.server.ts';
@@ -74,7 +77,14 @@ async function read(
 	if (name !== undefined && opened && dropPending(opened.writer, name)) return unavailable();
 	const root = name === undefined ? o.contentRoot : await workspace(ports, o.contentRoot, name);
 	if (!root) return missing();
-	if (opened === null) return fromFolder(ports, root, path);
+	if (opened === null) {
+		// 쓰기가 꺼져도 작업 사본의 일부만 노출할 수 없다. 연결된 사본 자체를 내용 경로로 연 경우도 같다.
+		if (name !== undefined || lstatSync(join(root, '.git'), { throwIfNoEntry: false })?.isFile()) {
+			const { gitDir, paused } = await inspectWorkspaceHold(name ?? basename(root), root);
+			if (paused || lstatSync(join(gitDir, 'hub-write.json'), { throwIfNoEntry: false })) return unavailable();
+		}
+		return fromFolder(ports, root, path);
+	}
 	const current = await opened.tx.inspect();
 	if (current.problem && current.problem !== 'external') return unavailable();
 	const live = await o.inspectWriter();
