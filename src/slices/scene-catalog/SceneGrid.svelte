@@ -47,22 +47,24 @@
 	class="grid max-h-72 grid-cols-3 items-start gap-1.5 overflow-y-auto border-t px-pane py-2 sm:grid-cols-4 md:grid-cols-[repeat(auto-fill,minmax(calc(var(--spacing)*30),1fr))] md:gap-field md:px-page"
 >
 	{#each groups as [key, family] (key)}
+		{@const singleError = family.length === 1 && errors.some((error) => error.scene === family[0]?.id)}
 		<li
 			data-family={key}
 			class={['grid min-w-0 overflow-hidden rounded-md border bg-background gap-px',
-				family.length > 2 ? 'col-span-3 grid-cols-3' : family.length === 2 && 'col-span-2 grid-cols-2']}
+				singleError || family.length > 2 ? 'col-span-3 grid-cols-3' : family.length === 2 && 'col-span-2 grid-cols-2']}
 		>
 			{#each family as scene (scene.id)}
 				{@const src = thumbnailUrl(scene.id)}
 				{@const failures = errors.filter((error) => error.scene === scene.id)}
 				{@const variant = scene.variantOf !== null}
-				<div class="min-w-0 bg-background ring-1 ring-border">
+				{@const diagnostic = failures.length ? id + '-' + scene.id : undefined}
+				<div class="contents">
 					<button
 						type="button"
 						data-testid="scene-item" data-scene-id={scene.id}
 						disabled={!interactive}
-						aria-pressed={scene.id === current.id}
-						class="grid w-full min-w-0 grid-cols-1 gap-0.5 px-1.5 py-1 text-left outline-none hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset aria-pressed:bg-accent aria-pressed:font-semibold aria-pressed:text-accent-foreground"
+						aria-pressed={scene.id === current.id} aria-describedby={diagnostic}
+						class="grid w-full min-w-0 grid-cols-1 content-start gap-0.5 bg-background px-1.5 py-1 text-left ring-1 ring-border outline-none hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset aria-pressed:bg-accent aria-pressed:font-semibold aria-pressed:text-accent-foreground"
 						onclick={(event) => pick(event, scene.id)}
 					>
 						{#key src}
@@ -81,7 +83,10 @@
 						{/if}
 					</button>
 					{#if failures.length}
-						<BuildErrors errors={failures} />
+						<!-- 짧은 상태는 카드에 둔다. 긴 경로와 소스 줄은 단독 카드 옆 또는 묶음 아랫줄에서 읽는다. -->
+						<div id={diagnostic} class={['order-last min-w-0', singleError ? 'col-span-2' : 'col-span-full']}>
+							<BuildErrors errors={failures} compact />
+						</div>
 					{/if}
 				</div>
 			{/each}
