@@ -25,7 +25,7 @@
 
 	const onkeydown = (event: KeyboardEvent): void => {
 		// 틀이 연 층과 시트는 모두 대화창이다. 열린 동안 한 글자 단축키는 듣지 않는다
-		const layerOpen = paletteOpen || tableOpen || document.querySelector('[role="dialog"]') !== null;
+		const layerOpen = paletteOpen || tableOpen || document.querySelector('[role="dialog"]:not([data-state="closed"])') !== null;
 		const hit = shortcutFor(readKeyPress(keyEventOf(event, layerOpen)), shortcutsOf(current));
 		if (hit === OPEN_PALETTE) {
 			event.preventDefault();
