@@ -1,7 +1,8 @@
 import { expect, test, type Locator, type Page } from '@playwright/test';
 import { button, DECK, detail, loaded, tabTo, tile, TITLE } from '../helpers/library-e2e.ts';
+import { firstGrid, PAPER, row, stage } from '../helpers/theme-e2e.ts';
 
-// 허브 틀(사이드바, 머리줄, 명령 팔레트, 단축키 표, 어두운 모드 단추, 실패 알림). 공유 서버(예제 내용)의 덱·장면·참고 화면을 연다.
+// 허브 틀(사이드바, 머리줄, 명령 팔레트, 단축키 표, 어두운 모드 단추, 실패 알림). 공유 서버(예제 내용)의 덱·장면·참고·테마 화면을 연다.
 // 이 시험은 내용을 고치지 않는다. 사이드바 너비는 쿠키에, 고른 밝기는 localStorage 에 남으므로 시험마다 새 브라우저 문맥을 쓴다.
 
 const WIDE = { width: 1440, height: 900 };
@@ -85,7 +86,7 @@ const visiblePictures = (page: Page): Promise<string[]> =>
 			.map((el) => el.getAttribute('data-picture') ?? '');
 	});
 
-for (const screen of ['decks', 'scenes', 'library'] as const) {
+for (const screen of ['decks', 'scenes', 'library', 'themes'] as const) {
 	test(`허브 화면 기준 이미지 /${screen} · 1440 밝게·어둡게, 1100, 1920`, async ({ browser, baseURL }, info) => {
 		test.setTimeout(180_000);
 		for (const shot of BASELINE_SHOTS) {
@@ -106,6 +107,8 @@ for (const screen of ['decks', 'scenes', 'library'] as const) {
 						await expect(page.getByTestId('scene-item').locator('[data-picture="drawn"] img')).toHaveCount(10, { timeout: 45_000 });
 						await expect(page.locator('iframe')).toHaveCount(1);
 						await expect(page.getByTestId('scene-player')).toHaveAttribute('data-mounted', 'big-number');
+					} else if (screen === 'themes') {
+						await firstGrid(page);
 					} else {
 						await expect(tile(page, DECK)).toContainText(TITLE);
 						await expect(detail(page)).toHaveCount(0);
@@ -129,7 +132,7 @@ test('390px 폭에서 가로로 넘치지 않고 사이드바가 시트로 바�
 	const context = await browser.newContext({ baseURL, viewport: NARROW });
 	try {
 		const page = await context.newPage();
-		for (const path of ['/decks', '/scenes', '/library']) {
+		for (const path of ['/decks', '/scenes', '/library', '/themes']) {
 			// 좁은 화면에서는 붙박이 사이드바가 없다
 			await openNarrow(page, path);
 			if (path === '/library') {
@@ -141,6 +144,18 @@ test('390px 폭에서 가로로 넘치지 않고 사이드바가 시트로 바�
 				await expectNoHorizontalOverflow(page);
 				await button(panel, '크게 보기 닫기').click();
 				await expect(tile(page, DECK)).toBeFocused();
+			} else if (path === '/themes') {
+				for (const view of ['격자', '나란히']) {
+					await button(page, view).click();
+					await loaded(row(page, PAPER).locator('[data-stop] img'), view === '격자' ? 2 : 1);
+					await expectNoHorizontalOverflow(page);
+					await row(page, PAPER).locator('[data-expand]').click();
+					await expect(stage(page)).toBeVisible();
+					await expect(page.locator('[data-table]')).toBeVisible();
+					await expectNoHorizontalOverflow(page);
+					await page.locator('#close-stage').click();
+					await expect(stage(page)).toHaveCount(0);
+				}
 			}
 			await expectNoHorizontalOverflow(page);
 		}
