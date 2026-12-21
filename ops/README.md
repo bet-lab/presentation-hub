@@ -10,6 +10,7 @@
 | --- | --- |
 | `macos/presentation-hub.plist.template` | LaunchAgent 의 틀. 설치 스크립트가 자리 표시를 채운다 |
 | `macos/install.sh` | 빌드, 서비스 등록, Serve 항목 하나 더하기, 확인 |
+| `macos/storage-root.mjs` | 허브와 내용의 실제 경로 쌍으로 캐시와 데이터 위치 선택 |
 | `macos/uninstall.sh` | 그 서비스와 그 Serve 항목만 걷기 |
 | `macos/common.sh` | 두 스크립트가 함께 쓰는 것(이름·경로 규칙, Serve 상태 읽기) |
 
@@ -24,7 +25,7 @@ ops/macos/install.sh --name <이름> --port <포트> --https-port <포트> [--ch
 - **이름.** 소문자·숫자·하이픈이다. 라이브 허브는 `live` 처럼 짧게 둔다.
 - **포트 고르기.** `--port` 는 서버가 듣는 `127.0.0.1` 의 포트, `--https-port` 는 테일넷 HTTPS 포트다. 1–65535 의 수를 0 없이 시작하는 꼴로 쓴다. `tailscale serve status --json` 과 `lsof -nP -iTCP -sTCP:LISTEN` 으로 비어 있는 값을 고른다. 설치 스크립트도 그 HTTPS 포트를 다른 대상이 이미 쓰거나 Serve 상태를 읽지 못하면 아무것도 바꾸지 않고 멈추고, `--port` 에서 답하는 프로세스가 이 서비스가 아니면 Serve 에 잇지 않고 멈춘다. 같은 이름을 다른 포트로 다시 설치하지 않는다. 포트를 바꾸려면 먼저 `uninstall.sh` 로 걷는다.
 - **체크아웃.** 없으면 이 스크립트가 든 체크아웃이다. 서비스의 `WorkingDirectory` 가 이 폴더를 가리키므로, 서비스가 도는 동안 그 체크아웃을 지우지 않는다. 오래 띄울 라이브 허브는 오래 남는 체크아웃(`main`)을 가리키게 한다.
-- **내용 폴더.** 없으면 허브의 `examples/content` 다.
+- **내용 폴더.** 없으면 허브의 `examples/content` 다. 생략했을 때도 링크를 푼 절대 경로를 plist 에 기록한다.
 - `--dry-run` 은 확인만 하고, 바꿀 일을 `would:` 줄로, 쓸 plist 를 그 뒤에 낸다.
 
 스크립트가 하는 일은 차례대로 다음과 같다.
@@ -44,13 +45,20 @@ ops/macos/install.sh --name <이름> --port <포트> --https-port <포트> [--ch
 | --- | --- |
 | 서비스 라벨 | `dev.presentation-hub.<이름>` |
 | 로그(표준 출력과 오류) | `~/Library/Logs/presentation-hub/<이름>.log` |
-| 상태 폴더 | `~/Library/Application Support/presentation-hub/<이름>/`. 세대·썸네일·비교 그림 캐시(`cache/`, `HUB_CACHE_DIR`), 자동 굽기 결과(`data/`, `HUB_DATA_DIR`)와 설치 기록(`service.json`) |
+| 상태 폴더 | `~/Library/Application Support/presentation-hub/<이름>/`. 설치 기록(`service.json`)과 경로 쌍별 저장 폴더 |
+| 저장 폴더 | 첫 설치는 상태 폴더 자체, 다른 허브·내용 쌍은 그 아래 `roots/<해시>/` |
+| 세대·썸네일·비교 그림 캐시 | 저장 폴더의 `cache/`(`HUB_CACHE_DIR`) |
+| 자동 굽기 결과 | 저장 폴더의 `data/`(`HUB_DATA_DIR`) |
+
+같은 이름으로 다시 설치할 때 허브와 내용의 실제 경로가 모두 같으면 기존 저장 폴더를 쓴다. 다른 경로 쌍을 거쳐 돌아오거나 서비스를 걷었다가 다시 설치해도 같다. 저장 폴더의 `roots.sha256` 에 두 실제 경로의 해시를 남긴다(`dataDirPath` 와 같은 순서와 형식). 서비스가 지금 쓰는 두 위치는 설치된 plist 의 `HUB_CACHE_DIR` 와 `HUB_DATA_DIR` 로 확인한다.
+
+이전 판에 경로 기록이 없으면 설치 당시의 plist 를 읽고 기존 굽기 보관본의 `.current` 링크와 대조한다. 걷은 뒤 plist 가 없거나 소유가 맞지 않으면 기존 자료를 그대로 두고 `roots/<해시>/` 를 쓴다. 분리할 폴더가 이미 있는데 소유 기록이 없거나 저장 경로에 링크가 있으면 설치를 멈춘다. 자료를 보존한 채 다른 이름과 포트로 설치할 수 있다.
 
 서비스의 환경은 `HOST=127.0.0.1`, `PORT`, `PRESENTATION_CONTENT`, `HUB_CACHE_DIR`, `HUB_DATA_DIR`, `PATH` 다. `PATH` 에는 Node 의 폴더, `pnpm` 과 `git` 의 폴더, 시스템 폴더만 넣는다. 빌더가 내용 폴더의 의존성을 `pnpm` 으로 설치하는데, launchd 의 기본 `PATH` 에는 `pnpm` 이 없다.
 
 ## 상태 보기와 걷기
 
-설치 시 확인하는 HTTPS 응답과 덱의 발표 준비 상태는 별개다. 라이브 덱 목록에서 「발표 가능」을 확인하고 상태 폴더의 `data/bakes/<덱 id>/latest/`에서 `deck.html` 또는 `deck.zip`을 복사한다. 비교 실패도 최신 판에 남는다. 실패 기록과 이전 통과본을 읽는 법은 [자동으로 구운 파일 확인](../docs/handbook/operations.md#자동으로-구운-파일-확인)을 따른다.
+설치 시 확인하는 HTTPS 응답과 덱의 발표 준비 상태는 별개다. 라이브 덱 목록에서 「발표 가능」을 확인하고 현재 `HUB_DATA_DIR` 아래 `bakes/<덱 id>/latest/`에서 `deck.html` 또는 `deck.zip`을 복사한다. 비교 실패도 최신 판에 남는다. 실패 기록과 이전 통과본을 읽는 법은 [자동으로 구운 파일 확인](../docs/handbook/operations.md#자동으로-구운-파일-확인)을 따른다.
 
 ```sh
 launchctl print gui/$(id -u)/dev.presentation-hub.<이름>   # state, pid
@@ -58,7 +66,7 @@ tail -f ~/Library/Logs/presentation-hub/<이름>.log
 ops/macos/uninstall.sh --name <이름> [--dry-run]
 ```
 
-`uninstall.sh` 는 서비스를 내리고 plist 를 지운다. Serve 에서는 설치가 그 항목을 만들었다고 기록했고(`service.json` 의 `serveOwned`) 그 HTTPS 포트가 지금도 이 서비스의 대상으로만 이어질 때 그 항목 하나만 걷는다. 설치 전부터 있던 항목이나 다른 대상은 건드리지 않는다. 기록에 `serveOwned` 가 없으면(이전 판) 누가 만들었는지 모르므로 남기고, 손으로 걷는 명령을 알린다. 다 걷으면 설치 기록을 지우고, 로그와 상태 폴더(캐시와 자동 굽기 결과)는 남긴다.
+`uninstall.sh` 는 서비스를 내리고 plist 를 지운다. Serve 에서는 설치가 그 항목을 만들었다고 기록했고(`service.json` 의 `serveOwned`) 그 HTTPS 포트가 지금도 이 서비스의 대상으로만 이어질 때 그 항목 하나만 걷는다. 설치 전부터 있던 항목이나 다른 대상은 건드리지 않는다. 기록에 `serveOwned` 가 없으면(이전 판) 누가 만들었는지 모르므로 남기고, 손으로 걷는 명령을 알린다. 다 걷으면 설치 기록을 지우고, 로그와 상태 폴더(캐시, 자동 굽기 결과와 경로 소유 기록)는 남긴다.
 
 ## 브랜치 빌드와 PoC
 
@@ -68,4 +76,4 @@ ops/macos/uninstall.sh --name <이름> [--dry-run]
 
 - 기존 Serve 설정은 지우거나 초기화하지 않는다(`tailscale serve reset` 을 쓰지 않는다). 이 허브의 항목 하나만 더하거나 걷는다.
 - Tailscale Funnel 은 쓰지 않는다. 주소는 테일넷 안에서만 열린다.
-- 바꿔 끼우기(시험): `HUB_NODE`(서비스가 실행할 node), `HUB_PNPM`, `HUB_TAILSCALE`. pnpm 이 스크립트를 돌릴 때 `NODE` 에 자기 실행 파일을 넣으므로 이름에 `HUB_` 를 붙였다. `tests/integration/ops.test.ts` 가 가짜 `tailscale` 과 `--dry-run` 으로 스크립트를 본다.
+- 바꿔 끼우기(시험): `HUB_NODE`(서비스가 실행할 node), `HUB_PNPM`, `HUB_TAILSCALE`. pnpm 이 스크립트를 돌릴 때 `NODE` 에 자기 실행 파일을 넣으므로 이름에 `HUB_` 를 붙였다. `tests/integration/ops.test.ts` 가 가짜 시스템 명령과 빈 홈 폴더에서 `--dry-run` 과 실제 설치·걷기 절차를 확인한다.
