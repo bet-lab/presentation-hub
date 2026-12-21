@@ -5,6 +5,7 @@ import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
 import { cacheDirPath, hubRootFrom } from '../../platform/settings.server.ts';
 import { withBakeLock, writeExport } from './bake-output.server.ts';
+import { protectedRoots, type BakeSourcePorts, type Roots } from './bake-sources.server.ts';
 import { withBakeSources, type SingleFileJson } from './builder.server.ts';
 import type { BuildRequestJson, OpenedDeckJson, PresenterDeckJson, SceneMetaListJson } from './generation.wire.ts';
 import type { ListScenes, ThemeContractJson } from './ports.ts';
@@ -39,12 +40,11 @@ function readArgs(given: readonly string[]): Args | null {
 }
 
 type Use = { ref: string; pixels: boolean };
-type Roots = { hubRoot: string; contentRoot: string };
 type Opened = Extract<OpenedDeckJson, { ok: false }> | {
 	ok: true;
 	deck: {
 		theme: string;
-		segments: { scene: string; sceneVersion: number; enter?: { kind: string } }[];
+		segments: { id: string; scene: string; sceneVersion: number; enter?: { kind: string } }[];
 		[key: string]: unknown;
 	};
 };
@@ -60,24 +60,19 @@ export type BakedDeckDataJson = {
 type BakeInput = {
 	entry: string;
 	sceneIds: string[];
-	mode: 'inline' | 'folder';
 	media: Use[];
 	data: BakedDeckDataJson;
-	outDir: string;
 };
-type BakeResult = { ok: true; files: string[] } | { ok: false; errors: { rule: string; message: string; scene?: string | null }[] };
+type BakeFailure = { ok: false; errors: { rule: string; message: string; scene?: string | null }[] };
 type Build = (input: { entry: string; sceneIds: string[] }) => Promise<
 	SingleFileJson & { theme?: { tokens: Record<string, string>; fontNotices: string[] } }
 >;
 
 /** 배선이 장면 목록, 덱·발표자 노트·매체 사용처, 매체 창구, 글꼴과 HTML 을 굽는 함수를 건다. */
-export type BakePorts = {
+export type BakePorts = BakeSourcePorts & {
 	listScenes: ListScenes;
 	themeContract: ThemeContractJson;
-	readCheckout: (folder: string) => Promise<{ commonDir: string } | null>;
 	deckIdIssue: (id: string) => { rule: string; message: string } | null;
-	deckSourcePaths: (contentRoot: string) => Promise<string[]>;
-	mediaSourcePaths: (roots: Roots) => Promise<string[]>;
 	openDeck: (o: { contentRoot: string; id: string; scenes: SceneMetaListJson }) => Promise<{
 		opened: Opened;
 		presenter: PresenterDeckJson | null;
@@ -90,10 +85,13 @@ export type BakePorts = {
 		css: string;
 		data: BakedDeckDataJson;
 	}) => Promise<Record<string, string>>;
-	bake: (roots: Roots, input: BakeInput, build: Build) => Promise<BakeResult>;
+	bake: (roots: Roots, input: BakeInput & { mode: Args['mode']; outDir: string }, build: Build) =>
+		Promise<{ ok: true; files: string[] } | BakeFailure>;
+	bakePair: (roots: Roots, input: BakeInput & { inlineDir: string; folderDir: string }, build: Build) =>
+		Promise<{ ok: true; inline: string[]; folder: string[] } | BakeFailure>;
 };
 
-const rejected = (rule: string, message: string): BakeResult => ({ ok: false, errors: [{ rule, message }] });
+const rejected = (rule: string, message: string): BakeFailure => ({ ok: false, errors: [{ rule, message }] });
 
 /** 덱을 쓰는 규칙대로 중첩 값의 -0 도 0 으로 보낸다. 원본과 범용 굽기 요청의 검사는 그대로 둔다. */
 function deckForBake(deck: object): Record<string, unknown> {
@@ -106,10 +104,13 @@ function deckForBake(deck: object): Record<string, unknown> {
 }
 
 /** 메타를 만든 바로 그 사본에서 장면·테마를 고른다. 원본 참조는 덱에 그대로 둔다. */
-async function buildDeck(req: BuildRequestJson, args: Args, outDir: string, ports: BakePorts): Promise<BakeResult> {
+export async function buildDeck<T>(
+	req: BuildRequestJson, id: string, ports: BakePorts,
+	render: (input: BakeInput, build: Build, source: { generationId: string; deck: Extract<Opened, { ok: true }>['deck'] }) => Promise<T>
+): Promise<T | BakeFailure> {
 	const { hubRoot, contentRoot } = req;
-	return withBakeSources<BakeResult>(req, ports.listScenes, ports.themeContract, async (source) => {
-		const { opened, presenter, uses } = await ports.openDeck({ contentRoot, id: args.id, scenes: source.scenes });
+	return withBakeSources<T | BakeFailure>(req, ports.listScenes, ports.themeContract, async (source) => {
+		const { opened, presenter, uses } = await ports.openDeck({ contentRoot, id, scenes: source.scenes });
 		if (!opened.ok) {
 			return { ok: false, errors: opened.errors.map(({ rule, path, message }) => ({ rule, message: `${path} ${message}`.trim() })) };
 		}
@@ -136,8 +137,8 @@ async function buildDeck(req: BuildRequestJson, args: Args, outDir: string, port
 		const { media, aliases } = await ports.selectMedia({ hubRoot, contentRoot }, uses);
 		const data = { deck: deckForBake(deck), sceneMetas, presenter, aliases };
 		const entry = join(hubRoot, 'src/apps/player/baked.ts');
-		const input = { entry, sceneIds: [...used], mode: args.mode, media, data, outDir };
-		return ports.bake({ hubRoot, contentRoot }, input, async (requested) => {
+		const input = { entry, sceneIds: [...used], media, data };
+		return render(input, async (requested) => {
 			// 묶은 JS·CSS 로 글꼴을 줄인 뒤에야 테마 CSS 가 완성된다. 그때까지 다른 규칙과 합쳐지지 않는 자리를 둔다.
 			const slot = `ph-theme-${randomUUID()}`;
 			const themeSlot = `${slot}{--${slot}:0}`;
@@ -149,39 +150,13 @@ async function buildDeck(req: BuildRequestJson, args: Args, outDir: string, port
 			const css = theme.css.toString('utf8');
 			const urls = await ports.subsetFonts({ fonts: theme.fonts, js: built.js, css: styles(css), data });
 			return { ...built, css: styles(withEmbeddedFonts(css, urls)), theme: await source.metadata(theme) };
-		});
+		}, { generationId: source.generationId, deck });
 	});
 }
 
 function usage(message?: string): number {
 	process.stderr.write(`${message ? message + '\n' : ''}${USAGE}\n`);
 	return 2;
-}
-
-/** 매체 폴더나 그 아래 objects, 장면 뿌리 등이 링크로 체크아웃 바깥을 가리켜도 그 실제 폴더를 보호한다. */
-async function protectedRoots(roots: Roots, id: string, ports: BakePorts): Promise<string[]> {
-	const { hubRoot, contentRoot } = roots;
-	const issue = ports.deckIdIssue(id);
-	if (issue) throw new Error(`[${issue.rule}] ${issue.message}`);
-	const sources = new Set([hubRoot, contentRoot, ...await ports.deckSourcePaths(contentRoot)]);
-	for (const root of [hubRoot, contentRoot]) {
-		const checkout = await ports.readCheckout(root);
-		if (checkout !== null) sources.add(checkout.commonDir);
-	}
-	const paths = [
-		join(hubRoot, 'src'), join(hubRoot, 'src/scenes'), join(hubRoot, 'src/themes'), join(hubRoot, 'src/apps/player'),
-		join(contentRoot, 'decks'), join(contentRoot, 'scenes'), join(contentRoot, 'themes'),
-		...[hubRoot, contentRoot].flatMap((root) => [join(root, 'package.json'), join(root, 'pnpm-lock.yaml')]),
-		...await ports.mediaSourcePaths(roots)
-	];
-	for (const path of paths) {
-		try {
-			sources.add(await realpath(path));
-		} catch (error) {
-			if (!(error instanceof Error && 'code' in error && error.code === 'ENOENT')) throw error;
-		}
-	}
-	return [...sources];
 }
 
 /** 허브 서버 없이도 실행한다. 내용 폴더에 걸린 링크로 부르면 그 워크트리의 덱을 쓴다. */
@@ -199,10 +174,15 @@ export async function bakeMain(
 		const path = args.content ? resolve(base, args.content) : linked ? cwd : join(hubRoot, 'examples/content');
 		const contentRoot = await realpath(path).catch(() => null);
 		if (contentRoot === null || !(await stat(contentRoot)).isDirectory()) return usage(`내용 폴더가 없다: ${path}`);
-		const sources = await protectedRoots({ hubRoot, contentRoot }, args.id, ports);
+		const issue = ports.deckIdIssue(args.id);
+		if (issue) throw new Error(`[${issue.rule}] ${issue.message}`);
+		const roots = { hubRoot, contentRoot };
+		const sources = await protectedRoots(roots, ports);
 		return await withBakeLock(cacheDirPath(env, cwd), sources, async (cacheDir, cache) => {
 			const dir = join(cacheDir, 'result');
-			const result = await buildDeck({ hubRoot, contentRoot, cacheDir }, args, dir, ports);
+			const result = await buildDeck({ ...roots, cacheDir }, args.id, ports, (input, build) =>
+				ports.bake(roots, { ...input, mode: args.mode, outDir: dir }, build)
+			);
 			if (!result.ok) {
 				for (const error of result.errors) process.stderr.write(`[${error.rule}] ${error.scene ? error.scene + ': ' : ''}${error.message}\n`);
 				process.stderr.write(`bake: ${args.id} 덱을 굽지 못했다\n`);
@@ -214,6 +194,9 @@ export async function bakeMain(
 			const { target, size } = await writeExport(out, cache, sources, { dir, mode: args.mode, files: result.files });
 			process.stdout.write(`bake: ${target} (${size}바이트)\n`);
 			return 0;
+		}, (message) => {
+			process.stderr.write(`bake: ${args.id} 덱을 굽지 못했다: ${message}\n`);
+			return 1;
 		});
 	} catch (error) {
 		process.stderr.write(`bake: ${args.id} 덱을 굽지 못했다: ${error instanceof Error ? error.message : String(error)}\n`);

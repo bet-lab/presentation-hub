@@ -14,6 +14,7 @@ import {
 	RequestInvalid,
 	SideFile,
 	UnsafeStyle,
+	type BakeOrder,
 	type MediaPlan,
 	type PlacedMedia,
 	type Rejection
@@ -28,6 +29,8 @@ import {
 	rejectedJson,
 	sideFilePath,
 	type BakeJson,
+	type BakePairJson,
+	type BakePairRequestJson,
 	type BakeRequestJson
 } from './html.wire.ts';
 import { cssForStyle, htmlDocument, jsForScript, jsonForScript } from './inline-code.server.ts';
@@ -35,6 +38,16 @@ import { placeMedia, planMedia } from './media-plan.decide.ts';
 import type { BuildSingleFile, ReadMedia } from './ports.ts';
 
 type ReadItem = { placed: PlacedMedia; mime: MediaType; bytes: Uint8Array };
+type Ports = { build: BuildSingleFile; readMedia: ReadMedia; warn?: (text: string) => void };
+type Prepared = {
+	ok: true;
+	order: BakeOrder;
+	media: ReadItem[];
+	data: unknown;
+	style: string;
+	script: string;
+	theme?: { tokens: Record<string, string>; fontNotices: string[] };
+};
 
 const errorCode = (error: unknown): unknown =>
 	typeof error === 'object' && error !== null && 'code' in error ? error.code : undefined;
@@ -104,11 +117,8 @@ async function writeOut(outDir: string, html: string, sideFiles: readonly { path
 	}
 }
 
-/**
- * 진입점과 장면을 실행 코드를 모두 품은 HTML 로 굽는다. 요청, 출력 폴더, 매체를 먼저 보고 빌드한다.
- * 결과는 outDir 의 index.html 이고, folder 면 픽셀을 읽지 않는 매체가 media/<sha256>.<확장자> 로 옆에 놓인다.
- */
-export async function bake(req: BakeRequestJson, ports: { build: BuildSingleFile; readMedia: ReadMedia; warn?: (text: string) => void }): Promise<BakeJson> {
+/** 요청, 출력 폴더, 매체를 먼저 보고 한 번만 빌드한다. 두 형식을 구울 때는 모든 바이트를 넣는 inline 을 먼저 본다. */
+async function prepare(req: BakeRequestJson, ports: Ports): Promise<Prepared | Extract<BakeJson, { ok: false }>> {
 	const order = readBakeRequest(req, { isAbsolute });
 	if (order instanceof RequestInvalid) return rejectedJson([order]);
 	const outDir = order.outDir.path;
@@ -122,8 +132,7 @@ export async function bake(req: BakeRequestJson, ports: { build: BuildSingleFile
 		const warning = sizeWarning(media.map(({ bytes }) => bytes.byteLength));
 		if (warning !== null) ports.warn?.(warning);
 	}
-	const embedded = media.filter((item) => !(item.placed.placement instanceof SideFile)).map(({ bytes }) => bytes.byteLength);
-	if (exceedsStringLimit(embedded, 0)) return rejectedJson([new EmbeddedDataTooLarge(order.mode)]);
+	if (exceedsStringLimit(embeddedSizes(media), 0)) return rejectedJson([new EmbeddedDataTooLarge(order.mode)]);
 
 	const built = await ports.build({ entry: req.entry, sceneIds: [...req.sceneIds] });
 	if (!built.ok) {
@@ -139,7 +148,15 @@ export async function bake(req: BakeRequestJson, ports: { build: BuildSingleFile
 		if (typeof script !== 'string') unsafe.push(script);
 		return rejectedJson(unsafe);
 	}
+	return { ok: true, order, media, data: req.data, style, script, theme: built.theme };
+}
 
+const embeddedSizes = (media: ReadItem[]) =>
+	media.filter((item) => !(item.placed.placement instanceof SideFile)).map(({ bytes }) => bytes.byteLength);
+
+/** HTML 문자열을 쓰는 동안만 잡아 둔다. 다음 형식에는 코드와 검증된 원시 바이트만 넘긴다. */
+async function writeBaked({ order, media, data, style, script, theme }: Prepared): Promise<BakeJson> {
+	const embedded = embeddedSizes(media);
 	const sides = media.filter((item) => item.placed.placement instanceof SideFile);
 	const render = (includeBytes: boolean) => {
 		const table = bakedMediaJson(
@@ -149,7 +166,7 @@ export async function bake(req: BakeRequestJson, ports: { build: BuildSingleFile
 				base64: !includeBytes || placed.placement instanceof SideFile ? '' : base64Of(bytes)
 			}))
 		);
-		return htmlDocument({ style, phData: jsonForScript(phDataJson(req.data, table)), script, theme: built.theme });
+		return htmlDocument({ style, phData: jsonForScript(phDataJson(data, table)), script, theme });
 	};
 	// 먼저 매체 칸의 내용만 비운 HTML 로 길이를 잰다. base64 의 글자에는 JSON·script 이스케이프가 붙지 않는다.
 	if (embedded.length && exceedsStringLimit(embedded, render(false).length)) {
@@ -157,8 +174,33 @@ export async function bake(req: BakeRequestJson, ports: { build: BuildSingleFile
 	}
 	const html = render(true);
 	const sideFiles = sides.map(({ placed, mime, bytes }) => ({ path: sideFilePath(placed.hash, mime), bytes }));
-	await writeOut(outDir, html, sideFiles);
+	await writeOut(order.outDir.path, html, sideFiles);
 	return bakedJson([HTML_FILE, ...sideFiles.map((file) => file.path)]);
+}
+
+/** outDir 의 index.html 과, folder 면 픽셀을 읽지 않는 매체를 옆 파일로 쓴다. */
+export async function bake(req: BakeRequestJson, ports: Ports): Promise<BakeJson> {
+	const prepared = await prepare(req, ports);
+	return prepared.ok ? writeBaked(prepared) : prepared;
+}
+
+/** 한 사본으로 두 형식을 쓴다. 폴더 형식에서는 매체를 놓는 자리만 다시 정한다. */
+export async function bakePair(req: BakePairRequestJson, ports: Ports): Promise<BakePairJson> {
+	const folder = readBakeRequest({ ...req, mode: 'folder', outDir: req.folderDir }, { isAbsolute });
+	if (folder instanceof RequestInvalid) return rejectedJson([folder]);
+	if (req.inlineDir === req.folderDir || !(await isAbsentOrEmpty(folder.outDir.path))) return rejectedJson([new OutDirNotEmpty()]);
+	const prepared = await prepare({ ...req, mode: 'inline', outDir: req.inlineDir }, ports);
+	if (!prepared.ok) return prepared;
+	const first = await writeBaked(prepared);
+	if (!first.ok) return first;
+	const verified = new Map(prepared.media.map((item) => [item.placed.hash.hex, item]));
+	const media = planMedia(folder.uses, folder.mode, folder.video).items.map((planned) => {
+		const item = verified.get(planned.hash.hex);
+		if (!item) throw new Error('두 형식이 같은 매체를 쓰지 않는다');
+		return { ...item, placed: placeMedia(planned, item.mime.family) };
+	});
+	const second = await writeBaked({ ...prepared, order: folder, media });
+	return second.ok ? { ok: true, inline: first.files, folder: second.files } : second;
 }
 
 export function sizeWarning(byteLengths: readonly number[]): string | null {

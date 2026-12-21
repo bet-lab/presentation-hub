@@ -233,6 +233,10 @@ async function hubVersion(hubRoot: string): Promise<string> {
 	}
 }
 
+/** 감시 빌드와 굽기가 같은 사본에 같은 세대 id 를 매긴다. */
+const snapshotId = async (prepared: Prepared): Promise<string> =>
+	generationId(`render-v1:${await hubVersion(prepared.hubRoot)}`, prepared.snapshot.files);
+
 // ---------- Vite ----------
 
 // Vite 의 기록은 기록처(빌더 프로세스에서는 표준 오류)로 보낸다. 빌더의 표준 출력에는 답 한 줄만 쓴다.
@@ -702,7 +706,7 @@ export async function buildGeneration(
 ): Promise<BuildJson> {
 	return withSources(req, listScenes, themeContract, log, async (prepared, scope) => {
 		const themes = checkThemes(prepared.themes, prepared.snapshot, themeContract);
-		const id = generationId(`render-v1:${await hubVersion(prepared.hubRoot)}`, prepared.snapshot.files);
+		const id = await snapshotId(prepared);
 		await afterHash?.();
 		const dir = join(generationsDir(req.cacheDir), id);
 		// 읽지 못한 폴더는 캐시로 쓰지 않고 빌드로 넘긴다. 빌드가 끝난 뒤 다시 읽어, 그때도 읽지 못하면 폴더를 둔 채 거절한다
@@ -721,6 +725,7 @@ export type SingleFileJson =
 
 /** 덱을 열 때의 메타와 최종 묶음을 만드는 장면·테마를 한 스냅샷에 묶는다. 사본을 지우기 전에만 build 를 부른다. */
 type BakeSources = {
+	generationId: string;
 	scenes: SceneMetaListJson;
 	themes: ReturnType<typeof checkThemes>;
 	metadata: (theme: PassedTheme) => ReturnType<typeof themeMetadata>;
@@ -735,10 +740,12 @@ export async function withBakeSources<T>(
 ): Promise<T | Extract<BuildJson, { ok: false }>> {
 	return withSources(req, listScenes, themeContract, stderrLog, async (prepared, scope) => {
 		const themes = checkThemes(prepared.themes, prepared.snapshot, themeContract);
+		const id = await snapshotId(prepared);
 		const dir = join(dirname(prepared.snapshot.hub), META_DIR);
 		const metas = await sceneMetas(prepared, req.cacheDir, stderrLog, dir);
 		if (metas instanceof BuildRejected) return { ok: false as const, errors: rejectionsJson(metas.rejections, scope) };
 		return run({
+			generationId: id,
 			scenes: { scenes: [...metas.values()] },
 			themes,
 			metadata: (theme) => {
