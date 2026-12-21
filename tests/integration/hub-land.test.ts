@@ -9,10 +9,10 @@ import { afterEach, expect, it, vi } from 'vitest';
 import { commandRepositoryId, createWriteService } from '../../src/slices/content-landing/index.server.ts';
 import type { LiveListJson } from '../../src/slices/stage-build/index.server.ts';
 import { readCheckout } from '../../src/slices/workspaces/index.server.ts';
-import { HUB } from '../helpers/build.ts';
+import { copyExampleContent, HUB } from '../helpers/build.ts';
 import { builderBarrier, type BuilderBarrier } from '../helpers/builder-barrier.ts';
 import { cleanAll } from '../helpers/clean-all.ts';
-import { contentRepo, gitIn } from '../helpers/content-repo.ts';
+import { gitIn } from '../helpers/content-repo.ts';
 import { deckJson, putDeck } from '../helpers/decks.ts';
 import { startHub, type Hub } from '../helpers/hub.ts';
 import { run } from '../helpers/hub-commands.ts';
@@ -41,18 +41,22 @@ async function commit(root: string) {
 	return (await git('rev-parse', 'HEAD')).trim();
 }
 
-async function setup() {
-	const repo = await contentRepo();
-	cleanup.push(repo.cleanup);
-	const { root, git } = repo;
+async function setup(format: 'sha1' | 'sha256' = 'sha1') {
+	const content = await copyExampleContent();
+	cleanup.push(content.cleanup);
+	const { root } = content;
+	const git = gitIn(root);
+	await git('init', '--quiet', '--object-format=' + format, '-b', 'main');
+	await writeFile(join(root, '.gitignore'), 'node_modules/\n');
 	// 통합 시험에서는 그려 보는 검사를 요구하지 않는 장면을 쓴다. 브라우저 시험은 원래 예제의 미리보기까지 검사한다.
 	await unlink(join(root, 'scenes/sample-card/preview.json'));
 	await putDeck(root, 'book', book('처음'));
 	await mkdir(join(root, 'write-tests'));
 	await writeFile(join(root, file), title('처음'));
 	const initial = await commit(root);
-	const draft = await repo.addWorktree('book', branch);
 	const home = dirname(root);
+	const draft = join(home, 'book');
+	await git('worktree', 'add', '--quiet', '-b', branch, draft, 'main');
 	const head = async () => (await git('rev-parse', 'HEAD')).trim();
 	const start = async (barrier?: BuilderBarrier) => {
 		const hub = await startHub({
@@ -220,8 +224,9 @@ async function localPackage(root: string) {
 	await promisify(execFile)('pnpm', ['install', '--lockfile-only', '--offline', '--ignore-workspace', '--no-frozen-lockfile'], { cwd: root });
 }
 
-it('작업 사본을 고정한 뒤 실험이 이동해도 설치·검사한 판만 한 번 게시하고 뒤따른 오래된 저장을 거절한다', { timeout: 120_000 }, async () => {
-	const { start, root, draft, initial, head, git, cli } = await setup();
+it.each(['sha1', 'sha256'] as const)('%s 고정 뒤 실험이 이동해도 검사한 판만 한 번 게시하고 오래된 저장을 거절한다', { timeout: 120_000 }, async (format) => {
+	const { start, root, draft, initial, head, git, cli } = await setup(format);
+	expect(initial).toHaveLength(format === 'sha1' ? 40 : 64);
 	await localPackage(draft);
 	await putDeck(draft, 'book', book('검사한 판'));
 	await writeFile(join(draft, file), title('반영'));
@@ -295,7 +300,7 @@ it('저장을 검사하는 동안 들어온 직접 만든 브랜치는 저장 �
 });
 
 it.each(['다음 저장', '서버 재시작'])('인덱스를 맞추다가 끊긴 반영은 %s 때 고정한 커밋으로 복구한다', { timeout: 120_000 }, async (when) => {
-	const { start, root, draft, git, head, initial } = await setup();
+	const { start, root, draft, git, head, initial } = await setup(when === '다음 저장' ? 'sha256' : 'sha1');
 	await putDeck(draft, 'book', book('재개한 판'));
 	await writeFile(join(draft, file), title('재개'));
 	const target = await commit(draft);
