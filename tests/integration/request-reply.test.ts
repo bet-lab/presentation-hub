@@ -130,7 +130,7 @@ it('모의 서버에서 판이 다르거나 다른 요청·커밋·약한 태그
 });
 
 it('모의 서버의 412와 불명·누락·다른 답을 구별하고 재전송하지 않는다', async () => {
-	for (const status of [412, 503, 200, 0, 'stale']) {
+	for (const status of [412, 503, 200, 0, 'stale'] as const) {
 		const stub = await intercept(({ path, body }, res) => {
 			if (path === version) return json(res, { version: '1' });
 			if (body?.action === 'read') return json(res, { state: 'read', head, request: old });
