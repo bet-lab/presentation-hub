@@ -64,7 +64,7 @@ TypeScript는 6.x 버전에 고정한다. SvelteKit 3.5는 TypeScript 6 또는 7
 
 공개 가능한 예제 콘텐츠는 `examples/content/`에 둔다. 예제 미디어는 직접 제작했거나 공개 라이선스가 명확한 소용량 파일만 배치하고 출처를 미디어 메타 파일에 적는다.
 
-테마의 출처와 재해석 표에는 레퍼런스 이름과 URL이 포함된다. 따라서 테마 폴더의 `theme.json`과 허브 토큰 출처 파일(`library/hub-tokens.json`)은 비공개 콘텐츠 리포지토리에 보관하고, 굽기와 PDF 생성기는 `theme.json`을 읽지 않는다. 허브 토큰의 최종 CSS 값 자체는 이 공개 리포지토리에 둔다.
+실제 발표에 쓰는 테마의 `theme.json`과 허브 토큰의 근거를 적은 `library/hub-tokens.json`에는 참고 이름과 URL이 들어가므로 비공개 콘텐츠 리포지토리에 둔다. 공개 예제의 [두 테마](domain.md#테마-견본과-공개-예제)는 직접 만든 참고만 가리킨다. 허브 토큰의 최종 CSS 값은 공개 리포지토리에 둔다. 굽기와 PDF 생성기는 `theme.json`을 읽지 않는다. 구간의 `source`는 발표에 공개하는 글이므로 테마의 제작 근거를 그 칸에 넣지 않는다.
 
 커밋 메시지는 `<종류>: <한국어 요약>` 형식을 따른다(`feat:`, `fix:`, `test:`, `chore:`, `docs:`, `ci:`).
 
@@ -124,6 +124,14 @@ TypeScript는 6.x 버전에 고정한다. SvelteKit 3.5는 TypeScript 6 또는 7
 - 행의 `status`는 `ready` 또는 `error`다. `themeStatus`는 [후보·채택·은퇴](domain.md#테마의-출처와-상태)다. 메타 파일을 두지 않은 기존 CSS 테마는 `adopted`로 보인다. 판독에 실패한 행에는 채택 상태를 지어 넣지 않는다.
 - 목록을 읽는 데 성공해도 `issues`와 행별 `errors`를 확인한다. `file`, `path`와 `rule`로 고칠 곳을 찾는다. 예를 들어 `/sources/0/piece`는 첫 출처가 가리키는 항목 안의 조각이다. `hub themes`는 명령 판 1에서 `X-Hub-Theme-Catalog: 1`로 확장 칸을 요청한다. 이전 클라이언트나 서버와 연결하면 `themeStatus`와 `issues`가 없을 수 있다.
 - `.hub/check`는 폴더에 있는 원문, `hub check`는 남은 변경을 저장한 커밋, `hub land`는 라이브와 합친 결과에서 참고와 테마를 함께 검사한다. 한쪽에서 출처를 추가하고 다른 쪽에서 조각을 지운 경우에는 각각 통과해도 반영이 거절된다. 거절한 파일의 경로와 JSON 포인터를 보고 실험에서 두 쪽을 맞춘다. 쓰기 중단이나 충돌은 [실험 관리](#작업-공간과-실험)와 [저장 복구](#저장)를 따른다.
+
+### 파일을 고치지 않고 테마 확인하기
+
+1. `hub themes`에서 해당 테마의 빌드 결과가 `ready`인지 확인한다. 라이브에서 견본을 보려면 `/themes/specimen/stops`, 작업 공간에서는 `/w/<이름>/themes/specimen/stops`를 읽는다. 내용 덱은 `/themes/specimen` 자리를 `/decks/<id>`로 바꾼다.
+2. 응답의 `stops`보다 작은 0 이상의 자리 번호를 고른다. 현재 판을 한 번 열 때는 테마만 지정해도 된다. 공개 예제에서 `/themes/specimen/thumbnails/3?theme=paper-register`는 종이 색인의 막대 차트다. `/themes/specimen/capture?theme=night-field`는 밤의 시야로 덱을 열어 첫 자리부터 보여 준다.
+3. 여러 후보를 함께 보려면 `/stops`가 준 [세대와 입력](architecture.md#테마를-견주는-캡처)을 고정한다. 409가 오면 자리 수와 두 값을 다시 받아 함께 비교할 그림을 갱신한다.
+
+견본은 덱 목록에서 찾거나 굽기 명령의 덱 id로 지정하지 않는다. `specimen`을 덱 id로 쓰면 그 이름의 내용 덱을 연다.
 
 ### 테마 값 보충
 

@@ -1,6 +1,6 @@
 # 테마 흡수와 견주기 세부 계획
 
-2026-12-22 · 짓는 차례 10 · A의 출처 검사·저장과 쓰인 곳 표시가 이 체크아웃에서 동작한다. B–D는 후속 계획이다.
+2026-12-22 · 짓는 차례 10 · 이 체크아웃에서 A의 출처 검사·저장과 쓰인 곳 표시, B의 견본 캡처와 내보내기 검사를 실행할 수 있다. [B의 확인 범위](#b의-확인-범위)에 남은 점을 적었다. C와 D는 후속 계획이다.
 
 **완료할 때의 쓰임새.** 한 묶음으로 지은 두 테마를 같은 제목과 차트에 걸어 본다. 같은 열의 두 장표에서 여백과 눈금이 어떻게 달라졌는지 보고, 출처 띠에서 그 판단의 근거가 된 참고의 조각을 연다. 판정과 채택은 테마에 남는다. 비교할 덱을 바꿔도 발표 자료는 그대로이고, 테마를 은퇴시켜도 그 테마로 만든 덱은 열린다.
 
@@ -19,7 +19,7 @@
 | 묶음 | 로드맵의 작업 | 이 체크아웃의 범위와 다음 결과 |
 | --- | --- | --- |
 | A | 10 출처와 검사 | 테마를 읽고 판정·상태를 저장한다. 참고와 묶음에서 쓰인 곳을 읽고 테마 참조를 복사한다. 내용 테마의 값을 보충하고 테마마다 장면을 검사한다. |
-| B | 11의 나머지와 내보내기 | 두 예제 테마로 내장 견본을 찍고 실제 HTML과 PDF에서 테마 적용과 출처 차단을 확인한다. |
+| B | 11의 나머지와 내보내기 | 두 예제 테마로 내장 견본을 찍는다. 밤의 시야를 고른 덱으로 HTML·ZIP·PDF의 테마 적용과 출처 차단을 검사한다. |
 | C | 12 견주기 | P2에서 배치를 고른 뒤 같은 덱을 견주고, 크게 보고, 판정하고, 채택·은퇴한다. |
 | D | 13 흡수 절차 | 연결된 스킬만 따라 예제 묶음에서 후보 둘을 지어 반영하고 견주기까지 간다. |
 
@@ -56,31 +56,37 @@
 [테마 출처와 저장](../../handbook/verification.md#테마-출처와-저장)과 [스킬 검사](../../handbook/verification.md#스킬-검사)를 따른다.
 
 - `tests/contract/theme-meta.test.ts`, `theme-fill.test.ts`와 단위 시험으로 판독·계보·참조 글·집계·보충을 확인한다. `tests/integration/theme-fill-command.test.ts`에서 옛 테마의 기존 값을 지키고 두 번 실행한 뒤 검사·반영해 원래 덱을 연다.
-- `tests/integration/theme-write.test.ts`와 `theme-land.test.ts`로 첫 저장 경합, 구독, 인수·충돌, 종료·복구와 병합 직전에 사라진 조각을 확인한다. 실패하면 라이브 파일·인덱스·커밋·세대를 지킨다. 두 메타 파일과 판정이 정적 주소·세대·발표·구운 HTML에 새지 않는지 확인한다. 예제 두 개의 실제 PDF 비교는 B에서 맡는다.
+- `tests/integration/theme-write.test.ts`와 `theme-land.test.ts`로 첫 저장 경합, 구독, 인수·충돌, 종료·복구와 병합 직전에 사라진 조각을 확인한다. 실패하면 라이브 파일·인덱스·커밋·세대를 지킨다. 두 메타 파일과 판정이 정적 주소·세대·발표·구운 HTML에 새지 않는지 확인한다. 두 예제의 실제 PDF를 비교하는 목표 중 어디까지 확인했는지는 [B의 확인 범위](#b의-확인-범위)에 적었다.
 - `theme-check.test.ts`와 `tests/e2e/scene-layers.spec.ts`, `check-scenes.spec.ts`로 CSS, 층의 순서와 테마별 넘침·되감기를 확인한다. 내용 스킬 셋에 사용법을 적고 `tests/integration/skills.test.ts`로 보충 명령과 공개 묶음을 가리키는 메타 예를 검사한다.
 - `src/slices/references/usage.test.ts`와 `tests/e2e/library-usage.spec.ts`에서 직접·경유 중복, 묶음별 집계, 빈 목록과 부분 오류를 확인한다. Chrome과 WebKit에서 테마 저장 알림 뒤에도 묶음의 자리와 메모 초안·초점을 지킨다. 좁은 작업 공간과 라이브에서 키보드 복사·닫기·초점 복귀, 기존 참고 화면의 접근성 검사를 유지한다.
 
 ## B. 같은 견본으로 두 테마를 확인하기
 
+### B의 확인 범위
+
+- **적용한 범위.** 같은 [공개 묶음](../../../examples/content/library/sets/reading-patterns.json)에서 지은 두 후보와 [내장 견본](../../handbook/domain.md#테마-견본과-공개-예제)이 있다. 라이브와 작업 공간에서 견본과 내용 덱을 열고 같은 판의 정지 자리를 찍는다. 화면에서 테마를 견주고 채택하는 작업은 C에 남는다.
+- **확인한 범위.** [견본 시험](../../handbook/verification.md#견본과-내용-덱의-비교)은 두 후보와 두 캔버스, [내보내기 시험](../../handbook/verification.md#테마-기록과-공개-출처)은 `night-field`를 지정한 1280×720 덱의 두 쪽을 쓴다. Chrome과 WebKit에서 후보·채택·은퇴와 CSS 변경을 대조했다. 이 출력 시험은 `paper-register`의 제목 글꼴이 섞이지 않는지 보고, 그 후보로 별도 PDF를 만들지는 않는다.
+- **남은 범위.** 설계 11.8절의 모든 계약 이름을 견본에서 한 번씩 쓰는 목표는 남아 있다. 기본 장면에서 단 수(`--layout-columns`)와 차트 강조색(`--chart-highlight-color`)은 독립적으로 보이지 않는다. 빈 내용 폴더에서 기본 테마로 열고, 예제를 복사한 별도 내용 리포에서 두 후보를 확인했다. 운영 기기의 실제 내용 리포 확인은 남아 있다.
+
 ### 견본과 예제
 
-- `src/slices/themes/specimen.values.ts`에 내장 덱을 둔다. 제목, 2단 장표, 큰 숫자, 막대와 선 차트, 쪽 번호와 출처 줄을 기본 장면과 엔진의 쪽 틀로 구성한다. 테마가 정하는 이름마다 어느 장표에서 쓰는지 대조한다. 여백·제목 자리·단 간격, 축·눈금선의 색과 두께, 계열 순서·강조색, 눈금·라벨과 숫자 글꼴을 확인한다. `pageFrame: false`인 구간과 한 구간의 여러 정지 자리를 넣는다.
+- `src/slices/themes/specimen.values.ts`에 내장 덱을 둔다. 제목, 2단 장표, 큰 숫자, 막대와 선 차트, 쪽 번호와 출처 줄을 기본 장면과 엔진의 쪽 틀로 구성한다. 계약 이름별로 어느 장표에서 쓰는지 대조하고, 직접 쓰지 않는 이름은 따로 구분한다. 여백·제목 자리·단 간격, 축·눈금선의 색과 두께, 계열 순서·강조색, 눈금·라벨과 숫자 글꼴을 확인한다. `pageFrame: false`인 구간과 한 구간의 여러 정지 자리를 넣는다.
 - 견본은 견주기와 테마 검사에서만 연다. 내용 덱과 구별하는 입력을 배선에서 받아 같은 덱 판독과 시간표 펼치기에 넘긴다. 같은 이름의 내용 덱을 가리지 않고 덱 목록·자동 굽기·쓰인 곳에 견본이 끼지 않는지 본다. 예제 폴더에 의존하지 않는지 CI에서는 예제를 복사해 만든 별도 내용 리포로, 운영 기기에서는 실제 내용 리포로 열어 확인한다.
-- 차례 9의 `examples/content/library/sets/reading-patterns.json`으로 지은 후보 `paper-register`와 `night-field`를 `examples/content/themes/<id>/`에 둘 계획이다. 실제 조각과 받은 것, 서체를 바꾼 근거를 포함한 재해석 표, CSS와 거기서 만든 토큰을 함께 둔다. 웹에 싣기와 하위 집합 만들기를 허락하는 글꼴만 쓰고 글꼴 폴더에 라이선스를 둔다. CSS는 테마 뿌리에만 값을 걸고 글꼴 가족과 움직임 이름에는 id를 붙인다.
-- `tests/contract/theme-tokens.test.ts`, `tests/e2e/theme-scope.spec.ts`, `page-frame.spec.ts`와 `pnpm check:scenes`로 확인한다. 두 후보의 첫 장부터 차이가 보이고, 테마를 바꿔도 서로의 값과 허브의 밝기가 섞이지 않아야 한다. 큰 숫자와 차트는 1280×720·1280×800에서 같은 논리 px의 배치 값을 따른다. 구간 순서를 바꾸면 쪽 번호가 따라가고 `pageFrame: false`인 구간에서는 쪽 틀만 사라진다. 출처 줄은 테마의 자리와 글자 역할을 따른다. 같은 자리로 되돌아와도 쪽 틀을 포함한 화면이 같다.
+- 차례 9의 `examples/content/library/sets/reading-patterns.json`으로 지은 후보 `paper-register`와 `night-field`를 `examples/content/themes/<id>/`에 둔다. 실제 조각과 받은 것, 서체를 바꾼 근거를 포함한 재해석 표, CSS와 거기서 만든 토큰을 함께 둔다. 웹에 싣기와 하위 집합 만들기를 허락하는 글꼴만 쓰고 글꼴 폴더에 라이선스를 둔다. CSS는 테마 뿌리에만 값을 걸고 글꼴 가족과 움직임 이름에는 id를 붙인다.
+- `tests/contract/theme-specimen.test.ts`와 `tests/e2e/theme-specimen.spec.ts`에서 견본의 순서와 실제 화면을 확인한다. `theme-tokens.test.ts`는 기본 테마 값, `theme-scope.spec.ts`와 `page-frame.spec.ts`는 테마 격리와 쪽 틀을 검사한다. `pnpm check:scenes`는 장면별 미리보기를 각 테마로 검사한다. 두 후보의 첫 장부터 차이가 보이고, 테마를 바꿔도 서로의 값과 허브의 밝기가 섞이지 않아야 한다. 큰 숫자와 차트는 1280×720·1280×800에서 같은 논리 px의 배치 값을 따른다. 구간 순서를 바꾸면 쪽 번호가 따라가고 `pageFrame: false`인 구간에서는 쪽 틀만 사라진다. 출처 줄은 테마의 자리와 글자 역할을 따른다. 같은 자리로 되돌아와도 쪽 틀을 포함한 화면이 같다.
 
 ### 캡처와 썸네일
 
-`src/apps/hub-server/compose.ts`에서 견본을 여는 함수를 잇는다. 라이브와 `/w/<이름>/`에서 내용 덱은 `/decks/<id>`, 견본은 `/themes/specimen`을 기본 경로로 쓸 계획이다. 뒤에 `/stops`를 붙여 정지 자리 수와 세대·입력을 읽는다. `/capture`와 `/thumbnails/<stop>`에 `theme`·`generation`·`comparison`을 넘겨 같은 판을 열고, 409이면 자리 수부터 다시 읽는다. 고른 테마는 그릴 덱 사본에만 덮는다. `stage-build/thumbnail.server.ts`에서 정지 자리 번호는 0부터다. `capture/thumbnails.server.ts`의 캐시와 게시 직전의 세대·서명 대조를 그대로 거친다.
+`src/apps/hub-server/compose.ts`에서 견본을 여는 함수를 잇는다. 라이브와 `/w/<이름>/`에서 내용 덱은 `/decks/<id>`, 견본은 `/themes/specimen`을 기본 경로로 쓴다. 뒤에 `/stops`를 붙여 정지 자리 수와 세대·입력을 읽는다. `/capture`와 `/thumbnails/<stop>`에 응답의 `generation`과 `input`을 각각 `generation`과 `comparison`으로 보낸다. `theme`으로 후보를 고르고, 409이면 자리 수부터 다시 읽는다. 고른 테마는 그릴 덱 사본에만 덮는다. `stage-build/thumbnail.server.ts`에서 정지 자리 번호는 0부터다. `capture/thumbnails.server.ts`의 캐시와 게시 직전의 세대·서명 대조를 그대로 거친다.
 
-`tests/e2e/capture.spec.ts`, `thumbnails.spec.ts`와 `tests/integration/thumbnail-cache.test.ts`에서 같은 정지 자리의 두 테마, 같은 구간의 서로 다른 두 자리, 같은 입력의 재요청을 순서대로 본다. 그림이 서로 바뀌지 않고 재요청은 캐시에서 온다. 테마 파일·캔버스·쪽 번호·출처 줄이 달라지면 다시 찍는다. 찍는 사이 세대가 바뀌면 옛 그림을 새 칸에 올리지 않는다. 잘못된 테마나 없는 자리는 해당 요청에서 오류로 끝난다.
+`tests/e2e/theme-specimen.spec.ts`와 기존 `capture.spec.ts`, `thumbnails.spec.ts`, `tests/integration/thumbnail-cache.test.ts`에서 같은 정지 자리의 두 테마, 같은 구간의 서로 다른 두 자리, 같은 입력의 재요청을 순서대로 본다. 그림이 서로 바뀌지 않고 재요청은 캐시에서 온다. 테마 파일·캔버스·쪽 번호·출처 줄이 달라지면 다시 찍는다. 찍는 사이 세대가 바뀌면 옛 그림을 새 칸에 올리지 않는다. 잘못된 테마나 없는 자리는 해당 요청에서 오류로 끝난다.
 
 ### 내보낸 파일에 참고가 새지 않는지 보기
 
 `stage-build/generation.values.ts`의 `TrackedPath`와 `scene-source.server.ts`는 이미 스냅샷에서 `theme.json`과 그 파일로 가는 링크를 거른다. 이 경계를 지킨다. `theme-build.server.ts`에서 굽기에 넘기는 것은 선택한 CSS·계약 토큰 값·글꼴과 고지다. 빌더·굽기·PDF에서 테마 판정과 출처를 읽지 않는다.
 
 1. 시험용 내용 리포에서 내용 덱에 예제 테마를 지정한다. `theme.json`의 출처에 고유한 표시 글을 넣고, 덱 구간의 `source`에는 별도의 공개 글을 둔다. CSS에 넓은 면을 채우는 고유한 색을 쓴다.
-2. `tests/integration/bake-command.test.ts`의 테마 읽기와 실제 HTML, `tests/e2e/pdf.spec.ts`의 실제 PDF를 본다. 읽은 테마와 HTML에는 그 CSS 값이 있고 PDF의 쪽을 그림으로 그리면 같은 자리에 그 색이 있어야 한다. HTML과 PDF 양쪽에 공개 출처 줄은 남는다. 두 출력에서 테마 출처 표시 글은 없어야 한다. PDF는 파일 바이트와 함께 추출한 글과 문서 정보도 확인한다.
+2. `tests/integration/bake-command.test.ts`에서 선택한 테마를 읽는 경계를, `tests/e2e/theme-export.spec.ts`에서 실제 HTML과 ZIP 안의 HTML, PDF를 확인한다. 읽은 테마와 HTML에는 그 CSS 값이 있고 PDF의 쪽을 그림으로 그리면 같은 자리에 그 색이 있어야 한다. HTML과 PDF 양쪽에 공개 출처 줄은 남는다. 두 출력에서 테마 출처 표시 글은 없어야 한다. PDF는 파일 바이트와 함께 추출한 글과 문서 정보도 확인한다.
 3. 판정과 상태만 바꿨을 때 세대의 테마 값과 썸네일이 유지되는지, CSS를 바꾸면 차례 6의 자동 굽기와 동치 확인에 새 화면이 쓰이는지 본다. 은퇴 뒤에도 기존 덱의 발표·굽기·PDF는 같은 테마를 쓴다.
 
 ## C. 견주기 화면

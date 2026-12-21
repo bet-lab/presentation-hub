@@ -300,6 +300,16 @@ media:91f2…07cd	video/mp4	1830442	walkthrough.mp4
 
 브라우저 콘솔에서 `await window.__deck.ready()`로 처음 연 자리가 준비되기를 기다린다. `window.__deck.stops()`는 정지 자리 수다. 첫 번호는 0이다. `await window.__deck.seek(i)`로 옮긴 다음 `await window.__deck.ready()`가 끝나면 찍는다. 정수 범위를 벗어나면 `seek-out-of-range`로 거절한다.
 
+### 같은 덱으로 여러 테마 확인하기
+
+라이브에서는 내용 덱의 `/decks/<덱 id>` 또는 허브 내장 견본의 `/themes/specimen`을 기준 경로로 쓴다. 작업 공간에서는 앞에 `/w/<이름>`을 붙인다. 견본은 기본 장면으로 만든 여섯 구간, 여덟 정지 자리다. 내용 폴더에 덱을 추가하지 않는다. `/decks/specimen`은 그 이름의 내용 덱만 가리킨다.
+
+1. 기준 경로 뒤에 `/stops`를 붙여 `title`, `canvas`, `stops`, `generation`, `input`을 읽는다. `stops`는 개수다.
+2. `/capture` 또는 `/thumbnails/<번호>`에 `?theme=<테마 id>&generation=<받은 세대>&comparison=<받은 input>`을 붙인다. 후보를 바꿀 때는 `theme`만 바꾼다. 견본의 기본 높이는 720이다. 1280×800으로 보려면 세 주소에 모두 `height=800`을 넣는다.
+3. 409가 오면 덱이나 세대가 바뀐 것이다. 이전 그림을 버리고 `/stops`부터 다시 읽는다. `generation`과 `comparison`을 생략하면 요청마다 현재 판을 읽는다.
+
+구간의 `source`는 발표와 내보낸 파일에 보이는 출처다. 테마를 만든 근거와 판정은 `theme.json`에 남긴다. 견본에서 고른 테마는 덱의 발표·굽기·PDF에 반영되지 않는다. 내보낼 때는 내용 덱의 `theme`을 확인한다.
+
 ## 정지 자리의 그림
 
 `/decks/<덱 id>/thumbnails/<번호>`에서 정지 자리 한 장을 PNG로 받는다. 첫 번호는 0이다. 예를 들어 `/decks/demo/thumbnails/1`은 두 번째 정지 자리다. 작업 공간에서는 앞에 `/w/<이름>`을 붙인다. `?theme=<테마 id>`로 다른 테마를 고를 수 있다. 목록 카드는 첫 자리만 보여 준다.
