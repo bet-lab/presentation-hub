@@ -69,6 +69,27 @@ test('/scenes/ 에 허브의 기본 장면 여덟과 sample-card 가 보이고, 
 	await expect(items.filter({ hasText: 'sample-card' })).toHaveAttribute('aria-pressed', 'false');
 });
 
+for (const fail of [false, true]) {
+	test(`첫 장면을 ${fail ? '올리지 못해도' : '올리면'} 무대의 첫 응답 뒤에 목록 그림을 청한다`, async ({ page }) => {
+		// 장면 모듈을 붙들어 무대가 첫 응답을 보내기 전의 상태를 두 엔진에서 확인한다.
+		const pending = Promise.withResolvers<Route>();
+		await page.route('**/g/*/scenes/big-number-*.js', (route) => pending.resolve(route));
+		await page.goto('/scenes/');
+		const route = await pending.promise;
+		const items = page.getByTestId('scene-item');
+		try {
+			await expect(items.first()).toBeEnabled();
+			expect(await items.locator('img').count()).toBe(0);
+		} finally {
+			if (fail) await route.abort();
+			else await route.continue();
+		}
+		if (fail) await expect(page.getByTestId('scene-failure')).toContainText(FIRST);
+		else await expect(page.getByTestId('scene-player')).toHaveAttribute('data-mounted', FIRST);
+		await expect(items.locator('img')).toHaveCount(9);
+	});
+}
+
 test('장면 그림 하나가 실패해도 그 단추로 같은 무대에 장면을 올린다', async ({ page }) => {
 	await page.route('**/scenes/*/thumbnail*', (route) =>
 		new URL(route.request().url()).pathname === '/scenes/chart/thumbnail'
