@@ -1,0 +1,80 @@
+/** 이름을 따라가지 않고 원격이 알린 커밋을 가져오고, 전송 응답을 잃으면 해당 ref를 다시 읽는다. */
+import { gitText } from '../../platform/git.server.ts';
+import { openGitRemote } from '../../platform/git-remote.server.ts';
+import { checkAnchor } from './checkout.server.ts';
+import { experimentName, tracking, updateTracking, type SyncSite, type Tips } from './sync-refs.server.ts';
+import { ObjectName } from './write.values.ts';
+
+type Remote = Awaited<ReturnType<typeof openGitRemote>>;
+export type Delivery = { remote: string | null; problem: null | 'unknown' | 'push' | 'ahead' };
+
+/** 이 저장소의 전체 OID만 허용한다. 임의의 ref 이름을 후속 Git 명령에 넘기지 않는다. */
+async function advertised(site: SyncSite, git: Remote): Promise<Tips> {
+	checkAnchor(site);
+	const tips: Tips = new Map();
+	const lines = (await git.heads()).split('\n');
+	if (lines.pop() !== '') throw new Error('원격 목록이 잘렸습니다.');
+	for (const line of lines) {
+		const [oid, ref, ...other] = line.split('\t');
+		if (other.length || !ref?.startsWith('refs/heads/') || !ObjectName.parse(oid, site.format)) {
+			throw new Error('원격 브랜치를 확인하지 못했습니다.');
+		}
+		const name = ref.slice('refs/heads/'.length);
+		if (name !== 'main' && !experimentName(name)) continue;
+		if (tips.has(name)) throw new Error('원격에 같은 이름이 여럿입니다.');
+		tips.set(name, oid);
+	}
+	return tips;
+}
+
+/** 최초 허가 이후 원격 설정이 변경되어도 같은 회차에서 서로 다른 저장소를 읽고 쓰지 않는다. */
+export async function connect(site: SyncSite) {
+	const git = await openGitRemote(site.root, site.remote);
+	const observe = async (name: string) => (await advertised(site, git)).get(name) ?? null;
+
+	/** 가리키는 객체를 모두 확인한 뒤에만 앞서 본 추적 목록을 교체한다. */
+	async function fetch(): Promise<string> {
+		const before = await tracking(site);
+		const tips = await advertised(site, git);
+		const main = tips.get('main');
+		if (!main) throw new Error('원격 main이 없습니다.');
+		const ids = [...new Set(tips.values())];
+		checkAnchor(site);
+		await git.fetch(ids);
+		const types = await gitText(site.root, ['cat-file', '--batch-check=%(objecttype)'], { input: ids.join('\n') + '\n' });
+		if (types !== ids.map(() => 'commit').join('\n')) throw new Error('원격 커밋을 확인하지 못했습니다.');
+		await updateTracking(site, before, tips);
+		return main;
+	}
+
+	/** 명시한 ref 한 개만 바꾼다. 삭제는 확인받은 커밋이 여전히 기댓값일 때만 허용한다. */
+	async function deliver(name: string, previous: string | null, next: string | null): Promise<Delivery> {
+		if ((name !== 'main' && !experimentName(name)) || !ObjectName.parse(next ?? previous, site.format)) {
+			throw new Error('보낼 브랜치와 커밋을 확인하세요.');
+		}
+		const before = await tracking(site);
+		if (next === null && before.get(name) !== previous) return { remote: previous, problem: 'ahead' };
+		const ref = 'refs/heads/' + name;
+		checkAnchor(site);
+		try {
+			if (next) await git.push(ref, next);
+			else if (previous && experimentName(name)) await git.delete(ref, previous);
+			else return { remote: previous, problem: 'push' };
+		} catch {
+			let current;
+			try {
+				current = await observe(name);
+			} catch {
+				return { remote: null, problem: 'unknown' };
+			}
+			if (current !== next) return { remote: current, problem: current === previous ? 'push' : 'ahead' };
+		}
+		const after = new Map(before);
+		if (next) after.set(name, next);
+		else after.delete(name);
+		await updateTracking(site, before, after);
+		return { remote: next, problem: null };
+	}
+
+	return { fetch, observe, deliver };
+}
