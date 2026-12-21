@@ -3,6 +3,10 @@ import { parseArgs } from 'node:util';
 import { hubRootFrom } from '../../platform/settings.server.ts';
 import { transfer, type PrepareMedia } from './command-transfer.server.ts';
 import { HUB_TRANSFER_PATH, type TransferCommandJson } from './command-transfer.wire.ts';
+import type { CollectCommand } from './collect.wire.ts';
+import { drop, restore } from './command-drop.server.ts';
+import { HUB_DROP_PATH, type DropCommandJson } from './command-drop.wire.ts';
+import { readCommandBody } from './command-response.server.ts';
 import { prepareDeck } from './command-deck.server.ts';
 import {
 	HUB_EXPERIMENT_PATH, readExperimentCommand, readExperimentCommandResponse, validDeckId,
@@ -27,6 +31,8 @@ const USAGE = [
 	'  resolve <작업 사본 기준 경로> [--ours|--theirs] [--force]',
 	'  status | check | scenes | themes | deck new <덱 id> | shot <덱 id> [정지 자리, 0부터]',
 	'  sync | share | shared | media add <파일...>',
+	'  drop [이름] [--preview | --confirm <토큰> [--delete-remote <원격 커밋>]]',
+	'  restore [<보관 ref> <보관 커밋>]',
 	'  hub pdf <덱 id> [--out <파일>] [--content <내용 폴더>] [--engine chromium|webkit]'
 ].join('\n');
 const UNKNOWN = '라이브 HEAD와 허브의 쓰기 복구 상태를 확인한 뒤 다시 실행할지 결정하세요.';
@@ -55,7 +61,7 @@ async function checkVersion(server: URL): Promise<void> {
 	} catch {
 		throw new Error(`허브에 연결하지 못했습니다 (${server.origin}). 서버가 켜져 있는지 확인하세요.`);
 	}
-	const version = response.ok ? readCommandVersion(await response.json().catch(() => null)) : null;
+	const version = response.status === 200 ? await readCommandBody(response, 4096, readCommandVersion).catch(() => null) : null;
 	if (version === null) {
 		throw new Error(`서버의 CLI 판을 확인하지 못했습니다 (${server.origin}, HTTP ${response.status}).`);
 	}
@@ -64,7 +70,7 @@ async function checkVersion(server: URL): Promise<void> {
 	}
 }
 
-async function post(server: URL, path: string, command: LandCommandJson | ExperimentCommandJson | TransferCommandJson) {
+async function post(server: URL, path: string, command: LandCommandJson | ExperimentCommandJson | TransferCommandJson | DropCommandJson | CollectCommand) {
 	return fetch(new URL(path, server), {
 		method: 'POST',
 		redirect: 'error',
@@ -76,6 +82,16 @@ async function post(server: URL, path: string, command: LandCommandJson | Experi
 		},
 		body: JSON.stringify(command)
 	});
+}
+
+/** 수집 CLI도 hub와 같은 출처·명령 판·리디렉션 정책으로만 전송한다. */
+export async function collectionClient(raw?: string) {
+	const server = serverOrigin(raw ?? DEFAULT_SERVER);
+	if (server.protocol !== 'http:' || server.hostname !== '127.0.0.1') {
+		throw new Error('같은 기기의 허브에 설정된 127.0.0.1 HTTP 주소로 실행하세요.');
+	}
+	await checkVersion(server);
+	return (path: string, command: CollectCommand) => post(server, path, command);
 }
 
 async function land(server: URL, command: LandCommandJson): Promise<number> {
@@ -182,12 +198,15 @@ function parse(args: string[]) {
 		args, allowPositionals: true, tokens: true,
 		options: {
 			server: { type: 'string' }, help: { type: 'boolean', short: 'h' },
+			preview: { type: 'boolean' }, confirm: { type: 'string' }, 'delete-remote': { type: 'string' },
 			abort: { type: 'boolean' }, ours: { type: 'boolean' }, theirs: { type: 'boolean' }, force: { type: 'boolean' }
 		}
 	});
 	const [action, first, second, ...extra] = positionals;
 	const options = tokens.filter((token) => token.kind === 'option');
 	if (options.length !== Object.keys(values).length || (extra.length && action !== 'media') ||
+		(action !== 'drop' && (values.preview || values.confirm !== undefined || values['delete-remote'] !== undefined)) ||
+		(values.preview && values.confirm !== undefined) || (values['delete-remote'] !== undefined && values.confirm === undefined) ||
 		(values.abort && action !== 'catchup') || (values.ours && values.theirs) ||
 		((values.ours || values.theirs || values.force) && action !== 'resolve')) throw new Error(USAGE);
 	return { action, first, second, values, files: positionals.slice(2) };
@@ -225,6 +244,16 @@ export async function hubMain(args: string[], env: NodeJS.ProcessEnv, cwd: strin
 		}
 		if (server.protocol !== 'http:' || server.hostname !== '127.0.0.1') {
 			throw new Error('같은 기기의 허브에 설정된 127.0.0.1 HTTP 주소로 실행하세요.');
+		}
+		if (action === 'drop' || action === 'restore') {
+			const client = {
+				checkVersion: () => checkVersion(server),
+				send: (command: DropCommandJson) => post(server, HUB_DROP_PATH, command),
+				hub: server.origin === DEFAULT_SERVER ? 'hub' : `HUB_SERVER=${server.origin} hub`
+			};
+			if (action === 'restore') return await restore(first, second, client);
+			if (second !== undefined) throw new Error(USAGE);
+			return await drop(first, values, env, cwd, client);
 		}
 		if (action === 'sync' || action === 'shared' || action === 'share' || action === 'media') {
 			if (action === 'media' ? first !== 'add' || !files.length || files.includes('') : first !== undefined) {

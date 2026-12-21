@@ -3,23 +3,28 @@
 // 열고, 세대 풀(stage-build 의 GenerationPool)이 작업 공간마다 감시 빌드를 돌린다. 작업 공간의 메서드는 문을 먼저 한 번 연 뒤
 // 문이 돌려준 이름과 경로로 풀의 세대를 잇는다. 404 는 requireWorkspace 가, 503 은 풀의 current 가 던진다.
 import { openBakeDeck, openDeckWithMedia } from '../open-deck.server.ts';
+import { libraryApi } from './library-api.server.ts';
 import { syncPorts } from './sync-media.server.ts';
 import { runAuthoring } from './authoring.server.ts';
 import { validateWriteCandidate, withValidatedWriteCandidate } from './validate-write.server.ts';
 import { join } from 'node:path';
 import { error } from '@sveltejs/kit';
 import { createNotifier } from '../../platform/notify.server.ts';
-import { autoSaveDelay, liveBakeSettings, readHubSettings } from '../../platform/settings.server.ts';
+import { autoSaveDelay, cleanupSettings, liveBakeSettings, readHubSettings } from '../../platform/settings.server.ts';
 import { createWriteService, guardWorkspaceBuild, writeSettings } from '../../slices/content-landing/index.server.ts';
 import { captureMedia } from '../../platform/capture-server.server.ts';
 import { createBakeVerifier, createThumbnails } from '../../slices/capture/index.server.ts';
 import { previewDeck } from '../../slices/scene-catalog/index.server.ts';
 import { expandDeck } from '../../slices/timeline/index.ts';
 import { checkPreview, deckSourcePaths, listDecks, openDeck, segmentMediaUses, type DeckListJson } from '../../slices/deck-catalog/index.server.ts';
-import { bakeCandidates, mediaSourcePaths, objectHomes, openMediaShelf, verifyExperimentMedia, type MediaShelf } from '../../slices/media/index.server.ts';
+import {
+	bakeCandidates, cleanupDeviceMedia, mediaSourcePaths, mediaTransferPlan, objectHomes, openMediaShelf, verifyExperimentMedia, verifyReferenceMedia,
+	type MediaShelf
+} from '../../slices/media/index.server.ts';
 import {
 	buildErrors,
 	cardDocument,
+	cleanupGenerations,
 	deckCaptureDocument,
 	createGenerationPool,
 	createLiveBakes,
@@ -28,6 +33,7 @@ import {
 	generationSummary,
 	presentDocument,
 	presenterDocument,
+	protectedRoots,
 	sceneMetasOf,
 	serveGenerationFile,
 	stageScreen,
@@ -214,11 +220,27 @@ export function compose(env: NodeJS.ProcessEnv, building = false): HubApp {
 	const shelf = openMediaShelf({ contentRoot: settings.contentRoot, hubRoot: settings.hubRoot }, { readCheckout });
 	const { contentRoot, hubRoot, cacheDir } = settings;
 	const options = writeSettings(env);
+	const baking = liveBakeSettings(env, settings);
+	const sources = {
+		readCheckout, deckSourcePaths,
+		mediaSourcePaths: (roots: { hubRoot: string; contentRoot: string }) => mediaSourcePaths(roots, readCheckout)
+	};
 	const candidate = (commit: string) => ({ hubRoot, contentRoot, commit, testResources: options.testResources });
 	const writes = createWriteService<CheckedCandidate>({ hubRoot, contentRoot }, {
 		readCheckout,
 		validate: (commit) => validateWriteCandidate(candidate(commit)),
 		sync: syncPorts(env, { contentRoot, hubRoot }),
+		verifyReferenceMedia: (root, plan) => verifyReferenceMedia(root, plan, readCheckout),
+		library: {
+			...libraryApi,
+			changed: () => notifier.publish({ event: 'library', data: {} }),
+			workspaceChanged: (name) => pool.publish(name, { event: 'library', data: {} })
+		},
+		cleanup: {
+			...cleanupSettings(env), cacheDir, cachePath: baking.cachePath, dataDir: baking.dataDir,
+			mediaFolder: env.HUB_MEDIA_STORE, plan: mediaTransferPlan, cleanupDeviceMedia, cleanupGenerations,
+			sourcePaths: (contentRoot) => protectedRoots({ hubRoot, contentRoot }, sources)
+		},
 		experiments: {
 			prepare: async (root) => (await ensureInstalled(root, root, () => {}, true)) === null,
 			authoring: (commit, command) => runAuthoring({ ...candidate(commit), cacheDir, captureEngine: settings.captureEngine }, command),
@@ -226,21 +248,20 @@ export function compose(env: NodeJS.ProcessEnv, building = false): HubApp {
 			verifyMediaAdd: (root, plan) => verifyExperimentMedia(root, plan, readCheckout),
 			builds: {
 				pause: pool.pause,
+				forget: gate.forget,
 				resume: pool.resume,
 				errors: async (name) => buildErrors((await openWorkspace(name)).generations)
 			}
 		},
 		landing: {
-			withCandidate: (commit, use) => withValidatedWriteCandidate(candidate(commit), use),
+			withCandidate: (commit, use, reportLibrary) => withValidatedWriteCandidate({ ...candidate(commit), reportLibrary }, use),
 			publish: (checked, apply): Promise<boolean> => live.read((active) => active.publishValidated(checked.generation, apply))
 		}
 	}, { ...options, building });
 	const live = writes.startPublication(() => createLiveBakes({
-		hubRoot, contentRoot, cacheDir, builderJs, ...liveBakeSettings(env, settings),
+		hubRoot, contentRoot, cacheDir, builderJs, ...baking,
 		publish: notifier.publish,
-		readCheckout,
-		deckSourcePaths,
-		mediaSourcePaths: (roots) => mediaSourcePaths(roots, readCheckout),
+		...sources,
 		objectHomes: () => objectHomes({ hubRoot, contentRoot }, readCheckout),
 		list: (scenes) => listDecks({ contentRoot, scenes }),
 		openDeck: openBakeDeck,

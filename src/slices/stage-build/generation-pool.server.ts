@@ -1,5 +1,5 @@
 import { error } from '@sveltejs/kit';
-import { createNotifier, type Notifier } from '../../platform/notify.server.ts';
+import { createNotifier, type Notice, type Notifier } from '../../platform/notify.server.ts';
 import { buildNotice, greeting, type GenerationsJson } from './generation.wire.ts';
 import { createWorkspaceRead, type PinnedExperiment } from './workspace-read.server.ts';
 import { createGenerations, type Generations } from './watch.server.ts';
@@ -33,6 +33,8 @@ export type GenerationPool = {
 	 * 시작하지 않은 이름이면 본문 없는 204 다. 브라우저의 EventSource 는 204 를 받으면 다시 붙지 않는다
 	 */
 	events(o: { name: string }): Response;
+	/** 이미 열린 작업 공간에만 알린다. 읽기나 감시를 새로 시작하지 않는다. */
+	publish(name: string, notice: Notice): void;
 	/** 모든 작업 공간의 알림 스트림을 닫는다. 감시는 그대로 둔다. 서버가 끝나기 시작할 때 부른다 */
 	closeStreams(): void;
 	/** 모든 작업 공간을 멈추고(앞서 닫기에 실패한 감시도 다시 닫는다) 풀을 닫는다. 닫은 뒤의 start 는 시작하지 않고 ok: false 다 */
@@ -134,6 +136,7 @@ export function createGenerationPool(o: { settings: { hubRoot: string; cacheDir:
 		current: ({ name }) => current(name, async (snapshot) => snapshot),
 		read: ({ name }, use) => current(name, (snapshot, workspace) =>
 			workspace.files.read(snapshot, paused.has(name), (root) => use(snapshot, root))),
+		publish: (name, notice) => running.get(name)?.notifier.publish(notice),
 		events: ({ name }) => {
 			const workspace = running.get(name);
 			if (workspace === undefined) return new Response(null, { status: 204 });

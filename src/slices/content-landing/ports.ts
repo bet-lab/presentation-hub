@@ -6,3 +6,20 @@ export type WritePorts = {
 	readCheckout(folder: string): Promise<{ commonDir: string; branch: string | null } | null>;
 	validate: ValidateWrite;
 };
+
+/** 한 판에서 꺼낸 원문만 검사 조립부에 넘긴다. 검사 결과가 다른 파일을 지정해도 저장할 수 없다. */
+export type LibraryFile = { path: string; bytes: Uint8Array };
+export type MediaFile = { path: string; bytes: Uint8Array; mode: string };
+export type LibraryResult<T> = { ok: true; value: T } | {
+	ok: false; issues: { file: string; path: string; rule: string; message: string }[];
+};
+type JsonValue = string | number | boolean | null | readonly JsonValue[] | { [key: string]: JsonValue };
+export type LibraryPorts = {
+	folder(root: string): Promise<LibraryResult<LibraryFile[]>>;
+	read(files: readonly LibraryFile[]): LibraryResult<{ hashes: readonly string[]; [key: string]: JsonValue }>;
+	verifyMedia(root: string, commonDir: string, media: readonly MediaFile[], hashes: readonly string[]): Promise<void>;
+	edit(files: readonly LibraryFile[], path: string, patch: Uint8Array): LibraryResult<LibraryFile>;
+	listWorkspaces(root: string): Promise<{ workspaces: { name: string; path: string; openable: boolean }[] } | null>;
+	changed(): void;
+	workspaceChanged(name: string): void;
+};

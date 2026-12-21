@@ -1,5 +1,5 @@
 /** 라이브 쓰기 큐 안에서만 실험을 만들고 소유권을 확인한다. 작업 공간으로 보이는 것만으로는 관리하지 않는다. */
-import { lstatSync, mkdirSync, readdirSync, realpathSync, rmdirSync } from 'node:fs';
+import { lstatSync, mkdirSync, readdirSync, realpathSync, rmdirSync, unlinkSync } from 'node:fs';
 import { devNull } from 'node:os';
 import { basename, dirname, join } from 'node:path';
 import { gitText } from '../../platform/git.server.ts';
@@ -28,7 +28,7 @@ export type ExperimentOwner = {
 	take(live: WriterCheckout, name: string, owner?: ManagedExperiment['owner']): Promise<ManagedExperiment | WriterReadOnly>;
 	createShared(live: WriterCheckout, name: string, commit: string): Promise<ManagedExperiment>;
 	createConflict(live: WriterCheckout, commit: string): Promise<ManagedExperiment>;
-	byName(live: WriterCheckout, name: string): Promise<Lookup>;
+	byName(live: WriterCheckout, name: string, mode?: 'inspect'): Promise<Lookup>;
 	byBranch(live: WriterCheckout, branch: string): Promise<Lookup>;
 	list(live: WriterCheckout): Promise<ManagedExperiment[]>;
 };
@@ -71,6 +71,26 @@ function record(live: Checkout, name: string): string | null {
 	return file ? new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(file.bytes) : null;
 }
 
+/** 버리기에서 이동 전에 고정한 원문과 대조한다. 다른 실험의 등록은 지우지 않는다. */
+export function dropRegistration(live: Checkout, name: string, release?: string): string | null {
+	if (!valid(name)) throw new Error('실험 이름을 확인할 수 없습니다.');
+	const raw = record(live, name);
+	if (release !== undefined) {
+		if (!raw || raw !== release) throw new Error('실험의 소유 기록이 달라졌습니다.');
+		unlinkSync(join(registry(live), name));
+	}
+	return raw;
+}
+
+/** 첫 조회와 실제 이동 직전에는 소유 기록을 현재 워크트리에서 다시 구성할 수 있어야 한다. */
+export function confirmDropOwner(live: Checkout, site: Checkout, tree: Pick<ManagedExperiment, 'name' | 'owner'>): string {
+	const raw = dropRegistration(live, tree.name);
+	if (!raw || raw !== encoded(live, site, tree.owner, originOf(raw, live.format, tree.name))) {
+		throw new Error('실험의 소유 기록이 달라졌습니다.');
+	}
+	return raw;
+}
+
 /** 소유권 변경은 마지막으로 확인한 등록과 같을 때에만 한 번에 게시한다. */
 function publish(live: Checkout, site: Checkout, name: string, expected: string | null, next: string): void {
 	const path = join(registry(live), name);
@@ -93,6 +113,8 @@ async function registrations(live: Checkout) {
 		return { path, branch, name: basename(path) };
 	}).filter(({ path }) => path !== live.root);
 }
+
+export { registrations as experimentRegistrations };
 
 /** 작업 공간 이름과 브랜치는 각각 유일해야 한다. */
 async function unique(live: Checkout, root: string, name: string): Promise<void> {
@@ -203,7 +225,7 @@ async function unmanaged(live: Checkout, branch: string): Promise<WriterReadOnly
 export function createExperimentOwner(hubRoot: string, ports: ExperimentOwnerPorts): ExperimentOwner {
 	/** 인수를 명시하지 않으면 확인만 한다. 준비 중에는 같은 이름의 명시 요청만 준비를 이어간다. */
 	async function access(
-		target: WriterCheckout, name: string, take?: ManagedExperiment['owner'], request?: Origin
+		target: WriterCheckout, name: string, take?: ManagedExperiment['owner'], request?: Origin, mode?: 'inspect'
 	): Promise<Lookup> {
 		let problem = '라이브 워크트리의 등록을 확인할 수 없습니다.';
 		try {
@@ -264,7 +286,7 @@ export function createExperimentOwner(hubRoot: string, ports: ExperimentOwnerPor
 						confirm();
 						return result;
 					}
-				});
+				}, mode);
 				confirm();
 				if ('message' in writer) return writer;
 				if (writer.gitDir !== site.gitDir || writer.commonDir !== live.commonDir) return { message: problem };
@@ -334,7 +356,7 @@ export function createExperimentOwner(hubRoot: string, ports: ExperimentOwnerPor
 		createConflict: (live, commit) => writeInTurn(() => receive(live, commit, { kind: 'conflict' })),
 		take: (live, name, owner = 'files') => writeInTurn(async () =>
 			await access(live, name, owner) ?? { message: '실험을 이어받을 수 없습니다.' }),
-		byName: lookup,
+		byName: (live, name, mode) => writeInTurn(() => access(live, name, undefined, undefined, mode)),
 		byBranch: lookup,
 		list: (target) => writeInTurn(async () => {
 			const live = await bindCheckout(target);

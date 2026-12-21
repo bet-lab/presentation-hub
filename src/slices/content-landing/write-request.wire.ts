@@ -29,3 +29,13 @@ export function reviewAction(text: string): 'accept' | 'discard' | null {
 	const value = singleStringField(text, 'action');
 	return value === 'accept' || value === 'discard' ? value : null;
 }
+
+/** 중첩한 판정의 키도 JSON.parse에서 마지막 값으로 합쳐지기 전에 개수를 대조한다. */
+export function uniqueLibraryFields(text: string): boolean {
+	try {
+		const raw: unknown = JSON.parse(text);
+		return fieldCount(text) === fieldCount(JSON.stringify(raw));
+	} catch {
+		return false;
+	}
+}

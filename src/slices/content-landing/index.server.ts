@@ -37,3 +37,12 @@ export { listShared, deleteShared, type SyncMedia, type SyncReport, type SharedR
 export { HUB_TRANSFER_PATH, readTransferCommand, readTransferCommandResponse,
 	type TransferCommandJson, type TransferCommandResponseJson } from './command-transfer.wire.ts';
 export type { SyncOptions } from './transfer-service.server.ts';
+export {
+	HUB_DROP_PATH, DROP_REQUEST_BYTES, readDropCommand, readDropCommandResponse,
+	type DropCommandJson, type DropCommandResponseJson
+} from './command-drop.wire.ts';
+export { cleanupMediaAndRefs, type CleanupMediaPorts } from './cleanup-refs.server.ts';
+export type { CleanupOptions } from './cleanup-service.server.ts';
+export { collectReferences, resumeCollection, type CollectOptions, type CollectSnapshot } from './command-collect.server.ts';
+export type { CollectPlan } from './experiment-media.wire.ts';
+export { HUB_COLLECT_PATH, type CollectCommand } from './collect.wire.ts';

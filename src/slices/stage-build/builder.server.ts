@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto';
 import { execFile } from 'node:child_process';
-import { mkdir, mkdtemp, readdir, readFile, realpath, rename, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readdir, readFile, realpath, rm, writeFile } from 'node:fs/promises';
 import { dirname, join, relative, resolve } from 'node:path';
 import { stripVTControlCharacters } from 'node:util';
 import type { InlineConfig, Logger, Plugin, Rolldown } from 'vite';
@@ -16,6 +16,8 @@ import {
 	ThemeOutsideRoot,
 	type Rejection
 } from './build.model.ts';
+import { installGeneration } from './generation-files.server.ts';
+import { withGenerationJob } from './generation-use.server.ts';
 import { checkContentPackage, declaredPackages, ensureInstalled } from './content-package.server.ts';
 import {
 	ContentPackage,
@@ -289,6 +291,7 @@ type ViteContext = {
  * root 는 플레이어 HTML 의 폴더이고, base './' 로 플레이어 HTML 과 CSS 가 세대 폴더 기준으로 자산을 찾는다.
  */
 async function viteConfig(ctx: ViteContext, rejected: Rejection[]): Promise<InlineConfig> {
+	await ctx.prepared.snapshot.materializeAssets();
 	const { svelte } = await import('@sveltejs/vite-plugin-svelte');
 	const { hubRoot, scenes, roots } = ctx.prepared;
 	const guard = sceneGuard({
@@ -624,21 +627,26 @@ async function writeGeneration(
 
 		const dir = join(gens, id);
 		try {
-			await rename(tmp, dir);
+			await installGeneration(cacheDir, id, tmp);
 		} catch (error) {
+			// 파일 목록이나 뿌리 확인에 실패한 경우는 기존 캐시와의 경합이 아니다.
+			if (!(error instanceof Error && 'code' in error && (error.code === 'ENOTEMPTY' || error.code === 'EEXIST'))) throw error;
 			// 다른 빌드가 같은 세대를 먼저 만들었으면 그것을 쓴다
 			const existing = await readManifest(dir);
-			if (existing.state === 'ok') return built(id, dir, existing.manifest);
+			if (existing.state === 'ok') {
+				if (existing.manifest.id !== id) return unreadable(dir, '다른 세대의 목록이다');
+				return built(id, dir, existing.manifest);
+			}
 			// 읽기가 실패한 폴더는 멀쩡할 수 있다. 지우지 않고 이번 빌드를 거절한다
 			if (existing.state === 'unreadable') return unreadable(dir, existing.error);
 			// 목록이 없거나 꼴이 다른 세대 폴더(목록의 꼴이 다른 앞선 판이 만든 것, 쓰다 끊긴 것)는 내줄 수 없다. 새로 만든 것으로
 			// 바꾼다. 그 사이 다른 빌드가 먼저 바꿨으면 그것을 쓴다
 			await rm(dir, { recursive: true, force: true });
 			try {
-				await rename(tmp, dir);
+				await installGeneration(cacheDir, id, tmp);
 			} catch {
 				const raced = await readManifest(dir);
-				if (raced.state !== 'ok') throw error;
+				if (raced.state !== 'ok' || raced.manifest.id !== id) throw error;
 				return built(id, dir, raced.manifest);
 			}
 		}
@@ -731,15 +739,17 @@ export async function buildGeneration(
 	const reply = await withSources<BuildJson>(req, listScenes, themeContract, log, async (prepared, scope) => {
 		const themes = checkThemes(prepared.themes, prepared.snapshot, themeContract);
 		const id = await snapshotId(prepared);
-		await afterHash?.();
-		const dir = join(generationsDir(req.cacheDir), id);
-		// 읽지 못한 폴더는 캐시로 쓰지 않고 빌드로 넘긴다. 빌드가 끝난 뒤 다시 읽어, 그때도 읽지 못하면 폴더를 둔 채 거절한다
-		const cached = await readManifest(dir);
-		if (cached.state === 'ok') return toBuildJson(built(id, dir, cached.manifest), scope, themes.themeErrors);
-		const result = await writeGeneration(prepared, themes.passed, id, req.cacheDir, log);
-		return result instanceof AsyncCss
-			? { ok: false, errors: rejectionsJson([result], scope) }
-			: toBuildJson(result, scope, themes.themeErrors);
+		return withGenerationJob<BuildJson>(req.cacheDir, async () => {
+			await afterHash?.();
+			const dir = join(generationsDir(req.cacheDir), id);
+			// 읽지 못한 폴더는 캐시로 쓰지 않고 빌드로 넘긴다. 빌드가 끝난 뒤 다시 읽어, 그때도 읽지 못하면 폴더를 둔 채 거절한다
+			const cached = await readManifest(dir);
+			if (cached.state === 'ok' && cached.manifest.id === id) return toBuildJson(built(id, dir, cached.manifest), scope, themes.themeErrors);
+			const result = await writeGeneration(prepared, themes.passed, id, req.cacheDir, log);
+			return result instanceof AsyncCss
+				? { ok: false, errors: rejectionsJson([result], scope) }
+				: toBuildJson(result, scope, themes.themeErrors);
+		});
 	}, skipped);
 	return skipped.length ? { ...reply, skipped } : reply;
 }

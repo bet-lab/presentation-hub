@@ -18,12 +18,14 @@ type Apply = () => Promise<boolean | 'interrupted'>;
 /** tx는 권한이 있는 라이브에 묶인다. 두 콜백은 인자를 보존하고, 성공할 때에만 한 번씩 호출해 끝까지 기다린다. */
 export type LandPorts<C extends { commit: string }> = {
 	tx: Transaction;
-	withCandidate: (commit: string, use: (candidate: C) => Promise<void>) => Promise<boolean>;
+	withCandidate: (commit: string, use: (candidate: C) => Promise<void>, reportLibrary: (issue: string) => void) => Promise<boolean>;
 	publish: (candidate: C, apply: Apply) => Promise<boolean>;
 };
 
 /** 서버 응답용 자료. recovery면 head는 마지막 관찰값일 뿐이다. 같은 라이브의 다음 쓰기 전에 이 자료로 복구한다. */
 export type LandReport = {
+	/** 라이브러리의 파일·칸 진단만 담는다. 빌더 오류와 파일 원문은 전달하지 않는다. */
+	issues?: string[];
 	expected: string;
 	head: string;
 	source: string | null;
@@ -146,7 +148,9 @@ async function activate<C extends { commit: string }>(
 		}
 	};
 	try {
-		await ports.withCandidate(commit, use);
+		const issues: string[] = [];
+		await ports.withCandidate(commit, use, (issue) => issues.push(issue));
+		if (checking && !resuming && issues.length) outcome.issues = issues;
 	} catch {
 		// 마지막으로 끝난 단계에 따라 검사 거절, 게시 준비 실패, 적용 뒤 복구를 구분한다.
 	} finally {

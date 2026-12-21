@@ -4,6 +4,9 @@ import { join } from 'node:path';
 import { error } from '@sveltejs/kit';
 import { gitText } from '../../platform/git.server.ts';
 import { inWriteQueue } from '../../platform/write-queue.server.ts';
+import { createCleanupService, separateStorage, type CleanupOptions } from './cleanup-service.server.ts';
+import { recoverDrops } from './drop.server.ts';
+import { dropBlocked, dropDisabled, dropInTurn, dropRequest, dropUnknown, storageBlocked } from './drop-service.server.ts';
 import { experimentDisabled, experimentRequest, experimentUnknown } from './experiment-request.server.ts';
 import { createExperimentService, type ExperimentPorts } from './experiment-service.server.ts';
 import { commandVersion, createLanding, landDisabled, landRequest, landUnknown, type LandingPorts } from './land-service.server.ts';
@@ -12,7 +15,9 @@ import { openSyncHistory, unsafeHistory, type SyncHistory } from './sync-history
 import { createSyncSchedule, type SyncSchedule } from './sync-schedule.server.ts';
 import { createSyncStatus } from './sync-status.server.ts';
 import { transferBlocked, transferDisabled, transferInTurn, transferRequest, transferUnknown, type SyncOptions } from './transfer-service.server.ts';
-import type { WritePorts as BaseWritePorts } from './ports.ts';
+import { collectInTurn, collectRequest, type VerifyReferenceMedia } from './collect-service.server.ts';
+import { createLibraryService } from './library-service.server.ts';
+import type { LibraryPorts, WritePorts as BaseWritePorts } from './ports.ts';
 import { prepareWriter, type WriterCheckout } from './writer-guard.server.ts';
 import { openWriteTransaction, type WriteTransaction } from './transaction.server.ts';
 import type { WriteReport } from './write.wire.ts';
@@ -27,6 +32,9 @@ export type WritePorts<C extends { commit: string } = { commit: string }> = Base
 	landing?: LandingPorts<C>;
 	experiments?: ExperimentPorts;
 	sync?: SyncOptions;
+	library?: LibraryPorts;
+	verifyReferenceMedia?: VerifyReferenceMedia;
+	cleanup?: CleanupOptions;
 };
 type Options = { testResources: boolean; localOrigin?: string; building?: boolean };
 
@@ -74,8 +82,8 @@ export function createWriteService<C extends { commit: string }>(roots: Roots, p
 	const reader = createReviewReader(options.testResources);
 	let disabledMessage = '읽기 전용입니다.';
 	const readOnly = (message = disabledMessage) => refused(403, message);
-	const prepare = async () => {
-		const writer = await prepareWriter({ hubRoot: roots.hubRoot, contentRoot: roots.contentRoot }, ports);
+	const prepare = async (mode?: 'inspect') => {
+		const writer = await prepareWriter({ hubRoot: roots.hubRoot, contentRoot: roots.contentRoot }, ports, mode);
 		if ('message' in writer) {
 			// prepareWriter의 고정 안내만 전달한다. 예외 뒤에 붙인 괄호 안의 오류 코드는 외부 입력일 수 있다.
 			const [message] = writer.message.split(' (', 1);
@@ -94,7 +102,8 @@ export function createWriteService<C extends { commit: string }>(roots: Roots, p
 	let history: SyncHistory | undefined;
 	let schedule: SyncSchedule;
 	let status: ReturnType<typeof createSyncStatus>;
-	const recovery = options.building ? Promise.resolve(null) : inWriteQueue(async () => {
+	let cleanup: ReturnType<typeof createCleanupService> | undefined;
+	const openingWriter = options.building ? Promise.resolve(null) : inWriteQueue(async () => {
 		const writer = await prepare();
 		if ('message' in writer) {
 			if (await pendingRecord(roots.contentRoot)) return undefined;
@@ -102,17 +111,22 @@ export function createWriteService<C extends { commit: string }>(roots: Roots, p
 			return null;
 		}
 		const tx = await openWriteTransaction(writer);
-		await experiments?.start(writer);
 		const recovery = await tx.recover();
 		if (recovery.problem !== null && recovery.problem !== 'external') return undefined;
 		if (ports.sync?.remote) history = await openSyncHistory(writer, ports.sync.remote, ports.sync.now).catch(() => undefined);
-		return tx;
+		// 이동 전 중단이면 원래 사본을, 이동 뒤 중단이면 보관을 먼저 복구한다.
+		if (experiments && !recovery.problem && separateStorage(writer, roots, ports.cleanup)) {
+			const { pending } = await recoverDrops(writer, experiments);
+			for (const name of pending) console.error('실험의 보관을 마치지 못해 감시와 쓰기를 중지했습니다.', name);
+		}
+		await experiments?.start(writer);
+		return { tx, writer };
 	}).catch(() => undefined);
 
 	/** 큐가 회차 하나를 소유한다. 원격 반영이 게시를 마치지 못하면 일반 쓰기와 같은 복구 슬롯에 남긴다. */
 	const run = () => authorized(async (tx, live) => {
 		if (!ports.sync?.remote || !ports.landing || (await tx.recover()).problem !== null) return null;
-		if (!history) return unsafeHistory;
+		if (!history?.current()) return unsafeHistory;
 		const result = await syncMain({ live, remote: ports.sync.remote }, {
 			media: ports.sync.media,
 			landing: { ...ports.landing, tx },
@@ -131,14 +145,22 @@ export function createWriteService<C extends { commit: string }>(roots: Roots, p
 	}, () => null, () => null);
 
 	/** 충돌·수동 정지를 복원한 뒤에만 최초 타이머를 연다. 타이머와 상태 조회는 쓰기 차례 밖에 둔다. */
-	const startup = recovery.then((tx) => {
+	const startup = openingWriter.then((opened) => {
+		const tx = opened && opened.tx;
 		schedule = createSyncSchedule({
 			enabled: !options.building && !!ports.sync?.remote,
 			initial: history?.initial ?? (tx ? { report: unsafeHistory, lastSyncedAt: null } : undefined),
 			intervalMs: ports.sync?.intervalMs, quietMs: ports.sync?.quietMs, clock: ports.sync?.clock, now: history?.now,
 			run
 		});
+		if (tx && ports.cleanup) {
+			cleanup = createCleanupService(roots, ports.cleanup, (clean) =>
+				authorized(async (tx, live) => (await tx.recover()).problem === null ? clean(live) : null,
+					() => null, () => { throw new Error('정리를 마치지 못했습니다.'); })
+			);
+		}
 		status = createSyncStatus(schedule, {
+			cleanup: cleanup?.read,
 			localOrigin: options.localOrigin,
 			writeBlocked: async () => !tx || landing.interrupted() || (await tx.inspect()).problem !== null
 		});
@@ -232,6 +254,26 @@ export function createWriteService<C extends { commit: string }>(roots: Roots, p
 		}, transferDisabled, transferUnknown);
 	};
 
+	const collect = async (request: Request) => {
+		const command = await collectRequest(request, options.localOrigin);
+		if (command instanceof Response) return command;
+		const { library, verifyReferenceMedia } = ports;
+		if (!experiments || !library || !verifyReferenceMedia) return experimentDisabled();
+		return authorized((_, live) => collectInTurn(live, command, experiments, library, verifyReferenceMedia),
+			experimentDisabled, experimentUnknown);
+	};
+
+	const drop = async (request: Request) => {
+		const command = await dropRequest(request, options.localOrigin);
+		if (command instanceof Response) return command;
+		if (!experiments) return dropDisabled();
+		return authorized(async (tx, live) => {
+			if ((await tx.recover()).problem !== null) return dropBlocked();
+			if (!separateStorage(live, roots, ports.cleanup)) return storageBlocked();
+			return dropInTurn({ live, remote: ports.sync?.remote ?? null }, command, experiments, ports.library);
+		}, dropDisabled, dropUnknown);
+	};
+
 	/** 새 라이브 커밋만 자동 전송을 예약한다. 실험만 저장하거나 외부 변경을 버린 경우는 제외한다. */
 	function saved(before: string, report: WriteReport) {
 		if (!report.problem && report.head !== before) schedule.changed(report.head);
@@ -286,9 +328,20 @@ export function createWriteService<C extends { commit: string }>(roots: Roots, p
 		});
 	};
 
+	const library = createLibraryService({
+		ports: ports.library, openingWriter, contentRoot: roots.contentRoot, localOrigin: options.localOrigin,
+		inspectWriter: () => prepare('inspect'), interrupted: landing.interrupted,
+		byName: experiments?.byName, authorize: (apply) => authorized(apply, readOnly, uncertain),
+		validate, complete: (before, report, name) => name === undefined ? saved(before, report) : completed(report)
+	});
+
 	const close = async () => {
 		await ready;
-		await Promise.all([schedule.close(), experiments?.close()]);
+		await Promise.all([schedule.close(), experiments?.close(), cleanup?.close()]);
 	};
-	return { ready, review, testResource, commandVersion, land, experiment, transfer, sync, startPublication, close };
+	const cleanupOnce = async () => {
+		await ready;
+		return cleanup ? cleanup.runOnce() : 'skipped' as const;
+	};
+	return { ready, review, library, testResource, commandVersion, land, experiment, transfer, collect, drop, sync, cleanupOnce, startPublication, close };
 }

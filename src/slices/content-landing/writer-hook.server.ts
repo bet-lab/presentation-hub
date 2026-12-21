@@ -93,7 +93,8 @@ function publish({ path, text, mode }: Installation, verify: () => void): void {
  * 그대로 두고 사유를 돌려준다. 설치 도중 끊겼다면 다음 호출이 없는 파일만 채운다.
  */
 export async function installWriterHook(
-	tree: WriterCheckout, checkTrees: () => void, recheck: () => Promise<string | null>
+	tree: WriterCheckout, checkTrees: () => void, recheck: () => Promise<string | null>,
+	mode: 'install' | 'inspect' = 'install'
 ): Promise<string | null> {
 	const hooks = join(tree.commonDir, 'hooks');
 	const hook = { path: join(hooks, 'pre-commit'), text: HOOK, mode: 0o700 };
@@ -105,10 +106,11 @@ export async function installWriterHook(
 	const invalidHook = '기존 pre-commit 훅이 다르거나 실행할 수 없어 서버 쓰기를 껐습니다.';
 	const invalidMarker = '워크트리의 기존 쓰기 표시가 현재 경로 또는 브랜치와 다릅니다.';
 	const marked = await installed(marker);
-	if (marked === false) return invalidMarker;
+	// 화면의 쓰기 가능 여부를 읽을 때는 사라진 훅·표시·폴더를 다시 만들지 않는다.
+	if (marked === false || (mode === 'inspect' && !marked)) return invalidMarker;
 	try {
 		checkTrees();
-		mkdirSync(hooks);
+		if (mode === 'install') mkdirSync(hooks);
 	} catch (error) {
 		if (!(error instanceof Error && 'code' in error && error.code === 'EEXIST')) throw error;
 	}
@@ -123,7 +125,7 @@ export async function installWriterHook(
 	};
 	verify();
 	const active = await installed(hook);
-	if (active === false) return invalidHook;
+	if (active === false || (mode === 'inspect' && !active)) return invalidHook;
 	if (active === null) {
 		publish(hook, verify);
 		if (!(await installed(hook))) return invalidHook;

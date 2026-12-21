@@ -1,0 +1,124 @@
+/** A fresh Chrome context whose HTTP reads use the anonymous reference transport. */
+import type { Page, Route } from 'playwright';
+import type { IncomingMessage } from 'node:http';
+import { within } from '../../platform/capture-browser.server.ts';
+import { openWeb, readWebBody, type WebCollectionOptions } from './site-network.server.ts';
+
+export const viewport = { width: 1280, height: 720 };
+const resourceLimit = 32 * 1024 * 1024;
+const pageLimit = 192 * 1024 * 1024;
+const requestLimit = 500;
+
+const forwardedHeaders = [
+	'accept', 'accept-language', 'range', 'user-agent'
+];
+const strippedHeaders = new Set([
+	'connection', 'content-length', 'keep-alive', 'proxy-authenticate', 'proxy-authorization',
+	'set-cookie', 'transfer-encoding', 'upgrade', 'www-authenticate'
+]);
+
+/** Fulfills a browser request without sending credentials or allowing Chromium to connect to the destination itself. */
+async function fulfillRead(route: Route, response: IncomingMessage, budget: { bytes: number }): Promise<void> {
+	try {
+		const body = await readWebBody(response, Math.min(resourceLimit, budget.bytes));
+		budget.bytes -= body.byteLength;
+		if (budget.bytes < 0) throw new Error('웹 응답 크기 한도를 넘었다.');
+		await route.fulfill({
+			status: response.statusCode, body,
+			headers: Object.fromEntries(Object.entries(response.headers).flatMap(([name, value]) =>
+				typeof value === 'string' && !strippedHeaders.has(name) ? [[name, value]] : []
+			))
+		});
+	} finally {
+		response.destroy();
+	}
+}
+
+/** Runs capture against a loaded HTML document and closes Chrome even if a request or capture fails. */
+export async function withSitePage<T>(
+	source: { url: URL; response: IncomingMessage }, options: WebCollectionOptions, capture: (page: Page) => Promise<T>
+): Promise<T> {
+	const { chromium } = await import('playwright');
+	const browser = await chromium.launch({
+		channel: 'chrome',
+		args: ['--proxy-server=http://127.0.0.1:1', '--proxy-bypass-list=<-loopback>',
+			'--disable-quic', '--force-webrtc-ip-handling-policy=disable_non_proxied_udp']
+	});
+	try {
+		const context = await browser.newContext({ viewport, deviceScaleFactor: 1, serviceWorkers: 'block', acceptDownloads: false });
+		const cancelled = new AbortController();
+		try {
+			const budget = { bytes: pageLimit, requests: requestLimit };
+			let navigationError: unknown;
+			let initial: IncomingMessage | undefined = source.response;
+			await context.route('**/*', async (route) => {
+				try {
+					budget.requests -= 1;
+					if (budget.requests < 0) throw new Error('웹 요청 수 한도를 넘었다.');
+					const request = route.request();
+					const url = new URL(request.url());
+					url.hash = '';
+					if (initial && request.isNavigationRequest() && url.href === source.url.href.split('#')[0]) {
+						const response = initial;
+						initial = undefined;
+						await fulfillRead(route, response, budget);
+					} else {
+						const headers = request.headers();
+						const { response } = await openWeb(url, options, request.method(), Object.fromEntries(
+							forwardedHeaders.flatMap((name) => headers[name] === undefined ? [] : [[name, headers[name]]])
+						), cancelled.signal);
+						await fulfillRead(route, response, budget);
+					}
+				} catch (error) {
+					if (route.request().isNavigationRequest()) navigationError = error;
+					await route.abort().catch(() => undefined);
+				}
+			});
+			await context.routeWebSocket('**/*', (socket) => socket.close());
+			const page = await context.newPage();
+			page.setDefaultTimeout(15_000);
+			const response = await page.goto(source.url.href, { waitUntil: 'load' }).catch((error: unknown) => {
+				throw navigationError ?? error;
+			});
+			const type = response?.headers()['content-type']?.split(';')[0]?.trim().toLowerCase();
+			if (!response?.ok() || (type !== 'text/html' && type !== 'application/xhtml+xml')) {
+				throw new Error('공개 HTML 페이지를 열지 못했다.');
+			}
+			await within(page.evaluate(() => document.fonts.ready.then(() => undefined)), 10_000, '페이지 서체를 기다리는 시간이 넘었다.');
+			await page.evaluate(() => {
+				document.documentElement.style.setProperty('scroll-snap-type', 'none', 'important');
+				document.body?.style.setProperty('scroll-snap-type', 'none', 'important');
+			});
+			return await capture(page);
+		} finally {
+			cancelled.abort();
+			await context.close();
+		}
+	} finally {
+		await browser.close();
+	}
+}
+
+/** Returns document height in CSS pixels, bounded to keep capture and frame encoding finite. */
+export async function documentHeight(page: Page): Promise<number> {
+	const height = await page.evaluate(() => document.scrollingElement?.scrollHeight ?? 0);
+	if (height < viewport.height || height > 40 * viewport.height) throw new Error('지원하는 페이지 높이 범위를 벗어났다.');
+	return height;
+}
+
+/** Scrolls the root document and returns Chromium’s actual offset after paint. */
+export async function scrollPage(page: Page, top: number): Promise<number> {
+	return within(page.evaluate(async (position) => {
+		window.scrollTo({ top: position, behavior: 'instant' });
+		await new Promise((ready) => requestAnimationFrame(() => requestAnimationFrame(ready)));
+		return window.scrollY;
+	}, top), 5_000, '페이지가 스크롤 위치를 그리는 시간이 넘었다.');
+}
+
+/** Waits for visible images after each viewport move, including images loaded lazily below the fold. */
+export async function waitForVisibleImages(page: Page): Promise<void> {
+	await page.waitForFunction(() => [...document.images].every((image) => {
+		const box = image.getBoundingClientRect();
+		return box.bottom <= 0 || box.top >= innerHeight || image.complete;
+	}));
+}

@@ -2,6 +2,7 @@ export { runAutoBake } from './auto-bake-process.server.ts';
 export { autoBakeMain } from './auto-bake.server.ts';
 export type { AutoBakeRequestJson, AutoBakeResultJson } from './auto-bake.wire.ts';
 export { bakeInputHashes, protectedRoots, type BakeSourcePorts } from './bake-sources.server.ts';
+export { cleanupGenerations } from './cleanup-generations.server.ts';
 export { buildGeneration, buildSingleFile } from './builder.server.ts';
 export { bakeMain, type BakePorts, type BakedDeckDataJson } from './bake-command.server.ts';
 export type { BuildLog, SingleFileJson } from './builder.server.ts';

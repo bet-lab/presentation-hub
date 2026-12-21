@@ -32,6 +32,8 @@ export type WorkspaceGate = {
 	open(name: string): Promise<{ name: string; path: string } | null>;
 	/** 이름과 폴더를 같은 절차로 확인하되 감시를 시작하거나 차례를 올리지 않는다. 감시가 없는 폴더도 찾는다. */
 	lookup(name: string): Promise<{ name: string; path: string } | null>;
+	/** 사라진 작업 사본의 감시와 알림을 닫는다. 같은 이름을 다시 열기 전에 끝나야 한다. */
+	forget(name: string): Promise<void>;
 	/** 문을 닫고 연 작업 공간의 감시를 모두 멈춘다. 멈추지 못했던 감시도 다시 멈춘다 */
 	close(): Promise<void>;
 };
@@ -194,6 +196,13 @@ export function createWorkspaceGate(
 			return inTurn(() => openNow(name, at));
 		},
 		lookup: (name) => inTurn(() => openNow(name, 'lookup')),
+		forget: (raw) => inTurn(async () => {
+			const name = WorkspaceName.parse(raw);
+			if (name instanceof InvalidValue) throw new Error('작업 공간 이름을 확인하세요.');
+			if (unstopped.has(raw)) await stopNow(name);
+			await release(name);
+			if (unstopped.has(raw)) throw new Error('작업 공간 감시를 멈추지 못했습니다.');
+		}),
 		close: () => {
 			// 닫음은 부른 때에 건다. 줄 서 있던 open 은 돌 때 이 표시를 보고 감시를 시작하지 않는다
 			closed = true;
