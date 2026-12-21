@@ -43,10 +43,30 @@ async function pendingRecord(root: string): Promise<boolean> {
 	return lstatSync(join(gitDir, 'hub-write.json'), { throwIfNoEntry: false }) !== undefined;
 }
 
+/** 오류 코드에도 사용자 경로나 다른 값이 들어올 수 있다. 운영 로그에는 고정한 분류만 남긴다. */
+function readOnlyReason(message: string): string | null {
+	if (message === '허브의 기본 예제는 읽기 전용입니다.') return null;
+	if (message.startsWith('허브의 Git') || message.startsWith('설정한 허브')) return 'hub-checkout';
+	if (message.startsWith('허브와 같은 Git')) return 'same-repository';
+	if (message.startsWith('라이브가 main')) return 'not-main';
+	if (message.includes('core.hooksPath')) return 'core.hooksPath';
+	if (message.includes('pre-commit')) return 'pre-commit';
+	if (message.includes('쓰기 표시')) return 'writer-marker';
+	if (message.includes('훅')) return 'hook-check';
+	return 'content-checkout';
+}
+
 /** 서버 시작 시 허가와 복구를 끝낸다. GET은 이때 받은 핸들만 쓰고, 변경은 같은 큐 안에서 허가부터 다시 본다. */
 export function createWriteService(roots: Roots, ports: WritePorts, options: Options) {
 	const reader = createReviewReader(options.testResources);
-	const prepare = () => prepareWriter({ hubRoot: roots.hubRoot, contentRoot: roots.contentRoot }, ports);
+	const prepare = async () => {
+		const writer = await prepareWriter({ hubRoot: roots.hubRoot, contentRoot: roots.contentRoot }, ports);
+		if ('message' in writer) {
+			const reason = readOnlyReason(writer.message);
+			if (reason) console.warn('[content-landing] read-only: ' + reason);
+		}
+		return writer;
+	};
 	const startup = options.building ? Promise.resolve(null) : inWriteQueue(async () => {
 		const writer = await prepare();
 		if ('message' in writer) return await pendingRecord(roots.contentRoot) ? undefined : null;

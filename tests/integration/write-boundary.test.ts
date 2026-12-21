@@ -101,6 +101,40 @@ it('예제·허브·그 연결 워크트리와 다른 브랜치는 준비와 읽
 	expect(await state()).toEqual(before);
 });
 
+it('쓰기 거절 사유는 서버만 기록한다. 정상 예제, GET 반복, 예외 원문과 사용자 설정값을 로그에 싣지 않는다', async () => {
+	const { start, repo, file } = await fixture();
+	const hub = await repository();
+	const example = join(hub.root, 'examples/content');
+	await mkdir(example, { recursive: true });
+	const log = vi.spyOn(console, 'warn').mockImplementation(() => {});
+	try {
+		const settings = { testResources: false };
+		const validate = async () => true;
+		await createWriteService({ hubRoot: hub.root, contentRoot: example }, { readCheckout, validate }, settings).ready;
+		expect(log).not.toHaveBeenCalled();
+		const active = start();
+		const etag = tag(await active.testResource(new Request(endpoint), 'a'));
+		await repo.git('config', 'core.hooksPath', file('private-hooks'));
+		const rejected = await active.testResource(mutation('PUT', etag, updated), 'a');
+		expect(rejected.status).toBe(403);
+		expect(await rejected.json()).toEqual({ message: '읽기 전용입니다.' });
+		expect(log).toHaveBeenCalledExactlyOnceWith('[content-landing] read-only: core.hooksPath');
+		log.mockClear();
+		const disabled = start();
+		for (let i = 0; i < 2; i++) {
+			const status = await disabled.review(new Request(endpoint));
+			expect(await status.json()).toEqual({ state: 'disabled', message: '읽기 전용입니다.', changes: [] });
+		}
+		expect(log).toHaveBeenCalledExactlyOnceWith('[content-landing] read-only: core.hooksPath');
+		log.mockClear();
+		const broken = async () => { throw Object.assign(new Error('원문'), { code: file('private-code') }); };
+		await createWriteService({ hubRoot: hub.root, contentRoot: repo.root }, { readCheckout: broken, validate }, settings).ready;
+		expect(log).toHaveBeenCalledExactlyOnceWith('[content-landing] read-only: hub-checkout');
+	} finally {
+		log.mockRestore();
+	}
+});
+
 it('시작 시 인덱스를 복구한다. 이후 GET은 인덱스와 사라진 훅에 손대지 않는다', async () => {
 	const { repo, file, start } = await fixture();
 	const unstage = () => repo.git('update-index', '--force-remove', first);
