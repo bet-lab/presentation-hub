@@ -15,9 +15,9 @@ export type PlayerDocuments = {
 	note(doc: FrameDocument | null | undefined): void;
 	/**
 	 * 띄우려는 문서(src, 세대 안의 경로)가 다 읽혀 메시지를 받을 수 있는지. 새 문서를 셀 때마다 다시 계산되므로, 이 값을 읽는
-	 * $effect 는 같은 주소의 문서가 다시 읽혀도 다시 돈다
+	 * $effect 는 같은 주소의 문서가 다시 읽혀도 다시 돈다. 현재 문서가 주어지면 센 문서와 같은지까지 본다
 	 */
-	ready(src: string | null): boolean;
+	ready(src: string | null, current?: FrameDocument | null): boolean;
 };
 
 export function createPlayerDocuments(): PlayerDocuments {
@@ -30,9 +30,9 @@ export function createPlayerDocuments(): PlayerDocuments {
 			state.loaded = doc.location?.pathname ?? null;
 			state.count += 1;
 		},
-		ready: (src) => {
+		ready: (src, current = counted) => {
 			const count = state.count;
-			return count > 0 && src !== null && state.loaded === src;
+			return count > 0 && current === counted && src !== null && state.loaded === src;
 		}
 	};
 }
