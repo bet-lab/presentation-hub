@@ -1,0 +1,265 @@
+/** 참조 글과 파일이 같은 대상 해석기를 쓴다. 파일의 꼴과 현재 목록에서의 존재는 따로 검사한다. */
+import * as v from 'valibot';
+import { ItemTarget, SetTarget, ThemeTarget, type ReferenceTarget } from './reference.values.ts';
+import { DoingRequest, DoneRequest, OpenRequest, RequestBody, type RequestRecord } from './request.model.ts';
+import { RequestId, RequestedAt, RequestText, type RequestIssueJson } from './request.values.ts';
+import { checkDeckTarget, checkLibraryTarget } from './target.decide.ts';
+import {
+	MissingBeat, MissingItem, MissingPiece, MissingScene, MissingSegment, MissingSet, MissingTheme,
+	OutsideCanvas, type DeckTargetError, type ReferenceTargetError
+} from './target.model.ts';
+import {
+	BeatAt, DeckTargets, ReferenceList, Region, SceneTarget, SegmentTarget, type ReferenceCatalogJson, type RegionJson, type RequestCatalogJson,
+	type RequestScopeJson, type RequestTarget
+} from './target.values.ts';
+
+export type { RequestIssueJson, ReferenceCatalogJson, RequestCatalogJson, RequestScopeJson };
+
+const referenceSchema = v.union([
+	v.pipe(v.strictObject({ item: v.string(), piece: v.exactOptional(v.string()) }), v.transform(ItemTarget.parse)),
+	v.pipe(v.strictObject({ set: v.string() }), v.transform(SetTarget.parse)),
+	v.pipe(v.strictObject({ theme: v.string() }), v.transform(ThemeTarget.parse))
+]);
+
+/** 복사한 참조 글과 라이브러리 요청이 공유하는 대상이다. */
+export type ReferenceTargetJson = v.InferInput<typeof referenceSchema>;
+
+/** 한 종류만 적는다. beat가 없으면 구간 도착을 뜻한다. */
+export type RequestTargetJson = ReferenceTargetJson | { scene: string } | { segment: string; beat?: number; region?: RegionJson };
+
+/** 파일에 작업 공간과 덱 이름은 중복 기록하지 않는다. */
+export type RequestJson = { id: string; at: string; target: RequestTargetJson; text: string } & (
+	{ status: 'open' | 'doing'; reply?: never } | { status: 'done'; reply: string }
+);
+
+/** 같은 요청 id라도 다른 덱에 복제한 파일은 경로가 다르다. */
+export type RequestLocationJson = { deck: string | null; id: string };
+
+/** API와 검사 명령에서 같은 파일 위치와 진단을 사용한다. */
+export type RequestResult = { ok: true; value: RequestJson } | { ok: false; issues: RequestIssueJson[] };
+
+/** 대상만 검사할 때는 대상 객체의 안쪽부터 위치를 센다. */
+type TargetIssue = { path: string; message: string };
+
+/** JSON 객체가 아닌 배열과 클래스 인스턴스는 대상이 될 수 없다. */
+function plainObject(value: unknown): value is Record<string, unknown> {
+	if (value === null || typeof value !== 'object') return false;
+	const proto: unknown = Object.getPrototypeOf(value);
+	return proto === Object.prototype || proto === null;
+}
+
+/** 참조 글과 파일 양쪽에서 임의의 추가 칸이나 잘못된 이름을 거절한다. */
+function readReference(raw: unknown): ReferenceTarget | null {
+	if (!plainObject(raw)) return null;
+	const result = v.safeParse(referenceSchema, raw);
+	return result.success ? result.output : null;
+}
+
+/** 항목 전체를 가리키면 piece 키 자체를 생략한다. */
+function referenceJson(target: ReferenceTarget): ReferenceTargetJson {
+	if (target instanceof ItemTarget) return { item: target.item, ...(target.piece && { piece: target.piece }) };
+	if (target instanceof SetTarget) return { set: target.set };
+	if (target instanceof ThemeTarget) return { theme: target.theme };
+	const unreachable: never = target;
+	return unreachable;
+}
+
+/** 글은 주소가 아니다. 공백을 잘라 내거나 이스케이프를 풀어 다른 이름으로 해석하지 않는다. */
+export function parseReference(raw: unknown): ReferenceTargetJson | null {
+	if (typeof raw !== 'string') return null;
+	const parts = /^(item|set|theme):([^/]+)(?:\/([^/]+))?$/.exec(raw);
+	if (!parts) return null;
+	const [, prefix, id, piece] = parts;
+	const target = readReference({ [prefix]: id, ...(piece !== undefined && { piece }) });
+	return target && referenceJson(target);
+}
+
+/** 덱 대상에는 참조 글 문법을 부여하지 않는다. */
+export function formatReference(raw: unknown): string | null {
+	const target = readReference(raw);
+	if (!target) return null;
+	if (target instanceof ItemTarget) return `item:${target.item}${target.piece ? '/' + target.piece : ''}`;
+	if (target instanceof SetTarget) return `set:${target.set}`;
+	if (target instanceof ThemeTarget) return `theme:${target.theme}`;
+	const unreachable: never = target;
+	return unreachable;
+}
+
+/** 파일과 단독 대상의 판정이 같은 위치와 문구를 돌려준다. */
+function diagnostic(error: ReferenceTargetError | DeckTargetError | null): TargetIssue | null {
+	if (!error) return null;
+	if (error instanceof MissingItem) return { path: '/item', message: `목록에서 항목을 찾을 수 없다 (${error.target.item})` };
+	if (error instanceof MissingPiece) {
+		return { path: '/piece', message: `항목에서 조각을 찾을 수 없다 (${error.target.item}/${error.target.piece})` };
+	}
+	if (error instanceof MissingSet) return { path: '/set', message: `묶음을 찾을 수 없다 (${error.target.set})` };
+	if (error instanceof MissingTheme) return { path: '/theme', message: `테마를 찾을 수 없다 (${error.target.theme})` };
+	if (error instanceof MissingScene) return { path: '/scene', message: '장면 목록에서 장면을 찾을 수 없다' };
+	if (error instanceof MissingSegment) return { path: '/segment', message: '이 덱에서 구간을 찾을 수 없다' };
+	if (error instanceof MissingBeat) return { path: '/beat', message: '구간에서 같은 진행도의 멈춤점을 찾을 수 없다' };
+	if (error instanceof OutsideCanvas) return { path: '/region', message: '선택 영역이 이 덱의 캔버스를 벗어난다' };
+	const unreachable: never = error;
+	return unreachable;
+}
+
+/** 참조 글과 요청에서 항목별 조각을 같은 규칙으로 판정한다. */
+function referenceIssue(target: ReferenceTarget, catalog: ReferenceCatalogJson): TargetIssue | null {
+	return diagnostic(checkLibraryTarget(target, new ReferenceList(catalog)));
+}
+
+/** 저장·반영 직전의 같은 작업 공간에서 읽은 목록을 넘긴다. */
+export function checkReference(raw: unknown, catalog: ReferenceCatalogJson): TargetIssue | null {
+	const target = readReference(raw);
+	return target ? referenceIssue(target, catalog) : { path: '', message: '참조 대상의 형식을 확인한다' };
+}
+
+const deckName = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
+
+/** 내용 루트에서 시작하는 두 경로만 만든다. 절대 경로나 경로 조각을 인자로 받지 않는다. */
+export function requestPath(deck: string | null, id: string): string | null {
+	if (!RequestId.parse(id)) return null;
+	if (deck === null) return `library/requests/${id}.json`;
+	return typeof deck === 'string' && deckName.test(deck) ? `decks/${deck}/requests/${id}.json` : null;
+}
+
+/** 전체 상대 경로가 발급할 수 있는 이름인지 대조한다. 경로를 보정하지 않는다. */
+export function parseRequestPath(file: string): RequestLocationJson | null {
+	const match = /^(?:decks\/([^/]+)|library)\/requests\/([^/]+)\.json$/.exec(file);
+	if (!match) return null;
+	const [, deck = null, id] = match;
+	return requestPath(deck, id) === file ? { deck, id } : null;
+}
+
+const regionSchema = v.pipe(
+	v.strictObject({ x: v.number(), y: v.number(), w: v.number(), h: v.number() }),
+	v.transform(Region.parse), v.custom<Region>((value) => value instanceof Region, '위치와 넓이가 유효한 영역을 적는다')
+);
+const beatSchema = v.pipe(v.number(), v.transform(BeatAt.parse),
+	v.custom<BeatAt>((value) => value instanceof BeatAt, '멈춤점은 0보다 크고 1 이하인 진행도로 적는다'));
+const segmentSchema = v.pipe(
+	v.strictObject({ segment: v.string(), beat: v.exactOptional(beatSchema), region: v.exactOptional(regionSchema) }),
+	v.transform(SegmentTarget.parse)
+);
+const sceneSchema = v.pipe(v.strictObject({ scene: v.string() }), v.transform(SceneTarget.parse));
+
+/** 대상부터 스키마를 고르면 잘못된 진행도나 영역의 안쪽까지 위치가 남는다. */
+const targetSchema = v.pipe(
+	v.lazy((value) => {
+		if (!plainObject(value)) return v.never();
+		if (Object.hasOwn(value, 'segment')) return segmentSchema;
+		if (Object.hasOwn(value, 'scene')) return sceneSchema;
+		return referenceSchema;
+	}),
+	v.custom<RequestTarget>((value) => value !== null, '요청 대상의 형식을 확인한다')
+);
+
+/** 진단이 가리키는 칸의 이름을 RFC 6901 JSON 포인터로 인용한다. */
+function pointer(path?: readonly { key: unknown }[]): string {
+	return (path ?? []).map(({ key }) => '/' + String(key).replaceAll('~', '~0').replaceAll('/', '~1')).join('');
+}
+
+/** 대상 클래스와 영역을 일반 JSON으로 풀어 파일에 기록한다. */
+function targetJson(target: RequestTarget): RequestTargetJson {
+	if (target instanceof SceneTarget) return { scene: target.scene };
+	if (target instanceof SegmentTarget) {
+		const { segment, beat, region } = target;
+		return { segment, ...(beat && { beat: beat.value }), ...(region && { region: { ...region } }) };
+	}
+	return referenceJson(target);
+}
+
+/** 파일을 읽는 단계에서도 대상과 폴더가 맞아야 한다. */
+function matchesFolder(deck: string | null, target: RequestTarget): boolean {
+	return (deck !== null) === (target instanceof SegmentTarget || target instanceof SceneTarget);
+}
+
+/** 작업 공간과 폴더를 먼저 확인한 뒤 그 덱의 구간과 실제 멈춤점만 찾는다. */
+function targetIssue(scope: RequestScopeJson, target: RequestTarget, catalog: RequestCatalogJson): TargetIssue | null {
+	if (scope.workspace !== catalog.workspace) return { path: '', message: '요청과 목록의 작업 공간이 다르다' };
+	if (!matchesFolder(scope.deck, target)) return { path: '', message: '요청 폴더와 대상의 종류가 다르다' };
+	if (!(target instanceof SegmentTarget || target instanceof SceneTarget)) return referenceIssue(target, catalog);
+	const deck = catalog.decks.find(({ id }) => id === scope.deck);
+	if (!deck) return { path: '', message: '요청을 담은 덱을 찾을 수 없다' };
+	return diagnostic(checkDeckTarget(target, new DeckTargets(deck, catalog.scenes)));
+}
+
+/** 화면에서 선택한 대상 하나를 검사한다. 저장할 때에는 파일과 함께 다시 검사한다. */
+export function checkRequestTarget(scope: RequestScopeJson, raw: unknown, catalog: RequestCatalogJson): TargetIssue | null {
+	const result = v.safeParse(targetSchema, raw, { abortPipeEarly: true, message: '요청 대상의 형식을 확인한다' });
+	if (!result.success) return { path: pointer(result.issues[0].path), message: result.issues[0].message };
+	return targetIssue(scope, result.output, catalog);
+}
+
+const textSchema = v.pipe(v.string(), v.transform(RequestText.parse),
+	v.custom<RequestText>((value) => value instanceof RequestText, '비어 있지 않은 글을 적는다'));
+
+/** 한 번에 여러 칸의 오류를 모으면서 허용되는 세 상태만 만든다. */
+function requestSchema(location: RequestLocationJson) {
+	return v.pipe(
+		v.strictObject({
+			id: v.pipe(v.string(), v.check((id) => id === location.id, '파일 이름과 요청 id가 다르다'),
+				v.transform(RequestId.parse), v.custom<RequestId>((value) => value instanceof RequestId)),
+			at: v.pipe(v.string(), v.transform(RequestedAt.parse),
+				v.custom<RequestedAt>((value) => value instanceof RequestedAt, '시간대가 있는 ISO 시각을 적는다')),
+			target: v.pipe(targetSchema,
+				v.check((target) => matchesFolder(location.deck, target), '요청 폴더와 대상의 종류가 다르다')),
+			text: textSchema,
+			status: v.picklist(['open', 'doing', 'done'], '요청 상태는 open, doing, done 중 하나다'),
+			reply: v.exactOptional(textSchema)
+		}),
+		v.forward(v.partialCheck([['status'], ['reply']], ({ status, reply }) =>
+			(status === 'done') === (reply !== undefined), '완료한 요청에만 답을 반드시 적는다'), ['reply'])
+	);
+}
+
+/** 상태 문자열이 모델에 남지 않게 하며 완료 상태에만 답을 넘긴다. */
+function record(input: v.InferOutput<ReturnType<typeof requestSchema>>): RequestRecord {
+	const body = new RequestBody(input.id, input.at, input.target, input.text);
+	if (input.status === 'open') return new OpenRequest(body);
+	if (input.status === 'doing') return new DoingRequest(body);
+	if (input.reply === undefined) throw new Error('완료 답 검사를 통과한 요청에 답이 없다');
+	return new DoneRequest(body, input.reply);
+}
+
+/** 설계 8.6절의 키 순서와 상태별 답의 유무를 보존한다. */
+function requestJson(request: RequestRecord): RequestJson {
+	const { id, at, target, text } = request.body;
+	const body = { id: id.value, at: at.value, target: targetJson(target), text: text.value };
+	if (request instanceof OpenRequest) return { ...body, status: 'open' };
+	if (request instanceof DoingRequest) return { ...body, status: 'doing' };
+	if (request instanceof DoneRequest) return { ...body, status: 'done', reply: request.reply.value };
+	const unreachable: never = request;
+	return unreachable;
+}
+
+/** 파일과 각 필드의 형식을 먼저 확인한다. 저장과 반영 후보는 같은 판의 대상을 이어서 확인한다. */
+function parseFile(file: string, raw: unknown, current?: { workspace: string | null; catalog: RequestCatalogJson }): RequestResult {
+	const location = parseRequestPath(file);
+	if (!location) return { ok: false, issues: [{ file, path: '', rule: 'request-path', message: '요청 파일의 경로와 id를 확인한다' }] };
+	const result = v.safeParse(requestSchema(location), raw, { abortPipeEarly: true, message: '이 칸의 형식을 확인한다' });
+	if (!result.success) return { ok: false, issues: result.issues.map((issue) => ({
+		file, rule: 'request-shape', message: issue.message,
+		path: pointer(issue.path)
+	})) };
+	const request = record(result.output);
+	if (current) {
+		const issue = targetIssue({ workspace: current.workspace, deck: location.deck }, request.body.target, current.catalog);
+		if (issue) return { ok: false, issues: [{ file, path: '/target' + issue.path, rule: 'request-target', message: issue.message }] };
+	}
+	return { ok: true, value: requestJson(request) };
+}
+
+/** UTF-8과 중복 키를 확인한 JSON을 읽는다. 대상이 사라져도 기존 요청은 목록에서 읽을 수 있다. */
+export function readRequest(file: string, raw: unknown): RequestResult {
+	return parseFile(file, raw);
+}
+
+/** 서버가 확인한 작업 공간과 현재 판의 목록에 대해 파일과 대상을 함께 검사한다. */
+export function validateRequest(workspace: string | null, file: string, raw: unknown, catalog: RequestCatalogJson): RequestResult {
+	return parseFile(file, raw, { workspace, catalog });
+}
+
+/** readRequest 또는 validateRequest가 돌려준 표준 순서의 JSON을 덱과 같은 들여쓰기와 끝 줄바꿈으로 쓴다. */
+export function formatRequest(request: RequestJson): string {
+	return JSON.stringify(request, null, 2) + '\n';
+}
