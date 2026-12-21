@@ -113,7 +113,7 @@ export async function dropInTurn(
 		(await readHead(await bindCheckout(tree))).text !== checkout.commit)) {
 		return reject('checkout', '작업 사본의 저장소와 커밋, 파일 편집 권한을 확인하세요.');
 	}
-	if (mediaPending(tree)) return reject('media', '진행 중인 매체 추가를 먼저 마치세요.');
+	if (mediaPending(tree)) return reject('media', '진행 중인 매체 추가나 참고 수집을 먼저 마치세요.');
 	const report = await experiments.recover(tree);
 	if (report?.active || report?.problem || await unresolved(live, name)) {
 		return reject('conflict', '따라잡기와 동기화 충돌을 먼저 해결하세요.');

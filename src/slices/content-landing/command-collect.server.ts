@@ -17,13 +17,14 @@ type Send = Awaited<ReturnType<typeof collectionClient>>;
 const uncertain = () => new Error('수집 결과를 확인하지 못했습니다. hub status로 확인하고 중단된 수집은 --resume으로 이어 가세요.');
 const stale = () => new Error('작업 사본이 달라졌습니다. hub status로 저장 상태를 확인하세요.');
 
-async function request(send: Send, input: CollectCommand) {
+async function request(send: Send, input: CollectCommand, rejected?: () => void) {
 	const command = readCollectCommand(input);
 	if (!command) throw stale();
 	const response = await send(HUB_COLLECT_PATH, command).catch(() => null);
 	const result = response && await readCommandBody(response, 8192, readCollectReply).catch(() => null);
 	if (!response || !result || result.state === 'unknown') throw uncertain();
 	if (result.state === 'rejected' && response.status >= 400 && response.status < 500) {
+		rejected?.();
 		throw new Error('수집 요청이 거절됐습니다. ' + result.message.replace(/[\p{Cc}\p{Cf}]/gu, ' '));
 	}
 	if (response.status !== 200 || result.state === 'rejected') throw uncertain();
@@ -46,7 +47,7 @@ async function saved(site: Checkout, commit: string) {
 	return { commit };
 }
 
-async function apply({ send, site, branch, checkout, token }: Client, digest: string, rollback: boolean) {
+async function apply({ send, site, branch, checkout, token }: Client, digest: string, mode: 'start' | 'resume' | 'rollback') {
 	const base = { branch, checkout, token };
 	const head = await readHead(site);
 	const before = await treeOf(site, head);
@@ -60,7 +61,7 @@ async function apply({ send, site, branch, checkout, token }: Client, digest: st
 		place(true);
 		if ((await request(send, { ...base, action: 'cancel' })).state !== 'ready') throw uncertain();
 	};
-	if (rollback) {
+	if (mode === 'rollback') {
 		await cancel();
 		throw new Error('중단된 수집을 취소하고 기존 파일을 복원했습니다.');
 	}
@@ -72,11 +73,11 @@ async function apply({ send, site, branch, checkout, token }: Client, digest: st
 		return await saved(site, result.commit);
 	} catch (error) {
 		// ref가 이미 옮겨졌거나 응답을 잃었다면 클라이언트가 임의로 되돌리지 않는다.
-		if ((await readHead(site)).text !== head.text) throw uncertain();
+		if (mode === 'resume' || (await readHead(site)).text !== head.text) throw uncertain();
 		const result = await request(send, { ...base, action: 'rollback' });
 		if (result.state !== 'rollback') throw uncertain();
 		await cancel();
-		throw error;
+		throw new Error('수집을 저장하지 못해 기존 파일을 복원했습니다.', { cause: error });
 	}
 }
 
@@ -100,14 +101,12 @@ export async function collectReferences(
 	const plan = await prepare({ root: site.root, commit: head.text, files });
 	await check();
 	const { digest, discard } = stageCollection(site, token, plan, before);
-	try {
-		const result = await request(send, { action: 'seal', ...base, snapshot: current.snapshot, digest });
-		if (result.state !== 'ready') throw uncertain();
-	} catch (error) {
+	// 승인 응답만 끊어졌으면 서버가 아직 읽고 있을 수 있다. 명시적으로 거절된 대기 파일만 버린다.
+	const result = await request(send, { action: 'seal', ...base, snapshot: current.snapshot, digest }, () => {
 		if (pendingCollection(site)?.token !== token) discard();
-		throw error;
-	}
-	return apply({ ...client, token }, digest, false);
+	});
+	if (result.state !== 'ready') throw uncertain();
+	return apply({ ...client, token }, digest, 'start');
 }
 
 /** 재촬영·재측정하지 않고 처음에 승인한 계획을 쓴다. 이미 옮긴 커밋이면 서버가 인덱스만 복구한다. */
@@ -120,5 +119,5 @@ export async function resumeCollection(options: CollectOptions): Promise<{ commi
 	const response = await request(send, { action: 'resume', branch, checkout, token });
 	if (response.state === 'saved') return saved(site, response.commit);
 	if (response.state !== 'ready' && response.state !== 'rollback') throw uncertain();
-	return apply({ ...client, token }, digest, response.state === 'rollback');
+	return apply({ ...client, token }, digest, response.state === 'rollback' ? 'rollback' : 'resume');
 }

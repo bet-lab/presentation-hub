@@ -22,9 +22,20 @@ function carryList(before: readonly unknown[], next: readonly unknown[]) {
 	}
 	for (const entry of before) {
 		const index = slots.get(role(entry))?.pop();
-		const kept = carryManual(entry, index === undefined ? undefined : next[index]);
+		const kept = carryManual(entry, index === undefined ? undefined : next[index], 'row');
 		if (index !== undefined) result[index] = kept;
 		else if (kept !== undefined) result.push(kept);
+	}
+	return result;
+}
+
+/** 계열은 순번 자체가 의미다. 새 목록이 짧으면 마지막 수동 색의 자리까지 필요한 앞선 색만 남긴다. */
+function carrySeries(before: readonly unknown[], next: readonly unknown[]) {
+	const result = [...next];
+	for (const [i, entry] of before.entries()) {
+		if (!fields(entry) || entry.source !== 'manual') continue;
+		while (result.length < i) result.push(before[result.length]);
+		result[i] = entry;
 	}
 	return result;
 }
@@ -33,9 +44,10 @@ function carryList(before: readonly unknown[], next: readonly unknown[]) {
  * 두 원문을 바꾸지 않는다. 새로 관찰되지 않은 자동값은 버린다. 수동값의 짝인 필수 칸(예를 들어
  * 축의 색과 두께)이 함께 사라졌으면 해당 묶음만 보존한다. 반환값은 항목 스키마로 검사해야 한다.
  */
-export function carryManual(before: unknown, next: unknown, group?: string): unknown {
+export function carryManual(before: unknown, next: unknown, group = 'measurements'): unknown {
 	if (Array.isArray(before)) {
-		const entries = carryList(before, Array.isArray(next) ? next : []);
+		const carry = group === 'bars' || group === 'lines' ? carrySeries : carryList;
+		const entries = carry(before, Array.isArray(next) ? next : []);
 		return entries.length ? entries : next;
 	}
 	if (!fields(before)) return next;
@@ -49,5 +61,5 @@ export function carryManual(before: unknown, next: unknown, group?: string): unk
 	if (next !== undefined) return result;
 	if (!Object.keys(result).length) return undefined;
 	// layout과 chart의 각 하위 묶음은 독립적으로 생략할 수 있다.
-	return group === 'layout' || group === 'chart' || !group && !('role' in before) ? result : before;
+	return group === 'measurements' || group === 'layout' || group === 'chart' ? result : before;
 }

@@ -5,11 +5,11 @@ import { catchupActive } from './catchup.server.ts';
 import { bindCheckout, readHead, type Checkout } from './checkout.server.ts';
 import {
 	checkInstalled, clearCollection, destinations, expectCollection, inspectStaging, pendingCollection,
-	proposal, setCollection, snapshotId
+	proposal, registrationId, setCollection, snapshotId
 } from './collect-files.server.ts';
 import { collectedItems, readCollectCommand, type CollectCommand, type CollectRecord, type CollectReply } from './collect.wire.ts';
 import { commandRepositoryId } from './command-checkout.server.ts';
-import { readLibraryFiles } from './committed-files.server.ts';
+import { readLibraryFiles, readTransferFiles } from './committed-files.server.ts';
 import { dropPending } from './drop.server.ts';
 import { pendingAt } from './experiment-media-files.server.ts';
 import { checkTracked, mediaPending } from './experiment-media.server.ts';
@@ -65,7 +65,10 @@ async function validate(
 		const old = prior.get(path);
 		const item = items.get(path);
 		if (!item || (old && (old.favorite !== item.favorite || !isDeepStrictEqual(old.marks, item.marks) ||
-			old.from !== item.from || old.detail?.pdf !== item.detail?.pdf || old.detail?.folder !== item.detail?.folder))) throw changed();
+			old.from !== item.from || old.detail?.pdf !== item.detail?.pdf || old.detail?.folder !== item.detail?.folder ||
+			(old.id.startsWith('deck-') && old.notes !== item.notes)))) throw changed();
+		const pages = old?.detail?.pages;
+		if (pages && !isDeepStrictEqual(pages, item.detail?.pages)) throw changed();
 		if (item.detail?.folder) folders.add(item.detail.folder);
 		for (const ref of item.media) {
 			if (!media.has(ref) && !old?.media.includes(ref)) throw changed();
@@ -77,6 +80,12 @@ async function validate(
 	}
 	if ([...media].some((ref) => !used.has(ref))) throw changed();
 	if (plan.media) await verify(site.root, plan.media);
+	// 재측정에서 새로 준비하지 않은 기존 첨부물도 원래 커밋의 메타와 기기 바이트로 확인한다.
+	const retained = [...used].filter((ref) => !media.has(ref)).map((ref) => ref.slice('media:'.length));
+	if (retained.length) {
+		const source = await readTransferFiles(site, base, 'library');
+		await library.verifyMedia(site.root, site.commonDir, source.media, retained);
+	}
 }
 
 /** 자동 저장과 달리 수집 직전이나 도중에 별도로 고친 파일은 함께 커밋하지 않는다. */
@@ -105,7 +114,8 @@ export async function collectInTurn(
 	const previous = pendingCollection(site);
 	if (action === 'snapshot') {
 		if (previous) return refused();
-		const before = await clean(site, head.text);
+		const before = await clean(site, head.text).catch(() => null);
+		if (!before) return refused();
 		return reply({ state: 'snapshot', snapshot: snapshotId(site, before) });
 	}
 	if (action === 'seal' ? previous : !previous || previous.token !== token) return refused();
@@ -120,7 +130,8 @@ export async function collectInTurn(
 				if (!await stillCurrent(site, head, new NoRecord()) || snapshotId(site, before) !== command.snapshot) throw changed();
 				const entries = inspectStaging(site, token, plan, before);
 				setCollection(site, null, {
-					identity: site.identity, ref: site.ref, token, base: head.text, digest: command.digest, next: null, rollback: false, entries
+					identity: site.identity, ref: site.ref, registration: registrationId(site), token,
+					base: head.text, digest: command.digest, next: null, rollback: false, entries
 				});
 			});
 			return reply({ state: 'ready' });

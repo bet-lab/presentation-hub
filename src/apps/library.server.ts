@@ -1,7 +1,7 @@
 /** GET·조건부 편집·고정한 커밋·작업 폴더가 같은 항목과 묶음 검사를 사용한다. */
 import { listDeckMedia } from '../slices/deck-catalog/index.server.ts';
 import { checkContentMedia, type ReadCheckout } from '../slices/media/index.server.ts';
-import { changeItem, decodeLibraryJson, readReferences } from '../slices/references/index.server.ts';
+import { changeItem, checkCanvases, decodeLibraryJson, readReferences } from '../slices/references/index.server.ts';
 import {
 	collectLibrary, editLibraryFile, readLibraryFolder, referenceFiles, type LibraryFile, type LibraryResult
 } from '../slices/taste/index.server.ts';
@@ -13,7 +13,8 @@ export type LibraryJson = Extract<ReturnType<typeof readLibrary>, { ok: true }>[
 
 /** 한 판의 항목과 까닭을 먼저 읽어 묶음과 진술의 검증에 쓴다. */
 function catalog(source: LibraryResult<readonly LibraryFile[]>) {
-	return collectLibrary(source, readReferences(referenceFiles(source)), decodeLibraryJson);
+	const references = checkCanvases(source, readReferences(referenceFiles(source)));
+	return collectLibrary(source, references, decodeLibraryJson);
 }
 
 /** 입력 파일을 변경하지 않고 목록 또는 경로별 진단을 돌려준다. */

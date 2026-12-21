@@ -120,7 +120,7 @@ export async function checkTracked(site: Checkout, added: string[]) {
 		try {
 			await gitBytes(site.root, ['--no-literal-pathspecs', 'check-ignore', '-z', '--stdin'],
 				{ input: added.join('\0') + '\0' });
-			throw new Error('Git이 무시하는 파일이 있습니다.');
+			throw new Error('Git이 무시하는 매체 파일이 있습니다.');
 		} catch (error) {
 			if (!(error instanceof Error && 'code' in error && error.code === 1)) throw error;
 		}
