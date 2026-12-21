@@ -238,6 +238,7 @@ test('내장 그림을 읽는 중 테마 세대가 바뀌면 게시하지 않고
 		expect(next.generation.manifest.id).not.toBe(current.generation.manifest.id);
 		const pictures = createThumbnails({
 			cacheDir, engine: browserName === 'webkit' ? 'webkit' : 'chromium',
+			verifyMedia: diagram.verified,
 			serveMedia: captureMedia(async (sha, range) => {
 				// 브라우저가 첫 화면 바로 뒤 구간의 그림을 요청했다. 현재 촬영만 처음 세대를 끝까지 쓴다.
 				current = next;

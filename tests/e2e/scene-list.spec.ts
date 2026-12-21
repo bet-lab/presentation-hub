@@ -81,6 +81,8 @@ test('장면 그림 하나가 실패해도 그 단추로 같은 무대에 장면
 	await expect(items.locator('[data-picture="drawn"]')).toHaveCount(9);
 	const chart = page.getByRole('button', { name: /차트.*chart/ });
 	await expect(chart.locator('[data-picture="failed"] svg')).toBeVisible();
+	await expect(chart).toHaveAccessibleDescription('미리보기를 그리지 못했습니다');
+	await expect(sceneItem(page, FIRST)).toHaveAccessibleDescription('');
 	// 그림 오류가 나도 같은 줄의 다른 카드와 크기가 같고 그림 자리가 그대로다.
 	const first = sceneItem(page, FIRST);
 	const picture = await first.locator('img').boundingBox();

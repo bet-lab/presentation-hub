@@ -1329,21 +1329,34 @@ const portData: Rule = (files) => {
 // ---------- hub-ui 의 바깥 통신 ----------
 
 // hub-ui 는 값을 props 로만 받는다(ADR-0017 규칙 1). 서버·다른 창과 오가는 전역 API 를 쓰지 않는다
-const IO_GLOBALS = ['fetch', 'EventSource', 'WebSocket', 'BroadcastChannel'];
+const IO_GLOBALS = ['fetch', 'EventSource', 'WebSocket', 'BroadcastChannel', 'XMLHttpRequest'];
 // 전역 API 를 속성으로 가진 전역 값(window.fetch, globalThis['WebSocket'])
 const GLOBAL_HOLDERS = ['globalThis', 'window', 'self', 'global'];
 
 /**
- * hub-ui 의 파일(.svelte 의 스크립트와 템플릿 식 포함)이 fetch·EventSource·WebSocket·BroadcastChannel 을 쓰지 않는다.
+ * hub-ui 의 파일(.svelte 의 스크립트와 템플릿 식 포함)이 전역 통신 API 를 쓰지 않는다.
  * 값 자리의 이름(부르기, new, 값으로 넘기기)과 전역 값의 속성을 본다. 타입 자리, 속성 이름, 객체의 열쇠는 쓰는 것이 아니다.
  * 같은 이름의 지역 값도 거절한다. 이름을 바꿔 쓰면 되고, 그래야 읽는 사람이 전역 API 와 헷갈리지 않는다.
  */
 const hubUiNoIo: Rule = (files) => {
 	const a = analyze(files);
 	const out: Violation[] = [];
-	const isHolder = (node: ts.Expression): boolean => ts.isIdentifier(node) && GLOBAL_HOLDERS.includes(node.text);
+	// 이름 대신 선언을 따라가야 같은 이름의 매개변수나 다른 블록의 지역 값을 섞지 않는다.
+	const checker = a.checker();
+	const isHolder = (node: ts.Expression, seen = new Set<ts.Node>()): boolean => {
+		if (seen.has(node)) return false;
+		seen.add(node);
+		if (ts.isParenthesizedExpression(node) || ts.isAsExpression(node) || ts.isTypeAssertionExpression(node) ||
+			ts.isNonNullExpression(node) || ts.isSatisfiesExpression(node)) return isHolder(node.expression, seen);
+		if (ts.isPropertyAccessExpression(node)) return GLOBAL_HOLDERS.includes(node.name.text) && isHolder(node.expression, seen);
+		if (!ts.isIdentifier(node)) return false;
+		if (GLOBAL_HOLDERS.includes(node.text)) return true;
+		const decl = checker.getSymbolAtLocation(node)?.valueDeclaration;
+		return decl !== undefined && ts.isVariableDeclaration(decl) && decl.initializer !== undefined && isHolder(decl.initializer, seen);
+	};
 	for (const p of a.code.filter(isHubUi)) {
-		const sf = a.parsed(p);
+		const sf = a.programFile(p);
+		if (!sf) throw new Error(`타입 프로그램에 없는 코드 파일이다: ${p}`);
 		const report = (node: ts.Node, name: string): void => {
 			out.push({ rule: 'hub-ui-no-io', path: p, line: lineOf(sf, node), message: `hub-ui 가 ${name} 를 쓴다` });
 		};
@@ -1352,6 +1365,12 @@ const hubUiNoIo: Rule = (files) => {
 			if (ts.isIdentifier(node) && IO_GLOBALS.includes(node.text) && !isNamePosition(node)) report(node, node.text);
 			if (ts.isPropertyAccessExpression(node) && IO_GLOBALS.includes(node.name.text) && isHolder(node.expression)) {
 				report(node, node.name.text);
+			}
+			if (ts.isVariableDeclaration(node) && ts.isObjectBindingPattern(node.name) && node.initializer && isHolder(node.initializer)) {
+				for (const binding of node.name.elements) {
+					const key = binding.propertyName ?? binding.name;
+					if ((ts.isIdentifier(key) || ts.isStringLiteralLike(key)) && IO_GLOBALS.includes(key.text)) report(key, key.text);
+				}
 			}
 			if (ts.isElementAccessExpression(node) && isHolder(node.expression)) {
 				const key = node.argumentExpression;

@@ -87,8 +87,8 @@
 			<WriteReview bind:this={review} bind:reviewAction focusMain={() => main?.focus()} />
 		{/if}
 		{@render children()}
+		<CommandPalette bind:open={paletteOpen} {scenes} {workspace} />
 	</SidebarPart.Inset>
-	<CommandPalette bind:open={paletteOpen} {scenes} {workspace} />
 </SidebarPart.Provider>
 
 <ShortcutTable bind:open={tableOpen} shortcuts={shortcutsOf(current)} {modifier} />
