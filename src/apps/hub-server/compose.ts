@@ -18,7 +18,7 @@ import { previewDeck } from '../../slices/scene-catalog/index.server.ts';
 import { expandDeck } from '../../slices/timeline/index.ts';
 import { checkPreview, deckSourcePaths, listDecks, openDeck, segmentMediaUses, type DeckListJson } from '../../slices/deck-catalog/index.server.ts';
 import {
-	bakeCandidates, cleanupDeviceMedia, mediaSourcePaths, mediaTransferPlan, objectHomes, openMediaShelf, verifyExperimentMedia,
+	bakeCandidates, cleanupDeviceMedia, mediaSourcePaths, mediaTransferPlan, objectHomes, openMediaShelf, verifyExperimentMedia, verifyReferenceMedia,
 	type MediaShelf
 } from '../../slices/media/index.server.ts';
 import {
@@ -230,6 +230,7 @@ export function compose(env: NodeJS.ProcessEnv, building = false): HubApp {
 		readCheckout,
 		validate: (commit) => validateWriteCandidate(candidate(commit)),
 		sync: syncPorts(env, { contentRoot, hubRoot }),
+		verifyReferenceMedia: (root, plan) => verifyReferenceMedia(root, plan, readCheckout),
 		library: {
 			...libraryApi,
 			changed: () => notifier.publish({ event: 'library', data: {} }),

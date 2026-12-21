@@ -3,6 +3,7 @@ import { parseArgs } from 'node:util';
 import { hubRootFrom } from '../../platform/settings.server.ts';
 import { transfer, type PrepareMedia } from './command-transfer.server.ts';
 import { HUB_TRANSFER_PATH, type TransferCommandJson } from './command-transfer.wire.ts';
+import type { CollectCommand } from './collect.wire.ts';
 import { drop, restore } from './command-drop.server.ts';
 import { HUB_DROP_PATH, type DropCommandJson } from './command-drop.wire.ts';
 import { readCommandBody } from './command-response.server.ts';
@@ -69,7 +70,7 @@ async function checkVersion(server: URL): Promise<void> {
 	}
 }
 
-async function post(server: URL, path: string, command: LandCommandJson | ExperimentCommandJson | TransferCommandJson | DropCommandJson) {
+async function post(server: URL, path: string, command: LandCommandJson | ExperimentCommandJson | TransferCommandJson | DropCommandJson | CollectCommand) {
 	return fetch(new URL(path, server), {
 		method: 'POST',
 		redirect: 'error',
@@ -81,6 +82,16 @@ async function post(server: URL, path: string, command: LandCommandJson | Experi
 		},
 		body: JSON.stringify(command)
 	});
+}
+
+/** 수집 CLI도 hub와 같은 출처·명령 판·리디렉션 정책으로만 전송한다. */
+export async function collectionClient(raw?: string) {
+	const server = serverOrigin(raw ?? DEFAULT_SERVER);
+	if (server.protocol !== 'http:' || server.hostname !== '127.0.0.1') {
+		throw new Error('같은 기기의 허브에 설정된 127.0.0.1 HTTP 주소로 실행하세요.');
+	}
+	await checkVersion(server);
+	return (path: string, command: CollectCommand) => post(server, path, command);
 }
 
 async function land(server: URL, command: LandCommandJson): Promise<number> {

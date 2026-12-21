@@ -1,19 +1,21 @@
+import { constants } from 'node:fs';
 import { open, realpath, type FileHandle } from 'node:fs/promises';
 import { isAbsolute, relative, sep } from 'node:path';
 import { ByteSize, InvalidByteSize, PartialBody, UnsatisfiableRange, WholeBody } from './byte-range.values.ts';
 import { readRange } from './byte-range.wire.ts';
 import { derivedMedia, selectForBake } from './derived.server.ts';
 import type { BakeSelectionJson, DerivedMediaJson, MediaUseJson } from './derived.wire.ts';
-import { objectFile, objectHomes } from './homes.server.ts';
+import { isDocument, readDocumentFile } from './document.server.ts';
+import { objectFile, shelfHomes } from './homes.server.ts';
 import { createHashReader, createPixelReader } from './image-cache.server.ts';
 import { FORMAT_HEAD_BYTES, readFormat } from './media-format.wire.ts';
 import { InvalidMediaHash, MediaHash, UnsupportedFormat, type MediaType } from './media-hash.values.ts';
 import type { ReadCheckout } from './ports.ts';
 
-// 매체를 읽어 내준다. 바이트는 찾는 폴더들(homes.server.ts 의 objectHomes)에서 차례로 찾고, 형식은 바이트의 머리에서 읽는다
+// 그림·영상은 찾는 폴더들(homes.server.ts 의 objectHomes)에서 차례로 찾고, 형식은 바이트의 머리에서 읽는다
 // (media-format.wire.ts). 메타 파일은 보지 않는다: 메타 파일은 넣은 브랜치에만 있고, 형식은 바이트로 정해지는 값이다.
 // 파일이 없거나, 링크를 풀어 찾는 폴더 밖으로 나가거나, 파일이 아니거나, 받지 않는 형식이면 그 폴더에는 없는 매체다.
-// 이름이 내용의 해시이므로 같은 주소는 언제나 같은 바이트다. 그래서 오래 캐시하게 한다.
+// 참고 문서는 기기에서만 찾고, 본문과 해시를 검증한 뒤 내려받기로 내준다. 장면이나 굽기에는 쓰지 않는다.
 
 const IMMUTABLE = 'public, max-age=31536000, immutable';
 
@@ -165,25 +167,46 @@ const readMedia = async (homes: readonly string[], sha: string): Promise<{ bytes
 	}
 };
 
-/** GET /media/<sha256>. range 는 요청의 Range 머리다(없으면 null). 200 과 206 은 바이트를 흐름으로 낸다 */
-const serveMedia = async (homes: readonly string[], sha: string, range: string | null): Promise<Response> => {
-	const found = await locate(homes, sha);
+/** 해시가 가리키는 기기 파일만 연다. 내용 폴더와 예제의 일반 파일은 문서로 내주지 않는다. */
+async function locateDocument(device: string | null, sha: string) {
+	const hash = MediaHash.parse(sha);
+	if (!device || hash instanceof InvalidMediaHash) return null;
+	const file = objectFile(device, hash);
+	if (await orNull(realpath(file)) !== file) return null;
+	const handle = await orNull(open(file, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK));
+	if (!handle) return null;
+	try {
+		const document = await readDocumentFile(handle, hash);
+		if (!document) return null;
+		const size = ByteSize.parse(document.bytes.length);
+		return size instanceof InvalidByteSize ? null : { ...document, size };
+	} finally {
+		await handle.close();
+	}
+}
+
+/** GET /media/<sha256>. 그림·영상은 요청 범위만 읽고 문서는 검증한 사본에서 그 범위를 보낸다. */
+const serveMedia = async (homes: Awaited<ReturnType<typeof shelfHomes>>, sha: string, range: string | null): Promise<Response> => {
+	const found = await locate(homes.visual, sha) ?? await locateDocument(homes.device, sha);
 	if (found === null) return notFound();
+	const bytes = (start: number, length: number) => 'bytes' in found
+		? found.bytes.subarray(start, start + length)
+		: streamOf(found.file, start, length);
 	const headers = {
 		'content-type': found.type.text,
-		'cache-control': IMMUTABLE,
+		...('bytes' in found ? { 'cache-control': 'private, no-store', 'content-disposition': 'attachment' } : { 'cache-control': IMMUTABLE }),
 		'accept-ranges': 'bytes',
 		'x-content-type-options': 'nosniff',
 		'content-security-policy': NO_SCRIPT
 	};
 	const body = readRange(range, found.size);
 	if (body instanceof WholeBody) {
-		return new Response(streamOf(found.file, 0, found.size.bytes), {
+		return new Response(bytes(0, found.size.bytes), {
 			status: 200,
 			headers: { ...headers, 'content-length': String(found.size.bytes) }
 		});
 	} else if (body instanceof PartialBody) {
-		return new Response(streamOf(found.file, body.start, body.length), {
+		return new Response(bytes(body.start, body.length), {
 			status: 206,
 			headers: {
 				...headers,
@@ -225,9 +248,9 @@ export type MediaShelf = {
  * 도는 동안 바뀌지 않는다고 본다). 정하다 실패하면(git 을 띄우지 못했다 등) 그 읽기는 던지고, 다음 읽기가 다시 정한다
  */
 export function openMediaShelf(o: { contentRoot: string; hubRoot: string }, ports: { readCheckout: ReadCheckout }): MediaShelf {
-	let settled: Promise<string[]> | null = null;
-	const homes = (): Promise<string[]> => {
-		settled ??= objectHomes(o, ports.readCheckout).catch((error: unknown) => {
+	let settled: ReturnType<typeof shelfHomes> | null = null;
+	const homes = () => {
+		settled ??= shelfHomes(o, ports.readCheckout).catch((error: unknown) => {
 			settled = null;
 			throw error;
 		});
@@ -237,15 +260,20 @@ export function openMediaShelf(o: { contentRoot: string; hubRoot: string }, port
 	const verify = createHashReader();
 	/** 후보 파일은 매번 다시 찾고, 크기를 견준 뒤 필요할 때만 해독한다 */
 	const candidate = async (sha: string) => {
-		const found = await locate(await homes(), sha);
+		const found = await locate((await homes()).visual, sha);
 		return found === null ? null : { ...found, pixels: () => pixels(found.file, found.type, sha) };
 	};
 	return {
 		serve: async (sha, range) => serveMedia(await homes(), sha, range),
-		read: async (sha) => readMedia(await homes(), sha),
-		has: async (sha) => (await locate(await homes(), sha)) !== null,
+		read: async (sha) => readMedia((await homes()).visual, sha),
+		has: async (sha) => (await locate((await homes()).visual, sha)) !== null,
 		verified: async (sha, meta) => {
-			const found = await locate(await homes(), sha);
+			const { device, visual } = await homes();
+			if (meta && isDocument(meta.type)) {
+				const doc = await locateDocument(device, sha);
+				return doc !== null && doc.size.bytes === meta.size && doc.type.text === meta.type;
+			}
+			const found = await locate(visual, sha);
 			return found !== null && (!meta || (found.size.bytes === meta.size && found.type.text === meta.type)) &&
 				await verify(found.file, found.type, sha) === sha;
 		},
