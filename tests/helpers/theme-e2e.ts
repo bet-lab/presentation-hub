@@ -25,7 +25,10 @@ export async function firstGrid(page: Page) {
 		await loaded(row(page, id).locator('[data-stop] img'), columns);
 		await loaded(sources(page, id).locator('img'), id === PAPER ? 3 : 4);
 	}
+	await expect(cell(page, PAPER, 0)).toHaveAttribute('aria-current', 'true');
+	await expect(page.locator('[data-stop][aria-current="true"]')).toHaveCount(1);
 	await expect(page.locator('[data-review]:visible')).toHaveCount(1);
+	await expect(review(page, PAPER)).toBeVisible();
 	await expect(stage(page)).toHaveCount(0);
 }
 

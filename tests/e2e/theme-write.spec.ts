@@ -121,6 +121,10 @@ test('저장 중 다른 편집자가 먼저 쓴 경우 412 뒤 초안과 초점�
 	await page.goto(hub.url + screen);
 	await expect(note(page)).toBeEditable();
 	await note(page).fill('보존할 내 초안');
+	await note(page).press('Shift+ArrowLeft');
+	const selection = () => note(page).evaluate((el: HTMLTextAreaElement) => [el.selectionStart, el.selectionEnd]);
+	const before = await selection();
+	expect(before[1] - before[0]).toBe(1);
 	const sent: string[] = [];
 	const held = Promise.withResolvers<void>();
 	const release = Promise.withResolvers<void>();
@@ -137,7 +141,6 @@ test('저장 중 다른 편집자가 먼저 쓴 경우 412 뒤 초안과 초점�
 		const collision = page.waitForResponse((r) => r.url() === hub.url + api && r.request().method() === 'PUT');
 		await save(page).click();
 		await held.promise;
-		await note(page).focus();
 		const previous = await otherWriter(page, '먼저 저장된 글');
 		release.resolve();
 		expect((await collision).status()).toBe(412);
@@ -145,6 +148,7 @@ test('저장 중 다른 편집자가 먼저 쓴 경우 412 뒤 초안과 초점�
 		await expect(form).toContainText('다른 곳에서 변경했습니다');
 		await expect(note(page)).toHaveValue('보존할 내 초안');
 		await expect(note(page)).toBeFocused();
+		expect(await selection()).toEqual(before);
 		await expect(button(form, '내 초안 저장')).toBeEnabled();
 		const other = await committed(root, start);
 		expect(JSON.parse(await disk(root)).marks.note).toBe('먼저 저장된 글');
@@ -200,6 +204,42 @@ test('응답만 잃은 저장을 다시 확인해 중복 커밋을 막고 전송
 	expect(writes[1]).toBe(writes[2]);
 	await committed(root, saved);
 	expect(JSON.parse(await disk(root)).marks.note).toBe('전송 전에 끊긴 초안');
+});
+
+test('204 뒤에 파일을 읽지 못하면 쓰기는 잠그고 다시 읽어서 저장을 확인한다', async ({ page, library }) => {
+	test.setTimeout(90_000);
+	const { root, git } = library.repo;
+	const hub = await library.start();
+	await page.goto(hub.url + screen);
+	await expect(note(page)).toBeEditable();
+	const parent = await git('rev-parse', 'HEAD');
+	let writes = 0;
+	let interrupt = true;
+	await page.route(hub.url + api, (route) => {
+		if (route.request().method() === 'PUT') writes++;
+		else if (writes && interrupt) return route.abort();
+		return route.continue();
+	});
+	await note(page).fill('다시 읽어 확인할 판정');
+	const response = page.waitForResponse((r) => r.url() === hub.url + api && r.request().method() === 'PUT');
+	await save(page).click();
+	expect((await response).status()).toBe(204);
+	const refresh = button(review(page), '다시 읽기');
+	await expect(refresh).toBeEnabled();
+	await expect(save(page)).toBeDisabled();
+	await expect(note(page)).not.toBeEditable();
+	await expect(note(page)).toHaveValue('다시 읽어 확인할 판정');
+	const saved = await committed(root, parent);
+	expect(JSON.parse(await disk(root)).marks.note).toBe('다시 읽어 확인할 판정');
+
+	interrupt = false;
+	await refresh.click();
+	await expect(review(page)).toContainText('저장됨');
+	await expect(note(page)).toBeEditable();
+	await expect(note(page)).toHaveValue('다시 읽어 확인할 판정');
+	await expect(save(page)).toBeDisabled();
+	expect(writes).toBe(1);
+	expect(await git('rev-parse', 'HEAD')).toBe(saved);
 });
 
 /** 비활성 안내가 있어도 입력이 살아 있으면 읽기 전용이 아니다. */

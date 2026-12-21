@@ -9,6 +9,7 @@ import { differingPixels } from '../helpers/png.ts';
 import {
 	cell, choose, deck, firstGrid, group, NIGHT, PAPER, readyStage, review, row, sources, stage, stop, WAIT
 } from '../helpers/theme-e2e.ts';
+import { themeCss } from '../helpers/theme.ts';
 import { worktreeChanges, worktreeSnapshot } from '../helpers/worktree.ts';
 
 test.use({ viewport: { width: 1440, height: 900 } });
@@ -101,6 +102,18 @@ test('격자와 나란히가 선택을 공유하고 얕은 주소·새로고침�
 		for (const id of [PAPER, NIGHT]) {
 			await expect(row(page, id).locator('[data-stop]')).toHaveCount(mode === '격자' ? 5 : 1);
 			await expect(cell(page, id, 5)).toBeVisible();
+		}
+		await expect(cell(page, NIGHT, 5)).toHaveAttribute('aria-current', 'true');
+		await expect(page.locator('[data-stop][aria-current="true"]')).toHaveCount(1);
+		const a = await cell(page, PAPER, 5).boundingBox();
+		const b = await cell(page, NIGHT, 5).boundingBox();
+		if (!a || !b) throw new Error('두 후보의 선택한 칸이 보여야 합니다.');
+		if (mode === '나란히') {
+			expect(a.y).toBe(b.y);
+			expect(a.x + a.width).toBeLessThanOrEqual(b.x);
+		} else {
+			expect(a.x).toBe(b.x);
+			expect(a.y + a.height).toBeLessThanOrEqual(b.y);
 		}
 		await expect(stage(page)).toHaveCount(0);
 	}
@@ -281,14 +294,16 @@ test('작업 공간의 빠른 테마·자리 변경과 새 세대 교체 중 확
 test('장표 한 칸의 일시 실패와 검사에서 빠진 테마가 정상 행을 막지 않는다', async ({ page, library }) => {
 	test.setTimeout(90_000);
 	const css = join(library.repo.root, 'themes', NIGHT, 'theme.css');
-	await writeFile(css, '.ph-theme { background: red; }');
+	await writeFile(css, themeCss(NIGHT, '', ['--color-accent']));
 	await library.repo.git('add', css);
-	await library.repo.git('commit', '-qm', '계약 토큰 없는 테마');
+	await library.repo.git('commit', '-qm', '강조색 토큰이 빠진 테마');
 	const hub = await library.start();
 	await page.route((url) => url.pathname === '/themes/specimen/thumbnails/0' && url.searchParams.get('theme') === PAPER,
 		(route) => route.fulfill({ status: 503, body: '' }), { times: 1 });
 	await page.goto(hub.url + '/themes?theme=' + PAPER);
-	await expect(page.locator(`[data-theme-error="${NIGHT}"]`)).toBeVisible();
+	const issue = page.locator(`[data-theme-error="${NIGHT}"]`);
+	await expect(issue).toBeVisible();
+	await expect(issue).toContainText('--color-accent');
 	const failed = cell(page, PAPER, 0);
 	await expect(failed).toContainText('그리지 못했습니다');
 	await loaded(cell(page, PAPER, 1).locator('img'));
@@ -310,6 +325,7 @@ test('기본 테마만 있는 내용에서도 견본을 열고 흡수 방법을 
 	const guide = page.getByRole('link', { name: '테마 흡수 방법' });
 	await expect(guide).toBeVisible();
 	await expect(guide).toHaveAttribute('href', /^(https:\/\/|\/).+/);
+	await expect(guide).toHaveAttribute('href', /\/skills\/absorbing-themes\/SKILL\.md$/);
 	await loaded(cell(page, 'default', 0).locator('img'));
 	await cell(page, 'default', 0).click();
 	const rootTheme = await readyStage(page, 'default', 0);
