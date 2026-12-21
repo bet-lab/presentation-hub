@@ -20,9 +20,7 @@ import { checkContentPackage, declaredPackages, ensureInstalled } from './conten
 import {
 	ContentPackage,
 	ContentScenes,
-	ContentThemes,
 	HubScenes,
-	HubThemes,
 	Detail,
 	FsPath,
 	GenerationId,
@@ -372,6 +370,8 @@ function checkAsyncCss(failures: AsyncCss[]): Plugin {
 	};
 }
 
+const digest = (data: string | Uint8Array) => createHash('sha256').update(data).digest('hex');
+
 // 진입점마다 정적·동적 공용 청크와 Vite가 내보낸 CSS·자산을 따라간다. 순환 참조는 한 번만 센다.
 function outputDigest(bundle: Rolldown.OutputBundle, entry: string): string {
 	const files = new Set([entry]);
@@ -385,9 +385,21 @@ function outputDigest(bundle: Rolldown.OutputBundle, entry: string): string {
 	for (const name of [...files].sort()) {
 		const item = bundle[name];
 		const data = item?.type === 'chunk' ? item.code : item?.source;
-		hash.update(JSON.stringify([name, data === undefined ? null : createHash('sha256').update(data).digest('hex')]));
+		hash.update(JSON.stringify([name, data === undefined ? null : digest(data)]));
 	}
 	return hash.digest('hex');
+}
+
+// 폴더 순회를 멈춘 상위 폴더 링크도 CSS가 글꼴 주소로 쓸 수 있다. 검사한 사본에서 세대에 쓴 경로와 바이트를 서명한다.
+async function themeSignature(theme: PassedTheme, prepared: Prepared): Promise<[string, string]> {
+	const file = prepared.themes.find(({ id }) => id === theme.id);
+	if (!file) throw new Error(`스냅샷에 테마가 없다: ${theme.id}`);
+	const tokens = prepared.snapshot.sources.get(await realOrSame(join(file.dir, 'tokens.ts')));
+	const signature = digest(JSON.stringify({
+		id: theme.id, css: digest(theme.css), tokens: tokens ? digest(tokens) : null,
+		fonts: theme.fonts.map(({ path, bytes }) => [path, digest(bytes)])
+	}));
+	return [theme.id, signature];
 }
 
 type Collected = { digests: Map<string, string>; player: ManifestJson['player'] | null; scenes: Map<string, { js: string; css: string[] }> };
@@ -589,9 +601,7 @@ async function writeGeneration(
 				scenes: Object.entries(scenes).map(([name, scene]) => [name, sourceDigest(collected.digests.get(scene.js) ?? '', files.filter(({ path }) =>
 					(path.root instanceof HubScenes || path.root instanceof ContentScenes) && path.path.startsWith(name + '/') && path.path !== name + '/preview.json'
 				))]),
-				themes: themes.map(({ id }) => [id, sourceDigest(id, files.filter(({ path }) =>
-					(path.root instanceof HubThemes || path.root instanceof ContentThemes) && path.path.startsWith(id + '/')
-				))])
+				themes: await Promise.all(themes.map((theme) => themeSignature(theme, prepared)))
 			}
 		};
 		await writeFile(join(tmp, 'manifest.json'), `${JSON.stringify(manifest, null, '\t')}\n`);
@@ -702,7 +712,7 @@ export async function buildGeneration(
 ): Promise<BuildJson> {
 	return withSources(req, listScenes, themeContract, log, async (prepared, scope) => {
 		const themes = checkThemes(prepared.themes, prepared.snapshot, themeContract);
-		const id = generationId(`render-v1:${await hubVersion(prepared.hubRoot)}`, prepared.snapshot.files);
+		const id = generationId(`render-v2:${await hubVersion(prepared.hubRoot)}`, prepared.snapshot.files);
 		await afterHash?.();
 		const dir = join(generationsDir(req.cacheDir), id);
 		// 읽지 못한 폴더는 캐시로 쓰지 않고 빌드로 넘긴다. 빌드가 끝난 뒤 다시 읽어, 그때도 읽지 못하면 폴더를 둔 채 거절한다
