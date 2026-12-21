@@ -1,0 +1,57 @@
+<!doctype html>
+<html lang="ko">
+<head>
+	<meta charset="utf-8">
+	<meta name="viewport" content="width=device-width, initial-scale=1">
+	<title>같은 시작, 다른 규칙</title>
+	<style>
+		@font-face {
+			font-family: Pretendard;
+			src: url("../../../src/themes/default/fonts/Pretendard-Regular.subset.woff2");
+			font-weight: 400;
+		}
+		@font-face {
+			font-family: Pretendard;
+			src: url("../../../src/themes/default/fonts/Pretendard-SemiBold.subset.woff2");
+			font-weight: 600;
+		}
+		* { box-sizing: border-box; }
+		body { margin: 0; background: white; color: #18181b; font: 20px/1.5 Pretendard, sans-serif; }
+		main { max-width: 1120px; margin: auto; padding: 54px 32px 46px; }
+		header { padding-bottom: 32px; border-bottom: 1px solid #e4e4e7; }
+		.topic { color: #0072b2; font-weight: 600; }
+		h1 { margin: 10px 0; font-size: clamp(38px, 6vw, 76px); font-weight: 600; line-height: 1.1; letter-spacing: -.035em; }
+		p { margin: 0; color: #52525b; word-break: keep-all; }
+		.panels { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 24px; margin-top: 28px; }
+		figure { margin: 0; }
+		h2 { margin: 0 0 10px; font-size: 26px; font-weight: 600; }
+		img { display: block; width: 100%; aspect-ratio: 2; height: auto; object-fit: contain; background: #f4f4f5; }
+		figcaption { margin-top: 10px; color: #52525b; }
+		@media (max-width: 620px) {
+			main { padding: 32px 24px; }
+			.panels { grid-template-columns: 1fr; }
+		}
+	</style>
+</head>
+<body>
+	<main>
+		<header>
+			<p class="topic">1차원 세포 자동자</p>
+			<h1>같은 시작, 다른 규칙</h1>
+			<p>가운데 한 칸을 켠다. 한 줄을 그릴 때마다 바로 윗줄의 세 이웃을 읽는다.</p>
+		</header>
+		<div class="panels">
+			<figure>
+				<h2>규칙 30</h2>
+				<img src="../../../examples/content/media/objects/9a/9a04f0d0027a98b9717c5a27a61fdf16320f3ee550c3dbeb093bc268de8a73dc" alt="가운데 위 한 점에서 비대칭으로 펼쳐지는 푸른 세포 무늬">
+				<figcaption>왼쪽과 오른쪽이 서로 다른 무늬를 이룬다.</figcaption>
+			</figure>
+			<figure>
+				<h2>규칙 90</h2>
+				<img src="../../../examples/content/media/objects/ff/fffa7f97b54be645c45ec17f6dc9815413e777d6950e68372ca0dfcf6de50946" alt="푸른 삼각형 안에서 빈 삼각형이 여러 크기로 반복되는 무늬">
+				<figcaption>큰 삼각형 안에서 작은 삼각형의 빈 공간이 반복된다.</figcaption>
+			</figure>
+		</div>
+	</main>
+</body>
+</html>
