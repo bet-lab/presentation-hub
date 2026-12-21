@@ -2,7 +2,7 @@ import { createHash, randomUUID } from 'node:crypto';
 import { createReadStream } from 'node:fs';
 import { lstat, mkdir, mkdtemp, open, readdir, readlink, realpath, rename, rm, rmdir } from 'node:fs/promises';
 import { basename, dirname, isAbsolute, join, parse, relative, resolve, sep } from 'node:path';
-import { markBakeWriter } from './bake-recovery.server.ts';
+import { beginBakeWriter } from './bake-recovery.server.ts';
 
 const LOCK = '.bake.lock';
 const code = (error: unknown): unknown => error instanceof Error && 'code' in error ? error.code : null;
@@ -181,9 +181,15 @@ export async function writeStaged(dir: string, sources: readonly string[], baked
 	}
 	const handle = await open(target, 'wx', 0o600);
 	try {
-		markBakeWriter(target, handle.fd);
-		await handle.writeFile(chunks());
-		return hash.digest('hex');
+		const finish = beginBakeWriter(target, handle.fd);
+		let contentHash: string | undefined;
+		try {
+			await handle.writeFile(chunks());
+			contentHash = hash.digest('hex');
+			return contentHash;
+		} finally {
+			finish?.(contentHash);
+		}
 	} finally {
 		await handle.close();
 	}

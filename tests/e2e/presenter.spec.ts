@@ -403,9 +403,15 @@ test('노트만 저장해도 재접속 인사에서 알리고 두 창을 다시 
 	const original = '규칙은 전체를 모른다';
 	const revised = '한 칸은 이웃만 본다';
 	const note = '이웃 칸을 가리킨다.';
+	let originalFrame = '';
 	await context.route(/\/decks\/demo\/(presenter|present|card)(\?.*)?$/, async (route) => {
-		const response = await route.fetch();
-		let body = (await response.text()).replace(/"frame":"[^"]+"/, `"frame":"/decks/demo/card?input=${encodeURIComponent(input)}"`);
+		// 알림 시험에서 바꾼 판을 서버에 청하지 않고 원래 발표자 응답의 카드에 같은 변경을 입힌다.
+		const url = new URL(route.request().url());
+		const response = await route.fetch(url.pathname.endsWith('/card') ? { url: new URL(originalFrame, url).href } : {});
+		let body = (await response.text()).replace(/"frame":"([^"]+)"/, (_, frame: string) => {
+			originalFrame = frame;
+			return `"frame":"/decks/demo/card?input=${encodeURIComponent(input)}"`;
+		});
 		// 각 문서에 실린 판을 함께 바꾼다. 열려 있는 문서의 부트 값은 그대로다.
 		body = body.replace(/"input":"[0-9a-f]{64}"/, `"input":"${input}"`);
 		if (input !== firstInput) body = body.replaceAll('칸은 이웃만 본다.', note);
