@@ -21,6 +21,7 @@ const second = part('second', 'later-play');
 const decks = {
 	image: [part('first', 'image'), part('second', 'later-image'), title('third'), title('last')],
 	detached: [part('first', 'detached'), title('second')],
+	'detached-play': [part('first', 'detached-play'), title('second'), title('third')],
 	'late-append': [part('first', 'late-append'), second],
 	gesture: [part('first', 'gesture'), second],
 	metadata: [part('first', 'metadata'), title('second')],
@@ -117,6 +118,27 @@ for (const mode of ['capture', 'present']) {
 		});
 	}
 }
+
+test('캔버스용 분리 영상도 장면을 숨기면 그 시각에서 멈춘다', async ({ page }) => {
+	await page.goto(hub.url + '/decks/detached-play/present');
+	await ready(page);
+	const canvas = page.locator('[data-usage="detached-play"] canvas');
+	await expect(canvas).toHaveAttribute('data-play', 'ok');
+	const read = () => canvas.evaluate((el: HTMLCanvasElement & { clip: HTMLVideoElement }) => ({
+		attached: el.clip.isConnected, paused: el.clip.paused, time: el.clip.currentTime
+	}));
+	await expect.poll(async () => (await read()).time).toBeGreaterThan(0);
+	expect(await read()).toMatchObject({ attached: false, paused: false });
+	await page.keyboard.press('ArrowRight');
+	await expect(page.locator('[data-usage="detached-play"]')).toHaveAttribute('data-phase', 'idle');
+	await ready(page);
+	const hidden = await read();
+	expect(hidden).toMatchObject({ attached: false, paused: true });
+	expect(hidden.time).toBeGreaterThan(0);
+	await seek(page, 0);
+	await expect(canvas).toHaveAttribute('data-calls', '1');
+	expect(await read()).toEqual(hidden);
+});
 
 test('해독 중 첫 장면이 없어졌어도 실제 그림 오류는 앞 구간 id와 함께 캡처로 간다', async ({ page }) => {
 	const gate = await hold(page, picture, true);

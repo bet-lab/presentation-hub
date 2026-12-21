@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { segmentMedia } from './deck-plan.wire.ts';
 import { flush } from './deck-player-harness.client.ts';
 import { createPreloads } from './preload.client.ts';
-import { Mode, SceneProps } from './scene-input.values.ts';
+import { Mode, Phase, SceneProps } from './scene-input.values.ts';
 import { collectVideos, videoBindings } from './video-source.client.ts';
 
 afterEach(() => {
@@ -136,6 +136,36 @@ describe('구간의 조건부 매체 준비', () => {
 		}, () => {})).toThrow('그리기 실패');
 		expect(existing).toHaveBeenCalledWith('div');
 		expect(document.createElement).toBe(existing);
+	});
+
+	it('분리 영상은 숨긴 동안 늦게 재생해도 멈추고, 구간이 떠나면 재생을 더 감시하지 않는다', async () => {
+		const target = document.createElement('div');
+		const preload = createPreloads(document, () => '/media/one');
+		const clip = preload.draw(target, Phase.active(), () => document.createElement('video'), true);
+		let paused = false;
+		Object.defineProperty(clip, 'paused', { get: () => paused });
+		const pause = vi.spyOn(clip, 'pause').mockImplementation(() => { paused = true; });
+		clip.src = '/media/one';
+		clip.preload = 'auto';
+		const owner = new AbortController();
+		const ready = preload(target, [one], Mode.capture(), owner.signal);
+		clip.dispatchEvent(new Event('loadeddata'));
+		await ready;
+		expect(pause).not.toHaveBeenCalled();
+		preload.draw(target, Phase.idle(), () => {});
+		expect(pause).toHaveBeenCalledOnce();
+		paused = false;
+		clip.dispatchEvent(new Event('play'));
+		expect(pause).toHaveBeenCalledTimes(2);
+		preload.draw(target, Phase.active(), () => {});
+		paused = false;
+		clip.dispatchEvent(new Event('play'));
+		expect(pause).toHaveBeenCalledTimes(2);
+		owner.abort();
+		expect(pause).toHaveBeenCalledTimes(3);
+		paused = false;
+		clip.dispatchEvent(new Event('play'));
+		expect(pause).toHaveBeenCalledTimes(3);
 	});
 
 	it('첫 후보를 기다리는 동안 장면이 다른 주소를 넣으면 옛 후보로 덮지 않는다', () => {

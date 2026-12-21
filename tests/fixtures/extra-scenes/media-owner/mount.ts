@@ -63,7 +63,8 @@ export const mount: Mount<Props> = (root, input) => {
 				}).catch(reject);
 			};
 			video.onerror = () => reject(video.error);
-			if (usage !== 'late-append' && usage !== 'detached') root.append(video);
+			if (usage === 'detached-play') Object.assign(canvas, { clip: video });
+			else if (usage !== 'late-append' && usage !== 'detached') root.append(video);
 			video.src = mediaUrl(asset);
 			const play = (): void => {
 				canvas.dataset.calls = String(Number(canvas.dataset.calls ?? 0) + 1);
@@ -81,7 +82,7 @@ export const mount: Mount<Props> = (root, input) => {
 				button.textContent = '재생';
 				button.onclick = play;
 				root.append(button);
-			} else if (state.phase !== 'idle' && ['play', 'later-play', 'metadata'].includes(usage)) play();
+			} else if (state.phase !== 'idle' && ['play', 'later-play', 'metadata', 'detached-play'].includes(usage)) play();
 		});
 		return mediaReady(loading, state.mode).then(() => {});
 	};

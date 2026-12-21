@@ -1,6 +1,6 @@
 import { mediaReady } from '@presentation-hub/scene-kit/core';
 import { objectUrls, type MediaResolver } from './media.client.ts';
-import type { Mode } from './scene-input.values.ts';
+import type { Mode, Phase } from './scene-input.values.ts';
 import { choosingSource, collectVideos, readSource, videoBindings, type Source } from './video-source.client.ts';
 
 type Entry = {
@@ -16,6 +16,10 @@ export function createPreloads(doc: Document, resolve: MediaResolver) {
 	const entries = new Map<string, Entry>();
 	const address = objectUrls();
 	const detached = new WeakMap<HTMLElement, Set<HTMLVideoElement>>();
+	const idle = new WeakSet<HTMLElement>();
+	const pauseDetached = (target: HTMLElement) => {
+		for (const clip of detached.get(target) ?? []) if (!clip.paused) clip.pause();
+	};
 	const drawing = new WeakMap<HTMLElement, { watching: Set<Entry>; observe(clip: HTMLVideoElement): void }>();
 	function* clips(targets: Iterable<HTMLElement>) {
 		for (const target of targets) {
@@ -106,11 +110,23 @@ export function createPreloads(doc: Document, resolve: MediaResolver) {
 		const observer = new MutationObserver(refresh);
 		const observe = (node: HTMLElement) => observer.observe(node, { childList: true, subtree: true, attributes: true, attributeFilter: ['src'] });
 		observe(target);
-		for (const clip of detached.get(target) ?? []) observe(clip);
-		drawing.set(target, { watching, observe });
+		// 분리한 영상의 play는 무대까지 전파되지 않는다. 장면이 뒤늦게 붙인 뒤에는
+		// 무대의 이벤트 처리가 맡고, 구간을 거두면 이 수신도 끝난다.
+		const observeClip = (clip: HTMLVideoElement) => {
+			observe(clip);
+			const pause = () => {
+				if (idle.has(target) && detached.get(target)?.has(clip) && !clip.paused) clip.pause();
+			};
+			clip.addEventListener('play', pause, { signal });
+			pause();
+		};
+		for (const clip of detached.get(target) ?? []) observeClip(clip);
+		drawing.set(target, { watching, observe: observeClip });
 		signal.addEventListener('abort', () => {
 			observer.disconnect();
+			pauseDetached(target);
 			detached.delete(target);
+			idle.delete(target);
 			drawing.delete(target);
 		}, { once: true });
 		// 다른 구간이 여전히 기다리는 주소도 이 구간의 대기에서는 바로 놓는다.
@@ -124,9 +140,14 @@ export function createPreloads(doc: Document, resolve: MediaResolver) {
 		}
 	};
 	return Object.assign(preload, {
-		draw<T>(target: HTMLElement, run: () => T, mounting = false): T {
+		draw<T>(target: HTMLElement, phase: Phase, run: () => T, mounting = false): T {
 			const prior = drawing.get(target);
-			if (!mounting && (!prior || ![...prior.watching].some((item) => !item.source))) return run();
+			if (!mounting && !prior) return run();
+			if (phase.name === 'idle') {
+				idle.add(target);
+				pauseDetached(target);
+			} else idle.delete(target);
+			if (prior && ![...prior.watching].some((item) => !item.source)) return run();
 			return collectVideos(doc, run, (clip) => {
 				const set = detached.get(target) ?? new Set();
 				set.add(clip);

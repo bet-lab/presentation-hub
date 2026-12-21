@@ -265,7 +265,7 @@ export function createSegmentScreen(o: SegmentScreenOptions): SegmentScreen {
 					sameSceneOrThrow(m, draw.segment.scene)
 				)
 			);
-			mounted = refs.length > 0 ? preload.draw(frame.target, start, true) : start();
+			mounted = refs.length > 0 ? preload.draw(frame.target, draw.input.phase, start, true) : start();
 		} catch (error) {
 			owner.abort();
 			discardFrame(frame, fresh.links);
@@ -312,7 +312,7 @@ export function createSegmentScreen(o: SegmentScreenOptions): SegmentScreen {
 		load,
 		drop,
 		mount,
-		update: (segment, input) => preload.draw(segment.placed.frame.target, () => media.using(segment.media.signal, () =>
+		update: (segment, input) => preload.draw(segment.placed.frame.target, input.phase, () => media.using(segment.media.signal, () =>
 			segment.placed.mounted.update(sceneInputJson(input.withProps(segment.props)))
 		)),
 		note,
