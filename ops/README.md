@@ -15,6 +15,8 @@
 
 ## 설치와 다시 설치
 
+자동 굽기 검증과 썸네일에는 공식 Chrome이 필요하다. 설치 스크립트는 브라우저를 설치하지 않는다. Chrome이 없으면 체크아웃에서 의존성을 설치한 뒤 `pnpm exec playwright install chrome`으로 준비한다. 검증기가 `@playwright/test`를 불러오므로 개발 의존성도 유지한다.
+
 ```sh
 ops/macos/install.sh --name <이름> --port <포트> --https-port <포트> [--checkout <경로>] [--content <경로>]
 ```
@@ -42,11 +44,13 @@ ops/macos/install.sh --name <이름> --port <포트> --https-port <포트> [--ch
 | --- | --- |
 | 서비스 라벨 | `dev.presentation-hub.<이름>` |
 | 로그(표준 출력과 오류) | `~/Library/Logs/presentation-hub/<이름>.log` |
-| 상태 폴더 | `~/Library/Application Support/presentation-hub/<이름>/`. 세대 캐시(`cache/`, 서버의 `HUB_CACHE_DIR`)와 설치 기록(`service.json`) |
+| 상태 폴더 | `~/Library/Application Support/presentation-hub/<이름>/`. 세대·썸네일·비교 그림 캐시(`cache/`, `HUB_CACHE_DIR`), 자동 굽기 결과(`data/`, `HUB_DATA_DIR`)와 설치 기록(`service.json`) |
 
-서비스의 환경은 `HOST=127.0.0.1`, `PORT`, `PRESENTATION_CONTENT`, `HUB_CACHE_DIR`, `PATH` 다. `PATH` 에는 Node 의 폴더, `pnpm` 과 `git` 의 폴더, 시스템 폴더만 넣는다. 빌더가 내용 폴더의 의존성을 `pnpm` 으로 설치하는데, launchd 의 기본 `PATH` 에는 `pnpm` 이 없다.
+서비스의 환경은 `HOST=127.0.0.1`, `PORT`, `PRESENTATION_CONTENT`, `HUB_CACHE_DIR`, `HUB_DATA_DIR`, `PATH` 다. `PATH` 에는 Node 의 폴더, `pnpm` 과 `git` 의 폴더, 시스템 폴더만 넣는다. 빌더가 내용 폴더의 의존성을 `pnpm` 으로 설치하는데, launchd 의 기본 `PATH` 에는 `pnpm` 이 없다.
 
 ## 상태 보기와 걷기
+
+설치 시 확인하는 HTTPS 응답과 덱의 발표 준비 상태는 별개다. 라이브 덱 목록에서 「발표 가능」을 확인하고 상태 폴더의 `data/bakes/<덱 id>/latest/`에서 `deck.html` 또는 `deck.zip`을 복사한다. 비교 실패도 최신 판에 남는다. 실패 기록과 이전 통과본을 읽는 법은 [자동으로 구운 파일 확인](../docs/handbook/operations.md#자동으로-구운-파일-확인)을 따른다.
 
 ```sh
 launchctl print gui/$(id -u)/dev.presentation-hub.<이름>   # state, pid
@@ -54,7 +58,7 @@ tail -f ~/Library/Logs/presentation-hub/<이름>.log
 ops/macos/uninstall.sh --name <이름> [--dry-run]
 ```
 
-`uninstall.sh` 는 서비스를 내리고 plist 를 지운다. Serve 에서는 설치가 그 항목을 만들었다고 기록했고(`service.json` 의 `serveOwned`) 그 HTTPS 포트가 지금도 이 서비스의 대상으로만 이어질 때 그 항목 하나만 걷는다. 설치 전부터 있던 항목이나 다른 대상은 건드리지 않는다. 기록에 `serveOwned` 가 없으면(이전 판) 누가 만들었는지 모르므로 남기고, 손으로 걷는 명령을 알린다. 다 걷으면 설치 기록을 지우고, 로그와 상태 폴더(세대 캐시)는 남긴다.
+`uninstall.sh` 는 서비스를 내리고 plist 를 지운다. Serve 에서는 설치가 그 항목을 만들었다고 기록했고(`service.json` 의 `serveOwned`) 그 HTTPS 포트가 지금도 이 서비스의 대상으로만 이어질 때 그 항목 하나만 걷는다. 설치 전부터 있던 항목이나 다른 대상은 건드리지 않는다. 기록에 `serveOwned` 가 없으면(이전 판) 누가 만들었는지 모르므로 남기고, 손으로 걷는 명령을 알린다. 다 걷으면 설치 기록을 지우고, 로그와 상태 폴더(캐시와 자동 굽기 결과)는 남긴다.
 
 ## 브랜치 빌드와 PoC
 
