@@ -29,13 +29,13 @@ import {
 } from './check.wire.ts';
 import { findingsOf } from './compare.decide.ts';
 import { loadPngCodec, type PngCodec } from './png.server.ts';
-import type { CaptureDocument, ExpandDeck, ReadMedia } from './ports.ts';
-import { openPainter } from './render.server.ts';
+import type { CaptureDocument, CaptureScreens, ExpandDeck, HasMedia, ServeMedia } from './ports.ts';
+import { render } from './render.server.ts';
 
 // 그려 보는 검사의 실행. 세대의 장면을 미리보기로 실제 브라우저에 그려, 같은 진행도가 늘 같은 화면인지(되감기와 여러 길)와 캔버스를
 // 넘치는 곳이 없는지를 본다.
 
-export type ScenePorts = { expandDeck: ExpandDeck; readMedia: ReadMedia; captureDocument: CaptureDocument };
+export type ScenePorts = { expandDeck: ExpandDeck; hasMedia: HasMedia; serveMedia: ServeMedia; captureDocument: CaptureDocument; captureScreens: CaptureScreens };
 
 /** 실패한 화면을 남기는 폴더(허브 뿌리 기준). 리포가 무시한다. 검사를 돌릴 때마다 비우고 다시 쓴다 */
 const REPORT_DIR = ['reports', 'check-scenes'];
@@ -45,7 +45,7 @@ const CONCURRENCY = 4;
 const reasonOf = (error: unknown): string => (error instanceof Error ? error.message : String(error));
 
 /** 미리보기가 가리키는 매체를 그리기 전에 확인한다. 없는 매체, 읽지 못한 매체, 참조 꼴이 아닌 값이 찾은 것이다 */
-async function mediaFindings(drawable: Drawable, readMedia: ReadMedia): Promise<Finding[]> {
+async function mediaFindings(drawable: Drawable, hasMedia: HasMedia): Promise<Finding[]> {
 	const found: Finding[] = [];
 	for (const media of previewMedia(drawable)) {
 		if (!(media instanceof MediaHash)) {
@@ -53,7 +53,7 @@ async function mediaFindings(drawable: Drawable, readMedia: ReadMedia): Promise<
 			continue;
 		}
 		try {
-			if ((await readMedia(media.hex)) === null) found.push(new PreviewMediaMissing(media));
+			if (!(await hasMedia(media.hex))) found.push(new PreviewMediaMissing(media));
 		} catch (error) {
 			found.push(new PreviewMediaUnreadable(Detail.of(`미리보기가 가리키는 매체 media:${media.hex} 를 읽지 못했다: ${reasonOf(error)}`)));
 		}
@@ -136,7 +136,7 @@ export async function checkScenes(
 			fixed.set(id, read);
 			continue;
 		}
-		const missing = await mediaFindings(read, ports.readMedia);
+		const missing = await mediaFindings(read, ports.hasMedia);
 		if (missing.length > 0) {
 			fixed.set(id, new Checked(read.scene, missing));
 			continue;
@@ -157,30 +157,26 @@ export async function checkScenes(
 	const drawnFindings = new Map<Drawable, Finding[]>();
 	let codec: PngCodec | null = null;
 	if (toDraw.length > 0) {
-		codec = await loadPngCodec();
+		const png = await loadPngCodec();
+		codec = png;
 		const server = await startCaptureServer({
 			generationDir: o.generationDir,
 			generationId: o.manifest.id,
-			readMedia: ports.readMedia
+			serveMedia: ports.serveMedia
 		});
 		try {
-			const painter = await openPainter(codec);
-			try {
-				const drawn = await pooled(
-					toDraw.map(({ drawable, canvas }) => async (): Promise<Finding[]> => {
-						try {
-							return findingsOf(await painter.render(server.add(await ports.captureDocument(deckOf(drawable, canvas))), canvas));
-						} catch (error) {
-							return [new RenderFailed(canvas, Detail.of(`캡처 문서를 만들지 못했다: ${reasonOf(error)}`))];
-						}
-					})
-				);
-				toDraw.forEach(({ drawable }, at) => {
-					drawnFindings.set(drawable, [...(drawnFindings.get(drawable) ?? []), ...(drawn[at] ?? [])]);
-				});
-			} finally {
-				await painter.close();
-			}
+			const drawn = await pooled(
+				toDraw.map(({ drawable, canvas }) => async (): Promise<Finding[]> => {
+					try {
+						return findingsOf(await render(server.add(await ports.captureDocument(deckOf(drawable, canvas))), canvas, png, ports.captureScreens));
+					} catch (error) {
+						return [new RenderFailed(canvas, Detail.of(`캡처 문서를 만들지 못했다: ${reasonOf(error)}`))];
+					}
+				})
+			);
+			toDraw.forEach(({ drawable }, at) => {
+				drawnFindings.set(drawable, [...(drawnFindings.get(drawable) ?? []), ...(drawn[at] ?? [])]);
+			});
 		} finally {
 			await server.close();
 		}

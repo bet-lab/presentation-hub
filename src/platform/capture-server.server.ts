@@ -1,11 +1,12 @@
 import { readFile } from 'node:fs/promises';
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http';
+import { once } from 'node:events';
 import { extname, join, resolve, sep } from 'node:path';
 
 // 플레이어 문서를 찍는 동안만 뜨는 작은 서버. 허브 서버 없이 캡처 문서를 브라우저로 여는 일(그려 보는 검사, PDF)이 함께 쓴다.
 // 이 기기(127.0.0.1)의 빈 포트에서 세 가지를 내준다.
 // - /g/<세대 id>/<경로>: 세대 폴더의 파일. 플레이어 문서의 <base> 가 이 자리를 가리킨다.
-// - /media/<sha256>: readMedia 로 읽은 매체의 바이트. 없는 해시와 꼴이 틀린 주소는 404 다.
+// - /media/<sha256>: serveMedia 가 연 매체의 바이트 흐름. 없는 해시와 꼴이 틀린 주소는 404 다.
 // - /capture/<번호>: 부른 쪽이 올려 둔 캡처 문서(덱 하나를 실은 플레이어 문서).
 // 그 밖의 주소는 404 다. 답은 저장해 두지 않게 한다. 덱과 장면은 모른다: 문서의 글과 매체의 바이트를 받은 그대로 낸다.
 
@@ -35,8 +36,18 @@ const HTML = 'text/html; charset=utf-8';
 // 매체 주소의 끝 조각. 64자 소문자 sha256 이다
 const MEDIA_HASH = /^[0-9a-f]{64}$/;
 
-/** 매체의 바이트와 형식. 열쇠는 64자 소문자 sha256 이다. 없으면 null 이다. 읽다 던지면 그 요청에 500 으로 답한다 */
-export type ReadCaptureMedia = (sha256: string) => Promise<{ bytes: Uint8Array; type: string } | null>;
+/** 매체 창구가 결정한 상태, 머리와 요청 범위의 바이트 흐름만 넘긴다. */
+export type ServeCaptureMedia = (sha256: string, range: string | null) => Promise<{
+	status: number;
+	headers: Record<string, string>;
+	body: ReadableStream<Uint8Array> | null;
+}>;
+
+export const captureMedia = (serve: (sha: string, range: string | null) => Promise<Response>): ServeCaptureMedia =>
+	async (sha, range) => {
+		const { status, headers, body } = await serve(sha, range);
+		return { status, headers: Object.fromEntries(headers), body };
+	};
 
 export type CaptureServer = {
 	/** 캡처 문서 하나를 올리고 그 주소를 돌려준다 */
@@ -60,34 +71,39 @@ function send(res: ServerResponse, type: string, bytes: Uint8Array): void {
 	res.writeHead(200, head(type, bytes.length)).end(bytes);
 }
 
-/** Range 머리(bytes=<시작>-<끝>)가 가리키는 바이트 범위. 한 범위만 읽고, 읽지 못하면 null(전체를 낸다) */
-function rangeOf(header: string | undefined, size: number): { start: number; end: number } | null {
-	const found = /^bytes=(\d*)-(\d*)$/.exec(header ?? '');
-	if (found === null || size === 0) return null;
-	const [, from = '', to = ''] = found;
-	if (from === '' && to === '') return null;
-	// 시작이 없으면 끝에서부터 센 길이다
-	const start = from === '' ? Math.max(0, size - Number(to)) : Number(from);
-	const end = from === '' || to === '' ? size - 1 : Math.min(Number(to), size - 1);
-	return start <= end && start < size ? { start, end } : null;
-}
-
-/** 매체를 낸다. 영상은 브라우저가 범위로 청하므로 Range 에 206 으로 답한다 */
-function sendMedia(req: IncomingMessage, res: ServerResponse, media: { bytes: Uint8Array; type: string }): void {
-	const size = media.bytes.length;
-	const range = rangeOf(req.headers.range, size);
-	if (range === null) {
-		res.writeHead(200, { ...head(media.type, size), 'accept-ranges': 'bytes' }).end(media.bytes);
+/** 허브와 같은 범위 판정과 흐름을 쓴다. HEAD나 여는 사이 끊긴 요청은 한 조각도 읽지 않는다. */
+async function sendMedia(req: IncomingMessage, res: ServerResponse, media: Awaited<ReturnType<ServeCaptureMedia>>): Promise<void> {
+	const { status, headers, body } = media;
+	if (res.destroyed) return body?.cancel();
+	res.writeHead(status, { ...headers, 'cache-control': 'no-store' });
+	if (req.method === 'HEAD' || body === null) {
+		res.end();
+		await body?.cancel();
 		return;
 	}
-	const part = media.bytes.subarray(range.start, range.end + 1);
-	res
-		.writeHead(206, {
-			...head(media.type, part.length),
-			'accept-ranges': 'bytes',
-			'content-range': `bytes ${range.start}-${range.end}/${size}`
-		})
-		.end(part);
+	// 쓰는 쪽의 속도에 맞춰 읽고, 연결이 끊기면 바이트 흐름도 취소한다.
+	const reader = body.getReader();
+	const closed = new AbortController();
+	const cancel = (): void => {
+		closed.abort();
+		void reader.cancel().catch(() => {});
+	};
+	res.once('close', cancel);
+	try {
+		while (!res.destroyed) {
+			const chunk = await reader.read();
+			if (res.destroyed) return;
+			if (chunk.done) {
+				res.end();
+				return;
+			}
+			if (!res.write(chunk.value)) await once(res, 'drain', { signal: closed.signal });
+		}
+	} finally {
+		res.off('close', cancel);
+		await reader.cancel().catch(() => {});
+		reader.releaseLock();
+	}
 }
 
 /** 세대 폴더 안의 파일 경로. 폴더 밖으로 나가는 경로는 null 이다 */
@@ -113,7 +129,7 @@ function decoded(pathname: string): string | null {
 export async function startCaptureServer(o: {
 	generationDir: string;
 	generationId: string;
-	readMedia: ReadCaptureMedia;
+	serveMedia: ServeCaptureMedia;
 }): Promise<CaptureServer> {
 	const documents: string[] = [];
 	const generationPrefix = `/g/${o.generationId}/`;
@@ -129,7 +145,7 @@ export async function startCaptureServer(o: {
 		}
 		if (path.startsWith(MEDIA_PREFIX)) {
 			const hash = path.slice(MEDIA_PREFIX.length);
-			const media = MEDIA_HASH.test(hash) ? await o.readMedia(hash) : null;
+			const media = MEDIA_HASH.test(hash) ? await o.serveMedia(hash, req.headers.range ?? null) : null;
 			return media === null ? notFound(res) : sendMedia(req, res, media);
 		}
 		if (path.startsWith(generationPrefix)) {

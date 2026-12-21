@@ -1,6 +1,6 @@
 import { DeckFileProblem, type PlayerFault } from './deck.model.ts';
 import { issuesText } from './error-screen.client.ts';
-import { settleFailureText } from './place.client.ts';
+import { SETTLE_TIMEOUT_MS } from './ready.client.ts';
 import { SettleFailed, type SettleTimedOut } from './ready.model.ts';
 
 // 캡처 창구. 문서의 창에 두는 window.__deck 이고, 캡처(화면을 찍는 쪽)와 시험이 같은 창구로 덱을 몬다. 세 모드 모두에 둔다.
@@ -175,8 +175,9 @@ export function createCaptureWindow(o: CaptureOptions): { window: DeckWindow; wa
 				settle(true);
 			},
 			failed: (_at, outcome) => {
-				const text = settleFailureText(outcome) ?? '';
-				const error = failure(outcome instanceof SettleFailed ? 'ready-failed' : 'ready-timeout', text);
+				const error = outcome instanceof SettleFailed
+					? failure('ready-failed', outcome.captureDetail.text)
+					: failure('ready-timeout', `${SETTLE_TIMEOUT_MS / 1000}초 안에 준비되지 않았다(${outcome.waiting.text})`);
 				ended = error;
 				// 화면을 두지 못하고 끝난 이동의 seek 는 그 까닭으로 거절한다
 				endSeek(error);

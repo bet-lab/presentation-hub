@@ -1,7 +1,10 @@
-import { mkdir, readFile, writeFile } from 'node:fs/promises';
-import { join } from 'node:path';
+import { cp, mkdir, readFile, writeFile } from 'node:fs/promises';
+import { basename, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { copyExampleContent, tempDir } from '../helpers/build.ts';
+import { copyExampleContent, HUB, tempDir } from '../helpers/build.ts';
+import { builderBarrier } from '../helpers/builder-barrier.ts';
+import { contentRepo } from '../helpers/content-repo.ts';
 import { startHub, type Hub } from '../helpers/hub.ts';
 
 // 발표 주소(/decks/<id>/present). 지금 세대의 플레이어 문서에 <base href="/g/<세대>/"> 와 부트 값(#ph-boot)을 넣어 낸다.
@@ -26,8 +29,13 @@ beforeAll(async () => {
 	const demo = JSON.parse(await readFile(join(content.root, 'decks/demo/deck.json'), 'utf8'));
 	await mkdir(join(content.root, 'decks/sneaky'));
 	await writeFile(join(content.root, 'decks/sneaky/deck.json'), JSON.stringify({ ...demo, id: 'sneaky', title: SNEAKY_TITLE }));
+	await mkdir(join(content.root, 'decks/missing-theme'));
+	await writeFile(join(content.root, 'decks/missing-theme/deck.json'), JSON.stringify({ ...demo, id: 'missing-theme', theme: 'absent' }));
 	await mkdir(join(content.root, 'decks/broken'));
 	await writeFile(join(content.root, 'decks/broken/deck.json'), '{ "v": 1, ');
+	for (const path of ['content/themes/plain', 'themes-rejected/at-import']) {
+		await cp(join(HUB, 'tests/fixtures', path), join(content.root, 'themes', basename(path)), { recursive: true });
+	}
 	hub = await startHub({ content: content.root, cacheDir: cache.dir });
 }, 180_000);
 
@@ -131,9 +139,9 @@ describe('/decks/<id>/present', () => {
 });
 
 // 덱 카드의 문서(/decks/<id>/card). 발표 주소와 같은 문서를 캡처 모드로 낸다. 갈림도 같다
-describe('/decks/<id>/card', () => {
-	it('/decks/demo/card 가 capture 부트 값을 넣은 플레이어 문서를 저장하지 않는 답으로 낸다', async () => {
-		const res = await fetch(`${hub.url}/decks/demo/card`);
+describe.each(['card', 'capture'])('/decks/<id>/%s', (route) => {
+	it('capture 부트 값을 넣은 플레이어 문서를 저장하지 않는 답으로 낸다', async () => {
+		const res = await fetch(`${hub.url}/decks/demo/${route}`);
 		expect(res.status, hub.output()).toBe(200);
 		expect(res.headers.get('content-type')).toBe('text/html; charset=utf-8');
 		expect(res.headers.get('cache-control')).toBe('no-store');
@@ -143,19 +151,19 @@ describe('/decks/<id>/card', () => {
 		const boot = record(bootOf(html));
 		expect(boot).toMatchObject({ mode: 'capture', generation: base?.[1], deck: { id: 'demo', title: '작은 규칙이 만드는 무늬' } });
 		expect(Object.keys(boot).sort()).toEqual(['deck', 'derived', 'generation', 'mode', 'sceneMetas', 'scenes', 'themes']);
-		// 덱 카드의 문서는 탭에 뜨지 않아 제목을 바꾸지 않는다
+		// 캡처 문서는 제목을 바꾸지 않는다
 		expect(html).toContain('<title>장면</title>');
 	});
 
 	it('id 꼴이 아니거나 없는 덱은 404, 읽지 못한 덱은 오류를 실은 capture 문서', async () => {
 		for (const id of ['Not%20An%20Id', 'no-such-deck', '..%2Fdemo']) {
-			const res = await fetch(`${hub.url}/decks/${id}/card`);
+			const res = await fetch(`${hub.url}/decks/${id}/${route}`);
 			expect(res.status, id).toBe(404);
 			expect(res.headers.get('content-type'), id).toBe('text/plain; charset=utf-8');
 			await res.body?.cancel();
 		}
 
-		const res = await fetch(`${hub.url}/decks/broken/card`);
+		const res = await fetch(`${hub.url}/decks/broken/${route}`);
 		expect(res.status, hub.output()).toBe(200);
 		const boot = record(bootOf(await res.text()));
 		expect(Object.keys(boot).sort()).toEqual(['errors', 'mode']);
@@ -193,6 +201,41 @@ describe('/decks/<id>/presenter', () => {
 	});
 });
 
+it('작업 공간 캡처는 없는 공간(404), 감시 중단(503), 성공(200) 모두 저장하지 않는다', async ({ onTestFinished }) => {
+	const repo = await contentRepo();
+	onTestFinished(repo.cleanup);
+	await repo.addWorktree('first', 'first');
+	await repo.addWorktree('second', 'second');
+	const barrier = await builderBarrier();
+	onTestFinished(barrier.cleanup);
+	const server = await startHub({
+		content: repo.root,
+		nodeArgs: ['--import', fileURLToPath(new URL('../helpers/swap-builder.ts', import.meta.url))],
+		env: { HUB_WATCH_LIMIT: '1', PH_TEST_BUILDER: barrier.builderJs }
+	});
+	onTestFinished(server.close);
+	onTestFinished(barrier.open);
+	const headersOf = async (path: string) => {
+		const response = await fetch(server.url + path, { redirect: 'manual' });
+		await response.body?.cancel();
+		return [response.status, response.headers.get('cache-control')];
+	};
+	const absent = await headersOf('/w/absent/decks/demo/capture');
+	// 라이브 빌드가 끝난 뒤 첫 작업 공간의 빌드만 붙잡고, 두 번째 공간을 열어 첫 감시를 밀어낸다.
+	expect(await headersOf('/decks/demo/capture')).toEqual([200, 'no-store']);
+	await barrier.hold();
+	const nextBuild = (await barrier.starts()) + 1;
+	const first = headersOf('/w/first/decks/demo/capture');
+	await barrier.started(nextBuild);
+	const [redirect] = await headersOf('/w/second');
+	expect(redirect, server.output()).toBe(307);
+	await barrier.open();
+	const second = await headersOf('/w/second/decks/demo/capture');
+	expect([absent, await first, second], server.output()).toEqual([
+		[404, 'no-store'], [503, 'no-store'], [200, 'no-store']
+	]);
+}, 120_000);
+
 describe('세대가 없을 때', () => {
 	it('첫 빌드가 실패해 세대가 없으면 503 과 빌드 오류를 적은 글이다', async ({ onTestFinished }) => {
 		const broken = await copyExampleContent();
@@ -210,10 +253,62 @@ describe('세대가 없을 때', () => {
 		expect(text).toContain('scenes/sample-card/scene.ts');
 		expect(text).not.toContain(broken.root);
 
-		// 카드의 문서도 같은 갈림이다
-		const card = await fetch(`${failing.url}/decks/demo/card`);
-		expect(card.status, failing.output()).toBe(503);
-		expect(card.headers.get('content-type')).toBe('text/plain; charset=utf-8');
-		expect(await card.text()).toContain('compile-failed');
+		// 카드와 캡처의 문서도 같은 갈림이다
+		for (const route of ['card', 'capture', 'capture?theme=']) {
+			const card = await fetch(`${failing.url}/decks/demo/${route}`);
+			expect(card.status, failing.output()).toBe(503);
+			expect(card.headers.get('content-type')).toBe('text/plain; charset=utf-8');
+			expect(await card.text()).toContain('compile-failed');
+		}
+	});
+});
+
+describe('캡처 테마', () => {
+	it('없는 덱은 테마 오류보다 404가 앞서고, 거절된 덱에 유효한 테마를 주면 오류 문서를 낸다', async () => {
+		const absent = await fetch(`${hub.url}/decks/no-such-deck/capture?theme=`);
+		expect(absent.status).toBe(404);
+		await absent.body?.cancel();
+		const broken = await fetch(`${hub.url}/decks/broken/capture?theme=plain`);
+		expect(broken.status).toBe(200);
+		expect(bootOf(await broken.text())).toMatchObject({ mode: 'capture', errors: [{ rule: expect.any(String) }] });
+	});
+
+	it('덱의 테마가 없으면 캡처에서만 거절하고 지정한 테마로 열 수 있다', async () => {
+		const url = `${hub.url}/decks/missing-theme`;
+		const missing = await fetch(`${url}/capture`);
+		expect(missing.status).toBe(400);
+		expect(await missing.text()).toContain('이 세대에 테마가 없다: absent');
+		for (const [path, theme] of [['present', 'absent'], ['card', 'absent'], ['capture?theme=plain', 'plain']]) {
+			const response = await fetch(`${url}/${path}`);
+			expect(response.status).toBe(200);
+			expect(bootOf(await response.text())).toMatchObject({ deck: { theme } });
+		}
+	});
+
+	it('그 문서에서만 검사를 통과한 테마를 고른다', async () => {
+		const path = join(content.root, 'decks/demo/deck.json');
+		const before = await readFile(path, 'utf8');
+		const get = async (suffix: string) => bootOf(await (await fetch(`${hub.url}/decks/demo/${suffix}`)).text());
+		const card = record(await get('card'));
+		expect(await get('capture')).toEqual(card);
+		expect(await get('capture?theme=plain')).toEqual({ ...card, deck: { ...record(card.deck), theme: 'plain' } });
+		expect(await get('card?theme=plain')).toEqual(card);
+		expect(await get('capture')).toEqual(card);
+		expect(await readFile(path, 'utf8')).toBe(before);
+	});
+
+	it.each([
+		['theme=', '하나만'],
+		['theme=plain&theme=default', '하나만'],
+		['theme=at-import', '테마 at-import'],
+		['theme=missing', '테마가 없다'],
+		['theme=constructor', '테마가 없다']
+	])('검사를 통과한 테마 하나를 가리키지 않는 %s는 거절한다', async (query, why) => {
+		for (const deck of ['demo', 'broken']) {
+			const res = await fetch(`${hub.url}/decks/${deck}/capture?${query}`);
+			expect(res.status, deck).toBe(400);
+			expect(res.headers.get('cache-control')).toBe('no-store');
+			expect(await res.text()).toContain(why);
+		}
 	});
 });

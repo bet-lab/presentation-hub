@@ -9,7 +9,7 @@ import type { StageInput } from './load.model.ts';
 import { errorMessage, sceneInputJson } from './message.wire.ts';
 import type { ViewSource } from './mount.client.ts';
 import { LOAD_TIMEOUT_MS } from './place.client.ts';
-import type { Readiness } from './ready.client.ts';
+import type { PendingScene, Readiness } from './ready.client.ts';
 import { SettleCancelled, SettleFailed, type SettleResult } from './ready.model.ts';
 import type { Ease, MoveProgress, TimelineJson } from './ports.ts';
 import { frameSegments, leavingInput, type Bend } from './segment.decide.ts';
@@ -141,7 +141,7 @@ type MoveWork = {
 	readonly removed: Set<number>;
 	readonly flowing: WeakSet<Segment>;
 	readonly broken: Set<number>;
-	failure: string | null;
+	failure: SettleFailed | null;
 	settleAsked: boolean;
 	settling: boolean;
 	answered: Answered;
@@ -211,10 +211,18 @@ export function createMoveDrawing(o: MoveDrawingOptions): MoveDrawing {
 	/** 지금 구간의 번호: 프레임의 정지 자리가 속한 구간. 프레임은 읽을 때 덱 안의 자리인지 보았다 */
 	const currentIndexOf = (work: MoveWork): number => stopAt(work.showing.plan, work.frame.stop)?.segment.value ?? -1;
 
+	/** 같은 장면을 여러 구간이 쓰므로 타임라인에서 구간 id를 함께 읽는다. */
+	const segmentLabel = (work: MoveWork, index: number): string => {
+		const current = currentIndexOf(work);
+		const part = index === current ? '지금' : index < current ? '앞' : '뒤';
+		const segment = work.showing.timeline.segments[index];
+		return segment === undefined ? `${part} 구간 ${index + 1}` : `${part} 구간 ${segment.id}(장면 ${segment.scene})`;
+	};
+
 	/** 이 이동의 실패를 적는다. 첫 실패만 남긴다. 그만둔 일이나 이미 답한 이동이면 적지 않는다 */
-	const recordFailure = (work: MoveWork, text: string): void => {
+	const recordFailure = (work: MoveWork, text: string, capture = text): void => {
 		if (aborted(work) || work.answered !== 'none' || work.failure !== null) return;
-		work.failure = text;
+		work.failure = new SettleFailed(Detail.of(text), Detail.of(capture));
 	};
 
 	/**
@@ -243,7 +251,7 @@ export function createMoveDrawing(o: MoveDrawingOptions): MoveDrawing {
 		}
 		screen.remove(index, segment);
 		work.removed.add(index);
-		recordFailure(work, reason.message);
+		recordFailure(work, reason.message, `${segmentLabel(work, index)}: ${errorMessage(error)}`);
 		return reason;
 	};
 
@@ -294,7 +302,7 @@ export function createMoveDrawing(o: MoveDrawingOptions): MoveDrawing {
 								screen.hold(segment);
 							}
 						} catch (error) {
-							recordFailure(work, errorMessage(error));
+							recordFailure(work, errorMessage(error), `${segmentLabel(work, index)}: ${errorMessage(error)}`);
 						}
 					}
 					release(tracking, segment);
@@ -389,9 +397,11 @@ export function createMoveDrawing(o: MoveDrawingOptions): MoveDrawing {
 	};
 
 	/** 올리지 못한 구간(불러오지 못했다, mount 가 던졌다). 이 이동에서 다시 올리지 않고, 그 까닭으로 거절된 약속을 이 구간의 준비로 둔다 */
-	const failUnplaced = (work: MoveWork, index: number, reason: Error): void => {
+	const failUnplaced = (work: MoveWork, draw: SegmentDraw, error: unknown): void => {
+		const index = draw.segment.index.value;
+		const reason = index === currentIndexOf(work) ? asError(error) : neighborError(draw, error);
 		work.removed.add(index);
-		recordFailure(work, reason.message);
+		recordFailure(work, reason.message, `${segmentLabel(work, index)}: ${errorMessage(error)}`);
 		const rejected = Promise.reject(reason);
 		rejected.catch(() => {});
 		work.tracks.set(index, { pending: new Set([rejected]), gate: null, adopted: false, drew: false });
@@ -520,7 +530,7 @@ export function createMoveDrawing(o: MoveDrawingOptions): MoveDrawing {
 			if ('error' in fresh) {
 				// 지금 구간을 불러오지 못했으면 화면을 바꾸지 않는다(그리던 화면이 남는다)
 				dropLoads(work, () => false);
-				recordFailure(work, errorMessage(fresh.error));
+				recordFailure(work, errorMessage(fresh.error), `${segmentLabel(work, index)}: ${errorMessage(fresh.error)}`);
 				trySettle(work);
 				return;
 			}
@@ -590,7 +600,7 @@ export function createMoveDrawing(o: MoveDrawingOptions): MoveDrawing {
 			const fresh = loading.fresh;
 			if (fresh === null) continue;
 			if ('error' in fresh) {
-				failUnplaced(work, i, neighborError(d, fresh.error));
+				failUnplaced(work, d, fresh.error);
 				continue;
 			}
 			if ('prepared' in fresh) fresh.claim();
@@ -600,7 +610,7 @@ export function createMoveDrawing(o: MoveDrawingOptions): MoveDrawing {
 				track(work, i, d, segment, 'mounted');
 				if (target.segments.get(i) === segment) screen.note(segment);
 			} catch (error) {
-				failUnplaced(work, i, isCurrent ? asError(error) : neighborError(d, error));
+				failUnplaced(work, d, error);
 			}
 			if (isCurrent) work.currentDrawn = true;
 		}
@@ -633,21 +643,23 @@ export function createMoveDrawing(o: MoveDrawingOptions): MoveDrawing {
 		if (!work.settleAsked || work.settling || work.answered !== 'none' || aborted(work) || work.noticing) return;
 		if (work.failure !== null) {
 			work.settling = true;
-			finish(work, new SettleFailed(Detail.of(work.failure)));
+			finish(work, work.failure);
 			return;
 		}
 		if (!work.painted) return;
 		work.settling = true;
 		// 이 이동이 시작한 그리기 가운데 지금까지 끝나지 않은 것을 모두 모은다(가는 도중의 프레임에서 시작한 것도). 이 뒤의 프레임(머무는
 		// 틱)이 시작하는 그리기는 이 기다림에 더하지 않는다. 더하면 프레임마다 약속을 돌려주는 장면에서 준비됨이 끝없이 밀린다
-		const pendings: Promise<unknown>[] = [];
+		const pendings: PendingScene[] = [];
 		for (const d of work.draws) {
 			const i = d.segment.index.value;
 			const tracking = work.tracks.get(i);
 			const loading = work.loads.get(i);
-			if (tracking !== undefined) pendings.push(...tracking.pending);
-			else if (loading !== undefined && loading.fresh === undefined) {
-				pendings.push(loading.promise.then(() => Promise.all(work.tracks.get(i)?.pending ?? [])));
+			const segment = segmentLabel(work, i);
+			if (tracking !== undefined) {
+				for (const promise of tracking.pending) pendings.push({ segment, promise });
+			} else if (loading !== undefined && loading.fresh === undefined) {
+				pendings.push({ segment, promise: loading.promise.then(() => Promise.all(work.tracks.get(i)?.pending ?? [])) });
 			}
 		}
 		void o.readiness.settle(work.job.move, pendings).then((result) => finish(work, result));
@@ -659,7 +671,7 @@ export function createMoveDrawing(o: MoveDrawingOptions): MoveDrawing {
 	 */
 	const finish = (work: MoveWork, result: SettleResult): void => {
 		if (aborted(work)) return;
-		const outcome = work.failure !== null && !(result instanceof SettleCancelled) ? new SettleFailed(Detail.of(work.failure)) : result;
+		const outcome = work.failure !== null && !(result instanceof SettleCancelled) ? work.failure : result;
 		work.answered = outcome instanceof SettleFailed ? 'failed' : 'kept';
 		o.settled(work.showing, work.move, work.frame.stop, outcome);
 	};

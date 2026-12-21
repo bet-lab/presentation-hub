@@ -38,7 +38,7 @@ export {
 	type PdfRequestJson,
 	type PdfResultJson
 } from './pdf-command.server.ts';
-export { captureDocument, cardDocument, playerDocument, presentDocument, presenterDocument } from './serve.server.ts';
+export { captureDocument, cardDocument, deckCaptureDocument, playerDocument, presentDocument, presenterDocument } from './serve.server.ts';
 export type {
 	CheckMedia,
 	CheckScenes,

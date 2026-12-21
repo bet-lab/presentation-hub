@@ -1,0 +1,104 @@
+import type { Page } from '@playwright/test';
+import { mediaProblems, repaintInPage, watchPage, within, type WithPage } from '../../platform/capture-browser.server.ts';
+import type { InspectScreen } from './ports.ts';
+
+/** 준비와 촬영을 합친 한 자리의 상한. 무대의 장면 준비와 그림 대기에는 각각 더 짧은 한도가 있다. */
+const STOP_LIMIT = 60_000;
+
+/**
+ * 문서 안에서 돈다. at 이 있으면 그 정지 자리로 가고, 준비되기를 기다린 뒤 덱의 정지 자리 수를 돌려준다. 캡처 창구가 거절하면
+ * 까닭의 이름과 글을 돌려준다(no-deck, deck-rejected, seek-out-of-range, seek-superseded, ready-timeout, ready-failed)
+ */
+const settleInPage = async (at: number | null): Promise<number | string> => {
+	const isDeck = (raw: unknown): raw is { stops(): number; seek(to: number): Promise<void>; ready(): Promise<void> } =>
+		typeof raw === 'object' && raw !== null && 'stops' in raw && 'seek' in raw && 'ready' in raw;
+	const deck: unknown = Reflect.get(window, '__deck');
+	if (!isDeck(deck)) return '플레이어 문서에 캡처 창구(window.__deck)가 없다';
+	try {
+		if (at !== null) await deck.seek(at);
+		await deck.ready();
+		return deck.stops();
+	} catch (reason) {
+		return reason instanceof Error ? `${reason.name}: ${reason.message}` : String(reason);
+	}
+};
+
+type Failure = { ok: false; stop: number | null; message: string };
+type Taken<T> = { ok: true; shots: T[] } | Failure;
+
+/**
+ * 처음 연 자리의 준비 실패도 첫 자리로 센다. 덱 자체를 열지 못한 경우만 자리가 없다.
+ * 지정한 경로가 없으면 모든 자리를 차례로 찍는다. 요청과 페이지 오류는 촬영이 끝난 뒤에도 확인한다.
+ */
+export async function takeStops<T>(
+	page: Page,
+	url: string,
+	path: { stops: number; indices: readonly number[] } | null,
+	shoot: (at: number, step: number) => Promise<T>
+): Promise<Taken<T>> {
+	const problems: string[] = [];
+	watchPage(page, problems);
+	const failed = (stop: number | null, why: string): Failure =>
+		({ ok: false, stop, message: [...new Set([why, ...problems])].join('; ') });
+	const timeout = `${STOP_LIMIT / 1000}초 안에 정지 자리의 준비와 촬영을 마치지 못했다`;
+	let at: number | null = null;
+	try {
+		// load 이벤트는 그림 등도 기다린다. 플레이어 모듈이 실행되면 준비·그림 대기를 직접 시작한다.
+		await page.goto(url, { waitUntil: 'domcontentloaded' });
+		at = 0;
+		// 첫 자리의 준비와 촬영에도 한 번의 한도만 준다. 다시 seek(0)을 하더라도 시간을 새로 세지 않는다.
+		const firstDeadline = performance.now() + STOP_LIMIT;
+		const remaining = () => Math.max(0, firstDeadline - performance.now());
+		const count = await within(page.evaluate(settleInPage, null), STOP_LIMIT, timeout);
+		if (typeof count === 'string') return failed(count.startsWith('ready-') ? 0 : null, count);
+		if (path !== null && count !== path.stops) return failed(null, `덱의 정지 자리가 ${path.stops}개가 아니다: ${count}개`);
+		const indices = path?.indices ?? Array.from({ length: count }, (_, i) => i);
+		// 건너뛰는 문서도 처음 연 화면의 매체 오류를 그 자리에 남긴 뒤 이동한다.
+		if (indices.length > 0 && indices[0] !== 0) {
+			problems.push(...await within(mediaProblems(page), remaining(), timeout));
+			if (problems.length > 0) return failed(0, problems[0] ?? '');
+		}
+		const shots: T[] = [];
+		const capture = async (index: number, step: number): Promise<T> => {
+			// 장면 검사의 첫 기준은 문서를 처음 연 화면이다. 같은 자리를 다시 그리면 첫 mount의 결함을 놓친다.
+			if (path === null || step !== 0 || index !== 0) {
+				const settled = await page.evaluate(settleInPage, index);
+				if (typeof settled === 'string') throw new Error(settled);
+			}
+			problems.push(...await mediaProblems(page));
+			if (problems.length > 0) throw new Error(problems[0]);
+			return shoot(index, step);
+		};
+		for (const index of indices) {
+			at = index;
+			const limit = shots.length === 0 && index === 0 ? remaining() : STOP_LIMIT;
+			shots.push(await within(capture(index, shots.length), limit, timeout));
+			if (problems.length > 0) return failed(index, problems[0] ?? '');
+		}
+		return { ok: true, shots };
+	} catch (error) {
+		return failed(at, error instanceof Error ? error.message : String(error));
+	}
+}
+
+export type ScreenRequest = {
+	url: string;
+	canvas: { w: number; h: number };
+	stops: number;
+	steps: { at: number; inspect: boolean }[];
+};
+
+export type ScreenResult = Taken<{ png: Uint8Array; findings: string[] }>;
+
+/** 같은 문서 안에서 지정한 순서로 다시 그려 찍는다. 검사할 곳과 판정은 그려 보는 검사가 정한다. */
+export function captureScreens(o: ScreenRequest, withPage: WithPage, inspect: InspectScreen): Promise<ScreenResult> {
+	return withPage(o.canvas, (page) =>
+		takeStops(page, o.url, { stops: o.stops, indices: o.steps.map((step) => step.at) }, async (_, step) => {
+			await page.evaluate(repaintInPage);
+			const png = await page.screenshot();
+			const findings = o.steps[step]?.inspect ? await page.evaluate(inspect, o.canvas) : [];
+			if (typeof findings === 'string') throw new Error(findings);
+			return { png, findings };
+		})
+	);
+}

@@ -2,15 +2,17 @@
 // 라이브는 내용 뿌리 하나를 감시 빌드한다. 작업 공간(/w/<이름>/)은 문(workspaces 의 WorkspaceGate)이 이름을 워크트리 경로로 풀어
 // 열고, 세대 풀(stage-build 의 GenerationPool)이 작업 공간마다 감시 빌드를 돌린다. 작업 공간의 메서드는 문을 먼저 한 번 연 뒤
 // 문이 돌려준 이름과 경로로 풀의 세대를 잇는다. 404 는 requireWorkspace 가, 503 은 풀의 current 가 던진다.
+import { openDeckWithMedia } from '../open-deck.server.ts';
 import { join } from 'node:path';
 import { error } from '@sveltejs/kit';
 import { createNotifier } from '../../platform/notify.server.ts';
 import { readHubSettings } from '../../platform/settings.server.ts';
-import { listDecks, openDeck, openedDeckMediaUses, presenterDeck, type DeckListJson } from '../../slices/deck-catalog/index.server.ts';
+import { listDecks, openDeck, presenterDeck, type DeckListJson } from '../../slices/deck-catalog/index.server.ts';
 import { openMediaShelf, type MediaShelf } from '../../slices/media/index.server.ts';
 import {
 	buildNotice,
 	cardDocument,
+	deckCaptureDocument,
 	createGenerationPool,
 	createGenerations,
 	embedTestPage,
@@ -53,9 +55,7 @@ async function deckPage(
 	o: DeckPageInput,
 	document: (p: { generations: GenerationsJson; opened: OpenedDeckJson; derived: DerivedMediaJson }) => Promise<Response>
 ): Promise<Response> {
-	const scenes = sceneMetasOf(o.generations);
-	const opened = await openDeck({ contentRoot: o.contentRoot, id: o.id, scenes });
-	const derived = await o.shelf.derived({ contentRoot: o.contentRoot, uses: openedDeckMediaUses(opened, scenes) });
+	const { opened, derived } = await openDeckWithMedia({ contentRoot: o.contentRoot, id: o.id, scenes: sceneMetasOf(o.generations) }, o.shelf);
 	return document({ generations: o.generations, opened, derived });
 }
 
@@ -81,6 +81,10 @@ export function card(o: DeckPageInput): Promise<Response> {
 	return deckPage(o, cardDocument);
 }
 
+export function capture(o: DeckPageInput, themes: string[]): Promise<Response> {
+	return deckPage(o, (p) => deckCaptureDocument(p, themes));
+}
+
 /** 덱 목록 화면(/decks/)이 서버에서 받는 값. playerLimit 는 한 번에 띄우는 카드 플레이어의 수다 */
 export type DeckScreenJson = { playerLimit: number };
 
@@ -102,6 +106,8 @@ export type HubApp = {
 	present(id: string): Promise<Response>;
 	/** 덱 카드의 문서(capture 모드). id 는 주소의 덱 id 다. 첫 빌드가 끝날 때까지 기다린다 */
 	card(id: string): Promise<Response>;
+	/** 라이브 덱의 캡처 문서. themes는 주소의 theme 값 전부이며, 생략하면 덱의 테마를 쓴다 */
+	capture(id: string, themes: string[]): Promise<Response>;
 	/** 발표자 보기의 문서(presenter 모드). id 는 주소의 덱 id 다. 첫 빌드가 끝날 때까지 기다린다 */
 	presenter(id: string): Promise<Response>;
 	/** 덱 목록 화면의 값. 카드 플레이어의 한도는 설정(HUB_CARD_PLAYER_LIMIT)에서 온다 */
@@ -144,6 +150,8 @@ export type HubApp = {
 	workspacePresent(name: string, id: string): Promise<Response>;
 	/** 작업 공간의 덱 카드의 문서 */
 	workspaceCard(name: string, id: string): Promise<Response>;
+	/** 작업 공간의 캡처 문서. 덱과 주소에서 고른 테마 모두 그 작업 공간의 세대로 검사한다 */
+	workspaceCapture(name: string, id: string, themes: string[]): Promise<Response>;
 	/** 작업 공간의 발표자 보기의 문서 */
 	workspacePresenter(name: string, id: string): Promise<Response>;
 	/**
@@ -191,6 +199,8 @@ export function compose(env: NodeJS.ProcessEnv): HubApp {
 		present: async (id) =>
 			present({ contentRoot: settings.contentRoot, generations: await generations.current(), id, shelf, base: liveDeckBase(id) }),
 		card: async (id) => card({ contentRoot: settings.contentRoot, generations: await generations.current(), id, shelf, base: liveDeckBase(id) }),
+		capture: async (id, themes) =>
+			capture({ contentRoot: settings.contentRoot, generations: await generations.current(), id, shelf, base: liveDeckBase(id) }, themes),
 		presenter: async (id) =>
 			presenter({ contentRoot: settings.contentRoot, generations: await generations.current(), id, base: liveDeckBase(id) }),
 		deckScreen: () => ({ playerLimit: settings.cardPlayerLimit }),
@@ -220,6 +230,10 @@ export function compose(env: NodeJS.ProcessEnv): HubApp {
 		workspaceCard: async (name, id) => {
 			const opened = await openWorkspace(name);
 			return card({ contentRoot: opened.path, generations: opened.generations, id, shelf, base: workspaceDeckBase(opened.name, id) });
+		},
+		workspaceCapture: async (name, id, themes) => {
+			const opened = await openWorkspace(name);
+			return capture({ contentRoot: opened.path, generations: opened.generations, id, shelf, base: workspaceDeckBase(opened.name, id) }, themes);
 		},
 		workspacePresenter: async (name, id) => {
 			const opened = await openWorkspace(name);

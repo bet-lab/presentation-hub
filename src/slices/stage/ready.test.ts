@@ -8,6 +8,8 @@ import { settledJson } from './ready.wire.ts';
 // 준비됨(settle): 이동 하나의 장면 약속과 글꼴 준비를 기다리고 프레임 둘을 지난다. 타이머·프레임·가시성·글꼴은 가짜이고
 // 시험이 손으로 진행시킨다. 실제 시간을 기다리지 않는다.
 
+const scene = (promise: Promise<unknown>, segment = '지금 구간 a') => ({ segment, promise });
+
 const deferred = <T>(): { promise: Promise<T>; resolve(value: T): void; reject(error: unknown): void } => {
 	let resolve: (value: T) => void = () => {};
 	let reject: (error: unknown) => void = () => {};
@@ -118,7 +120,7 @@ describe('settle', () => {
 		const ready = createReadiness(f.effects);
 		const a = deferred<void>();
 		const b = deferred<void>();
-		const done = track(ready.settle(1, [a.promise, b.promise]));
+		const done = track(ready.settle(1, [scene(a.promise), scene(b.promise, '뒤 구간 b')]));
 		await tick();
 		expect(done.result()).toBeNull();
 		expect(f.timers()).toEqual([15_000]);
@@ -149,7 +151,7 @@ describe('settle', () => {
 	it('글꼴 준비는 장면 약속이 모두 끝난 뒤에 묻는다(그린 화면이 쓰는 글꼴을 본다)', async () => {
 		const f = fake();
 		const a = deferred<void>();
-		const done = track(createReadiness(f.effects).settle(1, [a.promise]));
+		const done = track(createReadiness(f.effects).settle(1, [scene(a.promise)]));
 		await tick();
 		expect(f.fontAsks()).toBe(0);
 		a.resolve();
@@ -195,7 +197,7 @@ describe('settle', () => {
 		const f = fake();
 		const ready = createReadiness(f.effects);
 		const a = deferred<void>();
-		const first = track(ready.settle(1, [a.promise]));
+		const first = track(ready.settle(1, [scene(a.promise)]));
 		await tick();
 		ready.begin(2);
 		await tick();
@@ -209,7 +211,7 @@ describe('settle', () => {
 
 		// 더 큰 번호의 settle 도 앞의 것을 취소한다. 지나간 번호의 settle 은 바로 취소로 끝난다
 		const b = deferred<void>();
-		const third = track(ready.settle(3, [b.promise]));
+		const third = track(ready.settle(3, [scene(b.promise)]));
 		const fourth = track(ready.settle(4, []));
 		const late = track(ready.settle(3, []));
 		await tick();
@@ -240,7 +242,7 @@ describe('settle', () => {
 		const f = fake();
 		const ready = createReadiness(f.effects);
 		const never = deferred<void>();
-		const done = track(ready.settle(1, [never.promise]));
+		const done = track(ready.settle(1, [scene(never.promise)]));
 		await tick();
 		expect(f.timers()).toEqual([15_000]);
 		f.elapse();
@@ -253,13 +255,23 @@ describe('settle', () => {
 		expect(f.frames()).toBe(0);
 	});
 
-	it('글꼴 준비가 끝나지 않으면 한도에서 timeout 이다', async () => {
-		const f = fake({ fontsReady: false });
-		const done = track(createReadiness(f.effects).settle(1, [Promise.resolve()]));
+	it('한도에서 끝난 구간은 빼고 같은 구간의 약속들은 한 번만 알린다', async () => {
+		const f = fake();
+		const pending = [scene(Promise.resolve(), '앞 구간 first'), scene(deferred().promise), scene(deferred().promise)];
+		const done = track(createReadiness(f.effects).settle(1, pending));
 		await tick();
 		f.elapse();
 		await tick();
-		expect(done.result()).toBeInstanceOf(SettleTimedOut);
+		expect(done.result()).toEqual(new SettleTimedOut(Detail.of('지금 구간 a')));
+	});
+
+	it('글꼴 준비가 끝나지 않으면 한도에서 timeout 이다', async () => {
+		const f = fake({ fontsReady: false });
+		const done = track(createReadiness(f.effects).settle(1, [scene(Promise.resolve())]));
+		await tick();
+		f.elapse();
+		await tick();
+		expect(done.result()).toEqual(new SettleTimedOut(Detail.of('문서의 글꼴')));
 	});
 
 	it('프레임을 기다리는 사이에 한도가 지나면 그 프레임을 거두고 timeout 이다', async () => {
@@ -269,7 +281,7 @@ describe('settle', () => {
 		expect(f.frames()).toBe(1);
 		f.elapse();
 		await tick();
-		expect(done.result()).toBeInstanceOf(SettleTimedOut);
+		expect(done.result()).toEqual(new SettleTimedOut(Detail.of('프레임 둘')));
 		expect(f.frames()).toBe(0);
 		expect(f.listeners()).toBe(0);
 	});
@@ -277,7 +289,7 @@ describe('settle', () => {
 	it('문서가 숨어 있으면 프레임을 기다리지 않는다', async () => {
 		const f = fake({ hidden: true, fontsReady: false });
 		const a = deferred<void>();
-		const done = track(createReadiness(f.effects).settle(1, [a.promise]));
+		const done = track(createReadiness(f.effects).settle(1, [scene(a.promise)]));
 		await tick();
 		// 숨어 있어도 장면 약속과 글꼴은 기다린다
 		a.resolve();
@@ -310,7 +322,7 @@ describe('settle', () => {
 		const f = fake();
 		const a = deferred<void>();
 		const b = deferred<void>();
-		const done = track(createReadiness(f.effects).settle(1, [a.promise, b.promise]));
+		const done = track(createReadiness(f.effects).settle(1, [scene(a.promise), scene(b.promise, '뒤 구간 b')]));
 		b.reject(new Error('장면이 그리지 못했다'));
 		await tick();
 		const result = done.result();
@@ -324,7 +336,7 @@ describe('settle', () => {
 		const f = fake();
 		const ready = createReadiness(f.effects);
 		const a = deferred<void>();
-		const done = track(ready.settle(1, [a.promise]));
+		const done = track(ready.settle(1, [scene(a.promise)]));
 		await tick();
 		ready.begin(2);
 		a.reject(new Error('늦은 거절'));
@@ -336,7 +348,7 @@ describe('settle', () => {
 	it('close 는 기다리는 settle 을 취소로 끝내고, 그 뒤의 settle 도 바로 취소다', async () => {
 		const f = fake();
 		const ready = createReadiness(f.effects);
-		const done = track(ready.settle(1, [new Promise<void>(() => {})]));
+		const done = track(ready.settle(1, [scene(new Promise<void>(() => {}))]));
 		await tick();
 		ready.close();
 		const after = track(ready.settle(2, []));
@@ -365,11 +377,11 @@ describe('settle', () => {
 		ready.begin(2);
 		const past = deferred<void>();
 		const pastWatch = watched(past.promise);
-		const late = track(ready.settle(1, [pastWatch.promise]));
+		const late = track(ready.settle(1, [scene(pastWatch.promise)]));
 		ready.close();
 		const closed = deferred<void>();
 		const closedWatch = watched(closed.promise);
-		const after = track(ready.settle(3, [closedWatch.promise]));
+		const after = track(ready.settle(3, [scene(closedWatch.promise)]));
 		await tick();
 		expect(late.result()).toBeInstanceOf(SettleCancelled);
 		expect(after.result()).toBeInstanceOf(SettleCancelled);
@@ -385,7 +397,7 @@ describe('settledJson', () => {
 	it('결과를 재생에 돌려줄 사건 { settled, result } 으로 쓴다', () => {
 		expect(settledJson(3, new Settled())).toEqual({ settled: 3, result: 'ready' });
 		expect(settledJson(3, new SettleCancelled())).toEqual({ settled: 3, result: 'cancelled' });
-		expect(settledJson(4, new SettleTimedOut())).toEqual({ settled: 4, result: 'timeout' });
+		expect(settledJson(4, new SettleTimedOut(Detail.of('프레임 둘')))).toEqual({ settled: 4, result: 'timeout' });
 		expect(settledJson(5, new SettleFailed(Detail.of('까닭')))).toEqual({ settled: 5, result: 'failed' });
 	});
 });

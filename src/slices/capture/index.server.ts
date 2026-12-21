@@ -1,3 +1,4 @@
-// 서버 면. 덱의 정지 자리마다 한 쪽인 PDF 를 찍는다. PDF 명령(pnpm pdf, 내용 폴더의 .hub/pdf)이 쓴다.
+// PDF 명령은 모든 정지 자리를 한 쪽씩 찍는다. 장면 검사는 지정한 순서대로 화면과 검사 결과를 받는다.
 export { capturePdf, type CapturePdfInputJson, type CapturePdfJson, type PdfEngine } from './pdf.server.ts';
-export type { ReadMedia } from './ports.ts';
+export type { InspectScreen, ServeMedia } from './ports.ts';
+export { captureScreens, type ScreenRequest, type ScreenResult } from './stops.server.ts';
