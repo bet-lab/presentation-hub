@@ -126,7 +126,7 @@ export function createSegmentScreen(o: SegmentScreenOptions): SegmentScreen {
 	const doc = o.root.ownerDocument;
 	let screen: Screen | null = null;
 	const preload = createPreloads(doc, o.resolver);
-	const media = sceneMedia(o.resolver);
+	const media = sceneMedia(preload.resolve);
 	const dispose = (segment: Segment): void => {
 		segment.watcher = null;
 		segment.seen.clear();
@@ -238,7 +238,18 @@ export function createSegmentScreen(o: SegmentScreenOptions): SegmentScreen {
 			const meta = metas.scenes.find((item) => item.id === draw.segment.scene.text);
 			if (meta && typeof fresh !== 'string' && props instanceof SceneProps) {
 				const refs = segmentMedia(meta.fields, shown);
-				if (refs.length > 0) watch('preload', () => preload(frame.target, refs, draw.input.mode, segment.media.signal));
+				// 이웃과 함께 올라올 수 있는 구간의 선언만 본다. 그 구간을 불러오거나 매체를 받지 않는다.
+				// 이웃의 판을 옮겨야 하면 실제 주소는 아직 모르므로 공유할 수 있게 둔다.
+				const shared = (url: string): boolean => url.startsWith('/media/') && timeline.segments.some((other, index) => {
+					const distance = Math.abs(index - draw.segment.index.value);
+					if (distance === 0 || distance > 2) return false;
+					const declaration = metas.scenes.find((item) => item.id === other.scene);
+					if (!declaration) return false;
+					if (other.sceneVersion !== declaration.version) return true;
+					const input = SceneProps.parse(other.props);
+					return input instanceof SceneProps && segmentMedia(declaration.fields, input).some((ref) => o.resolver(ref) === url);
+				});
+				if (refs.length > 0) watch('preload', () => preload(frame.target, refs, draw.input.mode, segment.media.signal, shared));
 			}
 			return segment;
 		};

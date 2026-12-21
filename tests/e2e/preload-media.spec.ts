@@ -1,20 +1,30 @@
-import { mkdir, readFile, writeFile } from 'node:fs/promises';
+import { execFile } from 'node:child_process';
+import { createHash } from 'node:crypto';
+import { mkdir, readFile, stat, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { promisify } from 'node:util';
 import { expect, test, type Page } from '@playwright/test';
-import { bake, offline } from '../helpers/baked-deck.ts';
+import { bake, offline, ready } from '../helpers/baked-deck.ts';
 import { copyExampleContent, tempDir } from '../helpers/build.ts';
+import { startHub, type Hub } from '../helpers/hub.ts';
 import { deckJson, putDeck } from '../helpers/decks.ts';
 
 const hash = 'bac39c3ff3e1ab9c6f2502e18d691c2cc9ab8eecb92289d23458a8eae15ef449';
+const image = '9a04f0d0027a98b9717c5a27a61fdf16320f3ee550c3dbeb093bc268de8a73dc';
 const title = (id: string) => ({ id, scene: 'title', sceneVersion: 1, seed: 9, props: { title: id }, beats: [] });
 const later = {
 	...title('second'), scene: 'later-video', props: { clip: 'media:' + hash },
 	enter: { kind: 'push', ease: 'linear', dur: 1000 }
 };
 
+const movies = new Map<string, { hash: string; size: number; index: number }>();
+let hub: Hub;
+let log: string;
 let content: Awaited<ReturnType<typeof copyExampleContent>>;
 let work: Awaited<ReturnType<typeof tempDir>>;
 test.beforeAll(async () => {
+	test.setTimeout(120_000);
 	content = await copyExampleContent();
 	work = await tempDir('ph-preload-media-');
 	const dir = join(content.root, 'scenes/later-video');
@@ -52,9 +62,61 @@ export default defineScene({ id: 'later-video', version: 1, name: '영상', kind
 		const segments = [first, later, title('third'), title('fourth')];
 		await putDeck(content.root, id, deckJson({ id, title: id, segments }));
 	}
+	// 명령형 장면은 미리 기억한 주소를 비동기로 source 자식에 건다.
+	const raw = join(content.root, 'scenes/raw-video');
+	await mkdir(raw);
+	await writeFile(join(raw, 'scene.ts'), `import { defineScene, media } from '@presentation-hub/scene-kit';
+export default defineScene({ id: 'raw-video', version: 1, name: '영상과 배경', kind: 'slide',
+	props: { clip: media({ label: '영상' }), picture: media({ label: '배경' }) } });`);
+	await writeFile(join(raw, 'mount.ts'), `import { mediaUrl } from '@presentation-hub/scene-kit';
+export function mount(root, input) {
+	const clip = document.createElement('video');
+	clip.muted = true;
+	clip.playsInline = true;
+	clip.preload = 'auto';
+	const url = mediaUrl(input.props.clip);
+	root.style.backgroundImage = 'url(' + mediaUrl(input.props.picture) + ')';
+	root.append(clip);
+	const ready = new Promise((resolve, reject) => {
+		clip.onloadeddata = () => resolve();
+		clip.onerror = reject;
+		Promise.resolve().then(() => {
+			const source = document.createElement('source');
+			source.src = url;
+			clip.append(source);
+		});
+	});
+	return { ready, update() {}, destroy() { clip.remove(); } };
+}`);
+	const rawVideo = { ...title('first'), scene: 'raw-video', props: { clip: 'media:' + hash, picture: 'media:' + image } };
+	await putDeck(content.root, 'source', deckJson({ id: 'source', title: '영상과 배경', segments: [rawVideo, later, title('third')] }));
+	// 색인을 앞과 뒤에 둔다. 끝부분으로 탐색하려면 잘린 첫 프레임용 주소로는 부족하다.
+	for (const id of ['long', 'tail']) {
+		const movie = join(work.dir, id + '.mp4');
+		await promisify(execFile)('ffmpeg', ['-loglevel', 'error', '-stream_loop', '31', '-i',
+			join(content.root, 'media/objects', hash.slice(0, 2), hash), '-c', 'copy', ...(id === 'long' ? ['-movflags', '+faststart'] : []), movie]);
+		const bytes = await readFile(movie);
+		const large = { hash: createHash('sha256').update(bytes).digest('hex'), size: bytes.length, index: bytes.indexOf('moov') - 4 };
+		movies.set(id, large);
+		const prefix = large.hash.slice(0, 2);
+		for (const folder of ['objects', 'meta']) await mkdir(join(content.root, 'media', folder, prefix), { recursive: true });
+		await writeFile(join(content.root, 'media/objects', prefix, large.hash), bytes);
+		await writeFile(join(content.root, 'media/meta', prefix, large.hash + '.json'), JSON.stringify({
+			sha256: large.hash, type: 'video/mp4', size: large.size, source: '예제 영상 반복'
+		}));
+		const long = { ...later, props: { clip: 'media:' + large.hash } };
+		await putDeck(content.root, id, deckJson({ id, title: '긴 영상', segments: [title('first'), long] }));
+	}
+	log = join(work.dir, 'media.jsonl');
+	await writeFile(log, '');
+	hub = await startHub({
+		content: content.root, nodeArgs: ['--import', fileURLToPath(new URL('../helpers/media-transfers.ts', import.meta.url))],
+		env: { PH_TEST_TRANSFERS: log }
+	});
 });
 
 test.afterAll(async () => {
+	await hub?.close();
 	await content?.cleanup();
 	await work?.cleanup();
 });
@@ -116,5 +178,101 @@ for (const id of ['conditional', 'shared']) {
 		expect(await urls()).toEqual({ created: [first, next], revoked: [first, next] });
 		expect(await readable(next)).toBe(0);
 		check();
+	});
+}
+
+type Transfer = { path: string; method: string; status: number; contentRange?: string; bytes: number; complete: boolean };
+
+const transfers = async (): Promise<Transfer[]> =>
+	(await readFile(log, 'utf8')).split('\n').filter(Boolean).map((line) => JSON.parse(line));
+
+for (const id of ['conditional', 'shared', 'source']) {
+	test(`허브 ${id}의 조건부 영상은 실제로 드러낸 뒤에도 같은 본문을 두 번 보내지 않는다`, async ({ page }, info) => {
+		const before = (await transfers()).length;
+		const bytes = (await stat(join(content.root, 'media/objects', hash.slice(0, 2), hash))).size;
+		await page.goto(hub.url + '/decks/' + id + '/present');
+		await ready(page);
+		await expect(page.locator('[data-phase]')).toHaveAttribute('data-phase', 'idle');
+		const sent = async () => (await transfers()).slice(before).filter((item) => item.method === 'GET');
+		const videos = async () => (await sent()).filter((item) => item.path === '/media/' + hash);
+		expect(await videos()).toEqual([expect.objectContaining({ complete: true, status: 206, bytes, contentRange: `bytes 0-${bytes - 1}/${bytes}` })]);
+		await page.keyboard.press('ArrowRight');
+		await ready(page);
+		await expect(page.locator('[data-phase]')).toHaveAttribute('data-phase', 'active');
+		const state = () => page.locator('video').evaluateAll((elements) => elements.map((el) => {
+			if (!(el instanceof HTMLVideoElement)) throw new Error('영상이 없다');
+			return { time: el.currentTime, muted: el.muted, paused: el.paused, ready: el.readyState >= 2 && !el.seeking };
+		}));
+		const active = { time: 0.75, muted: true, paused: true, ready: true };
+		if (id === 'conditional') expect(await state()).toEqual([active]);
+		else expect(await state()).toEqual([{ ...active, time: 0 }, active]);
+		await seek(page, 0);
+		await seek(page, 1);
+		await info.attach('transfers', { body: JSON.stringify(await sent()), contentType: 'application/json' });
+		expect((await videos()).reduce((sum, part) => sum + part.bytes, 0)).toBe(bytes);
+		if (id === 'source') expect((await sent()).filter((item) => item.path === '/media/' + image)).toHaveLength(1);
+	});
+}
+
+test('사용하지 않는 영상의 응답을 기다리는 동안에도 숨긴 장면은 멈추고 진입하면 흐른다', async ({ page }) => {
+	const gate = Promise.withResolvers<void>();
+	const seen = Promise.withResolvers<void>();
+	await page.route('**/media/' + hash, async (route) => {
+		if (route.request().method() === 'GET') {
+			seen.resolve();
+			await gate.promise;
+		}
+		await route.continue();
+	});
+	const clock = () => page.locator('[data-phase]').evaluate((el) => {
+		const motion = el.getAnimations()[0];
+		return { phase: el.getAttribute('data-phase'), play: motion.playState, time: Number(motion.currentTime) };
+	});
+	try {
+		await page.goto(hub.url + '/decks/conditional/present', { waitUntil: 'domcontentloaded' });
+		await seen.promise;
+		await expect.poll(clock).toEqual({ phase: 'idle', play: 'paused', time: 0 });
+		await page.keyboard.press('ArrowRight');
+		await expect.poll(clock).toMatchObject({ phase: 'entering', play: 'running' });
+		await expect.poll(async () => (await clock()).time).toBeGreaterThan(0);
+	} finally {
+		gate.resolve();
+	}
+	await ready(page);
+	expect(await clock()).toMatchObject({ phase: 'active', play: 'running' });
+});
+
+for (const id of ['long', 'tail']) {
+	test(`긴 조건부 영상 ${id}의 첫 프레임을 범위로 읽고, 실제 장면은 원래 주소로 끝부분까지 탐색한다`, async ({ page }, info) => {
+		const large = movies.get(id);
+		if (!large) throw new Error('시험용 영상이 없다');
+		const path = '/media/' + large.hash;
+		const before = (await transfers()).length;
+		const ranges = async () => (await transfers()).slice(before).filter((row) => row.method === 'GET' && row.path === path);
+		await page.goto(hub.url + '/decks/' + id + '/capture');
+		await ready(page);
+		const prefix = await ranges();
+		const sent = (start: number, end: number) => expect.objectContaining({
+			status: 206, complete: true, bytes: end - start + 1, contentRange: `bytes ${start}-${end}/${large.size}`
+		});
+		const expected = [sent(0, 524287)];
+		if (id === 'tail') expected.push(sent(large.index, large.size - 1));
+		expect(prefix).toEqual(expected);
+		await seek(page, 1);
+		const result = await page.locator('video').evaluate(async (el) => {
+			if (!(el instanceof HTMLVideoElement)) throw new Error('영상이 없다');
+			const end = el.duration - 1;
+			await new Promise<void>((resolve, reject) => {
+				el.addEventListener('seeked', () => resolve(), { once: true });
+				el.addEventListener('error', () => reject(el.error), { once: true });
+				el.currentTime = end;
+			});
+			return { path: new URL(el.currentSrc).pathname, duration: el.duration, time: el.currentTime, paused: el.paused, muted: el.muted };
+		});
+		expect(result).toMatchObject({ path, paused: true, muted: true });
+		expect(result.duration).toBeGreaterThan(60);
+		expect(result.time).toBeCloseTo(result.duration - 1, 2);
+		await page.goto('about:blank');
+		await info.attach('ranges', { body: JSON.stringify(await ranges()), contentType: 'application/json' });
 	});
 }
