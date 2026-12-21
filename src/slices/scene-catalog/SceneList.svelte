@@ -158,7 +158,7 @@
 			if (reply.type === 'mounted') {
 				mounted = reply.scene;
 				failure = null;
-			} else {
+			} else if (reply.type === 'failed') {
 				mounted = null;
 				failure = `${reply.scene}: ${reply.message}`;
 			}

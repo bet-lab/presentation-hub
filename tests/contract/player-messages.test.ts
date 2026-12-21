@@ -10,6 +10,8 @@ import {
 	createCoverKeys,
 	deckMessage,
 	loadMessage,
+	progressMessage,
+	readPlayerReply,
 	readEmbedReply,
 	themeMessage,
 	type DeckMessageJson as SentDeck,
@@ -19,6 +21,7 @@ import {
 	type KeyMessageJson as SentKey,
 	type LoadMessageJson as SentLoad,
 	type LoadReplyJson,
+	type ProgressMessageJson as SentProgress,
 	type SceneScreenJson as ShownScreen,
 	type ThemeMessageJson as SentTheme
 } from '../../src/slices/scene-catalog/index.ts';
@@ -30,6 +33,7 @@ import {
 	type KeyMessageJson,
 	type LoadMessageJson,
 	type PlayerReplyJson,
+	type ProgressMessageJson,
 	type ThemeMessageJson
 } from '../../src/slices/stage/index.ts';
 
@@ -39,6 +43,7 @@ type Assignable<A, B> = [A] extends [B] ? true : false;
 // 보내는 메시지는 받는 쪽의 꼴에 대입된다. stage 는 deck 의 덱과 장면 메타를 뜯어보지 않으므로(unknown) deck 은 한쪽으로만 본다
 const deck: Assignable<SentDeck, DeckMessageJson> = true;
 const load: Assignable<SentLoad, LoadMessageJson> = true;
+const progress: Same<SentProgress, ProgressMessageJson> = true;
 const key: Same<SentKey, KeyMessageJson> = true;
 const theme: Same<SentTheme, ThemeMessageJson> = true;
 // 플레이어의 답은 load 의 답과 deck·key·theme 의 답을 합친 것과 같다
@@ -72,6 +77,28 @@ const kindOf = (read: object): string => read.constructor.name;
 describe('허브 화면과 플레이어의 메시지', () => {
 	it('타입이 맞는다(svelte-check 가 본다)', () => {
 		expect([deck, load, key, theme, replies, page, screen, loadTheme]).toEqual([true, true, true, true, true, true, true, true]);
+	});
+
+	it('진행도와 올림 번호·갱신 순번을 주고받으며 범위 밖 값과 잘못된 순번은 거른다', () => {
+		expect(progress).toBe(true);
+		for (let revision = 1; revision <= 101; revision++) {
+			const value = (revision - 1) / 100;
+			const message = progressMessage(7, 'card', revision, value);
+			expect(readHubMessage(message, BASE)).toMatchObject({
+				target: { seq: { value: 7 }, scene: { text: 'card' } },
+				revision: { value: revision }, progress: { value }
+			});
+			const done = { type: 'updated', seq: 7, scene: 'card', revision };
+			const failed = { ...done, type: 'update-failed', message: '그릴 수 없음' };
+			for (const reply of [done, failed]) expect(readPlayerReply(reply)).toEqual(reply);
+		}
+		for (const revision of [-1, 0, 0.1, NaN, Infinity, Number.MAX_SAFE_INTEGER + 1]) {
+			expect(kindOf(readHubMessage(progressMessage(7, 'card', revision, 1), BASE))).toBe('OtherMessage');
+			expect(readPlayerReply({ type: 'updated', seq: 7, scene: 'card', revision })).toBeNull();
+		}
+		for (const value of [-0.1, 1.1, NaN, Infinity]) {
+			expect(kindOf(readHubMessage(progressMessage(7, 'card', 1, value), BASE))).toBe('OtherMessage');
+		}
 	});
 
 	it('덮개가 넘기는 키와 플레이어가 받는 키가 같다', () => {

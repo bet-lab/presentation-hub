@@ -195,12 +195,18 @@ export function renderedGeneration(list: string | null, shell: string | null): s
 }
 
 export type PlayerReplyJson =
+	| { type: 'updated'; seq: number; scene: string; revision: number }
+	| { type: 'update-failed'; seq: number; scene: string; revision: number; message: string }
 	| { type: 'mounted'; seq: number; scene: string }
 	| { type: 'failed'; seq: number; scene: string; message: string };
 
+const seq = v.pipe(v.number(), v.safeInteger(), v.minValue(0));
+const revision = v.pipe(v.number(), v.safeInteger(), v.minValue(1));
 const ReplyShape = v.variant('type', [
-	v.object({ type: v.literal('mounted'), seq: v.number(), scene: v.string() }),
-	v.object({ type: v.literal('failed'), seq: v.number(), scene: v.string(), message: v.string() })
+	v.object({ type: v.literal('updated'), seq, scene: v.string(), revision }),
+	v.object({ type: v.literal('update-failed'), seq, scene: v.string(), revision, message: v.string() }),
+	v.object({ type: v.literal('mounted'), seq, scene: v.string() }),
+	v.object({ type: v.literal('failed'), seq, scene: v.string(), message: v.string() })
 ]);
 
 /** 플레이어의 답. 꼴이 맞지 않으면 null 이다 */
@@ -244,6 +250,16 @@ export function loadMessage(seq: number, scene: Pick<ScreenSceneJson, 'id' | 'js
 
 /** 장면 화면이 보내는 load 의 꼴(받는 쪽 stage 의 LoadMessageJson 과 계약 시험이 견준다) */
 export type LoadMessageJson = ReturnType<typeof loadMessage>;
+
+/**
+ * 이미 올린 장면의 진행도를 바꾼다. seq 는 그대로 두고 마지막으로 보낸 입력과 답을 revision 으로 맞춘다.
+ */
+export function progressMessage(seq: number, scene: string, revision: number, progress: number) {
+	return { type: 'progress', seq, scene, revision, progress } as const;
+}
+
+/** 갱신 요청의 양쪽 정의를 계약 시험이 견준다. */
+export type ProgressMessageJson = ReturnType<typeof progressMessage>;
 
 /** 훑은 결과를 목록 JSON 으로, 거절이면 모든 거절을 글로 돌려준다. */
 export function toScanResult(raw: RawListing, skipped: SkippedJson[] = []): ScanResult {

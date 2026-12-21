@@ -15,6 +15,7 @@ export type {
 	HubMessageJson,
 	KeyMessageJson,
 	LoadMessageJson,
+	ProgressMessageJson,
 	PlayerReplyJson,
 	SceneModule,
 	ThemeMessageJson
