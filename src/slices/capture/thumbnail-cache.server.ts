@@ -1,7 +1,8 @@
 import { randomUUID } from 'node:crypto';
-import { mkdir, readFile, readdir, rename, stat, unlink, utimes, writeFile } from 'node:fs/promises';
+import { mkdir, readdir, stat, unlink, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { crc32 } from 'node:zlib';
+import { publishThumbnail, readThumbnail } from './thumbnail-cleanup.server.ts';
 
 // 글꼴과 그림이 많은 덱도 원래 해상도를 보존한다. 캐시 파일은 하나의 완결된 PNG다.
 const LIMIT = 512 * 1024 * 1024;
@@ -64,11 +65,8 @@ export function thumbnailCache(root: string, limit = LIMIT) {
 			await init();
 			const name = key + '.png';
 			const file = join(dir, name);
-			const png = await readFile(file).catch(() => null);
-			if (!png || !intact(png, canvas)) return null;
-			touch(name, png.length);
-			const now = new Date();
-			await utimes(file, now, now).catch(() => {});
+			const png = await readThumbnail(root, file, (bytes) => intact(bytes, canvas)).catch(() => null);
+			if (png) touch(name, png.length);
 			return png;
 		},
 		async publish(key: string, png: Uint8Array, current: () => Promise<boolean>): Promise<boolean> {
@@ -86,8 +84,7 @@ export function thumbnailCache(root: string, limit = LIMIT) {
 					await init();
 					await writeFile(tmp, png, { flag: 'wx' });
 				}
-				if (!await current()) return false;
-				await rename(tmp, join(dir, name));
+				if (!await publishThumbnail(root, key, tmp, png, current)) return false;
 				touch(name, png.length);
 				await trim();
 				return true;

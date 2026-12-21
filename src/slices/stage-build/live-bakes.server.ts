@@ -7,6 +7,7 @@ import { buildEventOf, buildNotice, greeting, sceneMetasOf, type BuildNoticeJson
 import { inputOf, mediaStamp, type OpenedInput, readLiveInput, renderKey, type InputPorts, type LiveInput } from './live-input.server.ts';
 import { publishLive, type BakeStatusJson, type PublishOptions } from './live-publish.server.ts';
 import type { WatchMode } from './tree-watch.server.ts';
+import { rememberGeneration } from './generation-use.server.ts';
 import { withPreparedGeneration } from './validated-generation.server.ts';
 import { createGenerationWatch, type WatchChangeJson } from './watch.server.ts';
 
@@ -347,6 +348,7 @@ export function createLiveBakes(o: Options) {
 				const inputs = await inputsFor(generation);
 				if (closed) return false;
 				await installGeneration();
+				await rememberGeneration(o.cacheDir, o.contentRoot, generation.manifest.id);
 				if (closed) return false;
 				for (const { id, source, stamp } of inputs) remember(id, source, stamp);
 				const event = stage.adopt(generation);
