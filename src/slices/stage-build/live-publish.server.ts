@@ -72,7 +72,7 @@ export async function publishLive(
 	const result = reusable ?? await withBakeStaging(input, async (stagingDir) => {
 		const start = await confirm();
 		if (!start || !job.isCurrent()) return null;
-		const built = await runAutoBake({ ...roots, cacheDir: cachePath, stagingDir, id }, signal);
+		const built = await runAutoBake({ ...roots, cacheDir: cachePath, stagingDir, id }, signal, job.shutdown);
 		if (!job.isCurrent()) return null;
 		if (!built.ok) {
 			if (built.reason === 'busy') retry = 'busy';
