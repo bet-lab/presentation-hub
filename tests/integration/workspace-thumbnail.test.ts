@@ -18,7 +18,7 @@ vi.mock('../../src/slices/stage-build/watch.server.ts', () => {
 	const createGenerations = (): Generations => ({
 		current: async () => snapshot(),
 		file: async () => new Response(null, { status: 404 }),
-		idle: async () => {},
+		idle: async () => {}, confirmSources: () => true,
 		rebuild: () => {},
 		close: async () => {}
 	});

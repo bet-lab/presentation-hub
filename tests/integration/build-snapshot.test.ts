@@ -6,6 +6,7 @@ import { describe, expect, it, type TestContext } from 'vitest';
 import { scanScenes } from '../../src/slices/scene-catalog/index.server.ts';
 import { buildGeneration, type BuildJson } from '../../src/slices/stage-build/index.server.ts';
 import { scenePathKey } from '../../src/slices/stage-build/scene-source.server.ts';
+import { affected, sourceChanges } from '../../src/slices/stage-build/source-check.server.ts';
 import { copyExampleContent, HUB, listFiles, quietLog, tempDir } from '../helpers/build.ts';
 import { HUB_THEME_CONTRACT, themeCss, themeRoot } from '../helpers/theme.ts';
 
@@ -172,6 +173,55 @@ describe('세대를 만드는 동안의 입력', () => {
 		expect(await build()).toEqual(fresh);
 	});
 
+	it('캐시를 써도 이번 사본의 파일·링크를 기준으로 게시 전의 변경과 새 이름을 찾는다', async (ctx) => {
+		const { build, req, put, path } = await fixture(ctx);
+		const sheet = 'scenes/_shared/nested.css';
+		const font = 'themes/_fonts/a.woff2';
+		await put(entry, `<script>import '../_shared/base.css';</script><p>card</p>`);
+		await put('scenes/_shared/base.css', "@import './nested.css';");
+		await put(sheet, '.card { padding: 12px; }');
+		await put('themes/_base/theme.css', themeCss('plain',
+			"@font-face { font-family: plain__a; src: url('./fonts/a.woff2') format('woff2'); }"));
+		await put(font, 'font');
+		await symlink('../_fonts', path('themes/_base/fonts'), 'dir');
+		await symlink('_base', path('themes/plain'), 'dir');
+		await put('scenes/_shared/scene.ts', (await readFile(path(definition), 'utf8')).replace('sample-card', 'title'));
+		await symlink('_shared', path('scenes/title'), 'dir');
+		const first = success(await build());
+		expect(first.manifest.themes.plain).toBeDefined();
+		expect(new Map(first.manifest.sceneInputs).get(scenePathKey('content', sheet))).toEqual(['sample-card']);
+		await put('replacement', await readFile(path(sheet), 'utf8'));
+		await rename(path('replacement'), path(sheet));
+		const cached = success(await build(async () => {
+			// 이 저장은 목록·해시를 읽은 다음이고 빌더가 답하기 전이다.
+			await put(font, 'edit');
+		}));
+		expect(cached.manifest).toEqual(first.manifest);
+		if (!cached.sourcePins) throw new Error('원본 상태가 없다');
+		const compare = sourceChanges(req, cached.sourcePins);
+		const owners = new Map(cached.manifest.sceneInputs);
+		const paths = () => compare().map(({ path }) => path);
+		const stale = (scene: string, theme = 'default') => compare().some((change) => affected(change, owners)({ scenes: [scene], theme }));
+		expect(stale('title', 'plain')).toBe(true);
+		expect(stale('sample-card')).toBe(false);
+		expect(paths().sort()).toEqual([font, 'themes/_base/fonts', 'themes/plain'].sort());
+		await put('scenes/sample-card/.ignored', '임시');
+		await put('scenes/node_modules/x/scene.ts', '설치');
+		await put('themes/_base/theme.json', '설명');
+		await put('other.txt', '기타');
+		expect(paths()).toHaveLength(3);
+		await put(sheet, '.card { padding: 13px; }');
+		expect(stale('sample-card')).toBe(true);
+		expect(stale('title')).toBe(false);
+		await put('scenes/_shared/Scene.svelte', '<p>title</p>');
+		expect(stale('title')).toBe(true);
+		expect(stale('section')).toBe(false);
+		await unlink(path(entry));
+		await unlink(path('themes/_base/fonts'));
+		await symlink('..', path('themes/_base/fonts'), 'dir');
+		expect(paths()).toEqual(expect.arrayContaining([sheet, 'scenes/_shared/Scene.svelte', entry, 'themes/_base/fonts', 'themes/plain']));
+	});
+
 	it('목록을 읽은 직후 원본이 바뀌어도 검사와 빌드가 같은 장면 파일을 본다', async (ctx) => {
 		const { req, put, cold } = await fixture(ctx);
 		const expected = success(await cold());
@@ -293,6 +343,24 @@ describe('세대를 만드는 동안의 입력', () => {
 		expect(after.get('sample-card')).not.toBe(before.get('sample-card'));
 		expect(after.get('title')).toBe(before.get('title'));
 		expect(first.manifest.signatures?.player).toBe(second.manifest.signatures?.player);
+	});
+
+	it('끊긴 장면 이름 링크의 대상을 바꾸면 캐시에서도 새 대상만 감시하고 장면 서명은 유지한다', async (ctx) => {
+		const { build, path } = await fixture(ctx);
+		const link = path('scenes/title');
+		await symlink('_first', link, 'dir');
+		const first = success(await build()).manifest;
+		await unlink(link);
+		await symlink(path('scenes/_second'), link, 'dir');
+		const second = success(await build()).manifest;
+		expect(second.id).not.toBe(first.id);
+		expect(second.signatures).toEqual(first.signatures);
+		const owners = new Map(second.sceneInputs);
+		expect(owners.has(scenePathKey('content', 'scenes/_first'))).toBe(false);
+		expect(owners.get(scenePathKey('content', 'scenes/_second'))).toEqual(['title']);
+		expect(owners.get(scenePathKey('content', 'scenes/title'))).toEqual(['title']);
+		expect(owners.get(scenePathKey('content', 'scenes'))).toEqual(['sample-card']);
+		expect(JSON.stringify(second)).not.toContain('_second');
 	});
 
 	it('두 진입점이 함께 쓰는 CSS 모듈의 composes, :import와 자산을 두 장면 모두에 귀속한다', async (ctx) => {

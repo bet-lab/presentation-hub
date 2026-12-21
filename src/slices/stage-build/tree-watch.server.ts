@@ -31,7 +31,7 @@ export const DEFAULT_WATCH_MODE: WatchMode = process.platform === 'darwin' || pr
 /** 훑는 사이 */
 const POLL_MS = 250;
 
-export type TreeWatch = { close(): void };
+export type TreeWatch = { close(): void; scan?(): void };
 /** 검증한 세대를 채택할 때 그 직후의 파일을 다음 대조의 기준으로 삼는다. */
 type GenerationTree = TreeWatch & { checkpoint(): void };
 
@@ -67,7 +67,7 @@ function snapshotOf(
 	root: string,
 	base: 'hub-src' | 'content',
 	previous: ReadonlyMap<string, string>,
-	scenesOnly = false
+	only?: 'scenes' | 'themes'
 ): { entries: Map<string, string>; problems: Problem[] } {
 	const out = new Map<string, string>();
 	const problems: Problem[] = [];
@@ -86,7 +86,7 @@ function snapshotOf(
 		problems.push({ path: rel === '' ? '.' : rel, error });
 	};
 	const visit = (rel: string, depth: number): void => {
-		const listed = rel === '' && scenesOnly ? ['scenes'] : attempt(() => readdirSync(rel === '' ? root : join(root, rel)).sort());
+		const listed = rel === '' && only ? [only] : attempt(() => readdirSync(rel === '' ? root : join(root, rel)).sort());
 		if (listed === GONE) return;
 		if (isUnreadable(listed)) {
 			unreadable(rel, listed.unreadable);
@@ -142,7 +142,7 @@ function snapshotOf(
 			out.set(
 				child,
 				found.isDirectory()
-					? `d:${found.ino}:${found.ctimeMs}`
+					? `d:${found.dev}:${found.ino}:${found.birthtimeMs}:${found.ctimeMs}`
 					: `${kindOf(found)}:${found.size}:${found.mtimeMs}:${found.ctimeMs}:${found.ino}:${link}${pointed}`
 			);
 			if (isSkippedDir(name)) continue;
@@ -161,9 +161,24 @@ function snapshotOf(
 	return { entries: out, problems };
 }
 
+/** 읽기에 성공한 실제 폴더의 서명에서 마지막 ctime 만 뺀다. */
+function directoryId(stamp: string | undefined) {
+	return stamp?.startsWith('d:') && !stamp.includes('!') ? stamp.slice(0, stamp.lastIndexOf(':')) : null;
+}
+
 /** 두 훑기 사이에 서명이 달라진 경로 */
 function changedPaths(previous: ReadonlyMap<string, string>, next: ReadonlyMap<string, string>): string[] {
-	return [...new Set([...previous.keys(), ...next.keys()])].filter((key) => previous.get(key) !== next.get(key)).sort();
+	const changed = [...new Set([...previous.keys(), ...next.keys()])].filter((key) => previous.get(key) !== next.get(key)).sort();
+	// 같은 뿌리에 장면 폴더가 생기거나 사라지면 그 이름으로 알린다. 함께 바뀐 뿌리의 ctime 으로
+	// 모든 덱을 거두지 않는다. 뿌리 자체의 교체·읽기 오류·이름을 모르는 변화는 그대로 알린다.
+	const before = directoryId(previous.get('scenes'));
+	if (before && before === directoryId(next.get('scenes')) && changed.some((name) => {
+		const [top, child, rest] = name.split('/');
+		return top === 'scenes' && child && rest === undefined && !isSkippedDir(child) && previous.has(name) !== next.has(name);
+	})) {
+		return changed.filter((name) => name !== 'scenes');
+	}
+	return changed;
 }
 
 /**
@@ -187,7 +202,7 @@ export function watchTree(
 		for (const alias of aliases(path)) if (!closed) notify(alias);
 	};
 	const tree = mode === 'native' ? nativeTree(root, base, report, fail, scanned) : pollTree(root, base, report, fail, scanned);
-	return { checkpoint: tree.checkpoint, close() { closed = true; tree.close(); } };
+	return { checkpoint: tree.checkpoint, close() { closed = true; tree.close(); }, scan: () => tree.scan?.() };
 }
 
 function pollTree(
@@ -213,7 +228,7 @@ function pollTree(
 	const first = snapshotOf(root, base, new Map());
 	let previous = first.entries;
 	notify(first.problems);
-	const timer = setInterval(() => {
+	const scan = () => {
 		if (closed) return;
 		const next = snapshotOf(root, base, previous);
 		const changed = changedPaths(previous, next.entries);
@@ -225,7 +240,8 @@ function pollTree(
 			report(path === '' ? null : path);
 		}
 		if (!closed) scanned();
-	}, POLL_MS);
+	};
+	const timer = setInterval(scan, POLL_MS);
 	// 감시가 프로세스를 붙들지 않는다(서버는 듣는 소켓이 붙든다)
 	timer.unref();
 	return {
@@ -234,6 +250,7 @@ function pollTree(
 			previous = next.entries;
 			notify(next.problems);
 		},
+		scan,
 		close: () => {
 			closed = true;
 			clearInterval(timer);
@@ -255,7 +272,8 @@ function nativeTree(
 	let timer: ReturnType<typeof setInterval> | undefined;
 	let fallback: GenerationTree | undefined;
 	let identity: string | undefined;
-	let first: Map<string, string> | undefined;
+	let firstScenes: Map<string, string> | undefined;
+	let firstThemes: Map<string, string> | undefined;
 	const files = base === 'content' ? ContentPackageFile.WATCHED : [];
 	const stamps = new Map<string, string>();
 	// 반영한 파일의 알림은 뿌리와 링크 대상에서 뒤늦게 함께 올 수 있다. 묶음마다 한 번만 훑고
@@ -282,7 +300,7 @@ function nativeTree(
 		primary?.close();
 		scenes?.close();
 		primary = scenes = undefined;
-		first = undefined;
+		firstScenes = firstThemes = undefined;
 	};
 
 	/** 첫 설치 실패 때도 호출자가 큐를 준비한 뒤 놓쳤을 수 있는 변화를 한 번 대조한다. */
@@ -292,6 +310,13 @@ function nativeTree(
 		fallback = pollTree(root, base, notify, fail, scanned);
 		fail(error);
 		queueMicrotask(() => { if (!closed) report(null); });
+	};
+
+	// macOS에서 감시를 건 직후의 저장은 콜백이 아예 오지 않을 수 있다. 설치 때와 한 번만 견준다.
+	const compareFirst = (area: 'scenes' | 'themes', first: Map<string, string>, event?: string | null) => {
+		const next = snapshotOf(root, base, first, area);
+		const received = event?.replaceAll('\\', '/');
+		for (const name of changedPaths(first, next.entries)) if (!closed && name !== received) report(name);
 	};
 
 	/** 링크를 바꾸지 않고 대상만 옮기거나 같은 이름에 새 폴더를 넣어도 감시를 갈아 끼운다. */
@@ -307,7 +332,7 @@ function nativeTree(
 				identity = key;
 				scenes?.close();
 				scenes = undefined;
-				first = undefined;
+				firstScenes = undefined;
 				if (target) {
 					const handle = watch(target, { recursive: true, persistent: false }, (_event, name) => {
 						if (scenes !== handle) return;
@@ -315,15 +340,18 @@ function nativeTree(
 					});
 					scenes = handle;
 					handle.on('error', (error) => { if (scenes === handle) recover(error); });
-					// macOS에서 감시 직후 첫 저장이 빠질 수 있다. 새로 건 폴더만 한 번 더 견준다.
-					first = snapshotOf(root, base, new Map(), true).entries;
+					firstScenes = snapshotOf(root, base, new Map(), 'scenes').entries;
 				}
 				if (!initial && event !== 'scenes') report('scenes');
-			} else if (first && event === undefined) {
-				const next = snapshotOf(root, base, first, true);
-				const changed = changedPaths(first, next.entries);
-				first = undefined;
-				for (const name of changed) if (!closed) report(name);
+			} else if (firstScenes && event === undefined) {
+				compareFirst('scenes', firstScenes);
+				firstScenes = undefined;
+			}
+			// 첫 알림이 다른 변경만 담아도 누락된 테마 경로를 함께 알린다. 알림이 없으면 첫 주기에 확인한다.
+			if (initial) firstThemes = snapshotOf(root, base, new Map(), 'themes').entries;
+			else if (firstThemes) {
+				compareFirst('themes', firstThemes, event);
+				firstThemes = undefined;
 			}
 			// 내용의 두 패키지 파일도 바깥 파일을 가리킬 수 있다. 그 상위 폴더에는 감시를 걸지 않는다.
 			for (const { name } of files) {
@@ -341,7 +369,7 @@ function nativeTree(
 	try {
 		primary = watch(root, { recursive: true, persistent: false }, (_event, name) => {
 			// 링크 교체를 알린 직후의 저장도 새 감시로 받는다.
-			if (!name || name === 'scenes' || files.some((file) => file.name === name)) check(false, name);
+			if (firstThemes || !name || name === 'scenes' || files.some((file) => file.name === name)) check(false, name);
 			if (!closed && !fallback) report(name);
 		});
 		primary.on('error', recover);
@@ -352,6 +380,7 @@ function nativeTree(
 		recover(error);
 	}
 	return {
+		scan: () => fallback?.scan?.(),
 		checkpoint() {
 			if (closed) return;
 			// 반영 중 장면 뿌리의 링크가 바뀌어도 새 대상에 감시를 건 뒤 기준을 잡는다.
