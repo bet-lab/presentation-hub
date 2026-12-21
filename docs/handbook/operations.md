@@ -277,6 +277,6 @@ pnpm bake kickoff --content /path/to/content --out /path/to/exports/kickoff.html
 
 ### 전역 훅을 쓰는 기기
 
-기본 Git 설정에서는 별도 절차가 없다. 허브가 공용 `pre-commit`과 해당 워크트리의 쓰기 표시를 확인한다. 서버 로그의 `[content-landing] read-only` 뒤 사유가 `core.hooksPath`이면 사용자 지정 훅 경로를 확인한다. `pre-commit`, `writer-marker`, `hook-check`는 기존 훅·표시나 훅 경로 확인 문제다. `hub-checkout`, `same-repository`, `not-main`, `content-checkout`은 허브·내용 저장소와 브랜치를 먼저 확인할 때 나온다. 기본 예제는 정상 읽기 전용이어서 경고하지 않는다. 브라우저에는 진단 사유나 기기 경로를 내보내지 않는다.
+기본 Git 설정에서는 별도 절차가 없다. 허브가 공용 `pre-commit`과 해당 워크트리의 쓰기 표시를 확인한다. 서버 로그의 `[content-landing] read-only` 뒤 사유가 `core.hooksPath`이면 사용자 지정 훅 경로를 확인한다. `pre-commit`, `writer-marker`, `hook-check`는 기존 훅·표시나 훅 경로 확인 문제다. `hub-checkout`, `same-repository`, `not-main`, `content-checkout`은 허브·내용 저장소와 브랜치를 먼저 확인할 때 나온다. 기본 예제는 정상 읽기 전용이어서 경고하지 않는다. 쓰기 권한을 확인하지 못하면 검토 응답의 `disabled.message`와 쓰기 거절 응답(403)에 원인과 조치 방법을 안내한다. 기기 경로, 진단값과 예외 원문은 로그나 응답에 싣지 않는다. 중단 기록이 남아 있으면 `blocked`가 우선한다.
 
 전역 훅을 지우거나 우회하지 않는다. 관리자가 공용 훅으로의 전달과 종료 결과 전파를 검토하고 [수동 진단 절차](../../ops/README.md#전역-훅-전달-확인)를 통과한 경우에만 설치 환경에 `HUB_WRITER_HOOK_PROOF`를 준다. 미확인 훅, 다른 설정이나 기존 파일 충돌은 읽기 전용으로 둔다. 진단값은 기기 경로가 든 설치 정보다. 진단과 서비스의 계정, `HOME`, `XDG_CONFIG_HOME` 설정 여부와 값, `PATH`, Git 실행 파일과 버전을 맞춘다. 훅이나 전달에 쓰는 파일이 바뀌면 다시 확인한다. 유한한 시험은 임의의 스크립트에 숨은 분기까지 보장하지 않는다.
