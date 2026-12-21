@@ -47,6 +47,5 @@ export { collectReferences, resumeCollection, type CollectOptions, type CollectS
 export type { CollectPlan } from './experiment-media.wire.ts';
 export { HUB_COLLECT_PATH, type CollectCommand } from './collect.wire.ts';
 export { checkedReferences, themeIssues } from './theme-service.server.ts';
-export { readRequestFolder } from './request-files.server.ts';
-export { deckFiles } from './theme-service.server.ts';
-export type { RequestFiles, RequestPorts } from './ports.ts';
+export { requestsFromFolder, requestIssues } from './request-files.server.ts';
+export type { RequestChange, RequestFiles, RequestPorts } from './ports.ts';

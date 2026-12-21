@@ -1,9 +1,10 @@
 /** 같은 쓰기 큐에서 고정한 후보 전체를 검사한다. 라이브와 인덱스는 건드리지 않는다. */
 export type ValidateWrite = (commit: string) => Promise<boolean>;
 
-/** 조립부가 라이브 판정과 후보 검사를 연결한다. 다른 작업 공간을 고르는 포트는 없다. */
+/** 조립부가 라이브 판정과 후보 검사, 열 수 있는 작업 공간 목록을 연결한다. */
 export type WritePorts = {
 	readCheckout(folder: string): Promise<{ commonDir: string; branch: string | null } | null>;
+	listWorkspaces?(root: string): Promise<{ workspaces: { name: string; path: string; openable: boolean }[] } | null>;
 	validate: ValidateWrite;
 };
 
@@ -14,7 +15,7 @@ export type SourceIssue = { file: string; path: string; rule: string; message: s
 export type LibraryResult<T> = { ok: true; value: T } | {
 	ok: false; issues: SourceIssue[];
 };
-type JsonValue = string | number | boolean | null | readonly JsonValue[] | { [key: string]: JsonValue };
+export type JsonValue = string | number | boolean | null | readonly JsonValue[] | { [key: string]: JsonValue };
 export type CanvasTarget = { slug: string; file: string; url: string };
 /** 메타는 도메인이 검사한다. 저장 경계에서는 경로와 원문만 대조한다. */
 type ThemeRow = {
@@ -37,7 +38,6 @@ export type LibraryPorts = {
 	read(files: readonly LibraryFile[]): LibraryResult<{ hashes: readonly string[]; items: readonly { id: string; from?: string }[]; [key: string]: JsonValue }>;
 	verifyMedia(root: string, commonDir: string, media: readonly MediaFile[], hashes: readonly string[]): Promise<void>;
 	edit(files: readonly LibraryFile[], path: string, patch: Uint8Array): LibraryResult<LibraryFile>;
-	listWorkspaces(root: string): Promise<{ workspaces: { name: string; path: string; openable: boolean }[] } | null>;
 	changed(): void;
 	workspaceChanged(name: string): void;
 };
@@ -50,15 +50,17 @@ export type RequestFiles = {
 	decks: readonly LibraryFile[];
 	scenePaths: readonly string[];
 };
-type RequestChange = { target: unknown; text: string } | { status: 'open' | 'doing' | 'done'; reply?: string };
-export type RequestBook = {
-	rows: { file: string; deck: string | null; id: string | null; request: object | null; issues: SourceIssue[] }[];
-	change(file: string, patch: RequestChange):
-		{ ok: true; request: object; bytes: Uint8Array | null } | { ok: false; issues: SourceIssue[] };
-};
+export type RequestChange = { target: JsonValue; text: string } | { status: 'open' | 'doing' | 'done'; reply?: string };
+type RequestBody = { id: string; at: string; text: string; target: JsonValue; status: string; reply?: string };
+export type RequestRow = { file: string; deck: string | null; id: string | null; request: RequestBody | null; issues: SourceIssue[] };
 export type RequestPorts = {
 	path(deck: string | null, id: string): string | null;
-	open(workspace: string | null, files: RequestFiles): Promise<RequestBook>;
-	folder(workspace: string | null, root: string): Promise<{ requests: readonly LibraryFile[]; rows: RequestBook['rows'] }>;
-	changed(name: string | undefined, target: { deck: string | null; id: string }): void;
+	location(path: string): { deck: string | null; id: string } | null;
+	read(workspace: string | null, files: RequestFiles): Promise<RequestRow[]>;
+	change(workspace: string | null, files: RequestFiles, file: string, patch: RequestChange): Promise<
+		{ ok: true; request: RequestBody; bytes: Uint8Array | null } | { ok: false; issues: SourceIssue[] }
+	>;
+	folder(workspace: string | null, root: string): Promise<{ requests: readonly LibraryFile[]; rows: RequestRow[] }>;
+	changed(target: { deck: string | null; id: string }): void;
+	workspaceChanged(name: string, target: { deck: string | null; id: string }): void;
 };

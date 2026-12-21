@@ -9,7 +9,8 @@ import { bindCheckout, readHead } from './checkout.server.ts';
 import { commandRepositoryId } from './command-checkout.server.ts';
 import type { ExperimentCommandJson, ExperimentCommandResponseJson } from './command-experiment.wire.ts';
 import { readCatalogFiles } from './committed-files.server.ts';
-import type { LibraryPorts, ThemePorts } from './ports.ts';
+import { notifyRequests } from './request-notices.server.ts';
+import type { LibraryPorts, RequestPorts, ThemePorts } from './ports.ts';
 import type { LandCommandJson } from './command.wire.ts';
 import { mediaPending, runExperimentMedia, type MediaCommand, type ExperimentMediaPorts } from './experiment-media.server.ts';
 import { listShared, openShared, type SharedRef, type SyncMedia } from './sync-flow.server.ts';
@@ -70,13 +71,17 @@ function catchupResult({ problem, head, active, unresolved }: CatchupReport) {
 }
 
 export function createExperimentService(
-	hubRoot: string, writer: WriterPorts, ports: ExperimentPorts, schedule: Schedule, library?: Pick<LibraryPorts, 'workspaceChanged'>
+	hubRoot: string, writer: WriterPorts, ports: ExperimentPorts, schedule: Schedule,
+	library?: Pick<LibraryPorts, 'workspaceChanged'>, requests?: RequestPorts
 ) {
 	/** 파일 편집자의 저장은 미완성 자료도 보존한다. 목록이 읽을 파일이 바뀌면 해당 실험에만 알린다. */
 	async function saveFiles(tree: ManagedExperiment, before: string) {
 		const saved = await saveExperiment(tree, before);
-		if (!saved.problem && saved.head !== before && saved.paths.some((path) =>
-			path.startsWith('library/') || /^themes\/[^/]+\/theme\.json$/.test(path))) library?.workspaceChanged(tree.name);
+		if (!saved.problem && saved.head !== before) {
+			notifyRequests(requests, saved.paths, tree.name);
+			if (saved.paths.some((path) => (path.startsWith('library/') && !path.startsWith('library/requests/')) ||
+				/^themes\/[^/]+\/theme\.json$/.test(path))) library?.workspaceChanged(tree.name);
+		}
 		return saved;
 	}
 

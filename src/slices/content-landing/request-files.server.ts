@@ -1,10 +1,11 @@
 /** 파일 편집자가 맡은 폴더와 검사를 위해 꺼낸 사본을 읽는다. 다른 폴더의 원문을 링크로 내주지 않는다. */
 import { lstatSync, readdirSync, realpathSync } from 'node:fs';
 import { join } from 'node:path';
-import type { LibraryFile } from './ports.ts';
+import { deckFiles } from './theme-service.server.ts';
+import type { LibraryFile, LibraryPorts, RequestFiles, RequestPorts, RequestRow, SourceIssue } from './ports.ts';
 import { regularFile } from './worktree.server.ts';
 
-export function readRequestFolder(contentRoot: string): LibraryFile[] {
+function readRequestFolder(contentRoot: string): LibraryFile[] {
 	const root = realpathSync.native(contentRoot);
 	const files: LibraryFile[] = [];
 	function entries(path: string) {
@@ -27,4 +28,30 @@ export function readRequestFolder(contentRoot: string): LibraryFile[] {
 		if (entry.isDirectory()) read('decks/' + entry.name + '/requests');
 	}
 	return files.sort((a, b) => a.path < b.path ? -1 : a.path > b.path ? 1 : 0);
+}
+
+/** 작업 폴더에서도 목록을 한 번만 수집한다. 다른 판의 파일이나 빈 목록으로 읽기 실패를 숨기지 않는다. */
+export async function requestsFromFolder(
+	root: string, ports: Pick<LibraryPorts, 'folder' | 'themes'>,
+	read: (files: Omit<RequestFiles, 'scenePaths'>) => Promise<RequestRow[]>
+) {
+	const requests = readRequestFolder(root);
+	if (!requests.length) return { requests, rows: [] };
+	const [library, themes, decks] = await Promise.all([ports.folder(root), ports.themes.folder(root), deckFiles(root)]);
+	if (!library.ok || !themes.ok) throw new Error('요청 대상 폴더를 읽지 못했습니다.');
+	const rows = await read({ requests, library: library.value, themes: themes.value, decks });
+	return { requests, rows };
+}
+
+/** 검사 결과의 위치만 반영 명령에 보낸다. 라이브러리 경로는 공통 검사에서 보고한다. */
+export async function requestIssues(
+	root: string, known: SourceIssue[], folder: RequestPorts['folder'], report?: (issue: string) => void
+) {
+	if (known.length) return known;
+	const { rows } = await folder(null, root);
+	const issues = rows.flatMap((row) => row.issues);
+	for (const { file, path, rule } of issues) {
+		if (file.startsWith('decks/')) report?.('[' + rule + '] ' + file + (path ? '#' + path : ''));
+	}
+	return issues;
 }

@@ -54,6 +54,7 @@ import {
 } from '../../slices/stage-build/index.server.ts';
 import {
 	createWorkspaceGate,
+	listWorkspaces,
 	listWorkspacesForBrowser,
 	readCheckout,
 	requireWorkspace,
@@ -227,14 +228,14 @@ export function compose(env: NodeJS.ProcessEnv, building = false): HubApp {
 	const candidate = (commit: string) => ({ hubRoot, contentRoot, commit, testResources: options.testResources });
 	const writes = createWriteService<CheckedCandidate>({ hubRoot, contentRoot }, {
 		readCheckout,
+		listWorkspaces,
 		validate: (commit) => validateWriteCandidate(candidate(commit)),
 		sync: syncPorts(env, { contentRoot, hubRoot }),
 		verifyReferenceMedia: (root, plan) => verifyReferenceMedia(root, plan, readCheckout),
 		requests: {
 			...requestApi(hubRoot),
-			changed: (name, data) => name === undefined
-				? notifier.publish({ event: 'requests', data })
-				: pool.publish(name, { event: 'requests', data })
+			changed: (data) => notifier.publish({ event: 'requests', data }),
+			workspaceChanged: (name, data) => pool.publish(name, { event: 'requests', data })
 		},
 		library: {
 			...libraryApi,

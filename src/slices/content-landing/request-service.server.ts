@@ -9,8 +9,8 @@ import { mediaPending } from './experiment-media.server.ts';
 import type { ExperimentOwner } from './experiment-owner.server.ts';
 import { localCommand, reject } from './experiment-request.server.ts';
 import { validWorkspace } from './library.wire.ts';
-import type { LibraryFile, RequestBook, RequestPorts, SourceIssue } from './ports.ts';
-import { requestCommand, requestInput, type RequestCommandJson, type RequestPatch } from './request-input.wire.ts';
+import type { JsonValue, LibraryFile, RequestChange, RequestPorts, RequestRow, SourceIssue } from './ports.ts';
+import { requestCommand, requestInput, type RequestCommandJson } from './request-input.wire.ts';
 import { readOnly, type ResourceAccess } from './resource-access.server.ts';
 import { openWriteTransaction, type WriteTransaction } from './transaction.server.ts';
 import type { WriterCheckout } from './writer-guard.server.ts';
@@ -35,7 +35,7 @@ function condition(request: Request) {
 	return /^"[0-9a-f]{64}"$/.test(tag) && !request.headers.has('if-none-match') ? tag : stale();
 }
 
-function show(workspace: string | null, writable: boolean, path: string | null, files: readonly LibraryFile[], rows: RequestBook['rows']) {
+function show(workspace: string | null, writable: boolean, path: string | null, files: readonly LibraryFile[], rows: RequestRow[]) {
 	if (path) {
 		const source = files.find((file) => file.path === path);
 		return source ? new Response(Buffer.from(source.bytes), { headers: responseHeaders(fileTag(source.bytes)) }) : missing();
@@ -48,7 +48,7 @@ function show(workspace: string | null, writable: boolean, path: string | null, 
 }
 
 async function processFile(
-	access: ResourceAccess, ports: RequestPorts, site: Site, target: Destination, patch: RequestPatch | null,
+	access: ResourceAccess, ports: RequestPorts, site: Site, target: Destination, patch: RequestChange | null,
 	tag: string | null, command?: RequestCommandJson
 ) {
 	const { writer, tx, head } = site;
@@ -62,14 +62,14 @@ async function processFile(
 	if (!creating && !source) return missing();
 	if (tag && (!source || tag !== fileTag(source.bytes))) return stale();
 	if (command && command.checkout.commit !== head) return paused();
-	const book = await ports.open(name ?? null, files);
 	if (!patch) {
-		const row = book.rows.find((entry) => entry.file === path);
+		const rows = await ports.read(name ?? null, files);
+		const row = rows.find((entry) => entry.file === path);
 		if (!row || !source) return missing();
 		if (!row.request || row.issues.length) return invalid(row.issues);
 		return Response.json({ state: 'read', head, request: row.request }, { headers: responseHeaders(fileTag(source.bytes)) });
 	}
-	const next = book.change(path, patch);
+	const next = await ports.change(name ?? null, files, path, patch);
 	if (!next.ok) return invalid(next.issues);
 	let saved = head;
 	if (next.bytes) {
@@ -81,7 +81,8 @@ async function processFile(
 		const result = access.complete(head, report, name);
 		if (!result.ok) return result;
 		saved = report.head;
-		ports.changed(name, { deck, id });
+		if (name === undefined) ports.changed({ deck, id });
+		else ports.workspaceChanged(name, { deck, id });
 	}
 	const bytes = next.bytes ?? source?.bytes;
 	if (!bytes) return unavailable();
@@ -131,7 +132,7 @@ export function createRequestService(access: ResourceAccess, ports?: RequestPort
 				},
 				committed: async ({ writer, head }, writable) => {
 					const files = await readTransferFiles(await bindCheckout(writer), head, 'requests');
-					const rows = path || !files.requests.length ? [] : (await ports.open(workspace, files)).rows;
+					const rows = path || !files.requests.length ? [] : await ports.read(workspace, files);
 					return show(workspace, writable, path, files.requests, rows);
 				}
 			});
@@ -145,12 +146,14 @@ export function createRequestService(access: ResourceAccess, ports?: RequestPort
 		if (bytes instanceof Response) return bytes;
 		const text = decode(bytes);
 		if (!text || !uniqueLibraryFields(text)) return badInput();
-		const input = requestInput(JSON.parse(text), !path);
+		const raw: JsonValue = JSON.parse(text);
+		const input = requestInput(raw, !path);
 		if (!input) return badInput();
 		return access.write(name, async (site) => {
 			if ('deck' in input) {
-				const { deck, text, target } = input;
-				return processFile(access, ports, site, { name, deck, id: randomUUID() }, { text, target }, null);
+				if (!raw || typeof raw !== 'object' || !('target' in raw)) return badInput();
+				const { deck, text } = input;
+				return processFile(access, ports, site, { name, deck, id: randomUUID() }, { text, target: raw.target }, null);
 			}
 			if (id === undefined) return badInput();
 			return processFile(access, ports, site, { name, deck, id }, input, tag);

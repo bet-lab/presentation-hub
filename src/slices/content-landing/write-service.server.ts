@@ -18,6 +18,7 @@ import { createSyncStatus } from './sync-status.server.ts';
 import { transferBlocked, transferDisabled, transferInTurn, transferRequest, transferUnknown, type SyncOptions } from './transfer-service.server.ts';
 import { collectInTurn, collectRequest, type VerifyReferenceMedia } from './collect-service.server.ts';
 import { createResourceAccess } from './resource-access.server.ts';
+import { notifyRequests, requestPublication } from './request-notices.server.ts';
 import { createRequestService } from './request-service.server.ts';
 import { createLibraryService } from './library-service.server.ts';
 import { rejectedThemeReview } from './theme-service.server.ts';
@@ -83,7 +84,8 @@ function readOnlyReason(message: string): string | null {
 
 /** 서버 시작 시 허가와 복구를 끝낸다. GET은 이때 받은 핸들만 쓰고, 변경은 같은 큐 안에서 허가부터 다시 본다. */
 export function createWriteService<C extends { commit: string }>(roots: Roots, ports: WritePorts<C>, options: Options) {
-	const landing = createLanding(ports.landing, (branch, head) => schedule.landed(branch, head));
+	const publication = requestPublication(roots.contentRoot, ports.landing, ports.requests);
+	const landing = createLanding(publication, (branch, head) => schedule.landed(branch, head));
 	const reader = createReviewReader(options.testResources);
 	let disabledMessage = '읽기 전용입니다.';
 	const readOnly = (message = disabledMessage) => refused(403, message);
@@ -103,7 +105,7 @@ export function createWriteService<C extends { commit: string }>(roots: Roots, p
 			if (!signal.aborted) throw new Error('자동 저장을 마치지 못했습니다.');
 		};
 		return authorized((_, writer) => save(writer), failed, failed, signal);
-	}, ports.library);
+	}, ports.library, ports.requests);
 	let history: SyncHistory | undefined;
 	let schedule: SyncSchedule;
 	let status: ReturnType<typeof createSyncStatus>;
@@ -130,11 +132,11 @@ export function createWriteService<C extends { commit: string }>(roots: Roots, p
 
 	/** 큐가 회차 하나를 소유한다. 원격 반영이 게시를 마치지 못하면 일반 쓰기와 같은 복구 슬롯에 남긴다. */
 	const run = () => authorized(async (tx, live) => {
-		if (!ports.sync?.remote || !ports.landing || (await tx.recover()).problem !== null) return null;
+		if (!ports.sync?.remote || !publication || (await tx.recover()).problem !== null) return null;
 		if (!history?.current()) return unsafeHistory;
 		const result = await syncMain({ live, remote: ports.sync.remote }, {
 			media: ports.sync.media,
-			landing: { ...ports.landing, tx },
+			landing: { ...publication, tx },
 			interrupted: landing.interruptedLand,
 			conflict: async (commit) => {
 				if (!experiments) throw new Error('충돌을 풀 실험을 만들 수 없습니다.');
@@ -312,6 +314,7 @@ export function createWriteService<C extends { commit: string }>(roots: Roots, p
 					return false;
 				}
 			});
+			if (!result.problem && result.head !== current.head) notifyRequests(ports.requests, current.paths);
 			if (themes && ports.library) {
 				if (rejected) return await rejectedThemeReview(writer, rejected, ports.library.themes) ?? invalid();
 				if (!result.problem) ports.library.changed();
@@ -347,10 +350,11 @@ export function createWriteService<C extends { commit: string }>(roots: Roots, p
 
 	const access = createResourceAccess({
 		openingWriter, contentRoot: roots.contentRoot, localOrigin: options.localOrigin,
+		listWorkspaces: ports.listWorkspaces,
 		inspectWriter: () => prepare('inspect'), interrupted: landing.interrupted,
 		byName: experiments?.byName, authorize: (apply) => authorized(apply, readOnly, uncertain),
 		validate, complete: (before, report, name) => name === undefined ? saved(before, report) : completed(report)
-	}, ports.library?.listWorkspaces);
+	});
 	const { library, themes } = createLibraryService(access, ports.library);
 	const { requests, requestReply } = createRequestService(access, ports.requests, experiments?.byName);
 

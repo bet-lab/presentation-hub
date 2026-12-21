@@ -76,14 +76,24 @@ describe('작업 공간별 요청', { timeout: 150_000 }, () => {
 			names.push(file);
 			await put(root, file, record(id, target));
 		}
+		const good = randomUUID();
+		const broken = randomUUID();
+		const brokenText = '{"id":"중단';
+		await put(root, 'decks/book/requests/' + good + '.json', record(good, draft.target));
+		await put(root, 'library/requests/' + broken + '.json', brokenText);
 		const list = (await get(hub, '/api/w/paper/requests')).value;
 		expect(list).toMatchObject({ workspace: 'paper', writable: false });
-		expect(list.requests).toHaveLength(6);
+		expect(list.requests).toHaveLength(8);
 		for (const row of list.requests) {
 			expect(row.raw).toBe(await readFile(join(root, row.file), 'utf8'));
-			expect(row.request).toEqual(JSON.parse(row.raw));
-			expect(row.issues[0].file).toBe(row.file);
+			if (row.id === broken) expect(row).toMatchObject({ raw: brokenText, request: null });
+			else expect(row.request).toEqual(JSON.parse(row.raw));
+			if (row.id === good) expect(row.issues).toEqual([]);
+			else expect(row.issues[0].file).toBe(row.file);
 		}
+		const source = await fetch(hub.url + '/api/w/paper/requests/library/' + broken);
+		expect(source.headers.get('etag')).toBe(etag(brokenText));
+		expect(await source.text()).toBe(brokenText);
 		const checked = await cli(hub, root, 1, 'check');
 		for (const file of names) expect(checked).toContain(file);
 		await cli(hub, root, 1, 'land');
@@ -134,6 +144,29 @@ describe('작업 공간별 요청', { timeout: 150_000 }, () => {
 		} finally {
 			await reader.cancel();
 		}
+	});
+
+	it('서버가 이미 있는 UUID를 다시 발급하면 새 글로 덮어쓰지 않는다', async () => {
+		const repo = await fixture();
+		const id = randomUUID();
+		const file = 'decks/book/requests/' + id + '.json';
+		await put(repo.root, file, record(id, draft.target));
+		const deck = JSON.parse(await readFile(join(repo.root, 'decks/book/deck.json'), 'utf8'));
+		const copy = { ...record(id, draft.target), text: '옮긴 덱의 요청' };
+		await put(repo.root, 'decks/copy/deck.json', { ...deck, id: 'copy' });
+		await put(repo.root, 'decks/copy/requests/' + id + '.json', copy);
+		await repo.git('add', file, 'decks/copy');
+		await repo.git('commit', '-qm', '먼저 쓴 요청과 덱 사본');
+		const original = await readFile(join(repo.root, file), 'utf8');
+		const fixed = `import crypto from 'node:crypto'; import { syncBuiltinESMExports } from 'node:module';
+			crypto.randomUUID = () => '${id}'; syncBuiltinESMExports();`;
+		const hub = await repo.start(repo.root, ['--import', 'data:text/javascript,' + encodeURIComponent(fixed)]);
+		const before = await live(hub, repo);
+		expect((await get(hub, api + '/decks/book/' + id)).raw).toBe(original);
+		expect((await get(hub, api + '/decks/copy/' + id)).value).toEqual(copy);
+		expect((await save(hub, api, { ...draft, text: '새 글' })).status, hub.output()).toBe(412);
+		expect(await readFile(join(repo.root, file), 'utf8')).toBe(original);
+		expect(await live(hub, repo)).toEqual(before);
 	});
 
 	it('읽기 전용 공개 예제는 빈 목록을 보이고 새 요청을 받지 않는다', async () => {
@@ -197,5 +230,84 @@ describe('작업 공간별 요청', { timeout: 150_000 }, () => {
 		expect((await post(hub, 'request', command, tag!)).status).toBe(412);
 		expect((await git('rev-list', '--count', before + '..HEAD')).trim()).toBe('1');
 		expect(await live(hub, repo)).toEqual(original);
+	});
+
+	it('같은 파일의 다른 답을 실험과 라이브에서 구분하고 불명·충돌 때 원문과 라이브 세대를 보존한다', async () => {
+		const repo = await fixture();
+		const hub = await repo.start();
+		const created = await save(hub, api, { deck: null, target: { item: site.id }, text: draft.text });
+		expect(created.status, hub.output()).toBe(201);
+		const { id } = await created.json();
+		const suffix = '/library/' + id;
+		const path = api + suffix;
+		const original = await get(hub, path);
+		await cli(hub, repo.dir, 0, 'try', 'paper');
+		const root = repo.root + '.workspaces/paper';
+		const git = gitIn(root);
+		const head = async () => (await git('rev-parse', 'HEAD')).trim();
+		const checkout = { repository: commandRepositoryId(join(repo.root, '.git')), commit: await head() };
+		const command = { root, branch: 'paper', checkout, deck: null, id, action: 'reply', ...answer };
+		const journal = join((await git('rev-parse', '--absolute-git-dir')).trim(), 'hub-write.json');
+		await writeFile(journal, '중단', { flag: 'wx' });
+		const unknown = await post(hub, 'request', command, original.tag!);
+		expect(unknown.status).toBe(503);
+		expect(await unknown.json()).toMatchObject({ state: 'unknown' });
+		expect(await head()).toBe(checkout.commit);
+		expect(await readFile(journal, 'utf8')).toBe('중단');
+		await unlink(journal);
+		const stale = { ...command, checkout: { ...checkout, commit: repo.base } };
+		expect((await post(hub, 'request', stale, original.tag!)).status).toBe(409);
+		expect((await post(hub, 'request', command, original.tag!)).status).toBe(200);
+		const branch = '/api/w/paper/requests' + suffix;
+		const onBranch = await get(hub, branch);
+		expect(onBranch.value).toMatchObject(answer);
+		expect(await get(hub, path)).toEqual(original);
+		const liveAnswer = { ...answer, reply: '다른 답입니다.' };
+		const main = { ...command, ...liveAnswer, branch: 'main', root: repo.root, checkout: { ...checkout, commit: await repo.head() } };
+		expect((await post(hub, 'request', main, original.tag!)).status).toBe(200);
+		const updated = await get(hub, path);
+		expect(updated.value).toMatchObject(liveAnswer);
+		const previous = await live(hub, repo);
+		const result = await post(hub, 'land', { branch: 'paper', checkout: { ...checkout, commit: await head() } });
+		expect(result.status).toBe(409);
+		expect(await result.json()).toMatchObject({ code: 'conflict' });
+		expect(await live(hub, repo)).toEqual(previous);
+		expect(await get(hub, path)).toEqual(updated);
+		expect(await get(hub, branch)).toEqual(onBranch);
+	});
+
+	it('다른 두 브랜치의 같은 대상·시각을 합쳐도 두 요청을 남기고 덱 목록 판을 보존한다', async () => {
+		const repo = await fixture();
+		const hub = await repo.start();
+		await cli(hub, repo.dir, 0, 'try', 'first');
+		await cli(hub, repo.dir, 0, 'try', 'second');
+		const ids = [randomUUID(), randomUUID()];
+		const roots = ['first', 'second'].map((name) => repo.root + '.workspaces/' + name);
+		for (const [i, root] of roots.entries()) {
+			await put(root, 'decks/book/requests/' + ids[i] + '.json', record(ids[i], draft.target));
+			await cli(hub, root, 0, 'save');
+		}
+		await cli(hub, roots[0], 0, 'land');
+		const decks = async () => (await (await fetch(hub.url + '/decks.json')).json()).revision;
+		const previous = await decks();
+		await cli(hub, roots[1], 0, 'land');
+		expect((await get(hub)).value.requests.map((row: { id: string }) => row.id).sort()).toEqual(ids.sort());
+		expect(await decks()).toBe(previous);
+	});
+
+	it('원격 커밋의 대상은 라이브에만 있는 동명 항목으로 보충하지 않는다', async () => {
+		const repo = await fixture();
+		const id = randomUUID();
+		const file = 'library/requests/' + id + '.json';
+		await put(repo.second, file, record(id, { item: site.id }));
+		await repo.b('add', file);
+		await repo.b('commit', '-qm', '항목이 없는 요청');
+		await repo.bare('fetch', '-q', repo.second, 'main:main');
+		const hub = await repo.start(repo.root, undefined, { HUB_SYNC_REMOTE: 'origin', HUB_MEDIA_STORE: repo.store });
+		const before = await live(hub, repo);
+		await cli(hub, repo.dir, 1, 'sync');
+		expect(await live(hub, repo)).toEqual(before);
+		expect((await get(hub)).value.requests).toEqual([]);
+		expect((await repo.bare('rev-parse', 'main')).trim()).toBe((await repo.b('rev-parse', 'HEAD')).trim());
 	});
 });

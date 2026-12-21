@@ -19,7 +19,7 @@ type Apply = () => Promise<boolean | 'interrupted'>;
 export type LandPorts<C extends { commit: string }> = {
 	tx: Transaction;
 	withCandidate: (commit: string, use: (candidate: C) => Promise<void>, reportLibrary: (issue: string) => void) => Promise<boolean>;
-	publish: (candidate: C, apply: Apply) => Promise<boolean>;
+	publish: (candidate: C, apply: Apply, expected?: string) => Promise<boolean>;
 };
 
 /** 서버 응답용 자료. recovery면 head는 마지막 관찰값일 뿐이다. 같은 라이브의 다음 쓰기 전에 이 자료로 복구한다. */
@@ -142,7 +142,7 @@ async function activate<C extends { commit: string }>(
 					return 'interrupted';
 				}
 				return outcome.problem === 'recovery' ? 'interrupted' : outcome.problem === null;
-			});
+			}, report.expected);
 		} finally {
 			preparing = false;
 		}

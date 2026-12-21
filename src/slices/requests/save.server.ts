@@ -1,6 +1,6 @@
 /** 한 번 연 목록의 같은 판에서 기존 글과 새 대상, 답을 확인한다. Git과 HTTP는 저장 서비스가 맡는다. */
 import type { RequestTargetPorts } from './ports.ts';
-import { formatRequest, parseRequestPath, readRequest, validateRequest, type RequestIssueJson, type RequestJson } from './request.wire.ts';
+import { formatRequest, parseRequestPath, readRequest, validateRequest, type RequestCatalogJson, type RequestIssueJson, type RequestJson } from './request.wire.ts';
 
 type File = { path: string; decoded: { ok: true; value: unknown } | { ok: false; issues: RequestIssueJson[] } };
 type Change = { target: unknown; text: string } | { status: 'open' | 'doing' | 'done'; reply?: string };
@@ -42,4 +42,20 @@ export async function openRequests(workspace: string | null, files: readonly Fil
 		};
 	}
 	return { rows, change };
+}
+
+/** 조각과 묶음, 장면 목록의 읽기 실패를 대상 소실로 오인하지 않는다. */
+export function requestCatalog(
+	workspace: string | null,
+	refs: { ok: false } | { ok: true; value: { targets: RequestCatalogJson['items']; sets: readonly { id: string }[] } },
+	themes: readonly { meta: { id: string } }[],
+	decks: readonly ({ ok: false } | { ok: true; deck: RequestCatalogJson['decks'][number] })[],
+	scenes: { ok: false } | { ok: true; list: { scenes: readonly { id: string }[] } }
+): RequestCatalogJson {
+	if (!refs.ok || !scenes.ok) throw new Error('요청 대상 목록을 확인할 수 없습니다.');
+	return {
+		workspace, decks: decks.flatMap((opened) => opened.ok ? [opened.deck] : []),
+		scenes: scenes.list.scenes.map(({ id }) => id), items: refs.value.targets,
+		sets: refs.value.sets.map(({ id }) => id), themes: themes.map(({ meta }) => meta.id)
+	};
 }
