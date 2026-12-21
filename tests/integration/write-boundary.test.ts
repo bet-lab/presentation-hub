@@ -297,6 +297,32 @@ it('비공개 파일이 섞이면 경로·값과 태그를 숨긴 채 조치를 
 	expect(await head()).toBe(before);
 });
 
+it('장면 진입점·공용 코드·테마 글꼴은 이름과 모드만 보여 주고 검토한 변경 전체를 처리한다', async () => {
+	const { start, file, head } = await fixture();
+	const service = start();
+	await service.ready;
+	const before = await head();
+	const files = ['scenes/chart/mount.ts', 'scenes/_shared/axis.ts', 'themes/ink/fonts/mono.woff2', 'themes/ink/fonts/OFL.txt'];
+	for (const path of files) {
+		await mkdir(join(file(path), '..'), { recursive: true });
+		await writeFile(file(path), '비공개 원문');
+	}
+	const read = () => service.review(new Request(endpoint));
+	const preview = await read();
+	const info = await preview.json();
+	expect(info.state).toBe('changed');
+	expect(info.changes).toHaveLength(files.length);
+	for (const path of files) {
+		expect(info.changes).toContainEqual({ path, kind: 'added', before: null, after: null, modes: { before: null, after: '100644' } });
+	}
+	await writeFile(file(files[2]), Buffer.from([0, 255]));
+	const discard = (etag: string) => service.review(mutation('POST', etag, '{"action":"discard"}'));
+	expect((await discard(tag(preview))).status).toBe(412);
+	expect((await discard(tag(await read()))).status).toBe(204);
+	for (const path of files) await expect(stat(file(path))).rejects.toMatchObject({ code: 'ENOENT' });
+	expect(await head()).toBe(before);
+});
+
 it('검토 요청은 한 가지 동작과 같은 출처, 강한 태그만 받는다. 본문·출처·태그가 잘못되면 버리지 않는다', async () => {
 	const { start, file, head } = await fixture();
 	const service = start();
@@ -378,12 +404,87 @@ it('인덱스가 잠겨 시작 복구가 실패하면 게시를 보류하고 재
 	await writeFile(file('.git/index.lock'), '다른 작업');
 	const service = start();
 	expect(await service.ready).toEqual({ startBlocked: true });
+	expect(await (await service.review(new Request(endpoint))).json()).toMatchObject({
+		state: 'blocked', message: expect.stringContaining('index.lock'), changes: []
+	});
+	expect((await service.testResource(new Request(endpoint), 'a')).status).toBe(503);
 	expect(await readFile(file('.git/index.lock'), 'utf8')).toBe('다른 작업');
 	await unlink(file('.git/index.lock'));
 	expect(await (await service.review(new Request(endpoint))).json()).toMatchObject({ state: 'blocked' });
 	expect(await repo.git('diff', '--cached', '--name-only')).toBe(first + '\n');
 	expect(await start().ready).toEqual({});
 	expect(await repo.git('diff', '--cached', '--name-only')).toBe('');
+});
+
+it('지원하지 않는 커밋의 링크가 있어도 중단 흔적이 없으면 발표를 열고 쓰기만 거절한다', async () => {
+	const { start, repo, file, head } = await fixture();
+	await symlink(first, file('private-link'));
+	await repo.git('add', 'private-link');
+	await repo.git('commit', '-qm', 'link');
+	const before = await head();
+	const service = start();
+	expect(await service.ready).toEqual({});
+	const live = service.startPublication(() => ({ close: async () => {}, opened: true }));
+	expect(await live.read(async (publication) => publication.opened)).toBe(true);
+	await live.close();
+	const info = await service.review(new Request(endpoint));
+	expect(await info.json()).toEqual({ state: 'disabled', message: expect.stringContaining('링크'), changes: [] });
+	const post = () => mutation('POST', '"' + '0'.repeat(64) + '"', '{"action":"discard"}');
+	expect((await service.review(post())).status).toBe(403);
+	await writeFile(file('.git/hub-write.json'), '{');
+	const stopped = start();
+	expect(await stopped.ready).toEqual({ startBlocked: true });
+	expect((await stopped.review(post())).status).toBe(503);
+	expect(await readFile(file('.git/hub-write.json'), 'utf8')).toBe('{');
+	expect(await head()).toBe(before);
+});
+
+it('검사 중 main.lock이 생겨도 다른 Git의 잠금과 원문을 보존하고 해제 뒤 재시작 없이 검토한다', async () => {
+	const { start, head, file } = await fixture(async (repo) => {
+		await writeFile(join(repo.root, '.git/refs/heads/main.lock'), 'busy', { flag: 'wx' });
+		return true;
+	});
+	const service = start();
+	await service.ready;
+	const before = await head();
+	await writeFile(file(first), updated);
+	const read = () => service.review(new Request(endpoint));
+	const etag = tag(await read());
+	expect((await service.review(mutation('POST', etag, '{"action":"accept"}'))).status).toBe(412);
+	const lock = file('.git/refs/heads/main.lock');
+	expect(await readFile(lock, 'utf8')).toBe('busy');
+	expect(await readFile(file(first), 'utf8')).toBe(updated);
+	expect(await head()).toBe(before);
+	await expect(stat(file('.git/hub-write.json'))).rejects.toMatchObject({ code: 'ENOENT' });
+	const blocked = await read();
+	expect(blocked.headers.has('etag')).toBe(false);
+	expect(await blocked.json()).toMatchObject({ state: 'blocked', message: expect.stringContaining('main.lock'), changes: [] });
+	await unlink(lock);
+	expect(tag(await read())).toBe(etag);
+});
+
+it('스테이징과 미해결 병합을 구분하고 작업 파일이 HEAD와 같아도 충돌 인덱스를 유지한다', async () => {
+	const { start, repo, file } = await fixture();
+	await writeFile(file(first), updated);
+	await repo.git('add', first);
+	const staged = start();
+	expect(await (await staged.review(new Request(endpoint))).json()).toMatchObject({
+		state: 'blocked', message: expect.stringContaining('스테이징'), changes: []
+	});
+	await repo.git('switch', '-c', 'another');
+	await repo.git('commit', '-qm', 'another');
+	await repo.git('switch', 'main');
+	await writeFile(file(first), 'main');
+	await repo.git('commit', '-qam', 'main');
+	await expect(repo.git('merge', 'another')).rejects.toThrow();
+	await writeFile(file(first), 'main');
+	const index = await readFile(file('.git/index'));
+	const service = start();
+	expect(await service.ready).toEqual({});
+	expect(await (await service.review(new Request(endpoint))).json()).toMatchObject({
+		state: 'blocked', message: expect.stringContaining('병합 충돌'), changes: []
+	});
+	expect(await readFile(file('.git/index'))).toEqual(index);
 });
 
 it('쓰기 허가가 사라진 라이브도 중단 기록이 남아 있으면 최초 게시를 막고 기록을 보존한다', async () => {
