@@ -3,3 +3,7 @@ export { checkPreview, deckIdIssue, duplicateDeck, openDeckText, validateDeck, t
 export { formatDeck, replaceSegmentProps } from './format.wire.ts';
 export type { BeatJson, DeckJson, JsonObject, JsonValue, SegmentJson, TransitionJson } from './format.wire.ts';
 export type { FieldJson, SceneMetaJson, SceneMetaListJson } from './ports.ts';
+export {
+	applyEdit, copySegments, edit, redo, startHistory, undo,
+	type ClipJson, type EditHistory, type EditJson, type InverseJson
+} from './edit.client.ts';
