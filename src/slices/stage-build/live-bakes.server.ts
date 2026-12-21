@@ -45,9 +45,10 @@ function affected({ base, path }: WatchChangeJson, inputs: Map<string, string[]>
 	if (area === 'scenes') {
 		while (parts.length) {
 			const owners = inputs.get(scenePathKey(base, parts.join('/')));
-			if (owners) {
+			if (owners?.length) {
+				// 파일이 놓인 폴더의 장면도 그 파일을 직접 쓸 때만 포함한다.
 				const ids = new Set(owners);
-				return (source) => source.scenes.some((id) => id === name || ids.has(id));
+				return (source) => source.scenes.some((id) => ids.has(id));
 			}
 			parts.pop();
 		}

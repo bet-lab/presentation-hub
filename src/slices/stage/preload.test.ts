@@ -116,6 +116,76 @@ describe('구간의 조건부 매체 준비', () => {
 		expect(requests).toHaveLength(2);
 	});
 
+	it('장면의 실제 영상과 조건부 준비는 같은 첫 프레임과 오류를 기다린다', async () => {
+		const url = '/media/one';
+		const target = document.createElement('div');
+		const clip = document.createElement('video');
+		clip.src = url;
+		clip.preload = 'auto';
+		target.append(clip);
+		const other = document.createElement('div');
+		const elements = vi.spyOn(document, 'createElement');
+		const head = vi.fn();
+		vi.stubGlobal('fetch', head);
+		for (const event of ['loadeddata', 'error']) {
+			const preload = createPreloads(document, () => url);
+			const first = new AbortController();
+			const second = new AbortController();
+			const present = preload(target, [one], Mode.present(), first.signal);
+			let pending = true;
+			const capture = preload(other, [two], Mode.capture(), second.signal).finally(() => { pending = false; });
+			await flush();
+			expect(pending).toBe(true);
+			clip.dispatchEvent(new Event(event));
+			if (event === 'error') await expect(capture).rejects.toThrow('매체를 읽지 못했다');
+			else await capture;
+			await present;
+			first.abort();
+			second.abort();
+		}
+		expect(head).not.toHaveBeenCalled();
+		expect(elements).not.toHaveBeenCalledWith('video');
+	});
+
+	it('공유하는 두 구간의 대기는 각각 취소하고 마지막 구간에서 한 번만 범위 요청을 멈춘다', async () => {
+		const transfers: AbortSignal[] = [];
+		vi.stubGlobal('fetch', async (_: string, options: RequestInit) => {
+			if (options.method === 'HEAD') return new Response(null, {
+				headers: { 'content-type': 'video/mp4', 'content-length': '1024' }
+			});
+			const signal = options.signal;
+			if (!signal) throw new Error('중단 신호가 없다');
+			transfers.push(signal);
+			return new Promise<Response>((_, reject) => signal.addEventListener('abort', () => reject(signal.reason)));
+		});
+		const preload = createPreloads(document, () => '/media/one');
+		const first = new AbortController();
+		const second = new AbortController();
+		const oneReady = preload(document.createElement('div'), [one], Mode.capture(), first.signal);
+		const twoReady = preload(document.createElement('div'), [two], Mode.capture(), second.signal);
+		await flush();
+		expect(transfers).toHaveLength(1);
+		first.abort();
+		await oneReady;
+		expect(transfers[0]?.aborted).toBe(false);
+		second.abort();
+		await twoReady;
+		expect(transfers[0]?.aborted).toBe(true);
+	});
+
+	it('요청과 다른 범위가 오면 영상을 만들지 않고 캡처에 원인을 보낸다', async () => {
+		vi.stubGlobal('fetch', async (_: string, options: RequestInit) => {
+			const headers = { 'content-type': 'video/mp4', 'content-length': '4' };
+			return options.method === 'HEAD' ? new Response(null, { headers }) :
+				new Response('1234', { status: 206, headers: { ...headers, 'content-range': 'bytes 1-4/5' } });
+		});
+		const preload = createPreloads(document, () => '/media/one');
+		const first = new AbortController();
+		const loading = preload(document.createElement('div'), [one], Mode.capture(), first.signal);
+		await expect(loading).rejects.toMatchObject({ cause: new Error('영상 범위를 읽지 못했다 (206)') });
+		first.abort();
+	});
+
 	it('발표에서 한 매체가 실패해도 다른 매체의 준비까지 기다린다', async () => {
 		const delayed = Promise.withResolvers<Response>();
 		vi.stubGlobal('fetch', async (url: string) => url === '/media/one' ? new Response(null, { status: 404 }) : delayed.promise);

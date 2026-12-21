@@ -1,78 +1,112 @@
 import { mediaReady } from '@presentation-hub/scene-kit/core';
+import { objectUrls, type MediaResolver } from './media.client.ts';
 import type { Mode } from './scene-input.values.ts';
+import { readSource, videoBindings, type Source } from './video-source.client.ts';
 
-// 허브의 해시 주소에는 확장자가 없다. 본문을 두 번 받지 않도록 종류만 묻는다. 구운 문서에서는
-// 주소 자체가 종류를 알려 준다. 영상만 blob이 되고, 옆 파일 중 확장자 표에 없는 mov는 bin이다.
-async function isVideo(url: string, signal: AbortSignal): Promise<boolean> {
-	if (url.startsWith('blob:') || url.startsWith('data:video/')) return true;
-	if (url.startsWith('data:')) return false;
-	if (url.startsWith('media/')) return /\.(mp4|webm|mov|bin)$/.test(url);
-	const response = await fetch(url, { method: 'HEAD', signal });
-	if (!response.ok) throw new Error(`매체 형식을 읽지 못했다 (${response.status})`);
-	return response.headers.get('content-type')?.startsWith('video/') === true;
-}
+type Entry = {
+	users: Map<AbortSignal, HTMLElement>;
+	stop: AbortController;
+	ready: Promise<void>;
+	source: Source | null;
+	refresh(): void;
+};
 
-/** 무대에 붙이지 않는다. 마지막 구간이 내려갈 때까지 해독한 요소를 살려 두고, 기다리는 중에도 바로 놓는다. */
-async function prepare(doc: Document, url: string, signal: AbortSignal): Promise<void> {
-	const video = await isVideo(url, signal);
-	if (signal.aborted) return;
-	if (!video) {
+/** 한 화면에서 장면이 그린 매체와 조건부 매체의 준비·수명을 실제 주소별로 공유한다. */
+export function createPreloads(doc: Document, resolve: MediaResolver) {
+	const entries = new Map<string, Entry>();
+	const address = objectUrls();
+
+	const prepare = async (entry: Entry, url: string, direct: Source | null): Promise<void> => {
+		const { signal } = entry.stop;
+		const targets = () => entry.users.values();
+		const videos = videoBindings(doc, url, signal);
+		if (!direct) {
+			entry.refresh = () => videos.refresh(targets());
+			entry.refresh();
+		}
+		try {
+			entry.source = direct ?? await readSource(url, signal, address, videos.drawn);
+		} finally {
+			// 형식이나 전송에 실패해도 장면의 원래 요소가 오류를 받아 자리 표시를 그릴 수 있게 한다.
+			if (!signal.aborted) videos.select(entry.source?.url ?? url, targets());
+		}
+		if (signal.aborted) return;
+		if (entry.source.video) {
+			entry.refresh = () => videos.refresh(targets());
+			return videos.ready(entry.source.preview);
+		}
+		entry.refresh = () => {};
+		// 장면에 붙은 그림은 그 요소로 해독한다. CSS 배경은 같은 주소의 그림으로 해독을 확인한다.
+		const href = new URL(url, doc.baseURI).href;
+		for (const target of targets()) {
+			const drawn = [...target.querySelectorAll('img')].find((el) => el.src === href || el.currentSrc === href);
+			if (drawn) return drawn.decode?.();
+		}
 		const image = doc.createElement('img');
 		signal.addEventListener('abort', () => image.removeAttribute('src'), { once: true });
 		image.src = url;
 		return image.decode();
-	}
-	const clip = doc.createElement('video');
-	clip.muted = true;
-	clip.playsInline = true;
-	clip.preload = 'auto';
-	await new Promise<void>((resolve, reject) => {
-		const done = (): void => {
-			clip.removeEventListener('loadeddata', done);
-			clip.removeEventListener('error', done);
-			if (clip.error !== null && !signal.aborted) reject(clip.error);
-			else resolve();
-		};
-		signal.addEventListener('abort', () => {
-			done();
-			clip.pause();
-			clip.removeAttribute('src');
-			clip.load();
-		}, { once: true });
-		clip.addEventListener('loadeddata', done);
-		clip.addEventListener('error', done);
-		clip.src = url;
-	});
-}
+	};
 
-type Entry = { users: number; stop: AbortController; ready: Promise<void> };
-
-/** 한 화면에서 선언했지만 아직 그리지 않는 매체를 실제 주소별로 한 번만 준비한다. */
-export function createPreloads(doc: Document, resolve: (ref: string) => string) {
-	const entries = new Map<string, Entry>();
-	return async (target: HTMLElement, refs: readonly string[], mode: Mode, signal: AbortSignal): Promise<void> => {
-		// followClip이 src 연결 순서를 기다리는 동안에도 해독·탐색은 장면의 ready와 update가 맡는다.
-		const drawn = new Set([...target.querySelectorAll<HTMLImageElement | HTMLVideoElement>('img,video')]
-			.flatMap((el) => [el.getAttribute('src'), el.src, el.currentSrc, el.dataset.phQueuedSrc]));
-		const urls = new Set(refs.map(resolve));
+	const preload = async (
+		target: HTMLElement, refs: readonly string[], mode: Mode, signal: AbortSignal,
+		shared: (url: string) => boolean = () => false
+	): Promise<void> => {
+		if (signal.aborted) return;
+		const urls = new Set(refs.map((ref) => resolve(ref, signal)));
 		const pending: Promise<boolean>[] = [];
+		const watching = new Set<Entry>();
 		for (const url of urls) {
-			if (drawn.has(url) || drawn.has(new URL(url, doc.baseURI).href)) continue;
 			let entry = entries.get(url);
 			if (!entry) {
-				const stop = new AbortController();
-				entry = { users: 0, stop, ready: prepare(doc, url, stop.signal) };
+				const href = new URL(url, doc.baseURI).href;
+				const image = [...target.querySelectorAll('img')].some((el) => el.src === href || el.currentSrc === href);
+				const clips = [...target.querySelectorAll<HTMLVideoElement | HTMLSourceElement>('video,video source')]
+					.filter((el) => el.src === href);
+				// 장면 하나가 이미 읽는 주소는 그대로 쓴다. 여러 요소가 쓸 영상만 크기를 확인한다.
+				const clip = clips[0]?.closest('video');
+				// 장면이 연결 순서를 기다리는 동안에는 별도의 요청을 시작하지 않는다.
+				if (!image && !clip && [...target.querySelectorAll('video[data-ph-queued-src]')].some((item) =>
+					new URL(item.dataset.phQueuedSrc ?? '', doc.baseURI).href === href
+				)) continue;
+				const reads = clip && clip.getAttribute('preload') !== 'none' && clip.getAttribute('preload') !== 'metadata';
+				const direct = image ? { video: false, url } : clips.length === 1 && reads && !shared(url) ? { video: true, url } : null;
+				entry = { users: new Map([[signal, target]]), stop: new AbortController(), source: null, ready: Promise.resolve(), refresh: () => {} };
 				entries.set(url, entry);
+				entry.ready = prepare(entry, url, direct);
+			} else {
+				entry.users.set(signal, target);
+				entry.refresh();
 			}
-			entry.users++;
+			watching.add(entry);
 			signal.addEventListener('abort', () => {
-				if (--entry.users !== 0) return;
+				entry.users.delete(signal);
+				if (entry.users.size > 0) return entry.refresh();
 				entries.delete(url);
 				entry.stop.abort();
 			}, { once: true });
-			// 발표에서 한 파일을 읽지 못해도 다른 파일의 준비를 앞당겨 끝내지 않는다.
 			pending.push(mediaReady(entry.ready, mode.name));
 		}
-		await Promise.all(pending);
+		// 명령형 장면이 mount 뒤에 주소를 걸거나 미리 구한 주소를 나중에 다시 쓸 수도 있다.
+		const observer = new MutationObserver(() => {
+			for (const entry of watching) entry.refresh();
+		});
+		observer.observe(target, { childList: true, subtree: true, attributes: true, attributeFilter: ['src'] });
+		signal.addEventListener('abort', () => observer.disconnect(), { once: true });
+		// 다른 구간이 여전히 기다리는 주소도 이 구간의 대기에서는 바로 놓는다.
+		const left = Promise.withResolvers<void>();
+		const done = () => left.resolve();
+		signal.addEventListener('abort', done, { once: true });
+		try {
+			await Promise.race([Promise.all(pending), left.promise]);
+		} finally {
+			signal.removeEventListener('abort', done);
+		}
 	};
+	return Object.assign(preload, {
+		resolve(ref: string, owner?: AbortSignal): string {
+			const url = resolve(ref, owner);
+			return entries.get(url)?.source?.url ?? url;
+		}
+	});
 }

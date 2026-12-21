@@ -4,7 +4,7 @@ import { lstat, mkdir, open, readdir, readFile, readlink, realpath, rename, rmdi
 import { join, sep } from 'node:path';
 import * as v from 'valibot';
 import { beginBakeWork, beginBakeWriter, finishBakeWriters, recoverBakeWork } from './bake-recovery.server.ts';
-import { withPublicationLock } from './bake-publish-lock.server.ts';
+import { publicationAvailable, withPublicationLock } from './bake-publish-lock.server.ts';
 import { checkSource, outsideSources } from './bake-output.server.ts';
 
 // 비교기와 독립적으로 읽는 보관 형식. 쓰는 쪽과 재시작 때 읽는 쪽이 같은 검사를 거친다.
@@ -53,6 +53,8 @@ export type BakeStoreInput = {
 	version: BakeComparisonJson['version'];
 	/** 교체한 링크의 상태를 정리 작업보다 먼저 기록한다. */
 	onPublish?(): void;
+	/** 입력 변경과 게시 잠금 경합을 구분해 큐에서 대기 간격을 유지한다. */
+	onBusy?(): void;
 };
 
 const versionKey = ({ engine, browser, comparator }: BakeComparisonJson['version']) => JSON.stringify([engine, browser, comparator]);
@@ -371,6 +373,10 @@ export async function withBakeStaging(
 ): Promise<BakeCompletionJson | null> {
 	if (!await isCurrent()) return null;
 	const home = await openShelf(input);
+	if (!publicationAvailable(home.dir)) {
+		input.onBusy?.();
+		return null;
+	}
 	const previous = current(home);
 	const nonce = randomUUID();
 	const job = process.pid + '-' + nonce;
@@ -421,7 +427,7 @@ export async function withBakeStaging(
 		work.record(root);
 		if (!await isCurrent()) return null;
 		// 비용이 큰 굽기와 입력 대조는 잠금 밖에서 한다. 잠금 안에서 앞 판을 다시 읽고 정리까지 마친다.
-		return await withPublicationLock(home.dir, async () => {
+		return await withPublicationLock(home.dir, async (ownsLock) => {
 			if (current(home) !== previous) return null;
 			const last = previous && await passedName(home, previous);
 			const retained = passed(record) ? name : last;
@@ -434,6 +440,10 @@ export async function withBakeStaging(
 			await checkAliases(home, true);
 			// 마지막 판 확인과 교체 사이에 감시 콜백이 끼어들지 않게 한다.
 			if (!sameOutput() || current(home) !== previous || !unchanged()) return null;
+			if (!ownsLock()) {
+				input.onBusy?.();
+				return null;
+			}
 			renameSync(pointer, join(home.dir, '.current'));
 			published = true;
 			input.onPublish?.();
@@ -442,7 +452,7 @@ export async function withBakeStaging(
 				if (old && old !== retained) await retire(home, input.id, old).catch(() => {});
 			}
 			return record;
-		});
+		}, input.onBusy);
 	} finally {
 		if (published) work?.clear();
 		else if (inode !== undefined) {

@@ -5,6 +5,7 @@ import { dirname, join } from 'node:path';
 import { describe, expect, it, type TestContext } from 'vitest';
 import { scanScenes } from '../../src/slices/scene-catalog/index.server.ts';
 import { buildGeneration, type BuildJson } from '../../src/slices/stage-build/index.server.ts';
+import { scenePathKey } from '../../src/slices/stage-build/scene-source.server.ts';
 import { copyExampleContent, HUB, listFiles, quietLog, tempDir } from '../helpers/build.ts';
 import { HUB_THEME_CONTRACT, themeCss, themeRoot } from '../helpers/theme.ts';
 
@@ -223,6 +224,9 @@ describe('세대를 만드는 동안의 입력', () => {
 		await symlink('..', path(`${card}/root`));
 		const first = success(await build());
 		expect(await cardCode(first)).toContain('COMMON');
+		const owners = new Map(first.manifest.sceneInputs);
+		expect(owners.get(scenePathKey('content', 'scenes/_common/label.ts'))).toEqual(['sample-card']);
+		expect(owners.get(scenePathKey('content', card + '/root'))).toContain('sample-card');
 		// 장면 폴더 밖의 의존 파일도 이 진입점이 내보낸 바이트에 들어간다.
 		await put('scenes/_common/label.ts', "export const label = 'CHANGED';");
 		const second = success(await build());
@@ -231,6 +235,48 @@ describe('세대를 만드는 동안의 입력', () => {
 		expect(after.get('sample-card')).not.toBe(before.get('sample-card'));
 		expect(after.get('title')).toBe(before.get('title'));
 		expect(first.manifest.signatures?.player).toBe(second.manifest.signatures?.player);
+	});
+
+	it('두 진입점이 함께 쓰는 CSS 모듈의 composes, :import와 자산을 두 장면 모두에 귀속한다', async (ctx) => {
+		const { build, put, path } = await fixture(ctx);
+		const declaration = await readFile(path(definition), 'utf8');
+		await put('scenes/peer/scene.ts', declaration.replace('sample-card', 'peer'));
+		for (const file of [entry, 'scenes/peer/Scene.svelte']) {
+			await put(file, `<script>import styles from '../_shared/main.module.css';</script><p class={styles.card}>x</p>`);
+		}
+		await put('scenes/_shared/main.module.css', `
+			:import("./names.css") { label: name; }
+			.card { composes: base from './base.css'; }
+		`);
+		await put('scenes/_shared/names.css', '.name { padding: 23px; }');
+		await put('scenes/_shared/base.css', ".base { background-image: url('./icon.svg'); }");
+		await put('scenes/_shared/icon.svg', '<svg xmlns="http://www.w3.org/2000/svg"><desc>image-set(missing.png)</desc></svg>');
+		const { manifest } = success(await build());
+		const owners = new Map(manifest.sceneInputs);
+		for (const file of ['main.module.css', 'base.css', 'names.css', 'icon.svg', 'missing.png']) {
+			expect(owners.get(scenePathKey('content', 'scenes/_shared/' + file)), file).toEqual(['peer', 'sample-card']);
+		}
+	});
+
+	it('다른 폴더의 빈 glob과 동적 import가 볼 자리도 기록하고 이미 쓰는 파일은 구별한다', async (ctx) => {
+		const { build, put, path } = await fixture(ctx);
+		const declaration = await readFile(path(definition), 'utf8');
+		await put('scenes/peer/scene.ts', declaration.replace('sample-card', 'peer'));
+		await put('scenes/peer/Scene.svelte', `<script>import label from './items/sub/label.txt?raw';</script><p>{label}</p>`);
+		await put('scenes/peer/items/sub/label.txt', 'peer');
+		await put(entry, `<script>import { list } from '../shared';</script><p>{Object.keys(list).length}</p>`);
+		await put('scenes/shared.ts', [
+			"export const list = import.meta.glob('./peer/items/**/*.ts', { eager: true });",
+			"export const options = import.meta.glob('./*.ts', { base: './peer/options' });",
+			"export const load = (name: string) => import(`./peer/parts/${name}.ts`);"
+		].join('\n'));
+		const owners = new Map(success(await build()).manifest.sceneInputs);
+		const users = (file: string) => owners.get(scenePathKey('content', 'scenes/peer/' + file));
+		expect(users('options')).toEqual(['sample-card']);
+		expect(users('parts')).toEqual(['sample-card']);
+		expect(users('items/sub')).toEqual(['peer', 'sample-card']);
+		expect(users('items/sub/label.txt')).toEqual(['peer']);
+		expect(users('Scene.svelte')).toEqual(['peer']);
 	});
 
 	it('같은 내용의 다른 폴더로 링크를 바꿔도 세대 키가 달라진다', async (ctx) => {
