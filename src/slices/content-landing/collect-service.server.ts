@@ -9,7 +9,7 @@ import {
 } from './collect-files.server.ts';
 import { collectedItems, readCollectCommand, type CollectCommand, type CollectRecord, type CollectReply } from './collect.wire.ts';
 import { commandRepositoryId } from './command-checkout.server.ts';
-import { readLibraryFiles, readTransferFiles } from './committed-files.server.ts';
+import { readCatalogFiles, readTransferFiles } from './committed-files.server.ts';
 import { dropPending } from './drop.server.ts';
 import { pendingAt } from './experiment-media-files.server.ts';
 import { checkTracked, mediaPending } from './experiment-media.server.ts';
@@ -49,12 +49,13 @@ async function clean(site: Checkout, base: string) {
 async function validate(
 	site: Checkout, base: string, plan: CollectPlan, library: LibraryPorts, verify: VerifyReferenceMedia
 ) {
-	const original = await readLibraryFiles(site, base);
+	const { library: original, themes } = await readCatalogFiles(site, base);
 	const files = new Map(original.map(({ path, bytes }) => [path, { path, bytes }]));
 	for (const { path, text } of plan.files) files.set(path, { path, bytes: Buffer.from(text) });
 	const before = library.read(original);
 	const after = library.read([...files.values()]);
-	if (!before.ok || !after.ok) throw changed();
+	// 재측정·가져오기로 조각이 달라져 기존 테마의 출처가 끊어지면 수집도 확정하지 않는다.
+	if (!before.ok || !after.ok || library.themes.read([...files.values(), ...themes]).issues.length) throw changed();
 	const prior = collectedItems(before.value.items);
 	const items = collectedItems(after.value.items);
 	const media = new Set(plan.media?.added.map(({ ref }) => ref));

@@ -8,8 +8,9 @@ export type SceneSource = { prefix: string; id: string | null; scenes: string[];
 export const mediaUrl = (ref?: string) => ref ? '/media/' + ref.slice('media:'.length) : undefined;
 
 /** 쪽 번호는 1부터 센다. 유효한 쪽을 선택하지 않았으면 첫 쪽이다. */
-export function pageNumber(item: LibraryItemJson, piece?: string) {
-	const number = piece?.startsWith('page-') ? Number(piece.slice(5)) : 0;
+export function pageNumber(item: LibraryItemJson, piece?: string, sheet?: string | null) {
+	const raw = piece?.startsWith('page-') ? piece.slice(5) : sheet;
+	const number = raw && /^[1-9]\d*$/.test(raw) ? Number(raw) : 0;
 	return item.kind === 'deck' && item.detail?.pages[number - 1] ? number : 1;
 }
 
@@ -35,4 +36,9 @@ export function sceneImage(item: LibraryItemJson, source: SceneSource) {
 export function recording(item: LibraryItemJson) {
 	if (item.kind === 'effect' || item.kind === 'site') return mediaUrl(item.detail?.recording);
 	if (item.kind === 'asset' && item.detail?.kind === 'video') return mediaUrl(item.detail.value);
+}
+
+/** 덱의 쪽 이름만 읽기 좋게 바꾸며 캔버스의 조각 이름은 그대로 보존한다. */
+export function tilePiece(item: LibraryItemJson, piece: string) {
+	return item.kind === 'deck' && piece.startsWith('page-') ? piece.slice(5) + '쪽' : piece;
 }

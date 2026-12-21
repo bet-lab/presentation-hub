@@ -40,6 +40,7 @@ async function inputs(dir: string) {
 		const site = (slug: string, name: string, set = 'sky') => ({
 			kind: 'site', slug, name, source: 'trip', tags: { projects: ['demo'], set },
 			url: 'https://example.org/' + slug + (next ? '/new' : ''), notes: { 빛: next ? '노을' : '한낮' },
+			palette: ['#fed123'], fonts: ['Sans'],
 			media: { dir: 'sky', poster: slug + '.png' }
 		});
 		const entries = [site('sun', next ? '지는 해' : '해'), site('cloud', '구름'), site('hill', '언덕', 'land')];
@@ -83,11 +84,13 @@ it('묶음과 항목을 골라 가져오고 다시 읽어도 원본과 이곳에
 	if (!sun || !cloud) throw new Error('고른 묶음의 두 사이트를 찾을 수 없다.');
 	expect(ids.sort()).toEqual([sun.id, cloud.id].sort());
 	expect(first.sets[0]).toMatchObject({
-		name: '하늘', about, members: [{ item: sun.id }, { item: cloud.id }], created: { how: expect.any(String) }
+		name: '하늘', about, members: [{ item: sun.id }, { item: cloud.id }],
+		created: { how: expect.stringContaining('웹페이지 제작 허브 demo/sky') }
 	});
-	expect(sun.collected.how).toContain('sun');
+	expect(sun.collected.how).toContain('웹페이지 제작 허브 demo/ref-sun · 해');
 	expect(sun).toMatchObject({
 		url: 'https://example.org/sun', notes: expect.stringContaining('한낮'), media: ['media:' + digest(initial)],
+		detail: { colors: ['#fed123'], fonts: ['Sans'], captures: ['media:' + digest(initial)] },
 		marks: { like: true, reasons: ['빛'], note: expect.stringContaining('산뜻함') }
 	});
 	expect(sun.marks?.note).toContain('여백');
@@ -111,6 +114,7 @@ it('묶음과 항목을 골라 가져오고 다시 읽어도 원본과 이곳에
 	const changed = await item(root, sun.id);
 	expect(changed).toMatchObject({
 		title: '지는 해', collected: sun.collected, url: 'https://example.org/sun/new',
+		detail: { colors: ['#fed123'], fonts: ['Sans'], captures: ['media:' + digest(revised)] },
 		notes: expect.stringContaining('노을'), media: ['media:' + digest(revised)]
 	});
 	expect(changed.marks).toBeUndefined();

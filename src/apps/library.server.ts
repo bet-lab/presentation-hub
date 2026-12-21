@@ -1,6 +1,9 @@
 /** GET·조건부 편집·고정한 커밋·작업 폴더가 같은 항목과 묶음 검사를 사용한다. */
+import { themeIssues } from '../slices/content-landing/index.server.ts';
 import { listDeckMedia } from '../slices/deck-catalog/index.server.ts';
 import { checkContentMedia, type ReadCheckout } from '../slices/media/index.server.ts';
+import { checkReference } from '../slices/requests/index.ts';
+import { editTheme, readThemeFolder, readThemes, themePath, themeUsage } from '../slices/themes/index.server.ts';
 import { changeItem, checkCanvases, decodeLibraryJson, readReferences } from '../slices/references/index.server.ts';
 import {
 	collectLibrary, editLibraryFile, readLibraryFolder, referenceFiles, type LibraryFile, type LibraryResult
@@ -32,7 +35,30 @@ export async function readLibraryAt(contentRoot: string) {
 	return catalog(await readLibraryFolder(contentRoot));
 }
 
-/** 검사 대상 폴더는 하나다. 격리한 사본에서는 기기 매체만 공용 Git 폴더에서 찾는다. */
-export async function checkLibraryMedia(roots: { hubRoot: string; contentRoot: string }, ports: { readCheckout: ReadCheckout }) {
-	return checkContentMedia(roots, await listDeckMedia(roots), await readLibraryAt(roots.contentRoot), ports);
+const ports = { checkReference, decodeLibraryJson, readLibrary };
+const themeCatalog = (files: readonly LibraryFile[]) => readThemes(files, ports);
+
+export const themeApi = {
+	path: themePath,
+	folder: readThemeFolder,
+	read: (
+		files: readonly LibraryFile[],
+		items: readonly { id: string; from?: string }[] = [],
+		decks: readonly { id: string; theme: string }[] = []
+	) => {
+		const result = themeCatalog(files);
+		return { ...result, usage: themeUsage(result.themes.map(({ meta }) => meta), items, decks) };
+	},
+	edit: (files: readonly LibraryFile[], id: string, patch: Uint8Array) =>
+		editTheme(themeCatalog(files), id, patch, decodeLibraryJson)
+};
+
+/** 작업 폴더와 반영 후보에서 한 번 읽은 참고를 매체와 테마의 출처 검사에 함께 넘긴다. */
+export async function checkLibraryMedia(
+	roots: { hubRoot: string; contentRoot: string }, media: { readCheckout: ReadCheckout }, report?: (issue: string) => void
+) {
+	const source = await readLibraryFolder(roots.contentRoot);
+	const checked = await checkContentMedia(roots, await listDeckMedia(roots), catalog(source), media);
+	const issues = await themeIssues(themeApi, roots.contentRoot, source, checked.issues, report);
+	return { ...checked, issues: [...checked.issues, ...issues] };
 }

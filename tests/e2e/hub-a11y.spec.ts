@@ -5,9 +5,10 @@ import { expect, test, type Browser, type Page } from '@playwright/test';
 import { copyExampleContent } from '../helpers/build.ts';
 import { deckJson, putDeck } from '../helpers/decks.ts';
 import { startHub, type Hub } from '../helpers/hub.ts';
+import { button, DECK, detail, FOURTH, loaded, tile, TITLE } from '../helpers/library-e2e.ts';
 import { themeCss } from '../helpers/theme.ts';
 
-// 허브 화면의 접근성. 화면(덱 목록의 카드 격자와 표, 장면 화면)과 연 상태(명령 팔레트, 단축키 표, 작업 공간 메뉴, 테마 오류 대화창, 좁은 폭의
+// 허브 화면의 접근성. 화면(덱 목록의 카드 격자와 표, 장면과 참고 화면)과 연 상태(명령 팔레트, 단축키 표, 작업 공간 메뉴, 테마 오류 대화창, 좁은 폭의
 // 사이드바 시트)를 밝게·어둡게 연 뒤 axe 로 보고, impact 가 serious·critical 인 위반이 없어야 한다. 그보다 낮은 것은 시험의
 // 첨부(axe-*.json)에 남기기만 한다.
 // 화면은 공유 서버(예제 내용)로 본다. 테마 오류 대화창과 카드의 상태가 섞인 덱 목록은 예제 내용을 리포 밖에 복사해 고친 사본에
@@ -146,6 +147,38 @@ test('화면마다 밝게·어둡게, 대화창·메뉴·명령 팔레트를 연
 				await expect(row(page, 'demo')).toBeVisible({ timeout: WAIT });
 				await hydrated(page);
 				await expectNoSeriousViolations(page, `decks-table-${scheme}`);
+			});
+
+			await test.step(`/library의 격자·옆 패널과 열린 층 · ${label}`, async () => {
+				await page.goto('/library');
+				await hydrated(page);
+				await expectScheme(page, scheme);
+				await loaded(page.getByRole('group', { name: '참고 목록' }).locator('img'), 5);
+				await expect(page.getByRole('article', { name: /차트에서 먼저/ })).toBeVisible();
+				await expectNoSeriousViolations(page, `library-grid-${scheme}`);
+
+				await page.goto(FOURTH);
+				await expect(page.getByRole('complementary', { name: TITLE })).toBeVisible();
+				await expect(button(detail(page), '4쪽')).toHaveAttribute('aria-pressed', 'true');
+				await loaded(detail(page).getByRole('img'));
+				await expectNoSeriousViolations(page, `library-panel-${scheme}`);
+				await tile(page, DECK).focus();
+				await page.keyboard.press('Shift+Slash');
+				await expect(shortcuts(page).getByText('참고 검색')).toBeVisible();
+				await expectNoSeriousViolations(page, `library-shortcuts-${scheme}`);
+				await page.keyboard.press('Escape');
+				await expect(shortcuts(page)).toHaveCount(0);
+				await page.keyboard.press('ControlOrMeta+k');
+				await expect(palette(page).getByRole('option', { name: new RegExp(TITLE) })).toBeVisible();
+				await expectNoSeriousViolations(page, `library-palette-${scheme}`);
+				await page.keyboard.press('Escape');
+				await expect(palette(page)).toHaveCount(0);
+				await page.getByTestId('workspace-menu').click();
+				await expect(page.getByRole('menu')).toBeVisible();
+				await expectNoSeriousViolations(page, `library-menu-${scheme}`);
+				await page.keyboard.press('Escape');
+				await expect(page.getByRole('menu')).toHaveCount(0);
+				await expect(detail(page)).toBeVisible();
 			});
 
 			await test.step(`/scenes · ${label}`, async () => {

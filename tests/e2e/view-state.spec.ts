@@ -1,7 +1,8 @@
 import { expect, test, type Locator, type Page } from '@playwright/test';
+import { button, DECK, detail, tile, TITLE } from '../helpers/library-e2e.ts';
 
 // 보기 상태(허브 화면 계획 6.1절). 주소의 ? 뒤가 정본이고, load 가 읽지 않는 것은 얕게 바꾼다.
-// 덱 목록 화면의 거르개 글(?q=)로 본다. 공유 서버(예제 내용)를 쓰고 내용을 고치지 않는다.
+// 덱 목록의 거르개 글과 참고 화면의 조건·조각 선택을 본다. 공유 서버(예제 내용)를 쓰고 내용을 고치지 않는다.
 
 const filter = (page: Page): Locator => page.getByRole('searchbox', { name: '덱 거르기' });
 const demo = (page: Page): Locator => page.locator('[data-testid="deck-card"][data-deck-id="demo"]');
@@ -116,4 +117,55 @@ test('얕게 바꾼 보기 상태가 화면에 바로 보이고 다시 읽은 �
 	await page.goto('/decks?q=%EC%97%86%EB%8A%94');
 	await expect(filter(page)).toHaveValue('없는');
 	await expect(page.getByTestId('deck-list-no-match')).toBeVisible();
+});
+
+test('참고의 한글 검색·거르개·크기·조각은 방문 기록을 늘리지 않고 새로고침 뒤 복원된다', async ({ page }) => {
+	await page.goto('/library');
+	const deck = tile(page, DECK);
+	await expect(deck).toBeVisible();
+	const width = await deck.evaluate((el) => el.clientWidth);
+	const before = await page.evaluate(() => history.length);
+	const asked: string[] = [];
+	page.on('request', (req) => {
+		if (req.isNavigationRequest() || new URL(req.url()).pathname.endsWith('/__data.json')) asked.push(req.url());
+	});
+	const field = page.getByRole('textbox', { name: '참고 검색' });
+	await field.focus();
+	// 실제 한국어 입력기를 켤 수 없어 조합 중인 입력과 확정 사건을 따로 보낸다.
+	await field.evaluate((el: HTMLInputElement) => {
+		el.dispatchEvent(new CompositionEvent('compositionstart', { bubbles: true }));
+		el.value = 'ㅎ';
+		el.dispatchEvent(new InputEvent('input', { bubbles: true, isComposing: true, data: 'ㅎ' }));
+	});
+	await expect(page).toHaveURL(/\/library$/);
+	await field.evaluate((el: HTMLInputElement) => {
+		el.value = '한 칸';
+		el.dispatchEvent(new CompositionEvent('compositionend', { bubbles: true, data: el.value }));
+	});
+	await expect(page).toHaveURL((url) => url.searchParams.get('q') === '한 칸');
+	await expect(field).toBeFocused();
+	const kind = button(page.getByRole('group', { name: '종류' }), '발표 자료');
+	const tag = page.getByRole('combobox', { name: '태그' });
+	await kind.click();
+	await tag.selectOption('발표 구성');
+	await button(page, '즐겨찾기').click();
+	const dense = button(page, '작은 타일');
+	await dense.click();
+	await expect.poll(() => deck.evaluate((el) => el.clientWidth)).toBeLessThan(width);
+	await deck.click();
+	await button(detail(page), '4쪽').click();
+	const query = { q: '한 칸', tab: 'deck', tag: '발표 구성', favorites: '1', dense: '1', item: DECK, piece: 'page-4' };
+	await expect(page).toHaveURL((url) => Object.entries(query).every(([key, value]) => url.searchParams.get(key) === value));
+	expect(await page.evaluate(() => history.length)).toBe(before);
+	expect(asked).toEqual([]);
+	const address = page.url();
+	await page.reload();
+	await expect(page.getByRole('complementary', { name: TITLE })).toBeVisible();
+	await expect(field).toHaveValue(query.q);
+	await expect(kind).toHaveAttribute('aria-pressed', 'true');
+	await expect(tag).toHaveValue(query.tag);
+	for (const control of [dense, button(page, '즐겨찾기').first(), button(detail(page), '4쪽')]) {
+		await expect(control).toHaveAttribute('aria-pressed', 'true');
+	}
+	await expect(page).toHaveURL(address);
 });

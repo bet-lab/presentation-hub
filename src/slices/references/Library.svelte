@@ -5,7 +5,7 @@
 	import type { Group, Readers, Statement, StatementPatch } from './browser.client.ts';
 
 	let props: {
-		api: string; eventsUrl: string; generation: { id: string | null; scenes: string[] };
+		api: string; eventsUrl: string; generation: { id: string | null; scenes: string[] } | null; pending: boolean;
 		query: string; move: (search: '' | `?${string}`) => Promise<void>; refresh: () => Promise<void>;
 		readers: Readers;
 		GroupView: Component<{ group: Group; active: boolean; toggle: () => void; copy: () => void }>;

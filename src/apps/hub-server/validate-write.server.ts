@@ -25,7 +25,7 @@ export function withValidatedWriteCandidate(input: CandidateInput, use: (candida
 		listScenes: scanScenes,
 		listDecks: (contentRoot, generation) =>
 			listDecks({ contentRoot, scenes: sceneMetasOf({ generation, lastBuild: null }) }),
-		checkMedia: (roots, commonDir) => checkLibraryMedia(roots, sharedMedia(commonDir)),
+		checkMedia: (roots, commonDir) => checkLibraryMedia(roots, sharedMedia(commonDir), input.reportLibrary),
 		checkScenes: (o, commonDir) => {
 			const shelf = openMediaShelf(o, sharedMedia(commonDir));
 			return withCaptureBrowser('chromium', (withPage) => checkScenes({ ...o, saveReport: false }, {

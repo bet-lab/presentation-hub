@@ -1,6 +1,6 @@
 /** 알림, 충돌과 응답 유실이 초안이나 다른 사람의 판정을 지우지 않는지 본다. */
 import { expect, it } from 'vitest';
-import { Editor } from './editor.svelte.ts';
+import { createEditor } from './editor.svelte.ts';
 import { readTag } from './screen.wire.ts';
 
 /** 파일별 HTTP 경계가 실제로 낸 조건과 본문을 수집한다. */
@@ -10,7 +10,7 @@ function fixture() {
 	let result = 204;
 	let offline = false;
 	const writes: unknown[] = [];
-	const editor = new Editor<string, { text: string }>({
+	const editor = createEditor<string, { text: string }>({
 		url: '/api/library/statements/first', signal: new AbortController().signal,
 		writable: () => writable, saved: () => {}, parse: (value) => typeof value === 'string' ? value : null,
 		request: async (_, options) => {

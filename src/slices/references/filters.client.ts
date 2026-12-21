@@ -3,11 +3,11 @@ import type { LibraryItemJson } from './item.wire.ts';
 
 export const kinds = { '': '전체', site: '사이트', deck: '발표 자료', effect: '효과', taste: '취향', asset: '애셋' };
 const instructions = new Map(Object.entries({
-	site: '사이트 화면과 스크롤 영상을 모읍니다. pnpm ref:site <주소>',
-	deck: '발표 자료의 PDF와 쪽별 측정값을 모읍니다. pnpm ref:deck <PDF 파일>',
-	effect: '눈여겨본 움직임을 모읍니다. pnpm ref:effect <영상 또는 주소> --from <초> --to <초>',
-	taste: '취향을 잰 캔버스를 모읍니다. pnpm ref:canvas <폴더> --from <원본 항목>',
-	asset: '수집한 참고에서 그림, 색, 글꼴을 골라 애셋으로 저장하면 여기에 표시됩니다.'
+	site: '사이트 화면과 스크롤 영상을 모읍니다. pnpm --dir <허브> ref:site <주소>',
+	deck: '발표 자료의 PDF와 쪽별 측정값을 모읍니다. pnpm --dir <허브> ref:deck <PDF 파일>',
+	effect: '눈여겨본 움직임을 모읍니다. pnpm --dir <허브> ref:effect <영상 파일 또는 주소> --from <초> --to <초>',
+	taste: '참고 항목에서 눈여겨본 배치와 움직임을 캔버스로 모읍니다. pnpm --dir <허브> ref:canvas <폴더> --from <원래 항목 id>',
+	asset: '참고에서 모은 그림, 영상, 색과 글꼴을 여기에 표시합니다.'
 }));
 
 /** 알려진 탭만 사용하고 검색어의 입력 중 공백은 보존한다. */
@@ -32,5 +32,5 @@ export function matches(item: LibraryItemJson, filters: Filters) {
 /** 조건으로 숨겨진 항목과 아직 수집하지 않은 종류를 구별한다. */
 export function emptyText(items: LibraryItemJson[], filters: Filters) {
 	if (items.some((item) => !filters.tab || item.kind === filters.tab)) return '조건에 맞는 참고가 없습니다.';
-	return instructions.get(filters.tab) ?? '아직 모은 참고가 없습니다. 작업 사본에서 pnpm ref:site <주소>로 시작하세요.';
+	return instructions.get(filters.tab) ?? '아직 모은 참고가 없습니다. 작업 사본에서 pnpm --dir <허브> ref:site <주소>로 시작하세요.';
 }

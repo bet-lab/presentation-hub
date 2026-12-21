@@ -71,10 +71,10 @@ async function unresolved(live: WriterCheckout, name: string) {
 async function canRestoreLibrary(live: WriterCheckout, commit: string, ports?: LibraryPorts) {
 	const site = await bindCheckout(live);
 	const files = await readTransferFiles(site, commit, 'library');
-	if (!files.library.length) return true;
+	if (!files.library.length && !files.themes.length) return true;
 	if (!ports) return false;
 	const result = ports.read(files.library);
-	if (!result.ok) return false;
+	if (!result.ok || ports.themes.read([...files.library, ...files.themes]).issues.length) return false;
 	const { hashes } = result.value;
 	if (hashes.length) await ports.verifyMedia(site.root, site.commonDir, files.media, hashes);
 	checkAnchor(site);
