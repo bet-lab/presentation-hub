@@ -182,6 +182,15 @@ test('missing image rejects capture and leaves a placeholder in presentation', a
 	expect(missing.status()).toBe(404);
 });
 
+test('a video request aborted without a replacement rejects even the hidden first stop', async ({ page }) => {
+	await page.route('**/media/' + VIDEO_SHA, (route) => route.abort('aborted'));
+	await open(page, '/decks/layout-720/capture');
+	const failure = await page.evaluate(() => window.__deck.ready().then(
+		() => null, (error: Error) => ({ name: error.name, message: error.message })
+	));
+	expect(failure).toEqual({ name: 'ready-failed', message: expect.stringContaining('매체를 읽지 못했다') });
+});
+
 test('a native decoder error during video seek rejects capture readiness', async ({ page }) => {
 	await open(page, '/decks/layout-720/capture');
 	await seek(page, 2);
@@ -213,58 +222,61 @@ test('invalid image width reports the offending box field', async ({ page }) => 
 	expect(failure).toEqual({ name: 'deck-rejected', message: expect.stringContaining('/segments/0/props/boxes/3/width') });
 });
 
-test('hub, inline HTML, and extracted ZIP paint identical frames at every stop', async ({ browserName }, info) => {
-	info.setTimeout(100_000);
-	if (browserName === 'firefox') throw new Error('capture engine unavailable');
-	const dir = join(work.dir, 'baked');
-	await mkdir(dir);
-	const built = await runAutoBake({ hubRoot: HUB, contentRoot: content, cacheDir: cache, stagingDir: dir, id: 'layout-720' });
-	expect(built.ok, JSON.stringify(built)).toBe(true);
-	const segmentIds = ['whole', 'whole', 'whole', 'whole', 'slice', 'slice', 'slice', 'slice'];
-	const verifier = createBakeVerifier(browserName);
-	try {
-		const report = await verifier.compare({
-			url: hub.url + '/decks/layout-720/capture',
-			htmlPath: join(dir, 'deck.html'),
-			zipPath: join(dir, 'deck.zip'),
-			diagnosticsDir: info.outputPath('bake-differences'),
-			canvas: { w: 1280, h: 720 }, segmentIds
-		});
-		await writeFile(info.outputPath('layout-bake.json'), JSON.stringify(report, null, 2));
-		expect(report.failures).toEqual([]);
-		expect(report.ok).toBe(true);
-		expect(report.checks.filter((item) => item.phase === 'compare')).toHaveLength(segmentIds.length * 2);
-	} finally {
-		await verifier.close();
-	}
-});
+// Exercise the full-size MP4 (concurrent range requests) and the saturated seek probe (print color).
+for (const id of ['layout-pdf', 'layout-720']) {
+	test(`${id} hub, inline HTML, and extracted ZIP paint identical frames at every stop`, async ({ browserName }, info) => {
+		info.setTimeout(100_000);
+		if (browserName === 'firefox') throw new Error('capture engine unavailable');
+		const dir = join(work.dir, 'baked-' + id);
+		await mkdir(dir);
+		const built = await runAutoBake({ hubRoot: HUB, contentRoot: content, cacheDir: cache, stagingDir: dir, id });
+		expect(built.ok, JSON.stringify(built)).toBe(true);
+		const segmentIds = ['whole', 'whole', 'whole', 'whole', 'slice', 'slice', 'slice', 'slice'];
+		const verifier = createBakeVerifier(browserName);
+		try {
+			const report = await verifier.compare({
+				url: hub.url + `/decks/${id}/capture`,
+				htmlPath: join(dir, 'deck.html'),
+				zipPath: join(dir, 'deck.zip'),
+				diagnosticsDir: info.outputPath('bake-differences'),
+				canvas: { w: 1280, h: 720 }, segmentIds
+			});
+			await writeFile(info.outputPath('layout-bake.json'), JSON.stringify(report, null, 2));
+			expect(report.failures).toEqual([]);
+			expect(report.ok).toBe(true);
+			expect(report.checks.filter((item) => item.phase === 'compare')).toHaveLength(segmentIds.length * 2);
+		} finally {
+			await verifier.close();
+		}
+	});
 
-test('PDF keeps the arrival, revealed shape, and sought video frame on their own pages', async ({ page, browserName }, info) => {
-	info.setTimeout(120_000);
-	const out = join(work.dir, 'layout.pdf');
-	const printed = await run(process.execPath, [
-		'build/pdf.js', 'layout-pdf', '--content', content, '--out', out, '--engine', browserName
-	], HUB);
-	expect(printed.code, printed.output).toBe(0);
-	const bytes = new Uint8Array(await readFile(out));
-	const pdf = await readPdf(bytes);
-	expect(pdf.title).toBe(TITLE);
-	expect(pdf.pages.map(({ width, height }) => [width, height])).toEqual(Array.from({ length: 8 }, () => [960, 540]));
-	const drawn = await drawPdf(page, bytes, 4 / 3);
-	await page.setViewportSize({ width: 1280, height: 720 });
-	await open(page, '/decks/layout-pdf/capture');
-	const differences = [];
-	for (const [at, png] of drawn.entries()) {
-		await seek(page, at);
-		expectLayering(png, at % 4);
-		const change = pixelDifference(png, await snapshot(page), 48, 96);
-		differences.push({ at, ...change });
-	}
-	await writeFile(info.outputPath('layout-pdf.json'), JSON.stringify(differences, null, 2));
-	for (const { at, luma, color, area, shift } of differences) {
-		expect(luma, `page ${at + 1} luminance`).toBeLessThanOrEqual(0.001);
-		expect(color, `page ${at + 1} channel`).toBeLessThanOrEqual(0.001);
-		expect(area, `page ${at + 1} tile mean`).toBeLessThanOrEqual(16);
-		expect(shift, `page ${at + 1} image mean`).toBeLessThanOrEqual(3);
-	}
-});
+	test(`${id} PDF keeps the arrival, revealed shape, and sought video frame on their own pages`, async ({ page, browserName }, info) => {
+		info.setTimeout(120_000);
+		const out = join(work.dir, id + '.pdf');
+		const printed = await run(process.execPath, [
+			'build/pdf.js', id, '--content', content, '--out', out, '--engine', browserName
+		], HUB);
+		expect(printed.code, printed.output).toBe(0);
+		const bytes = new Uint8Array(await readFile(out));
+		const pdf = await readPdf(bytes);
+		expect(pdf.title).toBe(TITLE);
+		expect(pdf.pages.map(({ width, height }) => [width, height])).toEqual(Array.from({ length: 8 }, () => [960, 540]));
+		const drawn = await drawPdf(page, bytes, 4 / 3);
+		await page.setViewportSize({ width: 1280, height: 720 });
+		await open(page, `/decks/${id}/capture`);
+		const differences = [];
+		for (const [at, png] of drawn.entries()) {
+			await seek(page, at);
+			expectLayering(png, at % 4);
+			const change = pixelDifference(png, await snapshot(page), 48, 96);
+			differences.push({ at, ...change });
+		}
+		await writeFile(info.outputPath('layout-pdf.json'), JSON.stringify(differences, null, 2));
+		for (const { at, luma, color, area, shift } of differences) {
+			expect(luma, `page ${at + 1} luminance`).toBeLessThanOrEqual(0.001);
+			expect(color, `page ${at + 1} channel`).toBeLessThanOrEqual(0.001);
+			expect(area, `page ${at + 1} tile mean`).toBeLessThanOrEqual(16);
+			expect(shift, `page ${at + 1} image mean`).toBeLessThanOrEqual(3);
+		}
+	});
+}

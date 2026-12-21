@@ -64,6 +64,48 @@ afterEach(() => {
 	document.body.replaceChildren();
 });
 
+/** 첫 프레임을 기다리는 동안의 연결·해제 시점을 시험이 직접 정한다. */
+function loadingVideo(): HTMLVideoElement {
+	const video = stubVideo([]);
+	video.preload = 'auto';
+	Object.defineProperty(video, 'readyState', { value: HTMLMediaElement.HAVE_NOTHING });
+	return video;
+}
+
+it('같은 영상을 여는 동안에만 다음 연결을 미루고, 내려간 요소에는 뒤늦게 주소를 붙이지 않는다', async () => {
+	const videos = Array.from({ length: 3 }, loadingVideo);
+	const [first, second, gone] = videos.map((video) => followClip(video, 'same.mp4'));
+	expect(videos.map((video) => video.getAttribute('src'))).toEqual(['same.mp4', null, null]);
+	gone.stop();
+	first.stop();
+	await first.read;
+	expect(videos.map((video) => video.getAttribute('src'))).toEqual([null, 'same.mp4', null]);
+	Object.defineProperty(videos[1], 'error', { value: { code: 2 } });
+	videos[1].dispatchEvent(new Event('error'));
+	await expect(second.read).rejects.toThrow('영상을 읽지 못했다');
+	await gone.read;
+	second.stop();
+});
+
+it('첫 영상과 대기 중인 영상을 내려도 남은 두 요소의 첫 읽기가 겹치지 않는다', async () => {
+	const videos = Array.from({ length: 4 }, loadingVideo);
+	const [first, next, gone, last] = videos.map((video) => followClip(video, 'shared.mp4'));
+	const sources = () => videos.map((video) => video.getAttribute('src'));
+	gone.stop();
+	await gone.read;
+	expect(sources()).toEqual(['shared.mp4', null, null, null]);
+	first.stop();
+	await first.read;
+	expect(sources()).toEqual([null, 'shared.mp4', null, null]);
+	videos[1].dispatchEvent(new Event('loadeddata'));
+	await until(() => videos[3].hasAttribute('src'));
+	expect(sources()).toEqual([null, 'shared.mp4', null, 'shared.mp4']);
+	videos[3].dispatchEvent(new Event('loadeddata'));
+	await Promise.all([next.read, last.read]);
+	next.stop();
+	last.stop();
+});
+
 describe('followClip 의 follow', () => {
 	it('멈춘 자리로 탐색해 그 프레임을 보이면 끝난다', async () => {
 		const clip = followClip(stubVideo(seeks), '/media/clip.webm');

@@ -47,6 +47,11 @@ const apart = (a: number, b: number, d: number): number => {
 	return Math.min(gap, d - gap);
 };
 
+// 같은 문서에서 같은 영상을 동시에 열면 Chrome이 겹친 범위 요청 하나를 206 응답 도중 취소한다.
+// 같은 주소의 첫 프레임 읽기만 차례로 시작한다. 바이트나 준비 결과를 공유하지 않는다.
+const firstFrames = new Map<string, Promise<void>>();
+
+/** 각 요소가 제 첫 프레임과 탐색을 직접 확인한다. 장면이 내려갈 때 stop으로 대기와 재생을 끝낸다. */
 export function followClip(video: HTMLVideoElement, src: string): Clip {
 	// 입력마다 번호를 붙인다. 앞 입력은 제 번호가 마지막인지로 뒤 입력이 왔는지 안다
 	let seq = 0;
@@ -67,7 +72,22 @@ export function followClip(video: HTMLVideoElement, src: string): Clip {
 		video.addEventListener('loadeddata', done);
 		video.addEventListener('error', done);
 	});
-	video.src = src;
+	// 메타데이터만 읽는 요소는 재생 전까지 첫 프레임이 오지 않을 수 있다.
+	if (video.preload !== 'auto' || !endRead) {
+		video.src = src;
+	} else {
+		const earlier = firstFrames.get(src);
+		// 대기 중에 stop으로 내 읽기가 끝나도 뒤 요소는 내 앞 순서가 끝날 때까지 기다린다.
+		const turn = earlier ? earlier.then(() => {
+			if (!stopped) video.src = src;
+			return loaded;
+		}) : loaded;
+		if (!earlier) video.src = src;
+		firstFrames.set(src, turn);
+		void turn.then(() => {
+			if (firstFrames.get(src) === turn) firstFrames.delete(src);
+		});
+	}
 
 	// stop 은 stopped 를 먼저 세우고 기다리던 일을 끝내므로, 놓은 영상은 여기서 읽지 못한 것으로 세지 않는다
 	const read = loaded.then(() => {
