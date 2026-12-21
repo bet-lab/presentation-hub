@@ -2,7 +2,7 @@ import { realpath, stat } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
-import { hubRootFrom, resolveCacheDir } from '../../platform/settings.server.ts';
+import { cacheDirPath, hubRootFrom } from '../../platform/settings.server.ts';
 import { withBakeLock, writeExport } from './bake-output.server.ts';
 import { withBakeSources, type SingleFileJson } from './builder.server.ts';
 import type { BuildRequestJson, OpenedDeckJson, PresenterDeckJson, SceneMetaListJson } from './generation.wire.ts';
@@ -192,10 +192,8 @@ export async function bakeMain(
 		const path = args.content ? resolve(base, args.content) : linked ? cwd : join(hubRoot, 'examples/content');
 		const contentRoot = await realpath(path).catch(() => null);
 		if (contentRoot === null || !(await stat(contentRoot)).isDirectory()) return usage(`내용 폴더가 없다: ${path}`);
-		const cache = resolveCacheDir(env, cwd);
 		const sources = await protectedRoots({ hubRoot, contentRoot }, args.id, ports);
-		const cachePath = env.HUB_CACHE_DIR ? resolve(cwd, env.HUB_CACHE_DIR) : cache;
-		return await withBakeLock(cachePath, sources, async (cacheDir) => {
+		return await withBakeLock(cacheDirPath(env, cwd), sources, async (cacheDir, cache) => {
 			const dir = join(cacheDir, 'result');
 			const result = await buildDeck({ hubRoot, contentRoot, cacheDir }, args, dir, ports);
 			if (!result.ok) {

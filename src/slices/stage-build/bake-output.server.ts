@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { createReadStream } from 'node:fs';
-import { lstat, mkdir, mkdtemp, open, readdir, realpath, rename, rm, rmdir } from 'node:fs/promises';
-import { basename, dirname, isAbsolute, join, relative, sep } from 'node:path';
+import { lstat, mkdir, mkdtemp, open, readdir, readlink, realpath, rename, rm, rmdir } from 'node:fs/promises';
+import { basename, dirname, isAbsolute, join, parse, relative, resolve, sep } from 'node:path';
 
 const LOCK = '.bake.lock';
 const code = (error: unknown): unknown => error instanceof Error && 'code' in error ? error.code : null;
@@ -23,26 +23,36 @@ function checkSource(path: string, sources: readonly string[]): void {
 	}
 }
 
-/** 있는 조상의 링크를 먼저 풀고 그 아래만 만든다. 끊어진 링크는 없는 폴더로 치지 않는다. */
+/** 각 링크가 바로 가리키는 경로도 처음부터 검사한다. realpath 는 순환·끊어진 링크를 거절하고 최종 경로를 대조하는 데 쓴다. */
 async function outsideSources(dir: string, sources: readonly string[], cache?: string): Promise<string> {
-	checkSource(dir, sources);
-	let current = dir;
-	while ((await entry(current)) === null) current = dirname(current);
-	const target = join(await realpath(current), relative(current, dir));
-	checkSource(target, sources);
-	// 바깥의 링크가 소스 안으로 들어왔다가 다른 링크로 다시 나가는 경로도 거절한다.
-	for (let parent = dirname(current); parent !== dirname(parent); parent = dirname(parent)) {
-		checkSource(await realpath(parent), sources);
-	}
-	// 캐시의 작업 파일은 덮어쓰지 않는다. exports 자체가 링크이거나 그 안에서 밖으로 나가도 거절한다.
-	if (cache !== undefined && (inside(cache, dir) || inside(cache, target))) {
-		const exportsDir = join(cache, 'exports');
-		if (!inside(exportsDir, target) || (inside(cache, dir) && !inside(exportsDir, dir)) || (await entry(exportsDir))?.isSymbolicLink()) {
-			throw new Error(`캐시 안에서는 exports 폴더에만 출력할 수 있다: ${dir}`);
+	const cacheError = () => new Error(`캐시 안에서는 exports 폴더에만 출력할 수 있다: ${dir}`);
+	const changed = () => new Error(`쓰려는 폴더가 바뀌었다: ${dir}`);
+	async function walk(base: string, path: string): Promise<string> {
+		const { root } = parse(path);
+		let current = root || base;
+		// 링크 안의 .. 를 미리 접으면 그 앞에서 보호 경로를 지난 사실이 사라진다.
+		for (const part of path.slice(root.length).split(sep)) {
+			if (!part || part === '.') continue;
+			const next = join(current, part);
+			checkSource(next, sources);
+			const found = await entry(next);
+			const real = found ? await realpath(next) : next;
+			checkSource(real, sources);
+			const link = found?.isSymbolicLink() ? await readlink(next) : null;
+			if (cache !== undefined && inside(cache, current)) {
+				const exportsDir = join(cache, 'exports');
+				if (!inside(exportsDir, next) || !inside(exportsDir, real)) throw cacheError();
+				if (link !== null && (next === exportsDir || !inside(exportsDir, resolve(current, link)))) throw cacheError();
+			}
+			if (link !== null && await walk(current, link) !== real) throw changed();
+			current = real;
 		}
+		return current;
 	}
+	const target = await walk('', resolve(dir));
+	if (target === cache) throw cacheError();
 	await mkdir(target, { recursive: true });
-	if (await realpath(target) !== target) throw new Error(`쓰려는 폴더가 바뀌었다: ${target}`);
+	if (await realpath(target) !== target) throw changed();
 	return target;
 }
 
@@ -70,7 +80,7 @@ async function recover(lock: string): Promise<void> {
 }
 
 /** 비어 있지 않은 폴더끼리의 rename 은 실패한다. 주인의 이름과 빈 작업 폴더가 한 번에 나타난다. */
-export async function withBakeLock<T>(cache: string, sources: readonly string[], run: (work: string) => Promise<T>): Promise<T> {
+export async function withBakeLock<T>(cache: string, sources: readonly string[], run: (work: string, home: string) => Promise<T>): Promise<T> {
 	const home = await outsideSources(cache, sources);
 	const lock = join(home, LOCK);
 	const owner = `${process.pid}-${randomUUID()}`;
@@ -89,7 +99,7 @@ export async function withBakeLock<T>(cache: string, sources: readonly string[],
 		await rm(proposed, { recursive: true, force: true });
 	}
 	try {
-		return await run(work);
+		return await run(work, home);
 	} finally {
 		await rm(work, { recursive: true, force: true });
 		// 빈 잠금 폴더를 다음 실행이 벌써 갈아 끼웠으면 그 실행이 지운다.

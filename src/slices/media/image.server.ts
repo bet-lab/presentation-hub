@@ -73,12 +73,13 @@ export async function singleImage(file: string, type: MediaType, bytes?: Buffer)
 
 /**
  * 파생본이 같은 화면을 내는지 견줄 값. 방향을 적용한 해상도와 sRGB 의 RGBA 전체를 견준다.
- * 별도 ICC 색상 프로필이 있거나 8비트로 비교할 수 없는 그림은 색 손실을 막기 위해 원본을 쓴다.
+ * 색상 프로필이 없는 8비트 sRGB·회색조만 견준다. CMYK 등은 브라우저와 sharp 의 색 변환이 다를 수 있다.
  */
 export async function displayPixels(file: string, type: MediaType, bytes: Buffer): Promise<string | null> {
 	const image = await singleImage(file, type, bytes);
 	if (image === null || !image.comparable) return null;
 	const { info } = image;
+	if (info.space !== 'srgb' && info.space !== 'b-w') return null;
 	if (info.hasProfile || info.depth !== 'uchar' || (info.bitsPerSample ?? 8) > 8) return null;
 	try {
 		const pixels = await sharp(bytes).autoOrient().ensureAlpha().raw().toBuffer({ resolveWithObject: true });

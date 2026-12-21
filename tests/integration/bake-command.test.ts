@@ -2,7 +2,8 @@
 import { spawn } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { mkdir, readFile, readdir, rename, stat, symlink, writeFile } from 'node:fs/promises';
-import { delimiter, dirname, join, relative } from 'node:path';
+import { tmpdir } from 'node:os';
+import { basename, delimiter, dirname, join, relative } from 'node:path';
 import { unzipSync } from 'fflate';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { scanScenes } from '../../src/slices/scene-catalog/index.server.ts';
@@ -324,6 +325,76 @@ describe('덱을 굽는 명령', { timeout: 120_000 }, () => {
 			await expect(writeExport(out, cache, [root], { dir, mode: 'inline', files: ['index.html'] })).rejects.toThrow('소스·매체');
 			expect(await readdir(dir)).not.toContain('new');
 		}
+	});
+
+	it.each(['출력', '캐시'])('%s 경로의 링크가 곧바로 소스 안의 링크를 가리키면 바깥으로 이어져도 쓰지 않는다', async (kind) => {
+		const { dir, root, cache } = await setup();
+		const delivery = join(dir, 'delivery');
+		const through = join(dir, 'through');
+		const exit = join(root, 'exit');
+		await mkdir(delivery);
+		await writeFile(join(delivery, 'deck.html'), 'previous');
+		await symlink(relative(root, delivery), exit);
+		await symlink(kind === '출력' ? exit : relative(dir, exit), through);
+		const result = kind === '출력'
+			? await run(cache, 'demo', '--content', root, '--out', join(through, 'deck.html'))
+			: await run(join(through, 'new-cache'), 'demo', '--content', root);
+		expect(result.code, result.err).toBe(1);
+		expect(result.err).toContain('소스·매체');
+		expect(await readFile(join(delivery, 'deck.html'), 'utf8')).toBe('previous');
+		expect(await readdir(delivery)).toEqual(['deck.html']);
+	});
+
+	it('링크를 풀다가 캐시 작업 폴더를 통과하거나 exports 밖으로 나가면 거절한다', async () => {
+		const { dir, cache } = await setup();
+		const baked = { dir, mode: 'inline' as const, files: ['index.html'] };
+		await writeFile(join(dir, 'index.html'), 'document');
+		const work = join(cache, 'generations');
+		const exportsDir = join(cache, 'exports');
+		await mkdir(work, { recursive: true });
+		await mkdir(exportsDir);
+		await symlink(dir, join(work, 'exit'));
+		await symlink('cache/generations/exit', join(dir, 'through'));
+		await symlink(dir, join(exportsDir, 'exit'));
+		await symlink('cache/exports/exit', join(dir, 'outside'));
+		for (const link of ['through', 'outside']) {
+			await expect(writeExport(join(dir, link, 'new/deck.html'), cache, [], baked)).rejects.toThrow('exports');
+		}
+		expect(await readdir(dir)).not.toContain('new');
+	});
+
+	it('끊긴 링크와 순환 링크는 거절하고 정상적인 링크를 거친 새 출력 폴더는 만든다', async () => {
+		const { dir, cache, root } = await setup();
+		const baked = { dir, mode: 'inline' as const, files: ['index.html'] };
+		await writeFile(join(dir, 'index.html'), 'document');
+		await symlink('bad', join(dir, 'loop'));
+		await symlink('loop', join(dir, 'bad'));
+		await symlink('missing', join(dir, 'absent'));
+		for (const link of ['loop', 'absent']) {
+			await expect(writeExport(join(dir, link, 'deck.html'), cache, [root], baked)).rejects.toThrow();
+		}
+		expect(await readdir(dir)).not.toContain('missing');
+		await symlink(`${root}/..`, join(dir, 'back'));
+		await expect(writeExport(join(dir, 'back/deck.html'), cache, [root], baked)).rejects.toThrow('소스·매체');
+		await mkdir(join(dir, 'safe'));
+		await symlink(dir, join(dir, 'safe/parent'));
+		await symlink('safe/parent/safe', join(dir, 'alias'));
+		const { target } = await writeExport(join(dir, 'alias/new/deck.html'), cache, [root], baked);
+		expect(target).toBe(join(dir, 'safe/new/deck.html'));
+		expect(await readFile(target, 'utf8')).toBe('document');
+	});
+
+	it('시스템 임시 폴더의 링크와 캐시 별칭을 거쳐도 실제 exports 아래에 쓸 수 있다', async () => {
+		const { dir, root, cache } = await setup();
+		// tempDir 은 시스템 임시 폴더의 실제 경로를 돌려준다. 명령에는 링크를 풀기 전의 주소를 준다.
+		const raw = join(tmpdir(), basename(dir));
+		await mkdir(cache);
+		await symlink('cache', join(dir, 'alias'));
+		const result = await run(join(raw, 'alias'), 'demo', '--content', root, '--out', join(raw, 'alias/exports/demo.html'));
+		expect(result.code, result.err).toBe(0);
+		const out = join(cache, 'exports/demo.html');
+		expect(result.out).toContain(out);
+		expect(phData(await readFile(out, 'utf8')).data.deck.id).toBe('demo');
 	});
 
 	it('매체의 파생 관계와 메타 폴더가 링크이면 각 뿌리와 그 안의 폴더 링크도 보호한다', async () => {

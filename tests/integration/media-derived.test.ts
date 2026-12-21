@@ -575,6 +575,33 @@ describe('실제 인코더가 만든 그림', { timeout: 180_000 }, () => {
 		}
 	});
 
+	it('ICC 없는 CMYK JPEG 는 작은 WebP 와 RGBA 가 일치해도 원본을 쓴다. 회색조는 계속 비교한다', async () => {
+		const content = await repo();
+		const draft = await content.addWorktree('draft', 'draft');
+		const logo = await sharp({ create: { width: 256, height: 128, channels: 3, background: '#ff2255' } })
+			.composite([{ input: { create: { width: 128, height: 128, channels: 3, background: '#409ffe' } }, left: 128, top: 0 }])
+			.png().toBuffer();
+		const cmyk = await sharp(logo).toColourspace('cmyk').jpeg({ quality: 100, chromaSubsampling: '4:4:4' }).toBuffer();
+		const gray = await sharp(logo).toColourspace('b-w').jpeg().toBuffer();
+		expect(await sharp(cmyk).metadata()).toMatchObject({ space: 'cmyk', hasProfile: false });
+		expect(await sharp(gray).metadata()).toMatchObject({ space: 'b-w', hasProfile: false });
+		const from = await files({ cmyk, gray });
+		added(await add(draft, [from.path('cmyk'), from.path('gray')]));
+		const original = sha256(cmyk);
+		const webp = await onlyRelation(draft, original, 'webp');
+		const bytes = await readFile(objectAt(deviceMedia(content.root), webp.sha));
+		expect(bytes.length).toBeLessThan(cmyk.length);
+		expect((await sharp(cmyk).ensureAlpha().raw().toBuffer()).equals(await sharp(bytes).ensureAlpha().raw().toBuffer())).toBe(true);
+		const shelf = openMediaShelf({ contentRoot: draft, hubRoot: HUB }, { readCheckout });
+		const wanted = { contentRoot: draft, uses: [{ ref: `media:${original}`, pixels: false }] };
+		expect(await shelf.derived(wanted)).toEqual([]);
+		expect((await shelf.selectForBake(wanted)).aliases).toEqual({ [original]: original });
+		const grayWebp = await onlyRelation(draft, sha256(gray), 'webp');
+		expect(await shelf.derived({ contentRoot: draft, originals: [sha256(gray)] })).toEqual([
+			{ original: sha256(gray), play: grayWebp.sha, poster: null }
+		]);
+	});
+
 	it('ICC 색상 프로필이 있으면 sRGB 에서 같아 보여도 원본 색을 보존한다', async () => {
 		const content = await repo();
 		const draft = await content.addWorktree('draft', 'draft');
