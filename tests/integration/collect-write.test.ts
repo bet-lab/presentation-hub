@@ -86,7 +86,8 @@ it('기기 매체와 파생 관계, 두 항목과 캔버스, 묶음을 한 번�
 		{ path, text: JSON.stringify({ ...site, media: refs, detail: { captures: refs } }) },
 		{ path: 'library/items/taste-day.json', text: JSON.stringify(taste) },
 		{ path: 'library/sets/day.json', text: JSON.stringify(set) },
-		{ path: folder + '/index.html', text: '<template id="cover">낮</template>' },
+		{ path: folder + '/index.html', text:
+			'<template id="cover"><img src="/media/' + refs[0].slice(6) + '" alt="낮"></template><script src="canvas.js"></script>' },
 		{ path: folder + '/canvas.js', text: 'document.title = "낮";' }
 	];
 	const { commit } = await collectReferences(options, async (input) => {
