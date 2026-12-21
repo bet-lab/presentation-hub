@@ -8,8 +8,7 @@ import type { ExtractedPdf } from './pdf.server.ts';
 export type MeasuredPdf = ReturnType<typeof measurementJson> & { overlays: Uint8Array[] };
 
 /** 바탕을 칠하거나 설명을 더하지 않고, 쪽마다 네 종류의 직각 테두리만 그린다. */
-function outline(rgb: Uint8Array, page: MeasuredPage) {
-	const { width, height } = page.coverage;
+function outline({ rgb, width, height }: Picture, page: MeasuredPage) {
 	const frame = (bounds: Bounds, color: number[], dashed = false) => {
 		const box = bounds.clip(width, height);
 		if (!box) return;
@@ -53,9 +52,10 @@ export async function measurePdf({ extraction, pngs }: ExtractedPdf): Promise<Me
 		const { width, height, format } = await image.metadata();
 		if (format !== 'png' || sheet.width !== width || sheet.height !== height) throw new Error('쪽 그림 형식이나 크기가 맞지 않다');
 		const rgb = await image.flatten({ background: '#ffffff' }).toColourspace('srgb').raw().toBuffer();
-		const page = measurePage(PrintedPage.from(sheet) ?? Picture.from(width, height, rgb));
+		const picture = Picture.from(width, height, rgb);
+		const page = measurePage(PrintedPage.from(sheet) ?? picture);
 		pages.push(page);
-		outline(rgb, page);
+		outline(picture, page);
 		overlays.push(await sharp(rgb, { raw: { width, height, channels: 3 } }).png().toBuffer());
 	}
 	return { ...measurementJson(summarizePages(pages)), overlays };

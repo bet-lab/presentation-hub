@@ -6,18 +6,27 @@ export type TextRun = {
 export type Painted = { box: Box; color: string; area: number };
 export type Segment = Painted & { thickness: number; x1: number; y1: number; x2: number; y2: number };
 export type VectorPage = {
-	width: number; height: number; texts: readonly TextRun[]; background: string | null;
+	width: number; aspectRatio: number; texts: readonly TextRun[]; background: string | null;
 	lines: readonly Segment[]; fills: readonly Painted[]; images: readonly { box: Box; area: number }[]
 };
 
+/** 쪽 경계에서 자른 뒤 실제로 칠한 면적을 반올림 전 쪽 면적과 견준다. */
+export function coversPage({ width, height }: Pick<Box, 'width' | 'height'>, area: number): boolean {
+	return area >= width * height * (1 - 1e-6);
+}
+
 export class PrintedPage {
 	declare private readonly nominal: void;
-	private constructor(readonly sheet: VectorPage) {}
+	private constructor(readonly sheet: VectorPage & { height: number }) {}
 
 	/** 빈 문자열이나 공백만 든 쪽도 그림으로 잰다. */
 	static from(sheet: VectorPage): PrintedPage | null {
 		const texts = sheet.texts.filter((run) => run.text.trim() && run.size > 0);
-		return texts.length ? new PrintedPage({ ...sheet, texts }) : null;
+		if (!texts.length) return null;
+		// 저장된 정수 높이는 PNG용이다. 글과 도형은 추출 때의 종횡비를 그대로 쓴다.
+		const size = { width: sheet.width, height: sheet.width / sheet.aspectRatio };
+		const fills = sheet.fills.filter((fill) => !coversPage(size, fill.area));
+		return new PrintedPage({ ...sheet, ...size, texts, fills });
 	}
 }
 
