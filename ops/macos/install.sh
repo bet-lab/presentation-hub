@@ -38,12 +38,11 @@ check_port --https-port "$https_port"
 
 [ -n "$checkout" ] || checkout="$here/../.."
 [ -d "$checkout" ] || fail "체크아웃이 폴더가 아니다: $checkout"
-checkout=$(cd "$checkout" && pwd -P)
+checkout=$(cd -P -- "$checkout" && pwd -P)
 [ -f "$checkout/.node-version" ] || fail "체크아웃에 .node-version 이 없다: $checkout"
-if [ -n "$content" ]; then
-	[ -d "$content" ] || fail "내용 폴더가 아니다: $content"
-	content=$(cd "$content" && pwd -P)
-fi
+[ -n "$content" ] || content="$checkout/examples/content"
+[ -d "$content" ] || fail "내용 폴더가 아니다: $content"
+content=$(cd -P -- "$content" && pwd -P)
 
 # 서비스가 실행할 Node 는 .node-version 과 같은 판이어야 한다. 링크를 푼 실제 경로를 plist 에 적어, 패키지 관리자가
 # node 링크를 다른 판으로 옮겨도 서비스가 조용히 다른 판으로 돌지 않게 한다
@@ -63,8 +62,7 @@ label=$(label_of "$name")
 plist=$(plist_of "$name")
 log=$(log_of "$name")
 state=$(state_of "$name")
-cache="$state/cache"
-data="$state/data"
+[ ! -L "$state" ] || fail '상태 폴더가 심볼릭 링크다. 다른 이름을 고른다'
 record="$state/service.json"
 
 # 실제로 설치할 때는 같은 이름의 설치·걷기와 겹치지 않게 잠근다(--dry-run 은 아무것도 쓰지 않으므로 잠그지 않는다)
@@ -102,6 +100,14 @@ serve_plan() {
 }
 add_serve=''
 serve_plan
+
+# 걷을 때 지우는 서비스 기록과 별도로 첫 설치의 경로 쌍을 기억한다. 빌드 뒤에도 잠금 안에서 다시 확인한다.
+storage_root() {
+	"$node_real" "$here/storage-root.mjs" "$1" "$state" "$plist" "$label" "$checkout" "$content"
+}
+root=$(storage_root plan)
+cache="$root/cache"
+data="$root/data"
 
 # 서비스의 PATH. launchd 의 기본 PATH 에는 빌더가 띄우는 pnpm 과 git 이 없다. 그 폴더들과 시스템 폴더만 넣는다
 service_path=''
@@ -149,6 +155,7 @@ echo "빌드: $checkout"
 (cd "$checkout" && "$pnpm_cmd" install --frozen-lockfile && "$pnpm_cmd" build)
 [ -f "$checkout/build/index.js" ] || fail "빌드 산출물이 없다: $checkout/build/index.js"
 
+storage_root "$root"
 mkdir -p "$(dirname "$plist")" "$(dirname "$log")" "$cache" "$data"
 rendered=$(render_plist)
 printf '%s\n' "$rendered" > "$plist.tmp"

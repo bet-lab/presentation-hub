@@ -269,8 +269,8 @@ html[data-presenter] body {
 	border: 0;
 	opacity: 0;
 }
-/* 발표를 계속할 수 있는 저장 안내는 지금 화면과 구간 번호를 가리지 않게 같은 줄의 빈 곳에 둔다. */
-.ph-presenter[data-link='linked'] .ph-presenter-status:not(:empty) {
+/* 저장과 두 문서의 판 차이는 지금 화면과 구간 번호를 가리지 않게 같은 줄의 빈 곳에 둔다. */
+.ph-presenter-status.ph-presenter-input {
 	position: static;
 	max-width: none;
 	padding: 0;

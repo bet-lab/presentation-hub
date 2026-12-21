@@ -1,5 +1,5 @@
 /** 세대 감시와 별도로 덱·매체 입력의 변경을 알린다. 어떤 덱이 그 매체를 쓰는지는 호출부가 안다. */
-import { readdirSync, realpathSync, statSync, watch, type FSWatcher } from 'node:fs';
+import { lstatSync, readdirSync, realpathSync, statSync, watch, type FSWatcher } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { DEFAULT_WATCH_MODE, type TreeWatch, type WatchMode } from './tree-watch.server.ts';
 
@@ -42,6 +42,9 @@ function present<T>(read: () => T): T | undefined {
 
 /** 링크를 따라 읽되, 파일 바이트를 매번 읽지 않는다. 같은 크기로 다시 쓰거나 이름을 바꿔 덮어써도 가려낸다. */
 const info = (path: string) => present(() => statSync(path, { bigint: true, throwIfNoEntry: false }));
+
+/** 대상이 아직 없는 링크도 다음 훑기에서 다시 볼 수 있게 링크 자체를 확인한다. */
+const linked = (path: string) => present(() => lstatSync(path, { throwIfNoEntry: false })?.isSymbolicLink());
 
 /** 폴더는 교체만 본다. 옆 파일을 쓰면 바뀌는 폴더 시각을 넣지 않는다. */
 function identity(path: string): string | undefined {
@@ -91,9 +94,10 @@ function snapshot(area: Area, folder: string, group: string, problem: (error: un
 	return out;
 }
 
-/** 감시를 걸기 전에 없던 뿌리와 통째로 교체된 뿌리도 찾는다. native는 평소 뿌리 자체만 확인하고 알림이 온 폴더만 다시 읽는다. */
+/** 감시를 걸기 전에 없던 뿌리와 통째로 교체된 뿌리도 찾는다. 재귀 감시에서는 뿌리와 링크로 이은 덱만 주기적으로 대조한다. */
 function watchArea(o: Options, area: Area, root: string): TreeWatch {
 	const groups = new Map<string, Snapshot>();
+	const linkedDecks = new Set<string>();
 	let native = (o.watchMode ?? DEFAULT_WATCH_MODE) === 'native';
 	let watcher: FSWatcher | undefined;
 	let recheck = false;
@@ -146,7 +150,13 @@ function watchArea(o: Options, area: Area, root: string): TreeWatch {
 	/** 폴더 자체를 읽지 못하면 그 폴더의 이전 서명을 유지한다. */
 	const inspect = (group: string, problem: (error: unknown) => void): void => {
 		try {
-			refresh(group, snapshot(area, join(root, group), group, problem));
+			const folder = join(root, group);
+			// 재귀 감시는 링크 밖의 저장을 알리지 않는다. 덱 폴더와 파일 중 하나라도 링크면 따로 본다.
+			if (area === 'decks' && watcher && RECURSIVE) {
+				if (linked(folder) || linked(join(folder, 'deck.json'))) linkedDecks.add(group);
+				else linkedDecks.delete(group);
+			}
+			refresh(group, snapshot(area, folder, group, problem));
 		} catch (error) {
 			problem(error);
 		}
@@ -195,9 +205,16 @@ function watchArea(o: Options, area: Area, root: string): TreeWatch {
 				watcher = undefined;
 				directory = current;
 				if (native && current) attach();
-			} else if (!force && !recovering && (!current || (watcher && RECURSIVE))) return;
+			} else if (!force && !recovering && (!current || (watcher && RECURSIVE))) {
+				for (const group of linkedDecks) {
+					if (closed) return;
+					inspect(group, fail);
+				}
+				return;
+			}
 			const names = current ? (present(() => readdirSync(root)) ?? []) : [];
 			const listed = new Set(names.filter((name) => GROUPS[area].test(name)));
+			linkedDecks.clear();
 			for (const group of groups.keys()) if (!listed.has(group)) refresh(group, new Map());
 			let ok = true;
 			/** 한 군데라도 못 읽으면 복구 알림을 미룬다. */
@@ -237,11 +254,18 @@ function watchArea(o: Options, area: Area, root: string): TreeWatch {
 
 /** 최초 목록을 읽기 전에 건다. 닫은 뒤에는 이미 들어온 운영체제 알림도 전달하지 않는다. */
 export function watchBakeInputs(o: Options): TreeWatch {
-	const watchers = [
-		watchArea(o, 'decks', join(o.contentRoot, 'decks')),
-		watchArea(o, 'meta', join(o.contentRoot, 'media/meta')),
-		watchArea(o, 'derived', join(o.contentRoot, 'media/derived')),
-		...Array.from(new Set(o.objectHomes.map((path) => resolve(path))), (root) => watchArea(o, 'objects', root))
-	];
-	return { close: () => watchers.forEach((watcher) => watcher.close()) };
+	const watchers: TreeWatch[] = [];
+	const close = () => watchers.forEach((watcher) => watcher.close());
+	try {
+		watchers.push(watchArea(o, 'decks', join(o.contentRoot, 'decks')));
+		watchers.push(watchArea(o, 'meta', join(o.contentRoot, 'media/meta')));
+		watchers.push(watchArea(o, 'derived', join(o.contentRoot, 'media/derived')));
+		for (const root of new Set(o.objectHomes.map((path) => resolve(path)))) {
+			watchers.push(watchArea(o, 'objects', root));
+		}
+		return { close };
+	} catch (error) {
+		close();
+		throw error;
+	}
 }

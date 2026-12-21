@@ -47,7 +47,9 @@ export type BuildErrorJson = { rule: string; scene: string | null; message: stri
  * 세대 목록(manifest.json)에는 싣지 않고 빌드할 때마다 원본에서 다시 센다
  */
 export type BuiltGenerationJson = { dir: string; manifest: ManifestJson; themeErrors: ThemeErrorJson[] };
-export type BuildJson = ({ ok: true } & BuiltGenerationJson) | { ok: false; errors: BuildErrorJson[] };
+export type SkippedJson = { root: 'hub' | 'content'; path: string; reason: string };
+type ScanNotes = { skipped?: SkippedJson[] };
+export type BuildJson = (({ ok: true } & BuiltGenerationJson) | { ok: false; errors: BuildErrorJson[] }) & ScanNotes;
 export type BuildRequestJson = { hubRoot: string; contentRoot: string; cacheDir: string };
 
 /**
@@ -59,6 +61,8 @@ export type FieldJson =
 	| { kind: 'text'; label: string }
 	| { kind: 'media'; label: string; pixels: boolean }
 	| { kind: 'list'; item: FieldJson }
+	| { kind: 'beat'; label: string }
+	| { kind: 'variant'; label: string; tag: string; cases: Record<string, Record<string, FieldJson>> }
 	| { kind: 'number'; label: string; min: number | null; max: number | null; step: number | null }
 	| { kind: 'color'; label: string; options: string[] }
 	| { kind: 'select'; label: string; options: string[] };
@@ -103,10 +107,24 @@ const distinct = (list: string[]): boolean => new Set(list).size === list.length
 const OptionsShape = v.pipe(v.array(NonEmpty), v.minLength(1), v.check(distinct));
 
 // 열쇠는 적힌 것만 받는다(strictObject). 모르는 열쇠가 있으면 만든 쪽과 읽는 쪽의 판이 어긋난 것이다
+// record 는 constructor·prototype 열쇠를 잃을 수 있다. 표의 제 열쇠를 그대로 읽고 안쪽 선언도 엄격하게 본다.
+const Cases = v.custom<Record<string, Record<string, FieldJson>>>((raw) =>
+	v.is(TableShape, raw) && Object.keys(raw).length > 0 &&
+	Object.entries(raw).every(([key, fields]) =>
+		key !== '' && key !== '__proto__' && v.is(TableShape, fields) &&
+		Object.entries(fields).every(([name, field]) => name !== '__proto__' && v.is(FieldShape, field))
+	)
+);
+
 const FieldShape: v.GenericSchema<FieldJson> = v.variant('kind', [
 	v.strictObject({ kind: v.literal('text'), label: NonEmpty }),
 	v.strictObject({ kind: v.literal('media'), label: NonEmpty, pixels: v.boolean() }),
 	v.strictObject({ kind: v.literal('list'), item: v.lazy(() => FieldShape) }),
+	v.strictObject({ kind: v.literal('beat'), label: NonEmpty }),
+	v.pipe(
+		v.strictObject({ kind: v.literal('variant'), label: NonEmpty, tag: NonEmpty, cases: Cases }),
+		v.check(({ tag, cases }) => tag !== '__proto__' && Object.values(cases).every((fields) => !Object.hasOwn(fields, tag)))
+	),
 	v.pipe(
 		v.strictObject({
 			kind: v.literal('number'),
@@ -166,9 +184,10 @@ const ManifestShape = v.object({
 
 const ThemeErrorShape = v.object({ theme: v.string(), rule: v.string(), message: v.string() });
 
+const skipped = v.exactOptional(v.array(v.object({ root: v.picklist(['hub', 'content']), path: v.string(), reason: v.string() })));
 const BuildShape = v.variant('ok', [
-	v.object({ ok: v.literal(true), dir: v.string(), manifest: ManifestShape, themeErrors: v.array(ThemeErrorShape) }),
-	v.object({ ok: v.literal(false), errors: v.array(ErrorShape) })
+	v.object({ skipped, ok: v.literal(true), dir: v.string(), manifest: ManifestShape, themeErrors: v.array(ThemeErrorShape) }),
+	v.object({ skipped, ok: v.literal(false), errors: v.array(ErrorShape) })
 ]);
 
 /** 빌더 요청. 꼴이 맞지 않으면 null. */
@@ -231,7 +250,7 @@ export function readBuildJson(data: unknown): BuildJson | null {
 	const out = result.output;
 	if (!out.ok) return out;
 	const manifest = manifestOf(out.manifest);
-	return manifest === null ? null : { ok: true, dir: out.dir, manifest, themeErrors: out.themeErrors };
+	return manifest === null ? null : { ...out, manifest };
 }
 
 // ---------- 거절을 JSON 으로 ----------
@@ -267,21 +286,21 @@ const errorJson = (rejection: Rejection, scope: PathScopeJson): BuildErrorJson =
 	if (rejection instanceof ImportOutsideSceneRoot) {
 		return {
 			rule: 'import-outside-scene-root',
-			scene: rejection.scene.text,
+			scene: rejection.scene.text || null,
 			message: `장면 뿌리 밖의 파일을 import한다: ${locationText(rejection.importPath.text, scope)}`
 		};
 	}
 	if (rejection instanceof HubInternalImport) {
 		return {
 			rule: 'hub-internal-import',
-			scene: rejection.scene.text,
+			scene: rejection.scene.text || null,
 			message: `허브 내부 모듈을 import한다. @presentation-hub/scene-kit 을 쓴다: ${locationText(rejection.importPath.text, scope)}`
 		};
 	}
 	if (rejection instanceof ForbiddenApi) {
 		const api = rejection.api.text;
 		const file = locationText(rejection.file.text, scope);
-		return { rule: 'forbidden-api', scene: rejection.scene.text, message: forbiddenMessage(api, file) };
+		return { rule: 'forbidden-api', scene: rejection.scene.text || null, message: forbiddenMessage(api, file) };
 	}
 	if (rejection instanceof ContentDeclaresHubPackage) {
 		return {
@@ -329,10 +348,10 @@ const errorJson = (rejection: Rejection, scope: PathScopeJson): BuildErrorJson =
 		return { rule: 'install-failed', scene: null, message: rejection.detail.text };
 	}
 	if (rejection instanceof CompileFailed) {
-		return { rule: 'compile-failed', scene: null, message: rejection.detail.text };
+		return { rule: 'compile-failed', scene: rejection.scene?.text ?? null, message: rejection.detail.text };
 	}
 	if (rejection instanceof CatalogInvalid) {
-		return { rule: 'catalog-invalid', scene: null, message: rejection.detail.text };
+		return { rule: 'catalog-invalid', scene: rejection.scene?.text ?? null, message: rejection.detail.text };
 	}
 	return sceneCssJson(rejection, scope);
 };
@@ -599,13 +618,13 @@ export function invalidRequestJson(message: string): BuildJson {
  * 빌드 한 번의 결과. 성공은 새 세대의 id 와 그 세대를 만들 때 테마 검사에 걸린 것을, 실패는 거절을 담는다.
  * 브라우저로 그대로 간다
  */
-export type BuildEventJson = { ok: true; generation: string; themeErrors: ThemeErrorJson[] } | { ok: false; errors: BuildErrorJson[] };
+export type BuildEventJson = ({ ok: true; generation: string; themeErrors: ThemeErrorJson[] } | { ok: false; errors: BuildErrorJson[] }) & ScanNotes;
 
 /** 마지막으로 성공한 세대와 마지막 빌드 시도의 결과 */
 export type GenerationsJson = { generation: BuiltGenerationJson | null; lastBuild: BuildEventJson | null };
 
 /** 세대의 파일을 내주는 주소의 앞부분. 라우트 src/routes/g/[generation]/[...path] 와 맞춘다 */
-const GENERATION_ROUTE = '/g';
+export const GENERATION_ROUTE = '/g';
 
 /**
  * 화면이 쓰는 세대. 기기의 경로 없이 세대 id 와 세대 파일의 주소만 싣는다. playerFiles 는 플레이어 문서가 싣는 js·css 의
@@ -617,10 +636,22 @@ export type StageScreenJson = {
 		id: string;
 		player: string;
 		playerFiles: string[];
-		scenes: { id: string; js: string; css: string[]; preview: unknown }[];
+		scenes: ScreenSceneJson[];
 		themes: Record<string, { css: string; fonts: string[] }>;
 	} | null;
 	lastBuild: BuildEventJson | null;
+};
+
+export type ScreenSceneJson = {
+	id: string;
+	name: string;
+	variantOf: string | null;
+	beats: number[] | null;
+	js: string;
+	css: string[];
+	preview: unknown;
+	previewError: string | null;
+	comparison: null | { ok: true } | { ok: false; reason: string };
 };
 
 /** SSE 로 보내는 알림 하나 */
@@ -628,37 +659,12 @@ export type BuildNoticeJson = { event: 'build'; data: BuildEventJson };
 
 export function buildEventOf(reply: BuildJson): BuildEventJson {
 	return reply.ok
-		? { ok: true, generation: reply.manifest.id, themeErrors: reply.themeErrors }
-		: { ok: false, errors: reply.errors };
-}
-
-export function stageScreen(current: GenerationsJson): StageScreenJson {
-	const generation = current.generation;
-	if (generation === null) return { generation: null, lastBuild: current.lastBuild };
-	const id = generation.manifest.id;
-	const url = (path: string): string => `${GENERATION_ROUTE}/${id}/${path}`;
-	return {
-		generation: {
-			id,
-			player: url(generation.manifest.player.html),
-			playerFiles: [generation.manifest.player.js, ...generation.manifest.player.css],
-			// 목록의 차례는 빌더의 사정에 기대지 않고 id 순으로 정한다
-			scenes: Object.entries(generation.manifest.scenes)
-				.toSorted(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
-				.map(([scene, files]) => ({
-					id: scene,
-					js: url(files.js),
-					css: files.css.map(url),
-					preview: files.preview
-				})),
-			themes: themeUrls(generation.manifest.themes, url)
-		},
-		lastBuild: current.lastBuild
-	};
+		? { ok: true, generation: reply.manifest.id, themeErrors: reply.themeErrors, ...(reply.skipped && { skipped: reply.skipped }) }
+		: reply;
 }
 
 /** 세대의 테마를 id 순으로, 파일 이름을 세대 주소로 바꿔 싣는다. 장면 화면과 시험용 페이지가 같은 꼴로 받는다 */
-function themeUrls(
+export function themeUrls(
 	themes: Record<string, { css: string; fonts: string[] }>,
 	url: (path: string) => string
 ): Record<string, { css: string; fonts: string[] }> {
@@ -799,6 +805,8 @@ export type PlayerBootJson =
 			derived: DerivedMediaJson;
 			/** 발표 문서가 발표자 보기를 여는 주소(같은 출처의 경로). 발표 문서만 싣고, 없으면 제 주소에 발표자 보기의 해시를 붙여 연다 */
 			presenter?: string;
+			/** 라이브 발표 문서에 담긴 덱의 입력 판. 작업 공간과 캡처에는 없다. */
+			input?: string;
 	  }
 	| { mode: PlayerModeJson; errors: DeckIssueJson[] }
 	| PresenterBootJson;
@@ -876,7 +884,8 @@ export function playerBoot(
 	generation: BuiltGenerationJson,
 	opened: OpenedDeckJson,
 	derived: DerivedMediaJson,
-	presenter?: string
+	presenter?: string,
+	input?: string
 ): PlayerBootJson {
 	if (!opened.ok) return { mode, errors: opened.errors };
 	const { id, scenes, themes } = generation.manifest;
@@ -897,7 +906,8 @@ export function playerBoot(
 				.map(([theme, files]) => [theme, { css: url(files.css), fonts: files.fonts.map(url) }])
 		),
 		derived,
-		...(presenter === undefined ? {} : { presenter })
+		...(presenter === undefined ? {} : { presenter }),
+		...(mode === 'present' && input !== undefined ? { input } : {})
 	};
 }
 
@@ -979,7 +989,7 @@ export function greeting(current: GenerationsJson): BuildNoticeJson[] {
 	const notices: BuildNoticeJson[] = [];
 	if (current.generation !== null) {
 		notices.push(
-			buildNotice({ ok: true, generation: current.generation.manifest.id, themeErrors: current.generation.themeErrors })
+			buildNotice(current.lastBuild?.ok ? current.lastBuild : { ok: true, generation: current.generation.manifest.id, themeErrors: current.generation.themeErrors })
 		);
 	}
 	if (current.lastBuild !== null && !current.lastBuild.ok) notices.push(buildNotice(current.lastBuild));

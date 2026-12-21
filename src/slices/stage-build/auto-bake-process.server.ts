@@ -9,7 +9,9 @@ const failed = (message: string): AutoBakeResultJson => ({ ok: false, reason: 'f
 const aborted = (): AutoBakeResultJson => ({ ok: false, reason: 'aborted', message: '자동 굽기를 중단했다' });
 
 /** 서버는 Vite 나 매체 바이트를 읽지 않는다. 성공한 답에만 stagingDir 의 두 파일이 모두 완성되어 있다. */
-export async function runAutoBake(request: AutoBakeRequestJson, signal?: AbortSignal): Promise<AutoBakeResultJson> {
+export async function runAutoBake(
+	request: AutoBakeRequestJson, signal?: AbortSignal, shutdown?: AbortSignal
+): Promise<AutoBakeResultJson> {
 	if (signal?.aborted) return aborted();
 	const req = readAutoBakeRequest(request, isAbsolute);
 	if (!req) return failed('자동 굽기 요청의 꼴이 맞지 않다');
@@ -22,7 +24,8 @@ export async function runAutoBake(request: AutoBakeRequestJson, signal?: AbortSi
 		signal
 	});
 	// pnpm 등 남은 자식까지 정리한 뒤에야 다음 작업이 같은 캐시와 설치 폴더를 쓸 수 있다.
-	if (!result.ok && result.lingering) await result.lingering.gone(signal);
+	// 작업 취소 신호는 이미 켜져 있을 수 있다. 서버를 닫을 때만 정리 대기를 그만둔다.
+	if (!result.ok && result.lingering && !await result.lingering.gone(shutdown)) return aborted();
 	if (signal?.aborted) return aborted();
 	const scope = pathScopeOf(req);
 	const clean = (message: string) => buildMessage(message, {

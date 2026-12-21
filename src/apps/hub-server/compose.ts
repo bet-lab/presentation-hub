@@ -11,7 +11,7 @@ import { captureMedia } from '../../platform/capture-server.server.ts';
 import { createBakeVerifier, createThumbnails } from '../../slices/capture/index.server.ts';
 import { previewDeck } from '../../slices/scene-catalog/index.server.ts';
 import { expandDeck } from '../../slices/timeline/index.ts';
-import { deckSourcePaths, listDecks, openDeck, segmentMediaUses, type DeckListJson } from '../../slices/deck-catalog/index.server.ts';
+import { checkPreview, deckSourcePaths, listDecks, openDeck, segmentMediaUses, type DeckListJson } from '../../slices/deck-catalog/index.server.ts';
 import { bakeCandidates, mediaSourcePaths, objectHomes, openMediaShelf, type MediaShelf } from '../../slices/media/index.server.ts';
 import {
 	cardDocument,
@@ -25,6 +25,7 @@ import {
 	sceneMetasOf,
 	stageScreen,
 	thumbnailSource,
+	thumbnailWorkspaceAction,
 	type LiveListJson,
 	type ThumbnailTarget,
 	type DerivedMediaJson,
@@ -64,12 +65,20 @@ async function deckPage(
 	return document({ generations: o.generations, opened, derived });
 }
 
+/** 문서에 쓸 파생본과, 라이브인 경우 열린 판을 함께 받는다. */
+type DocumentInput = ReturnType<typeof createLiveBakes>['documentInput'];
+
 /**
  * 발표 주소(/decks/<id>/present)의 문서. 404·503 과 오류를 실은 문서의 갈림은 stage-build 의 presentDocument 가 한다.
- * 라이브는 설정의 내용 뿌리와 지금 세대를 넘긴다
+ * 라이브 문서는 덱을 한 번만 열고 그 입력 판과 함께 고른 파생본을 쓴다. 작업 공간은 입력 판이 없다.
  */
-export function present(o: DeckPageInput): Promise<Response> {
-	return deckPage(o, (p) => presentDocument({ ...p, presenter: `${o.base}/presenter` }));
+export async function present(
+	o: DeckPageInput,
+	documentInput: DocumentInput = async (_, deck) => ({ derived: await o.shelf.derived({ contentRoot: o.contentRoot, uses: deck.uses }) })
+): Promise<Response> {
+	const deck = await openBakeDeck({ contentRoot: o.contentRoot, id: o.id, scenes: sceneMetasOf(o.generations) });
+	const source = await documentInput(o.generations, deck);
+	return presentDocument({ generations: o.generations, opened: deck.opened, presenter: `${o.base}/presenter`, ...source });
 }
 
 /**
@@ -78,11 +87,13 @@ export function present(o: DeckPageInput): Promise<Response> {
  */
 export async function presenter(
 	o: Omit<DeckPageInput, 'shelf'>,
-	cardFrame: ReturnType<typeof createLiveBakes>['presenterFrame'] = async (frame) => frame
+	documentInput?: DocumentInput
 ): Promise<Response> {
 	const deck = await openBakeDeck({ contentRoot: o.contentRoot, id: o.id, scenes: sceneMetasOf(o.generations) });
-	const frame = await cardFrame(`${o.base}/card`, o.generations, deck);
-	return presenterDocument({ generations: o.generations, opened: deck.opened, deck: deck.presenter, frame });
+	const source = await documentInput?.(o.generations, deck);
+	return presenterDocument({
+		generations: o.generations, opened: deck.opened, deck: deck.presenter, frame: `${o.base}/card`, input: source?.input
+	});
 }
 
 /** 덱 카드의 문서(/decks/<id>/card). 발표 주소와 같은 갈림으로 capture 모드의 문서를 낸다(stage-build 의 cardDocument) */
@@ -217,10 +228,11 @@ export function compose(env: NodeJS.ProcessEnv): HubApp {
 	return {
 		thumbnail: (request, target) => thumbnail(request, target, settings.contentRoot, generations.current),
 		workspaceThumbnail: async (name, request, target) => {
-			const opened = await requireWorkspace(gate, name);
+			const action = thumbnailWorkspaceAction(target, new URL(request.url).searchParams);
+			const opened = await requireWorkspace(gate, name, action);
 			return thumbnail(request, target, opened.path, () => pool.current({ name: opened.name }));
 		},
-		stage: async () => stageScreen(await generations.current()),
+		stage: async () => stageScreen(await generations.current(), checkPreview),
 		summary: async () => generationSummary(await generations.current()),
 		embedTestPage: (deck, at) =>
 			embedTestPage(settings, {
@@ -231,12 +243,12 @@ export function compose(env: NodeJS.ProcessEnv): HubApp {
 				notFound: () => error(404, 'Not Found')
 			}),
 		present: async (id) =>
-			present({ contentRoot: settings.contentRoot, generations: await generations.current(), id, shelf, base: liveDeckBase(id) }),
+			present({ contentRoot: settings.contentRoot, generations: await generations.current(), id, shelf, base: liveDeckBase(id) }, live.documentInput),
 		card: async (id) => card({ contentRoot: settings.contentRoot, generations: await generations.current(), id, shelf, base: liveDeckBase(id) }),
 		capture: async (id, themes) =>
 			capture({ contentRoot: settings.contentRoot, generations: await generations.current(), id, shelf, base: liveDeckBase(id) }, themes),
 		presenter: async (id) =>
-			presenter({ contentRoot: settings.contentRoot, generations: await generations.current(), id, base: liveDeckBase(id) }, live.presenterFrame),
+			presenter({ contentRoot: settings.contentRoot, generations: await generations.current(), id, base: liveDeckBase(id) }, live.documentInput),
 		decks: live.decks,
 		events: () => notifier.subscribe(live.greeting()),
 		file: (generation, path) => generations.file(generation, path),
@@ -247,7 +259,7 @@ export function compose(env: NodeJS.ProcessEnv): HubApp {
 			const opened = await openWorkspace(name);
 			return { workspace: { name: opened.name }, generation: generationSummary(opened.generations) };
 		},
-		workspaceStage: async (name) => stageScreen((await openWorkspace(name)).generations),
+		workspaceStage: async (name) => stageScreen((await openWorkspace(name)).generations, checkPreview),
 		workspaceDecks: async (name) => {
 			const opened = await openWorkspace(name);
 			return listDecks({ contentRoot: opened.path, scenes: sceneMetasOf(opened.generations) });

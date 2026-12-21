@@ -2,6 +2,7 @@ import { createHash, randomUUID } from 'node:crypto';
 import { createReadStream } from 'node:fs';
 import { lstat, mkdir, mkdtemp, open, readdir, readlink, realpath, rename, rm, rmdir } from 'node:fs/promises';
 import { basename, dirname, isAbsolute, join, parse, relative, resolve, sep } from 'node:path';
+import { markBakeWriter } from './bake-recovery.server.ts';
 
 const LOCK = '.bake.lock';
 const code = (error: unknown): unknown => error instanceof Error && 'code' in error ? error.code : null;
@@ -170,6 +171,7 @@ export async function writeStaged(dir: string, sources: readonly string[], baked
 	if (await realpath(dir) !== dir) throw new Error('자동 굽기 폴더가 바뀌었다');
 	const target = join(dir, baked.mode === 'inline' ? 'deck.html' : 'deck.zip');
 	checkSource(target, sources);
+	checkSource(target + '.writer', sources);
 	const hash = createHash('sha256');
 	async function* chunks() {
 		for await (const bytes of exportBytes(baked)) {
@@ -179,6 +181,7 @@ export async function writeStaged(dir: string, sources: readonly string[], baked
 	}
 	const handle = await open(target, 'wx', 0o600);
 	try {
+		markBakeWriter(target, handle.fd);
 		await handle.writeFile(chunks());
 		return hash.digest('hex');
 	} finally {

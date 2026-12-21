@@ -1,13 +1,15 @@
 import { createHash } from 'node:crypto';
-import { deckIsMissing, isJsonValue, readOpenedDeck, readSceneMetaJson, type DerivedMediaJson, type GenerationsJson, type OpenedDeckJson } from './generation.wire.ts';
+import { deckIsMissing, isJsonValue, readOpenedDeck, readSceneMetaJson, type DerivedMediaJson, type FieldJson, type GenerationsJson, type OpenedDeckJson } from './generation.wire.ts';
 import type { ExpandThumbnail, PreviewDeck } from './ports.ts';
-import type { JsonValue } from './generation.values.ts';
+import type { JsonValue, ManifestJson } from './generation.values.ts';
 import { playerDocument, withCaptureTheme } from './serve.server.ts';
 
+/** 판을 옮겨야 하는 구간이 있으면 서명은 입력의 변경만 검출하고 그림의 재사용을 보장하지 않는다. */
 export type ThumbnailSourceJson = {
 	generation: string;
 	dir: string;
 	signature: string;
+	cacheable: boolean;
 	canvas: { w: number; h: number };
 	stops: number;
 	index: number;
@@ -15,6 +17,11 @@ export type ThumbnailSourceJson = {
 } | { status: number; message: string };
 
 export type ThumbnailTarget = { deck: string; stop: string } | { scene: string };
+
+/** 이전 탭의 장면 그림이 새 작업 공간을 밀어내지 않게 한다. 직접 청한 그림은 지금까지처럼 감시도 연다. */
+export function thumbnailWorkspaceAction(target: ThumbnailTarget, query: URLSearchParams): 'lookup' | 'open' {
+	return 'scene' in target && query.has('generation') && query.get('watch') === 'existing' ? 'lookup' : 'open';
+}
 
 type Ports = {
 	open(id: string): Promise<{ opened: OpenedDeckJson; derived: DerivedMediaJson }>;
@@ -26,6 +33,13 @@ type Ports = {
 
 const invalid = (status: number, message: string): ThumbnailSourceJson => ({ status, message });
 
+/** 판 옮기기 전에는 실제 갈래를 모를 수 있다. 어느 갈래든 번호를 쓰면 구간의 대응표가 그림의 입력이다. */
+function usesBeat(field: FieldJson): boolean {
+	if (field.kind === 'list') return usesBeat(field.item);
+	if (field.kind === 'variant') return Object.values(field.cases).some((fields) => Object.values(fields).some(usesBeat));
+	return field.kind === 'beat';
+}
+
 type Timeline = Extract<ReturnType<ExpandThumbnail>, { stops: unknown }>;
 type Stop = Timeline['stops'][number];
 
@@ -33,7 +47,9 @@ type Stop = Timeline['stops'][number];
  * 촬영은 처음 연 자리와 seek한 자리에서 각각 준비를 기다린다. 무대는 앞 구간의 마지막 자리와 뒤 구간의
  * 첫 자리도 숨겨서 그린다. 겹치는 구간은 한 번만 싣고, 덱 안의 절대 번호 대신 이 두 화면 안의 차례로 가리킨다.
  */
-function captureInputs(timeline: Timeline, stop: Stop, codes: Map<string, string>, hashes: Ports['hashes']) {
+function captureInputs(
+	timeline: Timeline, stop: Stop, codes: Map<string, string>, scenes: ManifestJson['scenes'], hashes: Ports['hashes']
+) {
 	const { stops } = timeline;
 	const first = stops.findIndex((point) => point.segment === stop.segment);
 	const points = [
@@ -41,7 +57,8 @@ function captureInputs(timeline: Timeline, stop: Stop, codes: Map<string, string
 		stops[first - 1], stop, stops.find((point) => point.segment === stop.segment + 1)
 	];
 	const positions = [...new Set(points.flatMap((point) => point ? [point.segment] : []))];
-	const originals = new Set<string>();
+	const requiredByOriginal = new Map<string, boolean>();
+	let cacheable = true;
 	const segments = positions.map((position) => {
 		const segment = timeline.segments[position];
 		if (!segment) throw new Error('정지 자리의 구간이 없다');
@@ -49,17 +66,28 @@ function captureInputs(timeline: Timeline, stop: Stop, codes: Map<string, string
 		const code = codes.get(scene) ?? null;
 		// 없는 장면은 무대가 안내 상자를 그리므로 그 속성에서 매체를 읽지 않는다.
 		if (code !== null) {
-			for (const hash of hashes(segment)) originals.add(hash);
+			// 브라우저의 migrate가 매체를 더하거나 뺄 수 있다. 옛 참조도 파생본 변경은 추적하되
+			// 판이 같은 구간이 그 원본을 쓸 때만 파일을 요구한다.
+			const sameVersion = scenes[scene]?.meta.version === sceneVersion;
+			if (!sameVersion) cacheable = false;
+			for (const hash of hashes(segment)) {
+				requiredByOriginal.set(hash, sameVersion || requiredByOriginal.get(hash) === true);
+			}
 		}
-		return { code, scene, sceneVersion, seed, props, range };
+		// 처음과 목표 자리의 이웃도 판을 옮긴 뒤 그 구간의 모든 멈춤점으로 등장 번호를 푼다.
+		const meta = code === null ? null : readSceneMetaJson(scenes[scene]?.meta);
+		const beatProgress = meta && Object.values(meta.fields).some(usesBeat)
+			? stops.filter((point) => point.segment === position).map((point) => point.progress)
+			: undefined;
+		return { code, scene, sceneVersion, seed, props, range, beatProgress };
 	});
 	const frames = points.map((point) => point ? {
 		segment: positions.indexOf(point.segment), progress: point.progress, time: point.at, frame: point.pageFrame
 	} : null);
-	return { first, segments, frames, originals };
+	return { first, segments, frames, requiredByOriginal, cacheable };
 }
 
-/** 조회와 게시 직전에 같은 경로로 서명을 만든다. 캐시에 없을 때만 파일에서 플레이어 문서를 읽는다. */
+/** 재사용 여부와 관계없이 촬영과 응답 전에 같은 경로로 서명을 만든다. 촬영할 때만 문서를 읽는다. */
 export async function thumbnailSource(
 	current: GenerationsJson, target: ThumbnailTarget, query: URLSearchParams, document: boolean, ports: Ports
 ): Promise<ThumbnailSourceJson> {
@@ -93,7 +121,7 @@ export async function thumbnailSource(
 		if (!meta) throw new Error('장면 메타의 꼴이 맞지 않다');
 		const preview = item.preview;
 		if (!isJsonValue(preview)) throw new Error('장면 미리보기가 JSON 값이 아니다');
-		sourceDeck = { ok: true, deck: ports.preview(meta.id, meta.version, preview), warnings: [] };
+		sourceDeck = { ok: true, deck: ports.preview(meta.id, meta.version, preview, meta.beats), warnings: [] };
 	}
 	const opened = withCaptureTheme(generation, sourceDeck, themes);
 	if ('issue' in opened) return invalid(400, opened.issue);
@@ -109,20 +137,23 @@ export async function thumbnailSource(
 	const codes = new Map(signatures.scenes);
 	const theme = signatures.themes.find(([name]) => name === deck.theme)?.[1];
 	if (!codes.has(segment.scene) || !theme) return invalid(422, '장면이나 테마를 찾을 수 없습니다.');
-	const { first, segments, frames, originals } = captureInputs(timeline, stop, codes, ports.hashes);
+	const { first, segments, frames, requiredByOriginal, cacheable } = captureInputs(timeline, stop, codes, manifest.scenes, ports.hashes);
 	const choices = new Map(derived.map((item) => [item.original, item]));
-	const media = [...originals].map((original) => {
+	const media = [...requiredByOriginal.keys()].map((original) => {
 		const choice = choices.get(original);
 		return { original, play: choice?.play ?? original, poster: choice?.poster ?? null };
 	});
-	for (const { play, poster } of media) {
+	for (const { original, play, poster } of media) {
+		if (!requiredByOriginal.get(original)) continue;
 		if (!(await ports.hasMedia(play)) || (poster !== null && !(await ports.hasMedia(poster)))) return invalid(422, '매체를 찾을 수 없습니다.');
 	}
 	const signature = createHash('sha256').update(JSON.stringify({
-		player: signatures.player, segments, frames, media, theme, canvas: timeline.canvas, offset: index - first
+		player: signatures.player, segments, frames, media, theme, canvas: timeline.canvas, offset: index - first,
+		// 판을 옮기며 더한 매체가 촬영 범위 밖 구간에서 고른 파생본을 쓸 수 있다.
+		derived: cacheable ? undefined : derived
 	})).digest('hex');
 	return {
-		generation: manifest.id, dir: generation.dir, signature, canvas: timeline.canvas, index, stops: timeline.stops.length,
+		generation: manifest.id, dir: generation.dir, signature, cacheable, canvas: timeline.canvas, index, stops: timeline.stops.length,
 		html: document ? await playerDocument({ generation, mode: 'capture', opened, derived }) : null
 	};
 }

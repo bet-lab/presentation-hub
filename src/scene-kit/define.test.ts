@@ -182,3 +182,17 @@ describe('defineScene', () => {
 		expect(() => loose({ ...base, beatDur: '600' })).toThrow();
 	});
 });
+
+describe('판별 열쇠로 고르는 칸 묶음', () => {
+	it('빈 이름과 빈 표, 배열, 물려받은 이름, 판별 열쇠를 덮는 칸과 잘못된 내부 선언은 경로와 함께 거절한다', () => {
+		const item = { kind: 'variant', tag: 'role', label: '종류', cases: { title: { show: { kind: 'beat', label: '등장' } } } };
+		const check = (changes: object) => () => loose({ ...base, props: { cards: { kind: 'list', item: { ...item, ...changes } } } });
+		for (const change of [
+			{ tag: '' }, { tag: '__proto__' }, { cases: {} }, { cases: [] }, { cases: { '': {} } },
+			{ cases: { ['__proto__']: {} } }, { cases: { title: [] } }, { cases: { title: Object.create({ extra: base.props.title }) } }
+		]) expect(check(change)).toThrow('props.cards[]');
+		expect(check({ cases: { title: { role: base.props.title } } })).toThrow('props.cards[].cases.title.role');
+		expect(check({ cases: { title: { show: { kind: 'beat', label: '' } } } })).toThrow('props.cards[].cases.title.show');
+		expect(check({ cases: { constructor: { prototype: base.props.title } } })).not.toThrow();
+	});
+});

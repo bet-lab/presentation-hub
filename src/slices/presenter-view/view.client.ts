@@ -9,7 +9,7 @@ import { listenViewKeys } from './keys.client.ts';
 // 경과 시간은 받은 값에 받은 뒤 지난 시간을 더해 그린다. 끊기면 마지막 값에서 멈춘다.
 
 /** 발표 화면이 보낸 상태(presenter-link 의 PresenterSnapshot 과 같은 꼴) */
-export type LinkState = { at: number; total: number; time: number; elapsedMs: number; connected: boolean };
+export type LinkState = { at: number; total: number; time: number; elapsedMs: number; connected: boolean; input?: string };
 export type LinkAction = 'next' | 'prev' | 'goto' | 'resetClock';
 /** 발표 화면과 잇는 쪽(presenter-link 의 PresenterHandle 과 같은 꼴) */
 export type LinkPort = { send(action: LinkAction, at?: number): void; close(): void };
@@ -271,15 +271,27 @@ export function startView(root: HTMLElement, deck: PresenterDeck, o: ViewOptions
 		parts.stops[at]?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
 	};
 
-	const linkOf = (state: LinkState | null): keyof typeof STATUS =>
-		state === null ? 'waiting' : !state.connected ? 'lost' : state.total !== deck.stops.length ? 'stale' : 'linked';
+	// 목록은 저장 사실만 알려 준다. 두 창의 판은 서로의 문서를 열 때 받은 값으로만 비교한다.
+	const opened = new URL(deck.frame.href).searchParams.get('input') || null;
+	/** 한쪽이 입력 판을 모르는 이전 문서면 기존 자리 수 검사만 적용한다. */
+	const mismatched = (state: LinkState): boolean =>
+		opened !== null && state.input !== undefined && state.input !== opened;
+
+	/** 다른 판의 자리 번호로 명령을 보내지 않는다. 같은 옛 판에서는 계속 발표할 수 있다. */
+	const linkOf = (state: LinkState | null): keyof typeof STATUS => {
+		if (state === null) return 'waiting';
+		if (!state.connected) return 'lost';
+		return mismatched(state) || state.total !== deck.stops.length ? 'stale' : 'linked';
+	};
 
 	let different = false;
-	/** 저장 안내는 이음과 별개다. 같은 상태를 다시 받을 때마다 화면 읽기 프로그램에 알리지 않는다. */
+	/** 두 문서가 다른 경우에는 최신 목록이 어느 쪽과 같든 두 창을 모두 안내한다. */
 	const drawStatus = (link: keyof typeof STATUS): void => {
-		const text = link === 'linked' && different
-			? '덱이 바뀌었습니다. 발표 화면과 이 창을 다시 열면 새 판을 볼 수 있습니다.'
-			: STATUS[link];
+		const mismatch = link === 'stale' && last !== null && mismatched(last);
+		parts.status.classList.toggle('ph-presenter-input', mismatch || (link === 'linked' && different));
+		let text = STATUS[link];
+		if (mismatch) text = '발표 화면과 이 창이 서로 다른 버전입니다. 두 창을 다시 열어 주세요.';
+		else if (link === 'linked' && different) text = '덱이 바뀌었습니다. 발표 화면과 이 창을 다시 열면 새 판을 볼 수 있습니다.';
 		if (parts.status.textContent !== text) parts.status.textContent = text;
 	};
 
@@ -303,7 +315,7 @@ export function startView(root: HTMLElement, deck: PresenterDeck, o: ViewOptions
 		draw();
 	});
 
-	// 키도 단추와 같은 때에만 보낸다. 자리 수가 다르면 이 창의 자리 번호를 발표 화면에 쓸 수 없다.
+	// 키도 단추와 같은 때에만 보낸다. 판이나 자리 수가 다르면 이 창의 자리 번호를 발표 화면에 쓸 수 없다.
 	const send = (action: LinkAction, at?: number): void => {
 		if (linkOf(last) !== 'linked') return;
 		port.send(action, at);

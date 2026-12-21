@@ -11,7 +11,8 @@ export { contentLinkMain } from './content-link.server.ts';
 export { embedTestPage, type OpenDeck } from './embed-page.server.ts';
 export { createGenerationPool, type GenerationPool } from './generation-pool.server.ts';
 export type { ManifestJson } from './generation.values.ts';
-export { buildNotice, generationSummary, greeting, sceneMetasOf, stageScreen } from './generation.wire.ts';
+export { buildNotice, generationSummary, greeting, sceneMetasOf } from './generation.wire.ts';
+export { stageScreen } from './screen.server.ts';
 export type {
 	BuildErrorJson,
 	BuildEventJson,
@@ -44,6 +45,7 @@ export {
 } from './pdf-command.server.ts';
 export { captureDocument, cardDocument, deckCaptureDocument, playerDocument, presentDocument, presenterDocument } from './serve.server.ts';
 export type {
+	CheckPreview,
 	CheckMedia,
 	CheckScenes,
 	ListScenes,
@@ -56,7 +58,7 @@ export type {
 } from './ports.ts';
 export { createGenerations, type Generations, type WatchChangeJson } from './watch.server.ts';
 export { type WatchMode } from './tree-watch.server.ts';
-export { thumbnailSource, type ThumbnailSourceJson, type ThumbnailTarget } from './thumbnail.server.ts';
+export { thumbnailSource, thumbnailWorkspaceAction, type ThumbnailSourceJson, type ThumbnailTarget } from './thumbnail.server.ts';
 export type { ExpandThumbnail, PreviewDeck } from './ports.ts';
 export { createLiveBakes, type LiveListJson } from './live-bakes.server.ts';
 export { bakeStatus, type LiveVerifier, type BakeStatusJson } from './live-publish.server.ts';

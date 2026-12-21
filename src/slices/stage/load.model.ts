@@ -1,7 +1,7 @@
 import type { LogicalCanvas } from './canvas.values.ts';
 import type { NoTheme, ThemeFiles } from './deck.model.ts';
 import type { FieldName } from './deck.values.ts';
-import type { ChunkUrl, LoadSeq, Mode, Phase, Progress, SceneName, SceneProps, SceneTime, Seed } from './scene-input.values.ts';
+import type { ChunkUrl, LoadSeq, Mode, Phase, Progress, SceneName, SceneProps, SceneTime, Seed, UpdateRevision } from './scene-input.values.ts';
 
 // 허브 화면이 플레이어에 보내는 load 하나와, 읽지 못한 load 의 거절.
 
@@ -63,7 +63,9 @@ export class Load {
 		readonly seq: LoadSeq,
 		readonly scene: SceneChunks,
 		readonly input: StageInput,
-		readonly theme: ThemeFiles | NoTheme
+		readonly theme: ThemeFiles | NoTheme,
+		/** 도착(0)을 뺀 공통 멈춤점. 생략한 호출(null)은 장면 선언을 따른다. */
+		readonly beats: readonly Progress[] | null
 	) {}
 
 	target(): ReplyTarget {
@@ -77,5 +79,15 @@ export class LoadRejected {
 	constructor(
 		readonly fields: readonly FieldName[],
 		readonly replyTo: ReplyTarget | NoReplyTarget
+	) {}
+}
+
+/** 처음 올린 장면에 진행도만 적용한다. 새 청크나 테마를 싣지 않는다. */
+export class ChangeProgress {
+	declare private readonly nominal: void;
+	constructor(
+		readonly target: ReplyTarget,
+		readonly revision: UpdateRevision,
+		readonly progress: Progress
 	) {}
 }

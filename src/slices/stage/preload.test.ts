@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { beat, defineScene, followClip, list, media, sceneMeta, text, variant } from '@presentation-hub/scene-kit/core';
 import { segmentMedia } from './deck-plan.wire.ts';
-import { flush } from './deck-player-harness.client.ts';
+import { abs, deckMessage, fakeScene, flush, GEN, PLAN, start } from './deck-player-harness.client.ts';
 import { createPreloads } from './preload.client.ts';
 import { Mode, SceneProps } from './scene-input.values.ts';
 
@@ -20,6 +21,51 @@ describe('구간의 조건부 매체 준비', () => {
 			label: { kind: 'text', label: '설명' },
 			items: { kind: 'list', item: { kind: 'list', item: { kind: 'media', label: '그림', pixels: false } } }
 		}, props)).toEqual([one]);
+	});
+
+	it('다음 구간의 판을 옮겨 그린 갈래만 준비하고 예전 주소와 매체처럼 생긴 글은 건너뛴다', async () => {
+		const requests: unknown[] = [];
+		vi.stubGlobal('fetch', async (url: string, init: RequestInit) => {
+			requests.push([init.method, url]);
+			return new Response(null, { status: 404 });
+		});
+		const retired = 'media:' + '3'.repeat(64);
+		const scene = defineScene({
+			id: 'b', name: '목록', kind: 'slide', version: 2,
+			props: {
+				title: text({ label: '제목' }),
+				rows: list(variant({ label: '줄', tag: 'role', cases: {
+					group: { items: list(variant({ label: '칸', tag: 'kind', cases: {
+						label: { src: text({ label: '글' }) },
+						clip: { src: media({ label: '영상' }), show: beat({ label: '등장' }) }
+					} })) }
+				} }))
+			},
+			migrate: () => ({ title: '둘', rows: [{ role: 'group', items: [
+				{ kind: 'label', src: one }, { kind: 'clip', src: two, show: 1 }, { kind: 'clip', src: two, show: 0 }
+			] }] })
+		});
+		const plan = structuredClone(PLAN);
+		const next = plan.segments[1];
+		const arrival = plan.stops[2];
+		if (!next || !arrival) throw new Error('뒤 구간이 필요하다');
+		next.props = { title: '둘', rows: [{ role: 'group', items: [{ kind: 'clip', src: retired, show: 0 }] }] };
+		next.range = [0.3, 1];
+		arrival.progress = 0.3;
+		plan.stops.push({ ...arrival, progress: 0.83, at: 3, dur: 750 });
+		const original = structuredClone(plan);
+		const mounts: unknown[] = [];
+		const h = start({ expandDeck: () => plan, chunks: {
+			[abs(`${GEN}/scenes/a.js`)]: fakeScene('a'),
+			[abs(`${GEN}/scenes/b.js`)]: { ...fakeScene('b', mounts), scene }
+		} });
+		h.send({ ...deckMessage(1), sceneMetas: { scenes: [sceneMeta(scene)] } });
+		await flush();
+		expect(mounts).toMatchObject([{ input: { phase: 'idle', props: { rows: [{ items: [
+			{ src: one }, { src: two, show: 0.83 }, { src: two, show: 0.3 }
+		] }] } } }]);
+		expect(requests).toEqual([['HEAD', two]]);
+		expect(plan).toEqual(original);
 	});
 
 	it('서로 다른 참조도 같은 파생본을 고르면 같이 기다리며 마지막 사용자가 떠날 때 놓는다', async () => {
@@ -83,6 +129,40 @@ describe('구간의 조건부 매체 준비', () => {
 		await pending;
 		expect(ready).toBe(true);
 		user.abort();
+	});
+
+	it('앞 구간의 첫 프레임을 기다리는 영상은 장면이 읽고 나머지 주소만 미리 받는다', async () => {
+		const head = vi.fn(async () => new Response(null, { status: 404 }));
+		vi.stubGlobal('fetch', head);
+		vi.spyOn(HTMLMediaElement.prototype, 'pause').mockImplementation(() => {});
+		vi.spyOn(HTMLMediaElement.prototype, 'load').mockImplementation(() => {});
+		const current = document.createElement('video');
+		const next = document.createElement('video');
+		Object.defineProperty(current, 'error', { value: null });
+		current.preload = next.preload = 'auto';
+		const target = document.createElement('div');
+		target.append(next);
+		const first = followClip(current, '/media/one');
+		const queued = followClip(next, '/media/one');
+		const preload = createPreloads(document, (ref) => ref === one ? '/media/one' : '/media/two');
+		const cancel = new AbortController();
+		try {
+			expect(next.hasAttribute('src')).toBe(false);
+			await preload(target, [one], Mode.capture(), cancel.signal);
+			expect(head).not.toHaveBeenCalled();
+			await expect(preload(target, [one, two], Mode.capture(), cancel.signal)).rejects.toThrow('매체를 읽지 못했다');
+			expect(head).toHaveBeenCalledExactlyOnceWith('/media/two', expect.anything());
+			current.dispatchEvent(new Event('loadeddata'));
+			await first.read;
+			expect(next.getAttribute('src')).toBe('/media/one');
+			Object.defineProperty(next, 'error', { value: { code: 2 } });
+			next.dispatchEvent(new Event('error'));
+			await expect(queued.read).rejects.toThrow('영상을 읽지 못했다');
+		} finally {
+			cancel.abort();
+			queued.stop();
+			first.stop();
+		}
 	});
 
 	it('장면이 올린 요소의 주소는 다시 받지 않고, 읽지 못한 별도 매체는 캡처에서만 거절한다', async () => {

@@ -29,6 +29,14 @@ describe('덱 판정의 경계', () => {
 		}
 	});
 
+	it('확인하지 못한 자리는 실패에만 싣고 차이를 확인한 번호와 겹치지 않는다', () => {
+		const read = (unchecked: unknown, state = 'failed') =>
+			readDeckList({ ...live, decks: [{ ...deck, bake: { ...bake, state, unchecked } }] });
+		expect(read([1, 4])?.decks[0]?.bake).toEqual({ ...bake, unchecked: [1, 4] });
+		for (const wrong of [null, '1', [0], [1.5], [1, 1], [4, 1], [2]]) expect(read(wrong)).toBeNull();
+		expect(read([1], 'ready')).toBeNull();
+	});
+
 	it('알림은 문자열 판만 읽는다', () => {
 		expect(readDeckRevision('{"revision":"one"}')).toBe('one');
 		for (const text of ['{', 'null', '{}', '{"revision":1}']) expect(readDeckRevision(text)).toBeNull();

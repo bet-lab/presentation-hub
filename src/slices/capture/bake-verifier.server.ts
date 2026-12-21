@@ -10,7 +10,7 @@ import { compareFrames, type BakeComparison, type BakeComparisonInput, type Bake
 import { bakeScreen, captureFailure, type BakeSource } from './bake-screen.server.ts';
 
 /** 판정·해독·촬영 조건이 바뀌면 올린다. 엔진과 실제 브라우저 판은 별도로 대조한다. */
-const COMPARATOR = 'bake-rgba-v1';
+const COMPARATOR = 'bake-rgba-v2';
 
 /** 서버는 재시작 때 version을 대조하고 종료 때 close를 기다린다. 취소된 비교의 결과는 게시하지 않는다. */
 export type BakeVerifier = {
@@ -54,8 +54,8 @@ async function inspect(
 			await within(browser.close(), 15_000, '검증 브라우저를 닫지 못했다');
 			throw error;
 		});
-		await Promise.all(screens.map((screen) => screen.open()));
-		if (report.failures.length) return;
+		const opened = await Promise.all(screens.map((screen) => screen.open()));
+		if (!opened.every(Boolean)) return;
 		for (const [stop, segmentId] of input.segmentIds.entries()) {
 			signal.throwIfAborted();
 			const frames = await Promise.all(screens.map(async (screen) => ({
@@ -63,13 +63,14 @@ async function inspect(
 			})));
 			signal.throwIfAborted();
 			const reference = frames.find((f) => f.format === 'hub')?.shots?.after;
-			if (!reference) return;
 			for (const { format, shots } of frames) {
-				if (!shots) return;
+				if (!shots) continue;
 				const where = { format, stop, segmentId };
 				await compareFrames(input, report, { ...where, phase: 'repaint' }, shots.before, shots.after);
-				if (format !== 'hub') await compareFrames(input, report, { ...where, phase: 'compare' }, reference, shots.after);
+				if (reference && format !== 'hub') await compareFrames(input, report, { ...where, phase: 'compare' }, reference, shots.after);
 			}
+			// 중단된 문서의 호출이 아직 진행 중일 수 있다. 이 자리의 독립적인 검사까지만 마친다.
+			if (screens.some((screen) => screen.stopped)) return;
 		}
 	} finally {
 		signal.removeEventListener('abort', cancel);

@@ -10,7 +10,9 @@ import { acceptPresenter, connectToOpener, type TransportWindow } from './port-t
 import type { PresenterEnd, PresenterListener, StageEnd } from './transport.client.ts';
 import {
 	CommandSeq,
+	DeckInput,
 	Elapsed,
+	InvalidId,
 	InvalidNumber,
 	RestartId,
 	Revision,
@@ -36,7 +38,7 @@ export type LinkWindow = TransportWindow & {
 export type Action = 'next' | 'prev' | 'goto' | 'resetClock';
 export type StageOrder = { action: Action; at?: number };
 export type StageSnapshot = { at: number; total: number; time: number; elapsedMs: number };
-export type PresenterSnapshot = StageSnapshot & { connected: boolean };
+export type PresenterSnapshot = StageSnapshot & { connected: boolean; input?: string };
 
 export type StageSource = {
 	state(): StageSnapshot;
@@ -96,13 +98,16 @@ const INERT_STAGE: StageHandle = {
  * 발표 화면 쪽을 시작한다. presenter 는 발표자 보기를 여는 주소(같은 출처의 경로)다. null 이면 이 문서의 주소에 발표자 보기의 해시를
  * 붙여 연다(구운 파일은 한 파일이 두 역할을 한다). 그래서 presenter 가 null 인 문서에서 주소의 해시가 발표자 보기를 가리키면 이 문서는
  * 발표 화면이 아니므로 아무것도 하지 않는 손잡이를 돌려준다. presenter 가 있는 문서(허브의 발표 문서)는 발표자 보기와 주소가 따로라
- * 해시가 발표자 보기를 가리켜도 발표 화면이다. 그 해시는 새 토큰과 지금 자리로 다시 적힌다
+ * 해시가 발표자 보기를 가리켜도 발표 화면이다. 그 해시는 새 토큰과 지금 자리로 다시 적힌다.
+ * input은 라이브 발표 문서가 열린 판이다. 문서가 바뀔 때까지 첫 상태와 모든 박동에 같은 값을 넣는다.
  */
-export function startStageLink(win: LinkWindow, o: StageSource, presenter: string | null = null): StageHandle {
+export function startStageLink(win: LinkWindow, o: StageSource, presenter: string | null = null, input: string | null = null): StageHandle {
 	const role = parseHash(win.location.hash);
 	if (role instanceof PresenterRole && presenter === null) return INERT_STAGE;
 	const token = role instanceof StageRole ? role.token : SessionToken.random();
 	const initialAt = role instanceof StageRole ? role.at.value : null;
+	const opened = input === null ? null : DeckInput.parse(input);
+	if (opened instanceof InvalidId) throw new Error('발표 문서의 덱 입력 판이 잘못되었다');
 	const restart = RestartId.random(); // 문서를 불러올 때마다 새로 발급한다
 	let gate = Gate.empty();
 	let rev = 0;
@@ -111,7 +116,7 @@ export function startStageLink(win: LinkWindow, o: StageSource, presenter: strin
 	const ends = new Set<StageEnd>();
 	let shownHash = win.location.hash;
 
-	// 지금 상태를 읽어 보낼 메시지로 만든다. 읽은 값이 값 범위를 벗어나면 보내지 않는다.
+	/** 지금 상태를 문서의 판과 함께 보낸다. 값 범위를 벗어나면 보내지 않는다. */
 	const capture = (): StateMessage | null => {
 		const s = o.state();
 		rev += 1;
@@ -122,7 +127,7 @@ export function startStageLink(win: LinkWindow, o: StageSource, presenter: strin
 		const revision = Revision.parse(rev);
 		if (at instanceof InvalidNumber || total instanceof InvalidNumber || revision instanceof InvalidNumber) return null;
 		if (time instanceof InvalidNumber || elapsed instanceof InvalidNumber) return null;
-		return new StateMessage(new PresenterState(restart, revision, at, total, time, elapsed));
+		return new StateMessage(new PresenterState(restart, revision, at, total, time, elapsed, opened));
 	};
 
 	// 새로고침해도 같은 세션과 자리를 잇도록 해시에 토큰과 지금 자리를 적는다. 보내기와 따로 둔다: 다시 불러온 문서가
@@ -234,6 +239,7 @@ export function startStageLink(win: LinkWindow, o: StageSource, presenter: strin
 	};
 }
 
+/** 마지막으로 받은 문서의 판과 재생 상태를 함께 알리며 끊긴 동안에는 명령을 버린다. */
 export function startPresenterLink(win: LinkWindow, o: { onState(s: PresenterSnapshot): void }): PresenterHandle {
 	const role = parseHash(win.location.hash);
 	if (!(role instanceof PresenterRole)) return { send: () => {}, close: () => {} };
@@ -243,6 +249,7 @@ export function startPresenterLink(win: LinkWindow, o: { onState(s: PresenterSna
 	let last: PresenterState | null = null;
 	let end: PresenterEnd | null = null;
 
+	/** 판을 보내지 않는 이전 발표 화면에 연결되면 앞 문서의 판도 버린다. */
 	const show = (connected: boolean): void => {
 		if (last === null) return;
 		o.onState({
@@ -250,6 +257,7 @@ export function startPresenterLink(win: LinkWindow, o: { onState(s: PresenterSna
 			total: last.total.value,
 			time: last.time.value,
 			elapsedMs: last.elapsed.value,
+			...(last.input === null ? {} : { input: last.input.value }),
 			connected
 		});
 	};

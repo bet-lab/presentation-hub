@@ -18,6 +18,7 @@ import {
 } from './message.model.ts';
 import {
 	CommandSeq,
+	DeckInput,
 	Elapsed,
 	InvalidId,
 	InvalidNumber,
@@ -38,7 +39,8 @@ const StateShape = v.object({
 	at: v.number(),
 	total: v.number(),
 	time: v.number(),
-	elapsedMs: v.number()
+	elapsedMs: v.number(),
+	input: v.optional(v.string())
 });
 
 const sender = { win: v.string(), seq: v.number(), restart: v.string() };
@@ -64,6 +66,7 @@ const OfferShape = v.object({ ph: v.literal('presenter-link'), v: v.literal(1), 
 type StateWire = v.InferOutput<typeof StateShape>;
 type CommandWire = v.InferOutput<typeof CommandShape>;
 
+/** 입력 판이 없는 상태도 기존 운반에서 받는다. 명시한 값이 잘못되면 상태 전체를 버린다. */
 const readState = (raw: StateWire): PresenterState | InvalidMessage => {
 	const restart = RestartId.parse(raw.restart);
 	const rev = Revision.parse(raw.rev);
@@ -71,12 +74,13 @@ const readState = (raw: StateWire): PresenterState | InvalidMessage => {
 	const total = StopIndex.parse(raw.total);
 	const time = SceneTime.parse(raw.time);
 	const elapsed = Elapsed.parse(raw.elapsedMs);
-	if (restart instanceof InvalidId) return new InvalidMessage();
+	const input = raw.input === undefined ? null : DeckInput.parse(raw.input);
+	if (restart instanceof InvalidId || input instanceof InvalidId) return new InvalidMessage();
 	if (rev instanceof InvalidNumber || at instanceof InvalidNumber || total instanceof InvalidNumber) {
 		return new InvalidMessage();
 	}
 	if (time instanceof InvalidNumber || elapsed instanceof InvalidNumber) return new InvalidMessage();
-	return new PresenterState(restart, rev, at, total, time, elapsed);
+	return new PresenterState(restart, rev, at, total, time, elapsed, input);
 };
 
 const readCommand = (raw: CommandWire): Command | InvalidMessage => {
@@ -141,6 +145,7 @@ const commandWire = (c: Command): CommandWire => {
 	return unreachable;
 };
 
+/** 작업 공간과 구운 파일은 입력 판 필드 없이 종전 형식으로 보낸다. */
 export function serializeMessage(m: LinkMessage): unknown {
 	if (m instanceof Ack) return { t: 'ack' };
 	if (m instanceof Hello) return { t: 'hello', win: m.win.value };
@@ -156,7 +161,8 @@ export function serializeMessage(m: LinkMessage): unknown {
 				at: s.at.value,
 				total: s.total.value,
 				time: s.time.value,
-				elapsedMs: s.elapsed.value
+				elapsedMs: s.elapsed.value,
+				...(s.input === null ? {} : { input: s.input.value })
 			}
 		};
 	}
