@@ -10,7 +10,9 @@ export const mount: Mount<Props> = (root, input) => {
 	const canvas = doc.createElement('canvas');
 	root.append(canvas);
 	let element: HTMLVideoElement | HTMLImageElement | undefined;
+	let address: string | undefined;
 	let finish: (() => void) | undefined;
+	let start: (() => void) | undefined;
 	const dispose = (): void => {
 		finish?.();
 		if (!element) return;
@@ -25,12 +27,20 @@ export const mount: Mount<Props> = (root, input) => {
 		element = undefined;
 	};
 	const paint = (state: SceneInput<Props>): Promise<void> | undefined => {
+		const wasIdle = root.dataset.phase === 'idle';
 		root.dataset.phase = state.phase;
 		if ((usage === 'later-image' || usage === 'later-play') && state.phase === 'idle') {
 			dispose();
 			return;
 		}
-		if (element) return;
+		if (element) {
+			if (usage === 'stable') {
+				const next = mediaUrl(asset);
+				if (next !== address) element.src = address = next;
+			}
+			if (wasIdle && state.phase === 'active') start?.();
+			return;
+		}
 		const loading = new Promise<void>((resolve, reject) => {
 			finish = resolve;
 			if (usage === 'image' || usage === 'later-image') {
@@ -58,21 +68,27 @@ export const mount: Mount<Props> = (root, input) => {
 				}).catch(reject);
 			};
 			video.onerror = () => reject(video.error);
-			if (usage !== 'late-append' && usage !== 'detached') root.append(video);
-			video.src = mediaUrl(asset);
+			if (usage === 'detached-play') Object.assign(canvas, { clip: video });
+			else if (usage !== 'late-append' && usage !== 'detached') root.append(video);
+			address = mediaUrl(asset);
+			video.src = address;
 			const play = (): void => {
+				canvas.dataset.calls = String(Number(canvas.dataset.calls ?? 0) + 1);
 				video.playbackRate = 0.75;
 				void video.play().then(
 					() => { canvas.dataset.play = 'ok'; },
 					(error: Error) => { canvas.dataset.play = error.name; }
 				);
 			};
-			if (usage === 'gesture') {
+			if (usage === 'neighbor') {
+				start = play;
+				if (state.phase === 'active') play();
+			} else if (usage === 'gesture' || usage === 'stable') {
 				const button = doc.createElement('button');
 				button.textContent = '재생';
 				button.onclick = play;
 				root.append(button);
-			} else if (state.phase !== 'idle' && ['play', 'later-play', 'metadata'].includes(usage)) play();
+			} else if (state.phase !== 'idle' && ['play', 'later-play', 'metadata', 'detached-play'].includes(usage)) play();
 		});
 		return mediaReady(loading, state.mode).then(() => {});
 	};
