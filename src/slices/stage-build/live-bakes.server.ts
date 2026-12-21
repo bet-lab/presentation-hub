@@ -28,7 +28,12 @@ type Options = PublishOptions & InputPorts & {
 	publish(notice: BuildNoticeJson | Notice): void;
 };
 
-type Entry = { source: LiveInput; status: BakeStatusJson; stamp: string | undefined; publication?: string };
+type Entry = {
+	source: LiveInput;
+	status: BakeStatusJson;
+	stamp: string | undefined;
+	publication?: { stamp: string; observed: boolean };
+};
 const checking = (input: string): BakeStatusJson => ({ state: 'checking', input, different: [] });
 
 /** 파일 경로로 먼저 거둔다. 공용 청크처럼 빌드하기 전에는 알 수 없는 변화는 다음 세대의 실제 서명으로 가린다. */
@@ -87,7 +92,7 @@ export function createLiveBakes(o: Options) {
 		const entry = entries.get(id);
 		if (entry) {
 			entry.status = { ...checking(entry.source.input), state: 'failed' };
-			entry.publication = publicationStamp(o, id);
+			entry.publication = { stamp: publicationStamp(o, id), observed: false };
 		}
 		changed();
 	};
@@ -97,8 +102,9 @@ export function createLiveBakes(o: Options) {
 		const { id } = job;
 		const entry = entries.get(id);
 		if (!entry) return;
-		// 보관본 알림에서 온 작업은 다른 서버가 이미 낸 실패를 읽기만 한다.
-		const observedPublication = entry.publication;
+		// 실제로 판이 바뀐 알림만 한 번 소비한다. 잠금 경고 때 기록한 감시 기준으로는 일시 실패를 복원하지 않는다.
+		const publication = entry.publication;
+		const observedPublication = publication?.observed ? publication.stamp : undefined;
 		delete entry.publication;
 		const homes = entry.source.media.length ? await o.objectHomes() : [];
 		const media = () => mediaStamp(contentRoot, homes, entry.source.media);
@@ -115,14 +121,17 @@ export function createLiveBakes(o: Options) {
 		};
 		const result = await publishLive(o, job, entry.source, confirm, unchanged, observedPublication);
 		if (!job.isCurrent() || !result || entries.get(id) !== entry) return;
-		if (result === 'busy') return result;
+		if (result === 'busy') {
+			if (publication) entry.publication = { stamp: publication.stamp, observed: false };
+			return result;
+		}
 		if (result === 'changed' || result === 'rebuild') {
 			if (result === 'rebuild') generations.rebuild();
 			refresh(id);
 			return;
 		}
 		entry.status = result.bake;
-		entry.publication = result.stamp;
+		entry.publication = { stamp: result.stamp, observed: false };
 		changed();
 	};
 	const queue = createBakeQueue({ run, onError: failure });
@@ -180,8 +189,8 @@ export function createLiveBakes(o: Options) {
 		for (const [id, entry] of entries) {
 			if (entry.publication === undefined || o.skipBake) continue;
 			const stamp = publicationStamp(o, id);
-			if (entry.publication === stamp) continue;
-			entry.publication = stamp;
+			if (entry.publication.stamp === stamp) continue;
+			entry.publication = { stamp, observed: true };
 			entry.status = checking(entry.source.input);
 			queue.invalidate(id);
 			changed();
