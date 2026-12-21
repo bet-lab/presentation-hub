@@ -3,6 +3,7 @@ import { lstatSync } from 'node:fs';
 import { join } from 'node:path';
 import { gitBytes, gitText, moveBranch } from '../../platform/git.server.ts';
 import { writeInTurn } from '../../platform/write-queue.server.ts';
+import { catchupActive } from './catchup-state.server.ts';
 import { readHead, type Checkout } from './checkout.server.ts';
 import { bindExperiment, confirmExperiment } from './experiment-owner.server.ts';
 import { blobName, candidate, difference, readIndex, treeOf, type Tree } from './objects.server.ts';
@@ -26,7 +27,7 @@ function checkWriter(site: Checkout) {
 
 /** 작업 트리를 맞추던 기록은 이 경로에서 처리하지 않는다. 파일 편집과 무관한 HEAD 변경도 거절한다. */
 async function blocked(site: Checkout, expected: ObjectName): Promise<WriteReport | null> {
-	if (!await stillCurrent(site, expected, new NoRecord())) {
+	if (!await stillCurrent(site, expected, new NoRecord()) || catchupActive(site)) {
 		const current = await readHead(site);
 		return report(current, current.text === expected.text ? 'journal' : 'conflict');
 	}

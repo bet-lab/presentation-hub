@@ -31,11 +31,11 @@ type Manifest = v.InferOutput<typeof manifest>;
 export type Replacement = { change: FileChange; target: { bytes: Uint8Array; mode: FileMode } | null };
 
 /** 워크트리마다 독립적이다. 진단과 GET은 유무만 본다. */
-const folder = (site: Checkout) => join(site.gitDir, 'hub-restore');
+const folder = (site: Pick<Checkout, 'gitDir'>) => join(site.gitDir, 'hub-restore');
 /** 심볼릭 링크 자체와 부재를 구분한다. */
 const stat = (path: string) => lstatSync(path, { throwIfNoEntry: false, bigint: true });
 /** 진단 중에는 보류된 복구가 있어도 손대지 않는다. */
-export const pendingRestore = (site: Checkout): boolean => !!stat(folder(site));
+export const pendingRestore = (site: Pick<Checkout, 'gitDir'>): boolean => !!stat(folder(site));
 
 /** 준비한 사본을 넣은 디렉터리만 뒤이어 사용한다. 링크나 교체한 디렉터리는 거절한다. */
 function directory(dir: string): string {

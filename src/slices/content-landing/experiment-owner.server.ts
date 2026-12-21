@@ -7,6 +7,7 @@ import { writeInTurn } from '../../platform/write-queue.server.ts';
 import { bindCheckout, checkAnchor, readHead, type Checkout } from './checkout.server.ts';
 import { editorLinks, initialCommit } from './experiment-setup.server.ts';
 import { difference, readIndex, treeOf } from './objects.server.ts';
+import { pendingRestore } from './restore-batch.server.ts';
 import { compareDisk, publishFile, regularFile } from './worktree.server.ts';
 import {
 	bindWriter, confirmWriter, prepareWriter, recheckWriter, type WriterCheckout, type WriterPorts, type WriterReadOnly
@@ -176,7 +177,7 @@ async function create(live: Checkout, name: string, root: string): Promise<Check
 
 /** 파일이 HEAD와 같아도 스테이징한 다른 내용이나 미완 쓰기를 넘기지 않는다. */
 async function clean(site: Checkout): Promise<boolean> {
-	if (lstatSync(join(site.gitDir, 'hub-write.json'), { throwIfNoEntry: false })) return false;
+	if (pendingRestore(site) || lstatSync(join(site.gitDir, 'hub-write.json'), { throwIfNoEntry: false })) return false;
 	const head = await readHead(site);
 	const tree = await treeOf(site, head);
 	const index = await readIndex(site);
