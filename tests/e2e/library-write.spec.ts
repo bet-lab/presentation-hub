@@ -5,7 +5,7 @@ import { expect, type Locator, type Page } from '@playwright/test';
 import { HUB } from '../helpers/build.ts';
 import { gitIn } from '../helpers/content-repo.ts';
 import { run } from '../helpers/hub-commands.ts';
-import { button, clipboard, DECK, detail, FOURTH, judgment, readOnly, SITE, tabTo, test, tile } from '../helpers/library-e2e.ts';
+import { button, clipboard, DECK, detail, FOURTH, judgment, loaded, readOnly, SITE, tabTo, test, tile, TITLE } from '../helpers/library-e2e.ts';
 import { deviceMedia } from '../helpers/media-add.ts';
 
 const deck = 'items/' + DECK;
@@ -361,4 +361,61 @@ test('서버가 복구 기록 때문에 503을 보내면 항목별 초안을 그
 	await expect(memo(page)).toHaveValue('사이트의 초안');
 	expect(requests).toEqual([]);
 	expect(await head(root)).toBe(before);
+});
+
+test.describe('좁은 화면에서 참고 주소 열기', () => {
+	test.use({ viewport: { width: 390, height: 844 }, deviceScaleFactor: 3, colorScheme: 'dark', reducedMotion: 'reduce' });
+
+	test('바로 연 4쪽과 늦게 다시 읽은 4쪽의 제목이 보이고 다른 항목의 알림은 메모 커서를 옮기지 않는다', async ({ page, library }) => {
+		const hub = await library.start();
+		const heading = page.getByRole('heading', { name: TITLE, exact: true });
+		// DOM에 있어도 격자 아래 화면 밖에 있거나 고정 머리줄이 덮은 제목은 읽을 수 없다.
+		async function visibleTitle(step: string) {
+			await expect(button(detail(page), '4쪽')).toHaveAttribute('aria-pressed', 'true');
+			await loaded(detail(page).getByRole('img'));
+			const position = await heading.evaluate(async (node) => {
+				await document.fonts.ready;
+				await new Promise<void>((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve())));
+				const { top, bottom, left, width, height } = node.getBoundingClientRect();
+				const center = document.elementFromPoint(left + width / 2, top + height / 2);
+				return { top, bottom, height: innerHeight, visible: top >= 0 && bottom <= innerHeight && node.contains(center) };
+			});
+			expect.soft(position.visible, step + ' ' + JSON.stringify(position)).toBe(true);
+		}
+		await page.goto(hub.url + FOURTH);
+		await visibleTitle('새 탭');
+		// 문서가 준비되고도 목록이 오지 않은 상태를 만든 뒤 실제 응답을 그대로 보낸다.
+		const ready = Promise.withResolvers<void>();
+		await page.route(hub.url + '/api/library', async (route) => {
+			await ready.promise;
+			await route.continue();
+		});
+		try {
+			await page.reload({ waitUntil: 'domcontentloaded' });
+			await expect(page.getByText(/참고 목록을 불러오는 중/)).toBeVisible();
+			await expect(heading).toHaveCount(0);
+		} finally {
+			ready.resolve();
+		}
+		await visibleTitle('목록 응답 뒤');
+		const field = memo(page);
+		await field.fill('읽던 곳에 남을 초안');
+		await field.press('ArrowLeft');
+		await field.evaluate((el) => el.scrollIntoView({ block: 'center' }));
+		const cursor = () => field.evaluate((el: HTMLTextAreaElement) => ({
+			start: el.selectionStart, end: el.selectionEnd, top: el.getBoundingClientRect().top
+		}));
+		await expect(field).toBeInViewport({ ratio: 1 });
+		const before = await cursor();
+		const other = await page.context().newPage();
+		await other.goto(hub.url + '/library?item=' + SITE);
+		await button(judgment(other), '좋아요').click();
+		await save(other, library.repo.root, site, button(judgment(other), '판정 저장'), { marks: { like: true, reasons: [] } });
+		await expect(tile(page, SITE)).toContainText('좋아요', { timeout: WAIT });
+		await expect(field).toBeFocused();
+		await expect(field).toHaveValue('읽던 곳에 남을 초안');
+		await expect(field).toBeInViewport({ ratio: 1 });
+		expect(await cursor()).toEqual(before);
+		await expect(page).toHaveURL(hub.url + FOURTH);
+	});
 });
