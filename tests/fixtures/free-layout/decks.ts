@@ -31,7 +31,7 @@ const segments = [
 	{ ...segment, id: 'slice', range: [0.42, 0.97], beats: [{ at: 0.57, dur: 0 }, { at: 0.91, dur: 0 }, { at: 0.97, dur: 0 }] }
 ];
 
-/** Installs only the two layout decks and two failure inputs in the temporary content root. */
+/** Installs layout decks and failure inputs in the temporary content root. */
 export async function writeLayoutDecks(root: string): Promise<void> {
 	const examples = join(HUB, 'examples/content');
 	for (const file of ['package.json', 'pnpm-lock.yaml', 'media']) await cp(join(examples, file), join(root, file), { recursive: true });
@@ -47,6 +47,12 @@ export async function writeLayoutDecks(root: string): Promise<void> {
 			v: 1, id, title: TITLE, canvas: { w: 1280, h }, theme: 'default', pageFrame: true, segments
 		}));
 	}
+
+	// Print the authored video. The saturated seek probe exercises the screen paths.
+	await putDeck(root, 'layout-pdf', JSON.stringify({
+		v: 1, id: 'layout-pdf', title: TITLE, canvas: { w: 1280, h: 720 }, theme: 'default', pageFrame: true,
+		segments: segments.map((item) => ({ ...item, props: { boxes: [...layout.boxes, ...corners] } }))
+	}));
 
 	const imageBoxes = boxes.map((box) => box.kind === 'image' ? { ...box, src: `media:${MEDIA_MISSING}` } : box);
 	const badFields = boxes.map((box) => box.kind === 'image' ? { ...box, width: 0 } : box);

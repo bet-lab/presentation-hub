@@ -243,16 +243,16 @@ test('PDF keeps the arrival, revealed shape, and sought video frame on their own
 	info.setTimeout(120_000);
 	const out = join(work.dir, 'layout.pdf');
 	const printed = await run(process.execPath, [
-		'build/pdf.js', 'layout-720', '--content', content, '--out', out, '--engine', browserName
+		'build/pdf.js', 'layout-pdf', '--content', content, '--out', out, '--engine', browserName
 	], HUB);
 	expect(printed.code, printed.output).toBe(0);
-	const bytes = await readFile(out);
+	const bytes = new Uint8Array(await readFile(out));
 	const pdf = await readPdf(bytes);
 	expect(pdf.title).toBe(TITLE);
 	expect(pdf.pages.map(({ width, height }) => [width, height])).toEqual(Array.from({ length: 8 }, () => [960, 540]));
 	const drawn = await drawPdf(page, bytes, 4 / 3);
 	await page.setViewportSize({ width: 1280, height: 720 });
-	await open(page, '/decks/layout-720/capture');
+	await open(page, '/decks/layout-pdf/capture');
 	const differences = [];
 	for (const [at, png] of drawn.entries()) {
 		await seek(page, at);
