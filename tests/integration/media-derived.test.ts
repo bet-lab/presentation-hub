@@ -1,11 +1,13 @@
-// 영상을 들일 때 만드는 파생본(재생용, 포스터)과 그 관계 파일, 그리고 플레이어가 쓸 파생본을 고르는 일.
+// 영상과 그림을 들일 때 만드는 파생본과 그 관계 파일, 그리고 플레이어와 굽기가 쓸 파생본을 고르는 일.
 // ffmpeg 로 만든 작은 진짜 영상을 예제 내용을 git 리포로 만든 임시 내용 리포의 워크트리에 들여 본다. 허브 리포 노릇은 임시
 // 리포가 한다(이 허브 리포에는 쓰지 않는다). 먼저 pnpm build 가 있어야 한다.
 import { execFileSync } from 'node:child_process';
-import { mkdir, readdir, readFile, rm, stat, symlink, writeFile } from 'node:fs/promises';
+import { mkdir, readdir, readFile, rename, rm, stat, symlink, unlink, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
+import { crc32 } from 'node:zlib';
+import sharp from 'sharp';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { addMedia, ENCODING, openMediaShelf, type AddMediaJson, type EncodingJson } from '../../src/slices/media/index.server.ts';
+import { addMedia, checkDeckMedia, ENCODING, openMediaShelf, type AddMediaJson, type EncodingJson } from '../../src/slices/media/index.server.ts';
 import { readCheckout } from '../../src/slices/workspaces/index.server.ts';
 import { HUB, isFile, listFiles, tempDir } from '../helpers/build.ts';
 import { gitIn, type ContentRepo } from '../helpers/content-repo.ts';
@@ -191,6 +193,12 @@ describe('영상의 파생본 만들기', { timeout: 180_000 }, () => {
 		expect([poster.b.sha, poster.c.sha]).toEqual([poster.a.sha, poster.a.sha]);
 		expect(play.c.sha).toBe(play.a.sha);
 		expect(play.b.sha).not.toBe(play.a.sha);
+		const shelf = openMediaShelf({ contentRoot: draft, hubRoot: HUB }, { readCheckout });
+		const uses = [{ ref: `media:${a}`, pixels: false }, { ref: `media:${c}`, pixels: true }];
+		expect(await shelf.selectForBake({ contentRoot: draft, uses })).toEqual({
+			media: [{ ref: `media:${play.a.sha}`, pixels: true }],
+			aliases: { [a]: play.a.sha, [c]: play.a.sha }
+		});
 		// 같은 파생본의 메타 파일은 하나이고 커밋 목록에 한 번만 적는다. 관계 파일은 원본마다 있다
 		expect(new Set(result.commit).size).toBe(result.commit.length);
 		expect(result.commit).toEqual(expect.arrayContaining([metaPath(poster.a.sha), poster.a.path, poster.b.path, poster.c.path, play.a.path, play.c.path]));
@@ -353,9 +361,381 @@ describe('영상을 들이지 못하는 경우', { timeout: 180_000 }, () => {
 	});
 });
 
+/** 세 JPEG 의 크기 정보는 모두 읽히지만 뒤의 두 장은 sharp 의 기본 엄격도로 해독하지 못한다 */
+async function jpegWarnings(): Promise<{ clean: Buffer; extra: Buffer; truncated: Buffer }> {
+	const clean = await sharp({ create: { width: 80, height: 48, channels: 3, background: '#804020' } }).jpeg().toBuffer();
+	const sof = clean.indexOf(Buffer.from([0xff, 0xc0]));
+	if (sof < 0) throw new Error('JPEG 의 프레임 시작 표식이 없다');
+	return {
+		clean,
+		extra: Buffer.concat([clean.subarray(0, sof), Buffer.from([1, 2, 3]), clean.subarray(sof)]),
+		truncated: clean.subarray(0, -2)
+	};
+}
+
+describe('JPEG 경고와 그림 파생본', () => {
+	it('해독 경고가 나는 그림은 원본만 들이고 함께 넘긴 정상 그림은 두 후보를 만든다. 다시 들이면 빠진 역할만 재시도한다', async () => {
+		const content = await repo();
+		const draft = await content.addWorktree('draft', 'draft');
+		const { clean, extra, truncated } = await jpegWarnings();
+		const from = await files({ clean, extra, truncated });
+		const paths = ['extra', 'clean', 'truncated'].map(from.path);
+		const first = added(await add(draft, paths));
+		const media = deviceMedia(content.root);
+		const originals = [extra, clean, truncated].map(sha256);
+		expect(first.added.map((item) => item.ref)).toEqual(originals.map((sha) => `media:${sha}`));
+		const expected = await relationsOf(draft, sha256(clean));
+		expect(expected.map((one) => one.role)).toEqual(['avif', 'webp']);
+		expect(first.commit.toSorted()).toEqual([
+			...originals.map(metaPath),
+			...expected.flatMap((one) => [one.path, metaPath(one.sha)])
+		].toSorted());
+		const shelf = openMediaShelf({ contentRoot: draft, hubRoot: HUB }, { readCheckout });
+		for (const bytes of [extra, truncated]) {
+			expect(await sharp(bytes).metadata()).toMatchObject({ width: 80, height: 48, format: 'jpeg' });
+			const hash = sha256(bytes);
+			expect(await readFile(objectAt(media, hash))).toEqual(bytes);
+			expect(await relationsOf(draft, hash)).toEqual([]);
+			const uses = [{ ref: `media:${hash}`, pixels: false }];
+			expect(await shelf.derived({ contentRoot: draft, uses })).toEqual([]);
+			expect(await shelf.selectForBake({ contentRoot: draft, uses })).toEqual({ media: uses, aliases: { [hash]: hash } });
+		}
+		const decks = { decks: [{ id: 'photos', media: originals.map((sha256) => ({ segment: 'one', sha256 })) }], unreadable: [] };
+		expect(await checkDeckMedia({ contentRoot: draft, hubRoot: HUB, decks }, { readCheckout })).toMatchObject({
+			missing: [], derived: [], media: 3
+		});
+		const reports: string[] = [];
+		expect(added(await add(draft, paths, { reports }))).toEqual(first);
+		expect(reports.some((line) => line.includes('clean'))).toBe(false);
+		for (const name of ['extra', 'truncated']) {
+			for (const role of ['webp', 'avif']) {
+				expect(reports.some((line) => line.includes(name) && line.includes(role))).toBe(true);
+			}
+		}
+		expect(await listFiles(join(media, 'objects'))).toHaveLength(5);
+		expect(await readdir(join(media, 'tmp'))).toEqual([]);
+	});
+
+	it('한 역할의 실패는 다른 기기에서 만든 정상 관계와 바이트를 바꾸지 않는다', async () => {
+		const content = await repo();
+		const draft = await content.addWorktree('draft', 'draft');
+		const { clean, extra } = await jpegWarnings();
+		const from = await files({ clean, extra });
+		added(await add(draft, [from.path('clean')]));
+		const original = sha256(extra);
+		const webp = await onlyRelation(draft, sha256(clean), 'webp');
+		const dir = join(draft, 'media/derived', original);
+		await mkdir(dir, { recursive: true });
+		const relation = `media/derived/${original}/webp.v1.${webp.sha}.json`;
+		await writeFile(join(draft, relation), '{}\n');
+		const file = objectAt(deviceMedia(content.root), webp.sha);
+		const before = await stamp(file);
+		const result = added(await add(draft, [from.path('extra')]));
+		expect(result.commit).toEqual([metaPath(original), metaPath(webp.sha), relation]);
+		expect(await stamp(file)).toEqual(before);
+		expect((await relationsOf(draft, original)).map((one) => one.role)).toEqual(['webp']);
+		expect(await readdir(join(deviceMedia(content.root), 'tmp'))).toEqual([]);
+	});
+
+	it('함께 넘긴 정상 그림의 관계 파일을 쓸 수 없으면 원본도 등록하지 않는다', async () => {
+		const content = await repo();
+		const draft = await content.addWorktree('draft', 'draft');
+		const { clean, truncated } = await jpegWarnings();
+		const from = await files({ clean, truncated });
+		const blocked = join(draft, 'media/derived', sha256(clean));
+		await mkdir(join(draft, 'media/derived'), { recursive: true });
+		await writeFile(blocked, 'blocked');
+		expect(refused(await add(draft, [from.path('truncated'), from.path('clean')]))).toContain(blocked);
+		expect(await listFiles(join(deviceMedia(content.root), 'objects'))).toEqual([]);
+		expect(await isFile(metaAt(draft, sha256(truncated)))).toBe(false);
+		expect(await readdir(join(deviceMedia(content.root), 'tmp'))).toEqual([]);
+	});
+});
+
 describe('실제 인코더가 만든 그림', { timeout: 180_000 }, () => {
+	it('방향·투명도와 픽셀을 보존하고 두 번째 들이기는 재사용한다. 그림 판을 올려도 옛 관계를 남긴다', async () => {
+		const content = await repo();
+		const draft = await content.addWorktree('draft', 'draft');
+		const image = await sharp({ create: { width: 61, height: 33, channels: 4, background: '#3366cc80' } })
+			.withMetadata({ orientation: 6 }).png().toBuffer();
+		const original = sha256(image);
+		const from = await files({ 'photo.png': image });
+		const paths = [from.path('photo.png')];
+		const first = added(await add(draft, paths));
+		const originalPixels = await sharp(image).autoOrient().raw().toBuffer();
+		const media = deviceMedia(content.root);
+		expect(await readFile(objectAt(media, original))).toEqual(image);
+		for (const role of ['webp', 'avif']) {
+			const one = await onlyRelation(draft, original, role);
+			expect(one.version).toBe(1);
+			expect(first.commit).toContain(one.path);
+			const bytes = await readFile(objectAt(media, one.sha));
+			expect(sha256(bytes)).toBe(one.sha);
+			expect(JSON.parse(await readFile(metaAt(draft, one.sha), 'utf8'))).toEqual({ sha256: one.sha, size: bytes.length, type: `image/${role}` });
+			const decoded = await sharp(bytes).raw().toBuffer({ resolveWithObject: true });
+			expect(decoded.info).toMatchObject({ width: 33, height: 61, channels: 4 });
+			expect(decoded.data.equals(originalPixels)).toBe(true);
+		}
+		const reports: string[] = [];
+		expect(added(await add(draft, paths, { reports, encoding: { ...ENCODING, version: 2 } }))).toEqual(first);
+		expect(reports).toEqual([]);
+		added(await add(draft, paths, { encoding: { ...ENCODING, imageVersion: 2 } }));
+		expect((await relationsOf(draft, original)).map((r) => [r.role, r.version])).toEqual([['avif', 1], ['avif', 2], ['webp', 1], ['webp', 2]]);
+	});
+
+	it('발표·굽기가 작은 그림을 함께 고른다. 픽셀을 읽으면 원본이고, 다른 그림이나 없는 바이트는 건너뛴다', async () => {
+		const content = await repo();
+		const draft = await content.addWorktree('draft', 'draft');
+		const image = await sharp({ create: { width: 80, height: 80, channels: 3, background: '#c04050' } }).png({ compressionLevel: 0 }).toBuffer();
+		const original = sha256(image);
+		const from = await files({ 'photo.png': image });
+		added(await add(draft, [from.path('photo.png')]));
+		const webp = await onlyRelation(draft, original, 'webp');
+		const avif = await onlyRelation(draft, original, 'avif');
+		const shelf = openMediaShelf({ contentRoot: draft, hubRoot: HUB }, { readCheckout });
+		const ref = `media:${original}`;
+		const wanted = { contentRoot: draft, uses: [{ ref, pixels: false }] };
+		expect(await shelf.derived(wanted)).toEqual([{ original, play: webp.sha, poster: null }]);
+		expect(await shelf.selectForBake(wanted)).toEqual({ media: [{ ref: `media:${webp.sha}`, pixels: false }], aliases: { [original]: webp.sha } });
+		const texture = { ...wanted, uses: [...wanted.uses, { ref, pixels: true }] };
+		expect(await shelf.derived(texture)).toEqual([]);
+		expect(await shelf.selectForBake(texture)).toEqual({ media: [{ ref, pixels: true }], aliases: { [original]: original } });
+		const media = deviceMedia(content.root);
+		await unlink(objectAt(media, webp.sha));
+		await unlink(metaAt(draft, avif.sha));
+		const decks = { decks: [{ id: 'demo', media: [{ segment: 'one', sha256: original }] }], unreadable: [] };
+		const check = await checkDeckMedia({ contentRoot: draft, hubRoot: HUB, decks }, { readCheckout });
+		expect(check.derived).toMatchObject([{ role: 'avif', bytes: true, meta: false }, { role: 'webp', bytes: false, meta: true }]);
+		expect((await shelf.selectForBake(wanted)).aliases).toEqual({ [original]: avif.sha });
+		const other = await sharp({ create: { width: 80, height: 80, channels: 3, background: '#000000' } }).avif().toBuffer();
+		const otherSha = sha256(other);
+		await mkdir(join(media, 'objects', otherSha.slice(0, 2)), { recursive: true });
+		await writeFile(objectAt(media, otherSha), other);
+		await writeFile(join(draft, 'media/derived', original, `avif.v3.${otherSha}.json`), '{}\n');
+		expect((await shelf.selectForBake(wanted)).aliases).toEqual({ [original]: original });
+	});
+
+	it('원본보다 작은 후보가 없으면 풀지 않고, 동시·반복 요청은 원본과 가장 작은 후보만 한 번씩 푼다', async () => {
+		const content = await repo();
+		const draft = await content.addWorktree('draft', 'draft');
+		const png = await sharp({ create: { width: 512, height: 384, channels: 3, background: '#804020' } }).png({ compressionLevel: 0 }).toBuffer();
+		const tiny = await sharp({ create: { width: 32, height: 32, channels: 3, background: '#0033ff' } }).webp({ lossless: true }).toBuffer();
+		const from = await files({ png, tiny });
+		added(await add(draft, [from.path('png'), from.path('tiny')]));
+		const original = sha256(png);
+		const webp = await onlyRelation(draft, original, 'webp');
+		const avif = await onlyRelation(draft, original, 'avif');
+		const shelf = openMediaShelf({ contentRoot: draft, hubRoot: HUB }, { readCheckout });
+		const wanted = { contentRoot: draft, uses: [{ ref: `media:${original}`, pixels: false }] };
+		const media = deviceMedia(content.root);
+		const webpFile = objectAt(media, webp.sha);
+		const bytes = await readFile(webpFile);
+		const avifSize = (await stat(objectAt(media, avif.sha))).size;
+		expect(bytes.length).toBeLessThan(avifSize);
+		expect(avifSize).toBeLessThan(png.length);
+
+		// 이 구간의 sharp 작업은 픽셀 해독뿐이다. 메타 읽기는 큐를 쓰지 않고 해독 한 번마다 등록과 완료를 알린다.
+		let events = 0;
+		const count = (): void => { events++; };
+		sharp.queue.on('change', count);
+		try {
+			expect(await shelf.derived({ contentRoot: draft, originals: [sha256(tiny)] })).toEqual([]);
+			expect(events).toBe(0);
+			const first = await Promise.all(Array.from({ length: 8 }, () => shelf.derived(wanted)));
+			for (const rows of first) expect(rows).toEqual([{ original, play: webp.sha, poster: null }]);
+			expect(events).toBe(4);
+			expect(await shelf.derived(wanted)).toEqual(first[0]);
+			expect((await shelf.selectForBake(wanted)).aliases).toEqual({ [original]: webp.sha });
+			expect(events).toBe(4);
+			await unlink(webpFile);
+			expect(await shelf.derived(wanted)).toEqual([{ original, play: avif.sha, poster: null }]);
+			expect(events).toBe(6);
+		} finally {
+			sharp.queue.off('change', count);
+		}
+	});
+
+	it('같은 이름·크기의 파일을 고치거나 바꿔 끼우면 전에 확인한 그림을 쓰지 않고, 복구 뒤 다시 고른다', async () => {
+		const content = await repo();
+		const draft = await content.addWorktree('draft', 'draft');
+		const png = await sharp({ create: { width: 512, height: 384, channels: 3, background: '#804020' } }).png({ compressionLevel: 0 }).toBuffer();
+		const other = await sharp({ create: { width: 512, height: 384, channels: 3, background: '#204080' } }).webp({ lossless: true, exact: true }).toBuffer();
+		const from = await files({ png });
+		added(await add(draft, [from.path('png')]));
+		const original = sha256(png);
+		const webp = await onlyRelation(draft, original, 'webp');
+		const avif = await onlyRelation(draft, original, 'avif');
+		const media = deviceMedia(content.root);
+		const webpFile = objectAt(media, webp.sha);
+		const bytes = await readFile(webpFile);
+		expect(bytes.length).toBe(other.length);
+		const shelf = openMediaShelf({ contentRoot: draft, hubRoot: HUB }, { readCheckout });
+		const wanted = { contentRoot: draft, uses: [{ ref: `media:${original}`, pixels: false }] };
+		expect((await shelf.selectForBake(wanted)).aliases).toEqual({ [original]: webp.sha });
+		await writeFile(webpFile, other);
+		expect((await shelf.selectForBake(wanted)).aliases).toEqual({ [original]: avif.sha });
+		await writeFile(webpFile, bytes);
+		expect((await shelf.selectForBake(wanted)).aliases).toEqual({ [original]: webp.sha });
+		await writeFile(webpFile + '.new', other);
+		await rename(webpFile + '.new', webpFile);
+		expect((await shelf.selectForBake(wanted)).aliases).toEqual({ [original]: avif.sha });
+		await writeFile(webpFile, bytes);
+		expect((await shelf.selectForBake(wanted)).aliases).toEqual({ [original]: webp.sha });
+	});
+
+	it('PNG 에 별도 감마·색도·색 공간이 있으면 디코더의 RGBA 가 같아도 발표와 굽기에 원본을 쓴다', async () => {
+		const content = await repo();
+		const draft = await content.addWorktree('draft', 'draft');
+		const png = await sharp({ create: { width: 64, height: 64, channels: 3, background: '#804020' } }).png({ compressionLevel: 0 }).toBuffer();
+		/** IHDR 바로 뒤에 길이·이름·본문·CRC 를 갖춘 청크 하나를 넣는다 */
+		const tagged = (name: string, data: Buffer): Buffer => {
+			const chunk = Buffer.alloc(12 + data.length);
+			chunk.writeUInt32BE(data.length);
+			chunk.write(name, 4);
+			data.copy(chunk, 8);
+			chunk.writeUInt32BE(crc32(chunk.subarray(4, -4)), 8 + data.length);
+			return Buffer.concat([png.subarray(0, 33), chunk, png.subarray(33)]);
+		};
+		const gamma = Buffer.alloc(4);
+		gamma.writeUInt32BE(100_000);
+		const chroma = Buffer.alloc(32);
+		[31270, 32900, 68000, 32000, 26500, 69000, 15000, 6000].forEach((value, i) => chroma.writeUInt32BE(value, i * 4));
+		const images = [tagged('gAMA', gamma), tagged('cHRM', chroma), tagged('cICP', Buffer.from([1, 8, 0, 1]))];
+		const from = await files(Object.fromEntries(images.map((image, i) => [`profile-${i}.png`, image])));
+		added(await add(draft, images.map((_, i) => from.path(`profile-${i}.png`))));
+		const shelf = openMediaShelf({ contentRoot: draft, hubRoot: HUB }, { readCheckout });
+		for (const image of images) {
+			const original = sha256(image);
+			const webp = await onlyRelation(draft, original, 'webp');
+			const bytes = await readFile(objectAt(deviceMedia(content.root), webp.sha));
+			expect(bytes.length).toBeLessThan(image.length);
+			expect((await sharp(image).raw().toBuffer()).equals(await sharp(bytes).raw().toBuffer())).toBe(true);
+			const wanted = { contentRoot: draft, uses: [{ ref: `media:${original}`, pixels: false }] };
+			expect(await shelf.derived(wanted)).toEqual([]);
+			expect((await shelf.selectForBake(wanted)).aliases).toEqual({ [original]: original });
+		}
+	});
+
+	it('AVIF 의 nclx 전달 특성이 선형이면 sRGB 로 바꾸지 않는다', async () => {
+		const content = await repo();
+		const draft = await content.addWorktree('draft', 'draft');
+		const avif = await sharp({ create: { width: 64, height: 64, channels: 3, background: '#804020' } }).avif({ lossless: true }).toBuffer();
+		const nclx = avif.indexOf('nclx');
+		expect(nclx).toBeGreaterThan(0);
+		avif.writeUInt16BE(8, nclx + 6);
+		const from = await files({ 'linear.avif': avif });
+		added(await add(draft, [from.path('linear.avif')]));
+		const original = sha256(avif);
+		const shelf = openMediaShelf({ contentRoot: draft, hubRoot: HUB }, { readCheckout });
+		const wanted = { contentRoot: draft, uses: [{ ref: `media:${original}`, pixels: false }] };
+		expect(await shelf.derived(wanted)).toEqual([]);
+		expect((await shelf.selectForBake(wanted)).aliases).toEqual({ [original]: original });
+	});
+
+	it('한 변이 WebP·AVIF 한계를 넘으면 해당 형식만 빼고, 다른 그림과 함께 다시 들여도 같은 원본과 관계가 남는다', async () => {
+		const content = await repo();
+		const draft = await content.addWorktree('draft', 'draft');
+		/** 같은 색의 가로·세로 한계 밖과 한계 안쪽 그림을 함께 들인다 */
+		const frame = (width: number, height: number): Promise<Buffer> =>
+			sharp({ create: { width, height, channels: 3, background: '#804020' } }).png().toBuffer();
+		const entries = [
+			{ name: 'normal', image: await frame(64, 64), roles: ['avif', 'webp'] },
+			{ name: 'oversized-wide', image: await frame(16_385, 32), roles: [] },
+			{ name: 'oversized-tall', image: await frame(32, 16_385), roles: [] },
+			{ name: 'wide', image: await frame(16_384, 32), roles: ['avif'] },
+			{ name: 'tall', image: await frame(32, 16_384), roles: ['avif'] },
+			{ name: 'edge', image: await frame(16_383, 32), roles: ['avif', 'webp'] }
+		];
+		const from = await files(Object.fromEntries(entries.map(({ name, image }) => [name, image])));
+		const paths = entries.map(({ name }) => from.path(name));
+		const result = added(await add(draft, paths));
+		expect(result.added.map((one) => one.ref)).toEqual(entries.map(({ image }) => `media:${sha256(image)}`));
+		const reports: string[] = [];
+		expect(added(await add(draft, paths, { reports }))).toEqual(result);
+		expect(reports).toEqual([]);
+		for (const { image, roles } of entries) {
+			const original = sha256(image);
+			expect((await relationsOf(draft, original)).map((one) => one.role)).toEqual(roles);
+			expect((await readFile(objectAt(deviceMedia(content.root), original))).equals(image)).toBe(true);
+			expect(result.commit).toContain(metaPath(original));
+			if (roles.length === 0) continue;
+			const avif = await onlyRelation(draft, original, 'avif');
+			const bytes = await readFile(objectAt(deviceMedia(content.root), avif.sha));
+			expect(sha256(bytes)).toBe(avif.sha);
+			expect((await sharp(bytes).raw().toBuffer()).equals(await sharp(image).raw().toBuffer())).toBe(true);
+		}
+	});
+
+	it('ICC 없는 CMYK JPEG 는 작은 WebP 와 RGBA 가 일치해도 원본을 쓴다. 회색조는 계속 비교한다', async () => {
+		const content = await repo();
+		const draft = await content.addWorktree('draft', 'draft');
+		const logo = await sharp({ create: { width: 256, height: 128, channels: 3, background: '#ff2255' } })
+			.composite([{ input: { create: { width: 128, height: 128, channels: 3, background: '#409ffe' } }, left: 128, top: 0 }])
+			.png().toBuffer();
+		const cmyk = await sharp(logo).toColourspace('cmyk').jpeg({ quality: 100, chromaSubsampling: '4:4:4' }).toBuffer();
+		const gray = await sharp(logo).toColourspace('b-w').jpeg().toBuffer();
+		expect(await sharp(cmyk).metadata()).toMatchObject({ space: 'cmyk', hasProfile: false });
+		expect(await sharp(gray).metadata()).toMatchObject({ space: 'b-w', hasProfile: false });
+		const from = await files({ cmyk, gray });
+		added(await add(draft, [from.path('cmyk'), from.path('gray')]));
+		const original = sha256(cmyk);
+		const webp = await onlyRelation(draft, original, 'webp');
+		const bytes = await readFile(objectAt(deviceMedia(content.root), webp.sha));
+		expect(bytes.length).toBeLessThan(cmyk.length);
+		expect((await sharp(cmyk).ensureAlpha().raw().toBuffer()).equals(await sharp(bytes).ensureAlpha().raw().toBuffer())).toBe(true);
+		const shelf = openMediaShelf({ contentRoot: draft, hubRoot: HUB }, { readCheckout });
+		const wanted = { contentRoot: draft, uses: [{ ref: `media:${original}`, pixels: false }] };
+		expect(await shelf.derived(wanted)).toEqual([]);
+		expect((await shelf.selectForBake(wanted)).aliases).toEqual({ [original]: original });
+		const grayWebp = await onlyRelation(draft, sha256(gray), 'webp');
+		expect(await shelf.derived({ contentRoot: draft, originals: [sha256(gray)] })).toEqual([
+			{ original: sha256(gray), play: grayWebp.sha, poster: null }
+		]);
+	});
+
+	it('ICC 색상 프로필이 있으면 sRGB 에서 같아 보여도 원본 색을 보존한다', async () => {
+		const content = await repo();
+		const draft = await content.addWorktree('draft', 'draft');
+		const p3 = await sharp({ create: { width: 32, height: 32, channels: 3, background: '#ff3300' } })
+			.withIccProfile('p3').png({ compressionLevel: 0 }).toBuffer();
+		expect((await sharp(p3).metadata()).hasProfile).toBe(true);
+		const from = await files({ 'photo.png': p3 });
+		added(await add(draft, [from.path('photo.png')]));
+		const shelf = openMediaShelf({ contentRoot: draft, hubRoot: HUB }, { readCheckout });
+		const original = sha256(p3);
+		const wanted = { contentRoot: draft, uses: [{ ref: `media:${original}`, pixels: false }] };
+		expect(await shelf.derived(wanted)).toEqual([]);
+		expect((await shelf.selectForBake(wanted)).aliases).toEqual({ [original]: original });
+	});
+
+	it('움직이는 WebP 와 SVG 는 원본만 남긴다', async () => {
+		const content = await repo();
+		const draft = await content.addWorktree('draft', 'draft');
+		const frames = Buffer.concat([Buffer.alloc(192), Buffer.alloc(192, 255)]);
+		const animated = await sharp(frames, { raw: { width: 8, height: 16, channels: 3, pageHeight: 8 } }).webp({ delay: [100, 100] }).toBuffer();
+		expect((await sharp(animated).metadata()).pages).toBe(2);
+		const svg = '<svg xmlns="http://www.w3.org/2000/svg" width="20" height="20"/>';
+		const from = await files({ 'clip.webp': animated, 'mark.svg': svg });
+		const result = added(await add(draft, [from.path('clip.webp'), from.path('mark.svg')]));
+		expect(result.commit).toEqual([metaPath(sha256(animated)), metaPath(sha256(Buffer.from(svg)))]);
+	});
+
+	it('.hub/media-add 는 원본이 WebP 또는 AVIF 면 반대 형식만 만든다', async () => {
+		const content = await repo();
+		const draft = await content.addWorktree('draft', 'draft');
+		await linkContent(draft);
+		const frame = sharp({ create: { width: 61, height: 33, channels: 3, background: '#118822' } });
+		const webp = await frame.clone().webp().toBuffer();
+		const avif = await frame.clone().avif().toBuffer();
+		const from = await files({ 'photo.webp': webp, 'photo.avif': avif });
+		const ran = await run('./.hub/media-add', [from.path('photo.webp'), from.path('photo.avif')], draft);
+		expect(ran.code, ran.output).toBe(0);
+		expect((await relationsOf(draft, sha256(webp))).map((r) => r.role)).toEqual(['avif']);
+		expect((await relationsOf(draft, sha256(avif))).map((r) => r.role)).toEqual(['webp']);
+	});
+
 	// 이 기기의 ffmpeg 에 WebP 인코더가 없으면 건너뛴다(CI 의 리눅스 러너에는 있다)
-	it.skipIf(!HAS_WEBP_ENCODER)('ffmpeg 로 인코딩한 WebP 를 그림으로 받고 파생본을 만들지 않는다', async () => {
+	it.skipIf(!HAS_WEBP_ENCODER)('WebP 원본을 다시 WebP 로 만들지 않고 AVIF 만 만든다', async () => {
 		const content = await repo();
 		const draft = await content.addWorktree('draft', 'draft');
 		const out = join(work, 'frame.webp');
@@ -365,9 +745,10 @@ describe('실제 인코더가 만든 그림', { timeout: 180_000 }, () => {
 		const reports: string[] = [];
 		const result = added(await add(draft, [out], { reports }));
 		expect(result.added).toEqual([{ name: 'frame.webp', ref: `media:${sha256(bytes)}`, type: 'image/webp', size: bytes.length }]);
-		expect(result.commit).toEqual([metaPath(sha256(bytes))]);
-		expect(reports).toEqual([]);
-		expect(await relationsOf(draft, sha256(bytes))).toEqual([]);
+		const avif = await onlyRelation(draft, sha256(bytes), 'avif');
+		expect(result.commit).toEqual([metaPath(sha256(bytes)), metaPath(avif.sha), avif.path]);
+		expect(reports).toHaveLength(1);
+		expect(await relationsOf(draft, sha256(bytes))).toEqual([avif]);
 	});
 });
 

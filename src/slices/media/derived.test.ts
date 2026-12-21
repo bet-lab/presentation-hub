@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
-import { rankDerived } from './derived.decide.ts';
-import { Derivative } from './derived.model.ts';
+import { ByteSize } from './byte-range.values.ts';
+import { rankDerived, smallerImages } from './derived.decide.ts';
+import { Derivative, ImageCandidate } from './derived.model.ts';
 import { DerivedRole, InvalidDerived, PolicyVersion } from './derived.values.ts';
 import { readRelationName, relationName } from './derived.wire.ts';
 
@@ -90,4 +91,26 @@ describe('rankDerived', () => {
 		expect(rankDerived([], DerivedRole.PLAY)).toEqual([]);
 		expect(all.map(relationName)).toEqual(before);
 	});
+});
+
+
+/** 세 형식에 구별되는 해시와 바이트 수를 준다 */
+const candidate = (letter: string, bytes: number): ImageCandidate => {
+	const size = ByteSize.parse(bytes);
+	if (!(size instanceof ByteSize)) throw new Error('바이트 수가 틀렸다');
+	return new ImageCandidate(named(`webp.v1.${hexOf(letter)}.json`).hash, size);
+};
+
+it('크기의 모든 대소·동률 조합에서 가장 작은 그림을 고르고, 동률은 원본, WebP, AVIF 차례다', () => {
+	for (const a of [1, 2, 3]) for (const b of [1, 2, 3]) for (const c of [1, 2, 3]) {
+		const original = candidate('a', a);
+		const webp = candidate('b', b);
+		const avif = candidate('c', c);
+		const sizes = [a, b, c];
+		const minimum = Math.min(...sizes);
+		const ranked = smallerImages(original, webp, avif);
+		expect(ranked[0] ?? original).toBe([original, webp, avif][sizes.indexOf(minimum)]);
+		expect(ranked).toHaveLength(Number(b < a) + Number(c < a));
+		expect(smallerImages(original, null, null)).toEqual([]);
+	}
 });

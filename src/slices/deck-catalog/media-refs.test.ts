@@ -1,3 +1,6 @@
+import { openedDeckMediaUses } from './media-refs.server.ts';
+import type { SceneMetaJson } from './ports.ts';
+import type { OpenDeckJson } from './read.server.ts';
 import { describe, expect, it } from 'vitest';
 import { readDeckMediaRefs } from './media-refs.wire.ts';
 
@@ -68,5 +71,37 @@ describe('readDeckMediaRefs', () => {
 		let nested: unknown = `media:${A}`;
 		for (let depth = 0; depth < 5000; depth++) nested = [nested];
 		expect(readDeckMediaRefs(deck([{ id: 'deep', props: { nested } }]))).toEqual([{ segment: 'deep', sha256: A }]);
+	});
+});
+
+describe('openedDeckMediaUses', () => {
+	it('목록을 거듭 내려가고 한 군데라도 픽셀을 읽으면 앞 구간의 같은 원본에도 적용한다. 글 칸은 빼 둔다', () => {
+		const scene = {
+			id: 'grid', name: '그림', version: 1, kind: 'slide', anchors: [], beats: [], beatDur: 300, continuable: false, variantOf: null,
+			fields: {
+				caption: { kind: 'text', label: '글' },
+				image: { kind: 'media', label: '그림', pixels: false },
+				textures: { kind: 'list', item: { kind: 'list', item: { kind: 'media', label: '무늬', pixels: true } } }
+			}
+		} satisfies SceneMetaJson;
+		const common = { scene: 'grid', sceneVersion: 1, seed: 1, beats: [] };
+		const opened: OpenDeckJson = {
+			ok: true, warnings: [],
+			deck: {
+				v: 1, id: 'demo', title: '그림', canvas: { w: 1280, h: 720 }, theme: 'default',
+				segments: [
+					{ ...common, id: 'one', props: { caption: `media:${C}`, image: `media:${A}`, textures: [] } },
+					{ ...common, id: 'two', props: { caption: '', image: `media:${B}`, textures: [[], [`media:${A}`]] } }
+				]
+			}
+		};
+		expect(openedDeckMediaUses(opened, { scenes: [scene] })).toEqual([
+			{ ref: `media:${A}`, pixels: true },
+			{ ref: `media:${B}`, pixels: false }
+		]);
+		for (const scenes of [[], [{ ...scene, version: 2 }]]) {
+			expect(openedDeckMediaUses(opened, { scenes })).toEqual([C, A, B].map((sha) => ({ ref: `media:${sha}`, pixels: true })));
+		}
+		expect(openedDeckMediaUses({ ok: false, errors: [] }, { scenes: [] })).toEqual([]);
 	});
 });

@@ -135,6 +135,12 @@ export class MediaTypeInvalid {
 	constructor(readonly hash: MediaHash) {}
 }
 
+/** 내장할 매체와 HTML 을 한 문자열로 만들 수 없다. */
+export class EmbeddedDataTooLarge {
+	declare private readonly nominal: void;
+	constructor(readonly mode: BakeMode) {}
+}
+
 /** 빌드 포트가 실패했다 */
 export class BuildFailed {
 	declare private readonly nominal: void;
@@ -177,6 +183,7 @@ export type Rejection =
 	| MediaMissing
 	| MediaHashMismatch
 	| MediaTypeInvalid
+	| EmbeddedDataTooLarge
 	| BuildFailed
 	| UnsafeScript
 	| UnsafeTemplate

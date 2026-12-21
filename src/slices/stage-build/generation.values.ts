@@ -80,7 +80,10 @@ export class TrackedPath {
 			return new TrackedPath(new ContentPackage(), head ?? '');
 		}
 		if (head === 'scenes') return new TrackedPath(base === 'content' ? new ContentScenes() : new HubScenes(), below);
-		if (head === 'themes') return new TrackedPath(base === 'content' ? new ContentThemes() : new HubThemes(), below);
+		// 테마의 출처와 판정은 빌드 입력이 아니다. 스냅샷을 만들 때도 이 파일(또는 이 파일을 가리키는 링크)을 읽지 않는다.
+		if (head === 'themes' && !rest.includes('theme.json')) {
+			return new TrackedPath(base === 'content' ? new ContentThemes() : new HubThemes(), below);
+		}
 		return null;
 	}
 }

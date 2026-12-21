@@ -2,9 +2,10 @@ import { open, realpath, type FileHandle } from 'node:fs/promises';
 import { isAbsolute, relative, sep } from 'node:path';
 import { ByteSize, InvalidByteSize, PartialBody, UnsatisfiableRange, WholeBody } from './byte-range.values.ts';
 import { readRange } from './byte-range.wire.ts';
-import { derivedMedia } from './derived.server.ts';
-import type { DerivedMediaJson } from './derived.wire.ts';
+import { derivedMedia, selectForBake } from './derived.server.ts';
+import type { BakeSelectionJson, DerivedMediaJson, MediaUseJson } from './derived.wire.ts';
 import { objectFile, objectHomes } from './homes.server.ts';
+import { createPixelReader } from './image-cache.server.ts';
 import { FORMAT_HEAD_BYTES, readFormat } from './media-format.wire.ts';
 import { InvalidMediaHash, MediaHash, UnsupportedFormat, type MediaType } from './media-hash.values.ts';
 import type { ReadCheckout } from './ports.ts';
@@ -208,11 +209,13 @@ export type MediaShelf = {
 	/** 그 매체의 바이트가 이 기기에 있는가 */
 	has(sha: string): Promise<boolean>;
 	/**
-	 * 덱이 가리키는 원본(originals, sha256)마다 고른 파생본의 표. 관계 파일은 그 덱이 든 내용 폴더(contentRoot. 작업 공간이면 그
+	 * 덱이 가리키는 원본(uses 는 픽셀 읽기 포함, originals 는 해시만)마다 고른 파생본의 표. 관계 파일은 그 덱이 든 내용 폴더(contentRoot. 작업 공간이면 그
 	 * 워크트리)에서 읽고, 한 역할에 여럿이면 정책의 판이 가장 큰 것, 판이 같으면 해시가 가장 작은 것 가운데 이 창구가 바이트를
 	 * 내줄 수 있는 첫 것을 고른다. 발표 화면과 PDF 가 이 함수 하나로 같은 파생본을 쓴다
 	 */
-	derived(o: { contentRoot: string; originals: readonly string[] }): Promise<DerivedMediaJson>;
+	derived(o: { contentRoot: string } & ({ originals: readonly string[] } | { uses: readonly MediaUseJson[] })): Promise<DerivedMediaJson>;
+	/** 구운 HTML 에 실을 원본별 해시 표와 중복을 뺀 매체 목록을 낸다 */
+	selectForBake(o: { contentRoot: string; uses: readonly MediaUseJson[] }): Promise<BakeSelectionJson>;
 };
 
 /**
@@ -228,13 +231,17 @@ export function openMediaShelf(o: { contentRoot: string; hubRoot: string }, port
 		});
 		return settled;
 	};
+	const pixels = createPixelReader();
+	/** 후보 파일은 매번 다시 찾고, 크기를 견준 뒤 필요할 때만 해독한다 */
+	const candidate = async (sha: string) => {
+		const found = await locate(await homes(), sha);
+		return found === null ? null : { ...found, pixels: () => pixels(found.file, found.type, sha) };
+	};
 	return {
 		serve: async (sha, range) => serveMedia(await homes(), sha, range),
 		read: async (sha) => readMedia(await homes(), sha),
 		has: async (sha) => (await locate(await homes(), sha)) !== null,
-		derived: async (wanted) => {
-			const found = await homes();
-			return derivedMedia(wanted, async (sha) => (await locate(found, sha)) !== null);
-		}
+		derived: (wanted) => derivedMedia(wanted, candidate),
+		selectForBake: (wanted) => selectForBake(wanted, candidate)
 	};
 }

@@ -6,7 +6,7 @@ import { join } from 'node:path';
 import { error } from '@sveltejs/kit';
 import { createNotifier } from '../../platform/notify.server.ts';
 import { readHubSettings } from '../../platform/settings.server.ts';
-import { listDecks, openDeck, openedDeckMedia, presenterDeck, type DeckListJson } from '../../slices/deck-catalog/index.server.ts';
+import { listDecks, openDeck, openedDeckMediaUses, presenterDeck, type DeckListJson } from '../../slices/deck-catalog/index.server.ts';
 import { openMediaShelf, type MediaShelf } from '../../slices/media/index.server.ts';
 import {
 	buildNotice,
@@ -53,8 +53,9 @@ async function deckPage(
 	o: DeckPageInput,
 	document: (p: { generations: GenerationsJson; opened: OpenedDeckJson; derived: DerivedMediaJson }) => Promise<Response>
 ): Promise<Response> {
-	const opened = await openDeck({ contentRoot: o.contentRoot, id: o.id, scenes: sceneMetasOf(o.generations) });
-	const derived = await o.shelf.derived({ contentRoot: o.contentRoot, originals: openedDeckMedia(opened) });
+	const scenes = sceneMetasOf(o.generations);
+	const opened = await openDeck({ contentRoot: o.contentRoot, id: o.id, scenes });
+	const derived = await o.shelf.derived({ contentRoot: o.contentRoot, uses: openedDeckMediaUses(opened, scenes) });
 	return document({ generations: o.generations, opened, derived });
 }
 

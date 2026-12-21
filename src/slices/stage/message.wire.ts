@@ -382,7 +382,14 @@ const BakedTable = v.record(v.pipe(v.string(), v.regex(/^[0-9a-f]{64}$/)), Baked
 /** 구운 HTML 의 매체 표를 해시마다 읽는다. 꼴이 맞지 않으면 null 이다. 바이트는 처음 쓸 때 푼다. */
 export function readBakedMedia(table: unknown): Map<string, BakedMediaJson[string]> | null {
 	const result = v.safeParse(BakedTable, table);
-	return result.success ? new Map(Object.entries(result.output)) : null;
+	if (!result.success) return null;
+	const entries = new Map(Object.entries(result.output));
+	for (const [hash, entry] of entries) {
+		if (!('url' in entry) || entry.url.startsWith('data:')) continue;
+		const side = /^media\/([0-9a-f]{64})\.[a-z0-9]+$/.exec(entry.url);
+		if (side?.[1] !== hash) return null;
+	}
+	return entries;
 }
 
 /** 장면이 넘긴 media:<sha256> 의 해시. 꼴이 맞지 않으면 던진다(장면의 mount 가 그 까닭으로 실패한다). */

@@ -5,7 +5,7 @@
 // 창에서 읽는 값은 꼴을 확인해 쓴다. 창구가 없거나(404·503 의 글 문서) 옮기다 실패하면 틀에 data-state="failed" 를 단다.
 
 /** 덱 카드 문서의 창구에서 이 파일이 쓰는 것 */
-type FrameDeck = { stops(): number; seek(at: number): Promise<void>; ready(): Promise<void> };
+export type FrameDeck = { stops(): number; seek(at: number): Promise<void>; ready(): Promise<void> };
 
 const field = (from: unknown, name: string): unknown =>
 	typeof from === 'object' && from !== null ? Reflect.get(from, name) : undefined;
@@ -34,8 +34,19 @@ export type StopFrame = {
 	close(): void;
 };
 
-/** box 안에 덱 카드의 문서를 띄운다. label 은 iframe 의 이름(화면 읽기 프로그램이 읽는다)이다 */
-export function createStopFrame(box: HTMLElement, src: string, label: string): StopFrame {
+/** 한 틀에 문서를 싣고, 처음 연 뒤와 다시 연 뒤마다 캡처 창구를 건넨다. 닫는 함수가 연결을 거둔다. */
+export type ConnectFrame = (frame: HTMLIFrameElement, src: string, connected: (deck: FrameDeck | null) => void) => () => void;
+
+/** 허브에서는 같은 출처의 덱 카드 문서에 직접 닿는다. */
+const connectCard: ConnectFrame = (frame, src, connected) => {
+	const loaded = (): void => connected(deckOf(frame.contentWindow));
+	frame.addEventListener('load', loaded);
+	frame.src = src;
+	return () => frame.removeEventListener('load', loaded);
+};
+
+/** box 안에 덱 카드 또는 구운 문서를 띄운다. label 은 iframe 의 이름(화면 읽기 프로그램이 읽는다)이다 */
+export function createStopFrame(box: HTMLElement, src: string, label: string, connect: ConnectFrame = connectCard): StopFrame {
 	const doc = box.ownerDocument;
 	const frame = doc.createElement('iframe');
 	frame.title = label;
@@ -76,8 +87,9 @@ export function createStopFrame(box: HTMLElement, src: string, label: string): S
 		);
 	};
 
-	const loaded = (): void => {
-		const found = deckOf(frame.contentWindow);
+	const disconnect = connect(frame, src, (found) => {
+		const mine = ++turn;
+		deck = null;
 		if (found === null) {
 			box.dataset.state = 'failed';
 			return;
@@ -87,12 +99,11 @@ export function createStopFrame(box: HTMLElement, src: string, label: string): S
 			.ready()
 			.catch(() => undefined)
 			.then(() => {
+				if (closed || mine !== turn) return;
 				deck = found;
 				apply();
 			});
-	};
-	frame.addEventListener('load', loaded);
-	frame.src = src;
+	});
 	box.append(frame);
 
 	return {
@@ -103,7 +114,7 @@ export function createStopFrame(box: HTMLElement, src: string, label: string): S
 		},
 		close: () => {
 			closed = true;
-			frame.removeEventListener('load', loaded);
+			disconnect();
 			frame.remove();
 		}
 	};

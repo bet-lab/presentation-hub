@@ -1,4 +1,4 @@
-import type { FontTimeout, ThemeName } from './deck.values.ts';
+import { type FontTimeout, ThemeName } from './deck.values.ts';
 import type { ChunkUrl } from './scene-input.values.ts';
 import { themeCandidates } from './deck.decide.ts';
 import {
@@ -43,7 +43,7 @@ export type ThemeStyles = {
 	 * 떼는 일이 던지면 거절한다(받지 못한 스타일·글꼴과 달리 알림으로 갈음하지 않는다). 스타일이 한도(THEME_STYLE_TIMEOUT_MS) 안에
 	 * 읽히지 않아도 거절한다: 기다리던 스타일을 떼고, 그 주소를 읽지 못한 것으로 기억하지는 않는다(다음에 고르면 다시 건다).
 	 */
-	apply(chosen: ThemeName, library: ThemeLibrary, signal: AbortSignal): Promise<ThemeOutcome>;
+	apply(chosen: ThemeName, library: ThemeLibrary | ThemeName, signal: AbortSignal): Promise<ThemeOutcome>;
 	/**
 	 * load 길이 쓴다. apply 와 같은 차례로 테마를 정하되, 문서에서 효력이 있는 스타일은 바꾸지 않고 새 스타일을 읽어 둔다. 장면을 올리는
 	 * 순간에 arm 이 돌려준 함수로 바꾸고, 올리지 않고 그만두면 discard 로 읽어 둔 것을 거둔다. 그만두라는 신호가 오면 기다림을 거두고, 이 일이
@@ -375,6 +375,8 @@ export function createThemeStyles(o: ThemeStyleOptions): ThemeStyles {
 
 	return {
 		async apply(chosen, library, signal) {
+			// 구운 파일은 덱의 테마가 이미 문서 안에 있다. 글꼴을 다 읽었는지는 화면의 준비됨에서 함께 본다.
+			if (library instanceof ThemeName) return new ThemeOutcome(library, []);
 			let applied: { files: ThemeFiles; sheet: Sheet } | null = null;
 			for (const name of themeCandidates(chosen)) {
 				const files = library.find(name);

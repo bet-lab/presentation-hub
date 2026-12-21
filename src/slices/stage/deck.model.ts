@@ -17,6 +17,17 @@ export class SceneLibrary {
 	}
 }
 
+/** 구운 파일은 세대의 주소 없이 내장 모듈 표에서 장면 이름으로 찾는다. */
+export class BakedScenes {
+	declare private readonly nominal: void;
+	constructor(private readonly names: readonly SceneName[]) {}
+
+	/** 모듈이 없으면 허브와 같은 장면 누락 처리를 한다. */
+	find(name: SceneName): SceneName | null {
+		return this.names.find((candidate) => candidate.is(name)) ?? null;
+	}
+}
+
 /** 세대에 실린 테마 하나: 테마 CSS 와 그 CSS 가 싣는 글꼴 파일 */
 export class ThemeFiles {
 	declare private readonly nominal: void;
@@ -43,8 +54,8 @@ export class DeckMessage {
 	constructor(
 		readonly seq: LoadSeq,
 		readonly source: DeckSource,
-		readonly scenes: SceneLibrary,
-		readonly themes: ThemeLibrary,
+		readonly scenes: SceneLibrary | BakedScenes,
+		readonly themes: ThemeLibrary | ThemeName,
 		readonly at: StopIndex
 	) {}
 }

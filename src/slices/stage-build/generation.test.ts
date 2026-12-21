@@ -62,6 +62,8 @@ describe('TrackedPath.parse', () => {
 	it('허브 src 의 두 뿌리와 내용의 package.json·잠금 파일을 가른다', () => {
 		expect(TrackedPath.parse('hub-src', 'scenes/title/scene.ts')?.root).toBeInstanceOf(HubScenes);
 		expect(TrackedPath.parse('hub-src', 'themes/plain/theme.css')?.root).toBeInstanceOf(HubThemes);
+		expect(TrackedPath.parse('content', 'themes/plain/theme.json')).toBeNull();
+		expect(TrackedPath.parse('hub-src', 'themes/plain/theme.json')).toBeNull();
 		expect(TrackedPath.parse('content', 'package.json')?.root).toBeInstanceOf(ContentPackage);
 		expect(TrackedPath.parse('content', 'pnpm-lock.yaml')?.root).toBeInstanceOf(ContentPackage);
 		// 허브에서는 package.json 이 세대에 드는 경로가 아니다(허브의 판으로 본다)

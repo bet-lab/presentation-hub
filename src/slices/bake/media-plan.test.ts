@@ -16,6 +16,7 @@ import {
 } from './bake.model.ts';
 import { InvalidValue, MediaHash, MediaHashTable, MediaType, OtherFamily, VideoFamily } from './bake.values.ts';
 import { placeMedia, planMedia } from './media-plan.decide.ts';
+import { exceedsStringLimit, sizeWarning } from './bake.server.ts';
 
 const hashOf = (hex: string): MediaHash => {
 	const hash = MediaHash.parseRef(`media:${hex}`);
@@ -88,6 +89,20 @@ describe('MediaHash', () => {
 });
 
 describe('planMedia', () => {
+	it('HTML 과 각 매체의 base64 길이를 더해 문자열 한도를 넘기 전에 가른다', () => {
+		expect(exceedsStringLimit([1, 2], 10, 18)).toBe(false);
+		expect(exceedsStringLimit([1, 2], 11, 18)).toBe(true);
+		expect(exceedsStringLimit([300 * 1024 ** 2, 100 * 1024 ** 2], 1000)).toBe(true);
+	});
+
+	it('겹치는 매체를 한 번씩 센 바이트 합계가 50 MiB를 넘을 때만 folder 를 권한다', () => {
+		const plan = planMedia([use(VIDEO, false), use(IMAGE, false), use(VIDEO, false)], new InlineMode(), new EmbedBlobUrl());
+		const sizes = (extra: number) => plan.items.map(({ hash }) => hash.hex === VIDEO.hex ? 49 * 1024 * 1024 : 1024 * 1024 + extra);
+		expect(sizeWarning(sizes(0))).toBeNull();
+		expect(sizeWarning(sizes(1))).toContain('52428801');
+		expect(sizeWarning(sizes(1))).toContain('--mode folder');
+	});
+
 	it('inline 은 모든 매체를 HTML 안에 넣는다', () => {
 		const refs = [use(VIDEO, false), use(IMAGE, true)];
 		expect(rows(planMedia(refs, new InlineMode(), new EmbedBlobUrl()))).toEqual([

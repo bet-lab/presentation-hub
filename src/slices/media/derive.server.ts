@@ -1,8 +1,9 @@
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
+import sharp from 'sharp';
 import { DerivedRole } from './derived.values.ts';
 
-// 영상의 파생본을 ffmpeg 로 만든다. 설정이 곧 인코딩 정책이다. 아래 인자를 바꿔 파생본이 달라지면 ENCODING 의 판을 올린다.
+// 영상은 ffmpeg 로, 그림은 sharp 로 만든다. 설정이 곧 인코딩 정책이다. 아래 인자를 바꿔 파생본이 달라지면 ENCODING 의 판을 올린다.
 // 그래야 다시 들일 때 새 파생본을 만들고, 새 관계 파일이 옛 것을 대신한다(옛 관계 파일은 지우지 않는다).
 // - 재생용(play): H.264(libx264, yuv420p), 소리는 AAC, 색인을 파일 앞에 둔다(faststart). 키프레임은 0.5초마다 둔다. 발표는
 //   영상을 정지 자리마다 되감으므로 가까운 키프레임에서 바로 그리게 하려는 것이다. 해상도와 프레임 속도는 원본 그대로다
@@ -10,11 +11,11 @@ import { DerivedRole } from './derived.values.ts';
 // - 포스터(poster): 첫 프레임의 JPEG.
 // 원본의 메타데이터는 옮기지 않고 인코더 판 글자도 적지 않는다. 같은 ffmpeg 로 같은 원본을 다시 인코딩하면 같은 바이트가 나온다.
 
-/** 인코딩 정책. ffmpeg 는 부를 명령(이름이면 PATH 에서 찾는다)이고 version 은 정책의 판(1 이상의 정수)이다 */
-export type EncodingJson = { ffmpeg: string; version: number };
+/** 인코딩 정책. ffmpeg 는 부를 명령(이름이면 PATH 에서 찾는다)이고 version 은 영상, imageVersion 은 그림 정책의 판(1 이상의 정수)이다 */
+export type EncodingJson = { ffmpeg: string; version: number; imageVersion?: number };
 
 /** 지금 정책 */
-export const ENCODING: EncodingJson = { ffmpeg: 'ffmpeg', version: 1 };
+export const ENCODING = { ffmpeg: 'ffmpeg', version: 1, imageVersion: 1 } satisfies EncodingJson;
 
 const run = promisify(execFile);
 
@@ -57,10 +58,23 @@ const outputOf = (role: DerivedRole): string[] | null => {
 export type DeriveFailedJson = { noVideo: boolean; detail: string };
 
 /**
- * 영상(input)에서 그 역할의 파생본을 output 에 만든다. output 은 있던 파일을 덮어쓴다(부르는 쪽이 제 임시 이름을 넘긴다).
+ * 그림은 방향을 적용한 뒤 무손실로 인코딩한다. sharp 의 기본 엄격도로 해독하거나 인코딩하지 못하면 이 후보만 생략한다.
+ * 파일 입출력은 호출자가 맡아 읽기·쓰기 실패가 인코딩 경고에 섞이지 않도록 한다.
+ */
+export async function encodeImage(role: DerivedRole, bytes: Buffer): Promise<Buffer | null> {
+	const image = sharp(bytes).autoOrient();
+	// exact 는 투명한 픽셀의 RGB 도 보존한다
+	if (role.equals(DerivedRole.WEBP)) image.webp({ lossless: true, exact: true });
+	else if (role.equals(DerivedRole.AVIF)) image.avif({ lossless: true });
+	else throw new Error(`그림 파생본의 역할이 아니다: ${role.text}`);
+	return image.toBuffer().catch(() => null);
+}
+
+/**
+ * 영상 원본(input)에서 그 역할의 파생본을 output 에 만든다. output 은 부르는 쪽이 차지한 임시 파일이다.
  * 만들었으면 null, 만들지 못했으면 그 까닭이다. 만들지 못했을 때 output 에 남은 것은 부르는 쪽이 지운다
  */
-export async function derive(ffmpeg: string, role: DerivedRole, input: string, output: string): Promise<DeriveFailedJson | null> {
+export async function deriveVideo(ffmpeg: string, role: DerivedRole, input: string, output: string): Promise<DeriveFailedJson | null> {
 	const args = outputOf(role);
 	if (args === null) throw new Error(`만들 줄 모르는 파생본의 역할이다: ${role.text}`);
 	try {

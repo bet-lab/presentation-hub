@@ -17,6 +17,9 @@ export class DerivedRole {
 	static readonly PLAY = new DerivedRole('play');
 	/** 영상의 포스터. 첫 프레임의 그림이다 */
 	static readonly POSTER = new DerivedRole('poster');
+	/** 한 장짜리 그림의 무손실 후보 둘 */
+	static readonly WEBP = new DerivedRole('webp');
+	static readonly AVIF = new DerivedRole('avif');
 
 	static parse(text: string): DerivedRole | InvalidDerived {
 		return ROLE.test(text) ? new DerivedRole(text) : new InvalidDerived();

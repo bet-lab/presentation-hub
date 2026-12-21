@@ -25,27 +25,28 @@ export type TransportWindow = {
 	removeEventListener(type: 'message', listener: (e: OfferEvent) => void): void;
 };
 
-/** 발표 화면이 한꺼번에 쥐는 포트의 수. 넘으면 가장 먼저 맺은 연결을 닫는다 */
+/** 연결과 둘째 ack 를 기다리는 제안의 한도다. 두 무리는 따로 세고 각자 가장 오래된 것부터 닫는다 */
 export const MAX_PORTS = 8;
 
 /**
  * 발표 화면 쪽. 제안을 받아 포트를 잡고, 둘째 ack 를 받으면 연결을 내준다. 한 토큰의 발표자 보기 여럿이 저마다 연결을 쥔다.
  * 연결마다 박동이 beat() 가 준 상태를 보낸다. 발표자 보기가 떠난다고 알리거나 quietMs 동안 아무것도 보내지 않으면 그 연결을 닫는다.
- * 형식이나 토큰이 맞지 않는 제안의 포트는 받지 않고 닫는다. 돌려주는 함수가 듣기를 멈추고 모든 연결을 닫는다.
+ * 형식이나 토큰이 맞지 않거나 제안 후 quietMs 안에 둘째 ack 가 오지 않으면 그 포트를 닫는다. 돌려주는 함수가 듣기를 멈추고 모든 연결을 닫는다.
  */
 export function acceptPresenter(win: TransportWindow, token: SessionToken, on: StageListener, t: Partial<Timing> = {}): () => void {
 	const timing = { ...LINK_TIMING, ...t };
-	const links: Array<{ port: MessagePort; drop(): void }> = [];
+	const pending = new Set<() => void>();
+	const links = new Set<() => void>();
 
 	const onOffer = (e: OfferEvent): void => {
 		const port = e.ports[0];
 		if (port === undefined) return;
 		const offer = parseOffer(e.data);
-		if (offer instanceof InvalidMessage || !offer.token.equals(token)) {
-			port.close();
+		if (e.ports.length !== 1 || offer instanceof InvalidMessage || !offer.token.equals(token)) {
+			for (const offered of e.ports) offered.close();
 			return;
 		}
-		if (links.length >= MAX_PORTS) links[0]?.drop();
+		if (pending.size >= MAX_PORTS) pending.values().next().value?.();
 		let opened = false;
 		let alive = true;
 		// 발표자 보기에게서 아무것도 오지 않은 박동의 수
@@ -56,17 +57,20 @@ export function acceptPresenter(win: TransportWindow, token: SessionToken, on: S
 				if (alive && opened) port.postMessage(serializeMessage(m));
 			}
 		};
+		/** 거절·만료·정상 종료 모두에서 대기와 박동을 함께 거둔다. */
 		const drop = (): void => {
 			if (!alive) return;
 			alive = false;
+			clearTimeout(deadline);
 			if (timer !== null) clearInterval(timer);
 			timer = null;
 			port.close();
-			const i = links.findIndex((l) => l.port === port);
-			if (i >= 0) links.splice(i, 1);
+			pending.delete(drop);
+			links.delete(drop);
 			if (opened) on.unlink(end);
 		};
-		links.push({ port, drop });
+		pending.add(drop);
+		const deadline = setTimeout(drop, timing.quietMs);
 		port.onmessage = (ev: MessageEvent) => {
 			if (!alive) return;
 			const m = parseMessage(ev.data);
@@ -77,6 +81,10 @@ export function acceptPresenter(win: TransportWindow, token: SessionToken, on: S
 			if (!opened) {
 				// 둘째 ack 가 오기 전에는 아무것도 열지 않는다
 				if (!(m instanceof Ack)) return;
+				clearTimeout(deadline);
+				pending.delete(drop);
+				if (links.size >= MAX_PORTS) links.values().next().value?.();
+				links.add(drop);
 				opened = true;
 				timer = setInterval(() => {
 					silent += 1;
@@ -102,7 +110,7 @@ export function acceptPresenter(win: TransportWindow, token: SessionToken, on: S
 	win.addEventListener('message', onOffer);
 	return () => {
 		win.removeEventListener('message', onOffer);
-		for (const l of [...links]) l.drop();
+		for (const drop of [...pending, ...links]) drop();
 	};
 }
 

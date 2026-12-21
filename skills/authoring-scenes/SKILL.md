@@ -1,6 +1,6 @@
 ---
 name: presentation-hub-authoring-scenes
-description: 발표 허브의 내용 폴더에서 장면(scenes/<장면 id>/)을 새로 만들거나 고칠 때 쓴다. 장면 폴더의 파일과 scene.ts 선언(칸 여섯 종류), 장면이 받는 입력 일곱 값과 phase·data-progress-part, 되감기 불변식과 기준 시각에 맞춰지는 CSS 움직임, 쓰지 않는 Svelte 지시자, 금지한 시계·난수 API, 장면 CSS 의 규칙(테마 변수·글꼴·@keyframes·장면 밖 선택자와 :global·@property·단위), 준비 약속과 15초 한도, 매체를 읽지 못할 때의 준비(mediaReady)와 자리 표시, 판 옮기기(migrate), WebGL 정리, 씨앗 난수(seededRandom)와 이징(ease), 매체 주소(mediaUrl)와 그림·영상을 들이는 명령(.hub/media-add), 쓸 수 있는 import, 내용 폴더의 테마(themes/<테마 id>/theme.css)를 쓰는 규칙과 테마 검사의 규칙 이름, 검사 명령(.hub/check), 장면을 preview.json 으로 실제 Chrome 에 그려 되감기·지나온 길·캔버스 넘침·미리보기 매체를 보는 그려 보는 검사(pnpm check:scenes)와 그 규칙 이름, 화면 규칙을 담는다.
+description: 발표 허브의 내용 폴더에서 장면(scenes/<장면 id>/)을 새로 만들거나 고칠 때 쓴다. 장면 폴더의 파일과 scene.ts 선언(칸 여섯 종류), 장면이 받는 입력 일곱 값과 phase·data-progress-part, 되감기 불변식과 기준 시각에 맞춰지는 CSS 움직임, 쓰지 않는 Svelte 지시자, 금지한 시계·난수 API, 장면 CSS 의 규칙(테마 변수·글꼴·@keyframes·장면 밖 선택자와 :global·@property·단위), 준비 약속과 15초 한도, 매체를 읽지 못할 때의 준비(mediaReady)와 자리 표시, 판 옮기기(migrate), WebGL 정리, 씨앗 난수(seededRandom)와 이징(ease), 매체 주소(mediaUrl)와 그림·영상을 들이는 명령(.hub/media-add), 굽기(.hub/bake)의 매체와 CSS 검사, 쓸 수 있는 import, 내용 폴더의 테마(themes/<테마 id>/theme.css)를 쓰는 규칙과 테마 검사의 규칙 이름, 검사 명령(.hub/check), 장면을 preview.json 으로 실제 Chrome 에 그려 되감기·지나온 길·캔버스 넘침·미리보기 매체를 보는 그려 보는 검사(pnpm check:scenes)와 그 규칙 이름, 화면 규칙을 담는다.
 ---
 
 # 장면 작성
@@ -38,7 +38,7 @@ description: 발표 허브의 내용 폴더에서 장면(scenes/<장면 id>/)을
   }
   ```
 
-- **허브로 가는 링크.** `.hub/`(`scene-kit`, `svelte`, `check`, `media-add`)와 허브의 스킬마다 하나씩인 자리(`.agents/skills/presentation-hub-<스킬>`, `.claude/skills/presentation-hub-<스킬>`. 이 스킬은 `presentation-hub-authoring-scenes`)는 허브 쪽에서 `pnpm content:link <내용 폴더>` 로 건다. 다시 걸면 허브에서 없어진 스킬로 가던 링크는 지운다. 링크가 없거나 끊겼으면 허브를 운영하는 사람에게 다시 걸어 달라고 한다. 내용 폴더의 파일에는 허브의 경로를 적지 않는다.
+- **허브로 가는 링크.** `.hub/`(`scene-kit`, `svelte`, `check`, `media-add`, `pdf`, `bake`)와 허브의 스킬마다 하나씩인 자리(`.agents/skills/presentation-hub-<스킬>`, `.claude/skills/presentation-hub-<스킬>`. 이 스킬은 `presentation-hub-authoring-scenes`)는 허브 쪽에서 `pnpm content:link <내용 폴더>` 로 건다. 다시 걸면 허브에서 없어진 스킬로 가던 링크는 지운다. 링크가 없거나 끊겼으면 허브를 운영하는 사람에게 다시 걸어 달라고 한다. 내용 폴더의 파일에는 허브의 경로를 적지 않는다.
 - **`.gitignore` 의 세 줄.** 링크는 기기마다 다르므로 내용 리포에 넣지 않는다.
 
   ```text
@@ -254,7 +254,8 @@ export const enter = (progress: number): number => ease('ease-out', progress * 2
 - `mediaUrl()` 은 장면이 올라간 뒤(컴포넌트 안, `mount` 안)에만 부른다. 모듈의 맨 위에서 부르면 해석기가 아직 없어 던진다.
 - 받은 주소는 `<img>`, `<video>`, 텍스처의 출처로만 쓴다. `fetch` 로 읽지 않는다. 발표는 네트워크 없이 돈다.
 - 영상은 소리 없이(`muted`) 재생한다.
-- 영상 칸의 참조로 받은 주소는 발표 화면에서 그 영상의 재생용 파생본(H.264)을 가리킨다. 장면은 무엇을 받았는지 가리지 않고 `<video>` 의 출처로 쓰면 된다. 주소의 끝이 참조의 해시와 같다고 기대하지 않는다.
+- 영상은 이 기기에 재생용 파생본(H.264)이 있으면 그 주소를 받는다. 발표·PDF·굽기의 그림은 표시가 같은 WebP·AVIF 파생본을 받을 수 있다. 주소를 `<img>`나 `<video>`의 출처로 그대로 쓰고, 주소의 형식이나 끝의 해시를 가정하지 않는다.
+- WebGL 텍스처처럼 매체에서 픽셀을 읽는 칸에는 `pixels: true`를 선언한다. 같은 그림을 한 곳이라도 그렇게 쓰면 모든 사용처가 원본을 받는다. 굽기는 픽셀을 읽는 매체를 `folder` ZIP에서도 HTML에 넣으므로 `file://`에서 옆 매체를 읽는 출처 제한을 피한다.
 - 장면 폴더에 둔 작은 자산은 `import url from './icon.svg'` 처럼 import로 불러온다. 값은 그 파일의 주소(글)다. 타입 검사가 아는 것은 그림(`svg`, `png`, `jpg`, `jpeg`, `gif`, `webp`, `avif`)과 글꼴(`woff`, `woff2`, `ttf`, `otf`)이다. 영상은 import 하지 않고 `mediaUrl()` 로 받는다. 소리 파일은 받는 매체가 아니다. `new URL(…, import.meta.url)` 은 쓰지 않는다.
 
 **매체 들이기.** 참조는 그림이나 영상 파일을 들이기 명령에 넣어 받는다. `preview.json` 의 매체 칸에 적을 참조도 이렇게 받는다.
@@ -263,7 +264,7 @@ export const enter = (progress: number): number => ease('ease-out', progress * 2
 ./.hub/media-add <파일>...
 ```
 
-- 파일마다 `media:<sha256>`, 형식, 크기, 원래 파일 이름을 탭으로 가른 한 줄이 나오고, 그 아래에 커밋에 담을 파일이 나온다. 그림은 메타 파일(`media/meta/<앞 두 자>/<sha256>.json`) 하나이고, 영상은 원본의 메타 파일에 더해 파생본(재생용, 포스터)마다 메타 파일과 관계 파일(`media/derived/<원본 sha256>/…json`)이 나온다. 명령은 커밋하지 않는다. 찍힌 파일을 모두 그 매체를 가리키는 `preview.json` 이나 덱과 한 커밋에 담고, 커밋 메시지에 원래 파일 이름을 적는다.
+- 파일마다 `media:<sha256>`, 형식, 크기, 원래 파일 이름을 탭으로 가른 한 줄이 나오고, 그 아래에 커밋에 담을 파일이 나온다. 원본의 메타 파일(`media/meta/<앞 두 자>/<sha256>.json`)과 만든 파생본마다 메타 파일과 관계 파일(`media/derived/<원본 sha256>/…json`)이 나온다. 영상은 재생용과 포스터, 한 장짜리 비트맵은 원본 형식과 해상도에 따라 무손실 WebP·AVIF 후보를 만든다. SVG와 움직이는 그림은 원본을 쓴다. 명령은 커밋하지 않는다. 찍힌 파일을 모두 그 매체를 가리키는 `preview.json` 이나 덱과 한 커밋에 담고, 커밋 메시지에 원래 파일 이름을 적는다.
 - `preview.json` 과 덱에는 넘긴 파일(원본)의 참조를 적는다. 파생본의 해시는 적지 않는다.
 - 받는 형식은 그림 `png`·`jpeg`·`webp`·`avif`·`gif`·`svg` 와 영상 `mp4`·`webm`·`mov` 다. 형식은 바이트의 머리에서 읽는다. 영상을 들이려면 `ffmpeg` 가 있어야 하고, 영상 트랙이 없는 파일(소리만 든 파일)은 받지 않는다. 하나라도 받지 못하면 아무것도 들이지 않는다.
 - 내용 리포의 워크트리 맨 위에서 돌린다. 라이브(`main` 을 꺼낸 폴더), 하위 폴더, 리포가 아닌 폴더에서는 아무것도 쓰지 않고 까닭을 알린다. 다른 브랜치의 워크트리에서 들인다.
@@ -403,7 +404,7 @@ themes/<테마 id>/
 
 ## 장면 CSS
 
-장면의 스타일(Svelte 파일의 `<style>` 과 장면 폴더의 `.css` 파일)은 어느 테마로 그려도 같은 꼴이 나오게 테마 값을 부른다. 빌드가 아래를 보고, 걸린 장면은 그 장면 이름과 `파일:줄` 을 가리키는 거절이 된다. `@media`·`@supports`·`@layer`·`@container`·`@scope`·`@starting-style` 안의 규칙과 `@keyframes` 의 선언도 본다.
+장면의 스타일(Svelte 파일의 `<style>` 과 장면 폴더의 `.css` 파일)은 어느 테마로 그려도 같은 꼴이 나오게 테마 값을 부른다. 세대 빌드와 덱 굽기가 같은 테마 계약으로 아래를 보고, 걸린 장면은 그 장면 이름과 `파일:줄` 을 가리키는 거절이 된다. `@media`·`@supports`·`@layer`·`@container`·`@scope`·`@starting-style` 안의 규칙과 `@keyframes` 의 선언도 본다.
 
 - **변수.** `var()` 는 `THEME_CONTRACT` 의 이름이거나 그 장면이 스스로 선언한 `--scene-*` 만 부른다. 선언은 같은 장면의 어느 파일에 있어도 되고, `style:--scene-pan="{pan}px"` 처럼 Svelte 의 `style:` 지시자로 해도 된다. 허브의 변수(`--hub-*` 등), 다른 이름의 사용자 정의 속성(`--foo`), 선언하지 않은 `--scene-*` 는 걸린다(`scene-css-var`). 장면만의 값은 `--scene-*` 로 이름을 바꿔 선언하거나 값을 바로 적는다.
 - **글꼴.** `font-family` 와 `font` 의 가족은 테마의 글꼴 변수(`var(--font-sans)`·`var(--font-heading)`·`var(--font-mono)`)와 일반 가족(`sans-serif`, `serif`, `monospace`, `system-ui` 등)만 쓴다. 기기에 깔린 글꼴 이름(`'Helvetica Neue'`, `Arial`), 글꼴이 아닌 테마 변수(`var(--color-accent)`), `font` 의 시스템 글꼴 키워드(`caption`, `menu` 등)는 걸린다(`scene-css-font`). 값이 `var(--scene-*)` 를 거치면 그 장면이 선언한 값(과 `var()` 의 대체값)까지 풀어서 본다. `style:` 지시자로만 선언해 값을 알 수 없는 `--scene-*` 나 가족을 찾지 못한 `font` 값도 걸리므로, 가족은 값에 바로 적거나 CSS 에서 선언한 `--scene-*` 로 적는다.
@@ -447,6 +448,8 @@ themes/<테마 id>/
 ```
 
 허브의 빌더로 이 폴더의 장면과 테마를 모두 빌드해 금지한 API, import 규칙, 장면 CSS 규칙(위 「장면 CSS」), 컴파일, 테마 규칙(위 「테마」)을 보고, 장면을 실제 Chrome 에 그려 보고(아래 「그려 보는 검사」), 이 폴더의 덱이 가리키는 매체가 빠졌는지 보고(`매체 검사:` 줄. 덱 작성 스킬의 「검사」), 이 폴더의 `tsconfig.json` 으로 `svelte-check` 를 돌린다. 넷(빌드, 그려 보기, 매체, 타입) 모두 통과해야 `.hub/check: 통과` 를 내고 0 으로 끝난다. `scenes/` 에 `.ts`·`.svelte` 파일이 아직 없으면 타입 검사는 `검사할 장면 파일이 없다` 를 내고 통과로 센다. 처음 돌리거나 `package.json`·잠금 파일이 바뀌었으면 의존성을 잠금 파일대로 설치하느라 더 걸린다. 허브 쪽의 검사 명령은 이 폴더의 장면을 보지 않으므로 이 검사를 대신하지 못한다.
+
+배포할 덱에 이 장면이 있으면 `.hub/check` 뒤에 덱 작성 스킬의 「오프라인 발표 파일 굽기」를 따라 굽는다. 명령은 선택한 테마의 CSS·토큰·글꼴을 묶고, 테마 CSS나 장면 CSS가 규칙에 걸리면 실패한다. 글꼴에 남길 문자는 이름에 관계없이 장면 칸의 문자열 값과 덱의 다른 데이터, 묶은 코드·CSS의 고정 글, 숫자·단위 표기에서 모은다. 코드에서 조합한 문자는 구운 파일에서도 직접 본다.
 
 빌드가 거절하면 거절마다 `[규칙] 장면: 글` 한 줄이 나온다.
 

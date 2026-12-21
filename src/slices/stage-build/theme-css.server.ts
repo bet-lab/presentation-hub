@@ -3,6 +3,7 @@
 import postcss, { type AtRule, type ChildNode, type Declaration, type Root, type Rule } from 'postcss';
 import selectorParser from 'postcss-selector-parser';
 import valueParser from 'postcss-value-parser';
+import { sourceFiles } from './theme-value.decide.ts';
 import {
 	CssDeclaration,
 	FontFaceRule,
@@ -433,6 +434,23 @@ const readAtRule = (atRule: AtRule, context: Context, out: Collected): void => {
 	// 둘 수 없는 at 규칙. 그 안은 읽지 않는다(이 at 규칙 하나로 테마가 걸린다)
 	out.otherAtRules.push(new OtherAtRule(AtRuleName.of(name), line));
 };
+
+/** 검사한 @font-face 의 src 마다 같은 파서로 경로를 읽고 하위 집합의 주소를 쓴다. 원본의 format 은 바뀔 수 있다. */
+export function withEmbeddedFonts(css: string, urls: Record<string, string>): string {
+	const root = postcss.parse(css);
+	root.walkAtRules((at) => {
+		if (unescapeCss(at.name).toLowerCase() !== 'font-face') return;
+		for (const node of at.nodes ?? []) {
+			if (node.type !== 'decl' || unescapeCss(node.prop).toLowerCase() !== 'src') continue;
+			node.value = sourceFiles(declarationOf(node)).map((file) => {
+				const url = file && Object.hasOwn(urls, file.path) ? urls[file.path] : undefined;
+				if (url === undefined) throw new Error('글꼴의 내장 주소가 없다');
+				return `url("${url}") format("woff2")`;
+			}).join(', ');
+		}
+	});
+	return root.toString();
+}
 
 /** 테마 CSS 글 한 벌을 읽는다 */
 export function readThemeCss(text: string): ThemeCssRead {

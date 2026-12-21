@@ -1,5 +1,5 @@
 import type { PresenterDeck, StopNotes } from './boot.model.ts';
-import { createStopFrame, type StopFrame } from './frame.client.ts';
+import { createStopFrame, type ConnectFrame, type StopFrame } from './frame.client.ts';
 import { listenViewKeys } from './keys.client.ts';
 
 // 발표자 보기 화면. 발표 화면이 보낸 상태만 그린다: 지금 자리, 전체 자리 수, 경과 시간, 이어져 있는지. 스스로 자리를 정하지 않고,
@@ -15,6 +15,8 @@ export type LinkAction = 'next' | 'prev' | 'goto' | 'resetClock';
 export type LinkPort = { send(action: LinkAction, at?: number): void; close(): void };
 
 export type ViewOptions = {
+	/** 구운 덱이 주는 캡처 틀 연결. 없으면 허브의 카드 문서를 쓴다. */
+	connectFrame?: ConnectFrame;
 	/** 발표 화면과 잇는다. 상태를 받을 때마다 onState 를 부른다 */
 	connect(onState: (state: LinkState) => void): LinkPort;
 	/** 지금 시각(ms, 단조) */
@@ -204,8 +206,8 @@ export function startView(root: HTMLElement, deck: PresenterDeck, o: ViewOptions
 	doc.documentElement.classList.toggle('dark', DARK);
 	const parts = build(root, deck);
 	const beats = beatsBySegment(deck);
-	const nowFrame: StopFrame = createStopFrame(parts.nowFrame, deck.frame.href, '지금 화면');
-	const nextFrame: StopFrame = createStopFrame(parts.nextFrame, deck.frame.href, '다음 화면');
+	const nowFrame: StopFrame = createStopFrame(parts.nowFrame, deck.frame.href, '지금 화면', o.connectFrame);
+	const nextFrame: StopFrame = createStopFrame(parts.nextFrame, deck.frame.href, '다음 화면', o.connectFrame);
 	const segments = Math.max(0, ...deck.stops.map((stop) => stop.segment.value + 1));
 
 	let last: LinkState | null = null;

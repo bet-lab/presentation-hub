@@ -338,7 +338,7 @@ const relativeFile = (url: CssUrl): FontFile | null => {
 };
 
 /** @font-face 의 src 하나를 쉼표로 나눈 출처마다: 맨 앞이 url()·src() 이고 뒤에는 format()·tech() 만 있어야 한다 */
-const sourceFiles = (decl: CssDeclaration): (FontFile | null)[] =>
+export const sourceFiles = (decl: CssDeclaration): (FontFile | null)[] =>
 	splitByComma(decl.value.tokens).map((source) => {
 		const [first, ...rest] = source;
 		const hints = rest.every((token) => token instanceof CssFunction && (token.name === 'format' || token.name === 'tech'));

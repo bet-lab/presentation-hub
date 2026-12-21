@@ -73,6 +73,13 @@ export class FrameAddress {
 	declare private readonly nominal: void;
 	private constructor(readonly href: string) {}
 
+	/** 구운 파일의 틀은 발표자 보기를 띄운 같은 문서다. 발표자 해시는 남기지 않는다. */
+	static baked(base: string): FrameAddress {
+		const url = new URL(base);
+		url.hash = '';
+		return new FrameAddress(url.href);
+	}
+
 	static parse(raw: unknown, base: string): FrameAddress | InvalidValue {
 		if (typeof raw !== 'string' || !raw.startsWith('/') || raw.startsWith('//')) return new InvalidValue();
 		try {

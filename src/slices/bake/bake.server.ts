@@ -1,8 +1,11 @@
+import { constants } from 'node:buffer';
 import { createHash, randomUUID } from 'node:crypto';
 import { mkdir, readdir, rename, rm, rmdir, writeFile } from 'node:fs/promises';
 import { dirname, isAbsolute, join } from 'node:path';
 import {
 	BuildFailed,
+	EmbeddedDataTooLarge,
+	InlineMode,
 	LeftoverAsset,
 	MediaHashMismatch,
 	MediaMissing,
@@ -105,7 +108,7 @@ async function writeOut(outDir: string, html: string, sideFiles: readonly { path
  * 진입점과 장면을 실행 코드를 모두 품은 HTML 로 굽는다. 요청, 출력 폴더, 매체를 먼저 보고 빌드한다.
  * 결과는 outDir 의 index.html 이고, folder 면 픽셀을 읽지 않는 매체가 media/<sha256>.<확장자> 로 옆에 놓인다.
  */
-export async function bake(req: BakeRequestJson, ports: { build: BuildSingleFile; readMedia: ReadMedia }): Promise<BakeJson> {
+export async function bake(req: BakeRequestJson, ports: { build: BuildSingleFile; readMedia: ReadMedia; warn?: (text: string) => void }): Promise<BakeJson> {
 	const order = readBakeRequest(req, { isAbsolute });
 	if (order instanceof RequestInvalid) return rejectedJson([order]);
 	const outDir = order.outDir.path;
@@ -113,6 +116,14 @@ export async function bake(req: BakeRequestJson, ports: { build: BuildSingleFile
 
 	const { items: media, rejections } = await readPlanned(planMedia(order.uses, order.mode, order.video), ports.readMedia);
 	if (rejections.length > 0) return rejectedJson(rejections);
+
+	// media 는 같은 해시를 한 번만 읽어 무결성을 확인한 바이트다. base64 로 바꾸기 전에 잰다.
+	if (order.mode instanceof InlineMode) {
+		const warning = sizeWarning(media.map(({ bytes }) => bytes.byteLength));
+		if (warning !== null) ports.warn?.(warning);
+	}
+	const embedded = media.filter((item) => !(item.placed.placement instanceof SideFile)).map(({ bytes }) => bytes.byteLength);
+	if (exceedsStringLimit(embedded, 0)) return rejectedJson([new EmbeddedDataTooLarge(order.mode)]);
 
 	const built = await ports.build({ entry: req.entry, sceneIds: [...req.sceneIds] });
 	if (!built.ok) {
@@ -130,15 +141,32 @@ export async function bake(req: BakeRequestJson, ports: { build: BuildSingleFile
 	}
 
 	const sides = media.filter((item) => item.placed.placement instanceof SideFile);
-	const table = bakedMediaJson(
-		media.map(({ placed, mime, bytes }) => ({
-			placed,
-			mime,
-			base64: placed.placement instanceof SideFile ? '' : base64Of(bytes)
-		}))
-	);
-	const html = htmlDocument({ style, phData: jsonForScript(phDataJson(req.data, table)), script });
+	const render = (includeBytes: boolean) => {
+		const table = bakedMediaJson(
+			media.map(({ placed, mime, bytes }) => ({
+				placed,
+				mime,
+				base64: !includeBytes || placed.placement instanceof SideFile ? '' : base64Of(bytes)
+			}))
+		);
+		return htmlDocument({ style, phData: jsonForScript(phDataJson(req.data, table)), script, theme: built.theme });
+	};
+	// 먼저 매체 칸의 내용만 비운 HTML 로 길이를 잰다. base64 의 글자에는 JSON·script 이스케이프가 붙지 않는다.
+	if (embedded.length && exceedsStringLimit(embedded, render(false).length)) {
+		return rejectedJson([new EmbeddedDataTooLarge(order.mode)]);
+	}
+	const html = render(true);
 	const sideFiles = sides.map(({ placed, mime, bytes }) => ({ path: sideFilePath(placed.hash, mime), bytes }));
 	await writeOut(outDir, html, sideFiles);
 	return bakedJson([HTML_FILE, ...sideFiles.map((file) => file.path)]);
+}
+
+export function sizeWarning(byteLengths: readonly number[]): string | null {
+	const total = byteLengths.reduce((sum, length) => sum + length, 0);
+	return total > 50 * 1024 * 1024 ? `매체가 총 ${total}바이트로 50 MiB를 넘는다. --mode folder 를 권한다.` : null;
+}
+
+/** 매체마다 따로 base64 를 만들므로 3바이트로 나눈 나머지는 각각 올린다. */
+export function exceedsStringLimit(byteLengths: readonly number[], overhead: number, limit = constants.MAX_STRING_LENGTH): boolean {
+	return byteLengths.reduce((length, bytes) => length + 4 * Math.ceil(bytes / 3), overhead) > limit;
 }

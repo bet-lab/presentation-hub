@@ -1,3 +1,4 @@
+import type { ByteSize } from './byte-range.values.ts';
 import type { DerivedRole, PolicyVersion } from './derived.values.ts';
 import type { MediaHash } from './media-hash.values.ts';
 
@@ -10,5 +11,14 @@ export class Derivative {
 		readonly role: DerivedRole,
 		readonly version: PolicyVersion,
 		readonly hash: MediaHash
+	) {}
+}
+
+/** 같은 그림을 표시하는 후보 하나. 메타 파일의 기록 대신 이 기기의 바이트를 잰 크기다 */
+export class ImageCandidate {
+	declare private readonly nominal: void;
+	constructor(
+		readonly hash: MediaHash,
+		readonly size: ByteSize
 	) {}
 }

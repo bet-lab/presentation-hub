@@ -2,7 +2,9 @@
 import { readdir, readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { deckIdIssue } from './deck.wire.ts';
-import { deckMediaHashes, readDeckMediaRefs, type DeckMediaRefJson } from './media-refs.wire.ts';
+import { deckMediaHashes, mediaHashesIn, readDeckMediaRefs, type DeckMediaRefJson } from './media-refs.wire.ts';
+import type { FieldJson, SceneMetaListJson } from './ports.ts';
+import type { JsonValue } from './props.values.ts';
 import type { OpenDeckJson } from './read.server.ts';
 
 /**
@@ -11,6 +13,38 @@ import type { OpenDeckJson } from './read.server.ts';
  */
 export function openedDeckMedia(opened: OpenDeckJson): string[] {
 	return opened.ok ? deckMediaHashes(opened.deck) : [];
+}
+
+/**
+ * 덱을 열 때 검사한 그 세대의 장면 메타에서 매체 칸만 따라간다. 목록 안까지 내려가고, 여러 곳에서 함께 쓰는 원본은
+ * 처음 나온 차례를 지키되 한 곳이라도 픽셀을 읽으면 모두 그 원본을 쓴다. 열지 못한 덱에는 사용처가 없다.
+ */
+export function openedDeckMediaUses(opened: OpenDeckJson, scenes: SceneMetaListJson): { ref: string; pixels: boolean }[] {
+	if (!opened.ok) return [];
+	const byId = new Map(scenes.scenes.map((scene) => [scene.id, scene]));
+	const uses = new Map<string, boolean>();
+	/** 한 칸과 그 목록의 매체를 이름별로 합친다. 값과 칸의 꼴은 openDeck 에서 이미 맞췄다 */
+	const visit = (field: FieldJson, value: JsonValue): void => {
+		if (field.kind === 'media' && typeof value === 'string') {
+			uses.set(value, field.pixels || uses.get(value) === true);
+		} else if (field.kind === 'list' && Array.isArray(value)) {
+			for (const item of value) visit(field.item, item);
+		}
+	};
+	for (const segment of opened.deck.segments) {
+		const scene = byId.get(segment.scene);
+		// 허브는 장면이 없거나 판이 달라도 덱을 연다. 무대에서 옮기기 전에는 칸을 알 수 없으므로 원본을 모두 보존한다.
+		if (scene === undefined || scene.version !== segment.sceneVersion) {
+			for (const sha of mediaHashesIn(segment.props)) uses.set(`media:${sha}`, true);
+			continue;
+		}
+		const table = scene.fields;
+		for (const [name, value] of Object.entries(segment.props)) {
+			const field = Object.hasOwn(table, name) ? table[name] : undefined;
+			if (field !== undefined) visit(field, value);
+		}
+	}
+	return Array.from(uses, ([ref, pixels]) => ({ ref, pixels }));
 }
 
 /**
