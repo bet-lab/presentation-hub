@@ -6,12 +6,12 @@
 
 [실행 로드맵](2026-12-11-presentation-hub-roadmap.md)의 4단계 작업 1·3·5·6과 작업 4의 자유 배치를 맡는다. [설계](../specs/2026-12-11-presentation-hub-design.md) 2·6.3·6.4·8.5·9.2·17절, [허브 화면 계획](2026-12-11-hub-interface-and-design-stack.md) 3·4·6·10절을 따른다. 발표자 보기와 간지·큰 그림은 [앞 묶음](2026-12-18-deck-work-first.md)에서 들어왔다. 여기서는 이들을 포함한 실제 발표를 다시 확인한다. 아래 PR은 순서대로 앞 PR의 결과 위에 쌓는다. 수치와 새 계약 이름은 착수 때 검증할 제안이다.
 
-## 차례 6과 대조한 결과
+## [차례 6](2026-12-22-capture-and-exports.md#구현과-확인-범위)과 대조한 결과
 
 - `stage/move-drawing.client.ts`의 `paint`가 지금 구간을 놓으면 캡처의 `seek(i)`가 끝난다. `trySettle`이 구간마다 불러오기와 그리기의 약속을 모으고, `ready.client.ts`의 `settle`이 앞·지금·뒤 구간과 글꼴·프레임 둘을 기다린다. 불러오기와 준비의 한도는 각각 15초다. 변경 전 `capture.spec.ts`에서 같은 실패가 세 위치의 구간 id로 구별되고, 시간 초과 때 기다리던 앞뒤 구간만 보고되는 것을 확인했다. PR 2에서 전환을 시작하기 전에 기다릴 대상은 이 셋 중 두 구간이다.
-- `/decks/<id>/capture`와 `/w/<이름>/decks/<id>/capture`에서 쓰는 문서를 구운 HTML·압축을 푼 ZIP의 `#capture`와 비교한다. `capture/index.server.ts`의 `createBakeVerifier(engine).compare`와 `tests/e2e/bake-equivalence.spec.ts`를 쓴다. 허브와 두 형식의 비교는 RGBA 차이 0픽셀, 문서별 반복 촬영은 128픽셀 이내이면서 채널 차이 4 이하다. `builder.server.ts`의 플레이어 출력 서명은 `live-input.server.ts`의 `renderKey`와 `thumbnail.server.ts`의 서명 양쪽에 들어간다. `bake-command.server.ts`는 이미 모든 전환 이름을 빌더에 넘긴다.
+- `/decks/<id>/capture`와 `/w/<이름>/decks/<id>/capture`에서 쓰는 문서를 구운 HTML·압축을 푼 ZIP의 `#capture`와 비교한다. `capture/index.server.ts`의 `createBakeVerifier(engine).compare`와 `tests/e2e/bake-equivalence.spec.ts`를 쓴다. 허브와 두 형식의 비교는 RGBA 차이 0픽셀, 문서별 반복 촬영은 128픽셀 이내이면서 채널 차이 4 이하다. `builder.server.ts`의 `render-v2:` 세대에서 플레이어·사용한 장면·테마(글꼴 경로와 바이트 포함)의 서명은 `live-input.server.ts`의 `renderKey`와 `thumbnail.server.ts`의 서명 양쪽에 들어간다. `bake-command.server.ts`는 이미 모든 전환 이름을 빌더에 넘긴다.
 - `deck-catalog/media-refs.server.ts`의 `segmentMediaUses`가 선언된 칸과 목록을 걷는다. 플레이어의 덱 입력에도 `readExpanderInput`으로 검사하는 장면 메타와 중첩 칸 선언이 있다. PR 1은 이 선언과 판을 옮긴 구간의 내용으로 같은 참조를 모은다. 부트 값에 구간별 목록을 중복해 싣지 않는다. 허브와 두 구운 형식에서 원본을 실제 주소로 바꾸는 길은 `derivedMediaResolver`다.
-- `stageScreen`의 장면에는 id·청크·스타일·미리보기가 있다. `SceneList.svelte`는 선택한 장면 한 개에 `loadMessage`를 보내며 카드 그림은 `/scenes/<id>/thumbnail`에 세대와 갱신 번호를 붙여 받는다. 작업 공간에서는 그 경로 앞에 `/w/<이름>`이 붙는다. 썸네일 서명은 플레이어·장면·테마·실제 매체와 해당 자리의 입력·쪽 틀까지 본다. PR 4 착수 때 이 화면과 빌드 알림을 다시 찍어 비교한다.
+- `stageScreen`의 장면에는 id·청크·스타일·미리보기가 있다. `SceneList.svelte`는 선택한 장면 한 개에 `loadMessage`를 보내며 카드 그림은 `/scenes/<id>/thumbnail`에 세대와 갱신 번호를 붙여 받는다. 작업 공간에서는 그 경로 앞에 `/w/<이름>`이 붙는다. 썸네일 서명은 플레이어·장면·테마·실제 매체와 첫 화면과 목표 화면에서 기다리는 앞·지금·뒤 구간의 입력·쪽 틀까지 본다. PR 4 착수 때 이 화면과 빌드 알림을 다시 찍어 비교한다.
 
 ## PR 1. 다음 구간을 준비하고 밀기와 확대를 그린다
 
@@ -32,6 +32,12 @@
 - `stage-build/bake-command.server.ts`의 전환 목록과 `builder.server.ts`의 `__PH_*` 상수에 새 종류를 연결한다. 모르는 이름, 모핑과 이어 가기의 대체 교차는 구운 코드에도 남겨 둔다. 쓰지 않는 전환 구현이 번들에 들지 않는지 검사한다.
 
 **확인**  `segments.test.ts`, `transition.test.ts`, `deck-player-loads.test.ts`, `deck-player-draws.test.ts`에 처음·끝·한 구간·연타·먼 이동·느린 응답·교체·실패를 넣는다. 두 엔진에서 요청을 붙잡았다 풀어 다음 누름 전에 다음 구간이 해독됐는지, 그 뒤 구간은 아직 요청하지 않았는지, 앞뒤 구간의 수와 재사용·해제를 본다. 영상의 범위 요청은 파일 중복과 구분한다. 두 비율, 여백 있는 창과 다른 기기 배율에서 중간 프레임의 경계·쪽 틀·초점을 본다. 구운 두 형식은 네트워크를 끄고 같은 순서로 넘긴다.
+
+### 구현과 확인 범위
+
+- [x] 다음 구간의 첫 화면과 조건부 매체를 준비한다. `preload.test.ts`에서 발표 중 한 파일이 실패해도 다른 파일의 준비를 기다리는지 본다. `preload.spec.ts`에서 지연·실패·해제와 나눈 영상의 첫 시각을 확인한다.
+- [x] 밀기와 확대에 쪽 틀을 포함한다. `preload.spec.ts`에서 허브와 구운 두 형식의 전환을, `bake-command.test.ts`에서 쓰지 않는 전환의 제외를 확인한다. 판정 기준은 [발표 완성](../../handbook/verification.md#4단계-발표-완성)에 있다.
+- [ ] 모핑은 PR 2까지 교차로 그린다. 자유 배치, 장면 비교와 프레임 시간은 PR 3~5에서 다룬다.
 
 ## PR 2. 모핑을 세 차례로 확정한다
 
@@ -88,14 +94,14 @@
 ## PR 5. 장면별 프레임 시간을 재고 발표를 끝까지 확인한다
 
 - `stage/effects.client.ts`의 시계와 `deck-player.client.ts`의 틱에서 보이는 발표 문서의 프레임 간격을 잰다. `move-drawing.client.ts`의 구간별 동기 그리기 시간과 비동기 준비 시간은 따로 잰다. 겹친 구간에 화면 전체의 비용을 각각 더하지 않는다. 첫 프레임·숨긴 탭·준비 대기·건너뛰기는 연속 재생 간격에서 뺀다. 표본은 한도를 두고 장면 id·상태·표본 수·중앙값·95백분위·최댓값(ms)을 기록한다. 발표 그림에 표시하지 않고 브라우저 시험의 JSON과 PR에서 엔진·캔버스별로 보고한다. 프레임 시간으로 머지를 막지 않는다.
-- 두 엔진의 실제 발표 주소에서 `demo` 1부터 9까지 갔다 1로 돌아온다. 해시·처음·끝·이전·임의 이동의 기준 화면과 앞으로 도착한 `data-progress-part`를 견준다. `presenter.spec.ts`에서 두 창의 번갈아 넘김·동시 입력·명령 중복·늦게 열기·각 창 다시 읽기·같은 덱의 두 발표를 확인한다. 발표자 보기의 노트·다음 화면·경과 시간·초점과 기존 기준 이미지를 본다. `offline.spec.ts`, `baked-deck.spec.ts`, `bake-media.spec.ts`로 구운 두 형식의 전환과 두 창도 다시 확인한다.
+- 두 엔진의 실제 발표 주소에서 `demo` 1부터 9까지 갔다 1로 돌아온다. 해시·처음·끝·이전·임의 이동의 기준 화면과 앞으로 도착한 `data-progress-part`를 견준다. `presenter.spec.ts`에서 두 창의 번갈아 넘김·동시 입력·명령 중복·늦게 열기·각 창 다시 읽기·같은 덱의 두 발표를 확인한다. 발표자 보기의 노트·다음 화면·경과 시간·초점과 기존 기준 이미지를 본다. `live-bakes.spec.ts`에서 라이브 덱의 자리 수가 같아도 입력 판이 바뀌면 발표자 보기에 알리고 두 창을 다시 열 때 반영하는지 확인한다. `offline.spec.ts`, `baked-deck.spec.ts`, `bake-media.spec.ts`로 구운 두 형식의 전환과 두 창도 다시 확인한다.
 - 차례 6의 실제 동치 검사로 `demo` 9자리, `pages` 11자리와 전환·자유 배치 시험 덱의 모든 자리를 확인한다. 한 엔진 안에서 허브와 HTML, 압축을 푼 ZIP의 다시 그린 기준 화면이 같은 자리에서 각각 RGBA 차이 0픽셀인지 본다. 기존 PDF·기준 이미지의 판정과 구분한다. 캡처 전용 문서는 아무리 기다려도 자동으로 넘어가지 않아야 한다. 중간 프레임 검증과 녹화는 정지 자리 동치 검사와 별도로 남긴다.
 
 ## 검토 자료와 머지 전 검사
 
 - 시안과 계획은 위임받은 검토자가 고른다. 화면을 바꾸는 PR마다 실제 렌더를 같은 배율로 왼쪽에 현재, 오른쪽에 후보 순으로 둔다. 허브는 1440×900 밝게·어둡게, 1100×800·1920×1080 밝게, 발표는 1280×720·1280×800, 발표자 보기는 1440×900·1280×800을 확인한다. 비교용은 기기 배율 3에서 바뀐 요소마다 양쪽에 같은 번호와 2px 주황 점선을 4~5px 밖에 두고, 확대 컷과 잰 값·차이 목록·원본·직접 조작할 수 있는 Tailnet HTTPS 주소를 검토자에게 준다. 주소와 화면 자원의 응답·접근을 실제로 확인한다. 공개 PR에는 공개 예제의 비교 그림만 쓴다.
 - 밀기·확대와 DOM·캔버스 모핑의 시작·중간·끝을 나란히 놓고, 정상·한 짝 누락·교차·도중 취소를 실제 속도로 녹화한다. 새 자유 배치 장면과 진행도 비교 화면도 보인다. 링크·버튼의 기본·호버·키보드 초점을 확인한다. 제품 화면과 대체 글에는 제작 메모, 링크 글 옆 장식 화살표, 둥근 상자의 한쪽 강조선을 두지 않는다. 번호와 점선은 검토 사본에만 둔다.
-- [검증](../../handbook/verification.md)의 공통·문서·코드 관문과 해당 단계 항목을 적용한다. 슬라이스 사이는 배선이 공개 면을 잇는다. 메타·구간 계획·메시지·부트 값이 바뀌면 양쪽 포트와 `tests/contract/`의 `scene-meta`, `stage-ports`, `playback`, `player-messages`, `player-boot`, `scene-check-ports`, `capture-ports`, `baked-deck` 등 해당 계약과 거절 시험을 같은 PR에서 맞춘다. 플레이어에 허브 스타일이나 SvelteKit을 들이지 않는다.
+- [검증](../../handbook/verification.md)의 공통·문서·코드 관문과 해당 단계 항목을 적용한다. 슬라이스 사이는 배선이 공개 면을 잇는다. 메타·구간 계획·메시지·부트 값이 바뀌면 양쪽 포트와 `tests/contract/`의 `scene-meta`, `stage-ports`, `playback`, `player-messages`, `player-boot`, `scene-check-ports`, `capture-ports`, `baked-deck`, `auto-bake`, `bake-verifier` 등 해당 계약과 거절 시험을 같은 PR에서 맞춘다. 플레이어에 허브 스타일이나 SvelteKit을 들이지 않는다.
 - 각 PR에서 바뀐 사실을 Handbook의 해당 topic과 `index.md`에 맞춘다. `skills/authoring-scenes/SKILL.md`에는 DOM·캔버스 앵커, 변형과 미리보기, 준비·매체·새 칸 선언을, `skills/authoring-decks/SKILL.md`에는 전환·대체 교차와 자유 배치 작성법을 적는다. 로드맵과 앞 계획에서 실제로 닫은 항목만 갱신한다. 문서의 링크, catalog 역할, 공개 가능한 내용인지 확인한다. 승인된 설계가 달라지면 [변경 흐름](../../handbook/operations.md)에 따라 설계 변경을 먼저 다룬다.
 - PR을 열기 전 마지막 커밋을 독립 검토한다. 머지 직전에 로컬에서 아래 전체 명령을 실행하고 CI의 `check`·`e2e-chrome`·`e2e-webkit`을 확인한다. 실제 Safari 실행과 손 점검은 하지 않는다.
 
