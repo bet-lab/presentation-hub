@@ -4,7 +4,7 @@ import { lstat, realpath } from 'node:fs/promises';
 import { dirname, join, resolve } from 'node:path';
 import { bindCheckout, checkAnchor, type Checkout, type WriteTarget } from './checkout.server.ts';
 import { writerGit as git, writerHookPath } from './writer-route.server.ts';
-import { hasWriterFiles, installWriterHook, type WriterCheckout } from './writer-hook.server.ts';
+import { hasWriterFiles, inspectWriterHook, installWriterHook, type WriterCheckout } from './writer-hook.server.ts';
 
 export type { WriterCheckout };
 
@@ -23,7 +23,27 @@ export type WriterReadOnly = { message: string };
 type Permission = { roots: WriterRoots; ports: WriterPorts; hub: string; anchors: Checkout[] };
 const prepared = new WeakMap<WriteTarget | Checkout, Permission>();
 
-export class WriterUnavailable extends Error {}
+const unavailable = Symbol('쓰기 허가가 바뀌었습니다.');
+const denied = (message: string) => new Error(message, { cause: unavailable });
+
+/** 호출자가 인프라 오류와 허가 거절을 구분할 때만 쓴다. */
+export function writerRefusal(cause: unknown): string | null {
+	return cause instanceof Error && cause.cause === unavailable ? cause.message : null;
+}
+
+/** 마지막 Git 조회를 기다리는 동안 바뀔 수 있는 폴더와 두 관리 파일을 동기적으로 확인한다. */
+export function confirmWriter(site: Checkout): void {
+	const permission = prepared.get(site);
+	if (!permission) {
+		if (hasWriterFiles(site)) throw denied('관리 워크트리의 쓰기 허가를 다시 확인해 주세요.');
+		return;
+	}
+	permission.anchors.forEach(checkAnchor);
+	checkAnchor(site);
+	const branch = permission.roots.experiment?.branch ?? 'main';
+	const problem = inspectWriterHook({ ...site, branch });
+	if (problem) throw denied(problem);
+}
 
 /** 내용의 HEAD는 저장·복구 중 움직일 수 있다. 허브는 분리된 HEAD도 허용하되 실제 위치를 고정한다. */
 function hubIdentity(...paths: string[]): string {
@@ -38,23 +58,20 @@ export async function bindWriter(target: WriteTarget): Promise<Checkout> {
 	const site = await bindCheckout(target);
 	const permission = prepared.get(target);
 	if (permission) prepared.set(site, permission);
-	else if (hasWriterFiles(site)) throw new WriterUnavailable('관리 워크트리의 쓰기 허가를 다시 확인해 주세요.');
+	confirmWriter(site);
 	return site;
 }
 
 /** 시작 때의 허브·라이브·실험을 그대로 다시 검사한다. 사라진 훅이나 쓰기 표시는 복구하지 않는다. */
 export async function recheckWriter(site: Checkout): Promise<void> {
 	const permission = prepared.get(site);
-	if (!permission) {
-		if (hasWriterFiles(site)) throw new WriterUnavailable('관리 워크트리의 쓰기 허가를 다시 확인해 주세요.');
-		return;
-	}
+	if (!permission) return confirmWriter(site);
 	const { roots, ports, anchors, hub } = permission;
 	const current = await prepareWriter(roots, ports, 'inspect');
-	if ('message' in current) throw new WriterUnavailable(current.message);
+	if ('message' in current) throw denied(current.message);
 	if (prepared.get(current)?.hub !== hub || current.root !== site.root || current.gitDir !== site.gitDir ||
 		current.commonDir !== site.commonDir || 'refs/heads/' + current.branch !== site.ref) {
-		throw new WriterUnavailable('허브 또는 관리 워크트리가 바뀌었습니다. 쓰기 대상을 확인해 주세요.');
+		throw denied('허브 또는 관리 워크트리가 바뀌었습니다. 쓰기 대상을 확인해 주세요.');
 	}
 	anchors.forEach(checkAnchor);
 	checkAnchor(site);
@@ -192,7 +209,7 @@ export async function prepareWriter(
 		if (problem) return { message: problem };
 		const experiment = target === live ? undefined : { root: target.root, branch: target.branch };
 		prepared.set(target, { roots: { hubRoot, contentRoot: content, experiment }, ports, hub: identity, anchors });
-		return Object.freeze(target);
+		return target;
 	} catch (error) {
 		const detail = error instanceof Error && 'code' in error ? ' (' + String(error.code) + ')' : '';
 		return { message: checking + ' 확인에 실패했습니다' + detail + '.' };

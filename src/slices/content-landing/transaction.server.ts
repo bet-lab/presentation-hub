@@ -2,7 +2,7 @@
 import { GIT_BUFFER_LIMIT, moveBranch } from '../../platform/git.server.ts';
 import { writeInTurn } from '../../platform/write-queue.server.ts';
 import { readHead, type Checkout, type WriteTarget } from './checkout.server.ts';
-import { bindWriter, recheckWriter } from './writer-guard.server.ts';
+import { bindWriter, confirmWriter, recheckWriter } from './writer-guard.server.ts';
 import { advances, blobName, candidate, difference, readCommitted, readIndex, treeOf, type Tree } from './objects.server.ts';
 import { discard, inspect, recordWrite, recover, report, stillCurrent, type WriteProgress } from './recovery.server.ts';
 import { compareDisk, distinctPaths, sameChanges } from './worktree.server.ts';
@@ -69,8 +69,10 @@ async function unchanged(
 	const index = await readIndex(site);
 	if (!index || difference(before, index).length) return false;
 	const disk = await compareDisk(site, before, after);
-	return disk !== null && disk.different.length === reviewed.length && sameChanges(disk.changes, reviewed) &&
-		await stillCurrent(site, record.from, recorded ? record : new NoRecord());
+	if (!disk || disk.different.length !== reviewed.length || !sameChanges(disk.changes, reviewed)) return false;
+	// 전체 파일을 읽는 동안 등록이나 Git의 훅 경로가 바뀔 수 있다. 마지막에 자격과 HEAD·기록을 함께 본다.
+	await recheckWriter(site);
+	return stillCurrent(site, record.from, recorded ? record : new NoRecord());
 }
 
 /** 두 끝의 실제 경로를 기록하고 비교 후 이동한다. 실패한 ref 갱신은 기록을 지우거나 되돌리지 않는다. */
@@ -87,13 +89,12 @@ async function publish(
 	}
 	const record = new WriteRecord(from, to, paths);
 	await progress?.('candidate');
-	await recheckWriter(site);
-	if (!await unchanged(site, record, before, after, reviewed, false) || !recordWrite(site, record)) {
-		return report(from, 'conflict');
-	}
+	if (!await unchanged(site, record, before, after, reviewed, false)) return report(from, 'conflict');
+	confirmWriter(site);
+	if (!recordWrite(site, record)) return report(from, 'conflict');
 	await progress?.('recorded');
-	await recheckWriter(site);
 	if (!await unchanged(site, record, before, after, reviewed, true)) return report(await readHead(site), 'conflict');
+	confirmWriter(site);
 	try {
 		await moveBranch(site.root, site.ref, from.text, to.text);
 	} catch (error) {
@@ -102,6 +103,7 @@ async function publish(
 		throw error;
 	}
 	await progress?.('moved');
+	await recheckWriter(site);
 	return recover(site, progress, record);
 }
 
@@ -111,6 +113,7 @@ async function save(
 	progress?: WriteProgress, review?: ResolveExternal['action']
 ): Promise<WriteReport> {
 	const files = snapshot(changes);
+	await recheckWriter(site);
 	const inspection = review ? await inspect(site) : null;
 	const start = inspection ?? await recover(site, progress);
 	const head = ObjectName.parse(start.head, site.format);
@@ -137,6 +140,7 @@ async function save(
 async function apply(
 	site: Checkout, expected: string, commit: string, progress?: WriteProgress
 ): Promise<WriteReport> {
+	await recheckWriter(site);
 	const start = await recover(site, progress);
 	if (start.problem) return start;
 	const head = ObjectName.parse(start.head, site.format);
@@ -158,7 +162,10 @@ export async function openWriteTransaction(target: WriteTarget, progress?: Write
 			return readCommitted(site, head, path);
 		},
 		inspect: () => inspect(site),
-		recover: () => writeInTurn(() => recover(site, progress)),
+		recover: () => writeInTurn(async () => {
+			await recheckWriter(site);
+			return recover(site, progress);
+		}),
 		save: (input) => writeInTurn(() => save(site, input, progress)),
 		apply: ({ expected, commit }) => writeInTurn(() => apply(site, expected, commit, progress)),
 		resolveExternal: (input) => writeInTurn(async () => {
