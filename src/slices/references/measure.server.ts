@@ -1,11 +1,11 @@
 import sharp from 'sharp';
 import { measurePage, summarizePages } from './measure.decide.ts';
 import type { MeasuredPage } from './measure.model.ts';
-import { Picture, PrintedPage, type Bounds, type VectorPage } from './measure.values.ts';
+import { Picture, PrintedPage, type Bounds } from './measure.values.ts';
 import { measurementJson } from './measure.wire.ts';
+import type { ExtractedPdf } from './pdf.server.ts';
 
 export type MeasuredPdf = ReturnType<typeof measurementJson> & { overlays: Uint8Array[] };
-type ExtractedPdf = { extraction: { pages: VectorPage[] }; pngs: Uint8Array[] };
 
 /** 바탕을 칠하거나 설명을 더하지 않고, 쪽마다 네 종류의 직각 테두리만 그린다. */
 function outline(rgb: Uint8Array, page: MeasuredPage) {
