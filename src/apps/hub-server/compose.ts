@@ -25,6 +25,7 @@ import {
 	presentDocument,
 	presenterDocument,
 	sceneMetasOf,
+	serveGenerationFile,
 	stageScreen,
 	thumbnailSource,
 	type LiveListJson,
@@ -195,7 +196,7 @@ export function compose(env: NodeJS.ProcessEnv, building = false): HubApp {
 	const settings = readHubSettings(env);
 	const builderJs = join(settings.hubRoot, 'build', 'builder.js');
 	const notifier = createNotifier();
-	// 작업 공간의 세대는 라이브와 같은 캐시에 둔다. 세대 파일(/g/<세대>/…)은 라이브의 generations.file 이 id 로 찾는다
+	// 세대 파일은 공용 캐시에서 찾는다. 라이브가 복구를 기다릴 때도 별도 작업 공간의 발표는 열 수 있어야 한다.
 	const pool = createGenerationPool({ settings, builderJs });
 	const gate = createWorkspaceGate({ contentRoot: settings.contentRoot, limit: settings.watchLimit }, { start: pool.start, stop: pool.stop });
 	// 매체를 찾는 곳은 처음 읽을 때 한 번 정한다(그때 내용 뿌리가 git 워크트리인지 읽는다). 작업 공간의 덱도 이 창구에서 파생본을
@@ -270,7 +271,7 @@ export function compose(env: NodeJS.ProcessEnv, building = false): HubApp {
 			presenter({ contentRoot: settings.contentRoot, generations: await current(), id, base: liveDeckBase(id) }, documentInput),
 		decks: () => live.read((active) => active.decks()),
 		events: () => notifier.subscribe(live.read((active) => active.greeting(), () => [])),
-		file: (generation, path) => live.read((active) => active.generations.file(generation, path)),
+		file: (generation, path) => serveGenerationFile(cacheDir, generation, path),
 		media: (sha, range) => shelf.serve(sha, range),
 		workspaces: () => listWorkspacesForBrowser(settings.contentRoot),
 		workspaceHome: async (name) => ({ name: (await requireWorkspace(gate, name)).name }),
