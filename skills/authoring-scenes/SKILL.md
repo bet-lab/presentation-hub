@@ -405,6 +405,8 @@ export const enter = (progress: number): number => ease('ease-out', progress * 2
 
 ## 테마
 
+참고 묶음에서 시작할 때는 테마 흡수 스킬(`presentation-hub-absorbing-themes`)로 원래 항목과 조각을 찾고 후보마다 받을 관계, 바꿀 값과 버릴 것을 기록한다. 아래 계약에 맞춰 후보를 만든 뒤 「빠진 테마 값 채우기」로 토큰을 만들고 같은 견본의 두 캔버스에서 비교한다.
+
 테마는 덱이 고르는 색·글자·간격·배치·차트 값의 묶음이다. 장면은 이 값을 테마 변수(`var(--color-accent)` 같은 것)로 부른다. 변수 이름은 `scene-kit` 의 `THEME_CONTRACT` 이고 120개다. 허브의 기본 테마(`default`)가 이 이름을 모두 정의한 본보기다. 새 테마는 기본 테마를 베껴 시작하는 것이 가장 쉽다. 허브를 운영하는 사람에게 허브의 `src/themes/default/theme.css` 를 받는다. 베낀 그대로는 검사에 걸리므로 셋을 먼저 바꾼다. 뿌리 선택자의 `data-theme="default"` 를 제 테마 id 로, `@font-face` 가족 이름의 `default__` 접두사(`default__pretendard`)를 `<제 테마 id>__` 로 바꾸고(부르는 곳도 함께), `src` 가 부르는 글꼴 파일을 제 테마 폴더에 둔다(쓰지 않을 글꼴이면 `@font-face` 를 지우고 글꼴 변수를 고친다). 그다음 값을 바꾼다.
 
 ```text

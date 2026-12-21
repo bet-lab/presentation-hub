@@ -302,6 +302,8 @@ media:91f2…07cd	video/mp4	1830442	walkthrough.mp4
 
 ### 같은 덱으로 여러 테마 확인하기
 
+참고 묶음으로 새 후보를 지을 때는 테마 흡수 스킬(`presentation-hub-absorbing-themes`)을 따른다. 작업 공간의 `/w/<이름>/themes`에서 덱과 정지 자리를 고르고 두 후보를 나란히 본다. 이 선택은 주소에만 남는다. 반영 뒤에는 라이브의 `/themes`에서 같은 자리를 열고 후보별 `theme:<id>`를 복사한다.
+
 라이브에서는 내용 덱의 `/decks/<덱 id>` 또는 허브 내장 견본의 `/themes/specimen`을 기준 경로로 쓴다. 작업 공간에서는 앞에 `/w/<이름>`을 붙인다. 견본은 기본 장면으로 만든 여섯 구간, 여덟 정지 자리다. 내용 폴더에 덱을 추가하지 않는다. `/decks/specimen`은 그 이름의 내용 덱만 가리킨다.
 
 1. 기준 경로 뒤에 `/stops`를 붙여 `title`, `canvas`, `stops`, `generation`, `input`을 읽는다. `stops`는 개수다.
