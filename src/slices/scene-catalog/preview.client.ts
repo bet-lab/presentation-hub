@@ -7,6 +7,9 @@ export type Preview = {
 	close(): void;
 };
 
+/** 두 무대에서 함께 확인할 상태. */
+export type PreviewStatus = 'waiting' | 'blocked' | 'ready';
+
 /** drawn은 마지막으로 확인한 값이다. 같은 값으로 돌아와도 지금 보낸 순번에 답이 있어야 갱신이 끝난다. */
 export type PreviewState = {
 	drawn: number | null;
@@ -70,7 +73,8 @@ export function startPreview(frame: HTMLIFrameElement, load: LoadMessageJson, re
 				return;
 			}
 			drawn = sent;
-			report({ drawn, pending: wanted !== drawn, failure: null, notice });
+			// 전송 전에는 손잡이가 되돌아올 수도 있다. 실제 보낸 순번만 답을 기다린다.
+			report({ drawn, pending: false, failure: null, notice });
 			schedule();
 		} else if (drawn !== null && sent !== null && reply.revision === revision && revision > answered) {
 			answered = revision;

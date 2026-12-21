@@ -52,7 +52,7 @@ describe('한 무대의 미리보기 연결', () => {
 			receive({ ...updated, revision: 2 });
 			receive({ ...failed, revision: 2 });
 			expect(report.mock.calls.map(([state]) => state)).toEqual([
-				{ drawn: 0, pending: true, failure: null, notice: null },
+				{ drawn: 0, pending: false, failure: null, notice: null },
 				{ drawn: 0, pending: true, failure: null, notice: null },
 				{ drawn: 0, pending: true, failure: null, notice: null },
 				{ drawn: 0.6, pending: false, failure: null, notice: null }
@@ -83,6 +83,20 @@ describe('한 무대의 미리보기 연결', () => {
 			{ drawn: 0, pending: true, failure: null, notice: null },
 			{ drawn: 0.5, pending: false, failure: null, notice: null }
 		]);
+	});
+
+	it('올리는 동안 바꾼 값을 첫 전송 전에 되돌리면 기다릴 갱신이 없다', async () => {
+		const { preview, send, receive, report } = open();
+		try {
+			preview.seek(0.5);
+			receive(mounted);
+			preview.seek(0);
+			await new Promise(requestAnimationFrame);
+			expect(send).toHaveBeenCalledTimes(1);
+			expect(report).toHaveBeenLastCalledWith(expect.objectContaining({ drawn: 0, pending: false }));
+		} finally {
+			preview.close();
+		}
 	});
 
 	it('마지막 확인 값으로 돌아와도 새 순번의 답을 기다리고 문서가 바뀌면 답을 버린다', async () => {

@@ -3,6 +3,7 @@
 	import { tick, untrack } from 'svelte';
 	import { Button } from '$hub-ui/ui/button/index.ts';
 	import type { SceneScreenJson, ScreenSceneJson } from './catalog.wire.ts';
+	import type { PreviewStatus } from './preview.client.ts';
 	import { previewScenes } from './compare.client.ts';
 	import ScenePlayer from './ScenePlayer.svelte';
 	import SceneProgress from './SceneProgress.svelte';
@@ -16,6 +17,12 @@
 	let solo = $state(false);
 	let progress = $state(0);
 	let direct = $state<string | null>(null);
+	let firstStatus = $state<PreviewStatus>('waiting');
+	let secondStatus = $state<PreviewStatus>('waiting');
+	const comparisonText = $derived(
+		firstStatus === 'blocked' || secondStatus === 'blocked' ? '비교 일시 중단'
+			: firstStatus === 'ready' && secondStatus === 'ready' ? '원본과 같은 내용으로 비교' : '비교 준비 중'
+	);
 	const comparison = $derived(previewScenes(generation.scenes, current, solo));
 	const original = $derived(generation.scenes.find((item) => item.id === current.variantOf));
 	let heading = $state<HTMLElement | null>(null);
@@ -54,7 +61,7 @@
 	<div class="flex min-h-bar flex-wrap items-center gap-x-3 gap-y-1 border-b bg-background px-pane py-1.5 md:min-h-11 md:px-page">
 		<h2 bind:this={heading} tabindex="-1" class="min-w-0 text-sm font-semibold wrap-anywhere outline-none focus-visible:ring-2 focus-visible:ring-ring">{current.name}</h2>
 		{#if comparison.second}
-			<span class="text-2xs text-muted-foreground">원본과 같은 내용으로 비교</span>
+			<span class="text-2xs text-muted-foreground">{comparisonText}</span>
 		{:else if solo}
 			<span class="text-2xs text-muted-foreground">변형 단독</span>
 		{/if}
@@ -80,11 +87,11 @@
 			{/if}
 			<div class={comparison.second ? 'grid grid-cols-2 gap-field md:gap-pane' : 'mx-auto w-full max-w-5xl'}>
 				<ScenePlayer
-					{generation} scene={first} {progress} bind:direct
+					{generation} scene={first} {progress} bind:direct bind:status={firstStatus}
 					label={solo ? '변형' : current.variantOf ? '원본' : '장면'}
 				/>
 				{#if comparison.second}
-					<ScenePlayer {generation} scene={comparison.second} {progress} bind:direct label="변형" />
+					<ScenePlayer {generation} scene={comparison.second} {progress} bind:direct bind:status={secondStatus} label="변형" />
 				{/if}
 			</div>
 		{/if}
