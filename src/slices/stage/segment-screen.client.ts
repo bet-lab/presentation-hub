@@ -4,6 +4,7 @@ import { InvalidValue, SceneProps } from './scene-input.values.ts';
 import type { DeckMessage, NoTheme } from './deck.model.ts';
 import type { StageInput } from './load.model.ts';
 import { errorMessage, sceneInputJson } from './message.wire.ts';
+import { sceneMedia, type MediaResolver } from './media.client.ts';
 import { migrateSegment } from './migrate.client.ts';
 import { createStageFrame, mountSceneModule, type MountedSceneModule, type ViewSource } from './mount.client.ts';
 import { detachLinks, discardFrame, prepareScene, removePlaced, sameSceneOrThrow, type Placed, type Prepared } from './place.client.ts';
@@ -76,7 +77,7 @@ export type Fresh = { readonly prepared: Prepared; claim(): void } | { readonly 
 export type SegmentScreenOptions = {
 	root: HTMLElement;
 	view: ViewSource;
-	resolver: (ref: string) => string;
+	resolver: MediaResolver;
 	importChunk(url: string): Promise<unknown>;
 	styleLoaded(link: HTMLLinkElement): Promise<void>;
 	motions(root: HTMLElement): Motions;
@@ -104,6 +105,8 @@ export type SegmentScreen = {
 	 * 장면을 올리지 않고(스타일도 뗀다) 까닭을 적은 상자를 놓는다. mount 가 던지면 무대 틀과 스타일을 거두고 던진다
 	 */
 	mount(draw: SegmentDraw, fresh: Prepared | string, theme: ThemeName | NoTheme, timeline: TimelineJson, metas: SceneMetaListJson): Segment;
+	/** 같은 청크의 다른 구간과 구분해 장면을 갱신한다 */
+	update(segment: Segment, input: StageInput): void | Promise<void>;
 	/** 구간이 지금 건 @keyframes 애니메이션을 그 구간의 기억에 더한다. 구간을 올리거나 update 할 때마다 부른다 */
 	note(segment: Segment): void;
 	/** 구간의 움직임을 그 구간의 가장 새 입력의 시각에 멈춘다(기준 화면) */
@@ -123,11 +126,12 @@ export function createSegmentScreen(o: SegmentScreenOptions): SegmentScreen {
 	const doc = o.root.ownerDocument;
 	let screen: Screen | null = null;
 	const preload = createPreloads(doc, o.resolver);
+	const media = sceneMedia(o.resolver);
 	const dispose = (segment: Segment): void => {
 		segment.watcher = null;
-		segment.media.abort();
 		segment.seen.clear();
-		removePlaced(segment.placed);
+		media.using(segment.media.signal, () => removePlaced(segment.placed));
+		segment.media.abort();
 	};
 	/** 엔진이 멈춘 @keyframes 애니메이션. 앞으로 가는 이동은 이것만 다시 흐르게 한다(animations.client.ts) */
 	const enginePaused = new WeakSet<Motion>();
@@ -188,12 +192,13 @@ export function createSegmentScreen(o: SegmentScreenOptions): SegmentScreen {
 		const props = typeof fresh === 'string' ? draw.input.props : migrated(fresh.module, draw, timeline);
 		const frame = createStageFrame(o.root, o.view, draw.input.canvas, theme);
 		frame.setVisibility(draw.visibility);
+		const owner = new AbortController();
 		const placed = (mounted: MountedSceneModule, links: readonly HTMLLinkElement[], shown: SceneProps): Segment => {
 			// 쪽 틀은 장면(또는 장면 대신 놓은 상자)을 올린 뒤에 그 위로 얹는다
 			frame.setPageFrame(draw.pageFrame);
 			const segment: Segment = {
 				placed: { mounted, frame, links },
-				media: new AbortController(),
+				media: owner,
 				input: draw.input,
 				props: shown,
 				first: 'pending',
@@ -244,10 +249,13 @@ export function createSegmentScreen(o: SegmentScreenOptions): SegmentScreen {
 		}
 		let mounted: MountedSceneModule;
 		try {
-			mounted = mountSceneModule(frame.target, fresh.module, sceneInputJson(draw.input.withProps(props)), o.resolver, (m) =>
-				sameSceneOrThrow(m, draw.segment.scene)
+			mounted = media.using(owner.signal, () =>
+				mountSceneModule(frame.target, fresh.module, sceneInputJson(draw.input.withProps(props)), media.resolve, (m) =>
+					sameSceneOrThrow(m, draw.segment.scene)
+				)
 			);
 		} catch (error) {
+			owner.abort();
 			discardFrame(frame, fresh.links);
 			throw error;
 		}
@@ -292,6 +300,9 @@ export function createSegmentScreen(o: SegmentScreenOptions): SegmentScreen {
 		load,
 		drop,
 		mount,
+		update: (segment, input) => media.using(segment.media.signal, () =>
+			segment.placed.mounted.update(sceneInputJson(input.withProps(segment.props)))
+		),
 		note,
 		hold,
 		flow

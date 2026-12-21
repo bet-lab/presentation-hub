@@ -6,7 +6,7 @@ import { NoTheme, type DeckMessage, type DeckPlan, type ThemeNotice } from './de
 import type { StageEffects } from './effects.client.ts';
 import { readMoveProgress } from './frame.wire.ts';
 import type { StageInput } from './load.model.ts';
-import { errorMessage, sceneInputJson } from './message.wire.ts';
+import { errorMessage } from './message.wire.ts';
 import type { ViewSource } from './mount.client.ts';
 import { LOAD_TIMEOUT_MS } from './place.client.ts';
 import type { PendingScene, Readiness } from './ready.client.ts';
@@ -585,7 +585,7 @@ export function createMoveDrawing(o: MoveDrawingOptions): MoveDrawing {
 					let thrown: { readonly error: unknown } | null = null;
 					try {
 						// 견주는 것은 편 덱의 입력이고, 장면에 넘기는 것은 올릴 때 옮긴 props 다
-						result = shown.placed.mounted.update(sceneInputJson(input.withProps(shown.props)));
+						result = screen.update(shown, input);
 					} catch (error) {
 						thrown = { error };
 					}

@@ -1,4 +1,5 @@
 import { mediaReady } from '@presentation-hub/scene-kit/core';
+import type { MediaResolver } from './media.client.ts';
 import type { Mode } from './scene-input.values.ts';
 
 // 허브의 해시 주소에는 확장자가 없다. 본문을 두 번 받지 않도록 종류만 묻는다. 구운 문서에서는
@@ -48,13 +49,13 @@ async function prepare(doc: Document, url: string, signal: AbortSignal): Promise
 type Entry = { users: number; stop: AbortController; ready: Promise<void> };
 
 /** 한 화면에서 선언했지만 아직 그리지 않는 매체를 실제 주소별로 한 번만 준비한다. */
-export function createPreloads(doc: Document, resolve: (ref: string) => string) {
+export function createPreloads(doc: Document, resolve: MediaResolver) {
 	const entries = new Map<string, Entry>();
 	return async (target: HTMLElement, refs: readonly string[], mode: Mode, signal: AbortSignal): Promise<void> => {
 		// 이미 장면이 붙인 요소의 해독·시각 탐색은 장면의 ready와 update가 기다린다.
 		const drawn = new Set([...target.querySelectorAll<HTMLImageElement | HTMLVideoElement>('img,video')]
 			.flatMap((el) => [el.getAttribute('src'), el.src, el.currentSrc]));
-		const urls = new Set(refs.map(resolve));
+		const urls = new Set(refs.map((ref) => resolve(ref, signal)));
 		const pending: Promise<boolean>[] = [];
 		for (const url of urls) {
 			if (drawn.has(url) || drawn.has(new URL(url, doc.baseURI).href)) continue;
