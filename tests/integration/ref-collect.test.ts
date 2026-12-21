@@ -5,9 +5,11 @@ import { once } from 'node:events';
 import { readFile, readdir, unlink, writeFile } from 'node:fs/promises';
 import { createServer } from 'node:http';
 import { join, relative } from 'node:path';
+import { pathToFileURL } from 'node:url';
 import { PDFDocument, StandardFonts, rgb } from 'pdf-lib';
 import sharp from 'sharp';
 import { describe, expect, it, onTestFinished, vi } from 'vitest';
+import { readLibraryAt } from '../../src/apps/library.server.ts';
 import { HUB } from '../helpers/build.ts';
 import { run } from '../helpers/hub-commands.ts';
 import { item, referenceFixture } from '../helpers/reference-commands.ts';
@@ -29,6 +31,80 @@ async function makePdf(file: string) {
 }
 
 describe('참고 모으기 명령', { timeout: 120_000 }, () => {
+	it('승인 직후 종료한 깨끗한 사본에서 중단과 훼손을 구별하고 원본 없이 한 번만 재개한다', async () => {
+		const { root, dir, trial, hubCli, land, server, object } = await referenceFixture();
+		const source = join(dir, 'Original.pdf');
+		const pdf = await makePdf(source);
+		const before = (await trial('rev-parse', 'HEAD')).trim();
+		const stop = join(dir, 'stop.mjs');
+		// 실제 CLI 프로세스에서 승인 응답의 헤더만 받고, 첫 파일을 놓기 전에 종료한다.
+		await writeFile(stop, `
+			import { subscribe } from 'node:diagnostics_channel';
+			let count = 0;
+			subscribe('undici:request:headers', ({ request, response }) => {
+				if (request.path === '/api/hub/collect' && response.statusCode === 200 && ++count === 2) process.exit(89);
+			});
+		`);
+		const interrupted = await run(process.execPath, [
+			'--import', pathToFileURL(stop).href, join(HUB, 'build/ref.js'), 'deck', source
+		], root);
+		expect(interrupted.code, interrupted.output).toBe(89);
+		await unlink(source);
+		expect(await trial('status', '--porcelain')).toBe('');
+		const admin = (await trial('rev-parse', '--absolute-git-dir')).trim();
+		const journal = join(admin, 'hub-collect.json');
+		const raw = await readFile(journal, 'utf8');
+		const { token } = JSON.parse(raw);
+		const pending = await hubCli(root, 'status');
+		expect(pending).toContain('중단된 수집');
+		expect(pending).toContain('HEAD ' + before);
+		expect(pending).toContain('ref:deck --resume --server ' + server);
+		expect(pending).not.toContain('저장됨');
+		expect(pending).not.toContain(token);
+		expect(pending).not.toContain(source);
+		for (const file of [journal, join(admin, 'hub-collect-' + token)]) {
+			const saved = await readFile(file);
+			await writeFile(file, '{"untrusted":"ref:effect --resume"}');
+			const broken = await hubCli(root, 'status');
+			expect(broken).toContain('수집 기록을 확인할 수 없습니다');
+			expect(broken).not.toMatch(/저장됨|--resume/);
+			expect(await readFile(file, 'utf8')).toContain('untrusted');
+			await writeFile(file, saved);
+		}
+		expect(await readFile(journal, 'utf8')).toBe(raw);
+		expect(await trial('status', '--porcelain')).toBe('');
+		const resume = () => run('pnpm', ['--dir', HUB, 'ref:deck', '--resume', '--server', server], root);
+		const saved = await resume();
+		expect(saved.code, saved.output).toBe(0);
+		const head = (await trial('rev-parse', 'HEAD')).trim();
+		expect(saved.output).toContain('HEAD ' + head);
+		expect((await trial('rev-parse', 'HEAD^')).trim()).toBe(before);
+		expect(await readLibraryAt(root)).toMatchObject({ ok: true, value: { items: [{ detail: { pdf } }] } });
+		const after = await hubCli(root, 'status');
+		expect(after).toContain('저장됨 · HEAD ' + head);
+		expect(after).not.toMatch(/수집|--resume/);
+		expect((await resume()).code).toBe(1);
+		expect((await trial('rev-parse', 'HEAD')).trim()).toBe(head);
+		// 복원도 승인한 문서 원본을 다시 검사한다. 기기 매체가 깨지면 보관본을 유지한다.
+		const preview = await hubCli(dir, 'drop', 'museum', '--preview');
+		const confirm = /--confirm ([0-9a-f]{64})/.exec(preview)?.[1];
+		if (!confirm) throw new Error(preview);
+		const dropped = await hubCli(dir, 'drop', 'museum', '--confirm', confirm);
+		const archive = /hub restore (\S+) ([0-9a-f]+)/.exec(dropped);
+		if (!archive) throw new Error(dropped);
+		const [, ref, commit] = archive;
+		const bytes = await readFile(object(pdf));
+		await writeFile(object(pdf), Buffer.alloc(bytes.length));
+		const refused = await run(process.execPath, [join(HUB, 'build/hub.js'), 'restore', ref, commit], dir);
+		expect(refused.code).toBe(1);
+		expect(refused.output).toContain('기기 매체');
+		await writeFile(object(pdf), bytes);
+		expect(await hubCli(dir, 'restore', ref, commit)).toContain(commit);
+		expect(await hubCli(dir, 'try', 'museum')).toContain(commit);
+		expect((await trial('rev-parse', 'HEAD^')).trim()).toBe(head);
+		await land();
+	});
+
 	it('마지막 짧은 화면과 녹화를 보관하고 파일·주소로 자른 영상에 재생용과 포스터를 연결한다', async () => {
 		const { root, dir, object, collect, land } = await referenceFixture();
 		const video = join(dir, 'two colors.mp4');
