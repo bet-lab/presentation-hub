@@ -1,28 +1,30 @@
 <script lang="ts">
+	import { tick } from 'svelte';
 	let { id, src, name, ratio, index, current, show, check }: {
 		id: string; src: string; name: string; ratio: string; index: number; current: boolean;
 		show: () => void; check: () => void;
 	} = $props();
 	let failed = $state(false);
-	let attempt = $state(0);
+	let button = $state<HTMLButtonElement>();
+
+	async function retry() {
+		failed = false;
+		await tick();
+		button?.focus({ preventScroll: true });
+	}
 </script>
 
-<button type="button" {id} class="relative min-w-0 bg-canvas ring-1 ring-stage-line" data-stop={index}
-	aria-label={name + (failed ? ' 다시 시도' : ' 크게 보기')} style:aspect-ratio={ratio}
-	aria-current={current ? 'true' : undefined}
-	onclick={() => {
-		if (!failed) return show();
-		failed = false;
-		attempt++;
-	}}>
-	{#key attempt}
-		{#if failed}
-			<span class="text-xs text-foreground">그리지 못했습니다.<br /><span class="underline">다시 시도</span></span>
-		{:else}
-			<img class="absolute inset-0 size-full" loading="lazy" {src} alt="" onerror={() => { failed = true; check(); }} />
-		{/if}
-	{/key}
-</button>
+{#if failed}
+	<div data-stop={index} class="grid place-content-center gap-1 bg-canvas text-center text-xs ring-1 ring-stage-line" style:aspect-ratio={ratio}>
+		<p>그리지 못했습니다.</p>
+		<button type="button" class="underline" aria-label={name + ' 다시 시도'} onclick={retry}>다시 시도</button>
+	</div>
+{:else}
+	<button type="button" bind:this={button} {id} class="relative min-w-0 bg-canvas ring-1 ring-stage-line" data-stop={index}
+		aria-label={name + ' 크게 보기'} style:aspect-ratio={ratio} aria-current={current ? 'true' : undefined} onclick={show}>
+		<img class="absolute inset-0 size-full" loading="lazy" {src} alt="" onerror={() => { failed = true; check(); }} />
+	</button>
+{/if}
 
 <style>
 	button { cursor: pointer; }

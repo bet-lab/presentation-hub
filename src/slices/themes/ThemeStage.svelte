@@ -33,8 +33,15 @@
 		}
 	});
 
+	function isDeck(value: unknown): value is Deck {
+		return typeof value === 'object' && value !== null && 'ready' in value && typeof value.ready === 'function'
+			&& 'seek' in value && typeof value.seek === 'function';
+	}
+
 	function loaded() {
-		player = (frame?.contentWindow as (Window & { __deck?: Deck }) | null)?.__deck;
+		const view = frame?.contentWindow;
+		const deck = view && '__deck' in view ? view.__deck : undefined;
+		player = isDeck(deck) ? deck : undefined;
 		failed = !player;
 		if (failed) check();
 	}

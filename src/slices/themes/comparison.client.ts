@@ -31,6 +31,11 @@ export function judgement(theme: ThemeMeta, patch?: ThemePatch | null) {
 	};
 }
 
+/** 응답을 못 받은 저장도 새 판에서 바꾸려던 칸이 전부 같으면 더 보낼 내용이 없다. */
+export function confirmed(actual: ThemeMeta, sent: ThemePatch) {
+	return changed(actual, judgement(actual, sent)) === null;
+}
+
 export const statuses = { candidate: '후보', adopted: '채택', retired: '은퇴' };
 
 /** 되돌린 변경은 빼고 판정과 함께만 까닭을 뒤집는다. */

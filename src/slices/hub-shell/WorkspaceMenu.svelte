@@ -92,7 +92,8 @@
 			</Button>
 		{/snippet}
 	</DropdownMenu.Trigger>
-	<DropdownMenu.Content align="end" class="w-64">
+	<!-- 허브의 머리줄 안에서 열어 메뉴도 본문 랜드마크에 둔다. -->
+	<DropdownMenu.Content align="end" class="w-64" portalProps={{ disabled: true }}>
 		<DropdownMenu.Group>
 			<DropdownMenu.GroupHeading>작업 공간</DropdownMenu.GroupHeading>
 			<DropdownMenu.Item>

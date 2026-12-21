@@ -1,5 +1,5 @@
 import { SvelteMap } from 'svelte/reactivity';
-import { catalogOf, readJson, readTheme, type Catalog } from './comparison.client.ts';
+import { catalogOf, confirmed, readJson, readTheme, type Catalog } from './comparison.client.ts';
 import type { ThemeMeta, ThemePatch } from './theme.wire.ts';
 
 type Version = { tag: string; value: ThemeMeta };
@@ -15,7 +15,7 @@ export type ThemeEditor = {
 
 export type OpenEditor = (port: {
 	url: string; signal: AbortSignal; parse: (raw: unknown) => ThemeMeta | null;
-	writable: () => boolean; saved: () => void;
+	writable: () => boolean; saved: () => void; confirmed: (actual: ThemeMeta, sent: ThemePatch) => boolean;
 }) => ThemeEditor;
 
 /** 초안과 그 태그는 같은 작업 공간, 같은 테마 안에서만 보존한다. */
@@ -37,7 +37,7 @@ export function comparisonSession(api: string, openEditor: OpenEditor) {
 		let editor = editors.get(id);
 		if (!editor) {
 			editor = openEditor({
-				url: api + '/' + encodeURIComponent(id), signal,
+				url: api + '/' + encodeURIComponent(id), signal, confirmed,
 				writable: () => writable(id), saved: () => void refresh(),
 				parse: (raw) => catalog ? readTheme(id, raw, catalog.reasons) : null
 			});

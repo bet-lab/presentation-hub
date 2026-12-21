@@ -12,6 +12,7 @@
 	import { goto } from '$app/navigation';
 	import { resolve } from '$app/paths';
 	import { clearFailure, showFailure } from '$hub-ui/parts/failure-toast.ts';
+	import * as Dialog from '$hub-ui/ui/dialog/index.ts';
 	import * as Command from '$hub-ui/ui/command/index.ts';
 	import { useSidebar } from '$hub-ui/ui/sidebar/index.ts';
 	import { PAGE_ICONS } from './page-icons.svelte.ts';
@@ -152,54 +153,59 @@
 </script>
 
 <!-- 뜬 것은 그림자와 선으로 선다. 찾는 칸의 바탕은 대화창과 같은 면이다 -->
-<Command.Dialog
-	bind:open
-	title="명령 팔레트"
-	description="페이지, 덱, 장면, 참고를 찾습니다."
-	class="shadow-lg ring-border **:data-[slot=input-group]:bg-transparent sm:max-w-lg"
->
-	<Command.Input placeholder="페이지, 덱, 장면, 참고 찾기" aria-controls={LIST_ID} />
-	<Command.List id={LIST_ID} aria-label="페이지, 덱, 장면, 참고">
-		<Command.Empty>찾는 것이 없습니다.</Command.Empty>
-		<Command.Group heading="페이지" class={GROUP}>
-			{#each PAGES as item (item.id.name)}
-				{@const Icon = PAGE_ICONS[item.id.name]}
-				<Command.Item value={`page ${item.id.name}`} keywords={[item.label]} onSelect={() => go(item)} class={ITEM}>
-					<Icon />
-					<span>{item.label}</span>
-				</Command.Item>
-			{/each}
-		</Command.Group>
-		<Command.Group heading="덱" class={GROUP}>
-			{#each decks as deck (deck.id)}
-				<Command.Item value={`deck ${deck.id}`} keywords={[deck.title, deck.id]} onSelect={() => present(deck)} class={ITEM}>
-					<PresentationIcon />
-					<span class="sr-only">새 탭에서 발표 열기</span>
-					<span class="min-w-0 flex-1 truncate">{paletteDeckName(deck)}</span>
-					<span class="shrink-0 font-mono text-2xs text-muted-foreground">{deck.id}</span>
-				</Command.Item>
-			{/each}
-		</Command.Group>
-		{#if scenes.length > 0}
-			<Command.Group heading="장면" class={GROUP}>
-				{#each scenes as scene (scene.id)}
-					<Command.Item value={`scene ${scene.id}`} keywords={[scene.id]} onSelect={() => pick(scene)} class={ITEM}>
-						<SceneIcon />
-						<span class="min-w-0 flex-1 truncate font-mono">{scene.id}</span>
-					</Command.Item>
-				{/each}
-			</Command.Group>
-		{/if}
-		{#if items.length}
-			<Command.Group heading="참고" class={GROUP}>
-				{#each items as item (item.id)}
-					<Command.Item value={`item ${item.id}`} keywords={[item.title, ...item.tags]} onSelect={() => selectItem(item.id)} class={ITEM}>
-						<LibraryIcon />
-						<span class="min-w-0 flex-1 truncate">{item.title}</span>
-						<span class="max-w-1/2 truncate font-mono text-2xs text-muted-foreground">{item.id}</span>
-					</Command.Item>
-				{/each}
-			</Command.Group>
-		{/if}
-	</Command.List>
-</Command.Dialog>
+<!-- 닫힌 팔레트의 제목과 설명이 본문 밖에 남지 않도록 대화창 안에서만 그린다. -->
+<Dialog.Root bind:open>
+	<Dialog.Content showCloseButton={false}
+		class="top-1/3 translate-y-0 overflow-hidden rounded-xl! p-0 shadow-lg ring-border **:data-[slot=input-group]:bg-transparent sm:max-w-lg">
+		<Dialog.Header class="sr-only">
+			<Dialog.Title>명령 팔레트</Dialog.Title>
+			<Dialog.Description>페이지, 덱, 장면, 참고를 찾습니다.</Dialog.Description>
+		</Dialog.Header>
+		<Command.Root>
+			<Command.Input placeholder="페이지, 덱, 장면, 참고 찾기" aria-controls={LIST_ID} />
+			<Command.List id={LIST_ID} aria-label="페이지, 덱, 장면, 참고">
+				<Command.Empty>찾는 것이 없습니다.</Command.Empty>
+				<Command.Group heading="페이지" class={GROUP}>
+					{#each PAGES as item (item.id.name)}
+						{@const Icon = PAGE_ICONS[item.id.name]}
+						<Command.Item value={`page ${item.id.name}`} keywords={[item.label]} onSelect={() => go(item)} class={ITEM}>
+							<Icon />
+							<span>{item.label}</span>
+						</Command.Item>
+					{/each}
+				</Command.Group>
+				<Command.Group heading="덱" class={GROUP}>
+					{#each decks as deck (deck.id)}
+						<Command.Item value={`deck ${deck.id}`} keywords={[deck.title, deck.id]} onSelect={() => present(deck)} class={ITEM}>
+							<PresentationIcon />
+							<span class="sr-only">새 탭에서 발표 열기</span>
+							<span class="min-w-0 flex-1 truncate">{paletteDeckName(deck)}</span>
+							<span class="shrink-0 font-mono text-2xs text-muted-foreground">{deck.id}</span>
+						</Command.Item>
+					{/each}
+				</Command.Group>
+				{#if scenes.length > 0}
+					<Command.Group heading="장면" class={GROUP}>
+						{#each scenes as scene (scene.id)}
+							<Command.Item value={`scene ${scene.id}`} keywords={[scene.id]} onSelect={() => pick(scene)} class={ITEM}>
+								<SceneIcon />
+								<span class="min-w-0 flex-1 truncate font-mono">{scene.id}</span>
+							</Command.Item>
+						{/each}
+					</Command.Group>
+				{/if}
+				{#if items.length}
+					<Command.Group heading="참고" class={GROUP}>
+						{#each items as item (item.id)}
+							<Command.Item value={`item ${item.id}`} keywords={[item.title, ...item.tags]} onSelect={() => selectItem(item.id)} class={ITEM}>
+								<LibraryIcon />
+								<span class="min-w-0 flex-1 truncate">{item.title}</span>
+								<span class="max-w-1/2 truncate font-mono text-2xs text-muted-foreground">{item.id}</span>
+							</Command.Item>
+						{/each}
+					</Command.Group>
+				{/if}
+			</Command.List>
+		</Command.Root>
+	</Dialog.Content>
+</Dialog.Root>

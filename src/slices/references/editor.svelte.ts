@@ -5,17 +5,19 @@ import { errorMessage, readTag } from './screen.wire.ts';
 type Version<T> = { value: T; tag: string };
 
 /** 화면은 한 파일의 수정만 받아 서버가 허용하는 부분 변경만 만든다. */
-export type FilePort<T> = {
+export type FilePort<T, P> = {
 	url: string;
 	parse(raw: unknown): T | null;
 	writable(): boolean;
 	saved(): void;
 	signal: AbortSignal;
+	/** 응답을 잃었을 때만, 새 판에 전송한 칸이 이미 반영되었는지 검사한다. */
+	confirmed?(actual: T, sent: P): boolean;
 	request?: typeof fetch;
 };
 
 /** PUT은 submit에서만 보낸다. 알림, 다른 항목 선택과 재시도용 GET은 PUT을 부르지 않는다. */
-export function createEditor<T, P>(port: FilePort<T>) {
+export function createEditor<T, P>(port: FilePort<T, P>) {
 	let base = $state.raw<Version<T> | null>(null);
 	let remote = $state.raw<Version<T> | null>(null);
 	let draft = $state.raw<P | null>(null);
@@ -26,6 +28,7 @@ export function createEditor<T, P>(port: FilePort<T>) {
 	let accepted = $state(false);
 	let verifying = $state(false);
 	let sequence = 0;
+	let uncertainTag: string | undefined;
 	/** 원문 없이 받은 목록만으로는 쓰기를 열지 않는다. */
 	function editable() {
 		return port.writable() && !!base && !saving && !accepted && !verifying;
@@ -34,6 +37,7 @@ export function createEditor<T, P>(port: FilePort<T>) {
 	/** 서버 값 선택이나 진술 수정 취소로만 저장 전 초안을 버린다. */
 	function discard() {
 		if (saving || verifying || accepted) return;
+		uncertainTag = undefined;
 		base = remote ?? base;
 		remote = null;
 		draft = null;
@@ -46,6 +50,7 @@ export function createEditor<T, P>(port: FilePort<T>) {
 		if (!editable()) return;
 		if (patch === null) return discard();
 		saved = false;
+		uncertainTag = undefined;
 		draft = patch;
 	}
 
@@ -66,6 +71,10 @@ export function createEditor<T, P>(port: FilePort<T>) {
 			}
 			readError = '';
 			const next = { value, tag };
+			if (uncertainTag && uncertainTag !== tag && draft !== null && port.confirmed?.(value, draft)) {
+				accepted = true;
+			}
+			uncertainTag = undefined;
 			if (accepted || draft === null) {
 				saved = accepted || (saved && base?.tag === tag);
 				base = next;
@@ -89,6 +98,7 @@ export function createEditor<T, P>(port: FilePort<T>) {
 		failure = '';
 		const { url, request = fetch, signal } = port;
 		const tag = approved ?? base.tag;
+		uncertainTag = undefined;
 		try {
 			const response = await request(url, {
 				method: 'PUT', redirect: 'error', signal,
@@ -101,6 +111,7 @@ export function createEditor<T, P>(port: FilePort<T>) {
 				failure = errorMessage(await response.json().catch(() => null), '저장하지 못했습니다.');
 			}
 		} catch {
+			uncertainTag = tag;
 			failure = '저장 결과를 확인하지 못했습니다. 서버 값을 확인해 주세요.';
 		} finally {
 			saving = false;
