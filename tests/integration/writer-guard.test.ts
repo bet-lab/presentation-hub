@@ -25,6 +25,8 @@ beforeEach(async () => {
 	cleanups.push(home.cleanup);
 	vi.stubEnv('HOME', home.dir);
 	vi.stubEnv('XDG_CONFIG_HOME', home.dir);
+	// 첫 커밋의 자동 maintenance가 파일 목록을 읽는 사이에 잠금 파일을 만들거나 지우지 않게 한다.
+	await writeFile(join(home.dir, '.gitconfig'), '[maintenance]\n\tauto = false\n');
 	hub = await contentRepo();
 	cleanups.push(hub.cleanup);
 	content = await contentRepo();
