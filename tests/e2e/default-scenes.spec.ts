@@ -5,14 +5,15 @@ import { copyExampleContent, HUB } from '../helpers/build.ts';
 import { startHub, type Hub } from '../helpers/hub.ts';
 import { boardClipsOf, overflowsOf } from '../helpers/overflow.ts';
 
-// 허브의 기본 장면 여덟과 예제 덱. 장면을 두 캔버스에서 그리는 시험은 예제 내용의 사본에 덱 둘을 써 넣고 그 사본으로 허브를
-// 띄운다. 덱마다 여덟 장면을 한 구간씩 두고 멈춤점 0.5·1 을 주므로 정지 자리는 스물넷이다. 같은 사본에 매체를 읽지 못하는 덱 셋과,
+// 허브의 기본 장면 아홉과 예제 덱. 장면을 두 캔버스에서 그리는 시험은 예제 내용의 사본에 덱 둘을 써 넣고 그 사본으로 허브를
+// 띄운다. 자유 배치는 기본 멈춤점 셋을, 나머지는 0.5·1 을 쓴다. 같은 사본에 매체를 읽지 못하는 덱 셋과,
 // 차트 값만 바꾼 테마로 차트를 그리는 덱 하나도 둔다.
 // 예제 덱의 시험은 공유 서버(예제 내용)의 demo 덱을 연다. 도착 신호는 허브 문서의 embed-stop 에 적힌 플레이어의 답(stop)이다.
 
-const SCENES = ['big-number', 'chart', 'full-image', 'pan-board', 'placeholder', 'section', 'title', 'two-column'] as const;
+const SCENES = ['big-number', 'chart', 'free-layout', 'full-image', 'pan-board', 'placeholder', 'section', 'title', 'two-column'] as const;
 const CANVASES = [720, 800] as const;
-const PROGRESSES = [0, 0.5, 1] as const;
+const beatsOf = (scene: string) => scene === 'free-layout' ? [0.17, 0.83, 1] : [0.5, 1];
+const stops = SCENES.flatMap((scene) => [0, ...beatsOf(scene)].map((progress) => ({ scene, progress })));
 
 const stage = (page: Page) => page.locator('[data-slot="covered-frame-document"]');
 const cover = (page: Page) => page.locator('[data-slot="covered-frame-cover"]');
@@ -30,7 +31,7 @@ async function writeScenesDeck(root: string, height: number): Promise<string> {
 			sceneVersion: 1,
 			seed: i + 1,
 			props: await previewOf(scene),
-			beats: [{ at: 0.5 }, { at: 1 }]
+			beats: beatsOf(scene).map((at) => ({ at }))
 		}))
 	);
 	const deck = { v: 1, id, title: `장면 ${height}`, canvas: { w: 1280, h: height }, theme: 'default', segments };
@@ -219,24 +220,23 @@ test.describe('기본 장면', () => {
 		await cleanup?.();
 	});
 
-	test('기본 장면 여덟이 두 캔버스에서 진행도 0·0.5·1 을 넘침 없이 그린다', async ({ page }) => {
-		// 장면 목록(/scenes/)은 여덟 장면을 preview.json 으로 그린다
+	test('기본 장면 아홉이 두 캔버스에서 도착 화면과 멈춤점을 넘침 없이 그린다', async ({ page }) => {
+		// 장면 목록(/scenes/)은 아홉 장면을 preview.json 으로 그린다
 		await page.goto(`${hub.url}/scenes/`);
 		await expect(page.getByTestId('build-error')).toHaveCount(0);
 		for (const scene of SCENES) {
-			await page.getByTestId('scene-item').filter({ hasText: new RegExp(`^${scene}$`) }).click();
+			await page.getByRole('button', { name: scene, exact: true }).click();
 			await expect(page.getByTestId('scene-player')).toHaveAttribute('data-mounted', scene);
 		}
 
 		// 끝 자리에서 이전 키로 한 자리씩 돌아오며 자리마다 기준 화면을 잰다
 		for (const height of CANVASES) {
 			const deck = decks.get(height) ?? '';
-			const last = SCENES.length * PROGRESSES.length - 1;
+			const last = stops.length - 1;
 			const frame = await openAt(page, hub.url, deck, last);
-			for (let at = last; at >= 0; at--) {
+			for (const [at, { scene, progress }] of [...stops.entries()].reverse()) {
 				if (at < last) await press(page, 'ArrowLeft', at);
-				const scene = SCENES[Math.floor(at / PROGRESSES.length)];
-				const where = `1280×${height}, ${scene}, 진행도 ${PROGRESSES[at % PROGRESSES.length]}`;
+				const where = `1280×${height}, ${scene}, 진행도 ${progress}`;
 				expect(await overflowsOf(frame, height), where).toEqual([]);
 				// 보드 안은 위의 판정이 자리를 재지 않으므로, 보이는 칸이 보드에 세로로 잘리지 않는지 따로 본다
 				if (scene === 'pan-board') expect(await boardClipsOf(frame), where).toEqual([]);
@@ -276,7 +276,7 @@ test.describe('기본 장면', () => {
 
 	test('새 낱장 넷이 두 캔버스에서 테마의 배치 값 자리에 놓인다', async ({ page }) => {
 		/** 장면의 끝 정지 자리(진행도 1) */
-		const lastStopOf = (scene: (typeof SCENES)[number]): number => SCENES.indexOf(scene) * PROGRESSES.length + 2;
+		const lastStopOf = (scene: (typeof SCENES)[number]): number => stops.findLastIndex((stop) => stop.scene === scene);
 		for (const height of CANVASES) {
 			const deck = decks.get(height) ?? '';
 			const bottom = (layout: Record<string, number>): number => height - (layout['margin-bottom'] ?? 0);
