@@ -24,6 +24,7 @@ const decks = {
 	'detached-play': [part('first', 'detached-play'), title('second'), title('third')],
 	'late-append': [part('first', 'late-append'), second],
 	gesture: [part('first', 'gesture'), second],
+	stable: [{ ...part('first', 'stable'), beats: [{ at: 0.2, dur: 600 }] }, second],
 	metadata: [part('first', 'metadata'), title('second')],
 	neighbors: [part('first', 'neighbor'), part('second', 'neighbor')],
 	shared: [part('first', 'play'), title('second'), part('third', 'later-play')],
@@ -162,6 +163,29 @@ async function playing(page: Page) {
 	await expect.poll(async () => (await read()).time).not.toBe(first.time);
 	return first;
 }
+
+test('입력마다 주소를 다시 구해도 같은 구간의 버튼 재생은 다음 자리에서 이어진다', async ({ page }, info) => {
+	const before = (await readFile(log, 'utf8')).length;
+	await page.goto(hub.url + '/decks/stable/present');
+	await ready(page);
+	await page.getByRole('button', { name: '재생' }).click();
+	const first = await playing(page);
+	await page.locator('[data-usage="stable"] video').evaluate((el) => {
+		el.addEventListener('emptied', () => el.setAttribute('data-reset', 'yes'));
+	});
+	await page.getByRole('button', { name: '재생' }).blur();
+	await page.keyboard.press('ArrowRight');
+	await ready(page);
+	await expect(page).toHaveURL(/at=1$/);
+	const next = await playing(page);
+	expect(next.time).toBeGreaterThan(first.time);
+	expect(next.src).toBe(first.src);
+	await expect(page.locator('[data-reset]')).toHaveCount(0);
+	const writes = (await readFile(log, 'utf8')).slice(before).split('\n').filter(Boolean)
+		.map((row) => JSON.parse(row)).filter((r) => r.method === 'GET' && r.path === '/media/' + movie);
+	await info.attach('writes', { body: JSON.stringify(writes), contentType: 'application/json' });
+	expect(writes).toEqual([expect.objectContaining({ bytes, complete: true, status: 206 })]);
+});
 
 test('활성 구간만 즉시 재생해도 이웃의 자동 읽기와 왕복까지 본문은 한 벌이다', async ({ page }, info) => {
 	const before = (await readFile(log, 'utf8')).length;

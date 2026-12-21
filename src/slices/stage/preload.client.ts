@@ -15,6 +15,7 @@ type Entry = {
 export function createPreloads(doc: Document, resolve: MediaResolver) {
 	const entries = new Map<string, Entry>();
 	const address = objectUrls();
+	const sceneUrls = new WeakMap<AbortSignal, Map<string, string>>();
 	const detached = new WeakMap<HTMLElement, Set<HTMLVideoElement>>();
 	const idle = new WeakSet<HTMLElement>();
 	const pauseDetached = (target: HTMLElement) => {
@@ -80,12 +81,12 @@ export function createPreloads(doc: Document, resolve: MediaResolver) {
 				const image = [...target.querySelectorAll('img')].some((el) => el.src === href || el.currentSrc === href);
 				const drawn = [...clips([target])].filter((clip) => clip.src === href ||
 					[...clip.querySelectorAll<HTMLSourceElement>('source[src]')].some((el) => el.src === href));
-				// 지금 하나뿐인 요소도 같은 구간에서 다시 만들 수 있다. 첫 자원 선택 전인
-				// 허브의 자동 읽기는 작은 본문을 보존하고 이미 재생·탐색하는 요소는 그대로 둔다.
+				// 보일 때만 만드는 요소는 재진입 때 다시 필요하다. 첫 자원 선택 전인
+				// 작은 영상만 보존한다. 숨은 상태에서도 이미 그리는 단독 영상은 그대로 둔다.
 				const clip = drawn[0];
 				const reads = clip && clip.getAttribute('preload') !== 'none' && clip.getAttribute('preload') !== 'metadata';
 				const use = drawn.length > 1 || (clip && shared(url)) ? 'shared' : reads ? 'single' : 'later';
-				const canReuse = clip && url.startsWith('/media/') && clip.paused && !clip.autoplay && choosingSource(clip);
+				const canReuse = clip && !idle.has(target) && url.startsWith('/media/') && clip.paused && !clip.autoplay && choosingSource(clip);
 				const direct = image ? { video: false, url } : use === 'single' && !canReuse ? { video: true, url } : null;
 				entry = { users: new Map([[signal, target]]), stop: new AbortController(), source: null, ready: Promise.resolve(), refresh: () => {} };
 				entries.set(url, entry);
@@ -158,7 +159,16 @@ export function createPreloads(doc: Document, resolve: MediaResolver) {
 		},
 		resolve(ref: string, owner?: AbortSignal): string {
 			const url = resolve(ref, owner);
-			return entries.get(url)?.source?.url ?? url;
+			const selected = entries.get(url)?.source?.url ?? url;
+			if (!owner || !url.startsWith('/media/')) return selected;
+			// 준비가 끝나 실제 영상이 Blob을 쓰더라도 같은 구간에 새 주소를 돌려주면
+			// 다음 입력 때 장면이 src를 다시 걸어 재생과 탐색을 처음으로 돌린다.
+			let urls = sceneUrls.get(owner);
+			if (!urls) sceneUrls.set(owner, urls = new Map());
+			const first = urls.get(url);
+			if (first !== undefined) return first;
+			urls.set(url, selected);
+			return selected;
 		}
 	});
 }

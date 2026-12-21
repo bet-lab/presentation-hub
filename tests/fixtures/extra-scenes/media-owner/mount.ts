@@ -10,6 +10,7 @@ export const mount: Mount<Props> = (root, input) => {
 	const canvas = doc.createElement('canvas');
 	root.append(canvas);
 	let element: HTMLVideoElement | HTMLImageElement | undefined;
+	let address: string | undefined;
 	let finish: (() => void) | undefined;
 	let start: (() => void) | undefined;
 	const dispose = (): void => {
@@ -33,6 +34,10 @@ export const mount: Mount<Props> = (root, input) => {
 			return;
 		}
 		if (element) {
+			if (usage === 'stable') {
+				const next = mediaUrl(asset);
+				if (next !== address) element.src = address = next;
+			}
 			if (wasIdle && state.phase === 'active') start?.();
 			return;
 		}
@@ -65,7 +70,8 @@ export const mount: Mount<Props> = (root, input) => {
 			video.onerror = () => reject(video.error);
 			if (usage === 'detached-play') Object.assign(canvas, { clip: video });
 			else if (usage !== 'late-append' && usage !== 'detached') root.append(video);
-			video.src = mediaUrl(asset);
+			address = mediaUrl(asset);
+			video.src = address;
 			const play = (): void => {
 				canvas.dataset.calls = String(Number(canvas.dataset.calls ?? 0) + 1);
 				video.playbackRate = 0.75;
@@ -77,7 +83,7 @@ export const mount: Mount<Props> = (root, input) => {
 			if (usage === 'neighbor') {
 				start = play;
 				if (state.phase === 'active') play();
-			} else if (usage === 'gesture') {
+			} else if (usage === 'gesture' || usage === 'stable') {
 				const button = doc.createElement('button');
 				button.textContent = '재생';
 				button.onclick = play;
