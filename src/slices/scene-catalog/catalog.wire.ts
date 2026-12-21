@@ -19,6 +19,7 @@ import {
 	type SceneEntry
 } from './catalog.model.ts';
 import { collect } from './collect.decide.ts';
+import type { JsonValue } from './json.values.ts';
 import { FileName, FolderName, FolderPath, InvalidName, InvalidPath } from './scene-path.values.ts';
 
 // ---------- 들어오는 꼴: 훑은 결과 ----------
@@ -191,6 +192,8 @@ const isRecord = (value: unknown): value is Record<string, unknown> =>
 
 /** 장면 화면이 장면에 거는 테마. 허브가 갖고 모든 세대에 실리는 기본 테마다 */
 const DEFAULT_THEME = 'default';
+const PREVIEW_CANVAS = { width: 1280, height: 720 } as const;
+const PREVIEW_SEED = 0;
 
 /**
  * 플레이어에 보내는 load. props 는 preview.json 이 객체이면 그대로, 없거나 객체가 아니면(배열, 수, 글, null) 빈 객체다.
@@ -209,8 +212,8 @@ export function loadMessage(seq: number, scene: ScreenSceneJson, themes: ScreenT
 			props: isRecord(scene.preview) ? scene.preview : {},
 			phase: 'active',
 			mode: 'edit',
-			seed: 0,
-			canvas: { width: 1280, height: 720 }
+			seed: PREVIEW_SEED,
+			canvas: PREVIEW_CANVAS
 		}
 	} as const;
 	const theme = Object.hasOwn(themes, DEFAULT_THEME) ? themes[DEFAULT_THEME] : undefined;
@@ -229,4 +232,13 @@ export function toScanResult(raw: RawListing): ScanResult {
 	if (result instanceof CatalogRejected) return { ok: false, errors: result.rejections.map(rejectionText) };
 	const unreachable: never = result;
 	return unreachable;
+}
+
+/** 선택한 무대와 같은 props·씨앗·캔버스에 정지 자리 하나를 둔다. */
+export function previewDeck(id: string, version: number, preview: JsonValue) {
+	return {
+		v: 1, id: 'preview', title: id, theme: DEFAULT_THEME,
+		canvas: { w: PREVIEW_CANVAS.width, h: PREVIEW_CANVAS.height },
+		segments: [{ id: 'preview', scene: id, sceneVersion: version, seed: PREVIEW_SEED, props: isRecord(preview) ? preview : {}, beats: [] }]
+	};
 }

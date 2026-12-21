@@ -1,4 +1,4 @@
-import type { Page } from '@playwright/test';
+import type { Page } from 'playwright';
 import { startCaptureServer } from '../../platform/capture-server.server.ts';
 import { imagePages, joinPages, pageCount } from './assemble.server.ts';
 import { takeStops } from './stops.server.ts';

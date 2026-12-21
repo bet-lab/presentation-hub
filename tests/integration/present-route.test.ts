@@ -201,7 +201,7 @@ describe('/decks/<id>/presenter', () => {
 	});
 });
 
-it('작업 공간 캡처는 없는 공간(404), 감시 중단(503), 성공(200) 모두 저장하지 않는다', async ({ onTestFinished }) => {
+it.for(['decks/demo/capture', 'decks/demo/thumbnails/0', 'scenes/title/thumbnail'])('작업 공간이 없거나(404) 감시가 멈추면(503) %s 응답을 저장하지 않는다', { timeout: 120_000 }, async (path, { onTestFinished }) => {
 	const repo = await contentRepo();
 	onTestFinished(repo.cleanup);
 	await repo.addWorktree('first', 'first');
@@ -220,12 +220,12 @@ it('작업 공간 캡처는 없는 공간(404), 감시 중단(503), 성공(200) 
 		await response.body?.cancel();
 		return [response.status, response.headers.get('cache-control')];
 	};
-	const absent = await headersOf('/w/absent/decks/demo/capture');
+	const absent = await headersOf('/w/absent/' + path);
 	// 라이브 빌드가 끝난 뒤 첫 작업 공간의 빌드만 붙잡고, 두 번째 공간을 열어 첫 감시를 밀어낸다.
 	expect(await headersOf('/decks/demo/capture')).toEqual([200, 'no-store']);
 	await barrier.hold();
 	const nextBuild = (await barrier.starts()) + 1;
-	const first = headersOf('/w/first/decks/demo/capture');
+	const first = headersOf('/w/first/' + path);
 	await barrier.started(nextBuild);
 	const [redirect] = await headersOf('/w/second');
 	expect(redirect, server.output()).toBe(307);
@@ -234,7 +234,7 @@ it('작업 공간 캡처는 없는 공간(404), 감시 중단(503), 성공(200) 
 	expect([absent, await first, second], server.output()).toEqual([
 		[404, 'no-store'], [503, 'no-store'], [200, 'no-store']
 	]);
-}, 120_000);
+});
 
 describe('세대가 없을 때', () => {
 	it('첫 빌드가 실패해 세대가 없으면 503 과 빌드 오류를 적은 글이다', async ({ onTestFinished }) => {
@@ -271,6 +271,22 @@ describe('캡처 테마', () => {
 		const broken = await fetch(`${hub.url}/decks/broken/capture?theme=plain`);
 		expect(broken.status).toBe(200);
 		expect(bootOf(await broken.text())).toMatchObject({ mode: 'capture', errors: [{ rule: expect.any(String) }] });
+	});
+
+	it.each([
+		['no-such-deck', 'theme=plain&theme=default', 404],
+		['no-such-deck', 'theme=missing', 404],
+		['broken', 'theme=', 400],
+		['broken', 'theme=plain&theme=default', 400],
+		['broken', 'theme=missing', 400],
+		['broken', 'theme=at-import', 400],
+		['broken', 'theme=plain', 422],
+		['missing-theme', '', 400]
+	] as const)('덱 %s의 썸네일에 %s를 주면 응답 코드는 %i이고 저장하지 않는다', async (deck, query, status) => {
+		const response = await fetch(`${hub.url}/decks/${deck}/thumbnails/0?${query}`);
+		await response.body?.cancel();
+		expect(response.status).toBe(status);
+		expect(response.headers.get('cache-control')).toBe('no-store');
 	});
 
 	it('덱의 테마가 없으면 캡처에서만 거절하고 지정한 테마로 열 수 있다', async () => {

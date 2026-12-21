@@ -14,9 +14,9 @@ it('typescript 는 ~6.0 범위다', () => {
 	expect(pkg.dependencies.typescript).toMatch(/^~6\.0\.\d+$/);
 });
 
-it('빌더가 실행 중에 부르는 typescript 와 svelte(컴파일러)는 dependencies 에 있다', () => {
+it('빌더와 촬영이 실행 중에 부르는 typescript, svelte, playwright는 dependencies 에 있다', () => {
 	// 프로덕션 설치(--prod)만 한 허브에서도 빌더가 장면 파일을 검사한다
-	for (const name of ['typescript', 'svelte']) {
+	for (const name of ['typescript', 'svelte', 'playwright']) {
 		expect(pkg.dependencies, name).toHaveProperty(name);
 		expect(pkg.devDependencies ?? {}, name).not.toHaveProperty(name);
 	}

@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { execFile } from 'node:child_process';
 import { mkdir, mkdtemp, readdir, readFile, realpath, rename, rm, writeFile } from 'node:fs/promises';
 import { dirname, join, relative, resolve } from 'node:path';
@@ -17,6 +18,9 @@ import {
 } from './build.model.ts';
 import { checkContentPackage, declaredPackages, ensureInstalled } from './content-package.server.ts';
 import {
+	ContentPackage,
+	ContentScenes,
+	HubScenes,
 	Detail,
 	FsPath,
 	GenerationId,
@@ -42,7 +46,7 @@ import { pathScopeOf, withSnapshotRoots } from './path-scope.server.ts';
 import { checkSceneCss } from './scene-css.server.ts';
 import { evaluateSceneMetas, metaBuild } from './scene-meta.server.ts';
 import { sceneEntryId, sceneGuard, sceneIdOfFacade, SINGLE_ENTRY, type SceneRootJson, type SingleEntry } from './resolve-plugin.server.ts';
-import { captureSources, checkSceneIds, findForbiddenApis, generationId, snapshotRoots, type SourceSnapshot } from './scene-source.server.ts';
+import { captureSources, checkSceneIds, findForbiddenApis, generationId, snapshotRoots, sourceDigest, type SourceSnapshot } from './scene-source.server.ts';
 import { SCENE_COMPILER_OPTIONS, sceneDynamicOptions } from './svelte-options.server.ts';
 import { checkThemes, listThemes, themeMetadata, writeThemes, type PassedTheme, type ThemeFile } from './theme-build.server.ts';
 
@@ -366,7 +370,39 @@ function checkAsyncCss(failures: AsyncCss[]): Plugin {
 	};
 }
 
-type Collected = { player: ManifestJson['player'] | null; scenes: Map<string, { js: string; css: string[] }> };
+const digest = (data: string | Uint8Array) => createHash('sha256').update(data).digest('hex');
+
+// 진입점마다 정적·동적 공용 청크와 Vite가 내보낸 CSS·자산을 따라간다. 순환 참조는 한 번만 센다.
+function outputDigest(bundle: Rolldown.OutputBundle, entry: string): string {
+	const files = new Set([entry]);
+	for (const name of files) {
+		const item = bundle[name];
+		if (item?.type !== 'chunk') continue;
+		for (const file of [...item.imports, ...item.dynamicImports,
+			...(item.viteMetadata?.importedCss ?? []), ...(item.viteMetadata?.importedAssets ?? [])]) files.add(file);
+	}
+	const hash = createHash('sha256');
+	for (const name of [...files].sort()) {
+		const item = bundle[name];
+		const data = item?.type === 'chunk' ? item.code : item?.source;
+		hash.update(JSON.stringify([name, data === undefined ? null : digest(data)]));
+	}
+	return hash.digest('hex');
+}
+
+// 폴더 순회를 멈춘 상위 폴더 링크도 CSS가 글꼴 주소로 쓸 수 있다. 검사한 사본에서 세대에 쓴 경로와 바이트를 서명한다.
+async function themeSignature(theme: PassedTheme, prepared: Prepared): Promise<[string, string]> {
+	const file = prepared.themes.find(({ id }) => id === theme.id);
+	if (!file) throw new Error(`스냅샷에 테마가 없다: ${theme.id}`);
+	const tokens = prepared.snapshot.sources.get(await realOrSame(join(file.dir, 'tokens.ts')));
+	const signature = digest(JSON.stringify({
+		id: theme.id, css: digest(theme.css), tokens: tokens ? digest(tokens) : null,
+		fonts: theme.fonts.map(({ path, bytes }) => [path, digest(bytes)])
+	}));
+	return [theme.id, signature];
+}
+
+type Collected = { digests: Map<string, string>; player: ManifestJson['player'] | null; scenes: Map<string, { js: string; css: string[] }> };
 
 // 출력 묶음에서 플레이어와 장면마다의 파일 이름을 모은다
 const collectPlugin = (playerHtml: string, into: Collected): Plugin => ({
@@ -374,6 +410,7 @@ const collectPlugin = (playerHtml: string, into: Collected): Plugin => ({
 	generateBundle(_options, bundle) {
 		for (const item of Object.values(bundle)) {
 			if (item.type !== 'chunk' || !item.isEntry) continue;
+			into.digests.set(item.fileName, outputDigest(bundle, item.fileName));
 			const sceneId = sceneIdOfFacade(item.facadeModuleId);
 			if (sceneId !== null) into.scenes.set(sceneId, { js: item.fileName, css: cssOf(bundle, item.fileName) });
 			else if (item.facadeModuleId === playerHtml) {
@@ -449,7 +486,15 @@ const readManifest = async (dir: string): Promise<ManifestRead> => {
 		return { state: 'malformed' };
 	}
 	const manifest = readManifestJson(data);
-	return manifest === null ? { state: 'malformed' } : { state: 'ok', manifest };
+	if (!manifest?.signatures) return { state: 'malformed' };
+	const { scenes, themes } = manifest.signatures;
+	const covers = (signatures: [string, string][], targets: object) => {
+		const names = new Set(signatures.map(([name]) => name));
+		return names.size === signatures.length && names.size === Object.keys(targets).length &&
+			Object.keys(targets).every((name) => names.has(name));
+	};
+	if (!covers(scenes, manifest.scenes) || !covers(themes, manifest.themes)) return { state: 'malformed' };
+	return { state: 'ok', manifest };
 };
 
 /** 읽지 못한 세대 폴더는 건드리지 않는다. 같은 id 의 폴더를 서버가 내주고 있을 수 있다 */
@@ -489,7 +534,7 @@ async function writeGeneration(
 		const base = await viteConfig({ prepared, cacheDir, log }, rejected);
 		const playerHtml = await realOrSame(join(prepared.hubRoot, PLAYER_DIR, PLAYER_HTML));
 		const asyncCss: AsyncCss[] = [];
-		const collected: Collected = { player: null, scenes: new Map() };
+		const collected: Collected = { digests: new Map(), player: null, scenes: new Map() };
 		const input: Record<string, string> = { [PLAYER_INPUT]: playerHtml };
 		for (const scene of prepared.scenes) input[scene.id] = sceneEntryId(scene.id);
 		try {
@@ -544,7 +589,21 @@ async function writeGeneration(
 			}
 			scenes[scene.id] = { js: out.js, css: out.css, preview: prepared.previews.get(scene.id) ?? null, meta };
 		}
-		const manifest: ManifestJson = { id, player: collected.player, scenes, themes: themeFiles };
+		// 사본의 원문도 넣는다. 최적화로 사라진 코드와 tokens.ts, 같은 이름의 글꼴도 구분한다.
+		const files = prepared.snapshot.files;
+		const lock = sourceDigest('lock', files.filter(({ path }) => path.root instanceof ContentPackage));
+		const player = createHash('sha256').update(lock).update(collected.digests.get(collected.player.js) ?? '')
+			.update(await readFile(join(tmp, PLAYER_HTML))).digest('hex');
+		const manifest: ManifestJson = {
+			id, player: collected.player, scenes, themes: themeFiles,
+			signatures: {
+				player,
+				scenes: Object.entries(scenes).map(([name, scene]) => [name, sourceDigest(collected.digests.get(scene.js) ?? '', files.filter(({ path }) =>
+					(path.root instanceof HubScenes || path.root instanceof ContentScenes) && path.path.startsWith(name + '/') && path.path !== name + '/preview.json'
+				))]),
+				themes: await Promise.all(themes.map((theme) => themeSignature(theme, prepared)))
+			}
+		};
 		await writeFile(join(tmp, 'manifest.json'), `${JSON.stringify(manifest, null, '\t')}\n`);
 
 		const dir = join(gens, id);
@@ -653,7 +712,7 @@ export async function buildGeneration(
 ): Promise<BuildJson> {
 	return withSources(req, listScenes, themeContract, log, async (prepared, scope) => {
 		const themes = checkThemes(prepared.themes, prepared.snapshot, themeContract);
-		const id = generationId(await hubVersion(prepared.hubRoot), prepared.snapshot.files);
+		const id = generationId(`render-v2:${await hubVersion(prepared.hubRoot)}`, prepared.snapshot.files);
 		await afterHash?.();
 		const dir = join(generationsDir(req.cacheDir), id);
 		// 읽지 못한 폴더는 캐시로 쓰지 않고 빌드로 넘긴다. 빌드가 끝난 뒤 다시 읽어, 그때도 읽지 못하면 폴더를 둔 채 거절한다

@@ -52,3 +52,5 @@ export type {
 } from './ports.ts';
 export { createGenerations, type Generations, type WatchChangeJson } from './watch.server.ts';
 export { type WatchMode } from './tree-watch.server.ts';
+export { thumbnailSource, type ThumbnailSourceJson, type ThumbnailTarget } from './thumbnail.server.ts';
+export type { ExpandThumbnail, PreviewDeck } from './ports.ts';

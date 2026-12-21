@@ -5,8 +5,11 @@
 import { captureMedia, type ServeCaptureMedia } from '../../src/platform/capture-server.server.ts';
 import type { MediaShelf } from '../../src/slices/media/index.server.ts';
 import { describe, expect, it } from 'vitest';
-import type { CapturePdfInputJson, CapturePdfJson, PdfEngine, ServeMedia } from '../../src/slices/capture/index.server.ts';
-import type { PdfEngineJson, PdfRequestJson, PdfResultJson } from '../../src/slices/stage-build/index.server.ts';
+import type { CapturePdfInputJson, CapturePdfJson, PdfEngine, ReadThumbnail, ServeMedia } from '../../src/slices/capture/index.server.ts';
+import type { ExpandThumbnail, PdfEngineJson, PdfRequestJson, PdfResultJson, PreviewDeck, ThumbnailSourceJson } from '../../src/slices/stage-build/index.server.ts';
+import { previewDeck } from '../../src/slices/scene-catalog/index.server.ts';
+import { loadMessage } from '../../src/slices/scene-catalog/index.ts';
+import { expandDeck } from '../../src/slices/timeline/index.ts';
 
 type Same<A, B> = [A] extends [B] ? ([B] extends [A] ? true : false) : false;
 
@@ -35,4 +38,20 @@ describe('PDF 를 찍는 포트의 계약', () => {
 	it('stage-build 와 capture 가 적은 찍을 것, 찍은 결과, 엔진 이름의 꼴이 같다', () => {
 		expect([sameInput, sameResult, sameEngine]).toEqual([true, true, true]);
 	});
+});
+
+it('그림의 세대와 서명, 정지 자리 번호와 캔버스가 맞고 미리보기는 선택한 무대 입력과 같다', () => {
+	const same: Same<Awaited<ReturnType<ReadThumbnail>>, ThumbnailSourceJson> = true;
+	expect(same).toBe(true);
+	const preview: PreviewDeck = previewDeck;
+	const expand: ExpandThumbnail = (deck) => expandDeck(deck, { scenes: [] });
+	for (const props of [null, [], 1, { title: '장면' }]) {
+		const { input } = loadMessage(1, { id: 'title', js: '', css: [], preview: props }, {});
+		const plan = expand(preview('title', 2, props));
+		expect(plan).toMatchObject({
+			canvas: { w: input.canvas.width, h: input.canvas.height },
+			segments: [{ scene: 'title', sceneVersion: 2, seed: input.seed, props: input.props }],
+			stops: [{ progress: input.progress, at: input.time, pageFrame: null }]
+		});
+	}
 });

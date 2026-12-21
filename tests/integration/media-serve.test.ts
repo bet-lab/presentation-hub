@@ -65,6 +65,21 @@ beforeAll(async () => {
 	hub = await startHub({ content: content.root });
 });
 
+it('썸네일은 같은 이름으로 바이트만 바뀐 매체를 다시 검증한다', async () => {
+	const shelf = openMediaShelf({ contentRoot: content.root, hubRoot: HUB }, { readCheckout });
+	const original = await exampleBytes(IMAGE);
+	expect(await shelf.verified(IMAGE)).toBe(true);
+	const edited = Buffer.from(original);
+	edited.writeUInt8(edited.readUInt8(edited.length - 1) ^ 1, edited.length - 1);
+	try {
+		await put(IMAGE, edited);
+		expect(await shelf.verified(IMAGE)).toBe(false);
+	} finally {
+		await put(IMAGE, original);
+	}
+	expect(await shelf.verified(IMAGE)).toBe(true);
+});
+
 afterAll(async () => {
 	await hub?.close();
 	await content?.cleanup();

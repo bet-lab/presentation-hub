@@ -71,3 +71,11 @@ export type MediaCheckJson = {
  * 넘겨 건다. hubRoot 는 이 허브 체크아웃이다(매체를 찾는 곳 가운데 예제 매체가 거기 있다). 보지 못하면 던진다
  */
 export type CheckMedia = (o: { hubRoot: string; contentRoot: string }) => Promise<MediaCheckJson>;
+
+/** timeline이 계산한 정지 그림에 필요한 값만 읽는다. at은 초이고 segment는 구간 번호다. */
+export type ExpandThumbnail = (deck: JsonValue) => {
+	canvas: { w: number; h: number };
+	segments: { scene: string; sceneVersion: number; seed: number; props: JsonValue; range: [number, number] }[];
+	stops: { segment: number; progress: number; at: number; pageFrame: { page: number; source: string | null } | null }[];
+} | { errors: { message: string }[] };
+export type PreviewDeck = (id: string, version: number, preview: JsonValue) => { title: string; theme: string; [key: string]: JsonValue };

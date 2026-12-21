@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import { deckIdIssue } from './deck.wire.ts';
 import { deckMediaHashes, mediaHashesIn, readDeckMediaRefs, type DeckMediaRefJson } from './media-refs.wire.ts';
 import type { FieldJson, SceneMetaListJson } from './ports.ts';
-import type { JsonValue } from './props.values.ts';
+import { isJsonObject, type JsonValue } from './props.values.ts';
 import type { OpenDeckJson } from './read.server.ts';
 
 /**
@@ -20,7 +20,14 @@ export function openedDeckMedia(opened: OpenDeckJson): string[] {
  * 처음 나온 차례를 지키되 한 곳이라도 픽셀을 읽으면 모두 그 원본을 쓴다. 열지 못한 덱에는 사용처가 없다.
  */
 export function openedDeckMediaUses(opened: OpenDeckJson, scenes: SceneMetaListJson): { ref: string; pixels: boolean }[] {
-	if (!opened.ok) return [];
+	return opened.ok ? segmentMediaUses(opened.deck.segments, scenes) : [];
+}
+
+/** 썸네일은 같은 선언을 따라 그 자리의 구간이 실제로 그리는 매체만 서명한다. */
+export function segmentMediaUses(
+	segments: readonly { scene: string; sceneVersion: number; props: JsonValue }[],
+	scenes: SceneMetaListJson
+): { ref: string; pixels: boolean }[] {
 	const byId = new Map(scenes.scenes.map((scene) => [scene.id, scene]));
 	const uses = new Map<string, boolean>();
 	/** 한 칸과 그 목록의 매체를 이름별로 합친다. 값과 칸의 꼴은 openDeck 에서 이미 맞췄다 */
@@ -31,7 +38,8 @@ export function openedDeckMediaUses(opened: OpenDeckJson, scenes: SceneMetaListJ
 			for (const item of value) visit(field.item, item);
 		}
 	};
-	for (const segment of opened.deck.segments) {
+	for (const segment of segments) {
+		if (!isJsonObject(segment.props)) continue;
 		const scene = byId.get(segment.scene);
 		// 허브는 장면이 없거나 판이 달라도 덱을 연다. 무대에서 옮기기 전에는 칸을 알 수 없으므로 원본을 모두 보존한다.
 		if (scene === undefined || scene.version !== segment.sceneVersion) {

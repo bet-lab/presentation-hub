@@ -20,10 +20,11 @@ it('셸이 다른 PRESENTATION_CONTENT·HUB_CACHE_DIR 를 물려줘도, 공유 �
 	cleanups.push(cache.cleanup);
 	vi.stubEnv('PH_E2E_CACHE', cache.dir);
 	vi.stubEnv('PH_E2E_PORT', '4321');
+	vi.stubEnv('PH_E2E_WEBKIT_PORT', '4322');
 	vi.stubEnv('PRESENTATION_CONTENT', '/Users/someone/private-content');
 	vi.stubEnv('HUB_CACHE_DIR', '/Users/someone/Library/Caches/presentation-hub');
 	vi.stubEnv('HUB_TEST_PAGES', '0');
-	vi.stubEnv('HUB_CARD_PLAYER_LIMIT', '2');
+	vi.stubEnv('HUB_CAPTURE_ENGINE', 'webkit');
 	vi.stubEnv('HUB_WATCH_LIMIT', '2');
 
 	const { default: config } = await import('../../playwright.config.ts');
@@ -35,30 +36,34 @@ it('셸이 다른 PRESENTATION_CONTENT·HUB_CACHE_DIR 를 물려줘도, 공유 �
 	expect(env.HOST).toBe('127.0.0.1');
 	// 공유 서버는 시험용 페이지(/test-pages/embed)를 연다
 	expect(env.HUB_TEST_PAGES).toBe('1');
-	// 덱 카드의 플레이어 한도는 셸의 값을 쓰지 않고 기본값이다(빈 값)
-	expect(env.HUB_CARD_PLAYER_LIMIT).toBe('');
+	// 촬영 엔진은 프로젝트에 맞춘다
+	expect(env.HUB_CAPTURE_ENGINE).toBe('chromium');
+	const webkit = Array.isArray(config.webServer) ? config.webServer[1] : undefined;
+	expect(webkit?.env).toMatchObject({ HUB_CAPTURE_ENGINE: 'webkit', HUB_CACHE_DIR: cache.dir, PORT: '4322' });
+	expect(config.projects?.find((project) => project.name === 'webkit')?.use?.baseURL).toBe(webkit?.url);
 	// 작업 공간의 감시 한도도 셸의 값을 쓰지 않고 기본값이다(빈 값)
 	expect(env.HUB_WATCH_LIMIT).toBe('');
 });
 
-it('시험이 띄우는 허브는 바깥 환경의 카드 플레이어 한도와 감시 한도를 물려받지 않는다', async () => {
-	vi.stubEnv('HUB_CARD_PLAYER_LIMIT', '2');
+it('시험이 띄우는 허브는 바깥 환경의 촬영 엔진과 감시 한도를 물려받지 않는다', async () => {
+	vi.stubEnv('HUB_CAPTURE_ENGINE', 'webkit');
 	vi.stubEnv('HUB_WATCH_LIMIT', '2');
 	const { hubEnv } = await import('../helpers/hub.ts');
 	// 시험이 따로 주지 않으면 빈 값이라 기본값이다
 	const env = hubEnv({ content: '/content' }, { port: 4321, cacheDir: '/cache' });
-	expect(env.HUB_CARD_PLAYER_LIMIT).toBe('');
+	expect(env.HUB_CAPTURE_ENGINE).toBe('chromium');
 	expect(env.HUB_WATCH_LIMIT).toBe('');
 	expect(env.PRESENTATION_CONTENT).toBe('/content');
 	expect(env.HUB_CACHE_DIR).toBe('/cache');
 	expect(env.PORT).toBe('4321');
 	// 시험이 준 값은 이긴다
-	expect(hubEnv({ content: '/content', env: { HUB_CARD_PLAYER_LIMIT: '3' } }, { port: 4321, cacheDir: '/cache' }).HUB_CARD_PLAYER_LIMIT).toBe('3');
+	expect(hubEnv({ content: '/content', env: { HUB_CAPTURE_ENGINE: 'webkit' } }, { port: 4321, cacheDir: '/cache' }).HUB_CAPTURE_ENGINE).toBe('webkit');
 });
 
 it('물려받은 캐시 값이 시험이 만든 폴더가 아니면 OS 임시 폴더 아래에 새로 만든 캐시를 쓴다', async () => {
 	vi.stubEnv('PH_E2E_CACHE', '/Users/someone/Library/Caches/presentation-hub');
 	vi.stubEnv('PH_E2E_PORT', '4321');
+	vi.stubEnv('PH_E2E_WEBKIT_PORT', '4322');
 
 	const { default: config } = await import('../../playwright.config.ts');
 	const made = process.env.PH_E2E_CACHE;

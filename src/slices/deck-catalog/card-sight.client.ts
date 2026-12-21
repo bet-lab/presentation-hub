@@ -4,7 +4,7 @@
 // 보기 때문이다. 그 높이가 바뀌게 되면 관찰자를 새로 만들어야 한다.
 // 보이는 카드가 바뀔 때마다 보이는 카드의 id 를 알린다. 그만 본 카드(화면에서 걷힌 카드)는 보이지 않는 것이다.
 // 같은 카드에는 늘 같은 attachment 를 돌려준다. 화면은 attachment 함수가 앞과 다를 때만 떼었다 다시 붙이므로, 목록을 다시 받아 덱
-// 객체가 새것이 되어도 카드가 보이지 않는 것으로 바뀌었다가 돌아오지 않는다(그러면 자리를 지키던 카드가 자리를 잃는다).
+// 객체가 새것이 되어도 카드가 보이지 않는 것으로 바뀌었다가 돌아오지 않는다.
 
 type ObserverInit = { rootMargin: string; threshold: number };
 type Entry = { readonly target: Element; readonly isIntersecting: boolean };

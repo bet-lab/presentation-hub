@@ -18,7 +18,7 @@ import {
 	type BuildOutcome,
 	type Rejection
 } from './build.model.ts';
-import { GenerationId, InvalidGenerationId, type ManifestJson, type ThemeErrorJson } from './generation.values.ts';
+import { GenerationId, InvalidGenerationId, type JsonValue, type ManifestJson, type ThemeErrorJson } from './generation.values.ts';
 import {
 	SceneCssFontForeign,
 	SceneCssFontUnresolved,
@@ -154,7 +154,10 @@ export function readSceneMetaJson(data: unknown): SceneMetaJson | null {
 // fonts 가 없는 옛 꼴(글꼴 파일을 싣기 전의 판)은 읽지 않는다. 캐시에 남은 그 세대는 빌더가 다시 만든다
 const ThemeFilesShape = v.object({ css: v.string(), fonts: v.array(v.string()) });
 
+const digest = v.pipe(v.string(), v.regex(/^[a-f0-9]{64}$/));
+const signatures = v.array(v.tuple([v.string(), digest]));
 const ManifestShape = v.object({
+	signatures: v.optional(v.object({ player: digest, scenes: signatures, themes: signatures })),
 	id: v.string(),
 	player: v.object({ html: v.string(), js: v.string(), css: v.array(v.string()) }),
 	scenes: TableShape,
@@ -212,7 +215,7 @@ const manifestOf = (out: v.InferOutput<typeof ManifestShape>): ManifestJson | nu
 	if (scenes === null || themes === null) return null;
 	// 메타의 id 는 그 장면의 열쇠와 같다
 	if (Object.entries(scenes).some(([id, files]) => files.meta['id'] !== id)) return null;
-	return { id: out.id, player: out.player, scenes, themes };
+	return { id: out.id, player: out.player, scenes, themes, ...(out.signatures && { signatures: out.signatures }) };
 };
 
 /** 세대 폴더의 manifest.json. 꼴이 맞지 않으면 null. */
@@ -981,4 +984,12 @@ export function greeting(current: GenerationsJson): BuildNoticeJson[] {
 	}
 	if (current.lastBuild !== null && !current.lastBuild.ok) notices.push(buildNotice(current.lastBuild));
 	return notices;
+}
+
+/** JSON 값인지 본다. preview.json 을 읽은 값이라 늘 JSON 이고, 여기서는 타입으로 굳힌다 */
+export function isJsonValue(raw: unknown): raw is JsonValue {
+	if (raw === null || typeof raw === 'string' || typeof raw === 'boolean') return true;
+	if (typeof raw === 'number') return Number.isFinite(raw);
+	if (Array.isArray(raw)) return raw.every(isJsonValue);
+	return typeof raw === 'object' && Object.values(raw).every(isJsonValue);
 }

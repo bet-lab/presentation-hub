@@ -12,8 +12,10 @@ import { unlessNavigating } from '../helpers/navigating.ts';
 // 목록의 첫 장면(허브의 big-number)과, 그 장면이 preview.json 으로 그리는 숫자
 const FIRST = 'big-number';
 const FIRST_VALUE = '256';
+const examplePng = join(import.meta.dirname, 'present.spec.ts-snapshots', 'stop-1-chrome-linux.png');
 
 test('/scenes/ 에 허브의 기본 장면 여덟과 sample-card 가 보이고, 고르면 플레이어가 그 장면을 그린다', async ({ page }) => {
+	test.setTimeout(90_000);
 	const response = await page.goto('/scenes/');
 	expect(response?.status()).toBe(200);
 	const items = page.getByTestId('scene-item');
@@ -29,6 +31,15 @@ test('/scenes/ 에 허브의 기본 장면 여덟과 sample-card 가 보이고, 
 		'two-column'
 	]);
 	await expect(page.getByTestId('build-error')).toHaveCount(0);
+	await expect(items.locator('[data-picture="drawn"] img')).toHaveCount(9, { timeout: 45_000 });
+	for (const item of await items.all()) {
+		const id = await item.getAttribute('data-scene-id');
+		const image = item.locator('img');
+		expect(await image.evaluate((el: HTMLImageElement) => new URL(el.src).pathname)).toBe(`/scenes/${id}/thumbnail`);
+		await expect(image).toHaveAttribute('alt', '');
+		await expect(image).toHaveAttribute('loading', 'lazy');
+	}
+	await expect(page.locator('iframe')).toHaveCount(1);
 
 	const player = page.frameLocator('[data-testid="scene-player"]');
 	// 처음에는 첫 장면을 그린다
@@ -56,6 +67,35 @@ test('/scenes/ 에 허브의 기본 장면 여덟과 sample-card 가 보이고, 
 	await expect(page.getByTestId('scene-player')).toHaveAttribute('data-mounted', 'title');
 	await expect(items.filter({ hasText: 'title' })).toHaveAttribute('aria-pressed', 'true');
 	await expect(items.filter({ hasText: 'sample-card' })).toHaveAttribute('aria-pressed', 'false');
+});
+
+test('장면 그림 하나가 실패해도 그 단추로 같은 무대에 장면을 올린다', async ({ page }) => {
+	await page.route('**/scenes/*/thumbnail*', (route) =>
+		new URL(route.request().url()).pathname === '/scenes/chart/thumbnail'
+			? route.fulfill({ status: 503, body: '' })
+			: route.fulfill({ path: examplePng })
+	);
+	await openScenes(page, '/scenes', FIRST);
+	const items = page.getByTestId('scene-item');
+	await expect(items.locator('[data-picture="drawn"]')).toHaveCount(8);
+	const chart = page.getByRole('button', { name: 'chart', exact: true });
+	await expect(chart.locator('[data-picture="failed"] svg')).toBeVisible();
+	await expect(chart).toHaveAccessibleDescription('미리보기를 그리지 못했습니다');
+	await expect(sceneItem(page, FIRST)).toHaveAccessibleDescription('');
+	await expect(chart).toHaveCSS('height', '60px');
+	const first = sceneItem(page, FIRST).locator('img');
+	await expect(first).toHaveCSS('width', '80px');
+	await expect(first).toHaveCSS('height', '45px');
+	const stage = await playerFrame(page);
+	await chart.focus();
+	await page.keyboard.press('Enter');
+	await expect(chart).toBeFocused();
+	await expect(chart).toHaveAttribute('aria-pressed', 'true');
+	await expect(page).toHaveURL(/\?scene=chart$/);
+	await expect(page.getByTestId('scene-player')).toHaveAttribute('data-mounted', 'chart');
+	await expect(page.getByTestId('scene-failure')).toHaveCount(0);
+	await expect(page.locator('iframe')).toHaveCount(1);
+	expect(await playerFrame(page)).toBe(stage);
 });
 
 test('플레이어 문서가 받는 응답에 Tailwind 변수(--tw-)가 없다', async ({ page }) => {
@@ -115,6 +155,13 @@ async function titleSizes(player: Frame): Promise<{ heading: number; theme: numb
 }
 
 test('/scenes/ 는 장면을 그 세대의 기본 테마로 그리고, 새 세대가 와도 새 세대의 기본 테마로 다시 그린다', async ({ page }) => {
+	// 모의 세대의 그림은 실제 장면 요청과 나누어 받는다.
+	const pictures: string[] = [];
+	await page.route('**/scenes/*/thumbnail*', (route) => {
+		const url = new URL(route.request().url());
+		if (url.pathname === '/scenes/title/thumbnail') pictures.push(url.searchParams.get('generation') ?? '');
+		return route.fulfill({ path: examplePng });
+	});
 	// /events 는 시험이 알릴 때까지 답을 미룬다. 알리면 build 알림 하나를 보내고 끝내며, EventSource 가 다시 붙는다
 	let announce: (generation: string) => void = () => {};
 	const announced = new Promise<string>((resolve) => {
@@ -171,6 +218,8 @@ test('/scenes/ 는 장면을 그 세대의 기본 테마로 그리고, 새 세�
 		if (path === url.pathname) return route.fallback();
 		return route.fulfill({ response: await route.fetch({ url: `${url.origin}${path}` }) });
 	});
+	await expect(sceneItem(page, 'title').locator('[data-picture="drawn"] img')).toBeVisible();
+	expect(pictures).toEqual([first]);
 	// 앞 세대가 올린 제목. 새 세대의 load 가 장면을 다시 올리면 이 노드는 문서에서 사라진다
 	const shownTitle = await player.evaluateHandle(() => document.querySelector('.ph-stage > .ph-theme h1'));
 	announce(next);
@@ -188,6 +237,8 @@ test('/scenes/ 는 장면을 그 세대의 기본 테마로 그리고, 새 세�
 			}),
 		shownTitle
 	);
+	await expect.poll(() => pictures).toEqual([first, next]);
+	await expect(sceneItem(page, 'title').locator('[data-picture="drawn"] img')).toBeVisible();
 	// 새 세대의 load 가 다시 올린 제목: 새 세대 주소의 테마 스타일 하나만 남고, 제목 크기는 테마가 정한 크기다
 	await expect(page.frameLocator('[data-testid="scene-player"]').locator('h1')).toHaveText('발표 허브');
 	await expect(shown).toHaveAttribute('data-mounted', 'title');
@@ -505,6 +556,12 @@ test('390px 폭에서 장면 화면이 가로로 넘치지 않는다', async ({ 
 		await expect(page.locator('[data-slot="sidebar-container"]')).toHaveCount(0);
 		const overflow = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
 		expect(overflow).toBeLessThanOrEqual(0);
+		const first = sceneItem(page, FIRST);
+		await expect(first).toHaveCSS('width', '195px');
+		await expect(first).toHaveCSS('height', '52px');
+		await expect(first.locator('[data-picture]')).toHaveCSS('width', '64px');
+		await expect(first.locator('[data-picture]')).toHaveCSS('height', '36px');
+		expect((await first.boundingBox())?.y).toBe((await sceneItem(page, 'chart').boundingBox())?.y);
 		// 목록과 무대가 모두 화면 폭 안에 있다. 어긋나면 어느 상자의 어느 끝이 몇 px 인지 보인다
 		for (const testId of ['scene-list', 'scene-player']) {
 			const box = await page.getByTestId(testId).boundingBox();

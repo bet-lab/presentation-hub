@@ -24,6 +24,9 @@ const workspaceName = (page: Page): Locator => page.getByTestId('workspace-name'
 const palette = (page: Page): Locator => page.getByRole('dialog', { name: '명령 팔레트' });
 const card = (page: Page, id: string): Locator => page.locator(`[data-testid="deck-card"][data-deck-id="${id}"]`);
 const picture = (page: Page, id: string): Locator => page.locator(`[data-deck-picture="${id}"]`);
+// 브라우저가 실제로 읽은 그림의 주소를 본다.
+const thumbnailPath = (item: Locator): Promise<string> =>
+	item.locator('[data-picture="drawn"] img').evaluate((el: HTMLImageElement) => new URL(el.currentSrc).pathname);
 const sceneItem = (page: Page, id: string): Locator => page.locator(`[data-testid="scene-item"][data-scene-id="${id}"]`);
 const scenePlayer = (page: Page) => page.frameLocator('[data-testid="scene-player"]');
 const menuButton = (page: Page): Locator => page.getByTestId('workspace-menu');
@@ -174,6 +177,7 @@ test('/w/<이름>/scenes/ 가 열리고 머리줄에 작업 공간 이름이 있
 	await open(page, `${site.hub.url}/w/draft/scenes/`);
 	await expect(page).toHaveURL(`${site.hub.url}/w/draft/scenes`);
 	await expect(sceneItem(page, 'sample-card')).toBeVisible({ timeout: WAIT });
+	expect(await thumbnailPath(sceneItem(page, 'sample-card'))).toBe('/w/draft/scenes/sample-card/thumbnail');
 	await expect(page.getByRole('heading', { level: 1 })).toHaveText('장면');
 	await expect(workspaceName(page)).toHaveText('draft');
 	await expect(page).toHaveTitle('장면 · draft · 발표 허브');
@@ -355,12 +359,16 @@ test('작업 공간의 덱 목록에서 덱을 고르면 새 창이 그 워크�
 test('작업 공간의 덱 목록에서 카드의 그림이 라이브의 덱이 아니라 그 워크트리의 덱을 그린다', async ({ page }) => {
 	await page.setViewportSize(WIDE);
 	await open(page, `${site.hub.url}/w/draft/decks`);
-	const frame = picture(page, 'demo').locator('iframe');
-	await expect(frame).toHaveAttribute('src', '/w/draft/decks/demo/card');
-	const player = frame.contentFrame();
-	await expect(player.getByRole('heading', { name: DRAFT_TITLE })).toBeVisible({ timeout: WAIT });
-	await expect(player.getByRole('heading', { name: LIVE_TITLE })).toHaveCount(0);
-	await expect(picture(page, 'demo').locator('[data-picture]')).toHaveAttribute('data-picture', 'drawn');
+	const shown = picture(page, 'demo');
+	expect(await thumbnailPath(shown)).toBe('/w/draft/decks/demo/thumbnails/0');
+	const draft = await shown.locator('img').screenshot();
+	await addLink(page, '/decks');
+	await page.getByTestId('switch-workspace').click();
+	await expect(page).toHaveURL(`${site.hub.url}/decks`);
+	expect(await thumbnailPath(shown)).toBe('/decks/demo/thumbnails/0');
+	// 첫 자리의 제목만 다르다. 같은 세대·덱 id 로 작업 공간을 옮겨도 앞 그림을 쓰지 않는다.
+	expect((await shown.locator('img').screenshot()).equals(draft)).toBe(false);
+	await expect(page.locator('iframe')).toHaveCount(0);
 });
 
 test('/w/<이름> 은 그 작업 공간의 덱 목록으로 간다', async ({ page }) => {
@@ -865,6 +873,33 @@ test.describe('감시 한도 1', () => {
 			for (const context of contexts) await context.close();
 		}
 	});
+
+	for (const view of ['scenes', 'decks']) {
+		test(`${view} 목록에서 늦게 온 그림은 감시를 되살리지 않고 직접 연 그림 주소만 감시를 시작한다`, async ({ page }) => {
+			test.setTimeout(60_000);
+			const base = pair.hub.url;
+			await open(page, `${base}/w/left/${view}`);
+			const item = view === 'scenes' ? sceneItem(page, 'sample-card') : picture(page, 'demo');
+			const url = await item.locator('[data-picture="drawn"] img').evaluate((img: HTMLImageElement) => img.currentSrc, undefined, { timeout: WAIT });
+			await page.close();
+			expect((await rawGet(base, '/w/right/scenes')).status).toBe(200);
+			// 브라우저가 받은 주소를 그대로 다시 보낸다. 이미 저장된 그림도 작업 공간을 열어서는 안 된다.
+			const late = await fetch(url, { headers: { 'if-none-match': '*' } });
+			expect(late.status).toBe(503);
+			expect(late.headers.get('cache-control')).toBe('no-store');
+			await late.body?.cancel();
+			expect((await rawGet(base, '/w/left/events')).status).toBe(204);
+			expect((await rawGet(base, '/w/right/events')).status).toBe(200);
+			const direct = new URL(url);
+			direct.searchParams.delete('revision');
+			const opened = await fetch(direct);
+			expect(opened.status).toBe(200);
+			expect(opened.headers.get('content-type')).toBe('image/png');
+			await opened.body?.cancel();
+			expect((await rawGet(base, '/w/left/events')).status).toBe(200);
+			expect((await rawGet(base, '/w/right/events')).status).toBe(204);
+		});
+	}
 
 	test('라이브 화면의 링크는 포인터를 올리면 미리 읽고, 작업 공간 화면에 갔다 와도 그대로다', async ({ page }) => {
 		await page.setViewportSize(WIDE);

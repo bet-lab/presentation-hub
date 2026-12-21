@@ -25,8 +25,8 @@ import {
 	type MediaStep,
 	type TypeStep
 } from './content-check.model.ts';
-import { Detail, FsPath, InvalidPath, SceneName, type JsonValue, type ManifestJson } from './generation.values.ts';
-import type { BuiltGenerationJson } from './generation.wire.ts';
+import { Detail, FsPath, InvalidPath, SceneName, type ManifestJson } from './generation.values.ts';
+import { isJsonValue, type BuiltGenerationJson } from './generation.wire.ts';
 import type {
 	CheckMedia,
 	CheckScenes,
@@ -63,14 +63,6 @@ async function contentFolderOf(cwd: string, self: string): Promise<string | Outs
 	const real = await realpath(cwd);
 	const linked = await realpath(join(real, '.hub', 'check')).catch(() => null);
 	return linked !== null && linked === (await realpath(self)) ? real : new OutsideContentFolder(fsPath(real));
-}
-
-/** JSON 값인지 본다. preview.json 을 읽은 값이라 늘 JSON 이고, 여기서는 타입으로 굳힌다 */
-function isJsonValue(raw: unknown): raw is JsonValue {
-	if (raw === null || typeof raw === 'string' || typeof raw === 'boolean') return true;
-	if (typeof raw === 'number') return Number.isFinite(raw);
-	if (Array.isArray(raw)) return raw.every(isJsonValue);
-	return typeof raw === 'object' && Object.values(raw).every(isJsonValue);
 }
 
 /** 세대의 목록을 그려 보는 검사가 받는 꼴로 옮긴다. 미리보기가 JSON 값이 아니면 세대를 만든 쪽의 결함이라 던진다 */

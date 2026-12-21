@@ -368,3 +368,28 @@ test.describe('발표자 보기', () => {
 		});
 	}
 });
+
+test('지금·다음 카드 문서가 실패해도 발표자 보기의 단추가 초점을 지킨다', async ({ page, context }) => {
+	await openStage(page);
+	const release = Promise.withResolvers<void>();
+	await context.route('**/decks/demo/card', async (route) => {
+		await release.promise;
+		const response = await route.fetch();
+		const fault = { mode: 'capture', errors: [{ rule: 'deck-shape', path: '', message: '덱을 열 수 없습니다.' }] };
+		const body = (await response.text()).replace(/(id="ph-boot">).*?(<\/script>)/s, '$1' + JSON.stringify(fault) + '$2');
+		await route.fulfill({ response, body });
+	});
+	try {
+		const presenter = await openByKey(page);
+		const next = presenter.getByRole('button', { name: '다음', exact: true });
+		await next.focus();
+		release.resolve();
+		await expect(presenter.locator('.ph-presenter-frame[data-state="failed"]')).toHaveCount(2);
+		await expect(presenter.frameLocator('.ph-presenter-now iframe').locator('.ph-error')).toHaveCount(1);
+		await expect(next).toBeFocused();
+		await presenter.keyboard.press('Enter');
+		await expectBoth(page, presenter, 1);
+	} finally {
+		release.resolve();
+	}
+});

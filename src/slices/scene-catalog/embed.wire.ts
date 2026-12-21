@@ -2,10 +2,9 @@
 // 꼴의 정본은 받는 쪽 stage 의 message.wire.ts 다. 이 슬라이스는 stage 를 import하지 않으므로 꼴을 여기 다시 적고,
 // 계약 시험(tests/contract/player-messages.test.ts)이 두 쪽이 맞는지 본다.
 import * as v from 'valibot';
+import type { JsonValue } from './json.values.ts';
 
 // ---------- 페이지 데이터(stage-build 의 EmbedPageJson 과 같은 꼴) ----------
-
-export type JsonValue = string | number | boolean | null | JsonValue[] | { [key: string]: JsonValue };
 
 /** 덱 파일에서 찾은 것 하나 */
 export type DeckIssueJson = { rule: string; path: string; message: string };

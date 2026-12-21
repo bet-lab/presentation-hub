@@ -65,5 +65,6 @@ export function showErrorScreen(root: HTMLElement, cause: DeckFileProblem | Play
 	screen.append(alert, list);
 	for (const old of root.querySelectorAll(':scope > .ph-error')) old.remove();
 	root.append(screen);
-	screen.focus({ preventScroll: true });
+	// 발표자 보기의 지금·다음 틀에서 열린 오류 문서는 바깥 창의 조작부에서 초점을 가져오지 않는다.
+	if (!doc.defaultView?.frameElement?.hasAttribute('inert')) screen.focus({ preventScroll: true });
 }

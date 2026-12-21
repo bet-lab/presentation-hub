@@ -1,17 +1,27 @@
-import type { Browser, Page } from '@playwright/test';
+import type { Browser, Page } from 'playwright';
 
 // 한 작업의 문서들이 브라우저 하나를 함께 쓴다. 그릴 일이 없으면 Playwright도 불러오지 않는다.
 type Canvas = { w: number; h: number };
 export type WithPage = <T>(canvas: Canvas, run: (page: Page) => Promise<T>) => Promise<T>;
 
-export async function withCaptureBrowser<T>(engine: 'chromium' | 'webkit', run: (withPage: WithPage) => Promise<T>): Promise<T> {
-	const launch = async (): Promise<Browser> => {
-		const { chromium, webkit } = await import('@playwright/test');
-		return engine === 'webkit' ? webkit.launch() : chromium.launch({ channel: 'chrome' });
-	};
+export function createCaptureBrowser(engine: 'chromium' | 'webkit') {
 	let opening: Promise<Browser> | undefined;
+	let closed = false;
+	const launch = async (): Promise<Browser> => {
+		const { chromium, webkit } = await import('playwright');
+		const browser = await (engine === 'webkit' ? webkit.launch() : chromium.launch({ channel: 'chrome' }));
+		browser.once('disconnected', () => { opening = undefined; });
+		return browser;
+	};
+	const get = async (): Promise<Browser> => {
+		if (closed) throw new Error('촬영 브라우저가 닫혔습니다.');
+		return opening ??= launch().catch((error: unknown) => {
+			opening = undefined;
+			throw error;
+		});
+	};
 	const withPage: WithPage = async (canvas, shoot) => {
-		const browser = await (opening ??= launch());
+		const browser = await get();
 		const context = await browser.newContext({ viewport: { width: canvas.w, height: canvas.h }, deviceScaleFactor: 1 });
 		try {
 			const page = await context.newPage();
@@ -21,10 +31,23 @@ export async function withCaptureBrowser<T>(engine: 'chromium' | 'webkit', run: 
 			await context.close();
 		}
 	};
+	return {
+		withPage,
+		version: async () => engine + '/' + (await get()).version(),
+		close: async () => {
+			closed = true;
+			const browser = await opening?.catch(() => undefined);
+			await browser?.close();
+		}
+	};
+}
+
+export async function withCaptureBrowser<T>(engine: 'chromium' | 'webkit', run: (withPage: WithPage) => Promise<T>): Promise<T> {
+	const browser = createCaptureBrowser(engine);
 	try {
-		return await run(withPage);
+		return await run(browser.withPage);
 	} finally {
-		if (opening !== undefined) await (await opening).close();
+		await browser.close();
 	}
 }
 

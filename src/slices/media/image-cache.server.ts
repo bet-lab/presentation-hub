@@ -1,5 +1,6 @@
 /** 발표·카드가 함께 쓰는 매체 창구 하나의 그림 비교 결과. 관계 파일과 후보 크기는 매번 새로 본다. */
 import { createHash } from 'node:crypto';
+import { createReadStream } from 'node:fs';
 import { readFile, stat } from 'node:fs/promises';
 import { displayPixels } from './image.server.ts';
 import type { MediaType } from './media-hash.values.ts';
@@ -27,7 +28,7 @@ async function verified(file: string, type: MediaType, sha: string, before: stri
  * 한 창구에서 같은 파일을 함께 기다리고 최근 성공한 결과만 보관한다. 순서를 기다렸으면 파일 상태부터 다시 확인한다.
  * 읽기·해독 실패는 지금만 해당 후보를 빼고 다음 요청에서 다시 시도한다.
  */
-export function createPixelReader(): (file: string, type: MediaType, sha: string) => Promise<string | null> {
+function cachedRead(read: typeof verified): (file: string, type: MediaType, sha: string) => Promise<string | null> {
 	const recent = new Map<string, string>();
 	const pending = new Map<string, Promise<string | null>>();
 	return async (file, type, sha) => {
@@ -47,7 +48,7 @@ export function createPixelReader(): (file: string, type: MediaType, sha: string
 				await Promise.race(pending.values());
 				continue;
 			}
-			const reading = verified(file, type, sha, before).catch(() => null);
+			const reading = read(file, type, sha, before).catch(() => null);
 			pending.set(key, reading);
 			try {
 				const result = await reading;
@@ -65,3 +66,12 @@ export function createPixelReader(): (file: string, type: MediaType, sha: string
 		}
 	};
 }
+
+export const createPixelReader = () => cachedRead(verified);
+
+/** 같은 이름의 바이트 교체도 캐시 적중 전에 검증한다. 큰 영상은 메모리에 올리지 않고 한 번만 읽는다. */
+export const createHashReader = () => cachedRead(async (file, _type, sha, before) => {
+	const hash = createHash('sha256');
+	for await (const chunk of createReadStream(file)) hash.update(chunk);
+	return hash.digest('hex') === sha && await identity(file) === before ? sha : null;
+});

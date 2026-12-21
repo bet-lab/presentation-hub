@@ -46,6 +46,11 @@ const roleLabel = (root: TrackedRoot): string => {
  * 기기의 절대 경로는 넣지 않는다. 길이를 넣어 앞 파일의 끝이 뒤 파일로 옮겨 간 두 목록이 섞이지 않게 한다.
  */
 export function generationId(hubVersion: string, files: readonly GenerationInput[]): string {
+	return sourceDigest(hubVersion, files).slice(0, 16);
+}
+
+/** 세대 전체와 개별 장면, 잠금 파일에 대해 논리 경로·링크·내용을 묶는다. */
+export function sourceDigest(hubVersion: string, files: readonly GenerationInput[]): string {
 	const keyed = files.map(({ path, target, bytes }) => ({
 		key: `${roleLabel(path.root)}\0${path.path}\0${target ?? path.path}`,
 		bytes
@@ -57,7 +62,7 @@ export function generationId(hubVersion: string, files: readonly GenerationInput
 		hash.update(`${file.key}\0${file.bytes?.length ?? 'link'}\0`);
 		if (file.bytes !== null) hash.update(file.bytes);
 	}
-	return hash.digest('hex').slice(0, 16);
+	return hash.digest('hex');
 }
 
 /** 스냅샷의 두 패키지 뿌리, 실제 경로별 원문, 세대 해시에 넣을 논리 경로별 목록. */
