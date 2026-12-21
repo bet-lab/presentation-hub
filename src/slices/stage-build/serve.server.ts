@@ -119,17 +119,31 @@ export type DeckDocumentInput = { generations: GenerationsJson; opened: OpenedDe
  * 거절을 적은 글이다. 그 밖에는 지금 세대의 플레이어 문서에 그 모드의 부트 값을 넣어 낸다(덱을 읽지 못했으면 그 까닭을 싣는다).
  * 문서는 덱 파일에 따라 바뀌므로 저장해 두지 않게 한다
  */
-async function deckDocument(o: DeckDocumentInput & { mode: PlayerModeJson }): Promise<Response> {
-	const opened = readOpenedDeck(o.opened);
+async function deckDocument(o: DeckDocumentInput & { mode: PlayerModeJson; captureThemes?: readonly string[] }): Promise<Response> {
+	let opened = readOpenedDeck(o.opened);
 	if (opened === null) throw new Error('덱을 연 결과의 꼴이 맞지 않다');
 	const missing = deckIsMissing(opened);
 	if (missing !== null) return plainText(404, missingDeckText(missing));
 	const generation = o.generations.generation;
 	if (generation === null) return plainText(503, noGenerationText(o.generations.lastBuild));
+	// 카드와 발표는 원래의 테마 대체 동작을 지킨다. 캡처는 검사를 통과한 테마만 쓰고 덱 사본에만 반영한다.
+	if (opened.ok && o.captureThemes !== undefined) {
+		const theme = o.captureThemes[0] ?? opened.deck.theme;
+		if (o.captureThemes.length > 1 || theme === '') return plainText(400, '캡처할 테마 id를 하나만 지정한다');
+		const issue = captureThemeIssue(generation, theme);
+		if (issue !== null) return plainText(400, issue);
+		opened = { ...opened, deck: { ...opened.deck, theme } };
+	}
 	const presenter = o.mode === 'present' ? o.presenter : undefined;
 	const html = await playerDocument({ generation, mode: o.mode, opened, derived: o.derived, ...(presenter === undefined ? {} : { presenter }) });
 	// 발표 문서의 탭은 덱의 제목을 보인다. 덱 카드의 문서는 탭에 뜨지 않는다
 	return htmlResponse(o.mode === 'present' && opened.ok ? withTitle(html, opened.deck.title) : html);
+}
+
+export function captureThemeIssue(generation: BuiltGenerationJson, theme: string): string | null {
+	const errors = generation.themeErrors.filter((error) => error.theme === theme);
+	if (errors.length > 0) return errors.map((e) => `[${e.rule}] 테마 ${theme}: ${e.message}`).join('\n');
+	return Object.hasOwn(generation.manifest.themes, theme) ? null : `이 세대에 테마가 없다: ${theme}`;
 }
 
 const htmlResponse = (html: string): Response =>
@@ -148,6 +162,11 @@ export function presentDocument(o: DeckDocumentInput): Promise<Response> {
  */
 export function cardDocument(o: DeckDocumentInput): Promise<Response> {
 	return deckDocument({ ...o, mode: 'capture' });
+}
+
+/** 캡처 주소의 theme 매개변수는 생략하거나 하나만 준다. */
+export function deckCaptureDocument(o: DeckDocumentInput, captureThemes: readonly string[]): Promise<Response> {
+	return deckDocument({ ...o, mode: 'capture', captureThemes });
 }
 
 /**

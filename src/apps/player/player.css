@@ -1,5 +1,6 @@
 html,
 body {
+	print-color-adjust: exact;
 	margin: 0;
 	height: 100%;
 	overflow: hidden;

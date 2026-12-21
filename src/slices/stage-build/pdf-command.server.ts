@@ -7,7 +7,7 @@ import { hubRootFrom, resolveCacheDir } from '../../platform/settings.server.ts'
 import { buildGeneration } from './builder.server.ts';
 import { deckCanvas, sceneMetasOf, type DerivedMediaJson, type OpenedDeckJson, type SceneMetaListJson } from './generation.wire.ts';
 import type { ListScenes, ThemeContractJson } from './ports.ts';
-import { playerDocument } from './serve.server.ts';
+import { captureThemeIssue, playerDocument } from './serve.server.ts';
 
 // 덱의 정지 자리마다 한 쪽인 PDF 를 만드는 명령. 허브에서는 pnpm pdf, 내용 폴더에서는 링크 .hub/pdf 로 부른다. 허브 서버 없이 돈다:
 // 허브의 빌더로 내용 폴더를 이번 명령만의 임시 캐시에 빌드하고, 덱을 그 세대의 장면 메타로 열어, 발표 화면과 같은 부트 값(파생본 표
@@ -28,7 +28,7 @@ export type PdfEngineJson = 'chromium' | 'webkit';
 
 /**
  * 덱 하나를 그 세대의 장면 메타로 열고, 그 덱이 가리키는 원본의 파생본 표를 함께 받는다. 배선이 deck-catalog 의 openDeck 으로 열고,
- * openedDeckMedia 로 고른 원본을 내용 뿌리를 묶은 media 의 창구(openMediaShelf 의 derived)에 묻는다. 발표 화면과 같은 길이다
+ * openedDeckMediaUses 로 고른 원본을 내용 뿌리를 묶은 media 의 창구(openMediaShelf 의 derived)에 묻는다. 발표 화면과 같은 길이다
  */
 export type OpenPrintDeck = (o: {
 	contentRoot: string;
@@ -151,10 +151,8 @@ async function buildAndPrint(
 				`pdf: ${read.deck} 덱을 열지 못했다`
 			]);
 		}
-		const themeErrors = built.themeErrors.filter((e) => e.theme === opened.deck.theme);
-		if (themeErrors.length > 0) {
-			return fail([...themeErrors.map((e) => `[${e.rule}] 테마 ${e.theme}: ${e.message}`), `pdf: 덱이 쓰는 테마(${opened.deck.theme})가 검사에 걸렸다`]);
-		}
+		const issue = captureThemeIssue(built, opened.deck.theme);
+		if (issue !== null) return fail([issue, `pdf: 덱이 쓰는 테마(${opened.deck.theme})를 캡처할 수 없다`]);
 		const canvas = deckCanvas(opened.deck);
 		if (canvas === null) throw new Error('연 덱에 논리 캔버스(canvas)가 없다');
 		const document = await playerDocument({ generation: built, mode: 'capture', opened, derived });
@@ -169,9 +167,7 @@ async function buildAndPrint(
 			hubRoot
 		});
 		if (!result.ok) {
-			// 캡처 창구는 숨겨 미리 띄운 앞뒤 구간의 실패도 그 자리의 실패로 알리므로, 까닭이 된 구간은 그 자리의 구간이나 앞뒤 구간이다
-			const where =
-				result.stop === null ? '덱을 열지 못했다' : `정지 자리 ${result.stop}(PDF ${result.stop + 1}쪽)에서 멈췄다(그 자리의 구간이나 앞뒤 구간)`;
+			const where = result.stop === null ? '덱을 열지 못했다' : `정지 자리 ${result.stop + 1}(PDF ${result.stop + 1}쪽)에서 멈췄다`;
 			return fail([`${where}: ${result.message}`, `pdf: ${read.deck} 덱을 찍지 못했다. 파일을 쓰지 않았다`]);
 		}
 		const out = roots.out(read.deck);

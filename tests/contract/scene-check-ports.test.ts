@@ -2,8 +2,12 @@
 // 적는다. 배선(src/apps/cli/draw-scenes.ts)이 timeline 의 expandDeck 과 stage-build 의 captureDocument 를 그 포트로 넘긴다.
 // 여기서 둘이 맞는지 본다: 펴 놓은 덱(정지 자리의 쪽 틀 값 포함)·거절·장면 메타 목록·JSON 값의 타입이 두 방향으로 대입되고,
 // 함수가 포트 타입에 대입되며, 검사가 짓는 캡처 덱을 stage-build 의 캡처 문서가 받는다. 한쪽만 고치면 svelte-check 가 여기서 실패한다.
+import type { InspectScreen, ScreenRequest, ScreenResult, ServeMedia as CaptureMedia } from '../../src/slices/capture/index.server.ts';
 import { describe, expect, it } from 'vitest';
 import {
+	overflowsInPage,
+	type CaptureScreens,
+	type ServeMedia,
 	type CaptureDeckJson,
 	type CaptureDocument,
 	type ExpandDeck,
@@ -25,6 +29,10 @@ import {
 
 type Same<A, B> = [A] extends [B] ? ([B] extends [A] ? true : false) : false;
 
+const sameRequest: Same<Parameters<CaptureScreens>[0], ScreenRequest> = true;
+const sameResult: Same<Awaited<ReturnType<CaptureScreens>>, ScreenResult> = true;
+const sameInspect: Same<typeof overflowsInPage, InspectScreen> = true;
+const sameMedia: Same<ServeMedia, CaptureMedia> = true;
 const sameTimeline: Same<CheckTimelineJson, TimelineJson> = true;
 const sameStop: Same<CheckStopJson, StopJson> = true;
 const samePageFrame: Same<CheckStopJson['pageFrame'], StopJson['pageFrame']> = true;
@@ -39,6 +47,10 @@ const capturePort = (generation: Pick<SceneCheckInputJson, 'generationDir' | 'ma
 };
 
 describe('그려 보는 검사의 포트 계약', () => {
+	it('촬영 순서와 판정, 자리 실패 및 매체 응답이 capture와 양방향으로 맞는다', () => {
+		expect([sameRequest, sameResult, sameInspect, sameMedia]).toEqual([true, true, true, true]);
+	});
+
 	it('검사와 timeline 이 적은 펴 놓은 덱(쪽 틀 값 포함), 거절, 장면 메타 목록, JSON 값의 타입이 같고, 함수가 포트에 대입된다', () => {
 		expect([sameTimeline, sameStop, samePageFrame, sameRejected, sameMetas, sameJson]).toEqual([true, true, true, true, true, true]);
 		expect(expandPort).toBe(expandDeck);

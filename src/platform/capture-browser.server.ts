@@ -1,0 +1,108 @@
+import type { Browser, Page } from '@playwright/test';
+
+// 한 작업의 문서들이 브라우저 하나를 함께 쓴다. 그릴 일이 없으면 Playwright도 불러오지 않는다.
+type Canvas = { w: number; h: number };
+export type WithPage = <T>(canvas: Canvas, run: (page: Page) => Promise<T>) => Promise<T>;
+
+export async function withCaptureBrowser<T>(engine: 'chromium' | 'webkit', run: (withPage: WithPage) => Promise<T>): Promise<T> {
+	const launch = async (): Promise<Browser> => {
+		const { chromium, webkit } = await import('@playwright/test');
+		return engine === 'webkit' ? webkit.launch() : chromium.launch({ channel: 'chrome' });
+	};
+	let opening: Promise<Browser> | undefined;
+	const withPage: WithPage = async (canvas, shoot) => {
+		const browser = await (opening ??= launch());
+		const context = await browser.newContext({ viewport: { width: canvas.w, height: canvas.h }, deviceScaleFactor: 1 });
+		try {
+			const page = await context.newPage();
+			await page.emulateMedia({ media: 'screen' });
+			return await shoot(page);
+		} finally {
+			await context.close();
+		}
+	};
+	try {
+		return await run(withPage);
+	} finally {
+		if (opening !== undefined) await (await opening).close();
+	}
+}
+
+const IMAGE_LIMIT = 15_000;
+
+/**
+ * 문서 안에서 돈다. 출처를 가진 그림(<img>)이 아직 받는 중이면 null, 모두 끝났으면 받았지만 그리지 못하는 그림(폭이 0)의 주소와
+ * 오류가 난 영상의 주소다. 준비 신호로 그림을 기다리지 않는 장면도 그림이 든 쪽으로 찍히게 한다. 숨겨 미리 띄운 앞뒤 구간의 것도
+ * 센다(캡처 창구가 그 구간의 실패를 그 자리의 실패로 보는 것과 같다)
+ */
+const brokenMediaInPage = (): string[] | null => {
+	const sourced = (img: HTMLImageElement): boolean =>
+		img.currentSrc !== '' ||
+		(img.getAttribute('src') ?? '') !== '' ||
+		(img.getAttribute('srcset') ?? '') !== '' ||
+		(img.parentElement instanceof HTMLPictureElement && img.parentElement.querySelector('source[srcset]') !== null);
+	const where = (url: string): string => (url === '' ? '(주소 없음)' : new URL(url).pathname);
+	const images = [...document.images].filter(sourced);
+	if (images.some((img) => img.loading !== 'lazy' && !img.complete)) return null;
+	const brokenImages = images.filter((img) => img.complete && img.naturalWidth === 0).map((img) => `받았지만 그리지 못하는 그림이 있다: ${where(img.currentSrc || img.src)}`);
+	const brokenVideos = [...document.querySelectorAll('video')]
+		.filter((video) => video.error !== null)
+		.map((video) => `읽지 못한 매체: 영상 ${where(video.currentSrc || video.src)}(오류 ${video.error?.code ?? '?'})`);
+	return [...brokenImages, ...brokenVideos];
+};
+
+/** 캡처 서버가 내주는 자리(세대 폴더와 매체)의 요청인지. 그 밖의 요청(브라우저가 스스로 청하는 것)은 세지 않는다 */
+const isOurs = (url: string): boolean => {
+	const path = new URL(url).pathname;
+	return path.startsWith('/g/') || path.startsWith('/media/');
+};
+
+/** 받는 중인 그림이 없을 때까지 기다리고, 완료된 그림과 영상의 오류를 확인한다. */
+export async function mediaProblems(page: Page): Promise<string[]> {
+	const media = await page.waitForFunction(brokenMediaInPage, undefined, { timeout: IMAGE_LIMIT }).catch((error: unknown) => {
+		if (error instanceof Error && error.name === 'TimeoutError') throw new Error(`그림을 ${IMAGE_LIMIT / 1000}초 안에 받지 못했다`);
+		throw error;
+	});
+	try {
+		return (await media.jsonValue()) ?? [];
+	} finally {
+		await media.dispose();
+	}
+}
+
+/** work 가 ms 안에 끝나지 않으면 what 으로 거절한다 */
+export async function within<T>(work: Promise<T>, ms: number, what: string): Promise<T> {
+	let timer: NodeJS.Timeout | undefined;
+	const limit = new Promise<never>((_, reject) => {
+		timer = setTimeout(() => reject(new Error(what)), ms);
+	});
+	try {
+		return await Promise.race([work, limit]);
+	} finally {
+		clearTimeout(timer);
+	}
+}
+
+/** 받지 못한 파일과 페이지 오류를 problems 에 적는다. 캡처 창구는 받지 못한 테마 스타일·글꼴·매체를 알리지 않으므로 요청을 직접 듣는다 */
+export function watchPage(page: Page, problems: string[]): void {
+	page.on('pageerror', (error) => problems.push(`페이지 오류: ${error.message}`));
+	page.on('response', (response) => {
+		if (response.status() >= 400 && isOurs(response.url())) {
+			problems.push(`받지 못한 파일(${response.status()}): ${new URL(response.url()).pathname}`);
+		}
+	});
+	page.on('requestfailed', (request) => {
+		if (isOurs(request.url())) problems.push(`끊긴 요청(${request.failure()?.errorText ?? '까닭 모름'}): ${new URL(request.url()).pathname}`);
+	});
+}
+
+/** 문서 안에서 돈다. 문서 전체를 감췄다 되돌려 다시 그리게 한다. 프레임을 두 번씩 기다려 감춘 화면과 되돌린 화면이 모두 그려진 뒤 끝난다 */
+export const repaintInPage = async (): Promise<void> => {
+	const frame = (): Promise<void> => new Promise((done) => requestAnimationFrame(() => done()));
+	document.body.style.setProperty('visibility', 'hidden');
+	await frame();
+	await frame();
+	document.body.style.removeProperty('visibility');
+	await frame();
+	await frame();
+};

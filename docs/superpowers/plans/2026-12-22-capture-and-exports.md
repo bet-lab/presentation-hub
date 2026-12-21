@@ -21,7 +21,7 @@
 3. `stage-build/pdf-command.server.ts`에서 호출하는 `playerDocument`와 새 주소가 캡처 부트 값과 파생본 표를 만드는 길을 공유한다. 서버 없이 도는 PDF 명령과 장면 검사는 `src/platform/capture-server.server.ts`의 임시 서버를 유지한다. `stage-build.captureDocument`는 장면 검사용으로 덱 값을 직접 받으므로 일반 덱의 매체 표를 비우는 데 쓰지 않는다.
 4. [앞 묶음에서 미룬 일](2026-12-18-deck-work-first.md#미룬-것) 중 #37의 네 건을 맡는다. `capture/pdf.server.ts`와 `scene-check/render.server.ts`의 브라우저 실행·종료, 요청 오류 수집과 그림·영상 기다리기는 `src/platform/`에 모은다. 덱의 `stops()`, `await seek(i)`, `await ready()`와 촬영 순서는 `capture`가 맡고 장면 검사는 배선이 건 포트로 쓴다. 넘침과 되감기 판정은 `scene-check`에 남긴다.
    - `media/serve.server.ts`의 범위 처리를 공유한다. `src/apps/cli/print-deck.ts`와 `draw-scenes.ts`에서 상태·머리와 바이트 스트림을 넘겨 임시 서버도 200·206·416과 연결 취소를 처리한다. 큰 영상의 범위 요청마다 원본 전체를 읽는 길을 걷는다.
-   - 무대 준비 15초, 그림 대기 15초, 자리 대기 60초와 촬영 예외를 해당 자리 실패로 돌린다. 첫 자리도 포함한다. `stage/ready.client.ts`가 받는 약속에는 지금 구간 id가 없다. 구간별 약속을 모으는 곳에서 id를 붙여 `capture.client.ts`의 거절에 아직 기다리거나 실패한 앞·지금·뒤 구간을 적는다. 글꼴이나 프레임 대기는 따로 알린다. 내부 번호는 0부터, 사람에게 보이는 번호는 1부터다.
+   - 무대 준비 15초, 그림 대기 15초, 자리 대기 60초와 촬영 예외를 해당 자리 실패로 돌린다. 첫 자리도 포함한다. `stage/move-drawing.client.ts`에서 구간별 약속을 모을 때 id를 붙이고 `stage/ready.client.ts`에서 끝나지 않은 약속을 추적해 `capture.client.ts`의 거절에 아직 기다리거나 실패한 앞·지금·뒤 구간을 적는다. 글꼴이나 프레임 대기는 따로 알린다. 내부 번호는 0부터, 사람에게 보이는 번호는 1부터다.
 
 **확인**  `tests/contract/capture-ports.test.ts`와 `scene-check-ports.test.ts`에서 포트 양쪽을 맞춘다. `tests/integration/`에서 응답·테마·범위·중단을, `tests/e2e/`에서 키·해시·자동 넘김 무시, 잘못된 자리, CSS 움직임, 앞뒤 구간 실패와 시간 초과를 재현한다. PDF의 쪽 수·순서·글·쪽 그림과 장면 검사, 발표자 보기의 두 틀을 회귀 검사한다.
 

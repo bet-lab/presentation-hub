@@ -832,6 +832,7 @@ describe('허브가 내는 파생본', { timeout: 300_000 }, () => {
 			// 작업 공간 주소: 커밋하기 전의 워크트리에 있는 관계 파일로 고른다. 발표 문서와 덱 카드의 문서가 같은 표를 싣는다
 			expect((await bootAt(hub, '/w/draft/decks/film/present')).derived).toEqual(table);
 			expect((await bootAt(hub, '/w/draft/decks/film/card')).derived).toEqual(table);
+			expect((await bootAt(hub, '/w/draft/decks/film/capture')).derived).toEqual(table);
 
 			// 파생본은 원본과 같은 매체 주소로 나간다. 형식은 바이트에서 읽는다
 			for (const [sha, type] of [[play.sha, 'video/mp4'], [poster.sha, 'image/jpeg']] as const) {
@@ -848,6 +849,7 @@ describe('허브가 내는 파생본', { timeout: 300_000 }, () => {
 			expect(await git('status', '--porcelain')).toBe('');
 			await content.git('merge', '--quiet', '--ff-only', 'draft');
 			expect((await bootAt(hub, '/decks/film/present')).derived).toEqual(table);
+			expect((await bootAt(hub, '/decks/film/capture')).derived).toEqual(table);
 		} finally {
 			await hub.close();
 		}

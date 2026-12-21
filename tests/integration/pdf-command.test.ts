@@ -132,7 +132,7 @@ describe('PDF 명령의 본체', { timeout: 300_000 }, () => {
 		const failed = fakeCapture({ ok: false, stop: 3, message: 'ready-timeout: 15초 안에 준비되지 않았다' });
 		const first = await run(['demo', '--content', root, '--out', fresh], { capture: failed.capture });
 		expect(first.code).toBe(1);
-		expect(first.err).toContain('정지 자리 3(PDF 4쪽)에서 멈췄다(그 자리의 구간이나 앞뒤 구간): ready-timeout: 15초 안에 준비되지 않았다');
+		expect(first.err).toContain('정지 자리 4(PDF 4쪽)에서 멈췄다: ready-timeout: 15초 안에 준비되지 않았다');
 		expect(first.err).toContain('파일을 쓰지 않았다');
 		expect(await stat(fresh).catch(() => null)).toBeNull();
 		const second = await run(['demo', '--content', root, '--out', old], { capture: failed.capture });
@@ -142,6 +142,17 @@ describe('PDF 명령의 본체', { timeout: 300_000 }, () => {
 		const third = await run(['demo', '--content', root, '--out', fresh], { capture: rejected.capture });
 		expect(third.code).toBe(1);
 		expect(third.err).toContain('덱을 열지 못했다: deck-rejected: 이 덱에는 정지 자리가 하나도 없다');
+	});
+
+	it('세대에 없는 덱 테마는 다른 테마로 대체하지 않고 촬영 전에 실패한다', async () => {
+		const root = await example();
+		const deck = join(root, 'decks/demo/deck.json');
+		await writeFile(deck, (await readFile(deck, 'utf8')).replace('"theme": "default"', '"theme": "absent"'));
+		const { capture, asked } = fakeCapture();
+		const ran = await run(['demo', '--content', root, '--out', join(await scratch(), 'x.pdf')], { capture });
+		expect(ran.code).toBe(1);
+		expect(ran.err).toContain('이 세대에 테마가 없다: absent');
+		expect(asked).toEqual([]);
 	});
 
 	it('없는 덱과 덱 id 꼴이 아닌 이름은 찍지 않고 덱을 연 결과의 까닭을 알린다', async () => {

@@ -1,4 +1,9 @@
-// 밖에서 받는 함수의 꼴. 배선(src/apps/cli/print-deck.ts)이 내용 뿌리를 묶은 media 의 창구(openMediaShelf 의 read)를 넘긴다.
+/** 요청한 범위의 응답. 본문을 읽지 않고 끝낼 때에도 흐름을 취소한다. */
+export type ServeMedia = (sha256: string, range: string | null) => Promise<{
+	status: number;
+	headers: Record<string, string>;
+	body: ReadableStream<Uint8Array> | null;
+}>;
 
-/** 매체의 바이트와 형식. 열쇠는 64자 소문자 sha256 이다. 없으면 null 이다. 매체 메타가 깨져 있으면 던진다 */
-export type ReadMedia = (sha256: string) => Promise<{ bytes: Uint8Array; type: string } | null>;
+/** 브라우저 안에서 캔버스 넘침을 재는 함수. 측정할 수 없으면 까닭 한 줄이다. */
+export type InspectScreen = (canvas: { w: number; h: number }) => string | string[];

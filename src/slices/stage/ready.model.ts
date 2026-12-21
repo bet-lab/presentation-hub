@@ -15,12 +15,13 @@ export class SettleCancelled {
 /** 시간 한도(15초) 안에 끝나지 않았다. 그린 화면은 그대로 둔다 */
 export class SettleTimedOut {
 	declare private readonly nominal: void;
+	constructor(readonly waiting: Detail) {}
 }
 
 /** 그 이동의 장면 약속 하나가 거절되었다 */
 export class SettleFailed {
 	declare private readonly nominal: void;
-	constructor(readonly detail: Detail) {}
+	constructor(readonly detail: Detail, readonly captureDetail: Detail = detail) {}
 }
 
 export type SettleResult = Settled | SettleCancelled | SettleTimedOut | SettleFailed;

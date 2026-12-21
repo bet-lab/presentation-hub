@@ -3,10 +3,11 @@ export type { ManifestJson, SceneCheckJson } from './check.wire.ts';
 export type {
 	CaptureDeckJson,
 	CaptureDocument,
+	CaptureScreens,
 	ExpandDeck,
 	FieldJson,
 	JsonValue,
-	ReadMedia,
+	ServeMedia,
 	SceneMetaJson,
 	SceneMetaListJson,
 	SegmentPlanJson,
@@ -15,3 +16,4 @@ export type {
 	TimelineRejectedJson
 } from './ports.ts';
 export { checkScenes, type ScenePorts } from './run.server.ts';
+export { overflowsInPage } from './render.server.ts';

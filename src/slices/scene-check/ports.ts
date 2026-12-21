@@ -1,5 +1,4 @@
-// 밖에서 받는 함수의 꼴. 배선(src/apps/cli/check-scenes.ts, content-check.ts)이 timeline 의 expandDeck, 내용 뿌리를 묶은 media 의
-// readMedia, 세대와 캡처 모드를 묶은 stage-build 의 playerDocument 를 넘긴다.
+// 배선(src/apps/cli/draw-scenes.ts)이 덱 펴기, 매체 확인과 전송, 캡처 문서 짓기와 정지 자리 찍기를 넘긴다.
 // 슬라이스끼리 import하지 않으므로 timeline 이 받고 내는 꼴(장면 메타 목록, 펴 놓은 덱, 거절)을 여기 다시 적는다.
 
 /** JSON 값 하나 */
@@ -76,8 +75,15 @@ export type TimelineRejectedJson = { errors: { rule: string; path: string; messa
  */
 export type ExpandDeck = (deck: JsonValue, scenes: SceneMetaListJson) => TimelineJson | TimelineRejectedJson;
 
-/** 매체의 바이트와 형식. 열쇠는 64자 소문자 sha256 이다. 없으면 null 이다. 매체 메타가 깨져 있으면 던진다 */
-export type ReadMedia = (sha256: string) => Promise<{ bytes: Uint8Array; type: string } | null>;
+/** 요청한 범위의 응답. 본문을 읽지 않고 끝낼 때에도 흐름을 취소한다. */
+export type ServeMedia = (sha256: string, range: string | null) => Promise<{
+	status: number;
+	headers: Record<string, string>;
+	body: ReadableStream<Uint8Array> | null;
+}>;
+
+/** 미리보기에서 가리키는 매체의 존재를 확인한다. */
+export type HasMedia = (sha256: string) => Promise<boolean>;
 
 /** 캡처 문서에 싣는 덱. 지금 판의 deck.json 꼴이다 */
 export type CaptureDeckJson = { title: string; theme: string; [key: string]: JsonValue };
@@ -87,3 +93,14 @@ export type CaptureDeckJson = { title: string; theme: string; [key: string]: Jso
  * 매체를 /media/<sha256> 에서 찾는다. 문서에 부트 값을 넣는 일은 세대를 만든 쪽이 한다
  */
 export type CaptureDocument = (deck: CaptureDeckJson) => Promise<string>;
+
+/** 새 문서에서 지정한 순서로 정지 자리를 찍는다. inspect가 켜진 자리만 넘침을 잰다. */
+export type CaptureScreens = (request: {
+	url: string;
+	canvas: { w: number; h: number };
+	stops: number;
+	steps: { at: number; inspect: boolean }[];
+}) => Promise<
+	| { ok: true; shots: { png: Uint8Array; findings: string[] }[] }
+	| { ok: false; stop: number | null; message: string }
+>;

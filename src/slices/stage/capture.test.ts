@@ -134,7 +134,7 @@ describe('캡처 창구: ready', () => {
 		expect(h.timers()).toEqual([15_000]);
 		h.elapse();
 		await flush();
-		expect(waiting.end).toEqual({ name: 'ready-timeout', message: '15초 안에 준비되지 않았다(장면의 준비 약속, 문서의 글꼴, 프레임 둘)' });
+		expect(waiting.end).toEqual({ name: 'ready-timeout', message: '15초 안에 준비되지 않았다(문서의 글꼴)' });
 		expect(themeRoot(h.root).textContent).toBe('a:하나');
 		// 그 뒤에 물어도 같은 답이다. 다른 자리로 가면 그 이동의 준비됨을 다시 기다린다
 		expect(await nameOf(h.deck.ready())).toBe('ready-timeout');
@@ -157,7 +157,7 @@ describe('캡처 창구: ready', () => {
 		h.send(deckMessage(1, { at: 1 }));
 		const waiting = watch(h.deck.ready());
 		await flush();
-		expect(waiting.end).toEqual({ name: 'ready-failed', message: '장면이 준비되지 못했다' });
+		expect(waiting.end).toEqual({ name: 'ready-failed', message: '지금 구간 s1(장면 a): 장면이 준비되지 못했다' });
 	});
 
 	it('숨겨 미리 띄운 앞뒤 구간이 준비되지 못해도 그 자리의 실패다. 지금 구간은 그린 대로 보인다', async () => {
@@ -176,7 +176,7 @@ describe('캡처 창구: ready', () => {
 		h.send(deckMessage(1, { at: 1 }));
 		const waiting = watch(h.deck.ready());
 		await flush();
-		expect(waiting.end).toEqual({ name: 'ready-failed', message: '앞뒤 구간 1(장면 b)이 준비되지 못했다: 그림을 받지 못했다' });
+		expect(waiting.end).toEqual({ name: 'ready-failed', message: '뒤 구간 s2(장면 b): 그림을 받지 못했다' });
 		expect(themeRoot(h.root).textContent).toBe('a:하나');
 	});
 
@@ -189,7 +189,7 @@ describe('캡처 창구: ready', () => {
 		expect(waiting.end).toBe('pending');
 		h.fire(15_000);
 		await flush();
-		expect(waiting.end).toEqual({ name: 'ready-failed', message: expect.stringMatching(/^앞뒤 구간 1\(장면 b\).*15초 안에 불러오지 못했다/) });
+		expect(waiting.end).toEqual({ name: 'ready-failed', message: expect.stringMatching(/^뒤 구간 s2\(장면 b\).*15초 안에 불러오지 못했다/) });
 		expect(themeRoot(h.root).textContent).toBe('a:하나');
 	});
 
@@ -341,7 +341,7 @@ describe('캡처 창구: seek', () => {
 		await flush();
 		const sought = watch(h.deck.seek(2));
 		await flush();
-		expect(sought.end).toEqual({ name: 'ready-failed', message: '캔버스를 만들지 못했다' });
+		expect(sought.end).toEqual({ name: 'ready-failed', message: '지금 구간 s2(장면 b): 캔버스를 만들지 못했다' });
 		expect(await nameOf(h.deck.ready())).toBe('ready-failed');
 	});
 
@@ -361,7 +361,7 @@ describe('캡처 창구: seek', () => {
 		broken = true;
 		const sought = watch(h.deck.seek(1));
 		await flush();
-		expect(sought.end).toEqual({ name: 'ready-failed', message: '그리다 멈췄다' });
+		expect(sought.end).toEqual({ name: 'ready-failed', message: '지금 구간 s1(장면 a): 그리다 멈췄다' });
 		expect(await nameOf(h.deck.ready())).toBe('ready-failed');
 	});
 
@@ -391,7 +391,7 @@ describe('캡처 창구: seek', () => {
 		expect(themeRoot(h.root).textContent).toBe('a:하나');
 		const waiting = watch(h.deck.ready());
 		await flush();
-		expect(waiting.end).toEqual({ name: 'ready-failed', message: '앞뒤 구간 1(장면 b)이 준비되지 못했다: 그리다 멈췄다' });
+		expect(waiting.end).toEqual({ name: 'ready-failed', message: '뒤 구간 s2(장면 b): 그리다 멈췄다' });
 	});
 
 	it('그 이동을 시작한 뒤 재생과 어긋나 덱을 내리면 seek 는 기다리는 채로 남지 않고 deck-rejected 로 거절한다', async () => {

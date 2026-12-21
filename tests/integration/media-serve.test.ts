@@ -1,6 +1,7 @@
 import { mkdir, readdir, readFile, symlink, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { captureMedia, startCaptureServer } from '../../src/platform/capture-server.server.ts';
 import { openMediaShelf } from '../../src/slices/media/index.server.ts';
 import { readCheckout } from '../../src/slices/workspaces/index.server.ts';
 import { copyExampleContent, HUB, tempDir } from '../helpers/build.ts';
@@ -269,5 +270,57 @@ describe('매체를 찾는 곳', () => {
 		} finally {
 			await copy.cleanup();
 		}
+	});
+});
+
+describe('PDF와 장면 검사의 캡처 서버', () => {
+	it('허브와 같은 범위만 읽어 200·206·416을 내고 매체 응답도 저장하지 않는다', async ({ onTestFinished }) => {
+		const shelf = openMediaShelf({ hubRoot: HUB, contentRoot: content.root }, { readCheckout });
+		const server = await startCaptureServer({ generationDir: content.root, generationId: 'test', serveMedia: captureMedia(shelf.serve) });
+		onTestFinished(server.close);
+		const url = new URL(`/media/${LARGE}`, server.add(''));
+		for (const range of [null, 'bytes=65533-131074', 'bytes=-7', `bytes=${LARGE_BYTES}-`]) {
+			const headers: Record<string, string> = range === null ? {} : { range };
+			const res = await fetch(url, { headers });
+			const live = await fetch(`${hub.url}/media/${LARGE}`, { headers });
+			expect(res.status).toBe(live.status);
+			expect(res.headers.get('cache-control')).toBe('no-store');
+			for (const name of ['content-type', 'accept-ranges', 'content-range', 'content-security-policy']) {
+				expect(res.headers.get(name)).toBe(live.headers.get(name));
+			}
+			if (res.status !== 416) expect(res.headers.get('content-length')).toBe(live.headers.get('content-length'));
+			expect(Buffer.from(await res.arrayBuffer()).equals(Buffer.from(await live.arrayBuffer()))).toBe(true);
+		}
+	});
+
+	it('HEAD는 본문을 읽지 않고 요청 중단은 읽던 흐름까지 취소한다', async ({ onTestFinished }) => {
+		let pulls = 0;
+		let cancels = 0;
+		const server = await startCaptureServer({
+			generationDir: content.root,
+			generationId: 'test',
+			serveMedia: async () => ({
+				status: 200,
+				headers: { 'content-type': 'video/mp4', 'content-length': '1024' },
+				body: new ReadableStream<Uint8Array>({
+					pull(controller) {
+						if (++pulls === 1) controller.enqueue(new Uint8Array(128));
+					},
+					cancel() {
+						cancels++;
+					}
+				}, { highWaterMark: 0 })
+			})
+		});
+		onTestFinished(server.close);
+		const url = new URL(`/media/${VIDEO}`, server.add(''));
+		const head = await fetch(url, { method: 'HEAD' });
+		expect(head.headers.get('content-length')).toBe('1024');
+		expect([pulls, cancels]).toEqual([0, 1]);
+		const res = await fetch(url);
+		const reader = res.body?.getReader();
+		expect((await reader?.read())?.value?.length).toBe(128);
+		await reader?.cancel();
+		await expect.poll(() => cancels, { timeout: 3000 }).toBe(2);
 	});
 });

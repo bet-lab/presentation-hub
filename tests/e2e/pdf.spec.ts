@@ -258,7 +258,7 @@ test('준비 약속이 끝나지 않는 장면을 띄우는 정지 자리에서 
 	expect(ran.code, ran.output).toBe(1);
 	// 그 장면은 넷째 구간(정지 자리 3)이다. 무대는 앞뒤 구간을 숨겨 미리 띄우고 그 준비도 그 자리의 준비로 치므로, 셋째 구간의 자리에서
 	// 이미 띄워 멈춘다
-	expect(ran.output).toContain('정지 자리 2(PDF 3쪽)에서 멈췄다(그 자리의 구간이나 앞뒤 구간): ready-timeout: 15초 안에 준비되지 않았다');
+	expect(ran.output).toContain('정지 자리 3(PDF 3쪽)에서 멈췄다: ready-timeout: 15초 안에 준비되지 않았다(뒤 구간 stuck(장면 never-ready))');
 	expect(ran.output).toContain('pdf: stuck 덱을 찍지 못했다. 파일을 쓰지 않았다');
 	expect(await isFile(out)).toBe(false);
 });
@@ -273,7 +273,7 @@ for (const { scene, field } of LOST) {
 		expect(ran.code, ran.output).toBe(1);
 		// 매체를 읽지 못한 기본 장면은 캡처에서 준비를 실패로 끝낸다. 앞뒤 구간을 미리 띄우므로 셋째 구간의 자리에서 멈춘다
 		expect(ran.output).toContain(
-			`정지 자리 2(PDF 3쪽)에서 멈췄다(그 자리의 구간이나 앞뒤 구간): ready-failed: 앞뒤 구간 3(장면 ${scene})이 준비되지 못했다: 매체를 읽지 못했다`
+			`정지 자리 3(PDF 3쪽)에서 멈췄다: ready-failed: 뒤 구간 lost(장면 ${scene}): 매체를 읽지 못했다`
 		);
 		expect(ran.output).toContain(`받지 못한 파일(404): /media/${MISSING}`);
 		expect(ran.output).toContain(`pdf: ${deck} 덱을 찍지 못했다. 파일을 쓰지 않았다`);
