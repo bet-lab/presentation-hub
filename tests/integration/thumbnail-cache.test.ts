@@ -1,4 +1,4 @@
-import { readdir, utimes } from 'node:fs/promises';
+import { readdir, rename, utimes } from 'node:fs/promises';
 import { join } from 'node:path';
 import { PNG } from 'pngjs';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
@@ -85,6 +85,43 @@ it('같은 그림을 기다리는 둘 중 한 요청이 취소돼도 다른 쪽�
 	expect(await files()).toHaveLength(1);
 });
 
+it.each(['촬영 전', '저장 전'])('%s 작업 공간의 감시가 멈춰도 같은 그림을 기다리는 라이브 요청은 성공한다', async (when) => {
+	const stopped = new Error('작업 공간의 감시가 멈췄습니다');
+	const log = vi.spyOn(console, 'error').mockImplementation(() => {});
+	let checks = 0;
+	const workspace = pictures.serve(request(), (document) => {
+		// 감시가 곧바로 재개돼도 이미 실패한 요청에 다른 쪽의 결과를 주지 않는다.
+		if (++checks === (when === '촬영 전' ? 2 : 3)) throw stopped;
+		return read('same')(document);
+	});
+	const live = pictures.serve(request(), read('same'));
+	const [failed, valid] = await Promise.all([workspace, live]);
+	expect(failed.status).toBe(503);
+	expect(failed.headers.get('cache-control')).toBe('no-store');
+	expect(log).toHaveBeenCalledWith('썸네일 촬영 실패', stopped);
+	expect(valid.status).toBe(200);
+	expect(valid.headers.get('x-thumbnail-cache')).toBe('shared');
+	expect(Buffer.from(await valid.arrayBuffer())).toEqual(png);
+	expect((await pictures.serve(request(), read('same'))).headers.get('x-thumbnail-cache')).toBe('hit');
+	expect(draw).toHaveBeenCalledTimes(1);
+});
+
+it('기다리는 작업 공간이 모두 실패하면 각 오류를 알리고 그림을 저장하지 않는다', async () => {
+	const log = vi.spyOn(console, 'error').mockImplementation(() => {});
+	const errors = [new Error('첫째'), new Error('둘째')];
+	const responses = await Promise.all(errors.map((error) => pictures.serve(request(), async (document) => {
+		if (document) throw error;
+		return read('same')(document);
+	})));
+	for (const response of responses) {
+		expect(response.status).toBe(503);
+		expect(response.headers.get('cache-control')).toBe('no-store');
+	}
+	for (const error of errors) expect(log).toHaveBeenCalledWith('썸네일 촬영 실패', error);
+	expect(draw).not.toHaveBeenCalled();
+	expect(await files()).toEqual([]);
+});
+
 it('서로 다른 그림도 한꺼번에 둘까지만 찍고 취소한 대기 요청은 찍지 않는다', async () => {
 	const a = waitForRelease();
 	const b = waitForRelease();
@@ -133,4 +170,19 @@ it('마지막으로 읽은 순서와 재시작 때 복원한 순서대로 용량
 	expect(await restored.read(key('a'), canvas)).toEqual(png);
 	expect(await restored.read(key('c'), canvas)).toBeNull();
 	expect(await files()).toEqual([key('a') + '.png']);
+});
+
+it('초기화한 캐시 폴더가 사라져도 동시 게시가 폴더를 복구하고 새 그림으로 용량을 센다', async () => {
+	const cache = thumbnailCache(tmp.dir, png.length * 2);
+	const key = (id: string) => id.repeat(64);
+	const save = (id: string) => cache.publish(key(id), png, async () => true);
+	await save('a');
+	await save('b');
+	await rename(join(tmp.dir, 'thumbnails'), join(tmp.dir, 'old'));
+	expect(await cache.read(key('a'), canvas)).toBeNull();
+	expect(await Promise.all([save('c'), save('d')])).toEqual([true, true]);
+	expect(await cache.read(key('c'), canvas)).toEqual(png);
+	await save('e');
+	expect((await files()).sort()).toEqual([key('c') + '.png', key('e') + '.png']);
+	expect(await cache.read(key('e'), canvas)).toEqual(png);
 });

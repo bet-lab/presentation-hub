@@ -6,7 +6,10 @@ import { captureScreens } from './stops.server.ts';
 import { thumbnailCache } from './thumbnail-cache.server.ts';
 
 type Picture = { bytes: Uint8Array; hit: boolean };
-type Current = (document: boolean) => Promise<ThumbnailInput | null>;
+type Current = {
+	read(document: boolean): Promise<ThumbnailInput | null>;
+	failure?: { cause: unknown };
+};
 type Job = { result: Promise<Picture | null>; stop: AbortController; waiting: Set<Current> };
 const fail = (status: number, message: string) => new Response(message, { status, headers: { 'cache-control': 'no-store' } });
 const changed = () => fail(409, '그림을 준비하는 동안 입력이 바뀌었습니다.');
@@ -40,8 +43,14 @@ async function shoot(input: ThumbnailInput, serveMedia: ServeMedia, withPage: Wi
 // 같은 키를 다른 세대나 작업 공간도 기다릴 수 있다. 처음 청한 쪽이 떠나면 남아 있는 요청으로 찍는다.
 async function firstCurrent(waiting: Set<Current>, document: boolean) {
 	for (const current of waiting) {
-		const input = await current(document);
-		if (input && waiting.has(current)) return input;
+		if (current.failure) continue;
+		try {
+			const input = await current.read(document);
+			if (input && waiting.has(current)) return input;
+		} catch (cause) {
+			// 감시가 멈춘 작업 공간의 오류는 그 요청에만 돌려주고, 같은 그림을 기다리는 다음 요청을 본다.
+			current.failure = { cause };
+		}
 	}
 	return null;
 }
@@ -100,11 +109,13 @@ export function createThumbnails(o: { cacheDir: string; engine: 'chromium' | 'we
 		const version = await browser.version();
 		const key = createHash('sha256').update(JSON.stringify(['thumbnail-v1', version, input.signature])).digest('hex');
 		if (closed || signal.aborted) return changed();
-		const current: Current = async (document) => {
-			if (closed || signal.aborted) return null;
-			const latest = await read(document);
-			if (closed || signal.aborted || 'status' in latest) return null;
-			return latest.generation === input.generation && latest.signature === input.signature ? latest : null;
+		const current: Current = {
+			async read(document) {
+				if (closed || signal.aborted) return null;
+				const latest = await read(document);
+				if (closed || signal.aborted || 'status' in latest) return null;
+				return latest.generation === input.generation && latest.signature === input.signature ? latest : null;
+			}
 		};
 		const previous = jobs.get(key);
 		const shared = previous !== undefined && !previous.stop.signal.aborted;
@@ -127,7 +138,8 @@ export function createThumbnails(o: { cacheDir: string; engine: 'chromium' | 'we
 		signal.addEventListener('abort', leave, { once: true });
 		try {
 			const picture = await job.result;
-			if (!picture || !await current(false) || signal.aborted) return changed();
+			if (current.failure) throw current.failure.cause;
+			if (!picture || !await current.read(false) || signal.aborted) return changed();
 			const etag = '"' + key + '"';
 			const headers = {
 				'cache-control': 'private, no-cache', etag, 'content-type': 'image/png',

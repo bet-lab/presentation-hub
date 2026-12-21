@@ -17,6 +17,7 @@ const timeline = (stops: StopInput[]) => ({
 		range: [0, 1],
 		enter: { kind: 'crossfade', dur: 500, ease: 'ease-in-out', params: null },
 		continueFrom: null,
+		morphCandidates: [],
 		warnings: []
 	})),
 	stops: stops.map((stop) => ({

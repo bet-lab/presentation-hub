@@ -51,6 +51,7 @@ export const PLAN: TimelineJson = {
 			range: [0, 1],
 			enter: { kind: 'cut', dur: 0, ease: 'ease-in-out', params: null },
 			continueFrom: null,
+			morphCandidates: [],
 			warnings: []
 		},
 		{
@@ -63,6 +64,7 @@ export const PLAN: TimelineJson = {
 			range: [0, 1],
 			enter: { kind: 'cut', dur: 0, ease: 'ease-in-out', params: null },
 			continueFrom: null,
+			morphCandidates: [],
 			warnings: []
 		}
 	],

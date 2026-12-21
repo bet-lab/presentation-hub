@@ -82,6 +82,19 @@ export type ThemeMessageJson = { type: 'theme'; theme: string };
 /** 허브 화면이 플레이어에 보내는 메시지 */
 export type HubMessageJson = LoadMessageJson | DeckMessageJson | KeyMessageJson | ThemeMessageJson;
 
+/** 들어오는 구간의 실제 전환. 이동마다 한 번 보내며 정지 자리 도착이나 준비 실패의 답과 구분한다. */
+export type TransitionJson = {
+	type: 'transition';
+	seq: number;
+	move: number;
+	segment: string;
+	requested: 'morph' | 'continue';
+	actual: 'morph' | 'continue' | 'crossfade';
+	matched: string[];
+	excluded: { name: string; reason: string }[];
+	reason: string | null;
+};
+
 /**
  * 플레이어가 허브 화면에 보내는 답. mounted·failed 는 load 의 답(1단계 그대로)이다. 나머지는 deck 과, 지금 덱에 대한
  * key·theme 의 답이고 seq 는 지금 덱의 번호다. 테마를 실은 load 에도 theme-unavailable·font-unavailable 이 그 load 의 번호로
@@ -97,6 +110,7 @@ export type HubMessageJson = LoadMessageJson | DeckMessageJson | KeyMessageJson 
  *   구간의 실패, 그린 뒤의 시간 넘김). 지금 덱은 그대로다.
  */
 export type PlayerReplyJson =
+	| TransitionJson
 	| { type: 'mounted'; seq: number; scene: string }
 	| { type: 'failed'; seq: number; scene: string; message: string }
 	| { type: 'stop'; seq: number; at: number }

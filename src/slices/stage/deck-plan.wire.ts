@@ -3,8 +3,8 @@
 // 꼴에 들어맞는지는 deck-player.client.ts 의 타입 검사가, 포트의 꼴이 timeline 의 것과 같은지는 계약 시험이 본다.
 import { DeckIssue } from './boot.model.ts';
 import { IssuePath, IssueRule } from './boot.values.ts';
-import { InvalidCanvas, LogicalCanvas } from './canvas.values.ts';
-import { Detail, EaseName, PageNumber, SegmentIndex, SourceText, ThemeName } from './deck.values.ts';
+import { InvalidCanvas, LogicalCanvas, MediaHash } from './canvas.values.ts';
+import { AnchorName, Detail, EaseName, PageNumber, SegmentIndex, SourceText, ThemeName } from './deck.values.ts';
 import { InvalidValue, Progress, SceneName, SceneProps, SceneTime, Seed } from './scene-input.values.ts';
 import { DeckFileProblem, DeckPlan, PlanRejected, StopPlan } from './deck.model.ts';
 import {
@@ -13,10 +13,13 @@ import {
 	CutEnter,
 	Entrance,
 	FadeEnter,
+	MorphEnter,
 	NoPageFrame,
 	NoSource,
 	NoSourceLine,
 	OtherEnter,
+	PushEnter,
+	ZoomEnter,
 	PageFrame,
 	SegmentPlan,
 	type Enter
@@ -147,6 +150,32 @@ export function readExpanderInput(deck: unknown, sceneMetas: unknown): ExpanderI
 	return { deck, scenes: sceneMetas };
 }
 
+/**
+ * 검사한 선언과 판을 옮긴 뒤의 props에서 이 구간이 쓰는 매체만 모은다. 갈래마다 선택한 칸 표만 따라간다.
+ * 텍스트 칸이 매체 참조처럼 생겼어도 읽지 않는다. 다른 구간과의 중복은 파생본을 고른 주소로 가린다.
+ */
+export function segmentMedia(fields: SceneMetaJson['fields'], props: SceneProps): string[] {
+	const refs = new Set<string>();
+	const visit = (field: FieldJson, value: unknown): void => {
+		if (field.kind === 'media' && typeof value === 'string' && MediaHash.parseRef(value) instanceof MediaHash) refs.add(value);
+		if (field.kind === 'list' && Array.isArray(value)) {
+			for (const item of value) visit(field.item, item);
+		}
+		if (field.kind === 'variant' && typeof value === 'object' && value !== null && isPlainObject(value)) {
+			const key = Object.hasOwn(value, field.tag) ? value[field.tag] : undefined;
+			const selected = typeof key === 'string' && Object.hasOwn(field.cases, key) ? field.cases[key] : undefined;
+			if (selected) visitFields(selected, value);
+		}
+	};
+	const visitFields = (table: SceneMetaJson['fields'], values: SceneProps['entries']): void => {
+		for (const [name, field] of Object.entries(table)) {
+			if (Object.hasOwn(values, name)) visit(field, values[name]);
+		}
+	};
+	visitFields(fields, props.entries);
+	return [...refs];
+}
+
 // ---------- 덱을 펴는 함수가 내는 값 ----------
 
 /**
@@ -162,6 +191,7 @@ export type ExpandedDeckJson = {
 		readonly props: unknown;
 		readonly enter: { readonly kind: string; readonly ease: string };
 		readonly continueFrom: number | null;
+		readonly morphCandidates: readonly string[];
 	}[];
 	readonly stops: readonly {
 		readonly segment: number;
@@ -181,16 +211,31 @@ function readPageFrame(raw: unknown): PageFrame | NoPageFrame | InvalidValue {
 	return page instanceof InvalidValue || source instanceof InvalidValue ? new InvalidValue() : new PageFrame(page, source);
 }
 
-/**
- * 전환의 종류를 읽는다. 무대가 제 모양으로 그리는 것은 자르기, 페이드, 교차, 이어 가기다. 그 밖의 이름(morph, push, zoom 과 모르는
- * 이름)은 한데 묶어 읽고 무대가 교차로 그린다. 글이 아니면 값이 아니다
- */
-function readEnter(kind: unknown): Enter | InvalidValue {
+/** 선언이 맞지 않으면 빈 목록이다. 선두나 모핑 이외의 전환에는 후보가 있을 수 없다 */
+function readCandidates(raw: unknown, kind: unknown, at: number): AnchorName[] | InvalidValue {
+	if (!Array.isArray(raw) || (raw.length > 0 && (at === 0 || kind !== 'morph'))) return new InvalidValue();
+	if (raw.length === 0) return [];
+	const names: AnchorName[] = [];
+	const seen = new Set<string>();
+	for (const item of raw) {
+		const name = AnchorName.parse(item);
+		if (name instanceof InvalidValue || seen.has(name.text)) return new InvalidValue();
+		seen.add(name.text);
+		names.push(name);
+	}
+	return names;
+}
+
+/** 모핑 선언을 별도로 읽는다. 모르는 이름은 교차로 그린다 */
+function readEnter(kind: unknown, candidates: readonly AnchorName[]): Enter | InvalidValue {
 	if (typeof kind !== 'string') return new InvalidValue();
 	if (kind === 'cut') return new CutEnter();
 	if (kind === 'fade') return new FadeEnter();
 	if (kind === 'crossfade') return new CrossfadeEnter();
 	if (kind === 'continue') return new ContinueEnter();
+	if (kind === 'push') return new PushEnter();
+	if (kind === 'zoom') return new ZoomEnter();
+	if (kind === 'morph') return new MorphEnter(candidates);
 	return new OtherEnter();
 }
 
@@ -239,11 +284,12 @@ export function readPlan(result: ExpandedDeckJson | ExpandRejectedJson): DeckPla
 		const scene = read(`segments.${i}.scene`, SceneName.parse(segment.scene));
 		const props = read(`segments.${i}.props`, SceneProps.parse(segment.props));
 		const seed = read(`segments.${i}.seed`, Seed.parse(segment.seed));
-		const enter = read(`segments.${i}.enter.kind`, readEnter(segment.enter.kind));
+		const candidates = read(`segments.${i}.morphCandidates`, readCandidates(segment.morphCandidates, segment.enter.kind, i));
+		const enter = read(`segments.${i}.enter.kind`, readEnter(segment.enter.kind, candidates ?? []));
 		const ease = read(`segments.${i}.enter.ease`, EaseName.parse(segment.enter.ease));
 		const continueFrom = read(`segments.${i}.continueFrom`, readContinueFrom(segment.continueFrom, i));
 		if (index instanceof InvalidValue || scene === null || props === null || seed === null) return null;
-		if (enter === null || ease === null || continueFrom === null) return null;
+		if (candidates === null || enter === null || ease === null || continueFrom === null) return null;
 		return new SegmentPlan(index, scene, props, seed, new Entrance(enter, ease, continueFrom));
 	});
 	const stops: StopPlan[] = [];

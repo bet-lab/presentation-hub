@@ -1,3 +1,4 @@
+import { PNG } from 'pngjs';
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { expect, test, type Frame, type Page } from '@playwright/test';
@@ -6,7 +7,7 @@ import { copyFixtureContent } from '../helpers/content.ts';
 import { startHub, type Hub } from '../helpers/hub.ts';
 
 // 구간을 넘는 이동(전환)에서 무대가 나가는 구간과 들어오는 구간을 겹쳐 그리는지. 겹친 모양은 구간의 무대 틀(.ph-stage)에 건 불투명도
-// (style.opacity)와 쌓는 차례(style.zIndex), 입력을 받지 않는지(inert)로 읽는다. 화면을 찍어 견주지 않는다.
+// (style.opacity)와 쌓는 차례(style.zIndex), 입력을 받지 않는지(inert)로 읽는다. 제목 이동은 실제 사각형과 그린 픽셀도 본다.
 // 예제 덱의 시험은 공유 서버(예제 내용)의 demo 덱을 연다. 전환은 500ms 라 지나가는 모습을 플레이어 문서에 심은 기록기로 모은다: 무대
 // 틀이 바뀔 때마다 그때의 모습을 적어 두고, 닿은 뒤(stop)에 읽는다. 전환의 첫 프레임(t = 0)은 늘 그려지므로 그 모습으로 전환의 종류를
 // 가린다.
@@ -22,6 +23,8 @@ declare global {
 	interface Window {
 		/** 기록기가 모은 모습. 무대 틀이 바뀔 때마다 그때의 무대 틀 전부를 적는다 */
 		__stageLooks?: StageLook[][];
+		__transitionTime?: number;
+		__choices?: unknown[];
 		/** 허브 문서가 받은 플레이어의 stop 답(정지 자리 번호) */
 		__stops?: number[];
 	}
@@ -122,13 +125,73 @@ const opacityOf = (look: Look | null): number => (look === null ? Number.NaN : l
 /** 값이 차례로 줄지 않는지 */
 const rising = (values: readonly number[]): boolean => values.every((v, i) => i === 0 || v >= (values[i - 1] ?? v));
 
+/** 플레이어 시계만 멈춘다. 글꼴·영상과 준비에 필요한 실제 애니메이션 프레임은 계속 받는다. */
+async function freezeClock(frame: Frame): Promise<void> {
+	await frame.evaluate(() => {
+		window.__transitionTime = performance.now();
+		performance.now = () => window.__transitionTime ?? 0;
+	});
+}
+
+/** 시계를 옮긴 뒤 해당 진행도의 그림이 그려지도록 두 프레임을 지난다. */
+async function advanceClock(frame: Frame, ms: number): Promise<void> {
+	await frame.evaluate(async (delta) => {
+		window.__transitionTime = (window.__transitionTime ?? 0) + delta;
+		await new Promise<void>((done) => requestAnimationFrame(() => requestAnimationFrame(() => done())));
+	}, ms);
+}
+
+/** 같은 창에서 같은 시각의 무대만 픽셀로 읽는다. */
+async function pixels(page: Page): Promise<Buffer> {
+	return PNG.sync.read(await stage(page).screenshot()).data;
+}
+
 test.describe('예제 덱의 전환', () => {
-	test('예제 덱의 모핑 자리(5번)는 교차로 그려진다', async ({ page }) => {
+	test('예제 덱의 4번에서 5번으로 두 제목이 같은 사각형을 지나고 배경이 교차한다', async ({ page }) => {
 		// 넷째 자리(at 3)는 pan-board 앞부분의 끝 자리이고, 다섯째 자리(at 4)는 모핑으로 들어오는 title 이다
 		const frame = await openAt(page, '', 'demo', 3);
+		await freezeClock(frame);
 		await record(frame, [BOARD, TITLE, COLUMNS]);
+		await page.evaluate(() => {
+			window.__choices = [];
+			window.addEventListener('message', ({ data }) => {
+				if (data?.type === 'transition') window.__choices?.push(data);
+			});
+		});
+		const anchors = frame.locator('.ph-morph [data-morph-anchor="heading"][data-morph-side]');
+		const endpoints = await frame.locator('.ph-stage [data-anchor="heading"]').evaluateAll((nodes) =>
+			nodes.map((node) => {
+				const { x, y, width, height } = node.getBoundingClientRect();
+				return [x, y, width, height];
+			}));
+		expect(endpoints).toHaveLength(2);
+		await cover(page).focus();
+		const original = await pixels(page);
 		await next(page);
+		await expect(anchors).toHaveCount(2);
+		await advanceClock(frame, 0);
+		expect(original.equals(await pixels(page))).toBe(true);
+		await advanceClock(frame, 250);
+		const middle = await anchors.evaluateAll((nodes) => nodes.map((node) => {
+			const { x, y, width, height } = node.getBoundingClientRect();
+			return [x, y, width, height];
+		}));
+		for (const box of middle) {
+			for (const [i, value] of box.entries()) {
+				const mean = ((endpoints[0]?.[i] ?? NaN) + (endpoints[1]?.[i] ?? NaN)) / 2;
+				expect(Math.abs(value - mean)).toBeLessThan(1);
+			}
+		}
+		expect(await page.evaluate(() => window.__choices)).toEqual([expect.objectContaining({
+			segment: 'local-rule', requested: 'morph', actual: 'morph', matched: ['heading'], excluded: []
+		})]);
+		await arrived(page, 3);
+		const first = await pixels(page);
+		await advanceClock(frame, 0);
+		expect(first.equals(await pixels(page))).toBe(true);
+		await advanceClock(frame, 250);
 		await arrived(page, 4);
+		await expect(frame.locator('.ph-morph')).toHaveCount(0);
 		const looks = await recorded(frame, BOARD, TITLE);
 		const where = JSON.stringify(looks);
 		// 머물던 화면: 앞 구간만 보이고 다음 구간은 미리 띄워 숨겨 두었다

@@ -43,6 +43,8 @@ export function thumbnailCache(root: string, limit = LIMIT) {
 		}
 	};
 	const restore = async () => {
+		sizes.clear();
+		total = 0;
 		await mkdir(dir, { recursive: true });
 		const files = [];
 		for (const name of await readdir(dir)) {
@@ -70,11 +72,20 @@ export function thumbnailCache(root: string, limit = LIMIT) {
 			return png;
 		},
 		async publish(key: string, png: Uint8Array, current: () => Promise<boolean>): Promise<boolean> {
-			await init();
+			const initialized = init();
+			await initialized;
 			const name = key + '.png';
 			const tmp = join(dir, name + '.' + randomUUID() + '.tmp');
 			try {
-				await writeFile(tmp, png, { flag: 'wx' });
+				try {
+					await writeFile(tmp, png, { flag: 'wx' });
+				} catch (cause) {
+					if (!(cause instanceof Error && 'code' in cause && cause.code === 'ENOENT')) throw cause;
+					// 초기화 뒤 폴더가 사라졌다. 같은 폴더에 쓰던 요청들은 한 번의 복구를 함께 기다린다.
+					if (ready === initialized) ready = undefined;
+					await init();
+					await writeFile(tmp, png, { flag: 'wx' });
+				}
 				if (!await current()) return false;
 				await rename(tmp, join(dir, name));
 				touch(name, png.length);

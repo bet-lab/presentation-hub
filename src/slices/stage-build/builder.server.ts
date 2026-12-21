@@ -20,9 +20,7 @@ import { checkContentPackage, declaredPackages, ensureInstalled } from './conten
 import {
 	ContentPackage,
 	ContentScenes,
-	ContentThemes,
 	HubScenes,
-	HubThemes,
 	Detail,
 	FsPath,
 	GenerationId,
@@ -235,7 +233,7 @@ async function hubVersion(hubRoot: string): Promise<string> {
 
 /** 감시 빌드와 굽기가 같은 사본에 같은 세대 id 를 매긴다. */
 const snapshotId = async (prepared: Prepared): Promise<string> =>
-	generationId(`render-v1:${await hubVersion(prepared.hubRoot)}`, prepared.snapshot.files);
+	generationId(`render-v2:${await hubVersion(prepared.hubRoot)}`, prepared.snapshot.files);
 
 // ---------- Vite ----------
 
@@ -376,6 +374,8 @@ function checkAsyncCss(failures: AsyncCss[]): Plugin {
 	};
 }
 
+const digest = (data: string | Uint8Array) => createHash('sha256').update(data).digest('hex');
+
 // 진입점마다 정적·동적 공용 청크와 Vite가 내보낸 CSS·자산을 따라간다. 순환 참조는 한 번만 센다.
 function outputDigest(bundle: Rolldown.OutputBundle, entry: string): string {
 	const files = new Set([entry]);
@@ -389,9 +389,21 @@ function outputDigest(bundle: Rolldown.OutputBundle, entry: string): string {
 	for (const name of [...files].sort()) {
 		const item = bundle[name];
 		const data = item?.type === 'chunk' ? item.code : item?.source;
-		hash.update(JSON.stringify([name, data === undefined ? null : createHash('sha256').update(data).digest('hex')]));
+		hash.update(JSON.stringify([name, data === undefined ? null : digest(data)]));
 	}
 	return hash.digest('hex');
+}
+
+// 폴더 순회를 멈춘 상위 폴더 링크도 CSS가 글꼴 주소로 쓸 수 있다. 검사한 사본에서 세대에 쓴 경로와 바이트를 서명한다.
+async function themeSignature(theme: PassedTheme, prepared: Prepared): Promise<[string, string]> {
+	const file = prepared.themes.find(({ id }) => id === theme.id);
+	if (!file) throw new Error(`스냅샷에 테마가 없다: ${theme.id}`);
+	const tokens = prepared.snapshot.sources.get(await realOrSame(join(file.dir, 'tokens.ts')));
+	const signature = digest(JSON.stringify({
+		id: theme.id, css: digest(theme.css), tokens: tokens ? digest(tokens) : null,
+		fonts: theme.fonts.map(({ path, bytes }) => [path, digest(bytes)])
+	}));
+	return [theme.id, signature];
 }
 
 type Collected = { digests: Map<string, string>; player: ManifestJson['player'] | null; scenes: Map<string, { js: string; css: string[] }> };
@@ -593,9 +605,7 @@ async function writeGeneration(
 				scenes: Object.entries(scenes).map(([name, scene]) => [name, sourceDigest(collected.digests.get(scene.js) ?? '', files.filter(({ path }) =>
 					(path.root instanceof HubScenes || path.root instanceof ContentScenes) && path.path.startsWith(name + '/') && path.path !== name + '/preview.json'
 				))]),
-				themes: themes.map(({ id }) => [id, sourceDigest(id, files.filter(({ path }) =>
-					(path.root instanceof HubThemes || path.root instanceof ContentThemes) && path.path.startsWith(id + '/')
-				))])
+				themes: await Promise.all(themes.map((theme) => themeSignature(theme, prepared)))
 			}
 		};
 		await writeFile(join(tmp, 'manifest.json'), `${JSON.stringify(manifest, null, '\t')}\n`);
@@ -757,8 +767,11 @@ export async function withBakeSources<T>(
 				__PH_CUT__: transitions.includes('cut'),
 				__PH_FADE__: transitions.includes('fade'),
 				__PH_CONTINUE__: transitions.includes('continue'),
-				// 짝이 없는 이어 가기와 아직 모양을 짓지 않은 전환도 교차로 그린다.
-				__PH_CROSS__: transitions.some((kind) => kind !== 'cut' && kind !== 'fade')
+				__PH_PUSH__: transitions.includes('push'),
+				__PH_ZOOM__: transitions.includes('zoom'),
+				__PH_MORPH__: transitions.includes('morph'),
+				// 모핑 배경과 이어 가기·모핑의 짝이 없을 때에도 교차를 쓴다.
+				__PH_CROSS__: transitions.some((kind) => kind !== 'cut' && kind !== 'fade' && kind !== 'push' && kind !== 'zoom')
 			})
 		});
 	});
