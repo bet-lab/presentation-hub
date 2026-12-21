@@ -109,6 +109,9 @@ export function videoBindings(doc: Document, url: string, signal: AbortSignal) {
 						clip.preload = 'none';
 					}
 					held.delete(clip);
+				} else if (selected !== url && clip.dataset.phQueuedSrc && clip.dataset.phQueuedSrc !== selected) {
+					// 차례가 왔을 때 원래 주소를 잠깐이라도 열지 않도록 대기 주소만 바꾼다.
+					clip.dataset.phQueuedSrc = selected;
 				} else if (selected !== url && source.src === original) {
 					const time = clip.currentTime;
 					source.setAttribute('src', selected);

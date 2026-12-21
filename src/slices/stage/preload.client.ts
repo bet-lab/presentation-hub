@@ -65,12 +65,14 @@ export function createPreloads(doc: Document, resolve: MediaResolver) {
 					.filter((el) => el.src === href);
 				// 장면 하나가 이미 읽는 주소는 그대로 쓴다. 여러 요소가 쓸 영상만 크기를 확인한다.
 				const clip = clips[0]?.closest('video');
-				// 장면이 연결 순서를 기다리는 동안에는 별도의 요청을 시작하지 않는다.
-				if (!image && !clip && [...target.querySelectorAll<HTMLVideoElement>('video[data-ph-queued-src]')].some((item) =>
+				// 대기 요소만 있으면 장면의 차례를 기다린다. 같은 구간에서 먼저 연결한 요소가
+				// 있다면 대기 중인 요소도 함께 쓸 주소를 첫 요청부터 고른다.
+				const queued = [...target.querySelectorAll<HTMLVideoElement>('video[data-ph-queued-src]')].some((item) =>
 					new URL(item.dataset.phQueuedSrc ?? '', doc.baseURI).href === href
-				)) continue;
+				);
+				if (!image && !clip && queued) continue;
 				const reads = clip && clip.getAttribute('preload') !== 'none' && clip.getAttribute('preload') !== 'metadata';
-				const direct = image ? { video: false, url } : clips.length === 1 && reads && !shared(url) ? { video: true, url } : null;
+				const direct = image ? { video: false, url } : clips.length === 1 && !queued && reads && !shared(url) ? { video: true, url } : null;
 				entry = { users: new Map([[signal, target]]), stop: new AbortController(), source: null, ready: Promise.resolve(), refresh: () => {} };
 				entries.set(url, entry);
 				entry.ready = prepare(entry, url, direct);

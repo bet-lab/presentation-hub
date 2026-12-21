@@ -1,4 +1,5 @@
 /** The actual free-layout scene through the hub, capture window, and offline exports. */
+import { createHash } from 'node:crypto';
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { expect, test, type Locator, type Page } from '@playwright/test';
@@ -6,7 +7,7 @@ import { PNG } from 'pngjs';
 import { repaintInPage } from '../../src/platform/capture-browser.server.ts';
 import { createBakeVerifier } from '../../src/slices/capture/index.server.ts';
 import { runAutoBake } from '../../src/slices/stage-build/index.server.ts';
-import { ARRIVALS, IMAGE_ALT, MEDIA_MISSING, SCENE, SOURCE, TITLE, VIDEO_SHA, writeLayoutDecks } from '../fixtures/free-layout/decks.ts';
+import { ARRIVALS, IMAGE_ALT, MEDIA_MISSING, ORIGINAL_SHA, SCENE, SOURCE, TITLE, VIDEO_SHA, writeLayoutDecks } from '../fixtures/free-layout/decks.ts';
 import { HUB, tempDir } from '../helpers/build.ts';
 import { matchVideoColor } from '../helpers/color.ts';
 import { startHub, type Hub } from '../helpers/hub.ts';
@@ -18,6 +19,7 @@ let work: Awaited<ReturnType<typeof tempDir>>;
 let content: string;
 let cache: string;
 let hub: Hub;
+let transferLog: string;
 
 test.beforeAll(async () => {
 	test.setTimeout(90_000);
@@ -26,7 +28,12 @@ test.beforeAll(async () => {
 	cache = join(work.dir, 'cache');
 	await mkdir(content);
 	await writeLayoutDecks(content);
-	hub = await startHub({ content, cacheDir: cache });
+	transferLog = join(work.dir, 'transfers.jsonl');
+	await writeFile(transferLog, '');
+	hub = await startHub({
+		content, cacheDir: cache, nodeArgs: ['--import', join(HUB, 'tests/helpers/media-transfers.ts')],
+		env: { PH_TEST_TRANSFERS: transferLog }
+	});
 });
 
 test.afterAll(async () => {
@@ -143,14 +150,29 @@ test('the hub scene preview uses its authored arrival defaults', async ({ page }
 	await expect(frame.locator('video:visible')).toHaveCount(0);
 });
 
+/** Hash the bytes selected by the decoder. A shared Blob URL has no content hash in its name. */
+async function expectVideoBytes(video: Locator, sha: string): Promise<number> {
+	const original = await readFile(join(content, 'media/objects', sha.slice(0, 2), sha));
+	expect(createHash('sha256').update(original).digest('hex')).toBe(sha);
+	const actual = await video.evaluate(async (el: HTMLVideoElement) => {
+		const response = await fetch(el.currentSrc);
+		const bytes = await response.arrayBuffer();
+		const digest = await crypto.subtle.digest('SHA-256', bytes);
+		return { size: bytes.byteLength, sha: Array.from(new Uint8Array(digest), (b) => b.toString(16).padStart(2, '0')).join('') };
+	});
+	expect(actual).toEqual({ size: original.length, sha });
+	return original.length;
+}
+
 test('seek paints the authored video frame and rewinding below its beat stops playback', async ({ page }) => {
 	await page.setViewportSize({ width: 1280, height: 720 });
 	await open(page, '/decks/layout-720/capture');
 	await seek(page, 2);
 	const video = stageOf(page).locator('video:visible');
 	expect(await video.evaluate((el: HTMLVideoElement) => ({
-		time: el.currentTime, muted: el.muted, paused: el.paused, src: el.currentSrc
-	}))).toMatchObject({ time: 2.5, muted: true, paused: true, src: expect.stringContaining(VIDEO_SHA) });
+		time: el.currentTime, muted: el.muted, paused: el.paused
+	}))).toEqual({ time: 2.5, muted: true, paused: true });
+	await expectVideoBytes(video, VIDEO_SHA);
 	expect(matchVideoColor(sampleRgb(await snapshot(page), { x: 870, y: 455, w: 230, h: 100 }))).toMatchObject({ color: 'blue' });
 
 	const paused = await video.evaluate(async (el: HTMLVideoElement) => {
@@ -158,15 +180,77 @@ test('seek paints the authored video frame and rewinding below its beat stops pl
 		if (el.paused) throw new Error('video did not start before rewind');
 		await window.__deck.seek(1);
 		await window.__deck.ready();
-		return el.paused;
+		return { paused: el.paused, time: el.currentTime };
 	});
-	expect(paused).toBe(true);
+	expect(paused).toEqual({ paused: true, time: 0 });
 	await expectLayout(page, 1, 1);
 
 	await seek(page, 2);
 	expect(await video.evaluate((el: HTMLVideoElement) => el.currentTime)).toBe(2.5);
 	expect(matchVideoColor(sampleRgb(await snapshot(page), { x: 870, y: 455, w: 230, h: 100 }))).toMatchObject({ color: 'blue' });
 });
+
+for (const [id, time] of [['layout-720', 3.5], ['layout-pdf', 1.5]] as const) {
+	test(`${id} rapid seeks wait for the last decoded frame even when only progress changes`, async ({ page }) => {
+		await open(page, `/decks/${id}/capture`);
+		for (const path of [[6, 7], [7, 6], [6, 4, 7, 6]]) {
+			await seek(page, 4);
+			const frame = await page.evaluate(async (stops) => {
+				for (const stop of stops) await window.__deck.seek(stop);
+				await window.__deck.ready();
+				// Read in the same turn as ready. A locator or screenshot could let late painting catch up.
+				const stage = document.querySelector('.ph-stage:not([inert])');
+				const video = stage?.querySelector('video');
+				const canvas = stage?.querySelector('canvas');
+				if (!video || !canvas) throw new Error('Missing active video or canvas');
+				const reference = document.createElement('canvas');
+				reference.width = video.videoWidth;
+				reference.height = video.videoHeight;
+				const context = reference.getContext('2d');
+				if (!context) throw new Error('Missing frame context');
+				context.drawImage(video, 0, 0);
+				const pixels = context.getImageData(0, 0, reference.width, reference.height).data;
+				const actual = canvas.getContext('2d')?.getImageData(0, 0, canvas.width, canvas.height).data;
+				return {
+					time: video.currentTime, paused: video.paused, muted: video.muted, seeking: video.seeking,
+					native: canvas.width === video.videoWidth && canvas.height === video.videoHeight,
+					opaque: actual?.[3], matches: pixels.every((value, i) => actual?.[i] === value)
+				};
+			}, path);
+			expect(frame, path.join('-')).toEqual({ time, paused: true, muted: true, seeking: false, native: true, opaque: 255, matches: true });
+		}
+	});
+}
+
+for (const count of [2, 4]) {
+	test(`queued copies of the same video in ${count} boxes share one complete transfer`, async ({ page }, info) => {
+		const failures: string[] = [];
+		page.on('requestfailed', (request) => {
+			if (request.url().endsWith('/media/' + ORIGINAL_SHA)) failures.push(request.failure()?.errorText ?? request.url());
+		});
+		const before = (await readFile(transferLog, 'utf8')).length;
+		await open(page, '/decks/repeat-' + count + '/capture');
+		await page.evaluate(() => window.__deck.ready());
+		await seek(page, 2);
+		const videos = stageOf(page).locator('video');
+		const sources = await videos.evaluateAll((elements) => elements.map((el) => {
+			if (!(el instanceof HTMLVideoElement)) throw new Error('Missing video');
+			return { src: el.currentSrc, time: el.currentTime, muted: el.muted, paused: el.paused, seeking: el.seeking };
+		}));
+		const sent = (await readFile(transferLog, 'utf8')).slice(before).split('\n').filter(Boolean)
+			.map((line) => JSON.parse(line)).filter((item) => item.path === '/media/' + ORIGINAL_SHA);
+		await info.attach('transfers', { body: JSON.stringify({ failures, sent, sources }), contentType: 'application/json' });
+		expect(failures).toEqual([]);
+		const src = sources[0]?.src;
+		expect(src).toMatch(/^blob:/);
+		expect(sources).toEqual(Array.from({ length: count }, () => ({ src, time: 0.5, muted: true, paused: true, seeking: false })));
+		const bytes = await expectVideoBytes(videos.first(), ORIGINAL_SHA);
+		expect(sent).toEqual([
+			expect.objectContaining({ method: 'HEAD', status: 200, complete: true, bytes: 0 }),
+			expect.objectContaining({ method: 'GET', status: 206, complete: true, bytes, contentRange: `bytes 0-${bytes - 1}/${bytes}` })
+		]);
+	});
+}
 
 test('capture paints the layout together when the image arrives after the text', async ({ page }) => {
 	const release = Promise.withResolvers<void>();
@@ -214,28 +298,30 @@ test('a video request aborted without a replacement rejects even the hidden firs
 	expect(failure).toEqual({ name: 'ready-failed', message: expect.stringContaining('매체를 읽지 못했다') });
 });
 
-test('a native decoder error during video seek rejects capture readiness', async ({ page }) => {
-	await open(page, '/decks/layout-720/capture');
-	await seek(page, 2);
-	const video = stageOf(page).locator('video:visible');
-	const failure = await video.evaluate(async (el: HTMLVideoElement) => {
-		// Hand corrupt bytes to the real decoder only after the stage starts seeking.
-		let seekStarted = false;
-		el.addEventListener('seeking', () => {
-			seekStarted = true;
-			el.src = 'data:video/mp4;base64,AA==';
-		}, { once: true });
-		try {
-			await window.__deck.seek(3);
-			await window.__deck.ready();
-			return null;
-		} catch (error) {
-			if (!(error instanceof Error)) throw error;
-			return { seekStarted, name: error.name, message: error.message };
-		}
+for (const [from, ...stops] of [[2, 3], [4, 6, 7], [4, 7, 6]] as const) {
+	test(`a native decoder error during video seek ${[from, ...stops].join('-')} rejects capture readiness`, async ({ page }) => {
+		await open(page, '/decks/layout-720/capture');
+		await seek(page, from);
+		const video = stageOf(page).locator(from === 2 ? 'video:visible' : 'video');
+		const failure = await video.evaluate(async (el: HTMLVideoElement, path) => {
+			// Hand corrupt bytes to the real decoder only after the stage starts seeking.
+			let seekStarted = false;
+			el.addEventListener('seeking', () => {
+				seekStarted = true;
+				el.src = 'data:video/mp4;base64,AA==';
+			}, { once: true });
+			try {
+				for (const stop of path) await window.__deck.seek(stop);
+				await window.__deck.ready();
+				return null;
+			} catch (error) {
+				if (!(error instanceof Error)) throw error;
+				return { seekStarted, name: error.name, message: error.message };
+			}
+		}, stops);
+		expect(failure).toEqual({ seekStarted: true, name: 'ready-failed', message: expect.stringContaining('매체를 읽지 못했다') });
 	});
-	expect(failure).toEqual({ seekStarted: true, name: 'ready-failed', message: expect.stringContaining('매체를 읽지 못했다') });
-});
+}
 
 test('invalid image width reports the offending box field', async ({ page }) => {
 	await open(page, '/decks/invalid-box/capture');

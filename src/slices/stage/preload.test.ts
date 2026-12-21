@@ -201,6 +201,49 @@ describe('구간의 조건부 매체 준비', () => {
 		user.abort();
 	});
 
+	it('한 구간의 대기 영상도 처음부터 같은 본문을 쓰고 각자 첫 프레임의 실패를 알린다', async () => {
+		const url = '/media/one';
+		const shared = 'blob:shared';
+		vi.stubGlobal('URL', class extends URL {
+			/** jsdom에 없는 Blob 주소를 고정해 첫 연결을 확인한다. */
+			static createObjectURL() { return shared; }
+			/** 실제 주소를 만들지 않았으므로 해제할 자원이 없다. */
+			static revokeObjectURL() {}
+		});
+		vi.stubGlobal('fetch', async (_: string, options: RequestInit) => new Response(
+			options.method === 'HEAD' ? null : '1234', { headers: { 'content-type': 'video/mp4', 'content-length': '4' } }
+		));
+		vi.spyOn(HTMLMediaElement.prototype, 'pause').mockImplementation(() => {});
+		vi.spyOn(HTMLMediaElement.prototype, 'load').mockImplementation(() => {});
+		const target = document.createElement('div');
+		const current = document.createElement('video');
+		const next = document.createElement('video');
+		Object.defineProperty(current, 'error', { value: null });
+		current.preload = next.preload = 'auto';
+		target.append(current, next);
+		const first = followClip(current, url);
+		const queued = followClip(next, url);
+		const user = new AbortController();
+		const preload = createPreloads(document, () => url);
+		try {
+			const ready = preload(target, [one], Mode.capture(), user.signal);
+			await flush();
+			expect(current.src).toBe(shared);
+			expect(next.hasAttribute('src')).toBe(false);
+			current.dispatchEvent(new Event('loadeddata'));
+			await first.read;
+			expect(next.src).toBe(shared);
+			await ready;
+			Object.defineProperty(next, 'error', { value: { code: 2 } });
+			next.dispatchEvent(new Event('error'));
+			await expect(queued.read).rejects.toThrow('영상을 읽지 못했다');
+		} finally {
+			user.abort();
+			queued.stop();
+			first.stop();
+		}
+	});
+
 	it('앞 구간의 첫 프레임을 기다리는 영상은 장면이 읽고 나머지 주소만 미리 받는다', async () => {
 		const head = vi.fn(async () => new Response(null, { status: 404 }));
 		vi.stubGlobal('fetch', head);
