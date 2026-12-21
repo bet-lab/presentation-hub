@@ -1,4 +1,5 @@
 import type { SceneInput } from '@presentation-hub/scene-kit/core';
+import { drawProps } from './draw-props.wire.ts';
 import { stageMotions, type Motions } from './animations.client.ts';
 import { BootRejected, CaptureMode, EmbedMode, PresentMode, type Boot, type PlayerMode } from './boot.model.ts';
 import { readBakedBoot, readBoot } from './boot.wire.ts';
@@ -230,10 +231,15 @@ export function createPlayer(o: PlayerOptions): Player {
 	});
 	const place = { doc, importChunk: (url: string) => o.importChunk(url), styleLoaded: (link: HTMLLinkElement) => o.styleLoaded(link) };
 
-	/** 진행도 갱신은 처음 올린 바로 그 입력을 쓴다. 올리다 던지면 무대 틀과 스타일을 거두고 던진다. */
+	/** 비교 기준의 멈춤점으로 등장 번호를 한 번만 푼다. 진행도 갱신도 이 입력을 쓴다. 올리다 던지면 무대 틀과 스타일을 거두고 던진다. */
 	const mountOrRemove = (frame: StageFrame, prepared: Prepared, load: Load): { mounted: MountedSceneModule; input: SceneInput } => {
 		try {
-			const input = sceneInputJson(load.input);
+			const raw = sceneInputJson(load.input);
+			const beats = load.beats;
+			const mapped = drawProps(prepared.module.scene, raw.props,
+				beats === null ? undefined : () => [0, ...beats.map((beat) => beat.value)]);
+			if ('error' in mapped) throw new Error(mapped.error);
+			const input = { ...raw, props: mapped.props };
 			const mounted = mountSceneModule(frame.target, prepared.module, input, o.resolver, (m) =>
 				sameSceneOrThrow(m, load.scene.name)
 			);
@@ -497,7 +503,7 @@ function documentPlayer(
  * 효과 묶음(시계, 타이머, 프레임, 가시성, 글꼴 준비)을 만들어 넘긴다. 테마 글꼴은 문서의 글꼴 목록으로 기다린다(효력을 막아 읽어 둔 스타일의 글꼴은 theme.client.ts 가 문서 밖에서 받는다).
  * ports 는 배선이 넘긴 timeline·playback 의 함수와 매체 해석기(media)다. 부트 값이 파생본 표를 실었으면 영상 원본의 참조를 그 재생용
  * 파생본의 참조로 바꿔 media 에 넘긴다(장면은 언제나 원본을 가리킨다). 캡처 창구(window.__deck)는 모드와 상관없이 창에 둔다.
- * 돌려준 linkSource 와 발표자 보기의 주소(presenter, 발표 문서에 서버가 실은 경로. 없으면 null)를 배선이 presenter-link 에 넘기고,
+ * 돌려준 linkSource, 문서의 입력 판(input)과 발표자 보기의 주소(presenter, 발표 문서에 서버가 실은 경로. 없으면 null)를 배선이 presenter-link 에 넘기고,
  * 그것이 읽은 해시의 자리, 해시에 적는 함수, 발표자 보기를 여는 함수로 start 를 부른다. 발표·캡처 문서는 start 에서 부트 값의 덱을
  * 열고, embed 문서는 부모 창의 메시지를 기다린다. 발표자 보기 문서에서는 아무것도 하지 않는다.
  */
@@ -505,11 +511,11 @@ export function startPlayer(
 	root: HTMLElement,
 	win: Window,
 	ports: PlayerPorts & { media: (ref: string) => string }
-): Pick<Player, 'linkSource' | 'start'> & { presenter: string | null } {
+): Pick<Player, 'linkSource' | 'start'> & { presenter: string | null; input: string | null } {
 	const boot = documentBoot(root.ownerDocument);
 	const player = documentPlayer(root, win, ports, boot.mode, boot.fontTimeout, derivedMediaResolver(boot.derived, ports.media),
 		(url) => import(/* @vite-ignore */ url));
-	return { linkSource: player.linkSource, start: player.start, presenter: boot.presenter?.path ?? null };
+	return { linkSource: player.linkSource, start: player.start, presenter: boot.presenter?.path ?? null, input: boot.input?.text ?? null };
 }
 
 /** 구운 파일의 발표자 보기에는 카드 문서 주소가 없다. 발표자 보기가 자체적으로 지금·다음 틀의 주소를 정한다. */

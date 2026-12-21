@@ -1,3 +1,4 @@
+import { drawProps } from './draw-props.wire.ts';
 import { holdMotions, noteMotions, resumeMotions, type Motion, type Motions } from './animations.client.ts';
 import type { ThemeName } from './deck.values.ts';
 import { InvalidValue, SceneProps } from './scene-input.values.ts';
@@ -7,7 +8,9 @@ import { errorMessage, sceneInputJson } from './message.wire.ts';
 import { migrateSegment } from './migrate.client.ts';
 import { createStageFrame, mountSceneModule, type MountedSceneModule, type ViewSource } from './mount.client.ts';
 import { detachLinks, discardFrame, prepareScene, removePlaced, sameSceneOrThrow, type Placed, type Prepared } from './place.client.ts';
-import type { TimelineJson } from './ports.ts';
+import { segmentMedia } from './deck-plan.wire.ts';
+import type { SceneMetaListJson, TimelineJson } from './ports.ts';
+import { createPreloads } from './preload.client.ts';
 import { missingBox, unmigratedBox } from './scene-box.client.ts';
 import type { SegmentDraw } from './segment.model.ts';
 
@@ -48,6 +51,7 @@ export type Watcher = { readonly owner: object; changed(): void; failed(error: u
  */
 export type Segment = {
 	readonly placed: Placed;
+	readonly media: AbortController;
 	input: StageInput;
 	readonly props: SceneProps;
 	first: DrawState;
@@ -98,7 +102,7 @@ export type SegmentScreen = {
 	 * 이 구간을 이 프레임에 올린다. 장면을 올리기 전에 그 구간의 props 를 장면 판으로 옮기고, 옮긴 props 로 mount 한다. 옮기지 못하면
 	 * 장면을 올리지 않고(스타일도 뗀다) 까닭을 적은 상자를 놓는다. mount 가 던지면 무대 틀과 스타일을 거두고 던진다
 	 */
-	mount(draw: SegmentDraw, fresh: Prepared | string, theme: ThemeName | NoTheme, timeline: TimelineJson): Segment;
+	mount(draw: SegmentDraw, fresh: Prepared | string, theme: ThemeName | NoTheme, timeline: TimelineJson, metas: SceneMetaListJson): Segment;
 	/** 구간이 지금 건 @keyframes 애니메이션을 그 구간의 기억에 더한다. 구간을 올리거나 update 할 때마다 부른다 */
 	note(segment: Segment): void;
 	/** 구간의 움직임을 그 구간의 가장 새 입력의 시각에 멈춘다(기준 화면) */
@@ -117,6 +121,13 @@ const asError = (error: unknown): Error => (error instanceof Error ? error : new
 export function createSegmentScreen(o: SegmentScreenOptions): SegmentScreen {
 	const doc = o.root.ownerDocument;
 	let screen: Screen | null = null;
+	const preload = createPreloads(doc, o.resolver);
+	const dispose = (segment: Segment): void => {
+		segment.watcher = null;
+		segment.media.abort();
+		segment.seen.clear();
+		removePlaced(segment.placed);
+	};
 	/** 엔진이 멈춘 @keyframes 애니메이션. 앞으로 가는 이동은 이것만 다시 흐르게 한다(animations.client.ts) */
 	const enginePaused = new WeakSet<Motion>();
 	const place = { doc, importChunk: (url: string) => o.importChunk(url), styleLoaded: (link: HTMLLinkElement) => o.styleLoaded(link) };
@@ -124,18 +135,14 @@ export function createSegmentScreen(o: SegmentScreenOptions): SegmentScreen {
 	const remove = (index: number, segment: Segment): void => {
 		if (screen === null || screen.segments.get(index) !== segment) return;
 		screen.segments.delete(index);
-		segment.seen.clear();
-		removePlaced(segment.placed);
+		dispose(segment);
 	};
 
 	const clear = (): void => {
 		if (screen === null) return;
 		const last = screen;
 		screen = null;
-		for (const segment of last.segments.values()) {
-			segment.seen.clear();
-			removePlaced(segment.placed);
-		}
+		for (const segment of last.segments.values()) dispose(segment);
 	};
 
 	const note = (segment: Segment): void => noteMotions(o.motions(segment.placed.frame.target), segment.seen);
@@ -166,17 +173,24 @@ export function createSegmentScreen(o: SegmentScreenOptions): SegmentScreen {
 		detachLinks(fresh.prepared.links);
 	};
 
-	/** 장면 모듈의 판으로 구간의 props 를 옮긴다. 편 덱(timeline)의 그 구간을 받은 그대로 넘긴다. 옮기지 못하면 그 까닭을 돌려준다 */
+	/** 구간의 판을 옮긴 뒤 이 구간의 도착과 멈춤점만으로 번호를 진행도로 푼다. 옮기지 못하면 그 까닭을 돌려준다 */
 	const migrated = (module: Prepared['module'], draw: SegmentDraw, timeline: TimelineJson): SceneProps | { error: string } => {
 		const planned = timeline.segments[draw.segment.index.value];
 		if (planned === undefined) return { error: `편 덱에 구간 ${draw.segment.index.value} 이 없다` };
 		const result = migrateSegment(module, planned);
 		if ('error' in result) return result;
 		const props = SceneProps.parse(result.props);
-		return props instanceof InvalidValue ? { error: '옮긴 props 가 객체가 아니다' } : props;
+		if (props instanceof InvalidValue) return { error: '옮긴 props 가 객체가 아니다' };
+		const mapped = drawProps(module.scene, props.entries, () =>
+			timeline.stops.filter((stop) => stop.segment === draw.segment.index.value).map((stop) => stop.progress)
+		);
+		if ('error' in mapped) return mapped;
+		if (mapped.props === props.entries) return props;
+		const resolved = SceneProps.parse(mapped.props);
+		return resolved instanceof InvalidValue ? { error: '그릴 props 가 객체가 아니다' } : resolved;
 	};
 
-	const mount = (draw: SegmentDraw, fresh: Prepared | string, theme: ThemeName | NoTheme, timeline: TimelineJson): Segment => {
+	const mount = (draw: SegmentDraw, fresh: Prepared | string, theme: ThemeName | NoTheme, timeline: TimelineJson, metas: SceneMetaListJson): Segment => {
 		const props = typeof fresh === 'string' ? draw.input.props : migrated(fresh.module, draw, timeline);
 		const frame = createStageFrame(o.root, o.view, draw.input.canvas, theme);
 		frame.setVisibility(draw.visibility);
@@ -185,6 +199,7 @@ export function createSegmentScreen(o: SegmentScreenOptions): SegmentScreen {
 			frame.setPageFrame(draw.pageFrame);
 			const segment: Segment = {
 				placed: { mounted, frame, links },
+				media: new AbortController(),
 				input: draw.input,
 				props: shown,
 				first: 'pending',
@@ -202,6 +217,14 @@ export function createSegmentScreen(o: SegmentScreenOptions): SegmentScreen {
 			let first: Promise<void>;
 			try {
 				first = Promise.resolve(mounted.ready);
+				const meta = metas.scenes.find((item) => item.id === draw.segment.scene.text);
+				if (meta && typeof fresh !== 'string' && props instanceof SceneProps) {
+					const refs = segmentMedia(meta.fields, shown);
+					if (refs.length > 0) {
+						const media = preload(frame.target, refs, draw.input.mode, segment.media.signal);
+						first = Promise.all([first, media]).then(() => {});
+					}
+				}
 			} catch (error) {
 				first = Promise.reject(asError(error));
 			}

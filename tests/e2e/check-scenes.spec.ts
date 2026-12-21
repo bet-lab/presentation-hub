@@ -56,7 +56,7 @@ const GOOD_SCENES = [
 	'svg-board',
 	'zoom-cards'
 ];
-const HUB_SCENES = ['big-number', 'chart', 'full-image', 'pan-board', 'placeholder', 'section', 'title', 'two-column'];
+const HUB_SCENES = ['big-number', 'chart', 'free-layout', 'full-image', 'pan-board', 'placeholder', 'section', 'title', 'two-column'];
 const PROBE_HEX = PROBE_IMAGE.slice('media:'.length);
 const MISSING_REF = `media:${'0'.repeat(64)}`;
 
@@ -640,7 +640,7 @@ const skippedOf = (output: string): string[] => /그려 보지 않은 장면 \d+
 const CANVASES = ['1280x720', '1280x800'];
 
 test.describe('pnpm check:scenes', () => {
-	test('기본 장면 여덟과 시험용 내용의 좋은 장면이 통과한다', async () => {
+	test('기본 장면 아홉과 시험용 내용의 좋은 장면이 통과한다', async () => {
 		// 허브가 가진 장면은 허브의 예제 내용과 함께 본다(인자 없이). 그 장면들의 미리보기가 예제 내용의 매체를 가리킨다
 		const hub = await checkScenes();
 		expect(hub.code, hub.output).toBe(0);

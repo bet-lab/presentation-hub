@@ -20,5 +20,8 @@
 		{#if bake.different.length > 0}
 			<span class="min-w-0 wrap-anywhere">다른 자리 {bake.different.join(', ')}번</span>
 		{/if}
+		{#if bake.unchecked?.length}
+			<span class="min-w-0 wrap-anywhere">확인하지 못한 자리 {bake.unchecked.join(', ')}번</span>
+		{/if}
 	</div>
 </div>

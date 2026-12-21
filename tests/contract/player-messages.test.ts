@@ -168,8 +168,10 @@ describe('허브 화면과 플레이어의 메시지', () => {
 		expect(kindOf(none)).toBe('NoTheme');
 	});
 
-	it('플레이어를 넣은 화면은 deck·key·theme 의 답 다섯 가지를 모두 읽고, load 의 답은 읽지 않는다', () => {
+	it('플레이어를 넣은 화면은 deck·key·theme 의 답 여섯 가지를 모두 읽고, load 의 답은 읽지 않는다', () => {
 		const embed: EmbedReplyJson[] = [
+			{ type: 'transition', seq: 1, move: 2, segment: 'title', requested: 'morph', actual: 'morph', matched: ['heading'],
+				excluded: [{ name: 'caption', reason: '사각형이 비었다' }], reason: null },
 			{ type: 'stop', seq: 1, at: 0 },
 			{ type: 'theme-unavailable', seq: 1, theme: 'x' },
 			{ type: 'font-unavailable', seq: 1, theme: 'x', fonts: ['/g/0123456789abcdef/themes/x/a.woff2'] },
@@ -180,6 +182,11 @@ describe('허브 화면과 플레이어의 메시지', () => {
 			{ type: 'mounted', seq: 1, scene: 's' },
 			{ type: 'failed', seq: 1, scene: 's', message: 'm' }
 		];
+		const report = embed[0];
+		for (const bad of [{ move: -1 }, { move: 1.5 }, { seq: -1 }, { segment: '' }, { actual: 'push' },
+			{ excluded: [{ name: 'x' }] }, { matched: [] }, { actual: 'crossfade' }, { requested: 'continue' }]) {
+			expect(readEmbedReply({ ...report, ...bad })).toBeNull();
+		}
 		expect(embed.map((reply) => readEmbedReply(reply))).toEqual(embed);
 		expect(loadReplies.map((reply) => readEmbedReply(reply))).toEqual([null, null]);
 	});

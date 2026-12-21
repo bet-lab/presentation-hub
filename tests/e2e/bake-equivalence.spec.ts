@@ -6,6 +6,7 @@ import { pathToFileURL } from 'node:url';
 import { expect, test } from '@playwright/test';
 import { PNG } from 'pngjs';
 import { createBakeVerifier, type BakeComparisonInput, type BakeVerifier } from '../../src/slices/capture/index.server.ts';
+import { bakeStatus, type LiveListJson } from '../../src/slices/stage-build/index.server.ts';
 import { tempDir } from '../helpers/build.ts';
 import { isE2eData } from '../helpers/e2e-server.ts';
 import { pixelChange, pixelsUnlikeCorner } from '../helpers/png.ts';
@@ -199,5 +200,52 @@ test('처음 연 요청이 응답하지 않아도 취소하면 문맥을 닫고 
 	} finally {
 		server.closeAllConnections();
 		await new Promise<void>((resolve) => server.close(() => resolve()));
+	}
+});
+
+test('HTML 둘째 자리의 준비가 실패해도 ZIP과 이후 자리를 검사하고 다섯째의 차이만 따로 알린다', async ({ baseURL, page }, info) => {
+	info.setTimeout(100_000);
+	const request = input(baseURL, 'demo', info.outputPath('evidence'));
+	const htmlPath = join(work.dir, '준비 실패와 차이.html');
+	const html = await readFile(request.htmlPath, 'utf8');
+	await writeFile(htmlPath, html.replaceAll('규칙은 전체를 모른다', '규칙은 전체를 안다') + `<script>
+		document.addEventListener('DOMContentLoaded', () => {
+			const deck = window.__deck;
+			const seek = deck.seek;
+			deck.seek = async (stop) => {
+				await seek(stop);
+				if (stop === 1) throw Object.assign(new Error('둘째 자리'), { name: 'ready-failed' });
+			};
+		});
+	</script>`);
+	const comparison = await verifier.compare({ ...request, htmlPath });
+	await writeFile(info.outputPath('report.json'), JSON.stringify(comparison, null, 2));
+	expect(comparison.ok).toBe(false);
+	expect(comparison.failures).toMatchObject([
+		{ format: 'inline', phase: 'ready', stop: 1, segmentId: 'board-rules' },
+		{ format: 'inline', phase: 'compare', stop: 4, segmentId: 'local-rule' }
+	]);
+	expect(comparison.checks).toHaveLength(43);
+	expect(comparison.checks.filter((c) => c.stop === 1)).toMatchObject([
+		{ format: 'hub', phase: 'repaint' },
+		{ format: 'folder', phase: 'repaint' },
+		{ format: 'folder', phase: 'compare', pixels: 0, channel: 0 }
+	]);
+	const bake = bakeStatus({
+		schema: 1, id: 'demo', inputHash: 'demo', segmentIds: request.segmentIds, htmlHash: 'html', zipHash: 'zip',
+		verdict: { hasPlaceholder: false, comparison }
+	});
+	await page.route('**/decks.json', async (route) => {
+		const response = await route.fetch();
+		const list: LiveListJson = await response.json();
+		for (const deck of list.decks) if (deck.id === 'demo') deck.bake = bake;
+		await route.fulfill({ response, json: list });
+	});
+	await page.goto('/decks');
+	for (const view of ['deck-card', 'deck-row']) {
+		if (view === 'deck-row') await page.getByRole('radio', { name: '표로 보기' }).click();
+		const item = page.getByTestId(view).and(page.locator('[data-deck-id="demo"]'));
+		await expect(item.getByRole('link')).toHaveAccessibleDescription('검사 실패 다른 자리 5번 확인하지 못한 자리 2번');
+		await expect(item.getByText('확인하지 못한 자리 2번', { exact: true })).toBeVisible();
 	}
 });

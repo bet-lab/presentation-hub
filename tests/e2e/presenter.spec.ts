@@ -143,6 +143,29 @@ test.describe('발표자 보기', () => {
 		await expectBoth(page, presenter, 4);
 	});
 
+	test('모핑 도중 발표자 보기에서 다음을 누르면 두 창과 새로 연 해시가 건너뛴 뒤의 자리에 선다', async ({ page }) => {
+		await openStage(page, TOKEN, 3);
+		const presenter = await openByKey(page);
+		await expectBoth(page, presenter, 3);
+		// 진행 시계만 붙잡는다. 렌더와 두 창 메시지는 계속 흐른다.
+		await page.evaluate(() => {
+			const now = performance.now();
+			performance.now = () => now;
+		});
+		await page.keyboard.press('ArrowRight');
+		await expect(page.locator('.ph-morph')).toHaveCount(1);
+		expect(await placeOf(page)).toBe(3);
+		await presenter.keyboard.press('ArrowRight');
+		await expect(page.locator('.ph-morph')).toHaveCount(0);
+		await page.evaluate(() => { Reflect.deleteProperty(performance, 'now'); });
+		await expectBoth(page, presenter, 5);
+		await framesShown(presenter);
+		await expect(page.locator('.ph-stage:not([inert]) h2')).toHaveText('한 줄짜리 규칙, 끝없는 변화');
+		await page.reload();
+		await expectBoth(page, presenter, 5);
+		await expect(page.locator('.ph-morph')).toHaveCount(0);
+	});
+
 	test('두 창에서 거의 함께 누른 입력은 저마다 한 번씩 처리되고 두 창이 같은 자리에 선다', async ({ page }) => {
 		await openStage(page);
 		const presenter = await openByKey(page);
@@ -373,7 +396,8 @@ test.describe('발표자 보기', () => {
 test('노트만 저장해도 재접속 인사에서 알리고 두 창을 다시 열 때 새 노트와 카드를 그린다', async ({ page, context }) => {
 	const streams: Route[] = [];
 	const readers: string[] = [];
-	let input = '처음 / 1';
+	const firstInput = '1'.repeat(64);
+	let input = firstInput;
 	let revision = '1';
 	let changedCard = false;
 	const original = '규칙은 전체를 모른다';
@@ -382,7 +406,9 @@ test('노트만 저장해도 재접속 인사에서 알리고 두 창을 다시 
 	await context.route(/\/decks\/demo\/(presenter|present|card)(\?.*)?$/, async (route) => {
 		const response = await route.fetch();
 		let body = (await response.text()).replace(/"frame":"[^"]+"/, `"frame":"/decks/demo/card?input=${encodeURIComponent(input)}"`);
-		if (input !== '처음 / 1') body = body.replaceAll('칸은 이웃만 본다.', note);
+		// 각 문서에 실린 판을 함께 바꾼다. 열려 있는 문서의 부트 값은 그대로다.
+		body = body.replace(/"input":"[0-9a-f]{64}"/, `"input":"${input}"`);
+		if (input !== firstInput) body = body.replaceAll('칸은 이웃만 본다.', note);
 		if (changedCard) body = body.replaceAll(original, revised);
 		await route.fulfill({ response, body });
 	});
@@ -428,7 +454,7 @@ test('노트만 저장해도 재접속 인사에서 알리고 두 창을 다시 
 	await expect(status).toBeEmpty();
 	await expect.poll(() => clockSeconds(presenter)).toBeGreaterThan(0);
 	const elapsed = await clockSeconds(presenter);
-	input = '노트 저장';
+	input = '2'.repeat(64);
 	await greet(presenter, '3');
 	await expect(status).toContainText('발표 화면과 이 창을 다시 열면');
 	await expect(notes).toContainText('칸은 이웃만 본다.');
@@ -439,7 +465,7 @@ test('노트만 저장해도 재접속 인사에서 알리고 두 창을 다시 
 	expect(notice.x + notice.width).toBeLessThanOrEqual(place.x);
 	expect(notice.y + notice.height).toBeLessThanOrEqual(originalCard.y);
 	expect(await card.boundingBox()).toEqual(originalCard);
-	input = '카드 저장';
+	input = '3'.repeat(64);
 	changedCard = true;
 	await greet(presenter, '4');
 	await expect(page.locator(heading)).toHaveText(original);

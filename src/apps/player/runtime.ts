@@ -12,7 +12,8 @@ import { ease, expandDeck, moveProgress } from '../../slices/timeline/index.ts';
 export const playback = { expandDeck, moveProgress, ease, initialPlayback, stepPlayback, keyCommand };
 
 /** 발표자 보기 주소를 따로 주지 않는 구운 덱은 같은 파일을 새 창으로 연다. */
-export const linkStage = (source: LinkSource, presenter: string | null = null) => startStageLink(window, source, presenter);
+export const linkStage = (source: LinkSource, presenter: string | null = null, input: string | null = null) =>
+	startStageLink(window, source, presenter, input);
 
 /** 두 문서가 같은 단축키와 명령, 상태의 형식을 쓴다. */
 export const presenterOptions = { connect: (onState: (state: LinkState) => void) => startPresenterLink(window, { onState }) };

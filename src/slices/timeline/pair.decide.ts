@@ -8,10 +8,16 @@ import {
 	CutEnter,
 	EndDiffers,
 	FoundScene,
+	MissingMorphScene,
+	MissingScene,
+	MorphCandidates,
+	MorphEnter,
+	NoCommonAnchor,
+	NoPairNeeded,
 	NoPart,
+	NoPreviousSegment,
 	NoSource,
 	NotContinuable,
-	NotContinuing,
 	OtherEnter,
 	Paired,
 	PartSegment,
@@ -22,7 +28,8 @@ import {
 	type Pairing,
 	type SceneLookup,
 	type Segment,
-	type SegmentBody
+	type SegmentBody,
+	type SegmentPlan
 } from './plan.model.ts';
 import { Position, type Progress } from './progress.values.ts';
 import type { PartName } from './segment.values.ts';
@@ -46,13 +53,25 @@ const nearestSource = (segments: readonly Segment[], at: Position, part: PartNam
 	return null;
 };
 
-/** 덱의 at 자리 구간이 이어 가기이면 그 짝을 본다. scene 은 그 구간의 장면을 메타 목록에서 찾은 결과다 */
-export function pairContinuation(segments: readonly Segment[], at: Position, scene: SceneLookup): Pairing {
+/** 모핑은 part 를 보지 않는다. 바로 앞 구간과 겹치는 이름을 들어오는 장면의 선언 차례로 둔다 */
+function pairMorph(previous: SegmentPlan | undefined, body: SegmentBody, scene: SceneLookup): MorphCandidates | Unpaired {
+	if (previous === undefined) return new Unpaired(new NoPreviousSegment());
+	const before = bodyOf(previous.segment);
+	if (previous.scene instanceof MissingScene) return new Unpaired(new MissingMorphScene(before.scene));
+	if (scene instanceof MissingScene) return new Unpaired(new MissingMorphScene(body.scene));
+	const declared = new Set(previous.scene.meta.anchors.map((name) => name.text));
+	const names = scene.meta.anchors.filter((name) => declared.has(name.text));
+	return names.length === 0 ? new Unpaired(new NoCommonAnchor(before.id)) : new MorphCandidates(names);
+}
+
+/** 덱의 at 자리 구간으로 들어오는 전환의 짝을 본다 */
+export function pairTransition(segments: readonly Segment[], at: Position, scene: SceneLookup, previous: SegmentPlan | undefined): Pairing {
 	const segment = segments[at.index];
 	if (segment === undefined) throw new RangeError(`구간 번호가 덱 밖이다: ${at.index}`);
 	const body = bodyOf(segment);
 	const enter = body.enter;
-	if (enter instanceof CutEnter || enter instanceof OtherEnter) return new NotContinuing();
+	if (enter instanceof CutEnter || enter instanceof OtherEnter) return new NoPairNeeded();
+	if (enter instanceof MorphEnter) return pairMorph(previous, body, scene);
 	if (!(enter instanceof ContinueEnter)) {
 		const unreachable: never = enter;
 		return unreachable;

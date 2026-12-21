@@ -3,7 +3,7 @@ import { runAutoBake } from './auto-bake-process.server.ts';
 import { outsideSources } from './bake-output.server.ts';
 import type { BakeJob } from './bake-queue.server.ts';
 import { protectedRoots, type BakeSourcePorts, type Roots } from './bake-sources.server.ts';
-import { restoreBake, withBakeStaging, type BakeComparisonJson, type BakeCompletionJson } from './bake-store.server.ts';
+import { publicationStamp, restoreBake, withBakeStaging, type BakeComparisonJson, type BakeCompletionJson } from './bake-store.server.ts';
 import type { LiveInput } from './live-input.server.ts';
 
 export type LiveVerifier = {
@@ -27,41 +27,62 @@ export type BakeStatusJson = {
 	input: string;
 	state: 'checking' | 'ready' | 'failed' | 'placeholder' | 'empty';
 	different: number[];
+	unchecked?: number[];
 };
 
 /** 화면에는 내부 실패 글·경로·비교 수치가 가지 않는다. 한 자리가 두 형식에서 달라도 번호는 하나다. */
 export function bakeStatus(record: BakeCompletionJson): BakeStatusJson {
 	const { inputHash: input, verdict: { hasPlaceholder, comparison } } = record;
-	const numbers = new Set<number>();
-	for (const { stop } of comparison.failures) if (stop !== null) numbers.add(stop + 1);
+	const different = new Set<number>();
+	const unchecked = new Set<number>();
+	for (const { stop, phase } of comparison.failures) {
+		if (stop === null) continue;
+		if (phase === 'compare' || phase === 'repaint') different.add(stop + 1);
+		else unchecked.add(stop + 1);
+	}
+	// 한 형식에서 이미 차이를 확인했으면 같은 번호를 미확인으로도 표시하지 않는다.
+	for (const number of different) unchecked.delete(number);
+	const sorted = (numbers: Set<number>) => [...numbers].sort((a, b) => a - b);
 	return {
 		input, state: !comparison.ok ? 'failed' : hasPlaceholder ? 'placeholder' : 'ready',
-		different: [...numbers].sort((a, b) => a - b)
+		different: sorted(different),
+		...(unchecked.size ? { unchecked: sorted(unchecked) } : {})
 	};
 }
 
 /**
  * 대기 중, 사본 작성 중, 대조 중, 큰 파일을 다시 해시하는 동안에도 입력은 바뀔 수 있다.
  * confirm은 매번 현재 덱과 실제 매체를 다시 대조하고, 일치하면 그때의 세대 id를 돌려준다.
+ * observedPublication은 보관본 변경 알림으로 들어온 판이다. 그 판 자체의 실패로 두 허브가 서로 재시작하지 않는다.
  */
 export async function publishLive(
-	o: PublishOptions, job: BakeJob, source: LiveInput, confirm: () => Promise<string | null>
-): Promise<BakeStatusJson | 'busy' | 'changed' | 'rebuild' | null> {
+	o: PublishOptions, job: BakeJob, source: LiveInput, confirm: () => Promise<string | null>, unchanged: () => boolean,
+	observedPublication?: string
+): Promise<{ bake: BakeStatusJson; stamp: string } | 'busy' | 'changed' | 'rebuild' | null> {
 	const { hubRoot, contentRoot, cacheDir, cachePath, dataDir, verifier } = o;
 	const { id, signal } = job;
 	const { segmentIds, hasPlaceholder } = source;
 	const roots = { hubRoot, contentRoot };
 	const sources = await protectedRoots(roots, o);
 	if (await outsideSources(cachePath, sources) !== cacheDir) throw new Error('캐시 폴더가 바뀌었다');
-	const current = async () => job.isCurrent() && await confirm() !== null && job.isCurrent();
+	// 복원·비교 중 다른 프로세스가 게시하면 그 판을 다시 검증한다. 직접 게시했을 때만 기준을 옮긴다.
+	let stamp = publicationStamp(o, id);
+	const current = async () => job.isCurrent() && await confirm() !== null && job.isCurrent() && stamp === publicationStamp(o, id);
 	if (!await current()) return 'changed';
-	const input = { ...roots, id, cacheDir, dataDir, sources, inputHash: source.input, segmentIds, hasPlaceholder, version: await verifier.version() };
+	const input = {
+		...roots, id, cacheDir, dataDir, sources, inputHash: source.input, segmentIds, hasPlaceholder,
+		version: await verifier.version(), onPublish: () => { stamp = publicationStamp(o, id); }
+	};
 	const restored = await restoreBake(input);
 	let retry: 'busy' | 'rebuild' | undefined;
-	const result = restored ?? await withBakeStaging(input, async (stagingDir) => {
+	// 재시작·입력 재검사 때는 환경에 따라 달라질 실패만 다시 시도한다. 보존한 기록 자체는 유효하다.
+	const transient = restored?.verdict.comparison.failures.some(({ phase }) =>
+		phase === 'open' || phase === 'ready' || phase === 'request' || phase === 'font' || phase === 'media' || phase === 'capture');
+	const reusable = transient && observedPublication !== stamp ? null : restored;
+	const result = reusable ?? await withBakeStaging(input, async (stagingDir) => {
 		const start = await confirm();
 		if (!start || !job.isCurrent()) return null;
-		const built = await runAutoBake({ ...roots, cacheDir: cachePath, stagingDir, id }, signal);
+		const built = await runAutoBake({ ...roots, cacheDir: cachePath, stagingDir, id }, signal, job.shutdown);
 		if (!job.isCurrent()) return null;
 		if (!built.ok) {
 			if (built.reason === 'busy') retry = 'busy';
@@ -85,8 +106,8 @@ export async function publishLive(
 			canvas: source.canvas, segmentIds
 		}, signal);
 		return { htmlHash: built.htmlHash, zipHash: built.zipHash, verdict: { hasPlaceholder, comparison } };
-	}, current);
+	}, current, unchanged);
 	if (!job.isCurrent()) return null;
 	if (retry) return retry;
-	return result && await current() ? bakeStatus(result) : 'changed';
+	return result && stamp && await current() ? { bake: bakeStatus(result), stamp } : 'changed';
 }

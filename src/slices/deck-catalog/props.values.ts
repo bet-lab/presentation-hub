@@ -107,6 +107,22 @@ export class PropValue {
 		return typeof this.json === 'string' && MEDIA_REF.test(this.json);
 	}
 
+	/** 도착 화면은 0 이고 나머지는 이 구간의 멈춤점 개수까지다. */
+	isBeat(beats: readonly unknown[]): boolean {
+		return typeof this.json === 'number' && Number.isInteger(this.json) && this.json >= 0 && this.json <= beats.length;
+	}
+
+	/** 판별값은 선언한 갈래의 이름과 일치하는 글이어야 한다. */
+	isName(name: FieldName): boolean {
+		return this.json === name.text;
+	}
+
+	/** 객체이면 안쪽 열쇠를 칸 표와 같은 규칙으로 꺼낸다. */
+	asProps(): Props | null {
+		const props = Props.parse(this.json);
+		return props instanceof InvalidValue ? null : props;
+	}
+
 	/** 배열이면 그 항목들, 아니면 null */
 	items(): readonly PropValue[] | null {
 		return Array.isArray(this.json) ? this.json.map((item) => new PropValue(item)) : null;
@@ -188,6 +204,11 @@ export class PropPath {
 	/** 칸 하나 */
 	static field(name: FieldName): PropPath {
 		return new PropPath([name.text]);
+	}
+
+	/** 갈래 안의 칸이나 판별 열쇠로 내려간다. */
+	child(name: FieldName): PropPath {
+		return new PropPath([...this.steps, name.text]);
 	}
 
 	/** 목록 안의 항목 */

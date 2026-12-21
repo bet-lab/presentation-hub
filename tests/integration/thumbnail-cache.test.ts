@@ -1,5 +1,7 @@
-import { readdir, utimes } from 'node:fs/promises';
+import { getEventListeners } from 'node:events';
+import { readdir, rename, utimes } from 'node:fs/promises';
 import { join } from 'node:path';
+import { setImmediate } from 'node:timers/promises';
 import { PNG } from 'pngjs';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { thumbnailCache } from '../../src/slices/capture/thumbnail-cache.server.ts';
@@ -7,9 +9,9 @@ import { createThumbnails } from '../../src/slices/capture/thumbnails.server.ts'
 import { tempDir } from '../helpers/build.ts';
 
 // 실제 두 엔진의 픽셀은 thumbnails.spec.ts가 본다. 여기서는 촬영 도중 정확히 취소·변경·종료한다.
-const { draw, close } = vi.hoisted(() => ({ draw: vi.fn(), close: vi.fn() }));
+const { draw, close, withPage } = vi.hoisted(() => ({ draw: vi.fn(), close: vi.fn(), withPage: vi.fn() }));
 vi.mock('../../src/platform/capture-browser.server.ts', () => ({
-	createCaptureBrowser: () => ({ version: async () => 'chromium/1', withPage: vi.fn(), close })
+	createCaptureBrowser: () => ({ version: async () => 'chromium/1', withPage, close })
 }));
 vi.mock('../../src/slices/capture/stops.server.ts', () => ({ captureScreens: draw }));
 
@@ -20,8 +22,9 @@ let tmp: Awaited<ReturnType<typeof tempDir>>;
 let pictures: ReturnType<typeof createThumbnails>;
 const files = () => readdir(join(tmp.dir, 'thumbnails'));
 const request = (signal?: AbortSignal) => new Request('http://example.invalid/', { signal });
-const read = (key: string) => async (document: boolean) => ({
-	signature: key, generation: 'one', dir: tmp.dir, index: 0, stops: 1, canvas, html: document ? 'ok' : null
+/** 판이 달라 매체가 미정인 경우에도 세대와 서명은 재확인할 수 있다. */
+const read = (key: string, cacheable = true) => async (document: boolean) => ({
+	signature: key, cacheable, generation: 'one', dir: tmp.dir, index: 0, stops: 1, canvas, html: document ? 'ok' : null
 });
 const waitForRelease = () => {
 	const entered = Promise.withResolvers<void>();
@@ -47,12 +50,13 @@ afterEach(async () => {
 	vi.resetAllMocks();
 });
 
-it.each(['취소', '서명', '세대', '종료'])('촬영 중 %s 변경은 캐시와 임시 파일을 남기지 않는다', async (action) => {
+const changes = ['취소', '서명', '세대', '종료'].flatMap((action) => [true, false].map((cacheable) => ({ action, cacheable })));
+it.each(changes)('촬영 중 $action 변경은 캐시와 임시 파일을 남기지 않는다 (재사용 $cacheable)', async ({ cacheable, action }) => {
 	const { started, finish } = waitForRelease();
 	const controller = new AbortController();
 	let generation = 'one';
 	let signature = 'first';
-	const response = pictures.serve(request(controller.signal), async (document) => ({ ...await read(signature)(document), generation }));
+	const response = pictures.serve(request(controller.signal), async (document) => ({ ...await read(signature, cacheable)(document), generation }));
 	await started;
 	if (action === '취소') controller.abort();
 	if (action === '세대') generation = 'two';
@@ -61,7 +65,7 @@ it.each(['취소', '서명', '세대', '종료'])('촬영 중 %s 변경은 캐�
 	finish();
 	expect((await response).status).toBe(409);
 	await closing;
-	expect(await files()).toEqual([]);
+	expect(cacheable ? await files() : await readdir(tmp.dir)).toEqual([]);
 	if (action === '종료') {
 		await pictures.close();
 		expect(close).toHaveBeenCalledTimes(1);
@@ -69,6 +73,24 @@ it.each(['취소', '서명', '세대', '종료'])('촬영 중 %s 변경은 캐�
 	} else {
 		expect((await pictures.serve(request(), read('first'))).headers.get('x-thumbnail-cache')).toBe('miss');
 	}
+});
+
+it('매체가 미정이면 같은 서명의 기존 파일과 병렬 작업을 쓰지 않고 각각 새로 찍는다', async () => {
+	const stored = await pictures.serve(request(), read('same'));
+	const tag = stored.headers.get('etag');
+	if (!tag) throw new Error('저장한 그림의 ETag가 없다');
+	const responses = await Promise.all(Array.from({ length: 4 }, () =>
+		pictures.serve(new Request(request(), { headers: { 'if-none-match': tag } }), read('same', false))
+	));
+	for (const response of responses) {
+		expect(response.status).toBe(200);
+		expect(response.headers.get('etag')).toBeNull();
+		expect(response.headers.get('cache-control')).toBe('no-store');
+		expect(response.headers.get('x-thumbnail-cache')).toBe('bypass');
+		expect(Buffer.from(await response.arrayBuffer())).toEqual(png);
+	}
+	expect(draw).toHaveBeenCalledTimes(5);
+	expect(await files()).toHaveLength(1);
 });
 
 it('같은 그림을 기다리는 둘 중 한 요청이 취소돼도 다른 쪽은 받는다', async () => {
@@ -82,6 +104,98 @@ it('같은 그림을 기다리는 둘 중 한 요청이 취소돼도 다른 쪽�
 	expect((await first).status).toBe(409);
 	expect((await second).status).toBe(200);
 	expect(draw).toHaveBeenCalledTimes(1);
+	expect(await files()).toHaveLength(1);
+});
+
+it.each(['촬영 전', '저장 전'])('%s 작업 공간의 감시가 멈춰도 같은 그림을 기다리는 라이브 요청은 성공한다', async (when) => {
+	const stopped = new Error('작업 공간의 감시가 멈췄습니다');
+	const log = vi.spyOn(console, 'error').mockImplementation(() => {});
+	let checks = 0;
+	const workspace = pictures.serve(request(), (document) => {
+		// 감시가 곧바로 재개돼도 이미 실패한 요청에 다른 쪽의 결과를 주지 않는다.
+		if (++checks === (when === '촬영 전' ? 2 : 3)) throw stopped;
+		return read('same')(document);
+	});
+	const live = pictures.serve(request(), read('same'));
+	const [failed, valid] = await Promise.all([workspace, live]);
+	expect(failed.status).toBe(503);
+	expect(failed.headers.get('cache-control')).toBe('no-store');
+	expect(log).toHaveBeenCalledWith('썸네일 촬영 실패', stopped);
+	expect(valid.status).toBe(200);
+	expect(valid.headers.get('x-thumbnail-cache')).toBe('shared');
+	expect(Buffer.from(await valid.arrayBuffer())).toEqual(png);
+	expect((await pictures.serve(request(), read('same'))).headers.get('x-thumbnail-cache')).toBe('hit');
+	expect(draw).toHaveBeenCalledTimes(1);
+});
+
+it('기다리는 작업 공간이 모두 실패하면 각 오류를 알리고 그림을 저장하지 않는다', async () => {
+	const log = vi.spyOn(console, 'error').mockImplementation(() => {});
+	const errors = [new Error('첫째'), new Error('둘째')];
+	const responses = await Promise.all(errors.map((error) => pictures.serve(request(), async (document) => {
+		if (document) throw error;
+		return read('same')(document);
+	})));
+	for (const response of responses) {
+		expect(response.status).toBe(503);
+		expect(response.headers.get('cache-control')).toBe('no-store');
+	}
+	for (const error of errors) expect(log).toHaveBeenCalledWith('썸네일 촬영 실패', error);
+	expect(draw).not.toHaveBeenCalled();
+	expect(await files()).toEqual([]);
+});
+
+const invalidated = ['감시 중단', '세대', '서명', '409'].flatMap((change) => ['앞', '뒤'].map((order) => ({ change, order })));
+it.each(invalidated)('$order 요청의 $change 확인 뒤 마지막 유효 요청이 떠나면 촬영을 중단하고 각 원인을 보존한다', async ({ change, order }) => {
+	const log = vi.spyOn(console, 'error').mockImplementation(() => {});
+	const stopped = new Error('감시 중단');
+	const started = Promise.withResolvers<void>();
+	const release = Promise.withResolvers<void>();
+	const page = { close: vi.fn(async () => release.resolve()) };
+	withPage.mockImplementationOnce((_, run) => run(page));
+	draw.mockImplementationOnce((_, open) => open(canvas, async () => {
+		started.resolve();
+		await release.promise;
+		throw new Error('촬영 페이지 닫힘');
+	}));
+	const controller = new AbortController();
+	let checks = 0;
+	const stale = request();
+	/** 첫 조회 뒤에만 입력이 어긋난다. 뒤에 복구돼도 이미 바뀐 요청을 살리면 안 된다. */
+	const workspace = () => pictures.serve(stale, (document) => {
+		if (++checks !== 2) return read('same')(document);
+		if (change === '감시 중단') throw stopped;
+		if (change === '세대') return read('same')(document).then((input) => ({ ...input, generation: 'two' }));
+		if (change === '서명') return read('changed')(document);
+		return Promise.resolve({ status: 409, message: '세대가 바뀌었습니다.' });
+	});
+	/** 유효한 쪽은 촬영 도중 취소한다. */
+	const live = () => pictures.serve(request(controller.signal), read('same'));
+	const pending = order === '앞' ? [workspace(), live()] : [live(), workspace()].reverse();
+	await started.promise;
+	// 공유 촬영을 붙들어 둔 채로 무효 응답과 취소 리스너 정리가 끝나야 한다.
+	const early = await Promise.race([pending[0], setImmediate()]);
+	expect.soft(getEventListeners(stale.signal, 'abort')).toHaveLength(0);
+	expect.soft(page.close).not.toHaveBeenCalled();
+	controller.abort();
+	// 중단이 빠진 회귀에서도 대기를 끝내고 두 응답을 검사한다.
+	release.resolve();
+	const [failed, cancelled] = await Promise.all(pending);
+	expect(early).toBe(failed);
+	expect.soft(page.close).toHaveBeenCalledTimes(1);
+	expect.soft(failed?.status).toBe(change === '감시 중단' ? 503 : 409);
+	expect(failed?.headers.get('cache-control')).toBe('no-store');
+	expect(cancelled?.status).toBe(409);
+	if (change === '감시 중단') expect(log).toHaveBeenCalledWith('썸네일 촬영 실패', stopped);
+	else expect(log).not.toHaveBeenCalled();
+	expect(await files()).toEqual([]);
+});
+
+it('한 번 어긋난 입력이 촬영 중 돌아와도 처음부터 유효했던 요청만 그림을 받는다', async () => {
+	let reads = 0;
+	const changed = pictures.serve(request(), (document) => read(++reads === 2 ? 'changed' : 'same')(document));
+	const valid = pictures.serve(request(), read('same'));
+	const responses = await Promise.all([changed, valid]);
+	expect(responses.map((r) => r.status)).toEqual([409, 200]);
 	expect(await files()).toHaveLength(1);
 });
 
@@ -133,4 +247,19 @@ it('마지막으로 읽은 순서와 재시작 때 복원한 순서대로 용량
 	expect(await restored.read(key('a'), canvas)).toEqual(png);
 	expect(await restored.read(key('c'), canvas)).toBeNull();
 	expect(await files()).toEqual([key('a') + '.png']);
+});
+
+it('초기화한 캐시 폴더가 사라져도 동시 게시가 폴더를 복구하고 새 그림으로 용량을 센다', async () => {
+	const cache = thumbnailCache(tmp.dir, png.length * 2);
+	const key = (id: string) => id.repeat(64);
+	const save = (id: string) => cache.publish(key(id), png, async () => true);
+	await save('a');
+	await save('b');
+	await rename(join(tmp.dir, 'thumbnails'), join(tmp.dir, 'old'));
+	expect(await cache.read(key('a'), canvas)).toBeNull();
+	expect(await Promise.all([save('c'), save('d')])).toEqual([true, true]);
+	expect(await cache.read(key('c'), canvas)).toEqual(png);
+	await save('e');
+	expect((await files()).sort()).toEqual([key('c') + '.png', key('e') + '.png']);
+	expect(await cache.read(key('e'), canvas)).toEqual(png);
 });
