@@ -273,7 +273,12 @@ export function createLiveBakes(o: Options) {
 			checkPublications();
 			return {
 				generation: current.generation?.manifest.id ?? null, revision, unreadable: list.unreadable,
-				decks: list.decks.map((deck) => ({ ...deck, bake: entries.get(deck.id)?.status ?? checking(deck.id) }))
+				decks: list.decks.map((deck) => {
+					const bake = entries.get(deck.id)?.status ?? checking(deck.id);
+					const message = bake.state === 'failed' && queue.lockWarning(deck.id);
+					const warnings = message ? [...deck.warnings, { rule: 'bake-lock', path: '', message }] : deck.warnings;
+					return { ...deck, warnings, bake };
+				})
 			};
 		},
 		close() {
