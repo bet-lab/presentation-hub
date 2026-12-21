@@ -165,11 +165,35 @@ export function watchTree(
 	report: (path: string | null) => void,
 	fail: (error: unknown) => void,
 	scanned: () => void = () => {}
-): TreeWatch {
+): TreeWatch & { checkpoint(): void } {
 	if (mode === 'native') {
-		const watcher = watch(root, { recursive: true }, (_event, name) => report(name));
+		// 반영 전후의 이벤트가 같은 묶음에 뒤늦게 올 수 있다. 실제 입력이 다시 달라질 때까지는
+		// 반영 직후 서명과 대조하고, 한 묶음의 경로마다 폴더 전체를 다시 훑지 않는다.
+		let baseline: Map<string, string> | undefined;
+		let check: ReturnType<typeof setImmediate> | undefined;
+		const watcher = watch(root, { recursive: true }, (_event, name) => {
+			if (!baseline || (name && !TrackedPath.parse(base, name))) return report(name);
+			check ??= setImmediate(() => {
+				check = undefined;
+				if (!baseline) return;
+				const next = snapshotOf(root, base, baseline);
+				const changed = changedPaths(baseline, next.entries).filter((path) => !path || TrackedPath.parse(base, path));
+				if (!changed.length && !next.problems.length) return;
+				baseline = undefined;
+				if (next.problems.length) report(null);
+				else for (const path of changed) report(path || null);
+			});
+		});
 		watcher.on('error', fail);
-		return { close: () => watcher.close() };
+		return {
+			checkpoint() {
+				baseline = snapshotOf(root, base, new Map()).entries;
+			},
+			close() {
+				clearImmediate(check);
+				watcher.close();
+			}
+		};
 	}
 
 	let closed = false;
@@ -204,6 +228,11 @@ export function watchTree(
 	// 감시가 프로세스를 붙들지 않는다(서버는 듣는 소켓이 붙든다)
 	timer.unref();
 	return {
+		checkpoint() {
+			const next = snapshotOf(root, base, previous);
+			previous = next.entries;
+			notify(next.problems);
+		},
 		close: () => {
 			closed = true;
 			clearInterval(timer);
