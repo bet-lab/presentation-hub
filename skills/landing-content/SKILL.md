@@ -31,6 +31,8 @@ description: 발표 허브에서 같은 기기의 작업 사본으로 덱·장�
 
 `hub themes`에서 `commit`과 테마별 `status`를 본다. `ready`와 `error`는 빌드·검사 결과다. 채택 여부는 `themeStatus`에서 읽는다. `candidate`는 후보, `adopted`는 채택, `retired`는 은퇴다. 명령이 성공해도 `issues`와 각 행의 `errors`를 확인한다. 파일이 깨지거나 이전 서버를 쓰면 `themeStatus`가 빠질 수 있다. `hub themes`는 편집 중인 파일을 저장하지 않는다.
 
+작업 공간의 `/w/<이름>/library/`에서 묶음 설명 아래나 항목을 크게 본 자리에서 쓰인 테마와 덱을 찾는다. 한 항목을 직접 쓰고 다른 항목을 거쳐 썼다면 두 길이 한 행에 나온다. 「테마 참조 복사」로 `theme:<id>`를 복사할 수 있다. 일부 테마에 오류가 있으면 파일과 칸을 먼저 확인한다.
+
 다음은 허브의 공개 예제 묶음 `reading-patterns`를 쓸 때의 `themes/line-study/theme.json`이다. 이 묶음이 없는 작업 사본에서는 실제 묶음·항목과 그 안의 조각으로 바꾼다. 같은 폴더에 `theme.css`를 두고 장면 작성 스킬의 「빠진 테마 값 채우기」를 따른다.
 
 ```json

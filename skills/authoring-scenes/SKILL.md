@@ -450,9 +450,9 @@ themes/<테마 id>/
 `hub try`가 열어 준 파일 편집용 작업 사본의 뿌리에서 실행한다. 충돌이 있으면 먼저 반영 스킬(`presentation-hub-landing-content`)을 따라 해결한다. 아래 `brand`와 `<허브 폴더>`를 실제 값으로 바꾼다. 기본 서버와 다르면 각 명령 끝에 `--server <주소>`를 붙인다.
 
 ```sh
-pnpm -C <허브 폴더> themes:fill brand --check
-pnpm -C <허브 폴더> themes:fill brand
-pnpm -C <허브 폴더> themes:fill brand --check
+pnpm -C "<허브 폴더>" themes:fill brand --check
+pnpm -C "<허브 폴더>" themes:fill brand
+pnpm -C "<허브 폴더>" themes:fill brand --check
 ```
 
 `--check`는 파일을 그대로 두고 빠진 이름이나 다시 만들어야 할 `tokens.ts`가 있으면 종료 코드 1을 낸다. 보고한 내용이 이 둘인지 확인하고 보충한다. 보충은 기존 값을 두고 빠진 계약 이름만 `theme.css`에 기본값으로 더하며 `tokens.ts`를 다시 만든다. 빠진 본문·제목 글꼴은 `sans-serif`로 채운다. 내용 테마의 토큰 파일에는 문자열 상수 표만 둔다. 중단 뒤 `.theme-fill`이 남으면 파일을 덮어쓰기 전에 현재 CSS와 토큰, 복구본과 `hub status`를 대조한다. 기본 테마 `default`에는 쓸 수 없다. 보충 뒤 글꼴 이름과 파일, 실제 장면의 배치를 보고 `hub check`로 확인한다. `theme.json`은 따로 작성한다. 기존 테마에서 이 파일을 생략하면 채택 상태로 읽힌다. 새 후보의 예와 출처를 적는 법은 반영 스킬의 「테마의 출처와 상태」에 있다.
