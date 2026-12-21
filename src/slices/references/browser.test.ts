@@ -1,8 +1,8 @@
 /** 묶음의 순서, 출처와 조건부 편집 payload를 HTTP와 무관하게 검증한다. */
 import { expect, it } from 'vitest';
 import { changes, marking, tiles } from './browser.client.ts';
-import { readFilters, matches } from './filters.client.ts';
-import { capture, sceneImage } from './pictures.client.ts';
+import { emptyText, readFilters, matches } from './filters.client.ts';
+import { capture, pageNumber, sceneImage } from './pictures.client.ts';
 import { readings } from './readings.client.ts';
 import type { LibraryItemJson } from './item.wire.ts';
 
@@ -63,4 +63,20 @@ it('메모 수정은 즐겨찾기와 방향·까닭을 덮지 않고 한글과 �
 it('쪽과 계측 요약은 실제로 있는 값에만 출처와 흩어짐을 붙인다', () => {
 	expect(readings({ characters: undefined, layout: { columns: { count: { value: 2, source: 'pdf', spread: 0.4 } } } }))
 		.toEqual([{ field: '배치 단 개수', value: '2', method: 'PDF · 흩어짐 0.4' }]);
+});
+
+it('덱의 공통 조각을 고를 때 보던 쪽을 유지하고 쪽을 직접 고르면 새 쪽이 우선한다', () => {
+	expect(pageNumber(deck, 'layout', '2')).toBe(2);
+	expect(pageNumber(deck, 'page-1', '2')).toBe(1);
+	for (const value of ['-1', '0', '3', '2e0', '02', '/2', null]) {
+		expect(pageNumber(deck, 'palette', value)).toBe(1);
+	}
+});
+
+it('비어 있는 탭은 작업 사본에서 쓸 수집 명령을, 거르개로 가린 항목은 검색 상태를 보인다', () => {
+	for (const [tab, command] of [['deck', 'deck'], ['site', 'site'], ['effect', 'effect'], ['taste', 'canvas']]) {
+		const filters = readFilters(new URLSearchParams({ tab }));
+		expect(emptyText([], filters)).toContain('pnpm --dir <허브> ref:' + command);
+	}
+	expect(emptyText([deck], readFilters(new URLSearchParams('tab=deck&q=없음')))).toBe('조건에 맞는 참고가 없습니다.');
 });

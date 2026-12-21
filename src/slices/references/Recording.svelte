@@ -36,8 +36,6 @@
 {:else}
 	<video bind:this={video} {src} {poster} class="aspect-video w-full bg-canvas object-contain"
 		muted playsinline loop controls aria-label={title} onerror={() => failed = true}
-		onplay={() => playing = true} onpause={() => playing = false}>
-		<track kind="captions" label="한국어" srclang="ko" src="data:text/vtt,WEBVTT" />
-	</video>
+		onplay={() => playing = true} onpause={() => playing = false}></video>
 	<Button variant="outline" onclick={() => playing ? video?.pause() : play()}>{playing ? '일시 정지' : '재생'}</Button>
 {/if}

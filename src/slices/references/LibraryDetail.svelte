@@ -8,12 +8,12 @@
 	import { capture, mediaUrl, pageNumber, recording, sceneImage, type SceneSource } from './pictures.client.ts';
 	import { label } from './readings.client.ts';
 
-	let { item, piece, choose, copy, source, api, revision }: {
-		item: LibraryItemJson; piece?: string; choose: (value: string) => void;
+	let { item, piece, sheetNumber, choose, copy, source, api, revision }: {
+		item: LibraryItemJson; piece?: string; sheetNumber: string | null; choose: (value: string, page?: number) => void;
 		copy: (target: { item: string; piece?: string }) => void; source: SceneSource; api: string; revision: number;
 	} = $props();
 	const deck = $derived(item.kind === 'deck' ? item.detail : undefined);
-	const page = $derived(pageNumber(item, piece));
+	const page = $derived(pageNumber(item, piece, sheetNumber));
 	const sheet = $derived(deck?.pages[page - 1]);
 	const pieces = $derived(itemPieces(item).filter((name) => item.kind !== 'deck' || !name.startsWith('page-')));
 	const selected = $derived(piece && pieces.includes(piece) ? piece : pieces[0]);
@@ -22,7 +22,7 @@
 	const images = $derived(item.kind === 'site' || item.kind === 'effect' ? item.detail?.captures ?? [] : []);
 	const video = $derived(recording(item));
 	let still = $state(false);
-	const picture = $derived(mediaUrl(images[captureIndex]) ?? capture(item, piece));
+	const picture = $derived(mediaUrl(sheet?.image ?? images[captureIndex]) ?? capture(item, piece));
 	const scene = $derived(sceneImage(item, source));
 	const overlayUrl = $derived(overlay ? mediaUrl(sheet?.overlay) : undefined);
 </script>
@@ -71,7 +71,7 @@
 		{#if pieces.length}
 			<label class="flex min-w-0 items-center gap-2 text-muted-foreground">조각
 				<select class="h-7 min-w-0 rounded-md border border-input bg-background px-2 text-foreground focus-visible:ring-2 focus-visible:ring-ring"
-					aria-label="조각" value={selected} onchange={(event) => choose(event.currentTarget.value)}>
+					aria-label="조각" value={selected} onchange={(event) => choose(event.currentTarget.value, deck && page > 1 ? page : undefined)}>
 					{#each pieces as option (option)}
 						<option value={option}>{item.kind === 'deck' ? label(option) : option}</option>
 					{/each}

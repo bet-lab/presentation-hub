@@ -93,19 +93,20 @@
 
 	/** 크기 변경은 크게 보기를 닫지 않는다. */
 	function filter(name: string, value: string | null) {
-		return update(name === 'dense' ? { dense: value } : { [name]: value, item: null, piece: null, member: null });
+		return update(name === 'dense' ? { dense: value } : { [name]: value, item: null, piece: null, sheet: null, member: null });
 	}
 
 	/** 목록을 다시 그려도 같은 항목의 같은 자리에 돌아간다. */
 	function tile(key?: string) {
-		return Array.from(grid?.querySelectorAll<HTMLButtonElement>('button') ?? []).find((button) => button.dataset.key === key);
+		return Array.from(grid?.querySelectorAll<HTMLButtonElement>('button[data-entry]') ?? [])
+			.find((button) => (button.dataset.key ?? button.dataset.entry) === key);
 	}
 
 	/** 좁은 화면에서는 한 열에 이어지는 상세로 초점을 보낸다. */
 	async function open(entry: Tile, fromGrid = false) {
 		if (fromGrid) returnKey = entry.key;
 		focused = entry.key;
-		await update({ item: entry.item.id, piece: entry.piece ?? null, member: entry.member?.toString() ?? null });
+		await update({ item: entry.item.id, piece: entry.piece ?? null, sheet: null, member: entry.member?.toString() ?? null });
 		await tick();
 		if (fromGrid && matchMedia('(width < 64rem)').matches) {
 			panel?.focus({ preventScroll: true });
@@ -118,7 +119,7 @@
 	async function close() {
 		const key = returnKey ?? selected?.key;
 		returnKey = undefined;
-		await update({ item: null, piece: null, member: null });
+		await update({ item: null, piece: null, sheet: null, member: null });
 		await tick();
 		(tile(key) ?? tile(focusKey) ?? document.getElementById('library-search'))?.focus();
 	}
@@ -205,7 +206,7 @@
 							{@const item = entry.item}
 							{@const editor = session.items.get(item.id)}
 							{@const mark = marking(editor?.base?.value ?? item, editor?.draft ?? null)}
-							<button type="button" data-entry={item.id} data-key={entry.key} tabindex={entry.key === focusKey ? 0 : -1}
+							<button type="button" data-entry={item.id} data-key={entry.member ? entry.key : undefined} tabindex={entry.key === focusKey ? 0 : -1}
 								aria-pressed={selected?.key === entry.key} onfocus={() => focused = entry.key}
 								onkeydown={(event) => navigate(event, index)} onclick={() => open(entry, true)}
 								class="flex min-w-0 flex-col overflow-hidden border border-border bg-card text-left hover:bg-muted aria-pressed:border-selected focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring">
@@ -248,7 +249,7 @@
 					{#if selected.note}<p>{selected.note}</p>{/if}
 					{#key item.id}
 						<LibraryDetail {item} {piece} {source} {api} revision={session.revision} {copy}
-							choose={(value) => update({ piece: value })} />
+							sheetNumber={query.get('sheet')} choose={(value, page) => update({ piece: value, sheet: page?.toString() ?? null })} />
 					{/key}
 					{#if editor}
 						{#key editor}<Judgment {item} {editor} reasons={data.reasons} />{/key}

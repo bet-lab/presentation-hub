@@ -33,14 +33,14 @@
 	{#if values.length}
 		<details>
 			<summary class="cursor-pointer py-1 font-medium">잰 값</summary>
-				<dl class="divide-y divide-border">
-					{#each values as row, index (index)}
-						<div class="grid grid-cols-2 gap-2 py-1">
-							<dt>{row.field}</dt>
-							<dd class="text-right tabular-nums">{row.value}<br /><span class="text-muted-foreground">{row.method}</span></dd>
-						</div>
-					{/each}
-				</dl>
+			<dl class="divide-y divide-border">
+				{#each values as row, index (index)}
+					<div class="grid grid-cols-2 gap-2 py-1">
+						<dt>{row.field}</dt>
+						<dd class="text-right tabular-nums">{row.value}<br /><span class="text-muted-foreground">{row.method}</span></dd>
+					</div>
+				{/each}
+			</dl>
 		</details>
 	{/if}
 </div>
