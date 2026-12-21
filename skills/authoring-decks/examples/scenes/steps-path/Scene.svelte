@@ -3,17 +3,17 @@
 
 	let { props, progress, canvas }: SceneInput = $props();
 
-	// props 는 꼴을 확인하고 읽는다. 값이 없으면 빈 것으로 그린다
+	// Check prop types before rendering missing values as empty content.
 	const title = $derived(typeof props.title === 'string' ? props.title : '');
 	const steps = $derived(Array.isArray(props.steps) ? props.steps.filter((step) => typeof step === 'string') : []);
 
-	// 이야기 움직임은 진행도의 함수다. 길은 진행도만큼 그려지고, 단계는 길이 그 자리에 닿으면 나온다.
-	// 처음(진행도 0)에도 제목과 첫 단계가 보인다
+	// Reveal each step when the path reaches it.
+	// Show the title and first step even at progress zero.
 	const clamp = (value: number): number => Math.min(1, Math.max(0, value));
 	const shown = (index: number): number => (steps.length <= 1 ? 1 : clamp((progress * (steps.length - 1) - index + 1) * 2));
 </script>
 
-<!-- 논리 캔버스 px 로 그린다. 실제 화면 배율은 무대가 맞춘다 -->
+<!-- Use logical canvas pixels. The stage scales the scene to fit. -->
 <section class="path" style:width="{canvas.width}px" style:height="{canvas.height}px">
 	<h1>{title}</h1>
 	<div class="track">
