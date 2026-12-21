@@ -14,22 +14,6 @@ import type { FileChange } from './write.wire.ts';
 
 const missing = () => refused(404, '덱을 찾지 못했습니다.');
 const deckPath = (id: string) => 'decks/' + id + '/deck.json';
-const operations = new Set([
-	'insert', 'move', 'duplicate', 'remove', 'split', 'unlinkPart', 'setProps', 'swapScene',
-	'setBeats', 'setRange', 'setEnter', 'setNotes', 'setFrame', 'setDeck', 'undo', 'redo'
-]);
-
-/** 커밋에 제목·노트나 요청 헤더 원문을 옮기지 않는다. */
-function summary(header: string | null) {
-	if (header === null) return '';
-	if (header.length > 2048) return null;
-	const counts = new Map<string, number>();
-	for (const op of header.split(',')) {
-		if (!operations.has(op)) return null;
-		counts.set(op, (counts.get(op) ?? 0) + 1);
-	}
-	return ' (' + [...counts].map(([op, n]) => n === 1 ? op : op + ' ×' + n).join(', ') + ')';
-}
 
 function present(bytes: Uint8Array | null, writable: boolean) {
 	if (!bytes) return missing();
@@ -85,7 +69,7 @@ export function createDeckService(access: ResourceAccess, ports?: DeckSavePorts)
 		if (!uniqueLibraryFields(input.text)) return refused(400, '중복된 칸이 없는 JSON을 입력해 주세요.');
 		const copy = create ? source(input.text, ports) : null;
 		if (copy instanceof Response) return copy;
-		const suffix = summary(request.headers.get('x-deck-operations'));
+		const suffix = ports.summary(request.headers.get('x-deck-operations'));
 		if (suffix === null) return refused(400, '덱 편집 연산 이름을 확인해 주세요.');
 
 		return access.write(name, async ({ writer, tx, head }) => {
@@ -122,6 +106,8 @@ export function createDeckService(access: ResourceAccess, ports?: DeckSavePorts)
 				expected: head, changes, message: '덱 ' + id + ' ' + action,
 				validate: async (commit) => await access.validate(commit) && (!create || available(writer.root, id))
 			});
+			// 후보를 검사하는 동안 외부에서 같은 이름의 빈 폴더를 만들어도 생성 조건이 깨진다.
+			if (create && report.problem === 'invalid' && !available(writer.root, id)) return stale();
 			const response = access.complete(head, report, name);
 			if (!response.ok) return response;
 			if (name !== undefined) ports.workspaceChanged(name);

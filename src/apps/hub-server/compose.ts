@@ -7,6 +7,7 @@ import { libraryApi } from './library-api.server.ts';
 import { syncPorts } from './sync-media.server.ts';
 import { runAuthoring } from './authoring.server.ts';
 import { validateWriteCandidate, withValidatedWriteCandidate } from './validate-write.server.ts';
+import { randomUUID } from 'node:crypto';
 import { join } from 'node:path';
 import { error } from '@sveltejs/kit';
 import { createNotifier } from '../../platform/notify.server.ts';
@@ -17,7 +18,7 @@ import { createBakeVerifier, createThumbnails } from '../../slices/capture/index
 import { previewDeck } from '../../slices/scene-catalog/index.server.ts';
 import { specimenDeck, specimenDiagram } from '../../slices/themes/index.server.ts';
 import { expandDeck } from '../../slices/timeline/index.ts';
-import { checkPreview, openDeckText } from '../../slices/deck-editing/index.server.ts';
+import { checkPreview, deckSaveApi, openDeckText } from '../../slices/deck-editing/index.server.ts';
 import { deckSourcePaths, listDecks, openDeck } from '../decks.server.ts';
 import { segmentMediaUses, type DeckListJson } from '../../slices/deck-catalog/index.server.ts';
 import {
@@ -55,6 +56,7 @@ import {
 } from '../../slices/stage-build/index.server.ts';
 import {
 	createWorkspaceGate,
+	listWorkspaces,
 	listWorkspacesForBrowser,
 	readCheckout,
 	requireWorkspace,
@@ -226,11 +228,19 @@ export function compose(env: NodeJS.ProcessEnv, building = false): HubApp {
 		mediaSourcePaths: (roots: { hubRoot: string; contentRoot: string }) => mediaSourcePaths(roots, readCheckout)
 	};
 	const candidate = (commit: string) => ({ hubRoot, contentRoot, commit, testResources: options.testResources });
-	const writes = createWriteService<CheckedCandidate>({ hubRoot, contentRoot }, {
+	const writes: HubApp['writes'] = createWriteService<CheckedCandidate>({ hubRoot, contentRoot }, {
 		readCheckout,
+		listWorkspaces,
 		validate: (commit) => validateWriteCandidate(candidate(commit)),
 		sync: syncPorts(env, { contentRoot, hubRoot }),
 		verifyReferenceMedia: (root, plan) => verifyReferenceMedia(root, plan, readCheckout),
+		decks: {
+			...deckSaveApi(
+				async () => sceneMetasOf(await live.read((active) => active.generations.current())),
+				async (name) => sceneMetasOf((await openWorkspace(name)).generations)
+			),
+			workspaceChanged: (name) => pool.publish(name, { event: 'decks', data: { revision: randomUUID() } })
+		},
 		library: {
 			...libraryApi,
 			changed: () => notifier.publish({ event: 'library', data: {} }),

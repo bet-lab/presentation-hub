@@ -1,9 +1,10 @@
 /** 같은 쓰기 큐에서 고정한 후보 전체를 검사한다. 라이브와 인덱스는 건드리지 않는다. */
 export type ValidateWrite = (commit: string) => Promise<boolean>;
 
-/** 조립부가 라이브 판정과 후보 검사를 연결한다. 다른 작업 공간을 고르는 포트는 없다. */
+/** 조립부가 라이브 판정과 후보 검사, 열 수 있는 작업 공간 목록을 연결한다. */
 export type WritePorts = {
 	readCheckout(folder: string): Promise<{ commonDir: string; branch: string | null } | null>;
+	listWorkspaces?(root: string): Promise<{ workspaces: { name: string; path: string; openable: boolean }[] } | null>;
 	validate: ValidateWrite;
 };
 
@@ -37,7 +38,6 @@ export type LibraryPorts = {
 	read(files: readonly LibraryFile[]): LibraryResult<{ hashes: readonly string[]; items: readonly { id: string; from?: string }[]; [key: string]: JsonValue }>;
 	verifyMedia(root: string, commonDir: string, media: readonly MediaFile[], hashes: readonly string[]): Promise<void>;
 	edit(files: readonly LibraryFile[], path: string, patch: Uint8Array): LibraryResult<LibraryFile>;
-	listWorkspaces(root: string): Promise<{ workspaces: { name: string; path: string; openable: boolean }[] } | null>;
 	changed(): void;
 	workspaceChanged(name: string): void;
 };
@@ -45,6 +45,7 @@ export type LibraryPorts = {
 /** 연산·파일 검사는 편집 슬라이스가 맡고 저장 경계에는 최종 원문과 진단만 넘긴다. */
 type DeckIssue = { rule: string; path: string; message: string };
 export type DeckSavePorts = {
+	summary(operations: string | null): string | null;
 	idIssue(id: string): DeckIssue | null;
 	encode(input: { id: string; text: string; create: boolean; from?: string }, name?: string): Promise<
 		{ ok: true; bytes: Uint8Array } | { ok: false; issues: DeckIssue[] }

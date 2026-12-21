@@ -347,10 +347,11 @@ export function createWriteService<C extends { commit: string }>(roots: Roots, p
 
 	const access = createResourceAccess({
 		openingWriter, contentRoot: roots.contentRoot, localOrigin: options.localOrigin,
+		listWorkspaces: ports.listWorkspaces,
 		inspectWriter: () => prepare('inspect'), interrupted: landing.interrupted,
 		byName: experiments?.byName, authorize: (apply) => authorized(apply, readOnly, uncertain),
 		validate, complete: (before, report, name) => name === undefined ? saved(before, report) : completed(report)
-	}, ports.library?.listWorkspaces);
+	});
 	const { library, themes } = createLibraryService(access, ports.library);
 	const decks = createDeckService(access, ports.decks);
 

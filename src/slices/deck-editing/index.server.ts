@@ -3,3 +3,4 @@ export { readerFor, checkPreview, deckIdIssue, duplicateDeck, openDeckText, vali
 export { formatDeck, replaceSegmentProps } from './format.wire.ts';
 export type { BeatJson, DeckJson, JsonObject, JsonValue, SegmentJson, TransitionJson } from './format.wire.ts';
 export type { FieldJson, SceneMetaJson, SceneMetaListJson } from './ports.ts';
+export { deckSaveApi } from './save.server.ts';

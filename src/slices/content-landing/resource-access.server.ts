@@ -4,7 +4,7 @@ import { catchupActive } from './catchup.server.ts';
 import { dropPending } from './drop.server.ts';
 import { mediaPending } from './experiment-media.server.ts';
 import type { ExperimentOwner } from './experiment-owner.server.ts';
-import type { LibraryPorts, ValidateWrite } from './ports.ts';
+import type { ValidateWrite, WritePorts } from './ports.ts';
 import { openWriteTransaction, type WriteTransaction } from './transaction.server.ts';
 import { refused } from './write-request.server.ts';
 import type { WriterCheckout, WriterReadOnly } from './writer-guard.server.ts';
@@ -14,6 +14,7 @@ type Opening = { tx: WriteTransaction; writer: WriterCheckout } | null | undefin
 type Turn = (tx: WriteTransaction, live: WriterCheckout) => Promise<Response>;
 type Service = {
 	contentRoot: string;
+	listWorkspaces?: WritePorts['listWorkspaces'];
 	localOrigin?: string;
 	openingWriter: Promise<Opening>;
 	inspectWriter(): Promise<WriterCheckout | WriterReadOnly>;
@@ -35,10 +36,10 @@ const missing = () => refused(404, '작업 공간을 찾지 못했습니다.');
 const unavailable = () => refused(503, '현재 상태를 확인할 수 없습니다.');
 
 export type ResourceAccess = ReturnType<typeof createResourceAccess>;
-export function createResourceAccess(o: Service, listWorkspaces?: LibraryPorts['listWorkspaces']) {
+export function createResourceAccess(o: Service) {
 	/** 목록에서 열 수 있다고 확인한 폴더만 읽는다. 주소의 이름으로 폴더를 만들지 않는다. */
 	async function workspace(name: string) {
-		const list = await listWorkspaces?.(o.contentRoot);
+		const list = await o.listWorkspaces?.(o.contentRoot);
 		if (!list) throw new Error('작업 공간 목록을 읽을 수 없습니다.');
 		return list.workspaces.find((entry) => entry.openable && entry.name === name)?.path;
 	}
