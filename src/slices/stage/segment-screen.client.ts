@@ -3,6 +3,7 @@ import type { ThemeName } from './deck.values.ts';
 import { InvalidValue, SceneProps } from './scene-input.values.ts';
 import type { DeckMessage, NoTheme } from './deck.model.ts';
 import type { StageInput } from './load.model.ts';
+import type { RecordTime } from './frame-timing.client.ts';
 import { errorMessage, sceneInputJson } from './message.wire.ts';
 import { migrateSegment } from './migrate.client.ts';
 import { createStageFrame, mountSceneModule, type MountedSceneModule, type ViewSource } from './mount.client.ts';
@@ -101,7 +102,7 @@ export type SegmentScreen = {
 	 * 이 구간을 이 프레임에 올린다. 장면을 올리기 전에 그 구간의 props 를 장면 판으로 옮기고, 옮긴 props 로 mount 한다. 옮기지 못하면
 	 * 장면을 올리지 않고(스타일도 뗀다) 까닭을 적은 상자를 놓는다. mount 가 던지면 무대 틀과 스타일을 거두고 던진다
 	 */
-	mount(draw: SegmentDraw, fresh: Prepared | string, theme: ThemeName | NoTheme, timeline: TimelineJson, metas: SceneMetaListJson): Segment;
+	mount(draw: SegmentDraw, fresh: Prepared | string, theme: ThemeName | NoTheme, timeline: TimelineJson, metas: SceneMetaListJson, record?: RecordTime): Segment;
 	/** 구간이 지금 건 @keyframes 애니메이션을 그 구간의 기억에 더한다. 구간을 올리거나 update 할 때마다 부른다 */
 	note(segment: Segment): void;
 	/** 구간의 움직임을 그 구간의 가장 새 입력의 시각에 멈춘다(기준 화면) */
@@ -117,6 +118,7 @@ export type SegmentScreen = {
 
 const asError = (error: unknown): Error => (error instanceof Error ? error : new Error(errorMessage(error)));
 
+/** 구간의 첫 그리기와 매체 준비를 함께 기다리고, 내린 구간은 계측에서 제외한다. */
 export function createSegmentScreen(o: SegmentScreenOptions): SegmentScreen {
 	const doc = o.root.ownerDocument;
 	let screen: Screen | null = null;
@@ -182,10 +184,12 @@ export function createSegmentScreen(o: SegmentScreenOptions): SegmentScreen {
 		return props instanceof InvalidValue ? { error: '옮긴 props 가 객체가 아니다' } : props;
 	};
 
-	const mount = (draw: SegmentDraw, fresh: Prepared | string, theme: ThemeName | NoTheme, timeline: TimelineJson, metas: SceneMetaListJson): Segment => {
+	/** 장면 판을 옮겨 올린다. mount가 던지면 틀을 거둔다. */
+	const mount = (draw: SegmentDraw, fresh: Prepared | string, theme: ThemeName | NoTheme, timeline: TimelineJson, metas: SceneMetaListJson, record?: RecordTime): Segment => {
 		const props = typeof fresh === 'string' ? draw.input.props : migrated(fresh.module, draw, timeline);
 		const frame = createStageFrame(o.root, o.view, draw.input.canvas, theme);
 		frame.setVisibility(draw.visibility);
+		/** 첫 준비의 약속에는 처리기를 하나만 건다. 동기 장면에는 빈 대기를 기록하지 않는다. */
 		const placed = (mounted: MountedSceneModule, links: readonly HTMLLinkElement[], shown: SceneProps): Segment => {
 			// 쪽 틀은 장면(또는 장면 대신 놓은 상자)을 올린 뒤에 그 위로 얹는다
 			frame.setPageFrame(draw.pageFrame);
@@ -207,12 +211,16 @@ export function createSegmentScreen(o: SegmentScreenOptions): SegmentScreen {
 			// 첫 그리기의 약속에는 여기서 한 번만 처리를 건다. 그 결과는 구간에 적고, 그때 이 구간을 맡은 이동에 알린다. 장면이 이미
 			// 올라와 있으므로, 그 약속을 읽다 던지는 것도 거절로 받아 그 구간의 실패로 보낸다(구간을 거두는 길이 장면과 틀과 스타일을 거둔다)
 			let first: Promise<void>;
+			let pending = false;
 			try {
-				first = Promise.resolve(mounted.ready);
+				const ready = mounted.ready;
+				pending = ready !== undefined;
+				first = Promise.resolve(ready);
 				const meta = metas.scenes.find((item) => item.id === draw.segment.scene.text);
 				if (meta && typeof fresh !== 'string' && props instanceof SceneProps) {
 					const refs = segmentMedia(meta.fields, shown);
 					if (refs.length > 0) {
+						pending = true;
 						const media = preload(frame.target, refs, draw.input.mode, segment.media.signal);
 						first = Promise.all([first, media]).then(() => {});
 					}
@@ -222,6 +230,7 @@ export function createSegmentScreen(o: SegmentScreenOptions): SegmentScreen {
 			}
 			void first.then(
 				() => {
+					if (pending && !segment.media.signal.aborted) record?.('readyMs');
 					segment.first = 'done';
 					segment.watcher?.changed();
 				},

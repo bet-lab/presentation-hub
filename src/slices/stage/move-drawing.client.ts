@@ -4,6 +4,7 @@ import { InvalidValue, type Mode, type SceneProps } from './scene-input.values.t
 import { stopAt } from './deck.decide.ts';
 import { NoTheme, type DeckMessage, type DeckPlan, type ThemeNotice } from './deck.model.ts';
 import type { StageEffects } from './effects.client.ts';
+import type { FrameTiming, RecordTime, TimingPhase } from './frame-timing.client.ts';
 import { readMoveProgress } from './frame.wire.ts';
 import type { StageInput } from './load.model.ts';
 import { errorMessage, sceneInputJson, type TransitionJson } from './message.wire.ts';
@@ -66,12 +67,13 @@ export type Move = {
 	readonly morphing: boolean;
 	preparing(): boolean;
 	/** 이 이동의 프레임 하나를 그린다 */
-	draw(frame: Frame): void;
+	draw(frame: Frame, tick?: number): void;
 	/** 재생이 이 이동의 settle 을 냈다. 그릴 것을 다 그리면 준비됨을 기다려 결과를 알린다 */
 	settle(): void;
 };
 
 export type MoveDrawingOptions = {
+	timing?: FrameTiming;
 	root: HTMLElement;
 	view: ViewSource;
 	resolver: (ref: string) => string;
@@ -206,6 +208,16 @@ const asError = (error: unknown): Error => (error instanceof Error ? error : new
 const neighborError = (draw: SegmentDraw, error: unknown): Error =>
 	new Error(`앞뒤 구간 ${draw.segment.index.value}(장면 ${draw.segment.scene.text})이 준비되지 못했다: ${errorMessage(error)}`);
 
+/** 장면에 주는 phase는 그대로 두고, 계측에서만 기준 화면·이동·도착 준비·도착 뒤를 가른다. */
+function timingPhase(work: MoveWork, draw: SegmentDraw): TimingPhase {
+	const phase = draw.input.phase.name;
+	if (phase !== 'active') return phase;
+	if (!work.forward) return 'held';
+	if (work.frame.t.value < 1) return 'active';
+	return work.answered === 'kept' ? 'dwelling' : 'settling';
+}
+
+/** 이동마다 구간을 그린다. 준비 시간은 이미 기다리는 약속이 성공한 곳에서 한 번만 잰다. */
 export function createMoveDrawing(o: MoveDrawingOptions): MoveDrawing {
 	const doc = o.root.ownerDocument;
 	const screen = createSegmentScreen({
@@ -385,7 +397,7 @@ export function createMoveDrawing(o: MoveDrawingOptions): MoveDrawing {
 	 * 그 구간을 맡은 이동에 알린다. 거절되면, 이 이동이 아직 그 구간을 맡고 있거나 더 새 이동이 그 구간을 다시 그리지 않고 이어받았을
 	 * 때 그 이동의 실패다(그만둔 이동의 옛 update 가 늦게 거절해도 더 새 update 가 쓰는 구간을 거두지 않는다)
 	 */
-	const updated = (work: MoveWork, index: number, draw: SegmentDraw, segment: Segment, same: boolean, result: void | Promise<void>): void => {
+	const updated = (work: MoveWork, index: number, draw: SegmentDraw, segment: Segment, same: boolean, result: void | Promise<void>, record?: RecordTime): void => {
 		segment.serial += 1;
 		const serial = segment.serial;
 		segment.latest = 'pending';
@@ -398,6 +410,7 @@ export function createMoveDrawing(o: MoveDrawingOptions): MoveDrawing {
 		const tracking = track(work, index, draw, segment, 'updated');
 		const done: Promise<void> = drawn.then(
 			() => {
+				if (result !== undefined && !aborted(work)) record?.('readyMs');
 				tracking.pending.delete(done);
 				if (segment.serial === serial) segment.latest = 'done';
 				drawing.pending -= 1;
@@ -458,9 +471,12 @@ export function createMoveDrawing(o: MoveDrawingOptions): MoveDrawing {
 			}
 		};
 		work.loads.set(draw.segment.index.value, loading);
+		const record = o.timing?.start(draw.segment.scene.text, timingPhase(work, draw));
+		/** 이어받은 불러오기도 시작한 때의 상태로 한 번만 센다. */
 		const finished = (fresh: Fresh): void => {
 			// 한도를 넘겨 이미 끝낸 불러오기가 늦게 끝났으면 버린다(그 신호로 그만뒀으므로 거리가 없다)
 			if (loading.fresh !== undefined) return;
+			if (fresh && 'prepared' in fresh && !limit.signal.aborted) record?.('loadMs');
 			cancelLimit();
 			loading.fresh = fresh;
 			end(fresh);
@@ -613,16 +629,18 @@ export function createMoveDrawing(o: MoveDrawingOptions): MoveDrawing {
 				if ((isCurrent && !work.currentDrawn && !unfinished) || !same) {
 					let result: void | Promise<void> = undefined;
 					let thrown: { readonly error: unknown } | null = null;
+					const record = o.timing?.start(d.segment.scene.text, timingPhase(work, d));
 					try {
 						// 견주는 것은 편 덱의 입력이고, 장면에 넘기는 것은 올릴 때 옮긴 props 다
 						result = shown.placed.mounted.update(sceneInputJson(input.withProps(shown.props)));
+						record?.('drawMs');
 					} catch (error) {
 						thrown = { error };
 					}
 					if (thrown === null) {
 						shown.input = input;
 						shown.held = false;
-						updated(work, i, d, shown, same, result);
+						updated(work, i, d, shown, same, result, record);
 						if (target.segments.get(i) === shown) screen.note(shown);
 					} else {
 						failSegment(work, i, d, shown, thrown.error);
@@ -646,7 +664,9 @@ export function createMoveDrawing(o: MoveDrawingOptions): MoveDrawing {
 			}
 			if ('prepared' in fresh) fresh.claim();
 			try {
-				const segment = screen.mount(d, 'prepared' in fresh ? fresh.prepared : fresh.missing, theme, showing.timeline, showing.metas);
+				const record = o.timing?.start(d.segment.scene.text, timingPhase(work, d));
+				const segment = screen.mount(d, 'prepared' in fresh ? fresh.prepared : fresh.missing, theme, showing.timeline, showing.metas, record);
+				record?.('drawMs');
 				target.segments.set(i, segment);
 				track(work, i, d, segment, 'mounted');
 				if (target.segments.get(i) === segment) screen.note(segment);
@@ -728,7 +748,7 @@ export function createMoveDrawing(o: MoveDrawingOptions): MoveDrawing {
 	 * 전환의 t 는 이징 포트로 굽힌다. 포트가 0–1 밖의 값을 돌려주면(넘치는 곡선) 0–1 로 잘라 쓴다: 불투명도는 그 밖의 값을 갖지 못한다.
 	 * 포트가 던지거나 유한한 수가 아닌 값을 돌려주면 굽히지 못한 것이다
 	 */
-	const draw = (work: MoveWork, frame: Frame): void => {
+	const draw = (work: MoveWork, frame: Frame, tick?: number): void => {
 		work.frame = frame;
 		let raw: number;
 		try {
@@ -770,6 +790,18 @@ export function createMoveDrawing(o: MoveDrawingOptions): MoveDrawing {
 		}
 		work.draws = draws;
 		present(work);
+		// 한 틱에는 주 장면 하나만 센다. 모핑은 두 그림을 고정해 update가 없어도 프레임은 흐른다.
+		if (o.timing) {
+			const index = currentIndexOf(work);
+			const current = draws.find((d) => d.segment.index.value === index);
+			const shown = screen.current()?.segments.get(index);
+			if (tick === undefined || !current || !work.currentDrawn || shown?.first !== 'done' ||
+				work.failure || work.broken.has(index) || work.answered === 'failed' || work.morph?.waiting()) {
+				o.timing.pause();
+			} else {
+				o.timing.tick(tick, current.segment.scene.text, timingPhase(work, current));
+			}
+		}
 		if (work.morph !== null) {
 			// 모핑의 두 배경은 교차다. 들어오는 쪽의 불투명도에 이징을 한 번 거친 값이 그대로 있다.
 			const layer = draws.find((draw) => draw.visibility instanceof EnteringLayer)?.visibility;
@@ -867,7 +899,7 @@ export function createMoveDrawing(o: MoveDrawingOptions): MoveDrawing {
 				number: move,
 				morphing: morph !== null,
 				preparing: () => morph?.waiting() ?? false,
-				draw: (next) => draw(work, next),
+				draw: (next, tick) => draw(work, next, tick),
 				settle: () => {
 					work.settleAsked = true;
 					trySettle(work);

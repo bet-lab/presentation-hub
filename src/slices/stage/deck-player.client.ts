@@ -14,6 +14,7 @@ import {
 } from './deck.model.ts';
 import { readExpanderInput, readPlan, readRejected } from './deck-plan.wire.ts';
 import type { StageEffects } from './effects.client.ts';
+import type { FrameTiming } from './frame-timing.client.ts';
 import { Transition } from './segment.model.ts';
 import { readFrame } from './frame.wire.ts';
 import { playKey } from './input.client.ts';
@@ -53,6 +54,7 @@ import type {
 // 캡처 창구(capture.client.ts)와 부모 창이 없는 발표·캡처 문서가 그것으로 안다.
 
 export type DeckPlayerOptions = {
+	timing?: FrameTiming;
 	root: HTMLElement;
 	view: ViewSource;
 	resolver: (ref: string) => string;
@@ -124,6 +126,7 @@ type Session = {
 /** 재생에 넣을 사건 하나와 그것이 속한 덱 */
 type Fed = { readonly event: PlaybackEventJson; readonly session: Session };
 
+/** 재생 효과를 무대에 연결한다. 계측에는 재생에 이미 넣은 틱의 시각만 넘긴다. */
 export function createDeckPlayer(o: DeckPlayerOptions): DeckPlayer {
 	let session: Session | null = null;
 	/** 재생에 넣을 사건의 줄. 사건을 넣는 사이(효과를 실행하는 중)에 생긴 사건은 그 뒤에 차례로 넣는다 */
@@ -148,6 +151,7 @@ export function createDeckPlayer(o: DeckPlayerOptions): DeckPlayer {
 	};
 
 	const drawing = createMoveDrawing({
+		timing: o.timing,
 		root: o.root,
 		view: o.view,
 		resolver: o.resolver,
@@ -188,7 +192,9 @@ export function createDeckPlayer(o: DeckPlayerOptions): DeckPlayer {
 		cancelAuto = null;
 	};
 
+	/** 다음 틱과 프레임 간격의 시작점을 함께 거둔다. */
 	const stopTicks = (): void => {
+		o.timing?.pause();
 		cancelTick?.();
 		cancelTick = null;
 	};
@@ -222,7 +228,7 @@ export function createDeckPlayer(o: DeckPlayerOptions): DeckPlayer {
 	 * 프레임 효과를 실행한다. 이동 번호가 바뀌면 새 이동을 시작한다(그 사건이 앞으로 가는 사건이었는지를 그 이동에 둔다).
 	 * 프레임의 값이 맞지 않으면 덱을 없애고 false 다
 	 */
-	const runFrame = (current: Session, json: FrameJson, forward: boolean): boolean => {
+	const runFrame = (current: Session, json: FrameJson, forward: boolean, tick?: number): boolean => {
 		const frame = readFrame(json);
 		if (frame instanceof InvalidValue || stopAt(current.showing.plan, frame.stop) === null) {
 			fatal(current, `재생이 낸 프레임의 값이 맞지 않다: ${JSON.stringify(json)}`);
@@ -240,7 +246,7 @@ export function createDeckPlayer(o: DeckPlayerOptions): DeckPlayer {
 			current.move = move;
 			if (changed) o.watch.began(json.move);
 		}
-		move.draw(frame);
+		move.draw(frame, tick);
 		return true;
 	};
 
@@ -260,7 +266,7 @@ export function createDeckPlayer(o: DeckPlayerOptions): DeckPlayer {
 		for (const effect of result.effects) {
 			if (session !== current) return;
 			if ('frame' in effect) {
-				if (!runFrame(current, effect.frame, forward)) return;
+				if (!runFrame(current, effect.frame, forward, 'tick' in event ? event.tick : undefined)) return;
 				drew = true;
 			} else if ('settle' in effect) {
 				const move = current.move;
@@ -307,6 +313,7 @@ export function createDeckPlayer(o: DeckPlayerOptions): DeckPlayer {
 
 	/** 문서가 숨으면 tick 을 멈추고 모핑 작업을 거둔다. 다시 보이면 앞으로 가던 중이었을 때 그 자리로 건너뛴다 */
 	const onVisibility = (): void => {
+		o.timing?.interrupt();
 		if (o.effects.hidden()) {
 			stopTicks();
 			if (session?.move?.morphing) o.begin();
@@ -317,6 +324,7 @@ export function createDeckPlayer(o: DeckPlayerOptions): DeckPlayer {
 
 	/** 지금 덱을 없앤다. tick·자동 진행의 대기·가시성 듣기를 거둔다. 화면은 그대로 둔다 */
 	const drop = (): void => {
+		o.timing?.interrupt();
 		session = null;
 		ticking = false;
 		queue.length = 0;

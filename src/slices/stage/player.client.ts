@@ -18,6 +18,7 @@ import {
 } from './deck.model.ts';
 import { createDeckPlayer, type DeckPlayer } from './deck-player.client.ts';
 import { documentEffects, type StageEffects } from './effects.client.ts';
+import { createFrameTiming, type ReadFrameTiming } from './frame-timing.client.ts';
 import { Load, LoadRejected, ReplyTarget } from './load.model.ts';
 import {
 	deckRejectedJson,
@@ -107,6 +108,8 @@ export type PlayerPorts = {
 };
 
 export type PlayerOptions = PlayerPorts & {
+	/** 허브가 발표 문서에만 여는 진단 창구. 구운 문서에서는 넘기지 않는다. */
+	observeFrames?(read: ReadFrameTiming): void;
 	root: HTMLElement;
 	win: PlayerWindow;
 	resolver: (ref: string) => string;
@@ -145,6 +148,7 @@ export type Player = {
 	start(initialAt: number | null, remember: RememberPlace, openPresenter: OpenPresenter): void;
 };
 
+/** 문서 모드에 맞는 입력과 무대를 연다. close로 대기와 듣기를 거둔다. */
 export function createPlayer(o: PlayerOptions): Player {
 	const doc = o.root.ownerDocument;
 	const embedded = o.mode instanceof EmbedMode;
@@ -156,6 +160,8 @@ export function createPlayer(o: PlayerOptions): Player {
 	// 지금 일의 이동 번호. 새 일마다 하나씩 올린다. 더 큰 번호가 오면 앞 이동의 준비됨(settle)은 취소로 끝난다
 	let moves = 0;
 	const readiness = createReadiness(o.effects);
+	const timing = o.mode instanceof PresentMode && o.observeFrames ? createFrameTiming(o.effects) : undefined;
+	if (timing) o.observeFrames?.(timing.snapshot);
 
 	// 답은 허브 화면(부모 창)에만 보낸다. 발표·캡처 문서는 혼자 선 문서라 답할 곳이 없고, 같은 일을 watch 로 안다
 	const reply = (message: PlayerReplyJson): void => {
@@ -197,6 +203,7 @@ export function createPlayer(o: PlayerOptions): Player {
 		capture: capture.watch
 	});
 	const decks: DeckPlayer = createDeckPlayer({
+		timing,
 		root: o.root,
 		view: o.win,
 		resolver: o.resolver,
@@ -438,9 +445,11 @@ function documentPlayer(
 	mode: PlayerMode,
 	fontTimeout: FontTimeout,
 	resolver: PlayerOptions['resolver'],
-	importChunk: PlayerOptions['importChunk']
+	importChunk: PlayerOptions['importChunk'],
+	observeFrames?: PlayerOptions['observeFrames']
 ): Player {
 	const player = createPlayer({
+		observeFrames,
 		root,
 		win,
 		resolver,
@@ -480,7 +489,8 @@ export function startPlayer(
 ): Pick<Player, 'linkSource' | 'start'> & { presenter: string | null } {
 	const boot = documentBoot(root.ownerDocument);
 	const player = documentPlayer(root, win, ports, boot.mode, boot.fontTimeout, derivedMediaResolver(boot.derived, ports.media),
-		(url) => import(/* @vite-ignore */ url));
+		(url) => import(/* @vite-ignore */ url),
+		(read) => Object.defineProperty(win, '__deckFrameTiming', { value: read, configurable: true }));
 	return { linkSource: player.linkSource, start: player.start, presenter: boot.presenter?.path ?? null };
 }
 
