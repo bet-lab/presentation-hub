@@ -31,7 +31,7 @@ export type ExperimentPorts = {
 	verifyMediaAdd?: ExperimentMediaPorts['verifyMediaAdd'];
 };
 
-type SharedSource = { remote: string | null; media: SyncMedia };
+type SharedSource = { remote: string; media: SyncMedia; ready(): Promise<boolean> };
 type PinnedExperiment = { root: string; commit: string; valid(): Promise<boolean> };
 type Schedule = (signal: AbortSignal, save: (live: WriterCheckout) => Promise<void>) => Promise<void>;
 const headOf = async (tree: WriterCheckout) => (await readHead(await bindCheckout(tree))).text;
@@ -156,7 +156,8 @@ export function createExperimentService(hubRoot: string, writer: WriterPorts, po
 	/** 기존 사본을 덮지 않는다. 처음 고른 추적 커밋의 매체를 받지 못하면 라이브에서 새로 분기하지 않는다. */
 	async function take(live: WriterCheckout, name: string, source?: SharedSource) {
 		const previous = await owner.byName(live, name);
-		if ((!previous || 'message' in previous) && source?.remote) {
+		if ((!previous || 'message' in previous) && source) {
+			if (!await source.ready()) return reject('blocked', '라이브 쓰기와 복구 상태를 먼저 확인하세요.');
 			const target = { live, remote: source.remote };
 			const tip = (await listShared(target)).find((item) => item.name === name);
 			if (tip) {

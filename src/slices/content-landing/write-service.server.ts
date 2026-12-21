@@ -187,7 +187,10 @@ export function createWriteService<C extends { commit: string }>(roots: Roots, p
 		const command = await experimentRequest(request, options.localOrigin);
 		if (command instanceof Response) return command;
 		if (!experiments) return experimentDisabled();
-		return authorized((_, writer) => experiments.apply(writer, command, ports.sync), experimentDisabled, experimentUnknown);
+		const sync = ports.sync;
+		return authorized((tx, writer) => experiments.apply(writer, command, sync?.remote ? {
+			remote: sync.remote, media: sync.media, ready: async () => (await tx.recover()).problem === null
+		} : undefined), experimentDisabled, experimentUnknown);
 	};
 
 	/** 수동 sync는 일정이 내부에서 큐를 열므로 여기서 다시 줄 세우지 않는다. */

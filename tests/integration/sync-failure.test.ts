@@ -198,3 +198,22 @@ it('재시작해도 마지막 성공 시각과 수동 중단을 유지하고 명
 	expect(await server.run()).toMatchObject({ state: 'synced', head: remote });
 	expect(clocks.size).toBe(1);
 });
+
+it('라이브에 바깥 수정이 남으면 새 공유 실험을 받지 않고 기존 실험의 저장은 계속한다', async () => {
+	const { open, advance, first, a, base } = await fixture();
+	const server = open();
+	const take = (name: string) => server.experiment(post({ action: 'try', name }));
+	expect((await take('local')).status).toBe(200);
+	const root = first + '.workspaces/local';
+	const checkout = (await commandCheckout(root, process.env))?.checkout;
+	await advance('공유된 편집', 'remote');
+	await server.run();
+	await writeFile(join(first, 'article.txt'), '별도 수정');
+	expect((await take('remote')).status).toBe(409);
+	expect(await a('branch', '--list', 'remote')).toBe('');
+	expect((await take('local')).status).toBe(200);
+	await writeFile(join(root, 'article.txt'), '미반영 실험 변경');
+	expect((await server.experiment(post({ action: 'save', branch: 'local', checkout }))).status).toBe(200);
+	expect((await a('rev-parse', 'local')).trim()).not.toBe(base);
+	expect(await readFile(join(first, 'article.txt'), 'utf8')).toBe('별도 수정');
+});
