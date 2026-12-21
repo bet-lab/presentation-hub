@@ -130,7 +130,7 @@ const errorJson = (problem: ThemeProblem): { rule: string; message: string } => 
 	if (problem instanceof ThemeFontFaceDuplicate) {
 		return {
 			rule: 'theme-font-face-duplicate',
-			message: `${at(problem.line)}의 @font-face가 ${at(problem.first)}와 가족·굵기·기울기·폭·글자 범위가 같다(${problem.family.text})`
+			message: `${at(problem.first)}과 ${at(problem.line)}의 @font-face가 같은 가족·굵기·기울기·폭·글자 범위를 지정한다(${problem.family.text})`
 		};
 	}
 	if (problem instanceof ThemeFontFaceName) {
