@@ -7,14 +7,28 @@
 	<style>
 		* { box-sizing: border-box; }
 		body { margin: 0; background: white; color: #18181b; font: 16px/1.5 system-ui, sans-serif; }
-		main { display: grid; gap: 24px; max-width: 70ch; margin: auto; padding: 24px; }
+		main {
+			display: grid;
+			grid-template-columns: minmax(0, 1fr);
+			gap: 24px;
+			max-width: 70ch;
+			margin: auto;
+			padding: clamp(8px, 12vw, 24px);
+			word-break: keep-all;
+			overflow-wrap: anywhere;
+		}
 		h1, h2, p, figure { margin: 0; }
 		h1 { font-size: 26px; line-height: 1.2; }
 		h2 { font-size: 19px; }
-		p, figcaption { margin-top: 8px; color: #52525b; word-break: keep-all; }
+		p, figcaption { margin-top: 8px; color: #52525b; }
 		figure { margin-top: 12px; }
 		img { display: block; width: 100%; height: auto; }
-		.strip { display: grid; grid-template-columns: max-content repeat(3, 28px); align-items: center; gap: 6px; }
+		.strip {
+			display: grid;
+			grid-template-columns: max-content repeat(3, minmax(0, 28px));
+			align-items: center;
+			gap: clamp(3px, 3vw, 6px);
+		}
 		.cell { aspect-ratio: 1; background: #e4e4e7; }
 		.lit { background: #0072b2; }
 		.center { grid-column: 3; }
