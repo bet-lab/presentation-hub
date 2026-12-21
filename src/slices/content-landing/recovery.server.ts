@@ -3,6 +3,8 @@ import { lstatSync, unlinkSync } from 'node:fs';
 import { join } from 'node:path';
 import { gitBytes } from '../../platform/git.server.ts';
 import { checkAnchor, readHead, type Checkout } from './checkout.server.ts';
+import { checkDeletedDecks } from './deleted-decks.server.ts';
+import { keepsIgnored } from './ignore-rules.server.ts';
 import { advances, blob, difference, readIndex, treeOf, type Tree } from './objects.server.ts';
 import { decideRecovery } from './recovery.decide.ts';
 import { compareDisk, publishFile, regularFile, restoreFile, sameChanges } from './worktree.server.ts';
@@ -162,11 +164,15 @@ export async function recover(site: Checkout, progress?: WriteProgress, expected
 	// 기록이 있을 때 제삼의 인덱스를 만나도 앞뒤 어느 쪽인지 추측하지 않는다.
 	if (foreignIndex(site, index, tree, other)) return report(head, 'journal', paths);
 	if (action instanceof FinishWrite) {
+		if (!await keepsIgnored(site, other, tree, paths) || !checkDeletedDecks(site, record, tree)) return report(head, 'journal', paths);
 		if (!await restore(site, head, tree, record, disk.changes, progress)) return report(head, 'conflict');
 		const now = await readIndex(site);
+		// 파일을 지운 뒤 들어온 무시 파일은 compareDisk에 잡히지 않는다. 인덱스를 옮기기 전에 다시 본다.
 		if (foreignIndex(site, now, tree, other) ||
 			(await compareDisk(site, tree, other))?.different.length !== 0 ||
+			!checkDeletedDecks(site, record, tree) ||
 			!await alignIndex(site, head, tree, other, record, progress)) return report(head, 'conflict');
+		if (!checkDeletedDecks(site, record, tree, true)) return report(head, 'conflict');
 	} else if (!(action instanceof CancelWrite)) {
 		const impossible: never = action;
 		return impossible;

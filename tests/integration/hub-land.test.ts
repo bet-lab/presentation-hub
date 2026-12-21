@@ -41,13 +41,13 @@ async function commit(root: string) {
 	return (await git('rev-parse', 'HEAD')).trim();
 }
 
-async function setup(format: 'sha1' | 'sha256' = 'sha1', bake = false) {
+async function setup(format: 'sha1' | 'sha256' = 'sha1', ignore = 'node_modules/\n', bake = false) {
 	const content = await copyExampleContent();
 	cleanup.push(content.cleanup);
 	const { root } = content;
 	const git = gitIn(root);
 	await git('init', '--quiet', '--object-format=' + format, '-b', 'main');
-	await writeFile(join(root, '.gitignore'), 'node_modules/\n');
+	await writeFile(join(root, '.gitignore'), ignore);
 	// 통합 시험에서는 그려 보는 검사를 요구하지 않는 장면을 쓴다. 브라우저 시험은 원래 예제의 미리보기까지 검사한다.
 	await unlink(join(root, 'scenes/sample-card/preview.json'));
 	if (bake) await rename(join(root, 'decks'), join(dirname(root), 'examples'));
@@ -216,6 +216,82 @@ it('설치와 장면·덱·테마·타입·빌드 검사 및 병합이 실패하
 		if (name.startsWith('themes/')) await unlink(target);
 		else await writeFile(target, await readFile(join(root, name)));
 	}
+});
+
+it('무시 규칙을 바꿔 로컬 파일을 노출하는 반영은 거절하고 재시작 뒤에도 앞 세대를 연다', async () => {
+	const rules = 'node_modules/\nnotes.local\n';
+	const { start, root, draft, initial, head } = await setup('sha1', rules);
+	await writeFile(join(root, 'notes.local'), 'local');
+	await writeFile(join(draft, '.gitignore'), 'node_modules/\n');
+	await putDeck(draft, 'book', book('후보'));
+	await commit(draft);
+	const hub = await start();
+	const first = await list(hub);
+	const events = await subscribe(hub, first);
+	const index = await readFile(join(root, '.git/index'));
+	const result = await post(hub, { branch });
+	expect(result.status, hub.output()).toBe(409);
+	expect(await result.json()).toMatchObject({ state: 'rejected' });
+	expect((await post(hub, { branch: 'missing' })).status).toBe(404);
+	expect(await list(hub)).toEqual(first);
+	expect(events()).toEqual(notices(first));
+	await hub.close();
+	const restarted = await list(await start());
+	expect(restarted.generation).toBe(first.generation);
+	expect(restarted.decks).toEqual(first.decks);
+	expect(await head()).toBe(initial);
+	expect(await readFile(join(root, '.git/index'))).toEqual(index);
+	expect(await readFile(join(root, '.gitignore'), 'utf8')).toBe(rules);
+	expect(await readFile(join(root, 'notes.local'), 'utf8')).toBe('local');
+	await expect(stat(join(root, journal))).rejects.toMatchObject({ code: 'ENOENT' });
+});
+
+it('삭제한 덱은 반영과 재시작 뒤 모두 목록에서 사라지고 읽기 오류도 남지 않는다', async () => {
+	const { start, root, draft, head, git } = await setup();
+	await unlink(join(draft, deck));
+	const target = await commit(draft);
+	const hub = await start();
+	expect((await list(hub)).decks.some(item => item.id === 'book')).toBe(true);
+	const result = await post(hub, { branch });
+	expect(await result.json()).toEqual({ state: 'landed', head: target });
+	const after = await list(hub);
+	expect(after.decks.some(item => item.id === 'book')).toBe(false);
+	await hub.close();
+	expect((await list(await start())).decks).toEqual(after.decks);
+	expect(await head()).toBe(target);
+	expect(await git('status', '--porcelain')).toBe('');
+	await expect(stat(join(root, dirname(deck)))).rejects.toMatchObject({ code: 'ENOENT' });
+});
+
+it('덱 삭제 중단 뒤 생긴 로컬 파일을 보존하고 원래 반영 보고서로만 재개한다', { timeout: 120_000 }, async () => {
+	const { start, root, draft, head, git } = await setup('sha256', 'node_modules/\nnotes.local\n');
+	await unlink(join(draft, deck));
+	const target = await commit(draft);
+	const hub = await start();
+	await list(hub);
+	const lock = join(root, '.git/index.lock');
+	await writeFile(lock, 'locked', { flag: 'wx' });
+	expect((await post(hub, { branch })).status).toBe(503);
+	expect(await head()).toBe(target);
+	const record = await readFile(join(root, journal));
+	const index = await readFile(join(root, '.git/index'));
+	const note = join(root, dirname(deck), 'notes.local');
+	await mkdir(dirname(note), { recursive: true });
+	await writeFile(note, 'keep');
+	await unlink(lock);
+	await putDeck(draft, 'book', book('다음 판'));
+	await commit(draft);
+	expect((await post(hub, { branch: 'missing' })).status).toBe(503);
+	expect((await fetch(hub.url + '/decks.json')).status).toBe(503);
+	expect(await readFile(join(root, journal))).toEqual(record);
+	expect(await readFile(join(root, '.git/index'))).toEqual(index);
+	expect(await readFile(note, 'utf8')).toBe('keep');
+	await rename(note, join(dirname(root), 'saved'));
+	expect((await post(hub, { branch: 'missing' })).status).toBe(404);
+	expect((await list(hub)).decks.some(item => item.id === 'book')).toBe(false);
+	expect(await head()).toBe(target);
+	expect(await git('status', '--porcelain')).toBe('');
+	await expect(stat(join(root, journal))).rejects.toMatchObject({ code: 'ENOENT' });
 });
 
 /** 잠금 파일만 바꾼 척해도 통과하지 않도록, 새 패키지의 코드를 장면이 실제로 가져와야 빌드된다. */
@@ -430,7 +506,7 @@ it('관리 실험은 저장소를 확인한 뒤 저장 전 커밋을 넘기고 �
 });
 
 it('실험 반영 뒤 실제 라이브 원본을 대조해 한 번만 게시하고 자동 굽기까지 마친다', { timeout: 120_000 }, async () => {
-	const { root, draft, cli, start } = await setup('sha1', true);
+	const { root, draft, cli, start } = await setup('sha1', undefined, true);
 	const barrier = await builderBarrier();
 	cleanup.push(barrier.cleanup);
 	const hub = await start(barrier);
