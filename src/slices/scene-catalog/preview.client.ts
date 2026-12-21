@@ -7,11 +7,19 @@ export type Preview = {
 	close(): void;
 };
 
+/** drawn은 마지막으로 확인한 값이다. 같은 값으로 돌아와도 지금 보낸 순번에 답이 있어야 갱신이 끝난다. */
+export type PreviewState = {
+	drawn: number | null;
+	pending: boolean;
+	failure: string | null;
+	notice: string | null;
+};
+
 /**
  * 새 문서가 다 읽힌 뒤 한 번 호출한다. 같은 창·문서에서 이번 load 에 대한 답만 받는다.
  * 올리기를 기다리는 동안에는 가장 최근 진행도를 기억하고, 이후에는 프레임당 한 번만 보낸다.
  */
-export function startPreview(frame: HTMLIFrameElement, load: LoadMessageJson, report: (progress: number | null, error: string | null) => void): Preview {
+export function startPreview(frame: HTMLIFrameElement, load: LoadMessageJson, report: (state: PreviewState) => void): Preview {
 	const target = frame.contentWindow;
 	const doc = frame.contentDocument;
 	const scene = load.scene.id;
@@ -20,6 +28,7 @@ export function startPreview(frame: HTMLIFrameElement, load: LoadMessageJson, re
 	let revision = 0;
 	let answered = 0;
 	let drawn: number | null = null;
+	let notice: string | null = null;
 	let wanted: number = load.input.progress;
 	let sent: number | null = wanted;
 	let pending: number | null = null;
@@ -34,6 +43,7 @@ export function startPreview(frame: HTMLIFrameElement, load: LoadMessageJson, re
 			pending = null;
 			if (!current() || wanted === sent) return;
 			sent = wanted;
+			report({ drawn, pending: true, failure: null, notice });
 			target?.postMessage(progressMessage(load.seq, scene, ++revision, sent), location.origin);
 		});
 	};
@@ -42,16 +52,25 @@ export function startPreview(frame: HTMLIFrameElement, load: LoadMessageJson, re
 	const receive = (event: MessageEvent) => {
 		if (event.origin !== location.origin || event.source !== target || !current()) return;
 		const reply = readPlayerReply(event.data);
-		if (!reply || reply.seq !== load.seq || reply.scene !== scene) return;
+		if (!reply || reply.seq !== load.seq) return;
+		// 테마 알림은 장면 이름 없이 이 load의 끝 답 바로 앞에 온다. progress로 테마는 바뀌지 않는다.
+		if (reply.type === 'theme-unavailable' || reply.type === 'font-unavailable') {
+			if (!waiting || !('theme' in load) || reply.theme !== load.theme.id) return;
+			notice = reply.type === 'theme-unavailable'
+				? '기본 테마를 불러오지 못해 테마 없이 표시합니다.'
+				: '일부 글꼴을 불러오지 못해 대체 글꼴로 표시합니다.';
+			return;
+		}
+		if (reply.scene !== scene) return;
 		if (reply.type === 'mounted' || reply.type === 'failed') {
 			if (!waiting) return;
 			waiting = false;
 			if (reply.type === 'failed') {
-				report(null, reply.message);
+				report({ drawn: null, pending: false, failure: reply.message, notice });
 				return;
 			}
 			drawn = sent;
-			report(drawn, null);
+			report({ drawn, pending: wanted !== drawn, failure: null, notice });
 			schedule();
 		} else if (drawn !== null && sent !== null && reply.revision === revision && revision > answered) {
 			answered = revision;
@@ -61,7 +80,7 @@ export function startPreview(frame: HTMLIFrameElement, load: LoadMessageJson, re
 				return;
 			}
 			if (reply.type === 'updated') drawn = sent;
-			report(drawn, reply.type === 'update-failed' ? reply.message : null);
+			report({ drawn, pending: false, failure: reply.type === 'update-failed' ? reply.message : null, notice });
 		}
 	};
 	addEventListener('message', receive);

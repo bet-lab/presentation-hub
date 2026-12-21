@@ -168,6 +168,19 @@ describe('허브 화면과 플레이어의 메시지', () => {
 		expect(kindOf(none)).toBe('NoTheme');
 	});
 
+	it('장면 화면은 load의 번호를 담은 테마·글꼴 알림도 읽는다', () => {
+		const notices: PlayerReplyJson[] = [
+			{ type: 'theme-unavailable', seq: 2, theme: 'default' },
+			{ type: 'font-unavailable', seq: 2, theme: 'default', fonts: ['https://hub.test/type.woff2'] }
+		];
+		expect(notices.map(readPlayerReply)).toEqual(notices);
+		for (const notice of notices) {
+			expect(readPlayerReply({ ...notice, seq: -1 })).toBeNull();
+			expect(readPlayerReply({ ...notice, theme: null })).toBeNull();
+		}
+		expect(readPlayerReply({ ...notices[1], fonts: [123] })).toBeNull();
+	});
+
 	it('플레이어를 넣은 화면은 deck·key·theme 의 답 여섯 가지를 모두 읽고, load 의 답은 읽지 않는다', () => {
 		const embed: EmbedReplyJson[] = [
 			{ type: 'transition', seq: 1, move: 2, segment: 'title', requested: 'morph', actual: 'morph', matched: ['heading'],
