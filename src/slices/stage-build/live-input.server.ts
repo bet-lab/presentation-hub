@@ -1,4 +1,6 @@
 import { createHash } from 'node:crypto';
+import { statSync } from 'node:fs';
+import { join } from 'node:path';
 import type { BakeSelectionJson } from './auto-bake.wire.ts';
 import type { BakePorts } from './bake-command.server.ts';
 import { bakeInputHashes } from './bake-sources.server.ts';
@@ -28,6 +30,22 @@ export type LiveInput = {
 };
 
 const hash = (value: object): string => createHash('sha256').update(JSON.stringify(value)).digest('hex');
+
+/**
+ * 매체 확인 도중 후보의 바이트나 선택 순서가 바뀌었는지 게시 직전까지 대조한다.
+ * 관계는 파일 이름으로 정해지므로 해당 원본의 관계 폴더만 본다. 빠진 후보도 위치를 고정한다.
+ */
+export function mediaStamp(contentRoot: string, homes: readonly string[], hashes: readonly string[]): string {
+	const paths = hashes.flatMap((hash) => [
+		join(contentRoot, 'media/derived', hash),
+		join(contentRoot, 'media/meta', hash.slice(0, 2), hash + '.json'),
+		...homes.map((home) => join(home, hash.slice(0, 2), hash))
+	]);
+	return paths.map((path) => {
+		const file = statSync(path, { bigint: true, throwIfNoEntry: false });
+		return file && [file.dev, file.ino, file.mode, file.size, file.mtimeNs, file.ctimeNs].join(':');
+	}).join('/');
+}
 
 /** 세대 전체의 id는 사본을 확인할 때만 쓴다. 무관한 장면·테마가 바뀌어도 이 서명은 같다. */
 export function renderKey(current: GenerationsJson, deck: Pick<LiveInput, 'scenes' | 'theme'>): string {

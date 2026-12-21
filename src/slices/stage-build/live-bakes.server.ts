@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { createBakeQueue, type BakeJob } from './bake-queue.server.ts';
 import { deckStamp, watchBakeInputs, type BakeChangeJson } from './bake-watch.server.ts';
 import { buildNotice, greeting, sceneMetasOf, type BuildNoticeJson, type DeckIssueJson, type GenerationsJson, type SceneMetaListJson } from './generation.wire.ts';
-import { inputOf, type OpenedInput, readLiveInput, renderKey, type InputPorts, type LiveInput } from './live-input.server.ts';
+import { inputOf, mediaStamp, type OpenedInput, readLiveInput, renderKey, type InputPorts, type LiveInput } from './live-input.server.ts';
 import { publishLive, type BakeStatusJson, type PublishOptions } from './live-publish.server.ts';
 import type { TreeWatch, WatchMode } from './tree-watch.server.ts';
 import { createGenerations, type WatchChangeJson } from './watch.server.ts';
@@ -90,16 +90,20 @@ export function createLiveBakes(o: Options) {
 		const { id } = job;
 		const entry = entries.get(id);
 		if (!entry) return;
+		const homes = entry.source.media.length ? await o.objectHomes() : [];
+		const media = () => mediaStamp(contentRoot, homes, entry.source.media);
+		const before = media();
+		const unchanged = () => job.isCurrent() && media() === before && entry.stamp === deckStamp(contentRoot, id);
 		const confirm = async () => {
 			if (!job.isCurrent()) return null;
 			await generations.idle();
 			const current = await generations.current();
-			if (!job.isCurrent() || !current.lastBuild?.ok) return null;
+			if (!unchanged() || !current.lastBuild?.ok) return null;
 			const read = await readLiveInput(contentRoot, id, current, o);
-			return job.isCurrent() && read?.state === 'checking' && read.input === entry.source.input
+			return unchanged() && read?.state === 'checking' && read.input === entry.source.input
 				? current.lastBuild.generation : null;
 		};
-		const result = await publishLive(o, job, entry.source, confirm);
+		const result = await publishLive(o, job, entry.source, confirm, unchanged);
 		if (!job.isCurrent() || !result || entries.get(id) !== entry) return;
 		if (result === 'busy') return result;
 		if (result === 'changed' || result === 'rebuild') {

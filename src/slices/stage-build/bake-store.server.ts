@@ -232,7 +232,8 @@ async function retire(home: Shelf, id: string, name: string): Promise<void> {
 export async function withBakeStaging(
 	input: BakeStoreInput,
 	run: (stagingDir: string) => Promise<BakeResultJson | null>,
-	isCurrent: () => boolean | Promise<boolean>
+	isCurrent: () => boolean | Promise<boolean>,
+	unchanged: () => boolean = () => true
 ): Promise<BakeCompletionJson | null> {
 	if (!await isCurrent()) return null;
 	const home = await shelf(input);
@@ -270,7 +271,7 @@ export async function withBakeStaging(
 		linked = name;
 		if (!await isCurrent()) return null;
 		// 마지막 판 확인과 교체 사이에 감시 콜백이 끼어들지 않게 한다.
-		if (realpathSync(home.dir) !== home.dir || readlinkSync(pointer) !== name || current(home) !== previous) return null;
+		if (realpathSync(home.dir) !== home.dir || readlinkSync(pointer) !== name || current(home) !== previous || !unchanged()) return null;
 		renameSync(pointer, join(home.dir, '.current'));
 		published = true;
 		// 교체 뒤 정리 실패가 이미 게시한 판정을 뒤집지 않는다.

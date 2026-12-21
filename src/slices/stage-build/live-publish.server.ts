@@ -45,7 +45,7 @@ export function bakeStatus(record: BakeCompletionJson): BakeStatusJson {
  * confirm은 매번 현재 덱과 실제 매체를 다시 대조하고, 일치하면 그때의 세대 id를 돌려준다.
  */
 export async function publishLive(
-	o: PublishOptions, job: BakeJob, source: LiveInput, confirm: () => Promise<string | null>
+	o: PublishOptions, job: BakeJob, source: LiveInput, confirm: () => Promise<string | null>, unchanged: () => boolean
 ): Promise<BakeStatusJson | 'busy' | 'changed' | 'rebuild' | null> {
 	const { hubRoot, contentRoot, cacheDir, cachePath, dataDir, verifier } = o;
 	const { id, signal } = job;
@@ -85,7 +85,7 @@ export async function publishLive(
 			canvas: source.canvas, segmentIds
 		}, signal);
 		return { htmlHash: built.htmlHash, zipHash: built.zipHash, verdict: { hasPlaceholder, comparison } };
-	}, current);
+	}, current, unchanged);
 	if (!job.isCurrent()) return null;
 	if (retry) return retry;
 	return result && await current() ? bakeStatus(result) : 'changed';

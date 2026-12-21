@@ -1,0 +1,107 @@
+/** 실제 빌더와 저장소를 함께 돌린다. 브라우저 비교 결과만 고정해 저장과 게시 순서를 제어한다. */
+import { readdirSync, readlinkSync, writeFileSync } from 'node:fs';
+import { readFile, readlink, rename } from 'node:fs/promises';
+import { join } from 'node:path';
+import { expect, it, type TestContext } from 'vitest';
+import { bakePorts } from '../../src/apps/cli/bake-ports.ts';
+import { listDecks } from '../../src/slices/deck-catalog/index.server.ts';
+import { bakeCandidates, objectHomes, openMediaShelf } from '../../src/slices/media/index.server.ts';
+import { createLiveBakes, type LiveVerifier } from '../../src/slices/stage-build/index.server.ts';
+import { readCheckout } from '../../src/slices/workspaces/index.server.ts';
+import { BUILDER, HUB, copyExampleContent, tempDir } from '../helpers/build.ts';
+import { deckJson, putDeck } from '../helpers/decks.ts';
+
+const id = 'test';
+const version = { engine: 'chromium', browser: '123', comparator: '1' } as const;
+const image = 'fffa7f97b54be645c45ec17f6dc9815413e777d6950e68372ca0dfcf6de50946';
+const wait = { timeout: 40_000 };
+
+/** 한 자리의 통과 기록을 브라우저 설치와 무관하게 돌려준다. */
+const compare: LiveVerifier['compare'] = async ({ segmentIds }) => ({
+	ok: true, version, failures: [],
+	checks: segmentIds.flatMap((segmentId, stop) => {
+		const check = { segmentId, stop, pixels: 0, channel: 0 };
+		return [
+			{ ...check, format: 'hub', phase: 'repaint' }, { ...check, format: 'inline', phase: 'repaint' },
+			{ ...check, format: 'folder', phase: 'repaint' }, { ...check, format: 'inline', phase: 'compare' },
+			{ ...check, format: 'folder', phase: 'compare' }
+		];
+	})
+});
+
+/** 한 덱의 제목을 바꿔 구운 파일과 실제 덱을 구분한다. */
+const deck = (title: string) => deckJson({
+	id, title, segments: [{ id: 'Intro', scene: 'full-image', sceneVersion: 1, seed: 1, props: { image: 'media:' + image, caption: title }, beats: [] }]
+});
+
+/** 새 내용·보관 폴더에서 시작해 통과한 뒤에만 호출자에게 넘긴다. */
+async function start({ onTestFinished }: TestContext) {
+	const content = await copyExampleContent();
+	onTestFinished(content.cleanup);
+	const tmp = await tempDir('ph-live-publication-');
+	onTestFinished(tmp.cleanup);
+	const roots = { hubRoot: HUB, contentRoot: content.root };
+	const cacheDir = join(tmp.dir, 'cache');
+	const dataDir = join(tmp.dir, 'data');
+	const dir = join(dataDir, 'bakes', id);
+	const file = join(content.root, 'decks', id, 'deck.json');
+	await rename(join(content.root, 'decks'), join(content.root, 'unused'));
+	await putDeck(content.root, id, deck('A'));
+	const shelf = openMediaShelf(roots, { readCheckout });
+	const revisions: string[] = [];
+	const media = { check: async () => {} };
+	const live = createLiveBakes({
+		...roots, ...bakePorts, builderJs: BUILDER, cacheDir, cachePath: cacheDir, dataDir, origin: 'http://localhost',
+		skipBake: false, watchMode: 'poll',
+		objectHomes: () => objectHomes(roots, readCheckout),
+		list: (scenes) => listDecks({ contentRoot: content.root, scenes }),
+		candidates: (uses) => bakeCandidates(content.root, uses),
+		select: (uses) => shelf.selectForBake({ contentRoot: content.root, uses }),
+		derived: (uses) => shelf.derived({ contentRoot: content.root, uses }),
+		verified: async (hash) => {
+			const result = await shelf.verified(hash);
+			await media.check();
+			return result;
+		},
+		verifier: { version: async () => version, compare, close: async () => {} },
+		publish: (notice) => { if (notice.event === 'decks') revisions.push(notice.data.revision); }
+	});
+	onTestFinished(live.close);
+	const status = async () => (await live.decks()).decks[0]?.bake;
+	await expect.poll(async () => (await status())?.state, wait).toBe('ready');
+	return { file, dir, media, status, revisions, roots, cacheDir, dataDir };
+}
+
+it('마지막 매체 확인에서 C로 저장하면 B를 게시하지 않고 A를 지키다가 C만 게시한다', async (ctx) => {
+	const { file, dir, media, status } = await start(ctx);
+	const pointer = join(dir, '.current');
+	const first = await readlink(pointer);
+	const paused = Promise.withResolvers<void>();
+	const resume = Promise.withResolvers<void>();
+	let saved = false;
+	const seen = new Set<string>();
+	media.check = async () => {
+		if (saved) seen.add(readlinkSync(pointer));
+		else if (readdirSync(dir).some((name) => name.startsWith('.next-'))) {
+			paused.resolve();
+			await resume.promise;
+		}
+	};
+	try {
+		writeFileSync(file, deck('B'));
+		await paused.promise;
+		writeFileSync(file, deck('C'));
+		saved = true;
+	} finally {
+		resume.resolve();
+	}
+	await expect.poll(() => seen.size, wait).toBeGreaterThan(0);
+	expect([...seen]).toEqual([first]);
+	expect(await readlink(pointer)).toBe(first);
+	expect(await readFile(join(dir, 'last-passed/deck.html'), 'utf8')).toContain('"title":"A"');
+	await expect.poll(async () => (await status())?.state, wait).toBe('ready');
+	const final = await readlink(pointer);
+	expect(final).not.toBe(first);
+	expect([...seen].every((name) => name === first || name === final)).toBe(true);
+	expect(await readFile(join(dir, 'latest/deck.html'), 'utf8')).toContain('"title":"C"');
+});
