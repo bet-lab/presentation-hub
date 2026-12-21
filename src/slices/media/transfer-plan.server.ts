@@ -75,3 +75,18 @@ export function mediaTransferPlan(files: readonly MediaFileJson[], originals?: r
 	}
 	return [...needed].sort().map(requireObject);
 }
+
+/** 공유·동기화에서는 미사용 메타도 전송한다. 원본이 메타 목록에서 통째로 빠진 경우도 전송 전에 잡는다. */
+export function contentTransferPlan(
+	files: readonly MediaFileJson[],
+	library: { ok: true; value: { hashes: readonly string[] } } | { ok: false },
+	deckHashes: readonly string[]
+): MediaObjectJson[] {
+	if (!library.ok) throw new Error('라이브러리의 참조를 확인하세요.');
+	const all = mediaTransferPlan(files);
+	const registered = new Set(all.map(({ sha256 }) => sha256));
+	for (const hash of [...deckHashes, ...library.value.hashes]) {
+		if (!registered.has(hash)) throw new Error(`참조한 매체의 메타가 없습니다. ${hash}`);
+	}
+	return all;
+}

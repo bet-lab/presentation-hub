@@ -5,7 +5,7 @@ import { editItem, itemPieces, readItems, type LibraryItemJson } from './item.wi
 import type { ChangeItem, HasReference, ReferenceFile, ReferenceResult, ReferenceTarget } from './ports.ts';
 import { readReasons, reasonBook, type ReasonsJson } from './reasons.wire.ts';
 
-export { itemPath, itemPieces, readReasons };
+export { decodeFile as decodeLibraryJson, itemPath, itemPieces, readReasons };
 export type { LibraryItemJson, ItemPatchJson } from './item.wire.ts';
 export type { ReasonsJson } from './reasons.wire.ts';
 export type { ChangeItem, HasReference, ReferenceFile, ReferenceIssue, ReferenceResult, ReferenceTarget } from './ports.ts';

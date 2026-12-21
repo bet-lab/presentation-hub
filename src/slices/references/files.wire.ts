@@ -2,6 +2,8 @@
 import { issue, REASONS_PATH } from './file.values.ts';
 import { ItemId } from './item.values.ts';
 
+type JsonValue = string | number | boolean | null | JsonValue[] | { [key: string]: JsonValue };
+
 /** 한 파일의 경계. 여기서 id를 꺼낸 뒤 파일 안의 id도 같은지 확인한다. */
 export function itemPath(id: string): string | null {
 	return ItemId.parse(id)?.path() ?? null;
@@ -30,7 +32,7 @@ export function decodeFile(file: string, bytes: Uint8Array) {
 	try {
 		const text = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(bytes);
 		let fields = 0;
-		const value: unknown = JSON.parse(text, (_key, entry: unknown) => {
+		const value: JsonValue = JSON.parse(text, (_key, entry: unknown) => {
 			if (entry !== null && typeof entry === 'object' && !Array.isArray(entry)) fields += Object.keys(entry).length;
 			return entry;
 		});

@@ -1,0 +1,240 @@
+/** 빌드한 허브와 CLI를 일회용 Git 기기 둘과 빈 매체 저장소에서 실행한다. */
+import { createHash } from 'node:crypto';
+import { existsSync } from 'node:fs';
+import { mkdir, readFile, symlink, unlink, writeFile } from 'node:fs/promises';
+import { dirname, join, relative } from 'node:path';
+import sharp from 'sharp';
+import { describe, expect, it } from 'vitest';
+import { readLibrary, readLibraryFolder } from '../../src/apps/library.server.ts';
+import { bindCheckout } from '../../src/slices/content-landing/checkout.server.ts';
+import { readLibraryFiles } from '../../src/slices/content-landing/committed-files.server.ts';
+import { FIXTURE_CONTENT, HUB } from '../helpers/build.ts';
+import { deckJson, putDeck } from '../helpers/decks.ts';
+import { startHub, type Hub } from '../helpers/hub.ts';
+import { hubCheck, linkContent, run } from '../helpers/hub-commands.ts';
+import { PROBE_IMAGE } from '../helpers/media.ts';
+import { syncRepos } from '../helpers/sync-repos.ts';
+
+const itemPath = 'library/items/deck-paper.json';
+const setPath = 'library/sets/paper.json';
+const statementPath = 'library/statements/quiet.json';
+const collected = { at: '2026-12-22T00:00:00Z', how: '직접 제작' };
+const item = {
+	v: 1, kind: 'deck', id: 'deck-paper', title: '도입', collected, tags: [], rights: { note: '직접 제작' },
+	media: [PROBE_IMAGE], detail: { pages: [{ image: PROBE_IMAGE }] }, marks: { like: true, note: '판정 원문' }
+};
+const group = {
+	v: 1, id: 'paper', name: '도입', about: [], members: [{ item: item.id, piece: 'page-1' }], created: collected
+};
+const statement = { v: 1, id: 'quiet', text: '여백을 넓게', basis: 'guess', scope: group.id, state: 'open' };
+const original = PROBE_IMAGE.slice(6);
+const object = (hash: string) => join('objects', hash.slice(0, 2), hash);
+const meta = (hash: string) => join('media/meta', hash.slice(0, 2), hash + '.json');
+const device = (root: string, hash: string) => join(root, '.git/hub/media', object(hash));
+
+/** 작업 사본에 일반 파일 하나를 넣는다. */
+async function put(root: string, path: string, data: string | Buffer) {
+	const file = join(root, path);
+	await mkdir(dirname(file), { recursive: true });
+	await writeFile(file, data);
+}
+
+/** 허브가 보내는 동기화만 사용하고 시험 도중 타이머가 다음 회차를 시작하지 않게 한다. */
+async function machine(repos: Awaited<ReturnType<typeof syncRepos>>, content: string) {
+	const hub = await startHub({ content, env: {
+		HUB_SYNC_REMOTE: 'origin', HUB_MEDIA_STORE: repos.store, HUB_AUTOSAVE_MS: '120000',
+		HUB_SYNC_INTERVAL_MS: '120000', HUB_SYNC_QUIET_MS: '120000', pnpm_config_offline: 'true'
+	} });
+	repos.close.push(hub.close);
+	return hub;
+}
+
+/** 저장소 외부에서 호출하는 명령과 작업 사본에서 호출하는 명령의 실제 종료 코드를 대조한다. */
+async function cli(hub: Hub, cwd: string, code: number, ...args: string[]) {
+	const result = await run(process.execPath, [join(HUB, 'build/hub.js'), '--server', hub.url, ...args], cwd);
+	expect(result.code, result.output + hub.output()).toBe(code);
+	return result.output;
+}
+
+/** 거절 전후의 라이브 HEAD와 인덱스, 실제 파일, 게시한 세대가 모두 같아야 한다. */
+async function live(hub: Hub, { a, first }: Awaited<ReturnType<typeof syncRepos>>) {
+	const response = await fetch(hub.url + '/decks.json');
+	expect(response.status, hub.output()).toBe(200);
+	const { generation } = await response.json();
+	expect(generation).toMatch(/^[0-9a-f]{16}$/);
+	return {
+		head: await a('rev-parse', 'HEAD'), index: await a('ls-files', '-s'), generation,
+		files: await Promise.all([itemPath, setPath, statementPath, 'article.txt'].map(async (name) =>
+			existsSync(join(first, name)) ? readFile(join(first, name), 'utf8') : null))
+	};
+}
+
+/** 원본, 같은 역할의 서로 다른 두 판과 사용하지 않는 등록분을 기기에만 둔다. */
+async function media(first: string, draft: string) {
+	const png = await readFile(join(FIXTURE_CONTENT, 'media', object(original)));
+	/** 실제 바이트에서 해시와 메타를 계산한다. Git에는 메타만 넣는다. */
+	async function register(bytes: Buffer, type: string) {
+		const sha256 = createHash('sha256').update(bytes).digest('hex');
+		await put(first, join('.git/hub/media', object(sha256)), bytes);
+		await put(draft, meta(sha256), JSON.stringify({ sha256, type, size: bytes.length }));
+		return sha256;
+	}
+	expect(await register(png, 'image/png')).toBe(original);
+	const older = await register(await sharp(png).webp({ quality: 60 }).toBuffer(), 'image/webp');
+	const newer = await register(await sharp(png).webp({ lossless: true }).toBuffer(), 'image/webp');
+	expect(older).not.toBe(newer);
+	await put(draft, `media/derived/${original}/webp.v1.${older}.json`, '{}\n');
+	await put(draft, `media/derived/${original}/webp.v2.${newer}.json`, '{}\n');
+	const spare = await register(await sharp(png).resize(4, 4).png().toBuffer(), 'image/png');
+	return { older, newer, spare };
+}
+
+describe('참고 라이브러리의 고정 판', { timeout: 120_000 }, () => {
+	it('일괄 읽기는 작업 파일·인덱스·HEAD가 달라져도 지정한 판의 원문만 돌려준다. 파일 읽기는 링크를 거절한다', async () => {
+		const { a, first, base } = await syncRepos();
+		const site = await bindCheckout({ root: first, branch: 'main', commonDir: join(first, '.git') });
+		expect(await readLibraryFiles(site, base)).toEqual([]);
+		const raw = JSON.stringify(item, null, 2) + '\n';
+		await put(first, itemPath, raw);
+		expect(await readLibraryFolder(relative(process.cwd(), first))).toEqual({
+			ok: true, value: [{ path: itemPath, bytes: Buffer.from(raw) }]
+		});
+		await put(first, setPath, JSON.stringify(group));
+		await a('add', 'library');
+		await a('commit', '-qm', '목록');
+		const head = (await a('rev-parse', 'HEAD')).trim();
+		await put(first, itemPath, '변경');
+		await a('commit', '-qam', '다음 판');
+		await put(first, itemPath, '인덱스');
+		await a('add', itemPath);
+		await put(first, itemPath, '작업 파일');
+		const files = await readLibraryFiles(site, head);
+		expect(files.map(({ path }) => path)).toEqual([itemPath, setPath]);
+		expect(files[0].bytes).toEqual(Buffer.from(raw));
+		expect(readLibrary(files).ok).toBe(true);
+		await expect(readLibraryFiles(site, 'HEAD')).rejects.toThrow();
+		await expect(readLibraryFiles(site, (await a('rev-parse', 'HEAD^{tree}')).trim())).rejects.toThrow();
+		await unlink(join(first, itemPath));
+		await symlink('../../article.txt', join(first, itemPath));
+		expect(await readLibraryFolder(first)).toMatchObject({ ok: false, issues: [{ file: itemPath }] });
+	});
+
+	it('작업 폴더 검사도 묶음의 조각과 항목 원본 누락을 진단하고 고치면 통과한다', async () => {
+		const { first } = await syncRepos();
+		await put(first, 'tsconfig.json', '{}');
+		await linkContent(first);
+		await put(first, itemPath, JSON.stringify(item));
+		await put(first, setPath, JSON.stringify({ ...group, members: [{ item: item.id, piece: 'page-2' }] }));
+		const invalid = await hubCheck(first);
+		expect(invalid.code).toBe(1);
+		expect(invalid.output).toContain(setPath + '#/members/0/piece');
+		await put(first, setPath, JSON.stringify(group));
+		const missing = await hubCheck(first);
+		expect(missing.code).toBe(1);
+		expect(missing.output).toContain(itemPath + '#/media/0');
+		await media(first, first);
+		const fixed = await hubCheck(first);
+		expect(fixed.code, fixed.output).toBe(0);
+	});
+
+	it('항목만 쓰는 원본과 뒷순위 파생본의 누락·같은 길이 훼손은 반영되지 않는다. 복원 후에만 게시하고 JSON은 내주지 않는다', async () => {
+		const repos = await syncRepos();
+		const { first, dir } = repos;
+		const hub = await machine(repos, first);
+		await cli(hub, dir, 0, 'try', 'paper');
+		const draft = join(first + '.workspaces', 'paper');
+		const before = await live(hub, repos);
+		await put(draft, itemPath, JSON.stringify(item));
+		await put(draft, setPath, JSON.stringify({ ...group, members: [{ item: 'site-missing' }] }));
+		expect(await cli(hub, draft, 1, 'check')).toContain(setPath + '#/members/0/item');
+		expect(await cli(hub, draft, 1, 'land')).toContain(setPath + '#/members/0/item');
+		expect(await live(hub, repos)).toEqual(before);
+		await put(draft, setPath, JSON.stringify(group));
+		const { older } = await media(first, draft);
+		for (const sha of [original, older]) {
+			const file = device(first, sha);
+			const bytes = await readFile(file);
+			await unlink(file);
+			expect(await cli(hub, draft, 1, 'land')).toContain(itemPath + '#/media/0');
+			expect(await live(hub, repos)).toEqual(before);
+			const corrupt = Buffer.from(bytes);
+			corrupt[corrupt.length - 1] ^= 1;
+			await writeFile(file, corrupt);
+			expect(await cli(hub, draft, 1, 'land')).toContain(itemPath + '#/media/0');
+			expect(await live(hub, repos)).toEqual(before);
+			await writeFile(file, bytes);
+		}
+		await cli(hub, draft, 0, 'check');
+		await cli(hub, draft, 0, 'land');
+		const after = await live(hub, repos);
+		expect(after.head).not.toBe(before.head);
+		expect(after.files[0]).toBe(JSON.stringify(item));
+		for (const path of ['/' + itemPath, '/w/paper/' + itemPath, '/' + setPath]) {
+			const response = await fetch(hub.url + path);
+			expect(response.status).toBe(404);
+			expect(await response.text()).not.toContain('판정 원문');
+		}
+	});
+
+	it('각자 유효한 두 실험을 합친 뒤 사라진 묶음이 진술의 범위라면 라이브와 세대를 보존한다', async () => {
+		const repos = await syncRepos();
+		const { first, dir, a } = repos;
+		await put(first, setPath, JSON.stringify({ ...group, members: [] }));
+		await a('add', 'library');
+		await a('commit', '-qm', '공통 묶음');
+		const hub = await machine(repos, first);
+		for (const branch of ['scope', 'drop-set']) await cli(hub, dir, 0, 'try', branch);
+		const add = join(first + '.workspaces', 'scope');
+		const drop = join(first + '.workspaces', 'drop-set');
+		await put(add, statementPath, JSON.stringify(statement));
+		await cli(hub, add, 0, 'check');
+		await unlink(join(drop, setPath));
+		await cli(hub, drop, 0, 'land');
+		const before = await live(hub, repos);
+		expect(await cli(hub, add, 1, 'land')).toContain(statementPath + '#/scope');
+		expect(await live(hub, repos)).toEqual(before);
+	});
+
+	it('공유와 라이브 동기화는 누락된 메타를 거절하고, 원본과 모든 판과 미사용 메타까지 다른 기기에 보낸다', async () => {
+		const repos = await syncRepos();
+		const { first, second, dir, store, bare, b } = repos;
+		const sender = await machine(repos, first);
+		await cli(sender, dir, 0, 'try', 'catalog');
+		const draft = join(first + '.workspaces', 'catalog');
+		await put(draft, itemPath, JSON.stringify(item));
+		expect(await cli(sender, draft, 1, 'share')).toContain('metadata');
+		expect(await bare('branch', '--list', 'catalog')).toBe('');
+		const { older, newer, spare } = await media(first, draft);
+		await put(draft, statementPath, JSON.stringify({ ...statement, from: 'deck-missing', scope: undefined }));
+		expect(await cli(sender, draft, 1, 'check')).toContain(statementPath + '#/from');
+		expect(await cli(sender, draft, 1, 'share')).toContain('metadata');
+		expect(await bare('branch', '--list', 'catalog')).toBe('');
+		await unlink(join(draft, statementPath));
+		await putDeck(draft, 'book', deckJson({ id: 'book', title: '책', segments: [{
+			id: 'first', scene: 'full-image', sceneVersion: 1, seed: 1, props: { image: 'media:' + 'b'.repeat(64), caption: '쪽' }, beats: []
+		}] }));
+		expect(await cli(sender, draft, 1, 'share')).toContain('metadata');
+		await unlink(join(draft, 'decks/book/deck.json'));
+		await cli(sender, draft, 0, 'share');
+		for (const hash of [original, older, newer, spare]) {
+			expect(await readFile(join(store, object(hash)))).toEqual(await readFile(device(first, hash)));
+			expect(existsSync(device(second, hash))).toBe(false);
+		}
+		await cli(sender, draft, 0, 'land');
+		await cli(sender, dir, 0, 'sync');
+		const receiver = await machine(repos, second);
+		const previous = (await b('rev-parse', 'HEAD')).trim();
+		const file = join(store, object(older));
+		const bytes = await readFile(file);
+		await writeFile(file, Buffer.alloc(bytes.length));
+		expect(await cli(receiver, dir, 1, 'sync')).toContain('transfer');
+		expect((await b('rev-parse', 'HEAD')).trim()).toBe(previous);
+		expect(existsSync(join(second, itemPath))).toBe(false);
+		await writeFile(file, bytes);
+		await cli(receiver, dir, 0, 'sync');
+		expect(await readFile(join(second, itemPath), 'utf8')).toBe(JSON.stringify(item));
+		for (const hash of [original, older, newer, spare]) {
+			expect(await readFile(device(second, hash))).toEqual(await readFile(device(first, hash)));
+		}
+	});
+});

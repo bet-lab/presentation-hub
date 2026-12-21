@@ -11,6 +11,7 @@ import type { CandidatePorts } from './ports.ts';
 export type CandidateInput = {
 	hubRoot: string; contentRoot: string; commit: string; testResources: boolean;
 	report?: (issue: string) => void;
+	reportLibrary?: (issue: string) => void;
 };
 export type CheckedCandidate = { commit: string; contentRoot: string; generation: BuiltGenerationJson; commonDir: string };
 type BuiltCandidate = { dir: string; contentRoot: string; generation: BuiltGenerationJson; commonDir: string; paths: Set<string> };
@@ -64,7 +65,7 @@ export async function withBuiltCandidate<T>(
 	}
 }
 
-async function inspect(hubRoot: string, built: BuiltCandidate, ports: CandidatePorts): Promise<string[] | null> {
+async function inspect({ hubRoot, reportLibrary }: CandidateInput, built: BuiltCandidate, ports: CandidatePorts): Promise<string[] | null> {
 	const { dir, contentRoot, generation, commonDir, paths } = built;
 	if (generation.themeErrors.length) return generation.themeErrors.map((e) => `[${e.rule}] 테마 ${e.theme} ${e.message}`);
 	const listed = await ports.listDecks(contentRoot, { ...generation, manifest: manifestToDraw(generation.manifest) });
@@ -84,7 +85,7 @@ async function inspect(hubRoot: string, built: BuiltCandidate, ports: CandidateP
 	const config = join(dir, 'svelte.config.mjs');
 	await writeFile(config, 'export default {};\n');
 	return checkCandidateContent({ hubRoot, contentRoot }, generation, config, {
-		listScenes: ports.listScenes,
+		listScenes: ports.listScenes, reportLibrary,
 		checkMedia: (o) => ports.checkMedia(o, commonDir),
 		checkScenes: (o) => ports.checkScenes(o, commonDir)
 	});
@@ -96,7 +97,7 @@ export async function withCheckedCandidate(
 ): Promise<boolean> {
 	const pinned = { ...input };
 	const result = await withBuiltCandidate(pinned, ports.readCheckout, async (built) => {
-		const issues = await inspect(pinned.hubRoot, built, ports).catch(() => ['내용 검사를 마치지 못했습니다.']);
+		const issues = await inspect(pinned, built, ports).catch(() => ['내용 검사를 마치지 못했습니다.']);
 		if (issues !== null) {
 			for (const issue of issues) pinned.report?.(issue);
 			return false;

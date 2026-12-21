@@ -1,7 +1,9 @@
 /** 승인과 매체 목록 검사가 끝나 실제 전송을 시작할 때만 저장소를 연다. */
+import { readLibrary } from '../library.server.ts';
+import { committedDeckHashes } from '../../slices/deck-catalog/index.server.ts';
 import { syncSettings } from '../../platform/settings.server.ts';
 import {
-	downloadMedia, mediaTransferPlan, MediaStoreUnavailable, openSyncStores, uploadMedia
+	contentTransferPlan, downloadMedia, MediaStoreUnavailable, openSyncStores, uploadMedia
 } from '../../slices/media/index.server.ts';
 import { readCheckout } from '../../slices/workspaces/index.server.ts';
 import type { SyncMedia } from '../../slices/content-landing/index.server.ts';
@@ -11,7 +13,7 @@ export function syncPorts(env: NodeJS.ProcessEnv, roots: { hubRoot: string; cont
 	const { remote, mediaFolder, intervalMs, quietMs } = syncSettings(env);
 	const stores = () => openSyncStores({ ...roots, mediaFolder }, readCheckout);
 	const media: SyncMedia = {
-		plan: mediaTransferPlan,
+		plan: (files, library, decks) => contentTransferPlan(files, readLibrary(library), committedDeckHashes(decks)),
 		download: async (objects) => downloadMedia(objects, await stores()),
 		upload: async (objects) => uploadMedia(objects, await stores()),
 		offline: (error) => error instanceof MediaStoreUnavailable
