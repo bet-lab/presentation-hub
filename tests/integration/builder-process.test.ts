@@ -5,7 +5,7 @@ import { join } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { afterAll, describe, expect, it, vi } from 'vitest';
 import { scanScenes } from '../../src/slices/scene-catalog/index.server.ts';
-import { buildGeneration, runBuilder, runBuilderProcess, stageScreen } from '../../src/slices/stage-build/index.server.ts';
+import { buildGeneration, runBuilder, runBuilderProcess, stageScreen, type BuildJson } from '../../src/slices/stage-build/index.server.ts';
 import { BUILDER, HUB, quietLog, tempDir } from '../helpers/build.ts';
 import { HUB_THEME_CONTRACT, themeCss } from '../helpers/theme.ts';
 import { copyFixtureContent } from '../helpers/content.ts';
@@ -57,9 +57,9 @@ const sceneTs = (id: string): string =>
 	].join('\n');
 
 // 빌더를 직접 띄워 표준 출력 전체를 받는다
-const runRaw = (input: string): Promise<{ code: number | null; stdout: string }> =>
+const runRaw = (input: string, env = process.env): Promise<{ code: number | null; stdout: string }> =>
 	new Promise((resolve, reject) => {
-		const child = spawn(process.execPath, [BUILDER], { stdio: ['pipe', 'pipe', 'ignore'] });
+		const child = spawn(process.execPath, [BUILDER], { env, stdio: ['pipe', 'pipe', 'ignore'] });
 		let stdout = '';
 		child.stdout.setEncoding('utf8');
 		child.stdout.on('data', (chunk: string) => (stdout += chunk));
@@ -71,6 +71,22 @@ const runRaw = (input: string): Promise<{ code: number | null; stdout: string }>
 describe('빌더 프로세스', () => {
 	it('build/builder.js 가 있다', () => {
 		expect(existsSync(BUILDER)).toBe(true);
+	});
+
+	it('시험 허브와 운영 허브가 같은 세대에 같은 장면과 플레이어를 묶는다', async () => {
+		const content = await copyFixtureContent();
+		cleanups.push(content.cleanup);
+		const manifest = async (nodeEnv: string) => {
+			// 캐시를 같이 쓰면 두 번째 빌더가 첫 번째의 파일을 그대로 읽는다.
+			const req = { hubRoot: HUB, contentRoot: content.root, cacheDir: await newCache() };
+			const { code, stdout } = await runRaw(JSON.stringify(req), { ...process.env, NODE_ENV: nodeEnv });
+			expect(code).toBe(0);
+			const reply: BuildJson = JSON.parse(stdout);
+			if (!reply.ok) throw new Error(JSON.stringify(reply.errors));
+			expect(reply.manifest.signatures).toBeDefined();
+			return reply.manifest;
+		};
+		expect(await manifest('test')).toEqual(await manifest('production'));
 	});
 
 	it('빌더 프로세스가 같은 manifest 를 돌려준다', async () => {

@@ -210,3 +210,26 @@ it.each(['native', 'poll'] as const)('%s 테마 뿌리까지의 경로에 별도
 	await observe('themes/ink', () => put(target, 'restored'));
 	expect(errors).toEqual([]);
 });
+
+it.each(['native', 'poll'] as const)('%s 다른 경로로 연결된 테마 대상의 부모가 사라지면 전체를 확인하고 복구 뒤 다시 범위를 좁힌다', async (mode) => {
+	const { path, put, link, changes, observe, errors } = await fixture(mode);
+	link('content/themes', 'alias');
+	link('alias', 'second-alias');
+	const parent = 'content/themes/_common/styles';
+	const target = parent + '/main.css';
+	put(target);
+	const css = path('content/themes/_base/theme.css');
+	await observe('themes/ink', () => {
+		unlinkSync(css);
+		symlinkSync(path('second-alias/_common/styles/main.css'), css);
+	});
+
+	// 뿌리 바로 아래를 옮기면 훑기가 뿌리 자체의 변경도 알린다. 한 단계 안쪽을 옮겨 링크 조사만 시험한다.
+	await observe('themes', () => renameSync(path(parent), path('away')));
+	await observe('themes/ink', () => renameSync(path('away'), path(parent)));
+	await observe('themes', () => renameSync(path(parent), path('old')));
+	await observe('themes/ink', () => put(target, 'new'));
+	await observe('themes/ink', () => put(target, 'edited'));
+	expect(changes).not.toContain('themes');
+	expect(errors).toEqual([]);
+});

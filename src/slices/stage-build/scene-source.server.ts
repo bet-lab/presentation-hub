@@ -81,6 +81,8 @@ export const scenePathKey = (base: 'content' | 'hub-src', path: string): string 
 export function sceneInputs(snapshot: SourceSnapshot, modules: ReadonlyMap<string, Set<string>>) {
 	const index: [string, string[]][] = [];
 	const sources = new Map<string, GenerationInput[]>();
+	const sceneIds = new Set<string>();
+	for (const owners of modules.values()) for (const id of owners) sceneIds.add(id);
 	for (const [base, root, kind] of [
 		['hub-src', join(snapshot.hub, 'src', 'scenes'), HubScenes],
 		['content', join(snapshot.content, 'scenes'), ContentScenes]
@@ -95,6 +97,13 @@ export function sceneInputs(snapshot: SourceSnapshot, modules: ReadonlyMap<strin
 		};
 		// 파일과 glob 의 기준 폴더. 일치하는 파일이 아직 하나도 없을 수 있다.
 		for (const [file, owners] of modules) add(file, owners);
+		// 장면 이름의 폴더 링크 아래에 진입 파일이 생기면 목록은 링크 이름으로 충돌을 찾지만
+		// 감시는 실제 폴더 이름으로 알린다. 폴더만 연결해 그 안의 기존 파일은 사용자를 늘리지 않는다.
+		for (const { path, target, bytes } of snapshot.files) {
+			if (path.root instanceof kind && bytes === null && target !== undefined && sceneIds.has(path.path)) {
+				add(join(root, target), new Set([path.path]));
+			}
+		}
 		for (const input of snapshot.files) {
 			const { path, target } = input;
 			if (!(path.root instanceof kind)) continue;

@@ -20,6 +20,8 @@ import {
 	Failed,
 	First,
 	Flow,
+	FlowOnArrival,
+	FlowOnEntry,
 	type Frame,
 	FrameTransition,
 	Held,
@@ -75,7 +77,7 @@ export type PlaybackEffectJson =
 	| { arrived: number };
 
 /** 정지 자리 하나. at 은 기준 시각(초), dur·autoAfter 는 ms 다 */
-export type PlaybackStopJson = { segment: number; at: number; dur: number; autoAfter: number | null };
+export type PlaybackStopJson = { segment: number; at: number; dur: number; autoAfter: number | null; holdUntilArrival?: true };
 
 /** 흐르는 장면 시각. since 때(ms)에 from(초)이고, since 가 null 이면 다음 틱에 때를 잡는다 */
 export type FlowJson = { from: number; since: number | null };
@@ -104,27 +106,36 @@ const must = <T>(value: T | InvalidValue, what: string): T => (value instanceof 
 
 const objectAt = (raw: unknown, what: string): JsonObject => (isObject(raw) ? raw : wrong(what));
 
-const stopFrom = (raw: unknown, i: number): Stop => {
+/** timeline 은 모핑의 선언 짝이 있을 때만 후보를 싣는다. 재생 상태에는 기준 그림을 쓰는지만 남긴다. */
+const entryFrom = (segment: JsonValue | undefined): FlowOnEntry | FlowOnArrival =>
+	isObject(segment) && Array.isArray(segment.morphCandidates) && segment.morphCandidates.length > 0
+		? new FlowOnArrival()
+		: new FlowOnEntry();
+
+const stopFrom = (raw: unknown, i: number, segments: JsonValue[] | null): Stop => {
 	const o = objectAt(raw, `stops[${i}]`);
 	const wait = o.autoAfter === null ? new NoAutoWait() : new AutoWait(must(Millis.parse(o.autoAfter), `stops[${i}].autoAfter`));
+	const segment = must(SegmentIndex.parse(o.segment), `stops[${i}].segment`);
+	if (segments === null && o.holdUntilArrival !== undefined && o.holdUntilArrival !== true) return wrong(`stops[${i}].holdUntilArrival`);
 	return new Stop(
-		must(SegmentIndex.parse(o.segment), `stops[${i}].segment`),
+		segment,
 		must(SceneTime.parse(o.at), `stops[${i}].at`),
 		must(Millis.parse(o.dur), `stops[${i}].dur`),
-		wait
+		wait,
+		segments !== null ? entryFrom(segments[segment.value]) : o.holdUntilArrival ? new FlowOnArrival() : new FlowOnEntry()
 	);
 };
 
-/** 정지 자리 목록을 읽는다. 펴 놓은 덱(TimelineJson)과 재생의 상태가 같은 칸을 갖는다. 그 밖의 칸은 보지 않는다 */
-const deckFrom = (raw: unknown): Deck => {
-	const o = objectAt(raw, '덱이나 상태가 객체가 아니다');
+/** 펴 놓은 덱은 구간별 후보와 함께, 재생 상태는 정지 자리만 읽는다 */
+const deckFrom = (o: JsonObject, segments: JsonValue[] | null): Deck => {
 	if (!Array.isArray(o.stops)) return wrong('stops 가 배열이 아니다');
-	return new Deck(o.stops.map((stop, i) => stopFrom(stop, i)));
+	return new Deck(o.stops.map((stop, i) => stopFrom(stop, i, segments)));
 };
 
 /** 펴 놓은 덱에서 정지 자리를 읽는다 */
 export function readTimeline(raw: JsonValue): Deck {
-	return deckFrom(raw);
+	const o = objectAt(raw, '덱');
+	return deckFrom(o, Array.isArray(o.segments) ? o.segments : []);
 }
 
 /** 처음 자리. 정지 자리 번호가 아니거나(정지 자리가 있는 덱에서) 덱 밖이면 부른 쪽의 결함이라 던진다 */
@@ -178,8 +189,8 @@ const placeFrom = (raw: unknown, deck: Deck): Place => {
 
 /** 재생의 상태를 읽는다 */
 export function readPlayback(raw: JsonValue): Playback {
-	const deck = deckFrom(raw);
 	const o = objectAt(raw, '상태');
+	const deck = deckFrom(o, null);
 	return new Playback(
 		deck,
 		must(MoveNumber.parse(o.move), 'move'),
@@ -265,7 +276,8 @@ const stopJson = (stop: Stop): PlaybackStopJson => ({
 	segment: stop.segment.value,
 	at: stop.at.seconds,
 	dur: stop.dur.value,
-	autoAfter: stop.wait instanceof AutoWait ? stop.wait.ms.value : null
+	autoAfter: stop.wait instanceof AutoWait ? stop.wait.ms.value : null,
+	...(stop.entry instanceof FlowOnArrival ? { holdUntilArrival: true } : {})
 });
 
 /** 재생의 상태를 JSON 으로 쓴다 */

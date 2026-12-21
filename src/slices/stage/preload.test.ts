@@ -4,6 +4,7 @@ import { segmentMedia } from './deck-plan.wire.ts';
 import { abs, deckMessage, fakeScene, flush, GEN, PLAN, start } from './deck-player-harness.client.ts';
 import { createPreloads } from './preload.client.ts';
 import { Mode, SceneProps } from './scene-input.values.ts';
+import { collectVideos } from './video-source.client.ts';
 
 afterEach(() => {
 	vi.restoreAllMocks();
@@ -68,7 +69,7 @@ describe('구간의 조건부 매체 준비', () => {
 		expect(plan).toEqual(original);
 	});
 
-	it('서로 다른 참조도 같은 파생본을 고르면 같이 기다리며 마지막 사용자가 떠날 때 놓는다', async () => {
+	it.each([false, true])('서로 다른 참조의 공유 해독은 첫 장면이 내려가도 남는다 (장면 그림 %s)', async (drawn) => {
 		const decoded = Promise.withResolvers<void>();
 		const images: HTMLImageElement[] = [];
 		const prior = Object.getOwnPropertyDescriptor(HTMLImageElement.prototype, 'decode');
@@ -82,10 +83,22 @@ describe('구간의 조건부 매체 준비', () => {
 			const first = new AbortController();
 			const second = new AbortController();
 			const target = document.createElement('div');
-			const loads = [preload(target, [one], Mode.capture(), first.signal), preload(target, [two], Mode.capture(), second.signal)];
+			const picture = document.createElement('img');
+			picture.src = url;
+			if (drawn) target.append(picture);
+			let ready = false;
+			const loads = [
+				preload(target, [one], Mode.capture(), first.signal),
+				preload(document.createElement('div'), [two], Mode.capture(), second.signal).then(() => { ready = true; })
+			];
 			await Promise.resolve();
 			expect(images).toHaveLength(1);
+			expect(images[0]).not.toBe(picture);
+			picture.removeAttribute('src');
+			picture.remove();
 			first.abort();
+			await flush();
+			expect(ready).toBe(false);
 			expect(images[0]?.getAttribute('src')).toBe(url);
 			decoded.resolve();
 			await Promise.all(loads);
@@ -145,6 +158,71 @@ describe('구간의 조건부 매체 준비', () => {
 		}
 		expect(head).not.toHaveBeenCalled();
 		expect(elements).not.toHaveBeenCalledWith('video');
+	});
+
+	it('장면이 만든 분리 영상만 모으고 동기 그리기가 끝나면 문서의 원래 생성기를 복구한다', async () => {
+		const before = Object.getOwnPropertyDescriptor(document, 'createElement');
+		const original = document.createElement;
+		const found: HTMLVideoElement[] = [];
+		const pending = Promise.withResolvers<void>();
+		const draw = collectVideos(document, () => {
+			document.createElement('canvas');
+			document.createElement('video');
+			return pending.promise;
+		}, (video) => found.push(video));
+		expect(document.createElement).toBe(original);
+		expect(Object.getOwnPropertyDescriptor(document, 'createElement')).toEqual(before);
+		expect(found).toHaveLength(1);
+		pending.resolve();
+		await draw;
+		const existing = vi.spyOn(document, 'createElement');
+		expect(() => collectVideos(document, () => {
+			document.createElement('div');
+			throw new Error('그리기 실패');
+		}, () => {})).toThrow('그리기 실패');
+		expect(existing).toHaveBeenCalledWith('div');
+		expect(document.createElement).toBe(existing);
+	});
+
+	it.each(['play', 'seeking', 'loadstart'])('%s 요청을 받은 요소의 주소를 지키고 별도 전송 대신 실제 프레임을 기다린다', async (event) => {
+		const started = Promise.withResolvers<AbortSignal>();
+		vi.stubGlobal('fetch', async (_: string, options: RequestInit) => {
+			if (options.method === 'HEAD') return new Response(null, {
+				headers: { 'content-type': 'video/mp4', 'content-length': '512' }
+			});
+			const signal = options.signal;
+			if (!signal) throw new Error('중단 신호가 없다');
+			started.resolve(signal);
+			return new Promise<Response>((_, reject) => signal.addEventListener('abort', () => reject(signal.reason)));
+		});
+		const target = document.createElement('div');
+		const clip = document.createElement('video');
+		clip.preload = 'auto';
+		clip.src = '/media/one';
+		clip.playbackRate = 0.75;
+		clip.muted = true;
+		target.append(clip);
+		const preload = createPreloads(document, () => '/media/one');
+		const owner = new AbortController();
+		let ready = false;
+		const pending = preload(target, [one], Mode.capture(), owner.signal, () => true).then(() => { ready = true; });
+		const request = await started.promise;
+		Object.defineProperty(clip, 'networkState', { value: HTMLMediaElement.NETWORK_LOADING });
+		clip.dispatchEvent(new Event('loadstart'));
+		expect(request.aborted).toBe(false);
+		if (event === 'loadstart') clip.dispatchEvent(new Event('emptied'));
+		else Object.defineProperty(clip, event === 'play' ? 'paused' : 'seeking', { value: event !== 'play' });
+		clip.dispatchEvent(new Event(event));
+		await flush();
+		expect(request.aborted).toBe(true);
+		expect(ready).toBe(false);
+		expect(clip.getAttribute('src')).toBe('/media/one');
+		expect(clip.preload).toBe('auto');
+		expect(clip.playbackRate).toBe(0.75);
+		expect(clip.muted).toBe(true);
+		clip.dispatchEvent(new Event('loadeddata'));
+		await pending;
+		owner.abort();
 	});
 
 	it('공유하는 두 구간의 대기는 각각 취소하고 마지막 구간에서 한 번만 범위 요청을 멈춘다', async () => {
@@ -285,9 +363,13 @@ describe('구간의 조건부 매체 준비', () => {
 		const image = document.createElement('img');
 		image.src = '/media/one';
 		target.append(image);
+		const probe = document.createElement('img');
+		probe.decode = vi.fn(async () => {});
+		vi.spyOn(document, 'createElement').mockReturnValueOnce(probe);
 		const preload = createPreloads(document, (ref) => ref === one ? '/media/one' : '/media/two');
 		const cancel = new AbortController();
 		await preload(target, [one], Mode.capture(), cancel.signal);
+		expect(probe.decode).toHaveBeenCalledOnce();
 		expect(head).not.toHaveBeenCalled();
 		await preload(target, [two], Mode.present(), cancel.signal);
 		await expect(preload(target, [two], Mode.capture(), cancel.signal)).rejects.toThrow('매체를 읽지 못했다');
