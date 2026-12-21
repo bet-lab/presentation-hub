@@ -1,7 +1,7 @@
 /** 견주기의 실제 장표·참고, 보기 주소와 늦게 도착하는 응답을 두 엔진에서 검사한다. */
 import { readFile, rename, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
-import { expect, type Page } from '@playwright/test';
+import { expect, type Page, type Response } from '@playwright/test';
 import { repaintInPage } from '../../src/platform/capture-browser.server.ts';
 import { HUB } from '../helpers/build.ts';
 import { button, clipboard, loaded, SET, tabTo, test, TITLE } from '../helpers/library-e2e.ts';
@@ -14,7 +14,7 @@ import { worktreeChanges, worktreeSnapshot } from '../helpers/worktree.ts';
 test.use({ viewport: { width: 1440, height: 900 } });
 
 /** 보이는 축소 그림과 확대 무대가 같은 입력을 가리키는지 독립된 원래 크기 문서에서 대조한다. */
-async function compareChart(page: Page, id: string) {
+async function compareChart(page: Page, id: string, received: Map<string, Response>) {
 	const slide = cell(page, id, 3);
 	const image = slide.locator('img');
 	await loaded(image);
@@ -22,7 +22,8 @@ async function compareChart(page: Page, id: string) {
 	expect(picture.pathname).toBe('/themes/specimen/thumbnails/3');
 	expect(picture.searchParams.get('theme')).toBe(id);
 	for (const key of ['generation', 'comparison']) expect(picture.searchParams.get(key)).toBeTruthy();
-	const thumbnail = await page.request.get(picture.href);
+	const thumbnail = received.get(picture.href);
+	if (!thumbnail) throw new Error('격자에 표시한 그림 응답이 없습니다. ' + picture.href);
 	expect(thumbnail.status()).toBe(200);
 	const png = await thumbnail.body();
 	await slide.click();
@@ -59,12 +60,16 @@ async function compareChart(page: Page, id: string) {
 
 test('격자의 같은 열을 두 후보로 확대하면 각 썸네일과 무대의 쪽·출처·그림이 일치한다', async ({ page }) => {
 	test.setTimeout(120_000);
+	const received = new Map<string, Response>();
+	page.on('response', (response) => {
+		if (new URL(response.url()).pathname === '/themes/specimen/thumbnails/3') received.set(response.url(), response);
+	});
 	await page.goto('/themes');
 	await firstGrid(page);
 	await expect(deck(page)).toHaveValue('');
 	await expect(deck(page).locator('option')).toHaveCount(3);
-	const paper = await compareChart(page, PAPER);
-	const night = await compareChart(page, NIGHT);
+	const paper = await compareChart(page, PAPER, received);
+	const night = await compareChart(page, NIGHT, received);
 	expect(differingPixels(paper, night)).toBeGreaterThan(0);
 });
 
@@ -252,7 +257,7 @@ test('작업 공간의 빠른 테마·자리 변경과 새 세대 교체 중 확
 	await expect(active.locator('.bar')).toHaveCount(24);
 	const generation = () => stage(page).evaluate((el: HTMLIFrameElement) => new URL(el.src).searchParams.get('generation'));
 	const first = await generation();
-	expect(first).toBeTruthy();
+	expect(first).toMatch(/^[a-f0-9]{16}$/);
 
 	// 실제 감시 빌드가 새 세대를 올린다. 같은 자리에 도착해야 한다.
 	const scene = join(draft, 'scenes/sample-card/Scene.svelte');
@@ -261,6 +266,7 @@ test('작업 공간의 빠른 테마·자리 변경과 새 세대 교체 중 확
 	await writeFile(scene, old.replace('<h2>{title}', '<h2>작업 공간 {title}'));
 	await expect.poll(generation, { timeout: WAIT }).not.toBe(first);
 	await readyStage(page, PAPER, 3);
+	expect(await generation()).toMatch(/^[a-f0-9]{16}$/);
 	await expect(active.locator('.bar')).toHaveCount(24);
 	await page.locator('#close-stage').click();
 	await expect(stage(page)).toHaveCount(0);

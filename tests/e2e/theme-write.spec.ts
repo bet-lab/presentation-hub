@@ -10,7 +10,7 @@ import { HUB } from '../helpers/build.ts';
 import { gitIn } from '../helpers/content-repo.ts';
 import { button, test } from '../helpers/library-e2e.ts';
 import { differingPixels } from '../helpers/png.ts';
-import { choose, NIGHT, PAPER, review, WAIT } from '../helpers/theme-e2e.ts';
+import { choose, NIGHT, PAPER, review, row, WAIT } from '../helpers/theme-e2e.ts';
 
 const path = 'themes/' + PAPER + '/theme.json';
 const api = '/api/themes/' + PAPER;
@@ -29,7 +29,7 @@ async function otherWriter(page: Page, value: string) {
 	const tag = current.headers().etag;
 	expect(tag).toMatch(/^"[0-9a-f]{64}"$/);
 	const saved = await page.request.put(origin + api, {
-		headers: { origin, 'if-match': tag }, data: { marks: { note: value } }
+		headers: { origin, 'if-match': tag }, data: { status: 'adopted', marks: { note: value } }
 	});
 	expect(saved.status(), await saved.text()).toBe(204);
 	return tag;
@@ -321,9 +321,9 @@ test('알림 재연결 때 놓친 실제 판정을 읽고 다른 테마의 초�
 		await expect.poll(() => initial).toBe(false);
 		await reconnect.promise;
 		await otherWriter(page, '끊긴 사이 저장한 내용');
-		const updated = page.waitForResponse((r) => r.url() === hub.url + '/api/themes' && r.ok());
+		await expect(row(page, PAPER)).toContainText('후보');
 		resume.resolve();
-		await updated;
+		await expect(row(page, PAPER)).toContainText('채택', { timeout: WAIT });
 		await expect(draft).toHaveValue('이 테마의 초안');
 		await expect(draft).toBeFocused();
 		await choose(page, PAPER).click();

@@ -17,8 +17,8 @@ export const stop = (page: Page) => page.getByRole('combobox', { name: '정지 �
 
 /** 첫 화면은 견본 표지다. 두 후보의 장표와 출처를 해독한 뒤에만 기준 그림을 찍는다. */
 export async function firstGrid(page: Page) {
-	await expect(stop(page)).toHaveValue('0', { timeout: WAIT });
-	await expect(stop(page).locator('option')).toHaveCount(8);
+	await expect(stop(page).locator('option')).toHaveCount(8, { timeout: WAIT });
+	await expect(stop(page)).toHaveValue('0');
 	await expect(button(page, '격자')).toHaveAttribute('aria-pressed', 'true');
 	const columns = page.viewportSize()?.width === 1100 ? 4 : 5;
 	for (const id of [PAPER, NIGHT]) {
