@@ -11,7 +11,7 @@ const oid = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/;
 
 /** 라이브의 인덱스·필터·훅과 Git의 대체 객체를 거치지 않고 트리의 일반 파일만 꺼낸다. */
 export async function extractCandidate(
-	root: string, commit: string, dest: string, testResources: boolean
+	root: string, commit: string, dest: string, testResources: boolean, include?: (path: string) => boolean
 ): Promise<Set<string> | null> {
 	if (!oid.test(commit)) return null;
 	const env = {
@@ -30,6 +30,7 @@ export async function extractCandidate(
 		if (!path || !blob || !oid.test(blob) || path.includes('\\')) return null;
 		const parts = path.split('/');
 		if (parts.some((part) => !part || /^(?:\.|\.\.|\.git|\.hub|node_modules)$/i.test(part))) return null;
+		if (include && !include(path)) continue;
 		const resource = parts[0]?.toLowerCase() === 'write-tests';
 		if (resource && (!testResources || !/^write-tests\/[a-z0-9-]{1,64}\.json$/.test(path))) return null;
 		const file = join(dest, path);

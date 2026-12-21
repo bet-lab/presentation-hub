@@ -252,10 +252,10 @@ export function compose(env: NodeJS.ProcessEnv, building = false): HubApp {
 	const pictures = createThumbnails({ cacheDir: settings.cacheDir, engine: settings.captureEngine, serveMedia: captureMedia(shelf.serve) });
 	// 소스를 다시 확인할 때마다 새로 읽는다. 촬영이나 응답을 기다리는 동안에는 쓰기를 막지 않는다.
 	const thumbnail = (
-		request: Request, target: ThumbnailTarget, contentRoot: string,
-		withSnapshot: <T>(use: (snapshot: GenerationsJson) => Promise<T>) => Promise<T>
+		request: Request, target: ThumbnailTarget,
+		withSnapshot: <T>(use: (snapshot: GenerationsJson, root: string) => Promise<T>) => Promise<T>
 	) =>
-		pictures.serve(request, (document) => withSnapshot(async (snapshot) => {
+		pictures.serve(request, (document) => withSnapshot(async (snapshot, contentRoot) => {
 			const scenes = sceneMetasOf(snapshot);
 			return thumbnailSource(snapshot, target, new URL(request.url).searchParams, document, {
 				open: (id) => openDeckWithMedia({ contentRoot, id, scenes }, shelf),
@@ -265,17 +265,22 @@ export function compose(env: NodeJS.ProcessEnv, building = false): HubApp {
 				hasMedia: shelf.verified
 			});
 		}));
-	/** 작업 공간을 열고, 문이 돌려준 이름의 지금 세대와 함께 준다 */
-	const openWorkspace = async (name: string): Promise<{ name: string; path: string; generations: GenerationsJson }> => {
+	/** 덱이나 매체 관계 파일을 읽는 구간을 세대와 함께 고정한다. */
+	const readWorkspace = async <T>(name: string, use: (input: Omit<DeckPageInput, 'id' | 'base'>) => Promise<T>) => {
 		const opened = await requireWorkspace(gate, name);
-		return { ...opened, generations: await pool.current({ name: opened.name }) };
+		return pool.read(opened, (generations, contentRoot) => use({ contentRoot, generations, shelf }));
+	};
+	/** 작업 공간을 열고, 파일을 읽지 않는 화면에 지금 세대만 준다. */
+	const openWorkspace = async (name: string): Promise<{ name: string; generations: GenerationsJson }> => {
+		const opened = await requireWorkspace(gate, name);
+		return { name: opened.name, generations: await pool.current(opened) };
 	};
 	return {
 		writes,
-		thumbnail: (request, target) => thumbnail(request, target, contentRoot, read),
+		thumbnail: (request, target) => thumbnail(request, target, (use) => read((snapshot) => use(snapshot, contentRoot))),
 		workspaceThumbnail: async (name, request, target) => {
 			const opened = await requireWorkspace(gate, name);
-			return thumbnail(request, target, opened.path, async (use) => use(await pool.current({ name: opened.name })));
+			return thumbnail(request, target, (use) => pool.read(opened, use));
 		},
 		stage: () => live.read(async (active) => stageScreen(await active.generations.current())),
 		summary: async () => generationSummary(await live.read(
@@ -304,26 +309,16 @@ export function compose(env: NodeJS.ProcessEnv, building = false): HubApp {
 			return { workspace: { name: opened.name }, generation: generationSummary(opened.generations) };
 		},
 		workspaceStage: async (name) => stageScreen((await openWorkspace(name)).generations),
-		workspaceDecks: async (name) => {
-			const opened = await openWorkspace(name);
-			return listDecks({ contentRoot: opened.path, scenes: sceneMetasOf(opened.generations) });
-		},
-		workspacePresent: async (name, id) => {
-			const opened = await openWorkspace(name);
-			return present({ contentRoot: opened.path, generations: opened.generations, id, shelf, base: workspaceDeckBase(opened.name, id) });
-		},
-		workspaceCard: async (name, id) => {
-			const opened = await openWorkspace(name);
-			return card({ contentRoot: opened.path, generations: opened.generations, id, shelf, base: workspaceDeckBase(opened.name, id) });
-		},
-		workspaceCapture: async (name, id, themes) => {
-			const opened = await openWorkspace(name);
-			return capture({ contentRoot: opened.path, generations: opened.generations, id, shelf, base: workspaceDeckBase(opened.name, id) }, themes);
-		},
-		workspacePresenter: async (name, id) => {
-			const opened = await openWorkspace(name);
-			return presenter({ contentRoot: opened.path, generations: opened.generations, id, base: workspaceDeckBase(opened.name, id) });
-		},
+		workspaceDecks: (name) => readWorkspace(name, ({ contentRoot, generations }) =>
+			listDecks({ contentRoot, scenes: sceneMetasOf(generations) })),
+		workspacePresent: (name, id) => readWorkspace(name, (input) =>
+			present({ ...input, id, base: workspaceDeckBase(name, id) })),
+		workspaceCard: (name, id) => readWorkspace(name, (input) =>
+			card({ ...input, id, base: workspaceDeckBase(name, id) })),
+		workspaceCapture: (name, id, themes) => readWorkspace(name, (input) =>
+			capture({ ...input, id, base: workspaceDeckBase(name, id) }, themes)),
+		workspacePresenter: (name, id) => readWorkspace(name, (input) =>
+			presenter({ ...input, id, base: workspaceDeckBase(name, id) })),
 		workspaceEvents: (name) => pool.events({ name }),
 		closeStreams: () => {
 			notifier.close();
