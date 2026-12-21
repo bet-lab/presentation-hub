@@ -42,12 +42,17 @@ function affected({ base, path }: WatchChangeJson, inputs: Map<string, string[]>
 	const parts = path?.split(/[/\\]/) ?? [];
 	const [area, name] = parts;
 	if (area === 'themes' && name) return (source) => source.theme === name;
-	if (area === 'scenes') {
+	// 뿌리째 바뀌면 반대편 뿌리의 어떤 장면과 이름이 겹칠지 알 수 없다.
+	if (area === 'scenes' && name) {
+		const depth = parts.length;
 		while (parts.length) {
 			const owners = inputs.get(scenePathKey(base, parts.join('/')));
-			if (owners) {
+			if (owners?.length) {
 				const ids = new Set(owners);
-				return (source) => source.scenes.some((id) => id === name || ids.has(id));
+				// 새 경로나 장면 폴더 자체의 교체는 다른 뿌리의 같은 id와 충돌할 수 있다.
+				// 이미 아는 공유 파일의 저장은 여전히 그 파일을 쓰는 장면에만 알린다.
+				if (depth === 2 || parts.length < depth) ids.add(name);
+				return (source) => source.scenes.some((id) => ids.has(id));
 			}
 			parts.pop();
 		}

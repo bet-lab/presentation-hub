@@ -1,6 +1,7 @@
-import { lstatSync, readdirSync, readlinkSync, statSync, watch, type Stats } from 'node:fs';
-import { join } from 'node:path';
-import { TrackedPath } from './generation.values.ts';
+import { lstatSync, readdirSync, readlinkSync, realpathSync, statSync, watch, type FSWatcher, type Stats } from 'node:fs';
+import { isAbsolute, join, relative, sep } from 'node:path';
+import { ContentPackageFile, TrackedPath } from './generation.values.ts';
+import { themeLinks } from './theme-links-watch.server.ts';
 
 // 감시를 건 폴더(허브의 src/, 내용 뿌리) 아래의 변화를 그 폴더 기준의 상대 경로로 알린다.
 //
@@ -10,9 +11,9 @@ import { TrackedPath } from './generation.values.ts';
 // 그래서 그 밖의 기기에서는 알림을 믿지 않고 POLL_MS 마다 세대에 드는 경로를 훑어 견준다.
 // - 뿌리 바로 아래의 항목은 모두 본다(세대에 들지 않는 것은 감시가 가린다). 그 안으로는 세대에 드는 폴더(scenes, themes)만
 //   들어간다. 그 아래에서는 node_modules 와 . 으로 시작하는 폴더 안에 들어가지 않는다.
-// - 항목마다 종류, 크기, 바뀐 시각(mtime, ctime), inode, 링크면 그 대상 글을 견준다(폴더는 inode 와 ctime). 장면 밖에서 세대에 드는 링크가
+// - 항목마다 종류, 크기, 바뀐 시각(mtime, ctime), inode, 링크면 그 대상 글을 견준다(폴더는 inode 와 ctime). 세대에 드는 링크가
 //   파일을 가리키면 대상 파일의 크기·시각·inode 도 견준다(빌드는 링크를 따라 읽는다). 폴더로 가는 링크는 따라 들어가지 않고
-//   링크 자체를 본다(링크가 가리키는 뿌리 안의 폴더는 제 경로로 훑는다). 장면 링크는 대상이 뿌리 안이면 제 경로로 훑으므로 링크 자체만 본다.
+//   링크 자체를 본다(링크가 가리키는 뿌리 안의 폴더는 제 경로로 훑는다). 장면 뿌리 자체가 링크면 한 번 따라간다.
 // - 첫 훑기는 감시를 만들 때 바로 한다. 그래서 그 뒤의 변화는 첫 빌드가 읽은 뒤에 생겼어도 다음 훑기가 찾는다.
 // - 훑는 사이 사라진 항목은 없어진 것으로 본다. 세대에 드는 항목을 읽지 못하면(EIO, EACCES 등) 그 자리의 서명에 오류를 적고
 //   그 아래는 앞 훑기를 그대로 두며, 알리고 훑기는 이어 간다. 세대에 드는지는 링크 자신의 경로로 가린다. 세대에 들지 않는
@@ -63,7 +64,8 @@ const attempt = <T>(read: () => T): T | typeof GONE | Unreadable => {
 function snapshotOf(
 	root: string,
 	base: 'hub-src' | 'content',
-	previous: ReadonlyMap<string, string>
+	previous: ReadonlyMap<string, string>,
+	scenesOnly = false
 ): { entries: Map<string, string>; problems: Problem[] } {
 	const out = new Map<string, string>();
 	const problems: Problem[] = [];
@@ -82,7 +84,7 @@ function snapshotOf(
 		problems.push({ path: rel === '' ? '.' : rel, error });
 	};
 	const visit = (rel: string, depth: number): void => {
-		const listed = attempt(() => readdirSync(rel === '' ? root : join(root, rel)).sort());
+		const listed = rel === '' && scenesOnly ? ['scenes'] : attempt(() => readdirSync(rel === '' ? root : join(root, rel)).sort());
 		if (listed === GONE) return;
 		if (isUnreadable(listed)) {
 			unreadable(rel, listed.unreadable);
@@ -109,8 +111,17 @@ function snapshotOf(
 					continue;
 				}
 				link = text;
-				if (tracked(child) && child !== 'scenes' && !child.startsWith('scenes/')) {
-					const resolved = attempt(() => statSync(path));
+				if (tracked(child) && child !== 'themes') {
+					const resolved = attempt(() => {
+						// 장면·테마 내부에서는 빌더가 사본으로 가져올 수 있는 대상만 본다.
+						if (depth > 0) {
+							const top = child.split('/')[0];
+							const target = relative(realpathSync(join(root, top)), realpathSync(path));
+							if (isAbsolute(target) || target === '..' || target.startsWith('..' + sep) ||
+								!tracked(join(top, target))) return GONE;
+						}
+						return statSync(path);
+					});
 					if (isUnreadable(resolved) && codeOf(resolved.unreadable) !== 'ELOOP') {
 						// 대상을 읽지 못하면 그 오류를 서명에 적고 알린다
 						pointed = `>!${codeOf(resolved.unreadable)}`;
@@ -119,6 +130,7 @@ function snapshotOf(
 						target = resolved;
 						// 파일을 가리키면 대상 파일도 본다. 빌드는 링크를 따라 그 파일을 읽는다(package.json 이 다른 곳의 파일을 가리켜도)
 						if (resolved.isFile()) pointed = `>${resolved.size}:${resolved.mtimeMs}:${resolved.ctimeMs}:${resolved.ino}`;
+						if (child === 'scenes' && resolved.isDirectory()) pointed = `>d:${resolved.dev}:${resolved.ino}:${resolved.birthtimeMs}`;
 					}
 					// 대상이 없거나 링크가 돌면 링크 자체만 본다
 				}
@@ -135,8 +147,8 @@ function snapshotOf(
 			// 뿌리 바로 아래에서는 세대에 드는 폴더에만 들어간다
 			if (depth === 0 && !tracked(child)) continue;
 			if (found.isDirectory()) visit(child, depth + 1);
-			else if (depth === 0 && found.isSymbolicLink()) {
-				// 장면 뿌리 링크는 대상을 읽지 않았으므로 따라 들어가지 않는다.
+			else if (child === 'scenes' && found.isSymbolicLink()) {
+				// 세대에 드는 폴더 자체가 링크면(scenes → 다른 폴더) 한 번 따라간다. 그 아래의 폴더 링크는 따라가지 않는다.
 				// 대상을 읽지 못했으면(서명에 이미 적었다) 그 아래는 앞 훑기를 그대로 둔다
 				if (target?.isDirectory() === true) visit(child, depth + 1);
 				else if (pointed.startsWith('>!')) keepBelow(child);
@@ -162,16 +174,27 @@ export function watchTree(
 	root: string,
 	base: 'hub-src' | 'content',
 	mode: WatchMode,
-	report: (path: string | null) => void,
+	notify: (path: string | null) => void,
 	fail: (error: unknown) => void,
 	scanned: () => void = () => {}
 ): TreeWatch {
-	if (mode === 'native') {
-		const watcher = watch(root, { recursive: true }, (_event, name) => report(name));
-		watcher.on('error', fail);
-		return { close: () => watcher.close() };
-	}
+	const aliases = themeLinks(root, base);
+	let closed = false;
+	const report = (path: string | null) => {
+		notify(path);
+		for (const alias of aliases(path)) if (!closed) notify(alias);
+	};
+	const tree = mode === 'native' ? nativeTree(root, base, report, fail, scanned) : pollTree(root, base, report, fail, scanned);
+	return { close() { closed = true; tree.close(); } };
+}
 
+function pollTree(
+	root: string,
+	base: 'hub-src' | 'content',
+	report: (path: string | null) => void,
+	fail: (error: unknown) => void,
+	scanned: () => void
+): TreeWatch {
 	let closed = false;
 	// 알린 문제. 같은 문제는 풀릴 때까지 다시 알리지 않는다
 	let reported = new Set<string>();
@@ -209,4 +232,102 @@ export function watchTree(
 			clearInterval(timer);
 		}
 	};
+}
+
+/** 재귀 감시는 링크 밖으로 나가지 않는다. 장면 뿌리의 실제 폴더에도 걸고 논리 경로로 돌려준다. */
+function nativeTree(
+	root: string,
+	base: 'hub-src' | 'content',
+	report: (path: string | null) => void,
+	fail: (error: unknown) => void,
+	scanned: () => void
+): TreeWatch {
+	let closed = false;
+	let primary: FSWatcher | undefined;
+	let scenes: FSWatcher | undefined;
+	let timer: ReturnType<typeof setInterval> | undefined;
+	let fallback: TreeWatch | undefined;
+	let identity: string | undefined;
+	let first: Map<string, string> | undefined;
+	const files = base === 'content' ? ContentPackageFile.WATCHED : [];
+	const stamps = new Map<string, string>();
+	const stop = () => {
+		clearInterval(timer);
+		primary?.close();
+		scenes?.close();
+		primary = scenes = undefined;
+		first = undefined;
+	};
+
+	/** 첫 설치 실패 때도 호출자가 큐를 준비한 뒤 놓쳤을 수 있는 변화를 한 번 대조한다. */
+	const recover = (error: unknown) => {
+		if (closed || fallback) return;
+		stop();
+		fallback = pollTree(root, base, report, fail, scanned);
+		fail(error);
+		queueMicrotask(() => { if (!closed) report(null); });
+	};
+
+	/** 링크를 바꾸지 않고 대상만 옮기거나 같은 이름에 새 폴더를 넣어도 감시를 갈아 끼운다. */
+	const check = (initial = false, event?: string | null) => {
+		if (closed || fallback) return;
+		try {
+			const path = join(root, 'scenes');
+			const link = lstatSync(path, { throwIfNoEntry: false })?.isSymbolicLink();
+			const info = link ? statSync(path, { throwIfNoEntry: false }) : undefined;
+			const target = info?.isDirectory() ? realpathSync(path) : undefined;
+			const key = !link ? undefined : info && target ? `${info.dev}:${info.ino}:${info.birthtimeMs}:${target}` : 'missing';
+			if (key !== identity) {
+				identity = key;
+				scenes?.close();
+				scenes = undefined;
+				first = undefined;
+				if (target) {
+					const handle = watch(target, { recursive: true, persistent: false }, (_event, name) => {
+						if (scenes !== handle) return;
+						report(name && name !== '.' ? 'scenes/' + name : 'scenes');
+					});
+					scenes = handle;
+					handle.on('error', (error) => { if (scenes === handle) recover(error); });
+					// macOS에서 감시 직후 첫 저장이 빠질 수 있다. 새로 건 폴더만 한 번 더 견준다.
+					first = snapshotOf(root, base, new Map(), true).entries;
+				}
+				if (!initial && event !== 'scenes') report('scenes');
+			} else if (first && event === undefined) {
+				const next = snapshotOf(root, base, first, true);
+				const changed = changedPaths(first, next.entries);
+				first = undefined;
+				for (const name of changed) if (!closed) report(name);
+			}
+			// 내용의 두 패키지 파일도 바깥 파일을 가리킬 수 있다. 그 상위 폴더에는 감시를 걸지 않는다.
+			for (const { name } of files) {
+				const file = join(root, name);
+				const linked = lstatSync(file, { throwIfNoEntry: false })?.isSymbolicLink();
+				const s = linked ? statSync(file, { throwIfNoEntry: false, bigint: true }) : undefined;
+				const stamp = s ? `${s.dev}:${s.ino}:${s.size}:${s.mtimeNs}:${s.ctimeNs}` : '';
+				if (!closed && !initial && event !== name && stamps.get(name) !== stamp) report(name);
+				stamps.set(name, stamp);
+			}
+		} catch (error) {
+			recover(error);
+		}
+	};
+	try {
+		primary = watch(root, { recursive: true, persistent: false }, (_event, name) => {
+			// 링크 교체를 알린 직후의 저장도 새 감시로 받는다.
+			if (!name || name === 'scenes' || files.some((file) => file.name === name)) check(false, name);
+			if (!closed && !fallback) report(name);
+		});
+		primary.on('error', recover);
+		timer = setInterval(check, POLL_MS);
+		timer.unref();
+		check(true);
+	} catch (error) {
+		recover(error);
+	}
+	return { close() {
+		closed = true;
+		stop();
+		fallback?.close();
+	} };
 }
