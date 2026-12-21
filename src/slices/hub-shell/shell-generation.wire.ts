@@ -21,3 +21,7 @@ export function paletteScenesOf(generation: ShellGenerationJson): PaletteSceneJs
 		return search === '' ? [] : [{ id, search }];
 	});
 }
+
+/** 읽기를 마친 뒤의 null id는 성공한 세대가 없다는 뜻이다. 대기 중인 응답은 별도로 둔다. */
+export type GenerationSummary = ShellGenerationJson & { id: string | null };
+export type LayoutGeneration = GenerationSummary | { id: null; pending: Promise<GenerationSummary | null> };

@@ -4,3 +4,4 @@ export { createViewState, currentViewSearch, type ViewGo, type ViewMove, type Vi
 export type { ShellGenerationJson } from './shell-generation.wire.ts';
 export type { ShellSettingsJson } from './shell-settings.wire.ts';
 export type { ShellWorkspaceJson } from './shell-workspace.wire.ts';
+export { currentGeneration } from './first-generation.svelte.ts';

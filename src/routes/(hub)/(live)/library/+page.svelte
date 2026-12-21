@@ -2,13 +2,12 @@
 <script lang="ts">
 	import { goto, invalidateAll } from '$app/navigation';
 	import { resolve } from '$app/paths';
-	import { currentViewSearch } from '../../../../slices/hub-shell/index.ts';
+	import { currentGeneration, currentViewSearch } from '../../../../slices/hub-shell/index.ts';
 	import { Library } from '../../../../slices/references/index.ts';
 	import { ReferenceSet, StatementRow, group, statement } from '../../../../slices/taste/index.ts';
 	import { formatReference } from '../../../../slices/requests/index.ts';
-	import type { PageProps } from './$types';
 
-	let { data }: PageProps = $props();
+	const summary = currentGeneration();
 </script>
 
 <svelte:head>
@@ -16,6 +15,6 @@
 </svelte:head>
 
 <Library api={resolve('/api/library')} eventsUrl={resolve('/events')}
-	generation={data.generation} query={currentViewSearch()} refresh={invalidateAll}
+	generation={summary.current} pending={summary.pending} query={currentViewSearch()} refresh={invalidateAll}
 	readers={{ group, statement, format: formatReference }} GroupView={ReferenceSet} Row={StatementRow}
 	move={(search) => goto(resolve(`/(hub)/(live)/library${search}`), { replace: true, reset: false, shallow: true })} />

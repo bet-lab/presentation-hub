@@ -17,7 +17,7 @@
 	import Judgment from './Judgment.svelte';
 	import SaveNotice from './SaveNotice.svelte';
 
-	let { query: search, move, generation, readers, api, eventsUrl, refresh, GroupView, Row }: ComponentProps<typeof Library> = $props();
+	let { query: search, move, generation, pending, readers, api, eventsUrl, refresh, GroupView, Row }: ComponentProps<typeof Library> = $props();
 	const session = untrack(() => librarySession(api, readers));
 	const data = $derived(session.catalog);
 	const query = $derived(new SvelteURLSearchParams(search));
@@ -38,13 +38,21 @@
 	let returnKey: string | undefined;
 	let revision = $state(0);
 	let disconnected = $state(false);
-	const source = $derived({ ...generation, prefix: eventsUrl.slice(0, eventsUrl.lastIndexOf('/')), revision });
+	let latestBuild = $state<string>();
+	const source = $derived({ id: generation?.id ?? null, scenes: generation?.scenes ?? [], prefix: eventsUrl.slice(0, eventsUrl.lastIndexOf('/')), revision });
 	const focusKey = $derived(visible.find((entry) => entry.key === focused)?.key ??
 		visible.find((entry) => entry.key === selected?.key)?.key ?? visible[0]?.key);
 
 	$effect(() => {
 		const id = selectedId;
 		untrack(() => session.open(id));
+	});
+
+	// 첫 인사와 요약이 어느 쪽부터 와도 한 번만 비교한다. 빌드가 끝나기 전에는 빈 세대로 여기지 않는다.
+	$effect(() => {
+		if (!latestBuild || pending) return;
+		if (latestBuild !== generation?.id) void refresh();
+		latestBuild = undefined;
 	});
 
 	onMount(() => {
@@ -64,9 +72,9 @@
 		events.addEventListener('build', (event: MessageEvent<string>) => {
 			const latest = builtGeneration(event.data);
 			if (!latest) return;
-			if (latest !== generation.id) void refresh();
-			else if (greeted) revision++;
-			if (greeted || latest !== generation.id) reload();
+			latestBuild = latest;
+			if (greeted && latest === generation?.id) revision++;
+			if (greeted || (!pending && latest !== generation?.id)) reload();
 			greeted = true;
 		});
 		return () => { events.close(); session.stop(); };
@@ -177,6 +185,11 @@
 	{#if disconnected}
 		<p role="alert">변경 알림이 끊겼습니다. 화면을 다시 열면 알림을 받을 수 있습니다.</p>
 	{/if}
+	{#if pending}
+		<p role="status" class="text-muted-foreground">장면을 준비하고 있습니다.</p>
+	{:else if !generation}
+		<p role="alert">장면 정보를 읽지 못했습니다. <Button variant="outline" onclick={refresh}>장면 다시 읽기</Button></p>
+	{/if}
 	<Filters {filters} {tags} change={filter} />
 	{#if data}
 		<div class={['grid items-start gap-4', selected && 'lg:grid-cols-[minmax(0,1fr)_minmax(22rem,36%)]']}>
@@ -246,7 +259,8 @@
 			{/if}
 		</div>
 	{:else if !session.error}
-		<div class="library-grid grid gap-3" aria-label="참고 목록을 불러오는 중" role="status">
+		<p role="status" class="text-muted-foreground">참고 목록을 불러오는 중입니다. 쓰기 권한을 확인할 때까지 읽기 전용입니다.</p>
+		<div class="library-grid grid gap-3" aria-hidden="true">
 			{#each [1, 2, 3, 4] as slot (slot)}<div class="aspect-video bg-canvas"></div>{/each}
 		</div>
 	{/if}
