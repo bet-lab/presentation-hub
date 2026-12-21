@@ -22,6 +22,13 @@ it('빌더와 촬영이 실행 중에 부르는 typescript, svelte, playwright�
 	}
 });
 
+it('PDF 추출의 연산 형식과 Node 렌더링을 검증한 두 패키지는 정확한 판으로 실행 의존성에 둔다', () => {
+	for (const name of ['pdfjs-dist', '@napi-rs/canvas']) {
+		expect(pkg.dependencies[name], name).toMatch(EXACT);
+		expect(pkg.devDependencies).not.toHaveProperty(name);
+	}
+});
+
 // 의존성을 적는 칸 전부. 0.x 판 고정은 어느 칸에 적었든 같다
 const DEP_FIELDS = ['dependencies', 'devDependencies', 'peerDependencies', 'optionalDependencies'];
 

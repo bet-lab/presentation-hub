@@ -1,0 +1,171 @@
+import {
+	PDFDocument, StandardFonts, TextRenderingMode, beginText, clip, degrees, endPath, endText,
+	fill, lineTo, moveTo, popGraphicsState, pushGraphicsState, rectangle, rgb, scale,
+	setFillingRgbColor, setFontAndSize, setTextMatrix, setTextRenderingMode, setTextRise, showText, translate
+} from 'pdf-lib';
+import { PNG } from 'pngjs';
+import { expect, it } from 'vitest';
+import { extractPdf, MAX_PDF_BYTES } from '../../src/slices/references/pdf.server.ts';
+
+function swatch() {
+	const image = new PNG({ width: 8, height: 6 });
+	for (let i = 0; i < image.data.length; i += 4) image.data.set([255, 0, 170, 255], i);
+	return PNG.sync.write(image);
+}
+
+const read = (bytes: Uint8Array) => PNG.sync.read(Buffer.from(bytes));
+function pixel(png: PNG, x: number, y: number) {
+	const offset = 4 * (y * png.width + x);
+	return png.data.subarray(offset, offset + 4).toString('hex');
+}
+
+it('PDF 원본은 보존하고, 서체·기준점·면적·선과 실제 PNG를 쪽별로 분리한다', async () => {
+	const doc = await PDFDocument.create();
+	const font = await doc.embedFont(StandardFonts.HelveticaBoldOblique);
+	const photo = await doc.embedPng(swatch());
+	const p = doc.addPage([640, 360]);
+	p.drawRectangle({ x: 0, y: 0, width: 640, height: 360, color: rgb(0.2, 0.4, 0.6) });
+	p.drawText('2026\nIR', { x: 48.25, y: 300, font, size: 24, lineHeight: 30, color: rgb(1, 1, 1) });
+	p.drawRectangle({ x: 50, y: 60, width: 40, height: 120, color: rgb(1, 0.4, 0.2) });
+	p.drawLine({ start: { x: 30, y: 48 }, end: { x: 260, y: 48 }, thickness: 1.5, color: rgb(0, 0, 0) });
+	p.drawImage(photo, { x: 360, y: 180, width: 210, height: 120 });
+	doc.addPage([600, 450]).drawImage(photo, { x: 0, y: 0, width: 600, height: 450 });
+	const bytes = Buffer.from(await doc.save());
+	const original = Buffer.from(bytes);
+	const { extraction, pngs } = await extractPdf(bytes);
+	expect(bytes.equals(original)).toBe(true);
+	expect(JSON.parse(JSON.stringify(extraction))).toEqual(extraction);
+	expect(Object.keys(extraction)).toEqual(['v', 'pages']);
+	expect(extraction.v).toBe(1);
+	expect(extraction.pages).toHaveLength(2);
+	const [first, second] = extraction.pages;
+	expect(first).toMatchObject({ page: 1, width: 1280, height: 720, aspectRatio: 16 / 9, background: '#336699' });
+	expect(first.texts).toHaveLength(2);
+	const [year, ir] = first.texts;
+	expect(year).toMatchObject({
+		text: '2026', font: 'Helvetica-BoldOblique', weight: 700, italic: true, size: 48,
+		color: '#ffffff', baseline: { x: 96.5, y: 120 }, angle: 0
+	});
+	expect(ir).toMatchObject({ text: 'IR', baseline: { x: 96.5, y: 180 } });
+	// 기준점은 원래 위치 × 2, 상자의 위아래는 PDF.js 표준 서체의 2048단위 ascent 1854와 descent -434.
+	// 폭과 면적의 부동소수점 계산에만 소수 여섯째 자리까지 대조한다.
+	expect(year.box.x).toBe(96.5);
+	expect(year.box.y).toBe(120 - 48 * 1854 / 2048);
+	expect(year.box.width).toBeCloseTo(font.widthOfTextAtSize('2026', 48), 6);
+	expect(year.box.height).toBe(48 * (1854 + 434) / 2048);
+	expect(first.fills).toEqual([
+		{ color: '#336699', area: 1280 * 720, box: { x: 0, y: 0, width: 1280, height: 720 } },
+		{ color: '#ff6633', area: 80 * 240, box: { x: 100, y: 360, width: 80, height: 240 } }
+	]);
+	expect(first.lines).toEqual([{
+		color: '#000000', thickness: 3, direction: 'horizontal', area: 460 * 3,
+		x1: 60, x2: 520, y1: 624, y2: 624, box: { x: 60, y: 624, width: 460, height: 0 }
+	}]);
+	expect(first.images).toEqual([{ box: { x: 720, y: 120, width: 420, height: 240 }, area: 420 * 240 }]);
+	expect(second).toEqual({
+		page: 2, width: 1280, height: 960, aspectRatio: 4 / 3, texts: [], lines: [], fills: [], background: null,
+		images: [{ box: { x: 0, y: 0, width: 1280, height: 960 }, area: 1280 * 960 }]
+	});
+	expect(pngs).toHaveLength(2);
+	const [one, two] = pngs.map(read);
+	expect([one.width, one.height, two.width, two.height]).toEqual([1280, 720, 1280, 960]);
+	expect(pixel(one, 0, 0)).toBe('336699ff');
+	expect(pixel(one, 105, 370)).toBe('ff6633ff');
+	expect(pixel(one, 100, 624)).toBe('000000ff');
+	expect(pixel(one, 800, 240)).toBe('ff00aaff');
+	expect(pixel(two, 640, 480)).toBe('ff00aaff');
+	// 글의 좌표를 안다고 해서 실제로 글이 그려졌다는 뜻은 아니다. 글 상자 안에 흰색 획도 있어야 한다.
+	let ink = 0;
+	for (let y = 77; y < 120; y++) for (let x = 97; x < 203; x++) if (pixel(one, x, y) === 'ffffffff') ink++;
+	expect(ink).toBeGreaterThan(0);
+});
+
+it('회전과 CropBox를 그림·글·도형에 똑같이 적용하고 잘려 나간 부분은 세지 않는다', async () => {
+	const doc = await PDFDocument.create();
+	const p = doc.addPage([500, 800]);
+	p.setCropBox(40, 60, 360, 640);
+	p.setRotation(degrees(90));
+	// 화면의 (x, y)는 (2*(원본 y-60), 2*(원본 x-40))이다.
+	p.drawRectangle({ x: 0, y: 0, width: 500, height: 800, color: rgb(0, 0, 1) });
+	p.drawRectangle({ x: 10, y: 10, width: 20, height: 40, color: rgb(0, 1, 0) });
+	p.drawText('Index', { x: 90, y: 120, size: 16, color: rgb(1, 1, 1) });
+	p.drawLine({ start: { x: 10, y: 170 }, end: { x: 100, y: 170 }, thickness: 2.25, color: rgb(1, 0, 0) });
+	p.drawImage(await doc.embedPng(swatch()), { x: 70, y: 200, width: 70, height: 90 });
+	const { extraction: { pages: [page] }, pngs } = await extractPdf(await doc.save());
+	expect(page).toMatchObject({ width: 1280, height: 720, background: '#0000ff', aspectRatio: 16 / 9 });
+	expect(page.fills).toEqual([{ color: '#0000ff', area: 1280 * 720, box: { x: 0, y: 0, width: 1280, height: 720 } }]);
+	expect(page.texts[0]).toMatchObject({ text: 'Index', size: 32, angle: 90, baseline: { x: 120, y: 100 } });
+	expect(page.lines[0]).toMatchObject({ x1: 220, y1: 0, x2: 220, y2: 120, direction: 'vertical', thickness: 4.5, area: 540 });
+	expect(page.images[0]).toEqual({ box: { x: 280, y: 60, width: 180, height: 140 }, area: 180 * 140 });
+	const png = read(pngs[0]);
+	expect(pixel(png, 220, 5)).toBe('ff0000ff');
+	expect(pixel(png, 315, 100)).toBe('ff00aaff');
+	expect(pixel(png, 275, 100)).toBe('0000ffff');
+});
+
+it('중첩한 Form XObject와 서로 다른 x·y 배율에서 글과 선의 축을 구분하고 변환을 복구한다', async () => {
+	const source = await PDFDocument.create();
+	const inner = source.addPage([200, 100]);
+	inner.drawText('IR', { x: 15, y: 75, size: 10, font: await source.embedFont(StandardFonts.Courier) });
+	inner.drawLine({ start: { x: 8, y: 20 }, end: { x: 8, y: 80 }, thickness: 2, color: rgb(1, 0, 0) });
+	inner.drawLine({ start: { x: 8, y: 20 }, end: { x: 100, y: 20 }, thickness: 2, color: rgb(0, 0, 1) });
+	inner.pushOperators(setFillingRgbColor(0, 1, 0), moveTo(20, 20), lineTo(100, 20), lineTo(20, 60), fill());
+	const doc = await PDFDocument.create();
+	const [form] = await doc.embedPdf(await source.save());
+	const p = doc.addPage([1280, 720]);
+	p.pushOperators(pushGraphicsState(), translate(100, 120), scale(2, 3));
+	p.drawPage(form, { x: 10, y: 20 });
+	p.pushOperators(popGraphicsState());
+	p.drawText('Outside', { x: 40, y: 50, size: 14 });
+	const { extraction: { pages: [page] }, pngs } = await extractPdf(await doc.save());
+	expect(page.texts[0]).toMatchObject({
+		text: 'IR', font: 'Courier', weight: 400, italic: false, size: 30,
+		baseline: { x: 150, y: 315 }, box: { width: 24 }
+	});
+	expect(page.texts[1]).toMatchObject({ text: 'Outside', size: 14, color: '#000000', baseline: { x: 40, y: 670 } });
+	expect(page.lines).toMatchObject([
+		{ direction: 'vertical', thickness: 4, color: '#ff0000', area: 720 },
+		{ direction: 'horizontal', thickness: 6, color: '#0000ff', area: 1104 }
+	]);
+	expect(page.fills).toEqual([{ color: '#00ff00', area: 160 * 120 / 2, box: { x: 160, y: 360, width: 160, height: 120 } }]);
+	expect(pixel(read(pngs[0]), 170, 450)).toBe('00ff00ff');
+});
+
+it('같은 줄의 색과 기준점 이동을 구별하고 보이지 않는 글·투명한 채움은 빼며 클립을 적용한다', async () => {
+	const doc = await PDFDocument.create();
+	const font = await doc.embedFont(StandardFonts.Courier);
+	const p = doc.addPage([1280, 720]);
+	const key = p.node.newFontDictionary(font.name, font.ref);
+	p.pushOperators(
+		beginText(), setFontAndSize(key, 20), setTextMatrix(1, 0, 0, 1, 100, 600),
+		setFillingRgbColor(0, 0, 1), showText(font.encodeText('AB')),
+		setFillingRgbColor(1, 0, 0), setTextRise(3), showText(font.encodeText('42')),
+		setTextRenderingMode(TextRenderingMode.Invisible), showText(font.encodeText('hidden')), endText(),
+		pushGraphicsState(), rectangle(100, 200, 300, 150), clip(), endPath()
+	);
+	p.drawRectangle({ x: 0, y: 0, width: 1280, height: 720, color: rgb(0, 1, 0) });
+	p.pushOperators(popGraphicsState());
+	p.drawRectangle({ x: 0, y: 0, width: 1280, height: 720, color: rgb(1, 1, 1), opacity: 0 });
+	const { extraction: { pages: [page] } } = await extractPdf(await doc.save());
+	expect(page.texts).toMatchObject([
+		{ text: 'AB', color: '#0000ff', baseline: { x: 100, y: 120 } },
+		{ text: '42', color: '#ff0000', baseline: { x: 124, y: 117 } }
+	]);
+	expect(page.background).toBeNull();
+	expect(page.fills).toEqual([{ color: '#00ff00', area: 45000, box: { x: 100, y: 370, width: 300, height: 150 } }]);
+});
+
+it('PDF가 아니거나 잘린 파일, 크기·쪽 수를 초과하는 자료는 일부 결과도 돌려주지 않는다', async () => {
+	await expect(extractPdf(new Uint8Array())).rejects.toThrow('PDF');
+	await expect(extractPdf(Buffer.from('%PDF-1.7\nwrong\n%%EOF'))).rejects.toThrow();
+	await expect(extractPdf(new Uint8Array(MAX_PDF_BYTES + 1))).rejects.toThrow('64 MiB');
+	const doc = await PDFDocument.create();
+	doc.addPage([640, 360]);
+	const valid = await doc.save();
+	await expect(extractPdf(valid.subarray(0, -6))).rejects.toThrow('PDF');
+	doc.addPage([64, 1000]);
+	await expect(extractPdf(await doc.save())).rejects.toThrow('2쪽');
+	const many = await PDFDocument.create();
+	for (let i = 0; i < 257; i++) many.addPage([100, 100]);
+	await expect(extractPdf(await many.save())).rejects.toThrow('256');
+});
