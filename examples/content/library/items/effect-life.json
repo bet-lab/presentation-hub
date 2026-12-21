@@ -1,0 +1,33 @@
+{
+	"v": 1,
+	"rights": {
+		"note": "발표 허브에서 직접 만든 공개 자료"
+	},
+	"id": "effect-life",
+	"kind": "effect",
+	"title": "생명 게임의 세대 전환",
+	"collected": {
+		"at": "2026-12-22T00:00:00Z",
+		"how": "격자에 직접 그린 글라이더의 0~8세대"
+	},
+	"tags": [
+		"움직임",
+		"세포 자동자"
+	],
+	"media": [
+		"media:80ff2e9e9779b240923e84893d48b6d5cf9c898938b29304259829e9635b35d2",
+		"media:db577aa5d09cbbd44017575f52a79b32a5548eaf49d96325a964d5aaf1e9c702"
+	],
+	"detail": {
+		"captures": [
+			"media:80ff2e9e9779b240923e84893d48b6d5cf9c898938b29304259829e9635b35d2"
+		],
+		"recording": "media:db577aa5d09cbbd44017575f52a79b32a5548eaf49d96325a964d5aaf1e9c702",
+		"clip": {
+			"from": 0,
+			"to": 3
+		},
+		"action": "같은 격자에서 글라이더가 오른쪽 아래로 옮겨 간다.",
+		"use": "연속하는 세대의 칸 위치를 비교할 때"
+	}
+}
