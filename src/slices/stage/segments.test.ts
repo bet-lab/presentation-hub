@@ -982,6 +982,38 @@ describe('구간이 적은 덱', () => {
 });
 
 describe('앞뒤 구간의 준비와 실패', () => {
+	it('미사용 매체를 기다려도 숨긴 구간의 시계를 멈추고, 새 이동은 같은 준비를 끝까지 기다린다', async () => {
+		const response = deferred<Response>();
+		const fetch = vi.fn(() => response.promise);
+		vi.stubGlobal('fetch', fetch);
+		try {
+			const timeline: TimelineJson = {
+				...FOUR,
+				segments: [segment(0, 'a'), { ...segment(1, 'b'), props: { title: '뒤', clip: 'media:' + '1'.repeat(64) } }],
+				stops: [stop(0, 0, 0), stop(0, 0.5, 0.5), stop(1, 1, 1)]
+			};
+			const h = start({ timeline });
+			const b = {
+				id: 'b', version: 1, name: '뒤', kind: 'slide', fields: { clip: { kind: 'media', pixels: false, label: '영상' } },
+				anchors: [], beats: null, beatDur: 0, continuable: false, variantOf: null
+			};
+			h.send({ ...deckMessage(1, 0), sceneMetas: { scenes: [b] } });
+			await flush();
+			expect(h.held).toContain('b:뒤');
+			expect(h.replies).toEqual([]);
+			h.send(key('ArrowRight'));
+			await flush();
+			expect(h.replies).toEqual([]);
+			expect(fetch).toHaveBeenCalledTimes(1);
+			response.resolve(new Response(null, { status: 404 }));
+			await flush();
+			expect(h.replies).toEqual([{ type: 'stop', seq: 1, at: 1 }]);
+			expect(h.held.filter((label) => label === 'b:뒤')).toHaveLength(1);
+		} finally {
+			vi.unstubAllGlobals();
+		}
+	});
+
 	it('앞뒤 구간의 준비 약속이 거절되면 그 구간의 장면을 실어 stop-failed 로 답하고, 그 구간만 거두고 지금 구간은 그대로 둔다', async () => {
 		const h = start({ ready: (label) => (label === 'c' ? Promise.reject(new Error('c 가 준비되지 못했다')) : undefined) });
 		h.send(deckMessage(1, 1));

@@ -6,7 +6,7 @@ import { NoTheme, type DeckMessage, type DeckPlan, type ThemeNotice } from './de
 import type { StageEffects } from './effects.client.ts';
 import { readMoveProgress } from './frame.wire.ts';
 import type { StageInput } from './load.model.ts';
-import { errorMessage, sceneInputJson } from './message.wire.ts';
+import { errorMessage } from './message.wire.ts';
 import type { ViewSource } from './mount.client.ts';
 import { LOAD_TIMEOUT_MS } from './place.client.ts';
 import type { PendingScene, Readiness } from './ready.client.ts';
@@ -271,7 +271,7 @@ export function createMoveDrawing(o: MoveDrawingOptions): MoveDrawing {
 
 	/** 이 이동이 그 구간에서 따로 기다리던 것(gate)이 다 끝났으면 그 기다림을 푼다 */
 	const release = (tracking: Tracking, segment: Segment): void => {
-		if (tracking.gate === null || segment.first !== 'done' || (tracking.adopted && (segment.latest !== 'done' || segment.drawing.pending > 0))) return;
+		if (tracking.gate === null || segment.first !== 'done' || segment.preload !== 'done' || (tracking.adopted && (segment.latest !== 'done' || segment.drawing.pending > 0))) return;
 		tracking.pending.delete(tracking.gate.promise);
 		tracking.gate.resolve();
 		tracking.gate = null;
@@ -299,6 +299,7 @@ export function createMoveDrawing(o: MoveDrawingOptions): MoveDrawing {
 		if (watcher === null || watcher.owner !== work) {
 			watcher = {
 				owner: work,
+				prepared: () => release(tracking, segment),
 				changed: () => {
 					// 화면을 둔 답 뒤에 실패해 그대로 두기로 한 구간(broken)은 옛 약속이 늦게 끝나도 움직임을 건드리지 않는다
 					if (!aborted(work) && !work.broken.has(index) && segment.first === 'done' && screen.shows(index, segment)) {
@@ -328,14 +329,14 @@ export function createMoveDrawing(o: MoveDrawingOptions): MoveDrawing {
 		}
 		const listening = watcher;
 		// 앞 이동이 본 실패(첫 그리기, 이어받은 가장 새 update)는 이 이동의 실패이기도 하다
-		const broken = typeof segment.first === 'object' ? segment.first : drawn === 'kept' && typeof segment.latest === 'object' ? segment.latest : null;
-		if (broken !== null) {
+		const broken = [segment.first, segment.preload, ...(drawn === 'kept' ? [segment.latest] : [])].find((state) => typeof state === 'object');
+		if (broken !== undefined) {
 			const rejected = Promise.reject(listening.failed(broken.error));
 			rejected.catch(() => {});
 			tracking.pending.add(rejected);
 			return tracking;
 		}
-		if (segment.first === 'pending' || (tracking.adopted && (segment.latest === 'pending' || segment.drawing.pending > 0))) {
+		if (segment.first === 'pending' || segment.preload === 'pending' || (tracking.adopted && (segment.latest === 'pending' || segment.drawing.pending > 0))) {
 			if (tracking.gate === null) {
 				let resolve = (): void => {};
 				let reject: (reason: Error) => void = () => {};
@@ -584,7 +585,7 @@ export function createMoveDrawing(o: MoveDrawingOptions): MoveDrawing {
 					let thrown: { readonly error: unknown } | null = null;
 					try {
 						// 견주는 것은 편 덱의 입력이고, 장면에 넘기는 것은 올릴 때 옮긴 props 다
-						result = shown.placed.mounted.update(sceneInputJson(input.withProps(shown.props)));
+						result = screen.update(shown, input);
 					} catch (error) {
 						thrown = { error };
 					}
@@ -596,7 +597,7 @@ export function createMoveDrawing(o: MoveDrawingOptions): MoveDrawing {
 					} else {
 						failSegment(work, i, d, shown, thrown.error);
 					}
-				} else if ((!shown.held || unfinished) && !work.tracks.has(i)) {
+				} else if ((!shown.held || unfinished || shown.preload !== 'done') && !work.tracks.has(i)) {
 					// 앞 이동이 그리고 멈추지 못한 구간(그 일이 그만둬졌다), 또는 같은 입력을 그리다 만 지금 구간. 이 이동이 그 그리기를 이어
 					// 기다려 멈춘다. 가장 새 그리기가 끝나 움직임을 이미 멈춘 구간도, 같은 입력의 더 앞선 그리기가 남아 있으면 이어 기다린다
 					track(work, i, d, shown, 'kept');
