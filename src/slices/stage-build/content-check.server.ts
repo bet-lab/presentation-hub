@@ -233,17 +233,25 @@ const derivedLine = (m: MediaCheckJson['derived'][number]): Detail => {
  * 내용 폴더의 덱이 가리키는 매체가 빠졌는지 본다. 빌드와 무관하게 돈다. 읽지 못한 덱은 가리키는 매체를 보지 못한 것이라 찾은
  * 것으로 센다. 검사를 돌리지 못하면 던지지 않고 그 까닭을 결과로 돌려준다
  */
-async function mediaStep(hubRoot: string, contentRoot: string, checkMedia: CheckMedia): Promise<MediaStep> {
+async function mediaStep(
+	hubRoot: string, contentRoot: string, checkMedia: CheckMedia, reportLibrary?: (issue: string) => void
+): Promise<MediaStep> {
 	try {
 		const result = await checkMedia({ hubRoot, contentRoot });
-		const lines = [
+		const lines = (result.issues ?? []).map(({ file, path, rule, message }) => {
+			const where = file + (path ? '#' + path : '');
+			if (file.startsWith('library/')) reportLibrary?.(`[${rule}] ${where}`);
+			return Detail.of(`[${rule}] ${where} ${message}`);
+		});
+		lines.push(
 			...result.unreadable.map((deck) =>
 				Detail.of(`[deck-unreadable] 덱 ${deck}: 덱 파일을 읽지 못해 가리키는 매체를 보지 못했다(JSON 이 아니거나 읽을 수 없다)`)
 			),
 			...result.missing.map(missingLine),
 			...result.derived.map(derivedLine)
-		];
-		return lines.length > 0 ? new MediaFailed(lines) : new MediaPassed(Detail.of(`덱 ${result.decks}개가 가리키는 매체 ${result.media}개`));
+		);
+		const items = result.items ? `와 참고 항목 ${result.items}개` : '';
+		return lines.length > 0 ? new MediaFailed(lines) : new MediaPassed(Detail.of(`덱 ${result.decks}개${items}가 가리키는 매체 ${result.media}개`));
 	} catch (error) {
 		return new MediaNotRun(Detail.of(error instanceof Error ? error.message : String(error)));
 	}
@@ -314,10 +322,10 @@ export async function checkCandidateContent(
 	roots: { hubRoot: string; contentRoot: string },
 	generation: BuiltGenerationJson,
 	config: string,
-	ports: { listScenes: ListScenes; checkMedia: CheckMedia; checkScenes: CheckScenes }
+	ports: { listScenes: ListScenes; checkMedia: CheckMedia; checkScenes: CheckScenes; reportLibrary?: (issue: string) => void }
 ): Promise<string[] | null> {
 	const { hubRoot, contentRoot } = roots;
-	const media = await mediaStep(hubRoot, contentRoot, ports.checkMedia);
+	const media = await mediaStep(hubRoot, contentRoot, ports.checkMedia, ports.reportLibrary);
 	if (media instanceof MediaFailed) return media.lines.map((line) => line.text);
 	if (!(media instanceof MediaPassed)) return ['매체 검사를 실행하지 못했습니다.'];
 	const types = await typeStep(hubRoot, contentRoot, config);

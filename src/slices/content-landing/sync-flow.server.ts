@@ -1,9 +1,8 @@
 /** 쓰기 큐 안에서 허가와 앞선 쓰기의 복구를 마친 호출자가 실행하는 동기화·공유 연산. */
-import { gitBytes } from '../../platform/git.server.ts';
-import { checkAnchor, readHead } from './checkout.server.ts';
+import { readHead } from './checkout.server.ts';
 import { readExperiment } from './land-merge.server.ts';
 import { landCommit, type LandPorts, type LandReport } from './land.server.ts';
-import { blobName, treeOf } from './objects.server.ts';
+import { readTransferFiles } from './committed-files.server.ts';
 import { bindSync, experimentName, tracking, type SharedRef, type SyncSite, type SyncTarget } from './sync-refs.server.ts';
 import { connect } from './sync-remote.server.ts';
 import { ObjectName } from './write.values.ts';
@@ -13,7 +12,7 @@ export { listShared, type SharedRef, type SyncTarget } from './sync-refs.server.
 export type SyncObject = { sha256: string; size: number; type: string };
 type MediaFile = { path: string; bytes: Uint8Array; mode: string };
 export type SyncMedia = {
-	plan: (files: readonly MediaFile[]) => SyncObject[];
+	plan: (files: readonly MediaFile[], library: readonly MediaFile[], decks: readonly MediaFile[]) => SyncObject[];
 	download: (objects: readonly SyncObject[]) => Promise<void>;
 	upload: (objects: readonly SyncObject[]) => Promise<void>;
 	offline: (error: unknown) => boolean;
@@ -54,33 +53,6 @@ function done(at: Observed): SyncReport {
 	return { ...at, state: 'synced', stage: 'done', problem: null, retry: 'none' };
 }
 
-/** 매체마다 프로세스를 만들지 않는다. 한 번에 읽은 blob들의 경계와 해시를 모두 확인하고 원문만 건넨다. */
-async function mediaFiles(site: SyncSite, commit: string): Promise<MediaFile[]> {
-	const id = ObjectName.parse(commit, site.format);
-	if (!id) throw new Error('매체를 읽을 커밋을 확인하세요.');
-	checkAnchor(site);
-	const tree = await treeOf(site, id);
-	const entries = [...tree].filter(([path]) => /^media\/(meta|derived)(\/|$)/.test(path));
-	if (!entries.length) return [];
-	const input = entries.map(([, entry]) => entry.oid + '\n').join('');
-	const batch = await gitBytes(site.root, ['cat-file', '--batch'], { input });
-	let offset = 0;
-	const files: MediaFile[] = [];
-	for (const [path, entry] of entries) {
-		const end = batch.indexOf(10, offset);
-		const [oid, type, size] = batch.toString('utf8', offset, end).split(' ');
-		if (end < 0 || oid !== entry.oid || type !== 'blob' || !/^\d+$/.test(size)) throw new Error('매체 목록을 읽지 못했습니다.');
-		const bytes = batch.subarray(end + 1, end + 1 + Number(size));
-		offset = end + 1 + bytes.length;
-		if (batch[offset++] !== 10 || bytes.length !== Number(size) || blobName(site, bytes) !== oid) {
-			throw new Error('매체 메타 파일의 내용이 다릅니다.');
-		}
-		files.push({ path, bytes, mode: entry.mode });
-	}
-	if (offset !== batch.length) throw new Error('매체 목록의 길이가 다릅니다.');
-	return files;
-}
-
 /** 등록된 원본과 모든 정책 판의 파생본을 같은 커밋에서 읽는다. 작업 트리나 예제 폴더로 대체하지 않는다. */
 async function transfer(
 	site: SyncSite, media: SyncMedia, direction: 'download' | 'upload', commit: string, at: Observed
@@ -88,7 +60,8 @@ async function transfer(
 	const retry = direction === 'upload' && !at.experiment ? 'next' : 'manual';
 	let objects;
 	try {
-		objects = media.plan(await mediaFiles(site, commit));
+		const files = await readTransferFiles(site, commit);
+		objects = media.plan(files.media, files.library, files.decks);
 	} catch {
 		return stop(at, direction, 'metadata', retry);
 	}

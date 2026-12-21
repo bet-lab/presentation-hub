@@ -236,7 +236,7 @@ export function compose(env: NodeJS.ProcessEnv, building = false): HubApp {
 			}
 		},
 		landing: {
-			withCandidate: (commit, use) => withValidatedWriteCandidate(candidate(commit), use),
+			withCandidate: (commit, use, reportLibrary) => withValidatedWriteCandidate({ ...candidate(commit), reportLibrary }, use),
 			publish: (checked, apply): Promise<boolean> => live.read((active) => active.publishValidated(checked.generation, apply))
 		}
 	}, { ...options, building });
