@@ -49,12 +49,34 @@ describe('스킬의 글과 예제', () => {
 		// 내용 폴더에서 의존성을 다루는 pnpm 자체의 명령. 허브의 스크립트가 아니다
 		const builtins = ['add', 'install', 'remove'];
 		const missing = texts.flatMap(({ file, text }) =>
-			[...text.matchAll(/\bpnpm\s+(?:run\s+)?([a-z][\w:-]*)/g)]
+			[...text.matchAll(/\bpnpm\s+(?:--dir\s+"\$HUB"\s+)?(?:run\s+)?([a-z][\w:-]*)/g)]
 				.map((m) => m[1] ?? '')
 				.filter((name) => !scripts.includes(name) && !builtins.includes(name))
 				.map((name) => `${file}: pnpm ${name}`)
 		);
 		expect(missing).toEqual([]);
+	});
+
+	it('참고 수집 스킬의 세 명령과 재측정·재개 예제가 빌드한 명령의 도움말과 맞는다', async () => {
+		const text = await readFile(join(SKILLS, 'collecting-references', 'SKILL.md'), 'utf8');
+		const examples = text.split('\n').filter((line) => line.startsWith('pnpm --dir "$HUB" ref:'));
+		for (const action of ['site', 'effect', 'deck']) {
+			const help = await run(process.execPath, [join(HUB, 'build', 'ref.js'), action, '--help'], HUB);
+			expect(help.code, help.output).toBe(0);
+			const uses = examples.filter((line) => line.startsWith('pnpm --dir "$HUB" ref:' + action + ' '));
+			expect(help.output).toContain('ref:' + action + ' <');
+			expect(uses.some((line) => line.includes('ref:' + action + ' "$')), action).toBe(true);
+			if (action === 'effect') {
+				expect(help.output).toContain('--from <초> --to <초>');
+				expect(uses.some((line) => / --from [\d.]+ --to [\d.]+$/.test(line))).toBe(true);
+			}
+			if (action === 'deck') {
+				expect(help.output).toContain('ref:deck --item');
+				expect(help.output).toContain('--resume');
+				expect(uses.some((line) => line.includes(' --item "$'))).toBe(true);
+				expect(uses).toContain('pnpm --dir "$HUB" ref:deck --resume');
+			}
+		}
 	});
 
 	it('세 작성 스킬이 전송과 독립 들이기를 구분하고 같은 기기에서 보관과 복원으로 안내한다', async () => {
