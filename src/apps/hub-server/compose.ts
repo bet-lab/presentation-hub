@@ -206,7 +206,9 @@ export function compose(env: NodeJS.ProcessEnv): HubApp {
 		verifier: createBakeVerifier(settings.captureEngine)
 	});
 	const { generations } = live;
-	const pictures = createThumbnails({ cacheDir: settings.cacheDir, engine: settings.captureEngine, serveMedia: captureMedia(shelf.serve) });
+	const pictures = createThumbnails({
+		cacheDir: settings.cacheDir, engine: settings.captureEngine, serveMedia: captureMedia(shelf.serve), verifyMedia: shelf.verified
+	});
 	const thumbnail = (request: Request, target: ThumbnailTarget, contentRoot: string, current: () => Promise<GenerationsJson>) =>
 		pictures.serve(request, async (document) => {
 			const snapshot = await current();

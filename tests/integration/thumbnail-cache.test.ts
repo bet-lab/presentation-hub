@@ -4,6 +4,7 @@ import { join } from 'node:path';
 import { setImmediate } from 'node:timers/promises';
 import { PNG } from 'pngjs';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import type { ServeMedia } from '../../src/slices/capture/ports.ts';
 import { thumbnailCache } from '../../src/slices/capture/thumbnail-cache.server.ts';
 import { createThumbnails } from '../../src/slices/capture/thumbnails.server.ts';
 import { tempDir } from '../helpers/build.ts';
@@ -18,6 +19,8 @@ vi.mock('../../src/slices/capture/stops.server.ts', () => ({ captureScreens: dra
 const canvas = { w: 4, h: 3 };
 const png = PNG.sync.write(new PNG({ width: canvas.w, height: canvas.h }));
 const shot = { ok: true, shots: [{ png, findings: [] }] };
+const serveMedia = vi.fn<ServeMedia>();
+const verifyMedia = vi.fn<(sha: string) => Promise<boolean>>();
 let tmp: Awaited<ReturnType<typeof tempDir>>;
 let pictures: ReturnType<typeof createThumbnails>;
 const files = () => readdir(join(tmp.dir, 'thumbnails'));
@@ -39,7 +42,7 @@ const waitForRelease = () => {
 
 beforeEach(async () => {
 	tmp = await tempDir('ph-picture-');
-	pictures = createThumbnails({ cacheDir: tmp.dir, engine: 'chromium', serveMedia: vi.fn() });
+	pictures = createThumbnails({ cacheDir: tmp.dir, engine: 'chromium', serveMedia, verifyMedia });
 	draw.mockResolvedValue(shot);
 });
 
@@ -93,18 +96,75 @@ it('매체가 미정이면 같은 서명의 기존 파일과 병렬 작업을 �
 	expect(await files()).toHaveLength(1);
 });
 
-it('같은 그림을 기다리는 둘 중 한 요청이 취소돼도 다른 쪽은 받는다', async () => {
+it('판을 옮긴 촬영에서 본문을 보낸 매체만 범위별 중복을 빼고 다시 확인한다', async () => {
+	const whole = 'a'.repeat(64);
+	const partial = 'b'.repeat(64);
+	const ignored = 'c'.repeat(64);
+	serveMedia.mockImplementation(async (_, range) => ({
+		status: range === 'bytes=9-' ? 416 : range ? 206 : 200,
+		headers: {}, body: new Response('0').body
+	}));
+	verifyMedia.mockImplementation(async (sha) => sha !== partial);
+	draw.mockImplementation(async ({ url }: { url: string }) => {
+		const get = async (sha: string, options?: RequestInit) => {
+			const response = await fetch(new URL('/media/' + sha, url), options);
+			await response.arrayBuffer();
+		};
+		await get(ignored, { method: 'HEAD' });
+		await get(ignored, { headers: { 'sec-purpose': 'prefetch' } });
+		await get(ignored, { headers: { purpose: 'prefetch' } });
+		await get(ignored, { headers: { range: 'bytes=9-' } });
+		await get(whole);
+		await get(whole, { headers: { range: 'bytes=0-0' } });
+		await get(partial, { headers: { range: 'bytes=0-0' } });
+		return shot;
+	});
+	expect((await pictures.serve(request(), read('same', false))).status).toBe(409);
+	expect(verifyMedia.mock.calls).toEqual([[whole], [partial]]);
+	verifyMedia.mockClear();
+	expect((await pictures.serve(request(), read('same'))).status).toBe(200);
+	expect(verifyMedia).not.toHaveBeenCalled();
+});
+
+it('같은 그림을 기다리는 둘 중 취소한 요청만 촬영이 끝나기 전에 409를 받는다', async () => {
 	const { started, finish } = waitForRelease();
 	const controller = new AbortController();
-	const first = pictures.serve(request(controller.signal), read('one'));
+	const cancelled = request(controller.signal);
+	const first = pictures.serve(cancelled, read('one'));
 	const second = pictures.serve(request(), read('one'));
 	await started;
 	controller.abort();
+	const early = await Promise.race([first, setImmediate()]);
+	expect.soft(getEventListeners(cancelled.signal, 'abort')).toHaveLength(0);
 	finish();
-	expect((await first).status).toBe(409);
+	const response = await first;
+	expect(early).toBe(response);
+	expect(response.status).toBe(409);
 	expect((await second).status).toBe(200);
 	expect(draw).toHaveBeenCalledTimes(1);
 	expect(await files()).toHaveLength(1);
+});
+
+it('촬영 중 합류한 요청의 입력이 달라지면 저장 직전에 그 요청만 409로 끝낸다', async () => {
+	const { started, finish } = waitForRelease();
+	const first = pictures.serve(request(), read('one'));
+	await started;
+	let checks = 0;
+	let beforePublish: string[] = [];
+	const late = pictures.serve(request(), async (document) => {
+		if (++checks === 1) return read('one')(document);
+		beforePublish = await files();
+		return read('two')(document);
+	});
+	await setImmediate();
+	expect.soft(checks).toBe(1);
+	finish();
+	const [valid, changed] = await Promise.all([first, late]);
+	expect([valid.status, changed.status]).toEqual([200, 409]);
+	expect(checks).toBe(2);
+	expect(beforePublish).toEqual([expect.stringMatching(/\.tmp$/)]);
+	expect((await pictures.serve(request(), read('one'))).headers.get('x-thumbnail-cache')).toBe('hit');
+	expect(draw).toHaveBeenCalledTimes(1);
 });
 
 it.each(['촬영 전', '저장 전'])('%s 작업 공간의 감시가 멈춰도 같은 그림을 기다리는 라이브 요청은 성공한다', async (when) => {
@@ -197,6 +257,20 @@ it('한 번 어긋난 입력이 촬영 중 돌아와도 처음부터 유효했�
 	const responses = await Promise.all([changed, valid]);
 	expect(responses.map((r) => r.status)).toEqual([409, 200]);
 	expect(await files()).toHaveLength(1);
+});
+
+it('마지막 입력이 어긋나 대기자가 없어진 순간 같은 키로 온 새 요청은 따로 찍는다', async () => {
+	const next = Promise.withResolvers<Response>();
+	const first = pictures.serve(request(), (document) => {
+		if (!document) return read('same')(false);
+		// 마지막 요청을 걸러낸 뒤 작업 목록에서 지우기 전에 새 요청의 키가 정해진다.
+		queueMicrotask(() => next.resolve(pictures.serve(request(), read('same'))));
+		return read('changed')(true);
+	});
+	const [changed, valid] = await Promise.all([first, next.promise]);
+	expect([changed.status, valid.status]).toEqual([409, 200]);
+	expect(valid.headers.get('x-thumbnail-cache')).toBe('miss');
+	expect(draw).toHaveBeenCalledTimes(1);
 });
 
 it('서로 다른 그림도 한꺼번에 둘까지만 찍고 취소한 대기 요청은 찍지 않는다', async () => {

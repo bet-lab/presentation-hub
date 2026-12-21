@@ -5,7 +5,7 @@ import type { ReadThumbnail, ServeMedia, ThumbnailInput } from './ports.ts';
 import { captureScreens } from './stops.server.ts';
 import { thumbnailCache } from './thumbnail-cache.server.ts';
 
-type Picture = { bytes: Uint8Array; hit: boolean };
+type Picture = { bytes: Uint8Array; hit: boolean; sent?: ReadonlySet<string> };
 type Current = {
 	read(document: boolean): Promise<ThumbnailInput | null>;
 	invalid: PromiseWithResolvers<null>;
@@ -18,7 +18,12 @@ const changed = () => fail(409, '그림을 준비하는 동안 입력이 바뀌�
 
 async function shoot(input: ThumbnailInput, serveMedia: ServeMedia, withPage: WithPage, signal: AbortSignal) {
 	if (input.html === null) throw new Error('캡처 문서가 없습니다.');
-	const server = await startCaptureServer({ generationDir: input.dir, generationId: input.generation, serveMedia });
+	// 판을 옮긴 뒤에야 쓰임이 정해지는 매체는 이 촬영의 서버가 실제로 내보낸 해시로 확인한다.
+	const sent = input.cacheable ? undefined : new Set<string>();
+	const server = await startCaptureServer({
+		generationDir: input.dir, generationId: input.generation, serveMedia,
+		onMediaSent: sent ? (sha) => sent.add(sha) : undefined
+	});
 	try {
 		const cancellable: WithPage = (canvas, run) => withPage(canvas, async (page) => {
 			signal.throwIfAborted();
@@ -36,7 +41,7 @@ async function shoot(input: ThumbnailInput, serveMedia: ServeMedia, withPage: Wi
 		if (!shot.ok) throw new Error(shot.message);
 		const picture = shot.shots[0];
 		if (!picture) throw new Error('촬영한 그림이 없습니다.');
-		return picture.png;
+		return { bytes: picture.png, hit: false, sent };
 	} finally {
 		await server.close();
 	}
@@ -63,7 +68,12 @@ async function firstCurrent(waiting: Set<Current>, document: boolean) {
 }
 
 /** 한 허브의 모든 촬영을 두 페이지로 제한한다. close는 대기와 촬영을 취소하고 브라우저를 닫는다. */
-export function createThumbnails(o: { cacheDir: string; engine: 'chromium' | 'webkit'; serveMedia: ServeMedia }) {
+export function createThumbnails(o: {
+	cacheDir: string;
+	engine: 'chromium' | 'webkit';
+	serveMedia: ServeMedia;
+	verifyMedia(sha: string): Promise<boolean>;
+}) {
 	const browser = createCaptureBrowser(o.engine);
 	const cache = thumbnailCache(o.cacheDir);
 	const jobs = new Map<JobKey, Job>();
@@ -101,11 +111,11 @@ export function createThumbnails(o: { cacheDir: string; engine: 'chromium' | 'we
 		try {
 			const input = await firstCurrent(waiting, true);
 			if (!input || signal.aborted) return null;
-			const bytes = await shoot(input, o.serveMedia, browser.withPage, signal);
-			if (typeof key === 'symbol') return { bytes, hit: false };
-			const published = await cache.publish(key, bytes, async () =>
+			const picture = await shoot(input, o.serveMedia, browser.withPage, signal);
+			if (typeof key === 'symbol') return picture;
+			const published = await cache.publish(key, picture.bytes, async () =>
 				await firstCurrent(waiting, false) !== null && !signal.aborted);
-			return published ? { bytes, hit: false } : null;
+			return published ? picture : null;
 		} finally {
 			const next = queue.values().next().value;
 			if (next) next();
@@ -136,7 +146,8 @@ export function createThumbnails(o: { cacheDir: string; engine: 'chromium' | 'we
 			}
 		};
 		const previous = jobs.get(key);
-		const shared = previous !== undefined && !previous.stop.signal.aborted;
+		// 마지막 입력이 무효가 된 뒤 작업 목록에서 지우기 전까지는 합류할 수 없다.
+		const shared = previous !== undefined && previous.waiting.size > 0 && !previous.stop.signal.aborted;
 		let job: Job;
 		if (shared) {
 			job = previous;
@@ -152,6 +163,7 @@ export function createThumbnails(o: { cacheDir: string; engine: 'chromium' | 'we
 		}
 		const leave = () => {
 			job.waiting.delete(current);
+			if (signal.aborted) current.invalid.resolve(null);
 			if (!job.waiting.size) job.stop.abort();
 		};
 		signal.addEventListener('abort', leave, { once: true });
@@ -161,6 +173,9 @@ export function createThumbnails(o: { cacheDir: string; engine: 'chromium' | 'we
 			if (!picture || !await current.read(false) || signal.aborted) return changed();
 			const image = { 'content-type': 'image/png', 'x-thumbnail-engine': version };
 			if (typeof key === 'symbol') {
+				for (const sha of picture.sent ?? []) {
+					if (!await o.verifyMedia(sha) || closed || signal.aborted) return changed();
+				}
 				return new Response(new Uint8Array(picture.bytes), {
 					headers: { ...image, 'cache-control': 'no-store', 'x-thumbnail-cache': 'bypass' }
 				});
