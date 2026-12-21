@@ -3,6 +3,7 @@ import { lstat, readFile, readdir } from 'node:fs/promises';
 import { join, relative } from 'node:path';
 import { readRelationName } from './derived.wire.ts';
 import { InvalidDerived } from './derived.values.ts';
+import { isDocument } from './document.server.ts';
 import { derivedDir, metaFile } from './homes.server.ts';
 import type { DeckMediaJson, ReadCheckout } from './ports.ts';
 import { openMediaShelf } from './serve.server.ts';
@@ -11,6 +12,7 @@ import { mediaTransferPlan, type MediaFileJson } from './transfer-plan.server.ts
 
 /** 원문 대신 해당 파일과 잘못된 칸을 가리킨다. */
 type Issue = { file: string; path: string; rule: string; message: string };
+type Use = { kind: 'deck' | 'item'; at: Pick<Issue, 'file' | 'path'> };
 /** 검증된 항목에서만 매체를 읽고 라이브러리 오류는 원래 경로 그대로 보낸다. */
 type Library = { ok: true; value: { items: readonly { id: string; media: readonly string[] }[] } }
 	| { ok: false; issues: Issue[] };
@@ -47,19 +49,19 @@ export async function checkContentMedia(
 	roots: { contentRoot: string; hubRoot: string }, decks: DeckMediaJson, library: Library, ports: { readCheckout: ReadCheckout }
 ) {
 	const issues: Issue[] = library.ok ? [] : [...library.issues];
-	const uses = new Map<string, { file: string; path: string }[]>();
+	const uses = new Map<string, Use[]>();
 	/** 매체를 한 번만 읽더라도 어느 파일에서 고칠지 잃지 않는다. */
-	function add(hash: string, file: string, path: string) {
-		const at = uses.get(hash) ?? [];
-		at.push({ file, path });
-		uses.set(hash, at);
+	function add(hash: string, kind: Use['kind'], file: string, path: string) {
+		const locations = uses.get(hash) ?? [];
+		locations.push({ kind, at: { file, path } });
+		uses.set(hash, locations);
 	}
 	for (const deck of decks.decks) {
-		for (const { sha256, segment } of deck.media) add(sha256, `decks/${deck.id}/deck.json`, segment ?? '');
+		for (const { sha256, segment } of deck.media) add(sha256, 'deck', `decks/${deck.id}/deck.json`, segment ?? '');
 	}
 	const items = library.ok ? library.value.items : [];
 	for (const { id, media } of items) {
-		media.forEach((ref, i) => add(ref.slice('media:'.length), `library/items/${id}.json`, `/media/${i}`));
+		media.forEach((ref, i) => add(ref.slice('media:'.length), 'item', `library/items/${id}.json`, `/media/${i}`));
 	}
 	const shelf = openMediaShelf(roots, ports);
 	for (const [sha, locations] of uses) {
@@ -67,13 +69,19 @@ export async function checkContentMedia(
 			// 전송과 같은 메타·관계 규칙을 먼저 적용한다. 역할이 같아도 이전 판을 빼지 않는다.
 			const plan = mediaTransferPlan(await relatedFiles(roots.contentRoot, sha), [sha]);
 			for (const object of plan) {
-				if (await shelf.verified(object.sha256, object)) continue;
-				const source = sha === object.sha256;
-				const message = (source ? '원본' : `media:${sha}의 파생본`) + ` media:${object.sha256}의 바이트·크기·형식을 확인한다`;
-				for (const at of locations) issues.push({ ...at, rule: source ? 'media-missing' : 'media-derived-missing', message });
+				if (!await shelf.verified(object.sha256, object)) {
+					const source = sha === object.sha256;
+					const message = (source ? '원본' : `media:${sha}의 파생본`) + ` media:${object.sha256}의 바이트·크기·형식을 확인한다`;
+					for (const { at } of locations) issues.push({ ...at, rule: source ? 'media-missing' : 'media-derived-missing', message });
+				} else if (isDocument(object.type)) {
+					const message = `덱에서는 그림·영상만 쓸 수 있다. media:${object.sha256}`;
+					for (const { kind, at } of locations) {
+						if (kind === 'deck') issues.push({ ...at, rule: 'media-format', message });
+					}
+				}
 			}
 		} catch {
-			for (const at of locations) issues.push({
+			for (const { at } of locations) issues.push({
 				...at, rule: 'media-missing', message: `media:${sha}의 메타와 파생본 관계를 확인한다`
 			});
 		}

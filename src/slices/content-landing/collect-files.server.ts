@@ -1,12 +1,13 @@
 /** 관리 폴더의 준비 파일과 작업 사본의 이름을 연결하는 쪽은 CLI뿐이다. */
 import { createHash } from 'node:crypto';
-import { chmodSync, linkSync, lstatSync, unlinkSync, writeFileSync } from 'node:fs';
+import { closeSync, fchmodSync, linkSync, lstatSync, openSync, unlinkSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { GIT_BUFFER_LIMIT } from '../../platform/git.server.ts';
 import { checkAnchor, type Checkout } from './checkout.server.ts';
 import { readCollectRecord, type CollectRecord } from './collect.wire.ts';
 import { collectionJournal, destination } from './experiment-media-files.server.ts';
 import { readCollectPlan, type CollectPlan } from './experiment-media.wire.ts';
+import { experimentRegistration } from './experiment-owner.server.ts';
 import { blobName, type Tree } from './objects.server.ts';
 import { distinctPaths, publishFile, regularFile } from './worktree.server.ts';
 
@@ -23,12 +24,14 @@ const digest = (bytes: Uint8Array | string) => createHash('sha256').update(bytes
 const prefix = (site: Checkout, token: string) => join(site.gitDir, 'hub-collect-' + token);
 const decode = (bytes: Uint8Array) => new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(bytes);
 
+export const registrationId = (site: Checkout) => digest(experimentRegistration(site));
+
 export function pendingCollection(site: Checkout) {
 	checkAnchor(site);
 	const file = regularFile(collectionJournal(site));
 	if (!file) return null;
 	const record = readCollectRecord(decode(file.bytes));
-	if (record.identity !== site.identity || record.ref !== site.ref) throw changed();
+	if (record.identity !== site.identity || record.ref !== site.ref || record.registration !== registrationId(site)) throw changed();
 	return record;
 }
 
@@ -65,7 +68,7 @@ export function destinations(plan: CollectPlan): Item[] {
 /** 고정 커밋과 별개로 같은 바이트의 교체나 편집 후 되돌린 흔적도 검사한다. */
 export function snapshotId(site: Checkout, before: Tree) {
 	checkAnchor(site);
-	const hash = createHash('sha256').update(site.identity);
+	const hash = createHash('sha256').update(site.identity).update(registrationId(site));
 	for (const path of before.keys()) {
 		if (!path.startsWith('library/') && !path.startsWith('media/')) continue;
 		const file = destination(site, path, false);
@@ -112,10 +115,16 @@ export function stageCollection(site: Checkout, token: string, plan: CollectPlan
 	const items = destinations(readCollectPlan(raw));
 	const base = prefix(site, token);
 	const created = new Map<string, string | null>();
-	const stage = (file: string, text: string) => {
+	const stage = (file: string, text: string, mode = 0o600) => {
 		checkAnchor(site);
-		writeFileSync(file, text, { flag: 'wx', mode: 0o600, flush: true });
-		created.set(file, stamp(file));
+		const fd = openSync(file, 'wx', 0o600);
+		try {
+			created.set(file, stamp(file));
+			writeFileSync(fd, text, { flush: true });
+			fchmodSync(fd, mode);
+		} finally {
+			closeSync(fd);
+		}
 	};
 	const discard = () => {
 		checkAnchor(site);
@@ -126,9 +135,8 @@ export function stageCollection(site: Checkout, token: string, plan: CollectPlan
 		for (const [i, item] of items.entries()) {
 			if (!changes(site, before, item)) continue;
 			const file = base + '-' + i;
-			stage(file, item.text);
 			const current = destination(site, item.path, false);
-			chmodSync(file, current && stat(current) ? lstatSync(current).mode & 0o666 : 0o644);
+			stage(file, item.text, current && stat(current) ? lstatSync(current).mode & 0o666 : 0o644);
 		}
 		return { digest: digest(raw), discard };
 	} catch (error) {
@@ -191,12 +199,13 @@ export function placeCollection(site: Checkout, record: CollectRecord, plan: Col
 	if (record.entries.length !== items.length || !marker) throw changed();
 	const order = [...items.entries()];
 	if (record.rollback) order.reverse();
-	for (const [i, item] of order) {
+	const place = (i: number, item: Item) => {
 		const entry = record.entries[i];
 		if (changes(site, before, item) !== !!entry.staged || !!before.get(item.path) !== !!entry.prior) throw changed();
 		const confirm = () => {
 			const now = stat(journal);
-			if (!now || key(now) !== key(marker) || now.ctimeNs !== marker.ctimeNs) throw changed();
+			if (!now || key(now) !== key(marker) || now.ctimeNs !== marker.ctimeNs ||
+				registrationId(site) !== record.registration) throw changed();
 			checkParents(site, item.path, entry);
 		};
 		confirm();
@@ -206,12 +215,13 @@ export function placeCollection(site: Checkout, record: CollectRecord, plan: Col
 		const old = before.get(item.path);
 		const oid = blobName(site, Buffer.from(item.text));
 		if (!entry.staged) {
-			if (!file || !entry.prior || !matches(site, file, entry.prior, oid)) throw changed();
-			continue;
+			if (!file || !entry.prior || !matches(site, file, entry.prior, oid) ||
+				String(stat(file)?.ctimeNs) !== entry.changed) throw changed();
+			return;
 		}
 		if (!file) {
 			if (!record.rollback || old || !matches(site, temp, entry.staged, oid)) throw changed();
-			continue;
+			return;
 		}
 		if (record.rollback) {
 			if (stamp(file) !== entry.prior || !entry.prior) move(site, file, temp, entry.staged, oid, confirm);
@@ -225,7 +235,18 @@ export function placeCollection(site: Checkout, record: CollectRecord, plan: Col
 			}
 			move(site, temp, file, entry.staged, oid, confirm);
 		}
+	};
+	// 되돌릴 때 한 항목에 충돌이 있어도 나머지 항목은 각각의 원래 자리로 돌린다.
+	let conflict = false;
+	for (const [i, item] of order) {
+		try {
+			place(i, item);
+		} catch (error) {
+			if (!record.rollback) throw error;
+			conflict = true;
+		}
 	}
+	if (conflict) throw changed();
 }
 
 /** 마지막 비교에서도 이름이 바뀐 파일이나 다른 작업자가 놓은 같은 내용은 채택하지 않는다. */
@@ -246,7 +267,7 @@ export function checkInstalled(site: Checkout, record: CollectRecord, plan: Coll
 	}
 }
 
-/**  완료한 기록의 대기 파일과 원본만 정리한다. 사용자가 바꾼 파일은 지우지 않는다. */
+/** 완료한 기록의 대기 파일과 원본만 정리한다. 사용자가 바꾼 파일은 지우지 않는다. */
 export function clearCollection(site: Checkout, record: CollectRecord, plan: CollectPlan, before: Tree) {
 	expectCollection(site, record);
 	checkInstalled(site, record, plan, before);
