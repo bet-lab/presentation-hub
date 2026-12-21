@@ -268,7 +268,7 @@ describe('세대를 만드는 동안의 입력', () => {
 		await put('scenes/shared.ts', [
 			"export const list = import.meta.glob('./peer/items/**/*.ts', { eager: true });",
 			"export const options = import.meta.glob('./*.ts', { base: './peer/options' });",
-			"export const load = (name: string) => import(\`./peer/parts/\${name}.ts\`);"
+			"export const load = (name: string) => import(`./peer/parts/${name}.ts`);"
 		].join('\n'));
 		const owners = new Map(success(await build()).manifest.sceneInputs);
 		const users = (file: string) => owners.get(scenePathKey('content', 'scenes/peer/' + file));
