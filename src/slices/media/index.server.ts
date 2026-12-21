@@ -14,3 +14,7 @@ export { openFolderMediaStore, openDeviceMediaStore } from './store-folder.serve
 export { openSyncStores } from './sync-stores.server.ts';
 export { mediaTransferPlan, type MediaFileJson } from './transfer-plan.server.ts';
 export { downloadMedia, uploadMedia, verifyMedia } from './transfer.server.ts';
+export type { ReferenceMediaInput } from './ingest.server.ts';
+export {
+	prepareReferenceMedia, verifyReferenceMedia, readReferenceDocument, type PreparedReferenceMedia
+} from './reference.server.ts';

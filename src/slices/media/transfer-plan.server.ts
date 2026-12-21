@@ -1,5 +1,6 @@
 import { DerivedRole, InvalidDerived } from './derived.values.ts';
 import { imageType, readRelationName, RELATION_TEXT } from './derived.wire.ts';
+import { isDocument } from './document.server.ts';
 import { MediaType } from './media-hash.values.ts';
 import { storeHash, storeObject, type MediaObjectJson } from './store.server.ts';
 
@@ -10,6 +11,7 @@ const decoder = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true });
 const metaPath = /^media\/meta\/([0-9a-f]{2})\/([0-9a-f]{64})\.json$/;
 const relationPath = /^media\/derived\/([0-9a-f]{64})\/([^/]+)$/;
 
+/** 정본에 없는 칸과 중복 키를 거절한다. 출처는 기존 그림·영상 예제만 허용한다. */
 function metadata(text: string, hash: string): MediaObjectJson {
 	const value: unknown = JSON.parse(text);
 	if (!value || typeof value !== 'object' || Array.isArray(value)) throw new Error('매체 메타를 읽을 수 없습니다.');
@@ -20,7 +22,7 @@ function metadata(text: string, hash: string): MediaObjectJson {
 		!('sha256' in value) || value.sha256 !== hash ||
 		!('size' in value) || typeof value.size !== 'number' ||
 		!('type' in value) || typeof value.type !== 'string' ||
-		('source' in value && (typeof value.source !== 'string' || !value.source.trim()))) {
+		('source' in value && (isDocument(value.type) || typeof value.source !== 'string' || !value.source.trim()))) {
 		throw new Error(`매체 메타가 올바르지 않습니다. ${hash}`);
 	}
 	return storeObject({ sha256: hash, size: value.size, type: value.type });

@@ -1,0 +1,113 @@
+/** 참고 하나의 원본들과 파생 관계를 한 계획으로 다룬다. 작업 사본과 커밋은 호출자가 적용한다. */
+import { constants } from 'node:fs';
+import { open, realpath } from 'node:fs/promises';
+import type { EncodingJson } from './derive.server.ts';
+import { isDocument } from './document.server.ts';
+import { verifyExperimentMedia } from './experiment.server.ts';
+import { metaFile } from './homes.server.ts';
+import { stageReferences, type AddMediaJson, type ReferenceMediaInput } from './ingest.server.ts';
+import type { ReadCheckout } from './ports.ts';
+import { openDeviceMediaStore } from './store-folder.server.ts';
+import { storeHash, type MediaObjectJson } from './store.server.ts';
+import { mediaTransferPlan } from './transfer-plan.server.ts';
+import { verifyMedia } from './transfer.server.ts';
+
+/** added는 입력 차례이고 files는 같은 해시를 한 번만 적은 내용 루트 기준 파일이다. */
+export type PreparedReferenceMedia = {
+	added: Extract<AddMediaJson, { ok: true }>['added'];
+	files: { path: string; text: string }[];
+};
+
+/** 입력 경로는 받지 않는다. 서버가 커밋에 담는 원래 이름만 확인한다. */
+function checkNames(items: readonly { name: string }[]) {
+	if (!items.length || items.some(({ name }) => !name || name === '.' || name === '..' ||
+		!name.isWellFormed() || /[/\\\p{Cc}]/u.test(name))) throw new Error('참고 매체의 파일 이름을 확인하세요.');
+}
+
+/** 준비와 검증은 쓰기 주체가 확인한 실험 안에서만 한다. */
+async function checkExperiment(root: string, readCheckout: ReadCheckout) {
+	const site = await readCheckout(root);
+	if (!site?.branch || site.branch === 'main') throw new Error('참고 매체는 실험 작업 사본에서만 넣을 수 있습니다.');
+}
+
+/** 원문과 파생본을 기기에 놓는다. 내용 폴더에는 메타·관계 파일이나 임시 파일도 쓰지 않는다. */
+export async function prepareReferenceMedia(
+	options: { contentDir: string; hubRoot: string; inputs: readonly ReferenceMediaInput[]; encoding: EncodingJson },
+	ports: { readCheckout: ReadCheckout; report(line: string): void }
+): Promise<PreparedReferenceMedia> {
+	checkNames(options.inputs);
+	await checkExperiment(options.contentDir, ports.readCheckout);
+	const files: PreparedReferenceMedia['files'] = [];
+	const result = await stageReferences(options, { ...ports, deferContent: (items) => files.push(...items) });
+	if (!result.ok) throw new Error(result.message);
+	return { added: result.added, files };
+}
+
+/** 문서 메타에는 해시·크기·형식만 둔다. 예제 출처나 다른 사용자 입력은 허용하지 않는다. */
+function documentText(object: MediaObjectJson): string {
+	return JSON.stringify(object, null, '\t') + '\n';
+}
+
+/** 기기의 검증된 문서만 원본으로 허용한다. 그림과 영상은 hub media add의 관계·정책 검사를 그대로 받는다. */
+export async function verifyReferenceMedia(root: string, plan: PreparedReferenceMedia, readCheckout: ReadCheckout): Promise<void> {
+	checkNames(plan.added);
+	await checkExperiment(root, readCheckout);
+	const all = mediaTransferPlan(plan.files.map(({ path, text }) => ({ path, bytes: Buffer.from(text), mode: '100644' })));
+	const documents = all.filter((object) => isDocument(object.type));
+	const refs = new Map(documents.map((object) => ['media:' + object.sha256, object]));
+	const paths = new Map(documents.map((object) => [
+		`media/meta/${object.sha256.slice(0, 2)}/${object.sha256}.json`, documentText(object)
+	]));
+	const seen = new Set<string>();
+	const visual: PreparedReferenceMedia = { added: [], files: [] };
+	for (const item of plan.added) {
+		const doc = refs.get(item.ref);
+		if (!doc) visual.added.push(item);
+		else if (item.type !== doc.type || item.size !== doc.size) throw new Error('참고 문서의 형식이나 크기가 다릅니다.');
+		else seen.add(item.ref);
+	}
+	if (seen.size !== documents.length) throw new Error('목록에 없는 참고 문서입니다.');
+	for (const file of plan.files) {
+		const expected = paths.get(file.path);
+		if (!expected) visual.files.push(file);
+		else if (file.text !== expected) throw new Error('참고 문서 메타가 다릅니다.');
+	}
+	if (visual.files.length || visual.added.length) await verifyExperimentMedia(root, visual, readCheckout);
+	if (documents.length) await verifyMedia(documents, await openDeviceMediaStore(root, readCheckout));
+}
+
+/** 다시 잴 때 메타를 읽는다. 링크·특수 파일·긴 입력은 열기 전후로 제한한다. */
+async function documentMeta(root: string, ref: string): Promise<MediaObjectJson> {
+	const hash = storeHash(ref.slice('media:'.length));
+	const path = metaFile(root, hash);
+	const invalid = () => new Error('참고 문서의 메타가 없거나 올바르지 않습니다.');
+	if (ref !== 'media:' + hash.hex || await realpath(path) !== path) throw invalid();
+	const handle = await open(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
+	try {
+		const stat = await handle.stat();
+		if (!stat.isFile() || stat.nlink !== 1 || stat.size > 512) throw invalid();
+		const buffer = Buffer.alloc(513);
+		const { bytesRead } = await handle.read(buffer);
+		if (bytesRead !== stat.size) throw invalid();
+		const bytes = buffer.subarray(0, bytesRead);
+		const [object] = mediaTransferPlan([{ path: `media/meta/${hash.head}/${hash.hex}.json`, mode: '100644', bytes }]);
+		if (!isDocument(object.type) || !bytes.equals(Buffer.from(documentText(object)))) throw invalid();
+		return object;
+	} finally {
+		await handle.close();
+	}
+}
+
+/** 해시로 문서 원본을 다시 읽는다. 기기 저장소가 끝까지 검증한 바이트만 반환한다. */
+export async function readReferenceDocument(root: string, ref: string, readCheckout: ReadCheckout):
+	Promise<{ bytes: Uint8Array; type: string }> {
+	const store = await openDeviceMediaStore(root, readCheckout);
+	const object = await documentMeta(root, ref);
+	const bytes = new Uint8Array(object.size);
+	let offset = 0;
+	for await (const chunk of store.get(object)) {
+		bytes.set(chunk, offset);
+		offset += chunk.length;
+	}
+	return { bytes, type: object.type };
+}
