@@ -41,13 +41,16 @@ export function freePort(): Promise<number> {
  * 시험이 띄우는 허브의 환경. 셸의 환경을 물려주되, 시험의 결과를 바꾸는 허브 설정은 빈 값으로 덮어 기본값을 쓰게 한다.
  * o.env 가 준 값은 그 뒤에 와서 이긴다
  */
-export function hubEnv(o: Pick<HubOptions, 'content' | 'env'>, at: { port: number; cacheDir: string }): NodeJS.ProcessEnv {
+export function hubEnv(o: Pick<HubOptions, 'content' | 'env'>, at: { port: number; cacheDir: string; dataDir: string }): NodeJS.ProcessEnv {
 	return {
 		...process.env,
 		HOST: '127.0.0.1',
 		PORT: String(at.port),
 		PRESENTATION_CONTENT: o.content,
 		HUB_CACHE_DIR: at.cacheDir,
+		HUB_DATA_DIR: at.dataDir,
+		NODE_ENV: 'test',
+		HUB_TEST_SKIP_BAKE: '1',
 		HUB_CAPTURE_ENGINE: 'chromium',
 		// 빈 값이라 동시에 감시하는 작업 공간의 한도는 기본값이다
 		HUB_WATCH_LIMIT: '',
@@ -61,11 +64,16 @@ export async function startHub(o: HubOptions): Promise<Hub> {
 	// 포트를 먼저 얻어, 포트를 얻지 못해도 임시 폴더가 남지 않게 한다
 	const port = await freePort();
 	const cache = o.cacheDir === undefined ? await tempDir('ph-hub-cache-') : null;
+	const data = await tempDir('ph-hub-data-').catch(async (error: unknown) => {
+		await cache?.cleanup();
+		throw error;
+	});
+	const cleanup = () => Promise.all([cache?.cleanup(), data.cleanup()]);
 	const url = `http://127.0.0.1:${port}`;
 	const project = process.env.TEST_WORKER_INDEX === undefined ? undefined : (await import('@playwright/test')).test.info().project.name;
 	const child = spawn(process.execPath, [...(o.nodeArgs ?? []), join(HUB, 'build', 'index.js')], {
 		cwd: HUB,
-		env: hubEnv({ content: o.content, env: { HUB_CAPTURE_ENGINE: project === 'webkit' ? 'webkit' : 'chromium', ...o.env } }, { port, cacheDir: o.cacheDir ?? cache?.dir ?? '' }),
+		env: hubEnv({ content: o.content, env: { HUB_CAPTURE_ENGINE: project === 'webkit' ? 'webkit' : 'chromium', ...o.env } }, { port, cacheDir: o.cacheDir ?? cache?.dir ?? '', dataDir: data.dir }),
 		stdio: ['ignore', 'pipe', 'pipe']
 	});
 	let output = '';
@@ -93,13 +101,13 @@ export async function startHub(o: HubOptions): Promise<Hub> {
 				await exited;
 			}
 		}
-		await cache?.cleanup();
+		await cleanup();
 	};
 
 	const deadline = Date.now() + 30_000;
 	for (;;) {
 		if (!running) {
-			await cache?.cleanup();
+			await cleanup();
 			throw new Error(`허브가 뜨기 전에 끝났다:\n${output}`);
 		}
 		try {

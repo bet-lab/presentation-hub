@@ -1,0 +1,95 @@
+import { createHash } from 'node:crypto';
+import type { BakeSelectionJson } from './auto-bake.wire.ts';
+import type { BakePorts } from './bake-command.server.ts';
+import { bakeInputHashes } from './bake-sources.server.ts';
+import { sceneMetasOf, type DerivedMediaJson, type GenerationsJson } from './generation.wire.ts';
+
+export type OpenedInput = Awaited<ReturnType<BakePorts['openDeck']>>;
+type Uses = BakeSelectionJson['media'];
+export type InputPorts = Pick<BakePorts, 'openDeck'> & {
+	candidates(uses: Uses): Promise<string[]>;
+	select(uses: Uses): Promise<BakeSelectionJson>;
+	derived(uses: Uses): Promise<DerivedMediaJson>;
+	verified(hash: string): Promise<boolean>;
+};
+export type LiveInput = {
+	input: string;
+	deckHash: string;
+	mediaHash: string;
+	scenes: string[];
+	theme: string;
+	render: string;
+	media: string[];
+	segmentIds: string[];
+	canvas: { w: number; h: number };
+	hasPlaceholder: boolean;
+	stageFailed: boolean;
+	state: 'checking' | 'empty' | 'failed';
+};
+
+const hash = (value: object): string => createHash('sha256').update(JSON.stringify(value)).digest('hex');
+
+/** 세대 전체의 id는 사본을 확인할 때만 쓴다. 무관한 장면·테마가 바뀌어도 이 서명은 같다. */
+export function renderKey(current: GenerationsJson, deck: Pick<LiveInput, 'scenes' | 'theme'>): string {
+	const signatures = current.generation?.manifest.signatures;
+	const theme = signatures?.themes.find(([name]) => name === deck.theme)?.[1];
+	const scenes = deck.scenes.map((id) => signatures?.scenes.find(([name]) => name === id)?.[1]);
+	if (!signatures || !theme || scenes.includes(undefined)) return '';
+	return hash([signatures.player, theme, scenes]);
+}
+
+/** 원본 참조와 관계 후보를 먼저 모은다. 바이트가 뒤늦게 생기거나 선택 도중 오류가 나도 다시 볼 수 있다. */
+export async function readLiveInput(
+	contentRoot: string, id: string, current: GenerationsJson, ports: InputPorts
+): Promise<LiveInput | null> {
+	const deck = await ports.openDeck({ contentRoot, id, scenes: sceneMetasOf(current) });
+	return inputOf(deck, current, ports);
+}
+
+/** 발표자 문서는 이미 열어 노트를 얻은 바로 그 덱에서 판을 구한다. 그 사이 저장된 다음 덱을 다시 열지 않는다. */
+export async function inputOf(
+	{ opened, presenter, uses }: OpenedInput, current: GenerationsJson, ports: InputPorts
+): Promise<LiveInput | null> {
+	const metas = sceneMetasOf(current);
+	if (!opened.ok || !presenter) return null;
+	const { deck } = opened;
+	const { theme, segments } = deck;
+	const scenes = [...new Set(segments.map((segment) => segment.scene))];
+	const render = renderKey(current, { scenes, theme });
+	const segmentIds = presenter.stops.map(({ segment }) => {
+		const owner = segments[segment];
+		if (!owner) throw new Error('정지 자리에 해당하는 구간이 없다');
+		return owner.id;
+	});
+	const hasPlaceholder = scenes.includes('placeholder');
+	const media = new Set(uses.map(({ ref }) => ref.slice('media:'.length)));
+	const missing: string[] = [];
+	let selection: BakeSelectionJson = { media: [], aliases: {} };
+	let derived: DerivedMediaJson = [];
+	let failed = !render || segments.some((segment) =>
+		metas.scenes.find((meta) => meta.id === segment.scene)?.version !== segment.sceneVersion);
+	try {
+		for (const candidate of await ports.candidates(uses)) media.add(candidate);
+		selection = await ports.select(uses);
+		derived = await ports.derived(uses);
+		const used = new Set([...Object.keys(selection.aliases), ...Object.values(selection.aliases)]);
+		for (const { play, poster } of derived) {
+			if (play) used.add(play);
+			if (poster) used.add(poster);
+		}
+		for (const sha of used) {
+			media.add(sha);
+			if (!await ports.verified(sha)) missing.push(sha);
+		}
+	} catch (error) {
+		console.error('자동 굽기 매체를 확인하지 못했다', deck.id, error);
+		failed = true;
+	}
+	const { deckHash, mediaHash } = bakeInputHashes(deck, selection);
+	const input = hash([deckHash, render, mediaHash, derived, missing]);
+	return {
+		input, deckHash, mediaHash, render, scenes, theme, media: [...media], segmentIds, hasPlaceholder, canvas: presenter.canvas,
+		stageFailed: !current.lastBuild?.ok,
+		state: !segments.length ? 'empty' : failed || missing.length || !current.lastBuild?.ok ? 'failed' : 'checking'
+	};
+}

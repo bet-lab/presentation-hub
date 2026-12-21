@@ -1,14 +1,13 @@
-/** CLI가 완성한 두 파일을 실제 허브의 모든 정지 자리와 대조한다. 시험 잡이 설치한 엔진만 쓴다. */
-import { execFile } from 'node:child_process';
-import { readFile, writeFile } from 'node:fs/promises';
+/** 공유 서버가 자동으로 구운 두 파일을 실제 허브의 모든 정지 자리와 대조한다. 시험 잡이 설치한 엔진만 쓴다. */
+import { copyFile, readFile, writeFile } from 'node:fs/promises';
 import { createServer } from 'node:http';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { promisify } from 'node:util';
 import { expect, test } from '@playwright/test';
 import { PNG } from 'pngjs';
 import { createBakeVerifier, type BakeComparisonInput, type BakeVerifier } from '../../src/slices/capture/index.server.ts';
-import { HUB, tempDir } from '../helpers/build.ts';
+import { tempDir } from '../helpers/build.ts';
+import { isE2eData } from '../helpers/e2e-server.ts';
 import { pixelChange, pixelsUnlikeCorner } from '../helpers/png.ts';
 
 const examples = {
@@ -25,13 +24,16 @@ test.beforeAll(async ({ browserName }, info) => {
 	if (browserName !== 'chromium' && browserName !== 'webkit') throw new Error('검사 엔진이 아니다');
 	verifier = createBakeVerifier(browserName);
 	work = await tempDir('ph-bake-check-');
-	for (const id of Object.keys(examples)) {
-		for (const mode of ['inline', 'folder']) {
-			const out = join(work.dir, id + (mode === 'inline' ? '.html' : '.zip'));
-			await promisify(execFile)(process.execPath, [join(HUB, 'build/bake.js'), id, '--mode', mode, '--out', out], {
-				cwd: HUB, env: { ...process.env, HUB_CACHE_DIR: join(work.dir, 'cache') }
-			});
-		}
+	const data = process.env.PH_E2E_DATA;
+	if (!isE2eData(data)) throw new Error('공유 서버의 데이터 폴더가 없다');
+	for (const id of ['demo', 'pages'] as const) {
+		const latest = join(data, browserName, 'bakes', id, 'latest');
+		const record = JSON.parse(await readFile(join(latest, 'completion.json'), 'utf8'));
+		expect(record.segmentIds).toEqual(examples[id]);
+		expect(record.verdict.comparison.version.engine).toBe(browserName);
+		expect(record.verdict.comparison.checks).toHaveLength(5 * examples[id].length);
+		expect(record.verdict.comparison.failures).toEqual([]);
+		for (const ext of ['html', 'zip']) await copyFile(join(latest, 'deck.' + ext), join(work.dir, id + '.' + ext));
 	}
 });
 

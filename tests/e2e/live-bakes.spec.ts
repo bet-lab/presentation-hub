@@ -1,0 +1,144 @@
+import { mkdir, readFile, readdir, readlink, realpath, rename, writeFile } from 'node:fs/promises';
+import { join } from 'node:path';
+import { expect, test } from '@playwright/test';
+import type { LiveListJson } from '../../src/slices/stage-build/index.server.ts';
+import { copyExampleContent, tempDir } from '../helpers/build.ts';
+import { deckJson, putDeck } from '../helpers/decks.ts';
+import { startHub, type Hub } from '../helpers/hub.ts';
+import { themeCss } from '../helpers/theme.ts';
+
+function deck(notes: string) {
+	const segment = { sceneVersion: 1, seed: 1, beats: [] };
+	return deckJson({
+		id: 'live', title: '저장과 판정',
+		segments: [
+			{ ...segment, id: 'cover', scene: 'title', props: { title: '같은 그림' }, notes },
+			{ ...segment, id: 'card', scene: 'sample-card', props: { title: '두 번째' } }
+		]
+	});
+}
+
+async function list(hub: Hub): Promise<LiveListJson> {
+	return (await fetch(hub.url + '/decks.json')).json();
+}
+
+async function frame(hub: Hub) {
+	const html = await (await fetch(hub.url + '/decks/live/presenter')).text();
+	return /"frame":"([^"]+)"/.exec(html)?.[1];
+}
+
+async function status(hub: Hub) {
+	const body = await list(hub);
+	const entry = body.decks.find((d) => d.id === 'live');
+	if (!entry) throw new Error(JSON.stringify(body) + hub.output());
+	return entry.bake;
+}
+
+test('저장 도중의 판을 버리고 두 파일의 불일치를 거둔 뒤 재시작에서 검증된 판만 복원한다', async ({ browserName, page }, info) => {
+	info.setTimeout(180_000);
+	const content = await copyExampleContent();
+	const tmp = await tempDir('ph-live-');
+	const data = join(tmp.dir, 'data');
+	const cache = join(tmp.dir, 'cache');
+	const dir = join(data, 'bakes/live');
+	const latest = join(dir, 'latest');
+	const pointer = () => readlink(join(dir, '.current'));
+	const start = (cacheDir: string) => startHub({
+		content: content.root, cacheDir, env: { HUB_DATA_DIR: data, HUB_TEST_SKIP_BAKE: '' }
+	});
+	let hub: Hub | undefined;
+	try {
+		await rename(join(content.root, 'decks'), join(content.root, 'unused'));
+		await putDeck(content.root, 'live', deck('처음'));
+		hub = await start(cache);
+		const first = hub;
+		const until = (site: Hub) => expect.poll(async () => (await status(site)).state, { timeout: 45_000 });
+		await until(first).toBe('ready');
+		const original = await status(first);
+		const initial = await pointer();
+		await page.goto(first.url + '/decks');
+		const ready = page.locator('[data-bake="ready"]');
+		await expect(ready).toHaveCount(1);
+		expect(await frame(first)).toBe('/decks/live/card?input=' + original.input);
+
+		// 다른 테마만 추가한 세대에선 입력 판과 준비 표시, 게시 포인터 모두 유지된다.
+		const generation = (await list(first)).generation;
+		const unused = join(content.root, 'themes/unused');
+		await mkdir(unused, { recursive: true });
+		await writeFile(join(unused, 'theme.css'), themeCss('unused'));
+		await expect.poll(async () => (await list(first)).generation, { timeout: 30_000 }).not.toBe(generation);
+		expect(await status(first)).toEqual(original);
+		await expect(ready).toHaveCount(1);
+		expect(await pointer()).toBe(initial);
+
+		// 실제 자식이 작업 잠금을 잡은 뒤 같은 자리 수의 노트만 연거푸 저장한다.
+		await putDeck(content.root, 'live', deck('오래된 노트'));
+		await expect.poll(async () => (await readdir(join(cache, '.bake.lock')).catch(() => [])).length,
+			{ timeout: 30_000, intervals: [30, 50, 100] }).toBe(1);
+		expect(await status(first)).toMatchObject({ state: 'checking', different: [] });
+		await expect(ready).toHaveCount(0);
+		await putDeck(content.root, 'live', deck('중간'));
+		await putDeck(content.root, 'live', deck('마지막 노트'));
+		expect(await pointer()).toBe(initial);
+		const checkingFrame = await frame(first);
+		await until(first).toBe('ready');
+		await expect(ready).toHaveCount(1);
+		expect(await frame(first)).toBe(checkingFrame);
+		expect(checkingFrame).toBe('/decks/live/card?input=' + (await status(first)).input);
+		expect((await status(first)).input).not.toBe(original.input);
+		const html = await readFile(join(latest, 'deck.html'), 'utf8');
+		expect(html.includes('마지막 노트')).toBe(true);
+		expect(html.includes('오래된 노트')).toBe(false);
+		const good = await realpath(latest);
+
+		// 실제 구운 두 파일에서만 둘째 자리가 달라진다. 두 형식의 같은 번호는 한 번만 보낸다.
+		const scene = join(content.root, 'scenes/sample-card/Scene.svelte');
+		const source = await readFile(scene, 'utf8');
+		await writeFile(scene, source.replace('{title}</h2>', "{location.protocol === 'file:' ? '다른 그림' : title}</h2>"));
+		await until(first).toBe('failed');
+		expect((await status(first)).different).toEqual([2]);
+		await expect(ready).toHaveCount(0);
+		await expect(page.locator('[data-bake="failed"]')).toContainText('다른 자리 2번');
+		expect(await realpath(join(dir, 'last-passed'))).toBe(good);
+		const record = JSON.parse(await readFile(join(latest, 'completion.json'), 'utf8'));
+		expect(record.verdict.comparison.version.engine).toBe(browserName);
+		expect(record.verdict.comparison.failures).toMatchObject([
+			{ format: 'inline', phase: 'compare', stop: 1, segmentId: 'card' },
+			{ format: 'folder', phase: 'compare', stop: 1, segmentId: 'card' }
+		]);
+		await writeFile(info.outputPath('live-mismatch.json'), JSON.stringify(record, null, 2));
+		await writeFile(scene, source);
+		await until(first).toBe('ready');
+		expect((await status(first)).different).toEqual([]);
+		await expect(ready).toHaveCount(1);
+		await page.close();
+		const passed = await pointer();
+		const result = await status(first);
+		await first.close();
+
+		// 빈 세대 캐시로 재시작한다. 판정이 온전하면 포인터가 그대로다.
+		hub = await start(join(tmp.dir, 'fresh'));
+		await until(hub).toBe('ready');
+		expect(await status(hub)).toEqual(result);
+		expect(await pointer()).toBe(passed);
+		await hub.close();
+		await writeFile(join(latest, 'deck.zip'), '손상');
+		hub = await start(cache);
+		await until(hub).toBe('ready');
+		expect(await pointer()).not.toBe(passed);
+		expect((await readFile(join(latest, 'deck.zip'))).subarray(0, 2).toString()).toBe('PK');
+		await hub.close();
+		await putDeck(content.root, 'live', deck('중단 중 수정'));
+		hub = await start(cache);
+		await until(hub).toBe('ready');
+		expect((await status(hub)).input).not.toBe(result.input);
+		expect((await readFile(join(latest, 'deck.html'), 'utf8')).includes('중단 중 수정')).toBe(true);
+	} catch (error) {
+		console.error(hub?.output());
+		throw error;
+	} finally {
+		await hub?.close();
+		await tmp.cleanup();
+		await content.cleanup();
+	}
+});

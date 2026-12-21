@@ -10,6 +10,7 @@ import { HUB } from './build.ts';
 /** 공유 서버가 보여 주는 내용. 늘 이 리포의 예제 내용이다 */
 export const EXAMPLE_CONTENT = join(HUB, 'examples/content');
 
+const DATA_PREFIX = 'ph-e2e-data-';
 const CACHE_PREFIX = 'ph-e2e-cache-';
 const trimEnd = (path: string): string => path.replace(/[\\/]+$/, '');
 const TMP_FORMS = new Set([tmpdir(), realpathSync(tmpdir())].map(trimEnd));
@@ -27,13 +28,23 @@ export function e2eCacheDir(inherited: string | undefined): string {
 	return isE2eCache(inherited) ? inherited : mkdtempSync(join(tmpdir(), CACHE_PREFIX));
 }
 
+export function isE2eData(dir: string | undefined): dir is string {
+	return dir !== undefined && basename(dir).startsWith(DATA_PREFIX) && TMP_FORMS.has(dirname(dir));
+}
+
+export function e2eDataDir(inherited: string | undefined): string {
+	return isE2eData(inherited) ? inherited : mkdtempSync(join(tmpdir(), DATA_PREFIX));
+}
+
 /** 공유 서버의 환경. 서버가 읽는 값을 모두 적는다 */
-export function sharedServerEnv(o: { port: string; cacheDir: string; engine: string }): Record<string, string> {
+export function sharedServerEnv(o: { port: string; cacheDir: string; dataDir: string; engine: string }): Record<string, string> {
 	return {
 		HOST: '127.0.0.1',
 		PORT: o.port,
 		PRESENTATION_CONTENT: EXAMPLE_CONTENT,
 		HUB_CACHE_DIR: o.cacheDir,
+		HUB_DATA_DIR: join(o.dataDir, o.engine),
+		HUB_TEST_SKIP_BAKE: '',
 		// 플레이어를 넣은 시험용 페이지(/test-pages/embed)를 연다
 		HUB_TEST_PAGES: '1',
 		HUB_CAPTURE_ENGINE: o.engine,

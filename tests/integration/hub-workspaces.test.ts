@@ -48,7 +48,12 @@ async function hubOn(): Promise<{ hub: HubApp; content: ContentRepo; draft: stri
 	const draft = await content.addWorktree('draft', 'draft');
 	const cache = await tempDir('ph-compose-cache-');
 	cleanups.push(cache.cleanup);
-	const hub = compose({ PRESENTATION_CONTENT: content.root, HUB_CACHE_DIR: cache.dir, HUB_WATCH_LIMIT: '' });
+	const data = await tempDir('ph-compose-data-');
+	cleanups.push(data.cleanup);
+	const hub = compose({
+		PRESENTATION_CONTENT: content.root, HUB_CACHE_DIR: cache.dir, HUB_DATA_DIR: data.dir, HUB_WATCH_LIMIT: '',
+		NODE_ENV: 'test', HUB_TEST_SKIP_BAKE: '1'
+	});
 	cleanups.push(() => hub.close());
 	return { hub, content, draft };
 }
@@ -99,13 +104,22 @@ describe('허브 조립의 작업 공간', () => {
 	it('closeStreams 는 라이브의 알림 스트림과 작업 공간의 알림 스트림을 함께 닫는다', async () => {
 		const { hub } = await hubOn();
 		await hub.workspaceStage('draft');
+		const list = await hub.decks();
+		const draft = await hub.workspaceDecks('draft');
+		expect(draft).not.toHaveProperty('generation');
+		expect(draft).not.toHaveProperty('revision');
+		expect(draft.decks.find((deck) => deck.id === 'demo')).not.toHaveProperty('bake');
+		const presenter = await hub.workspacePresenter('draft', 'demo');
+		expect(await presenter.text()).toContain('"frame":"/w/draft/decks/demo/card"');
 		const live = await firstBuild(hub.events());
 		const workspace = await firstBuild(hub.workspaceEvents('draft'));
 		expect(live.text).toContain('"ok":true');
 		expect(workspace.text).toContain('"ok":true');
 
 		hub.closeStreams();
-		await Promise.all([live.rest, workspace.rest]);
+		const [liveEvents, workspaceEvents] = await Promise.all([live.rest, workspace.rest]);
+		expect(liveEvents).toContain('event: decks\ndata: ' + JSON.stringify({ revision: list.revision }));
+		expect(workspaceEvents).not.toContain('event: decks');
 		// 감시는 그대로라 작업 공간은 열려 있다
 		expect((await hub.workspaceStage('draft')).generation?.scenes.length).toBeGreaterThan(0);
 	});

@@ -131,3 +131,14 @@ export async function selectForBake(
 	const media = Array.from(usesByHash(selected), ([hash, pixels]) => ({ ref: `media:${hash}`, pixels }));
 	return { media, aliases };
 }
+
+/** 빠진 파생본도 감시한다. 선택되지 않은 후보는 재선택을 일으킬 뿐 실제 입력 서명에는 넣지 않는다. */
+export async function bakeCandidates(contentRoot: string, uses: readonly MediaUseJson[]): Promise<string[]> {
+	const hashes = new Set(usesByHash(uses).keys());
+	for (const sha of [...hashes]) {
+		const original = MediaHash.parse(sha);
+		if (original instanceof InvalidMediaHash) continue;
+		for (const one of await readRelations(contentRoot, original)) hashes.add(one.hash.hex);
+	}
+	return [...hashes];
+}

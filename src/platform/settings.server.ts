@@ -132,3 +132,16 @@ export function readHubSettings(env: NodeJS.ProcessEnv, cwd: string = process.cw
 		watchLimit: readWatchLimit(env.HUB_WATCH_LIMIT)
 	};
 }
+
+/** adapter-node의 수신 주소만 따른다. 외부 요청의 Host나 프록시 헤더는 검증 브라우저로 전달하지 않는다. */
+export function liveBakeSettings(env: NodeJS.ProcessEnv, roots: HubSettings, cwd = process.cwd()) {
+	const host = env.HOST || '0.0.0.0';
+	const local = host === '0.0.0.0' ? '127.0.0.1' : host === '::' ? '::1' : host;
+	const address = local.includes(':') ? '[' + local + ']' : local;
+	return {
+		origin: 'http://' + address + ':' + (env.PORT || '3000'),
+		dataDir: dataDirPath(env, roots, cwd),
+		cachePath: cacheDirPath(env, cwd),
+		skipBake: env.NODE_ENV === 'test' && env.HUB_TEST_SKIP_BAKE === '1'
+	};
+}

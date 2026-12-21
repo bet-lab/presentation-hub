@@ -55,6 +55,9 @@ function stamp(path: string): string | undefined {
 	if (s) return `${s.dev}:${s.ino}:${s.mode}:${s.size}:${s.mtimeNs}:${s.ctimeNs}`;
 }
 
+/** 목록 요청이 감시의 첫 알림보다 먼저 왔는지 가린다. */
+export const deckStamp = (root: string, id: string) => stamp(join(root, 'decks', id, 'deck.json'));
+
 /** 덱 하나, 원본 하나의 관계 목록 또는 앞 두 글자가 같은 매체들만 읽는다. */
 function snapshot(area: Area, folder: string, group: string, problem: (error: unknown) => void): Snapshot {
 	const out: Snapshot = new Map();

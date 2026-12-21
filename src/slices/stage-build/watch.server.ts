@@ -38,9 +38,11 @@ export type Generations = {
 	 * 감시가 받은 변화로 기다리는 빌드도 도는 빌드도 없을 때 풀린다. 그 빌드들의 onBuild 는 풀리기 전에 불린다.
 	 * 감시가 아직 받지 못한 변화는 모른다. 변화 콜백(onChange) 안에서 부르면 그 변화의 빌드가 끝났다는 보장이 없다
 	 * (콜백은 그 변화를 차례에 넣기 전에 불린다. 그때 도는 빌드도 기다리는 빌드도 없으면 바로 풀리고, 있으면 그 빌드들을 기다린다).
-	 * 시험이 빌드가 다 끝난 때를 시계 대신 이것으로 안다. 서버는 쓰지 않는다
+	 * 라이브 굽기는 이때 마지막 빌드의 성공과 세대 서명을 확인한다
 	 */
 	idle(): Promise<void>;
+	/** 사본의 세대가 알려진 세대와 다를 때(예를 들어 허브 HEAD 변경) 다시 대조한다. */
+	rebuild(): void;
 	/** 감시를 멈추고, 도는 빌드를 끝낸다 */
 	close(): Promise<void>;
 };
@@ -49,7 +51,7 @@ export function createGenerations(o: {
 	settings: BuildRequestJson;
 	builderJs: string;
 	onBuild(event: BuildEventJson): void;
-	/** 감시가 변화를 받을 때마다 받은 차례대로 부른다. 시험이 감시의 판단을 본다. 서버는 쓰지 않는다 */
+	/** 감시가 변화를 받을 때마다 받은 차례대로 부른다. 라이브 굽기는 영향 받은 덱의 앞선 판정을 거둔다 */
 	onChange?(change: WatchChangeJson): void;
 	/** 감시의 방식. 없으면 이 기기의 것(tree-watch.server.ts)이다. 시험이 다른 기기의 길을 볼 때 고른다. 서버는 쓰지 않는다 */
 	watchMode?: WatchMode | undefined;
@@ -158,6 +160,7 @@ export function createGenerations(o: {
 		},
 		file: (id, path) => serveGenerationFile(request.cacheDir, id, path),
 		idle: () => queue.idle(),
+		rebuild: () => queue.changed(),
 		close: async () => {
 			closed = true;
 			for (const watcher of watchers) watcher.close();
