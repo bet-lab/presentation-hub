@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto';
 import { constants, type Stats } from 'node:fs';
-import { lstat, mkdir, open, readdir, readFile, realpath, stat, symlink, writeFile } from 'node:fs/promises';
-import { dirname, isAbsolute, join, relative, sep } from 'node:path';
+import { lstat, mkdir, open, readdir, readFile, readlink, realpath, stat, symlink, writeFile } from 'node:fs/promises';
+import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import type * as Ts from 'typescript';
 import { ForbiddenApi, SceneIdMismatch, ThemeOutsideRoot } from './build.model.ts';
 import {
@@ -28,8 +28,8 @@ import { forbiddenModule } from './import-rule.decide.ts';
 
 /** path 는 논리 경로, target 은 같은 뿌리에서 링크를 푼 경로다. */
 export type TrackedFile = { path: TrackedPath; target?: string; bytes: Uint8Array };
-/** 파일 링크에는 대상의 바이트도 있다. 폴더 링크는 빈 파일과 구별해 경로 쌍만 기록한다. */
-type GenerationInput = TrackedFile | { path: TrackedPath; target: string; bytes: null };
+/** 끊긴 장면 이름 링크도 캐시에서 같은 감시 경로를 찾도록, 실제 폴더 링크와 구별해 기록한다. */
+type GenerationInput = TrackedFile | { path: TrackedPath; target: string; bytes: null; missing?: true };
 
 const roleLabel = (root: TrackedRoot): string => {
 	if (root instanceof HubScenes) return 'hub-scenes';
@@ -51,15 +51,16 @@ export function generationId(hubVersion: string, files: readonly GenerationInput
 
 /** 세대 전체와 개별 장면, 잠금 파일에 대해 논리 경로·링크·내용을 묶는다. */
 export function sourceDigest(hubVersion: string, files: readonly GenerationInput[]): string {
-	const keyed = files.map(({ path, target, bytes }) => ({
-		key: `${roleLabel(path.root)}\0${path.path}\0${target ?? path.path}`,
-		bytes
+	const keyed = files.map((file) => ({
+		key: `${roleLabel(file.path.root)}\0${file.path.path}\0${file.target ?? file.path.path}`,
+		size: file.bytes === null ? (file.missing ? 'missing' : 'link') : file.bytes.length,
+		bytes: file.bytes
 	}));
 	keyed.sort((a, b) => (a.key < b.key ? -1 : a.key > b.key ? 1 : 0));
 	const hash = createHash('sha256');
 	hash.update(`hub\0${hubVersion}\0`);
 	for (const file of keyed) {
-		hash.update(`${file.key}\0${file.bytes?.length ?? 'link'}\0`);
+		hash.update(`${file.key}\0${file.size}\0`);
 		if (file.bytes !== null) hash.update(file.bytes);
 	}
 	return hash.digest('hex');
@@ -88,8 +89,8 @@ export function sceneInputs(snapshot: SourceSnapshot, modules: ReadonlyMap<strin
 		['content', join(snapshot.content, 'scenes'), ContentScenes]
 	] as const) {
 		const paths = new Map<string, Set<string>>();
-		const add = (file: string, owners: Set<string>): void => {
-			for (let path = file; path === root || path.startsWith(root + sep); path = dirname(path)) {
+		const add = (file: string, owners: Set<string>, includeRoot = true): void => {
+			for (let path = file; (includeRoot && path === root) || path.startsWith(root + sep); path = dirname(path)) {
 				const scenes = paths.get(path) ?? new Set<string>();
 				for (const id of owners) scenes.add(id);
 				paths.set(path, scenes);
@@ -99,9 +100,11 @@ export function sceneInputs(snapshot: SourceSnapshot, modules: ReadonlyMap<strin
 		for (const [file, owners] of modules) add(file, owners);
 		// 장면 이름의 폴더 링크 아래에 진입 파일이 생기면 목록은 링크 이름으로 충돌을 찾지만
 		// 감시는 실제 폴더 이름으로 알린다. 폴더만 연결해 그 안의 기존 파일은 사용자를 늘리지 않는다.
-		for (const { path, target, bytes } of snapshot.files) {
-			if (path.root instanceof kind && bytes === null && target !== undefined && sceneIds.has(path.path)) {
-				add(join(root, target), new Set([path.path]));
+		// 끊긴 링크는 해당 경로만 기다린다. 뿌리의 무관한 새 파일까지 이 장면의 입력으로 잡지 않는다.
+		for (const input of snapshot.files) {
+			const { path } = input;
+			if (path.root instanceof kind && input.bytes === null && sceneIds.has(path.path)) {
+				add(join(root, input.target), new Set([path.path]), !input.missing);
 			}
 		}
 		for (const input of snapshot.files) {
@@ -112,7 +115,7 @@ export function sceneInputs(snapshot: SourceSnapshot, modules: ReadonlyMap<strin
 			if (!owners) continue;
 			if (target !== undefined && path.path !== target) {
 				// 상위 폴더 링크는 사본 순회가 거기서 끝나더라도 대상 폴더의 사용자에게 알린다.
-				add(join(root, path.path), owners);
+				add(join(root, path.path), owners, input.bytes !== null || !input.missing);
 			} else if (input.bytes !== null) {
 				for (const id of owners) {
 					const files = sources.get(id) ?? [];
@@ -133,6 +136,24 @@ export function sceneInputs(snapshot: SourceSnapshot, modules: ReadonlyMap<strin
 		}
 	}
 	return { index: index.sort(([a], [b]) => a.localeCompare(b)), sources };
+}
+
+/** 끊긴 장면 이름 링크는 사본에 놓지 않는다. 같은 뿌리에서 대상이 생길 자리만 감시에 남긴다. */
+async function missingSceneTarget(base: 'hub-src' | 'content', root: string, link: string): Promise<string | null> {
+	const seen = new Set<string>();
+	let path = link;
+	while (!seen.has(path)) {
+		seen.add(path);
+		const next = resolve(dirname(path), await readlink(path));
+		// 대상의 부모가 링크이거나 절대 경로에서 같은 뿌리를 다른 이름으로 부를 수도 있다.
+		const parent = dirname(next);
+		path = join(await realpath(parent).catch(() => parent), basename(next));
+		const target = relative(root, path);
+		if (!target || isAbsolute(target) || !TrackedPath.parse(base, 'scenes/' + target)) return null;
+		const info = await lstat(path).catch(() => null);
+		if (!info?.isSymbolicLink()) return target.split(sep).join('/');
+	}
+	return null;
 }
 
 /** 없는 최상위 폴더나 패키지 파일만 빈 것으로 본다. 권한 오류는 그대로 알린다. */
@@ -166,7 +187,8 @@ async function captureTree(
 	top: 'scenes' | 'themes',
 	source: string,
 	copy: string,
-	sources: Map<string, Buffer>
+	sources: Map<string, Buffer>,
+	files: GenerationInput[]
 ): Promise<ThemeOutsideRoot | null> {
 	await mkdir(copy, { recursive: true });
 	const info = await optionalPath(source);
@@ -179,7 +201,8 @@ async function captureTree(
 		for (const item of await readdir(dir, { withFileTypes: true })) {
 			const path = join(dir, item.name);
 			const rel = relative(root, path);
-			if (TrackedPath.parse(base, join(top, rel)) === null) continue;
+			const tracked = TrackedPath.parse(base, join(top, rel));
+			if (tracked === null) continue;
 			// POSIX 에서 백슬래시는 이름의 글자지만, 세대 키와 감시는 경로 구분자로 읽는다. 다른 이름이 같은 키를 갖지 않게 막는다
 			if (sep === '/' && item.name.includes('\\')) {
 				throw new Error(`이름에 백슬래시가 든 항목은 빌드 입력에 넣지 않는다: ${join(top, rel)}. 이름에서 백슬래시를 뺀다`);
@@ -187,6 +210,11 @@ async function captureTree(
 			const dest = join(copy, rel);
 			if (item.isSymbolicLink()) {
 				const real = await realpath(path).catch(() => null);
+				if (real === null && top === 'scenes' && dir === root) {
+					const missing = await missingSceneTarget(base, root, path);
+					if (missing !== null) files.push({ path: tracked, target: missing, bytes: null, missing: true });
+					continue;
+				}
 				const target = real === null ? null : relative(root, real);
 				if (
 					target === null ||
@@ -250,7 +278,7 @@ export async function captureSources(dir: string, hubRoot: string, contentRoot: 
 	] as const) {
 		for (const top of ['scenes', 'themes'] as const) {
 			const root = join(copy, top);
-			const failure = await captureTree(base, top, join(source, top), root, sources);
+			const failure = await captureTree(base, top, join(source, top), root, sources, files);
 			if (failure) return failure;
 			await walk(root, (file, real, info) => {
 				const path = TrackedPath.parse(base, relative(copy, file));

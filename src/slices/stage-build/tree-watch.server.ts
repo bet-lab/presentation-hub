@@ -140,7 +140,7 @@ function snapshotOf(
 			out.set(
 				child,
 				found.isDirectory()
-					? `d:${found.ino}:${found.ctimeMs}`
+					? `d:${found.dev}:${found.ino}:${found.birthtimeMs}:${found.ctimeMs}`
 					: `${kindOf(found)}:${found.size}:${found.mtimeMs}:${found.ctimeMs}:${found.ino}:${link}${pointed}`
 			);
 			if (isSkippedDir(name)) continue;
@@ -159,9 +159,24 @@ function snapshotOf(
 	return { entries: out, problems };
 }
 
+/** 읽기에 성공한 실제 폴더의 서명에서 마지막 ctime 만 뺀다. */
+function directoryId(stamp: string | undefined) {
+	return stamp?.startsWith('d:') && !stamp.includes('!') ? stamp.slice(0, stamp.lastIndexOf(':')) : null;
+}
+
 /** 두 훑기 사이에 서명이 달라진 경로 */
 function changedPaths(previous: ReadonlyMap<string, string>, next: ReadonlyMap<string, string>): string[] {
-	return [...new Set([...previous.keys(), ...next.keys()])].filter((key) => previous.get(key) !== next.get(key)).sort();
+	const changed = [...new Set([...previous.keys(), ...next.keys()])].filter((key) => previous.get(key) !== next.get(key)).sort();
+	// 같은 뿌리에 장면 폴더가 생기거나 사라지면 그 이름으로 알린다. 함께 바뀐 뿌리의 ctime 으로
+	// 모든 덱을 거두지 않는다. 뿌리 자체의 교체·읽기 오류·이름을 모르는 변화는 그대로 알린다.
+	const before = directoryId(previous.get('scenes'));
+	if (before && before === directoryId(next.get('scenes')) && changed.some((name) => {
+		const [top, child, rest] = name.split('/');
+		return top === 'scenes' && child && rest === undefined && !isSkippedDir(child) && previous.has(name) !== next.has(name);
+	})) {
+		return changed.filter((name) => name !== 'scenes');
+	}
+	return changed;
 }
 
 /**
