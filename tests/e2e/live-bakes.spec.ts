@@ -12,8 +12,8 @@ function deck(notes: string) {
 	return deckJson({
 		id: 'live', title: '저장과 판정',
 		segments: [
-			{ ...segment, id: 'cover', scene: 'title', props: { title: '같은 그림' }, notes },
-			{ ...segment, id: 'card', scene: 'sample-card', props: { title: '두 번째' } }
+			{ ...segment, id: 'cover', scene: 'title', props: { title: '같은 그림' } },
+			{ ...segment, id: 'card', scene: 'sample-card', props: { title: '두 번째' }, notes }
 		]
 	});
 }
@@ -71,6 +71,23 @@ test('저장 도중의 판을 버리고 두 파일의 불일치를 거둔 뒤 �
 		await expect(ready).toHaveCount(1);
 		expect(await pointer()).toBe(initial);
 
+		// 둘째 자리에서 실제 알림의 첫 목록을 받은 뒤 저장한다.
+		const openPair = async (notes: string) => {
+			const stage = await page.context().newPage();
+			const presenter = await page.context().newPage();
+			const token = '0123456789abcdef0123456789abcdef';
+			await stage.goto(first.url + '/decks/live/present#s=' + token + '&at=1');
+			await Promise.all([
+				presenter.waitForResponse('**/decks.json'),
+				presenter.goto(first.url + '/decks/live/presenter#presenter&s=' + token)
+			]);
+			await expect(presenter.locator('main.ph-presenter')).toHaveAttribute('data-link', 'linked');
+			await expect(presenter.locator('.ph-presenter-notes-body')).toHaveText(notes);
+			await expect(presenter.getByRole('status')).toBeEmpty();
+			return { stage, presenter };
+		};
+		const { stage, presenter } = await openPair('처음');
+
 		// 실제 자식이 작업 잠금을 잡은 뒤 같은 자리 수의 노트만 연거푸 저장한다.
 		await putDeck(content.root, 'live', deck('오래된 노트'));
 		await expect.poll(async () => (await readdir(join(cache, '.bake.lock')).catch(() => [])).length,
@@ -81,6 +98,15 @@ test('저장 도중의 판을 버리고 두 파일의 불일치를 거둔 뒤 �
 		await putDeck(content.root, 'live', deck('마지막 노트'));
 		expect(await pointer()).toBe(initial);
 		const checkingFrame = await frame(first);
+		await expect(presenter.getByRole('status')).toContainText('발표 화면과 이 창을 다시 열면');
+		await expect(stage).toHaveURL(/&at=1$/);
+		await expect(presenter.locator('.ph-presenter-place-now')).toHaveText('2');
+		await expect(presenter.locator('.ph-presenter-notes-body')).toHaveText('처음');
+		await presenter.close();
+		await stage.close();
+		const reopened = await openPair('마지막 노트');
+		await reopened.presenter.close();
+		await reopened.stage.close();
 		await until(first).toBe('ready');
 		await expect(ready).toHaveCount(1);
 		expect(await frame(first)).toBe(checkingFrame);
