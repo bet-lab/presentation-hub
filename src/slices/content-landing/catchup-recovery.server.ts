@@ -6,10 +6,12 @@ import {
 } from './catchup-state.server.ts';
 import type { CatchupRecord, CatchupReport } from './catchup.wire.ts';
 import { readHead, type Checkout } from './checkout.server.ts';
+import { confirmExperiment } from './experiment-owner.server.ts';
 import { advances, blob, difference, readIndex, treeOf, type Tree } from './objects.server.ts';
 import type { WriteProgress } from './recovery.server.ts';
 import { restoreFile } from './worktree.server.ts';
 import { ObjectName } from './write.values.ts';
+import { recheckWriter } from './writer-guard.server.ts';
 
 /** 저장할 커밋은 앞당기기이거나 처음 두 부모로 만든 커밋이고, 결과 트리까지 같아야 한다. */
 async function destination(site: Checkout, record: CatchupRecord, result: Tree): Promise<ObjectName | null> {
@@ -55,10 +57,19 @@ async function align(
 		const target = file ? { bytes: await blob(site, file), mode: file.mode } : null;
 		pending.push({ change, target });
 	}
+	if (pending.length) {
+		// 원문을 준비한 동안 끼어든 편집도 첫 파일 교체 전에 발견한다.
+		await recheckWriter(site);
+		const current = await snapshot(site, view, to, moved);
+		if (!current || difference(disk.tree, current.tree).length) return null;
+	}
 	for (const { change, target } of pending) {
-		if (!await unchanged(site, head, record) || !restoreFile(site, change, target)) return null;
+		if (!await unchanged(site, head, record)) return null;
+		confirmExperiment(site);
+		if (!restoreFile(site, change, target)) return null;
 		await progress?.('file', change.path);
 	}
+	await recheckWriter(site);
 	const end = await snapshot(site, view, to, moved);
 	if (!end || end.changes.some((file) => !leave.has(file.path)) || !await unchanged(site, head, record)) return null;
 	return end;
@@ -69,8 +80,10 @@ async function finishCommit(
 	site: Checkout, head: ObjectName, record: CatchupRecord, view: Plan, progress?: WriteProgress
 ): Promise<CatchupReport> {
 	if (!await align(site, head, record, view, true, progress)) return report(head, record, 'external');
+	confirmExperiment(site);
 	await gitBytes(site.root, ['read-tree', head.text]);
 	await progress?.('index');
+	await recheckWriter(site);
 	const index = await readIndex(site);
 	const disk = await snapshot(site, view, view.result, true);
 	if (!index || difference(index, view.result).length || !disk || disk.changes.length) return report(head, record, 'external');
@@ -83,9 +96,11 @@ async function finishCommit(
 async function advance(
 	site: Checkout, head: ObjectName, record: CatchupRecord, view: Plan, to: ObjectName, progress?: WriteProgress
 ): Promise<CatchupReport> {
+	await recheckWriter(site);
 	const disk = await snapshot(site, view, record.items.length ? view.result : view.before);
 	if (!disk || disk.changes.length) return report(head, record, 'external');
 	if (!await unchanged(site, head, record)) return report(await readHead(site), record, 'conflict');
+	confirmExperiment(site);
 	try {
 		await moveBranch(site.root, site.ref, head.text, to.text);
 	} catch (error) {
@@ -112,6 +127,7 @@ export async function resume(
 		if (head.text !== record.ours) return report(head, record, 'journal');
 		if (fresh) return advance(site, head, record, view, to, progress);
 		const prior: CatchupRecord | null = record.items.length ? { ...record, step: 'edit' } : null;
+		await recheckWriter(site);
 		const disk = await snapshot(site, view, prior ? view.result : view.before);
 		if (!disk || (prior ? await externalEdit(site, view, disk) : disk.changes.length)) return report(head, record, 'external');
 		if (!await unchanged(site, head, record) || !replaceRecord(site, record, prior)) return report(head, record, 'conflict');
@@ -145,6 +161,7 @@ export async function beginStep(
 	const view = await plan(site, next);
 	if (!view) return report(head, prior, 'invalid');
 	await progress?.('candidate');
+	await recheckWriter(site);
 	const { from, leave } = transition(next, view);
 	const disk = await snapshot(site, view, from);
 	if (!disk || disk.changes.some(({ path }) => !leave.has(path))) return report(head, prior, 'external');

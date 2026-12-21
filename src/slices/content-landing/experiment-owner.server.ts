@@ -8,10 +8,34 @@ import { bindCheckout, checkAnchor, readHead, type Checkout } from './checkout.s
 import { editorLinks, initialCommit } from './experiment-setup.server.ts';
 import { difference, readIndex, treeOf } from './objects.server.ts';
 import { compareDisk, publishFile, regularFile } from './worktree.server.ts';
-import { prepareWriter, type WriterCheckout, type WriterPorts, type WriterReadOnly } from './writer-guard.server.ts';
+import {
+	bindWriter, confirmWriter, prepareWriter, recheckWriter, type WriterCheckout, type WriterPorts, type WriterReadOnly
+} from './writer-guard.server.ts';
 
 /** 두 주체 모두 커밋은 서버가 맡는다. files는 에이전트가 파일을 고치는 경우다. */
 export type ManagedExperiment = WriterCheckout & { name: string; owner: 'files' | 'hub' };
+
+/** 허가받은 원본과 거기에 연결한 실제 작업 사본만 같은 소유 기록을 쓴다. */
+const ownership = new WeakMap<WriterCheckout | Checkout, () => void>();
+
+/** 파일·기록을 바꾸기 직전에는 마지막 Git 조회 중 일어난 인계도 확인한다. */
+export function confirmExperiment(site: Checkout): void {
+	confirmWriter(site);
+	ownership.get(site)?.();
+}
+
+/** 관리 실험은 Git 경로만 따로 확인한 핸들로 쓸 수 없다. 인계 때 대조한 소유 기록도 필요하다. */
+export async function bindExperiment(target: WriterCheckout): Promise<Checkout> {
+	const site = await bindWriter(target);
+	const confirm = ownership.get(target);
+	if (confirm) {
+		confirm();
+		ownership.set(site, confirm);
+	} else if ('owner' in target || (valid(target.branch) && record(site, target.branch) !== null)) {
+		throw new Error('실험의 편집 주체를 다시 확인해 주세요.');
+	}
+	return site;
+}
 
 /** prepare는 새 작업 사본에 의존성을 설치한다. resolving은 손상된 기록을 충돌 해결 중으로 세지 않고 실패해야 한다. */
 export type ExperimentOwnerPorts = WriterPorts & {
@@ -67,6 +91,12 @@ function record(live: Checkout, name: string): string | null {
 	return file ? new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(file.bytes) : null;
 }
 
+/** 편집권이 다른 주체를 거쳐 돌아와도 이전에 예약한 쓰기는 새 인계에 속하지 않는다. */
+function revision(live: Checkout, name: string): string {
+	const entry = lstatSync(join(registry(live), name), { bigint: true });
+	return entry.ino + '/' + entry.ctimeNs;
+}
+
 /** 소유권 변경은 마지막으로 확인한 등록과 같을 때에만 한 번에 게시한다. */
 function publish(live: Checkout, site: Checkout, name: string, expected: string | null, next: string): void {
 	const path = join(registry(live), name);
@@ -113,8 +143,10 @@ async function create(live: Checkout, name: string, root: string): Promise<Check
 		throw new Error('이미 사용 중인 이름입니다.');
 	}
 	const commit = await initialCommit(live, head);
+	await recheckWriter(live);
 	if ((await readHead(live)).text !== head.text) throw new Error('라이브 커밋이 바뀌었습니다.');
 	directory(join(live.commonDir, 'worktrees'));
+	confirmWriter(live);
 	directory(registry(live), true);
 	directory(dirname(root), true);
 	// Git은 비어 있는 기존 폴더도 받아들이므로 직접 만든 빈 폴더만 넘긴다.
@@ -137,6 +169,7 @@ async function create(live: Checkout, name: string, root: string): Promise<Check
 	if (reserved.dev !== now.dev || reserved.ino !== now.ino || (await readHead(site)).text !== commit.text) {
 		throw new Error('만든 작업 사본이 바뀌었습니다.');
 	}
+	confirmWriter(live);
 	publish(live, site, name, null, encoded(live, site, commit.text));
 	return site;
 }
@@ -173,17 +206,16 @@ export function createExperimentOwner(hubRoot: string, ports: ExperimentOwnerPor
 			if (take !== undefined && (take !== 'files' && take !== 'hub')) return { message: '쓰기 주체가 올바르지 않습니다.' };
 			if (take && !valid(name)) return { message: '실험 이름은 main을 제외한 소문자와 숫자를 하이픈으로 이어 64자 이내로 적으세요.' };
 			if (target.branch !== 'main') return { message: problem };
-			const live = await bindCheckout(target);
+			const live = await bindWriter(target);
+			if (!regularFile(join(live.gitDir, 'presentation-hub-writer'))) return { message: problem };
 			problem = '실험의 소유 기록이나 Git 등록이 달라졌습니다. 작업 공간을 확인하세요.';
 			if (!valid(name)) return await unmanaged(live, name);
 			const root = join(live.root + '.workspaces', name);
 			let raw = record(live, name);
+			const fresh = raw === null;
 			let site: Checkout;
 			if (raw === null) {
 				if (!take) return await unmanaged(live, name);
-				const writer = await prepareWriter({ hubRoot, contentRoot: live.root }, ports);
-				if ('message' in writer) return writer;
-				checkAnchor(live);
 				problem = '실험을 만들 수 없습니다. 같은 이름의 브랜치나 폴더와 내용 설정을 확인하세요.';
 				site = await create(live, name, root);
 				raw = record(live, name);
@@ -192,6 +224,7 @@ export function createExperimentOwner(hubRoot: string, ports: ExperimentOwnerPor
 				await unique(live, root, name);
 				site = await bindCheckout({ root, branch: name, commonDir: live.commonDir });
 			}
+			let version = revision(live, name);
 			const head = await readHead(site);
 			const owner = raw === encoded(live, site, 'files') ? 'files' : raw === encoded(live, site, 'hub') ? 'hub' : null;
 			if (!owner && raw !== encoded(live, site, head.text)) return { message: problem };
@@ -202,11 +235,12 @@ export function createExperimentOwner(hubRoot: string, ports: ExperimentOwnerPor
 			}
 			/** 포트 호출 사이에 다른 경로로 바뀌었다면 훅 설치나 다음 파일 쓰기를 시작하지 않는다. */
 			const confirm = () => {
+				confirmWriter(live);
 				checkAnchor(site);
-				if (record(live, name) !== raw) throw new Error('소유 기록이 바뀌었습니다.');
+				if (record(live, name) !== raw || revision(live, name) !== version) throw new Error('소유 기록이 바뀌었습니다.');
 			};
-			/** 처음 받은 허가는 설치와 충돌 조회가 끝난 뒤 다시 검사한다. */
-			const authorize = async () => {
+			/** 방금 만든 실험에만 표시를 설치한다. 준비 재시도와 인계도 기존 허가를 검사만 한다. */
+			const authorize = async (mode: 'install' | 'inspect') => {
 				confirm();
 				const writer = await prepareWriter({ hubRoot, contentRoot: live.root, experiment: { root, branch: name } }, {
 					readCheckout: async (path) => {
@@ -214,29 +248,31 @@ export function createExperimentOwner(hubRoot: string, ports: ExperimentOwnerPor
 						confirm();
 						return result;
 					}
-				});
+				}, mode);
 				confirm();
 				if ('message' in writer) return writer;
 				if (writer.gitDir !== site.gitDir || writer.commonDir !== live.commonDir) return { message: problem };
 				return writer;
 			};
-			const tree = await authorize();
+			let tree = await authorize(fresh ? 'install' : 'inspect');
 			if ('message' in tree) return tree;
+			const permitted = await bindWriter(tree);
 			if (take) {
 				const resolving = owner && await ports.resolving(tree);
 				if (!owner) {
 					problem = '작업 사본 준비를 마치지 못했습니다. 의존성과 파일 상태를 확인하고 같은 이름으로 다시 실행하세요.';
 					if (!await clean(site)) return { message: problem };
 					confirm();
+					confirmWriter(permitted);
 					editorLinks(site, hubRoot, false);
 					if (!await ports.prepare(root)) return { message: problem };
 				}
 				await unique(live, root, name);
-				const checked = await authorize();
-				if ('message' in checked) return checked;
+				await recheckWriter(permitted);
 				if (!owner) {
 					if ((await readHead(site)).text !== head.text || !await clean(site)) return { message: problem };
 					confirm();
+					confirmWriter(permitted);
 					editorLinks(site, hubRoot, true);
 				}
 				problem = '작업 사본이 깨끗하거나 충돌을 푸는 중일 때만 이어받을 수 있습니다.';
@@ -245,10 +281,26 @@ export function createExperimentOwner(hubRoot: string, ports: ExperimentOwnerPor
 			await unique(live, root, name);
 			if ((await readHead(site)).text !== head.text) return { message: '확인 중 실험 커밋이 달라졌습니다.' };
 			confirm();
+			confirmWriter(permitted);
 			editorLinks(site, hubRoot, false);
-			if (take && take !== owner) publish(live, site, name, raw, encoded(live, site, take));
 			const next = take ?? owner;
-			return next ? { ...tree, name, owner: next } : { message: problem };
+			if (!next) return { message: problem };
+			if (take && take !== owner) {
+				const updated = encoded(live, site, take);
+				publish(live, site, name, raw, updated);
+				raw = updated;
+				version = revision(live, name);
+				confirm();
+				tree = await authorize('inspect');
+				if ('message' in tree) return tree;
+			}
+			// 허가 문맥은 원본 객체에만 연결된다. 경로를 복사해 새 핸들을 만들지 않는다.
+			const result = Object.assign(tree, { name, owner: next });
+			ownership.set(result, () => {
+				if (result.name !== name || result.owner !== next) throw new Error('편집 주체가 바뀌었습니다.');
+				confirm();
+			});
+			return result;
 		} catch {
 			return { message: problem };
 		}

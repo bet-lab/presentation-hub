@@ -6,6 +6,7 @@ import { GIT_BUFFER_LIMIT, gitText } from '../../platform/git.server.ts';
 import { overlay } from './catchup-merge.server.ts';
 import { decodeCatchup, type CatchupRecord, type CatchupReport } from './catchup.wire.ts';
 import { checkAnchor, readHead, type Checkout } from './checkout.server.ts';
+import { confirmExperiment } from './experiment-owner.server.ts';
 import { blobName, difference, readIndex, treeOf, visibleFiles, type Entry, type Tree } from './objects.server.ts';
 import { compareDisk, distinctPaths, publishFile, regularFile } from './worktree.server.ts';
 import { ObjectName } from './write.values.ts';
@@ -61,14 +62,18 @@ export async function unchanged(site: Checkout, head: ObjectName, record: Catchu
 
 /** 완전한 새 기록을 원자적으로 교체한다. 이전 기록이 바뀌었으면 지우지도 않는다. */
 export function replaceRecord(site: Checkout, prior: CatchupRecord | null, next: CatchupRecord | null): boolean {
+	const permitted = () => {
+		confirmExperiment(site);
+		return current(site, prior);
+	};
 	if (!next) {
-		if (!prior || !current(site, prior)) return false;
+		if (!prior || !permitted()) return false;
 		unlinkSync(pathOf(site));
 		return true;
 	}
 	const bytes = Buffer.from(encode(site, next));
 	if (bytes.length > GIT_BUFFER_LIMIT || !decodeCatchup(JSON.stringify(next), site.format, site.ref)) return false;
-	return publishFile(site, pathOf(site), bytes, 0o600, () => current(site, prior));
+	return publishFile(site, pathOf(site), bytes, 0o600, permitted);
 }
 
 /** 모드 변경·한쪽 부재도 다른 선택이다. */
