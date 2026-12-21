@@ -91,14 +91,20 @@ export type ScreenRequest = {
 export type ScreenResult = Taken<{ png: Uint8Array; findings: string[] }>;
 
 /** 같은 문서 안에서 지정한 순서로 다시 그려 찍는다. 검사할 곳과 판정은 그려 보는 검사가 정한다. */
-export function captureScreens(o: ScreenRequest, withPage: WithPage, inspect: InspectScreen): Promise<ScreenResult> {
-	return withPage(o.canvas, (page) =>
-		takeStops(page, o.url, { stops: o.stops, indices: o.steps.map((step) => step.at) }, async (_, step) => {
+export function captureScreens(
+	o: ScreenRequest, withPage: WithPage, inspect: InspectScreen,
+	watchImages?: (page: Page) => Promise<() => string[]>
+): Promise<ScreenResult> {
+	return withPage(o.canvas, async (page) => {
+		const broken = await watchImages?.(page);
+		const result = await takeStops(page, o.url, { stops: o.stops, indices: o.steps.map((step) => step.at) }, async (_, step) => {
 			await page.evaluate(repaintInPage);
 			const png = await page.screenshot();
 			const findings = o.steps[step]?.inspect ? await page.evaluate(inspect, o.canvas) : [];
 			if (typeof findings === 'string') throw new Error(findings);
 			return { png, findings };
-		})
-	);
+		});
+		if (!broken || result.ok || !result.message.startsWith('ready-failed:')) return result;
+		return { ...result, message: [result.message, ...broken()].join('; ') };
+	});
 }

@@ -34,7 +34,7 @@ export function createPreloads(doc: Document, resolve: MediaResolver) {
 		}
 	}
 
-	const prepare = async (entry: Entry, url: string, direct: Source | null, use: 'single' | 'shared' | 'later'): Promise<void> => {
+	const prepare = async (entry: Entry, url: string, direct: Source | null, use: 'single' | 'shared' | 'later', mode: Mode): Promise<void> => {
 		const { signal } = entry.stop;
 		const elements = () => clips(entry.users.values());
 		const videos = videoBindings(doc, url, signal);
@@ -63,7 +63,15 @@ export function createPreloads(doc: Document, resolve: MediaResolver) {
 		const image = doc.createElement('img');
 		signal.addEventListener('abort', () => image.removeAttribute('src'), { once: true });
 		image.src = url;
-		return image.decode();
+		try {
+			await image.decode();
+		} catch (error) {
+			// 캡처 창구가 실패를 알리기 전에 장면이 내려간다. 장면 검사에 해독한 허브 주소를 남긴다.
+			if (!signal.aborted && mode.name === 'capture' && url.startsWith('/media/')) {
+				doc.dispatchEvent(new CustomEvent('ph:image-decode-failed', { detail: image.src }));
+			}
+			throw error;
+		}
 	};
 
 	const preload = async (
@@ -90,7 +98,7 @@ export function createPreloads(doc: Document, resolve: MediaResolver) {
 				const direct = image ? { video: false, url } : use === 'single' && !canReuse ? { video: true, url } : null;
 				entry = { users: new Map([[signal, target]]), stop: new AbortController(), source: null, ready: Promise.resolve(), refresh: () => {} };
 				entries.set(url, entry);
-				entry.ready = prepare(entry, url, direct, use);
+				entry.ready = prepare(entry, url, direct, use, mode);
 			} else {
 				entry.users.set(signal, target);
 				entry.refresh();

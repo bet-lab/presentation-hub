@@ -282,6 +282,30 @@ describe('구간의 조건부 매체 준비', () => {
 		user.abort();
 	});
 
+	it('공유 그림의 해독 실패 주소는 취소되지 않은 캡처에서만 알린다', async () => {
+		const target = document.createElement('div');
+		const image = document.createElement('img');
+		image.src = '/media/one';
+		target.append(image);
+		const dispatch = vi.spyOn(document, 'dispatchEvent');
+		for (const scenario of ['발표', '취소', '캡처']) {
+			dispatch.mockClear();
+			const owner = new AbortController();
+			const probe = document.createElement('img');
+			const failure = new Error('해독 실패');
+			probe.decode = async () => { throw failure; };
+			vi.spyOn(document, 'createElement').mockReturnValueOnce(probe);
+			const preload = createPreloads(document, () => '/media/one');
+			const pending = preload(target, [one], scenario === '발표' ? Mode.present() : Mode.capture(), owner.signal);
+			if (scenario === '취소') owner.abort();
+			if (scenario === '캡처') await expect(pending).rejects.toMatchObject({ cause: failure });
+			else await pending;
+			owner.abort();
+			const reports = dispatch.mock.calls.map(([event]) => event).filter((event) => event.type === 'ph:image-decode-failed');
+			expect(reports).toEqual(scenario === '캡처' ? [expect.objectContaining({ detail: image.src })] : []);
+		}
+	});
+
 	it('장면이 올린 요소의 주소는 다시 받지 않고, 읽지 못한 별도 매체는 캡처에서만 거절한다', async () => {
 		const head = vi.fn(async () => new Response(null, { status: 404 }));
 		vi.stubGlobal('fetch', head);
