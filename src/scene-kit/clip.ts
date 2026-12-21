@@ -1,4 +1,4 @@
-import { nextFrame } from '@presentation-hub/scene-kit';
+import { nextFrame } from './frame.ts';
 
 // 장면 시각을 따라가는 영상. 영상은 소리 없이 되풀이하고, 장면 시각을 영상 길이로 접은 자리를 보인다.
 //
@@ -6,8 +6,7 @@ import { nextFrame } from '@presentation-hub/scene-kit';
 // 그 자리의 기준 시각 하나가 오고 멈춘다. 시각이 흐르는 동안에는 영상을 재생하고 프레임마다 탐색하지 않는다. 장면 시각과 크게
 // 어긋났을 때만 탐색한다. 몇 프레임 동안 새 입력이 오지 않으면 멈춘 자리로 보고, 영상을 세워 그 시각으로 정확히 탐색한다.
 //
-// follow 가 돌려주는 약속은 그 입력의 일이 끝날 때 끝난다. 뒤 입력이 와도 앞 약속을 버리지 않는다: 뒤 입력이 오면 앞 입력은 할 일이
-// 없으므로 끝나고, 이미 건 탐색은 그 탐색이 끝날 때 끝난다. 그 입력의 일이 끝났을 때 영상이 오류 상태면(첫 프레임 뒤의 탐색이나
+// 뒤 입력이 오면 앞 탐색의 기다림과 프레임 콜백을 걷는다. 지금 입력의 일이 끝났을 때 영상이 오류 상태면(첫 프레임 뒤의 탐색이나
 // 디코딩이 실패한 것 포함) 거절된다. 장면이 내려가 영상을 놓았으면 거절하지 않고 끝난다. 첫 프레임을 읽었는지는 read 가 따로 알린다.
 
 // 재생 중에 이만큼(초) 넘게 어긋나면 탐색한다
@@ -53,18 +52,18 @@ export function followClip(video: HTMLVideoElement, src: string): Clip {
 	let seq = 0;
 	let last: number | null = null;
 	let stopped = false;
-	// 장면이 내려갈 때 기다리던 일을 끝낸다
-	const waiting = new Set<() => void>();
+	let endRead: (() => void) | undefined;
+	let endSeek: (() => void) | undefined;
 
 	const loaded = new Promise<void>((resolve) => {
 		const done = (): void => {
 			video.removeEventListener('loadeddata', done);
 			video.removeEventListener('error', done);
-			waiting.delete(done);
+			endRead = undefined;
 			resolve();
 		};
 		if (video.readyState >= HTMLMediaElement.HAVE_CURRENT_DATA) return resolve();
-		waiting.add(done);
+		endRead = done;
 		video.addEventListener('loadeddata', done);
 		video.addEventListener('error', done);
 	});
@@ -85,7 +84,7 @@ export function followClip(video: HTMLVideoElement, src: string): Clip {
 	// 영상을 세우고 t 로 정확히 탐색한다. 탐색이 끝나고 그 자리의 프레임이 화면에 나오면 끝난다. 프레임 콜백이 그 자리의 프레임을
 	// 알리지 않으면(콜백이 없는 브라우저, 프레임 사이가 넓은 영상) 탐색이 끝난 뒤 몇 프레임을 기다려 끝낸다
 	const rest = (t: number): Promise<void> =>
-		new Promise<void>((resolve) => {
+		new Promise<void>((resolve, reject) => {
 			video.pause();
 			if (!video.seeking && Math.abs(video.currentTime - t) <= SAME_TIME) {
 				void nextFrame().then(() => resolve());
@@ -95,21 +94,23 @@ export function followClip(video: HTMLVideoElement, src: string): Clip {
 			let shown = false;
 			let seeked = false;
 			let handle: number | null = null;
-			const finish = (): void => {
+			const finish = (cause?: Error): void => {
 				if (over) return;
 				over = true;
 				video.removeEventListener('seeked', onSeeked);
-				video.removeEventListener('error', finish);
+				video.removeEventListener('error', failed);
 				if (handle !== null) video.cancelVideoFrameCallback(handle);
-				waiting.delete(finish);
-				resolve();
+				endSeek = undefined;
+				if (cause) reject(cause);
+				else resolve();
 			};
+			const failed = (): void => finish(new Error('영상을 읽지 못했다', { cause: video.error }));
 			// 앞 탐색이 남긴 seeked 는 seeking 이 참인 채로 온다. 마지막 탐색의 seeked 를 기다린다
 			const onSeeked = (): void => {
 				if (seeked || video.seeking) return;
 				seeked = true;
 				if (shown) return finish();
-				void frames(SHOWN_FRAMES).then(finish);
+				void frames(SHOWN_FRAMES).then(() => finish());
 			};
 			// 재생하다 세운 영상은 탐색 앞의 프레임을 아직 화면에 낼 수 있다. 그 프레임의 콜백은 버리고 다음 프레임을 다시 기다린다
 			const watchFrame = (): void => {
@@ -122,12 +123,16 @@ export function followClip(video: HTMLVideoElement, src: string): Clip {
 					if (seeked) finish();
 				});
 			};
-			waiting.add(finish);
+			endSeek = finish;
 			video.addEventListener('seeked', onSeeked);
-			video.addEventListener('error', finish);
-			video.currentTime = t;
-			// 콜백은 탐색을 건 뒤에 건다
-			if (typeof video.requestVideoFrameCallback === 'function') watchFrame();
+			video.addEventListener('error', failed);
+			try {
+				video.currentTime = t;
+				// 콜백은 탐색을 건 뒤에 건다
+				if (!over && typeof video.requestVideoFrameCallback === 'function') watchFrame();
+			} catch (cause) {
+				finish(new Error('영상의 시각을 맞추지 못했다', { cause }));
+			}
 		});
 
 	const settle = async (time: number, me: number): Promise<void> => {
@@ -144,27 +149,34 @@ export function followClip(video: HTMLVideoElement, src: string): Clip {
 
 	return {
 		read,
-		follow(time, canFlow) {
+		async follow(time, canFlow) {
+			endSeek?.();
 			seq += 1;
 			const me = seq;
 			const flowing = canFlow && last !== null && time > last && time - last < FLOW_STEP;
 			last = time;
 			const d = length();
-			if (flowing && usable() && d !== null) {
-				const target = ((time % d) + d) % d;
-				if (video.paused) video.play().catch(() => {});
-				if (!video.seeking && apart(video.currentTime, target, d) > DRIFT) video.currentTime = target;
-			} else {
+			try {
+				if (flowing && usable() && d !== null) {
+					const target = ((time % d) + d) % d;
+					if (!video.seeking && apart(video.currentTime, target, d) > DRIFT) video.currentTime = target;
+					if (video.paused) video.play().catch(() => {});
+				} else {
+					video.pause();
+				}
+				await settle(time, me);
+				if (me === seq && video.error !== null) throw new Error('영상을 읽지 못했다', { cause: video.error });
+			} catch (cause) {
+				if (me !== seq) return;
 				video.pause();
+				throw cause;
 			}
-			return settle(time, me).then(() => {
-				if (!stopped && video.error !== null) throw new Error('영상을 읽지 못했다', { cause: video.error });
-			});
 		},
 		stop() {
 			stopped = true;
 			seq += 1;
-			for (const end of [...waiting]) end();
+			endRead?.();
+			endSeek?.();
 			video.pause();
 			video.removeAttribute('src');
 			video.load();

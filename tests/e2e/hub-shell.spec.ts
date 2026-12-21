@@ -111,7 +111,7 @@ test('/decks/ 와 /scenes/ 의 기준 이미지가 1440 밝게·어둡게, 1100,
 						await expect.poll(() => visiblePictures(page)).not.toContain('drawing');
 					} else {
 						// 목록의 그림과 고른 장면의 무대가 모두 그려진 뒤에 찍는다
-						await expect(page.getByTestId('scene-item').locator('[data-picture="drawn"] img')).toHaveCount(9, { timeout: 45_000 });
+						await expect(page.getByTestId('scene-item').locator('[data-picture="drawn"] img')).toHaveCount(10, { timeout: 45_000 });
 						await expect(page.locator('iframe')).toHaveCount(1);
 						await expect(page.getByTestId('scene-player')).toHaveAttribute('data-mounted', 'big-number');
 					}

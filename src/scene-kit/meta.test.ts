@@ -195,6 +195,7 @@ describe('scene-kit 의 두 면', () => {
 				'configureMedia',
 				'defineScene',
 				'ease',
+				'followClip',
 				'list',
 				'media',
 				'mediaReady',
