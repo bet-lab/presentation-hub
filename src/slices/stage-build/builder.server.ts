@@ -277,6 +277,7 @@ type ViteContext = {
  */
 async function viteConfig(ctx: ViteContext, rejected: Rejection[]): Promise<InlineConfig> {
 	const { svelte } = await import('@sveltejs/vite-plugin-svelte');
+	const { defaultClientConditions } = await import('vite');
 	const { hubRoot, scenes, roots } = ctx.prepared;
 	const guard = sceneGuard({
 		hub: {
@@ -303,6 +304,11 @@ async function viteConfig(ctx: ViteContext, rejected: Rejection[]): Promise<Inli
 		// 허브의 node_modules/.vite 를 쓰지 않는다
 		cacheDir: join(ctx.cacheDir, 'vite'),
 		mode: 'production',
+		// Vite는 mode와 별개로 NODE_ENV를 보고 패키지의 조건부 내보내기를 고른다.
+		// 시험 허브에서도 세대와 구운 파일이 같은 운영판 Svelte 런타임을 쓰게 한다.
+		resolve: {
+			conditions: defaultClientConditions.map((condition) => (condition === 'development|production' ? 'production' : condition))
+		},
 		logLevel: 'warn',
 		customLogger: viteLogger(ctx.log),
 		clearScreen: false,
@@ -324,7 +330,8 @@ async function viteConfig(ctx: ViteContext, rejected: Rejection[]): Promise<Inli
 				configFile: false,
 				// 장면 CSS 검사와 같은 옵션이다(svelte-options.server.ts). 컴포넌트의 CSS 해시에는 매번 다른 스냅샷 폴더 이름을 넣지 않는다.
 				compilerOptions: { ...SCENE_COMPILER_OPTIONS, rootDir: dirname(ctx.prepared.snapshot.hub) },
-				dynamicCompileOptions: ({ filename }) => sceneDynamicOptions(filename)
+				// .svelte.ts 모듈은 플러그인이 컴파일 직전에 환경에서 dev를 다시 정한다.
+				dynamicCompileOptions: ({ filename }) => ({ ...SCENE_COMPILER_OPTIONS, ...sceneDynamicOptions(filename) })
 			}),
 			guard.urls,
 			guard.output
