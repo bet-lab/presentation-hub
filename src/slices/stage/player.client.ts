@@ -1,8 +1,8 @@
 import { stageMotions, type Motions } from './animations.client.ts';
-import { BootRejected, EmbedMode, type Boot, type PlayerMode } from './boot.model.ts';
-import { readBoot } from './boot.wire.ts';
+import { BootRejected, CaptureMode, EmbedMode, PresentMode, type Boot, type PlayerMode } from './boot.model.ts';
+import { readBakedBoot, readBoot } from './boot.wire.ts';
 import { createCaptureWindow, installDeckWindow, type DeckWindow } from './capture.client.ts';
-import type { FontTimeout } from './deck.values.ts';
+import { FontTimeout } from './deck.values.ts';
 import type { LoadSeq } from './scene-input.values.ts';
 import {
 	DeckMessage,
@@ -29,9 +29,11 @@ import {
 	readHubMessage,
 	rejectionMessage,
 	sceneInputJson,
+	type BakedMediaJson,
+	type BootScenes,
 	type PlayerReplyJson
 } from './message.wire.ts';
-import { derivedMediaResolver } from './media.client.ts';
+import { bakedMediaResolver, derivedMediaResolver } from './media.client.ts';
 import { createStageFrame, mountSceneModule, type MountedSceneModule, type StageFrame } from './mount.client.ts';
 import type { Job } from './move-drawing.client.ts';
 import {
@@ -59,7 +61,8 @@ import type {
 	OpenPresenter,
 	PlaybackInitial,
 	PlaybackStep,
-	RememberPlace
+	RememberPlace,
+	SceneMetaListJson
 } from './ports.ts';
 import { createThemeStyles, dropThemeFonts, themeFontLoaded, type PreparedTheme } from './theme.client.ts';
 
@@ -107,7 +110,7 @@ export type PlayerOptions = PlayerPorts & {
 	root: HTMLElement;
 	win: PlayerWindow;
 	resolver: (ref: string) => string;
-	/** 장면 청크를 불러온다. 주소는 이미 확인한 같은 출처의 /g/<세대 id>/ 아래다 */
+	/** 허브는 확인한 세대 주소로 청크를 불러오고, 구운 문서는 이름으로 내장 모듈을 찾는다 */
 	importChunk(url: string): Promise<unknown>;
 	/** 문서에 건 스타일이 읽히면 끝난다. 읽지 못하면 거절한다 */
 	styleLoaded(link: HTMLLinkElement): Promise<void>;
@@ -427,6 +430,40 @@ function linkLoaded(link: HTMLLinkElement): Promise<void> {
 	});
 }
 
+/** 문서의 효과와 재생 포트를 같은 무대에 건다. 구운 파일은 청크를 가져오지 않고 이름으로 내장 모듈을 찾는다. */
+function documentPlayer(
+	root: HTMLElement,
+	win: Window,
+	ports: PlayerPorts,
+	mode: PlayerMode,
+	fontTimeout: FontTimeout,
+	resolver: PlayerOptions['resolver'],
+	importChunk: PlayerOptions['importChunk']
+): Player {
+	const player = createPlayer({
+		root,
+		win,
+		resolver,
+		expandDeck: ports.expandDeck,
+		moveProgress: ports.moveProgress,
+		ease: ports.ease,
+		initialPlayback: ports.initialPlayback,
+		stepPlayback: ports.stepPlayback,
+		keyCommand: ports.keyCommand,
+		importChunk,
+		styleLoaded: linkLoaded,
+		fontLoaded: themeFontLoaded,
+		dropFonts: dropThemeFonts,
+		effects: documentEffects(win, root.ownerDocument),
+		fontTimeout,
+		mode,
+		fullscreen: documentFullscreen(root.ownerDocument),
+		motions: stageMotions
+	});
+	installDeckWindow(win, player.deck);
+	return player;
+}
+
 /**
  * 플레이어 문서의 진입점이 부른다. 장면 청크는 이 한 곳의 import() 로 불러온다. 부트 값을 읽고(틀리면 던진다), 창과 문서로
  * 효과 묶음(시계, 타이머, 프레임, 가시성, 글꼴 준비)을 만들어 넘긴다. 테마 글꼴은 문서의 글꼴 목록으로 기다린다(효력을 막아 읽어 둔 스타일의 글꼴은 theme.client.ts 가 문서 밖에서 받는다).
@@ -442,27 +479,55 @@ export function startPlayer(
 	ports: PlayerPorts & { media: (ref: string) => string }
 ): Pick<Player, 'linkSource' | 'start'> & { presenter: string | null } {
 	const boot = documentBoot(root.ownerDocument);
-	const player = createPlayer({
-		root,
-		win,
-		// 서버가 부트 값에 실은 파생본 표를 먼저 본다. 영상 원본에는 재생용 파생본의 주소를 준다
-		resolver: derivedMediaResolver(boot.derived, ports.media),
-		expandDeck: ports.expandDeck,
-		moveProgress: ports.moveProgress,
-		ease: ports.ease,
-		initialPlayback: ports.initialPlayback,
-		stepPlayback: ports.stepPlayback,
-		keyCommand: ports.keyCommand,
-		importChunk: (url) => import(/* @vite-ignore */ url),
-		styleLoaded: linkLoaded,
-		fontLoaded: themeFontLoaded,
-		dropFonts: dropThemeFonts,
-		effects: documentEffects(win, root.ownerDocument),
-		fontTimeout: boot.fontTimeout,
-		mode: boot.mode,
-		fullscreen: documentFullscreen(root.ownerDocument),
-		motions: stageMotions
-	});
-	installDeckWindow(win, player.deck);
+	const player = documentPlayer(root, win, ports, boot.mode, boot.fontTimeout, derivedMediaResolver(boot.derived, ports.media),
+		(url) => import(/* @vite-ignore */ url));
 	return { linkSource: player.linkSource, start: player.start, presenter: boot.presenter?.path ?? null };
+}
+
+/** 구운 파일의 발표자 보기에는 카드 문서 주소가 없다. 발표자 보기가 자체적으로 지금·다음 틀의 주소를 정한다. */
+export type BakedPresenterJson = {
+	title: string;
+	canvas: { w: 1280; h: 720 | 800 };
+	stops: { segment: number; beat: number; notes: string | null; beatNotes: string | null }[];
+};
+
+/** 구운 덱의 ph-data.data. 원본 해시는 덱 안에 지키고, 주소를 줄 때만 aliases 에서 고른 해시로 바꾼다. */
+export type BakedDeckDataJson = {
+	deck: { [key: string]: unknown };
+	sceneMetas: SceneMetaListJson;
+	presenter: BakedPresenterJson;
+	aliases: Record<string, string>;
+};
+
+/** 구운 문서가 내장하는 ph-data 전체. */
+export type BakedBootJson = { data: BakedDeckDataJson; media: BakedMediaJson };
+
+/** 구운 덱에서 발표 화면만 세션과 키를 열고, 발표자 창과 그 안의 캡처 틀은 각자 받는 일만 한다. */
+type BakedPlayerPorts = PlayerPorts & {
+	role: 'stage' | 'presenter';
+	linkStage(source: LinkSource): { initialAt: number | null; publish: RememberPlace; openPresenter: OpenPresenter };
+	showPresenter(data: unknown): void;
+	serveFrame(deck: DeckWindow): void;
+};
+
+/** 같은 구운 문서에서 무대·발표자 보기·캡처 틀을 시작한다. 부트 값의 결함은 허브와 같이 던진다. */
+export function startBakedPlayer(root: HTMLElement, win: Window, scenes: BootScenes, ports: BakedPlayerPorts): void {
+	const doc = root.ownerDocument;
+	const read = readBakedBoot(doc.getElementById('ph-data')?.textContent ?? '', Object.keys(scenes));
+	if (read instanceof BootRejected) throw new Error(`부트 값(#ph-data)의 칸이 맞지 않다: ${read.fields.map((f) => f.text).join(', ')}`);
+	if (ports.role === 'presenter') {
+		ports.showPresenter(read.presenter);
+		return;
+	}
+	doc.title = read.title;
+	const mode = win.parent === win ? new PresentMode(read.deck) : new CaptureMode(read.deck);
+	const player = documentPlayer(root, win, ports, mode, FontTimeout.standard(), derivedMediaResolver(read.aliases, bakedMediaResolver(read.media)),
+		(name) => Promise.resolve(scenes[name]));
+	if (mode instanceof CaptureMode) {
+		player.start(null, () => {}, () => 'blocked');
+		ports.serveFrame(player.deck);
+		return;
+	}
+	const link = ports.linkStage(player.linkSource);
+	player.start(link.initialAt, link.publish, link.openPresenter);
 }

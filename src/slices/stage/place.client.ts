@@ -1,5 +1,5 @@
 import { Detail } from './deck.values.ts';
-import type { SceneName } from './scene-input.values.ts';
+import { SceneName } from './scene-input.values.ts';
 import type { SceneChunks } from './load.model.ts';
 import { errorMessage, readSceneModule, sceneIdOfModule, type SceneModule } from './message.wire.ts';
 import type { MountedSceneModule, StageFrame } from './mount.client.ts';
@@ -74,9 +74,9 @@ const attachStyles = async (o: PlaceOptions, scene: SceneChunks, signal: AbortSi
 };
 
 /** 불러온 청크를 장면 모듈로 읽어 장면 id 를 본다. 모듈이 아니거나 장면이 다르면 던진다 */
-const checkedModule = (module: SceneModule | null, scene: SceneChunks): SceneModule => {
+const checkedModule = (module: SceneModule | null, name: SceneName): SceneModule => {
 	if (module === null) throw new Error('장면 청크가 mount 와 configureMedia 함수를 내보내지 않는다');
-	sameSceneOrThrow(module, scene.name);
+	sameSceneOrThrow(module, name);
 	return module;
 };
 
@@ -100,10 +100,15 @@ const styled = (module: SceneModule, scene: SceneChunks, links: HTMLLinkElement[
  * 뒤에 본다(mount 바로 앞에서 한 번 더 보는 것은 부른 쪽이다). 그 일을 그만두었으면 건 스타일을 떼고 null 을 돌려준다. 불러오지 못하거나
  * 장면이 다르면 던진다(건 스타일은 뗀다)
  */
-export async function prepareScene(o: PlaceOptions, scene: SceneChunks, signal: AbortSignal): Promise<Prepared | null> {
+export async function prepareScene(o: PlaceOptions, scene: SceneChunks | SceneName, signal: AbortSignal): Promise<Prepared | null> {
+	if (scene instanceof SceneName) {
+		// 내장 장면은 이름으로 모듈을 찾는다. 스타일은 문서에 묶였으므로 걸거나 떼지 않는다.
+		const module = readSceneModule(await o.importChunk(scene.text));
+		return signal.aborted ? null : { module: checkedModule(module, scene), links: [] };
+	}
 	const module = readSceneModule(await o.importChunk(scene.js.href));
 	if (signal.aborted) return null;
-	const checked = checkedModule(module, scene);
+	const checked = checkedModule(module, scene.name);
 	const links = await attachStyles(o, scene, signal);
 	return links === null ? null : styled(checked, scene, links, signal);
 }
@@ -115,7 +120,7 @@ export async function prepareScene(o: PlaceOptions, scene: SceneChunks, signal: 
 export async function importScene(o: PlaceOptions, scene: SceneChunks, signal: AbortSignal): Promise<SceneModule | null> {
 	const module = readSceneModule(await o.importChunk(scene.js.href));
 	if (signal.aborted) return null;
-	return checkedModule(module, scene);
+	return checkedModule(module, scene.name);
 }
 
 /**

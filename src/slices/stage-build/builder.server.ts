@@ -33,6 +33,7 @@ import {
 	toBuildJson,
 	type BuildErrorJson,
 	type BuildJson,
+	type SceneMetaListJson,
 	type PathScopeJson,
 	type BuildRequestJson
 } from './generation.wire.ts';
@@ -43,7 +44,7 @@ import { evaluateSceneMetas, metaBuild } from './scene-meta.server.ts';
 import { sceneEntryId, sceneGuard, sceneIdOfFacade, SINGLE_ENTRY, type SceneRootJson } from './resolve-plugin.server.ts';
 import { captureSources, checkSceneIds, findForbiddenApis, generationId, snapshotRoots, type SourceSnapshot } from './scene-source.server.ts';
 import { SCENE_COMPILER_OPTIONS, sceneDynamicOptions } from './svelte-options.server.ts';
-import { checkThemes, listThemes, writeThemes, type PassedTheme, type ThemeFile } from './theme-build.server.ts';
+import { checkThemes, listThemes, themeMetadata, writeThemes, type PassedTheme, type ThemeFile } from './theme-build.server.ts';
 
 // 플레이어와 모든 장면·테마를 프로덕션 조건으로 묶어 세대를 만든다(설계 5.2절).
 // vite 와 Svelte 플러그인은 빌드 함수 안에서 불러온다. 서버가 쓰는 builder-process.server.ts 와 같은 공개 면에서 나가므로,
@@ -58,7 +59,7 @@ const stderrLog: BuildLog = (text) => {
 	process.stderr.write(text);
 };
 
-/** 빌드 전 검사를 모두 통과한 소스. themes 는 아직 테마 정적 검사를 거치지 않은 것이다(굽기는 테마를 쓰지 않는다) */
+/** 빌드 전 검사를 모두 통과한 소스. themes 는 아직 테마 정적 검사를 거치지 않은 것이다 */
 type Prepared = {
 	hubRoot: string;
 	snapshot: SourceSnapshot;
@@ -394,7 +395,7 @@ async function sceneMetas(
 	cacheDir: string,
 	log: BuildLog,
 	dir: string
-): Promise<Map<string, ManifestJson['scenes'][string]['meta']> | BuildRejected> {
+): Promise<Map<string, SceneMetaListJson['scenes'][number]> | BuildRejected> {
 	const vite = await import('vite');
 	const rejected: Rejection[] = [];
 	const base = await viteConfig({ prepared, cacheDir, log, meta: true }, rejected);
@@ -607,7 +608,7 @@ async function sweepSnapshots(cacheDir: string, log: BuildLog): Promise<void> {
 
 /**
  * 세대 빌드와 굽기가 같은 스냅샷 절차를 거친다. 캐시 적중과 거절을 포함해 매번 사본을 지운다.
- * themeContract 가 있으면 장면 CSS 검사도 한다. 굽기는 계약을 받지 않으므로 하지 않는다.
+ * 세대와 덱 굽기는 themeContract 로 장면 CSS 도 검사한다. 시험용 셸만 계약이 없다.
  */
 async function withSources<T>(
 	req: BuildRequestJson,
@@ -669,6 +670,44 @@ export type SingleFileJson =
 	| { ok: true; js: string; css: string; leftovers: string[] }
 	| { ok: false; errors: BuildErrorJson[] };
 
+/** 덱을 열 때의 메타와 최종 묶음을 만드는 장면·테마를 한 스냅샷에 묶는다. 사본을 지우기 전에만 build 를 부른다. */
+type BakeSources = {
+	scenes: SceneMetaListJson;
+	themes: ReturnType<typeof checkThemes>;
+	metadata: (theme: PassedTheme) => ReturnType<typeof themeMetadata>;
+	build: (input: { entry: string; sceneIds: string[] }, transitions: readonly string[]) => Promise<SingleFileJson>;
+};
+
+export async function withBakeSources<T>(
+	req: BuildRequestJson,
+	listScenes: ListScenes,
+	themeContract: ThemeContractJson,
+	run: (sources: BakeSources) => Promise<T>
+): Promise<T | Extract<BuildJson, { ok: false }>> {
+	return withSources(req, listScenes, themeContract, stderrLog, async (prepared, scope) => {
+		const themes = checkThemes(prepared.themes, prepared.snapshot, themeContract);
+		const dir = join(dirname(prepared.snapshot.hub), META_DIR);
+		const metas = await sceneMetas(prepared, req.cacheDir, stderrLog, dir);
+		if (metas instanceof BuildRejected) return { ok: false as const, errors: rejectionsJson(metas.rejections, scope) };
+		return run({
+			scenes: { scenes: [...metas.values()] },
+			themes,
+			metadata: (theme) => {
+				const file = prepared.themes.find(({ id }) => id === theme.id);
+				if (file === undefined) throw new Error(`스냅샷에 테마가 없다: ${theme.id}`);
+				return themeMetadata(theme, file.dir, prepared.snapshot, themeContract);
+			},
+			build: (input, transitions) => bundleSingle({ ...req, ...input }, stderrLog, prepared, scope, {
+				__PH_CUT__: transitions.includes('cut'),
+				__PH_FADE__: transitions.includes('fade'),
+				__PH_CONTINUE__: transitions.includes('continue'),
+				// 짝이 없는 이어 가기와 아직 모양을 짓지 않은 전환도 교차로 그린다.
+				__PH_CROSS__: transitions.some((kind) => kind !== 'cut' && kind !== 'fade')
+			})
+		});
+	});
+}
+
 /**
  * 굽기. 세대 빌드와 같은 플러그인과 같은 Svelte 옵션으로 청크 하나를 만든다. entry 는 boot(scenes) 를 내보내는 모듈의
  * 절대 경로다. 진입점은 빌더가 만든 가상 모듈 하나이고, 그 모듈이 entry 의 boot 와 sceneIds 의 장면 진입 모듈을 부른다.
@@ -687,7 +726,8 @@ async function bundleSingle(
 	req: BuildRequestJson & { entry: string; sceneIds: string[] },
 	log: BuildLog,
 	prepared: Prepared,
-	scope: PathScopeJson
+	scope: PathScopeJson,
+	define?: Record<string, boolean>
 ): Promise<SingleFileJson> {
 	const missing = req.sceneIds.filter((id) => !prepared.scenes.some((s) => s.id === id));
 	if (missing.length > 0) {
@@ -701,6 +741,7 @@ async function bundleSingle(
 	try {
 		result = await vite.build({
 			...base,
+			define,
 			build: {
 				...base.build,
 				write: false,

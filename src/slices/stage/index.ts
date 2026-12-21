@@ -23,7 +23,7 @@ export { PLAYER_KEYS, readHubMessage } from './message.wire.ts';
 export { bakedMediaResolver, hubMediaResolver } from './media.client.ts';
 export { migrateSegment, type MigratedJson, type MigrateErrorJson } from './migrate.client.ts';
 export { mountSceneModule, type MountedSceneModule } from './mount.client.ts';
-export { startPlayer } from './player.client.ts';
+export { startBakedPlayer, startPlayer, type BakedBootJson, type BakedDeckDataJson } from './player.client.ts';
 export type {
 	Ease,
 	ExpandDeck,

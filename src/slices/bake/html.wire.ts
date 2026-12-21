@@ -3,6 +3,7 @@ import {
 	BuildFailed,
 	EmbedBlobUrl,
 	EmbedDataUrl,
+	EmbeddedDataTooLarge,
 	FolderMode,
 	InlineMode,
 	LeftoverAsset,
@@ -159,6 +160,10 @@ function errorJson(rejection: Rejection): BakeErrorJson {
 	}
 	if (rejection instanceof MediaTypeInvalid) {
 		return { rule: 'media-type-invalid', message: `매체 형식이 type/subtype 꼴이 아니다: ${ref(rejection.hash)}` };
+	}
+	if (rejection instanceof EmbeddedDataTooLarge) {
+		const hint = rejection.mode instanceof InlineMode ? '--mode folder 로 바꾸거나 매체의 크기를 줄인다.' : '픽셀을 읽는 매체의 크기를 줄인다.';
+		return { rule: 'embedded-data-too-large', message: `내장할 매체가 HTML 문자열 크기 한도를 넘는다. ${hint}` };
 	}
 	if (rejection instanceof BuildFailed) return { rule: rejection.detail.rule, message: rejection.detail.message };
 	if (rejection instanceof UnsafeScript) {

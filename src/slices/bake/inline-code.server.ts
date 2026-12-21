@@ -318,14 +318,18 @@ export function cssForStyle(css: string): string | UnsafeStyle {
 // ---------- HTML ----------
 
 /** 구운 HTML. 셸과 장면의 CSS, ph-data, 실행 코드 전체를 담은 모듈 스크립트 하나다. ph-data 와 실행 코드는 가린 글을, CSS 는 </style 이 없다고 확인한 글을 그대로 받는다 */
-export function htmlDocument(parts: { style: string; phData: string; script: string }): string {
+export function htmlDocument(parts: { style: string; phData: string; script: string; theme?: { tokens: Record<string, string>; fontNotices: string[] } }): string {
 	return [
 		'<!doctype html>',
-		'<html>',
+		'<html lang="ko">',
 		'<head>',
 		'<meta charset="utf-8">',
 		'<meta name="viewport" content="width=device-width, initial-scale=1">',
 		`<style>${parts.style}</style>`,
+		...(parts.theme === undefined ? [] : [
+			`<script type="application/json" id="ph-theme-tokens">${jsonForScript(parts.theme.tokens)}</script>`,
+			`<script type="application/json" id="ph-font-notices">${jsonForScript(parts.theme.fontNotices)}</script>`
+		]),
 		`<script type="application/json" id="ph-data">${parts.phData}</script>`,
 		`<script type="module">${parts.script}</script>`,
 		'</head>',

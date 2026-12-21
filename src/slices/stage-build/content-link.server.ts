@@ -38,7 +38,8 @@ const HUB_LINKS: readonly Planned[] = [
 	// 내용 폴더에서 그림·영상을 들이는 명령
 	{ at: '.hub/media-add', target: 'build/media-add.js' },
 	// 내용 폴더에서 덱의 PDF 를 만드는 명령
-	{ at: '.hub/pdf', target: 'build/pdf.js' }
+	{ at: '.hub/pdf', target: 'build/pdf.js' },
+	{ at: '.hub/bake', target: 'build/bake.js' }
 ];
 
 const USAGE = '쓰는 법: pnpm content:link <내용 폴더>';

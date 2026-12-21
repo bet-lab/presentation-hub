@@ -11,7 +11,7 @@ const MEDIA_REF = /^media:([0-9a-f]{64})$/;
 const isObject = (raw: unknown): raw is Record<string, unknown> => typeof raw === 'object' && raw !== null && !Array.isArray(raw);
 
 /** 값 하나 안의 매체 참조. 처음 나온 차례이고 겹친 것은 한 번만 적는다. 깊이 겹친 값도 되부르지 않고 훑는다 */
-const refsIn = (value: unknown): string[] => {
+export const mediaHashesIn = (value: unknown): string[] => {
 	const found = new Set<string>();
 	const open: unknown[] = [value];
 	for (let next = open.pop(); open.length > 0 || next !== undefined; next = open.pop()) {
@@ -36,7 +36,7 @@ const refsOfDeck = (deck: unknown): DeckMediaRefJson[] => {
 	for (const segment of segments) {
 		if (!isObject(segment)) continue;
 		const id = typeof segment.id === 'string' ? segment.id : null;
-		for (const sha256 of refsIn(segment.props)) refs.push({ segment: id, sha256 });
+		for (const sha256 of mediaHashesIn(segment.props)) refs.push({ segment: id, sha256 });
 	}
 	return refs;
 };

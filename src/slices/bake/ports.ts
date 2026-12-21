@@ -9,7 +9,13 @@ export type BuildSingleFile = (req: {
 	entry: string;
 	sceneIds: string[];
 }) => Promise<
-	| { ok: true; js: string; css: string; leftovers: string[] }
+	| {
+			ok: true;
+			js: string;
+			css: string;
+			leftovers: string[];
+			theme?: { tokens: Record<string, string>; fontNotices: string[] };
+	  }
 	| { ok: false; errors: { rule: string; scene: string | null; message: string }[] }
 >;
 

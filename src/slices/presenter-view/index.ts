@@ -1,12 +1,15 @@
 // 발표자 보기의 공개 면. 배선은 문서의 뿌리, 창, 발표 화면과 잇는 함수만 넘긴다.
 // 이 슬라이스는 문서의 부트 값을 읽어 모드가 presenter 일 때만 그린다. 다른 모드의 문서에서는 아무것도 하지 않는다.
 import { NotPresenter, PresenterBootRejected, PresenterUnopened } from './boot.model.ts';
-import { readPresenterBoot } from './boot.wire.ts';
+import { connectBakedFrame } from './baked-frame.client.ts';
+import { readBakedPresenter, readPresenterBoot } from './boot.wire.ts';
 import { showUnopened } from './unopened.client.ts';
-import { startView, type LinkPort, type LinkState } from './view.client.ts';
+import { startView, type LinkPort, type LinkState, type ViewOptions } from './view.client.ts';
 
 export { readPresenterBoot } from './boot.wire.ts';
-export type { PresenterBootJson, PresenterStopJson } from './boot.wire.ts';
+export { serveBakedFrame } from './baked-frame.client.ts';
+export type { FrameDeck } from './frame.client.ts';
+export type { BakedPresenterJson, PresenterBootJson, PresenterStopJson } from './boot.wire.ts';
 export type { LinkAction, LinkPort, LinkState } from './view.client.ts';
 
 export type PresenterViewOptions = {
@@ -26,12 +29,29 @@ export function startPresenterView(root: HTMLElement, win: Window, o: PresenterV
 		showUnopened(root, boot);
 		return;
 	}
-	startView(root, boot, {
+	startView(root, boot, viewOptions(win, o));
+}
+
+/** 구운 덱에서는 열려 있는 문서의 주소만으로 두 미리보기를 띄운다. */
+export function startBakedPresenterView(root: HTMLElement, win: Window, data: unknown, o: PresenterViewOptions): void {
+	const boot = readBakedPresenter(data, win.location.href);
+	if (boot instanceof PresenterBootRejected) {
+		throw new Error(`구운 발표자 보기 값을 읽지 못했다: ${boot.fields.map((field) => field.text).join(', ')}`);
+	}
+	const close = startView(root, boot, { ...viewOptions(win, o), connectFrame: connectBakedFrame });
+	win.addEventListener('pagehide', (event) => {
+		if (!event.persisted) close();
+	});
+}
+
+/** 발표자의 타이머는 창마다 따로 돌고 발표 화면이 보낸 시각에 맞춘다. */
+function viewOptions(win: Window, o: PresenterViewOptions): ViewOptions {
+	return {
 		connect: o.connect,
 		now: () => win.performance.now(),
 		every: (ms, tick) => {
 			const timer = win.setInterval(tick, ms);
 			return () => win.clearInterval(timer);
 		}
-	});
+	};
 }

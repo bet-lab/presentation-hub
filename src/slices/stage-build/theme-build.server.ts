@@ -2,7 +2,7 @@
 // 걸린 테마는 세대에 넣지 않고 themeErrors 로 알린다. 빌드는 그 때문에 실패하지 않는다.
 import { createHash } from 'node:crypto';
 import { mkdir, readdir, writeFile } from 'node:fs/promises';
-import { dirname, join } from 'node:path';
+import { basename, dirname, join } from 'node:path';
 import { ThemeName, type ManifestJson, type ThemeErrorJson } from './generation.values.ts';
 import { realOrSame } from './path-scope.server.ts';
 import type { ThemeContractJson } from './ports.ts';
@@ -24,6 +24,43 @@ export type ThemeFile = { id: string; dir: string; bytes: Buffer };
 
 /** 검사를 통과한 테마. fonts 의 path 는 테마 폴더 기준 경로(맨 앞의 ./ 를 뗀 꼴)다 */
 export type PassedTheme = { id: string; css: Buffer; fonts: { path: string; bytes: Buffer }[] };
+
+/** tokens.ts 를 실행하지 않는다. 생성된 상수 표에서 계약에 있는 이름의 문자열 값만 읽는다. */
+async function tokenValues(source: Buffer | undefined, contract: ThemeContractJson): Promise<Record<string, string>> {
+	if (source === undefined) return {};
+	const ts = await import('typescript');
+	const module = ts.createSourceFile('tokens.ts', source.toString('utf8'), ts.ScriptTarget.Latest);
+	const values: Record<string, string> = {};
+	for (const statement of module.statements) {
+		if (!ts.isVariableStatement(statement) || !statement.modifiers?.some((m) => m.kind === ts.SyntaxKind.ExportKeyword)) continue;
+		for (const decl of statement.declarationList.declarations) {
+			let value = decl.initializer;
+			while (value && (ts.isAsExpression(value) || ts.isSatisfiesExpression(value))) value = value.expression;
+			if (!value || !ts.isObjectLiteralExpression(value)) continue;
+			for (const prop of value.properties) {
+				if (!ts.isPropertyAssignment(prop) || !ts.isStringLiteral(prop.name) || !contract.names.includes(prop.name.text)) continue;
+				if (!ts.isStringLiteralLike(prop.initializer)) throw new Error(`tokens.ts 의 ${prop.name.text} 값이 문자열 상수가 아니다`);
+				values[prop.name.text] = prop.initializer.text;
+			}
+		}
+	}
+	return values;
+}
+
+/** 선택한 테마의 계약 값과 글꼴이 있는 폴더의 고지만 내보낸다. 스냅샷 밖의 파일은 열지 않는다. */
+export async function themeMetadata(
+	theme: PassedTheme, dir: string, snapshot: SourceSnapshot, contract: ThemeContractJson
+): Promise<{ tokens: Record<string, string>; fontNotices: string[] }> {
+	const tokens = await tokenValues(snapshot.sources.get(realOrSame(join(dir, 'tokens.ts'))), contract);
+	const folders = new Set(theme.fonts.map((font) => dirname(realOrSame(join(dir, font.path)))));
+	const notices = new Set<string>();
+	for (const [path, bytes] of snapshot.sources) {
+		if (folders.has(dirname(path)) && /^(?:licen[cs]e|ofl|notice|copyright)(?:[._-].*)?$/i.test(basename(path))) {
+			notices.add(bytes.toString('utf8'));
+		}
+	}
+	return { tokens, fontNotices: [...notices] };
+}
 
 /** 같은 테마 뿌리의 스냅샷에 들어온 <테마 id>/theme.css 만 내보낸다. */
 export async function listThemes(root: string, snapshot: SourceSnapshot): Promise<ThemeFile[]> {

@@ -1,12 +1,12 @@
 import { createHash, randomBytes } from 'node:crypto';
 import { link, lstat, mkdir, open, readFile, realpath, rm, stat } from 'node:fs/promises';
 import { basename, dirname, join, relative, sep } from 'node:path';
-import { derive, hasFfmpeg, type DeriveFailedJson, type EncodingJson } from './derive.server.ts';
+import { derive, ENCODING, hasFfmpeg, type DeriveFailedJson, type EncodingJson } from './derive.server.ts';
 import { rankDerived } from './derived.decide.ts';
 import { Derivative } from './derived.model.ts';
 import { readRelations } from './derived.server.ts';
 import { DerivedRole, InvalidDerived, PolicyVersion } from './derived.values.ts';
-import { relationName, RELATION_TEXT } from './derived.wire.ts';
+import { imageType, relationName, RELATION_TEXT } from './derived.wire.ts';
 import {
 	contentMediaDir,
 	derivedDir,
@@ -17,6 +17,7 @@ import {
 	objectsDir,
 	tmpDir
 } from './homes.server.ts';
+import { singleImage } from './image.server.ts';
 import { chooseHome } from './ingest-home.decide.ts';
 import {
 	Checkout,
@@ -39,7 +40,7 @@ import type { CheckoutJson, ReadCheckout } from './ports.ts';
 
 // 그림과 영상을 내용 폴더에 들인다. 차례는 넷이다.
 // 1. 파일을 모두 매체 폴더의 임시 이름으로 흘려 쓰며 sha256 과 크기를 재고 머리에서 형식을 읽는다.
-// 2. 영상마다 파생본(재생용, 포스터)을 임시 이름으로 만든다(derive.server.ts). 지금 정책의 판으로 만든 파생본이 관계 파일에
+// 2. 영상과 그림의 파생본을 임시 이름으로 만든다(derive.server.ts). 지금 정책의 판으로 만든 파생본이 관계 파일에
 //    적혀 있고 그 바이트가 매체 폴더에 있으면 다시 만들지 않고 그것을 쓴다. 파생본도 해시 이름의 매체다.
 // 3. 쓸 자리를 모두 본다. 폴더를 허용한 폴더 안에 만들 수 있는가, 같은 해시 이름의 파일이나 메타 파일이 이미 있으면 이 매체와
 //    맞는가. 하나라도 어긋나면 아무것도 걸지 않는다.
@@ -49,7 +50,7 @@ import type { CheckoutJson, ReadCheckout } from './ports.ts';
 
 /**
  * 들인 결과. added 는 넘긴 파일 차례이고 name 은 원래 파일 이름, ref 는 덱에 적을 참조(media:<sha256>)다. 덱은 언제나 원본을
- * 가리키므로 파생본은 added 에 없다. commit 은 커밋에 담을 파일(내용 폴더 기준의 경로)이다: 원본의 메타 파일, 영상이면 파생본의
+ * 가리키므로 파생본은 added 에 없다. commit 은 커밋에 담을 파일(내용 폴더 기준의 경로)이다: 원본의 메타 파일, 파생본이 있으면 그
  * 메타 파일과 관계 파일. 들이지 못했으면 매체도 메타 파일도 관계 파일도 쓰지 않았고 message 가 그 까닭이다
  */
 export type AddMediaJson =
@@ -206,7 +207,7 @@ const problemsOf = (files: readonly string[], formats: readonly (MediaType | Uns
 	return [...missing, ...unsupported, ...(unsupported.length > 0 ? [UNSUPPORTED] : [])];
 };
 
-/** 파생본을 만드는 형식(영상)인가 */
+/** ffmpeg 가 필요한 영상인가 */
 const isVideo = (type: MediaType): boolean => type.text.startsWith('video/');
 
 const noFfmpeg = (ffmpeg: string): string =>
@@ -476,13 +477,17 @@ const prepare = async (target: Target, plan: Plan, temps: string[]): Promise<str
 	return plan.hasMeta ? null : writeBeside(target, plan.meta, metaText(plan.wanted), temps);
 };
 
-// ---------- 영상의 파생본 ----------
+// ---------- 영상과 그림의 파생본 ----------
 
 /** 원본 하나의 파생본 하나. piece 는 그 파생본의 매체다 */
 type Made = { original: MediaHash; derivative: Derivative; piece: Piece };
 
-/** 영상에서 만드는 파생본의 역할 */
-const ROLES = [DerivedRole.PLAY, DerivedRole.POSTER];
+/** 한 장짜리 그림은 원본과 다른 형식만 새로 만든다 */
+const rolesOf = async (original: Staged): Promise<DerivedRole[]> => {
+	if (isVideo(original.type)) return [DerivedRole.PLAY, DerivedRole.POSTER];
+	if ((await singleImage(original.temp, original.type)) === null) return [];
+	return [DerivedRole.WEBP, DerivedRole.AVIF].filter((role) => imageType(role) !== original.type);
+};
 
 /** 매체 폴더에 있는 그 해시의 매체. 없거나, 파일이 아니거나, 바이트가 그 해시가 아니거나, 받지 않는 형식이면 null 이다 */
 const storedPiece = async (file: string, hash: MediaHash): Promise<Piece | null> => {
@@ -502,7 +507,7 @@ const reusable = async (target: Target, original: MediaHash, role: DerivedRole, 
 		// 쓸 차례는 판이 큰 것부터다. 지금 판보다 앞선 판이 나오면 그 뒤도 모두 앞선 판이다
 		if (derivative.version.compare(version) < 0) return null;
 		const piece = await storedPiece(objectFile(objectsDir(target.mediaDir), derivative.hash), derivative.hash);
-		if (piece !== null) return { original, derivative, piece };
+		if (piece !== null && (imageType(role) ?? piece.type) === piece.type) return { original, derivative, piece };
 	}
 	return null;
 };
@@ -512,10 +517,10 @@ const roleLabel = (role: DerivedRole): string => (role.equals(DerivedRole.PLAY) 
 const deriveRefusal = (file: string, role: DerivedRole, failed: DeriveFailedJson): string =>
 	failed.noVideo
 		? `영상 트랙이 없어 들이지 않았다(소리만 든 파일이다): ${file}`
-		: `영상의 파생본(${roleLabel(role)})을 만들지 못해 들이지 않았다: ${file}\n${failed.detail}`;
+		: `${imageType(role) === null ? '영상' : '그림'}의 파생본(${roleLabel(role)})을 만들지 못해 들이지 않았다: ${file}\n${failed.detail}`;
 
 /**
- * 영상 원본 하나의 파생본들. 다시 쓸 수 있는 것은 그대로 쓰고, 없는 것은 원본의 임시 파일에서 ffmpeg 로 임시 이름에 만들어
+ * 원본 하나의 파생본들. 다시 쓸 수 있는 것은 그대로 쓰고, 없는 것은 원본의 임시 파일에서 임시 이름에 만들어
  * 해시와 크기를 잰다. 만들지 못하면 그 까닭(글)이다. 만든 임시 이름은 만든 바로 뒤에 temps 에 적는다.
  * 새로 만들기 전에 한 번 announce 를 부른다(인코딩은 오래 걸릴 수 있다)
  */
@@ -528,7 +533,7 @@ const derivativesOf = async (
 ): Promise<Made[] | string> => {
 	const made: Made[] = [];
 	let announced = false;
-	for (const role of ROLES) {
+	for (const role of await rolesOf(original)) {
 		const reused = await reusable(target, original.hash, role, o.version);
 		if (reused !== null) {
 			made.push(reused);
@@ -543,7 +548,9 @@ const derivativesOf = async (
 		const failed = await derive(o.ffmpeg, role, original.temp, temp);
 		if (failed !== null) return deriveRefusal(original.file, role, failed);
 		const measured = await measure(temp, true);
-		if (measured.type instanceof UnsupportedFormat) throw new Error(`만든 파생본(${role.text})의 형식을 읽지 못했다: ${original.file}`);
+		if (measured.type instanceof UnsupportedFormat || (imageType(role) ?? measured.type) !== measured.type) {
+			throw new Error(`만든 파생본(${role.text})의 형식이 맞지 않는다: ${original.file}`);
+		}
 		made.push({
 			original: original.hash,
 			derivative: new Derivative(role, o.version, measured.hash),
@@ -599,8 +606,8 @@ const uniqueByHash = <T extends Piece>(pieces: readonly T[]): T[] => {
 
 /**
  * 파일들을 내용 폴더(contentDir)에 들인다. hubRoot 는 이 허브 체크아웃이고, source 는 예제 매체의 출처다(내용 리포에는 null).
- * encoding 은 영상의 파생본을 만드는 정책이다(derive.server.ts 의 ENCODING).
- * 들일 수 없는 폴더이거나, 파일 가운데 하나라도 없거나 받지 않는 형식이거나, 영상이 있는데 ffmpeg 를 부르지 못하거나 영상의
+ * encoding 은 영상과 그림의 파생본을 만드는 정책이다(derive.server.ts 의 ENCODING).
+ * 들일 수 없는 폴더이거나, 파일 가운데 하나라도 없거나 받지 않는 형식이거나, 영상이 있는데 ffmpeg 를 부르지 못하거나
  * 파생본을 만들지 못하거나, 들이는 사이에 그 폴더의 상태가 바뀌어 쓸 자리가 처음과 다르거나, 쓸 자리 가운데 하나라도 허용한
  * 폴더 밖이거나 이미 있는 파일과 맞지 않으면 매체도 메타 파일도 관계 파일도 쓰지 않는다.
  * 파생본을 새로 만들기 시작할 때 ports.report 로 한 줄 알린다(인코딩은 오래 걸릴 수 있다).
@@ -612,6 +619,8 @@ export async function addMedia(
 ): Promise<AddMediaJson> {
 	const version = PolicyVersion.of(o.encoding.version);
 	if (version instanceof InvalidDerived) throw new Error(`인코딩 정책의 판이 1 이상의 정수가 아니다: ${o.encoding.version}`);
+	const imageVersion = PolicyVersion.of(o.encoding.imageVersion ?? ENCODING.imageVersion);
+	if (imageVersion instanceof InvalidDerived) throw new Error(`그림 인코딩 정책의 판이 1 이상의 정수가 아니다: ${o.encoding.imageVersion}`);
 	const target = await resolveTarget(o, ports.readCheckout);
 	if (typeof target === 'string') return { ok: false, message: target };
 	const formats = await formatsOf(o.files);
@@ -637,9 +646,11 @@ export async function addMedia(
 		// 같은 바이트를 여러 이름으로 넘겼으면 한 번만 다룬다
 		const originals = uniqueByHash(staged);
 		const made: Made[] = [];
-		for (const one of originals.filter((each) => isVideo(each.type))) {
-			const announce = (): void => ports.report(`영상의 파생본(재생용, 포스터)을 만든다: ${basename(one.file)}`);
-			const derived = await derivativesOf(target, one, { tmp, ffmpeg: o.encoding.ffmpeg, version }, temps, announce);
+		for (const one of originals) {
+			const video = isVideo(one.type);
+			const label = video ? '영상의 파생본(재생용, 포스터)' : '그림의 파생본';
+			const announce = (): void => ports.report(`${label}을 만든다: ${basename(one.file)}`);
+			const derived = await derivativesOf(target, one, { tmp, ffmpeg: o.encoding.ffmpeg, version: video ? version : imageVersion }, temps, announce);
 			if (typeof derived === 'string') return { ok: false, message: derived };
 			made.push(...derived);
 		}

@@ -127,10 +127,24 @@ export function readPresenterBoot(
 		if (unopened instanceof InvalidValue) wrong.push(FieldName.of('errors'));
 		return wrong.length > 0 || unopened instanceof InvalidValue ? new PresenterBootRejected(wrong) : unopened;
 	}
-	for (const key of DECK_KEYS) if (!(key in raw)) wrong.push(FieldName.of(key));
+	return readDeck(raw, FrameAddress.parse(raw.frame, base), wrong);
+}
+
+/** 구운 덱은 따로 카드 문서의 주소를 싣지 않는다. */
+export type BakedPresenterJson = Pick<Extract<PresenterBootJson, { title: string }>, 'title' | 'canvas' | 'stops'>;
+
+/** 발표자 보기의 덱 정보만 읽는다. 틀의 주소를 파일 데이터에서 받지 않는다. */
+export function readBakedPresenter(data: unknown, base: string): PresenterDeck | PresenterBootRejected {
+	if (!isRecord(data)) return new PresenterBootRejected([FieldName.of('presenter')]);
+	const wrong = Object.keys(data).filter((key) => !DECK_KEYS.includes(key) || key === 'frame').map(FieldName.of);
+	return readDeck(data, FrameAddress.baked(base), wrong);
+}
+
+/** 출처를 확인한 틀의 주소와 함께, 두 형식 모두 같은 제목·캔버스·노트 계약을 적용한다. */
+function readDeck(raw: Record<string, unknown>, frame: FrameAddress | InvalidValue, wrong: FieldName[]): PresenterDeck | PresenterBootRejected {
+	for (const key of DECK_KEYS) if (key !== 'frame' && !(key in raw)) wrong.push(FieldName.of(key));
 	const title = DeckTitle.parse(raw.title);
 	const canvas = CanvasShape.parse(raw.canvas);
-	const frame = FrameAddress.parse(raw.frame, base);
 	const stops = readStops(wrong, raw.stops);
 	if (title instanceof InvalidValue) wrong.push(FieldName.of('title'));
 	if (canvas instanceof InvalidValue) wrong.push(FieldName.of('canvas'));

@@ -3,3 +3,4 @@ export { bake } from './bake.server.ts';
 export { DEFAULT_INLINE_VIDEO } from './html.wire.ts';
 export type { BakedMediaJson, BakeErrorJson, BakeJson, BakeRequestJson, PhDataJson } from './html.wire.ts';
 export type { BuildSingleFile, ReadMedia } from './ports.ts';
+export { subsetFonts } from './fonts.server.ts';

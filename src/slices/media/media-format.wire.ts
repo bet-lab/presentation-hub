@@ -73,6 +73,9 @@ const brandsOf = (head: Uint8Array): string[] | null => {
 	return brands;
 };
 
+/** AVIF 묶음은 sharp 가 첫 장만 읽기도 한다. 파일에 적힌 상표로도 본다 */
+export const isAvifSequence = (head: Uint8Array): boolean => brandsOf(head)?.includes('avis') === true;
+
 const isoFormat = (brands: readonly string[]): MediaType | UnsupportedFormat => {
 	const [major = ''] = brands;
 	// 3GPP 파일은 함께 적은 상표가 무엇이든 받지 않는다. HEIF 의 으뜸 상표(mif1 등)는 avif 상표를 함께 적은 AVIF 일 수 있어 그 뒤에 본다

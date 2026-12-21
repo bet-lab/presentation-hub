@@ -228,7 +228,8 @@ describe('포트 운반', () => {
 		const received: unknown[] = [];
 		ch.port1.onmessage = (e) => received.push(e.data);
 		stage.postMessage(serializeOffer(token), '*', [ch.port2]);
-		await vi.advanceTimersByTimeAsync(5000);
+		await settle();
+		await vi.advanceTimersByTimeAsync(LINK_TIMING.quietMs - 1);
 		await settle();
 		// 첫 ack 하나뿐이다. 둘째 ack 가 오기 전에는 박동도 상태도 없다
 		expect(received).toEqual([serializeMessage(new Ack())]);
@@ -239,6 +240,42 @@ describe('포트 운반', () => {
 		await settle();
 		expect(received).toHaveLength(3);
 		ch.port1.close();
+	});
+
+	it('둘째 ack 가 quietMs 안에 오지 않으면 포트를 닫고 늦은 ack 로도 잇지 않는다', async () => {
+		const { stage, linked } = stageOnly();
+		const { port1, port2 } = new MessageChannel();
+		teardown.push(() => port1.close());
+		let closed = false;
+		port1.addEventListener('close', () => (closed = true));
+		port1.onmessage = () => {};
+		stage.postMessage(serializeOffer(sessionToken()), '*', [port2]);
+		await settle();
+		await vi.advanceTimersByTimeAsync(LINK_TIMING.quietMs - 1);
+		expect(closed).toBe(false);
+		await vi.advanceTimersByTimeAsync(1);
+		await settle();
+		expect(closed).toBe(true);
+		port1.postMessage(serializeMessage(new Ack()));
+		await settle();
+		expect(linked).toHaveLength(0);
+	});
+
+	it('둘째 ack 를 기다리는 제안이 한도를 넘겨도 이미 이은 창은 지킨다', async () => {
+		const { stage, linked, unlinked, offer } = stageOnly();
+		const active = await offer();
+		for (let i = 0; i <= MAX_PORTS; i++) {
+			const { port1, port2 } = new MessageChannel();
+			teardown.push(() => port1.close());
+			stage.postMessage(serializeOffer(sessionToken()), '*', [port2]);
+		}
+		await settle();
+		expect(active.closed()).toBe(false);
+		expect(linked).toHaveLength(1);
+		expect(unlinked).toHaveLength(0);
+		await vi.advanceTimersByTimeAsync(LINK_TIMING.quietMs);
+		await settle();
+		expect(active.closed()).toBe(false);
 	});
 
 	it('ack 를 주고받은 뒤 첫 상태를 받아야 connected 가 참이다', async () => {

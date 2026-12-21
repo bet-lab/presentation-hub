@@ -1,7 +1,7 @@
 import type { GenerationName, IssuePath, IssueRule, PresenterAddress } from './boot.values.ts';
 import type { MediaHash } from './canvas.values.ts';
-import type { SceneLibrary, ThemeLibrary } from './deck.model.ts';
-import type { DeckSource, Detail, FieldName, FontTimeout } from './deck.values.ts';
+import type { BakedScenes, SceneLibrary, ThemeLibrary } from './deck.model.ts';
+import type { DeckSource, Detail, FieldName, FontTimeout, ThemeName } from './deck.values.ts';
 
 // 플레이어 문서의 부트 값. 서버가 HTML 에 넣는 <script type="application/json" id="ph-boot"> 다.
 // 허브 화면의 iframe(embed)은 부트 값을 받지 않거나 글꼴 한도만 받고, 덱은 부모 창의 메시지로 받는다.
@@ -53,6 +53,16 @@ export class BootDeck {
 	) {}
 }
 
+/** 구운 덱은 세대 주소 없이, 한 문서에 묶인 장면 이름과 이미 걸린 테마 이름만 싣는다. */
+export class BakedDeck {
+	declare private readonly nominal: void;
+	constructor(
+		readonly source: DeckSource,
+		readonly scenes: BakedScenes,
+		readonly themes: ThemeName
+	) {}
+}
+
 /** 덱 파일에서 찾은 것 하나(deck-catalog 의 DeckIssueJson) */
 export class DeckIssue {
 	declare private readonly nominal: void;
@@ -84,13 +94,13 @@ export class EmbedMode {
 /** 발표 주소로 연 발표 화면 */
 export class PresentMode {
 	declare private readonly nominal: void;
-	constructor(readonly deck: BootDeck | DeckUnopened) {}
+	constructor(readonly deck: BootDeck | BakedDeck | DeckUnopened) {}
 }
 
 /** check:scenes 와 5단계의 캡처 화면 */
 export class CaptureMode {
 	declare private readonly nominal: void;
-	constructor(readonly deck: BootDeck | DeckUnopened) {}
+	constructor(readonly deck: BootDeck | BakedDeck | DeckUnopened) {}
 }
 
 /** 발표자 보기 문서. 무대는 아무것도 그리지 않는다(그 문서는 presenter-view 가 그린다) */

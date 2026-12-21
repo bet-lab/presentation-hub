@@ -2,6 +2,7 @@
 // 발표·캡처 문서의 부트 값은 허브 서버(stage-build 의 playerBoot)가 쓴다. 둘이 같은 꼴인지는 계약 시험
 // (tests/contract/player-boot.test.ts)이 본다.
 import {
+	BakedDeck,
 	Boot,
 	BootDeck,
 	BootRejected,
@@ -16,7 +17,7 @@ import {
 } from './boot.model.ts';
 import { GenerationName, IssuePath, IssueRule, PresenterAddress } from './boot.values.ts';
 import { MediaHash } from './canvas.values.ts';
-import { SceneLibrary, ThemeFiles, ThemeLibrary } from './deck.model.ts';
+import { BakedScenes, SceneLibrary, ThemeFiles, ThemeLibrary } from './deck.model.ts';
 import { DeckSource, Detail, FieldName, FontTimeout, ThemeName } from './deck.values.ts';
 import { SceneChunks } from './load.model.ts';
 import { ChunkUrl, InvalidValue, SceneName } from './scene-input.values.ts';
@@ -269,4 +270,52 @@ export function readBoot(text: string | null, base?: string): Boot | BootRejecte
 
 	if (mode === null || timeout instanceof InvalidValue || wrong.length > 0) return new BootRejected(wrong);
 	return new Boot(mode, timeout);
+}
+
+/** 구운 HTML 에서 장면이 사용할 값과 발표자 보기가 따로 읽을 값. 매체 표의 각 항목은 해석기에서 읽는다. */
+type BakedInput = {
+	deck: BakedDeck;
+	aliases: DerivedMedia;
+	media: Record<string, unknown>;
+	presenter: Record<string, unknown>;
+	title: string;
+};
+
+/** 구운 덱의 부트 값에는 세대 주소가 없다. 모듈 표의 열쇠만 장면 이름으로 쓰며 별칭은 이 파일에 든 해시만 가리킨다. */
+export function readBakedBoot(text: string, sceneIds: readonly string[]): BakedInput | BootRejected {
+	const raw = parseJson(text)?.value;
+	if (!isRecord(raw) || !isRecord(raw.data) || !isRecord(raw.media)) return new BootRejected([FieldName.of('ph-data')]);
+	const { deck, sceneMetas, presenter, aliases } = raw.data;
+	const wrong: FieldName[] = [];
+	for (const key of Object.keys(raw)) if (key !== 'data' && key !== 'media') wrong.push(FieldName.of(key));
+	for (const key of Object.keys(raw.data)) {
+		if (!['deck', 'sceneMetas', 'presenter', 'aliases'].includes(key)) wrong.push(FieldName.of(key));
+	}
+	const theme = field(wrong)('deck.theme', ThemeName.parse(isRecord(deck) ? deck.theme : undefined));
+	if (!isRecord(sceneMetas) || !Array.isArray(sceneMetas.scenes)) wrong.push(FieldName.of('sceneMetas'));
+	if (!isRecord(presenter) || typeof presenter.title !== 'string' || presenter.title.trim() === '') wrong.push(FieldName.of('presenter.title'));
+	const names: SceneName[] = [];
+	for (const id of sceneIds) {
+		const name = field(wrong)(`scenes.${id}`, SceneName.parse(id));
+		if (name !== null) names.push(name);
+	}
+	const rows: DerivedOriginal[] = [];
+	if (!isRecord(aliases)) wrong.push(FieldName.of('aliases'));
+	else {
+		for (const [from, to] of Object.entries(aliases)) {
+			const original = MediaHash.parse(from);
+			const selected = MediaHash.parse(to);
+			if (original instanceof InvalidValue || selected instanceof InvalidValue || !Object.hasOwn(raw.media, selected.hex)) {
+				wrong.push(FieldName.of(`aliases.${from}`));
+			} else rows.push(new DerivedOriginal(original, selected, null));
+		}
+	}
+	if (theme === null || !isRecord(presenter) || typeof presenter.title !== 'string' || wrong.length > 0) return new BootRejected(wrong);
+	return {
+		deck: new BakedDeck(new DeckSource(deck, sceneMetas), new BakedScenes(names), theme),
+		aliases: new DerivedMedia(rows),
+		media: raw.media,
+		presenter,
+		title: presenter.title
+	};
 }
