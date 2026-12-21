@@ -2,6 +2,7 @@
 import { GIT_BUFFER_LIMIT, moveBranch } from '../../platform/git.server.ts';
 import { writeInTurn } from '../../platform/write-queue.server.ts';
 import { bindCheckout, readHead, type Checkout, type WriteTarget } from './checkout.server.ts';
+import { checkDeletedDecks } from './deleted-decks.server.ts';
 import { keepsIgnored } from './ignore-rules.server.ts';
 import { advances, blobName, candidate, difference, readCommitted, readIndex, treeOf, type Tree } from './objects.server.ts';
 import { discard, inspect, recordWrite, recover, report, stillCurrent, type WriteProgress } from './recovery.server.ts';
@@ -72,7 +73,7 @@ async function unchanged(
 	if (!index || difference(before, index).length) return false;
 	const disk = await compareDisk(site, before, after);
 	return disk !== null && disk.different.length === reviewed.length && sameChanges(disk.changes, reviewed) &&
-		await stillCurrent(site, record.from, recorded ? record : new NoRecord());
+		await stillCurrent(site, record.from, recorded ? record : new NoRecord()) && checkDeletedDecks(site, record, after);
 }
 
 /** 두 끝의 실제 경로를 기록하고 비교 후 이동한다. 실패한 ref 갱신은 기록을 지우거나 되돌리지 않는다. */

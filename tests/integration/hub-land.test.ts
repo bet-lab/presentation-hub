@@ -1,6 +1,6 @@
 /** 빌드한 CLI와 adapter-node를 예제 사본의 Git에만 연결한다. 운영 주소·사용자 설정·원격 없이 시험한다. */
 import { execFile } from 'node:child_process';
-import { mkdir, readFile, stat, unlink, writeFile } from 'node:fs/promises';
+import { mkdir, readFile, rename, stat, unlink, writeFile } from 'node:fs/promises';
 import { request } from 'node:http';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -238,6 +238,54 @@ it('무시 규칙을 바꿔 로컬 파일을 노출하는 반영은 거절하고
 	expect(await readFile(join(root, '.git/index'))).toEqual(index);
 	expect(await readFile(join(root, '.gitignore'), 'utf8')).toBe(rules);
 	expect(await readFile(join(root, 'notes.local'), 'utf8')).toBe('local');
+	await expect(stat(join(root, journal))).rejects.toMatchObject({ code: 'ENOENT' });
+});
+
+it('삭제한 덱은 반영과 재시작 뒤 모두 목록에서 사라지고 읽기 오류도 남지 않는다', async () => {
+	const { start, root, draft, head, git } = await setup();
+	await unlink(join(draft, deck));
+	const target = await commit(draft);
+	const hub = await start();
+	expect((await list(hub)).decks.some(item => item.id === 'book')).toBe(true);
+	const result = await post(hub, { branch });
+	expect(await result.json()).toEqual({ state: 'landed', head: target });
+	const after = await list(hub);
+	expect(after.decks.some(item => item.id === 'book')).toBe(false);
+	await hub.close();
+	expect((await list(await start())).decks).toEqual(after.decks);
+	expect(await head()).toBe(target);
+	expect(await git('status', '--porcelain')).toBe('');
+	await expect(stat(join(root, dirname(deck)))).rejects.toMatchObject({ code: 'ENOENT' });
+});
+
+it('덱 삭제 중단 뒤 생긴 로컬 파일을 보존하고 원래 반영 보고서로만 재개한다', { timeout: 120_000 }, async () => {
+	const { start, root, draft, head, git } = await setup('sha256', 'node_modules/\nnotes.local\n');
+	await unlink(join(draft, deck));
+	const target = await commit(draft);
+	const hub = await start();
+	await list(hub);
+	const lock = join(root, '.git/index.lock');
+	await writeFile(lock, 'locked', { flag: 'wx' });
+	expect((await post(hub, { branch })).status).toBe(503);
+	expect(await head()).toBe(target);
+	const record = await readFile(join(root, journal));
+	const index = await readFile(join(root, '.git/index'));
+	const note = join(root, dirname(deck), 'notes.local');
+	await mkdir(dirname(note), { recursive: true });
+	await writeFile(note, 'keep');
+	await unlink(lock);
+	await putDeck(draft, 'book', book('다음 판'));
+	await commit(draft);
+	expect((await post(hub, { branch: 'missing' })).status).toBe(503);
+	expect((await fetch(hub.url + '/decks.json')).status).toBe(503);
+	expect(await readFile(join(root, journal))).toEqual(record);
+	expect(await readFile(join(root, '.git/index'))).toEqual(index);
+	expect(await readFile(note, 'utf8')).toBe('keep');
+	await rename(note, join(dirname(root), 'saved'));
+	expect((await post(hub, { branch: 'missing' })).status).toBe(404);
+	expect((await list(hub)).decks.some(item => item.id === 'book')).toBe(false);
+	expect(await head()).toBe(target);
+	expect(await git('status', '--porcelain')).toBe('');
 	await expect(stat(join(root, journal))).rejects.toMatchObject({ code: 'ENOENT' });
 });
 
