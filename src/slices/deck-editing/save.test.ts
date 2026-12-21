@@ -444,6 +444,7 @@ it('생성과 복제는 별도 주소에 각 조건을 담고 실패한 POST는 
 	expect(await createDeckFile({ ...input, source })).toEqual({ ok: false, message: '거절됨' });
 	expect((await createDeckFile({ ...input, source: { from: 'demo', etag: '*' } })).ok).toBe(false);
 	expect((await createDeckFile({ ...input, workspace: '..', source })).ok).toBe(false);
+	expect((await createDeckFile({ ...input, workspace: 'a'.repeat(65), source })).ok).toBe(false);
 	expect((await createDeckFile({ ...input, source: { deck: deck() } })).ok).toBe(false);
 	expect(calls.map(({ url, init }) => [url, init.method, new Headers(init.headers).get('if-none-match'), init.body])).toEqual([
 		['/api/w/test/decks/copy', 'POST', '*', JSON.stringify({ deck: created })],

@@ -15,7 +15,7 @@ export type DeckCodec<D extends { id: string }> = {
 /** 주소에서 점 또는 빈 경로 조각이 다른 덱이나 위치를 가리키지 않도록 한다. */
 export function deckUrl({ id, workspace }: DeckAddress) {
 	if (DeckId.parse(id) instanceof InvalidValue) return null;
-	if (workspace !== undefined && !/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(workspace)) return null;
+	if (workspace !== undefined && (workspace.length > 64 || !/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(workspace))) return null;
 	const prefix = workspace === undefined ? '/api' : '/api/w/' + encodeURIComponent(workspace);
 	return prefix + '/decks/' + encodeURIComponent(id);
 }

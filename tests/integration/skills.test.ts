@@ -110,7 +110,7 @@ describe('스킬의 글과 예제', () => {
 		}
 	});
 
-	it('authoring-decks 스킬의 예제 덱이 deck-catalog 의 검사를 경고 없이 통과하고 안정된 꼴로 적혀 있으며, timeline 이 글의 표대로 편다', async () => {
+	it('authoring-decks 스킬의 예제 덱이 deck-editing의 검사를 경고 없이 통과하고 안정된 꼴로 적혀 있으며, timeline 이 글의 표대로 편다', async () => {
 		// 스킬 글의 ```json 블록 가운데 segments 가 있는 것이 예제 덱이다. 그 덱의 장면은 허브의 장면과 스킬의 examples/scenes/ 다
 		const text = await readFile(join(SKILLS, 'authoring-decks', 'SKILL.md'), 'utf8');
 		const decks = [...text.matchAll(/```json\n([\s\S]*?)```/g)].map((m) => m[1] ?? '').filter((b) => b.includes('"segments"'));

@@ -1,5 +1,5 @@
 // 장면 판 옮기기의 길 전체. 덱의 구간은 장면 판 1 로 만들었고 장면은 판 2 다. timeline 이 덱을 펴고, stage 의 migrateSegment 가 편
-// 구간을 장면 판으로 옮기고, deck-catalog 의 replaceSegmentProps·formatDeck 이 그 결과를 덱 글로 쓴다. 덱을 실제 파일에 쓰는 일은
+// 구간을 장면 판으로 옮기고, deck-editing의 replaceSegmentProps·formatDeck 이 그 결과를 덱 글로 쓴다. 덱을 실제 파일에 쓰는 일은
 // 덱 저장의 몫이라 여기서는 글까지만 본다. 장면은 이 시험 안에서 defineScene 으로 짓는다(장면 청크 없이 scene 만 넘긴다).
 import { defineScene, sceneMeta, text } from '@presentation-hub/scene-kit/core';
 import { describe, expect, it } from 'vitest';

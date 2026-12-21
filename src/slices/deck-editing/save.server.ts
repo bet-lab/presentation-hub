@@ -2,11 +2,7 @@
 import { deckIdIssue, duplicateDeck, openDeckText, validateDeck } from './deck.wire.ts';
 import { formatDeck } from './format.wire.ts';
 import type { SceneMetaListJson } from './ports.ts';
-
-const operations = new Set([
-	'insert', 'move', 'duplicate', 'remove', 'split', 'unlinkPart', 'setProps', 'swapScene',
-	'setBeats', 'setRange', 'setEnter', 'setNotes', 'setFrame', 'setDeck', 'undo', 'redo'
-]);
+import { SaveStep } from './save-state.values.ts';
 
 /** 커밋에 제목·노트나 요청 헤더 원문을 옮기지 않는다. */
 function summary(header: string | null) {
@@ -14,8 +10,9 @@ function summary(header: string | null) {
 	if (header.length > 2048) return null;
 	const counts = new Map<string, number>();
 	for (const op of header.split(',')) {
-		if (!operations.has(op)) return null;
-		counts.set(op, (counts.get(op) ?? 0) + 1);
+		const step = SaveStep.parse(op);
+		if (!step) return null;
+		counts.set(step.name, (counts.get(step.name) ?? 0) + 1);
 	}
 	return ' (' + [...counts].map(([op, n]) => n === 1 ? op : op + ' ×' + n).join(', ') + ')';
 }

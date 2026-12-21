@@ -1,69 +1,22 @@
 /** 빌드한 허브가 받은 HTTP 요청과 실제 Git의 원문·커밋·인덱스를 대조한다. */
 import { createHash } from 'node:crypto';
 import { existsSync } from 'node:fs';
-import { copyFile, mkdir, readFile, unlink, writeFile } from 'node:fs/promises';
+import { mkdir, readFile, unlink, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { expect, it, onTestFinished, vi } from 'vitest';
-import { inWriteQueue } from '../../src/platform/write-queue.server.ts';
-import { createExperimentOwner, createWriteService, prepareWriter } from '../../src/slices/content-landing/index.server.ts';
+import { expect, it, vi } from 'vitest';
+import { createWriteService } from '../../src/slices/content-landing/index.server.ts';
 import type { DeckListJson } from '../../src/slices/deck-catalog/index.server.ts';
 import { deckSaveApi } from '../../src/slices/deck-editing/index.server.ts';
 import { readCheckout } from '../../src/slices/workspaces/index.server.ts';
-import { HUB, tempDir } from '../helpers/build.ts';
 import { builderBarrier } from '../helpers/builder-barrier.ts';
-import { cleanAll } from '../helpers/clean-all.ts';
 import { gitIn } from '../helpers/content-repo.ts';
-import { startHub, type Hub } from '../helpers/hub.ts';
+import type { Hub } from '../helpers/hub.ts';
+import { article, binary, book, experiment, fixture, format, interrupt, original, path } from './deck-save-fixture.ts';
 import { post } from './theme-fixture.ts';
 
 const api = '/api/decks/';
-const path = 'decks/book/deck.json';
 const tagOf = (text: string) => '"' + createHash('sha256').update(text).digest('hex') + '"';
-const format = (deck: object) => JSON.stringify(deck, null, 2) + '\n';
-const book = {
-	v: 1, id: 'book', title: '책', canvas: { w: 1280, h: 720 }, theme: 'default',
-	segments: [{ id: 'a', scene: 'title', sceneVersion: 1, seed: 1, props: { title: '처음' }, beats: [] }]
-};
-const original = JSON.stringify(book) + '\r\n';
-const article = { ...book, id: 'article' };
-const extra = 'decks/book/notes/appendix.dat';
-const binary = Buffer.from([0, 128, 255, 0]);
-
-async function fixture() {
-	const { dir, cleanup } = await tempDir('ph-deck-save-');
-	const close: (() => Promise<void>)[] = [];
-	onTestFinished(async () => {
-		try {
-			await cleanAll([...close.reverse(), cleanup]);
-		} finally {
-			vi.unstubAllEnvs();
-		}
-	});
-	vi.stubEnv('HOME', dir);
-	vi.stubEnv('XDG_CONFIG_HOME', dir);
-	const root = join(dir, 'live');
-	await mkdir(join(root, 'decks/book/notes'), { recursive: true });
-	await mkdir(join(root, 'decks/article'));
-	for (const file of ['package.json', 'pnpm-lock.yaml']) await copyFile(join(HUB, 'examples/content', file), join(root, file));
-	await writeFile(join(root, '.gitignore'), 'node_modules/\n.hub/\n.agents/skills/\n.claude/skills/\n');
-	await writeFile(join(root, path), original);
-	await writeFile(join(root, extra), binary, { mode: 0o755 });
-	await writeFile(join(root, 'decks/article/deck.json'), format(article));
-	const git = gitIn(root);
-	await git('init', '-q', '-b', 'main');
-	await git('add', '-A');
-	await git('commit', '-qm', '책과 글');
-	const head = async () => (await git('rev-parse', 'HEAD')).trim();
-	const initial = await head();
-	const start = async (nodeArgs?: string[], env?: Record<string, string>) => {
-		const hub = await startHub({ content: root, nodeArgs, env: { HUB_AUTOSAVE_MS: '120000', pnpm_config_offline: 'true', ...env } });
-		close.push(hub.close);
-		return hub;
-	};
-	return { dir, root, git, head, initial, start, close };
-}
-
 async function get(hub: Hub, route = api + 'book') {
 	const response = await fetch(hub.url + route);
 	const text = await response.text();
@@ -292,17 +245,6 @@ it.each(['저장', '반영'])('%s이 먼저 검사될 때 도중에 들어온 �
 	expect(await repo.git('status', '--porcelain')).toBe('');
 }, 120_000);
 
-async function experiment(root: string) {
-	return inWriteQueue(async () => {
-		const live = await prepareWriter({ contentRoot: root, hubRoot: HUB }, { readCheckout });
-		if ('message' in live) throw new Error(live.message);
-		const owner = createExperimentOwner(HUB, { readCheckout, prepare: async () => true, resolving: async () => false });
-		const tree = await owner.take(live, 'paper', 'hub');
-		if ('message' in tree) throw new Error(tree.message);
-		return tree;
-	});
-}
-
 it('허브 소유 실험의 저장을 마친 뒤 파일 편집권을 인계하고 이전 편집기의 늦은 저장을 거절한다', async () => {
 	const repo = await fixture();
 	const tree = await experiment(repo.root);
@@ -360,37 +302,6 @@ it('허브 소유 실험의 저장을 마친 뒤 파일 편집권을 인계하�
 	expect(await repo.head()).toBe(repo.initial);
 	expect((await get(hub)).text).toBe(original);
 }, 120_000);
-
-/** 서버에서 실제 Git 명령과 파일 교체를 실행한다. 지정한 지점에서 시험 프로세스만 끝낸다. */
-function interrupt(step: 'before' | 'after' | 'partial', branch: 'main' | 'paper') {
-	const script = `
-		import child from 'node:child_process';
-		import fs from 'node:fs';
-		import { syncBuiltinESMExports } from 'node:module';
-		const stop = () => process.exit(79);
-		// promisify(execFile)의 stdout·stderr 반환 규약도 원본을 따라야 한다.
-		child.execFile = new Proxy(child.execFile, {
-			apply(run, self, call) {
-				const [file, args, options, done] = call;
-				if (file !== 'git' || !args.includes('update-ref') || !args.includes('refs/heads/${branch}')) {
-					return Reflect.apply(run, self, call);
-				}
-				if ('${step}' === 'before') stop();
-				return run(file, args, options, (error, ...result) => {
-					if (!error && '${step}' === 'after') stop();
-					done(error, ...result);
-				});
-			}
-		});
-		const rename = fs.renameSync;
-		fs.renameSync = function (from, to) {
-			rename(from, to);
-			if ('${step}' === 'partial' && to.endsWith('/decks/copy/deck.json')) stop();
-		};
-		syncBuiltinESMExports();
-	`;
-	return ['--import', 'data:text/javascript,' + encodeURIComponent(script)];
-}
 
 it.each([
 	['before', 'main'], ['after', 'main'], ['after', 'paper']
