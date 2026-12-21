@@ -11,6 +11,6 @@ import { hubMediaResolver, startPlayer } from '../../slices/stage/index.ts';
 import { linkStage, playback, presenterOptions } from './runtime.ts';
 
 const player = startPlayer(document.body, window, { ...playback, media: hubMediaResolver() });
-const link = linkStage(player.linkSource, player.presenter);
+const link = linkStage(player.linkSource, player.presenter, player.input);
 player.start(link.initialAt, link.publish, link.openPresenter);
 startPresenterView(document.body, window, presenterOptions);

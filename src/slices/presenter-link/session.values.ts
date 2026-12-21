@@ -43,6 +43,17 @@ export class SessionToken {
 // 재시작 번호와 창 id 는 길이만 본다. 만든 쪽이 randomHex 라서 모양은 정해져 있다.
 const idLength = (raw: string): boolean => raw.length >= 1 && raw.length <= 64;
 
+/** 열린 발표 문서의 입력 판이다. 박동이나 자리 이동으로 바뀌는 메시지 판과 구분한다. */
+export class DeckInput {
+	declare private readonly nominal: void;
+	private constructor(readonly value: string) {}
+
+	/** 라이브 입력 판의 64자리 소문자 16진수 형식을 검사한다. */
+	static parse(raw: string): DeckInput | InvalidId {
+		return /^[0-9a-f]{64}$/.test(raw) ? new DeckInput(raw) : new InvalidId();
+	}
+}
+
 /** 발표 화면이 문서를 불러올 때마다 새로 발급하는 번호 */
 export class RestartId {
 	declare private readonly nominal: void;

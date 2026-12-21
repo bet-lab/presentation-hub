@@ -799,6 +799,8 @@ export type PlayerBootJson =
 			derived: DerivedMediaJson;
 			/** 발표 문서가 발표자 보기를 여는 주소(같은 출처의 경로). 발표 문서만 싣고, 없으면 제 주소에 발표자 보기의 해시를 붙여 연다 */
 			presenter?: string;
+			/** 라이브 발표 문서에 담긴 덱의 입력 판. 작업 공간과 캡처에는 없다. */
+			input?: string;
 	  }
 	| { mode: PlayerModeJson; errors: DeckIssueJson[] }
 	| PresenterBootJson;
@@ -876,7 +878,8 @@ export function playerBoot(
 	generation: BuiltGenerationJson,
 	opened: OpenedDeckJson,
 	derived: DerivedMediaJson,
-	presenter?: string
+	presenter?: string,
+	input?: string
 ): PlayerBootJson {
 	if (!opened.ok) return { mode, errors: opened.errors };
 	const { id, scenes, themes } = generation.manifest;
@@ -897,7 +900,8 @@ export function playerBoot(
 				.map(([theme, files]) => [theme, { css: url(files.css), fonts: files.fonts.map(url) }])
 		),
 		derived,
-		...(presenter === undefined ? {} : { presenter })
+		...(presenter === undefined ? {} : { presenter }),
+		...(mode === 'present' && input !== undefined ? { input } : {})
 	};
 }
 

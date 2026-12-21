@@ -1,4 +1,4 @@
-import type { GenerationName, IssuePath, IssueRule, PresenterAddress } from './boot.values.ts';
+import type { DeckInput, GenerationName, IssuePath, IssueRule, PresenterAddress } from './boot.values.ts';
 import type { MediaHash } from './canvas.values.ts';
 import type { BakedScenes, SceneLibrary, ThemeLibrary } from './deck.model.ts';
 import type { DeckSource, Detail, FieldName, FontTimeout, ThemeName } from './deck.values.ts';
@@ -49,7 +49,8 @@ export class BootDeck {
 		readonly themes: ThemeLibrary,
 		readonly derived: DerivedMedia,
 		/** 발표 문서가 발표자 보기를 여는 주소. 서버가 싣지 않았으면 null 이다(제 주소에 발표자 보기의 해시를 붙여 연다) */
-		readonly presenter: PresenterAddress | null
+		readonly presenter: PresenterAddress | null,
+		readonly input: DeckInput | null
 	) {}
 }
 
@@ -122,6 +123,12 @@ export class Boot {
 	get derived(): DerivedMedia {
 		const deck = this.mode instanceof PresentMode || this.mode instanceof CaptureMode ? this.mode.deck : null;
 		return deck instanceof BootDeck ? deck.derived : DerivedMedia.none();
+	}
+
+	/** 청중 창에서 그대로 전송할 판이다. 구운 파일과 이전 문서에는 없다. */
+	get input(): DeckInput | null {
+		const deck = this.mode instanceof PresentMode ? this.mode.deck : null;
+		return deck instanceof BootDeck ? deck.input : null;
 	}
 
 	/** 발표 문서가 발표자 보기를 여는 주소. 발표 문서가 아니거나 서버가 싣지 않았으면 null 이다 */

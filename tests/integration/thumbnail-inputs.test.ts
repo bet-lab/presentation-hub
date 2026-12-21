@@ -87,3 +87,37 @@ it('첫 대기와 목표 대기에서 실제 그리는 앞뒤 자리의 시각�
 	expect.soft(await signature(400, 400, '4'.repeat(64), poster)).not.toBe(initial);
 	expect.soft(await signature(400, 400, play, '5'.repeat(64))).not.toBe(initial);
 });
+
+it('옮기기 전 매체의 파생본 변경도 감지하되 같은 판의 구간이 함께 쓸 때만 파일을 요구한다', async ({ onTestFinished }) => {
+	const content = await copyFixtureContent();
+	onTestFinished(content.cleanup);
+	const cache = await tempDir('ph-thumbnail-media-');
+	onTestFinished(cache.cleanup);
+	const file = join(content.root, 'scenes/media-card/scene.ts');
+	await writeFile(file, (await readFile(file, 'utf8')).replace('version: 1', 'version: 2, migrate: (props) => props'));
+	const generation = await buildGeneration({ hubRoot: HUB, contentRoot: content.root, cacheDir: cache.dir }, scanScenes, HUB_THEME_CONTRACT, quietLog);
+	if (!generation.ok) throw new Error(JSON.stringify(generation.errors));
+	const current = { generation, lastBuild: null };
+	const scenes = sceneMetasOf(current);
+	const original = '1'.repeat(64);
+	const old = { id: 'old', scene: 'media-card', sceneVersion: 1, seed: 1, props: { title: '그림', image: 'media:' + original }, beats: [] };
+	const latest = { ...old, id: 'latest', sceneVersion: 2 };
+	/** 원본과 파생본이 모두 없을 때 구간 순서와 선택한 파생본만 바꾼다. */
+	const source = (segments: typeof old[], play: string) => thumbnailSource(current, { deck: 'image', stop: '0' }, new URLSearchParams(), false, {
+		open: async () => ({
+			opened: { ok: true, deck: { v: 1, id: 'image', title: '그림', theme: 'default', canvas: { w: 1280, h: 720 }, segments }, warnings: [] },
+			derived: [{ original, play, poster: null }]
+		}),
+		expand: (input) => expandDeck(input, scenes),
+		preview: previewDeck,
+		hashes: (segment) => segmentMediaUses([segment], scenes).map(({ ref }) => ref.slice('media:'.length)),
+		hasMedia: async () => false
+	});
+	const play = '2'.repeat(64);
+	for (const pair of [[latest, old], [old, latest]]) expect(await source(pair, play)).toMatchObject({ status: 422 });
+	const first = await source([old], play);
+	const second = await source([old], '3'.repeat(64));
+	if ('status' in first || 'status' in second) throw new Error('구판의 매체를 요구했다');
+	expect(first.cacheable).toBe(false);
+	expect(second.signature).not.toBe(first.signature);
+});
