@@ -16,7 +16,7 @@ async function readRegular(file: string): Promise<Uint8Array> {
 		if (BigInt(bytes.length) !== before.size || (await handle.stat({ bigint: true })).ctimeNs !== before.ctimeNs) {
 			throw new Error('읽는 동안 테마 파일이 바뀌었다');
 		}
-		return bytes;
+		return new Uint8Array(bytes.buffer, bytes.byteOffset, bytes.byteLength);
 	} finally {
 		await handle.close();
 	}
@@ -29,13 +29,13 @@ export async function scanThemes(contentRoot: string) {
 	const root = await realpath(contentRoot).catch(() => null);
 	if (!root) return { files, issues: [issue('themes', '', 'theme-read', '내용 폴더를 읽지 못했다')] };
 
-	async function visit(path: string) {
-		const file = join(root ?? '', path);
+	async function visit(root: string, path: string) {
+		const file = join(root, path);
 		try {
 			const stat = await lstat(file);
 			if (stat.isDirectory() && !/\/theme\.(json|css)$/i.test(path) && await realpath(file) === file) {
 				for (const name of (await readdir(file)).sort()) {
-					await visit(path + '/' + name);
+					await visit(root, path + '/' + name);
 				}
 			} else if (stat.isFile() && stat.nlink === 1 && await realpath(file) === file) {
 				const bytes = /^themes\/[^/]+\/theme\.json$/.test(path) ? await readRegular(file) : new Uint8Array();
@@ -46,7 +46,7 @@ export async function scanThemes(contentRoot: string) {
 			issues.push(issue(path, '', 'theme-read', '테마 파일을 읽지 못했다'));
 		}
 	}
-	await visit('themes');
+	await visit(root, 'themes');
 	// 읽지 못한 메타가 있는 테마를 구형으로 만들어 내지 않는다.
 	const failed = new Set(issues.map(({ file }) => file.split('/')[1]));
 	return { files: files.filter(({ path }) => !failed.has(path.split('/')[1])), issues };

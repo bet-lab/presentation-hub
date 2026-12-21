@@ -50,11 +50,19 @@ function themeInputs(files: readonly ThemeFile[], issues: ThemeIssue[]) {
  * 제외한 경로의 진단은 남기므로 이 목록으로 편집하거나 반영할 수 없다. */
 function references(files: readonly ThemeFile[], ports: ThemePorts, issues: ThemeIssue[]): ThemeLibrary {
 	let input = files;
-	while (input.length) {
+	for (;;) {
 		const result = ports.readLibrary(input);
 		if (result.ok) return result.value;
 		const rejected = new Set(result.issues.map((problem) => problem.file));
 		issues.push(...result.issues);
+		// 빠진 캔버스 파일은 입력에 없다. 해당 항목과 짝 파일도 빼고 나머지를 확인한다.
+		for (const { file } of result.issues) {
+			const folder = /^library\/taste\/([a-z0-9-]+)\//.exec(file)?.[1];
+			if (!folder) continue;
+			rejected.add(`library/items/taste-${folder}.json`);
+			rejected.add(`library/taste/${folder}/index.html`);
+			rejected.add(`library/taste/${folder}/canvas.js`);
+		}
 		const kept = input.filter((entry) => !rejected.has(entry.path));
 		if (kept.length === input.length) break;
 		input = kept;
@@ -173,9 +181,11 @@ function editedText(row: ThemeRow, patch: ThemePatch): string {
 		changes.delete(key);
 		start = field.value.end;
 	}
-	const end = root.end - 1;
+	const end = root.properties[root.properties.length - 1].end;
 	result += text.slice(start, end);
-	for (const [key, value] of changes) result += `,${JSON.stringify(key)}:${JSON.stringify(value)}`;
+	// 첫 판정은 마지막 칸 뒤에 원래 줄바꿈과 들여쓰기를 따라 덧붙인다.
+	const gap = text.slice(root.start + 1, root.properties[0].start);
+	for (const [key, value] of changes) result += `,${gap}${JSON.stringify(key)}:${gap && ' '}${JSON.stringify(value)}`;
 	return result + text.slice(end);
 }
 
