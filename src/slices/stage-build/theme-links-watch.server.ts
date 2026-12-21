@@ -1,5 +1,5 @@
 import { lstatSync, readdirSync, readlinkSync, realpathSync } from 'node:fs';
-import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
+import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { TrackedPath } from './generation.values.ts';
 
 /** 폴더 링크로 내려가지 않는다. 대상이 사라지더라도 링크에 적힌 이름으로 삭제를 알린다. */
@@ -8,6 +8,7 @@ function linksUnder(root: string, base: 'content' | 'hub-src'): Map<string, stri
 	const themes = join(root, 'themes');
 	if (!lstatSync(themes, { throwIfNoEntry: false })?.isDirectory()) return links;
 	const actual = realpathSync(themes);
+	const outside = (path: string) => isAbsolute(path) || path === '..' || path.startsWith('..' + sep);
 	const visit = (dir: string) => {
 		for (const entry of readdirSync(dir, { withFileTypes: true })) {
 			const file = join(dir, entry.name);
@@ -15,8 +16,17 @@ function linksUnder(root: string, base: 'content' | 'hub-src'): Map<string, stri
 			if (!TrackedPath.parse(base, name)) continue;
 			if (entry.isDirectory()) visit(file);
 			if (!entry.isSymbolicLink()) continue;
-			const target = relative(actual, resolve(dirname(file), readlinkSync(file)));
-			if (isAbsolute(target) || target === '..' || target.startsWith('..' + sep)) continue;
+			const path = resolve(dir, readlinkSync(file));
+			let target = relative(actual, path);
+			if (outside(target)) {
+				// /var 와 /private/var 처럼 같은 뿌리를 다르게 부를 수 있다. 삭제된 파일은 부모까지만 푼다.
+				try {
+					target = relative(actual, join(realpathSync(dirname(path)), basename(path)));
+				} catch {
+					continue;
+				}
+				if (outside(target)) continue;
+			}
 			const key = target ? 'themes/' + target.split(sep).join('/') : 'themes';
 			if (TrackedPath.parse(base, key)) links.set(name, key);
 		}

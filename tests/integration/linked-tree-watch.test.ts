@@ -197,3 +197,16 @@ it.each(['native', 'poll'] as const)('%s 같은 테마 뿌리의 폴더와 파�
 	expect(changes).not.toContain('themes/unrelated');
 	expect(errors).toEqual([]);
 });
+
+it.each(['native', 'poll'] as const)('%s 테마 뿌리까지의 경로에 별도 링크가 있어도 실제 뿌리 안의 대상만 알린다', async (mode) => {
+	const { path, put, observe, errors, link } = await fixture(mode);
+	link('content/themes', 'alias');
+	const target = 'content/themes/common.css';
+	put(target);
+	unlinkSync(path('content/themes/_base/theme.css'));
+	symlinkSync(path('alias/common.css'), path('content/themes/_base/theme.css'));
+	await observe('themes/ink', () => put(target, 'edited'));
+	await observe('themes/ink', () => unlinkSync(path(target)));
+	await observe('themes/ink', () => put(target, 'restored'));
+	expect(errors).toEqual([]);
+});
