@@ -22,7 +22,6 @@ export type WriteStartup = { startBlocked?: true };
 
 /** ref 이동 뒤 장애도 여기로 온다. 재시도가 안전하다고 단정하지 않는다. */
 const uncertain = () => refused(503, '저장 결과를 확인할 수 없습니다. 현재 상태를 다시 확인해 주세요.');
-const readOnly = () => refused(403, '읽기 전용입니다.');
 const paused = () => refused(409, '외부 변경이나 중단 기록을 먼저 확인해 주세요.');
 
 /** 검증 거절과 판 경합을 구분한다. 성공 후 파일과 검토 상태는 새 GET으로 읽는다. */
@@ -59,17 +58,26 @@ function readOnlyReason(message: string): string | null {
 /** 서버 시작 시 허가와 복구를 끝낸다. GET은 이때 받은 핸들만 쓰고, 변경은 같은 큐 안에서 허가부터 다시 본다. */
 export function createWriteService(roots: Roots, ports: WritePorts, options: Options) {
 	const reader = createReviewReader(options.testResources);
+	let disabledMessage = '읽기 전용입니다.';
+	const readOnly = () => refused(403, disabledMessage);
 	const prepare = async () => {
 		const writer = await prepareWriter({ hubRoot: roots.hubRoot, contentRoot: roots.contentRoot }, ports);
 		if ('message' in writer) {
-			const reason = readOnlyReason(writer.message);
+			// prepareWriter의 고정 안내만 전달한다. 예외 뒤에 붙인 괄호 안의 오류 코드는 외부 입력일 수 있다.
+			const [message] = writer.message.split(' (', 1);
+			const reason = readOnlyReason(message);
 			if (reason) console.warn('[content-landing] read-only: ' + reason);
+			return { message: message === writer.message ? message : message + '.' };
 		}
 		return writer;
 	};
 	const startup = options.building ? Promise.resolve(null) : inWriteQueue(async () => {
 		const writer = await prepare();
-		if ('message' in writer) return await pendingRecord(roots.contentRoot) ? undefined : null;
+		if ('message' in writer) {
+			if (await pendingRecord(roots.contentRoot)) return undefined;
+			disabledMessage = writer.message;
+			return null;
+		}
 		const tx = await openWriteTransaction(writer);
 		const recovery = await tx.recover();
 		if (recovery.problem !== null && recovery.problem !== 'external') return undefined;
@@ -107,7 +115,8 @@ export function createWriteService(roots: Roots, ports: WritePorts, options: Opt
 		return inWriteQueue(async () => {
 			// 같은 이름의 다른 리포로 바뀌었으면 훅 설치 전부터 멈춘다. 시작 때 고정한 핸들만 사용한다.
 			await tx.inspect();
-			if ('message' in await prepare()) return readOnly();
+			const writer = await prepare();
+			if ('message' in writer) return refused(403, writer.message);
 			try {
 				const recovery = await tx.recover();
 				if (recovery.problem !== null && recovery.problem !== 'external') return paused();
@@ -123,7 +132,7 @@ export function createWriteService(roots: Roots, ports: WritePorts, options: Opt
 		if (request.method === 'GET' || request.method === 'HEAD') {
 			const tx = await startup;
 			if (tx) return reader.get(tx);
-			const info = tx === null ? notice('disabled', '읽기 전용입니다.') : blocked();
+			const info = tx === null ? notice('disabled', disabledMessage) : blocked();
 			return Response.json(info.body, { headers: responseHeaders() });
 		}
 		if (request.method !== 'POST') return refused(405, '허용하지 않는 요청입니다.');
