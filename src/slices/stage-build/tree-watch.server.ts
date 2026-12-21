@@ -1,6 +1,7 @@
 import { lstatSync, readdirSync, readlinkSync, realpathSync, statSync, watch, type FSWatcher, type Stats } from 'node:fs';
 import { isAbsolute, join, relative, sep } from 'node:path';
 import { ContentPackageFile, TrackedPath } from './generation.values.ts';
+import { themeLinks } from './theme-links-watch.server.ts';
 
 // 감시를 건 폴더(허브의 src/, 내용 뿌리) 아래의 변화를 그 폴더 기준의 상대 경로로 알린다.
 //
@@ -173,14 +174,27 @@ export function watchTree(
 	root: string,
 	base: 'hub-src' | 'content',
 	mode: WatchMode,
-	report: (path: string | null) => void,
+	notify: (path: string | null) => void,
 	fail: (error: unknown) => void,
 	scanned: () => void = () => {}
 ): TreeWatch {
-	if (mode === 'native') {
-		return nativeTree(root, base, report, fail, scanned);
-	}
+	const aliases = themeLinks(root, base);
+	let closed = false;
+	const report = (path: string | null) => {
+		notify(path);
+		for (const alias of aliases(path)) if (!closed) notify(alias);
+	};
+	const tree = mode === 'native' ? nativeTree(root, base, report, fail, scanned) : pollTree(root, base, report, fail, scanned);
+	return { close() { closed = true; tree.close(); } };
+}
 
+function pollTree(
+	root: string,
+	base: 'hub-src' | 'content',
+	report: (path: string | null) => void,
+	fail: (error: unknown) => void,
+	scanned: () => void
+): TreeWatch {
 	let closed = false;
 	// 알린 문제. 같은 문제는 풀릴 때까지 다시 알리지 않는다
 	let reported = new Set<string>();
@@ -249,7 +263,7 @@ function nativeTree(
 	const recover = (error: unknown) => {
 		if (closed || fallback) return;
 		stop();
-		fallback = watchTree(root, base, 'poll', report, fail, scanned);
+		fallback = pollTree(root, base, report, fail, scanned);
 		fail(error);
 		queueMicrotask(() => { if (!closed) report(null); });
 	};

@@ -181,3 +181,19 @@ it('장면 대상에 감시를 설치하지 못하면 첫 빌드부터 훑어서
 	vi.advanceTimersByTime(500);
 	expect(changes).toEqual([]);
 });
+
+it.each(['native', 'poll'] as const)('%s 같은 테마 뿌리의 폴더와 파일 링크를 겹쳐도 대상 저장·삭제·복구를 사용 테마에 알린다', async (mode) => {
+	const { put, path, link, observe, changes, errors } = await fixture(mode);
+	const target = 'content/themes/common.css';
+	const css = 'content/themes/_base/theme.css';
+	put(target);
+	unlinkSync(path(css));
+	symlinkSync('../common.css', path(css));
+	put('content/themes/_other/theme.css');
+	link('content/themes/_other', 'content/themes/unrelated');
+	await observe('themes/ink', () => put(target, 'edited'));
+	await observe('themes/ink', () => unlinkSync(path(target)));
+	await observe('themes/ink', () => put(target, 'restored'));
+	expect(changes).not.toContain('themes/unrelated');
+	expect(errors).toEqual([]);
+});
