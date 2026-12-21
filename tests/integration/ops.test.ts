@@ -133,7 +133,8 @@ describe('서비스 틀과 설치 스크립트', () => {
 			expect(result.status, result.stderr).toBe(0);
 			return result.stdout;
 		};
-		expect(run('--content', content, '--dry-run')).not.toContain('HUB_WRITER_HOOK_PROOF');
+		const preview = run('--content', content, '--dry-run');
+		expect(preview).not.toContain('HUB_WRITER_HOOK_PROOF');
 		await expect(stat(plist)).rejects.toMatchObject({ code: 'ENOENT' });
 		run();
 		expect(await readFile(plist, 'utf8')).not.toContain('HUB_WRITER_HOOK_PROOF');
@@ -150,6 +151,14 @@ describe('서비스 틀과 설치 스크립트', () => {
 		expect(xml).toContain('<key>HUB_WRITER_HOOK_PROOF</key>');
 		expect(xml).toContain('<string>opaque-sample[한글 &quot;a&amp;b&quot; &lt;x&gt; $&amp; @@PORT@@]</string>');
 		if (process.platform === 'darwin') {
+			// 운영자가 미리보기에서 추출한 PATH로 진단했을 때 실제 서비스도 같은 Git을 찾는다.
+			const extract = ['-extract', 'EnvironmentVariables.PATH', 'raw', '-o', '-', '--'];
+			const planned = spawnSync('plutil', [...extract, '-'], { encoding: 'utf8', input: preview.slice(preview.indexOf('<?xml')) });
+			const installed = spawnSync('plutil', [...extract, plist], { encoding: 'utf8' });
+			expect(planned.status).toBe(0);
+			expect(installed.status).toBe(0);
+			expect(planned.stdout.trim()).not.toBe('');
+			expect(planned.stdout).toBe(installed.stdout);
 			const value = spawnSync('plutil', ['-extract', 'EnvironmentVariables.HUB_WRITER_HOOK_PROOF', 'raw', '-o', '-', plist], { encoding: 'utf8' });
 			expect(value.status).toBe(0);
 			expect(value.stdout.trimEnd()).toBe(proof);
