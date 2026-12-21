@@ -1,7 +1,7 @@
 import { mediaReady } from '@presentation-hub/scene-kit/core';
 import { objectUrls, type MediaResolver } from './media.client.ts';
-import type { Mode } from './scene-input.values.ts';
-import { collectVideos, readSource, videoBindings, type Source } from './video-source.client.ts';
+import type { Mode, Phase } from './scene-input.values.ts';
+import { choosingSource, collectVideos, readSource, videoBindings, type Source } from './video-source.client.ts';
 
 type Entry = {
 	users: Map<AbortSignal, HTMLElement>;
@@ -15,7 +15,12 @@ type Entry = {
 export function createPreloads(doc: Document, resolve: MediaResolver) {
 	const entries = new Map<string, Entry>();
 	const address = objectUrls();
+	const sceneUrls = new WeakMap<AbortSignal, Map<string, string>>();
 	const detached = new WeakMap<HTMLElement, Set<HTMLVideoElement>>();
+	const idle = new WeakSet<HTMLElement>();
+	const pauseDetached = (target: HTMLElement) => {
+		for (const clip of detached.get(target) ?? []) if (!clip.paused) clip.pause();
+	};
 	const drawing = new WeakMap<HTMLElement, { watching: Set<Entry>; observe(clip: HTMLVideoElement): void }>();
 	function* clips(targets: Iterable<HTMLElement>) {
 		for (const target of targets) {
@@ -29,17 +34,17 @@ export function createPreloads(doc: Document, resolve: MediaResolver) {
 		}
 	}
 
-	const prepare = async (entry: Entry, url: string, direct: Source | null): Promise<void> => {
+	const prepare = async (entry: Entry, url: string, direct: Source | null, use: 'single' | 'shared' | 'later'): Promise<void> => {
 		const { signal } = entry.stop;
 		const elements = () => clips(entry.users.values());
 		const videos = videoBindings(doc, url, signal);
 		if (!direct) {
 			entry.refresh = () => videos.refresh(elements());
-			entry.refresh();
+			videos.refresh(elements(), use === 'shared');
 		}
 		try {
 			const pending = AbortSignal.any([signal, videos.native]);
-			entry.source = direct ?? await readSource(url, pending, address, videos.drawn);
+			entry.source = direct ?? await readSource(url, pending, address, videos.drawn, use === 'single');
 		} catch (error) {
 			if (!videos.native.aborted || signal.aborted) throw error;
 			entry.source = { video: true, url };
@@ -76,13 +81,16 @@ export function createPreloads(doc: Document, resolve: MediaResolver) {
 				const image = [...target.querySelectorAll('img')].some((el) => el.src === href || el.currentSrc === href);
 				const drawn = [...clips([target])].filter((clip) => clip.src === href ||
 					[...clip.querySelectorAll<HTMLSourceElement>('source[src]')].some((el) => el.src === href));
-				// 장면 하나가 이미 읽는 주소는 그대로 쓴다. 여러 요소가 쓸 영상만 크기를 확인한다.
+				// 보일 때만 만드는 요소는 재진입 때 다시 필요하다. 첫 자원 선택 전인
+				// 작은 영상만 보존한다. 숨은 상태에서도 이미 그리는 단독 영상은 그대로 둔다.
 				const clip = drawn[0];
 				const reads = clip && clip.getAttribute('preload') !== 'none' && clip.getAttribute('preload') !== 'metadata';
-				const direct = image ? { video: false, url } : drawn.length === 1 && reads && !shared(url) ? { video: true, url } : null;
+				const use = drawn.length > 1 || (clip && shared(url)) ? 'shared' : reads ? 'single' : 'later';
+				const canReuse = clip && !idle.has(target) && url.startsWith('/media/') && clip.paused && !clip.autoplay && choosingSource(clip);
+				const direct = image ? { video: false, url } : use === 'single' && !canReuse ? { video: true, url } : null;
 				entry = { users: new Map([[signal, target]]), stop: new AbortController(), source: null, ready: Promise.resolve(), refresh: () => {} };
 				entries.set(url, entry);
-				entry.ready = prepare(entry, url, direct);
+				entry.ready = prepare(entry, url, direct, use);
 			} else {
 				entry.users.set(signal, target);
 				entry.refresh();
@@ -103,11 +111,23 @@ export function createPreloads(doc: Document, resolve: MediaResolver) {
 		const observer = new MutationObserver(refresh);
 		const observe = (node: HTMLElement) => observer.observe(node, { childList: true, subtree: true, attributes: true, attributeFilter: ['src'] });
 		observe(target);
-		for (const clip of detached.get(target) ?? []) observe(clip);
-		drawing.set(target, { watching, observe });
+		// 분리한 영상의 play는 무대까지 전파되지 않는다. 장면이 뒤늦게 붙인 뒤에는
+		// 무대의 이벤트 처리가 맡고, 구간을 거두면 이 수신도 끝난다.
+		const observeClip = (clip: HTMLVideoElement) => {
+			observe(clip);
+			const pause = () => {
+				if (idle.has(target) && detached.get(target)?.has(clip) && !clip.paused) clip.pause();
+			};
+			clip.addEventListener('play', pause, { signal });
+			pause();
+		};
+		for (const clip of detached.get(target) ?? []) observeClip(clip);
+		drawing.set(target, { watching, observe: observeClip });
 		signal.addEventListener('abort', () => {
 			observer.disconnect();
+			pauseDetached(target);
 			detached.delete(target);
+			idle.delete(target);
 			drawing.delete(target);
 		}, { once: true });
 		// 다른 구간이 여전히 기다리는 주소도 이 구간의 대기에서는 바로 놓는다.
@@ -121,9 +141,14 @@ export function createPreloads(doc: Document, resolve: MediaResolver) {
 		}
 	};
 	return Object.assign(preload, {
-		draw<T>(target: HTMLElement, run: () => T, mounting = false): T {
+		draw<T>(target: HTMLElement, phase: Phase, run: () => T, mounting = false): T {
 			const prior = drawing.get(target);
-			if (!mounting && (!prior || ![...prior.watching].some((item) => !item.source))) return run();
+			if (!mounting && !prior) return run();
+			if (phase.name === 'idle') {
+				idle.add(target);
+				pauseDetached(target);
+			} else idle.delete(target);
+			if (prior && ![...prior.watching].some((item) => !item.source)) return run();
 			return collectVideos(doc, run, (clip) => {
 				const set = detached.get(target) ?? new Set();
 				set.add(clip);
@@ -134,7 +159,16 @@ export function createPreloads(doc: Document, resolve: MediaResolver) {
 		},
 		resolve(ref: string, owner?: AbortSignal): string {
 			const url = resolve(ref, owner);
-			return entries.get(url)?.source?.url ?? url;
+			const selected = entries.get(url)?.source?.url ?? url;
+			if (!owner || !url.startsWith('/media/')) return selected;
+			// 준비가 끝나 실제 영상이 Blob을 쓰더라도 같은 구간에 새 주소를 돌려주면
+			// 다음 입력 때 장면이 src를 다시 걸어 재생과 탐색을 처음으로 돌린다.
+			let urls = sceneUrls.get(owner);
+			if (!urls) sceneUrls.set(owner, urls = new Map());
+			const first = urls.get(url);
+			if (first !== undefined) return first;
+			urls.set(url, selected);
+			return selected;
 		}
 	});
 }
