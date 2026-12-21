@@ -56,6 +56,7 @@ export type LoadMessageJson = {
 	seq: number;
 	scene: { id: string; js: string; css: string[] };
 	input: SceneInput;
+	beats?: number[];
 	theme?: { id: string; css: string; fonts: string[] };
 };
 
@@ -162,6 +163,20 @@ const readLoadTheme = (wrong: FieldName[], raw: unknown, base: string): ThemeFil
 	return name !== null && css !== null && fonts !== null ? new ThemeFiles(name, css, fonts) : null;
 };
 
+/** 도착은 0으로 따로 둔다. 기본 멈춤점은 비어 있거나 1까지 단조 증가한다. */
+function readBeats(raw: unknown): Progress[] | InvalidValue {
+	if (!Array.isArray(raw)) return new InvalidValue();
+	const beats: Progress[] = [];
+	let previous = 0;
+	for (const value of raw) {
+		const beat = Progress.parse(value);
+		if (beat instanceof InvalidValue || beat.value <= previous) return new InvalidValue();
+		beats.push(beat);
+		previous = beat.value;
+	}
+	return beats.length === 0 || previous === 1 ? beats : new InvalidValue();
+}
+
 /**
  * 허브 화면이 보낸 load. base 는 플레이어 문서의 주소다. 장면·테마 주소가 그 문서와 출처가 같고 /g/<세대 id>/ 아래가 아니면
  * 거절한다. 거절은 틀린 칸을 모두 담고, 번호와 장면을 읽었으면 답할 곳을 함께 담는다.
@@ -188,17 +203,18 @@ export function readLoad(data: unknown, base: string): Load | LoadRejected {
 	const seed = input === null ? null : read('input.seed', Seed.parse(input.seed));
 	const canvas = input === null ? null : read('input.canvas', readCanvas(input.canvas));
 	const theme = readLoadTheme(wrong, data.theme, base);
+	const beats = data.beats === undefined ? null : read('beats', readBeats(data.beats));
 
 	if (
 		seq !== null && name !== null && js !== null && css !== null &&
 		progress !== null && time !== null && props !== null && phase !== null && mode !== null && seed !== null && canvas !== null &&
-		theme !== null
+		theme !== null && (beats !== null || data.beats === undefined)
 	) {
 		return new Load(
 			seq,
 			new SceneChunks(name, js, css),
 			new StageInput(progress, time, props, phase, mode, seed, canvas),
-			theme
+			theme, beats
 		);
 	}
 	const replyTo = seq !== null && name !== null ? new ReplyTarget(seq, name) : new NoReplyTarget();

@@ -63,7 +63,9 @@ export class Load {
 		readonly seq: LoadSeq,
 		readonly scene: SceneChunks,
 		readonly input: StageInput,
-		readonly theme: ThemeFiles | NoTheme
+		readonly theme: ThemeFiles | NoTheme,
+		/** 도착(0)을 뺀 공통 멈춤점. 생략한 호출(null)은 장면 선언을 따른다. */
+		readonly beats: readonly Progress[] | null
 	) {}
 
 	target(): ReplyTarget {

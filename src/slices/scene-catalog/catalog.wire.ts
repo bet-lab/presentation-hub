@@ -225,14 +225,18 @@ const PREVIEW_SEED = 0;
 
 /**
  * 플레이어에 보내는 load. props 는 preview.json 이 객체이면 그대로, 없거나 객체가 아니면(배열, 수, 글, null) 빈 객체다.
- * 맞는지는 장면이 본다.
+ * beats 에는 비교 기준이 된 장면의 기본 멈춤점을 보낸다. 멈춤점이 없으면 빈 배열, 메타를 모르는 호출은 생략한다.
  * 장면 화면은 편집하는 자리이므로 mode 는 edit, 장면은 다 들어온 상태(active)로 그린다.
  * 세대의 테마에 기본 테마가 있으면 그 테마를 실어(theme) 플레이어가 그 테마로 그리게 하고, 없으면 theme 칸 없이 보낸다(테마 없이 그린다).
  */
-export function loadMessage(seq: number, scene: Pick<ScreenSceneJson, 'id' | 'js' | 'css' | 'preview'>, themes: ScreenThemesJson) {
+export function loadMessage(
+	seq: number, scene: Pick<ScreenSceneJson, 'id' | 'js' | 'css' | 'preview'> & Partial<Pick<ScreenSceneJson, 'beats'>>,
+	themes: ScreenThemesJson
+) {
 	const message = {
 		type: 'load',
 		seq,
+		...(scene.beats === undefined ? {} : { beats: scene.beats ?? [] }),
 		scene: { id: scene.id, js: scene.js, css: scene.css },
 		input: {
 			progress: 0,
