@@ -69,6 +69,12 @@ describe('구운 HTML의 영상 주소', () => {
 			expect(release.mock.calls).toEqual([['blob:1']]);
 			const old = new AbortController();
 			expect(show(old, a)).toBe('blob:2');
+			for (let trip = 0; trip < 2; trip++) {
+				window.dispatchEvent(new PageTransitionEvent('pagehide', { persisted: true }));
+				window.dispatchEvent(new PageTransitionEvent('pageshow', { persisted: true }));
+				expect(show(old, b)).toBe('blob:2');
+				expect(release.mock.calls).toEqual([['blob:1']]);
+			}
 			window.dispatchEvent(new Event('pagehide'));
 			const fresh = new AbortController();
 			expect(show(fresh, b)).toBe('blob:3');
