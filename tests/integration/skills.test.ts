@@ -57,7 +57,7 @@ describe('스킬의 글과 예제', () => {
 		expect(missing).toEqual([]);
 	});
 
-	it('세 작성 스킬이 빌드한 허브의 전송 명령과 독립 들이기 명령을 구분한다', async () => {
+	it('세 작성 스킬이 전송과 독립 들이기를 구분하고 같은 기기에서 보관과 복원으로 안내한다', async () => {
 		const help = await run(process.execPath, [join(HUB, 'build', 'hub.js'), '--help'], HUB);
 		expect(help.code, help.output).toBe(0);
 		const commands = help.output.split(/[\n|]/).map((entry) => entry.trim());
@@ -76,6 +76,15 @@ describe('스킬의 글과 예제', () => {
 				}
 			}
 			expect(text, skill).toContain('./.hub/media-add <파일>...');
+			expect(text, skill).toContain('hub drop');
+			expect(text, skill).toContain('hub restore');
+			if (skill === 'landing-content') {
+				expect(help.output).toContain('drop [이름] [--preview | --confirm <토큰> [--delete-remote <원격 커밋>]]');
+				expect(commands).toContain('restore [<보관 ref> <보관 커밋>]');
+				expect(text).toContain('hub drop forum-2026 --preview');
+				expect(text).toContain('hub drop forum-2026 --confirm <토큰> --delete-remote <원격 커밋>');
+				expect(text).toContain('hub restore <보관 ref> <보관 커밋>');
+			}
 		}
 	});
 

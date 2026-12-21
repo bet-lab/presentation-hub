@@ -25,6 +25,8 @@ description: 발표 허브의 내용 폴더에서 덱 파일(decks/<덱 id>/deck
 
 `hub check`와 `hub shot forum 0`은 각각 남은 변경을 저장한다. 검사와 첫 자리 PNG에 출력된 커밋 id를 대조한다. `hub status`에 충돌이 나오면 반영 스킬(`presentation-hub-landing-content`)의 「실험에서 충돌 풀기」를 따른다. 그동안 화면은 따라잡기 전의 덱을 유지하거나, 직전 세대가 없으면 503으로 멈춘다.
 
+관리 실험을 끝낼 때는 편집기를 닫고 반영 스킬(`presentation-hub-landing-content`)의 「관리 실험을 버리고 되살리기」를 따른다. `hub drop <이름> --preview`에서 남은 편집과 미반영 커밋을 확인한다. 공유 브랜치는 따로 확인해야 지워진다. 이 기기의 보관본은 `hub restore`로 찾아 복원한다. 30일이 지나면 자동 정리 대상이 된다.
+
 아래 `.hub/` 명령과 직접 커밋하는 절차는 `pnpm content:link`로 연결해 직접 관리하는 워크트리에 해당한다. 관리 작업 사본에서 Git으로 커밋하거나 링크를 교체하지 않는다.
 
 ## 덱 파일
