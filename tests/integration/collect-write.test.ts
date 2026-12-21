@@ -49,8 +49,12 @@ async function fixture(delay = 120_000) {
 	await writeFile(join(live, '.gitignore'), 'node_modules/\n.hub/\n.agents/skills/presentation-hub-*\n.claude/skills/presentation-hub-*\n');
 	await git('add', '-A');
 	await git('commit', '-qm', '첫 내용');
-	const open = async () => {
-		const hub = await startHub({ content: live, env: { HUB_AUTOSAVE_MS: String(delay), pnpm_config_offline: 'true' } });
+	const open = async (share = false) => {
+		const hub = await startHub({ content: live, env: {
+			HUB_AUTOSAVE_MS: String(delay), pnpm_config_offline: 'true',
+			// 공유 포트만 켠다. 합성 저장소에는 원격이 없으며 전송 전에 거절해야 한다.
+			HUB_SYNC_REMOTE: share ? 'synthetic' : '', HUB_SYNC_INTERVAL_MS: '120000', HUB_SYNC_QUIET_MS: '120000'
+		} });
 		close.push(hub.close);
 		return hub;
 	};
@@ -187,6 +191,56 @@ it('고정해서 읽은 대상이 같은 내용의 다른 파일이 되거나 HE
 	expect(await readFile(join(root, 'new.txt'), 'utf8')).toBe('별도 편집');
 });
 
+it('승인만 된 깨끗한 실험을 재시작해도 이전 커밋의 반영·공유, 인수와 앞서 확인한 보관 요청을 막는다', async () => {
+	const { hub, git, root, head, open, options, checkout, gitDir } = await fixture();
+	const live = await git('rev-parse', 'main');
+	const first = await collectReferences(options, async () => single('낮'));
+	const base = { branch: name, checkout: { ...checkout, commit: first.commit } };
+	const target = { name, checkout: null };
+	const preview = await post(hub, { ...target, action: 'preview' }, {}, '/api/hub/drop');
+	expect(preview.status).toBe(200);
+	const { token } = (await preview.json()).preview;
+	await interrupt(options, single('밤', true));
+	const journal = join(gitDir, 'hub-collect.json');
+	const raw = await readFile(journal);
+	await hub.close();
+	const again = await open(true);
+	expect(await git('remote')).toBe('');
+	const notice = await cli(again, root, 'status');
+	expect(notice).toContain('ref:site --resume --server ' + again.url);
+	expect(notice).not.toContain('저장됨');
+	const attempts = await Promise.all([
+		post(again, base, {}, '/api/hub/land'),
+		post(again, { branch: name }, {}, '/api/hub/land'),
+		post(again, { ...base, action: 'share' }, {}, '/api/hub/transfer'),
+		post(again, { action: 'try', name }, {}, '/api/hub/experiment'),
+		post(again, { ...target, action: 'drop', token, remote: null }, {}, '/api/hub/drop')
+	]);
+	for (const response of attempts) {
+		expect(response.status).toBe(409);
+		expect(await response.json()).toMatchObject({ state: 'rejected', message: expect.stringContaining('수집') });
+	}
+	const deck = await run(process.execPath, [join(HUB, 'build/hub.js'), '--server', again.url, 'deck', 'new', 'moon'], root);
+	expect(deck.code).toBe(1);
+	expect(deck.output).toContain('수집');
+	expect(await gitIn(root)('status', '--porcelain')).toBe('');
+	expect(await head()).toBe(first.commit);
+	expect(await git('rev-parse', 'main')).toBe(live);
+	expect(await readFile(journal)).toEqual(raw);
+	expect(await readFile(join(root, path), 'utf8')).toBe(single('낮').files[0].text);
+	const moved = journal + '.saved';
+	await rename(journal, moved);
+	await symlink(moved, journal);
+	const broken = await cli(again, root, 'status');
+	expect(broken).toContain('수집 기록을 확인할 수 없습니다');
+	expect(broken).not.toMatch(/저장됨|--resume/);
+	expect((await post(again, base, {}, '/api/hub/land')).status).toBe(409);
+	expect(await readFile(moved)).toEqual(raw);
+	await unlink(journal);
+	await rename(moved, journal);
+	expect((await resumeCollection({ ...options, server: again.url })).commit).not.toBe(first.commit);
+});
+
 it('기존 항목을 옮기고 새 파일을 연결하다 끊겨도 인수·보관·다른 저장을 막고 재시작 뒤 한 번만 커밋한다', async () => {
 	const { hub, root, options, gitDir, open, head, git } = await fixture(5);
 	const first = await collectReferences(options, async () => single('낮'));
@@ -198,6 +252,9 @@ it('기존 항목을 옮기고 새 파일을 연결하다 끊겨도 인수·보�
 	await link(prefix + '-1', join(root, extra.path));
 	await hub.close();
 	const again = await open();
+	const notice = await cli(again, root, 'status');
+	expect(notice).toContain('저장하지 않은 변경 있음');
+	expect(notice).toContain('ref:site --resume');
 	const here = await commandCheckout(root, process.env);
 	const base = { branch: name, checkout: here?.checkout };
 	expect((await post(again, { ...base, action: 'finish', token: '0'.repeat(32) })).status).toBe(409);
@@ -253,6 +310,7 @@ it('커밋 이동 직후 중단되면 재시작 뒤 인덱스만 맞추고 작�
 	await unlink(hook);
 	await unlink(join(gitDir, 'index.lock'));
 	const again = await open();
+	expect(await cli(again, root, 'status')).toContain('ref:site --resume');
 	expect((await resumeCollection({ ...options, server: again.url })).commit).toBe(moved);
 	expect(await gitIn(root)('status', '--porcelain')).toBe('');
 	expect(await head()).toBe(moved);
