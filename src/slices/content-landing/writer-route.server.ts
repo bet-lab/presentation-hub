@@ -7,6 +7,15 @@ import { promisify } from 'node:util';
 
 const run = promisify(execFile);
 
+// 서버가 아닌 단독 진단·준비에서는 호출 시점의 환경을 쓴다. 서버에서는 값이 없는 경우도 시작 때 고정한다.
+let serverProof: string | undefined;
+
+/** 첫 Git 조회나 빌더 실행 전에 한 번 가져온다. 설정과 파일은 매번 이 값에 다시 대조한다. */
+export function isolateWriterHookProof(building: boolean): void {
+	if (!building) serverProof ??= process.env.HUB_WRITER_HOOK_PROOF ?? '';
+	delete process.env.HUB_WRITER_HOOK_PROOF;
+}
+
 /** 상속한 Git 경로·설정은 제외하고 실제 워크트리에 적용되는 설정은 읽는다. */
 export function writerEnvironment(): NodeJS.ProcessEnv {
 	const env = Object.fromEntries(Object.entries(process.env).filter(([key]) => !key.startsWith('GIT_') && key !== 'HUB_WRITER_HOOK_PROOF'));
@@ -100,7 +109,7 @@ export function hookProof(route: GlobalHook, files: string[]): string {
 /** 진단 결과는 관리자가 공급한 서비스 설정이다. 요청·작업 트리에서 경로를 받아 파일을 읽지 않는다. */
 export async function writerHookPath(root: string, commonDir: string): Promise<string | { message: string }> {
 	const route = await hookRoute(root);
-	const proof = process.env.HUB_WRITER_HOOK_PROOF;
+	const proof = serverProof ?? process.env.HUB_WRITER_HOOK_PROOF;
 	if (!route) return proof ? unverified : join(commonDir, 'hooks/pre-commit');
 	if ('message' in route) return route;
 	if (!proof) return unverified;
