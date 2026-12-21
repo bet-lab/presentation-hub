@@ -180,6 +180,42 @@ test('플레이어 스타일이 늦어도 첫 화면에 전체화면 단추가 �
 	expect({ before, after }).toEqual({ before: 0, after: { laidOut: true, opacity: '0', animations: 0 } });
 });
 
+test('첫 화면은 이웃 청크보다 먼저 보이고 준비 답은 그 뒤에 온다', async ({ page, browserName }) => {
+	const neighbor = Promise.withResolvers<void>();
+	const style = Promise.withResolvers<void>();
+	const requested = page.waitForRequest('**/scenes/orbit-dom-*.js');
+	await page.route('**/scenes/orbit-dom-*.js', async (route) => {
+		await neighbor.promise;
+		await route.continue();
+	});
+	// WebKit은 문서 스타일을 기다리면서 진입 모듈을 실행할 수 있다. 그 순서를 실제 두 스타일의 응답으로 만든다.
+	if (browserName === 'webkit') {
+		await page.route('**/assets/_player-*.css', async (route) => {
+			await style.promise;
+			await route.continue();
+		});
+	}
+	try {
+		const theme = page.waitForResponse('**/themes/default/theme-*.css');
+		await page.goto(hub.url + '/decks/rapid/present', { waitUntil: 'domcontentloaded' });
+		await (await theme).finished();
+		style.resolve();
+		await requested;
+		await watchArrival(page);
+		await expect(page.locator(live + ' h1')).toHaveText('첫 화면');
+		await expect.poll(() => page.evaluate(() => performance.getEntriesByName('first-contentful-paint').length)).toBe(1);
+		const first = await pixels(page);
+		expect(await page.evaluate(() => window.__rapidResult)).toBeUndefined();
+		neighbor.resolve();
+		await page.evaluate(() => window.__deck.ready());
+		expect(await page.evaluate(() => window.__rapidResult)).toBe('도착');
+		expect((await pixels(page)).equals(first)).toBe(true);
+	} finally {
+		style.resolve();
+		neighbor.resolve();
+	}
+});
+
 /** 합성층만 없어져도 두 원본이 겹칠 수 있다. 실제 클릭 지점과 화면 전체를 확인한다. */
 async function expectOnlyBoard(page: Page, right: boolean, time = '0') {
 	await expect(page.locator('.ph-morph')).toHaveCount(0);
