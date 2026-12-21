@@ -72,7 +72,9 @@ function send(res: ServerResponse, type: string, bytes: Uint8Array): void {
 }
 
 /** 허브와 같은 범위 판정과 흐름을 쓴다. HEAD나 여는 사이 끊긴 요청은 한 조각도 읽지 않는다. */
-async function sendMedia(req: IncomingMessage, res: ServerResponse, media: Awaited<ReturnType<ServeCaptureMedia>>): Promise<void> {
+async function sendMedia(
+	req: IncomingMessage, res: ServerResponse, media: Awaited<ReturnType<ServeCaptureMedia>>, onFirstBytes?: () => void
+): Promise<void> {
 	const { status, headers, body } = media;
 	if (res.destroyed) return body?.cancel();
 	res.writeHead(status, { ...headers, 'cache-control': 'no-store' });
@@ -97,7 +99,12 @@ async function sendMedia(req: IncomingMessage, res: ServerResponse, media: Await
 				res.end();
 				return;
 			}
-			if (!res.write(chunk.value)) await once(res, 'drain', { signal: closed.signal });
+			const ready = res.write(chunk.value);
+			if (onFirstBytes && chunk.value.byteLength) {
+				onFirstBytes();
+				onFirstBytes = undefined;
+			}
+			if (!ready) await once(res, 'drain', { signal: closed.signal });
 		}
 	} finally {
 		res.off('close', cancel);
@@ -130,6 +137,8 @@ export async function startCaptureServer(o: {
 	generationDir: string;
 	generationId: string;
 	serveMedia: ServeCaptureMedia;
+	/** 미리 받기를 제외하고 전체·범위 응답에서 첫 바이트를 내보낸 매체만 알린다. */
+	onMediaSent?: (sha: string) => void;
 }): Promise<CaptureServer> {
 	const documents: string[] = [];
 	const generationPrefix = `/g/${o.generationId}/`;
@@ -146,7 +155,11 @@ export async function startCaptureServer(o: {
 		if (path.startsWith(MEDIA_PREFIX)) {
 			const hash = path.slice(MEDIA_PREFIX.length);
 			const media = MEDIA_HASH.test(hash) ? await o.serveMedia(hash, req.headers.range ?? null) : null;
-			return media === null ? notFound(res) : sendMedia(req, res, media);
+			if (!media) return notFound(res);
+			const notify = o.onMediaSent;
+			const prefetch = /\bprefetch\b/i.test([req.headers['sec-purpose'], req.headers.purpose].join(' '));
+			return sendMedia(req, res, media, notify && !prefetch && (media.status === 200 || media.status === 206)
+				? () => notify(hash) : undefined);
 		}
 		if (path.startsWith(generationPrefix)) {
 			const file = fileIn(o.generationDir, path.slice(generationPrefix.length));

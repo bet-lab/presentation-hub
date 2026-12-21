@@ -222,3 +222,95 @@ test('앞 세대의 목록이 늦어도 돌아온 세대의 목록은 한 번만
 	await expect(status).toHaveAttribute('data-bake', 'failed');
 	expect(asked).toEqual(['a', 'b', 'c', 'd']);
 });
+
+// 세대와 덱 입력이 각각 바뀔 수 있다. 뒤늦은 응답은 같은 값으로 돌아온 뒤에도 앞 요청의 것이다.
+for (const change of ['세대', '입력']) {
+	test(`${change} 값이 A에서 B를 거쳐 A로 돌아와도 앞 그림의 늦은 실패를 버린다`, async ({ page }) => {
+		await mockEvents(page);
+		const snapshot = (revision: string, value: string) => ({
+			...list(revision, deck('demo', 'ready', change === '입력' ? value : 'fixed'), deck('pages', 'ready')),
+			generation: change === '세대' ? value : 'fixed'
+		});
+		let data = snapshot('first', 'A');
+		await page.route('**/decks.json', (route) => route.fulfill({ json: data }));
+		const release = Promise.withResolvers<void>();
+		const requests: string[] = [];
+		let completed = 0;
+		await page.route('**/decks/pages/thumbnails/0*', (route) => {
+			completed++;
+			return route.fulfill({ path: png });
+		});
+		await page.route('**/decks/demo/thumbnails/0*', async (route) => {
+			requests.push(route.request().url());
+			if (requests.length <= 2) {
+				await release.promise;
+				await route.fulfill({ status: 409, body: '' });
+			} else await route.fulfill({ path: png });
+		});
+		await page.goto('/decks');
+		const picture = page.locator('[data-deck-picture="demo"] [data-picture]');
+		const stable = page.locator('[data-deck-picture="pages"] [data-picture]');
+		await expect(stable).toHaveAttribute('data-picture', 'drawn');
+		// 완성된 그림을 잠깐이라도 내리거나 상태를 바꾸면 기록한다.
+		await stable.evaluate((el) => {
+			const changes: string[] = [];
+			Reflect.set(window, 'pictureChanges', changes);
+			new MutationObserver((records) => changes.push(...records.map((record) => record.type)))
+				.observe(el.parentElement ?? el, { subtree: true, childList: true, attributes: true, attributeFilter: ['src', 'data-picture'] });
+		});
+		const title = page.locator('[data-deck-id="demo"]').getByRole('link');
+		await title.focus();
+		try {
+			await expect.poll(() => requests.length).toBe(1);
+			const first = await picture.locator('img').elementHandle();
+			data = snapshot('second', 'B');
+			await notify(page, 'second');
+			await expect.poll(() => requests.length).toBe(2);
+			const second = await picture.locator('img').elementHandle();
+			data = snapshot('third', 'A');
+			await notify(page, 'third');
+			await expect(picture).toHaveAttribute('data-picture', 'drawn');
+			// 엔진이 앞 요청을 취소해도 떠난 요소에 늦은 사건을 직접 일으킨다.
+			await first.dispatchEvent('error');
+			await second.dispatchEvent('error');
+		} finally {
+			release.resolve();
+		}
+		await expect(title).toBeFocused();
+		await expect(picture).toHaveAttribute('data-picture', 'drawn');
+		expect(requests).toHaveLength(3);
+		expect(new Set(requests).size).toBe(3);
+		expect(completed).toBe(1);
+		expect(await page.evaluate(() => Reflect.get(window, 'pictureChanges'))).toEqual([]);
+	});
+}
+
+test('실패한 그림은 새 세대에서 한 번만 다시 받고 같은 세대의 재접속과 판정 알림에는 멈춘다', async ({ page }) => {
+	await mockEvents(page);
+	let data = list('a', deck('demo', 'checking'));
+	let calls = 0;
+	await page.route('**/decks.json', (route) => route.fulfill({ json: data }));
+	await page.route('**/decks/demo/thumbnails/0*', (route) => {
+		calls++;
+		return calls <= 2 ? route.fulfill({ status: 503, body: '' }) : route.fulfill({ path: png });
+	});
+	await page.goto('/decks');
+	const picture = page.locator('[data-deck-picture="demo"] [data-picture]');
+	await expect(picture).toHaveAttribute('data-picture', 'failed');
+	await notify(page, 'a');
+	data = { ...list('b', deck('demo', 'ready')), generation: 'two' };
+	await notify(page, 'b');
+	await expect(page.locator('[data-bake="ready"]')).toBeVisible();
+	await expect.poll(() => calls).toBe(2);
+	await expect(picture).toHaveAttribute('data-picture', 'failed');
+	await notify(page, 'b');
+	data = { ...list('c', deck('demo', 'failed')), generation: 'two' };
+	await notify(page, 'c');
+	await expect(page.locator('[data-bake="failed"]')).toBeVisible();
+	await expect(picture).toHaveText('그리지 못했습니다');
+	expect(calls).toBe(2);
+	data = { ...list('d', deck('demo', 'ready')), generation: 'three' };
+	await notify(page, 'd');
+	await expect(picture).toHaveAttribute('data-picture', 'drawn');
+	expect(calls).toBe(3);
+});

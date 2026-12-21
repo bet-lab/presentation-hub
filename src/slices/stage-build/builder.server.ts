@@ -47,7 +47,7 @@ import { pathScopeOf, withSnapshotRoots } from './path-scope.server.ts';
 import { checkSceneCss } from './scene-css.server.ts';
 import { evaluateSceneMetas, metaBuild } from './scene-meta.server.ts';
 import { sceneEntryId, sceneGuard, sceneIdOfFacade, SINGLE_ENTRY, type SceneRootJson, type SingleEntry } from './resolve-plugin.server.ts';
-import { captureSources, checkSceneIds, findForbiddenApis, generationId, sceneOfFile, snapshotRoots, sourceDigest, type SourceSnapshot } from './scene-source.server.ts';
+import { captureSources, checkSceneIds, findForbiddenApis, generationId, sceneInputs, sceneOfFile, snapshotRoots, sourceDigest, type SourceSnapshot } from './scene-source.server.ts';
 import { SCENE_COMPILER_OPTIONS, sceneDynamicOptions } from './svelte-options.server.ts';
 import { checkThemes, listThemes, themeMetadata, writeThemes, type PassedTheme, type ThemeFile } from './theme-build.server.ts';
 
@@ -276,6 +276,7 @@ const viteLogger = (log: BuildLog): Logger => {
 };
 
 type ViteContext = {
+	modules?: Map<string, Set<string>>;
 	prepared: Prepared;
 	cacheDir: string;
 	log: BuildLog;
@@ -300,6 +301,7 @@ async function viteConfig(ctx: ViteContext, rejected: Rejection[]): Promise<Inli
 		},
 		roots,
 		sources: ctx.prepared.snapshot.sources,
+		modules: ctx.modules,
 		scenes: scenes.map((s) => ({ id: s.id, dir: s.dir, entry: s.entry })),
 		single: ctx.single,
 		meta: ctx.meta,
@@ -547,7 +549,8 @@ async function writeGeneration(
 	const tmp = await mkdtemp(join(gens, `.tmp-${id}-`));
 	try {
 		const rejected: Rejection[] = [];
-		const base = await viteConfig({ prepared, cacheDir, log }, rejected);
+		const modules = new Map<string, Set<string>>();
+		const base = await viteConfig({ prepared, cacheDir, log, modules }, rejected);
 		const playerHtml = await realOrSame(join(prepared.hubRoot, PLAYER_DIR, PLAYER_HTML));
 		const asyncCss: AsyncCss[] = [];
 		const collected: Collected = { digests: new Map(), player: null, scenes: new Map() };
@@ -612,6 +615,7 @@ async function writeGeneration(
 			.update(await readFile(join(tmp, PLAYER_HTML))).digest('hex');
 		const manifest: ManifestJson = {
 			id, player: collected.player, scenes, themes: themeFiles,
+			sceneInputs: sceneInputs(prepared.snapshot, modules),
 			signatures: {
 				player,
 				scenes: Object.entries(scenes).map(([name, scene]) => [name, sourceDigest(collected.digests.get(scene.js) ?? '', files.filter(({ path }) =>
