@@ -86,7 +86,7 @@
 		{/if}
 		{@render children()}
 	</SidebarPart.Inset>
+	<CommandPalette bind:open={paletteOpen} {scenes} {workspace} />
 </SidebarPart.Provider>
 
-<CommandPalette bind:open={paletteOpen} {scenes} {workspace} />
 <ShortcutTable bind:open={tableOpen} shortcuts={shortcutsOf(current)} {modifier} />
