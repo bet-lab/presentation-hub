@@ -19,8 +19,6 @@ import {
 import { checkContentPackage, declaredPackages, ensureInstalled } from './content-package.server.ts';
 import {
 	ContentPackage,
-	ContentScenes,
-	HubScenes,
 	Detail,
 	FsPath,
 	GenerationId,
@@ -233,7 +231,7 @@ async function hubVersion(hubRoot: string): Promise<string> {
 
 /** 감시 빌드와 굽기가 같은 사본에 같은 세대 id 를 매긴다. */
 const snapshotId = async (prepared: Prepared): Promise<string> =>
-	generationId(`render-v2:${await hubVersion(prepared.hubRoot)}`, prepared.snapshot.files);
+	generationId(`render-v3:${await hubVersion(prepared.hubRoot)}`, prepared.snapshot.files);
 
 // ---------- Vite ----------
 
@@ -598,17 +596,17 @@ async function writeGeneration(
 		}
 		// 사본의 원문도 넣는다. 최적화로 사라진 코드와 tokens.ts, 같은 이름의 글꼴도 구분한다.
 		const files = prepared.snapshot.files;
+		const inputs = sceneInputs(prepared.snapshot, modules);
 		const lock = sourceDigest('lock', files.filter(({ path }) => path.root instanceof ContentPackage));
 		const player = createHash('sha256').update(lock).update(collected.digests.get(collected.player.js) ?? '')
 			.update(await readFile(join(tmp, PLAYER_HTML))).digest('hex');
 		const manifest: ManifestJson = {
 			id, player: collected.player, scenes, themes: themeFiles,
-			sceneInputs: sceneInputs(prepared.snapshot, modules),
+			sceneInputs: inputs.index,
 			signatures: {
 				player,
-				scenes: Object.entries(scenes).map(([name, scene]) => [name, sourceDigest(collected.digests.get(scene.js) ?? '', files.filter(({ path }) =>
-					(path.root instanceof HubScenes || path.root instanceof ContentScenes) && path.path.startsWith(name + '/') && path.path !== name + '/preview.json'
-				))]),
+				scenes: Object.entries(scenes).map(([name, scene]) =>
+					[name, sourceDigest(collected.digests.get(scene.js) ?? '', inputs.sources.get(name) ?? [])]),
 				themes: await Promise.all(themes.map((theme) => themeSignature(theme, prepared)))
 			}
 		};

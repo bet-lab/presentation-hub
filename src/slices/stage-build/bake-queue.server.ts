@@ -25,7 +25,7 @@ export type BakeQueue = {
 const FIRST_RETRY_MS = 1000;
 const MAX_RETRY_MS = 30_000;
 const LONG_WAIT_MS = 5 * 60_000;
-const LOCK_WARNING = '굽기 잠금을 5분 이상 기다려 자동 재시도 중입니다. 같은 캐시를 쓰는 다른 굽기 작업을 확인하세요.';
+const LOCK_WARNING = '굽기 또는 게시 잠금을 5분 이상 기다려 자동 재시도 중입니다. 같은 캐시를 쓰는 굽기 작업과 같은 데이터 폴더를 쓰는 허브를 확인하세요.';
 
 /** run 은 정리까지 마치고 반환한다. 잠금 경합만 'busy'로 돌려주면 이 덱만 간격을 늘려 다시 시도한다. */
 export function createBakeQueue(o: {
