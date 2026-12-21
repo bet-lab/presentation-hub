@@ -8,6 +8,9 @@ import { describe, expect, it } from 'vitest';
 import { readLibrary, readLibraryFolder } from '../../src/apps/library.server.ts';
 import { bindCheckout } from '../../src/slices/content-landing/checkout.server.ts';
 import { readLibraryFiles } from '../../src/slices/content-landing/committed-files.server.ts';
+import {
+	HUB_COMMAND_VERSION, HUB_COMMAND_VERSION_HEADER, HUB_DROP_PATH, readDropCommandResponse
+} from '../../src/slices/content-landing/index.server.ts';
 import { FIXTURE_CONTENT, HUB } from '../helpers/build.ts';
 import { deckJson, putDeck } from '../helpers/decks.ts';
 import { startHub, type Hub } from '../helpers/hub.ts';
@@ -54,6 +57,24 @@ async function cli(hub: Hub, cwd: string, code: number, ...args: string[]) {
 	const result = await run(process.execPath, [join(HUB, 'build/hub.js'), '--server', hub.url, ...args], cwd);
 	expect(result.code, result.output + hub.output()).toBe(code);
 	return result.output;
+}
+
+/** 미리보기와 같은 사본만 보관한다. 복원할 때는 서버가 돌려준 ref와 전체 커밋을 다시 지정한다. */
+async function archive(hub: Hub, name: string) {
+	const request = async (body: object) => {
+		const response = await fetch(hub.url + HUB_DROP_PATH, {
+			method: 'POST', headers: {
+				origin: hub.url, 'content-type': 'application/json', [HUB_COMMAND_VERSION_HEADER]: HUB_COMMAND_VERSION
+			},
+			body: JSON.stringify({ ...body, name, checkout: null })
+		});
+		return readDropCommandResponse(await response.json());
+	};
+	const preview = await request({ action: 'preview' });
+	if (preview?.state !== 'preview') throw new Error(JSON.stringify(preview) + hub.output());
+	const result = await request({ action: 'drop', token: preview.preview.token, remote: null });
+	if (result?.state !== 'dropped') throw new Error(JSON.stringify(result) + hub.output());
+	return result.archive;
 }
 
 /** 거절 전후의 라이브 HEAD와 인덱스, 실제 파일, 게시한 세대가 모두 같아야 한다. */
@@ -193,6 +214,58 @@ describe('참고 라이브러리의 고정 판', { timeout: 120_000 }, () => {
 		const before = await live(hub, repos);
 		expect(await cli(hub, add, 1, 'land')).toContain(statementPath + '#/scope');
 		expect(await live(hub, repos)).toEqual(before);
+	});
+
+	it('잘못된 묶음을 공유·반영·복원하거나 추적 커밋에서 열 수 없다. 보관본과 라이브는 남는다', async () => {
+		const repos = await syncRepos();
+		const { first, dir, a, bare } = repos;
+		const hub = await machine(repos, first);
+		const name = 'missing';
+		const draft = join(first + '.workspaces', name);
+		const before = await live(hub, repos);
+		await cli(hub, dir, 0, 'try', name);
+		const raw = JSON.stringify(group);
+		await put(draft, setPath, raw);
+		const invalid = await fetch(hub.url + '/api/w/' + name + '/library');
+		expect(invalid.status).toBe(422);
+		expect(await cli(hub, draft, 1, 'check')).toContain(setPath + '#/members/0/item');
+		expect(await cli(hub, draft, 1, 'share')).toContain('metadata');
+		expect(await bare('branch', '--list', name)).toBe('');
+		expect(await cli(hub, draft, 1, 'land')).toContain(setPath + '#/members/0/item');
+		const { ref, commit } = await archive(hub, name);
+		expect(await cli(hub, dir, 1, 'restore', ref, commit)).toContain('참고 자료');
+		expect((await a('rev-parse', ref)).trim()).toBe(commit);
+		expect(await a('show', commit + ':' + setPath)).toBe(raw);
+		await a('update-ref', 'refs/remotes/origin/' + name, commit);
+		expect(await cli(hub, dir, 1, 'try', name)).toContain('공유 실험');
+		expect(await a('branch', '--list', name)).toBe('');
+		expect(existsSync(draft)).toBe(false);
+		expect(await live(hub, repos)).toEqual(before);
+	});
+
+	it('보관한 판의 파생본이 훼손되면 복원을 멈춘다. 원문을 되돌리면 같은 커밋을 허브 소유로 연다', async () => {
+		const repos = await syncRepos();
+		const { first, dir, a } = repos;
+		const hub = await machine(repos, first);
+		const name = 'restore-media';
+		const draft = join(first + '.workspaces', name);
+		await cli(hub, dir, 0, 'try', name);
+		await put(draft, itemPath, JSON.stringify(item));
+		const { older } = await media(first, draft);
+		const { ref, commit } = await archive(hub, name);
+		const file = device(first, older);
+		const originalBytes = await readFile(file);
+		await writeFile(file, Buffer.alloc(originalBytes.length));
+		expect(await cli(hub, dir, 1, 'restore', ref, commit)).toContain('기기 매체');
+		expect(await a('branch', '--list', name)).toBe('');
+		expect(existsSync(draft)).toBe(false);
+		await writeFile(file, originalBytes);
+		await cli(hub, dir, 0, 'restore', ref, commit);
+		expect((await a('rev-parse', name)).trim()).toBe(commit);
+		const url = hub.url + '/api/w/' + name + '/library';
+		expect(await (await fetch(url)).json()).toMatchObject({ writable: true, items: [{ id: item.id }] });
+		await cli(hub, dir, 0, 'try', name);
+		expect(await (await fetch(url)).json()).toMatchObject({ writable: false });
 	});
 
 	it('공유와 라이브 동기화는 누락된 메타를 거절하고, 원본과 모든 판과 미사용 메타까지 다른 기기에 보낸다', async () => {

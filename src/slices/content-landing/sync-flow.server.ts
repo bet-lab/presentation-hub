@@ -3,6 +3,7 @@ import { readHead } from './checkout.server.ts';
 import { readExperiment } from './land-merge.server.ts';
 import { landCommit, type LandPorts, type LandReport } from './land.server.ts';
 import { readTransferFiles } from './committed-files.server.ts';
+import type { MediaFile } from './ports.ts';
 import { bindSync, experimentName, tracking, type SharedRef, type SyncSite, type SyncTarget } from './sync-refs.server.ts';
 import { connect } from './sync-remote.server.ts';
 import { ObjectName } from './write.values.ts';
@@ -10,7 +11,6 @@ import { ObjectName } from './write.values.ts';
 export { listShared, type SharedRef, type SyncTarget } from './sync-refs.server.ts';
 
 export type SyncObject = { sha256: string; size: number; type: string };
-type MediaFile = { path: string; bytes: Uint8Array; mode: string };
 export type SyncMedia = {
 	plan: (files: readonly MediaFile[], library: readonly MediaFile[], decks: readonly MediaFile[]) => SyncObject[];
 	download: (objects: readonly SyncObject[]) => Promise<void>;

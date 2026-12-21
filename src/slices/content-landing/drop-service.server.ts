@@ -1,6 +1,7 @@
 /** 보관과 복원도 다른 실험 명령과 같은 쓰기 차례에서만 실행한다. */
 import { gitText } from '../../platform/git.server.ts';
-import { bindCheckout, readHead } from './checkout.server.ts';
+import { bindCheckout, checkAnchor, readHead } from './checkout.server.ts';
+import { readTransferFiles } from './committed-files.server.ts';
 import { commandRepositoryId } from './command-checkout.server.ts';
 import {
 	DROP_REQUEST_BYTES, DROP_RESPONSE_BYTES, readDropCommand, readDropCommandResponse, type DropCommandJson, type DropCommandResponseJson
@@ -14,6 +15,7 @@ import { dropRegistration } from './experiment-owner.server.ts';
 import { localCommand } from './experiment-request.server.ts';
 import type { createExperimentService } from './experiment-service.server.ts';
 import { advances } from './objects.server.ts';
+import type { LibraryPorts } from './ports.ts';
 import { deleteShared, listShared, type SyncTarget } from './sync-flow.server.ts';
 import type { WriterCheckout } from './writer-guard.server.ts';
 import { responseHeaders } from './write-request.server.ts';
@@ -65,8 +67,24 @@ async function unresolved(live: WriterCheckout, name: string) {
 	return origin.commit.text !== head.text && !await advances(site, origin.commit, head);
 }
 
+/** 보관한 판의 참고와 매체만 검사한다. 작업 중인 덱이나 라이브 판을 대신 검사하지 않는다. */
+async function canRestoreLibrary(live: WriterCheckout, commit: string, ports?: LibraryPorts) {
+	const site = await bindCheckout(live);
+	const files = await readTransferFiles(site, commit, 'library');
+	if (!files.library.length) return true;
+	if (!ports) return false;
+	const result = ports.read(files.library);
+	if (!result.ok) return false;
+	const { hashes } = result.value;
+	if (hashes.length) await ports.verifyMedia(site.root, site.commonDir, files.media, hashes);
+	checkAnchor(site);
+	return true;
+}
+
 /** 기기와 소유권은 미리보기와 실제 요청에서 각각 대조한다. 공유 삭제는 보관 성공 후의 별도 결과다. */
-export async function dropInTurn(target: SyncTarget, command: DropCommandJson, experiments: Experiments) {
+export async function dropInTurn(
+	target: SyncTarget, command: DropCommandJson, experiments: Experiments, library?: LibraryPorts
+) {
 	const { live } = target;
 	if (command.action === 'archives') return archives(live);
 	if (command.action === 'restore') {
@@ -75,6 +93,10 @@ export async function dropInTurn(target: SyncTarget, command: DropCommandJson, e
 			const archive = await readDropArchive(live, ref, commit);
 			if (protectedDropRefs(live).has(ref) || dropPending(live, archive.name)) {
 				return reject('pending', '이동 중인 실험을 먼저 복구하세요.');
+			}
+			// 실패해도 보관 ref는 남기고 새 브랜치나 작업 사본을 만들지 않는다.
+			if (!await canRestoreLibrary(live, archive.commit, library).catch(() => false)) {
+				return reject('library', '보관한 실험의 참고 자료와 기기 매체를 확인하세요.', 422);
 			}
 			const tree = await restoreDrop(live, ref, commit, experiments);
 			return reply({ state: 'restored', name: tree.name, commit });
