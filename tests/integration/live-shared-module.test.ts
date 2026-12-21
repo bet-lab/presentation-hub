@@ -10,6 +10,7 @@ import * as publishing from '../../src/slices/stage-build/live-publish.server.ts
 import { scenePathKey } from '../../src/slices/stage-build/scene-source.server.ts';
 import { BUILDER, copyExampleContent, HUB, tempDir } from '../helpers/build.ts';
 import { deckJson, putDeck } from '../helpers/decks.ts';
+import { themeCss } from '../helpers/theme.ts';
 
 function options(contentRoot: string, cacheDir: string): Parameters<typeof createLiveBakes>[0] {
 	return {
@@ -26,6 +27,75 @@ function options(contentRoot: string, cacheDir: string): Parameters<typeof creat
 		}
 	};
 }
+
+it.for(['native', 'poll'] as const)('%s 감시가 기본 장면과 같은 이름의 새 폴더와 기존 자산 폴더에서 장면 충돌을 잡는다', { timeout: 90_000 }, async (watchMode, { onTestFinished }) => {
+	const content = await copyExampleContent();
+	onTestFinished(content.cleanup);
+	const cache = await tempDir('ph-scene-collision-');
+	onTestFinished(cache.cleanup);
+	const root = content.root;
+	await rename(join(root, 'decks'), join(root, 'examples'));
+	for (const scene of ['sample-card', 'title']) {
+		const segment = { id: 'one', scene, sceneVersion: 1, seed: 1, props: { title: scene }, beats: [] };
+		await putDeck(root, scene, deckJson({ id: scene, title: scene, segments: [segment] }));
+	}
+	const theme = join(root, 'themes/unused/theme.css');
+	await mkdir(join(root, 'themes/unused'));
+	await writeFile(theme, themeCss('unused'));
+	const card = join(root, 'scenes/sample-card');
+	const incoming = join(root, 'incoming');
+	const title = join(root, 'scenes/title');
+	await cp(card, incoming, { recursive: true });
+	const declaration = join(incoming, 'scene.ts');
+	await writeFile(declaration, (await readFile(declaration, 'utf8')).replace('sample-card', 'title'));
+
+	const publish = vi.spyOn(publishing, 'publishLive').mockImplementation(async (o, job, source) =>
+		({ bake: { input: source.input, state: 'ready', different: [] }, stamp: publicationStamp(o, job.id) }));
+	onTestFinished(() => { publish.mockRestore(); });
+	const live = createLiveBakes({ ...options(root, cache.dir), watchMode });
+	onTestFinished(live.close);
+	const wait = { timeout: 18_000 };
+	const decks = async () => Object.fromEntries((await live.decks()).decks.map(({ id, bake }) => [id, bake]));
+	const ready = async () => {
+		await expect.poll(decks, wait).toMatchObject({ title: { state: 'ready' }, 'sample-card': { state: 'ready' } });
+		return decks();
+	};
+	const collide = async (from: string, to: string) => {
+		const { generation } = await live.decks();
+		await rename(from, to);
+		await expect.poll(async () => (await live.generations.current()).lastBuild, wait)
+			.toMatchObject({ ok: false, errors: [{ rule: 'catalog-invalid' }] });
+		await expect.poll(async () => (await decks()).title?.state, wait).toBe('failed');
+		expect((await live.decks()).generation).toBe(generation);
+		await rename(to, from);
+	};
+	const before = await ready();
+	await collide(incoming, title);
+	await expect.poll(decks, wait).toEqual(before);
+
+	// 같은 이름의 폴더에 다른 장면이 쓰는 자산만 있을 때는 파일의 실제 사용자를 따른다.
+	await rename(join(incoming, 'Scene.svelte'), join(root, 'entry'));
+	await writeFile(join(incoming, 'base.css'), "@import './layout.css';");
+	const style = '.card { padding: 12px; }';
+	await writeFile(join(incoming, 'layout.css'), style);
+	const component = join(card, 'Scene.svelte');
+	const code = (await readFile(component, 'utf8')).replace('<script lang="ts">', '<script lang="ts">\n import "../title/base.css";');
+	await rename(incoming, title);
+	await writeFile(component, code);
+	await expect.poll(async () => (await decks())['sample-card']?.input, wait).not.toBe(before['sample-card']?.input);
+	const shared = await ready();
+	await writeFile(join(title, 'layout.css'), '.card { invalid');
+	await expect.poll(decks, wait).toMatchObject({ title: shared.title, 'sample-card': { state: 'failed' } });
+	await writeFile(join(title, 'layout.css'), style);
+	await expect.poll(decks, wait).toEqual(shared);
+
+	await collide(join(root, 'entry'), join(title, 'Scene.svelte'));
+	await expect.poll(decks, wait).toEqual(shared);
+	await writeFile(theme, 'body { color: red; }');
+	await expect.poll(async () => (await live.generations.current()).generation?.themeErrors, wait)
+		.toContainEqual(expect.objectContaining({ theme: 'unused' }));
+	expect(await decks()).toEqual(shared);
+});
 
 async function sharedInput(kind: string, card: string, other: string, component: string) {
 	const source = await readFile(component, 'utf8');
