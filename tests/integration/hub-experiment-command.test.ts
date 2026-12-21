@@ -1,0 +1,233 @@
+import { execFile } from 'node:child_process';
+import { createHash } from 'node:crypto';
+import { mkdir, readFile, readdir, rename, symlink } from 'node:fs/promises';
+import { createServer, type ServerResponse } from 'node:http';
+import { join } from 'node:path';
+import { promisify } from 'node:util';
+import { afterAll, beforeAll, beforeEach, expect, it } from 'vitest';
+import { openDeck } from '../../src/slices/deck-catalog/index.server.ts';
+import { HUB, tempDir } from '../helpers/build.ts';
+
+const fixture = await tempDir('ph-experiment-cli-');
+const live = join(fixture.dir, 'content folder');
+const branch = 'charts';
+const root = join(live + '.workspaces', branch);
+const folder = join(root, 'subfolder');
+const decks = join(root, 'decks');
+const run = promisify(execFile);
+const env = Object.fromEntries(Object.entries(process.env).filter(([name]) => !name.startsWith('GIT_')));
+const git = async (cwd: string, ...args: string[]) =>
+	(await run('git', ['-c', 'user.name=CLI', '-c', 'user.email=test@example.invalid', ...args], {
+		cwd, env: { ...env, GIT_CONFIG_GLOBAL: '/dev/null', GIT_CONFIG_NOSYSTEM: '1' }
+	})).stdout.trimEnd();
+
+const calls: { url?: string; method?: string; origin?: string; version?: string | string[]; body: unknown }[] = [];
+let origin: string;
+let commit: string;
+let version: string;
+let reply: (response: ServerResponse) => void | Promise<void>;
+const json = (res: ServerResponse, body: unknown, status = 200) => {
+	res.writeHead(status, { 'content-type': 'application/json' });
+	res.end(JSON.stringify(body));
+};
+const server = createServer(async (req, res) => {
+	const chunks: Buffer[] = [];
+	for await (const chunk of req) chunks.push(Buffer.from(chunk));
+	const raw = Buffer.concat(chunks).toString();
+	calls.push({
+		url: req.url, method: req.method, origin: req.headers.origin,
+		version: req.headers['x-hub-command-version'], body: raw ? JSON.parse(raw) : null
+	});
+	if (req.url === '/api/hub/command-version') json(res, { version });
+	else await reply(res);
+});
+const ready = () => ({
+	state: 'ready', branch, commit, root, owner: 'files', dirty: false, errors: [], active: false, unresolved: []
+});
+const accept = (body: unknown, status = 200) => {
+	reply = (res) => json(res, body, status);
+};
+
+beforeAll(async () => {
+	await mkdir(live);
+	await git(live, 'init', '--initial-branch=main');
+	await git(live, 'commit', '--allow-empty', '-m', 'initial');
+	await git(live, 'worktree', 'add', '-b', branch, root);
+	await mkdir(folder);
+	commit = await git(root, 'rev-parse', 'HEAD');
+	await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+	const address = server.address();
+	if (!address || typeof address === 'string') throw new Error('포트를 확인할 수 없습니다.');
+	origin = 'http://127.0.0.1:' + address.port;
+});
+beforeEach(() => {
+	calls.length = 0;
+	version = '1';
+	accept(ready());
+});
+afterAll(async () => {
+	await new Promise<void>((resolve) => server.close(() => resolve()));
+	await fixture.cleanup();
+});
+
+async function cli(args: string[], cwd = folder, server = origin) {
+	try {
+		const result = await run(join(HUB, 'build/hub.js'), args, {
+			cwd, env: { ...env, HUB_SERVER: server, GIT_DIR: join(live, '.git'), INIT_CWD: cwd }, timeout: 15_000
+		});
+		return { ...result, code: 0 };
+	} catch (cause) {
+		if (!(cause instanceof Error && 'code' in cause && 'stdout' in cause && 'stderr' in cause)) throw cause;
+		return { code: cause.code, stdout: String(cause.stdout), stderr: String(cause.stderr) };
+	}
+}
+
+it('try는 이름만 보내고 실제 작업 사본과 화면 주소를 보인다. status는 로컬 Git 식별값으로 조회한다', async () => {
+	const tried = await cli(['try', branch], fixture.dir);
+	expect(tried.code).toBe(0);
+	expect(tried.stdout).toContain(root);
+	expect(tried.stdout).toContain(origin + '/w/charts/');
+	expect(calls[0]).toMatchObject({ method: 'GET', url: '/api/hub/command-version' });
+	expect(calls[1]).toEqual({
+		method: 'POST', url: '/api/hub/experiment', version: '1', origin, body: { action: 'try', name: branch }
+	});
+	accept({ ...ready(), dirty: true, errors: ['컴파일 실패'], active: true, unresolved: [{ path: 'a b', kind: 'delete' }] });
+	const status = await cli(['status']);
+	expect(status.code).toBe(0);
+	for (const detail of ['저장하지 않은', '컴파일 실패', 'a b', 'delete', commit]) expect(status.stdout).toContain(detail);
+	const repository = createHash('sha256').update(join(live, '.git')).digest('hex');
+	expect(calls[3]?.body).toEqual({ action: 'status', branch, checkout: { repository, commit } });
+});
+
+it('따라잡기의 충돌과 해결·중단·저장을 구분하고 선택한 쪽과 강제 여부를 그대로 보낸다', async () => {
+	const updated = { state: 'updated', commit, active: true, unresolved: [{ path: 'a', kind: 'binary' }] };
+	accept(updated);
+	const conflict = await cli(['catchup']);
+	expect(conflict.code).toBe(1);
+	expect(conflict.stdout).toContain('binary');
+	accept({ ...updated, unresolved: [] });
+	for (const choice of ['ours', 'theirs', 'current']) {
+		const args = choice === 'current' ? [] : ['--' + choice, '--force'];
+		const resolved = await cli(['resolve', 'a', ...args]);
+		expect(resolved.code).toBe(0);
+		expect(resolved.stdout).toContain('hub save');
+		expect(calls.at(-1)?.body).toMatchObject({ action: 'resolve', choice, path: 'a', force: choice !== 'current' });
+	}
+	accept({ ...updated, active: false, unresolved: [] });
+	expect((await cli(['catchup', '--abort'])).code).toBe(0);
+	expect(calls.at(-1)?.body).toMatchObject({ action: 'abort' });
+	expect((await cli(['save'])).stdout).toContain(commit);
+	expect(calls.at(-1)?.body).toMatchObject({ action: 'save' });
+});
+
+it('조회는 메타와 테마 오류를 JSON에 싣고 검사와 촬영은 저장 후 고정한 커밋을 보인다', async () => {
+	const scene = {
+		id: 'title--dark', name: '제목', version: 1, kind: 'slide', anchors: [], variantOf: 'title',
+		fields: { constructor: { kind: 'list', item: { kind: 'text', label: '줄' } } },
+		beats: [0.5, 1], beatDur: 600, continuable: false
+	};
+	accept({ state: 'scenes', commit, scenes: [scene] });
+	expect(JSON.parse((await cli(['scenes'])).stdout)).toEqual({ commit, scenes: [{ ...scene, beatCount: 2 }] });
+	const error = { theme: 'broken', rule: 'theme-var', message: '색 이름 확인' };
+	accept({ state: 'themes', commit, themes: ['default'], themeErrors: [error] });
+	expect(JSON.parse((await cli(['themes'])).stdout)).toEqual({ commit, themes: [
+		{ id: 'default', status: 'ready', errors: [] }, { id: 'broken', status: 'error', errors: [error] }
+	] });
+	const saved = 'b'.repeat(40);
+	accept({ state: 'checked', commit: saved, errors: ['검사 오류'] });
+	const checked = await cli(['check']);
+	expect(checked.code).toBe(1);
+	expect(checked.stdout).toContain(saved);
+	expect(checked.stderr).toContain('검사 오류');
+	const file = join(fixture.dir, 'captured.png');
+	accept({ state: 'shot', commit: saved, file });
+	for (const stop of [0, 2]) {
+		const shot = await cli(['shot', 'demo', ...(stop ? ['2'] : [])]);
+		expect(shot.code).toBe(0);
+		expect(shot.stdout).toContain(saved);
+		expect(shot.stdout).toContain(file);
+		expect(calls.at(-1)?.body).toMatchObject({ action: 'shot', deck: 'demo', stop });
+	}
+});
+
+it('다른 기기, 잘못된 명령·옵션·경로 및 주 작업 사본에서는 요청하지 않는다', async () => {
+	expect((await cli(['try', branch], live, 'https://other.test.ts.net')).code).toBe(1);
+	expect((await cli(['deck', 'new', 'no'], live)).code).toBe(1);
+	for (const args of [
+		['try', 'main'], ['save', '--force'], ['resolve', 'a', '--ours', '--theirs'], ['resolve', '../x'],
+		['check', '--abort'], ['abort'], ['deck', 'new', '../x'], ['shot', 'demo', '1e2'], ['shot', 'demo', '1.5'],
+		['shot', 'demo', '9007199254740992'], ['themes', 'extra'], ['catchup', '--abort', '--abort']
+	]) expect((await cli(args)).code, args.join(' ')).toBe(1);
+	expect(calls).toEqual([]);
+});
+
+it('판 불일치·오류·끊긴 응답에서는 재요청하지 않는다', async () => {
+	version = '2';
+	expect((await cli(['save'])).stderr).toContain('판이 다릅니다');
+	expect(calls).toHaveLength(1);
+	version = '1';
+	accept({ state: 'rejected', code: 'bad', message: '검사 거절', commit }, 422);
+	const rejected = await cli(['check']);
+	expect(rejected.stderr).toContain(commit);
+	expect(rejected.stderr).toContain('검사 거절');
+	accept({ state: 'checked', commit, errors: [] });
+	expect((await cli(['save'])).code).toBe(1);
+	reply = (res) => { res.destroy(); };
+	expect((await cli(['catchup'])).stderr).toContain('hub status');
+	expect(calls.filter((call) => call.method === 'POST')).toHaveLength(3);
+});
+
+it('빈 덱을 오직 확인한 사본에 하나만 만들고 같은 id로 동시에 실행해도 덮어쓰지 않는다', async () => {
+	const path = join(decks, 'blank', 'deck.json');
+	const results = await Promise.all([cli(['deck', 'new', 'blank']), cli(['deck', 'new', 'blank'])]);
+	expect(results.map((r) => r.code).sort()).toEqual([0, 1]);
+	expect(results.find((r) => !r.code)?.stdout).toContain(path);
+	const before = await readFile(path, 'utf8');
+	expect((await cli(['deck', 'new', 'blank'])).code).toBe(1);
+	expect(await readFile(path, 'utf8')).toEqual(before);
+	expect(await openDeck({ contentRoot: root, id: 'blank', scenes: { scenes: [] } })).toMatchObject({
+		ok: true, deck: { id: 'blank', segments: [], theme: 'default' }
+	});
+	expect(await git(root, 'rev-parse', 'HEAD')).toBe(commit);
+	expect(calls.filter((c) => c.method === 'POST').every((c) => JSON.stringify(c.body).includes('"action":"status"'))).toBe(true);
+});
+
+it('다른 사본·쓰기 주체·충돌 상태와 요청 중 바뀐 폴더·링크·HEAD를 거절한다', async () => {
+	await mkdir(decks, { recursive: true });
+	const args = ['deck', 'new', 'unsafe'];
+	for (const other of [{ owner: 'hub' }, { active: true }, { branch: 'other' }, { commit: 'b'.repeat(40) }, { root: live }]) {
+		accept({ ...ready(), ...other });
+		expect((await cli(args)).code).toBe(1);
+	}
+	const outside = join(fixture.dir, 'outside');
+	await mkdir(outside);
+	reply = async (res) => {
+		await rename(decks, decks + '-old');
+		await symlink(outside, decks);
+		json(res, ready());
+	};
+	expect((await cli(args)).code).toBe(1);
+	expect((await cli(args)).code).toBe(1);
+	expect(await readdir(outside)).toEqual([]);
+	await rename(decks, decks + '-link');
+	await rename(decks + '-old', decks);
+	const prior = await readdir(decks);
+	reply = async (res) => {
+		await git(root, 'commit', '--allow-empty', '-m', 'concurrent commit');
+		json(res, ready());
+	};
+	expect((await cli(args)).code).toBe(1);
+	expect(await readdir(decks)).toEqual(prior);
+	commit = await git(root, 'rev-parse', 'HEAD');
+});
+
+it('PDF 출력 파일 이름으로 옵션을 소비하지 않고 ./로 시작하는 파일은 인자로 읽는다', async () => {
+	for (const args of [['--out', '--engine'], ['--out=-x'], ['--out', '--', 'out.pdf']]) {
+		const result = await cli(['pdf', 'demo', ...args]);
+		expect(result.code).toBe(2);
+		expect(result.stderr).toContain('쓰는 법');
+	}
+	const result = await cli(['pdf', 'demo', '--out', './-x', '--content', '없는폴더']);
+	expect(result.stderr).toContain('내용 폴더가 없다');
+	expect(calls).toEqual([]);
+});

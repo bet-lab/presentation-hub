@@ -12,7 +12,7 @@ export function commandRepositoryId(realCommonDir: string): string {
 }
 
 /** 현재 폴더가 속한 실제 연결 워크트리의 등록 정보만 읽는다. */
-export async function landCommandFromCheckout(cwd: string, env: NodeJS.ProcessEnv): Promise<LandCommandJson | null> {
+export async function commandCheckout(cwd: string, env: NodeJS.ProcessEnv) {
 	const gitEnv = Object.fromEntries(Object.entries(env).filter(([name]) => !name.startsWith('GIT_')));
 	const git = async (...args: string[]) =>
 		(await run('git', args, { cwd, env: gitEnv, encoding: 'utf8', timeout: 5_000, maxBuffer: 16 * 1024 * 1024 })).stdout;
@@ -31,5 +31,15 @@ export async function landCommandFromCheckout(cwd: string, env: NodeJS.ProcessEn
 	const branch = lines.find((line) => line.startsWith(`branch ${HEADS}`))?.slice(`branch ${HEADS}`.length);
 	const commit = lines.find((line) => line.startsWith('HEAD '))?.slice('HEAD '.length);
 	if (commit === undefined || /^0+$/.test(commit)) return null;
-	return readLandCommand({ branch, checkout: { repository: commandRepositoryId(common), commit } });
+	const command = readLandCommand({ branch, checkout: { repository: commandRepositoryId(common), commit } });
+	if (!command?.checkout) return null;
+	if (entries.filter((block) => block.split('\0').includes('branch ' + HEADS + branch)).length !== 1) return null;
+	return { root, commonDir: common, gitDir: admin, branch: command.branch, checkout: command.checkout };
+}
+
+export type CommandCheckout = NonNullable<Awaited<ReturnType<typeof commandCheckout>>>;
+
+export async function landCommandFromCheckout(cwd: string, env: NodeJS.ProcessEnv): Promise<LandCommandJson | null> {
+	const found = await commandCheckout(cwd, env);
+	return found && { branch: found.branch, checkout: found.checkout };
 }
