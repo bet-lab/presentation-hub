@@ -264,6 +264,53 @@ const isFullscreen = (page: Page): Promise<boolean> =>
 		return (document.fullscreenElement ?? null) !== null || (prefixed !== undefined && prefixed !== null);
 	});
 
+test.describe('휴대폰 발표', () => {
+	test.use({ hasTouch: true, isMobile: true, viewport: { width: 390, height: 844 } });
+
+	test('오른쪽과 왼쪽을 탭하면 한 자리씩 왕복하고 단추는 따로 동작한다', async ({ page }) => {
+		await open(page);
+		await page.touchscreen.tap(310, 420);
+		await ready(page);
+		expect(await placeOf(page)).toBe(1);
+		await page.evaluate(() => {
+			const button = document.createElement('button');
+			button.style.cssText = 'position:fixed;top:10px;right:10px;z-index:10';
+			button.textContent = '열기';
+			button.onclick = () => { button.textContent = '열림'; };
+			document.body.append(button);
+		});
+		await page.getByRole('button', { name: '열기', exact: true }).tap();
+		await expect(page.getByRole('button', { name: '열림' })).toBeVisible();
+		await ready(page);
+		expect(await placeOf(page)).toBe(1);
+		await page.touchscreen.tap(80, 420);
+		await ready(page);
+		expect(await placeOf(page)).toBe(0);
+	});
+
+	test('가로로 쓸면 방향에 따라 넘기고 세로 움직임은 무시한다', async ({ page }) => {
+		await open(page);
+		/** 양쪽 엔진에서 같은 시작점과 끝점으로 한 손가락의 이동을 보낸다. */
+		const swipe = async (x: number, y: number): Promise<void> => {
+			await page.evaluate(([endX, endY]) => {
+				for (const name of ['touchstart', 'touchmove', 'touchend']) {
+					const point = { identifier: 1, clientX: name === 'touchstart' ? 195 : endX, clientY: name === 'touchstart' ? 420 : endY };
+					const event = new Event(name, { bubbles: true, cancelable: true });
+					Object.assign(event, { touches: name === 'touchend' ? [] : [point], changedTouches: [point] });
+					document.body.dispatchEvent(event);
+				}
+			}, [x, y]);
+			await ready(page);
+		};
+		await swipe(65, 430);
+		expect(await placeOf(page)).toBe(1);
+		await swipe(210, 250);
+		expect(await placeOf(page)).toBe(1);
+		await swipe(325, 410);
+		expect(await placeOf(page)).toBe(0);
+	});
+});
+
 test.describe('예제 덱의 발표', () => {
 	test('키로 1에서 9까지 갔다가 1로 돌아온다', async ({ page }) => {
 		const errors = watchErrors(page);
