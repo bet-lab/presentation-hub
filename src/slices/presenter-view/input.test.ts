@@ -18,19 +18,19 @@ function observe(card = '/decks/demo/card?input=opened', path = '/decks/demo/pre
 	const frame = FrameAddress.parse(card, window.location.href);
 	if (!(frame instanceof FrameAddress)) throw new Error('같은 출처의 카드 주소여야 한다');
 	const changes: boolean[] = [];
-	const streams: Events[] = [];
+	const streams: { readonly closed: boolean; greet(revision: string): void }[] = [];
 	const responses: PromiseWithResolvers<Response>[] = [];
 	/** 닫힌 연결도 늦은 인사를 보낼 수 있는 시험 운반. */
-	class Events extends EventTarget {
-		closed = false;
-		constructor() {
-			super();
-			streams.push(this);
-		}
-		close() { this.closed = true; }
-		greet(revision: string) {
-			this.dispatchEvent(new MessageEvent('decks', { data: JSON.stringify({ revision }) }));
-		}
+	function Events() {
+		const target = new EventTarget();
+		let closed = false;
+		streams.push({
+			get closed() { return closed; },
+			greet(revision) {
+				target.dispatchEvent(new MessageEvent('decks', { data: JSON.stringify({ revision }) }));
+			}
+		});
+		return Object.assign(target, { close() { closed = true; } });
 	}
 	vi.stubGlobal('EventSource', Events);
 	vi.stubGlobal('fetch', () => {
