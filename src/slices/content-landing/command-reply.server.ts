@@ -2,6 +2,7 @@ import { isDeepStrictEqual } from 'node:util';
 import { requestCheckout } from './command-checkout.server.ts';
 import { REPLY_BYTES, readReplyResponse, type ReplyCommandJson, type ReplyUpdate } from './command-reply.wire.ts';
 import { readCommandBody } from './command-response.server.ts';
+import { validWorkspace } from './library.wire.ts';
 import type { ReplyPorts } from './ports.ts';
 
 type Options = { status?: string; reply?: string; stdin?: boolean };
@@ -43,7 +44,7 @@ export async function replyToRequest(
 	if (!file) throw new Error('덱 id와 요청 id를 확인하세요.');
 	const change = await update(options);
 	const here = await requestCheckout(cwd, env).catch(() => null);
-	if (!here) throw new Error('라이브 또는 hub try로 받은 파일 편집용 작업 사본에서 실행하세요.');
+	if (!here || !validWorkspace(here.branch)) throw new Error('라이브 또는 hub try로 받은 파일 편집용 작업 사본에서 실행하세요.');
 	const { root, branch, checkout } = here;
 	const target = { root, branch, checkout, deck, id };
 	const command: ReplyCommandJson = { ...target, action: 'reply', ...change };
@@ -70,9 +71,12 @@ export async function replyToRequest(
 		throw new Error('요청 파일과 커밋을 확인하지 못해 답을 보내지 않았습니다. 허브 서버와 작업 사본을 확인하세요.');
 	}
 	const { at, text, target: subject } = current.request;
+	const expected = { id, at, text, target: subject, ...change };
+	const unchanged = isDeepStrictEqual(current.request, expected);
 	const saved = await exchange(command, current.etag);
 	if (saved?.state !== 'saved' || saved.head.length !== checkout.commit.length ||
-		!isDeepStrictEqual(saved.request, { id, at, text, target: subject, ...change })) {
+		(saved.head === current.head) !== unchanged || (saved.etag === current.etag) !== unchanged ||
+		!isDeepStrictEqual(saved.request, expected)) {
 		const hint = branch === 'main' ? '' : ' hub status로 실험 상태도 확인하세요.';
 		throw new Error(`저장 결과를 확인하지 못했습니다. 재전송하지 말고 ${branch}의 ${file}와 HEAD를 확인하세요.${hint}`);
 	}
