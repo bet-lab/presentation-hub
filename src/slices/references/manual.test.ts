@@ -19,11 +19,19 @@ it('같은 역할끼리 순서대로 연결하며 사라진 자동값은 되살�
 	});
 });
 
-it('새 차트에서 사라진 자동 계열 대신 직접 적은 축 두께만 남긴다', () => {
+it('새 차트에서 사라진 눈금 서체는 버려도 직접 적은 축 두께와 그 축의 색은 남긴다', () => {
 	const width = value(2, 'manual');
 	const old = { chart: { axis: { width, color: { value: '#123456', spread: 0, source: 'pdf' } },
 		tickFont: { value: 'Serif', spread: 0, source: 'pdf' } } };
 	expect(carryManual(old, {})).toEqual({ chart: { axis: old.chart.axis } });
+});
+
+it('자동 계열이 줄어도 사람이 정한 세 번째 선 색을 두 번째로 당기지 않는다', () => {
+	const previous = ['#113355', '#331144', '#ff8800', '#ffff00'].map((color, i) =>
+		({ value: color, spread: 0, source: i === 2 ? 'manual' : 'pdf' }));
+	const current = [{ value: '#554433', spread: 0, source: 'pdf' }];
+	expect(carryManual({ chart: { lines: previous } }, { chart: { lines: current } }))
+		.toEqual({ chart: { lines: [current[0], previous[1], previous[2]] } });
 });
 
 it('임의 크기와 출처에서 수동 수정은 보존하고 동일 입력으로 반복해도 결과는 같다', () => {
