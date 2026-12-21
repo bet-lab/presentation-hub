@@ -1,14 +1,14 @@
 // 허브 서버의 조립. 설정, 알림, 감시 빌드를 서버가 뜰 때 한 번 만들고 라우트가 부를 함수로 묶는다.
 // 라이브는 내용 뿌리 하나를 감시 빌드한다. 작업 공간(/w/<이름>/)은 문(workspaces 의 WorkspaceGate)이 이름을 워크트리 경로로 풀어
-// 열고, 세대 풀(stage-build 의 GenerationPool)이 작업 공간마다 감시 빌드를 돌린다. 작업 공간의 메서드는 문을 먼저 한 번 연 뒤
-// 문이 돌려준 이름과 경로로 풀의 세대를 잇는다. 404 는 requireWorkspace 가, 503 은 풀의 current 가 던진다.
+// 열고, 세대 풀(stage-build 의 GenerationPool)이 작업 공간마다 감시 빌드를 돌린다. 문이 돌려준 이름과 경로로 풀의 세대를 잇는다.
+// 목록이 자동으로 청한 그림은 기존 감시만 쓴다. 감시가 멈췄으면 문이나 풀의 current 가 503 을 던진다.
 import { openDeckWithMedia } from '../open-deck.server.ts';
 import { join } from 'node:path';
 import { error } from '@sveltejs/kit';
 import { createNotifier } from '../../platform/notify.server.ts';
 import { readHubSettings } from '../../platform/settings.server.ts';
 import { captureMedia } from '../../platform/capture-server.server.ts';
-import { createThumbnails } from '../../slices/capture/index.server.ts';
+import { createThumbnails, type ReadThumbnail } from '../../slices/capture/index.server.ts';
 import { previewDeck } from '../../slices/scene-catalog/index.server.ts';
 import { expandDeck } from '../../slices/timeline/index.ts';
 import { listDecks, openDeck, presenterDeck, segmentMediaUses, type DeckListJson } from '../../slices/deck-catalog/index.server.ts';
@@ -137,7 +137,7 @@ export type HubApp = {
 	workspaces(): Promise<BrowserWorkspaceListJson>;
 	/**
 	 * 작업 공간(/w/<이름>)을 열고 그 이름을 준다. name 은 주소의 이름이다. 열 수 없으면 404 를 던진다.
-	 * 아래 작업 공간 메서드(workspaceEvents 빼고)는 모두 이렇게 먼저 한 번 연다. 열면 그 작업 공간의 감시 빌드가 돌고,
+	 * 알림과 목록의 자동 썸네일을 뺀 작업 공간 메서드는 모두 이렇게 먼저 한 번 연다. 열면 그 작업 공간의 감시 빌드가 돌고,
 	 * 감시 한도에 찼으면 가장 오래 열지 않은 작업 공간의 감시가 멈춘다
 	 */
 	workspaceHome(name: string): Promise<{ name: string }>;
@@ -184,8 +184,8 @@ export function compose(env: NodeJS.ProcessEnv): HubApp {
 	const pictures = createThumbnails({
 		cacheDir: settings.cacheDir, engine: settings.captureEngine, serveMedia: captureMedia(shelf.serve), verifyMedia: shelf.verified
 	});
-	const thumbnail = (request: Request, target: ThumbnailTarget, contentRoot: string, current: () => Promise<GenerationsJson>) =>
-		pictures.serve(request, async (document) => {
+	const thumbnail = (request: Request, target: ThumbnailTarget, contentRoot: string, current: () => Promise<GenerationsJson>): ReadThumbnail =>
+		async (document) => {
 			const snapshot = await current();
 			const scenes = sceneMetasOf(snapshot);
 			return thumbnailSource(snapshot, target, new URL(request.url).searchParams, document, {
@@ -195,18 +195,20 @@ export function compose(env: NodeJS.ProcessEnv): HubApp {
 				hashes: (segment) => segmentMediaUses([segment], scenes).map(({ ref }) => ref.slice('media:'.length)),
 				hasMedia: shelf.verified
 			});
-		});
+		};
 	/** 작업 공간을 열고, 문이 돌려준 이름의 지금 세대와 함께 준다 */
 	const openWorkspace = async (name: string): Promise<{ name: string; path: string; generations: GenerationsJson }> => {
 		const opened = await requireWorkspace(gate, name);
 		return { ...opened, generations: await pool.current({ name: opened.name }) };
 	};
 	return {
-		thumbnail: (request, target) => thumbnail(request, target, settings.contentRoot, generations.current),
-		workspaceThumbnail: async (name, request, target) => {
-			const opened = await requireWorkspace(gate, name);
-			return thumbnail(request, target, opened.path, () => pool.current({ name: opened.name }));
-		},
+		thumbnail: (request, target) => pictures.serve(request, thumbnail(request, target, settings.contentRoot, generations.current)),
+		workspaceThumbnail: (name, request, target) => pictures.serve(request, {
+			async open(signal, fromList) {
+				const opened = await requireWorkspace(gate, name, { signal, watchedOnly: fromList });
+				return thumbnail(request, target, opened.path, () => pool.current({ name: opened.name }));
+			}
+		}),
 		stage: async () => stageScreen(await generations.current()),
 		summary: async () => generationSummary(await generations.current()),
 		embedTestPage: (deck, at) =>

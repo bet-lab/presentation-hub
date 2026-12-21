@@ -1,10 +1,14 @@
 import { createHash } from 'node:crypto';
+import * as kit from '@sveltejs/kit';
 import { createCaptureBrowser, type WithPage } from '../../platform/capture-browser.server.ts';
+import { readWhileActive } from '../../platform/read-while-active.server.ts';
 import { startCaptureServer } from '../../platform/capture-server.server.ts';
 import type { ReadThumbnail, ServeMedia, ThumbnailInput } from './ports.ts';
 import { captureScreens } from './stops.server.ts';
 import { thumbnailCache } from './thumbnail-cache.server.ts';
 
+/** 작업 공간은 요청당 한 번만 연다. 거기에서 얻은 읽기 함수로 촬영 전후의 입력을 확인한다. */
+type Source = ReadThumbnail | { open(signal: AbortSignal, fromList: boolean): Promise<ReadThumbnail> };
 type Picture = { bytes: Uint8Array; hit: boolean; sent?: ReadonlySet<string> };
 type Current = {
 	read(document: boolean): Promise<ThumbnailInput | null>;
@@ -16,17 +20,10 @@ type JobKey = string | symbol;
 const fail = (status: number, message: string) => new Response(message, { status, headers: { 'cache-control': 'no-store' } });
 const changed = () => fail(409, '그림을 준비하는 동안 입력이 바뀌었습니다.');
 
-/** 중단할 수 없는 조회는 결과를 기다리지 않는다. 뒤늦은 거절도 race가 받는다. */
-async function readWhileActive<T>(signal: AbortSignal, read: () => Promise<T>): Promise<T | null> {
-	if (signal.aborted) return null;
-	const cancelled = Promise.withResolvers<null>();
-	const cancel = () => cancelled.resolve(null);
-	signal.addEventListener('abort', cancel, { once: true });
-	try {
-		return await Promise.race([read(), cancelled.promise]);
-	} finally {
-		signal.removeEventListener('abort', cancel);
-	}
+/** 목록의 그림에는 세대와 알림 차례가 함께 붙는다. 세대만 붙인 주소는 직접 여는 요청이다. */
+function fromList(request: Request): boolean {
+	const query = new URL(request.url).searchParams;
+	return query.has('generation') && query.has('revision');
 }
 
 async function shoot(input: ThumbnailInput, serveMedia: ServeMedia, withPage: WithPage, signal: AbortSignal) {
@@ -61,7 +58,7 @@ async function shoot(input: ThumbnailInput, serveMedia: ServeMedia, withPage: Wi
 	}
 }
 
-/** 첫 유효 요청만 문서를 만든다. 뒤에 있는 요청도 확인해 더는 그림을 받을 수 없는 요청은 즉시 끝낸다. */
+/** 첫 유효 요청만 문서를 만든다. 뒤에 있는 요청도 확인해 무효 요청을 대기 목록에서 즉시 뺀다. */
 async function firstCurrent(waiting: Set<Current>, document: boolean) {
 	let first: ThumbnailInput | null = null;
 	for (const current of waiting) {
@@ -72,7 +69,8 @@ async function firstCurrent(waiting: Set<Current>, document: boolean) {
 				continue;
 			}
 			waiting.delete(current);
-			current.invalid.resolve(null);
+			// 저장 직전 마지막 입력까지 바뀌면 작업이 임시 파일을 걷고 null을 돌려준다. 취소는 leave가 즉시 알린다.
+			if (document || waiting.size > 0) current.invalid.resolve(null);
 		} catch (cause) {
 			waiting.delete(current);
 			current.invalid.reject(cause);
@@ -139,9 +137,7 @@ export function createThumbnails(o: {
 	};
 
 	/** 응답 직전 각 요청의 입력을 다시 확인한다. 재사용할 수 없는 그림에는 조건부 요청을 적용하지 않는다. */
-	const serve = async (request: Request, read: ReadThumbnail): Promise<Response> => {
-		// 첫 조회와 작업에서 빠진 뒤의 재검사도 허브 종료와 개별 취소를 함께 따른다.
-		const signal = AbortSignal.any([request.signal, shutdown.signal]);
+	const serve = async (request: Request, read: ReadThumbnail, signal: AbortSignal): Promise<Response> => {
 		const input = await readWhileActive(signal, () => read(false));
 		if (!input || signal.aborted) return changed();
 		if ('status' in input) return fail(input.status, input.message);
@@ -219,12 +215,17 @@ export function createThumbnails(o: {
 		await Promise.allSettled([...jobs.values()].map((job) => job.result));
 	};
 	return {
-		serve: async (request: Request, read: ReadThumbnail) => {
+		serve: async (request: Request, source: Source) => {
+			const signal = AbortSignal.any([request.signal, shutdown.signal]);
+			// 여는 문에서 줄을 서거나 감시를 멈추는 동안에도 바로 답한다. 열기 자체의 404·503은 라우트에 맡긴다.
+			const read = typeof source === 'function' ? source : await readWhileActive(signal, () => source.open(signal, fromList(request)));
+			if (!read || signal.aborted) return changed();
 			try {
-				return await serve(request, read);
+				return await serve(request, read, signal);
 			} catch (error) {
-				if (shutdown.signal.aborted || request.signal.aborted) return changed();
-				console.error('썸네일 촬영 실패', error);
+				if (signal.aborted) return changed();
+				// 작업 공간을 연 뒤에도 다른 요청이 그 감시를 밀어낼 수 있다.
+				if (typeof source === 'function' || !kit.isHttpError(error, 503)) console.error('썸네일 촬영 실패', error);
 				return fail(503, '그림을 만들지 못했습니다.');
 			}
 		},
