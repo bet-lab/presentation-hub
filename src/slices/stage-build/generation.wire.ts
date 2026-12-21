@@ -48,7 +48,7 @@ export type BuildErrorJson = { rule: string; scene: string | null; message: stri
  */
 export type BuiltGenerationJson = { dir: string; manifest: ManifestJson; themeErrors: ThemeErrorJson[] };
 /** 빌더와 허브 사이에서만 쓰는 원본 상태. manifest와 브라우저 알림에는 싣지 않는다. */
-export type SourcePinJson = [base: 'hub-src' | 'content', path: string, stamp: string];
+export type SourcePinJson = [base: 'hub-src' | 'content', path: string, stamp: string, digest?: string];
 export type SkippedJson = { root: 'hub' | 'content'; path: string; reason: string };
 type ScanNotes = { skipped?: SkippedJson[] };
 export type BuildJson = (({ ok: true; sourcePins?: SourcePinJson[] } & BuiltGenerationJson) | { ok: false; errors: BuildErrorJson[] }) & ScanNotes;
@@ -190,10 +190,11 @@ const ManifestShape = v.object({
 const ThemeErrorShape = v.object({ theme: v.string(), rule: v.string(), message: v.string() });
 
 const skipped = v.exactOptional(v.array(v.object({ root: v.picklist(['hub', 'content']), path: v.string(), reason: v.string() })));
+const sourcePin = [v.picklist(['hub-src', 'content']), v.string(), v.string()] as const;
 const BuildShape = v.variant('ok', [
 	v.object({
 		skipped, ok: v.literal(true), dir: v.string(), manifest: ManifestShape, themeErrors: v.array(ThemeErrorShape),
-		sourcePins: v.optional(v.array(v.tuple([v.picklist(['hub-src', 'content']), v.string(), v.string()])))
+		sourcePins: v.exactOptional(v.array(v.union([v.strictTuple([...sourcePin, digest]), v.strictTuple(sourcePin)])))
 	}),
 	v.object({ skipped, ok: v.literal(false), errors: v.array(ErrorShape) })
 ]);

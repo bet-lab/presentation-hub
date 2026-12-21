@@ -220,7 +220,7 @@ it.for(['통과', '불일치'])('감시보다 먼저 장면을 깨뜨리면 %s �
 
 it('두 번째 서버가 A를 재사용해 게시 잠금을 잡은 뒤 장면을 지워도 A와 첫 검증 기록이 남는다', async (ctx) => {
 	// 알림이 아예 유실돼도 직접 찾은 경로로 재빌드해야 한다.
-	vi.spyOn(tree, 'watchTree').mockReturnValue({ close() {} });
+	vi.spyOn(tree, 'watchTree').mockReturnValue({ close() {}, checkpoint() {} });
 	const { open, pointer, build, record, common } = await start(ctx, undefined, 'sample-card');
 	const before = await pointer();
 	const saved = await record();

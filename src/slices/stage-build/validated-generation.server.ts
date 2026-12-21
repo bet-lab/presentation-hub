@@ -23,10 +23,10 @@ async function filesOf(root: string) {
 }
 
 /** 검증 사본이 살아 있을 때 캐시 안에 준비한다. 쓰기가 성공해야 /g 에서 찾을 수 있는 이름이 된다. */
-export async function withPreparedGeneration(
+export async function withPreparedGeneration<T>(
 	cacheDir: string, candidate: BuiltGenerationJson,
-	use: (generation: BuiltGenerationJson, install: () => Promise<void>) => Promise<boolean>
-): Promise<boolean> {
+	use: (generation: BuiltGenerationJson, install: () => Promise<void>) => Promise<T>
+): Promise<T> {
 	const { id } = candidate.manifest;
 	if (GenerationId.parse(id) instanceof InvalidGenerationId || candidate.themeErrors.length) {
 		throw new Error('게시할 수 없는 후보 세대다');

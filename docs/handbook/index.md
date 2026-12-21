@@ -19,7 +19,7 @@ catalog_schema: 1
 
 > 차례 8 A에서는 [라이브 쓰기와 복구](architecture.md#짓는-차례-8-a-라이브-쓰기와-복구)를 지원한다. 허브 밖에서 고친 파일은 [변경 검토](operations.md#라이브-변경-검토)에서 확인한다. [쓰기와 복구 시험](verification.md#라이브-쓰기와-복구)은 임시 홈과 별도 Git 저장소에서 실행한다. [전역 훅 전달](operations.md#전역-훅을-쓰는-기기)은 관리자가 확인한 구성에서만 허용한다.
 
-> 차례 8 B에서는 [`hub land`](../../skills/landing-content/SKILL.md)로 실험에 커밋한 내용을 라이브에 반영한다. [쓰기 순서와 중단 복구](architecture.md#쓰기-순서와-중단-복구), [구독과 여러 창](architecture.md#읽기와-여러-창의-알림), [반영 검사](verification.md#실험-반영과-라이브-갱신)에서 처리와 확인 방법을 볼 수 있다.
+> 차례 8 B에서는 [`hub land`](../../skills/landing-content/SKILL.md)로 실험에 커밋한 내용을 라이브에 반영한다. 게시하기 전에 검사한 사본과 라이브의 원본을 다시 대조한다. [쓰기 순서와 중단 복구](architecture.md#쓰기-순서와-중단-복구), [구독과 여러 창](architecture.md#읽기와-여러-창의-알림), [반영 검사](verification.md#실험-반영과-라이브-갱신)에서 처리와 확인 방법을 볼 수 있다.
 
 ## Catalog
 

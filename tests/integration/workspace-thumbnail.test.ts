@@ -26,7 +26,7 @@ vi.mock('../../src/slices/stage-build/watch.server.ts', () => {
 		createGenerations,
 		createGenerationWatch: () => ({
 			generations: createGenerations(), snapshot,
-			pause: async () => {}, checkpoint: () => {}, resume: () => {}, adopt: vi.fn()
+			pause: async () => {}, checkpoint: () => {}, resume: () => {}, adopt: vi.fn(), sourcesFor: vi.fn()
 		})
 	} satisfies typeof import('../../src/slices/stage-build/watch.server.ts');
 });

@@ -1,6 +1,6 @@
 /** 빌드한 CLI와 adapter-node를 예제 사본의 Git에만 연결한다. 운영 주소·사용자 설정·원격 없이 시험한다. */
 import { execFile } from 'node:child_process';
-import { mkdir, readFile, stat, unlink, writeFile } from 'node:fs/promises';
+import { mkdir, readFile, readlink, rename, stat, unlink, writeFile } from 'node:fs/promises';
 import { request } from 'node:http';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -41,7 +41,7 @@ async function commit(root: string) {
 	return (await git('rev-parse', 'HEAD')).trim();
 }
 
-async function setup(format: 'sha1' | 'sha256' = 'sha1') {
+async function setup(format: 'sha1' | 'sha256' = 'sha1', bake = false) {
 	const content = await copyExampleContent();
 	cleanup.push(content.cleanup);
 	const { root } = content;
@@ -50,6 +50,7 @@ async function setup(format: 'sha1' | 'sha256' = 'sha1') {
 	await writeFile(join(root, '.gitignore'), 'node_modules/\n');
 	// 통합 시험에서는 그려 보는 검사를 요구하지 않는 장면을 쓴다. 브라우저 시험은 원래 예제의 미리보기까지 검사한다.
 	await unlink(join(root, 'scenes/sample-card/preview.json'));
+	if (bake) await rename(join(root, 'decks'), join(dirname(root), 'examples'));
 	await putDeck(root, 'book', book('처음'));
 	await mkdir(join(root, 'write-tests'));
 	await writeFile(join(root, file), title('처음'));
@@ -58,11 +59,15 @@ async function setup(format: 'sha1' | 'sha256' = 'sha1') {
 	const draft = join(home, 'book');
 	await git('worktree', 'add', '--quiet', '-b', branch, draft, 'main');
 	const head = async () => (await git('rev-parse', 'HEAD')).trim();
-	const start = async (barrier?: BuilderBarrier) => {
+	const start = async (barrier?: BuilderBarrier, hook?: string) => {
 		const hub = await startHub({
 			content: root,
-			nodeArgs: barrier && ['--import', fileURLToPath(new URL('../helpers/swap-builder.ts', import.meta.url))],
+			nodeArgs: [
+				...(barrier ? ['--import', fileURLToPath(new URL('../helpers/swap-builder.ts', import.meta.url))] : []),
+				...(hook ? ['--import', hook] : [])
+			],
 			env: {
+				...(bake ? { HUB_TEST_SKIP_BAKE: '0', HUB_DATA_DIR: join(home, 'data') } : {}),
 				HOME: home, XDG_CONFIG_HOME: home, HUB_TEST_WRITE_RESOURCES: '1', HUB_TEST_PAGES: '1',
 				pnpm_config_offline: 'true', PH_TEST_BUILDER: barrier?.builderJs ?? ''
 			}
@@ -422,4 +427,69 @@ it('관리 실험은 저장소를 확인한 뒤 저장 전 커밋을 넘기고 �
 	expect(calls).toEqual([expected, expected, expected]);
 	expect(checked).toEqual([saved]);
 	expect(await head()).toBe(saved);
+});
+
+it('실험 반영 뒤 실제 라이브 원본을 대조해 한 번만 게시하고 자동 굽기까지 마친다', { timeout: 120_000 }, async () => {
+	const { root, draft, cli, start } = await setup('sha1', true);
+	const barrier = await builderBarrier();
+	cleanup.push(barrier.cleanup);
+	const hub = await start(barrier);
+	const output = join(dirname(root), 'data/bakes/book');
+	const ready = async () => {
+		await expect.poll(async () => (await list(hub)).decks[0]?.bake.state, { timeout: 45_000 }).toBe('ready');
+		return readlink(join(output, '.current'));
+	};
+	const first = await ready();
+	const before = await list(hub);
+	const events = await subscribe(hub, before);
+	const builds = await barrier.starts();
+	const source = await readFile(join(draft, component), 'utf8');
+	await writeFile(join(draft, component), source.replace('<h2>', '<h2>실험 '));
+	await putDeck(draft, 'book', book('두 번째'));
+	await commit(draft);
+	const landed = await cli(hub, draft);
+	expect(landed.code, landed.output + hub.output()).toBe(0);
+	const after = await list(hub);
+	expect(after.generation).not.toBe(before.generation);
+	expect(await ready()).not.toBe(first);
+	expect(await readFile(join(output, 'latest/deck.html'), 'utf8')).toContain('두 번째');
+	expect(await barrier.starts()).toBe(builds + 1);
+	expect(events().filter(([name]) => name === 'build')).toEqual([notices(before)[0], notices(after)[0]]);
+});
+
+it('기록 삭제 직후 외부에서 저장한 덱과 장면은 후보로 게시하지 않고 같은 서버에서 다시 빌드한다', { timeout: 90_000 }, async () => {
+	const { root, draft, head, start } = await setup();
+	await putDeck(draft, 'book', book('실험'));
+	const commitId = await commit(draft);
+	const hook = join(dirname(root), 'after-journal.mjs');
+	// 서버가 파일·인덱스를 다 맞춘 직후, 감시 알림보다 먼저 두 파일을 바꾼다.
+	await writeFile(hook, `
+		import fs from 'node:fs';
+		import { syncBuiltinESMExports } from 'node:module';
+		const unlink = fs.unlinkSync;
+		fs.unlinkSync = (file) => {
+			unlink(file);
+			if (file !== ${JSON.stringify(join(root, journal))}) return;
+			fs.unlinkSync = unlink;
+			fs.writeFileSync(${JSON.stringify(join(root, deck))}, ${JSON.stringify(book('밖에서 저장'))});
+			const path = ${JSON.stringify(join(root, component))};
+			fs.writeFileSync(path, fs.readFileSync(path, 'utf8').replace('<h2>', '<h2>외부 '));
+		};
+		syncBuiltinESMExports();
+	`);
+	const hub = await start(undefined, hook);
+	const before = await list(hub);
+	const events = await subscribe(hub, before);
+	const response = await post(hub, { branch });
+	expect(await head()).toBe(commitId);
+	expect(await readFile(join(root, deck), 'utf8')).toBe(book('밖에서 저장'));
+	expect(await readFile(join(root, component), 'utf8')).toContain('외부 ');
+	expect(response.status).toBe(409);
+	expect(await response.json()).toMatchObject({ state: 'rejected', code: 'external' });
+	await expect.poll(async () => (await list(hub)).generation, { timeout: 25_000 }).not.toBe(before.generation);
+	const after = await list(hub);
+	expect(after.decks.find((item) => item.id === 'book')?.title).toBe('밖에서 저장');
+	expect(events().filter(([name]) => name === 'build')).toEqual([notices(before)[0], notices(after)[0]]);
+	expect(await (await fetch(hub.url + review)).json()).toMatchObject({ state: 'changed' });
+	expect((await post(hub, { branch })).status).toBe(409);
 });

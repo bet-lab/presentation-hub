@@ -8,9 +8,10 @@ import {
 	type BuildEventJson,
 	type BuildRequestJson,
 	type BuiltGenerationJson,
-	type GenerationsJson
+	type GenerationsJson,
+	type SourcePinJson
 } from './generation.wire.ts';
-import { affected, sourceChanges, type SourceUse } from './source-check.server.ts';
+import { affected, liveSourcePins, sourceChanges, type SourceUse } from './source-check.server.ts';
 import { serveGenerationFile } from './serve.server.ts';
 import { DEFAULT_WATCH_MODE, watchTree, type TreeWatch, type WatchMode } from './tree-watch.server.ts';
 
@@ -76,6 +77,7 @@ export function createGenerationWatch(o: Options, startBlocked = false) {
 	let generation: BuiltGenerationJson | null = null;
 	let lastBuild: BuildEventJson | null = null;
 	let changes: ReturnType<typeof sourceChanges> | undefined;
+	let pins: SourcePinJson[] | undefined;
 	let inputs = new Map<string, string[]>();
 	// 게시 중 앞당긴 훑기에서 이미 받은 경로를 두 번 알리지 않는다.
 	let missing: Map<string, WatchChangeJson> | undefined;
@@ -86,6 +88,14 @@ export function createGenerationWatch(o: Options, startBlocked = false) {
 	let confirmAdopted = false;
 	let cleanup: Promise<void> | undefined;
 	const stop = new AbortController();
+
+	// 같은 빌드의 원본 상태와 의존 표를 한 번에 교체한다. 실패 뒤 복구 알림에도 직전 표가 필요하다.
+	const remember = (next: BuiltGenerationJson, sources: SourcePinJson[] | undefined) => {
+		generation = next;
+		inputs = new Map(next.manifest.sceneInputs);
+		pins = sources;
+		changes = pins && sourceChanges(request, pins);
+	};
 
 	const buildOnce = async (): Promise<void> => {
 		if (paused) {
@@ -114,13 +124,11 @@ export function createGenerationWatch(o: Options, startBlocked = false) {
 			pendingHub ||= buildingHub;
 			return;
 		}
-		if (confirming && reply.ok && !reply.themeErrors.length && reply.manifest.id === generation?.manifest.id) return;
 		const event = buildEventOf(reply);
 		if (reply.ok) {
-			generation = { dir: reply.dir, manifest: reply.manifest, themeErrors: reply.themeErrors };
-			// 같은 빌드의 원본 상태와 의존 표를 한 번에 교체한다. 실패 뒤 복구 알림에도 직전 표가 필요하다.
-			inputs = new Map(reply.manifest.sceneInputs);
-			changes = reply.sourcePins ? sourceChanges(request, reply.sourcePins) : undefined;
+			const same = confirming && !reply.themeErrors.length && reply.manifest.id === generation?.manifest.id;
+			remember({ dir: reply.dir, manifest: reply.manifest, themeErrors: reply.themeErrors }, reply.sourcePins);
+			if (same) return;
 		}
 		lastBuild = event;
 		try {
@@ -254,8 +262,16 @@ export function createGenerationWatch(o: Options, startBlocked = false) {
 			contentWatch?.checkpoint();
 			pendingContent = false;
 		},
-		adopt(next: BuiltGenerationJson) {
-			generation = next;
+		sourcesFor(candidate: BuiltGenerationJson & { sourcePins?: SourcePinJson[] }) {
+			const fixed = candidate === generation ? pins : candidate.sourcePins;
+			if (!fixed?.length || fixed.some(([, , stamp, digest]) => !digest && !stamp.startsWith('link:'))) {
+				throw new Error('검사한 세대에 원본 파일 상태가 없다.');
+			}
+			return () => liveSourcePins(request, fixed);
+		},
+		adopt(next: BuiltGenerationJson, live: SourcePinJson[]) {
+			if (sourceChanges(request, live)().length) return null;
+			remember(next, live);
 			lastBuild = buildEventOf({ ...next, ok: true });
 			confirmAdopted = pendingHub;
 			return lastBuild;

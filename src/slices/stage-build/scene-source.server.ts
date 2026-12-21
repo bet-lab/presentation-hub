@@ -4,7 +4,7 @@ import { lstat, mkdir, open, readdir, readFile, readlink, realpath, stat, symlin
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import type * as Ts from 'typescript';
 import { resolveLinkInside } from '../../platform/resolve-link.server.ts';
-import type { SkippedJson } from './generation.wire.ts';
+import type { SkippedJson, SourcePinJson } from './generation.wire.ts';
 import { ForbiddenApi, SceneIdMismatch, ThemeOutsideRoot } from './build.model.ts';
 import {
 	ApiName,
@@ -21,7 +21,6 @@ import {
 	TrackedPath,
 	type TrackedRoot
 } from './generation.values.ts';
-import type { SourcePinJson } from './generation.wire.ts';
 import { forbiddenModule } from './import-rule.decide.ts';
 
 // 장면·테마 뿌리의 소스를 읽는다. 세대 id 를 계산하고, 장면 파일의 AST 에서 금지한 API 를 찾는다.
@@ -175,7 +174,7 @@ export const sourceStamp = (file: BigIntStats): string =>
 	[file.dev, file.ino, file.mode, file.size, file.mtimeNs, file.ctimeNs].join(':');
 
 /** 폴더를 읽은 뒤 파일이 링크로 바뀌거나 다른 파일로 교체되면 그 입력으로는 빌드하지 않는다. 패키지 파일은 링크도 읽는다. */
-async function readSource(path: string, follow = false) {
+export async function readSource(path: string, follow = false) {
 	const handle = await open(path, constants.O_RDONLY | (follow ? 0 : constants.O_NOFOLLOW));
 	try {
 		const file = await handle.stat({ bigint: true });
@@ -183,7 +182,9 @@ async function readSource(path: string, follow = false) {
 		if (!file.isFile() || current.dev !== file.dev || current.ino !== file.ino || (!follow && await realpath(path) !== path)) {
 			throw new Error('입력 파일을 읽는 동안 경로가 바뀌었다.');
 		}
-		return { bytes: await handle.readFile(), stamp: sourceStamp(file) };
+		const bytes = await handle.readFile();
+		if (sourceStamp(file) !== sourceStamp(await handle.stat({ bigint: true }))) throw new Error('읽는 동안 입력 파일이 달라졌다.');
+		return { bytes, stamp: sourceStamp(file), digest: createHash('sha256').update(bytes).digest('hex') };
 	} finally {
 		await handle.close();
 	}
@@ -237,12 +238,14 @@ async function captureTree(
 			const dest = join(copy, rel);
 			const name = top + '/' + rel.split(sep).join('/');
 			if (item.isSymbolicLink()) {
-				const link = await resolveLinkInside(root, path).catch(() => ({ reason: '링크 대상을 읽을 수 없다.' }));
+				const link = await resolveLinkInside(root, path).catch(async (error: unknown) => {
+					if (top === 'scenes' && dir === root && error instanceof Error && 'code' in error && error.code === 'ENOENT') {
+						const missing = await missingSceneTarget(base, root, path);
+						if (missing !== null) files.push({ path: tracked, target: missing, bytes: null, missing: true });
+					}
+					return { reason: '링크 대상을 읽을 수 없다.' };
+				});
 				const real = 'path' in link ? link.path : null;
-				if (real === null && top === 'scenes' && dir === root) {
-					const missing = await missingSceneTarget(base, root, path);
-					if (missing !== null) files.push({ path: tracked, target: missing, bytes: null, missing: true });
-				}
 				const target = sourceLinkTarget(base, top, root, real);
 				if (target === null) {
 					if (top === 'themes') return new ThemeOutsideRoot(ThemeName.of(rel.split(sep)[0] ?? top));
@@ -262,8 +265,8 @@ async function captureTree(
 				const failure = await copyDir(path);
 				if (failure) return failure;
 			} else if (item.isFile()) {
-				const { bytes, stamp } = await readSource(path);
-				pins.push([base, name, stamp]);
+				const { bytes, stamp, digest } = await readSource(path);
+				pins.push([base, name, stamp, digest]);
 				sources.set(dest, bytes);
 				await writeFile(dest, bytes, { flag: 'wx', mode: 0o400 });
 			}
@@ -318,8 +321,8 @@ export async function captureSources(dir: string, hubRoot: string, contentRoot: 
 		const path = TrackedPath.parse('content', input.name);
 		const source = join(contentRoot, input.name);
 		if (path === null || !(await optionalPath(source))) continue;
-		const { bytes, stamp } = await readSource(source, true);
-		pins.push(['content', input.name, stamp]);
+		const { bytes, stamp, digest } = await readSource(source, true);
+		pins.push(['content', input.name, stamp, digest]);
 		await writeFile(join(content, input.name), bytes, { flag: 'wx', mode: 0o400 });
 		if (ContentPackageFile.GENERATION_INPUTS.includes(input)) files.push({ path, bytes });
 	}

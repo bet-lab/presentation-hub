@@ -177,6 +177,7 @@ it('준비 실패는 쓰기를 부르지 않고 취소 중의 다른 덱·장면
 	const current = await live.generations.current();
 	const apply = vi.fn(async () => true);
 	publish.mockClear();
+	await expect(live.publishValidated({ ...built, sourcePins: [] }, apply)).rejects.toThrow('원본 파일 상태');
 	await expect(live.publishValidated({ ...built, manifest: { ...built.manifest, id: '../other' } }, apply)).rejects.toThrow();
 	const collision = join(cacheDir, 'generations', built.manifest.id);
 	await symlink(built.dir, collision, 'dir');
@@ -326,4 +327,31 @@ it('접속과 첫 빌드가 겹쳐도 같은 세대를 인사로 다시 보내�
 	notifier.close();
 	const builds = (await stream).filter(({ event }) => event === 'build');
 	expect(builds).toEqual((await live.greeting()).filter(({ event }) => event === 'build'));
+});
+
+it('실제 경로를 대조한 뒤 덱을 읽는 사이 같은 크기로 덮어써도 후보 세대 대신 새 저장을 빌드한다', async () => {
+	const { live, root, publish, open } = await fixture();
+	const { built, source } = await candidate();
+	const before = await live.decks();
+	const path = join(root, scene);
+	const external = source.replace('새 카드', '밖 카드');
+	expect(Buffer.byteLength(external)).toBe(Buffer.byteLength(source));
+	expect(external).not.toBe(source);
+	publish.mockClear();
+	open.mockImplementationOnce(async (input) => {
+		const deck = await bakePorts.openDeck(input);
+		await writeFile(path, external);
+		return deck;
+	});
+	expect(await live.publishValidated(built, async () => {
+		await writeFile(path, source);
+		return true;
+	})).toBe('external');
+	const after = await live.decks();
+	expect(after.generation).not.toBe(before.generation);
+	expect(after.generation).not.toBe(built.manifest.id);
+	expect(await readFile(path, 'utf8')).toBe(external);
+	expect(publish.mock.calls.flat().filter(({ event }) => event === 'build')).toEqual([
+		{ event: 'build', data: { ok: true, generation: after.generation, themeErrors: [] } }
+	]);
 });

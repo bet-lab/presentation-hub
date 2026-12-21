@@ -5,11 +5,16 @@ import { runBuilder } from './builder-process.server.ts';
 import { extractCandidate } from './candidate-source.server.ts';
 import { checkCandidateContent, manifestToDraw } from './content-check.server.ts';
 import { TYPE_LINKS } from './content-link.server.ts';
-import type { BuiltGenerationJson } from './generation.wire.ts';
+import { readSource } from './scene-source.server.ts';
+import type { BuiltGenerationJson, SourcePinJson } from './generation.wire.ts';
 import type { CandidatePorts } from './ports.ts';
 
 export type CandidateInput = { hubRoot: string; contentRoot: string; commit: string; testResources: boolean };
-export type CheckedCandidate = { commit: string; contentRoot: string; generation: BuiltGenerationJson };
+export type CheckedCandidate = {
+	commit: string;
+	contentRoot: string;
+	generation: BuiltGenerationJson & { sourcePins: SourcePinJson[]; deckDigests: ReadonlyMap<string, string> };
+};
 
 // 예제 사본처럼 tsconfig.json이 없는 경우에도 장면 작성 스킬의 설정으로 타입을 검사한다.
 const defaultConfig = {
@@ -40,11 +45,15 @@ async function inspect(input: CandidateInput, dir: string, ports: CandidatePorts
 		{ builderJs: join(hubRoot, 'build/builder.js'), timeoutMs: 120_000 }
 	);
 	if (lingering) await lingering.gone();
-	if (!reply.ok || reply.themeErrors.length) return null;
+	if (!reply.ok || !reply.sourcePins || reply.themeErrors.length) return null;
 	const listed = await ports.listDecks(contentRoot, { ...reply, manifest: manifestToDraw(reply.manifest) });
 	if (listed.unreadable.length || listed.decks.some((deck) => !Object.hasOwn(reply.manifest.themes, deck.theme))) return null;
 	// 목록이 건너뛰는 잘못된 폴더 이름의 deck.json도 검사 성공으로 치지 않는다.
 	const decks = new Set(listed.decks.map(({ id }) => 'decks/' + id + '/deck.json'));
+	const deckDigests = new Map<string, string>();
+	for (const { id } of listed.decks) {
+		deckDigests.set(id, (await readSource(join(contentRoot, 'decks', id, 'deck.json'))).digest);
+	}
 	for (const path of paths) {
 		if (path.startsWith('decks/') && path.endsWith('/deck.json') && !decks.has(path)) return null;
 	}
@@ -60,7 +69,7 @@ async function inspect(input: CandidateInput, dir: string, ports: CandidatePorts
 		checkMedia: (o) => ports.checkMedia(o, checkout.commonDir),
 		checkScenes: (o) => ports.checkScenes(o, checkout.commonDir)
 	});
-	return passed ? { commit, contentRoot, generation: reply } : null;
+	return passed ? { commit, contentRoot, generation: { ...reply, sourcePins: reply.sourcePins, deckDigests } } : null;
 }
 
 /** 검사 실패와 게시 실패를 구분한다. use가 던지면 사본을 치운 뒤 호출자가 그 오류를 받는다. */
