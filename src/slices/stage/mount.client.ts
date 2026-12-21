@@ -1,4 +1,4 @@
-import type { SceneInput } from '@presentation-hub/scene-kit/core';
+import type { MountedScene, SceneInput } from '@presentation-hub/scene-kit/core';
 import { InvalidPixelRatio, InvalidViewSize, PixelRatio, Scale, ViewSize, type LogicalCanvas } from './canvas.values.ts';
 import { Fraction, ThemeName } from './deck.values.ts';
 import type { NoTheme } from './deck.model.ts';
@@ -12,11 +12,7 @@ declare const __PH_ZOOM__: boolean;
 
 // 장면 모듈 하나를 mount 하고, 논리 캔버스 크기의 무대를 창에 맞춘다.
 
-export type MountedSceneModule = {
-	ready?: Promise<void>;
-	update(input: SceneInput): void | Promise<void>;
-	destroy(): void;
-};
+export type MountedSceneModule = MountedScene<Record<string, unknown>>;
 
 /**
  * 장면 모듈을 root 에 mount 한다. 그 모듈이 묶인 scene-kit 에 매체 해석기를 먼저 건다.

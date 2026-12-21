@@ -7,13 +7,15 @@
 import { readdir, readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, expectTypeOf, it } from 'vitest';
+import type { SceneAnchor, SceneInput } from '../../src/scene-kit/index.ts';
 import {
 	readExpanderInput,
 	readPlan,
 	type Ease,
 	type ExpandDeck,
 	type JsonValue as StageJsonValue,
+	type MountedSceneModule,
 	type MoveProgress,
 	type SceneMetaListJson as StageSceneMetaListJson,
 	type TimelineJson as StageTimelineJson,
@@ -44,6 +46,12 @@ const easePort: Ease = ease;
 const DECKS = fileURLToPath(new URL('./decks/', import.meta.url));
 
 describe('무대의 포트 계약', () => {
+	it('장면 입력은 일곱 값 그대로이며 무대가 받은 장면에서만 선택적으로 앵커를 얻는다', () => {
+		expectTypeOf<keyof SceneInput>().toEqualTypeOf<'progress' | 'time' | 'props' | 'phase' | 'mode' | 'seed' | 'canvas'>();
+		expectTypeOf<MountedSceneModule['collectAnchor']>().toEqualTypeOf<((name: string) => SceneAnchor | null) | undefined>();
+		expectTypeOf<SceneAnchor['draw']>().returns.toEqualTypeOf<undefined>();
+	});
+
 	it('무대와 timeline 이 적은 펴 놓은 덱, 거절, 장면 메타 목록, JSON 값의 타입이 같고, timeline 의 함수가 포트에 대입된다', () => {
 		expect([sameTimeline, sameRejected, sameMetas, sameJson]).toEqual([true, true, true, true]);
 		expect([expandPort, progressPort, easePort]).toEqual([expandDeck, moveProgress, ease]);
