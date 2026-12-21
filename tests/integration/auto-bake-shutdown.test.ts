@@ -43,7 +43,7 @@ it.for(['재개', '종료'])('재저장한 작업의 그룹이 남아 있으면 
 			starts.push(job.id);
 			if (starts.length > 1) return;
 			await publishLive(options, job, {
-				input: 'a', deckHash: '', mediaHash: '', scenes: [], theme: 'default', render: '', media: [],
+				input: 'a', derived: [], deckHash: '', mediaHash: '', scenes: [], theme: 'default', render: '', media: [],
 				segmentIds: ['one'], canvas: { w: 1280, h: 720 }, hasPlaceholder: false, stageFailed: false, state: 'checking'
 			}, async () => 'generation', job.isCurrent);
 		}
