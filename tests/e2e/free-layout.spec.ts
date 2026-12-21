@@ -177,31 +177,35 @@ test('missing image rejects capture and leaves a placeholder in presentation', a
 	expect(missing.status()).toBe(404);
 });
 
-test('a native decoder error after initial video load rejects the next capture seek', async ({ page }) => {
+test('a native decoder error during video seek rejects capture readiness', async ({ page }) => {
 	await open(page, '/decks/layout-720/capture');
 	await seek(page, 2);
 	const video = stageOf(page).locator('video:visible');
 	const failure = await video.evaluate(async (el: HTMLVideoElement) => {
-		// A real decoder failure after a successful seek exercises the update path.
-		const unread = new Promise<void>((resolve) => el.addEventListener('error', () => resolve(), { once: true }));
-		el.src = 'data:video/mp4;base64,AA==';
-		await unread;
+		// Hand corrupt bytes to the real decoder only after the stage starts seeking.
+		let seekStarted = false;
+		el.addEventListener('seeking', () => {
+			seekStarted = true;
+			el.src = 'data:video/mp4;base64,AA==';
+		}, { once: true });
 		try {
 			await window.__deck.seek(3);
 			await window.__deck.ready();
 			return null;
 		} catch (error) {
 			if (!(error instanceof Error)) throw error;
-			return { name: error.name, message: error.message };
+			return { seekStarted, name: error.name, message: error.message };
 		}
 	});
-	expect(failure).toEqual({ name: 'ready-failed', message: expect.stringContaining('매체를 읽지 못했다') });
+	expect(failure).toEqual({ seekStarted: true, name: 'ready-failed', message: expect.stringContaining('매체를 읽지 못했다') });
 });
 
-test('invalid image width reports the offending box field', async ({ request }) => {
-	const response = await request.get(hub.url + '/decks/invalid-box/capture');
-	expect(response.status()).toBe(400);
-	expect(await response.text()).toMatch(/boxes(?:\[3\]|\/3|\.3)[./]width/);
+test('invalid image width reports the offending box field', async ({ page }) => {
+	await open(page, '/decks/invalid-box/capture');
+	const failure = await page.evaluate(() => window.__deck.ready().then(
+		() => null, (error: Error) => ({ name: error.name, message: error.message })
+	));
+	expect(failure).toEqual({ name: 'deck-rejected', message: expect.stringContaining('/segments/0/props/boxes/3/width') });
 });
 
 test('hub, inline HTML, and extracted ZIP paint identical frames at every stop', async ({ browserName }, info) => {
