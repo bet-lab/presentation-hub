@@ -41,3 +41,13 @@ export type LibraryPorts = {
 	changed(): void;
 	workspaceChanged(name: string): void;
 };
+
+/** 연산·파일 검사는 편집 슬라이스가 맡고 저장 경계에는 최종 원문과 진단만 넘긴다. */
+type DeckIssue = { rule: string; path: string; message: string };
+export type DeckSavePorts = {
+	idIssue(id: string): DeckIssue | null;
+	encode(input: { id: string; text: string; create: boolean; from?: string }, name?: string): Promise<
+		{ ok: true; bytes: Uint8Array } | { ok: false; issues: DeckIssue[] }
+	>;
+	workspaceChanged(name: string): void;
+};
