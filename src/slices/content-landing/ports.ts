@@ -41,3 +41,12 @@ export type LibraryPorts = {
 	changed(): void;
 	workspaceChanged(name: string): void;
 };
+
+/** 요청 파일의 경로와 응답 본문은 요청 슬라이스의 파일 해석기로 검사한다. */
+export type ReplyPorts = {
+	requestPath(deck: string | null, id: string): string | null;
+	readRequest(file: string, raw: JsonValue): { ok: false } | {
+		ok: true;
+		value: { id: string; at: string; target: JsonValue; text: string; status: string; reply?: string };
+	};
+};

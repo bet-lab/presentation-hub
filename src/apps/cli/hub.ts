@@ -5,12 +5,14 @@ import { THEME_CONTRACT, THEME_FONT_FAMILY_NAMES } from '../../scene-kit/core.ts
 import { hubMain } from '../../slices/content-landing/index.server.ts';
 import { formatDeck } from '../../slices/deck-catalog/index.server.ts';
 import { ENCODING, prepareExperimentMedia } from '../../slices/media/index.server.ts';
+import { readRequest, requestPath } from '../../slices/requests/index.ts';
 import { readCheckout } from '../../slices/workspaces/index.server.ts';
 import { scanScenes } from '../../slices/scene-catalog/index.server.ts';
 import { pdfMain } from '../../slices/stage-build/index.server.ts';
 import { openPrintDeck, printDeck } from './print-deck.ts';
 
 process.exitCode = await hubMain(process.argv.slice(2), process.env, process.cwd(), {
+	requests: { readRequest, requestPath },
 	prepareMedia: (contentDir, files, report) => prepareExperimentMedia(
 		{ contentDir, hubRoot: hubRootFrom(fileURLToPath(import.meta.url)), files, encoding: ENCODING },
 		{ readCheckout, report }
