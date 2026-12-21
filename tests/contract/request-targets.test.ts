@@ -31,7 +31,7 @@ async function exampleCatalog(): Promise<RequestCatalogJson> {
 }
 
 it('참조 글 네 형식이 실제 쪽과 측정값, template, 묶음과 테마를 요청 파일까지 보존한다', async () => {
-	const ports: RequestTargetPorts = { readRequestCatalog: exampleCatalog, decodeLibraryJson };
+	const ports: RequestTargetPorts = { readRequestCatalog: exampleCatalog };
 	const catalog = await ports.readRequestCatalog(null);
 	for (const text of [
 		'item:asset-rule-90', 'item:taste-rule-30/generations', 'set:reading-patterns', 'theme:night-field',
@@ -41,7 +41,7 @@ it('참조 글 네 형식이 실제 쪽과 측정값, template, 묶음과 테마
 		expect(checkReference(target, catalog), text).toBeNull();
 		const checked = validateRequest(null, file, { ...request, target }, catalog);
 		if (!checked.ok) throw new Error(JSON.stringify(checked.issues));
-		const decoded = ports.decodeLibraryJson(file, new TextEncoder().encode(formatRequest(checked.value)));
+		const decoded = decodeLibraryJson(file, new TextEncoder().encode(formatRequest(checked.value)));
 		if (!decoded.ok) throw new Error(JSON.stringify(decoded.issues));
 		const loaded = readRequest(file, decoded.value);
 		expect(loaded).toStrictEqual(checked);
