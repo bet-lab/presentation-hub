@@ -1,15 +1,27 @@
-<!-- 그림 하나의 수명은 DeckGrid 에서 주소에 묶는다. 떠난 그림의 응답은 다음 그림의 상태를 바꿀 수 없다. -->
+<!-- 덱마다 처음 보일 때 그림을 청한다. 이미 그린 그림은 덱의 입력이 같으면 새 세대에서도 그대로 둔다. -->
 <script lang="ts">
 	import CircleAlertIcon from '@lucide/svelte/icons/circle-alert';
 	import { Skeleton } from '$hub-ui/ui/skeleton/index.ts';
 
-	let { src, empty, visible }: { src: string; empty: boolean; visible: boolean } = $props();
+	let { url, generation, empty, visible }: {
+		url: (turn: number) => string;
+		generation: string | null | undefined;
+		empty: boolean;
+		visible: boolean;
+	} = $props();
 
-	// 한 번 보인 그림은 스크롤로 가려져도 다시 청하지 않는다.
-	let started = $state(false);
+	const source = $derived(url(0));
+	let turn = 0;
+	let request = $state.raw<{ source: string; generation: string | null | undefined; src: string } | null>(null);
 	let outcome = $state<'drawing' | 'drawn' | 'failed'>('drawing');
+
+	// 서버는 촬영 도중 무관한 장면만 바뀌어도 세대가 다르면 409를 보낸다. 미완료·실패 그림은
+	// 새 세대에서 한 번만 다시 청한다. 같은 세대의 오류나 재접속은 재시도 조건이 아니다.
 	$effect(() => {
-		if (visible) started = true;
+		if (!empty && request?.source === source && (outcome === 'drawn' || request.generation === generation)) return;
+		// 가려진 카드도 낡은 요청은 걷되 다시 보일 때까지 새로 청하지 않는다.
+		request = visible && !empty ? { source, generation, src: url(turn++) } : null;
+		outcome = 'drawing';
 	});
 </script>
 
@@ -21,17 +33,19 @@
 			<CircleAlertIcon class="size-4" aria-hidden="true" />
 			<p class="font-medium">그리지 못했습니다</p>
 		</div>
-	{:else if started}
+	{:else if request}
 		{#if outcome === 'drawing'}
 			<Skeleton class="absolute inset-0 rounded-none bg-muted-foreground/10" />
 		{/if}
-		<img
-			{src}
-			alt=""
-			loading="lazy"
-			class="pointer-events-none block size-full object-contain"
-			onload={() => (outcome = 'drawn')}
-			onerror={() => (outcome = 'failed')}
-		/>
+		{#key request}
+			<img
+				src={request.src}
+				alt=""
+				loading="lazy"
+				class="pointer-events-none block size-full object-contain"
+				onload={(event) => { if (event.currentTarget.isConnected) outcome = 'drawn'; }}
+				onerror={(event) => { if (event.currentTarget.isConnected) outcome = 'failed'; }}
+			/>
+		{/key}
 	{/if}
 </div>

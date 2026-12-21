@@ -23,7 +23,7 @@
 	}: {
 		list: DeckListJson;
 		presentUrl: (id: string) => string;
-		thumbnailUrl: (id: string, input?: string) => string;
+		thumbnailUrl: (id: string, input: string | undefined, turn: number) => string;
 		/** 화면 위에 붙어 있는 줄들이 가리는 높이(px). 그 아래만 보이는 것으로 친다 */
 		covered: () => number;
 	} = $props();
@@ -48,12 +48,14 @@
 	<ul class="-mr-px grid grid-cols-[repeat(auto-fill,minmax(min(100%,var(--spacing-card)),1fr))]" aria-label="덱">
 		{#each list.decks as deck (deck.id)}
 			{@const name = deckName(deck)}
-			{@const src = thumbnailUrl(deck.id, deck.bake?.input)}
 			<li class="flex min-w-0 flex-col border-r border-b" data-testid="deck-card" data-deck-id={deck.id}>
 				<div class="relative border-b bg-canvas p-pane" data-deck-picture={deck.id} {@attach sight.watch(deck.id)}>
-					{#key src}
-						<CardPicture {src} empty={deck.segmentCount === 0} visible={visible.has(deck.id)} />
-					{/key}
+					<CardPicture
+						url={(turn) => thumbnailUrl(deck.id, deck.bake?.input, turn)}
+						generation={list.generation}
+						empty={deck.segmentCount === 0}
+						visible={visible.has(deck.id)}
+					/>
 					<a href={presentUrl(deck.id)} target="_blank" rel="external noopener" tabindex="-1" aria-hidden="true" class="absolute inset-0"></a>
 				</div>
 				<div class="flex min-w-0 flex-col gap-1 px-pane py-2">
