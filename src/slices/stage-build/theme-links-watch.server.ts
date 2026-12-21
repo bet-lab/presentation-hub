@@ -20,11 +20,8 @@ function linksUnder(root: string, base: 'content' | 'hub-src'): Map<string, stri
 			let target = relative(actual, path);
 			if (outside(target)) {
 				// /var 와 /private/var 처럼 같은 뿌리를 다르게 부를 수 있다. 삭제된 파일은 부모까지만 푼다.
-				try {
-					target = relative(actual, join(realpathSync(dirname(path)), basename(path)));
-				} catch {
-					continue;
-				}
+				// 부모까지 사라지면 어느 테마에 영향을 주는지 알 수 없으므로 전체 확인으로 넘긴다.
+				target = relative(actual, join(realpathSync(dirname(path)), basename(path)));
 				if (outside(target)) continue;
 			}
 			const key = target ? 'themes/' + target.split(sep).join('/') : 'themes';
@@ -42,13 +39,14 @@ export function themeLinks(root: string, base: 'content' | 'hub-src') {
 		if (!path || !/^themes[/\\]/.test(path) || !TrackedPath.parse(base, path)) return [];
 		// 테마가 실제로 바뀐 때에만 링크를 찾는다. 한 번의 훑기에서 바뀐 파일은 같은 표를 쓴다.
 		if (!links) {
+			queueMicrotask(() => { links = undefined; });
 			try {
 				links = linksUnder(root, base);
 			} catch {
-				// 읽는 중에 폴더를 교체해 범위를 모르면 모든 테마를 다시 확인한다.
+				// 이번 훑기는 전체를 한 번만 알리고 다음 변경 때 링크를 다시 조사한다.
+				links = new Map();
 				return ['themes'];
 			}
-			queueMicrotask(() => { links = undefined; });
 		}
 		const changed = new Set([path.replaceAll('\\', '/')]);
 		for (const current of changed) {
