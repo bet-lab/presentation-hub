@@ -36,6 +36,21 @@ describe('덱 판정의 경계', () => {
 });
 
 describe('목록의 판과 접속 인사', () => {
+	it('첫 실패가 먼저 도착하면 첫 인사를 재시도로 세지 않고 재접속 때 다시 받는다', () => {
+		const sync = createRevisionSync();
+		sync.started();
+		expect(sync.finished(null)).toBeUndefined();
+		expect(sync.changed('one')).toBe(false);
+		expect(sync.changed('one')).toBe(true);
+	});
+
+	it('첫 성공 뒤에 받은 인사가 더 새로우면 변경을 놓치지 않는다', () => {
+		const sync = createRevisionSync();
+		sync.started();
+		expect(sync.finished(live)).toBeUndefined();
+		expect(sync.changed('two')).toBe(true);
+	});
+
 	it('첫 요청과 인사가 겹치면 응답의 판이 다를 때만 한 번 더 받는다', () => {
 		const sync = createRevisionSync();
 		sync.started();

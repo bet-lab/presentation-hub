@@ -101,6 +101,7 @@ export function createRevisionSync() {
 	let pending: string | undefined;
 	let loading = false;
 	let greeting: string | undefined;
+	let greeted = false;
 
 	return {
 		started(revision?: string): void {
@@ -109,6 +110,11 @@ export function createRevisionSync() {
 			greeting = undefined;
 		},
 		changed(revision: string): boolean {
+			// 첫 요청이 인사보다 먼저 실패해도 인사가 실패한 요청을 한 번 더 시작하지 않는다.
+			// 이미 인사를 받았다면 재접속이나 다음 저장 알림으로 다시 받을 수 있다.
+			const first = !greeted;
+			greeted = true;
+			if (first && !loading && shown === undefined) return false;
 			if (loading && shown === undefined && pending === undefined && greeting === undefined) {
 				greeting = revision;
 				return false;
