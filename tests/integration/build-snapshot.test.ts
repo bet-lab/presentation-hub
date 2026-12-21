@@ -1,12 +1,13 @@
 /** 같은 세대 키에는 탐색·검사 때 읽은 장면과 테마만 들어가야 한다. */
 import { spawnSync } from 'node:child_process';
-import { chmod, cp, mkdir, readdir, readFile, rename, symlink, unlink, writeFile } from 'node:fs/promises';
+import { chmod, cp, mkdir, readdir, readFile, realpath, rename, symlink, unlink, writeFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import { describe, expect, it, type TestContext } from 'vitest';
 import { scanScenes } from '../../src/slices/scene-catalog/index.server.ts';
 import { buildGeneration, type BuildJson } from '../../src/slices/stage-build/index.server.ts';
 import { scenePathKey } from '../../src/slices/stage-build/scene-source.server.ts';
 import { affected, sourceChanges } from '../../src/slices/stage-build/source-check.server.ts';
+import { themeLinks } from '../../src/slices/stage-build/theme-links-watch.server.ts';
 import { copyExampleContent, HUB, listFiles, quietLog, tempDir } from '../helpers/build.ts';
 import { HUB_THEME_CONTRACT, themeCss, themeRoot } from '../helpers/theme.ts';
 
@@ -50,6 +51,68 @@ async function cardCode({ dir, manifest }: Extract<BuildJson, { ok: true }>) {
 }
 
 describe('세대를 만드는 동안의 입력', () => {
+	it('한글·대소문자와 폴더 링크 뒤의 ..를 운영체제와 같이 풀고 실제 장면과 테마의 저장만 찾는다', async (ctx) => {
+		const { build, req, path, put } = await fixture(ctx);
+		await mkdir(path(`${card}/assets/parts`), { recursive: true });
+		await symlink('assets/parts', path(`${card}/components`), 'dir');
+		const hero = `${card}/assets/Hero.svelte`;
+		await rename(path(entry), path(hero));
+		await symlink('components/../Hero.svelte', path(entry));
+		const sheet = 'themes/_shared/장면.css';
+		await put(sheet, themeCss('ink'));
+		await mkdir(path('themes/ink'));
+		for (const [from, to, alias] of [
+			[hero, `${card}/assets/hero.svelte`, `${card}/alternate.svelte`],
+			[sheet, sheet.normalize('NFD'), 'themes/ink/theme.css']
+		]) {
+			// 두 이름이 다른 파일시스템이면 실제로 두 파일을 두고 링크가 고른 쪽만 확인한다.
+			if (!await realpath(path(to)).catch(() => null)) await cp(path(from), path(to));
+			await symlink(path(to), path(alias));
+		}
+		const built = success(await build());
+		if (!built.sourcePins) throw new Error('원본 상태가 없다');
+		const compare = sourceChanges(req, built.sourcePins);
+		expect(compare()).toEqual([]);
+		expect(compare()).toEqual([]);
+		await put(hero, '<h1>다음</h1>');
+		expect(compare().map(({ path }) => path)).toEqual([hero]);
+		await put(sheet.normalize('NFD'), 'body {}');
+		expect(compare().map(({ path }) => path)).toContain('themes/ink/theme.css');
+	});
+
+	it('중간 링크를 거친 테마의 파일과 상위 링크가 교체되거나 사라져도 해당 테마에만 한 번씩 알린다', async (ctx) => {
+		const { build, req, path, put } = await fixture(ctx);
+		const sheet = 'themes/_shared/ink.css';
+		await put(sheet, themeCss('ink'));
+		await put('themes/_next/ink.css', themeCss('ink'));
+		await mkdir(path('themes/_base'));
+		await symlink('_base', path('themes/ink'), 'dir');
+		await symlink(sheet, path('style.css'));
+		await symlink('../../style.css', path('themes/_base/theme.css'));
+		const built = success(await build());
+		expect(built.manifest.themes.ink).toBeDefined();
+		if (!built.sourcePins) throw new Error('원본 상태가 없다');
+		const compare = sourceChanges(req, built.sourcePins);
+		const changes = () => compare().map(({ path }) => path).sort();
+		expect(changes()).toEqual([]);
+		await put(sheet, 'body {}');
+		const expected = [sheet, 'themes/_base/theme.css', 'themes/ink'].sort();
+		expect(changes()).toEqual(expected);
+		await unlink(path(sheet));
+		expect(changes()).toEqual(expected);
+		await symlink('themes/_next/ink.css', path('next'));
+		await rename(path('next'), path('style.css'));
+		expect(changes()).toEqual(expected);
+		// 빌드 성공 전까지는 교체 전의 늦은 알림과 새 대상의 알림이 모두 같은 테마에 닿는다.
+		const aliases = themeLinks(req.contentRoot, 'content', compare.links('content'));
+		for (const name of [sheet, 'themes/_next/ink.css']) {
+			expect(aliases(name).sort()).toEqual(['themes/_base/theme.css', 'themes/ink']);
+		}
+		expect(aliases('themes/_next/theme.json')).toEqual([]);
+		await unlink(path('themes/ink'));
+		expect(changes()).toEqual(expected);
+	});
+
 	it('복사 뒤 강제 종료된 빌더의 사본만 다음 빌드가 캐시 적중 때도 지운다', async (ctx) => {
 		const { build, req, path } = await fixture(ctx);
 		const first = success(await build());

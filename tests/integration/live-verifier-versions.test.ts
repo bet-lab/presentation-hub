@@ -1,6 +1,6 @@
 /** 서로 다른 검증기가 같은 데이터 폴더를 쓴다. 실제 빌더·감시·게시를 쓰고 대조 결과만 제어한다. */
 import { writeFileSync } from 'node:fs';
-import { readFile, readdir, readlink, realpath, rename, writeFile } from 'node:fs/promises';
+import { mkdir, readFile, readdir, readlink, realpath, rename, symlink, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { afterEach, expect, it, vi, type TestContext } from 'vitest';
 import { bakePorts } from '../../src/apps/cli/bake-ports.ts';
@@ -16,6 +16,7 @@ import { readLiveInput } from '../../src/slices/stage-build/live-input.server.ts
 import { publishLive } from '../../src/slices/stage-build/live-publish.server.ts';
 import { BUILDER, HUB, copyExampleContent, tempDir } from '../helpers/build.ts';
 import { deckJson, putDeck } from '../helpers/decks.ts';
+import { themeCss } from '../helpers/theme.ts';
 
 const id = 'test';
 const chromium = { engine: 'chromium', browser: '123', comparator: '1' } as const;
@@ -40,7 +41,8 @@ function verifier(version: BakeComparisonJson['version'], failure?: 'compare' | 
 	return { version: async () => version, compare, close: async () => {} };
 }
 
-async function start({ onTestFinished }: TestContext, failure?: 'ready', scene = 'title') {
+/** 한 덱의 A를 게시한 뒤 같은 폴더에 검증기를 더 열거나 다음 판을 저장한다. */
+async function start({ onTestFinished }: TestContext, failure?: 'ready', scene = 'title', theme = 'default') {
 	const content = await copyExampleContent();
 	onTestFinished(content.cleanup);
 	const tmp = await tempDir('ph-versions-');
@@ -52,9 +54,15 @@ async function start({ onTestFinished }: TestContext, failure?: 'ready', scene =
 	const latest = join(dir, 'latest');
 	const record = async () => parseBakeCompletion(JSON.parse(await readFile(join(latest, 'completion.json'), 'utf8')));
 	await rename(join(content.root, 'decks'), join(content.root, 'unused'));
+	if (theme === 'ink') {
+		await mkdir(join(content.root, 'themes/ink'));
+		await writeFile(join(content.root, 'themes/shared.css'), themeCss(theme));
+		await symlink('themes/shared.css', join(content.root, 'style.css'));
+		await symlink('../../style.css', join(content.root, 'themes/ink/theme.css'));
+	}
 	const save = (title: string) => putDeck(content.root, id, deckJson({
 		id, title, segments: [{ id: 'one', scene, sceneVersion: 1, seed: 1, props: { title }, beats: [] }]
-	}));
+	}).replace('"theme": "default"', `"theme": "${theme}"`));
 	await save('A');
 	const build = vi.spyOn(child, 'runAutoBake');
 	const common = {
@@ -164,16 +172,16 @@ it('브라우저·비교기 판마다 직접 대조하고 일시적 실패만 �
 	expect(build).toHaveBeenCalledTimes(2);
 });
 
-// 원본 대조가 먼저 변경을 찾고 주기 감시의 훑기를 앞당길 때까지 장면 알림을 보류한다.
+/** 원본 대조가 먼저 변경을 찾고 주기 감시의 훑기를 앞당길 때까지 장면·테마 알림을 보류한다. */
 function holdStageWatch() {
 	const watch = tree.watchTree;
-	vi.spyOn(tree, 'watchTree').mockImplementation((root, base, mode, notify, fail, scanned) => {
+	vi.spyOn(tree, 'watchTree').mockImplementation((root, base, mode, notify, fail, ...rest) => {
 		const pending: (() => void)[] = [];
 		let held = true;
 		const observer = watch(root, base, mode, (name) => {
-			if (held && name?.startsWith('scenes/')) pending.push(() => notify(name));
+			if (held && name && /^(scenes|themes)\//.test(name)) pending.push(() => notify(name));
 			else notify(name);
-		}, fail, scanned);
+		}, fail, ...rest);
 		return {
 			close: observer.close,
 			scan() {
@@ -184,6 +192,30 @@ function holdStageWatch() {
 		};
 	});
 }
+
+it('감시보다 먼저 중간 링크를 거치는 테마를 깨뜨리면 B는 게시되지 않고 A를 보존한 뒤 C로 복구한다', async (ctx) => {
+	holdStageWatch();
+	const { first, chrome, save, pointer, dir, latest, common } = await start(ctx, undefined, 'sample-card', 'ink');
+	const before = await pointer();
+	const passed = await realpath(join(dir, 'last-passed'));
+	const css = join(common.contentRoot, 'themes/shared.css');
+	const compare = verifier(chromium).compare;
+	chrome.compare.mockImplementationOnce(async (...args) => {
+		const result = await compare(...args);
+		writeFileSync(css, 'body { color: red; }');
+		return result;
+	});
+	await save('B');
+	await expect.poll(async () => (await first.status())?.state, wait).toMatch(/^(ready|failed)$/);
+	expect(await pointer()).toBe(before);
+	expect((await first.status())?.state).toBe('failed');
+	expect(await realpath(join(dir, 'last-passed'))).toBe(passed);
+	expect(await readFile(join(latest, 'deck.html'), 'utf8')).toContain('"title":"A"');
+	await save('C');
+	await writeFile(css, themeCss('ink'));
+	await expect.poll(first.status, wait).toMatchObject({ state: 'ready' });
+	expect(await readFile(join(latest, 'deck.html'), 'utf8')).toContain('"title":"C"');
+});
 
 it.for(['통과', '불일치'])('감시보다 먼저 장면을 깨뜨리면 %s 결과도 게시하지 않고 A를 보존한다', async (outcome, ctx) => {
 	holdStageWatch();

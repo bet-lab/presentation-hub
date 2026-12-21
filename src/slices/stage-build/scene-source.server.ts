@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto';
 import { constants, type BigIntStats, type Stats } from 'node:fs';
 import { lstat, mkdir, open, readdir, readFile, readlink, realpath, stat, symlink, writeFile } from 'node:fs/promises';
-import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
+import { basename, dirname, isAbsolute, join, relative, sep } from 'node:path';
 import type * as Ts from 'typescript';
 import { ForbiddenApi, SceneIdMismatch, ThemeOutsideRoot } from './build.model.ts';
 import {
@@ -146,7 +146,8 @@ async function missingSceneTarget(base: 'hub-src' | 'content', root: string, lin
 	let path = link;
 	while (!seen.has(path)) {
 		seen.add(path);
-		const next = resolve(dirname(path), await readlink(path));
+		const text = await readlink(path);
+		const next = isAbsolute(text) ? text : dirname(path) + sep + text;
 		// 대상의 부모가 링크이거나 절대 경로에서 같은 뿌리를 다른 이름으로 부를 수도 있다.
 		const parent = dirname(next);
 		path = join(await realpath(parent).catch(() => parent), basename(next));
@@ -187,6 +188,7 @@ async function readSource(path: string, follow = false) {
 	}
 }
 
+/** 뿌리와 대상을 OS가 모두 푼 뒤에만 상대 경로를 만든다. 사본에 없는 대상은 감시와 대조에서도 제외한다. */
 export function sourceLinkTarget(base: 'hub-src' | 'content', top: 'scenes' | 'themes', root: string, real: string | null) {
 	if (real === null) return null;
 	const target = relative(root, real);
