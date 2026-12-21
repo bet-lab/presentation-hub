@@ -1,7 +1,7 @@
 /** 공개 예제를 복사한 로컬 저장소와 빌드한 명령만 쓴다. 서버가 아닌 시험용 응답은 별도 포트에 둔다. */
 import { execFile } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { readFile, unlink } from 'node:fs/promises';
+import { cp, readFile, unlink } from 'node:fs/promises';
 import { createServer, type ServerResponse } from 'node:http';
 import { join } from 'node:path';
 import { afterAll, beforeAll, expect, it, onTestFinished, vi } from 'vitest';
@@ -176,6 +176,8 @@ async function liveHub() {
 	// 통합 잡은 브라우저를 설치하지 않는다. 이 시험에서 고치지 않는 예제 장면의 촬영은 장면 검사 잡이 맡는다.
 	await unlink(join(live.root, 'scenes/sample-card/preview.json'));
 	await live.git('commit', '-qm', '명령 시험용 예제', '--', 'scenes/sample-card/preview.json');
+	// 보관본을 복원할 때 허브는 예제 폴더 대신 해당 기기의 매체 저장소를 검사한다.
+	await cp(join(live.root, 'media/objects'), join(live.root, '.git/hub/media/objects'), { recursive: true });
 	const hub = await startHub({
 		content: live.root, env: { pnpm_config_offline: 'true', HUB_AUTOSAVE_MS: '120000' }
 	});
@@ -313,9 +315,18 @@ it('실제 파일 편집용 실험에서만 상태를 바꾸고, 읽은 뒤 보�
 		expect(result.code).toBe(1);
 		expect(result.output).toContain('거절');
 		expect(proxy.calls.map((c) => c.body?.action)).toEqual([undefined, 'read', 'reply']);
-		const archive = (await git('for-each-ref', '--format=%(objectname)', 'refs/hub/trash/')).trim();
+		const ref = (await git('for-each-ref', '--format=%(refname)', 'refs/hub/trash/')).trim();
+		const archive = (await git('rev-parse', ref)).trim();
 		expect(await git('rev-parse', archive + '^')).toBe(saved);
 		expect(await git('show', archive + ':' + theme.file)).toBe(savedFile);
+
+		// 복원 직후 같은 경로의 사본은 아직 허브가 맡는다. 파일 편집자로 다시 인수하기 전에는 쓸 수 없다.
+		await command(['restore', ref, archive]);
+		const denied = await cli(hub.url, [...theme.argv, '--reply', '인수 전'], work);
+		expect(denied.code).toBe(1);
+		expect(denied.output).toContain('403');
+		expect(await theme.raw(work)).toBe(savedFile);
+		expect((await gitIn(work)('rev-parse', 'HEAD')).trim()).toBe(archive);
 		expect(await commit()).toBe(before);
 		expect(await theme.raw()).toBe(original);
 	} finally {
