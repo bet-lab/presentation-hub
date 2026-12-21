@@ -9,7 +9,7 @@ import { HUB_DROP_PATH, type DropCommandJson } from './command-drop.wire.ts';
 import { readCommandBody } from './command-response.server.ts';
 import { prepareDeck } from './command-deck.server.ts';
 import {
-	HUB_EXPERIMENT_PATH, readExperimentCommand, readExperimentCommandResponse, validDeckId,
+	HUB_EXPERIMENT_PATH, THEME_CATALOG_HEADER, readExperimentCommand, readExperimentCommandResponse, validDeckId,
 	type ExperimentCommandJson, type ExperimentCommandResponseJson
 } from './command-experiment.wire.ts';
 import { commandCheckout, landCommandFromCheckout } from './command-checkout.server.ts';
@@ -78,7 +78,8 @@ async function post(server: URL, path: string, command: LandCommandJson | Experi
 		headers: {
 			'content-type': 'application/json',
 			origin: server.origin,
-			[HUB_COMMAND_VERSION_HEADER]: HUB_COMMAND_VERSION
+			[HUB_COMMAND_VERSION_HEADER]: HUB_COMMAND_VERSION,
+			...('action' in command && command.action === 'themes' && { [THEME_CATALOG_HEADER]: '1' })
 		},
 		body: JSON.stringify(command)
 	});
@@ -182,12 +183,18 @@ function report(result: Awaited<ReturnType<typeof experiment>>, server: URL, act
 			}));
 			return 0;
 		case 'themes': {
-			const ids = new Set([...result.themes, ...result.themeErrors.map((e) => e.theme)]);
+			const { catalog, themeErrors } = result;
+			const statuses = new Map(catalog?.statuses.map(({ id, status }) => [id, status]));
+			for (const { file, path, rule } of catalog?.issues ?? []) {
+				const theme = /^themes\/([^/]+)\/theme\.json$/.exec(file)?.[1];
+				if (theme) themeErrors.push({ theme, rule, message: file + (path ? '#' + path : '') });
+			}
+			const ids = new Set([...result.themes, ...themeErrors.map((e) => e.theme)]);
 			const themes = Array.from(ids, (id) => {
 				const errors = result.themeErrors.filter((e) => e.theme === id);
-				return { id, status: errors.length ? 'error' : 'ready', errors };
+				return { id, status: errors.length ? 'error' : 'ready', themeStatus: statuses.get(id), errors };
 			});
-			console.log(JSON.stringify({ commit: result.commit, themes }));
+			console.log(JSON.stringify({ commit: result.commit, themes, issues: catalog?.issues }));
 			return 0;
 		}
 	}

@@ -8,6 +8,8 @@ import { readRecord } from './catchup-state.server.ts';
 import { bindCheckout, readHead } from './checkout.server.ts';
 import { commandRepositoryId } from './command-checkout.server.ts';
 import type { ExperimentCommandJson, ExperimentCommandResponseJson } from './command-experiment.wire.ts';
+import { readCatalogFiles } from './committed-files.server.ts';
+import type { LibraryPorts, ThemePorts } from './ports.ts';
 import type { LandCommandJson } from './command.wire.ts';
 import { mediaPending, runExperimentMedia, type MediaCommand, type ExperimentMediaPorts } from './experiment-media.server.ts';
 import { listShared, openShared, type SharedRef, type SyncMedia } from './sync-flow.server.ts';
@@ -67,7 +69,17 @@ function catchupResult({ problem, head, active, unresolved }: CatchupReport) {
 	return reject(problem, messages[problem]);
 }
 
-export function createExperimentService(hubRoot: string, writer: WriterPorts, ports: ExperimentPorts, schedule: Schedule) {
+export function createExperimentService(
+	hubRoot: string, writer: WriterPorts, ports: ExperimentPorts, schedule: Schedule, library?: Pick<LibraryPorts, 'workspaceChanged'>
+) {
+	/** 파일 편집자의 저장은 미완성 자료도 보존한다. 목록이 읽을 파일이 바뀌면 해당 실험에만 알린다. */
+	async function saveFiles(tree: ManagedExperiment, before: string) {
+		const saved = await saveExperiment(tree, before);
+		if (!saved.problem && saved.head !== before && saved.paths.some((path) =>
+			path.startsWith('library/') || /^themes\/[^/]+\/theme\.json$/.test(path))) library?.workspaceChanged(tree.name);
+		return saved;
+	}
+
 	const owner = createExperimentOwner(hubRoot, {
 		readCheckout: writer.readCheckout,
 		prepare: ports.prepare,
@@ -90,7 +102,7 @@ export function createExperimentService(hubRoot: string, writer: WriterPorts, po
 			if (mediaPending(tree)) return pause(tree);
 			const report = await recover(tree);
 			if (signal.aborted || report?.active || report?.problem) return;
-			const saved = await saveExperiment(tree, await headOf(tree));
+			const saved = await saveFiles(tree, await headOf(tree));
 			if (saved.problem) throw new Error(saveFailed);
 		}),
 		onError: () => console.error('실험 자동 저장에 실패했습니다. 권한과 작업 사본을 확인하세요.')
@@ -164,7 +176,7 @@ export function createExperimentService(hubRoot: string, writer: WriterPorts, po
 		if (report?.active || report?.problem) return { message: resolving };
 		const before = await headOf(tree);
 		if (checkout && before !== checkout.commit) return { message: moved };
-		const saved = await saveExperiment(tree, before);
+		const saved = await saveFiles(tree, before);
 		return saved.problem ? { message: saveFailed } : { commit: saved.head };
 	}
 
@@ -200,12 +212,15 @@ export function createExperimentService(hubRoot: string, writer: WriterPorts, po
 		const tree = await owner.take(live, name, 'files');
 		if ('message' in tree) return reject('experiment', tree.message);
 		await track(tree);
+		if (previous && !('message' in previous) && previous.owner === 'hub') library?.workspaceChanged(name);
 		const report = catchupActive(tree) ? await inspectCatchup(tree) : null;
 		if (report?.problem) return catchupResult(report);
 		return status(tree, report, false);
 	}
 
-	async function apply(live: WriterCheckout, command: ExperimentCommandJson, source?: SharedSource): Promise<Response> {
+	async function apply(
+		live: WriterCheckout, command: ExperimentCommandJson, source?: SharedSource, themes?: ThemePorts
+	): Promise<Response> {
 		if (dropPending(live, command.action === 'try' ? command.name : command.branch)) return reject('pending', dropping);
 		if (command.action === 'try') return take(live, command.name, source);
 		const { checkout, branch } = command;
@@ -234,7 +249,7 @@ export function createExperimentService(hubRoot: string, writer: WriterPorts, po
 
 		let commit = before;
 		if (command.action !== 'scenes' && command.action !== 'themes') {
-			const saved = await saveExperiment(tree, before);
+			const saved = await saveFiles(tree, before);
 			if (saved.problem) return reject(saved.problem, saveFailed);
 			commit = saved.head;
 		}
@@ -256,6 +271,14 @@ export function createExperimentService(hubRoot: string, writer: WriterPorts, po
 			: { action: command.action };
 		try {
 			const result = await ports.authoring(commit, input);
+			if (themes && command.action === 'themes' && result.state === 'themes' && result.commit === commit) {
+				const files = await readCatalogFiles(await bindCheckout(tree), commit);
+				const catalog = themes.read([...files.library, ...files.themes]);
+				return reply({ ...result, catalog: {
+					statuses: catalog.themes.map(({ meta }) => ({ id: meta.id, status: meta.status })),
+					issues: catalog.issues.map(({ file, path, rule }) => ({ file, path, rule }))
+				} });
+			}
 			return reply(result, result.state === 'rejected' ? 422 : 200);
 		} catch {
 			return reply({ state: 'rejected', code: 'authoring', commit, message: '저장한 커밋을 열지 못했습니다.' }, 422);

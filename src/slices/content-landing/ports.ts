@@ -10,15 +10,31 @@ export type WritePorts = {
 /** 한 판에서 꺼낸 원문만 검사 조립부에 넘긴다. 검사 결과가 다른 파일을 지정해도 저장할 수 없다. */
 export type LibraryFile = { path: string; bytes: Uint8Array };
 export type MediaFile = { path: string; bytes: Uint8Array; mode: string };
+export type SourceIssue = { file: string; path: string; rule: string; message: string };
 export type LibraryResult<T> = { ok: true; value: T } | {
-	ok: false; issues: { file: string; path: string; rule: string; message: string }[];
+	ok: false; issues: SourceIssue[];
 };
 type JsonValue = string | number | boolean | null | readonly JsonValue[] | { [key: string]: JsonValue };
 export type CanvasTarget = { slug: string; file: string; url: string };
+/** 메타는 도메인이 검사한다. 저장 경계에서는 경로와 원문만 대조한다. */
+type ThemeRow = {
+	meta: { id: string; status: 'candidate' | 'adopted' | 'retired' };
+	path: string;
+	bytes: Uint8Array | null;
+};
+export type ThemePorts = {
+	path(id: string): string | null;
+	folder(root: string): Promise<LibraryResult<LibraryFile[]>>;
+	read(
+		files: readonly LibraryFile[], items?: readonly { id: string; from?: string }[], decks?: readonly { id: string; theme: string }[]
+	): { themes: ThemeRow[]; issues: SourceIssue[]; reasons: JsonValue; usage: JsonValue };
+	edit(files: readonly LibraryFile[], id: string, patch: Uint8Array): LibraryResult<LibraryFile>;
+};
 export type LibraryPorts = {
+	themes: ThemePorts;
 	canvas?(files: readonly LibraryFile[], target: CanvasTarget): { status: number; headers: Record<string, string>; body: string } | null;
 	folder(root: string): Promise<LibraryResult<LibraryFile[]>>;
-	read(files: readonly LibraryFile[]): LibraryResult<{ hashes: readonly string[]; [key: string]: JsonValue }>;
+	read(files: readonly LibraryFile[]): LibraryResult<{ hashes: readonly string[]; items: readonly { id: string; from?: string }[]; [key: string]: JsonValue }>;
 	verifyMedia(root: string, commonDir: string, media: readonly MediaFile[], hashes: readonly string[]): Promise<void>;
 	edit(files: readonly LibraryFile[], path: string, patch: Uint8Array): LibraryResult<LibraryFile>;
 	listWorkspaces(root: string): Promise<{ workspaces: { name: string; path: string; openable: boolean }[] } | null>;

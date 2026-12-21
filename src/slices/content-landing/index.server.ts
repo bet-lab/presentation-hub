@@ -46,3 +46,4 @@ export type { CleanupOptions } from './cleanup-service.server.ts';
 export { collectReferences, resumeCollection, type CollectOptions, type CollectSnapshot } from './command-collect.server.ts';
 export type { CollectPlan } from './experiment-media.wire.ts';
 export { HUB_COLLECT_PATH, type CollectCommand } from './collect.wire.ts';
+export { checkedReferences, themeIssues } from './theme-service.server.ts';

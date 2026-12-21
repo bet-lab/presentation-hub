@@ -9,6 +9,7 @@ import type { FileMode } from './write.wire.ts';
 type SourceFile = { path: string; bytes: Uint8Array; mode: FileMode };
 
 const libraryPath = (path: string) => path === 'library' || path.startsWith('library/');
+const themePath = (path: string) => path === 'themes' || path.startsWith('themes/');
 const mediaPath = (path: string) => /^media\/(meta|derived)(\/|$)/.test(path);
 const deckPath = (path: string) => /^decks\/[^/]+\/deck\.json$/.test(path);
 
@@ -19,13 +20,19 @@ async function readFiles(site: Checkout, commit: string, include: (path: string)
 	if (!id || await gitText(site.root, ['cat-file', '-t', id.text]) !== 'commit') throw new Error('파일을 읽을 커밋을 확인하세요.');
 	const tree = await treeOf(site, id);
 	const entries = [...tree].filter(([path]) => include(path));
+	// 폴더 판독과 같은 경로 검사를 하되 CSS와 글꼴은 이름만 필요하다.
+	const files: SourceFile[] = [];
+	const blobs = entries.filter(([path, entry]) => {
+		if (!themePath(path) || /^themes\/[^/]+\/theme\.json$/.test(path)) return true;
+		files.push({ path, mode: entry.mode, bytes: new Uint8Array() });
+		return false;
+	});
 	checkAnchor(site);
-	if (!entries.length) return [];
-	const input = entries.map(([, entry]) => entry.oid + '\n').join('');
+	if (!blobs.length) return files;
+	const input = blobs.map(([, entry]) => entry.oid + '\n').join('');
 	const batch = await gitBytes(site.root, ['cat-file', '--batch'], { input });
 	let offset = 0;
-	const files: SourceFile[] = [];
-	for (const [path, entry] of entries) {
+	for (const [path, entry] of blobs) {
 		const end = batch.indexOf(10, offset);
 		const [oid, type, size] = batch.toString('utf8', offset, end).split(' ');
 		if (end < 0 || oid !== entry.oid || type !== 'blob' || !/^\d+$/.test(size)) throw new Error('파일 목록을 읽지 못했습니다.');
@@ -46,11 +53,22 @@ export function readLibraryFiles(site: Checkout, commit: string): Promise<Source
 	return readFiles(site, commit, libraryPath);
 }
 
+/** 쓰인 곳은 원문과 동일한 커밋에서만 계산한다. 글꼴과 다른 테마 자산은 읽지 않는다. */
+export async function readCatalogFiles(site: Checkout, commit: string, withDecks = false) {
+	const files = await readFiles(site, commit, (path) => libraryPath(path) || themePath(path) || (withDecks && deckPath(path)));
+	return {
+		library: files.filter(({ path }) => libraryPath(path)),
+		themes: files.filter(({ path }) => themePath(path)),
+		decks: files.filter(({ path }) => deckPath(path))
+	};
+}
+
 /** 전송 목록과 참조 검사의 입력을 한 트리에서 나눈다. 매체 바이트 자체는 Git에서 읽지 않는다. */
 export async function readTransferFiles(site: Checkout, commit: string, scope: 'all' | 'library' = 'all') {
-	const files = await readFiles(site, commit, (path) => mediaPath(path) || libraryPath(path) || (scope === 'all' && deckPath(path)));
+	const files = await readFiles(site, commit, (path) => mediaPath(path) || libraryPath(path) || themePath(path) || (scope === 'all' && deckPath(path)));
 	return {
 		media: files.filter(({ path }) => mediaPath(path)),
+		themes: files.filter(({ path }) => themePath(path)),
 		library: files.filter(({ path }) => libraryPath(path)),
 		decks: files.filter(({ path }) => deckPath(path))
 	};

@@ -4,6 +4,7 @@ import { join } from 'node:path';
 import { error } from '@sveltejs/kit';
 import { gitText } from '../../platform/git.server.ts';
 import { inWriteQueue } from '../../platform/write-queue.server.ts';
+import { THEME_CATALOG_HEADER } from './command-experiment.wire.ts';
 import { createCleanupService, separateStorage, type CleanupOptions } from './cleanup-service.server.ts';
 import { recoverDrops } from './drop.server.ts';
 import { dropBlocked, dropDisabled, dropInTurn, dropRequest, dropUnknown, storageBlocked } from './drop-service.server.ts';
@@ -98,7 +99,7 @@ export function createWriteService<C extends { commit: string }>(roots: Roots, p
 			if (!signal.aborted) throw new Error('자동 저장을 마치지 못했습니다.');
 		};
 		return authorized((_, writer) => save(writer), failed, failed, signal);
-	});
+	}, ports.library);
 	let history: SyncHistory | undefined;
 	let schedule: SyncSchedule;
 	let status: ReturnType<typeof createSyncStatus>;
@@ -238,9 +239,10 @@ export function createWriteService<C extends { commit: string }>(roots: Roots, p
 		if (command instanceof Response) return command;
 		if (!experiments) return experimentDisabled();
 		const sync = ports.sync;
+		const themes = request.headers.get(THEME_CATALOG_HEADER) === '1' ? ports.library?.themes : undefined;
 		return authorized((tx, writer) => experiments.apply(writer, command, sync?.remote ? {
 			remote: sync.remote, media: sync.media, ready: async () => (await tx.recover()).problem === null
-		} : undefined), experimentDisabled, experimentUnknown);
+		} : undefined, themes), experimentDisabled, experimentUnknown);
 	};
 
 	/** 수동 sync는 일정이 내부에서 큐를 열므로 여기서 다시 줄 세우지 않는다. */
@@ -299,6 +301,9 @@ export function createWriteService<C extends { commit: string }>(roots: Roots, p
 			const result = await tx.resolveExternal({
 				expected: current.head, changes: current.changes, action, message: '허브 밖에서 변경한 내용 반영', validate
 			});
+			if (!result.problem && current.paths.some((path) => path.startsWith('themes/') || path === 'library/hub-tokens.json')) {
+				ports.library?.changed();
+			}
 			return saved(current.head, result);
 		});
 	};
@@ -328,7 +333,7 @@ export function createWriteService<C extends { commit: string }>(roots: Roots, p
 		});
 	};
 
-	const library = createLibraryService({
+	const { library, themes } = createLibraryService({
 		ports: ports.library, openingWriter, contentRoot: roots.contentRoot, localOrigin: options.localOrigin,
 		inspectWriter: () => prepare('inspect'), interrupted: landing.interrupted,
 		byName: experiments?.byName, authorize: (apply) => authorized(apply, readOnly, uncertain),
@@ -343,5 +348,5 @@ export function createWriteService<C extends { commit: string }>(roots: Roots, p
 		await ready;
 		return cleanup ? cleanup.runOnce() : 'skipped' as const;
 	};
-	return { ready, review, library, testResource, commandVersion, land, experiment, transfer, collect, drop, sync, cleanupOnce, startPublication, close };
+	return { ready, review, library, themes, testResource, commandVersion, land, experiment, transfer, collect, drop, sync, cleanupOnce, startPublication, close };
 }
