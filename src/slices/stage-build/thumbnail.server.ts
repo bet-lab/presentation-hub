@@ -18,11 +18,6 @@ export type ThumbnailSourceJson = {
 
 export type ThumbnailTarget = { deck: string; stop: string } | { scene: string };
 
-/** 이전 탭의 장면 그림이 새 작업 공간을 밀어내지 않게 한다. 직접 청한 그림은 지금까지처럼 감시도 연다. */
-export function thumbnailWorkspaceAction(target: ThumbnailTarget, query: URLSearchParams): 'lookup' | 'open' {
-	return 'scene' in target && query.has('generation') && query.get('watch') === 'existing' ? 'lookup' : 'open';
-}
-
 type Ports = {
 	open(id: string): Promise<{ opened: OpenedDeckJson; derived: DerivedMediaJson }>;
 	preview: PreviewDeck;

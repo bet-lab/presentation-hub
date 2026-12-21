@@ -18,7 +18,7 @@ type Check = {
 };
 type Failure = {
 	format: Check['format']; stop: number | null; segmentId: string | null;
-	phase: Check['phase'] | 'archive' | 'open' | 'count' | 'ready' | 'request' | 'media' | 'font' | 'capture';
+	phase: Check['phase'] | 'archive' | 'archive-io' | 'open' | 'count' | 'ready' | 'request' | 'media' | 'font' | 'capture';
 	message: string; pixels: number | null; channel: number | null; evidence: string | null;
 };
 type Stored = { version: Version; ok: boolean; checks: Check[]; failures: Failure[] };

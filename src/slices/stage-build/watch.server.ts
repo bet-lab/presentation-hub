@@ -214,10 +214,8 @@ export function createGenerationWatch(o: Options, startBlocked = false) {
 		},
 		file: (id, path) => serveGenerationFile(request.cacheDir, id, path),
 		idle: () => queue.idle(),
-		rebuild: () => {
-			pendingHub = true;
-			if (!paused) queue.changed();
-		},
+		// 사본과 세대가 어긋나면 영향 범위를 모른다. 반영 중에도 허브 쪽 변경 가능성은 재개 때 대조한다.
+		rebuild: () => { changed('hub-src', null); },
 		close: async () => {
 			closed = true;
 			stopWatching();
