@@ -4,7 +4,9 @@
 
 Run `./.hub/media-add <files...>` at the root of a non-main content worktree. Use PNG, JPEG, WebP, AVIF, GIF, SVG or a decodable video track in MP4, WebM or MOV. Videos require `ffmpeg`. The importer identifies bytes and rejects audio-only files.
 
-Put the original `media:<64 lowercase hex digits>` from the first tab-separated field into `preview.json` or deck props. Keep all reported `media/meta/` and `media/derived/` files together with the referencing file when committing. The device store supplies bytes to every worktree. Reimport the identical original on another device and retain any additional generated metadata.
+Put the original `media:<64 lowercase hex digits>` from the first tab-separated field into `preview.json` or deck props. Keep all reported `media/meta/` and `media/derived/` files together with the referencing file when committing. Record the original filenames in the commit message because the metadata omits them.
+
+The device store supplies bytes to every worktree. Reimport the identical original on another device and retain any additional generated metadata.
 
 In a mounted component or `mount`, call `mediaUrl(ref)`. The resolver is unavailable at module initialization. Use the opaque result directly for an image, muted video or texture. Avoid fetching it or parsing a hash. It may resolve to a local H.264 playback file or a smaller equivalent WebP or AVIF image. For pixel reads or WebGL textures declare `media({ label: 'Photo', pixels: true })`. If any use reads pixels, every use of that image gets the original. Even offline ZIPs embed that media in HTML for local pixel access.
 
