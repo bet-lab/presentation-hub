@@ -81,7 +81,10 @@ function matches(site: Checkout, before: Tree, after: Tree, changes: FileChange[
  * 쓰기 큐 안에서 관리·파일 편집권·충돌 부재를 확인한 뒤 호출한다. 변경이 없으면 현재 커밋을 돌려준다.
  * 실패 뒤에는 HEAD를 다시 읽어서 호출한다. 이전 작업의 기록을 지우거나 실험 파일을 교체하지 않는다.
  */
-export function saveExperiment(target: WriterCheckout, expected: string, progress?: WriteProgress): Promise<WriteReport> {
+export function saveExperiment(
+	target: WriterCheckout, expected: string, progress?: WriteProgress,
+	message?: (before: Tree, changes: readonly FileChange[]) => string
+): Promise<WriteReport> {
 	return writeInTurn(async () => {
 		if (target.branch === 'main' || target.gitDir === target.commonDir || ('owner' in target && target.owner !== 'files')) {
 			throw new Error('파일 편집용 실험만 저장할 수 있습니다.');
@@ -97,12 +100,16 @@ export function saveExperiment(target: WriterCheckout, expected: string, progres
 		const disk = await compareDisk(site, before);
 		if (!disk || disk.changes.length !== disk.different.length) return report(head, 'invalid');
 		const stop = await blocked(site, head);
-		if (stop || !disk.changes.length) return stop ?? report(head, null);
+		if (stop) return stop;
+		// 매체를 더한 저장은 실제 담을 파일과 원문을 대조한 뒤에만 원래 이름을 메시지에 넣는다.
+		const subject = message?.(before, disk.changes) ?? '실험 작업 사본 저장';
+		if (!disk.changes.length) return report(head, null);
 
-		const next = await candidate(site, head, before, disk.changes, '실험 작업 사본 저장');
+		const next = await candidate(site, head, before, disk.changes, subject);
 		const after = await treeOf(site, next);
 		if (!matches(site, before, after, disk.changes)) return report(head, 'invalid');
-		await progress?.('candidate');
+		if (message) await progress?.('candidate', next.text);
+		else await progress?.('candidate');
 		// 파일은 여기서 다시 읽지 않는다. 그동안의 편집은 다음 저장의 몫이다.
 		checkWriter(site);
 		const index = await readIndex(site);
