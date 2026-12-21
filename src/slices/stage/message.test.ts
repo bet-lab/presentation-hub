@@ -1482,6 +1482,39 @@ describe('플레이어', () => {
 describe('장면 하나의 진행도 갱신', () => {
 	const command = (revision: number, progress: number) => ({ type: 'progress', seq: 5, scene: 'a', revision, progress });
 	const js = GEN + '/scenes/a.js';
+
+	it('원본의 멈춤점으로 푼 등장 번호를 갱신에도 쓰고, 빈 목록과 생략을 구별한다', async () => {
+		const seen: unknown[] = [];
+		const player = startFake({ [ORIGIN + js]: {
+			...fakeScene('a'),
+			scene: { id: 'a', beats: [0.7, 1], props: { appear: { kind: 'beat' } } },
+			mount: (_target: HTMLElement, input: FakeInput) => {
+				seen.push(input.props.appear);
+				return {
+					update(next: FakeInput) { seen.push(next.props.appear); },
+					destroy() {}
+				};
+			}
+		} });
+		const load = loadMessage(5, 'a', js, { props: { appear: 1 } });
+		player.send({ ...load, beats: [0.2, 1] });
+		await settle();
+		player.send(command(1, 0.5));
+		await settle();
+		player.send({ ...load, seq: 6, beats: [] });
+		await settle();
+		player.send({ ...command(2, 1), seq: 6 });
+		player.send({ ...load, seq: 7 });
+		await settle();
+		expect(seen).toEqual([0.2, 0.2, 0.7]);
+		expect(player.replies).toEqual([
+			{ type: 'mounted', seq: 5, scene: 'a' },
+			{ type: 'updated', seq: 5, scene: 'a', revision: 1 },
+			{ type: 'failed', seq: 6, scene: 'a', message: expect.stringContaining('props.appear') },
+			{ type: 'mounted', seq: 7, scene: 'a' }
+		]);
+	});
+
 	it('올리기 전·다른 창·다른 장면·잘못된 번호를 버리고 진행도만 바꿔 같은 장면에 그린다', async () => {
 		const inputs: unknown[] = [];
 		const ready = deferred<void>();

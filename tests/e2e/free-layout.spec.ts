@@ -133,7 +133,9 @@ for (const height of [720, 800] as const) {
 
 test('the hub scene preview uses its authored arrival defaults', async ({ page }) => {
 	await page.goto(hub.url + '/scenes');
-	await page.getByRole('button', { name: SCENE, exact: true }).click();
+	const item = page.getByRole('button', { name: /자유 배치.*free-layout/ });
+	await expect(item.locator('[data-scene-key]')).toHaveText(SCENE);
+	await item.click();
 	const player = page.getByTestId('scene-player');
 	await expect(player).toHaveAttribute('data-mounted', SCENE);
 	const frame = player.contentFrame();

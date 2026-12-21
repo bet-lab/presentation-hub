@@ -1,6 +1,8 @@
-import { mkdir, readFile, writeFile } from 'node:fs/promises';
+import { cp, mkdir, readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { expect, test } from '@playwright/test';
+import { ARRIVALS, SCENE, TITLE } from '../fixtures/free-layout/decks.ts';
+import { copyExampleContent, HUB } from '../helpers/build.ts';
 import { cleanAll } from '../helpers/clean-all.ts';
 import { contentRepo } from '../helpers/content-repo.ts';
 import { startHub, type Hub } from '../helpers/hub.ts';
@@ -29,6 +31,54 @@ async function makePair(root: string) {
 	await writeFile(join(variant, 'Scene.svelte'), body);
 	await writeFile(join(variant, 'preview.json'), JSON.stringify({ title: '다른 제목' }));
 }
+
+test('자유 배치 상자의 등장 번호가 비교 중에는 원본을 따르고 단독 보기에서는 변형을 따른다', async ({ page }) => {
+	test.setTimeout(90_000);
+	const content = await copyExampleContent();
+	let hub: Hub | undefined;
+	try {
+		const id = 'free-layout--early';
+		const variant = join(content.root, 'scenes', id);
+		await cp(join(HUB, 'src/scenes', SCENE), variant, { recursive: true });
+		const definition = join(variant, 'scene.ts');
+		await writeFile(definition, (await readFile(definition, 'utf8'))
+			.replace("id: 'free-layout',", `id: '${id}', variantOf: '${SCENE}',`)
+			.replace("name: '자유 배치'", "name: '이른 등장'")
+			.replace('[0.17, 0.83, 1]', '[0.4, 0.6, 1]'));
+		const preview = join(variant, 'preview.json');
+		await writeFile(preview, (await readFile(preview, 'utf8')).replace(TITLE, '두 번째 무늬'));
+		hub = await startHub({ content: content.root });
+		await page.goto(hub.url + '/scenes?scene=' + id);
+		const frames = page.getByTestId('scene-player');
+		const pair = [frames.first(), frames.nth(1)];
+		await expect(frames.nth(1)).toHaveAttribute('data-mounted', id, { timeout: 45_000 });
+		for (const frame of pair) await expect(frame.contentFrame().locator('h1')).toHaveText(TITLE);
+
+		const slider = page.getByRole('slider', { name: '진행도' });
+		await slider.press('End');
+		for (let i = 0; i < 17; i++) await slider.press('ArrowLeft');
+		for (const frame of pair) {
+			await expect(frame).toHaveAttribute('data-progress', '0.83');
+			await expect(frame.contentFrame().getByText(ARRIVALS[1])).toBeVisible();
+		}
+		await slider.press('ArrowLeft');
+		for (const frame of pair) {
+			await expect(frame).toHaveAttribute('data-progress', '0.82');
+			await expect(frame.contentFrame().getByText(ARRIVALS[1])).toBeHidden();
+			await expect(frame.contentFrame().getByText(ARRIVALS[0])).toBeVisible();
+		}
+
+		await page.getByRole('button', { name: '변형만 열기' }).click();
+		await expect(frames).toHaveCount(1);
+		await expect(frames.contentFrame().locator('h1')).toHaveText('두 번째 무늬');
+		await slider.press('End');
+		for (let i = 0; i < 18; i++) await slider.press('ArrowLeft');
+		await expect(frames).toHaveAttribute('data-progress', '0.82');
+		await expect(frames.contentFrame().getByText(ARRIVALS[1])).toBeVisible();
+	} finally {
+		await cleanAll([async () => hub?.close(), content.cleanup]);
+	}
+});
 
 test('작업 공간에서 원본과 변형의 입력을 맞추고, 각자 조작한 상태를 유지하며 함께 훑는다', async ({ page }) => {
 	test.setTimeout(120_000);
