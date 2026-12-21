@@ -1,7 +1,8 @@
 /** 권한 확인을 마친 서버가 큐 안에서 사용하는 저장·반영·외부 수정 처리. */
 import { GIT_BUFFER_LIMIT, moveBranch } from '../../platform/git.server.ts';
 import { writeInTurn } from '../../platform/write-queue.server.ts';
-import { bindCheckout, readHead, type Checkout, type WriteTarget } from './checkout.server.ts';
+import { readHead, type Checkout, type WriteTarget } from './checkout.server.ts';
+import { bindWriter, recheckWriter } from './writer-guard.server.ts';
 import { advances, blobName, candidate, difference, readCommitted, readIndex, treeOf, type Tree } from './objects.server.ts';
 import { discard, inspect, recordWrite, recover, report, stillCurrent, type WriteProgress } from './recovery.server.ts';
 import { compareDisk, distinctPaths, sameChanges } from './worktree.server.ts';
@@ -86,10 +87,12 @@ async function publish(
 	}
 	const record = new WriteRecord(from, to, paths);
 	await progress?.('candidate');
+	await recheckWriter(site);
 	if (!await unchanged(site, record, before, after, reviewed, false) || !recordWrite(site, record)) {
 		return report(from, 'conflict');
 	}
 	await progress?.('recorded');
+	await recheckWriter(site);
 	if (!await unchanged(site, record, before, after, reviewed, true)) return report(await readHead(site), 'conflict');
 	try {
 		await moveBranch(site.root, site.ref, from.text, to.text);
@@ -146,7 +149,7 @@ async function apply(
 
 /** 허가받은 체크아웃을 고정한다. 저장·반영·동기화를 한 요청으로 묶는 쪽이 큐를 소유한다. */
 export async function openWriteTransaction(target: WriteTarget, progress?: WriteProgress): Promise<WriteTransaction> {
-	const site = await bindCheckout(target);
+	const site = await bindWriter(target);
 	return {
 		read: async (path, commit) => {
 			const current = await readHead(site);
