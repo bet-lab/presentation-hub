@@ -24,6 +24,8 @@ import { testFile, testPath, TEST_FILE_LIMIT } from './test-resource.server.ts';
 /** 조립 시점의 실제 경로만 받는다. 요청에서 실험이나 다른 작업 공간으로 바꿀 수 없다. */
 type Roots = { hubRoot: string; contentRoot: string };
 export type WritePorts<C extends { commit: string } = { commit: string }> = BaseWritePorts & {
+	/** 시작 복구 뒤 실행된 라이브의 첫 빌드가 의존성 설치를 마칠 때까지 기다린다. */
+	firstBuild?: () => Promise<void>;
 	landing?: LandingPorts<C>;
 	experiments?: ExperimentPorts;
 	sync?: SyncOptions;
@@ -92,6 +94,7 @@ export function createWriteService<C extends { commit: string }>(roots: Roots, p
 		return authorized((_, writer) => save(writer), failed, failed, signal);
 	});
 	let history: SyncHistory | undefined;
+	let firstBuild = ports.firstBuild;
 	let schedule: SyncSchedule;
 	let status: ReturnType<typeof createSyncStatus>;
 	const recovery = options.building ? Promise.resolve(null) : inWriteQueue(async () => {
@@ -181,6 +184,11 @@ export function createWriteService<C extends { commit: string }>(roots: Roots, p
 		const tx = await startup;
 		if (!tx) return disabled(disabledMessage);
 		return inWriteQueue(async () => {
+			// 첫 설치가 만드는 임시 파일을 외부 편집으로 분류하지 않는다. 이후에는 모든 경로를 그대로 대조한다.
+			if (firstBuild) {
+				await firstBuild();
+				firstBuild = undefined;
+			}
 			if (signal?.aborted) return disabled(disabledMessage);
 			// 같은 이름의 다른 리포로 바뀌었으면 훅 설치 전부터 멈춘다. 시작 때 고정한 핸들만 사용한다.
 			await tx.inspect();
