@@ -1,6 +1,6 @@
 /** 같은 큐 안에서 실제 Git을 쓰는 라이브 한 곳을 확인한다. 허브와 내용 모두 시험이 만든 별도 리포다. */
 import { createHash } from 'node:crypto';
-import { chmod, mkdir, readFile, rename, stat, unlink, writeFile } from 'node:fs/promises';
+import { chmod, mkdir, readFile, readlink, rename, stat, symlink, unlink, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { createWriteService, writeSettings, type ValidateWrite } from '../../src/slices/content-landing/index.server.ts';
@@ -406,4 +406,24 @@ it('쓰기 허가가 사라진 라이브도 중단 기록이 남아 있으면 �
 	expect(await readFile(file(first), 'utf8')).toBe(updated);
 	expect(await readFile(file('.git/hooks/pre-commit'))).toEqual(hook);
 	await expect(stat(file('own-hooks/pre-commit'))).rejects.toMatchObject({ code: 'ENOENT' });
+});
+
+it('깨진 복구 링크도 중단 흔적이다. 권한을 잃은 요청과 재시작 모두 원문과 링크를 보존한다', async () => {
+	const { start, file } = await fixture();
+	const active = start();
+	await active.ready;
+	await writeFile(file(first), updated);
+	const etag = tag(await active.review(new Request(endpoint)));
+	const hook = file('.git/hooks/pre-commit');
+	const record = file('.git/hub-restore');
+	await rename(hook, hook + '.saved');
+	await symlink('not-present', record);
+	const request = () => mutation('POST', etag, '{"action":"discard"}');
+	expect((await active.review(request())).status).toBe(503);
+	const restarted = start();
+	expect(await restarted.ready).toEqual({ startBlocked: true });
+	expect((await restarted.review(request())).status).toBe(503);
+	await expect(stat(hook)).rejects.toMatchObject({ code: 'ENOENT' });
+	expect(await readlink(record)).toBe('not-present');
+	expect(await readFile(file(first), 'utf8')).toBe(updated);
 });
