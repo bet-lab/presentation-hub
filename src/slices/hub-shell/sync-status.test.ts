@@ -38,7 +38,9 @@ describe('sync status boundary', () => {
 			return Response.json(blocked, { status: 423 });
 		};
 		expect(await requestSyncStatus('/sync', 'POST', signal, refuse)).toMatchObject(blocked);
-		expect(sent).toEqual([{ method: 'POST', signal, cache: 'no-store', redirect: 'error' }]);
+		expect(sent).toEqual([{
+			method: 'POST', signal, cache: 'no-store', redirect: 'error', headers: { 'content-type': 'application/json' }
+		}]);
 
 		const lost: typeof fetch = async () => new Response(null, { status: 503 });
 		await expect(requestSyncStatus('/sync', 'POST', signal, lost)).rejects.toThrow('unavailable');
