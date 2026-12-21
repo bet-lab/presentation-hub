@@ -20,8 +20,14 @@ it('해시와 크기가 일치해도 PDF 표지뿐인 파일과 항목·임의 J
 		const pdf = await PDFDocument.create();
 		pdf.addPage();
 		const valid = await pdf.save();
+		const tooMany = await PDFDocument.create();
+		for (let i = 0; i < 257; i++) tooMany.addPage();
+		const tooTall = await PDFDocument.create();
+		tooTall.addPage([1280, 4097]);
 		for (const [type, bytes] of [
 			['application/pdf', Buffer.from('%PDF-1.7\nstartxref\n0\n%%EOF')],
+			['application/pdf', await tooMany.save()],
+			['application/pdf', await tooTall.save()],
 			['application/pdf', valid.subarray(0, valid.length - 6)],
 			['application/pdf', Buffer.concat([valid, Buffer.from('trailing')])],
 			['application/json', Buffer.from('{"v":1,"kind":"deck","notes":"private"}')],

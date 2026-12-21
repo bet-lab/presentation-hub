@@ -1,6 +1,10 @@
 /** 참고 덱 추출 파일 v1만 문서로 받는다. 항목·판정 등 다른 JSON 파일은 매체가 아니다. */
 import * as v from 'valibot';
 
+/** 추출기와 같은 크기 범위다. 이보다 큰 원본은 다시 잴 수 없다. */
+export const MAX_PDF_PAGES = 256;
+export const MAX_PAGE_HEIGHT = 4096;
+
 const finite = v.pipe(v.number(), v.finite());
 const extent = v.pipe(finite, v.minValue(0));
 const positive = v.pipe(finite, v.gtValue(0));
@@ -17,13 +21,13 @@ const line = v.strictObject({
 	x1: finite, y1: finite, x2: finite, y2: finite
 });
 const page = v.strictObject({
-	page: v.number(), width: v.literal(1280), height: v.pipe(positive, v.safeInteger()), aspectRatio: positive,
+	page: v.number(), width: v.literal(1280), height: v.pipe(positive, v.safeInteger(), v.maxValue(MAX_PAGE_HEIGHT)), aspectRatio: positive,
 	background: v.nullable(color), texts: v.array(text), fills: v.array(v.strictObject({ ...shape, color })),
 	lines: v.array(line), images: v.array(v.strictObject(shape))
 });
 const extraction = v.strictObject({
 	v: v.literal(1),
-	pages: v.pipe(v.array(page), v.nonEmpty(), v.check((pages) => pages.every((p, i) => p.page === i + 1)))
+	pages: v.pipe(v.array(page), v.nonEmpty(), v.maxLength(MAX_PDF_PAGES), v.check((pages) => pages.every((p, i) => p.page === i + 1)))
 });
 
 /** 문자열 안의 기호는 건너뛴다. 판 1의 가장 깊은 상자는 글 묶음 안의 좌표다. */

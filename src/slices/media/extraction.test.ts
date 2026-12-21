@@ -33,7 +33,7 @@ it('중복 키, 잘못된 판·쪽·색·좌표와 파일 전체를 붙인 JSON�
 		'[]', 'null', '{"v":1,"pages":[]}', source.replace('"v":1', '"v":2'),
 		source.replace('"page":1', '"page":1,"p\\u0061ge":1'), source.replace('"angle":0', '"angle":1e999'),
 		...[
-			{ page: 2 }, { width: 640 }, { height: 0 }, { background: 'red' },
+			{ page: 2 }, { width: 640 }, { height: 0 }, { height: 4097 }, { background: 'red' },
 			{ texts: [{ ...text, box: { ...box, width: -1 } }] }, { lines: [{ ...line, direction: 'unknown' }] },
 			{ images: [{ box, area: -5 }] }, { fills: [{}] }, { input: 'private' }
 		].map((changes) => JSON.stringify({ v: 1, pages: [{ ...page, ...changes }] }))
@@ -41,4 +41,10 @@ it('중복 키, 잘못된 판·쪽·색·좌표와 파일 전체를 붙인 JSON�
 	const broken = encode(source);
 	broken[broken.indexOf(0xec)] = 0xff;
 	expect(isExtraction(broken)).toBe(false);
+});
+
+it('추출기가 받아들인 쪽 수와 같은 상한을 적용한다', () => {
+	const pages = Array.from({ length: 257 }, (_, i) => ({ ...page, page: i + 1 }));
+	expect(isExtraction(encode(JSON.stringify({ v: 1, pages: pages.slice(0, 256) })))).toBe(true);
+	expect(isExtraction(encode(JSON.stringify({ v: 1, pages })))).toBe(false);
 });

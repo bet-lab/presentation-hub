@@ -183,8 +183,11 @@ it('누락과 같은 길이의 훼손을 재측정·동기화·응답에서 검�
 		await unlink(meta);
 		await expect(read()).rejects.toThrow();
 		await writeFile(meta, original);
+		// 문법과 크기가 그대로인 PDF 판과 JSON 공백만 바꾼다. 형식 확인으로는 검출할 수 없다.
 		const damaged = Buffer.from(bytes);
-		damaged[damaged.length - 2] ^= 1;
+		if (i === 0) damaged[7] = '6'.charCodeAt(0);
+		else damaged[damaged.length - 1] = 0x20;
+		expect(sha256(damaged)).not.toBe(hash);
 		await writeFile(object, damaged);
 		await expect(read()).rejects.toThrow();
 		await expect(verify(plan)).rejects.toThrow();

@@ -1,7 +1,7 @@
 /** 원본 문서는 머리만 읽는 그림·영상 판별과 분리한다. 저장, 전송, 내주기가 같은 검사를 쓴다. */
 import { createHash } from 'node:crypto';
 import type { FileHandle } from 'node:fs/promises';
-import { isExtraction } from './extraction.wire.ts';
+import { isExtraction, MAX_PAGE_HEIGHT, MAX_PDF_PAGES } from './extraction.wire.ts';
 import { MediaType, UnsupportedFormat, type MediaHash } from './media-hash.values.ts';
 
 export const MAX_DOCUMENT_BYTES = 64 * 1024 * 1024;
@@ -33,11 +33,13 @@ async function validPdf(bytes: Uint8Array): Promise<boolean> {
 	});
 	try {
 		const pdf = await task.promise;
-		if (!Number.isSafeInteger(pdf.numPages) || pdf.numPages < 1 || pdf.numPages > 10_000) return false;
+		if (!Number.isSafeInteger(pdf.numPages) || pdf.numPages < 1 || pdf.numPages > MAX_PDF_PAGES) return false;
 		for (let i = 1; i <= pdf.numPages; i++) {
 			const page = await pdf.getPage(i);
 			const { width, height } = page.getViewport({ scale: 1 });
-			if (![width, height].every((n) => Number.isFinite(n) && n > 0)) return false;
+			const normalized = page.getViewport({ scale: 1280 / width });
+			if (![width, height].every((n) => n > 0 && n <= 14400) ||
+				!(normalized.height >= 1 && normalized.height <= MAX_PAGE_HEIGHT)) return false;
 		}
 		return true;
 	} catch {
