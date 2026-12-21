@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import { realpath, stat } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -137,11 +138,17 @@ async function buildDeck(req: BuildRequestJson, args: Args, outDir: string, port
 		const entry = join(hubRoot, 'src/apps/player/baked.ts');
 		const input = { entry, sceneIds: [...used], mode: args.mode, media, data, outDir };
 		return ports.bake({ hubRoot, contentRoot }, input, async (requested) => {
-			const built = await source.build(requested, transitions);
+			// 묶은 JS·CSS 로 글꼴을 줄인 뒤에야 테마 CSS 가 완성된다. 그때까지 다른 규칙과 합쳐지지 않는 자리를 둔다.
+			const slot = `ph-theme-${randomUUID()}`;
+			const themeSlot = `${slot}{--${slot}:0}`;
+			const built = await source.build({ ...requested, themeSlot }, transitions);
 			if (!built.ok || built.leftovers.length) return built;
+			const [playerCss, sceneCss, extra] = built.css.split(themeSlot);
+			if (sceneCss === undefined || extra !== undefined) throw new Error('묶은 CSS 에서 테마를 넣을 자리를 찾지 못했다');
+			const styles = (themeCss: string) => [playerCss, themeCss, sceneCss].join('\n');
 			const css = theme.css.toString('utf8');
-			const urls = await ports.subsetFonts({ fonts: theme.fonts, js: built.js, css: built.css + '\n' + css, data });
-			return { ...built, css: built.css + '\n' + withEmbeddedFonts(css, urls), theme: await source.metadata(theme) };
+			const urls = await ports.subsetFonts({ fonts: theme.fonts, js: built.js, css: styles(css), data });
+			return { ...built, css: styles(withEmbeddedFonts(css, urls)), theme: await source.metadata(theme) };
 		});
 	});
 }

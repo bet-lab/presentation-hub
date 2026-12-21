@@ -41,7 +41,7 @@ import type { ListScenes, SceneListJson, ThemeContractJson } from './ports.ts';
 import { pathScopeOf, withSnapshotRoots } from './path-scope.server.ts';
 import { checkSceneCss } from './scene-css.server.ts';
 import { evaluateSceneMetas, metaBuild } from './scene-meta.server.ts';
-import { sceneEntryId, sceneGuard, sceneIdOfFacade, SINGLE_ENTRY, type SceneRootJson } from './resolve-plugin.server.ts';
+import { sceneEntryId, sceneGuard, sceneIdOfFacade, SINGLE_ENTRY, type SceneRootJson, type SingleEntry } from './resolve-plugin.server.ts';
 import { captureSources, checkSceneIds, findForbiddenApis, generationId, snapshotRoots, type SourceSnapshot } from './scene-source.server.ts';
 import { SCENE_COMPILER_OPTIONS, sceneDynamicOptions } from './svelte-options.server.ts';
 import { checkThemes, listThemes, themeMetadata, writeThemes, type PassedTheme, type ThemeFile } from './theme-build.server.ts';
@@ -259,7 +259,7 @@ type ViteContext = {
 	prepared: Prepared;
 	cacheDir: string;
 	log: BuildLog;
-	single?: { entry: string; sceneIds: string[] };
+	single?: SingleEntry;
 	/** 장면 메타를 얻는 묶음. 장면 진입 모듈이 메타만 내보낸다 */
 	meta?: boolean;
 };
@@ -675,7 +675,7 @@ type BakeSources = {
 	scenes: SceneMetaListJson;
 	themes: ReturnType<typeof checkThemes>;
 	metadata: (theme: PassedTheme) => ReturnType<typeof themeMetadata>;
-	build: (input: { entry: string; sceneIds: string[] }, transitions: readonly string[]) => Promise<SingleFileJson>;
+	build: (input: SingleEntry, transitions: readonly string[]) => Promise<SingleFileJson>;
 };
 
 export async function withBakeSources<T>(
@@ -723,7 +723,7 @@ export async function buildSingleFile(
 
 /** 요청한 장면만 스냅샷에서 골라 한 청크로 묶는다. */
 async function bundleSingle(
-	req: BuildRequestJson & { entry: string; sceneIds: string[] },
+	req: BuildRequestJson & SingleEntry,
 	log: BuildLog,
 	prepared: Prepared,
 	scope: PathScopeJson,

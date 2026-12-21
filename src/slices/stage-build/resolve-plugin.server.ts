@@ -32,6 +32,7 @@ import { composesSource, decodeSvgText, importRefs, importSource, inlineSvgText,
 
 const SCENE_PREFIX = 'ph-scene:';
 const SINGLE_ID = 'ph-single-entry';
+const THEME_SLOT = 'ph-single-theme.css';
 const SCENE_KIT = '@presentation-hub/scene-kit';
 // scene-kit 의 Svelte 없는 면. 메타 묶음의 진입 모듈이 sceneMeta 를 여기서 부른다
 const SCENE_KIT_CORE = `${SCENE_KIT}/core`;
@@ -48,6 +49,7 @@ const BROWSER_EXTERNAL = '__vite-browser-external';
 const ASSET_URL = /\bnew\s+URL\s*\(\s*('[^']+'|"[^"]+"|`[^`]+`)\s*,\s*import\.meta\.url\s*(?:,\s*)?\)/dg;
 
 export type SceneEntryJson = { id: string; dir: string; entry: 'svelte' | 'module' };
+export type SingleEntry = { entry: string; sceneIds: string[]; themeSlot?: string };
 /** 장면 뿌리와 그 의존성을 푸는 패키지 폴더, 그 설치 폴더(모두 실제 경로), 그 package.json 에 적은 패키지 */
 export type SceneRootJson = { sceneRoot: string; packageDir: string; original: string; install: string; declared: string[] };
 
@@ -59,7 +61,7 @@ export type SceneGuardOptions = {
 	sources: ReadonlyMap<string, Buffer>;
 	scenes: SceneEntryJson[];
 	/** 굽기: 셸의 boot 를 부르는 진입점 하나로 묶는다 */
-	single?: { entry: string; sceneIds: string[] };
+	single?: SingleEntry;
 	/** 메타 묶음: 장면 진입 모듈이 mount 대신 scene.ts 의 선언을 옮긴 장면 메타만 내보낸다 */
 	meta?: boolean;
 	/** 거절한 것을 모은다. 빌드가 실패한 뒤 이것으로 까닭을 가린다 */
@@ -122,10 +124,12 @@ const metaModule = (scene: SceneEntryJson): string =>
 		''
 	].join('\n');
 
-const singleModule = (single: { entry: string; sceneIds: string[] }): string => {
+const singleModule = (single: SingleEntry): string => {
+	// 발표 문서와 같은 차례로 플레이어와 장면 사이에 테마 자리를 둔다.
+	const theme = single.themeSlot ? [`import ${q(THEME_SLOT)};`] : [];
 	const imports = single.sceneIds.map((id, n) => `import * as s${n} from ${q(sceneEntryId(id))};`);
 	const table = single.sceneIds.map((id, n) => `\t${q(id)}: s${n}`).join(',\n');
-	return [`import { boot } from ${q(single.entry)};`, ...imports, `boot({\n${table}\n});`, ''].join('\n');
+	return [`import { boot } from ${q(single.entry)};`, ...theme, ...imports, `boot({\n${table}\n});`, ''].join('\n');
 };
 
 // 모듈 id 의 파일 부분. 물음표 뒤(?raw 등)와 # 뒤를 뗀다
@@ -540,6 +544,7 @@ export function sceneGuard(o: SceneGuardOptions): SceneGuard {
 			}
 			if (id.startsWith(SCENE_PREFIX) && byId.has(id.slice(SCENE_PREFIX.length))) return `\0${id}`;
 			if (id === SINGLE_ID && o.single !== undefined) return `\0${id}`;
+			if (id === THEME_SLOT && importer === `\0${SINGLE_ID}` && o.single?.themeSlot) return `\0${id}`;
 			if (importer === undefined) return null;
 			// 가상 진입 모듈이 부르는 scene-kit 은 허브의 것이다
 			if (importer.startsWith(`\0${SCENE_PREFIX}`) && (id === SCENE_KIT || id === SCENE_KIT_CORE)) {
@@ -603,6 +608,7 @@ export function sceneGuard(o: SceneGuardOptions): SceneGuard {
 		// 묶이는 장면 뿌리의 파일은 모두 여기를 지난다. 어떤 길로 들어왔든 세대 id 가 보는 자리이고 금지 API 검사를 거쳐야 한다
 		async load(id) {
 			if (id === `\0${SINGLE_ID}` && o.single !== undefined) return singleModule(o.single);
+			if (id === `\0${THEME_SLOT}` && o.single?.themeSlot) return o.single.themeSlot;
 			const sceneId = sceneIdOfFacade(id);
 			const scene = sceneId === null ? undefined : byId.get(sceneId);
 			if (scene !== undefined) return o.meta === true ? metaModule(scene) : sceneModule(scene);

@@ -6,7 +6,9 @@ import { pathToFileURL } from 'node:url';
 import { promisify } from 'node:util';
 import { expect, test, type Page } from '@playwright/test';
 import { unzipSync } from 'fflate';
-import { HUB, tempDir } from '../helpers/build.ts';
+import { HUB, copyExampleContent, tempDir } from '../helpers/build.ts';
+import { startHub } from '../helpers/hub.ts';
+import { themeCss, themeRoot } from '../helpers/theme.ts';
 
 const LIVE = '.ph-stage:not([inert])';
 const VIEW = 'main.ph-presenter';
@@ -21,10 +23,12 @@ const PAN = [0, 1, 2, 3, null, null, 3, 4, 5];
 type Exported = { url: string; files: Set<string> };
 
 /** 다른 기기로 옮기듯 완성된 파일만 한글과 공백이 든 새 폴더에 푼다. */
-async function bake(dir: string, id: string, mode: 'inline' | 'folder'): Promise<Exported> {
+async function bake(dir: string, id: string, mode: 'inline' | 'folder', content?: string): Promise<Exported> {
 	const destination = join(dir, '발표 자료', id);
 	const out = mode === 'folder' ? join(dir, id + '.zip') : join(destination, id + '.html');
-	await promisify(execFile)(process.execPath, [join(HUB, 'build/bake.js'), id, '--mode', mode, '--out', out], {
+	const args = [join(HUB, 'build/bake.js'), id, '--mode', mode, '--out', out];
+	if (content) args.push('--content', content);
+	await promisify(execFile)(process.execPath, args, {
 		cwd: HUB, env: { ...process.env, HUB_CACHE_DIR: join(dir, 'cache') }
 	});
 	const files = new Set<string>();
@@ -63,6 +67,57 @@ async function offline(page: Page, baked: Exported): Promise<() => void> {
 
 /** 캡처 창구는 무대의 이동과 글꼴·매체가 준비된 뒤에 끝난다. */
 const ready = (page: Page) => page.evaluate(() => window.__deck.ready());
+
+/** 두 단 장면의 .points li 는 Svelte 가 붙인 클래스까지 세면 사용자 테마의 li 규칙과 명시도가 같다. */
+async function listStyle(page: Page, url: string) {
+	await page.goto(url);
+	await ready(page);
+	return page.locator(LIVE + ' .ph-theme[data-theme="brand"] .two-column li').first().evaluate((item) => {
+		const style = getComputedStyle(item);
+		const order: string[] = [];
+		for (const sheet of document.styleSheets) {
+			for (const rule of sheet.cssRules) {
+				if (!(rule instanceof CSSStyleRule)) continue;
+				if (rule.selectorText === '.ph-stage') order.push('player');
+				if (rule.style.display && item.matches(rule.selectorText)) {
+					if (rule.style.display === 'block') order.push('theme');
+					if (rule.style.display === 'grid') order.push('scene');
+				}
+			}
+		}
+		return { display: style.display, fontSize: style.fontSize, order };
+	});
+}
+
+test('사용자 테마와 장면 CSS 의 명시도가 같을 때 허브와 두 굽기 형식 모두 장면 규칙을 적용한다', async ({ page }, info) => {
+	test.setTimeout(90_000);
+	const content = await copyExampleContent();
+	const work = await tempDir('ph-style-order-');
+	try {
+		const theme = join(content.root, 'themes/brand');
+		await mkdir(theme, { recursive: true });
+		await writeFile(join(theme, 'theme.css'), themeCss('brand', `${themeRoot('brand')} li { display: block; font-size: 38px; }`));
+		const file = join(content.root, 'decks/demo/deck.json');
+		const deck = JSON.parse(await readFile(file, 'utf8'));
+		deck.theme = 'brand';
+		deck.segments = deck.segments.filter((segment: { scene: string }) => segment.scene === 'two-column');
+		await writeFile(file, JSON.stringify(deck));
+		const hub = await startHub({ content: content.root });
+		try {
+			const live = await listStyle(page, hub.url + '/decks/demo/present');
+			const inline = await listStyle(page, (await bake(work.dir, 'demo', 'inline', content.root)).url);
+			const folder = await listStyle(page, (await bake(work.dir, 'demo', 'folder', content.root)).url);
+			await info.attach('style-order', { body: JSON.stringify({ live, inline, folder }), contentType: 'application/json' });
+			expect(live).toEqual({ display: 'grid', fontSize: '16px', order: ['player', 'theme', 'scene'] });
+			expect({ inline, folder }).toEqual({ inline: live, folder: live });
+		} finally {
+			await hub.close();
+		}
+	} finally {
+		await work.cleanup();
+		await content.cleanup();
+	}
+});
 
 /** 해시를 적은 시각과 화면을 다 그린 시각이 다르므로 둘 다 기다린다. */
 async function at(page: Page, stop: number, ...presenters: Page[]): Promise<void> {
