@@ -1,5 +1,5 @@
-// 장면 메타 계약. 만드는 쪽(scene-kit 의 sceneMeta)과 싣고 읽는 쪽(stage-build 의 세대 목록, deck-catalog 의 덱 검사,
-// timeline 의 펴기)이 꼴을 따로 적는다. 여기서 넷이 같은지 본다: 타입이 서로 대입되고, 실제로 빌드한 세대 목록의 meta 가
+// 장면 메타 계약. 만드는 쪽(scene-kit 의 sceneMeta)과 싣고 읽는 쪽(stage-build 의 세대 목록, deck-catalog 의 읽기, deck-editing 의 덱 검사,
+// timeline 의 펴기)이 꼴을 따로 적는다. 여기서 다섯이 같은지 본다: 타입이 서로 대입되고, 실제로 빌드한 세대 목록의 meta 가
 // sceneMeta(def) 와 값도 열쇠 차례도 같으며, deck-catalog 가 그 목록을 받아 덱의 칸을 검사하고, timeline 이 그 목록으로 덱을 편다.
 // build/ 없이 소스의 buildGeneration 을 이 프로세스에서 부른다. 시험이 만드는 것은 모두 리포 밖 임시 폴더에 둔다.
 import { cp, mkdir, readFile, writeFile } from 'node:fs/promises';
@@ -14,11 +14,9 @@ import {
 	type SceneDef,
 	type SceneMetaJson as KitSceneMetaJson
 } from '../../src/scene-kit/core.ts';
-import {
-	openDeck,
-	type FieldJson as DeckFieldJson,
-	type SceneMetaJson as DeckSceneMetaJson
-} from '../../src/slices/deck-catalog/index.server.ts';
+import { openDeck } from '../../src/apps/decks.server.ts';
+import type { FieldJson as DeckFieldJson, SceneMetaJson as DeckSceneMetaJson } from '../../src/slices/deck-catalog/index.server.ts';
+import type { FieldJson as EditFieldJson, SceneMetaJson as EditSceneMetaJson } from '../../src/slices/deck-editing/index.ts';
 import { scanScenes } from '../../src/slices/scene-catalog/index.server.ts';
 import { readExpanderInput } from '../../src/slices/stage/index.ts';
 import {
@@ -44,6 +42,8 @@ const sameMeta: Same<KitSceneMetaJson, SceneMetaJson> = true;
 const sameField: Same<KitFieldJson, FieldJson> = true;
 const sameDeckMeta: Same<KitSceneMetaJson, DeckSceneMetaJson> = true;
 const sameDeckField: Same<KitFieldJson, DeckFieldJson> = true;
+const sameEditMeta: Same<KitSceneMetaJson, EditSceneMetaJson> = true;
+const sameEditField: Same<KitFieldJson, EditFieldJson> = true;
 const sameTimelineMeta: Same<KitSceneMetaJson, TimelineSceneMetaJson> = true;
 const sameTimelineField: Same<KitFieldJson, TimelineFieldJson> = true;
 
@@ -75,7 +75,8 @@ afterAll(async () => {
 });
 
 describe('장면 메타 계약', () => {
-	it('scene-kit, stage-build, deck-catalog, timeline 이 적은 장면 메타의 타입이 같다', () => {
+	it('scene-kit, stage-build, deck-catalog, deck-editing, timeline 이 적은 장면 메타의 타입이 같다', () => {
+		expect([sameEditMeta, sameEditField]).toEqual([true, true]);
 		expect([sameMeta, sameField, sameDeckMeta, sameDeckField, sameTimelineMeta, sameTimelineField]).toEqual([
 			true,
 			true,

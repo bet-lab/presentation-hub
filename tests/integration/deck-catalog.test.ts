@@ -1,17 +1,13 @@
 // deck-catalog 가 내용 폴더의 덱 파일을 읽는다. 계약 시험의 덱 모음(tests/contract/decks/)을 리포 밖 임시 내용 폴더의
 // decks/<id>/deck.json 으로 옮겨 openDeck·listDecks 로 열고, formatDeck 이 받은 파일을 바이트까지 같게 다시 쓰는지 본다.
-// 파일 없이 볼 수 있는 경우는 슬라이스 안의 단위 시험(src/slices/deck-catalog/*.test.ts)이 본다.
+// 파일 없이 볼 수 있는 경우는 슬라이스 안의 단위 시험(src/slices/deck-editing/*.test.ts)이 본다.
 import { mkdir, readdir, readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import {
-	formatDeck,
-	listDecks,
-	openDeck,
-	type DeckIssueJson,
-	type SceneMetaListJson
-} from '../../src/slices/deck-catalog/index.server.ts';
+import { formatDeck } from '../../src/slices/deck-editing/index.server.ts';
+import { listDecks, openDeck } from '../../src/apps/decks.server.ts';
+import type { DeckIssueJson, SceneMetaListJson } from '../../src/slices/deck-catalog/index.server.ts';
 import { tempDir } from '../helpers/build.ts';
 
 const DECKS = fileURLToPath(new URL('../contract/decks/', import.meta.url));

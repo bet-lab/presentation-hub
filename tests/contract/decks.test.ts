@@ -1,7 +1,7 @@
 // 덱 계약. 덱을 읽는 슬라이스는 저마다 parser 를 가지므로, 받아야 할 덱 모음(decks/accept/)을 모두 받는지 여기서 함께 본다.
-// 덱을 읽는 슬라이스는 둘이다. deck-catalog 가 파일을 열고, timeline 이 그 덱을 JSON 으로 건네받아(창 사이 메시지처럼
+// deck-catalog 가 파일을 열고 deck-editing 이 읽기와 쓰기를 검사한다. timeline 이 그 덱을 JSON 으로 건네받아(창 사이 메시지처럼
 // 한 번 글로 썼다 읽는다) 정지 자리로 편다.
-// 거절해야 할 모음(decks/reject/)은 deck-catalog 의 통합 시험이 덱마다 규칙과 자리를 단언하고, 쓰기 검증의 계약 시험(6단계)이
+// 거절해야 할 모음(decks/reject/)은 deck-catalog 의 통합 시험이 덱마다 규칙과 자리를 단언하고, 편집기의 쓰기 검사가
 // 함께 쓴다. 두 parser 는 같은 꼴을 따로 적으므로, 여기서는 모음의 덱마다 timeline 이 제가 맡는 규칙(판, 꼴, 멈춤점)에서
 // deck-catalog 와 같은 규칙과 자리로 거절하는지(그 규칙에 걸리지 않으면 받는지) 본다.
 // 덱과 장면 메타(decks/scenes.json)는 이 시험을 위해 지은 것이다. 시험이 만드는 것은 모두 리포 밖 임시 폴더에 둔다.
@@ -9,7 +9,9 @@ import { mkdir, readdir, readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { openDeck, type FieldJson, type SceneMetaListJson } from '../../src/slices/deck-catalog/index.server.ts';
+import { openDeck } from '../../src/apps/decks.server.ts';
+import type { FieldJson, SceneMetaListJson } from '../../src/slices/deck-catalog/index.server.ts';
+import { duplicateDeck, formatDeck, openDeckText, validateDeck } from '../../src/slices/deck-editing/index.ts';
 import { expandDeck, type JsonValue } from '../../src/slices/timeline/index.ts';
 import { tempDir } from '../helpers/build.ts';
 
@@ -17,13 +19,13 @@ const DECKS = fileURLToPath(new URL('./decks/', import.meta.url));
 
 /**
  * timeline 이 덱 하나만 보고 가르는 규칙. 구간 id 겹침(duplicate-segment-id)과 장면 칸(prop-field)은 덱을 여는
- * deck-catalog 만 보고, 덱 id 와 폴더 이름의 비교와 JSON 글 읽기는 파일을 여는 쪽의 일이다
+ * deck-editing 만 보고, 덱 id 와 폴더 이름의 비교와 JSON 글 읽기는 파일을 여는 쪽의 일이다
  */
 const TIMELINE_RULES = new Set(['deck-shape', 'deck-version-newer', 'beat-order', 'beat-out-of-range', 'beat-at-range-start']);
 
 const issueKey = (issue: { rule: string; path: string }): string => `${issue.rule} ${issue.path}`;
 
-// 덱 id 꼴(deck-catalog 의 DeckId 와 같다)
+// 덱 id 꼴(deck-editing 의 DeckId 와 같다)
 const DECK_ID = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
 
 let scenes: SceneMetaListJson;
@@ -85,6 +87,30 @@ describe('덱 계약', () => {
 		expect(new Set(scenes.scenes.map((s) => s.kind))).toEqual(new Set(['continuous', 'slide']));
 		expect(scenes.scenes.some((s) => s.continuable)).toBe(true);
 		expect(scenes.scenes.some((s) => s.version > 1)).toBe(true);
+	});
+
+	it('파일로 연 덱과 저장할 값에 같은 판·위치·경고를 적용한다', async () => {
+		for (const { id, text } of accept) {
+			const opened = await openDeck({ contentRoot: content.dir, id, scenes });
+			expect(openDeckText({ id, text }, scenes), id).toEqual(opened);
+			const result = validateDeck(JSON.parse(text), { id, scenes });
+			expect(result, id).toEqual(opened);
+			if (!result.ok) throw new Error(id);
+			expect(formatDeck(result.deck), id).toBe(text);
+			const copied = duplicateDeck(result.deck, 'copy', scenes);
+			expect(copied, id).toEqual({ ...result, deck: { ...result.deck, id: 'copy', derivedFrom: id } });
+		}
+		for (const { name, deck, folder } of reject) {
+			const opened = await openDeck({ contentRoot: content.dir, id: folder, scenes });
+			// timeline 대조용 폴더는 id와 일치시켰다. 원래 시험의 서로 다른 폴더 이름도 따로 검사한다.
+			expect(validateDeck(deck, { id: folder, scenes }), name).toEqual(opened);
+			const original = name.replace('--', '-');
+			const rejected = validateDeck(deck, { id: original, scenes });
+			expect(rejected.ok, name).toBe(false);
+			if (name === 'deck-shape--id-differs-from-folder') {
+				expect(rejected).toMatchObject({ errors: [{ path: '/id' }] });
+			}
+		}
 	});
 
 	it('accept/ 의 모든 덱을 deck-catalog 와 timeline 이 받는다', async () => {
