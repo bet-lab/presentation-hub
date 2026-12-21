@@ -1,0 +1,101 @@
+/** 클라이언트 쪽 덱 저장 HTTP 형식. 원문 대조와 저장용 직렬화를 구분한다. */
+import { DeckId, InvalidValue } from './deck-id.values.ts';
+import { SaveBatch, SavedDeck, SaveConflict, Sent, type SaveState } from './save-state.model.ts';
+import { SaveStep, SaveTag, SaveText, type SaveOperation } from './save-state.values.ts';
+
+/** 편집기 한 곳에서 여는 작업 공간의 덱 하나다. */
+export type DeckAddress = { id: string; workspace?: string };
+
+/** 같은 슬라이스의 덱 검사와 직렬화를 사용한다. 장면 목록은 읽을 때의 세대로 검사한다. */
+export type DeckCodec<D extends { id: string }> = {
+	parse(text: string): D | null;
+	format(deck: D): string;
+};
+
+/** 주소에서 점 또는 빈 경로 조각이 다른 덱이나 위치를 가리키지 않도록 한다. */
+export function deckUrl({ id, workspace }: DeckAddress) {
+	if (DeckId.parse(id) instanceof InvalidValue) return null;
+	if (workspace !== undefined && !/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(workspace)) return null;
+	const prefix = workspace === undefined ? '/api' : '/api/w/' + encodeURIComponent(workspace);
+	return prefix + '/decks/' + encodeURIComponent(id);
+}
+
+/** 연산이 반환한 결과 하나를 독립된 저장 본문으로 고정한다. */
+export function confirmed<D extends { id: string }>(op: SaveOperation, deck: D, port: DeckCodec<D> & DeckAddress) {
+	const step = SaveStep.parse(op);
+	return step && deck.id === port.id ? new SaveBatch([step], new SaveText(port.format(deck))) : null;
+}
+
+/** 같은 응답에서 정상 파일, 쓰기 권한, 파일 태그가 모두 확인되어야 기준 판을 바꾼다. */
+export function readRevision<D extends { id: string }>(
+	bytes: ArrayBuffer, headers: Headers, port: DeckCodec<D> & DeckAddress
+) {
+	const tag = SaveTag.parse(headers.get('etag'));
+	const access = headers.get('x-deck-writable');
+	if (!tag || (access !== '0' && access !== '1') || !bytes.byteLength) return null;
+	// Response.text()는 잘못된 바이트와 BOM을 바꾸므로 보낸 원문과 잘못 일치할 수 있다.
+	let original: string;
+	try {
+		original = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(bytes);
+	} catch {
+		return null;
+	}
+	const deck = port.parse(original);
+	if (!deck || deck.id !== port.id) return null;
+	return {
+		deck, writable: access === '1', original: new SaveText(original),
+		saved: new SavedDeck(tag, new SaveText(port.format(deck)))
+	};
+}
+
+/** 헤더가 한도를 넘더라도 연산과 덱은 잘라 보내지 않는다. */
+export function writeHeaders(sent: Sent) {
+	const headers = new Headers({ 'Content-Type': 'application/json', 'If-Match': sent.base.tag.text });
+	const summary = sent.batch.steps.map((step) => step.name).join(',');
+	if (summary.length <= 2048) headers.set('X-Deck-Operations', summary);
+	return headers;
+}
+
+/** 512 KiB는 문자 수가 아니라 실제 보내는 UTF-8 바이트 수다. */
+export function fitsRequest(text: string) {
+	return new TextEncoder().encode(text).length <= 512 * 1024;
+}
+
+/** 새 덱 또는 복제할 원본과 그 판이다. */
+export type DeckSource<D extends { id: string }> = { deck: D } | { from: string; etag: string };
+
+/** 허용된 필드만 사용한다. 원본의 태그로 새 덱을 덮어쓸 수는 없다. */
+export function creationBody<D extends { id: string }>(id: string, source: DeckSource<D>) {
+	if ('deck' in source) return source.deck.id === id ? JSON.stringify({ deck: source.deck }) : null;
+	if (source.from === id || DeckId.parse(source.from) instanceof InvalidValue || !SaveTag.parse(source.etag)) return null;
+	return JSON.stringify({ from: source.from, etag: source.etag });
+}
+
+/** 접속 오류나 중간 장비가 반환한 원문 대신 서버가 제공한 진단만 보여 준다. */
+export function readFailure(raw: unknown, fallback: string) {
+	if (raw && typeof raw === 'object' && 'message' in raw && typeof raw.message === 'string' && raw.message.trim()) {
+		return raw.message;
+	}
+	return fallback;
+}
+
+/** 화면에 공개하는 값에는 전송 중인 연산도 남는다. 충돌 번호는 한 번의 선택에만 유효하다. */
+export type DeckSaveState = {
+	label: '저장됨' | '저장 중' | '저장 못 함';
+	writable: boolean;
+	pending: number;
+	conflict: number | null;
+	error: string | null;
+};
+
+/** 읽지 못한 덱 또는 확인이 끝나지 않은 저장을 성공으로 표시하지 않는다. */
+export function saveView(
+	current: SaveState | null, writable: boolean, error: string | null, choice: number | null
+): DeckSaveState {
+	const pending = current === null || current instanceof SavedDeck ? 0 :
+		current instanceof Sent ? current.batch.steps.length + (current.later?.steps.length ?? 0) : current.draft.steps.length;
+	return {
+		label: error || current instanceof SaveConflict ? '저장 못 함' : current instanceof SavedDeck ? '저장됨' : '저장 중',
+		writable, pending, conflict: choice, error
+	};
+}
