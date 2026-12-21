@@ -49,7 +49,7 @@ export function generationId(hubVersion: string, files: readonly GenerationInput
 	return sourceDigest(hubVersion, files).slice(0, 16);
 }
 
-/** 세대 전체와 개별 장면·테마가 같은 방식으로 논리 경로·링크·내용을 묶는다. */
+/** 세대 전체와 개별 장면, 잠금 파일에 대해 논리 경로·링크·내용을 묶는다. */
 export function sourceDigest(hubVersion: string, files: readonly GenerationInput[]): string {
 	const keyed = files.map(({ path, target, bytes }) => ({
 		key: `${roleLabel(path.root)}\0${path.path}\0${target ?? path.path}`,

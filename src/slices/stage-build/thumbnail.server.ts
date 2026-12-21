@@ -26,6 +26,39 @@ type Ports = {
 
 const invalid = (status: number, message: string): ThumbnailSourceJson => ({ status, message });
 
+type Timeline = Extract<ReturnType<ExpandThumbnail>, { stops: unknown }>;
+type Stop = Timeline['stops'][number];
+
+/**
+ * 촬영은 처음 연 자리와 seek한 자리에서 각각 준비를 기다린다. 무대는 앞 구간의 마지막 자리와 뒤 구간의
+ * 첫 자리도 숨겨서 그린다. 겹치는 구간은 한 번만 싣고, 덱 안의 절대 번호 대신 이 두 화면 안의 차례로 가리킨다.
+ */
+function captureInputs(timeline: Timeline, stop: Stop, codes: Map<string, string>, hashes: Ports['hashes']) {
+	const { stops } = timeline;
+	const first = stops.findIndex((point) => point.segment === stop.segment);
+	const points = [
+		stops[0], stops.find((point) => point.segment === 1),
+		stops[first - 1], stop, stops.find((point) => point.segment === stop.segment + 1)
+	];
+	const positions = [...new Set(points.flatMap((point) => point ? [point.segment] : []))];
+	const originals = new Set<string>();
+	const segments = positions.map((position) => {
+		const segment = timeline.segments[position];
+		if (!segment) throw new Error('정지 자리의 구간이 없다');
+		const { scene, sceneVersion, seed, props, range } = segment;
+		const code = codes.get(scene) ?? null;
+		// 없는 장면은 무대가 안내 상자를 그리므로 그 속성에서 매체를 읽지 않는다.
+		if (code !== null) {
+			for (const hash of hashes(segment)) originals.add(hash);
+		}
+		return { code, scene, sceneVersion, seed, props, range };
+	});
+	const frames = points.map((point) => point ? {
+		segment: positions.indexOf(point.segment), progress: point.progress, time: point.at, frame: point.pageFrame
+	} : null);
+	return { first, segments, frames, originals };
+}
+
 /** 조회와 게시 직전에 같은 경로로 서명을 만든다. 캐시에 없을 때만 파일에서 플레이어 문서를 읽는다. */
 export async function thumbnailSource(
 	current: GenerationsJson, target: ThumbnailTarget, query: URLSearchParams, document: boolean, ports: Ports
@@ -73,21 +106,20 @@ export async function thumbnailSource(
 	if (!stop) return invalid(404, '정지 자리가 없습니다.');
 	const segment = timeline.segments[stop.segment];
 	if (!segment) throw new Error('정지 자리의 구간이 없다');
-	const { scene, sceneVersion, seed, props, range } = segment;
-	const code = signatures.scenes.find(([name]) => name === scene)?.[1];
+	const codes = new Map(signatures.scenes);
 	const theme = signatures.themes.find(([name]) => name === deck.theme)?.[1];
-	if (!code || !theme) return invalid(422, '장면이나 테마를 찾을 수 없습니다.');
-	const media = ports.hashes(segment).map((original) => {
-		const choice = derived.find((item) => item.original === original);
+	if (!codes.has(segment.scene) || !theme) return invalid(422, '장면이나 테마를 찾을 수 없습니다.');
+	const { first, segments, frames, originals } = captureInputs(timeline, stop, codes, ports.hashes);
+	const choices = new Map(derived.map((item) => [item.original, item]));
+	const media = [...originals].map((original) => {
+		const choice = choices.get(original);
 		return { original, play: choice?.play ?? original, poster: choice?.poster ?? null };
 	});
 	for (const { play, poster } of media) {
 		if (!(await ports.hasMedia(play)) || (poster !== null && !(await ports.hasMedia(poster)))) return invalid(422, '매체를 찾을 수 없습니다.');
 	}
-	const first = timeline.stops.findIndex((point) => point.segment === stop.segment);
 	const signature = createHash('sha256').update(JSON.stringify({
-		player: signatures.player, code, scene, sceneVersion, seed, props, range, media, theme, canvas: timeline.canvas,
-		offset: index - first, progress: stop.progress, time: stop.at, frame: stop.pageFrame
+		player: signatures.player, segments, frames, media, theme, canvas: timeline.canvas, offset: index - first
 	})).digest('hex');
 	return {
 		generation: manifest.id, dir: generation.dir, signature, canvas: timeline.canvas, index, stops: timeline.stops.length,
