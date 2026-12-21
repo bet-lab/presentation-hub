@@ -1,0 +1,314 @@
+/** 실제 adapter-node와 예제에서 만든 로컬 Git만 쓴다. 사용자 설정이나 원격을 쓰지 않는다. */
+import { createHash } from 'node:crypto';
+import { mkdir, readFile, rename, stat, symlink, unlink, writeFile } from 'node:fs/promises';
+import { dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { afterEach, expect, it, vi } from 'vitest';
+import { inWriteQueue } from '../../src/platform/write-queue.server.ts';
+import { createExperimentOwner, prepareWriter } from '../../src/slices/content-landing/index.server.ts';
+import { readCheckout } from '../../src/slices/workspaces/index.server.ts';
+import { HUB } from '../helpers/build.ts';
+import { builderBarrier } from '../helpers/builder-barrier.ts';
+import { cleanAll } from '../helpers/clean-all.ts';
+import { contentRepo, gitIn } from '../helpers/content-repo.ts';
+import { startHub, type Hub } from '../helpers/hub.ts';
+
+const cleanup: (() => Promise<void>)[] = [];
+afterEach(async () => {
+	vi.unstubAllEnvs();
+	await cleanAll(cleanup.splice(0).reverse());
+});
+
+const api = '/api/library';
+const item = '/items/site-sea';
+const statement = '/statements/large';
+const group = '/sets/sea';
+const file = 'library' + item + '.json';
+const said = 'library' + statement + '.json';
+const made = { at: '2026-12-20T00:00:00Z', how: '직접 제작' };
+const site = {
+	v: 1, kind: 'site', id: 'site-sea', title: '바다', collected: made, tags: [], media: [],
+	rights: { note: '직접 제작' }, notes: '수집 노트'
+};
+const guess = { v: 1, id: 'large', text: '제목을 크게', basis: 'guess', scope: 'sea', state: 'open' };
+const source = JSON.stringify(site, null, 2) + '\n';
+const firstTag = '"' + createHash('sha256').update(source).digest('hex') + '"';
+
+async function fixture() {
+	const repo = await contentRepo();
+	cleanup.push(repo.cleanup);
+	const { root, git } = repo;
+	const home = dirname(root);
+	vi.stubEnv('HOME', home);
+	vi.stubEnv('XDG_CONFIG_HOME', home);
+	const at = (path: string) => join(root, path);
+	if (await stat(at('library')).catch(() => null)) await rename(at('library'), join(home, 'examples'));
+	// 검사는 예제 덱까지 그대로 실행하되 이 시험에서 장면을 따로 촬영하지 않는다.
+	await unlink(at('scenes/sample-card/preview.json'));
+	for (const part of ['items', 'sets', 'statements']) await mkdir(at('library/' + part), { recursive: true });
+	await writeFile(at(file), source);
+	await writeFile(at(said), JSON.stringify(guess));
+	await writeFile(at('library' + group + '.json'), JSON.stringify({
+		v: 1, id: 'sea', name: '바다', about: [['독자', '학생']], members: [{ item: site.id }], created: made
+	}));
+	await writeFile(at('library/reasons.json'), JSON.stringify({ v: 1, like: ['명료함'], dislike: ['혼잡함'] }));
+	await git('add', '-A');
+	await git('commit', '-qm', '참고 자료');
+	const head = async () => (await git('rev-parse', 'HEAD')).trim();
+	const initial = await head();
+	const start = async (content = root, nodeArgs?: string[], env: Record<string, string> = {}) => {
+		const hub = await startHub({
+			content, nodeArgs, env: { HOME: home, XDG_CONFIG_HOME: home, pnpm_config_offline: 'true', HUB_AUTOSAVE_MS: '120000', ...env }
+		});
+		cleanup.push(hub.close);
+		return hub;
+	};
+	return { ...repo, at, head, initial, start };
+}
+
+function put(hub: Hub, path: string, tag: string | null, patch: unknown, origin = hub.url) {
+	const headers = new Headers({ origin, 'content-type': 'application/json' });
+	if (tag !== null) headers.set('if-match', tag);
+	return fetch(hub.url + path, { method: 'PUT', headers, body: typeof patch === 'string' ? patch : JSON.stringify(patch) });
+}
+
+async function get(hub: Hub, path: string) {
+	const response = await fetch(hub.url + path);
+	expect(response.status, hub.output() + ' ' + path).toBe(200);
+	const tag = response.headers.get('etag');
+	if (!tag) throw new Error('원문 태그가 없습니다.');
+	const text = await response.text();
+	expect(tag).toBe('"' + createHash('sha256').update(text).digest('hex') + '"');
+	expect(response.headers.get('cache-control')).toBe('no-store');
+	return { text, tag, value: JSON.parse(text) };
+}
+
+it('목록과 각 원문만 열고 주소·출처·태그·키·허용 칸을 확인한 뒤 저장한다', async () => {
+	const { head, initial, start, at } = await fixture();
+	const hub = await start();
+	const list = await fetch(hub.url + api);
+	expect(await list.json(), hub.output()).toMatchObject({
+		writable: true, items: [site], sets: [{ id: 'sea' }], statements: [guess], reasons: { like: ['명료함'] }
+	});
+	expect(await get(hub, api + item)).toMatchObject({ tag: firstTag, text: source });
+	expect((await get(hub, api + group)).value.id).toBe('sea');
+	expect((await get(hub, api + '/reasons')).value.dislike).toEqual(['혼잡함']);
+	for (const path of ['/' + file, '/library' + item, api + item + '.json', api + item + '%2Fsecret', api + '/notes/site-sea']) {
+		const response = await fetch(hub.url + path);
+		expect(response.status, path).toBe(404);
+		expect(await response.text()).not.toContain(site.notes);
+	}
+	const save = (tag: string | null) => put(hub, api + item, tag, { favorite: true });
+	expect((await save(null)).status).toBe(428);
+	for (const bad of ['*', 'W/' + firstTag, firstTag + ', ' + firstTag]) expect((await save(bad)).status).toBe(412);
+	expect((await put(hub, api + item, firstTag, {}, 'https://other.example')).status).toBe(403);
+	expect((await put(hub, api + group, firstTag, {})).status).toBe(405);
+	expect((await put(hub, api + item, firstTag, '{"marks":{"like":true,"like":false}}')).status).toBe(400);
+	expect((await put(hub, api + item, firstTag, { notes: '변경' })).status).toBe(422);
+	expect((await put(hub, api + statement, (await get(hub, api + statement)).tag, { basis: 'said' })).status).toBe(422);
+	await writeFile(at(file), source + ' ');
+	expect((await get(hub, api + item)).text).toBe(source);
+	expect(await (await fetch(hub.url + api)).json()).toMatchObject({ writable: false });
+	expect((await save(firstTag)).status).toBe(409);
+	expect(await readFile(at(file), 'utf8')).toBe(source + ' ');
+	expect(await head()).toBe(initial);
+});
+
+it('같은 파일은 먼저 온 한 건만, 다른 파일은 직전 커밋 위에 저장하고 알린다', async () => {
+	const { git, initial, start } = await fixture();
+	const hub = await start();
+	const before = await get(hub, api + statement);
+	const reader = (await fetch(hub.url + '/events', { signal: AbortSignal.timeout(50_000) })).body?.getReader();
+	if (!reader) throw new Error('바뀜 알림을 열 수 없습니다.');
+	try {
+		const patch = { marks: { like: true, reasons: ['명료함'], note: '판정 메모' }, favorite: true };
+		const both = await Promise.all([put(hub, api + item, firstTag, patch), put(hub, api + item, firstTag, patch)]);
+		expect(both.map((r) => r.status).sort(), hub.output()).toEqual([204, 412]);
+		let events = '';
+		while (!events.includes('event: library\n')) {
+			const chunk = await reader.read();
+			if (chunk.done) throw new Error('알림이 끊겼습니다.');
+			events += new TextDecoder().decode(chunk.value);
+		}
+		expect((await get(hub, api + item)).value).toMatchObject({ ...site, ...patch });
+	} finally {
+		await reader.cancel();
+	}
+	expect((await put(hub, api + statement, before.tag, { state: 'rejected' })).status).toBe(204);
+	const rejected = await get(hub, api + statement);
+	expect(rejected.value.state).toBe('rejected');
+	expect((await put(hub, api + statement, rejected.tag, { text: '제목을 작게' })).status).toBe(204);
+	expect((await get(hub, api + statement)).value).toEqual({ ...guess, text: '제목을 작게', state: 'confirmed' });
+	expect((await git('rev-list', '--count', initial + '..HEAD')).trim()).toBe('3');
+	expect((await git('diff', '--name-only', 'HEAD~3', 'HEAD~2')).trim()).toBe(file);
+	expect((await git('diff', '--name-only', 'HEAD~2', 'HEAD')).trim()).toBe(said);
+	expect(await git('status', '--porcelain')).toBe('');
+});
+
+const command = (hub: Hub, endpoint: string, payload: object) => fetch(hub.url + '/api/hub/' + endpoint, {
+	method: 'POST', headers: { origin: hub.url, 'content-type': 'application/json', 'x-hub-command-version': '1' },
+	body: JSON.stringify(payload)
+});
+
+it('반영 검사 중 들어온 저장은 반영한 커밋에서 판정을 다시 대조한다', async () => {
+	const { start, root, git, addWorktree } = await fixture();
+	const draft = await addWorktree('outside', 'feature/sea');
+	await writeFile(join(draft, file), JSON.stringify({ ...site, title: '다른 바다' }));
+	await gitIn(draft)('commit', '-qam', '항목 고치기');
+	const merged = (await gitIn(draft)('rev-parse', 'HEAD')).trim();
+	const barrier = await builderBarrier();
+	cleanup.push(barrier.cleanup);
+	const loader = fileURLToPath(new URL('../helpers/swap-builder.ts', import.meta.url));
+	const hub = await start(root, ['--import', loader], { PH_TEST_BUILDER: barrier.builderJs });
+	cleanup.push(barrier.open);
+	expect((await fetch(hub.url + '/decks.json')).status).toBe(200);
+	const before = await get(hub, api + statement);
+	const builds = await barrier.starts();
+	await barrier.hold();
+	const landing = command(hub, 'land', { branch: 'feature/sea' });
+	await barrier.started(builds + 1);
+	const stale = put(hub, api + item, firstTag, { favorite: true });
+	const keep = put(hub, api + statement, before.tag, { state: 'confirmed' });
+	await barrier.open();
+	expect((await landing).status, hub.output()).toBe(200);
+	expect((await stale).status).toBe(412);
+	expect((await keep).status, hub.output()).toBe(204);
+	expect((await git('rev-parse', 'HEAD^')).trim()).toBe(merged);
+	expect((await get(hub, api + item)).value).toEqual({ ...site, title: '다른 바다' });
+	expect((await get(hub, api + statement)).value.state).toBe('confirmed');
+	expect(await git('status', '--porcelain')).toBe('');
+});
+
+function hubExperiment(root: string) {
+	return inWriteQueue(async () => {
+		const live = await prepareWriter({ contentRoot: root, hubRoot: HUB }, { readCheckout });
+		if ('message' in live) throw new Error(live.message);
+		const owner = createExperimentOwner(HUB, { readCheckout, prepare: async () => true, resolving: async () => false });
+		const found = await owner.take(live, 'paper', 'hub');
+		if ('message' in found) throw new Error(found.message);
+		return found;
+	});
+}
+
+it('바깥 워크트리와 인수한 작업 사본에서는 미저장 원문까지 읽고 허브 소유일 때만 실험에 저장한다', async () => {
+	const { root, start, initial, head, addWorktree } = await fixture();
+	const outside = await addWorktree('outside', 'manual');
+	const tree = await hubExperiment(root);
+	const hub = await start();
+	const prefix = '/api/w/paper/library';
+	const state = async () => (await fetch(hub.url + prefix)).json();
+	expect(await state(), hub.output()).toMatchObject({ writable: true });
+	const git = gitIn(tree.root);
+	const base = await git('rev-parse', 'HEAD');
+	const patch = { favorite: true };
+	for (const record of ['hub-catchup.json', 'hub-media-add.json']) {
+		const path = join(tree.gitDir, record);
+		await writeFile(path, '중단', { flag: 'wx' });
+		expect((await put(hub, prefix + item, firstTag, patch)).status).toBe(409);
+		expect(await readFile(path, 'utf8')).toBe('중단');
+		await unlink(path);
+	}
+	expect((await put(hub, prefix + item, firstTag, patch)).status, hub.output()).toBe(204);
+	expect(await git('rev-parse', 'HEAD^')).toBe(base);
+	const saved = await get(hub, prefix + item);
+	expect(saved.value.favorite).toBe(true);
+	expect((await command(hub, 'experiment', { action: 'try', name: 'paper' })).status, hub.output()).toBe(200);
+	expect((await put(hub, prefix + item, saved.tag, { favorite: false })).status).toBe(403);
+	for (const [name, folder] of [['paper', tree.root], ['outside', outside]]) {
+		const apiRoot = '/api/w/' + name + '/library';
+		const body = JSON.stringify({ ...site, title: '직접 고친 ' + name });
+		await writeFile(join(folder, file), body);
+		expect(await (await fetch(hub.url + apiRoot)).json()).toMatchObject({ writable: false });
+		const view = await get(hub, apiRoot + item);
+		expect(view.text).toBe(body);
+		expect((await put(hub, apiRoot + item, view.tag, patch)).status).toBe(403);
+		expect(await readFile(join(folder, file), 'utf8')).toBe(body);
+	}
+	expect(await head()).toBe(initial);
+	expect((await fetch(hub.url + '/api/w/missing/library')).status).toBe(404);
+	const hook = join(tree.commonDir, 'hooks/pre-commit');
+	await rename(hook, hook + '.old');
+	await fetch(hub.url + prefix);
+	expect(await (await fetch(hub.url + api)).json()).toMatchObject({ writable: false });
+	await expect(stat(hook)).rejects.toMatchObject({ code: 'ENOENT' });
+});
+
+it('Git 밖의 예제는 읽기만 하고 링크를 파일로 따라가지 않는다', async () => {
+	const { root, start, at } = await fixture();
+	const example = join(dirname(root), 'example');
+	await mkdir(example);
+	await rename(at('library'), join(example, 'library'));
+	const hub = await start(example);
+	expect(await (await fetch(hub.url + api)).json()).toMatchObject({ writable: false });
+	expect((await get(hub, api + item)).text).toBe(source);
+	expect((await put(hub, api + item, firstTag, { favorite: true })).status).toBe(403);
+	await rename(join(example, file), at('original'));
+	await symlink(at('original'), join(example, file));
+	const refused = await fetch(hub.url + api + item);
+	expect(refused.status).toBe(422);
+	expect(await refused.text()).not.toContain(site.notes);
+});
+
+/** 이 시험의 서버만 Git이 브랜치를 옮기기 직전 또는 직후 종료한다. 저장 기록과 두 커밋은 실제 서비스가 만든다. */
+function stopAtMove(when: 'before' | 'after', branch: 'main' | 'paper' = 'main') {
+	const module = `
+		import child from 'node:child_process';
+		import { syncBuiltinESMExports } from 'node:module';
+		child.execFile = new Proxy(child.execFile, {
+			apply(run, self, input) {
+				const [file, args, options, done] = input;
+				if (file !== 'git' || !args.includes('update-ref') || !args.includes('refs/heads/${branch}')) {
+					return Reflect.apply(run, self, input);
+				}
+				if ('${when}' === 'before') process.exit(79);
+				return run(file, args, options, (error, ...result) => {
+					if (!error) process.exit(79);
+					done(error, ...result);
+				});
+			}
+		});
+		syncBuiltinESMExports();
+	`;
+	return ['--import', 'data:text/javascript,' + encodeURIComponent(module)];
+}
+
+it.each(['before', 'after'] as const)('브랜치 이동 %s 중단 뒤에는 파일과 인덱스가 HEAD와 일치한다', async (when) => {
+	const { root, at, initial, git, head, start } = await fixture();
+	const hub = await start(root, stopAtMove(when));
+	const journal = at('.git/hub-write.json');
+	await expect(put(hub, api + item, firstTag, { favorite: true })).rejects.toThrow();
+	const record = JSON.parse(await readFile(journal, 'utf8'));
+	expect(record).toMatchObject({ from: initial, paths: [file] });
+	expect(await head()).toBe(when === 'before' ? initial : record.to);
+	expect(await readFile(at(file), 'utf8')).toBe(source);
+	const restarted = await start();
+	const current = await get(restarted, api + item);
+	expect(current.value.favorite).toBe(when === 'before' ? undefined : true);
+	expect(await readFile(at(file), 'utf8')).toBe(current.text);
+	expect(await git('show', ':' + file)).toBe(current.text);
+	expect(await git('show', 'HEAD:' + file)).toBe(current.text);
+	expect((await git('rev-list', '--count', initial + '..HEAD')).trim()).toBe(when === 'before' ? '0' : '1');
+	expect(await git('status', '--porcelain')).toBe('');
+	await expect(stat(journal)).rejects.toMatchObject({ code: 'ENOENT' });
+});
+
+it('실험 저장이 끊겨도 인수 전에 허브 소유 실험의 인덱스와 파일을 복구한다', async () => {
+	const { root, start, initial, head } = await fixture();
+	const tree = await hubExperiment(root);
+	const git = gitIn(tree.root);
+	const path = '/api/w/paper/library' + item;
+	const before = await git('rev-parse', 'HEAD');
+	const hub = await start(root, stopAtMove('after', 'paper'));
+	await expect(put(hub, path, firstTag, { favorite: true })).rejects.toThrow();
+	const journal = join(tree.gitDir, 'hub-write.json');
+	expect(JSON.parse(await readFile(journal, 'utf8'))).toMatchObject({ paths: [file] });
+	expect(await readFile(join(tree.root, file), 'utf8')).toBe(source);
+	const restarted = await start();
+	const saved = await get(restarted, path);
+	expect(saved.value.favorite).toBe(true);
+	expect(await readFile(join(tree.root, file), 'utf8')).toBe(saved.text);
+	expect(await git('rev-parse', 'HEAD^')).toBe(before);
+	expect(await git('status', '--porcelain')).toBe('');
+	await expect(stat(journal)).rejects.toMatchObject({ code: 'ENOENT' });
+	expect(await head()).toBe(initial);
+});

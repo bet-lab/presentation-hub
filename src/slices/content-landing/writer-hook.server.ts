@@ -86,7 +86,7 @@ async function publish({ path, text, mode }: Installation): Promise<void> {
  * Git의 기본 훅 경로와 브랜치·관리 경로를 먼저 확인한 워크트리에만 쓴다. 기존 파일과 충돌하면 두 파일을 모두
  * 그대로 두고 사유를 돌려준다. 설치 도중 끊겼다면 다음 호출이 없는 파일만 채운다.
  */
-export async function installWriterHook(tree: WriterCheckout): Promise<string | null> {
+export async function installWriterHook(tree: WriterCheckout, mode: 'install' | 'inspect' = 'install'): Promise<string | null> {
 	const hooks = join(tree.commonDir, 'hooks');
 	const hook = { path: join(hooks, 'pre-commit'), text: HOOK, mode: 0o700 };
 	const marker = {
@@ -101,6 +101,11 @@ export async function installWriterHook(tree: WriterCheckout): Promise<string | 
 	}
 	const marked = await installed(marker);
 	if (marked === false) return invalidMarker;
+	// 화면의 쓰기 가능 여부를 읽을 때는 사라진 훅·표시·폴더를 다시 만들지 않는다.
+	if (mode === 'inspect') {
+		if (!marked) return invalidMarker;
+		return await realpath(hooks) === hooks && await installed(hook) ? null : invalidHook;
+	}
 	try {
 		await mkdir(hooks);
 	} catch (error) {

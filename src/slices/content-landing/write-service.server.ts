@@ -11,7 +11,8 @@ import { syncMain } from './sync-flow.server.ts';
 import { createSyncSchedule } from './sync-schedule.server.ts';
 import { createSyncStatus } from './sync-status.server.ts';
 import { transferBlocked, transferDisabled, transferInTurn, transferRequest, transferUnknown, type SyncOptions } from './transfer-service.server.ts';
-import type { WritePorts as BaseWritePorts } from './ports.ts';
+import { createLibraryService } from './library-service.server.ts';
+import type { LibraryPorts, WritePorts as BaseWritePorts } from './ports.ts';
 import { prepareWriter, type WriterCheckout } from './writer-guard.server.ts';
 import { openWriteTransaction, type WriteTransaction } from './transaction.server.ts';
 import type { WriteReport } from './write.wire.ts';
@@ -26,6 +27,7 @@ export type WritePorts<C extends { commit: string } = { commit: string }> = Base
 	landing?: LandingPorts<C>;
 	experiments?: ExperimentPorts;
 	sync?: SyncOptions;
+	library?: LibraryPorts;
 };
 type Options = { testResources: boolean; localOrigin?: string; building?: boolean };
 
@@ -59,22 +61,24 @@ async function pendingRecord(root: string): Promise<boolean> {
 export function createWriteService<C extends { commit: string }>(roots: Roots, ports: WritePorts<C>, options: Options) {
 	const landing = createLanding(ports.landing, (branch, head) => schedule.landed(branch, head));
 	const reader = createReviewReader(options.testResources);
-	const prepare = () => prepareWriter({ hubRoot: roots.hubRoot, contentRoot: roots.contentRoot }, ports);
+	const prepare = (mode?: 'inspect') =>
+		prepareWriter({ hubRoot: roots.hubRoot, contentRoot: roots.contentRoot }, ports, mode);
 	const experiments = ports.experiments && createExperimentService(roots.hubRoot, ports, ports.experiments, (signal, save) => {
 		const failed = () => {
 			if (!signal.aborted) throw new Error('자동 저장을 마치지 못했습니다.');
 		};
 		return authorized((_, writer) => save(writer), failed, failed, signal);
 	});
-	const startup = options.building ? Promise.resolve(null) : inWriteQueue(async () => {
+	const openingWriter = options.building ? Promise.resolve(null) : inWriteQueue(async () => {
 		const writer = await prepare();
 		if ('message' in writer) return await pendingRecord(roots.contentRoot) ? undefined : null;
 		const tx = await openWriteTransaction(writer);
 		await experiments?.start(writer);
 		const recovery = await tx.recover();
 		if (recovery.problem !== null && recovery.problem !== 'external') return undefined;
-		return tx;
+		return { tx, writer };
 	}).catch(() => undefined);
+	const startup = openingWriter.then((opened) => opened && opened.tx);
 	const ready = startup.then((tx): WriteStartup => tx === undefined ? { startBlocked: true } : {});
 
 	/** 큐가 회차 하나를 소유한다. 원격 반영이 게시를 마치지 못하면 일반 쓰기와 같은 복구 슬롯에 남긴다. */
@@ -234,9 +238,16 @@ export function createWriteService<C extends { commit: string }>(roots: Roots, p
 		});
 	};
 
+	const library = createLibraryService({
+		ports: ports.library, openingWriter, contentRoot: roots.contentRoot, localOrigin: options.localOrigin,
+		inspectWriter: () => prepare('inspect'), interrupted: landing.interrupted,
+		byName: experiments?.byName, authorize: (apply) => authorized(apply, readOnly, uncertain),
+		validate, complete: (before, report, name) => name === undefined ? saved(before, report) : completed(report)
+	});
+
 	const close = async () => {
 		await ready;
 		await Promise.all([schedule.close(), experiments?.close()]);
 	};
-	return { ready, review, testResource, commandVersion, land, experiment, transfer, sync, startPublication, close };
+	return { ready, review, library, testResource, commandVersion, land, experiment, transfer, sync, startPublication, close };
 }

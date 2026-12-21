@@ -117,7 +117,9 @@ async function stillCurrent(tree: WriterCheckout): Promise<boolean> {
  * 서버 큐에서 시작·쓰기 직전에 호출한다. 라이브는 설정에 든 main이다. 실험은 서버가 직접 만든 뒤 또는 인계를
  * 확인한 뒤에만 받으며, 작업 공간 목록에 있다는 이유로 지정하지 않는다. 실패하면 읽기 전용 사유를 돌려준다.
  */
-export async function prepareWriter(roots: WriterRoots, ports: WriterPorts): Promise<WriterCheckout | WriterReadOnly> {
+export async function prepareWriter(
+	roots: WriterRoots, ports: WriterPorts, mode: 'install' | 'inspect' = 'install'
+): Promise<WriterCheckout | WriterReadOnly> {
 	let checking = '허브의 Git 최상위와 공용 디렉터리';
 	try {
 		const hubRoot = await realpath(roots.hubRoot);
@@ -155,7 +157,7 @@ export async function prepareWriter(roots: WriterRoots, ports: WriterPorts): Pro
 		const refused = await checkTarget(live, target);
 		if (refused) return refused;
 		checking = 'pre-commit 훅과 워크트리의 쓰기 표시';
-		const problem = await installWriterHook(target);
+		const problem = await installWriterHook(target, mode);
 		if (problem) return { message: problem };
 		if (!(await stillCurrent(target))) return { message: '훅을 확인하는 동안 Git 경로나 브랜치가 바뀌었습니다.' };
 		return target;

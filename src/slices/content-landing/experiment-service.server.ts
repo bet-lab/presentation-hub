@@ -117,6 +117,14 @@ export function createExperimentService(hubRoot: string, writer: WriterPorts, po
 	async function start(live: WriterCheckout) {
 		for (const tree of await owner.list(live)) {
 			try {
+				// 파일 사본은 작업자의 변경을 그대로 둔다. 허브가 파일을 쓰다가 끊긴 실험만 일반 복구한다.
+				if (tree.owner === 'hub' && !mediaPending(tree) && !catchupActive(tree)) {
+					const tx = await openWriteTransaction(tree);
+					if ((await tx.inspect()).problem === 'journal' && (await tx.recover()).problem !== null) {
+						await pause(tree);
+						continue;
+					}
+				}
 				if (mediaPending(tree) || !await recover(tree)) await track(tree);
 			} catch {
 				// 한 실험의 기록을 읽지 못해도 다른 실험의 자동 저장은 복원한다.
