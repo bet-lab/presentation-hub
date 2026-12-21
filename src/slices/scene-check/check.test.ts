@@ -193,6 +193,11 @@ describe('previewMedia', () => {
 });
 
 describe('deckOf', () => {
+	it('내용 테마를 고른 검사 덱은 같은 미리보기와 진행도를 그 테마로 그린다', () => {
+		const scene = drawable({ title: '점' }, { title: TEXT });
+		expect(deckOf(scene, TALL, 'plain')).toEqual({ ...deckOf(scene, TALL), theme: 'plain' });
+	});
+
 	it('미리보기 props 로 한 구간짜리 덱을 만든다. 멈춤점은 0.5 와 1 이라 정지 자리가 진행도 0·0.5·1 이다', () => {
 		const deck = deckOf(drawable({ title: '점' }, { title: TEXT }), TALL);
 		expect(deck).toEqual({
