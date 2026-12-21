@@ -1,6 +1,6 @@
-import { readFile, rename, writeFile } from 'node:fs/promises';
+import { readFile, rename, symlink, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
-import { afterEach, expect, it, vi } from 'vitest';
+import { afterEach, expect, it, onTestFinished, vi } from 'vitest';
 import { openBakeDeck } from '../../src/apps/open-deck.server.ts';
 import { listDecks } from '../../src/slices/deck-catalog/index.server.ts';
 import { createLiveBakes } from '../../src/slices/stage-build/index.server.ts';
@@ -70,6 +70,39 @@ it('목록 요청 없이 새 세대가 처음부터 거절된 덱과 나중에 �
 	await writeFile(preview, example);
 	await expect.poll(() => starts.slice(2), wait).toEqual(['later', 'original']);
 	expect(open.mock.calls.some(([{ id }]) => id === 'deleted')).toBe(false);
+});
+
+it.each(['native', 'poll'] as const)('%s 감시가 목록 요청 없이 링크 대상이 바뀐 덱만 다시 굽기에 넘긴다', async (watchMode) => {
+	const content = await copyExampleContent();
+	onTestFinished(content.cleanup);
+	const cache = await tempDir('ph-linked-');
+	onTestFinished(cache.cleanup);
+	const root = content.root;
+	await rename(join(root, 'decks'), join(root, 'examples'));
+	const text = (id: string, title: string) => deckJson({
+		id, title, segments: [{ id: 'one', scene: 'title', sceneVersion: 1, seed: 1, props: { title }, beats: [] }]
+	});
+	const direct = ['folder', 'file', 'other'];
+	for (const id of direct) await putDeck(root, id, text(id, '처음'));
+	const folder = join(root, 'decks/folder');
+	const file = join(root, 'decks/file/deck.json');
+	await rename(folder, join(root, 'external'));
+	await symlink('../external', folder, 'dir');
+	await rename(file, join(root, 'external.json'));
+	await symlink('../../external.json', file);
+	const starts: string[] = [];
+	vi.spyOn(publishing, 'publishLive').mockImplementation(async (_, job, source) => {
+		starts.push(job.id);
+		return { input: source.input, state: 'ready', different: [] };
+	});
+	const live = createLiveBakes({ ...options(root, cache.dir), watchMode });
+	onTestFinished(live.close);
+	const wait = { timeout: 15_000 };
+	await expect.poll(() => starts.toSorted(), wait).toEqual(direct.toSorted());
+	await writeFile(join(root, 'external/deck.json'), text('folder', '저장'));
+	await writeFile(join(root, 'replace'), text('file', '교체'));
+	await rename(join(root, 'replace'), join(root, 'external.json'));
+	await expect.poll(() => starts.slice(3).toSorted(), wait).toEqual(['file', 'folder']);
 });
 
 function startup() {
