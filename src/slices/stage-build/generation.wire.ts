@@ -177,6 +177,7 @@ const ThemeFilesShape = v.object({ css: v.string(), fonts: v.array(v.string()) }
 const digest = v.pipe(v.string(), v.regex(/^[a-f0-9]{64}$/));
 const signatures = v.array(v.tuple([v.string(), digest]));
 const ManifestShape = v.object({
+	sceneInputs: v.optional(v.array(v.tuple([digest, v.array(v.string())]))),
 	signatures: v.optional(v.object({ player: digest, scenes: signatures, themes: signatures })),
 	id: v.string(),
 	player: v.object({ html: v.string(), js: v.string(), css: v.array(v.string()) }),
@@ -236,7 +237,11 @@ const manifestOf = (out: v.InferOutput<typeof ManifestShape>): ManifestJson | nu
 	if (scenes === null || themes === null) return null;
 	// 메타의 id 는 그 장면의 열쇠와 같다
 	if (Object.entries(scenes).some(([id, files]) => files.meta['id'] !== id)) return null;
-	return { id: out.id, player: out.player, scenes, themes, ...(out.signatures && { signatures: out.signatures }) };
+	return {
+		id: out.id, player: out.player, scenes, themes,
+		...(out.signatures && { signatures: out.signatures }),
+		...(out.sceneInputs && { sceneInputs: out.sceneInputs })
+	};
 };
 
 /** 세대 폴더의 manifest.json. 꼴이 맞지 않으면 null. */

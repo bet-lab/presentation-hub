@@ -58,9 +58,13 @@
 	let live = $state(false);
 	// 라이브의 그림은 덱의 입력에만 묶는다. 입력 판이 없는 작업 공간은 빌드 알림으로 갱신한다.
 	let buildTurn = $state(0);
-	const thumbnailUrl = (id: string, input?: string): string => {
+	const thumbnailUrl = (id: string, input: string | undefined, turn: number): string => {
 		const path = firstThumbnail(id);
-		if (input !== undefined) return `${path}?input=${encodeURIComponent(input)}`;
+		if (input !== undefined) {
+			// 입력이나 세대가 앞 값으로 돌아와도 브라우저가 진행 중인 옛 요청에 합치지 않게 한다.
+			const prefix = turn === 0 ? '' : `turn=${turn}&`;
+			return `${path}?${prefix}input=${encodeURIComponent(input)}`;
+		}
 		return `${path}?generation=${encodeURIComponent(generation ?? '')}&revision=${buildTurn}`;
 	};
 

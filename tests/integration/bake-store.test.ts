@@ -1,7 +1,7 @@
 import { spawn, spawnSync, type ChildProcessWithoutNullStreams } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { once } from 'node:events';
-import { link, mkdir, readdir, readFile, readlink, realpath, rename, rmdir, symlink, unlink, writeFile } from 'node:fs/promises';
+import { link, mkdir, open, readdir, readFile, readlink, realpath, rename, rmdir, stat, symlink, unlink, utimes, writeFile } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { basename, dirname, join } from 'node:path';
 import { afterEach, beforeEach, expect, it } from 'vitest';
@@ -411,6 +411,146 @@ it('복원과 다음 게시에서 강제 종료한 작업의 단일 파일과 �
 	await expectPair('last-passed', input);
 });
 
+function recoveryShelf() {
+	return { dir: deck, prefix: '.bake-' + hash(JSON.stringify([input.hubRoot, input.contentRoot, input.id])) + '-' };
+}
+
+it.each(['작성 취소', '두 번째 출력 삭제', '게시 취소', '실패 뒤 편집'])('삭제 실패 시 소유 근거를 남기고 다음 서버가 다시 확인한다 (%s)', async (when) => {
+	const stored = await publish(input);
+	const url = new URL('../../src/slices/stage-build/', import.meta.url);
+	const child = spawnSync(process.execPath, ['--input-type=module', '-e', `
+		import fs from 'node:fs';
+		import promises from 'node:fs/promises';
+		import { syncBuiltinESMExports } from 'node:module';
+		import { join } from 'node:path';
+		import { withBakeStaging } from '${url.href}bake-store.server.ts';
+		import { writeStaged } from '${url.href}bake-output.server.ts';
+		const input = ${JSON.stringify(input)};
+		let failed = false;
+		const fail = (unlink) => (path) => {
+			if (!path.endsWith('/${when === '두 번째 출력 삭제' ? 'deck.zip' : 'deck.html'}')) return unlink(path);
+			failed = true;
+			throw Object.assign(new Error('삭제 실패'), { code: 'EPERM' });
+		};
+		fs.unlinkSync = fail(fs.unlinkSync);
+		promises.unlink = fail(promises.unlink);
+		syncBuiltinESMExports();
+		const output = await withBakeStaging(input, async (dir) => {
+			const source = { dir: input.cacheDir, files: ['index.html'] };
+			await promises.writeFile(join(input.cacheDir, 'index.html'), 'first');
+			const htmlHash = await writeStaged(dir, [], { ...source, mode: 'inline' });
+			const zipHash = await writeStaged(dir, [], { ...source, mode: 'folder' });
+			return ${when === '게시 취소'} ? { htmlHash, zipHash, verdict: ${JSON.stringify(result(input).verdict)} } : null;
+		}, () => true, () => false);
+		console.log(JSON.stringify({ failed, output }));
+	`], { encoding: 'utf8', timeout: 10_000 });
+	expect(child.status, child.stderr).toBe(0);
+	expect(JSON.parse(child.stdout)).toEqual({ failed: true, output: null });
+	const names = await readdir(deck);
+	const markers = names.filter((name) => name.startsWith('.work-'));
+	expect(markers).toHaveLength(1);
+	const job = markers[0].slice('.work-'.length);
+	const path = join(deck, (when === '게시 취소' ? '.next-' : '.staging-') + job);
+	const root = await realpath(path);
+	const dir = join(root, 'latest');
+	const html = join(dir, 'deck.html');
+	if (when === '두 번째 출력 삭제') expect((await readdir(dir)).sort()).toEqual(['deck.zip', 'deck.zip.writer']);
+	else if (when !== '게시 취소') expect(await readdir(dir)).toContain('deck.html.writer');
+	if (when === '실패 뒤 편집') await writeFile(html, 'other');
+	expect(await restoreBake(input)).toEqual(stored);
+	if (when === '실패 뒤 편집') {
+		expect(await readFile(html, 'utf8')).toBe('other');
+		expect(await readdir(deck)).toEqual(names);
+	} else {
+		await expect(realpath(root)).rejects.toMatchObject({ code: 'ENOENT' });
+		expect((await readdir(deck)).some((item) => item.includes(job))).toBe(false);
+	}
+});
+
+it.each(['복원 전', '잠금 안 재검사 전'])('강제 종료 뒤 %s 같은 inode에 같은 크기로 덮어쓴 작업 전체를 보존한다', async (when) => {
+	const stored = await publish(input);
+	const dir = interruptWriting(input);
+	const names = await readdir(dir);
+	const target = join(dir, when === '복원 전' ? 'deck.html' : 'deck.zip');
+	const edited = await readFile(target);
+	edited[0] ^= 1;
+	const edit = async () => {
+		const handle = await open(target, 'r+');
+		try {
+			const before = await handle.stat({ bigint: true });
+			await handle.write(edited, 0, 1, 0);
+			expect(await stat(target, { bigint: true })).toMatchObject({ ino: before.ino, size: before.size });
+		} finally {
+			await handle.close();
+		}
+	};
+	if (when === '복원 전') await edit();
+	else await recoverBakeWork(recoveryShelf(), async () => {
+		await edit();
+		return new Set([await readlink(join(deck, '.current'))]);
+	});
+	expect(await restoreBake(input)).toEqual(stored);
+	expect(await readdir(dir)).toEqual(names);
+	expect((await readFile(target)).equals(edited)).toBe(true);
+});
+
+it.each(['쓰기 도중 종료', '쓰기 완료 직전 수정'])('%s 때 열린 파일의 내용이 확정되지 않으면 회수하지 않는다', async (when) => {
+	const url = new URL('../../src/slices/stage-build/', import.meta.url);
+	const child = spawnSync(process.execPath, ['--input-type=module', '-e', `
+		import fs from 'node:fs';
+		import { syncBuiltinESMExports } from 'node:module';
+		import { join } from 'node:path';
+		import { withBakeStaging } from '${url.href}bake-store.server.ts';
+		import { writeStaged } from '${url.href}bake-output.server.ts';
+		const input = ${JSON.stringify(input)};
+		await withBakeStaging(input, async (dir) => {
+			const stop = () => process.kill(process.pid, 'SIGKILL');
+			fs.writeSync(1, dir);
+			fs.createReadStream = async function* () {
+				yield Buffer.from('first');
+				if (${when === '쓰기 도중 종료'}) stop();
+				fs.writeFileSync(join(dir, 'deck.html'), 'other');
+			};
+			syncBuiltinESMExports();
+			await writeStaged(dir, [], { dir: input.cacheDir, files: ['index.html'], mode: 'inline' });
+			stop();
+		}, () => true);
+	`], { encoding: 'utf8', timeout: 10_000 });
+	expect(child.signal, child.stderr).toBe('SIGKILL');
+	const html = join(child.stdout, 'deck.html');
+	const bytes = when === '쓰기 도중 종료' ? 'first' : 'other';
+	expect(await readFile(html, 'utf8')).toBe(bytes);
+	expect(await restoreBake(input)).toBeNull();
+	expect(await readFile(html, 'utf8')).toBe(bytes);
+});
+
+it('파일 내용이 같아도 작성 완료 뒤 수정 시각이 바뀐 출력은 남긴다', async () => {
+	const dir = interruptWriting(input, false);
+	const html = join(dir, 'deck.html');
+	await writeFile(html, await readFile(html));
+	await utimes(html, 1, 1);
+	expect(await restoreBake(input)).toBeNull();
+	expect(await realpath(html)).toBe(html);
+});
+
+it.each(['작성자 표식 재작성', '한 형식 이동'])('잠금 안 재검사 전에 %s 시 남은 파일을 회수하지 않는다', async (change) => {
+	const dir = interruptWriting(input);
+	const marker = join(dir, 'deck.html.writer');
+	let changed = false;
+	await recoverBakeWork(recoveryShelf(), async () => {
+		if (change === '작성자 표식 재작성') {
+			await writeFile(marker, await readFile(marker));
+			await utimes(marker, 1, 1);
+		} else {
+			for (const name of ['deck.zip', 'deck.zip.writer']) await rename(join(dir, name), join(tmp.dir, name));
+		}
+		changed = true;
+		return new Set();
+	});
+	expect(changed).toBe(true);
+	expect(await readdir(dir)).toEqual(expect.arrayContaining(['deck.html', 'deck.html.writer']));
+});
+
 /** 시험이 띄운 프로세스가 작업을 시작했다는 한 줄을 기다리고, 실패해도 직접 띄운 프로세스만 종료한다. */
 async function running(script: string, cleanups: (() => Promise<void>)[]): Promise<{ child: ChildProcessWithoutNullStreams; line: string }> {
 	const child = spawn(process.execPath, ['--input-type=module', '-e', script], { detached: true });
@@ -486,9 +626,8 @@ it('다른 서버가 게시하는 동안에는 복원만 하고 잠금을 얻은
 		for (const close of cleanups) await close();
 	}
 	const name = await readlink(join(deck, '.current'));
-	const prefix = '.bake-' + hash(JSON.stringify([input.hubRoot, input.contentRoot, input.id])) + '-';
 	const note = join(dir, 'notes.txt');
-	await recoverBakeWork({ dir: deck, prefix }, async () => {
+	await recoverBakeWork(recoveryShelf(), async () => {
 		await writeFile(note, '보존');
 		return new Set([name]);
 	});
