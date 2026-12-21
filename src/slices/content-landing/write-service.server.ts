@@ -4,8 +4,9 @@ import { join } from 'node:path';
 import { error } from '@sveltejs/kit';
 import { gitText } from '../../platform/git.server.ts';
 import { inWriteQueue } from '../../platform/write-queue.server.ts';
-import type { WritePorts } from './ports.ts';
-import { prepareWriter, writerRefusal } from './writer-guard.server.ts';
+import { commandVersion, createLanding, landDisabled, landRequest, landUnknown, type LandingPorts } from './land-service.server.ts';
+import type { WritePorts as BaseWritePorts } from './ports.ts';
+import { bindWriter, prepareWriter, recheckWriter, writerRefusal, type WriterCheckout } from './writer-guard.server.ts';
 import { openWriteTransaction, type WriteTransaction } from './transaction.server.ts';
 import type { WriteReport } from './write.wire.ts';
 import { blocked, createReviewReader, notice, reviewTag } from './write-review.server.ts';
@@ -15,6 +16,7 @@ import { testFile, testPath, TEST_FILE_LIMIT } from './test-resource.server.ts';
 
 /** 조립 시점의 실제 경로만 받는다. 요청에서 실험이나 다른 작업 공간으로 바꿀 수 없다. */
 type Roots = { hubRoot: string; contentRoot: string };
+export type WritePorts<C extends { commit: string } = { commit: string }> = BaseWritePorts & { landing?: LandingPorts<C> };
 type Options = { testResources: boolean; localOrigin?: string; building?: boolean };
 
 /** 정상과 읽기 전용은 기존대로 시작한다. 복구가 끝나지 않았을 때만 최초 게시를 막는다. */
@@ -64,11 +66,12 @@ function explainReadOnly(detail: string): string {
 }
 
 /** 서버 시작 시 허가와 복구를 끝낸다. GET은 이때 받은 핸들만 쓰고, 변경은 같은 큐 안에서 허가부터 다시 본다. */
-export function createWriteService(roots: Roots, ports: WritePorts, options: Options) {
+export function createWriteService<C extends { commit: string }>(roots: Roots, ports: WritePorts<C>, options: Options) {
+	const landing = createLanding(ports.landing);
 	const reader = createReviewReader(options.testResources);
 	let disabledMessage = '읽기 전용입니다.';
-	const readOnly = () => refused(403, disabledMessage);
-	const startup = options.building ? Promise.resolve(null) : inWriteQueue(async () => {
+	const readOnly = (message = disabledMessage) => refused(403, message);
+	const openingWriter = options.building ? Promise.resolve(null) : inWriteQueue(async () => {
 		// 끊긴 쓰기의 권한이 사라졌다면 새로 설치해 복구를 허가하지 않는다.
 		const mode = await pendingRecord(roots.contentRoot) ? 'inspect' : 'install';
 		const writer = await prepareWriter({ hubRoot: roots.hubRoot, contentRoot: roots.contentRoot }, ports, mode);
@@ -80,8 +83,9 @@ export function createWriteService(roots: Roots, ports: WritePorts, options: Opt
 		const tx = await openWriteTransaction(writer);
 		const recovery = await tx.recover();
 		if (recovery.problem !== null && recovery.problem !== 'external') return undefined;
-		return tx;
+		return { tx, writer, site: await bindWriter(writer) };
 	}).catch(() => undefined);
+	const startup = openingWriter.then((opened) => opened && opened.tx);
 	const ready = startup.then((tx): WriteStartup => tx === undefined ? { startBlocked: true } : {});
 
 	/** 복구되지 않은 트리에는 감시와 자동 굽기를 시작하지 않는다. 상태를 보여 줄 허브 틀만 빈 세대를 받는다. */
@@ -107,33 +111,54 @@ export function createWriteService(roots: Roots, ports: WritePorts, options: Opt
 		}
 	};
 
-	/** 시작 때 읽기 전용이었던 서버는 요청을 받아 훅을 설치하거나 복구를 시도하지 않는다. */
-	const write = async (apply: (tx: WriteTransaction, recovery: WriteReport) => Promise<Response>) => {
-		const tx = await startup;
-		if (!tx) return readOnly();
+	/** 모든 변경은 같은 큐에 한 번만 들어온다. 미완 반영에는 일반 복구보다 먼저 검사와 게시까지 묶은 복구가 필요하다. */
+	const authorized = async (
+		apply: (tx: WriteTransaction, writer: WriterCheckout) => Promise<Response>,
+		disabled: (message: string) => Response, unknown: () => Response
+	) => {
+		const opened = await openingWriter;
+		if (!opened) return disabled(disabledMessage);
+		const { tx, writer, site } = opened;
 		return inWriteQueue(async () => {
 			try {
-				// 시작 때 고정한 핸들이 복구에 앞서 권한을 다시 검사한다. 요청으로는 훅을 설치하지 않는다.
-				const recovery = await tx.recover();
-				if (recovery.problem !== null && recovery.problem !== 'external') return paused();
-				return await apply(tx, recovery);
+				// 설치는 처음 한 번으로 끝낸다. 실험 저장과 미완 반영 재개에도 시작 때 고정한 자격이 필요하다.
+				await recheckWriter(site);
+				if (landing.interrupted()) {
+					if (!await landing.resume(tx)) return unknown();
+					await recheckWriter(site);
+				}
+				return await apply(tx, writer);
 			} catch (cause) {
 				const reason = writerRefusal(cause);
 				if (!reason) throw cause;
 				const message = explainReadOnly(reason);
-				// 이미 브랜치를 옮겼을 수도 있다. 미완료 기록을 둔 채 단순 거절로 답하지 않는다.
-				return await pendingRecord(roots.contentRoot) ? uncertain() : refused(403, message);
+				// 미완료 기록이나 게시 대기가 남으면 단순 거절로 답하지 않는다.
+				return landing.interrupted() || await pendingRecord(roots.contentRoot) ? unknown() : disabled(message);
 			} finally {
 				reader.invalidate();
 			}
-		}).catch(uncertain);
+		}).catch(unknown);
+	};
+
+	const write = (apply: (tx: WriteTransaction, recovery: WriteReport) => Promise<Response>) =>
+		authorized(async (tx) => {
+			const recovery = await tx.recover();
+			if (recovery.problem !== null && recovery.problem !== 'external') return paused();
+			return apply(tx, recovery);
+		}, readOnly, uncertain);
+
+	/** landBranch가 복구로 얻은 HEAD를 반영의 기준으로 잡는다. */
+	const land = async (request: Request) => {
+		const command = await landRequest(request, options.localOrigin);
+		if (command instanceof Response) return command;
+		return authorized((tx, writer) => landing.apply(command, writer, tx), landDisabled, landUnknown);
 	};
 
 	/** 외부 수정은 같은 HEAD와 모든 경로·모드·바이트가 확인한 판에 맞을 때만 처리한다. */
 	const review = async (request: Request) => {
 		if (request.method === 'GET' || request.method === 'HEAD') {
 			const tx = await startup;
-			if (tx) return reader.get(tx);
+			if (tx && !landing.interrupted()) return reader.get(tx);
 			const info = tx === null ? notice('disabled', disabledMessage) : blocked();
 			return Response.json(info.body, { headers: responseHeaders() });
 		}
@@ -177,5 +202,5 @@ export function createWriteService(roots: Roots, ports: WritePorts, options: Opt
 		});
 	};
 
-	return { ready, review, testResource, startPublication };
+	return { ready, review, testResource, commandVersion, land, startPublication };
 }

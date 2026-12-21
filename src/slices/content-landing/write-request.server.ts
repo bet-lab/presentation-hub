@@ -39,7 +39,7 @@ export function decode(bytes: Uint8Array): string | null {
 }
 
 /** Content-Length가 없거나 실제보다 작더라도 한도가 넘는 순간 읽기를 끊는다. */
-async function limitedBody(request: Request, limit: number): Promise<Uint8Array | Response> {
+export async function limitedBody(request: Request, limit: number): Promise<Uint8Array | Response> {
 	const tooLarge = () => refused(413, '요청 본문이 너무 큽니다.');
 	if (Number(request.headers.get('content-length')) > limit) return tooLarge();
 	if (!request.body) return refused(400, '요청 본문이 없습니다.');
@@ -65,12 +65,18 @@ async function limitedBody(request: Request, limit: number): Promise<Uint8Array 
 }
 
 /** 본문을 받는 동안 큐를 점유하지 않는다. 전달 헤더는 신뢰하지 않고 설정과 일치하는 로컬 수신 주소에서만 HTTP를 허용한다. */
-export async function conditionalJson(request: Request, limit: number, localOrigin?: string) {
+export function jsonHeaders(request: Request, localOrigin?: string): Response | null {
 	const url = new URL(request.url);
 	const origin = localOrigin && new URL(localOrigin).host === url.host ? localOrigin : url.origin;
 	if (request.headers.get('origin') !== origin) return refused(403, '같은 출처에서만 저장할 수 있습니다.');
 	if (!/^application\/json(?:\s*;\s*charset\s*=\s*(?:utf-8|"utf-8"))?$/i.test(request.headers.get('content-type') ?? '') ||
 		request.headers.has('content-encoding')) return refused(415, 'UTF-8 JSON이 필요합니다.');
+	return null;
+}
+
+export async function conditionalJson(request: Request, limit: number, localOrigin?: string) {
+	const problem = jsonHeaders(request, localOrigin);
+	if (problem) return problem;
 	const tag = request.headers.get('if-match');
 	if (tag === null) return refused(428, '먼저 내용을 읽고 확인해 주세요.');
 	if (!/^"[0-9a-f]{64}"$/.test(tag)) return stale();

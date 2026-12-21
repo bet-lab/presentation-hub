@@ -29,6 +29,7 @@ const GROUPS = {
 type Area = keyof typeof GROUPS;
 /** 덱 id 또는 해시 → 파일의 서명. 같은 원본의 관계 파일들은 함께 견준다. */
 type Snapshot = Map<string, string>;
+type InputWatch = TreeWatch & { flush(): void };
 
 /** 저장·이름 변경 중 사라진 경로는 없는 것으로 읽는다. 다른 오류는 감시가 복구를 추적한다. */
 function present<T>(read: () => T): T | undefined {
@@ -103,7 +104,7 @@ function snapshot(
 }
 
 /** 감시를 걸기 전에 없던 뿌리와 통째로 교체된 뿌리도 찾는다. 재귀 감시에서는 뿌리와 링크로 이은 입력만 주기적으로 대조한다. */
-function watchArea(o: Options, area: Area, root: string): TreeWatch {
+function watchArea(o: Options, area: Area, root: string): InputWatch {
 	const groups = new Map<string, Snapshot>();
 	// 폴더 링크와 덱은 한 묶음 전체(null), 일반 매체 폴더는 링크된 파일만 해시별로 기억한다.
 	const linkedGroups = new Map<string, Map<string, string> | null>();
@@ -114,6 +115,7 @@ function watchArea(o: Options, area: Area, root: string): TreeWatch {
 	let closed = false;
 	let failed = false;
 	let initial = true;
+	let checkpoint = false;
 
 	/** 알림을 받는 쪽의 오류로 감시가 끊기지 않도록 한다. */
 	const report = (change: BakeChangeJson): void => {
@@ -151,6 +153,7 @@ function watchArea(o: Options, area: Area, root: string): TreeWatch {
 		for (const key of new Set([...(before?.keys() ?? []), ...next.keys()])) {
 			if (closed) return;
 			if (before?.get(key) !== next.get(key)) {
+				checkpoint = false;
 				report(area === 'decks' ? { kind: 'deck', id: key } : { kind: 'media', hash: key });
 			}
 		}
@@ -187,7 +190,8 @@ function watchArea(o: Options, area: Area, root: string): TreeWatch {
 			const handle = watch(realpathSync(root), { recursive: RECURSIVE, persistent: false }, (_event, path) => {
 				if (closed || watcher !== handle) return;
 				if (!path || path === '.') {
-					report({ kind: 'rescan' });
+					// 이름이 없어도 앞서 대조한 입력과 같으면 뒤늦은 알림이다.
+					if (!checkpoint) report({ kind: 'rescan' });
 					scan(true);
 					return;
 				}
@@ -269,6 +273,10 @@ function watchArea(o: Options, area: Area, root: string): TreeWatch {
 	}, POLL_MS);
 	timer.unref();
 	return {
+		flush() {
+			scan(true);
+			checkpoint = true;
+		},
 		close() {
 			closed = true;
 			clearInterval(timer);
@@ -279,8 +287,8 @@ function watchArea(o: Options, area: Area, root: string): TreeWatch {
 }
 
 /** 최초 목록을 읽기 전에 건다. 닫은 뒤에는 이미 들어온 운영체제 알림도 전달하지 않는다. */
-export function watchBakeInputs(o: Options): TreeWatch {
-	const watchers: TreeWatch[] = [];
+export function watchBakeInputs(o: Options): InputWatch {
+	const watchers: InputWatch[] = [];
 	const close = () => watchers.forEach((watcher) => watcher.close());
 	try {
 		watchers.push(watchArea(o, 'decks', join(o.contentRoot, 'decks')));
@@ -289,7 +297,7 @@ export function watchBakeInputs(o: Options): TreeWatch {
 		for (const root of new Set(o.objectHomes.map((path) => resolve(path)))) {
 			watchers.push(watchArea(o, 'objects', root));
 		}
-		return { close };
+		return { close, flush: () => watchers.forEach((watcher) => watcher.flush()) };
 	} catch (error) {
 		close();
 		throw error;

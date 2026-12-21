@@ -52,6 +52,16 @@ describe('목록의 판과 접속 인사', () => {
 		expect(sync.changed('one')).toBe(true);
 	});
 
+	it('첫 읽기가 실패해도 다음 요청 도중 재접속으로 알린 판은 잃지 않는다', () => {
+		const sync = createRevisionSync();
+		sync.started();
+		expect(sync.changed('one')).toBe(false);
+		expect(sync.finished(null)).toBeUndefined();
+		sync.started();
+		expect(sync.changed('two')).toBe(false);
+		expect(sync.finished(null)).toBe('two');
+	});
+
 	it('첫 성공 뒤에 받은 인사가 더 새로우면 변경을 놓치지 않는다', () => {
 		const sync = createRevisionSync();
 		sync.started();
@@ -83,4 +93,54 @@ describe('목록의 판과 접속 인사', () => {
 		expect(sync.finished({ revision: 'three' })).toBeUndefined();
 		expect(sync.changed('three')).toBe(false);
 	});
+});
+
+describe('빌드로 다시 받는 목록과 라이브 알림', () => {
+	function connected() {
+		const sync = createRevisionSync();
+		sync.started();
+		expect(sync.changed('one')).toBe(false);
+		expect(sync.finished(live)).toBeUndefined();
+		return sync;
+	}
+
+	it('빌드와 함께 온 판이 응답과 같으면 재접속 인사까지 다시 받지 않는다', () => {
+		const sync = connected();
+		sync.started();
+		expect(sync.changed('two')).toBe(false);
+		expect(sync.changed('two')).toBe(false);
+		expect(sync.finished({ revision: 'two' })).toBeUndefined();
+		expect(sync.changed('two')).toBe(false);
+		expect(sync.changed('three')).toBe(true);
+	});
+
+	it('빌드 요청이 먼저 끝나도 이미 받은 판만 건너뛴다', () => {
+		const sync = connected();
+		sync.started();
+		expect(sync.finished({ revision: 'two' })).toBeUndefined();
+		expect(sync.changed('two')).toBe(false);
+		expect(sync.changed('three')).toBe(true);
+	});
+
+	it('빌드 응답을 기다리는 동안 별도의 판이 오면 바로 받고 앞 판으로 돌아와도 놓치지 않는다', () => {
+		const sync = connected();
+		sync.started();
+		expect(sync.changed('two')).toBe(false);
+		expect(sync.changed('three')).toBe(true);
+		sync.started('three');
+		expect(sync.changed('three')).toBe(false);
+		expect(sync.changed('one')).toBe(true);
+	});
+
+	for (const response of [live, null]) {
+		it(`빌드 요청이 ${response ? '앞 판을 받으면' : '실패하면'} 그 사이 알린 판을 한 번 더 청한다`, () => {
+			const sync = connected();
+			sync.started();
+			expect(sync.changed('two')).toBe(false);
+			expect(sync.finished(response)).toBe('two');
+			sync.started('two');
+			expect(sync.finished(null)).toBeUndefined();
+			expect(sync.changed('two')).toBe(true);
+		});
+	}
 });

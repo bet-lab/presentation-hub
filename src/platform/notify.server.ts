@@ -19,6 +19,8 @@ const frame = (notice: Notice): Uint8Array =>
 
 export function createNotifier(): Notifier {
 	const subscribers = new Set<ReadableStreamDefaultController<Uint8Array>>();
+	// 인사를 기다리는 동안 이미 보낸 종류는 인사에서 뺀다. 늦게 풀린 앞 상태로 되돌리거나 두 번 보내지 않는다.
+	const greetingSent = new WeakMap<ReadableStreamDefaultController<Uint8Array>, Set<string>>();
 	let closed = false;
 
 	const send = (controller: ReadableStreamDefaultController<Uint8Array>, bytes: Uint8Array): void => {
@@ -38,7 +40,10 @@ export function createNotifier(): Notifier {
 	return {
 		publish: (notice) => {
 			const bytes = frame(notice);
-			for (const controller of subscribers) send(controller, bytes);
+			for (const controller of subscribers) {
+				greetingSent.get(controller)?.add(notice.event);
+				send(controller, bytes);
+			}
 		},
 		subscribe: (greeting) => {
 			let mine: ReadableStreamDefaultController<Uint8Array> | null = null;
@@ -50,12 +55,18 @@ export function createNotifier(): Notifier {
 					}
 					mine = controller;
 					subscribers.add(controller);
-					// 인사가 늦게 정해져도 그 사이에 온 알림보다 새 상태다
+					const sent = new Set<string>();
+					greetingSent.set(controller, sent);
 					greeting.then(
 						(notices) => {
-							if (subscribers.has(controller)) for (const notice of notices) send(controller, frame(notice));
+							greetingSent.delete(controller);
+							if (!subscribers.has(controller)) return;
+							for (const notice of notices) if (!sent.has(notice.event)) send(controller, frame(notice));
 						},
-						(error: unknown) => console.error('SSE 인사를 만들지 못했다', error)
+						(error: unknown) => {
+							greetingSent.delete(controller);
+							console.error('SSE 인사를 만들지 못했다', error);
+						}
 					);
 				},
 				cancel() {

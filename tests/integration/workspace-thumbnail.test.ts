@@ -13,15 +13,23 @@ vi.mock('../../src/slices/workspaces/worktrees.server.ts', async (load) => {
 	const original = await load<typeof import('../../src/slices/workspaces/worktrees.server.ts')>();
 	return { ...original, listWorktrees: vi.fn(original.listWorktrees) };
 });
-vi.mock('../../src/slices/stage-build/watch.server.ts', () => ({
-	createGenerations: (): Generations => ({
-		current: async () => ({ generation: null, lastBuild: null }),
+vi.mock('../../src/slices/stage-build/watch.server.ts', () => {
+	const snapshot = () => ({ generation: null, lastBuild: null });
+	const createGenerations = (): Generations => ({
+		current: async () => snapshot(),
 		file: async () => new Response(null, { status: 404 }),
 		idle: async () => {},
 		rebuild: () => {},
 		close: async () => {}
-	})
-}));
+	});
+	return {
+		createGenerations,
+		createGenerationWatch: () => ({
+			generations: createGenerations(), snapshot,
+			pause: async () => {}, checkpoint: () => {}, resume: () => {}, adopt: vi.fn()
+		})
+	} satisfies typeof import('../../src/slices/stage-build/watch.server.ts');
+});
 const { started, stopped, current } = vi.hoisted(() => ({
 	started: vi.fn(), stopped: vi.fn(), current: vi.fn()
 }));
