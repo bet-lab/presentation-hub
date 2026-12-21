@@ -34,7 +34,7 @@ export async function localCommand<T extends object>(
 	if (text !== null) {
 		try {
 			const input = parse(JSON.parse(text));
-			if (input && fieldCount(text) === Object.keys(input).length + ('checkout' in input ? 2 : 0)) return input;
+			if (input && fieldCount(text) === fieldCount(JSON.stringify(input))) return input;
 		} catch {
 			// 손상된 JSON은 명령을 실행하지 않고 거절한다.
 		}

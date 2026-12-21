@@ -4,6 +4,9 @@ import { join } from 'node:path';
 import { error } from '@sveltejs/kit';
 import { gitText } from '../../platform/git.server.ts';
 import { inWriteQueue } from '../../platform/write-queue.server.ts';
+import { createCleanupService, separateStorage, type CleanupOptions } from './cleanup-service.server.ts';
+import { recoverDrops } from './drop.server.ts';
+import { dropBlocked, dropDisabled, dropInTurn, dropRequest, dropUnknown } from './drop-service.server.ts';
 import { experimentDisabled, experimentRequest, experimentUnknown } from './experiment-request.server.ts';
 import { createExperimentService, type ExperimentPorts } from './experiment-service.server.ts';
 import { commandVersion, createLanding, landDisabled, landRequest, landUnknown, type LandingPorts } from './land-service.server.ts';
@@ -27,6 +30,7 @@ export type WritePorts<C extends { commit: string } = { commit: string }> = Base
 	landing?: LandingPorts<C>;
 	experiments?: ExperimentPorts;
 	sync?: SyncOptions;
+	cleanup?: CleanupOptions;
 };
 type Options = { testResources: boolean; localOrigin?: string; building?: boolean };
 
@@ -94,6 +98,7 @@ export function createWriteService<C extends { commit: string }>(roots: Roots, p
 	let history: SyncHistory | undefined;
 	let schedule: SyncSchedule;
 	let status: ReturnType<typeof createSyncStatus>;
+	let cleanup: ReturnType<typeof createCleanupService> | undefined;
 	const recovery = options.building ? Promise.resolve(null) : inWriteQueue(async () => {
 		const writer = await prepare();
 		if ('message' in writer) {
@@ -102,10 +107,15 @@ export function createWriteService<C extends { commit: string }>(roots: Roots, p
 			return null;
 		}
 		const tx = await openWriteTransaction(writer);
-		await experiments?.start(writer);
 		const recovery = await tx.recover();
 		if (recovery.problem !== null && recovery.problem !== 'external') return undefined;
 		if (ports.sync?.remote) history = await openSyncHistory(writer, ports.sync.remote, ports.sync.now).catch(() => undefined);
+		// 이동 전 중단이면 원래 사본을, 이동 뒤 중단이면 보관을 먼저 복구한다.
+		if (experiments && !recovery.problem && separateStorage(writer, roots, ports.cleanup)) {
+			const { pending } = await recoverDrops(writer, experiments);
+			for (const name of pending) console.error('실험의 보관을 마치지 못해 감시와 쓰기를 중지했습니다.', name);
+		}
+		await experiments?.start(writer);
 		return tx;
 	}).catch(() => undefined);
 
@@ -138,7 +148,14 @@ export function createWriteService<C extends { commit: string }>(roots: Roots, p
 			intervalMs: ports.sync?.intervalMs, quietMs: ports.sync?.quietMs, clock: ports.sync?.clock, now: history?.now,
 			run
 		});
+		if (tx && ports.cleanup) {
+			cleanup = createCleanupService(roots, ports.cleanup, (clean) =>
+				authorized(async (tx, live) => (await tx.recover()).problem === null ? clean(live) : null,
+					() => null, () => { throw new Error('정리를 마치지 못했습니다.'); })
+			);
+		}
 		status = createSyncStatus(schedule, {
+			cleanup: cleanup?.read,
 			localOrigin: options.localOrigin,
 			writeBlocked: async () => !tx || landing.interrupted() || (await tx.inspect()).problem !== null
 		});
@@ -232,6 +249,16 @@ export function createWriteService<C extends { commit: string }>(roots: Roots, p
 		}, transferDisabled, transferUnknown);
 	};
 
+	const drop = async (request: Request) => {
+		const command = await dropRequest(request, options.localOrigin);
+		if (command instanceof Response) return command;
+		if (!experiments) return dropDisabled();
+		return authorized(async (tx, live) => {
+			if ((await tx.recover()).problem !== null || !separateStorage(live, roots, ports.cleanup)) return dropBlocked();
+			return dropInTurn({ live, remote: ports.sync?.remote ?? null }, command, experiments);
+		}, dropDisabled, dropUnknown);
+	};
+
 	/** 새 라이브 커밋만 자동 전송을 예약한다. 실험만 저장하거나 외부 변경을 버린 경우는 제외한다. */
 	function saved(before: string, report: WriteReport) {
 		if (!report.problem && report.head !== before) schedule.changed(report.head);
@@ -288,7 +315,11 @@ export function createWriteService<C extends { commit: string }>(roots: Roots, p
 
 	const close = async () => {
 		await ready;
-		await Promise.all([schedule.close(), experiments?.close()]);
+		await Promise.all([schedule.close(), experiments?.close(), cleanup?.close()]);
 	};
-	return { ready, review, testResource, commandVersion, land, experiment, transfer, sync, startPublication, close };
+	const cleanupOnce = async () => {
+		await ready;
+		return cleanup ? cleanup.runOnce() : 'skipped' as const;
+	};
+	return { ready, review, testResource, commandVersion, land, experiment, transfer, drop, sync, cleanupOnce, startPublication, close };
 }

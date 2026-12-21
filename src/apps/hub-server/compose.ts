@@ -9,17 +9,21 @@ import { validateWriteCandidate, withValidatedWriteCandidate } from './validate-
 import { join } from 'node:path';
 import { error } from '@sveltejs/kit';
 import { createNotifier } from '../../platform/notify.server.ts';
-import { autoSaveDelay, liveBakeSettings, readHubSettings } from '../../platform/settings.server.ts';
+import { autoSaveDelay, cleanupSettings, liveBakeSettings, readHubSettings } from '../../platform/settings.server.ts';
 import { createWriteService, guardWorkspaceBuild, writeSettings } from '../../slices/content-landing/index.server.ts';
 import { captureMedia } from '../../platform/capture-server.server.ts';
 import { createBakeVerifier, createThumbnails } from '../../slices/capture/index.server.ts';
 import { previewDeck } from '../../slices/scene-catalog/index.server.ts';
 import { expandDeck } from '../../slices/timeline/index.ts';
 import { checkPreview, deckSourcePaths, listDecks, openDeck, segmentMediaUses, type DeckListJson } from '../../slices/deck-catalog/index.server.ts';
-import { bakeCandidates, mediaSourcePaths, objectHomes, openMediaShelf, verifyExperimentMedia, type MediaShelf } from '../../slices/media/index.server.ts';
+import {
+	bakeCandidates, cleanupDeviceMedia, mediaSourcePaths, mediaTransferPlan, objectHomes, openMediaShelf, verifyExperimentMedia,
+	type MediaShelf
+} from '../../slices/media/index.server.ts';
 import {
 	buildErrors,
 	cardDocument,
+	cleanupGenerations,
 	deckCaptureDocument,
 	createGenerationPool,
 	createLiveBakes,
@@ -28,6 +32,7 @@ import {
 	generationSummary,
 	presentDocument,
 	presenterDocument,
+	protectedRoots,
 	sceneMetasOf,
 	serveGenerationFile,
 	stageScreen,
@@ -214,11 +219,21 @@ export function compose(env: NodeJS.ProcessEnv, building = false): HubApp {
 	const shelf = openMediaShelf({ contentRoot: settings.contentRoot, hubRoot: settings.hubRoot }, { readCheckout });
 	const { contentRoot, hubRoot, cacheDir } = settings;
 	const options = writeSettings(env);
+	const baking = liveBakeSettings(env, settings);
+	const sources = {
+		readCheckout, deckSourcePaths,
+		mediaSourcePaths: (roots: { hubRoot: string; contentRoot: string }) => mediaSourcePaths(roots, readCheckout)
+	};
 	const candidate = (commit: string) => ({ hubRoot, contentRoot, commit, testResources: options.testResources });
 	const writes = createWriteService<CheckedCandidate>({ hubRoot, contentRoot }, {
 		readCheckout,
 		validate: (commit) => validateWriteCandidate(candidate(commit)),
 		sync: syncPorts(env, { contentRoot, hubRoot }),
+		cleanup: {
+			...cleanupSettings(env), cacheDir, cachePath: baking.cachePath, dataDir: baking.dataDir,
+			mediaFolder: env.HUB_MEDIA_STORE, plan: mediaTransferPlan, cleanupDeviceMedia, cleanupGenerations,
+			sourcePaths: (contentRoot) => protectedRoots({ hubRoot, contentRoot }, sources)
+		},
 		experiments: {
 			prepare: async (root) => (await ensureInstalled(root, root, () => {}, true)) === null,
 			authoring: (commit, command) => runAuthoring({ ...candidate(commit), cacheDir, captureEngine: settings.captureEngine }, command),
@@ -226,6 +241,7 @@ export function compose(env: NodeJS.ProcessEnv, building = false): HubApp {
 			verifyMediaAdd: (root, plan) => verifyExperimentMedia(root, plan, readCheckout),
 			builds: {
 				pause: pool.pause,
+				forget: gate.forget,
 				resume: pool.resume,
 				errors: async (name) => buildErrors((await openWorkspace(name)).generations)
 			}
@@ -236,11 +252,9 @@ export function compose(env: NodeJS.ProcessEnv, building = false): HubApp {
 		}
 	}, { ...options, building });
 	const live = writes.startPublication(() => createLiveBakes({
-		hubRoot, contentRoot, cacheDir, builderJs, ...liveBakeSettings(env, settings),
+		hubRoot, contentRoot, cacheDir, builderJs, ...baking,
 		publish: notifier.publish,
-		readCheckout,
-		deckSourcePaths,
-		mediaSourcePaths: (roots) => mediaSourcePaths(roots, readCheckout),
+		...sources,
 		objectHomes: () => objectHomes({ hubRoot, contentRoot }, readCheckout),
 		list: (scenes) => listDecks({ contentRoot, scenes }),
 		openDeck: openBakeDeck,
