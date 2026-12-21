@@ -113,7 +113,7 @@
 | `rule-110` | `title` | 낱장 | 자르기 | 쪽 번호 8과 출처 줄 |
 | `closing` | `title` | 낱장 | 자르기 | 쪽 번호 9만 |
 
-허브에는 기본 장면 여덟이 있다(`src/scenes/`). 장면마다 미리보기(`preview.json`)를 가진다.
+허브에는 기본 장면 아홉이 있다(`src/scenes/`). 장면마다 미리보기(`preview.json`)를 가진다.
 
 | 장면 | 종류 | 칸 | 그 밖 |
 | --- | --- | --- | --- |
@@ -125,8 +125,13 @@
 | `full-image`(큰 그림) | 낱장 | 그림, 그림 설명 | |
 | `placeholder`(들어갈 자리) | 낱장 | 들어갈 것, 설명 | |
 | `pan-board`(패닝 보드) | 이어지는 장면 | 제목, 단계 목록, 영상, 영상 설명 | 앵커 `heading`, 멈춤점 0.2 · 0.4 · 0.6 · 0.8 · 1, 멈춤점 이동 900ms, 이어 가기를 받는다 |
+| `free-layout`(자유 배치) | 낱장 | 글·도형·그림·영상 상자 목록 | 기본 멈춤점 0.17 · 0.83 · 1 |
 
-매체 칸을 가진 기본 장면(`two-column`, `full-image`, `pan-board`)은 그림이나 영상을 읽지 못하면 방식에 따라 다르게 끝난다. 캡처 방식에서는 준비가 실패로 끝나 캡처 창구의 `ready()`가 실패한다. 발표와 편집 방식에서는 매체 자리를 글 없는 빈 면으로 바꾼 뒤 준비를 끝내, 발표 중에 그 구간이 거둬지지 않는다. 장면은 `scene-kit`의 `mediaReady(약속, mode)`로 이 갈림을 얻는다.
+매체 칸을 가진 기본 장면(`two-column`, `full-image`, `pan-board`, `free-layout`)은 그림이나 영상을 읽지 못하면 방식에 따라 다르게 끝난다. 캡처 방식에서는 준비가 실패로 끝나 캡처 창구의 `ready()`가 실패한다. 발표와 편집 방식에서는 매체 자리를 글 없는 빈 면으로 바꾼 뒤 준비를 끝내, 발표 중에 그 구간이 거둬지지 않는다. 장면은 `scene-kit`의 `mediaReady(약속, mode)`로 이 갈림을 얻는다.
+
+### 자유 배치 낱장
+
+기본 장면 `free-layout`(판 1)의 미리보기는 규칙 30 그림과 생명 게임 영상을 쓴 B안이다. `boxes`는 `kind`에 따라 `text`, `shape`, `image`, `video`를 받는다. 상자는 논리 px 좌표와 양수인 폭·높이, 중심 회전각(도), 등장 번호를 가지며 목록 뒤에 있을수록 위에 그려진다. 글은 테마 글꼴 역할과 색, 도형은 사각형 또는 타원과 채움·선 색, 매체는 `media:` 참조와 대체 글을 쓴다. 진행도가 등장 문턱에 닿으면 그리며 캔버스 밖은 자른다. 덱 JSON으로 배치한다. 화면에서 끌어 배치하는 편집 도구는 차례 11에서 다룬다.
 
 ## 파일 형식과 도메인 타입
 
@@ -163,7 +168,7 @@ scenes/<장면 id>/
 `scene.ts`는 `defineScene`으로 장면을 선언한다. 선언에 포함되는 항목은 다음과 같다.
 
 - **식별 정보.** id, 버전(`version`), 표시 이름, 분류(`continuous` 또는 `slide`). 분류는 라이브러리 필터링에만 쓰며 엔진은 구분하지 않는다.
-- **필드 스키마(`props`).** 편집기는 이 선언으로 입력 UI를 자동 생성하고 검증 규칙도 여기서 얻는다. 필드의 종류는 아래 표의 여섯이다. 미디어 필드 중 장면 코드가 픽셀을 직접 읽거나 WebGL 텍스처로 올리는 필드는 `pixels: true`로 표시한다. 필드는 `props` 표에 열거되는 제 열쇠로 적는다. 프로토타입에 열거되는 열쇠가 있는 표, 열거되지 않게 둔 필드, `__proto__`라는 필드 이름은 거절한다.
+- **필드 스키마(`props`).** 편집기는 이 선언으로 입력 UI를 자동 생성하고 검증 규칙도 여기서 얻는다. 필드의 종류는 아래 표의 여덟이다. 미디어 필드 중 장면 코드가 픽셀을 직접 읽거나 WebGL 텍스처로 올리는 필드는 `pixels: true`로 표시한다. 필드는 `props` 표에 열거되는 제 열쇠로 적는다. 프로토타입에 열거되는 열쇠가 있는 표, 열거되지 않게 둔 필드, `__proto__`라는 필드 이름은 거절한다.
 - **앵커(`anchors`).** 모핑 전환에서 짝을 맞출 요소 이름 목록이다. 각 이름은 비어 있지 않아야 하고 서로 겹치지 않아야 한다. DOM 장면은 선언한 이름을 HTML 요소의 `data-anchor`에 단다. 명령형 장면은 `MountedScene.collectAnchor?(name)`으로 그 시점의 `SceneAnchor`를 돌려주고, 그림이 없거나 따로 떼기 어려우면 `null`을 돌려준다.
 - **기본 멈춤점과 `beatDur`.** 새 구간 생성 시 적용할 기본 멈춤점과, 멈춤점에 이동 시간이 생략됐을 때 쓸 기본 이동 시간이다. `beatDur`는 0보다 크고 `Number.MAX_SAFE_INTEGER` 이하의 ms다. 장면의 판(`version`)은 1 이상의 안전한 정수(`Number.MAX_SAFE_INTEGER` 이하)다. 만드는 쪽(`defineScene`, 빌더)과 읽는 쪽이 같은 범위를 본다.
 - **`continuable`.** 구간 분할 후 '이어 가기' 전환으로 재진입할 수 있는지 여부다. `boolean`이다. `false`인 장면의 구간에 이어 가기를 걸면 짝이 맞지 않는 전환이 된다.
@@ -177,7 +182,11 @@ scenes/<장면 id>/
 | 수 | `number({ label, min?, max?, step? })` | 유한한 수. `min`과 `max`를 적었으면 그 사이여야 한다. `step`은 편집기가 값을 올리고 내리는 폭이고 검증에는 쓰지 않는다. `min`은 `max`보다 클 수 없고 `step`은 0보다 커야 한다 |
 | 색 | `color({ label })` | 테마의 색 역할 이름 하나(`--color-accent` 같은 것). 고를 수 있는 이름은 `scene-kit`의 `THEME_COLOR_NAMES`다. 장면은 그 이름을 `var()`에 넣어 쓴다 |
 | 고르기 | `select({ label, options })` | `options`에 적은 문자열 가운데 하나. `options`는 하나 이상이고 겹치지 않아야 한다 |
-| 목록 | `list(item)` | 배열. 항목마다 `item` 필드의 값이다. 목록 안에 목록을 둘 수 있다 |
+| 목록 | `list(item)` | 배열. 항목마다 `item` 필드의 값이다. 목록이나 갈래를 중첩할 수 있다 |
+| 등장 자리 | `beat({ label })` | 구간 도착은 0, 첫 멈춤점은 1인 정수. 마지막 번호는 구간의 `beats.length`다 |
+| 갈래 | `variant({ label, tag, cases })` | `tag`로 지정한 열쇠의 문자열로 `cases`에서 한 갈래를 고른 객체. 판별 열쇠와 선택한 갈래의 칸을 모두 적는다 |
+
+갈래는 하나 이상 선언한다. 갈래의 칸에 판별 열쇠를 다시 선언할 수 없다. 목록과 갈래 안의 값도 재귀적으로 검사하며, 알 수 없는 판별값, 누락·여분 칸과 맞지 않는 값은 해당 항목 경로와 함께 알려 준다. `variantOf`는 장면의 원본 id를 나타내는 별도의 메타 값이다.
 
 `defineScene`은 선언의 꼴을 검사하고 틀리면 던진다. 세대 빌드는 `scene.ts`를 Node에서 평가해 이 검사를 돌리고, 평가가 던지거나 선언의 꼴이 틀리면 그 장면을 `scene-definition`으로 거절한다. 그래서 `scene.ts`는 불러올 때 DOM을 만지지 않는다(`document`, `window`를 쓰는 코드는 `Scene.svelte`나 `mount` 모듈에 둔다).
 
@@ -201,6 +210,8 @@ type FieldJson =
   | { kind: 'text'; label: string }
   | { kind: 'media'; label: string; pixels: boolean }
   | { kind: 'list'; item: FieldJson }
+  | { kind: 'beat'; label: string }
+  | { kind: 'variant'; label: string; tag: string; cases: Record<string, Record<string, FieldJson>> }
   | { kind: 'number'; label: string; min: number | null; max: number | null; step: number | null }
   | { kind: 'color'; label: string; options: string[] } // THEME_COLOR_NAMES
   | { kind: 'select'; label: string; options: string[] };
@@ -216,11 +227,13 @@ type FieldJson =
 | --- | --- |
 | `progress` | 장면 진행도(0~1). 엔진이 구간 범위와 멈춤점에 맞춰 전달한다 |
 | `time` | 장면 시각(초). 입자 흔들림처럼 진행도와 무관하게 계속 흐르는 모션에 사용한다 |
-| `props` | 스키마 검증을 통과한 내용 데이터 |
+| `props` | 장면을 그리는 내용 데이터. `beat` 칸은 정수 자리 번호를 풀어 얻은 진행도다 |
 | `phase` | `entering`, `active`, `leaving`, `idle` 중 하나 |
 | `mode` | `present`, `edit`, `capture` 중 하나 |
 | `seed` | 구간의 난수 시드 |
 | `canvas` | 덱의 논리 캔버스 크기. 1280×720이나 1280×800이다(`scene-kit`의 `CANVASES`) |
+
+**등장 번호를 푸는 법.** 무대는 판을 옮긴 뒤 그 구간의 원본 정지 자리에서 진행도를 얻어 그리기용 `props`에 넣는다. 예를 들어 `range`가 `[0.1, 1]`이고 멈춤점이 0.17과 0.83이면 번호 0·1·2는 각각 0.1·0.17·0.83이다. 같은 숫자를 담은 일반 수 칸과 파일·`TimelineJson`의 번호는 보존한다. 단독 장면의 `load`와 장면 썸네일은 도착 0과 장면의 기본 멈춤점으로 푼다. 장면 검사는 기본 멈춤점에서 번호를 확인한 뒤 검사 전용 0·0.5·1과 합친 임시 덱의 번호로 복사본만 다시 매긴다. 장면은 위 일곱 값으로 화면을 그리고 멈춤점 목록은 입력으로 받지 않는다.
 
 `props`와 `canvas`는 값으로 다룬다. 내용이 바뀌면 엔진은 새 객체를 넘기고, 넘긴 객체를 제자리에서 고치지 않는다. `scene-kit`의 Svelte 어댑터는 `props`는 같은 객체이면, `canvas`는 가로·세로가 같으면 바뀐 것이 없다고 본다. 그래서 진행도만 바뀌는 매 프레임 갱신에서 `props`나 `canvas`를 읽는 효과를 다시 돌리지 않는다.
 

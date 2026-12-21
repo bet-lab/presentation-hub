@@ -1,6 +1,6 @@
 ---
 name: presentation-hub-authoring-scenes
-description: 발표 허브의 내용 폴더에서 장면(scenes/<장면 id>/)을 새로 만들거나 고칠 때 쓴다. 장면 폴더의 파일과 scene.ts 선언(칸 여섯 종류), 장면이 받는 입력 일곱 값과 phase·data-progress-part, 되감기 불변식과 기준 시각에 맞춰지는 CSS 움직임, 쓰지 않는 Svelte 지시자, 금지한 시계·난수 API, 장면 CSS 의 규칙(테마 변수·글꼴·@keyframes·장면 밖 선택자와 :global·@property·단위), 준비 약속과 15초 한도, 매체를 읽지 못할 때의 준비(mediaReady)와 자리 표시, 판 옮기기(migrate), WebGL 정리, 씨앗 난수(seededRandom)와 이징(ease), 매체 주소(mediaUrl)와 그림·영상을 들이는 명령(.hub/media-add), 굽기(.hub/bake)의 매체와 CSS 검사, 쓸 수 있는 import, 내용 폴더의 테마(themes/<테마 id>/theme.css)를 쓰는 규칙과 테마 검사의 규칙 이름, 검사 명령(.hub/check), 장면을 preview.json 으로 실제 Chrome 에 그려 되감기·지나온 길·캔버스 넘침·미리보기 매체를 보는 그려 보는 검사(pnpm check:scenes)와 그 규칙 이름, 화면 규칙을 담는다.
+description: 발표 허브의 내용 폴더에서 장면(scenes/<장면 id>/)을 새로 만들거나 고칠 때 쓴다. 장면 폴더의 파일과 scene.ts 선언(등장 자리와 갈래를 포함한 칸 여덟 종류), 장면이 받는 입력 일곱 값과 phase·data-progress-part, 되감기 불변식과 기준 시각에 맞춰지는 CSS 움직임, 쓰지 않는 Svelte 지시자, 금지한 시계·난수 API, 장면 CSS 의 규칙(테마 변수·글꼴·@keyframes·장면 밖 선택자와 :global·@property·단위), 준비 약속과 15초 한도, 매체를 읽지 못할 때의 준비(mediaReady)와 자리 표시, 판 옮기기(migrate), WebGL 정리, 씨앗 난수(seededRandom)와 이징(ease), 매체 주소(mediaUrl)와 그림·영상을 들이는 명령(.hub/media-add), 굽기(.hub/bake)의 매체와 CSS 검사, 쓸 수 있는 import, 내용 폴더의 테마(themes/<테마 id>/theme.css)를 쓰는 규칙과 테마 검사의 규칙 이름, 검사 명령(.hub/check), 장면을 preview.json 으로 실제 Chrome 에 그려 되감기·지나온 길·캔버스 넘침·미리보기 매체를 보는 그려 보는 검사(pnpm check:scenes)와 그 규칙 이름, 화면 규칙을 담는다.
 ---
 
 # 장면 작성
@@ -58,7 +58,7 @@ scenes/<장면 id>/
 ```
 
 - **id.** 폴더 이름이 장면 id 다. 소문자·숫자 덩어리를 `-` 로 잇는다(`title-card`, `energy-map-2`). 다른 장면을 크게 고친 변형은 원본을 덮어쓰지 않고 `<원본 id>--<변형 이름>` 폴더에 새로 만들고, `scene.ts` 의 `variantOf` 에 원본 id 를 적는다.
-- **겹침.** 허브에도 기본 장면(`title`, `section`, `two-column`, `big-number`, `chart`, `full-image`, `pan-board`, `placeholder`)이 있다. 같은 id 가 두 곳에 있으면 빌드가 거절한다. `Scene.svelte` 와 `mount.ts` 가 함께 있어도 거절한다.
+- **겹침.** 허브에도 기본 장면(`title`, `section`, `two-column`, `big-number`, `chart`, `full-image`, `pan-board`, `placeholder`, `free-layout`)이 있다. 같은 id 가 두 곳에 있으면 빌드가 거절한다. `Scene.svelte` 와 `mount.ts` 가 함께 있어도 거절한다.
 - **`preview.json`.** `props` 와 같은 꼴의 JSON 객체다. 허브는 이 값을 바꾸지 않고 화면으로 보내므로 기기의 경로를 적지 않는다.
 - **장면이 아닌 폴더.** `scene.ts` 나 그리는 파일이 없는 폴더, 이름이 규칙 밖인 폴더는 장면으로 보지 않는다. 장면끼리 함께 쓰는 코드는 이런 폴더(`scenes/_shared/`)에 둔다. `.` 으로 시작하는 폴더와 `node_modules` 아래의 파일은 장면이 import할 수 없다.
 
@@ -86,7 +86,7 @@ export default defineScene({
 - `id` 는 폴더 이름과 같은 글자를 따옴표 안에 그대로 적는다. 상수나 계산한 값으로 적거나, 그 뒤에 펼침(`...`)이나 계산한 이름의 칸을 두면 빌드가 거절한다.
 - `version` 은 1 이상의 정수다(`Number.MAX_SAFE_INTEGER` 이하). `props` 의 꼴을 바꾸면 올린다. 덱의 구간은 그 구간을 만든 장면의 판을 갖고 있고, 무대는 그 판이 지금 판보다 낮으면 구간을 올릴 때 `migrate` 로 옮긴 값을 장면에 넘긴다. 덱 파일은 바뀌지 않는다. `migrate` 는 `props` 의 복사본을 받으므로 인자를 고쳐도 덱에 남지 않는다. 옮기지 못하면(`migrate` 가 던지거나 JSON 객체가 아닌 것을 돌려줄 때, 구간의 판이 지금 판보다 높을 때) 그 구간만 「장면 <id> 를 그리지 못했습니다」와 그 아래 까닭 한 줄을 적은 상자로 그리고 덱의 나머지는 그대로 돈다.
 - `kind` 는 `slide` 나 `continuous` 다. 장면 목록을 거르는 데만 쓴다.
-- `props` 의 칸은 아래 여섯 가운데서 고른다. 칸마다 `label`(편집 화면에 보일 이름)을 적는다. 칸은 `props` 표에 직접 적는다. 다른 객체에서 물려받은 칸과 열거되지 않게 숨긴 칸은 받지 않고, 칸 이름으로 `__proto__` 는 쓰지 못한다.
+- `props` 의 칸은 아래 여덟 가운데서 고른다. 칸마다 `label`(편집 화면에 보일 이름)을 적는다. 칸은 `props` 표에 직접 적는다. 다른 객체에서 물려받은 칸과 열거되지 않게 숨긴 칸은 받지 않고, 칸 이름으로 `__proto__` 는 쓰지 못한다.
 
   | 칸 | 선언 | 장면이 받는 값 |
   | --- | --- | --- |
@@ -95,7 +95,11 @@ export default defineScene({
   | 수 | `number({ label, min, max, step })` | 유한한 수. `min`·`max`·`step` 은 필요한 것만 적는다. `min` 은 `max` 보다 클 수 없고 `step` 은 0 보다 크다 |
   | 색 | `color({ label })` | 테마의 색 이름 하나(`--color-accent` 같은 것). CSS 에서 `var()` 에 넣어 쓴다(`style:color="var({props.accent})"`) |
   | 고르기 | `select({ label, options })` | `options` 에 적은 문자열 가운데 하나. `options` 는 하나 이상이고 겹치지 않는다 |
-  | 목록 | `list(<칸>)` | 배열. 항목마다 안에 적은 칸의 값이다 |
+  | 목록 | `list(item)` | 배열. 항목마다 안에 적은 칸의 값이다 |
+  | 등장 자리 | `beat({ label })` | 해당 구간의 자리 진행도. 파일에는 도착 0, 첫 멈춤점 1부터의 정수를 적는다 |
+  | 갈래 | `variant({ label, tag, cases })` | 판별 열쇠의 문자열과 선택한 갈래의 칸을 가진 객체. `PropsOf`에서 판별값으로 타입을 좁힐 수 있다 |
+
+  갈래에는 `tag` 열쇠를 다시 선언하지 않는다. `cases`에 갈래를 하나 이상 두고, 실제 값에는 고른 갈래의 칸만 채운다. `list(variant(...))`를 포함해 중첩할 수 있다. 선언과 값이 틀리면 중첩된 칸 경로로 진단한다.
 
 - 그 밖에 적을 수 있는 것은 아래다. 필요한 것만 적는다.
   - `anchors`: 모핑 전환에서 짝을 맞출 요소 이름의 배열. 이름은 비지 않고 겹치지 않는다. 두 구간의 공통 선언 중 실제로 뜰 수 있는 그림만 [앵커](#모핑-앵커)로 쓴다.
@@ -113,14 +117,16 @@ export default defineScene({
 | --- | --- |
 | `progress` | 장면 진행도(0~1) |
 | `time` | 장면 시각(초). 진행도와 상관없이 계속 흐르는 움직임에 쓴다. 다음 키로 가는 동안과 그렇게 닿아 머무는 동안에는 화면 프레임마다 새 값이 온다 |
-| `props` | 장면에 넣은 내용. `scene.ts` 의 `props` 칸 이름으로 읽는다 |
+| `props` | 장면에 넣은 내용. `scene.ts`의 칸 이름으로 읽으며 `beat` 칸은 무대가 푼 진행도다 |
 | `phase` | `entering`, `active`, `leaving`, `idle` 가운데 하나 |
 | `mode` | `present`, `edit`, `capture` 가운데 하나 |
 | `seed` | 난수의 씨앗. 0 이상 2³²−1 이하의 정수. 허브는 이 범위의 값만 넘긴다 |
 | `canvas` | 논리 캔버스 크기. 1280×720(16:9)이나 1280×800(16:10)이다. 장면은 두 크기에서 모두 그려지게 쓴다 |
 
 - `props` 와 `canvas` 는 값이다. 받은 객체를 고치지 않는다. 내용이 바뀌면 새 객체가 온다.
-- `props` 의 칸은 읽을 때 꼴을 확인하고, 없거나 꼴이 다르면 빈 값으로 그린다(`typeof props.title === 'string' ? props.title : ''`).
+- `beat`는 판 옮기기 뒤 해당 구간의 원본 정지 자리로 푼다. 예를 들어 멈춤점 진행도 0.17·0.83인 구간의 번호 2는 `props`에서 0.83이다. `progress >= props.appear`처럼 현재 진행도만으로 가시성을 정한다. 파일의 번호와 입력 일곱 값은 보존된다.
+- `preview.json`에는 도착 0과 `scene.ts`의 기본 멈춤점을 기준으로 번호를 적는다. 단독 `load`와 장면 썸네일이 이 순서를 쓴다. 장면 검사는 원래 진행도를 보존하며 검사 지점 0·0.5·1을 끼운 임시 덱의 번호만 다시 매긴다.
+- 이전 칸만 쓰는 장면이 단독 `load`에서 생략된 미리보기를 받으면 빈 값을 그릴 수 있다(`typeof props.title === 'string' ? props.title : ''`). 등장 자리나 갈래를 쓰는 장면은 무대에서 미리보기의 칸을 검사하며, 잘못된 입력은 그리기 전에 실패한다.
 - `phase` 는 무대에서 이 구간이 맡은 자리다. `active` 는 머물거나 같은 구간 안에서 움직이는 중, `entering` 은 전환으로 들어오는 중, `leaving` 은 전환으로 나가는 중, `idle` 은 미리 올려 둔 채 숨은 구간이다. `leaving` 은 전환이 그려지는 동안 보이며 나간다. 무대가 구간 전체의 불투명도·위치·크기를 전환에 맞춰 바꾼다. 장면은 밀기·확대를 직접 그리지 않는다. 자르기는 겹치지 않고 바로 바뀐다. `leaving` 구간은 그 구간의 마지막 정지 자리의 진행도로 그려지고 입력을 받지 않는다. 시각은 그 지점의 기준 시각이되, 앞으로 와서 머무는 동안 시각이 그보다 뒤까지 흘렀으면 마지막으로 그린 시각에 선다(되감기지 않는다). 장면은 `leaving` 에서도 그리기를 멈추지 않는다. 무대는 지금 구간의 앞뒤 구간을 `idle` 로 숨긴 채 미리 올려 둔다. 앞 구간은 그 마지막 정지 자리의, 뒤 구간은 도착 화면의 기준 화면으로 그린다. 그래서 장면은 보이지 않는 채 올라갈 수 있다. `idle` 일 때 소리를 내거나 저절로 넘어가는 일을 시작하지 않는다. 어디까지 왔는지는 `phase` 가 아니라 `progress` 로 정한다.
 - 화면에서 `progress` 만으로 정해지는 요소(차오르는 막대, 차례로 나타나는 항목)에는 `data-progress-part="<이름>"` 를 단다. 앞으로 재생해 닿은 화면은 이 요소들이 기준 화면과 같아야 하고, `time` 으로 흐르는 요소는 달라도 된다. 이 둘을 가르는 표시다. 진행도와 무관한 요소(제목)나 계속 도는 요소에는 달지 않는다.
 
@@ -269,6 +275,8 @@ export const enter = (progress: number): number => ease('ease-out', progress * 2
 - 영상은 이 기기에 재생용 파생본(H.264)이 있으면 그 주소를 받는다. 발표·PDF·굽기의 그림은 표시가 같은 WebP·AVIF 파생본을 받을 수 있다. 주소를 `<img>`나 `<video>`의 출처로 그대로 쓰고, 주소의 형식이나 끝의 해시를 가정하지 않는다.
 - WebGL 텍스처처럼 매체에서 픽셀을 읽는 칸에는 `pixels: true`를 선언한다. 같은 그림을 한 곳이라도 그렇게 쓰면 모든 사용처가 원본을 받는다. 굽기는 픽셀을 읽는 매체를 `folder` ZIP에서도 HTML에 넣으므로 `file://`에서 옆 매체를 읽는 출처 제한을 피한다.
 - 장면 폴더에 둔 작은 자산은 `import url from './icon.svg'` 처럼 import로 불러온다. 값은 그 파일의 주소(글)다. 타입 검사가 아는 것은 그림(`svg`, `png`, `jpg`, `jpeg`, `gif`, `webp`, `avif`)과 글꼴(`woff`, `woff2`, `ttf`, `otf`)이다. 영상은 import 하지 않고 `mediaUrl()` 로 받는다. 소리 파일은 받는 매체가 아니다. `new URL(…, import.meta.url)` 은 쓰지 않는다.
+
+**장면 시각과 영상.** `followClip(video, src)`는 `scene-kit/core`에서도 쓸 수 있다. `read`로 첫 프레임을, `follow(time, canFlow)`로 재생 또는 정지 시각의 탐색을 기다리고, 장면을 내릴 때 `stop()`을 부른다. 읽기·탐색의 약속은 준비에 건다. `free-layout`은 숨긴 영상에 시각 0과 `canFlow: false`를 넘기고, 캡처에서는 보이는 영상을 탐색한 뒤 같은 정지 프레임을 캔버스에 그려 PNG와 PDF에 쓴다. 이 방식은 영상 합성의 색 변환과 인쇄의 차이를 피한다. 첫 프레임 요청이나 탐색이 실패하면 캡처가 실패하고 발표·편집은 매체 자리 표시를 쓴다.
 
 **매체 들이기.** 참조는 그림이나 영상 파일을 들이기 명령에 넣어 받는다. `preview.json` 의 매체 칸에 적을 참조도 이렇게 받는다.
 
