@@ -64,6 +64,25 @@ afterEach(() => {
 	document.body.replaceChildren();
 });
 
+it('같은 영상을 여는 동안에만 다음 연결을 미루고, 내려간 요소에는 뒤늦게 주소를 붙이지 않는다', async () => {
+	const videos = [stubVideo([]), stubVideo([]), stubVideo([])];
+	for (const video of videos) {
+		video.preload = 'auto';
+		Object.defineProperty(video, 'readyState', { value: HTMLMediaElement.HAVE_NOTHING });
+	}
+	const [first, second, gone] = videos.map((video) => followClip(video, 'same.mp4'));
+	expect(videos.map((video) => video.getAttribute('src'))).toEqual(['same.mp4', null, null]);
+	gone.stop();
+	first.stop();
+	await first.read;
+	expect(videos.map((video) => video.getAttribute('src'))).toEqual([null, 'same.mp4', null]);
+	Object.defineProperty(videos[1], 'error', { value: { code: 2 } });
+	videos[1].dispatchEvent(new Event('error'));
+	await expect(second.read).rejects.toThrow('영상을 읽지 못했다');
+	await gone.read;
+	second.stop();
+});
+
 describe('followClip 의 follow', () => {
 	it('멈춘 자리로 탐색해 그 프레임을 보이면 끝난다', async () => {
 		const clip = followClip(stubVideo(seeks), '/media/clip.webm');
