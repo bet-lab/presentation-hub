@@ -4,9 +4,20 @@ import { mkdir, rename, writeFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import { expect, test } from '@playwright/test';
 import { PNG } from 'pngjs';
-import { copyExampleContent, listFiles, tempDir } from '../helpers/build.ts';
+import sharp from 'sharp';
+import { openDeckWithMedia } from '../../src/apps/open-deck.server.ts';
+import { captureMedia } from '../../src/platform/capture-server.server.ts';
+import { createThumbnails } from '../../src/slices/capture/index.server.ts';
+import { segmentMediaUses } from '../../src/slices/deck-catalog/index.server.ts';
+import { openMediaShelf } from '../../src/slices/media/index.server.ts';
+import { previewDeck, scanScenes } from '../../src/slices/scene-catalog/index.server.ts';
+import { buildGeneration, sceneMetasOf, thumbnailSource } from '../../src/slices/stage-build/index.server.ts';
+import { expandDeck } from '../../src/slices/timeline/index.ts';
+import { readCheckout } from '../../src/slices/workspaces/index.server.ts';
+import { copyExampleContent, HUB, listFiles, quietLog, tempDir } from '../helpers/build.ts';
 import { deckJson, putDeck } from '../helpers/decks.ts';
 import { startHub, type Hub } from '../helpers/hub.ts';
+import { HUB_THEME_CONTRACT } from '../helpers/theme.ts';
 
 let content: Awaited<ReturnType<typeof copyExampleContent>>;
 let cache: Awaited<ReturnType<typeof tempDir>>;
@@ -72,6 +83,63 @@ async function picture(segments: unknown[], stop: number, tag?: string) {
 }
 
 const fresh = { status: 200, control: 'no-store', tag: null, cache: 'bypass' };
+
+test('판을 옮기며 더한 그림의 재생본이 촬영 중 사라지면 범위 밖 구간에서 고른 재생본이어도 409로 답한다', async ({ browserName }) => {
+	test.setTimeout(120_000);
+	const contentRoot = content.root;
+	const webp = await sharp(bytes).webp({ lossless: true }).toBuffer();
+	const play = createHash('sha256').update(webp).digest('hex');
+	const path = join(contentRoot, 'media/objects', play.slice(0, 2), play);
+	const relation = join(contentRoot, 'media/derived', hash);
+	await mkdir(dirname(path), { recursive: true });
+	await mkdir(relation, { recursive: true });
+	await writeFile(path, webp);
+	await writeFile(join(relation, 'webp.v1.' + play + '.json'), '{}\n');
+
+	// 세 번째 구간만 덱 파일에서 그림을 참조한다. 첫 구간은 브라우저에서 판을 옮기며 같은 그림을 더한다.
+	const middle = { ...current, id: 'second', props: { images: [] } };
+	const plain = [{ ...middle, id: 'first' }, middle, current];
+	const normal = await picture(plain, 0);
+	expect(normal.status, hub.output()).toBe(200);
+	const stored = await listFiles(join(cache.dir, 'thumbnails'));
+	const id = 'migrating';
+	await putDeck(contentRoot, id, deckJson({ id, title: '그림', segments: [old, middle, current] }));
+	const roots = { contentRoot, hubRoot: HUB, cacheDir: cache.dir };
+	const generation = await buildGeneration(roots, scanScenes, HUB_THEME_CONTRACT, quietLog);
+	if (!generation.ok) throw new Error(JSON.stringify(generation.errors));
+	const snapshot = { generation, lastBuild: null };
+	const scenes = sceneMetasOf(snapshot);
+	const shelf = openMediaShelf(roots, { readCheckout });
+	const pictures = createThumbnails({
+		cacheDir: cache.dir, engine: browserName === 'webkit' ? 'webkit' : 'chromium',
+		serveMedia: captureMedia(async (sha, range) => {
+			const response = await shelf.serve(sha, range);
+			if (sha !== play) return response;
+			// 실제 브라우저가 고른 재생본을 읽은 직후 없앤다. 진행 중인 요청은 이미 읽은 바이트로 끝난다.
+			const body = await response.arrayBuffer();
+			await rename(path, path + '.away');
+			return new Response(body, response);
+		})
+	});
+	try {
+		const response = await pictures.serve(new Request(hub.url + '/decks/' + id + '/thumbnails/0'), (document) =>
+			thumbnailSource(snapshot, { deck: id, stop: '0' }, new URLSearchParams(), document, {
+				open: (deck) => openDeckWithMedia({ contentRoot, id: deck, scenes }, shelf),
+				preview: previewDeck,
+				expand: (deck) => expandDeck(deck, scenes),
+				hashes: (segment) => segmentMediaUses([segment], scenes).map(({ ref }) => ref.slice('media:'.length)),
+				hasMedia: shelf.verified
+			}));
+		expect(await shelf.has(play)).toBe(false);
+		expect.soft(response.status).toBe(409);
+		expect(response.headers.get('cache-control')).toBe('no-store');
+		expect(response.headers.get('etag')).toBeNull();
+		expect(await listFiles(join(cache.dir, 'thumbnails'))).toEqual(stored);
+		expect(await picture(plain, 0)).toEqual({ ...normal, cache: 'hit' });
+	} finally {
+		await pictures.close();
+	}
+});
 
 test('판을 옮기며 더한 그림을 지우면 재검증과 재요청이 실패하고 복구하면 다시 찍는다', async ({ browserName }) => {
 	test.setTimeout(120_000);

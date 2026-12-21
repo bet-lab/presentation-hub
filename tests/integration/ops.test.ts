@@ -1,6 +1,7 @@
 import { spawnSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import { realpathSync } from 'node:fs';
-import { chmod, mkdir, readdir, readFile, writeFile } from 'node:fs/promises';
+import { chmod, mkdir, readdir, readFile, readlink, symlink, unlink, writeFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
@@ -10,7 +11,7 @@ import { HUB, tempDir } from '../helpers/build.ts';
 import { copyFixtureContent } from '../helpers/content.ts';
 import { startHub } from '../helpers/hub.ts';
 
-// ops/macos 의 서비스 틀과 설치 스크립트를 launchd·Tailscale 없이 본다(--dry-run 과 가짜 tailscale).
+// ops/macos 의 서비스 틀과 설치 스크립트를 launchd·Tailscale 없이 본다(--dry-run 과 가짜 시스템 명령).
 // 실제 설치와 재시작은 발표용 Mac 에서 docs/checks/hub-service.md 의 절차로 본다.
 
 const OPS = join(HUB, 'ops', 'macos');
@@ -33,6 +34,7 @@ async function fakeTailscale(status: unknown): Promise<{ bin: string; home: stri
 		[
 			'#!/bin/sh',
 			'here=$(dirname "$0")',
+			'if [ "$1 $2" = "status --json" ]; then echo \'{"Self":{"DNSName":"hub.example.test."}}\'; exit 0; fi',
 			'printf \'%s\\n\' "$*" >> "$here/calls"',
 			status === STATUS_FAILS
 				? 'if [ "$1 $2 $3" = "serve status --json" ]; then echo "no daemon" >&2; exit 1; fi'
@@ -67,6 +69,51 @@ const serving = (httpsPort: number, target: string): unknown => ({
 	TCP: { [String(httpsPort)]: { HTTPS: true } },
 	Web: { [`hub.example.test:${httpsPort}`]: { Handlers: { '/': { Proxy: target } } } }
 });
+
+// 빈 홈과 가짜 명령으로 설치와 걷기의 쓰기 경로까지 실행한다. Serve 항목은 설치 전부터 있던 것이다.
+async function installation() {
+	const ts = await fakeTailscale(serving(18002, 'http://127.0.0.1:18001'));
+	const bin = dirname(ts.bin);
+	const commands = {
+		uname: 'echo Darwin',
+		plutil: 'exit 0',
+		launchctl: 'case "$1" in print) test -f "$HOME/running" || exit 1; echo "pid = 123" ;; bootstrap) touch "$HOME/running" ;; bootout) mv "$HOME/running" "$HOME/stopped" ;; esac',
+		curl: 'echo 200',
+		lsof: 'echo 123',
+		pnpm: 'test -f build/index.js'
+	};
+	for (const [name, body] of Object.entries(commands)) {
+		await writeFile(join(bin, name), `#!/bin/sh\n${body}\n`, { mode: 0o755 });
+	}
+	const env = {
+		HOME: ts.home, PATH: bin + ':' + process.env.PATH, HUB_NODE: process.execPath, HUB_PNPM: join(bin, 'pnpm'), HUB_TAILSCALE: ts.bin
+	};
+	const state = join(ts.home, 'Library/Application Support/presentation-hub/probe');
+	const plist = join(ts.home, 'Library/LaunchAgents/dev.presentation-hub.probe.plist');
+	const checkout = async (name: string) => {
+		const root = join(bin, name);
+		await mkdir(join(root, 'examples/content'), { recursive: true });
+		await mkdir(join(root, 'build'));
+		await writeFile(join(root, 'build/index.js'), '');
+		await writeFile(join(root, '.node-version'), process.versions.node);
+		return root;
+	};
+	const install = (hub: string, ...args: string[]) =>
+		runScript('install.sh', ['--name', 'probe', '--port', '18001', '--https-port', '18002', '--checkout', hub, ...args], env);
+	const check = async (hub: string, expected: string, ...args: string[]) => {
+		const result = install(hub, ...args);
+		expect(result.status, result.stderr).toBe(0);
+		const xml = await readFile(plist, 'utf8');
+		for (const kind of ['cache', 'data']) {
+			const key = 'HUB_' + kind.toUpperCase() + '_DIR';
+			const value = new RegExp(`<key>${key}</key>\\s*<string>([^<]*)</string>`).exec(xml)?.[1];
+			expect(value).toBe(join(expected, kind));
+		}
+	};
+	const separate = (hub: string, content = join(hub, 'examples/content')) =>
+		join(state, 'roots', createHash('sha256').update(JSON.stringify([hub, content])).digest('hex'));
+	return { ts, state, plist, env, checkout, install, check, separate };
+}
 
 describe('서비스 틀과 설치 스크립트', () => {
 	it('plist 틀을 채우면 RunAtLoad·KeepAlive 가 참이고 HOST 가 127.0.0.1 이며 리포에 박힌 기기 경로가 없다', async () => {
@@ -114,6 +161,79 @@ describe('서비스 틀과 설치 스크립트', () => {
 		}
 		// 확인만 했다. Serve 는 읽기만 했다
 		expect(await ts.calls()).toEqual(['serve status --json']);
+	});
+
+	it('같은 이름도 실제 허브·내용 쌍마다 캐시와 데이터를 나누고 걷은 뒤에도 처음 자리를 다시 쓴다', async () => {
+		const { ts, state, plist, env, checkout, install, check, separate } = await installation();
+		const a = await checkout('hub A');
+		const b = await checkout('hub B');
+		const example = join(a, 'examples/content');
+		const alias = join(ts.home, 'alias');
+		await symlink(a, alias);
+		await check(a, state);
+		await writeFile(join(state, 'data/keep'), 'A');
+		await check(alias, state, '--content', join(alias, 'examples/content'));
+		const preview = install(b, '--dry-run');
+		expect(preview.status, preview.stderr).toBe(0);
+		expect(preview.stdout).toContain(join(separate(b), 'cache'));
+		expect(await readdir(state)).not.toContain('roots');
+		await check(b, separate(b));
+		await writeFile(join(separate(b), 'cache/keep'), 'B');
+		await check(b, separate(b, example), '--content', example);
+		expect(runScript('uninstall.sh', ['--name', 'probe'], env).status).toBe(0);
+		await check(b, separate(b));
+		expect(await readFile(join(separate(b), 'cache/keep'), 'utf8')).toBe('B');
+		await check(a, state);
+		expect(await readFile(join(state, 'data/keep'), 'utf8')).toBe('A');
+		expect(await ts.calls()).not.toContain('serve --https=18002 off');
+
+		const before = await readFile(plist, 'utf8');
+		await symlink(state, separate(a, b));
+		const blocked = install(a, '--content', b);
+		expect(blocked.status).toBe(1);
+		expect(blocked.stderr).toContain('링크');
+		expect(await readFile(plist, 'utf8')).toBe(before);
+	});
+
+	it('이전 설치의 plist 로 첫 쌍을 복원하고 serveOwned 가 없는 기록은 그대로 둔다', async () => {
+		const { ts, state, plist, checkout, check, separate } = await installation();
+		const a = await checkout('A & B');
+		const b = await checkout('other');
+		await check(a, state);
+		await unlink(join(state, 'roots.sha256'));
+		await writeFile(plist, (await readFile(plist, 'utf8')).replace(/(<key>PRESENTATION_CONTENT<\/key>\s*<string>)[^<]*/, '$1'));
+		await writeFile(join(state, 'service.json'), '{"name":"probe","port":18001,"httpsPort":18002}');
+		await check(b, separate(b));
+		await check(a, state);
+		expect(JSON.parse(await readFile(join(state, 'service.json'), 'utf8'))).not.toHaveProperty('serveOwned');
+		expect(await ts.calls()).not.toContain('serve --https=18002 off');
+	});
+
+	it('이전 판에서 이미 다른 허브의 보관본을 물려받았으면 plist 만으로 기존 폴더를 차지하지 않는다', async () => {
+		const { state, checkout, check, separate } = await installation();
+		const a = await checkout('first');
+		await check(a, state);
+		await unlink(join(state, 'roots.sha256'));
+		const shelf = join(state, 'data/bakes/demo');
+		await mkdir(shelf, { recursive: true });
+		await symlink('.bake-unknown', join(shelf, '.current'));
+		await check(a, separate(a));
+		expect(await readlink(join(shelf, '.current'))).toBe('.bake-unknown');
+		expect(await readdir(state)).not.toContain('roots.sha256');
+	});
+
+	it('소유가 불명인 이전 자료와 분리할 자리에 먼저 있던 자료를 덮지 않는다', async () => {
+		const { state, checkout, install, check, separate } = await installation();
+		const a = await checkout('first');
+		const b = await checkout('second');
+		await mkdir(join(state, 'cache'), { recursive: true });
+		await writeFile(join(state, 'cache/keep'), 'unknown');
+		await check(a, separate(a));
+		await check(a, separate(a));
+		expect(await readFile(join(state, 'cache/keep'), 'utf8')).toBe('unknown');
+		await mkdir(join(separate(b), 'data'), { recursive: true });
+		expect(install(b).status).toBe(1);
+		expect(await readdir(separate(b))).toEqual(['data']);
 	});
 
 	it('install.sh --dry-run 은 이미 다른 대상이 쓰는 HTTPS 포트에서 멈추고, 아니면 그 항목 하나만 더하는 명령을 낸다', async () => {

@@ -1,10 +1,12 @@
-import { spawnSync } from 'node:child_process';
+import { spawn, spawnSync, type ChildProcessWithoutNullStreams } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { mkdir, readdir, readFile, realpath, rename, rmdir, symlink, unlink, writeFile } from 'node:fs/promises';
+import { once } from 'node:events';
+import { link, mkdir, readdir, readFile, readlink, realpath, rename, rmdir, symlink, unlink, writeFile } from 'node:fs/promises';
 import { homedir } from 'node:os';
-import { join } from 'node:path';
+import { basename, dirname, join } from 'node:path';
 import { afterEach, beforeEach, expect, it } from 'vitest';
 import { dataDirPath } from '../../src/platform/settings.server.ts';
+import { recoverBakeWork } from '../../src/slices/stage-build/bake-recovery.server.ts';
 import {
 	parseBakeCompletion, restoreBake, withBakeStaging, type BakeComparisonJson, type BakeResultJson, type BakeStoreInput
 } from '../../src/slices/stage-build/bake-store.server.ts';
@@ -182,9 +184,12 @@ it('게시 직전 프로세스가 죽어도 새 프로세스는 최신 링크가
 		});
 	`);
 	expect(interrupted.signal, interrupted.stderr).toBe('SIGKILL');
+	expect((await readdir(deck)).some((name) => name.startsWith('.next-'))).toBe(true);
 	const restart = run('console.log(JSON.stringify([await restoreBake(input), await restoreBake(next)]))');
 	expect(restart.status, restart.stderr).toBe(0);
 	expect(JSON.parse(restart.stdout)).toEqual([stored, null]);
+	expect((await readdir(deck)).filter((name) => name.startsWith('.next-'))).toEqual([]);
+	expect((await readdir(deck)).filter((name) => name.startsWith('.bake-'))).toHaveLength(1);
 	await publish(next);
 	await expectPair('latest', next);
 });
@@ -353,6 +358,8 @@ it('교체 직전 강제 종료한 프로세스의 잠금을 회수해 이전 �
 	expect(run.signal, run.stderr).toBe('SIGKILL');
 	await expectPair('latest', input);
 	await publish(next, false);
+	expect((await readdir(deck)).filter((name) => name.startsWith('.next-'))).toEqual([]);
+	expect((await readdir(deck)).filter((name) => name.startsWith('.bake-'))).toHaveLength(2);
 	await expectPair('latest', next);
 	await expectPair('last-passed', input);
 });
@@ -367,4 +374,240 @@ it('게시 잠금 자리가 원본으로 가는 링크면 원본에 손대지 �
 	expect(await readFile(file, 'utf8')).toBe('원본');
 	expect(await realpath(lock)).toBe(input.contentRoot);
 	await expectPair('latest', input);
+});
+
+/** 실제 출력 경로로 파일을 만든 직후, 서버가 아직 결과를 받지 못한 상태에서 강제 종료한다. */
+function interruptWriting(o: BakeStoreInput, both = true) {
+	const url = new URL('../../src/slices/stage-build/', import.meta.url);
+	const child = spawnSync(process.execPath, ['--input-type=module', '-e', `
+		import { withBakeStaging } from '${url.href}bake-store.server.ts';
+		import { writeStaged } from '${url.href}bake-output.server.ts';
+		import { writeFile } from 'node:fs/promises';
+		import { join } from 'node:path';
+		const input = ${JSON.stringify(o)};
+		await withBakeStaging(input, async (dir) => {
+			const source = { dir: input.cacheDir, files: ['index.html'] };
+			await writeFile(join(input.cacheDir, 'index.html'), Buffer.alloc(1024 * 1024, 'x'));
+			await writeStaged(dir, [], { ...source, mode: 'inline' });
+			if (${both}) await writeStaged(dir, [], { ...source, mode: 'folder' });
+			process.stdout.write(dir, () => process.kill(process.pid, 'SIGKILL'));
+			await new Promise(() => {});
+		}, () => true);
+	`], { encoding: 'utf8', timeout: 10_000 });
+	expect(child.signal, child.stderr).toBe('SIGKILL');
+	return child.stdout;
+}
+
+it('복원과 다음 게시에서 강제 종료한 작업의 단일 파일과 두 형식만 회수한다', async () => {
+	const stored = await publish(input);
+	const partial = interruptWriting(input, false);
+	const pair = interruptWriting(input);
+	expect((await readFile(join(pair, 'deck.html'))).length).toBe(1024 * 1024);
+	expect(await restoreBake(input)).toEqual(stored);
+	for (const dir of [partial, pair]) await expect(realpath(dir)).rejects.toMatchObject({ code: 'ENOENT' });
+	const more = interruptWriting(input);
+	await publish({ ...input, inputHash: hash('b') }, false);
+	await expect(realpath(more)).rejects.toMatchObject({ code: 'ENOENT' });
+	await expectPair('last-passed', input);
+});
+
+/** 시험이 띄운 프로세스가 작업을 시작했다는 한 줄을 기다리고, 실패해도 직접 띄운 프로세스만 종료한다. */
+async function running(script: string, cleanups: (() => Promise<void>)[]): Promise<{ child: ChildProcessWithoutNullStreams; line: string }> {
+	const child = spawn(process.execPath, ['--input-type=module', '-e', script], { detached: true });
+	const ended = once(child, 'close');
+	cleanups.push(async () => {
+		if (child.exitCode === null && child.signalCode === null) child.kill('SIGKILL');
+		await ended;
+	});
+	const output = once(child.stdout, 'data').then(([data]) => String(data).trim());
+	const line = await Promise.race([output, ended.then(() => { throw new Error('시험 프로세스가 일찍 끝났다'); })]);
+	return { child, line };
+}
+
+it('서버만 죽은 뒤에도 살아 있는 출력 자식을 보호하고 자식이 끝나야 회수한다', async () => {
+	const stored = await publish(input);
+	const url = new URL('../../src/slices/stage-build/', import.meta.url);
+	const cleanups: (() => Promise<void>)[] = [];
+	try {
+		const server = await running(`
+			import { withBakeStaging } from '${url.href}bake-store.server.ts';
+			await withBakeStaging(${JSON.stringify(input)}, async (dir) => {
+				console.log(dir);
+				for await (const _ of process.stdin) {}
+				return null;
+			}, () => true);
+		`, cleanups);
+		const file = join(server.line, 'deck.html');
+		const writer = await running(`
+			import { writeStaged } from '${url.href}bake-output.server.ts';
+			import { writeFile } from 'node:fs/promises';
+			import { join } from 'node:path';
+			const dir = ${JSON.stringify(input.cacheDir)};
+			await writeFile(join(dir, 'index.html'), '쓰는 중');
+			await writeStaged(${JSON.stringify(server.line)}, [], { dir, mode: 'inline', files: ['index.html'] });
+			console.log('ready');
+			for await (const _ of process.stdin) {}
+		`, cleanups);
+		expect(await restoreBake(input)).toEqual(stored);
+		const killed = once(server.child, 'close');
+		server.child.kill('SIGKILL');
+		await killed;
+		expect(await restoreBake(input)).toEqual(stored);
+		expect(await readFile(file, 'utf8')).toBe('쓰는 중');
+		const done = once(writer.child, 'close');
+		writer.child.stdin.end();
+		await done;
+		expect(await restoreBake(input)).toEqual(stored);
+		await expect(realpath(server.line)).rejects.toMatchObject({ code: 'ENOENT' });
+	} finally {
+		for (const close of cleanups.reverse()) await close();
+	}
+});
+
+it('다른 서버가 게시하는 동안에는 복원만 하고 잠금을 얻은 뒤에 달라진 작업도 지우지 않는다', async () => {
+	const stored = await publish(input);
+	const dir = interruptWriting(input);
+	const url = new URL('../../src/slices/stage-build/bake-publish-lock.server.ts', import.meta.url);
+	const cleanups: (() => Promise<void>)[] = [];
+	try {
+		const server = await running(`
+			import { withPublicationLock } from '${url.href}';
+			await withPublicationLock(${JSON.stringify(deck)}, async () => {
+				console.log('locked');
+				for await (const _ of process.stdin) {}
+			});
+		`, cleanups);
+		expect(server.line).toBe('locked');
+		expect(await restoreBake(input)).toEqual(stored);
+		expect(await realpath(dir)).toBe(dir);
+		server.child.stdin.end();
+		await once(server.child, 'close');
+	} finally {
+		for (const close of cleanups) await close();
+	}
+	const name = await readlink(join(deck, '.current'));
+	const prefix = '.bake-' + hash(JSON.stringify([input.hubRoot, input.contentRoot, input.id])) + '-';
+	const note = join(dir, 'notes.txt');
+	await recoverBakeWork({ dir: deck, prefix }, async () => {
+		await writeFile(note, '보존');
+		return new Set([name]);
+	});
+	expect(await readFile(note, 'utf8')).toBe('보존');
+	expect(await realpath(join(dir, 'deck.zip'))).toBe(join(dir, 'deck.zip'));
+	await unlink(note);
+	expect(await restoreBake(input)).toEqual(stored);
+	await expect(realpath(dir)).rejects.toMatchObject({ code: 'ENOENT' });
+});
+
+it('기기가 다르거나 PID가 다시 쓰이거나 권한 오류로 종료를 확인할 수 없으면 작업을 남긴다', async () => {
+	const stored = await publish(input);
+	const dir = interruptWriting(input);
+	const url = new URL('../../src/slices/stage-build/bake-store.server.ts', import.meta.url);
+	for (const guard of [
+		"os.hostname = () => '다른 기기'",
+		'process.kill = () => true',
+		"process.kill = () => { throw Object.assign(new Error('권한 없음'), { code: 'EPERM' }); }"
+	]) {
+		const restart = spawnSync(process.execPath, ['--input-type=module', '-e', `
+			import os from 'node:os';
+			import { syncBuiltinESMExports } from 'node:module';
+			import { restoreBake } from '${url.href}';
+			${guard};
+			syncBuiltinESMExports();
+			console.log(JSON.stringify(await restoreBake(${JSON.stringify(input)})));
+		`], { encoding: 'utf8', timeout: 10_000 });
+		expect(restart.status, restart.stderr).toBe(0);
+		expect(JSON.parse(restart.stdout)).toEqual(stored);
+		expect(await realpath(dir), guard).toBe(dir);
+	}
+	expect(await restoreBake(input)).toEqual(stored);
+	await expect(realpath(dir)).rejects.toMatchObject({ code: 'ENOENT' });
+});
+
+it('다른 허브·변경된 폴더·낯선 파일·링크·표식 오류가 있으면 전부 남기고 정상 판은 복원한다', async () => {
+	const first = interruptWriting(input);
+	expect(await restoreBake({ ...input, hubRoot: join(tmp.dir, 'other') })).toBeNull();
+	expect(await realpath(first)).toBe(first);
+	const stored = await publish(input);
+	await expect(realpath(first)).rejects.toMatchObject({ code: 'ENOENT' });
+	const source = join(input.contentRoot, '원본');
+	await writeFile(source, '보존');
+	for (const change of ['새 파일', '바꾼 폴더', '심볼릭 링크', '하드 링크', '표식 변경', '표식 교체', '표식 누락', '작성자 누락']) {
+		const dir = interruptWriting(input);
+		const job = basename(dirname(dir)).slice('.staging-'.length);
+		const marker = join(deck, '.work-' + job);
+		const html = join(dir, 'deck.html');
+		const zip = join(dir, 'deck.zip');
+		if (change === '새 파일') await writeFile(join(dir, 'notes.txt'), '메모');
+		if (change === '바꾼 폴더') {
+			await rename(dir, dir + '-old');
+			await mkdir(dir);
+			for (const name of await readdir(dir + '-old')) await rename(join(dir + '-old', name), join(dir, name));
+		}
+		if (change === '심볼릭 링크') {
+			await unlink(html);
+			await symlink(source, html);
+		}
+		if (change === '하드 링크') await link(html, join(tmp.dir, '보관'));
+		if (change === '표식 변경') await writeFile(marker, '0'.repeat(64));
+		if (change === '표식 교체') {
+			await rename(marker, marker + '-old');
+			await writeFile(marker, await readFile(marker + '-old'), { mode: 0o600 });
+		}
+		if (change === '표식 누락') await unlink(marker);
+		if (change === '작성자 누락') await unlink(html + '.writer');
+		const before = await readdir(dir);
+		const bytes = await readFile(zip);
+		expect(await restoreBake(input), change).toEqual(stored);
+		expect(await readFile(zip), change).toEqual(bytes);
+		expect(await readdir(dir), change).toEqual(before);
+		expect(await readFile(source, 'utf8')).toBe('보존');
+	}
+	const clean = interruptWriting(input);
+	expect(await restoreBake(input)).toEqual(stored);
+	await expect(realpath(clean)).rejects.toMatchObject({ code: 'ENOENT' });
+});
+
+it('덱 폴더가 교체되면 원래 작업을 옮겨 두어도 회수하지 않는다', async () => {
+	const stored = await publish(input);
+	const dir = interruptWriting(input);
+	await rename(deck, deck + '-old');
+	await mkdir(deck, { mode: 0o700 });
+	for (const name of await readdir(deck + '-old')) await rename(join(deck + '-old', name), join(deck, name));
+	expect(await restoreBake(input)).toEqual(stored);
+	expect(await realpath(dir)).toBe(dir);
+});
+
+it('미게시 포인터와 같은 판이 최신·마지막 통과본이거나 포인터 자체가 교체됐으면 보존한다', async () => {
+	const stored = await publish(input, false);
+	const previous = await realpath(join(deck, 'latest'));
+	const next = { ...input, inputHash: hash('b') };
+	const run = competitor(next, true);
+	expect(run.signal, run.stderr).toBe('SIGKILL');
+	const pending = (await readdir(deck)).find((name) => name.startsWith('.next-'));
+	if (!pending) throw new Error('중단된 판의 포인터가 없다');
+	const pointer = join(deck, pending);
+	const target = await readlink(pointer);
+	const current = join(deck, '.current');
+	const passed = join(dirname(previous), 'last-passed');
+	await rename(previous, previous + '-old');
+	await symlink(join(deck, target, 'latest'), previous);
+	expect(await restoreBake(input)).toBeNull();
+	await expectPair('latest', next);
+	await unlink(previous);
+	await rename(previous + '-old', previous);
+	await symlink(join('..', target, 'latest'), passed);
+	expect(await restoreBake(input)).toEqual(stored);
+	await expectPair('last-passed', next);
+	await unlink(passed);
+	await unlink(current);
+	await symlink(target, current);
+	expect((await restoreBake(next))?.inputHash).toEqual(next.inputHash);
+	await expectPair('latest', next);
+	await unlink(current);
+	await symlink(basename(dirname(previous)), current);
+	await rename(pointer, pointer + '-old');
+	await symlink(target, pointer);
+	expect(await restoreBake(input)).toEqual(stored);
+	expect(await realpath(pointer)).toBe(join(deck, target));
 });
