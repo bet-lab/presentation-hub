@@ -1,5 +1,6 @@
 // 디자인 규칙 린트의 ESLint 규칙과 stylelint 규칙이 함께 쓰는 판별 함수(허브 화면 계획 10절).
 // 글(CSS 값, 클래스 목록, 화면 글)만 받고 돌려준다. 어느 린트의 노드도 모른다.
+import { hasNamedUtilityColor, namedColors, usesPalette } from './colors.ts';
 
 /** 값에서 색으로 읽으면 안 되는 자리를 지운다: 주석, 따옴표 문자열, url(…) */
 export const stripCssNoise = (value: string): string =>
@@ -8,7 +9,7 @@ export const stripCssNoise = (value: string): string =>
 		.replace(/"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'/g, ' ')
 		.replace(/\burl\([^)]*\)/gi, ' ');
 
-// 색 리터럴: hex(#rgb, #rgba, #rrggbb, #rrggbbaa)와 색 함수. 이름 있는 색(red, white)은 보지 않는다
+// 속성에 상관없이 색으로 읽는 hex 와 색 함수. 이름 있는 색은 속성과 함께 판별한다.
 const HEX = /(?<![\w&-])#(?:[0-9a-f]{8}|[0-9a-f]{6}|[0-9a-f]{3,4})(?![\w-])/gi;
 const COLOR_FUNCTION = /(?<![\w-])(?:rgba?|hsla?|hwb|lab|lch|oklab|oklch|color)\(/gi;
 
@@ -126,14 +127,27 @@ export const tailwindRawValues = (token: string): string[] => {
 	return colorLiterals(property.value).length > 0 || isPxFontSize(property.property, property.value) ? [token] : [];
 };
 
+/** 문맥 없이 읽는 임의 값과 달리 기본 팔레트와 색 이름은 클래스 자리에서만 본다. */
+export const hasUtilityColor = (token: string): boolean => {
+	if (usesPalette(utility(token))) return true;
+	const value = arbitraryValue(token);
+	if (value) return hasNamedUtilityColor(value.name, value.value);
+	const decl = arbitraryProperty(token);
+	return decl !== null && namedColors(decl.property, decl.value).length > 0;
+};
+
 /** rounded-*(rounded-none 과 0 반지름 제외) */
 export const isRoundedToken = (token: string): boolean => {
+	const decl = arbitraryProperty(token);
+	if (decl) return isRoundedDeclaration(decl);
 	const u = utility(token);
 	return /^rounded(?:-|$)/.test(u) && !/-(?:none|0|\[0(?:px)?\])$/.test(u);
 };
 
 /** 한쪽 테두리 border-l·r·s·e(폭 0 제외)와 한쪽 inset 그림자의 임의 값 */
 export const isSideLineToken = (token: string): boolean => {
+	const decl = arbitraryProperty(token);
+	if (decl) return isSideLineDeclaration(decl);
 	const u = utility(token);
 	if (/^border-[lrse](?:-|$)/.test(u)) return !/-(?:0|none|\[0(?:px)?\])$/.test(u);
 	const value = arbitraryValue(token);
@@ -158,7 +172,9 @@ export const decodeCssEscapes = (text: string): string =>
 /** content-[…] 임의 값에 화살표가 있는 클래스(after:content-['→']) */
 export const isArrowContentToken = (token: string): boolean => {
 	const value = arbitraryValue(token);
-	return value !== null && value.name === 'content' && arrows(decodeCssEscapes(value.value)).length > 0;
+	const decl = arbitraryProperty(token);
+	const content = value?.name === 'content' ? value.value : decl?.property === 'content' ? decl.value : '';
+	return arrows(decodeCssEscapes(content)).length > 0;
 };
 
 // 화살표·셰브런 아이콘 부품(@lucide/svelte): 가로·빗금 방향만. ChevronDown·ArrowUpDown 같은 세로 방향은 펼침·정렬 표시라 뺀다
