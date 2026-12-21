@@ -4,7 +4,7 @@ import { resolveLinkInsideSync } from '../../platform/resolve-link.server.ts';
 import { ContentPackageFile, TrackedPath } from './generation.values.ts';
 import type { BuildRequestJson, SourcePinJson } from './generation.wire.ts';
 import { scenePathKey, sourceLinkTarget, sourceStamp } from './scene-source.server.ts';
-import { themeLinks } from './theme-links-watch.server.ts';
+import { themeChanges, themeTargets } from './theme-links-watch.server.ts';
 import type { WatchChangeJson } from './watch.server.ts';
 
 export type SourceUse = { scenes: readonly string[]; theme: string };
@@ -32,6 +32,16 @@ export function affected({ base, path }: WatchChangeJson, inputs: ReadonlyMap<st
 	return () => true;
 }
 
+/** 목록을 읽은 뒤 사라진 경로는 사본의 기록과 삭제로 대조한다. 그 밖의 읽기 오류는 숨기지 않는다. */
+function present<T>(read: () => T): T | undefined {
+	try {
+		return read();
+	} catch (error) {
+		if (error instanceof Error && 'code' in error && (error.code === 'ENOENT' || error.code === 'ENOTDIR')) return;
+		throw error;
+	}
+}
+
 /**
  * 사본을 만들 때와 같은 실제 파일과 링크만 본다. 폴더 시각은 무관한 형제 파일을 써도 달라진다.
  * 링크를 따라 폴더를 거듭 훑지 않는다. 대상은 제 경로에서, 링크는 사본으로 옮긴 대상 이름으로 대조한다.
@@ -40,16 +50,17 @@ function originals(root: string, base: WatchChangeJson['base']) {
 	const files = new Map<string, string>();
 	for (const top of ['scenes', 'themes'] as const) {
 		const folder = join(root, top);
-		const info = lstatSync(folder, { throwIfNoEntry: false });
+		const info = present(() => lstatSync(folder, { throwIfNoEntry: false }));
 		if (!info) continue;
 		if (info.isSymbolicLink()) {
 			if (top === 'scenes') continue;
 			files.set(top, 'invalid');
 			continue;
 		}
-		const actual = realpathSync(folder);
+		const actual = present(() => realpathSync.native(folder));
+		if (!actual) continue;
 		const visit = (dir: string, prefix: string) => {
-			for (const entry of readdirSync(dir, { withFileTypes: true })) {
+			for (const entry of present(() => readdirSync(dir, { withFileTypes: true })) ?? []) {
 				const name = prefix + '/' + entry.name;
 				if ((top === 'scenes' && sep === '/' && entry.name.includes('\\')) || !TrackedPath.parse(base, name)) continue;
 				const file = join(dir, entry.name);
@@ -57,14 +68,14 @@ function originals(root: string, base: WatchChangeJson['base']) {
 				else if (entry.isSymbolicLink()) {
 					let real: string | null;
 					try {
-						const link = resolveLinkInsideSync(actual, file);
-						real = 'path' in link ? link.path : null;
+						const link = top === 'scenes' ? resolveLinkInsideSync(actual, file) : { path: file };
+						real = 'path' in link ? realpathSync.native(link.path) : null;
 					} catch { real = null; }
 					const target = sourceLinkTarget(base, top, actual, real);
 					if (target !== null) files.set(name, 'link:' + target);
 					else if (top === 'themes') files.set(name, 'invalid');
 				} else if (entry.isFile()) {
-					const state = lstatSync(file, { bigint: true, throwIfNoEntry: false });
+					const state = present(() => lstatSync(file, { bigint: true, throwIfNoEntry: false }));
 					if (state) files.set(name, sourceStamp(state));
 				}
 			}
@@ -73,7 +84,7 @@ function originals(root: string, base: WatchChangeJson['base']) {
 	}
 	if (base === 'content') {
 		for (const { name } of ContentPackageFile.WATCHED) {
-			const file = statSync(join(root, name), { bigint: true, throwIfNoEntry: false });
+			const file = present(() => statSync(join(root, name), { bigint: true, throwIfNoEntry: false }));
 			if (file) files.set(name, sourceStamp(file));
 		}
 	}
@@ -89,18 +100,23 @@ export function sourceChanges(roots: BuildRequestJson, pins: SourcePinJson[]) {
 	const sources = scopes.map(({ base, root }) => {
 		const fixed = new Map<string, string>();
 		for (const [from, path, stamp] of pins) if (from === base) fixed.set(path, stamp);
-		return { base, root, fixed };
+		return { base, root, fixed, links: themeTargets(fixed) };
 	});
-	return (): WatchChangeJson[] => {
+	const compare = (): WatchChangeJson[] => {
 		const changes: WatchChangeJson[] = [];
-		for (const { base, root, fixed } of sources) {
+		for (const { base, root, fixed, links } of sources) {
 			const current = originals(root, base);
-			const aliases = themeLinks(root, base);
+			const changed = new Set<string>();
 			for (const name of new Set([...fixed.keys(), ...current.keys()])) {
-				if (current.get(name) === fixed.get(name)) continue;
-				for (const path of [name, ...aliases(name)]) changes.push({ base, path, build: true });
+				if (current.get(name) !== fixed.get(name)) changed.add(name);
+			}
+			// 새로 훑지 않는다. 같은 시점에 읽은 링크와 사본의 링크를 함께 따라간다.
+			for (const path of themeChanges(changed, links, themeTargets(current))) {
+				changes.push({ base, path, build: true });
 			}
 		}
 		return changes;
 	};
+	compare.links = (base: WatchChangeJson['base']) => sources.find((source) => source.base === base)?.links;
+	return compare;
 }

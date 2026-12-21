@@ -50,6 +50,7 @@ export type Generations = {
 	close(): Promise<void>;
 };
 
+/** 감시를 먼저 시작하고 마지막 성공 사본의 장면·테마 입력을 감시와 게시 전 확인에 함께 쓴다. */
 export function createGenerations(o: {
 	settings: BuildRequestJson;
 	builderJs: string;
@@ -153,7 +154,8 @@ export function createGenerations(o: {
 					},
 					// 운영체제의 감시가 멈췄거나, 훑어 견주는 감시가 어떤 항목을 읽지 못했다(훑기는 이어 간다)
 					(error) => console.error(`감시 오류: ${base}`, error),
-					scanned
+					scanned,
+					() => changes?.links(base)
 				)
 			);
 		} catch (error) {

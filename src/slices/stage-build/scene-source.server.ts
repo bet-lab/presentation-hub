@@ -170,6 +170,7 @@ async function readSource(path: string, follow = false) {
 	}
 }
 
+/** 뿌리와 대상을 OS가 모두 푼 뒤에만 상대 경로를 만든다. 사본에 없는 대상은 감시와 대조에서도 제외한다. */
 export function sourceLinkTarget(base: 'hub-src' | 'content', top: 'scenes' | 'themes', root: string, real: string | null) {
 	if (real === null) return null;
 	const target = relative(root, real);
@@ -218,8 +219,12 @@ async function captureTree(
 			const dest = join(copy, rel);
 			const name = top + '/' + rel.split(sep).join('/');
 			if (item.isSymbolicLink()) {
-				const link = await resolveLinkInside(root, path).catch(() => ({ reason: '링크 대상을 읽을 수 없다.' }));
-				const target = sourceLinkTarget(base, top, root, 'path' in link ? link.path : null);
+				// 장면은 중간 단계도 뿌리 안에서만 따라간다. 테마는 OS가 푼 최종 대상으로 판정한다.
+				const link = top === 'scenes'
+					? await resolveLinkInside(root, path).catch(() => ({ reason: '링크 대상을 읽을 수 없다.' }))
+					: { path };
+				const real = 'path' in link ? await realpath(link.path).catch(() => null) : null;
+				const target = sourceLinkTarget(base, top, root, real);
 				if (target === null) {
 					if (top === 'scenes' && dir === root && 'missing' in link && link.missing) {
 						const missing = sourceLinkTarget(base, top, root, link.missing);

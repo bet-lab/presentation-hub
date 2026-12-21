@@ -8,7 +8,7 @@ import type { BuildRequestJson, PathScopeJson } from './generation.wire.ts';
 /** 실제 경로. 풀 수 없으면(아직 없는 폴더) 주어진 그대로다 */
 export const realOrSame = (path: string): string => {
 	try {
-		return realpathSync(path);
+		return realpathSync.native(path);
 	} catch {
 		return path;
 	}

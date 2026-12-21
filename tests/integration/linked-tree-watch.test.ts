@@ -1,6 +1,8 @@
 import { mkdirSync, readdirSync, renameSync, symlinkSync, unlinkSync, watch, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { expect, it, onTestFinished, vi } from 'vitest';
+import { sourceStamp } from '../../src/slices/stage-build/scene-source.server.ts';
+import { sourceChanges } from '../../src/slices/stage-build/source-check.server.ts';
 import { watchTree, type WatchMode } from '../../src/slices/stage-build/tree-watch.server.ts';
 import { tempDir } from '../helpers/build.ts';
 
@@ -12,6 +14,35 @@ vi.mock('node:fs', async (importOriginal) => {
 const file = 'one/label.ts';
 const modulePath = 'scenes/' + file;
 const wait = { timeout: 5000 };
+
+it.each(['ENOENT', 'ENOTDIR'])('게시 전 대조 중 폴더가 사라져도 그 아래 원본만 변경으로 센다 (%s)', async (code) => {
+	const tmp = await tempDir('ph-vanished-');
+	onTestFinished(tmp.cleanup);
+	const fs = await vi.importActual<typeof import('node:fs')>('node:fs');
+	const folder = join(tmp.dir, 'scenes/other/assets');
+	const file = 'scenes/other/assets/note.txt';
+	mkdirSync(folder, { recursive: true });
+	writeFileSync(join(tmp.dir, file), 'x');
+	const compare = sourceChanges({ hubRoot: tmp.dir, contentRoot: tmp.dir, cacheDir: tmp.dir }, [
+		['content', file, sourceStamp(fs.statSync(join(tmp.dir, file), { bigint: true }))]
+	]);
+	expect(compare()).toEqual([]);
+	// 부모 목록은 이미 읽었다. 해당 폴더를 여는 순간에만 실제 파일시스템을 바꾼다.
+	vi.mocked(readdirSync).mockImplementation(new Proxy(fs.readdirSync, {
+		apply(read, self, args) {
+			if (args[0] === folder) {
+				renameSync(folder, join(tmp.dir, 'moved'));
+				if (code === 'ENOTDIR') writeFileSync(folder, 'file');
+			}
+			return Reflect.apply(read, self, args);
+		}
+	}));
+	try {
+		expect(compare()).toEqual([{ base: 'content', path: file, build: true }]);
+	} finally {
+		vi.mocked(readdirSync).mockReset();
+	}
+});
 
 async function fixture(mode: WatchMode, linked = true, beforeWatch?: (path: (name: string) => string) => void) {
 	const tmp = await tempDir('ph-tree-links-');
@@ -210,6 +241,78 @@ it.each(['native', 'poll'] as const)('%s 같은 테마 뿌리의 폴더와 파�
 });
 
 const common = 'content/themes/common.css';
+it.each(['native', 'poll'] as const)('%s 바깥에서 장면·테마 폴더 링크만 교체해도 원래의 이름으로 알린다', async (mode) => {
+	const { path, observe, errors } = await fixture(mode, false, (at) => {
+		for (const area of ['themes', 'scenes']) {
+			mkdirSync(at(`content/${area}/next`));
+			symlinkSync(at(`content/${area}/next`), at(area), 'dir');
+			symlinkSync(at(area), at(`content/${area}/alias`), 'dir');
+		}
+	});
+	for (const [area, target] of [['themes', '_base'], ['scenes', 'one']]) {
+		await observe(`${area}/alias`, () => {
+			symlinkSync(path(`content/${area}/${target}`), path('replacement'), 'dir');
+			renameSync(path('replacement'), path(area));
+		});
+	}
+	expect(errors).toEqual([]);
+});
+
+it('테마 파일을 지우는 훑기는 테마 뿌리 전체나 편집 문서까지 빌드 대상으로 넓히지 않는다', async () => {
+	const { path, observe, changes } = await fixture('poll', true, (at) => {
+		writeFileSync(at(common), 'before');
+		unlinkSync(at('content/themes/_base/theme.css'));
+		symlinkSync('../common.css', at('content/themes/_base/theme.css'));
+	});
+	await observe('themes/ink', () => unlinkSync(path(common)));
+	expect(changes).not.toContain('themes');
+	expect(changes.filter((entry) => entry === 'themes/ink')).toHaveLength(1);
+	await observe('themes/_base/theme.json', () => writeFileSync(path('content/themes/_base/theme.json'), '{}'));
+	expect(changes).toEqual(['themes/_base/theme.json']);
+});
+
+it('공유 폴더의 한 파일을 빼고 넣어도 형제 파일에 연결된 테마는 그대로 둔다', async () => {
+	const shared = 'content/themes/_shared';
+	const { path, observe, changes, put } = await fixture('poll', false, (at) => {
+		mkdirSync(at(shared));
+		mkdirSync(at('content/themes/other'));
+		writeFileSync(at(shared + '/first.css'), 'first');
+		writeFileSync(at(shared + '/second.css'), 'second');
+		unlinkSync(at('content/themes/_base/theme.css'));
+		symlinkSync('../_shared/first.css', at('content/themes/_base/theme.css'));
+		symlinkSync('../_shared/second.css', at('content/themes/other/theme.css'));
+	});
+	await observe('themes/ink', () => unlinkSync(path(shared + '/first.css')));
+	expect(changes).not.toContain('themes/other/theme.css');
+	await observe('themes/ink', () => put(shared + '/first.css', 'again'));
+	expect(changes).not.toContain('themes/other/theme.css');
+});
+
+it.each(['native', 'poll'] as const)('%s 테마 밖 중간 링크만 바꿔도 연결된 폴더와 파일의 교체·삭제·복구를 알린다', async (mode) => {
+	const css = 'content/themes/_base/theme.css';
+	const bridge = 'style.css';
+	const { path, put, observe, changes, errors } = await fixture(mode, true, (at) => {
+		writeFileSync(at(common), 'before');
+		writeFileSync(at('content/themes/next.css'), 'next');
+		symlinkSync(common, at(bridge));
+		unlinkSync(at(css));
+		symlinkSync(at(bridge), at(css));
+		mkdirSync(at('content/themes/other'));
+		writeFileSync(at('content/themes/other/theme.css'), 'other');
+	});
+	await observe('themes/ink', () => put(common, 'edit'));
+	await observe('themes/ink', () => {
+		symlinkSync('content/themes/next.css', path('replacement'));
+		renameSync(path('replacement'), path(bridge));
+	});
+	await observe('themes/ink', () => unlinkSync(path(bridge)));
+	await observe('themes/ink', () => symlinkSync(common, path(bridge)));
+	await observe('themes/ink', () => put(common, 'restored'));
+	expect(changes).not.toContain('themes/other');
+	expect(changes).not.toContain('themes');
+	expect(errors).toEqual([]);
+});
+
 function linkTheme(path: (name: string) => string) {
 	symlinkSync(path('content/themes'), path('alias'), 'dir');
 	writeFileSync(path(common), 'before');
