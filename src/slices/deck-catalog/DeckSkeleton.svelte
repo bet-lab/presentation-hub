@@ -7,7 +7,7 @@
 	import * as Table from '$hub-ui/ui/table/index.ts';
 	import { ListForm } from './list-view.values.ts';
 
-	let { form }: { form: ListForm } = $props();
+	let { form, live }: { form: ListForm; live: boolean } = $props();
 
 	const PLACES = Array.from({ length: 8 }, (_, index) => index);
 	const HEAD = 'h-(--spacing-row) border-r px-3 last:border-r-0';
@@ -30,7 +30,12 @@
 			<Table.Body>
 				{#each PLACES as place (place)}
 					<Table.Row class="h-row hover:bg-transparent">
-						<Table.Cell class="{CELL} pl-(--spacing-page)"><Skeleton class="h-3 w-3/5" /></Table.Cell>
+						<Table.Cell class="{CELL} py-1.5 pl-(--spacing-page)">
+							<div class="flex h-lh items-center"><Skeleton class="h-3 w-3/5" /></div>
+							{#if live}
+								<div class="mt-0.5 flex h-lh items-center text-2xs"><Skeleton class="h-2.5 w-12" /></div>
+							{/if}
+						</Table.Cell>
 						<Table.Cell class={CELL}><Skeleton class="h-3 w-24" /></Table.Cell>
 						<Table.Cell class={CELL}><Skeleton class="h-3 w-14" /></Table.Cell>
 						<Table.Cell class={CELL}><Skeleton class="h-3 w-12" /></Table.Cell>
@@ -48,9 +53,12 @@
 						<div class="border-b bg-canvas p-pane">
 							<Skeleton class="aspect-video w-full rounded-none" />
 						</div>
-						<!-- 글 자리는 카드의 글 세 줄(제목, id, 덧붙인 값)과 같은 줄 높이와 간격으로 잡고, 막대는 줄 가운데에 둔다 -->
+						<!-- 글 자리는 카드의 글(제목, 라이브의 판정, id, 덧붙인 값)과 같은 줄 높이와 간격으로 잡고, 막대는 줄 가운데에 둔다 -->
 						<div class="flex min-w-0 flex-col gap-1 px-pane py-2">
 							<div class="flex h-lh items-center"><Skeleton class="h-3 w-3/5" /></div>
+							{#if live}
+								<div class="flex h-lh items-center text-2xs"><Skeleton class="h-2.5 w-12" /></div>
+							{/if}
 							<div class="flex h-lh items-center text-2xs"><Skeleton class="h-2.5 w-2/5" /></div>
 							<div class="flex h-lh items-center text-2xs"><Skeleton class="h-2.5 w-4/5" /></div>
 						</div>

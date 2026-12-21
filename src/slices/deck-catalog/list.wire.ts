@@ -6,17 +6,36 @@ import type { DeckQuery } from './list-view.values.ts';
 /** 덱에서 찾은 것 하나. deck.wire.ts 의 DeckIssueJson 과 같은 꼴이다 */
 type ListedIssueJson = { rule: string; path: string; message: string };
 
+/** 라이브에서만 오는 굽기 판정. 다른 자리 번호는 1부터 센다. */
+export type DeckBakeJson = {
+	input: string;
+	state: 'checking' | 'ready' | 'failed' | 'placeholder' | 'empty';
+	different: number[];
+};
+
 /**
  * 덱 목록. 읽지 못한 덱은 제목이나 캔버스를 지어내지 않고 unreadable 에 싣는다. segmentCount 는 그 덱의 구간 수다.
  * warnings 와 errors 의 항목은 deck.wire.ts 의 DeckIssueJson 이다
  */
 export type DeckListJson = {
-	decks: { id: string; title: string; canvas: { w: 1280; h: 720 | 800 }; theme: string; segmentCount: number; warnings: ListedIssueJson[] }[];
+	generation?: string | null;
+	revision?: string;
+	decks: { id: string; title: string; canvas: { w: 1280; h: 720 | 800 }; theme: string; segmentCount: number; warnings: ListedIssueJson[]; bake?: DeckBakeJson }[];
 	unreadable: { id: string; errors: ListedIssueJson[] }[];
 };
 
 const IssueShape = v.object({ rule: v.string(), path: v.string(), message: v.string() });
+const BakeShape = v.object({
+	input: v.string(),
+	state: v.picklist(['checking', 'ready', 'failed', 'placeholder', 'empty']),
+	different: v.pipe(
+		v.array(v.pipe(v.number(), v.safeInteger(), v.minValue(1))),
+		v.check((numbers) => numbers.every((n, i) => n > (numbers[i - 1] ?? 0)))
+	)
+});
 const ListShape = v.object({
+	generation: v.optional(v.nullable(v.string())),
+	revision: v.optional(v.string()),
 	decks: v.array(
 		v.object({
 			id: v.string(),
@@ -24,7 +43,8 @@ const ListShape = v.object({
 			canvas: v.object({ w: v.literal(1280), h: v.picklist([720, 800]) }),
 			theme: v.string(),
 			segmentCount: v.pipe(v.number(), v.integer(), v.minValue(0)),
-			warnings: v.array(IssueShape)
+			warnings: v.array(IssueShape),
+			bake: v.optional(BakeShape)
 		})
 	),
 	unreadable: v.array(v.object({ id: v.string(), errors: v.array(IssueShape) }))
@@ -37,6 +57,16 @@ export function readDeckList(raw: unknown): DeckListJson | null {
 	// 읽은 값은 목록의 꼴에 맞는다. 둘이 어긋나면 여기서 타입 검사가 실패한다
 	const list: DeckListJson = parsed.output;
 	return list;
+}
+
+/** 재접속 때의 인사도 같은 꼴이다. */
+export function readDeckRevision(text: string): string | null {
+	try {
+		const data: unknown = JSON.parse(text);
+		return typeof data === 'object' && data !== null && 'revision' in data && typeof data.revision === 'string' ? data.revision : null;
+	} catch {
+		return null;
+	}
 }
 
 const BuiltShape = v.object({ ok: v.literal(true), generation: v.string() });
@@ -66,6 +96,7 @@ export type DeckView = {
 export function filterList(list: DeckListJson, query: DeckQuery): DeckListJson {
 	if (!query.active) return list;
 	return {
+		...list,
 		decks: list.decks.filter((deck) => query.hits(deck.title, deck.id)),
 		unreadable: list.unreadable.filter((deck) => query.hits(deck.id))
 	};
