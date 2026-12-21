@@ -40,6 +40,8 @@
 	const current = $derived(pageAt(page.route.id));
 	const scenes = $derived(paletteScenesOf(generation));
 
+	let review: WriteReview | undefined = $state();
+	let reviewAction = $state<string | null>(null);
 	let main: HTMLElement | null = $state(null);
 	let open = $state(untrack(() => settings.open));
 	let width = $state(untrack(() => SidebarWidth.clamped(settings.width)));
@@ -78,9 +80,9 @@
 	<ShellKeys {current} bind:paletteOpen bind:tableOpen />
 	<Sidebar {current} {workspace} {modifier} bind:width bind:resizing onfind={() => (paletteOpen = true)} />
 	<SidebarPart.Inset bind:ref={main} tabindex={-1} class="min-w-0">
-		<Header title={current?.label ?? ''} {workspace} themeErrors={generation.themeErrors} />
+		<Header title={current?.label ?? ''} {workspace} themeErrors={generation.themeErrors} {reviewAction} onreview={() => void review?.openFromSync()} onfallback={() => main?.focus()} />
 		{#if workspace === null}
-			<WriteReview focusMain={() => main?.focus()} />
+			<WriteReview bind:this={review} bind:reviewAction focusMain={() => main?.focus()} />
 		{/if}
 		{@render children()}
 	</SidebarPart.Inset>

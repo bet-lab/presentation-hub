@@ -22,10 +22,12 @@
 	import type { MenuWorkspaceJson } from './workspace-menu.wire.ts';
 
 	let {
-		workspace
+		workspace,
+		alignEnd
 	}: {
 		/** 작업 공간 화면이면 그 작업 공간, 라이브 화면이면 null 이다 */
 		workspace: ShellWorkspaceJson | null;
+		alignEnd: boolean;
 	} = $props();
 
 	const LIVE = '라이브';
@@ -74,7 +76,7 @@
 				{...props}
 				variant="outline"
 				size="sm"
-				class="ml-auto max-w-48 min-w-0"
+				class="max-w-48 min-w-0 {alignEnd ? 'ml-auto' : ''}"
 				title={label}
 				aria-label={`${label}, 작업 공간 고르기`}
 				data-testid="workspace-menu"

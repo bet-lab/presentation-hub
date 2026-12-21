@@ -11,7 +11,7 @@
 	import type { WriteAction, WriteReviewJson } from './write-review.wire.ts';
 	import WriteReviewFiles from './WriteReviewFiles.svelte';
 
-	let { focusMain }: { focusMain: () => void } = $props();
+	let { focusMain, reviewAction = $bindable(null) }: { focusMain: () => void; reviewAction?: string | null } = $props();
 
 	const url = resolve('/') + 'api/hub/write-review';
 	const id = $props.id();
@@ -41,6 +41,17 @@
 	const blocked = $derived(review?.state === 'blocked' ? review : null);
 	const visible = $derived(changed !== null || blocked !== null || recheck);
 	const showFiles = $derived(changed !== null && expanded);
+
+	$effect(() => {
+		reviewAction = changed && !recheck ? '변경 검토 열기' : visible ? '쓰기 상태 확인' : null;
+	});
+
+	/** Move focus from the sync dialog to the existing review, refreshing its state if needed. */
+	export async function openFromSync() {
+		if (!changed || recheck) await read(true);
+		if (changed && !recheck) expanded = true;
+		await focusStatus();
+	}
 
 	onMount(() => {
 		mounted = true;
