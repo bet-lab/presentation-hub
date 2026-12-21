@@ -67,14 +67,20 @@ function result(report: LandReport, managed: boolean): Response {
 }
 
 /** 같은 프로세스 안에서는 보관한 보고서로만 재개한다. 큐 안에서 허가와 기존 핸들을 다시 확인한 뒤 호출한다. */
-export function createLanding<C extends { commit: string }>(ports?: LandingPorts<C>) {
-	let pending: LandReport | undefined;
+export function createLanding<C extends { commit: string }>(
+	ports?: LandingPorts<C>, landed?: (branch: string, head: string) => void
+) {
+	let pending: { report: LandReport; branch?: string } | undefined;
+
+	/** 원격에서 받은 커밋의 미완 게시도 다음 쓰기 전에 같은 복구 절차를 거친다. */
+	const interruptedLand = (report: LandReport, branch?: string) => { pending = { report, branch }; };
 
 	const resume = async (tx: WriteTransaction) => {
 		if (!pending) return true;
 		if (!ports) return false;
-		const report = await resumeLand(pending, { ...ports, tx });
+		const report = await resumeLand(pending.report, { ...ports, tx });
 		if (report.problem !== null && report.problem !== 'apply') return false;
+		if (pending.branch && report.problem === null) landed?.(pending.branch, report.head);
 		pending = undefined;
 		return true;
 	};
@@ -88,9 +94,10 @@ export function createLanding<C extends { commit: string }>(ports?: LandingPorts
 		const saved = await prepareLand?.(command);
 		if (saved && 'message' in saved) return reject(409, 'experiment', saved.message);
 		const report = await landBranch({ root: writer.root, branch, checkout: saved ?? checkout }, { ...ports, tx });
-		if (report.problem === 'recovery') pending = report;
+		if (report.problem === 'recovery') interruptedLand(report, branch);
+		if (report.problem === null && report.head !== report.expected) landed?.(branch, report.head);
 		return result(report, !!saved);
 	};
 
-	return { apply, resume, interrupted: () => !!pending };
+	return { apply, resume, interruptedLand, interrupted: () => !!pending };
 }
