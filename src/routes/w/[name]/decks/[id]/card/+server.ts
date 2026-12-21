@@ -1,5 +1,4 @@
 import type { RequestHandler } from './$types';
 
-// 작업 공간의 덱 카드의 문서. 그 작업 공간의 덱 목록의 카드가 iframe 으로 띄운다. 작업 공간이 없으면 404 다.
-// 덱 id 꼴을 보고 404·503 을 가르는 일은 라이브의 카드 문서와 같다
+// 작업 공간의 발표자 보기가 지금 화면과 다음 화면을 iframe으로 연다. 작업 공간이 없으면 404이고 나머지는 라이브와 같다.
 export const GET: RequestHandler = ({ locals, params }) => locals.hub.workspaceCard(params.name, params.id);
