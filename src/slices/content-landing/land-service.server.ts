@@ -1,0 +1,96 @@
+/** CLI와 쓰기 큐의 경계. 경로나 커밋을 요청에서 뽑아 서버의 작업 폴더로 사용하지 않는다. */
+import { commandRepositoryId } from './command-checkout.server.ts';
+import {
+	HUB_COMMAND_VERSION, HUB_COMMAND_VERSION_HEADER, readLandCommand,
+	type LandCommandJson, type LandCommandResponseJson
+} from './command.wire.ts';
+import { landBranch, resumeLand, type LandPorts, type LandReport } from './land.server.ts';
+import type { WriteTransaction } from './transaction.server.ts';
+import type { WriterCheckout } from './writer-guard.server.ts';
+import { decode, jsonHeaders, limitedBody, responseHeaders } from './write-request.server.ts';
+import { fieldCount } from './write-request.wire.ts';
+
+/** 관리 작업 사본이면 저장 전 tip을 확인하고 남은 변경을 저장한다. 직접 만든 실험은 null을 돌려준다. */
+export type PrepareLand = (command: LandCommandJson) => Promise<null | { commit: string } | { message: string }>;
+export type LandingPorts<C extends { commit: string }> = Omit<LandPorts<C>, 'tx'> & { prepareLand?: PrepareLand };
+
+export const commandVersion = () => Response.json({ version: HUB_COMMAND_VERSION }, { headers: responseHeaders() });
+
+const reply = (status: number, body: LandCommandResponseJson) => Response.json(body, { status, headers: responseHeaders() });
+const reject = (status: number, code: string, message: string) => reply(status, { state: 'rejected', code, message });
+export const landDisabled = () => reject(403, 'read-only', '이 허브에서는 라이브에 쓸 수 없습니다.');
+export const landUnknown = () => reply(503, {
+	state: 'unknown', code: 'recovery-needed', message: '라이브 HEAD와 복구 상태를 확인하세요.'
+});
+
+/** 판과 출처를 본 뒤에만 한도가 있는 본문을 읽는다. 본문을 기다리는 동안 쓰기 큐를 차지하지 않는다. */
+export async function landRequest(request: Request, localOrigin?: string): Promise<LandCommandJson | Response> {
+	if (request.method !== 'POST') return reject(405, 'method', 'POST 요청이 필요합니다.');
+	if (request.headers.get(HUB_COMMAND_VERSION_HEADER) !== HUB_COMMAND_VERSION) {
+		return reject(409, 'version-mismatch', 'CLI와 서버를 같은 판으로 갱신하세요.');
+	}
+	const problem = jsonHeaders(request, localOrigin);
+	if (problem?.status === 403) return reject(403, 'origin', '허브와 같은 출처에서만 반영할 수 있습니다.');
+	if (problem) return reject(415, 'content-type', 'UTF-8 JSON이 필요합니다.');
+	const bytes = await limitedBody(request, 8192);
+	if (bytes instanceof Response) return reject(bytes.status, 'body', '요청 본문의 크기와 형식을 확인하세요.');
+	const text = decode(bytes);
+	if (text !== null) {
+		try {
+			const command = readLandCommand(JSON.parse(text));
+			if (command && fieldCount(text) === (command.checkout ? 4 : 1)) return command;
+		} catch {
+			// 읽을 수 없는 요청도 아래에서 같은 형식으로 거절한다.
+		}
+	}
+	return reject(400, 'invalid-command', '실험 브랜치와 작업 사본 정보를 확인하세요.');
+}
+
+function result(report: LandReport, managed: boolean): Response {
+	const { problem, expected, head } = report;
+	switch (problem) {
+		case null: return reply(200, { state: expected === head ? 'unchanged' : 'landed', head });
+		case 'recovery': return landUnknown();
+		case 'branch': return reject(404, problem, '허브에서 실험 브랜치를 찾을 수 없습니다.');
+		case 'merge': return reject(409, 'conflict', managed
+			? '실험에서 hub catchup으로 충돌을 푼 뒤 다시 반영하세요.'
+			: '직접 만든 작업 사본에서 main과의 충돌을 푼 뒤 다시 반영하세요.');
+		case 'unrelated': return reject(409, problem, '실험과 라이브의 공통 커밋이 없습니다.');
+		case 'validation': return reject(422, problem, '실험을 합친 내용이 검사를 통과하지 못했습니다.');
+		case 'prepare': return reject(409, problem, '검사한 세대를 게시할 준비를 마치지 못했습니다.');
+		case 'apply': return reject(409, problem, '라이브에 적용하지 못했습니다. 현재 커밋을 확인하세요.');
+		case 'external': return reject(409, problem, '라이브의 외부 변경을 먼저 검토하세요.');
+		case 'journal': return reject(409, problem, '라이브의 중단 기록을 먼저 확인하세요.');
+		case 'conflict': return reject(409, problem, '실험이나 라이브의 커밋이 바뀌었습니다. 최신 내용을 확인하세요.');
+		case 'invalid': return reject(422, problem, '반영할 커밋을 확인할 수 없습니다.');
+	}
+}
+
+/** 같은 프로세스 안에서는 보관한 보고서로만 재개한다. 큐 안에서 허가와 기존 핸들을 다시 확인한 뒤 호출한다. */
+export function createLanding<C extends { commit: string }>(ports?: LandingPorts<C>) {
+	let pending: LandReport | undefined;
+
+	const resume = async (tx: WriteTransaction) => {
+		if (!pending) return true;
+		if (!ports) return false;
+		const report = await resumeLand(pending, { ...ports, tx });
+		if (report.problem !== null && report.problem !== 'apply') return false;
+		pending = undefined;
+		return true;
+	};
+
+	const apply = async (command: LandCommandJson, writer: WriterCheckout, tx: WriteTransaction) => {
+		if (!ports) return landDisabled();
+		const { branch, checkout } = command;
+		if (checkout && commandRepositoryId(writer.commonDir) !== checkout.repository) {
+			return reject(409, 'repository', '작업 사본과 허브의 내용 저장소가 다릅니다.');
+		}
+		const saved = await ports.prepareLand?.(command);
+		if (saved && 'message' in saved) return reject(409, 'experiment', saved.message);
+		const report = await landBranch({ root: writer.root, branch, checkout: saved ?? checkout }, { ...ports, tx });
+		if (report.problem === 'recovery') pending = report;
+		return result(report, !!saved);
+	};
+
+	return { apply, resume, interrupted: () => !!pending };
+}

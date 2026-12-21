@@ -9,15 +9,19 @@ export function singleStringField(text: string, field: string): string | null {
 	if (!parsed || typeof parsed !== 'object' || Object.keys(parsed).length !== 1 || !Object.hasOwn(parsed, field)) return null;
 	const value: unknown = Reflect.get(parsed, field);
 	if (typeof value !== 'string') return null;
-	// 올바른 JSON이므로 문자열 밖의 콜론만 세면 처음에 받은 필드 개수가 된다.
+	return fieldCount(text) === 1 ? value : null;
+}
+
+/** JSON.parse 성공 뒤, 중복 키를 합치기 전의 필드 수를 문자열 밖의 콜론으로 센다. */
+export function fieldCount(text: string): number {
 	let quoted = false;
 	let count = 0;
 	for (let i = 0; i < text.length; i++) {
 		if (quoted && text[i] === '\\') i++;
 		else if (text[i] === '"') quoted = !quoted;
-		else if (!quoted && text[i] === ':' && ++count > 1) return null;
+		else if (!quoted && text[i] === ':') count++;
 	}
-	return value;
+	return count;
 }
 
 /** 요청으로 보낼 수 있는 값은 확인한 변경 전체에 대한 두 동작 중 하나뿐이다. */

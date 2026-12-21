@@ -1,8 +1,9 @@
 /** 라이브 쓰기의 유일한 진입점. 브라우저가 저장소, 워크트리, 변경 목록을 고르지 못하게 한다. */
 import { error } from '@sveltejs/kit';
 import { inWriteQueue } from '../../platform/write-queue.server.ts';
-import type { WritePorts } from './ports.ts';
-import { prepareWriter } from './writer-guard.server.ts';
+import { commandVersion, createLanding, landDisabled, landRequest, landUnknown, type LandingPorts } from './land-service.server.ts';
+import type { WritePorts as BaseWritePorts } from './ports.ts';
+import { prepareWriter, type WriterCheckout } from './writer-guard.server.ts';
 import { openWriteTransaction, type WriteTransaction } from './transaction.server.ts';
 import type { WriteReport } from './write.wire.ts';
 import { blocked, createReviewReader, notice, reviewTag } from './write-review.server.ts';
@@ -12,6 +13,7 @@ import { testFile, testPath, TEST_FILE_LIMIT } from './test-resource.server.ts';
 
 /** 조립 시점의 실제 경로만 받는다. 요청에서 실험이나 다른 작업 공간으로 바꿀 수 없다. */
 type Roots = { hubRoot: string; contentRoot: string };
+export type WritePorts<C extends { commit: string } = { commit: string }> = BaseWritePorts & { landing?: LandingPorts<C> };
 type Options = { testResources: boolean; localOrigin?: string; building?: boolean };
 
 /** 정상과 읽기 전용은 기존대로 시작한다. 복구가 끝나지 않았을 때만 최초 게시를 막는다. */
@@ -31,7 +33,8 @@ function completed(report: WriteReport): Response {
 }
 
 /** 서버 시작 시 허가와 복구를 끝낸다. GET은 이때 받은 핸들만 쓰고, 변경은 같은 큐 안에서 허가부터 다시 본다. */
-export function createWriteService(roots: Roots, ports: WritePorts, options: Options) {
+export function createWriteService<C extends { commit: string }>(roots: Roots, ports: WritePorts<C>, options: Options) {
+	const landing = createLanding(ports.landing);
 	const reader = createReviewReader(options.testResources);
 	const prepare = () => prepareWriter({ hubRoot: roots.hubRoot, contentRoot: roots.contentRoot }, ports);
 	const startup = options.building ? Promise.resolve(null) : inWriteQueue(async () => {
@@ -67,29 +70,46 @@ export function createWriteService(roots: Roots, ports: WritePorts, options: Opt
 		}
 	};
 
-	/** 시작 때 읽기 전용이었던 서버는 요청을 받아 훅을 설치하거나 복구를 시도하지 않는다. */
-	const write = async (apply: (tx: WriteTransaction, recovery: WriteReport) => Promise<Response>) => {
+	/** 모든 변경은 같은 큐에 한 번만 들어온다. 미완 반영에는 일반 복구보다 먼저 검사와 게시까지 묶은 복구가 필요하다. */
+	const authorized = async (
+		apply: (tx: WriteTransaction, writer: WriterCheckout) => Promise<Response>,
+		disabled: () => Response, unknown: () => Response
+	) => {
 		const tx = await startup;
-		if (!tx) return readOnly();
+		if (!tx) return disabled();
 		return inWriteQueue(async () => {
 			// 같은 이름의 다른 리포로 바뀌었으면 훅 설치 전부터 멈춘다. 시작 때 고정한 핸들만 사용한다.
 			await tx.inspect();
-			if ('message' in await prepare()) return readOnly();
+			const writer = await prepare();
+			if ('message' in writer) return disabled();
 			try {
-				const recovery = await tx.recover();
-				if (recovery.problem !== null && recovery.problem !== 'external') return paused();
-				return await apply(tx, recovery);
+				if (!await landing.resume(tx)) return unknown();
+				return await apply(tx, writer);
 			} finally {
 				reader.invalidate();
 			}
-		}).catch(uncertain);
+		}).catch(unknown);
+	};
+
+	const write = (apply: (tx: WriteTransaction, recovery: WriteReport) => Promise<Response>) =>
+		authorized(async (tx) => {
+			const recovery = await tx.recover();
+			if (recovery.problem !== null && recovery.problem !== 'external') return paused();
+			return apply(tx, recovery);
+		}, readOnly, uncertain);
+
+	/** landBranch가 복구로 얻은 HEAD를 반영의 기준으로 잡는다. */
+	const land = async (request: Request) => {
+		const command = await landRequest(request, options.localOrigin);
+		if (command instanceof Response) return command;
+		return authorized((tx, writer) => landing.apply(command, writer, tx), landDisabled, landUnknown);
 	};
 
 	/** 외부 수정은 같은 HEAD와 모든 경로·모드·바이트가 확인한 판에 맞을 때만 처리한다. */
 	const review = async (request: Request) => {
 		if (request.method === 'GET' || request.method === 'HEAD') {
 			const tx = await startup;
-			if (tx) return reader.get(tx);
+			if (tx && !landing.interrupted()) return reader.get(tx);
 			const info = tx === null ? notice('disabled', '읽기 전용입니다.') : blocked();
 			return Response.json(info.body, { headers: responseHeaders() });
 		}
@@ -133,5 +153,5 @@ export function createWriteService(roots: Roots, ports: WritePorts, options: Opt
 		});
 	};
 
-	return { ready, review, testResource, startPublication };
+	return { ready, review, testResource, commandVersion, land, startPublication };
 }
