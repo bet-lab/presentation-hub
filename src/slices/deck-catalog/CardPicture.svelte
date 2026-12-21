@@ -1,6 +1,7 @@
 <!-- 그림 하나의 수명은 DeckGrid 에서 주소에 묶는다. 떠난 그림의 응답은 다음 그림의 상태를 바꿀 수 없다. -->
 <script lang="ts">
 	import CircleAlertIcon from '@lucide/svelte/icons/circle-alert';
+	import { Skeleton } from '$hub-ui/ui/skeleton/index.ts';
 
 	let { src, empty, visible }: { src: string; empty: boolean; visible: boolean } = $props();
 
@@ -21,6 +22,9 @@
 			<p class="font-medium">그리지 못했습니다</p>
 		</div>
 	{:else if started}
+		{#if outcome === 'drawing'}
+			<Skeleton class="absolute inset-0 rounded-none bg-muted-foreground/10" />
+		{/if}
 		<img
 			{src}
 			alt=""
