@@ -4,11 +4,15 @@ import { dirname, join } from 'node:path';
 import { PDFDocument } from 'pdf-lib';
 import sharp from 'sharp';
 import { afterEach, beforeEach, expect, it } from 'vitest';
+import { readLibraryAt } from '../../src/apps/library.server.ts';
 import { gitText } from '../../src/platform/git.server.ts';
+import { inWriteQueue } from '../../src/platform/write-queue.server.ts';
+import { cleanupMediaAndRefs } from '../../src/slices/content-landing/cleanup-refs.server.ts';
 import {
-	ENCODING, checkDeckMedia, downloadMedia, mediaTransferPlan, openDeviceMediaStore, openFolderMediaStore, openMediaShelf,
+	ENCODING, checkContentMedia, checkDeckMedia, cleanupDeviceMedia, downloadMedia, mediaTransferPlan,
+	openDeviceMediaStore, openFolderMediaStore, openMediaShelf,
 	prepareExperimentMedia, prepareReferenceMedia, readReferenceDocument, uploadMedia, verifyExperimentMedia,
-	verifyMedia, verifyReferenceMedia, type PreparedReferenceMedia, type ReferenceMediaInput
+	verifyMedia, verifyReferenceMedia, type DeckMediaJson, type PreparedReferenceMedia, type ReferenceMediaInput
 } from '../../src/slices/media/index.server.ts';
 import { readCheckout } from '../../src/slices/workspaces/index.server.ts';
 import { quietLog, tempDir } from '../helpers/build.ts';
@@ -53,6 +57,15 @@ async function documents(streams = true) {
 	];
 }
 
+/** 문법과 크기를 그대로 두고 PDF 판이나 JSON 끝의 공백만 바꾼다. */
+function altered(bytes: Uint8Array) {
+	const copy = Buffer.from(bytes);
+	if (copy[0] === 0x25) copy[7] = '6'.charCodeAt(0);
+	else copy[copy.length - 1] = 0x20;
+	expect(sha256(copy)).not.toBe(sha256(bytes));
+	return copy;
+}
+
 /** 실제 적용을 맡는 쪽과 같은 상대 경로에 검증이 끝난 메타·관계만 놓는다. */
 async function apply(root: string, plan: PreparedReferenceMedia) {
 	for (const { path, text } of plan.files) {
@@ -60,6 +73,87 @@ async function apply(root: string, plan: PreparedReferenceMedia) {
 		await writeFile(join(root, path), text);
 	}
 }
+
+/** 같은 참고 항목의 PDF·추출 결과·쪽 그림을 실제 항목 검사와 매체 검사에 함께 넘긴다. */
+async function reference() {
+	const { root, prepare } = await machine('reference');
+	const docs = await documents();
+	const image = await sharp({ create: { width: 16, height: 9, channels: 3, background: 'white' } }).png().toBuffer();
+	const plan = await prepare([...docs, { name: 'page.png', bytes: image }]);
+	await apply(root, plan);
+	const media = plan.added.map(({ ref }) => ref);
+	const item = {
+		v: 1, kind: 'deck', id: 'deck-one', title: '도입', media, tags: [], rights: { note: '직접 제작' },
+		collected: { at: '2026-12-22T00:00:00Z', how: '직접 제작' },
+		detail: { pdf: media[0], extraction: media[1], pages: [{ image: media[2] }] }
+	};
+	const file = 'library/items/deck-one.json';
+	await mkdir(dirname(join(root, file)), { recursive: true });
+	await writeFile(join(root, file), JSON.stringify(item));
+	return { root, file, docs, hashes: media.map((ref) => ref.slice(6)) };
+}
+
+it('참고 항목과 덱이 같은 매체를 쓰면 문서 두 개를 쓴 덱의 구간만 거절한다', async () => {
+	const { root, file, docs, hashes } = await reference();
+	const library = await readLibraryAt(root);
+	const roots = { contentRoot: root, hubRoot: base };
+	const check = (decks: DeckMediaJson['decks']) =>
+		checkContentMedia(roots, { decks, unreadable: [] }, library, { readCheckout });
+	expect(await check([])).toMatchObject({ issues: [], items: 1, media: 3 });
+	const media = hashes.map((hash, i) => ({ sha256: hash, segment: 'part-' + i }));
+	const result = await check([{ id: 'one', media }]);
+	expect(result.issues).toMatchObject([
+		{ file: 'decks/one/deck.json', path: 'part-0', rule: 'media-format' },
+		{ file: 'decks/one/deck.json', path: 'part-1', rule: 'media-format' }
+	]);
+	for (const [i, doc] of docs.entries()) {
+		const path = objectAt(deviceMedia(root), hashes[i]);
+		await writeFile(path, altered(doc.bytes));
+		expect((await check([])).issues).toMatchObject([{ file, path: '/media/' + i, rule: 'media-missing' }]);
+		await writeFile(path, doc.bytes);
+	}
+});
+
+it('참조와 등록 메타가 사라진 온전한 문서만 정리하고 훼손된 문서와 출처 불명 파일은 남긴다', async () => {
+	const { root, file, docs, hashes } = await reference();
+	const commonDir = join(root, '.git');
+	const live = { root, commonDir, gitDir: commonDir, branch: 'main' };
+	const now = Date.now() + 60_000;
+	const run = () => inWriteQueue(() => cleanupMediaAndRefs(live, {
+		plan: mediaTransferPlan, cleanupDeviceMedia, protectedDropRefs: () => new Set(),
+		async readDropArchive() { throw new Error('이 기기에는 보관 참조가 없다.'); }
+	}, { now: () => now, retentionMs: 30_000 }));
+	await gitText(root, ['symbolic-ref', 'HEAD', 'refs/heads/main']);
+	await gitText(root, ['add', 'library', 'media']);
+	await gitText(root, ['commit', '-m', '참고 항목과 매체 등록']);
+	const paths = hashes.slice(0, 2).map((hash) => objectAt(deviceMedia(root), hash));
+	// 훼손된 파일은 문법이 맞고 해시만 다르다. 출처 불명 파일은 이름과 해시까지 맞는다.
+	const preserved = new Map<string, Buffer>();
+	for (const { bytes } of docs) preserved.set(sha256(altered(bytes)), Buffer.from(bytes));
+	for (const bytes of [Buffer.from('%PDF-1.7\n'), Buffer.from('{"title":"private"}')]) {
+		preserved.set(sha256(bytes), bytes);
+	}
+	for (const [hash, bytes] of preserved) {
+		const path = objectAt(deviceMedia(root), hash);
+		await mkdir(dirname(path), { recursive: true });
+		await writeFile(path, bytes);
+	}
+	expect(await run()).toEqual([]);
+	await unlink(join(root, file));
+	await gitText(root, ['commit', '-am', '항목을 지워도 등록한 매체는 유지']);
+	expect(await run()).toEqual([]);
+	for (const [i, path] of paths.entries()) {
+		expect(await readFile(path)).toEqual(Buffer.from(docs[i].bytes));
+		await unlink(metaAt(root, hashes[i]));
+	}
+	await gitText(root, ['commit', '-am', '문서 두 개의 등록 해제']);
+	const deleted = await run();
+	const expected = hashes.slice(0, 2).map((hash) => 'objects/' + hash.slice(0, 2) + '/' + hash);
+	expect(deleted.map(({ name }) => name).sort()).toEqual(expected.sort());
+	for (const path of paths) await expect(readFile(path)).rejects.toMatchObject({ code: 'ENOENT' });
+	for (const [hash, bytes] of preserved) expect(await readFile(objectAt(deviceMedia(root), hash))).toEqual(bytes);
+	expect(await run()).toEqual([]);
+});
 
 it('빌드한 허브도 PDF 워커를 찾아 문서 원본을 그대로 내려준다', async () => {
 	const { root, prepare } = await machine('http');
@@ -203,12 +297,7 @@ it('누락과 같은 길이의 훼손을 재측정·동기화·응답에서 검�
 		await unlink(meta);
 		await expect(read()).rejects.toThrow();
 		await writeFile(meta, original);
-		// 문법과 크기가 그대로인 PDF 판과 JSON 공백만 바꾼다. 형식 확인으로는 검출할 수 없다.
-		const damaged = Buffer.from(bytes);
-		if (i === 0) damaged[7] = '6'.charCodeAt(0);
-		else damaged[damaged.length - 1] = 0x20;
-		expect(sha256(damaged)).not.toBe(hash);
-		await writeFile(object, damaged);
+		await writeFile(object, altered(bytes));
 		await expect(read()).rejects.toThrow();
 		await expect(verify(plan)).rejects.toThrow();
 		await expect(verifyMedia(objects, device)).rejects.toThrow();
