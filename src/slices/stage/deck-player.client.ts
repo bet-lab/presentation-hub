@@ -14,6 +14,7 @@ import {
 } from './deck.model.ts';
 import { readExpanderInput, readPlan, readRejected } from './deck-plan.wire.ts';
 import type { StageEffects } from './effects.client.ts';
+import { Transition } from './segment.model.ts';
 import { readFrame } from './frame.wire.ts';
 import { playKey } from './input.client.ts';
 import { deckRejectedJson, errorMessage, noticeJson, stopFailedJson, stopJson, type PlayerReplyJson } from './message.wire.ts';
@@ -163,6 +164,10 @@ export function createDeckPlayer(o: DeckPlayerOptions): DeckPlayer {
 		readiness: o.readiness,
 		begin: () => o.begin(),
 		release: () => o.release(),
+		transition: (report) => {
+			o.reply(report);
+			schedule();
+		},
 		// 준비됨의 결과로 답하고 재생에 넣는다. 시간 넘김과 실패는 그 자리로 stop-failed 를 답한다(stop 은 재생이 arrived 를 낼 때
 		// 간다. 둘 다 answer 가 알림을 앞에 붙인다). 지난 덱의 결과면 답하지도 넣지도 않는다
 		settled: (showing, move, at, outcome) => {
@@ -188,9 +193,9 @@ export function createDeckPlayer(o: DeckPlayerOptions): DeckPlayer {
 		cancelTick = null;
 	};
 
-	/** 앞으로 가는 동안이고 문서가 보이면 다음 프레임에 tick 을 넣게 한다. 아니면 청한 프레임을 거둔다 */
+	/** 앞으로 가는 동안이고 두 기준 화면의 준비가 끝나고 문서가 보이면 다음 프레임에 tick 을 넣게 한다. 아니면 청한 프레임을 거둔다 */
 	const schedule = (): void => {
-		if (session === null || !ticking || o.effects.hidden()) {
+		if (session === null || !ticking || session.move?.preparing() || o.effects.hidden()) {
 			stopTicks();
 			return;
 		}
@@ -226,11 +231,14 @@ export function createDeckPlayer(o: DeckPlayerOptions): DeckPlayer {
 		current.place = frame.stop;
 		current.time = frame.time.seconds;
 		let move = current.move;
-		if (move === null || move.number !== json.move) {
+		// 마지막 자리로 가다가 다음을 누르면 같은 이동 번호로 전환 없는 프레임이 온다.
+		// 도착 그림은 새 작업 신호로 그려 준비 중이던 요청·합성·늦은 거절을 모두 끊는다.
+		if (move === null || move.number !== json.move || (move.morphing && !(frame.transition instanceof Transition))) {
+			const changed = move?.number !== json.move;
 			stopAuto();
 			move = drawing.begin(current.showing, json.move, forward, frame);
 			current.move = move;
-			o.watch.began(json.move);
+			if (changed) o.watch.began(json.move);
 		}
 		move.draw(frame);
 		return true;
@@ -297,10 +305,11 @@ export function createDeckPlayer(o: DeckPlayerOptions): DeckPlayer {
 		}
 	};
 
-	/** 문서가 숨으면 tick 을 멈춘다. 다시 보이면 앞으로 가던 중이었을 때 그 자리로 건너뛴다 */
+	/** 문서가 숨으면 tick 을 멈추고 모핑 작업을 거둔다. 다시 보이면 앞으로 가던 중이었을 때 그 자리로 건너뛴다 */
 	const onVisibility = (): void => {
 		if (o.effects.hidden()) {
 			stopTicks();
+			if (session?.move?.morphing) o.begin();
 			return;
 		}
 		if (session !== null && ticking) feed({ seek: session.place.value }, session);

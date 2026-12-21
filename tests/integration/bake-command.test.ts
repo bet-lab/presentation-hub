@@ -75,7 +75,7 @@ function checkShell(html: string, root: string): void {
 }
 
 describe('덱을 굽는 명령', { timeout: 120_000 }, () => {
-	it.each([['inline', 'push'], ['folder', 'zoom']])('%s 에서 %s 에 필요한 그리기만 묶는다', async (mode, kind) => {
+	it.each([['inline', 'push'], ['folder', 'zoom'], ['inline', 'morph']])('%s 에서 %s 에 필요한 그리기만 묶는다', async (mode, kind) => {
 		const { cache, root, deck } = await setup();
 		const value = JSON.parse(await readFile(deck, 'utf8'));
 		value.segments[1].enter = { kind, params: { keep: 4 } };
@@ -86,6 +86,7 @@ describe('덱을 굽는 명령', { timeout: 120_000 }, () => {
 			? await readFile(join(cache, 'exports/demo.html'), 'utf8')
 			: new TextDecoder().decode(unzipSync(await readFile(join(cache, 'exports/demo.zip')))['index.html']);
 		const script = /<script type="module">(.*?)<\/script>/s.exec(html)?.[1];
+		expect(script?.includes('ph-morph')).toBe(kind === 'morph');
 		expect(script?.includes(' translateX(')).toBe(kind === 'push');
 		// 확대는 창 맞춤 뒤에 중심을 옮기는 translate를 덧붙인다. 창 맞춤 자체의 translate 앞에는 공백이 없다.
 		expect(script?.includes(' translate(')).toBe(kind === 'zoom');

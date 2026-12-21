@@ -241,3 +241,30 @@ it('합성층을 올리지 못하면 확정한 모든 짝의 가림을 되돌리
 	expect(document.querySelector('[inert], .ph-morph')).toBeNull();
 	result.close();
 });
+
+it('0과 1은 실제 원본을 보이고 중간으로 돌아와도 그림을 다시 수집하지 않는다', () => {
+	let visible = true;
+	let drawn = 0;
+	const a = scene(() => ({
+		rect: { x: 80, y: 100, width: 83, height: 67 },
+		draw() { drawn += 1; },
+		hide() {
+			visible = false;
+			return () => { visible = true; };
+		}
+	}));
+	const b = scene();
+	const target = heading(b, 'photo', '사진');
+	const result = composeMorph(a, b, names('photo'));
+	for (const u of [Fraction.zero(), half, Fraction.one(), half, Fraction.zero()]) {
+		result.draw(u);
+		const original = u.value !== 0.5;
+		expect(layer().style.opacity === '0').toBe(original);
+		if (u.value !== 1) expect(visible).toBe(original);
+		if (u.value !== 0) expect(target.style.opacity === '').toBe(original);
+		expect(drawn).toBe(1);
+	}
+	result.close();
+	expect(visible).toBe(true);
+	expect(target.getAttribute('style')).toBeNull();
+});
