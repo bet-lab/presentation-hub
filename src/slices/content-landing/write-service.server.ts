@@ -6,6 +6,7 @@ import { gitText } from '../../platform/git.server.ts';
 import { inWriteQueue } from '../../platform/write-queue.server.ts';
 import type { WritePorts } from './ports.ts';
 import { prepareWriter, writerRefusal } from './writer-guard.server.ts';
+import type { WriterCheckout } from './writer-hook.server.ts';
 import { openWriteTransaction, type WriteTransaction } from './transaction.server.ts';
 import type { WriteReport } from './write.wire.ts';
 import { blocked, createReviewReader, notice, reviewTag } from './write-review.server.ts';
@@ -23,6 +24,21 @@ export type WriteStartup = { startBlocked?: true };
 /** ref 이동 뒤 장애도 여기로 온다. 재시도가 안전하다고 단정하지 않는다. */
 const uncertain = () => refused(503, '저장 결과를 확인할 수 없습니다. 현재 상태를 다시 확인해 주세요.');
 const paused = () => refused(409, '외부 변경이나 중단 기록을 먼저 확인해 주세요.');
+
+/** 연결 워크트리의 인덱스는 개별 폴더에, 브랜치의 잠금은 공용 폴더에 있다. 조회로 잠금을 풀지 않는다. */
+function lockMessage(writer: WriterCheckout | undefined): string | undefined {
+	if (!writer) return;
+	try {
+		if (lstatSync(join(writer.gitDir, 'index.lock'), { throwIfNoEntry: false })) {
+			return 'Git 인덱스가 잠겨 있습니다(index.lock). 잠금을 지우지 말고 Git 작업이 끝난 뒤 다시 확인하세요.';
+		}
+		if (lstatSync(join(writer.commonDir, 'refs/heads/main.lock'), { throwIfNoEntry: false })) {
+			return '라이브 브랜치가 잠겨 있습니다(main.lock). 잠금을 지우지 말고 Git 작업이 끝난 뒤 다시 확인하세요.';
+		}
+	} catch {
+		return 'Git 잠금을 확인할 수 없습니다. 운영자에게 확인을 요청하세요.';
+	}
+}
 
 /** 검증 거절과 판 경합을 구분한다. 성공 후 파일과 검토 상태는 새 GET으로 읽는다. */
 function completed(report: WriteReport): Response {
@@ -67,6 +83,7 @@ function explainReadOnly(detail: string): string {
 /** 서버 시작 시 허가와 복구를 끝낸다. GET은 이때 받은 핸들만 쓰고, 변경은 같은 큐 안에서 허가부터 다시 본다. */
 export function createWriteService(roots: Roots, ports: WritePorts, options: Options) {
 	const reader = createReviewReader(options.testResources);
+	let target: WriterCheckout | undefined;
 	let disabledMessage = '읽기 전용입니다.';
 	const readOnly = () => refused(403, disabledMessage);
 	const startup = options.building ? Promise.resolve(null) : inWriteQueue(async () => {
@@ -78,10 +95,19 @@ export function createWriteService(roots: Roots, ports: WritePorts, options: Opt
 			if (mode === 'inspect' || await pendingRecord(roots.contentRoot)) return undefined;
 			return null;
 		}
-		const tx = await openWriteTransaction(writer);
-		const recovery = await tx.recover();
-		if (recovery.problem !== null && recovery.problem !== 'external') return undefined;
-		return tx;
+		target = writer;
+		try {
+			const tx = await openWriteTransaction(writer);
+			const recovery = await tx.recover();
+			if (recovery.problem !== null && recovery.problem !== 'external') return undefined;
+			return tx;
+		} catch {
+			// 복구할 기록을 배제할 수 있을 때만 기존 읽기 경로를 연다. 확인하지 못한 파일에는 쓰지 않는다.
+			if (mode === 'inspect' || await pendingRecord(roots.contentRoot) || lockMessage(writer)) return undefined;
+			console.warn('[content-landing] read-only: unsupported-checkout');
+			disabledMessage = 'Git 파일을 확인할 수 없어 읽기만 허용합니다. 링크·서브모듈과 폴더 읽기 권한을 확인하세요.';
+			return null;
+		}
 	}).catch(() => undefined);
 	const ready = startup.then((tx): WriteStartup => tx === undefined ? { startBlocked: true } : {});
 
@@ -111,10 +137,15 @@ export function createWriteService(roots: Roots, ports: WritePorts, options: Opt
 	/** 시작 때 읽기 전용이었던 서버는 요청을 받아 훅을 설치하거나 복구를 시도하지 않는다. */
 	const write = async (apply: (tx: WriteTransaction, recovery: WriteReport) => Promise<Response>) => {
 		const tx = await startup;
-		if (tx === undefined) return uncertain();
+		if (tx === undefined) {
+			const lock = lockMessage(target);
+			return lock ? refused(503, lock) : uncertain();
+		}
 		if (tx === null) return readOnly();
 		return inWriteQueue(async () => {
 			try {
+				const lock = lockMessage(target);
+				if (lock) return refused(await pendingRecord(roots.contentRoot) ? 503 : 409, lock);
 				// 시작 때 고정한 핸들이 복구에 앞서 권한을 다시 검사한다. 요청으로는 훅을 설치하지 않는다.
 				const recovery = await tx.recover();
 				if (recovery.problem !== null && recovery.problem !== 'external') return paused();
@@ -135,8 +166,9 @@ export function createWriteService(roots: Roots, ports: WritePorts, options: Opt
 	const review = async (request: Request) => {
 		if (request.method === 'GET' || request.method === 'HEAD') {
 			const tx = await startup;
-			if (tx) return reader.get(tx);
-			const info = tx === null ? notice('disabled', disabledMessage) : blocked();
+			const lock = lockMessage(target);
+			if (tx && !lock) return reader.get(tx);
+			const info = tx === null ? notice('disabled', disabledMessage) : blocked(lock);
 			return Response.json(info.body, { headers: responseHeaders() });
 		}
 		if (request.method !== 'POST') return refused(405, '허용하지 않는 요청입니다.');
@@ -160,7 +192,8 @@ export function createWriteService(roots: Roots, ports: WritePorts, options: Opt
 		if (!path) return refused(404, '파일을 찾지 못했습니다.');
 		if (request.method === 'GET' || request.method === 'HEAD') {
 			const tx = await startup;
-			if (!tx) return readOnly();
+			if (tx === undefined) return uncertain();
+			if (tx === null) return readOnly();
 			return tx.read(path).then(({ bytes }) => testFile(bytes)).catch(uncertain);
 		}
 		if (request.method !== 'PUT') return refused(405, '허용하지 않는 요청입니다.');

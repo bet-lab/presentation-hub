@@ -1,5 +1,5 @@
 /** 기록과 모든 차이를 먼저 판정한다. 바꿀 수 있는 파일은 판정한 목록 안에만 있다. */
-import { lstatSync, unlinkSync } from 'node:fs';
+import { lstatSync, unlinkSync, type BigIntStats } from 'node:fs';
 import { join } from 'node:path';
 import { gitBytes, withTemporaryIndex } from '../../platform/git.server.ts';
 import { readHead, type Checkout } from './checkout.server.ts';
@@ -41,10 +41,38 @@ function sameRecord(site: Checkout, expected: WriteRecord | NoRecord): boolean {
 	return current instanceof WriteRecord && encodeRecord(expected) === encodeRecord(current);
 }
 
-/** 파일 본문 없이 두 끝과 정렬한 차이 경로만 한 번에 게시한다. */
-export function recordWrite(site: Checkout, record: WriteRecord): boolean {
-	return publishFile(site, journalFile(site), Buffer.from(encodeRecord(record)), 0o600,
-		() => journalAt(site) instanceof NoRecord);
+/** 재시작 뒤에는 쓸 수 없는, 이 요청이 게시한 파일의 소유 확인이다. */
+export function recordWrite(site: Checkout, record: WriteRecord): (() => boolean) | null {
+	const file = journalFile(site);
+	let created: BigIntStats | undefined;
+	const published = publishFile(site, file, Buffer.from(encodeRecord(record)), 0o600,
+		() => !pendingRestore(site) && journalAt(site) instanceof NoRecord, (stat) => { created = stat; });
+	if (!published) return null;
+	return () => {
+		const current = lstatSync(file, { bigint: true, throwIfNoEntry: false });
+		return !!created && !!current && current.isFile() && current.nlink === 1n &&
+			current.dev === created.dev && current.ino === created.ino && current.ctimeNs === created.ctimeNs &&
+			current.birthtimeNs === created.birthtimeNs && !pendingRestore(site) && sameRecord(site, record);
+	};
+}
+
+/** 이동하지 않은 요청만 자기 기록을 거둔다. 외부 편집은 다시 검토하고 판정할 수 없는 파일은 보존한다. */
+export async function cancelUnmoved(
+	site: Checkout, record: WriteRecord, owns: () => boolean, index: Buffer | null, before: Tree, after: Tree
+): Promise<WriteReport> {
+	const head = await readHead(site);
+	if (head.text !== record.from.text || !owns() || !sameIndex(site, index)) return report(head, 'conflict');
+	const disk = await compareDisk(site, before, after);
+	if (!disk || disk.changes.length !== disk.different.length) return report(head, 'conflict');
+	await recheckWriter(site);
+	return withIndexLock(site, async (held) => {
+		const current = await readHead(site);
+		confirmWriter(site);
+		if (current.text === record.from.text && held() && sameIndex(site, index) && owns()) {
+			unlinkSync(journalFile(site));
+		}
+		return report(current, 'conflict');
+	});
 }
 
 /** 큰 작업 앞뒤에서 대상 브랜치와 기록을 다시 대조한다. */
@@ -68,8 +96,11 @@ export async function inspect(site: Checkout): Promise<WriteInspection> {
 	const index = await readIndex(site);
 	if (!await stillCurrent(site, head, record) || pendingRestore(site)) return { ...report(head, 'conflict'), changes: [] };
 	const paths = disk.different.map((path) => path.text);
-	const changes = index && !difference(tree, index).length ? disk.changes : [];
-	return { ...report(head, paths.length ? 'external' : null, paths), changes };
+	if (!index) return { ...report(head, 'external', paths), changes: [], issue: 'unmerged' };
+	if (paths.length && difference(tree, index).length) {
+		return { ...report(head, 'external', paths), changes: [], issue: 'staged' };
+	}
+	return { ...report(head, paths.length ? 'external' : null, paths), changes: disk.changes };
 }
 
 /** 기록에 든 두 커밋의 실제 차이를 다시 계산한다. 한 경로의 누락이나 중복도 허용하지 않는다. */
@@ -202,6 +233,8 @@ export async function recover(site: Checkout, progress?: WriteProgress, expected
 		reclaimIndexLock(site);
 	}
 	if (action instanceof CheckIndex) {
+		// 작업 파일이 우연히 HEAD와 같아도 충돌 단계나 낯선 인덱스 항목을 정리하지 않는다.
+		if (!index && snapshot) return report(head, 'external');
 		if (!cleanIndex && !await alignIndex(site, head, tree, other, record, snapshot, progress)) return report(head, 'conflict');
 		return report(head, null);
 	}

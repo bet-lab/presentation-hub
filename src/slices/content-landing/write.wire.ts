@@ -20,7 +20,7 @@ export type WriteReport = {
 };
 
 /** 확인받아 해결할 수 있을 때만 changes에 외부 변경의 원문 전체를 담는다. */
-export type WriteInspection = WriteReport & { changes: FileChange[] };
+export type WriteInspection = WriteReport & { changes: FileChange[]; issue?: 'staged' | 'unmerged' };
 
 const schema = v.strictObject({ from: v.string(), to: v.string(), paths: v.array(v.string()) });
 

@@ -2,7 +2,7 @@
 import { randomUUID } from 'node:crypto';
 import {
 	closeSync, constants, fchmodSync, fstatSync, lstatSync, mkdirSync, openSync, readFileSync, realpathSync,
-	renameSync, unlinkSync, writeFileSync
+	renameSync, unlinkSync, writeFileSync, type BigIntStats
 } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { GIT_BUFFER_LIMIT } from '../../platform/git.server.ts';
@@ -130,7 +130,8 @@ export function sameChanges(left: readonly FileChange[], right: readonly FileCha
 
 /** 관리 폴더와 장치가 다른 워크트리에서만 교체할 경로 옆에 임시 파일을 쓴다. */
 export function publishFile(
-	site: Checkout, file: string, bytes: Uint8Array, mode: number, unchanged: () => boolean
+	site: Checkout, file: string, bytes: Uint8Array, mode: number, unchanged: () => boolean,
+	onPublish?: (file: BigIntStats) => void
 ): boolean {
 	checkAnchor(site);
 	const dir = dirname(file);
@@ -145,6 +146,8 @@ export function publishFile(
 		if (!unchanged()) return false;
 		renameSync(temporary, file);
 		published = true;
+		// 경로를 다시 열면 다른 요청이 같은 이름으로 놓은 파일을 우리 것으로 오인할 수 있다.
+		onPublish?.(fstatSync(fd, { bigint: true }));
 		return true;
 	} finally {
 		closeSync(fd);
