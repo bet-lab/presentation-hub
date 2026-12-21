@@ -28,11 +28,12 @@ export type DrawState = 'pending' | 'done' | { readonly error: unknown };
  * 이동의 실패로 다루고 그 까닭을 돌려준다. 구간마다 하나이고, 더 새 이동이 그 구간을 맡으면 그 이동의 것으로 바뀐다. owner 는 듣는
  * 쪽을 둔 이동의 일이고, 같은 일인지만 견준다
  */
-export type Watcher = { readonly owner: object; changed(): void; failed(error: unknown): Error };
+export type Watcher = { readonly owner: object; changed(): void; prepared(): void; failed(error: unknown): Error };
 /**
  * 띄운 구간 하나. input 은 마지막으로 그린 편 덱의 입력이고(다시 그릴지 가를 때 견준다), props 는 장면 판으로 옮긴 props 다(올릴 때
  * 한 번 옮기고, 장면에 넘기는 입력은 늘 이 props 를 쓴다).
  * - first: 올릴 때의 첫 그리기(mount 의 ready)의 결과. 그 약속에는 올릴 때 한 번만 처리를 건다.
+ * - preload: 선언한 매체의 준비 결과. 시계를 맞출 때는 기다리지 않고 이동의 준비됨에는 포함한다.
  * - serial·latest: 가장 새 update 의 번호와 그 결과. update 한 적이 없으면 끝난 것으로 둔다. 프레임 하나가 그려졌다는 것은 첫
  *   그리기가 끝났고 그 프레임의 update 도 끝났다는 것이다.
  * - drawing: 지금 입력(input)을 그린 update 가운데 아직 끝나지 않은 것의 수(pending). 같은 입력으로 다시 update 하면 같은 객체에
@@ -54,6 +55,7 @@ export type Segment = {
 	input: StageInput;
 	readonly props: SceneProps;
 	first: DrawState;
+	preload: DrawState;
 	serial: number;
 	latest: DrawState;
 	drawing: { pending: number };
@@ -195,6 +197,7 @@ export function createSegmentScreen(o: SegmentScreenOptions): SegmentScreen {
 				input: draw.input,
 				props: shown,
 				first: 'pending',
+				preload: 'done',
 				serial: 0,
 				latest: 'done',
 				drawing: { pending: 0 },
@@ -206,30 +209,32 @@ export function createSegmentScreen(o: SegmentScreenOptions): SegmentScreen {
 			};
 			// 첫 그리기의 약속에는 여기서 한 번만 처리를 건다. 그 결과는 구간에 적고, 그때 이 구간을 맡은 이동에 알린다. 장면이 이미
 			// 올라와 있으므로, 그 약속을 읽다 던지는 것도 거절로 받아 그 구간의 실패로 보낸다(구간을 거두는 길이 장면과 틀과 스타일을 거둔다)
-			let first: Promise<void>;
-			try {
-				first = Promise.resolve(mounted.ready);
-				const meta = metas.scenes.find((item) => item.id === draw.segment.scene.text);
-				if (meta && typeof fresh !== 'string' && props instanceof SceneProps) {
-					const refs = segmentMedia(meta.fields, shown);
-					if (refs.length > 0) {
-						const media = preload(frame.target, refs, draw.input.mode, segment.media.signal);
-						first = Promise.all([first, media]).then(() => {});
+			const watch = (kind: 'first' | 'preload', start: () => Promise<void>): void => {
+				segment[kind] = 'pending';
+				let pending: Promise<void>;
+				try {
+					pending = start();
+				} catch (error) {
+					pending = Promise.reject(asError(error));
+				}
+				void pending.then(
+					() => {
+						segment[kind] = 'done';
+						if (kind === 'first') segment.watcher?.changed();
+						else segment.watcher?.prepared();
+					},
+					(error: unknown) => {
+						segment[kind] = { error };
+						segment.watcher?.failed(error);
 					}
-				}
-			} catch (error) {
-				first = Promise.reject(asError(error));
+				);
+			};
+			watch('first', () => Promise.resolve(mounted.ready));
+			const meta = metas.scenes.find((item) => item.id === draw.segment.scene.text);
+			if (meta && typeof fresh !== 'string' && props instanceof SceneProps) {
+				const refs = segmentMedia(meta.fields, shown);
+				if (refs.length > 0) watch('preload', () => preload(frame.target, refs, draw.input.mode, segment.media.signal));
 			}
-			void first.then(
-				() => {
-					segment.first = 'done';
-					segment.watcher?.changed();
-				},
-				(error: unknown) => {
-					segment.first = { error };
-					segment.watcher?.failed(error);
-				}
-			);
 			return segment;
 		};
 		if (typeof fresh === 'string') return placed(missingBox(frame.target, fresh), [], draw.input.props);
