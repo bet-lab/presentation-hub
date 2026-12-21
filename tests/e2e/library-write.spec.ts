@@ -295,7 +295,10 @@ test('허브 소유로 복원한 실험만 저장하고 파일 인수 뒤와 외
 	await page.goto(hub.url + '/w/outside' + FOURTH);
 	await readOnly(page);
 	await expect(memo(page)).toHaveValue('');
+	// 목록만으로는 쓰기 권한을 확정할 수 없다. 라이브 항목의 실제 판이 올 때까지 입력은 잠겨 있다.
+	const live = page.waitForResponse(hub.url + '/api/library/' + deck);
 	await page.goto(hub.url + FOURTH);
+	expect((await live).status()).toBe(200);
 	await expect(memo(page)).toBeEnabled();
 	await expect(memo(page)).toHaveValue('');
 	expect(await head(root)).toBe(saved);
