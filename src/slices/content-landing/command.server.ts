@@ -1,6 +1,8 @@
 import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
 import { hubRootFrom } from '../../platform/settings.server.ts';
+import { transfer, type PrepareMedia } from './command-transfer.server.ts';
+import { HUB_TRANSFER_PATH, type TransferCommandJson } from './command-transfer.wire.ts';
 import { prepareDeck } from './command-deck.server.ts';
 import {
 	HUB_EXPERIMENT_PATH, readExperimentCommand, readExperimentCommandResponse, validDeckId,
@@ -24,6 +26,7 @@ const USAGE = [
 	'  try <이름> | save | land [<브랜치>] | catchup [--abort]',
 	'  resolve <작업 사본 기준 경로> [--ours|--theirs] [--force]',
 	'  status | check | scenes | themes | deck new <덱 id> | shot <덱 id> [정지 자리, 0부터]',
+	'  sync | share | shared | media add <파일...>',
 	'  hub pdf <덱 id> [--out <파일>] [--content <내용 폴더>] [--engine chromium|webkit]'
 ].join('\n');
 const UNKNOWN = '라이브 HEAD와 허브의 쓰기 복구 상태를 확인한 뒤 다시 실행할지 결정하세요.';
@@ -61,7 +64,7 @@ async function checkVersion(server: URL): Promise<void> {
 	}
 }
 
-async function post(server: URL, path: string, command: LandCommandJson | ExperimentCommandJson) {
+async function post(server: URL, path: string, command: LandCommandJson | ExperimentCommandJson | TransferCommandJson) {
 	return fetch(new URL(path, server), {
 		method: 'POST',
 		redirect: 'error',
@@ -101,6 +104,7 @@ async function land(server: URL, command: LandCommandJson): Promise<number> {
 }
 
 type HubPorts = {
+	prepareMedia: PrepareMedia;
 	emptyDeck: (id: string) => string;
 	pdf: (args: string[]) => Promise<number>;
 };
@@ -183,10 +187,10 @@ function parse(args: string[]) {
 	});
 	const [action, first, second, ...extra] = positionals;
 	const options = tokens.filter((token) => token.kind === 'option');
-	if (options.length !== Object.keys(values).length || extra.length ||
+	if (options.length !== Object.keys(values).length || (extra.length && action !== 'media') ||
 		(values.abort && action !== 'catchup') || (values.ours && values.theirs) ||
 		((values.ours || values.theirs || values.force) && action !== 'resolve')) throw new Error(USAGE);
-	return { action, first, second, values };
+	return { action, first, second, values, files: positionals.slice(2) };
 }
 
 export async function hubMain(args: string[], env: NodeJS.ProcessEnv, cwd: string, ports?: HubPorts): Promise<number> {
@@ -200,7 +204,7 @@ export async function hubMain(args: string[], env: NodeJS.ProcessEnv, cwd: strin
 			}
 			return await ports.pdf(pdf);
 		}
-		const { action, first, second, values } = parse(args);
+		const { action, first, second, values, files } = parse(args);
 		if (values.help) {
 			console.log(USAGE);
 			return 0;
@@ -221,6 +225,13 @@ export async function hubMain(args: string[], env: NodeJS.ProcessEnv, cwd: strin
 		}
 		if (server.protocol !== 'http:' || server.hostname !== '127.0.0.1') {
 			throw new Error('같은 기기의 허브에 설정된 127.0.0.1 HTTP 주소로 실행하세요.');
+		}
+		if (action === 'sync' || action === 'shared' || action === 'share' || action === 'media') {
+			if (action === 'media' ? first !== 'add' || !files.length || files.includes('') : first !== undefined) {
+				throw new Error(USAGE);
+			}
+			return await transfer(action, files, env, cwd, ports?.prepareMedia, () => checkVersion(server),
+				(command) => post(server, HUB_TRANSFER_PATH, command));
 		}
 		if (action === 'try' && second === undefined) {
 			const command = readExperimentCommand({ action, name: first });

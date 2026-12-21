@@ -1,12 +1,20 @@
 #!/usr/bin/env node
+import { fileURLToPath } from 'node:url';
+import { hubRootFrom } from '../../platform/settings.server.ts';
 import { THEME_CONTRACT, THEME_FONT_FAMILY_NAMES } from '../../scene-kit/core.ts';
 import { hubMain } from '../../slices/content-landing/index.server.ts';
 import { formatDeck } from '../../slices/deck-catalog/index.server.ts';
+import { ENCODING, prepareExperimentMedia } from '../../slices/media/index.server.ts';
+import { readCheckout } from '../../slices/workspaces/index.server.ts';
 import { scanScenes } from '../../slices/scene-catalog/index.server.ts';
 import { pdfMain } from '../../slices/stage-build/index.server.ts';
 import { openPrintDeck, printDeck } from './print-deck.ts';
 
 process.exitCode = await hubMain(process.argv.slice(2), process.env, process.cwd(), {
+	prepareMedia: (contentDir, files, report) => prepareExperimentMedia(
+		{ contentDir, hubRoot: hubRootFrom(fileURLToPath(import.meta.url)), files, encoding: ENCODING },
+		{ readCheckout, report }
+	),
 	emptyDeck: (id) => formatDeck({ v: 1, id, title: id, canvas: { w: 1280, h: 720 }, theme: 'default', segments: [] }),
 	pdf: (args) => pdfMain(args, process.env, process.cwd(), new URL('./pdf.js', import.meta.url).href, {
 		listScenes: scanScenes,
