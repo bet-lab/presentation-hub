@@ -8,7 +8,7 @@ export { openWriteTransaction, type WriteTransaction, type SaveFiles, type Resol
 export type { WriteTarget } from './checkout.server.ts';
 export type { WriteProgress } from './recovery.server.ts';
 export type { CommittedFile, FileChange, FileMode, WriteInspection, WriteReport } from './write.wire.ts';
-export { hubMain } from './command.server.ts';
+export { fileExperiment, hubMain } from './command.server.ts';
 export { commandCheckout, commandRepositoryId, type CommandCheckout } from './command-checkout.server.ts';
 export {
 	HUB_COMMAND_VERSION,
