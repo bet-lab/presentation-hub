@@ -4,7 +4,7 @@ import { initialPlayback, stepPlayback, type PlaybackEffectJson, type PlaybackEv
 type StopInput = { segment: number; at: number; dur: number; autoAfter?: number };
 
 // 손으로 적은 펴 놓은 덱(TimelineJson 꼴). at 은 초, dur 와 autoAfter 는 ms 다.
-const timeline = (stops: StopInput[]) => ({
+const timeline = (stops: StopInput[], morph?: { segment: number; candidates: string[] }) => ({
 	canvas: { w: 1280, h: 720 },
 	theme: 'default',
 	segments: Array.from({ length: stops.reduce((n, stop) => Math.max(n, stop.segment + 1), 0) }, (_, i) => ({
@@ -15,9 +15,9 @@ const timeline = (stops: StopInput[]) => ({
 		seed: i,
 		props: {},
 		range: [0, 1],
-		enter: { kind: 'crossfade', dur: 500, ease: 'ease-in-out', params: null },
+		enter: { kind: morph?.segment === i ? 'morph' : 'crossfade', dur: 500, ease: 'ease-in-out', params: null },
 		continueFrom: null,
-		morphCandidates: [] as string[],
+		morphCandidates: morph?.segment === i ? morph.candidates : [],
 		warnings: []
 	})),
 	stops: stops.map((stop) => ({
@@ -178,9 +178,7 @@ describe('stepPlayback', () => {
 			{ segment: 0, at: 0, dur: 0 },
 			{ segment: 1, at: 2.25, dur: 1000, autoAfter: 250 },
 			{ segment: 1, at: 3, dur: 750 }
-		]);
-		deck.segments[1]!.enter.kind = 'morph';
-		deck.segments[1]!.morphCandidates = ['heading'];
+		], { segment: 1, candidates: ['heading'] });
 		const p = player(deck);
 		p.send({ next: true });
 		p.send({ tick: 5000 });
@@ -195,9 +193,10 @@ describe('stepPlayback', () => {
 	});
 
 	it.each([true, false])('마지막 전환 중 다음을 누르면 끊은 자리부터 흐른다. 모핑 후보 %s', (paired) => {
-		const deck = timeline([{ segment: 0, at: 0, dur: 0 }, { segment: 1, at: 0, dur: 500 }]);
-		deck.segments[1]!.enter.kind = 'morph';
-		deck.segments[1]!.morphCandidates = paired ? ['heading'] : [];
+		const deck = timeline([
+			{ segment: 0, at: 0, dur: 0 },
+			{ segment: 1, at: 0, dur: 500 }
+		], { segment: 1, candidates: paired ? ['heading'] : [] });
 		const p = player(deck);
 		p.send({ next: true });
 		p.send({ tick: 1000 });
