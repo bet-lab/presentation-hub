@@ -7,7 +7,8 @@ export const TEST_FILE_LIMIT = 64 * 1024;
 /** SvelteKit의 빌드 설정은 쓰기 권한이 아니다. 실행 중인 시험 프로세스에서 명시한 경우만 시험 자원을 연다. */
 export function writeSettings(env: NodeJS.ProcessEnv) {
 	const test = env.NODE_ENV === 'test';
-	const loopback = test && env.HOST === '127.0.0.1' && /^[0-9]{1,5}$/.test(env.PORT ?? '') && Number(env.PORT) <= 65535;
+	// adapter-node가 주소를 기본 HTTPS로 재구성한다. 별도의 ORIGIN을 정하지 않은 로컬 수신 주소만 HTTP다.
+	const loopback = !env.ORIGIN && env.HOST === '127.0.0.1' && /^[1-9][0-9]{0,4}$/.test(env.PORT ?? '') && Number(env.PORT) <= 65535;
 	return {
 		testResources: test && env.HUB_TEST_WRITE_RESOURCES === '1',
 		localOrigin: loopback ? 'http://127.0.0.1:' + env.PORT : undefined

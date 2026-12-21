@@ -64,7 +64,7 @@ async function limitedBody(request: Request, limit: number): Promise<Uint8Array 
 	}
 }
 
-/** 본문을 받는 동안 큐를 점유하지 않는다. 어댑터가 HTTPS를 기본으로 쓰므로 격리한 로컬 시험 서버만 HTTP 주소를 지정한다. */
+/** 본문을 받는 동안 큐를 점유하지 않는다. 전달 헤더는 신뢰하지 않고 설정과 일치하는 로컬 수신 주소에서만 HTTP를 허용한다. */
 export async function conditionalJson(request: Request, limit: number, localOrigin?: string) {
 	const url = new URL(request.url);
 	const origin = localOrigin && new URL(localOrigin).host === url.host ? localOrigin : url.origin;
