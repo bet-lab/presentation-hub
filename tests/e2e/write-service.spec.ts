@@ -108,10 +108,11 @@ test('저장 결과를 새 탭에서 읽고 외부 변경을 다시 확인한다
 	}
 });
 
-test('중단 기록을 해석하지 못하면 라이브를 게시하지 않고 허브에서 복구 상태를 알린다', async ({ page, request }) => {
+test('중단 기록을 해석하지 못하면 라이브 게시만 멈추고 정상 작업 공간은 계속 연다', async ({ page, request }) => {
 	const repo = await contentRepo();
 	let server: Hub | undefined;
 	try {
+		await repo.addWorktree('draft', 'draft');
 		const record = join(repo.root, '.git/hub-write.json');
 		const deck = join(repo.root, 'decks/demo/deck.json');
 		const broken = '{';
@@ -128,6 +129,11 @@ test('중단 기록을 해석하지 못하면 라이브를 게시하지 않고 �
 		await page.goto(server.url + '/decks');
 		await expect(page.getByTestId('write-review-status')).toContainText('복구 확인이 필요합니다');
 		await expect(page.getByText('게시되면 안 되는 판')).toHaveCount(0);
+		const asset = page.waitForResponse((response) => new URL(response.url()).pathname.startsWith('/g/'));
+		await page.goto(server.url + '/w/draft/decks/demo/present');
+		expect((await asset).status()).toBe(200);
+		await expect(page.getByRole('heading', { name: '작은 규칙이 무늬가 되기까지' })).toBeVisible({ timeout: 15_000 });
+		expect((await request.get(server.url + '/decks.json')).status()).toBe(503);
 		expect(await readFile(record, 'utf8')).toBe(broken);
 		expect(await readFile(deck, 'utf8')).toBe(pending);
 	} finally {
