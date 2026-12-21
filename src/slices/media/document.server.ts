@@ -26,7 +26,11 @@ function hasPdfTrailer(bytes: Uint8Array): boolean {
 /** 실제 카탈로그와 각 쪽을 읽는다. 렌더링·첨부 파일·스크립트는 실행하지 않는다. */
 async function validPdf(bytes: Uint8Array): Promise<boolean> {
 	if (!hasPdfTrailer(bytes)) return false;
-	const { getDocument } = await import('pdfjs-dist/legacy/build/pdf.mjs');
+	const { getDocument, GlobalWorkerOptions } = await import('pdfjs-dist/legacy/build/pdf.mjs');
+	// 서버 빌드가 pdf.mjs만 묶으면 그 옆에 워커가 없다. 설치된 같은 판의 워커를 Node에서 찾는다.
+	if (GlobalWorkerOptions.workerSrc === './pdf.worker.mjs') {
+		GlobalWorkerOptions.workerSrc = import.meta.resolve('pdfjs-dist/legacy/build/pdf.worker.mjs');
+	}
 	const task = getDocument({
 		data: new Uint8Array(bytes), verbosity: 0, stopAtErrors: true, enableXfa: false,
 		useSystemFonts: false, disableFontFace: true, useWorkerFetch: false

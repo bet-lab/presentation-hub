@@ -12,6 +12,7 @@ import {
 } from '../../src/slices/media/index.server.ts';
 import { readCheckout } from '../../src/slices/workspaces/index.server.ts';
 import { quietLog, tempDir } from '../helpers/build.ts';
+import { startHub } from '../helpers/hub.ts';
 import { clip, deviceMedia, metaAt, metaPath, objectAt, sha256 } from '../helpers/media-add.ts';
 
 let base: string;
@@ -59,6 +60,25 @@ async function apply(root: string, plan: PreparedReferenceMedia) {
 		await writeFile(join(root, path), text);
 	}
 }
+
+it('빌드한 허브도 PDF 워커를 찾아 문서 원본을 그대로 내려준다', async () => {
+	const { root, prepare } = await machine('http');
+	const docs = await documents();
+	const plan = await prepare(docs);
+	await apply(root, plan);
+	const hub = await startHub({ content: root });
+	try {
+		for (const [i, doc] of docs.entries()) {
+			const response = await fetch(`${hub.url}/media/${sha256(doc.bytes)}`);
+			expect(response.status, hub.output()).toBe(200);
+			expect(response.headers.get('content-type')).toBe(plan.added[i].type);
+			expect(response.headers.get('content-disposition')).toBe('attachment');
+			expect(Buffer.from(await response.arrayBuffer())).toEqual(Buffer.from(doc.bytes));
+		}
+	} finally {
+		await hub.close();
+	}
+});
 
 it('한 계획에서 영상과 그림만 파생본을 만든다. 다른 기기는 원본 경로 없이 문서를 다시 읽는다', async () => {
 	const a = await machine('a');
