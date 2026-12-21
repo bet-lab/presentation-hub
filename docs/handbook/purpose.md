@@ -63,7 +63,8 @@
 | 미디어(이미지, 영상, 레퍼런스 원본 파일) | 해시 이름의 미디어 파일과 콘텐츠 리포지토리의 git이 추적하는 미디어 메타 파일(`media/meta/`)이다. 이 기기의 파일은 콘텐츠 리포지토리 git 디렉터리 안의 미디어 폴더에 있고, 기기 사이에서는 원격의 미디어 저장소(NAS의 폴더)로 주고받는다. 미디어 저장소의 위치는 기기의 허브 설정에 둔다 | 해시 명명 규칙, 파일의 자리, 동기화 절차 |
 | 기본 테마의 값과 테마 정적 검사의 규칙 | 기본 테마는 `src/themes/default/theme.css`이고, 그 값을 자바스크립트로 내는 `tokens.ts`는 `pnpm themes:tokens`가 만든 파생물이다. 테마 정적 검사의 규칙은 `stage-build`의 코드다 | 테마가 정의하는 항목, 규칙 이름과 그 이유([도메인 모델](domain.md#테마)) |
 | 빌드 산출물(세대), 썸네일, 조회 색인, 캡처 | 정본이 없다. 리포지토리 밖 허브 캐시에 두는 파생물이며 콘텐츠 리포지토리의 git에서 다시 만든다 | 데이터의 자리 규칙 |
-| 레퍼런스가 어느 테마와 덱에 쓰였는지(사용처) | 레퍼런스 항목에는 저장하지 않는다. 테마의 출처(`theme.json`의 `sources`)와 덱에 지정된 테마에서 역산한다 | 역산 규칙 |
+| 테마의 판정과 출처 | 콘텐츠의 `themes/<id>/theme.json`과 `library/hub-tokens.json`을 `src/slices/themes/theme.wire.ts`와 `catalog.server.ts`로 검사한다 | [상태와 계보, 출처·재해석](domain.md#테마의-출처와-상태) |
+| 레퍼런스가 어느 테마와 덱에 쓰였는지(사용처) | `src/slices/themes/usage.decide.ts`가 테마의 `sources`, 항목의 `from`과 덱의 `theme`에서 역산한다. 항목에는 저장하지 않는다 | 직접·간접 경로와 중복 집계 규칙 |
 | 허브 화면의 컴포넌트, 토큰, 화면 규칙 | 구현 전에는 허브 화면 계획(`docs/superpowers/plans/2026-12-11-hub-interface-and-design-stack.md`), 구현 후에는 이 리포지토리의 토큰 파일과 컴포넌트 코드다. 허브 토큰은 `src/hub-ui/styles/tokens.css`·`theme.css`, 부품은 `src/hub-ui/`, 디자인 규칙 린트와 그 대상은 `lint/`(`lint/design-scope.ts`)가 정본이다. 허브 틀과 화면은 아직 허브 화면 계획을 따른다 | 두 화면 갈래와 플레이어를 다른 문서로 둔 이유 |
 | 단계 순서와 단계별 완료 기준 | 실행 로드맵(`docs/superpowers/plans/2026-12-11-presentation-hub-roadmap.md`)과 단계별 세부 계획이다 | 단계 지도 요약 |
 | 검증의 측정 대상, 절차, 합격 기준 | [검증](verification.md)이다 | 직접 소유한다 |
@@ -100,7 +101,13 @@ Handbook은 현재 규칙과 그 이유, 제약의 정본이다. 아직 구현�
 
 **차례 8 C 체크아웃.** 허브와 같은 기기에서 [관리 작업 사본](operations.md#작업-공간과-실험)을 만들고 이어받을 수 있다. 파일 편집자는 덱과 장면을 고치고, 허브가 변경을 저장한다. 저장한 커밋으로 검사·촬영하고 라이브에 반영한다. 충돌하면 실험 안에서 따라잡고, 재시작 뒤에도 처음 고른 두 커밋으로 해결한다. 원격 동기화와 정리, 화면 편집은 [쓰기 계획](../superpowers/plans/2026-12-22-content-writing.md)의 후속 범위다.
 
-따라서 [구조와 불변식](architecture.md), [도메인 모델](domain.md), [검증](verification.md)에 서술된 구조와 검증 절차는 대부분 채택한 목표다. 각 topic은 현재 실재와 채택한 목표를 구분해 적는다. 1단계의 PR이 머지될 때마다 그 PR이 들인 구조가 현재 실재로 바뀌며, 같은 PR에서 이 표와 관련 topic을 함께 갱신한다. 출처: [ADR-0007](../adr/0007-zero-import-slices-and-wiring.md) 「결과」, [ADR-0009](../adr/0009-production-build-and-stage-generations.md) 「결과」.
+**차례 8 D와 E 체크아웃.** 서버가 매체와 원격 커밋을 동기화하고 실험의 공유·보관·복구를 처리한다. 원격에서 온 내용도 라이브에 반영하기 전에 검사한다. 보관 기한과 참조를 확인한 뒤 쓰지 않는 자료를 정리한다.
+
+**차례 9 체크아웃.** 라이브와 작업 공간의 `/library/`에서 참고를 찾고 조각을 크게 보며 판정을 남긴다. 항목·묶음·취향 진술과 수집·측정 명령이 같은 참고 파일을 쓴다. 공개 예제 `reading-patterns`는 직접 만든 다섯 항목으로 구성한다.
+
+**차례 10 A 체크아웃.** [테마의 출처와 상태](domain.md#테마의-출처와-상태)를 검사하고 [API](architecture.md#참고와-테마의-읽기와-저장)에서 판정과 상태를 저장한다. 참고 항목과 묶음에서 [쓰인 곳](operations.md#참고의-쓰인-곳)을 확인하고 테마 참조를 복사한다. [작업 사본](operations.md#테마-값-보충)의 빠진 계약 값을 채울 수 있고, 미리보기 장면은 세대에 실린 테마마다 검사한다. [테마 계획](../superpowers/plans/2026-12-22-theme-absorption.md)의 견본과 예제 테마 두 개, 견주기 화면과 흡수 전용 스킬은 후속 목표다.
+
+위 체크아웃은 각 차례의 구현 범위다. `main`의 머지 기록은 별도로 읽는다. [구조와 불변식](architecture.md), [도메인 모델](domain.md), [검증](verification.md)은 현재 실재와 채택한 목표를 구분한다.
 
 아직 결정하지 않은 열린 질문이 2가지 있다. 화면 공용 코드의 자리, 충돌을 푸는 절차, 구조 규칙의 세부, 쓰기가 끊기거나 겹칠 때의 상태, 역할 표가 패키지에 거는 범위는 2026-12-12에 [ADR-0017](../adr/0017-hub-ui-base.md), [ADR-0018](../adr/0018-catch-up-in-experiment.md), [ADR-0019](../adr/0019-structure-rule-details.md), [ADR-0020](../adr/0020-interrupted-write-boundaries.md), [ADR-0021](../adr/0021-role-table-scope-and-browser-wiring.md)로 정했다.
 

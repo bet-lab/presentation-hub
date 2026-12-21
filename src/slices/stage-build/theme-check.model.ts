@@ -187,6 +187,17 @@ export class ThemeFontFaceName {
 	) {}
 }
 
+/** theme-font-face-duplicate. 먼저 선언한 규칙과 글꼴 선택 서술자가 같다 */
+export class ThemeFontFaceDuplicate {
+	declare private readonly nominal: void;
+	constructor(
+		readonly theme: ThemeName,
+		readonly line: CssLine,
+		readonly first: CssLine,
+		readonly family: CssText
+	) {}
+}
+
 /** theme-resource-name. @keyframes 이름에 <테마 id>__ 가 없다 */
 export class ThemeKeyframesName {
 	declare private readonly nominal: void;
@@ -368,6 +379,7 @@ export type ThemeProblem =
 	| ThemeOuterValueFunction
 	| ThemeGlobalKeyword
 	| ThemeSceneVar
+	| ThemeFontFaceDuplicate
 	| ThemeFontFaceName
 	| ThemeKeyframesName
 	| ThemeForeignFontFamily

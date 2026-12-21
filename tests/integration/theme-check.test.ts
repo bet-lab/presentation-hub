@@ -68,6 +68,17 @@ const MADE: Record<string, { css: (id: string) => string; rules: string[] }> = {
 		css: (id) => themeCss(id, `${themeRoot(id)} {\n\t--font-heading: Pretendard, sans-serif;\n}\n`),
 		rules: ['theme-font-family']
 	},
+	// 원천이 달라도 같은 글꼴을 고르는 규칙이면 두 파일을 가를 수 없다.
+	'duplicate-face': {
+		css: (id) => themeCss(id, ['a', 'b'].map((name) =>
+			`@font-face { font-family: ${id}__sans; src: url(${name}.woff2); }`
+		).join('\n')),
+		rules: ['theme-font-face-duplicate']
+	},
+	'escaped-time': {
+		css: (id) => themeCss(id, `${themeRoot(id)} .x { animation: 1s \\31 s; }`),
+		rules: ['theme-animation-name']
+	},
 	// 글꼴 src 가 없는 파일과 폴더를 부른다
 	'missing-font': {
 		css: (id) =>
