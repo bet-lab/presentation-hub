@@ -1,6 +1,7 @@
 /** 실제 빌더와 저장소를 함께 돌린다. 브라우저 비교 결과만 고정해 저장과 게시 순서를 제어한다. */
+import { spawnSync } from 'node:child_process';
 import { readdirSync, readlinkSync, writeFileSync } from 'node:fs';
-import { readFile, readlink, rename } from 'node:fs/promises';
+import { readFile, readlink, realpath, rename, stat, symlink, unlink, utimes, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { expect, it, type TestContext } from 'vitest';
 import { bakePorts } from '../../src/apps/cli/bake-ports.ts';
@@ -104,4 +105,92 @@ it('마지막 매체 확인에서 C로 저장하면 B를 게시하지 않고 A�
 	expect(final).not.toBe(first);
 	expect([...seen].every((name) => name === first || name === final)).toBe(true);
 	expect(await readFile(join(dir, 'latest/deck.html'), 'utf8')).toContain('"title":"C"');
+});
+
+it('운영 중 같은 크기로 손상된 ZIP을 목록 요청 없이 알리고 누락 파일도 다시 굽는다', async (ctx) => {
+	const { dir, revisions, status } = await start(ctx);
+	const pointer = join(dir, '.current');
+	const zip = join(dir, 'latest/deck.zip');
+	const first = await readlink(pointer);
+	const before = await status();
+	const bytes = await readFile(zip);
+	const attrs = await stat(zip);
+	bytes[0] ^= 1;
+	const lastNotice = revisions.at(-1);
+	await writeFile(zip, bytes);
+	await utimes(zip, attrs.atime, attrs.mtime);
+	await expect.poll(() => revisions.at(-1), { timeout: 5000 }).not.toBe(lastNotice);
+	expect((await status())?.state).toBe('checking');
+	await expect.poll(status, wait).toEqual(before);
+	const second = await readlink(pointer);
+	expect(second).not.toBe(first);
+	expect((await readFile(zip))[0]).toBe(0x50);
+	await unlink(zip);
+	expect((await status())?.state).toBe('checking');
+	await expect.poll(status, wait).toEqual(before);
+	expect(await readlink(pointer)).not.toBe(second);
+	expect((await readFile(zip))[0]).toBe(0x50);
+});
+
+it('완료 기록과 게시 링크를 교체하면 바로 판정을 거두고, 원상복구하면 같은 판을 다시 검증한다', async (ctx) => {
+	const { dir, status, media } = await start(ctx);
+	const pointer = join(dir, '.current');
+	const first = await readlink(pointer);
+	const before = await status();
+	const record = join(dir, 'latest/completion.json');
+	const original = await readFile(record);
+	const unchanged = new Set<string>();
+	media.check = async () => { unchanged.add('매체 재검사'); };
+	for (let i = 0; i < 3; i++) expect(await status()).toEqual(before);
+	expect(unchanged.size).toBe(0);
+	await writeFile(record, '{}');
+	expect((await status())?.state).toBe('checking');
+	await writeFile(record, original);
+	await expect.poll(status, wait).toEqual(before);
+	const latest = join(dir, 'latest');
+	await unlink(latest);
+	await symlink('unknown', latest);
+	expect((await status())?.state).toBe('checking');
+	await unlink(latest);
+	await symlink('.current/latest', latest);
+	await expect.poll(status, wait).toEqual(before);
+	expect(await readlink(pointer)).toBe(first);
+});
+
+it('다른 프로세스가 같은 입력의 실패판을 게시하면 기존 판정을 회수하고 실패 자리와 마지막 통과본을 유지한다', async (ctx) => {
+	const { dir, roots, cacheDir, dataDir, status, revisions } = await start(ctx);
+	const latest = join(dir, 'latest');
+	const passed = await realpath(latest);
+	const stored = JSON.parse(await readFile(join(latest, 'completion.json'), 'utf8'));
+	const url = new URL('../../src/slices/stage-build/bake-store.server.ts', import.meta.url);
+	const lastNotice = revisions.at(-1);
+	const other = spawnSync(process.execPath, ['--input-type=module', '-e', `
+		import { withBakeStaging } from '${url.href}';
+		import { copyFile, readFile } from 'node:fs/promises';
+		import { join } from 'node:path';
+		const dir = ${JSON.stringify(passed)};
+		const { inputHash, segmentIds, htmlHash, zipHash, verdict } = JSON.parse(await readFile(join(dir, 'completion.json'), 'utf8'));
+		const { comparison } = verdict;
+		comparison.ok = false;
+		comparison.failures = [{
+			format: 'folder', stop: 0, segmentId: segmentIds[0], phase: 'compare',
+			message: '화면 차이', pixels: 1, channel: 255, evidence: null
+		}];
+		const input = {
+			...${JSON.stringify({ ...roots, id, cacheDir, dataDir })},
+			sources: [], inputHash, segmentIds, hasPlaceholder: false, version: comparison.version
+		};
+		const result = await withBakeStaging(input, async (out) => {
+			for (const name of ['deck.html', 'deck.zip']) await copyFile(join(dir, name), join(out, name));
+			return { htmlHash, zipHash, verdict };
+		}, () => true);
+		if (!result) throw new Error('게시하지 못했다');
+	`], { encoding: 'utf8', timeout: 10_000 });
+	expect(other.status, other.stderr).toBe(0);
+	const failed = await realpath(latest);
+	expect(failed).not.toBe(passed);
+	await expect.poll(() => revisions.at(-1), { timeout: 5000 }).not.toBe(lastNotice);
+	await expect.poll(status, wait).toEqual({ input: stored.inputHash, state: 'failed', different: [1] });
+	expect(await realpath(latest)).toBe(failed);
+	expect(await realpath(join(dir, 'last-passed'))).toBe(passed);
 });

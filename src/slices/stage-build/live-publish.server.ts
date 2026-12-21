@@ -3,7 +3,7 @@ import { runAutoBake } from './auto-bake-process.server.ts';
 import { outsideSources } from './bake-output.server.ts';
 import type { BakeJob } from './bake-queue.server.ts';
 import { protectedRoots, type BakeSourcePorts, type Roots } from './bake-sources.server.ts';
-import { restoreBake, withBakeStaging, type BakeComparisonJson, type BakeCompletionJson } from './bake-store.server.ts';
+import { publicationStamp, restoreBake, withBakeStaging, type BakeComparisonJson, type BakeCompletionJson } from './bake-store.server.ts';
 import type { LiveInput } from './live-input.server.ts';
 
 export type LiveVerifier = {
@@ -46,16 +46,21 @@ export function bakeStatus(record: BakeCompletionJson): BakeStatusJson {
  */
 export async function publishLive(
 	o: PublishOptions, job: BakeJob, source: LiveInput, confirm: () => Promise<string | null>, unchanged: () => boolean
-): Promise<BakeStatusJson | 'busy' | 'changed' | 'rebuild' | null> {
+): Promise<{ bake: BakeStatusJson; stamp: string } | 'busy' | 'changed' | 'rebuild' | null> {
 	const { hubRoot, contentRoot, cacheDir, cachePath, dataDir, verifier } = o;
 	const { id, signal } = job;
 	const { segmentIds, hasPlaceholder } = source;
 	const roots = { hubRoot, contentRoot };
 	const sources = await protectedRoots(roots, o);
 	if (await outsideSources(cachePath, sources) !== cacheDir) throw new Error('캐시 폴더가 바뀌었다');
-	const current = async () => job.isCurrent() && await confirm() !== null && job.isCurrent();
+	// 복원·비교 중 다른 프로세스가 게시하면 그 판을 다시 검증한다. 직접 게시했을 때만 기준을 옮긴다.
+	let stamp = publicationStamp(o, id);
+	const current = async () => job.isCurrent() && await confirm() !== null && job.isCurrent() && stamp === publicationStamp(o, id);
 	if (!await current()) return 'changed';
-	const input = { ...roots, id, cacheDir, dataDir, sources, inputHash: source.input, segmentIds, hasPlaceholder, version: await verifier.version() };
+	const input = {
+		...roots, id, cacheDir, dataDir, sources, inputHash: source.input, segmentIds, hasPlaceholder,
+		version: await verifier.version(), onPublish: () => { stamp = publicationStamp(o, id); }
+	};
 	const restored = await restoreBake(input);
 	let retry: 'busy' | 'rebuild' | undefined;
 	const result = restored ?? await withBakeStaging(input, async (stagingDir) => {
@@ -88,5 +93,5 @@ export async function publishLive(
 	}, current, unchanged);
 	if (!job.isCurrent()) return null;
 	if (retry) return retry;
-	return result && await current() ? bakeStatus(result) : 'changed';
+	return result && stamp && await current() ? { bake: bakeStatus(result), stamp } : 'changed';
 }

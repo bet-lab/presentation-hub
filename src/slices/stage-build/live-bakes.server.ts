@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { createBakeQueue, type BakeJob } from './bake-queue.server.ts';
+import { publicationStamp } from './bake-store.server.ts';
 import { deckStamp, watchBakeInputs, type BakeChangeJson } from './bake-watch.server.ts';
 import { buildNotice, greeting, sceneMetasOf, type BuildNoticeJson, type DeckIssueJson, type GenerationsJson, type SceneMetaListJson } from './generation.wire.ts';
 import { inputOf, mediaStamp, type OpenedInput, readLiveInput, renderKey, type InputPorts, type LiveInput } from './live-input.server.ts';
@@ -27,7 +28,7 @@ type Options = PublishOptions & InputPorts & {
 	publish(notice: BuildNoticeJson | Notice): void;
 };
 
-type Entry = { source: LiveInput; status: BakeStatusJson; stamp: string | undefined };
+type Entry = { source: LiveInput; status: BakeStatusJson; stamp: string | undefined; publication?: string };
 const checking = (input: string): BakeStatusJson => ({ state: 'checking', input, different: [] });
 
 /** 파일 경로로 먼저 거둔다. 공용 청크처럼 빌드하기 전에는 알 수 없는 변화는 다음 세대의 실제 서명으로 가린다. */
@@ -81,7 +82,10 @@ export function createLiveBakes(o: Options) {
 		if (closed) return;
 		console.error('덱을 자동으로 굽지 못했다', id, error);
 		const entry = entries.get(id);
-		if (entry) entry.status = { ...checking(entry.source.input), state: 'failed' };
+		if (entry) {
+			entry.status = { ...checking(entry.source.input), state: 'failed' };
+			entry.publication = publicationStamp(o, id);
+		}
 		changed();
 	};
 
@@ -111,7 +115,8 @@ export function createLiveBakes(o: Options) {
 			refresh(id);
 			return;
 		}
-		entry.status = result;
+		entry.status = result.bake;
+		entry.publication = result.stamp;
 		changed();
 	};
 	const queue = createBakeQueue({ run, onError: failure });
@@ -121,7 +126,10 @@ export function createLiveBakes(o: Options) {
 		if (closed) return Promise.resolve();
 		queue.cancel(id);
 		const old = entries.get(id);
-		if (old) old.status = checking(old.source.input);
+		if (old) {
+			old.status = checking(old.source.input);
+			delete old.publication;
+		}
 		const work = Promise.resolve().then(async () => {
 			// onChange 는 세대가 예약되기 직전에 온다. 이 마이크로태스크부터 그 예약을 기다릴 수 있다.
 			await generations.idle();
@@ -158,6 +166,15 @@ export function createLiveBakes(o: Options) {
 		if (old) changed();
 		return track(work);
 	}
+
+	/** 열린 화면에도 저장소 변경을 알린다. 값이 달라진 덱만 판정을 거두고 큐에서 파일 해시까지 다시 본다. */
+	function checkPublications(): void {
+		for (const [id, entry] of entries) {
+			if (entry.publication !== undefined && entry.publication !== publicationStamp(o, id)) void refresh(id);
+		}
+	}
+	const publications = setInterval(checkPublications, 250);
+	publications.unref();
 
 	/** 감시 오류·이름 없는 알림·시작 때만 전체를 다시 연다. 삭제된 덱도 이전 역색인에서 걷는다. */
 	async function scan() {
@@ -221,6 +238,7 @@ export function createLiveBakes(o: Options) {
 				if (!entry) return reading.get(id) ?? refresh(id);
 				if (!reading.has(id) && entry.stamp !== deckStamp(contentRoot, id)) return refresh(id);
 			}));
+			checkPublications();
 			return {
 				generation: current.generation?.manifest.id ?? null, revision, unreadable: list.unreadable,
 				decks: list.decks.map((deck) => ({ ...deck, bake: entries.get(deck.id)?.status ?? checking(deck.id) }))
@@ -229,6 +247,7 @@ export function createLiveBakes(o: Options) {
 		close() {
 			return closing ??= (async () => {
 				closed = true;
+				clearInterval(publications);
 				watch?.close();
 				await Promise.all([queue.close(), generations.close(), o.verifier.close(), ...pending]);
 			})();
