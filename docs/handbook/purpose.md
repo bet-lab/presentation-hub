@@ -92,6 +92,8 @@ Handbook은 현재 규칙과 그 이유, 제약의 정본이다. 아직 구현�
 
 **차례 6 체크아웃.** [공통 캡처](architecture.md#짓는-차례-6-공통-캡처)가 라이브와 작업 공간에서 덱과 지정한 테마를 연다. PDF와 장면 검사는 같은 촬영 절차로 실패한 자리를 알린다. 덱과 장면 목록은 [썸네일](architecture.md#짓는-차례-6-썸네일)을 받고, 덱의 모든 정지 자리를 번호로 청할 수 있다. 라이브에서는 [자동 굽기와 동치](architecture.md#짓는-차례-6-자동-굽기와-동치)가 HTML과 ZIP을 만들고 모든 정지 자리를 대조한다. 덱 목록에 발표 가능 여부를 보이고, 발표자 보기에서는 열린 뒤 입력이 달라졌음을 알린다. 새 전환은 차례 7, 새 체크아웃에서 동기화한 매체로 굽기는 차례 8, 출처 표식의 내보내기 차단을 실증하는 검사는 차례 10이다.
 
+**차례 8 A 체크아웃.** [콘텐츠 쓰기 계획](../superpowers/plans/2026-12-22-content-writing.md)의 첫 묶음이다. 허브가 관리하는 라이브에서 외부 변경을 검토하고, 전체 후보를 검사해 한 커밋으로 받아들이거나 확인한 변경을 버릴 수 있다. [쓰기와 복구](architecture.md#짓는-차례-8-a-라이브-쓰기와-복구)가 중단된 경우 판정할 수 없는 파일은 남긴다. 파일 단위 저장 API는 격리 시험에만 있다. 일반 덱 편집, `hub land`, 서버가 만드는 작업 사본, 원격 동기화는 후속 목표다.
+
 따라서 [구조와 불변식](architecture.md), [도메인 모델](domain.md), [검증](verification.md)에 서술된 구조와 검증 절차는 대부분 채택한 목표다. 각 topic은 현재 실재와 채택한 목표를 구분해 적는다. 1단계의 PR이 머지될 때마다 그 PR이 들인 구조가 현재 실재로 바뀌며, 같은 PR에서 이 표와 관련 topic을 함께 갱신한다. 출처: [ADR-0007](../adr/0007-zero-import-slices-and-wiring.md) 「결과」, [ADR-0009](../adr/0009-production-build-and-stage-generations.md) 「결과」.
 
 아직 결정하지 않은 열린 질문이 2가지 있다. 화면 공용 코드의 자리, 충돌을 푸는 절차, 구조 규칙의 세부, 쓰기가 끊기거나 겹칠 때의 상태, 역할 표가 패키지에 거는 범위는 2026-12-12에 [ADR-0017](../adr/0017-hub-ui-base.md), [ADR-0018](../adr/0018-catch-up-in-experiment.md), [ADR-0019](../adr/0019-structure-rule-details.md), [ADR-0020](../adr/0020-interrupted-write-boundaries.md), [ADR-0021](../adr/0021-role-table-scope-and-browser-wiring.md)로 정했다.

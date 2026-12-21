@@ -27,7 +27,7 @@ ops/macos/install.sh --name <이름> --port <포트> --https-port <포트> [--ch
 - **체크아웃.** 없으면 이 스크립트가 든 체크아웃이다. 서비스의 `WorkingDirectory` 가 이 폴더를 가리키므로, 서비스가 도는 동안 그 체크아웃을 지우지 않는다. 오래 띄울 라이브 허브는 오래 남는 체크아웃(`main`)을 가리키게 한다.
 - **Git 이력이 없는 아카이브.** 세대 키를 계산할 때 허브 판으로 `package.json` 의 `version` 을 쓴다. 같은 버전의 아카이브를 같은 절대 경로에 덮어쓰면 세대 키가 바뀌지 않을 수 있다. 버전을 바꾸거나 다른 위치에 풀고 그 경로를 `--checkout` 으로 지정한다.
 - **내용 폴더.** 없으면 허브의 `examples/content` 다. 생략했을 때도 링크를 푼 절대 경로를 plist 의 `PRESENTATION_CONTENT` 에 기록한다.
-- `--dry-run` 은 확인만 하고, 바꿀 일을 `would:` 줄로, 쓸 plist 를 그 뒤에 낸다.
+- `--dry-run` 은 확인만 하고, 바꿀 일을 `would:` 줄로, 훅 진단값을 제외한 plist 를 그 뒤에 낸다.
 
 스크립트가 하는 일은 차례대로 다음과 같다.
 
@@ -39,6 +39,43 @@ ops/macos/install.sh --name <이름> --port <포트> --https-port <포트> [--ch
 6. 테일넷 HTTPS 주소가 200 으로 답하는지 보고, 서비스의 pid 와 주소를 낸다.
 
 허브 코드를 갱신할 때는 체크아웃이 `main` 을 받은 뒤 같은 명령을 다시 돌린다. 빌드와 재시작 동안에는 허브를 쓸 수 없다. 한 체크아웃으로 서비스를 여럿 띄웠으면(예제 내용용과 실제 내용용처럼) 서비스마다 다시 돌린다. 설치는 체크아웃의 빌드를 새로 쓰지만 그 이름의 서비스만 다시 올리므로, 다시 돌리지 않은 서비스는 옛 빌드를 실은 채로 남는다.
+
+## 전역 훅 전달 확인
+
+기본 Git 훅 경로를 쓰면 이 절을 건너뛴다. `[content-landing] read-only: core.hooksPath`가 서비스 로그에 나오면 기존 전역 설정을 보존한 채 읽기 전용으로 둔다. 아래 조건을 모두 확인할 수 있는 관리자만 쓰기를 활성화한다.
+
+1. 전역 `pre-commit`과 그 훅이 읽거나 실행하는 파일, Git 설정을 검토한다. 모든 저장소와 브랜치에서 공용 `hooks/pre-commit`으로 넘기며 그 훅이 거절하면 커밋도 실패해야 한다. 숨은 분기나 확인하지 못한 의존 파일이 있으면 실행하지 않는다. 진단은 별도 임시 Git에서 실제로 전역 훅을 실행한다. 설치 스크립트와 서버가 자동으로 진단하지 않는다.
+2. 서비스를 실행하는 macOS 계정으로 허브 체크아웃에 들어간다. `id -un`과 `HOME`이 해당 계정과 홈 폴더인지 확인한다. 같은 GUI 로그인 세션에서 `launchctl getenv XDG_CONFIG_HOME`으로 서비스의 설정 여부를 본다. 설정돼 있으면 진단 셸에도 같은 값을 내보내고, 서비스에 없으면 `unset XDG_CONFIG_HOME`으로 진단 셸에서도 뺀다. 경로나 환경 전체를 로그에 복사하지 않는다.
+3. 설치할 때와 같은 옵션으로 미리보기에서 서비스의 `PATH`만 읽는다. 아래 셸 변수에 실제 이름, 포트 두 개와 별도 내용 폴더를 먼저 지정한다. `--checkout`을 쓴다면 해당 폴더에서 실행하고 설치 인자에도 같은 경로를 준다.
+
+   ```bash
+   set +x
+   unset HUB_WRITER_HOOK_PROOF
+   args=(--name "$name" --port "$port" --https-port "$https_port" --content "$content")
+   service_path=$(ops/macos/install.sh "${args[@]}" --dry-run |
+     sed -n '/^<?xml/,$p' |
+     plutil -extract EnvironmentVariables.PATH raw -o - -- -) || exit 1
+   test -n "$service_path" || exit 1
+   (export PATH="$service_path"; command -v git; git --version)
+   ```
+
+   표시된 Git 실행 파일과 버전이 서비스에서 쓸 것과 일치하는지 확인한다. 셸 별칭이나 다른 버전 관리 도구를 거치지 않는다. 진단과 설치 사이에 계정, 두 홈 환경 변수, `PATH`나 Git이 달라지면 다시 확인한다.
+
+4. 신뢰를 확인한 전역 훅의 실제 절대 경로를 `hook`에, 전달을 맡는 파일의 실제 절대 경로를 `helper`에 지정한다. 의존 파일이 더 있으면 인자에 빠짐없이 더한다. 훅 파일 하나만 사용하는 경우에는 그 경로 하나만 준다. 진단 출력은 기기 경로가 든 값 한 줄이다. 아래처럼 셸 추적을 끈 채 변수로만 받아 성공한 경우에만 같은 설치에 전달한다.
+
+   ```bash
+   (
+     set +ax
+     unset proof
+     proof=$(PATH="$service_path" node scripts/verify-writer-hook.ts --trust "$hook" "$helper") || exit 1
+     test -n "$proof" || exit 1
+     HUB_WRITER_HOOK_PROOF="$proof" ops/macos/install.sh "${args[@]}"
+   )
+   ```
+
+설치와 재설치 때 값을 명시한 경우에만 소유자 전용 plist(0600)의 서비스 환경에 넣는다. 기본 예제와 허브 자체에는 넣지 않는다. 미리보기, 설치 기록, 빌드와 시스템 명령에는 전달하지 않는다. plist 전체, 서비스 환경, `launchctl print` 원문은 출력하거나 공유하지 않는다. 이 값을 저장소나 셸 설정에 기록하지 않는다.
+
+전역 설정·경로·파일이 바뀌거나 검증에 실패하면 쓰기를 중단한다. [서버의 쓰기 거절 사유](../docs/handbook/operations.md#전역-훅을-쓰는-기기)를 확인하고, 필요한 경우 관리자가 다시 검토·진단한 뒤 새 값으로 재설치한다. 전달을 그만 쓰려면 변수를 빼고 재설치한다. 기존 설정과 훅을 지우지 않는다.
 
 ## 자리
 
@@ -55,14 +92,14 @@ ops/macos/install.sh --name <이름> --port <포트> --https-port <포트> [--ch
 
 이전 판에 경로 기록이 없으면 설치 당시의 plist 를 읽고 기존 굽기 보관본의 `.current` 링크와 대조한다. 다른 경로 쌍의 보관본이 섞였거나 서비스를 걷은 뒤 plist 가 없어 소유를 확인할 수 없으면 기존 자료를 그대로 두고 `roots/<해시>/` 를 쓴다. 분리할 폴더가 이미 있는데 소유 기록이 없거나 저장 경로에 링크가 있으면 설치를 멈춘다. 자료를 보존한 채 다른 이름과 포트로 설치할 수 있다.
 
-서비스의 환경은 `HOST=127.0.0.1`, `PORT`, `PRESENTATION_CONTENT`, `HUB_CACHE_DIR`, `HUB_DATA_DIR`, `PATH` 다. `PATH` 에는 Node 의 폴더, `pnpm` 과 `git` 의 폴더, 시스템 폴더만 넣는다. 빌더가 내용 폴더의 의존성을 `pnpm` 으로 설치하는데, launchd 의 기본 `PATH` 에는 `pnpm` 이 없다.
+서비스의 기본 환경은 `HOST=127.0.0.1`, `PORT`, `PRESENTATION_CONTENT`, `HUB_CACHE_DIR`, `HUB_DATA_DIR`, `PATH` 다. `PATH` 에는 Node 의 폴더, `pnpm` 과 `git` 의 폴더, 시스템 폴더만 넣는다. 빌더가 내용 폴더의 의존성을 `pnpm` 으로 설치하는데, launchd 의 기본 `PATH` 에는 `pnpm` 이 없다.
 
 ## 상태 보기와 걷기
 
 설치 시 확인하는 HTTPS 응답과 덱의 발표 준비 상태는 별개다. 라이브 덱 목록에서 「발표 가능」을 확인하고 현재 `HUB_DATA_DIR` 아래 `bakes/<덱 id>/latest/`에서 `deck.html` 또는 `deck.zip`을 복사한다. 비교 실패도 최신 판에 남는다. 실패 기록과 이전 통과본을 읽는 법은 [자동으로 구운 파일 확인](../docs/handbook/operations.md#자동으로-구운-파일-확인)을 따른다.
 
 ```sh
-launchctl print gui/$(id -u)/dev.presentation-hub.<이름>   # state, pid
+launchctl print "gui/$(id -u)/dev.presentation-hub.$name" | awk '$1 == "state" || $1 == "pid" { print $1, $3 }'
 tail -f ~/Library/Logs/presentation-hub/<이름>.log
 ops/macos/uninstall.sh --name <이름> [--dry-run]
 ```
