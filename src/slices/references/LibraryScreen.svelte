@@ -34,6 +34,7 @@
 	let focused = $state<string>();
 	let grid: HTMLDivElement | undefined = $state();
 	let panel: HTMLElement | undefined = $state();
+	let linkedItem = untrack(() => query.get('item'));
 	let copied = $state('');
 	let returnKey: string | undefined;
 	let revision = $state(0);
@@ -46,6 +47,16 @@
 	$effect(() => {
 		const id = selectedId;
 		untrack(() => session.open(id));
+	});
+
+	// 주소로 연 상세는 목록이 온 뒤에야 자리가 생긴다. 이미 복원된 위치와 입력 초점은 유지한다.
+	$effect(() => {
+		if (!linkedItem || !panel) return;
+		const linked = selectedId === linkedItem;
+		linkedItem = null;
+		if (linked && matchMedia('(width < 64rem)').matches && window.scrollY === 0 && document.activeElement === document.body) {
+			panel.scrollIntoView({ block: 'start' });
+		}
 	});
 
 	// 첫 인사와 요약이 어느 쪽부터 와도 한 번만 비교한다. 빌드가 끝나기 전에는 빈 세대로 여기지 않는다.
