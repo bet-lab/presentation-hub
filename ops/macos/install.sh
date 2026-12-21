@@ -248,8 +248,9 @@ dns=$("$ts" status --json | "$node_real" -e '
 ')
 [ -n "$dns" ] || fail '이 기기의 테일넷 이름을 읽지 못했다(tailscale status --json 의 Self.DNSName)'
 url="https://$dns:$https_port/"
-# 뿌리(/)는 덱 목록으로 보낸다(307). 보냄을 따라가 끝의 답이 200 인지 본다
-code=$(curl -sSL -o /dev/null -w '%{http_code}' --max-time 15 "$url" || true)
+# 뿌리(/)는 덱 목록으로 보낸다(307). 보냄을 따라가 응답을 끝까지 받은 뒤 최종 상태가 200 인지 본다
+code=$(curl -sSL -o /dev/null -w '%{http_code}' --max-time 15 "$url") ||
+	fail "HTTPS 주소의 응답을 끝까지 받지 못했다(curl 종료 코드 $?): $url"
 [ "$code" = 200 ] || fail "HTTPS 주소가 200 으로 답하지 않는다($code): $url"
 
 echo "서비스: $label (pid $pid), 로그: $log"
