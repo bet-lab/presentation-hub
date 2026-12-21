@@ -1,11 +1,22 @@
 import * as v from 'valibot';
 
-const Change = v.object({
-	path: v.pipe(v.string(), v.nonEmpty()),
-	kind: v.picklist(['added', 'modified', 'deleted', 'mode']),
-	before: v.nullable(v.string()),
-	after: v.nullable(v.string())
-});
+const Mode = v.nullable(v.picklist(['100644', '100755']));
+const Change = v.pipe(
+	v.object({
+		path: v.pipe(v.string(), v.nonEmpty()),
+		kind: v.picklist(['added', 'modified', 'deleted', 'mode']),
+		before: v.nullable(v.string()),
+		after: v.nullable(v.string()),
+		modes: v.optional(v.object({ before: Mode, after: Mode }))
+	}),
+	v.check(({ kind, modes }) => {
+		// Keep accepting the earlier response shape. When modes are present, null means an absent file.
+		if (!modes) return true;
+		return (modes.before === null) === (kind === 'added') &&
+			(modes.after === null) === (kind === 'deleted') &&
+			(kind !== 'mode' || modes.before !== modes.after);
+	})
+);
 const Review = v.object({
 	state: v.picklist(['clean', 'disabled', 'blocked', 'changed']),
 	message: v.string(),

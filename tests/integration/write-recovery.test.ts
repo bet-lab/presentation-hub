@@ -193,6 +193,67 @@ describe('쓰기 큐와 Git 커밋', () => {
 	});
 });
 
+describe('이동 전 요청 취소', () => {
+	it('받아들이기 기록 직후 다른 파일이 바뀌면 기록만 거두고 새 변경 전체를 검토할 수 있다', async () => {
+		const { file, seed, index, journal, open, git } = await fixture();
+		writeFileSync(file(left), 'reviewed');
+		const before = readFileSync(index);
+		const tx = await open(async (step) => {
+			if (step === 'recorded') writeFileSync(file(right), 'another edit');
+		});
+		const review = await tx.inspect();
+		const result = await inWriteQueue(() => tx.resolveExternal({
+			expected: seed, changes: review.changes, message: 'accept', action: 'accept'
+		}));
+		expect(result).toMatchObject({ head: seed, problem: 'conflict' });
+		expect(git('rev-parse', 'HEAD')).toBe(seed);
+		expect(readFileSync(index)).toEqual(before);
+		expect(existsSync(journal)).toBe(false);
+		expect((await tx.inspect()).paths).toEqual([left, right]);
+		expect((await inWriteQueue((await open()).recover)).problem).toBe('external');
+		expect(readFileSync(file(left), 'utf8')).toBe('reviewed');
+		expect(readFileSync(file(right), 'utf8')).toBe('another edit');
+	});
+
+	it.each(['save', 'apply'])('%s의 ref 잠금 경합은 기록을 남기지 않고 다른 Git의 잠금을 보존한다', async (action) => {
+		const { file, seed, journal, open, git, state } = await fixture();
+		const lock = file('.git/refs/heads/main.lock');
+		const commit = git('commit-tree', 'HEAD^{tree}', '-p', seed, '-m', 'apply');
+		const before = state();
+		const tx = await open(async (step) => {
+			if (step === 'recorded') writeFileSync(lock, 'busy', { flag: 'wx' });
+		});
+		const result = await inWriteQueue(() => action === 'apply' ?
+			tx.apply({ expected: seed, commit }) : tx.save({ expected: seed, changes, message: 'save' }));
+		expect(result).toMatchObject({ problem: 'conflict', head: seed });
+		expect(readFileSync(lock, 'utf8')).toBe('busy');
+		expect(existsSync(journal)).toBe(false);
+		expect(state()).toEqual(before);
+		unlinkSync(lock);
+		expect((await tx.inspect()).problem).toBeNull();
+	});
+
+	it.each(['같은 바이트로 교체', '인덱스 변경', '복구 폴더 생성'])('%s 시에는 미이동 기록도 보존한다', async (race) => {
+		const { file, seed, save, git, state, journal } = await fixture();
+		let held: ReturnType<typeof state> | undefined;
+		const result = await save(changes, async (step) => {
+			if (step !== 'recorded') return;
+			if (race === '같은 바이트로 교체') {
+				renameSync(journal, journal + '.saved');
+				writeFileSync(journal, readFileSync(journal + '.saved'));
+			} else if (race === '인덱스 변경') {
+				git('update-index', '--assume-unchanged', left);
+			} else {
+				mkdirSync(file('.git/hub-restore'));
+			}
+			held = state();
+		});
+		expect(result).toMatchObject({ problem: 'conflict', head: seed });
+		expect(existsSync(journal)).toBe(true);
+		expect(state()).toEqual(held);
+	});
+});
+
 describe('프로세스 중단 뒤의 파일과 인덱스', () => {
 	it.each([
 		['candidate', false, false, 0, 0], ['recorded', true, false, 0, 0], ['moved', true, true, 2, 2],

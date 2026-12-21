@@ -6,7 +6,8 @@ import { bindWriter, confirmWriter, recheckWriter } from './writer-guard.server.
 import { checkDeletedDecks } from './deleted-decks.server.ts';
 import { keepsIgnored } from './ignore-rules.server.ts';
 import { advances, blobName, candidate, difference, readCommitted, readIndex, treeOf, type Tree } from './objects.server.ts';
-import { discard, inspect, recordWrite, recover, report, stillCurrent, type WriteProgress } from './recovery.server.ts';
+import { cancelUnmoved, discard, inspect, recordWrite, recover, report, stillCurrent, type WriteProgress } from './recovery.server.ts';
+import { indexSnapshot, sameIndex } from './index-lock.server.ts';
 import { compareDisk, distinctPaths, sameChanges } from './worktree.server.ts';
 import { NoRecord, WriteRecord } from './write.model.ts';
 import { ObjectName, WritePath } from './write.values.ts';
@@ -79,7 +80,7 @@ async function unchanged(
 	return await stillCurrent(site, record.from, recorded ? record : new NoRecord()) && checkDeletedDecks(site, record, after);
 }
 
-/** 두 끝의 실제 경로를 기록하고 비교 후 이동한다. 실패한 ref 갱신은 기록을 지우거나 되돌리지 않는다. */
+/** 이동 전 재검사나 Git의 기대값 갱신에 실패하면 이 호출의 미이동 기록만 회수할 수 있다. */
 async function publish(
 	site: Checkout, from: ObjectName, to: ObjectName, before: Tree, after: Tree,
 	reviewed: readonly FileChange[], progress?: WriteProgress
@@ -93,18 +94,20 @@ async function publish(
 	}
 	const record = new WriteRecord(from, to, paths);
 	await progress?.('candidate');
-	if (!await unchanged(site, record, before, after, reviewed, false)) return report(from, 'conflict');
+	const index = indexSnapshot(site);
+	if (!await unchanged(site, record, before, after, reviewed, false) || !sameIndex(site, index)) return report(from, 'conflict');
 	confirmWriter(site);
-	if (!recordWrite(site, record)) return report(from, 'conflict');
+	const owns = recordWrite(site, record);
+	if (!owns) return report(from, 'conflict');
 	await progress?.('recorded');
-	if (!await unchanged(site, record, before, after, reviewed, true)) return report(await readHead(site), 'conflict');
+	if (!await unchanged(site, record, before, after, reviewed, true) || !sameIndex(site, index) || !owns()) {
+		return cancelUnmoved(site, record, owns, index, before, after);
+	}
 	confirmWriter(site);
 	try {
 		await moveBranch(site.root, site.ref, from.text, to.text);
-	} catch (error) {
-		const current = await readHead(site);
-		if (current.text !== from.text) return report(current, 'conflict');
-		throw error;
+	} catch {
+		return cancelUnmoved(site, record, owns, index, before, after);
 	}
 	await progress?.('moved');
 	await recheckWriter(site);
