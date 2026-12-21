@@ -224,7 +224,7 @@ test.describe('기본 장면', () => {
 		await page.goto(`${hub.url}/scenes/`);
 		await expect(page.getByTestId('build-error')).toHaveCount(0);
 		for (const scene of SCENES) {
-			await page.getByTestId('scene-item').filter({ hasText: new RegExp(`^${scene}$`) }).click();
+			await page.locator(`[data-testid="scene-item"][data-scene-id="${scene}"]`).click();
 			await expect(page.getByTestId('scene-player')).toHaveAttribute('data-mounted', scene);
 		}
 
