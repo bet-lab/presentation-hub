@@ -11,7 +11,7 @@
 - `stage/move-drawing.client.ts`의 `paint`가 지금 구간을 놓으면 캡처의 `seek(i)`가 끝난다. `trySettle`이 구간마다 불러오기와 그리기의 약속을 모으고, `ready.client.ts`의 `settle`이 앞·지금·뒤 구간과 글꼴·프레임 둘을 기다린다. 불러오기와 준비의 한도는 각각 15초다. 변경 전 `capture.spec.ts`에서 같은 실패가 세 위치의 구간 id로 구별되고, 시간 초과 때 기다리던 앞뒤 구간만 보고되는 것을 확인했다. PR 2에서 전환을 시작하기 전에 기다릴 대상은 이 셋 중 두 구간이다.
 - `/decks/<id>/capture`와 `/w/<이름>/decks/<id>/capture`에서 쓰는 문서를 구운 HTML·압축을 푼 ZIP의 `#capture`와 비교한다. `capture/index.server.ts`의 `createBakeVerifier(engine).compare`와 `tests/e2e/bake-equivalence.spec.ts`를 쓴다. 허브와 두 형식의 비교는 RGBA 차이 0픽셀, 문서별 반복 촬영은 128픽셀 이내이면서 채널 차이 4 이하다. `builder.server.ts`의 `render-v2:` 세대에서 플레이어·사용한 장면·테마(글꼴 경로와 바이트 포함)의 서명은 `live-input.server.ts`의 `renderKey`와 `thumbnail.server.ts`의 서명 양쪽에 들어간다. `bake-command.server.ts`는 이미 모든 전환 이름을 빌더에 넘긴다.
 - `deck-catalog/media-refs.server.ts`의 `segmentMediaUses`가 선언된 칸과 목록을 걷는다. 플레이어의 덱 입력에도 `readExpanderInput`으로 검사하는 장면 메타와 중첩 칸 선언이 있다. PR 1은 이 선언과 판을 옮긴 구간의 내용으로 같은 참조를 모은다. 부트 값에 구간별 목록을 중복해 싣지 않는다. 허브와 두 구운 형식에서 원본을 실제 주소로 바꾸는 길은 `derivedMediaResolver`다.
-- `stageScreen`의 장면에는 id·청크·스타일·미리보기가 있다. `SceneList.svelte`는 선택한 장면 한 개에 `loadMessage`를 보내며 카드 그림은 `/scenes/<id>/thumbnail`에 세대와 갱신 번호를 붙여 받는다. 작업 공간에서는 그 경로 앞에 `/w/<이름>`이 붙는다. 썸네일 서명은 플레이어·장면·테마·실제 매체와 첫 화면과 목표 화면에서 기다리는 앞·지금·뒤 구간의 입력·쪽 틀까지 본다. PR 4 착수 때 이 화면과 빌드 알림을 다시 찍어 비교한다.
+- `stageScreen`의 장면에는 id·청크·스타일·미리보기가 있다. `SceneList.svelte`는 선택한 장면 한 개에 `loadMessage`를 보내며 카드 그림은 `/scenes/<id>/thumbnail`에 세대와 갱신 번호를 붙여 받는다. 작업 공간에서는 그 경로 앞에 `/w/<이름>`이 붙는다. 썸네일 서명은 플레이어·장면·테마·실제 매체와 첫 화면과 목표 화면에서 기다리는 앞·지금·뒤 구간의 입력·쪽 틀까지 본다. 여기까지가 차례 6의 동작이다. 이후의 목록과 빌드 알림은 [PR 4](#pr-4-장면을-훑고-원본과-변형을-견준다)에서 다룬다.
 
 ## PR 1. 다음 구간을 준비하고 밀기와 확대를 그린다
 
@@ -85,16 +85,22 @@
 
 - [2단계의 미룬 것](2026-12-13-stage-2-playback.md)과 [앞 묶음의 배정](2026-12-18-deck-work-first.md)을 함께 닫는다. `scene-catalog/scan.server.ts`·`catalog.wire.ts`·`collect.decide.ts`에서 무관한 비정상 파일 하나로 목록 전체를 거절하지 않게 한다. 넘어간 항목과 이유를 구분해 내부의 모호한 `null`을 걷고, 뿌리 밖을 가리키는 링크는 따라가지 않고 상대 이름과 사유만 알린다. 중복 id·진입점 둘은 계속 거절한다. 빌드 목록의 id 정렬은 유지하고 화면에서만 원본과 변형을 모은다.
 - `stage-build/builder.server.ts`와 `generation.wire.ts`에서 컴파일 오류의 파일을 실제 장면에 대응시킬 수 있으면 `scene`에 id를 싣는다. 공통 코드·설치 오류는 전체 알림으로 둔다. 빌드 실패는 마지막 성공 세대를 유지하고 실패한 장면 카드에만 이유를 보인다. 처음 실패해 성공 세대가 없을 때와 새 장면이라 예전 카드가 없을 때도 해당 이름과 이유를 읽을 수 있어야 한다. 미리보기·썸네일·실행 오류 때문에 다른 카드나 짝의 정상 화면을 내리지 않는다.
-- `stageScreen`의 장면 배열은 현재 id·청크·스타일·미리보기만 보낸다. `ScreenSceneJson` 양쪽에 `name`·`variantOf`·기본 멈춤점과 같은 내용으로 그릴 수 있는지 판정할 정보를 보탠다. 차례 6의 썸네일과 지연 로딩을 카드 격자에 쓴다. 빈 목록은 기존 장면 작성 문서로 잇는다.
+- `stageScreen`의 장면 배열이 보내던 id·청크·스타일·미리보기에 더해 `ScreenSceneJson` 양쪽에 `name`·`variantOf`·기본 멈춤점과 같은 내용으로 그릴 수 있는지 판정할 정보를 보탠다. 차례 6의 썸네일과 지연 로딩을 카드 격자에 쓴다. 빈 목록은 기존 장면 작성 문서로 잇는다.
 
 ### 선택과 조작
 
 1. `SceneList.svelte`·`SourcedSceneList.svelte`에서 `?scene=` 선택과 작업 공간 경로를 지킨다. 원본을 고르면 무대 하나, 변형을 고르면 원본을 왼쪽, 고른 변형을 오른쪽에 같은 크기로 둔다. 나머지는 그림만 둔다. 원본의 미리보기 객체 하나를 두 장면의 칸 선언에 대조하고 같은 값·진행도·시각·씨앗·기본 테마·논리 캔버스를 보낸다. 원본이 없거나 내용이 맞지 않으면 그 이유를 보이고 단독으로 열 수 있게 한다. 서로 다른 내용을 비교로 표시하지 않는다.
 2. 허브 토큰과 bits-ui의 손잡이 하나인 진행도 막대를 쓴다. 0부터 1까지 멈춤점 사이도 끌 수 있다. 키보드 미세 이동과 처음·끝, 현재 백분율을 제공한다. 두 화면의 시각과 씨앗은 0에 고정하고 진행도만 바꾼다. 원본의 실제 기본 멈춤점은 눈금으로만 표시한다. 공통 미리보기의 등장 번호도 이 기준으로 함께 푼다. 끄는 동안 방문 기록이 늘지 않게 하고 선택·뒤로 가기·새로고침 뒤 주소와 화면을 대조한다.
-3. `stage/player.client.ts`의 `showLoad`는 매번 새로 올린다. 첫 `load` 뒤에는 `stage/message.wire.ts`와 `scene-catalog/catalog.wire.ts`에 진행도 갱신 명령과 답을 정의해 기존 `mounted.update`를 쓴다. 처음 올린 번호와 갱신 순번을 구분한다. 프레임마다 마지막 입력만 보내고 올리기 도중의 마지막 값도 반영한다. 각 틀의 출처·보낸 창·문서·번호를 확인한다. `player-documents.svelte.ts`와 `player-frame.wire.ts`로 새 문서가 읽힌 뒤에만 보내고, `generation-sync.client.ts`의 새 세대 알림은 화면당 하나로 둔다. 뜨던 중 교체된 문서의 답과 해제한 틀의 뒤늦은 실패는 버린다.
+3. `stage/player.client.ts`의 `showLoad`는 처음 올릴 때 쓴다. 첫 `load` 뒤에는 `stage/message.wire.ts`와 `scene-catalog/catalog.wire.ts`에 진행도 갱신 명령과 답을 정의해 기존 `mounted.update`를 쓴다. 처음 올린 번호와 갱신 순번을 구분한다. 프레임마다 마지막 입력만 보내고 올리기 도중의 마지막 값도 반영한다. 각 틀의 출처·보낸 창·문서·번호를 확인한다. `player-documents.svelte.ts`와 `player-frame.wire.ts`로 새 문서가 읽힌 뒤에만 보내고, `generation-sync.client.ts`의 새 세대 알림은 화면당 하나로 둔다. 뜨던 중 교체된 문서의 답과 해제한 틀의 뒤늦은 실패는 버린다.
 4. `src/hub-ui/parts/CoveredFrame.svelte`가 기본으로 입력을 받는다. `EmbedPage.svelte`에서 쓰는 `interactive`를 명시적으로 켠 한쪽만 직접 조작한다. 끄거나 장면을 바꾸면 덮개와 허브 초점을 되돌린다. 기본 모드에서 키·끌기·메뉴·파일 떨어뜨리기의 기존 동작을 지킨다.
 
 **확인**  라이브와 `/w/<이름>/scenes/`에서 다른 미리보기 내용을 가진 변형, 원본 없음·불일치, 빠른 끌기·반복 선택·세대 변경·컴파일 실패와 복구·감시 종료를 일으킨다. `scene-list`, `scene-watch`, `view-state`, `workspaces`, `embed-input`, `hub-shell`, `hub-a11y` 시험에서 두 틀의 내용과 진행도, 다시 올린 횟수, 초점 이동과 틀 해제를 확인한다. axe의 serious·critical 위반은 0건이어야 한다.
+
+### 구현과 확인 범위
+
+- [장면 화면](../../handbook/architecture.md#짓는-차례-7-장면-비교)은 위쪽에 접이식 카드 격자를 둔 B안이다. 1440×900에서 각 무대 너비가 왼쪽 목록을 둔 안의 470px에서 582px로 늘었다. 1100×800에서는 412px, 1920×1080에서는 822px, 목록을 접고 시작하는 390×844에서는 179px다. 비교할 때 두 무대의 크기는 같다.
+- `scene-screen` 계약이 단독 미리보기 오류와 원본 입력으로 비교할 수 있는지를 따로 검사한다. 원본 입력을 쓰는 두 장면은 등장 번호도 원본의 기본 멈춤점으로 푼다. 변형 카드는 변형 자신의 그림을 보여 준다. 단독 보기로 바꾸면 그 장면의 입력으로 돌아가고 진행도는 0에서 시작한다.
+- `scene-compare.spec.ts`와 `scene-list.spec.ts`가 실제 플레이어 수, 공통 입력과 진행도, 단독 보기, 키보드와 초점, 오류 격리와 복구를 본다. 메시지 거절과 늦은 답은 `player-messages` 계약과 `preview.test.ts`에서 확인한다. `hub-a11y.spec.ts`는 장면 그림 하나를 받지 못해도 다른 카드와 무대가 남은 허브 화면을 두 색상 모드에서 검사한다. [검증](../../handbook/verification.md#4단계-발표-완성)에 시험 범위와 남은 작업을 적었다.
 
 ## PR 5. 장면별 프레임 시간을 재고 발표를 끝까지 확인한다
 
@@ -106,7 +112,7 @@
 
 - 시안과 계획은 위임받은 검토자가 고른다. 화면을 바꾸는 PR마다 실제 렌더를 같은 배율로 왼쪽에 현재, 오른쪽에 후보 순으로 둔다. 허브는 1440×900 밝게·어둡게, 1100×800·1920×1080 밝게, 발표는 1280×720·1280×800, 발표자 보기는 1440×900·1280×800을 확인한다. 비교용은 기기 배율 3에서 바뀐 요소마다 양쪽에 같은 번호와 2px 주황 점선을 4~5px 밖에 두고, 확대 컷과 잰 값·차이 목록·원본·직접 조작할 수 있는 Tailnet HTTPS 주소를 검토자에게 준다. 주소와 화면 자원의 응답·접근을 실제로 확인한다. 공개 PR에는 공개 예제의 비교 그림만 쓴다.
 - 밀기·확대와 DOM·캔버스 모핑의 시작·중간·끝을 나란히 놓고, 정상·한 짝 누락·교차·도중 취소를 실제 속도로 녹화한다. 새 자유 배치 장면과 진행도 비교 화면도 보인다. 링크·버튼의 기본·호버·키보드 초점을 확인한다. 제품 화면과 대체 글에는 제작 메모, 링크 글 옆 장식 화살표, 둥근 상자의 한쪽 강조선을 두지 않는다. 번호와 점선은 검토 사본에만 둔다.
-- [검증](../../handbook/verification.md)의 공통·문서·코드 관문과 해당 단계 항목을 적용한다. 슬라이스 사이는 배선이 공개 면을 잇는다. 메타·구간 계획·메시지·부트 값이 바뀌면 양쪽 포트와 `tests/contract/`의 `scene-meta`, `stage-ports`, `playback`, `player-messages`, `player-boot`, `scene-check-ports`, `capture-ports`, `baked-deck`, `auto-bake`, `bake-verifier` 등 해당 계약과 거절 시험을 같은 PR에서 맞춘다. 플레이어에 허브 스타일이나 SvelteKit을 들이지 않는다.
+- [검증](../../handbook/verification.md)의 공통·문서·코드 관문과 해당 단계 항목을 적용한다. 슬라이스 사이는 배선이 공개 면을 잇는다. 메타·구간 계획·메시지·부트 값이 바뀌면 양쪽 포트와 `tests/contract/`의 `scene-meta`, `scene-screen`, `stage-ports`, `playback`, `player-messages`, `player-boot`, `scene-check-ports`, `capture-ports`, `baked-deck`, `auto-bake`, `bake-verifier` 등 해당 계약과 거절 시험을 같은 PR에서 맞춘다. 플레이어에 허브 스타일이나 SvelteKit을 들이지 않는다.
 - 각 PR에서 바뀐 사실을 Handbook의 해당 topic과 `index.md`에 맞춘다. `skills/authoring-scenes/SKILL.md`에는 DOM·캔버스 앵커, 변형과 미리보기, 준비·매체·새 칸 선언을, `skills/authoring-decks/SKILL.md`에는 전환·대체 교차와 자유 배치 작성법을 적는다. 로드맵과 앞 계획에서 실제로 닫은 항목만 갱신한다. 문서의 링크, catalog 역할, 공개 가능한 내용인지 확인한다. 승인된 설계가 달라지면 [변경 흐름](../../handbook/operations.md)에 따라 설계 변경을 먼저 다룬다.
 - PR을 열기 전 마지막 커밋을 독립 검토한다. 머지 직전에 로컬에서 아래 전체 명령을 실행하고 CI의 `check`·`e2e-chrome`·`e2e-webkit`을 확인한다. 실제 Safari 실행과 손 점검은 하지 않는다.
 
