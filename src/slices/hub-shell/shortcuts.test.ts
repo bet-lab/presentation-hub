@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { readKeyPress, type KeyEventJson } from './key-press.wire.ts';
-import { DECKS, SCENES } from './pages.values.ts';
+import { DECKS, LIBRARY, SCENES } from './pages.values.ts';
 import { shortcutFor } from './shortcut.decide.ts';
 import {
 	ModifierKeyLabel,
@@ -148,4 +148,13 @@ describe('단축키 표', () => {
 		for (const platform of ['MacIntel', 'macOS', 'iPhone', 'iPad']) expect(ModifierKeyLabel.forPlatform(platform).text, platform).toBe('⌘');
 		for (const platform of ['Win32', 'Linux x86_64', '']) expect(ModifierKeyLabel.forPlatform(platform).text, platform).toBe('Ctrl');
 	});
+});
+
+it('참고 본문에서만 / 로 참고 검색에 초점을 옮긴다', () => {
+	const search = (more: Partial<KeyEventJson>) =>
+		shortcutFor(readKeyPress(press({ key: '/', code: 'Slash', ...more })), shortcutsOf(LIBRARY));
+	expect(search({})?.label).toBe('참고 검색');
+	for (const place of ['field', 'layer', 'sidebar'] as const) expect(search({ place })).toBeNull();
+	expect(search({ isComposing: true })).toBeNull();
+	expect(hit({ key: '/', code: 'Slash' })).toBeNull();
 });

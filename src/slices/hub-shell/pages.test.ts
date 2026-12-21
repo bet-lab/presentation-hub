@@ -1,28 +1,32 @@
 import { describe, expect, it } from 'vitest';
-import { DECKS, PAGES, SCENES, pageAt } from './pages.values.ts';
+import { DECKS, LIBRARY, PAGES, SCENES, pageAt } from './pages.values.ts';
 
 describe('페이지 목록', () => {
-	it('페이지 목록은 덱과 장면이다', () => {
+	it('페이지 목록은 덱, 장면, 참고다', () => {
 		expect(PAGES.map((page) => [page.id.name, page.label])).toEqual([
 			['decks', '덱'],
-			['scenes', '장면']
+			['scenes', '장면'],
+			['library', '참고']
 		]);
 	});
 
 	it('페이지마다 라이브와 작업 공간의 링크를 지을 경로 이름을 갖는다', () => {
 		expect([DECKS.route.live.id, DECKS.route.workspace.id]).toEqual(['/(hub)/(live)/decks', '/(hub)/w/[name]/decks']);
+		expect([LIBRARY.route.live.id, LIBRARY.route.workspace.id]).toEqual(['/(hub)/(live)/library', '/(hub)/w/[name]/library']);
 		expect([SCENES.route.live.id, SCENES.route.workspace.id]).toEqual(['/(hub)/(live)/scenes', '/(hub)/w/[name]/scenes']);
 	});
 
 	it('지금 페이지는 그 페이지의 경로 이름과 그 아래다', () => {
 		expect(pageAt('/(hub)/(live)/decks')).toBe(DECKS);
 		expect(pageAt('/(hub)/(live)/decks/[id]/edit')).toBe(DECKS);
+		expect(pageAt('/(hub)/(live)/library')).toBe(LIBRARY);
 		expect(pageAt('/(hub)/(live)/scenes')).toBe(SCENES);
 	});
 
 	it('작업 공간 화면에서도 지금 페이지를 안다', () => {
 		expect(pageAt('/(hub)/w/[name]/decks')).toBe(DECKS);
 		expect(pageAt('/(hub)/w/[name]/decks/[id]/edit')).toBe(DECKS);
+		expect(pageAt('/(hub)/w/[name]/library')).toBe(LIBRARY);
 		expect(pageAt('/(hub)/w/[name]/scenes')).toBe(SCENES);
 	});
 

@@ -1,0 +1,271 @@
+<!-- 타일을 비교하는 동안 묶음과 격자를 유지하고 선택한 항목만 오른쪽에서 읽는다. -->
+<script lang="ts">
+	import { onMount, tick, untrack, type ComponentProps } from 'svelte';
+	import { SvelteURLSearchParams } from 'svelte/reactivity';
+	import XIcon from '@lucide/svelte/icons/x';
+	import { Button } from '$hub-ui/ui/button/index.ts';
+	import type Library from './Library.svelte';
+	import { LibrarySession } from './library.svelte.ts';
+	import { builtGeneration } from './screen.wire.ts';
+	import { tiles, marking, type Tile } from './browser.client.ts';
+	import { readFilters, matches, kinds, emptyText } from './filters.client.ts';
+	import { capture, sceneImage } from './pictures.client.ts';
+	import LibraryDetail from './LibraryDetail.svelte';
+	import LibraryPicture from './LibraryPicture.svelte';
+	import Filters from './Filters.svelte';
+	import Judgment from './Judgment.svelte';
+	import SaveNotice from './SaveNotice.svelte';
+
+	let { query: search, move, generation, readers, api, eventsUrl, refresh, GroupView, Row }: ComponentProps<typeof Library> = $props();
+	const session = untrack(() => new LibrarySession(api, readers));
+	const data = $derived(session.catalog);
+	const query = $derived(new SvelteURLSearchParams(search));
+	const filters = $derived(readFilters(query));
+	const group = $derived(data?.sets.find((set) => set.id === query.get('set')));
+	const tags = $derived([...new Set(data?.items.flatMap((item) => item.tags))]);
+	const available = $derived(tiles(data?.items ?? [], group));
+	const visible = $derived(available.filter(({ item }) => matches(item, filters)));
+	const candidates = $derived(available.filter(({ item }) => item.id === query.get('item')));
+	const selected = $derived(candidates.find((tile) => tile.member === Number(query.get('member'))) ?? candidates[0]);
+	const selectedIndex = $derived(selected ? visible.indexOf(selected) : -1);
+	const selectedId = $derived(selected?.item.id);
+	const piece = $derived(query.get('piece') ?? selected?.piece);
+	let focused = $state<string>();
+	let grid: HTMLDivElement | undefined = $state();
+	let panel: HTMLElement | undefined = $state();
+	let copied = $state('');
+	let returnKey: string | undefined;
+	let revision = $state(0);
+	let disconnected = $state(false);
+	const source = $derived({ ...generation, prefix: eventsUrl.slice(0, eventsUrl.lastIndexOf('/')), revision });
+	const focusKey = $derived(visible.find((entry) => entry.key === focused)?.key ??
+		visible.find((entry) => entry.key === selected?.key)?.key ?? visible[0]?.key);
+
+	$effect(() => {
+		const id = selectedId;
+		if (id) untrack(() => session.open(id));
+	});
+
+	onMount(() => {
+		const events = new EventSource(eventsUrl);
+		let connected = false;
+		let greeted = false;
+		const reload = () => void session.refresh();
+		reload();
+		events.addEventListener('library', reload);
+		events.addEventListener('decks', reload);
+		events.addEventListener('open', () => {
+			if (connected) reload();
+			connected = true;
+			disconnected = false;
+		});
+		events.addEventListener('error', () => { disconnected = events.readyState === EventSource.CLOSED; });
+		events.addEventListener('build', (event: MessageEvent<string>) => {
+			const latest = builtGeneration(event.data);
+			if (!latest) return;
+			if (latest !== generation.id) void refresh();
+			else if (greeted) revision++;
+			if (greeted || latest !== generation.id) reload();
+			greeted = true;
+		});
+		return () => { events.close(); session.stop(); };
+	});
+
+	/** 한 동작에서 연관된 선택값도 함께 지운다. */
+	function update(values: Record<string, string | null>) {
+		const next = new SvelteURLSearchParams(search);
+		for (const [name, value] of Object.entries(values)) {
+			if (value) next.set(name, value);
+			else next.delete(name);
+		}
+		const text = next.toString();
+		return move(text ? `?${text}` : '');
+	}
+
+	/** 크기 변경은 크게 보기를 닫지 않는다. */
+	function filter(name: string, value: string | null) {
+		return update(name === 'dense' ? { dense: value } : { [name]: value, item: null, piece: null, member: null });
+	}
+
+	/** 목록을 다시 그려도 같은 항목의 같은 자리에 돌아간다. */
+	function tile(key?: string) {
+		return Array.from(grid?.querySelectorAll<HTMLButtonElement>('button') ?? []).find((button) => button.dataset.key === key);
+	}
+
+	/** 좁은 화면에서는 한 열에 이어지는 상세로 초점을 보낸다. */
+	async function open(entry: Tile, fromGrid = false) {
+		if (fromGrid) returnKey = entry.key;
+		focused = entry.key;
+		await update({ item: entry.item.id, piece: entry.piece ?? null, member: entry.member?.toString() ?? null });
+		await tick();
+		if (fromGrid && matchMedia('(width < 64rem)').matches) {
+			panel?.focus({ preventScroll: true });
+			panel?.scrollIntoView({ block: 'start' });
+		}
+		if (panel) panel.scrollTop = 0;
+	}
+
+	/** 다음 항목을 여러 번 보더라도 처음 연 타일이 우선이다. */
+	async function close() {
+		const key = returnKey ?? selected?.key;
+		returnKey = undefined;
+		await update({ item: null, piece: null, member: null });
+		await tick();
+		(tile(key) ?? tile(focusKey) ?? document.getElementById('library-search'))?.focus();
+	}
+
+	/** 실제 열 수를 읽어 타일 격자를 하나의 탭 위치로 쓴다. */
+	function navigate(event: KeyboardEvent, index: number) {
+		if (event.altKey || event.ctrlKey || event.metaKey || event.isComposing) return;
+		const columns = grid ? getComputedStyle(grid).gridTemplateColumns.split(' ').length : 1;
+		const steps: Record<string, number> = { ArrowLeft: -1, ArrowRight: 1, ArrowUp: -columns, ArrowDown: columns };
+		const step = steps[event.key];
+		if (!step) return;
+		event.preventDefault();
+		tile(visible[index + step]?.key)?.focus();
+	}
+
+	/** 상위 대화창, 입력과 한글 조합이 먼저 키를 받는다. */
+	function escape(event: KeyboardEvent) {
+		if (event.key !== 'Escape' || !selected || event.isComposing || event.defaultPrevented ||
+			document.querySelector('[role="dialog"], [role="alertdialog"], [role="menu"]') ||
+			!(event.target instanceof Element && event.target.closest('[data-library]')) ||
+			event.target.closest('input, textarea, select, [contenteditable]')) return;
+		event.preventDefault();
+		void close();
+	}
+
+	/** 복사 권한이 없으면 같은 참조 글을 직접 선택할 수 있게 남긴다. */
+	async function copy(target: { item: string; piece?: string } | { set: string }) {
+		const value = readers.format(target);
+		if (!value) { copied = '참조를 확인해 주세요.'; return; }
+		try {
+			await navigator.clipboard.writeText(value);
+			copied = '참조를 복사했습니다.';
+		} catch {
+			copied = value;
+		}
+	}
+</script>
+
+<svelte:window onkeydown={escape} />
+
+{#snippet statements()}
+	{#if data?.statements.length}
+		<section aria-labelledby="library-statements" class="space-y-2">
+			<h2 id="library-statements" class="text-sm font-semibold">취향 진술</h2>
+			<div class="divide-y divide-border border border-border">
+				{#each data.statements as item (item.id)}
+					{@const editor = session.statements.get(item.id)}
+					{#if editor && (!group || !item.scope || item.scope === group.id)}
+						{@const draft = editor.draft}
+						<Row item={editor.base?.value ?? item} {draft} editable={editor.editable}
+							locked={!!editor.remote || !!editor.readError} change={(patch) => editor.change(patch)}
+							save={() => editor.submit()}>
+							<SaveNotice {editor} valid={!draft || !('text' in draft) || !!draft.text.trim()}
+								describe={(value) => value.text + ' · ' + ({ open: '확인 전', confirmed: '확인됨', rejected: '거절됨' })[value.state]} />
+						</Row>
+					{/if}
+				{/each}
+			</div>
+		</section>
+	{/if}
+{/snippet}
+
+<div class="min-w-0 space-y-4 p-4 wrap-anywhere break-keep md:p-6" data-library>
+	{#if session.error}
+		<p role="alert">{session.error} <Button variant="outline" onclick={() => session.refresh()}>다시 읽기</Button></p>
+	{/if}
+	{#if disconnected}
+		<p role="alert">변경 알림이 끊겼습니다. 화면을 다시 열면 알림을 받을 수 있습니다.</p>
+	{/if}
+	<Filters {filters} {tags} change={filter} />
+	{#if data}
+		<div class={['grid items-start gap-4', selected && 'lg:grid-cols-[minmax(0,1fr)_minmax(22rem,36%)]']}>
+			<div class="min-w-0 space-y-4">
+				{#each data.sets as set (set.id)}
+					<GroupView group={set} active={group?.id === set.id}
+						toggle={() => filter('set', group?.id === set.id ? null : set.id)}
+						copy={() => copy({ set: set.id })} />
+				{/each}
+				{#if visible.length}
+					<div bind:this={grid} aria-label="참고 목록" role="group" class={['library-grid grid gap-3', filters.dense && 'dense']}>
+						{#each visible as entry, index (entry.key)}
+							{@const item = entry.item}
+							{@const editor = session.items.get(item.id)}
+							{@const mark = marking(editor?.base?.value ?? item, editor?.draft ?? null)}
+							<button type="button" data-entry={item.id} data-key={entry.key} tabindex={entry.key === focusKey ? 0 : -1}
+								aria-pressed={selected?.key === entry.key} onfocus={() => focused = entry.key}
+								onkeydown={(event) => navigate(event, index)} onclick={() => open(entry, true)}
+								class="min-w-0 overflow-hidden border border-border bg-card text-left hover:bg-muted aria-pressed:border-selected focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring">
+								<LibraryPicture src={sceneImage(item, source)} fallback={capture(item, entry.piece)} alt="" />
+								<span class="grid gap-0.5 px-3 py-2">
+									<span class="text-muted-foreground">{[kinds[item.kind], item.tags[0]].filter(Boolean).join(' · ')}</span>
+									<span class="font-semibold">{item.title}</span>
+									{#if entry.piece}<span class="text-muted-foreground">{entry.piece}</span>{/if}
+									{#if mark.like !== null || mark.favorite}
+										<span class="text-muted-foreground">{[mark.like === null ? '' : mark.like ? '좋아요' : '싫어요', mark.favorite ? '즐겨찾기' : ''].filter(Boolean).join(' · ')}</span>
+									{/if}
+								</span>
+							</button>
+						{/each}
+					</div>
+				{:else}
+					<p class="border border-border p-6 text-muted-foreground" role="status">{emptyText(data.items, filters)}</p>
+				{/if}
+				{#if !selected}{@render statements()}{/if}
+			</div>
+			{#if selected}
+				{@const item = selected.item}
+				{@const editor = session.items.get(item.id)}
+				<aside bind:this={panel} tabindex="-1" aria-labelledby="library-detail-title"
+					class="min-w-0 scroll-mt-12 space-y-3 border border-border bg-background p-3 lg:sticky lg:top-4 lg:max-h-[calc(100dvh-2rem)] lg:overflow-y-auto">
+					<div class="flex items-start justify-between gap-2">
+						<div class="min-w-0 space-y-0.5" aria-live="polite">
+							<p class="text-muted-foreground">{[kinds[item.kind], ...item.tags].join(' · ')}</p>
+							<h2 id="library-detail-title" class="text-base font-semibold">{item.title}</h2>
+						</div>
+						<Button variant="ghost" size="icon" aria-label="크게 보기 닫기" onclick={close}><XIcon /></Button>
+					</div>
+					<div class="flex flex-wrap items-center justify-between gap-2 border-y border-border py-2">
+						<span class="text-muted-foreground">{selectedIndex >= 0 ? `항목 ${selectedIndex + 1} / ${visible.length}` : '선택한 항목'}</span>
+						<div class="flex gap-1">
+							<Button variant="ghost" disabled={selectedIndex <= 0} onclick={() => open(visible[selectedIndex - 1])}>이전 항목</Button>
+							<Button variant="ghost" disabled={selectedIndex >= visible.length - 1} onclick={() => open(visible[selectedIndex + 1])}>다음 항목</Button>
+						</div>
+					</div>
+					{#if selected.note}<p>{selected.note}</p>{/if}
+					{#key item.id}
+						<LibraryDetail {item} {piece} {source} {api} revision={session.revision} {copy}
+							choose={(value) => update({ piece: value })} />
+					{/key}
+					{#if editor}
+						{#key editor}<Judgment {item} {editor} reasons={data.reasons} />{/key}
+					{/if}
+					{#if !data.writable}<p class="text-muted-foreground">읽기 전용</p>{/if}
+					{@render statements()}
+				</aside>
+			{/if}
+		</div>
+	{:else if !session.error}
+		<div class="library-grid grid gap-3" aria-label="참고 목록을 불러오는 중" role="status">
+			{#each [1, 2, 3, 4] as slot (slot)}<div class="aspect-video bg-canvas"></div>{/each}
+		</div>
+	{/if}
+</div>
+{#if copied}
+	<div class="fixed right-4 bottom-4 z-60 flex max-w-[calc(100%-2rem)] items-center gap-2 border border-border bg-popover px-3 py-2 wrap-anywhere">
+		<p role="status" class="select-all">{copied}</p>
+		<Button variant="ghost" size="sm" onclick={() => copied = ''}>닫기</Button>
+	</div>
+{/if}
+
+<style>
+	.library-grid {
+		grid-template-columns: repeat(auto-fill, minmax(min(100%, 10.5rem), 1fr));
+	}
+
+	.library-grid.dense {
+		grid-template-columns: repeat(auto-fill, minmax(min(100%, 8rem), 1fr));
+	}
+</style>
