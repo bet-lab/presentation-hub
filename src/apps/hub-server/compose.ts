@@ -3,6 +3,7 @@
 // 열고, 세대 풀(stage-build 의 GenerationPool)이 작업 공간마다 감시 빌드를 돌린다. 작업 공간의 메서드는 문을 먼저 한 번 연 뒤
 // 문이 돌려준 이름과 경로로 풀의 세대를 잇는다. 404 는 requireWorkspace 가, 503 은 풀의 current 가 던진다.
 import { openBakeDeck, openDeckWithMedia } from '../open-deck.server.ts';
+import { syncPorts } from './sync-media.server.ts';
 import { runAuthoring } from './authoring.server.ts';
 import { validateWriteCandidate, withValidatedWriteCandidate } from './validate-write.server.ts';
 import { join } from 'node:path';
@@ -15,7 +16,7 @@ import { createBakeVerifier, createThumbnails } from '../../slices/capture/index
 import { previewDeck } from '../../slices/scene-catalog/index.server.ts';
 import { expandDeck } from '../../slices/timeline/index.ts';
 import { deckSourcePaths, listDecks, openDeck, segmentMediaUses, type DeckListJson } from '../../slices/deck-catalog/index.server.ts';
-import { bakeCandidates, mediaSourcePaths, objectHomes, openMediaShelf, type MediaShelf } from '../../slices/media/index.server.ts';
+import { bakeCandidates, mediaSourcePaths, objectHomes, openMediaShelf, verifyExperimentMedia, type MediaShelf } from '../../slices/media/index.server.ts';
 import {
 	buildErrors,
 	cardDocument,
@@ -216,10 +217,12 @@ export function compose(env: NodeJS.ProcessEnv, building = false): HubApp {
 	const writes = createWriteService<CheckedCandidate>({ hubRoot, contentRoot }, {
 		readCheckout,
 		validate: (commit) => validateWriteCandidate(candidate(commit)),
+		sync: syncPorts(env, { contentRoot, hubRoot }),
 		experiments: {
 			prepare: async (root) => (await ensureInstalled(root, root, () => {}, true)) === null,
 			authoring: (commit, command) => runAuthoring({ ...candidate(commit), cacheDir, captureEngine: settings.captureEngine }, command),
 			delayMs: autoSaveDelay(env),
+			verifyMediaAdd: (root, plan) => verifyExperimentMedia(root, plan, readCheckout),
 			builds: {
 				pause: pool.pause,
 				resume: pool.resume,

@@ -195,7 +195,8 @@ export async function shareExperiment(
 
 /** 동기화 목록에서 고른 추적 커밋의 매체를 먼저 확보한다. 기존 실험을 덮어쓰지 않는다. */
 export async function openShared(
-	target: SyncTarget, { name, commit }: SharedRef, media: SyncMedia, create: (experiment: SharedRef) => Promise<void>
+	target: SyncTarget, { name, commit }: SharedRef, media: SyncMedia, create: (experiment: SharedRef) => Promise<void>,
+	resume?: (experiment: SharedRef) => Promise<void>
 ): Promise<SyncReport> {
 	if (!target.remote) return { ...disabled };
 	const at: Observed = { head: null, remote: null, experiment: null };
@@ -204,11 +205,16 @@ export async function openShared(
 		if (!experimentName(name) || !ObjectName.parse(commit, site.format)) return stop(at, 'open', 'invalid');
 		at.experiment = name;
 		at.remote = (await tracking(site)).get(name) ?? null;
-		if (at.remote !== commit || await readExperiment(site.root, name)) return stop(at, 'open', 'changed');
+		// 준비 도중 중단된 작업은 같은 OID에서만 소유 기록을 재검사한다. 이미 인수한 이름은 소유자가 거절한다.
+		const local = await readExperiment(site.root, name);
+		const install = local === null ? create : local === commit ? resume : undefined;
+		if (at.remote !== commit || !install) return stop(at, 'open', 'changed');
 		const problem = await transfer(site, media, 'download', commit, at);
 		if (problem) return problem;
-		if ((await tracking(site)).get(name) !== commit || await readExperiment(site.root, name)) return stop(at, 'open', 'changed');
-		await create({ name, commit });
+		if ((await tracking(site)).get(name) !== commit || await readExperiment(site.root, name) !== local) {
+			return stop(at, 'open', 'changed');
+		}
+		await install({ name, commit });
 		return done({ ...at, head: commit });
 	} catch {
 		return stop(at, 'open', 'experiment');

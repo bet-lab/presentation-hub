@@ -7,6 +7,10 @@ import { inWriteQueue } from '../../platform/write-queue.server.ts';
 import { experimentDisabled, experimentRequest, experimentUnknown } from './experiment-request.server.ts';
 import { createExperimentService, type ExperimentPorts } from './experiment-service.server.ts';
 import { commandVersion, createLanding, landDisabled, landRequest, landUnknown, type LandingPorts } from './land-service.server.ts';
+import { syncMain } from './sync-flow.server.ts';
+import { createSyncSchedule } from './sync-schedule.server.ts';
+import { createSyncStatus } from './sync-status.server.ts';
+import { transferBlocked, transferDisabled, transferInTurn, transferRequest, transferUnknown, type SyncOptions } from './transfer-service.server.ts';
 import type { WritePorts as BaseWritePorts } from './ports.ts';
 import { prepareWriter, type WriterCheckout } from './writer-guard.server.ts';
 import { openWriteTransaction, type WriteTransaction } from './transaction.server.ts';
@@ -21,6 +25,7 @@ type Roots = { hubRoot: string; contentRoot: string };
 export type WritePorts<C extends { commit: string } = { commit: string }> = BaseWritePorts & {
 	landing?: LandingPorts<C>;
 	experiments?: ExperimentPorts;
+	sync?: SyncOptions;
 };
 type Options = { testResources: boolean; localOrigin?: string; building?: boolean };
 
@@ -52,7 +57,7 @@ async function pendingRecord(root: string): Promise<boolean> {
 
 /** 서버 시작 시 허가와 복구를 끝낸다. GET은 이때 받은 핸들만 쓰고, 변경은 같은 큐 안에서 허가부터 다시 본다. */
 export function createWriteService<C extends { commit: string }>(roots: Roots, ports: WritePorts<C>, options: Options) {
-	const landing = createLanding(ports.landing);
+	const landing = createLanding(ports.landing, (branch, head) => schedule.landed(branch, head));
 	const reader = createReviewReader(options.testResources);
 	const prepare = () => prepareWriter({ hubRoot: roots.hubRoot, contentRoot: roots.contentRoot }, ports);
 	const experiments = ports.experiments && createExperimentService(roots.hubRoot, ports, ports.experiments, (signal, save) => {
@@ -71,6 +76,31 @@ export function createWriteService<C extends { commit: string }>(roots: Roots, p
 		return tx;
 	}).catch(() => undefined);
 	const ready = startup.then((tx): WriteStartup => tx === undefined ? { startBlocked: true } : {});
+
+	/** 큐가 회차 하나를 소유한다. 원격 반영이 게시를 마치지 못하면 일반 쓰기와 같은 복구 슬롯에 남긴다. */
+	const schedule = createSyncSchedule({
+		enabled: !options.building && !!ports.sync?.remote,
+		intervalMs: ports.sync?.intervalMs, quietMs: ports.sync?.quietMs, clock: ports.sync?.clock, now: ports.sync?.now,
+		run: () => authorized(async (tx, live) => {
+			if (!ports.sync?.remote || !ports.landing || (await tx.recover()).problem !== null) return null;
+			return syncMain({ live, remote: ports.sync.remote }, {
+				media: ports.sync.media,
+				landing: { ...ports.landing, tx },
+				interrupted: landing.interruptedLand,
+				conflict: async (commit) => {
+					if (!experiments) throw new Error('충돌을 풀 실험을 만들 수 없습니다.');
+					return experiments.conflict(live, commit);
+				}
+			});
+		}, () => null, () => null)
+	});
+	const sync = createSyncStatus(schedule, {
+		localOrigin: options.localOrigin,
+		writeBlocked: async () => {
+			const tx = await startup;
+			return !tx || landing.interrupted() || (await tx.inspect()).problem !== null;
+		}
+	});
 
 	/** 복구되지 않은 트리에는 감시와 자동 굽기를 시작하지 않는다. 상태를 보여 줄 허브 틀만 빈 세대를 받는다. */
 	const startPublication = <T extends { close(): Promise<void> }>(open: () => T) => {
@@ -137,8 +167,24 @@ export function createWriteService<C extends { commit: string }>(roots: Roots, p
 		const command = await experimentRequest(request, options.localOrigin);
 		if (command instanceof Response) return command;
 		if (!experiments) return experimentDisabled();
-		return authorized((_, writer) => experiments.apply(writer, command), experimentDisabled, experimentUnknown);
+		return authorized((_, writer) => experiments.apply(writer, command, ports.sync), experimentDisabled, experimentUnknown);
 	};
+
+	/** 수동 sync는 일정이 내부에서 큐를 열므로 여기서 다시 줄 세우지 않는다. */
+	const transfer = async (request: Request) => {
+		const command = await transferRequest(request, options.localOrigin, schedule);
+		if (command instanceof Response) return command;
+		return authorized(async (tx, writer) => {
+			if ((await tx.recover()).problem !== null) return transferBlocked();
+			return transferInTurn(writer, command, ports.sync, experiments);
+		}, transferDisabled, transferUnknown);
+	};
+
+	/** 새 라이브 커밋만 자동 전송을 예약한다. 실험만 저장하거나 외부 변경을 버린 경우는 제외한다. */
+	function saved(before: string, report: WriteReport) {
+		if (!report.problem && report.head !== before) schedule.changed(report.head);
+		return completed(report);
+	}
 
 	/** 외부 수정은 같은 HEAD와 모든 경로·모드·바이트가 확인한 판에 맞을 때만 처리한다. */
 	const review = async (request: Request) => {
@@ -159,7 +205,7 @@ export function createWriteService<C extends { commit: string }>(roots: Roots, p
 			const result = await tx.resolveExternal({
 				expected: current.head, changes: current.changes, action, message: '허브 밖에서 변경한 내용 반영', validate
 			});
-			return completed(result);
+			return saved(current.head, result);
 		});
 	};
 
@@ -182,7 +228,7 @@ export function createWriteService<C extends { commit: string }>(roots: Roots, p
 			const current = await tx.read(path);
 			if (current.bytes === null || fileTag(current.bytes) !== input.tag) return stale();
 			if (!title.trim()) return invalid();
-			return completed(await tx.save({
+			return saved(current.head, await tx.save({
 				expected: current.head, changes: [{ path, bytes: input.bytes }], message: '시험 자료 저장', validate
 			}));
 		});
@@ -190,7 +236,7 @@ export function createWriteService<C extends { commit: string }>(roots: Roots, p
 
 	const close = async () => {
 		await ready;
-		await experiments?.close();
+		await Promise.all([schedule.close(), experiments?.close()]);
 	};
-	return { ready, review, testResource, commandVersion, land, experiment, startPublication, close };
+	return { ready, review, testResource, commandVersion, land, experiment, transfer, sync, startPublication, close };
 }

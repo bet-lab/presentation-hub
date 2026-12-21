@@ -33,3 +33,6 @@ export {
 	type CatchupReport, type CatchupItem
 } from './catchup.server.ts';
 export { listShared, deleteShared, type SyncMedia, type SyncReport, type SharedRef } from './sync-flow.server.ts';
+export { HUB_TRANSFER_PATH, readTransferCommand, readTransferCommandResponse,
+	type TransferCommandJson, type TransferCommandResponseJson } from './command-transfer.wire.ts';
+export type { SyncOptions } from './transfer-service.server.ts';
