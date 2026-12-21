@@ -2,6 +2,7 @@
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { expect, test, type Locator, type Page } from '@playwright/test';
+import { PNG } from 'pngjs';
 import { repaintInPage } from '../../src/platform/capture-browser.server.ts';
 import { createBakeVerifier } from '../../src/slices/capture/index.server.ts';
 import { runAutoBake } from '../../src/slices/stage-build/index.server.ts';
@@ -80,7 +81,11 @@ function expectLayering(png: Buffer, revealed: number): void {
 	const background = [255, 255, 255];
 	const rectangle = [0, 114, 178];
 	const ellipse = [24, 24, 27];
-	const colorAt = (x: number, y: number) => sampleRgb(png, { x: x - 3, y: y - 3, w: 6, h: 6 });
+	const { data, width } = PNG.sync.read(png);
+	const colorAt = (x: number, y: number) => {
+		const at = (y * width + x) * 4;
+		return [...data.subarray(at, at + 3)];
+	};
 	expect(colorAt(1210, 613), 'rotated rectangle extends above its original bounds').toEqual(revealed ? rectangle : background);
 	expect(colorAt(1175, 650), 'rectangle vacates its original horizontal extent').toEqual(background);
 	expect(colorAt(1210, 650), 'later ellipse covers the rectangle at their shared center').toEqual(
