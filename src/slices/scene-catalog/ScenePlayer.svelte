@@ -38,6 +38,9 @@
 	let restore: typeof request | null = null;
 	const interactive = $derived(direct === scene.id && drawn !== null && failure === null);
 	const documents = createPlayerDocuments();
+	let departed = $state.raw<HTMLIFrameElement | null>(null);
+	let preparing = $state(false);
+	let occupant: { doc: Document; id: string | null } | null = null;
 	let seq = 0;
 	let shownAt = 0;
 	let shown: PlayerDocumentJson | null = null;
@@ -54,7 +57,9 @@
 		if (restore !== owner) return;
 		restore = null;
 		await tick();
-		if (owner === request && document.activeElement === document.body) control?.focus({ preventScroll: true });
+		if (owner === request && (document.activeElement === document.body || document.activeElement === frame)) {
+			control?.focus({ preventScroll: true });
+		}
 	}
 
 	// 플레이어 문서 자체가 안 오거나 load에 답이 없을 때도 복구할 수 있다.
@@ -78,7 +83,7 @@
 	$effect.pre(() => {
 		const selected = scene;
 		untrack(() => {
-			if (selected !== previous && (drawn === null || blocked)) retry += 1;
+			if (selected !== previous && (blocked || (drawn === null && selected.id !== previous.id))) retry += 1;
 			previous = selected;
 		});
 	});
@@ -91,24 +96,44 @@
 
 	/** 하이드레이션 전에 다 읽힌 문서와 이후의 load 를 중복 없이 센다. */
 	function noteDocument() {
-		documents.note(frame?.contentDocument);
+		if (!frame) return;
+		const doc = frame.contentDocument;
+		documents.note(doc);
+		// 같은 창이어도 링크로 다른 문서가 실리면 그쪽에 입력을 보내지 않는다.
+		departed = documents.ready(src, doc) ? null : frame;
 		if (direct === scene.id) {
 			direct = null;
 			restore = request;
 		}
 	}
-	onMount(noteDocument);
+	onMount(() => {
+		const doc = frame?.contentDocument;
+		if (doc?.readyState === 'complete' && doc.URL !== 'about:blank') noteDocument();
+	});
 
 	$effect(() => {
 		// 준비 전에는 앞 문서의 연결을 닫은 채 기다린다. 진행도와 직접 조작은 올리기를 다시 일으키지 않는다.
 		feedback = loading();
 		preview = null;
-		if (!frame || !documents.ready(src, frame.contentDocument) || scene.previewError !== null) return;
-		// 같은 장면의 명시적 재시도도 새 번호로 보낸다.
-		const load = loadMessage(++seq, request.scene, generation.themes);
+		preparing = false;
+		if (!frame || scene.previewError !== null) return;
+		if (frame === departed) {
+			feedback = { drawn: null, pending: false, failure: '플레이어가 다른 페이지로 이동했습니다.', notice: null };
+			void restoreFocus();
+			return;
+		}
+		const doc = frame.contentDocument;
+		if (!documents.ready(src, doc) || !doc) return;
+		// 새 문서나 같은 장면의 저장은 그리는 대로 보인다. 다른 장면의 잔상은 확인 전까지 가린다.
+		const same = occupant?.doc !== doc || occupant.id === scene.id;
+		occupant = { doc, id: same ? scene.id : null };
+		preparing = same;
+		// 지금 값을 한 번만 읽는다. 이후의 끌기는 이 연결에서 seek로만 보낸다.
+		const load = loadMessage(++seq, request.scene, generation.themes, untrack(() => progress));
 		const connection = startPreview(frame, load, (answer) => {
 			if (document.activeElement === retryBelow || (retryAbove && document.activeElement === control)) restore = request;
 			feedback = answer;
+			if (answer.drawn !== null) occupant = { doc, id: scene.id };
 			if (answer.failure !== null && direct === scene.id) {
 				direct = null;
 				restore = request;
@@ -193,7 +218,7 @@
 				title={label + ' ' + scene.id}
 				label={label + ' 무대'}
 				class={['aspect-video w-full bg-background', interactive ? 'ring-2 ring-ring' : 'ring-1 ring-stage-line',
-					drawn === null && 'invisible'].filter(Boolean).join(' ')}
+					drawn === null && (!preparing || failure !== null) && 'invisible'].filter(Boolean).join(' ')}
 				frameData={{
 					'data-testid': 'scene-player',
 					'data-scene-id': scene.id,
@@ -203,7 +228,9 @@
 				onload={noteDocument}
 			/>
 		{/key}
-		{#if drawn !== null && failure === null && (pending || feedback.notice)}
+		{#if drawn === null && !retryAbove}
+			<p role="status" class="mt-2 text-2xs text-muted-foreground">장면 준비 중</p>
+		{:else if drawn !== null && failure === null && (pending || feedback.notice)}
 			<div class="mt-2 flex flex-wrap items-center justify-between gap-field text-2xs">
 				<div id={messageId} role="status" class="min-w-0 wrap-anywhere" class:text-muted-foreground={!blocked}>
 					{#if pending}

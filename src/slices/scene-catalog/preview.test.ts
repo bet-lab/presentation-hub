@@ -7,14 +7,14 @@ const mounted = { type: 'mounted', seq: 7, scene: 'board' };
 const updated = { ...mounted, type: 'updated', revision: 1 };
 const failed = { ...mounted, type: 'update-failed', revision: 1, message: '갱신 실패' };
 
-function open(themes: Parameters<typeof loadMessage>[2] = {}) {
+function open(themes: Parameters<typeof loadMessage>[2] = {}, progress = 0) {
 	const frame = document.createElement('iframe');
 	document.body.append(frame);
 	const target = frame.contentWindow;
 	if (!target) throw new Error('플레이어 창이 없다');
 	const send = vi.spyOn(target, 'postMessage');
 	const report = vi.fn();
-	const preview = startPreview(frame, loadMessage(load.seq, { ...load.scene, preview: {} }, themes), report);
+	const preview = startPreview(frame, loadMessage(load.seq, { ...load.scene, preview: {} }, themes, progress), report);
 	const receive = (data: unknown, source: Window = target, origin = location.origin) =>
 		window.dispatchEvent(new MessageEvent('message', { data, source, origin }));
 	return { preview, frame, send, receive, report };
@@ -85,15 +85,16 @@ describe('한 무대의 미리보기 연결', () => {
 		]);
 	});
 
-	it('올리는 동안 바꾼 값을 첫 전송 전에 되돌리면 기다릴 갱신이 없다', async () => {
-		const { preview, send, receive, report } = open();
+	it.each([0, 0.85])('올리는 동안 바꾼 값을 첫 진행도 %s로 되돌리면 기다릴 갱신이 없다', async (initial) => {
+		const { preview, send, receive, report } = open({}, initial);
 		try {
 			preview.seek(0.5);
 			receive(mounted);
-			preview.seek(0);
+			preview.seek(initial);
 			await new Promise(requestAnimationFrame);
 			expect(send).toHaveBeenCalledTimes(1);
-			expect(report).toHaveBeenLastCalledWith(expect.objectContaining({ drawn: 0, pending: false }));
+			expect(send.mock.calls[0]?.[0]).toMatchObject({ type: 'load', input: { progress: initial } });
+			expect(report).toHaveBeenLastCalledWith(expect.objectContaining({ drawn: initial, pending: false }));
 		} finally {
 			preview.close();
 		}

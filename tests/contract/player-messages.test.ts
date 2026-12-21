@@ -81,8 +81,11 @@ describe('허브 화면과 플레이어의 메시지', () => {
 
 	it('공통 미리보기의 눈금을 올릴 때 전달하고 눈금이 없는 경우와 요청에 없는 경우를 구분한다', () => {
 		const card = { id: 'card--long', js: GEN + '/scenes/card.js', css: [], preview: { title: '공통' } };
-		const sent = loadMessage(4, { ...card, beats: [0.2, 0.8, 1] }, {});
-		expect(readHubMessage(sent, BASE)).toMatchObject({ beats: [{ value: 0.2 }, { value: 0.8 }, { value: 1 }] });
+		const sent = loadMessage(4, { ...card, beats: [0.2, 0.8, 1] }, {}, 0.85);
+		expect(readHubMessage(sent, BASE)).toMatchObject({
+			beats: [{ value: 0.2 }, { value: 0.8 }, { value: 1 }],
+			input: { progress: { value: 0.85 }, time: { seconds: 0 }, seed: { value: 0 } }
+		});
 		expect(readHubMessage(loadMessage(5, { ...card, beats: null }, {}), BASE)).toMatchObject({ beats: [] });
 		expect(readHubMessage(loadMessage(6, card, {}), BASE)).toMatchObject({ beats: null });
 		for (const beats of [null, '1', [0, 1], [0.2], [NaN, 1], [0.7, 0.2, 1], [1, 1]]) {

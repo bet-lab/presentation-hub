@@ -235,7 +235,7 @@ const PREVIEW_SEED = 0;
  */
 export function loadMessage(
 	seq: number, scene: Pick<ScreenSceneJson, 'id' | 'js' | 'css' | 'preview'> & Partial<Pick<ScreenSceneJson, 'beats'>>,
-	themes: ScreenThemesJson
+	themes: ScreenThemesJson, progress = 0
 ) {
 	const message = {
 		type: 'load',
@@ -243,7 +243,7 @@ export function loadMessage(
 		...(scene.beats === undefined ? {} : { beats: scene.beats ?? [] }),
 		scene: { id: scene.id, js: scene.js, css: scene.css },
 		input: {
-			progress: 0,
+			progress,
 			time: 0,
 			props: isRecord(scene.preview) ? scene.preview : {},
 			phase: 'active',
