@@ -52,6 +52,12 @@
 		background: var(--color-slide-bg);
 	}
 
+	/* Chrome에서 늦게 도착한 그림만 다시 그리면 축소한 화소의 반올림이 달라진다.
+	   캡처의 첫 화면은 그림을 모두 해독한 뒤 장면 전체를 함께 그린다. */
+	.free-layout:has(:global(img[data-decoding])) {
+		visibility: hidden;
+	}
+
 	.box {
 		position: absolute;
 		box-sizing: border-box;

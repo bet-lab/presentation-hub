@@ -170,6 +170,29 @@ test('seek paints the authored video frame and rewinding below its beat stops pl
 	expect(matchVideoColor(sampleRgb(await snapshot(page), { x: 870, y: 455, w: 230, h: 100 }))).toMatchObject({ color: 'blue' });
 });
 
+test('capture paints the layout together when the image arrives after the text', async ({ page }) => {
+	const release = Promise.withResolvers<void>();
+	await page.route('**/media/*', async (route) => {
+		if (route.request().resourceType() === 'image') await release.promise;
+		await route.continue();
+	});
+	const stage = stageOf(page);
+	try {
+		await page.goto(hub.url + '/decks/layout-pdf/capture', { waitUntil: 'domcontentloaded' });
+		await stage.locator('img').waitFor({ state: 'attached' });
+		await expect(stage.locator('h1')).toHaveText(TITLE);
+		expect(await stage.locator('h1').isVisible()).toBe(false);
+	} finally {
+		release.resolve();
+	}
+	await seek(page, 0);
+	await expectLayout(page, 0, 1);
+	const before = await page.screenshot();
+	const change = pixelChange(before, await snapshot(page));
+	expect(change.pixels).toBeLessThanOrEqual(128);
+	expect(change.channel).toBeLessThanOrEqual(4);
+});
+
 test('missing image rejects capture and leaves a placeholder in presentation', async ({ page }) => {
 	await open(page, '/decks/missing-image/capture');
 	const failure = await page.evaluate(() => window.__deck.ready().then(
