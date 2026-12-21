@@ -84,7 +84,7 @@ export async function referenceFixture() {
 		expect(await git('rev-parse', 'HEAD')).not.toBe(baseline);
 		expect(await readLibraryAt(live)).toEqual(pending);
 	}
-	return { root, dir, live, object, collect, command, land, hubCli, trial };
+	return { root, dir, live, object, collect, command, land, hubCli, trial, server: hub.url };
 }
 
 /** 스키마 검사에 성공한 항목만 쓴다. */

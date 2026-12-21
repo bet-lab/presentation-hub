@@ -31,7 +31,7 @@ export type BakeFailure = {
 	format: BakeCheck['format'];
 	stop: number | null;
 	segmentId: string | null;
-	phase: BakeCheck['phase'] | 'archive' | 'open' | 'count' | 'ready' | 'request' | 'media' | 'font' | 'capture';
+	phase: BakeCheck['phase'] | 'archive' | 'archive-io' | 'open' | 'count' | 'ready' | 'request' | 'media' | 'font' | 'capture';
 	message: string;
 	pixels: number | null;
 	channel: number | null;

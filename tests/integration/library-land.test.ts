@@ -158,6 +158,36 @@ describe('참고 라이브러리의 고정 판', { timeout: 120_000 }, () => {
 		expect(fixed.code, fixed.output).toBe(0);
 	});
 
+	it('같은 원본을 쓰는 덱과 항목에 바이트·메타 누락과 관계 손상을 구분해 알린다', async () => {
+		const { first } = await syncRepos();
+		await put(first, 'tsconfig.json', '{}');
+		await linkContent(first);
+		const { older, spare } = await media(first, first);
+		await put(first, itemPath, JSON.stringify({ ...item, media: [PROBE_IMAGE, 'media:' + spare] }));
+		await putDeck(first, 'talk', deckJson({ id: 'talk', title: '발표', segments: [{
+			id: 'cover', scene: 'full-image', sceneVersion: 1, seed: 1,
+			props: { image: PROBE_IMAGE, second: 'media:' + spare }, beats: []
+		}] }));
+		await unlink(join(first, meta(spare)));
+		await unlink(device(first, older));
+		const missing = await hubCheck(first);
+		expect(missing.code, missing.output).toBe(1);
+		expect(missing.output).toContain(`[media-meta-missing] 덱 talk 구간 cover: media:${spare} 의 메타 파일이 이 내용 폴더에 없다`);
+		expect(missing.output).toContain(`[media-derived-missing] 덱 talk 구간 cover: ${PROBE_IMAGE} 의 파생본(webp)의 바이트가 이 기기에 없다.`);
+		expect(missing.output).toContain(`[media-derived-missing] ${itemPath}#/media/0`);
+		expect(missing.output).toContain(`[media-meta-missing] ${itemPath}#/media/1`);
+		expect(missing.output).toContain('매체 검사: 실패(찾은 것 4건)');
+
+		await put(first, meta(spare), '{}');
+		await put(first, `media/derived/${original}/webp.v1.${older}.json`, '잘못된 관계');
+		const damaged = await hubCheck(first);
+		expect(damaged.code, damaged.output).toBe(1);
+		expect(damaged.output).not.toContain('바이트가 이 기기에 없다');
+		expect(damaged.output).toContain(`[media-metadata-invalid] ${itemPath}#/media/0`);
+		expect(damaged.output).toContain(`[media-metadata-invalid] ${itemPath}#/media/1`);
+		expect(damaged.output).toContain('매체 검사: 실패(찾은 것 4건)');
+	});
+
 	it('항목만 쓰는 원본과 뒷순위 파생본의 누락·같은 길이 훼손은 반영되지 않는다. 복원 후에만 게시하고 JSON은 내주지 않는다', async () => {
 		const repos = await syncRepos();
 		const { first, dir } = repos;

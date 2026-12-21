@@ -34,6 +34,7 @@
 		presentUrl,
 		firstThumbnail,
 		view,
+		firstSkeleton = false,
 		generation
 	}: {
 		/** 덱 목록 JSON 의 주소 */
@@ -46,6 +47,8 @@
 		firstThumbnail: (id: string) => string;
 		/** 주소의 보기 상태. 목록의 꼴을 FORM_VIEW, 거르개의 글을 QUERY_VIEW 이름으로 읽고 바꾼다 */
 		view: DeckView;
+		/** 첫 문서에서 이미 보이던 뼈대는 목록이 도착할 때까지 유지한다. */
+		firstSkeleton?: boolean;
 		/** 페이지를 그릴 때의 세대 id. 레이아웃을 다시 읽으면 새 값이 된다 */
 		generation: string | null;
 	} = $props();
@@ -58,14 +61,18 @@
 	let live = $state(false);
 	// 라이브의 그림은 덱의 입력에만 묶는다. 입력 판이 없는 작업 공간은 빌드 알림으로 갱신한다.
 	let buildTurn = $state(0);
-	const thumbnailUrl = (id: string, input?: string): string => {
+	const thumbnailUrl = (id: string, input: string | undefined, turn: number): string => {
 		const path = firstThumbnail(id);
-		if (input !== undefined) return `${path}?input=${encodeURIComponent(input)}`;
+		if (input !== undefined) {
+			// 입력이나 세대가 앞 값으로 돌아와도 브라우저가 진행 중인 옛 요청에 합치지 않게 한다.
+			const prefix = turn === 0 ? '' : `turn=${turn}&`;
+			return `${path}?${prefix}input=${encodeURIComponent(input)}`;
+		}
 		return `${path}?generation=${encodeURIComponent(generation ?? '')}&revision=${buildTurn}`;
 	};
 
 	let failed = $state(false);
-	let skeleton = $state(false);
+	let skeleton = $state(untrack(() => firstSkeleton));
 
 	const form = $derived(ListForm.of(view.get(FORM_VIEW)));
 	const query = $derived(DeckQuery.of(view.get(QUERY_VIEW)));
@@ -221,7 +228,7 @@
 			<DeckGrid list={shown} {presentUrl} {thumbnailUrl} {covered} />
 		{/if}
 	{:else if skeleton}
-		<DeckSkeleton {form} {live} />
+		<DeckSkeleton {form} live={live || firstSkeleton} />
 	{:else if failed}
 		<div class={STATE} data-testid="deck-list-failure">
 			<p class="flex items-center gap-1.5 text-sm font-semibold text-balance">

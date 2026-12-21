@@ -140,3 +140,68 @@ it('부품 파일이 400줄을 넘으면 경고한다', async () => {
 	// 대상 밖의 .svelte 는 길이를 보지 않는다
 	expect(await lint(component(401), 'src/scenes/demo/Long.svelte')).toEqual([]);
 });
+
+it.each([
+	['css', '.x { color: ReBeccAPurple; }'],
+	['css', '.x { --tone: navy; }'],
+	['css', '.x { background: linear-gradient(var(--start), coral); }'],
+	['css', '.x { border: 1px solid var(--edge, RED); }'],
+	['css', '.x { @apply dark:ring-offset-slate-950/50; }'],
+	['svelte', '<p style:color="red">글</p>'],
+	['svelte', '<p style:color={on ? "white" : "inherit"}>글</p>'],
+	['svelte', '<p style="color: {on ? \'red\' : \'inherit\'}">글</p>'],
+	['svelte', '<Box contentClass="text-[#ddd]" />'],
+	['svelte', '<p style="color: blue">글</p>'],
+	['svelte', '<p style={`background-color: gold`}>글</p>'],
+	['svelte', '<div class="bg-red-500"></div>'],
+	['svelte', '<p class:text-white={on}>글</p>'],
+	['svelte', '<Box contentClass="hover:!text-black/75" />'],
+	['svelte', '<Box className="bg-[red]" />'],
+	['svelte', '<p class="[color:aliceblue]">글</p>'],
+	['svelte', '<script>const tone = "fill-emerald-400";</script><svg class={tone}></svg>'],
+	['ts', 'export const classes = tv({ base: "border-l-rose-600" });'],
+	['ts', 'export const classes = cn("text-white");']
+])('색을 쓰는 자리에서 이름 있는 색과 기본 팔레트를 거절한다 (%s) %s', async (ext, code) => {
+	expect(await lint(code, `${TARGET}/Tone.${ext}`)).toEqual(errors(NO_RAW, 1));
+});
+
+it.each([
+	[ROUNDED, '<Box contentClass={buttonVariants({class: "rounded-md border-l-2"})} />'],
+	[ROUNDED, '<Box contentClass="rounded-md [border-left:2px_solid_var(--edge)]" />'],
+	[ROUNDED, '<script>const box = tv({slots:{body:"rounded"},variants:{active:{true:{body:"border-l"}}}});</script>'],
+	[ROUNDED, '<Box contentClass="rounded-md border-l-4" />'],
+	[ROUNDED, '<Box headerClass={cn("rounded", "border-s-2")} />'],
+	[ROUNDED, '<script>const contentClass = "rounded-md border-r";</script><Box {contentClass} />'],
+	[ROUNDED, '<script>const box = tv({base: "rounded border-l"});</script><div class={box()}></div>'],
+	[ROUNDED, '<script>const box = tv({base: "rounded", variants: {tone: {hot: "border-l"}}});</script><Box contentClass={box({tone:"hot"})} />'],
+	[ROUNDED, '<script>const base = "rounded"; const box = cn(base, "border-e");</script><div class={box}></div>'],
+	[ROUNDED, '<script>const box = tv({slots: {body: "rounded border-s"}});</script>'],
+	[ROUNDED, '<script>const box = tv({base: "rounded", compoundVariants: [{active: true, class: "border-l"}]});</script>'],
+	[ARROW, `<Link titleClass="after:[content:'→']">보기</Link>`],
+	[ARROW, `<Link contentClass="after:content-['→']">보기</Link>`],
+	[ARROW, `<script>const box = tv({base: "after:content-['→']"});</script><a href="/" class={box()}>보기</a>`],
+	[ARROW, `<script>const mark = "before:content-['›']";</script><Button className={cn(mark)}>보기</Button>`]
+])('같은 클래스 전달 자리의 위반을 잡는다 (%s) %s', async (rule, code) => {
+	expect(await lint(code, `${TARGET}/Box.svelte`)).toEqual(errors(rule, 1));
+});
+
+it('색이나 클래스가 아닌 글, 서로 다른 대상과 배타적인 변형은 합치지 않는다', async () => {
+	const code = `<script>
+		const label = "red bg-red-500 text-white rounded border-l after:content-['→']";
+		const slots = tv({slots: {head: 'rounded', body: 'border-l'}});
+		const switched = tv({compoundVariants: [{active: true, class: 'rounded'}, {active: false, class: 'border-l'}]});
+		const box = tv({variants: {kind: {pill: 'rounded', line: 'border-l'}}});
+	</script>
+	<p class="text-foreground border-current bg-transparent bg-[url(red.svg)] after:content-['red']">{label}</p>
+	<Box title={label} class="rounded" contentClass="border-l" headerClass="rounded" />
+	<Box class={box({kind: 'pill'})} />
+	<Box class={box({kind: 'line'})} />
+	<Box class={box({kind: value})} />
+	<Box class={on ? "rounded" : "border-s"} />
+	<p style:color={tone === "red" ? "var(--hot)" : "inherit"}>글</p>
+	<style>
+		p { font-family: red; animation: blue 1s; background: url(red.svg); color: var(--red); }
+		p::before { content: "white"; }
+	</style>`;
+	expect(await lint(code, `${TARGET}/Text.svelte`)).toEqual([]);
+});

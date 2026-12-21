@@ -4,25 +4,24 @@
 // - 둥근 모서리: 클래스 rounded*(rounded-none, rounded-*-none, 반지름 0 제외), style 속성·style: 지시자의 0 이 아닌 border-*radius.
 // - 한쪽 강조선: 클래스 border-l*·border-r*·border-s*·border-e*(폭 0 제외)와 shadow-[inset_3px_0_…],
 //   style 속성·style: 지시자의 border-left·right·inline-start·inline-end(와 -width·-color·-style), 한쪽 inset box-shadow.
-// - 클래스는 class 속성의 정적 글, 그 식 안의 문자열(조건부 포함), class: 지시자 이름에서 모은다. style 속성은 정적 글과 식 안의 문자열을 본다.
+// - classes.ts 가 class·class: 와 전달 속성, 같은 파일의 const·cn·tv 에서 클래스를 모은다.
+//   style 속성과 지시자는 루트의 class 와만 합친다.
 //
 // 못 본다:
 // - 서로 다른 자리가 같은 요소에 거는 경우: <style> 이나 CSS 파일의 규칙과 이 요소의 클래스, 부모가 자식에게 거는
 //   클래스([&>div]:rounded), 부품이 안에서 거는 클래스(Card 의 rounded 와 이 자리의 border-l). <style> 과 CSS 파일 안은
 //   stylelint 의 같은 이름 규칙이 본다.
 // - 변수나 함수가 만들어 내는 클래스 이름(cn(base, side) 의 base 가 다른 파일의 값일 때).
+import { classListener } from './classes.ts';
 import type { Rule } from 'eslint';
 import type { AST } from 'svelte-eslint-parser';
 import {
-	classTokens,
 	declarations,
 	isRoundedDeclaration,
-	isRoundedToken,
 	isSideLineDeclaration,
-	isSideLineToken,
 	type CssDeclaration
 } from '../design-values.ts';
-import { attribute, classTexts, isElement, isStyleDirective, locOf, mustacheStrings, staticText } from './svelte-nodes.ts';
+import { attribute, isStyleDirective, locOf, mustacheStrings, staticText } from './svelte-nodes.ts';
 
 /** 요소 하나의 style 속성과 style: 지시자가 거는 선언. 식 자리는 0 이 아닌 값(var())으로 읽는다 */
 const styleDeclarations = (element: AST.SvelteElement): CssDeclaration[] => {
@@ -47,17 +46,15 @@ const rule: Rule.RuleModule = {
 		}
 	},
 	create(context) {
-		return {
-			SvelteElement(node: unknown) {
-				if (!isElement(node)) return;
-				const tokens = classTexts(node).flatMap(classTokens);
-				const styles = styleDeclarations(node);
-				const rounded = tokens.some(isRoundedToken) || styles.some(isRoundedDeclaration);
-				const sideLine = tokens.some(isSideLineToken) || styles.some(isSideLineDeclaration);
-				const loc = locOf(node.startTag);
-				if (rounded && sideLine && loc !== null) context.report({ loc, messageId: 'roundedSideLine' });
+		return classListener(context, (at, classes, element) => {
+			const styles = element ? styleDeclarations(element) : [];
+			const rounded = styles.some(isRoundedDeclaration);
+			const side = styles.some(isSideLineDeclaration);
+			const loc = locOf(at);
+			if (loc && (classes.conflict || (rounded && (side || classes.side)) || (side && classes.rounded))) {
+				context.report({ loc, messageId: 'roundedSideLine' });
 			}
-		};
+		});
 	}
 };
 

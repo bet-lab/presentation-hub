@@ -207,8 +207,13 @@ export function startView(root: HTMLElement, deck: PresenterDeck, o: ViewOptions
 	doc.documentElement.classList.toggle('dark', DARK);
 	const parts = build(root, deck);
 	const beats = beatsBySegment(deck);
-	const nowFrame: StopFrame = createStopFrame(parts.nowFrame, deck.frame.href, '지금 화면', o.connectFrame);
-	const nextFrame: StopFrame = createStopFrame(parts.nextFrame, deck.frame.href, '다음 화면', o.connectFrame);
+	let cardExpired = false;
+	const expired = (): void => {
+		cardExpired = true;
+		draw();
+	};
+	const nowFrame: StopFrame = createStopFrame(parts.nowFrame, deck.frame.href, '지금 화면', o.connectFrame, expired);
+	const nextFrame: StopFrame = createStopFrame(parts.nextFrame, deck.frame.href, '다음 화면', o.connectFrame, expired);
 	const segments = Math.max(0, ...deck.stops.map((stop) => stop.segment.value + 1));
 
 	let last: LinkState | null = null;
@@ -279,6 +284,7 @@ export function startView(root: HTMLElement, deck: PresenterDeck, o: ViewOptions
 
 	/** 다른 판의 자리 번호로 명령을 보내지 않는다. 같은 옛 판에서는 계속 발표할 수 있다. */
 	const linkOf = (state: LinkState | null): keyof typeof STATUS => {
+		if (cardExpired) return 'stale';
 		if (state === null) return 'waiting';
 		if (!state.connected) return 'lost';
 		return mismatched(state) || state.total !== deck.stops.length ? 'stale' : 'linked';
@@ -288,9 +294,10 @@ export function startView(root: HTMLElement, deck: PresenterDeck, o: ViewOptions
 	/** 두 문서가 다른 경우에는 최신 목록이 어느 쪽과 같든 두 창을 모두 안내한다. */
 	const drawStatus = (link: keyof typeof STATUS): void => {
 		const mismatch = link === 'stale' && last !== null && mismatched(last);
-		parts.status.classList.toggle('ph-presenter-input', mismatch || (link === 'linked' && different));
+		parts.status.classList.toggle('ph-presenter-input', cardExpired || mismatch || (link === 'linked' && different));
 		let text = STATUS[link];
-		if (mismatch) text = '발표 화면과 이 창이 서로 다른 버전입니다. 두 창을 다시 열어 주세요.';
+		if (cardExpired) text = '이 버전의 화면을 불러올 수 없습니다. 두 창을 다시 열어 주세요.';
+		else if (mismatch) text = '발표 화면과 이 창이 서로 다른 버전입니다. 두 창을 다시 열어 주세요.';
 		else if (link === 'linked' && different) text = '덱이 바뀌었습니다. 발표 화면과 이 창을 다시 열면 새 판을 볼 수 있습니다.';
 		if (parts.status.textContent !== text) parts.status.textContent = text;
 	};

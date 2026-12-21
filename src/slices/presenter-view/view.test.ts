@@ -245,6 +245,27 @@ describe('발표자 보기 화면', () => {
 		expect(v.text('.ph-presenter-status')).toContain('다시 열면');
 	});
 
+	it('카드 한 장의 판을 찾지 못하면 재연결과 저장 취소 뒤에도 자리와 시계 명령을 막는다', () => {
+		const v = open();
+		v.state();
+		const next = v.q<HTMLIFrameElement>('.ph-presenter-next iframe');
+		const doc = next.contentDocument;
+		if (!doc) throw new Error('다음 화면이 없다');
+		doc.write('<!doctype html><meta name="ph-card-expired">');
+		next.dispatchEvent(new Event('load'));
+		v.changed(true);
+		v.state({ connected: false });
+		v.state({ input: 'a'.repeat(64) });
+		v.changed(false);
+		expect(v.link()).toBe('stale');
+		expect(v.text('.ph-presenter-status')).toBe('이 버전의 화면을 불러올 수 없습니다. 두 창을 다시 열어 주세요.');
+		expect([...v.root.querySelectorAll('button')].every((b) => b.disabled)).toBe(true);
+		v.key('ArrowRight');
+		v.next.click();
+		v.q<HTMLButtonElement>('.ph-presenter-reset').click();
+		expect(v.sent).toEqual([]);
+	});
+
 	it('발표 화면의 자리 수가 이 창의 덱과 다르면 다시 불러오라고 알리고, 단추도 키도 보내지 않는다', () => {
 		const v = open();
 		v.state({ at: 1, total: 9 });

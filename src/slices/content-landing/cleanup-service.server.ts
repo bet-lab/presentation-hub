@@ -9,6 +9,7 @@ import { protectedDropRefs, readDropArchive } from './drop.server.ts';
 import { experimentRegistrations } from './experiment-owner.server.ts';
 import { mediaPending } from './experiment-media.server.ts';
 import { catchupActive } from './catchup.server.ts';
+import type { CleanupEntry } from './sync-status.server.ts';
 import type { WriterCheckout } from './writer-guard.server.ts';
 
 type Roots = { hubRoot: string; contentRoot: string };
@@ -76,10 +77,16 @@ export function createCleanupService(
 	roots: Roots, options: CleanupOptions,
 	inTurn: (work: (live: WriterCheckout) => Promise<CleanupRunResult>) => Promise<CleanupRunResult>
 ) {
-	const { dataDir, cachePath, cacheDir, intervalMs, retentionMs, now, clock, mediaFolder } = options;
+	const { dataDir, cachePath, cacheDir, intervalMs, retentionMs, now = Date.now, clock, mediaFolder } = options;
 	const protectedPaths = [roots.hubRoot, roots.contentRoot, roots.contentRoot + '.workspaces', cachePath, cacheDir];
 	if (mediaFolder) protectedPaths.push(mediaFolder);
 	const history = createCleanupHistory({ dataDir, protectedPaths });
+	/** 회차 시작 시각은 기한 판정에만 쓴다. 각 단계에서 성공을 확인한 뒤 한 번 찍고 저장 재시도에도 유지한다. */
+	function confirmed(entries: readonly CleanupEntry[]) {
+		if (!entries.length) return entries;
+		const deletedAt = new Date(now()).toISOString();
+		return entries.map((entry) => ({ ...entry, deletedAt }));
+	}
 	const schedule = createCleanupSchedule({
 		enabled: true, history, intervalMs, retentionMs, now, clock,
 		run: (time, keep, record) => inTurn(async (live) => {
@@ -94,8 +101,9 @@ export function createCleanupService(
 					return protectedDropRefs(current);
 				}
 			}, timing);
-			if (!await record(removed) || !separateStorage(live, roots, options) || protectedDropRefs(live).size) return null;
-			return options.cleanupGenerations({ cacheDir, cachePath, protectedPaths, ...timing });
+			if (!await record(confirmed(removed)) || !separateStorage(live, roots, options) || protectedDropRefs(live).size) return null;
+			const result = await options.cleanupGenerations({ cacheDir, cachePath, protectedPaths, ...timing });
+			return { ...result, entries: confirmed(result.entries) };
 		}),
 		onFailure: () => console.error('자동 정리와 삭제 이력의 저장 상태를 확인하세요.')
 	});
