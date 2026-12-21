@@ -361,6 +361,97 @@ describe('영상을 들이지 못하는 경우', { timeout: 180_000 }, () => {
 	});
 });
 
+/** 세 JPEG 의 크기 정보는 모두 읽히지만 뒤의 두 장은 sharp 의 기본 엄격도로 해독하지 못한다 */
+async function jpegWarnings(): Promise<{ clean: Buffer; extra: Buffer; truncated: Buffer }> {
+	const clean = await sharp({ create: { width: 80, height: 48, channels: 3, background: '#804020' } }).jpeg().toBuffer();
+	const sof = clean.indexOf(Buffer.from([0xff, 0xc0]));
+	if (sof < 0) throw new Error('JPEG 의 프레임 시작 표식이 없다');
+	return {
+		clean,
+		extra: Buffer.concat([clean.subarray(0, sof), Buffer.from([1, 2, 3]), clean.subarray(sof)]),
+		truncated: clean.subarray(0, -2)
+	};
+}
+
+describe('JPEG 경고와 그림 파생본', () => {
+	it('해독 경고가 나는 그림은 원본만 들이고 함께 넘긴 정상 그림은 두 후보를 만든다. 다시 들이면 빠진 역할만 재시도한다', async () => {
+		const content = await repo();
+		const draft = await content.addWorktree('draft', 'draft');
+		const { clean, extra, truncated } = await jpegWarnings();
+		const from = await files({ clean, extra, truncated });
+		const paths = ['extra', 'clean', 'truncated'].map(from.path);
+		const first = added(await add(draft, paths));
+		const media = deviceMedia(content.root);
+		const originals = [extra, clean, truncated].map(sha256);
+		expect(first.added.map((item) => item.ref)).toEqual(originals.map((sha) => `media:${sha}`));
+		const expected = await relationsOf(draft, sha256(clean));
+		expect(expected.map((one) => one.role)).toEqual(['avif', 'webp']);
+		expect(first.commit.toSorted()).toEqual([
+			...originals.map(metaPath),
+			...expected.flatMap((one) => [one.path, metaPath(one.sha)])
+		].toSorted());
+		const shelf = openMediaShelf({ contentRoot: draft, hubRoot: HUB }, { readCheckout });
+		for (const bytes of [extra, truncated]) {
+			expect(await sharp(bytes).metadata()).toMatchObject({ width: 80, height: 48, format: 'jpeg' });
+			const hash = sha256(bytes);
+			expect(await readFile(objectAt(media, hash))).toEqual(bytes);
+			expect(await relationsOf(draft, hash)).toEqual([]);
+			const uses = [{ ref: `media:${hash}`, pixels: false }];
+			expect(await shelf.derived({ contentRoot: draft, uses })).toEqual([]);
+			expect(await shelf.selectForBake({ contentRoot: draft, uses })).toEqual({ media: uses, aliases: { [hash]: hash } });
+		}
+		const decks = { decks: [{ id: 'photos', media: originals.map((sha256) => ({ segment: 'one', sha256 })) }], unreadable: [] };
+		expect(await checkDeckMedia({ contentRoot: draft, hubRoot: HUB, decks }, { readCheckout })).toMatchObject({
+			missing: [], derived: [], media: 3
+		});
+		const reports: string[] = [];
+		expect(added(await add(draft, paths, { reports }))).toEqual(first);
+		expect(reports.some((line) => line.includes('clean'))).toBe(false);
+		for (const name of ['extra', 'truncated']) {
+			for (const role of ['webp', 'avif']) {
+				expect(reports.some((line) => line.includes(name) && line.includes(role))).toBe(true);
+			}
+		}
+		expect(await listFiles(join(media, 'objects'))).toHaveLength(5);
+		expect(await readdir(join(media, 'tmp'))).toEqual([]);
+	});
+
+	it('한 역할의 실패는 다른 기기에서 만든 정상 관계와 바이트를 바꾸지 않는다', async () => {
+		const content = await repo();
+		const draft = await content.addWorktree('draft', 'draft');
+		const { clean, extra } = await jpegWarnings();
+		const from = await files({ clean, extra });
+		added(await add(draft, [from.path('clean')]));
+		const original = sha256(extra);
+		const webp = await onlyRelation(draft, sha256(clean), 'webp');
+		const dir = join(draft, 'media/derived', original);
+		await mkdir(dir, { recursive: true });
+		const relation = `media/derived/${original}/webp.v1.${webp.sha}.json`;
+		await writeFile(join(draft, relation), '{}\n');
+		const file = objectAt(deviceMedia(content.root), webp.sha);
+		const before = await stamp(file);
+		const result = added(await add(draft, [from.path('extra')]));
+		expect(result.commit).toEqual([metaPath(original), metaPath(webp.sha), relation]);
+		expect(await stamp(file)).toEqual(before);
+		expect((await relationsOf(draft, original)).map((one) => one.role)).toEqual(['webp']);
+		expect(await readdir(join(deviceMedia(content.root), 'tmp'))).toEqual([]);
+	});
+
+	it('함께 넘긴 정상 그림의 관계 파일을 쓸 수 없으면 원본도 등록하지 않는다', async () => {
+		const content = await repo();
+		const draft = await content.addWorktree('draft', 'draft');
+		const { clean, truncated } = await jpegWarnings();
+		const from = await files({ clean, truncated });
+		const blocked = join(draft, 'media/derived', sha256(clean));
+		await mkdir(join(draft, 'media/derived'), { recursive: true });
+		await writeFile(blocked, 'blocked');
+		expect(refused(await add(draft, [from.path('truncated'), from.path('clean')]))).toContain(blocked);
+		expect(await listFiles(join(deviceMedia(content.root), 'objects'))).toEqual([]);
+		expect(await isFile(metaAt(draft, sha256(truncated)))).toBe(false);
+		expect(await readdir(join(deviceMedia(content.root), 'tmp'))).toEqual([]);
+	});
+});
+
 describe('실제 인코더가 만든 그림', { timeout: 180_000 }, () => {
 	it('방향·투명도와 픽셀을 보존하고 두 번째 들이기는 재사용한다. 그림 판을 올려도 옛 관계를 남긴다', async () => {
 		const content = await repo();

@@ -58,21 +58,23 @@ const outputOf = (role: DerivedRole): string[] | null => {
 export type DeriveFailedJson = { noVideo: boolean; detail: string };
 
 /**
- * 원본(input)에서 그 역할의 파생본을 output 에 만든다. 그림은 방향을 적용한 뒤 무손실로 인코딩한다. output 은 있던 파일을 덮어쓴다(부르는 쪽이 제 임시 이름을 넘긴다).
+ * 그림은 방향을 적용한 뒤 무손실로 인코딩한다. sharp 의 기본 엄격도로 해독하거나 인코딩하지 못하면 이 후보만 생략한다.
+ * 파일 입출력은 호출자가 맡아 읽기·쓰기 실패가 인코딩 경고에 섞이지 않도록 한다.
+ */
+export async function encodeImage(role: DerivedRole, bytes: Buffer): Promise<Buffer | null> {
+	const image = sharp(bytes).autoOrient();
+	// exact 는 투명한 픽셀의 RGB 도 보존한다
+	if (role.equals(DerivedRole.WEBP)) image.webp({ lossless: true, exact: true });
+	else if (role.equals(DerivedRole.AVIF)) image.avif({ lossless: true });
+	else throw new Error(`그림 파생본의 역할이 아니다: ${role.text}`);
+	return image.toBuffer().catch(() => null);
+}
+
+/**
+ * 영상 원본(input)에서 그 역할의 파생본을 output 에 만든다. output 은 부르는 쪽이 차지한 임시 파일이다.
  * 만들었으면 null, 만들지 못했으면 그 까닭이다. 만들지 못했을 때 output 에 남은 것은 부르는 쪽이 지운다
  */
-export async function derive(ffmpeg: string, role: DerivedRole, input: string, output: string): Promise<DeriveFailedJson | null> {
-	if (role.equals(DerivedRole.WEBP) || role.equals(DerivedRole.AVIF)) {
-		try {
-			const image = sharp(input).autoOrient();
-			// exact 는 투명한 픽셀의 RGB 도 보존한다
-			if (role.equals(DerivedRole.WEBP)) await image.webp({ lossless: true, exact: true }).toFile(output);
-			else await image.avif({ lossless: true }).toFile(output);
-			return null;
-		} catch (error) {
-			return { noVideo: false, detail: error instanceof Error ? error.message : String(error) };
-		}
-	}
+export async function deriveVideo(ffmpeg: string, role: DerivedRole, input: string, output: string): Promise<DeriveFailedJson | null> {
 	const args = outputOf(role);
 	if (args === null) throw new Error(`만들 줄 모르는 파생본의 역할이다: ${role.text}`);
 	try {
