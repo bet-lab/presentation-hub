@@ -5,8 +5,9 @@ import { basename, dirname, join } from 'node:path';
 import { gitText } from '../../platform/git.server.ts';
 import { writeInTurn } from '../../platform/write-queue.server.ts';
 import { bindCheckout, checkAnchor, readHead, type Checkout } from './checkout.server.ts';
+import { conflictStem, excludeLocalOutputs, forConflict, originOf, receivedCommit, type Origin } from './experiment-origin.server.ts';
 import { editorLinks, initialCommit } from './experiment-setup.server.ts';
-import { difference, readIndex, treeOf } from './objects.server.ts';
+import { advances, difference, readIndex, treeOf } from './objects.server.ts';
 import { compareDisk, publishFile, regularFile } from './worktree.server.ts';
 import { prepareWriter, type WriterCheckout, type WriterPorts, type WriterReadOnly } from './writer-guard.server.ts';
 
@@ -25,6 +26,8 @@ type Lookup = ManagedExperiment | WriterReadOnly | null;
 /** 호출자는 매번 같은 큐에서 허가받은 라이브 핸들을 넘긴다. 조회는 손상된 실험을 인수하지 않는다. */
 export type ExperimentOwner = {
 	take(live: WriterCheckout, name: string, owner?: ManagedExperiment['owner']): Promise<ManagedExperiment | WriterReadOnly>;
+	createShared(live: WriterCheckout, name: string, commit: string): Promise<ManagedExperiment>;
+	createConflict(live: WriterCheckout, commit: string): Promise<ManagedExperiment>;
 	byName(live: WriterCheckout, name: string): Promise<Lookup>;
 	byBranch(live: WriterCheckout, branch: string): Promise<Lookup>;
 	list(live: WriterCheckout): Promise<ManagedExperiment[]>;
@@ -52,10 +55,11 @@ function directory(path: string, create = false): boolean {
 }
 
 /** 등록 파일 안에서 경로를 꺼내 쓰지 않는다. 확인한 실제 체크아웃에서 만든 경로와 식별값으로만 대조한다. */
-function encoded(live: Checkout, site: Checkout, value: string): string {
+function encoded(live: Checkout, site: Checkout, value: string, origin?: Origin): string {
 	return JSON.stringify({
 		version: 1, live: live.root, source: live.identity, root: site.root, ref: site.ref,
-		admin: site.gitDir, identity: site.identity, created: lstatSync(site.gitDir, { bigint: true }).birthtimeNs.toString(), owner: value
+		admin: site.gitDir, identity: site.identity, created: lstatSync(site.gitDir, { bigint: true }).birthtimeNs.toString(), owner: value,
+		kind: origin?.kind, commit: origin?.commit.text
 	});
 }
 
@@ -98,21 +102,52 @@ async function unique(live: Checkout, root: string, name: string): Promise<void>
 	}
 }
 
-/** 생성 시점의 main만 분기한다. 다른 프로세스가 차지한 폴더나 브랜치를 재사용·초기화하지 않는다. */
-async function create(live: Checkout, name: string, root: string): Promise<Checkout> {
+/** 접두 경로가 겹치는 브랜치도 같은 이름의 새 브랜치를 막는다. */
+async function occupiedNames(live: Checkout): Promise<Set<string>> {
+	const names = new Set<string>();
+	const refs = await gitText(live.root, ['for-each-ref', '--format=%(refname)', 'refs/heads', 'refs/tags']);
+	for (const ref of refs.split('\n')) {
+		if (ref.startsWith('refs/heads/')) names.add(ref.split('/')[2].toLowerCase());
+		if (ref.startsWith('refs/tags/')) names.add(ref.slice('refs/tags/'.length).toLowerCase());
+	}
+	for (const row of await registrations(live)) {
+		names.add(row.name.toLowerCase());
+		if (row.branch) names.add(row.branch.toLowerCase());
+	}
+	return names;
+}
+
+/** 먼저 같은 충돌이 있는지 전체 OID로 확인한다. 앞 번호가 다시 비어도 이미 작업 중인 실험을 잃지 않는다. */
+async function conflictName(live: Checkout, commit: string): Promise<string> {
+	const stem = conflictStem(commit);
+	const known = directory(registry(live)) ? readdirSync(registry(live)) : [];
+	let existing: string | undefined;
+	for (const name of known) {
+		if (!valid(name) || !forConflict(name, commit)) continue;
+		const raw = record(live, name);
+		const origin = raw && originOf(raw, live.format, name);
+		if (!origin || origin.kind !== 'conflict' || origin.commit.text !== commit) continue;
+		if (existing) throw new Error('같은 충돌의 등록이 여러 개입니다.');
+		existing = name;
+	}
+	if (existing) return existing;
+	const occupied = await occupiedNames(live);
+	const parent = live.root + '.workspaces';
+	for (const name of known) occupied.add(name.toLowerCase());
+	if (directory(parent)) for (const name of readdirSync(parent)) occupied.add(name.toLowerCase());
+	let name = stem;
+	for (let i = 2; occupied.has(name); i++) name = stem + '-' + i;
+	return name;
+}
+
+/** 새 실험은 main에서 분기하고 받은 실험은 커밋 그대로 연다. 남이 선점한 폴더와 브랜치는 재사용하지 않는다. */
+async function create(live: Checkout, name: string, root: string, origin?: Origin): Promise<Checkout> {
 	const head = await readHead(live);
 	directory(join(live.commonDir, 'worktrees'));
 	directory(dirname(root));
 	if (lstatSync(root, { throwIfNoEntry: false })) throw new Error('이미 사용 중인 폴더입니다.');
-	const refs = await gitText(live.root, ['for-each-ref', '--format=%(refname)', 'refs/heads', 'refs/tags']);
-	if (refs.split('\n').some((ref) => {
-		const lower = ref.toLowerCase();
-		return lower === 'refs/heads/' + name || lower.startsWith('refs/heads/' + name + '/') || lower === 'refs/tags/' + name;
-	}) ||
-		(await registrations(live)).some((row) => row.name === name || row.branch === name)) {
-		throw new Error('이미 사용 중인 이름입니다.');
-	}
-	const commit = await initialCommit(live, head);
+	if ((await occupiedNames(live)).has(name)) throw new Error('이미 사용 중인 이름입니다.');
+	const commit = origin?.commit ?? await initialCommit(live, head);
 	if ((await readHead(live)).text !== head.text) throw new Error('라이브 커밋이 바뀌었습니다.');
 	directory(join(live.commonDir, 'worktrees'));
 	directory(registry(live), true);
@@ -137,7 +172,7 @@ async function create(live: Checkout, name: string, root: string): Promise<Check
 	if (reserved.dev !== now.dev || reserved.ino !== now.ino || (await readHead(site)).text !== commit.text) {
 		throw new Error('만든 작업 사본이 바뀌었습니다.');
 	}
-	publish(live, site, name, null, encoded(live, site, commit.text));
+	publish(live, site, name, null, encoded(live, site, commit.text, origin));
 	return site;
 }
 
@@ -167,7 +202,9 @@ async function unmanaged(live: Checkout, branch: string): Promise<WriterReadOnly
 /** 서버 재시작 뒤에도 매번 디스크와 Git의 양방향 등록을 확인한다. 입력 경로 또는 메모리 목록을 권한으로 쓰지 않는다. */
 export function createExperimentOwner(hubRoot: string, ports: ExperimentOwnerPorts): ExperimentOwner {
 	/** 인수를 명시하지 않으면 확인만 한다. 준비 중에는 같은 이름의 명시 요청만 준비를 이어간다. */
-	async function access(target: WriterCheckout, name: string, take?: ManagedExperiment['owner']): Promise<Lookup> {
+	async function access(
+		target: WriterCheckout, name: string, take?: ManagedExperiment['owner'], request?: Origin
+	): Promise<Lookup> {
 		let problem = '라이브 워크트리의 등록을 확인할 수 없습니다.';
 		try {
 			if (take !== undefined && (take !== 'files' && take !== 'hub')) return { message: '쓰기 주체가 올바르지 않습니다.' };
@@ -178,6 +215,8 @@ export function createExperimentOwner(hubRoot: string, ports: ExperimentOwnerPor
 			if (!valid(name)) return await unmanaged(live, name);
 			const root = join(live.root + '.workspaces', name);
 			let raw = record(live, name);
+			const origin = raw === null ? request : originOf(raw, live.format, name);
+			if (request && (origin?.kind !== request.kind || origin.commit.text !== request.commit.text)) return { message: problem };
 			let site: Checkout;
 			if (raw === null) {
 				if (!take) return await unmanaged(live, name);
@@ -185,7 +224,7 @@ export function createExperimentOwner(hubRoot: string, ports: ExperimentOwnerPor
 				if ('message' in writer) return writer;
 				checkAnchor(live);
 				problem = '실험을 만들 수 없습니다. 같은 이름의 브랜치나 폴더와 내용 설정을 확인하세요.';
-				site = await create(live, name, root);
+				site = await create(live, name, root, origin);
 				raw = record(live, name);
 			} else {
 				if (!directory(dirname(root))) return { message: problem };
@@ -193,9 +232,20 @@ export function createExperimentOwner(hubRoot: string, ports: ExperimentOwnerPor
 				site = await bindCheckout({ root, branch: name, commonDir: live.commonDir });
 			}
 			const head = await readHead(site);
-			const owner = raw === encoded(live, site, 'files') ? 'files' : raw === encoded(live, site, 'hub') ? 'hub' : null;
-			if (!owner && raw !== encoded(live, site, head.text)) return { message: problem };
+			const owner = raw === encoded(live, site, 'files', origin) ? 'files' : raw === encoded(live, site, 'hub', origin) ? 'hub' : null;
+			if (!owner && raw !== encoded(live, site, head.text, origin)) return { message: problem };
+			if (!owner && origin && (!request || head.text !== origin.commit.text)) {
+				return { message: '준비 중인 실험입니다. 처음 받은 커밋으로 다시 여세요.' };
+			}
 			if (!owner && !take) return { message: '준비 중인 실험입니다. 같은 이름으로 hub try를 다시 실행하세요.' };
+			if (owner && origin && origin.commit.text !== head.text && !await advances(site, origin.commit, head)) {
+				return { message: problem };
+			}
+			if (owner && request) {
+				if (request.kind === 'shared') return { message: '이미 사용 중인 실험 이름입니다.' };
+				// 같은 충돌을 다시 받은 경우 파일 작업자에게 넘긴 상태와 미저장 변경도 그대로 둔다.
+				take = undefined;
+			}
 			if (owner) {
 				if (!regularFile(join(site.gitDir, 'presentation-hub-writer'))) return { message: problem };
 				editorLinks(site, hubRoot, false);
@@ -227,8 +277,12 @@ export function createExperimentOwner(hubRoot: string, ports: ExperimentOwnerPor
 				if (!owner) {
 					problem = '작업 사본 준비를 마치지 못했습니다. 의존성과 파일 상태를 확인하고 같은 이름으로 다시 실행하세요.';
 					if (!await clean(site)) return { message: problem };
-					confirm();
-					editorLinks(site, hubRoot, false);
+					const preflight = () => {
+						confirm();
+						editorLinks(site, hubRoot, false);
+					};
+					if (origin) await excludeLocalOutputs(site, preflight);
+					else preflight();
 					if (!await ports.prepare(root)) return { message: problem };
 				}
 				await unique(live, root, name);
@@ -246,7 +300,7 @@ export function createExperimentOwner(hubRoot: string, ports: ExperimentOwnerPor
 			if ((await readHead(site)).text !== head.text) return { message: '확인 중 실험 커밋이 달라졌습니다.' };
 			confirm();
 			editorLinks(site, hubRoot, false);
-			if (take && take !== owner) publish(live, site, name, raw, encoded(live, site, take));
+			if (take && take !== owner) publish(live, site, name, raw, encoded(live, site, take, origin));
 			const next = take ?? owner;
 			return next ? { ...tree, name, owner: next } : { message: problem };
 		} catch {
@@ -254,10 +308,30 @@ export function createExperimentOwner(hubRoot: string, ports: ExperimentOwnerPor
 		}
 	}
 
+	/** 원격을 조회하는 쪽이 확인한 커밋만 받는다. 실패할 때 Git 오류나 경로를 노출하지 않는다. */
+	async function receive(
+		target: WriterCheckout, raw: string, request: { kind: 'shared'; name: string } | { kind: 'conflict' }
+	): Promise<ManagedExperiment> {
+		try {
+			if (target.branch !== 'main' || (request.kind === 'shared' && !valid(request.name))) throw new Error();
+			const live = await bindCheckout(target);
+			const commit = await receivedCommit(live, raw);
+			const desired = request.kind === 'shared' ? request.name : await conflictName(live, commit.text);
+			checkAnchor(live);
+			const tree = await access(target, desired, 'hub', { kind: request.kind, commit });
+			if (!tree || 'message' in tree) throw new Error();
+			return tree;
+		} catch {
+			throw new Error('실험을 열 수 없습니다. 이름과 받은 커밋, 작업 공간의 상태를 확인하세요.');
+		}
+	}
+
 	/** 브랜치와 주소의 이름은 항상 같다. 경로를 조합하기 전에 검사한다. */
 	const lookup = (live: WriterCheckout, name: string) => writeInTurn(() => access(live, name));
 
 	return {
+		createShared: (live, name, commit) => writeInTurn(() => receive(live, commit, { kind: 'shared', name })),
+		createConflict: (live, commit) => writeInTurn(() => receive(live, commit, { kind: 'conflict' })),
 		take: (live, name, owner = 'files') => writeInTurn(async () =>
 			await access(live, name, owner) ?? { message: '실험을 이어받을 수 없습니다.' }),
 		byName: lookup,
