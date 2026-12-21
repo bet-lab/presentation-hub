@@ -874,6 +874,33 @@ test.describe('감시 한도 1', () => {
 		}
 	});
 
+	for (const view of ['scenes', 'decks']) {
+		test(`${view} 목록에서 늦게 온 그림은 감시를 되살리지 않고 직접 연 그림 주소만 감시를 시작한다`, async ({ page }) => {
+			test.setTimeout(60_000);
+			const base = pair.hub.url;
+			await open(page, `${base}/w/left/${view}`);
+			const item = view === 'scenes' ? sceneItem(page, 'sample-card') : picture(page, 'demo');
+			const url = await item.locator('[data-picture="drawn"] img').evaluate((img: HTMLImageElement) => img.currentSrc, undefined, { timeout: WAIT });
+			await page.close();
+			expect((await rawGet(base, '/w/right/scenes')).status).toBe(200);
+			// 브라우저가 받은 주소를 그대로 다시 보낸다. 이미 저장된 그림도 작업 공간을 열어서는 안 된다.
+			const late = await fetch(url, { headers: { 'if-none-match': '*' } });
+			expect(late.status).toBe(503);
+			expect(late.headers.get('cache-control')).toBe('no-store');
+			await late.body?.cancel();
+			expect((await rawGet(base, '/w/left/events')).status).toBe(204);
+			expect((await rawGet(base, '/w/right/events')).status).toBe(200);
+			const direct = new URL(url);
+			direct.searchParams.delete('revision');
+			const opened = await fetch(direct);
+			expect(opened.status).toBe(200);
+			expect(opened.headers.get('content-type')).toBe('image/png');
+			await opened.body?.cancel();
+			expect((await rawGet(base, '/w/left/events')).status).toBe(200);
+			expect((await rawGet(base, '/w/right/events')).status).toBe(204);
+		});
+	}
+
 	test('라이브 화면의 링크는 포인터를 올리면 미리 읽고, 작업 공간 화면에 갔다 와도 그대로다', async ({ page }) => {
 		await page.setViewportSize(WIDE);
 		await open(page, `${pair.hub.url}/w/left/decks`);
