@@ -204,12 +204,12 @@ export function fontFamilyProblems(
 		let at = 0;
 		const isPrefix = (token: CssToken | undefined): boolean =>
 			token instanceof CssWord &&
-			(FONT_PREFIX_WORDS.includes(token.text.toLowerCase()) || NUMBER.test(token.text) || ANGLE.test(token.text));
+			(FONT_PREFIX_WORDS.includes(token.text.toLowerCase()) || NUMBER.test(token.numericText) || ANGLE.test(token.numericText));
 		while (isPrefix(tokens[at])) at += 1;
 		const size = tokens[at];
 		const isSize =
 			size instanceof CssFunction ||
-			(size instanceof CssWord && (DIMENSION.test(size.text) || FONT_SIZE_WORDS.includes(size.text.toLowerCase())));
+			(size instanceof CssWord && (DIMENSION.test(size.numericText) || FONT_SIZE_WORDS.includes(size.text.toLowerCase())));
 		if (!isSize) return tokens.slice(at);
 		at += 1;
 		if (tokens[at] instanceof CssSlash) at += 2;
@@ -305,7 +305,7 @@ export function animationNameProblems(sheet: ThemeSheet, theme: ThemeName, rootD
 			if (!(token instanceof CssWord)) return false;
 			const lower = token.text.toLowerCase();
 			if (!shorthand) return lower !== 'none';
-			return !(ANIMATION_KEYWORDS.includes(lower) || TIME.test(token.text) || NUMBER.test(token.text));
+			return !(ANIMATION_KEYWORDS.includes(lower) || TIME.test(token.numericText) || NUMBER.test(token.numericText));
 		};
 		const reported = new Set<string>();
 		for (const tokens of alternatives) {

@@ -364,6 +364,19 @@ describe('theme-font-family', () => {
 
 describe('theme-animation-name', () => {
 	it.each([
+		['\\31 s', '1s'], ['\\31s', '1s'], ['\\000031s', '1s'], ['\\32', '2'],
+		['-\\31 ms', '-1ms'], ['\\2d 2s', '-2s'], ['\\+2s', '+2s'], ['\\.5s', '.5s']
+	])('시간·횟수처럼 풀리는 이름 %s도 var()를 거쳐 선언을 확인한다', (escaped, name) => {
+		const found = errors(themeCss({ body: '--motion: ' + escaped + '; animation: 1s var(--motion);' }));
+		expect(found.map((error) => error.rule)).toEqual(['theme-animation-name']);
+		expect(found[0]?.message).toContain(name);
+	});
+
+	it('수로 시작하고 단위만 이스케이프한 시간은 이름이 아니다', () => {
+		expect(errors(themeCss({ body: 'animation: 1\\73  -2m\\73  3 plain__fade;' }))).toEqual([]);
+	});
+
+	it.each([
 		['바로 적은 남의 이름', `${ROOT} .a { animation-name: spin; }`],
 		['줄임 속성에서 이징·시간과 섞임', `${ROOT} .a { animation: 1s ease-in-out 2 alternate both spin; }`],
 		['목록 가운데 하나', `${ROOT} .a { animation: ${ID}__fade 1s, spin 2s; }`],
