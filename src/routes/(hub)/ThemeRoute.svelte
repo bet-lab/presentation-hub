@@ -13,6 +13,8 @@
 	let piece = $state<string>();
 	let sheet = $state<string | null>(null);
 	let copied = $state('');
+	let took = $state('');
+	const kinds = { site: '사이트', asset: '그림', effect: '효과', taste: '취향', deck: '발표 자료' };
 	let opener: HTMLElement | null = null;
 	let open = $state(false);
 	let directory = $state.raw<{ items: LibraryItemJson[]; sets: { id: string; name: string }[] }>();
@@ -46,14 +48,15 @@
 			{#if item}
 				{@const image = capture(item, ref.piece)}
 				{@const name = item.title + (ref.piece ? ' · ' + tilePiece(item, ref.piece) : '')}
-				<button type="button" aria-haspopup="dialog" aria-label={name} title={name + ' — ' + ref.took}
+				<button type="button" aria-haspopup="dialog" aria-label={kinds[item.kind] + ' · ' + name} title={name + ' — ' + ref.took}
 					class="flex min-w-0 items-center gap-2 rounded-md p-1 text-left hover:bg-accent focus-visible:outline-2 focus-visible:outline-ring"
 					onclick={(event) => {
 						opener = event.currentTarget;
-						entry = item; piece = ref.piece; sheet = null; copied = ''; open = true;
+						entry = item; took = ref.took; piece = ref.piece; sheet = null; copied = ''; open = true;
 					}}>
 					{#if image}<img alt="" src={image} class="aspect-video w-14 shrink-0 border border-stage-line object-cover" />{/if}
-					<span class="min-w-0 text-2xs">{name}</span>
+					<span class="full min-w-0 text-2xs">{name}</span>
+					<span class="short text-2xs">{item.kind === 'deck' && ref.piece ? tilePiece(item, ref.piece) : kinds[item.kind]}</span>
 				</button>
 			{:else if failed || directory}
 				<span>출처를 읽지 못했습니다.</span>
@@ -74,7 +77,7 @@
 				<Dialog.Title>{entry.title}</Dialog.Title>
 				<Button variant="outline" onclick={() => open = false}>출처 닫기</Button>
 			</div>
-			<Dialog.Description>{piece ? tilePiece(entry, piece) : entry.title}</Dialog.Description>
+			<Dialog.Description>{piece ? tilePiece(entry, piece) + ' · ' : ''}{took}</Dialog.Description>
 			<LibraryDetail item={entry} {piece} sheetNumber={sheet} source={{ id: null, scenes: [], prefix, revision: 0 }}
 				{api} revision={0} {copy} choose={(value, page) => { piece = value; sheet = page?.toString() ?? null; }} />
 			<span role="status">{copied}</span>
@@ -84,13 +87,15 @@
 
 <style>
 	.sources { container-type: inline-size; }
-	@container (max-width: 50rem) {
-		.sources button { flex: 1; gap: 0.25rem; }
-		.sources button span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+	.short { display: none; }
+	@container (max-width: 54rem) {
+		.sources button { gap: 0.25rem; }
+		.sources .full { display: none; }
+		.sources .short { display: block; white-space: nowrap; }
 	}
-	@container (max-width: 29rem) {
-		.sources button { max-width: 4rem; }
-		.sources button span { display: none; }
+	@container (max-width: 31rem) {
+		.sources button { flex: 1; max-width: 4rem; }
+		.sources .short { display: none; }
 		.sources img { width: 100%; }
 	}
 </style>

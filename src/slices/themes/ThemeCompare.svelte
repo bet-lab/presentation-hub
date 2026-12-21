@@ -4,6 +4,8 @@
 	import { Button } from '$hub-ui/ui/button/index.ts';
 	import Grid from '@lucide/svelte/icons/grid-2x2';
 	import Columns from '@lucide/svelte/icons/columns-2';
+	import Circle from '@lucide/svelte/icons/circle';
+	import Check from '@lucide/svelte/icons/circle-check';
 	import Copy from '@lucide/svelte/icons/copy';
 	import Expand from '@lucide/svelte/icons/maximize-2';
 	import Left from '@lucide/svelte/icons/chevron-left';
@@ -38,8 +40,8 @@
 	let width = $state(0);
 	let copied = $state('');
 	let opener = '';
-	const themes = $derived((catalog?.themes ?? []).filter((t) => t.id !== 'default')
-		.toSorted((a, b) => Number(b.id === 'paper-register') - Number(a.id === 'paper-register')).slice(0, 2));
+	const themes = $derived(['paper-register', 'night-field'].flatMap((id) =>
+		catalog?.themes.filter((theme) => theme.id === id) ?? []));
 	const selected = $derived(themes.find((t) => t.id === params.get('theme')) ?? themes[0]);
 	const group = $derived(sets.find((set) => set.id === selected?.set));
 	const total = $derived(info?.stops ?? 0);
@@ -126,7 +128,7 @@
 		<Button variant="outline" size="icon" aria-label="이전 정지 자리" disabled={stop <= 0} onclick={() => jump(stop - 1)}><Left /></Button>
 		<select aria-label="정지 자리 선택" class="h-control rounded-md border border-input bg-background px-2 tabular-nums"
 			value={stop} onchange={(e) => jump(Number(e.currentTarget.value))}>
-			{#each Array(total) as _, i (i)}<option value={i}>{caption(i)} / {total}</option>{/each}
+			{#each Array.from({ length: total }, (_, i) => i) as i (i)}<option value={i}>{caption(i)} / {total}</option>{/each}
 		</select>
 		<!-- design-lint: arrow-only — 다음 정지 자리 -->
 		<Button variant="outline" size="icon" aria-label="다음 정지 자리" disabled={stop >= total - 1} onclick={() => jump(stop + 1)}><Right /></Button>
@@ -143,9 +145,8 @@
 			<button type="button" aria-pressed={theme === selected} data-choose={theme.id}
 				class="flex items-center gap-2 py-1 pr-1 text-base font-semibold hover:underline aria-pressed:text-selected"
 				onclick={() => update({ theme: theme.id })}>
-				<span class="grid size-3.5 place-items-center rounded-full border border-input">
-					{#if theme === selected}<span class="size-2 rounded-full bg-selected"></span>{/if}
-				</span>{theme.name}
+				{#if theme === selected}<Check class="size-4" />{:else}<Circle class="size-4 text-muted-foreground" />{/if}
+				{theme.name}
 			</button>
 			<span class="text-2xs text-muted-foreground">{statuses[theme.status]}</span>
 			{@render copyButton(theme)}
@@ -163,7 +164,7 @@
 					onclick={() => show(theme, index, id)}>
 					{#key url(theme, 'thumbnails/' + index)}
 						<img class="absolute inset-0 size-full" loading="lazy" src={url(theme, 'thumbnails/' + index)} alt=""
-							onerror={(e) => e.currentTarget.hidden = true} />
+							onerror={(e) => e.currentTarget.setAttribute('hidden', '')} />
 						<span class="hidden text-muted-foreground">그리지 못했습니다.</span>
 					{/key}
 				</button>
@@ -247,7 +248,7 @@
 			</div>
 		{/if}
 	</div>
-	<span role="status" class="sr-only">{copied}</span>
+	<span role="status" class="text-muted-foreground">{copied}</span>
 </div>
 
 <style>
@@ -256,8 +257,9 @@
 	:is(button, select):focus-visible { outline: 2px solid var(--ring); outline-offset: 2px; }
 	.slide:hover, .slide[aria-current] { outline: 2px solid var(--selected); outline-offset: 2px; }
 	.slide:focus-visible { outline: 3px solid var(--ring); outline-offset: 2px; }
-	.slide img[hidden] + span { display: block; }
+	.slide :global(img[hidden] + span) { display: block; }
 	.comparison { grid-template-columns: minmax(0, 1fr); }
+	.large.pair :global([data-table]) { order: 1; }
 	@container (min-width: 56rem) {
 		.large { grid-template-columns: minmax(0, 1.7fr) minmax(22rem, 1fr); }
 		.large:not(.pair) :global([data-table]) { max-height: calc(35cqw + 3.5rem); overflow-y: auto; }
