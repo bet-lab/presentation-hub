@@ -3,7 +3,7 @@
 // Svelte 파일은 빌드와 같은 옵션으로 컴파일해, Svelte 가 범위를 붙여 낸 CSS 도 함께 넘긴다.
 import { createHash } from 'node:crypto';
 import { sep } from 'node:path';
-import postcss from 'postcss';
+import postcss, { type AtRule, type Root } from 'postcss';
 import type { AST } from 'svelte/compiler';
 import { SceneName, SourcePath } from './generation.values.ts';
 import type { ThemeContractJson } from './ports.ts';
@@ -30,6 +30,25 @@ import { SCENE_COMPILER_OPTIONS, sceneDynamicOptions } from './svelte-options.se
  * 그 안의 규칙도 검사를 받게 한다. 이름만 바꾸므로 줄 번호는 그대로다.
  */
 const GROUPING_AT_RULES = ['layer', 'container', 'scope', 'starting-style'];
+
+/**
+ * 같은 문서에 남는 장면끼리 층 이름이나 차례를 선점하지 않게 한다. 차례 선언과 블록을 같은 부모 층으로 감싸면
+ * 익명 층과 점으로 이은 이름도 원래 순서를 지킨다. 이미 층 안인 규칙은 그 조상과 함께 옮긴다.
+ */
+export function scopeSceneLayers(root: Root, scene: SceneName): void {
+	const outer: AtRule[] = [];
+	root.walkAtRules(/^layer$/i, (rule) => {
+		for (let parent = rule.parent; parent && parent.type !== 'root'; parent = parent.parent) {
+			if (parent.type === 'atrule' && parent.name.toLowerCase() === 'layer') return;
+		}
+		outer.push(rule);
+	});
+	for (const rule of outer) {
+		const layer = postcss.atRule({ name: 'layer', params: `ph-scene-${scene.text}` });
+		rule.replaceWith(layer);
+		layer.append(rule);
+	}
+}
 
 const readSceneCss = (text: string): ThemeCssRead => {
 	let rewritten = text;

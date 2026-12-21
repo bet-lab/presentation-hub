@@ -137,6 +137,23 @@ describe('sceneCssProblems', () => {
 		]);
 	});
 
+	it('이스케이프한 숫자로 시작하는 이름은 시간·치수·횟수로 보지 않는다', () => {
+		const sheet = plain('motion.css', lines(
+			'.a { animation: 1s \\31 s; }',
+			'.b { animation: 1s \\32; }',
+			'.c { animation: 1\\73  \\31 rem; }',
+			'@keyframes \\31 rem { to { opacity: 1; } }',
+			'.d { width: 1\\72 em; }',
+			'.e { font: 10px \\31 px; }'
+		));
+		expect(brief(check(sheet))).toEqual([
+			['keyframes', '1s', 1],
+			['keyframes', '2', 2],
+			['unit', '1rem', 5],
+			['font', '1px', 6]
+		]);
+	});
+
 	it('animation-name 과 animation 은 그 장면의 @keyframes 이름을 바로 적는다', () => {
 		const sheet = svelte(
 			'Scene.svelte',

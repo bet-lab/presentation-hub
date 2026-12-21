@@ -1,4 +1,4 @@
-import type { Canvas, Detail, MediaHash, PixelCount, Progress, SceneName, Screen } from './check.values.ts';
+import type { Canvas, Detail, MediaHash, PixelCount, Progress, SceneName, Screen, ThemeName } from './check.values.ts';
 
 // 그려 보는 검사의 상태와 결과. 경우마다 클래스다.
 
@@ -147,12 +147,13 @@ export type Rendering = Drawn | RenderFailed;
 
 // ---------- 장면마다의 결과 ----------
 
-/** 그려 본 장면. findings 가 비었으면 통과다 */
+/** 그려 본 장면. theme이 없으면 그리기 전의 공통 문제다. findings가 비었으면 통과다. */
 export class Checked {
 	declare private readonly nominal: void;
 	constructor(
 		readonly scene: SceneName,
-		readonly findings: readonly Finding[]
+		readonly findings: readonly Finding[],
+		readonly theme: ThemeName | null = null
 	) {}
 }
 

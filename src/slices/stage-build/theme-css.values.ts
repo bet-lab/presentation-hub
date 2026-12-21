@@ -55,10 +55,15 @@ export class FontFile {
 /** 이름·수·치수 같은 낱말. 이스케이프를 푼 글이다 */
 export class CssWord {
 	declare private readonly nominal: void;
-	private constructor(readonly text: string) {}
+	private constructor(readonly text: string, private readonly spelling: string) {}
 
-	static of(raw: string): CssWord {
-		return new CssWord(raw);
+	static of(text: string, spelling = text): CssWord {
+		return new CssWord(text, spelling);
+	}
+
+	/** CSS에서 부호 뒤의 숫자 또는 소수점과 숫자가 그대로 적혀야 수가 시작된다. \31 s는 이름이고 1\73 은 시간이다. */
+	get numericText(): string {
+		return /^[+-]?(?:\d|\.\d)/.test(this.spelling) ? this.text : '';
 	}
 
 	/** inherit·initial·unset·revert·revert-layer(대소문자 무시) */

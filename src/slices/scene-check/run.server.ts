@@ -14,7 +14,7 @@ import {
 	type Finding,
 	type SceneResult
 } from './check.model.ts';
-import { Canvas, Detail, MediaHash, type Screen } from './check.values.ts';
+import { Canvas, Detail, MediaHash, ThemeName, type Screen } from './check.values.ts';
 import {
 	deckOf,
 	expandProblems,
@@ -23,6 +23,7 @@ import {
 	ruleOf,
 	sceneCheckJson,
 	sceneMetasOf,
+	type DeckJson,
 	type Drawable,
 	type ManifestJson,
 	type SceneCheckJson
@@ -86,7 +87,7 @@ function screensOf(finding: Finding): { at: number; screen: Screen; reference: S
 }
 
 /**
- * 실패한 화면을 PNG 로 남기고, 찾은 것마다 그 경로를 돌려준다. 이름은 <장면>-<캔버스>-<규칙>-<진행도 %> 이고, 어긋난 화면에는 견준
+ * 실패한 화면을 PNG 로 남기고, 찾은 것마다 그 경로를 돌려준다. 이름은 [<내용 테마>-]<장면>-<캔버스>-<규칙>-<진행도 %> 이고, 어긋난 화면에는 견준
  * 기준 화면을 같은 이름에 -reference 를 붙여 함께 남긴다
  */
 async function saveScreens(results: readonly SceneResult[], codec: PngCodec | null): Promise<Map<Finding, string>> {
@@ -100,7 +101,8 @@ async function saveScreens(results: readonly SceneResult[], codec: PngCodec | nu
 		for (const finding of result.findings) {
 			const screens = screensOf(finding);
 			if (screens === null) continue;
-			const base = `${result.scene.text}-${screens.canvas.label}-${ruleOf(finding)}-${Math.round(screens.at * 100)}`;
+			const prefix = result.theme && result.theme !== ThemeName.DEFAULT ? result.theme.text + '-' : '';
+			const base = `${prefix}${result.scene.text}-${screens.canvas.label}-${ruleOf(finding)}-${Math.round(screens.at * 100)}`;
 			let name = base;
 			for (let n = 2; taken.has(name); n++) name = `${base}-${n}`;
 			taken.add(name);
@@ -116,7 +118,7 @@ async function saveScreens(results: readonly SceneResult[], codec: PngCodec | nu
 
 /**
  * 세대의 장면을 그려 본다. scenes 는 볼 장면의 id 이고 결과도 그 차례다. 미리보기(preview.json)가 있는 장면마다 미리보기 props 로
- * 한 구간짜리 덱을 만들어 두 캔버스(1280×720, 1280×800)에서 진행도 0·0.5·1 을 찍는다. 미리보기가 없는 장면은 skipped 에 적는다.
+ * 세대의 테마마다 한 구간짜리 덱을 만들어 두 캔버스(1280×720, 1280×800)에서 진행도 0·0.5·1 을 찍는다. 미리보기가 없는 장면은 skipped 에 적는다.
  * 미리보기가 가리키는 매체는 그리기 전에 확인하고, 없거나 읽지 못하면 그 장면은 그리지 않는다.
  * 실패한 화면은 허브의 reports/check-scenes/ 에 PNG 로 남긴다. 장면 하나가 실패해도 나머지를 끝까지 본다.
  * Chrome 을 띄우지 못하면(Playwright 나 Chrome 이 없다) 던진다
@@ -126,35 +128,37 @@ export async function checkScenes(
 	ports: ScenePorts
 ): Promise<SceneCheckJson> {
 	const metas = sceneMetasOf(o.manifest);
-	const fixed = new Map<string, SceneResult>();
-	const toDraw: { drawable: Drawable; canvas: Canvas }[] = [];
-	const early = new Map<Drawable, Finding[]>();
-	const drawables: Drawable[] = [];
+	const themes = [ThemeName.DEFAULT, ...Object.keys(o.manifest.themes)
+		.filter((id) => id !== ThemeName.DEFAULT.text).sort().map(ThemeName.of)];
+	const byScene = new Map<string, SceneResult[]>();
+	const toDraw: { drawable: Drawable; canvas: Canvas; theme: ThemeName; deck: DeckJson }[] = [];
 	for (const id of o.scenes) {
 		const read = readScene(o.manifest, id);
 		if (read instanceof Skipped || read instanceof Checked) {
-			fixed.set(id, read);
+			byScene.set(id, [read]);
 			continue;
 		}
 		const missing = await mediaFindings(read, ports.hasMedia);
 		if (missing.length > 0) {
-			fixed.set(id, new Checked(read.scene, missing));
+			byScene.set(id, [new Checked(read.scene, missing)]);
 			continue;
 		}
-		drawables.push(read);
-		const found: Finding[] = [];
-		early.set(read, found);
-		for (const canvas of Canvas.ALL) {
-			// 덱을 펴는 함수로 찍을 자리를 먼저 확인한다. 플레이어가 같은 함수로 같은 덱을 편다
-			const problems = expandProblems(ports.expandDeck(deckOf(read, canvas), metas), read.progress);
-			if (problems.length > 0) found.push(new RenderFailed(canvas, Detail.of(problems.map((p) => p.text).join('; '))));
-			else toDraw.push({ drawable: read, canvas });
+		const results: SceneResult[] = [];
+		byScene.set(id, results);
+		for (const theme of themes) {
+			for (const canvas of Canvas.ALL) {
+				// 펴서 검사한 바로 그 덱을 캡처한다. 다른 테마의 화면끼리는 견주지 않는다.
+				const deck = deckOf(read, canvas, theme.text);
+				const problems = expandProblems(ports.expandDeck(deck, metas), read.progress);
+				if (problems.length > 0) {
+					const failure = new RenderFailed(canvas, Detail.of(problems.map((p) => p.text).join('; ')));
+					results.push(new Checked(read.scene, [failure], theme));
+				} else toDraw.push({ drawable: read, canvas, theme, deck });
+			}
 		}
 	}
 
-	// 일 하나(장면 하나의 한 캔버스)가 끝나면 그 안에서 화면을 견줘 찾은 것만 남긴다. 찾은 것에 딸린 화면(어긋난 화면과 그 기준,
-	// 넘친 화면)만 끝까지 가고, 통과한 화면(장면마다 날 RGBA 로 수십 MiB)은 그 일이 끝날 때 놓는다
-	const drawnFindings = new Map<Drawable, Finding[]>();
+	// 한 장면·테마·캔버스의 일을 마치면 실패에 딸린 화면만 남긴다.
 	let codec: PngCodec | null = null;
 	if (toDraw.length > 0) {
 		const png = await loadPngCodec();
@@ -166,31 +170,24 @@ export async function checkScenes(
 		});
 		try {
 			const drawn = await pooled(
-				toDraw.map(({ drawable, canvas }) => async (): Promise<Finding[]> => {
+				toDraw.map(({ drawable, canvas, deck }) => async (): Promise<Finding[]> => {
 					try {
-						const url = server.add(await ports.captureDocument(deckOf(drawable, canvas)));
+						const url = server.add(await ports.captureDocument(deck));
 						return findingsOf(await render(url, canvas, png, ports.captureScreens, drawable.progress));
 					} catch (error) {
 						return [new RenderFailed(canvas, Detail.of(`캡처 문서를 만들지 못했다: ${reasonOf(error)}`))];
 					}
 				})
 			);
-			toDraw.forEach(({ drawable }, at) => {
-				drawnFindings.set(drawable, [...(drawnFindings.get(drawable) ?? []), ...(drawn[at] ?? [])]);
+			toDraw.forEach(({ drawable, theme }, at) => {
+				byScene.get(drawable.scene.text)?.push(new Checked(drawable.scene, drawn[at] ?? [], theme));
 			});
 		} finally {
 			await server.close();
 		}
 	}
 
-	for (const drawable of drawables) {
-		const found = [...(early.get(drawable) ?? []), ...(drawnFindings.get(drawable) ?? [])];
-		fixed.set(drawable.scene.text, new Checked(drawable.scene, found));
-	}
-	const results = o.scenes.flatMap((id) => {
-		const result = fixed.get(id);
-		return result === undefined ? [] : [result];
-	});
+	const results = o.scenes.flatMap((id) => byScene.get(id) ?? []);
 	// 서버의 쓰기 후보 검사는 CLI가 남긴 화면을 교체하지 않는다.
 	return sceneCheckJson(results, o.saveReport === false ? new Map() : await saveScreens(results, codec));
 }

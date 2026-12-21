@@ -1,8 +1,29 @@
 /** 목록에서는 이름을 먼저 확인하고 항목의 나머지는 기존 v1 파일 경계가 검사한다. */
 import * as v from 'valibot';
 
-const files = v.array(v.looseObject({ id: v.pipe(v.string(), v.regex(/^[a-z0-9]+(-[a-z0-9]+)*$/)) }));
+const id = v.pipe(v.string(), v.regex(/^[a-z0-9]+(-[a-z0-9]+)*$/));
+const files = v.array(v.looseObject({ id }));
 const listing = v.object({ writable: v.boolean(), items: files, reasons: v.unknown(), sets: files, statements: files });
+
+const themeId = v.pipe(v.string(), v.regex(/^[a-z0-9]+(?:-[a-z0-9]+)*(?:--[a-z0-9]+(?:-[a-z0-9]+)*)?$/));
+const links = v.object({
+	usage: v.array(v.object({
+		item: id, decks: v.array(id),
+		themes: v.array(v.object({ id: themeId, direct: v.boolean(), via: v.array(id) }))
+	})),
+	themes: v.array(v.object({
+		id: themeId, name: v.pipe(v.string(), v.trim(), v.nonEmpty()), set: v.optional(id),
+		status: v.picklist(['candidate', 'adopted', 'retired'])
+	})),
+	decks: v.array(v.object({ id, theme: themeId })),
+	themeIssues: v.array(v.object({ file: v.string(), path: v.string(), rule: v.string(), message: v.string() }))
+});
+
+/** 사용처를 읽지 못해도 항목 판정은 기존 목록과 권한을 따른다. */
+export function readLinks(raw: unknown) {
+	const parsed = v.safeParse(links, raw);
+	return parsed.success ? parsed.output : null;
+}
 
 /** 같은 이름을 두 파일에 붙인 목록은 키와 태그를 안전하게 연결할 수 없다. */
 export function envelope(raw: unknown) {
