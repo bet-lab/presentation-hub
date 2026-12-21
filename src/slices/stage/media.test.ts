@@ -1,7 +1,7 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { DerivedMedia, DerivedOriginal } from './boot.model.ts';
 import { MediaHash } from './canvas.values.ts';
-import { derivedMediaResolver, hubMediaResolver } from './media.client.ts';
+import { bakedMediaResolver, derivedMediaResolver, hubMediaResolver, sceneMedia } from './media.client.ts';
 
 // 장면이 넘긴 media:<sha256> 를 주소로 바꾸는 해석기. 허브의 플레이어는 서버가 고른 파생본 표를 먼저 본다.
 
@@ -40,6 +40,74 @@ describe('derivedMediaResolver', () => {
 	it('매체 참조 꼴이 아닌 글은 안쪽 해석기가 거절한다', () => {
 		for (const ref of [video, `media:${video.slice(1)}`, `/media/${video}`, '']) {
 			expect(() => resolve(ref), ref).toThrow('매체 참조 꼴이 맞지 않는다');
+		}
+	});
+});
+
+describe('구운 HTML의 영상 주소', () => {
+	it.each([true, false])('내장 영상에 다시 들어와도 모든 바이트를 그대로 읽는다 (fromBase64 지원 %s)', async (native) => {
+		const prior = Object.getOwnPropertyDescriptor(Uint8Array, 'fromBase64');
+		const blobs: Blob[] = [];
+		vi.stubGlobal('URL', { createObjectURL: (blob: Blob) => 'blob:' + blobs.push(blob), revokeObjectURL: vi.fn() });
+		try {
+			if (!native) Object.defineProperty(Uint8Array, 'fromBase64', { configurable: true, value: undefined });
+			const hash = hexOf('a');
+			const resolve = bakedMediaResolver({ [hash]: { type: 'video/mp4', base64: 'AP+AAg==' } });
+			for (let i = 1; i <= 2; i++) {
+				const owner = new AbortController();
+				expect(resolve('media:' + hash, owner.signal)).toBe('blob:' + i);
+				owner.abort();
+			}
+			for (const blob of blobs) {
+				expect(blob.type).toBe('video/mp4');
+				expect(new Uint8Array(await blob.arrayBuffer())).toEqual(new Uint8Array([0, 255, 128, 2]));
+			}
+		} finally {
+			if (prior) Object.defineProperty(Uint8Array, 'fromBase64', prior);
+			else Reflect.deleteProperty(Uint8Array, 'fromBase64');
+			vi.unstubAllGlobals();
+		}
+	});
+
+	it('같은 청크를 쓰는 두 구간의 실제 사용과 별도 준비를 해시별로 세고, 새 주소를 옛 구간 때문에 놓지 않는다', () => {
+		let next = 0;
+		const release = vi.fn();
+		vi.stubGlobal('URL', { createObjectURL: () => 'blob:' + ++next, revokeObjectURL: release });
+		try {
+			const a = hexOf('a');
+			const b = hexOf('b');
+			const play = hexOf('c');
+			const table = new DerivedMedia([a, b].map((key) => new DerivedOriginal(hashOf(key), hashOf(play), null)));
+			const resolve = derivedMediaResolver(table, bakedMediaResolver({ [play]: { type: 'video/mp4', base64: 'AQID' } }));
+			const scenes = sceneMedia(resolve);
+			const first = new AbortController();
+			const second = new AbortController();
+			const show = (user: AbortController, hex: string) => scenes.using(user.signal, () => scenes.resolve('media:' + hex));
+			expect(resolve('media:' + a, first.signal)).toBe('blob:1');
+			expect(show(second, b)).toBe('blob:1');
+			expect(show(first, a)).toBe('blob:1');
+			expect(show(first, b)).toBe('blob:1');
+			first.abort();
+			expect(release).not.toHaveBeenCalled();
+			second.abort();
+			expect(release.mock.calls).toEqual([['blob:1']]);
+			const old = new AbortController();
+			expect(show(old, a)).toBe('blob:2');
+			for (let trip = 0; trip < 2; trip++) {
+				window.dispatchEvent(new PageTransitionEvent('pagehide', { persisted: true }));
+				window.dispatchEvent(new PageTransitionEvent('pageshow', { persisted: true }));
+				expect(show(old, b)).toBe('blob:2');
+				expect(release.mock.calls).toEqual([['blob:1']]);
+			}
+			window.dispatchEvent(new Event('pagehide'));
+			const fresh = new AbortController();
+			expect(show(fresh, b)).toBe('blob:3');
+			old.abort();
+			expect(release.mock.calls).toEqual([['blob:1'], ['blob:2']]);
+			fresh.abort();
+			expect(release.mock.calls).toEqual([['blob:1'], ['blob:2'], ['blob:3']]);
+		} finally {
+			vi.unstubAllGlobals();
 		}
 	});
 });
