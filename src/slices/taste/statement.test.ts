@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { createTasteStatement, editTasteStatement, readTasteStatement } from './index.ts';
+import { createTasteStatement, editTasteStatement, readTasteStatement } from './statement.wire.ts';
 
 const file = 'library/statements/numbers.json';
 const sets = ['report'];

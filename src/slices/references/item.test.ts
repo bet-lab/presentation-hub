@@ -2,7 +2,7 @@
 import { describe, expect, it } from 'vitest';
 import {
 	editLibraryItem, itemPath, itemPieces, readLibraryItem, readReasons, type ReasonsJson, type ReferenceResult
-} from './index.ts';
+} from './catalog.client.ts';
 import { Disliked, Liked, Undecided } from './item.model.ts';
 import { ItemId, PieceId, ReasonWord } from './item.values.ts';
 import { nextReasons } from './marks.decide.ts';

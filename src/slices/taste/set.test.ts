@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { readRefSet, type RefSetJson } from './index.ts';
+import { readRefSet, type RefSetJson } from './set.wire.ts';
 
 const file = 'library/sets/report.json';
 const items = [{ id: 'deck-blue', pieces: ['page-1', 'palette'] }, { id: 'taste-lake', pieces: ['cover'] }];

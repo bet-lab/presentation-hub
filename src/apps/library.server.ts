@@ -1,7 +1,7 @@
 /** GET·조건부 편집·고정한 커밋·작업 폴더가 같은 항목과 묶음 검사를 사용한다. */
 import { listDeckMedia } from '../slices/deck-catalog/index.server.ts';
 import { checkContentMedia, type ReadCheckout } from '../slices/media/index.server.ts';
-import { changeItem, decodeLibraryJson, readReferences } from '../slices/references/index.ts';
+import { changeItem, decodeLibraryJson, readReferences } from '../slices/references/index.server.ts';
 import {
 	collectLibrary, editLibraryFile, readLibraryFolder, referenceFiles, type LibraryFile, type LibraryResult
 } from '../slices/taste/index.server.ts';
