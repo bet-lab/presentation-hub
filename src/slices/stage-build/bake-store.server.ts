@@ -16,10 +16,10 @@ const Comparison = v.strictObject({
 	ok: v.boolean(),
 	version: v.strictObject({ engine: v.picklist(['chromium', 'webkit']), browser: Text, comparator: Text }),
 	checks: v.array(v.strictObject({
-		format: Format, stop: Count, segmentId: Name, phase: v.picklist(['repaint', 'compare']), pixels: Count, channel: Channel
+		format: Format, stop: Count, segmentId: Text, phase: v.picklist(['repaint', 'compare']), pixels: Count, channel: Channel
 	})),
 	failures: v.array(v.strictObject({
-		format: Format, stop: v.nullable(Count), segmentId: v.nullable(Name),
+		format: Format, stop: v.nullable(Count), segmentId: v.nullable(Text),
 		phase: v.picklist(['repaint', 'compare', 'archive', 'open', 'count', 'ready', 'request', 'media', 'font', 'capture']),
 		message: Text, pixels: v.nullable(Count), channel: v.nullable(Channel), evidence: v.nullable(Text)
 	}))
@@ -29,7 +29,7 @@ const Result = v.strictObject({
 	verdict: v.strictObject({ hasPlaceholder: v.boolean(), comparison: Comparison })
 });
 const Completion = v.strictObject({
-	schema: v.literal(1), id: Name, inputHash: Text, segmentIds: v.pipe(v.array(Name), v.nonEmpty()),
+	schema: v.literal(1), id: Name, inputHash: Text, segmentIds: v.pipe(v.array(Text), v.nonEmpty()),
 	...Result.entries
 });
 

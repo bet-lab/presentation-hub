@@ -8,6 +8,7 @@ import { dataDirPath } from '../../src/platform/settings.server.ts';
 import {
 	parseBakeCompletion, restoreBake, withBakeStaging, type BakeComparisonJson, type BakeResultJson, type BakeStoreInput
 } from '../../src/slices/stage-build/bake-store.server.ts';
+import { bakeStatus } from '../../src/slices/stage-build/live-publish.server.ts';
 import { tempDir } from '../helpers/build.ts';
 
 const hash = (text: string) => createHash('sha256').update(text).digest('hex');
@@ -29,6 +30,7 @@ beforeEach(async () => {
 });
 afterEach(async () => tmp.cleanup());
 
+/** 각 자리의 실제 구간 id로 검사 기록과 둘째 자리의 실패 기록을 만든다. */
 function result(o: BakeStoreInput, ok = true): BakeResultJson {
 	const checks: BakeComparisonJson['checks'] = [];
 	o.segmentIds.forEach((segmentId, stop) => {
@@ -43,7 +45,7 @@ function result(o: BakeStoreInput, ok = true): BakeResultJson {
 			hasPlaceholder: o.hasPlaceholder,
 			comparison: {
 				ok, version: o.version, checks, failures: ok ? [] : [{
-					format: 'folder', stop: 1, segmentId: 'second', phase: 'compare', message: '화면 차이',
+					format: 'folder', stop: 1, segmentId: o.segmentIds[1] ?? null, phase: 'compare', message: '화면 차이',
 					pixels: 1, channel: 255, evidence: 'folder-1'
 				}]
 			}
@@ -96,6 +98,29 @@ it('비교 실패와 자리 표시가 있는 판도 최신으로 게시하고 �
 	await expectPair('latest', final);
 	await expectPair('last-passed', final);
 	expect((await readdir(deck)).filter((name) => name.startsWith('.bake-'))).toHaveLength(1);
+});
+
+it.each(['첫 장', 'Intro', 'intro_01'])('%s 구간을 포함한 통과·실패 기록을 보존하고 실패 자리를 요약한다', async (segmentId) => {
+	const o = { ...input, segmentIds: ['first', segmentId, segmentId] };
+	for (const ok of [true, false]) {
+		const record = await publish(o, ok);
+		expect(record).toMatchObject({ segmentIds: o.segmentIds, ...result(o, ok) });
+		const restored = await restoreBake(o);
+		expect(restored).toEqual(record);
+		if (!restored) throw new Error('완료 기록이 사라졌다');
+		expect(bakeStatus(restored)).toEqual({ input: o.inputHash, state: ok ? 'ready' : 'failed', different: ok ? [] : [2] });
+		expect(parseBakeCompletion({ ...restored, id: segmentId })).toBeNull();
+	}
+});
+
+it('구간 id는 비지 않은 문자열이면 검사 기록과 함께 그대로 읽는다', () => {
+	for (let n = 0; n < 128; n++) {
+		const segmentIds = [String.fromCharCode(n) + String.fromCodePoint(0xac00 + n)];
+		const record = { schema: 1, id: input.id, inputHash: input.inputHash, segmentIds, ...result({ ...input, segmentIds }) };
+		expect(parseBakeCompletion(record)).toEqual(record);
+	}
+	const empty = { ...input, segmentIds: [''] };
+	expect(parseBakeCompletion({ schema: 1, id: input.id, inputHash: input.inputHash, segmentIds: [''], ...result(empty) })).toBeNull();
 });
 
 it('입력 판과 자리 순서·비교기·엔진·브라우저·자리 표시 중 하나라도 바뀌면 복원하지 않는다', async () => {
