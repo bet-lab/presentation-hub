@@ -25,6 +25,10 @@ const file = (path: string, raw: unknown) => ({ path, bytes: bytes(raw) });
 const files = [
 	file(statementPath, statement), file(groupPath, group),
 	...[taste, asset, site, deck, effect].map((item) => file(`library/items/${item.id}.json`, item)),
+	{ path: 'library/taste/a/index.html', bytes: Buffer.from(
+		'<template id="hero"><img src="/media/' + hash + '" alt="표지"></template><script src="canvas.js"></script>'
+	) },
+	{ path: 'library/taste/a/canvas.js', bytes: Buffer.from('document.body.append(document.querySelector("template").content)') },
 	file('library/reasons.json', { v: 1, like: ['또렷함'], dislike: ['혼잡함'] })
 ];
 

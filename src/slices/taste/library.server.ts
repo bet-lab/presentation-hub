@@ -116,14 +116,15 @@ export async function readLibraryFolder(contentRoot: string): Promise<LibraryRes
 	const issues: TasteIssueJson[] = [];
 	const root = await realpath(contentRoot).catch(() => null);
 	if (!root) return { ok: false, issues: [issue('library', 'library-read', '내용 폴더를 읽지 못했다')] };
-	/** 예약 폴더는 경로로 노출하지 않으며 항목·묶음·진술의 하위 폴더는 허용하지 않는다. */
+	/** 캔버스에는 이름 폴더 한 단계만 더 둔다. 예약한 요청 폴더의 내용은 읽지 않는다. */
 	async function visit(folder: string, path: string): Promise<void> {
 		const file = join(folder, path);
 		try {
 			const stat = await lstat(file);
-			if (stat.isDirectory() && /^library(?:\/(?:items|sets|statements))?$/.test(path)) {
+			const directory = /^library(?:\/(?:items|sets|statements|taste(?:\/[a-z0-9]+(?:-[a-z0-9]+)*)?))?$/;
+			if (stat.isDirectory() && directory.test(path)) {
 				for (const entry of await readdir(file, { withFileTypes: true })) {
-					if (path === 'library' && entry.isDirectory() && (entry.name === 'taste' || entry.name === 'requests')) continue;
+					if (path === 'library' && entry.isDirectory() && entry.name === 'requests') continue;
 					await visit(folder, path + '/' + entry.name);
 				}
 			} else if (stat.isFile()) files.push({ path, bytes: await readRegular(file) });
