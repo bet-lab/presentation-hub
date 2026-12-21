@@ -166,7 +166,7 @@ export function presentDocument(o: DeckDocumentInput): Promise<Response> {
 }
 
 /**
- * 덱 카드의 문서(/decks/<id>/card)의 답. 덱 목록의 카드가 iframe 으로 띄워 첫 정지 자리를 그린다. 발표 주소와 같은 문서를
+ * 발표자 보기의 지금 화면과 다음 화면이 iframe으로 여는 문서(/decks/<id>/card)의 답. 발표 주소와 같은 문서를
  * capture 모드로 낸다(키를 듣지 않고 스스로 넘기지 않는다). 갈림은 deckDocument 가 정한다
  */
 export function cardDocument(o: DeckDocumentInput): Promise<Response> {

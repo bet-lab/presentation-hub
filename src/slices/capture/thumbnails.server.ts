@@ -8,7 +8,7 @@ import { thumbnailCache } from './thumbnail-cache.server.ts';
 type Picture = { bytes: Uint8Array; hit: boolean };
 type Current = {
 	read(document: boolean): Promise<ThumbnailInput | null>;
-	failure?: { cause: unknown };
+	invalid: PromiseWithResolvers<null>;
 };
 type Job = { result: Promise<Picture | null>; stop: AbortController; waiting: Set<Current> };
 /** 문자열은 디스크와 작업을 공유하는 키다. 재사용할 수 없는 촬영은 요청마다 고유한 심벌로 종료 때까지 추적한다. */
@@ -42,19 +42,24 @@ async function shoot(input: ThumbnailInput, serveMedia: ServeMedia, withPage: Wi
 	}
 }
 
-/** 같은 키를 기다리는 유효한 요청을 찾는다. 읽다가 실패한 요청은 원인을 보존하고 촬영을 기다리는 수에서 뺀다. */
+/** 첫 유효 요청만 문서를 만든다. 뒤에 있는 요청도 확인해 더는 그림을 받을 수 없는 요청은 즉시 끝낸다. */
 async function firstCurrent(waiting: Set<Current>, document: boolean) {
+	let first: ThumbnailInput | null = null;
 	for (const current of waiting) {
 		try {
-			const input = await current.read(document);
-			if (input && waiting.has(current)) return input;
-		} catch (cause) {
-			// 감시가 멈춘 작업 공간의 오류는 그 요청에만 돌려주고, 같은 그림을 기다리는 다음 요청을 본다.
-			current.failure = { cause };
+			const input = await current.read(document && !first);
+			if (input) {
+				if (waiting.has(current)) first ??= input;
+				continue;
+			}
 			waiting.delete(current);
+			current.invalid.resolve(null);
+		} catch (cause) {
+			waiting.delete(current);
+			current.invalid.reject(cause);
 		}
 	}
-	return null;
+	return waiting.size ? first : null;
 }
 
 /** 한 허브의 모든 촬영을 두 페이지로 제한한다. close는 대기와 촬영을 취소하고 브라우저를 닫는다. */
@@ -121,6 +126,7 @@ export function createThumbnails(o: { cacheDir: string; engine: 'chromium' | 'we
 			: Symbol();
 		if (closed || signal.aborted) return changed();
 		const current: Current = {
+			invalid: Promise.withResolvers<null>(),
 			async read(document) {
 				if (closed || signal.aborted) return null;
 				const latest = await read(document);
@@ -150,12 +156,8 @@ export function createThumbnails(o: { cacheDir: string; engine: 'chromium' | 'we
 		};
 		signal.addEventListener('abort', leave, { once: true });
 		try {
-			const picture = await job.result.catch((cause: unknown) => {
-				// 마지막 유효 요청의 취소로 페이지가 닫혀도 이미 실패한 요청은 자기 원인을 알린다.
-				current.failure ??= { cause };
-				return null;
-			});
-			if (current.failure) throw current.failure.cause;
+			// 입력 변경과 감시 오류는 다른 요청의 촬영 결과나 취소와 무관하게 확정한다.
+			const picture = await Promise.race([job.result, current.invalid.promise]);
 			if (!picture || !await current.read(false) || signal.aborted) return changed();
 			const image = { 'content-type': 'image/png', 'x-thumbnail-engine': version };
 			if (typeof key === 'symbol') {

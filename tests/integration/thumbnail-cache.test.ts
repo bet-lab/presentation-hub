@@ -1,5 +1,7 @@
+import { getEventListeners } from 'node:events';
 import { readdir, rename, utimes } from 'node:fs/promises';
 import { join } from 'node:path';
+import { setImmediate } from 'node:timers/promises';
 import { PNG } from 'pngjs';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { thumbnailCache } from '../../src/slices/capture/thumbnail-cache.server.ts';
@@ -142,7 +144,8 @@ it('기다리는 작업 공간이 모두 실패하면 각 오류를 알리고 �
 	expect(await files()).toEqual([]);
 });
 
-it('감시가 끊긴 뒤 마지막 유효 요청이 떠나면 촬영을 중단하고 감시 오류는 그대로 503으로 알린다', async () => {
+const invalidated = ['감시 중단', '세대', '서명', '409'].flatMap((change) => ['앞', '뒤'].map((order) => ({ change, order })));
+it.each(invalidated)('$order 요청의 $change 확인 뒤 마지막 유효 요청이 떠나면 촬영을 중단하고 각 원인을 보존한다', async ({ change, order }) => {
 	const log = vi.spyOn(console, 'error').mockImplementation(() => {});
 	const stopped = new Error('감시 중단');
 	const started = Promise.withResolvers<void>();
@@ -154,23 +157,46 @@ it('감시가 끊긴 뒤 마지막 유효 요청이 떠나면 촬영을 중단�
 		await release.promise;
 		throw new Error('촬영 페이지 닫힘');
 	}));
-	const workspace = pictures.serve(request(), (document) => {
-		if (document) throw stopped;
-		return read('same')(document);
-	});
 	const controller = new AbortController();
-	const live = pictures.serve(request(controller.signal), read('same'));
+	let checks = 0;
+	const stale = request();
+	/** 첫 조회 뒤에만 입력이 어긋난다. 뒤에 복구돼도 이미 바뀐 요청을 살리면 안 된다. */
+	const workspace = () => pictures.serve(stale, (document) => {
+		if (++checks !== 2) return read('same')(document);
+		if (change === '감시 중단') throw stopped;
+		if (change === '세대') return read('same')(document).then((input) => ({ ...input, generation: 'two' }));
+		if (change === '서명') return read('changed')(document);
+		return Promise.resolve({ status: 409, message: '세대가 바뀌었습니다.' });
+	});
+	/** 유효한 쪽은 촬영 도중 취소한다. */
+	const live = () => pictures.serve(request(controller.signal), read('same'));
+	const pending = order === '앞' ? [workspace(), live()] : [live(), workspace()].reverse();
 	await started.promise;
+	// 공유 촬영을 붙들어 둔 채로 무효 응답과 취소 리스너 정리가 끝나야 한다.
+	const early = await Promise.race([pending[0], setImmediate()]);
+	expect.soft(getEventListeners(stale.signal, 'abort')).toHaveLength(0);
+	expect.soft(page.close).not.toHaveBeenCalled();
 	controller.abort();
 	// 중단이 빠진 회귀에서도 대기를 끝내고 두 응답을 검사한다.
 	release.resolve();
-	const [failed, cancelled] = await Promise.all([workspace, live]);
+	const [failed, cancelled] = await Promise.all(pending);
+	expect(early).toBe(failed);
 	expect.soft(page.close).toHaveBeenCalledTimes(1);
-	expect(failed.status).toBe(503);
-	expect(failed.headers.get('cache-control')).toBe('no-store');
-	expect(cancelled.status).toBe(409);
-	expect(log).toHaveBeenCalledWith('썸네일 촬영 실패', stopped);
+	expect.soft(failed?.status).toBe(change === '감시 중단' ? 503 : 409);
+	expect(failed?.headers.get('cache-control')).toBe('no-store');
+	expect(cancelled?.status).toBe(409);
+	if (change === '감시 중단') expect(log).toHaveBeenCalledWith('썸네일 촬영 실패', stopped);
+	else expect(log).not.toHaveBeenCalled();
 	expect(await files()).toEqual([]);
+});
+
+it('한 번 어긋난 입력이 촬영 중 돌아와도 처음부터 유효했던 요청만 그림을 받는다', async () => {
+	let reads = 0;
+	const changed = pictures.serve(request(), (document) => read(++reads === 2 ? 'changed' : 'same')(document));
+	const valid = pictures.serve(request(), read('same'));
+	const responses = await Promise.all([changed, valid]);
+	expect(responses.map((r) => r.status)).toEqual([409, 200]);
+	expect(await files()).toHaveLength(1);
 });
 
 it('서로 다른 그림도 한꺼번에 둘까지만 찍고 취소한 대기 요청은 찍지 않는다', async () => {
