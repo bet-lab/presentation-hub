@@ -1,5 +1,5 @@
 /** 라이브 쓰기 큐 안에서만 실험을 만들고 소유권을 확인한다. 작업 공간으로 보이는 것만으로는 관리하지 않는다. */
-import { lstatSync, mkdirSync, readdirSync, realpathSync, rmdirSync } from 'node:fs';
+import { lstatSync, mkdirSync, readdirSync, realpathSync, rmdirSync, unlinkSync } from 'node:fs';
 import { devNull } from 'node:os';
 import { basename, dirname, join } from 'node:path';
 import { gitText } from '../../platform/git.server.ts';
@@ -71,6 +71,26 @@ function record(live: Checkout, name: string): string | null {
 	return file ? new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(file.bytes) : null;
 }
 
+/** 버리기에서 이동 전에 고정한 원문과 대조한다. 다른 실험의 등록은 지우지 않는다. */
+export function dropRegistration(live: Checkout, name: string, release?: string): string | null {
+	if (!valid(name)) throw new Error('실험 이름을 확인할 수 없습니다.');
+	const raw = record(live, name);
+	if (release !== undefined) {
+		if (!raw || raw !== release) throw new Error('실험의 소유 기록이 달라졌습니다.');
+		unlinkSync(join(registry(live), name));
+	}
+	return raw;
+}
+
+/** 첫 조회와 실제 이동 직전에는 소유 기록을 현재 워크트리에서 다시 구성할 수 있어야 한다. */
+export function confirmDropOwner(live: Checkout, site: Checkout, tree: Pick<ManagedExperiment, 'name' | 'owner'>): string {
+	const raw = dropRegistration(live, tree.name);
+	if (!raw || raw !== encoded(live, site, tree.owner, originOf(raw, live.format, tree.name))) {
+		throw new Error('실험의 소유 기록이 달라졌습니다.');
+	}
+	return raw;
+}
+
 /** 소유권 변경은 마지막으로 확인한 등록과 같을 때에만 한 번에 게시한다. */
 function publish(live: Checkout, site: Checkout, name: string, expected: string | null, next: string): void {
 	const path = join(registry(live), name);
@@ -93,6 +113,8 @@ async function registrations(live: Checkout) {
 		return { path, branch, name: basename(path) };
 	}).filter(({ path }) => path !== live.root);
 }
+
+export { registrations as experimentRegistrations };
 
 /** 작업 공간 이름과 브랜치는 각각 유일해야 한다. */
 async function unique(live: Checkout, root: string, name: string): Promise<void> {
