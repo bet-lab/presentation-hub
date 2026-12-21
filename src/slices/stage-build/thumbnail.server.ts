@@ -4,10 +4,12 @@ import type { ExpandThumbnail, PreviewDeck } from './ports.ts';
 import type { JsonValue, ManifestJson } from './generation.values.ts';
 import { playerDocument, withCaptureTheme } from './serve.server.ts';
 
+/** 판을 옮겨야 하는 구간이 있으면 서명은 입력의 변경만 검출하고 그림의 재사용을 보장하지 않는다. */
 export type ThumbnailSourceJson = {
 	generation: string;
 	dir: string;
 	signature: string;
+	cacheable: boolean;
 	canvas: { w: number; h: number };
 	stops: number;
 	index: number;
@@ -50,7 +52,8 @@ function captureInputs(
 		stops[first - 1], stop, stops.find((point) => point.segment === stop.segment + 1)
 	];
 	const positions = [...new Set(points.flatMap((point) => point ? [point.segment] : []))];
-	const originals = new Set<string>();
+	const requiredByOriginal = new Map<string, boolean>();
+	let cacheable = true;
 	const segments = positions.map((position) => {
 		const segment = timeline.segments[position];
 		if (!segment) throw new Error('정지 자리의 구간이 없다');
@@ -58,7 +61,13 @@ function captureInputs(
 		const code = codes.get(scene) ?? null;
 		// 없는 장면은 무대가 안내 상자를 그리므로 그 속성에서 매체를 읽지 않는다.
 		if (code !== null) {
-			for (const hash of hashes(segment)) originals.add(hash);
+			// 브라우저의 migrate가 매체를 더하거나 뺄 수 있다. 옛 참조도 파생본 변경은 추적하되
+			// 판이 같은 구간이 그 원본을 쓸 때만 파일을 요구한다.
+			const sameVersion = scenes[scene]?.meta.version === sceneVersion;
+			if (!sameVersion) cacheable = false;
+			for (const hash of hashes(segment)) {
+				requiredByOriginal.set(hash, sameVersion || requiredByOriginal.get(hash) === true);
+			}
 		}
 		// 처음과 목표 자리의 이웃도 판을 옮긴 뒤 그 구간의 모든 멈춤점으로 등장 번호를 푼다.
 		const meta = code === null ? null : readSceneMetaJson(scenes[scene]?.meta);
@@ -70,10 +79,10 @@ function captureInputs(
 	const frames = points.map((point) => point ? {
 		segment: positions.indexOf(point.segment), progress: point.progress, time: point.at, frame: point.pageFrame
 	} : null);
-	return { first, segments, frames, originals };
+	return { first, segments, frames, requiredByOriginal, cacheable };
 }
 
-/** 조회와 게시 직전에 같은 경로로 서명을 만든다. 캐시에 없을 때만 파일에서 플레이어 문서를 읽는다. */
+/** 재사용 여부와 관계없이 촬영과 응답 전에 같은 경로로 서명을 만든다. 촬영할 때만 문서를 읽는다. */
 export async function thumbnailSource(
 	current: GenerationsJson, target: ThumbnailTarget, query: URLSearchParams, document: boolean, ports: Ports
 ): Promise<ThumbnailSourceJson> {
@@ -123,20 +132,21 @@ export async function thumbnailSource(
 	const codes = new Map(signatures.scenes);
 	const theme = signatures.themes.find(([name]) => name === deck.theme)?.[1];
 	if (!codes.has(segment.scene) || !theme) return invalid(422, '장면이나 테마를 찾을 수 없습니다.');
-	const { first, segments, frames, originals } = captureInputs(timeline, stop, codes, manifest.scenes, ports.hashes);
+	const { first, segments, frames, requiredByOriginal, cacheable } = captureInputs(timeline, stop, codes, manifest.scenes, ports.hashes);
 	const choices = new Map(derived.map((item) => [item.original, item]));
-	const media = [...originals].map((original) => {
+	const media = [...requiredByOriginal.keys()].map((original) => {
 		const choice = choices.get(original);
 		return { original, play: choice?.play ?? original, poster: choice?.poster ?? null };
 	});
-	for (const { play, poster } of media) {
+	for (const { original, play, poster } of media) {
+		if (!requiredByOriginal.get(original)) continue;
 		if (!(await ports.hasMedia(play)) || (poster !== null && !(await ports.hasMedia(poster)))) return invalid(422, '매체를 찾을 수 없습니다.');
 	}
 	const signature = createHash('sha256').update(JSON.stringify({
 		player: signatures.player, segments, frames, media, theme, canvas: timeline.canvas, offset: index - first
 	})).digest('hex');
 	return {
-		generation: manifest.id, dir: generation.dir, signature, canvas: timeline.canvas, index, stops: timeline.stops.length,
+		generation: manifest.id, dir: generation.dir, signature, cacheable, canvas: timeline.canvas, index, stops: timeline.stops.length,
 		html: document ? await playerDocument({ generation, mode: 'capture', opened, derived }) : null
 	};
 }

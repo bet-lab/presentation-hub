@@ -8,6 +8,7 @@ import { dataDirPath } from '../../src/platform/settings.server.ts';
 import {
 	parseBakeCompletion, restoreBake, withBakeStaging, type BakeComparisonJson, type BakeResultJson, type BakeStoreInput
 } from '../../src/slices/stage-build/bake-store.server.ts';
+import { bakeStatus } from '../../src/slices/stage-build/live-publish.server.ts';
 import { tempDir } from '../helpers/build.ts';
 
 const hash = (text: string) => createHash('sha256').update(text).digest('hex');
@@ -29,6 +30,7 @@ beforeEach(async () => {
 });
 afterEach(async () => tmp.cleanup());
 
+/** 각 자리의 실제 구간 id로 검사 기록과 둘째 자리의 실패 기록을 만든다. */
 function result(o: BakeStoreInput, ok = true): BakeResultJson {
 	const checks: BakeComparisonJson['checks'] = [];
 	o.segmentIds.forEach((segmentId, stop) => {
@@ -43,7 +45,7 @@ function result(o: BakeStoreInput, ok = true): BakeResultJson {
 			hasPlaceholder: o.hasPlaceholder,
 			comparison: {
 				ok, version: o.version, checks, failures: ok ? [] : [{
-					format: 'folder', stop: 1, segmentId: 'second', phase: 'compare', message: '화면 차이',
+					format: 'folder', stop: 1, segmentId: o.segmentIds[1] ?? null, phase: 'compare', message: '화면 차이',
 					pixels: 1, channel: 255, evidence: 'folder-1'
 				}]
 			}
@@ -96,6 +98,29 @@ it('비교 실패와 자리 표시가 있는 판도 최신으로 게시하고 �
 	await expectPair('latest', final);
 	await expectPair('last-passed', final);
 	expect((await readdir(deck)).filter((name) => name.startsWith('.bake-'))).toHaveLength(1);
+});
+
+it.each(['첫 장', 'Intro', 'intro_01'])('%s 구간을 포함한 통과·실패 기록을 보존하고 실패 자리를 요약한다', async (segmentId) => {
+	const o = { ...input, segmentIds: ['first', segmentId, segmentId] };
+	for (const ok of [true, false]) {
+		const record = await publish(o, ok);
+		expect(record).toMatchObject({ segmentIds: o.segmentIds, ...result(o, ok) });
+		const restored = await restoreBake(o);
+		expect(restored).toEqual(record);
+		if (!restored) throw new Error('완료 기록이 사라졌다');
+		expect(bakeStatus(restored)).toEqual({ input: o.inputHash, state: ok ? 'ready' : 'failed', different: ok ? [] : [2] });
+		expect(parseBakeCompletion({ ...restored, id: segmentId })).toBeNull();
+	}
+});
+
+it('구간 id는 비지 않은 문자열이면 검사 기록과 함께 그대로 읽는다', () => {
+	for (let n = 0; n < 128; n++) {
+		const segmentIds = [String.fromCharCode(n) + String.fromCodePoint(0xac00 + n)];
+		const record = { schema: 1, id: input.id, inputHash: input.inputHash, segmentIds, ...result({ ...input, segmentIds }) };
+		expect(parseBakeCompletion(record)).toEqual(record);
+	}
+	const empty = { ...input, segmentIds: [''] };
+	expect(parseBakeCompletion({ schema: 1, id: input.id, inputHash: input.inputHash, segmentIds: [''], ...result(empty) })).toBeNull();
 });
 
 it('입력 판과 자리 순서·비교기·엔진·브라우저·자리 표시 중 하나라도 바뀌면 복원하지 않는다', async () => {
@@ -272,4 +297,74 @@ it('늦게 끝난 작업이 게시 직전 들어온 다른 판을 덮지 않는�
 	expect(stale).toBeNull();
 	await expectPair('latest', newer);
 	await expectPair('last-passed', newer);
+});
+
+/** 부모가 링크 교체 직전 멈춰 있는 동안 별도 프로세스에서 같은 저장소에 게시하고 결과를 받는다. */
+function competitor(o: BakeStoreInput, interrupt = false) {
+	const url = new URL('../../src/slices/stage-build/bake-store.server.ts', import.meta.url);
+	return spawnSync(process.execPath, ['--input-type=module', '-e', `
+		import { withBakeStaging } from '${url.href}';
+		import { writeFile } from 'node:fs/promises';
+		import { join } from 'node:path';
+		const input = ${JSON.stringify(o)};
+		const published = await withBakeStaging(input, async (dir) => {
+			await writeFile(join(dir, 'deck.html'), 'html-' + input.inputHash);
+			await writeFile(join(dir, 'deck.zip'), 'zip-' + input.inputHash);
+			return ${JSON.stringify(result(o))};
+		}, () => true, () => {
+			if (${interrupt}) process.kill(process.pid, 'SIGKILL');
+			return true;
+		});
+		console.log(JSON.stringify(published?.inputHash ?? null));
+	`], { encoding: 'utf8', timeout: 10_000 });
+}
+
+it('이전 링크를 확인한 뒤 교체 전까지 다른 프로세스가 게시·정리하지 못한다', async () => {
+	await publish(input);
+	const mismatch = { ...input, inputHash: hash('b') };
+	const next = { ...input, inputHash: hash('c') };
+	let other: unknown;
+	const stored = await withBakeStaging(mismatch, (dir) => writePair(dir, mismatch, false), () => true, () => {
+		const run = competitor(next);
+		expect(run.status, run.stderr).toBe(0);
+		other = JSON.parse(run.stdout);
+		const independent = { ...input, id: 'pages' };
+		const pages = competitor(independent);
+		expect(pages.status, pages.stderr).toBe(0);
+		expect(JSON.parse(pages.stdout)).toBe(independent.inputHash);
+		return true;
+	});
+	expect(other).toBeNull();
+	expect(stored?.inputHash).toBe(mismatch.inputHash);
+	await expectPair('latest', mismatch);
+	await expectPair('last-passed', input);
+	const retry = competitor(next);
+	expect(retry.status, retry.stderr).toBe(0);
+	expect(JSON.parse(retry.stdout)).toBe(next.inputHash);
+	await expectPair('latest', next);
+	await expectPair('last-passed', next);
+	expect((await readdir(deck)).filter((name) => name.startsWith('.bake-'))).toHaveLength(1);
+});
+
+it('교체 직전 강제 종료한 프로세스의 잠금을 회수해 이전 통과본을 유지한다', async () => {
+	await publish(input);
+	const next = { ...input, inputHash: hash('b') };
+	const run = competitor(next, true);
+	expect(run.signal, run.stderr).toBe('SIGKILL');
+	await expectPair('latest', input);
+	await publish(next, false);
+	await expectPair('latest', next);
+	await expectPair('last-passed', input);
+});
+
+it('게시 잠금 자리가 원본으로 가는 링크면 원본에 손대지 않고 게시를 거절한다', async () => {
+	await publish(input);
+	const lock = join(deck, '.publish.lock');
+	await symlink(input.contentRoot, lock);
+	const file = join(input.contentRoot, 'notes');
+	await writeFile(file, '원본');
+	await expect(publish({ ...input, inputHash: hash('b') })).rejects.toThrow('잠금');
+	expect(await readFile(file, 'utf8')).toBe('원본');
+	expect(await realpath(lock)).toBe(input.contentRoot);
+	await expectPair('latest', input);
 });
