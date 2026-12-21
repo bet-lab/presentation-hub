@@ -18,6 +18,7 @@ import {
 	deckCaptureDocument,
 	createGenerationPool,
 	createLiveBakes,
+	createPresenterCards,
 	embedTestPage,
 	generationSummary,
 	presentDocument,
@@ -66,6 +67,7 @@ async function deckPage(
 
 /** 문서에 쓸 파생본과, 라이브인 경우 열린 판을 함께 받는다. */
 type DocumentInput = ReturnType<typeof createLiveBakes>['documentInput'];
+type PresenterInput = Awaited<ReturnType<DocumentInput>> & { cards: ReturnType<typeof createPresenterCards> };
 
 /**
  * 발표 주소(/decks/<id>/present)의 문서. 404·503 과 오류를 실은 문서의 갈림은 stage-build 의 presentDocument 가 한다.
@@ -86,12 +88,12 @@ export async function present(
  */
 export async function presenter(
 	o: Omit<DeckPageInput, 'shelf'>,
-	documentInput?: DocumentInput
+	documentInput?: (...args: Parameters<DocumentInput>) => Promise<PresenterInput>
 ): Promise<Response> {
 	const deck = await openBakeDeck({ contentRoot: o.contentRoot, id: o.id, scenes: sceneMetasOf(o.generations) });
 	const source = await documentInput?.(o.generations, deck);
 	return presenterDocument({
-		generations: o.generations, opened: deck.opened, deck: deck.presenter, frame: `${o.base}/card`, input: source?.input
+		generations: o.generations, opened: deck.opened, deck: deck.presenter, frame: `${o.base}/card`, live: source
 	});
 }
 
@@ -122,8 +124,8 @@ export type HubApp = {
 	embedTestPage(deck: string | null, at: string | null): Promise<EmbedPageJson>;
 	/** 발표 주소의 문서. id 는 주소의 덱 id 다. 첫 빌드가 끝날 때까지 기다린다 */
 	present(id: string): Promise<Response>;
-	/** 덱 카드의 문서(capture 모드). id 는 주소의 덱 id 다. 첫 빌드가 끝날 때까지 기다린다 */
-	card(id: string): Promise<Response>;
+	/** 발표자가 열었던 판의 카드. input을 생략한 주소는 지금 덱을 연다. */
+	card(id: string, inputs: string[]): Promise<Response>;
 	/** 라이브 덱의 캡처 문서. themes는 주소의 theme 값 전부이며, 생략하면 덱의 테마를 쓴다 */
 	capture(id: string, themes: string[]): Promise<Response>;
 	/** 발표자 보기의 문서(presenter 모드). id 는 주소의 덱 id 다. 첫 빌드가 끝날 때까지 기다린다 */
@@ -206,6 +208,7 @@ export function compose(env: NodeJS.ProcessEnv): HubApp {
 		verifier: createBakeVerifier(settings.captureEngine)
 	});
 	const { generations } = live;
+	const cards = createPresenterCards();
 	const pictures = createThumbnails({
 		cacheDir: settings.cacheDir, engine: settings.captureEngine, serveMedia: captureMedia(shelf.serve), verifyMedia: shelf.verified
 	});
@@ -244,11 +247,13 @@ export function compose(env: NodeJS.ProcessEnv): HubApp {
 			}),
 		present: async (id) =>
 			present({ contentRoot: settings.contentRoot, generations: await generations.current(), id, shelf, base: liveDeckBase(id) }, live.documentInput),
-		card: async (id) => card({ contentRoot: settings.contentRoot, generations: await generations.current(), id, shelf, base: liveDeckBase(id) }),
+		card: (id, inputs) => cards.serve(`${liveDeckBase(id)}/card`, inputs, async () =>
+			card({ contentRoot, generations: await generations.current(), id, shelf, base: liveDeckBase(id) })),
 		capture: async (id, themes) =>
 			capture({ contentRoot: settings.contentRoot, generations: await generations.current(), id, shelf, base: liveDeckBase(id) }, themes),
 		presenter: async (id) =>
-			presenter({ contentRoot: settings.contentRoot, generations: await generations.current(), id, base: liveDeckBase(id) }, live.documentInput),
+			presenter({ contentRoot, generations: await generations.current(), id, base: liveDeckBase(id) },
+				async (current, deck) => ({ ...await live.documentInput(current, deck), cards })),
 		decks: live.decks,
 		events: () => notifier.subscribe(live.greeting()),
 		file: (generation, path) => generations.file(generation, path),

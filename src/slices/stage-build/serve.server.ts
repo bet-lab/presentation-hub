@@ -160,8 +160,9 @@ export function captureThemeIssue(generation: BuiltGenerationJson, theme: string
 	return Object.hasOwn(generation.manifest.themes, theme) ? null : `이 세대에 테마가 없다: ${theme}`;
 }
 
-const htmlResponse = (html: string): Response =>
+const htmlResponse = (html: string, status = 200): Response =>
 	new Response(html, {
+		status,
 		headers: { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store', 'x-content-type-options': 'nosniff' }
 	});
 
@@ -178,6 +179,30 @@ export function cardDocument(o: DeckDocumentInput): Promise<Response> {
 	return deckDocument({ ...o, mode: 'capture' });
 }
 
+/** 허브 하나에서 발표자 문서와 두 카드 요청 사이의 저장을 건너뛴다. 키는 덱 경로와 입력 판을 모두 담은 주소다. */
+export function createPresenterCards() {
+	const documents = new Map<string, string>();
+	return {
+		/** 두 틀은 한 문서를 공유한다. 틀을 연 뒤에는 다시 요청하지 않으므로 최근 32판만 둔다. */
+		remember(address: string, html: string): void {
+			documents.delete(address);
+			documents.set(address, html);
+			if (documents.size > 32) {
+				const oldest = documents.keys().next().value;
+				if (oldest !== undefined) documents.delete(oldest);
+			}
+		},
+		/** 판이 없는 기존 주소만 최신 덱을 연다. 재시작이나 보관 한도로 사라진 판을 새 카드로 대신하지 않는다. */
+		async serve(path: string, inputs: string[], latest: () => Promise<Response>): Promise<Response> {
+			if (inputs.length === 0) return latest();
+			const input = inputs[0];
+			if (inputs.length !== 1 || !input || !/^[0-9a-f]{64}$/.test(input)) return plainText(400, '카드의 입력 판을 하나만 지정한다');
+			const html = documents.get(path + '?input=' + input);
+			return html === undefined ? htmlResponse('<!doctype html><meta name="ph-card-expired">', 409) : htmlResponse(html);
+		}
+	};
+}
+
 /** 캡처 주소의 theme 매개변수는 생략하거나 하나만 준다. */
 export function deckCaptureDocument(o: DeckDocumentInput, captureThemes: readonly string[]): Promise<Response> {
 	return deckDocument({ ...o, mode: 'capture', captureThemes });
@@ -186,14 +211,15 @@ export function deckCaptureDocument(o: DeckDocumentInput, captureThemes: readonl
 /**
  * 발표자 보기의 문서(/decks/<id>/presenter)의 답. 발표 주소와 같은 404·503 갈림 뒤에 지금 세대의 플레이어 문서를 presenter 모드로
  * 낸다. deck 은 deck-catalog 의 presenterDeck 이 연 덱에서 지은 제목·캔버스·노트이고, frame 은 지금 화면과 다음 화면을 그릴 덱 카드의
- * 문서 주소다. 라이브에서는 노트를 읽은 문서의 입력 판을 그 주소에 싣는다. 덱을 읽지 못했으면 그 까닭을 싣는다
+ * 문서 주소다. 라이브에서는 노트와 같은 세대·덱·파생본으로 카드까지 짓고 그 주소에 입력 판을 싣는다.
+ * 덱을 읽지 못했으면 그 까닭을 싣는다
  */
 export async function presenterDocument(o: {
 	generations: GenerationsJson;
 	opened: OpenedDeckJson;
 	deck: PresenterDeckJson | null;
 	frame: string;
-	input?: string;
+	live?: { input?: string; derived: DerivedMediaJson; cards: ReturnType<typeof createPresenterCards> };
 }): Promise<Response> {
 	const opened = readOpenedDeck(o.opened);
 	if (opened === null) throw new Error('덱을 연 결과의 꼴이 맞지 않다');
@@ -202,8 +228,15 @@ export async function presenterDocument(o: {
 	const generation = o.generations.generation;
 	if (generation === null) return plainText(503, noGenerationText(o.generations.lastBuild));
 	const { manifest, dir } = generation;
-	const frame = o.input === undefined ? o.frame : o.frame + '?input=' + encodeURIComponent(o.input);
-	const html = withBoot(await readFile(join(dir, manifest.player.html), 'utf8'), manifest.id, presenterBoot(opened, o.deck, frame));
+	const template = await readFile(join(dir, manifest.player.html), 'utf8');
+	let frame = o.frame;
+	if (o.live?.input !== undefined && opened.ok) {
+		const derived = readDerivedMedia(o.live.derived);
+		if (derived === null) throw new Error('파생본 표의 꼴이 맞지 않다');
+		frame += '?input=' + encodeURIComponent(o.live.input);
+		o.live.cards.remember(frame, withBoot(template, manifest.id, playerBoot('capture', generation, opened, derived)));
+	}
+	const html = withBoot(template, manifest.id, presenterBoot(opened, o.deck, frame));
 	return htmlResponse(opened.ok ? withTitle(html, `발표자 보기 · ${opened.deck.title}`) : html);
 }
 
