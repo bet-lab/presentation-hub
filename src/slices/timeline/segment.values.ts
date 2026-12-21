@@ -146,6 +146,16 @@ export class SegmentId {
 	}
 }
 
+/** 앵커는 선언한 글 그대로 짝짓는다. 장면 id 와 달리 글자 종류를 제한하지 않는다 */
+export class AnchorName {
+	declare private readonly nominal: void;
+	private constructor(readonly text: string) {}
+
+	static parse(raw: unknown): AnchorName | InvalidValue {
+		return nonEmpty(raw) ? new AnchorName(raw) : new InvalidValue();
+	}
+}
+
 /** 장면 id. scenes/<장면 id>/ 폴더 이름이다 */
 export class SceneId {
 	declare private readonly nominal: void;

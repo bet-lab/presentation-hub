@@ -51,6 +51,16 @@ export class KeyCode {
 	}
 }
 
+/** 두 장면이 모핑에 쓰겠다고 선언한 이름 */
+export class AnchorName {
+	declare private readonly nominal: void;
+	private constructor(readonly text: string) {}
+
+	static parse(raw: unknown): AnchorName | InvalidValue {
+		return typeof raw === 'string' && raw.length > 0 ? new AnchorName(raw) : new InvalidValue();
+	}
+}
+
 /** 구간 번호. 덱 차례로 0 부터 센다 */
 export class SegmentIndex {
 	declare private readonly nominal: void;

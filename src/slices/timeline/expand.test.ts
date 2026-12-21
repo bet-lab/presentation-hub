@@ -299,6 +299,7 @@ describe('구간의 계획', () => {
 				range: [0, 1],
 				enter: { kind: 'cut', dur: 0, ease: 'ease-in-out', params: null },
 				continueFrom: null,
+				morphCandidates: [],
 				warnings: []
 			}
 		]);
@@ -330,5 +331,59 @@ describe('구간의 계획', () => {
 	it('모르는 이징 이름은 적힌 그대로 싣는다(곡선은 ease 가 ease-in-out 으로 대신한다)', () => {
 		const timeline = expanded(deck(segment('one', 'quote-card', { beats: [{ at: 1, ease: 'springy' }] })));
 		expect(timeline.stops[1]?.ease).toBe('springy');
+	});
+});
+
+describe('모핑의 선언 검사', () => {
+	const scenes = {
+		scenes: [
+			{ ...meta('river-map', 'continuous', 900), anchors: ['map', 'title', 'marker'] },
+			{ ...meta('quote-card', 'slide', 800), anchors: ['marker', 'quote', 'title'] },
+			meta('bar-chart', 'slide', 700)
+		]
+	};
+	const from = segment('river', 'river-map', { part: 'river' });
+	const between = segment('rain', 'bar-chart');
+	const enter = { kind: 'morph', dur: 810, ease: 'ease-out', params: { keep: ['title'] } };
+	const to = segment('quote', 'quote-card', { enter, seed: 11, part: 'river' });
+
+	it('공통 이름만 들어오는 장면의 선언 순서로 싣는다. 전환이 모핑이 아니면 같은 선언이라도 후보가 없다', () => {
+		const timeline = expanded(deck(from, to, segment('last', 'river-map', { enter: { kind: 'fade' } })), scenes);
+		expect(timeline.segments.map((s) => [s.morphCandidates, s.continueFrom, s.warnings])).toEqual([
+			[[], null, []],
+			[['marker', 'title'], null, []],
+			[[], null, []]
+		]);
+	});
+
+	it('순서를 바꾸면 바로 앞 구간만 보고, 다시 맞추면 같은 후보와 전환을 얻는다. 원래 덱과 선언은 그대로다', () => {
+		const input = deck(between, from, to);
+		const before = JSON.stringify([input, scenes]);
+		const first = expanded(input, scenes);
+		const moved = expanded(deck(from, between, to), scenes).segments[2];
+		expect(moved).toMatchObject({ enter, morphCandidates: [], warnings: [expect.stringContaining('"rain"')] });
+		expect(moved?.enter.params).toBe(enter.params);
+		expect(expanded(input, scenes)).toEqual(first);
+		expect(first.segments[2]?.morphCandidates).toEqual(['marker', 'title']);
+		expect(JSON.stringify([input, scenes])).toBe(before);
+	});
+
+	it('선두, 앞이나 뒤의 메타가 없는 경우, 공통 선언이 없는 경우를 경고로 가른다', () => {
+		for (const [segments, why] of [
+			[[to], '첫 구간'],
+			[[segment('gone', 'lost-before'), to], 'lost-before'],
+			[[from, segment('gone', 'lost-after', { enter })], 'lost-after'],
+			[[from, segment('rain', 'bar-chart', { enter })], '공통으로 선언']
+		] as const) {
+			const plan = expanded(deck(...segments), scenes).segments.at(-1);
+			expect(plan).toMatchObject({ enter, morphCandidates: [], warnings: [expect.stringContaining(why)] });
+		}
+	});
+
+	it('메타에 비거나 중복된 이름이 있으면 배선 오류로 거절한다', () => {
+		for (const anchors of [[''], ['title', 'title']]) {
+			const invalid = { scenes: [{ ...meta('river-map', 'continuous', 900), anchors }] };
+			expect(() => expanded(deck(from), invalid)).toThrow(/anchors/);
+		}
 	});
 });

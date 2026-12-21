@@ -1,9 +1,11 @@
+import type { SceneInput } from '@presentation-hub/scene-kit/core';
+import { drawProps } from './draw-props.wire.ts';
 import { stageMotions, type Motions } from './animations.client.ts';
 import { BootRejected, CaptureMode, EmbedMode, PresentMode, type Boot, type PlayerMode } from './boot.model.ts';
 import { readBakedBoot, readBoot } from './boot.wire.ts';
 import { createCaptureWindow, installDeckWindow, type DeckWindow } from './capture.client.ts';
 import { FontTimeout } from './deck.values.ts';
-import type { LoadSeq } from './scene-input.values.ts';
+import type { LoadSeq, UpdateRevision } from './scene-input.values.ts';
 import {
 	DeckMessage,
 	DeckRejected,
@@ -18,7 +20,8 @@ import {
 } from './deck.model.ts';
 import { createDeckPlayer, type DeckPlayer } from './deck-player.client.ts';
 import { documentEffects, type StageEffects } from './effects.client.ts';
-import { Load, LoadRejected, ReplyTarget } from './load.model.ts';
+import { createFrameTiming, type ReadFrameTiming } from './frame-timing.client.ts';
+import { ChangeProgress, Load, LoadRejected, ReplyTarget } from './load.model.ts';
 import {
 	deckRejectedJson,
 	deckRejectionMessage,
@@ -26,6 +29,7 @@ import {
 	failedJson,
 	mountedJson,
 	noticeJson,
+	progressReply,
 	readHubMessage,
 	rejectionMessage,
 	sceneInputJson,
@@ -51,6 +55,7 @@ import {
 } from './place.client.ts';
 import { documentFullscreen, type Fullscreen } from './fullscreen.client.ts';
 import { createDeckDocument } from './present.client.ts';
+import { Settled } from './ready.model.ts';
 import { createReadiness } from './ready.client.ts';
 import type {
 	Ease,
@@ -107,6 +112,8 @@ export type PlayerPorts = {
 };
 
 export type PlayerOptions = PlayerPorts & {
+	/** 허브가 발표 문서에만 여는 진단 창구. 구운 문서에서는 넘기지 않는다. */
+	observeFrames?(read: ReadFrameTiming): void;
 	root: HTMLElement;
 	win: PlayerWindow;
 	resolver: (ref: string) => string;
@@ -145,17 +152,22 @@ export type Player = {
 	start(initialAt: number | null, remember: RememberPlace, openPresenter: OpenPresenter): void;
 };
 
+/** 문서 모드에 맞는 입력과 무대를 연다. close로 대기와 듣기를 거둔다. */
 export function createPlayer(o: PlayerOptions): Player {
 	const doc = o.root.ownerDocument;
 	const embedded = o.mode instanceof EmbedMode;
 	let latest: LoadSeq | null = null;
 	/** load 가 올린 장면 */
 	let shown: Placed | null = null;
+	// 올리기에 성공한 뒤부터 다음 일을 시작할 때까지만 진행도 갱신을 받는다.
+	let preview: { target: ReplyTarget; input: SceneInput; revision: UpdateRevision | null } | null = null;
 	// 지금 일. 새 일을 시작하거나 닫으면 앞 일을 그만두게 한다(그 일은 올리지 않고 답하지 않는다. 기다리던 장면 스타일도 뗀다)
 	let work = new AbortController();
 	// 지금 일의 이동 번호. 새 일마다 하나씩 올린다. 더 큰 번호가 오면 앞 이동의 준비됨(settle)은 취소로 끝난다
 	let moves = 0;
 	const readiness = createReadiness(o.effects);
+	const timing = o.mode instanceof PresentMode && o.observeFrames ? createFrameTiming(o.effects) : undefined;
+	if (timing) o.observeFrames?.(timing.snapshot);
 
 	// 답은 허브 화면(부모 창)에만 보낸다. 발표·캡처 문서는 혼자 선 문서라 답할 곳이 없고, 같은 일을 watch 로 안다
 	const reply = (message: PlayerReplyJson): void => {
@@ -163,6 +175,7 @@ export function createPlayer(o: PlayerOptions): Player {
 	};
 	/** 새 일을 시작한다. 앞 일을 그만두게 하고(앞 이동의 settle 도 취소한다) 새 일의 신호와 이동 번호를 돌려준다 */
 	const begin = (): Job => {
+		preview = null;
 		work.abort();
 		work = new AbortController();
 		moves += 1;
@@ -171,6 +184,7 @@ export function createPlayer(o: PlayerOptions): Player {
 	};
 	const release = (): void => {
 		if (shown === null) return;
+		preview = null;
 		const last = shown;
 		shown = null;
 		removePlaced(last);
@@ -197,6 +211,7 @@ export function createPlayer(o: PlayerOptions): Player {
 		capture: capture.watch
 	});
 	const decks: DeckPlayer = createDeckPlayer({
+		timing,
 		root: o.root,
 		view: o.win,
 		resolver: o.resolver,
@@ -223,12 +238,19 @@ export function createPlayer(o: PlayerOptions): Player {
 	});
 	const place = { doc, importChunk: (url: string) => o.importChunk(url), styleLoaded: (link: HTMLLinkElement) => o.styleLoaded(link) };
 
-	/** load 의 장면을 mount 한다. 던지면 그 무대 틀과 스타일을 거두고 던진다 */
-	const mountOrRemove = (frame: StageFrame, prepared: Prepared, load: Load): MountedSceneModule => {
+	/** 비교 기준의 멈춤점으로 등장 번호를 한 번만 푼다. 진행도 갱신도 이 입력을 쓴다. 올리다 던지면 무대 틀과 스타일을 거두고 던진다. */
+	const mountOrRemove = (frame: StageFrame, prepared: Prepared, load: Load): { mounted: MountedSceneModule; input: SceneInput } => {
 		try {
-			return mountSceneModule(frame.target, prepared.module, sceneInputJson(load.input), o.resolver, (m) =>
+			const raw = sceneInputJson(load.input);
+			const beats = load.beats;
+			const mapped = drawProps(prepared.module.scene, raw.props,
+				beats === null ? undefined : () => [0, ...beats.map((beat) => beat.value)]);
+			if ('error' in mapped) throw new Error(mapped.error);
+			const input = { ...raw, props: mapped.props };
+			const mounted = mountSceneModule(frame.target, prepared.module, input, o.resolver, (m) =>
 				sameSceneOrThrow(m, load.scene.name)
 			);
+			return { mounted, input };
 		} catch (error) {
 			discardFrame(frame, prepared.links);
 			throw error;
@@ -304,12 +326,14 @@ export function createPlayer(o: PlayerOptions): Player {
 			decks.clear();
 			reveal();
 			const frame = createStageFrame(o.root, o.win, load.input.canvas, outcome.theme);
-			const mine: Placed = { mounted: mountOrRemove(frame, prepared, load), frame, links: prepared.links };
+			const { mounted, input } = mountOrRemove(frame, prepared, load);
+			const mine: Placed = { mounted, frame, links: prepared.links };
 			placed = mine;
 			shown = mine;
 			const result = await settleOn(Promise.resolve(mine.mounted.ready));
 			if (signal.aborted) return;
 			// 준비 약속이 거절되면 이 일이 올린 장면을 거둔다. 더 새 일이 이미 갈아 끼웠거나 닫았으면 할 일이 없다
+			if (result instanceof Settled) preview = { target, input, revision: null };
 			answerSettle(result, answer, mountedJson(target), (text) => failedJson(target, text), () => {
 				if (shown === mine) release();
 			});
@@ -320,6 +344,21 @@ export function createPlayer(o: PlayerOptions): Player {
 			if (placed !== null && shown === placed) release();
 			if (!signal.aborted) answer(failedJson(target, errorMessage(error)));
 		}
+	};
+
+	/** 장면을 다시 올리지 않고 갱신한다. 더 새 입력이 오면 앞 약속의 성공과 실패 모두 버린다. */
+	const onProgress = async (change: ChangeProgress): Promise<void> => {
+		const active = preview;
+		if (!active || !shown || change.target.seq.value !== active.target.seq.value ||
+			!change.target.scene.is(active.target.scene) || !change.revision.follows(active.revision)) return;
+		active.revision = change.revision;
+		let failure: string | undefined;
+		try {
+			await shown.mounted.update({ ...active.input, progress: change.progress.value });
+		} catch (error) {
+			failure = errorMessage(error);
+		}
+		if (preview === active && active.revision === change.revision) reply(progressReply(change, failure));
 	};
 
 	const onDeck = (message: DeckMessage): void => {
@@ -350,6 +389,8 @@ export function createPlayer(o: PlayerOptions): Player {
 		const read = readHubMessage(event.data, o.win.location.href);
 		if (read instanceof Load) {
 			onLoad(read);
+		} else if (read instanceof ChangeProgress) {
+			void onProgress(read);
 		} else if (read instanceof LoadRejected) {
 			const target = read.replyTo;
 			if (target instanceof ReplyTarget) onRejected(target.seq, failedJson(target, rejectionMessage(read)));
@@ -438,9 +479,11 @@ function documentPlayer(
 	mode: PlayerMode,
 	fontTimeout: FontTimeout,
 	resolver: PlayerOptions['resolver'],
-	importChunk: PlayerOptions['importChunk']
+	importChunk: PlayerOptions['importChunk'],
+	observeFrames?: PlayerOptions['observeFrames']
 ): Player {
 	const player = createPlayer({
+		observeFrames,
 		root,
 		win,
 		resolver,
@@ -480,7 +523,8 @@ export function startPlayer(
 ): Pick<Player, 'linkSource' | 'start'> & { presenter: string | null; input: string | null } {
 	const boot = documentBoot(root.ownerDocument);
 	const player = documentPlayer(root, win, ports, boot.mode, boot.fontTimeout, derivedMediaResolver(boot.derived, ports.media),
-		(url) => import(/* @vite-ignore */ url));
+		(url) => import(/* @vite-ignore */ url),
+		(read) => Object.defineProperty(win, '__deckFrameTiming', { value: read, configurable: true }));
 	return { linkSource: player.linkSource, start: player.start, presenter: boot.presenter?.path ?? null, input: boot.input?.text ?? null };
 }
 

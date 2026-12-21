@@ -89,7 +89,7 @@ describe('pnpm check:scenes 의 본체', { timeout: 300_000 }, () => {
 			const scenes = listed.list.scenes
 				.filter((scene) => scene.id !== 'sample-card')
 				.map((scene) => (scene.id === 'raw-canvas' ? { ...scene, preview: join(scene.dir, 'preview.json') } : scene));
-			return { ok: true, list: { scenes } };
+			return { ...listed, list: { scenes } };
 		};
 		const { draw, asked } = fakeDraw();
 		const ran = await run(root, listScenes, draw);
@@ -105,7 +105,7 @@ describe('pnpm check:scenes 의 본체', { timeout: 300_000 }, () => {
 	it('빌드가 장면 목록을 읽지 못하면 그려 보지 않고 실패로 끝낸다(그릴 것이 없는 통과로 두지 않는다)', async () => {
 		const root = await content();
 		for (const listScenes of [
-			async (): ReturnType<ListScenes> => ({ ok: false, errors: ['scenes/ 를 읽지 못했다'] }),
+			async (): ReturnType<ListScenes> => ({ ok: false, skipped: [], errors: [{ scene: null, message: 'scenes/ 를 읽지 못했다' }] }),
 			async (): ReturnType<ListScenes> => {
 				throw new Error('EACCES: scenes/');
 			}
