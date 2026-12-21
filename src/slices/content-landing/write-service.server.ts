@@ -1,5 +1,8 @@
 /** 라이브 쓰기의 유일한 진입점. 브라우저가 저장소, 워크트리, 변경 목록을 고르지 못하게 한다. */
+import { lstatSync } from 'node:fs';
+import { join } from 'node:path';
 import { error } from '@sveltejs/kit';
+import { gitText } from '../../platform/git.server.ts';
 import { inWriteQueue } from '../../platform/write-queue.server.ts';
 import type { WritePorts } from './ports.ts';
 import { prepareWriter } from './writer-guard.server.ts';
@@ -30,13 +33,23 @@ function completed(report: WriteReport): Response {
 	return paused();
 }
 
+/** 중단 뒤 훅 설정이 달라지면 복구 권한도 사라진다. 그때는 기록의 유무만 보고, 기록을 해석하거나 고치지 않는다. */
+async function pendingRecord(root: string): Promise<boolean> {
+	// 상위 리포에 든 일반 폴더(기본 예제 등)는 상위 리포의 중단 기록을 공유하지 않는다.
+	const marker = lstatSync(join(root, '.git'), { throwIfNoEntry: false });
+	if (!marker) return false;
+	if (!marker.isFile() && !marker.isDirectory()) return true;
+	const gitDir = await gitText(root, ['rev-parse', '--absolute-git-dir']);
+	return lstatSync(join(gitDir, 'hub-write.json'), { throwIfNoEntry: false }) !== undefined;
+}
+
 /** 서버 시작 시 허가와 복구를 끝낸다. GET은 이때 받은 핸들만 쓰고, 변경은 같은 큐 안에서 허가부터 다시 본다. */
 export function createWriteService(roots: Roots, ports: WritePorts, options: Options) {
 	const reader = createReviewReader(options.testResources);
 	const prepare = () => prepareWriter({ hubRoot: roots.hubRoot, contentRoot: roots.contentRoot }, ports);
 	const startup = options.building ? Promise.resolve(null) : inWriteQueue(async () => {
 		const writer = await prepare();
-		if ('message' in writer) return null;
+		if ('message' in writer) return await pendingRecord(roots.contentRoot) ? undefined : null;
 		const tx = await openWriteTransaction(writer);
 		const recovery = await tx.recover();
 		if (recovery.problem !== null && recovery.problem !== 'external') return undefined;

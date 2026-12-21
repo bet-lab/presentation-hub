@@ -342,3 +342,23 @@ it('인덱스가 잠겨 시작 복구가 실패하면 게시를 보류하고 재
 	expect(await start().ready).toEqual({});
 	expect(await repo.git('diff', '--cached', '--name-only')).toBe('');
 });
+
+it('쓰기 허가가 사라진 라이브도 중단 기록이 남아 있으면 최초 게시를 막고 기록을 보존한다', async () => {
+	const { start, repo, file } = await fixture();
+	await start().ready;
+	const hook = await readFile(file('.git/hooks/pre-commit'));
+	await repo.git('config', 'core.hooksPath', 'own-hooks');
+	const readOnly = start();
+	expect(await readOnly.ready).toEqual({});
+	expect(await (await readOnly.review(new Request(endpoint))).json()).toMatchObject({ state: 'disabled' });
+	const record = file('.git/hub-write.json');
+	await writeFile(record, '{');
+	await writeFile(file(first), updated);
+	const blocked = start();
+	expect(await blocked.ready).toEqual({ startBlocked: true });
+	expect(await (await blocked.review(new Request(endpoint))).json()).toMatchObject({ state: 'blocked', changes: [] });
+	expect(await readFile(record, 'utf8')).toBe('{');
+	expect(await readFile(file(first), 'utf8')).toBe(updated);
+	expect(await readFile(file('.git/hooks/pre-commit'))).toEqual(hook);
+	await expect(stat(file('own-hooks/pre-commit'))).rejects.toMatchObject({ code: 'ENOENT' });
+});
