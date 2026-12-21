@@ -1,7 +1,7 @@
 /** 읽기 전용 진단과 확인한 외부 변경의 대조. 미리보기에서 빠진 바이트와 실행 비트도 확인에 묶는다. */
 import { setTimeout as delay } from 'node:timers/promises';
 import type { WriteTransaction } from './transaction.server.ts';
-import type { WriteInspection } from './write.wire.ts';
+import type { FileMode, WriteInspection } from './write.wire.ts';
 import { decode, fileTag, responseHeaders } from './write-request.server.ts';
 import { singleStringField } from './write-request.wire.ts';
 
@@ -11,6 +11,7 @@ type ChangeJson = {
 	kind: 'added' | 'modified' | 'deleted' | 'mode';
 	before: string | null;
 	after: string | null;
+	modes: { before: FileMode | null; after: FileMode | null };
 };
 
 /** 검토에 함께 보일 항목이 너무 많거나 알 수 없는 경로가 섞이면 일부만 확인받지 않는다. */
@@ -81,7 +82,13 @@ async function diagnose(tx: WriteTransaction, testResources: boolean) {
 		const same = bytes && before.bytes && Buffer.from(bytes).equals(before.bytes);
 		if (same && mode === before.mode) return blocked();
 		const kind = bytes === null ? 'deleted' : before.bytes === null ? 'added' : same ? 'mode' : 'modified';
-		changes.push({ path, kind, before: preview(path, before.bytes), after: preview(path, bytes) });
+		changes.push({
+			path,
+			kind,
+			before: preview(path, before.bytes),
+			after: preview(path, bytes),
+			modes: { before: before.mode, after: mode ?? null }
+		});
 	}
 	return { body: { state: 'changed', message: '변경된 파일 전체를 확인해 주세요. 덱은 제목만 표시합니다.', changes }, tag };
 }

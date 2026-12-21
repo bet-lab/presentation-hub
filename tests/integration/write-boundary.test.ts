@@ -237,9 +237,9 @@ it('숨긴 바이트와 모드·추가·삭제를 모두 대조한 뒤 확인받
 	const report = await initial.json();
 	expect(report.changes).toHaveLength(3);
 	expect(report.changes).toEqual(expect.arrayContaining([
-		expect.objectContaining({ path: first, kind: 'mode' }),
-		expect.objectContaining({ path: second, kind: 'deleted' }),
-		{ path: 'write-tests/new.json', kind: 'added', before: null, after: null }
+		expect.objectContaining({ path: first, kind: 'mode', modes: { before: '100644', after: '100755' } }),
+		expect.objectContaining({ path: second, kind: 'deleted', modes: { before: '100644', after: null } }),
+		{ path: 'write-tests/new.json', kind: 'added', before: null, after: null, modes: { before: null, after: '100644' } }
 	]));
 	await writeFile(added, Buffer.alloc(10000, 66));
 	expect((await discard(previous)).status).toBe(412);
