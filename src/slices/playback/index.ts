@@ -31,7 +31,7 @@ export type {
 } from './step.wire.ts';
 
 /**
- * 처음 상태. timeline 은 timeline 이 편 덱(TimelineJson)이고 그 정지 자리의 segment·at·dur·autoAfter 만 읽는다. at 은 처음 서는
+ * 처음 상태. timeline 은 timeline 이 편 덱(TimelineJson)이고 정지 자리의 segment·at·dur·autoAfter 와 구간의 morphCandidates 를 읽는다. at 은 처음 서는
  * 정지 자리 번호, now 는 지금 시각(ms)이다. now 는 그 뒤에 넣을 tick 과 같은 시계의 시각이어야 한다(재생은 시계를 되돌리지
  * 않으므로, 다른 시계의 큰 값을 넣으면 그 뒤의 tick 이 모두 그 값에 묶여 이동이 끝나지 않는다). 처음 상태는 이동 번호 0 으로 at 의 기준 화면에 서 있고 효과를 내지 않는다. 무대는
  * 그 자리로 가는 seek 을 넣어 첫 프레임을 얻는다. 덱의 꼴이 틀리면 TypeError, at·now 가 맞지 않으면 RangeError 를 던진다.

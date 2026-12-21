@@ -3,7 +3,7 @@ import { initialPlayback, stepPlayback, type PlaybackEffectJson, type PlaybackEv
 
 type StopInput = { segment: number; at: number; dur: number; autoAfter?: number };
 
-// 손으로 적은 펴 놓은 덱(TimelineJson 꼴). 재생은 정지 자리의 segment·at(초)·dur(ms)·autoAfter(ms) 만 읽는다
+// 손으로 적은 펴 놓은 덱(TimelineJson 꼴). at 은 초, dur 와 autoAfter 는 ms 다.
 const timeline = (stops: StopInput[]) => ({
 	canvas: { w: 1280, h: 720 },
 	theme: 'default',
@@ -17,7 +17,7 @@ const timeline = (stops: StopInput[]) => ({
 		range: [0, 1],
 		enter: { kind: 'crossfade', dur: 500, ease: 'ease-in-out', params: null },
 		continueFrom: null,
-		morphCandidates: [],
+		morphCandidates: [] as string[],
 		warnings: []
 	})),
 	stops: stops.map((stop) => ({
@@ -171,6 +171,41 @@ describe('stepPlayback', () => {
 		expect(p.send({ tick: 6300 })).toEqual([frame(3, 4, 0.5, 1.3)]);
 		expect(p.send({ tick: 6600 })).toEqual([frame(3, 4, 1, 1.6), { settle: 3 }, { autoAfter: { move: 3, ms: 2000 } }]);
 		expect(p.send({ tick: 7600 })).toEqual([frame(3, 4, 1, 2.6)]);
+	});
+
+	it('모핑 후보가 있으면 도착 틱까지 첫 기준 시각에 서고 그 뒤 머무는 동안과 다음 멈춤점에서도 이어 흐른다', () => {
+		const deck = timeline([
+			{ segment: 0, at: 0, dur: 0 },
+			{ segment: 1, at: 2.25, dur: 1000, autoAfter: 250 },
+			{ segment: 1, at: 3, dur: 750 }
+		]);
+		deck.segments[1]!.enter.kind = 'morph';
+		deck.segments[1]!.morphCandidates = ['heading'];
+		const p = player(deck);
+		p.send({ next: true });
+		p.send({ tick: 5000 });
+		expect(p.send({ tick: 5990 })).toEqual([frame(1, 1, 0.99, 2.25, { from: 0, t: 0.99 })]);
+		expect(p.send({ tick: 6001 })).toEqual([frame(1, 1, 1, 2.25), { settle: 1 }, { autoAfter: { move: 1, ms: 250 } }]);
+		expect(p.send({ tick: 6251 })).toEqual([frame(1, 1, 1, 2.5)]);
+		expect(p.send({ autoDue: 1 })).toEqual([frame(2, 2, 0, 2.5)]);
+		p.send({ tick: 6251 });
+		expect(p.send({ tick: 7001 })).toEqual([frame(2, 2, 1, 3.25), { settle: 2 }]);
+		expect(p.send({ prev: true })).toEqual([frame(3, 1, 1, 2.25), { settle: 3 }, { autoAfter: { move: 3, ms: 250 } }]);
+		expect(p.send({ tick: 8000 })).toEqual([]);
+	});
+
+	it.each([true, false])('마지막 전환 중 다음을 누르면 끊은 자리부터 흐른다. 모핑 후보 %s', (paired) => {
+		const deck = timeline([{ segment: 0, at: 0, dur: 0 }, { segment: 1, at: 0, dur: 500 }]);
+		deck.segments[1]!.enter.kind = 'morph';
+		deck.segments[1]!.morphCandidates = paired ? ['heading'] : [];
+		const p = player(deck);
+		p.send({ next: true });
+		p.send({ tick: 1000 });
+		const time = paired ? 0 : 0.25;
+		expect(p.send({ tick: 1250 })).toEqual([frame(1, 1, 0.5, time, { from: 0, t: 0.5 })]);
+		expect(p.send({ next: true })).toEqual([frame(1, 1, 1, time), { settle: 1 }]);
+		p.send({ tick: 1250 });
+		expect(p.send({ tick: 1500 })).toEqual([frame(1, 1, 1, time + 0.25)]);
 	});
 
 	it('이전·Home·End·seek 으로 선 자리의 time 은 기준 시각에 머물고, 그 자리에서 다음을 누르면 기준 시각에서 흐르기 시작한다', () => {

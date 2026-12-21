@@ -20,6 +20,16 @@ export class NoAutoWait {
 	declare private readonly nominal: void;
 }
 
+/** 구간에 들어오는 첫 틱부터 장면 시각을 흘린다 */
+export class FlowOnEntry {
+	declare private readonly nominal: void;
+}
+
+/** 기준 그림으로 전환하는 동안에는 시각을 세우고 도착부터 흘린다 */
+export class FlowOnArrival {
+	declare private readonly nominal: void;
+}
+
 /** 정지 자리 하나. at 은 기준 시각, dur 는 앞 자리에서 여기까지의 이동 시간이다 */
 export class Stop {
 	declare private readonly nominal: void;
@@ -27,7 +37,8 @@ export class Stop {
 		readonly segment: SegmentIndex,
 		readonly at: SceneTime,
 		readonly dur: Millis,
-		readonly wait: AutoWait | NoAutoWait
+		readonly wait: AutoWait | NoAutoWait,
+		readonly entry: FlowOnEntry | FlowOnArrival
 	) {}
 }
 
@@ -123,7 +134,7 @@ export class Moving {
 	) {}
 }
 
-/** 구간 from 에서 다음 구간의 도착 화면 stop 으로 전환하는 중이다. 장면 시각은 stop 의 기준 시각에서 start 때부터 흐른다 */
+/** 구간 from 에서 다음 구간의 도착 화면 stop 으로 전환하는 중이다. start 는 전환을 시작한 때다 */
 export class Transitioning {
 	declare private readonly nominal: void;
 	constructor(
