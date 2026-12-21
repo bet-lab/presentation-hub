@@ -46,6 +46,10 @@ export class MediaType {
 	static readonly WEBM = new MediaType('video/webm');
 	static readonly MOV = new MediaType('video/quicktime');
 
+	// 문서 매체는 파일 전체를 검사한 뒤에만 결정한다.
+	static readonly PDF = new MediaType('application/pdf');
+	static readonly EXTRACTION = new MediaType('application/json');
+
 	static parse(text: string): MediaType | InvalidMediaType {
 		return MIME.test(text) ? new MediaType(text) : new InvalidMediaType();
 	}
