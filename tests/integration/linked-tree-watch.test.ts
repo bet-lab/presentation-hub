@@ -46,6 +46,16 @@ async function fixture(mode: WatchMode, linked = true, beforeWatch?: (path: (nam
 	return { path, put, link, changes, errors, observe, close: tree.close };
 }
 
+it('훑기는 같은 뿌리의 새 장면은 그 이름으로, 뿌리 자체의 교체는 뿌리로 알린다', async () => {
+	const { path, observe, changes } = await fixture('poll', false);
+	await observe('scenes/_real', () => mkdirSync(path('content/scenes/_real')));
+	expect(changes).not.toContain('scenes');
+	await observe('scenes', () => {
+		renameSync(path('content/scenes'), path('previous'));
+		renameSync(path('first'), path('content/scenes'));
+	});
+});
+
 it.each(['native', 'poll'] as const)('%s 장면 뿌리 링크의 대상 저장·교체·삭제·복구와 같은 이름의 링크 교체를 따라간다', async (mode) => {
 	const { path, put, observe, link, errors } = await fixture(mode);
 	const target = 'first/' + file;

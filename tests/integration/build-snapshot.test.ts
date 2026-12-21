@@ -287,6 +287,24 @@ describe('세대를 만드는 동안의 입력', () => {
 		expect(first.manifest.signatures?.player).toBe(second.manifest.signatures?.player);
 	});
 
+	it('끊긴 장면 이름 링크의 대상을 바꾸면 캐시에서도 새 대상만 감시하고 장면 서명은 유지한다', async (ctx) => {
+		const { build, path } = await fixture(ctx);
+		const link = path('scenes/title');
+		await symlink('_first', link, 'dir');
+		const first = success(await build()).manifest;
+		await unlink(link);
+		await symlink(path('scenes/_second'), link, 'dir');
+		const second = success(await build()).manifest;
+		expect(second.id).not.toBe(first.id);
+		expect(second.signatures).toEqual(first.signatures);
+		const owners = new Map(second.sceneInputs);
+		expect(owners.has(scenePathKey('content', 'scenes/_first'))).toBe(false);
+		expect(owners.get(scenePathKey('content', 'scenes/_second'))).toEqual(['title']);
+		expect(owners.get(scenePathKey('content', 'scenes/title'))).toEqual(['title']);
+		expect(owners.get(scenePathKey('content', 'scenes'))).toEqual(['sample-card']);
+		expect(JSON.stringify(second)).not.toContain('_second');
+	});
+
 	it('두 진입점이 함께 쓰는 CSS 모듈의 composes, :import와 자산을 두 장면 모두에 귀속한다', async (ctx) => {
 		const { build, put, path } = await fixture(ctx);
 		const declaration = await readFile(path(definition), 'utf8');

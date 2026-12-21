@@ -48,6 +48,7 @@ it.for(['native', 'poll'] as const)('%s 감시가 기본 장면과 같은 이름
 	await cp(card, incoming, { recursive: true });
 	const declaration = join(incoming, 'scene.ts');
 	await writeFile(declaration, (await readFile(declaration, 'utf8')).replace('sample-card', 'title'));
+	await symlink('_real', title, 'dir');
 
 	const publish = vi.spyOn(publishing, 'publishLive').mockImplementation(async (o, job, source) =>
 		({ bake: { input: source.input, state: 'ready', different: [] }, stamp: publicationStamp(o, job.id) }));
@@ -66,10 +67,21 @@ it.for(['native', 'poll'] as const)('%s 감시가 기본 장면과 같은 이름
 		await expect.poll(async () => (await live.generations.current()).lastBuild, wait)
 			.toMatchObject({ ok: false, errors: [{ rule: 'catalog-invalid' }] });
 		await expect.poll(async () => (await decks()).title?.state, wait).toBe('failed');
+		const failed = await decks();
 		expect((await live.decks()).generation).toBe(generation);
 		await rename(to, from);
+		return failed;
 	};
 	const before = await ready();
+	// 첫 빌드 때는 끊긴 링크다. 대상 폴더만 한 번에 들어와도 링크 이름의 장면만 거둔다.
+	const initial = (await live.decks()).generation;
+	const failed = await collide(incoming, join(root, 'scenes/_real'));
+	expect(failed['sample-card']).toEqual(before['sample-card']);
+	await expect.poll(decks, wait).toEqual(before);
+	expect((await live.decks()).generation).toBe(initial);
+	await rename(title, join(root, 'away'));
+	await expect.poll(async () => (await live.decks()).generation, wait).not.toBe(initial);
+	await expect.poll(decks, wait).toEqual(before);
 	await collide(incoming, title);
 	await expect.poll(decks, wait).toEqual(before);
 
