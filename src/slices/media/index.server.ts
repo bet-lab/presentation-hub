@@ -8,3 +8,8 @@ export { mediaSourcePaths, objectHomes } from './homes.server.ts';
 export type { CheckoutJson, DeckMediaJson, ReadCheckout } from './ports.ts';
 export { openMediaShelf, type MediaShelf } from './serve.server.ts';
 export { bakeCandidates } from './derived.server.ts';
+export { MediaStoreUnavailable, type MediaStore, type MediaObjectJson } from './store.server.ts';
+export { openFolderMediaStore, openDeviceMediaStore } from './store-folder.server.ts';
+export { openSyncStores } from './sync-stores.server.ts';
+export { mediaTransferPlan, type MediaFileJson } from './transfer-plan.server.ts';
+export { downloadMedia, uploadMedia, verifyMedia } from './transfer.server.ts';

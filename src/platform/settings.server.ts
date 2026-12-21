@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto';
 import { existsSync, readFileSync, realpathSync, statSync } from 'node:fs';
 import { homedir } from 'node:os';
-import { basename, dirname, join, resolve } from 'node:path';
+import { basename, dirname, isAbsolute, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 // 환경 변수에서 허브의 설정을 읽는다. 경로는 모두 실제 경로로 푼다(심볼릭 링크, 상대 경로, 끝 슬래시를 정리한다).
@@ -25,11 +25,24 @@ const DEFAULT_WATCH_LIMIT = 4;
 const MAX_WATCH_LIMIT = 16;
 
 /** 타이머 범위를 넘는 값은 Node가 1ms로 줄이므로 기본 지연을 쓰도록 돌려보낸다. */
-export function autoSaveDelay(env: NodeJS.ProcessEnv): number | undefined {
-	const raw = env.HUB_AUTOSAVE_MS;
+function timerDelay(raw?: string): number | undefined {
 	if (!raw || !/^[0-9]+$/.test(raw)) return undefined;
 	const ms = Number(raw);
 	return ms > 0 && ms <= 2_147_483_647 ? ms : undefined;
+}
+
+/** 기기별 자동 저장 지연. */
+export const autoSaveDelay = (env: NodeJS.ProcessEnv) => timerDelay(env.HUB_AUTOSAVE_MS);
+
+/** 원격은 명시적으로 지정한 이름만 사용한다. 서버를 열 때 Git 설정이나 원격 매체 폴더를 탐색하지 않는다. */
+export function syncSettings(env: NodeJS.ProcessEnv) {
+	const folder = env.HUB_MEDIA_STORE;
+	return {
+		remote: env.HUB_SYNC_REMOTE || null,
+		mediaFolder: folder && isAbsolute(folder) ? folder : null,
+		intervalMs: timerDelay(env.HUB_SYNC_INTERVAL_MS),
+		quietMs: timerDelay(env.HUB_SYNC_QUIET_MS)
+	};
 }
 
 // 0 은 뜻이 없다(열자마자 제 것을 밀어내거나 아무것도 못 연다). 그래서 1 부터다

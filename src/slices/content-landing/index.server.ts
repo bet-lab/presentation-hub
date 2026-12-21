@@ -32,3 +32,4 @@ export {
 	catchupActive, inspectCatchup, recoverCatchup, startCatchup, resolveCatchup, saveCatchup, abortCatchup,
 	type CatchupReport, type CatchupItem
 } from './catchup.server.ts';
+export { listShared, deleteShared, type SyncMedia, type SyncReport, type SharedRef } from './sync-flow.server.ts';
