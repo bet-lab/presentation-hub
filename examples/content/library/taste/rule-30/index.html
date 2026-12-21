@@ -1,0 +1,50 @@
+<!doctype html>
+<html lang="ko">
+<head>
+	<meta charset="utf-8">
+	<meta name="viewport" content="width=device-width, initial-scale=1">
+	<title>규칙 30의 비대칭무늬</title>
+	<style>
+		* { box-sizing: border-box; }
+		body { margin: 0; background: white; color: #18181b; font: 16px/1.5 system-ui, sans-serif; }
+		main { display: grid; gap: 24px; max-width: 70ch; margin: auto; padding: 24px; }
+		h1, h2, p, figure { margin: 0; }
+		h1 { font-size: 26px; line-height: 1.2; }
+		h2 { font-size: 19px; }
+		p, figcaption { margin-top: 8px; color: #52525b; word-break: keep-all; }
+		figure { margin-top: 12px; }
+		img { display: block; width: 100%; height: auto; }
+		.strip { display: grid; grid-template-columns: max-content repeat(3, 28px); align-items: center; gap: 6px; }
+		.cell { aspect-ratio: 1; background: #e4e4e7; }
+		.lit { background: #0072b2; }
+		.center { grid-column: 3; }
+	</style>
+</head>
+<body>
+	<template id="neighborhood">
+		<section>
+			<h2>세 이웃에서 다음 한 칸으로</h2>
+			<figure>
+				<div class="strip" aria-hidden="true">
+					<span>현재</span><span class="cell lit"></span><span class="cell"></span><span class="cell"></span>
+					<span>다음</span><span class="cell lit center"></span>
+				</div>
+				<figcaption>왼쪽만 켜진 입력 100에서는 다음 줄의 가운데 칸이 켜진다.</figcaption>
+			</figure>
+		</section>
+	</template>
+	<template id="generations">
+		<section>
+			<h2>한 칸이 만든 121줄</h2>
+			<figure>
+				<img src="/media/9a04f0d0027a98b9717c5a27a61fdf16320f3ee550c3dbeb093bc268de8a73dc" width="964" height="484" alt="위 가운데의 푸른 한 칸에서 아래로 벌어지고, 왼쪽과 오른쪽이 다르게 채워진 무늬">
+				<figcaption>가로는 칸의 위치다. 아래로 한 줄 내려가면 한 세대가 지난다.</figcaption>
+			</figure>
+		</section>
+	</template>
+	<main>
+		<h1>규칙 30의 비대칭무늬</h1>
+	</main>
+	<script src="canvas.js"></script>
+</body>
+</html>

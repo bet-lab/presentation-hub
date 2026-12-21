@@ -1,0 +1,35 @@
+{
+	"v": 1,
+	"rights": {
+		"note": "발표 허브에서 직접 만든 공개 자료"
+	},
+	"id": "site-cellular-patterns",
+	"kind": "site",
+	"title": "같은 시작, 다른 규칙",
+	"collected": {
+		"at": "2026-12-22T00:00:00Z",
+		"how": "직접 제작한 웹 페이지 캡처"
+	},
+	"tags": [
+		"읽기 순서",
+		"세포 자동자"
+	],
+	"media": [
+		"media:ef53880b3d2997917b46d56962a4cb310ca823fddfb1e8e97e55eb2122cfb709"
+	],
+	"notes": "한 줄의 도입 뒤 같은 폭으로 두 무늬를 놓았다.",
+	"detail": {
+		"captures": [
+			"media:ef53880b3d2997917b46d56962a4cb310ca823fddfb1e8e97e55eb2122cfb709"
+		],
+		"colors": [
+			"#ffffff",
+			"#18181b",
+			"#0072b2",
+			"#f4f4f5"
+		],
+		"fonts": [
+			"Pretendard"
+		]
+	}
+}

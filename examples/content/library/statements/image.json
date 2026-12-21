@@ -1,0 +1,9 @@
+{
+	"v": 1,
+	"id": "image",
+	"text": "차트에서 먼저 읽을 비교 대상을 표제에 적으면 눈이 축으로 이어진다.",
+	"basis": "guess",
+	"from": "deck-cellular-automata",
+	"scope": "reading-patterns",
+	"state": "open"
+}
