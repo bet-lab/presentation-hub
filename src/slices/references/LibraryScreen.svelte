@@ -11,6 +11,7 @@
 	import { tiles, marking, type Tile } from './browser.client.ts';
 	import { readFilters, matches, kinds, emptyText } from './filters.client.ts';
 	import { capture, sceneImage, tilePiece } from './pictures.client.ts';
+	import LibraryUsage from './LibraryUsage.svelte';
 	import LibraryDetail from './LibraryDetail.svelte';
 	import LibraryPicture from './LibraryPicture.svelte';
 	import Filters from './Filters.svelte';
@@ -143,7 +144,7 @@
 	}
 
 	/** 복사 권한이 없으면 같은 참조 글을 직접 선택할 수 있게 남긴다. */
-	async function copy(target: { item: string; piece?: string } | { set: string }) {
+	async function copy(target: { item: string; piece?: string } | { set: string } | { theme: string }) {
 		const value = readers.format(target);
 		if (!value) { copied = '참조를 확인해 주세요.'; return; }
 		try {
@@ -199,6 +200,9 @@
 					<GroupView group={set} active={group?.id === set.id}
 						toggle={() => filter('set', group?.id === set.id ? null : set.id)}
 						copy={() => copy({ set: set.id })} />
+					{#if group?.id === set.id}
+						<LibraryUsage {data} target={{ set: set.id }} {copy} />
+					{/if}
 				{/each}
 				{#if visible.length}
 					<div bind:this={grid} aria-label="참고 목록" role="group" class={['library-grid grid gap-3', filters.dense && 'dense']}>
@@ -251,6 +255,7 @@
 						<LibraryDetail {item} {piece} {source} {api} revision={session.revision} {copy}
 							sheetNumber={query.get('sheet')} choose={(value, page) => update({ piece: value, sheet: page?.toString() ?? null })} />
 					{/key}
+					<LibraryUsage {data} target={{ item: item.id }} {copy} />
 					{#if editor}
 						{#key editor}<Judgment {item} {editor} reasons={data.reasons} />{/key}
 					{/if}
