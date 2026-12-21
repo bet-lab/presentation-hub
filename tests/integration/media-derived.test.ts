@@ -541,24 +541,33 @@ describe('실제 인코더가 만든 그림', { timeout: 180_000 }, () => {
 		expect((await shelf.selectForBake(wanted)).aliases).toEqual({ [original]: original });
 	});
 
-	it('한 변이 16,383px 를 넘으면 그 그림의 WebP 만 빼고 원본과 AVIF, 함께 들인 다른 그림을 모두 등록한다', async () => {
+	it('한 변이 WebP·AVIF 한계를 넘으면 해당 형식만 빼고, 다른 그림과 함께 다시 들여도 같은 원본과 관계가 남는다', async () => {
 		const content = await repo();
 		const draft = await content.addWorktree('draft', 'draft');
 		/** 같은 색의 가로·세로 한계 밖과 한계 안쪽 그림을 함께 들인다 */
 		const frame = (width: number, height: number): Promise<Buffer> =>
 			sharp({ create: { width, height, channels: 3, background: '#804020' } }).png().toBuffer();
-		const wide = await frame(16_384, 32);
-		const tall = await frame(32, 16_384);
-		const edge = await frame(16_383, 32);
-		const normal = await frame(64, 64);
-		const from = await files({ wide, tall, edge, normal });
-		const result = added(await add(draft, ['normal', 'wide', 'tall', 'edge'].map(from.path)));
-		expect(result.added).toHaveLength(4);
-		for (const image of [wide, tall, edge, normal]) {
+		const entries = [
+			{ name: 'normal', image: await frame(64, 64), roles: ['avif', 'webp'] },
+			{ name: 'oversized-wide', image: await frame(16_385, 32), roles: [] },
+			{ name: 'oversized-tall', image: await frame(32, 16_385), roles: [] },
+			{ name: 'wide', image: await frame(16_384, 32), roles: ['avif'] },
+			{ name: 'tall', image: await frame(32, 16_384), roles: ['avif'] },
+			{ name: 'edge', image: await frame(16_383, 32), roles: ['avif', 'webp'] }
+		];
+		const from = await files(Object.fromEntries(entries.map(({ name, image }) => [name, image])));
+		const paths = entries.map(({ name }) => from.path(name));
+		const result = added(await add(draft, paths));
+		expect(result.added.map((one) => one.ref)).toEqual(entries.map(({ image }) => `media:${sha256(image)}`));
+		const reports: string[] = [];
+		expect(added(await add(draft, paths, { reports }))).toEqual(result);
+		expect(reports).toEqual([]);
+		for (const { image, roles } of entries) {
 			const original = sha256(image);
-			const roles = (await relationsOf(draft, original)).map((one) => one.role);
-			expect(roles).toEqual(image === wide || image === tall ? ['avif'] : ['avif', 'webp']);
+			expect((await relationsOf(draft, original)).map((one) => one.role)).toEqual(roles);
 			expect((await readFile(objectAt(deviceMedia(content.root), original))).equals(image)).toBe(true);
+			expect(result.commit).toContain(metaPath(original));
+			if (roles.length === 0) continue;
 			const avif = await onlyRelation(draft, original, 'avif');
 			const bytes = await readFile(objectAt(deviceMedia(content.root), avif.sha));
 			expect(sha256(bytes)).toBe(avif.sha);

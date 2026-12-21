@@ -482,17 +482,19 @@ const prepare = async (target: Target, plan: Plan, temps: string[]): Promise<str
 /** 원본 하나의 파생본 하나. piece 는 그 파생본의 매체다 */
 type Made = { original: MediaHash; derivative: Derivative; piece: Piece };
 
-// WebP 인코더가 받는 한 변의 최대 픽셀 수다.
+// sharp 가 출력 형식마다 받는 한 변의 최대 픽셀 수다(AssertImageTypeDimensions).
 const WEBP_MAX_EDGE = 16_383;
+const AVIF_MAX_EDGE = 16_384;
 
 /** 한 장짜리 그림은 원본과 다른 형식 가운데 해상도를 그대로 담을 수 있는 것만 만든다 */
 const rolesOf = async (original: Staged): Promise<DerivedRole[]> => {
 	if (isVideo(original.type)) return [DerivedRole.PLAY, DerivedRole.POSTER];
 	const image = await singleImage(original.temp, original.type);
 	if (image === null) return [];
+	const edge = Math.max(image.info.width, image.info.height);
 	const roles: DerivedRole[] = [];
-	if (original.type !== MediaType.WEBP && Math.max(image.info.width, image.info.height) <= WEBP_MAX_EDGE) roles.push(DerivedRole.WEBP);
-	if (original.type !== MediaType.AVIF) roles.push(DerivedRole.AVIF);
+	if (original.type !== MediaType.WEBP && edge <= WEBP_MAX_EDGE) roles.push(DerivedRole.WEBP);
+	if (original.type !== MediaType.AVIF && edge <= AVIF_MAX_EDGE) roles.push(DerivedRole.AVIF);
 	return roles;
 };
 

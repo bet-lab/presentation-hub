@@ -1,5 +1,5 @@
 // 내용 폴더의 덱 파일을 읽는다. 덱 하나는 decks/<덱 id>/deck.json 이다. 읽기는 파일의 바이트를 바꾸지 않는다.
-import { readdir, readFile, stat } from 'node:fs/promises';
+import { lstat, readdir, readFile, realpath, stat } from 'node:fs/promises';
 import { join } from 'node:path';
 import { deckIdIssue, deckNotFound, deckUnreadable, readDeck, type DeckIssueJson } from './deck.wire.ts';
 import type { DeckJson } from './format.wire.ts';
@@ -71,6 +71,25 @@ const deckFolders = async (decks: string): Promise<{ id: string; failed: OpenDec
 	}
 	return folders;
 };
+
+/** 덱 목록과 같은 폴더들의 실제 경로. 내용은 열지 않고, deck.json 이 폴더 밖 파일을 가리킬 때 그 원본도 보호한다. */
+export async function deckSourcePaths(contentRoot: string): Promise<string[]> {
+	const decks = join(contentRoot, 'decks');
+	const paths: string[] = [];
+	for (const { id, failed } of await deckFolders(decks)) {
+		if (failed) continue;
+		try {
+			const dir = await realpath(join(decks, id));
+			paths.push(dir);
+			const file = join(dir, 'deck.json');
+			if ((await lstat(file)).isSymbolicLink() && (await stat(file)).isFile()) paths.push(await realpath(file));
+		} catch (error) {
+			// 목록처럼 다른 덱의 끊어진 링크나 읽기 오류는 그 덱에만 둔다. 선택한 덱의 오류는 openDeck 이 알린다.
+			if (codeOf(error) === null) throw error;
+		}
+	}
+	return paths;
+}
 
 /** 덱 목록. 읽지 못한 덱은 제목이나 캔버스를 지어내지 않고 unreadable 에 싣는다 */
 export async function listDecks(o: { contentRoot: string; scenes: SceneMetaListJson }): Promise<DeckListJson> {

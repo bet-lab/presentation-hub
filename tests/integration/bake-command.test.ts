@@ -271,8 +271,11 @@ describe('덱을 굽는 명령', { timeout: 120_000 }, () => {
 		expect(await readdir(dir)).not.toContain('deck.html');
 	});
 
-	it.each(['폴더', '파일'])('덱 원본이 외부 %s 링크여도 링크와 실경로 모두 덮어쓰지 않는다', async (link) => {
-		const { dir, root, deck, cache } = await setup();
+	it.each([
+		['demo', '폴더'], ['demo', '파일'], ['pages', '폴더'], ['pages', '파일']
+	])('demo 를 구울 때 %s 덱 원본이 외부 %s 링크여도 링크와 실경로 모두 덮어쓰지 않는다', async (id, link) => {
+		const { dir, root, cache } = await setup();
+		const deck = join(root, 'decks', id, 'deck.json');
 		const text = await readFile(deck, 'utf8');
 		const source = link === '폴더' ? dirname(deck) : deck;
 		const outside = join(dir, 'external');
@@ -294,6 +297,23 @@ describe('덱을 굽는 명령', { timeout: 120_000 }, () => {
 		}
 	});
 
+	it('다른 덱의 잘못된 글과 끊어지거나 순환하는 링크는 선택한 덱의 굽기를 막지 않는다', async () => {
+		const { dir, root, cache } = await setup();
+		const decks = join(root, 'decks');
+		await writeFile(join(decks, 'pages/deck.json'), '{ "title": "PRIVATE_OTHER_DECK"');
+		await symlink('missing', join(decks, 'absent'));
+		await symlink('loop', join(decks, 'loop'));
+		await mkdir(join(decks, 'cycle'));
+		await symlink('deck.json', join(decks, 'cycle/deck.json'));
+		// 덱 id 가 될 수 없는 이름의 링크는 덱 목록에도, 보호하는 덱 폴더에도 들지 않는다.
+		await symlink(dir, join(decks, 'BAD_ID'));
+		const result = await run(cache, 'demo', '--content', root);
+		expect(result.code, result.err).toBe(0);
+		const html = await readFile(join(cache, 'exports/demo.html'), 'utf8');
+		expect(html.includes('PRIVATE_OTHER_DECK')).toBe(false);
+		expect(phData(html).data.deck.id).toBe('demo');
+	});
+
 	it('출력 경로가 링크를 따라 소스 아래를 거쳐 바깥으로 나가도 쓰지 않는다', async () => {
 		const { dir, root, cache } = await setup();
 		await writeFile(join(dir, 'index.html'), 'document');
@@ -304,6 +324,35 @@ describe('덱을 굽는 명령', { timeout: 120_000 }, () => {
 			await expect(writeExport(out, cache, [root], { dir, mode: 'inline', files: ['index.html'] })).rejects.toThrow('소스·매체');
 			expect(await readdir(dir)).not.toContain('new');
 		}
+	});
+
+	it('매체의 파생 관계와 메타 폴더가 링크이면 각 뿌리와 그 안의 폴더 링크도 보호한다', async () => {
+		const { root, dir, deck, cache } = await setup();
+		const hash = JSON.parse(await readFile(deck, 'utf8')).segments[0].props.clip.slice(6);
+		const relations = join(dir, 'relations');
+		const linkedRelations = join(dir, 'linked-relations');
+		await mkdir(relations);
+		await mkdir(linkedRelations);
+		await symlink(relations, join(root, 'media/derived'));
+		await symlink(linkedRelations, join(relations, hash));
+		const meta = join(dir, 'meta');
+		const linkedMeta = join(dir, 'linked-meta');
+		await rename(join(root, 'media/meta'), meta);
+		await symlink(meta, join(root, 'media/meta'));
+		await rename(join(meta, hash.slice(0, 2)), linkedMeta);
+		await symlink(linkedMeta, join(meta, hash.slice(0, 2)));
+		for (const folder of [relations, linkedRelations, meta, linkedMeta]) {
+			const result = await run(join(folder, 'new-cache'), 'demo', '--content', root);
+			expect(result.code, result.err).toBe(1);
+			expect(result.err).toContain('소스·매체');
+			expect(await readdir(folder)).not.toContain('new-cache');
+		}
+		const original = join(linkedMeta, `${hash}.json`);
+		const text = await readFile(original, 'utf8');
+		const result = await run(cache, 'demo', '--content', root, '--out', original);
+		expect(result.code, result.err).toBe(1);
+		expect(result.err).toContain('소스·매체');
+		expect(await readFile(original, 'utf8')).toBe(text);
 	});
 
 	it('내용·허브·공용 git 폴더에 링크를 거쳐서도 쓰지 않는다. ZIP 을 쓰다 실패해도 앞 파일만 남는다', async () => {

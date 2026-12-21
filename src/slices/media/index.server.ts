@@ -4,6 +4,6 @@ export { checkDeckMedia, type MediaCheckJson } from './check.server.ts';
 export { ENCODING, type EncodingJson } from './derive.server.ts';
 export type { BakeSelectionJson, DerivedMediaJson, MediaUseJson } from './derived.wire.ts';
 export { addMedia, type AddMediaJson } from './ingest.server.ts';
-export { objectHomes } from './homes.server.ts';
+export { mediaSourcePaths, objectHomes } from './homes.server.ts';
 export type { CheckoutJson, DeckMediaJson, ReadCheckout } from './ports.ts';
 export { openMediaShelf, type MediaShelf } from './serve.server.ts';

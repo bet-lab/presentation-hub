@@ -1,5 +1,5 @@
 import { realpath, stat } from 'node:fs/promises';
-import { dirname, join, resolve } from 'node:path';
+import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
 import { hubRootFrom, resolveCacheDir } from '../../platform/settings.server.ts';
@@ -75,7 +75,8 @@ export type BakePorts = {
 	themeContract: ThemeContractJson;
 	readCheckout: (folder: string) => Promise<{ commonDir: string } | null>;
 	deckIdIssue: (id: string) => { rule: string; message: string } | null;
-	mediaObjects: (roots: Roots) => Promise<string[]>;
+	deckSourcePaths: (contentRoot: string) => Promise<string[]>;
+	mediaSourcePaths: (roots: Roots) => Promise<string[]>;
 	openDeck: (o: { contentRoot: string; id: string; scenes: SceneMetaListJson }) => Promise<{
 		opened: Opened;
 		presenter: PresenterDeckJson | null;
@@ -155,19 +156,16 @@ async function protectedRoots(roots: Roots, id: string, ports: BakePorts): Promi
 	const { hubRoot, contentRoot } = roots;
 	const issue = ports.deckIdIssue(id);
 	if (issue) throw new Error(`[${issue.rule}] ${issue.message}`);
-	const deckDir = join(contentRoot, 'decks', id);
-	const sources = new Set([hubRoot, contentRoot]);
+	const sources = new Set([hubRoot, contentRoot, ...await ports.deckSourcePaths(contentRoot)]);
 	for (const root of [hubRoot, contentRoot]) {
 		const checkout = await ports.readCheckout(root);
 		if (checkout !== null) sources.add(checkout.commonDir);
 	}
-	const objects = await ports.mediaObjects(roots);
 	const paths = [
 		join(hubRoot, 'src'), join(hubRoot, 'src/scenes'), join(hubRoot, 'src/themes'), join(hubRoot, 'src/apps/player'),
-		join(contentRoot, 'decks'), deckDir, join(deckDir, 'deck.json'),
-		join(contentRoot, 'scenes'), join(contentRoot, 'themes'),
+		join(contentRoot, 'decks'), join(contentRoot, 'scenes'), join(contentRoot, 'themes'),
 		...[hubRoot, contentRoot].flatMap((root) => [join(root, 'package.json'), join(root, 'pnpm-lock.yaml')]),
-		...objects.flatMap((folder) => [dirname(folder), folder])
+		...await ports.mediaSourcePaths(roots)
 	];
 	for (const path of paths) {
 		try {

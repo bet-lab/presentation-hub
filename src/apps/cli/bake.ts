@@ -1,8 +1,8 @@
 #!/usr/bin/env node
 import { THEME_CONTRACT, THEME_FONT_FAMILY_NAMES } from '../../scene-kit/core.ts';
 import { bake, subsetFonts } from '../../slices/bake/index.server.ts';
-import { deckIdIssue, openDeck, openedDeckMediaUses, presenterDeck } from '../../slices/deck-catalog/index.server.ts';
-import { objectHomes, openMediaShelf } from '../../slices/media/index.server.ts';
+import { deckIdIssue, deckSourcePaths, openDeck, openedDeckMediaUses, presenterDeck } from '../../slices/deck-catalog/index.server.ts';
+import { mediaSourcePaths, openMediaShelf } from '../../slices/media/index.server.ts';
 import { scanScenes } from '../../slices/scene-catalog/index.server.ts';
 import { bakeMain } from '../../slices/stage-build/index.server.ts';
 import { readCheckout } from '../../slices/workspaces/index.server.ts';
@@ -12,7 +12,8 @@ process.exitCode = await bakeMain(process.argv.slice(2), process.env, process.cw
 	themeContract: { names: THEME_CONTRACT, fontFamilies: THEME_FONT_FAMILY_NAMES },
 	readCheckout,
 	deckIdIssue,
-	mediaObjects: (roots) => objectHomes(roots, readCheckout),
+	deckSourcePaths,
+	mediaSourcePaths: (roots) => mediaSourcePaths(roots, readCheckout),
 	openDeck: async (input) => {
 		const opened = await openDeck(input);
 		return { opened, presenter: presenterDeck(opened), uses: openedDeckMediaUses(opened, input.scenes) };
