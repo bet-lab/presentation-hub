@@ -14,7 +14,9 @@ export type LibraryResult<T> = { ok: true; value: T } | {
 	ok: false; issues: { file: string; path: string; rule: string; message: string }[];
 };
 type JsonValue = string | number | boolean | null | readonly JsonValue[] | { [key: string]: JsonValue };
+export type CanvasTarget = { slug: string; file: string; url: string };
 export type LibraryPorts = {
+	canvas?(files: readonly LibraryFile[], target: CanvasTarget): { status: number; headers: Record<string, string>; body: string } | null;
 	folder(root: string): Promise<LibraryResult<LibraryFile[]>>;
 	read(files: readonly LibraryFile[]): LibraryResult<{ hashes: readonly string[]; [key: string]: JsonValue }>;
 	verifyMedia(root: string, commonDir: string, media: readonly MediaFile[], hashes: readonly string[]): Promise<void>;

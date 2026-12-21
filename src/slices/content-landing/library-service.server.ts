@@ -7,13 +7,14 @@ import { dropPending } from './drop.server.ts';
 import { mediaPending } from './experiment-media.server.ts';
 import type { ExperimentOwner } from './experiment-owner.server.ts';
 import { libraryResource, type LibraryTarget } from './library.wire.ts';
-import type { LibraryFile, LibraryPorts, LibraryResult, ValidateWrite } from './ports.ts';
+import type { CanvasTarget, LibraryFile, LibraryPorts, LibraryResult, ValidateWrite } from './ports.ts';
 import { openWriteTransaction, type WriteTransaction } from './transaction.server.ts';
 import { conditionalJson, fileTag, invalid, refused, responseHeaders, stale } from './write-request.server.ts';
 import { uniqueLibraryFields } from './write-request.wire.ts';
 import type { WriterCheckout, WriterReadOnly } from './writer-guard.server.ts';
 import type { WriteReport } from './write.wire.ts';
 
+type ReadTarget = string | null | CanvasTarget;
 type Opening = { tx: WriteTransaction; writer: WriterCheckout } | null | undefined;
 type Turn = (tx: WriteTransaction, live: WriterCheckout) => Promise<Response>;
 type Service = {
@@ -41,15 +42,19 @@ function rejected(result: Extract<LibraryResult<unknown>, { ok: false }>) {
 }
 
 /** 목록과 파일 모두 전체 관계를 먼저 검사한다. 태그는 직렬화한 목록이 아니라 응답에 쓰는 원문과 짝이다. */
-function present(ports: LibraryPorts, files: readonly LibraryFile[], path: string | null, writable: boolean) {
+function present(ports: LibraryPorts, files: readonly LibraryFile[], path: ReadTarget, writable: boolean) {
 	const catalog = ports.read(files);
 	if (!catalog.ok) return rejected(catalog);
+	if (path && typeof path !== 'string') {
+		const canvas = ports.canvas?.(files, path);
+		return canvas ? new Response(canvas.body, { status: canvas.status, headers: canvas.headers }) : missing();
+	}
 	if (!path) return Response.json({ ...catalog.value, writable }, { headers: responseHeaders() });
 	const source = files.find((file) => file.path === path);
 	return source ? new Response(Buffer.from(source.bytes), { headers: responseHeaders(fileTag(source.bytes)) }) : missing();
 }
 
-async function fromFolder(ports: LibraryPorts, root: string, path: string | null) {
+async function fromFolder(ports: LibraryPorts, root: string, path: ReadTarget) {
 	const files = await ports.folder(root);
 	return files.ok ? present(ports, files.value, path, false) : rejected(files);
 }
@@ -63,7 +68,7 @@ async function workspace(ports: LibraryPorts, contentRoot: string, name: string)
 
 /** GET은 복구나 인수를 하지 않는다. 직접 만든 작업 공간과 파일 편집자의 사본에는 미커밋 변경도 보인다. */
 async function read(
-	o: Service, ports: LibraryPorts, opened: Opening, name: string | undefined, path: string | null
+	o: Service, ports: LibraryPorts, opened: Opening, name: string | undefined, path: ReadTarget
 ) {
 	if (opened === undefined || o.interrupted()) return unavailable();
 	if (name !== undefined && opened && dropPending(opened.writer, name)) return unavailable();
@@ -99,7 +104,8 @@ export function createLibraryService(o: Service) {
 		const { path } = resource;
 		if (request.method === 'GET' || request.method === 'HEAD') {
 			const opened = await o.openingWriter;
-			return inWriteQueue(() => read(o, ports, opened, name, path)).catch(unavailable);
+			const view = resource.canvas ? { ...resource.canvas, url: request.url } : path;
+			return inWriteQueue(() => read(o, ports, opened, name, view)).catch(unavailable);
 		}
 		if (request.method !== 'PUT' || !path || !resource.editable) return refused(405, '허용하지 않는 요청입니다.');
 		const input = await conditionalJson(request, 64 * 1024, o.localOrigin);
