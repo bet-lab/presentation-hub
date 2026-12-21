@@ -69,13 +69,14 @@ export async function publishLive(
 	let stamp = publicationStamp(o, id);
 	const current = async () => job.isCurrent() && await confirm() !== null && job.isCurrent() && stamp === publicationStamp(o, id);
 	if (!await current()) return 'changed';
+	let retry: 'busy' | 'rebuild' | undefined;
 	const input = {
 		...roots, id, cacheDir, dataDir, sources, inputHash: source.input, segmentIds, hasPlaceholder,
-		version: await verifier.version(), onPublish: () => { stamp = publicationStamp(o, id); }
+		version: await verifier.version(), onPublish: () => { stamp = publicationStamp(o, id); },
+		onBusy: () => { retry = 'busy'; }
 	};
 	const stored = await readBakeOutput(input);
 	const restored = stored?.restored;
-	let retry: 'busy' | 'rebuild' | undefined;
 	// 재시작·입력 재검사 때는 환경에 따라 달라질 실패만 다시 시도한다. 보존한 기록 자체는 유효하다.
 	const transient = restored?.verdict.comparison.failures.some(({ phase }) =>
 		phase === 'archive-io' || phase === 'open' || phase === 'ready' || phase === 'request' || phase === 'font' || phase === 'media' || phase === 'capture');
