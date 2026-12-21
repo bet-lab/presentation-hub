@@ -141,8 +141,9 @@ async function advanceClock(frame: Frame, ms: number): Promise<void> {
 	}, ms);
 }
 
-/** 같은 창에서 같은 시각의 무대만 픽셀로 읽는다. */
+/** 같은 창에서 같은 시각의 무대만 픽셀로 읽는다. 덮개에 남은 키보드 초점 테두리는 거둔다. */
 async function pixels(page: Page): Promise<Buffer> {
+	await cover(page).blur();
 	return PNG.sync.read(await stage(page).screenshot()).data;
 }
 
@@ -165,7 +166,6 @@ test.describe('예제 덱의 전환', () => {
 				return [x, y, width, height];
 			}));
 		expect(endpoints).toHaveLength(2);
-		await cover(page).focus();
 		const original = await pixels(page);
 		await next(page);
 		await expect(anchors).toHaveCount(2);
@@ -176,6 +176,7 @@ test.describe('예제 덱의 전환', () => {
 			const { x, y, width, height } = node.getBoundingClientRect();
 			return [x, y, width, height];
 		}));
+		expect(middle).toHaveLength(2);
 		for (const box of middle) {
 			for (const [i, value] of box.entries()) {
 				const mean = ((endpoints[0]?.[i] ?? NaN) + (endpoints[1]?.[i] ?? NaN)) / 2;
@@ -217,6 +218,55 @@ test.describe('예제 덱의 전환', () => {
 		).toBe(true);
 		expect(rising(opacities), where).toBe(true);
 		await expect(page.getByTestId('embed-failure')).toHaveCount(0);
+	});
+
+	test('모핑 도중 이전으로 돌아와 다시 그린 픽셀이 같고, 숨겼다가 돌아오면 도착 원본이 보인다', async ({ page }) => {
+		await openAt(page, '', 'demo', 4);
+		const title = await pixels(page);
+		const frame = await openAt(page, '', 'demo', 3);
+		await freezeClock(frame);
+		const middle = async (): Promise<Buffer> => {
+			await next(page);
+			await expect(frame.locator('.ph-morph')).toHaveCount(1);
+			await advanceClock(frame, 0);
+			await advanceClock(frame, 250);
+			await expect(frame.locator('.ph-morph')).toHaveCSS('opacity', '1');
+			return pixels(page);
+		};
+		const before = await middle();
+		await cover(page).focus();
+		await page.keyboard.press('ArrowLeft');
+		await expect(frame.locator('.ph-morph')).toHaveCount(0);
+		await arrived(page, 3);
+		expect(before.equals(await middle())).toBe(true);
+		// 가시성 이외의 문서 상태와 시험 시계는 그대로 둔다. 숨기는 순간에 이미 복제본이 없어야 한다.
+		await frame.evaluate(() => {
+			Object.defineProperty(document, 'visibilityState', { configurable: true, value: 'hidden' });
+			document.dispatchEvent(new Event('visibilitychange'));
+		});
+		await expect(frame.locator('.ph-morph')).toHaveCount(0);
+		await arrived(page, 3);
+		await frame.evaluate(() => {
+			Reflect.deleteProperty(document, 'visibilityState');
+			document.dispatchEvent(new Event('visibilitychange'));
+		});
+		await arrived(page, 4);
+		expect(title.equals(await pixels(page))).toBe(true);
+		await expect(page.getByTestId('embed-failure')).toHaveCount(0);
+	});
+
+	test('예제 덱의 4번과 이어 가기 7번은 영상 시각과 기준 그림이 같다', async ({ page }) => {
+		const reference = async (at: number) => {
+			const frame = await openAt(page, '', 'demo', at);
+			const video = frame.locator('.ph-stage:not([inert]) video');
+			await expect(video).toHaveJSProperty('seeking', false);
+			const time = await video.evaluate((node) => (node as HTMLVideoElement).currentTime);
+			return { image: await pixels(page), time };
+		};
+		const first = await reference(3);
+		const second = await reference(6);
+		expect(second.time).toBeCloseTo(first.time, 2);
+		expect(first.image.equals(second.image)).toBe(true);
 	});
 
 	test('예제 덱의 이어 가기 자리(7번)는 뒤 구간을 아래에 다 보이게 두고 앞 구간이 물러난다', async ({ page }) => {
