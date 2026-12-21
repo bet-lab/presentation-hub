@@ -24,7 +24,7 @@ const workspaceName = (page: Page): Locator => page.getByTestId('workspace-name'
 const palette = (page: Page): Locator => page.getByRole('dialog', { name: '명령 팔레트' });
 const card = (page: Page, id: string): Locator => page.locator(`[data-testid="deck-card"][data-deck-id="${id}"]`);
 const picture = (page: Page, id: string): Locator => page.locator(`[data-deck-picture="${id}"]`);
-// 서버가 먼저 그린 장면 그림에는 상대 경로가 남을 수 있다. 브라우저가 실제로 읽은 주소를 본다.
+// 브라우저가 실제로 읽은 그림의 주소를 본다.
 const thumbnailPath = (item: Locator): Promise<string> =>
 	item.locator('[data-picture="drawn"] img').evaluate((el: HTMLImageElement) => new URL(el.currentSrc).pathname);
 const sceneItem = (page: Page, id: string): Locator => page.locator(`[data-testid="scene-item"][data-scene-id="${id}"]`);

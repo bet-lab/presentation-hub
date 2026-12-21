@@ -11,10 +11,11 @@ const page = vi.hoisted(() => ({
 	evaluate: vi.fn(),
 	waitForFunction: vi.fn()
 }));
-vi.mock('@playwright/test', () => ({
+vi.mock('playwright', () => ({
 	webkit: {},
 	chromium: {
 		launch: async () => ({
+			once: vi.fn(),
 			newContext: async () => ({ newPage: async () => page, close: vi.fn() }),
 			close: vi.fn()
 		})

@@ -19,8 +19,7 @@
 	listUrl={resolve('/decks.json')}
 	eventsUrl={resolve('/events')}
 	presentUrl={(id) => resolve('/decks/[id]/present', { id })}
-	cardUrl={(id) => resolve('/decks/[id]/card', { id })}
-	playerLimit={data.playerLimit}
+	firstThumbnail={(id) => resolve('/decks/[id]/thumbnails/[stop]', { stop: '0', id })}
 	{view}
 	generation={data.generation.id}
 />

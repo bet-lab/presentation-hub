@@ -1,4 +1,4 @@
-import type { Page } from '@playwright/test';
+import type { Page } from 'playwright';
 import { mediaProblems, repaintInPage, watchPage, within, type WithPage } from '../../platform/capture-browser.server.ts';
 import type { InspectScreen } from './ports.ts';
 

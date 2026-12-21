@@ -2,7 +2,7 @@
 <script lang="ts">
 	import CircleAlertIcon from '@lucide/svelte/icons/circle-alert';
 
-	let { src }: { src: string } = $props();
+	let { src }: { src: string | undefined } = $props();
 	let outcome = $state<'drawing' | 'drawn' | 'failed'>('drawing');
 </script>
 
@@ -11,11 +11,12 @@
 		<span role="img" aria-label="미리보기를 그리지 못했습니다" class="text-destructive">
 			<CircleAlertIcon class="size-4" aria-hidden="true" />
 		</span>
-	{:else}
+	{:else if src}
 		<img
 			{src}
 			alt=""
 			loading="lazy"
+			fetchpriority="low"
 			class="block size-full object-contain"
 			onload={() => (outcome = 'drawn')}
 			onerror={() => (outcome = 'failed')}

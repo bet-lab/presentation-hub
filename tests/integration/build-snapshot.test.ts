@@ -221,7 +221,16 @@ describe('세대를 만드는 동안의 입력', () => {
 		await put(entry, "<script>import { label } from './root/_common/label.ts';</script><p>{label}</p>");
 		await put('scenes/_common/label.ts', "export const label = 'COMMON';");
 		await symlink('..', path(`${card}/root`));
-		expect(await cardCode(success(await build()))).toContain('COMMON');
+		const first = success(await build());
+		expect(await cardCode(first)).toContain('COMMON');
+		// 장면 폴더 밖의 의존 파일도 이 진입점이 내보낸 바이트에 들어간다.
+		await put('scenes/_common/label.ts', "export const label = 'CHANGED';");
+		const second = success(await build());
+		const before = new Map(first.manifest.signatures?.scenes);
+		const after = new Map(second.manifest.signatures?.scenes);
+		expect(after.get('sample-card')).not.toBe(before.get('sample-card'));
+		expect(after.get('title')).toBe(before.get('title'));
+		expect(first.manifest.signatures?.player).toBe(second.manifest.signatures?.player);
 	});
 
 	it('같은 내용의 다른 폴더로 링크를 바꿔도 세대 키가 달라진다', async (ctx) => {

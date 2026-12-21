@@ -7,7 +7,11 @@ import { join } from 'node:path';
 import { error } from '@sveltejs/kit';
 import { createNotifier } from '../../platform/notify.server.ts';
 import { readHubSettings } from '../../platform/settings.server.ts';
-import { listDecks, openDeck, presenterDeck, type DeckListJson } from '../../slices/deck-catalog/index.server.ts';
+import { captureMedia } from '../../platform/capture-server.server.ts';
+import { createThumbnails } from '../../slices/capture/index.server.ts';
+import { previewDeck } from '../../slices/scene-catalog/index.server.ts';
+import { expandDeck } from '../../slices/timeline/index.ts';
+import { listDecks, openDeck, presenterDeck, segmentMediaUses, type DeckListJson } from '../../slices/deck-catalog/index.server.ts';
 import { openMediaShelf, type MediaShelf } from '../../slices/media/index.server.ts';
 import {
 	buildNotice,
@@ -22,6 +26,8 @@ import {
 	presenterDocument,
 	sceneMetasOf,
 	stageScreen,
+	thumbnailSource,
+	type ThumbnailTarget,
 	type DerivedMediaJson,
 	type EmbedPageJson,
 	type GenerationsJson,
@@ -85,13 +91,12 @@ export function capture(o: DeckPageInput, themes: string[]): Promise<Response> {
 	return deckPage(o, (p) => deckCaptureDocument(p, themes));
 }
 
-/** 덱 목록 화면(/decks/)이 서버에서 받는 값. playerLimit 는 한 번에 띄우는 카드 플레이어의 수다 */
-export type DeckScreenJson = { playerLimit: number };
-
 /** 작업 공간 화면의 레이아웃 값. 이름은 주소의 글이 아니라 문이 연 작업 공간의 이름이다 */
 export type WorkspaceShellJson = { workspace: { name: string }; generation: GenerationSummaryJson };
 
 export type HubApp = {
+	thumbnail(request: Request, target: ThumbnailTarget): Promise<Response>;
+	workspaceThumbnail(name: string, request: Request, target: ThumbnailTarget): Promise<Response>;
 	/** 장면 화면이 그릴 세대. 첫 빌드가 끝날 때까지 기다린다 */
 	stage(): Promise<StageScreenJson>;
 	/**
@@ -110,8 +115,6 @@ export type HubApp = {
 	capture(id: string, themes: string[]): Promise<Response>;
 	/** 발표자 보기의 문서(presenter 모드). id 는 주소의 덱 id 다. 첫 빌드가 끝날 때까지 기다린다 */
 	presenter(id: string): Promise<Response>;
-	/** 덱 목록 화면의 값. 카드 플레이어의 한도는 설정(HUB_CARD_PLAYER_LIMIT)에서 온다 */
-	deckScreen(): DeckScreenJson;
 	/**
 	 * 덱 목록(/decks.json). 내용 뿌리의 덱을 지금 세대의 장면 메타로 연다. 첫 빌드가 끝날 때까지 기다린다.
 	 * 세대가 없으면 장면 메타는 빈 목록이다(sceneMetasOf 가 정한다)
@@ -142,8 +145,6 @@ export type HubApp = {
 	workspaceShell(name: string): Promise<WorkspaceShellJson>;
 	/** 작업 공간의 장면 화면이 그릴 세대. 첫 빌드를 기다린다 */
 	workspaceStage(name: string): Promise<StageScreenJson>;
-	/** 작업 공간의 덱 목록 화면의 값 */
-	workspaceDeckScreen(name: string): Promise<DeckScreenJson>;
 	/** 작업 공간의 덱 목록(/w/<이름>/decks.json). 그 워크트리의 덱을 그 작업 공간의 세대의 장면 메타로 연다 */
 	workspaceDecks(name: string): Promise<DeckListJson>;
 	/** 작업 공간의 발표 주소의 문서. 그 워크트리의 덱을 그 작업 공간의 세대로 연다 */
@@ -180,12 +181,30 @@ export function compose(env: NodeJS.ProcessEnv): HubApp {
 	// 매체를 찾는 곳은 처음 읽을 때 한 번 정한다(그때 내용 뿌리가 git 워크트리인지 읽는다). 작업 공간의 덱도 이 창구에서 파생본을
 	// 고른다: 관계 파일은 그 워크트리에서 읽고, 바이트는 /media/ 가 내주는 이 창구에 있는 것만 쓴다
 	const shelf = openMediaShelf({ contentRoot: settings.contentRoot, hubRoot: settings.hubRoot }, { readCheckout });
+	const pictures = createThumbnails({ cacheDir: settings.cacheDir, engine: settings.captureEngine, serveMedia: captureMedia(shelf.serve) });
+	const thumbnail = (request: Request, target: ThumbnailTarget, contentRoot: string, current: () => Promise<GenerationsJson>) =>
+		pictures.serve(request, async (document) => {
+			const snapshot = await current();
+			const scenes = sceneMetasOf(snapshot);
+			return thumbnailSource(snapshot, target, new URL(request.url).searchParams, document, {
+				open: (id) => openDeckWithMedia({ contentRoot, id, scenes }, shelf),
+				preview: previewDeck,
+				expand: (deck) => expandDeck(deck, scenes),
+				hashes: (segment) => segmentMediaUses([segment], scenes).map(({ ref }) => ref.slice('media:'.length)),
+				hasMedia: shelf.verified
+			});
+		});
 	/** 작업 공간을 열고, 문이 돌려준 이름의 지금 세대와 함께 준다 */
 	const openWorkspace = async (name: string): Promise<{ name: string; path: string; generations: GenerationsJson }> => {
 		const opened = await requireWorkspace(gate, name);
 		return { ...opened, generations: await pool.current({ name: opened.name }) };
 	};
 	return {
+		thumbnail: (request, target) => thumbnail(request, target, settings.contentRoot, generations.current),
+		workspaceThumbnail: async (name, request, target) => {
+			const opened = await requireWorkspace(gate, name);
+			return thumbnail(request, target, opened.path, () => pool.current({ name: opened.name }));
+		},
 		stage: async () => stageScreen(await generations.current()),
 		summary: async () => generationSummary(await generations.current()),
 		embedTestPage: (deck, at) =>
@@ -203,7 +222,6 @@ export function compose(env: NodeJS.ProcessEnv): HubApp {
 			capture({ contentRoot: settings.contentRoot, generations: await generations.current(), id, shelf, base: liveDeckBase(id) }, themes),
 		presenter: async (id) =>
 			presenter({ contentRoot: settings.contentRoot, generations: await generations.current(), id, base: liveDeckBase(id) }),
-		deckScreen: () => ({ playerLimit: settings.cardPlayerLimit }),
 		decks: async () => listDecks({ contentRoot: settings.contentRoot, scenes: sceneMetasOf(await generations.current()) }),
 		events: () => notifier.subscribe(generations.current().then(greeting)),
 		file: (generation, path) => generations.file(generation, path),
@@ -215,10 +233,6 @@ export function compose(env: NodeJS.ProcessEnv): HubApp {
 			return { workspace: { name: opened.name }, generation: generationSummary(opened.generations) };
 		},
 		workspaceStage: async (name) => stageScreen((await openWorkspace(name)).generations),
-		workspaceDeckScreen: async (name) => {
-			await requireWorkspace(gate, name);
-			return { playerLimit: settings.cardPlayerLimit };
-		},
 		workspaceDecks: async (name) => {
 			const opened = await openWorkspace(name);
 			return listDecks({ contentRoot: opened.path, scenes: sceneMetasOf(opened.generations) });
@@ -243,11 +257,12 @@ export function compose(env: NodeJS.ProcessEnv): HubApp {
 		closeStreams: () => {
 			notifier.close();
 			pool.closeStreams();
+			void pictures.close();
 		},
 		close: async () => {
 			notifier.close();
 			// 문을 먼저 닫는다(부르는 때에 닫힌다). 줄 서 있던 열기도 감시를 새로 시작하지 않는다
-			await Promise.all([gate.close(), pool.close(), generations.close()]);
+			await Promise.all([pictures.close(), gate.close(), pool.close(), generations.close()]);
 		}
 	};
 }

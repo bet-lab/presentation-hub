@@ -59,6 +59,7 @@
 	let frame = $state<HTMLIFrameElement | null>(null);
 	// 다 읽힌 플레이어 문서. 띄우려는 문서가 다 읽히면 지금 장면을 보내고, 새 문서가 다 읽힐 때마다 다시 보낸다
 	const documents = createPlayerDocuments();
+	let interactive = $state(false);
 	let mounted = $state<string | null>(null);
 	let failure = $state<string | null>(null);
 
@@ -145,6 +146,8 @@
 	});
 
 	onMount(() => {
+		// 서버가 그린 단추를 너무 일찍 눌러 선택을 잃지 않게 한다. 첫 그림도 그 뒤에 청한다.
+		interactive = true;
 		// 하이드레이션 전에 플레이어 문서가 이미 다 읽혔으면 load 이벤트를 놓쳤다
 		notePlayerDocument();
 
@@ -182,6 +185,7 @@
 						<button
 							type="button"
 							data-testid="scene-item"
+							disabled={!interactive}
 							data-scene-id={scene.id}
 							aria-pressed={scene.id === current?.id}
 							class="flex min-h-13 w-full min-w-0 items-center gap-2 px-pane text-left font-mono outline-none md:min-h-15 hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset aria-pressed:bg-accent aria-pressed:font-semibold aria-pressed:text-accent-foreground"
@@ -189,7 +193,7 @@
 							onclick={() => choose(scene.id)}
 						>
 							{#key src}
-								<ScenePicture {src} />
+								<ScenePicture src={interactive ? src : undefined} />
 							{/key}
 							<span class="truncate" title={scene.id}>{scene.id}</span>
 						</button>

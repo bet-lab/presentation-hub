@@ -26,6 +26,7 @@
 		"@sveltejs/vite-plugin-svelte": "^7.3.3",
 		"acorn": "8.19.2",
 		"fflate": "0.8.4",
+		"playwright": "^1.65.2",
 		"postcss": "8.5.35",
 		"postcss-selector-parser": "7.2.1",
 		"postcss-value-parser": "4.2.0",

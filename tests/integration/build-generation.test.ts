@@ -233,12 +233,23 @@ describe('buildGeneration', () => {
 		const again = await mustBuild(content.root, cache);
 		expect(again.manifest.id).toBe(first.manifest.id);
 		expect(again.dir).toBe(first.dir);
+		expect(again.manifest.signatures).toEqual(first.manifest.signatures);
 
 		const file = join(content.root, 'scenes/sample-card/Scene.svelte');
 		await writeFile(file, (await readFile(file, 'utf8')).replace('56px', '60px'));
 		const edited = await mustBuild(content.root, cache);
 		expect(edited.manifest.id).not.toBe(first.manifest.id);
 		expect(edited.dir).not.toBe(first.dir);
+		const before = new Map(first.manifest.signatures?.scenes);
+		const after = new Map(edited.manifest.signatures?.scenes);
+		expect(after.get('sample-card')).not.toBe(before.get('sample-card'));
+		expect(after.get('title')).toBe(before.get('title'));
+		expect(edited.manifest.signatures?.player).toBe(first.manifest.signatures?.player);
+		// 서명 일부가 사라진 목록은 그 세대의 유효한 캐시가 아니다.
+		const fileOnDisk = join(edited.dir, 'manifest.json');
+		const incomplete = { ...edited.manifest, signatures: { ...edited.manifest.signatures, scenes: [] } };
+		await writeFile(fileOnDisk, JSON.stringify(incomplete));
+		expect((await mustBuild(content.root, cache)).manifest).toEqual(edited.manifest);
 	});
 
 	it('테마 파일만 고쳐도 세대 id 가 달라지고, 새 세대의 manifest.themes.plain.css 가 가리키는 파일에 고친 값이 있다', async () => {
@@ -254,6 +265,11 @@ describe('buildGeneration', () => {
 		expect(edited.manifest.id).not.toBe(first.manifest.id);
 		const css = await readFile(join(edited.dir, edited.manifest.themes.plain?.css ?? ''), 'utf8');
 		expect(css).toContain('#102030');
+		const before = new Map(first.manifest.signatures?.themes);
+		const after = new Map(edited.manifest.signatures?.themes);
+		expect(after.get('plain')).not.toBe(before.get('plain'));
+		expect(after.get('default')).toBe(before.get('default'));
+		expect(edited.manifest.signatures?.scenes).toEqual(first.manifest.signatures?.scenes);
 	});
 
 	it('세대를 만든 뒤 장면 폴더의 이름만 바꾸면(scene.ts 의 id 는 그대로) scene-id-mismatch 로 거절되고 앞 세대 폴더가 남는다', async () => {

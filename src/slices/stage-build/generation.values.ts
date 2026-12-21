@@ -148,7 +148,11 @@ export type JsonValue = string | number | boolean | null | JsonValue[] | { [key:
  * meta 는 장면 메타(장면 선언에서 JSON 으로 옮긴 부분)다. 여기서는 JSON 객체로만 다루고,
  * 그 꼴은 경계(generation.wire.ts 의 SceneMetaJson)가 읽고 쓸 때 본다.
  */
+export type RenderSignatures = { player: string; scenes: [string, string][]; themes: [string, string][] };
+
 export type ManifestJson = {
+	/** 빌더가 만든 세대만 가진다. 장면 검사처럼 직접 조립한 문서에는 필요 없다. */
+	signatures?: RenderSignatures;
 	id: string;
 	player: { html: string; js: string; css: string[] };
 	scenes: Record<string, { js: string; css: string[]; preview: unknown; meta: { [key: string]: JsonValue } }>;

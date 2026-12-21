@@ -32,7 +32,7 @@
 		listUrl,
 		eventsUrl,
 		presentUrl,
-		cardUrl,
+		firstThumbnail,
 		view,
 		generation
 	}: {
@@ -42,9 +42,8 @@
 		eventsUrl: string;
 		/** 덱의 발표 주소 */
 		presentUrl: (id: string) => string;
-		/** 작업 공간 접두사가 붙은 카드 문서 주소 */
-		cardUrl: (id: string) => string;
-		playerLimit?: number;
+		/** 작업 공간 접두사가 붙은 첫 자리 그림 주소 */
+		firstThumbnail: (id: string) => string;
 		/** 주소의 보기 상태. 목록의 꼴을 FORM_VIEW, 거르개의 글을 QUERY_VIEW 이름으로 읽고 바꾼다 */
 		view: DeckView;
 		/** 페이지를 그릴 때의 세대 id. 레이아웃을 다시 읽으면 새 값이 된다 */
@@ -58,7 +57,7 @@
 	// 연결 직후에는 현재 세대 인사가 온다. 그 뒤에는 같은 세대의 알림도 새 그림을 청할 이유가 된다.
 	let revision = $state(0);
 	const thumbnailUrl = (id: string): string =>
-		`${cardUrl(id).replace(/\/card$/, '/thumbnails/0')}?generation=${encodeURIComponent(generation ?? '')}&revision=${revision}`;
+		`${firstThumbnail(id)}?generation=${encodeURIComponent(generation ?? '')}&revision=${revision}`;
 
 	let failed = $state(false);
 	let skeleton = $state(false);

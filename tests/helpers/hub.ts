@@ -48,8 +48,7 @@ export function hubEnv(o: Pick<HubOptions, 'content' | 'env'>, at: { port: numbe
 		PORT: String(at.port),
 		PRESENTATION_CONTENT: o.content,
 		HUB_CACHE_DIR: at.cacheDir,
-		// 빈 값이라 덱 카드의 플레이어 한도는 기본값이다
-		HUB_CARD_PLAYER_LIMIT: '',
+		HUB_CAPTURE_ENGINE: 'chromium',
 		// 빈 값이라 동시에 감시하는 작업 공간의 한도는 기본값이다
 		HUB_WATCH_LIMIT: '',
 		// 열린 SSE 연결이 있어도 1초 뒤에는 끝낸다
@@ -63,9 +62,10 @@ export async function startHub(o: HubOptions): Promise<Hub> {
 	const port = await freePort();
 	const cache = o.cacheDir === undefined ? await tempDir('ph-hub-cache-') : null;
 	const url = `http://127.0.0.1:${port}`;
+	const project = process.env.TEST_WORKER_INDEX === undefined ? undefined : (await import('@playwright/test')).test.info().project.name;
 	const child = spawn(process.execPath, [...(o.nodeArgs ?? []), join(HUB, 'build', 'index.js')], {
 		cwd: HUB,
-		env: hubEnv(o, { port, cacheDir: o.cacheDir ?? cache?.dir ?? '' }),
+		env: hubEnv({ content: o.content, env: { HUB_CAPTURE_ENGINE: project === 'webkit' ? 'webkit' : 'chromium', ...o.env } }, { port, cacheDir: o.cacheDir ?? cache?.dir ?? '' }),
 		stdio: ['ignore', 'pipe', 'pipe']
 	});
 	let output = '';

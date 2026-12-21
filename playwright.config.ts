@@ -6,7 +6,25 @@ import { freePort } from './tests/helpers/hub.ts';
 // 세대 id 는 커밋하지 않은 플레이어 변경을 담지 않으므로, 실행마다 빈 캐시에서 세대를 새로 만든다.
 process.env.PH_E2E_PORT ??= String(await freePort());
 process.env.PH_E2E_CACHE = e2eCacheDir(process.env.PH_E2E_CACHE);
+process.env.PH_E2E_WEBKIT_PORT ??= String(await freePort());
+const CACHE = process.env.PH_E2E_CACHE;
 const PORT = process.env.PH_E2E_PORT;
+const WEBKIT_PORT = process.env.PH_E2E_WEBKIT_PORT;
+const url = (port: string) => `http://127.0.0.1:${port}`;
+const server = (port: string, engine: string) => ({
+	command: 'pnpm start',
+	url: url(port),
+	env: sharedServerEnv({ port, engine, cacheDir: CACHE }),
+	reuseExistingServer: false
+});
+
+// CI는 한 프로젝트만 지정한다. 그때 다른 엔진의 서버와 감시 빌드는 띄우지 않는다.
+const selected = process.argv.filter((arg) => arg.startsWith('--project='));
+const only = selected.length === 1 ? selected[0] : undefined;
+const servers = [
+	...(only === '--project=webkit' ? [] : [server(PORT, 'chromium')]),
+	...(only === '--project=chrome' ? [] : [server(WEBKIT_PORT, 'webkit')])
+];
 
 export default defineConfig({
 	testDir: 'tests/e2e',
@@ -16,14 +34,10 @@ export default defineConfig({
 	use: { baseURL: `http://127.0.0.1:${PORT}`, deviceScaleFactor: 1, trace: 'retain-on-failure' },
 	// 운영과 같은 빌드 산출물을 node 로 띄운다. 먼저 pnpm build 가 있어야 한다.
 	// 환경은 서버가 읽는 값을 모두 적는다. 셸의 PRESENTATION_CONTENT·HUB_CACHE_DIR 는 쓰지 않는다
-	webServer: {
-		command: 'pnpm start',
-		url: `http://127.0.0.1:${PORT}`,
-		env: sharedServerEnv({ port: PORT, cacheDir: process.env.PH_E2E_CACHE }),
-		reuseExistingServer: false
-	},
+	// 두 프로젝트를 같이 실행해도 각 엔진을 쓰는 허브로 보낸다. 같은 캐시의 키에는 엔진과 판이 들어간다.
+	webServer: servers,
 	projects: [
 		{ name: 'chrome', use: { ...devices['Desktop Chrome'], channel: 'chrome', deviceScaleFactor: 1 } },
-		{ name: 'webkit', use: { ...devices['Desktop Safari'], deviceScaleFactor: 1 } }
+		{ name: 'webkit', use: { ...devices['Desktop Safari'], baseURL: url(WEBKIT_PORT), deviceScaleFactor: 1 } }
 	]
 });

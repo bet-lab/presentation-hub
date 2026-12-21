@@ -1,0 +1,136 @@
+import { readdir, utimes } from 'node:fs/promises';
+import { join } from 'node:path';
+import { PNG } from 'pngjs';
+import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { thumbnailCache } from '../../src/slices/capture/thumbnail-cache.server.ts';
+import { createThumbnails } from '../../src/slices/capture/thumbnails.server.ts';
+import { tempDir } from '../helpers/build.ts';
+
+// 실제 두 엔진의 픽셀은 thumbnails.spec.ts가 본다. 여기서는 촬영 도중 정확히 취소·변경·종료한다.
+const { draw, close } = vi.hoisted(() => ({ draw: vi.fn(), close: vi.fn() }));
+vi.mock('../../src/platform/capture-browser.server.ts', () => ({
+	createCaptureBrowser: () => ({ version: async () => 'chromium/1', withPage: vi.fn(), close })
+}));
+vi.mock('../../src/slices/capture/stops.server.ts', () => ({ captureScreens: draw }));
+
+const canvas = { w: 4, h: 3 };
+const png = PNG.sync.write(new PNG({ width: canvas.w, height: canvas.h }));
+const shot = { ok: true, shots: [{ png, findings: [] }] };
+let tmp: Awaited<ReturnType<typeof tempDir>>;
+let pictures: ReturnType<typeof createThumbnails>;
+const files = () => readdir(join(tmp.dir, 'thumbnails'));
+const request = (signal?: AbortSignal) => new Request('http://example.invalid/', { signal });
+const read = (key: string) => async (document: boolean) => ({
+	signature: key, generation: 'one', dir: tmp.dir, index: 0, stops: 1, canvas, html: document ? 'ok' : null
+});
+const waitForRelease = () => {
+	const entered = Promise.withResolvers<void>();
+	const release = Promise.withResolvers<void>();
+	draw.mockImplementationOnce(async () => {
+		entered.resolve();
+		await release.promise;
+		return shot;
+	});
+	return { started: entered.promise, finish: release.resolve };
+};
+
+beforeEach(async () => {
+	tmp = await tempDir('ph-picture-');
+	pictures = createThumbnails({ cacheDir: tmp.dir, engine: 'chromium', serveMedia: vi.fn() });
+	draw.mockResolvedValue(shot);
+});
+
+afterEach(async () => {
+	await pictures.close();
+	await tmp.cleanup();
+	vi.restoreAllMocks();
+	vi.resetAllMocks();
+});
+
+it.each(['취소', '서명', '세대', '종료'])('촬영 중 %s 변경은 캐시와 임시 파일을 남기지 않는다', async (action) => {
+	const { started, finish } = waitForRelease();
+	const controller = new AbortController();
+	let generation = 'one';
+	let signature = 'first';
+	const response = pictures.serve(request(controller.signal), async (document) => ({ ...await read(signature)(document), generation }));
+	await started;
+	if (action === '취소') controller.abort();
+	if (action === '세대') generation = 'two';
+	if (action === '서명') signature = 'second';
+	const closing = action === '종료' ? pictures.close() : undefined;
+	finish();
+	expect((await response).status).toBe(409);
+	await closing;
+	expect(await files()).toEqual([]);
+	if (action === '종료') {
+		await pictures.close();
+		expect(close).toHaveBeenCalledTimes(1);
+		expect((await pictures.serve(request(), read('first'))).status).toBe(409);
+	} else {
+		expect((await pictures.serve(request(), read('first'))).headers.get('x-thumbnail-cache')).toBe('miss');
+	}
+});
+
+it('같은 그림을 기다리는 둘 중 한 요청이 취소돼도 다른 쪽은 받는다', async () => {
+	const { started, finish } = waitForRelease();
+	const controller = new AbortController();
+	const first = pictures.serve(request(controller.signal), read('one'));
+	const second = pictures.serve(request(), read('one'));
+	await started;
+	controller.abort();
+	finish();
+	expect((await first).status).toBe(409);
+	expect((await second).status).toBe(200);
+	expect(draw).toHaveBeenCalledTimes(1);
+	expect(await files()).toHaveLength(1);
+});
+
+it('서로 다른 그림도 한꺼번에 둘까지만 찍고 취소한 대기 요청은 찍지 않는다', async () => {
+	const a = waitForRelease();
+	const b = waitForRelease();
+	const first = pictures.serve(request(), read('one'));
+	const second = pictures.serve(request(), read('two'));
+	await Promise.all([a.started, b.started]);
+	const controller = new AbortController();
+	const third = pictures.serve(request(controller.signal), read('three'));
+	let generation = 'old';
+	const fourth = pictures.serve(request(), async (document) => ({ ...await read('four')(document), generation }));
+	const fifth = pictures.serve(request(), read('four'));
+	await new Promise((done) => setTimeout(done, 25));
+	expect(draw).toHaveBeenCalledTimes(2);
+	controller.abort();
+	generation = 'new';
+	expect((await third).status).toBe(409);
+	a.finish();
+	b.finish();
+	expect((await Promise.all([first, second, fourth, fifth])).map((r) => r.status)).toEqual([200, 200, 409, 200]);
+	expect(draw).toHaveBeenCalledTimes(3);
+});
+
+it('촬영 실패는 저장하지 않고 같은 요청을 다시 찍는다', async () => {
+	vi.spyOn(console, 'error').mockImplementation(() => {});
+	draw.mockResolvedValueOnce({ ok: false, stop: 0, message: '실패' });
+	const failed = await pictures.serve(request(), read('one'));
+	expect(failed.status).toBe(503);
+	expect(failed.headers.get('cache-control')).toBe('no-store');
+	expect(await files()).toEqual([]);
+	expect((await pictures.serve(request(), read('one'))).status).toBe(200);
+	expect(draw).toHaveBeenCalledTimes(2);
+});
+
+it('마지막으로 읽은 순서와 재시작 때 복원한 순서대로 용량을 지킨다', async () => {
+	const cache = thumbnailCache(tmp.dir, png.length * 2);
+	const key = (id: string) => id.repeat(64);
+	const save = (id: string) => cache.publish(key(id), png, async () => true);
+	await save('a');
+	await save('b');
+	expect(await cache.read(key('a'), canvas)).toEqual(png);
+	await save('c');
+	expect(await cache.read(key('b'), canvas)).toBeNull();
+	expect(await files()).toHaveLength(2);
+	await utimes(join(tmp.dir, 'thumbnails', key('c') + '.png'), 1, 1);
+	const restored = thumbnailCache(tmp.dir, png.length);
+	expect(await restored.read(key('a'), canvas)).toEqual(png);
+	expect(await restored.read(key('c'), canvas)).toBeNull();
+	expect(await files()).toEqual([key('a') + '.png']);
+});

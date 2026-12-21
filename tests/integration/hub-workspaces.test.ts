@@ -48,7 +48,7 @@ async function hubOn(): Promise<{ hub: HubApp; content: ContentRepo; draft: stri
 	const draft = await content.addWorktree('draft', 'draft');
 	const cache = await tempDir('ph-compose-cache-');
 	cleanups.push(cache.cleanup);
-	const hub = compose({ PRESENTATION_CONTENT: content.root, HUB_CACHE_DIR: cache.dir, HUB_WATCH_LIMIT: '', HUB_CARD_PLAYER_LIMIT: '' });
+	const hub = compose({ PRESENTATION_CONTENT: content.root, HUB_CACHE_DIR: cache.dir, HUB_WATCH_LIMIT: '' });
 	cleanups.push(() => hub.close());
 	return { hub, content, draft };
 }
