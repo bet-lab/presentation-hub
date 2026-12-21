@@ -410,6 +410,8 @@ export const enter = (progress: number): number => ease('ease-out', progress * 2
 ```text
 themes/<테마 id>/
   theme.css       테마. 꼭 있어야 한다
+  tokens.ts       CSS에서 만든 계약 값
+  theme.json      이름·상태·출처와 재해석, 선택한 판정
   fonts/…         theme.css 가 부르는 글꼴 파일과 그 라이선스
 ```
 
@@ -417,7 +419,7 @@ themes/<테마 id>/
 - **테마 뿌리.** 규칙은 모두 `.ph-theme[data-theme="<테마 id>"]` 에서 시작한다. 변수(`--*`)는 이 선택자 그 자체의 규칙에만 둔다. 다른 규칙은 이 뿌리 아래의 요소를 고른다(`.ph-theme[data-theme="brand"] h1`). 뿌리 선택자에는 아무것도 덧붙이지 않는다(`.ph-theme[data-theme="brand"]:hover`, `….x`, `…::before` 는 걸린다). `:root`, `body`, 다른 테마 id, 뿌리의 형제는 고르지 않는다.
 - **꼭 있어야 하는 것.** 뿌리에 `THEME_CONTRACT` 의 이름을 모두 조건 없이(`@media`·`@supports` 밖에서) 정의한다. 뿌리에 `font-family`, `font-size`, `color` 를 조건 없이 적고, 그 값은 `inherit` 같은 키워드나 `currentColor` 가 아니다. 값이 `var()` 면 그 변수를 끝까지 풀어도 키워드·`currentColor`·빈 값이 나오지 않아야 하고, 조건부로 다시 적은 값도 같다. 뿌리 규칙에 `all` 을 두지 않는다(세 속성까지 밖의 값으로 되돌린다). 기본 테마처럼 `var(--font-sans)`, `var(--font-size-base)`, `var(--color-text-primary)` 로 적으면 된다.
 - **이름.** `@font-face` 의 가족 이름과 `@keyframes` 의 이름은 `<테마 id>__` 로 시작한다(`brand__sans`, `brand__fade`). 다른 테마의 이름과 겹치지 않게 하려는 것이다.
-- **글꼴.** 글꼴 가족(`font-family`, `font`, `--font-sans`·`--font-heading`·`--font-mono` 의 값)에는 이 테마의 `@font-face` 가족과 일반 가족(`sans-serif`, `serif`, `ui-monospace`, `monospace` 등)만 쓴다. 기기에 깔린 글꼴 이름과 `font` 의 시스템 글꼴 키워드(`caption`, `menu` 등)는 쓰지 않는다. 발표하는 기기마다 다르게 그려진다. 웹에 싣고 하위 집합으로 줄이는 것을 라이선스가 허락하는 글꼴만 쓰고, 라이선스 파일을 글꼴 옆에 둔다. 서술자(가족·굵기·기울기·폭·`unicode-range`)가 같은 `@font-face` 를 두 번 적지 않는다. 플레이어가 둘을 가르지 못해 하나만 받지 못해도 두 파일 모두 받지 못한 글꼴로 알린다. 검사는 이것을 막지 않는다.
+- **글꼴.** 글꼴 가족(`font-family`, `font`, `--font-sans`·`--font-heading`·`--font-mono` 의 값)에는 이 테마의 `@font-face` 가족과 일반 가족(`sans-serif`, `serif`, `ui-monospace`, `monospace` 등)만 쓴다. 기기에 깔린 글꼴 이름과 `font` 의 시스템 글꼴 키워드(`caption`, `menu` 등)는 쓰지 않는다. 발표하는 기기마다 다르게 그려진다. 웹에 싣고 하위 집합으로 줄이는 것을 라이선스가 허락하는 글꼴만 쓰고, 라이선스 파일을 글꼴 옆에 둔다. 서술자(가족·굵기·기울기·폭·`unicode-range`)가 같은 `@font-face` 를 두 번 적지 않는다. 플레이어가 그 둘을 구별할 수 없어 빌드가 거절한다. 같은 글꼴의 대체 파일은 한 규칙의 `src` 목록에 넣는다. 글자를 나눈 파일은 규칙마다 `unicode-range`를 구분한다.
 - **글꼴 경로.** `@font-face` 의 `src` 에는 `url(fonts/brand-regular.woff2)` 처럼 테마 폴더 안의 상대 경로만 적는다. 경로는 영문자·숫자·`.`·`_`·`-` 로 된 이름을 `/` 로 잇고, 맨 앞의 `./` 는 된다. `..`, 주소, `local()`, `?`·`#` 는 안 된다. 한글이나 빈칸이 든 파일 이름은 바꿔 둔다.
 - **쓸 수 없는 것.** `@font-face`·`@keyframes`·`@media`·`@supports` 밖의 at 규칙(`@import` 등), 맨 위가 아닌 자리(스타일 규칙 안, `@media`·`@supports` 안)의 `@font-face`·`@keyframes`, `@font-face` 의 `src` 밖의 `url()`(배경 그림 등)과 파일을 가리키는 문자열(`image-set("bg.png" 1x)`), `image-set()`·`-webkit-image-set()`·`image()` 의 직접 인자인 `var()`(그 안의 다른 함수에 둔 `image-set(linear-gradient(var(--tint), #fff) 1x)` 는 된다), 뿌리에서 정의하지 않은 변수를 부르는 `var()`(허브의 변수 포함), 변수끼리 돌아서 부르기, `--scene-*` 선언(장면의 것이다), 변수 값의 `inherit`·`initial`·`unset` 같은 키워드, `:has()`·`:root`·`:host`·`:scope`, `:is()`·`:where()`·`:not()`·`:nth-child(… of …)` 안의 결합자, 허용 목록 밖의 함수형 의사 클래스와 함수형 의사 요소(`:matches()`, `:host-context()`, 의사 요소 `::slotted()` 등). 허용 목록은 `:is()`·`:where()`·`:not()`·`:nth-child()`·`:nth-last-child()`, 선택자를 받지 않는 `:nth-of-type()`·`:nth-last-of-type()`·`:nth-col()`·`:nth-last-col()`·`:lang()`·`:dir()`·`:state()`·`:heading()`·`:active-view-transition-type()`, 의사 요소 `::part()`·`::highlight()`·`::picker()` 다.
 
@@ -433,6 +435,7 @@ themes/<테마 id>/
 | `theme-keyword` | 변수 값과 `var()` 의 대체값에서 `inherit` 같은 키워드를 실제 값으로 바꾼다 |
 | `theme-scene-var` | `--scene-*` 선언을 지운다 |
 | `theme-resource-name` | `@font-face`·`@keyframes` 의 이름 앞에 `<테마 id>__` 를 붙이고, 부르는 곳도 고친다 |
+| `theme-font-face-duplicate` | 표시된 두 줄의 `@font-face`에서 가족·굵기·기울기·폭·문자 범위가 모두 같다. `src`나 `font-display`만 바꿔도 중복이다. 같은 규칙을 하나로 합친다 |
 | `theme-font-family` | 글꼴 가족을 이 테마의 `@font-face` 가족이나 일반 가족으로 바꾼다. `font` 에 시스템 글꼴 키워드를 쓰지 않는다 |
 | `theme-animation-name` | 이 테마의 `@keyframes` 이름을 부른다 |
 | `theme-root-type` | 뿌리에 `font-family`·`font-size`·`color` 를 조건 없이, 실제 값이나 `var()` 로 적는다. `var()` 가 끝내 키워드·`currentColor`·빈 값으로 풀리지 않게 하고, 뿌리 규칙의 `all` 을 지운다 |
@@ -442,6 +445,18 @@ themes/<테마 id>/
 
 예전 꼴처럼 `:root` 에 변수를 둔 테마는 `theme-selector`·`theme-var-place` 등에 걸려 빌드에 실리지 않는다. 뿌리 선택자로 옮긴다.
 
+### 빠진 테마 값 채우기
+
+`hub try`가 열어 준 파일 편집용 작업 사본의 뿌리에서 실행한다. 충돌이 있으면 먼저 반영 스킬(`presentation-hub-landing-content`)을 따라 해결한다. 아래 `brand`와 `<허브 폴더>`를 실제 값으로 바꾼다. 기본 서버와 다르면 각 명령 끝에 `--server <주소>`를 붙인다.
+
+```sh
+pnpm -C <허브 폴더> themes:fill brand --check
+pnpm -C <허브 폴더> themes:fill brand
+pnpm -C <허브 폴더> themes:fill brand --check
+```
+
+`--check`는 파일을 그대로 두고 빠진 이름이나 다시 만들어야 할 `tokens.ts`가 있으면 종료 코드 1을 낸다. 보고한 내용이 이 둘인지 확인하고 보충한다. 보충은 기존 값을 두고 빠진 계약 이름만 `theme.css`에 기본값으로 더하며 `tokens.ts`를 다시 만든다. 빠진 본문·제목 글꼴은 `sans-serif`로 채운다. 내용 테마의 토큰 파일에는 문자열 상수 표만 둔다. 중단 뒤 `.theme-fill`이 남으면 파일을 덮어쓰기 전에 현재 CSS와 토큰, 복구본과 `hub status`를 대조한다. 기본 테마 `default`에는 쓸 수 없다. 보충 뒤 글꼴 이름과 파일, 실제 장면의 배치를 보고 `hub check`로 확인한다. `theme.json`은 따로 작성한다. 기존 테마에서 이 파일을 생략하면 채택 상태로 읽힌다. 새 후보의 예와 출처를 적는 법은 반영 스킬의 「테마의 출처와 상태」에 있다.
+
 ## 장면 CSS
 
 장면의 스타일(Svelte 파일의 `<style>` 과 장면 폴더의 `.css` 파일)은 어느 테마로 그려도 같은 꼴이 나오게 테마 값을 부른다. 세대 빌드와 덱 굽기가 같은 테마 계약으로 아래를 보고, 걸린 장면은 그 장면 이름과 `파일:줄` 을 가리키는 거절이 된다. `@media`·`@supports`·`@layer`·`@container`·`@scope`·`@starting-style` 안의 규칙과 `@keyframes` 의 선언도 본다.
@@ -450,6 +465,7 @@ themes/<테마 id>/
 - **글꼴.** `font-family` 와 `font` 의 가족은 테마의 글꼴 변수(`var(--font-sans)`·`var(--font-heading)`·`var(--font-mono)`)와 일반 가족(`sans-serif`, `serif`, `monospace`, `system-ui` 등)만 쓴다. 기기에 깔린 글꼴 이름(`'Helvetica Neue'`, `Arial`), 글꼴이 아닌 테마 변수(`var(--color-accent)`), `font` 의 시스템 글꼴 키워드(`caption`, `menu` 등)는 걸린다(`scene-css-font`). 값이 `var(--scene-*)` 를 거치면 그 장면이 선언한 값(과 `var()` 의 대체값)까지 풀어서 본다. `style:` 지시자로만 선언해 값을 알 수 없는 `--scene-*` 나 가족을 찾지 못한 `font` 값도 걸리므로, 가족은 값에 바로 적거나 CSS 에서 선언한 `--scene-*` 로 적는다.
 - **움직임 이름.** `animation-name` 과 `animation` 은 같은 파일의 `@keyframes` 이름을 값에 바로 적는다. 다른 파일의 `@keyframes` 를 부르거나 이름을 `var()` 로 넘기면 걸린다(`scene-css-keyframes`). Svelte 는 컴포넌트의 `@keyframes` 이름을 그 컴포넌트의 것으로 바꾸면서 그 파일에 바로 적힌 이름만 함께 바꾸므로, 다른 파일이나 변수에 둔 이름은 바뀐 `@keyframes` 를 찾지 못한다. 움직임은 그것을 쓰는 파일에 `@keyframes` 로 선언한다. 길이와 곡선은 `animation: rise var(--transition-fast) both` 처럼 테마 변수로 불러도 된다.
 - **장면 밖 선택자.** `:global` 은 장면의 요소 아래에서만 쓴다(`.board :global(strong)`, `.board > :global(p) + :global(p)`, `.board :global { h1 { … } }`). 빌드는 Svelte 가 실제로 내는 선택자를 본다. 범위가 붙지 않은 요소가 선택자의 맨 앞에 있거나(`:global(body)`, `:global(.ph-theme) .x`, `:root`, `:host`, `::view-transition-*`) 장면 맨 위 요소의 형제(`+`·`~`)로 닿으면(`.board + :global(div)`, `.board :global { + p { … } }`) 걸린다. 장면 밖 조상을 조건으로 거는 것(`:global(.dark) .board`, `:is(:global(body) .board)`)도 받지 않는다. 테마가 주는 값은 계약 이름의 변수로 받는다. `@keyframes -global-…` 와 `:global { … }` 블록 안에 둔 `@keyframes` 도 문서 전체의 이름이 되므로 걸린다. `@keyframes` 는 블록 밖에 둔다. 장면 폴더의 `.css` 파일에는 범위가 붙지 않으므로, 그 선택자의 첫 복합 선택자에 장면의 클래스가 바로 있어야 한다(`.board h1`). `body`·`h1`·`*`·`:root` 처럼 클래스 없이 시작하거나 `:is(.board) p` 처럼 클래스를 의사 클래스 안에만 두면 걸린다. 마크업 안(요소·블록·`<svelte:head>` 안)의 스타일 요소에는 Svelte 가 범위를 붙이지 않으므로 걸린다. 태그 이름의 대소문자(`<sTyle>`)와 상관없고, `<svelte:element this="style">` 과 `<style>` 을 담은 `{@html "…"}` 도 같다. 스타일은 파일 맨 위의 `<style>` 하나에 둔다. `<svelte:options css="injected" />` 나 `customElement` 로 스타일을 스크립트에 실으면 범위 검사 없이 문서에 붙으므로 걸린다. 그 옵션을 지운다. `@page`·`@counter-style` 처럼 문서 전체에 닿는 at 규칙도 걸린다(모두 `scene-css-global`). `@import`·`@charset`·`@namespace`·`@layer` 의 차례 선언은 쓸 수 있다.
+- **층의 차례.** `@layer base, top;`처럼 순서를 정하거나 이름이 있는 블록과 이름 없는 블록을 쓸 수 있다. 빌드는 `@import`를 푼 뒤 장면의 층 선언과 블록을 `@layer ph-scene-<장면 id>` 안에 모은다. 다른 장면에서 같은 이름을 반대 순서로 써도 된다. 안쪽 층과 점으로 이은 이름의 차례는 유지한다. 독립된 공용 CSS와 실행 중 만든 스타일은 이 범위 밖이다. 범위 없는 클래스 이름도 따로 구분한다.
 - **`@property`.** 등록은 문서 전체에 걸리므로 장면은 제 값만 `--scene-*` 이름으로 등록한다. 등록한 이름은 그 장면이 선언한 것으로 세고, `initial-value` 의 단위도 본다. 계약 이름(`--color-accent`)이나 다른 이름을 등록하면 걸린다(`scene-css-var`).
 - **`@font-face`.** 장면은 글꼴을 싣지 않는다. 글꼴은 테마가 싣고 장면은 테마의 글꼴 변수를 쓴다(`scene-font-face`).
 - **단위.** `vw`·`vh`·`rem`·`em` 과 그 갈래를 쓰지 않는다(`relative-unit`, 위 「캔버스, 단위, 키」). px 나 무대 기준의 % 로 적는다.
@@ -487,7 +503,7 @@ themes/<테마 id>/
 ./.hub/check
 ```
 
-허브의 빌더로 이 폴더의 장면과 테마를 모두 빌드해 금지한 API, import 규칙, 장면 CSS 규칙(위 「장면 CSS」), 컴파일, 테마 규칙(위 「테마」)을 보고, 장면을 실제 Chrome 에 그려 보고(아래 「그려 보는 검사」), 이 폴더의 덱이 가리키는 매체가 빠졌는지 보고(`매체 검사:` 줄. 덱 작성 스킬의 「검사」), 이 폴더의 `tsconfig.json` 으로 `svelte-check` 를 돌린다. 넷(빌드, 그려 보기, 매체, 타입) 모두 통과해야 `.hub/check: 통과` 를 내고 0 으로 끝난다. `scenes/` 에 `.ts`·`.svelte` 파일이 아직 없으면 타입 검사는 `검사할 장면 파일이 없다` 를 내고 통과로 센다. 처음 돌리거나 `package.json`·잠금 파일이 바뀌었으면 의존성을 잠금 파일대로 설치하느라 더 걸린다. 허브 쪽의 검사 명령은 이 폴더의 장면을 보지 않으므로 이 검사를 대신하지 못한다.
+허브의 빌더로 이 폴더의 장면과 테마를 모두 빌드해 금지한 API, import 규칙, 장면 CSS 규칙(위 「장면 CSS」), 컴파일, 테마 규칙(위 「테마」)을 보고, 장면을 실제 Chrome 에 그려 보고(아래 「그려 보는 검사」), 이 폴더의 덱과 참고가 가리키는 매체, 참고 목록과 테마의 출처·재해석을 확인하고(`매체 검사:` 줄. 덱 작성 스킬의 「검사」), 이 폴더의 `tsconfig.json` 으로 `svelte-check` 를 돌린다. 넷(빌드, 그려 보기, 매체, 타입) 모두 통과해야 `.hub/check: 통과` 를 내고 0 으로 끝난다. `scenes/` 에 `.ts`·`.svelte` 파일이 아직 없으면 타입 검사는 `검사할 장면 파일이 없다` 를 내고 통과로 센다. 처음 돌리거나 `package.json`·잠금 파일이 바뀌었으면 의존성을 잠금 파일대로 설치하느라 더 걸린다. 허브 쪽의 검사 명령은 이 폴더의 장면을 보지 않으므로 이 검사를 대신하지 못한다.
 
 직접 만든 실험에서 장면을 라이브에 넣을 때는 반영 스킬(`presentation-hub-landing-content`)의 `hub land`를 따른다. 장면 코드와 함께 바꾼 패키지·잠금 파일도 실험 커밋에 들어 있어야 한다. 서버는 라이브와 합친 커밋을 별도 폴더에서 설치하고 검사한다.
 
@@ -531,12 +547,12 @@ themes/<테마 id>/
 
 `./.hub/check` 는 빌드가 통과하면 이 폴더의 장면을 `preview.json` 의 값으로 실제 Chrome 에 그려 본다. 위 「검사」의 결과 가운데 `그려 보는 검사:` 줄이 이 검사의 것이고, 넷이 모두 통과해야 `.hub/check: 통과` 다. 빌드가 실패하면 그려 보지 않는다.
 
-장면마다 캔버스 둘(1280×720, 1280×800)에서 진행도 0, 0.5, 1 을 그린다. 화면 둘을 열어 찍는다.
+장면마다 기본 테마부터 그린 뒤 빌드에 실린 내용 테마를 id 차례로 그린다. 테마마다 캔버스 둘(1280×720, 1280×800)에서 진행도 0, 0.5, 1을 그린다. 테마와 캔버스 한 쌍마다 다음 두 화면을 열어 찍는다.
 
 - 걷는 화면: 0 → 0.5 → 1 로 걸어갔다가 0.5 → 0 으로 되돌아온다. 걸어서 처음 닿은 세 화면이 기준이다.
 - 건너뛰는 화면: 새로 열어 0.5 를 거치지 않고 1 로 바로 건너뛰고, 0 으로 돌아왔다가, 1 을 다시 밟고, 끝에서 처음으로 0.5 로 돌아온다.
 
-같은 진행도의 화면은 화소 하나까지 같아야 한다. 되돌아온 화면은 걸어서 처음 닿은 화면과, 다시 밟은 1 은 그 화면이 처음 밟은 1 과, 끝에서 처음 돌아온 0.5 는 걷는 화면이 1 에서 되돌아온 0.5 와 견준다.
+같은 테마와 캔버스에서 같은 진행도의 화면은 화소 하나까지 같아야 한다. 되돌아온 화면은 걸어서 처음 닿은 화면과, 다시 밟은 1 은 그 화면이 처음 밟은 1 과, 끝에서 처음 돌아온 0.5 는 걷는 화면이 1 에서 되돌아온 0.5 와 견준다.
 
 ```text
 그려 보는 검사: 통과(그려 본 장면 2개: quote-card, steps. 미리보기(preview.json)가 없어 그려 보지 않은 장면 1개: draft-map)
@@ -544,11 +560,11 @@ themes/<테마 id>/
 
 - `preview.json` 이 없는 장면은 그려 보지 않고 통과 줄에 이름만 적는다. 그려 보게 하려면 `preview.json` 을 둔다(위 「장면 폴더」).
 - 이 폴더의 장면만 그린다. 허브가 가진 장면은 허브 쪽의 검사가 그린다.
-- 테마는 허브의 기본 테마 하나로 그린다. 이 폴더의 테마로는 그리지 않는다. 그 테마로 그린 모습은 그 테마를 고른 덱에서 본다. 허브의 장면 화면(`/scenes/`, `/w/<작업 공간 이름>/scenes`)도 장면을 허브의 기본 테마로 그린다. 이 폴더의 테마로 그린 모습을 보는 자리는 아니다.
+- `preview.json`을 읽고 미리보기 매체를 찾는 일은 장면마다 한 번 한다. 통과 줄은 테마 수와 관계없이 장면 수를 센다. 허브의 장면 화면(`/scenes/`, `/w/<작업 공간 이름>/scenes`)은 기본 테마로 그린다. 다른 테마의 모습은 그 테마를 고른 덱에서 본다.
 - 말줄임(`text-overflow: ellipsis`)으로 한 줄에 잘라 낸 글도 상자를 넘친 글이라 `canvas-overflow` 로 걸린다. 상자를 키우거나 글을 줄여 다 보이게 한다.
 - `loading="lazy"` 인 그림은 기다리지 않으므로, 정지 자리마다 그 자리에 닿았을 때 받기를 마친 그림만 깨졌는지 본다. 받기 전에 찍히면 빈 자리로 찍혀도 걸리지 않는다. 그 그림을 보게 하려면 그림이 받기를 마치거나 받지 못할 때(`load`·`error`) 끝나는 약속을 준비로 넘긴다(위 「준비 신호」).
 
-찾은 것이 있으면 찾은 것마다 한 줄이 먼저 나오고, 그 뒤에 `그려 보는 검사: 실패(찾은 것 N건)` 가 나온다. 줄의 꼴은 `[규칙] 장면(캔버스): 글 화면: <PNG 경로>` 다. 캔버스와 상관없는 것(미리보기의 문제: `preview-media-missing`, `preview.json` 이 선언과 맞지 않는 `render-failed`)에는 `(캔버스)` 가 없고, 화면을 남기지 않는 것(`render-failed`, `preview-media-missing`)에는 `화면:` 이 없다.
+찾은 것이 있으면 찾은 것마다 한 줄이 먼저 나오고, 그 뒤에 `그려 보는 검사: 실패(찾은 것 N건)` 가 나온다. 줄의 꼴은 `[규칙] 장면(캔버스): 글 화면: <PNG 경로>` 다. 캔버스와 상관없는 것(미리보기의 문제: `preview-media-missing`, `preview.json` 이 선언과 맞지 않는 `render-failed`)에는 `(캔버스)` 가 없고, 화면을 남기지 않는 것(`render-failed`, `preview-media-missing`)에는 `화면:` 이 없다. 내용 테마에서 생긴 문제는 글 앞의 `테마 <id>: `로 구별한다. PNG 이름도 `<테마 id>-<장면>-<캔버스>-<규칙>-<진행도%>.png`다. 기본 테마와 공통 문제는 아래 꼴을 쓴다.
 
 ```text
 [render-failed] backdrop(1280x720): 받지 못한 파일(404): /media/ffff…ffff

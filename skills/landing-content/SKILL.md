@@ -27,6 +27,33 @@ description: 발표 허브에서 같은 기기의 작업 사본으로 덱·장�
 5. `hub check`로 검사하고 `hub shot forum 0`으로 첫 정지 자리를 찍는다. 자리 번호는 0부터 시작하며 생략하면 0이다. 두 명령은 각각 남은 변경을 저장하고 그 커밋으로 실행한다. 출력된 커밋 id가 일치하는지 보고 PNG 파일을 확인한다. 검사 실패도 커밋은 남는다. `hub pdf forum --out talk.pdf`는 현재 파일로 직접 PDF를 만든다. 대시로 시작하는 파일은 `--out ./-talk.pdf`처럼 적는다.
 6. 확인을 마친 뒤 작업 사본에서 `hub land`를 실행한다. 변경이 남아 있으면 허브가 먼저 저장한다. 라이브와 합친 후보를 검사하므로 실험 검사에서 통과했어도 반영이 거절될 수 있다.
 
+## 테마의 출처와 상태
+
+`hub themes`에서 `commit`과 테마별 `status`를 본다. `ready`와 `error`는 빌드·검사 결과다. 채택 여부는 `themeStatus`에서 읽는다. `candidate`는 후보, `adopted`는 채택, `retired`는 은퇴다. 명령이 성공해도 `issues`와 각 행의 `errors`를 확인한다. 파일이 깨지거나 이전 서버를 쓰면 `themeStatus`가 빠질 수 있다. `hub themes`는 편집 중인 파일을 저장하지 않는다.
+
+다음은 허브의 공개 예제 묶음 `reading-patterns`를 쓸 때의 `themes/line-study/theme.json`이다. 이 묶음이 없는 작업 사본에서는 실제 묶음·항목과 그 안의 조각으로 바꾼다. 같은 폴더에 `theme.css`를 두고 장면 작성 스킬의 「빠진 테마 값 채우기」를 따른다.
+
+```json
+{
+  "v": 1,
+  "id": "line-study",
+  "name": "선을 따라 읽기",
+  "status": "candidate",
+  "set": "reading-patterns",
+  "sources": [
+    { "item": "deck-cellular-automata", "piece": "page-4", "took": "제목에서 두 계열로 이어지는 읽기 순서" }
+  ],
+  "reinterpret": [
+    { "from": "두 계열의 대비", "how": "change", "ours": "한 계열만 강조색으로 그린다", "why": "첫눈에 비교할 대상을 찾게 한다" }
+  ]
+}
+```
+
+- `id`는 폴더 이름과 같아야 한다. `set`을 적으면 `sources`와 `reinterpret`를 각각 한 줄 이상 적는다. 조각을 따로 고르지 않았으면 `piece`를 생략한다. 직접 지은 테마라면 `set`을 빼고 두 목록을 빈 배열로 둘 수 있다. 같은 출처와 재해석 형식은 `library/hub-tokens.json`에도 쓴다. 여기에는 두 목록과 선택 사항인 `v: 1`만 둔다.
+- `how`는 받은 것(`take`), 바꾼 것(`change`), 버린 것(`drop`) 가운데 고른다. 버린 줄에서만 `ours`를 빈 글로 둔다. 앞 테마에서 갈라졌으면 `derivedFrom`에 그 id를 적는다. 서로를 부모로 가리키지 않는다.
+- 기존 테마의 `theme.json`이 없으면 빈 출처의 채택 테마로 읽는다. 읽는 것만으로 파일이 생기지는 않는다. 후보를 만들 때는 상태를 직접 적고, 사람이 남긴 `marks`와 기존 근거를 유지한다. 은퇴한 테마를 쓰는 덱이 있으면 해당 테마 파일을 남겨 둔다.
+- `.hub/check`는 현재 폴더, `hub check`는 저장한 판, `hub land`는 라이브와 합친 후보에서 출처를 찾는다. `[theme-source] themes/line-study/theme.json#/sources/0/piece`라면 첫 출처가 가리키는 항목에서 조각 id를 확인한다. 한쪽에서 참고 조각이 바뀌었다면 두 쪽을 맞추고 다시 검사한다.
+
 ## 실험에서 충돌 풀기
 
 관리 작업 사본에서 `hub catchup`을 실행하면 먼저 저장한 실험에 현재 라이브를 합친다. 충돌하면 종료 코드 1과 미해결 항목을 출력한다. 자동 저장·감시 빌드가 멈추고 반영할 수 없다. 재시작 뒤에는 `hub status`로 이어서 확인한다. 앞 세대를 유지한 발표에는 편집 중인 충돌 파일이 보이지 않는다. 재시작이나 감시 한도 초과로 세대가 없으면 덱 요청은 503으로 멈춘다.
