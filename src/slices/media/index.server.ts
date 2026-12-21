@@ -2,6 +2,7 @@
 export { mediaAddMain } from './add-command.server.ts';
 export { checkDeckMedia, type MediaCheckJson } from './check.server.ts';
 export { ENCODING, type EncodingJson } from './derive.server.ts';
+export { prepareExperimentMedia, verifyExperimentMedia } from './experiment.server.ts';
 export type { BakeSelectionJson, DerivedMediaJson, MediaUseJson } from './derived.wire.ts';
 export { addMedia, type AddMediaJson } from './ingest.server.ts';
 export { mediaSourcePaths, objectHomes } from './homes.server.ts';
