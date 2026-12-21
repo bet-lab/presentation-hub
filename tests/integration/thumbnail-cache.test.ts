@@ -1,7 +1,7 @@
 import { getEventListeners } from 'node:events';
-import { readdir, rename, utimes } from 'node:fs/promises';
+import { readdir, rename, utimes, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
-import { setImmediate } from 'node:timers/promises';
+import { setImmediate, setTimeout as delay } from 'node:timers/promises';
 import { PNG } from 'pngjs';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import type { ServeMedia } from '../../src/slices/capture/ports.ts';
@@ -10,11 +10,18 @@ import { createThumbnails } from '../../src/slices/capture/thumbnails.server.ts'
 import { tempDir } from '../helpers/build.ts';
 
 // 실제 두 엔진의 픽셀은 thumbnails.spec.ts가 본다. 여기서는 촬영 도중 정확히 취소·변경·종료한다.
-const { draw, close, withPage } = vi.hoisted(() => ({ draw: vi.fn(), close: vi.fn(), withPage: vi.fn() }));
+const { draw, close, withPage, version } = vi.hoisted(() => ({
+	draw: vi.fn(), close: vi.fn(), withPage: vi.fn(), version: vi.fn()
+}));
 vi.mock('../../src/platform/capture-browser.server.ts', () => ({
-	createCaptureBrowser: () => ({ version: async () => 'chromium/1', withPage, close })
+	createCaptureBrowser: () => ({ version, withPage, close })
 }));
 vi.mock('../../src/slices/capture/stops.server.ts', () => ({ captureScreens: draw }));
+// 저장 오류 시험에서만 한 번 실패시킨다. 임시 파일과 재시도는 실제 캐시 폴더에서 확인한다.
+vi.mock('node:fs/promises', async (importOriginal) => {
+	const fs = await importOriginal<typeof import('node:fs/promises')>();
+	return { ...fs, writeFile: vi.fn(fs.writeFile), rename: vi.fn(fs.rename) };
+});
 
 const canvas = { w: 4, h: 3 };
 const png = PNG.sync.write(new PNG({ width: canvas.w, height: canvas.h }));
@@ -43,6 +50,7 @@ const waitForRelease = () => {
 beforeEach(async () => {
 	tmp = await tempDir('ph-picture-');
 	pictures = createThumbnails({ cacheDir: tmp.dir, engine: 'chromium', serveMedia, verifyMedia });
+	version.mockResolvedValue('chromium/1');
 	draw.mockResolvedValue(shot);
 });
 
@@ -51,6 +59,134 @@ afterEach(async () => {
 	await tmp.cleanup();
 	vi.restoreAllMocks();
 	vi.resetAllMocks();
+});
+
+/** 조회 자체를 끝내기 전에도 취소가 전달되는지 본다. 뒤늦게 거절할 수도 있다. */
+function pausedRead() {
+	const started = Promise.withResolvers<void>();
+	const read = Promise.withResolvers<void>();
+	return {
+		entered: started.promise,
+		wait: () => {
+			started.resolve();
+			return read.promise;
+		},
+		release: read.resolve,
+		reject: () => read.reject(new Error('끝난 요청의 뒤늦은 거절'))
+	};
+}
+
+const phases = ['첫 입력', '첫 입력 422', '브라우저 판', '문서', '저장 직전', '캐시 적중 뒤', '구판 매체'];
+it.each(phases.flatMap((phase) => ['취소', '종료'].map((action) => ({ phase, action }))))(
+	'$phase 조회 중 $action 하면 조회를 풀기 전에 409로 끝나고 다음 일을 시작하지 않는다',
+	async ({ phase, action }) => {
+		const pause = pausedRead();
+		const log = vi.spyOn(console, 'error').mockImplementation(() => {});
+		const controller = new AbortController();
+		const req = request(controller.signal);
+		if (phase === '캐시 적중 뒤') {
+			await pictures.serve(request(), read('one'));
+			draw.mockClear();
+			version.mockClear();
+		}
+		if (phase === '브라우저 판') version.mockImplementationOnce(async () => {
+			await pause.wait();
+			return 'chromium/1';
+		});
+		if (phase === '구판 매체') {
+			serveMedia.mockImplementation(async () => ({ status: 200, headers: {}, body: new Response('0').body }));
+			draw.mockImplementationOnce(async ({ url }: { url: string }) => {
+				for (const digit of ['a', 'b']) {
+					const res = await fetch(new URL('/media/' + digit.repeat(64), url));
+					await res.arrayBuffer();
+				}
+				return shot;
+			});
+			verifyMedia.mockImplementation(async () => {
+				await pause.wait();
+				return true;
+			});
+		}
+		let reads = 0;
+		const pending = pictures.serve(req, async (document) => {
+			reads++;
+			if ((phase.startsWith('첫 입력') && reads === 1) || (phase === '문서' && document)
+				|| (phase === '캐시 적중 뒤' && reads === 2) || (phase === '저장 직전' && reads === 3)) {
+				await pause.wait();
+				if (phase === '첫 입력 422') return { status: 422, message: '매체 없음' };
+			}
+			return read('one', phase !== '구판 매체')(document);
+		});
+		await pause.entered;
+		if (action === '취소') controller.abort();
+		const closing = action === '종료' ? pictures.close() : undefined;
+		const early = await Promise.race([pending, setImmediate()]);
+		const listeners = getEventListeners(req.signal, 'abort').length;
+		// 저장 직전이라면 임시 파일을 걷어야 닫기가 끝난다.
+		const closed = !closing || await Promise.race([closing.then(() => true), delay(500, false, { ref: false })]);
+		if (phase === '캐시 적중 뒤' || phase === '저장 직전') pause.reject();
+		else pause.release();
+		const response = await pending;
+		await pictures.close();
+		await setImmediate();
+		expect.soft(early).toBe(response);
+		expect.soft(response.status).toBe(409);
+		expect(response.headers.get('cache-control')).toBe('no-store');
+		expect.soft(closed).toBe(true);
+		expect.soft(listeners).toBe(0);
+		expect(log).not.toHaveBeenCalled();
+		if (phase.startsWith('첫 입력')) expect(version).not.toHaveBeenCalled();
+		if (phase === '구판 매체') expect(verifyMedia).toHaveBeenCalledTimes(1);
+		expect(draw).toHaveBeenCalledTimes(phase === '저장 직전' || phase === '구판 매체' ? 1 : 0);
+		if (phase === '문서' || phase === '저장 직전') expect(await files()).toEqual([]);
+	}
+);
+
+it('보류된 문서 둘을 취소하면 두 조회를 풀기 전에도 다음 요청이 촬영 자리를 얻는다', async () => {
+	const blocked = ['a', 'b'].map((key) => {
+		const pause = pausedRead();
+		const controller = new AbortController();
+		const pending = pictures.serve(request(controller.signal), async (document) => {
+			if (document) await pause.wait();
+			return read(key, false)(document);
+		});
+		return { pause, controller, pending };
+	});
+	await Promise.all(blocked.map(({ pause }) => pause.entered));
+	let documents = 0;
+	const next = pictures.serve(request(), (document) => {
+		if (document) documents++;
+		return read('next', false)(document);
+	});
+	await setImmediate();
+	expect.soft(documents).toBe(0);
+	for (const { controller } of blocked) controller.abort();
+	await setImmediate();
+	expect.soft(documents).toBe(1);
+	for (const { pause } of blocked) pause.reject();
+	expect((await Promise.all(blocked.map(({ pending }) => pending))).map((r) => r.status)).toEqual([409, 409]);
+	expect((await next).status).toBe(200);
+	expect(draw).toHaveBeenCalledTimes(1);
+});
+
+it.each(['문서', '저장 직전'])('%s 조회를 보류한 요청을 취소하면 다른 대기자는 조회를 풀기 전에 그림을 받는다', async (phase) => {
+	const pause = pausedRead();
+	const controller = new AbortController();
+	let checks = 0;
+	const first = pictures.serve(request(controller.signal), async (document) => {
+		if (++checks === (phase === '문서' ? 2 : 3)) await pause.wait();
+		return read('same')(document);
+	});
+	const second = pictures.serve(request(), read('same'));
+	await pause.entered;
+	controller.abort();
+	const early = await Promise.race([second, delay(500, null, { ref: false })]);
+	pause.reject();
+	const [cancelled, valid] = await Promise.all([first, second]);
+	expect(early).toBe(valid);
+	expect([cancelled.status, valid.status]).toEqual([409, 200]);
+	expect(draw).toHaveBeenCalledTimes(1);
+	expect(await files()).toHaveLength(1);
 });
 
 const changes = ['취소', '서명', '세대', '종료'].flatMap((action) => [true, false].map((cacheable) => ({ action, cacheable })));
@@ -304,6 +440,28 @@ it('촬영 실패는 저장하지 않고 같은 요청을 다시 찍는다', asy
 	expect(await files()).toEqual([]);
 	expect((await pictures.serve(request(), read('one'))).status).toBe(200);
 	expect(draw).toHaveBeenCalledTimes(2);
+});
+
+it.each(['ENOSPC', 'EACCES'])('캐시 저장 중 %s 오류가 나면 공유 요청 모두 503을 받고 다음 요청은 다시 찍는다', async (code) => {
+	const failure = Object.assign(new Error('그림 저장 실패'), { code });
+	const log = vi.spyOn(console, 'error').mockImplementation(() => {});
+	if (code === 'ENOSPC') vi.mocked(writeFile).mockRejectedValueOnce(failure);
+	else vi.mocked(rename).mockRejectedValueOnce(failure);
+	const responses = await Promise.all([pictures.serve(request(), read('one')), pictures.serve(request(), read('one'))]);
+	for (const response of responses) {
+		expect(response.status).toBe(503);
+		expect(response.headers.get('cache-control')).toBe('no-store');
+		expect(response.headers.get('etag')).toBeNull();
+		expect(await response.text()).not.toContain(code);
+	}
+	expect(log).toHaveBeenCalledWith('썸네일 촬영 실패', failure);
+	expect(draw).toHaveBeenCalledTimes(1);
+	expect(await files()).toEqual([]);
+	const retry = await pictures.serve(request(), read('one'));
+	expect(retry.status).toBe(200);
+	expect(retry.headers.get('x-thumbnail-cache')).toBe('miss');
+	expect(draw).toHaveBeenCalledTimes(2);
+	expect(await files()).toHaveLength(1);
 });
 
 it('마지막으로 읽은 순서와 재시작 때 복원한 순서대로 용량을 지킨다', async () => {

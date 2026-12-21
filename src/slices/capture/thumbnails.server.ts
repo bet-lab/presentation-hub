@@ -16,6 +16,19 @@ type JobKey = string | symbol;
 const fail = (status: number, message: string) => new Response(message, { status, headers: { 'cache-control': 'no-store' } });
 const changed = () => fail(409, '그림을 준비하는 동안 입력이 바뀌었습니다.');
 
+/** 중단할 수 없는 조회는 결과를 기다리지 않는다. 뒤늦은 거절도 race가 받는다. */
+async function readWhileActive<T>(signal: AbortSignal, read: () => Promise<T>): Promise<T | null> {
+	if (signal.aborted) return null;
+	const cancelled = Promise.withResolvers<null>();
+	const cancel = () => cancelled.resolve(null);
+	signal.addEventListener('abort', cancel, { once: true });
+	try {
+		return await Promise.race([read(), cancelled.promise]);
+	} finally {
+		signal.removeEventListener('abort', cancel);
+	}
+}
+
 async function shoot(input: ThumbnailInput, serveMedia: ServeMedia, withPage: WithPage, signal: AbortSignal) {
 	if (input.html === null) throw new Error('캡처 문서가 없습니다.');
 	// 판을 옮긴 뒤에야 쓰임이 정해지는 매체는 이 촬영의 서버가 실제로 내보낸 해시로 확인한다.
@@ -25,6 +38,7 @@ async function shoot(input: ThumbnailInput, serveMedia: ServeMedia, withPage: Wi
 		onMediaSent: sent ? (sha) => sent.add(sha) : undefined
 	});
 	try {
+		signal.throwIfAborted();
 		const cancellable: WithPage = (canvas, run) => withPage(canvas, async (page) => {
 			signal.throwIfAborted();
 			const cancel = () => { void page.close().catch(() => {}); };
@@ -80,7 +94,7 @@ export function createThumbnails(o: {
 	// 캐시 조회는 촬영 차례를 기다리지 않는다. 라이브와 모든 작업 공간을 통틀어 최대 두 페이지만 연다.
 	const queue = new Set<() => void>();
 	let running = 0;
-	let closed = false;
+	const shutdown = new AbortController();
 	const acquire = async (signal: AbortSignal) => {
 		if (signal.aborted) return false;
 		if (running < 2) {
@@ -104,7 +118,7 @@ export function createThumbnails(o: {
 	/** 재사용할 수 없는 요청도 같은 대기열에서 촬영한다. 유효한 요청이 남지 않으면 결과를 버린다. */
 	const draw = async (first: ThumbnailInput, key: JobKey, signal: AbortSignal, waiting: Set<Current>): Promise<Picture | null> => {
 		if (typeof key === 'string') {
-			const cached = await cache.read(key, first.canvas);
+			const cached = await readWhileActive(signal, () => cache.read(key, first.canvas));
 			if (cached) return { bytes: cached, hit: true };
 		}
 		if (!await acquire(signal)) return null;
@@ -112,6 +126,7 @@ export function createThumbnails(o: {
 			const input = await firstCurrent(waiting, true);
 			if (!input || signal.aborted) return null;
 			const picture = await shoot(input, o.serveMedia, browser.withPage, signal);
+			if (signal.aborted) return null;
 			if (typeof key === 'symbol') return picture;
 			const published = await cache.publish(key, picture.bytes, async () =>
 				await firstCurrent(waiting, false) !== null && !signal.aborted);
@@ -125,22 +140,23 @@ export function createThumbnails(o: {
 
 	/** 응답 직전 각 요청의 입력을 다시 확인한다. 재사용할 수 없는 그림에는 조건부 요청을 적용하지 않는다. */
 	const serve = async (request: Request, read: ReadThumbnail): Promise<Response> => {
-		const { signal } = request;
-		if (closed || signal.aborted) return changed();
-		const input = await read(false);
+		// 첫 조회와 작업에서 빠진 뒤의 재검사도 허브 종료와 개별 취소를 함께 따른다.
+		const signal = AbortSignal.any([request.signal, shutdown.signal]);
+		const input = await readWhileActive(signal, () => read(false));
+		if (!input || signal.aborted) return changed();
 		if ('status' in input) return fail(input.status, input.message);
-		const version = await browser.version();
+		const version = await readWhileActive(signal, browser.version);
+		if (version === null || signal.aborted) return changed();
 		// 입력 서명에 잡히지 않는 촬영 절차가 바뀌면 thumbnail-v1의 판을 올린다.
 		const key = input.cacheable
 			? createHash('sha256').update(JSON.stringify(['thumbnail-v1', version, input.signature])).digest('hex')
 			: Symbol();
-		if (closed || signal.aborted) return changed();
 		const current: Current = {
 			invalid: Promise.withResolvers<null>(),
 			async read(document) {
-				if (closed || signal.aborted) return null;
-				const latest = await read(document);
-				if (closed || signal.aborted || 'status' in latest) return null;
+				// 한 대기자의 조회가 멈춰도 다음 대기자 검사는 계속할 수 있어야 한다.
+				const latest = await readWhileActive(signal, () => read(document));
+				if (!latest || signal.aborted || 'status' in latest) return null;
 				if (latest.generation !== input.generation || latest.signature !== input.signature || latest.cacheable !== input.cacheable) return null;
 				return latest;
 			}
@@ -174,7 +190,7 @@ export function createThumbnails(o: {
 			const image = { 'content-type': 'image/png', 'x-thumbnail-engine': version };
 			if (typeof key === 'symbol') {
 				for (const sha of picture.sent ?? []) {
-					if (!await o.verifyMedia(sha) || closed || signal.aborted) return changed();
+					if (!await readWhileActive(signal, () => o.verifyMedia(sha)) || signal.aborted) return changed();
 				}
 				return new Response(new Uint8Array(picture.bytes), {
 					headers: { ...image, 'cache-control': 'no-store', 'x-thumbnail-cache': 'bypass' }
@@ -197,7 +213,7 @@ export function createThumbnails(o: {
 	};
 	let closing: Promise<void> | undefined;
 	const close = async () => {
-		closed = true;
+		shutdown.abort();
 		for (const job of jobs.values()) job.stop.abort();
 		await browser.close();
 		await Promise.allSettled([...jobs.values()].map((job) => job.result));
@@ -207,7 +223,7 @@ export function createThumbnails(o: {
 			try {
 				return await serve(request, read);
 			} catch (error) {
-				if (closed || request.signal.aborted) return changed();
+				if (shutdown.signal.aborted || request.signal.aborted) return changed();
 				console.error('썸네일 촬영 실패', error);
 				return fail(503, '그림을 만들지 못했습니다.');
 			}

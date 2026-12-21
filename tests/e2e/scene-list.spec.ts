@@ -80,6 +80,8 @@ test('장면 그림 하나가 실패해도 그 단추로 같은 무대에 장면
 	await expect(items.locator('[data-picture="drawn"]')).toHaveCount(8);
 	const chart = page.getByRole('button', { name: 'chart', exact: true });
 	await expect(chart.locator('[data-picture="failed"] svg')).toBeVisible();
+	await expect(chart).toHaveAccessibleDescription('미리보기를 그리지 못했습니다');
+	await expect(sceneItem(page, FIRST)).toHaveAccessibleDescription('');
 	await expect(chart).toHaveCSS('height', '60px');
 	const first = sceneItem(page, FIRST).locator('img');
 	await expect(first).toHaveCSS('width', '80px');
