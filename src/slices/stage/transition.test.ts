@@ -104,7 +104,8 @@ describe('전환의 모습', () => {
 			const crossfade = plain(lookAt(new CrossfadeEnter(), new NoSource(), t));
 			// 짝이 없는 이어 가기
 			expect(plain(lookAt(new ContinueEnter(), new NoSource(), t)), `continue t=${t}`).toEqual(crossfade);
-			// morph 과 모르는 종류(wipe)는 편 덱을 읽을 때 모두 OtherEnter 가 된다(아래 「편 덱의 전환 읽기」)
+			// 모핑은 두 배경을 교차시키고 앵커가 있으면 그 위에서 따로 움직인다.
+			expect(plain(lookAt(new MorphEnter([]), SOURCE, t)), `morph t=${t}`).toEqual(crossfade);
 			expect(plain(lookAt(new OtherEnter(), SOURCE, t)), `그 밖 t=${t}`).toEqual(crossfade);
 		}
 	});
@@ -298,6 +299,29 @@ const looksOf = (draws: readonly SegmentDraw[]): unknown[] => draws.map((draw) =
 const straight: Bend = (_ease, t) => t;
 
 describe('프레임의 구간마다의 모습', () => {
+	it('모핑 중 임의의 재생 시각과 진행도에서도 두 구간의 기준 입력과 쪽 틀이 일정하다', () => {
+		const plan = readPlan({
+			canvas: { w: 1280, h: 720 }, theme: 'default',
+			segments: ['cut', 'morph'].map((kind) => segmentJson({ scene: 'board', seed: 3, kind, continueFrom: null })),
+			stops: [
+				{ segment: 0, progress: 0, at: 0, pageFrame: null },
+				{ segment: 0, progress: 0.6, at: 1, pageFrame: { page: 2, source: '앞' } },
+				{ segment: 1, progress: 0.2, at: 3, pageFrame: { page: 3, source: '뒤' } },
+				{ segment: 1, progress: 0.9, at: 4, pageFrame: null }
+			]
+		});
+		if (plan instanceof PlanRejected) throw new Error(plan.detail.text);
+		let seed = 345;
+		for (let i = 0; i < 64; i += 1) {
+			seed = (Math.imul(1664525, seed) + 1013904223) >>> 0;
+			const t = seed / 2 ** 32;
+			const frame = frameOf({ stop: 2, t, time: 3 + t, transition: { from: 0, t } });
+			const draws = frameSegments(plan, frame, progressOf(t), straight, Mode.present());
+			expect(draws.map(({ input }) => [input.progress.value, input.time.seconds])).toEqual([[0.6, 1], [0.2, 3]]);
+			expect(draws.map(({ pageFrame }) => pageFrame)).toEqual(plan.stops.slice(1, 3).map((stop) => stop.pageFrame));
+		}
+	});
+
 	// 구간 넷. 구간 2 는 구간 0 을 원본으로 이어 가고(씨앗이 같다), 구간 3 은 교차로 들어온다
 	const plan = planOf([
 		segmentJson({ scene: 'board', seed: 7, kind: 'cut', continueFrom: null }),

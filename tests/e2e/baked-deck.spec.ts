@@ -128,17 +128,18 @@ async function sendDuplicate(presenter: Page): Promise<void> {
 	}));
 }
 
-/** 구간 사이를 지나갈 때 실제 그린 첫 겹침을 기록한다. 이어 가기의 아래층과 교차 전환의 위층을 가른다. */
+/** 구간 사이를 지나갈 때 실제 그린 첫 겹침을 기록한다. 이어 가기의 아래층과 실제 모핑에서만 생기는 제목 합성층을 가른다. */
 async function layerOnNext(page: Page): Promise<string | null> {
 	await page.evaluate(() => {
 		const observer = new MutationObserver(() => {
 			const stage = document.querySelector<HTMLElement>('.ph-stage:not([inert])');
 			if (!stage?.style.zIndex) return;
+			if (stage.style.zIndex === '2' && document.querySelectorAll('.ph-morph [data-morph-anchor="heading"][data-morph-side]').length !== 2) return;
 			document.body.dataset.layer = stage.style.zIndex;
 			observer.disconnect();
 		});
 		delete document.body.dataset.layer;
-		observer.observe(document.body, { subtree: true, attributes: true, attributeFilter: ['style', 'inert'] });
+		observer.observe(document.body, { subtree: true, childList: true, attributes: true, attributeFilter: ['style', 'inert'] });
 	});
 	await page.keyboard.press('ArrowRight');
 	await ready(page);
@@ -161,7 +162,7 @@ for (const mode of ['inline', 'folder'] as const) {
 			await work?.cleanup();
 		});
 
-		test('아홉 자리를 왕복하고 교차와 이어 가기를 그리며 건너뛴 자리의 해시로 다시 열린다', async ({ page }) => {
+		test('아홉 자리를 왕복하고 모핑과 이어 가기를 그리며 건너뛴 자리의 해시로 다시 열린다', async ({ page }) => {
 			const check = await offline(page, demo);
 			await expect(page).toHaveTitle('작은 규칙이 만드는 무늬');
 			expect(await page.evaluate(() => window.__deck.stops())).toBe(9);
@@ -173,6 +174,7 @@ for (const mode of ['inline', 'folder'] as const) {
 				if (step === 4 || step === 6) expect(await layerOnNext(page)).toBe(step === 4 ? '2' : '1');
 				else if (step > 0) await page.keyboard.press(step < 9 ? 'ArrowRight' : 'ArrowLeft');
 				await at(page, target);
+				await expect(page.locator('.ph-morph')).toHaveCount(0);
 				await expect(live.locator('h1, h2')).toHaveText(HEADINGS[target] ?? '');
 				const pan = await live.locator('section').evaluate((section) => section.style.getPropertyValue('--scene-pan'));
 				expect(pan === '' ? null : Number(pan)).toBe(PAN[target]);

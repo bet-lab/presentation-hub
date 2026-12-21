@@ -3,6 +3,7 @@ import {
 	FLOW,
 	abs,
 	deckMessage,
+	deferred,
 	fakePlayback,
 	fakeScene,
 	flush,
@@ -14,7 +15,8 @@ import {
 	start,
 	stops,
 	themeRoot,
-	type Harness
+	type Harness,
+	type Input
 } from './deck-player-harness.client.ts';
 import type { TimelineJson } from './ports.ts';
 
@@ -111,6 +113,7 @@ describe('전환을 그린다', () => {
 		expect(layer(h, 'b')).toMatchObject({ opacity: '', order: '1', inert: false });
 		await tick(h, 16);
 		await tick(h, 250);
+		expect(h.replies).toContainEqual(expect.objectContaining({ type: 'transition', requested: 'continue', actual: 'continue' }));
 		expect(layer(h, 'a')).toMatchObject({ opacity: '0.75', order: '2' });
 		expect(layer(h, 'b')).toMatchObject({ opacity: '', order: '1' });
 	});
@@ -120,6 +123,7 @@ describe('전환을 그린다', () => {
 		['덱을 편 쪽이 짝을 짓지 않은 이어 가기', entering({ kind: 'continue' })]
 	])('%s 은 교차로 그린다', async (_name, deck) => {
 		const h = await crossing(deck);
+		expect(h.replies).toContainEqual(expect.objectContaining({ type: 'transition', requested: 'continue', actual: 'crossfade', reason: expect.any(String) }));
 		await tick(h, 16);
 		await tick(h, 250);
 		expect(layer(h, 'a')).toMatchObject({ opacity: '', order: '1' });
@@ -148,8 +152,8 @@ describe('전환을 그린다', () => {
 		}
 	});
 
-	it.each(['morph', 'wipe'])('아직 그리지 않는 전환 %s 는 교차로 그린다', async (kind) => {
-		const h = await crossing(entering({ kind }));
+	it('모르는 전환은 교차로 그린다', async () => {
+		const h = await crossing(entering({ kind: 'wipe' }));
 		await tick(h, 16);
 		await tick(h, 250);
 		expect(layer(h, 'a')).toMatchObject({ opacity: '', order: '1' });
@@ -326,5 +330,212 @@ describe('전환 도중의 다음', () => {
 			{ type: 'stop', seq: 1, at: 1 },
 			{ type: 'stop', seq: 1, at: 3 }
 		]);
+	});
+});
+
+/** 실제 그림에는 heading 이 없다. 수집을 기다린 뒤 교차로 갈 때도 기준 그림과 시계가 유지돼야 한다. */
+const morph: TimelineJson = {
+	...FLOW,
+	segments: entering({ kind: 'morph' }).segments.map((segment, i) => i === 1 ? { ...segment, morphCandidates: ['heading'] } : segment)
+};
+
+/** 들어오는 기준 그림에서만 준비를 늦춘다. 활성·대기 화면의 그리기는 별개다. */
+async function waitingForEntry() {
+	const entry = deferred<void>();
+	const b = fakeScene('b');
+	const h = start({
+		heldFrames: true, playback: fakePlayback({ flowing: true }), expandDeck: () => morph,
+		chunks: {
+			[abs(`${GEN}/scenes/a.js`)]: fakeScene('a'),
+			[abs(`${GEN}/scenes/b.js`)]: {
+				...b,
+				mount(target: HTMLElement, input: Input) {
+					const mounted = b.mount(target, input);
+					return {
+						...mounted,
+						update(next: Input) {
+							mounted.update(next);
+							if (next.phase === 'entering') return entry.promise;
+						}
+					};
+				}
+			}
+		}
+	});
+	h.send(deckMessage(1));
+	await passFrames(h);
+	h.send(key('ArrowRight'));
+	await flush();
+	return { h, entry };
+}
+
+/** 도착 답과 별도로 보낸 실제 전환 선택만 고른다. */
+const reports = (h: Harness) => h.replies.filter((reply) => typeof reply === 'object' && reply !== null && 'type' in reply && reply.type === 'transition');
+
+describe('모핑의 두 기준 화면과 재생 시계', () => {
+	it('오래 머문 앞 구간을 마지막 기준 시각으로 되돌리고 두 장면의 입력을 고정한다', async () => {
+		const h = start({ heldFrames: true, playback: fakePlayback({ flowing: true }), expandDeck: () => morph });
+		h.send(deckMessage(1, { at: 0 }));
+		await passFrames(h);
+		h.send(key('ArrowRight'));
+		await tick(h, 16);
+		await tick(h, 800);
+		await passFrames(h);
+		await tick(h, 500);
+		expect(lastInput(h, 'a')?.time).toBeGreaterThan(1.2);
+		h.send(key('ArrowRight'));
+		await passFrames(h);
+		const before = h.updates.length;
+		await tick(h, 16);
+		await tick(h, 500);
+		expect(layer(h, 'b')?.opacity).toBe('0.5');
+		expect(lastInput(h, 'a')).toMatchObject({ time: 0.8, phase: 'leaving', progress: 0.5 });
+		expect(lastInput(h, 'b')).toMatchObject({ time: 2.25, phase: 'entering', progress: 1 });
+		expect(h.updates).toHaveLength(before);
+		expect(reports(h)).toEqual([expect.objectContaining({
+			seq: 1, move: 3, segment: 's2', requested: 'morph', actual: 'crossfade', matched: [],
+			excluded: [expect.objectContaining({ name: 'heading', reason: expect.any(String) })]
+		})]);
+		await tick(h, 500);
+		await passFrames(h);
+		expect(lastInput(h, 'b')).toMatchObject({ phase: 'active' });
+		expect(stops(h.replies).at(-1)).toMatchObject({ at: 2 });
+	});
+
+	it('시작 전 준비와 글꼴 뒤 프레임 둘은 전환의 1초를 깎지 않는다', async () => {
+		const { h, entry } = await waitingForEntry();
+		await tick(h, 4000);
+		await tick(h, 4000);
+		expect(stops(h.replies)).toHaveLength(1);
+		expect(layer(h, 'b')?.opacity).toBe('0');
+		entry.resolve();
+		await flush();
+		await tick(h, 10);
+		expect(reports(h)).toEqual([]);
+		await tick(h, 10);
+		expect(reports(h)).toHaveLength(1);
+		await tick(h, 1000);
+		await tick(h, 250);
+		expect(layer(h, 'b')?.opacity).toBe('0.25');
+	});
+
+	it.each(['거절', '한도'])('준비 %s 때 그린 두 구간으로 교차하고 도착 그림은 다시 판단한다', async (why) => {
+		const { h, entry } = await waitingForEntry();
+		if (why === '거절') entry.reject(new Error('영상 탐색 실패'));
+		else h.fire(15_000);
+		await flush();
+		await tick(h, 16);
+		await tick(h, 500);
+		expect(layer(h, 'a')?.order).toBe('1');
+		expect(layer(h, 'b')?.opacity).toBe('0.5');
+		expect(reports(h)).toEqual([expect.objectContaining({ actual: 'crossfade', reason: expect.stringContaining(why === '거절' ? '영상 탐색 실패' : '15초') })]);
+		await tick(h, 500);
+		await passFrames(h);
+		entry.reject(new Error('끝난 입력'));
+		await flush();
+		expect(stops(h.replies).at(-1)).toMatchObject({ at: 2 });
+		expect(layer(h, 'b')?.inert).toBe(false);
+	});
+
+	it.each(['ArrowRight', 'ArrowLeft', '숨김', '교체', '닫기'])('준비 중 %s 직후 전환과 늦은 거절을 버린다', async (action) => {
+		const { h, entry } = await waitingForEntry();
+		if (action === '닫기') h.close();
+		else if (action === '교체') h.send(deckMessage(2, { at: 0 }));
+		else if (action === '숨김') {
+			h.setHidden(true);
+			expect(h.timers()).toEqual([]);
+			h.setHidden(false);
+		} else h.send(key(action));
+		await passFrames(h);
+		entry.reject(new Error('지난 전환'));
+		await flush();
+		expect(reports(h)).toEqual([]);
+		expect(h.timers()).toEqual([]);
+		expect(h.replies).not.toContainEqual(expect.objectContaining({ type: 'stop-failed' }));
+		if (action === '닫기') expect(h.root.children).toHaveLength(0);
+		else {
+			const at = action === 'ArrowLeft' ? 1 : action === '교체' ? 0 : 2;
+			expect(stops(h.replies)).toEqual([expect.objectContaining({ at: 1 }), expect.objectContaining({ at })]);
+			expect(layer(h, at === 2 ? 'b' : 'a')?.inert).toBe(false);
+		}
+	});
+});
+
+describe('모핑 준비와 도착 준비의 범위', () => {
+	it('두 기준 구간의 청크·스타일·문서 글꼴까지 기다리고, 셋째 구간 청크는 도착 준비에서만 기다린다', async () => {
+		const second = morph.segments[1];
+		if (!second) throw new Error('둘째 구간이 필요하다');
+		const timeline: TimelineJson = {
+			...morph,
+			segments: [...morph.segments, { ...second, id: 'later', scene: 'c' }],
+			stops: [...morph.stops, { segment: 2, at: 0, progress: 0, dur: 0, ease: 'linear', autoAfter: null, pageFrame: null }]
+		};
+		const next = deferred<void>();
+		const style = deferred<void>();
+		const fonts = deferred<void>();
+		const later = deferred<void>();
+		const h = start({
+			heldFrames: true, playback: fakePlayback({ flowing: true }), expandDeck: () => timeline,
+			chunks: Object.fromEntries(['a', 'b', 'c'].map((name) => [abs(`${GEN}/scenes/${name}.js`), fakeScene(name)])),
+			chunk: (url, real) => {
+				if (url.endsWith('/b.js')) return next.promise.then(() => real);
+				if (url.endsWith('/c.js')) return later.promise.then(() => real);
+			},
+			styleLoaded: (link) => link.dataset.sceneStyle === 'b' ? style.promise : Promise.resolve(),
+			fontsReady: () => fonts.promise
+		});
+		h.send(deckMessage(1, { scenes: {
+			a: { js: `${GEN}/scenes/a.js`, css: [] },
+			b: { js: `${GEN}/scenes/b.js`, css: [`${GEN}/assets/b.css`] },
+			c: { js: `${GEN}/scenes/c.js`, css: [] }
+		} }));
+		await flush();
+		h.send(key('ArrowRight'));
+		await passFrames(h);
+		expect(h.imported).toContain(abs(`${GEN}/scenes/c.js`));
+		expect(layer(h, 'a')?.order).toBe('1');
+		for (const request of [next, style, fonts]) {
+			expect(reports(h)).toEqual([]);
+			expect(h.playback.events.filter((e) => 'tick' in e)).toHaveLength(0);
+			request.resolve();
+			await passFrames(h);
+		}
+		expect(reports(h)).toHaveLength(1);
+		await tick(h, 16);
+		await tick(h, 1000);
+		await passFrames(h);
+		expect(stops(h.replies)).toEqual([]);
+		later.resolve();
+		await passFrames(h);
+		expect(stops(h.replies)).toEqual([{ type: 'stop', seq: 1, at: 2 }]);
+	});
+
+	it('올린 장면의 첫 그림이 실패하면 두 화면을 교차해도 도착의 ready는 구간 이름과 함께 거절된다', async () => {
+		const first = deferred<void>();
+		const b = fakeScene('b');
+		const h = start({
+			heldFrames: true, playback: fakePlayback({ flowing: true }), expandDeck: () => morph,
+			chunks: {
+				[abs(`${GEN}/scenes/a.js`)]: fakeScene('a'),
+				[abs(`${GEN}/scenes/b.js`)]: {
+					...b,
+					mount: (target: HTMLElement, input: Input) => ({ ...b.mount(target, input), ready: first.promise })
+				}
+			}
+		});
+		h.send(deckMessage(1));
+		await flush();
+		h.send(key('ArrowRight'));
+		await flush();
+		first.reject(new Error('첫 그림 실패'));
+		await flush();
+		await tick(h, 16);
+		await tick(h, 500);
+		expect(layer(h, 'b')?.opacity).toBe('0.5');
+		const failed = expect(h.deck.ready()).rejects.toMatchObject({ name: 'ready-failed', message: expect.stringMatching(/s2.*첫 그림 실패/) });
+		await tick(h, 500);
+		await passFrames(h);
+		await failed;
+		expect(stops(h.replies)).toEqual([]);
 	});
 });

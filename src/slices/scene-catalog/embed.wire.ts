@@ -73,18 +73,39 @@ export function themeMessage(theme: string): ThemeMessageJson {
 
 // ---------- 플레이어 → 허브 ----------
 
+/** 들어오는 구간의 실제 전환. 이동마다 한 번 보내며 정지 자리 도착이나 준비 실패의 답과 구분한다. */
+export type TransitionJson = {
+	type: 'transition';
+	seq: number;
+	move: number;
+	segment: string;
+	requested: 'morph' | 'continue';
+	actual: 'morph' | 'continue' | 'crossfade';
+	matched: string[];
+	excluded: { name: string; reason: string }[];
+	reason: string | null;
+};
+
 /**
  * deck 과, 지금 덱에 대한 key·theme 의 답. key·theme 의 답도 지금 덱의 seq 로 온다. 같은 seq 의 stop 이 여럿 오므로
  * 마지막 stop 이 지금 자리다. theme-unavailable·font-unavailable 은 그 자리의 stop 보다 먼저 온다
  */
 export type EmbedReplyJson =
+	| TransitionJson
 	| { type: 'stop'; seq: number; at: number }
 	| { type: 'theme-unavailable'; seq: number; theme: string }
 	| { type: 'font-unavailable'; seq: number; theme: string; fonts: string[] }
 	| { type: 'deck-rejected'; seq: number; message: string }
 	| { type: 'stop-failed'; seq: number; at: number; message: string };
 
+const counter = v.pipe(v.number(), v.safeInteger(), v.minValue(0));
+const text = v.pipe(v.string(), v.nonEmpty());
 const ReplyShape = v.variant('type', [
+	v.object({
+		type: v.literal('transition'), seq: counter, move: counter, segment: text,
+		requested: v.picklist(['morph', 'continue']), actual: v.picklist(['morph', 'continue', 'crossfade']),
+		matched: v.array(text), excluded: v.array(v.object({ name: text, reason: text })), reason: v.nullable(text)
+	}),
 	v.object({ type: v.literal('stop'), seq: v.number(), at: v.number() }),
 	v.object({ type: v.literal('theme-unavailable'), seq: v.number(), theme: v.string() }),
 	v.object({ type: v.literal('font-unavailable'), seq: v.number(), theme: v.string(), fonts: v.array(v.string()) }),
@@ -95,5 +116,15 @@ const ReplyShape = v.variant('type', [
 /** 플레이어의 답. load 의 답(mounted·failed)과 꼴이 맞지 않는 것은 null 이다 */
 export function readEmbedReply(data: unknown): EmbedReplyJson | null {
 	const result = v.safeParse(ReplyShape, data);
-	return result.success ? result.output : null;
+	if (!result.success) return null;
+	const reply = result.output;
+	if (reply.type === 'transition') {
+		if (reply.actual !== 'crossfade' && reply.actual !== reply.requested) return null;
+		if ((reply.actual === 'crossfade') !== (reply.reason !== null)) return null;
+		if ((reply.actual === 'morph') !== (reply.matched.length > 0)) return null;
+		if (reply.requested === 'continue' && reply.excluded.length > 0) return null;
+		const names = [...reply.matched, ...reply.excluded.map((item) => item.name)];
+		if (new Set(names).size !== names.length) return null;
+	}
+	return reply;
 }
