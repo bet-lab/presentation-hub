@@ -114,21 +114,23 @@ export function inspectWriterHook(tree: WriterCheckout): string | null {
 
 /**
  * Git의 훅 전달 경로와 브랜치·관리 경로를 먼저 확인한 워크트리에만 쓴다. 기존 파일과 충돌하면 두 파일을 모두
- * 그대로 두고 사유를 돌려준다. 설치 도중 끊겼다면 다음 호출이 없는 파일만 채운다.
+ * 그대로 두고 사유를 돌려준다. 공용 훅과 폴더를 설치할 권한은 정상 시작에만 있다.
  */
 export async function installWriterHook(
 	tree: WriterCheckout, checkTrees: () => void, recheck: () => Promise<string | null>,
-	mode: 'install' | 'inspect' = 'install'
+	mode: 'install' | 'mark' | 'inspect'
 ): Promise<string | null> {
 	if (mode === 'inspect') return inspectWriterHook(tree);
 	const { hooks, hook, marker } = installation(tree);
 	const marked = installed(marker);
 	if (marked === false) return invalidMarker;
-	try {
+	if (mode === 'install') {
 		checkTrees();
-		mkdirSync(hooks);
-	} catch (error) {
-		if (!(error instanceof Error && 'code' in error && error.code === 'EEXIST')) throw error;
+		try {
+			mkdirSync(hooks);
+		} catch (error) {
+			if (!(error instanceof Error && 'code' in error && error.code === 'EEXIST')) throw error;
+		}
 	}
 	if (realpathSync.native(hooks) !== hooks) return 'Git 훅 폴더가 링크라서 서버 쓰기를 껐습니다.';
 	const before = lstatSync(hooks, { bigint: true });
@@ -141,7 +143,7 @@ export async function installWriterHook(
 	};
 	verify();
 	const active = installed(hook);
-	if (active === false) return invalidHook;
+	if (active === false || (active === null && mode === 'mark')) return invalidHook;
 	if (active === null) {
 		publish(hook, verify);
 		if (!installed(hook)) return invalidHook;

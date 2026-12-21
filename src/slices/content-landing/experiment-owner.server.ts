@@ -241,7 +241,7 @@ export function createExperimentOwner(hubRoot: string, ports: ExperimentOwnerPor
 				if (record(live, name) !== raw || revision(live, name) !== version) throw new Error('소유 기록이 바뀌었습니다.');
 			};
 			/** 방금 만든 실험에만 표시를 설치한다. 준비 재시도와 인계도 기존 허가를 검사만 한다. */
-			const authorize = async (mode: 'install' | 'inspect') => {
+			const authorize = async (mode: 'mark' | 'inspect') => {
 				confirm();
 				const writer = await prepareWriter({ hubRoot, contentRoot: live.root, experiment: { root, branch: name } }, {
 					readCheckout: async (path) => {
@@ -249,13 +249,13 @@ export function createExperimentOwner(hubRoot: string, ports: ExperimentOwnerPor
 						confirm();
 						return result;
 					}
-				}, mode);
+				}, mode === 'mark' ? { confirmExperiment: confirm } : 'inspect');
 				confirm();
 				if ('message' in writer) return writer;
 				if (writer.gitDir !== site.gitDir || writer.commonDir !== live.commonDir) return { message: problem };
 				return writer;
 			};
-			let tree = await authorize(fresh ? 'install' : 'inspect');
+			let tree = await authorize(fresh ? 'mark' : 'inspect');
 			if ('message' in tree) return tree;
 			const permitted = await bindWriter(tree);
 			if (take) {

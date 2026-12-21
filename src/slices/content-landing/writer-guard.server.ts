@@ -157,7 +157,7 @@ async function stillCurrent(tree: WriterCheckout, path: string): Promise<boolean
  * 확인한 뒤에만 받으며, 작업 공간 목록에 있다는 이유로 지정하지 않는다. 실패하면 읽기 전용 사유를 돌려준다.
  */
 export async function prepareWriter(
-	roots: WriterRoots, ports: WriterPorts, mode: 'install' | 'inspect' = 'install'
+	roots: WriterRoots, ports: WriterPorts, mode: 'install' | 'inspect' | { confirmExperiment: () => void } = 'install'
 ): Promise<WriterCheckout | WriterReadOnly> {
 	let checking = '허브의 Git 최상위와 공용 디렉터리';
 	try {
@@ -203,9 +203,15 @@ export async function prepareWriter(
 		const refused = await checkTarget(trees);
 		if (refused) return refused;
 		checking = 'pre-commit 훅과 워크트리의 쓰기 표시';
-		const verify = () => anchors.forEach(checkAnchor);
+		// 새 실험은 라이브의 기존 권한을 전제로 자기 표시만 설치한다. 마지막 Git 조회 뒤에도 인계를 확인한다.
+		if (typeof mode === 'object' && target === live) return { message: '표시할 실험 워크트리가 없습니다.' };
+		const verify = () => {
+			anchors.forEach(checkAnchor);
+			if (typeof mode === 'object') mode.confirmExperiment();
+		};
 		verify();
-		const problem = await installWriterHook(target, verify, async () => (await checkTarget(trees))?.message ?? null, mode);
+		const problem = await installWriterHook(target, verify, async () => (await checkTarget(trees))?.message ?? null,
+			typeof mode === 'object' ? 'mark' : mode);
 		if (problem) return { message: problem };
 		const experiment = target === live ? undefined : { root: target.root, branch: target.branch };
 		prepared.set(target, { roots: { hubRoot, contentRoot: content, experiment }, ports, hub: identity, anchors });

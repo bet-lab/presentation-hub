@@ -1,5 +1,7 @@
 /** 격리한 실제 Git 리포에서 허브가 만든 작업 사본과 직접 만든 작업 공간을 구별한다. */
 import { execFile } from 'node:child_process';
+import { tracingChannel } from 'node:diagnostics_channel';
+import { existsSync, renameSync } from 'node:fs';
 import { cp, lstat, mkdir, readFile, readdir, realpath, rename, symlink, unlink, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { promisify } from 'node:util';
@@ -473,4 +475,47 @@ it('저장 후보를 기다리는 인계는 저장 중 다시 고친 파일까�
 	expect((await inWriteQueue(() => saveExperiment(tree, first.head))).problem).toBeNull();
 	expect(accepted(await inWriteQueue(() => owner.take(live, tree.name, 'hub'))).owner).toBe('hub');
 	expect(await git('show', tree.name + ':note')).toBe('두 번째 편집');
+});
+
+it.each(['공용 훅', '훅 폴더', '라이브 표시', '실험 등록'])('새 실험의 마지막 Git 조회 도중 %s 해제 시 새 쓰기 표시를 설치하지 않는다', async (loss) => {
+	const ctx = await setup();
+	const { live, open, parent, git, head } = ctx;
+	const name = 'revoked';
+	const root = join(parent, name);
+	const hook = join(live.commonDir, 'hooks/pre-commit');
+	const registry = join(live.commonDir, 'presentation-hub-experiments', name);
+	const removed = loss === '공용 훅' ? hook : loss === '훅 폴더' ? join(live.commonDir, 'hooks') :
+		loss === '라이브 표시' ? join(live.gitDir, 'presentation-hub-writer') : registry;
+	const saved = removed + '.saved';
+	const prepare = vi.fn(async () => true);
+	const owner = open({ prepare });
+	type Spawn = { options: { file: string; args: string[] } };
+	const trace = tracingChannel<Spawn>('child_process.spawn');
+	let revoked = false;
+	const observer = {
+		start({ options: { file, args } }: Spawn) {
+			if (revoked || file !== 'git' || !args.includes(root) ||
+				!args.includes('--git-path') || !args.includes('hooks/pre-commit') || !args.includes('--symbolic-full-name')) return;
+			renameSync(removed, saved);
+			revoked = true;
+		}
+	};
+	trace.subscribe(observer);
+	const result = await inWriteQueue(() => owner.take(live, name)).finally(() => trace.unsubscribe(observer));
+	expect(revoked).toBe(true);
+	const gitDir = await gitText(root, ['rev-parse', '--absolute-git-dir']);
+	const marker = join(gitDir, 'presentation-hub-writer');
+	const headAtLoss = await git('rev-parse', name);
+	const pending = JSON.parse(await readFile(removed === registry ? saved : registry, 'utf8'));
+	expect({
+		refused: 'message' in result, reinstalled: existsSync(removed), marked: existsSync(marker),
+		prepared: prepare.mock.calls.length, editorLinks: existsSync(join(root, '.hub')), owner: pending.owner
+	}).toEqual({ refused: true, reinstalled: false, marked: false, prepared: 0, editorLinks: false, owner: headAtLoss });
+	expect(await git('rev-parse', 'main')).toBe(head);
+	expect(await gitText(root, ['status', '--porcelain'])).toBe('');
+	await rename(saved, removed);
+	await blocked(ctx, name);
+	expect(existsSync(marker)).toBe(false);
+	expect(await git('rev-parse', name)).toBe(headAtLoss);
+	expect(accepted(await inWriteQueue(() => owner.take(live, 'fresh'))).owner).toBe('files');
 });
