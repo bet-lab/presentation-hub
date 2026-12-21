@@ -87,3 +87,33 @@ it('글이 없으면 바탕과 다른 픽셀의 개수와 경계를 따로 잰�
 	expect(mixed.measurements.layout?.margins?.left).toEqual({ source: 'pdf', value: 120, spread: 0 });
 	expect(mixed.pages[0]).toEqual(pages[0]);
 });
+
+it('여러 쪽의 계열 순서를 섞어 한 번도 없던 순서를 만들지 않는다. 숫자 폭 근거가 모자라면 비운다', () => {
+	const chart = (colors: string[], labels: TextRun[]) => page([
+		run('변화', 48, 60, 50, 90), ...labels
+	], {
+		lines: [
+			{ x1: 160, y1: 480, x2: 800, y2: 480, box: { x: 160, y: 480, width: 640, height: 0 },
+				color: '#202020', thickness: 2, area: 1280 },
+			{ x1: 160, y1: 480, x2: 160, y2: 180, box: { x: 160, y: 180, width: 0, height: 300 },
+				color: '#202020', thickness: 2, area: 600 }
+		],
+		fills: colors.map((color, i) => ({ color, area: 1600, box: { x: 200 + 100 * i, y: 400, width: 20, height: 80 } }))
+	});
+	const red = '#cc0000', green = '#00cc00', blue = '#0000cc';
+	const one = run('11', 18, 140, 280, 10), two = run('22', 18, 130, 350, 20);
+	const a = chart([red, green], [one, two]), b = chart([green, blue], [one]), c = chart([green, red], [two]);
+	expect(summarize(a).measurements.chart?.tabular?.value).toBe(false);
+	expect(summarize(b).measurements.chart?.tabular).toBeUndefined();
+	const bars = summarize(a, b, c).measurements.chart?.bars;
+	expect(bars?.map((r) => r.value)).toEqual([red, green]);
+	expect(bars?.map((r) => r.spread)).toEqual([2 / 3, 2 / 3]);
+});
+
+it('같은 높이에서 오른쪽 단에 한 줄만 있어도 그 열과 들여쓰기를 구별한다', () => {
+	const p = page([
+		run('가', 20, 100, 180, 180), run('나', 20, 100, 220, 170), run('다', 20, 116, 260, 100),
+		run('라', 20, 480, 180, 160)
+	]);
+	expect(p.printed?.columns.map((b) => [b.x, b.right, b.bottom])).toEqual([[100, 280, 280], [480, 640, 200]]);
+});
