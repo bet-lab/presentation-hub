@@ -14,6 +14,8 @@ export type BakeQueue = {
 	invalidate(id: string): void;
 	/** 삭제한 덱의 예약을 지우고 도는 작업도 무효로 한다. */
 	cancel(id: string): void;
+	/** 다른 작업의 잠금을 오래 기다리는 덱에만 안내를 표시한다. */
+	lockWarning(id: string): string | undefined;
 	/** 대기·재시도·취소 중인 작업까지 다 끝나면 풀린다. */
 	idle(): Promise<void>;
 	/** 새 일을 받지 않고 예약을 걷은 뒤 실행 중인 작업을 취소하고 종료를 기다린다. */
@@ -22,6 +24,8 @@ export type BakeQueue = {
 
 const FIRST_RETRY_MS = 1000;
 const MAX_RETRY_MS = 30_000;
+const LONG_WAIT_MS = 5 * 60_000;
+const LOCK_WARNING = '굽기 잠금을 5분 이상 기다려 자동 재시도 중입니다. 같은 캐시를 쓰는 다른 굽기 작업을 확인하세요.';
 
 /** run 은 정리까지 마치고 반환한다. 잠금 경합만 'busy'로 돌려주면 이 덱만 간격을 늘려 다시 시도한다. */
 export function createBakeQueue(o: {
@@ -34,6 +38,7 @@ export function createBakeQueue(o: {
 	const timers = new Map<string, ReturnType<typeof setTimeout>>();
 	// 기다린 차례대로 실행한다. 값은 이 시도도 잠금을 못 얻었을 때 기다릴 시간이다.
 	const ready = new Map<string, number>();
+	const waiting = new Map<string, number | 'reported'>();
 	const idlers: (() => void)[] = [];
 
 	/** 대기열을 비웠어도 취소 중인 실행이 있으면 기다린다. */
@@ -50,6 +55,7 @@ export function createBakeQueue(o: {
 		clearTimeout(timers.get(id));
 		timers.delete(id);
 		ready.delete(id);
+		waiting.delete(id);
 	};
 
 	/** 대기가 끝난 덱만 줄 끝에 세운다. 다른 덱을 굽는 동안에도 대기 시간은 흐른다. */
@@ -72,6 +78,17 @@ export function createBakeQueue(o: {
 		}
 	};
 
+	/** 첫 거절부터 시간을 잰다. 오래 걸려도 잠금은 건드리지 않고 같은 간격으로 재시도한다. */
+	const retryBusy = (id: string, retry: number): void => {
+		schedule(id, retry, Math.min(retry * 2, MAX_RETRY_MS));
+		const since = waiting.get(id);
+		if (since === undefined) waiting.set(id, performance.now());
+		else if (since !== 'reported' && performance.now() - since >= LONG_WAIT_MS) {
+			waiting.set(id, 'reported');
+			report(id, new Error(LOCK_WARNING));
+		}
+	};
+
 	/** Map 순회는 실행 중에 뒤에 붙은 덱도 이어서 굽는다. 취소 뒤 늦게 온 경합·실패는 버린다. */
 	const drain = async (): Promise<void> => {
 		if (active !== null) return;
@@ -83,9 +100,14 @@ export function createBakeQueue(o: {
 			const isCurrent = (): boolean => active?.stop === stop && !stop.signal.aborted;
 			try {
 				const result = await o.run({ id, signal: stop.signal, shutdown: shutdown.signal, isCurrent });
-				if (result === 'busy' && isCurrent()) schedule(id, retry, Math.min(retry * 2, MAX_RETRY_MS));
+				if (!isCurrent()) continue;
+				if (result === 'busy') retryBusy(id, retry);
+				else waiting.delete(id);
 			} catch (error) {
-				if (isCurrent()) report(id, error);
+				if (isCurrent()) {
+					waiting.delete(id);
+					report(id, error);
+				}
 			} finally {
 				active = null;
 			}
@@ -105,12 +127,14 @@ export function createBakeQueue(o: {
 			if (active?.id === id) active.stop.abort();
 			settle();
 		},
+		lockWarning: (id) => waiting.get(id) === 'reported' ? LOCK_WARNING : undefined,
 		idle,
 		close() {
 			shutdown.abort();
 			for (const timer of timers.values()) clearTimeout(timer);
 			timers.clear();
 			ready.clear();
+			waiting.clear();
 			active?.stop.abort();
 			settle();
 			return idle();

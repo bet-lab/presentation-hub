@@ -54,6 +54,7 @@
 	} = $props();
 
 	const AUTHORING_GUIDE = 'https://github.com/bet-lab/presentation-hub/blob/main/skills/authoring-scenes/SKILL.md';
+	const listId = $props.id();
 
 	let live = $state<ScreenBuildJson | null>(null);
 	let frame = $state<HTMLIFrameElement | null>(null);
@@ -180,6 +181,7 @@
 			<ul class="grid grid-cols-2 content-start py-1 md:grid-cols-1">
 				{#each scenes as scene (scene.id)}
 					{@const src = thumbnailUrl(scene.id)}
+					{@const descriptionId = `${listId}-picture-${scene.id}`}
 					<li>
 						<!-- 고른 줄은 회색 칠과 굵기로만 보인다. 파랑은 초점 고리에만 쓴다 -->
 						<button
@@ -190,10 +192,11 @@
 							aria-pressed={scene.id === current?.id}
 							class="flex min-h-13 w-full min-w-0 items-center gap-2 px-pane text-left font-mono outline-none md:min-h-15 hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset aria-pressed:bg-accent aria-pressed:font-semibold aria-pressed:text-accent-foreground"
 							aria-label={scene.id}
+							aria-describedby={descriptionId}
 							onclick={() => choose(scene.id)}
 						>
 							{#key src}
-								<ScenePicture src={interactive ? src : undefined} />
+								<ScenePicture src={interactive ? src : undefined} {descriptionId} />
 							{/key}
 							<span class="truncate" title={scene.id}>{scene.id}</span>
 						</button>

@@ -1,9 +1,9 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { createReadStream, lstatSync, readlinkSync, realpathSync, renameSync, symlinkSync } from 'node:fs';
-import { lstat, mkdir, readdir, readFile, readlink, realpath, rename, rmdir, symlink, unlink, writeFile } from 'node:fs/promises';
+import { lstat, mkdir, open, readdir, readFile, readlink, realpath, rename, rmdir, symlink, unlink, writeFile } from 'node:fs/promises';
 import { join, sep } from 'node:path';
 import * as v from 'valibot';
-import { beginBakeWork, finishBakeWriters, recoverBakeWork } from './bake-recovery.server.ts';
+import { beginBakeWork, beginBakeWriter, finishBakeWriters, recoverBakeWork } from './bake-recovery.server.ts';
 import { withPublicationLock } from './bake-publish-lock.server.ts';
 import { checkSource, outsideSources } from './bake-output.server.ts';
 
@@ -22,7 +22,7 @@ const Comparison = v.strictObject({
 	})),
 	failures: v.array(v.strictObject({
 		format: Format, stop: v.nullable(Count), segmentId: v.nullable(Text),
-		phase: v.picklist(['repaint', 'compare', 'archive', 'open', 'count', 'ready', 'request', 'media', 'font', 'capture']),
+		phase: v.picklist(['repaint', 'compare', 'archive', 'archive-io', 'open', 'count', 'ready', 'request', 'media', 'font', 'capture']),
 		message: Text, pixels: v.nullable(Count), channel: v.nullable(Channel), evidence: v.nullable(Text)
 	}))
 });
@@ -32,6 +32,8 @@ const Result = v.strictObject({
 });
 const Completion = v.strictObject({
 	schema: v.literal(1), id: Name, inputHash: Text, segmentIds: v.pipe(v.array(Text), v.nonEmpty()),
+	// verdict는 마지막 게시자의 판정이다. 같은 두 파일을 대조한 다른 검증기의 판정만 함께 보관한다.
+	otherComparisons: v.optional(v.array(Comparison)),
 	...Result.entries
 });
 
@@ -53,30 +55,41 @@ export type BakeStoreInput = {
 	onPublish?(): void;
 };
 
+const versionKey = ({ engine, browser, comparator }: BakeComparisonJson['version']) => JSON.stringify([engine, browser, comparator]);
+const comparisons = (record: BakeCompletionJson) => [record.verdict.comparison, ...(record.otherComparisons ?? [])];
+
 /** 비교가 중간에 실패하면 검사가 일부만 남을 수 있다. 통과는 자리마다 다시 그리기 셋과 대조 둘을 모두 요구한다. */
-export function parseBakeCompletion(raw: unknown): BakeCompletionJson | null {
-	const parsed = v.safeParse(Completion, raw);
-	if (!parsed.success) return null;
-	const { segmentIds, verdict: { comparison: { ok, checks, failures } } } = parsed.output;
-	if (ok !== (failures.length === 0)) return null;
+function validComparison(segmentIds: string[], { ok, checks, failures }: BakeComparisonJson): boolean {
+	if (ok !== (failures.length === 0)) return false;
 	const seen = new Set<string>();
 	for (const { format, stop, segmentId, phase, pixels, channel } of checks) {
 		const key = `${stop}/${format}/${phase}`;
-		if (segmentIds[stop] !== segmentId || seen.has(key) || (phase === 'compare' && format === 'hub')) return null;
+		if (segmentIds[stop] !== segmentId || seen.has(key) || (phase === 'compare' && format === 'hub')) return false;
 		seen.add(key);
-		if (ok && (phase === 'compare' ? pixels !== 0 || channel !== 0 : pixels > 128 || channel > 4)) return null;
+		if (ok && (phase === 'compare' ? pixels !== 0 || channel !== 0 : pixels > 128 || channel > 4)) return false;
 	}
-	if (ok && seen.size !== 5 * segmentIds.length) return null;
+	if (ok && seen.size !== 5 * segmentIds.length) return false;
 	for (const { stop, segmentId } of failures) {
-		if (stop === null ? segmentId !== null : segmentIds[stop] !== segmentId) return null;
+		if (stop === null ? segmentId !== null : segmentIds[stop] !== segmentId) return false;
+	}
+	return true;
+}
+
+export function parseBakeCompletion(raw: unknown): BakeCompletionJson | null {
+	const parsed = v.safeParse(Completion, raw);
+	if (!parsed.success) return null;
+	const versions = new Set<string>();
+	for (const comparison of comparisons(parsed.output)) {
+		const key = versionKey(comparison.version);
+		if (versions.has(key) || !validComparison(parsed.output.segmentIds, comparison)) return null;
+		versions.add(key);
 	}
 	return parsed.output;
 }
 
-function matches(input: BakeStoreInput, record: BakeCompletionJson): boolean {
-	const { id, inputHash, segmentIds, verdict: { hasPlaceholder, comparison: { version } } } = record;
+function sameInput(input: BakeStoreInput, record: BakeCompletionJson): boolean {
+	const { id, inputHash, segmentIds, verdict: { hasPlaceholder } } = record;
 	return input.id === id && input.inputHash === inputHash && input.hasPlaceholder === hasPlaceholder
-		&& input.version.engine === version.engine && input.version.browser === version.browser && input.version.comparator === version.comparator
 		&& input.segmentIds.length === segmentIds.length && segmentIds.every((id, i) => id === input.segmentIds[i]);
 }
 
@@ -95,7 +108,7 @@ async function fileHash(path: string): Promise<string | null> {
 	return hash.digest('hex');
 }
 
-async function intact(dir: string, record: BakeResultJson): Promise<boolean> {
+async function intact(dir: string, record: Pick<BakeResultJson, 'htmlHash' | 'zipHash'>): Promise<boolean> {
 	return await fileHash(join(dir, 'deck.html')) === record.htmlHash && await fileHash(join(dir, 'deck.zip')) === record.zipHash;
 }
 
@@ -223,44 +236,98 @@ async function readRecord(home: Shelf, name: string): Promise<BakeCompletionJson
 
 const passed = ({ verdict }: BakeCompletionJson) => verdict.comparison.ok && !verdict.hasPlaceholder;
 
-/** 복원과 새 작업 진입 때에만 중단된 작업을 찾는다. 게시·통과 링크를 확인할 수 없으면 회수하지 않는다. */
+/** 게시·통과 링크를 확인할 수 없으면 어떤 작업도 회수하지 않는다. */
+async function reserved(home: Shelf): Promise<Set<string>> {
+	const name = current(home);
+	const hasLinks = aliases.some((alias) => lstatSync(join(home.dir, alias), { throwIfNoEntry: false }));
+	if ((name || hasLinks) && !await checkAliases(home, false)) throw new Error('게시 링크를 확인할 수 없다');
+	const keep = new Set<string>();
+	if (name) {
+		keep.add(name);
+		const retained = await passedName(home, name);
+		if (retained) keep.add(retained);
+		for (const version of keep) {
+			const dir = join(home.dir, version, 'latest');
+			if (realpathSync(dir) !== dir || !lstatSync(dir).isDirectory()) throw new Error('게시 폴더를 확인할 수 없다');
+		}
+	}
+	return keep;
+}
+
+/** 복원과 새 작업 진입 때에만 중단된 작업을 찾는다. */
 async function openShelf(input: BakeStoreInput): Promise<Shelf> {
 	const home = await shelf(input);
-	await recoverBakeWork(home, async () => {
-		const name = current(home);
-		const hasLinks = aliases.some((alias) => lstatSync(join(home.dir, alias), { throwIfNoEntry: false }));
-		if ((name || hasLinks) && !await checkAliases(home, false)) throw new Error('게시 링크를 확인할 수 없다');
-		const keep = new Set<string>();
-		if (name) {
-			keep.add(name);
-			const retained = await passedName(home, name);
-			if (retained) keep.add(retained);
-			for (const version of keep) {
-				const dir = join(home.dir, version, 'latest');
-				if (realpathSync(dir) !== dir || !lstatSync(dir).isDirectory()) throw new Error('게시 폴더를 확인할 수 없다');
-			}
-		}
-		return keep;
-	});
+	await recoverBakeWork(home, () => reserved(home));
 	return home;
 }
 
-/** 링크를 한 번 읽어 판을 고정한다. 바이트 검사가 끝나기 전에 최신 판이 바뀌었으면 돌려주지 않는다. */
-export async function restoreBake(input: BakeStoreInput): Promise<BakeCompletionJson | null> {
+/** ZIP에는 작성 시각도 들어간다. 같은 입력을 다시 구워서 이전 판정을 옮기지 않고, 확인한 바이트 그대로 대조한다. */
+async function stageCopy(
+	from: string, staging: string, output: Pick<BakeResultJson, 'htmlHash' | 'zipHash'>, signal: AbortSignal
+): Promise<void> {
+	for (const file of pair) {
+		signal.throwIfAborted();
+		if (await realpath(staging) !== staging) throw new Error('굽기 폴더가 바뀌었다');
+		const path = join(staging, file);
+		const handle = await open(path, 'wx', 0o600);
+		try {
+			const finish = beginBakeWriter(path, handle.fd);
+			let contentHash: string | undefined;
+			try {
+				await handle.writeFile(createReadStream(join(from, file), { signal }), { signal });
+				contentHash = file === 'deck.html' ? output.htmlHash : output.zipHash;
+			} finally {
+				finish?.(contentHash);
+			}
+		} finally {
+			await handle.close();
+		}
+	}
+}
+
+/** 통과본 링크는 실제 게시자의 판정과 대조한다. 복원할 판정은 해당 검증기에서만 찾는다. */
+export async function readBakeOutput(input: BakeStoreInput) {
 	const home = await openShelf(input);
 	try {
 		const stamp = publicationStamp(input, input.id);
+		const unchanged = () => publicationStamp(input, input.id) === stamp;
 		const name = current(home);
 		if (!name || !stamp || !await checkAliases(home, false)) return null;
 		const record = await readRecord(home, name);
-		if (!record || !matches(input, record)) return null;
+		if (!record || !sameInput(input, record)) return null;
 		if (passed(record) !== (await passedName(home, name) === name)) return null;
-		if (!await intact(join(home.dir, name, 'latest'), record)) return null;
-		return publicationStamp(input, input.id) === stamp ? record : null;
+		const dir = join(home.dir, name, 'latest');
+		if (!await intact(dir, record) || !unchanged()) return null;
+		const key = versionKey(input.version);
+		const all = comparisons(record);
+		const comparison = all.find((c) => versionKey(c.version) === key);
+		const others = all.filter((c) => versionKey(c.version) !== key);
+		const { htmlHash, zipHash } = record;
+		const output = { htmlHash, zipHash, ...(others.length ? { otherComparisons: others } : {}) };
+		/** 복사 도중 다른 허브가 게시해 앞 판을 치웠으면 새 판에서 다시 시작한다. */
+		const stage = async (staging: string, signal: AbortSignal) => {
+			if (!unchanged()) return null;
+			try {
+				await stageCopy(dir, staging, output, signal);
+			} catch (error) {
+				if (!unchanged()) return null;
+				throw error;
+			}
+			return await intact(staging, output) && unchanged() ? output : null;
+		};
+		return {
+			restored: comparison ? { ...record, ...output, verdict: { ...record.verdict, comparison } } : null,
+			// 다른 검증기의 판정이 없는 단독 작업은 일시 실패 때 처음부터 다시 굽는다.
+			stageShared: others.length ? stage : undefined
+		};
 	} catch (error) {
 		if (missing(error)) return null;
 		throw error;
 	}
+}
+
+export async function restoreBake(input: BakeStoreInput): Promise<BakeCompletionJson | null> {
+	return (await readBakeOutput(input))?.restored ?? null;
 }
 
 // 지금 만든 작업 폴더나, 덱과 완료 기록·바이트까지 확인한 이전 판만 걷는다.
@@ -327,7 +394,9 @@ export async function withBakeStaging(
 		const record = parseBakeCompletion({
 			...result, schema: 1, id: input.id, inputHash: input.inputHash, segmentIds: input.segmentIds
 		});
-		if (!record || !matches(input, record)) throw new Error('굽기 완료 기록이 입력과 맞지 않는다');
+		if (!record || !sameInput(input, record) || versionKey(record.verdict.comparison.version) !== versionKey(input.version)) {
+			throw new Error('굽기 완료 기록이 입력과 맞지 않는다');
+		}
 		const checked = pair.map((file) => fileStamp(join(staging, file)));
 		if (!await intact(staging, record)) throw new Error('구운 두 파일이 해시와 맞지 않는다');
 		finishBakeWriters(staging);
@@ -375,13 +444,16 @@ export async function withBakeStaging(
 			return record;
 		});
 	} finally {
-		work?.clear();
-		if (!published && inode !== undefined) {
+		if (published) work?.clear();
+		else if (inode !== undefined) {
 			try {
-				if (!ownsPending) finishBakeWriters(staging);
-				if (!ownsPending || ownsPending()) {
-					if (ownsPending) await unlink(pointer);
+				const dir = join(root, 'latest');
+				const sameDir = realpathSync(dir) === dir && lstatSync(dir).ino === inode;
+				if (sameDir && (ownsPending || (await readdir(dir)).some((name) => name.endsWith('.writer')))) {
+					if (!ownsPending || ownsPending()) await work?.discard(() => reserved(home));
+				} else if (sameDir) {
 					await discard(root, inode);
+					if (!await entry(root)) work?.clear();
 				}
 			} catch {
 				// 바뀌었거나 정리할 수 없는 작업을 남겨도 굽기 결과는 같다.
