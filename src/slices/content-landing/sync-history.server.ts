@@ -13,6 +13,7 @@ import type { WriterCheckout } from './writer-guard.server.ts';
 type Snapshot = { report: SyncReport | null; lastSyncedAt: string | null };
 export type SyncHistory = {
 	initial: Snapshot;
+	current(): boolean;
 	record(report: SyncReport): void;
 	now(): number;
 };
@@ -62,13 +63,22 @@ export async function openSyncHistory(live: WriterCheckout, remote: string, now 
 	const initial = await restore(site, raw);
 	let lastSyncedAt = initial.lastSyncedAt;
 
+	/** 원격을 열기 전과 결과를 기록하기 직전에 같은 기록인지 다시 확인한다. */
+	function current() {
+		try {
+			return read() === raw;
+		} catch {
+			return false;
+		}
+	}
+
 	/** 생성·교체는 기존 쓰기 큐 안에서만 한다. 성공 시각은 기기 기록과 화면에 같은 값을 사용한다. */
 	function record(report: SyncReport) {
 		const stamp = report.state === 'synced' ? new Date(now()).toISOString() : lastSyncedAt;
 		const next = JSON.stringify({ version: 1, identity: site.identity, report, lastSyncedAt: stamp });
-		if (!publishFile(site, path, Buffer.from(next), 0o600, () => read() === raw)) throw new Error('동기화 기록이 바뀌었습니다.');
+		if (!publishFile(site, path, Buffer.from(next), 0o600, current)) throw new Error('동기화 기록이 바뀌었습니다.');
 		raw = next;
 		lastSyncedAt = stamp;
 	}
-	return { initial, record, now: () => lastSyncedAt ? Date.parse(lastSyncedAt) : now() };
+	return { initial, current, record, now: () => lastSyncedAt ? Date.parse(lastSyncedAt) : now() };
 }

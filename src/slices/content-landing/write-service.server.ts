@@ -112,7 +112,7 @@ export function createWriteService<C extends { commit: string }>(roots: Roots, p
 	/** 큐가 회차 하나를 소유한다. 원격 반영이 게시를 마치지 못하면 일반 쓰기와 같은 복구 슬롯에 남긴다. */
 	const run = () => authorized(async (tx, live) => {
 		if (!ports.sync?.remote || !ports.landing || (await tx.recover()).problem !== null) return null;
-		if (!history) return unsafeHistory;
+		if (!history?.current()) return unsafeHistory;
 		const result = await syncMain({ live, remote: ports.sync.remote }, {
 			media: ports.sync.media,
 			landing: { ...ports.landing, tx },

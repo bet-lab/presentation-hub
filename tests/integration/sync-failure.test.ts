@@ -1,5 +1,6 @@
 /** 동기화의 권한, 중단, 재개를 실제 Git·폴더·쓰기 큐에서 검증한다. 실패 지점은 검사·게시 포트로 만든다. */
 import { mkdir, readFile, rename, symlink, unlink, writeFile } from 'node:fs/promises';
+import { createHash } from 'node:crypto';
 import { join } from 'node:path';
 import { expect, it } from 'vitest';
 import { syncPorts } from '../../src/apps/hub-server/sync-media.server.ts';
@@ -200,7 +201,7 @@ it('재시작해도 마지막 성공 시각과 수동 중단을 유지하고 명
 });
 
 it('라이브에 바깥 수정이 남으면 새 공유 실험을 받지 않고 기존 실험의 저장은 계속한다', async () => {
-	const { open, advance, first, a, base } = await fixture();
+	const { open, advance, first, a } = await fixture();
 	const server = open();
 	const take = (name: string) => server.experiment(post({ action: 'try', name }));
 	expect((await take('local')).status).toBe(200);
@@ -214,6 +215,95 @@ it('라이브에 바깥 수정이 남으면 새 공유 실험을 받지 않고 �
 	expect((await take('local')).status).toBe(200);
 	await writeFile(join(root, 'article.txt'), '미반영 실험 변경');
 	expect((await server.experiment(post({ action: 'save', branch: 'local', checkout }))).status).toBe(200);
-	expect((await a('rev-parse', 'local')).trim()).not.toBe(base);
+	expect((await a('rev-parse', 'local')).trim()).not.toBe(checkout?.commit);
+	expect(await a('show', 'local:article.txt')).toBe('미반영 실험 변경');
 	expect(await readFile(join(first, 'article.txt'), 'utf8')).toBe('별도 수정');
+});
+
+it('원본이 빠지면 미게시 커밋을 유지하고 보충 뒤 CLI와 화면 요청이 한 번에 같은 커밋을 올린다', async () => {
+	const { open, first, a, bare, base, head, store, config } = await fixture();
+	const bytes = Buffer.from('<svg xmlns="http://www.w3.org/2000/svg" width="321" height="17"/>');
+	const sha256 = createHash('sha256').update(bytes).digest('hex');
+	const part = sha256.slice(0, 2);
+	const meta = join(first, 'media/meta', part);
+	await mkdir(meta, { recursive: true });
+	await writeFile(join(meta, sha256 + '.json'), JSON.stringify({ sha256, size: bytes.length, type: 'image/svg+xml' }));
+	await a('add', 'media');
+	await a('commit', '-qm', '원본을 보내기 전');
+	const tip = await head();
+	const ready = Promise.withResolvers<void>();
+	const release = Promise.withResolvers<void>();
+	let uploads = 0;
+	const server = open({ media: {
+		...config.media,
+		upload: async (objects) => {
+			if (++uploads === 2) {
+				ready.resolve();
+				await release.promise;
+			}
+			await config.media.upload(objects);
+		}
+	} });
+	expect(await server.run()).toMatchObject({
+		state: 'unpublished', stage: 'upload', problem: 'transfer', retry: 'next', head: tip
+	});
+	expect(await head()).toBe(tip);
+	expect((await bare('rev-parse', 'main')).trim()).toBe(base);
+	const device = join(first, '.git/hub/media/objects', part);
+	await mkdir(device, { recursive: true });
+	await writeFile(join(device, sha256), bytes);
+	const cli = server.run();
+	try {
+		await Promise.race([ready.promise, cli.then(() => { throw new Error('전송을 재시도하지 않았습니다.'); })]);
+		const web = server.sync(new Request(syncUrl, { method: 'POST', headers: { origin } }));
+		expect(await server.status()).toMatchObject({ sync: { running: true, report: { state: 'unpublished' } } });
+		expect((await bare('rev-parse', 'main')).trim()).toBe(base);
+		release.resolve();
+		expect(await cli).toMatchObject({ state: 'synced', head: tip });
+		expect(await (await web).json()).toMatchObject({ sync: { running: false, report: { state: 'synced' } } });
+	} finally {
+		release.resolve();
+	}
+	expect(uploads).toBe(2);
+	expect((await bare('rev-parse', 'main')).trim()).toBe(tip);
+	expect(await readFile(join(store, 'objects', part, sha256))).toEqual(bytes);
+});
+
+it('다른 저장소나 바뀐 실험 커밋을 보낸 공유 요청은 미저장 편집을 건드리지 않는다', async () => {
+	const { open, first, a, bare } = await fixture();
+	const server = open();
+	const branch = 'draft';
+	expect((await server.experiment(post({ action: 'try', name: branch }))).status).toBe(200);
+	const root = first + '.workspaces/' + branch;
+	const here = await commandCheckout(root, process.env);
+	if (!here) throw new Error('작업 사본의 커밋이 없습니다.');
+	await writeFile(join(root, 'article.txt'), '편집 중');
+	for (const checkout of [
+		{ ...here.checkout, repository: 'f'.repeat(64) },
+		{ ...here.checkout, commit: 'a'.repeat(40) }
+	]) {
+		expect((await server.transfer(post({ action: 'share', branch, checkout }))).status).toBe(409);
+	}
+	expect((await a('rev-parse', branch)).trim()).toBe(here.checkout.commit);
+	expect(await a('show', branch + ':article.txt')).toBe('base\n');
+	expect(await bare('branch', '--list', branch)).toBe('');
+	expect(await readFile(join(root, 'article.txt'), 'utf8')).toBe('편집 중');
+});
+
+it('실행 도중 바뀌거나 재시작 때 손상된 회차 기록은 덮어쓰지 않고 원격 동작도 중단한다', async () => {
+	const { open, first, base, advance, head } = await fixture();
+	const previous = open();
+	expect(await previous.run()).toMatchObject({ state: 'synced' });
+	const slot = createHash('sha256').update('origin').digest('hex');
+	const path = join(first, '.git', 'hub-sync-' + slot + '.json');
+	const broken = '{"version":1,"version":2}';
+	await writeFile(path, broken);
+	await advance('아직 받지 말 것');
+	for (const start of [() => previous, () => open()]) {
+		const server = start();
+		expect(await server.run()).toMatchObject({ state: 'stopped', problem: 'journal', retry: 'manual' });
+		expect(await readFile(path, 'utf8')).toBe(broken);
+		expect(await head()).toBe(base);
+		await server.close();
+	}
 });
