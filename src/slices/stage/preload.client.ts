@@ -1,7 +1,7 @@
 import { mediaReady } from '@presentation-hub/scene-kit/core';
 import { objectUrls, type MediaResolver } from './media.client.ts';
 import type { Mode } from './scene-input.values.ts';
-import { collectVideos, readSource, videoBindings, type Source } from './video-source.client.ts';
+import { choosingSource, collectVideos, readSource, videoBindings, type Source } from './video-source.client.ts';
 
 type Entry = {
 	users: Map<AbortSignal, HTMLElement>;
@@ -29,17 +29,17 @@ export function createPreloads(doc: Document, resolve: MediaResolver) {
 		}
 	}
 
-	const prepare = async (entry: Entry, url: string, direct: Source | null, sharingAtMount: boolean): Promise<void> => {
+	const prepare = async (entry: Entry, url: string, direct: Source | null, use: 'single' | 'shared' | 'later'): Promise<void> => {
 		const { signal } = entry.stop;
 		const elements = () => clips(entry.users.values());
 		const videos = videoBindings(doc, url, signal);
 		if (!direct) {
 			entry.refresh = () => videos.refresh(elements());
-			videos.refresh(elements(), sharingAtMount);
+			videos.refresh(elements(), use === 'shared');
 		}
 		try {
 			const pending = AbortSignal.any([signal, videos.native]);
-			entry.source = direct ?? await readSource(url, pending, address, videos.drawn);
+			entry.source = direct ?? await readSource(url, pending, address, videos.drawn, use === 'single');
 		} catch (error) {
 			if (!videos.native.aborted || signal.aborted) throw error;
 			entry.source = { video: true, url };
@@ -76,14 +76,16 @@ export function createPreloads(doc: Document, resolve: MediaResolver) {
 				const image = [...target.querySelectorAll('img')].some((el) => el.src === href || el.currentSrc === href);
 				const drawn = [...clips([target])].filter((clip) => clip.src === href ||
 					[...clip.querySelectorAll<HTMLSourceElement>('source[src]')].some((el) => el.src === href));
-				// 장면 하나가 이미 읽는 주소는 그대로 쓴다. 여러 요소가 쓸 영상만 크기를 확인한다.
+				// 지금 하나뿐인 요소도 같은 구간에서 다시 만들 수 있다. 첫 자원 선택 전인
+				// 허브의 자동 읽기는 작은 본문을 보존하고 이미 재생·탐색하는 요소는 그대로 둔다.
 				const clip = drawn[0];
 				const reads = clip && clip.getAttribute('preload') !== 'none' && clip.getAttribute('preload') !== 'metadata';
-				const sharingAtMount = drawn.length > 1 || (drawn.length === 1 && shared(url));
-				const direct = image ? { video: false, url } : reads && !sharingAtMount ? { video: true, url } : null;
+				const use = drawn.length > 1 || (clip && shared(url)) ? 'shared' : reads ? 'single' : 'later';
+				const canReuse = clip && url.startsWith('/media/') && clip.paused && !clip.autoplay && choosingSource(clip);
+				const direct = image ? { video: false, url } : use === 'single' && !canReuse ? { video: true, url } : null;
 				entry = { users: new Map([[signal, target]]), stop: new AbortController(), source: null, ready: Promise.resolve(), refresh: () => {} };
 				entries.set(url, entry);
-				entry.ready = prepare(entry, url, direct, sharingAtMount);
+				entry.ready = prepare(entry, url, direct, use);
 			} else {
 				entry.users.set(signal, target);
 				entry.refresh();

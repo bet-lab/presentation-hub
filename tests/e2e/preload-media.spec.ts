@@ -186,6 +186,23 @@ type Transfer = { path: string; method: string; status: number; contentRange?: s
 const transfers = async (): Promise<Transfer[]> =>
 	(await readFile(log, 'utf8')).split('\n').filter(Boolean).map((line) => JSON.parse(line));
 
+test('조건부 영상이 보이는 자리로 열어도 같은 구간이 다시 만든 요소는 본문을 재사용한다', async ({ page }, info) => {
+	const before = (await transfers()).length;
+	const bytes = (await stat(join(content.root, 'media/objects', hash.slice(0, 2), hash))).size;
+	await page.goto(hub.url + '/decks/conditional/present#s=0123456789abcdef0123456789abcdef&at=1');
+	await ready(page);
+	const clip = page.locator('video');
+	await expect(clip).toHaveJSProperty('currentTime', 0.75);
+	await seek(page, 0);
+	await expect(clip).toHaveCount(0);
+	await seek(page, 1);
+	await expect(clip).toHaveJSProperty('currentTime', 0.75);
+	await expect(clip).toHaveJSProperty('paused', true);
+	const writes = (await transfers()).slice(before).filter((item) => item.path === '/media/' + hash && item.method === 'GET');
+	await info.attach('transfers', { body: JSON.stringify(writes), contentType: 'application/json' });
+	expect(writes).toEqual([expect.objectContaining({ complete: true, status: 206, bytes, contentRange: `bytes 0-${bytes - 1}/${bytes}` })]);
+});
+
 for (const id of ['conditional', 'shared', 'source']) {
 	test(`허브 ${id}의 조건부 영상은 실제로 드러낸 뒤에도 같은 본문을 두 번 보내지 않는다`, async ({ page }, info) => {
 		const before = (await transfers()).length;
