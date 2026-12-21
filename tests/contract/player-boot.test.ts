@@ -13,6 +13,7 @@ import type { DerivedMediaJson } from '../../src/slices/media/index.server.ts';
 import { scanScenes } from '../../src/slices/scene-catalog/index.server.ts';
 import {
 	buildGeneration,
+	createPresenterCards,
 	playerDocument,
 	presenterDocument,
 	sceneMetasOf,
@@ -106,6 +107,43 @@ describe('플레이어 문서의 부트 값 계약', () => {
 		expect(live.input?.text).toBe(input);
 		expect(readFrom(await playerDocument({ ...doc, mode: 'present' }), 'present').input).toBeNull();
 		expect(readFrom(await playerDocument({ ...doc, mode: 'capture', input }), 'capture').input).toBeNull();
+	});
+
+	it('지금·다음 카드에 발표자 문서를 만들 때의 세대와 덱, 파생본을 함께 고정한다', async () => {
+		const opened = await open('pages');
+		const cards = createPresenterCards();
+		const input = 'abcdef01'.repeat(8);
+		const path = '/decks/pages/card';
+		const never = async (): Promise<Response> => { throw new Error('최신 덱을 다시 열었다'); };
+		const presenter = await presenterDocument({
+			generations: { generation: built, lastBuild: null }, opened, deck: presenterDeck(opened),
+			frame: path, live: { input, derived: handed(DERIVED), cards }
+		});
+		expect(JSON.parse(bootText(await presenter.text()))).toMatchObject({ frame: path + '?input=' + input });
+		const expected = await playerDocument({ generation: built, mode: 'capture', opened, derived: handed(DERIVED) });
+		for (const response of await Promise.all([cards.serve(path, [input], never), cards.serve(path, [input], never)])) {
+			expect(response.status).toBe(200);
+			expect(response.headers.get('cache-control')).toBe('no-store');
+			expect(await response.text()).toBe(expected);
+		}
+		expect((await cards.serve('/decks/demo/card', [input], never)).status).toBe(409);
+		expect((await createPresenterCards().serve(path, [input], never)).status).toBe(409);
+		for (const inputs of [[''], [input, input], ['bad']]) expect((await cards.serve(path, inputs, never)).status).toBe(400);
+	});
+
+	it('최근 32판을 넘기면 가장 오래된 카드만 거두고 판을 생략한 요청만 지금 덱을 연다', async () => {
+		const cards = createPresenterCards();
+		const path = '/decks/pages/card';
+		const latest = async () => new Response('지금 덱');
+		const version = (i: number) => String(i).padStart(64, '0');
+		for (let i = 0; i <= 32; i++) cards.remember(path + '?input=' + version(i), String(i));
+		const expired = await cards.serve(path, [version(0)], latest);
+		expect(expired.status).toBe(409);
+		expect(expired.headers.get('cache-control')).toBe('no-store');
+		expect(await expired.text()).toContain('ph-card-expired');
+		expect(await (await cards.serve(path, [version(1)], latest)).text()).toBe('1');
+		expect(await (await cards.serve(path, [version(32)], latest)).text()).toBe('32');
+		expect(await (await cards.serve(path, [], latest)).text()).toBe('지금 덱');
 	});
 
 	it('노트가 있는 예제 덱(pages)의 발표자 보기 문서를 발표자 보기가 받고, 정지 자리마다의 노트가 덱과 같다', async () => {

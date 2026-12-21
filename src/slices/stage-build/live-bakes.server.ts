@@ -5,6 +5,7 @@ import { deckStamp, watchBakeInputs, type BakeChangeJson } from './bake-watch.se
 import { buildNotice, greeting, sceneMetasOf, type BuildNoticeJson, type DeckIssueJson, type DerivedMediaJson, type GenerationsJson, type SceneMetaListJson } from './generation.wire.ts';
 import { inputOf, mediaStamp, type OpenedInput, readLiveInput, renderKey, type InputPorts, type LiveInput } from './live-input.server.ts';
 import { publishLive, type BakeStatusJson, type PublishOptions } from './live-publish.server.ts';
+import { scenePathKey } from './scene-source.server.ts';
 import type { TreeWatch, WatchMode } from './tree-watch.server.ts';
 import { createGenerations, type WatchChangeJson } from './watch.server.ts';
 
@@ -28,16 +29,30 @@ type Options = PublishOptions & InputPorts & {
 	publish(notice: BuildNoticeJson | Notice): void;
 };
 
-type Entry = { source: LiveInput; status: BakeStatusJson; stamp: string | undefined; publication?: string };
+type Entry = {
+	source: LiveInput;
+	status: BakeStatusJson;
+	stamp: string | undefined;
+	publication?: { stamp: string; observed: boolean };
+};
 const checking = (input: string): BakeStatusJson => ({ state: 'checking', input, different: [] });
 
-/** 파일 경로로 먼저 거둔다. 공용 청크처럼 빌드하기 전에는 알 수 없는 변화는 다음 세대의 실제 서명으로 가린다. */
-function affected(source: LiveInput, path: string | null): boolean {
-	const [area, name] = path?.split(/[/\\]/) ?? [];
-	if (!name) return true;
-	if (area === 'scenes') return source.scenes.includes(name);
-	if (area === 'themes') return source.theme === name;
-	return true;
+/** 마지막 성공 세대에서 이 모듈을 쓴 장면을 찾는다. 범위를 모르면 다음 성공 전까지 판정을 보류한다. */
+function affected({ base, path }: WatchChangeJson, inputs: Map<string, string[]>): (source: LiveInput) => boolean {
+	const parts = path?.split(/[/\\]/) ?? [];
+	const [area, name] = parts;
+	if (area === 'themes' && name) return (source) => source.theme === name;
+	if (area === 'scenes') {
+		while (parts.length) {
+			const owners = inputs.get(scenePathKey(base, parts.join('/')));
+			if (owners) {
+				const ids = new Set(owners);
+				return (source) => source.scenes.some((id) => id === name || ids.has(id));
+			}
+			parts.pop();
+		}
+	}
+	return () => true;
 }
 
 /** 라이브 한 곳에만 감시·큐·판정을 둔다. 작업 공간은 세대 풀만 쓴다. */
@@ -87,7 +102,7 @@ export function createLiveBakes(o: Options) {
 		const entry = entries.get(id);
 		if (entry) {
 			entry.status = { ...checking(entry.source.input), state: 'failed' };
-			entry.publication = publicationStamp(o, id);
+			entry.publication = { stamp: publicationStamp(o, id), observed: false };
 		}
 		changed();
 	};
@@ -97,8 +112,9 @@ export function createLiveBakes(o: Options) {
 		const { id } = job;
 		const entry = entries.get(id);
 		if (!entry) return;
-		// 보관본 알림에서 온 작업은 다른 서버가 이미 낸 실패를 읽기만 한다.
-		const observedPublication = entry.publication;
+		// 실제로 판이 바뀐 알림만 한 번 소비한다. 잠금 경고 때 기록한 감시 기준으로는 일시 실패를 복원하지 않는다.
+		const publication = entry.publication;
+		const observedPublication = publication?.observed ? publication.stamp : undefined;
 		delete entry.publication;
 		const homes = entry.source.media.length ? await o.objectHomes() : [];
 		const media = () => mediaStamp(contentRoot, homes, entry.source.media);
@@ -115,14 +131,17 @@ export function createLiveBakes(o: Options) {
 		};
 		const result = await publishLive(o, job, entry.source, confirm, unchanged, observedPublication);
 		if (!job.isCurrent() || !result || entries.get(id) !== entry) return;
-		if (result === 'busy') return result;
+		if (result === 'busy') {
+			if (publication) entry.publication = { stamp: publication.stamp, observed: false };
+			return result;
+		}
 		if (result === 'changed' || result === 'rebuild') {
 			if (result === 'rebuild') generations.rebuild();
 			refresh(id);
 			return;
 		}
 		entry.status = result.bake;
-		entry.publication = result.stamp;
+		entry.publication = { stamp: result.stamp, observed: false };
 		changed();
 	};
 	const queue = createBakeQueue({ run, onError: failure });
@@ -180,8 +199,8 @@ export function createLiveBakes(o: Options) {
 		for (const [id, entry] of entries) {
 			if (entry.publication === undefined || o.skipBake) continue;
 			const stamp = publicationStamp(o, id);
-			if (entry.publication === stamp) continue;
-			entry.publication = stamp;
+			if (entry.publication.stamp === stamp) continue;
+			entry.publication = { stamp, observed: true };
 			entry.status = checking(entry.source.input);
 			queue.invalidate(id);
 			changed();
@@ -210,9 +229,11 @@ export function createLiveBakes(o: Options) {
 			for (const id of byMedia.get(change.hash) ?? []) void refresh(id);
 		}
 	};
-	const onChange = ({ path, build }: WatchChangeJson) => {
-		if (!build) return;
-		for (const [id, { source }] of entries) if (affected(source, path)) void refresh(id);
+	let inputs = new Map<string, string[]>();
+	const onChange = (change: WatchChangeJson) => {
+		if (!change.build) return;
+		const matches = affected(change, inputs);
+		for (const [id, { source }] of entries) if (matches(source)) void refresh(id);
 	};
 	const generations = createGenerations({
 		settings: o, builderJs: o.builderJs, watchMode: o.watchMode, onChange,
@@ -220,7 +241,10 @@ export function createLiveBakes(o: Options) {
 			o.publish(buildNotice(event));
 			track(generations.current().then((current) => {
 				if (closed) return;
-				if (event.ok) for (const id of rejected) if (!reading.has(id)) void refresh(id);
+				if (event.ok) {
+					inputs = new Map(current.generation?.manifest.sceneInputs);
+					for (const id of rejected) if (!reading.has(id)) void refresh(id);
+				}
 				for (const [id, { source }] of entries) {
 					if (reading.has(id)) continue;
 					if (source.render !== renderKey(current, source) || (event.ok && source.stageFailed)) void refresh(id);
@@ -273,7 +297,12 @@ export function createLiveBakes(o: Options) {
 			checkPublications();
 			return {
 				generation: current.generation?.manifest.id ?? null, revision, unreadable: list.unreadable,
-				decks: list.decks.map((deck) => ({ ...deck, bake: entries.get(deck.id)?.status ?? checking(deck.id) }))
+				decks: list.decks.map((deck) => {
+					const bake = entries.get(deck.id)?.status ?? checking(deck.id);
+					const message = bake.state === 'failed' && queue.lockWarning(deck.id);
+					const warnings = message ? [...deck.warnings, { rule: 'bake-lock', path: '', message }] : deck.warnings;
+					return { ...deck, warnings, bake };
+				})
 			};
 		},
 		close() {

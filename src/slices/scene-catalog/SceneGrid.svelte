@@ -57,18 +57,20 @@
 				{@const src = thumbnailUrl(scene.id)}
 				{@const failures = errors.filter((error) => error.scene === scene.id)}
 				{@const variant = scene.variantOf !== null}
-				{@const diagnostic = failures.length ? id + '-' + scene.id : undefined}
+				{@const descriptionId = `${id}-picture-${scene.id}`}
+				{@const diagnostic = failures.length ? `${id}-error-${scene.id}` : undefined}
 				<div class="contents">
 					<button
 						type="button"
 						data-testid="scene-item" data-scene-id={scene.id}
 						disabled={!interactive}
-						aria-pressed={scene.id === current.id} aria-describedby={diagnostic}
+						aria-pressed={scene.id === current.id}
+						aria-describedby={diagnostic ? `${descriptionId} ${diagnostic}` : descriptionId}
 						class="grid w-full min-w-0 grid-cols-1 content-start gap-0.5 bg-background px-1.5 py-1 text-left ring-1 ring-border outline-none hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset aria-pressed:bg-accent aria-pressed:font-semibold aria-pressed:text-accent-foreground"
 						onclick={(event) => pick(event, scene.id)}
 					>
 						{#key src}
-							<ScenePicture src={interactive ? src : undefined} />
+							<ScenePicture src={interactive ? src : undefined} {descriptionId} />
 						{/key}
 						<span class="truncate font-medium" title={scene.name}>{scene.name}</span>
 						<code class="truncate font-mono text-3xs text-muted-foreground" title={scene.id} data-scene-key>{scene.id}</code>
