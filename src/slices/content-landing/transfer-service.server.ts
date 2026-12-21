@@ -7,7 +7,7 @@ import type { SyncSchedule, SyncSchedulePorts } from './sync-schedule.server.ts'
 import type { WriterCheckout } from './writer-guard.server.ts';
 import { responseHeaders } from './write-request.server.ts';
 
-export type SyncOptions = Omit<SyncSchedulePorts, 'enabled' | 'run'> & { remote: string | null; media: SyncMedia };
+export type SyncOptions = Omit<SyncSchedulePorts, 'enabled' | 'run' | 'initial'> & { remote: string | null; media: SyncMedia };
 
 const reply = (body: TransferCommandResponseJson, status = 200) =>
 	Response.json(body, { status, headers: responseHeaders() });

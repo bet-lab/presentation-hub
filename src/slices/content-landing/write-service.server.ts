@@ -8,7 +8,8 @@ import { experimentDisabled, experimentRequest, experimentUnknown } from './expe
 import { createExperimentService, type ExperimentPorts } from './experiment-service.server.ts';
 import { commandVersion, createLanding, landDisabled, landRequest, landUnknown, type LandingPorts } from './land-service.server.ts';
 import { syncMain } from './sync-flow.server.ts';
-import { createSyncSchedule } from './sync-schedule.server.ts';
+import { openSyncHistory, unsafeHistory, type SyncHistory } from './sync-history.server.ts';
+import { createSyncSchedule, type SyncSchedule } from './sync-schedule.server.ts';
 import { createSyncStatus } from './sync-status.server.ts';
 import { transferBlocked, transferDisabled, transferInTurn, transferRequest, transferUnknown, type SyncOptions } from './transfer-service.server.ts';
 import type { WritePorts as BaseWritePorts } from './ports.ts';
@@ -66,41 +67,60 @@ export function createWriteService<C extends { commit: string }>(roots: Roots, p
 		};
 		return authorized((_, writer) => save(writer), failed, failed, signal);
 	});
-	const startup = options.building ? Promise.resolve(null) : inWriteQueue(async () => {
+	let history: SyncHistory | undefined;
+	let schedule: SyncSchedule;
+	let status: ReturnType<typeof createSyncStatus>;
+	const recovery = options.building ? Promise.resolve(null) : inWriteQueue(async () => {
 		const writer = await prepare();
 		if ('message' in writer) return await pendingRecord(roots.contentRoot) ? undefined : null;
 		const tx = await openWriteTransaction(writer);
 		await experiments?.start(writer);
 		const recovery = await tx.recover();
 		if (recovery.problem !== null && recovery.problem !== 'external') return undefined;
+		if (ports.sync?.remote) history = await openSyncHistory(writer, ports.sync.remote, ports.sync.now).catch(() => undefined);
 		return tx;
 	}).catch(() => undefined);
-	const ready = startup.then((tx): WriteStartup => tx === undefined ? { startBlocked: true } : {});
 
 	/** 큐가 회차 하나를 소유한다. 원격 반영이 게시를 마치지 못하면 일반 쓰기와 같은 복구 슬롯에 남긴다. */
-	const schedule = createSyncSchedule({
-		enabled: !options.building && !!ports.sync?.remote,
-		intervalMs: ports.sync?.intervalMs, quietMs: ports.sync?.quietMs, clock: ports.sync?.clock, now: ports.sync?.now,
-		run: () => authorized(async (tx, live) => {
-			if (!ports.sync?.remote || !ports.landing || (await tx.recover()).problem !== null) return null;
-			return syncMain({ live, remote: ports.sync.remote }, {
-				media: ports.sync.media,
-				landing: { ...ports.landing, tx },
-				interrupted: landing.interruptedLand,
-				conflict: async (commit) => {
-					if (!experiments) throw new Error('충돌을 풀 실험을 만들 수 없습니다.');
-					return experiments.conflict(live, commit);
-				}
-			});
-		}, () => null, () => null)
-	});
-	const sync = createSyncStatus(schedule, {
-		localOrigin: options.localOrigin,
-		writeBlocked: async () => {
-			const tx = await startup;
-			return !tx || landing.interrupted() || (await tx.inspect()).problem !== null;
+	const run = () => authorized(async (tx, live) => {
+		if (!ports.sync?.remote || !ports.landing || (await tx.recover()).problem !== null) return null;
+		if (!history) return unsafeHistory;
+		const result = await syncMain({ live, remote: ports.sync.remote }, {
+			media: ports.sync.media,
+			landing: { ...ports.landing, tx },
+			interrupted: landing.interruptedLand,
+			conflict: async (commit) => {
+				if (!experiments) throw new Error('충돌을 풀 실험을 만들 수 없습니다.');
+				return experiments.conflict(live, commit);
+			}
+		});
+		try {
+			history.record(result);
+		} catch {
+			return unsafeHistory;
 		}
+		return result;
+	}, () => null, () => null);
+
+	/** 충돌·수동 정지를 복원한 뒤에만 최초 타이머를 연다. 타이머와 상태 조회는 쓰기 차례 밖에 둔다. */
+	const startup = recovery.then((tx) => {
+		schedule = createSyncSchedule({
+			enabled: !options.building && !!ports.sync?.remote,
+			initial: history?.initial ?? (tx ? { report: unsafeHistory, lastSyncedAt: null } : undefined),
+			intervalMs: ports.sync?.intervalMs, quietMs: ports.sync?.quietMs, clock: ports.sync?.clock, now: history?.now,
+			run
+		});
+		status = createSyncStatus(schedule, {
+			localOrigin: options.localOrigin,
+			writeBlocked: async () => !tx || landing.interrupted() || (await tx.inspect()).problem !== null
+		});
+		return tx;
 	});
+	const ready = startup.then((tx): WriteStartup => tx === undefined ? { startBlocked: true } : {});
+	const sync = async (request: Request) => {
+		await ready;
+		return status(request);
+	};
 
 	/** 복구되지 않은 트리에는 감시와 자동 굽기를 시작하지 않는다. 상태를 보여 줄 허브 틀만 빈 세대를 받는다. */
 	const startPublication = <T extends { close(): Promise<void> }>(open: () => T) => {
@@ -172,6 +192,7 @@ export function createWriteService<C extends { commit: string }>(roots: Roots, p
 
 	/** 수동 sync는 일정이 내부에서 큐를 열므로 여기서 다시 줄 세우지 않는다. */
 	const transfer = async (request: Request) => {
+		await ready;
 		const command = await transferRequest(request, options.localOrigin, schedule);
 		if (command instanceof Response) return command;
 		return authorized(async (tx, writer) => {

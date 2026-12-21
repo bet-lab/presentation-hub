@@ -149,8 +149,11 @@ it('충돌 실험의 따라잡기 중에는 공유를 차단하고 해결을 반
 	await a('commit', '-qam', '이쪽 변경');
 	const original = await head();
 	const remote = await advance('저쪽\n');
+	const previous = open();
+	const report = await previous.run();
+	await previous.close();
 	const server = open({ quietMs: 20 });
-	const report = await server.run();
+	expect(await server.status()).toMatchObject({ sync: { report: { stage: 'conflict', retry: 'land' } } });
 	expect(report).toMatchObject({ stage: 'conflict', retry: 'land', remote });
 	const name = report.experiment;
 	if (!name) throw new Error('충돌 실험 이름이 없습니다.');
@@ -170,4 +173,28 @@ it('충돌 실험의 따라잡기 중에는 공유를 차단하고 해결을 반
 	const landed = await head();
 	await expect.poll(async () => (await bare('rev-parse', 'main')).trim(), { timeout: 10000 }).toBe(landed);
 	expect(await bare('show', 'main:article.txt')).toBe('함께\n');
+});
+
+it('재시작해도 마지막 성공 시각과 수동 중단을 유지하고 명시적 재시도로만 다시 켠다', async () => {
+	const { open, store, advance, head, base } = await fixture();
+	const first = open({ now: () => 12345 });
+	expect(await first.run()).toMatchObject({ state: 'synced' });
+	await rename(store, store + '-offline');
+	expect(await first.run()).toMatchObject({ retry: 'manual' });
+	await first.close();
+	await rename(store + '-offline', store);
+	const remote = await advance('재개될 때까지 대기');
+	const clocks = new Set<() => void>();
+	const server = open({ clock: (_, tick) => {
+		clocks.add(tick);
+		return () => { clocks.delete(tick); };
+	} });
+	await server.ready;
+	expect(await server.status()).toMatchObject({
+		sync: { lastSyncedAt: new Date(12345).toISOString(), report: { retry: 'manual', problem: 'offline' } }
+	});
+	expect(clocks.size).toBe(0);
+	expect(await head()).toBe(base);
+	expect(await server.run()).toMatchObject({ state: 'synced', head: remote });
+	expect(clocks.size).toBe(1);
 });
