@@ -16,6 +16,8 @@ export type InputPorts = Pick<BakePorts, 'openDeck'> & {
 };
 export type LiveInput = {
 	input: string;
+	/** 발표 문서도 입력 판을 계산할 때의 표로 그린다. 그 사이 바뀐 관계 파일을 다시 읽지 않는다. */
+	derived: DerivedMediaJson;
 	deckHash: string;
 	mediaHash: string;
 	scenes: string[];
@@ -64,7 +66,7 @@ export async function readLiveInput(
 	return inputOf(deck, current, ports);
 }
 
-/** 발표자 문서는 이미 열어 노트를 얻은 바로 그 덱에서 판을 구한다. 그 사이 저장된 다음 덱을 다시 열지 않는다. */
+/** 발표와 발표자 보기는 문서에 실을 바로 그 덱에서 판을 구한다. 그 사이 저장된 다음 덱을 다시 열지 않는다. */
 export async function inputOf(
 	{ opened, presenter, uses }: OpenedInput, current: GenerationsJson, ports: InputPorts
 ): Promise<LiveInput | null> {
@@ -106,7 +108,7 @@ export async function inputOf(
 	const { deckHash, mediaHash } = bakeInputHashes(deck, selection);
 	const input = hash([deckHash, render, mediaHash, derived, missing]);
 	return {
-		input, deckHash, mediaHash, render, scenes, theme, media: [...media], segmentIds, hasPlaceholder, canvas: presenter.canvas,
+		input, derived, deckHash, mediaHash, render, scenes, theme, media: [...media], segmentIds, hasPlaceholder, canvas: presenter.canvas,
 		stageFailed: !current.lastBuild?.ok,
 		state: !segments.length ? 'empty' : failed || missing.length || !current.lastBuild?.ok ? 'failed' : 'checking'
 	};

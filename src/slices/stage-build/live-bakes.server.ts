@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { createBakeQueue, type BakeJob } from './bake-queue.server.ts';
 import { publicationStamp } from './bake-store.server.ts';
 import { deckStamp, watchBakeInputs, type BakeChangeJson } from './bake-watch.server.ts';
-import { buildNotice, greeting, sceneMetasOf, type BuildNoticeJson, type DeckIssueJson, type GenerationsJson, type SceneMetaListJson } from './generation.wire.ts';
+import { buildNotice, greeting, sceneMetasOf, type BuildNoticeJson, type DeckIssueJson, type DerivedMediaJson, type GenerationsJson, type SceneMetaListJson } from './generation.wire.ts';
 import { inputOf, mediaStamp, type OpenedInput, readLiveInput, renderKey, type InputPorts, type LiveInput } from './live-input.server.ts';
 import { publishLive, type BakeStatusJson, type PublishOptions } from './live-publish.server.ts';
 import type { TreeWatch, WatchMode } from './tree-watch.server.ts';
@@ -253,11 +253,11 @@ export function createLiveBakes(o: Options) {
 
 	return {
 		generations,
-		async presenterFrame(frame: string, current: GenerationsJson, deck: OpenedInput) {
-			if (!current.generation || !deck.opened.ok || closed) return frame;
+		/** 여는 동안 다음 세대가 나와도 문서에 실제로 실은 세대와 덱, 파생본 표의 판을 돌려준다. */
+		async documentInput(current: GenerationsJson, deck: OpenedInput): Promise<{ input?: string; derived: DerivedMediaJson }> {
+			if (!current.generation || !deck.opened.ok || closed) return { derived: [] };
 			const source = await inputOf(deck, current, o);
-			if (!source || current.generation.manifest.id !== (await generations.current()).generation?.manifest.id) return frame;
-			return frame + '?input=' + encodeURIComponent(source.input);
+			return source ? { input: source.input, derived: source.derived } : { derived: [] };
 		},
 		greeting: async () => [...greeting(await generations.current()), notice()],
 		async decks(): Promise<LiveListJson> {

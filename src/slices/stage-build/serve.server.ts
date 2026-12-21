@@ -80,6 +80,7 @@ export async function playerDocument(o: {
 	derived: DerivedMediaJson;
 	/** 발표 문서가 발표자 보기를 여는 주소. 없으면 싣지 않는다 */
 	presenter?: string;
+	input?: string;
 }): Promise<string> {
 	const opened = readOpenedDeck(o.opened);
 	if (opened === null) throw new Error('덱을 연 결과의 꼴이 맞지 않다');
@@ -87,7 +88,7 @@ export async function playerDocument(o: {
 	if (derived === null) throw new Error('파생본 표의 꼴이 맞지 않다');
 	const { manifest, dir } = o.generation;
 	const html = await readFile(join(dir, manifest.player.html), 'utf8');
-	return withBoot(html, manifest.id, playerBoot(o.mode, o.generation, opened, derived, o.presenter));
+	return withBoot(html, manifest.id, playerBoot(o.mode, o.generation, opened, derived, o.presenter, o.input));
 }
 
 /**
@@ -110,9 +111,9 @@ export function captureDocument(o: {
 
 /**
  * 덱 하나의 문서를 짓는 데 받는 것. 세대, 덱을 연 결과, 그 덱이 가리키는 원본의 파생본 표다. presenter 는 발표 문서가 발표자 보기를
- * 여는 주소이고 발표 문서만 쓴다
+ * 여는 주소이고, input은 이 문서에 실린 덱의 입력 판이다. 둘 다 발표 문서만 쓴다
  */
-export type DeckDocumentInput = { generations: GenerationsJson; opened: OpenedDeckJson; derived: DerivedMediaJson; presenter?: string };
+export type DeckDocumentInput = { generations: GenerationsJson; opened: OpenedDeckJson; derived: DerivedMediaJson; presenter?: string; input?: string };
 
 /**
  * 덱 하나를 연 플레이어 문서의 답. 덱 id 꼴이 아니거나 덱 파일이 없으면 404, 아직 성공한 세대가 없으면 503 과 마지막 빌드의
@@ -134,7 +135,11 @@ async function deckDocument(o: DeckDocumentInput & { mode: PlayerModeJson; captu
 		opened = selected;
 	}
 	const presenter = o.mode === 'present' ? o.presenter : undefined;
-	const html = await playerDocument({ generation, mode: o.mode, opened, derived: o.derived, ...(presenter === undefined ? {} : { presenter }) });
+	const html = await playerDocument({
+		generation, mode: o.mode, opened, derived: o.derived,
+		...(presenter === undefined ? {} : { presenter }),
+		...(o.input === undefined ? {} : { input: o.input })
+	});
 	// 발표 문서의 탭은 덱의 제목을 보인다. 덱 카드의 문서는 탭에 뜨지 않는다
 	return htmlResponse(o.mode === 'present' && opened.ok ? withTitle(html, opened.deck.title) : html);
 }
@@ -181,13 +186,14 @@ export function deckCaptureDocument(o: DeckDocumentInput, captureThemes: readonl
 /**
  * 발표자 보기의 문서(/decks/<id>/presenter)의 답. 발표 주소와 같은 404·503 갈림 뒤에 지금 세대의 플레이어 문서를 presenter 모드로
  * 낸다. deck 은 deck-catalog 의 presenterDeck 이 연 덱에서 지은 제목·캔버스·노트이고, frame 은 지금 화면과 다음 화면을 그릴 덱 카드의
- * 문서 주소다. 덱을 읽지 못했으면 그 까닭을 싣는다
+ * 문서 주소다. 라이브에서는 노트를 읽은 문서의 입력 판을 그 주소에 싣는다. 덱을 읽지 못했으면 그 까닭을 싣는다
  */
 export async function presenterDocument(o: {
 	generations: GenerationsJson;
 	opened: OpenedDeckJson;
 	deck: PresenterDeckJson | null;
 	frame: string;
+	input?: string;
 }): Promise<Response> {
 	const opened = readOpenedDeck(o.opened);
 	if (opened === null) throw new Error('덱을 연 결과의 꼴이 맞지 않다');
@@ -196,7 +202,8 @@ export async function presenterDocument(o: {
 	const generation = o.generations.generation;
 	if (generation === null) return plainText(503, noGenerationText(o.generations.lastBuild));
 	const { manifest, dir } = generation;
-	const html = withBoot(await readFile(join(dir, manifest.player.html), 'utf8'), manifest.id, presenterBoot(opened, o.deck, o.frame));
+	const frame = o.input === undefined ? o.frame : o.frame + '?input=' + encodeURIComponent(o.input);
+	const html = withBoot(await readFile(join(dir, manifest.player.html), 'utf8'), manifest.id, presenterBoot(opened, o.deck, frame));
 	return htmlResponse(opened.ok ? withTitle(html, `발표자 보기 · ${opened.deck.title}`) : html);
 }
 

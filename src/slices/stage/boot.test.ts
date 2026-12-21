@@ -71,6 +71,15 @@ describe('readBoot 의 present·capture', () => {
 		}
 	});
 
+	it('입력 판은 발표 덱에만 허용하고 잘못된 판은 부트 오류로 보고한다', () => {
+		for (const input of [null, '', 'a'.repeat(63), 'g'.repeat(64), 2]) {
+			expect(fieldsOf(readBoot(JSON.stringify({ ...deckBoot('present'), input }), BASE))).toEqual(['input']);
+		}
+		const input = hexOf('a');
+		expect(bootOf(readBoot(JSON.stringify({ ...deckBoot('present'), input }), BASE)).input?.text).toBe(input);
+		expect(fieldsOf(readBoot(JSON.stringify({ ...deckBoot('capture'), input }), BASE))).toEqual(['input']);
+	});
+
 	it('오류 꼴은 덱을 열지 못한 까닭을 싣는다. 문서 주소 없이도 읽는다', () => {
 		for (const mode of ['present', 'capture'] as const) {
 			const boot = bootOf(readBoot(JSON.stringify({ ...errorBoot(mode), fontTimeoutMs: 100 })));
