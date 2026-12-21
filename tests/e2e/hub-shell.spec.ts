@@ -1,6 +1,7 @@
 import { expect, test, type Locator, type Page } from '@playwright/test';
+import { button, DECK, detail, loaded, tabTo, tile, TITLE } from '../helpers/library-e2e.ts';
 
-// 허브 틀(사이드바, 머리줄, 명령 팔레트, 단축키 표, 어두운 모드 단추, 실패 알림). 공유 서버(예제 내용)의 /decks 와 /scenes 를 연다.
+// 허브 틀(사이드바, 머리줄, 명령 팔레트, 단축키 표, 어두운 모드 단추, 실패 알림). 공유 서버(예제 내용)의 덱·장면·참고 화면을 연다.
 // 이 시험은 내용을 고치지 않는다. 사이드바 너비는 쿠키에, 고른 밝기는 localStorage 에 남으므로 시험마다 새 브라우저 문맥을 쓴다.
 
 const WIDE = { width: 1440, height: 900 };
@@ -38,15 +39,6 @@ async function expectNoHorizontalOverflow(page: Page): Promise<void> {
  */
 const tabKey = (page: Page, backward = false): string =>
 	`${page.context().browser()?.browserType().name() === 'webkit' ? 'Alt+' : ''}${backward ? 'Shift+' : ''}Tab`;
-
-/** Tab 만 눌러 target 에 초점을 옮긴다(backward 면 Shift+Tab). limit 번 안에 닿지 못하면 실패한다 */
-async function tabTo(page: Page, target: Locator, limit = 40, backward = false): Promise<void> {
-	for (let i = 0; i < limit; i += 1) {
-		await page.keyboard.press(tabKey(page, backward));
-		if (await target.evaluate((el) => el === document.activeElement)) return;
-	}
-	throw new Error('Tab 으로 대상에 닿지 못했다');
-}
 
 /**
  * 합성한 keydown 하나를 보낸다. 받은 쪽이 기본 동작을 막았으면(단축키로 들었으면) false 다.
@@ -93,9 +85,9 @@ const visiblePictures = (page: Page): Promise<string[]> =>
 			.map((el) => el.getAttribute('data-picture') ?? '');
 	});
 
-test('/decks/ 와 /scenes/ 의 기준 이미지가 1440 밝게·어둡게, 1100, 1920 에서 맞는다', async ({ browser, baseURL }, info) => {
-	test.setTimeout(180_000);
-	for (const screen of ['decks', 'scenes'] as const) {
+for (const screen of ['decks', 'scenes', 'library'] as const) {
+	test(`허브 화면 기준 이미지 /${screen} · 1440 밝게·어둡게, 1100, 1920`, async ({ browser, baseURL }, info) => {
+		test.setTimeout(180_000);
 		for (const shot of BASELINE_SHOTS) {
 			await test.step(`${screen}-${shot.name}`, async () => {
 				const context = await browser.newContext({ baseURL, viewport: shot.viewport, colorScheme: shot.colorScheme });
@@ -109,11 +101,16 @@ test('/decks/ 와 /scenes/ 의 기준 이미지가 1440 밝게·어둡게, 1100,
 							await expect(page.locator(`[data-deck-picture="${deck}"] [data-picture]`)).toHaveAttribute('data-picture', 'drawn', { timeout: 45_000 });
 						}
 						await expect.poll(() => visiblePictures(page)).not.toContain('drawing');
-					} else {
+					} else if (screen === 'scenes') {
 						// 목록의 그림과 고른 장면의 무대가 모두 그려진 뒤에 찍는다
 						await expect(page.getByTestId('scene-item').locator('[data-picture="drawn"] img')).toHaveCount(10, { timeout: 45_000 });
 						await expect(page.locator('iframe')).toHaveCount(1);
 						await expect(page.getByTestId('scene-player')).toHaveAttribute('data-mounted', 'big-number');
+					} else {
+						await expect(tile(page, DECK)).toContainText(TITLE);
+						await expect(detail(page)).toHaveCount(0);
+						await expect(page.getByRole('article', { name: /차트에서 먼저/ })).toBeVisible();
+						await loaded(page.getByRole('group', { name: '참고 목록' }).locator('img'), 5);
 					}
 					// 허브 문서와 플레이어 문서의 글꼴이 모두 준비됐다
 					for (const frame of page.frames()) await frame.evaluate(() => document.fonts.ready.then(() => undefined));
@@ -125,16 +122,26 @@ test('/decks/ 와 /scenes/ 의 기준 이미지가 1440 밝게·어둡게, 1100,
 				}
 			});
 		}
-	}
-});
+	});
+}
 
 test('390px 폭에서 가로로 넘치지 않고 사이드바가 시트로 바뀐다', async ({ browser, baseURL }) => {
 	const context = await browser.newContext({ baseURL, viewport: NARROW });
 	try {
 		const page = await context.newPage();
-		for (const path of ['/decks', '/scenes']) {
+		for (const path of ['/decks', '/scenes', '/library']) {
 			// 좁은 화면에서는 붙박이 사이드바가 없다
 			await openNarrow(page, path);
+			if (path === '/library') {
+				await expect(tile(page, DECK)).toBeVisible();
+				await expectNoHorizontalOverflow(page);
+				await tile(page, DECK).click();
+				const panel = page.getByRole('complementary', { name: TITLE });
+				await expect(panel).toBeFocused();
+				await expectNoHorizontalOverflow(page);
+				await button(panel, '크게 보기 닫기').click();
+				await expect(tile(page, DECK)).toBeFocused();
+			}
 			await expectNoHorizontalOverflow(page);
 		}
 		await openNarrow(page, '/decks');
@@ -172,7 +179,7 @@ test('키보드만으로 사이드바 → 페이지 → 동작 → 대화창 열
 		await tabTo(page, find);
 		await page.keyboard.press('Enter');
 		await expect(palette(page)).toBeVisible();
-		await expect(page.getByPlaceholder('페이지, 덱, 장면 찾기')).toBeFocused();
+		await expect(page.getByPlaceholder('페이지, 덱, 장면, 참고 찾기')).toBeFocused();
 		await page.keyboard.press('Escape');
 		await expect(palette(page)).toHaveCount(0);
 		await expect(find).toBeFocused();
@@ -322,11 +329,11 @@ test('⌘K·Ctrl+K 로 명령 팔레트를 열어 페이지와 덱으로 간다'
 		await page.keyboard.press('Meta+k');
 		await expect(palette(page)).toBeVisible();
 		// 고를 목록에는 한국어 이름이 있다
-		await expect(palette(page).getByRole('listbox', { name: '페이지, 덱, 장면' })).toBeVisible();
+		await expect(palette(page).getByRole('listbox', { name: '페이지, 덱, 장면, 참고', exact: true })).toBeVisible();
 		await expect(palette(page).getByText('페이지', { exact: true })).toBeVisible();
 		await expect(palette(page).getByText('덱', { exact: true }).first()).toBeVisible();
 		// 대화창은 그려진 뒤에 찾는 칸으로 초점을 옮긴다. 초점이 오기 전에 친 글자는 칸에 들어가지 않는다
-		const search = page.getByPlaceholder('페이지, 덱, 장면 찾기');
+		const search = page.getByPlaceholder('페이지, 덱, 장면, 참고 찾기');
 		await expect(search).toBeFocused();
 		await page.keyboard.type('장면');
 		await expect(palette(page).getByRole('option', { name: '장면' })).toHaveAttribute('aria-selected', 'true');
@@ -340,7 +347,7 @@ test('⌘K·Ctrl+K 로 명령 팔레트를 열어 페이지와 덱으로 간다'
 		const deck = palette(page).getByRole('option', { name: /작은 규칙이 만드는 무늬/ });
 		await expect(deck).toBeVisible();
 		await expect(search).toBeFocused();
-		await page.keyboard.type('무늬');
+		await page.keyboard.type('작은 규칙');
 		await expect(deck).toHaveAttribute('aria-selected', 'true');
 		const opened = context.waitForEvent('page');
 		await page.keyboard.press('Enter');
@@ -615,7 +622,7 @@ test('사이드바와 명령 팔레트 안에서 누른 ? 는 단축키 표를 �
 		await keys();
 		await page.keyboard.press('Shift+Slash');
 		expect((await keys()).filter((k) => k.key === '?')).toEqual([{ key: '?', prevented: false }]);
-		await expect(page.getByPlaceholder('페이지, 덱, 장면 찾기')).toHaveValue('?');
+		await expect(page.getByPlaceholder('페이지, 덱, 장면, 참고 찾기')).toHaveValue('?');
 		await expect(table(page)).toHaveCount(0);
 		await page.keyboard.press('Escape');
 		await expect(palette(page)).toHaveCount(0);
@@ -657,4 +664,29 @@ test('Esc 는 맨 위의 층 하나만 닫는다', async ({ browser, baseURL }) 
 	} finally {
 		await context.close();
 	}
+});
+
+test('명령 팔레트가 참고 id를 열고 한글 조합 밖에서만 참고 검색과 단축키 표가 열린다', async ({ page }) => {
+	await open(page, '/decks');
+	await page.keyboard.press('ControlOrMeta+k');
+	const search = page.getByPlaceholder('페이지, 덱, 장면, 참고 찾기');
+	await expect(search).toBeFocused();
+	await search.fill(DECK);
+	await expect(palette(page).getByRole('option', { name: new RegExp(TITLE) })).toHaveAttribute('aria-selected', 'true');
+	await page.keyboard.press('Enter');
+	await expect(page).toHaveURL((url) => url.pathname === '/library' && url.searchParams.get('item') === DECK);
+	await expect(tile(page, DECK)).toHaveAttribute('aria-pressed', 'true');
+	const field = page.getByRole('textbox', { name: '참고 검색' });
+	for (const key of ['?', '/']) {
+		expect(await dispatchKey(page, { key, code: 'Slash', shiftKey: key === '?', isComposing: true })).toBe(true);
+	}
+	await expect(field).not.toBeFocused();
+	await expect(table(page)).toHaveCount(0);
+	expect(await dispatchKey(page, { key: '?', code: 'Slash', shiftKey: true })).toBe(false);
+	await expect(table(page).getByText('참고 검색', { exact: true })).toBeVisible();
+	await page.keyboard.press('Escape');
+	await expect(table(page)).toHaveCount(0);
+	await expect(detail(page)).toBeVisible();
+	expect(await dispatchKey(page, { key: '/', code: 'Slash' })).toBe(false);
+	await expect(field).toBeFocused();
 });
