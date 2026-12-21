@@ -8,7 +8,8 @@ import { cleanupSettings } from '../../src/platform/settings.server.ts';
 import { inWriteQueue } from '../../src/platform/write-queue.server.ts';
 import { dropExperiment, inspectDrop, type DropPorts } from '../../src/slices/content-landing/drop.server.ts';
 import {
-	createExperimentOwner, createWriteService, HUB_DROP_PATH, prepareWriter, type CleanupOptions
+	commandCheckout, createExperimentOwner, createWriteService, HUB_DROP_PATH, openWriteTransaction,
+	prepareWriter, saveExperiment, type CleanupOptions
 } from '../../src/slices/content-landing/index.server.ts';
 import { cleanupDeviceMedia, mediaTransferPlan } from '../../src/slices/media/index.server.ts';
 import { cleanupGenerations } from '../../src/slices/stage-build/index.server.ts';
@@ -69,14 +70,14 @@ async function fixture() {
 	await writeFile(join(tree.root, 'notes'), '마지막 편집');
 	const events: string[] = [];
 	const time = { now: Date.now() };
-	const start = (extra: Partial<CleanupOptions> = {}) => {
+	const start = (extra: Partial<CleanupOptions> = {}, watch?: { pause: () => Promise<void>; delayMs: number }) => {
 		const writes = createWriteService(roots, {
 			readCheckout, validate: async () => true,
 			landing: { withCandidate: async () => false, publish: async () => false },
 			experiments: {
-				prepare, delayMs: 120_000, authoring: async (commit) => ({ state: 'checked', commit, errors: [] }),
+				prepare, delayMs: watch?.delayMs ?? 120_000, authoring: async (commit) => ({ state: 'checked', commit, errors: [] }),
 				builds: {
-					pause: async () => { events.push('pause'); },
+					pause: async () => { events.push('pause'); await watch?.pause(); },
 					resume: async () => { events.push('resume'); },
 					forget: async () => { events.push('forget'); },
 					errors: async () => []
@@ -97,8 +98,63 @@ async function fixture() {
 		const preview = await inWriteQueue(() => inspectDrop(live, name, ports));
 		return inWriteQueue(() => dropExperiment(live, name, preview.token, ports));
 	};
-	return { dir, live, tree, time, git, events, start, interrupt };
+	return { dir, live, owner, tree, time, git, events, start, interrupt };
 }
+
+it('감시를 멈추는 사이에 편집되면 보관을 취소하고 같은 사본의 감시와 자동 저장부터 재개한다', async () => {
+	const { tree, git, start, events } = await fixture();
+	const before = await git('rev-parse', name);
+	expect((await inWriteQueue(() => saveExperiment(tree, before))).problem).toBeNull();
+	const writes = start({}, {
+		delayMs: 100,
+		pause: () => writeFile(join(tree.root, 'notes'), '멈추는 중에 편집')
+	});
+	const target = { name, checkout: null };
+	const { preview } = await (await writes.drop(request({ ...target, action: 'preview' }))).json();
+	const refused = await writes.drop(request({ ...target, action: 'drop', token: preview.token, remote: null }));
+	expect(refused.status).toBe(409);
+	expect(events).toEqual(['resume', 'pause', 'resume']);
+	await expect.poll(() => git('show', name + ':notes'), { timeout: 15_000 }).toBe('멈추는 중에 편집');
+	expect(await git('for-each-ref', '--format=%(refname)', 'refs/hub/trash/')).toBe('');
+});
+
+it('동기화 보고서가 없더라도 출처 커밋이 반영되기 전에는 충돌 실험을 버리지 못한다', async () => {
+	const { owner, live, git, start } = await fixture();
+	const current = await git('rev-parse', 'HEAD');
+	const incoming = await git('commit-tree', 'HEAD^{tree}', '-p', current, '-m', '원격에서 온 기록');
+	const conflict = await inWriteQueue(() => owner.createConflict(live, incoming));
+	const body = { action: 'preview', name: conflict.name, checkout: null };
+	const first = start();
+	expect(await (await first.drop(request(body))).json()).toMatchObject({ state: 'rejected', code: 'conflict' });
+	expect((await first.experiment(request({ action: 'try', name: conflict.name }))).status).toBe(200);
+	await first.close();
+	const next = start();
+	expect((await next.drop(request(body))).status).toBe(409);
+	await git('update-ref', 'refs/heads/main', incoming, current);
+	expect(await (await next.drop(request(body))).json()).toMatchObject({ state: 'preview', preview: { owner: 'files' } });
+});
+
+it('따라잡기 중인 실험은 재기동 뒤에도 감시를 멈추고 버리기와 정리를 막는다', async () => {
+	const { tree, live, git, start, events } = await fixture();
+	const tx = await openWriteTransaction(live);
+	const expected = await git('rev-parse', 'HEAD');
+	expect((await inWriteQueue(() => tx.save({
+		expected, changes: [{ path: 'notes', bytes: Buffer.from('라이브 내용') }], message: '라이브에서 바꿈'
+	}))).problem).toBeNull();
+	const here = await commandCheckout(tree.root, process.env);
+	if (!here) throw new Error('연결한 사본을 확인하지 못했습니다.');
+	const first = start();
+	const catchup = await first.experiment(request({ action: 'catchup', branch: name, checkout: here.checkout }));
+	expect(await catchup.json()).toMatchObject({ active: true });
+	await first.close();
+	events.length = 0;
+	const next = start();
+	const result = await next.drop(request({ action: 'preview', name, checkout: null }));
+	expect(await result.json()).toMatchObject({ state: 'rejected', code: 'conflict' });
+	expect(await next.cleanupOnce()).toBe('skipped');
+	expect(events).toContain('pause');
+	expect(events).not.toContain('resume');
+});
 
 it('라이브 복구가 끝나기 전에는 이동 뒤 보관과 최초 게시를 보류하고 정상 재시작에서만 이어간다', async () => {
 	const { live, interrupt, events, git, start, time } = await fixture();

@@ -32,6 +32,7 @@ function reply(body: DropCommandResponseJson, status = 200) {
 const reject = (code: string, message: string, status = 409) => reply({ state: 'rejected', code, message }, status);
 export const dropDisabled = (message = '이 허브에서는 실험을 버리거나 복원할 수 없습니다.') => reject('read-only', message, 403);
 export const dropBlocked = () => reject('blocked', '라이브의 외부 변경이나 중단 기록을 먼저 확인하세요.');
+export const storageBlocked = () => reject('storage', '기기와 원격의 저장 위치를 확인하고 경로가 겹치지 않게 설정하세요.');
 export const dropRequest = (request: Request, origin?: string) => localCommand(request, origin, readDropCommand, DROP_REQUEST_BYTES);
 
 /** 임의의 Git ref나 아직 이동 중인 보관본을 복원 목록으로 내보내지 않는다. */
@@ -105,7 +106,19 @@ export async function dropInTurn(target: SyncTarget, command: DropCommandJson, e
 	if (command.token !== preview.token || (command.remote !== null && command.remote !== remote)) {
 		return reject('changed', '확인한 실험이나 공유 커밋이 바뀌었습니다. 다시 조회하세요.');
 	}
-	const archive = await dropExperiment(live, name, command.token, experiments);
+	let archive: DropArchive;
+	try {
+		archive = await dropExperiment(live, name, command.token, experiments);
+	} catch {
+		if (dropPending(live, name)) return reply({
+			state: 'unknown', code: 'pending', message: '보관 중에 멈췄습니다. 이동한 폴더와 보관 기록을 확인하세요. 공유 브랜치는 그대로입니다.'
+		}, 503);
+		// 멈춘 뒤에 편집됐거나 이동하지 못한 경우, 원래 작업 사본을 다시 확인한 때만 거절로 보고한다.
+		if (await inspectDrop(live, name, experiments).catch(() => null)) {
+			return reject('changed', '실험을 이동하지 못했습니다. 현재 변경을 다시 확인하세요.');
+		}
+		return dropUnknown();
+	}
 	if (!command.remote) return reply({ state: 'dropped', archive, remote: 'kept' });
 	const result = await deleteShared(target, { name, commit: command.remote }).catch(() => null);
 	return reply({ state: 'dropped', archive, remote: result?.state === 'synced' ? 'deleted' : 'failed' });

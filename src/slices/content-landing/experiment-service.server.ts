@@ -1,7 +1,5 @@
 /** 쓰기 큐 안에서 확인한 라이브와 관리 실험만 쓴다. 자동 저장 예약만 큐 밖에서 새 차례를 받는다. */
 import { gitText } from '../../platform/git.server.ts';
-import { lstatSync } from 'node:fs';
-import { join } from 'node:path';
 import { dropPending, protectedDropRefs } from './drop.server.ts';
 import {
 	abortCatchup, catchupActive, inspectCatchup, recoverCatchup, resolveCatchup, saveCatchup, startCatchup, type CatchupReport
@@ -48,13 +46,10 @@ const saveFailed = '작업 사본을 저장하지 못했습니다. 변경과 인
 
 /** 소유 기록이나 훅을 확인하지 못해 시작 복구에서 빠진 경우도 빌드는 막는다. 여기서 인수·복구하지 않는다. */
 export async function guardWorkspaceBuild(name: string, root: string, pause: ExperimentPorts['builds']['pause']) {
-	const [gitDir, common, ...extra] = (await gitText(root, [
-		'rev-parse', '--path-format=absolute', '--absolute-git-dir', '--git-common-dir'
+	const [gitDir, commonDir, branch, ...extra] = (await gitText(root, [
+		'rev-parse', '--path-format=absolute', '--absolute-git-dir', '--git-common-dir', '--abbrev-ref', 'HEAD'
 	])).split('\n');
-	if (!common || extra.length) throw new Error(dropping);
-	const dir = join(common, 'presentation-hub-drops');
-	const info = lstatSync(dir, { throwIfNoEntry: false });
-	if (info && (!info.isDirectory() || lstatSync(join(dir, name), { throwIfNoEntry: false }))) throw new Error(dropping);
+	if (!commonDir || !branch || extra.length || dropPending({ root, gitDir, commonDir, branch }, name)) throw new Error(dropping);
 	if (mediaPending({ gitDir }) || catchupActive({ gitDir })) await pause(name);
 }
 

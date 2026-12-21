@@ -6,7 +6,7 @@ import { gitText } from '../../platform/git.server.ts';
 import { inWriteQueue } from '../../platform/write-queue.server.ts';
 import { createCleanupService, separateStorage, type CleanupOptions } from './cleanup-service.server.ts';
 import { recoverDrops } from './drop.server.ts';
-import { dropBlocked, dropDisabled, dropInTurn, dropRequest, dropUnknown } from './drop-service.server.ts';
+import { dropBlocked, dropDisabled, dropInTurn, dropRequest, dropUnknown, storageBlocked } from './drop-service.server.ts';
 import { experimentDisabled, experimentRequest, experimentUnknown } from './experiment-request.server.ts';
 import { createExperimentService, type ExperimentPorts } from './experiment-service.server.ts';
 import { commandVersion, createLanding, landDisabled, landRequest, landUnknown, type LandingPorts } from './land-service.server.ts';
@@ -254,7 +254,8 @@ export function createWriteService<C extends { commit: string }>(roots: Roots, p
 		if (command instanceof Response) return command;
 		if (!experiments) return dropDisabled();
 		return authorized(async (tx, live) => {
-			if ((await tx.recover()).problem !== null || !separateStorage(live, roots, ports.cleanup)) return dropBlocked();
+			if ((await tx.recover()).problem !== null) return dropBlocked();
+			if (!separateStorage(live, roots, ports.cleanup)) return storageBlocked();
 			return dropInTurn({ live, remote: ports.sync?.remote ?? null }, command, experiments);
 		}, dropDisabled, dropUnknown);
 	};

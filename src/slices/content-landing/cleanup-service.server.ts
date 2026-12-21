@@ -25,7 +25,7 @@ export type CleanupOptions = Pick<CleanupMediaPorts, 'plan' | 'cleanupDeviceMedi
 	};
 
 const within = (base: string, path: string) => {
-	const rel = relative(base, path);
+	const rel = relative(base.normalize('NFC').toLowerCase(), path.normalize('NFC').toLowerCase());
 	return !isAbsolute(rel) && rel !== '..' && !rel.startsWith('..' + sep);
 };
 
@@ -94,7 +94,7 @@ export function createCleanupService(
 					return protectedDropRefs(current);
 				}
 			}, timing);
-			if (!await record(removed)) return null;
+			if (!await record(removed) || !separateStorage(live, roots, options) || protectedDropRefs(live).size) return null;
 			return options.cleanupGenerations({ cacheDir, cachePath, protectedPaths, ...timing });
 		}),
 		onFailure: () => console.error('자동 정리와 삭제 이력의 저장 상태를 확인하세요.')

@@ -54,6 +54,9 @@ it('명령 판·출처·중복 필드·소유권·확인한 내용과 공유 커
 	const hub = await open({ HUB_SYNC_REMOTE: 'origin' });
 	await cli(hub, dir, 'try', name);
 	await cli(hub, root, 'share');
+	const workspace = hub.url + '/w/' + name;
+	const openWorkspace = () => fetch(workspace, { redirect: 'manual' });
+	expect((await openWorkspace()).status).toBe(307);
 	const here = await commandCheckout(root, process.env);
 	if (!here) throw new Error('실험을 열 수 없습니다.');
 	const { checkout } = here;
@@ -80,6 +83,8 @@ it('명령 판·출처·중복 필드·소유권·확인한 내용과 공유 커
 	expect(await cli(hub, root, 'drop', '--preview')).toContain(current.token);
 	await cli(hub, dir, 'drop', name, '--confirm', current.token);
 	expect(existsSync(root)).toBe(false);
+	expect((await fetch(workspace + '/events', { signal: AbortSignal.timeout(5000) })).status).toBe(204);
+	expect((await openWorkspace()).status).toBe(404);
 	expect((await bare('rev-parse', name)).trim()).toBe(checkout.commit);
 	const ref = (await a('for-each-ref', '--format=%(refname)', 'refs/hub/trash/')).trim();
 	const commit = (await a('rev-parse', ref)).trim();
@@ -87,10 +92,12 @@ it('명령 판·출처·중복 필드·소유권·확인한 내용과 공유 커
 	expect(await cli(hub, dir, 'restore')).toContain(ref);
 	expect((await post(hub, { action: 'restore', ref, commit: base })).status).toBe(409);
 	await cli(hub, dir, 'restore', ref, commit);
+	expect((await openWorkspace()).status).toBe(307);
 	expect(await readFile(file, 'utf8')).toBe('아직 저장하지 않은 변경');
 	expect((await preview(hub)).preview.owner).toBe('hub');
 	expect((await post(hub, { ...query, checkout: { ...checkout, commit } })).status).toBe(409);
 	await cli(hub, dir, 'try', name);
+	expect((await post(hub, { action: 'restore', ref, commit })).status).toBe(409);
 	const restored = await preview(hub);
 	expect(restored.preview.owner).toBe('files');
 	await cli(hub, dir, 'drop', name, '--confirm', restored.preview.token, '--delete-remote', checkout.commit);
@@ -105,8 +112,14 @@ it('확인 뒤 실제 공유 브랜치가 바뀌면 로컬 보관에 성공한 �
 	await cli(hub, root, 'share');
 	const { preview: inspected, remote } = await preview(hub);
 	expect(remote).toBe(inspected.commit);
+	const command = { action: 'drop', name, checkout: null, token: inspected.token, remote };
+	await a('worktree', 'lock', root);
+	expect((await post(hub, command)).status).toBe(409);
+	expect((await bare('rev-parse', name)).trim()).toBe(inspected.commit);
+	expect(await a('for-each-ref', '--format=%(refname)', 'refs/hub/trash/')).toBe('');
+	await a('worktree', 'unlock', root);
 	await bare('update-ref', 'refs/heads/' + name, base, inspected.commit);
-	const response = await post(hub, { action: 'drop', name, checkout: null, token: inspected.token, remote });
+	const response = await post(hub, command);
 	const result = readDropCommandResponse(await response.json());
 	expect(response.status).toBe(200);
 	if (result?.state !== 'dropped') throw new Error(JSON.stringify(result));
