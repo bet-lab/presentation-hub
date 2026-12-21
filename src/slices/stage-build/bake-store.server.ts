@@ -223,25 +223,28 @@ async function readRecord(home: Shelf, name: string): Promise<BakeCompletionJson
 
 const passed = ({ verdict }: BakeCompletionJson) => verdict.comparison.ok && !verdict.hasPlaceholder;
 
-/** 복원과 새 작업 진입 때에만 중단된 작업을 찾는다. 게시·통과 링크를 확인할 수 없으면 회수하지 않는다. */
+/** 게시·통과 링크를 확인할 수 없으면 어떤 작업도 회수하지 않는다. */
+async function reserved(home: Shelf): Promise<Set<string>> {
+	const name = current(home);
+	const hasLinks = aliases.some((alias) => lstatSync(join(home.dir, alias), { throwIfNoEntry: false }));
+	if ((name || hasLinks) && !await checkAliases(home, false)) throw new Error('게시 링크를 확인할 수 없다');
+	const keep = new Set<string>();
+	if (name) {
+		keep.add(name);
+		const retained = await passedName(home, name);
+		if (retained) keep.add(retained);
+		for (const version of keep) {
+			const dir = join(home.dir, version, 'latest');
+			if (realpathSync(dir) !== dir || !lstatSync(dir).isDirectory()) throw new Error('게시 폴더를 확인할 수 없다');
+		}
+	}
+	return keep;
+}
+
+/** 복원과 새 작업 진입 때에만 중단된 작업을 찾는다. */
 async function openShelf(input: BakeStoreInput): Promise<Shelf> {
 	const home = await shelf(input);
-	await recoverBakeWork(home, async () => {
-		const name = current(home);
-		const hasLinks = aliases.some((alias) => lstatSync(join(home.dir, alias), { throwIfNoEntry: false }));
-		if ((name || hasLinks) && !await checkAliases(home, false)) throw new Error('게시 링크를 확인할 수 없다');
-		const keep = new Set<string>();
-		if (name) {
-			keep.add(name);
-			const retained = await passedName(home, name);
-			if (retained) keep.add(retained);
-			for (const version of keep) {
-				const dir = join(home.dir, version, 'latest');
-				if (realpathSync(dir) !== dir || !lstatSync(dir).isDirectory()) throw new Error('게시 폴더를 확인할 수 없다');
-			}
-		}
-		return keep;
-	});
+	await recoverBakeWork(home, () => reserved(home));
 	return home;
 }
 
@@ -375,13 +378,16 @@ export async function withBakeStaging(
 			return record;
 		});
 	} finally {
-		work?.clear();
-		if (!published && inode !== undefined) {
+		if (published) work?.clear();
+		else if (inode !== undefined) {
 			try {
-				if (!ownsPending) finishBakeWriters(staging);
-				if (!ownsPending || ownsPending()) {
-					if (ownsPending) await unlink(pointer);
+				const dir = join(root, 'latest');
+				const sameDir = realpathSync(dir) === dir && lstatSync(dir).ino === inode;
+				if (sameDir && (ownsPending || (await readdir(dir)).some((name) => name.endsWith('.writer')))) {
+					if (!ownsPending || ownsPending()) await work?.discard(() => reserved(home));
+				} else if (sameDir) {
 					await discard(root, inode);
+					if (!await entry(root)) work?.clear();
 				}
 			} catch {
 				// 바뀌었거나 정리할 수 없는 작업을 남겨도 굽기 결과는 같다.

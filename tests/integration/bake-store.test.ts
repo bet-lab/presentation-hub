@@ -415,6 +415,58 @@ function recoveryShelf() {
 	return { dir: deck, prefix: '.bake-' + hash(JSON.stringify([input.hubRoot, input.contentRoot, input.id])) + '-' };
 }
 
+it.each(['작성 취소', '두 번째 출력 삭제', '게시 취소', '실패 뒤 편집'])('삭제 실패 시 소유 근거를 남기고 다음 서버가 다시 확인한다 (%s)', async (when) => {
+	const stored = await publish(input);
+	const url = new URL('../../src/slices/stage-build/', import.meta.url);
+	const child = spawnSync(process.execPath, ['--input-type=module', '-e', `
+		import fs from 'node:fs';
+		import promises from 'node:fs/promises';
+		import { syncBuiltinESMExports } from 'node:module';
+		import { join } from 'node:path';
+		import { withBakeStaging } from '${url.href}bake-store.server.ts';
+		import { writeStaged } from '${url.href}bake-output.server.ts';
+		const input = ${JSON.stringify(input)};
+		let failed = false;
+		const fail = (unlink) => (path) => {
+			if (!path.endsWith('/${when === '두 번째 출력 삭제' ? 'deck.zip' : 'deck.html'}')) return unlink(path);
+			failed = true;
+			throw Object.assign(new Error('삭제 실패'), { code: 'EPERM' });
+		};
+		fs.unlinkSync = fail(fs.unlinkSync);
+		promises.unlink = fail(promises.unlink);
+		syncBuiltinESMExports();
+		const output = await withBakeStaging(input, async (dir) => {
+			const source = { dir: input.cacheDir, files: ['index.html'] };
+			await promises.writeFile(join(input.cacheDir, 'index.html'), 'first');
+			const htmlHash = await writeStaged(dir, [], { ...source, mode: 'inline' });
+			const zipHash = await writeStaged(dir, [], { ...source, mode: 'folder' });
+			return ${when === '게시 취소'} ? { htmlHash, zipHash, verdict: ${JSON.stringify(result(input).verdict)} } : null;
+		}, () => true, () => false);
+		console.log(JSON.stringify({ failed, output }));
+	`], { encoding: 'utf8', timeout: 10_000 });
+	expect(child.status, child.stderr).toBe(0);
+	expect(JSON.parse(child.stdout)).toEqual({ failed: true, output: null });
+	const names = await readdir(deck);
+	const markers = names.filter((name) => name.startsWith('.work-'));
+	expect(markers).toHaveLength(1);
+	const job = markers[0].slice('.work-'.length);
+	const path = join(deck, (when === '게시 취소' ? '.next-' : '.staging-') + job);
+	const root = await realpath(path);
+	const dir = join(root, 'latest');
+	const html = join(dir, 'deck.html');
+	if (when === '두 번째 출력 삭제') expect((await readdir(dir)).sort()).toEqual(['deck.zip', 'deck.zip.writer']);
+	else if (when !== '게시 취소') expect(await readdir(dir)).toContain('deck.html.writer');
+	if (when === '실패 뒤 편집') await writeFile(html, 'other');
+	expect(await restoreBake(input)).toEqual(stored);
+	if (when === '실패 뒤 편집') {
+		expect(await readFile(html, 'utf8')).toBe('other');
+		expect(await readdir(deck)).toEqual(names);
+	} else {
+		await expect(realpath(root)).rejects.toMatchObject({ code: 'ENOENT' });
+		expect((await readdir(deck)).some((item) => item.includes(job))).toBe(false);
+	}
+});
+
 it.each(['복원 전', '잠금 안 재검사 전'])('강제 종료 뒤 %s 같은 inode에 같은 크기로 덮어쓴 작업 전체를 보존한다', async (when) => {
 	const stored = await publish(input);
 	const dir = interruptWriting(input);

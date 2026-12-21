@@ -136,7 +136,7 @@ async function unchangedOutput({ target, version, hash }: ReturnType<typeof writ
 	}
 }
 
-/** 정상 종료·취소 때는 서버가 기다린 작성자의 표식만 회수한다. 알 수 없는 항목은 보관 검사가 거절한다. */
+/** 게시 준비 때는 서버가 기다린 작성자의 표식만 회수한다. 알 수 없는 항목은 보관 검사가 거절한다. */
 export function finishBakeWriters(dir: string): void {
 	for (const file of pair) {
 		try {
@@ -210,23 +210,34 @@ export function beginBakeWork(home: Shelf, job: string, root: string) {
 		}
 	};
 	record(root);
-	return { record, clear };
+	// 취소한 서버 자신만 종료 검사 대신 발급한 표식 원본을 대조할 수 있다.
+	const discard = async (reserved: () => Promise<Set<string>>) => {
+		if (!checked) return;
+		const work = inspect(home, job, checked);
+		if (!work || !await verified(work)) return;
+		const owner = checked;
+		await withPublicationLock(home.dir, async () => {
+			const keep = await reserved();
+			if (!keep.has(work.name)) removeUnchanged(home, work, owner);
+		});
+	};
+	return { record, clear, discard };
 }
 
 /** 정확히 열거한 파일만 받는다. 작성자 표식이 하나라도 빠진 미완성 작업은 남긴다. */
-function interruptedFiles(dir: string, ready: boolean) {
+function interruptedFiles(dir: string, ready: boolean, interrupted: boolean) {
 	const names = readdirSync(dir);
 	const files = ready ? [...pair, 'completion.json'] : pair.filter((file) => names.includes(file));
 	if (!files.length) throw new Error('작성자를 확인할 수 없다');
 	const targets = files.map((file) => join(dir, file));
-	const writers = ready ? [] : targets.map((target) => writer(target, true));
-	const allowed = targets.concat(writers.map(({ path }) => path));
+	const writers = ready ? [] : targets.map((target) => writer(target, interrupted));
+	const allowed = ready ? targets : writers.flatMap(({ target, path }) => [target, path]);
 	if (names.length !== allowed.length || names.some((name) => !allowed.includes(join(dir, name)))) throw new Error('모르는 작업 파일');
 	return { files: allowed, writers };
 }
 
 /** 소유자와 작업 자리, 작성자가 모두 확인되는 중단 작업의 정확한 목록을 만든다. */
-function inspect(home: Shelf, job: string) {
+function inspect(home: Shelf, job: string, own?: ReturnType<typeof mark>) {
 	const match = jobPattern.exec(job);
 	if (!match) return null;
 	try {
@@ -239,10 +250,12 @@ function inspect(home: Shelf, job: string) {
 		const root = join(home.dir, name);
 		const dir = join(root, 'latest');
 		const { key, text } = readMark(marker);
-		if (text !== proof(home, job, root, key) || !gone(Number(match[1]))) return null;
+		if (text !== proof(home, job, root, key)) return null;
+		const pid = Number(match[1]);
+		if (own ? pid !== process.pid || own.key !== key || own.text !== text : !gone(pid)) return null;
 		const names = readdirSync(root);
 		if (names.some((item) => item !== 'latest' && !(ready && item === 'last-passed'))) return null;
-		const { files, writers } = interruptedFiles(dir, ready);
+		const { files, writers } = interruptedFiles(dir, ready, !own);
 		const retained = names.includes('last-passed');
 		const paths = [root, dir, marker, ...files];
 		if (ready) paths.push(pointer);
@@ -254,31 +267,41 @@ function inspect(home: Shelf, job: string) {
 	}
 }
 
+type Inspected = NonNullable<ReturnType<typeof inspect>>;
+
+async function verified({ writers }: Inspected): Promise<boolean> {
+	const checks = await Promise.all(writers.map((file) => unchangedOutput(file).catch(() => false)));
+	return checks.every(Boolean);
+}
+
+/** 각 출력이 사라진 다음 그 작성자 표식을, 폴더와 링크까지 사라진 다음 작업 표식을 지운다. */
+function removeUnchanged(home: Shelf, { job, version, name }: Inspected, own?: ReturnType<typeof mark>) {
+	const work = inspect(home, job, own);
+	if (!work || work.version !== version || work.name !== name) return;
+	for (const file of work.files) unlinkSync(file);
+	rmdirSync(work.dir);
+	if (work.retained) unlinkSync(join(work.root, 'last-passed'));
+	rmdirSync(work.root);
+	if (work.ready) unlinkSync(work.pointer);
+	unlinkSync(work.marker);
+}
+
 /** 복원·게시 때만 살핀다. 잠금 안에서 PID·폴더·파일·표식을 다시 검사하고 열거한 항목만 지운다. */
 export async function recoverBakeWork(home: Shelf, reserved: () => Promise<Set<string>>): Promise<void> {
 	try {
-		const jobs: { job: string; version: string; name: string }[] = [];
+		const jobs: Inspected[] = [];
 		for (const name of await readdir(home.dir)) {
 			if (!name.startsWith('.work-')) continue;
 			const work = inspect(home, name.slice(6));
-			if (!work) continue;
-			const verified = await Promise.all(work.writers.map((file) => unchangedOutput(file).catch(() => false)));
-			if (verified.every(Boolean)) jobs.push(work);
+			if (work && await verified(work)) jobs.push(work);
 		}
 		if (!jobs.length) return;
 		await withPublicationLock(home.dir, async () => {
 			const keep = await reserved();
-			for (const { job, version, name } of jobs) {
-				if (keep.has(name)) continue;
+			for (const work of jobs) {
+				if (keep.has(work.name)) continue;
 				try {
-					const work = inspect(home, job);
-					if (!work || work.version !== version || work.name !== name) continue;
-					for (const file of work.files) unlinkSync(file);
-					rmdirSync(work.dir);
-					if (work.retained) unlinkSync(join(work.root, 'last-passed'));
-					rmdirSync(work.root);
-					if (work.ready) unlinkSync(work.pointer);
-					unlinkSync(work.marker);
+					removeUnchanged(home, work);
 				} catch {
 					// 다른 작업의 복원이나 게시에는 영향을 주지 않는다.
 				}
