@@ -8,7 +8,7 @@ import { compose, type HubApp } from '../../src/apps/hub-server/compose.ts';
 import type { WatchMode } from '../../src/slices/stage-build/index.server.ts';
 import { tempDir } from '../helpers/build.ts';
 import { cleanAll } from '../helpers/clean-all.ts';
-import { contentRepo, type ContentRepo } from '../helpers/content-repo.ts';
+import { contentRepo, gitIn, type ContentRepo } from '../helpers/content-repo.ts';
 
 // 허브 조립(compose)이 라이브와 작업 공간을 함께 닫는지 본다. 실제 세대 풀과 실제 빌더(build/builder.js)로 돈다.
 // 내용 리포는 예제 내용을 리포 밖 임시 폴더에 복사해 git init 한 것이고, 워크트리는 그 옆에 둔다.
@@ -101,6 +101,17 @@ const rejection = async (promise: Promise<unknown>): Promise<unknown> =>
 	);
 
 describe('허브 조립의 작업 공간', () => {
+	it('쓰기 권한을 확인할 수 없는 작업 공간도 따라잡기 기록이 남았으면 첫 빌드를 열지 않는다', async () => {
+		const { hub, draft } = await hubOn();
+		await hub.writes.ready;
+		const admin = (await gitIn(draft)('rev-parse', '--absolute-git-dir')).trim();
+		const marker = join(admin, 'hub-catchup.json');
+		await writeFile(marker, '{');
+		expect(await hub.workspaceStage('draft')).toEqual({ generation: null, lastBuild: null });
+		expect(openWatches()).not.toContainEqual({ dir: draft, base: 'content' });
+		expect(await readFile(marker, 'utf8')).toBe('{');
+	});
+
 	it('closeStreams 는 라이브의 알림 스트림과 작업 공간의 알림 스트림을 함께 닫는다', async () => {
 		const { hub } = await hubOn();
 		await hub.workspaceStage('draft');

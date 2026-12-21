@@ -20,7 +20,7 @@ export {
 } from './command.wire.ts';
 export { landBranch, landCommit, resumeLand, mergeCommits, type LandPorts, type LandReport, type MergeReport } from './land.server.ts';
 export type { LandingPorts, PrepareLand } from './land-service.server.ts';
-export type { ExperimentPorts } from './experiment-service.server.ts';
+export { guardWorkspaceBuild, type ExperimentPorts } from './experiment-service.server.ts';
 export {
 	HUB_EXPERIMENT_PATH, readExperimentCommand, readExperimentCommandResponse,
 	type ExperimentCommandJson, type ExperimentCommandResponseJson

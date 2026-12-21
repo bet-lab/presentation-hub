@@ -1,4 +1,5 @@
 /** 쓰기 큐 안에서 확인한 라이브와 관리 실험만 쓴다. 자동 저장 예약만 큐 밖에서 새 차례를 받는다. */
+import { gitText } from '../../platform/git.server.ts';
 import {
 	abortCatchup, catchupActive, inspectCatchup, recoverCatchup, resolveCatchup, saveCatchup, startCatchup, type CatchupReport
 } from './catchup.server.ts';
@@ -32,6 +33,12 @@ const filesOnly = '파일 편집 권한이 없습니다. hub try로 실험을 �
 const moved = '작업 사본의 커밋이 달라졌습니다. hub status로 다시 확인하세요.';
 const resolving = '따라잡기 중입니다. 충돌을 모두 확정하고 저장하거나 hub catchup --abort로 중단하세요.';
 const saveFailed = '작업 사본을 저장하지 못했습니다. 변경과 인덱스를 확인하세요.';
+
+/** 소유 기록이나 훅을 확인하지 못해 시작 복구에서 빠진 경우도 빌드는 막는다. 여기서 인수·복구하지 않는다. */
+export async function guardWorkspaceBuild(name: string, root: string, pause: ExperimentPorts['builds']['pause']) {
+	const gitDir = await gitText(root, ['rev-parse', '--absolute-git-dir']);
+	if (catchupActive({ gitDir })) await pause(name);
+}
 
 function catchupResult({ problem, head, active, unresolved }: CatchupReport) {
 	if (!problem) return reply({ state: 'updated', commit: head, active, unresolved });
@@ -86,8 +93,8 @@ export function createExperimentService(hubRoot: string, writer: WriterPorts, po
 
 	/** 기록을 지우기 전에 끊겨도 실제 기록을 기준으로 감시를 다시 결정한다. */
 	async function whilePaused(tree: ManagedExperiment, work: () => Promise<CatchupReport>) {
-		await pause(tree);
 		try {
+			await pause(tree);
 			return await work();
 		} finally {
 			await track(tree);

@@ -9,7 +9,7 @@ import { join } from 'node:path';
 import { error } from '@sveltejs/kit';
 import { createNotifier } from '../../platform/notify.server.ts';
 import { autoSaveDelay, liveBakeSettings, readHubSettings } from '../../platform/settings.server.ts';
-import { createWriteService, writeSettings } from '../../slices/content-landing/index.server.ts';
+import { createWriteService, guardWorkspaceBuild, writeSettings } from '../../slices/content-landing/index.server.ts';
 import { captureMedia } from '../../platform/capture-server.server.ts';
 import { createBakeVerifier, createThumbnails } from '../../slices/capture/index.server.ts';
 import { previewDeck } from '../../slices/scene-catalog/index.server.ts';
@@ -202,7 +202,11 @@ export function compose(env: NodeJS.ProcessEnv, building = false): HubApp {
 	const notifier = createNotifier();
 	// 세대 파일은 공용 캐시에서 찾는다. 라이브가 복구를 기다릴 때도 별도 작업 공간의 발표는 열 수 있어야 한다.
 	const pool = createGenerationPool({ settings, builderJs });
-	const gate = createWorkspaceGate({ contentRoot: settings.contentRoot, limit: settings.watchLimit }, { start: pool.start, stop: pool.stop });
+	const gate = createWorkspaceGate({ contentRoot: settings.contentRoot, limit: settings.watchLimit }, {
+		start: pool.start,
+		stop: pool.stop,
+		beforeStart: (name, root) => guardWorkspaceBuild(name, root, pool.pause)
+	});
 	// 매체를 찾는 곳은 처음 읽을 때 한 번 정한다(그때 내용 뿌리가 git 워크트리인지 읽는다). 작업 공간의 덱도 이 창구에서 파생본을
 	// 고른다: 관계 파일은 그 워크트리에서 읽고, 바이트는 /media/ 가 내주는 이 창구에 있는 것만 쓴다
 	const shelf = openMediaShelf({ contentRoot: settings.contentRoot, hubRoot: settings.hubRoot }, { readCheckout });

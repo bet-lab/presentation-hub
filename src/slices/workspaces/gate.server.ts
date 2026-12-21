@@ -64,7 +64,11 @@ const lookAt = async (path: string): Promise<string | typeof GONE | Unreadable> 
 
 export function createWorkspaceGate(
 	o: { contentRoot: string; limit: number },
-	ports: { start: StartWorkspaceBuild; stop: StopWorkspaceBuild }
+	ports: {
+		start: StartWorkspaceBuild;
+		stop: StopWorkspaceBuild;
+		beforeStart?: (name: string, contentRoot: string) => Promise<void>;
+	}
 ): WorkspaceGate {
 	const limit = WatchLimit.parse(o.limit);
 	if (limit instanceof InvalidValue) throw new Error(`감시 한도는 1 이상의 정수여야 한다: ${o.limit}`);
@@ -131,6 +135,12 @@ export function createWorkspaceGate(
 		// 같은 이름이 다른 폴더를 가리키게 됐다(워크트리를 지우고 같은 이름으로 다른 곳에, 또는 같은 경로에 다시 만들었다).
 		// 앞 감시를 멈추고 새로 연다. 새 감시의 첫 빌드가 끝나기 전에는 앞 워크트리의 세대를 주지 않는다
 		await release(name);
+		// 시작 때 쓰기 권한이 없어 복구하지 못한 작업 공간도 있다. 확인 뒤에 폴더를 다시 대조한다.
+		try {
+			await ports.beforeStart?.(name.text, path);
+		} catch {
+			return null;
+		}
 		// 새 감시를 시작하기 전에 멈추지 못한 감시를 다시 멈춰 본다
 		for (const stuck of [...unstopped.values()]) await stopNow(stuck);
 		// 그 이름의 앞 감시가 아직 돌 수 있다. 같은 이름의 감시를 둘 돌리지 않는다
