@@ -183,9 +183,9 @@ function changedPaths(previous: ReadonlyMap<string, string>, next: ReadonlyMap<s
 		if (at < 0) continue;
 		const parent = name.slice(0, at);
 		const child = name.slice(at + 1);
-		// 편집 문서의 생성·삭제 때문에 테마 폴더까지 바뀐 것으로 세지 않는다.
-		if (((parent === 'scenes' || parent === 'themes') && !isSkippedDir(child)) ||
-			(parent.startsWith('themes/') && child === 'theme.json')) {
+		// 공유 테마 폴더의 ctime까지 알리면 형제 파일을 가리키는 다른 테마에도 전해진다.
+		// 편집 문서(theme.json)도 문서 자체만 알려야 빌드 대상에서 빠진다.
+		if ((parent === 'scenes' || parent === 'themes' || parent.startsWith('themes/')) && !isSkippedDir(child)) {
 			const before = directoryId(previous.get(parent));
 			if (before && before === directoryId(next.get(parent))) parents.add(parent);
 		}
