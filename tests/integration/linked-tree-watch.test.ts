@@ -13,7 +13,7 @@ const file = 'one/label.ts';
 const modulePath = 'scenes/' + file;
 const wait = { timeout: 5000 };
 
-async function fixture(mode: WatchMode, linked = true) {
+async function fixture(mode: WatchMode, linked = true, beforeWatch?: (path: (name: string) => string) => void) {
 	const tmp = await tempDir('ph-tree-links-');
 	onTestFinished(tmp.cleanup);
 	const path = (name: string) => join(tmp.dir, name);
@@ -29,6 +29,7 @@ async function fixture(mode: WatchMode, linked = true) {
 	else put('content/' + modulePath);
 	put('content/themes/_base/theme.css');
 	link('content/themes/_base', 'content/themes/ink');
+	beforeWatch?.(path);
 	const changes: (string | null)[] = [];
 	const errors: unknown[] = [];
 	const tree = watchTree(path('content'), 'content', mode, (name) => changes.push(name), (error) => errors.push(error));
@@ -44,6 +45,16 @@ async function fixture(mode: WatchMode, linked = true) {
 	};
 	return { path, put, link, changes, errors, observe, close: tree.close };
 }
+
+it('훑기는 같은 뿌리의 새 장면은 그 이름으로, 뿌리 자체의 교체는 뿌리로 알린다', async () => {
+	const { path, observe, changes } = await fixture('poll', false);
+	await observe('scenes/_real', () => mkdirSync(path('content/scenes/_real')));
+	expect(changes).not.toContain('scenes');
+	await observe('scenes', () => {
+		renameSync(path('content/scenes'), path('previous'));
+		renameSync(path('first'), path('content/scenes'));
+	});
+});
 
 it.each(['native', 'poll'] as const)('%s 장면 뿌리 링크의 대상 저장·교체·삭제·복구와 같은 이름의 링크 교체를 따라간다', async (mode) => {
 	const { path, put, observe, link, errors } = await fixture(mode);
@@ -198,17 +209,56 @@ it.each(['native', 'poll'] as const)('%s 같은 테마 뿌리의 폴더와 파�
 	expect(errors).toEqual([]);
 });
 
-it.each(['native', 'poll'] as const)('%s 테마 뿌리까지의 경로에 별도 링크가 있어도 실제 뿌리 안의 대상만 알린다', async (mode) => {
-	const { path, put, observe, errors, link } = await fixture(mode);
-	link('content/themes', 'alias');
-	const target = 'content/themes/common.css';
-	put(target);
+const common = 'content/themes/common.css';
+function linkTheme(path: (name: string) => string) {
+	symlinkSync(path('content/themes'), path('alias'), 'dir');
+	writeFileSync(path(common), 'before');
 	unlinkSync(path('content/themes/_base/theme.css'));
 	symlinkSync(path('alias/common.css'), path('content/themes/_base/theme.css'));
-	await observe('themes/ink', () => put(target, 'edited'));
-	await observe('themes/ink', () => unlinkSync(path(target)));
-	await observe('themes/ink', () => put(target, 'restored'));
+}
+
+it.each(['native', 'poll'] as const)('%s 테마 뿌리까지의 경로에 별도 링크가 있어도 실제 뿌리 안의 대상만 알린다', async (mode) => {
+	const { path, put, observe, errors } = await fixture(mode);
+	linkTheme(path);
+	await observe('themes/ink', () => put(common, 'edited'));
+	for (let n = 0; n < 3; n++) {
+		await observe('themes/ink', () => unlinkSync(path(common)));
+		await observe('themes/ink', () => put(common, 'restored-' + n));
+	}
 	expect(errors).toEqual([]);
+});
+
+it.each(['저장', '삭제', '복원'])('재귀 감시 직후 테마 %s 알림이 없어도 첫 대조에서 링크까지 알리고 훑기를 끝낸다', async (change) => {
+	vi.useFakeTimers();
+	const { path, put, changes, errors } = await fixture('native', true, (at) => {
+		linkTheme(at);
+		if (change === '복원') unlinkSync(at(common));
+	});
+	// 같은 실행 차례에서 파일을 바꾸고 첫 주기를 진행해 운영체제 콜백이 오지 않은 경우를 만든다.
+	if (change === '삭제') unlinkSync(path(common));
+	else put(common, 'edited');
+	expect(changes).toEqual([]);
+	vi.advanceTimersByTime(250);
+	expect(changes).toContain('themes/common.css');
+	expect(changes).toContain('themes/ink');
+	changes.length = 0;
+	vi.advanceTimersByTime(1000);
+	expect(changes).toEqual([]);
+	expect(errors).toEqual([]);
+});
+
+it('첫 재귀 알림이 다른 파일만 가리켜도 함께 바뀐 테마를 찾아 그 뒤에 다시 알리지 않는다', async () => {
+	vi.useFakeTimers();
+	const { path, put, changes } = await fixture('native', true, linkTheme);
+	put(common, 'edited');
+	put('content/marker');
+	handleAt(path('content')).emit('change', 'rename', 'marker');
+	expect(changes).toContain('marker');
+	expect(changes).toContain('themes/common.css');
+	expect(changes).toContain('themes/ink');
+	changes.length = 0;
+	vi.advanceTimersByTime(500);
+	expect(changes).toEqual([]);
 });
 
 it.each(['native', 'poll'] as const)('%s 다른 경로로 연결된 테마 대상의 부모가 사라지면 전체를 확인하고 복구 뒤 다시 범위를 좁힌다', async (mode) => {
