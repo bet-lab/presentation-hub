@@ -37,6 +37,11 @@ export class StageInput {
 	withTime(time: SceneTime): StageInput {
 		return new StageInput(this.progress, time, this.props, this.phase, this.mode, this.seed, this.canvas);
 	}
+
+	/** 남겨 둘 화면의 진행도와 시각은 그대로 두고 전환만 끝낸다 */
+	withPhase(phase: Phase): StageInput {
+		return new StageInput(this.progress, this.time, this.props, phase, this.mode, this.seed, this.canvas);
+	}
 }
 
 /** 답을 보낼 곳: 그 load 의 번호와 장면 */
