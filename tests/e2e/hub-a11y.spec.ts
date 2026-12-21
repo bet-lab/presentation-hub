@@ -11,8 +11,8 @@ import { themeCss } from '../helpers/theme.ts';
 // 사이드바 시트)를 밝게·어둡게 연 뒤 axe 로 보고, impact 가 serious·critical 인 위반이 없어야 한다. 그보다 낮은 것은 시험의
 // 첨부(axe-*.json)에 남기기만 한다.
 // 화면은 공유 서버(예제 내용)로 본다. 테마 오류 대화창과 카드의 상태가 섞인 덱 목록은 예제 내용을 리포 밖에 복사해 고친 사본에
-// 허브를 따로 띄워 본다. 사본에는 정적 검사에 걸리는 테마 하나와, 구간이 없는 덱·읽지 못하는 덱·경고가 있는 덱·플레이어가
-// 그리지 못할 덱을 더한다.
+// 허브를 따로 띄워 본다. 사본에는 정적 검사에 걸리는 테마 하나와, 구간이 없는 덱·읽지 못하는 덱·경고가 있는 덱·그림을
+// 받지 못할 덱을 더한다.
 
 const WIDE = { width: 1440, height: 900 };
 const NARROW = { width: 390, height: 844 };
@@ -23,7 +23,7 @@ const SCHEMES = [
 ] as const;
 type Scheme = (typeof SCHEMES)[number][0];
 
-/** 카드의 플레이어가 그리지 못하게 할 덱. 그 카드 문서의 요청을 503 으로 돌린다 */
+/** 그림을 받지 못할 덱. 그림 요청을 503 으로 돌린다 */
 const UNDRAWN = 'undrawn-deck';
 
 const palette = (page: Page) => page.getByRole('dialog', { name: '명령 팔레트' });
@@ -149,7 +149,10 @@ test('화면마다 밝게·어둡게, 대화창·메뉴·명령 팔레트를 연
 			});
 
 			await test.step(`/scenes · ${label}`, async () => {
+				await page.route('**/scenes/chart/thumbnail*', (route) => route.fulfill({ status: 503, body: '' }));
 				await page.goto('/scenes');
+				await expect(page.getByTestId('scene-item').locator('[data-picture="failed"]')).toHaveCount(1, { timeout: WAIT });
+				await expect(page.getByTestId('scene-item').locator('[data-picture="drawn"]')).toHaveCount(8, { timeout: WAIT });
 				await expect(page.getByTestId('scene-player')).toHaveAttribute('data-mounted', 'big-number', { timeout: WAIT });
 				await hydrated(page);
 				await expectNoSeriousViolations(page, `scenes-${scheme}`);
@@ -211,12 +214,17 @@ test('화면마다 밝게·어둡게, 대화창·메뉴·명령 팔레트를 연
 			});
 
 			await test.step(`카드의 상태가 섞인 /decks · ${label}`, async () => {
-				await page.route(`**/decks/${UNDRAWN}/card`, (route) =>
+				// 없는 장면 경고와 그림 실패를 따로 볼 수 있게 경고 카드에는 정상 PNG 를 준다.
+				await page.route('**/decks/warned-deck/thumbnails/0*', (route) =>
+					route.fulfill({ path: join(import.meta.dirname, 'present.spec.ts-snapshots', 'stop-1-chrome-linux.png') })
+				);
+				await page.route(`**/decks/${UNDRAWN}/thumbnails/0*`, (route) =>
 					route.fulfill({ status: 503, contentType: 'text/plain; charset=utf-8', body: '아직 성공한 세대가 없어 발표 화면을 낼 수 없다.' })
 				);
 				await page.goto(`${site.hub.url}/decks`);
 				await expect(pictureState(page, 'demo')).toHaveAttribute('data-picture', 'drawn', { timeout: WAIT });
 				await expect(pictureState(page, 'warned-deck')).toHaveAttribute('data-picture', 'drawn', { timeout: WAIT });
+				await expect(page.locator('[data-deck-id="warned-deck"]').getByTestId('deck-warning-count')).toHaveText('경고 1');
 				await expect(pictureState(page, UNDRAWN)).toHaveAttribute('data-picture', 'failed', { timeout: WAIT });
 				await expect(pictureState(page, 'empty-deck')).toHaveAttribute('data-picture', 'no-segments');
 				await expect(page.locator('[data-testid="deck-card"][data-deck-id="broken-deck"]')).toContainText('읽지 못했습니다');

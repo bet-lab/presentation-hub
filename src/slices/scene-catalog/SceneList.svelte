@@ -15,6 +15,7 @@
 	import CoveredFrame from '$hub-ui/parts/CoveredFrame.svelte';
 	import { clearFailure, showFailure } from '$hub-ui/parts/failure-toast.ts';
 	import BuildErrors from './BuildErrors.svelte';
+	import ScenePicture from './ScenePicture.svelte';
 	import { EVENTS_ENDED, watchEventsEnd } from './events-end.client.ts';
 	import {
 		buildErrors,
@@ -67,6 +68,12 @@
 		shown = framePlayer(shown, playerDocumentOf(stage.generation));
 		return shown?.src ?? null;
 	});
+	// 작업 공간의 알림과 그림은 같은 접두사를 쓴다. 첫 인사 뒤 같은 세대가 다시 와도 그림을 새로 받는다.
+	let revision = $state(0);
+	const base = $derived(eventsUrl.slice(0, eventsUrl.lastIndexOf('/')));
+	const thumbnailUrl = (id: string): string =>
+		`${base}/scenes/${encodeURIComponent(id)}/thumbnail?generation=${encodeURIComponent(stage.generation?.id ?? '')}&revision=${revision}`;
+
 	const scenes = $derived(stage.generation?.scenes ?? []);
 	const current = $derived(chosenScene(scenes, view.get(SCENE_VIEW)));
 	const errors = $derived(buildErrors(live ?? stage.lastBuild));
@@ -116,11 +123,16 @@
 
 	$effect(() => {
 		const events = new EventSource(eventsUrl);
+		let greeted = false;
 		events.addEventListener('build', (event: MessageEvent<string>) => {
 			const build = readBuildEvent(event.data);
 			if (build === null) return;
 			live = build;
-			if (build.ok) sync.built(build.generation);
+			if (build.ok) {
+				if (greeted && build.generation === stage.generation?.id) revision += 1;
+				greeted = true;
+				sync.built(build.generation);
+			}
 		});
 		watchEventsEnd(events, {
 			show: (notice) => showFailure(notice.message, notice.run, notice.action),
@@ -162,8 +174,9 @@
 		data-generation={stage.generation?.id ?? ''}
 	>
 		{#if scenes.length > 0}
-			<ul class="flex flex-col py-1">
+			<ul class="grid grid-cols-2 content-start py-1 md:grid-cols-1">
 				{#each scenes as scene (scene.id)}
+					{@const src = thumbnailUrl(scene.id)}
 					<li>
 						<!-- 고른 줄은 회색 칠과 굵기로만 보인다. 파랑은 초점 고리에만 쓴다 -->
 						<button
@@ -171,9 +184,15 @@
 							data-testid="scene-item"
 							data-scene-id={scene.id}
 							aria-pressed={scene.id === current?.id}
-							class="flex h-row w-full items-center px-pane text-left font-mono outline-none hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset aria-pressed:bg-accent aria-pressed:font-semibold aria-pressed:text-accent-foreground"
-							onclick={() => choose(scene.id)}><span class="truncate" title={scene.id}>{scene.id}</span></button
+							class="flex min-h-13 w-full min-w-0 items-center gap-2 px-pane text-left font-mono outline-none md:min-h-15 hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset aria-pressed:bg-accent aria-pressed:font-semibold aria-pressed:text-accent-foreground"
+							aria-label={scene.id}
+							onclick={() => choose(scene.id)}
 						>
+							{#key src}
+								<ScenePicture {src} />
+							{/key}
+							<span class="truncate" title={scene.id}>{scene.id}</span>
+						</button>
 					</li>
 				{/each}
 			</ul>

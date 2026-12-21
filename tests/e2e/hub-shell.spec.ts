@@ -110,7 +110,9 @@ test('/decks/ 와 /scenes/ 의 기준 이미지가 1440 밝게·어둡게, 1100,
 						}
 						await expect.poll(() => visiblePictures(page)).not.toContain('drawing');
 					} else {
-						// 고른 장면(목록의 첫 장면)을 플레이어가 그렸다
+						// 목록의 그림과 고른 장면의 무대가 모두 그려진 뒤에 찍는다
+						await expect(page.getByTestId('scene-item').locator('[data-picture="drawn"] img')).toHaveCount(9, { timeout: 45_000 });
+						await expect(page.locator('iframe')).toHaveCount(1);
 						await expect(page.getByTestId('scene-player')).toHaveAttribute('data-mounted', 'big-number');
 					}
 					// 허브 문서와 플레이어 문서의 글꼴이 모두 준비됐다
@@ -201,7 +203,8 @@ test('키보드만으로 사이드바 → 페이지 → 동작 → 대화창 열
 		await page.keyboard.press('Enter');
 		await expect(page).not.toHaveURL(/[?&]view=/);
 
-		// 카드의 플레이어 iframe 에는 초점이 서지 않는다. 꼴 바꾸기 다음은 카드의 제목 링크다
+		// 그림은 초점을 받지 않는다. 꼴 바꾸기 다음은 카드의 제목 링크다
+		await expect(page.locator('iframe')).toHaveCount(0);
 		const title = page.locator('[data-testid="deck-card"][data-deck-id="demo"]').getByRole('link');
 		await page.keyboard.press(tabKey(page));
 		await expect(title).toBeFocused();

@@ -7,8 +7,7 @@
 	테마 오류와 팔레트의 장면, generation 이 함께 새로워진다). 목록이 이미 있으면 뼈대 없이 조용히 받고, 첫 목록을 받는 도중이면 첫
 	받기처럼 늦을 때 뼈대를 띄운다. 화면을 떠나면 제 실패 알림을 걷는다. 탭 하나의 알림 연결은 이것 하나다.
 	알림 구독이 다시 붙지 않고 끝나면(감시가 멈춘 작업 공간은 204 로 답한다) 화면이 더 따라오지 않는다는 알림과 다시 읽기를 띄운다.
-	카드 격자의 카드는 그 덱의 첫 정지 자리를 카드의 문서(cardUrl)로 그린다. 화면에 보이는 카드만 playerLimit 까지 띄우고, 새 세대가
-	오면(generation 이 바뀌면) 새 세대의 문서로 다시 띄운다. 카드의 문서는 알림을 구독하지 않는다.
+	카드 격자에서만 보이는 덱의 첫 정지 자리 그림을 청한다.
 -->
 <script lang="ts">
 	import CircleAlertIcon from '@lucide/svelte/icons/circle-alert';
@@ -34,7 +33,6 @@
 		eventsUrl,
 		presentUrl,
 		cardUrl,
-		playerLimit,
 		view,
 		generation
 	}: {
@@ -44,10 +42,9 @@
 		eventsUrl: string;
 		/** 덱의 발표 주소 */
 		presentUrl: (id: string) => string;
-		/** 덱 카드의 문서 주소. 캡처 모드의 플레이어 문서로 그 덱의 첫 정지 자리를 그린다 */
+		/** 작업 공간 접두사가 붙은 카드 문서 주소 */
 		cardUrl: (id: string) => string;
-		/** 카드 격자가 한 번에 띄우는 플레이어의 수. 0 이면 띄우지 않는다 */
-		playerLimit: number;
+		playerLimit?: number;
 		/** 주소의 보기 상태. 목록의 꼴을 FORM_VIEW, 거르개의 글을 QUERY_VIEW 이름으로 읽고 바꾼다 */
 		view: DeckView;
 		/** 페이지를 그릴 때의 세대 id. 레이아웃을 다시 읽으면 새 값이 된다 */
@@ -58,6 +55,11 @@
 	const DECKS_UNREADABLE = '덱 목록을 읽지 못했습니다.';
 
 	let list = $state<DeckListJson | null>(null);
+	// 연결 직후에는 현재 세대 인사가 온다. 그 뒤에는 같은 세대의 알림도 새 그림을 청할 이유가 된다.
+	let revision = $state(0);
+	const thumbnailUrl = (id: string): string =>
+		`${cardUrl(id).replace(/\/card$/, '/thumbnails/0')}?generation=${encodeURIComponent(generation ?? '')}&revision=${revision}`;
+
 	let failed = $state(false);
 	let skeleton = $state(false);
 
@@ -132,9 +134,13 @@
 	// 구독이 끝나면(다시 붙지 않고 닫히면) 그 사실과 다시 읽기를 알린다. 구독을 새로 만들거나 화면이 사라지면 그 알림을 걷는다
 	$effect(() => {
 		const events = new EventSource(eventsUrl);
+		let greeted = false;
 		events.addEventListener('build', (event: MessageEvent<string>) => {
 			const built = readBuildGeneration(event.data);
-			if (built !== null) sync.built(built);
+			if (built === null) return;
+			if (greeted && built === generation) revision += 1;
+			greeted = true;
+			sync.built(built);
 		});
 		watchEventsEnd(events, {
 			show: (notice) => showFailure(notice.message, notice.run, notice.action),
@@ -186,7 +192,7 @@
 		{:else if form === ListForm.TABLE}
 			<DeckTable list={shown} {presentUrl} />
 		{:else}
-			<DeckGrid list={shown} {presentUrl} {cardUrl} {playerLimit} {generation} {covered} />
+			<DeckGrid list={shown} {presentUrl} {thumbnailUrl} {covered} />
 		{/if}
 	{:else if skeleton}
 		<DeckSkeleton {form} />
