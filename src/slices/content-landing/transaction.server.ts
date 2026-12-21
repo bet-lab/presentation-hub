@@ -2,6 +2,7 @@
 import { GIT_BUFFER_LIMIT, moveBranch } from '../../platform/git.server.ts';
 import { writeInTurn } from '../../platform/write-queue.server.ts';
 import { bindCheckout, readHead, type Checkout, type WriteTarget } from './checkout.server.ts';
+import { keepsIgnored } from './ignore-rules.server.ts';
 import { advances, blobName, candidate, difference, readCommitted, readIndex, treeOf, type Tree } from './objects.server.ts';
 import { discard, inspect, recordWrite, recover, report, stillCurrent, type WriteProgress } from './recovery.server.ts';
 import { compareDisk, distinctPaths, sameChanges } from './worktree.server.ts';
@@ -65,6 +66,8 @@ function exactBatch(site: Checkout, before: Tree, after: Tree, changes: readonly
 async function unchanged(
 	site: Checkout, record: WriteRecord, before: Tree, after: Tree, reviewed: readonly FileChange[], recorded: boolean
 ): Promise<boolean> {
+	// 외부 수락은 확인받은 규칙이 이미 디스크에 있다. 나머지는 기록 전과 ref 이동 직전에 확인한다.
+	if (!reviewed.length && !await keepsIgnored(site, before, after, record.paths.map(path => path.text))) return false;
 	const index = await readIndex(site);
 	if (!index || difference(before, index).length) return false;
 	const disk = await compareDisk(site, before, after);

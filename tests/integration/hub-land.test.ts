@@ -41,13 +41,13 @@ async function commit(root: string) {
 	return (await git('rev-parse', 'HEAD')).trim();
 }
 
-async function setup(format: 'sha1' | 'sha256' = 'sha1') {
+async function setup(format: 'sha1' | 'sha256' = 'sha1', ignore = 'node_modules/\n') {
 	const content = await copyExampleContent();
 	cleanup.push(content.cleanup);
 	const { root } = content;
 	const git = gitIn(root);
 	await git('init', '--quiet', '--object-format=' + format, '-b', 'main');
-	await writeFile(join(root, '.gitignore'), 'node_modules/\n');
+	await writeFile(join(root, '.gitignore'), ignore);
 	// 통합 시험에서는 그려 보는 검사를 요구하지 않는 장면을 쓴다. 브라우저 시험은 원래 예제의 미리보기까지 검사한다.
 	await unlink(join(root, 'scenes/sample-card/preview.json'));
 	await putDeck(root, 'book', book('처음'));
@@ -211,6 +211,34 @@ it('설치와 장면·덱·테마·타입·빌드 검사 및 병합이 실패하
 		if (name.startsWith('themes/')) await unlink(target);
 		else await writeFile(target, await readFile(join(root, name)));
 	}
+});
+
+it('무시 규칙을 바꿔 로컬 파일을 노출하는 반영은 거절하고 재시작 뒤에도 앞 세대를 연다', async () => {
+	const rules = 'node_modules/\nnotes.local\n';
+	const { start, root, draft, initial, head } = await setup('sha1', rules);
+	await writeFile(join(root, 'notes.local'), 'local');
+	await writeFile(join(draft, '.gitignore'), 'node_modules/\n');
+	await putDeck(draft, 'book', book('후보'));
+	await commit(draft);
+	const hub = await start();
+	const first = await list(hub);
+	const events = await subscribe(hub, first);
+	const index = await readFile(join(root, '.git/index'));
+	const result = await post(hub, { branch });
+	expect(result.status, hub.output()).toBe(409);
+	expect(await result.json()).toMatchObject({ state: 'rejected' });
+	expect((await post(hub, { branch: 'missing' })).status).toBe(404);
+	expect(await list(hub)).toEqual(first);
+	expect(events()).toEqual(notices(first));
+	await hub.close();
+	const restarted = await list(await start());
+	expect(restarted.generation).toBe(first.generation);
+	expect(restarted.decks).toEqual(first.decks);
+	expect(await head()).toBe(initial);
+	expect(await readFile(join(root, '.git/index'))).toEqual(index);
+	expect(await readFile(join(root, '.gitignore'), 'utf8')).toBe(rules);
+	expect(await readFile(join(root, 'notes.local'), 'utf8')).toBe('local');
+	await expect(stat(join(root, journal))).rejects.toMatchObject({ code: 'ENOENT' });
 });
 
 /** 잠금 파일만 바꾼 척해도 통과하지 않도록, 새 패키지의 코드를 장면이 실제로 가져와야 빌드된다. */

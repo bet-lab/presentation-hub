@@ -3,6 +3,7 @@ import { lstatSync, unlinkSync } from 'node:fs';
 import { join } from 'node:path';
 import { gitBytes } from '../../platform/git.server.ts';
 import { checkAnchor, readHead, type Checkout } from './checkout.server.ts';
+import { keepsIgnored } from './ignore-rules.server.ts';
 import { advances, blob, difference, readIndex, treeOf, type Tree } from './objects.server.ts';
 import { decideRecovery } from './recovery.decide.ts';
 import { compareDisk, publishFile, regularFile, restoreFile, sameChanges } from './worktree.server.ts';
@@ -162,6 +163,7 @@ export async function recover(site: Checkout, progress?: WriteProgress, expected
 	// 기록이 있을 때 제삼의 인덱스를 만나도 앞뒤 어느 쪽인지 추측하지 않는다.
 	if (foreignIndex(site, index, tree, other)) return report(head, 'journal', paths);
 	if (action instanceof FinishWrite) {
+		if (!await keepsIgnored(site, other, tree, paths)) return report(head, 'journal', paths);
 		if (!await restore(site, head, tree, record, disk.changes, progress)) return report(head, 'conflict');
 		const now = await readIndex(site);
 		if (foreignIndex(site, now, tree, other) ||

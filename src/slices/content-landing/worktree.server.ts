@@ -39,7 +39,7 @@ export function distinctPaths(names: Iterable<string>): boolean {
 }
 
 /** 조상 하나씩 확인한다. 새 폴더가 필요하면 확인한 마지막 폴더 바로 아래에만 만든다. */
-function locate(site: Checkout, path: WritePath, create: boolean): string | null {
+export function locate(site: Checkout, path: WritePath, create: boolean): string | null {
 	const parts = path.text.split('/');
 	const leaf = parts.pop();
 	if (!leaf) throw new Error('파일 이름이 없습니다.');
