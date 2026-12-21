@@ -1,0 +1,122 @@
+/** Git의 공용 pre-commit 한 개와 워크트리별 표시. 다른 훅을 이어 붙이거나 설정을 바꾸지 않는다. */
+import { randomUUID } from 'node:crypto';
+import { constants } from 'node:fs';
+import { access, link, lstat, mkdir, open, realpath, unlink } from 'node:fs/promises';
+import { dirname, join } from 'node:path';
+
+/** gitDir는 이 워크트리의 표시와 복구 기록을 둘 실제 경로다. commonDir는 리포지토리 안에서 공유한다. */
+export type WriterCheckout = { root: string; commonDir: string; gitDir: string; branch: string };
+
+const MARKER = 'presentation-hub-writer';
+const HEADER = 'presentation-hub writer v1';
+
+// 같은 훅을 직접 만든 워크트리에서도 실행한다. 표시 전체가 지금 폴더와 브랜치에 맞을 때만 막는다.
+// 설정·경로·브랜치 이름은 실행 코드에 넣지 않는다. 서버는 commit-tree와 update-ref를 쓴다.
+const HOOK = `#!/bin/sh
+dir=$(git rev-parse --absolute-git-dir) || exit 1
+marker="$dir/${MARKER}"
+[ ! -L "$marker" ] && [ -f "$marker" ] || exit 0
+ref=$(git symbolic-ref --quiet HEAD) || {
+    [ "$?" -eq 1 ] && exit 0
+    exit 1
+}
+root=$(git rev-parse --show-toplevel) || exit 1
+printf '%s\\n' '${HEADER}' "$dir" "$root" "$ref" | cmp -s - "$marker"
+case $? in
+    1) exit 0 ;;
+    0) echo '이 워크트리의 커밋은 허브 서버에서만 만들 수 있습니다.' >&2 ;;
+    *) echo '워크트리의 쓰기 표시를 읽을 수 없습니다.' >&2 ;;
+esac
+exit 1
+`;
+
+/** 설치할 두 파일의 내용과 모드. 기존 파일의 내용이나 모드는 고치지 않는다. */
+type Installation = { path: string; text: string; mode: number };
+
+/** 파일 자체가 없는 경우만 null이다. 링크, 다른 내용과 실행할 수 없는 훅은 false다. */
+async function installed(file: Installation): Promise<boolean | null> {
+	const { path, text, mode } = file;
+	let entry;
+	try {
+		entry = await lstat(path);
+	} catch (error) {
+		if (error instanceof Error && 'code' in error && error.code === 'ENOENT') return null;
+		throw error;
+	}
+	if (!entry.isFile() || entry.size !== Buffer.byteLength(text)) return false;
+	const handle = await open(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
+	try {
+		const opened = await handle.stat();
+		if (opened.dev !== entry.dev || opened.ino !== entry.ino) return false;
+		if (mode & 0o100) {
+			if (!(opened.mode & 0o111)) return false;
+			await access(path, constants.X_OK);
+		}
+		return (await handle.readFile()).equals(Buffer.from(text));
+	} finally {
+		await handle.close();
+	}
+}
+
+/** 다 쓴 파일만 보인다. 동시에 누가 같은 이름을 차지하면 link가 실패하므로 그 파일은 그대로 두고 호출자가 재확인한다. */
+async function publish({ path, text, mode }: Installation): Promise<void> {
+	const dir = dirname(path);
+	if (await realpath(dir) !== dir) throw new Error('설치 폴더가 바뀌었습니다.');
+	const tmp = join(dir, '.presentation-hub-' + randomUUID());
+	const handle = await open(tmp, 'wx', mode);
+	try {
+		await handle.writeFile(text);
+		await handle.chmod(mode);
+		if (await realpath(dir) !== dir) throw new Error('설치 폴더가 바뀌었습니다.');
+		try {
+			await link(tmp, path);
+		} catch (error) {
+			if (!(error instanceof Error && 'code' in error && error.code === 'EEXIST')) throw error;
+		}
+	} finally {
+		try {
+			await handle.close();
+		} finally {
+			await unlink(tmp);
+		}
+	}
+}
+
+/**
+ * Git의 기본 훅 경로와 브랜치·관리 경로를 먼저 확인한 워크트리에만 쓴다. 기존 파일과 충돌하면 두 파일을 모두
+ * 그대로 두고 사유를 돌려준다. 설치 도중 끊겼다면 다음 호출이 없는 파일만 채운다.
+ */
+export async function installWriterHook(tree: WriterCheckout): Promise<string | null> {
+	const hooks = join(tree.commonDir, 'hooks');
+	const hook = { path: join(hooks, 'pre-commit'), text: HOOK, mode: 0o700 };
+	const marker = {
+		path: join(tree.gitDir, MARKER),
+		text: [HEADER, tree.gitDir, tree.root, 'refs/heads/' + tree.branch, ''].join('\n'),
+		mode: 0o600
+	};
+	const invalidHook = '기존 pre-commit 훅이 다르거나 실행할 수 없어 서버 쓰기를 껐습니다.';
+	const invalidMarker = '워크트리의 기존 쓰기 표시가 현재 경로 또는 브랜치와 다릅니다.';
+	if (await realpath(tree.gitDir) !== tree.gitDir || await realpath(tree.commonDir) !== tree.commonDir) {
+		return 'Git 관리 경로가 링크로 바뀌었습니다.';
+	}
+	const marked = await installed(marker);
+	if (marked === false) return invalidMarker;
+	try {
+		await mkdir(hooks);
+	} catch (error) {
+		if (!(error instanceof Error && 'code' in error && error.code === 'EEXIST')) throw error;
+	}
+	if (await realpath(hooks) !== hooks) return 'Git 훅 폴더가 링크라서 서버 쓰기를 껐습니다.';
+	const active = await installed(hook);
+	if (active === false) return invalidHook;
+	if (active === null) {
+		await publish(hook);
+		if (!(await installed(hook))) return invalidHook;
+	}
+	if (marked === null) {
+		await publish(marker);
+		if (!(await installed(hook))) return invalidHook;
+	}
+	if (!(await installed(marker))) return invalidMarker;
+	return null;
+}

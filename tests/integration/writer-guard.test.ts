@@ -1,0 +1,333 @@
+/** 허브와 내용 모두 예제의 임시 사본으로 만든다. 직접 커밋할 때는 훅을 끄는 시험용 gitIn을 쓰지 않는다. */
+import { execFile } from 'node:child_process';
+import { chmod, lstat, mkdir, readdir, readFile, readlink, rename, symlink, writeFile } from 'node:fs/promises';
+import { dirname, join } from 'node:path';
+import { promisify } from 'node:util';
+import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { prepareWriter, type WriterRoots } from '../../src/slices/content-landing/index.server.ts';
+import { readCheckout } from '../../src/slices/workspaces/index.server.ts';
+import { tempDir } from '../helpers/build.ts';
+import { cleanAll } from '../helpers/clean-all.ts';
+import { contentRepo, type ContentRepo } from '../helpers/content-repo.ts';
+
+const run = promisify(execFile);
+const cleanups: (() => Promise<void>)[] = [];
+const ports = { readCheckout };
+let hub: ContentRepo;
+let content: ContentRepo;
+let roots: WriterRoots;
+let admin: string;
+let hook: string;
+let marker: string;
+
+beforeEach(async () => {
+	const home = await tempDir('ph-writer-');
+	cleanups.push(home.cleanup);
+	vi.stubEnv('HOME', home.dir);
+	vi.stubEnv('XDG_CONFIG_HOME', home.dir);
+	hub = await contentRepo();
+	cleanups.push(hub.cleanup);
+	content = await contentRepo();
+	cleanups.push(content.cleanup);
+	roots = { hubRoot: hub.root, contentRoot: content.root };
+	admin = join(content.root, '.git');
+	hook = join(admin, 'hooks/pre-commit');
+	marker = join(admin, 'presentation-hub-writer');
+});
+
+afterEach(async () => {
+	vi.unstubAllEnvs();
+	await cleanAll(cleanups.splice(0).toReversed());
+});
+
+/** 임시 리포에서 기기의 서명과 상속된 Git 경로만 빼고 실제 훅과 설정대로 실행한다. */
+async function git(root: string, ...args: string[]): Promise<string> {
+	const env = Object.fromEntries(Object.entries(process.env).filter(([key]) => !key.startsWith('GIT_')));
+	const identity = ['-c', 'user.name=hub-test', '-c', 'user.email=hub-test@example.invalid', '-c', 'commit.gpgsign=false'];
+	return (await run('git', ['-C', root, ...identity, ...args], { env })).stdout.trimEnd();
+}
+
+/** 다른 실패를 훅의 거절로 오인하지 않도록 메시지와 HEAD를 함께 확인한다. */
+async function blocked(root: string): Promise<void> {
+	const head = await git(root, 'rev-parse', 'HEAD');
+	await expect(git(root, 'commit', '--allow-empty', '-m', 'direct')).rejects.toMatchObject({
+		stderr: expect.stringContaining('허브 서버')
+	});
+	expect(await git(root, 'rev-parse', 'HEAD')).toBe(head);
+}
+
+/** 실제 커밋 뒤 새 HEAD의 메시지를 확인한다. */
+async function committed(root: string): Promise<void> {
+	const head = await git(root, 'rev-parse', 'HEAD');
+	await git(root, 'commit', '--allow-empty', '-m', 'worker');
+	expect(await git(root, 'rev-parse', 'HEAD')).not.toBe(head);
+	expect(await git(root, 'log', '-1', '--format=%s')).toBe('worker');
+}
+
+/** 예상하지 못한 위치의 쓰기도 찾도록 작업 파일, 설정, 훅, 링크와 워크트리별 Git 파일을 모두 견준다. */
+async function snapshot(...folders: string[]) {
+	const files = new Map<string, unknown>();
+	for (const folder of folders) {
+		for (const entry of await readdir(folder, { recursive: true, withFileTypes: true })) {
+			const path = join(entry.parentPath, entry.name);
+			const { ino, mode, mtimeMs } = await lstat(path);
+			const bytes = entry.isFile() ? await readFile(path) : entry.isSymbolicLink() ? await readlink(path) : null;
+			files.set(path, { ino, mode, mtimeMs, bytes });
+		}
+	}
+	return files;
+}
+
+/** 거절하는 동안 허브, 내용과 같은 기기의 연결 워크트리 어느 쪽에도 쓰지 않아야 한다. */
+async function refused(target: WriterRoots, message: RegExp): Promise<void> {
+	const folders = [dirname(hub.root), dirname(content.root)];
+	const before = await snapshot(...folders);
+	expect(await prepareWriter(target, ports)).toEqual({ message: expect.stringMatching(message) });
+	expect(await snapshot(...folders)).toEqual(before);
+}
+
+it('기본 예제, 허브와 그 연결 워크트리, 양쪽의 하위 폴더는 쓰지 않는다', async () => {
+	const example = join(hub.root, 'examples/content');
+	await mkdir(example, { recursive: true });
+	const other = await hub.addWorktree('hub-other', 'other');
+	await refused({ ...roots, contentRoot: example }, /예제/);
+	await refused({ ...roots, contentRoot: hub.root }, /허브/);
+	await refused({ ...roots, contentRoot: other }, /허브/);
+	await refused({ ...roots, contentRoot: join(content.root, 'decks') }, /최상위/);
+	await refused({ ...roots, hubRoot: join(hub.root, 'decks') }, /허브/);
+	// 예제 자리에 별도 저장소가 있어도 기본값으로 이를 관리하지 않는다.
+	await git(example, 'init', '-b', 'main');
+	await git(example, 'commit', '--allow-empty', '-m', 'initial');
+	await refused({ ...roots, contentRoot: example }, /예제/);
+});
+
+it('허브가 연결 워크트리이면 주 워크트리의 main도 같은 리포로 보아 거절한다', async () => {
+	const hubRoot = await hub.addWorktree('build', 'build');
+	await refused({ hubRoot, contentRoot: hub.root }, /허브/);
+});
+
+it('최상위와 공용 경로, 브랜치를 확인하지 못하면 표시와 훅을 만들지 않는다', async () => {
+	const before = await snapshot(admin);
+	for (const folder of [hub.root, content.root]) {
+		for (const missing of [async () => null, async () => { throw new Error('Git 실패'); }, async () => ({ commonDir: admin, branch: 'other' })]) {
+			const result = await prepareWriter(roots, { readCheckout: (root) => root === folder ? missing() : readCheckout(root) });
+			expect(result).toEqual({ message: expect.any(String) });
+		}
+	}
+	expect(await snapshot(admin)).toEqual(before);
+});
+
+it('분리된 HEAD, 커밋 없는 main과 여러 작업 폴더에 중복된 main을 건드리지 않는다', async () => {
+	const detached = await content.addWorktree('detached', null);
+	await refused({ ...roots, contentRoot: detached }, /main/);
+	const fresh = join(dirname(content.root), 'fresh');
+	await git(content.root, 'init', '-b', 'main', fresh);
+	await refused({ ...roots, contentRoot: fresh }, /Git|커밋/);
+	await git(content.root, 'worktree', 'add', '--force', join(dirname(content.root), 'duplicate'), 'main');
+	await refused(roots, /워크트리/);
+});
+
+it('브랜치 이름과 ref 값이 있어도 실제 커밋을 읽을 수 없으면 설치하지 않는다', async () => {
+	const head = await git(content.root, 'rev-parse', 'HEAD');
+	const object = join(admin, 'objects', head.slice(0, 2), head.slice(2));
+	await rename(object, object + '.missing');
+	await refused(roots, /커밋/);
+});
+
+it('허브 공용 경로에 대한 응답이 실제 Git 정보와 다르면 내용에 손대지 않는다', async () => {
+	const before = await snapshot(admin);
+	const result = await prepareWriter(roots, {
+		readCheckout: (root) => root === hub.root ? Promise.resolve({ commonDir: hub.root, branch: 'main' }) : readCheckout(root)
+	});
+	expect(result).toEqual({ message: expect.stringMatching(/허브/) });
+	expect(await snapshot(admin)).toEqual(before);
+});
+
+it('라이브의 일반 커밋을 거절하고 별도 인덱스 없는 commit-tree와 기대값을 준 ref 이동은 허용한다', async () => {
+	const other = await content.addWorktree('worker', 'worker');
+	const before = await snapshot(join(hub.root, '.git'));
+	vi.stubEnv('GIT_DIR', join(hub.root, '.git'));
+	vi.stubEnv('GIT_WORK_TREE', hub.root);
+	vi.stubEnv('GIT_COMMON_DIR', join(hub.root, '.git'));
+	vi.stubEnv('GIT_INDEX_FILE', join(hub.root, '.git/index'));
+	vi.stubEnv('GIT_CONFIG_COUNT', '1');
+	vi.stubEnv('GIT_CONFIG_KEY_0', 'core.hooksPath');
+	vi.stubEnv('GIT_CONFIG_VALUE_0', join(hub.root, '.git/hooks'));
+	expect(await prepareWriter(roots, ports)).toEqual({ root: content.root, gitDir: admin, commonDir: admin, branch: 'main' });
+	await blocked(join(content.root, 'decks'));
+	await committed(other);
+	const old = await git(content.root, 'rev-parse', 'HEAD');
+	const next = await git(content.root, 'commit-tree', 'HEAD^{tree}', '-p', old, '-m', 'save');
+	await git(content.root, 'update-ref', 'refs/heads/main', next, old);
+	expect(await git(content.root, 'rev-parse', 'HEAD')).toBe(next);
+	await blocked(content.root);
+	expect(await snapshot(join(hub.root, '.git'))).toEqual(before);
+});
+
+it('라이브 main이 연결 워크트리이면 그 관리 폴더만 표시하고 주 워크트리의 직접 커밋은 허용한다', async () => {
+	await git(content.root, 'switch', '-c', 'mine');
+	const live = join(dirname(content.root), 'live copy');
+	await git(content.root, 'worktree', 'add', live, 'main');
+	const gitDir = await git(live, 'rev-parse', '--absolute-git-dir');
+	const target = { ...roots, contentRoot: live };
+	expect(await prepareWriter(target, ports)).toEqual({ root: live, branch: 'main', commonDir: admin, gitDir });
+	await blocked(live);
+	await committed(content.root);
+	await refused(roots, /main/);
+});
+
+it('실험은 같은 리포의 명시한 워크트리와 기대 브랜치에만 걸고 인계 후에도 커밋을 막는다', async () => {
+	const root = await content.addWorktree('content.workspaces/my draft', 'topic/test');
+	const mine = await content.addWorktree('content.workspaces/personal', 'topic/personal');
+	const experiment = { root, branch: 'topic/test' };
+	const target = { ...roots, experiment };
+	await refused({ ...roots, contentRoot: mine }, /main/);
+	await refused({ ...roots, experiment: { ...experiment, root: mine } }, /브랜치/);
+	await refused({ ...roots, experiment: { root: content.root, branch: 'main' } }, /실험/);
+	await refused({ ...roots, experiment: { root: await hub.addWorktree('h', 'topic/test'), branch: 'topic/test' } }, /허브|리포/);
+	const foreign = join(dirname(content.root), 'foreign');
+	await git(content.root, 'init', '-b', experiment.branch, foreign);
+	await git(foreign, 'commit', '--allow-empty', '-m', 'initial');
+	await refused({ ...roots, experiment: { ...experiment, root: foreign } }, /리포/);
+	await committed(mine);
+	await committed(root);
+	const gitDir = await git(root, 'rev-parse', '--absolute-git-dir');
+	const managed = { root, branch: experiment.branch, commonDir: admin, gitDir };
+	expect(await prepareWriter(target, ports)).toEqual(managed);
+	await writeFile(join(root, 'editing'), 'work in progress');
+	expect(await prepareWriter(target, ports)).toEqual(managed);
+	await blocked(root);
+	await committed(mine);
+	await git(root, 'switch', '-c', 'personal');
+	await refused(target, /브랜치/);
+	await refused({ ...roots, experiment: { root, branch: 'personal' } }, /표시/);
+	await committed(root);
+	await git(root, 'switch', experiment.branch);
+	await blocked(root);
+	expect(await readFile(join(root, 'editing'), 'utf8')).toBe('work in progress');
+});
+
+it('같은 워크트리에서 임의의 다른 브랜치로 옮기면 이전 표시 때문에 커밋이 막히지 않는다', async () => {
+	expect(await prepareWriter(roots, ports)).toHaveProperty('gitDir', admin);
+	let seed = 20261222;
+	for (let i = 0; i < 5; i++) {
+		seed = (1664525 * seed + 1013904223) >>> 0;
+		const branch = "worker/main-'$" + seed.toString(36);
+		await git(content.root, 'switch', '-c', branch);
+		await refused(roots, /main/);
+		await committed(content.root);
+	}
+	await git(content.root, 'switch', 'main');
+	await blocked(content.root);
+});
+
+it('전체 Git 경로가 같지 않은 복사한 표시는 직접 만든 워크트리를 관리 대상으로 바꾸지 않는다', async () => {
+	const other = await content.addWorktree('mine', 'mine');
+	expect(await prepareWriter(roots, ports)).toHaveProperty('gitDir', admin);
+	const gitDir = await git(other, 'rev-parse', '--absolute-git-dir');
+	const copied = join(gitDir, 'presentation-hub-writer');
+	await writeFile(copied, (await readFile(marker, 'utf8')).replace('refs/heads/main', 'refs/heads/mine'));
+	await committed(other);
+	await refused({ ...roots, experiment: { root: other, branch: 'mine' } }, /표시/);
+});
+
+it('기존 훅과 다른 프로그램의 표시 파일을 보존하며 동일한 훅의 실행 권한도 임의로 바꾸지 않는다', async () => {
+	await mkdir(dirname(hook), { recursive: true });
+	await writeFile(hook, '#!/bin/sh\nexit 0\n', { mode: 0o755 });
+	await refused(roots, /pre-commit/);
+	await committed(content.root);
+	await rename(hook, hook + '.user');
+	await writeFile(marker, 'other');
+	await refused(roots, /표시/);
+	await rename(marker, marker + '.user');
+	expect(await prepareWriter(roots, ports)).toHaveProperty('root');
+	await chmod(hook, 0o600);
+	await refused(roots, /pre-commit/);
+});
+
+it('공유 core.hooksPath와 워크트리별 설정을 바꾸거나 이 경로에 훅을 설치하지 않는다', async () => {
+	const shared = join(hub.root, 'team');
+	await mkdir(shared);
+	await git(content.root, 'config', 'core.hooksPath', shared);
+	await refused(roots, /core.hooksPath/);
+	await git(content.root, 'config', '--unset', 'core.hooksPath');
+	await git(content.root, 'config', 'extensions.worktreeConfig', 'true');
+	const root = await content.addWorktree('trial', 'trial');
+	await git(root, 'config', '--worktree', 'core.hooksPath', 'team');
+	await refused({ ...roots, experiment: { root, branch: 'trial' } }, /core.hooksPath/);
+});
+
+it('Git 설정으로 등록된 pre-commit도 보존하고 이름이 다른 이벤트에는 간섭하지 않는다', async () => {
+	await git(content.root, 'config', 'hook.local.event', 'pre-commit');
+	await git(content.root, 'config', 'hook.local.command', 'exit 0');
+	await refused(roots, /pre-commit/);
+	await git(content.root, 'config', 'hook.local.event', 'post-commit');
+	expect(await prepareWriter(roots, ports)).toHaveProperty('root', content.root);
+	await blocked(content.root);
+});
+
+it('훅 폴더, 훅 파일과 표시 자리의 링크를 따라가지 않으며 끊긴 링크도 교체하지 않는다', async () => {
+	await mkdir(dirname(hook), { recursive: true });
+	const other = join(hub.root, 'team');
+	await mkdir(other);
+	await rename(dirname(hook), dirname(hook) + '.original');
+	await symlink(other, dirname(hook));
+	await refused(roots, /훅|hooks/);
+	await rename(dirname(hook), dirname(hook) + '.link');
+	await rename(dirname(hook) + '.original', dirname(hook));
+	await symlink(join(other, 'absent'), hook);
+	await refused(roots, /pre-commit|훅/);
+	await rename(hook, hook + '.link');
+	await symlink(join(hub.root, 'package.json'), marker);
+	await refused(roots, /표시/);
+});
+
+it('다른 리포로 가는 .git 링크와 등록된 워크트리의 .git 파일 사본은 쓰기 권한을 주지 않는다', async () => {
+	const fake = join(dirname(content.root), 'fake');
+	await mkdir(fake);
+	const pointer = join(fake, '.git');
+	await symlink(admin, pointer);
+	await refused({ ...roots, contentRoot: fake }, /Git|워크트리/);
+	await rename(pointer, pointer + '.link');
+	const root = await content.addWorktree('trial', 'trial');
+	await writeFile(pointer, await readFile(join(root, '.git')));
+	await refused({ ...roots, experiment: { root: fake, branch: 'trial' } }, /Git|워크트리/);
+});
+
+it('설정한 경로가 나중에 다른 유효한 작업 폴더로 가는 링크로 바뀌어도 소유권을 넘기지 않는다', async () => {
+	const path = join(dirname(content.root), 'live');
+	await symlink(content.root, path);
+	await refused({ ...roots, contentRoot: path }, /링크/);
+	const worker = await content.addWorktree('worker', 'topic');
+	const trial = join(dirname(content.root), 'trial');
+	await symlink(worker, trial);
+	await refused({ ...roots, experiment: { root: trial, branch: 'topic' } }, /링크/);
+	await committed(worker);
+});
+
+it('같은 작업을 동시에 준비하거나 다시 시작해도 설치본을 교체하지 않고, 사라진 훅은 복원한다', async () => {
+	const expected = { root: content.root, branch: 'main', commonDir: admin, gitDir: admin };
+	const results = await Promise.all(Array.from({ length: 6 }, () => prepareWriter(roots, ports)));
+	expect(results).toEqual(Array(6).fill(expected));
+	await blocked(content.root);
+	const before = await snapshot(admin);
+	expect(await prepareWriter(roots, ports)).toEqual(expected);
+	expect(await snapshot(admin)).toEqual(before);
+	await rename(hook, hook + '.saved');
+	expect(await prepareWriter(roots, ports)).toEqual(expected);
+	await blocked(content.root);
+});
+
+it('확인 도중 브랜치를 옮기면 이전 응답으로 훅이나 표시를 만들지 않는다', async () => {
+	const result = await prepareWriter(roots, {
+		readCheckout: async (root) => {
+			const found = await readCheckout(root);
+			if (root === content.root && found?.branch === 'main') await git(root, 'switch', '-c', 'worker');
+			return found;
+		}
+	});
+	expect(result).toMatchObject({ message: expect.any(String) });
+	await expect(lstat(hook)).rejects.toMatchObject({ code: 'ENOENT' });
+	await expect(lstat(marker)).rejects.toMatchObject({ code: 'ENOENT' });
+	await committed(content.root);
+});
