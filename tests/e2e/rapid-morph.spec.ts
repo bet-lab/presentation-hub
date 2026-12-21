@@ -162,6 +162,24 @@ for (const scenario of ['중간 먼저', '도착 먼저', '도착 실패'] as co
 	});
 }
 
+test('플레이어 스타일이 늦어도 첫 화면에 전체화면 단추가 나타났다 사라지지 않는다', async ({ page }) => {
+	// 두 엔진 모두 단추를 먼저 만들도록 첫 스타일 응답을 비워 두고, 같은 주소의 실제 CSS를 나중에 적용한다.
+	const style = '**/assets/_player-*.css';
+	const requested = page.waitForRequest(style);
+	await page.route(style, (route) => route.fulfill({ contentType: 'text/css', body: '' }), { times: 1 });
+	await page.goto(hub.url + '/decks/rapid/present');
+	const button = page.locator('button.ph-fullscreen');
+	await expect(button).toHaveCount(1);
+	const before = await button.evaluate((el) => el.getClientRects().length);
+	await page.addStyleTag({ url: (await requested).url() });
+	const after = await button.evaluate((el) => ({
+		laidOut: el.getClientRects().length > 0,
+		opacity: getComputedStyle(el).opacity,
+		animations: el.getAnimations().length
+	}));
+	expect({ before, after }).toEqual({ before: 0, after: { laidOut: true, opacity: '0', animations: 0 } });
+});
+
 /** 합성층만 없어져도 두 원본이 겹칠 수 있다. 실제 클릭 지점과 화면 전체를 확인한다. */
 async function expectOnlyBoard(page: Page, right: boolean, time = '0') {
 	await expect(page.locator('.ph-morph')).toHaveCount(0);
