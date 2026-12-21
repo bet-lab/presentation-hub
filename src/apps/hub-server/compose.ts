@@ -11,7 +11,7 @@ import { captureMedia } from '../../platform/capture-server.server.ts';
 import { createBakeVerifier, createThumbnails } from '../../slices/capture/index.server.ts';
 import { previewDeck } from '../../slices/scene-catalog/index.server.ts';
 import { expandDeck } from '../../slices/timeline/index.ts';
-import { deckSourcePaths, listDecks, openDeck, segmentMediaUses, type DeckListJson } from '../../slices/deck-catalog/index.server.ts';
+import { checkPreview, deckSourcePaths, listDecks, openDeck, segmentMediaUses, type DeckListJson } from '../../slices/deck-catalog/index.server.ts';
 import { bakeCandidates, mediaSourcePaths, objectHomes, openMediaShelf, type MediaShelf } from '../../slices/media/index.server.ts';
 import {
 	cardDocument,
@@ -220,7 +220,7 @@ export function compose(env: NodeJS.ProcessEnv): HubApp {
 			const opened = await requireWorkspace(gate, name);
 			return thumbnail(request, target, opened.path, () => pool.current({ name: opened.name }));
 		},
-		stage: async () => stageScreen(await generations.current()),
+		stage: async () => stageScreen(await generations.current(), checkPreview),
 		summary: async () => generationSummary(await generations.current()),
 		embedTestPage: (deck, at) =>
 			embedTestPage(settings, {
@@ -247,7 +247,7 @@ export function compose(env: NodeJS.ProcessEnv): HubApp {
 			const opened = await openWorkspace(name);
 			return { workspace: { name: opened.name }, generation: generationSummary(opened.generations) };
 		},
-		workspaceStage: async (name) => stageScreen((await openWorkspace(name)).generations),
+		workspaceStage: async (name) => stageScreen((await openWorkspace(name)).generations, checkPreview),
 		workspaceDecks: async (name) => {
 			const opened = await openWorkspace(name);
 			return listDecks({ contentRoot: opened.path, scenes: sceneMetasOf(opened.generations) });

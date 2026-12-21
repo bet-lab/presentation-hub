@@ -316,7 +316,7 @@ describe.each(MODES)('감시 빌드($name)', ({ mode }) => {
 		await writeFile(file(SAMPLE), '<p>깨짐</p>\n</div>\n');
 		const event = await w.next(mark);
 		if (event.ok) throw new Error('깨진 장면이 빌드됐다');
-		expect(event.errors.map((e) => e.rule)).toContain('compile-failed');
+		expect(event.errors).toContainEqual(expect.objectContaining({ rule: 'compile-failed', scene: 'sample-card' }));
 		const text = event.errors.map((e) => e.message).join('\n');
 		// 오류의 태그 글은 그대로이고, 경로는 내용 뿌리 기준이다. 임시 폴더의 절대 경로는 없다
 		expect(text).toContain('</div>');
@@ -809,6 +809,7 @@ describe('감시 빌드의 시작과 뿌리', () => {
 			await linked.next(mark);
 			await linked.settled();
 			expect((await linked.gens.current()).generation?.manifest.scenes['sample-card']?.preview).toEqual({ title: '링크가 막혀도' });
+			expect(spy.mock.calls.filter(([message]) => String(message).startsWith('감시 오류'))).toEqual([]);
 		} finally {
 			await linked.close();
 			spy.mockRestore();

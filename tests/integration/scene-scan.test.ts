@@ -112,11 +112,32 @@ describe('scanScenes', () => {
 		const result = await scan({ PRESENTATION_CONTENT: real });
 		expect(result.ok).toBe(true);
 		if (!result.ok) return;
+		expect(result.skipped).toEqual(expect.arrayContaining(['leaky/Scene.svelte', 'peek/preview.json', 'sibling/Scene.svelte'].map(
+			(path) => ({ root: 'content', path, reason: expect.stringContaining('밖') })
+		)));
+		expect(JSON.stringify(result.skipped)).not.toContain(tmp);
 		const content = result.list.scenes.filter((s) => s.root === 'content');
 		expect(content.map((s) => [s.id, s.entry, s.preview])).toEqual([
 			['inside', 'svelte', join(real, 'scenes', 'inside', 'preview.json')],
 			['peek', 'svelte', null]
 		]);
+	});
+
+	it('밖에 나갔다 돌아오는 링크와 순환 링크는 대상 대신 상대 이름과 사유를 남긴다', async () => {
+		const root = join(tmp, 'content');
+		writeScene(root, 'ok', ['scene.ts', 'Scene.svelte', 'props.json', 'odd\\name']);
+		const dir = join(root, 'scenes/ok');
+		symlinkSync(join(dir, 'props.json'), join(tmp, 'outside'));
+		symlinkSync(join(tmp, 'outside'), join(dir, 'preview.json'));
+		symlinkSync('loop', join(root, 'scenes/loop'));
+		const result = await scan({ PRESENTATION_CONTENT: root });
+		expect(result.ok && result.list.scenes.find((scene) => scene.id === 'ok')?.preview).toBeNull();
+		expect(result.skipped).toEqual(expect.arrayContaining([
+			expect.objectContaining({ path: 'ok/odd\\name', reason: expect.stringContaining('이름') }),
+			expect.objectContaining({ path: 'ok/preview.json', reason: expect.stringContaining('밖') }),
+			expect.objectContaining({ path: 'loop', reason: expect.stringContaining('순환') })
+		]));
+		expect(JSON.stringify(result.skipped)).not.toContain(tmp);
 	});
 
 	it('두 뿌리에 같은 id 가 있으면 실패로 돌려준다', async () => {
@@ -126,7 +147,7 @@ describe('scanScenes', () => {
 		expect(result.ok).toBe(false);
 		if (result.ok) return;
 		expect(result.errors).toHaveLength(1);
-		expect(result.errors[0]).toContain('title');
+		expect(result.errors[0]).toMatchObject({ scene: 'title', message: expect.stringContaining('title') });
 	});
 
 	it('시험용 내용 사본에서 sample-card 를 얻고 그 폴더가 제 의존성을 가진다', async () => {

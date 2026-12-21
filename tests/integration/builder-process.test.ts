@@ -5,6 +5,7 @@ import { join } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { afterAll, describe, expect, it, vi } from 'vitest';
 import { scanScenes } from '../../src/slices/scene-catalog/index.server.ts';
+import { checkPreview } from '../../src/slices/deck-catalog/index.server.ts';
 import { buildGeneration, runBuilder, runBuilderProcess, stageScreen } from '../../src/slices/stage-build/index.server.ts';
 import { BUILDER, HUB, quietLog, tempDir } from '../helpers/build.ts';
 import { HUB_THEME_CONTRACT, themeCss } from '../helpers/theme.ts';
@@ -129,7 +130,7 @@ describe('빌더 프로세스', () => {
 				expect(Object.hasOwn(reply.manifest.scenes, id), `${round} 장면 ${id}`).toBe(true);
 				expect(Object.hasOwn(reply.manifest.themes, id), `${round} 테마 ${id}`).toBe(true);
 			}
-			const screen = stageScreen({ generation: reply, lastBuild: null });
+			const screen = stageScreen({ generation: reply, lastBuild: null }, checkPreview);
 			expect(screen.generation?.scenes.map((s) => s.id)).toEqual(expect.arrayContaining(['constructor', 'prototype']));
 		}
 	});

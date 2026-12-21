@@ -3,6 +3,8 @@ import { constants, type Stats } from 'node:fs';
 import { lstat, mkdir, open, readdir, readFile, realpath, stat, symlink, writeFile } from 'node:fs/promises';
 import { dirname, isAbsolute, join, relative, sep } from 'node:path';
 import type * as Ts from 'typescript';
+import { resolveLinkInside } from '../../platform/resolve-link.server.ts';
+import type { SkippedJson } from './generation.wire.ts';
 import { ForbiddenApi, SceneIdMismatch, ThemeOutsideRoot } from './build.model.ts';
 import {
 	ApiName,
@@ -104,12 +106,18 @@ async function captureTree(
 	top: 'scenes' | 'themes',
 	source: string,
 	copy: string,
-	sources: Map<string, Buffer>
+	sources: Map<string, Buffer>,
+	skipped: SkippedJson[]
 ): Promise<ThemeOutsideRoot | null> {
 	await mkdir(copy, { recursive: true });
 	const info = await optionalPath(source);
 	if (info === null) return null;
-	if (top === 'themes' && info.isSymbolicLink()) return new ThemeOutsideRoot(ThemeName.of(top));
+	const skip = (path: string, reason: string) => skipped.push({ root: base === 'hub-src' ? 'hub' : 'content', path, reason });
+	if (info.isSymbolicLink()) {
+		if (top === 'themes') return new ThemeOutsideRoot(ThemeName.of(top));
+		skip('.', '장면 뿌리가 링크다.');
+		return null;
+	}
 	const root = await realpath(source);
 
 	/** 실제 폴더만 내려간다. 링크는 복사본 안의 실제 대상에 다시 연결하므로 원본으로 돌아가지 않는다. */
@@ -120,20 +128,27 @@ async function captureTree(
 			if (TrackedPath.parse(base, join(top, rel)) === null) continue;
 			// POSIX 에서 백슬래시는 이름의 글자지만, 세대 키와 감시는 경로 구분자로 읽는다. 다른 이름이 같은 키를 갖지 않게 막는다
 			if (sep === '/' && item.name.includes('\\')) {
+				if (top === 'scenes') {
+					skip(rel, '이름에 백슬래시가 있다.');
+					continue;
+				}
 				throw new Error(`이름에 백슬래시가 든 항목은 빌드 입력에 넣지 않는다: ${join(top, rel)}. 이름에서 백슬래시를 뺀다`);
 			}
 			const dest = join(copy, rel);
 			if (item.isSymbolicLink()) {
-				const real = await realpath(path).catch(() => null);
+				const link = await resolveLinkInside(root, path).catch(() => ({ reason: '링크 대상을 읽을 수 없다.' }));
+				const real = 'path' in link ? link.path : null;
 				const target = real === null ? null : relative(root, real);
 				if (
 					target === null ||
 					isAbsolute(target) ||
 					target === '..' ||
 					target.startsWith(`..${sep}`) ||
+					(sep === '/' && target.includes('\\')) ||
 					TrackedPath.parse(base, join(top, target)) === null
 				) {
 					if (top === 'themes') return new ThemeOutsideRoot(ThemeName.of(rel.split(sep)[0] ?? top));
+					skip(rel, 'reason' in link ? link.reason : '링크 대상이 빌드 입력에서 제외된다.');
 					continue;
 				}
 				if (top === 'themes') {
@@ -178,7 +193,7 @@ export function snapshotRoots(dir: string) {
 }
 
 /** 빈 전용 폴더에 검사·컴파일 입력을 고정한다. 패키지 선언은 설치 해시에만, 잠금 파일은 세대 키에도 들어간다. */
-export async function captureSources(dir: string, hubRoot: string, contentRoot: string): Promise<SourceSnapshot | ThemeOutsideRoot> {
+export async function captureSources(dir: string, hubRoot: string, contentRoot: string, skipped: SkippedJson[]): Promise<SourceSnapshot | ThemeOutsideRoot> {
 	const { hub, content } = snapshotRoots(dir);
 	const sources = new Map<string, Buffer>();
 	const files: GenerationInput[] = [];
@@ -188,7 +203,7 @@ export async function captureSources(dir: string, hubRoot: string, contentRoot: 
 	] as const) {
 		for (const top of ['scenes', 'themes'] as const) {
 			const root = join(copy, top);
-			const failure = await captureTree(base, top, join(source, top), root, sources);
+			const failure = await captureTree(base, top, join(source, top), root, sources, skipped);
 			if (failure) return failure;
 			await walk(root, (file, real, info) => {
 				const path = TrackedPath.parse(base, relative(copy, file));
@@ -735,19 +750,26 @@ export async function scanCodeFile(file: string, text: string): Promise<FileScan
 	return { apis: [...new Set(found)] };
 }
 
+/** 공통 폴더나 여러 장면의 별칭으로 겹치는 파일은 어느 한 장면의 오류로 단정하지 않는다. */
+export function sceneOfFile(scenes: readonly { id: string; dir: string }[], file: string): SceneName | undefined {
+	const owners = scenes.filter((scene) => file.startsWith(scene.dir + sep));
+	const owner = owners[0];
+	return owners.length === 1 && owner ? SceneName.of(owner.id) : undefined;
+}
+
 /** 목록에 든 장면 폴더만 미리 검사한다. 나머지 파일은 실제 import 때 resolve-plugin 이 검사한다. */
 export async function findForbiddenApis(
 	scenes: readonly { id: string; dir: string }[],
 	sources: ReadonlyMap<string, Buffer>
-): Promise<{ rejections: ForbiddenApi[]; unreadable: string[] }> {
+): Promise<{ rejections: ForbiddenApi[]; unreadable: { scene: string; text: string }[] }> {
 	const rejections: ForbiddenApi[] = [];
-	const unreadable: string[] = [];
+	const unreadable: { scene: string; text: string }[] = [];
 	for (const scene of scenes) {
 		for (const [file, bytes] of sources) {
 			if (!file.startsWith(scene.dir + sep) || !CODE_FILE.test(file)) continue;
 			const scanned = await scanCodeFile(file, bytes.toString('utf8'));
 			if ('unreadable' in scanned) {
-				unreadable.push(`${file}: ${scanned.unreadable}`);
+				unreadable.push({ scene: scene.id, text: `${file}: ${scanned.unreadable}` });
 				continue;
 			}
 			for (const api of scanned.apis) {

@@ -99,6 +99,61 @@ describe('세대를 만드는 동안의 입력', () => {
 		expect(await readdir(req.cacheDir)).not.toContain(`.sources-${dead}-stuck`);
 	});
 
+	it('진입점이 둘이거나 id가 겹치면 건너뛴 항목과 구분해 장면별로 거절한다', async (ctx) => {
+		const { build, put, req } = await fixture(ctx);
+		await put(`${card}/mount.ts`, '');
+		await put('scenes/title/scene.ts', '');
+		await put('scenes/title/Scene.svelte', '');
+		await put('scenes/half/scene.ts', '');
+		const result = await build();
+		expect(result).toMatchObject({
+			ok: false,
+			errors: [
+				{ rule: 'catalog-invalid', scene: 'sample-card', message: expect.stringContaining('mount.ts') },
+				{ rule: 'catalog-invalid', scene: 'title', message: expect.stringContaining('두 곳') }
+			],
+			skipped: [{ path: 'half' }]
+		});
+		expect(JSON.stringify(result)).not.toContain(req.cacheDir);
+		expect(JSON.stringify(result)).not.toContain(req.contentRoot);
+	});
+
+	it('무관한 파일과 바깥 링크를 건너뛴 사유는 같은 세대의 캐시에서도 이번 빌드 것을 준다', async (ctx) => {
+		const { build, cold, path, put } = await fixture(ctx);
+		const before = success(await build());
+		await put(`${card}/bad\\file`, '');
+		await symlink('../../outside', path(`${card}/link`));
+		await symlink('scenes/sample-card', path('outside'));
+		const after = success(await build());
+		expect(after.manifest).toEqual(before.manifest);
+		expect(after.skipped).toEqual(expect.arrayContaining([
+			{ root: 'content', path: 'sample-card/bad\\file', reason: expect.stringContaining('백슬래시') },
+			{ root: 'content', path: 'sample-card/link', reason: expect.stringContaining('밖') }
+		]));
+		expect(success(await cold()).skipped).toEqual(after.skipped);
+		expect(JSON.stringify(after.skipped)).not.toContain(path(''));
+	});
+
+	it.for([
+		{ folder: 'sample-card', owner: 'sample-card' },
+		{ folder: '_common', owner: null }
+	])('컴파일러가 가리킨 $folder 파일만 장면에 귀속한다', async ({ folder, owner }, ctx) => {
+		const { build, put, req } = await fixture(ctx);
+		await put(entry, `<script>import { label } from '../${folder}/label.ts';</script><p>{label}</p>`);
+		await put(`scenes/${folder}/label.ts`, 'export const label = ;');
+		const result = await build();
+		expect(result).toMatchObject({ ok: false, errors: [{ rule: 'compile-failed', scene: owner }] });
+		expect(JSON.stringify(result)).not.toContain(req.cacheDir);
+		expect(JSON.stringify(result)).not.toContain(req.contentRoot);
+	});
+
+	it('공통 파일 검사에서 빠진 폴더 이름을 장면 id로 보내지 않는다', async (ctx) => {
+		const { build, put } = await fixture(ctx);
+		await put(entry, "<script>import { label } from '../_common/label.ts';</script><p>{label}</p>");
+		await put('scenes/_common/label.ts', 'export const label = Date.now();');
+		expect(await build()).toMatchObject({ ok: false, errors: [{ rule: 'forbidden-api', scene: null }] });
+	});
+
 	it('이름에 백슬래시가 든 링크는 세대에 넣지 않고, 캐시와 새 빌드가 함께 거절한다', async (ctx) => {
 		const { build, cold, path, put } = await fixture(ctx);
 		await put(entry, "<script>import { label } from './back/label.ts';</script><p>{label}</p>");
@@ -108,8 +163,11 @@ describe('세대를 만드는 동안의 입력', () => {
 		// POSIX 에서 back\ 는 back 과 다른 이름이지만, 다른 기기에서는 경로 구분자로 읽힌다
 		await rename(path(`${card}/back`), path(`${card}/back\\`));
 		const fresh = await cold();
-		expect(fresh).toMatchObject({ ok: false, errors: [{ rule: 'compile-failed' }] });
-		expect(JSON.stringify(fresh)).toContain('백슬래시');
+		// 이름이 바뀐 링크는 빠지고, 이제 대상을 찾지 못하는 import 자체가 거절된다.
+		expect(fresh).toMatchObject({
+			ok: false, errors: [{ rule: 'import-outside-scene-root', scene: 'sample-card' }],
+			skipped: [{ path: 'sample-card/back\\', reason: expect.stringContaining('백슬래시') }]
+		});
 		expect(await build()).toEqual(fresh);
 	});
 
