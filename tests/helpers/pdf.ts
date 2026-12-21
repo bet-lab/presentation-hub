@@ -33,8 +33,12 @@ const pdfjs = (): Promise<PdfJs> => (loaded ??= loadPdfJs());
 /** 쪽 하나: 크기(pt)와 그 쪽에서 뽑은 글 조각들(빈 조각은 뺀다) */
 export type PdfPage = { width: number; height: number; text: string[] };
 
-/** PDF 의 제목과 쪽들 */
-export async function readPdf(bytes: Uint8Array): Promise<{ title: string | null; pages: PdfPage[] }> {
+/** PDF 의 문서 정보·XMP와 쪽들 */
+export async function readPdf(bytes: Uint8Array): Promise<{
+	title: string | null;
+	metadata: { info: unknown; xmp: unknown };
+	pages: PdfPage[];
+}> {
 	const lib = await pdfjs();
 	const task = lib.getDocument({ data: bytes.slice(), verbosity: 0 });
 	try {
@@ -50,7 +54,7 @@ export async function readPdf(bytes: Uint8Array): Promise<{ title: string | null
 			const text = content.items.flatMap((item) => ('str' in item && item.str.trim() !== '' ? [item.str] : []));
 			pages.push({ width: view.width, height: view.height, text });
 		}
-		return { title, pages };
+		return { title, metadata: { info, xmp: meta.metadata?.getRaw() ?? null }, pages };
 	} finally {
 		await task.destroy();
 	}
