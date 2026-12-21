@@ -55,7 +55,7 @@ src/
 
 `stage`의 최소판을 1단계로 당긴 것은 1단계 세부 계획의 조정이다. `scene-kit`을 import할 수 있는 슬라이스가 `stage`뿐이어서, 1단계가 실증하는 장면 띄우기에 이 슬라이스가 필요하다. `media`의 최소판을 2단계로 당긴 것도 2단계 세부 계획의 조정이다. 발표 화면이 예제 매체를 그리고, 그려 보는 검사가 매체 바이트를 읽어야 하기 때문이다. 3단계의 `media` 가운데 기기의 매체 폴더와 들이기 명령은 2단계 뒤의 첫 묶음으로 먼저 들어왔다(아래 「[2단계 뒤에 들어온 것](#2단계-뒤에-들어온-것)」). 영상의 파생본도 그 뒤의 묶음으로 들어왔다. 기기와 원격의 미디어 저장소는 [차례 8 D](#짓는-차례-8-매체와-동기화)에서 연결한다. 5단계의 `capture` 가운데 PDF를 찍는 몫도 2단계 뒤의 묶음으로 먼저 들어왔다. 차례 6에서 같은 촬영 절차로 정지 자리의 썸네일도 찍는다. 4단계의 `presenter-view`도 2단계 뒤의 묶음으로 먼저 들어왔다.
 
-차례 9 B의 `src/slices/`에는 [참고 라이브러리](#짓는-차례-9-a-참고-라이브러리)를 다루는 `references`, `taste`, `requests`를 포함해 슬라이스 열여덟이 있다. `content-landing`은 서버 면만 갖는다. 1단계의 다섯에 2단계의 `deck-catalog`, `timeline`, `playback`, `scene-check`, `media`의 최소판, `hub-shell`, `workspaces`가 더해졌다. `stage`에는 준비 신호, 구간 셋, 전환의 모양, 플레이어 문서의 세 모드가 더해졌다. `deck-catalog`에는 덱 목록 화면이 더해졌다. `workspaces`는 서버 면만 가진다. 작업 공간마다 도는 감시 빌드와 세대는 `stage-build`의 세대 풀이 가진다. 2단계 뒤에 `media`에 기기의 매체 폴더, 들이기, 빠진 매체 검사가 더해졌다. `media`도 서버 면만 가진다. 그 뒤에 `capture`가 더해졌다. 서버 면만 가지며 PDF와 장면 검사용 화면, 덱의 정지 자리와 장면의 썸네일을 찍는다. 썸네일은 캐시한다. 자동으로 구운 HTML과 ZIP의 모든 정지 자리를 허브의 캡처 화면과 비교한다. 그 뒤에 `presenter-view`가 더해졌다. 플레이어 문서에 실려 발표자 보기 문서를 그리는 브라우저 쪽 화면이고, 엔진이 아니며 Svelte 없이 DOM을 짓는다. 같은 묶음에서 `stage`에는 플레이어 문서의 넷째 모드 `presenter`와 발표자 보기를 여는 키가, `presenter-link`에는 허브의 `BroadcastChannel` 운반이 더해졌다.
+차례 9 C의 `src/slices/`에는 [참고 라이브러리](#짓는-차례-9-a-참고-라이브러리)를 다루는 `references`, `taste`, `requests`를 포함해 슬라이스 열여덟이 있다. `content-landing`은 서버 면만 갖는다. 1단계의 다섯에 2단계의 `deck-catalog`, `timeline`, `playback`, `scene-check`, `media`의 최소판, `hub-shell`, `workspaces`가 더해졌다. `stage`에는 준비 신호, 구간 셋, 전환의 모양, 플레이어 문서의 세 모드가 더해졌다. `deck-catalog`에는 덱 목록 화면이 더해졌다. `workspaces`는 서버 면만 가진다. 작업 공간마다 도는 감시 빌드와 세대는 `stage-build`의 세대 풀이 가진다. 2단계 뒤에 `media`에 기기의 매체 폴더, 들이기, 빠진 매체 검사가 더해졌다. `media`도 서버 면만 가진다. 그 뒤에 `capture`가 더해졌다. 서버 면만 가지며 PDF와 장면 검사용 화면, 덱의 정지 자리와 장면의 썸네일을 찍는다. 썸네일은 캐시한다. 자동으로 구운 HTML과 ZIP의 모든 정지 자리를 허브의 캡처 화면과 비교한다. 그 뒤에 `presenter-view`가 더해졌다. 플레이어 문서에 실려 발표자 보기 문서를 그리는 브라우저 쪽 화면이고, 엔진이 아니며 Svelte 없이 DOM을 짓는다. 같은 묶음에서 `stage`에는 플레이어 문서의 넷째 모드 `presenter`와 발표자 보기를 여는 키가, `presenter-link`에는 허브의 `BroadcastChannel` 운반이 더해졌다.
 
 출처: [ADR-0007](../adr/0007-zero-import-slices-and-wiring.md) 「결정」, [ADR-0017](../adr/0017-hub-ui-base.md) 「결정」, 1단계 세부 계획(`docs/superpowers/plans/2026-12-11-stage-1-skeleton.md`) 「계획에서 정한 것」.
 
@@ -549,6 +549,14 @@ iframe은 별도 문서라서 입력이 부모와 끊긴다. 그대로 두면 �
 4. **복구.** [같은 사본에서 재개](operations.md#참고-수집과-재개)하면 기록으로 확인한 설치만 마치거나 되돌린다. 브랜치가 이미 옮겨졌으면 인덱스 정리를 마친다. 기록 밖에서 바뀐 파일과 판을 자동으로 덮어쓰지 않는다. 판별할 수 없으면 사용자 변경과 기록을 남기고 쓰기를 계속 막는다.
 
 이 순서는 `content-landing`의 `command-collect.server.ts`, `collect-service.server.ts`, `collect-files.server.ts`와 `collect.wire.ts`가 나눠 맡는다. [수집과 재측정 시험](verification.md#참고-수집과-재측정)이 중단 전후의 커밋과 파일을 대조한다.
+
+### 짓는 차례 9 C 가져오기와 캔버스
+
+`references/command.server.ts`가 `planReferenceImport`와 `collectCanvas`에 [같은 수집 경로](#짓는-차례-9-b-참고-수집)를 연결한다. 두 명령 모두 사본의 고정된 라이브러리를 읽는다. 가져온 항목과 묶음 또는 캔버스의 두 글 파일과 항목을 매체 메타·관계와 함께 한 계획으로 승인받는다. 그림이 없는 캔버스는 매체 준비를 생략한다.
+
+- **외부 목록.** `import-files.server.ts`가 지정한 두 폴더를 읽는다. `import-static.server.ts`는 TypeScript 구문 트리에서 지원하는 선언과 식만 해석한다. 원본 프로젝트나 이전용 스크립트를 실행하지 않는다. `import.wire.ts`가 항목·묶음·출처와 판정을 검사하고 `import.server.ts`가 [같은 항목의 갱신 규칙](domain.md#가져온-항목과-취향-캔버스)을 적용한다. `import-media.server.ts`가 로컬 파일과 공개 주소의 매체를 읽고 준비한 결과의 순서·형식·크기·해시를 대조한다.
+- **문서와 그림.** `canvas-html.server.ts`가 parse5로 HTML을 읽고 Acorn으로 일반 스크립트 문법을 검사한다. 수집·조회·검사 중 코드를 실행하지 않는다. `canvas.server.ts`가 그림 경로를 `/media/<sha256>`으로 고친다. `src/apps/library.server.ts`는 고정 커밋과 작업 폴더 모두에서 `checkCanvases`로 두 파일과 항목의 대응, 조각 순서와 그림 해시 집합을 검사한다. 항목 없이 남은 캔버스 파일도 거절한다.
+- **격리.** `src/apps/hub-server/library-api.server.ts`가 `serveCanvas`를 `content-landing`의 읽기 큐에 연결한다. [문서 주소](operations.md#참고-가져오기와-캔버스-등록)는 검증한 두 파일의 해시로 계산한 판을 스크립트 주소에 붙인다. 문서의 콘텐츠 보안 정책은 `sandbox allow-scripts`와 `default-src 'none'`을 바탕으로 해당 스크립트 경로, 인라인 스타일, 그림이 있을 때 같은 호스트의 `/media/`를 허용한다. 부모는 같은 출처로 제한한다. 프레임에는 `allow-same-origin`을 주지 않는다. 조각 목록은 부모 화면에서 캔버스 문서에 접근하지 않고도 라이브러리의 `detail.pieces`에서 읽을 수 있다.
 
 ## 의존 방향
 
