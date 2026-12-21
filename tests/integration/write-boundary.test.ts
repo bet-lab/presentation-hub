@@ -309,3 +309,36 @@ it('같은 이름의 새 리포로 교체해도 앞 리포에서 시작한 서�
 	await expect(stat(file('.git/hooks/pre-commit'))).rejects.toMatchObject({ code: 'ENOENT' });
 	expect(await repo.git('rev-parse', 'HEAD')).toBe(head);
 });
+
+it('손상된 중단 기록은 최초 게시를 막고 파일·인덱스·기록을 그대로 보존한다', async () => {
+	const { start, file, head } = await fixture();
+	const before = await head();
+	await writeFile(file(first), updated);
+	const index = await readFile(file('.git/index'));
+	const record = file('.git/hub-write.json');
+	await writeFile(record, '{"from":"인식할 수 없는 값"}');
+	const service = start();
+	expect(await service.ready).toEqual({ startBlocked: true });
+	const review = await service.review(new Request(endpoint));
+	expect(await review.json()).toMatchObject({ state: 'blocked', changes: [] });
+	expect(review.headers.has('etag')).toBe(false);
+	expect((await service.review(mutation('POST', '"' + '0'.repeat(64) + '"', '{"action":"discard"}'))).ok).toBe(false);
+	expect(await head()).toBe(before);
+	expect(await readFile(file(first), 'utf8')).toBe(updated);
+	expect(await readFile(file('.git/index'))).toEqual(index);
+	expect(await readFile(record, 'utf8')).toBe('{"from":"인식할 수 없는 값"}');
+});
+
+it('인덱스가 잠겨 시작 복구가 실패하면 게시를 보류하고 재시작에서만 다시 시도한다', async () => {
+	const { start, repo, file } = await fixture();
+	await repo.git('update-index', '--force-remove', first);
+	await writeFile(file('.git/index.lock'), '다른 작업');
+	const service = start();
+	expect(await service.ready).toEqual({ startBlocked: true });
+	expect(await readFile(file('.git/index.lock'), 'utf8')).toBe('다른 작업');
+	await unlink(file('.git/index.lock'));
+	expect(await (await service.review(new Request(endpoint))).json()).toMatchObject({ state: 'blocked' });
+	expect(await repo.git('diff', '--cached', '--name-only')).toBe(first + '\n');
+	expect(await start().ready).toEqual({});
+	expect(await repo.git('diff', '--cached', '--name-only')).toBe('');
+});

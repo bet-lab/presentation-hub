@@ -7,7 +7,7 @@ import { validateWriteCandidate } from './validate-write.server.ts';
 import { join } from 'node:path';
 import { error } from '@sveltejs/kit';
 import { createNotifier } from '../../platform/notify.server.ts';
-import { liveBakeSettings, readHubSettings, type HubSettings } from '../../platform/settings.server.ts';
+import { liveBakeSettings, readHubSettings } from '../../platform/settings.server.ts';
 import { createWriteService, writeSettings } from '../../slices/content-landing/index.server.ts';
 import { captureMedia } from '../../platform/capture-server.server.ts';
 import { createBakeVerifier, createThumbnails } from '../../slices/capture/index.server.ts';
@@ -183,30 +183,16 @@ export type HubApp = {
 	close(): Promise<void>;
 };
 
-/** 실제로 여는 라이브와 같은 뿌리에서 고정한 커밋만 검사한다. */
-function prepareHub(env: NodeJS.ProcessEnv, building: boolean) {
-	const settings = readHubSettings(env);
-	const { hubRoot, contentRoot } = settings;
-	const options = writeSettings(env);
-	const writes = createWriteService({ hubRoot, contentRoot }, {
-		readCheckout,
-		validate: (commit) => validateWriteCandidate({ hubRoot, contentRoot, commit, testResources: options.testResources })
-	}, { ...options, building });
-	return { settings, writes };
-}
-
-/** SvelteKit의 서버는 감시 빌드를 띄우기 전에 시작 시점 복구를 마친다. 빌드 중 모듈 분석은 쓰기 권한을 얻지 않는다. */
+/** SvelteKit의 서버는 시작 시점 복구를 마친 뒤에만 요청을 받는다. 빌드 중 모듈 분석은 쓰기 권한을 얻지 않는다. */
 export async function startHub(env: NodeJS.ProcessEnv, building: boolean): Promise<HubApp> {
-	const setup = prepareHub(env, building);
-	await setup.writes.ready;
-	return compose(env, setup);
+	const hub = compose(env, building);
+	await hub.writes.ready;
+	return hub;
 }
 
-/** 통합 시험은 동기 조립 후 직접 닫을 수 있다. 모든 쓰기 요청은 시작 시점의 복구가 끝나기를 기다린다. */
-export function compose(
-	env: NodeJS.ProcessEnv,
-	{ settings, writes }: { settings: HubSettings; writes: HubApp['writes'] } = prepareHub(env, false)
-): HubApp {
+/** 실제로 여는 라이브와 같은 뿌리에서 고정한 커밋만 검사한다. 조립이 끝나도 복구 결과가 나오기 전에는 라이브를 열지 않는다. */
+export function compose(env: NodeJS.ProcessEnv, building = false): HubApp {
+	const settings = readHubSettings(env);
 	const builderJs = join(settings.hubRoot, 'build', 'builder.js');
 	const notifier = createNotifier();
 	// 작업 공간의 세대는 라이브와 같은 캐시에 둔다. 세대 파일(/g/<세대>/…)은 라이브의 generations.file 이 id 로 찾는다
@@ -216,7 +202,12 @@ export function compose(
 	// 고른다: 관계 파일은 그 워크트리에서 읽고, 바이트는 /media/ 가 내주는 이 창구에 있는 것만 쓴다
 	const shelf = openMediaShelf({ contentRoot: settings.contentRoot, hubRoot: settings.hubRoot }, { readCheckout });
 	const { contentRoot, hubRoot, cacheDir } = settings;
-	const live = createLiveBakes({
+	const options = writeSettings(env);
+	const writes = createWriteService({ hubRoot, contentRoot }, {
+		readCheckout,
+		validate: (commit) => validateWriteCandidate({ hubRoot, contentRoot, commit, testResources: options.testResources })
+	}, { ...options, building });
+	const live = writes.startPublication(() => createLiveBakes({
 		hubRoot, contentRoot, cacheDir, builderJs, ...liveBakeSettings(env, settings),
 		publish: notifier.publish,
 		readCheckout,
@@ -230,8 +221,9 @@ export function compose(
 		derived: (uses) => shelf.derived({ contentRoot, uses }),
 		verified: shelf.verified,
 		verifier: createBakeVerifier(settings.captureEngine)
-	});
-	const { generations } = live;
+	}));
+	const current = () => live.read((active) => active.generations.current());
+	const documentInput: DocumentInput = (generation, deck) => live.read((active) => active.documentInput(generation, deck));
 	const pictures = createThumbnails({ cacheDir: settings.cacheDir, engine: settings.captureEngine, serveMedia: captureMedia(shelf.serve) });
 	const thumbnail = (request: Request, target: ThumbnailTarget, contentRoot: string, current: () => Promise<GenerationsJson>) =>
 		pictures.serve(request, async (document) => {
@@ -252,31 +244,33 @@ export function compose(
 	};
 	return {
 		writes,
-		thumbnail: (request, target) => thumbnail(request, target, settings.contentRoot, generations.current),
+		thumbnail: (request, target) => thumbnail(request, target, settings.contentRoot, current),
 		workspaceThumbnail: async (name, request, target) => {
 			const opened = await requireWorkspace(gate, name);
 			return thumbnail(request, target, opened.path, () => pool.current({ name: opened.name }));
 		},
-		stage: async () => stageScreen(await generations.current()),
-		summary: async () => generationSummary(await generations.current()),
+		stage: async () => stageScreen(await current()),
+		summary: async () => generationSummary(await live.read(
+			(active) => active.generations.current(), () => ({ generation: null, lastBuild: null })
+		)),
 		embedTestPage: (deck, at) =>
 			embedTestPage(settings, {
-				current: () => generations.current(),
+				current,
 				openDeck: (o) => openDeck({ contentRoot: settings.contentRoot, ...o }),
 				deck,
 				at,
 				notFound: () => error(404, 'Not Found')
 			}),
 		present: async (id) =>
-			present({ contentRoot: settings.contentRoot, generations: await generations.current(), id, shelf, base: liveDeckBase(id) }, live.documentInput),
-		card: async (id) => card({ contentRoot: settings.contentRoot, generations: await generations.current(), id, shelf, base: liveDeckBase(id) }),
+			present({ contentRoot: settings.contentRoot, generations: await current(), id, shelf, base: liveDeckBase(id) }, documentInput),
+		card: async (id) => card({ contentRoot: settings.contentRoot, generations: await current(), id, shelf, base: liveDeckBase(id) }),
 		capture: async (id, themes) =>
-			capture({ contentRoot: settings.contentRoot, generations: await generations.current(), id, shelf, base: liveDeckBase(id) }, themes),
+			capture({ contentRoot: settings.contentRoot, generations: await current(), id, shelf, base: liveDeckBase(id) }, themes),
 		presenter: async (id) =>
-			presenter({ contentRoot: settings.contentRoot, generations: await generations.current(), id, base: liveDeckBase(id) }, live.documentInput),
-		decks: live.decks,
-		events: () => notifier.subscribe(live.greeting()),
-		file: (generation, path) => generations.file(generation, path),
+			presenter({ contentRoot: settings.contentRoot, generations: await current(), id, base: liveDeckBase(id) }, documentInput),
+		decks: () => live.read((active) => active.decks()),
+		events: () => notifier.subscribe(live.read((active) => active.greeting(), () => [])),
+		file: (generation, path) => live.read((active) => active.generations.file(generation, path)),
 		media: (sha, range) => shelf.serve(sha, range),
 		workspaces: () => listWorkspacesForBrowser(settings.contentRoot),
 		workspaceHome: async (name) => ({ name: (await requireWorkspace(gate, name)).name }),

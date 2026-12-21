@@ -1,4 +1,5 @@
 /** 라이브 쓰기의 유일한 진입점. 브라우저가 저장소, 워크트리, 변경 목록을 고르지 못하게 한다. */
+import { error } from '@sveltejs/kit';
 import { inWriteQueue } from '../../platform/write-queue.server.ts';
 import type { WritePorts } from './ports.ts';
 import { prepareWriter } from './writer-guard.server.ts';
@@ -12,6 +13,9 @@ import { testFile, testPath, TEST_FILE_LIMIT } from './test-resource.server.ts';
 /** 조립 시점의 실제 경로만 받는다. 요청에서 실험이나 다른 작업 공간으로 바꿀 수 없다. */
 type Roots = { hubRoot: string; contentRoot: string };
 type Options = { testResources: boolean; localOrigin?: string; building?: boolean };
+
+/** 정상과 읽기 전용은 기존대로 시작한다. 복구가 끝나지 않았을 때만 최초 게시를 막는다. */
+export type WriteStartup = { startBlocked?: true };
 
 /** ref 이동 뒤 장애도 여기로 온다. 재시도가 안전하다고 단정하지 않는다. */
 const uncertain = () => refused(503, '저장 결과를 확인할 수 없습니다. 현재 상태를 다시 확인해 주세요.');
@@ -34,10 +38,25 @@ export function createWriteService(roots: Roots, ports: WritePorts, options: Opt
 		const writer = await prepare();
 		if ('message' in writer) return null;
 		const tx = await openWriteTransaction(writer);
-		await tx.recover();
+		const recovery = await tx.recover();
+		if (recovery.problem !== null && recovery.problem !== 'external') return undefined;
 		return tx;
 	}).catch(() => undefined);
-	const ready = startup.then(() => undefined);
+	const ready = startup.then((tx): WriteStartup => tx === undefined ? { startBlocked: true } : {});
+
+	/** 복구되지 않은 트리에는 감시와 자동 굽기를 시작하지 않는다. 상태를 보여 줄 허브 틀만 빈 세대를 받는다. */
+	const startPublication = <T extends { close(): Promise<void> }>(open: () => T) => {
+		const opening = ready.then(({ startBlocked }) => startBlocked || options.building ? null : open());
+		return {
+			read: async <U>(use: (active: T) => Promise<U>, unavailable?: () => U) => {
+				const active = await opening;
+				if (active) return use(active);
+				if (unavailable) return unavailable();
+				error(503, '라이브 복구가 끝나지 않았습니다.');
+			},
+			close: async () => { await (await opening)?.close(); }
+		};
+	};
 
 	/** 후보 검사 중 예외도 확인 실패다. 실패 원문에 포함될 수 있는 파일 내용이나 경로를 내보내지 않는다. */
 	const validate = async (commit: string) => {
@@ -114,5 +133,5 @@ export function createWriteService(roots: Roots, ports: WritePorts, options: Opt
 		});
 	};
 
-	return { ready, review, testResource };
+	return { ready, review, testResource, startPublication };
 }

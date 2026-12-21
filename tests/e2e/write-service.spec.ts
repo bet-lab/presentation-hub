@@ -107,3 +107,30 @@ test('저장 결과를 새 탭에서 읽고 외부 변경을 다시 확인한다
 		await cleanAll([async () => { await server?.close(); }, repo.cleanup]);
 	}
 });
+
+test('중단 기록을 해석하지 못하면 라이브를 게시하지 않고 허브에서 복구 상태를 알린다', async ({ page, request }) => {
+	const repo = await contentRepo();
+	let server: Hub | undefined;
+	try {
+		const record = join(repo.root, '.git/hub-write.json');
+		const deck = join(repo.root, 'decks/demo/deck.json');
+		const broken = '{';
+		const pending = JSON.stringify({ ...JSON.parse(await readFile(deck, 'utf8')), title: '게시되면 안 되는 판' });
+		await writeFile(deck, pending);
+		await writeFile(record, broken);
+		const home = dirname(repo.root);
+		server = await startHub({ content: repo.root, env: { HOME: home, XDG_CONFIG_HOME: home } });
+		const result = await request.get(server.url + review);
+		expect(await result.json()).toMatchObject({ state: 'blocked', changes: [] });
+		expect(result.headers().etag).toBeUndefined();
+		expect((await request.get(server.url + '/decks.json')).status()).toBe(503);
+		expect((await request.get(server.url + '/decks/demo/present')).status()).toBe(503);
+		await page.goto(server.url + '/decks');
+		await expect(page.getByTestId('write-review-status')).toContainText('복구 확인이 필요합니다');
+		await expect(page.getByText('게시되면 안 되는 판')).toHaveCount(0);
+		expect(await readFile(record, 'utf8')).toBe(broken);
+		expect(await readFile(deck, 'utf8')).toBe(pending);
+	} finally {
+		await cleanAll([async () => { await server?.close(); }, repo.cleanup]);
+	}
+});
