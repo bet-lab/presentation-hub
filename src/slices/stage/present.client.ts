@@ -10,6 +10,7 @@ import { PLAYER_KEYS } from './message.wire.ts';
 import type { LinkSnapshotJson, LinkSource, OpenPresenter, RememberPlace } from './ports.ts';
 import { showPresenterButton, type PresenterButton } from './presenter-button.client.ts';
 import { listenPresentKeys } from './present-keys.client.ts';
+import { listenPresentTouch } from './present-touch.client.ts';
 import { InvalidValue, LoadSeq, Mode } from './scene-input.values.ts';
 
 // 문서의 모드마다 다른 행동. 플레이어(player.client.ts)가 부트 값의 모드로 하나를 만들어 덱 길과 잇는다.
@@ -17,7 +18,7 @@ import { InvalidValue, LoadSeq, Mode } from './scene-input.values.ts';
 //   않는다. 발표자 보기의 명령도 받지 않는다.
 // - present(발표 주소): 부모 창의 메시지를 기다리지 않고 부트 값의 덱을 펴서 시작한다. 주소의 해시가 가리킨 자리에서 열고(없거나 덱
 //   밖이면 첫 자리), 시작할 때 한 번과 정지 자리에 닿을 때마다(준비되지 못한 자리도) remember 를 불러 해시에 자리를 적게 한다.
-//   문서의 키를 듣고, 발표자 보기의 명령(다음·이전·자리로·시계 다시)을 받는다. P 키로 발표자 보기를 연다. 브라우저가 창을 막으면
+//   문서의 키와 터치를 듣고, 발표자 보기의 명령(다음·이전·자리로·시계 다시)을 받는다. P 키로 발표자 보기를 연다. 브라우저가 창을 막으면
 //   「발표자 보기 열기」 단추를 보이고, 그 단추를 누르면 다시 연다.
 // - capture(화면을 찍는 문서): 부트 값의 덱을 첫 자리에서 연다. 해시를 읽지도 적지도 않고 키도 듣지 않는다. 캡처 창구
 //   (window.__deck)로만 움직인다. 자동 진행 대기가 있는 자리에 서도 스스로 넘어가지 않아, 찍는 화면이 늘 청한 자리다.
@@ -59,6 +60,7 @@ const PRESENTER_KEY = 'KeyP';
 /** 연 덱이 없을 때의 자리. 정지 자리가 0 개라 어느 자리도 덱 안이 아니다 */
 const NOWHERE: LinkSnapshotJson = { at: 0, total: 0, time: 0, elapsedMs: 0 };
 
+/** 문서 모드에 맞춰 덱을 연결한다. 발표 입력은 시작할 때만 붙이고 오류가 나거나 문서를 닫으면 거둔다. */
 export function createDeckDocument(o: DeckDocumentOptions): DeckDocument {
 	const mode = o.mode;
 	if (mode instanceof PresenterMode) {
@@ -94,18 +96,18 @@ export function createDeckDocument(o: DeckDocumentOptions): DeckDocument {
 	};
 	/** 해시에 자리를 적는 함수. 발표 문서가 시작한 뒤에만 있다 */
 	let remember: RememberPlace | null = null;
-	let stopKeys: (() => void) | null = null;
+	let stopInput: (() => void) | null = null;
 	/** 전체화면 단추. 발표 문서가 덱을 열고, 브라우저가 문서를 전체화면에 넣을 수 있을 때만 있다 */
 	let screen: FullscreenControl | null = null;
 	/** 브라우저가 발표자 보기의 창을 막았을 때 보이는 단추 */
 	let presenterButton: PresenterButton | null = null;
 	/** 발표자 보기를 연다. 막히면 단추를 보이고, 열리면 단추를 거둔다 */
 	let openPresenter: (() => void) | null = null;
-	// 오류 화면에는 넘길 덱이 없다. 전체화면 단추를 거두고 문서의 키도 그만 듣는다(방향키와 스페이스가 문제의 목록을 굴린다).
+	// 오류 화면에는 넘길 덱이 없다. 전체화면 단추를 거두고 문서의 키와 터치도 그만 듣는다(방향키와 스페이스가 문제의 목록을 굴린다).
 	// 캡처 창구에는 그 까닭을 그대로 넘긴다
 	const rejected = (cause: DeckFileProblem | PlayerFault): void => {
-		stopKeys?.();
-		stopKeys = null;
+		stopInput?.();
+		stopInput = null;
 		screen?.close();
 		screen = null;
 		presenterButton?.close();
@@ -167,7 +169,7 @@ export function createDeckDocument(o: DeckDocumentOptions): DeckDocument {
 						presenterButton = showPresenterButton(o.root, () => openPresenter?.());
 					}
 				};
-				stopKeys = listenPresentKeys(o.root.ownerDocument, {
+				const stopKeys = listenPresentKeys(o.root.ownerDocument, {
 					handles: (code) => PLAYER_KEYS.includes(code) || code === PRESENTER_KEY || (code === FULLSCREEN_KEY && screen !== null),
 					press: (code) => {
 						if (code === FULLSCREEN_KEY) screen?.toggle();
@@ -175,14 +177,19 @@ export function createDeckDocument(o: DeckDocumentOptions): DeckDocument {
 						else o.decks.key(new KeyPress(KeyCode.of(code)));
 					}
 				});
+				const stopTouch = listenPresentTouch(o.root.ownerDocument, o.decks);
+				stopInput = () => {
+					stopKeys();
+					stopTouch();
+				};
 			}
 			o.decks.open(new DeckMessage(LoadSeq.boot(), deck.source, deck.scenes, deck.themes, at), 'first');
 			// 해시가 없던 주소에 토큰과 첫 자리를 단다. 연 덱이 없으면(펴지 못했다) 적을 자리가 없어 그대로다
 			if (presenting) rememberPlace();
 		},
 		close: () => {
-			stopKeys?.();
-			stopKeys = null;
+			stopInput?.();
+			stopInput = null;
 			screen?.close();
 			screen = null;
 			presenterButton?.close();

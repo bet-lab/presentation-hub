@@ -604,6 +604,18 @@ describe('빌드 결과의 themeErrors', () => {
 		expect(readBuildJson({ ok: false, errors: [] })).toEqual({ ok: false, errors: [] });
 	});
 
+	it('세대 사본의 원본 상태는 빌더 답에서만 읽고 브라우저와 캐시 목록에는 싣지 않는다', () => {
+		const sourcePins = [['content', 'scenes/_shared/nested.css', '1:2:3:4:5:6']];
+		const input = { ok: true, dir, manifest, themeErrors, sourcePins };
+		const reply = readBuildJson(input);
+		if (!reply?.ok) throw new Error('빌더의 답을 읽지 못했다');
+		expect(reply.sourcePins).toEqual(sourcePins);
+		expect(readBuildJson({ ...input, sourcePins: [['unknown', 'x', 'y']] })).toBeNull();
+		expect(readBuildJson({ ...input, sourcePins: [['content', 'x']] })).toBeNull();
+		expect(reply.manifest).not.toHaveProperty('sourcePins');
+		expect(buildEventOf(reply)).not.toHaveProperty('sourcePins');
+	});
+
 	it('빌드 알림의 성공 쪽에 themeErrors 를 싣고, 장면 화면의 lastBuild 와 새로 붙은 화면의 알림에도 그대로 간다', () => {
 		const reply = readBuildJson({ ok: true, dir, manifest, themeErrors });
 		if (reply === null || !reply.ok) throw new Error('답을 읽지 못했다');

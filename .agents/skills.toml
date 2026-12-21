@@ -1,6 +1,6 @@
 version = 2
 
-# A repo given by name alone is resolved from the skm catalog; its remote is not named in this public repository.
+# Use skm catalog names here. Keep Git URLs out of this public repository.
 
 [[repo]]
 name = "agent-orchestration"
@@ -12,17 +12,17 @@ name = "architecting"
 name = "coding"
 
 [[repo]]
-name = "korean-writing"
-remote = "git@github.com:dartworklabs/skills-korean-writing.git"
+name = "doc-tools"
+skills = ["doc-slides"]
 
 [[repo]]
 name = "refero"
-
-[[repo]]
-name = "svelte-deck"
 
 [[repo]]
 name = "ui-review"
 
 [[repo]]
 name = "web-design"
+
+[[repo]]
+name = "writing"

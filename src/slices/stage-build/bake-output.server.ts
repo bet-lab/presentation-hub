@@ -66,7 +66,7 @@ export async function withBakeLock<T>(
 	const home = await outsideSources(cache, sources);
 	for (const source of sources) checkSource(source, [join(home, LOCK)]);
 	return withProcessLock(home, 'bake', (work) => run(work, home),
-		() => busy('이미 다른 굽기가 실행 중이거나 캐시 잠금의 주인을 확인할 수 없다'));
+		() => busy('이미 다른 굽기가 실행 중이거나 캐시 잠금의 주인을 확인할 수 없다'), sources);
 }
 
 /** 자동 굽기는 서버가 만든 새 폴더만 쓴다. 캐시의 exports 도 이 작업의 출력 자리가 아니다. */
