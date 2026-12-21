@@ -43,9 +43,9 @@ async function fixture() {
 	}
 
 	/** 같은 서버에서 CLI와 브라우저 상태가 한 회차를 함께 본다. */
-	function open(overrides: Partial<SyncOptions> = {}) {
+	function open(overrides: Partial<SyncOptions> = {}, firstBuild?: () => Promise<void>) {
 		const writes = createWriteService(roots, {
-			readCheckout, validate: async () => true, sync: { ...config, ...overrides },
+			readCheckout, firstBuild, validate: async () => true, sync: { ...config, ...overrides },
 			experiments: {
 				delayMs: 120000, prepare: async () => policy.prepared,
 				authoring: async (commit) => ({ state: 'checked', commit, errors: [] }),
@@ -81,6 +81,20 @@ async function fixture() {
 	const head = async () => (await a('rev-parse', 'HEAD')).trim();
 	return { ...repos, open, advance, head, policy, published, config };
 }
+
+it('첫 설치의 임시 파일은 빌드가 끝난 뒤 다시 확인하고 실제 외부 수정은 그대로 막는다', async () => {
+	const { open, first, head, advance } = await fixture();
+	const staged = join(first, '_tmp_install');
+	const remote = await advance('수신한 원문');
+	const server = open({}, async () => { await unlink(staged); });
+	await server.ready;
+	await writeFile(staged, '설치 중');
+	expect(await server.run()).toMatchObject({ state: 'synced', head: remote });
+	await writeFile(staged, '같은 이름으로 다시 만든 외부 파일');
+	expect((await server.transfer(post({ action: 'sync' }))).status).toBe(409);
+	expect(await readFile(staged, 'utf8')).toBe('같은 이름으로 다시 만든 외부 파일');
+	expect(await head()).toBe(remote);
+});
 
 it('로컬 명령의 판·출처·본문과 브라우저의 출처를 구분하고 기기 설정이 없으면 Git 원격이 있어도 보내지 않는다', async () => {
 	const { open, base, advance, head, first, a } = await fixture();

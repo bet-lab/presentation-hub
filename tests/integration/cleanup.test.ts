@@ -2,10 +2,12 @@
 import { existsSync } from 'node:fs';
 import { mkdir, readFile, symlink, unlink, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
+import { PNG } from 'pngjs';
 import { expect, it, onTestFinished, vi } from 'vitest';
 import { gitText } from '../../src/platform/git.server.ts';
 import { cleanupSettings } from '../../src/platform/settings.server.ts';
 import { inWriteQueue } from '../../src/platform/write-queue.server.ts';
+import { thumbnailCache } from '../../src/slices/capture/thumbnail-cache.server.ts';
 import { dropExperiment, inspectDrop, type DropPorts } from '../../src/slices/content-landing/drop.server.ts';
 import {
 	commandCheckout, createExperimentOwner, createWriteService, HUB_DROP_PATH, openWriteTransaction,
@@ -70,9 +72,12 @@ async function fixture() {
 	await writeFile(join(tree.root, 'notes'), '마지막 편집');
 	const events: string[] = [];
 	const time = { now: Date.now() };
-	const start = (extra: Partial<CleanupOptions> = {}, watch?: { pause: () => Promise<void>; delayMs: number }) => {
+	const start = (
+		{ firstBuild, ...extra }: Partial<CleanupOptions> & { firstBuild?: () => Promise<void> } = {},
+		watch?: { pause: () => Promise<void>; delayMs: number }
+	) => {
 		const writes = createWriteService(roots, {
-			readCheckout, validate: async () => true,
+			readCheckout, firstBuild, validate: async () => true,
 			landing: { withCandidate: async () => false, publish: async () => false },
 			experiments: {
 				prepare, delayMs: watch?.delayMs ?? 120_000, authoring: async (commit) => ({ state: 'checked', commit, errors: [] }),
@@ -177,22 +182,67 @@ it('라이브 복구가 끝나기 전에는 이동 뒤 보관과 최초 게시�
 	expect(await git('for-each-ref', '--format=%(refname)', ref)).toBe('');
 	await stopped.close();
 	await unlink(journal);
-	const resumed = start();
+	const resumed = start({ firstBuild: async () => { time.now++; } });
 	const opened = resumed.startPublication(publication);
 	expect(await opened.read(async () => true)).toBe(true);
 	expect(events).toEqual(['forget', 'resume', 'publish']);
 	expect(await git('show', ref + ':notes')).toBe('이동 뒤 변경');
 	expect(await git('branch', '--list', name)).toBe('');
 	const status = async () => (await (await resumed.sync(new Request(origin + '/api/hub/sync'))).json()).cleanup.entries;
-	time.now += 30 * day;
-	await resumed.cleanupOnce();
+	const boundary = time.now + 30 * day;
+	time.now = boundary;
+	expect(await resumed.cleanupOnce()).toBe('completed');
+	expect(time.now).toBe(boundary + 1);
 	expect(await status()).toEqual([]);
 	expect(await git('show', ref + ':notes')).toBe('이동 뒤 변경');
-	time.now++;
 	expect(await resumed.cleanupOnce()).toBe('completed');
 	expect(await status()).toEqual([{ category: 'trash-ref', name: ref, deletedAt: new Date(time.now).toISOString() }]);
 	expect(await git('for-each-ref', '--format=%(refname)', ref)).toBe('');
 	await opened.close();
+});
+
+it('첫 빌드 대기 뒤 각 삭제를 확인한 시각을 남기고 이력 재시도와 재시작에서도 한 번만 보인다', async () => {
+	const { dir, interrupt, git, start, time } = await fixture();
+	const { ref } = await interrupt(undefined);
+	const key = 'c'.repeat(64);
+	const file = 'thumbnails/' + key + '.png';
+	const cache = join(dir, 'cache');
+	await thumbnailCache(cache).publish(key, PNG.sync.write(new PNG({ width: 4, height: 3 })), async () => true);
+	time.now += 31 * day;
+	const data = join(dir, 'data');
+	let block = true;
+	const writes = start({
+		firstBuild: async () => { time.now += 5000; },
+		cleanupDeviceMedia: async (...args) => {
+			const removed = await cleanupDeviceMedia(...args);
+			time.now += 1000;
+			if (block) await writeFile(data, '이력 저장 중단');
+			return removed;
+		},
+		cleanupGenerations: async (input) => {
+			const result = await cleanupGenerations(input);
+			time.now += 2100;
+			return result;
+		}
+	});
+	const entries = async (server = writes) => (await (await server.sync(new Request(origin + '/api/hub/sync'))).json()).cleanup.entries;
+	expect(await writes.cleanupOnce()).toBe('history-failed');
+	expect(await git('for-each-ref', '--format=%(refname)', ref)).toBe('');
+	const archive = { category: 'trash-ref', name: ref, deletedAt: new Date(time.now).toISOString() };
+	expect(await entries()).toEqual([archive]);
+	time.now += day;
+	expect(await writes.cleanupOnce()).toBe('history-failed');
+	expect(existsSync(join(cache, file))).toBe(true);
+	block = false;
+	await unlink(data);
+	expect(await writes.cleanupOnce()).toBe('completed');
+	expect(existsSync(join(cache, file))).toBe(false);
+	const expected = [{ category: 'cache', name: file, deletedAt: new Date(time.now).toISOString() }, archive];
+	expect(await entries()).toEqual(expected);
+	await writes.close();
+	const reopened = start();
+	expect(await reopened.cleanupOnce()).toBe('completed');
+	expect(await entries(reopened)).toEqual(expected);
 });
 
 it('반복 편집으로 보류된 실험은 재시작 뒤에도 인수·반영·정리와 복원을 막는다', async () => {
