@@ -1,5 +1,5 @@
 import { getEventListeners } from 'node:events';
-import { readdir, rename, utimes } from 'node:fs/promises';
+import { readdir, rename, utimes, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { setImmediate, setTimeout as delay } from 'node:timers/promises';
 import { PNG } from 'pngjs';
@@ -17,6 +17,11 @@ vi.mock('../../src/platform/capture-browser.server.ts', () => ({
 	createCaptureBrowser: () => ({ version, withPage, close })
 }));
 vi.mock('../../src/slices/capture/stops.server.ts', () => ({ captureScreens: draw }));
+// 저장 오류 시험에서만 한 번 실패시킨다. 임시 파일과 재시도는 실제 캐시 폴더에서 확인한다.
+vi.mock('node:fs/promises', async (importOriginal) => {
+	const fs = await importOriginal<typeof import('node:fs/promises')>();
+	return { ...fs, writeFile: vi.fn(fs.writeFile), rename: vi.fn(fs.rename) };
+});
 
 const canvas = { w: 4, h: 3 };
 const png = PNG.sync.write(new PNG({ width: canvas.w, height: canvas.h }));
@@ -435,6 +440,28 @@ it('촬영 실패는 저장하지 않고 같은 요청을 다시 찍는다', asy
 	expect(await files()).toEqual([]);
 	expect((await pictures.serve(request(), read('one'))).status).toBe(200);
 	expect(draw).toHaveBeenCalledTimes(2);
+});
+
+it.each(['ENOSPC', 'EACCES'])('캐시 저장 중 %s 오류가 나면 공유 요청 모두 503을 받고 다음 요청은 다시 찍는다', async (code) => {
+	const failure = Object.assign(new Error('그림 저장 실패'), { code });
+	const log = vi.spyOn(console, 'error').mockImplementation(() => {});
+	if (code === 'ENOSPC') vi.mocked(writeFile).mockRejectedValueOnce(failure);
+	else vi.mocked(rename).mockRejectedValueOnce(failure);
+	const responses = await Promise.all([pictures.serve(request(), read('one')), pictures.serve(request(), read('one'))]);
+	for (const response of responses) {
+		expect(response.status).toBe(503);
+		expect(response.headers.get('cache-control')).toBe('no-store');
+		expect(response.headers.get('etag')).toBeNull();
+		expect(await response.text()).not.toContain(code);
+	}
+	expect(log).toHaveBeenCalledWith('썸네일 촬영 실패', failure);
+	expect(draw).toHaveBeenCalledTimes(1);
+	expect(await files()).toEqual([]);
+	const retry = await pictures.serve(request(), read('one'));
+	expect(retry.status).toBe(200);
+	expect(retry.headers.get('x-thumbnail-cache')).toBe('miss');
+	expect(draw).toHaveBeenCalledTimes(2);
+	expect(await files()).toHaveLength(1);
 });
 
 it('마지막으로 읽은 순서와 재시작 때 복원한 순서대로 용량을 지킨다', async () => {
