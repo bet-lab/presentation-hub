@@ -4,6 +4,7 @@ import { afterEach, expect, it, onTestFinished, vi } from 'vitest';
 import { openBakeDeck } from '../../src/apps/open-deck.server.ts';
 import { listDecks } from '../../src/slices/deck-catalog/index.server.ts';
 import { createLiveBakes } from '../../src/slices/stage-build/index.server.ts';
+import { publicationStamp } from '../../src/slices/stage-build/bake-store.server.ts';
 import * as inputs from '../../src/slices/stage-build/bake-watch.server.ts';
 import * as publishing from '../../src/slices/stage-build/live-publish.server.ts';
 import * as generations from '../../src/slices/stage-build/watch.server.ts';
@@ -46,9 +47,9 @@ it('목록 요청 없이 새 세대가 처음부터 거절된 덱과 나중에 �
 		await putDeck(root, id, deckJson({ id, title: id, segments: [segment] }));
 	}
 	const starts: string[] = [];
-	vi.spyOn(publishing, 'publishLive').mockImplementation(async (_, job, source) => {
+	vi.spyOn(publishing, 'publishLive').mockImplementation(async (options, job, source) => {
 		starts.push(job.id);
-		return { input: source.input, state: 'ready', different: [] };
+		return { bake: { input: source.input, state: 'ready', different: [] }, stamp: publicationStamp(options, job.id) };
 	});
 	const open = vi.fn(openBakeDeck);
 	const live = createLiveBakes({ ...options(root, cache.dir), openDeck: open });
@@ -91,9 +92,9 @@ it.each(['native', 'poll'] as const)('%s 감시가 목록 요청 없이 링크 �
 	await rename(file, join(root, 'external.json'));
 	await symlink('../../external.json', file);
 	const starts: string[] = [];
-	vi.spyOn(publishing, 'publishLive').mockImplementation(async (_, job, source) => {
+	vi.spyOn(publishing, 'publishLive').mockImplementation(async (options, job, source) => {
 		starts.push(job.id);
-		return { input: source.input, state: 'ready', different: [] };
+		return { bake: { input: source.input, state: 'ready', different: [] }, stamp: publicationStamp(options, job.id) };
 	});
 	const live = createLiveBakes({ ...options(root, cache.dir), watchMode });
 	onTestFinished(live.close);
@@ -140,7 +141,7 @@ it('경로 조회, 감시 설치, 첫 목록 대조와 이후 대조가 각각 �
 it('재시도 전에 닫으면 예약을 걷고, 재시도 도중 닫으면 뒤늦게 감시를 걸지 않는다', async () => {
 	const { live, objectHomes, install } = startup();
 	await vi.advanceTimersByTimeAsync(0);
-	expect(vi.getTimerCount()).toBe(1);
+	expect(vi.getTimerCount()).toBe(2); // 게시 상태 대조와 감시 설치 재시도
 	await live.close();
 	expect(vi.getTimerCount()).toBe(0);
 	const waiting = Promise.withResolvers<string[]>();
