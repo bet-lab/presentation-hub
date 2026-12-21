@@ -291,6 +291,7 @@ type ViteContext = {
  * root 는 플레이어 HTML 의 폴더이고, base './' 로 플레이어 HTML 과 CSS 가 세대 폴더 기준으로 자산을 찾는다.
  */
 async function viteConfig(ctx: ViteContext, rejected: Rejection[]): Promise<InlineConfig> {
+	await ctx.prepared.snapshot.materializeAssets();
 	const { svelte } = await import('@sveltejs/vite-plugin-svelte');
 	const { hubRoot, scenes, roots } = ctx.prepared;
 	const guard = sceneGuard({

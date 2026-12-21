@@ -1,6 +1,6 @@
 import { createHash, randomUUID } from 'node:crypto';
-import { lstatSync, realpathSync } from 'node:fs';
-import { mkdir, readFile, rename, rmdir, writeFile } from 'node:fs/promises';
+import { constants, lstatSync, realpathSync } from 'node:fs';
+import { mkdir, open, readdir, readFile, rename, rmdir, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { withPublicationLock } from './bake-publish-lock.server.ts';
@@ -53,7 +53,17 @@ export async function holdGeneration(cacheDir: string, id: string) {
 	if (!/^[a-f0-9]{16}$/.test(id)) throw new Error('열 수 없는 세대 이름이다');
 	const dir = await usageHome(cacheDir);
 	const pin = join(dir, `open-${id}-${process.pid}`);
-	if (lstatSync(pin, { throwIfNoEntry: false })?.isDirectory()) return;
+	if (lstatSync(pin, { throwIfNoEntry: false })?.isDirectory()) {
+		// 서버 재시작을 사이에 둔 탭도 마지막 파일 요청부터 한 보관 기간 동안 이어 읽을 수 있다.
+		const marker = await open(pin, constants.O_RDONLY | constants.O_DIRECTORY | constants.O_NOFOLLOW);
+		try {
+			const now = new Date();
+			await marker.utimes(now, now);
+		} finally {
+			await marker.close();
+		}
+		return;
+	}
 	await register(dir, async () => {
 		await mkdir(pin, { recursive: true });
 		directoryStamp(pin);
@@ -74,8 +84,21 @@ export async function rememberGeneration(cacheDir: string, contentRoot: string, 
 	const dir = await usageHome(cacheDir);
 	const key = createHash('sha256').update(contentRoot).digest('hex');
 	const path = join(dir, 'heads-' + key);
-	await holdGeneration(cacheDir, id);
+	if (!/^[a-f0-9]{16}$/.test(id)) throw new Error('기억할 수 없는 세대 이름이다');
 	await register(dir, async () => {
+		// 한 캐시와 작업 경로를 여러 서버가 보더라도 각 서버의 현재·직전 판은 서로 밀어내지 않는다.
+		// 실제로 문서나 파일을 내준 판은 별도 open 표식이 남으므로 여기서 감시 판을 돌려도 된다.
+		const prefix = `watch-${process.pid}-${key}-`;
+		const watches = (await readdir(dir)).filter((name) => name.startsWith(prefix));
+		const current = watches[0]?.slice(prefix.length).split('-') ?? [];
+		if (watches.length > 1 || current.length > 2 || current.some((value) => !/^[a-f0-9]{16}$/.test(value))) {
+			throw new Error('감시 중인 세대를 확인할 수 없다');
+		}
+		if (current[0] !== id) {
+			const mark = prefix + [id, ...current.slice(0, 1)].join('-');
+			await mkdir(join(dir, mark));
+			if (watches.length) await rmdir(join(dir, watches[0]));
+		}
 		const previous = await readHeads(path);
 		if (previous[0] === id) return;
 		const tmp = join(dir, '.heads-' + randomUUID());

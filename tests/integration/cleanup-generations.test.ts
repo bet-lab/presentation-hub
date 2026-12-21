@@ -237,3 +237,74 @@ it('실제 다운로드의 세대, 깨진 게시 기록, 미완료 정리로 위
 	expect(await response.text()).toBe('player');
 	expect((await serveGenerationFile(cacheDir, id('a'), 'chunks/player.js')).status).toBe(200);
 });
+
+it('큰 그림은 적중 때 디스크에 복사하지 않고, 해시 뒤 원본이 바뀌어도 컴파일과 검사는 고정한 입력을 쓴다', async (ctx) => {
+	const { cacheDir } = await setup(ctx);
+	const content = await copyExampleContent();
+	ctx.onTestFinished(content.cleanup);
+	const input = { hubRoot: HUB, contentRoot: content.root, cacheDir };
+	const scene = 'scenes/sample-card';
+	const file = join(content.root, scene, 'large.png');
+	const original = Buffer.concat([png, Buffer.alloc(1024 * 1024, 1)]);
+	const changed = Buffer.from(original);
+	changed[changed.length - 1] = 2;
+	await writeFile(file, original);
+	await writeFile(join(content.root, scene, 'Scene.svelte'), "<script>import './a.css';</script><p>picture</p>");
+	await writeFile(join(content.root, scene, 'a.css'), ".p { background: url('./large.png?inline'); }");
+	// 검사가 직접 여는 이름이 큰 자산의 별칭이면 미리 채운다.
+	await writeFile(join(content.root, scene, 'preview.bin'), JSON.stringify({ title: 'linked' }) + ' '.repeat(300_000));
+	await unlink(join(content.root, scene, 'preview.json'));
+	await symlink('preview.bin', join(content.root, scene, 'preview.json'));
+	const build = () => buildGeneration(input, scanScenes, HUB_THEME_CONTRACT, quietLog, async () => {
+		const snapshot = (await readdir(cacheDir)).find((name) => name.startsWith('.sources-'));
+		if (!snapshot) throw new Error('사본이 없다');
+		const dir = join(cacheDir, snapshot, 'content', scene);
+		expect((await stat(join(dir, 'large.png'))).size).toBe(0);
+		expect((await stat(join(dir, 'preview.json'))).size).toBeGreaterThan(300_000);
+		await writeFile(file, changed);
+	});
+	const cold = await build();
+	if (!cold.ok) throw new Error(JSON.stringify(cold.errors));
+	const sample = cold.manifest.scenes['sample-card'];
+	expect(sample.preview).toEqual({ title: 'linked' });
+	const sheets = await Promise.all(sample.css.map((path) => readFile(join(cold.dir, path), 'utf8')));
+	expect(sheets.some((text) => text.includes(original.toString('base64')))).toBe(true);
+	const before = await stat(cold.dir);
+	await writeFile(file, original);
+	expect(await build()).toEqual(cold);
+	expect((await stat(cold.dir)).ino).toBe(before.ino);
+	const fresh = await build();
+	if (!fresh.ok) throw new Error(JSON.stringify(fresh.errors));
+	expect(fresh.manifest.id).not.toBe(cold.manifest.id);
+	const next = await Promise.all(fresh.manifest.scenes['sample-card'].css.map((path) => readFile(join(fresh.dir, path), 'utf8')));
+	expect(next.some((text) => text.includes(changed.toString('base64')))).toBe(true);
+});
+
+it('재시작 없이도 열지 않은 옛 판은 만료되고 다른 서버의 감시 두 판은 남는다', async (ctx) => {
+	const { clean, build, cacheDir } = await setup(ctx);
+	for (const letter of 'abcde') await build(letter);
+	const first = await reader(ctx, cacheDir, `
+		for (const letter of 'abc') await rememberGeneration(cache, 'live', letter.repeat(16));
+		await wait();
+	`);
+	await reader(ctx, cacheDir, `
+		for (const letter of 'de') await rememberGeneration(cache, 'live', letter.repeat(16));
+		await wait();
+	`);
+	expect((await clean()).entries.map((item) => item.name)).toEqual([id('a')]);
+	await first();
+	expect((await clean()).entries.map((item) => item.name).sort()).toEqual([id('b'), id('c')]);
+});
+
+it('서버가 끝난 뒤에도 마지막 청크를 읽은 시각부터 기한을 센다', async (ctx) => {
+	const { build, cacheDir, home, clean, clock } = await setup(ctx);
+	await build('a');
+	const close = await reader(ctx, cacheDir, `await holdGeneration(cache, '${id('a')}'); await wait();`);
+	await close();
+	const pin = (await readdir(home)).find((name) => name.startsWith('open-'));
+	if (!pin) throw new Error('파일 요청 표식이 없다');
+	const recent = (clock - 29 * DAY) / 1000;
+	await utimes(join(home, pin), recent, recent);
+	expect((await clean()).entries).toEqual([]);
+	expect((await clean({ now: () => clock + 2 * DAY })).entries.map((item) => item.name)).toEqual([id('a')]);
+});
