@@ -5,6 +5,7 @@ import { deckStamp, watchBakeInputs, type BakeChangeJson } from './bake-watch.se
 import { buildNotice, greeting, sceneMetasOf, type BuildNoticeJson, type DeckIssueJson, type DerivedMediaJson, type GenerationsJson, type SceneMetaListJson } from './generation.wire.ts';
 import { inputOf, mediaStamp, type OpenedInput, readLiveInput, renderKey, type InputPorts, type LiveInput } from './live-input.server.ts';
 import { publishLive, type BakeStatusJson, type PublishOptions } from './live-publish.server.ts';
+import { scenePathKey } from './scene-source.server.ts';
 import type { TreeWatch, WatchMode } from './tree-watch.server.ts';
 import { createGenerations, type WatchChangeJson } from './watch.server.ts';
 
@@ -31,13 +32,22 @@ type Options = PublishOptions & InputPorts & {
 type Entry = { source: LiveInput; status: BakeStatusJson; stamp: string | undefined; publication?: string };
 const checking = (input: string): BakeStatusJson => ({ state: 'checking', input, different: [] });
 
-/** 파일 경로로 먼저 거둔다. 공용 청크처럼 빌드하기 전에는 알 수 없는 변화는 다음 세대의 실제 서명으로 가린다. */
-function affected(source: LiveInput, path: string | null): boolean {
-	const [area, name] = path?.split(/[/\\]/) ?? [];
-	if (!name) return true;
-	if (area === 'scenes') return source.scenes.includes(name);
-	if (area === 'themes') return source.theme === name;
-	return true;
+/** 마지막 성공 세대에서 이 모듈을 쓴 장면을 찾는다. 범위를 모르면 다음 성공 전까지 판정을 보류한다. */
+function affected({ base, path }: WatchChangeJson, inputs: Map<string, string[]>): (source: LiveInput) => boolean {
+	const parts = path?.split(/[/\\]/) ?? [];
+	const [area, name] = parts;
+	if (area === 'themes' && name) return (source) => source.theme === name;
+	if (area === 'scenes') {
+		while (parts.length) {
+			const owners = inputs.get(scenePathKey(base, parts.join('/')));
+			if (owners) {
+				const ids = new Set(owners);
+				return (source) => source.scenes.some((id) => id === name || ids.has(id));
+			}
+			parts.pop();
+		}
+	}
+	return () => true;
 }
 
 /** 라이브 한 곳에만 감시·큐·판정을 둔다. 작업 공간은 세대 풀만 쓴다. */
@@ -210,9 +220,11 @@ export function createLiveBakes(o: Options) {
 			for (const id of byMedia.get(change.hash) ?? []) void refresh(id);
 		}
 	};
-	const onChange = ({ path, build }: WatchChangeJson) => {
-		if (!build) return;
-		for (const [id, { source }] of entries) if (affected(source, path)) void refresh(id);
+	let inputs = new Map<string, string[]>();
+	const onChange = (change: WatchChangeJson) => {
+		if (!change.build) return;
+		const matches = affected(change, inputs);
+		for (const [id, { source }] of entries) if (matches(source)) void refresh(id);
 	};
 	const generations = createGenerations({
 		settings: o, builderJs: o.builderJs, watchMode: o.watchMode, onChange,
@@ -220,7 +232,10 @@ export function createLiveBakes(o: Options) {
 			o.publish(buildNotice(event));
 			track(generations.current().then((current) => {
 				if (closed) return;
-				if (event.ok) for (const id of rejected) if (!reading.has(id)) void refresh(id);
+				if (event.ok) {
+					inputs = new Map(current.generation?.manifest.sceneInputs);
+					for (const id of rejected) if (!reading.has(id)) void refresh(id);
+				}
 				for (const [id, { source }] of entries) {
 					if (reading.has(id)) continue;
 					if (source.render !== renderKey(current, source) || (event.ok && source.stageFailed)) void refresh(id);

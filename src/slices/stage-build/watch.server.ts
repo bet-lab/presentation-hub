@@ -160,7 +160,8 @@ export function createGenerations(o: {
 		},
 		file: (id, path) => serveGenerationFile(request.cacheDir, id, path),
 		idle: () => queue.idle(),
-		rebuild: () => queue.changed(),
+		// 사본과 세대가 어긋나 요청한 빌드는 어느 경로가 달라졌는지 모른다.
+		rebuild: () => { changed('content', null); },
 		close: async () => {
 			closed = true;
 			for (const watcher of watchers) watcher.close();
