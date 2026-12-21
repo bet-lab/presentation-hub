@@ -1,0 +1,141 @@
+/** 중단 기록은 서버가 Git 관리 폴더에 둔다. 작업 사본의 일반 파일은 CLI만 추가한다. */
+import { createHash } from 'node:crypto';
+import {
+	closeSync, fchmodSync, linkSync, lstatSync, mkdirSync, openSync, realpathSync, unlinkSync, writeFileSync
+} from 'node:fs';
+import { join } from 'node:path';
+import { checkAnchor, type Checkout } from './checkout.server.ts';
+import { readMediaRecord, type MediaRecord, type PreparedMedia } from './experiment-media.wire.ts';
+import { publishFile, regularFile } from './worktree.server.ts';
+
+type Admin = { gitDir: string };
+const journal = (tree: Admin) => join(tree.gitDir, 'hub-media-add.json');
+const changed = () => new Error('매체를 넣던 작업 사본이나 기록이 달라졌습니다.');
+
+/** 깨진 기록과 링크도 감시 재개·인수 등을 가로막는다. */
+export function mediaPending(tree: Admin): boolean {
+	try {
+		return !!lstatSync(journal(tree), { throwIfNoEntry: false });
+	} catch {
+		return true;
+	}
+}
+
+export function pendingAt(site: Checkout): MediaRecord | null {
+	checkAnchor(site);
+	const file = regularFile(journal(site));
+	if (!file) return null;
+	const value = readMediaRecord(new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(file.bytes));
+	if (!value || value.identity !== site.identity || value.ref !== site.ref) throw changed();
+	return value;
+}
+
+export function expectRecord(site: Checkout, expected: MediaRecord | null): void {
+	if (JSON.stringify(pendingAt(site)) !== JSON.stringify(expected)) throw changed();
+}
+
+export function setRecord(site: Checkout, before: MediaRecord | null, after: MediaRecord | null): void {
+	if (after) {
+		publishFile(site, journal(site), Buffer.from(JSON.stringify(after)), 0o600, () => {
+			expectRecord(site, before);
+			return true;
+		});
+	} else {
+		expectRecord(site, before);
+		unlinkSync(journal(site));
+	}
+}
+
+/** 미리 대조할 때에는 폴더도 만들지 않는다. 링크나 중첩 저장소 너머로 나가지 않는다. */
+function destination(site: Checkout, path: string, create: boolean): string | null {
+	checkAnchor(site);
+	const parts = path.split('/');
+	const leaf = parts.pop();
+	if (!leaf) throw changed();
+	let dir = site.root;
+	for (const part of parts) {
+		dir = join(dir, part);
+		if (!lstatSync(dir, { throwIfNoEntry: false })) {
+			if (!create) return null;
+			mkdirSync(dir);
+		}
+		if (!lstatSync(dir).isDirectory() || realpathSync.native(dir) !== dir ||
+			lstatSync(join(dir, '.git'), { throwIfNoEntry: false })) throw changed();
+	}
+	return join(dir, leaf);
+}
+
+type Item = PreparedMedia['files'][number];
+
+/** 같은 파일에 한해서만 건너뛴다. 원문이 같아도 실행 파일은 받지 않는다. */
+function existing(file: string, item: Item): boolean {
+	const prior = regularFile(file);
+	if (!prior) return false;
+	if (prior.mode !== '100644' || !Buffer.from(prior.bytes).equals(Buffer.from(item.text))) {
+		throw new Error('있던 매체 파일을 그대로 두었습니다. ' + item.path);
+	}
+	return true;
+}
+
+/** 준비 도중 실패해도 먼저 놓은 파일이 없도록 모든 자리를 먼저 본다. */
+export function checkDestinations(site: Checkout, plan: PreparedMedia): void {
+	for (const item of plan.files) {
+		const path = destination(site, item.path, false);
+		if (path) existing(path, item);
+	}
+}
+
+/** CLI가 link와 unlink 사이에 끝났을 때, 자신이 남긴 같은 inode의 임시 이름만 뗀다. */
+function stagedFile(site: Checkout, token: string, item: Item): string {
+	const key = createHash('sha256').update(item.path).update('\0').update(item.text).digest('hex');
+	return join(site.gitDir, 'hub-media-file-' + token + '-' + key);
+}
+
+/** 재시도 시 같은 임시 파일의 링크뿐인지 확인한다. 다른 하드 링크는 그대로 둔다. */
+export function releaseStaging(site: Checkout, record: MediaRecord, plan: PreparedMedia): void {
+	expectRecord(site, record);
+	for (const item of plan.files) {
+		const temporary = stagedFile(site, record.token, item);
+		const stage = lstatSync(temporary, { throwIfNoEntry: false, bigint: true });
+		if (!stage) continue;
+		expectRecord(site, record);
+		const path = destination(site, item.path, false);
+		const current = path && lstatSync(path, { throwIfNoEntry: false, bigint: true });
+		if (!stage.isFile() || (stage.nlink !== 1n &&
+			(stage.nlink !== 2n || !current || current.dev !== stage.dev || current.ino !== stage.ino))) throw changed();
+		unlinkSync(temporary);
+	}
+}
+
+/** 임시 바이트를 작업 트리 밖에서 완성하고, 빈 이름에만 건다. EEXIST 때도 덮어쓰지 않는다. */
+function placeMediaFile(site: Checkout, token: string, item: Item, confirm: () => void): void {
+	confirm();
+	const file = destination(site, item.path, true);
+	if (!file) throw changed();
+	if (existing(file, item)) return;
+	const temporary = stagedFile(site, token, item);
+	const fd = openSync(temporary, 'wx', 0o600);
+	try {
+		writeFileSync(fd, item.text, { flush: true });
+		fchmodSync(fd, 0o644);
+		confirm();
+		if (destination(site, item.path, false) !== file) throw changed();
+		linkSync(temporary, file);
+	} finally {
+		closeSync(fd);
+		unlinkSync(temporary);
+	}
+}
+
+/** 목록 전체는 한 번 대조하고, 각 파일 직전에는 기록의 교체·수정과 사본의 연결을 확인한다. */
+export function placeMediaFiles(site: Checkout, record: MediaRecord): void {
+	if (!record.plan) throw changed();
+	const stamp = lstatSync(journal(site), { bigint: true });
+	expectRecord(site, record);
+	const confirm = () => {
+		checkAnchor(site);
+		const now = lstatSync(journal(site), { bigint: true });
+		if (now.dev !== stamp.dev || now.ino !== stamp.ino || now.ctimeNs !== stamp.ctimeNs) throw changed();
+	};
+	for (const file of record.plan.files) placeMediaFile(site, record.token, file, confirm);
+}
