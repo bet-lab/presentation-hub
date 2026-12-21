@@ -47,8 +47,8 @@ export function readLibraryFiles(site: Checkout, commit: string): Promise<Source
 }
 
 /** 전송 목록과 참조 검사의 입력을 한 트리에서 나눈다. 매체 바이트 자체는 Git에서 읽지 않는다. */
-export async function readTransferFiles(site: Checkout, commit: string) {
-	const files = await readFiles(site, commit, (path) => mediaPath(path) || libraryPath(path) || deckPath(path));
+export async function readTransferFiles(site: Checkout, commit: string, scope: 'all' | 'library' = 'all') {
+	const files = await readFiles(site, commit, (path) => mediaPath(path) || libraryPath(path) || (scope === 'all' && deckPath(path)));
 	return {
 		media: files.filter(({ path }) => mediaPath(path)),
 		library: files.filter(({ path }) => libraryPath(path)),

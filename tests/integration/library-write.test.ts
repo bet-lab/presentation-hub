@@ -211,11 +211,14 @@ it('바깥 워크트리와 인수한 작업 사본에서는 미저장 원문까�
 	const git = gitIn(tree.root);
 	const base = await git('rev-parse', 'HEAD');
 	const patch = { favorite: true };
-	for (const record of ['hub-catchup.json', 'hub-media-add.json']) {
-		const path = join(tree.gitDir, record);
+	const drops = join(tree.commonDir, 'presentation-hub-drops');
+	await mkdir(drops, { recursive: true });
+	for (const path of [join(tree.gitDir, 'hub-catchup.json'), join(tree.gitDir, 'hub-media-add.json'), join(drops, tree.name)]) {
 		await writeFile(path, '중단', { flag: 'wx' });
+		expect((await fetch(hub.url + prefix)).status).toBe(503);
 		expect((await put(hub, prefix + item, firstTag, patch)).status).toBe(409);
 		expect(await readFile(path, 'utf8')).toBe('중단');
+		expect(await git('rev-parse', 'HEAD')).toBe(base);
 		await unlink(path);
 	}
 	// 저장이 고정한 후보를 검사하는 중에 인수를 요청한다. 인수는 저장이 끝난 그 판을 받아야 한다.
