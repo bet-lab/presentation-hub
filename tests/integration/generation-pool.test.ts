@@ -107,6 +107,31 @@ describe('createGenerationPool', () => {
 		await pool.stop(entry);
 	});
 
+	it('따라잡기가 덱을 쓰기 전에는 이미 시작한 파일 읽기를 기다리고 새 읽기는 작업 사본에서 막는다', async () => {
+		const entry = { name: 'reading', contentRoot: content.root };
+		await pool.start(entry);
+		const opened = Promise.withResolvers<void>();
+		const done = Promise.withResolvers<void>();
+		const reading = pool.read(entry, async (_, root) => {
+			opened.resolve();
+			await done.promise;
+			return root;
+		});
+		await opened.promise;
+		let writing = false;
+		const pause = pool.pause(entry.name).then(() => { writing = true; });
+		try {
+			await expect(pool.read(entry, async (_, root) => root)).rejects.toMatchObject({ status: 503 });
+			expect(writing).toBe(false);
+		} finally {
+			done.resolve();
+			await pause;
+		}
+		expect(await reading).toBe(content.root);
+		expect(writing).toBe(true);
+		await pool.stop(entry);
+	});
+
 	it('시작하지 않은 이름의 current 는 503 을 던진다', async () => {
 		const thrown = await pool.current({ name: 'never' }).then(
 			() => null,

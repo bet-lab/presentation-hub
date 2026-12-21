@@ -235,7 +235,7 @@ async function hubVersion(hubRoot: string): Promise<string> {
 }
 
 /** 감시 빌드와 굽기가 같은 사본에 같은 세대 id 를 매긴다. */
-const snapshotId = async (prepared: Prepared): Promise<string> =>
+export const snapshotId = async (prepared: Pick<Prepared, 'hubRoot' | 'snapshot'>): Promise<string> =>
 	generationId(`render-v2:${await hubVersion(prepared.hubRoot)}`, prepared.snapshot.files);
 
 // ---------- Vite ----------

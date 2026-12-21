@@ -3,6 +3,7 @@ import { gitText } from '../../platform/git.server.ts';
 import {
 	abortCatchup, catchupActive, inspectCatchup, recoverCatchup, resolveCatchup, saveCatchup, startCatchup, type CatchupReport
 } from './catchup.server.ts';
+import { readRecord } from './catchup-state.server.ts';
 import { bindCheckout, readHead } from './checkout.server.ts';
 import { commandRepositoryId } from './command-checkout.server.ts';
 import type { ExperimentCommandJson, ExperimentCommandResponseJson } from './command-experiment.wire.ts';
@@ -22,7 +23,7 @@ export type ExperimentPorts = {
 	prepare(root: string): Promise<boolean>;
 	authoring(commit: string, command: AuthoringCommand): Promise<AuthoringResult>;
 	builds: {
-		pause(name: string): Promise<void>;
+		pause(name: string, pin?: PinnedExperiment): Promise<void>;
 		resume(name: string): Promise<void>;
 		errors(name: string): Promise<string[]>;
 	};
@@ -31,6 +32,7 @@ export type ExperimentPorts = {
 };
 
 type SharedSource = { remote: string | null; media: SyncMedia };
+type PinnedExperiment = { root: string; commit: string; valid(): Promise<boolean> };
 type Schedule = (signal: AbortSignal, save: (live: WriterCheckout) => Promise<void>) => Promise<void>;
 const headOf = async (tree: WriterCheckout) => (await readHead(await bindCheckout(tree))).text;
 const filesOnly = '파일 편집 권한이 없습니다. hub try로 실험을 먼저 이어받으세요.';
@@ -87,9 +89,9 @@ export function createExperimentService(hubRoot: string, writer: WriterPorts, po
 		onError: () => console.error('실험 자동 저장에 실패했습니다. 권한과 작업 사본을 확인하세요.')
 	});
 
-	async function pause(tree: ManagedExperiment) {
+	async function pause(tree: ManagedExperiment, pin?: PinnedExperiment) {
 		watch.stop(tree.name);
-		await ports.builds.pause(tree.name);
+		await ports.builds.pause(tree.name, pin);
 	}
 
 	async function track(tree: ManagedExperiment) {
@@ -99,9 +101,9 @@ export function createExperimentService(hubRoot: string, writer: WriterPorts, po
 	}
 
 	/** 기록을 지우기 전에 끊겨도 실제 기록을 기준으로 감시를 다시 결정한다. */
-	async function whilePaused(tree: ManagedExperiment, work: () => Promise<CatchupReport>) {
+	async function whilePaused(tree: ManagedExperiment, work: () => Promise<CatchupReport>, pin?: PinnedExperiment) {
 		try {
-			await pause(tree);
+			await pause(tree, pin);
 			return await work();
 		} finally {
 			await track(tree);
@@ -211,7 +213,15 @@ export function createExperimentService(hubRoot: string, writer: WriterPorts, po
 		if (command.action === 'save') return reply({ state: 'updated', commit, active: false, unresolved: [] });
 		if (command.action === 'catchup') {
 			const theirs = await headOf(live);
-			return catchupResult(await whilePaused(tree, () => startCatchup(tree, commit, theirs)));
+			const site = await bindCheckout(tree);
+			return catchupResult(await whilePaused(tree, () => startCatchup(tree, commit, theirs), {
+				root: tree.root, commit,
+				valid: async () => {
+					if ((await readHead(site)).text !== commit) return false;
+					const record = readRecord(site);
+					return record?.step === 'edit' && record.ours === commit && record.theirs === theirs;
+				}
+			}));
 		}
 		const input = command.action === 'shot'
 			? { action: command.action, deck: command.deck, stop: command.stop }

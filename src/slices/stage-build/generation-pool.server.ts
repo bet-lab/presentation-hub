@@ -1,6 +1,7 @@
 import { error } from '@sveltejs/kit';
 import { createNotifier, type Notifier } from '../../platform/notify.server.ts';
 import { buildNotice, greeting, type GenerationsJson } from './generation.wire.ts';
+import { createWorkspaceRead, type PinnedExperiment } from './workspace-read.server.ts';
 import { createGenerations, type Generations } from './watch.server.ts';
 
 // 작업 공간마다 감시 빌드를 돌린다. 작업 공간 하나에 감시 빌드(createGenerations) 하나와 알리미 하나를 둔다.
@@ -17,7 +18,9 @@ export type GenerationPool = {
 	 */
 	stop(o: { name: string }): Promise<void>;
 	/** 따라잡기가 끝날 때까지 다시 열어도 감시 빌드를 시작하지 않는다. */
-	pause(name: string): Promise<void>;
+	pause(name: string, pin?: PinnedExperiment): Promise<void>;
+	/** 세대와 덱·매체 관계를 같은 판에서 읽는 동안 작업 사본을 보존한다. */
+	read<T>(o: { name: string }, use: (current: GenerationsJson, root: string) => Promise<T>): Promise<T>;
 	resume(name: string): Promise<void>;
 	/**
 	 * 그 이름의 첫 빌드를 기다린 뒤 마지막으로 성공한 세대와 마지막 빌드 시도의 결과를 준다.
@@ -36,7 +39,12 @@ export type GenerationPool = {
 	close(): Promise<void>;
 };
 
-type Running = { generations: ReturnType<typeof createGenerations>; notifier: Notifier };
+type Running = {
+	generations: ReturnType<typeof createGenerations>;
+	notifier: Notifier;
+	files: ReturnType<typeof createWorkspaceRead>;
+	restarted?: Promise<void>;
+};
 
 /** 시작하지 않았거나 멈춘 작업 공간의 세대를 청했다 */
 const STOPPED = '작업 공간의 감시가 멈췄습니다. 화면을 다시 읽으면 이어집니다';
@@ -50,7 +58,7 @@ export function createGenerationPool(o: { settings: { hubRoot: string; cacheDir:
 	const paused = new Set<string>();
 	const stopping = new Map<string, Promise<void>>();
 	/** 닫기가 던진 감시. 이름의 표에서는 빠졌지만 감시가 남아 있을 수 있어, 그 이름의 다음 stop 과 풀의 close 가 다시 닫는다 */
-	const unclosed = new Map<string, Generations[]>();
+	const unclosed = new Map<string, Pick<Generations, 'close'>[]>();
 	let closed = false;
 
 	const stop = async (name: string): Promise<void> => {
@@ -61,7 +69,7 @@ export function createGenerationPool(o: { settings: { hubRoot: string; cacheDir:
 			// 표에서 먼저 뺀다. 멈추는 동안 온 요청은 시작하지 않은 이름으로 본다(start 는 새로 시작한다)
 			running.delete(name);
 			workspace.notifier.close();
-			closing.push(workspace.generations);
+			closing.push(workspace.generations, { close: workspace.files.release });
 		}
 		const results = await Promise.allSettled(closing.map((generations) => generations.close()));
 		const failed = closing.filter((_, i) => results[i]?.status === 'rejected');
@@ -70,6 +78,15 @@ export function createGenerationPool(o: { settings: { hubRoot: string; cacheDir:
 		unclosed.set(name, [...(unclosed.get(name) ?? []), ...failed]);
 		throw reason;
 	};
+
+	async function current<T>(name: string, use: (snapshot: GenerationsJson, workspace: Running) => Promise<T>) {
+		const workspace = running.get(name);
+		if (!workspace) error(503, STOPPED);
+		await workspace.restarted;
+		const snapshot = await workspace.generations.current();
+		if (running.get(name) !== workspace) error(503, STOPPED);
+		return use(snapshot, workspace);
+	}
 
 	return {
 		start: async ({ name, contentRoot }) => {
@@ -82,7 +99,7 @@ export function createGenerationPool(o: { settings: { hubRoot: string; cacheDir:
 					builderJs: o.builderJs,
 					onBuild: (event) => notifier.publish(buildNotice(event))
 				}, paused.has(name));
-				running.set(name, { generations, notifier });
+				running.set(name, { generations, notifier, files: createWorkspaceRead(o.settings.hubRoot, contentRoot) });
 				return { ok: true };
 			} catch (cause) {
 				notifier.close();
@@ -98,23 +115,25 @@ export function createGenerationPool(o: { settings: { hubRoot: string; cacheDir:
 				stopping.delete(name);
 			}
 		},
-		pause: async (name) => {
+		pause: async (name, pin) => {
 			paused.add(name);
 			await stopping.get(name);
 			if (unclosed.has(name)) await stop(name);
-			await running.get(name)?.generations.suspend();
+			const workspace = running.get(name);
+			if (workspace) await Promise.all([workspace.generations.suspend(), workspace.files.pause(pin)]);
 		},
 		resume: async (name) => {
-			if (paused.delete(name)) running.get(name)?.generations.restart();
-		},
-		current: async ({ name }) => {
+			if (!paused.has(name)) return;
+			await running.get(name)?.files.release();
 			const workspace = running.get(name);
-			if (workspace === undefined) error(503, STOPPED);
-			const current = await workspace.generations.current();
-			// 기다리는 사이에 멈췄으면 첫 빌드가 끊겨 세대가 비어 있을 수 있다. 그 값을 주지 않는다
-			if (running.get(name) !== workspace) error(503, STOPPED);
-			return current;
+			if (paused.delete(name) && workspace) {
+				workspace.generations.restart();
+				workspace.restarted = workspace.generations.idle();
+			}
 		},
+		current: ({ name }) => current(name, async (snapshot) => snapshot),
+		read: ({ name }, use) => current(name, (snapshot, workspace) =>
+			workspace.files.read(snapshot, paused.has(name), (root) => use(snapshot, root))),
 		events: ({ name }) => {
 			const workspace = running.get(name);
 			if (workspace === undefined) return new Response(null, { status: 204 });
