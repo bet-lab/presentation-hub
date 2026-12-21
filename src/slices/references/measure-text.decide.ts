@@ -11,9 +11,8 @@ export function columnBoxes(text: Lettering): Bounds[] {
 		if (last && box.x - (last[0]?.x ?? 0) <= 8) last.push(box);
 		else starts.push([box]);
 	}
-	const clusters = starts.filter((s) => s.length >= 2);
 	const columns: Bounds[] = [];
-	for (const group of clusters.length ? clusters : starts) {
+	for (const group of starts) {
 		const b = Bounds.of(group);
 		if (!b) continue;
 		const left = columns.at(-1);

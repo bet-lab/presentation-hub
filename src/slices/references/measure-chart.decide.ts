@@ -72,9 +72,12 @@ export function chartStyle(plots: readonly Plot[]): Chart {
 		if (colors.length) result[field] = { color: Reading.choice(colors), width: Reading.number(widths) };
 	}
 	for (const field of ['bars', 'lines'] as const) {
-		const slots: string[][] = [];
-		for (const plot of plots) plot[field].forEach((color, i) => (slots[i] ??= []).push(color));
-		if (slots.length) result[field] = slots.map((slot) => Reading.choice(slot));
+		// 각 자리의 최빈색을 따로 고르면 같은 색이 두 자리를 차지할 수 있다.
+		// 실제로 그려진 한 묶음을 고른 뒤 쪽마다 그 자리의 색이 다른 비율을 잰다.
+		const orders = plots.map((plot) => plot[field]).filter((order) => order.length);
+		const common = mode(orders.map((order) => order.join(',')));
+		if (common) result[field] = common.split(',').map((color, i) =>
+			Reading.choice(orders.map((order) => order[i] ?? ''), color));
 	}
 	const fonts = plots.flatMap((p) => p.tickFont ?? []);
 	const fixed = plots.flatMap((p) => p.tabular ?? []);
