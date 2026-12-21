@@ -510,7 +510,7 @@ type BakedPlayerPorts = PlayerPorts & {
 	serveFrame(deck: DeckWindow): void;
 };
 
-/** 같은 구운 문서에서 무대·발표자 보기·캡처 틀을 시작한다. 부트 값의 결함은 허브와 같이 던진다. */
+/** 구운 문서의 최상위 #capture는 키·해시 갱신·틀 운반 없이 촬영한다. 부트 값의 결함은 허브와 같이 던진다. */
 export function startBakedPlayer(root: HTMLElement, win: Window, scenes: BootScenes, ports: BakedPlayerPorts): void {
 	const doc = root.ownerDocument;
 	const read = readBakedBoot(doc.getElementById('ph-data')?.textContent ?? '', Object.keys(scenes));
@@ -520,12 +520,13 @@ export function startBakedPlayer(root: HTMLElement, win: Window, scenes: BootSce
 		return;
 	}
 	doc.title = read.title;
-	const mode = win.parent === win ? new PresentMode(read.deck) : new CaptureMode(read.deck);
+	const frame = win.parent !== win;
+	const mode = frame || win.location.hash === '#capture' ? new CaptureMode(read.deck) : new PresentMode(read.deck);
 	const player = documentPlayer(root, win, ports, mode, FontTimeout.standard(), derivedMediaResolver(read.aliases, bakedMediaResolver(read.media)),
 		(name) => Promise.resolve(scenes[name]));
 	if (mode instanceof CaptureMode) {
 		player.start(null, () => {}, () => 'blocked');
-		ports.serveFrame(player.deck);
+		if (frame) ports.serveFrame(player.deck);
 		return;
 	}
 	const link = ports.linkStage(player.linkSource);

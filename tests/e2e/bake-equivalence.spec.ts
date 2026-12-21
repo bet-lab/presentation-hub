@@ -1,0 +1,201 @@
+/** CLI가 완성한 두 파일을 실제 허브의 모든 정지 자리와 대조한다. 시험 잡이 설치한 엔진만 쓴다. */
+import { execFile } from 'node:child_process';
+import { readFile, writeFile } from 'node:fs/promises';
+import { createServer } from 'node:http';
+import { join } from 'node:path';
+import { pathToFileURL } from 'node:url';
+import { promisify } from 'node:util';
+import { expect, test } from '@playwright/test';
+import { PNG } from 'pngjs';
+import { createBakeVerifier, type BakeComparisonInput, type BakeVerifier } from '../../src/slices/capture/index.server.ts';
+import { HUB, tempDir } from '../helpers/build.ts';
+import { pixelChange, pixelsUnlikeCorner } from '../helpers/png.ts';
+
+const examples = {
+	demo: ['board-rules', 'board-rules', 'board-rules', 'board-rules', 'local-rule', 'rule-30', 'board-life', 'board-life', 'board-life'],
+	pages: ['cover', 'part', 'life', 'life', 'life', 'rule-30', 'count', 'rule-90', 'density', 'rule-110', 'closing']
+};
+
+let work: Awaited<ReturnType<typeof tempDir>>;
+let verifier: BakeVerifier;
+
+/** 같은 서버 프로세스처럼 두 덱을 같은 검증기로 검사한다. */
+test.beforeAll(async ({ browserName }, info) => {
+	info.setTimeout(120_000);
+	if (browserName !== 'chromium' && browserName !== 'webkit') throw new Error('검사 엔진이 아니다');
+	verifier = createBakeVerifier(browserName);
+	work = await tempDir('ph-bake-check-');
+	for (const id of Object.keys(examples)) {
+		for (const mode of ['inline', 'folder']) {
+			const out = join(work.dir, id + (mode === 'inline' ? '.html' : '.zip'));
+			await promisify(execFile)(process.execPath, [join(HUB, 'build/bake.js'), id, '--mode', mode, '--out', out], {
+				cwd: HUB, env: { ...process.env, HUB_CACHE_DIR: join(work.dir, 'cache') }
+			});
+		}
+	}
+});
+
+test.afterAll(async () => {
+	await verifier?.close();
+	await work?.cleanup();
+});
+
+/** 구간이 여러 자리에 걸칠 때도 배열의 한 칸이 정지 자리 하나다. */
+function input(baseURL: string | undefined, id: keyof typeof examples, diagnosticsDir: string): BakeComparisonInput {
+	return {
+		url: baseURL + '/decks/' + id + '/capture',
+		htmlPath: join(work.dir, id + '.html'), zipPath: join(work.dir, id + '.zip'),
+		canvas: { w: 1280, h: 720 }, segmentIds: examples[id], diagnosticsDir
+	};
+}
+
+for (const id of ['demo', 'pages'] as const) {
+	test(id + '의 모든 자리에서 세 문서의 다시 그리기가 안정되고 두 완성본의 RGBA가 허브와 같다', async ({ baseURL, browserName }, info) => {
+		info.setTimeout(120_000);
+		const request = input(baseURL, id, info.outputPath('evidence'));
+		const version = await verifier.version();
+		const report = await verifier.compare(request);
+		await writeFile(info.outputPath('report.json'), JSON.stringify(report, null, 2));
+		expect(report.version).toEqual({ engine: browserName, browser: expect.stringMatching(/\d/), comparator: expect.any(String) });
+		expect(report.version).toEqual(version);
+		expect(report.failures).toEqual([]);
+		expect(report.ok).toBe(true);
+		expect(report.checks).toHaveLength(examples[id].length * 5);
+		for (const [stop, segmentId] of examples[id].entries()) {
+			for (const format of ['hub', 'inline', 'folder']) {
+				const repaint = report.checks.find((c) => c.phase === 'repaint' && c.stop === stop && c.format === format);
+				expect(repaint?.pixels).toBeLessThanOrEqual(128);
+				expect(repaint?.channel).toBeLessThanOrEqual(4);
+				if (format !== 'hub') expect(report.checks).toContainEqual({ format, stop, segmentId, phase: 'compare', pixels: 0, channel: 0 });
+			}
+		}
+	});
+}
+
+test('HTML의 다섯째 자리만 고치면 그 자리만 실패하고 원본 두 장과 차이 그림의 값이 기록과 맞는다', async ({ baseURL }, info) => {
+	info.setTimeout(100_000);
+	const request = input(baseURL, 'demo', info.outputPath('evidence'));
+	const html = await readFile(request.htmlPath, 'utf8');
+	const htmlPath = join(work.dir, '제목 수정.html');
+	await writeFile(htmlPath, html.replaceAll('규칙은 전체를 모른다', '규칙은 전체를 안다'));
+	const report = await verifier.compare({ ...request, htmlPath });
+	await writeFile(info.outputPath('report.json'), JSON.stringify(report, null, 2));
+	expect(report.ok).toBe(false);
+	expect(report.checks).toHaveLength(45);
+	expect(report.failures).toHaveLength(1);
+	const [diff] = report.failures;
+	expect(diff).toMatchObject({ format: 'inline', phase: 'compare', stop: 4, segmentId: 'local-rule' });
+	if (!diff?.evidence) throw new Error('불일치의 증거가 없다');
+	const read = (file: string) => readFile(join(request.diagnosticsDir, diff.evidence ?? '', file));
+	const measured = pixelChange(await read('left.png'), await read('right.png'));
+	expect(measured.pixels).toBeGreaterThan(0);
+	expect(diff).toMatchObject(measured);
+	const mask = await read('diff.png');
+	expect(PNG.sync.read(mask).width).toBe(1280);
+	expect(pixelsUnlikeCorner(mask)).toBe(measured.pixels);
+});
+
+test('최상위의 정확한 #capture만 키와 세션 해시를 무시한다', async ({ page }) => {
+	await page.context().setOffline(true);
+	const url = pathToFileURL(join(work.dir, 'demo.html')).href;
+	await page.goto(url + '#capture');
+	await page.evaluate(() => window.__deck.ready());
+	await page.keyboard.press('ArrowRight');
+	await page.evaluate(() => window.__deck.ready());
+	expect(page.url()).toBe(url + '#capture');
+	await page.goto('about:blank');
+	await page.goto(url + '#capture-more');
+	await page.evaluate(() => window.__deck.ready());
+	await expect(page).toHaveURL(/#s=.+&at=0$/);
+});
+
+test('다시 그린 뒤에만 사라지는 16×16 사각형은 최종 화면이 같아도 첫 자리에서 걸린다', async ({ baseURL }, info) => {
+	info.setTimeout(100_000);
+	const request = input(baseURL, 'demo', info.outputPath('evidence'));
+	const htmlPath = join(work.dir, '다시 그리기.html');
+	const html = await readFile(request.htmlPath, 'utf8');
+	await writeFile(htmlPath, html + `<script>
+		const mark = document.createElement('div');
+		mark.style.cssText = 'position:fixed;top:0;left:0;width:16px;height:16px;background:#f0f;z-index:99999';
+		document.body.append(mark);
+		const observer = new MutationObserver(() => {
+			if (document.body.style.visibility !== 'hidden') return;
+			observer.disconnect();
+			mark.remove();
+		});
+		observer.observe(document.body, { attributes:true, attributeFilter:['style'] });
+	</script>`);
+	const report = await verifier.compare({ ...request, htmlPath });
+	await writeFile(info.outputPath('report.json'), JSON.stringify(report, null, 2));
+	expect(report.ok).toBe(false);
+	expect(report.checks).toHaveLength(45);
+	expect(report.failures).toEqual([expect.objectContaining({ format: 'inline', stop: 0, phase: 'repaint', pixels: 256 })]);
+});
+
+test('자리 수가 맞지 않으면 세 문서가 모두 촬영 전에 거절된다', async ({ baseURL }, info) => {
+	const request = input(baseURL, 'demo', info.outputPath('evidence'));
+	const report = await verifier.compare({ ...request, segmentIds: ['one'] });
+	expect(report.ok).toBe(false);
+	expect(report.checks).toEqual([]);
+	expect(report.failures.filter((f) => f.phase === 'count').map((f) => f.format).sort()).toEqual(['folder', 'hub', 'inline']);
+});
+
+test('깨진 최종 ZIP과 캡처 창구가 없는 HTML은 각각 해당 형식에서 실패한다', async ({ baseURL }, info) => {
+	const request = input(baseURL, 'demo', info.outputPath('evidence'));
+	const zipPath = join(work.dir, '잘림.zip');
+	await writeFile(zipPath, (await readFile(request.zipPath)).subarray(0, -10));
+	const folder = await verifier.compare({ ...request, zipPath });
+	expect(folder.ok).toBe(false);
+	expect(folder.failures).toMatchObject([{ format: 'folder', phase: 'archive', stop: null }]);
+	const htmlPath = join(work.dir, '빈 문서.html');
+	await writeFile(htmlPath, '<!doctype html><body></body>');
+	const inline = await verifier.compare({ ...request, htmlPath });
+	expect(inline.ok).toBe(false);
+	expect(inline.failures).toMatchObject([{ format: 'inline', phase: 'ready', stop: 0, message: expect.stringContaining('__deck') }]);
+});
+
+test('문서 준비가 끝나도 글꼴·그림·영상과 오프라인 외부 요청 실패를 첫 자리에 기록한다', async ({ baseURL }, info) => {
+	const request = input(baseURL, 'demo', info.outputPath('evidence'));
+	const htmlPath = join(work.dir, '실패.html');
+	const html = await readFile(request.htmlPath, 'utf8');
+	await writeFile(htmlPath, html + `<script>
+		const face = new FontFace("Broken", "url(data:font/woff2;base64,AQID)");
+		document.fonts.add(face);
+		face.load().catch(() => {});
+		const video = document.createElement('video');
+		video.src = 'data:video/mp4;base64,AQID';
+		const image = new Image();
+		image.src = 'data:image/png;base64,AQID';
+		const network = new Image();
+		network.src = '${request.url}';
+		document.body.append(image, video, network);
+	</script>`);
+	const report = await verifier.compare({ ...request, htmlPath });
+	await writeFile(info.outputPath('report.json'), JSON.stringify(report, null, 2));
+	expect(report.ok).toBe(false);
+	const errors = report.failures.filter((f) => f.format === 'inline');
+	expect(JSON.stringify(errors)).not.toContain('AQID');
+	const first = errors.filter((f) => f.stop === 0 && f.segmentId === 'board-rules');
+	expect(first.some((f) => f.phase === 'request')).toBe(true);
+	expect(first.some((f) => f.phase === 'font' && f.message.includes('Broken'))).toBe(true);
+	for (const what of ['그림', '영상']) expect(first.some((f) => f.phase === 'media' && f.message.includes(what))).toBe(true);
+});
+
+test('처음 연 요청이 응답하지 않아도 취소하면 문맥을 닫고 같은 검증기로 다음 덱을 검사한다', async ({ baseURL }, info) => {
+	const request = input(baseURL, 'demo', info.outputPath('evidence'));
+	const controller = new AbortController();
+	const reason = new Error('더 새 입력이 왔다');
+	const server = createServer(() => controller.abort(reason));
+	await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+	try {
+		const addr = server.address();
+		if (!addr || typeof addr === 'string') throw new Error('시험 서버를 열지 못했다');
+		const url = 'http://127.0.0.1:' + addr.port + '/decks/demo/capture';
+		await expect(verifier.compare({ ...request, url }, controller.signal)).rejects.toBe(reason);
+		const report = await verifier.compare({ ...request, segmentIds: ['one'] });
+		expect(report.failures.map((f) => f.phase)).toEqual(['count', 'count', 'count']);
+	} finally {
+		server.closeAllConnections();
+		await new Promise<void>((resolve) => server.close(() => resolve()));
+	}
+});

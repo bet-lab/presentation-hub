@@ -3,13 +3,13 @@ import { mediaProblems, repaintInPage, watchPage, within, type WithPage } from '
 import type { InspectScreen } from './ports.ts';
 
 /** 준비와 촬영을 합친 한 자리의 상한. 무대의 장면 준비와 그림 대기에는 각각 더 짧은 한도가 있다. */
-const STOP_LIMIT = 60_000;
+export const STOP_LIMIT = 60_000;
 
 /**
  * 문서 안에서 돈다. at 이 있으면 그 정지 자리로 가고, 준비되기를 기다린 뒤 덱의 정지 자리 수를 돌려준다. 캡처 창구가 거절하면
  * 까닭의 이름과 글을 돌려준다(no-deck, deck-rejected, seek-out-of-range, seek-superseded, ready-timeout, ready-failed)
  */
-const settleInPage = async (at: number | null): Promise<number | string> => {
+export const settleInPage = async (at: number | null): Promise<number | string> => {
 	const isDeck = (raw: unknown): raw is { stops(): number; seek(to: number): Promise<void>; ready(): Promise<void> } =>
 		typeof raw === 'object' && raw !== null && 'stops' in raw && 'seek' in raw && 'ready' in raw;
 	const deck: unknown = Reflect.get(window, '__deck');
