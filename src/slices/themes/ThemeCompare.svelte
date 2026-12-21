@@ -1,5 +1,5 @@
-<script lang="ts">
-	import { onMount, tick, type Snippet } from 'svelte';
+<script lang="ts" generics="Book extends Directory">
+	import { onMount, tick, untrack } from 'svelte';
 	import { SvelteURLSearchParams } from 'svelte/reactivity';
 	import { Button } from '$hub-ui/ui/button/index.ts';
 	import Grid from '@lucide/svelte/icons/grid-2x2';
@@ -12,70 +12,137 @@
 	import Right from '@lucide/svelte/icons/chevron-right';
 	import X from '@lucide/svelte/icons/x';
 	import type { ThemeMeta } from './theme.wire.ts';
-	import type { ThemeReasons } from './theme.values.ts';
+	import { DeckId } from './theme.values.ts';
+	import { built, readDecks, readPositions, type Positions } from './comparison.wire.ts';
+	import { comparison, readJson, statuses } from './comparison.client.ts';
+	import { comparisonSession, type Directory, type PageProps } from './comparison.svelte.ts';
+	import ThemeSlide from './ThemeSlide.svelte';
 	import ThemeStage from './ThemeStage.svelte';
 	import ThemeReview from './ThemeReview.svelte';
 	import Reinterpretation from './Reinterpretation.svelte';
 
-	let { prefix, query, move, sources, sets }: {
-		prefix: string; query: string; move: (search: `?${string}`) => Promise<void>;
-		sources: Snippet<[ThemeMeta]>; sets: { id: string; name: string }[];
-	} = $props();
-
-	type Stops = { stops: number; generation: string; input: string; canvas: { w: number; h: number } };
-	type Catalog = { themes: ThemeMeta[]; reasons: ThemeReasons };
+	let { eventsUrl, move, query, generation, pending, refresh, openEditor, format, readDirectory, Sources }: PageProps<Book> = $props();
+	const prefix = $derived(eventsUrl.slice(0, eventsUrl.lastIndexOf('/')));
+	const session = untrack(() => comparisonSession('/api' + prefix + '/themes', openEditor));
+	const catalog = $derived(session.catalog);
 	const names = ['표지', '두 단', '큰 숫자', '막대 차트', '선 차트', '도형 1', '도형 2', '도형 3'];
-	const statuses = { candidate: '후보', adopted: '채택', retired: '은퇴' };
 	const params = $derived(new SvelteURLSearchParams(query));
-	const deck = $derived(params.get('deck') || '');
+	const deck = $derived(DeckId.parse(params.get('deck') ?? '')?.text ?? '');
 	const base = $derived(prefix + (deck ? '/decks/' + encodeURIComponent(deck) : '/themes/specimen'));
 	const pair = $derived(params.get('view') === 'pair');
 	const large = $derived(params.get('large') === '1');
-	let catalog = $state.raw<Catalog>();
+	let directory = $state.raw<Book | null>(null);
 	let decks = $state.raw<{ id: string; title: string }[]>([]);
-	let info = $state.raw<Stops>();
-	let problem = $state('');
+	let info = $state.raw<Positions>();
+	let previous = '';
 	let failure = $state('');
-	let retry = $state(0);
+	let deckError = $state(false);
+	let sourceError = $state(false);
+	let revision = $state(0);
+	let reload = $state(0);
+	let checkPending = false;
 	let width = $state(0);
 	let copied = $state('');
 	let opener = '';
-	const themes = $derived(['paper-register', 'night-field'].flatMap((id) =>
-		catalog?.themes.filter((theme) => theme.id === id) ?? []));
-	const selected = $derived(themes.find((t) => t.id === params.get('theme')) ?? themes[0]);
-	const group = $derived(sets.find((set) => set.id === selected?.set));
+	let latest = $state<string>();
+	let modal = $state(false);
+	const source = $derived({ id: generation?.id ?? null, scenes: generation?.scenes ?? [], prefix, revision });
+	const themes = $derived(catalog?.themes.toReversed() ?? []);
+	const selection = $derived(comparison(themes, params));
+	const { selected, other, choices, rows } = $derived(selection);
+	const selectedId = $derived(selected?.id);
+	const editor = $derived(selectedId ? session.editor(selectedId) : undefined);
+	const sets = $derived([...new Set(themes.flatMap((t) => t.set ? [t.set] : []))]);
+	const used = $derived(catalog?.decks.filter((item) => item.theme === selectedId) ?? []);
 	const total = $derived(info?.stops ?? 0);
 	const ratio = $derived(info ? info.canvas.w + '/' + info.canvas.h : '16/9');
-	const stop = $derived(Math.max(0, Math.min(total - 1, Math.floor(Number(params.get('stop') ?? (deck ? 0 : 3))) || 0)));
+	const stop = $derived(Math.max(0, Math.min(total - 1, Math.floor(Number(params.get('stop'))) || 0)));
 	const count = $derived(Math.min(total, pair ? 1 : width < 560 ? 2 : width < 800 ? 3 : width < 1000 ? 4 : 5));
-	const start = $derived(Math.min(total - count, Math.floor(stop / count) * count));
+	const start = $derived(count ? Math.min(total - count, Math.floor(stop / count) * count) : 0);
 	const visible = $derived(Array.from({ length: count }, (_, i) => start + i));
 	const caption = (i: number) => (i + 1) + (deck ? '번' : ' ' + (names[i] ?? ''));
 	const url = (theme: ThemeMeta, path: string) => base + '/' + path + '?' + new SvelteURLSearchParams({
 		theme: theme.id, generation: info?.generation ?? '', comparison: info?.input ?? ''
 	});
+	const errors = $derived([
+		...(generation?.themeErrors ?? []),
+		...(catalog?.issues.map((issue) => ({
+			theme: /^themes\/([^/]+)\//.exec(issue.file)?.[1] ?? '',
+			message: issue.file + issue.path + ' · ' + issue.message
+		})) ?? [])
+	]);
+	const errorFor = (id: string) => errors.filter((error) => error.theme === id).map((error) => error.message).join(' ');
 
-	async function read(path: string, signal: AbortSignal) {
-		const response = await fetch(path, { signal });
-		if (!response.ok) throw new Error();
-		return response.json();
-	}
+	$effect(() => {
+		const id = selectedId;
+		if (id) untrack(() => session.open(id));
+	});
+
+	$effect(() => {
+		if (!latest || pending) return;
+		if (latest !== generation?.id) void refresh();
+		latest = undefined;
+	});
+
 	onMount(() => {
-		const abort = new AbortController();
-		Promise.all([read('/api' + prefix + '/themes', abort.signal), read(prefix + '/decks.json', abort.signal)])
-			.then(([data, list]) => { catalog = data; decks = list.decks; })
-			.catch(() => { if (!abort.signal.aborted) problem = '테마와 덱을 읽지 못했습니다.'; });
-		return () => abort.abort();
+		const events = new EventSource(eventsUrl);
+		let connected = false;
+		let greeted = false;
+		const metadata = () => { revision++; void session.refresh(); };
+		const redraw = () => { metadata(); reload++; };
+		void session.refresh();
+		events.addEventListener('library', metadata);
+		events.addEventListener('decks', redraw);
+		events.addEventListener('open', () => {
+			if (connected) redraw();
+			connected = true;
+		});
+		events.addEventListener('build', (event: MessageEvent<string>) => {
+			const id = built(event.data);
+			if (!id) return;
+			latest = id;
+			if (greeted || id !== generation?.id) redraw();
+			greeted = true;
+		});
+		return () => { events.close(); session.stop(); };
 	});
 
 	$effect(() => {
 		const abort = new AbortController();
-		info = undefined;
-		failure = '';
-		void retry;
-		read(base + '/stops', abort.signal).then((value) => {
-			if (!abort.signal.aborted) info = value;
-		}).catch(() => { if (!abort.signal.aborted) failure = '정지 자리를 읽지 못했습니다.'; });
+		void revision;
+		readJson('/api' + prefix + '/library', abort.signal).then(readDirectory).then((book) => {
+			if (abort.signal.aborted) return;
+			directory = book;
+			sourceError = !book;
+		}).catch(() => { if (!abort.signal.aborted) sourceError = true; });
+		readJson(prefix + '/decks.json', abort.signal).then(readDecks).then((list) => {
+			if (abort.signal.aborted) return;
+			decks = list;
+			deckError = false;
+		}).catch(() => { if (!abort.signal.aborted) deckError = true; });
+		return () => abort.abort();
+	});
+
+	// 409도 그림 오류로 도착한다. 입력 판이 그대로라면 실패한 칸만 수동으로 다시 그린다.
+	function check() {
+		if (!checkPending) { checkPending = true; reload++; }
+	}
+
+	$effect(() => {
+		const abort = new AbortController();
+		void reload;
+		if (previous !== base) {
+			previous = base;
+			info = undefined;
+			failure = '';
+		}
+		readJson(base + '/stops', abort.signal).then(readPositions).then((value) => {
+			if (abort.signal.aborted) return;
+			info = value;
+			failure = '';
+		}).catch(() => {
+			if (!abort.signal.aborted) failure = '정지 자리를 읽지 못했습니다.';
+		}).finally(() => { if (!abort.signal.aborted) checkPending = false; });
 		return () => abort.abort();
 	});
 
@@ -87,12 +154,15 @@
 		}
 		return move(`?${next}`);
 	}
+	function choose(id: string, patch: Record<string, string | null> = {}) {
+		return update({ theme: id, other: id === other?.id ? selected?.id : params.get('other'), ...patch });
+	}
 	function jump(index: number) {
 		if (index >= 0 && index < total) void update({ stop: String(index) });
 	}
 	async function show(theme: ThemeMeta, index: number, id: string) {
 		opener = id;
-		await update({ theme: theme.id, stop: String(index), large: '1' });
+		await choose(theme.id, { stop: String(index), large: '1' });
 		await tick();
 		document.getElementById('close-stage')?.focus({ preventScroll: true });
 		window.scrollTo(0, 0);
@@ -104,7 +174,7 @@
 	}
 	function keyboard(event: KeyboardEvent) {
 		if (event.defaultPrevented || event.isComposing || event.ctrlKey || event.metaKey || event.altKey || event.shiftKey
-			|| document.querySelector('[role="dialog"]:not([data-state="closed"])')
+			|| modal || document.querySelector('[role="dialog"]:not([data-state="closed"]),[role="menu"]')
 			|| (event.target instanceof Element && event.target.closest('input,select,textarea,[contenteditable=true],[data-slot=sidebar]'))) return;
 		if (event.key === 'Escape' && large) { event.preventDefault(); void close(); }
 		if (event.key === 'ArrowLeft' || event.key === 'ArrowRight') {
@@ -113,8 +183,10 @@
 		}
 	}
 	async function copy(theme: ThemeMeta) {
+		const text = format({ theme: theme.id });
+		if (!text) return;
 		try {
-			await navigator.clipboard.writeText('theme:' + theme.id);
+			await navigator.clipboard.writeText(text);
 			copied = theme.name + ' 참조를 복사했습니다.';
 		} catch { copied = '복사하지 못했습니다.'; }
 	}
@@ -122,11 +194,15 @@
 
 <svelte:window onkeydown={keyboard} />
 
+{#snippet sources(theme: ThemeMeta)}
+	<Sources {theme} {source} {directory} {format} onopen={(value) => modal = value} />
+{/snippet}
+
 {#snippet paging()}
 	<div class="flex items-center gap-1" role="group" aria-label="정지 자리">
 		<!-- design-lint: arrow-only — 이전 정지 자리 -->
 		<Button variant="outline" size="icon" aria-label="이전 정지 자리" disabled={stop <= 0} onclick={() => jump(stop - 1)}><Left /></Button>
-		<select aria-label="정지 자리 선택" class="h-control rounded-md border border-input bg-background px-2 tabular-nums"
+		<select aria-label="정지 자리 선택" class="h-control min-w-0 rounded-md border border-input bg-background px-2 tabular-nums"
 			value={stop} onchange={(e) => jump(Number(e.currentTarget.value))}>
 			{#each Array.from({ length: total }, (_, i) => i) as i (i)}<option value={i}>{caption(i)} / {total}</option>{/each}
 		</select>
@@ -143,8 +219,8 @@
 	<section class="min-w-0" data-theme-row={theme.id} aria-label={theme.name}>
 		<div class="mb-2 flex flex-wrap items-center gap-1">
 			<button type="button" aria-pressed={theme === selected} data-choose={theme.id}
-				class="flex items-center gap-2 py-1 pr-1 text-base font-semibold hover:underline aria-pressed:text-selected"
-				onclick={() => update({ theme: theme.id })}>
+				class="flex min-w-0 max-w-full items-center gap-2 py-1 pr-1 text-left text-base font-semibold hover:underline aria-pressed:text-selected"
+				onclick={() => choose(theme.id)}>
 				{#if theme === selected}<Check class="size-4" />{:else}<Circle class="size-4 text-muted-foreground" />{/if}
 				{theme.name}
 			</button>
@@ -155,45 +231,67 @@
 				<Expand />크게 보기
 			</Button>
 		</div>
-		<div class="grid gap-2" style:grid-template-columns={'repeat(' + count + ', minmax(0, 1fr))'} data-slides>
-			{#each visible as index (index)}
-				{@const id = 'slide-' + theme.id + '-' + index}
-				<button type="button" {id} class="slide relative bg-canvas ring-1 ring-stage-line" data-stop={index}
-					aria-label={theme.name + ' ' + caption(index) + ' 크게 보기'} style:aspect-ratio={ratio}
-					aria-current={index === stop && theme === selected ? 'true' : undefined}
-					onclick={() => show(theme, index, id)}>
-					{#key url(theme, 'thumbnails/' + index)}
-						<img class="absolute inset-0 size-full" loading="lazy" src={url(theme, 'thumbnails/' + index)} alt=""
-							onerror={(e) => e.currentTarget.setAttribute('hidden', '')} />
-						<span class="hidden text-muted-foreground">그리지 못했습니다.</span>
+		{#if errorFor(theme.id)}
+			<p data-theme-error={theme.id} class="py-2">{errorFor(theme.id)}</p>
+		{:else if total}
+			<div class="grid gap-2" style:grid-template-columns={'repeat(' + count + ', minmax(0, 1fr))'} data-slides>
+				{#each visible as index (index)}
+					{@const id = 'slide-' + theme.id + '-' + index}
+					{@const src = url(theme, 'thumbnails/' + index)}
+					{#key src}
+						<ThemeSlide {id} {src} {ratio} {index} {check} name={theme.name + ' ' + caption(index)}
+							current={index === stop && theme === selected} show={() => show(theme, index, id)} />
 					{/key}
-				</button>
-			{/each}
-		</div>
+				{/each}
+			</div>
+		{/if}
 		<div class="mt-2">{@render sources(theme)}</div>
 	</section>
 {/snippet}
 
+{#snippet selector()}
+	<label>테마
+		<select aria-label="테마 선택" value={selectedId} onchange={(e) => choose(e.currentTarget.value)}>
+			{#each choices as theme (theme.id)}<option value={theme.id}>{theme.name}</option>{/each}
+		</select>
+	</label>
+{/snippet}
+
 <div class="min-w-0 space-y-4 p-page break-keep wrap-anywhere md:p-6 [&_button]:transition-none" data-comparison>
 	<div class="flex flex-wrap items-center justify-between gap-3 border-b pb-3">
-		<div class="flex min-w-0 flex-wrap items-center gap-3">
+		<div class="flex min-w-0 max-w-full flex-wrap items-center gap-3">
 			{#if large}
-				<div class="flex items-center gap-1" role="group" aria-label="테마 선택">
-					{#each themes as theme (theme.id)}
+				<div class="flex min-w-0 flex-wrap items-center gap-1" role="group" aria-label="테마 선택">
+					{#each rows as theme (theme.id)}
 						<Button variant={selected === theme ? 'default' : 'outline'} aria-pressed={selected === theme}
-							data-choose={theme.id} onclick={() => update({ theme: theme.id })}>{theme.name}</Button>
+							class="h-auto min-h-control max-w-full whitespace-normal" data-choose={theme.id} onclick={() => choose(theme.id)}>{theme.name}</Button>
 					{/each}
 					{#if selected}{@render copyButton(selected)}{/if}
 				</div>
+				{#if choices.length > rows.length}{@render selector()}{/if}
 			{:else}
-				<label class="flex min-w-0 items-center gap-2 font-medium">덱
-					<select class="h-control min-w-0 rounded-md border border-input bg-background px-2 font-normal" aria-label="비교할 덱"
-						value={deck} onchange={(e) => update({ deck: e.currentTarget.value, stop: '0' })}>
+				<label>덱
+					<select aria-label="비교할 덱" value={deck} onchange={(e) => update({ deck: e.currentTarget.value, stop: '0' })}>
 						<option value="">테마 견본 덱</option>
-						{#each decks as choice (choice.id)}<option value={choice.id}>{choice.title}</option>{/each}
+						{#each decks as choice (choice.id)}<option value={choice.id}>{choice.title || choice.id}</option>{/each}
 					</select>
 				</label>
-				{#if group}<span class="hidden text-muted-foreground xl:inline">묶음 · {group.name}</span>{/if}
+				<label>묶음
+					<select aria-label="묶음" value={params.get('set') ?? ''} onchange={(e) => update({ set: e.currentTarget.value, theme: null, other: null })}>
+						<option value="">전체</option>
+						{#each sets as id (id)}<option value={id}>{directory?.sets.find((set) => set.id === id)?.name ?? id}</option>{/each}
+					</select>
+				</label>
+				{@render selector()}
+				{#if pair && other}
+					<label>상대
+						<select aria-label="상대 테마" value={other.id} onchange={(e) => update({ other: e.currentTarget.value })}>
+							{#each choices.filter((theme) => theme !== selected) as theme (theme.id)}
+								<option value={theme.id}>{theme.name}</option>
+							{/each}
+						</select>
+					</label>
+				{/if}
 			{/if}
 		</div>
 		<div class="flex flex-wrap items-center gap-3">
@@ -202,49 +300,67 @@
 				<Button variant="outline" id="close-stage" onclick={close}><X />크게 보기 닫기</Button>
 			{:else}
 				<div role="group" aria-label="견주기 방식" class="flex gap-1">
-					<Button variant={!pair ? 'default' : 'outline'} aria-pressed={!pair} onclick={() => update({ view: 'grid' })}><Grid />격자</Button>
-					<Button variant={pair ? 'default' : 'outline'} aria-pressed={pair} onclick={() => update({ view: 'pair' })}><Columns />나란히</Button>
+					<Button variant={!pair ? 'default' : 'outline'} aria-pressed={!pair} onclick={() => update({ view: 'grid', theme: selectedId })}><Grid />격자</Button>
+					<Button variant={pair ? 'default' : 'outline'} aria-pressed={pair} onclick={() => update({ view: 'pair', theme: selectedId, other: other?.id ?? null })}><Columns />나란히</Button>
 				</div>
 			{/if}
 		</div>
 	</div>
+	{#if session.problem || sourceError || deckError || failure}
+		<p role="alert">{session.problem} {failure} {sourceError ? '출처를 읽지 못했습니다.' : ''} {deckError ? '덱 목록을 읽지 못했습니다.' : ''}
+			<Button variant="outline" onclick={() => { revision++; reload++; void session.refresh(); }}>다시 읽기</Button>
+		</p>
+	{/if}
+	{#each errors.filter((entry) => !(large ? entry.theme === selectedId : rows.some((t) => t.id === entry.theme))) as error, i (i)}
+		<p data-theme-error={error.theme}>{error.theme} {error.message}</p>
+	{/each}
+	{#if catalog && themes.every((theme) => theme.id === 'default')}
+		<p>기본 테마만 있습니다. <a class="underline underline-offset-4" href="https://github.com/bet-lab/presentation-hub/blob/main/skills/absorbing-themes/SKILL.md">테마 흡수 방법</a></p>
+	{/if}
 	<div bind:clientWidth={width} class="min-w-0">
-		{#if problem || failure}
-			<p role="alert">{problem || failure} {#if failure}<Button variant="outline" onclick={() => retry++}>다시 읽기</Button>{/if}</p>
-		{:else if !info || !catalog}
-			<p role="status">테마를 준비하고 있습니다.</p>
-		{:else if !total || !selected}
-			<p>견줄 테마나 정지 자리가 없습니다.</p>
+		{#if !catalog || (!info && !failure)}
+			{#if !session.problem}<p role="status">테마를 준비하고 있습니다.</p>{/if}
+		{:else if !selected}
+			<p>견줄 테마가 없습니다.</p>
 		{:else}
-			<div class="comparison grid min-w-0 items-start gap-4" class:pair class:large>
+			<div class="comparison grid min-w-0 items-start gap-4" class:large>
 				{#if large}
 					<div class="min-w-0 space-y-3" data-enlarged>
-						{#key url(selected, 'capture')}
-							<ThemeStage src={url(selected, 'capture')} name={selected.name} {stop} {ratio} />
-						{/key}
+						{#if errorFor(selected.id)}
+							<p data-theme-error={selected.id}>{errorFor(selected.id)}</p>
+						{:else if total}
+							{#if modal}
+								<div style:aspect-ratio={ratio} class="bg-canvas"></div>
+							{:else}
+								{#key url(selected, 'capture')}
+									<ThemeStage src={url(selected, 'capture')} name={selected.name} {stop} {ratio} {check} />
+								{/key}
+							{/if}
+						{/if}
 						{@render sources(selected)}
 					</div>
-					<Reinterpretation theme={selected} />
+					{#key selected.id}<Reinterpretation theme={selected} />{/key}
 				{:else}
 					<div data-board class="min-w-0 space-y-3">
-						{#if !pair}
+						{#if !pair && total}
 							<div class="grid gap-2" style:grid-template-columns={'repeat(' + count + ', minmax(0, 1fr))'}>
 								{#each visible as index (index)}
-									<Button variant={index === stop ? 'secondary' : 'ghost'} class="aria-pressed:text-selected"
+									<Button variant={index === stop ? 'secondary' : 'ghost'} class="min-w-0 px-1 aria-pressed:text-selected"
 										aria-pressed={index === stop} onclick={() => jump(index)}>{caption(index)}</Button>
 								{/each}
 							</div>
 						{/if}
-						<div class={['grid gap-4', pair && width >= 640 ? 'grid-cols-2' : 'grid-cols-1']}>
-							{#each themes as theme (theme.id)}{@render row(theme)}{/each}
+						<div class={['grid gap-4', pair && width >= 640 && rows.length > 1 ? 'grid-cols-2' : 'grid-cols-1']}>
+							{#each rows as theme (theme.id)}{@render row(theme)}{/each}
 						</div>
 					</div>
 				{/if}
-				{#each themes as theme (theme.id)}
-					<div class="reviews min-w-0" hidden={theme !== selected}>
-						<ThemeReview {theme} reasons={catalog.reasons} />
-					</div>
-				{/each}
+				<div class="reviews min-w-0">
+					{#key selected.id}
+						<ThemeReview theme={selected} reasons={catalog.reasons} {editor} writable={session.writable(selected.id) && !errorFor(selected.id)} />
+					{/key}
+					<p class="mt-2 text-xs text-muted-foreground" data-usage>쓰는 덱 · {used.map((link) => decks.find((d) => d.id === link.id)?.title || link.id).join(', ') || '없음'}</p>
+				</div>
 			</div>
 		{/if}
 	</div>
@@ -254,18 +370,16 @@
 <style>
 	[data-comparison] { container-type: inline-size; }
 	button, select { cursor: pointer; }
+	label { display: flex; align-items: center; gap: 0.5rem; min-width: 0; max-width: 100%; font-weight: 500; }
+	label select {
+		min-width: 0; max-width: min(12rem, 68cqw); height: var(--spacing-control); padding-inline: 0.5rem;
+		border: 1px solid var(--input); border-radius: var(--radius-md); background: var(--background); font-weight: 400;
+	}
 	:is(button, select):focus-visible { outline: 2px solid var(--ring); outline-offset: 2px; }
-	.slide:hover, .slide[aria-current] { outline: 2px solid var(--selected); outline-offset: 2px; }
-	.slide:focus-visible { outline: 3px solid var(--ring); outline-offset: 2px; }
-	.slide :global(img[hidden] + span) { display: block; }
 	.comparison { grid-template-columns: minmax(0, 1fr); }
-	.large.pair :global([data-table]) { order: 1; }
 	@container (min-width: 56rem) {
 		.large { grid-template-columns: minmax(0, 1.7fr) minmax(22rem, 1fr); }
-		.large:not(.pair) :global([data-table]) { max-height: calc(35cqw + 3.5rem); overflow-y: auto; }
-		.large:not(.pair) .reviews { grid-column: 1 / -1; }
-		.large.pair { grid-template-columns: minmax(0, 1fr) minmax(20rem, 27%); }
-		.large.pair .reviews { grid-area: 1 / 2; }
-		.large.pair :global([data-table]) { grid-column: 1 / -1; }
+		.large :global([data-table]) { max-height: calc(35cqw + 3.5rem); overflow-y: auto; }
+		.large .reviews { grid-column: 1 / -1; }
 	}
 </style>

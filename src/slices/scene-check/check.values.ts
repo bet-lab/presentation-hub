@@ -20,6 +20,17 @@ export class SceneName {
 	}
 }
 
+/** 테마 id도 세대 목록에서 받는다. 늘 검사하는 기본 테마를 먼저 둔다. */
+export class ThemeName {
+	declare private readonly nominal: void;
+	static readonly DEFAULT = new ThemeName('default');
+	private constructor(readonly text: string) {}
+
+	static of(raw: string): ThemeName {
+		return raw === ThemeName.DEFAULT.text ? ThemeName.DEFAULT : new ThemeName(raw);
+	}
+}
+
 /** 사람이 읽는 글 한 토막(실패의 까닭, 넘친 요소의 이름과 자리) */
 export class Detail {
 	declare private readonly nominal: void;

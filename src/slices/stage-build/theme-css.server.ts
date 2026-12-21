@@ -105,7 +105,10 @@ const revealHexEscapes = (text: string): string => {
 			const code = Number.parseInt(match[1], 16);
 			const invalid = code === 0 || code > 0x10ffff || (code >= 0xd800 && code <= 0xdfff);
 			const decoded = invalid ? String.fromCodePoint(0xfffd) : String.fromCodePoint(code);
-			if (isNameChar(decoded)) out += decoded;
+			// 수의 첫 글자가 될 수 있는 숫자와 - 는 낱말로 나눌 때까지 이스케이프를 보존한다.
+			// 끝의 빈칸을 떼도 다음 16진수 글자를 삼키지 않도록 여섯 자리로 쓴다.
+			if (/^[-0-9]$/.test(decoded)) out += '\\' + match[1].padStart(6, '0');
+			else if (isNameChar(decoded)) out += decoded;
 			else if (LINE_BREAKS.includes(decoded)) out += match[0];
 			else out += `\\${decoded}`;
 			index = hex.lastIndex;
@@ -124,7 +127,7 @@ const revealHexEscapes = (text: string): string => {
 const tokensOf = (nodes: readonly valueParser.Node[], stringsAreUrls = false): CssToken[] => {
 	const out: CssToken[] = [];
 	for (const node of nodes) {
-		if (node.type === 'word') out.push(CssWord.of(unescapeCss(node.value)));
+		if (node.type === 'word') out.push(CssWord.of(unescapeCss(node.value), node.value));
 		else if (node.type === 'string') {
 			const text = unescapeCss(node.value);
 			out.push(stringsAreUrls ? CssUrl.of(text) : CssString.of(text));

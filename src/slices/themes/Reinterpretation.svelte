@@ -1,14 +1,23 @@
 <script lang="ts">
 	import type { ThemeMeta } from './theme.wire.ts';
 	let { theme }: { theme: ThemeMeta } = $props();
+	let scroller: HTMLElement;
 	let pane = $state(0);
 	let content = $state(0);
+	// 넘치는 표만 Tab으로 찾아 위아래로 스크롤한다.
+	$effect(() => {
+		if (content > pane) scroller.tabIndex = 0;
+		else scroller.removeAttribute('tabindex');
+	});
 	const labels = { take: '유지', change: '변경', drop: '제외' };
 </script>
 
-<section data-table bind:clientHeight={pane} tabindex={content > pane ? 0 : undefined} class="min-w-0 focus-visible:outline-2 focus-visible:outline-ring" aria-label="재해석 표">
+<section data-table bind:clientHeight={pane} bind:this={scroller} class="min-w-0 focus-visible:outline-2 focus-visible:outline-ring" aria-label="재해석 표">
 	<div bind:offsetHeight={content}>
 		<h2 class="mb-2 text-sm font-semibold">재해석 표</h2>
+		{#if theme.reinterpret.length === 0}
+			<p class="text-muted-foreground">기록한 재해석이 없습니다.</p>
+		{:else}
 		<table class="w-full table-fixed text-left text-xs">
 			<thead class="border-y bg-muted text-2xs">
 				<tr><th class="w-14">판단</th><th>출처</th><th>테마에 반영한 내용</th><th>이유</th></tr>
@@ -28,6 +37,7 @@
 				{/each}
 			</tbody>
 		</table>
+		{/if}
 	</div>
 </section>
 

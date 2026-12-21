@@ -8,5 +8,5 @@
 	<title>테마 · 발표 허브</title>
 </svelte:head>
 
-<ThemeRoute
+<ThemeRoute eventsUrl={resolve('/events')}
 	move={(search) => goto(resolve(`/(hub)/(live)/themes${search}`), { replace: true, reset: false, shallow: true })} />

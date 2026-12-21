@@ -1,4 +1,4 @@
-import { cp, mkdir, readdir, readFile, rm, stat, writeFile } from 'node:fs/promises';
+import { appendFile, cp, mkdir, readdir, readFile, rename, rm, stat, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { expect, test } from '@playwright/test';
 import { PNG } from 'pngjs';
@@ -6,7 +6,7 @@ import { THEME_CONTRACT } from '../../src/scene-kit/core.ts';
 import { scanScenes } from '../../src/slices/scene-catalog/index.server.ts';
 import { buildGeneration } from '../../src/slices/stage-build/index.server.ts';
 import { HUB, quietLog, tempDir } from '../helpers/build.ts';
-import { addFixtureScene, copyFixtureContent } from '../helpers/content.ts';
+import { addFixtureScene, copyFixtureContent, type FixtureContent } from '../helpers/content.ts';
 import { deckJson, putDeck } from '../helpers/decks.ts';
 import { checkScenes, editScene, hubCheck, linkContent, type Run } from '../helpers/hub-commands.ts';
 import { PROBE_IMAGE } from '../helpers/media.ts';
@@ -15,9 +15,8 @@ import { HUB_THEME_CONTRACT } from '../helpers/theme.ts';
 
 // 그려 보는 장면 검사. 명령(pnpm check:scenes)과 내용 폴더의 검사(.hub/check)를 프로세스로 돌려 종료 코드와 출력을 본다.
 // 검사가 스스로 Chrome 을 띄워 그리므로 시험의 page 는 쓰지 않고, chrome 프로젝트에서만 돈다.
-// 한 번 돌리는 데 빌드와 그리기가 들어 오래 걸린다. 그래서 시험용 내용의 복사본을 셋만 만들고(좋은 것, 그려 보면 걸리는 것,
-// 빌드가 거절하는 것) 복사본마다 명령을 한 번씩만 돌려 여러 시험이 그 결과를 함께 읽는다. 장면마다 찾은 것이 따로 적히므로,
-// 걸리는 장면을 한 복사본에 모아도 장면마다 제 규칙으로만 걸리는지를 볼 수 있다.
+// 한 번 돌리는 데 빌드와 그리기가 들어 오래 걸려 복사본마다 명령을 한 번씩만 돌려 여러 시험이 그 결과를 함께 읽는다.
+// 장면마다 찾은 것이 따로 적히므로, 걸리는 장면을 한 복사본에 모아도 장면마다 제 규칙으로만 걸리는지를 볼 수 있다.
 // 기다림은 프로세스가 끝나는 것뿐이다. 고정 시간을 기다리지 않는다.
 
 test.beforeEach(({ browserName }, info) => {
@@ -467,13 +466,20 @@ const allowedVar = (): string => {
 	return name;
 };
 
+/** 가장자리 글 치수와 진행도별 실패 수는 기본 글꼴로 고정해 왔다. 두 내용 테마는 아래 별도 시험에서 그린다. */
+async function defaultFixture(): Promise<FixtureContent> {
+	const content = await copyFixtureContent();
+	cleanups.push(content.cleanup);
+	await rename(join(content.root, 'themes'), join(content.root, 'unused-themes'));
+	return content;
+}
+
 /**
  * 좋은 내용. 시험용 내용의 복사본에 두 가지를 더한다: 스킬대로 장면 폴더의 작은 자산(SVG·PNG·글꼴)을 import 하는 줄, 그리고
  * 계약 밖 변수를 쓰던 장면(bad-css-var)을 허용한 테마 변수로 고친 장면(css-var)
  */
 const good = once(async () => {
-	const content = await copyFixtureContent();
-	cleanups.push(content.cleanup);
+	const content = await defaultFixture();
 	const svg = '<svg xmlns="http://www.w3.org/2000/svg" width="8" height="8"><rect width="8" height="8"/></svg>\n';
 	await writeFile(join(content.root, 'scenes/sample-card/icon.svg'), svg);
 	await cp(join(HUB, 'tests/fixtures/media/dot.png'), join(content.root, 'scenes/raw-canvas/badge.png'));
@@ -543,8 +549,7 @@ async function keepImages(output: string): Promise<Kept[]> {
  * 바꾼다. 타입 오류는 두지 않는다(그려 보는 실패만으로 끝 판정이 실패하는지 본다)
  */
 const bad = once(async () => {
-	const content = await copyFixtureContent();
-	cleanups.push(content.cleanup);
+	const content = await defaultFixture();
 	for (const scene of [
 		'rewind-break',
 		'overflow',
@@ -640,6 +645,33 @@ const skippedOf = (output: string): string[] => /그려 보지 않은 장면 \d+
 const CANVASES = ['1280x720', '1280x800'];
 
 test.describe('pnpm check:scenes', () => {
+	test('내용 테마에서만 넘치는 장면을 두 명령 모두 테마와 캔버스별로 알린다', async () => {
+		const content = await copyFixtureContent();
+		cleanups.push(content.cleanup);
+		await rename(join(content.root, 'scenes'), join(content.root, 'unused-scenes'));
+		await writeScene(content.root, 'theme-width', '<div class="theme-width" style="height:20px"></div>\n');
+		// 기본 테마에서는 판 안에 든다. 각 내용 테마만 1px씩 넘게 한다.
+		const themes = ['plain', 'with-font'];
+		for (const id of themes) {
+			const file = join(content.root, 'themes', id, 'theme.css');
+			await appendFile(file, `\n.ph-theme[data-theme="${id}"] .theme-width { width: 1281px; }\n`);
+		}
+		await linkContent(content.root);
+		for (const run of [checkScenes, hubCheck]) {
+			const ran = await run(content.root);
+			const found = of(failuresOf(ran.output), 'theme-width');
+			expect(found, ran.output).toHaveLength(themes.length * CANVASES.length * 3);
+			expect(ran.code).toBe(1);
+			for (const theme of themes) {
+				for (const canvas of CANVASES) {
+					const failures = found.filter((f) => f.canvas === canvas && f.message.includes(`테마 ${theme}:`));
+					expect(failures.map((f) => f.rule)).toEqual(['canvas-overflow', 'canvas-overflow', 'canvas-overflow']);
+					for (const failure of failures) expect(failure.message).toContain(`/${theme}-theme-width-${canvas}-canvas-overflow-`);
+				}
+			}
+		}
+	});
+
 	test('기본 장면 아홉과 시험용 내용의 좋은 장면이 통과한다', async () => {
 		// 허브가 가진 장면은 허브의 예제 내용과 함께 본다(인자 없이). 그 장면들의 미리보기가 예제 내용의 매체를 가리킨다
 		const hub = await checkScenes();
