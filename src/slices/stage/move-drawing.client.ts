@@ -216,6 +216,10 @@ export function createMoveDrawing(o: MoveDrawingOptions): MoveDrawing {
 
 	const aborted = (work: MoveWork): boolean => work.job.signal.aborted;
 
+	// 매체와 첫 그리기를 함께 기다리는 동안에도 이미 걸린 CSS 시계는 구간을 따라간다.
+	// 기다리는 사이 이동이 바뀌거나 매체 준비가 먼저 끝나도 같은 시계를 이어 쓴다.
+	const earlyClocks = new WeakSet<Segment>();
+
 	/** 지금 구간의 번호: 프레임의 정지 자리가 속한 구간. 프레임은 읽을 때 덱 안의 자리인지 보았다 */
 	const currentIndexOf = (work: MoveWork): number => stopAt(work.showing.plan, work.frame.stop)?.segment.value ?? -1;
 
@@ -280,7 +284,8 @@ export function createMoveDrawing(o: MoveDrawingOptions): MoveDrawing {
 	/**
 	 * 이 이동이 구간을 맡는다(올렸다, update 했다, 그리지 않고 이어받았다). 그 구간에 이 이동의 듣는 쪽을 두고, 이 이동이 기다릴 것을
 	 * 적는다. 그리기가 끝날 때마다 이 일이 살아 있으면 움직임을 맞춘다:
-	 * - 앞으로 가는 이동의 지금 구간은 이 이동이 시작한 그리기 가운데 어느 것이든 처음 끝난 때(첫 그리기도 끝나 있을 때) 움직임을
+	 * - 매체를 기다리는 첫 그리기에 이미 CSS 애니메이션이 있으면 준비됨과 따로 움직임을 맞춘다. 그 밖에는 첫 그리기가 끝나야 한다.
+	 * - 앞으로 가는 이동의 지금 구간은 이 이동이 시작한 그리기 가운데 어느 것이든 처음 끝난 때 움직임을
 	 *   흐르게 한다(flow). 가장 새 그리기가 아니어도 된다. 약속이 다음 프레임보다 늦게 끝나는 장면에서도 그 이동 안에 흐르기 시작한다.
 	 * - 그 밖의 구간은 가장 새 그리기가 끝난 때 그 입력의 시각에 멈춘다(hold). 멈추는 쪽은 마지막 입력의 화면만 뜻이 있다. 같은 입력의
 	 *   그리기를 이어받았으면 그 그리기가 다 끝난 때 한 번 더 멈춘다(늦게 끝난 그리기가 건 움직임도 그 시각에 맞춘다).
@@ -302,13 +307,16 @@ export function createMoveDrawing(o: MoveDrawingOptions): MoveDrawing {
 				prepared: () => release(tracking, segment),
 				changed: () => {
 					// 화면을 둔 답 뒤에 실패해 그대로 두기로 한 구간(broken)은 옛 약속이 늦게 끝나도 움직임을 건드리지 않는다
-					if (!aborted(work) && !work.broken.has(index) && segment.first === 'done' && screen.shows(index, segment)) {
+					const clockReady = segment.first === 'done' || (segment.first === 'pending' && earlyClocks.has(segment));
+					if (!aborted(work) && !work.broken.has(index) && clockReady && screen.shows(index, segment)) {
 						try {
 							if (flows) {
 								if (tracking.drew && !work.flowing.has(segment)) flow(work, segment);
 							} else if (segment.latest === 'done' && (!segment.held || (tracking.adopted && tracking.gate !== null && segment.drawing.pending === 0))) {
 								// 이어받은 그리기가 다 끝난 때에는 이미 멈춘 구간도 한 번 더 멈춘다. 가장 새 그리기보다 늦게 끝난 그리기가 건 움직임이 있다
 								screen.hold(segment);
+								// 첫 그리기가 끝나며 더한 움직임도 멈춰야 한다. 그때까지는 다음 이동도 이 그리기를 이어받는다.
+								if (segment.first === 'pending') segment.held = false;
 							}
 						} catch (error) {
 							recordFailure(work, errorMessage(error), `${segmentLabel(work, index)}: ${errorMessage(error)}`);
@@ -328,6 +336,14 @@ export function createMoveDrawing(o: MoveDrawingOptions): MoveDrawing {
 			segment.watcher = watcher;
 		}
 		const listening = watcher;
+		if (drawn === 'mounted' && segment.preload === 'pending') {
+			// 올릴 때의 note와 바로 끝나는 ready를 처리한 뒤 첫 화면을 내기 전에 한 번만 본다.
+			void Promise.resolve().then(() => {
+				if (segment.first !== 'pending' || segment.seen.size === 0) return;
+				earlyClocks.add(segment);
+				segment.watcher?.changed();
+			});
+		}
 		// 앞 이동이 본 실패(첫 그리기, 이어받은 가장 새 update)는 이 이동의 실패이기도 하다
 		const broken = [segment.first, segment.preload, ...(drawn === 'kept' ? [segment.latest] : [])].find((state) => typeof state === 'object');
 		if (broken !== undefined) {
