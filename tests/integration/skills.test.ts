@@ -9,7 +9,7 @@ import { scanScenes } from '../../src/slices/scene-catalog/index.server.ts';
 import { buildGeneration, sceneMetasOf } from '../../src/slices/stage-build/index.server.ts';
 import { expandDeck, type JsonValue } from '../../src/slices/timeline/index.ts';
 import { HUB, quietLog, tempDir } from '../helpers/build.ts';
-import { contentLink } from '../helpers/hub-commands.ts';
+import { contentLink, run } from '../helpers/hub-commands.ts';
 import { copySkillContent, SKILLS, skillsWithExamples, skillTexts, skillTsconfigs } from '../helpers/skill-content.ts';
 import { HUB_THEME_CONTRACT } from '../helpers/theme.ts';
 
@@ -55,6 +55,37 @@ describe('스킬의 글과 예제', () => {
 				.map((name) => `${file}: pnpm ${name}`)
 		);
 		expect(missing).toEqual([]);
+	});
+
+	it('세 작성 스킬이 전송과 독립 들이기를 구분하고 같은 기기에서 보관과 복원으로 안내한다', async () => {
+		const help = await run(process.execPath, [join(HUB, 'build', 'hub.js'), '--help'], HUB);
+		expect(help.code, help.output).toBe(0);
+		const commands = help.output.split(/[\n|]/).map((entry) => entry.trim());
+		for (const skill of ['landing-content', 'authoring-decks', 'authoring-scenes']) {
+			const text = await readFile(join(SKILLS, skill, 'SKILL.md'), 'utf8');
+			const examples = [...text.matchAll(/`hub (sync|share|shared|media add)( [^`\n]+)?`/g)];
+			for (const action of ['sync', 'share', 'shared', 'media add']) {
+				const uses = examples.filter((match) => match[1] === action);
+				expect(uses.length, skill + ' ' + action).toBeGreaterThan(0);
+				if (action === 'media add') {
+					expect(commands).toContain('media add <파일...>');
+					expect(uses.some((match) => match[2]?.trim()), skill).toBe(true);
+				} else {
+					expect(commands).toContain(action);
+					for (const match of uses) expect(match[2], skill + ' ' + match[0]).toBeUndefined();
+				}
+			}
+			expect(text, skill).toContain('./.hub/media-add <파일>...');
+			expect(text, skill).toContain('hub drop');
+			expect(text, skill).toContain('hub restore');
+			if (skill === 'landing-content') {
+				expect(help.output).toContain('drop [이름] [--preview | --confirm <토큰> [--delete-remote <원격 커밋>]]');
+				expect(commands).toContain('restore [<보관 ref> <보관 커밋>]');
+				expect(text).toContain('hub drop forum-2026 --preview');
+				expect(text).toContain('hub drop forum-2026 --confirm <토큰> --delete-remote <원격 커밋>');
+				expect(text).toContain('hub restore <보관 ref> <보관 커밋>');
+			}
+		}
 	});
 
 	it('skills/*/examples/scenes/ 의 장면이 빌더를 통과한다', async () => {
