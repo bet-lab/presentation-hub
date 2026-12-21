@@ -309,8 +309,12 @@ describe('세대를 만드는 동안의 입력', () => {
 		await put('scenes/_shared/names.css', '.name { padding: 23px; }');
 		await put('scenes/_shared/base.css', ".base { background-image: url('./icon.svg'); }");
 		await put('scenes/_shared/icon.svg', '<svg xmlns="http://www.w3.org/2000/svg"><desc>image-set(missing.png)</desc></svg>');
+		// 여기에 진입 파일이 생기면 링크 이름이 기본 장면 title과 충돌한다. CSS의 사용자는 그대로다.
+		await put('scenes/_shared/scene.ts', declaration.replace('sample-card', 'title'));
+		await symlink('_shared', path('scenes/title'), 'dir');
 		const { manifest } = success(await build());
 		const owners = new Map(manifest.sceneInputs);
+		expect(owners.get(scenePathKey('content', 'scenes/_shared'))).toEqual(['peer', 'sample-card', 'title']);
 		for (const file of ['main.module.css', 'base.css', 'names.css', 'icon.svg', 'missing.png']) {
 			expect(owners.get(scenePathKey('content', 'scenes/_shared/' + file)), file).toEqual(['peer', 'sample-card']);
 		}
