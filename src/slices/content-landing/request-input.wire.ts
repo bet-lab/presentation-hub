@@ -20,7 +20,6 @@ const command = v.variant('action', [
 ]);
 
 export type RequestCommandJson = v.InferOutput<typeof command>;
-export type RequestPatch = v.InferOutput<typeof change> | { target: unknown; text: string };
 
 export function requestCommand(raw: unknown): RequestCommandJson | null {
 	const parsed = v.safeParse(command, raw);

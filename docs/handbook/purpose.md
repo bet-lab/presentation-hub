@@ -110,6 +110,8 @@ Handbook은 현재 규칙과 그 이유, 제약의 정본이다. 아직 구현�
 
 **차례 10 B 체크아웃.** 덱 파일을 고치지 않고 [내장 견본이나 내용 덱을 테마별로 찍는다](architecture.md#테마를-견주는-캡처). 공개 예제에는 같은 묶음으로 만든 두 후보가 있다. [출력 검사](verification.md#테마-기록과-공개-출처)는 발표에 실을 출처와 허브에만 남길 테마 기록을 구별한다. [테마 계획](../superpowers/plans/2026-12-22-theme-absorption.md)의 견주기 화면과 흡수 전용 스킬은 후속 목표다.
 
+**차례 12 A 체크아웃.** [요청](domain.md#요청7단계)을 덱과 라이브러리에서 읽고, 서버가 파일별로 작성과 답변을 저장한다. 실험 반영과 동기화도 [같은 대상 검사](architecture.md#요청의-저장과-알림)를 거친다. 핀 작성과 관리 화면, 답하기 명령의 클라이언트는 후속 묶음이다.
+
 위 체크아웃은 각 차례의 구현 범위다. `main`의 머지 기록은 별도로 읽는다. [구조와 불변식](architecture.md), [도메인 모델](domain.md), [검증](verification.md)은 현재 실재와 채택한 목표를 구분한다.
 
 아직 결정하지 않은 열린 질문이 2가지 있다. 화면 공용 코드의 자리, 충돌을 푸는 절차, 구조 규칙의 세부, 쓰기가 끊기거나 겹칠 때의 상태, 역할 표가 패키지에 거는 범위는 2026-12-12에 [ADR-0017](../adr/0017-hub-ui-base.md), [ADR-0018](../adr/0018-catch-up-in-experiment.md), [ADR-0019](../adr/0019-structure-rule-details.md), [ADR-0020](../adr/0020-interrupted-write-boundaries.md), [ADR-0021](../adr/0021-role-table-scope-and-browser-wiring.md)로 정했다.
