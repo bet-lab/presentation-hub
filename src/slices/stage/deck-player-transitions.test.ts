@@ -573,8 +573,14 @@ describe('모핑 준비와 도착 준비의 범위', () => {
 		h.send(key('ArrowRight'));
 		await passFrames(h);
 		expect(h.imported).toContain(abs(`${GEN}/scenes/c.js`));
-		expect(layer(h, 'a')?.order).toBe('1');
 		for (const request of [next, style, fonts]) {
+			if (request === fonts) {
+				expect(layer(h, 'a')).toMatchObject({ order: '1', inert: true });
+				expect(layer(h, 'b')).toMatchObject({ order: '2', inert: false });
+			} else {
+				expect(layer(h, 'a')).toMatchObject({ opacity: '', order: '', inert: false });
+				expect(layer(h, 'b')).toBeUndefined();
+			}
 			expect(reports(h)).toEqual([]);
 			expect(h.playback.events.filter((e) => 'tick' in e)).toHaveLength(0);
 			request.resolve();
