@@ -2,7 +2,7 @@ import { chmodSync, mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, w
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { readHubSettings } from '../../src/platform/settings.server.ts';
+import { autoSaveDelay, readHubSettings } from '../../src/platform/settings.server.ts';
 
 const HUB = realpathSync(join(import.meta.dirname, '../..'));
 
@@ -15,6 +15,13 @@ beforeEach(() => {
 });
 
 afterEach(() => rmSync(tmp, { recursive: true, force: true }));
+
+it('자동 저장은 타이머가 받을 수 있는 양의 정수 밀리초만 설정한다', () => {
+	for (const value of ['1', '5000', '2147483647']) expect(autoSaveDelay({ HUB_AUTOSAVE_MS: value })).toBe(Number(value));
+	for (const value of [undefined, '', '0', '-1', '1.5', ' 1', '2147483648']) {
+		expect(autoSaveDelay({ HUB_AUTOSAVE_MS: value })).toBeUndefined();
+	}
+});
 
 describe('readHubSettings', () => {
 	it('PRESENTATION_CONTENT 가 없으면 examples/content 를 쓴다', () => {

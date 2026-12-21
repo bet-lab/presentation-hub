@@ -79,13 +79,13 @@ export function createLanding<C extends { commit: string }>(ports?: LandingPorts
 		return true;
 	};
 
-	const apply = async (command: LandCommandJson, writer: WriterCheckout, tx: WriteTransaction) => {
+	const apply = async (command: LandCommandJson, writer: WriterCheckout, tx: WriteTransaction, prepareLand = ports?.prepareLand) => {
 		if (!ports) return landDisabled();
 		const { branch, checkout } = command;
 		if (checkout && commandRepositoryId(writer.commonDir) !== checkout.repository) {
 			return reject(409, 'repository', '작업 사본과 허브의 내용 저장소가 다릅니다.');
 		}
-		const saved = await ports.prepareLand?.(command);
+		const saved = await prepareLand?.(command);
 		if (saved && 'message' in saved) return reject(409, 'experiment', saved.message);
 		const report = await landBranch({ root: writer.root, branch, checkout: saved ?? checkout }, { ...ports, tx });
 		if (report.problem === 'recovery') pending = report;

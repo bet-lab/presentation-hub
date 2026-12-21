@@ -1,0 +1,201 @@
+/** 허브와 내용 모두 합성 Git이다. 명령, 자동 저장, 반영이 실제로 같은 쓰기 차례를 쓰는지 확인한다. */
+import { mkdir, readFile, symlink, unlink, writeFile } from 'node:fs/promises';
+import { dirname, join } from 'node:path';
+import { afterEach, expect, it, vi } from 'vitest';
+import { inWriteQueue } from '../../src/platform/write-queue.server.ts';
+import {
+	commandCheckout, createExperimentOwner, createWriteService, HUB_COMMAND_VERSION, HUB_COMMAND_VERSION_HEADER,
+	HUB_EXPERIMENT_PATH, HUB_LAND_PATH, inspectCatchup, prepareWriter, readExperimentCommandResponse, type ExperimentPorts
+} from '../../src/slices/content-landing/index.server.ts';
+import { readCheckout } from '../../src/slices/workspaces/index.server.ts';
+import { HUB } from '../helpers/build.ts';
+import { cleanAll } from '../helpers/clean-all.ts';
+import { contentRepo, gitIn } from '../helpers/content-repo.ts';
+
+const origin = 'http://127.0.0.1:3678';
+const name = 'paper';
+const cleanup: (() => Promise<void>)[] = [];
+afterEach(async () => {
+	await cleanAll(cleanup.splice(0).reverse());
+	vi.unstubAllEnvs();
+});
+
+function request(body: unknown, path = HUB_EXPERIMENT_PATH, extra: Record<string, string> = {}, host = origin) {
+	return new Request(host + path, {
+		method: 'POST', headers: { origin, 'content-type': 'application/json', [HUB_COMMAND_VERSION_HEADER]: HUB_COMMAND_VERSION, ...extra },
+		body: typeof body === 'string' ? body : JSON.stringify(body)
+	});
+}
+
+async function fixture() {
+	const repo = await contentRepo();
+	cleanup.push(repo.cleanup);
+	const home = dirname(repo.root);
+	vi.stubEnv('HOME', home);
+	vi.stubEnv('XDG_CONFIG_HOME', home);
+	const hubRoot = join(home, 'hub');
+	await mkdir(hubRoot);
+	await gitIn(hubRoot)('init', '-b', 'main');
+	for (const part of ['node_modules', 'skills']) await symlink(join(HUB, part), join(hubRoot, part));
+	const roots = { hubRoot, contentRoot: repo.root };
+	const file = 'article.txt';
+	const liveFile = join(repo.root, file);
+	const commitLive = async (text: string) => {
+		await writeFile(liveFile, text);
+		await repo.git('add', file);
+		await repo.git('commit', '-qm', '라이브 변경');
+		return (await repo.git('rev-parse', 'HEAD')).trim();
+	};
+	await commitLive('before\n');
+	const root = join(repo.root + '.workspaces', name);
+	const trialFile = join(root, file);
+	const checked: string[] = [];
+	const paused = new Set<string>();
+	const lock = join(repo.root, '.git/index.lock');
+	const interrupt = { once: false };
+	const open = (overrides: Partial<ExperimentPorts> = {}) => {
+		const writes = createWriteService(roots, {
+			readCheckout, validate: async () => true,
+			experiments: {
+				delayMs: 120_000, prepare: async () => true,
+				builds: {
+					pause: async (key) => { paused.add(key); },
+					resume: async (key) => { paused.delete(key); },
+					errors: async () => ['장면 빌드 진단']
+				},
+				authoring: async (commit) => ({ state: 'checked', commit, errors: [] }),
+				...overrides
+			},
+			landing: {
+				withCandidate: async (commit, use) => {
+					checked.push(commit);
+					await use({ commit });
+					return true;
+				},
+				publish: async (_, apply) => {
+					if (interrupt.once) {
+						interrupt.once = false;
+						await writeFile(lock, '');
+					}
+					return await apply() === true;
+				}
+			}
+		}, { testResources: false, localOrigin: origin });
+		cleanup.push(writes.close);
+		const send = async (body: unknown, expected = 200) => {
+			const response = await writes.experiment(request(body));
+			const result = readExperimentCommandResponse(await response.json());
+			expect(response.status, JSON.stringify(result)).toBe(expected);
+			if (!result) throw new Error('실험 명령 응답 형식');
+			return result;
+		};
+		const take = () => send({ action: 'try', name });
+		const run = async (action: string, expected = 200, args: object = {}) =>
+			send({ ...await here(), action, ...args }, expected);
+		const land = async () => writes.land(request(await here(), HUB_LAND_PATH));
+		return { ...writes, take, run, send, land };
+	};
+	async function here() {
+		const actual = await commandCheckout(root, process.env);
+		if (!actual) throw new Error('실험 체크아웃을 확인하지 못했습니다.');
+		return { branch: actual.branch, checkout: actual.checkout };
+	}
+	return { repo, roots, root, trialFile, liveFile, file, open, here, commitLive, paused, checked, interrupt, lock };
+}
+
+it('경로를 내주는 명령은 로컬 CLI에서만 받고 중복 필드와 허브 밖의 작업 사본을 거절한다', async () => {
+	const { repo, root, open, here, trialFile } = await fixture();
+	const server = open();
+	const body = { action: 'try', name };
+	const remote = 'https://hub.example';
+	for (const [input, status] of [
+		[request(body, HUB_EXPERIMENT_PATH, { origin: remote }, remote), 403],
+		[request(body, HUB_EXPERIMENT_PATH, { 'sec-fetch-site': 'same-origin' }), 403],
+		[request(body, HUB_EXPERIMENT_PATH, { [HUB_COMMAND_VERSION_HEADER]: 'old' }), 409],
+		[request('{"action":"try","name":"bad","name":"paper"}'), 400],
+		[request({ ...body, root }), 400]
+	] as const) {
+		const result = await server.experiment(input);
+		expect(result.status).toBe(status);
+		expect(await result.text()).not.toContain(root);
+	}
+	expect(await repo.git('branch', '--list', name)).toBe('');
+	expect(await server.take()).toMatchObject({ state: 'ready', owner: 'files', branch: name, root, dirty: false });
+	const { checkout } = await here();
+	await writeFile(trialFile, 'edit');
+	for (const mismatch of [{ ...checkout, repository: '0'.repeat(64) }, { ...checkout, commit: '1'.repeat(40) }]) {
+		await server.run('save', 409, { checkout: mismatch });
+	}
+	expect((await here()).checkout).toEqual(checkout);
+	expect(await server.run('status')).toMatchObject({ state: 'ready', dirty: true, errors: ['장면 빌드 진단'] });
+	const manual = await repo.addWorktree('manual', 'manual');
+	const other = await commandCheckout(manual, process.env);
+	await server.send({ action: 'save', branch: 'manual', checkout: other?.checkout }, 409);
+});
+
+it('검사 뒤 다시 고친 파일을 반영 직전에 저장하고 다음 실험 명령 전에 미완 게시를 먼저 복구한다', async () => {
+	const { open, trialFile, repo, file, liveFile, checked, lock, interrupt, here } = await fixture();
+	const server = open({
+		authoring: async (commit) => {
+			await writeFile(trialFile, 'second');
+			expect(await repo.git('show', commit + ':' + file)).toBe('first');
+			return { state: 'checked', commit, errors: [] };
+		}
+	});
+	await server.take();
+	await writeFile(trialFile, 'first');
+	const result = await server.run('check');
+	expect(result).toEqual({ state: 'checked', commit: (await here()).checkout.commit, errors: [] });
+	interrupt.once = true;
+	const response = await server.land();
+	expect(await response.json()).toMatchObject({ state: 'unknown', code: 'recovery-needed' });
+	const fixed = (await here()).checkout.commit;
+	expect(checked).toEqual([fixed]);
+	await unlink(lock);
+	await writeFile(trialFile, 'third');
+	expect(await server.run('save')).toMatchObject({ state: 'updated', active: false });
+	expect(checked).toEqual([fixed, fixed]);
+	expect(await readFile(liveFile, 'utf8')).toBe('second');
+	expect(await repo.git('show', name + ':' + file)).toBe('third');
+});
+
+it('충돌 중 재시작과 쓰기 주체 인계를 거쳐도 저장과 빌드는 멈추고 시작 때의 두 부모를 고정한다', async () => {
+	const { open, commitLive, paused, here, trialFile, file, roots, repo } = await fixture();
+	const first = open();
+	await first.take();
+	await writeFile(trialFile, 'trial\n');
+	const theirs = await commitLive('live\n');
+	const conflict = { active: true, unresolved: [{ path: file, kind: 'text' }] };
+	expect(await first.run('catchup')).toMatchObject(conflict);
+	expect(paused.has(name)).toBe(true);
+	const ours = (await here()).checkout.commit;
+	await first.close();
+	const owner = createExperimentOwner(roots.hubRoot, {
+		readCheckout, prepare: async () => true, resolving: async (tree) => (await inspectCatchup(tree)).active
+	});
+	await inWriteQueue(async () => {
+		const live = await prepareWriter(roots, { readCheckout });
+		if ('message' in live) throw new Error(live.message);
+		expect(await owner.take(live, name, 'hub')).toMatchObject({ owner: 'hub' });
+	});
+	paused.clear();
+	const next = open({ delayMs: 20 });
+	await next.ready;
+	expect(paused.has(name)).toBe(true);
+	await next.run('save', 409);
+	expect(await next.take()).toMatchObject(conflict);
+	expect(await next.run('status')).toMatchObject(conflict);
+	await next.run('check', 409);
+	await next.run('save', 409);
+	expect((await next.land()).status).toBe(409);
+	await commitLive('later\n');
+	await next.run('resolve', 200, { path: file, choice: 'ours', force: false });
+	expect(paused.has(name)).toBe(true);
+	expect((await next.land()).status).toBe(409);
+	expect((await here()).checkout.commit).toBe(ours);
+	expect(await next.run('save')).toMatchObject({ active: false, unresolved: [] });
+	expect((await repo.git('show', '-s', '--format=%P', name)).trim()).toBe(ours + ' ' + theirs);
+	expect(paused.has(name)).toBe(false);
+	await writeFile(trialFile, 'after');
+	await expect.poll(() => repo.git('show', name + ':' + file), { timeout: 15_000 }).toBe('after');
+});

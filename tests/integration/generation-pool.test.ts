@@ -91,6 +91,22 @@ describe('createGenerationPool', () => {
 		expect(response.body).toBeNull();
 	});
 
+	it('따라잡기는 앞 세대를 그대로 두고 감시 한도에서 밀렸다 다시 열 때도 빌드를 멈춘다', async () => {
+		const entry = { name: 'catchup', contentRoot: content.root };
+		await pool.start(entry);
+		const before = await pool.current(entry);
+		expect(before.generation).not.toBeNull();
+		await pool.pause(entry.name);
+		expect(await pool.current(entry)).toEqual(before);
+		await pool.stop(entry);
+		await pool.start(entry);
+		expect(await pool.current(entry)).toEqual({ generation: null, lastBuild: null });
+		await pool.resume(entry.name);
+		await expect.poll(async () => (await pool.current(entry)).generation?.manifest.id, { timeout: 30_000 })
+			.toBe(before.generation?.manifest.id);
+		await pool.stop(entry);
+	});
+
 	it('시작하지 않은 이름의 current 는 503 을 던진다', async () => {
 		const thrown = await pool.current({ name: 'never' }).then(
 			() => null,

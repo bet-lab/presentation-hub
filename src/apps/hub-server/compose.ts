@@ -3,11 +3,12 @@
 // 열고, 세대 풀(stage-build 의 GenerationPool)이 작업 공간마다 감시 빌드를 돌린다. 작업 공간의 메서드는 문을 먼저 한 번 연 뒤
 // 문이 돌려준 이름과 경로로 풀의 세대를 잇는다. 404 는 requireWorkspace 가, 503 은 풀의 current 가 던진다.
 import { openBakeDeck, openDeckWithMedia } from '../open-deck.server.ts';
+import { runAuthoring } from './authoring.server.ts';
 import { validateWriteCandidate, withValidatedWriteCandidate } from './validate-write.server.ts';
 import { join } from 'node:path';
 import { error } from '@sveltejs/kit';
 import { createNotifier } from '../../platform/notify.server.ts';
-import { liveBakeSettings, readHubSettings } from '../../platform/settings.server.ts';
+import { autoSaveDelay, liveBakeSettings, readHubSettings } from '../../platform/settings.server.ts';
 import { createWriteService, writeSettings } from '../../slices/content-landing/index.server.ts';
 import { captureMedia } from '../../platform/capture-server.server.ts';
 import { createBakeVerifier, createThumbnails } from '../../slices/capture/index.server.ts';
@@ -20,6 +21,7 @@ import {
 	deckCaptureDocument,
 	createGenerationPool,
 	createLiveBakes,
+	ensureInstalled,
 	embedTestPage,
 	generationSummary,
 	presentDocument,
@@ -112,7 +114,7 @@ export function capture(o: DeckPageInput, themes: string[]): Promise<Response> {
 export type WorkspaceShellJson = { workspace: { name: string }; generation: GenerationSummaryJson };
 
 export type HubApp = {
-	/** 라이브 한 곳에만 연결한 쓰기 서비스. 작업 공간을 지정하는 인자를 받지 않는다. */
+	/** 설정된 라이브와 이 허브가 관리하는 실험에만 연결한 쓰기 서비스. */
 	writes: ReturnType<typeof createWriteService>;
 	thumbnail(request: Request, target: ThumbnailTarget): Promise<Response>;
 	workspaceThumbnail(name: string, request: Request, target: ThumbnailTarget): Promise<Response>;
@@ -209,6 +211,21 @@ export function compose(env: NodeJS.ProcessEnv, building = false): HubApp {
 	const writes = createWriteService<CheckedCandidate>({ hubRoot, contentRoot }, {
 		readCheckout,
 		validate: (commit) => validateWriteCandidate(candidate(commit)),
+		experiments: {
+			prepare: async (root) => (await ensureInstalled(root, root, () => {}, true)) === null,
+			authoring: (commit, command) => runAuthoring({ ...candidate(commit), cacheDir, captureEngine: settings.captureEngine }, command),
+			delayMs: autoSaveDelay(env),
+			builds: {
+				pause: pool.pause,
+				resume: pool.resume,
+				errors: async (name) => {
+					if (!await gate.open(name)) return ['작업 공간을 열지 못했습니다.'];
+					const { lastBuild } = await pool.current({ name });
+					if (!lastBuild) return [];
+					return (lastBuild.ok ? lastBuild.themeErrors : lastBuild.errors).map((issue) => issue.message);
+				}
+			}
+		},
 		landing: {
 			withCandidate: (commit, use) => withValidatedWriteCandidate(candidate(commit), use),
 			publish: (checked, apply): Promise<boolean> => live.read((active) => active.publishValidated(checked.generation, apply))
@@ -311,13 +328,14 @@ export function compose(env: NodeJS.ProcessEnv, building = false): HubApp {
 		closeStreams: () => {
 			notifier.close();
 			pool.closeStreams();
+			void writes.close();
 			void pictures.close();
 			void live.close();
 		},
 		close: async () => {
 			notifier.close();
 			// 문을 먼저 닫는다(부르는 때에 닫힌다). 줄 서 있던 열기도 감시를 새로 시작하지 않는다
-			await Promise.all([writes.ready, pictures.close(), gate.close(), pool.close(), live.close()]);
+			await Promise.all([writes.close(), pictures.close(), gate.close(), pool.close(), live.close()]);
 		}
 	};
 }

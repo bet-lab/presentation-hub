@@ -57,11 +57,12 @@ type Options = {
 	watchMode?: WatchMode | undefined;
 };
 
-export function createGenerations(o: Options): Generations {
-	return createGenerationWatch(o).generations;
+export function createGenerations(o: Options, startBlocked = false) {
+	const watch = createGenerationWatch(o, startBlocked);
+	return { ...watch.generations, suspend: () => watch.pause(true), restart: () => watch.resume(true) };
 }
 
-/** 라이브만 반영 중 감시 빌드를 보류한다. 작업 공간에는 읽기와 감시만 내준다. */
+/** 라이브 반영과 실험의 따라잡기 중에는 새 빌드와 게시를 보류한다. */
 export function createGenerationWatch(o: Options, startBlocked = false) {
 	// 경로는 여기서 한 번 푼다. 빌더에는 실제 경로를 보내고, 진단의 경로는 주어진 꼴과 실제 경로 둘 다로 바꾼다
 	const request: BuildRequestJson = {
@@ -187,6 +188,13 @@ export function createGenerationWatch(o: Options, startBlocked = false) {
 	};
 	if (!startBlocked) start();
 
+	const stopWatching = () => {
+		for (const watcher of watchers) watcher.close();
+		for (const unhold of holds) unhold();
+		watchers.length = holds.length = 0;
+		contentWatch = undefined;
+	};
+
 	// 첫 빌드는 바로 시작한다. 그 뒤의 차례는 build-queue 가 정한다
 	const queue = createBuildQueue({ settleMs: SETTLE_MS, run: buildOnce });
 
@@ -204,8 +212,7 @@ export function createGenerationWatch(o: Options, startBlocked = false) {
 		},
 		close: async () => {
 			closed = true;
-			for (const watcher of watchers) watcher.close();
-			for (const unhold of holds) unhold();
+			stopWatching();
 			// 도는 빌더는 끝내고, 그 프로세스가 끝날 때까지 기다린다
 			stop.abort();
 			await queue.close();
@@ -213,8 +220,9 @@ export function createGenerationWatch(o: Options, startBlocked = false) {
 	};
 	return {
 		generations, snapshot,
-		async pause() {
+		async pause(detach = false) {
 			paused = true;
+			if (detach) stopWatching();
 			await queue.idle();
 			await cleanup;
 		},
@@ -230,7 +238,13 @@ export function createGenerationWatch(o: Options, startBlocked = false) {
 			confirmAdopted = pendingHub;
 			return lastBuild;
 		},
-		resume() {
+		resume(reattach = false) {
+			// 실험은 감시를 끈 동안 바뀐 파일을 전부 다시 읽는다. 앞 세대와 알림 연결은 유지한다.
+			if (reattach) {
+				if (closed || !paused) return;
+				if (!watchers.length) start();
+				pendingContent = true;
+			}
 			paused = false;
 			// 허브 변경은 내용 커밋으로 확인할 수 없다. 막 게시한 것과 같으면 덱 판정도 알림도 그대로 둔다.
 			if (confirmAdopted && !pendingContent) queue.changed();

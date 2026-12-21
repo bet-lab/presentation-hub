@@ -24,6 +24,14 @@ const DEFAULT_WATCH_LIMIT = 4;
 /** 감시 한도의 위 끝. 작업 공간 하나가 감시 둘(허브의 src/, 그 내용 뿌리)과 빌더 프로세스를 쓴다. 잘못 준 값이 기기를 막지 않게 한다 */
 const MAX_WATCH_LIMIT = 16;
 
+/** 타이머 범위를 넘는 값은 Node가 1ms로 줄이므로 기본 지연을 쓰도록 돌려보낸다. */
+export function autoSaveDelay(env: NodeJS.ProcessEnv): number | undefined {
+	const raw = env.HUB_AUTOSAVE_MS;
+	if (!raw || !/^[0-9]+$/.test(raw)) return undefined;
+	const ms = Number(raw);
+	return ms > 0 && ms <= 2_147_483_647 ? ms : undefined;
+}
+
 // 0 은 뜻이 없다(열자마자 제 것을 밀어내거나 아무것도 못 연다). 그래서 1 부터다
 const readWatchLimit = (raw: string | undefined): number => {
 	if (raw === undefined || !/^[0-9]+$/.test(raw)) return DEFAULT_WATCH_LIMIT;

@@ -8,7 +8,7 @@ export type { WriteTarget } from './checkout.server.ts';
 export type { WriteProgress } from './recovery.server.ts';
 export type { CommittedFile, FileChange, FileMode, WriteInspection, WriteReport } from './write.wire.ts';
 export { hubMain } from './command.server.ts';
-export { commandRepositoryId } from './command-checkout.server.ts';
+export { commandCheckout, commandRepositoryId, type CommandCheckout } from './command-checkout.server.ts';
 export {
 	HUB_COMMAND_VERSION,
 	HUB_COMMAND_VERSION_HEADER,
@@ -20,3 +20,15 @@ export {
 } from './command.wire.ts';
 export { landBranch, landCommit, resumeLand, mergeCommits, type LandPorts, type LandReport, type MergeReport } from './land.server.ts';
 export type { LandingPorts, PrepareLand } from './land-service.server.ts';
+export type { ExperimentPorts } from './experiment-service.server.ts';
+export {
+	HUB_EXPERIMENT_PATH, readExperimentCommand, readExperimentCommandResponse,
+	type ExperimentCommandJson, type ExperimentCommandResponseJson
+} from './command-experiment.wire.ts';
+export { createExperimentOwner, type ManagedExperiment, type ExperimentOwner, type ExperimentOwnerPorts } from './experiment-owner.server.ts';
+export { saveExperiment } from './experiment-save.server.ts';
+export { createExperimentWatch, type ExperimentWatch, type ExperimentWatchPorts } from './experiment-watch.server.ts';
+export {
+	catchupActive, inspectCatchup, recoverCatchup, startCatchup, resolveCatchup, saveCatchup, abortCatchup,
+	type CatchupReport, type CatchupItem
+} from './catchup.server.ts';

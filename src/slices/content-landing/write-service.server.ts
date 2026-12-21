@@ -4,6 +4,8 @@ import { join } from 'node:path';
 import { error } from '@sveltejs/kit';
 import { gitText } from '../../platform/git.server.ts';
 import { inWriteQueue } from '../../platform/write-queue.server.ts';
+import { experimentDisabled, experimentRequest, experimentUnknown } from './experiment-request.server.ts';
+import { createExperimentService, type ExperimentPorts } from './experiment-service.server.ts';
 import { commandVersion, createLanding, landDisabled, landRequest, landUnknown, type LandingPorts } from './land-service.server.ts';
 import type { WritePorts as BaseWritePorts } from './ports.ts';
 import { prepareWriter, type WriterCheckout } from './writer-guard.server.ts';
@@ -16,7 +18,10 @@ import { testFile, testPath, TEST_FILE_LIMIT } from './test-resource.server.ts';
 
 /** 조립 시점의 실제 경로만 받는다. 요청에서 실험이나 다른 작업 공간으로 바꿀 수 없다. */
 type Roots = { hubRoot: string; contentRoot: string };
-export type WritePorts<C extends { commit: string } = { commit: string }> = BaseWritePorts & { landing?: LandingPorts<C> };
+export type WritePorts<C extends { commit: string } = { commit: string }> = BaseWritePorts & {
+	landing?: LandingPorts<C>;
+	experiments?: ExperimentPorts;
+};
 type Options = { testResources: boolean; localOrigin?: string; building?: boolean };
 
 /** 정상과 읽기 전용은 기존대로 시작한다. 복구가 끝나지 않았을 때만 최초 게시를 막는다. */
@@ -50,10 +55,17 @@ export function createWriteService<C extends { commit: string }>(roots: Roots, p
 	const landing = createLanding(ports.landing);
 	const reader = createReviewReader(options.testResources);
 	const prepare = () => prepareWriter({ hubRoot: roots.hubRoot, contentRoot: roots.contentRoot }, ports);
+	const experiments = ports.experiments && createExperimentService(roots.hubRoot, ports, ports.experiments, (signal, save) => {
+		const failed = () => {
+			if (!signal.aborted) throw new Error('자동 저장을 마치지 못했습니다.');
+		};
+		return authorized((_, writer) => save(writer), failed, failed, signal);
+	});
 	const startup = options.building ? Promise.resolve(null) : inWriteQueue(async () => {
 		const writer = await prepare();
 		if ('message' in writer) return await pendingRecord(roots.contentRoot) ? undefined : null;
 		const tx = await openWriteTransaction(writer);
+		await experiments?.start(writer);
 		const recovery = await tx.recover();
 		if (recovery.problem !== null && recovery.problem !== 'external') return undefined;
 		return tx;
@@ -84,13 +96,14 @@ export function createWriteService<C extends { commit: string }>(roots: Roots, p
 	};
 
 	/** 모든 변경은 같은 큐에 한 번만 들어온다. 미완 반영에는 일반 복구보다 먼저 검사와 게시까지 묶은 복구가 필요하다. */
-	const authorized = async (
-		apply: (tx: WriteTransaction, writer: WriterCheckout) => Promise<Response>,
-		disabled: () => Response, unknown: () => Response
-	) => {
+	async function authorized<T>(
+		apply: (tx: WriteTransaction, writer: WriterCheckout) => Promise<T>,
+		disabled: () => T, unknown: () => T, signal?: AbortSignal
+	): Promise<T> {
 		const tx = await startup;
 		if (!tx) return disabled();
 		return inWriteQueue(async () => {
+			if (signal?.aborted) return disabled();
 			// 같은 이름의 다른 리포로 바뀌었으면 훅 설치 전부터 멈춘다. 시작 때 고정한 핸들만 사용한다.
 			await tx.inspect();
 			const writer = await prepare();
@@ -102,7 +115,7 @@ export function createWriteService<C extends { commit: string }>(roots: Roots, p
 				reader.invalidate();
 			}
 		}).catch(unknown);
-	};
+	}
 
 	const write = (apply: (tx: WriteTransaction, recovery: WriteReport) => Promise<Response>) =>
 		authorized(async (tx) => {
@@ -115,7 +128,16 @@ export function createWriteService<C extends { commit: string }>(roots: Roots, p
 	const land = async (request: Request) => {
 		const command = await landRequest(request, options.localOrigin);
 		if (command instanceof Response) return command;
-		return authorized((tx, writer) => landing.apply(command, writer, tx), landDisabled, landUnknown);
+		return authorized((tx, writer) => landing.apply(command, writer, tx,
+			experiments && ((input) => experiments.prepareLand(writer, input))
+		), landDisabled, landUnknown);
+	};
+
+	const experiment = async (request: Request) => {
+		const command = await experimentRequest(request, options.localOrigin);
+		if (command instanceof Response) return command;
+		if (!experiments) return experimentDisabled();
+		return authorized((_, writer) => experiments.apply(writer, command), experimentDisabled, experimentUnknown);
 	};
 
 	/** 외부 수정은 같은 HEAD와 모든 경로·모드·바이트가 확인한 판에 맞을 때만 처리한다. */
@@ -166,5 +188,9 @@ export function createWriteService<C extends { commit: string }>(roots: Roots, p
 		});
 	};
 
-	return { ready, review, testResource, commandVersion, land, startPublication };
+	const close = async () => {
+		await ready;
+		await experiments?.close();
+	};
+	return { ready, review, testResource, commandVersion, land, experiment, startPublication, close };
 }

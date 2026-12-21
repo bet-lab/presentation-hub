@@ -16,6 +16,9 @@ export type GenerationPool = {
 	 * 감시를 닫다 던지면 그 감시를 기억하고 던진다. 그 이름의 다음 stop 과 풀의 close 가 다시 닫는다
 	 */
 	stop(o: { name: string }): Promise<void>;
+	/** 따라잡기가 끝날 때까지 다시 열어도 감시 빌드를 시작하지 않는다. */
+	pause(name: string): Promise<void>;
+	resume(name: string): Promise<void>;
 	/**
 	 * 그 이름의 첫 빌드를 기다린 뒤 마지막으로 성공한 세대와 마지막 빌드 시도의 결과를 준다.
 	 * 시작하지 않은 이름이거나 기다리는 사이에 멈춘 이름이면 503 을 던진다(연 직후에 다른 요청이 그 이름을 밀어냈다.
@@ -33,7 +36,7 @@ export type GenerationPool = {
 	close(): Promise<void>;
 };
 
-type Running = { generations: Generations; notifier: Notifier };
+type Running = { generations: ReturnType<typeof createGenerations>; notifier: Notifier };
 
 /** 시작하지 않았거나 멈춘 작업 공간의 세대를 청했다 */
 const STOPPED = '작업 공간의 감시가 멈췄습니다. 화면을 다시 읽으면 이어집니다';
@@ -43,6 +46,9 @@ const CLOSED = '허브가 끝나는 중이라 작업 공간의 감시를 시작�
 
 export function createGenerationPool(o: { settings: { hubRoot: string; cacheDir: string }; builderJs: string }): GenerationPool {
 	const running = new Map<string, Running>();
+	// 감시 한도에서 밀려난 이름과 아직 열지 않은 이름도 충돌 중일 수 있다.
+	const paused = new Set<string>();
+	const stopping = new Map<string, Promise<void>>();
 	/** 닫기가 던진 감시. 이름의 표에서는 빠졌지만 감시가 남아 있을 수 있어, 그 이름의 다음 stop 과 풀의 close 가 다시 닫는다 */
 	const unclosed = new Map<string, Generations[]>();
 	let closed = false;
@@ -75,7 +81,7 @@ export function createGenerationPool(o: { settings: { hubRoot: string; cacheDir:
 					settings: { hubRoot: o.settings.hubRoot, contentRoot, cacheDir: o.settings.cacheDir },
 					builderJs: o.builderJs,
 					onBuild: (event) => notifier.publish(buildNotice(event))
-				});
+				}, paused.has(name));
 				running.set(name, { generations, notifier });
 				return { ok: true };
 			} catch (cause) {
@@ -83,7 +89,24 @@ export function createGenerationPool(o: { settings: { hubRoot: string; cacheDir:
 				return { ok: false, message: cause instanceof Error ? cause.message : String(cause) };
 			}
 		},
-		stop: ({ name }) => stop(name),
+		stop: async ({ name }) => {
+			const done = stop(name);
+			stopping.set(name, done);
+			try {
+				await done;
+			} finally {
+				stopping.delete(name);
+			}
+		},
+		pause: async (name) => {
+			paused.add(name);
+			await stopping.get(name);
+			if (unclosed.has(name)) await stop(name);
+			await running.get(name)?.generations.suspend();
+		},
+		resume: async (name) => {
+			if (paused.delete(name)) running.get(name)?.generations.restart();
+		},
 		current: async ({ name }) => {
 			const workspace = running.get(name);
 			if (workspace === undefined) error(503, STOPPED);
