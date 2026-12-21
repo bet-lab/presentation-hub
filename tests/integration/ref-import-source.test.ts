@@ -192,6 +192,42 @@ it('배치와 동명이인의 판정을 나누고 로컬·URL 매체를 검증�
 	expect(await readdir(f.root)).toEqual(['.git']);
 });
 
+it('부분 가져오기는 고른 한 자리를 원본 순서에 넣고, 묶음 전체만 원본 구성으로 교체한다', async ({ onTestFinished }) => {
+	const temp = await tempDir('ph-import-members-');
+	onTestFinished(temp.cleanup);
+	const f = await fixture(temp.dir);
+	const early = { ...site, slug: 'early', tags: { ...site.tags, section: 'one' } };
+	const late = { ...site, slug: 'late' };
+	await f.write([early, site, late]);
+	const initial = overlay(f.files, (await f.plan()).files);
+	const [set] = library(initial).sets;
+	const path = 'library/sets/' + set.id + '.json';
+	const [first, middle, last] = set.members;
+	const one = overlay(f.files, (await f.plan({ item: 'late' })).files);
+	expect(library(one).sets[0].members).toEqual([last]);
+	const others = [first, { ...last, note: '전' }, { ...first, note: '중간' }, { ...last, note: '후' }];
+	const edited = overlay(initial, [{ path, text: JSON.stringify({ ...set, members: others }) }]);
+	const select = { item: 'north/ref-glow' };
+	const inserted = overlay(edited, (await f.plan(select, edited)).files);
+	expect(library(inserted).sets[0].members).toEqual([first, middle, ...others.slice(1)]);
+
+	await f.write([{ ...site, tags: early.tags }, early, late]);
+	const changed = await f.plan(select, inserted);
+	const moved = overlay(inserted, changed.files);
+	const updated = { item: middle.item, note: '먼저' };
+	expect(library(moved).sets[0].members).toEqual([updated, ...others]);
+	expect((await f.plan(select, moved)).files).toEqual(changed.files);
+	const full = overlay(moved, (await f.plan({ set: 'sky' }, moved)).files);
+	expect(library(full).sets[0].members).toEqual([updated, first, last]);
+
+	// 원본에서 빠진 항목의 두 자리도 남기고, 앞선 항목의 첫 자리만 순서 비교에 쓴다.
+	await f.write([early, site]);
+	const restored = overlay(moved, (await f.plan(select, moved)).files);
+	expect(library(restored).sets).toEqual(library(inserted).sets);
+	const foreign = { ...set, created: { ...set.created, how: '다른 곳' }, members: others };
+	await expect(f.plan(select, overlay(edited, [{ path, text: JSON.stringify(foreign) }]))).rejects.toThrow(/다른 묶음/);
+});
+
 it('실행 없이 중첩된 가져오기, 배열 조립, 표지 번호, 제목 정렬을 읽으며 미등록 파일은 읽지 않는다', async ({ onTestFinished }) => {
 	const temp = await tempDir('ph-import-expressions-');
 	onTestFinished(temp.cleanup);
