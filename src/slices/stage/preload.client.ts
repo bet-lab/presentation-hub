@@ -51,9 +51,9 @@ type Entry = { users: number; stop: AbortController; ready: Promise<void> };
 export function createPreloads(doc: Document, resolve: (ref: string) => string) {
 	const entries = new Map<string, Entry>();
 	return async (target: HTMLElement, refs: readonly string[], mode: Mode, signal: AbortSignal): Promise<void> => {
-		// 이미 장면이 붙인 요소의 해독·시각 탐색은 장면의 ready와 update가 기다린다.
+		// followClip이 src 연결 순서를 기다리는 동안에도 해독·탐색은 장면의 ready와 update가 맡는다.
 		const drawn = new Set([...target.querySelectorAll<HTMLImageElement | HTMLVideoElement>('img,video')]
-			.flatMap((el) => [el.getAttribute('src'), el.src, el.currentSrc]));
+			.flatMap((el) => [el.getAttribute('src'), el.src, el.currentSrc, el.dataset.phQueuedSrc]));
 		const urls = new Set(refs.map(resolve));
 		const pending: Promise<boolean>[] = [];
 		for (const url of urls) {

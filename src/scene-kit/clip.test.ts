@@ -76,10 +76,13 @@ it('같은 영상을 여는 동안에만 다음 연결을 미루고, 내려간 �
 	const videos = Array.from({ length: 3 }, loadingVideo);
 	const [first, second, gone] = videos.map((video) => followClip(video, 'same.mp4'));
 	expect(videos.map((video) => video.getAttribute('src'))).toEqual(['same.mp4', null, null]);
+	expect(videos.map((video) => video.dataset.phQueuedSrc)).toEqual([undefined, 'same.mp4', 'same.mp4']);
 	gone.stop();
+	expect(videos[2].dataset.phQueuedSrc).toBeUndefined();
 	first.stop();
 	await first.read;
 	expect(videos.map((video) => video.getAttribute('src'))).toEqual([null, 'same.mp4', null]);
+	expect(videos[1].dataset.phQueuedSrc).toBeUndefined();
 	Object.defineProperty(videos[1], 'error', { value: { code: 2 } });
 	videos[1].dispatchEvent(new Event('error'));
 	await expect(second.read).rejects.toThrow('영상을 읽지 못했다');
