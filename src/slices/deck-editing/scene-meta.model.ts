@@ -1,4 +1,5 @@
 // 장면 메타 가운데 덱 검사가 쓰는 것: 장면 id, 판, 선언한 칸. 칸의 종류마다 클래스가 따로다.
+import type { Progress } from './progress.values.ts';
 import type { SceneId } from './deck-id.values.ts';
 import type { Choices, FieldName, NumberBounds } from './props.values.ts';
 import type { SceneVersion } from './version.values.ts';
@@ -69,13 +70,23 @@ export class DeclaredField {
 	) {}
 }
 
+export class CanContinue {
+	declare private readonly nominal: void;
+}
+
+export class CannotContinue {
+	declare private readonly nominal: void;
+}
+
 export class SceneMeta {
 	declare private readonly nominal: void;
 	constructor(
 		readonly id: SceneId,
 		readonly version: SceneVersion,
 		/** 선언한 차례다 */
-		readonly fields: readonly DeclaredField[]
+		readonly fields: readonly DeclaredField[],
+		readonly continuation: CanContinue | CannotContinue,
+		readonly defaults: readonly Progress[]
 	) {}
 }
 

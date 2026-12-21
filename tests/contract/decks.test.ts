@@ -1,9 +1,6 @@
-// 덱 계약. 덱을 읽는 슬라이스는 저마다 parser 를 가지므로, 받아야 할 덱 모음(decks/accept/)을 모두 받는지 여기서 함께 본다.
-// deck-catalog 가 파일을 열고 deck-editing 이 읽기와 쓰기를 검사한다. timeline 이 그 덱을 JSON 으로 건네받아(창 사이 메시지처럼
-// 한 번 글로 썼다 읽는다) 정지 자리로 편다.
-// 거절해야 할 모음(decks/reject/)은 deck-catalog 의 통합 시험이 덱마다 규칙과 자리를 단언하고, 편집기의 쓰기 검사가
-// 함께 쓴다. 두 parser 는 같은 꼴을 따로 적으므로, 여기서는 모음의 덱마다 timeline 이 제가 맡는 규칙(판, 꼴, 멈춤점)에서
-// deck-catalog 와 같은 규칙과 자리로 거절하는지(그 규칙에 걸리지 않으면 받는지) 본다.
+// 파일을 여는 deck-catalog와 저장·편집은 deck-editing의 같은 검사로 판정한다.
+// timeline은 전달받은 JSON의 판·꼴·멈춤점 규칙을 따로 검사하므로 오류 이름과 자리까지 견준다.
+// 구간 이동 전후에는 허브 메시지와 무대 양쪽을 거쳐 실제 전환의 짝과 경고를 확인한다.
 // 덱과 장면 메타(decks/scenes.json)는 이 시험을 위해 지은 것이다. 시험이 만드는 것은 모두 리포 밖 임시 폴더에 둔다.
 import { mkdir, readdir, readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
@@ -11,7 +8,9 @@ import { fileURLToPath } from 'node:url';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { openDeck } from '../../src/apps/decks.server.ts';
 import type { FieldJson, SceneMetaListJson } from '../../src/slices/deck-catalog/index.server.ts';
-import { duplicateDeck, formatDeck, openDeckText, validateDeck } from '../../src/slices/deck-editing/index.ts';
+import { applyEdit, duplicateDeck, formatDeck, openDeckText, validateDeck, type DeckJson } from '../../src/slices/deck-editing/index.ts';
+import { deckMessage } from '../../src/slices/scene-catalog/index.ts';
+import { readExpanderInput, readHubMessage, readPlan } from '../../src/slices/stage/index.ts';
 import { expandDeck, type JsonValue } from '../../src/slices/timeline/index.ts';
 import { tempDir } from '../helpers/build.ts';
 
@@ -63,8 +62,12 @@ beforeAll(async () => {
 	reject = [];
 	for (const { name, text } of await readCollection('reject')) {
 		const read = parsed(text);
-		if (read === null) continue;
-		// 폴더 이름과의 비교는 deck-catalog 만 하므로, 덱을 제 id 의 폴더에 두어 deck-catalog 의 판정에서 그 비교를 뺀다.
+		if (read === null) {
+			expect(openDeckText({ id: name.replace('--', '-'), text }, scenes), name)
+				.toMatchObject({ ok: false, errors: [{ rule: 'deck-shape', path: '' }] });
+			continue;
+		}
+		// timeline에는 폴더 이름이 들어가지 않는다. 덱을 제 id의 폴더에 두어 파일 이름과의 비교를 뺀다.
 		// id 가 덱 id 꼴이 아니면 <규칙>-<설명> 폴더에 둔다(그 덱은 꼴 검사에서 거절된다)
 		const own = typeof read.deck === 'object' && read.deck !== null && !Array.isArray(read.deck) ? read.deck['id'] : undefined;
 		const folder = typeof own === 'string' && DECK_ID.test(own) ? own : name.replace('--', '-');
@@ -76,6 +79,22 @@ beforeAll(async () => {
 afterAll(async () => {
 	await content?.cleanup();
 });
+
+function projectDeck(deck: DeckJson) {
+	const message = deckMessage(1, {
+		id: '0123456789abcdef', player: '/g/0123456789abcdef/player.html', playerFiles: ['assets/_player-a.js'],
+		scenes: {}, themes: {}, sceneMetas: scenes
+	}, deck, 0);
+	const read = readHubMessage(structuredClone(message), 'http://hub.test/g/fedcba9876543210/player.html');
+	if (!('source' in read)) throw new Error('무대가 덱 메시지를 받지 못했다');
+	expect(read.source).toMatchObject({ deck, sceneMetas: scenes });
+	const input = readExpanderInput(read.source.deck, read.source.sceneMetas);
+	if (!('deck' in input)) throw new Error(input.detail.text);
+	const timeline = expandDeck(input.deck, input.scenes);
+	if ('errors' in timeline) throw new Error(JSON.stringify(timeline.errors));
+	expect(readPlan(timeline)).not.toHaveProperty('detail');
+	return timeline;
+}
 
 const kinds = (field: FieldJson): string[] => (field.kind === 'list' ? ['list', ...kinds(field.item)] : [field.kind]);
 
@@ -106,11 +125,46 @@ describe('덱 계약', () => {
 			expect(validateDeck(deck, { id: folder, scenes }), name).toEqual(opened);
 			const original = name.replace('--', '-');
 			const rejected = validateDeck(deck, { id: original, scenes });
-			expect(rejected.ok, name).toBe(false);
+			expect(rejected, name).toMatchObject({
+				ok: false, errors: expect.arrayContaining([expect.objectContaining({ rule: name.split('--')[0] })])
+			});
 			if (name === 'deck-shape--id-differs-from-folder') {
 				expect(rejected).toMatchObject({ errors: [{ path: '/id' }] });
 			}
 		}
+	});
+
+	it('제목만 바꿔 다시 열면 누락 장면·모르는 전환·짝 없는 이어 가기까지 보존하고 역연산이 원문을 복원한다', async () => {
+		for (const { id, text } of accept) {
+			const opened = await openDeck({ contentRoot: content.dir, id, scenes });
+			if (!opened.ok) throw new Error(id);
+			const changed = applyEdit(opened.deck, { kind: 'setDeck', title: '제목 변경' }, scenes);
+			if (!changed.ok) throw new Error(JSON.stringify(changed.errors));
+			const reopened = openDeckText({ id, text: formatDeck(changed.deck) }, scenes);
+			expect(reopened, id).toEqual({ ...opened, deck: { ...opened.deck, title: '제목 변경' } });
+			if (!reopened.ok) throw new Error(id);
+			const plan = projectDeck(reopened.deck);
+			if (id === 'continue-without-source') {
+				expect(plan.segments[1]).toMatchObject({ continueFrom: null, warnings: [expect.stringContaining('solo')] });
+			}
+			const original = applyEdit(reopened.deck, changed.inverse, scenes);
+			if (!original.ok) throw new Error(JSON.stringify(original.errors));
+			expect(formatDeck(original.deck), id).toBe(text);
+		}
+	});
+
+	it('이어 갈 원본을 뒤로 옮기면 경고가 붙고 되돌리면 정지 자리와 짝을 되찾는다', async () => {
+		const opened = await openDeck({ contentRoot: content.dir, id: 'nine-stops', scenes });
+		if (!opened.ok) throw new Error(JSON.stringify(opened.errors));
+		const moved = applyEdit(opened.deck, { kind: 'move', id: 'river-a', index: 3 }, scenes);
+		if (!moved.ok) throw new Error(JSON.stringify(moved.errors));
+		expect(moved.deck.segments[2]).toMatchObject({ id: 'river-b', enter: { kind: 'continue' } });
+		expect(projectDeck(moved.deck).segments[2]).toMatchObject({ continueFrom: null, warnings: [expect.stringContaining('river')] });
+		const restored = applyEdit(moved.deck, moved.inverse, scenes);
+		if (!restored.ok) throw new Error(JSON.stringify(restored.errors));
+		const plan = projectDeck(restored.deck);
+		expect(plan.segments[3]).toMatchObject({ continueFrom: 0, warnings: [] });
+		expect(plan).toStrictEqual(projectDeck(opened.deck));
 	});
 
 	it('accept/ 의 모든 덱을 deck-catalog 와 timeline 이 받는다', async () => {

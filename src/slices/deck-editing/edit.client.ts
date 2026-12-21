@@ -1,0 +1,85 @@
+// 탭 안의 편집 세션. 한 동작마다 이전 덱을 되살리는 역연산을 스택에 쌓는다.
+// 파일·클립보드·장면 메타는 JSON으로 받고, 역연산은 저장하거나 다른 탭에 전송하지 않는다.
+import { parseDeck, readSceneMetas, revision, type DeckIssueJson } from './deck.wire.ts';
+import { decideEdit } from './edit.decide.ts';
+import { Changed } from './edit.model.ts';
+import { readEdit, refusalJson } from './edit.wire.ts';
+import { formatDeck, type BeatJson, type DeckJson, type JsonObject, type SegmentJson, type TransitionJson } from './format.wire.ts';
+import type { SceneMetaListJson } from './ports.ts';
+
+export type ClipJson = { deckId: string; segments: SegmentJson[] };
+export type EditJson =
+	| { kind: 'insert'; index: number; id: string; scene: string; seed: number; props: JsonObject }
+	| { kind: 'move'; id: string; index: number }
+	| { kind: 'duplicate'; index: number; ids: string[]; parts: string[]; clip: ClipJson }
+	| { kind: 'remove' | 'unlinkPart'; id: string }
+	| { kind: 'split'; id: string; at: number; newId: string; part?: string }
+	| { kind: 'setProps'; id: string; props: JsonObject }
+	| { kind: 'swapScene'; id: string; scene: string }
+	| { kind: 'setBeats'; id: string; beats: BeatJson[] }
+	| { kind: 'setRange'; id: string; range: [number, number] | null }
+	| { kind: 'setEnter'; id: string; enter: TransitionJson | null }
+	| { kind: 'setNotes'; id: string; notes: string | null }
+	| { kind: 'setFrame'; id: string; source?: string | null; pageFrame?: false | null }
+	| { kind: 'setDeck'; title?: string; canvas?: DeckJson['canvas']; theme?: string; pageFrame?: boolean | null };
+
+export type InverseJson = { kind: 'restore'; deck: Readonly<Record<string, unknown>>; expected: string };
+type Failure = { ok: false; errors: DeckIssueJson[] };
+type Applied = { ok: true; deck: DeckJson; inverse: InverseJson; warnings: DeckIssueJson[] };
+
+/** 선택을 복사한 시점의 덱 순서를 보존한다. 붙일 때는 대상 덱의 장면 선언으로 다시 읽는다. */
+export function copySegments(deck: DeckJson, ids: readonly string[]): { ok: true; clip: ClipJson } | Failure {
+	const selected = new Set(ids);
+	const segments = deck.segments.filter((segment) => selected.has(segment.id));
+	if (!ids.length || selected.size !== ids.length || segments.length !== ids.length) {
+		return { ok: false, errors: [{ rule: 'invalid-selection', path: '/ids', message: '덱에서 복사할 구간을 겹치지 않게 고른다' }] };
+	}
+	const clip: ClipJson = JSON.parse(JSON.stringify({ deckId: deck.id, segments }));
+	return { ok: true, clip };
+}
+
+/** 받은 덱과 연산을 수정하지 않는다. 복사 원본은 id와 part 교체 전에 한 번 더 본다. */
+export function applyEdit(deck: DeckJson, op: EditJson | InverseJson, scenes: SceneMetaListJson): Applied | Failure {
+	const metas = readSceneMetas(scenes);
+	const source = parseDeck(deck, { id: deck.id, scenes: metas });
+	if (!source.ok) return source;
+	const command = readEdit(op, metas, (clip) => {
+		const copied = parseDeck({ ...source.deck, id: clip.deckId, segments: clip.segments }, { id: clip.deckId, scenes: metas });
+		return copied.ok ? revision(copied.deck) : copied;
+	}, (expected) => expected === formatDeck(source.deck));
+	if ('errors' in command) return command;
+	const result = decideEdit(revision(source.deck), command, metas);
+	if (!(result instanceof Changed)) return refusalJson(result);
+	const next = parseDeck(result.candidate.data, { id: deck.id, scenes: metas });
+	if (!next.ok) return next;
+	// 공통 검사를 통과한 뒤에만 직렬화한다. 입력 칸·복사 원본과 분리하고, 늦은 역연산은 이 판과 대조한다.
+	const expected = formatDeck(next.deck);
+	const committed: DeckJson = JSON.parse(expected);
+	const previous: InverseJson['deck'] = JSON.parse(JSON.stringify(result.inverse.original.data));
+	return { ...next, deck: committed, inverse: { kind: 'restore', deck: previous, expected } };
+}
+
+export type EditHistory = { deck: DeckJson; past: readonly InverseJson[]; future: readonly InverseJson[] };
+type Completed = { ok: true; history: EditHistory; warnings: DeckIssueJson[] };
+type HistoryResult = Completed | Failure;
+
+export const startHistory = (deck: DeckJson): EditHistory => ({ deck, past: [], future: [] });
+
+export function edit(state: EditHistory, op: EditJson, scenes: SceneMetaListJson): HistoryResult {
+	const result = applyEdit(state.deck, op, scenes);
+	if (!result.ok) return result;
+	return { ok: true, history: { deck: result.deck, past: [...state.past, result.inverse], future: [] }, warnings: result.warnings };
+}
+
+function step(state: EditHistory, scenes: SceneMetaListJson, from: 'past' | 'future'): HistoryResult {
+	const op = state[from].at(-1);
+	if (!op) return { ok: false, errors: [{ rule: 'empty-history', path: '', message: '이 방향으로 더 이동할 편집 이력이 없다' }] };
+	const result = applyEdit(state.deck, op, scenes);
+	if (!result.ok) return result;
+	const other = from === 'past' ? 'future' : 'past';
+	const history = { ...state, deck: result.deck, [from]: state[from].slice(0, -1), [other]: [...state[other], result.inverse] };
+	return { ok: true, history, warnings: result.warnings };
+}
+
+export const undo = (state: EditHistory, scenes: SceneMetaListJson): HistoryResult => step(state, scenes, 'past');
+export const redo = (state: EditHistory, scenes: SceneMetaListJson): HistoryResult => step(state, scenes, 'future');

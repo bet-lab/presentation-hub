@@ -2,6 +2,8 @@
 // 찾은 것은 규칙 이름, 파일 안의 자리(JSON 포인터), 덱을 쓰는 사람이 고칠 수 있는 한국어 글로 돌려준다.
 // 파일 꼴의 타입(DeckJson)은 format.wire.ts 가 적고, 여기 schema 가 낸 값이 그 타입에 맞는지는 덱 목록의 포트 대입과 계약 시험이 본다.
 import * as v from 'valibot';
+import { Entry, Revision } from './edit.model.ts';
+import { Fields } from './edit.values.ts';
 import { checkDeck } from './check.decide.ts';
 import {
 	DeckId,
@@ -56,7 +58,7 @@ import {
 } from './issue.model.ts';
 import { Canvas, Millis, Progress, ProgressRange, Seed, type Position } from './progress.values.ts';
 import { Choices, FieldName, NumberBounds, isJsonObject, MAX_NESTING, Props, scanValue, TransitionParams, type JsonObject, type JsonValue, type PropPath } from './props.values.ts';
-import { BeatField, VariantField, ColorField, ListField, MediaField, NumberField, SelectField, TextField, DeclaredField, SceneMeta, SceneMetas, VariantCase, type Field } from './scene-meta.model.ts';
+import { CanContinue, CannotContinue, BeatField, VariantField, ColorField, ListField, MediaField, NumberField, SelectField, TextField, DeclaredField, SceneMeta, SceneMetas, VariantCase, type Field } from './scene-meta.model.ts';
 import { DECK_UPGRADES, upgradeDeck } from './upgrade.decide.ts';
 import { DeckDocument, DeckVersion, SceneVersion } from './version.values.ts';
 
@@ -311,6 +313,17 @@ const deckOf = (raw: ReadDeckJson): Deck =>
 		raw.segments.map(segmentOf)
 	);
 
+/** 검사를 마친 구간과 파일 원본을 짝지어 편집기로 보낸다. */
+export const revision = (raw: ReadDeckJson): Revision => {
+	const deck = deckOf(raw);
+	const entries = deck.segments.map((segment, index) => {
+		const row = raw.segments[index];
+		if (!row) throw new Error('읽은 구간과 파일의 구간 수가 다르다');
+		return new Entry(segment, new Fields(row));
+	});
+	return new Revision(deck.id, new Fields(raw), entries);
+};
+
 // ---------- 찾은 것을 JSON 으로 ----------
 
 const segmentAt = (at: Position): (string | number)[] => ['segments', at.index];
@@ -421,7 +434,7 @@ export function readDeck(text: string, o: { id: string; scenes: SceneMetas; step
 	return parseDeck(json, o);
 }
 
-function parseDeck(json: unknown, o: { id: string; scenes: SceneMetas; steps?: UpgradeSteps | undefined }): ReadDeckResult {
+export function parseDeck(json: unknown, o: { id: string; scenes: SceneMetas; steps?: UpgradeSteps | undefined }): ReadDeckResult {
 	if (!isJsonObject(json)) return rejected([issue('deck-shape', [], '덱 파일은 JSON 객체 하나다')]);
 	const doc = DeckDocument.parse(json);
 	if (doc instanceof InvalidValue) return rejected([issue('deck-shape', ['v'], `판(v)은 0 이상의 정수다. 지금 판은 ${CURRENT} 이다`)]);
@@ -576,7 +589,9 @@ export function readSceneMetas(data: unknown): SceneMetas {
 			new SceneMeta(
 				mustMeta(SceneId.parse(raw.id), `장면 id ${JSON.stringify(raw.id)}`),
 				mustMeta(SceneVersion.parse(raw.version), `장면 ${raw.id} 의 판`),
-				declaredFields(raw.fields)
+				declaredFields(raw.fields),
+				raw.continuable ? new CanContinue() : new CannotContinue(),
+				(raw.beats ?? []).map((at) => mustMeta(Progress.parse(at), '기본 멈춤점이 범위를 벗어났다'))
 			)
 	);
 	if (new Set(scenes.map((s) => s.id.text)).size !== scenes.length) throw bad('같은 장면 id 가 두 번 있다');
