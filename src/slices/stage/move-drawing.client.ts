@@ -561,22 +561,33 @@ export function createMoveDrawing(o: MoveDrawingOptions): MoveDrawing {
 			if (work.removed.has(i) || kept?.segments.has(i) === true || work.loads.has(i)) continue;
 			startLoad(work, segmentDraw);
 		}
-		const wanted = new Set(work.draws.map((d) => d.segment.index.value));
-		if (kept?.segments.has(index) !== true && !work.removed.has(index)) {
-			const fresh = work.loads.get(index)?.fresh;
-			if (fresh === undefined || fresh === null) {
-				// 뒤 청크를 기다리는 중에도 이미 보이는 앞 장면은 기준 화면에 세운다.
-				if (work.morph === null || kept === null) return;
-			} else if ('error' in fresh) {
-				work.morph?.failed(fresh.error, index);
-				if (work.morph !== null) work.removed.add(index);
-				// 지금 구간을 불러오지 못했으면 화면을 바꾸지 않는다(그리던 화면이 남는다)
-				dropLoads(work, () => false);
-				recordFailure(work, errorMessage(fresh.error), `${segmentLabel(work, index)}: ${errorMessage(fresh.error)}`);
-				trySettle(work);
+		const needsCurrent = !kept?.segments.has(index) && !work.removed.has(index);
+		const current = work.loads.get(index)?.fresh;
+		if (needsCurrent && current && 'error' in current) {
+			work.morph?.failed(current.error, index);
+			if (work.morph !== null) work.removed.add(index);
+			// 지금 구간을 불러오지 못했으면 화면을 바꾸지 않는다(그리던 화면이 남는다)
+			dropLoads(work, () => false);
+			recordFailure(work, errorMessage(current.error), `${segmentLabel(work, index)}: ${errorMessage(current.error)}`);
+			trySettle(work);
+			return;
+		}
+		// 연타하면 보이는 구간과 모핑의 출발 구간이 다르다. 출발 그림이 없는 동안에는
+		// 도착 그림만 투명하게 올리거나, 남겨 둔 화면과 그 입력을 먼저 거두지 않는다.
+		const leaving = work.morph === null ? undefined : work.draws.find((d) => d.visibility instanceof LeavingLayer);
+		const source = leaving && kept?.segments.get(leaving.segment.index.value);
+		if (leaving && source === undefined) {
+			const from = leaving.segment.index.value;
+			const fresh = work.loads.get(from)?.fresh;
+			if (!fresh || work.removed.has(from)) return;
+			if ('error' in fresh) {
+				failUnplaced(work, leaving, fresh.error);
 				return;
 			}
 		}
+		// 뒤 청크를 기다리는 중에도 이미 보이는 앞 장면은 기준 화면에 세운다.
+		if (needsCurrent && !current && (!source || source.input.phase.name === 'idle')) return;
+		const wanted = new Set(work.draws.map((d) => d.segment.index.value));
 		let target: Screen;
 		if (kept === null) {
 			o.release();
@@ -779,14 +790,15 @@ export function createMoveDrawing(o: MoveDrawingOptions): MoveDrawing {
 	};
 
 	// 새 이동도 쓰는 구간이면 청크와 스타일을 다시 받지 않는다. 앞 신호를 끊은 뒤에만 begin 으로 앞 이동을 취소한다.
-	// 끝나는 쪽은 그때의 소유자가 마지막으로 받은 프레임을 그린다. 다른 덱·테마나 이미 실패한 일은 넘기지 않는다.
+	// 끝나는 쪽은 그때의 소유자가 마지막으로 받은 프레임을 그린다. 앞 구간이 실패했어도 같은 이동의 도착 청크는 이어 쓴다.
 	let last: MoveWork | null = null;
-	const takeLoads = (showing: Showing, frame: Frame): Map<number, Loading> => {
+	const takeLoads = (showing: Showing, frame: Frame, move: number): Map<number, Loading> => {
 		const loads = new Map<number, Loading>();
 		const previous = last;
 		const current = stopAt(showing.plan, frame.stop);
 		if (previous === null || previous.showing !== showing || aborted(previous) || current === null ||
-			!previous.chosen.is(showing.chosen) || previous.failure !== null) return loads;
+			!previous.chosen.is(showing.chosen) || previous.removed.has(current.segment.value)) return loads;
+		if (previous.failure !== null && previous.move !== move) return loads;
 		for (const [index, load] of previous.loads) {
 			if (load.used || load.fresh === null || (load.fresh !== undefined && 'error' in load.fresh)) continue;
 			const leaving = frame.transition instanceof Transition && frame.transition.from.value === index;
@@ -832,7 +844,7 @@ export function createMoveDrawing(o: MoveDrawingOptions): MoveDrawing {
 				? last.failure
 				: null;
 			const removed = failed === null ? new Set<number>() : new Set(last?.removed);
-			const loads = takeLoads(showing, frame);
+			const loads = takeLoads(showing, frame, move);
 			const job = o.begin();
 			const morph = beginTransition(showing, frame, move, job);
 			const work: MoveWork = {

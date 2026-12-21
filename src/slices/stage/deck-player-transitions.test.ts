@@ -600,3 +600,125 @@ describe('모핑 준비와 도착 준비의 범위', () => {
 		expect(stops(h.replies)).toEqual([]);
 	});
 });
+
+/** 첫 화면은 보이지만 중간과 도착 구간은 아직 청크를 받지 못한 상태에서 두 번 넘긴다. */
+async function rapidMorph() {
+	const second = morph.segments[1];
+	if (!second) throw new Error('둘째 구간이 필요하다');
+	const timeline: TimelineJson = {
+		...FLOW,
+		segments: [...FLOW.segments, { ...second, id: 'third', scene: 'c', props: { title: '셋' } }],
+		stops: [...FLOW.stops, { segment: 2, at: 0, progress: 0, dur: 1000, ease: 'linear', autoAfter: null, pageFrame: null }]
+	};
+	const middle = deferred<void>();
+	const destination = deferred<void>();
+	const names = ['a', 'b', 'c'];
+	const h = start({
+		heldFrames: true, playback: fakePlayback({ flowing: true }), expandDeck: () => timeline,
+		chunks: Object.fromEntries(names.map((name) => [abs(`${GEN}/scenes/${name}.js`), fakeScene(name)])),
+		chunk: (url, real) => {
+			if (url.endsWith('/b.js')) return middle.promise.then(() => real);
+			if (url.endsWith('/c.js')) return destination.promise.then(() => real);
+		}
+	});
+	h.send(deckMessage(1, { scenes: Object.fromEntries(names.map((name) => [
+		name, { js: `${GEN}/scenes/${name}.js`, css: [`${GEN}/assets/${name}.css`] }
+	])) }));
+	await flush();
+	const first = themeRoot(h.root);
+	h.send(key('ArrowRight'));
+	await flush();
+	h.send(key('ArrowRight'));
+	await flush();
+	const expectFirst = () => {
+		expect(themeRoot(h.root)).toBe(first);
+		expect(layer(h, 'a')).toEqual({ text: 'a:하나', opacity: '', order: '', inert: false });
+	};
+	return { h, middle, destination, expectFirst };
+}
+
+describe('연타로 두 구간을 건너뛴 모핑', () => {
+	it.each(['중간', '도착'])('%s 청크가 먼저 와도 두 기준 그림을 놓을 때까지 첫 화면과 입력을 유지한다', async (early) => {
+		const { h, middle, destination, expectFirst } = await rapidMorph();
+		expectFirst();
+		const [one, two] = early === '중간' ? [middle, destination] as const : [destination, middle] as const;
+		one.resolve();
+		await passFrames(h);
+		expectFirst();
+		expect(reports(h)).toEqual([]);
+		expect(stops(h.replies)).toEqual([]);
+		const ready = h.deck.ready();
+		two.resolve();
+		await passFrames(h);
+		expect(layer(h, 'a')).toBeUndefined();
+		expect(layer(h, 'b')).toMatchObject({ opacity: '', order: '1', inert: true });
+		expect(layer(h, 'c')).toMatchObject({ opacity: '0', order: '2', inert: false });
+		expect(reports(h)).toEqual([expect.objectContaining({ segment: 'third', actual: 'crossfade' })]);
+		await tick(h, 16);
+		await tick(h, 1000);
+		await passFrames(h);
+		await ready;
+		expect(stops(h.replies)).toEqual([{ type: 'stop', seq: 1, at: 3 }]);
+		expect(layer(h, 'b')).toMatchObject({ opacity: '0', inert: true });
+		expect(themeRoot(h.root).textContent).toBe('c:셋');
+		expect(h.imported).toHaveLength(3);
+		expect(h.timers()).toEqual([]);
+	});
+
+	it('도착이 실패한 뒤 중간 청크가 풀려도 첫 무대와 실패 답이 남는다', async () => {
+		const { h, middle, destination, expectFirst } = await rapidMorph();
+		const failed = expect(h.deck.ready()).rejects.toMatchObject({ name: 'ready-failed', message: expect.stringMatching(/third.*도착 실패/) });
+		destination.reject(new Error('도착 실패'));
+		await flush();
+		await tick(h, 16);
+		await tick(h, 1000);
+		await passFrames(h);
+		await failed;
+		middle.resolve();
+		await passFrames(h);
+		expectFirst();
+		expect(h.timers()).toEqual([]);
+		expect(stops(h.replies)).toEqual([]);
+		expect(reports(h)).toEqual([expect.objectContaining({ segment: 'third', actual: 'crossfade', reason: expect.stringContaining('도착 실패') })]);
+		expect(h.replies.filter((reply) => typeof reply === 'object' && reply !== null && 'type' in reply && reply.type === 'stop-failed')).toHaveLength(1);
+		expect(document.querySelectorAll('link[data-scene-style]')).toHaveLength(1);
+	});
+
+	it('중간 청크가 실패하면 바로 알리고, 미리 받은 도착 구간을 한 번만 올린다', async () => {
+		const { h, middle, destination, expectFirst } = await rapidMorph();
+		middle.reject(new Error('중간 실패'));
+		await flush();
+		expectFirst();
+		expect(reports(h)).toEqual([expect.objectContaining({ actual: 'crossfade', reason: expect.stringMatching(/s2.*중간 실패/) })]);
+		destination.resolve();
+		await flush();
+		await tick(h, 16);
+		await tick(h, 500);
+		expectFirst();
+		const failed = expect(h.deck.ready()).rejects.toMatchObject({ name: 'ready-failed', message: expect.stringMatching(/s2.*중간 실패/) });
+		await tick(h, 500);
+		await passFrames(h);
+		await failed;
+		expect(themeRoot(h.root).textContent).toBe('c:셋');
+		expect(h.imported).toHaveLength(3);
+		expect(h.timers()).toEqual([]);
+	});
+
+	it('도착 청크만 준비됐을 때 처음으로 취소하면 스타일을 떼고 늦게 온 중간 구간만 숨겨 둔다', async () => {
+		const { h, middle, destination, expectFirst } = await rapidMorph();
+		destination.resolve();
+		await flush();
+		expectFirst();
+		expect(document.querySelector('link[data-scene-style="c"]')).not.toBeNull();
+		h.send(key('Home'));
+		await flush();
+		expect(document.querySelector('link[data-scene-style="c"]')).toBeNull();
+		middle.resolve();
+		await passFrames(h);
+		expectFirst();
+		expect(layer(h, 'b')).toMatchObject({ opacity: '0', inert: true });
+		expect(reports(h)).toEqual([]);
+		expect(stops(h.replies)).toEqual([{ type: 'stop', seq: 1, at: 0 }]);
+		expect(h.timers()).toEqual([]);
+	});
+});
