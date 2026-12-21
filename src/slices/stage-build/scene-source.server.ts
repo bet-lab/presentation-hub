@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import { constants, type Stats } from 'node:fs';
+import { constants, type BigIntStats, type Stats } from 'node:fs';
 import { lstat, mkdir, open, readdir, readFile, realpath, stat, symlink, writeFile } from 'node:fs/promises';
 import { dirname, isAbsolute, join, relative, sep } from 'node:path';
 import type * as Ts from 'typescript';
@@ -19,6 +19,7 @@ import {
 	TrackedPath,
 	type TrackedRoot
 } from './generation.values.ts';
+import type { SourcePinJson } from './generation.wire.ts';
 import { forbiddenModule } from './import-rule.decide.ts';
 
 // 장면·테마 뿌리의 소스를 읽는다. 세대 id 를 계산하고, 장면 파일의 AST 에서 금지한 API 를 찾는다.
@@ -71,6 +72,7 @@ export type SourceSnapshot = {
 	content: string;
 	sources: ReadonlyMap<string, Buffer>;
 	files: readonly GenerationInput[];
+	pins: SourcePinJson[];
 };
 
 /** 공개하는 세대 목록에는 사본의 경로나 모듈 이름을 쓰지 않는다. */
@@ -145,19 +147,31 @@ async function optionalPath(path: string) {
 	}
 }
 
-/** 폴더를 읽은 뒤 파일이 링크로 바뀌거나 다른 파일로 교체되면 그 입력으로는 빌드하지 않는다. */
-async function readSource(path: string): Promise<Buffer> {
-	const handle = await open(path, constants.O_RDONLY | constants.O_NOFOLLOW);
+/** 사본을 읽은 파일 자체의 판을 남긴다. 빌드가 끝났을 때 원본을 다시 열어 기준으로 삼으면 그 사이의 저장을 놓친다. */
+export const sourceStamp = (file: BigIntStats): string =>
+	[file.dev, file.ino, file.mode, file.size, file.mtimeNs, file.ctimeNs].join(':');
+
+/** 폴더를 읽은 뒤 파일이 링크로 바뀌거나 다른 파일로 교체되면 그 입력으로는 빌드하지 않는다. 패키지 파일은 링크도 읽는다. */
+async function readSource(path: string, follow = false) {
+	const handle = await open(path, constants.O_RDONLY | (follow ? 0 : constants.O_NOFOLLOW));
 	try {
-		const file = await handle.stat();
-		const current = await lstat(path);
-		if (!file.isFile() || current.dev !== file.dev || current.ino !== file.ino || await realpath(path) !== path) {
+		const file = await handle.stat({ bigint: true });
+		const current = follow ? file : await lstat(path, { bigint: true });
+		if (!file.isFile() || current.dev !== file.dev || current.ino !== file.ino || (!follow && await realpath(path) !== path)) {
 			throw new Error('입력 파일을 읽는 동안 경로가 바뀌었다.');
 		}
-		return await handle.readFile();
+		return { bytes: await handle.readFile(), stamp: sourceStamp(file) };
 	} finally {
 		await handle.close();
 	}
+}
+
+export function sourceLinkTarget(base: 'hub-src' | 'content', top: 'scenes' | 'themes', root: string, real: string | null) {
+	if (real === null) return null;
+	const target = relative(root, real);
+	if (isAbsolute(target) || target === '..' || target.startsWith(`..${sep}`) ||
+		TrackedPath.parse(base, join(top, target)) === null) return null;
+	return target;
 }
 
 /** 원본은 한 번만 읽는다. CSS 와 자산처럼 Vite 가 load 훅 밖에서 여는 파일에도 같은 바이트를 준다. */
@@ -166,7 +180,8 @@ async function captureTree(
 	top: 'scenes' | 'themes',
 	source: string,
 	copy: string,
-	sources: Map<string, Buffer>
+	sources: Map<string, Buffer>,
+	pins: SourcePinJson[]
 ): Promise<ThemeOutsideRoot | null> {
 	await mkdir(copy, { recursive: true });
 	const info = await optionalPath(source);
@@ -185,16 +200,11 @@ async function captureTree(
 				throw new Error(`이름에 백슬래시가 든 항목은 빌드 입력에 넣지 않는다: ${join(top, rel)}. 이름에서 백슬래시를 뺀다`);
 			}
 			const dest = join(copy, rel);
+			const name = top + '/' + rel.split(sep).join('/');
 			if (item.isSymbolicLink()) {
 				const real = await realpath(path).catch(() => null);
-				const target = real === null ? null : relative(root, real);
-				if (
-					target === null ||
-					isAbsolute(target) ||
-					target === '..' ||
-					target.startsWith(`..${sep}`) ||
-					TrackedPath.parse(base, join(top, target)) === null
-				) {
+				const target = sourceLinkTarget(base, top, root, real);
+				if (target === null) {
 					if (top === 'themes') return new ThemeOutsideRoot(ThemeName.of(rel.split(sep)[0] ?? top));
 					continue;
 				}
@@ -204,13 +214,15 @@ async function captureTree(
 						return new ThemeOutsideRoot(ThemeName.of(rel.split(sep)[0] ?? top));
 					}
 				}
+				pins.push([base, name, 'link:' + target]);
 				await symlink(relative(dirname(dest), join(copy, target)) || '.', dest);
 			} else if (item.isDirectory()) {
 				await mkdir(dest);
 				const failure = await copyDir(path);
 				if (failure) return failure;
 			} else if (item.isFile()) {
-				const bytes = await readSource(path);
+				const { bytes, stamp } = await readSource(path);
+				pins.push([base, name, stamp]);
 				sources.set(dest, bytes);
 				await writeFile(dest, bytes, { flag: 'wx', mode: 0o400 });
 			}
@@ -244,13 +256,14 @@ export async function captureSources(dir: string, hubRoot: string, contentRoot: 
 	const { hub, content } = snapshotRoots(dir);
 	const sources = new Map<string, Buffer>();
 	const files: GenerationInput[] = [];
+	const pins: SourcePinJson[] = [];
 	for (const [base, source, copy] of [
 		['hub-src', join(hubRoot, 'src'), join(hub, 'src')],
 		['content', contentRoot, content]
 	] as const) {
 		for (const top of ['scenes', 'themes'] as const) {
 			const root = join(copy, top);
-			const failure = await captureTree(base, top, join(source, top), root, sources);
+			const failure = await captureTree(base, top, join(source, top), root, sources, pins);
 			if (failure) return failure;
 			await walk(root, (file, real, info) => {
 				const path = TrackedPath.parse(base, relative(copy, file));
@@ -264,14 +277,15 @@ export async function captureSources(dir: string, hubRoot: string, contentRoot: 
 		const path = TrackedPath.parse('content', input.name);
 		const source = join(contentRoot, input.name);
 		if (path === null || !(await optionalPath(source))) continue;
-		const bytes = await readFile(source);
+		const { bytes, stamp } = await readSource(source, true);
+		pins.push(['content', input.name, stamp]);
 		await writeFile(join(content, input.name), bytes, { flag: 'wx', mode: 0o400 });
 		if (ContentPackageFile.GENERATION_INPUTS.includes(input)) files.push({ path, bytes });
 	}
 	// CSS 의 패키지 해석도 기존 설치를 보고, 링크를 푼 결과는 resolve-plugin 에서 다시 판정한다.
 	await symlink(join(hubRoot, 'node_modules'), join(hub, 'node_modules'));
 	await symlink(join(contentRoot, 'node_modules'), join(content, 'node_modules'));
-	return { hub, content, sources, files };
+	return { hub, content, sources, files, pins };
 }
 
 // ---------- 금지한 시계·난수 API, 파일을 import 밖에서 읽는 API ----------

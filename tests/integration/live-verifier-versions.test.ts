@@ -1,10 +1,15 @@
 /** 서로 다른 검증기가 같은 데이터 폴더를 쓴다. 실제 빌더·감시·게시를 쓰고 대조 결과만 제어한다. */
+import { writeFileSync } from 'node:fs';
 import { readFile, readdir, readlink, realpath, rename, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { afterEach, expect, it, vi, type TestContext } from 'vitest';
 import { bakePorts } from '../../src/apps/cli/bake-ports.ts';
 import { listDecks } from '../../src/slices/deck-catalog/index.server.ts';
 import * as child from '../../src/slices/stage-build/auto-bake-process.server.ts';
+import * as locks from '../../src/slices/stage-build/bake-publish-lock.server.ts';
+import * as builder from '../../src/slices/stage-build/builder-process.server.ts';
+import * as publishing from '../../src/slices/stage-build/live-publish.server.ts';
+import * as tree from '../../src/slices/stage-build/tree-watch.server.ts';
 import { parseBakeCompletion, type BakeComparisonJson } from '../../src/slices/stage-build/bake-store.server.ts';
 import { createLiveBakes, type LiveVerifier } from '../../src/slices/stage-build/index.server.ts';
 import { readLiveInput } from '../../src/slices/stage-build/live-input.server.ts';
@@ -35,7 +40,7 @@ function verifier(version: BakeComparisonJson['version'], failure?: 'compare' | 
 	return { version: async () => version, compare, close: async () => {} };
 }
 
-async function start({ onTestFinished }: TestContext, failure?: 'ready') {
+async function start({ onTestFinished }: TestContext, failure?: 'ready', scene = 'title') {
 	const content = await copyExampleContent();
 	onTestFinished(content.cleanup);
 	const tmp = await tempDir('ph-versions-');
@@ -48,7 +53,7 @@ async function start({ onTestFinished }: TestContext, failure?: 'ready') {
 	const record = async () => parseBakeCompletion(JSON.parse(await readFile(join(latest, 'completion.json'), 'utf8')));
 	await rename(join(content.root, 'decks'), join(content.root, 'unused'));
 	const save = (title: string) => putDeck(content.root, id, deckJson({
-		id, title, segments: [{ id: 'one', scene: 'title', sceneVersion: 1, seed: 1, props: { title }, beats: [] }]
+		id, title, segments: [{ id: 'one', scene, sceneVersion: 1, seed: 1, props: { title }, beats: [] }]
 	}));
 	await save('A');
 	const build = vi.spyOn(child, 'runAutoBake');
@@ -157,4 +162,86 @@ it('브라우저·비교기 판마다 직접 대조하고 일시적 실패만 �
 	expect((await run(newer))?.bake.different).toEqual([1]);
 	expect(newer.compare).toHaveBeenCalledOnce();
 	expect(build).toHaveBeenCalledTimes(2);
+});
+
+// 원본 대조가 먼저 변경을 찾고 주기 감시의 훑기를 앞당길 때까지 장면 알림을 보류한다.
+function holdStageWatch() {
+	const watch = tree.watchTree;
+	vi.spyOn(tree, 'watchTree').mockImplementation((root, base, mode, notify, fail, scanned) => {
+		const pending: (() => void)[] = [];
+		let held = true;
+		const observer = watch(root, base, mode, (name) => {
+			if (held && name?.startsWith('scenes/')) pending.push(() => notify(name));
+			else notify(name);
+		}, fail, scanned);
+		return {
+			close: observer.close,
+			scan() {
+				held = false;
+				for (const send of pending.splice(0)) send();
+				observer.scan?.();
+			}
+		};
+	});
+}
+
+it.for(['통과', '불일치'])('감시보다 먼저 장면을 깨뜨리면 %s 결과도 게시하지 않고 A를 보존한다', async (outcome, ctx) => {
+	holdStageWatch();
+	const { first, build, chrome, save, pointer, dir, latest, common } = await start(ctx, undefined, 'sample-card');
+	const generation = vi.spyOn(builder, 'runBuilder');
+	const before = await pointer();
+	const component = join(common.contentRoot, 'scenes/sample-card/Scene.svelte');
+	const original = await readFile(component);
+	const publish = vi.spyOn(publishing, 'publishLive');
+	const compare = verifier(chromium, outcome === '불일치' ? 'compare' : undefined).compare;
+	chrome.compare.mockImplementationOnce(async (...args) => {
+		const result = await compare(...args);
+		writeFileSync(component, '<p></div>');
+		return result;
+	});
+	await save('B');
+	await expect.poll(() => publish.mock.settledResults[0]?.type, wait).toBe('fulfilled');
+	expect(compare).toHaveBeenCalledOnce();
+	expect(await pointer()).toBe(before);
+	expect((await first.status())?.state).not.toBe('ready');
+	expect(await realpath(join(dir, 'last-passed'))).toBe(await realpath(latest));
+	expect(await readFile(join(latest, 'deck.html'), 'utf8')).toContain('"title":"A"');
+	await expect.poll(async () => (await first.status())?.state, wait).toBe('failed');
+	await first.live.generations.idle();
+	expect(generation).toHaveBeenCalledOnce();
+	expect(build).toHaveBeenCalledTimes(2);
+	expect(await pointer()).toBe(before);
+	expect((await readdir(dir)).filter((name) => /^\.(work|staging|next)-/.test(name))).toEqual([]);
+	await writeFile(component, original);
+	await expect.poll(first.status, wait).toMatchObject({ state: 'ready' });
+	expect(await readFile(join(latest, 'deck.html'), 'utf8')).toContain('"title":"B"');
+	expect(build).toHaveBeenCalledTimes(3);
+});
+
+it('두 번째 서버가 A를 재사용해 게시 잠금을 잡은 뒤 장면을 지워도 A와 첫 검증 기록이 남는다', async (ctx) => {
+	// 알림이 아예 유실돼도 직접 찾은 경로로 재빌드해야 한다.
+	vi.spyOn(tree, 'watchTree').mockReturnValue({ close() {} });
+	const { open, pointer, build, record, common } = await start(ctx, undefined, 'sample-card');
+	const before = await pointer();
+	const saved = await record();
+	const publish = vi.spyOn(publishing, 'publishLive');
+	const other = verifier(webkit);
+	const lock = locks.withPublicationLock;
+	let removed = false;
+	vi.spyOn(locks, 'withPublicationLock').mockImplementation((dir, run, busy) => lock(dir, async (owns) => {
+		if (other.compare.mock.calls.length && !removed) {
+			await rename(join(common.contentRoot, 'scenes/sample-card/Scene.svelte'), join(common.contentRoot, 'removed'));
+			removed = true;
+		}
+		return run(owns);
+	}, busy));
+	const second = open(other);
+	await expect.poll(() => publish.mock.settledResults[0]?.type, wait).toBe('fulfilled');
+	expect(removed).toBe(true);
+	expect(await pointer()).toBe(before);
+	expect(await record()).toEqual(saved);
+	await expect.poll(second.status, wait).toMatchObject({ state: 'failed' });
+	expect(await pointer()).toBe(before);
+	expect(build).toHaveBeenCalledOnce();
+	expect(other.compare).toHaveBeenCalledOnce();
 });
