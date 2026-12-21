@@ -1,0 +1,82 @@
+/** 쓰기 전에 읽는 HTTP 입력과 응답. 파일이나 Git의 오류 글을 외부에 싣지 않는다. */
+import { createHash } from 'node:crypto';
+
+/** 파일에는 HEAD나 디코딩한 글 대신 커밋에서 꺼낸 원문 그대로를 쓴다. */
+export function fileTag(bytes: Uint8Array): string {
+	return '"' + createHash('sha256').update(bytes).digest('hex') + '"';
+}
+
+/** 같은 주소에서도 작업 트리가 달라진다. 중간 캐시와 브라우저 모두 저장하지 않는다. */
+export function responseHeaders(tag?: string): Headers {
+	const headers = new Headers({
+		'content-type': 'application/json; charset=utf-8',
+		'cache-control': 'no-store',
+		'x-content-type-options': 'nosniff',
+		'cross-origin-resource-policy': 'same-origin'
+	});
+	if (tag) headers.set('etag', tag);
+	return headers;
+}
+
+/** HTTP 실패를 안정된 상태 코드와 사용자에게 보여 줄 글로만 내보낸다. */
+export function refused(status: number, message: string): Response {
+	return Response.json({ message }, { status, headers: responseHeaders() });
+}
+
+/** 요청 중 다른 판이 된 경우에는 새 확인을 받아야 한다. */
+export const stale = () => refused(412, '내용이 바뀌었습니다. 최신 내용을 다시 확인해 주세요.');
+
+/** 후보가 거절됐지만 같은 판에서 검토를 계속할 수 있다. */
+export const invalid = () => refused(422, '내용 검사에 실패했습니다. 변경을 보존했습니다.');
+
+/** 잘못된 바이트를 대체 문자로 바꾸어 검증하거나 저장하지 않는다. */
+export function decode(bytes: Uint8Array): string | null {
+	try {
+		return new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(bytes);
+	} catch {
+		return null;
+	}
+}
+
+/** Content-Length가 없거나 실제보다 작더라도 한도가 넘는 순간 읽기를 끊는다. */
+async function limitedBody(request: Request, limit: number): Promise<Uint8Array | Response> {
+	const tooLarge = () => refused(413, '요청 본문이 너무 큽니다.');
+	if (Number(request.headers.get('content-length')) > limit) return tooLarge();
+	if (!request.body) return refused(400, '요청 본문이 없습니다.');
+	const reader = request.body.getReader();
+	const bytes = new Uint8Array(limit);
+	let size = 0;
+	try {
+		for (;;) {
+			const { done, value } = await reader.read();
+			if (done) return bytes.subarray(0, size);
+			if (size + value.length > limit) {
+				void reader.cancel().catch(() => undefined);
+				return tooLarge();
+			}
+			bytes.set(value, size);
+			size += value.length;
+		}
+	} catch {
+		return refused(400, '요청 본문을 읽지 못했습니다.');
+	} finally {
+		reader.releaseLock();
+	}
+}
+
+/** 본문을 받는 동안 큐를 점유하지 않는다. 어댑터가 HTTPS를 기본으로 쓰므로 격리한 로컬 시험 서버만 HTTP 주소를 지정한다. */
+export async function conditionalJson(request: Request, limit: number, localOrigin?: string) {
+	const url = new URL(request.url);
+	const origin = localOrigin && new URL(localOrigin).host === url.host ? localOrigin : url.origin;
+	if (request.headers.get('origin') !== origin) return refused(403, '같은 출처에서만 저장할 수 있습니다.');
+	if (!/^application\/json(?:\s*;\s*charset\s*=\s*(?:utf-8|"utf-8"))?$/i.test(request.headers.get('content-type') ?? '') ||
+		request.headers.has('content-encoding')) return refused(415, 'UTF-8 JSON이 필요합니다.');
+	const tag = request.headers.get('if-match');
+	if (tag === null) return refused(428, '먼저 내용을 읽고 확인해 주세요.');
+	if (!/^"[0-9a-f]{64}"$/.test(tag)) return stale();
+	const bytes = await limitedBody(request, limit);
+	if (bytes instanceof Response) return bytes;
+	const text = decode(bytes);
+	if (text === null) return refused(400, 'UTF-8이 아닙니다.');
+	return { tag, bytes, text };
+}

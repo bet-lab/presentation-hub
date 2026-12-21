@@ -1,0 +1,245 @@
+/** 같은 큐 안에서 실제 Git을 쓰는 라이브 한 곳을 확인한다. 허브와 내용 모두 시험이 만든 별도 리포다. */
+import { createHash } from 'node:crypto';
+import { chmod, mkdir, readFile, rename, stat, unlink, writeFile } from 'node:fs/promises';
+import { join } from 'node:path';
+import { afterEach, expect, it } from 'vitest';
+import { createWriteService, writeSettings, type ValidateWrite } from '../../src/slices/content-landing/index.server.ts';
+import { readCheckout } from '../../src/slices/workspaces/index.server.ts';
+import { cleanAll } from '../helpers/clean-all.ts';
+import { contentRepo, type ContentRepo } from '../helpers/content-repo.ts';
+
+const origin = 'https://hub.example';
+const endpoint = origin + '/api/hub/write-review';
+const first = 'write-tests/a.json';
+const second = 'write-tests/b.json';
+const source = '{ "title": "첫 판" }\n';
+const updated = '{"title":"둘째 판"}';
+const cleanups: (() => Promise<void>)[] = [];
+afterEach(() => cleanAll(cleanups.splice(0).toReversed()));
+
+/** 작성자 정보는 합성 리포 로컬에만 둔다. */
+async function repository() {
+	const repo = await contentRepo();
+	cleanups.push(repo.cleanup);
+	await repo.git('config', 'user.name', 'hub-test');
+	await repo.git('config', 'user.email', 'hub-test@example.invalid');
+	return repo;
+}
+
+/** Git 객체에서 확인한 값을 후보 검사의 입력으로 쓴다. 실제 검사 전체는 브라우저 시험의 조립된 서버가 실행한다. */
+async function fixture(inspect?: (repo: ContentRepo, commit: string) => Promise<boolean>) {
+	const hub = await repository();
+	const repo = await repository();
+	const file = (path: string) => join(repo.root, path);
+	await mkdir(file('write-tests'));
+	await writeFile(file(first), source);
+	await writeFile(file(second), source);
+	await repo.git('add', 'write-tests');
+	await repo.git('commit', '-qm', '자료');
+	const roots = { hubRoot: hub.root, contentRoot: repo.root };
+	const validate: ValidateWrite = inspect ? (commit) => inspect(repo, commit) : async (commit) =>
+		(await repo.git('cat-file', '-t', commit)).trim() === 'commit';
+	const start = () => createWriteService(roots, { readCheckout, validate }, { testResources: true });
+	const head = async () => (await repo.git('rev-parse', 'HEAD')).trim();
+	return { repo, file, head, start };
+}
+
+/** 폼이나 권한 없는 출처의 요청을 만들 때도 요청 본문은 원문으로 둔다. */
+function mutation(method: 'POST' | 'PUT', tag: string | null, body: string, from: string | null = origin, mime = 'application/json') {
+	const headers = new Headers({ 'content-type': mime });
+	if (tag !== null) headers.set('if-match', tag);
+	if (from !== null) headers.set('origin', from);
+	return new Request(endpoint, { method, headers, body });
+}
+
+/** GET이 강한 태그 한 개를 실제로 돌려주지 않으면 뒤의 변경을 실행하지 않는다. */
+function tag(response: Response) {
+	const value = response.headers.get('etag');
+	if (!value || !/^"[0-9a-f]{64}"$/.test(value)) throw new Error('강한 태그 없음: ' + response.status);
+	return value;
+}
+
+it('시험 모드와 명시적 허가가 함께 있는 서버에서만 시험 자원을 연다', () => {
+	for (const NODE_ENV of ['production', 'test', 'development', undefined]) {
+		for (const HUB_TEST_WRITE_RESOURCES of ['1', 'true', '0', undefined]) {
+			expect(writeSettings({ NODE_ENV, HUB_TEST_WRITE_RESOURCES }).testResources)
+				.toBe(NODE_ENV === 'test' && HUB_TEST_WRITE_RESOURCES === '1');
+		}
+	}
+});
+
+it('예제·허브·그 연결 워크트리와 다른 브랜치는 준비와 읽기와 변경 요청 모두에서 부작용이 없다', async () => {
+	const hub = await repository();
+	const other = await repository();
+	const linked = await hub.addWorktree('linked', 'linked');
+	const workspace = await other.addWorktree('draft', 'draft');
+	const example = join(hub.root, 'examples/content');
+	await mkdir(example, { recursive: true });
+	const paths = [example, hub.root, linked, workspace];
+	const state = () => Promise.all([hub, other].map(async (repo) => ({
+		head: await repo.git('rev-parse', 'HEAD'),
+		index: await readFile(join(repo.root, '.git/index')),
+		hook: await stat(join(repo.root, '.git/hooks/pre-commit')).catch(() => null)
+	})));
+	const before = await state();
+	for (const contentRoot of paths) {
+		const service = createWriteService({ hubRoot: hub.root, contentRoot }, { readCheckout, validate: async () => true }, { testResources: true });
+		const response = await service.review(new Request(endpoint));
+		expect(await response.json()).toEqual({ state: 'disabled', message: expect.any(String), changes: [] });
+		expect((await service.testResource(mutation('PUT', '"' + '0'.repeat(64) + '"', updated), 'a')).status).toBe(403);
+	}
+	expect(await state()).toEqual(before);
+});
+
+it('시작 시 인덱스를 복구한다. 이후 GET은 인덱스와 사라진 훅에 손대지 않는다', async () => {
+	const { repo, file, start } = await fixture();
+	const unstage = () => repo.git('update-index', '--force-remove', first);
+	await unstage();
+	const service = start();
+	await service.ready;
+	expect(await repo.git('diff', '--cached', '--name-only')).toBe('');
+	await unstage();
+	const hook = file('.git/hooks/pre-commit');
+	await rename(hook, hook + '.before');
+	const index = await readFile(file('.git/index'));
+	const results = await Promise.all(Array.from({ length: 6 }, () => service.review(new Request(endpoint))));
+	for (const response of results) {
+		expect(response.headers.get('cache-control')).toBe('no-store');
+		expect(await response.json()).toMatchObject({ state: 'clean' });
+	}
+	expect(await readFile(file('.git/index'))).toEqual(index);
+	await expect(stat(hook)).rejects.toMatchObject({ code: 'ENOENT' });
+});
+
+it('커밋 원문의 강한 태그를 쓴다. 부적합한 요청은 파일·커밋을 바꾸지 않는다', async () => {
+	const { start, head, file } = await fixture();
+	const service = start();
+	const before = await head();
+	const response = await service.testResource(new Request(endpoint), 'a');
+	expect(await response.text()).toBe(source);
+	const current = tag(response);
+	expect(current).toBe('"' + createHash('sha256').update(source).digest('hex') + '"');
+	for (const id of ['..', 'a.json', 'A', 'a/b', 'a\\b', '%2e%2e', '', 'a'.repeat(65)]) {
+		expect((await service.testResource(new Request(endpoint), id)).status).toBe(404);
+	}
+	const put = (request: Request) => service.testResource(request, 'a');
+	for (const bad of ['*', 'W/' + current, current + ', ' + current, '']) {
+		expect((await put(mutation('PUT', bad, updated))).status).toBe(412);
+	}
+	expect((await put(mutation('PUT', null, updated))).status).toBe(428);
+	expect((await put(mutation('PUT', current, updated, null))).status).toBe(403);
+	expect((await put(mutation('PUT', current, updated, 'https://other.example'))).status).toBe(403);
+	expect((await put(mutation('PUT', current, updated, origin, 'text/plain'))).status).toBe(415);
+	expect((await put(mutation('PUT', current, '{"path":"x","title":"a"}'))).status).toBe(400);
+	expect((await put(mutation('PUT', current, '{"title":"   "}'))).status).toBe(422);
+	expect((await put(mutation('PUT', current, '가'.repeat(24000)))).status).toBe(413);
+	expect(await head()).toBe(before);
+	expect(await readFile(file(first), 'utf8')).toBe(source);
+});
+
+it('같은 태그로 경합하면 하나만 커밋하고 동시에 요청한 다른 파일은 새 부모 위에 저장한다', async () => {
+	const { start, head, repo, file } = await fixture();
+	const service = start();
+	const before = await head();
+	const current = tag(await service.testResource(new Request(endpoint), 'a'));
+	const save = (id: string, title: string) => service.testResource(mutation('PUT', current, JSON.stringify({ title })), id);
+	const [a, b, next] = await Promise.all([save('a', '첫 요청'), save('a', '둘째 요청'), save('b', '다른 파일')]);
+	expect([a.status, b.status].sort()).toEqual([204, 412]);
+	expect(next.status).toBe(204);
+	expect((await repo.git('rev-parse', 'HEAD~2')).trim()).toBe(before);
+	expect(await repo.git('status', '--porcelain')).toBe('');
+	expect(await readFile(file(second), 'utf8')).toBe('{"title":"다른 파일"}');
+	expect(await (await service.testResource(new Request(endpoint), 'a')).text()).toBe(await repo.git('show', 'HEAD:' + first));
+});
+
+it('후보 검사 예외는 422로 알려 원본을 남기고 큐의 다음 저장은 통과한다', async () => {
+	const { start, head, file } = await fixture(async (repo, commit) => {
+		if (await repo.git('show', commit + ':' + first) === updated) throw new Error('검사 비밀값');
+		return true;
+	});
+	const service = start();
+	const before = await head();
+	const current = tag(await service.testResource(new Request(endpoint), 'a'));
+	const rejected = await service.testResource(mutation('PUT', current, updated), 'a');
+	expect(rejected.status).toBe(422);
+	expect(await rejected.text()).not.toContain('비밀값');
+	expect(await head()).toBe(before);
+	expect(await readFile(file(first), 'utf8')).toBe(source);
+	expect((await service.testResource(mutation('PUT', current, updated), 'b')).status).toBe(204);
+});
+
+it('숨긴 바이트와 모드·추가·삭제를 모두 대조한 뒤 확인받은 판만 버린다', async () => {
+	const { start, file, head } = await fixture();
+	const service = start();
+	await service.ready;
+	const before = await head();
+	const added = file('write-tests/new.json');
+	await writeFile(added, Buffer.alloc(10000, 65));
+	await unlink(file(second));
+	await chmod(file(first), 0o755);
+	const get = () => service.review(new Request(endpoint));
+	const discard = (etag: string) => service.review(mutation('POST', etag, '{"action":"discard"}'));
+	const initial = await get();
+	const previous = tag(initial);
+	const report = await initial.json();
+	expect(report.changes).toHaveLength(3);
+	expect(report.changes).toEqual(expect.arrayContaining([
+		expect.objectContaining({ path: first, kind: 'mode' }),
+		expect.objectContaining({ path: second, kind: 'deleted' }),
+		{ path: 'write-tests/new.json', kind: 'added', before: null, after: null }
+	]));
+	await writeFile(added, Buffer.alloc(10000, 66));
+	expect((await discard(previous)).status).toBe(412);
+	expect(await readFile(added)).toEqual(Buffer.alloc(10000, 66));
+	const current = tag(await get());
+	expect(current).not.toBe(previous);
+	expect((await discard(current)).status).toBe(204);
+	expect((await discard(current)).status).toBe(412);
+	expect(await head()).toBe(before);
+	expect((await stat(file(first))).mode & 0o111).toBe(0);
+	expect(await readFile(file(second), 'utf8')).toBe(source);
+	await expect(stat(added)).rejects.toMatchObject({ code: 'ENOENT' });
+});
+
+it('외부 변경의 전체 후보를 검사한다. 거절 뒤에는 바이트를 남기고 새 확인으로 한 번만 받아들인다', async () => {
+	const { start, file, head, repo } = await fixture(async (repo, commit) =>
+		(await repo.git('show', commit + ':' + first)) === updated && (await repo.git('show', commit + ':' + second)) === updated);
+	const service = start();
+	await service.ready;
+	const before = await head();
+	const testTag = tag(await service.testResource(new Request(endpoint), 'a'));
+	await writeFile(file(first), updated);
+	const get = () => service.review(new Request(endpoint));
+	const previous = tag(await get());
+	const accept = (etag: string) => service.review(mutation('POST', etag, '{"action":"accept"}'));
+	expect((await service.testResource(mutation('PUT', testTag, updated), 'a')).status).toBe(409);
+	expect((await accept(previous)).status).toBe(422);
+	expect(await head()).toBe(before);
+	expect(await readFile(file(first), 'utf8')).toBe(updated);
+	await writeFile(file(second), updated);
+	expect((await accept(previous)).status).toBe(412);
+	const current = tag(await get());
+	expect((await accept(current)).status).toBe(204);
+	expect((await accept(current)).status).toBe(412);
+	expect((await repo.git('rev-parse', 'HEAD^')).trim()).toBe(before);
+	expect(await repo.git('status', '--porcelain')).toBe('');
+});
+
+it('비공개 파일이 섞이면 경로·값과 태그를 숨긴 채 조치를 막는다', async () => {
+	const { start, file, head } = await fixture();
+	const service = start();
+	await service.ready;
+	const before = await head();
+	await writeFile(file(first), updated);
+	const current = tag(await service.review(new Request(endpoint)));
+	await writeFile(file('.env.private'), 'SECRET=1234');
+	const result = await service.review(new Request(endpoint));
+	expect(result.headers.has('etag')).toBe(false);
+	const body = await result.text();
+	expect(JSON.parse(body)).toMatchObject({ state: 'blocked', changes: [] });
+	expect(body).not.toMatch(/private|SECRET|1234/);
+	expect((await service.review(mutation('POST', current, '{"action":"discard"}'))).status).toBe(412);
+	expect(await readFile(file('.env.private'), 'utf8')).toBe('SECRET=1234');
+	expect(await readFile(file(first), 'utf8')).toBe(updated);
+	expect(await head()).toBe(before);
+});

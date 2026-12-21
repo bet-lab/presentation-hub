@@ -3,10 +3,12 @@
 // 열고, 세대 풀(stage-build 의 GenerationPool)이 작업 공간마다 감시 빌드를 돌린다. 작업 공간의 메서드는 문을 먼저 한 번 연 뒤
 // 문이 돌려준 이름과 경로로 풀의 세대를 잇는다. 404 는 requireWorkspace 가, 503 은 풀의 current 가 던진다.
 import { openBakeDeck, openDeckWithMedia } from '../open-deck.server.ts';
+import { validateWriteCandidate } from './validate-write.server.ts';
 import { join } from 'node:path';
 import { error } from '@sveltejs/kit';
 import { createNotifier } from '../../platform/notify.server.ts';
-import { liveBakeSettings, readHubSettings } from '../../platform/settings.server.ts';
+import { liveBakeSettings, readHubSettings, type HubSettings } from '../../platform/settings.server.ts';
+import { createWriteService, writeSettings } from '../../slices/content-landing/index.server.ts';
 import { captureMedia } from '../../platform/capture-server.server.ts';
 import { createBakeVerifier, createThumbnails } from '../../slices/capture/index.server.ts';
 import { previewDeck } from '../../slices/scene-catalog/index.server.ts';
@@ -108,6 +110,8 @@ export function capture(o: DeckPageInput, themes: string[]): Promise<Response> {
 export type WorkspaceShellJson = { workspace: { name: string }; generation: GenerationSummaryJson };
 
 export type HubApp = {
+	/** 라이브 한 곳에만 연결한 쓰기 서비스. 작업 공간을 지정하는 인자를 받지 않는다. */
+	writes: ReturnType<typeof createWriteService>;
 	thumbnail(request: Request, target: ThumbnailTarget): Promise<Response>;
 	workspaceThumbnail(name: string, request: Request, target: ThumbnailTarget): Promise<Response>;
 	/** 장면 화면이 그릴 세대. 첫 빌드가 끝날 때까지 기다린다 */
@@ -179,8 +183,30 @@ export type HubApp = {
 	close(): Promise<void>;
 };
 
-export function compose(env: NodeJS.ProcessEnv): HubApp {
+/** 실제로 여는 라이브와 같은 뿌리에서 고정한 커밋만 검사한다. */
+function prepareHub(env: NodeJS.ProcessEnv, building: boolean) {
 	const settings = readHubSettings(env);
+	const { hubRoot, contentRoot } = settings;
+	const options = writeSettings(env);
+	const writes = createWriteService({ hubRoot, contentRoot }, {
+		readCheckout,
+		validate: (commit) => validateWriteCandidate({ hubRoot, contentRoot, commit, testResources: options.testResources })
+	}, { ...options, building });
+	return { settings, writes };
+}
+
+/** SvelteKit의 서버는 감시 빌드를 띄우기 전에 시작 시점 복구를 마친다. 빌드 중 모듈 분석은 쓰기 권한을 얻지 않는다. */
+export async function startHub(env: NodeJS.ProcessEnv, building: boolean): Promise<HubApp> {
+	const setup = prepareHub(env, building);
+	await setup.writes.ready;
+	return compose(env, setup);
+}
+
+/** 통합 시험은 동기 조립 후 직접 닫을 수 있다. 모든 쓰기 요청은 시작 시점의 복구가 끝나기를 기다린다. */
+export function compose(
+	env: NodeJS.ProcessEnv,
+	{ settings, writes }: { settings: HubSettings; writes: HubApp['writes'] } = prepareHub(env, false)
+): HubApp {
 	const builderJs = join(settings.hubRoot, 'build', 'builder.js');
 	const notifier = createNotifier();
 	// 작업 공간의 세대는 라이브와 같은 캐시에 둔다. 세대 파일(/g/<세대>/…)은 라이브의 generations.file 이 id 로 찾는다
@@ -225,6 +251,7 @@ export function compose(env: NodeJS.ProcessEnv): HubApp {
 		return { ...opened, generations: await pool.current({ name: opened.name }) };
 	};
 	return {
+		writes,
 		thumbnail: (request, target) => thumbnail(request, target, settings.contentRoot, generations.current),
 		workspaceThumbnail: async (name, request, target) => {
 			const opened = await requireWorkspace(gate, name);
@@ -288,7 +315,7 @@ export function compose(env: NodeJS.ProcessEnv): HubApp {
 		close: async () => {
 			notifier.close();
 			// 문을 먼저 닫는다(부르는 때에 닫힌다). 줄 서 있던 열기도 감시를 새로 시작하지 않는다
-			await Promise.all([pictures.close(), gate.close(), pool.close(), live.close()]);
+			await Promise.all([writes.ready, pictures.close(), gate.close(), pool.close(), live.close()]);
 		}
 	};
 }

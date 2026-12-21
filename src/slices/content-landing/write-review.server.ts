@@ -1,0 +1,112 @@
+/** 읽기 전용 진단과 확인한 외부 변경의 대조. 미리보기에서 빠진 바이트와 실행 비트도 확인에 묶는다. */
+import { setTimeout as delay } from 'node:timers/promises';
+import type { WriteTransaction } from './transaction.server.ts';
+import type { WriteInspection } from './write.wire.ts';
+import { decode, fileTag, responseHeaders } from './write-request.server.ts';
+import { singleStringField } from './write-request.wire.ts';
+
+/** 검토 화면이 보이는 한 파일의 전후다. 큰 파일이나 원문을 공개하지 않는 종류는 경로와 변화만 보인다. */
+type ChangeJson = {
+	path: string;
+	kind: 'added' | 'modified' | 'deleted' | 'mode';
+	before: string | null;
+	after: string | null;
+};
+
+/** 검토에 함께 보일 항목이 너무 많거나 알 수 없는 경로가 섞이면 일부만 확인받지 않는다. */
+const MAX_FILES = 32;
+const MAX_PREVIEW_BYTES = 8192;
+
+/** 내용의 공개할 수 있는 상대 경로만 허용한다. 폴더 목록이나 임의 파일 읽기 기능을 제공하지 않는다. */
+function visiblePath(path: string, testResources: boolean): boolean {
+	return /^decks\/[a-z0-9-]+\/deck\.json$/.test(path) ||
+		/^scenes\/[a-z0-9-]+\/(?:scene\.ts|Scene\.svelte|preview\.json)$/.test(path) ||
+		/^themes\/[a-z0-9-]+\/theme\.(?:css|json)$/.test(path) ||
+		/^media\/meta\/[a-f0-9]{2}\/[a-f0-9]{64}\.json$/.test(path) ||
+		/^media\/derived\/[a-f0-9]{64}\/[a-z0-9-]+\.v[0-9]+\.[a-f0-9]{64}\.json$/.test(path) ||
+		path === 'package.json' || path === 'pnpm-lock.yaml' ||
+		(testResources && /^write-tests\/[a-z0-9-]{1,64}\.json$/.test(path));
+}
+
+/** 외부 변경의 경로 전체와 파일 목록이 일대일로 맞아야 한다. HEAD에 앞쪽 원문이 고정돼 있다. */
+export function reviewTag(snapshot: WriteInspection, testResources: boolean): string | null {
+	const { head, paths, changes, problem } = snapshot;
+	if (problem !== 'external' || changes.length === 0 || changes.length > MAX_FILES || paths.length !== changes.length) return null;
+	const names = new Set(paths);
+	if (names.size !== changes.length) return null;
+	for (const { path, bytes, mode } of changes) {
+		if (!names.delete(path) || !visiblePath(path, testResources)) return null;
+		if (bytes === null ? mode !== undefined : mode !== '100644' && mode !== '100755') return null;
+	}
+	const contents = changes.map(({ path, bytes, mode }) => [path, mode, bytes === null ? null : fileTag(bytes)]);
+	return fileTag(Buffer.from(JSON.stringify([head, contents])));
+}
+
+/** 덱의 제목은 목록에도 보인다. 발표자 노트와 임의 필드, 코드, 패키지 설정, 해석하지 못한 바이트는 보내지 않는다. */
+function preview(path: string, bytes: Uint8Array | null): string | null {
+	if (!bytes || bytes.length > MAX_PREVIEW_BYTES) return null;
+	const text = decode(bytes);
+	if (text === null) return null;
+	if (path.startsWith('write-tests/')) return singleStringField(text, 'title') === null ? null : text;
+	if (!path.startsWith('decks/')) return null;
+	try {
+		const value: unknown = JSON.parse(text);
+		if (value && typeof value === 'object' && 'title' in value && typeof value.title === 'string' && value.title.length <= 512) {
+			return JSON.stringify({ title: value.title });
+		}
+	} catch {
+		return null;
+	}
+	return null;
+}
+
+/** 조치가 없는 상태에는 경로와 태그를 싣지 않는다. */
+export function notice(state: 'clean' | 'blocked' | 'disabled', message: string) {
+	return { body: { state, message, changes: [] }, tag: undefined };
+}
+
+/** 판정할 수 없는 파일이나 기록이 있을 때는 두 조치 모두 잠근다. */
+export const blocked = () => notice('blocked', '변경 전체를 확인할 수 없어 쓰기를 멈췄습니다. 파일과 중단 기록을 확인해 주세요.');
+
+/** 검토한 변경이 있는 경우에만 사용자가 확인할 수 있는 태그를 내보낸다. */
+async function diagnose(tx: WriteTransaction, testResources: boolean) {
+	const snapshot = await tx.inspect();
+	if (snapshot.problem === null) return notice('clean', '');
+	const tag = reviewTag(snapshot, testResources);
+	if (!tag) return blocked();
+	const changes: ChangeJson[] = [];
+	for (const { path, bytes, mode } of snapshot.changes) {
+		const before = await tx.read(path, snapshot.head);
+		if (before.head !== snapshot.head || (before.bytes === null && bytes === null)) return blocked();
+		const same = bytes && before.bytes && Buffer.from(bytes).equals(before.bytes);
+		if (same && mode === before.mode) return blocked();
+		const kind = bytes === null ? 'deleted' : before.bytes === null ? 'added' : same ? 'mode' : 'modified';
+		changes.push({ path, kind, before: preview(path, before.bytes), after: preview(path, bytes) });
+	}
+	return { body: { state: 'changed', message: '변경된 파일 전체를 확인해 주세요. 덱은 제목만 표시합니다.', changes }, tag };
+}
+
+/** 겹친 읽기는 하나로 모으고 직전 읽기가 끝난 뒤 잠깐 쉰다. 끝난 진단을 재사용하지 않고, 쓰기 뒤엔 반드시 새로 읽는다. */
+export function createReviewReader(testResources: boolean) {
+	let last = 0;
+	let pending: Promise<Awaited<ReturnType<typeof diagnose>>> | undefined;
+	const read = async (tx: WriteTransaction) => {
+		const pause = last + 500 - performance.now();
+		if (pause > 0) await delay(pause);
+		return diagnose(tx, testResources).catch(blocked);
+	};
+	return {
+		invalidate: () => { pending = undefined; },
+		get: async (tx: WriteTransaction) => {
+			if (!pending) {
+				const work = read(tx).finally(() => {
+					if (pending === work) pending = undefined;
+					last = performance.now();
+				});
+				pending = work;
+			}
+			const { body, tag } = await pending;
+			return Response.json(body, { headers: responseHeaders(tag) });
+		}
+	};
+}

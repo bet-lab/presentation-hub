@@ -1,0 +1,118 @@
+/** 라이브 쓰기의 유일한 진입점. 브라우저가 저장소, 워크트리, 변경 목록을 고르지 못하게 한다. */
+import { inWriteQueue } from '../../platform/write-queue.server.ts';
+import type { WritePorts } from './ports.ts';
+import { prepareWriter } from './writer-guard.server.ts';
+import { openWriteTransaction, type WriteTransaction } from './transaction.server.ts';
+import type { WriteReport } from './write.wire.ts';
+import { blocked, createReviewReader, notice, reviewTag } from './write-review.server.ts';
+import { conditionalJson, fileTag, invalid, refused, responseHeaders, stale } from './write-request.server.ts';
+import { reviewAction, singleStringField } from './write-request.wire.ts';
+import { testFile, testPath, TEST_FILE_LIMIT } from './test-resource.server.ts';
+
+/** 조립 시점의 실제 경로만 받는다. 요청에서 실험이나 다른 작업 공간으로 바꿀 수 없다. */
+type Roots = { hubRoot: string; contentRoot: string };
+type Options = { testResources: boolean; localOrigin?: string; building?: boolean };
+
+/** ref 이동 뒤 장애도 여기로 온다. 재시도가 안전하다고 단정하지 않는다. */
+const uncertain = () => refused(503, '저장 결과를 확인할 수 없습니다. 현재 상태를 다시 확인해 주세요.');
+const readOnly = () => refused(403, '읽기 전용입니다.');
+const paused = () => refused(409, '외부 변경이나 중단 기록을 먼저 확인해 주세요.');
+
+/** 검증 거절과 판 경합을 구분한다. 성공 후 파일과 검토 상태는 새 GET으로 읽는다. */
+function completed(report: WriteReport): Response {
+	if (report.problem === null) return new Response(null, { status: 204, headers: responseHeaders() });
+	if (report.problem === 'invalid') return invalid();
+	if (report.problem === 'conflict') return stale();
+	return paused();
+}
+
+/** 서버 시작 시 허가와 복구를 끝낸다. GET은 이때 받은 핸들만 쓰고, 변경은 같은 큐 안에서 허가부터 다시 본다. */
+export function createWriteService(roots: Roots, ports: WritePorts, options: Options) {
+	const reader = createReviewReader(options.testResources);
+	const prepare = () => prepareWriter({ hubRoot: roots.hubRoot, contentRoot: roots.contentRoot }, ports);
+	const startup = options.building ? Promise.resolve(null) : inWriteQueue(async () => {
+		const writer = await prepare();
+		if ('message' in writer) return null;
+		const tx = await openWriteTransaction(writer);
+		await tx.recover();
+		return tx;
+	}).catch(() => undefined);
+	const ready = startup.then(() => undefined);
+
+	/** 후보 검사 중 예외도 확인 실패다. 실패 원문에 포함될 수 있는 파일 내용이나 경로를 내보내지 않는다. */
+	const validate = async (commit: string) => {
+		try {
+			return await ports.validate(commit);
+		} catch {
+			return false;
+		}
+	};
+
+	/** 시작 때 읽기 전용이었던 서버는 요청을 받아 훅을 설치하거나 복구를 시도하지 않는다. */
+	const write = async (apply: (tx: WriteTransaction, recovery: WriteReport) => Promise<Response>) => {
+		const tx = await startup;
+		if (!tx) return readOnly();
+		return inWriteQueue(async () => {
+			// 같은 이름의 다른 리포로 바뀌었으면 훅 설치 전부터 멈춘다. 시작 때 고정한 핸들만 사용한다.
+			await tx.inspect();
+			if ('message' in await prepare()) return readOnly();
+			try {
+				const recovery = await tx.recover();
+				if (recovery.problem !== null && recovery.problem !== 'external') return paused();
+				return await apply(tx, recovery);
+			} finally {
+				reader.invalidate();
+			}
+		}).catch(uncertain);
+	};
+
+	/** 외부 수정은 같은 HEAD와 모든 경로·모드·바이트가 확인한 판에 맞을 때만 처리한다. */
+	const review = async (request: Request) => {
+		if (request.method === 'GET' || request.method === 'HEAD') {
+			const tx = await startup;
+			if (tx) return reader.get(tx);
+			const info = tx === null ? notice('disabled', '읽기 전용입니다.') : blocked();
+			return Response.json(info.body, { headers: responseHeaders() });
+		}
+		if (request.method !== 'POST') return refused(405, '허용하지 않는 요청입니다.');
+		const input = await conditionalJson(request, 1024, options.localOrigin);
+		if (input instanceof Response) return input;
+		const action = reviewAction(input.text);
+		if (action === null) return refused(400, '변경 처리 방법을 확인해 주세요.');
+		return write(async (tx) => {
+			const current = await tx.inspect();
+			if (reviewTag(current, options.testResources) !== input.tag) return stale();
+			const result = await tx.resolveExternal({
+				expected: current.head, changes: current.changes, action, message: '허브 밖에서 변경한 내용 반영', validate
+			});
+			return completed(result);
+		});
+	};
+
+	/** 현재 커밋에서만 읽는다. 다른 파일만 갱신된 경우에는 그 최신 커밋 위에 저장한다. */
+	const testResource = async (request: Request, id: string) => {
+		const path = options.testResources && testPath(id);
+		if (!path) return refused(404, '파일을 찾지 못했습니다.');
+		if (request.method === 'GET' || request.method === 'HEAD') {
+			const tx = await startup;
+			if (!tx) return readOnly();
+			return tx.read(path).then(({ bytes }) => testFile(bytes)).catch(uncertain);
+		}
+		if (request.method !== 'PUT') return refused(405, '허용하지 않는 요청입니다.');
+		const input = await conditionalJson(request, TEST_FILE_LIMIT, options.localOrigin);
+		if (input instanceof Response) return input;
+		const title = singleStringField(input.text, 'title');
+		if (title === null) return refused(400, '제목 하나를 입력해 주세요.');
+		return write(async (tx, recovery) => {
+			if (recovery.problem !== null) return paused();
+			const current = await tx.read(path);
+			if (current.bytes === null || fileTag(current.bytes) !== input.tag) return stale();
+			if (!title.trim()) return invalid();
+			return completed(await tx.save({
+				expected: current.head, changes: [{ path, bytes: input.bytes }], message: '시험 자료 저장', validate
+			}));
+		});
+	};
+
+	return { ready, review, testResource };
+}
