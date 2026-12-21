@@ -1,3 +1,4 @@
+import { drawProps } from './draw-props.wire.ts';
 import { holdMotions, noteMotions, resumeMotions, type Motion, type Motions } from './animations.client.ts';
 import type { ThemeName } from './deck.values.ts';
 import { InvalidValue, SceneProps } from './scene-input.values.ts';
@@ -166,14 +167,21 @@ export function createSegmentScreen(o: SegmentScreenOptions): SegmentScreen {
 		detachLinks(fresh.prepared.links);
 	};
 
-	/** 장면 모듈의 판으로 구간의 props 를 옮긴다. 편 덱(timeline)의 그 구간을 받은 그대로 넘긴다. 옮기지 못하면 그 까닭을 돌려준다 */
+	/** 구간의 판을 옮긴 뒤 이 구간의 도착과 멈춤점만으로 번호를 진행도로 푼다. 옮기지 못하면 그 까닭을 돌려준다 */
 	const migrated = (module: Prepared['module'], draw: SegmentDraw, timeline: TimelineJson): SceneProps | { error: string } => {
 		const planned = timeline.segments[draw.segment.index.value];
 		if (planned === undefined) return { error: `편 덱에 구간 ${draw.segment.index.value} 이 없다` };
 		const result = migrateSegment(module, planned);
 		if ('error' in result) return result;
 		const props = SceneProps.parse(result.props);
-		return props instanceof InvalidValue ? { error: '옮긴 props 가 객체가 아니다' } : props;
+		if (props instanceof InvalidValue) return { error: '옮긴 props 가 객체가 아니다' };
+		const mapped = drawProps(module.scene, props.entries, () =>
+			timeline.stops.filter((stop) => stop.segment === draw.segment.index.value).map((stop) => stop.progress)
+		);
+		if ('error' in mapped) return mapped;
+		if (mapped.props === props.entries) return props;
+		const resolved = SceneProps.parse(mapped.props);
+		return resolved instanceof InvalidValue ? { error: '그릴 props 가 객체가 아니다' } : resolved;
 	};
 
 	const mount = (draw: SegmentDraw, fresh: Prepared | string, theme: ThemeName | NoTheme, timeline: TimelineJson): Segment => {

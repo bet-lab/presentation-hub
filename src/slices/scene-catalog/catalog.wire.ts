@@ -234,11 +234,14 @@ export function toScanResult(raw: RawListing): ScanResult {
 	return unreachable;
 }
 
-/** 선택한 무대와 같은 props·씨앗·캔버스에 정지 자리 하나를 둔다. */
-export function previewDeck(id: string, version: number, preview: JsonValue) {
+/** 선택한 무대와 같은 props·씨앗·캔버스를 쓰며 등장 번호를 풀도록 기본 멈춤점도 담는다. */
+export function previewDeck(id: string, version: number, preview: JsonValue, beats?: readonly number[] | null) {
 	return {
 		v: 1, id: 'preview', title: id, theme: DEFAULT_THEME,
 		canvas: { w: PREVIEW_CANVAS.width, h: PREVIEW_CANVAS.height },
-		segments: [{ id: 'preview', scene: id, sceneVersion: version, seed: PREVIEW_SEED, props: isRecord(preview) ? preview : {}, beats: [] }]
+		segments: [{
+			id: 'preview', scene: id, sceneVersion: version, seed: PREVIEW_SEED,
+			props: isRecord(preview) ? preview : {}, beats: (beats ?? []).map((at) => ({ at }))
+		}]
 	};
 }

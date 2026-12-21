@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import { deckIsMissing, isJsonValue, readOpenedDeck, readSceneMetaJson, type DerivedMediaJson, type GenerationsJson, type OpenedDeckJson } from './generation.wire.ts';
+import { deckIsMissing, isJsonValue, readOpenedDeck, readSceneMetaJson, type DerivedMediaJson, type FieldJson, type GenerationsJson, type OpenedDeckJson } from './generation.wire.ts';
 import type { ExpandThumbnail, PreviewDeck } from './ports.ts';
 import type { JsonValue } from './generation.values.ts';
 import { playerDocument, withCaptureTheme } from './serve.server.ts';
@@ -25,6 +25,13 @@ type Ports = {
 };
 
 const invalid = (status: number, message: string): ThumbnailSourceJson => ({ status, message });
+
+/** 판 옮기기 전에는 실제 갈래를 모를 수 있다. 어느 갈래든 번호를 쓰면 구간의 대응표가 그림의 입력이다. */
+function usesBeat(field: FieldJson): boolean {
+	if (field.kind === 'list') return usesBeat(field.item);
+	if (field.kind === 'variant') return Object.values(field.cases).some((fields) => Object.values(fields).some(usesBeat));
+	return field.kind === 'beat';
+}
 
 /** 조회와 게시 직전에 같은 경로로 서명을 만든다. 캐시에 없을 때만 파일에서 플레이어 문서를 읽는다. */
 export async function thumbnailSource(
@@ -60,7 +67,7 @@ export async function thumbnailSource(
 		if (!meta) throw new Error('장면 메타의 꼴이 맞지 않다');
 		const preview = item.preview;
 		if (!isJsonValue(preview)) throw new Error('장면 미리보기가 JSON 값이 아니다');
-		sourceDeck = { ok: true, deck: ports.preview(meta.id, meta.version, preview), warnings: [] };
+		sourceDeck = { ok: true, deck: ports.preview(meta.id, meta.version, preview, meta.beats), warnings: [] };
 	}
 	const opened = withCaptureTheme(generation, sourceDeck, themes);
 	if ('issue' in opened) return invalid(400, opened.issue);
@@ -85,9 +92,13 @@ export async function thumbnailSource(
 		if (!(await ports.hasMedia(play)) || (poster !== null && !(await ports.hasMedia(poster)))) return invalid(422, '매체를 찾을 수 없습니다.');
 	}
 	const first = timeline.stops.findIndex((point) => point.segment === stop.segment);
+	const meta = readSceneMetaJson(manifest.scenes[scene]?.meta);
+	const beatProgress = meta && Object.values(meta.fields).some(usesBeat)
+		? timeline.stops.filter((point) => point.segment === stop.segment).map((point) => point.progress)
+		: undefined;
 	const signature = createHash('sha256').update(JSON.stringify({
 		player: signatures.player, code, scene, sceneVersion, seed, props, range, media, theme, canvas: timeline.canvas,
-		offset: index - first, progress: stop.progress, time: stop.at, frame: stop.pageFrame
+		offset: index - first, beatProgress, progress: stop.progress, time: stop.at, frame: stop.pageFrame
 	})).digest('hex');
 	return {
 		generation: manifest.id, dir: generation.dir, signature, canvas: timeline.canvas, index, stops: timeline.stops.length,

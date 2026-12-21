@@ -48,7 +48,7 @@ export class Canvas {
 /** 장면 진행도. 0 이상 1 이하다 */
 export class Progress {
 	declare private readonly nominal: void;
-	/** 찍는 세 진행도. 한 구간짜리 덱의 정지 자리 0·1·2 다 */
+	/** 찍는 세 진행도. 실제 자리 번호는 장면의 기본 멈춤점에 따라 달라진다 */
 	static readonly STEPS: readonly Progress[] = [new Progress(0), new Progress(0.5), new Progress(1)];
 
 	private constructor(readonly value: number) {}

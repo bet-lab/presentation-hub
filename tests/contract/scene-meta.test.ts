@@ -20,6 +20,7 @@ import {
 	type SceneMetaJson as DeckSceneMetaJson
 } from '../../src/slices/deck-catalog/index.server.ts';
 import { scanScenes } from '../../src/slices/scene-catalog/index.server.ts';
+import { readExpanderInput } from '../../src/slices/stage/index.ts';
 import {
 	buildGeneration,
 	sceneMetasOf,
@@ -100,7 +101,7 @@ describe('장면 메타 계약', () => {
 		}
 	});
 
-	it('칸의 여섯 종류와 고를 수 있는 열쇠가 약속한 JSON 꼴로 실린다', () => {
+	it('칸의 여덟 종류와 고를 수 있는 열쇠가 약속한 JSON 꼴로 실린다', () => {
 		expect(built.manifest.scenes['sample-card--field-kinds']?.meta).toEqual({
 			id: 'sample-card--field-kinds',
 			version: 2,
@@ -115,7 +116,15 @@ describe('장면 메타 계약', () => {
 				accent: { kind: 'color', label: '강조색', options: [...THEME_COLOR_NAMES] },
 				align: { kind: 'select', label: '정렬', options: ['left', 'center', 'right'] },
 				bullets: { kind: 'list', item: { kind: 'text', label: '항목' } },
-				grid: { kind: 'list', item: { kind: 'list', item: { kind: 'number', label: '값', min: -1, max: null, step: null } } }
+				grid: { kind: 'list', item: { kind: 'list', item: { kind: 'number', label: '값', min: -1, max: null, step: null } } },
+				boxes: {
+					kind: 'list', item: {
+						kind: 'variant', label: '상자', tag: 'kind', cases: {
+							text: { title: { kind: 'text', label: '글' }, appear: { kind: 'beat', label: '등장' } },
+							video: { src: { kind: 'media', label: '영상', pixels: false } }
+						}
+					}
+				}
 			},
 			anchors: ['title', 'cover'],
 			beats: [0.25, 0.5, 1],
@@ -133,7 +142,8 @@ describe('장면 메타 계약', () => {
 			'accent',
 			'align',
 			'bullets',
-			'grid'
+			'grid',
+			'boxes'
 		]);
 	});
 
@@ -159,7 +169,31 @@ describe('장면 메타 계약', () => {
 		expect(sceneMetasOf({ generation: null, lastBuild: null })).toEqual({ scenes: [] });
 	});
 
-	it('deck-catalog 는 세대의 장면 메타 목록을 받아, 여섯 종류의 칸을 모두 채운 구간을 경고 없이 연다', async () => {
+	it('갈래가 비거나 판별 열쇠와 겹치거나 안쪽 선언이 깨지면 네 곳 모두 거절한다', async () => {
+		const item = { kind: 'variant', label: '항목', tag: 'role', cases: { label: {} } } as const;
+		const bad: KitFieldJson[] = [
+			{ ...item, tag: '' },
+			{ ...item, cases: {} },
+			{ ...item, cases: { label: { role: { kind: 'beat', label: '등장' } } } },
+			{ ...item, cases: { label: { show: { kind: 'beat', label: '' } } } }
+		];
+		const deck = {
+			v: 1, id: 'bad-fields', title: '칸', canvas: { w: 1280, h: 720 }, theme: 'default',
+			segments: [{ id: 'one', scene: fieldKinds.id, sceneVersion: 2, seed: 0, props: {}, beats: [] }]
+		};
+		for (const field of bad) {
+			const meta: KitSceneMetaJson = { ...sceneMeta(fieldKinds), fields: { items: { kind: 'list', item: field } } };
+			const scenes = { scenes: [meta] };
+			const entries = { [meta.id]: { js: '', css: [], preview: null, meta } };
+			const generation = { ...built, manifest: { ...built.manifest, scenes: entries } };
+			expect(() => sceneMetasOf({ generation, lastBuild: null })).toThrow('장면 메타');
+			await expect(openDeck({ contentRoot: content.root, id: deck.id, scenes })).rejects.toThrow('장면 메타');
+			expect(readExpanderInput(deck, scenes)).not.toHaveProperty('deck');
+			expect(() => expandDeck(deck, scenes)).toThrow('장면 메타');
+		}
+	});
+
+	it('deck-catalog 는 세대의 장면 메타 목록을 받아, 여덟 종류의 칸을 모두 채운 구간을 경고 없이 연다', async () => {
 		// 빌더가 실제로 낸 메타(sceneMetasOf)를 그대로 넘긴다. 둘의 꼴이 어긋나면 deck-catalog 가 목록을 읽지 못해 던진다
 		const scenes = sceneMetasOf({ generation: built, lastBuild: null });
 		const segment = {
@@ -176,11 +210,13 @@ describe('장면 메타 계약', () => {
 				accent: THEME_COLOR_NAMES[0],
 				align: 'right',
 				bullets: ['하나', '둘'],
-				grid: [[-1, 0.5], []]
+				grid: [[-1, 0.5], []],
+				boxes: [{ kind: 'text', title: '등장', appear: 3 }, { kind: 'video', src: `media:${'c'.repeat(64)}` }]
 			},
 			beats: [{ at: 0.25 }, { at: 0.5 }, { at: 1 }]
 		};
 		const deck = { v: 1, id: 'field-kinds', title: '칸', canvas: { w: 1280, h: 720 }, theme: 'default', segments: [segment] };
+		expect(readExpanderInput(deck, scenes)).toEqual({ deck, scenes });
 		await mkdir(join(content.root, 'decks/field-kinds'), { recursive: true });
 		await writeFile(join(content.root, 'decks/field-kinds/deck.json'), `${JSON.stringify(deck, null, 2)}\n`);
 		expect(await openDeck({ contentRoot: content.root, id: 'field-kinds', scenes })).toEqual({ ok: true, deck, warnings: [] });

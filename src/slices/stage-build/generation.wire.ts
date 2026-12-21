@@ -59,6 +59,8 @@ export type FieldJson =
 	| { kind: 'text'; label: string }
 	| { kind: 'media'; label: string; pixels: boolean }
 	| { kind: 'list'; item: FieldJson }
+	| { kind: 'beat'; label: string }
+	| { kind: 'variant'; label: string; tag: string; cases: Record<string, Record<string, FieldJson>> }
 	| { kind: 'number'; label: string; min: number | null; max: number | null; step: number | null }
 	| { kind: 'color'; label: string; options: string[] }
 	| { kind: 'select'; label: string; options: string[] };
@@ -103,10 +105,24 @@ const distinct = (list: string[]): boolean => new Set(list).size === list.length
 const OptionsShape = v.pipe(v.array(NonEmpty), v.minLength(1), v.check(distinct));
 
 // 열쇠는 적힌 것만 받는다(strictObject). 모르는 열쇠가 있으면 만든 쪽과 읽는 쪽의 판이 어긋난 것이다
+// record 는 constructor·prototype 열쇠를 잃을 수 있다. 표의 제 열쇠를 그대로 읽고 안쪽 선언도 엄격하게 본다.
+const Cases = v.custom<Record<string, Record<string, FieldJson>>>((raw) =>
+	v.is(TableShape, raw) && Object.keys(raw).length > 0 &&
+	Object.entries(raw).every(([key, fields]) =>
+		key !== '' && key !== '__proto__' && v.is(TableShape, fields) &&
+		Object.entries(fields).every(([name, field]) => name !== '__proto__' && v.is(FieldShape, field))
+	)
+);
+
 const FieldShape: v.GenericSchema<FieldJson> = v.variant('kind', [
 	v.strictObject({ kind: v.literal('text'), label: NonEmpty }),
 	v.strictObject({ kind: v.literal('media'), label: NonEmpty, pixels: v.boolean() }),
 	v.strictObject({ kind: v.literal('list'), item: v.lazy(() => FieldShape) }),
+	v.strictObject({ kind: v.literal('beat'), label: NonEmpty }),
+	v.pipe(
+		v.strictObject({ kind: v.literal('variant'), label: NonEmpty, tag: NonEmpty, cases: Cases }),
+		v.check(({ tag, cases }) => tag !== '__proto__' && Object.values(cases).every((fields) => !Object.hasOwn(fields, tag)))
+	),
 	v.pipe(
 		v.strictObject({
 			kind: v.literal('number'),

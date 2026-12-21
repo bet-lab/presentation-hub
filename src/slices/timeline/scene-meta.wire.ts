@@ -12,6 +12,8 @@ export type FieldJson =
 	| { kind: 'text'; label: string }
 	| { kind: 'media'; label: string; pixels: boolean }
 	| { kind: 'list'; item: FieldJson }
+	| { kind: 'beat'; label: string }
+	| { kind: 'variant'; label: string; tag: string; cases: Record<string, Record<string, FieldJson>> }
 	| { kind: 'number'; label: string; min: number | null; max: number | null; step: number | null }
 	| { kind: 'color'; label: string; options: string[] }
 	| { kind: 'select'; label: string; options: string[] };
@@ -40,18 +42,35 @@ const Finite = v.pipe(v.number(), v.finite());
 const Table = v.custom<Record<string, unknown>>((input) => typeof input === 'object' && input !== null && !Array.isArray(input));
 
 // 열쇠는 적힌 것만 받는다. 모르는 열쇠가 있으면 만든 쪽과 읽는 쪽의 판이 어긋난 것이다
+// record 는 constructor·prototype 열쇠를 잃을 수 있다. 표의 제 열쇠를 그대로 읽고 안쪽 선언도 엄격하게 본다.
+const Cases = v.custom<Record<string, Record<string, FieldJson>>>((raw) =>
+	v.is(Table, raw) && Object.keys(raw).length > 0 &&
+	Object.entries(raw).every(([key, fields]) =>
+		key !== '' && key !== '__proto__' && v.is(Table, fields) &&
+		Object.entries(fields).every(([name, field]) => name !== '__proto__' && v.is(FieldShape, field))
+	)
+);
+
 const FieldShape: v.GenericSchema<unknown> = v.variant('kind', [
 	v.strictObject({ kind: v.literal('text'), label: NonEmpty }),
 	v.strictObject({ kind: v.literal('media'), label: NonEmpty, pixels: v.boolean() }),
 	v.strictObject({ kind: v.literal('list'), item: v.lazy(() => FieldShape) }),
-	v.strictObject({
+	v.strictObject({ kind: v.literal('beat'), label: NonEmpty }),
+	v.pipe(
+		v.strictObject({ kind: v.literal('variant'), label: NonEmpty, tag: NonEmpty, cases: Cases }),
+		v.check(({ tag, cases }) => tag !== '__proto__' && Object.values(cases).every((fields) => !Object.hasOwn(fields, tag)))
+	),
+	v.pipe(v.strictObject({
 		kind: v.literal('number'),
 		label: NonEmpty,
 		min: v.nullable(Finite),
 		max: v.nullable(Finite),
 		step: v.nullable(v.pipe(Finite, v.gtValue(0)))
-	}),
-	v.strictObject({ kind: v.picklist(['color', 'select']), label: NonEmpty, options: v.array(NonEmpty) })
+	}), v.check(({ min, max }) => min === null || max === null || min <= max)),
+	v.strictObject({
+		kind: v.picklist(['color', 'select']), label: NonEmpty,
+		options: v.pipe(v.array(NonEmpty), v.minLength(1), v.check((items) => new Set(items).size === items.length))
+	})
 ]);
 
 const SceneMetaShape = v.strictObject({

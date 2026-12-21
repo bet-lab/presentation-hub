@@ -1,3 +1,4 @@
+import { drawProps } from './draw-props.wire.ts';
 import { stageMotions, type Motions } from './animations.client.ts';
 import { BootRejected, CaptureMode, EmbedMode, PresentMode, type Boot, type PlayerMode } from './boot.model.ts';
 import { readBakedBoot, readBoot } from './boot.wire.ts';
@@ -223,10 +224,13 @@ export function createPlayer(o: PlayerOptions): Player {
 	});
 	const place = { doc, importChunk: (url: string) => o.importChunk(url), styleLoaded: (link: HTMLLinkElement) => o.styleLoaded(link) };
 
-	/** load 의 장면을 mount 한다. 던지면 그 무대 틀과 스타일을 거두고 던진다 */
+	/** load 의 기본 멈춤점으로 등장 번호를 푼 뒤 mount 한다. 던지면 그 무대 틀과 스타일을 거두고 던진다 */
 	const mountOrRemove = (frame: StageFrame, prepared: Prepared, load: Load): MountedSceneModule => {
 		try {
-			return mountSceneModule(frame.target, prepared.module, sceneInputJson(load.input), o.resolver, (m) =>
+			const input = sceneInputJson(load.input);
+			const mapped = drawProps(prepared.module.scene, input.props);
+			if ('error' in mapped) throw new Error(mapped.error);
+			return mountSceneModule(frame.target, prepared.module, { ...input, props: mapped.props }, o.resolver, (m) =>
 				sameSceneOrThrow(m, load.scene.name)
 			);
 		} catch (error) {

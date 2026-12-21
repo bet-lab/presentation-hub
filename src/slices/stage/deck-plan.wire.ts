@@ -29,6 +29,8 @@ type FieldJson =
 	| { kind: 'text'; label: string }
 	| { kind: 'media'; label: string; pixels: boolean }
 	| { kind: 'list'; item: FieldJson }
+	| { kind: 'beat'; label: string }
+	| { kind: 'variant'; label: string; tag: string; cases: Record<string, Record<string, FieldJson>> }
 	| { kind: 'number'; label: string; min: number | null; max: number | null; step: number | null }
 	| { kind: 'color'; label: string; options: string[] }
 	| { kind: 'select'; label: string; options: string[] };
@@ -95,6 +97,17 @@ function isField(raw: Json): raw is FieldJson {
 	if (raw.kind === 'text') return label;
 	if (raw.kind === 'media') return label && typeof raw.pixels === 'boolean';
 	if (raw.kind === 'list') return has(raw.item, isField);
+	if (raw.kind === 'beat') return label && raw.label !== '' && Object.keys(raw).length === 2;
+	if (raw.kind === 'variant') {
+		const { tag, cases } = raw;
+		return label && raw.label !== '' && Object.keys(raw).length === 4 &&
+			typeof tag === 'string' && tag !== '' && tag !== '__proto__' &&
+			has(cases, isRecord) && Object.keys(cases).length > 0 &&
+			Object.entries(cases).every(([key, fields]) =>
+				key !== '' && key !== '__proto__' && isRecord(fields) && !Object.hasOwn(fields, tag) &&
+				Object.entries(fields).every(([name, field]) => name !== '__proto__' && isField(field))
+			);
+	}
 	if (raw.kind === 'number') return label && orNull(isNumber)(raw.min) && orNull(isNumber)(raw.max) && orNull(isNumber)(raw.step);
 	if (raw.kind === 'color' || raw.kind === 'select') return label && has(raw.options, isTexts);
 	return false;
