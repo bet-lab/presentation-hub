@@ -1,5 +1,5 @@
 import type { Scale } from './canvas.values.ts';
-import type { EaseName, Fraction, PageNumber, SegmentIndex, SourceText, StackOrder, StopIndex } from './deck.values.ts';
+import type { AnchorName, EaseName, Fraction, PageNumber, SegmentIndex, SourceText, StackOrder, StopIndex } from './deck.values.ts';
 import type { SceneName, SceneProps, SceneTime, Seed } from './scene-input.values.ts';
 import type { StageInput } from './load.model.ts';
 
@@ -36,12 +36,18 @@ export class ZoomEnter {
 	declare private readonly nominal: void;
 }
 
-/** 아직 그리지 않는 모핑과 모르는 전환은 교차로 그린다 */
+/** 바로 앞 구간과 선언이 맞은 모핑 후보. 실제 그림을 얻지 못하면 교차로 그린다 */
+export class MorphEnter {
+	declare private readonly nominal: void;
+	constructor(readonly candidates: readonly AnchorName[]) {}
+}
+
+/** 모르는 전환. 교차로 그린다 */
 export class OtherEnter {
 	declare private readonly nominal: void;
 }
 
-export type Enter = CutEnter | FadeEnter | CrossfadeEnter | ContinueEnter | PushEnter | ZoomEnter | OtherEnter;
+export type Enter = CutEnter | FadeEnter | CrossfadeEnter | ContinueEnter | PushEnter | ZoomEnter | MorphEnter | OtherEnter;
 
 /** 이어 갈 원본 구간이 없다(덱을 편 쪽이 짝을 짓지 않았거나, 짝이 맞지 않는다) */
 export class NoSource {

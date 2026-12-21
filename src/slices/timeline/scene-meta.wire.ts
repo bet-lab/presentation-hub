@@ -1,11 +1,11 @@
 // 경계. 배선이 넘긴 장면 메타 목록(JSON)을 읽는다. 꼴의 정본은 scene-kit 의 meta.ts 이고,
-// 이 슬라이스는 scene-kit 을 import할 수 없으므로 같은 꼴을 여기 다시 적는다. 펴기가 쓰는 것은 장면 id, beatDur, continuable 뿐이지만,
+// 이 슬라이스는 scene-kit 을 import할 수 없으므로 같은 꼴을 여기 다시 적는다. 펴기가 쓰는 것은 장면 id, beatDur, continuable, anchors 뿐이지만,
 // 만든 쪽과 판이 어긋난 것을 알아차리도록 모든 열쇠를 엄격하게 본다. 계약 시험(tests/contract/scene-meta.test.ts)이
 // 이 타입이 scene-kit 의 것과 같은지와, 빌더가 낸 목록을 이 parser 가 받는지 본다.
 import * as v from 'valibot';
 import { Continuable, NotContinuable, SceneMeta, SceneMetas } from './plan.model.ts';
 import { InvalidValue, Millis } from './progress.values.ts';
-import { SceneId } from './segment.values.ts';
+import { AnchorName, SceneId } from './segment.values.ts';
 
 /** 장면이 선언한 칸. 적지 않은 열쇠는 빠지지 않고 null·false 로 채워져 있다 */
 export type FieldJson =
@@ -87,10 +87,12 @@ export function readSceneMetas(data: unknown): SceneMetas {
 		for (const [name, field] of Object.entries(raw.fields)) {
 			if (!v.safeParse(FieldShape, field).success) throw bad(`장면 ${raw.id} 의 칸 ${JSON.stringify(name)}`);
 		}
+		if (new Set(raw.anchors).size !== raw.anchors.length) throw bad(`장면 ${raw.id} 의 anchors 에 같은 이름이 두 번 있다`);
 		return new SceneMeta(
 			must(SceneId.parse(raw.id), `장면 id ${JSON.stringify(raw.id)}`),
 			must(Millis.parse(raw.beatDur), `장면 ${raw.id} 의 beatDur`),
-			raw.continuable ? new Continuable() : new NotContinuable()
+			raw.continuable ? new Continuable() : new NotContinuable(),
+			raw.anchors.map((name) => must(AnchorName.parse(name), `장면 ${raw.id} 의 anchors`))
 		);
 	});
 	if (new Set(scenes.map((s) => s.id.text)).size !== scenes.length) throw bad('같은 장면 id 가 두 번 있다');

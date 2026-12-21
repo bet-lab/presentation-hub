@@ -29,6 +29,7 @@ const segment = (index: number, scene: string): TimelineJson['segments'][number]
 	range: [0, 1],
 	enter: { kind: 'cut', dur: 0, ease: 'ease-in-out', params: null },
 	continueFrom: null,
+	morphCandidates: [],
 	warnings: []
 });
 const stop = (seg: number, progress: number, at: number, pageFrame: TimelineJson['stops'][number]['pageFrame'] = null): TimelineJson['stops'][number] => ({

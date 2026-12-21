@@ -4,7 +4,7 @@
 import { DeckIssue } from './boot.model.ts';
 import { IssuePath, IssueRule } from './boot.values.ts';
 import { InvalidCanvas, LogicalCanvas, MediaHash } from './canvas.values.ts';
-import { Detail, EaseName, PageNumber, SegmentIndex, SourceText, ThemeName } from './deck.values.ts';
+import { AnchorName, Detail, EaseName, PageNumber, SegmentIndex, SourceText, ThemeName } from './deck.values.ts';
 import { InvalidValue, Progress, SceneName, SceneProps, SceneTime, Seed } from './scene-input.values.ts';
 import { DeckFileProblem, DeckPlan, PlanRejected, StopPlan } from './deck.model.ts';
 import {
@@ -13,6 +13,7 @@ import {
 	CutEnter,
 	Entrance,
 	FadeEnter,
+	MorphEnter,
 	NoPageFrame,
 	NoSource,
 	NoSourceLine,
@@ -167,6 +168,7 @@ export type ExpandedDeckJson = {
 		readonly props: unknown;
 		readonly enter: { readonly kind: string; readonly ease: string };
 		readonly continueFrom: number | null;
+		readonly morphCandidates: readonly string[];
 	}[];
 	readonly stops: readonly {
 		readonly segment: number;
@@ -186,10 +188,23 @@ function readPageFrame(raw: unknown): PageFrame | NoPageFrame | InvalidValue {
 	return page instanceof InvalidValue || source instanceof InvalidValue ? new InvalidValue() : new PageFrame(page, source);
 }
 
-/**
- * 전환의 종류를 읽는다. 무대가 제 모양으로 그리는 것은 자르기, 페이드, 교차, 이어 가기, 밀기, 확대다. 그 밖의 이름은 한데 묶어 읽고 무대가 교차로 그린다. 글이 아니면 값이 아니다
- */
-function readEnter(kind: unknown): Enter | InvalidValue {
+/** 선언이 맞지 않으면 빈 목록이다. 선두나 모핑 이외의 전환에는 후보가 있을 수 없다 */
+function readCandidates(raw: unknown, kind: unknown, at: number): AnchorName[] | InvalidValue {
+	if (!Array.isArray(raw) || (raw.length > 0 && (at === 0 || kind !== 'morph'))) return new InvalidValue();
+	if (raw.length === 0) return [];
+	const names: AnchorName[] = [];
+	const seen = new Set<string>();
+	for (const item of raw) {
+		const name = AnchorName.parse(item);
+		if (name instanceof InvalidValue || seen.has(name.text)) return new InvalidValue();
+		seen.add(name.text);
+		names.push(name);
+	}
+	return names;
+}
+
+/** 모핑 선언을 별도로 읽는다. 모르는 이름은 교차로 그린다 */
+function readEnter(kind: unknown, candidates: readonly AnchorName[]): Enter | InvalidValue {
 	if (typeof kind !== 'string') return new InvalidValue();
 	if (kind === 'cut') return new CutEnter();
 	if (kind === 'fade') return new FadeEnter();
@@ -197,6 +212,7 @@ function readEnter(kind: unknown): Enter | InvalidValue {
 	if (kind === 'continue') return new ContinueEnter();
 	if (kind === 'push') return new PushEnter();
 	if (kind === 'zoom') return new ZoomEnter();
+	if (kind === 'morph') return new MorphEnter(candidates);
 	return new OtherEnter();
 }
 
@@ -245,11 +261,12 @@ export function readPlan(result: ExpandedDeckJson | ExpandRejectedJson): DeckPla
 		const scene = read(`segments.${i}.scene`, SceneName.parse(segment.scene));
 		const props = read(`segments.${i}.props`, SceneProps.parse(segment.props));
 		const seed = read(`segments.${i}.seed`, Seed.parse(segment.seed));
-		const enter = read(`segments.${i}.enter.kind`, readEnter(segment.enter.kind));
+		const candidates = read(`segments.${i}.morphCandidates`, readCandidates(segment.morphCandidates, segment.enter.kind, i));
+		const enter = read(`segments.${i}.enter.kind`, readEnter(segment.enter.kind, candidates ?? []));
 		const ease = read(`segments.${i}.enter.ease`, EaseName.parse(segment.enter.ease));
 		const continueFrom = read(`segments.${i}.continueFrom`, readContinueFrom(segment.continueFrom, i));
 		if (index instanceof InvalidValue || scene === null || props === null || seed === null) return null;
-		if (enter === null || ease === null || continueFrom === null) return null;
+		if (candidates === null || enter === null || ease === null || continueFrom === null) return null;
 		return new SegmentPlan(index, scene, props, seed, new Entrance(enter, ease, continueFrom));
 	});
 	const stops: StopPlan[] = [];

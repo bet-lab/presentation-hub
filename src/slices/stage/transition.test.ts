@@ -12,6 +12,7 @@ import {
 	EnteringLayer,
 	FadeEnter,
 	Hidden,
+	MorphEnter,
 	NoSource,
 	OtherEnter,
 	PushEnter,
@@ -147,6 +148,7 @@ const segmentJson = (o: { scene: string; seed: number; kind: string; continueFro
 	seed: o.seed,
 	props: {},
 	enter: { kind: o.kind, ease: 'ease-out' },
+	morphCandidates: [],
 	continueFrom: o.continueFrom
 });
 const planOf = (segments: ReturnType<typeof segmentJson>[]) => {
@@ -166,11 +168,11 @@ const segmentAt = (plan: ReturnType<typeof planOf>, at: number) => {
 };
 
 describe('편 덱의 전환 읽기', () => {
-	it('전환의 종류마다 제 값으로 읽고, 무대가 아직 그리지 않는 종류(morph)와 모르는 종류(wipe)는 그 밖으로 읽는다', () => {
+	it('전환의 종류마다 제 값으로 읽고, 모르는 종류(wipe)는 그 밖으로 읽는다', () => {
 		const names = ['cut', 'fade', 'crossfade', 'continue', 'morph', 'push', 'zoom', 'wipe'];
 		const plan = planOf(names.map((name) => segmentJson({ scene: 'a', seed: 1, kind: name, continueFrom: null })));
 		const read = plan.segments.map((segment) => segment.entrance.enter.constructor);
-		expect(read).toEqual([CutEnter, FadeEnter, CrossfadeEnter, ContinueEnter, OtherEnter, PushEnter, ZoomEnter, OtherEnter]);
+		expect(read).toEqual([CutEnter, FadeEnter, CrossfadeEnter, ContinueEnter, MorphEnter, PushEnter, ZoomEnter, OtherEnter]);
 		expect(segmentAt(plan, 1).entrance.ease.text).toBe('ease-out');
 	});
 

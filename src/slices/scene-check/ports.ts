@@ -55,6 +55,7 @@ export type SegmentPlanJson = {
 	range: [number, number];
 	enter: { kind: string; dur: number; ease: string; params: JsonValue | null };
 	continueFrom: number | null;
+	morphCandidates: string[];
 	warnings: string[];
 };
 

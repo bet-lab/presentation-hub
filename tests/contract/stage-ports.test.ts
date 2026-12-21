@@ -69,6 +69,31 @@ describe('무대의 포트 계약', () => {
 		}
 	});
 
+	it('모핑의 선언 짝과 경고를 구간 계획에만 싣고, 무대는 후보 이름을 읽어 잘못된 목록을 거절한다', async () => {
+		const deck: unknown = JSON.parse(await readFile(join(DECKS, 'accept', 'nine-stops.json'), 'utf8'));
+		const metas: unknown = JSON.parse(await readFile(join(DECKS, 'scenes.json'), 'utf8'));
+		const input = readExpanderInput(deck, metas);
+		if (!('deck' in input)) throw new Error(input.detail.text);
+		const unmatched = expandPort(input.deck, input.scenes);
+		if ('errors' in unmatched) throw new Error(JSON.stringify(unmatched.errors));
+		expect(unmatched.segments[1]).toMatchObject({ morphCandidates: [], warnings: [expect.stringContaining('선언')] });
+		expect(readPlan(unmatched)).not.toHaveProperty('detail');
+
+		const scenes = input.scenes.scenes.map((scene) => scene.id === 'quote-card' ? { ...scene, anchors: ['quote', 'title'] } : scene);
+		const timeline = expandPort(input.deck, { scenes });
+		if ('errors' in timeline) throw new Error(JSON.stringify(timeline.errors));
+		expect(timeline.segments[1]).toMatchObject({ morphCandidates: ['title'], warnings: [] });
+		const plan = readPlan(timeline);
+		if ('detail' in plan) throw new Error(plan.detail.text);
+		expect(plan.segments[1]?.entrance.enter).toMatchObject({ candidates: [{ text: 'title' }] });
+		for (const [index, names] of [[0, ['title']], [1, ['']], [1, ['title', 'title']], [2, ['title']]] as const) {
+			const segments = timeline.segments.map((s, i) => i === index ? { ...s, morphCandidates: names } : s);
+			expect(readPlan({ ...timeline, segments })).toMatchObject({
+				detail: { text: expect.stringContaining(`segments.${index}.morphCandidates`) }
+			});
+		}
+	});
+
 	it('timeline 이 쪽 틀을 실어 편 덱(page-frame)을 무대가 읽고, 쪽 틀 값이 이 계약에서 벗어나면 그 정지 자리를 짚어 거절한다', async () => {
 		const metas: unknown = JSON.parse(await readFile(join(DECKS, 'scenes.json'), 'utf8'));
 		const deck: unknown = JSON.parse(await readFile(join(DECKS, 'accept', 'page-frame.json'), 'utf8'));

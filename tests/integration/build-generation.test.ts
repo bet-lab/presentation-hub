@@ -5,7 +5,8 @@ import { pathToFileURL } from 'node:url';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { builtinEnvironments } from 'vitest/runtime';
 import { scanScenes } from '../../src/slices/scene-catalog/index.server.ts';
-import { buildGeneration, runBuilderProcess, type BuildJson } from '../../src/slices/stage-build/index.server.ts';
+import { buildGeneration, runBuilderProcess, sceneMetasOf, type BuildJson } from '../../src/slices/stage-build/index.server.ts';
+import { expandDeck, type JsonValue } from '../../src/slices/timeline/index.ts';
 import { copyFixtureContent, install, type FixtureContent } from '../helpers/content.ts';
 import {
 	BUILDER,
@@ -108,6 +109,14 @@ describe('buildGeneration', () => {
 			continuable: true
 		});
 		expect(result.manifest.scenes.title?.meta).toMatchObject({ anchors: ['heading'] });
+		// 실제 예제 덱의 넷째 자리에서 다섯째 자리로 넘어갈 때 이 두 선언만 짝이 된다
+		const demo: JsonValue = JSON.parse(await readFile(join(example.root, 'decks/demo/deck.json'), 'utf8'));
+		const timeline = expandDeck(demo, sceneMetasOf({ generation: result, lastBuild: null }));
+		if ('errors' in timeline) throw new Error(JSON.stringify(timeline.errors));
+		expect(timeline.stops.slice(3, 5).map((stop) => stop.segment)).toEqual([0, 1]);
+		expect(timeline.segments[0]?.scene).toBe('pan-board');
+		expect(timeline.segments[1]).toMatchObject({ scene: 'title', enter: { kind: 'morph' }, morphCandidates: ['heading'], warnings: [] });
+		expect(timeline.segments[3]).toMatchObject({ continueFrom: 0, morphCandidates: [], warnings: [] });
 		expect(result.manifest.id).toMatch(/^[0-9a-f]{16}$/);
 	});
 
