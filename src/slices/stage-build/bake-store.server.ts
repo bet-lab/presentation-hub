@@ -1,0 +1,287 @@
+import { createHash, randomUUID } from 'node:crypto';
+import { createReadStream, readlinkSync, realpathSync, renameSync } from 'node:fs';
+import { lstat, mkdir, mkdtemp, readdir, readFile, readlink, realpath, rename, rmdir, symlink, unlink, writeFile } from 'node:fs/promises';
+import { join, sep } from 'node:path';
+import * as v from 'valibot';
+import { checkSource, outsideSources } from './bake-output.server.ts';
+
+// 비교기와 독립적으로 읽는 보관 형식. 쓰는 쪽과 재시작 때 읽는 쪽이 같은 검사를 거친다.
+const Name = v.pipe(v.string(), v.regex(/^[a-z0-9]+(?:-[a-z0-9]+)*$/));
+const Text = v.pipe(v.string(), v.nonEmpty());
+const Hash = v.pipe(v.string(), v.regex(/^[0-9a-f]{64}$/));
+const Count = v.pipe(v.number(), v.safeInteger(), v.minValue(0));
+const Channel = v.pipe(Count, v.maxValue(255));
+const Format = v.picklist(['hub', 'inline', 'folder']);
+const Comparison = v.strictObject({
+	ok: v.boolean(),
+	version: v.strictObject({ engine: v.picklist(['chromium', 'webkit']), browser: Text, comparator: Text }),
+	checks: v.array(v.strictObject({
+		format: Format, stop: Count, segmentId: Name, phase: v.picklist(['repaint', 'compare']), pixels: Count, channel: Channel
+	})),
+	failures: v.array(v.strictObject({
+		format: Format, stop: v.nullable(Count), segmentId: v.nullable(Name),
+		phase: v.picklist(['repaint', 'compare', 'archive', 'open', 'count', 'ready', 'request', 'media', 'font', 'capture']),
+		message: Text, pixels: v.nullable(Count), channel: v.nullable(Channel), evidence: v.nullable(Text)
+	}))
+});
+const Result = v.strictObject({
+	htmlHash: Hash, zipHash: Hash,
+	verdict: v.strictObject({ hasPlaceholder: v.boolean(), comparison: Comparison })
+});
+const Completion = v.strictObject({
+	schema: v.literal(1), id: Name, inputHash: Text, segmentIds: v.pipe(v.array(Name), v.nonEmpty()),
+	...Result.entries
+});
+
+export type BakeComparisonJson = v.InferOutput<typeof Comparison>;
+export type BakeResultJson = v.InferOutput<typeof Result>;
+export type BakeCompletionJson = v.InferOutput<typeof Completion>;
+export type BakeStoreInput = {
+	hubRoot: string;
+	contentRoot: string;
+	cacheDir: string;
+	dataDir: string;
+	sources: readonly string[];
+	id: string;
+	inputHash: string;
+	segmentIds: readonly string[];
+	hasPlaceholder: boolean;
+	version: BakeComparisonJson['version'];
+};
+
+/** 비교가 중간에 실패하면 검사가 일부만 남을 수 있다. 통과는 자리마다 다시 그리기 셋과 대조 둘을 모두 요구한다. */
+export function parseBakeCompletion(raw: unknown): BakeCompletionJson | null {
+	const parsed = v.safeParse(Completion, raw);
+	if (!parsed.success) return null;
+	const { segmentIds, verdict: { comparison: { ok, checks, failures } } } = parsed.output;
+	if (ok !== (failures.length === 0)) return null;
+	const seen = new Set<string>();
+	for (const { format, stop, segmentId, phase, pixels, channel } of checks) {
+		const key = `${stop}/${format}/${phase}`;
+		if (segmentIds[stop] !== segmentId || seen.has(key) || (phase === 'compare' && format === 'hub')) return null;
+		seen.add(key);
+		if (ok && (phase === 'compare' ? pixels !== 0 || channel !== 0 : pixels > 128 || channel > 4)) return null;
+	}
+	if (ok && seen.size !== 5 * segmentIds.length) return null;
+	for (const { stop, segmentId } of failures) {
+		if (stop === null ? segmentId !== null : segmentIds[stop] !== segmentId) return null;
+	}
+	return parsed.output;
+}
+
+function matches(input: BakeStoreInput, record: BakeCompletionJson): boolean {
+	const { id, inputHash, segmentIds, verdict: { hasPlaceholder, comparison: { version } } } = record;
+	return input.id === id && input.inputHash === inputHash && input.hasPlaceholder === hasPlaceholder
+		&& input.version.engine === version.engine && input.version.browser === version.browser && input.version.comparator === version.comparator
+		&& input.segmentIds.length === segmentIds.length && segmentIds.every((id, i) => id === input.segmentIds[i]);
+}
+
+const digest = (text: string) => createHash('sha256').update(text).digest('hex');
+const missing = (error: unknown) => error instanceof Error && 'code' in error && error.code === 'ENOENT';
+const entry = (path: string) => lstat(path).catch((error: unknown) => {
+	if (missing(error)) return null;
+	throw error;
+});
+
+async function fileHash(path: string): Promise<string | null> {
+	const file = await entry(path);
+	if (!file?.isFile() || file.nlink !== 1 || !file.size) return null;
+	const hash = createHash('sha256');
+	for await (const bytes of createReadStream(path)) hash.update(bytes);
+	return hash.digest('hex');
+}
+
+async function intact(dir: string, record: BakeResultJson): Promise<boolean> {
+	return await fileHash(join(dir, 'deck.html')) === record.htmlHash && await fileHash(join(dir, 'deck.zip')) === record.zipHash;
+}
+
+// latest 와 last-passed 는 각각 .current 안의 같은 이름을 가리킨다. 교체하는 링크는 .current 하나뿐이다.
+// 한 판은 latest/ 아래의 세 파일과, 통과본이 있으면 그 판의 latest/ 를 가리키는 last-passed 링크다.
+type Shelf = { dir: string; prefix: string };
+const aliases = ['latest', 'last-passed'];
+const files = ['deck.html', 'deck.zip', 'completion.json'];
+
+async function shelf(input: BakeStoreInput): Promise<Shelf> {
+	const { hubRoot, contentRoot, cacheDir, dataDir, id } = input;
+	if (!v.is(Name, id)) throw new Error('보관할 덱 id 가 잘못됐다');
+	const protectedPaths = [hubRoot, contentRoot, cacheDir, ...input.sources];
+	const data = await outsideSources(dataDir, protectedPaths);
+	const bakes = join(data, 'bakes');
+	const dir = join(bakes, id);
+	for (const path of [bakes, dir]) {
+		checkSource(path, protectedPaths);
+		if (!await entry(path)) await mkdir(path, { recursive: true, mode: 0o700 });
+		if (!(await lstat(path)).isDirectory() || await realpath(path) !== path) throw new Error(`보관 폴더가 바뀌었다: ${path}`);
+	}
+	// 소스 파일이 링크로 이 덱의 포인터나 보관본 안을 가리킬 수도 있다.
+	for (const path of protectedPaths) checkSource(path, [dir]);
+	return { dir, prefix: `.bake-${digest(JSON.stringify([hubRoot, contentRoot, id]))}-` };
+}
+
+function owned({ prefix }: Shelf, name: string): boolean {
+	return name.startsWith(prefix) && /^[0-9a-f-]{36}-[0-9a-f]{64}$/.test(name.slice(prefix.length));
+}
+
+async function link(path: string): Promise<string | null> {
+	const stat = await entry(path);
+	if (!stat) return null;
+	if (!stat.isSymbolicLink()) throw new Error(`다른 파일이 보관 링크 자리에 있다: ${path}`);
+	return readlink(path);
+}
+
+// 교체 직전에 이전 링크와 대조할 때도 쓴다. 링크가 아닌 파일은 절대로 덮지 않는다.
+function current(home: Shelf): string | null {
+	try {
+		const name = readlinkSync(join(home.dir, '.current'));
+		if (!owned(home, name)) throw new Error('다른 허브 또는 알 수 없는 보관본이다');
+		return name;
+	} catch (error) {
+		if (missing(error)) return null;
+		throw error;
+	}
+}
+
+async function checkAliases(home: Shelf, create: boolean): Promise<boolean> {
+	for (const alias of aliases) {
+		const path = join(home.dir, alias);
+		const target = join('.current', alias);
+		const found = await link(path);
+		if (found === null) {
+			if (!create) return false;
+			await symlink(target, path, 'dir');
+		} else if (found !== target) throw new Error(`다른 링크가 보관 자리에 있다: ${path}`);
+	}
+	return true;
+}
+
+async function passedName(home: Shelf, name: string): Promise<string | null> {
+	const root = join(home.dir, name);
+	if (!(await entry(root))?.isDirectory()) return null;
+	const target = await link(join(root, 'last-passed'));
+	if (target === null) return null;
+	if (target === 'latest') return name;
+	const previous = target.split(sep)[1];
+	if (!previous || !owned(home, previous) || target !== join('..', previous, 'latest')) throw new Error('통과본 링크가 잘못됐다');
+	return previous;
+}
+
+async function readRecord(home: Shelf, name: string): Promise<BakeCompletionJson | null> {
+	const root = join(home.dir, name);
+	const dir = join(root, 'latest');
+	const path = join(dir, 'completion.json');
+	if (!(await entry(root))?.isDirectory() || !(await entry(dir))?.isDirectory() || !(await entry(path))?.isFile()) return null;
+	const text = await readFile(path, 'utf8');
+	if (!name.endsWith(digest(text))) return null;
+	try {
+		return parseBakeCompletion(JSON.parse(text));
+	} catch (error) {
+		if (error instanceof SyntaxError) return null;
+		throw error;
+	}
+}
+
+const passed = ({ verdict }: BakeCompletionJson) => verdict.comparison.ok && !verdict.hasPlaceholder;
+
+/** 링크를 한 번 읽어 판을 고정한다. 바이트 검사가 끝나기 전에 최신 판이 바뀌었으면 돌려주지 않는다. */
+export async function restoreBake(input: BakeStoreInput): Promise<BakeCompletionJson | null> {
+	const home = await shelf(input);
+	try {
+		const name = current(home);
+		if (!name || !await checkAliases(home, false)) return null;
+		const record = await readRecord(home, name);
+		if (!record || !matches(input, record)) return null;
+		if (passed(record) !== (await passedName(home, name) === name)) return null;
+		if (!await intact(join(home.dir, name, 'latest'), record)) return null;
+		return current(home) === name ? record : null;
+	} catch (error) {
+		if (missing(error)) return null;
+		throw error;
+	}
+}
+
+// 지금 만든 작업 폴더나, 덱과 완료 기록·바이트까지 확인한 이전 판만 걷는다.
+// 사용자가 더한 파일이나 폴더, 중단된 다른 프로세스의 작업 폴더는 재귀 삭제하지 않는다.
+async function discard(root: string, inode: number): Promise<void> {
+	const dir = join(root, 'latest');
+	if (await realpath(dir) !== dir || (await lstat(dir)).ino !== inode) return;
+	if ((await readdir(root)).some((name) => !aliases.includes(name))) return;
+	const entries = await readdir(dir);
+	if (entries.some((name) => !files.includes(name))) return;
+	for (const name of entries) {
+		if (!(await lstat(join(dir, name))).isFile()) return;
+	}
+	for (const name of entries) await unlink(join(dir, name));
+	await rmdir(dir);
+	const linkPath = join(root, 'last-passed');
+	if ((await entry(linkPath))?.isSymbolicLink()) await unlink(linkPath);
+	await rmdir(root);
+}
+
+async function retire(home: Shelf, id: string, name: string): Promise<void> {
+	const root = join(home.dir, name);
+	const inode = (await lstat(join(root, 'latest'))).ino;
+	const record = await readRecord(home, name);
+	if (!record || record.id !== id || !await intact(join(root, 'latest'), record)) return;
+	if (passed(record) !== (await passedName(home, name) === name)) return;
+	const latest = current(home);
+	if (!latest || latest === name || await passedName(home, latest) === name) return;
+	await discard(root, inode);
+}
+
+/** 덱별 한 작업을 실행한다. run 은 자식과 비교기가 파일을 놓은 뒤 반환한다. 입력이 바뀌거나 취소되면 null 이다. */
+export async function withBakeStaging(
+	input: BakeStoreInput,
+	run: (stagingDir: string) => Promise<BakeResultJson | null>,
+	isCurrent: () => boolean | Promise<boolean>
+): Promise<BakeCompletionJson | null> {
+	if (!await isCurrent()) return null;
+	const home = await shelf(input);
+	const previous = current(home);
+	const last = previous && await passedName(home, previous);
+	let root = await mkdtemp(join(home.dir, '.staging-'));
+	const staging = join(root, 'latest');
+	const pointer = join(home.dir, `.next-${randomUUID()}`);
+	let linked: string | null = null;
+	let published = false;
+	let inode: number | undefined;
+	try {
+		await mkdir(staging);
+		inode = (await lstat(staging)).ino;
+		const result = await run(staging);
+		if (!result || !await isCurrent()) return null;
+		if (await realpath(staging) !== staging || (await lstat(staging)).ino !== inode || (await shelf(input)).dir !== home.dir) {
+			throw new Error('굽기 폴더가 바뀌었다');
+		}
+		const record = parseBakeCompletion({
+			...result, schema: 1, id: input.id, inputHash: input.inputHash, segmentIds: input.segmentIds
+		});
+		if (!record || !matches(input, record)) throw new Error('굽기 완료 기록이 입력과 맞지 않는다');
+		if ((await readdir(staging)).length !== 2 || !await intact(staging, record)) throw new Error('구운 두 파일이 해시와 맞지 않는다');
+		const text = JSON.stringify(record);
+		await writeFile(join(staging, 'completion.json'), text, { flag: 'wx', mode: 0o600 });
+		const name = home.prefix + randomUUID() + '-' + digest(text);
+		const retained = passed(record) ? name : last;
+		if (retained) await symlink(retained === name ? 'latest' : join('..', retained, 'latest'), join(root, 'last-passed'), 'dir');
+		const ready = join(home.dir, name);
+		await rename(root, ready);
+		root = ready;
+		await checkAliases(home, true);
+		await symlink(name, pointer, 'dir');
+		linked = name;
+		if (!await isCurrent()) return null;
+		// 마지막 판 확인과 교체 사이에 감시 콜백이 끼어들지 않게 한다.
+		if (realpathSync(home.dir) !== home.dir || readlinkSync(pointer) !== name || current(home) !== previous) return null;
+		renameSync(pointer, join(home.dir, '.current'));
+		published = true;
+		// 교체 뒤 정리 실패가 이미 게시한 판정을 뒤집지 않는다.
+		for (const old of new Set([previous, last])) {
+			if (old && old !== retained) await retire(home, input.id, old).catch(() => {});
+		}
+		return record;
+	} finally {
+		if (!published) {
+			if (linked && await realpath(home.dir) === home.dir && await link(pointer) === linked) await unlink(pointer);
+			if (inode !== undefined) await discard(root, inode).catch(() => {});
+		}
+	}
+}

@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { existsSync, readFileSync, realpathSync, statSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { basename, dirname, join, resolve } from 'node:path';
@@ -99,6 +100,20 @@ export const cacheDirPath = (env: NodeJS.ProcessEnv, cwd: string): string => {
 
 /** 허브의 캐시 폴더. HUB_CACHE_DIR 가 없으면 사용자 캐시 폴더 아래 presentation-hub/ 다. 상대 경로는 cwd 기준으로 푼다 */
 export const resolveCacheDir = (env: NodeJS.ProcessEnv, cwd: string): string => realPathLoose(cacheDirPath(env, cwd));
+
+/** 허브와 내용의 실제 경로 쌍마다 별도 데이터를 둔다. 지정 경로의 링크는 출력 보호 검사에서 푼다. */
+export function dataDirPath(
+	env: NodeJS.ProcessEnv, roots: Pick<HubSettings, 'hubRoot' | 'contentRoot'>, cwd = process.cwd()
+): string {
+	if (env.HUB_DATA_DIR) return resolve(cwd, env.HUB_DATA_DIR);
+	const instance = createHash('sha256').update(JSON.stringify([roots.hubRoot, roots.contentRoot])).digest('hex');
+	if (process.platform === 'darwin') return join(homedir(), 'Library', 'Application Support', HUB_PACKAGE, 'instances', instance);
+	if (process.platform === 'win32') {
+		return join(env.LOCALAPPDATA || join(homedir(), 'AppData', 'Local'), 'presentation-hub-data', instance);
+	}
+	const home = env.XDG_DATA_HOME || join(homedir(), '.local', 'share');
+	return join(home, HUB_PACKAGE, 'instances', instance);
+}
 
 /**
  * PRESENTATION_CONTENT 가 없으면 허브의 examples/content 를 쓴다. HUB_CACHE_DIR 가 없으면 사용자 캐시 폴더 아래

@@ -22,6 +22,8 @@
 		<string>@@CONTENT@@</string>
 		<key>HUB_CACHE_DIR</key>
 		<string>@@CACHE@@</string>
+		<key>HUB_DATA_DIR</key>
+		<string>@@DATA@@</string>
 		<key>PATH</key>
 		<string>@@PATH@@</string>
 	</dict>

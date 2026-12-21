@@ -17,14 +17,14 @@ function inside(root: string, path: string): boolean {
 }
 
 /** sources 에는 폴더 외에도 링크를 푼 deck.json 같은 원본 파일이 들어 있다. */
-function checkSource(path: string, sources: readonly string[]): void {
+export function checkSource(path: string, sources: readonly string[]): void {
 	if (sources.some((source) => inside(source, path))) {
 		throw new Error(`소스·매체 폴더 안에 굽기 결과나 임시 파일을 쓸 수 없다: ${path}`);
 	}
 }
 
 /** 각 링크가 바로 가리키는 경로도 처음부터 검사한다. realpath 는 순환·끊어진 링크를 거절하고 최종 경로를 대조하는 데 쓴다. */
-async function outsideSources(dir: string, sources: readonly string[], cache?: string, create = true): Promise<string> {
+export async function outsideSources(dir: string, sources: readonly string[], cache?: string, create = true): Promise<string> {
 	const cacheError = () => new Error(`캐시 안에서는 exports 폴더에만 출력할 수 있다: ${dir}`);
 	const changed = () => new Error(`쓰려는 폴더가 바뀌었다: ${dir}`);
 	async function walk(base: string, path: string): Promise<string> {

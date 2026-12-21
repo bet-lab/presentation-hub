@@ -64,6 +64,7 @@ plist=$(plist_of "$name")
 log=$(log_of "$name")
 state=$(state_of "$name")
 cache="$state/cache"
+data="$state/data"
 record="$state/service.json"
 
 # 실제로 설치할 때는 같은 이름의 설치·걷기와 겹치지 않게 잠근다(--dry-run 은 아무것도 쓰지 않으므로 잠그지 않는다)
@@ -113,11 +114,11 @@ done
 
 # 틀의 @@이름@@ 자리를 XML 로 옮긴 값으로 채운다. 채우지 못한 자리가 남으면 멈춘다
 render_plist() {
-	LABEL="$label" NODE_BIN="$node_real" CHECKOUT="$checkout" PORT="$port" CONTENT="$content" CACHE="$cache" \
+	LABEL="$label" NODE_BIN="$node_real" CHECKOUT="$checkout" PORT="$port" CONTENT="$content" CACHE="$cache" DATA="$data" \
 		SERVICE_PATH="$service_path" LOG="$log" "$node_real" -e '
 		const { readFileSync } = require("node:fs");
 		const xml = (s) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
-		const values = { LABEL: "LABEL", NODE: "NODE_BIN", CHECKOUT: "CHECKOUT", PORT: "PORT", CONTENT: "CONTENT", CACHE: "CACHE", PATH: "SERVICE_PATH", LOG: "LOG" };
+		const values = { LABEL: "LABEL", NODE: "NODE_BIN", CHECKOUT: "CHECKOUT", PORT: "PORT", CONTENT: "CONTENT", CACHE: "CACHE", DATA: "DATA", PATH: "SERVICE_PATH", LOG: "LOG" };
 		const out = readFileSync(process.argv[1], "utf8").replace(/@@([A-Z]+)@@/g, (whole, key) => {
 			if (!(key in values)) throw new Error("틀에 모르는 자리가 있다: " + whole);
 			return xml(process.env[values[key]] ?? "");
@@ -148,7 +149,7 @@ echo "빌드: $checkout"
 (cd "$checkout" && "$pnpm_cmd" install --frozen-lockfile && "$pnpm_cmd" build)
 [ -f "$checkout/build/index.js" ] || fail "빌드 산출물이 없다: $checkout/build/index.js"
 
-mkdir -p "$(dirname "$plist")" "$(dirname "$log")" "$cache"
+mkdir -p "$(dirname "$plist")" "$(dirname "$log")" "$cache" "$data"
 rendered=$(render_plist)
 printf '%s\n' "$rendered" > "$plist.tmp"
 plutil -lint "$plist.tmp" >/dev/null || fail "plist 가 올바르지 않다: $plist.tmp"
