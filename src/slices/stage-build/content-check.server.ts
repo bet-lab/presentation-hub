@@ -66,7 +66,7 @@ async function contentFolderOf(cwd: string, self: string): Promise<string | Outs
 }
 
 /** 세대의 목록을 그려 보는 검사가 받는 꼴로 옮긴다. 미리보기가 JSON 값이 아니면 세대를 만든 쪽의 결함이라 던진다 */
-function manifestToDraw(manifest: ManifestJson): SceneCheckInputJson['manifest'] {
+export function manifestToDraw(manifest: ManifestJson): SceneCheckInputJson['manifest'] {
 	const scenes: SceneCheckInputJson['manifest']['scenes'] = {};
 	for (const [id, scene] of Object.entries(manifest.scenes)) {
 		if (!isJsonValue(scene.preview)) throw new Error(`세대의 목록에 적힌 미리보기가 JSON 값이 아니다: ${id}`);
@@ -290,18 +290,41 @@ async function hasSceneSources(dir: string): Promise<boolean> {
 }
 
 /** 내용 폴더의 tsconfig.json 으로 svelte-check 를 돌린다. 출력은 그대로 화면에 낸다 */
-async function typeStep(hubRoot: string, contentRoot: string): Promise<TypeStep> {
+async function typeStep(hubRoot: string, contentRoot: string, config?: string): Promise<TypeStep> {
 	const tsconfig = join(contentRoot, TSCONFIG);
 	if ((await stat(tsconfig).catch(() => null))?.isFile() !== true) return new TsconfigMissing(fsPath(tsconfig));
 	if (!(await hasSceneSources(join(contentRoot, SCENES)))) return new NoSceneSources();
 	const bin = await svelteCheckBin(hubRoot);
 	const args = [bin, '--workspace', contentRoot, '--tsconfig', tsconfig, '--output', 'human'];
+	if (config) args.push('--config', config);
 	const code = await new Promise<number | null>((resolve, reject) => {
-		const child = spawn(process.execPath, args, { cwd: contentRoot, stdio: ['ignore', 'inherit', 'inherit'] });
+		const child = spawn(process.execPath, args, {
+			cwd: contentRoot,
+			stdio: config ? 'ignore' : ['ignore', 'inherit', 'inherit'],
+			timeout: config ? 120_000 : undefined
+		});
 		child.on('error', reject);
 		child.on('close', resolve);
 	});
 	return code === 0 ? new TypesPassed() : new TypesFailed();
+}
+
+/** 격리한 사본은 검사 중 바뀌지 않는다. 별도 프로세스가 지은 세대로 CLI와 같은 매체·타입·그리기 판정을 한다. */
+export async function checkCandidateContent(
+	roots: { hubRoot: string; contentRoot: string },
+	generation: BuiltGenerationJson,
+	config: string,
+	ports: { listScenes: ListScenes; checkMedia: CheckMedia; checkScenes: CheckScenes }
+): Promise<boolean> {
+	const { hubRoot, contentRoot } = roots;
+	const media = await mediaStep(hubRoot, contentRoot, ports.checkMedia);
+	if (!(media instanceof MediaPassed)) return false;
+	const types = await typeStep(hubRoot, contentRoot, config);
+	if (!(types instanceof TypesPassed || types instanceof NoSceneSources)) return false;
+	const listed = await ports.listScenes({ hubScenes: join(hubRoot, 'src/scenes'), contentScenes: join(contentRoot, SCENES) });
+	if (!listed.ok) return false;
+	const draw = await drawStep(generation, listed.list, scenesToDraw(hubRoot, contentRoot), roots, ports.checkScenes);
+	return draw instanceof ScenesPassed;
 }
 
 /** 빌드 갈래의 결과를 알린다. 통과면 true */

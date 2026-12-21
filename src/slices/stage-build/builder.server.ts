@@ -141,11 +141,12 @@ async function prepare(
 	snapshot: SourceSnapshot,
 	listScenes: ListScenes,
 	themeContract: ThemeContractJson | null,
-	log: BuildLog
+	log: BuildLog,
+	isolatedInstall: boolean
 ): Promise<Prepared | BuildRejected> {
 	const declared = await checkContentPackage(snapshot.content);
 	if (declared.length > 0) return new BuildRejected(declared);
-	const installed = await ensureInstalled(contentRoot, snapshot.content, log);
+	const installed = await ensureInstalled(contentRoot, snapshot.content, log, isolatedInstall);
 	if (installed !== null) return new BuildRejected([installed]);
 
 	const hubScenes = join(snapshot.hub, 'src', 'scenes');
@@ -214,7 +215,9 @@ async function prepare(
 
 const run = (command: string, args: string[]): Promise<string | null> =>
 	new Promise((resolve) => {
-		execFile(command, args, { encoding: 'utf8' }, (error, stdout) => resolve(error === null ? stdout : null));
+		// 내용 저장소의 Git 환경이 허브 판과 세대 id를 바꾸지 않게 한다.
+		const env = Object.fromEntries(Object.entries(process.env).filter(([key]) => !key.startsWith('GIT_')));
+		execFile(command, args, { encoding: 'utf8', env }, (error, stdout) => resolve(error === null ? stdout : null));
 	});
 
 /** 허브 체크아웃의 커밋. 허브 폴더가 제 git 체크아웃이 아니면 package.json 의 판이다. */
@@ -693,7 +696,7 @@ async function withSources<T>(
 		);
 		if (snapshot instanceof BuildRejected) return { ok: false, errors: rejectionsJson(snapshot.rejections, paths) };
 		if (snapshot instanceof ThemeOutsideRoot) return { ok: false, errors: rejectionsJson([snapshot], paths) };
-		const prepared = await prepare(hubRoot, contentRoot, snapshot, listScenes, themeContract, log);
+		const prepared = await prepare(hubRoot, contentRoot, snapshot, listScenes, themeContract, log, req.isolatedInstall === true);
 		if (prepared instanceof BuildRejected) return { ok: false, errors: rejectionsJson(prepared.rejections, paths) };
 		return await run(prepared, paths);
 	} finally {
