@@ -483,8 +483,14 @@ export function startPlayer(
 	ports: PlayerPorts & { media: (ref: string) => string }
 ): Pick<Player, 'linkSource' | 'start'> & { presenter: string | null; input: string | null } {
 	const boot = documentBoot(root.ownerDocument);
+	// WebKit은 문서 스타일이 늦으면 이때 시작한 이웃 청크까지 기다려야 첫 화면을 그린다.
+	// 입력과 테마 준비는 바로 시작하고, 발표 문서의 첫 load 뒤에 장면 청크들을 함께 청한다.
+	const loaded = boot.mode instanceof PresentMode && root.ownerDocument.readyState !== 'complete'
+		? new Promise<void>((resolve) => win.addEventListener('load', () => resolve(), { once: true }))
+		: null;
+	const importChunk = (url: string) => import(/* @vite-ignore */ url);
 	const player = documentPlayer(root, win, ports, boot.mode, boot.fontTimeout, derivedMediaResolver(boot.derived, ports.media),
-		(url) => import(/* @vite-ignore */ url));
+		loaded === null ? importChunk : (url) => loaded.then(() => importChunk(url)));
 	return { linkSource: player.linkSource, start: player.start, presenter: boot.presenter?.path ?? null, input: boot.input?.text ?? null };
 }
 
