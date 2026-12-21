@@ -11,9 +11,9 @@ import type { ViewSource } from './mount.client.ts';
 import { LOAD_TIMEOUT_MS } from './place.client.ts';
 import type { PendingScene, Readiness } from './ready.client.ts';
 import { SettleCancelled, SettleFailed, type SettleResult } from './ready.model.ts';
-import type { Ease, MoveProgress, TimelineJson } from './ports.ts';
+import type { Ease, MoveProgress, SceneMetaListJson, TimelineJson } from './ports.ts';
 import { frameSegments, leavingInput, type Bend } from './segment.decide.ts';
-import { LeavingLayer, type Frame, type SegmentDraw } from './segment.model.ts';
+import { LeavingLayer, Transition, type Frame, type SegmentDraw } from './segment.model.ts';
 import { createSegmentScreen, type Fresh, type Screen, type Segment } from './segment-screen.client.ts';
 import { createThemeStyles } from './theme.client.ts';
 
@@ -48,6 +48,7 @@ export type Showing = {
 	readonly message: DeckMessage;
 	readonly plan: DeckPlan;
 	readonly timeline: TimelineJson;
+	readonly metas: SceneMetaListJson;
 	chosen: ThemeName;
 	verdict: Verdict | null;
 };
@@ -107,7 +108,13 @@ export type MoveDrawing = {
 };
 
 /** 이동 하나에서 구간 하나를 불러오는 일. fresh 는 끝나면(한도를 넘겨 끝낸 것도) 채우고 promise 도 그때 끝난다. used 는 올렸거나 버렸는지다 */
-type Loading = { readonly promise: Promise<Fresh>; fresh: Fresh | undefined; used: boolean };
+type Loading = {
+	readonly promise: Promise<Fresh>;
+	fresh: Fresh | undefined;
+	used: boolean;
+	owner: MoveWork;
+	cancel(): void;
+};
 /** 테마: 아직 걸지 않음, 거는 중, 걸었음, 걸다 던짐 */
 type ThemeState = 'unknown' | 'applying' | 'known' | 'failed';
 /**
@@ -126,6 +133,7 @@ type ThemeState = 'unknown' | 'applying' | 'known' | 'failed';
  */
 type MoveWork = {
 	readonly showing: Showing;
+	readonly chosen: ThemeName;
 	readonly job: Job;
 	readonly move: number;
 	readonly forward: boolean;
@@ -410,7 +418,7 @@ export function createMoveDrawing(o: MoveDrawingOptions): MoveDrawing {
 	/**
 	 * 이 이동에서 구간 하나를 불러오기 시작한다. 끝나면 그 이동의 가장 새 프레임을 다시 그린다. 한도(LOAD_TIMEOUT_MS) 안에 끝나지 않으면
 	 * 그 불러오기를 그만두게 하고(늦게 온 청크는 버리고 건 장면 스타일은 뗀다) 그 구간을 불러오지 못한 것으로 끝낸다. 준비됨의 한도는
-	 * 그린 뒤부터 세므로, 지금 구간을 그리지 못하게 막는 불러오기는 이 한도가 끝낸다. 그 이동을 그만두면 불러오기도 한도도 거둔다
+	 * 그린 뒤부터 세므로, 지금 구간을 그리지 못하게 막는 불러오기는 이 한도가 끝낸다. 같은 화면에 남을 구간은 새 이동이 한도까지 이어받고, 나머지는 그만둔다
 	 */
 	const startLoad = (work: MoveWork, draw: SegmentDraw): void => {
 		// 이 불러오기만 그만두게 하는 신호. 이동을 그만둘 때와 한도를 넘긴 때에 그만둔다. 다 불러온 뒤에도 이동을 그만두면 이 신호로
@@ -420,27 +428,29 @@ export function createMoveDrawing(o: MoveDrawingOptions): MoveDrawing {
 		const promise = new Promise<Fresh>((resolve) => {
 			end = resolve;
 		});
-		const loading: Loading = { promise, fresh: undefined, used: false };
-		work.loads.set(draw.segment.index.value, loading);
 		let cancelLimit = (): void => {};
-		const giveUp = (): void => {
-			cancelLimit();
-			limit.abort();
+		const loading: Loading = {
+			promise, fresh: undefined, used: false, owner: work,
+			cancel: () => {
+				cancelLimit();
+				limit.abort();
+			}
 		};
+		work.loads.set(draw.segment.index.value, loading);
 		const finished = (fresh: Fresh): void => {
 			// 한도를 넘겨 이미 끝낸 불러오기가 늦게 끝났으면 버린다(그 신호로 그만뒀으므로 거리가 없다)
 			if (loading.fresh !== undefined) return;
 			cancelLimit();
 			loading.fresh = fresh;
 			end(fresh);
-			present(work);
+			present(loading.owner);
 		};
 		cancelLimit = o.effects.after(LOAD_TIMEOUT_MS, () => {
 			limit.abort();
 			const seconds = LOAD_TIMEOUT_MS / 1000;
 			finished({ error: new Error(`장면 ${draw.segment.scene.text} 를 ${seconds}초 안에 불러오지 못했다(장면 청크와 장면 스타일)`) });
 		});
-		work.job.signal.addEventListener('abort', giveUp, { once: true });
+		work.job.signal.addEventListener('abort', loading.cancel, { once: true });
 		void screen.load(work.showing.message, draw, limit.signal).then(finished);
 	};
 
@@ -605,7 +615,7 @@ export function createMoveDrawing(o: MoveDrawingOptions): MoveDrawing {
 			}
 			if ('prepared' in fresh) fresh.claim();
 			try {
-				const segment = screen.mount(d, 'prepared' in fresh ? fresh.prepared : fresh.missing, theme, showing.timeline);
+				const segment = screen.mount(d, 'prepared' in fresh ? fresh.prepared : fresh.missing, theme, showing.timeline, showing.metas);
 				target.segments.set(i, segment);
 				track(work, i, d, segment, 'mounted');
 				if (target.segments.get(i) === segment) screen.note(segment);
@@ -723,10 +733,31 @@ export function createMoveDrawing(o: MoveDrawingOptions): MoveDrawing {
 		present(work);
 	};
 
+	// 새 이동도 쓰는 구간이면 청크와 스타일을 다시 받지 않는다. 앞 신호를 끊은 뒤에만 begin 으로 앞 이동을 취소한다.
+	// 끝나는 쪽은 그때의 소유자가 마지막으로 받은 프레임을 그린다. 다른 덱·테마나 이미 실패한 일은 넘기지 않는다.
+	let last: MoveWork | null = null;
+	const takeLoads = (showing: Showing, frame: Frame): Map<number, Loading> => {
+		const loads = new Map<number, Loading>();
+		const previous = last;
+		const current = stopAt(showing.plan, frame.stop);
+		if (previous === null || previous.showing !== showing || aborted(previous) || current === null ||
+			!previous.chosen.is(showing.chosen) || previous.failure !== null) return loads;
+		for (const [index, load] of previous.loads) {
+			if (load.used || load.fresh === null || (load.fresh !== undefined && 'error' in load.fresh)) continue;
+			const leaving = frame.transition instanceof Transition && frame.transition.from.value === index;
+			if (!leaving && Math.abs(index - current.segment.value) > 1) continue;
+			previous.job.signal.removeEventListener('abort', load.cancel);
+			loads.set(index, load);
+		}
+		return loads;
+	};
+
 	return {
 		begin: (showing, move, forward, frame) => {
+			const loads = takeLoads(showing, frame);
 			const work: MoveWork = {
 				showing,
+				chosen: showing.chosen,
 				job: o.begin(),
 				move,
 				forward,
@@ -737,7 +768,7 @@ export function createMoveDrawing(o: MoveDrawingOptions): MoveDrawing {
 				noticing: false,
 				painted: false,
 				currentDrawn: false,
-				loads: new Map(),
+				loads,
 				tracks: new Map(),
 				removed: new Set(),
 				flowing: new WeakSet(),
@@ -747,6 +778,11 @@ export function createMoveDrawing(o: MoveDrawingOptions): MoveDrawing {
 				settling: false,
 				answered: 'none'
 			};
+			last = work;
+			for (const loading of loads.values()) {
+				loading.owner = work;
+				work.job.signal.addEventListener('abort', loading.cancel, { once: true });
+			}
 			return {
 				number: move,
 				draw: (next) => draw(work, next),
@@ -756,7 +792,10 @@ export function createMoveDrawing(o: MoveDrawingOptions): MoveDrawing {
 				}
 			};
 		},
-		clear: () => screen.clear(),
+		clear: () => {
+			last = null;
+			screen.clear();
+		},
 		fit: () => screen.fit()
 	};
 }

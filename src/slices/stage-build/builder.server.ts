@@ -767,8 +767,10 @@ export async function withBakeSources<T>(
 				__PH_CUT__: transitions.includes('cut'),
 				__PH_FADE__: transitions.includes('fade'),
 				__PH_CONTINUE__: transitions.includes('continue'),
+				__PH_PUSH__: transitions.includes('push'),
+				__PH_ZOOM__: transitions.includes('zoom'),
 				// 짝이 없는 이어 가기와 아직 모양을 짓지 않은 전환도 교차로 그린다.
-				__PH_CROSS__: transitions.some((kind) => kind !== 'cut' && kind !== 'fade')
+				__PH_CROSS__: transitions.some((kind) => kind !== 'cut' && kind !== 'fade' && kind !== 'push' && kind !== 'zoom')
 			})
 		});
 	});

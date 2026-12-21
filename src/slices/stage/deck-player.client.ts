@@ -33,6 +33,7 @@ import type {
 	PlaybackInitial,
 	PlaybackJson,
 	PlaybackStep,
+	SceneMetaListJson,
 	TimelineJson
 } from './ports.ts';
 
@@ -340,7 +341,7 @@ export function createDeckPlayer(o: DeckPlayerOptions): DeckPlayer {
 	 * 덱을 편다. deck 메시지의 덱과 장면 메타 목록을 JSON 으로 읽어 받은 그대로 넘긴다. 펴는 함수가 덱 파일에서 찾은 것으로 거절하면
 	 * 덱 파일의 문제로, 읽지 못하거나 펴는 함수가 던지거나(장면 메타 목록의 꼴이 틀리다) 편 값을 읽지 못하면 무대의 문제로 거절한다
 	 */
-	const expand = (message: DeckMessage): { plan: DeckPlan; timeline: TimelineJson } | DeckFileProblem | PlayerFault => {
+	const expand = (message: DeckMessage): { plan: DeckPlan; timeline: TimelineJson; metas: SceneMetaListJson } | DeckFileProblem | PlayerFault => {
 		const input = readExpanderInput(message.source.deck, message.source.sceneMetas);
 		if (input instanceof PlanRejected) return new PlayerFault(input.detail);
 		try {
@@ -349,7 +350,7 @@ export function createDeckPlayer(o: DeckPlayerOptions): DeckPlayer {
 			const plan = readPlan(result);
 			if (plan instanceof PlanRejected) return new PlayerFault(plan.detail);
 			// 진행도 포트에는 받은 JSON 을 그대로 넘긴다
-			return { plan, timeline: result };
+			return { plan, timeline: result, metas: input.scenes };
 		} catch (error) {
 			return new PlayerFault(Detail.of(`덱을 펴지 못했다: ${errorMessage(error)}`));
 		}
@@ -368,7 +369,7 @@ export function createDeckPlayer(o: DeckPlayerOptions): DeckPlayer {
 			reject(message, expanded);
 			return;
 		}
-		const { plan, timeline } = expanded;
+		const { plan, timeline, metas } = expanded;
 		if (plan.stops.length === 0) {
 			reject(message, new DeckFileProblem(Detail.of('이 덱에는 정지 자리가 하나도 없다'), []));
 			return;
@@ -390,7 +391,7 @@ export function createDeckPlayer(o: DeckPlayerOptions): DeckPlayer {
 			return;
 		}
 		const opened: Session = {
-			showing: { message, plan, timeline, chosen: plan.theme, verdict: null },
+			showing: { message, plan, timeline, metas, chosen: plan.theme, verdict: null },
 			state,
 			place,
 			time: 0,

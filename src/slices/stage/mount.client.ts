@@ -1,11 +1,14 @@
 import type { SceneInput } from '@presentation-hub/scene-kit/core';
-import { InvalidPixelRatio, InvalidViewSize, PixelRatio, ViewSize, type LogicalCanvas } from './canvas.values.ts';
-import { ThemeName } from './deck.values.ts';
+import { InvalidPixelRatio, InvalidViewSize, PixelRatio, Scale, ViewSize, type LogicalCanvas } from './canvas.values.ts';
+import { Fraction, ThemeName } from './deck.values.ts';
 import type { NoTheme } from './deck.model.ts';
 import { fitCanvas } from './fit.decide.ts';
 import type { SceneModule } from './message.wire.ts';
 import { createPageFrameLayer } from './page-frame.client.ts';
 import { EnteringLayer, Hidden, LeavingLayer, type NoPageFrame, type PageFrame, type Shown } from './segment.model.ts';
+
+declare const __PH_PUSH__: boolean;
+declare const __PH_ZOOM__: boolean;
 
 // 장면 모듈 하나를 mount 하고, 논리 캔버스 크기의 무대를 창에 맞춘다.
 
@@ -88,16 +91,50 @@ export function createStageFrame(
 	target.style.height = '100%';
 	if (theme instanceof ThemeName) target.dataset.theme = theme.text;
 	stage.append(target);
+	// 창 맞춤과 전환을 따로 기억한다. 창을 다시 맞출 때도 이동·확대는 논리 좌표 그대로다.
+	let placement = '';
+	let motion = '';
 	const fit = (): void => {
 		const size = ViewSize.parse(view.innerWidth, view.innerHeight);
 		if (size instanceof InvalidViewSize) return;
 		// 비율은 맞출 때마다 읽는다. 창을 다른 화면으로 옮기거나 확대하면 resize 와 함께 바뀐다
 		const ratio = PixelRatio.parse(view.devicePixelRatio);
 		const placed = fitCanvas(canvas, size, ratio instanceof InvalidPixelRatio ? PixelRatio.one() : ratio);
-		stage.style.transform = `translate(${placed.offset.x}px, ${placed.offset.y}px) scale(${placed.scale.value})`;
+		placement = `translate(${placed.offset.x}px, ${placed.offset.y}px) scale(${placed.scale.value})`;
+		stage.style.transform = placement + motion;
 	};
+	let hidden = false;
+	// inert는 초점과 입력만 막는다. 숨기는 순간의 재생과 뒤늦은 autoplay도 멈춘다.
+	const pauseHidden = (event: Event): void => {
+		if (hidden && event.target instanceof HTMLVideoElement) event.target.pause();
+	};
+	stage.addEventListener('play', pauseHidden, true);
 	const setVisibility = (shown: Shown): void => {
+		const idle = shown instanceof Hidden;
+		if (!hidden && idle) {
+			for (const video of target.querySelectorAll('video')) if (!video.paused) video.pause();
+		}
+		hidden = idle;
 		const layer = shown instanceof EnteringLayer || shown instanceof LeavingLayer ? shown : null;
+		let next = '';
+		let clip = '';
+		if ((typeof __PH_PUSH__ === 'undefined' || __PH_PUSH__) && layer?.motion instanceof Fraction) {
+			const distance = canvas.width * layer.motion.value;
+			const leaving = layer instanceof LeavingLayer;
+			next = ` translateX(${leaving ? -distance : distance}px)`;
+			// 옮긴 층의 바깥쪽만 자른다. 무대의 불투명한 바탕도 창의 여백으로 나오지 않는다.
+			clip = leaving ? `inset(0 0 0 ${distance}px)` : `inset(0 ${distance}px 0 0)`;
+		}
+		if ((typeof __PH_ZOOM__ === 'undefined' || __PH_ZOOM__) && layer?.motion instanceof Scale) {
+			const scale = layer.motion.value;
+			const gap = (1 - scale) / 2;
+			next = ` translate(${canvas.width * gap}px, ${canvas.height * gap}px) scale(${scale})`;
+		}
+		if (motion !== next) {
+			motion = next;
+			stage.style.transform = placement + motion;
+			stage.style.clipPath = clip;
+		}
 		// 불투명도는 소수 셋째 자리까지 건다. 다 보이면(1) 걸지 않는다
 		const opacity = shown instanceof Hidden ? 0 : layer === null ? 1 : Math.round(layer.opacity.value * 1000) / 1000;
 		stage.style.opacity = opacity === 1 ? '' : String(opacity);
@@ -107,5 +144,11 @@ export function createStageFrame(
 	const pageFrame = createPageFrameLayer(target);
 	fit();
 	root.append(stage);
-	return { target, fit, setVisibility, setPageFrame: (frame) => pageFrame.set(frame), remove: () => stage.remove() };
+	return {
+		target, fit, setVisibility, setPageFrame: (frame) => pageFrame.set(frame),
+		remove: () => {
+			stage.removeEventListener('play', pauseHidden, true);
+			stage.remove();
+		}
+	};
 }

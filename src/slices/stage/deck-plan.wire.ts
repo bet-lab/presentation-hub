@@ -3,7 +3,7 @@
 // 꼴에 들어맞는지는 deck-player.client.ts 의 타입 검사가, 포트의 꼴이 timeline 의 것과 같은지는 계약 시험이 본다.
 import { DeckIssue } from './boot.model.ts';
 import { IssuePath, IssueRule } from './boot.values.ts';
-import { InvalidCanvas, LogicalCanvas } from './canvas.values.ts';
+import { InvalidCanvas, LogicalCanvas, MediaHash } from './canvas.values.ts';
 import { Detail, EaseName, PageNumber, SegmentIndex, SourceText, ThemeName } from './deck.values.ts';
 import { InvalidValue, Progress, SceneName, SceneProps, SceneTime, Seed } from './scene-input.values.ts';
 import { DeckFileProblem, DeckPlan, PlanRejected, StopPlan } from './deck.model.ts';
@@ -17,6 +17,8 @@ import {
 	NoSource,
 	NoSourceLine,
 	OtherEnter,
+	PushEnter,
+	ZoomEnter,
 	PageFrame,
 	SegmentPlan,
 	type Enter
@@ -134,6 +136,22 @@ export function readExpanderInput(deck: unknown, sceneMetas: unknown): ExpanderI
 	return { deck, scenes: sceneMetas };
 }
 
+/**
+ * 검사한 선언과 판을 옮긴 뒤의 props에서 이 구간이 쓰는 매체만 모은다.
+ * 텍스트 칸이 매체 참조처럼 생겼어도 읽지 않는다. 다른 구간과의 중복은 파생본을 고른 주소로 가린다.
+ */
+export function segmentMedia(fields: SceneMetaJson['fields'], props: SceneProps): string[] {
+	const refs = new Set<string>();
+	const visit = (field: FieldJson, value: unknown): void => {
+		if (field.kind === 'media' && typeof value === 'string' && MediaHash.parseRef(value) instanceof MediaHash) refs.add(value);
+		if (field.kind === 'list' && Array.isArray(value)) {
+			for (const item of value) visit(field.item, item);
+		}
+	};
+	for (const [name, field] of Object.entries(fields)) visit(field, props.entries[name]);
+	return [...refs];
+}
+
 // ---------- 덱을 펴는 함수가 내는 값 ----------
 
 /**
@@ -169,8 +187,7 @@ function readPageFrame(raw: unknown): PageFrame | NoPageFrame | InvalidValue {
 }
 
 /**
- * 전환의 종류를 읽는다. 무대가 제 모양으로 그리는 것은 자르기, 페이드, 교차, 이어 가기다. 그 밖의 이름(morph, push, zoom 과 모르는
- * 이름)은 한데 묶어 읽고 무대가 교차로 그린다. 글이 아니면 값이 아니다
+ * 전환의 종류를 읽는다. 무대가 제 모양으로 그리는 것은 자르기, 페이드, 교차, 이어 가기, 밀기, 확대다. 그 밖의 이름은 한데 묶어 읽고 무대가 교차로 그린다. 글이 아니면 값이 아니다
  */
 function readEnter(kind: unknown): Enter | InvalidValue {
 	if (typeof kind !== 'string') return new InvalidValue();
@@ -178,6 +195,8 @@ function readEnter(kind: unknown): Enter | InvalidValue {
 	if (kind === 'fade') return new FadeEnter();
 	if (kind === 'crossfade') return new CrossfadeEnter();
 	if (kind === 'continue') return new ContinueEnter();
+	if (kind === 'push') return new PushEnter();
+	if (kind === 'zoom') return new ZoomEnter();
 	return new OtherEnter();
 }
 

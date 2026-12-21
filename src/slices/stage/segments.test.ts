@@ -353,6 +353,33 @@ const deepFreeze = <T>(value: T): T => {
 // ---------- 시험 ----------
 
 describe('구간 셋', () => {
+	it('숨긴 구간은 초점·재생을 막고, 같은 영상이 드러났을 때만 재생을 허용한다', async () => {
+		const h = start();
+		h.send(deckMessage(1, 0));
+		await flush();
+		const next = h.root.querySelector('.ph-stage[inert] .ph-theme');
+		if (next === null) throw new Error('다음 구간이 없다');
+		const video = document.createElement('video');
+		const pause = vi.spyOn(video, 'pause').mockImplementation(() => {});
+		Object.defineProperty(video, 'paused', { value: false });
+		next.append(video);
+		video.dispatchEvent(new Event('play'));
+		expect(pause).toHaveBeenCalledTimes(1);
+		h.send(key('ArrowRight'));
+		await flush();
+		expect(next.closest('[inert]')).toBeNull();
+		video.dispatchEvent(new Event('play'));
+		expect(pause).toHaveBeenCalledTimes(1);
+		h.send(key('Home'));
+		await flush();
+		expect(pause).toHaveBeenCalledTimes(2);
+		h.send(key('End'));
+		await flush();
+		expect(next.isConnected).toBe(false);
+		video.dispatchEvent(new Event('play'));
+		expect(pause).toHaveBeenCalledTimes(2);
+	});
+
 	it('지금 구간이 바뀌면 앞·지금·다음만 남기고 나머지를 destroy 한다', async () => {
 		const h = start();
 		// 정지 자리 3 은 구간 2(c). 앞 구간 1(b)·다음 구간 3(d)을 함께 띄우고, 구간 0(a)은 띄우지 않는다

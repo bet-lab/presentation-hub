@@ -1,3 +1,4 @@
+import { Scale } from './canvas.values.ts';
 import { Fraction, SegmentIndex, StackOrder } from './deck.values.ts';
 import type { DeckPlan } from './deck.model.ts';
 import {
@@ -7,6 +8,8 @@ import {
 	FadeEnter,
 	LeavingLayer,
 	NoSource,
+	PushEnter,
+	ZoomEnter,
 	TransitionLook,
 	type Enter,
 	type SegmentPlan
@@ -16,6 +19,8 @@ import {
 declare const __PH_CUT__: boolean;
 declare const __PH_FADE__: boolean;
 declare const __PH_CONTINUE__: boolean;
+declare const __PH_PUSH__: boolean;
+declare const __PH_ZOOM__: boolean;
 declare const __PH_CROSS__: boolean;
 
 // 전환의 모습. 나가는 구간과 들어오는 구간을 어떻게 겹쳐 놓을지는 전환의 종류와 t(이징으로 굽힌 뒤)만으로 정한다. 지나온 길을 기억하지
@@ -39,6 +44,8 @@ export function continueSource(plan: DeckPlan, segment: SegmentPlan): SegmentInd
  * - 자르기: t 와 무관하게 들어오는 구간만 보인다.
  * - 페이드: 앞 절반에 나가는 구간이 다 사라지고, 뒤 절반에 들어오는 구간이 나타난다. 가운데에서는 무대 뒤의 바탕만 보인다.
  * - 짝이 맞는 이어 가기: 들어오는 구간(원본의 마지막 화면과 같은 화면이다)을 아래에 다 보이게 두고, 나가는 구간이 그 위에서 물러난다.
+ * - 밀기: 두 구간을 왼쪽으로 한 폭만큼 옮긴다. 나가는 쪽과 들어오는 쪽의 바깥에 놓인 몫은 각각 t 와 1 − t 다.
+ * - 확대: 들어오는 구간이 앞 구간 위에서 중심을 고정한 채 90%에서 100%까지 커지며 나타난다.
  * - 교차, 그리고 짝이 맞지 않는 이어 가기와 그 밖의 전환: 나가는 구간을 아래에 다 보이게 두고, 들어오는 구간이 그 위에서 나타난다.
  */
 export function transitionLook(enter: Enter, source: SegmentIndex | NoSource, t: Fraction): TransitionLook {
@@ -58,6 +65,18 @@ export function transitionLook(enter: Enter, source: SegmentIndex | NoSource, t:
 		return new TransitionLook(
 			new LeavingLayer(t.complement(), StackOrder.above()),
 			new EnteringLayer(Fraction.one(), StackOrder.below())
+		);
+	}
+	if ((typeof __PH_PUSH__ === 'undefined' || __PH_PUSH__) && enter instanceof PushEnter) {
+		return new TransitionLook(
+			new LeavingLayer(Fraction.one(), StackOrder.below(), t),
+			new EnteringLayer(Fraction.one(), StackOrder.above(), t.complement())
+		);
+	}
+	if ((typeof __PH_ZOOM__ === 'undefined' || __PH_ZOOM__) && enter instanceof ZoomEnter) {
+		return new TransitionLook(
+			new LeavingLayer(Fraction.one(), StackOrder.below()),
+			new EnteringLayer(t, StackOrder.above(), Scale.of(0.9 + 0.1 * t.value))
 		);
 	}
 	if (typeof __PH_CROSS__ === 'undefined' || __PH_CROSS__) {

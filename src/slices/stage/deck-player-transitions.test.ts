@@ -126,7 +126,29 @@ describe('전환을 그린다', () => {
 		expect(layer(h, 'b')).toMatchObject({ opacity: '0.25', order: '2' });
 	});
 
-	it.each(['morph', 'push', 'zoom', 'wipe'])('아직 그리지 않는 전환 %s 는 교차로 그린다', async (kind) => {
+	it.each(['push', 'zoom'])('%s 에 이징을 한 번 걸고 이전으로 취소하면 원래 배율과 입력으로 돌아온다', async (kind) => {
+		const h = await crossing(entering({ kind, ease: 'ease-out' }), { ease: (_name, t) => t * t });
+		const here = () => h.root.querySelector<HTMLElement>('.ph-stage:not([inert])');
+		await tick(h, 16);
+		await tick(h, 500);
+		if (kind === 'push') {
+			expect(here()?.style.transform).toContain('translateX(960px)');
+			expect(here()?.style.clipPath).toContain('960px');
+			expect(h.root.querySelector<HTMLElement>('.ph-stage[inert]')?.style.transform).toContain('translateX(-320px)');
+		} else {
+			expect(here()?.style.transform).toContain('scale(0.925)');
+			expect(here()?.style.opacity).toBe('0.25');
+		}
+		h.send(key('ArrowLeft'));
+		await flush();
+		expect(here()?.textContent).toContain('a:');
+		for (const stage of h.root.querySelectorAll<HTMLElement>('.ph-stage')) {
+			expect(stage.style.clipPath).toBe('');
+			expect(stage.style.transform).toMatch(/^translate\([^)]+\) scale\([^)]+\)$/);
+		}
+	});
+
+	it.each(['morph', 'wipe'])('아직 그리지 않는 전환 %s 는 교차로 그린다', async (kind) => {
 		const h = await crossing(entering({ kind }));
 		await tick(h, 16);
 		await tick(h, 250);

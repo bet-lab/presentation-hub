@@ -14,6 +14,8 @@ import {
 	Hidden,
 	NoSource,
 	OtherEnter,
+	PushEnter,
+	ZoomEnter,
 	Visible,
 	type Enter,
 	type SegmentDraw,
@@ -86,12 +88,22 @@ describe('전환의 모습', () => {
 		}
 	});
 
-	it('짝이 없는 continue, morph, push, zoom, wipe 는 crossfade 로 그린다', () => {
+	it.each([0, 0.25, 0.5, 0.75, 1])('밀기와 확대는 굽힌 몫 %s 에서 논리 폭과 중심을 기준으로 그린다', (t) => {
+		const push = lookAt(new PushEnter(), SOURCE, t);
+		expect(plain(push)).toEqual({ leaving: { opacity: 1, order: 1 }, entering: { opacity: 1, order: 2 } });
+		expect(push.leaving.motion?.value).toBe(t);
+		expect(push.entering.motion?.value).toBe(1 - t);
+		const zoom = lookAt(new ZoomEnter(), SOURCE, t);
+		expect(plain(zoom)).toEqual({ leaving: { opacity: 1, order: 1 }, entering: { opacity: t, order: 2 } });
+		expect(zoom.entering.motion?.value).toBeCloseTo(0.9 + t / 10);
+	});
+
+	it('짝이 없는 continue, morph, wipe 는 crossfade 로 그린다', () => {
 		for (const t of [0, 0.2, 0.5, 0.8, 1]) {
 			const crossfade = plain(lookAt(new CrossfadeEnter(), new NoSource(), t));
 			// 짝이 없는 이어 가기
 			expect(plain(lookAt(new ContinueEnter(), new NoSource(), t)), `continue t=${t}`).toEqual(crossfade);
-			// morph, push, zoom 과 모르는 종류(wipe)는 편 덱을 읽을 때 모두 OtherEnter 가 된다(아래 「편 덱의 전환 읽기」)
+			// morph 과 모르는 종류(wipe)는 편 덱을 읽을 때 모두 OtherEnter 가 된다(아래 「편 덱의 전환 읽기」)
 			expect(plain(lookAt(new OtherEnter(), SOURCE, t)), `그 밖 t=${t}`).toEqual(crossfade);
 		}
 	});
@@ -154,11 +166,11 @@ const segmentAt = (plan: ReturnType<typeof planOf>, at: number) => {
 };
 
 describe('편 덱의 전환 읽기', () => {
-	it('전환의 종류마다 제 값으로 읽고, 무대가 아직 그리지 않는 종류(morph, push, zoom)와 모르는 종류(wipe)는 그 밖으로 읽는다', () => {
+	it('전환의 종류마다 제 값으로 읽고, 무대가 아직 그리지 않는 종류(morph)와 모르는 종류(wipe)는 그 밖으로 읽는다', () => {
 		const names = ['cut', 'fade', 'crossfade', 'continue', 'morph', 'push', 'zoom', 'wipe'];
 		const plan = planOf(names.map((name) => segmentJson({ scene: 'a', seed: 1, kind: name, continueFrom: null })));
 		const read = plan.segments.map((segment) => segment.entrance.enter.constructor);
-		expect(read).toEqual([CutEnter, FadeEnter, CrossfadeEnter, ContinueEnter, OtherEnter, OtherEnter, OtherEnter, OtherEnter]);
+		expect(read).toEqual([CutEnter, FadeEnter, CrossfadeEnter, ContinueEnter, OtherEnter, PushEnter, ZoomEnter, OtherEnter]);
 		expect(segmentAt(plan, 1).entrance.ease.text).toBe('ease-out');
 	});
 
