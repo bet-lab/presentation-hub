@@ -99,6 +99,57 @@ export function fontFaceFamilies(face: FontFaceRule): CssText[] {
 		.map((decl) => familyOf(decl.value.tokens) ?? CssText.of(decl.value.text));
 }
 
+/** unicode-range의 범위와 물음표를 코드 포인트 구간으로 바꾼다. 순서와 표기만 다른 같은 집합은 같은 열쇠다. */
+const unicodeKey = (value: CssText): CssText => {
+	const ranges: [number, number][] = [];
+	for (const part of value.text.split(',')) {
+		const match = /^u\+([a-f0-9]*\?+|[a-f0-9]{1,6})(?:-([a-f0-9]{1,6}))?$/.exec(part.trim());
+		const start = match?.[1];
+		if (!start || start.length > 6) return value;
+		const low = Number.parseInt(start.replaceAll('?', '0'), 16);
+		const high = Number.parseInt(match?.[2] ?? start.replaceAll('?', 'f'), 16);
+		if (high < low || high > 0x10ffff) return value;
+		ranges.push([low, high]);
+	}
+	const merged: [number, number][] = [];
+	for (const [low, high] of ranges.sort(([a], [b]) => a - b)) {
+		const last = merged.at(-1);
+		if (last && low <= last[1] + 1) last[1] = Math.max(last[1], high);
+		else merged.push([low, high]);
+	}
+	return CssText.of(JSON.stringify(merged));
+};
+
+/** 폭 이름에 해당하는 백분율. font-width와 font-stretch는 같은 서술자다. */
+const STRETCH = new Map([
+	['ultra-condensed', '50%'], ['extra-condensed', '62.5%'], ['condensed', '75%'], ['semi-condensed', '87.5%'],
+	['normal', '100%'], ['semi-expanded', '112.5%'], ['expanded', '125%'], ['extra-expanded', '150%'], ['ultra-expanded', '200%']
+]);
+
+/** 글꼴을 고르는 다섯 서술자만 센다. 나중 서술자가 앞것을 덮고, 생략한 값은 기본값과 같다. */
+export function fontFaceKey(face: FontFaceRule, family: CssText): CssText {
+	const descriptors = new Map<string, string>();
+	for (const { property, value } of face.declarations) {
+		const name = property.text === 'font-width' ? 'font-stretch' : property.text;
+		if (!['font-weight', 'font-style', 'font-stretch', 'unicode-range'].includes(name)) continue;
+		const words = value.tokens.map((token) => {
+			if (token instanceof CssComma) return ',';
+			if (!(token instanceof CssWord)) return value.text;
+			const number = /^([+-]?(?:\d*\.)?\d+(?:e[+-]?\d+)?)(%|deg)?$/i.exec(token.numericText);
+			return number ? String(Number(number[1])) + (number[2] ?? '') : token.text;
+		});
+		descriptors.set(name, words.join(' ').toLowerCase());
+	}
+	const weight = descriptors.get('font-weight') ?? 'normal';
+	const style = descriptors.get('font-style') ?? 'normal';
+	const width = descriptors.get('font-stretch') ?? 'normal';
+	const range = unicodeKey(CssText.of(descriptors.get('unicode-range') ?? 'u+0-10ffff'));
+	return CssText.of(JSON.stringify([
+		family.text.toLowerCase(), weight === 'normal' ? '400' : weight === 'bold' ? '700' : weight,
+		style, STRETCH.get(width) ?? width, range.text
+	]));
+}
+
 /**
  * var() 를 그 이름의 선언 값으로 바꿔 펼친 값들. 선언이 여럿이면 가짓수가 늘어난다.
  * 뿌리에서 조건 없이 선언하지 않은 이름은 대체값도 후보다. 돌아서 부르는 이름과 후보가 없는 이름은 빈 값이 된다.

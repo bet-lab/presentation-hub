@@ -11,6 +11,7 @@ import {
 	ThemeAtRuleForbidden,
 	ThemeAtRuleNested,
 	ThemeContractMissing,
+	ThemeFontFaceDuplicate,
 	ThemeFontFaceName,
 	ThemeFontFileMissing,
 	ThemeFontSrcNotRelative,
@@ -125,6 +126,12 @@ const errorJson = (problem: ThemeProblem): { rule: string; message: string } => 
 	}
 	if (problem instanceof ThemeSceneVar) {
 		return { rule: 'theme-scene-var', message: `--scene-* 는 장면만 선언한다(${at(problem.line)}): ${problem.property.text}` };
+	}
+	if (problem instanceof ThemeFontFaceDuplicate) {
+		return {
+			rule: 'theme-font-face-duplicate',
+			message: `${at(problem.line)}의 @font-face가 ${at(problem.first)}와 가족·굵기·기울기·폭·글자 범위가 같다(${problem.family.text})`
+		};
 	}
 	if (problem instanceof ThemeFontFaceName) {
 		const family = problem.family.text === '' ? '가족 이름 없음' : problem.family.text;
