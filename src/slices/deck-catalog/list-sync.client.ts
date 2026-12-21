@@ -33,7 +33,7 @@ export function createListSync(o: {
 	known(): string | null;
 	moves(): number;
 	pending(): object | null;
-	refresh(): Promise<void>;
+	refresh(generation: string): Promise<void>;
 }): ListSync {
 	let wanted: string | null = null;
 	let revision = 0;
@@ -57,7 +57,7 @@ export function createListSync(o: {
 				const before = o.known();
 				const moved = o.moves();
 				const underway = o.pending();
-				await o.refresh();
+				await o.refresh(wanted);
 				if (revision !== started) {
 					again = true;
 					idle = 0;
@@ -92,22 +92,22 @@ export function createListSync(o: {
 }
 
 /**
- * 덱 판정은 세대와 따로 바뀐다. 새 알림은 앞 요청을 기다리지 않고 바로 받는다.
- * 첫 요청과 접속 인사가 겹치면 그 응답의 판을 먼저 확인해 같은 목록을 두 번 받지 않는다.
+ * 첫 읽기나 빌드로 판을 모른 채 목록을 청하면, 그 사이 처음 온 decks 알림은 응답의 판과 대조한다.
+ * 다른 판이 또 오면 앞 응답을 기다리지 않고 바로 받는다. 빌드 없이 판정만 바뀔 때도 마찬가지다.
  * finished 는 마지막에 시작한 요청만 부른다. 판은 순서가 없는 문자열이라 대소를 견주지 않는다.
  */
 export function createRevisionSync() {
 	let shown: string | undefined;
 	let pending: string | undefined;
 	let loading = false;
-	let greeting: string | undefined;
+	let deferred: { revision: string; greeting: boolean } | undefined;
 	let greeted = false;
 
 	return {
 		started(revision?: string): void {
 			loading = true;
 			pending = revision;
-			greeting = undefined;
+			deferred = undefined;
 		},
 		changed(revision: string): boolean {
 			// 첫 요청이 인사보다 먼저 실패해도 인사가 실패한 요청을 한 번 더 시작하지 않는다.
@@ -115,19 +115,20 @@ export function createRevisionSync() {
 			const first = !greeted;
 			greeted = true;
 			if (first && !loading && shown === undefined) return false;
-			if (loading && shown === undefined && pending === undefined && greeting === undefined) {
-				greeting = revision;
+			if (loading && pending === undefined && deferred === undefined) {
+				deferred = { revision, greeting: first && shown === undefined };
 				return false;
 			}
-			return revision !== (pending ?? greeting ?? shown);
+			return revision !== (pending ?? deferred?.revision ?? shown);
 		},
 		finished(list: { revision?: string } | null): string | undefined {
-			const check = greeting;
-			greeting = undefined;
+			const check = deferred;
+			deferred = undefined;
 			pending = undefined;
 			loading = false;
-			if (list === null) return undefined;
-			if (check !== undefined && list.revision !== check) return check;
+			// 첫 인사만으로 실패한 첫 읽기를 반복하지 않는다. 나머지 알림은 판을 지정해 한 번 더 받는다.
+			if (list === null) return check?.greeting ? undefined : check?.revision;
+			if (check !== undefined && list.revision !== check.revision) return check.revision;
 			shown = list.revision;
 			return undefined;
 		}
