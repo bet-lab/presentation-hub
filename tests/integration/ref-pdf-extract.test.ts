@@ -1,5 +1,5 @@
 import {
-	PDFDocument, StandardFonts, TextRenderingMode, beginText, clip, degrees, endPath, endText,
+	PDFDocument, PDFName, StandardFonts, TextRenderingMode, beginText, clip, degrees, drawObject, endPath, endText,
 	fill, lineTo, moveTo, popGraphicsState, pushGraphicsState, rectangle, rgb, scale,
 	setFillingRgbColor, setFontAndSize, setTextMatrix, setTextRenderingMode, setTextRise, showText, translate
 } from 'pdf-lib';
@@ -163,9 +163,32 @@ it('PDF가 아니거나 잘린 파일, 크기·쪽 수를 초과하는 자료는
 	doc.addPage([640, 360]);
 	const valid = await doc.save();
 	await expect(extractPdf(valid.subarray(0, -6))).rejects.toThrow('PDF');
+	const raw = Buffer.from(valid).toString('latin1');
+	await expect(extractPdf(Buffer.from(raw.replace('%PDF-1.7', '%PDF-9.8'), 'latin1'))).rejects.toThrow('머리');
+	await expect(extractPdf(Buffer.from(raw.replace(/startxref\s+\d+/, 'startxref\n0'), 'latin1'))).rejects.toThrow('참조표');
+	// 전통적인 xref 표와 오브젝트 스트림이 있는 PDF를 모두 받는다.
+	expect((await extractPdf(await doc.save({ useObjectStreams: false }))).extraction.pages).toHaveLength(1);
 	doc.addPage([64, 1000]);
 	await expect(extractPdf(await doc.save())).rejects.toThrow('2쪽');
 	const many = await PDFDocument.create();
 	for (let i = 0; i < 257; i++) many.addPage([100, 100]);
 	await expect(extractPdf(await many.save())).rejects.toThrow('256');
+});
+
+it('실제 빈 쪽은 보존하고 이미지 한도 초과로 연산을 받지 못한 쪽은 거절한다', async () => {
+	const doc = await PDFDocument.create();
+	doc.addPage([640, 360]);
+	const blank = await extractPdf(await doc.save());
+	expect(blank.extraction.pages[0].images).toEqual([]);
+	expect(pixel(read(blank.pngs[0]), 640, 360)).toBe('ffffffff');
+
+	// 그림 데이터를 풀기 전 선언 치수에서 거부해야 한다. 실제로 거대한 픽셀 배열을 만들지 않는다.
+	const page = doc.addPage([640, 360]);
+	const ref = doc.context.register(doc.context.flateStream(new Uint8Array(1), {
+		Type: PDFName.of('XObject'), Subtype: PDFName.of('Image'), Width: 5001, Height: 5001,
+		BitsPerComponent: 8, ColorSpace: PDFName.of('DeviceRGB')
+	}));
+	const image = page.node.newXObject('Large', ref);
+	page.pushOperators(pushGraphicsState(), scale(640, 360), drawObject(image), popGraphicsState());
+	await expect(extractPdf(await doc.save())).rejects.toThrow('2쪽');
 });

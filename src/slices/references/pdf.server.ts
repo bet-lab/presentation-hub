@@ -43,9 +43,16 @@ export const MAX_PDF_BYTES = 64 * 1024 * 1024;
 /** 저장할 원본을 그대로 둔다. PDF.js는 넘겨받은 버퍼의 소유권을 가져갈 수 있다. */
 export async function extractPdf(bytes: Uint8Array): Promise<ExtractedPdf> {
 	if (bytes.byteLength > MAX_PDF_BYTES) throw new Error('PDF 원본이 64 MiB를 넘습니다.');
-	const header = Buffer.from(bytes.subarray(0, 9)).toString('latin1');
-	const tail = Buffer.from(bytes.subarray(-1024)).toString('latin1');
-	if (!/^%PDF-\d\.\d\s/.test(header) || !/%%EOF\s*$/.test(tail)) throw new Error('PDF의 머리나 끝이 잘못됐습니다.');
+	// PDF.js는 깨진 참조표도 복구해서 읽는다. 매체로 남길 수 없는 파일은 쪽을 그리기 전에 거절한다.
+	const raw = Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+	const header = raw.toString('latin1', 0, 9);
+	const end = /startxref\s+(\d+)\s+%%EOF\s*$/.exec(raw.subarray(-1024).toString('latin1'));
+	if (!/^%PDF-(?:1\.[0-7]|2\.0)[\r\n]/.test(header) || !end) throw new Error('PDF의 머리나 끝이 잘못됐습니다.');
+	const offset = Number(end[1]);
+	if (!Number.isSafeInteger(offset) || offset < 9 || offset >= bytes.length - end[0].length
+		|| !/^(?:xref\s|\d+\s+\d+\s+obj\b)/.test(raw.toString('latin1', offset, offset + 64))) {
+		throw new Error('PDF의 참조표 위치가 잘못됐습니다.');
+	}
 	// 다른 명령을 실행할 때는 PDF.js와 네이티브 캔버스를 불러오지 않는다.
 	const { readPages } = await import('./pdf-render.server.ts');
 	return readPages(Uint8Array.from(bytes));
