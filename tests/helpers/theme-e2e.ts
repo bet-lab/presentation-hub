@@ -28,3 +28,21 @@ export async function firstGrid(page: Page) {
 	await expect(page.locator('[data-review]:visible')).toHaveCount(1);
 	await expect(stage(page)).toHaveCount(0);
 }
+
+/** 견주기 주소의 덱·묶음과 고른 테마의 판정. */
+export const deck = (page: Page) => page.getByRole('combobox', { name: '비교할 덱' });
+export const group = (page: Page) => page.getByRole('combobox', { name: '묶음', exact: true });
+export const choose = (page: Page, id: string) => page.locator(`[data-choose="${id}"]`);
+export const review = (page: Page, id = PAPER) => page.locator(`[data-review="${id}"]`);
+export const cell = (page: Page, id: string, at: number) => row(page, id).locator(`[data-stop="${at}"]`);
+
+/** 선택 표시만 바뀌고 이전 무대가 남은 경우를 잡는다. */
+export async function readyStage(page: Page, id: string, at: number) {
+	await expect(stop(page)).toHaveValue(String(at));
+	const frame = page.locator('[data-stage="ready"] iframe');
+	await expect(frame).toBeVisible({ timeout: WAIT });
+	await expect(stage(page)).toHaveCount(1);
+	const root = frame.contentFrame().locator('.ph-stage:not([inert]) .ph-theme');
+	await expect(root).toHaveAttribute('data-theme', id);
+	return root;
+}
