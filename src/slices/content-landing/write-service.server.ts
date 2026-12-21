@@ -259,7 +259,7 @@ export function createWriteService<C extends { commit: string }>(roots: Roots, p
 		return authorized(async (tx, live) => {
 			if ((await tx.recover()).problem !== null) return dropBlocked();
 			if (!separateStorage(live, roots, ports.cleanup)) return storageBlocked();
-			return dropInTurn({ live, remote: ports.sync?.remote ?? null }, command, experiments);
+			return dropInTurn({ live, remote: ports.sync?.remote ?? null }, command, experiments, ports.library);
 		}, dropDisabled, dropUnknown);
 	};
 
