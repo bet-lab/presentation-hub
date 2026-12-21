@@ -40,12 +40,22 @@ export function derivedMediaResolver(derived: DerivedMedia, inner: MediaResolver
 	};
 }
 
-const decodeBase64 = (text: string): Uint8Array<ArrayBuffer> => Uint8Array.from(atob(text), (c) => c.charCodeAt(0));
+// 재진입할 때마다 내장 영상을 다시 푼다. 바이트마다 배열 원소를 따로 만들지 않는다.
+function decodeBase64(text: string): Uint8Array<ArrayBuffer> {
+	if (typeof Uint8Array.fromBase64 === 'function') return Uint8Array.fromBase64(text);
+	const binary = atob(text);
+	const bytes = new Uint8Array(binary.length);
+	for (let i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i);
+	return bytes;
+}
 
 /** 한 주소는 한 구간이 여러 번 찾아도 한 번만 쥔다. 창을 떠난 뒤 옛 구간의 해제가 새 주소를 지우지 않는다. */
 export function objectUrls() {
 	const made = new Map<string, { url: string; users: Set<AbortSignal> }>();
-	const release = (): void => {
+	const release = (event: PageTransitionEvent): void => {
+		// 뒤로 가기 캐시에서 돌아오면 장면과 준비 항목이 이 주소들을 그대로 쓴다.
+		if (event.persisted) return;
+		removeEventListener('pagehide', release);
 		for (const { url } of made.values()) URL.revokeObjectURL(url);
 		made.clear();
 	};
@@ -54,7 +64,7 @@ export function objectUrls() {
 		let entry = made.get(key);
 		if (!entry) {
 			entry = { url: URL.createObjectURL(create()), users: new Set() };
-			if (made.size === 0) addEventListener('pagehide', release, { once: true });
+			if (made.size === 0) addEventListener('pagehide', release);
 			made.set(key, entry);
 		}
 		if (owner && !entry.users.has(owner)) {
