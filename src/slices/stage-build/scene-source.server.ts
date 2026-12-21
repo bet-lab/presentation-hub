@@ -226,7 +226,7 @@ async function captureTree(
 				const real = 'path' in link ? await realpath(link.path).catch(() => null) : null;
 				const target = sourceLinkTarget(base, top, root, real);
 				if (target === null) {
-					if (top === 'scenes' && dir === root && 'missing' in link && link.missing) {
+					if (top === 'scenes' && dir === root && 'missing' in link && typeof link.missing === 'string') {
 						const missing = sourceLinkTarget(base, top, root, link.missing);
 						if (missing) files.push({ path: tracked, target: missing.split(sep).join('/'), bytes: null, missing: true });
 					}
