@@ -3,7 +3,7 @@ import { readHead } from './checkout.server.ts';
 import { readExperiment } from './land-merge.server.ts';
 import { landCommit, type LandPorts, type LandReport } from './land.server.ts';
 import { readTransferFiles } from './committed-files.server.ts';
-import type { MediaFile } from './ports.ts';
+import type { MediaFile, RequestFiles } from './ports.ts';
 import { bindSync, experimentName, tracking, type SharedRef, type SyncSite, type SyncTarget } from './sync-refs.server.ts';
 import { connect } from './sync-remote.server.ts';
 import { ObjectName } from './write.values.ts';
@@ -12,6 +12,7 @@ export { listShared, type SharedRef, type SyncTarget } from './sync-refs.server.
 
 export type SyncObject = { sha256: string; size: number; type: string };
 export type SyncMedia = {
+	checkRequests?(files: RequestFiles): Promise<boolean>;
 	plan: (files: readonly MediaFile[], library: readonly MediaFile[], decks: readonly MediaFile[], themes: readonly MediaFile[]) => SyncObject[];
 	download: (objects: readonly SyncObject[]) => Promise<void>;
 	upload: (objects: readonly SyncObject[]) => Promise<void>;
@@ -61,6 +62,7 @@ async function transfer(
 	let objects;
 	try {
 		const files = await readTransferFiles(site, commit);
+		if (files.requests.length && !await media.checkRequests?.(files)) return stop(at, direction, 'metadata', retry);
 		objects = media.plan(files.media, files.library, files.decks, files.themes);
 	} catch {
 		return stop(at, direction, 'metadata', retry);

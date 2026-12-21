@@ -10,6 +10,8 @@ type SourceFile = { path: string; bytes: Uint8Array; mode: FileMode };
 
 const libraryPath = (path: string) => path === 'library' || path.startsWith('library/');
 const themePath = (path: string) => path === 'themes' || path.startsWith('themes/');
+const scenePath = (path: string) => /^scenes\/[^/]+\/[^/]+$/.test(path);
+const requestPath = (path: string) => /^(?:library|decks\/[^/]+)\/requests(?:\/|$)/.test(path);
 const mediaPath = (path: string) => /^media\/(meta|derived)(\/|$)/.test(path);
 const deckPath = (path: string) => /^decks\/[^/]+\/deck\.json$/.test(path);
 
@@ -23,7 +25,7 @@ async function readFiles(site: Checkout, commit: string, include: (path: string)
 	// 폴더 판독과 같은 경로 검사를 하되 CSS와 글꼴은 이름만 필요하다.
 	const files: SourceFile[] = [];
 	const blobs = entries.filter(([path, entry]) => {
-		if (!themePath(path) || /^themes\/[^/]+\/theme\.json$/.test(path)) return true;
+		if (!scenePath(path) && (!themePath(path) || /^themes\/[^/]+\/theme\.json$/.test(path))) return true;
 		files.push({ path, mode: entry.mode, bytes: new Uint8Array() });
 		return false;
 	});
@@ -64,9 +66,13 @@ export async function readCatalogFiles(site: Checkout, commit: string, withDecks
 }
 
 /** 전송 목록과 참조 검사의 입력을 한 트리에서 나눈다. 매체 바이트 자체는 Git에서 읽지 않는다. */
-export async function readTransferFiles(site: Checkout, commit: string, scope: 'all' | 'library' = 'all') {
-	const files = await readFiles(site, commit, (path) => mediaPath(path) || libraryPath(path) || themePath(path) || (scope === 'all' && deckPath(path)));
+export async function readTransferFiles(site: Checkout, commit: string, scope: 'all' | 'library' | 'requests' = 'all') {
+	const files = await readFiles(site, commit, (path) =>
+		(scope !== 'requests' && mediaPath(path)) || libraryPath(path) || themePath(path) ||
+		(scope !== 'library' && (deckPath(path) || requestPath(path) || scenePath(path))));
 	return {
+		requests: files.filter(({ path }) => requestPath(path)),
+		scenePaths: files.filter(({ path }) => scenePath(path)).map(({ path }) => path),
 		media: files.filter(({ path }) => mediaPath(path)),
 		themes: files.filter(({ path }) => themePath(path)),
 		library: files.filter(({ path }) => libraryPath(path)),

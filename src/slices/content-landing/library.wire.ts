@@ -3,8 +3,10 @@ export type LibraryTarget = { name?: string; collection?: string; id?: string; s
 const slug = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
 const item = /^(?:site|deck|effect|asset|taste)-[a-z0-9]+(?:-[a-z0-9]+)*$/;
 
+export const validWorkspace = (name?: string) => name === undefined || (name.length <= 64 && slug.test(name));
+
 export function libraryResource({ name, collection, id, slug: canvas, file }: LibraryTarget) {
-	if (name !== undefined && (name.length > 64 || !slug.test(name))) return null;
+	if (!validWorkspace(name)) return null;
 	if (canvas !== undefined || file !== undefined) {
 		if (collection !== undefined || id !== undefined || !canvas || !slug.test(canvas) ||
 			(file !== 'index.html' && file !== 'canvas.js')) return null;

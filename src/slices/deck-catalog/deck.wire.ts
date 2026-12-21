@@ -412,6 +412,34 @@ const rejected = (errors: DeckIssueJson[]): ReadDeckResult => ({ ok: false, erro
  * 꼴을 본 뒤 장면 메타로 검사한다. 받은 글은 바꾸지 않으며, 돌려주는 덱은 지금 판이다.
  */
 export function readDeck(text: string, o: { id: string; scenes: SceneMetas; steps?: UpgradeSteps | undefined }): ReadDeckResult {
+	const shape = readDeckShape(text, o);
+	if (!shape.ok) return shape;
+	const checked = checkDeck(deckOf(shape.deck), o.scenes);
+	if (checked instanceof DeckRejected) return rejected(checked.errors.map(errorJson));
+	if (checked instanceof DeckAccepted) return { ok: true, deck: shape.deck, warnings: checked.warnings.map(warningJson) };
+	const unreachable: never = checked;
+	return unreachable;
+}
+
+/** 덱 id 꼴이면 null, 아니면 invalid-deck-id */
+export function deckIdIssue(id: string): DeckIssueJson | null {
+	return DeckId.parse(id) instanceof InvalidValue
+		? issue('invalid-deck-id', [], `덱 id 꼴이 아니다: ${JSON.stringify(id)}. ${DECK_ID}`)
+		: null;
+}
+
+/** 그 id 의 덱 파일이 없다 */
+export function deckNotFound(id: string): DeckIssueJson {
+	return issue('deck-not-found', [], `덱 파일이 없다: decks/${id}/deck.json`);
+}
+
+/** 그 id 의 덱 파일을 읽지 못했다(권한, 파일 자리의 폴더 등). 글에는 내용 폴더 안의 자리와 오류 코드만 싣는다 */
+export function deckUnreadable(id: string, code: string): DeckIssueJson {
+	return issue('deck-unreadable', [], `덱 파일을 읽지 못했다: decks/${id}/deck.json (${code}). 파일의 종류와 읽기 권한을 본다`);
+}
+
+/** 장면 코드를 실행하지 않고 같은 판의 덱 파일에서 구간·멈춤점을 읽는다. 저장 후보의 장면 검사는 readDeck이 맡는다. */
+export function readDeckShape(text: string, o: { id: string; steps?: UpgradeSteps | undefined }): ReadDeckResult {
 	let json: unknown;
 	try {
 		json = JSON.parse(text);
@@ -441,26 +469,5 @@ export function readDeck(text: string, o: { id: string; scenes: SceneMetas; step
 		errors.push(issue('deck-shape', ['id'], `덱 id "${parsed.output.id}" 가 폴더 이름 "${o.id}" 와 다르다. 둘을 같게 둔다`));
 	}
 	if (!parsed.success || errors.length > 0) return rejected(errors);
-	const checked = checkDeck(deckOf(parsed.output), o.scenes);
-	if (checked instanceof DeckRejected) return rejected(checked.errors.map(errorJson));
-	if (checked instanceof DeckAccepted) return { ok: true, deck: parsed.output, warnings: checked.warnings.map(warningJson) };
-	const unreachable: never = checked;
-	return unreachable;
-}
-
-/** 덱 id 꼴이면 null, 아니면 invalid-deck-id */
-export function deckIdIssue(id: string): DeckIssueJson | null {
-	return DeckId.parse(id) instanceof InvalidValue
-		? issue('invalid-deck-id', [], `덱 id 꼴이 아니다: ${JSON.stringify(id)}. ${DECK_ID}`)
-		: null;
-}
-
-/** 그 id 의 덱 파일이 없다 */
-export function deckNotFound(id: string): DeckIssueJson {
-	return issue('deck-not-found', [], `덱 파일이 없다: decks/${id}/deck.json`);
-}
-
-/** 그 id 의 덱 파일을 읽지 못했다(권한, 파일 자리의 폴더 등). 글에는 내용 폴더 안의 자리와 오류 코드만 싣는다 */
-export function deckUnreadable(id: string, code: string): DeckIssueJson {
-	return issue('deck-unreadable', [], `덱 파일을 읽지 못했다: decks/${id}/deck.json (${code}). 파일의 종류와 읽기 권한을 본다`);
+	return { ok: true, deck: parsed.output, warnings: [] };
 }
