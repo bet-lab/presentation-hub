@@ -3,7 +3,7 @@ import { createReadStream, lstatSync, readlinkSync, realpathSync, renameSync, sy
 import { lstat, mkdir, open, readdir, readFile, readlink, realpath, rename, rmdir, symlink, unlink, writeFile } from 'node:fs/promises';
 import { join, sep } from 'node:path';
 import * as v from 'valibot';
-import { beginBakeWork, finishBakeWriters, markBakeWriter, recoverBakeWork } from './bake-recovery.server.ts';
+import { beginBakeWork, beginBakeWriter, finishBakeWriters, recoverBakeWork } from './bake-recovery.server.ts';
 import { withPublicationLock } from './bake-publish-lock.server.ts';
 import { checkSource, outsideSources } from './bake-output.server.ts';
 
@@ -262,15 +262,23 @@ async function openShelf(input: BakeStoreInput): Promise<Shelf> {
 }
 
 /** ZIP에는 작성 시각도 들어간다. 같은 입력을 다시 구워서 이전 판정을 옮기지 않고, 확인한 바이트 그대로 대조한다. */
-async function stageCopy(from: string, staging: string, signal: AbortSignal): Promise<void> {
+async function stageCopy(
+	from: string, staging: string, output: Pick<BakeResultJson, 'htmlHash' | 'zipHash'>, signal: AbortSignal
+): Promise<void> {
 	for (const file of pair) {
 		signal.throwIfAborted();
 		if (await realpath(staging) !== staging) throw new Error('굽기 폴더가 바뀌었다');
 		const path = join(staging, file);
 		const handle = await open(path, 'wx', 0o600);
 		try {
-			markBakeWriter(path, handle.fd);
-			await handle.writeFile(createReadStream(join(from, file), { signal }), { signal });
+			const finish = beginBakeWriter(path, handle.fd);
+			let contentHash: string | undefined;
+			try {
+				await handle.writeFile(createReadStream(join(from, file), { signal }), { signal });
+				contentHash = file === 'deck.html' ? output.htmlHash : output.zipHash;
+			} finally {
+				finish?.(contentHash);
+			}
 		} finally {
 			await handle.close();
 		}
@@ -300,7 +308,7 @@ export async function readBakeOutput(input: BakeStoreInput) {
 		const stage = async (staging: string, signal: AbortSignal) => {
 			if (!unchanged()) return null;
 			try {
-				await stageCopy(dir, staging, signal);
+				await stageCopy(dir, staging, output, signal);
 			} catch (error) {
 				if (!unchanged()) return null;
 				throw error;
