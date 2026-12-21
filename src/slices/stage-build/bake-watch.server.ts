@@ -62,7 +62,9 @@ function stamp(path: string): string | undefined {
 export const deckStamp = (root: string, id: string) => stamp(join(root, 'decks', id, 'deck.json'));
 
 /** 덱 하나, 원본 하나의 관계 목록 또는 앞 두 글자가 같은 매체들만 읽는다. */
-function snapshot(area: Area, folder: string, group: string, problem: (error: unknown) => void): Snapshot {
+function snapshot(
+	area: Area, folder: string, group: string, problem: (error: unknown) => void, links?: Map<string, string>
+): Snapshot {
 	const out: Snapshot = new Map();
 	if (area === 'decks') {
 		// deck.json이 없어진 뒤에도 폴더가 남아 있으면 목록에는 읽지 못한 덱으로 남는다.
@@ -70,20 +72,26 @@ function snapshot(area: Area, folder: string, group: string, problem: (error: un
 		if (dir) out.set(group, `${dir}/${stamp(join(folder, 'deck.json')) ?? ''}`);
 		return out;
 	}
-	const names = present(() => readdirSync(folder)) ?? [];
+	const entries = present(() => readdirSync(folder, { withFileTypes: true })) ?? [];
 	if (area === 'derived') {
-		const relations = names
+		// 파생본 선택과 같이 일반 파일의 이름만 관계로 센다. 관계 파일 자체가 링크면 제외한다.
+		const relations = entries
+			.filter((entry) => entry.isFile())
+			.map((entry) => entry.name)
 			.filter((name) => /^[a-z][a-z0-9-]*\.v[1-9][0-9]{0,8}\.[0-9a-f]{64}\.json$/.test(name))
 			.sort()
 			.map((name) => `${name}:${stamp(join(folder, name)) ?? ''}`);
 		if (relations.length) out.set(group, relations.join('/'));
 		return out;
 	}
-	for (const name of names) {
+	for (const entry of entries) {
+		const { name } = entry;
 		const hash = name.slice(0, 64);
 		if (!hash.startsWith(group) || !HASH.test(hash) || name !== (area === 'meta' ? `${hash}.json` : hash)) continue;
 		try {
-			const value = stamp(join(folder, name));
+			const path = join(folder, name);
+			if (entry.isSymbolicLink()) links?.set(hash, path);
+			const value = stamp(path);
 			if (value) out.set(hash, value);
 		} catch (error) {
 			// 같은 두 글자로 시작하는 다른 매체도 계속 읽는다.
@@ -94,10 +102,11 @@ function snapshot(area: Area, folder: string, group: string, problem: (error: un
 	return out;
 }
 
-/** 감시를 걸기 전에 없던 뿌리와 통째로 교체된 뿌리도 찾는다. 재귀 감시에서는 뿌리와 링크로 이은 덱만 주기적으로 대조한다. */
+/** 감시를 걸기 전에 없던 뿌리와 통째로 교체된 뿌리도 찾는다. 재귀 감시에서는 뿌리와 링크로 이은 입력만 주기적으로 대조한다. */
 function watchArea(o: Options, area: Area, root: string): TreeWatch {
 	const groups = new Map<string, Snapshot>();
-	const linkedDecks = new Set<string>();
+	// 폴더 링크와 덱은 한 묶음 전체(null), 일반 매체 폴더는 링크된 파일만 해시별로 기억한다.
+	const linkedGroups = new Map<string, Map<string, string> | null>();
 	let native = (o.watchMode ?? DEFAULT_WATCH_MODE) === 'native';
 	let watcher: FSWatcher | undefined;
 	let recheck = false;
@@ -151,12 +160,14 @@ function watchArea(o: Options, area: Area, root: string): TreeWatch {
 	const inspect = (group: string, problem: (error: unknown) => void): void => {
 		try {
 			const folder = join(root, group);
-			// 재귀 감시는 링크 밖의 저장을 알리지 않는다. 덱 폴더와 파일 중 하나라도 링크면 따로 본다.
-			if (area === 'decks' && watcher && RECURSIVE) {
-				if (linked(folder) || linked(join(folder, 'deck.json'))) linkedDecks.add(group);
-				else linkedDecks.delete(group);
-			}
-			refresh(group, snapshot(area, folder, group, problem));
+			const recursive = watcher && RECURSIVE;
+			const whole = recursive && (linked(folder) || (area === 'decks' && linked(join(folder, 'deck.json'))));
+			const files = recursive && !whole && (area === 'meta' || area === 'objects') ? new Map<string, string>() : undefined;
+			const next = snapshot(area, folder, group, problem, files);
+			if (whole) linkedGroups.set(group, null);
+			else if (files?.size) linkedGroups.set(group, files);
+			else linkedGroups.delete(group);
+			refresh(group, next);
 		} catch (error) {
 			problem(error);
 		}
@@ -194,6 +205,24 @@ function watchArea(o: Options, area: Area, root: string): TreeWatch {
 		}
 	};
 
+	/** 링크 하나 때문에 앞 두 글자가 같은 모든 매체를 매번 훑지 않는다. */
+	const checkLinks = () => {
+		for (const [group, files] of linkedGroups) {
+			if (closed) return;
+			if (!files) {
+				inspect(group, fail);
+				continue;
+			}
+			const before = groups.get(group);
+			for (const [hash, path] of files) {
+				if (stamp(path) !== before?.get(hash)) {
+					inspect(group, fail);
+					break;
+				}
+			}
+		}
+	};
+
 	/** 처음에는 알림 없이 기준을 잡는다. 한 폴더의 읽기 실패가 나머지 덱과 매체의 감시를 막지 않는다. */
 	const scan = (force = false): void => {
 		if (closed) return;
@@ -206,15 +235,12 @@ function watchArea(o: Options, area: Area, root: string): TreeWatch {
 				directory = current;
 				if (native && current) attach();
 			} else if (!force && !recovering && (!current || (watcher && RECURSIVE))) {
-				for (const group of linkedDecks) {
-					if (closed) return;
-					inspect(group, fail);
-				}
+				checkLinks();
 				return;
 			}
 			const names = current ? (present(() => readdirSync(root)) ?? []) : [];
 			const listed = new Set(names.filter((name) => GROUPS[area].test(name)));
-			linkedDecks.clear();
+			linkedGroups.clear();
 			for (const group of groups.keys()) if (!listed.has(group)) refresh(group, new Map());
 			let ok = true;
 			/** 한 군데라도 못 읽으면 복구 알림을 미룬다. */
