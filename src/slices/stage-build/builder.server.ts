@@ -744,11 +744,11 @@ export async function buildGeneration(
 		const dir = join(generationsDir(req.cacheDir), id);
 		// 읽지 못한 폴더는 캐시로 쓰지 않고 빌드로 넘긴다. 빌드가 끝난 뒤 다시 읽어, 그때도 읽지 못하면 폴더를 둔 채 거절한다
 		const cached = await readManifest(dir);
-		if (cached.state === 'ok') return toBuildJson(built(id, dir, cached.manifest), scope, themes.themeErrors);
+		if (cached.state === 'ok') return toBuildJson(built(id, dir, cached.manifest), scope, themes.themeErrors, prepared.snapshot.pins);
 		const result = await writeGeneration(prepared, themes.passed, id, req.cacheDir, log);
 		return result instanceof AsyncCss
 			? { ok: false, errors: rejectionsJson([result], scope) }
-			: toBuildJson(result, scope, themes.themeErrors);
+			: toBuildJson(result, scope, themes.themeErrors, prepared.snapshot.pins);
 	}, skipped);
 	return skipped.length ? { ...reply, skipped } : reply;
 }

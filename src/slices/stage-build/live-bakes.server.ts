@@ -1,15 +1,16 @@
 import { randomUUID } from 'node:crypto';
+import { join } from 'node:path';
 import { error } from '@sveltejs/kit';
 import { createBakeQueue, type BakeJob } from './bake-queue.server.ts';
 import { publicationStamp } from './bake-store.server.ts';
 import { deckStamp, watchBakeInputs, type BakeChangeJson } from './bake-watch.server.ts';
-import { buildEventOf, buildNotice, greeting, sceneMetasOf, type BuildNoticeJson, type BuiltGenerationJson, type DeckIssueJson, type DerivedMediaJson, type GenerationsJson, type SceneMetaListJson } from './generation.wire.ts';
+import { buildEventOf, buildNotice, greeting, sceneMetasOf, type BuildNoticeJson, type BuiltGenerationJson, type DeckIssueJson, type DerivedMediaJson, type GenerationsJson, type SceneMetaListJson, type SourcePinJson } from './generation.wire.ts';
 import { inputOf, mediaStamp, type OpenedInput, readLiveInput, renderKey, type InputPorts, type LiveInput } from './live-input.server.ts';
 import { publishLive, type BakeStatusJson, type PublishOptions } from './live-publish.server.ts';
-import { scenePathKey } from './scene-source.server.ts';
+import { readLiveSource } from './source-check.server.ts';
 import type { WatchMode } from './tree-watch.server.ts';
 import { withPreparedGeneration } from './validated-generation.server.ts';
-import { createGenerationWatch, type WatchChangeJson } from './watch.server.ts';
+import { createGenerationWatch } from './watch.server.ts';
 
 type List = {
 	decks: { id: string; title: string; canvas: { w: 1280; h: 720 | 800 }; theme: string; segmentCount: number; warnings: DeckIssueJson[] }[];
@@ -33,6 +34,8 @@ type Options = PublishOptions & InputPorts & {
 	publish(notice: BuildNoticeJson | Notice): void;
 };
 
+type Candidate = BuiltGenerationJson & { sourcePins?: SourcePinJson[]; deckDigests?: ReadonlyMap<string, string> };
+
 type Entry = {
 	source: LiveInput;
 	status: BakeStatusJson;
@@ -41,29 +44,6 @@ type Entry = {
 	lockWarning?: string;
 };
 const checking = (input: string): BakeStatusJson => ({ state: 'checking', input, different: [] });
-
-/** 마지막 성공 세대에서 이 모듈을 쓴 장면을 찾는다. 범위를 모르면 다음 성공 전까지 판정을 보류한다. */
-function affected({ base, path }: WatchChangeJson, inputs: Map<string, string[]>): (source: LiveInput) => boolean {
-	const parts = path?.split(/[/\\]/) ?? [];
-	const [area, name] = parts;
-	if (area === 'themes' && name) return (source) => source.theme === name;
-	// 뿌리째 바뀌면 반대편 뿌리의 어떤 장면과 이름이 겹칠지 알 수 없다.
-	if (area === 'scenes' && name) {
-		const depth = parts.length;
-		while (parts.length) {
-			const owners = inputs.get(scenePathKey(base, parts.join('/')));
-			if (owners?.length) {
-				const ids = new Set(owners);
-				// 새 경로나 장면 폴더 자체의 교체는 다른 뿌리의 같은 id와 충돌할 수 있다.
-				// 이미 아는 공유 파일의 저장은 여전히 그 파일을 쓰는 장면에만 알린다.
-				if (depth === 2 || parts.length < depth) ids.add(name);
-				return (source) => source.scenes.some((id) => ids.has(id));
-			}
-			parts.pop();
-		}
-	}
-	return () => true;
-}
 
 /** 라이브 한 곳에만 감시·큐·판정을 둔다. 작업 공간은 세대 풀만 쓴다. */
 export function createLiveBakes(o: Options) {
@@ -161,12 +141,14 @@ export function createLiveBakes(o: Options) {
 		const homes = entry.source.media.length ? await o.objectHomes() : [];
 		const media = () => mediaStamp(contentRoot, homes, entry.source.media);
 		const before = media();
-		const unchanged = () => job.isCurrent() && media() === before && entry.stamp === deckStamp(contentRoot, id);
+		const sameDeck = () => job.isCurrent() && media() === before && entry.stamp === deckStamp(contentRoot, id);
+		// 마지막 비동기 확인 뒤 게시 잠금을 잡는 사이에도 원본은 바뀔 수 있다.
+		const unchanged = () => job.isCurrent() && generations.confirmSources(entry.source) && sameDeck();
 		const confirm = async () => {
 			if (!job.isCurrent()) return null;
 			await generations.idle();
 			const current = await generations.current();
-			if (!unchanged() || !current.lastBuild?.ok) return null;
+			if (!sameDeck() || !current.lastBuild?.ok) return null;
 			const read = await readLiveInput(contentRoot, id, current, o);
 			return unchanged() && read?.state === 'checking' && read.input === entry.source.input
 				? current.lastBuild.generation : null;
@@ -271,20 +253,17 @@ export function createLiveBakes(o: Options) {
 			for (const id of byMedia.get(change.hash) ?? []) void refresh(id);
 		}
 	};
-	let sceneInputs = new Map<string, string[]>();
-	const onChange = (change: WatchChangeJson) => {
-		if (!change.build) return;
-		const matches = affected(change, sceneInputs);
-		for (const [id, { source }] of entries) if (matches(source)) void refresh(id);
-	};
 	const stage = createGenerationWatch({
-		settings: o, builderJs: o.builderJs, watchMode: o.watchMode, onChange,
+		settings: o, builderJs: o.builderJs, watchMode: o.watchMode,
+		onChange(change, affects) {
+			if (!change.build) return;
+			for (const [id, { source }] of entries) if (affects(source)) void refresh(id);
+		},
 		onBuild(event) {
 			o.publish(buildNotice(event));
 			track(generations.current().then((current) => {
 				if (closed) return;
 				if (event.ok) {
-					sceneInputs = new Map(current.generation?.manifest.sceneInputs);
 					for (const id of rejected) if (!reading.has(id)) void refresh(id);
 				}
 				for (const [id, { source }] of entries) {
@@ -335,27 +314,42 @@ export function createLiveBakes(o: Options) {
 	}
 
 	/** 덱·관계·장면이 함께 바뀔 수 있다. 전부 읽는 데 성공한 뒤에만 게시할 표를 바꾼다. */
-	async function inputsFor(generation: BuiltGenerationJson) {
+	async function inputsFor(generation: BuiltGenerationJson, decks?: ReadonlyMap<string, string>) {
 		const current = { generation, lastBuild: buildEventOf({ ok: true, ...generation }) };
 		const ids = await allIds(current);
+		for (const id of decks?.keys() ?? []) ids.add(id);
 		const reads = await Promise.allSettled([...ids].map(async (id) => {
 			const stamp = deckStamp(contentRoot, id);
+			// 이전에만 있던 덱은 없어야 하고, 새로 생긴 덱도 검사한 목록에 있어야 한다.
+			if (decks) {
+				const file = stamp ? await readLiveSource(join(contentRoot, 'decks', id, 'deck.json')) : undefined;
+				if (file === null || file?.digest !== decks.get(id)) return null;
+			}
 			const source = await readLiveInput(contentRoot, id, current, o);
-			if (stamp !== deckStamp(contentRoot, id)) rescan = true;
 			return { id, source, stamp };
 		}));
-		return reads.map((read) => {
+		const inputs = reads.map((read) => {
 			if (read.status === 'rejected') throw read.reason;
 			return read.value;
 		});
+		return inputs.every((input) => input !== null) ? inputs : null;
 	}
 
-	async function publishValidated(
-		candidate: BuiltGenerationJson, apply: () => Promise<boolean | 'interrupted'>
-	): Promise<boolean> {
+	async function publishValidated(candidate: Candidate, apply: () => Promise<boolean | 'interrupted' | 'unmoved'>): Promise<boolean | 'external'> {
 		if (closed || writing) throw new Error('라이브에 반영할 수 없다');
 		const done = Promise.withResolvers<void>();
 		writing = done.promise;
+		let external = false;
+		// 적용은 끝났지만 그 뒤 저장이 끼었다. 후보를 알리지 않고 감시가 새 입력을 읽을 때까지 요청을 붙잡는다.
+		const changedAfterApply = () => {
+			// 원본을 여는 동안 들어온 교체까지 이번 재빌드에 포함한다. 다음 훑기에서 같은 저장을 반복하지 않는다.
+			stage.checkpoint();
+			external = true;
+			blocked = false;
+			rescan = true;
+			generations.rebuild();
+			return 'external' as const;
+		};
 		try {
 			await initial;
 			// 파일 교체 전까지 앞 읽기·빌더·굽기의 자식과 검증을 모두 끝낸다. 취소로 잃은 예약은 재개할 때 되살린다.
@@ -367,12 +361,14 @@ export function createLiveBakes(o: Options) {
 			return await withPreparedGeneration(o.cacheDir, candidate, async (generation, installGeneration) => {
 				if (closed) return false;
 				// 콜백의 예외도 HEAD 이동 뒤의 장애일 수 있다. 복구한 결과를 받기 전까지 감시를 풀지 않는다.
+				const readPins = stage.sourcesFor(candidate);
 				const wasBlocked = blocked;
 				blocked = true;
 				const result = await apply();
 				if (closed || result === 'interrupted') return false;
-				if (!result) {
-					blocked = wasBlocked;
+				if (result === false || result === 'unmoved') {
+					// 단순 거절은 진입 전 상태로, 재개가 미이동을 확인했으면 원래 라이브로 돌아간다.
+					blocked = result === false && wasBlocked;
 					return false;
 				}
 				stage.checkpoint();
@@ -380,13 +376,18 @@ export function createLiveBakes(o: Options) {
 				// 폴링이 아직 보지 못한 교체도 지금 대조한다. 이 뒤에 온 실제 변경만 재개 때 다시 읽는다.
 				watch?.flush();
 				rescan = false;
-				const inputs = await inputsFor(generation);
+				const pins = await readPins();
+				if (!pins) return changedAfterApply();
+				const inputs = await inputsFor(generation, candidate.deckDigests);
+				if (!inputs) return changedAfterApply();
 				if (closed) return false;
 				await installGeneration();
 				if (closed) return false;
+				watch?.flush();
+				if (rescan || inputs.some(({ id, stamp }) => stamp !== deckStamp(contentRoot, id))) return changedAfterApply();
+				const event = stage.adopt(generation, pins);
+				if (!event) return changedAfterApply();
 				for (const { id, source, stamp } of inputs) remember(id, source, stamp);
-				const event = stage.adopt(generation);
-				sceneInputs = new Map(generation.manifest.sceneInputs);
 				blocked = false;
 				revision = randomUUID();
 				o.publish(buildNotice(event));
@@ -397,6 +398,7 @@ export function createLiveBakes(o: Options) {
 			if (!closed && !blocked && paused) {
 				paused = false;
 				stage.resume();
+				if (external) await generations.idle();
 				for (const [id, entry] of entries) {
 					// 장기 잠금은 실패로 보이지만 계속 재시도해야 한다.
 					if (!o.skipBake && (entry.status.state === 'checking' || entry.lockWarning)) queue.invalidate(id);

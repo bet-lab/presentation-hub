@@ -26,7 +26,8 @@ const USAGE = [
 	'  status | check | scenes | themes | deck new <덱 id> | shot <덱 id> [정지 자리, 0부터]',
 	'  hub pdf <덱 id> [--out <파일>] [--content <내용 폴더>] [--engine chromium|webkit]'
 ].join('\n');
-const UNKNOWN = '라이브 HEAD와 허브의 쓰기 복구 상태를 확인한 뒤 다시 실행할지 결정하세요.';
+const LAND_TIMEOUT_MS = 5 * 60_000;
+const UNKNOWN = '라이브 HEAD와 허브의 쓰기 복구 상태를 확인하세요. 중단 원인을 없앤 뒤 같은 hub land 명령을 다시 실행하면 복구부터 진행합니다. 시작 복구가 막혔다면 서버를 다시 시작하세요.';
 
 const isLoopback = (url: URL) => ['127.0.0.1', '[::1]', 'localhost'].includes(url.hostname);
 
@@ -61,9 +62,10 @@ async function checkVersion(server: URL): Promise<void> {
 	}
 }
 
-async function post(server: URL, path: string, command: LandCommandJson | ExperimentCommandJson) {
+async function post(server: URL, path: string, command: LandCommandJson | ExperimentCommandJson, signal?: AbortSignal) {
 	return fetch(new URL(path, server), {
 		method: 'POST',
+		signal: signal ?? null,
 		redirect: 'error',
 		cache: 'no-store',
 		headers: {
@@ -77,9 +79,12 @@ async function post(server: URL, path: string, command: LandCommandJson | Experi
 
 async function land(server: URL, command: LandCommandJson): Promise<number> {
 	await checkVersion(server);
+	// 버전 확인과 별개다. 클라이언트가 기다리기를 멈춰도 큐에 들어간 서버 작업은 계속될 수 있다.
+	const deadline = AbortSignal.timeout(LAND_TIMEOUT_MS);
 	try {
-		const response = await post(server, HUB_LAND_PATH, command);
+		const response = await post(server, HUB_LAND_PATH, command, deadline);
 		const result = readLandCommandResponse(await response.json().catch(() => null));
+		deadline.throwIfAborted();
 		if (response.status === 200 && result?.state === 'landed') {
 			console.log(`라이브에 반영했습니다. HEAD ${result.head}`);
 			return 0;
@@ -95,7 +100,8 @@ async function land(server: URL, command: LandCommandJson): Promise<number> {
 		}
 		console.error([`hub: 반영 결과를 확인하지 못했습니다 (HTTP ${response.status}).`, detail, UNKNOWN].filter(Boolean).join(' '));
 	} catch {
-		console.error(`hub: 반영 응답을 받지 못했습니다. ${UNKNOWN}`);
+		const message = deadline.aborted ? '반영 응답을 5분 동안 기다렸습니다. 서버가 아직 처리 중일 수 있습니다.' : '반영 응답을 받지 못했습니다.';
+		console.error(`hub: ${message} ${UNKNOWN}`);
 	}
 	return 1;
 }

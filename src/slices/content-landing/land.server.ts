@@ -14,13 +14,14 @@ type Transaction = {
 };
 
 /** 세대가 준비된 뒤 호출한다. 일부 파일만 맞췄을 수 있으면 읽기를 재개하지 않는다. */
-type Apply = () => Promise<boolean | 'interrupted'>;
+type Apply = () => Promise<boolean | 'interrupted' | 'unmoved'>;
 
 /** tx는 권한이 있는 라이브에 묶인다. 두 콜백은 인자를 보존하고, 성공할 때에만 한 번씩 호출해 끝까지 기다린다. */
 export type LandPorts<C extends { commit: string }> = {
 	tx: Transaction;
 	withCandidate: (commit: string, use: (candidate: C) => Promise<void>) => Promise<boolean>;
-	publish: (candidate: C, apply: Apply) => Promise<boolean>;
+	/** external은 커밋·파일·인덱스를 맞춘 직후 다른 저장이 들어와 게시를 새 빌드에 넘긴 경우다. */
+	publish: (candidate: C, apply: Apply) => Promise<boolean | 'external'>;
 };
 
 /** 서버 응답용 자료. recovery면 head는 마지막 관찰값일 뿐이다. 같은 라이브의 다음 쓰기 전에 이 자료로 복구한다. */
@@ -99,13 +100,25 @@ async function reconcile(report: LandReport, tx: Transaction): Promise<LandRepor
 	const { head, paths, problem } = current;
 	// 다른 쓰기가 이겼어도 기록을 남긴 채 끊긴 경우가 있다. 기록 없이 확인한 경합만 단순 거절이다.
 	if (report.problem === 'conflict' && head === report.head && head !== report.commit &&
-		(problem === null || problem === 'external')) return report;
+		(problem === null || problem === 'external')) {
+		// 트랜잭션이 자기 기록을 회수한 뒤에도 끼어든 외부 저장은 검토 대상으로 남는다.
+		return head === report.expected && problem === 'external' ? { ...report, paths, problem } : report;
+	}
 	const pending: LandReport = { ...report, head, paths, problem: 'recovery' };
 	if (head !== report.commit && head !== report.expected) return pending;
 	const fixed = await tx.recover().catch(() => null);
 	if (!fixed) return pending;
-	if (fixed.problem !== null || fixed.head !== head) return { ...pending, head: fixed.head, paths: fixed.paths };
-	return { ...report, ...fixed, problem: head === report.commit ? null : 'apply' };
+	const settled = afterRecovery(pending, fixed);
+	return settled.problem === null && head === report.expected ? { ...settled, problem: 'apply' } : settled;
+}
+
+/** 관찰한 HEAD가 복구 중에도 유지되어야 한다. 브랜치가 그대로면 외부 저장·남은 기록은 쓰기만 막는다. */
+function afterRecovery(pending: LandReport, fixed: WriteResult): LandReport {
+	if (fixed.head === pending.head && (fixed.problem === null ||
+		(fixed.head === pending.expected && (fixed.problem === 'external' || fixed.problem === 'journal')))) {
+		return { ...pending, ...fixed };
+	}
+	return { ...pending, head: fixed.head, paths: fixed.paths };
 }
 
 /**
@@ -120,9 +133,7 @@ export async function resumeLand<C extends { commit: string }>(pending: LandRepo
 	if (current.head !== pending.commit && current.head !== pending.expected) return observed;
 	const result = await activate(observed, current.head, ports, async () => {
 		// 재검사 중 자격이 사라지면 recover가 거절한다. activate는 기록과 읽기 차단을 유지한다.
-		const fixed = await ports.tx.recover();
-		if (fixed.problem === null && fixed.head === current.head) return { ...pending, ...fixed };
-		return { ...pending, head: fixed.head, paths: fixed.paths };
+		return afterRecovery(observed, await ports.tx.recover());
 	});
 	return result.problem === null && result.head === pending.expected ? { ...result, problem: 'apply' } : result;
 }
@@ -143,7 +154,7 @@ async function activate<C extends { commit: string }>(
 		if (!resuming) outcome = { ...report, problem: 'prepare' };
 		let preparing = true;
 		try {
-			published = await ports.publish(candidate, async () => {
+			const status = await ports.publish(candidate, async () => {
 				if (!preparing || candidate.commit !== commit) return false;
 				preparing = false;
 				outcome = { ...report, problem: 'recovery' };
@@ -153,8 +164,14 @@ async function activate<C extends { commit: string }>(
 					// 적용을 시작한 뒤에는 확인 전까지 읽기를 막는다.
 					return 'interrupted';
 				}
-				return outcome.problem === 'recovery' ? 'interrupted' : outcome.problem === null;
+				if (outcome.problem === 'recovery') return 'interrupted';
+				// false는 진입 전 차단을 보존한다. 앞선 중단이 미이동으로 확인된 경우에만 그 차단도 푼다.
+				if (resuming && outcome.head === report.expected &&
+					(outcome.problem === 'external' || outcome.problem === 'journal')) return 'unmoved';
+				return outcome.problem === null;
 			});
+			published = status === true;
+			if (status === 'external' && outcome.problem === null) outcome = { ...outcome, problem: 'external' };
 		} finally {
 			preparing = false;
 		}
