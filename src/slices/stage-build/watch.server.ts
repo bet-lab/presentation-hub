@@ -47,7 +47,7 @@ export type Generations = {
 	close(): Promise<void>;
 };
 
-export function createGenerations(o: {
+type Options = {
 	settings: BuildRequestJson;
 	builderJs: string;
 	onBuild(event: BuildEventJson): void;
@@ -55,7 +55,14 @@ export function createGenerations(o: {
 	onChange?(change: WatchChangeJson): void;
 	/** 감시의 방식. 없으면 이 기기의 것(tree-watch.server.ts)이다. 시험이 다른 기기의 길을 볼 때 고른다. 서버는 쓰지 않는다 */
 	watchMode?: WatchMode | undefined;
-}): Generations {
+};
+
+export function createGenerations(o: Options): Generations {
+	return createGenerationWatch(o).generations;
+}
+
+/** 라이브만 반영 중 감시 빌드를 보류한다. 작업 공간에는 읽기와 감시만 내준다. */
+export function createGenerationWatch(o: Options, startBlocked = false) {
 	// 경로는 여기서 한 번 푼다. 빌더에는 실제 경로를 보내고, 진단의 경로는 주어진 꼴과 실제 경로 둘 다로 바꾼다
 	const request: BuildRequestJson = {
 		hubRoot: realOrSame(o.settings.hubRoot),
@@ -66,9 +73,22 @@ export function createGenerations(o: {
 	let generation: BuiltGenerationJson | null = null;
 	let lastBuild: BuildEventJson | null = null;
 	let closed = false;
+	let paused = startBlocked;
+	let pendingContent = false;
+	let pendingHub = false;
+	let confirmAdopted = false;
+	let cleanup: Promise<void> | undefined;
 	const stop = new AbortController();
 
 	const buildOnce = async (): Promise<void> => {
+		if (paused) {
+			pendingContent = true;
+			return;
+		}
+		const buildingHub = pendingHub;
+		const confirming = confirmAdopted;
+		confirmAdopted = false;
+		pendingHub = false;
 		const { reply, lingering } = await runBuilder(request, {
 			builderJs: o.builderJs,
 			timeoutMs: BUILD_TIMEOUT_MS,
@@ -78,7 +98,16 @@ export function createGenerations(o: {
 		if (closed) return;
 		// 빌더의 그룹이 기한 안에 비지 않았다. 그 그룹이 빌 때까지 다음 빌드를 시작하지 않는다(닫으면 기다리기를 그만둔다).
 		// 막힘은 이 빌드를 마치기 전에 건다. 그래야 기다리던 빌드가 이 빌드를 마친 때에 시작하지 않는다
-		if (lingering !== null) queue.block(lingering.gone(stop.signal).then(() => undefined));
+		if (lingering !== null) {
+			cleanup = lingering.gone(stop.signal).then(() => undefined);
+			queue.block(cleanup);
+		}
+		if (paused) {
+			pendingContent = true;
+			pendingHub ||= buildingHub;
+			return;
+		}
+		if (confirming && reply.ok && !reply.themeErrors.length && reply.manifest.id === generation?.manifest.id) return;
 		const event = buildEventOf(reply);
 		if (reply.ok) generation = { dir: reply.dir, manifest: reply.manifest, themeErrors: reply.themeErrors };
 		lastBuild = event;
@@ -94,6 +123,12 @@ export function createGenerations(o: {
 		if (closed) return false;
 		// 이름 없이 오는 알림은 무엇이 바뀌었는지 모르므로 빌드한다
 		const build = filename === null || TrackedPath.parse(base, filename) !== null;
+		if (build && base === 'hub-src') pendingHub = true;
+		if (paused) {
+			if (build && base === 'content') pendingContent = true;
+			return false;
+		}
+		if (build) confirmAdopted = false;
 		try {
 			o.onChange?.({ base, path: filename, build });
 		} catch (error) {
@@ -104,6 +139,7 @@ export function createGenerations(o: {
 	};
 
 	const watchers: TreeWatch[] = [];
+	let contentWatch: ReturnType<typeof watchTree> | undefined;
 	/** 훑어 견주는 감시가 건 막힘을 푼다(닫을 때) */
 	const holds: (() => void)[] = [];
 	const mode = o.watchMode ?? DEFAULT_WATCH_MODE;
@@ -129,38 +165,43 @@ export function createGenerations(o: {
 			moved = false;
 		};
 		try {
-			watchers.push(
-				watchTree(
-					dir,
-					base,
-					mode,
-					(path) => {
-						if (changed(base, path)) moved = true;
-					},
-					// 운영체제의 감시가 멈췄거나, 훑어 견주는 감시가 어떤 항목을 읽지 못했다(훑기는 이어 간다)
-					(error) => console.error(`감시 오류: ${base}`, error),
-					scanned
-				)
+			const watcher = watchTree(
+				dir, base, mode,
+				(path) => {
+					if (changed(base, path)) moved = true;
+				},
+				// 운영체제의 감시가 멈췄거나, 훑어 견주는 감시가 어떤 항목을 읽지 못했다(훑기는 이어 간다)
+				(error) => console.error(`감시 오류: ${base}`, error),
+				scanned
 			);
+			if (base === 'content') contentWatch = watcher;
+			watchers.push(watcher);
 		} catch (error) {
 			console.error(`감시를 걸지 못했다: ${base}`, error);
 		}
 	};
 	// 감시를 첫 빌드보다 먼저 건다. 훑어 견주는 감시의 첫 훑기가 첫 빌드가 읽기 전에 끝난다(알림은 이 함수가 끝난 뒤에 온다)
-	watchRoot('hub-src', join(request.hubRoot, 'src'));
-	watchRoot('content', request.contentRoot);
+	const start = () => {
+		watchRoot('hub-src', join(request.hubRoot, 'src'));
+		watchRoot('content', request.contentRoot);
+	};
+	if (!startBlocked) start();
 
 	// 첫 빌드는 바로 시작한다. 그 뒤의 차례는 build-queue 가 정한다
 	const queue = createBuildQueue({ settleMs: SETTLE_MS, run: buildOnce });
 
-	return {
+	const snapshot = (): GenerationsJson => ({ generation, lastBuild });
+	const generations: Generations = {
 		current: async () => {
 			await queue.ready;
-			return { generation, lastBuild };
+			return snapshot();
 		},
 		file: (id, path) => serveGenerationFile(request.cacheDir, id, path),
 		idle: () => queue.idle(),
-		rebuild: () => queue.changed(),
+		rebuild: () => {
+			pendingHub = true;
+			if (!paused) queue.changed();
+		},
 		close: async () => {
 			closed = true;
 			for (const watcher of watchers) watcher.close();
@@ -168,6 +209,33 @@ export function createGenerations(o: {
 			// 도는 빌더는 끝내고, 그 프로세스가 끝날 때까지 기다린다
 			stop.abort();
 			await queue.close();
+		}
+	};
+	return {
+		generations, snapshot,
+		async pause() {
+			paused = true;
+			await queue.idle();
+			await cleanup;
+		},
+		/** 쓰기가 성공한 바로 그때의 파일을 기억한다. 덱을 읽는 동안 다시 바뀌면 재개 후 빌드한다. */
+		checkpoint() {
+			if (!watchers.length) start();
+			contentWatch?.checkpoint();
+			pendingContent = false;
+		},
+		adopt(next: BuiltGenerationJson) {
+			generation = next;
+			lastBuild = buildEventOf({ ...next, ok: true });
+			confirmAdopted = pendingHub;
+			return lastBuild;
+		},
+		resume() {
+			paused = false;
+			// 허브 변경은 내용 커밋으로 확인할 수 없다. 막 게시한 것과 같으면 덱 판정도 알림도 그대로 둔다.
+			if (confirmAdopted && !pendingContent) queue.changed();
+			else if (pendingContent || pendingHub) changed(pendingHub ? 'hub-src' : 'content', null);
+			pendingContent = false;
 		}
 	};
 }
