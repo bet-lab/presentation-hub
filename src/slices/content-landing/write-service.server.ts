@@ -18,6 +18,7 @@ import { createSyncStatus } from './sync-status.server.ts';
 import { transferBlocked, transferDisabled, transferInTurn, transferRequest, transferUnknown, type SyncOptions } from './transfer-service.server.ts';
 import { collectInTurn, collectRequest, type VerifyReferenceMedia } from './collect-service.server.ts';
 import { createLibraryService } from './library-service.server.ts';
+import { rejectedThemeReview } from './theme-service.server.ts';
 import type { LibraryPorts, WritePorts as BaseWritePorts } from './ports.ts';
 import { prepareWriter, type WriterCheckout } from './writer-guard.server.ts';
 import { openWriteTransaction, type WriteTransaction } from './transaction.server.ts';
@@ -218,11 +219,11 @@ export function createWriteService<C extends { commit: string }>(roots: Roots, p
 		}).catch(unknown);
 	}
 
-	const write = (apply: (tx: WriteTransaction, recovery: WriteReport) => Promise<Response>) =>
-		authorized(async (tx) => {
+	const write = (apply: (tx: WriteTransaction, recovery: WriteReport, writer: WriterCheckout) => Promise<Response>) =>
+		authorized(async (tx, writer) => {
 			const recovery = await tx.recover();
 			if (recovery.problem !== null && recovery.problem !== 'external') return paused();
-			return apply(tx, recovery);
+			return apply(tx, recovery, writer);
 		}, readOnly, uncertain);
 
 	/** landBranch가 복구로 얻은 HEAD를 반영의 기준으로 잡는다. */
@@ -295,14 +296,22 @@ export function createWriteService<C extends { commit: string }>(roots: Roots, p
 		if (input instanceof Response) return input;
 		const action = reviewAction(input.text);
 		if (action === null) return refused(400, '변경 처리 방법을 확인해 주세요.');
-		return write(async (tx) => {
+		return write(async (tx, _, writer) => {
 			const current = await tx.inspect();
 			if (reviewTag(current, options.testResources) !== input.tag) return stale();
+			const themes = current.paths.some((path) => path.startsWith('themes/') || path === 'library/hub-tokens.json');
+			let rejected: string | undefined;
 			const result = await tx.resolveExternal({
-				expected: current.head, changes: current.changes, action, message: '허브 밖에서 변경한 내용 반영', validate
+				expected: current.head, changes: current.changes, action, message: '허브 밖에서 변경한 내용 반영',
+				validate: async (commit) => {
+					if (await validate(commit)) return true;
+					rejected = commit;
+					return false;
+				}
 			});
-			if (!result.problem && current.paths.some((path) => path.startsWith('themes/') || path === 'library/hub-tokens.json')) {
-				ports.library?.changed();
+			if (themes && ports.library) {
+				if (rejected) return await rejectedThemeReview(writer, rejected, ports.library.themes) ?? invalid();
+				if (!result.problem) ports.library.changed();
 			}
 			return saved(current.head, result);
 		});

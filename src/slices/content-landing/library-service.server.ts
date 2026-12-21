@@ -47,7 +47,9 @@ function rejected(result: Extract<LibraryResult<unknown>, { ok: false }>) {
 function present(ports: LibraryPorts, files: Catalog, target: ReadTarget, writable: boolean) {
 	const { path } = target;
 	const catalog = ports.read(files.library);
-	if (!catalog.ok) return rejected(catalog);
+	if (!catalog.ok && !target.themes) return rejected(catalog);
+	// 잘못된 항목과 관계없는 테마는 읽을 수 있다. 쓰기는 전체 목록의 진단이 사라져야 연다.
+	const data = catalog.ok ? catalog.value : null;
 	if (path && typeof path !== 'string') {
 		const canvas = ports.canvas?.(files.library, path);
 		return canvas ? new Response(canvas.body, { status: canvas.status, headers: canvas.headers }) : missing();
@@ -58,17 +60,17 @@ function present(ports: LibraryPorts, files: Catalog, target: ReadTarget, writab
 	}
 
 	const decks = deckThemes(files.decks, ports.themes);
-	const result = ports.themes.read([...files.library, ...files.themes], catalog.value.items, decks);
+	const result = ports.themes.read([...files.library, ...files.themes], data?.items, decks);
 	const { issues, usage, reasons } = result;
 	if (path) {
 		const row = result.themes.find((theme) => theme.path === path);
 		if (row) return serveTheme(row);
-		return issues.length ? rejected({ ok: false, issues }) : missing();
+		return issues.some((issue) => issue.file === path) ? rejected({ ok: false, issues }) : missing();
 	}
 	const themes = result.themes.map(({ meta }) => meta);
 	const body = target.themes
 		? { themes, reasons, usage, decks, issues, writable: writable && !issues.length }
-		: { ...catalog.value, writable, usage, themes, decks, themeIssues: issues };
+		: { ...data, writable, usage, themes, decks, themeIssues: issues };
 	return Response.json(body, { headers: responseHeaders() });
 }
 

@@ -1,6 +1,8 @@
 /** 파일·작업 공간의 판은 쓰기 큐가 고정한다. 이 모듈은 그 판의 테마·덱·참고만 잇는다. */
 import { lstat, readdir, realpath } from 'node:fs/promises';
 import { join } from 'node:path';
+import { bindCheckout, type WriteTarget } from './checkout.server.ts';
+import { readCatalogFiles } from './committed-files.server.ts';
 import type { LibraryFile, LibraryResult, SourceIssue, ThemePorts } from './ports.ts';
 import { regularFile } from './worktree.server.ts';
 import { decode, fileTag, responseHeaders } from './write-request.server.ts';
@@ -16,6 +18,17 @@ export function themeTag(path: string, bytes?: Uint8Array | null) {
 export function serveTheme(row: ThemeRow) {
 	const bytes = row.bytes ?? Buffer.from(JSON.stringify(row.meta));
 	return new Response(Buffer.from(bytes), { headers: responseHeaders(themeTag(row.path, row.bytes)) });
+}
+
+/** 외부 변경 검토는 원문을 공개하지 않는다. 거절된 후보에서 위치와 규칙만 다시 읽는다. */
+export async function rejectedThemeReview(writer: WriteTarget, commit: string, ports: ThemePorts) {
+	const files = await readCatalogFiles(await bindCheckout(writer), commit);
+	const issues = ports.read([...files.library, ...files.themes]).issues.map(({ file, path, rule }) => ({ file, path, rule }));
+	if (!issues.length) return null;
+	const { file, path } = issues[0];
+	return Response.json({ message: '참조를 확인해 주세요. ' + file + (path ? '#' + path : ''), issues }, {
+		status: 422, headers: responseHeaders()
+	});
 }
 
 /** 항목 검사 오류는 매체 검사로 보낸다. 반영 거절에는 파일과 칸만 전하고 원문은 싣지 않는다. */

@@ -27,6 +27,7 @@ describe('테마의 출처와 반영', { timeout: 150_000 }, () => {
 		const hub = await start(root, undefined, { HUB_SYNC_REMOTE: 'origin', HUB_MEDIA_STORE: store });
 		await cli(hub, dir, 0, 'try', 'paper');
 		const draft = root + '.workspaces/paper';
+		const draftHead = (await gitIn(draft)('rev-parse', 'HEAD')).trim();
 		const previous = await live(hub, repo);
 		const changed = { ...meta, sources: [{ item: 'site-lost', took: 'PRIVATE_BAD_SOURCE' }] };
 		await put(draft, ink, changed);
@@ -39,7 +40,8 @@ describe('테마의 출처와 반영', { timeout: 150_000 }, () => {
 		];
 		expect((await view.json()).issues).toEqual(expect.arrayContaining(issues));
 		const previousThemes = JSON.parse(await cli(hub, draft, 0, 'themes'));
-		expect(previousThemes.commit).toBe(previous.head);
+		expect(previousThemes.commit).toBe(draftHead);
+		expect((await gitIn(draft)('rev-parse', 'HEAD')).trim()).toBe(draftHead);
 		expect(previousThemes.issues).toEqual([]);
 		expect(previousThemes.themes).toEqual(expect.arrayContaining([
 			{ id: 'ink', status: 'ready', themeStatus: 'candidate', errors: [] },

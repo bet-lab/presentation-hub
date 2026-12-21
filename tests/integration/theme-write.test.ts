@@ -12,7 +12,7 @@ import { HUB } from '../helpers/build.ts';
 import { builderBarrier } from '../helpers/builder-barrier.ts';
 import { gitIn } from '../helpers/content-repo.ts';
 import type { Hub } from '../helpers/hub.ts';
-import { fixture, ink, meta, old, post, put, site, tokens } from './theme-fixture.ts';
+import { cli, fixture, ink, meta, old, post, put, site, tokens } from './theme-fixture.ts';
 
 const api = '/api/themes';
 const tagOf = (text: string) => '"' + createHash('sha256').update(text).digest('hex') + '"';
@@ -31,6 +31,25 @@ function save(hub: Hub, path: string, tag: string | null, patch: unknown, origin
 	const headers = new Headers({ origin, 'content-type': 'application/json' });
 	if (tag) headers.set('if-match', tag);
 	return fetch(hub.url + path, { method: 'PUT', headers, body: typeof patch === 'string' ? patch : JSON.stringify(patch) });
+}
+
+async function notified(hub: Hub, prefix: string, change: () => Promise<void>) {
+	const stream = await fetch(hub.url + prefix + '/events', { signal: AbortSignal.timeout(60_000) });
+	expect(stream.status, hub.output()).toBe(200);
+	const reader = stream.body?.getReader();
+	if (!reader) throw new Error('알림을 열지 못했습니다.');
+	try {
+		await change();
+		let received = '';
+		while (!received.includes('event: library\n')) {
+			const event = await reader.read();
+			if (event.done) throw new Error('알림이 끊겼습니다.');
+			received += new TextDecoder().decode(event.value);
+		}
+		expect(received.match(/event: library\n/g)).toHaveLength(1);
+	} finally {
+		await reader.cancel();
+	}
 }
 
 async function blockedBuilder(repo: Awaited<ReturnType<typeof fixture>>) {
@@ -105,21 +124,10 @@ describe('테마의 조건부 저장', { timeout: 120_000 }, () => {
 		const original = await get(hub, path);
 		const generation = async () => (await (await fetch(hub.url + '/decks.json')).json()).generation;
 		const previous = await generation();
-		const reader = (await fetch(hub.url + '/events', { signal: AbortSignal.timeout(60_000) })).body?.getReader();
-		if (!reader) throw new Error('알림을 열지 못했습니다.');
-		try {
+		await notified(hub, '', async () => {
 			const result = await Promise.all(['처음', '나중'].map((note) => save(hub, oldPath, before.tag, { marks: { note } })));
 			expect(result.map((response) => response.status).sort(), hub.output()).toEqual([204, 412]);
-			let received = '';
-			while (!received.includes('event: library\n')) {
-				const event = await reader.read();
-				if (event.done) throw new Error('알림이 끊겼습니다.');
-				received += new TextDecoder().decode(event.value);
-			}
-			expect(received.match(/event: library\n/g)).toHaveLength(1);
-		} finally {
-			await reader.cancel();
-		}
+		});
 		const first = await get(hub, oldPath);
 		expect(first.value).toMatchObject({ ...before.value, marks: { note: expect.stringMatching(/^(처음|나중)$/) } });
 		expect(first.tag).toBe(tagOf(first.text));
@@ -198,6 +206,21 @@ describe('테마의 조건부 저장', { timeout: 120_000 }, () => {
 		expect(await repo.head()).toBe(repo.initial);
 	});
 
+	it('파일 편집자가 테마만 저장해도 열린 실험에 목록 갱신을 알린다', async () => {
+		const { root, start, dir, head, initial } = await fixture();
+		const hub = await start();
+		await cli(hub, dir, 0, 'try', 'paper');
+		const draft = root + '.workspaces/paper';
+		expect((await fetch(hub.url + '/w/paper/decks.json')).status, hub.output()).toBe(200);
+		await notified(hub, '/w/paper', async () => {
+			await put(draft, ink, { ...meta, status: 'retired' });
+			await cli(hub, draft, 0, 'save');
+		});
+		expect((await get(hub, '/api/w/paper/themes/ink')).value.status).toBe('retired');
+		expect((await get(hub, api + '/ink')).value).toEqual(meta);
+		expect(await head()).toBe(initial);
+	});
+
 	it('Git 밖 예제는 읽기만 하고 링크를 거절한다', async () => {
 		const { start, dir, root } = await fixture();
 		const example = join(dir, 'example');
@@ -213,6 +236,29 @@ describe('테마의 조건부 저장', { timeout: 120_000 }, () => {
 		expect(await result.text()).not.toContain('PRIVATE_THEME');
 	});
 
+	it('잘못된 참고가 있으면 무관한 테마를 읽고 파일별 원인을 보이되 저장은 막는다', async () => {
+		const { root, git, head, start } = await fixture();
+		const broken = 'library/items/site-broken.json';
+		await put(root, broken, '{');
+		await git('add', broken);
+		await git('commit', '-qm', '일부 손상된 참고');
+		const before = await head();
+		const hub = await start();
+		const view = await fetch(hub.url + api);
+		expect(view.status, hub.output()).toBe(200);
+		const list = await view.json();
+		expect(list.writable).toBe(false);
+		expect(list.themes).toContainEqual(meta);
+		expect(list.issues).toContainEqual(expect.objectContaining({ file: broken }));
+		const path = api + '/ink';
+		const { tag } = await get(hub, path);
+		const response = await save(hub, path, tag, { status: 'retired' });
+		expect(response.status).toBe(422);
+		expect((await response.json()).issues).toEqual(list.issues);
+		expect((await fetch(hub.url + api + '/absent')).status).toBe(404);
+		expect(await head()).toBe(before);
+	});
+
 	it('외부 변경은 이전 커밋을 읽고, 확인한 판의 참조가 잘못되면 수락하지 않는다', async () => {
 		const { root, start, initial, head } = await fixture();
 		const hub = await start();
@@ -224,7 +270,11 @@ describe('테마의 조건부 저장', { timeout: 120_000 }, () => {
 		expect((await save(hub, path, tag, { status: 'retired' })).status).toBe(409);
 		const review = await get(hub, '/api/hub/write-review');
 		expect(review.text).not.toContain('PRIVATE_THEME');
-		expect((await post(hub, 'write-review', { action: 'accept' }, review.tag)).status).toBe(422);
+		const rejected = await post(hub, 'write-review', { action: 'accept' }, review.tag);
+		expect(rejected.status).toBe(422);
+		const problem = await rejected.json();
+		expect(problem.issues).toContainEqual({ file: tokens, path: '/sources/0/item', rule: 'theme-source' });
+		expect(JSON.stringify(problem)).not.toContain('PRIVATE_THEME');
 		expect(await head()).toBe(initial);
 		await put(root, tokens, { sources: [], reinterpret: [] });
 		expect((await post(hub, 'write-review', { action: 'accept' }, review.tag)).status).toBe(412);
@@ -240,17 +290,19 @@ function stopAtMove(when: 'before' | 'after', branch: string) {
 	const module = `
 		import child from 'node:child_process';
 		import { syncBuiltinESMExports } from 'node:module';
-		const original = child.execFile;
-		child.execFile = function (file, args, options, done) {
-			if (file !== 'git' || !args.includes('update-ref') || !args.includes('refs/heads/${branch}')) {
-				return original.apply(this, arguments);
+		child.execFile = new Proxy(child.execFile, {
+			apply(run, self, input) {
+				const [file, args, options, done] = input;
+				if (file !== 'git' || !args.includes('update-ref') || !args.includes('refs/heads/${branch}')) {
+					return Reflect.apply(run, self, input);
+				}
+				if ('${when}' === 'before') process.exit(79);
+				return run(file, args, options, (error, ...result) => {
+					if (!error) process.exit(79);
+					done(error, ...result);
+				});
 			}
-			if ('${when}' === 'before') process.exit(79);
-			return original(file, args, options, (error, ...result) => {
-				if (!error) process.exit(79);
-				done(error, ...result);
-			});
-		};
+		});
 		syncBuiltinESMExports();
 	`;
 	return ['--import', 'data:text/javascript,' + encodeURIComponent(module)];
