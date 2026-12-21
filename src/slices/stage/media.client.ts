@@ -40,7 +40,14 @@ export function derivedMediaResolver(derived: DerivedMedia, inner: MediaResolver
 	};
 }
 
-const decodeBase64 = (text: string): Uint8Array<ArrayBuffer> => Uint8Array.from(atob(text), (c) => c.charCodeAt(0));
+// 재진입할 때마다 내장 영상을 다시 푼다. 바이트마다 배열 원소를 따로 만들지 않는다.
+function decodeBase64(text: string): Uint8Array<ArrayBuffer> {
+	if (typeof Uint8Array.fromBase64 === 'function') return Uint8Array.fromBase64(text);
+	const binary = atob(text);
+	const bytes = new Uint8Array(binary.length);
+	for (let i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i);
+	return bytes;
+}
 
 /** 한 주소는 한 구간이 여러 번 찾아도 한 번만 쥔다. 창을 떠난 뒤 옛 구간의 해제가 새 주소를 지우지 않는다. */
 export function objectUrls() {
