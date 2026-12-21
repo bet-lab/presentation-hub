@@ -1,8 +1,8 @@
 /** 저장·복구를 시작하기 전에 서버가 쓸 수 있는 실제 Git 워크트리를 한 곳으로 한정한다. */
-import { execFile } from 'node:child_process';
 import { lstat, realpath } from 'node:fs/promises';
 import { dirname, join, resolve } from 'node:path';
-import { promisify } from 'node:util';
+import { bindCheckout, checkAnchor } from './checkout.server.ts';
+import { writerGit as git, writerHookPath } from './writer-route.server.ts';
 import { installWriterHook, type WriterCheckout } from './writer-hook.server.ts';
 
 export type { WriterCheckout };
@@ -17,19 +17,6 @@ export type WriterPorts = {
 
 /** 확인에 실패한 위치와 원인을 알린다. 복구를 포함해 어떠한 쓰기도 시작할 수 없다. */
 export type WriterReadOnly = { message: string };
-
-const run = promisify(execFile);
-
-/** 상속한 Git 경로·설정은 제외하고 실제 워크트리에 적용되는 설정은 읽는다. 설정이나 경로의 판독 실패는 호출자가 거절로 바꾼다. */
-async function git(root: string, ...args: string[]): Promise<string> {
-	const env = Object.fromEntries(Object.entries(process.env).filter(([key]) => !key.startsWith('GIT_')));
-	const { stdout } = await run('git', ['-C', root, ...args], {
-		env: { ...env, GIT_OPTIONAL_LOCKS: '0', GIT_NO_LAZY_FETCH: '1', GIT_NO_REPLACE_OBJECTS: '1' },
-		encoding: 'buffer',
-		timeout: 10_000
-	});
-	return new TextDecoder('utf-8', { fatal: true }).decode(stdout);
-}
 
 /** 예제 폴더가 별도 리포이거나 링크여도 기본 설정으로 그 리포를 관리하지 않는다. 예제가 없는 설치는 허용한다. */
 async function defaultExample(hub: string): Promise<string | null> {
@@ -80,37 +67,30 @@ async function registered(list: string, tree: WriterCheckout): Promise<boolean> 
 	return matches[0][1] === 'HEAD ' + head.trimEnd();
 }
 
-/** 쓰려는 브랜치의 유일한 작업 폴더와 유효한 훅 경로를 확인한다. 설정값이나 Git 오류 원문을 응답에 싣지 않는다. */
-async function checkTarget(live: WriterCheckout, target: WriterCheckout): Promise<WriterReadOnly | null> {
-	const { root } = target;
-	const config = (await git(root, 'config', '--name-only', '--null', '--list')).split('\0');
-	if (config.includes('core.hookspath')) {
-		return { message: '기존 core.hooksPath 설정을 보존하기 위해 서버 쓰기를 껐습니다.' };
-	}
-	if (config.some((key) => /^hook\..*\.event$/.test(key))) {
-		const events = await git(root, 'config', '--null', '--get-regexp', '^hook\\..*\\.event$');
-		if (events.split('\0').some((row) => row.endsWith('\npre-commit'))) {
-			return { message: 'Git 설정에 등록된 pre-commit 훅이 있어 서버 쓰기를 껐습니다.' };
+/** 실험을 준비할 때 라이브에만 적용되는 설정이나 등록 변경도 놓치지 않는다. */
+async function checkTarget(trees: WriterCheckout[]): Promise<WriterReadOnly | null> {
+	const list = await git(trees[0].root, 'worktree', 'list', '--porcelain', '-z');
+	for (const tree of trees) {
+		if (!(await registered(list, tree))) {
+			return { message: '브랜치의 커밋과 이 브랜치를 쓰는 워크트리 한 곳을 확인하지 못했습니다.' };
 		}
-	}
-	if (!(await stillCurrent(target))) {
-		return { message: 'Git 브랜치나 관리 경로가 바뀌었거나 훅이 기본 pre-commit 경로 밖에 있습니다.' };
-	}
-	const list = await git(root, 'worktree', 'list', '--porcelain', '-z');
-	if (!(await registered(list, live)) || (target !== live && !(await registered(list, target)))) {
-		return { message: '브랜치의 커밋과 이 브랜치를 쓰는 워크트리 한 곳을 확인하지 못했습니다.' };
+		const path = await writerHookPath(tree.root, tree.commonDir);
+		if (typeof path !== 'string') return path;
+		if (!(await stillCurrent(tree, path))) {
+			return { message: 'Git 브랜치나 관리 경로가 바뀌었거나 pre-commit 훅이 확인한 경로 밖에 있습니다.' };
+		}
 	}
 	return null;
 }
 
-/** 훅 설치 전후에 워크트리·기본 훅 경로·브랜치를 한 번에 대조한다. */
-async function stillCurrent(tree: WriterCheckout): Promise<boolean> {
+/** Git이 실제로 찾는 파일은 기본 경로 또는 관리자가 전달을 입증한 전역 훅이어야 한다. */
+async function stillCurrent(tree: WriterCheckout, path: string): Promise<boolean> {
 	const { root, commonDir, gitDir, branch } = tree;
 	const now = await git(
 		root, 'rev-parse', '--path-format=absolute', '--show-toplevel', '--git-common-dir',
 		'--absolute-git-dir', '--git-path', 'hooks/pre-commit', '--symbolic-full-name', 'HEAD'
 	);
-	return now === [root, commonDir, gitDir, join(commonDir, 'hooks/pre-commit'), 'refs/heads/' + branch, ''].join('\n');
+	return now === [root, commonDir, gitDir, path, 'refs/heads/' + branch, ''].join('\n');
 }
 
 /**
@@ -134,6 +114,9 @@ export async function prepareWriter(roots: WriterRoots, ports: WriterPorts): Pro
 		const live = await checkout(content, 'main', hub.commonDir, ports);
 		if ('message' in live) return live;
 
+		checking = '라이브 워크트리의 등록과 커밋';
+		const anchors = [await bindCheckout(live)];
+		const trees = [live];
 		let target = live;
 		if (roots.experiment) {
 			checking = '실험 워크트리의 Git 관리 경로';
@@ -148,17 +131,19 @@ export async function prepareWriter(roots: WriterRoots, ports: WriterPorts): Pro
 			if (trial.commonDir !== live.commonDir || trial.gitDir === live.gitDir) {
 				return { message: '실험이 라이브와 같은 내용 리포지토리의 다른 워크트리가 아닙니다.' };
 			}
+			anchors.push(await bindCheckout(trial));
+			trees.push(trial);
 			target = trial;
 		}
 
 		checking = '워크트리의 커밋과 Git 훅 설정';
-		const refused = await checkTarget(live, target);
+		const refused = await checkTarget(trees);
 		if (refused) return refused;
 		checking = 'pre-commit 훅과 워크트리의 쓰기 표시';
-		const problem = await installWriterHook(target);
-		if (problem) return { message: problem };
-		if (!(await stillCurrent(target))) return { message: '훅을 확인하는 동안 Git 경로나 브랜치가 바뀌었습니다.' };
-		return target;
+		const verify = () => anchors.forEach(checkAnchor);
+		verify();
+		const problem = await installWriterHook(target, verify, async () => (await checkTarget(trees))?.message ?? null);
+		return problem ? { message: problem } : target;
 	} catch (error) {
 		const detail = error instanceof Error && 'code' in error ? ' (' + String(error.code) + ')' : '';
 		return { message: checking + ' 확인에 실패했습니다' + detail + '.' };
