@@ -3,6 +3,9 @@
 	"version": "0.0.1",
 	"private": true,
 	"type": "module",
+	"bin": {
+		"hub": "build/hub.js"
+	},
 	"scripts": {
 		"prepare": "svelte-kit sync || echo \"\"",
 		"check": "svelte-kit sync && svelte-check --tsconfig ./tsconfig.json && vitest run --project architecture && vitest run --project contract",
@@ -14,6 +17,7 @@
 		"themes:tokens": "node scripts/themes/tokens.ts",
 		"build": "vite build && vite build --config vite.builder.config.ts",
 		"start": "node build/index.js",
+		"hub": "node build/hub.js",
 		"content:link": "node build/content-link.js",
 		"check:scenes": "node build/check-scenes.js",
 		"media:add": "node build/media-add.js",
