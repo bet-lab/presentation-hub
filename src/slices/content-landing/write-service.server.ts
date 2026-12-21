@@ -29,7 +29,6 @@ export type WriteStartup = { startBlocked?: true };
 
 /** ref 이동 뒤 장애도 여기로 온다. 재시도가 안전하다고 단정하지 않는다. */
 const uncertain = () => refused(503, '저장 결과를 확인할 수 없습니다. 현재 상태를 다시 확인해 주세요.');
-const readOnly = () => refused(403, '읽기 전용입니다.');
 const paused = () => refused(409, '외부 변경이나 중단 기록을 먼저 확인해 주세요.');
 
 /** 검증 거절과 판 경합을 구분한다. 성공 후 파일과 검토 상태는 새 GET으로 읽는다. */
@@ -50,11 +49,36 @@ async function pendingRecord(root: string): Promise<boolean> {
 	return lstatSync(join(gitDir, 'hub-write.json'), { throwIfNoEntry: false }) !== undefined;
 }
 
+/** 오류 코드에도 사용자 경로나 다른 값이 들어올 수 있다. 운영 로그에는 고정한 분류만 남긴다. */
+function readOnlyReason(message: string): string | null {
+	if (message === '허브의 기본 예제는 읽기 전용입니다.') return null;
+	if (message.startsWith('허브의 Git') || message.startsWith('설정한 허브')) return 'hub-checkout';
+	if (message.startsWith('허브와 같은 Git')) return 'same-repository';
+	if (message.startsWith('라이브가 main')) return 'not-main';
+	if (message.includes('core.hooksPath')) return 'core.hooksPath';
+	if (message.includes('pre-commit')) return 'pre-commit';
+	if (message.includes('쓰기 표시')) return 'writer-marker';
+	if (message.includes('훅')) return 'hook-check';
+	return 'content-checkout';
+}
+
 /** 서버 시작 시 허가와 복구를 끝낸다. GET은 이때 받은 핸들만 쓰고, 변경은 같은 큐 안에서 허가부터 다시 본다. */
 export function createWriteService<C extends { commit: string }>(roots: Roots, ports: WritePorts<C>, options: Options) {
 	const landing = createLanding(ports.landing);
 	const reader = createReviewReader(options.testResources);
-	const prepare = () => prepareWriter({ hubRoot: roots.hubRoot, contentRoot: roots.contentRoot }, ports);
+	let disabledMessage = '읽기 전용입니다.';
+	const readOnly = (message = disabledMessage) => refused(403, message);
+	const prepare = async () => {
+		const writer = await prepareWriter({ hubRoot: roots.hubRoot, contentRoot: roots.contentRoot }, ports);
+		if ('message' in writer) {
+			// prepareWriter의 고정 안내만 전달한다. 예외 뒤에 붙인 괄호 안의 오류 코드는 외부 입력일 수 있다.
+			const [message] = writer.message.split(' (', 1);
+			const reason = readOnlyReason(message);
+			if (reason) console.warn('[content-landing] read-only: ' + reason);
+			return { message: message === writer.message ? message : message + '.' };
+		}
+		return writer;
+	};
 	const experiments = ports.experiments && createExperimentService(roots.hubRoot, ports, ports.experiments, (signal, save) => {
 		const failed = () => {
 			if (!signal.aborted) throw new Error('자동 저장을 마치지 못했습니다.');
@@ -63,7 +87,11 @@ export function createWriteService<C extends { commit: string }>(roots: Roots, p
 	});
 	const startup = options.building ? Promise.resolve(null) : inWriteQueue(async () => {
 		const writer = await prepare();
-		if ('message' in writer) return await pendingRecord(roots.contentRoot) ? undefined : null;
+		if ('message' in writer) {
+			if (await pendingRecord(roots.contentRoot)) return undefined;
+			disabledMessage = writer.message;
+			return null;
+		}
 		const tx = await openWriteTransaction(writer);
 		await experiments?.start(writer);
 		const recovery = await tx.recover();
@@ -98,16 +126,16 @@ export function createWriteService<C extends { commit: string }>(roots: Roots, p
 	/** 모든 변경은 같은 큐에 한 번만 들어온다. 미완 반영에는 일반 복구보다 먼저 검사와 게시까지 묶은 복구가 필요하다. */
 	async function authorized<T>(
 		apply: (tx: WriteTransaction, writer: WriterCheckout) => Promise<T>,
-		disabled: () => T, unknown: () => T, signal?: AbortSignal
+		disabled: (message: string) => T, unknown: () => T, signal?: AbortSignal
 	): Promise<T> {
 		const tx = await startup;
-		if (!tx) return disabled();
+		if (!tx) return disabled(disabledMessage);
 		return inWriteQueue(async () => {
-			if (signal?.aborted) return disabled();
+			if (signal?.aborted) return disabled(disabledMessage);
 			// 같은 이름의 다른 리포로 바뀌었으면 훅 설치 전부터 멈춘다. 시작 때 고정한 핸들만 사용한다.
 			await tx.inspect();
 			const writer = await prepare();
-			if ('message' in writer) return disabled();
+			if ('message' in writer) return disabled(writer.message);
 			try {
 				if (!await landing.resume(tx)) return unknown();
 				return await apply(tx, writer);
@@ -145,7 +173,7 @@ export function createWriteService<C extends { commit: string }>(roots: Roots, p
 		if (request.method === 'GET' || request.method === 'HEAD') {
 			const tx = await startup;
 			if (tx && !landing.interrupted()) return reader.get(tx);
-			const info = tx === null ? notice('disabled', '읽기 전용입니다.') : blocked();
+			const info = tx === null ? notice('disabled', disabledMessage) : blocked();
 			return Response.json(info.body, { headers: responseHeaders() });
 		}
 		if (request.method !== 'POST') return refused(405, '허용하지 않는 요청입니다.');

@@ -143,3 +143,48 @@ describe('장면 칸(prop-field)', () => {
 		expect(message).toMatch(/[가-힣]/);
 	});
 });
+
+describe('선택한 갈래의 칸과 구간 안의 등장 번호', () => {
+	const beat = { kind: 'beat', label: '등장' };
+	const field = { kind: 'variant', label: '상자', tag: 'role', cases: {
+		text: {
+			show: beat, body: { kind: 'text', label: '글' },
+			width: { kind: 'number', label: '폭', min: Number.MIN_VALUE, max: null, step: null },
+			font: { kind: 'select', label: '글꼴', options: ['--font-heading'] },
+			ink: { kind: 'color', label: '색', options: COLORS }
+		},
+		constructor: { src: { kind: 'media', label: '매체', pixels: false } },
+		group: { items: { kind: 'list', item: { kind: 'variant', tag: 'style', label: '모양', cases: { dot: { show: beat } } } } }
+	} };
+	const scenes = readSceneMetas({ scenes: [{
+		id: 'every-field', version: 1, name: '상자', kind: 'slide',
+		fields: { boxes: { kind: 'list', item: field } }, beats: [0.17, 0.83, 1],
+		anchors: [], beatDur: 800, variantOf: null, continuable: false
+	}] });
+	const text = { role: 'text', show: 1, body: '글', width: 0.5, font: '--font-heading', ink: COLORS[0] };
+	/** 장면 기본 멈춤점보다 실제 구간의 멈춤점 수가 적은 경우다. */
+	const paths = (boxes: unknown[], beats = [{ at: 0.83 }]) => {
+		const deck = { v: 1, id: 'cards', title: '글', canvas: { w: 1280, h: 720 }, theme: 'default',
+			segments: [segment({ range: [0.17, 1], beats, props: { boxes } })] };
+		const read = readDeck(JSON.stringify(deck), { id: 'cards', scenes });
+		return read.ok ? [] : read.errors.map(({ path }) => path);
+	};
+
+	it('선언한 제 열쇠만 판별값으로 받고 각 항목의 누락·여분·나쁜 값을 JSON 포인터로 한꺼번에 알린다', () => {
+		expect(paths([text, { role: 'constructor', src: MEDIA }, { role: 'group', items: [{ style: 'dot', show: 1 }] }])).toEqual([]);
+		expect(paths([null, {}, { role: 'toString' }, { role: 'constructor', body: '' },
+			{ ...text, width: 0, font: 'Arial', ink: 'url(foo)', 'a~/b': 3 },
+			{ role: 'constructor', src: 'https://example.invalid/' }, { role: 'group', items: [{ style: 'dot', show: 2 }] }
+		])).toEqual([
+			'0', '1/role', '2/role', '3/src', '3/body', '4/width', '4/font', '4/ink', '4/a~0~1b', '5/src', '6/items/0/show'
+		].map((suffix) => '/segments/0/props/boxes/' + suffix));
+	});
+
+	it('멈춤점이 없으면 0만, 있으면 마지막 번호까지만 정수로 받는다', () => {
+		expect(paths([{ ...text, show: 0 }], [])).toEqual([]);
+		expect(paths([text], [])).toEqual(['/segments/0/props/boxes/0/show']);
+		for (const show of [-1, 0.5, '0', null, 2, Number.MAX_SAFE_INTEGER]) {
+			expect(paths([{ ...text, show }]), String(show)).toEqual(['/segments/0/props/boxes/0/show']);
+		}
+	});
+});

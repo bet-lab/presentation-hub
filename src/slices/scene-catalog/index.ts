@@ -2,7 +2,7 @@
 // 컴포넌트와 그 화면이 플레이어와 주고받는 메시지의 꼴을 드러낸다. 메시지를 짓고 답을 읽는 함수와 덮개가 넘기는 키는 계약 시험
 // (tests/contract/player-messages.test.ts)이 받는 쪽 stage 와 견주도록 드러낸다.
 export type { ScanResult, SceneListJson, SceneScreenJson } from './catalog.wire.ts';
-export type { LoadMessageJson, PlayerReplyJson as LoadReplyJson } from './catalog.wire.ts';
+export type { LoadMessageJson, ProgressMessageJson, PlayerReplyJson as LoadReplyJson } from './catalog.wire.ts';
 export type {
 	DeckMessageJson,
 	EmbedGenerationJson,
@@ -11,7 +11,7 @@ export type {
 	KeyMessageJson,
 	ThemeMessageJson
 } from './embed.wire.ts';
-export { loadMessage } from './catalog.wire.ts';
+export { loadMessage, progressMessage, readPlayerReply } from './catalog.wire.ts';
 export { deckMessage, readEmbedReply, themeMessage } from './embed.wire.ts';
 export { COVER_KEYS, createCoverKeys } from './cover-keys.client.ts';
 export { default as SceneList } from './SceneList.svelte';

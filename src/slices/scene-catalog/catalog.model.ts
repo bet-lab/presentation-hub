@@ -22,10 +22,27 @@ export class RootListing {
 	) {}
 }
 
-/** 훑은 결과에 읽을 수 없는 항목이 있다 */
-export class InvalidListing {
+export class IgnoredFolder {
 	declare private readonly nominal: void;
+	constructor(readonly root: HubRoot | ContentRoot, readonly name: FolderName) {}
 }
+
+export class InvalidFolderId {
+	declare private readonly nominal: void;
+	constructor(readonly root: HubRoot | ContentRoot, readonly name: FolderName) {}
+}
+
+export class MissingDefinition {
+	declare private readonly nominal: void;
+	constructor(readonly root: HubRoot | ContentRoot, readonly name: FolderName) {}
+}
+
+export class MissingEntry {
+	declare private readonly nominal: void;
+	constructor(readonly root: HubRoot | ContentRoot, readonly name: FolderName) {}
+}
+
+export type SkippedFolder = IgnoredFolder | InvalidFolderId | MissingDefinition | MissingEntry;
 
 // ---------- 장면이 속한 뿌리 ----------
 
@@ -73,7 +90,7 @@ export class SceneEntry {
 
 export class Catalog {
 	declare private readonly nominal: void;
-	constructor(readonly scenes: readonly SceneEntry[]) {}
+	constructor(readonly scenes: readonly SceneEntry[], readonly skipped: readonly SkippedFolder[]) {}
 }
 
 // ---------- 거절 ----------
@@ -102,5 +119,5 @@ export type Rejection = DuplicateSceneId | AmbiguousEntry;
 /** 거절을 모두 담는다. 하나만 고치고 다시 돌리는 일을 줄인다. */
 export class CatalogRejected {
 	declare private readonly nominal: void;
-	constructor(readonly rejections: readonly Rejection[]) {}
+	constructor(readonly rejections: readonly Rejection[], readonly skipped: readonly SkippedFolder[]) {}
 }

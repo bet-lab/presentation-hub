@@ -29,9 +29,43 @@ const isNameList = (value: unknown): boolean =>
 	value.every((item) => typeof item === 'string' && item !== '') &&
 	new Set(value).size === value.length;
 
+/**
+ * 열거되는 제 열쇠만 메타에 실린다. 갈래 표와 그 안의 칸 표도 최상위와 같은 규칙으로 본다.
+ */
+function checkTable(path: string, table: object): void {
+	const bad = (why: string): never => { throw new Error(`장면 정의가 올바르지 않다: ${path} ${why}`); };
+	if (typeof table !== 'object' || table === null || Array.isArray(table)) bad('는 칸 선언의 표다');
+	// 글자 그대로 적은 __proto__ 는 칸을 만들지 않고 표의 프로토타입을 바꾼다. 그 칸은 제 열쇠로 남지 않아 아래 검사에 보이지 않는다.
+	// 그래서 프로토타입을 따라 올라가며 열거되는 열쇠를 가진 것이 있으면 거절한다. 제 열쇠가 같은 이름으로 가린 열쇠도 본다.
+	// 클래스로 만든 표처럼 프로토타입에 열거되는 열쇠가 없는 표는 받는다
+	for (let above: unknown = Object.getPrototypeOf(table); isKeyed(above); above = Object.getPrototypeOf(above)) {
+		const [name] = Object.keys(above);
+		if (name !== undefined) {
+			bad(`가 물려받은 열쇠(${name})를 갖는다. 칸은 표의 제 열쇠로 적는다(칸 이름으로 __proto__ 는 쓰지 않는다)`);
+		}
+	}
+	// 메타는 열거되는 제 열쇠만 싣는다. 열거되지 않는 칸은 아래 검사에도 메타에도 보이지 않아 조용히 사라진다
+	for (const name of Object.getOwnPropertyNames(table)) {
+		if (Object.getOwnPropertyDescriptor(table, name)?.enumerable !== true) {
+			bad(`의 칸(${name})이 열거되지 않는다. 칸은 열거되는 제 열쇠로 적는다`);
+		}
+	}
+	if (Object.hasOwn(table, '__proto__')) bad('의 칸 이름으로 __proto__ 는 쓰지 않는다');
+}
+
+/** 갈래의 판별 열쇠가 그 안의 칸을 덮어쓰면 안 된다. */
+function checkFields(path: string, fields: Fields, tag?: string): void {
+	checkTable(path, fields);
+	for (const [name, field] of Object.entries(fields)) {
+		if (name === tag) throw new Error(`장면 정의가 올바르지 않다: ${path}.${name} 은 판별 열쇠와 겹친다`);
+		checkField(`${path}.${name}`, field);
+	}
+}
+
+/** 잘못된 선언은 목록·갈래까지 포함한 경로와 함께 거절한다. */
 function checkField(name: string, field: Field): void {
 	const bad = (why: string): never => {
-		throw new Error(`장면 정의가 올바르지 않다: props.${name} ${why}`);
+		throw new Error(`장면 정의가 올바르지 않다: ${name} ${why}`);
 	};
 	if (typeof field !== 'object' || field === null) bad('는 칸 선언이 아니다');
 	if (field.kind === 'list') {
@@ -40,6 +74,18 @@ function checkField(name: string, field: Field): void {
 		return;
 	}
 	switch (field.kind) {
+		case 'variant': {
+			if (typeof field.tag !== 'string' || !field.tag || field.tag === '__proto__') bad('의 tag 는 비지 않은 판별 열쇠여야 한다');
+			checkTable(`${name}.cases`, field.cases);
+			const cases = Object.entries(field.cases);
+			if (!cases.length) bad('의 cases 는 하나 이상이어야 한다');
+			for (const [key, fields] of cases) {
+				if (!key) bad('의 판별값은 빈 글일 수 없다');
+				checkFields(`${name}.cases.${key}`, fields, field.tag);
+			}
+			break;
+		}
+		case 'beat':
 		case 'text':
 		case 'color':
 			break;
@@ -89,27 +135,7 @@ export function defineScene<F extends Fields>(def: SceneDef<F>): SceneDef<F> {
 	if (!Number.isSafeInteger(def.version) || def.version < 1) fail('version 은 1 이상의 안전한 정수(Number.MAX_SAFE_INTEGER 이하)다');
 	if (typeof def.name !== 'string' || def.name === '') fail('name 이 비어 있다');
 	if (def.kind !== 'continuous' && def.kind !== 'slide') fail('kind 는 continuous 나 slide 다');
-	if (typeof def.props !== 'object' || def.props === null) fail('props 는 칸 선언의 표다');
-	// 글자 그대로 적은 __proto__ 는 칸을 만들지 않고 표의 프로토타입을 바꾼다. 그 칸은 제 열쇠로 남지 않아 아래 검사에 보이지 않는다.
-	// 그래서 프로토타입을 따라 올라가며 열거되는 열쇠를 가진 것이 있으면 거절한다. 제 열쇠가 같은 이름으로 가린 열쇠도 본다.
-	// 클래스로 만든 표처럼 프로토타입에 열거되는 열쇠가 없는 표는 받는다
-	for (let above: unknown = Object.getPrototypeOf(def.props); isKeyed(above); above = Object.getPrototypeOf(above)) {
-		const [name] = Object.keys(above);
-		if (name !== undefined) {
-			fail(`props 가 물려받은 열쇠(${name})를 갖는다. 칸은 표의 제 열쇠로 적는다(칸 이름으로 __proto__ 는 쓰지 않는다)`);
-		}
-	}
-	// 메타는 열거되는 제 열쇠만 싣는다. 열거되지 않는 칸은 아래 검사에도 메타에도 보이지 않아 조용히 사라진다
-	for (const name of Object.getOwnPropertyNames(def.props)) {
-		if (Object.getOwnPropertyDescriptor(def.props, name)?.enumerable !== true) {
-			fail(`props 의 칸(${name})이 열거되지 않는다. 칸은 열거되는 제 열쇠로 적는다`);
-		}
-	}
-	for (const [name, field] of Object.entries(def.props)) {
-		// 칸 이름은 지은이가 고르는 식별자다. 이 이름은 객체의 프로토타입과 겹쳐 메타와 덱을 지나며 보존되지 않을 수 있다
-		if (name === '__proto__') fail('칸 이름으로 __proto__ 는 쓰지 않는다');
-		checkField(name, field);
-	}
+	checkFields('props', def.props);
 	if (def.anchors !== undefined && !isNameList(def.anchors)) {
 		fail('anchors 는 겹치지 않는, 비지 않은 문자열의 배열이다');
 	}

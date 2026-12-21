@@ -1,5 +1,5 @@
 import { defineScene, type SceneDef } from './define.ts';
-import type { Field } from './fields.ts';
+import type { Field, Fields } from './fields.ts';
 import { THEME_COLOR_NAMES } from './theme-contract.ts';
 
 // 장면 메타: 장면 선언에서 JSON 으로 옮길 수 있는 부분. 빌더가 세대 목록에 싣고, 덱 검사와 편집기가 읽는다.
@@ -8,6 +8,8 @@ export type FieldJson =
 	| { kind: 'text'; label: string }
 	| { kind: 'media'; label: string; pixels: boolean }
 	| { kind: 'list'; item: FieldJson }
+	| { kind: 'beat'; label: string }
+	| { kind: 'variant'; label: string; tag: string; cases: Record<string, Record<string, FieldJson>> }
 	| { kind: 'number'; label: string; min: number | null; max: number | null; step: number | null }
 	// options 는 고를 수 있는 색 이름이다(THEME_COLOR_NAMES)
 	| { kind: 'color'; label: string; options: string[] }
@@ -30,9 +32,21 @@ export type SceneMetaJson = {
 // beatDur 를 적지 않은 장면의 한 박자 길이(ms)
 const DEFAULT_BEAT_DUR = 800;
 
+/** 판별값과 칸 이름의 순서를 지키면서 각 칸을 독립된 JSON 값으로 복사한다. */
+const fieldsJson = (fields: Fields): Record<string, FieldJson> =>
+	Object.fromEntries(Object.entries(fields).map(([name, field]) => [name, fieldJson(field)]));
+
+/** 선택 항목은 명시적인 값으로 채우고, 목록과 갈래에서는 모든 선언을 싣는다. */
 function fieldJson(field: Field): FieldJson {
 	if (field.kind === 'list') return { kind: 'list', item: fieldJson(field.item) };
 	switch (field.kind) {
+		case 'variant':
+			return {
+				kind: 'variant', label: field.label, tag: field.tag,
+				cases: Object.fromEntries(Object.entries(field.cases).map(([key, fields]) => [key, fieldsJson(fields)]))
+			};
+		case 'beat':
+			return { kind: 'beat', label: field.label };
 		case 'text':
 			return { kind: 'text', label: field.label };
 		case 'media':
@@ -55,16 +69,12 @@ function fieldJson(field: Field): FieldJson {
 /** 선언의 꼴을 defineScene 으로 다시 보고 메타를 만든다. migrate 는 함수라 싣지 않는다. */
 export function sceneMeta(def: SceneDef): SceneMetaJson {
 	const checked = defineScene(def);
-	// 대입이 아니라 fromEntries 로 지어 칸 이름이 객체의 프로토타입을 건드리지 않게 한다
-	const fields: Record<string, FieldJson> = Object.fromEntries(
-		Object.entries(checked.props).map(([name, field]) => [name, fieldJson(field)])
-	);
 	return {
 		id: checked.id,
 		version: checked.version,
 		name: checked.name,
 		kind: checked.kind,
-		fields,
+		fields: fieldsJson(checked.props),
 		anchors: [...(checked.anchors ?? [])],
 		beats: checked.beats === undefined ? null : [...checked.beats],
 		beatDur: checked.beatDur ?? DEFAULT_BEAT_DUR,

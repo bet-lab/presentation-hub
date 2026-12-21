@@ -11,6 +11,7 @@ describe('toScanResult', () => {
 		});
 		expect(result).toEqual({
 			ok: true,
+			skipped: [],
 			list: {
 				scenes: [
 					{ id: 'raw', root: 'content', dir: '/c/raw', entry: 'module', preview: null },
@@ -31,13 +32,17 @@ describe('toScanResult', () => {
 		expect(result.ok).toBe(false);
 		if (result.ok) return;
 		expect(result.errors).toHaveLength(2);
-		expect(result.errors.some((e) => e.includes('title') && e.includes('/h/title') && e.includes('/c/title'))).toBe(true);
-		expect(result.errors.some((e) => e.includes('both') && e.includes('mount.ts'))).toBe(true);
+		expect(result.errors.some((e) => e.scene === 'title' && e.message.includes('/h/title') && e.message.includes('/c/title'))).toBe(true);
+		expect(result.errors.some((e) => e.scene === 'both' && e.message.includes('mount.ts'))).toBe(true);
 	});
 
-	it('읽을 수 없는 항목이 있으면 실패로 돌려준다', () => {
-		const result = toScanResult({ hub: [{ name: '', dir: '/h/x', files: [] }], content: [] });
-		expect(result.ok).toBe(false);
+	it('읽을 수 없는 항목만 상대 이름과 사유를 남기고 건너뛴다', () => {
+		const result = toScanResult({ hub: [{ name: '', dir: '/h/x', files: [] }], content: [
+			folder('ok', '/c', ['scene.ts', 'mount.ts', 'bad\\file']), folder('half', '/c', ['scene.ts'])
+		] });
+		expect(result.ok && result.list.scenes.map((scene) => scene.id)).toEqual(['ok']);
+		expect(result.skipped.map((item) => item.path)).toEqual(['(이름 오류)', 'ok/bad\\file', 'half']);
+		expect(result.skipped.every((item) => item.reason.length > 0)).toBe(true);
 	});
 });
 
@@ -60,6 +65,14 @@ describe('loadMessage', () => {
 });
 
 describe('readBuildEvent', () => {
+	it('거절과 성공 모두에서 탐색 중 제외한 상대 경로와 사유를 보존한다', () => {
+		const skipped = [{ root: 'content', path: 'broken', reason: '링크가 폴더 밖을 가리킨다.' }];
+		for (const event of [{ ok: true, generation: '0123456789abcdef', skipped }, { ok: false, errors: [], skipped }]) {
+			expect(readBuildEvent(JSON.stringify(event))).toEqual(event);
+		}
+	});
+
+
 	it('성공 알림에 실린 themeErrors 는 장면 화면이 쓰지 않으니 버리고 세대 id 만 읽는다', () => {
 		const event = { ok: true, generation: '0123456789abcdef', themeErrors: [{ theme: 'a', rule: 'theme-contract', message: 'x' }] };
 		expect(readBuildEvent(JSON.stringify(event))).toEqual({ ok: true, generation: '0123456789abcdef' });
@@ -81,7 +94,7 @@ describe('renderedGeneration', () => {
 });
 
 describe('chosenScene', () => {
-	const scene = (id: string) => ({ id, js: `/g/0123456789abcdef/scenes/${id}.js`, css: [], preview: null });
+	const scene = (id: string) => ({ id, name: id, variantOf: null, beats: null, previewError: null, comparison: null, js: `/g/0123456789abcdef/scenes/${id}.js`, css: [], preview: null });
 	const scenes = [scene('pan-board'), scene('sample-card'), scene('title')];
 
 	it('주소의 scene 이 목록에 있으면 그 장면이다', () => {

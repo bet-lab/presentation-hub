@@ -101,6 +101,49 @@ it('예제·허브·그 연결 워크트리와 다른 브랜치는 준비와 읽
 	expect(await state()).toEqual(before);
 });
 
+it('쓰기 거절 사유는 고정된 안내와 로컬 분류로만 알리고 예외 원문과 사용자 설정값을 숨긴다', async () => {
+	const { start, repo, file } = await fixture();
+	const hub = await repository();
+	const example = join(hub.root, 'examples/content');
+	await mkdir(example, { recursive: true });
+	const log = vi.spyOn(console, 'warn').mockImplementation(() => {});
+	try {
+		const settings = { testResources: false };
+		const validate = async () => true;
+		const sample = createWriteService({ hubRoot: hub.root, contentRoot: example }, { readCheckout, validate }, settings);
+		expect(await (await sample.review(new Request(endpoint))).json()).toEqual({
+			state: 'disabled', message: '허브의 기본 예제는 읽기 전용입니다.', changes: []
+		});
+		expect(log).not.toHaveBeenCalled();
+		const active = start();
+		const etag = tag(await active.testResource(new Request(endpoint), 'a'));
+		await repo.git('config', 'core.hooksPath', file('private-hooks'));
+		const message = '훅 경로가 하나의 전역 설정으로 확인되지 않습니다. core.hooksPath와 저장소별 전달 설정을 확인해 주세요.';
+		const rejected = await active.testResource(mutation('PUT', etag, updated), 'a');
+		expect(rejected.status).toBe(403);
+		expect(await rejected.json()).toEqual({ message });
+		expect(log).toHaveBeenCalledExactlyOnceWith('[content-landing] read-only: core.hooksPath');
+		log.mockClear();
+		const disabled = start();
+		for (let i = 0; i < 2; i++) {
+			const status = await disabled.review(new Request(endpoint));
+			expect(await status.json()).toEqual({ state: 'disabled', message, changes: [] });
+		}
+		const post = await disabled.review(mutation('POST', etag, '{"action":"discard"}'));
+		expect(post.status).toBe(403);
+		expect(await post.json()).toEqual({ message });
+		expect(log).toHaveBeenCalledExactlyOnceWith('[content-landing] read-only: core.hooksPath');
+		log.mockClear();
+		const broken = async () => { throw Object.assign(new Error('원문'), { code: file('private-code') }); };
+		const failure = createWriteService({ hubRoot: hub.root, contentRoot: repo.root }, { readCheckout: broken, validate }, settings);
+		expect(await (await failure.review(new Request(endpoint))).text()).not.toMatch(/원문|private-code/);
+		expect(await (await failure.review(mutation('POST', etag, '{"action":"discard"}'))).text()).not.toMatch(/원문|private-code/);
+		expect(log).toHaveBeenCalledExactlyOnceWith('[content-landing] read-only: hub-checkout');
+	} finally {
+		log.mockRestore();
+	}
+});
+
 it('시작 시 인덱스를 복구한다. 이후 GET은 인덱스와 사라진 훅에 손대지 않는다', async () => {
 	const { repo, file, start } = await fixture();
 	const unstage = () => repo.git('update-index', '--force-remove', first);
@@ -356,7 +399,9 @@ it('쓰기 허가가 사라진 라이브도 중단 기록이 남아 있으면 �
 	await writeFile(file(first), updated);
 	const blocked = start();
 	expect(await blocked.ready).toEqual({ startBlocked: true });
-	expect(await (await blocked.review(new Request(endpoint))).json()).toMatchObject({ state: 'blocked', changes: [] });
+	expect(await (await blocked.review(new Request(endpoint))).json()).toMatchObject({
+		state: 'blocked', message: expect.stringContaining('중단 기록'), changes: []
+	});
 	expect(await readFile(record, 'utf8')).toBe('{');
 	expect(await readFile(file(first), 'utf8')).toBe(updated);
 	expect(await readFile(file('.git/hooks/pre-commit'))).toEqual(hook);

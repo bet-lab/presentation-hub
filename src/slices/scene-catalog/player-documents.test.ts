@@ -8,6 +8,19 @@ const doc = (url: string, readyState: DocumentReadyState = 'complete'): FrameDoc
 });
 
 describe('createPlayerDocuments', () => {
+	it('같은 주소에서 문서를 교체할 때도 새 문서를 확인한 뒤에 보낸다', () => {
+		const documents = createPlayerDocuments();
+		const path = '/g/aaaaaaaaaaaaaaaa/player.html';
+		const before = doc(path);
+		const after = doc(path);
+		documents.note(before);
+		expect(documents.ready(path, after)).toBe(false);
+		expect(documents.ready(path, null)).toBe(false);
+		documents.note(after);
+		expect(documents.ready(path, after)).toBe(true);
+		expect(documents.ready(path, before)).toBe(false);
+	});
+
 	it('빈 문서(about:blank)와 아직 읽는 문서는 세지 않는다', () => {
 		const documents = createPlayerDocuments();
 		documents.note(null);

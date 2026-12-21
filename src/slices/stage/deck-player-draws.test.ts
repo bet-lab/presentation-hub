@@ -396,6 +396,25 @@ describe('느린 그리기 약속과 앞으로 재생의 CSS 움직임', () => {
 	});
 });
 
+describe('미리 올린 구간의 준비', () => {
+	it('숨긴 구간의 첫 그리기가 끝나기 전에 들어가면 그 거절은 새 이동의 지금 구간에 한 번만 남는다', async () => {
+		const ready = deferred<void>();
+		const h = start({ chunks: { [A]: sceneOf('a'), [B]: sceneOf('b', { ready: ready.promise }) } });
+		h.send(deckMessage(1, { at: 1 }));
+		await flush();
+		const node = h.root.querySelector('.ph-stage[inert]');
+		expect(node?.textContent).toBe('b:둘');
+		h.send(key('ArrowRight'));
+		await flush();
+		expect(h.root.querySelector('.ph-stage:not([inert])')).toBe(node);
+		expect(h.replies).toEqual([]);
+		ready.reject(new Error('둘째 그림을 읽지 못했다'));
+		await flush();
+		expect(h.replies).toEqual([{ type: 'stop-failed', seq: 1, at: 2, message: '둘째 그림을 읽지 못했다' }]);
+		expect(node?.isConnected).toBe(false);
+	});
+});
+
 describe('실패로 답한 뒤 늦게 실패한 구간', () => {
 	it.each<[string, readonly ['a' | 'b', 'a' | 'b']]>([
 		['앞뒤 구간이 먼저, 지금 구간이 나중에', ['b', 'a']],

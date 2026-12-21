@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { render } from './render.server.ts';
 import {
 	CanvasOverflow,
 	Checked,
@@ -299,5 +300,65 @@ describe('sceneCheckJson', () => {
 	it('찾은 것이 없으면 ok 이고, 그려 보지 않은 장면은 skipped 에 실린다', () => {
 		const json = sceneCheckJson([new Checked(SceneName.of('good'), []), new Skipped(SceneName.of('bare'))], new Map());
 		expect(json).toEqual({ ok: true, failures: [], skipped: ['bare'] });
+	});
+});
+
+describe('갈래가 있는 미리보기', () => {
+	const boxes = {
+		kind: 'list', item: {
+			kind: 'variant', label: '상자', tag: 'role', cases: {
+				text: { src: TEXT },
+				clip: { src: MEDIA, show: { kind: 'list', item: { kind: 'beat', label: '등장' } } }
+			}
+		}
+	};
+	/** 실제 검사 자리는 기본 멈춤점 두 개 사이에 끼어든다. */
+	const sample = (values: Json, beats = [0.17, 0.83, 1]) => {
+		const card = entry({ boxes: values }, { boxes });
+		card.meta.beats = beats;
+		return readScene(manifestOf({ card }), 'card');
+	};
+
+	it('기본 멈춤점과 검사 자리를 함께 두며 복사본만 다시 번호 매기고 선택한 갈래의 매체만 모은다', () => {
+		const values: Record<string, Json>[] = [{ role: 'text', src: `media:${HASH_B}` }, { role: 'clip', src: `media:${HASH_A}`, show: [0, 1, 2, 3] }];
+		const read = sample(values);
+		if (read instanceof Checked || read instanceof Skipped) throw new Error('장면을 읽지 못했다');
+		expect(previewMedia(read)).toEqual([hash(HASH_A)]);
+		const segment = deckOf(read, SMALL).segments[0];
+		expect(segment?.beats.map((b) => b.at)).toEqual([0.17, 0.5, 0.83, 1]);
+		expect(segment?.props).toMatchObject({ boxes: [values[0], { show: [0, 1, 3, 4] }] });
+		expect(values[1]?.show).toEqual([0, 1, 2, 3]);
+	});
+
+	it('검사 자리로 기본 멈춤점의 범위를 넓히지 않고 잘못된 칸마다 항목 경로를 알린다', () => {
+		const read = sample([{ role: 'clip', show: [1, 2], css: 'red' }, { role: 'constructor' }, {}, null], [1]);
+		if (!(read instanceof Checked)) throw new Error('거절을 기대했다');
+		const errors = read.findings.map((finding) => finding instanceof NotDrawable ? finding.what.text : '');
+		for (const path of ['boxes[0].src', 'boxes[0].show[1]', 'boxes[0].css', 'boxes[1].role', 'boxes[2].role', 'boxes[3]']) {
+			expect(errors, path).toContainEqual(expect.stringContaining(path));
+		}
+	});
+
+	it('걷기·되감기·바로 가기에서 검사할 세 진행도를 실제 정지 자리 번호로 요청한다', async () => {
+		const read = sample([{ role: 'clip', src: `media:${HASH_A}`, show: [2] }]);
+		if (read instanceof Checked || read instanceof Skipped) throw new Error('장면을 읽지 못했다');
+		const requests: { stops: number; at: number[]; inspected: number[] }[] = [];
+		const codec = { decode: () => screen(0, 0, 0, 255), encode: () => new Uint8Array() };
+		const result = await render('card', SMALL, codec, async ({ stops, steps }) => {
+			requests.push({ stops, at: steps.map((step) => step.at), inspected: steps.filter((step) => step.inspect).map((step) => step.at) });
+			return { ok: true, shots: steps.map(() => ({ png: new Uint8Array(), findings: [] })) };
+		}, read.progress);
+		expect(result).not.toBeInstanceOf(RenderFailed);
+		expect(requests).toEqual([
+			{ stops: 5, at: [0, 2, 4, 2, 0], inspected: [0, 2, 4] },
+			{ stops: 5, at: [4, 0, 4, 2], inspected: [] }
+		]);
+	});
+
+	it('갈래 안의 잘못된 매체 참조는 매체 검사에서 칸 경로로 알려 준다', () => {
+		const read = sample([{ role: 'clip', src: 'https://example.invalid/', show: [1] }]);
+		if (read instanceof Checked || read instanceof Skipped) throw new Error('장면을 읽지 못했다');
+		const [error] = previewMedia(read);
+		expect(error instanceof PreviewMediaUnreadable && error.what.text).toContain('boxes[0].src');
 	});
 });

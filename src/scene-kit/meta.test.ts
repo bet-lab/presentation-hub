@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, expectTypeOf, it } from 'vitest';
 import {
 	CANVASES,
 	color,
@@ -24,6 +24,28 @@ const base = {
 };
 
 describe('sceneMeta', () => {
+	it('목록 안에서도 판별값에 따라 안쪽 갈래와 선택지의 값 타입이 남는다', () => {
+		const style = core.variant({ label: '스타일', tag: 'kind', cases: {
+			solid: { tone: color({ label: '색' }) },
+			line: { dash: select({ label: '선', options: ['short', 'long'] }) }
+		} });
+		const fields = { items: list(core.variant({ label: '항목', tag: 'role', cases: {
+			label: { style, show: core.beat({ label: '등장' }) },
+			image: { src: media({ label: '그림' }) }
+		} })) };
+		type Item = core.PropsOf<typeof fields>['items'][number];
+		type Label = Extract<Item, { role: 'label' }>;
+		expectTypeOf<Item['role']>().toEqualTypeOf<'label' | 'image'>();
+		expectTypeOf<keyof Label>().toEqualTypeOf<'role' | 'style' | 'show'>();
+		expectTypeOf<Label['show']>().toEqualTypeOf<number>();
+		expectTypeOf<Extract<Label['style'], { kind: 'line' }>['dash']>().toEqualTypeOf<'short' | 'long'>();
+		const meta = sceneMeta({ ...base, props: fields });
+		style.cases.solid.tone.label = '수정';
+		expect(meta.fields.items).toMatchObject({ item: { cases: {
+			label: { style: { cases: { solid: { tone: { label: '색' } } } } }
+		} } });
+	});
+
 	it('적지 않은 열쇠를 빼지 않고 null·false·빈 배열·기본값으로 채운다', () => {
 		const expected: SceneMetaJson = {
 			id: 'panning-board',
@@ -168,10 +190,12 @@ describe('scene-kit 의 두 면', () => {
 				'THEME_COLOR_NAMES',
 				'THEME_CONTRACT',
 				'THEME_FONT_FAMILY_NAMES',
+				'beat',
 				'color',
 				'configureMedia',
 				'defineScene',
 				'ease',
+				'followClip',
 				'list',
 				'media',
 				'mediaReady',
@@ -181,7 +205,8 @@ describe('scene-kit 의 두 면', () => {
 				'sceneMeta',
 				'seededRandom',
 				'select',
-				'text'
+				'text',
+				'variant'
 			].sort()
 		);
 	});

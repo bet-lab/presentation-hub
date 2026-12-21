@@ -4,9 +4,12 @@ import { join, relative, sep } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { builtinEnvironments } from 'vitest/runtime';
+import { openDeck, openedDeckMediaUses } from '../../src/slices/deck-catalog/index.server.ts';
 import { scanScenes } from '../../src/slices/scene-catalog/index.server.ts';
-import { buildGeneration, runBuilderProcess, type BuildJson } from '../../src/slices/stage-build/index.server.ts';
+import { buildGeneration, runBuilderProcess, sceneMetasOf, type BuildJson } from '../../src/slices/stage-build/index.server.ts';
+import { expandDeck, type JsonValue } from '../../src/slices/timeline/index.ts';
 import { copyFixtureContent, install, type FixtureContent } from '../helpers/content.ts';
+import { deckJson, putDeck } from '../helpers/decks.ts';
 import {
 	BUILDER,
 	copyExampleContent,
@@ -83,13 +86,14 @@ beforeAll(async () => {
 });
 
 describe('buildGeneration', () => {
-	it('기본 예제 폴더를 빌드하면 manifest 에 허브의 기본 장면 여덟과 sample-card 가 있다', async () => {
+	it('기본 예제 폴더를 빌드하면 manifest 에 허브의 기본 장면 아홉과 sample-card 가 있다', async () => {
 		const example = await copyExampleContent();
 		cleanups.push(example.cleanup);
 		const result = await mustBuild(example.root, await newCache());
 		expect(Object.keys(result.manifest.scenes).sort()).toEqual([
 			'big-number',
 			'chart',
+			'free-layout',
 			'full-image',
 			'pan-board',
 			'placeholder',
@@ -108,7 +112,47 @@ describe('buildGeneration', () => {
 			continuable: true
 		});
 		expect(result.manifest.scenes.title?.meta).toMatchObject({ anchors: ['heading'] });
+		// 실제 예제 덱의 넷째 자리에서 다섯째 자리로 넘어갈 때 이 두 선언만 짝이 된다
+		const demo: JsonValue = JSON.parse(await readFile(join(example.root, 'decks/demo/deck.json'), 'utf8'));
+		const timeline = expandDeck(demo, sceneMetasOf({ generation: result, lastBuild: null }));
+		if ('errors' in timeline) throw new Error(JSON.stringify(timeline.errors));
+		expect(timeline.stops.slice(3, 5).map((stop) => stop.segment)).toEqual([0, 1]);
+		expect(timeline.segments[0]?.scene).toBe('pan-board');
+		expect(timeline.segments[1]).toMatchObject({ scene: 'title', enter: { kind: 'morph' }, morphCandidates: ['heading'], warnings: [] });
+		expect(timeline.segments[3]).toMatchObject({ continueFrom: 0, morphCandidates: [], warnings: [] });
 		expect(result.manifest.id).toMatch(/^[0-9a-f]{16}$/);
+	});
+
+	it('자유 배치 미리보기의 멈춤점과 두 매체를 읽고 잘못된 상자는 칸마다 거절한다', async () => {
+		const scenes = sceneMetasOf({ generation: sharedBuild, lastBuild: null });
+		const layout = scenes.scenes.find(({ id }) => id === 'free-layout');
+		expect(layout).toMatchObject({ name: '자유 배치', kind: 'slide', version: 1, beats: [0.17, 0.83, 1] });
+		const contentRoot = await newCache();
+		/** 같은 세대에서 나온 선언으로 실제 덱 파일을 연다. */
+		const read = async (props: unknown) => {
+			const segment = { id: 'page', scene: 'free-layout', sceneVersion: 1, seed: 1, props, beats: layout?.beats?.map((at) => ({ at })) };
+			await putDeck(contentRoot, 'boxes', deckJson({ id: 'boxes', title: '배치', segments: [segment] }));
+			return openDeck({ contentRoot, id: 'boxes', scenes });
+		};
+		const opened = await read(sharedBuild.manifest.scenes['free-layout']?.preview);
+		if (!opened.ok) throw new Error(JSON.stringify(opened.errors));
+		expect(openedDeckMediaUses(opened, scenes)).toEqual([
+			{ ref: 'media:9a04f0d0027a98b9717c5a27a61fdf16320f3ee550c3dbeb093bc268de8a73dc', pixels: false },
+			{ ref: 'media:bac39c3ff3e1ab9c6f2502e18d691c2cc9ab8eecb92289d23458a8eae15ef449', pixels: false }
+		]);
+
+		const area = { x: 0, y: 0, width: 1, height: 1, rotation: 0, appear: 0 };
+		const invalid = await read({ boxes: [
+			{ ...area, kind: 'text', width: 0, text: '', color: '#000', font: 'serif' },
+			{ ...area, kind: 'shape', shape: 'path', fill: 'url(x)', stroke: '--color-border', height: -1 },
+			{ ...area, kind: 'video', src: 'https://example.invalid/video', appear: 4 },
+			{ ...area, kind: 'image', src: 'data:,x', alt: '', style: 'display:none' },
+			{ ...area, kind: 'html' }
+		] });
+		if (invalid.ok) throw new Error('선언과 다른 상자를 받았다');
+		expect(invalid.errors.map(({ path }) => path).sort()).toEqual([
+			'0/color', '0/font', '0/width', '1/fill', '1/height', '1/shape', '2/alt', '2/appear', '2/src', '3/src', '3/style', '4/kind'
+		].map((path) => '/segments/0/props/boxes/' + path));
 	});
 
 	it('manifest 의 장면마다 scene.ts 를 평가해 얻은 meta 가 있고, 평가에 쓴 묶음은 세대 폴더에 남지 않는다', async () => {
@@ -117,6 +161,7 @@ describe('buildGeneration', () => {
 			'big-number',
 			'chart',
 			'css-motion',
+			'free-layout',
 			'full-image',
 			'lerp-card',
 			'media-card',
@@ -411,6 +456,7 @@ describe('buildGeneration', () => {
 		expect(Object.keys(one.manifest.scenes).sort()).toEqual([
 			'big-number',
 			'chart',
+			'free-layout',
 			'full-image',
 			'pan-board',
 			'placeholder',
@@ -423,6 +469,7 @@ describe('buildGeneration', () => {
 			'big-number',
 			'chart',
 			'css-motion',
+			'free-layout',
 			'full-image',
 			'lerp-card',
 			'media-card',
