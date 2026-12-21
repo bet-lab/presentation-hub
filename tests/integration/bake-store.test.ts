@@ -298,3 +298,73 @@ it('늦게 끝난 작업이 게시 직전 들어온 다른 판을 덮지 않는�
 	await expectPair('latest', newer);
 	await expectPair('last-passed', newer);
 });
+
+/** 부모가 링크 교체 직전 멈춰 있는 동안 별도 프로세스에서 같은 저장소에 게시하고 결과를 받는다. */
+function competitor(o: BakeStoreInput, interrupt = false) {
+	const url = new URL('../../src/slices/stage-build/bake-store.server.ts', import.meta.url);
+	return spawnSync(process.execPath, ['--input-type=module', '-e', `
+		import { withBakeStaging } from '${url.href}';
+		import { writeFile } from 'node:fs/promises';
+		import { join } from 'node:path';
+		const input = ${JSON.stringify(o)};
+		const published = await withBakeStaging(input, async (dir) => {
+			await writeFile(join(dir, 'deck.html'), 'html-' + input.inputHash);
+			await writeFile(join(dir, 'deck.zip'), 'zip-' + input.inputHash);
+			return ${JSON.stringify(result(o))};
+		}, () => true, () => {
+			if (${interrupt}) process.kill(process.pid, 'SIGKILL');
+			return true;
+		});
+		console.log(JSON.stringify(published?.inputHash ?? null));
+	`], { encoding: 'utf8', timeout: 10_000 });
+}
+
+it('이전 링크를 확인한 뒤 교체 전까지 다른 프로세스가 게시·정리하지 못한다', async () => {
+	await publish(input);
+	const mismatch = { ...input, inputHash: hash('b') };
+	const next = { ...input, inputHash: hash('c') };
+	let other: unknown;
+	const stored = await withBakeStaging(mismatch, (dir) => writePair(dir, mismatch, false), () => true, () => {
+		const run = competitor(next);
+		expect(run.status, run.stderr).toBe(0);
+		other = JSON.parse(run.stdout);
+		const independent = { ...input, id: 'pages' };
+		const pages = competitor(independent);
+		expect(pages.status, pages.stderr).toBe(0);
+		expect(JSON.parse(pages.stdout)).toBe(independent.inputHash);
+		return true;
+	});
+	expect(other).toBeNull();
+	expect(stored?.inputHash).toBe(mismatch.inputHash);
+	await expectPair('latest', mismatch);
+	await expectPair('last-passed', input);
+	const retry = competitor(next);
+	expect(retry.status, retry.stderr).toBe(0);
+	expect(JSON.parse(retry.stdout)).toBe(next.inputHash);
+	await expectPair('latest', next);
+	await expectPair('last-passed', next);
+	expect((await readdir(deck)).filter((name) => name.startsWith('.bake-'))).toHaveLength(1);
+});
+
+it('교체 직전 강제 종료한 프로세스의 잠금을 회수해 이전 통과본을 유지한다', async () => {
+	await publish(input);
+	const next = { ...input, inputHash: hash('b') };
+	const run = competitor(next, true);
+	expect(run.signal, run.stderr).toBe('SIGKILL');
+	await expectPair('latest', input);
+	await publish(next, false);
+	await expectPair('latest', next);
+	await expectPair('last-passed', input);
+});
+
+it('게시 잠금 자리가 원본으로 가는 링크면 원본에 손대지 않고 게시를 거절한다', async () => {
+	await publish(input);
+	const lock = join(deck, '.publish.lock');
+	await symlink(input.contentRoot, lock);
+	const file = join(input.contentRoot, 'notes');
+	await writeFile(file, '원본');
+	await expect(publish({ ...input, inputHash: hash('b') })).rejects.toThrow('잠금');
+	expect(await readFile(file, 'utf8')).toBe('원본');
+	expect(await realpath(lock)).toBe(input.contentRoot);
+	await expectPair('latest', input);
+});

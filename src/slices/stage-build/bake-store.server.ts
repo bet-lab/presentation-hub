@@ -3,6 +3,7 @@ import { createReadStream, readlinkSync, realpathSync, renameSync } from 'node:f
 import { lstat, mkdir, mkdtemp, readdir, readFile, readlink, realpath, rename, rmdir, symlink, unlink, writeFile } from 'node:fs/promises';
 import { join, sep } from 'node:path';
 import * as v from 'valibot';
+import { withPublicationLock } from './bake-publish-lock.server.ts';
 import { checkSource, outsideSources } from './bake-output.server.ts';
 
 // 비교기와 독립적으로 읽는 보관 형식. 쓰는 쪽과 재시작 때 읽는 쪽이 같은 검사를 거친다.
@@ -238,7 +239,6 @@ export async function withBakeStaging(
 	if (!await isCurrent()) return null;
 	const home = await shelf(input);
 	const previous = current(home);
-	const last = previous && await passedName(home, previous);
 	let root = await mkdtemp(join(home.dir, '.staging-'));
 	const staging = join(root, 'latest');
 	const pointer = join(home.dir, `.next-${randomUUID()}`);
@@ -261,24 +261,29 @@ export async function withBakeStaging(
 		const text = JSON.stringify(record);
 		await writeFile(join(staging, 'completion.json'), text, { flag: 'wx', mode: 0o600 });
 		const name = home.prefix + randomUUID() + '-' + digest(text);
-		const retained = passed(record) ? name : last;
-		if (retained) await symlink(retained === name ? 'latest' : join('..', retained, 'latest'), join(root, 'last-passed'), 'dir');
 		const ready = join(home.dir, name);
 		await rename(root, ready);
 		root = ready;
-		await checkAliases(home, true);
 		await symlink(name, pointer, 'dir');
 		linked = name;
 		if (!await isCurrent()) return null;
-		// 마지막 판 확인과 교체 사이에 감시 콜백이 끼어들지 않게 한다.
-		if (realpathSync(home.dir) !== home.dir || readlinkSync(pointer) !== name || current(home) !== previous || !unchanged()) return null;
-		renameSync(pointer, join(home.dir, '.current'));
-		published = true;
-		// 교체 뒤 정리 실패가 이미 게시한 판정을 뒤집지 않는다.
-		for (const old of new Set([previous, last])) {
-			if (old && old !== retained) await retire(home, input.id, old).catch(() => {});
-		}
-		return record;
+		// 비용이 큰 굽기와 입력 대조는 잠금 밖에서 한다. 잠금 안에서 앞 판을 다시 읽고 정리까지 마친다.
+		return await withPublicationLock(home.dir, async () => {
+			if (current(home) !== previous) return null;
+			const last = previous && await passedName(home, previous);
+			const retained = passed(record) ? name : last;
+			if (retained) await symlink(retained === name ? 'latest' : join('..', retained, 'latest'), join(root, 'last-passed'), 'dir');
+			await checkAliases(home, true);
+			// 마지막 판 확인과 교체 사이에 감시 콜백이 끼어들지 않게 한다.
+			if (realpathSync(home.dir) !== home.dir || readlinkSync(pointer) !== name || current(home) !== previous || !unchanged()) return null;
+			renameSync(pointer, join(home.dir, '.current'));
+			published = true;
+			// 교체 뒤 정리 실패가 이미 게시한 판정을 뒤집지 않는다.
+			for (const old of new Set([previous, last])) {
+				if (old && old !== retained) await retire(home, input.id, old).catch(() => {});
+			}
+			return record;
+		});
 	} finally {
 		if (!published) {
 			if (linked && await realpath(home.dir) === home.dir && await link(pointer) === linked) await unlink(pointer);
