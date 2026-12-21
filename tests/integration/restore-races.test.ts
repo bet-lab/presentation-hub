@@ -4,7 +4,7 @@ import { tracingChannel } from 'node:diagnostics_channel';
 import { chmodSync, existsSync, lstatSync, readFileSync, renameSync, unlinkSync, writeFileSync } from 'node:fs';
 import { devNull } from 'node:os';
 import { join } from 'node:path';
-import { afterEach, expect, it } from 'vitest';
+import { afterEach, expect, it, vi } from 'vitest';
 import { inWriteQueue } from '../../src/platform/write-queue.server.ts';
 import { openWriteTransaction, prepareWriter } from '../../src/slices/content-landing/index.server.ts';
 import { readCheckout } from '../../src/slices/workspaces/index.server.ts';
@@ -12,7 +12,10 @@ import { HUB, tempDir } from '../helpers/build.ts';
 import { cleanAll } from '../helpers/clean-all.ts';
 
 const cleanups: (() => Promise<void>)[] = [];
-afterEach(() => cleanAll(cleanups.splice(0)));
+afterEach(() => {
+	vi.unstubAllEnvs();
+	return cleanAll(cleanups.splice(0));
+});
 const env = {
 	PATH: process.env.PATH, GIT_CONFIG_GLOBAL: devNull, GIT_CONFIG_NOSYSTEM: '1', GIT_OPTIONAL_LOCKS: '0',
 	GIT_AUTHOR_NAME: 'test', GIT_AUTHOR_EMAIL: 'test@example.invalid',
@@ -246,6 +249,12 @@ it('삭제한 파일을 되살리는 마지막 순간 같은 자리에 생긴 �
 });
 
 it.each(['discard', 'discard-final', 'moved', 'file', 'index'])('%s 중 훅 권한이 사라지면 파일 변경이나 기록 삭제를 시작하지 않는다', async (point) => {
+	// 자식 Git과 달리 prepareWriter는 이 시험 프로세스에서 훅 설정을 읽는다.
+	const home = await tempDir('hub-restore-home-');
+	cleanups.push(home.cleanup);
+	vi.stubEnv('HOME', home.dir);
+	vi.stubEnv('XDG_CONFIG_HOME', home.dir);
+	vi.stubEnv('HUB_WRITER_HOOK_PROOF', undefined);
 	const hub = await fixture();
 	const { dir, git, gitDir, file, read, journal, pending } = await fixture();
 	const target = await prepareWriter({ hubRoot: hub.dir, contentRoot: dir }, { readCheckout });

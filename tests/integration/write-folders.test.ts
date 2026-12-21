@@ -100,8 +100,11 @@ it.each(['recorded', 'moved'])('%s 뒤에 생긴 로컬 파일도 복구가 건�
 	expect(result.problem).toBe(step === 'recorded' ? 'conflict' : 'journal');
 	expect(await f.head()).toBe(result.head);
 	expect(result.head === f.expected).toBe(step === 'recorded');
-	const record = readFileSync(f.journal);
-	if (step === 'moved') {
+	if (step === 'recorded') {
+		// 브랜치가 그대로이고 자신의 기록임을 확인한 호출만 그 기록을 회수한다.
+		expect(existsSync(f.journal)).toBe(false);
+	} else {
+		const record = readFileSync(f.journal);
 		expect((await f.recover()).problem).toBe('journal');
 		expect(readFileSync(f.journal)).toEqual(record);
 	}
@@ -123,10 +126,20 @@ it.each(['file', 'index'])('%s 직후 중단돼도 삭제한 덱의 기록에서
 	mkdirSync(f.file('decks/empty'));
 	f.put('decks/other/notes.local', 'mine');
 	await expect(apply(async (phase, path) => {
-		if (phase === stop && (stop === 'index' || path === nested)) throw new Error('중단');
+		if (phase !== stop || (stop === 'file' && path !== nested)) return;
+		expect(existsSync(f.file(deck))).toBe(false);
+		expect(existsSync(f.file(nested))).toBe(false);
+		throw new Error('중단');
 	})).rejects.toThrow('중단');
-	expect(existsSync(f.file(deck))).toBe(false);
-	expect(existsSync(f.file(nested))).toBe(false);
+	expect(existsSync(f.journal)).toBe(true);
+	if (stop === 'file') {
+		// 교체 묶음 안의 예외는 두 원문을 함께 복원한다. 다음 복구가 삭제를 다시 마친다.
+		expect(f.read(deck)).toBe('old');
+		expect(f.read(nested)).toBe('request');
+	} else {
+		expect(existsSync(f.file(deck))).toBe(false);
+		expect(existsSync(f.file(nested))).toBe(false);
+	}
 	expect(existsSync(f.file(dirname(deck)))).toBe(true);
 	const end = await f.head();
 	expect(end).not.toBe(f.expected);
