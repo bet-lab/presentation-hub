@@ -462,6 +462,67 @@ describe('모핑의 두 기준 화면과 재생 시계', () => {
 });
 
 describe('모핑 준비와 도착 준비의 범위', () => {
+	it.each(['탐색 완료', '영상 오류', '취소'])('장면 준비 다음에도 영상이 탐색 중이면 기다린다. %s', async (end) => {
+		const h = start({ heldFrames: true, playback: fakePlayback({ flowing: true }), expandDeck: () => morph });
+		h.send(deckMessage(1));
+		await passFrames(h);
+		const video = document.createElement('video');
+		themeRoot(h.root).append(video);
+		let seeking = true;
+		let paused = false;
+		let failed = false;
+		Object.defineProperties(video, {
+			seeking: { get: () => seeking },
+			paused: { get: () => paused },
+			pause: { value: () => { paused = true; } },
+			error: { get: () => failed ? new Error('영상 오류') : null }
+		});
+		h.send(key('ArrowRight'));
+		await passFrames(h);
+		expect(paused).toBe(true);
+		expect(reports(h)).toEqual([]);
+		if (end === '취소') h.send(key('ArrowLeft'));
+		failed = end !== '탐색 완료';
+		seeking = false;
+		video.dispatchEvent(new Event(failed ? 'error' : 'seeked'));
+		await passFrames(h);
+		if (end === '취소') expect(reports(h)).toEqual([]);
+		else expect(reports(h)).toEqual([expect.objectContaining({
+			reason: expect.stringContaining(failed ? '영상 탐색에 실패' : '앵커 짝이 없다')
+		})]);
+	});
+
+	it.each(['청크', 'mount'])('기준 장면을 올리지 못한 %s 실패를 같은 이동에서 다시 시도하거나 성공으로 바꾸지 않는다', async (kind) => {
+		const chunk = deferred<void>();
+		const target = abs(`${GEN}/scenes/b.js`);
+		const scene = fakeScene('b');
+		const h = start({
+			heldFrames: true, playback: fakePlayback({ flowing: true }), expandDeck: () => morph,
+			chunks: {
+				[abs(`${GEN}/scenes/a.js`)]: fakeScene('a'),
+				[target]: { ...scene, mount() { throw new Error('mount 실패'); } }
+			},
+			chunk: (url, real) => url === target ? chunk.promise.then(() => real) : undefined
+		});
+		h.send(deckMessage(1));
+		await flush();
+		h.send(key('ArrowRight'));
+		await flush();
+		if (kind === '청크') chunk.reject(new Error('청크 실패'));
+		else chunk.resolve();
+		await flush();
+		const failed = expect(h.deck.ready()).rejects.toMatchObject({
+			name: 'ready-failed', message: expect.stringMatching(new RegExp(`s2.*${kind} 실패`))
+		});
+		await tick(h, 16);
+		await tick(h, 1000);
+		await passFrames(h);
+		await failed;
+		expect(h.imported.filter((url) => url === target)).toHaveLength(1);
+		expect(stops(h.replies)).toEqual([]);
+		expect(h.replies).toContainEqual(expect.objectContaining({ type: 'stop-failed', at: 2 }));
+	});
+
 	it('두 기준 구간의 청크·스타일·문서 글꼴까지 기다리고, 셋째 구간 청크는 도착 준비에서만 기다린다', async () => {
 		const second = morph.segments[1];
 		if (!second) throw new Error('둘째 구간이 필요하다');

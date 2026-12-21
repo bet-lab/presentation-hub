@@ -20,6 +20,7 @@ import { prepareAnchors, type AnchorTransition } from './transition.client.ts';
 import { continueSource } from './transition.decide.ts';
 
 declare const __PH_MORPH__: boolean;
+declare const __PH_CONTINUE__: boolean;
 
 // 이동 그리기. 재생의 이동 번호 하나가 낸 프레임들을 화면에 옮기고, 그 이동의 준비됨을 기다려 결과를 알린다. 재생에 사건을 넣고 효과를
 // 실행하는 일은 재생 구동(deck-player.client.ts)이 하고, 이 파일은 그 가운데 frame 과 settle 을 받는다. 구간을 불러오고 올리고 거두는
@@ -328,8 +329,8 @@ export function createMoveDrawing(o: MoveDrawingOptions): MoveDrawing {
 								screen.hold(segment);
 							}
 						} catch (error) {
-							work.morph?.failed(error, index);
-							recordFailure(work, errorMessage(error), `${segmentLabel(work, index)}: ${errorMessage(error)}`);
+							if (work.morph?.contains(index)) work.morph.failed(error, index);
+							else recordFailure(work, errorMessage(error), `${segmentLabel(work, index)}: ${errorMessage(error)}`);
 						}
 					}
 					release(tracking, segment);
@@ -547,6 +548,11 @@ export function createMoveDrawing(o: MoveDrawingOptions): MoveDrawing {
 		const { message } = showing;
 		const theme = work.theme;
 		const index = currentIndexOf(work);
+		// 모핑에서 끝내 올리지 못한 장면은 도착할 때도 없다. 앞 화면을 숨기거나 같은 이동에서 다시 받지 않는다.
+		if (!work.painted && work.removed.has(index) && work.failure !== null) {
+			trySettle(work);
+			return;
+		}
 		const standing = screen.current();
 		const kept = standing !== null && standing.message === message && sameTheme(standing.theme, theme) ? standing : null;
 		for (const segmentDraw of work.draws) {
@@ -562,6 +568,7 @@ export function createMoveDrawing(o: MoveDrawingOptions): MoveDrawing {
 				if (work.morph === null || kept === null) return;
 			} else if ('error' in fresh) {
 				work.morph?.failed(fresh.error, index);
+				if (work.morph !== null) work.removed.add(index);
 				// 지금 구간을 불러오지 못했으면 화면을 바꾸지 않는다(그리던 화면이 남는다)
 				dropLoads(work, () => false);
 				recordFailure(work, errorMessage(fresh.error), `${segmentLabel(work, index)}: ${errorMessage(fresh.error)}`);
@@ -799,7 +806,7 @@ export function createMoveDrawing(o: MoveDrawingOptions): MoveDrawing {
 		if (!segment || !planned) return null;
 		const { enter } = segment.entrance;
 		const seq = showing.message.seq.value;
-		if (enter instanceof ContinueEnter) {
+		if ((typeof __PH_CONTINUE__ === 'undefined' || __PH_CONTINUE__) && enter instanceof ContinueEnter) {
 			const fallback = continueSource(showing.plan, segment) instanceof NoSource;
 			o.transition({
 				type: 'transition', seq, move, segment: planned.id, requested: 'continue', actual: fallback ? 'crossfade' : 'continue',
@@ -819,6 +826,11 @@ export function createMoveDrawing(o: MoveDrawingOptions): MoveDrawing {
 
 	return {
 		begin: (showing, move, forward, frame) => {
+			// 준비를 위해 이미 올린 화면의 거절은 교차로 처리했다. 올리지 못한 구간의 실패는 같은 이동의 도착에 넘긴다.
+			const failed = last !== null && last.morph !== null && last.showing === showing && last.move === move && !aborted(last)
+				? last.failure
+				: null;
+			const removed = failed === null ? new Set<number>() : new Set(last?.removed);
 			const loads = takeLoads(showing, frame);
 			const job = o.begin();
 			const morph = beginTransition(showing, frame, move, job);
@@ -838,10 +850,10 @@ export function createMoveDrawing(o: MoveDrawingOptions): MoveDrawing {
 				currentDrawn: false,
 				loads,
 				tracks: new Map(),
-				removed: new Set(),
+				removed,
 				flowing: new WeakSet(),
 				broken: new Set(),
-				failure: null,
+				failure: failed,
 				settleAsked: false,
 				settling: false,
 				answered: 'none'
