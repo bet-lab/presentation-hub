@@ -192,6 +192,82 @@ test('seek paints the authored video frame and rewinding below its beat stops pl
 	expect(matchVideoColor(sampleRgb(await snapshot(page), { x: 870, y: 455, w: 230, h: 100 }))).toMatchObject({ color: 'blue' });
 });
 
+test('presentation keeps the video visible and playing after the first frame of a later beat', async ({ page }) => {
+	await open(page, '/decks/layout-720/present');
+	await seek(page, 1);
+	await page.keyboard.press('ArrowRight');
+	const frames = await stageOf(page).locator('video').evaluate(async (el: HTMLVideoElement) => {
+		const samples = [];
+		while (samples.length < 12) {
+			await new Promise(requestAnimationFrame);
+			const style = getComputedStyle(el);
+			const visible = el.getClientRects().length > 0 && style.visibility === 'visible' && style.opacity !== '0';
+			if (visible || samples.length) samples.push({ visible, time: el.currentTime, playing: !el.paused, muted: el.muted });
+		}
+		return samples;
+	});
+	expect(frames[0].time).toBeGreaterThanOrEqual(2.5);
+	expect(frames.every((frame) => frame.visible && frame.muted)).toBe(true);
+	expect(frames[11].playing).toBe(true);
+	expect(frames[11].time).toBeGreaterThan(frames[0].time);
+});
+
+test('presentation reveals the sought frame on entry and re-entry, including a cancelled seek', async ({ page }) => {
+	await page.setViewportSize({ width: 1280, height: 720 });
+	await open(page, '/decks/layout-720/present');
+	for (const cancel of [false, true]) {
+		await seek(page, 1);
+		const video = stageOf(page).locator('video');
+		const frames = await video.evaluate(async (el: HTMLVideoElement, interrupt) => {
+			if (interrupt) {
+				const seeking = new Promise<void>((resolve) => el.addEventListener('seeking', () => resolve(), { once: true }));
+				await window.__deck.seek(2);
+				await seeking;
+				await window.__deck.seek(1);
+			}
+			const seen: number[] = [];
+			const sample = () => {
+				const style = getComputedStyle(el);
+				if (el.getClientRects().length && style.visibility === 'visible' && style.opacity !== '0') seen.push(el.currentTime);
+			};
+			await window.__deck.seek(2);
+			let handle = 0;
+			const watch = () => {
+				sample();
+				handle = requestAnimationFrame(watch);
+			};
+			watch();
+			try {
+				await window.__deck.ready();
+			} finally {
+				cancelAnimationFrame(handle);
+			}
+			sample();
+			return { times: [...new Set(seen)], paused: el.paused, muted: el.muted, seeking: el.seeking };
+		}, cancel);
+		expect(frames).toEqual({ times: [2.5], paused: true, muted: true, seeking: false });
+		expect(matchVideoColor(sampleRgb(await page.screenshot(), { x: 870, y: 455, w: 230, h: 100 }))).toMatchObject({ color: 'blue' });
+	}
+});
+
+test('presentation replaces a failed first seek without exposing the frame at zero', async ({ page }) => {
+	await open(page, '/decks/layout-720/present');
+	await seek(page, 1);
+	const hidden = await stageOf(page).locator('video').evaluate(async (el: HTMLVideoElement) => {
+		let concealed = false;
+		el.addEventListener('seeking', () => {
+			const style = getComputedStyle(el);
+			concealed = style.opacity === '0' || style.visibility === 'hidden';
+			el.src = 'data:video/mp4;base64,AA==';
+		}, { once: true });
+		await window.__deck.seek(2);
+		await window.__deck.ready();
+		return concealed;
+	});
+	expect(hidden).toBe(true);
+	await expect(stageOf(page).locator('[data-media-unread]')).toBeVisible();
+});
+
 for (const [id, time] of [['layout-720', 3.5], ['layout-pdf', 1.5]] as const) {
 	test(`${id} rapid seeks wait for the last decoded frame even when only progress changes`, async ({ page }) => {
 		await open(page, `/decks/${id}/capture`);

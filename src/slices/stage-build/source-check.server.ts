@@ -1,0 +1,106 @@
+import { lstatSync, readdirSync, realpathSync, statSync } from 'node:fs';
+import { join, sep } from 'node:path';
+import { resolveLinkInsideSync } from '../../platform/resolve-link.server.ts';
+import { ContentPackageFile, TrackedPath } from './generation.values.ts';
+import type { BuildRequestJson, SourcePinJson } from './generation.wire.ts';
+import { scenePathKey, sourceLinkTarget, sourceStamp } from './scene-source.server.ts';
+import { themeLinks } from './theme-links-watch.server.ts';
+import type { WatchChangeJson } from './watch.server.ts';
+
+export type SourceUse = { scenes: readonly string[]; theme: string };
+
+/** 마지막 성공 세대에서 이 모듈을 쓴 장면을 찾는다. 범위를 모르면 다음 성공 전까지 판정을 보류한다. */
+export function affected({ base, path }: WatchChangeJson, inputs: ReadonlyMap<string, string[]>): (source: SourceUse) => boolean {
+	const parts = path?.split(/[/\\]/) ?? [];
+	const [area, name] = parts;
+	if (area === 'themes' && name) return (source) => source.theme === name;
+	// 뿌리째 바뀌면 반대편 뿌리의 어떤 장면과 이름이 겹칠지 알 수 없다.
+	if (area === 'scenes' && name) {
+		const depth = parts.length;
+		while (parts.length) {
+			const owners = inputs.get(scenePathKey(base, parts.join('/')));
+			if (owners?.length) {
+				const ids = new Set(owners);
+				// 새 경로나 장면 폴더 자체의 교체는 다른 뿌리의 같은 id와 충돌할 수 있다.
+				// 이미 아는 공유 파일의 저장은 여전히 그 파일을 쓰는 장면에만 알린다.
+				if (depth === 2 || parts.length < depth) ids.add(name);
+				return (source) => source.scenes.some((id) => ids.has(id));
+			}
+			parts.pop();
+		}
+	}
+	return () => true;
+}
+
+/**
+ * 사본을 만들 때와 같은 실제 파일과 링크만 본다. 폴더 시각은 무관한 형제 파일을 써도 달라진다.
+ * 링크를 따라 폴더를 거듭 훑지 않는다. 대상은 제 경로에서, 링크는 사본으로 옮긴 대상 이름으로 대조한다.
+ */
+function originals(root: string, base: WatchChangeJson['base']) {
+	const files = new Map<string, string>();
+	for (const top of ['scenes', 'themes'] as const) {
+		const folder = join(root, top);
+		const info = lstatSync(folder, { throwIfNoEntry: false });
+		if (!info) continue;
+		if (info.isSymbolicLink()) {
+			if (top === 'scenes') continue;
+			files.set(top, 'invalid');
+			continue;
+		}
+		const actual = realpathSync(folder);
+		const visit = (dir: string, prefix: string) => {
+			for (const entry of readdirSync(dir, { withFileTypes: true })) {
+				const name = prefix + '/' + entry.name;
+				if ((top === 'scenes' && sep === '/' && entry.name.includes('\\')) || !TrackedPath.parse(base, name)) continue;
+				const file = join(dir, entry.name);
+				if (entry.isDirectory()) visit(file, name);
+				else if (entry.isSymbolicLink()) {
+					let real: string | null;
+					try {
+						const link = resolveLinkInsideSync(actual, file);
+						real = 'path' in link ? link.path : null;
+					} catch { real = null; }
+					const target = sourceLinkTarget(base, top, actual, real);
+					if (target !== null) files.set(name, 'link:' + target);
+					else if (top === 'themes') files.set(name, 'invalid');
+				} else if (entry.isFile()) {
+					const state = lstatSync(file, { bigint: true, throwIfNoEntry: false });
+					if (state) files.set(name, sourceStamp(state));
+				}
+			}
+		};
+		visit(actual, top);
+	}
+	if (base === 'content') {
+		for (const { name } of ContentPackageFile.WATCHED) {
+			const file = statSync(join(root, name), { bigint: true, throwIfNoEntry: false });
+			if (file) files.set(name, sourceStamp(file));
+		}
+	}
+	return files;
+}
+
+/** 직전 훑기가 아니라 빌더가 실제로 연 파일을 기준으로 한다. 사라진 경로와 새 경로도 감시와 같은 판정을 거친다. */
+export function sourceChanges(roots: BuildRequestJson, pins: SourcePinJson[]) {
+	const scopes = [
+		{ base: 'hub-src', root: join(roots.hubRoot, 'src') },
+		{ base: 'content', root: roots.contentRoot }
+	] as const;
+	const sources = scopes.map(({ base, root }) => {
+		const fixed = new Map<string, string>();
+		for (const [from, path, stamp] of pins) if (from === base) fixed.set(path, stamp);
+		return { base, root, fixed };
+	});
+	return (): WatchChangeJson[] => {
+		const changes: WatchChangeJson[] = [];
+		for (const { base, root, fixed } of sources) {
+			const current = originals(root, base);
+			const aliases = themeLinks(root, base);
+			for (const name of new Set([...fixed.keys(), ...current.keys()])) {
+				if (current.get(name) === fixed.get(name)) continue;
+				for (const path of [name, ...aliases(name)]) changes.push({ base, path, build: true });
+			}
+		}
+		return changes;
+	};
+}

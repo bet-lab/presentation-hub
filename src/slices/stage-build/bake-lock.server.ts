@@ -6,7 +6,7 @@ import {
 } from 'node:fs';
 import { rm } from 'node:fs/promises';
 import { hostname } from 'node:os';
-import { dirname, join } from 'node:path';
+import { dirname, join, sep } from 'node:path';
 
 const code = (error: unknown) => error instanceof Error && 'code' in error ? error.code : null;
 const digest = (fields: string[]) => createHash('sha256').update(JSON.stringify(fields)).digest('hex');
@@ -41,6 +41,21 @@ function proof(lock: string, key: string, root: string, owner: string): string {
 	return digest([hostname(), namespace, process.execPath, String(node.dev), String(node.ino), String(node.birthtimeNs), lock, key, root, owner]);
 }
 
+const ownerKey = () => process.pid + '-' + randomUUID() + '.' + bootId();
+
+/** 같은 부팅의 PID 재사용이나 권한 거절은 종료의 근거가 되지 않는다. */
+function ended(pid: number, session: string): boolean {
+	if (pid > 0x7fffffff) return false;
+	const current = bootId();
+	if (session !== 'unknown' && current !== 'unknown' && session !== current) return true;
+	try {
+		process.kill(pid, 0);
+		return false;
+	} catch (error) {
+		return code(error) === 'ESRCH';
+	}
+}
+
 type Kind = 'bake' | 'publish';
 type Claim = { root: string; name: string; owner: string };
 
@@ -69,24 +84,72 @@ function cacheWork(path: string, pid: string): boolean {
 	});
 }
 
+/** 원래 사본의 PID와 지금 정리하는 프로세스의 표식을 구분한다. 폴더를 옮기는 순간부터 회수 근거가 남는다. */
+function detach(path: string, dir: string, sourcePid: string, owner: string): string | null {
+	const prefix = join(dir, '.bake-done-' + sourcePid + '.');
+	const key = ownerKey();
+	const target = prefix + key + '.' + proof(prefix, key, identity(dir), owner);
+	if (realpathSync(path) !== path || identity(path) !== owner) return null;
+	renameSync(path, target);
+	return target;
+}
+
+async function discard(path: string, sourcePid: string, owner: string): Promise<void> {
+	if (identity(path) !== owner || !cacheWork(path, sourcePid)) return;
+	if (realpathSync(path) === path && identity(path) === owner) await rm(path, { recursive: true, force: true });
+}
+
+/** 캐시 잠금을 얻은 뒤에만 회수한다. 다시 중단돼도 다음 실행에서 새 정리 주인의 종료를 확인할 수 있다. */
+async function recoverDetached(dir: string, lock: string, claim: Claim, sources: readonly string[]): Promise<void> {
+	const root = identity(dir);
+	if (!root) return;
+	let names: string[];
+	try {
+		names = readdirSync(dir);
+	} catch (error) {
+		if (code(error) === 'EPERM' || code(error) === 'EACCES') return;
+		throw error;
+	}
+	for (const name of names) {
+		const prefix = /^\.bake-done-([1-9]\d{0,9})\./.exec(name);
+		if (!prefix) continue;
+		const match = marker.exec(name.slice(prefix[0].length));
+		if (!match) continue;
+		const [, id, uuid, session, signature] = match;
+		const path = join(dir, name);
+		if (sources.some((source) => source === path || source.startsWith(path + sep))) continue;
+		try {
+			const owner = identity(path);
+			if (!owner || signature !== proof(join(dir, prefix[0]), id + '-' + uuid + '.' + session, root, owner)) continue;
+			if (!ended(Number(id), session) || identity(path) !== owner || !cacheWork(path, prefix[1])) continue;
+			if (!owns(lock, claim) || identity(dir) !== root) return;
+			const next = detach(path, dir, prefix[1], owner);
+			if (next) await discard(next, prefix[1], owner);
+		} catch (error) {
+			// 이전 작업을 읽거나 치울 수 없어도 새 굽기는 진행한다.
+			if (!['ENOENT', 'ENOTDIR', 'ENOTEMPTY', 'EEXIST', 'EPERM', 'EACCES', 'ELOOP', 'EBUSY'].some((value) => value === code(error))) throw error;
+		}
+	}
+}
+
 /** 이름을 바꿔 떼어 낸 작업만 정리한다. 회수 경쟁에서 이긴 새 주인의 경로를 따라가지 않는다. */
 async function release(lock: string, claim: Claim, kind: Kind): Promise<boolean> {
 	const path = join(lock, claim.name);
-	const detached = kind === 'bake' ? join(dirname(lock), '.bake-done-' + randomUUID()) : null;
+	const sourcePid = claim.name.split('-')[0];
+	let detached: string | null = null;
 	try {
 		if (!owns(lock, claim)) return false;
-		if (detached) {
-			if (!cacheWork(path, claim.name.split('-')[0]) || !owns(lock, claim)) return false;
-			renameSync(path, detached);
+		if (kind === 'bake') {
+			if (!cacheWork(path, sourcePid) || !owns(lock, claim)) return false;
+			detached = detach(path, dirname(lock), sourcePid, claim.owner);
+			if (!detached) return false;
 		} else rmdirSync(path);
 		if (identity(lock) === claim.root) rmdirSync(lock);
 	} catch (error) {
 		if (!['ENOENT', 'ENOTEMPTY', 'EEXIST', 'EPERM', 'EACCES'].some((value) => value === code(error))) throw error;
 		return false;
 	}
-	if (detached && realpathSync(detached) === detached && identity(detached) === claim.owner) {
-		await rm(detached, { recursive: true, force: true });
-	}
+	if (detached) await discard(detached, sourcePid, claim.owner);
 	return true;
 }
 
@@ -110,17 +173,9 @@ function inspect(dir: string, kind: Kind): 'free' | 'busy' | Claim {
 		const pid = Number(id);
 		const path = join(lock, name);
 		const owner = identity(path);
-		if (!owner || pid > 0x7fffffff || (kind === 'publish' && readdirSync(path).length)) return 'busy';
+		if (!owner || (kind === 'publish' && readdirSync(path).length)) return 'busy';
 		if (signature !== proof(lock, id + '-' + uuid + '.' + session, root, owner)) return 'busy';
-		const current = bootId();
-		if (session === 'unknown' || current === 'unknown' || session === current) {
-			try {
-				process.kill(pid, 0);
-				return 'busy';
-			} catch (error) {
-				if (code(error) !== 'ESRCH') return 'busy';
-			}
-		}
+		if (!ended(pid, session)) return 'busy';
 		return { root, name, owner };
 	} catch (error) {
 		if (code(error) === 'ENOENT') return 'free';
@@ -136,7 +191,8 @@ export function publicationAvailable(dir: string): boolean {
 
 /** 소유자 폴더가 들어 있는 잠금끼리는 원자 교체가 실패하므로 한 프로세스만 진입한다. */
 export async function withProcessLock<T>(
-	dir: string, kind: Kind, run: (work: string, ownsLock: () => boolean) => Promise<T>, busy: () => T
+	dir: string, kind: Kind, run: (work: string, ownsLock: () => boolean) => Promise<T>, busy: () => T,
+	sources: readonly string[] = []
 ): Promise<T> {
 	const lock = join(dir, '.' + kind + '.lock');
 	const previous = inspect(dir, kind);
@@ -145,7 +201,7 @@ export async function withProcessLock<T>(
 		if (!await release(lock, previous, kind)) return busy();
 		if (realpathSync(dir) !== dir) throw new Error('잠금의 부모 폴더가 바뀌었다');
 	}
-	const key = process.pid + '-' + randomUUID() + '.' + bootId();
+	const key = ownerKey();
 	const proposed = mkdtempSync(join(dir, '.' + kind + '-'));
 	const root = identity(proposed);
 	mkdirSync(join(proposed, key), { mode: 0o700 });
@@ -162,6 +218,10 @@ export async function withProcessLock<T>(
 		throw error;
 	}
 	try {
+		if (kind === 'bake') {
+			await recoverDetached(dir, lock, claim, sources);
+			if (!owns(lock, claim)) return busy();
+		}
 		return await run(join(lock, claim.name), () => owns(lock, claim));
 	} finally {
 		await release(lock, claim, kind);
