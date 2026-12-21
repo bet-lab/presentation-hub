@@ -1,0 +1,77 @@
+import { DerivedRole, InvalidDerived } from './derived.values.ts';
+import { imageType, readRelationName, RELATION_TEXT } from './derived.wire.ts';
+import { MediaType } from './media-hash.values.ts';
+import { storeHash, storeObject, type MediaObjectJson } from './store.server.ts';
+
+/** 고정한 커밋의 media/meta와 media/derived 아래 일반 파일 전부. */
+export type MediaFileJson = { path: string; bytes: Uint8Array; mode: string };
+
+const decoder = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true });
+const metaPath = /^media\/meta\/([0-9a-f]{2})\/([0-9a-f]{64})\.json$/;
+const relationPath = /^media\/derived\/([0-9a-f]{64})\/([^/]+)$/;
+
+function metadata(text: string, hash: string): MediaObjectJson {
+	const value: unknown = JSON.parse(text);
+	if (!value || typeof value !== 'object' || Array.isArray(value)) throw new Error('매체 메타를 읽을 수 없습니다.');
+	// 평평한 객체다. JSON.parse가 마지막 값만 남기는 중복 키도 거절한다.
+	const keys = Object.keys(value);
+	const fields = text.match(/"(?:[^"\\]|\\.)*"(?:\s*:)?/g)?.filter((token) => token.endsWith(':'));
+	if (fields?.length !== keys.length || keys.some((key) => !['sha256', 'size', 'type', 'source'].includes(key)) ||
+		!('sha256' in value) || value.sha256 !== hash ||
+		!('size' in value) || typeof value.size !== 'number' ||
+		!('type' in value) || typeof value.type !== 'string' ||
+		('source' in value && (typeof value.source !== 'string' || !value.source.trim()))) {
+		throw new Error(`매체 메타가 올바르지 않습니다. ${hash}`);
+	}
+	return storeObject({ sha256: hash, size: value.size, type: value.type });
+}
+
+/** 영상의 재생용과 포스터, 그림의 표시용 후보가 다른 역할로 기록되는 것을 막는다. */
+function accepts(role: DerivedRole, source: string, target: string): boolean {
+	if (source.startsWith('video/')) {
+		return (role.equals(DerivedRole.PLAY) && target === MediaType.MP4.text) ||
+			(role.equals(DerivedRole.POSTER) && target === MediaType.JPEG.text);
+	}
+	return source.startsWith('image/') && source !== MediaType.SVG.text && imageType(role)?.text === target;
+}
+
+/**
+ * 재생할 때 한 판을 고르는 일과 별개로 모든 판을 보낸다. 덱·참고의 원본 목록을 생략하면
+ * 아직 덱에 넣지 않은 등록분을 포함한 전체 메타를 쓴다. 기기·저장소의 파일 목록으로 추정하지 않는다.
+ */
+export function mediaTransferPlan(files: readonly MediaFileJson[], originals?: readonly string[]): MediaObjectJson[] {
+	const seen = new Set<string>();
+	const objects = new Map<string, MediaObjectJson>();
+	const links: { source: string; target: string; role: DerivedRole }[] = [];
+	for (const { path, mode, bytes } of files) {
+		if (mode !== '100644' || seen.has(path)) throw new Error('매체 파일 모드나 중복 경로를 확인하세요.');
+		seen.add(path);
+		const text = decoder.decode(bytes);
+		const meta = metaPath.exec(path);
+		if (meta && meta[2].startsWith(meta[1])) {
+			objects.set(meta[2], metadata(text, meta[2]));
+			continue;
+		}
+		const relation = relationPath.exec(path);
+		if (!relation || text !== RELATION_TEXT) throw new Error('매체 경로나 관계 파일을 확인하세요.');
+		const derived = readRelationName(relation[2]);
+		if (derived instanceof InvalidDerived) throw new Error('매체 관계의 역할·판·해시를 확인하세요.');
+		links.push({ source: relation[1], target: derived.hash.hex, role: derived.role });
+	}
+
+	function requireObject(hash: string): MediaObjectJson {
+		const object = objects.get(hash);
+		if (!object) throw new Error(`매체 메타가 없습니다. ${hash}`);
+		return object;
+	}
+
+	const roots = new Set(originals?.map((hash) => storeHash(hash).hex) ?? objects.keys());
+	const needed = new Set(roots);
+	for (const { source, target, role } of links) {
+		if (!accepts(role, requireObject(source).type, requireObject(target).type)) {
+			throw new Error(`매체 형식과 파생본 역할이 다릅니다. ${source} ${role.text}`);
+		}
+		if (roots.has(source)) needed.add(target);
+	}
+	return [...needed].sort().map(requireObject);
+}
