@@ -309,22 +309,24 @@ async function typeStep(hubRoot: string, contentRoot: string, config?: string): 
 	return code === 0 ? new TypesPassed() : new TypesFailed();
 }
 
-/** 격리한 사본은 검사 중 바뀌지 않는다. 별도 프로세스가 지은 세대로 CLI와 같은 매체·타입·그리기 판정을 한다. */
+/** CLI와 같은 매체·타입·그리기 판정이다. 통과하면 null, 실패하면 진단 목록을 돌려준다. */
 export async function checkCandidateContent(
 	roots: { hubRoot: string; contentRoot: string },
 	generation: BuiltGenerationJson,
 	config: string,
 	ports: { listScenes: ListScenes; checkMedia: CheckMedia; checkScenes: CheckScenes }
-): Promise<boolean> {
+): Promise<string[] | null> {
 	const { hubRoot, contentRoot } = roots;
 	const media = await mediaStep(hubRoot, contentRoot, ports.checkMedia);
-	if (!(media instanceof MediaPassed)) return false;
+	if (media instanceof MediaFailed) return media.lines.map((line) => line.text);
+	if (!(media instanceof MediaPassed)) return ['매체 검사를 실행하지 못했습니다.'];
 	const types = await typeStep(hubRoot, contentRoot, config);
-	if (!(types instanceof TypesPassed || types instanceof NoSceneSources)) return false;
+	if (!(types instanceof TypesPassed || types instanceof NoSceneSources)) return ['장면 타입 검사에 실패했습니다.'];
 	const listed = await ports.listScenes({ hubScenes: join(hubRoot, 'src/scenes'), contentScenes: join(contentRoot, SCENES) });
-	if (!listed.ok) return false;
+	if (!listed.ok) return ['장면 목록을 읽지 못했습니다.', ...listed.errors];
 	const draw = await drawStep(generation, listed.list, scenesToDraw(hubRoot, contentRoot), roots, ports.checkScenes);
-	return draw instanceof ScenesPassed;
+	if (draw instanceof ScenesFailed) return draw.lines.map((line) => line.text);
+	return draw instanceof ScenesPassed ? null : ['장면을 그려 보는 검사를 실행하지 못했습니다.'];
 }
 
 /** 빌드 갈래의 결과를 알린다. 통과면 true */
