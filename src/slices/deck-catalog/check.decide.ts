@@ -17,8 +17,11 @@ import {
 	type DeckWarning
 } from './issue.model.ts';
 import { Position } from './progress.values.ts';
-import { PropPath, type PropValue } from './props.values.ts';
+import { PropPath, type Props, type FieldName, type PropValue } from './props.values.ts';
 import {
+	BeatField,
+	VariantField,
+	type DeclaredField,
 	ColorField,
 	ListField,
 	MediaField,
@@ -26,7 +29,6 @@ import {
 	SelectField,
 	TextField,
 	type Field,
-	type SceneMeta,
 	type SceneMetas
 } from './scene-meta.model.ts';
 
@@ -60,12 +62,22 @@ const duplicateIds = (bodies: readonly (readonly [SegmentBody, Position])[]): De
 };
 
 /** 값 하나를 그 칸의 선언으로 본다. 목록은 항목마다 들어간다 */
-const valueErrors = (field: Field, value: PropValue, segment: Position, path: PropPath): DeckError[] => {
+const valueErrors = (field: Field, value: PropValue, body: SegmentBody, segment: Position, path: PropPath): DeckError[] => {
 	if (field instanceof ListField) {
 		const items = value.items();
 		if (items === null) return [new WrongPropValue(segment, path, field)];
-		return Position.each(items).flatMap(([item, at]) => valueErrors(field.item, item, segment, path.item(at)));
+		return Position.each(items).flatMap(([item, at]) => valueErrors(field.item, item, body, segment, path.item(at)));
 	}
+	if (field instanceof VariantField) {
+		const props = value.asProps();
+		if (props === null) return [new WrongPropValue(segment, path, field)];
+		const tag = props.get(field.tag);
+		if (tag === null) return [new MissingProp(segment, path.child(field.tag), body.scene)];
+		const selected = field.cases.find((option) => tag.isName(option.name));
+		if (!selected) return [new WrongPropValue(segment, path.child(field.tag), field.selector)];
+		return propErrors(body, segment, props, selected.fields, path, field.tag);
+	}
+	if (field instanceof BeatField) return value.isBeat(body.beats) ? [] : [new WrongPropValue(segment, path, field)];
 	if (field instanceof TextField) return value.isText() ? [] : [new WrongPropValue(segment, path, field)];
 	if (field instanceof MediaField) return value.isMediaRef() ? [] : [new WrongPropValue(segment, path, field)];
 	if (field instanceof NumberField) return field.bounds.admits(value) ? [] : [new WrongPropValue(segment, path, field)];
@@ -77,17 +89,20 @@ const valueErrors = (field: Field, value: PropValue, segment: Position, path: Pr
 };
 
 /** 선언한 칸은 모두 있어야 하고 값이 맞아야 한다. 선언에 없는 열쇠는 오타로 본다 */
-const propErrors = (body: SegmentBody, scene: SceneMeta, segment: Position): DeckError[] => {
+const propErrors = (
+	body: SegmentBody, segment: Position, props: Props, fields: readonly DeclaredField[], parent?: PropPath, tag?: FieldName
+): DeckError[] => {
 	const errors: DeckError[] = [];
-	for (const declared of scene.fields) {
-		const path = PropPath.field(declared.name);
-		const value = body.props.get(declared.name);
+	for (const declared of fields) {
+		const path = parent?.child(declared.name) ?? PropPath.field(declared.name);
+		const value = props.get(declared.name);
 		// 결함이 아주 많을 수 있어 인자로 펼치지 않고 하나씩 넣는다
-		const found = value === null ? [new MissingProp(segment, path, scene.id)] : valueErrors(declared.field, value, segment, path);
+		const found = value === null ? [new MissingProp(segment, path, body.scene)] : valueErrors(declared.field, value, body, segment, path);
 		for (const error of found) errors.push(error);
 	}
-	for (const name of body.props.names()) {
-		if (scene.declared(name) === null) errors.push(new UnknownProp(segment, PropPath.field(name), scene.id));
+	for (const name of props.names()) {
+		if (tag?.equals(name) || fields.some((field) => field.name.equals(name))) continue;
+		errors.push(new UnknownProp(segment, parent?.child(name) ?? PropPath.field(name), body.scene));
 	}
 	return errors;
 };
@@ -103,7 +118,7 @@ const sceneFindings = (body: SegmentBody, scenes: SceneMetas, segment: Position)
 		return [new SceneVersionNewer(segment, body.scene, body.sceneVersion, scene.version)];
 	}
 	if (body.sceneVersion.isOlderThan(scene.version)) return [];
-	return propErrors(body, scene, segment);
+	return propErrors(body, segment, body.props, scene.fields);
 };
 
 /** 덱을 장면 메타로 검사한다. 오류가 하나라도 있으면 거절하고, 없으면 경고와 함께 받는다 */

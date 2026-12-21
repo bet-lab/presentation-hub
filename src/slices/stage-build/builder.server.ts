@@ -38,6 +38,7 @@ import {
 	rejectionsJson,
 	toBuildJson,
 	type BuildErrorJson,
+	type SkippedJson,
 	type BuildJson,
 	type SceneMetaListJson,
 	type PathScopeJson,
@@ -48,7 +49,7 @@ import { pathScopeOf, withSnapshotRoots } from './path-scope.server.ts';
 import { checkSceneCss } from './scene-css.server.ts';
 import { evaluateSceneMetas, metaBuild } from './scene-meta.server.ts';
 import { sceneEntryId, sceneGuard, sceneIdOfFacade, SINGLE_ENTRY, type SceneRootJson, type SingleEntry } from './resolve-plugin.server.ts';
-import { captureSources, checkSceneIds, findForbiddenApis, generationId, snapshotRoots, sourceDigest, type SourceSnapshot } from './scene-source.server.ts';
+import { captureSources, checkSceneIds, findForbiddenApis, generationId, sceneOfFile, snapshotRoots, sourceDigest, type SourceSnapshot } from './scene-source.server.ts';
 import { SCENE_COMPILER_OPTIONS, sceneDynamicOptions } from './svelte-options.server.ts';
 import { checkThemes, listThemes, themeMetadata, writeThemes, type PassedTheme, type ThemeFile } from './theme-build.server.ts';
 
@@ -83,7 +84,7 @@ const errorText = (error: unknown): string =>
 	stripVTControlCharacters(error instanceof Error ? error.message : String(error));
 
 /** Rolldown 의 위치 정보와 본문에 있는 작업 폴더 기준 이름을 절대 경로로 맞춘 뒤 공통 경로 처리에 넘긴다. */
-function compilerError(error: unknown): CompileFailed {
+function compilerError(error: unknown, scenes: SceneJson[]): CompileFailed {
 	const names = new Map<string, string>();
 	/** 가상 모듈과 URL 은 파일이 아니다. 플러그인에 따라 파일명이 id, filename, loc.file 로 온다. */
 	const add = (file: unknown): void => {
@@ -112,7 +113,9 @@ function compilerError(error: unknown): CompileFailed {
 		}
 		return line;
 	});
-	return new CompileFailed(Detail.of(lines.join('\n')));
+	const owners = new Set([...names.values()].map((file) => sceneOfFile(scenes, file)?.text));
+	const [owner] = owners;
+	return new CompileFailed(Detail.of(lines.join('\n')), owners.size === 1 && owner ? SceneName.of(owner) : undefined);
 }
 
 const realOrSame = async (path: string): Promise<string> => {
@@ -144,6 +147,7 @@ async function prepare(
 	listScenes: ListScenes,
 	themeContract: ThemeContractJson | null,
 	log: BuildLog,
+	skipped: SkippedJson[],
 	isolatedInstall: boolean
 ): Promise<Prepared | BuildRejected> {
 	const declared = await checkContentPackage(snapshot.content);
@@ -154,7 +158,12 @@ async function prepare(
 	const hubScenes = join(snapshot.hub, 'src', 'scenes');
 	const contentScenes = join(snapshot.content, 'scenes');
 	const listed = await listScenes({ hubScenes, contentScenes });
-	if (!listed.ok) return new BuildRejected(listed.errors.map((e) => new CatalogInvalid(Detail.of(e))));
+	for (const item of listed.skipped) skipped.push(item);
+	if (!listed.ok) {
+		return new BuildRejected(listed.errors.map(({ message, scene }) =>
+			new CatalogInvalid(Detail.of(message), scene === null ? undefined : SceneName.of(scene))
+		));
+	}
 	const scenes = listed.list.scenes;
 
 	const rejections: Rejection[] = [];
@@ -166,8 +175,8 @@ async function prepare(
 
 	const forbidden = await findForbiddenApis(scenes, snapshot.sources);
 	rejections.push(...forbidden.rejections);
-	for (const text of forbidden.unreadable) {
-		rejections.push(new CompileFailed(Detail.of(`Svelte 파일을 읽지 못했다: ${text}`)));
+	for (const { scene, text } of forbidden.unreadable) {
+		rejections.push(new CompileFailed(Detail.of(`Svelte 파일을 읽지 못했다: ${text}`), SceneName.of(scene)));
 	}
 	rejections.push(...(await checkSceneIds(scenes)));
 	if (themeContract !== null) rejections.push(...(await checkSceneCss(scenes, snapshot.sources, themeContract)));
@@ -180,7 +189,7 @@ async function prepare(
 		}
 		const read = await readPreview(scene.preview);
 		if ('error' in read) {
-			rejections.push(new CompileFailed(Detail.of(`${scene.id} 의 preview.json 을 읽지 못했다: ${read.error}`)));
+			rejections.push(new CompileFailed(Detail.of(`${scene.id} 의 preview.json 을 읽지 못했다: ${read.error}`), SceneName.of(scene.id)));
 		} else {
 			previews.set(scene.id, read.value);
 		}
@@ -452,7 +461,7 @@ async function sceneMetas(
 		if (prepared.scenes.length > 0) await vite.build({ ...base, build: { ...base.build, ...metaBuild(dir, entries) } });
 		else await mkdir(dir, { recursive: true });
 	} catch (error) {
-		return new BuildRejected(rejected.length > 0 ? rejected : [compilerError(error)]);
+		return new BuildRejected(rejected.length > 0 ? rejected : [compilerError(error, prepared.scenes)]);
 	}
 	const result = await evaluateSceneMetas(
 		dir,
@@ -572,7 +581,7 @@ async function writeGeneration(
 		} catch (error) {
 			if (asyncCss[0]) return asyncCss[0];
 			if (rejected.length > 0) return new BuildRejected(rejected);
-			return new BuildRejected([compilerError(error)]);
+			return new BuildRejected([compilerError(error, prepared.scenes)]);
 		}
 		if (collected.player === null) {
 			return new BuildRejected([new CompileFailed(Detail.of('플레이어의 진입 청크를 찾지 못했다'))]);
@@ -590,11 +599,11 @@ async function writeGeneration(
 		for (const scene of prepared.scenes) {
 			const out = collected.scenes.get(scene.id);
 			if (out === undefined) {
-				return new BuildRejected([new CompileFailed(Detail.of(`장면 청크를 찾지 못했다: ${scene.id}`))]);
+				return new BuildRejected([new CompileFailed(Detail.of(`장면 청크를 찾지 못했다: ${scene.id}`), SceneName.of(scene.id))]);
 			}
 			const meta = metas.get(scene.id);
 			if (meta === undefined) {
-				return new BuildRejected([new CompileFailed(Detail.of(`장면 메타를 찾지 못했다: ${scene.id}`))]);
+				return new BuildRejected([new CompileFailed(Detail.of(`장면 메타를 찾지 못했다: ${scene.id}`), SceneName.of(scene.id))]);
 			}
 			scenes[scene.id] = { js: out.js, css: out.css, preview: prepared.previews.get(scene.id) ?? null, meta };
 		}
@@ -688,7 +697,8 @@ async function withSources<T>(
 	listScenes: ListScenes,
 	themeContract: ThemeContractJson | null,
 	log: BuildLog,
-	run: (prepared: Prepared, scope: PathScopeJson) => Promise<T>
+	run: (prepared: Prepared, scope: PathScopeJson) => Promise<T>,
+	skipped: SkippedJson[] = []
 ): Promise<T | Extract<BuildJson, { ok: false }>> {
 	const hubRoot = await realOrSame(req.hubRoot);
 	const contentRoot = await realOrSame(req.contentRoot);
@@ -698,12 +708,12 @@ async function withSources<T>(
 	try {
 		const realDir = await realpath(dir);
 		const paths = snapshotScope(req, dir, realDir);
-		const snapshot = await captureSources(realDir, hubRoot, contentRoot).catch((error: unknown) =>
+		const snapshot = await captureSources(realDir, hubRoot, contentRoot, skipped).catch((error: unknown) =>
 			new BuildRejected([new CompileFailed(Detail.of(`빌드 입력을 읽지 못했다. ${errorText(error)}`))])
 		);
 		if (snapshot instanceof BuildRejected) return { ok: false, errors: rejectionsJson(snapshot.rejections, paths) };
 		if (snapshot instanceof ThemeOutsideRoot) return { ok: false, errors: rejectionsJson([snapshot], paths) };
-		const prepared = await prepare(hubRoot, contentRoot, snapshot, listScenes, themeContract, log, req.isolatedInstall === true);
+		const prepared = await prepare(hubRoot, contentRoot, snapshot, listScenes, themeContract, log, skipped, req.isolatedInstall === true);
 		if (prepared instanceof BuildRejected) return { ok: false, errors: rejectionsJson(prepared.rejections, paths) };
 		return await run(prepared, paths);
 	} finally {
@@ -724,7 +734,8 @@ export async function buildGeneration(
 	log: BuildLog = stderrLog,
 	afterHash?: () => Promise<void>
 ): Promise<BuildJson> {
-	return withSources(req, listScenes, themeContract, log, async (prepared, scope) => {
+	const skipped: SkippedJson[] = [];
+	const reply = await withSources<BuildJson>(req, listScenes, themeContract, log, async (prepared, scope) => {
 		const themes = checkThemes(prepared.themes, prepared.snapshot, themeContract);
 		const id = await snapshotId(prepared);
 		return withGenerationJob<BuildJson>(req.cacheDir, async () => {
@@ -738,7 +749,8 @@ export async function buildGeneration(
 				? { ok: false, errors: rejectionsJson([result], scope) }
 				: toBuildJson(result, scope, themes.themeErrors);
 		});
-	});
+	}, skipped);
+	return skipped.length ? { ...reply, skipped } : reply;
 }
 
 export type SingleFileJson =
@@ -779,8 +791,11 @@ export async function withBakeSources<T>(
 				__PH_CUT__: transitions.includes('cut'),
 				__PH_FADE__: transitions.includes('fade'),
 				__PH_CONTINUE__: transitions.includes('continue'),
-				// 짝이 없는 이어 가기와 아직 모양을 짓지 않은 전환도 교차로 그린다.
-				__PH_CROSS__: transitions.some((kind) => kind !== 'cut' && kind !== 'fade')
+				__PH_PUSH__: transitions.includes('push'),
+				__PH_ZOOM__: transitions.includes('zoom'),
+				__PH_MORPH__: transitions.includes('morph'),
+				// 모핑 배경과 이어 가기·모핑의 짝이 없을 때에도 교차를 쓴다.
+				__PH_CROSS__: transitions.some((kind) => kind !== 'cut' && kind !== 'fade' && kind !== 'push' && kind !== 'zoom')
 			})
 		});
 	});
@@ -832,7 +847,7 @@ async function bundleSingle(
 			}
 		});
 	} catch (error) {
-		const why = rejected.length > 0 ? rejected : [compilerError(error)];
+		const why = rejected.length > 0 ? rejected : [compilerError(error, prepared.scenes)];
 		return { ok: false, errors: rejectionsJson(why, scope) };
 	}
 	const outputs = Array.isArray(result) ? result : 'output' in result ? [result] : [];

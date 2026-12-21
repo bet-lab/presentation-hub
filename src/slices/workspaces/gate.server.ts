@@ -30,6 +30,8 @@ export type WorkspaceGate = {
 	 * 새 감시는 시작 바로 앞에서 그 폴더를 한 번 더 보고, 처음 본 것과 다르면 시작하지 않고 null 이다
 	 */
 	open(name: string): Promise<{ name: string; path: string } | null>;
+	/** 이름과 폴더를 같은 절차로 확인하되 감시를 시작하거나 차례를 올리지 않는다. 감시가 없는 폴더도 찾는다. */
+	lookup(name: string): Promise<{ name: string; path: string } | null>;
 	/** 문을 닫고 연 작업 공간의 감시를 모두 멈춘다. 멈추지 못했던 감시도 다시 멈춘다 */
 	close(): Promise<void>;
 };
@@ -104,7 +106,7 @@ export function createWorkspaceGate(
 		await stopNow(name);
 	};
 
-	const openNow = async (raw: string, at: OpenTurn): Promise<{ name: string; path: string } | null> => {
+	const openNow = async (raw: string, at: OpenTurn | 'lookup'): Promise<{ name: string; path: string } | null> => {
 		const name = WorkspaceName.parse(raw);
 		if (closed || name instanceof InvalidValue) return null;
 		const listed = await listWorktrees(o.contentRoot);
@@ -129,12 +131,14 @@ export function createWorkspaceGate(
 		}
 		const mine = held.get(name.text);
 		if (mine !== undefined && mine.path === path && mine.mark === look) {
-			mine.workspace = new OpenedWorkspace(name, at);
+			if (at !== 'lookup') mine.workspace = new OpenedWorkspace(name, at);
 			return { name: name.text, path };
 		}
 		// 같은 이름이 다른 폴더를 가리키게 됐다(워크트리를 지우고 같은 이름으로 다른 곳에, 또는 같은 경로에 다시 만들었다).
 		// 앞 감시를 멈추고 새로 연다. 새 감시의 첫 빌드가 끝나기 전에는 앞 워크트리의 세대를 주지 않는다
 		await release(name);
+		// 뒤늦은 그림 요청은 앞 감시의 세대를 쓰지도, 사라진 감시를 되살리지도 않는다.
+		if (at === 'lookup') return { name: name.text, path };
 		// 시작 때 쓰기 권한이 없어 복구하지 못한 작업 공간도 있다. 확인 뒤에 폴더를 다시 대조한다.
 		try {
 			await ports.beforeStart?.(name.text, path);
@@ -189,6 +193,7 @@ export function createWorkspaceGate(
 			const at = turn;
 			return inTurn(() => openNow(name, at));
 		},
+		lookup: (name) => inTurn(() => openNow(name, 'lookup')),
 		close: () => {
 			// 닫음은 부른 때에 건다. 줄 서 있던 open 은 돌 때 이 표시를 보고 감시를 시작하지 않는다
 			closed = true;
@@ -200,9 +205,9 @@ export function createWorkspaceGate(
 	};
 }
 
-/** 그 이름의 작업 공간을 열어 이름과 경로를 준다. 열 수 없으면 404 를 던진다 */
-export async function requireWorkspace(gate: WorkspaceGate, name: string): Promise<{ name: string; path: string }> {
-	const opened = await gate.open(name);
+/** 그 이름의 작업 공간을 찾아 이름과 경로를 준다. 기본은 감시도 연다. 찾거나 열 수 없으면 404 를 던진다. */
+export async function requireWorkspace(gate: WorkspaceGate, name: string, action: 'open' | 'lookup' = 'open'): Promise<{ name: string; path: string }> {
+	const opened = await gate[action](name);
 	if (opened === null) error(404, '작업 공간을 찾지 못했습니다');
 	return opened;
 }

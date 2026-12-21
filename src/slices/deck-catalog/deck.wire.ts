@@ -57,7 +57,7 @@ import {
 } from './issue.model.ts';
 import { Canvas, Millis, Progress, ProgressRange, Seed, type Position } from './progress.values.ts';
 import { isJsonObject, MAX_NESTING, Props, scanValue, TransitionParams, type JsonObject, type JsonValue, type PropPath } from './props.values.ts';
-import { ColorField, ListField, MediaField, NumberField, SelectField, TextField, type Field, type SceneMetas } from './scene-meta.model.ts';
+import { BeatField, VariantField, ColorField, ListField, MediaField, NumberField, SelectField, TextField, type Field, type SceneMetas } from './scene-meta.model.ts';
 import { DECK_UPGRADES, upgradeDeck } from './upgrade.decide.ts';
 import { DeckDocument, DeckVersion, SceneVersion } from './version.values.ts';
 
@@ -318,7 +318,12 @@ const segmentAt = (at: Position): (string | number)[] => ['segments', at.index];
 const beatAt = (segment: Position, beat: Position): (string | number)[] => [...segmentAt(segment), 'beats', beat.index];
 const propAt = (segment: Position, path: PropPath): (string | number)[] => [...segmentAt(segment), 'props', ...path.steps];
 
+/** 값이 틀린 경로에서 허용한 선택지와 범위를 알려 준다. */
 const fieldNeeds = (field: Field): string => {
+	if (field instanceof BeatField) return '도착 화면(0)부터 이 구간의 마지막 멈춤점 번호까지의 정수여야 한다';
+	if (field instanceof VariantField) {
+		return `판별 열쇠 "${field.tag.text}" 로 갈래를 고르는 객체여야 한다. 판별값은 다음 가운데 하나다: ${field.cases.map((c) => c.name.text).join(', ')}`;
+	}
 	if (field instanceof TextField) return '글(문자열)이어야 한다';
 	if (field instanceof MediaField) return 'media:<소문자 16진수 64자> 꼴의 매체 참조여야 한다';
 	if (field instanceof ListField) return '배열이어야 한다';

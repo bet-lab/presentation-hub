@@ -1,7 +1,9 @@
 /** Git의 공용 pre-commit 한 개와 워크트리별 표시. 다른 훅을 이어 붙이거나 설정을 바꾸지 않는다. */
 import { randomUUID } from 'node:crypto';
-import { constants } from 'node:fs';
-import { access, link, lstat, mkdir, open, realpath, unlink } from 'node:fs/promises';
+import {
+	closeSync, constants, fchmodSync, fstatSync, linkSync, lstatSync, mkdirSync, openSync, realpathSync, unlinkSync, writeFileSync
+} from 'node:fs';
+import { access, lstat, open } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 
 /** gitDir는 이 워크트리의 표시와 복구 기록을 둘 실제 경로다. commonDir는 리포지토리 안에서 공유한다. */
@@ -43,11 +45,11 @@ async function installed(file: Installation): Promise<boolean | null> {
 		if (error instanceof Error && 'code' in error && error.code === 'ENOENT') return null;
 		throw error;
 	}
-	if (!entry.isFile() || entry.size !== Buffer.byteLength(text)) return false;
+	if (!entry.isFile() || entry.nlink !== 1 || entry.size !== Buffer.byteLength(text)) return false;
 	const handle = await open(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
 	try {
 		const opened = await handle.stat();
-		if (opened.dev !== entry.dev || opened.ino !== entry.ino) return false;
+		if (opened.dev !== entry.dev || opened.ino !== entry.ino || opened.nlink !== 1) return false;
 		if (mode & 0o100) {
 			if (!(opened.mode & 0o111)) return false;
 			await access(path, constants.X_OK);
@@ -59,34 +61,40 @@ async function installed(file: Installation): Promise<boolean | null> {
 }
 
 /** 다 쓴 파일만 보인다. 동시에 누가 같은 이름을 차지하면 link가 실패하므로 그 파일은 그대로 두고 호출자가 재확인한다. */
-async function publish({ path, text, mode }: Installation): Promise<void> {
-	const dir = dirname(path);
-	if (await realpath(dir) !== dir) throw new Error('설치 폴더가 바뀌었습니다.');
-	const tmp = join(dir, '.presentation-hub-' + randomUUID());
-	const handle = await open(tmp, 'wx', mode);
+function publish({ path, text, mode }: Installation, verify: () => void): void {
+	verify();
+	const tmp = join(dirname(path), '.presentation-hub-' + randomUUID());
+	const fd = openSync(tmp, 'wx', mode);
 	try {
-		await handle.writeFile(text);
-		await handle.chmod(mode);
-		if (await realpath(dir) !== dir) throw new Error('설치 폴더가 바뀌었습니다.');
+		writeFileSync(fd, text);
+		fchmodSync(fd, mode);
+		verify();
+		const opened = fstatSync(fd, { bigint: true });
+		const entry = lstatSync(tmp, { bigint: true });
+		if (opened.dev !== entry.dev || opened.ino !== entry.ino) throw new Error('설치 파일이 바뀌었습니다.');
 		try {
-			await link(tmp, path);
+			linkSync(tmp, path);
 		} catch (error) {
 			if (!(error instanceof Error && 'code' in error && error.code === 'EEXIST')) throw error;
 		}
 	} finally {
 		try {
-			await handle.close();
+			const opened = fstatSync(fd, { bigint: true });
+			const entry = lstatSync(tmp, { bigint: true, throwIfNoEntry: false });
+			if (opened.dev === entry?.dev && opened.ino === entry.ino) unlinkSync(tmp);
 		} finally {
-			await unlink(tmp);
+			closeSync(fd);
 		}
 	}
 }
 
 /**
- * Git의 기본 훅 경로와 브랜치·관리 경로를 먼저 확인한 워크트리에만 쓴다. 기존 파일과 충돌하면 두 파일을 모두
+ * Git의 훅 전달 경로와 브랜치·관리 경로를 먼저 확인한 워크트리에만 쓴다. 기존 파일과 충돌하면 두 파일을 모두
  * 그대로 두고 사유를 돌려준다. 설치 도중 끊겼다면 다음 호출이 없는 파일만 채운다.
  */
-export async function installWriterHook(tree: WriterCheckout): Promise<string | null> {
+export async function installWriterHook(
+	tree: WriterCheckout, checkTrees: () => void, recheck: () => Promise<string | null>
+): Promise<string | null> {
 	const hooks = join(tree.commonDir, 'hooks');
 	const hook = { path: join(hooks, 'pre-commit'), text: HOOK, mode: 0o700 };
 	const marker = {
@@ -96,27 +104,36 @@ export async function installWriterHook(tree: WriterCheckout): Promise<string | 
 	};
 	const invalidHook = '기존 pre-commit 훅이 다르거나 실행할 수 없어 서버 쓰기를 껐습니다.';
 	const invalidMarker = '워크트리의 기존 쓰기 표시가 현재 경로 또는 브랜치와 다릅니다.';
-	if (await realpath(tree.gitDir) !== tree.gitDir || await realpath(tree.commonDir) !== tree.commonDir) {
-		return 'Git 관리 경로가 링크로 바뀌었습니다.';
-	}
 	const marked = await installed(marker);
 	if (marked === false) return invalidMarker;
 	try {
-		await mkdir(hooks);
+		checkTrees();
+		mkdirSync(hooks);
 	} catch (error) {
 		if (!(error instanceof Error && 'code' in error && error.code === 'EEXIST')) throw error;
 	}
-	if (await realpath(hooks) !== hooks) return 'Git 훅 폴더가 링크라서 서버 쓰기를 껐습니다.';
+	if (realpathSync.native(hooks) !== hooks) return 'Git 훅 폴더가 링크라서 서버 쓰기를 껐습니다.';
+	const before = lstatSync(hooks, { bigint: true });
+	const verify = () => {
+		checkTrees();
+		const now = lstatSync(hooks, { bigint: true });
+		if (!now.isDirectory() || now.dev !== before.dev || now.ino !== before.ino || realpathSync.native(hooks) !== hooks) {
+			throw new Error('훅 폴더가 바뀌었습니다.');
+		}
+	};
+	verify();
 	const active = await installed(hook);
 	if (active === false) return invalidHook;
 	if (active === null) {
-		await publish(hook);
+		publish(hook, verify);
 		if (!(await installed(hook))) return invalidHook;
 	}
-	if (marked === null) {
-		await publish(marker);
-		if (!(await installed(hook))) return invalidHook;
-	}
+	if (marked === null) publish(marker, verify);
+	const changed = await recheck();
+	if (changed) return changed;
+	verify();
+	if (!(await installed(hook))) return invalidHook;
 	if (!(await installed(marker))) return invalidMarker;
+	verify();
 	return null;
 }

@@ -30,12 +30,23 @@ export function segmentMediaUses(
 ): { ref: string; pixels: boolean }[] {
 	const byId = new Map(scenes.scenes.map((scene) => [scene.id, scene]));
 	const uses = new Map<string, boolean>();
-	/** 한 칸과 그 목록의 매체를 이름별로 합친다. 값과 칸의 꼴은 openDeck 에서 이미 맞췄다 */
+	/** 목록과 선택한 갈래 안의 매체만 이름별로 합친다. 값과 칸의 꼴은 openDeck 에서 이미 맞췄다 */
 	const visit = (field: FieldJson, value: JsonValue): void => {
 		if (field.kind === 'media' && typeof value === 'string') {
 			uses.set(value, field.pixels || uses.get(value) === true);
 		} else if (field.kind === 'list' && Array.isArray(value)) {
 			for (const item of value) visit(field.item, item);
+		} else if (field.kind === 'variant' && isJsonObject(value)) {
+			const key = Object.hasOwn(value, field.tag) ? value[field.tag] : undefined;
+			if (typeof key === 'string' && Object.hasOwn(field.cases, key)) visitTable(field.cases[key], value);
+		}
+	};
+	/** 파일에 적은 차례로 제 열쇠만 본다. 이름이 겹치는 다른 갈래의 매체 칸은 쓰지 않는다. */
+	const visitTable = (table: Record<string, FieldJson> | undefined, props: Record<string, JsonValue>): void => {
+		if (!table) return;
+		for (const [name, value] of Object.entries(props)) {
+			const field = Object.hasOwn(table, name) ? table[name] : undefined;
+			if (field !== undefined) visit(field, value);
 		}
 	};
 	for (const segment of segments) {
@@ -46,11 +57,7 @@ export function segmentMediaUses(
 			for (const sha of mediaHashesIn(segment.props)) uses.set(`media:${sha}`, true);
 			continue;
 		}
-		const table = scene.fields;
-		for (const [name, value] of Object.entries(segment.props)) {
-			const field = Object.hasOwn(table, name) ? table[name] : undefined;
-			if (field !== undefined) visit(field, value);
-		}
+		visitTable(scene.fields, segment.props);
 	}
 	return Array.from(uses, ([ref, pixels]) => ({ ref, pixels }));
 }

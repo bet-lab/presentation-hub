@@ -2,6 +2,7 @@
 // 덱의 제목·노트처럼 펴기에 쓰지 않는 글은 싣지 않는다.
 import type { Millis, PageNumber, Position, Progress, ProgressRange } from './progress.values.ts';
 import type {
+	AnchorName,
 	Canvas,
 	EaseName,
 	PartName,
@@ -67,7 +68,16 @@ export class ContinueEnter {
 	) {}
 }
 
-/** 자르기와 이어 가기가 아닌 전환. 이 허브가 모르는 종류도 여기 든다 */
+/** 바로 앞 구간과 공통으로 선언한 앵커를 찾는다 */
+export class MorphEnter {
+	declare private readonly nominal: void;
+	constructor(
+		readonly move: WrittenMove,
+		readonly params: TransitionParams | Unset
+	) {}
+}
+
+/** 자르기, 이어 가기, 모핑 이외의 전환. 이 허브가 모르는 종류도 여기 든다 */
 export class OtherEnter {
 	declare private readonly nominal: void;
 	constructor(
@@ -77,7 +87,7 @@ export class OtherEnter {
 	) {}
 }
 
-export type Enter = CutEnter | ContinueEnter | OtherEnter;
+export type Enter = CutEnter | ContinueEnter | MorphEnter | OtherEnter;
 
 /** 덱의 쪽 틀을 따르는 구간. 덱이 쪽 틀을 켰으면 쪽 번호와 이 출처 줄을 그린다. 출처 줄을 적지 않았으면 Unset 이다 */
 export class FollowsDeckFrame {
@@ -161,13 +171,14 @@ export class NotContinuable {
 
 export type Continuation = Continuable | NotContinuable;
 
-/** 펴기가 쓰는 장면 메타: 장면 id, 멈춤점에 dur 가 없을 때의 이동 시간, 이어 가기를 받는지 */
+/** 펴기가 쓰는 장면 메타: 장면 id, 멈춤점에 dur 가 없을 때의 이동 시간, 이어 가기를 받는지, 선언한 앵커 */
 export class SceneMeta {
 	declare private readonly nominal: void;
 	constructor(
 		readonly id: SceneId,
 		readonly beatDur: Millis,
-		readonly continuation: Continuation
+		readonly continuation: Continuation,
+		readonly anchors: readonly AnchorName[]
 	) {}
 }
 
@@ -248,10 +259,10 @@ export class PlannedEnter {
 	) {}
 }
 
-// ---------- 이어 가기의 짝 ----------
+// ---------- 전환의 짝 ----------
 
-/** 이어 가기가 아니다 */
-export class NotContinuing {
+/** 짝을 찾지 않는 전환 */
+export class NoPairNeeded {
 	declare private readonly nominal: void;
 }
 
@@ -298,15 +309,36 @@ export class EndDiffers {
 	) {}
 }
 
-export type PairWarning = SceneNotContinuable | NoPart | NoSource | SceneDiffers | EndDiffers;
+/** 선언이 일치하는 이름만 싣는다. 실제로 그려졌는지는 무대가 확인한다 */
+export class MorphCandidates {
+	declare private readonly nominal: void;
+	constructor(readonly names: readonly AnchorName[]) {}
+}
 
-/** 짝이 맞지 않는 이어 가기. 그리는 쪽은 교차 전환으로 그린다 */
+export class NoPreviousSegment {
+	declare private readonly nominal: void;
+}
+
+export class MissingMorphScene {
+	declare private readonly nominal: void;
+	constructor(readonly scene: SceneId) {}
+}
+
+export class NoCommonAnchor {
+	declare private readonly nominal: void;
+	constructor(readonly previous: SegmentId) {}
+}
+
+export type PairWarning = SceneNotContinuable | NoPart | NoSource | SceneDiffers | EndDiffers
+	| NoPreviousSegment | MissingMorphScene | NoCommonAnchor;
+
+/** 짝이 맞지 않는 전환. 그리는 쪽은 교차 전환으로 그린다 */
 export class Unpaired {
 	declare private readonly nominal: void;
 	constructor(readonly warning: PairWarning) {}
 }
 
-export type Pairing = NotContinuing | Paired | Unpaired;
+export type Pairing = NoPairNeeded | Paired | MorphCandidates | Unpaired;
 
 // ---------- 결과 ----------
 

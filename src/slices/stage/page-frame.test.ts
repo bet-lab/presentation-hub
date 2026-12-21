@@ -26,7 +26,7 @@ const frameOf = (page: number, source: string | null = null): PageFrame =>
 const deck = (stops: StopJson[]): ExpandedDeckJson => ({
 	canvas: { w: 1280, h: 720 },
 	theme: 'default',
-	segments: ['a', 'b', 'c'].map((scene, i) => ({ scene, seed: i + 1, props: {}, enter: { kind: 'cut', ease: 'ease-in-out' }, continueFrom: null })),
+	segments: ['a', 'b', 'c'].map((scene, i) => ({ scene, seed: i + 1, props: {}, enter: { kind: 'cut', ease: 'ease-in-out' }, continueFrom: null, morphCandidates: [] })),
 	stops
 });
 

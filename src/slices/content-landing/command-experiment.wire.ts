@@ -31,14 +31,29 @@ type FieldJson =
 	| { kind: 'text'; label: string }
 	| { kind: 'media'; label: string; pixels: boolean }
 	| { kind: 'list'; item: FieldJson }
+	| { kind: 'beat'; label: string }
+	| { kind: 'variant'; label: string; tag: string; cases: Record<string, Record<string, FieldJson>> }
 	| { kind: 'number'; label: string; min: number | null; max: number | null; step: number | null }
 	| { kind: 'color'; label: string; options: string[] }
 	| { kind: 'select'; label: string; options: string[] };
 const Finite = v.pipe(v.number(), v.finite());
+const Cases = v.custom<Record<string, Record<string, FieldJson>>>((raw) =>
+	typeof raw === 'object' && raw !== null && !Array.isArray(raw) && Object.keys(raw).length > 0 &&
+	Object.entries(raw).every(([key, fields]) =>
+		key !== '' && key !== '__proto__' && typeof fields === 'object' && fields !== null && !Array.isArray(fields) &&
+		Object.entries(fields).every(([name, field]) => name !== '__proto__' && v.is(Field, field))
+	)
+);
+
 const Field: v.GenericSchema<FieldJson> = v.variant('kind', [
 	v.strictObject({ kind: v.literal('text'), label: Text }),
 	v.strictObject({ kind: v.literal('media'), label: Text, pixels: v.boolean() }),
 	v.strictObject({ kind: v.literal('list'), item: v.lazy(() => Field) }),
+	v.strictObject({ kind: v.literal('beat'), label: Text }),
+	v.pipe(
+		v.strictObject({ kind: v.literal('variant'), label: Text, tag: Text, cases: Cases }),
+		v.check(({ tag, cases }) => tag !== '__proto__' && Object.values(cases).every((fields) => !Object.hasOwn(fields, tag)))
+	),
 	v.strictObject({
 		kind: v.literal('number'), label: Text, min: v.nullable(Finite), max: v.nullable(Finite), step: v.nullable(Finite)
 	}),

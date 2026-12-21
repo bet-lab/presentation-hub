@@ -9,6 +9,36 @@ import { startHub, type Hub } from '../helpers/hub.ts';
 
 const path = '/api/hub/write-review';
 
+it('확인하지 않은 전역 훅은 관리자 조치 방법만 알리고 HTTP 응답과 로그에서 경로와 진단값을 숨긴다', async () => {
+	const repo = await contentRepo();
+	let hub: Hub | undefined;
+	try {
+		const home = dirname(repo.root);
+		const config = join(home, '.gitconfig');
+		const original = '[core]\n\thooksPath = ~/private-hook-location\n';
+		await writeFile(config, original, { flag: 'wx' });
+		hub = await startHub({
+			content: repo.root,
+			env: { HOME: home, XDG_CONFIG_HOME: home, HUB_WRITER_HOOK_PROOF: 'not-a-valid-proof' }
+		});
+		const response = await fetch(hub.url + path);
+		const message = '전역 core.hooksPath의 pre-commit 전달을 확인하지 못했습니다. 관리자가 훅과 의존 파일을 검토하고 전달 진단 후 서버를 다시 시작해 주세요.';
+		expect(await response.json()).toEqual({ state: 'disabled', message, changes: [] });
+		const post = await fetch(hub.url + path, {
+			method: 'POST',
+			headers: { origin: hub.url, 'content-type': 'application/json', 'if-match': '"' + '0'.repeat(64) + '"' },
+			body: '{"action":"discard"}'
+		});
+		expect(post.status).toBe(403);
+		expect(await post.json()).toEqual({ message });
+		expect(hub.output()).toContain('[content-landing] read-only: core.hooksPath');
+		expect(hub.output()).not.toMatch(/private-hook-location|not-a-valid-proof/);
+		expect(await readFile(config, 'utf8')).toBe(original);
+	} finally {
+		await cleanAll([async () => { await hub?.close(); }, repo.cleanup]);
+	}
+});
+
 /** TLS를 종료한 프록시가 넘기는 Host와 브라우저의 Origin을 독립적으로 정한다. */
 function post(url: string, host: string, origin: string, tag: string): Promise<number | undefined> {
 	return new Promise((resolve, reject) => {

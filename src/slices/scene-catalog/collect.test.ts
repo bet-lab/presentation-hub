@@ -6,7 +6,6 @@ import {
 	ContentRoot,
 	DuplicateSceneId,
 	HubRoot,
-	InvalidListing,
 	ModuleEntry,
 	NoPreview,
 	PreviewFile,
@@ -27,7 +26,6 @@ const folder = (name: string, files: string[] = SVELTE, base = '/roots/hub'): Ra
 
 const listing = (raw: Partial<RawListing>) => {
 	const parsed = parseListing({ hub: [], content: [], ...raw });
-	if (parsed instanceof InvalidListing) throw new Error('목록을 읽지 못했다');
 	return parsed;
 };
 

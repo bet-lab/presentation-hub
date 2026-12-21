@@ -14,14 +14,15 @@ const FIRST = 'big-number';
 const FIRST_VALUE = '256';
 const examplePng = join(import.meta.dirname, 'present.spec.ts-snapshots', 'stop-1-chrome-linux.png');
 
-test('/scenes/ 에 허브의 기본 장면 여덟과 sample-card 가 보이고, 고르면 플레이어가 그 장면을 그린다', async ({ page }) => {
+test('/scenes/ 에 허브의 기본 장면 아홉과 sample-card 가 보이고, 고르면 플레이어가 그 장면을 그린다', async ({ page }) => {
 	test.setTimeout(90_000);
 	const response = await page.goto('/scenes/');
 	expect(response?.status()).toBe(200);
 	const items = page.getByTestId('scene-item');
-	await expect(items).toHaveText([
+	await expect(items.locator('[data-scene-key]')).toHaveText([
 		'big-number',
 		'chart',
+		'free-layout',
 		'full-image',
 		'pan-board',
 		'placeholder',
@@ -31,7 +32,7 @@ test('/scenes/ 에 허브의 기본 장면 여덟과 sample-card 가 보이고, 
 		'two-column'
 	]);
 	await expect(page.getByTestId('build-error')).toHaveCount(0);
-	await expect(items.locator('[data-picture="drawn"] img')).toHaveCount(9, { timeout: 45_000 });
+	await expect(items.locator('[data-picture="drawn"] img')).toHaveCount(10, { timeout: 45_000 });
 	for (const item of await items.all()) {
 		const id = await item.getAttribute('data-scene-id');
 		const image = item.locator('img');
@@ -77,13 +78,16 @@ test('장면 그림 하나가 실패해도 그 단추로 같은 무대에 장면
 	);
 	await openScenes(page, '/scenes', FIRST);
 	const items = page.getByTestId('scene-item');
-	await expect(items.locator('[data-picture="drawn"]')).toHaveCount(8);
-	const chart = page.getByRole('button', { name: 'chart', exact: true });
+	await expect(items.locator('[data-picture="drawn"]')).toHaveCount(9);
+	const chart = page.getByRole('button', { name: /차트.*chart/ });
 	await expect(chart.locator('[data-picture="failed"] svg')).toBeVisible();
-	await expect(chart).toHaveCSS('height', '60px');
-	const first = sceneItem(page, FIRST).locator('img');
-	await expect(first).toHaveCSS('width', '80px');
-	await expect(first).toHaveCSS('height', '45px');
+	// 그림 오류가 나도 같은 줄의 다른 카드와 크기가 같고 그림 자리가 그대로다.
+	const first = sceneItem(page, FIRST);
+	const picture = await first.locator('img').boundingBox();
+	expect(picture).not.toBeNull();
+	expect((await chart.boundingBox())?.height).toBe((await first.boundingBox())?.height);
+	expect((await chart.locator('[data-picture]').boundingBox())?.height).toBe(picture?.height);
+	expect(picture?.height).toBeCloseTo((picture?.width ?? 0) * 9 / 16, 1);
 	const stage = await playerFrame(page);
 	await chart.focus();
 	await page.keyboard.press('Enter');
@@ -555,11 +559,18 @@ test('390px 폭에서 장면 화면이 가로로 넘치지 않는다', async ({ 
 		const overflow = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
 		expect(overflow).toBeLessThanOrEqual(0);
 		const first = sceneItem(page, FIRST);
-		await expect(first).toHaveCSS('width', '195px');
-		await expect(first).toHaveCSS('height', '52px');
-		await expect(first.locator('[data-picture]')).toHaveCSS('width', '64px');
-		await expect(first.locator('[data-picture]')).toHaveCSS('height', '36px');
-		expect((await first.boundingBox())?.y).toBe((await sceneItem(page, 'chart').boundingBox())?.y);
+		const toggle = page.getByRole('button', { name: /장면 목록/ });
+		await expect(toggle).toHaveAttribute('aria-expanded', 'false');
+		await expect(first).toBeHidden();
+		await toggle.click();
+		await expect(toggle).toHaveAttribute('aria-expanded', 'true');
+		await expect(first).toHaveCSS('width', '116px');
+		await expect(first.locator('[data-picture]')).toHaveCSS('width', '104px');
+		await expect(first.locator('[data-picture]')).toHaveCSS('height', '58.5px');
+		const top = (await first.boundingBox())?.y;
+		expect(top).toBe((await sceneItem(page, 'chart').boundingBox())?.y);
+		expect(top).toBe((await sceneItem(page, 'free-layout').boundingBox())?.y);
+		expect((await sceneItem(page, 'full-image').boundingBox())?.y).toBeGreaterThan(top ?? 0);
 		// 목록과 무대가 모두 화면 폭 안에 있다. 어긋나면 어느 상자의 어느 끝이 몇 px 인지 보인다
 		for (const testId of ['scene-list', 'scene-player']) {
 			const box = await page.getByTestId(testId).boundingBox();
