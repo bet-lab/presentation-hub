@@ -11,6 +11,7 @@ export const mount: Mount<Props> = (root, input) => {
 	root.append(canvas);
 	let element: HTMLVideoElement | HTMLImageElement | undefined;
 	let finish: (() => void) | undefined;
+	let start: (() => void) | undefined;
 	const dispose = (): void => {
 		finish?.();
 		if (!element) return;
@@ -25,12 +26,16 @@ export const mount: Mount<Props> = (root, input) => {
 		element = undefined;
 	};
 	const paint = (state: SceneInput<Props>): Promise<void> | undefined => {
+		const wasIdle = root.dataset.phase === 'idle';
 		root.dataset.phase = state.phase;
 		if ((usage === 'later-image' || usage === 'later-play') && state.phase === 'idle') {
 			dispose();
 			return;
 		}
-		if (element) return;
+		if (element) {
+			if (wasIdle && state.phase === 'active') start?.();
+			return;
+		}
 		const loading = new Promise<void>((resolve, reject) => {
 			finish = resolve;
 			if (usage === 'image' || usage === 'later-image') {
@@ -61,13 +66,17 @@ export const mount: Mount<Props> = (root, input) => {
 			if (usage !== 'late-append' && usage !== 'detached') root.append(video);
 			video.src = mediaUrl(asset);
 			const play = (): void => {
+				canvas.dataset.calls = String(Number(canvas.dataset.calls ?? 0) + 1);
 				video.playbackRate = 0.75;
 				void video.play().then(
 					() => { canvas.dataset.play = 'ok'; },
 					(error: Error) => { canvas.dataset.play = error.name; }
 				);
 			};
-			if (usage === 'gesture') {
+			if (usage === 'neighbor') {
+				start = play;
+				if (state.phase === 'active') play();
+			} else if (usage === 'gesture') {
 				const button = doc.createElement('button');
 				button.textContent = '재생';
 				button.onclick = play;

@@ -24,6 +24,7 @@ const decks = {
 	'late-append': [part('first', 'late-append'), second],
 	gesture: [part('first', 'gesture'), second],
 	metadata: [part('first', 'metadata'), title('second')],
+	neighbors: [part('first', 'neighbor'), part('second', 'neighbor')],
 	shared: [part('first', 'play'), title('second'), part('third', 'later-play')],
 	later: [title('first'), second, title('third'), title('last')]
 };
@@ -139,6 +140,44 @@ async function playing(page: Page) {
 	await expect.poll(async () => (await read()).time).not.toBe(first.time);
 	return first;
 }
+
+test('활성 구간만 즉시 재생해도 이웃의 자동 읽기와 왕복까지 본문은 한 벌이다', async ({ page }, info) => {
+	const before = (await readFile(log, 'utf8')).length;
+	await page.goto(hub.url + '/decks/neighbors/present');
+	await ready(page);
+	const first = await playing(page);
+	const idle = page.locator('[data-phase="idle"] video');
+	await expect(page.locator('[data-phase="active"] canvas')).toHaveAttribute('data-calls', '1');
+	await expect(page.locator('[data-phase="idle"] canvas')).not.toHaveAttribute('data-calls');
+	expect(await idle.evaluate((video: HTMLVideoElement) => ({
+		paused: video.paused, time: video.currentTime, src: video.currentSrc, loaded: video.readyState >= 2
+	}))).toEqual({ paused: true, time: 0, src: first.src, loaded: true });
+	for (const at of [1, 0]) {
+		await seek(page, at);
+		expect((await playing(page)).src).toBe(first.src);
+		await expect(idle).toHaveJSProperty('paused', true);
+	}
+	const writes = (await readFile(log, 'utf8')).slice(before).split('\n').filter(Boolean)
+		.map((row) => JSON.parse(row)).filter((r) => r.method === 'GET' && r.path === '/media/' + movie);
+	await info.attach('writes', { body: JSON.stringify(writes), contentType: 'application/json' });
+	expect(writes).toEqual([expect.objectContaining({
+		bytes, complete: true, status: 206, contentRange: `bytes 0-${bytes - 1}/${bytes}`
+	})]);
+});
+
+test('공유 첫 후보가 깨져도 재생을 요청한 장면에 실제 영상 오류가 전해진다', async ({ page }) => {
+	await page.route('**/media/' + movie, (route) => {
+		const head = route.request().method() === 'HEAD';
+		return route.fulfill({
+			status: head ? 200 : 206,
+			headers: { 'content-type': 'video/mp4', 'content-length': '4', ...(head ? {} : { 'content-range': 'bytes 0-3/4' }) },
+			body: head ? '' : 'oops'
+		});
+	});
+	await page.goto(hub.url + '/decks/neighbors/present');
+	await ready(page);
+	expect(await page.locator('video').evaluateAll((clips) => clips.map((v) => v instanceof HTMLVideoElement && !!v.error))).toEqual([true, true]);
+});
 
 for (const id of ['metadata', 'shared']) {
 	test(`${id} 장면이 한 번만 요청한 재생을 주소 선택이 끊지 않는다`, async ({ page }) => {

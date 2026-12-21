@@ -3,7 +3,7 @@ import { segmentMedia } from './deck-plan.wire.ts';
 import { flush } from './deck-player-harness.client.ts';
 import { createPreloads } from './preload.client.ts';
 import { Mode, SceneProps } from './scene-input.values.ts';
-import { collectVideos } from './video-source.client.ts';
+import { collectVideos, videoBindings } from './video-source.client.ts';
 
 afterEach(() => {
 	vi.restoreAllMocks();
@@ -136,6 +136,25 @@ describe('구간의 조건부 매체 준비', () => {
 		}, () => {})).toThrow('그리기 실패');
 		expect(existing).toHaveBeenCalledWith('div');
 		expect(document.createElement).toBe(existing);
+	});
+
+	it('첫 후보를 기다리는 동안 장면이 다른 주소를 넣으면 옛 후보로 덮지 않는다', () => {
+		const clip = document.createElement('video');
+		clip.src = '/media/one';
+		Object.defineProperties(clip, {
+			paused: { value: false },
+			networkState: { value: HTMLMediaElement.NETWORK_NO_SOURCE }
+		});
+		const owner = new AbortController();
+		const videos = videoBindings(document, '/media/one', owner.signal);
+		videos.refresh([clip], true);
+		expect(clip.hasAttribute('src')).toBe(false);
+		expect(videos.drawn()).toBe(true);
+		clip.src = '/media/two';
+		videos.select('blob:one', [clip]);
+		expect(clip.getAttribute('src')).toBe('/media/two');
+		expect(clip.querySelector('source')).toBeNull();
+		owner.abort();
 	});
 
 	it.each(['play', 'seeking', 'loadstart'])('%s 요청을 받은 요소의 주소를 지키고 별도 전송 대신 실제 프레임을 기다린다', async (event) => {

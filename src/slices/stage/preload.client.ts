@@ -29,13 +29,13 @@ export function createPreloads(doc: Document, resolve: MediaResolver) {
 		}
 	}
 
-	const prepare = async (entry: Entry, url: string, direct: Source | null): Promise<void> => {
+	const prepare = async (entry: Entry, url: string, direct: Source | null, sharingAtMount: boolean): Promise<void> => {
 		const { signal } = entry.stop;
 		const elements = () => clips(entry.users.values());
 		const videos = videoBindings(doc, url, signal);
 		if (!direct) {
 			entry.refresh = () => videos.refresh(elements());
-			entry.refresh();
+			videos.refresh(elements(), sharingAtMount);
 		}
 		try {
 			const pending = AbortSignal.any([signal, videos.native]);
@@ -79,10 +79,11 @@ export function createPreloads(doc: Document, resolve: MediaResolver) {
 				// 장면 하나가 이미 읽는 주소는 그대로 쓴다. 여러 요소가 쓸 영상만 크기를 확인한다.
 				const clip = drawn[0];
 				const reads = clip && clip.getAttribute('preload') !== 'none' && clip.getAttribute('preload') !== 'metadata';
-				const direct = image ? { video: false, url } : drawn.length === 1 && reads && !shared(url) ? { video: true, url } : null;
+				const sharingAtMount = drawn.length > 1 || (drawn.length === 1 && shared(url));
+				const direct = image ? { video: false, url } : reads && !sharingAtMount ? { video: true, url } : null;
 				entry = { users: new Map([[signal, target]]), stop: new AbortController(), source: null, ready: Promise.resolve(), refresh: () => {} };
 				entries.set(url, entry);
-				entry.ready = prepare(entry, url, direct);
+				entry.ready = prepare(entry, url, direct, sharingAtMount);
 			} else {
 				entry.users.set(signal, target);
 				entry.refresh();
