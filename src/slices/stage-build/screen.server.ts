@@ -1,0 +1,51 @@
+import {
+	GENERATION_ROUTE, isJsonValue, sceneMetasOf, themeUrls,
+	type GenerationsJson, type SceneMetaJson, type ScreenSceneJson, type StageScreenJson
+} from './generation.wire.ts';
+import type { CheckPreview } from './ports.ts';
+import type { JsonValue } from './generation.values.ts';
+
+type Preview = { meta: SceneMetaJson; props: JsonValue; error: string | null };
+
+// 변형의 단독 미리보기가 틀려도 원본의 입력으로 비교할 수 있다. 두 쪽에 같은 멈춤점을 건다.
+function comparison(meta: SceneMetaJson, previews: Map<string, Preview>, check: CheckPreview): ScreenSceneJson['comparison'] {
+	if (meta.variantOf === null) return null;
+	const original = previews.get(meta.variantOf);
+	if (!original) return { ok: false, reason: `원본 장면 ${meta.variantOf}이 없다.` };
+	if (original.error) return { ok: false, reason: `원본 ${meta.variantOf}의 미리보기 오류. ${original.error}` };
+	const error = check(meta, original.props, original.meta.beats ?? []);
+	return error ? { ok: false, reason: `${meta.id}에 원본 내용을 적용할 수 없다. ${error}` } : { ok: true };
+}
+
+export function stageScreen(current: GenerationsJson, check: CheckPreview): StageScreenJson {
+	const generation = current.generation;
+	if (generation === null) return { generation: null, lastBuild: current.lastBuild };
+	const { id, player, scenes, themes } = generation.manifest;
+	const url = (path: string): string => `${GENERATION_ROUTE}/${id}/${path}`;
+	const previews = new Map<string, Preview>();
+	for (const meta of sceneMetasOf(current).scenes) {
+		const raw = scenes[meta.id]?.preview;
+		const props = isJsonValue(raw) ? raw : null;
+		const error = props === null || typeof props !== 'object' || Array.isArray(props)
+			? '미리보기 객체가 없다.'
+			: check(meta, props, meta.beats ?? []);
+		previews.set(meta.id, { meta, props, error });
+	}
+	const items: ScreenSceneJson[] = [];
+	for (const [scene, { meta, props, error }] of previews) {
+		const files = scenes[scene];
+		if (!files) throw new Error(`세대 목록에 장면 파일이 없다: ${scene}`);
+		items.push({
+			id: scene, name: meta.name, variantOf: meta.variantOf, beats: meta.beats,
+			js: url(files.js), css: files.css.map(url), preview: props, previewError: error,
+			comparison: comparison(meta, previews, check)
+		});
+	}
+	return {
+		generation: {
+			id, player: url(player.html), playerFiles: [player.js, ...player.css],
+			scenes: items, themes: themeUrls(themes, url)
+		},
+		lastBuild: current.lastBuild
+	};
+}

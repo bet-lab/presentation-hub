@@ -1,17 +1,19 @@
 // 경계. 배선이 넘긴 장면 메타 목록(JSON)을 읽는다. 꼴의 정본은 scene-kit 의 meta.ts 이고,
-// 이 슬라이스는 scene-kit 을 import할 수 없으므로 같은 꼴을 여기 다시 적는다. 펴기가 쓰는 것은 장면 id, beatDur, continuable 뿐이지만,
+// 이 슬라이스는 scene-kit 을 import할 수 없으므로 같은 꼴을 여기 다시 적는다. 펴기가 쓰는 것은 장면 id, beatDur, continuable, anchors 뿐이지만,
 // 만든 쪽과 판이 어긋난 것을 알아차리도록 모든 열쇠를 엄격하게 본다. 계약 시험(tests/contract/scene-meta.test.ts)이
 // 이 타입이 scene-kit 의 것과 같은지와, 빌더가 낸 목록을 이 parser 가 받는지 본다.
 import * as v from 'valibot';
 import { Continuable, NotContinuable, SceneMeta, SceneMetas } from './plan.model.ts';
 import { InvalidValue, Millis } from './progress.values.ts';
-import { SceneId } from './segment.values.ts';
+import { AnchorName, SceneId } from './segment.values.ts';
 
 /** 장면이 선언한 칸. 적지 않은 열쇠는 빠지지 않고 null·false 로 채워져 있다 */
 export type FieldJson =
 	| { kind: 'text'; label: string }
 	| { kind: 'media'; label: string; pixels: boolean }
 	| { kind: 'list'; item: FieldJson }
+	| { kind: 'beat'; label: string }
+	| { kind: 'variant'; label: string; tag: string; cases: Record<string, Record<string, FieldJson>> }
 	| { kind: 'number'; label: string; min: number | null; max: number | null; step: number | null }
 	| { kind: 'color'; label: string; options: string[] }
 	| { kind: 'select'; label: string; options: string[] };
@@ -40,18 +42,35 @@ const Finite = v.pipe(v.number(), v.finite());
 const Table = v.custom<Record<string, unknown>>((input) => typeof input === 'object' && input !== null && !Array.isArray(input));
 
 // 열쇠는 적힌 것만 받는다. 모르는 열쇠가 있으면 만든 쪽과 읽는 쪽의 판이 어긋난 것이다
+// record 는 constructor·prototype 열쇠를 잃을 수 있다. 표의 제 열쇠를 그대로 읽고 안쪽 선언도 엄격하게 본다.
+const Cases = v.custom<Record<string, Record<string, FieldJson>>>((raw) =>
+	v.is(Table, raw) && Object.keys(raw).length > 0 &&
+	Object.entries(raw).every(([key, fields]) =>
+		key !== '' && key !== '__proto__' && v.is(Table, fields) &&
+		Object.entries(fields).every(([name, field]) => name !== '__proto__' && v.is(FieldShape, field))
+	)
+);
+
 const FieldShape: v.GenericSchema<unknown> = v.variant('kind', [
 	v.strictObject({ kind: v.literal('text'), label: NonEmpty }),
 	v.strictObject({ kind: v.literal('media'), label: NonEmpty, pixels: v.boolean() }),
 	v.strictObject({ kind: v.literal('list'), item: v.lazy(() => FieldShape) }),
-	v.strictObject({
+	v.strictObject({ kind: v.literal('beat'), label: NonEmpty }),
+	v.pipe(
+		v.strictObject({ kind: v.literal('variant'), label: NonEmpty, tag: NonEmpty, cases: Cases }),
+		v.check(({ tag, cases }) => tag !== '__proto__' && Object.values(cases).every((fields) => !Object.hasOwn(fields, tag)))
+	),
+	v.pipe(v.strictObject({
 		kind: v.literal('number'),
 		label: NonEmpty,
 		min: v.nullable(Finite),
 		max: v.nullable(Finite),
 		step: v.nullable(v.pipe(Finite, v.gtValue(0)))
-	}),
-	v.strictObject({ kind: v.picklist(['color', 'select']), label: NonEmpty, options: v.array(NonEmpty) })
+	}), v.check(({ min, max }) => min === null || max === null || min <= max)),
+	v.strictObject({
+		kind: v.picklist(['color', 'select']), label: NonEmpty,
+		options: v.pipe(v.array(NonEmpty), v.minLength(1), v.check((items) => new Set(items).size === items.length))
+	})
 ]);
 
 const SceneMetaShape = v.strictObject({
@@ -87,10 +106,12 @@ export function readSceneMetas(data: unknown): SceneMetas {
 		for (const [name, field] of Object.entries(raw.fields)) {
 			if (!v.safeParse(FieldShape, field).success) throw bad(`장면 ${raw.id} 의 칸 ${JSON.stringify(name)}`);
 		}
+		if (new Set(raw.anchors).size !== raw.anchors.length) throw bad(`장면 ${raw.id} 의 anchors 에 같은 이름이 두 번 있다`);
 		return new SceneMeta(
 			must(SceneId.parse(raw.id), `장면 id ${JSON.stringify(raw.id)}`),
 			must(Millis.parse(raw.beatDur), `장면 ${raw.id} 의 beatDur`),
-			raw.continuable ? new Continuable() : new NotContinuable()
+			raw.continuable ? new Continuable() : new NotContinuable(),
+			raw.anchors.map((name) => must(AnchorName.parse(name), `장면 ${raw.id} 의 anchors`))
 		);
 	});
 	if (new Set(scenes.map((s) => s.id.text)).size !== scenes.length) throw bad('같은 장면 id 가 두 번 있다');

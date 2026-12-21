@@ -1,0 +1,125 @@
+/** 실제 Git이 고른 훅을 읽는다. 서버 쪽에는 훅을 실행하는 경로가 없다. */
+import { execFile } from 'node:child_process';
+import { createHash } from 'node:crypto';
+import { accessSync, closeSync, constants, fstatSync, lstatSync, openSync, readFileSync, readlinkSync, realpathSync } from 'node:fs';
+import { dirname, isAbsolute, join, resolve } from 'node:path';
+import { promisify } from 'node:util';
+
+const run = promisify(execFile);
+
+// 서버가 아닌 단독 진단·준비에서는 호출 시점의 환경을 쓴다. 서버에서는 값이 없는 경우도 시작 때 고정한다.
+let serverProof: string | undefined;
+
+/** 첫 Git 조회나 빌더 실행 전에 한 번 가져온다. 설정과 파일은 매번 이 값에 다시 대조한다. */
+export function isolateWriterHookProof(building: boolean): void {
+	if (!building) serverProof ??= process.env.HUB_WRITER_HOOK_PROOF ?? '';
+	delete process.env.HUB_WRITER_HOOK_PROOF;
+}
+
+/** 상속한 Git 경로·설정은 제외하고 실제 워크트리에 적용되는 설정은 읽는다. */
+export function writerEnvironment(): NodeJS.ProcessEnv {
+	const env = Object.fromEntries(Object.entries(process.env).filter(([key]) => !key.startsWith('GIT_') && key !== 'HUB_WRITER_HOOK_PROOF'));
+	return { ...env, GIT_OPTIONAL_LOCKS: '0', GIT_NO_LAZY_FETCH: '1', GIT_NO_REPLACE_OBJECTS: '1' };
+}
+
+export async function writerGit(root: string, ...args: string[]): Promise<string> {
+	const { stdout, stderr } = await run('git', ['-C', root, ...args], {
+		env: writerEnvironment(), encoding: 'buffer', timeout: 10_000
+	});
+	if (stderr.length) throw new Error('Git 판독 경고');
+	return new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(stdout);
+}
+
+type GlobalHook = { entry: string; origin: string; version: string };
+const custom = { message: '훅 경로가 하나의 전역 설정으로 확인되지 않습니다. core.hooksPath와 저장소별 전달 설정을 확인해 주세요.' };
+const registration = { message: 'Git 설정에 pre-commit 훅이 따로 등록되었거나 실행 설정이 바뀌었습니다.' };
+const unverified = { message: '전역 core.hooksPath의 pre-commit 전달을 확인하지 못했습니다. 관리자가 훅과 의존 파일을 검토하고 전달 진단 후 서버를 다시 시작해 주세요.' };
+
+/** null은 Git 기본 경로다. 별도의 전달 경로를 지정하는 설정도 전역 전달의 증거를 무효화한다. */
+export async function hookRoute(root: string): Promise<GlobalHook | { message: string } | null> {
+	const keys = (await writerGit(root, 'config', '--name-only', '--null', '--list')).split('\0');
+	if (keys.some((key) => /^hook\.pre-commit\./i.test(key))) return registration;
+	if (keys.some((key) => /^hook\..*\.event$/.test(key))) {
+		const events = await writerGit(root, 'config', '--null', '--get-regexp', '^hook\\..*\\.event$');
+		if (events.split('\0').some((row) => row.endsWith('\npre-commit'))) return registration;
+	}
+	if (!keys.includes('core.hookspath')) return null;
+	if (keys.some((key) => key !== 'core.hookspath' && key.endsWith('hookspath'))) return custom;
+	const paths = await writerGit(root, 'config', '--null', '--show-scope', '--show-origin', '--path', '--get-all', 'core.hooksPath');
+	const [scope, origin, dir, end, extra] = paths.split('\0');
+	if (scope !== 'global' || !origin.startsWith('file:') || !dir || !isAbsolute(dir) ||
+		resolve(dir) !== dir || /[\r\n]/.test(dir) || end !== '' || extra !== undefined) return custom;
+	const entry = join(dir, 'pre-commit');
+	if (await writerGit(root, 'rev-parse', '--git-path', 'hooks/pre-commit') !== entry + '\n') return custom;
+	return { entry, origin, version: await writerGit(root, '--version') };
+}
+
+/** 임시 폴더처럼 내용이 늘어나는 부모도 있다. 시각 대신 장치·inode·모드·소유자를 묶는다. */
+function location(path: string) {
+	const stat = lstatSync(path, { bigint: true });
+	if (stat.uid !== 0n && Number(stat.uid) !== process.getuid?.()) throw new Error('훅 경로의 소유자를 확인할 수 없습니다.');
+	if (stat.isDirectory() && (stat.mode & 0o022n) && !(stat.mode & 0o1000n)) throw new Error('공유 쓰기 경로입니다.');
+	return [path, String(stat.dev), String(stat.ino), String(stat.mode), String(stat.uid), String(stat.gid)];
+}
+
+function parents(path: string) {
+	if (!isAbsolute(path) || resolve(path) !== path || /[\r\n]/.test(path) || realpathSync.native(dirname(path)) !== dirname(path)) {
+		throw new Error('실제 경로가 아닙니다.');
+	}
+	const dirs = [];
+	for (let dir = dirname(path); ; dir = dirname(dir)) {
+		dirs.push(location(dir));
+		if (dir === dirname(dir)) return dirs;
+	}
+}
+
+/** 관리자가 지정한 일반 파일만 열고 경로 교체·다중 링크·실행 권한 변경도 구분한다. */
+function fingerprint(path: string) {
+	const dirs = parents(path);
+	const stat = lstatSync(path, { bigint: true });
+	if (!stat.isFile() || stat.nlink !== 1n || stat.size > 1024 * 1024 || (stat.mode & 0o022n)) throw new Error('신뢰할 수 없는 훅 파일입니다.');
+	const fd = openSync(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
+	try {
+		const opened = fstatSync(fd, { bigint: true });
+		if (stat.dev !== opened.dev || stat.ino !== opened.ino || stat.ctimeNs !== opened.ctimeNs) throw new Error('훅 파일이 바뀌었습니다.');
+		const digest = createHash('sha256').update(readFileSync(fd)).digest('hex');
+		return [dirs, location(path), String(stat.ctimeNs), digest];
+	} finally {
+		closeSync(fd);
+	}
+}
+
+/** 명시적으로 신뢰한 실행 파일과 전달 의존 파일을 서비스 환경에 고정한다. 설정 파일이나 콘텐츠에는 저장하지 않는다. */
+export function hookProof(route: GlobalHook, files: string[]): string {
+	const { entry } = route;
+	const dirs = parents(entry);
+	if (!files.length || files.length > 32 || realpathSync.native(entry) !== files[0]) {
+		throw new Error('전역 훅의 실제 경로가 다릅니다.');
+	}
+	const stat = lstatSync(entry, { bigint: true });
+	const link = stat.isSymbolicLink() ? readlinkSync(entry) : null;
+	if (link !== null && (isAbsolute(link) ? link : dirname(entry) + '/' + link) !== files[0]) throw new Error('간접 링크입니다.');
+	accessSync(entry, constants.X_OK);
+	const evidence = [1, process.getuid?.(), process.env.PATH, process.env.HOME, process.env.XDG_CONFIG_HOME,
+		route, dirs, location(entry), String(stat.ctimeNs), link, files.map(fingerprint)];
+	const digest = createHash('sha256').update(JSON.stringify(evidence)).digest('hex');
+	return Buffer.from(JSON.stringify([digest, ...files])).toString('base64url');
+}
+
+/** 진단 결과는 관리자가 공급한 서비스 설정이다. 요청·작업 트리에서 경로를 받아 파일을 읽지 않는다. */
+export async function writerHookPath(root: string, commonDir: string): Promise<string | { message: string }> {
+	const route = await hookRoute(root);
+	const proof = serverProof ?? process.env.HUB_WRITER_HOOK_PROOF;
+	if (!route) return proof ? unverified : join(commonDir, 'hooks/pre-commit');
+	if ('message' in route) return route;
+	if (!proof) return unverified;
+	try {
+		const value: unknown = JSON.parse(Buffer.from(proof, 'base64url').toString('utf8'));
+		if (Array.isArray(value) && value.every((item) => typeof item === 'string') && hookProof(route, value.slice(1)) === proof) {
+			return value[1];
+		}
+	} catch {
+		// 경로 또는 설정값, 훅 내용은 외부에 내보내지 않는다.
+	}
+	return unverified;
+}

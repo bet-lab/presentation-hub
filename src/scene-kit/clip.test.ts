@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { nextFrame } from '@presentation-hub/scene-kit';
+import { nextFrame } from './frame.ts';
 import { followClip } from './clip.ts';
 
 // 장면 시각을 따라가는 영상이 탐색 끝에 오류를 만났을 때. jsdom 은 영상을 읽지도 탐색하지도 않으므로, 영상 요소의 상태(읽은
@@ -64,6 +64,51 @@ afterEach(() => {
 	document.body.replaceChildren();
 });
 
+/** 첫 프레임을 기다리는 동안의 연결·해제 시점을 시험이 직접 정한다. */
+function loadingVideo(): HTMLVideoElement {
+	const video = stubVideo([]);
+	video.preload = 'auto';
+	Object.defineProperty(video, 'readyState', { value: HTMLMediaElement.HAVE_NOTHING });
+	return video;
+}
+
+it('같은 영상을 여는 동안에만 다음 연결을 미루고, 내려간 요소에는 뒤늦게 주소를 붙이지 않는다', async () => {
+	const videos = Array.from({ length: 3 }, loadingVideo);
+	const [first, second, gone] = videos.map((video) => followClip(video, 'same.mp4'));
+	expect(videos.map((video) => video.getAttribute('src'))).toEqual(['same.mp4', null, null]);
+	expect(videos.map((video) => video.dataset.phQueuedSrc)).toEqual([undefined, 'same.mp4', 'same.mp4']);
+	gone.stop();
+	expect(videos[2].dataset.phQueuedSrc).toBeUndefined();
+	first.stop();
+	await first.read;
+	expect(videos.map((video) => video.getAttribute('src'))).toEqual([null, 'same.mp4', null]);
+	expect(videos[1].dataset.phQueuedSrc).toBeUndefined();
+	Object.defineProperty(videos[1], 'error', { value: { code: 2 } });
+	videos[1].dispatchEvent(new Event('error'));
+	await expect(second.read).rejects.toThrow('영상을 읽지 못했다');
+	await gone.read;
+	second.stop();
+});
+
+it('첫 영상과 대기 중인 영상을 내려도 남은 두 요소의 첫 읽기가 겹치지 않는다', async () => {
+	const videos = Array.from({ length: 4 }, loadingVideo);
+	const [first, next, gone, last] = videos.map((video) => followClip(video, 'shared.mp4'));
+	const sources = () => videos.map((video) => video.getAttribute('src'));
+	gone.stop();
+	await gone.read;
+	expect(sources()).toEqual(['shared.mp4', null, null, null]);
+	first.stop();
+	await first.read;
+	expect(sources()).toEqual([null, 'shared.mp4', null, null]);
+	videos[1].dispatchEvent(new Event('loadeddata'));
+	await until(() => videos[3].hasAttribute('src'));
+	expect(sources()).toEqual([null, 'shared.mp4', null, 'shared.mp4']);
+	videos[3].dispatchEvent(new Event('loadeddata'));
+	await Promise.all([next.read, last.read]);
+	next.stop();
+	last.stop();
+});
+
 describe('followClip 의 follow', () => {
 	it('멈춘 자리로 탐색해 그 프레임을 보이면 끝난다', async () => {
 		const clip = followClip(stubVideo(seeks), '/media/clip.webm');
@@ -84,6 +129,20 @@ describe('followClip 의 follow', () => {
 		await until(() => seeks.length === 1);
 		seeks[0]?.fail();
 		await caught;
+		clip.stop();
+	});
+
+	it('재생 시각을 맞추다가 탐색 자체가 거절되어도 준비 약속으로 실패를 알린다', async () => {
+		const video = stubVideo(seeks);
+		const clip = followClip(video, '/media/clip.webm');
+		await clip.read;
+		await clip.follow(0, false);
+		Object.defineProperty(video, 'currentTime', {
+			get: () => 0,
+			set: () => { throw new DOMException('탐색 불가', 'InvalidStateError'); }
+		});
+		await expect(clip.follow(0.4, true)).rejects.toThrow('탐색 불가');
+		expect(video.paused).toBe(true);
 		clip.stop();
 	});
 
@@ -227,6 +286,24 @@ describe('멈춘 자리로 탐색한다', () => {
 	it('프레임 콜백은 탐색을 건 뒤에 건다', async () => {
 		const { fake } = await jumped(2);
 		expect(fake.log.slice(-3)).toEqual(['pause', 'seek 2', 'frame-callback']);
+	});
+
+	it('이동을 바꾸면 앞 탐색은 끝내고 새 자리의 프레임만 기다린다', async () => {
+		const fake = fakeVideo(4);
+		const clip = followClip(fake.video, 'clip.mp4');
+		const first = watch(clip.follow(2, false));
+		await passFrames(4);
+		const last = watch(clip.follow(1, false));
+		await passFrames(4);
+		expect(first.done).toBe(true);
+		fake.finishSeek();
+		fake.present(2);
+		await vi.advanceTimersByTimeAsync(0);
+		expect(last.done).toBe(false);
+		fake.present(1);
+		await vi.advanceTimersByTimeAsync(0);
+		expect(last.done).toBe(true);
+		clip.stop();
 	});
 
 	it('탐색 앞의 프레임이 나온 콜백은 버린다. 탐색이 끝나고 그 자리의 프레임이 나와야 끝난다', async () => {

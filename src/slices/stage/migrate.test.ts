@@ -14,6 +14,7 @@ const segment = (sceneVersion: number, props: JsonValue = { title: '옛 제목',
 	range: [0, 1],
 	enter: { kind: 'cut', dur: 0, ease: 'ease-in-out', params: null },
 	continueFrom: null,
+	morphCandidates: [],
 	warnings: []
 });
 

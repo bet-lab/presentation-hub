@@ -5,7 +5,16 @@ export type SceneListJson = {
 	scenes: { id: string; root: 'hub' | 'content'; dir: string; entry: 'svelte' | 'module'; preview: string | null }[];
 };
 
-export type ListScenesResult = { ok: true; list: SceneListJson } | { ok: false; errors: string[] };
+export type ListScenesResult = ({ ok: true; list: SceneListJson } | { ok: false; errors: { scene: string | null; message: string }[] }) & {
+	skipped: { root: 'hub' | 'content'; path: string; reason: string }[];
+};
+
+/** 지금 판의 장면 하나에 주어진 미리보기와 멈춤점을 적용해 덱 검사로 확인한다. */
+export type CheckPreview = (
+	scene: { id: string; version: number; [key: string]: JsonValue },
+	props: JsonValue,
+	beats: number[]
+) => string | null;
 
 /** 두 장면 뿌리를 훑어 장면 목록을 만든다. 빌더가 요청에서 읽은 뿌리를 넘긴다. */
 export type ListScenes = (roots: { hubScenes: string; contentScenes: string }) => Promise<ListScenesResult>;
@@ -90,4 +99,6 @@ export type ExpandThumbnail = (deck: JsonValue) => {
 	segments: { scene: string; sceneVersion: number; seed: number; props: JsonValue; range: [number, number] }[];
 	stops: { segment: number; progress: number; at: number; pageFrame: { page: number; source: string | null } | null }[];
 } | { errors: { message: string }[] };
-export type PreviewDeck = (id: string, version: number, preview: JsonValue) => { title: string; theme: string; [key: string]: JsonValue };
+/** 기본 멈춤점을 넣은 한 구간짜리 덱이다. 촬영은 도착 자리에서 한다. */
+export type PreviewDeck = (id: string, version: number, preview: JsonValue, beats?: readonly number[] | null) =>
+	{ title: string; theme: string; [key: string]: JsonValue };

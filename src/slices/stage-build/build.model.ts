@@ -104,13 +104,13 @@ export class InstallFailed {
 
 export class CompileFailed {
 	declare private readonly nominal: void;
-	constructor(readonly detail: Detail) {}
+	constructor(readonly detail: Detail, readonly scene?: SceneName) {}
 }
 
 /** 장면 목록이 거절됐다(겹친 id 등) */
 export class CatalogInvalid {
 	declare private readonly nominal: void;
-	constructor(readonly detail: Detail) {}
+	constructor(readonly detail: Detail, readonly scene?: SceneName) {}
 }
 
 export type Rejection =

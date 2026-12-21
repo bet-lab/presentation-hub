@@ -1,0 +1,110 @@
+{
+	"boxes": [
+		{
+			"kind": "text",
+			"x": 80,
+			"y": 57,
+			"width": 1120,
+			"height": 79,
+			"rotation": 0,
+			"appear": 0,
+			"text": "한 줄짜리 규칙, 끝없는 변화",
+			"font": "--font-heading",
+			"color": "--color-text-primary"
+		},
+		{
+			"kind": "text",
+			"x": 80,
+			"y": 155,
+			"width": 1120,
+			"height": 40,
+			"rotation": 0,
+			"appear": 0,
+			"text": "한 칸의 상태는 이웃에 달려 있다. 그 계산이 반복되며 격자에 무늬가 생긴다.",
+			"font": "--font-sans",
+			"color": "--color-text-secondary"
+		},
+		{
+			"kind": "shape",
+			"x": 87,
+			"y": 233,
+			"width": 736,
+			"height": 373,
+			"rotation": 2,
+			"appear": 0,
+			"shape": "rect",
+			"fill": "--color-accent-muted",
+			"stroke": "--color-accent-muted"
+		},
+		{
+			"kind": "image",
+			"x": 80,
+			"y": 223,
+			"width": 742,
+			"height": 373,
+			"rotation": 0,
+			"appear": 0,
+			"src": "media:9a04f0d0027a98b9717c5a27a61fdf16320f3ee550c3dbeb093bc268de8a73dc",
+			"alt": "왼쪽은 줄무늬, 오른쪽은 불규칙한 파란 삼각형 무늬"
+		},
+		{
+			"kind": "text",
+			"x": 80,
+			"y": 625,
+			"width": 705,
+			"height": 36,
+			"rotation": 0,
+			"appear": 1,
+			"text": "규칙 30은 왼쪽에 줄무늬, 오른쪽에 불규칙한 무늬를 만든다.",
+			"font": "--font-sans",
+			"color": "--color-text-secondary"
+		},
+		{
+			"kind": "text",
+			"x": 854,
+			"y": 231,
+			"width": 337,
+			"height": 38,
+			"rotation": 0,
+			"appear": 2,
+			"text": "생명 게임의 2차원 격자",
+			"font": "--font-sans",
+			"color": "--color-text-primary"
+		},
+		{
+			"kind": "shape",
+			"x": 794,
+			"y": 410,
+			"width": 382,
+			"height": 220,
+			"rotation": -2,
+			"appear": 2,
+			"shape": "rect",
+			"fill": "--color-accent-light",
+			"stroke": "--color-accent-muted"
+		},
+		{
+			"kind": "video",
+			"x": 804,
+			"y": 415,
+			"width": 366,
+			"height": 206,
+			"rotation": 0,
+			"appear": 2,
+			"src": "media:bac39c3ff3e1ab9c6f2502e18d691c2cc9ab8eecb92289d23458a8eae15ef449",
+			"alt": "생명 게임에서 파란 세포가 이웃 조건에 따라 켜지고 꺼지는 모습"
+		},
+		{
+			"kind": "text",
+			"x": 854,
+			"y": 279,
+			"width": 337,
+			"height": 76,
+			"rotation": 0,
+			"appear": 3,
+			"text": "위아래 이웃도 살피면서\n평면의 무늬가 바뀐다.",
+			"font": "--font-sans",
+			"color": "--color-text-primary"
+		}
+	]
+}

@@ -6,4 +6,4 @@ export type { BeatJson, DeckJson, JsonObject, JsonValue, SegmentJson, Transition
 export type { DeckListJson } from './list.wire.ts';
 export type { FieldJson, SceneMetaJson, SceneMetaListJson } from './ports.ts';
 export { presenterDeck, type PresenterDeckJson, type PresenterStopJson } from './presenter-notes.server.ts';
-export { deckSourcePaths, listDecks, openDeck, type OpenDeckJson } from './read.server.ts';
+export { checkPreview, deckSourcePaths, listDecks, openDeck, type OpenDeckJson } from './read.server.ts';
