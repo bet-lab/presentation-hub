@@ -39,7 +39,7 @@ export function distinctPaths(names: Iterable<string>): boolean {
 }
 
 /** 조상 하나씩 확인한다. 새 폴더가 필요하면 확인한 마지막 폴더 바로 아래에만 만든다. */
-function locate(site: Checkout, path: WritePath, create: boolean): string | null {
+export function locate(site: Checkout, path: WritePath, create: boolean): string | null {
 	const parts = path.text.split('/');
 	const leaf = parts.pop();
 	if (!leaf) throw new Error('파일 이름이 없습니다.');
@@ -150,31 +150,4 @@ export function publishFile(
 		closeSync(fd);
 		if (!published) unlinkSync(temporary);
 	}
-}
-
-/** 확인한 차이 하나만 복구한다. 마지막 비교에서 달라졌으면 현재 파일을 남긴다. */
-export function restoreFile(site: Checkout, current: FileChange, target: Image): boolean {
-	const path = WritePath.parse(current.path);
-	if (!path) return false;
-	const unchanged = (): boolean => {
-		const now = readDisk(site, path);
-		if (now === unsafe) return false;
-		if (now === null) return current.bytes === null;
-		return current.bytes !== null && now.mode === current.mode && Buffer.from(now.bytes).equals(current.bytes);
-	};
-	checkAnchor(site);
-	if (!unchanged()) return false;
-	const file = locate(site, path, target !== null);
-	if (!file) return false;
-	if (target) {
-		// 기존 파일의 읽기·쓰기 권한은 유지하고 Git이 아는 실행 비트만 맞춘다.
-		const prior = lstatSync(file, { throwIfNoEntry: false })?.mode;
-		const access = prior === undefined ? 0o666 & ~process.umask() : prior & 0o666;
-		const execute = prior !== undefined && (prior & 0o100) ? prior & 0o111 : ((access & 0o444) >> 2) | 0o100;
-		const mode = target.mode === '100755' ? access | execute : access;
-		return publishFile(site, file, target.bytes, mode, unchanged);
-	}
-	if (!unchanged()) return false;
-	unlinkSync(file);
-	return true;
 }
