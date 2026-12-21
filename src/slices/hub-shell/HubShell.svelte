@@ -16,7 +16,8 @@
 	import ShellKeys from './ShellKeys.svelte';
 	import { ModifierKeyLabel, shortcutsOf } from './shortcuts.values.ts';
 	import Sidebar from './Sidebar.svelte';
-	import { paletteScenesOf, type ShellGenerationJson } from './shell-generation.wire.ts';
+	import { shareGeneration } from './first-generation.svelte.ts';
+	import { paletteScenesOf, type LayoutGeneration } from './shell-generation.wire.ts';
 	import type { ShellSettingsJson } from './shell-settings.wire.ts';
 	import type { ShellWorkspaceJson } from './shell-workspace.wire.ts';
 	import { SidebarWidth } from './sidebar-width.values.ts';
@@ -31,14 +32,15 @@
 		/** 서버가 쿠키에서 읽은 사이드바의 펼침과 너비 */
 		settings: ShellSettingsJson;
 		/** 지금 세대의 테마 오류와 장면. 페이지 화면이 새 세대 알림에 레이아웃을 다시 읽으면 새로워진다 */
-		generation: ShellGenerationJson;
+		generation: LayoutGeneration;
 		/** 작업 공간 화면이면 그 작업 공간, 라이브 화면이면 null 이다. 작업 공간 화면에서는 틀 안의 링크가 모두 그 작업 공간 안을 가리킨다 */
 		workspace: ShellWorkspaceJson | null;
 		children: Snippet;
 	} = $props();
 
 	const current = $derived(pageAt(page.route.id));
-	const scenes = $derived(paletteScenesOf(generation));
+	const summary = shareGeneration(() => generation);
+	const scenes = $derived(summary.current ? paletteScenesOf(summary.current) : []);
 
 	let review: WriteReview | undefined = $state();
 	let reviewAction = $state<string | null>(null);
@@ -80,13 +82,13 @@
 	<ShellKeys {current} bind:paletteOpen bind:tableOpen />
 	<Sidebar {current} {workspace} {modifier} bind:width bind:resizing onfind={() => (paletteOpen = true)} />
 	<SidebarPart.Inset bind:ref={main} tabindex={-1} class="min-w-0">
-		<Header title={current?.label ?? ''} {workspace} themeErrors={generation.themeErrors} {reviewAction} onreview={() => void review?.openFromSync()} onfallback={() => main?.focus()} />
+		<Header title={current?.label ?? ''} {workspace} themeErrors={summary.current?.themeErrors ?? []} {reviewAction} onreview={() => void review?.openFromSync()} onfallback={() => main?.focus()} />
 		{#if workspace === null}
 			<WriteReview bind:this={review} bind:reviewAction focusMain={() => main?.focus()} />
 		{/if}
 		{@render children()}
 	</SidebarPart.Inset>
+	<CommandPalette bind:open={paletteOpen} {scenes} {workspace} />
 </SidebarPart.Provider>
 
-<CommandPalette bind:open={paletteOpen} {scenes} {workspace} />
 <ShortcutTable bind:open={tableOpen} shortcuts={shortcutsOf(current)} {modifier} />

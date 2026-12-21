@@ -8,12 +8,12 @@
 	import { capture, mediaUrl, pageNumber, recording, sceneImage, type SceneSource } from './pictures.client.ts';
 	import { label } from './readings.client.ts';
 
-	let { item, piece, choose, copy, source, api, revision }: {
-		item: LibraryItemJson; piece?: string; choose: (value: string) => void;
+	let { item, piece, sheetNumber, choose, copy, source, api, revision }: {
+		item: LibraryItemJson; piece?: string; sheetNumber: string | null; choose: (value: string, page?: number) => void;
 		copy: (target: { item: string; piece?: string }) => void; source: SceneSource; api: string; revision: number;
 	} = $props();
 	const deck = $derived(item.kind === 'deck' ? item.detail : undefined);
-	const page = $derived(pageNumber(item, piece));
+	const page = $derived(pageNumber(item, piece, sheetNumber));
 	const sheet = $derived(deck?.pages[page - 1]);
 	const pieces = $derived(itemPieces(item).filter((name) => item.kind !== 'deck' || !name.startsWith('page-')));
 	const selected = $derived(piece && pieces.includes(piece) ? piece : pieces[0]);
@@ -21,8 +21,10 @@
 	let captureIndex = $state(0);
 	const images = $derived(item.kind === 'site' || item.kind === 'effect' ? item.detail?.captures ?? [] : []);
 	const video = $derived(recording(item));
-	const picture = $derived(mediaUrl(images[captureIndex]) ?? capture(item, piece));
-	const scene = $derived(sceneImage(item, source));
+	let still = $state(false);
+	const picture = $derived(mediaUrl(sheet?.image ?? images[captureIndex]) ?? capture(item, piece));
+	// 타일이 장면에서 왔더라도 쪽과 여러 캡처 중에서 고른 그림을 썸네일로 가리지 않는다.
+	const scene = $derived(sheet || images.length > 1 ? undefined : sceneImage(item, source));
 	const overlayUrl = $derived(overlay ? mediaUrl(sheet?.overlay) : undefined);
 </script>
 
@@ -32,13 +34,16 @@
 			<iframe sandbox="allow-scripts" title={item.title} class="aspect-video w-full border border-border bg-canvas"
 				src={`${api}/taste/${item.id.slice('taste-'.length)}/index.html`}></iframe>
 		{/key}
-	{:else if video}
+	{:else if video && !still}
 		{#key video}<Recording src={video} poster={scene ?? picture} title={item.title} />{/key}
 	{:else}
-		<LibraryPicture src={overlayUrl ?? scene} fallback={picture}
+		<LibraryPicture src={overlayUrl ?? (still ? undefined : scene)} fallback={overlayUrl ? undefined : picture}
 			alt={sheet ? `${item.title} ${page}쪽${overlayUrl ? ' 확인 그림' : ''}` : item.title} contain />
 	{/if}
-	{#if !video && images.length > 1}
+	{#if video && images.length}
+		<Button variant="outline" aria-pressed={still} onclick={() => still = !still}>{still ? '영상 보기' : '캡처 보기'}</Button>
+	{/if}
+	{#if (!video || still) && images.length > 1}
 		<div class="flex flex-wrap gap-1" role="group" aria-label="캡처 선택">
 			{#each images as ref, index (index + ref)}
 				<Button size="sm" variant={captureIndex === index ? 'secondary' : 'ghost'}
@@ -67,7 +72,7 @@
 		{#if pieces.length}
 			<label class="flex min-w-0 items-center gap-2 text-muted-foreground">조각
 				<select class="h-7 min-w-0 rounded-md border border-input bg-background px-2 text-foreground focus-visible:ring-2 focus-visible:ring-ring"
-					value={selected} onchange={(event) => choose(event.currentTarget.value)}>
+					aria-label="조각" value={selected} onchange={(event) => choose(event.currentTarget.value, deck && page > 1 ? page : undefined)}>
 					{#each pieces as option (option)}
 						<option value={option}>{item.kind === 'deck' ? label(option) : option}</option>
 					{/each}

@@ -5,19 +5,20 @@
 	import XIcon from '@lucide/svelte/icons/x';
 	import { Button } from '$hub-ui/ui/button/index.ts';
 	import type Library from './Library.svelte';
-	import { LibrarySession } from './library.svelte.ts';
+	import { librarySession } from './library.svelte.ts';
+	import { panelEscape } from './keyboard.client.ts';
 	import { builtGeneration } from './screen.wire.ts';
 	import { tiles, marking, type Tile } from './browser.client.ts';
 	import { readFilters, matches, kinds, emptyText } from './filters.client.ts';
-	import { capture, sceneImage } from './pictures.client.ts';
+	import { capture, sceneImage, tilePiece } from './pictures.client.ts';
 	import LibraryDetail from './LibraryDetail.svelte';
 	import LibraryPicture from './LibraryPicture.svelte';
 	import Filters from './Filters.svelte';
 	import Judgment from './Judgment.svelte';
 	import SaveNotice from './SaveNotice.svelte';
 
-	let { query: search, move, generation, readers, api, eventsUrl, refresh, GroupView, Row }: ComponentProps<typeof Library> = $props();
-	const session = untrack(() => new LibrarySession(api, readers));
+	let { query: search, move, generation, pending, readers, api, eventsUrl, refresh, GroupView, Row }: ComponentProps<typeof Library> = $props();
+	const session = untrack(() => librarySession(api, readers));
 	const data = $derived(session.catalog);
 	const query = $derived(new SvelteURLSearchParams(search));
 	const filters = $derived(readFilters(query));
@@ -37,13 +38,21 @@
 	let returnKey: string | undefined;
 	let revision = $state(0);
 	let disconnected = $state(false);
-	const source = $derived({ ...generation, prefix: eventsUrl.slice(0, eventsUrl.lastIndexOf('/')), revision });
+	let latestBuild = $state<string>();
+	const source = $derived({ id: generation?.id ?? null, scenes: generation?.scenes ?? [], prefix: eventsUrl.slice(0, eventsUrl.lastIndexOf('/')), revision });
 	const focusKey = $derived(visible.find((entry) => entry.key === focused)?.key ??
 		visible.find((entry) => entry.key === selected?.key)?.key ?? visible[0]?.key);
 
 	$effect(() => {
 		const id = selectedId;
-		if (id) untrack(() => session.open(id));
+		untrack(() => session.open(id));
+	});
+
+	// 첫 인사와 요약이 어느 쪽부터 와도 한 번만 비교한다. 빌드가 끝나기 전에는 빈 세대로 여기지 않는다.
+	$effect(() => {
+		if (!latestBuild || pending) return;
+		if (latestBuild !== generation?.id) void refresh();
+		latestBuild = undefined;
 	});
 
 	onMount(() => {
@@ -63,9 +72,9 @@
 		events.addEventListener('build', (event: MessageEvent<string>) => {
 			const latest = builtGeneration(event.data);
 			if (!latest) return;
-			if (latest !== generation.id) void refresh();
-			else if (greeted) revision++;
-			if (greeted || latest !== generation.id) reload();
+			latestBuild = latest;
+			if (greeted && latest === generation?.id) revision++;
+			if (greeted || (!pending && latest !== generation?.id)) reload();
 			greeted = true;
 		});
 		return () => { events.close(); session.stop(); };
@@ -84,19 +93,20 @@
 
 	/** 크기 변경은 크게 보기를 닫지 않는다. */
 	function filter(name: string, value: string | null) {
-		return update(name === 'dense' ? { dense: value } : { [name]: value, item: null, piece: null, member: null });
+		return update(name === 'dense' ? { dense: value } : { [name]: value, item: null, piece: null, sheet: null, member: null });
 	}
 
 	/** 목록을 다시 그려도 같은 항목의 같은 자리에 돌아간다. */
 	function tile(key?: string) {
-		return Array.from(grid?.querySelectorAll<HTMLButtonElement>('button') ?? []).find((button) => button.dataset.key === key);
+		return Array.from(grid?.querySelectorAll<HTMLButtonElement>('button[data-entry]') ?? [])
+			.find((button) => (button.dataset.key ?? button.dataset.entry) === key);
 	}
 
 	/** 좁은 화면에서는 한 열에 이어지는 상세로 초점을 보낸다. */
 	async function open(entry: Tile, fromGrid = false) {
 		if (fromGrid) returnKey = entry.key;
 		focused = entry.key;
-		await update({ item: entry.item.id, piece: entry.piece ?? null, member: entry.member?.toString() ?? null });
+		await update({ item: entry.item.id, piece: entry.piece ?? null, sheet: null, member: entry.member?.toString() ?? null });
 		await tick();
 		if (fromGrid && matchMedia('(width < 64rem)').matches) {
 			panel?.focus({ preventScroll: true });
@@ -109,7 +119,7 @@
 	async function close() {
 		const key = returnKey ?? selected?.key;
 		returnKey = undefined;
-		await update({ item: null, piece: null, member: null });
+		await update({ item: null, piece: null, sheet: null, member: null });
 		await tick();
 		(tile(key) ?? tile(focusKey) ?? document.getElementById('library-search'))?.focus();
 	}
@@ -127,10 +137,7 @@
 
 	/** 상위 대화창, 입력과 한글 조합이 먼저 키를 받는다. */
 	function escape(event: KeyboardEvent) {
-		if (event.key !== 'Escape' || !selected || event.isComposing || event.defaultPrevented ||
-			document.querySelector('[role="dialog"], [role="alertdialog"], [role="menu"]') ||
-			!(event.target instanceof Element && event.target.closest('[data-library]')) ||
-			event.target.closest('input, textarea, select, [contenteditable]')) return;
+		if (!selected || !panelEscape(event)) return;
 		event.preventDefault();
 		void close();
 	}
@@ -172,12 +179,17 @@
 	{/if}
 {/snippet}
 
-<div class="min-w-0 space-y-4 p-4 wrap-anywhere break-keep md:p-6" data-library>
+<div class="min-w-0 space-y-4 p-4 wrap-anywhere break-keep md:p-6 [&_button]:transition-none" data-library>
 	{#if session.error}
 		<p role="alert">{session.error} <Button variant="outline" onclick={() => session.refresh()}>다시 읽기</Button></p>
 	{/if}
 	{#if disconnected}
 		<p role="alert">변경 알림이 끊겼습니다. 화면을 다시 열면 알림을 받을 수 있습니다.</p>
+	{/if}
+	{#if pending}
+		<p role="status" class="text-muted-foreground">장면을 준비하고 있습니다.</p>
+	{:else if !generation}
+		<p role="alert">장면 정보를 읽지 못했습니다. <Button variant="outline" onclick={refresh}>장면 다시 읽기</Button></p>
 	{/if}
 	<Filters {filters} {tags} change={filter} />
 	{#if data}
@@ -194,15 +206,15 @@
 							{@const item = entry.item}
 							{@const editor = session.items.get(item.id)}
 							{@const mark = marking(editor?.base?.value ?? item, editor?.draft ?? null)}
-							<button type="button" data-entry={item.id} data-key={entry.key} tabindex={entry.key === focusKey ? 0 : -1}
+							<button type="button" data-entry={item.id} data-key={entry.member ? entry.key : undefined} tabindex={entry.key === focusKey ? 0 : -1}
 								aria-pressed={selected?.key === entry.key} onfocus={() => focused = entry.key}
 								onkeydown={(event) => navigate(event, index)} onclick={() => open(entry, true)}
-								class="min-w-0 overflow-hidden border border-border bg-card text-left hover:bg-muted aria-pressed:border-selected focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring">
+								class="flex min-w-0 flex-col overflow-hidden border border-border bg-card text-left hover:bg-muted aria-pressed:border-selected focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring">
 								<LibraryPicture src={sceneImage(item, source)} fallback={capture(item, entry.piece)} alt="" />
-								<span class="grid gap-0.5 px-3 py-2">
+								<span class="grid w-full min-w-0 gap-0.5 px-3 py-2">
 									<span class="text-muted-foreground">{[kinds[item.kind], item.tags[0]].filter(Boolean).join(' · ')}</span>
 									<span class="font-semibold">{item.title}</span>
-									{#if entry.piece}<span class="text-muted-foreground">{entry.piece}</span>{/if}
+									{#if entry.piece}<span class="text-muted-foreground">{tilePiece(item, entry.piece)}</span>{/if}
 									{#if mark.like !== null || mark.favorite}
 										<span class="text-muted-foreground">{[mark.like === null ? '' : mark.like ? '좋아요' : '싫어요', mark.favorite ? '즐겨찾기' : ''].filter(Boolean).join(' · ')}</span>
 									{/if}
@@ -237,7 +249,7 @@
 					{#if selected.note}<p>{selected.note}</p>{/if}
 					{#key item.id}
 						<LibraryDetail {item} {piece} {source} {api} revision={session.revision} {copy}
-							choose={(value) => update({ piece: value })} />
+							sheetNumber={query.get('sheet')} choose={(value, page) => update({ piece: value, sheet: page?.toString() ?? null })} />
 					{/key}
 					{#if editor}
 						{#key editor}<Judgment {item} {editor} reasons={data.reasons} />{/key}
@@ -248,7 +260,8 @@
 			{/if}
 		</div>
 	{:else if !session.error}
-		<div class="library-grid grid gap-3" aria-label="참고 목록을 불러오는 중" role="status">
+		<p role="status" class="text-muted-foreground">참고 목록을 불러오는 중입니다. 쓰기 권한을 확인할 때까지 읽기 전용입니다.</p>
+		<div class="library-grid grid gap-3" aria-hidden="true">
 			{#each [1, 2, 3, 4] as slot (slot)}<div class="aspect-video bg-canvas"></div>{/each}
 		</div>
 	{/if}
