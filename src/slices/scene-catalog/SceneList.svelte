@@ -54,6 +54,7 @@
 	} = $props();
 
 	const AUTHORING_GUIDE = 'https://github.com/bet-lab/presentation-hub/blob/main/skills/authoring-scenes/SKILL.md';
+	const PREVIEW_FALLBACK_MS = 15_000;
 	const listId = $props.id();
 
 	let live = $state<ScreenBuildJson | null>(null);
@@ -151,6 +152,10 @@
 	onMount(() => {
 		// 서버가 그린 단추를 너무 일찍 눌러 선택을 잃지 않게 한다.
 		interactive = true;
+		// 플레이어 문서 자체를 받지 못하면 실패 응답도 오지 않는다. 그때도 목록으로 다른 장면을 찾을 수 있게 한다.
+		const fallback = window.setTimeout(() => {
+			picturesEnabled = true;
+		}, PREVIEW_FALLBACK_MS);
 		// 하이드레이션 전에 플레이어 문서가 이미 다 읽혔으면 load 이벤트를 놓쳤다
 		notePlayerDocument();
 
@@ -158,6 +163,7 @@
 			if (event.source !== frame?.contentWindow || event.origin !== location.origin) return;
 			const reply = readPlayerReply(event.data);
 			if (reply === null || reply.seq !== sent) return;
+			window.clearTimeout(fallback);
 			picturesEnabled = true;
 			if (reply.type === 'mounted') {
 				mounted = reply.scene;
@@ -168,7 +174,10 @@
 			}
 		};
 		addEventListener('message', onMessage);
-		return () => removeEventListener('message', onMessage);
+		return () => {
+			window.clearTimeout(fallback);
+			removeEventListener('message', onMessage);
+		};
 	});
 </script>
 

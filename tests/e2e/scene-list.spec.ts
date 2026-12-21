@@ -71,14 +71,19 @@ test('/scenes/ 에 허브의 기본 장면 여덟과 sample-card 가 보이고, 
 
 for (const fail of [false, true]) {
 	test(`첫 장면을 ${fail ? '올리지 못해도' : '올리면'} 무대의 첫 응답 뒤에 목록 그림을 청한다`, async ({ page }) => {
-		// 장면 모듈을 붙들어 무대가 첫 응답을 보내기 전의 상태를 두 엔진에서 확인한다.
+		// 테마와 글꼴까지 읽고도 장면 스타일을 기다리는 동안에는 목록 그림이 연결을 차지하지 않는다.
 		const pending = Promise.withResolvers<Route>();
-		await page.route('**/g/*/scenes/big-number-*.js', (route) => pending.resolve(route));
+		await page.route('**/g/*/assets/big-number-*.css', (route) => pending.resolve(route));
+		const pictures: string[] = [];
+		page.on('request', (request) => {
+			if (new URL(request.url()).pathname.endsWith('/thumbnail')) pictures.push(request.url());
+		});
 		await page.goto('/scenes/');
 		const route = await pending.promise;
 		const items = page.getByTestId('scene-item');
 		try {
 			await expect(items.first()).toBeEnabled();
+			expect(pictures).toEqual([]);
 			expect(await items.locator('img').count()).toBe(0);
 		} finally {
 			if (fail) await route.abort();
@@ -89,6 +94,16 @@ for (const fail of [false, true]) {
 		await expect(items.locator('img')).toHaveCount(9);
 	});
 }
+
+test('플레이어 문서를 받지 못해도 목록 그림은 15초 뒤에 청한다', async ({ page }) => {
+	await page.clock.install();
+	await page.route('**/g/*/player.html', (route) => route.abort());
+	await page.goto('/scenes/');
+	const items = page.getByTestId('scene-item');
+	await expect(items.first()).toBeEnabled();
+	await page.clock.fastForward(15_000);
+	await expect(items.locator('img')).toHaveCount(9);
+});
 
 test('장면 그림 하나가 실패해도 그 단추로 같은 무대에 장면을 올린다', async ({ page }) => {
 	await page.route('**/scenes/*/thumbnail*', (route) =>
