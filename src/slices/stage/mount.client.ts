@@ -73,6 +73,12 @@ export function createStageFrame(
 	theme: ThemeName | NoTheme
 ): StageFrame {
 	const doc = root.ownerDocument;
+	// 플레이어 문서 자체가 무대의 고정된 창이다. 절대 위치의 무대를 이 안에서만 자른다.
+	// overflow: hidden은 창 밖 단추가 초점을 받을 때 안쪽을 스크롤하므로 clip을 쓴다.
+	if (root === doc.body && (typeof __PH_PUSH__ === 'undefined' || __PH_PUSH__)) {
+		root.style.position = 'relative';
+		root.style.overflow = 'clip';
+	}
 	const stage = doc.createElement('div');
 	stage.className = 'ph-stage';
 	stage.style.position = 'absolute';
@@ -91,17 +97,46 @@ export function createStageFrame(
 	target.style.height = '100%';
 	if (theme instanceof ThemeName) target.dataset.theme = theme.text;
 	stage.append(target);
-	// 창 맞춤과 전환을 따로 기억한다. 창을 다시 맞출 때도 이동·확대는 논리 좌표 그대로다.
-	let placement = '';
-	let motion = '';
+	// 창을 다시 맞추면 같은 진행도에서 새 기기 픽셀 격자에 맞춰 다시 그린다.
+	let placed: ReturnType<typeof fitCanvas> | undefined;
+	let ratio = PixelRatio.one();
+	let layer: EnteringLayer | LeavingLayer | null = null;
+	let transform = '';
+	const position = (): void => {
+		if (!placed) return;
+		const { offset, scale } = placed;
+		let next = `translate(${offset.x}px, ${offset.y}px) scale(${scale.value})`;
+		let clip = '';
+		if ((typeof __PH_PUSH__ === 'undefined' || __PH_PUSH__) && layer?.motion instanceof Fraction) {
+			// 두 이동량을 따로 반올림하면 폭이 소수 기기 픽셀일 때 틈이 난다. 양쪽 모두 같은 이음선의 화면 좌표를 쓴다.
+			const leaving = layer instanceof LeavingLayer;
+			const edge = canvas.width * (leaving ? 1 - layer.motion.value : layer.motion.value);
+			const pixel = Math.round((offset.x + edge * scale.value) * ratio.value);
+			const aligned = (pixel / ratio.value - offset.x) / scale.value;
+			const seam = edge === 0 || edge === canvas.width ? edge : Math.max(0, Math.min(canvas.width, aligned));
+			const distance = leaving ? canvas.width - seam : seam;
+			next += ` translateX(${leaving ? -distance : distance}px)`;
+			clip = leaving ? `inset(0 0 0 ${distance}px)` : `inset(0 ${distance}px 0 0)`;
+		}
+		if ((typeof __PH_ZOOM__ === 'undefined' || __PH_ZOOM__) && layer?.motion instanceof Scale) {
+			const zoom = layer.motion.value;
+			const gap = (1 - zoom) / 2;
+			next += ` translate(${canvas.width * gap}px, ${canvas.height * gap}px) scale(${zoom})`;
+		}
+		if (transform !== next) {
+			transform = next;
+			stage.style.transform = transform;
+			stage.style.clipPath = clip;
+		}
+	};
 	const fit = (): void => {
 		const size = ViewSize.parse(view.innerWidth, view.innerHeight);
 		if (size instanceof InvalidViewSize) return;
 		// 비율은 맞출 때마다 읽는다. 창을 다른 화면으로 옮기거나 확대하면 resize 와 함께 바뀐다
-		const ratio = PixelRatio.parse(view.devicePixelRatio);
-		const placed = fitCanvas(canvas, size, ratio instanceof InvalidPixelRatio ? PixelRatio.one() : ratio);
-		placement = `translate(${placed.offset.x}px, ${placed.offset.y}px) scale(${placed.scale.value})`;
-		stage.style.transform = placement + motion;
+		const parsed = PixelRatio.parse(view.devicePixelRatio);
+		ratio = parsed instanceof InvalidPixelRatio ? PixelRatio.one() : parsed;
+		placed = fitCanvas(canvas, size, ratio);
+		position();
 	};
 	let hidden = false;
 	// inert는 초점과 입력만 막는다. 숨기는 순간의 재생과 뒤늦은 autoplay도 멈춘다.
@@ -115,26 +150,8 @@ export function createStageFrame(
 			for (const video of target.querySelectorAll('video')) if (!video.paused) video.pause();
 		}
 		hidden = idle;
-		const layer = shown instanceof EnteringLayer || shown instanceof LeavingLayer ? shown : null;
-		let next = '';
-		let clip = '';
-		if ((typeof __PH_PUSH__ === 'undefined' || __PH_PUSH__) && layer?.motion instanceof Fraction) {
-			const distance = canvas.width * layer.motion.value;
-			const leaving = layer instanceof LeavingLayer;
-			next = ` translateX(${leaving ? -distance : distance}px)`;
-			// 옮긴 층의 바깥쪽만 자른다. 무대의 불투명한 바탕도 창의 여백으로 나오지 않는다.
-			clip = leaving ? `inset(0 0 0 ${distance}px)` : `inset(0 ${distance}px 0 0)`;
-		}
-		if ((typeof __PH_ZOOM__ === 'undefined' || __PH_ZOOM__) && layer?.motion instanceof Scale) {
-			const scale = layer.motion.value;
-			const gap = (1 - scale) / 2;
-			next = ` translate(${canvas.width * gap}px, ${canvas.height * gap}px) scale(${scale})`;
-		}
-		if (motion !== next) {
-			motion = next;
-			stage.style.transform = placement + motion;
-			stage.style.clipPath = clip;
-		}
+		layer = shown instanceof EnteringLayer || shown instanceof LeavingLayer ? shown : null;
+		position();
 		// 불투명도는 소수 셋째 자리까지 건다. 다 보이면(1) 걸지 않는다
 		const opacity = shown instanceof Hidden ? 0 : layer === null ? 1 : Math.round(layer.opacity.value * 1000) / 1000;
 		stage.style.opacity = opacity === 1 ? '' : String(opacity);
