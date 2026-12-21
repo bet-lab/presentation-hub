@@ -3,7 +3,7 @@ import { join, sep } from 'node:path';
 import { resolveLinkInsideSync } from '../../platform/resolve-link.server.ts';
 import { ContentPackageFile, TrackedPath } from './generation.values.ts';
 import type { BuildRequestJson, SourcePinJson } from './generation.wire.ts';
-import { readSource, SourceChanged, scenePathKey, sourceLinkTarget, sourceStamp } from './scene-source.server.ts';
+import { readSource, scenePathKey, sourceLinkTarget, sourceStamp } from './scene-source.server.ts';
 import { themeLinks } from './theme-links-watch.server.ts';
 import type { WatchChangeJson } from './watch.server.ts';
 
@@ -91,8 +91,8 @@ export async function readLiveSource(path: string, follow = false) {
 	try {
 		return await readSource(path, follow);
 	} catch (cause) {
-		if (cause instanceof SourceChanged || (cause instanceof Error && 'code' in cause &&
-			(cause.code === 'ENOENT' || cause.code === 'ENOTDIR' || cause.code === 'ELOOP'))) return null;
+		if (cause instanceof Error && 'code' in cause &&
+			(cause.code === 'ENOENT' || cause.code === 'ENOTDIR' || cause.code === 'ELOOP' || cause.code === 'ESTALE')) return null;
 		throw cause;
 	}
 }

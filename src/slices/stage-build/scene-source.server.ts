@@ -173,7 +173,8 @@ async function optionalPath(path: string) {
 export const sourceStamp = (file: BigIntStats): string =>
 	[file.dev, file.ino, file.mode, file.size, file.mtimeNs, file.ctimeNs].join(':');
 
-export class SourceChanged extends Error {}
+// 파일을 여는 동안 교체가 확인된 경우도 파일 시스템의 오래된 핸들과 같은 방식으로 처리한다.
+const changedSource = (message: string) => Object.assign(new Error(message), { code: 'ESTALE' });
 
 /** 폴더를 읽은 뒤 파일이 링크로 바뀌거나 다른 파일로 교체되면 그 입력으로는 빌드하지 않는다. 패키지 파일은 링크도 읽는다. */
 export async function readSource(path: string, follow = false) {
@@ -182,10 +183,10 @@ export async function readSource(path: string, follow = false) {
 		const file = await handle.stat({ bigint: true });
 		const current = follow ? file : await lstat(path, { bigint: true });
 		if (!file.isFile() || current.dev !== file.dev || current.ino !== file.ino || (!follow && await realpath(path) !== path)) {
-			throw new SourceChanged('입력 파일을 읽는 동안 경로가 바뀌었다.');
+			throw changedSource('입력 파일을 읽는 동안 경로가 바뀌었다.');
 		}
 		const bytes = await handle.readFile();
-		if (sourceStamp(file) !== sourceStamp(await handle.stat({ bigint: true }))) throw new SourceChanged('읽는 동안 입력 파일이 달라졌다.');
+		if (sourceStamp(file) !== sourceStamp(await handle.stat({ bigint: true }))) throw changedSource('읽는 동안 입력 파일이 달라졌다.');
 		return { bytes, stamp: sourceStamp(file), digest: createHash('sha256').update(bytes).digest('hex') };
 	} finally {
 		await handle.close();
