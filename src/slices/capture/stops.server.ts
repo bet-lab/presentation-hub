@@ -41,10 +41,11 @@ export async function takeStops<T>(
 	const failed = (stop: number | null, why: string): Failure =>
 		({ ok: false, stop, message: [...new Set([why, ...problems])].join('; ') });
 	const timeout = `${STOP_LIMIT / 1000}초 안에 정지 자리의 준비와 촬영을 마치지 못했다`;
-	let at = 0;
+	let at: number | null = null;
 	try {
 		// load 이벤트는 그림 등도 기다린다. 플레이어 모듈이 실행되면 준비·그림 대기를 직접 시작한다.
 		await page.goto(url, { waitUntil: 'domcontentloaded' });
+		at = 0;
 		// 첫 자리의 준비와 촬영에도 한 번의 한도만 준다. 다시 seek(0)을 하더라도 시간을 새로 세지 않는다.
 		const firstDeadline = performance.now() + STOP_LIMIT;
 		const remaining = () => Math.max(0, firstDeadline - performance.now());

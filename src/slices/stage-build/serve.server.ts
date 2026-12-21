@@ -116,7 +116,8 @@ export type DeckDocumentInput = { generations: GenerationsJson; opened: OpenedDe
 
 /**
  * 덱 하나를 연 플레이어 문서의 답. 덱 id 꼴이 아니거나 덱 파일이 없으면 404, 아직 성공한 세대가 없으면 503 과 마지막 빌드의
- * 거절을 적은 글이다. 그 밖에는 지금 세대의 플레이어 문서에 그 모드의 부트 값을 넣어 낸다(덱을 읽지 못했으면 그 까닭을 싣는다).
+ * 거절을 적은 글이다. 캡처 주소의 테마 오류는 그 다음에 400으로 답한다. 그 밖에는 지금 세대의 플레이어 문서에 그 모드의 부트 값을
+ * 넣어 낸다(덱을 읽지 못했으면 그 까닭을 싣는다).
  * 문서는 덱 파일에 따라 바뀌므로 저장해 두지 않게 한다
  */
 async function deckDocument(o: DeckDocumentInput & { mode: PlayerModeJson; captureThemes?: readonly string[] }): Promise<Response> {
@@ -127,12 +128,15 @@ async function deckDocument(o: DeckDocumentInput & { mode: PlayerModeJson; captu
 	const generation = o.generations.generation;
 	if (generation === null) return plainText(503, noGenerationText(o.generations.lastBuild));
 	// 카드와 발표는 원래의 테마 대체 동작을 지킨다. 캡처는 검사를 통과한 테마만 쓰고 덱 사본에만 반영한다.
-	if (opened.ok && o.captureThemes !== undefined) {
-		const theme = o.captureThemes[0] ?? opened.deck.theme;
+	if (o.captureThemes !== undefined) {
+		// 덱을 거절해도 주소로 지정한 테마는 검사한다. 이때는 덱에서 읽을 기본값만 없다.
+		const theme = o.captureThemes[0] ?? (opened.ok ? opened.deck.theme : undefined);
 		if (o.captureThemes.length > 1 || theme === '') return plainText(400, '캡처할 테마 id를 하나만 지정한다');
-		const issue = captureThemeIssue(generation, theme);
-		if (issue !== null) return plainText(400, issue);
-		opened = { ...opened, deck: { ...opened.deck, theme } };
+		if (theme !== undefined) {
+			const issue = captureThemeIssue(generation, theme);
+			if (issue !== null) return plainText(400, issue);
+			if (opened.ok) opened = { ...opened, deck: { ...opened.deck, theme } };
+		}
 	}
 	const presenter = o.mode === 'present' ? o.presenter : undefined;
 	const html = await playerDocument({ generation, mode: o.mode, opened, derived: o.derived, ...(presenter === undefined ? {} : { presenter }) });

@@ -1,7 +1,10 @@
 import { cp, mkdir, readFile, writeFile } from 'node:fs/promises';
 import { basename, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { copyExampleContent, HUB, tempDir } from '../helpers/build.ts';
+import { builderBarrier } from '../helpers/builder-barrier.ts';
+import { contentRepo } from '../helpers/content-repo.ts';
 import { startHub, type Hub } from '../helpers/hub.ts';
 
 // 발표 주소(/decks/<id>/present). 지금 세대의 플레이어 문서에 <base href="/g/<세대>/"> 와 부트 값(#ph-boot)을 넣어 낸다.
@@ -198,6 +201,41 @@ describe('/decks/<id>/presenter', () => {
 	});
 });
 
+it('작업 공간 캡처는 없는 공간(404), 감시 중단(503), 성공(200) 모두 저장하지 않는다', async ({ onTestFinished }) => {
+	const repo = await contentRepo();
+	onTestFinished(repo.cleanup);
+	await repo.addWorktree('first', 'first');
+	await repo.addWorktree('second', 'second');
+	const barrier = await builderBarrier();
+	onTestFinished(barrier.cleanup);
+	const server = await startHub({
+		content: repo.root,
+		nodeArgs: ['--import', fileURLToPath(new URL('../helpers/swap-builder.ts', import.meta.url))],
+		env: { HUB_WATCH_LIMIT: '1', PH_TEST_BUILDER: barrier.builderJs }
+	});
+	onTestFinished(server.close);
+	onTestFinished(barrier.open);
+	const headersOf = async (path: string) => {
+		const response = await fetch(server.url + path, { redirect: 'manual' });
+		await response.body?.cancel();
+		return [response.status, response.headers.get('cache-control')];
+	};
+	const absent = await headersOf('/w/absent/decks/demo/capture');
+	// 라이브 빌드가 끝난 뒤 첫 작업 공간의 빌드만 붙잡고, 두 번째 공간을 열어 첫 감시를 밀어낸다.
+	expect(await headersOf('/decks/demo/capture')).toEqual([200, 'no-store']);
+	await barrier.hold();
+	const nextBuild = (await barrier.starts()) + 1;
+	const first = headersOf('/w/first/decks/demo/capture');
+	await barrier.started(nextBuild);
+	const [redirect] = await headersOf('/w/second');
+	expect(redirect, server.output()).toBe(307);
+	await barrier.open();
+	const second = await headersOf('/w/second/decks/demo/capture');
+	expect([absent, await first, second], server.output()).toEqual([
+		[404, 'no-store'], [503, 'no-store'], [200, 'no-store']
+	]);
+}, 120_000);
+
 describe('세대가 없을 때', () => {
 	it('첫 빌드가 실패해 세대가 없으면 503 과 빌드 오류를 적은 글이다', async ({ onTestFinished }) => {
 		const broken = await copyExampleContent();
@@ -216,7 +254,7 @@ describe('세대가 없을 때', () => {
 		expect(text).not.toContain(broken.root);
 
 		// 카드와 캡처의 문서도 같은 갈림이다
-		for (const route of ['card', 'capture']) {
+		for (const route of ['card', 'capture', 'capture?theme=']) {
 			const card = await fetch(`${failing.url}/decks/demo/${route}`);
 			expect(card.status, failing.output()).toBe(503);
 			expect(card.headers.get('content-type')).toBe('text/plain; charset=utf-8');
@@ -226,6 +264,15 @@ describe('세대가 없을 때', () => {
 });
 
 describe('캡처 테마', () => {
+	it('없는 덱은 테마 오류보다 404가 앞서고, 거절된 덱에 유효한 테마를 주면 오류 문서를 낸다', async () => {
+		const absent = await fetch(`${hub.url}/decks/no-such-deck/capture?theme=`);
+		expect(absent.status).toBe(404);
+		await absent.body?.cancel();
+		const broken = await fetch(`${hub.url}/decks/broken/capture?theme=plain`);
+		expect(broken.status).toBe(200);
+		expect(bootOf(await broken.text())).toMatchObject({ mode: 'capture', errors: [{ rule: expect.any(String) }] });
+	});
+
 	it('덱의 테마가 없으면 캡처에서만 거절하고 지정한 테마로 열 수 있다', async () => {
 		const url = `${hub.url}/decks/missing-theme`;
 		const missing = await fetch(`${url}/capture`);
@@ -257,9 +304,11 @@ describe('캡처 테마', () => {
 		['theme=missing', '테마가 없다'],
 		['theme=constructor', '테마가 없다']
 	])('검사를 통과한 테마 하나를 가리키지 않는 %s는 거절한다', async (query, why) => {
-		const res = await fetch(`${hub.url}/decks/demo/capture?${query}`);
-		expect(res.status).toBe(400);
-		expect(res.headers.get('cache-control')).toBe('no-store');
-		expect(await res.text()).toContain(why);
+		for (const deck of ['demo', 'broken']) {
+			const res = await fetch(`${hub.url}/decks/${deck}/capture?${query}`);
+			expect(res.status, deck).toBe(400);
+			expect(res.headers.get('cache-control')).toBe('no-store');
+			expect(await res.text()).toContain(why);
+		}
 	});
 });

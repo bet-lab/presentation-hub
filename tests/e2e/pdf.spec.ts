@@ -127,9 +127,11 @@ const NEVER_READY = {
 
 const titleSegment = (id: string, title: string): Record<string, unknown> => ({ id, scene: 'title', sceneVersion: 1, seed: 1, props: { title }, beats: [] });
 
-/** 제목 낱장 셋(정지 자리 0·1·2) 뒤에 넷째 구간(정지 자리 3)을 둔 덱 */
-const afterThree = (id: string, last: Record<string, unknown>): string =>
-	deckJson({ id, title: id, segments: [titleSegment('one', '하나'), titleSegment('two', '둘'), titleSegment('three', '셋'), last] });
+/** 셋째 구간은 도착 화면과 멈춤점 셋으로 3~6쪽을 차지한다. 넷째 구간은 7쪽부터다. */
+const afterThree = (id: string, last: Record<string, unknown>): string => {
+	const third = { ...titleSegment('three', '셋'), beats: [0.25, 0.5, 1].map((at) => ({ at, dur: 0 })) };
+	return deckJson({ id, title: id, segments: [titleSegment('one', '하나'), titleSegment('two', '둘'), third, last] });
+};
 
 const engineOf = (info: TestInfo): string => {
 	const engine = ENGINE[info.project.name];
@@ -256,8 +258,7 @@ test('준비 약속이 끝나지 않는 장면을 띄우는 정지 자리에서 
 	const out = join(where().out, `stuck-${engine}.pdf`);
 	const ran = await printDeck({ deck: 'stuck', content: where().content, out, engine });
 	expect(ran.code, ran.output).toBe(1);
-	// 그 장면은 넷째 구간(정지 자리 3)이다. 무대는 앞뒤 구간을 숨겨 미리 띄우고 그 준비도 그 자리의 준비로 치므로, 셋째 구간의 자리에서
-	// 이미 띄워 멈춘다
+	// 7쪽의 장면이 셋째 구간의 첫 자리인 3쪽부터 미리 떠서 실패한다.
 	expect(ran.output).toContain('정지 자리 3(PDF 3쪽)에서 멈췄다: ready-timeout: 15초 안에 준비되지 않았다(뒤 구간 stuck(장면 never-ready))');
 	expect(ran.output).toContain('pdf: stuck 덱을 찍지 못했다. 파일을 쓰지 않았다');
 	expect(await isFile(out)).toBe(false);

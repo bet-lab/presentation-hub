@@ -2,6 +2,7 @@ import { cp, mkdir, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { expect, test, type Page } from '@playwright/test';
 import { PNG } from 'pngjs';
+import { repaintInPage } from '../../src/platform/capture-browser.server.ts';
 import { FIXTURE_CONTENT } from '../helpers/build.ts';
 import { contentRepo, type ContentRepo } from '../helpers/content-repo.ts';
 import { deckJson, putDeck } from '../helpers/decks.ts';
@@ -50,6 +51,11 @@ test.afterAll(async () => {
 });
 
 const ready = (page: Page) => page.evaluate(() => window.__deck.ready());
+// 서로 다른 문서나 이동 경로를 거쳐도 합성기가 화면 전체를 다시 그린 뒤 같은 조건에서 비교한다.
+const repainted = async (page: Page) => {
+	await page.evaluate(repaintInPage);
+	return PNG.sync.read(await page.screenshot());
+};
 const seek = (page: Page, at: number) => page.evaluate(async (index) => {
 	await window.__deck.seek(index);
 	await window.__deck.ready();
@@ -76,7 +82,7 @@ test('같은 덱의 첫 자리에서 발표와 캡처가 같은 화면을 그린
 	const pixels = async (mode: 'present' | 'capture') => {
 		await page.goto(`${hub.url}/decks/demo/${mode}`);
 		await ready(page);
-		return PNG.sync.read(await page.screenshot()).data;
+		return (await repainted(page)).data;
 	};
 	const presentation = await pixels('present');
 	expect((await pixels('capture')).equals(presentation)).toBe(true);
@@ -101,14 +107,14 @@ test('해시·키·자동 넘김을 무시하고 두 번째 자리에서 CSS 움
 	await page.evaluate(() => new Promise<void>((resolve) =>
 		requestAnimationFrame(() => requestAnimationFrame(() => resolve()))));
 	expect(await motion()).toEqual({ time: 1000, state: 'paused' });
-	const first = PNG.sync.read(await page.screenshot());
+	const first = await repainted(page);
 	expect([first.width, first.height]).toEqual([1280, 800]);
 	for (const invalid of [-1, 1.5, 3]) {
 		expect(await page.evaluate((at) => window.__deck.seek(at).then(() => '', (e: Error) => e.name), invalid)).toBe('seek-out-of-range');
 	}
 	await seek(page, 2);
 	await seek(page, 1);
-	expect(PNG.sync.read(await page.screenshot()).data.equals(first.data)).toBe(true);
+	expect((await repainted(page)).data.equals(first.data)).toBe(true);
 	expect(page.url()).toBe(url);
 });
 

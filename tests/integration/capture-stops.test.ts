@@ -37,6 +37,14 @@ describe('공통 촬영의 실패 자리', () => {
 			})
 		);
 
+	it('문서를 열지 못하면 첫 자리의 준비 실패와 달리 자리 번호가 없다', async () => {
+		page.goto.mockRejectedValue(new Error('연결 실패'));
+		const shoot = vi.fn(async (at: number) => at);
+		expect(await run(shoot)).toEqual({ ok: false, stop: null, message: '연결 실패' });
+		expect(page.evaluate).not.toHaveBeenCalled();
+		expect(shoot).not.toHaveBeenCalled();
+	});
+
 	it.each([null, 0, 1])('창구가 응답하지 않는 자리 %s에서 60초 한도로 끝낸다', async (stuck) => {
 		page.evaluate.mockImplementation(async (_, index) => index === stuck ? new Promise(() => {}) : 3);
 		page.waitForFunction.mockResolvedValue({ jsonValue: () => [], dispose: vi.fn() });

@@ -106,6 +106,7 @@ export type HubApp = {
 	present(id: string): Promise<Response>;
 	/** 덱 카드의 문서(capture 모드). id 는 주소의 덱 id 다. 첫 빌드가 끝날 때까지 기다린다 */
 	card(id: string): Promise<Response>;
+	/** 라이브 덱의 캡처 문서. themes는 주소의 theme 값 전부이며, 생략하면 덱의 테마를 쓴다 */
 	capture(id: string, themes: string[]): Promise<Response>;
 	/** 발표자 보기의 문서(presenter 모드). id 는 주소의 덱 id 다. 첫 빌드가 끝날 때까지 기다린다 */
 	presenter(id: string): Promise<Response>;
@@ -149,6 +150,7 @@ export type HubApp = {
 	workspacePresent(name: string, id: string): Promise<Response>;
 	/** 작업 공간의 덱 카드의 문서 */
 	workspaceCard(name: string, id: string): Promise<Response>;
+	/** 작업 공간의 캡처 문서. 덱과 주소에서 고른 테마 모두 그 작업 공간의 세대로 검사한다 */
 	workspaceCapture(name: string, id: string, themes: string[]): Promise<Response>;
 	/** 작업 공간의 발표자 보기의 문서 */
 	workspacePresenter(name: string, id: string): Promise<Response>;
