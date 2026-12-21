@@ -1,7 +1,7 @@
 import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { realpathSync } from 'node:fs';
-import { chmod, mkdir, readdir, readFile, readlink, symlink, unlink, writeFile } from 'node:fs/promises';
+import { chmod, mkdir, readdir, readFile, readlink, stat, symlink, unlink, writeFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
@@ -33,6 +33,7 @@ async function fakeTailscale(status: unknown): Promise<{ bin: string; home: stri
 		bin,
 		[
 			'#!/bin/sh',
+			'if [ -n "${HUB_WRITER_HOOK_PROOF-}" ]; then echo inherited >> "$HOME/exposed"; fi',
 			'here=$(dirname "$0")',
 			'if [ "$1 $2" = "status --json" ]; then echo \'{"Self":{"DNSName":"hub.example.test."}}\'; exit 0; fi',
 			'printf \'%s\\n\' "$*" >> "$here/calls"',
@@ -53,7 +54,9 @@ async function fakeTailscale(status: unknown): Promise<{ bin: string; home: stri
 type Run = { status: number | null; stdout: string; stderr: string };
 
 function runScript(script: string, args: string[], env: Record<string, string>): Run {
-	const r = spawnSync('bash', [join(OPS, script), ...args], { encoding: 'utf8', env: { ...process.env, ...env }, timeout: 60_000 });
+	const r = spawnSync('bash', [join(OPS, script), ...args], {
+		encoding: 'utf8', env: { ...process.env, HUB_WRITER_HOOK_PROOF: undefined, ...env }, timeout: 60_000
+	});
 	return { status: r.status, stdout: r.stdout, stderr: r.stderr };
 }
 
@@ -76,16 +79,17 @@ async function installation() {
 	const bin = dirname(ts.bin);
 	const commands = {
 		uname: 'echo Darwin',
-		plutil: 'exit 0',
+		plutil: 'if [ "${REJECT_PLIST-}" = 1 ]; then cat "$2" >&2; exit 1; fi',
 		launchctl: 'case "$1" in print) test -f "$HOME/running" || exit 1; echo "pid = 123" ;; bootstrap) touch "$HOME/running" ;; bootout) mv "$HOME/running" "$HOME/stopped" ;; esac',
 		curl: 'echo 200',
 		lsof: 'echo 123',
 		pnpm: 'test -f build/index.js'
 	};
 	for (const [name, body] of Object.entries(commands)) {
-		await writeFile(join(bin, name), `#!/bin/sh\n${body}\n`, { mode: 0o755 });
+		const check = 'if [ -n "${HUB_WRITER_HOOK_PROOF-}" ]; then echo inherited >> "$HOME/exposed"; fi';
+		await writeFile(join(bin, name), `#!/bin/sh\n${check}\n${body}\n`, { mode: 0o755 });
 	}
-	const env = {
+	const env: Record<string, string> = {
 		HOME: ts.home, PATH: bin + ':' + process.env.PATH, HUB_NODE: process.execPath, HUB_PNPM: join(bin, 'pnpm'), HUB_TAILSCALE: ts.bin
 	};
 	const state = join(ts.home, 'Library/Application Support/presentation-hub/probe');
@@ -116,6 +120,54 @@ async function installation() {
 }
 
 describe('서비스 틀과 설치 스크립트', () => {
+	it('직접 넘긴 훅 진단값은 실제 내용 서비스의 소유자 전용 plist에만 보존한다', async () => {
+		const { ts, state, plist, env, checkout, install } = await installation();
+		const root = await checkout('hub');
+		const content = join(ts.home, 'content');
+		await mkdir(content);
+		const proof = 'opaque-sample[한글 "a&b" <x> $& @@PORT@@]';
+		env.HUB_WRITER_HOOK_PROOF = proof;
+		const run = (...args: string[]) => {
+			const result = install(root, ...args);
+			expect(result.stdout + result.stderr).not.toContain('opaque-sample');
+			expect(result.status, result.stderr).toBe(0);
+			return result.stdout;
+		};
+		expect(run('--content', content, '--dry-run')).not.toContain('HUB_WRITER_HOOK_PROOF');
+		await expect(stat(plist)).rejects.toMatchObject({ code: 'ENOENT' });
+		run();
+		expect(await readFile(plist, 'utf8')).not.toContain('HUB_WRITER_HOOK_PROOF');
+		const alias = join(ts.home, 'example-alias');
+		await symlink(join(root, 'examples/content'), alias);
+		run('--content', alias);
+		expect(await readFile(plist, 'utf8')).not.toContain('HUB_WRITER_HOOK_PROOF');
+		const oldTemp = plist + '.tmp';
+		await writeFile(oldTemp, '기존 파일', { mode: 0o644 });
+		run('--content', content);
+		expect((await stat(plist)).mode & 0o777).toBe(0o600);
+		expect(await readFile(oldTemp, 'utf8')).toBe('기존 파일');
+		const xml = await readFile(plist, 'utf8');
+		expect(xml).toContain('<key>HUB_WRITER_HOOK_PROOF</key>');
+		expect(xml).toContain('<string>opaque-sample[한글 &quot;a&amp;b&quot; &lt;x&gt; $&amp; @@PORT@@]</string>');
+		if (process.platform === 'darwin') {
+			const value = spawnSync('plutil', ['-extract', 'EnvironmentVariables.HUB_WRITER_HOOK_PROOF', 'raw', '-o', '-', plist], { encoding: 'utf8' });
+			expect(value.status).toBe(0);
+			expect(value.stdout.trimEnd()).toBe(proof);
+		}
+		expect(await readFile(join(state, 'service.json'), 'utf8')).not.toContain('opaque-sample');
+		await expect(stat(join(ts.home, 'exposed'))).rejects.toMatchObject({ code: 'ENOENT' });
+		env.REJECT_PLIST = '1';
+		const rejected = install(root, '--content', content);
+		expect(rejected.status).toBe(1);
+		expect(rejected.stdout + rejected.stderr).not.toContain('opaque-sample');
+		expect(await readdir(dirname(plist))).toHaveLength(2);
+		expect(await readFile(plist, 'utf8')).toBe(xml);
+		delete env.REJECT_PLIST;
+		delete env.HUB_WRITER_HOOK_PROOF;
+		run('--content', content);
+		expect(await readFile(plist, 'utf8')).not.toContain('HUB_WRITER_HOOK_PROOF');
+	});
+
 	it('plist 틀을 채우면 RunAtLoad·KeepAlive 가 참이고 HOST 가 127.0.0.1 이며 리포에 박힌 기기 경로가 없다', async () => {
 		// 리포의 ops 파일에는 기기의 경로와 테일넷 이름을 적지 않는다. 모두 설치할 때 받는다
 		for (const file of await readdir(OPS)) {
