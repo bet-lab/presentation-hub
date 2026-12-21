@@ -115,7 +115,7 @@ test('실제 라이브 GET과 화면에서 본문과 실행 권한을 대조하�
 		const confirmed = page.waitForResponse((response) => response.url() === url + endpoint && response.request().method() === 'POST');
 		await page.getByRole('button', { name: '변경 받아들이기', exact: true }).click();
 		const saved = await confirmed;
-		expect(saved.status(), (await saved.text()) + server.output()).toBe(204);
+		expect(saved.status(), server.output()).toBe(204);
 		expect((await saved.request().allHeaders())['if-match']).toBe(current.tag);
 		await expect(page.getByTestId('write-review-status')).toHaveCount(0);
 		expect((await repo.git('rev-parse', 'HEAD^')).trim()).toBe(head);
