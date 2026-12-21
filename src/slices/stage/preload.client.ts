@@ -66,7 +66,7 @@ export function createPreloads(doc: Document, resolve: MediaResolver) {
 				// 장면 하나가 이미 읽는 주소는 그대로 쓴다. 여러 요소가 쓸 영상만 크기를 확인한다.
 				const clip = clips[0]?.closest('video');
 				// 장면이 연결 순서를 기다리는 동안에는 별도의 요청을 시작하지 않는다.
-				if (!image && !clip && [...target.querySelectorAll('video[data-ph-queued-src]')].some((item) =>
+				if (!image && !clip && [...target.querySelectorAll<HTMLVideoElement>('video[data-ph-queued-src]')].some((item) =>
 					new URL(item.dataset.phQueuedSrc ?? '', doc.baseURI).href === href
 				)) continue;
 				const reads = clip && clip.getAttribute('preload') !== 'none' && clip.getAttribute('preload') !== 'metadata';
