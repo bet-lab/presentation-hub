@@ -373,6 +373,18 @@ test('⌘K·Ctrl+K 로 명령 팔레트를 열어 페이지와 덱으로 간다'
 		// 허브의 창은 그 자리에 남는다
 		await expect(page).toHaveURL(/\/scenes$/);
 		await expect(palette(page)).toHaveCount(0);
+
+		await presenter.close();
+		await page.bringToFront();
+		await page.keyboard.press('ControlOrMeta+k');
+		await expect(search).toBeFocused();
+		await page.keyboard.type('테마');
+		await expect(palette(page).getByRole('option', { name: '테마', exact: true })).toHaveAttribute('aria-selected', 'true');
+		await page.keyboard.press('Enter');
+		await expect(page).toHaveURL(/\/themes$/);
+		await expect(palette(page)).toHaveCount(0);
+		await expect(page.getByRole('heading', { level: 1 })).toHaveText('테마');
+		await expect(row(page, PAPER)).toBeVisible();
 	} finally {
 		await context.close();
 	}
