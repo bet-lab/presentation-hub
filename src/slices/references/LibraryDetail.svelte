@@ -23,7 +23,8 @@
 	const video = $derived(recording(item));
 	let still = $state(false);
 	const picture = $derived(mediaUrl(sheet?.image ?? images[captureIndex]) ?? capture(item, piece));
-	const scene = $derived(sceneImage(item, source));
+	// 타일이 장면에서 왔더라도 쪽과 여러 캡처 중에서 고른 그림을 썸네일로 가리지 않는다.
+	const scene = $derived(sheet || images.length > 1 ? undefined : sceneImage(item, source));
 	const overlayUrl = $derived(overlay ? mediaUrl(sheet?.overlay) : undefined);
 </script>
 
