@@ -4,6 +4,7 @@ import { join } from 'node:path';
 import { gitBytes, withTemporaryIndex } from '../../platform/git.server.ts';
 import { readHead, type Checkout } from './checkout.server.ts';
 import { advances, blob, difference, readIndex, treeOf, type Tree } from './objects.server.ts';
+import { recheckWriter } from './writer-guard.server.ts';
 import { decideRecovery } from './recovery.decide.ts';
 import { indexSnapshot, installIndex, reclaimIndexLock, sameIndex, withIndexLock } from './index-lock.server.ts';
 import { pendingRestore, replaceBatch, resumeRestore } from './restore-batch.server.ts';
@@ -99,6 +100,7 @@ async function restore(
 		pending.push({ change, target });
 	}
 	const verify = async (completed: boolean) => {
+		await recheckWriter(site);
 		if (!await stillCurrent(site, head, record)) return false;
 		const disk = await compareDisk(site, tree, other);
 		if (!disk || !sameIndex(site, index) || !sameRecord(site, record)) return false;
@@ -106,9 +108,11 @@ async function restore(
 		return disk.different.length === changes.length && sameChanges(changes, disk.changes);
 	};
 	const raw = record instanceof WriteRecord ? encodeRecord(record) : null;
-	return replaceBatch(site, head.text, raw, tree, pending, verify, async (path) => {
-		await progress?.('file', path);
+	const afterFile = progress && (async (path: string) => {
+		await progress('file', path);
+		await recheckWriter(site);
 	});
+	return replaceBatch(site, head.text, raw, tree, pending, verify, afterFile);
 }
 
 /** 사라진 인덱스는 재생성할 수 있다. 두 커밋에 없는 인덱스가 실제로 남았을 때만 막는다. */
@@ -124,11 +128,13 @@ async function alignIndex(
 ): Promise<boolean> {
 	return withTemporaryIndex(site.gitDir, async (candidate) => {
 		await gitBytes(site.root, ['read-tree', head.text], { index: candidate });
+		await recheckWriter(site);
 		return withIndexLock(site, async (held) => {
 			if (!held() || !sameIndex(site, snapshot) || !await stillCurrent(site, head, record) ||
 				(await compareDisk(site, tree, other))?.different.length !== 0 ||
 				!installIndex(site, candidate, snapshot, held)) return false;
 			await progress?.('index');
+			await recheckWriter(site);
 			const index = await readIndex(site);
 			if (!index || difference(tree, index).length ||
 				(await compareDisk(site, tree, other))?.different.length !== 0 ||
@@ -168,6 +174,7 @@ export async function recover(site: Checkout, progress?: WriteProgress, expected
 	const other = pair?.other ?? tree;
 	const snapshot = indexSnapshot(site);
 	if (pendingRestore(site)) {
+		await recheckWriter(site);
 		const raw = record instanceof WriteRecord ? encodeRecord(record) : null;
 		const scope = record instanceof WriteRecord ? new Set(record.paths.map((p) => p.text)) : undefined;
 		if (scope && foreignIndex(site, await readIndex(site), tree, other)) return report(head, 'journal');
@@ -185,7 +192,10 @@ export async function recover(site: Checkout, progress?: WriteProgress, expected
 	const index = await readIndex(site);
 	const cleanIndex = index !== null && !difference(tree, index).length;
 	if (!await stillCurrent(site, head, record) || !sameIndex(site, snapshot)) return report(head, 'conflict');
-	reclaimIndexLock(site);
+	if (lstatSync(join(site.gitDir, 'index.lock'), { throwIfNoEntry: false })) {
+		await recheckWriter(site);
+		reclaimIndexLock(site);
+	}
 	if (action instanceof CheckIndex) {
 		if (!cleanIndex && !await alignIndex(site, head, tree, other, record, snapshot, progress)) return report(head, 'conflict');
 		return report(head, null);
@@ -199,6 +209,7 @@ export async function recover(site: Checkout, progress?: WriteProgress, expected
 			return report(head, pendingRestore(site) ? 'journal' : 'conflict');
 		}
 	} else if (action instanceof CancelWrite) {
+		await recheckWriter(site);
 		const cleared = await withIndexLock(site, async (held) => {
 			const now = await compareDisk(site, tree, other);
 			if (!now || !sameChanges(now.changes, disk.changes) || now.different.length !== disk.different.length ||

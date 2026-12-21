@@ -1,11 +1,13 @@
 /** 실제 Git·파일 연산의 경계에 별도 편집, 스테이징, 강제 종료를 끼워 넣어 원문 보존을 확인한다. */
 import { execFileSync, spawnSync } from 'node:child_process';
+import { tracingChannel } from 'node:diagnostics_channel';
 import { chmodSync, existsSync, lstatSync, readFileSync, renameSync, unlinkSync, writeFileSync } from 'node:fs';
 import { devNull } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, expect, it } from 'vitest';
 import { inWriteQueue } from '../../src/platform/write-queue.server.ts';
-import { openWriteTransaction } from '../../src/slices/content-landing/index.server.ts';
+import { openWriteTransaction, prepareWriter } from '../../src/slices/content-landing/index.server.ts';
+import { readCheckout } from '../../src/slices/workspaces/index.server.ts';
 import { HUB, tempDir } from '../helpers/build.ts';
 import { cleanAll } from '../helpers/clean-all.ts';
 
@@ -241,4 +243,49 @@ it('삭제한 파일을 되살리는 마지막 순간 같은 자리에 생긴 �
 	unlinkSync(file('a'));
 	expect(run('gap')).toMatchObject({ fired: true, problem: 'conflict' });
 	expect(read('a')).toBe('unseen');
+});
+
+it.each(['discard', 'moved', 'file', 'index'])('%s 중 훅 권한이 사라지면 파일 변경이나 기록 삭제를 시작하지 않는다', async (point) => {
+	const hub = await fixture();
+	const { dir, git, gitDir, file, read, journal, pending } = await fixture();
+	const target = await prepareWriter({ hubRoot: hub.dir, contentRoot: dir }, { readCheckout });
+	if ('message' in target) throw new Error(target.message);
+	const hook = join(gitDir, 'hooks/pre-commit');
+	const revoke = () => chmodSync(hook, 0o600);
+	const tx = await openWriteTransaction(target, async (step) => { if (step === point) revoke(); });
+	const expected = git('rev-parse', 'HEAD');
+	if (point === 'discard') {
+		writeFileSync(file('a'), 'reviewed');
+		const { changes } = await tx.inspect();
+		const trace = tracingChannel<{ options: { file: string; args: string[] } }>('child_process.spawn');
+		const sub = {
+			start({ options }: { options: { file: string; args: string[] } }) {
+				if (options.file === 'git' && options.args.includes('cat-file') && options.args.includes('blob')) revoke();
+			}
+		};
+		trace.subscribe(sub);
+		try {
+			await expect(inWriteQueue(() => tx.resolveExternal({
+				expected, changes, message: 'discard', action: 'discard'
+			}))).rejects.toThrow();
+		} finally {
+			trace.unsubscribe(sub);
+		}
+		expect(read('a')).toBe('reviewed');
+		expect(pending()).toBe(false);
+		expect(journal()).toBe(false);
+	} else {
+		await expect(inWriteQueue(() => tx.save({
+			expected, changes: [{ path: 'a', bytes: Buffer.from('next') }], message: 'save'
+		}))).rejects.toThrow();
+		expect(journal()).toBe(true);
+		expect(read('a')).toBe(point === 'moved' ? 'seed' : 'next');
+		expect(pending()).toBe(point === 'file');
+		expect(git('show', ':a')).toBe(point === 'index' ? 'next' : 'seed');
+		chmodSync(hook, 0o700);
+		const resumed = await openWriteTransaction(target);
+		expect((await inWriteQueue(resumed.recover)).problem).toBeNull();
+		expect(read('a')).toBe('next');
+		expect(journal()).toBe(false);
+	}
 });
