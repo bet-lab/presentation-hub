@@ -1,0 +1,158 @@
+import AxeBuilder from '@axe-core/playwright';
+import { expect, test, type Page, type Route } from '@playwright/test';
+
+const ENDPOINT = '**/api/hub/write-review';
+const CLEAN = { state: 'clean', message: '', changes: [] };
+const changed = (after = '연구 발표') => ({
+	state: 'changed',
+	message: '바뀐 파일을 검토한 뒤 라이브 쓰기를 재개할 수 있습니다.',
+	changes: [{ path: 'decks/demo/deck.json', kind: 'modified', before: '기존 발표', after }]
+});
+const button = (page: Page, name: string) => page.getByRole('button', { name, exact: true });
+const status = (page: Page) => page.getByTestId('write-review-status');
+const dialog = (page: Page) => page.getByRole('dialog');
+const fulfill = (route: Route, json: typeof CLEAN | ReturnType<typeof changed>, tag = '"version:1"') =>
+	route.fulfill({ json, headers: { etag: tag } });
+
+async function confirm(page: Page, action = '받아들이기') {
+	await button(page, action).click();
+	await dialog(page).getByRole('button', { name: `변경 ${action}`, exact: true }).click();
+}
+
+test('변경을 열고 키보드로 확인을 취소한 뒤 같은 태그로만 버린다', async ({ page }) => {
+	const sent: unknown[] = [];
+	await page.route(ENDPOINT, async (route) => {
+		if (route.request().method() === 'GET') return fulfill(route, sent.length === 0 ? changed() : CLEAN);
+		sent.push([route.request().postDataJSON(), route.request().headers()['if-match']]);
+		await route.fulfill({ status: 204 });
+	});
+	await page.goto('/decks');
+	const trigger = button(page, '변경 검토');
+	await expect(trigger).toBeVisible();
+	await trigger.focus();
+	await trigger.press('Enter');
+	await expect(page.getByRole('heading', { name: '라이브 변경 검토' })).toBeFocused();
+	await expect(page.getByText('기존 발표')).toBeVisible();
+	await expect(page.getByText('연구 발표')).toBeVisible();
+
+	const discard = button(page, '버리기');
+	await discard.focus();
+	await discard.press('Enter');
+	await expect(button(page, '취소')).toBeFocused();
+	await page.keyboard.press('Escape');
+	await expect(dialog(page)).toBeHidden();
+	await expect(discard).toBeFocused();
+	expect(sent).toEqual([]);
+
+	await button(page, '변경 검토 닫기').click();
+	await expect(trigger).toBeFocused();
+	await trigger.click();
+	await confirm(page, '버리기');
+	await expect(status(page)).toHaveCount(0);
+	expect(sent).toEqual([[{ action: 'discard' }, '"version:1"']]);
+	await expect(page.locator('[data-slot="sidebar-inset"]')).toBeFocused();
+});
+
+test('412 뒤 새 내용을 보여 주고 새 확인을 받으며 422는 파일 비교를 보존한다', async ({ page }) => {
+	const tags: (string | undefined)[] = [];
+	await page.route(ENDPOINT, async (route) => {
+		if (route.request().method() === 'GET') {
+			return tags.length === 0 ? fulfill(route, changed()) : fulfill(route, changed('수정된 두 번째 값'), '"version:2"');
+		}
+		tags.push(route.request().headers()['if-match']);
+		if (tags.length === 1) return route.fulfill({ status: 412 });
+		await route.fulfill({ status: 422, json: { message: '덱 제목을 확인하세요.' } });
+	});
+	await page.goto('/decks');
+	await button(page, '변경 검토').click();
+	await confirm(page);
+	await expect(page.getByText('수정된 두 번째 값')).toBeVisible();
+	await expect(page.getByText(/최신 변경을 확인한 뒤/)).toBeVisible();
+	await expect(dialog(page)).toBeHidden();
+	expect(tags).toEqual(['"version:1"']);
+
+	await confirm(page);
+	await expect(page.getByRole('alert').filter({ hasText: '덱 제목을 확인하세요.' })).toBeVisible();
+	await expect(page.getByText('수정된 두 번째 값')).toBeVisible();
+	expect(tags).toEqual(['"version:1"', '"version:2"']);
+});
+
+test('응답 유실 후에는 명시적인 상태 확인만 하며 쓰기를 다시 보내지 않는다', async ({ page }) => {
+	let reads = 0;
+	let writes = 0;
+	await page.clock.install();
+	await page.route(ENDPOINT, async (route) => {
+		if (route.request().method() === 'GET') {
+			reads++;
+			return fulfill(route, writes ? CLEAN : changed());
+		}
+		writes++;
+		await route.abort('failed');
+	});
+	await page.goto('/decks');
+	await button(page, '변경 검토').click();
+	await confirm(page);
+	await expect(page.getByRole('alert').filter({ hasText: '처리 결과를 확인하지 못했습니다.' })).toBeVisible();
+	await expect(button(page, '받아들이기')).toBeDisabled();
+	const readsAfterFailure = reads;
+	await page.clock.runFor(16_000);
+	await page.evaluate(() => window.dispatchEvent(new Event('focus')));
+	expect(reads).toBe(readsAfterFailure);
+	await button(page, '상태 다시 확인').click();
+	await expect(status(page)).toHaveCount(0);
+	expect(reads).toBe(readsAfterFailure + 1);
+	expect(writes).toBe(1);
+});
+
+test('포커스와 같은 탭의 주기 확인이 변경을 발견하고 열린 확인은 새 변경에 적용되지 않는다', async ({ page }) => {
+	let snapshot: typeof CLEAN | ReturnType<typeof changed> = CLEAN;
+	let tag = '"version:1"';
+	let writes = 0;
+	await page.clock.install();
+	await page.route(ENDPOINT, async (route) => {
+		if (route.request().method() === 'GET') return fulfill(route, snapshot, tag);
+		writes++;
+		await route.fulfill({ status: 500 });
+	});
+	const first = page.waitForResponse(ENDPOINT);
+	await page.goto('/decks');
+	await first;
+	await expect(status(page)).toHaveCount(0);
+	await page.clock.runFor(1_100);
+	snapshot = changed();
+	await page.evaluate(() => window.dispatchEvent(new Event('focus')));
+	await button(page, '변경 검토').click();
+	await button(page, '받아들이기').click();
+	await expect(dialog(page)).toBeVisible();
+
+	snapshot = changed('같은 탭에서 감지한 변경');
+	tag = '"version:2"';
+	await page.clock.runFor(15_000);
+	await expect(dialog(page)).toBeHidden();
+	await expect(page.getByText('같은 탭에서 감지한 변경')).toBeVisible();
+	expect(writes).toBe(0);
+});
+
+test('복구 중지와 예제 쓰기 비활성은 동작 없이 표시되며 좁은 화면에서도 검토할 수 있다', async ({ page }) => {
+	let snapshot: typeof CLEAN | ReturnType<typeof changed> = { state: 'disabled', message: '', changes: [] };
+	await page.setViewportSize({ width: 390, height: 844 });
+	await page.route(ENDPOINT, (route) => fulfill(route, snapshot));
+	const first = page.waitForResponse(ENDPOINT);
+	await page.goto('/decks');
+	await first;
+	await expect(status(page)).toHaveCount(0);
+
+	snapshot = { state: 'blocked', message: '복구 기록을 해석할 수 없습니다. 파일과 기록을 보존했습니다.', changes: [] };
+	await page.reload();
+	await expect(status(page)).toContainText(snapshot.message);
+	await expect(button(page, '변경 검토')).toHaveCount(0);
+
+	snapshot = changed('아주 긴 내용 '.repeat(150));
+	await button(page, '상태 다시 확인').click();
+	await button(page, '변경 검토').click();
+	await expect(page.getByRole('heading', { name: '라이브 변경 검토' })).toBeVisible();
+	const overflow = await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
+	expect(overflow).toBe(0);
+	const axe = await new AxeBuilder({ page }).options({ iframes: false }).analyze();
+	expect(axe.violations.filter(({ impact }) => impact === 'critical' || impact === 'serious')).toEqual([]);
+});

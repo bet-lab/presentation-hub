@@ -20,6 +20,7 @@
 	import type { ShellSettingsJson } from './shell-settings.wire.ts';
 	import type { ShellWorkspaceJson } from './shell-workspace.wire.ts';
 	import { SidebarWidth } from './sidebar-width.values.ts';
+	import WriteReview from './WriteReview.svelte';
 
 	let {
 		settings,
@@ -39,6 +40,7 @@
 	const current = $derived(pageAt(page.route.id));
 	const scenes = $derived(paletteScenesOf(generation));
 
+	let main: HTMLElement | null = $state(null);
 	let open = $state(untrack(() => settings.open));
 	let width = $state(untrack(() => SidebarWidth.clamped(settings.width)));
 	let resizing = $state(false);
@@ -75,8 +77,11 @@
 >
 	<ShellKeys {current} bind:paletteOpen bind:tableOpen />
 	<Sidebar {current} {workspace} {modifier} bind:width bind:resizing onfind={() => (paletteOpen = true)} />
-	<SidebarPart.Inset class="min-w-0">
+	<SidebarPart.Inset bind:ref={main} tabindex={-1} class="min-w-0">
 		<Header title={current?.label ?? ''} {workspace} themeErrors={generation.themeErrors} />
+		{#if workspace === null}
+			<WriteReview focusMain={() => main?.focus()} />
+		{/if}
 		{@render children()}
 	</SidebarPart.Inset>
 </SidebarPart.Provider>
