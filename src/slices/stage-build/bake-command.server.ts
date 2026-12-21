@@ -74,6 +74,7 @@ export type BakePorts = {
 	listScenes: ListScenes;
 	themeContract: ThemeContractJson;
 	readCheckout: (folder: string) => Promise<{ commonDir: string } | null>;
+	deckIdIssue: (id: string) => { rule: string; message: string } | null;
 	mediaObjects: (roots: Roots) => Promise<string[]>;
 	openDeck: (o: { contentRoot: string; id: string; scenes: SceneMetaListJson }) => Promise<{
 		opened: Opened;
@@ -91,6 +92,16 @@ export type BakePorts = {
 };
 
 const rejected = (rule: string, message: string): BakeResult => ({ ok: false, errors: [{ rule, message }] });
+
+/** 덱을 쓰는 규칙대로 중첩 값의 -0 도 0 으로 보낸다. 원본과 범용 굽기 요청의 검사는 그대로 둔다. */
+function deckForBake(deck: object): Record<string, unknown> {
+	const normalize = (value: unknown): unknown => {
+		if (Array.isArray(value)) return value.map(normalize);
+		if (value !== null && typeof value === 'object') return deckForBake(value);
+		return Object.is(value, -0) ? 0 : value;
+	};
+	return Object.fromEntries(Object.entries(deck).map(([key, value]) => [key, normalize(value)]));
+}
 
 /** 메타를 만든 바로 그 사본에서 장면·테마를 고른다. 원본 참조는 덱에 그대로 둔다. */
 async function buildDeck(req: BuildRequestJson, args: Args, outDir: string, ports: BakePorts): Promise<BakeResult> {
@@ -121,7 +132,7 @@ async function buildDeck(req: BuildRequestJson, args: Args, outDir: string, port
 		const sceneMetas = { scenes: source.scenes.scenes.filter((scene) => used.has(scene.id)) };
 		const transitions = deck.segments.map((segment) => segment.enter?.kind ?? 'cut');
 		const { media, aliases } = await ports.selectMedia({ hubRoot, contentRoot }, uses);
-		const data = { deck, sceneMetas, presenter, aliases };
+		const data = { deck: deckForBake(deck), sceneMetas, presenter, aliases };
 		const entry = join(hubRoot, 'src/apps/player/baked.ts');
 		const input = { entry, sceneIds: [...used], mode: args.mode, media, data, outDir };
 		return ports.bake({ hubRoot, contentRoot }, input, async (requested) => {
@@ -140,8 +151,11 @@ function usage(message?: string): number {
 }
 
 /** 매체 폴더나 그 아래 objects, 장면 뿌리 등이 링크로 체크아웃 바깥을 가리켜도 그 실제 폴더를 보호한다. */
-async function protectedRoots(roots: Roots, ports: BakePorts): Promise<string[]> {
+async function protectedRoots(roots: Roots, id: string, ports: BakePorts): Promise<string[]> {
 	const { hubRoot, contentRoot } = roots;
+	const issue = ports.deckIdIssue(id);
+	if (issue) throw new Error(`[${issue.rule}] ${issue.message}`);
+	const deckDir = join(contentRoot, 'decks', id);
 	const sources = new Set([hubRoot, contentRoot]);
 	for (const root of [hubRoot, contentRoot]) {
 		const checkout = await ports.readCheckout(root);
@@ -149,8 +163,10 @@ async function protectedRoots(roots: Roots, ports: BakePorts): Promise<string[]>
 	}
 	const objects = await ports.mediaObjects(roots);
 	const paths = [
-		join(hubRoot, 'src'), join(hubRoot, 'src/scenes'),
-		join(contentRoot, 'decks'), join(contentRoot, 'scenes'), join(contentRoot, 'themes'),
+		join(hubRoot, 'src'), join(hubRoot, 'src/scenes'), join(hubRoot, 'src/themes'), join(hubRoot, 'src/apps/player'),
+		join(contentRoot, 'decks'), deckDir, join(deckDir, 'deck.json'),
+		join(contentRoot, 'scenes'), join(contentRoot, 'themes'),
+		...[hubRoot, contentRoot].flatMap((root) => [join(root, 'package.json'), join(root, 'pnpm-lock.yaml')]),
 		...objects.flatMap((folder) => [dirname(folder), folder])
 	];
 	for (const path of paths) {
@@ -179,8 +195,9 @@ export async function bakeMain(
 		const contentRoot = await realpath(path).catch(() => null);
 		if (contentRoot === null || !(await stat(contentRoot)).isDirectory()) return usage(`내용 폴더가 없다: ${path}`);
 		const cache = resolveCacheDir(env, cwd);
-		const sources = await protectedRoots({ hubRoot, contentRoot }, ports);
-		return await withBakeLock(cache, sources, async (cacheDir) => {
+		const sources = await protectedRoots({ hubRoot, contentRoot }, args.id, ports);
+		const cachePath = env.HUB_CACHE_DIR ? resolve(cwd, env.HUB_CACHE_DIR) : cache;
+		return await withBakeLock(cachePath, sources, async (cacheDir) => {
 			const dir = join(cacheDir, 'result');
 			const result = await buildDeck({ hubRoot, contentRoot, cacheDir }, args, dir, ports);
 			if (!result.ok) {

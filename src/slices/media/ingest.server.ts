@@ -34,7 +34,7 @@ import {
 	type IngestHome
 } from './ingest.model.ts';
 import { FORMAT_HEAD_BYTES, readFormat } from './media-format.wire.ts';
-import { InvalidMediaHash, MediaHash, UnsupportedFormat, type MediaType } from './media-hash.values.ts';
+import { InvalidMediaHash, MediaHash, UnsupportedFormat, MediaType } from './media-hash.values.ts';
 import { BranchName, FsPath, InvalidPlace } from './media-place.values.ts';
 import type { CheckoutJson, ReadCheckout } from './ports.ts';
 
@@ -482,11 +482,18 @@ const prepare = async (target: Target, plan: Plan, temps: string[]): Promise<str
 /** 원본 하나의 파생본 하나. piece 는 그 파생본의 매체다 */
 type Made = { original: MediaHash; derivative: Derivative; piece: Piece };
 
-/** 한 장짜리 그림은 원본과 다른 형식만 새로 만든다 */
+// WebP 인코더가 받는 한 변의 최대 픽셀 수다.
+const WEBP_MAX_EDGE = 16_383;
+
+/** 한 장짜리 그림은 원본과 다른 형식 가운데 해상도를 그대로 담을 수 있는 것만 만든다 */
 const rolesOf = async (original: Staged): Promise<DerivedRole[]> => {
 	if (isVideo(original.type)) return [DerivedRole.PLAY, DerivedRole.POSTER];
-	if ((await singleImage(original.temp, original.type)) === null) return [];
-	return [DerivedRole.WEBP, DerivedRole.AVIF].filter((role) => imageType(role) !== original.type);
+	const image = await singleImage(original.temp, original.type);
+	if (image === null) return [];
+	const roles: DerivedRole[] = [];
+	if (original.type !== MediaType.WEBP && Math.max(image.info.width, image.info.height) <= WEBP_MAX_EDGE) roles.push(DerivedRole.WEBP);
+	if (original.type !== MediaType.AVIF) roles.push(DerivedRole.AVIF);
+	return roles;
 };
 
 /** 매체 폴더에 있는 그 해시의 매체. 없거나, 파일이 아니거나, 바이트가 그 해시가 아니거나, 받지 않는 형식이면 null 이다 */

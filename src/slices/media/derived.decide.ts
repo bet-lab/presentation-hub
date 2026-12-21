@@ -12,8 +12,9 @@ export function rankDerived(all: readonly Derivative[], role: DerivedRole): Deri
 		.toSorted((a, b) => b.version.compare(a.version) || (a.hash.hex < b.hash.hex ? -1 : a.hash.hex > b.hash.hex ? 1 : 0));
 }
 
-/** 더 작을 때만 바꾼다. 같은 크기라면 원본, WebP, AVIF 차례다 */
-export function smallestImage(original: ImageCandidate, webp: ImageCandidate | null, avif: ImageCandidate | null): ImageCandidate {
-	const first = webp !== null && webp.size.bytes < original.size.bytes ? webp : original;
-	return avif !== null && avif.size.bytes < first.size.bytes ? avif : first;
+/** 원본보다 작은 그림만 크기 차례로 견준다. 같은 크기라면 WebP 가 AVIF 보다 앞선다 */
+export function smallerImages(original: ImageCandidate, webp: ImageCandidate | null, avif: ImageCandidate | null): ImageCandidate[] {
+	return [webp, avif]
+		.filter((one): one is ImageCandidate => one !== null && one.size.bytes < original.size.bytes)
+		.toSorted((a, b) => a.size.bytes - b.size.bytes);
 }

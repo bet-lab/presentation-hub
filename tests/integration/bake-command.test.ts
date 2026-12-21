@@ -123,6 +123,21 @@ describe('덱을 굽는 명령', { timeout: 120_000 }, () => {
 		expect(await readdir(cache)).toEqual(['exports']);
 	});
 
+	it.each(['inline', 'folder'])('차트의 중첩 배열에 든 -0.0 을 %s 덱에서는 0 으로 쓴다', async (mode) => {
+		const { cache, root } = await setup();
+		const path = join(root, 'decks/pages/deck.json');
+		const text = (await readFile(path, 'utf8')).replace('[49.4, 52.7', '[-0.0, 52.7');
+		expect(text).toContain('[-0.0, 52.7');
+		await writeFile(path, text);
+		const result = await run(cache, 'pages', '--content', root, '--mode', mode);
+		expect(result.code, result.err).toBe(0);
+		const html = mode === 'inline'
+			? await readFile(join(cache, 'exports/pages.html'), 'utf8')
+			: new TextDecoder().decode(unzipSync(await readFile(join(cache, 'exports/pages.zip')))['index.html']);
+		expect(phData(html).data.deck).toEqual(JSON.parse(text.replace('[-0.0, 52.7', '[0, 52.7')));
+		expect(await readFile(path, 'utf8')).toBe(text);
+	});
+
 	it('선택한 테마의 CSS·토큰 값과 글꼴 고지만 싣는다. theme.json 은 사본을 만들 때도 열지 않는다', async () => {
 		const { cache, root, deck, dir } = await setup();
 		await writeFile(deck, (await readFile(deck, 'utf8')).replace('"default"', '"special"'));
@@ -254,6 +269,41 @@ describe('덱을 굽는 명령', { timeout: 120_000 }, () => {
 		}
 		expect(await readFile(existing, 'utf8')).toBe('previous');
 		expect(await readdir(dir)).not.toContain('deck.html');
+	});
+
+	it.each(['폴더', '파일'])('덱 원본이 외부 %s 링크여도 링크와 실경로 모두 덮어쓰지 않는다', async (link) => {
+		const { dir, root, deck, cache } = await setup();
+		const text = await readFile(deck, 'utf8');
+		const source = link === '폴더' ? dirname(deck) : deck;
+		const outside = join(dir, 'external');
+		await rename(source, outside);
+		await symlink(outside, source);
+		const original = link === '폴더' ? join(outside, 'deck.json') : outside;
+		for (const target of [original, deck]) {
+			const result = await run(cache, 'demo', '--content', root, '--out', target);
+			expect(result.code, result.err).toBe(1);
+			expect(result.err).toContain('소스·매체');
+			expect(await readFile(original, 'utf8')).toBe(text);
+			expect(await readFile(deck, 'utf8')).toBe(text);
+		}
+		if (link === '폴더') {
+			const result = await run(join(outside, 'new-cache'), 'demo', '--content', root);
+			expect(result.code, result.err).toBe(1);
+			expect(result.err).toContain('소스·매체');
+			expect(await readdir(outside)).toEqual(['deck.json']);
+		}
+	});
+
+	it('출력 경로가 링크를 따라 소스 아래를 거쳐 바깥으로 나가도 쓰지 않는다', async () => {
+		const { dir, root, cache } = await setup();
+		await writeFile(join(dir, 'index.html'), 'document');
+		await symlink(root, join(dir, 'source'));
+		await symlink(dir, join(root, 'outside'));
+		for (const alias of [root, join(dir, 'source')]) {
+			const out = join(alias, 'outside/new/deck.html');
+			await expect(writeExport(out, cache, [root], { dir, mode: 'inline', files: ['index.html'] })).rejects.toThrow('소스·매체');
+			expect(await readdir(dir)).not.toContain('new');
+		}
 	});
 
 	it('내용·허브·공용 git 폴더에 링크를 거쳐서도 쓰지 않는다. ZIP 을 쓰다 실패해도 앞 파일만 남는다', async () => {

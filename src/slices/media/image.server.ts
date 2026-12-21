@@ -5,44 +5,83 @@ import sharp, { type Metadata } from 'sharp';
 import { FORMAT_HEAD_BYTES, isAvifSequence } from './media-format.wire.ts';
 import { MediaType } from './media-hash.values.ts';
 
-/** sharp 가 첫 장만 읽는 APNG(acTL 은 첫 IDAT 앞에 있다)와 AVIF 묶음을 걸러 낸다 */
-async function isSequence(file: string, type: MediaType): Promise<boolean> {
-	if (type !== MediaType.PNG && type !== MediaType.AVIF) return false;
+// 브라우저는 PNG 의 색 정보를 반영한다. sharp 가 읽은 RGBA 가 같아도 다른 색으로 보일 수 있다.
+const PNG_COLOR = new Set(['gAMA', 'cHRM', 'cICP', 'iCCP', 'mDCv', 'cLLi']);
+
+/** sharp 가 내는 무손실 AVIF 의 색 정보만 인정한다. 일반 크기 상자 하나가 온전히 읽힐 때만 그 본문을 돌려준다 */
+function onlyBox(bytes: Buffer, name: string): Buffer | null {
+	let found: Buffer | null = null;
+	for (let at = 0; at < bytes.length; ) {
+		if (at + 8 > bytes.length) return null;
+		const size = bytes.readUInt32BE(at);
+		if (size < 8 || at + size > bytes.length) return null;
+		if (bytes.toString('latin1', at + 4, at + 8) === name) {
+			if (found !== null) return null;
+			found = bytes.subarray(at + 8, at + size);
+		}
+		at += size;
+	}
+	return found;
+}
+
+/** ftyp 바로 뒤의 meta 안에 nclx(기본색 1, sRGB 전달 특성 13, 단위 행렬 0, 전체 범위)가 있어야 한다 */
+function srgbAvif(head: Buffer): boolean {
+	if (head.length < 16) return false;
+	const at = head.readUInt32BE(0);
+	if (at < 16 || at + 12 > head.length) return false;
+	const meta = onlyBox(head.subarray(at, at + head.readUInt32BE(at)), 'meta');
+	if (meta === null) return false;
+	const properties = onlyBox(meta.subarray(4), 'iprp');
+	const definitions = properties && onlyBox(properties, 'ipco');
+	const color = definitions && onlyBox(definitions, 'colr');
+	return color !== null && color.equals(Buffer.from('6e636c780001000d000080', 'hex'));
+}
+
+/** 한 장인지, 픽셀 비교로 표시 색을 확인해도 되는지 본다. sharp 가 첫 장만 읽기도 하는 APNG 와 AVIF 묶음은 제외한다 */
+async function container(file: string, type: MediaType): Promise<{ comparable: boolean } | null> {
+	if (type !== MediaType.PNG && type !== MediaType.AVIF) return { comparable: true };
 	const handle = await open(file, 'r');
 	try {
 		if (type === MediaType.AVIF) {
-			const head = Buffer.alloc(FORMAT_HEAD_BYTES);
-			const { bytesRead } = await handle.read(head);
-			return isAvifSequence(head.subarray(0, bytesRead));
+			const buffer = Buffer.alloc(FORMAT_HEAD_BYTES);
+			const { bytesRead } = await handle.read(buffer);
+			const head = buffer.subarray(0, bytesRead);
+			return isAvifSequence(head) ? null : { comparable: srgbAvif(head) };
 		}
+		let comparable = true;
 		const chunk = Buffer.alloc(8);
 		for (let at = 8; (await handle.read(chunk, 0, 8, at)).bytesRead === 8; at += chunk.readUInt32BE() + 12) {
-			const name = chunk.toString('ascii', 4, 8);
-			if (name === 'acTL') return true;
-			if (name === 'IDAT') return false;
+			const name = chunk.toString('latin1', 4, 8);
+			if (name === 'acTL') return null;
+			if (name === 'IDAT') return { comparable };
+			if (PNG_COLOR.has(name)) comparable = false;
 		}
-		return true;
+		return null;
 	} finally {
 		await handle.close();
 	}
 }
 
 /** 머리로 형식만 읽히고 그림 정보가 없으면 기존 들이기처럼 원본만 둔다. SVG 는 벡터 그대로 쓴다 */
-export async function singleImage(file: string, type: MediaType): Promise<Metadata | null> {
+export async function singleImage(file: string, type: MediaType, bytes?: Buffer): Promise<{ info: Metadata; comparable: boolean } | null> {
 	if (type === MediaType.SVG || !type.text.startsWith('image/')) return null;
-	const info = await sharp(file).metadata().catch(() => null);
-	return info !== null && (info.pages ?? 1) === 1 && !(await isSequence(file, type)) ? info : null;
+	const info = await sharp(bytes ?? file).metadata().catch(() => null);
+	if (info === null || (info.pages ?? 1) !== 1) return null;
+	const traits = await container(file, type);
+	return traits === null ? null : { info, comparable: traits.comparable };
 }
 
 /**
  * 파생본이 같은 화면을 내는지 견줄 값. 방향을 적용한 해상도와 sRGB 의 RGBA 전체를 견준다.
  * 별도 ICC 색상 프로필이 있거나 8비트로 비교할 수 없는 그림은 색 손실을 막기 위해 원본을 쓴다.
  */
-export async function displayPixels(file: string, type: MediaType): Promise<string | null> {
-	const info = await singleImage(file, type);
-	if (info === null || info.hasProfile || info.depth !== 'uchar' || (info.bitsPerSample ?? 8) > 8) return null;
+export async function displayPixels(file: string, type: MediaType, bytes: Buffer): Promise<string | null> {
+	const image = await singleImage(file, type, bytes);
+	if (image === null || !image.comparable) return null;
+	const { info } = image;
+	if (info.hasProfile || info.depth !== 'uchar' || (info.bitsPerSample ?? 8) > 8) return null;
 	try {
-		const pixels = await sharp(file).autoOrient().ensureAlpha().raw().toBuffer({ resolveWithObject: true });
+		const pixels = await sharp(bytes).autoOrient().ensureAlpha().raw().toBuffer({ resolveWithObject: true });
 		const digest = createHash('sha256').update(pixels.data).digest('hex');
 		return `${pixels.info.width}x${pixels.info.height}:${digest}`;
 	} catch {

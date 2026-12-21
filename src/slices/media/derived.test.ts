@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { ByteSize } from './byte-range.values.ts';
-import { rankDerived, smallestImage } from './derived.decide.ts';
+import { rankDerived, smallerImages } from './derived.decide.ts';
 import { Derivative, ImageCandidate } from './derived.model.ts';
 import { DerivedRole, InvalidDerived, PolicyVersion } from './derived.values.ts';
 import { readRelationName, relationName } from './derived.wire.ts';
@@ -108,7 +108,9 @@ it('크기의 모든 대소·동률 조합에서 가장 작은 그림을 고르�
 		const avif = candidate('c', c);
 		const sizes = [a, b, c];
 		const minimum = Math.min(...sizes);
-		expect(smallestImage(original, webp, avif)).toBe([original, webp, avif][sizes.indexOf(minimum)]);
-		expect(smallestImage(original, null, null)).toBe(original);
+		const ranked = smallerImages(original, webp, avif);
+		expect(ranked[0] ?? original).toBe([original, webp, avif][sizes.indexOf(minimum)]);
+		expect(ranked).toHaveLength(Number(b < a) + Number(c < a));
+		expect(smallerImages(original, null, null)).toEqual([]);
 	}
 });

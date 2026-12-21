@@ -5,6 +5,7 @@ import { readRange } from './byte-range.wire.ts';
 import { derivedMedia, selectForBake } from './derived.server.ts';
 import type { BakeSelectionJson, DerivedMediaJson, MediaUseJson } from './derived.wire.ts';
 import { objectFile, objectHomes } from './homes.server.ts';
+import { createPixelReader } from './image-cache.server.ts';
 import { FORMAT_HEAD_BYTES, readFormat } from './media-format.wire.ts';
 import { InvalidMediaHash, MediaHash, UnsupportedFormat, type MediaType } from './media-hash.values.ts';
 import type { ReadCheckout } from './ports.ts';
@@ -230,11 +231,17 @@ export function openMediaShelf(o: { contentRoot: string; hubRoot: string }, port
 		});
 		return settled;
 	};
+	const pixels = createPixelReader();
+	/** 후보 파일은 매번 다시 찾고, 크기를 견준 뒤 필요할 때만 해독한다 */
+	const candidate = async (sha: string) => {
+		const found = await locate(await homes(), sha);
+		return found === null ? null : { ...found, pixels: () => pixels(found.file, found.type, sha) };
+	};
 	return {
 		serve: async (sha, range) => serveMedia(await homes(), sha, range),
 		read: async (sha) => readMedia(await homes(), sha),
 		has: async (sha) => (await locate(await homes(), sha)) !== null,
-		derived: (wanted) => derivedMedia(wanted, async (sha) => locate(await homes(), sha)),
-		selectForBake: (wanted) => selectForBake(wanted, async (sha) => locate(await homes(), sha))
+		derived: (wanted) => derivedMedia(wanted, candidate),
+		selectForBake: (wanted) => selectForBake(wanted, candidate)
 	};
 }

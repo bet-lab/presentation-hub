@@ -16,13 +16,23 @@ function inside(root: string, path: string): boolean {
 	return !isAbsolute(rel) && rel !== '..' && !rel.startsWith(`..${sep}`);
 }
 
+/** sources 에는 폴더 외에도 링크를 푼 deck.json 같은 원본 파일이 들어 있다. */
+function checkSource(path: string, sources: readonly string[]): void {
+	if (sources.some((source) => inside(source, path))) {
+		throw new Error(`소스·매체 폴더 안에 굽기 결과나 임시 파일을 쓸 수 없다: ${path}`);
+	}
+}
+
 /** 있는 조상의 링크를 먼저 풀고 그 아래만 만든다. 끊어진 링크는 없는 폴더로 치지 않는다. */
 async function outsideSources(dir: string, sources: readonly string[], cache?: string): Promise<string> {
+	checkSource(dir, sources);
 	let current = dir;
 	while ((await entry(current)) === null) current = dirname(current);
 	const target = join(await realpath(current), relative(current, dir));
-	if (sources.some((source) => inside(source, target))) {
-		throw new Error(`소스·매체 폴더 안에 굽기 결과나 임시 파일을 쓸 수 없다: ${target}`);
+	checkSource(target, sources);
+	// 바깥의 링크가 소스 안으로 들어왔다가 다른 링크로 다시 나가는 경로도 거절한다.
+	for (let parent = dirname(current); parent !== dirname(parent); parent = dirname(parent)) {
+		checkSource(await realpath(parent), sources);
 	}
 	// 캐시의 작업 파일은 덮어쓰지 않는다. exports 자체가 링크이거나 그 안에서 밖으로 나가도 거절한다.
 	if (cache !== undefined && (inside(cache, dir) || inside(cache, target))) {
@@ -129,8 +139,10 @@ export async function writeExport(
 	if (!baked.files.includes('index.html')) throw new Error('구운 파일에 index.html 이 없다');
 	const dir = await outsideSources(dirname(out), sources, cache);
 	const target = join(dir, basename(out));
+	checkSource(target, sources);
 	const found = await entry(target);
 	if (found && !found.isFile()) throw new Error(`출력 자리가 일반 파일이 아니다: ${target}`);
+	if (found) checkSource(await realpath(target), sources);
 	const temp = join(dir, `.ph-bake-${randomUUID()}.partial`);
 	const handle = await open(temp, 'wx', 0o600);
 	try {

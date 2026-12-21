@@ -1,11 +1,10 @@
 import { readdir } from 'node:fs/promises';
 import type { ByteSize } from './byte-range.values.ts';
-import { rankDerived, smallestImage } from './derived.decide.ts';
+import { rankDerived, smallerImages } from './derived.decide.ts';
 import { Derivative, ImageCandidate } from './derived.model.ts';
 import { DerivedRole } from './derived.values.ts';
 import { imageType, readRelationName, type BakeSelectionJson, type DerivedMediaJson, type MediaUseJson } from './derived.wire.ts';
 import { derivedDir } from './homes.server.ts';
-import { displayPixels } from './image.server.ts';
 import { InvalidMediaHash, MediaHash, type MediaType } from './media-hash.values.ts';
 
 // 원본의 파생본을 내용 폴더의 관계 파일에서 읽고, 쓸 것을 고른다. 관계 파일은 git 이 추적하므로 브랜치마다 다를 수 있고,
@@ -37,26 +36,33 @@ export async function firstUsable(ranked: readonly Derivative[], has: (sha256: s
 }
 
 /** 허용한 매체 폴더에서 찾은 파일. 크기와 형식은 그 파일에서 직접 읽는다 */
-type Located = { file: string; type: MediaType; size: ByteSize };
+type Located = { type: MediaType; size: ByteSize; pixels: () => Promise<string | null> };
 type Locate = (sha256: string) => Promise<Located | null>;
 
-/** 그림 역할마다 쓸 차례의 첫 파일만 견준다. 크기가 작아도 다른 그림이거나 표시가 바뀌면 쓸 수 없다 */
+/** 역할마다 이 기기에 있는 첫 후보의 크기를 먼저 잰다. 더 작은 후보가 있을 때만 풀고 첫 일치에서 멈춘다 */
 async function selectImage(original: MediaHash, source: Located, relations: Derivative[], locate: Locate): Promise<MediaHash> {
-	const pixels = await displayPixels(source.file, source.type);
-	if (pixels === null) return original;
+	const files = new Map<ImageCandidate, Located>();
 	const candidate = async (role: DerivedRole): Promise<ImageCandidate | null> => {
 		for (const one of rankDerived(relations, role)) {
 			const found = await locate(one.hash.hex);
 			if (found === null) continue;
-			if (found.type !== imageType(role) || found.size.bytes >= source.size.bytes) return null;
-			if ((await displayPixels(found.file, found.type)) !== pixels) return null;
-			return new ImageCandidate(one.hash, found.size);
+			if (found.type !== imageType(role)) return null;
+			const image = new ImageCandidate(one.hash, found.size);
+			files.set(image, found);
+			return image;
 		}
 		return null;
 	};
 	const webp = await candidate(DerivedRole.WEBP);
 	const avif = await candidate(DerivedRole.AVIF);
-	return smallestImage(new ImageCandidate(original, source.size), webp, avif).hash;
+	const ranked = smallerImages(new ImageCandidate(original, source.size), webp, avif);
+	if (ranked.length === 0) return original;
+	const pixels = await source.pixels();
+	if (pixels === null) return original;
+	for (const image of ranked) {
+		if ((await files.get(image)?.pixels()) === pixels) return image.hash;
+	}
+	return original;
 }
 
 /** 같은 원본에 픽셀 읽기가 섞이면 원본을 내장한다. 원본과 선택한 해시 각각 한 번씩 적용한다 */

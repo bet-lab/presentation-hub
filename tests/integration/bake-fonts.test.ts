@@ -20,14 +20,16 @@ function woff2(bytes: Uint8Array) {
 }
 
 describe('테마 글꼴의 하위 집합', () => {
-	it('굵기마다 덱, 쪽 틀, 노트, 캔버스, CSS 와 계산한 수의 글자를 남기고 쓰지 않은 한글은 뺀다', async () => {
+	it('굵기마다 base64 이름의 장면 필드, 쪽 틀, 노트, 캔버스, CSS 와 계산한 수의 글자를 남기고 쓰지 않은 한글은 뺀다', async () => {
 		const fonts = await Promise.all(['Regular', 'SemiBold', 'Bold'].map(themeFont));
 		const urls = await subsetFonts({
 			fonts,
 			data: {
-				deck: { segments: [{ props: { title: '한글', subtitle: '봄'.normalize('NFD') }, source: '출처' }] },
+				deck: {
+					segments: [{ props: { title: '한글', subtitle: '봄'.normalize('NFD'), base64: '숲' }, source: '출처' }]
+				},
 				presenter: { notes: ['발표'] },
-				media: { type: 'image/png', base64: 'aGk=' },
+				image: 'data:image/png;base64,aGk=',
 				bytes: new Uint8Array([1, 2, 3])
 			},
 			// 코드 안의 이스케이프와 템플릿 양쪽을 읽되 장면은 실행하지 않는다.
@@ -54,7 +56,7 @@ describe('테마 글꼴의 하위 집합', () => {
 				expect(notice, key).toBeTruthy();
 				expect(after.getName(key, 'en'), key).toBe(notice);
 			}
-			for (const char of '한글봄출처발표캔버스눈가나겨울별0123456789%.,:/−—…×₩') {
+			for (const char of '한글봄숲출처발표캔버스눈가나겨울별0123456789%.,:/−—…×₩') {
 				expect(after.hasGlyphForCodePoint(char.charCodeAt(0)), char).toBe(true);
 			}
 			for (const char of '힣꽃') {

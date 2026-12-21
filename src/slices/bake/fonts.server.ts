@@ -80,12 +80,11 @@ function characters({ data, js, css }: FontInput): string {
 		for (const char of plain) chars.add(char);
 		for (const char of plain.normalize('NFC')) chars.add(char);
 	}
+	/** 매체 표가 붙기 전 덱 데이터의 문자열을 필드 이름과 관계없이 읽는다. */
 	function visit(value: unknown): void {
 		if (typeof value === 'string') add(value);
 		else if (value && typeof value === 'object' && !ArrayBuffer.isView(value)) {
-			for (const [key, item] of Object.entries(value)) {
-				if (key !== 'base64') visit(item);
-			}
+			for (const item of Object.values(value)) visit(item);
 		}
 	}
 	visit(data);
