@@ -1,0 +1,194 @@
+import { mkdirSync, renameSync, statSync, symlinkSync, unlinkSync, utimesSync, watch, writeFileSync } from 'node:fs';
+import { dirname, join } from 'node:path';
+import { describe, expect, it, onTestFinished, vi } from 'vitest';
+import { watchBakeInputs, type BakeChangeJson } from '../../src/slices/stage-build/bake-watch.server.ts';
+import type { WatchMode } from '../../src/slices/stage-build/tree-watch.server.ts';
+import { tempDir } from '../helpers/build.ts';
+
+// 실제 감시 손잡이에 파일 이름 없는 알림과 운영체제 오류를 보낸다.
+vi.mock('node:fs', async (importOriginal) => {
+	const fs = await importOriginal<typeof import('node:fs')>();
+	return { ...fs, watch: vi.fn(fs.watch) };
+});
+
+const HASH = 'ab'.repeat(32);
+const OTHER = 'ac'.repeat(32);
+const FILE = `ab/${HASH}`;
+const RELATION = `media/derived/${HASH}/play.v1.${OTHER}.json`;
+const META = `media/meta/${FILE}.json`;
+const HOMES = ['.git/hub/media/objects', 'media/objects', 'example/media/objects'];
+const MEDIA = { kind: 'media', hash: HASH } as const;
+const DECK = { kind: 'deck', id: 'demo' } as const;
+const RESCAN = { kind: 'rescan' } as const;
+
+/** 실제 폴더와 그 폴더를 가리키는 링크를 함께 쓴다. 두 번 주어진 매체 폴더는 한 번만 알린다. */
+async function fixture(watchMode: WatchMode, existing: string[] = []) {
+	const tmp = await tempDir('ph-bake-watch-');
+	onTestFinished(tmp.cleanup);
+	const contentRoot = join(tmp.dir, 'link');
+	const root = join(tmp.dir, 'content');
+	mkdirSync(root);
+	symlinkSync(root, contentRoot, 'dir');
+	/** 쓰는 쪽은 링크를 거치지 않는다. */
+	const path = (name: string) => join(root, name);
+	/** 한 번의 변경을 동기적으로 끝내 폴더만 생긴 중간에 시험 코드가 알림을 소비하지 않게 한다. */
+	const put = (name: string, text = 'first') => {
+		mkdirSync(dirname(path(name)), { recursive: true });
+		writeFileSync(path(name), text);
+	};
+	for (const name of existing) put(name);
+	const changes: BakeChangeJson[] = [];
+	const errors: unknown[] = [];
+	const objectHomes = [...HOMES, HOMES[1]].map((home) => join(contentRoot, home));
+	const handle = watchBakeInputs({
+		contentRoot, objectHomes, watchMode,
+		onChange: (change) => changes.push(change),
+		onError: (error) => errors.push(error)
+	});
+	onTestFinished(() => handle.close());
+	/** 지금까지의 변경을 버리고 이번 변경의 모든 알림이 올 때까지 기다린다. */
+	const observe = async (act: () => void, ...expected: BakeChangeJson[]) => {
+		changes.length = 0;
+		act();
+		await expect.poll(() => changes, { timeout: 5000 }).toEqual(expect.arrayContaining(expected));
+	};
+	return { path, put, observe, changes, errors, close: handle.close };
+}
+
+describe.each(['native', 'poll'] as const)('자동 굽기 %s 감시', (mode) => {
+	it('처음에 없는 덱의 생성, 연속 교체, 제자리 저장, 이름 변경 양쪽, 삭제와 복구를 알린다', async () => {
+		const { path, put, observe, errors } = await fixture(mode);
+		const deck = 'decks/demo/deck.json';
+		await observe(() => put(deck), DECK);
+		for (const text of ['second', 'third']) {
+			await observe(() => {
+				put('decks/demo/.tmp', text);
+				renameSync(path('decks/demo/.tmp'), path(deck));
+			}, DECK);
+		}
+		await observe(() => put(deck, 'fourth'), DECK);
+		await observe(() => unlinkSync(path(deck)), DECK);
+		await observe(() => put(deck), DECK);
+		await observe(() => renameSync(path('decks/demo'), path('decks/new-id')), DECK, { kind: 'deck', id: 'new-id' });
+		expect(errors).toEqual([]);
+	});
+
+	it('같은 해시 이름과 길이로 바이트를 바꾸고 시각을 되돌려도 기기·내용·예제 각각에서 알린다', async () => {
+		const files = HOMES.map((home) => `${home}/${FILE}`);
+		const { path, put, observe, changes, errors } = await fixture(mode, files);
+		for (const file of files) {
+			const { atime, mtime } = statSync(path(file));
+			await observe(() => {
+				put(file, 'other');
+				utimesSync(path(file), atime, mtime);
+			}, MEDIA);
+			expect(changes).toEqual([MEDIA]);
+			await observe(() => {
+				put('tmp', 'again');
+				renameSync(path('tmp'), path(file));
+			}, MEDIA);
+			await observe(() => unlinkSync(path(file)), MEDIA);
+			await observe(() => put(file), MEDIA);
+		}
+		expect(errors).toEqual([]);
+	});
+
+	it('메타와 관계 파일은 원본 해시로 알리고 이름을 바꾸면 사라진 관계도 찾는다', async () => {
+		const { put, path, observe, changes } = await fixture(mode);
+		for (const file of [META, RELATION]) {
+			await observe(() => put(file), MEDIA);
+			await observe(() => put(file, 'second'), MEDIA);
+			await observe(() => renameSync(path(file), path('side')), MEDIA);
+			await observe(() => renameSync(path('side'), path(file)), MEDIA);
+		}
+		await observe(() => renameSync(path(`media/derived/${HASH}`), path(`media/derived/${OTHER}`)),
+			MEDIA, { kind: 'media', hash: OTHER });
+		expect(changes).not.toContainEqual(RESCAN);
+	});
+
+	it('기기 매체의 상위 폴더가 통째로 빠졌다 돌아와도 그 뒤의 저장을 놓치지 않는다', async () => {
+		const { put, path, observe, errors } = await fixture(mode);
+		const file = `${HOMES[0]}/${FILE}`;
+		await observe(() => put(file), MEDIA);
+		await observe(() => renameSync(path('.git/hub'), path('outside')), MEDIA);
+		await observe(() => renameSync(path('outside'), path('.git/hub')), MEDIA);
+		await observe(() => put(file, 'after'), MEDIA);
+		await observe(() => renameSync(path(`${HOMES[0]}/ab`), path('old')), MEDIA);
+		await observe(() => put(file, 'new'), MEDIA);
+		expect(errors).toEqual([]);
+	});
+
+	it('무관한 저장은 무시하고 참조 여부를 모르는 매체는 해당 해시만 알린다', async () => {
+		const { put, observe, changes, errors } = await fixture(mode, ['decks/demo/deck.json', META, RELATION, `media/objects/${FILE}`]);
+		await observe(() => {
+			for (const name of [
+				'.git/index', '.git/objects/ab/other', '.git/hub/media/tmp/file', 'scenes/demo/scene.ts',
+				'themes/demo/theme.css', 'decks/demo/notes', 'decks/demo/inner/deck.json', 'decks/.tmp/deck.json',
+				`${META}.tmp`, `${RELATION}.tmp`, `media/objects/ab/${OTHER}`, `media/objects/${FILE}.tmp`
+			]) put(name);
+			put(`media/objects/ac/${OTHER}`);
+		}, { kind: 'media', hash: OTHER });
+		expect(changes).toEqual([{ kind: 'media', hash: OTHER }]);
+		expect(errors).toEqual([]);
+	});
+
+	it('뿌리를 읽을 수 없게 되면 대조를 청하고 다른 뿌리의 감시와 오류 복구를 이어 간다', async () => {
+		const { put, path, observe, errors } = await fixture(mode);
+		await observe(() => symlinkSync('decks', path('decks')), RESCAN);
+		await observe(() => put(META), MEDIA);
+		expect(errors).toHaveLength(1);
+		await observe(() => {
+			unlinkSync(path('decks'));
+			put('decks/demo/deck.json');
+		}, RESCAN, DECK);
+		await observe(() => put('decks/demo/deck.json', 'after'), DECK);
+	});
+
+	it('같은 폴더의 한 매체를 읽지 못해도 그 옆 매체의 저장은 알린다', async () => {
+		const file = `media/objects/${FILE}`;
+		const { put, path, observe, errors } = await fixture(mode, [file]);
+		const broken = `ab${'0'.repeat(62)}`;
+		const link = path(`media/objects/ab/${broken}`);
+		await observe(() => symlinkSync(broken, link), RESCAN);
+		await observe(() => put(file, 'changed'), MEDIA);
+		expect(errors).toHaveLength(1);
+		await observe(() => unlinkSync(link), RESCAN);
+	});
+
+	it('닫은 뒤에는 같은 변경을 새 감시만 받는다', async () => {
+		const { path, put, changes, close } = await fixture(mode, ['decks/demo/deck.json']);
+		const later: BakeChangeJson[] = [];
+		const next = watchBakeInputs({
+			contentRoot: path('.'), objectHomes: [], watchMode: mode, onChange: (event) => later.push(event)
+		});
+		onTestFinished(() => next.close());
+		put('decks/demo/deck.json', 'last');
+		close();
+		close();
+		await expect.poll(() => later, { timeout: 5000 }).toContainEqual(DECK);
+		expect(changes).toEqual([]);
+	});
+});
+
+/** 운영체제의 첫 알림 누락이나 감시 중단을 실제로 열린 마지막 감시에 일으킨다. */
+function lastWatch() {
+	const last = vi.mocked(watch).mock.results.at(-1);
+	if (last?.type !== 'return') throw new Error('운영체제 감시가 없다');
+	return last.value;
+}
+
+it('감시를 거는 중 첫 알림이 누락돼도 첫 저장을 찾는다', async () => {
+	const { observe, put } = await fixture('native', ['decks/demo/deck.json']);
+	lastWatch().removeAllListeners('change');
+	await observe(() => put('decks/demo/deck.json', 'first save'), DECK);
+});
+
+it('이름 없는 알림과 운영체제 오류는 대조를 청하고 감시가 끊긴 뒤에도 다시 저장하면 알린다', async () => {
+	const { observe, errors, put } = await fixture('native', ['decks/demo/deck.json']);
+	const handle = lastWatch();
+	await observe(() => handle.emit('change', 'rename', null), RESCAN);
+	const failure = new Error('감시 중단');
+	await observe(() => handle.emit('error', failure), RESCAN);
+	expect(errors).toEqual([failure]);
+	await observe(() => put('decks/demo/deck.json', 'again'), DECK);
+});

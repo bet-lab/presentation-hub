@@ -1,0 +1,244 @@
+/** 세대 감시와 별도로 덱·매체 입력의 변경을 알린다. 어떤 덱이 그 매체를 쓰는지는 호출부가 안다. */
+import { readdirSync, realpathSync, statSync, watch, type FSWatcher } from 'node:fs';
+import { join, resolve } from 'node:path';
+import { DEFAULT_WATCH_MODE, type TreeWatch, type WatchMode } from './tree-watch.server.ts';
+
+/** 관계 파일의 변경은 원본 해시로 알린다. 어느 파일인지 알 수 없을 때만 전체 대조를 청한다. */
+export type BakeChangeJson = { kind: 'deck'; id: string } | { kind: 'media'; hash: string } | { kind: 'rescan' };
+
+/** objectHomes는 기기·내용·예제 각각의 objects 폴더다. 상위 git 폴더에는 감시를 걸지 않는다. */
+type Options = {
+	contentRoot: string;
+	objectHomes: readonly string[];
+	watchMode?: WatchMode | undefined;
+	onChange(change: BakeChangeJson): void;
+	onError?(error: unknown): void;
+};
+
+const POLL_MS = 250;
+// Linux에서 native를 골라도 폴더 바로 아래만 감시하고, 재귀 감시가 놓치는 덮어쓰기는 훑기로 찾는다.
+const RECURSIVE = DEFAULT_WATCH_MODE === 'native';
+const HASH = /^[0-9a-f]{64}$/;
+const GROUPS = {
+	decks: /^[a-z0-9]+(?:-[a-z0-9]+)*$/,
+	meta: /^[0-9a-f]{2}$/,
+	objects: /^[0-9a-f]{2}$/,
+	derived: HASH
+};
+/** 뿌리 아래 한 층만 열어 그 안의 입력 파일만 본다. */
+type Area = keyof typeof GROUPS;
+/** 덱 id 또는 해시 → 파일의 서명. 같은 원본의 관계 파일들은 함께 견준다. */
+type Snapshot = Map<string, string>;
+
+/** 저장·이름 변경 중 사라진 경로는 없는 것으로 읽는다. 다른 오류는 감시가 복구를 추적한다. */
+function present<T>(read: () => T): T | undefined {
+	try {
+		return read();
+	} catch (error) {
+		if (error instanceof Error && 'code' in error && (error.code === 'ENOENT' || error.code === 'ENOTDIR')) return;
+		throw error;
+	}
+}
+
+/** 링크를 따라 읽되, 파일 바이트를 매번 읽지 않는다. 같은 크기로 다시 쓰거나 이름을 바꿔 덮어써도 가려낸다. */
+const info = (path: string) => present(() => statSync(path, { bigint: true, throwIfNoEntry: false }));
+
+/** 폴더는 교체만 본다. 옆 파일을 쓰면 바뀌는 폴더 시각을 넣지 않는다. */
+function identity(path: string): string | undefined {
+	const dir = info(path);
+	if (dir?.isDirectory()) return `${dir.dev}:${dir.ino}:${dir.birthtimeNs}`;
+}
+
+/** 원래 시각으로 되돌린 저장도 가리기 위해 ctime을 함께 본다. */
+function stamp(path: string): string | undefined {
+	const s = info(path);
+	if (s) return `${s.dev}:${s.ino}:${s.mode}:${s.size}:${s.mtimeNs}:${s.ctimeNs}`;
+}
+
+/** 덱 하나, 원본 하나의 관계 목록 또는 앞 두 글자가 같은 매체들만 읽는다. */
+function snapshot(area: Area, folder: string, group: string, problem: (error: unknown) => void): Snapshot {
+	const out: Snapshot = new Map();
+	if (area === 'decks') {
+		// deck.json이 없어진 뒤에도 폴더가 남아 있으면 목록에는 읽지 못한 덱으로 남는다.
+		const dir = identity(folder);
+		if (dir) out.set(group, `${dir}/${stamp(join(folder, 'deck.json')) ?? ''}`);
+		return out;
+	}
+	const names = present(() => readdirSync(folder)) ?? [];
+	if (area === 'derived') {
+		const relations = names
+			.filter((name) => /^[a-z][a-z0-9-]*\.v[1-9][0-9]{0,8}\.[0-9a-f]{64}\.json$/.test(name))
+			.sort()
+			.map((name) => `${name}:${stamp(join(folder, name)) ?? ''}`);
+		if (relations.length) out.set(group, relations.join('/'));
+		return out;
+	}
+	for (const name of names) {
+		const hash = name.slice(0, 64);
+		if (!hash.startsWith(group) || !HASH.test(hash) || name !== (area === 'meta' ? `${hash}.json` : hash)) continue;
+		try {
+			const value = stamp(join(folder, name));
+			if (value) out.set(hash, value);
+		} catch (error) {
+			// 같은 두 글자로 시작하는 다른 매체도 계속 읽는다.
+			out.set(hash, '!');
+			problem(error);
+		}
+	}
+	return out;
+}
+
+/** 감시를 걸기 전에 없던 뿌리와 통째로 교체된 뿌리도 찾는다. native는 평소 뿌리 자체만 확인하고 알림이 온 폴더만 다시 읽는다. */
+function watchArea(o: Options, area: Area, root: string): TreeWatch {
+	const groups = new Map<string, Snapshot>();
+	let native = (o.watchMode ?? DEFAULT_WATCH_MODE) === 'native';
+	let watcher: FSWatcher | undefined;
+	let recheck = false;
+	let directory: string | undefined;
+	let closed = false;
+	let failed = false;
+	let initial = true;
+
+	/** 알림을 받는 쪽의 오류로 감시가 끊기지 않도록 한다. */
+	const report = (change: BakeChangeJson): void => {
+		if (closed) return;
+		try {
+			o.onChange(change);
+		} catch (error) {
+			console.error('자동 굽기 입력의 변경을 알리지 못했다', error);
+		}
+	};
+
+	/** 한 번의 장애에 한 번만 알린다. 감시가 복구되면 다시 전체를 대조한다. */
+	const fail = (error: unknown): void => {
+		if (closed || failed) return;
+		failed = true;
+		// 첫 훑기의 오류도 호출부가 감시 손잡이를 받은 뒤에 알린다.
+		queueMicrotask(() => {
+			if (closed) return;
+			try {
+				if (o.onError) o.onError(error);
+				else console.error('자동 굽기 감시 오류', area, error);
+			} catch (failure) {
+				console.error('자동 굽기 감시 오류를 알리지 못했다', failure);
+			}
+			report({ kind: 'rescan' });
+		});
+	};
+
+	/** 사라진 파일도 전후 목록의 합집합에서 찾는다. */
+	const refresh = (group: string, next: Snapshot): void => {
+		const before = groups.get(group);
+		if (next.size) groups.set(group, next);
+		else groups.delete(group);
+		if (initial) return;
+		for (const key of new Set([...(before?.keys() ?? []), ...next.keys()])) {
+			if (closed) return;
+			if (before?.get(key) !== next.get(key)) {
+				report(area === 'decks' ? { kind: 'deck', id: key } : { kind: 'media', hash: key });
+			}
+		}
+	};
+
+	/** 폴더 자체를 읽지 못하면 그 폴더의 이전 서명을 유지한다. */
+	const inspect = (group: string, problem: (error: unknown) => void): void => {
+		try {
+			refresh(group, snapshot(area, join(root, group), group, problem));
+		} catch (error) {
+			problem(error);
+		}
+	};
+
+	/** 운영체제 감시를 잃으면 해당 뿌리만 훑기로 이어 간다. */
+	const fallback = (error: unknown): void => {
+		native = false;
+		watcher?.close();
+		watcher = undefined;
+		fail(error);
+	};
+
+	/** 없는 뿌리를 기다리느라 상위 폴더에 재귀 감시를 걸지 않는다. */
+	const attach = (): void => {
+		try {
+			const handle = watch(realpathSync(root), { recursive: RECURSIVE, persistent: false }, (_event, path) => {
+				if (closed || watcher !== handle) return;
+				if (!path || path === '.') {
+					report({ kind: 'rescan' });
+					scan(true);
+					return;
+				}
+				const [group] = path.split(/[/\\]/);
+				if (GROUPS[area].test(group)) inspect(group, fail);
+			});
+			watcher = handle;
+			// macOS에서 감시를 걸자마자 쓴 파일은 첫 알림이 빠지기도 한다. 다음 눈금에 이 뿌리만 한 번 더 대조한다.
+			recheck = true;
+			handle.on('error', (error) => {
+				if (watcher === handle) fallback(error);
+			});
+		} catch (error) {
+			fallback(error);
+		}
+	};
+
+	/** 처음에는 알림 없이 기준을 잡는다. 한 폴더의 읽기 실패가 나머지 덱과 매체의 감시를 막지 않는다. */
+	const scan = (force = false): void => {
+		if (closed) return;
+		try {
+			const recovering = failed;
+			const current = identity(root);
+			if (current !== directory) {
+				watcher?.close();
+				watcher = undefined;
+				directory = current;
+				if (native && current) attach();
+			} else if (!force && !recovering && (!current || (watcher && RECURSIVE))) return;
+			const names = current ? (present(() => readdirSync(root)) ?? []) : [];
+			const listed = new Set(names.filter((name) => GROUPS[area].test(name)));
+			for (const group of groups.keys()) if (!listed.has(group)) refresh(group, new Map());
+			let ok = true;
+			/** 한 군데라도 못 읽으면 복구 알림을 미룬다. */
+			const problem = (error: unknown): void => {
+				ok = false;
+				fail(error);
+			};
+			for (const group of listed) {
+				if (closed) return;
+				inspect(group, problem);
+			}
+			if (ok && recovering && !closed) {
+				failed = false;
+				report({ kind: 'rescan' });
+			}
+		} catch (error) {
+			fail(error);
+		}
+	};
+	scan();
+	initial = false;
+	const timer = setInterval(() => {
+		const force = recheck;
+		recheck = false;
+		scan(force);
+	}, POLL_MS);
+	timer.unref();
+	return {
+		close() {
+			closed = true;
+			clearInterval(timer);
+			watcher?.close();
+			watcher = undefined;
+		}
+	};
+}
+
+/** 최초 목록을 읽기 전에 건다. 닫은 뒤에는 이미 들어온 운영체제 알림도 전달하지 않는다. */
+export function watchBakeInputs(o: Options): TreeWatch {
+	const watchers = [
+		watchArea(o, 'decks', join(o.contentRoot, 'decks')),
+		watchArea(o, 'meta', join(o.contentRoot, 'media/meta')),
+		watchArea(o, 'derived', join(o.contentRoot, 'media/derived')),
+		...Array.from(new Set(o.objectHomes.map((path) => resolve(path))), (root) => watchArea(o, 'objects', root))
+	];
+	return { close: () => watchers.forEach((watcher) => watcher.close()) };
+}
