@@ -152,7 +152,7 @@ test('화면마다 밝게·어둡게, 대화창·메뉴·명령 팔레트를 연
 				await page.route('**/scenes/chart/thumbnail*', (route) => route.fulfill({ status: 503, body: '' }));
 				await page.goto('/scenes');
 				await expect(page.getByTestId('scene-item').locator('[data-picture="failed"]')).toHaveCount(1, { timeout: WAIT });
-				await expect(page.getByTestId('scene-item').locator('[data-picture="drawn"]')).toHaveCount(8, { timeout: WAIT });
+				await expect(page.getByTestId('scene-item').locator('[data-picture="drawn"]')).toHaveCount(9, { timeout: WAIT });
 				await expect(page.getByTestId('scene-player')).toHaveAttribute('data-mounted', 'big-number', { timeout: WAIT });
 				await hydrated(page);
 				await expectNoSeriousViolations(page, `scenes-${scheme}`);

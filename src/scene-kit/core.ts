@@ -21,6 +21,7 @@ export type {
 export { text, media, number, color, select, list, variant, beat } from './fields.ts';
 export type { MediaResolver } from './media.ts';
 export { configureMedia, mediaUrl } from './media.ts';
+export { followClip, type Clip } from './clip.ts';
 export { mediaReady } from './media-ready.ts';
 export { nextFrame } from './frame.ts';
 export type { EaseName } from './easing.ts';

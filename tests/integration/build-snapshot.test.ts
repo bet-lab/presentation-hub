@@ -174,7 +174,7 @@ describe('세대를 만드는 동안의 입력', () => {
 		const fresh = success(await cold());
 		expect(warm.manifest.id).not.toBe(first.manifest.id);
 		expect(warm.manifest.id).toBe(fresh.manifest.id);
-		expect(Object.keys(warm.manifest.scenes).sort()).toEqual(['big-number', 'chart', 'full-image', 'pan-board', 'placeholder', 'section', 'title', 'two-column']);
+		expect(Object.keys(warm.manifest.scenes).sort()).toEqual(['big-number', 'chart', 'free-layout', 'full-image', 'pan-board', 'placeholder', 'section', 'title', 'two-column']);
 	});
 
 	it('순환 링크의 대상을 바꾸고 지울 때 캐시와 새 빌드가 같은 코드를 묶고 함께 거절한다', async (ctx) => {
