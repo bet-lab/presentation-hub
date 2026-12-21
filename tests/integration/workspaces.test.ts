@@ -4,7 +4,7 @@ import { basename, dirname, join } from 'node:path';
 import { promisify } from 'node:util';
 import { isHttpError } from '@sveltejs/kit';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { createGenerationPool, createGenerations, thumbnailWorkspaceAction } from '../../src/slices/stage-build/index.server.ts';
+import { createGenerationPool, createGenerations } from '../../src/slices/stage-build/index.server.ts';
 import {
 	createWorkspaceGate,
 	listWorkspaces,
@@ -527,18 +527,13 @@ describe('작업 공간을 여는 문', () => {
 		for (const name of ['one', 'two', 'three']) await content.addWorktree(name, name);
 		const ports = fakePorts();
 		const opening = gate(content.root, ports, 2);
-		const card = { scene: 'title' };
-		const query = new URLSearchParams('generation=0123456789abcdef&revision=1&watch=existing');
-		const action = thumbnailWorkspaceAction(card, query);
-		expect(action).toBe('lookup');
-		expect(thumbnailWorkspaceAction({ deck: 'demo', stop: '0' }, query)).toBe('open');
-		expect(thumbnailWorkspaceAction(card, new URLSearchParams('generation=0123456789abcdef'))).toBe('open');
+		const picture = { signal: new AbortController().signal, watchedOnly: true };
 		await opening.open('one');
 		await opening.open('two');
-		expect((await requireWorkspace(opening, 'one', action)).name).toBe('one');
+		expect((await requireWorkspace(opening, 'one', picture)).name).toBe('one');
 		await opening.open('three');
-		expect((await requireWorkspace(opening, 'one', action)).name).toBe('one');
-		expect(isHttpError(await rejection(requireWorkspace(opening, 'gone', action)), 404)).toBe(true);
+		expect(isHttpError(await rejection(requireWorkspace(opening, 'one', picture)), 503)).toBe(true);
+		expect(isHttpError(await rejection(requireWorkspace(opening, 'gone', picture)), 404)).toBe(true);
 		expect(ports.calls).toEqual(['start one', 'start two', 'stop one', 'start three']);
 	});
 

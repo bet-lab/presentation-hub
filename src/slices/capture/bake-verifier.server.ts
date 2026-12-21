@@ -5,12 +5,13 @@ import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import type { Browser, BrowserContext } from '@playwright/test';
 import { within } from '../../platform/capture-browser.server.ts';
-import { unpackBake } from './bake-archive.server.ts';
+import { isInvalidBakeArchive, unpackBake } from './bake-archive.server.ts';
 import { compareFrames, type BakeComparison, type BakeComparisonInput, type BakeVersion } from './bake-comparison.server.ts';
 import { bakeScreen, captureFailure, type BakeSource } from './bake-screen.server.ts';
 
 /** 판정·해독·촬영 조건이 바뀌면 올린다. 엔진과 실제 브라우저 판은 별도로 대조한다. */
-const COMPARATOR = 'bake-rgba-v2';
+// v2의 archive 기록만으로는 형식 오류와 일시적인 해제 실패를 구별할 수 없다.
+const COMPARATOR = 'bake-rgba-v3';
 
 /** 서버는 재시작 때 version을 대조하고 종료 때 close를 기다린다. 취소된 비교의 결과는 게시하지 않는다. */
 export type BakeVerifier = {
@@ -90,11 +91,14 @@ async function verify(
 	const dir = await mkdtemp(join(tmpdir(), 'ph-bake-verify-'));
 	try {
 		let files: string[];
+		const unpackSignal = AbortSignal.any([signal, AbortSignal.timeout(60_000)]);
 		try {
-			files = await unpackBake(input.zipPath, dir, AbortSignal.any([signal, AbortSignal.timeout(60_000)]));
+			files = await unpackBake(input.zipPath, dir, unpackSignal);
+			unpackSignal.throwIfAborted();
 		} catch (error) {
 			signal.throwIfAborted();
-			report.failures.push(captureFailure('folder', 'archive', error));
+			const phase = !unpackSignal.aborted && isInvalidBakeArchive(error) ? 'archive' : 'archive-io';
+			report.failures.push(captureFailure('folder', phase, unpackSignal.aborted ? unpackSignal.reason : error));
 			return report;
 		}
 		const html = pathToFileURL(input.htmlPath).href;
