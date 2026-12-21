@@ -31,7 +31,7 @@ export const DEFAULT_WATCH_MODE: WatchMode = process.platform === 'darwin' || pr
 /** 훑는 사이 */
 const POLL_MS = 250;
 
-export type TreeWatch = { close(): void };
+export type TreeWatch = { close(): void; scan?(): void };
 
 const isSkippedDir = (name: string): boolean => name.startsWith('.') || name === 'node_modules';
 
@@ -200,7 +200,7 @@ export function watchTree(
 		for (const alias of aliases(path)) if (!closed) notify(alias);
 	};
 	const tree = mode === 'native' ? nativeTree(root, base, report, fail, scanned) : pollTree(root, base, report, fail, scanned);
-	return { close() { closed = true; tree.close(); } };
+	return { close() { closed = true; tree.close(); }, scan: () => tree.scan?.() };
 }
 
 function pollTree(
@@ -226,7 +226,7 @@ function pollTree(
 	const first = snapshotOf(root, base, new Map());
 	let previous = first.entries;
 	notify(first.problems);
-	const timer = setInterval(() => {
+	const scan = () => {
 		if (closed) return;
 		const next = snapshotOf(root, base, previous);
 		const changed = changedPaths(previous, next.entries);
@@ -238,10 +238,12 @@ function pollTree(
 			report(path === '' ? null : path);
 		}
 		if (!closed) scanned();
-	}, POLL_MS);
+	};
+	const timer = setInterval(scan, POLL_MS);
 	// 감시가 프로세스를 붙들지 않는다(서버는 듣는 소켓이 붙든다)
 	timer.unref();
 	return {
+		scan,
 		close: () => {
 			closed = true;
 			clearInterval(timer);
@@ -351,7 +353,7 @@ function nativeTree(
 	} catch (error) {
 		recover(error);
 	}
-	return { close() {
+	return { scan: () => fallback?.scan?.(), close() {
 		closed = true;
 		stop();
 		fallback?.close();

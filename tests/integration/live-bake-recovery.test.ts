@@ -110,7 +110,7 @@ function startup() {
 	vi.useFakeTimers();
 	vi.spyOn(console, 'error').mockImplementation(() => {});
 	vi.spyOn(generations, 'createGenerations').mockReturnValue({
-		current: async () => ({ generation: null, lastBuild: null }), idle: async () => {},
+		current: async () => ({ generation: null, lastBuild: null }), idle: async () => {}, confirmSources: () => true,
 		file: async () => new Response(), rebuild() {}, close: async () => {}
 	});
 	const close = vi.fn();
