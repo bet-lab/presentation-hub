@@ -5,6 +5,7 @@ import { expect, it, onTestFinished, vi } from 'vitest';
 import { bakePorts } from '../../src/apps/cli/bake-ports.ts';
 import { createNotifier } from '../../src/platform/notify.server.ts';
 import { listDecks } from '../../src/slices/deck-catalog/index.server.ts';
+import * as sources from '../../src/slices/stage-build/scene-source.server.ts';
 import { createLiveBakes, runBuilderProcess, type LiveVerifier } from '../../src/slices/stage-build/index.server.ts';
 import { BUILDER, copyExampleContent, HUB, tempDir } from '../helpers/build.ts';
 import { builderBarrier } from '../helpers/builder-barrier.ts';
@@ -329,7 +330,7 @@ it('접속과 첫 빌드가 겹쳐도 같은 세대를 인사로 다시 보내�
 	expect(builds).toEqual((await live.greeting()).filter(({ event }) => event === 'build'));
 });
 
-it('실제 경로를 대조한 뒤 덱을 읽는 사이 같은 크기로 덮어써도 후보 세대 대신 새 저장을 빌드한다', async () => {
+it.each(['원본을 여는 중', '덱을 읽는 중'])('%s 같은 크기로 덮어써도 후보 세대 대신 새 저장을 빌드한다', async (when) => {
 	const { live, root, publish, open } = await fixture();
 	const { built, source } = await candidate();
 	const before = await live.decks();
@@ -338,11 +339,25 @@ it('실제 경로를 대조한 뒤 덱을 읽는 사이 같은 크기로 덮어�
 	expect(Buffer.byteLength(external)).toBe(Buffer.byteLength(source));
 	expect(external).not.toBe(source);
 	publish.mockClear();
-	open.mockImplementationOnce(async (input) => {
-		const deck = await bakePorts.openDeck(input);
-		await writeFile(path, external);
-		return deck;
-	});
+	if (when === '원본을 여는 중') {
+		const read = sources.readSource;
+		const replacing = vi.spyOn(sources, 'readSource').mockImplementation(async (file, follow) => {
+			if (file !== path) return read(file, follow);
+			await rename(path, join(root, '.saved'));
+			try {
+				return await read(file, follow);
+			} finally {
+				await writeFile(path, external);
+			}
+		});
+		onTestFinished(() => replacing.mockRestore());
+	} else {
+		open.mockImplementationOnce(async (input) => {
+			const deck = await bakePorts.openDeck(input);
+			await writeFile(path, external);
+			return deck;
+		});
+	}
 	expect(await live.publishValidated(built, async () => {
 		await writeFile(path, source);
 		return true;

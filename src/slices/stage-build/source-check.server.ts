@@ -3,7 +3,7 @@ import { join, sep } from 'node:path';
 import { resolveLinkInsideSync } from '../../platform/resolve-link.server.ts';
 import { ContentPackageFile, TrackedPath } from './generation.values.ts';
 import type { BuildRequestJson, SourcePinJson } from './generation.wire.ts';
-import { readSource, scenePathKey, sourceLinkTarget, sourceStamp } from './scene-source.server.ts';
+import { readSource, SourceChanged, scenePathKey, sourceLinkTarget, sourceStamp } from './scene-source.server.ts';
 import { themeLinks } from './theme-links-watch.server.ts';
 import type { WatchChangeJson } from './watch.server.ts';
 
@@ -86,6 +86,17 @@ function sourceRoots(roots: BuildRequestJson) {
 	] as const;
 }
 
+/** 경로를 열거나 읽던 중 외부에서 파일을 바꿨다면 감시에 넘긴다. 같은 파일의 입출력 장애는 복구가 필요하다. */
+export async function readLiveSource(path: string, follow = false) {
+	try {
+		return await readSource(path, follow);
+	} catch (cause) {
+		if (cause instanceof SourceChanged || (cause instanceof Error && 'code' in cause &&
+			(cause.code === 'ENOENT' || cause.code === 'ENOTDIR' || cause.code === 'ELOOP'))) return null;
+		throw cause;
+	}
+}
+
 /** 검증 사본의 inode는 라이브에서 쓸 수 없다. 실제 뿌리에서 찾은 경로만 열고, 빌더가 읽은 바이트와 같을 때만 새 상태를 남긴다. */
 export async function liveSourcePins(roots: BuildRequestJson, pins: SourcePinJson[]): Promise<SourcePinJson[] | null> {
 	const live: SourcePinJson[] = [];
@@ -100,8 +111,8 @@ export async function liveSourcePins(roots: BuildRequestJson, pins: SourcePinJso
 				if (stamp !== pin[2]) return null;
 				live.push([base, name, stamp]);
 			} else {
-				const from = await readSource(join(root, name), ContentPackageFile.WATCHED.some((file) => file.name === name));
-				if (from.stamp !== stamp || from.digest !== pin[3]) return null;
+				const from = await readLiveSource(join(root, name), ContentPackageFile.WATCHED.some((file) => file.name === name));
+				if (!from || from.stamp !== stamp || from.digest !== pin[3]) return null;
 				live.push([base, name, stamp, from.digest]);
 			}
 		}

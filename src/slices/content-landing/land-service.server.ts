@@ -12,9 +12,8 @@ import { fieldCount } from './write-request.wire.ts';
 
 /** 관리 작업 사본이면 저장 전 tip을 확인하고 남은 변경을 저장한다. 직접 만든 실험은 null을 돌려준다. */
 export type PrepareLand = (command: LandCommandJson) => Promise<null | { commit: string } | { message: string }>;
-export type LandingPorts<C extends { commit: string }> = Omit<LandPorts<C>, 'tx' | 'publish'> & {
+export type LandingPorts<C extends { commit: string }> = Omit<LandPorts<C>, 'tx'> & {
 	prepareLand?: PrepareLand;
-	publish: (...args: Parameters<LandPorts<C>['publish']>) => Promise<boolean | 'external'>;
 };
 
 export const commandVersion = () => Response.json({ version: HUB_COMMAND_VERSION }, { headers: responseHeaders() });
@@ -67,24 +66,10 @@ function result(report: LandReport, managed: boolean): Response {
 			: '라이브의 외부 변경을 먼저 검토하세요.');
 		case 'journal': return reject(409, problem, '라이브의 중단 기록을 먼저 확인하세요.');
 		case 'conflict': return reject(409, problem, '실험이나 라이브의 커밋이 바뀌었습니다. 최신 내용을 확인하세요.');
-		case 'invalid': return reject(422, problem, '반영할 커밋을 확인할 수 없습니다.');
+		case 'invalid':
+			console.warn('[content-landing] validation failed: commit');
+			return reject(422, problem, '반영할 커밋을 확인할 수 없습니다.');
 	}
-}
-
-async function withPublication<C extends { commit: string }>(
-	ports: LandingPorts<C>, tx: WriteTransaction, run: (land: LandPorts<C>) => Promise<LandReport>
-): Promise<LandReport> {
-	let external = false;
-	const report = await run({
-		tx, withCandidate: ports.withCandidate,
-		async publish(candidate, apply) {
-			const status = await ports.publish(candidate, apply);
-			external = status === 'external';
-			return status === true;
-		}
-	});
-	// 커밋과 인덱스는 확정됐고, 게시가 외부 저장으로 넘어간 경우만 다음 쓰기를 막지 않는다.
-	return external && report.problem === 'recovery' ? { ...report, problem: 'external' } : report;
 }
 
 /** 같은 프로세스 안에서는 보관한 보고서로만 재개한다. 큐 안에서 허가와 기존 핸들을 다시 확인한 뒤 호출한다. */
@@ -95,8 +80,8 @@ export function createLanding<C extends { commit: string }>(ports?: LandingPorts
 		const interrupted = pending;
 		if (!interrupted) return true;
 		if (!ports) return false;
-		const report = await withPublication(ports, tx, (land) => resumeLand(interrupted, land));
-		if (report.problem !== null && report.problem !== 'apply' && report.problem !== 'external') return false;
+		const report = await resumeLand(interrupted, { ...ports, tx });
+		if (report.problem === 'recovery') return false;
 		pending = undefined;
 		return true;
 	};
@@ -109,8 +94,7 @@ export function createLanding<C extends { commit: string }>(ports?: LandingPorts
 		}
 		const saved = await ports.prepareLand?.(command);
 		if (saved && 'message' in saved) return reject(409, 'experiment', saved.message);
-		const report = await withPublication(ports, tx, (land) =>
-			landBranch({ root: writer.root, branch, checkout: saved ?? checkout }, land));
+		const report = await landBranch({ root: writer.root, branch, checkout: saved ?? checkout }, { ...ports, tx });
 		if (report.problem === 'recovery') pending = report;
 		return result(report, !!saved);
 	};

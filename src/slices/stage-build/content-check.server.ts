@@ -314,13 +314,17 @@ export async function checkCandidateContent(
 	roots: { hubRoot: string; contentRoot: string },
 	generation: BuiltGenerationJson,
 	config: string,
-	ports: { listScenes: ListScenes; checkMedia: CheckMedia; checkScenes: CheckScenes }
+	ports: { listScenes: ListScenes; checkMedia: CheckMedia; checkScenes: CheckScenes },
+	enter: (step: 'media' | 'type' | 'scene') => void
 ): Promise<boolean> {
 	const { hubRoot, contentRoot } = roots;
+	enter('media');
 	const media = await mediaStep(hubRoot, contentRoot, ports.checkMedia);
 	if (!(media instanceof MediaPassed)) return false;
+	enter('type');
 	const types = await typeStep(hubRoot, contentRoot, config);
 	if (!(types instanceof TypesPassed || types instanceof NoSceneSources)) return false;
+	enter('scene');
 	const listed = await ports.listScenes({ hubScenes: join(hubRoot, 'src/scenes'), contentScenes: join(contentRoot, SCENES) });
 	if (!listed.ok) return false;
 	const draw = await drawStep(generation, listed.list, scenesToDraw(hubRoot, contentRoot), roots, ports.checkScenes);

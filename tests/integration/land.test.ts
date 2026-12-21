@@ -8,6 +8,7 @@ import { landBranch, landCommit, mergeCommits, resumeLand, type LandPorts } from
 
 /** 조립부만 아는 세대 자료가 검사에서 게시까지 보존되는지 본다. */
 type Candidate = { commit: string; generation: string };
+type Decision = Awaited<ReturnType<Parameters<LandPorts<Candidate>['publish']>[1]>>;
 
 const branch = 'study/직접-만든-실험';
 
@@ -240,7 +241,7 @@ it('검사 도중 다른 저장이 먼저 반영되면 그 파일을 보존하�
 it('경합 응답과 함께 제삼의 HEAD에 쓰기 기록이 남으면 이전 세대만 유지하고 읽기를 재개하지 않는다', async () => {
 	const f = fixture();
 	const other = f.git('commit-tree', 'HEAD^{tree}', '-p', 'HEAD', '-m', 'other writer');
-	const decisions: (boolean | 'interrupted')[] = [];
+	const decisions: Decision[] = [];
 	f.ports.tx.apply = async () => {
 		f.git('update-ref', 'refs/heads/main', other, f.base);
 		return { head: other, problem: 'conflict', paths: [] };
@@ -259,7 +260,7 @@ it('경합 응답과 함께 제삼의 HEAD에 쓰기 기록이 남으면 이전 
 it('적용 직전 거절과 HEAD 이동 전 실패는 검사 거절과 구분하고 감시를 재개한다', async () => {
 	const f = fixture();
 	const before = f.live();
-	const decisions: (boolean | 'interrupted')[] = [];
+	const decisions: Decision[] = [];
 	f.ports.publish = async (_, apply) => {
 		decisions.push(await apply());
 		return false;
@@ -290,7 +291,7 @@ it('HEAD 이동 뒤 응답 분실은 같은 게시 콜백 안에서 작업 트�
 
 it.each(['기록', '예외'])('파일 복구가 막히면(%s) 읽기를 막고 다음 호출에서 같은 후보로만 복구한다', async issue => {
 	const f = fixture();
-	const decisions: (boolean | 'interrupted')[] = [];
+	const decisions: Decision[] = [];
 	f.ports.publish = async (candidate, apply) => {
 		const decision = await apply();
 		decisions.push(decision);
@@ -423,4 +424,32 @@ it('임의 길이와 위치에 넣은 Git 예약 문자는 브랜치로 해석�
 	}
 	expect(f.live()).toEqual(before);
 	expect(f.checked).toEqual([]);
+});
+
+it('트랜잭션이 미이동 기록을 회수한 뒤 외부 변경이 확인되면 그 경로를 보고한다', async () => {
+	const f = fixture();
+	f.ports.tx.apply = async () => ({ head: f.base, problem: 'conflict', paths: [] });
+	f.ports.tx.inspect = async () => ({ head: f.base, problem: 'external', paths: ['deck'] });
+	expect(await landBranch({ root: f.root, branch }, f.ports)).toMatchObject({
+		head: f.base, problem: 'external', paths: ['deck']
+	});
+	expect(f.published).toEqual(['old']);
+});
+
+it.each(['external', 'journal'] as const)('복구 전후의 HEAD가 다르거나 이동 후 %s가 남으면 계속 차단한다', async (problem) => {
+	const f = fixture();
+	const interrupted = {
+		expected: f.base, source: f.source, head: f.source, commit: f.source, paths: [], problem: 'recovery' as const
+	};
+	const decisions: Decision[] = [];
+	f.ports.publish = async (_, apply) => {
+		decisions.push(await apply());
+		return false;
+	};
+	f.ports.tx.inspect = async () => ({ head: f.source, problem, paths: [] });
+	f.ports.tx.recover = async () => ({ head: f.base, problem, paths: ['deck'] });
+	expect(await resumeLand(interrupted, f.ports)).toMatchObject({ head: f.base, problem: 'recovery' });
+	f.ports.tx.recover = f.ports.tx.inspect;
+	expect(await resumeLand(interrupted, f.ports)).toMatchObject({ head: f.source, problem: 'recovery' });
+	expect(decisions).toEqual(['interrupted', 'interrupted']);
 });

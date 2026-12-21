@@ -166,7 +166,7 @@ it.each(['recorded', 'moved'])('기록을 남긴 반영이 %s 직후 권한을 �
 		await rename(marker, marker + '.saved');
 		interrupted = await state();
 	});
-	const decisions: (boolean | 'interrupted')[] = [];
+	const decisions: (boolean | 'interrupted' | 'unmoved')[] = [];
 	const ports: LandPorts<{ commit: string }> = {
 		tx,
 		withCandidate: async (commit, use) => { await use({ commit }); return true; },

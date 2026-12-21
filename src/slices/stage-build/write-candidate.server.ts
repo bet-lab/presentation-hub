@@ -30,7 +30,11 @@ const defaultConfig = {
 	include: ['scenes/**/*.ts', 'scenes/**/*.svelte', '.hub/scene-kit/assets.d.ts']
 };
 
-async function inspect(input: CandidateInput, dir: string, ports: CandidatePorts): Promise<CheckedCandidate | null> {
+type Step = 'checkout' | 'install' | 'build' | 'theme' | 'deck' | 'media' | 'type' | 'scene';
+
+async function inspect(
+	input: CandidateInput, dir: string, ports: CandidatePorts, enter: (step: Step) => void
+): Promise<CheckedCandidate | null> {
 	const { hubRoot, commit } = input;
 	const checkout = await ports.readCheckout(input.contentRoot);
 	if (!checkout || checkout.commonDir === (await ports.readCheckout(hubRoot))?.commonDir) return null;
@@ -40,12 +44,22 @@ async function inspect(input: CandidateInput, dir: string, ports: CandidatePorts
 
 	// 감시·게시를 시작하지 않는다. 처음부터 빈 설치 폴더와 캐시에 이 커밋의 잠금 파일로 빌드한다.
 	const roots = { hubRoot, contentRoot };
+	enter('build');
 	const { reply, lingering } = await runBuilder(
 		{ ...roots, cacheDir: join(dir, 'cache'), isolatedInstall: true },
 		{ builderJs: join(hubRoot, 'build/builder.js'), timeoutMs: 120_000 }
 	);
 	if (lingering) await lingering.gone();
-	if (!reply.ok || !reply.sourcePins || reply.themeErrors.length) return null;
+	if (!reply.ok) {
+		if (reply.errors.some(({ rule }) => rule === 'install-failed')) enter('install');
+		return null;
+	}
+	if (!reply.sourcePins) return null;
+	if (reply.themeErrors.length) {
+		enter('theme');
+		return null;
+	}
+	enter('deck');
 	const listed = await ports.listDecks(contentRoot, { ...reply, manifest: manifestToDraw(reply.manifest) });
 	if (listed.unreadable.length || listed.decks.some((deck) => !Object.hasOwn(reply.manifest.themes, deck.theme))) return null;
 	// 목록이 건너뛰는 잘못된 폴더 이름의 deck.json도 검사 성공으로 치지 않는다.
@@ -58,6 +72,7 @@ async function inspect(input: CandidateInput, dir: string, ports: CandidatePorts
 		if (path.startsWith('decks/') && path.endsWith('/deck.json') && !decks.has(path)) return null;
 	}
 
+	enter('type');
 	await mkdir(join(contentRoot, '.hub'));
 	for (const link of TYPE_LINKS) await symlink(join(hubRoot, link.target), join(contentRoot, link.at));
 	if (!paths.has('tsconfig.json')) await writeFile(join(contentRoot, 'tsconfig.json'), JSON.stringify(defaultConfig), { flag: 'wx' });
@@ -68,7 +83,7 @@ async function inspect(input: CandidateInput, dir: string, ports: CandidatePorts
 		listScenes: ports.listScenes,
 		checkMedia: (o) => ports.checkMedia(o, checkout.commonDir),
 		checkScenes: (o) => ports.checkScenes(o, checkout.commonDir)
-	});
+	}, enter);
 	return passed ? { commit, contentRoot, generation: { ...reply, sourcePins: reply.sourcePins, deckDigests } } : null;
 }
 
@@ -76,10 +91,17 @@ async function inspect(input: CandidateInput, dir: string, ports: CandidatePorts
 export async function withCheckedCandidate(
 	input: CandidateInput, ports: CandidatePorts, use: (candidate: CheckedCandidate) => Promise<void>
 ): Promise<boolean> {
-	const dir = await mkdtemp(join(await realpath(tmpdir()), 'ph-write-'));
+	let step: Step = 'checkout';
+	// 단계만 기록한다. 경로·커밋·후보 내용이나 하위 프로세스의 원문은 서버에도 남기지 않는다.
+	const reject = () => {
+		console.warn('[content-landing] validation failed: ' + step);
+		return false;
+	};
+	const dir = await realpath(tmpdir()).then((root) => mkdtemp(join(root, 'ph-write-'))).catch(() => null);
+	if (!dir) return reject();
 	try {
-		const checked = await inspect(input, dir, ports).catch(() => null);
-		if (!checked) return false;
+		const checked = await inspect(input, dir, ports, (next) => { step = next; }).catch(() => null);
+		if (!checked) return reject();
 		await use(checked);
 		return true;
 	} finally {

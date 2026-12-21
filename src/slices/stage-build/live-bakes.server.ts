@@ -7,7 +7,7 @@ import { deckStamp, watchBakeInputs, type BakeChangeJson } from './bake-watch.se
 import { buildEventOf, buildNotice, greeting, sceneMetasOf, type BuildNoticeJson, type BuiltGenerationJson, type DeckIssueJson, type DerivedMediaJson, type GenerationsJson, type SceneMetaListJson, type SourcePinJson } from './generation.wire.ts';
 import { inputOf, mediaStamp, type OpenedInput, readLiveInput, renderKey, type InputPorts, type LiveInput } from './live-input.server.ts';
 import { publishLive, type BakeStatusJson, type PublishOptions } from './live-publish.server.ts';
-import { readSource } from './scene-source.server.ts';
+import { readLiveSource } from './source-check.server.ts';
 import type { WatchMode } from './tree-watch.server.ts';
 import { withPreparedGeneration } from './validated-generation.server.ts';
 import { createGenerationWatch } from './watch.server.ts';
@@ -322,8 +322,8 @@ export function createLiveBakes(o: Options) {
 			const stamp = deckStamp(contentRoot, id);
 			// 이전에만 있던 덱은 없어야 하고, 새로 생긴 덱도 검사한 목록에 있어야 한다.
 			if (decks) {
-				const digest = stamp && (await readSource(join(contentRoot, 'decks', id, 'deck.json'))).digest;
-				if (digest !== decks.get(id)) return null;
+				const file = stamp ? await readLiveSource(join(contentRoot, 'decks', id, 'deck.json')) : undefined;
+				if (file === null || file?.digest !== decks.get(id)) return null;
 			}
 			const source = await readLiveInput(contentRoot, id, current, o);
 			return { id, source, stamp };
@@ -335,13 +335,15 @@ export function createLiveBakes(o: Options) {
 		return inputs.every((input) => input !== null) ? inputs : null;
 	}
 
-	async function publishValidated(candidate: Candidate, apply: () => Promise<boolean | 'interrupted'>): Promise<boolean | 'external'> {
+	async function publishValidated(candidate: Candidate, apply: () => Promise<boolean | 'interrupted' | 'unmoved'>): Promise<boolean | 'external'> {
 		if (closed || writing) throw new Error('라이브에 반영할 수 없다');
 		const done = Promise.withResolvers<void>();
 		writing = done.promise;
 		let external = false;
 		// 적용은 끝났지만 그 뒤 저장이 끼었다. 후보를 알리지 않고 감시가 새 입력을 읽을 때까지 요청을 붙잡는다.
 		const changedAfterApply = () => {
+			// 원본을 여는 동안 들어온 교체까지 이번 재빌드에 포함한다. 다음 훑기에서 같은 저장을 반복하지 않는다.
+			stage.checkpoint();
 			external = true;
 			blocked = false;
 			rescan = true;
@@ -364,8 +366,9 @@ export function createLiveBakes(o: Options) {
 				blocked = true;
 				const result = await apply();
 				if (closed || result === 'interrupted') return false;
-				if (!result) {
-					blocked = wasBlocked;
+				if (result === false || result === 'unmoved') {
+					// 단순 거절은 진입 전 상태로, 재개가 미이동을 확인했으면 원래 라이브로 돌아간다.
+					blocked = result === false && wasBlocked;
 					return false;
 				}
 				stage.checkpoint();
