@@ -77,7 +77,7 @@ export async function publishLive(
 	let retry: 'busy' | 'rebuild' | undefined;
 	// 재시작·입력 재검사 때는 환경에 따라 달라질 실패만 다시 시도한다. 보존한 기록 자체는 유효하다.
 	const transient = restored?.verdict.comparison.failures.some(({ phase }) =>
-		phase === 'open' || phase === 'ready' || phase === 'request' || phase === 'font' || phase === 'media' || phase === 'capture');
+		phase === 'archive-io' || phase === 'open' || phase === 'ready' || phase === 'request' || phase === 'font' || phase === 'media' || phase === 'capture');
 	const reusable = transient && observedPublication !== stamp ? null : restored;
 	const result = reusable ?? await withBakeStaging(input, async (stagingDir) => {
 		const start = await confirm();

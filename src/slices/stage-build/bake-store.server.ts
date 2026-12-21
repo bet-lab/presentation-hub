@@ -22,7 +22,7 @@ const Comparison = v.strictObject({
 	})),
 	failures: v.array(v.strictObject({
 		format: Format, stop: v.nullable(Count), segmentId: v.nullable(Text),
-		phase: v.picklist(['repaint', 'compare', 'archive', 'open', 'count', 'ready', 'request', 'media', 'font', 'capture']),
+		phase: v.picklist(['repaint', 'compare', 'archive', 'archive-io', 'open', 'count', 'ready', 'request', 'media', 'font', 'capture']),
 		message: Text, pixels: v.nullable(Count), channel: v.nullable(Channel), evidence: v.nullable(Text)
 	}))
 });
