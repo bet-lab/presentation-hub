@@ -57,7 +57,7 @@ export async function outsideSources(dir: string, sources: readonly string[], ca
 	return target;
 }
 
-/** 죽은 프로세스가 잡던 잠금만 회수한다. 살아 있는 주인이 있으면 PID 를 돌려준다. */
+/** 종료를 확인한 주인의 잠금만 회수한다. 생존 확인 권한이 없을 때도 경합으로 알린다. */
 async function recover(lock: string): Promise<number | null> {
 	const found = await entry(lock);
 	if (found === null) return null;
@@ -74,6 +74,7 @@ async function recover(lock: string): Promise<number | null> {
 	try {
 		process.kill(pid, 0);
 	} catch (error) {
+		if (code(error) === 'EPERM') return pid;
 		if (code(error) === 'ESRCH') {
 			await rm(join(lock, owner), { recursive: true, force: true });
 			return null;
