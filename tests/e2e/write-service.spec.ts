@@ -62,7 +62,9 @@ test('저장 결과를 새 탭에서 읽고 외부 변경을 다시 확인한다
 		await repo.git('commit', '-qm', '저장 전');
 		const before = await repo.git('rev-parse', 'HEAD');
 		const draft = await repo.addWorktree('draft', 'draft');
-		server = await startHub({ content: repo.root, env: { HUB_TEST_WRITE_RESOURCES: '1' } });
+		// 기기에 이미 있는 core.hooksPath나 사용자별 훅을 상속하지 않는다.
+		const home = dirname(repo.root);
+		server = await startHub({ content: repo.root, env: { HOME: home, XDG_CONFIG_HOME: home, HUB_TEST_WRITE_RESOURCES: '1' } });
 		const url = server.url;
 		await page.goto(url + '/decks');
 		expect((await read(page, '/w/draft' + resource)).status).toBe(404);

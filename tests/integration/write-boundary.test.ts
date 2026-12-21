@@ -2,10 +2,11 @@
 import { createHash } from 'node:crypto';
 import { chmod, mkdir, readFile, rename, stat, unlink, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
-import { afterEach, expect, it } from 'vitest';
+import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { createWriteService, writeSettings, type ValidateWrite } from '../../src/slices/content-landing/index.server.ts';
 import { readCheckout } from '../../src/slices/workspaces/index.server.ts';
 import { cleanAll } from '../helpers/clean-all.ts';
+import { tempDir } from '../helpers/build.ts';
 import { contentRepo, type ContentRepo } from '../helpers/content-repo.ts';
 
 const origin = 'https://hub.example';
@@ -15,7 +16,16 @@ const second = 'write-tests/b.json';
 const source = '{ "title": "첫 판" }\n';
 const updated = '{"title":"둘째 판"}';
 const cleanups: (() => Promise<void>)[] = [];
-afterEach(() => cleanAll(cleanups.splice(0).toReversed()));
+beforeEach(async () => {
+	const home = await tempDir('ph-write-home-');
+	cleanups.push(home.cleanup);
+	vi.stubEnv('HOME', home.dir);
+	vi.stubEnv('XDG_CONFIG_HOME', home.dir);
+});
+afterEach(async () => {
+	vi.unstubAllEnvs();
+	await cleanAll(cleanups.splice(0).toReversed());
+});
 
 /** 작성자 정보는 합성 리포 로컬에만 둔다. */
 async function repository() {
@@ -242,4 +252,60 @@ it('비공개 파일이 섞이면 경로·값과 태그를 숨긴 채 조치를 
 	expect(await readFile(file('.env.private'), 'utf8')).toBe('SECRET=1234');
 	expect(await readFile(file(first), 'utf8')).toBe(updated);
 	expect(await head()).toBe(before);
+});
+
+it('검토 요청은 한 가지 동작과 같은 출처, 강한 태그만 받는다. 본문·출처·태그가 잘못되면 버리지 않는다', async () => {
+	const { start, file, head } = await fixture();
+	const service = start();
+	await service.ready;
+	const before = await head();
+	await writeFile(file(first), updated);
+	const current = tag(await service.review(new Request(endpoint)));
+	const discard = '{"action":"discard"}';
+	const post = (request: Request) => service.review(request);
+	expect((await post(mutation('POST', current, discard, null))).status).toBe(403);
+	expect((await post(mutation('POST', current, discard, 'https://elsewhere.example'))).status).toBe(403);
+	expect((await post(mutation('POST', current, discard, origin, 'application/jsonp'))).status).toBe(415);
+	expect((await post(mutation('POST', null, discard))).status).toBe(428);
+	for (const bad of [current + ', ' + current, 'W/' + current, '*']) {
+		expect((await post(mutation('POST', bad, discard))).status).toBe(412);
+	}
+	for (const bad of ['{}', '{"action":"discard","path":"decks/demo/deck.json"}', '{"action":"accept","action":"discard"}']) {
+		expect((await post(mutation('POST', current, bad))).status).toBe(400);
+	}
+	expect((await post(mutation('POST', current, discard + ' '.repeat(1024)))).status).toBe(413);
+	expect(await readFile(file(first), 'utf8')).toBe(updated);
+	expect(await head()).toBe(before);
+});
+
+it('덱의 제목 이외 필드가 바뀌면 본문을 내보내지 않고 같은 화면이어도 다른 확인을 요구한다', async () => {
+	const { start, file } = await fixture();
+	const service = start();
+	await service.ready;
+	const deck = file('decks/demo/deck.json');
+	const edit = (notes: string) => writeFile(deck, JSON.stringify({ title: '새 제목', notes }));
+	await edit('비밀값');
+	const one = await service.review(new Request(endpoint));
+	const json = await one.text();
+	expect(json).toContain('새 제목');
+	expect(json).not.toContain('비밀값');
+	await edit('다른 비밀값');
+	const two = await service.review(new Request(endpoint));
+	expect(await two.text()).toBe(json);
+	expect(tag(two)).not.toBe(tag(one));
+	expect((await service.review(mutation('POST', tag(one), '{"action":"discard"}'))).status).toBe(412);
+	expect(await readFile(deck, 'utf8')).toContain('다른 비밀값');
+});
+
+it('같은 이름의 새 리포로 교체해도 앞 리포에서 시작한 서비스가 새 훅이나 커밋을 만들지 않는다', async () => {
+	const { start, repo, file } = await fixture();
+	const service = start();
+	const etag = tag(await service.testResource(new Request(endpoint), 'a'));
+	const replacement = await repository();
+	const head = await replacement.git('rev-parse', 'HEAD');
+	await rename(repo.root, repo.root + '-previous');
+	await rename(replacement.root, repo.root);
+	expect((await service.testResource(mutation('PUT', etag, updated), 'a')).ok).toBe(false);
+	await expect(stat(file('.git/hooks/pre-commit'))).rejects.toMatchObject({ code: 'ENOENT' });
+	expect(await repo.git('rev-parse', 'HEAD')).toBe(head);
 });
