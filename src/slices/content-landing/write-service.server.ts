@@ -5,7 +5,7 @@ import { error } from '@sveltejs/kit';
 import { gitText } from '../../platform/git.server.ts';
 import { inWriteQueue } from '../../platform/write-queue.server.ts';
 import type { WritePorts } from './ports.ts';
-import { prepareWriter } from './writer-guard.server.ts';
+import { prepareWriter, writerRefusal } from './writer-guard.server.ts';
 import { openWriteTransaction, type WriteTransaction } from './transaction.server.ts';
 import type { WriteReport } from './write.wire.ts';
 import { blocked, createReviewReader, notice, reviewTag } from './write-review.server.ts';
@@ -55,27 +55,26 @@ function readOnlyReason(message: string): string | null {
 	return 'content-checkout';
 }
 
+/** 예외 뒤에 붙인 괄호 안의 오류 코드는 외부 입력일 수 있다. */
+function explainReadOnly(detail: string): string {
+	const [message] = detail.split(' (', 1);
+	const reason = readOnlyReason(message);
+	if (reason) console.warn('[content-landing] read-only: ' + reason);
+	return message === detail ? message : message + '.';
+}
+
 /** 서버 시작 시 허가와 복구를 끝낸다. GET은 이때 받은 핸들만 쓰고, 변경은 같은 큐 안에서 허가부터 다시 본다. */
 export function createWriteService(roots: Roots, ports: WritePorts, options: Options) {
 	const reader = createReviewReader(options.testResources);
 	let disabledMessage = '읽기 전용입니다.';
 	const readOnly = () => refused(403, disabledMessage);
-	const prepare = async () => {
-		const writer = await prepareWriter({ hubRoot: roots.hubRoot, contentRoot: roots.contentRoot }, ports);
-		if ('message' in writer) {
-			// prepareWriter의 고정 안내만 전달한다. 예외 뒤에 붙인 괄호 안의 오류 코드는 외부 입력일 수 있다.
-			const [message] = writer.message.split(' (', 1);
-			const reason = readOnlyReason(message);
-			if (reason) console.warn('[content-landing] read-only: ' + reason);
-			return { message: message === writer.message ? message : message + '.' };
-		}
-		return writer;
-	};
 	const startup = options.building ? Promise.resolve(null) : inWriteQueue(async () => {
-		const writer = await prepare();
+		// 끊긴 쓰기의 권한이 사라졌다면 새로 설치해 복구를 허가하지 않는다.
+		const mode = await pendingRecord(roots.contentRoot) ? 'inspect' : 'install';
+		const writer = await prepareWriter({ hubRoot: roots.hubRoot, contentRoot: roots.contentRoot }, ports, mode);
 		if ('message' in writer) {
+			disabledMessage = explainReadOnly(writer.message);
 			if (await pendingRecord(roots.contentRoot)) return undefined;
-			disabledMessage = writer.message;
 			return null;
 		}
 		const tx = await openWriteTransaction(writer);
@@ -113,14 +112,17 @@ export function createWriteService(roots: Roots, ports: WritePorts, options: Opt
 		const tx = await startup;
 		if (!tx) return readOnly();
 		return inWriteQueue(async () => {
-			// 같은 이름의 다른 리포로 바뀌었으면 훅 설치 전부터 멈춘다. 시작 때 고정한 핸들만 사용한다.
-			await tx.inspect();
-			const writer = await prepare();
-			if ('message' in writer) return refused(403, writer.message);
 			try {
+				// 시작 때 고정한 핸들이 복구에 앞서 권한을 다시 검사한다. 요청으로는 훅을 설치하지 않는다.
 				const recovery = await tx.recover();
 				if (recovery.problem !== null && recovery.problem !== 'external') return paused();
 				return await apply(tx, recovery);
+			} catch (cause) {
+				const reason = writerRefusal(cause);
+				if (!reason) throw cause;
+				const message = explainReadOnly(reason);
+				// 이미 브랜치를 옮겼을 수도 있다. 미완료 기록을 둔 채 단순 거절로 답하지 않는다.
+				return await pendingRecord(roots.contentRoot) ? uncertain() : refused(403, message);
 			} finally {
 				reader.invalidate();
 			}
