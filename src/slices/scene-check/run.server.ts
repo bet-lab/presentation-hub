@@ -122,7 +122,7 @@ async function saveScreens(results: readonly SceneResult[], codec: PngCodec | nu
  * Chrome 을 띄우지 못하면(Playwright 나 Chrome 이 없다) 던진다
  */
 export async function checkScenes(
-	o: { generationDir: string; manifest: ManifestJson; scenes: string[] },
+	o: { generationDir: string; manifest: ManifestJson; scenes: string[]; saveReport?: boolean },
 	ports: ScenePorts
 ): Promise<SceneCheckJson> {
 	const metas = sceneMetasOf(o.manifest);
@@ -190,5 +190,6 @@ export async function checkScenes(
 		const result = fixed.get(id);
 		return result === undefined ? [] : [result];
 	});
-	return sceneCheckJson(results, await saveScreens(results, codec));
+	// 서버의 쓰기 후보 검사는 CLI가 남긴 화면을 교체하지 않는다.
+	return sceneCheckJson(results, o.saveReport === false ? new Map() : await saveScreens(results, codec));
 }

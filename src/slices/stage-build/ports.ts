@@ -1,5 +1,5 @@
 // 밖에서 받는 함수. 배선이 scene-catalog 의 scanScenes 를 건다. 슬라이스끼리 import하지 않으므로 꼴은 JSON 으로 받는다.
-import type { JsonValue } from './generation.values.ts';
+import type { JsonValue, ThemeErrorJson } from './generation.values.ts';
 
 export type SceneListJson = {
 	scenes: { id: string; root: 'hub' | 'content'; dir: string; entry: 'svelte' | 'module'; preview: string | null }[];
@@ -71,6 +71,18 @@ export type MediaCheckJson = {
  * 넘겨 건다. hubRoot 는 이 허브 체크아웃이다(매체를 찾는 곳 가운데 예제 매체가 거기 있다). 보지 못하면 던진다
  */
 export type CheckMedia = (o: { hubRoot: string; contentRoot: string }) => Promise<MediaCheckJson>;
+
+/** 사본에는 Git 정보가 없다. 기기 매체만 원래 저장소의 공용 폴더를 보고 덱·메타·관계는 사본에서 읽는다. */
+export type CandidatePorts = {
+	readCheckout(root: string): Promise<{ commonDir: string } | null>;
+	listScenes: ListScenes;
+	listDecks(contentRoot: string, generation: { dir: string; manifest: SceneCheckInputJson['manifest']; themeErrors: ThemeErrorJson[] }): Promise<{
+		decks: { id: string; theme: string }[];
+		unreadable: { id: string }[];
+	}>;
+	checkMedia(roots: { hubRoot: string; contentRoot: string }, commonDir: string): Promise<MediaCheckJson>;
+	checkScenes(input: SceneCheckInputJson, commonDir: string): Promise<SceneCheckJson>;
+};
 
 /** timeline이 계산한 정지 그림에 필요한 값만 읽는다. at은 초이고 segment는 구간 번호다. */
 export type ExpandThumbnail = (deck: JsonValue) => {

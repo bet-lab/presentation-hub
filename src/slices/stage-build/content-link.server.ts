@@ -29,10 +29,14 @@ const HUB_SKILLS = 'skills';
 const SKILL_HOMES = ['.agents/skills', '.claude/skills'] as const;
 const SKILL_PREFIX = 'presentation-hub-';
 
-const HUB_LINKS: readonly Planned[] = [
-	// 내용 폴더의 tsconfig.json 이 paths 로 가리킨다. 타입 검사가 빌더와 같은 scene-kit·svelte 를 본다
+// 쓰기 후보에는 명령과 스킬을 잇지 않고, 타입 검사에서 쓰는 두 링크만 건다.
+export const TYPE_LINKS: readonly Planned[] = [
 	{ at: '.hub/scene-kit', target: 'node_modules/@presentation-hub/scene-kit' },
-	{ at: '.hub/svelte', target: 'node_modules/svelte' },
+	{ at: '.hub/svelte', target: 'node_modules/svelte' }
+];
+
+const HUB_LINKS: readonly Planned[] = [
+	...TYPE_LINKS,
 	// 내용 폴더에서 돌리는 검사
 	{ at: '.hub/check', target: 'build/content-check.js' },
 	// 내용 폴더에서 그림·영상을 들이는 명령

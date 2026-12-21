@@ -7,6 +7,7 @@ export { bakeMain, type BakePorts, type BakedDeckDataJson } from './bake-command
 export type { BuildLog, SingleFileJson } from './builder.server.ts';
 export { builderMain, runBuilder, runBuilderProcess, type BuilderRun } from './builder-process.server.ts';
 export { checkScenesMain, contentCheckMain } from './content-check.server.ts';
+export { withCheckedCandidate, type CandidateInput, type CheckedCandidate } from './write-candidate.server.ts';
 export { contentLinkMain } from './content-link.server.ts';
 export { embedTestPage, type OpenDeck } from './embed-page.server.ts';
 export { createGenerationPool, type GenerationPool } from './generation-pool.server.ts';

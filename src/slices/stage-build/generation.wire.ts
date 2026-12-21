@@ -48,7 +48,7 @@ export type BuildErrorJson = { rule: string; scene: string | null; message: stri
  */
 export type BuiltGenerationJson = { dir: string; manifest: ManifestJson; themeErrors: ThemeErrorJson[] };
 export type BuildJson = ({ ok: true } & BuiltGenerationJson) | { ok: false; errors: BuildErrorJson[] };
-export type BuildRequestJson = { hubRoot: string; contentRoot: string; cacheDir: string };
+export type BuildRequestJson = { hubRoot: string; contentRoot: string; cacheDir: string; isolatedInstall?: boolean };
 
 /**
  * 장면 메타의 칸. 꼴의 정본은 scene-kit 의 meta.ts 다. 이 슬라이스는 scene-kit 을 import하지 않으므로 같은 꼴을
@@ -83,7 +83,9 @@ export type SceneMetaListJson = { scenes: SceneMetaJson[] };
 // 경로는 절대 경로만 받는다. 빌더 프로세스의 작업 폴더에 기대지 않는다
 const AbsolutePath = v.pipe(v.string(), v.regex(/^(?:[A-Za-z]:)?[/\\]/));
 
-const RequestShape = v.object({ hubRoot: AbsolutePath, contentRoot: AbsolutePath, cacheDir: AbsolutePath });
+const RequestShape = v.object({
+	hubRoot: AbsolutePath, contentRoot: AbsolutePath, cacheDir: AbsolutePath, isolatedInstall: v.optional(v.boolean())
+});
 
 const ErrorShape = v.object({ rule: v.string(), scene: v.nullable(v.string()), message: v.string() });
 
