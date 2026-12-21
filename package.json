@@ -21,6 +21,8 @@
 		"ref:site": "node build/ref.js site",
 		"ref:effect": "node build/ref.js effect",
 		"ref:deck": "node build/ref.js deck",
+		"ref:import": "node build/ref.js import",
+		"ref:canvas": "node build/ref.js canvas",
 		"content:link": "node build/content-link.js",
 		"check:scenes": "node build/check-scenes.js",
 		"media:add": "node build/media-add.js",

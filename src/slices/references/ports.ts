@@ -36,8 +36,8 @@ export type ReferenceMediaPorts = {
 /** 작업 사본을 확인한 뒤에 받은 한 커밋의 라이브러리 원문이다. */
 export type CollectSnapshot = { root: string; commit: string; files: ReferenceFile[] };
 
-/** replace는 보관한 원본으로 다시 재는 경우에만 지정한다. 한 번에 저장할 파일 전부를 돌려준다. */
+/** replace는 기존 항목을 다시 재거나 가져와 갱신할 때만 지정한다. 한 번에 저장할 파일 전부를 돌려준다. */
 export type PrepareCollection = (snapshot: CollectSnapshot) => Promise<{
 	files: { path: string; text: string; replace?: boolean }[];
-	media: MediaPlan;
+	media?: MediaPlan;
 }>;

@@ -2,99 +2,15 @@
 import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { once } from 'node:events';
-import { copyFile, mkdir, readFile, readdir, unlink, writeFile } from 'node:fs/promises';
+import { readFile, readdir, unlink, writeFile } from 'node:fs/promises';
 import { createServer } from 'node:http';
 import { join, relative } from 'node:path';
 import { PDFDocument, StandardFonts, rgb } from 'pdf-lib';
 import sharp from 'sharp';
 import { describe, expect, it, onTestFinished, vi } from 'vitest';
-import { readLibraryAt } from '../../src/apps/library.server.ts';
-import { HUB, tempDir } from '../helpers/build.ts';
-import { cleanAll } from '../helpers/clean-all.ts';
-import { gitIn } from '../helpers/content-repo.ts';
+import { HUB } from '../helpers/build.ts';
 import { run } from '../helpers/hub-commands.ts';
-import { startHub } from '../helpers/hub.ts';
-
-/** 내용과 기기 저장소는 시험마다 비어 있다. 작업 사본은 try의 출력에서만 찾는다. */
-async function fixture() {
-	const { dir, cleanup } = await tempDir('ph-collect-');
-	const close = [cleanup];
-	onTestFinished(async () => {
-		vi.unstubAllEnvs();
-		await cleanAll(close.reverse());
-	});
-	const live = join(dir, 'live content');
-	await mkdir(live);
-	const git = gitIn(live);
-	await git('init', '-q', '-b', 'main');
-	for (const file of ['package.json', 'pnpm-lock.yaml']) await copyFile(join(HUB, 'examples/content', file), join(live, file));
-	await writeFile(join(live, '.gitignore'), 'node_modules/\n');
-	await git('add', '-A');
-	await git('commit', '-qm', '빈 라이브러리');
-	const hub = await startHub({ content: live, env: {
-		HOME: dir, XDG_CONFIG_HOME: dir, HUB_AUTOSAVE_MS: '120000', pnpm_config_offline: 'true'
-	} });
-	close.push(hub.close);
-	vi.stubEnv('HUB_SERVER', hub.url);
-	vi.stubEnv('HUB_TEST_REFERENCE_ORIGIN', '');
-	/** 실제 허브 명령의 종료 코드까지 확인한다. */
-	async function hubCli(cwd: string, ...args: string[]) {
-		const result = await run(process.execPath, [join(HUB, 'build/hub.js'), ...args], cwd);
-		expect(result.code, result.output + hub.output()).toBe(0);
-		return result.output;
-	}
-	const output = await hubCli(dir, 'try', 'museum');
-	const match = /^작업 사본 (.+)$/m.exec(output);
-	if (!match) throw new Error(output);
-	const root = match[1];
-	const trial = gitIn(root);
-	const baseline = await git('rev-parse', 'HEAD');
-	/** 원본은 메타가 가리킨 기기 저장소에서 읽는다. */
-	function object(ref: string) {
-		expect(ref).toMatch(/^media:[0-9a-f]{64}$/);
-		return join(live, '.git/hub/media/objects', ref.slice(6, 8), ref.slice(6));
-	}
-	/** 새 파일이 여러 개여도 저장은 딱 한 커밋이다. 실패한 명령은 어떤 파일도 남길 수 없다. */
-	async function collect(code: number, action: string, ...args: string[]) {
-		const before = (await trial('rev-parse', 'HEAD')).trim();
-		const result = await run('pnpm', ['--dir', HUB, 'ref:' + action, ...args], root);
-		expect(result.code, result.output + hub.output()).toBe(code);
-		expect(await trial('status', '--porcelain')).toBe('');
-		expect(await git('rev-parse', 'HEAD')).toBe(baseline);
-		expect(await git('status', '--porcelain')).toBe('');
-		const head = (await trial('rev-parse', 'HEAD')).trim();
-		if (code !== 0) {
-			expect(head).toBe(before);
-			return result.output;
-		}
-		expect((await trial('rev-parse', 'HEAD^')).trim()).toBe(before);
-		expect(result.output).toContain('HEAD ' + head);
-		const id = /^항목 ([a-z0-9-]+)$/m.exec(result.output)?.[1];
-		if (!id) throw new Error(result.output);
-		return id;
-	}
-	/** 라이브의 기준점은 검사 뒤까지 그대로이며 반영 후에만 두 목록이 같아진다. */
-	async function land() {
-		const pending = await readLibraryAt(root);
-		expect(pending.ok).toBe(true);
-		expect(await hubCli(root, 'check')).toContain('검사 통과');
-		expect(await git('rev-parse', 'HEAD')).toBe(baseline);
-		expect(await readLibraryAt(live)).toMatchObject({ ok: true, value: { items: [] } });
-		await hubCli(root, 'land');
-		expect(await git('rev-parse', 'HEAD')).not.toBe(baseline);
-		expect(await readLibraryAt(live)).toEqual(pending);
-	}
-	return { root, dir, live, object, collect, land, hubCli, trial };
-}
-
-/** 스키마 검사에 성공한 항목만 쓴다. */
-async function item(root: string, id: string) {
-	const result = await readLibraryAt(root);
-	if (!result.ok) throw new Error(JSON.stringify(result.issues));
-	const found = result.value.items.find((entry) => entry.id === id);
-	if (!found) throw new Error('저장된 항목이 없다.');
-	return found;
-}
+import { item, referenceFixture } from '../helpers/reference-commands.ts';
 
 /** 프레임률이 알려진 원본을 잘랐을 때 초 단위 길이를 읽는다. */
 function duration(file: string) {
@@ -114,7 +30,7 @@ async function makePdf(file: string) {
 
 describe('참고 모으기 명령', { timeout: 120_000 }, () => {
 	it('마지막 짧은 화면과 녹화를 보관하고 파일·주소로 자른 영상에 재생용과 포스터를 연결한다', async () => {
-		const { root, dir, object, collect, land } = await fixture();
+		const { root, dir, object, collect, land } = await referenceFixture();
 		const video = join(dir, 'two colors.mp4');
 		execFileSync('ffmpeg', ['-v', 'error', '-f', 'lavfi', '-i', 'color=red:s=96x64:r=20:d=3',
 			'-vf', "drawbox=c=blue:t=fill:enable='gte(t,1.5)'", '-c:v', 'libx264', '-threads', '2', video]);
@@ -163,7 +79,7 @@ describe('참고 모으기 명령', { timeout: 120_000 }, () => {
 	});
 
 	it('원본 파일을 지워도 해시로 다시 재고 판정과 메모를 남긴다. 잘못된 입력은 작업 파일을 바꾸지 않는다', async () => {
-		const { root, dir, live, object, collect, hubCli, land, trial } = await fixture();
+		const { root, dir, live, object, collect, hubCli, land, trial } = await referenceFixture();
 		const file = join(dir, 'Report 2026.pdf');
 		const pdf = await makePdf(file);
 		// 실제 라이브 루트를 명시해도 직접 쓸 수 없다.
