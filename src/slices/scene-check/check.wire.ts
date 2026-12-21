@@ -29,6 +29,8 @@ type FieldJson =
 	| { kind: 'text'; label: string }
 	| { kind: 'media'; label: string; pixels: boolean }
 	| { kind: 'list'; item: FieldJson }
+	| { kind: 'beat'; label: string }
+	| { kind: 'variant'; label: string; tag: string; cases: Record<string, Record<string, FieldJson>> }
 	| { kind: 'number'; label: string; min: number | null; max: number | null; step: number | null }
 	| { kind: 'color'; label: string; options: string[] }
 	| { kind: 'select'; label: string; options: string[] };
@@ -75,8 +77,14 @@ export type DeckJson = {
 	segments: { id: string; scene: string; sceneVersion: number; seed: number; props: { [key: string]: Json }; beats: { at: number }[] }[];
 };
 
-/** 그려 볼 장면: 장면 메타와 미리보기의 props */
-export type Drawable = { readonly scene: SceneName; readonly meta: SceneMetaJson; readonly props: { [key: string]: Json } };
+/** 미리보기의 복사본에만 검사 자리 번호를 붙인다. 매체 경로는 선택한 갈래에서만 모은다. */
+export type Drawable = {
+	readonly scene: SceneName;
+	readonly meta: SceneMetaJson;
+	readonly props: { [key: string]: Json };
+	readonly progress: number[];
+	readonly media: { where: string; value: Json }[];
+};
 
 // ---------- 장면 메타의 꼴 ----------
 
@@ -96,6 +104,17 @@ function isField(raw: Json): raw is FieldJson {
 	if (raw.kind === 'text') return label;
 	if (raw.kind === 'media') return label && typeof raw.pixels === 'boolean';
 	if (raw.kind === 'list') return has(raw.item, isField);
+	if (raw.kind === 'beat') return label && raw.label !== '' && Object.keys(raw).length === 2;
+	if (raw.kind === 'variant') {
+		const { tag, cases } = raw;
+		return label && raw.label !== '' && Object.keys(raw).length === 4 &&
+			typeof tag === 'string' && tag !== '' && tag !== '__proto__' &&
+			has(cases, isRecord) && Object.keys(cases).length > 0 &&
+			Object.entries(cases).every(([key, fields]) =>
+				key !== '' && key !== '__proto__' && isRecord(fields) && !Object.hasOwn(fields, tag) &&
+				Object.entries(fields).every(([name, field]) => name !== '__proto__' && isField(field))
+			);
+	}
 	if (raw.kind === 'number') return label && hasOrNull(raw.min, isNumber) && hasOrNull(raw.max, isNumber) && hasOrNull(raw.step, isNumber);
 	if (raw.kind === 'color' || raw.kind === 'select') return label && has(raw.options, isTexts);
 	return false;
@@ -131,38 +150,70 @@ const numberRange = (field: { min: number | null; max: number | null }): string 
 	field.min === null && field.max === null ? '수' : `수, ${field.min ?? ''}~${field.max ?? ''}`;
 
 /**
- * 미리보기의 값 하나를 그 칸의 선언으로 본다. 맞지 않는 자리마다 한 줄이고, 목록은 항목마다 들어간다. where 는 그 값의
- * 자리(title, points[1])다. 매체 칸의 값은 보지 않는다: 참조 꼴과 매체가 있는지는 previewMedia 와 매체 확인이 본다
+ * 선택한 갈래를 따라 미리보기의 칸을 검사한다. 등장 번호의 범위는 검사하기 위해 끼워 넣은 자리와 무관하다.
+ * 검사 덱도 보통 덱처럼 정지 자리 번호를 쓰므로, 기본 멈춤점이 가리키던 진행도에 맞춰 복사본의 번호를 다시 매긴다.
  */
-function valueProblems(field: FieldJson, value: Json, where: string): string[] {
-	if (field.kind === 'list') {
-		if (!Array.isArray(value)) return [wrongValue(where, '목록', value)];
-		return value.flatMap((item, at) => valueProblems(field.item, item, `${where}[${at}]`));
-	}
-	if (field.kind === 'media') return [];
-	if (field.kind === 'text') return typeof value === 'string' ? [] : [wrongValue(where, '글', value)];
-	if (field.kind === 'number') {
-		const inside = typeof value === 'number' && (field.min === null || value >= field.min) && (field.max === null || value <= field.max);
-		return inside ? [] : [wrongValue(where, numberRange(field), value)];
-	}
-	const chosen = typeof value === 'string' && field.options.includes(value);
-	return chosen ? [] : [wrongValue(where, `${field.options.join(', ')} 가운데 하나`, value)];
-}
+function readPreview(scene: SceneName, meta: SceneMetaJson, preview: Record<string, Json>): Drawable | Checked {
+	const problems: string[] = [];
+	const media: Drawable['media'] = [];
+	const defaults = [0, ...(meta.beats ?? [])];
+	const steps = Progress.STEPS.map((step) => step.value);
+	const merged = [...new Set([...steps, ...defaults])].sort((a, b) => a - b);
+	const indices = new Map(merged.map((value, i) => [value, i]));
+	let progress = steps;
 
-/**
- * 미리보기가 장면의 칸 선언과 맞지 않는 곳. 미리보기는 덱 구간의 props 와 같은 꼴이라, 선언한 칸은 모두 있어야 하고 값이
- * 선언과 맞아야 하며 선언에 없는 열쇠는 없어야 한다. 덱이 줄 수 없는 값으로 그린 화면은 검사한 것이 아니다
- */
-function previewProblems(fields: SceneMetaJson['fields'], props: { [key: string]: Json }): string[] {
-	const declared = Object.entries(fields).flatMap(([name, field]) => {
-		const value = Object.hasOwn(props, name) ? props[name] : undefined;
-		if (value === undefined) return [`미리보기에 장면이 선언한 칸 ${name} 이 없다. 선언한 칸은 모두 적는다`];
-		return valueProblems(field, value, name);
-	});
-	const unknown = Object.keys(props)
-		.filter((name) => !Object.hasOwn(fields, name))
-		.map((name) => `미리보기의 열쇠 ${name} 은 장면이 선언한 칸이 아니다`);
-	return [...declared, ...unknown];
+	/** 판별 열쇠는 이미 검사했다. 선택한 갈래가 선언한 칸을 빠짐없이 한 번씩만 받는다. */
+	function group(fields: Record<string, FieldJson>, raw: Record<string, Json>, prefix: string, tag?: string): Record<string, Json> {
+		const result = { ...raw };
+		for (const [name, field] of Object.entries(fields)) {
+			const where = prefix + name;
+			const value = Object.hasOwn(raw, name) ? raw[name] : undefined;
+			if (value === undefined) problems.push(`미리보기에 장면이 선언한 칸 ${where} 이 없다. 선언한 칸은 모두 적는다`);
+			else result[name] = visit(field, value, where);
+		}
+		for (const name of Object.keys(raw)) {
+			if (name !== tag && !Object.hasOwn(fields, name)) problems.push(`미리보기의 열쇠 ${prefix}${name} 은 장면이 선언한 칸이 아니다`);
+		}
+		return result;
+	}
+
+	/** 매체의 참조 꼴과 실제 파일은 previewMedia 와 매체 확인이 본다. */
+	function visit(field: FieldJson, value: Json, where: string): Json {
+		if (field.kind === 'variant') {
+			if (!isRecord(value)) problems.push(wrongValue(where, '객체', value));
+			else {
+				const key = Object.hasOwn(value, field.tag) ? value[field.tag] : undefined;
+				const selected = typeof key === 'string' && Object.hasOwn(field.cases, key) ? field.cases[key] : undefined;
+				if (selected) return group(selected, value, where + '.', field.tag);
+				problems.push(wrongValue(where + '.' + field.tag, Object.keys(field.cases).join(', '), key ?? null));
+			}
+		} else if (field.kind === 'list') {
+			if (Array.isArray(value)) return value.map((item, i) => visit(field.item, item, `${where}[${i}]`));
+			problems.push(wrongValue(where, '목록', value));
+		} else if (field.kind === 'beat') {
+			const at = typeof value === 'number' && Number.isInteger(value) ? defaults[value] : undefined;
+			if (at === undefined) problems.push(wrongValue(where, `정지 자리 번호 0~${defaults.length - 1}`, value));
+			else {
+				progress = merged;
+				return indices.get(at) ?? value;
+			}
+		} else if (field.kind === 'media') {
+			media.push({ where, value });
+		} else if (field.kind === 'text') {
+			if (typeof value !== 'string') problems.push(wrongValue(where, '글', value));
+		} else if (field.kind === 'number') {
+			if (typeof value !== 'number' || !Number.isFinite(value) || (field.min !== null && value < field.min) || (field.max !== null && value > field.max)) {
+				problems.push(wrongValue(where, numberRange(field), value));
+			}
+		} else if (typeof value !== 'string' || !field.options.includes(value)) {
+			problems.push(wrongValue(where, `${field.options.join(', ')} 가운데 하나`, value));
+		}
+		return value;
+	}
+
+	const props = group(meta.fields, preview, '');
+	if (problems.length) return new Checked(scene, problems.map((what) => new NotDrawable(Detail.of(what))));
+	return { scene, meta, props, progress, media };
 }
 
 /**
@@ -176,41 +227,25 @@ export function readScene(manifest: ManifestJson, id: string): Drawable | Skippe
 	if (entry.preview === null) return new Skipped(scene);
 	if (!isRecord(entry.preview)) return notDrawable(scene, '미리보기(preview.json)는 칸 이름을 열쇠로 둔 JSON 객체다');
 	if (!isSceneMeta(entry.meta)) return notDrawable(scene, '세대의 목록에 적힌 장면 메타의 꼴이 맞지 않다');
-	const problems = previewProblems(entry.meta.fields, entry.preview);
-	if (problems.length > 0) return new Checked(scene, problems.map((what) => new NotDrawable(Detail.of(what))));
-	return { scene, meta: entry.meta, props: entry.preview };
+	return readPreview(scene, entry.meta, entry.preview);
 }
 
-/** 칸 하나의 값에서 매체 참조를 찾는다. where 는 그 값의 자리(image, shots[0])다 */
-function mediaIn(field: FieldJson, value: Json | undefined, where: string): (MediaHash | PreviewMediaUnreadable)[] {
-	if (value === undefined) return [];
-	if (field.kind === 'list') {
-		return Array.isArray(value) ? value.flatMap((item, at) => mediaIn(field.item, item, `${where}[${at}]`)) : [];
-	}
-	if (field.kind !== 'media') return [];
-	const hash = typeof value === 'string' ? MediaHash.parseRef(value) : InvalidValue.of('글이 아니다');
-	if (hash instanceof MediaHash) return [hash];
-	return [
-		new PreviewMediaUnreadable(
-			Detail.of(`미리보기의 매체 칸 ${where} 의 값이 매체 참조(media:<sha256 64자>) 꼴이 아니다: ${JSON.stringify(value)}`)
-		)
-	];
-}
-
-/**
- * 미리보기가 가리키는 매체. 장면 메타의 매체 칸(과 매체를 담은 목록 칸)의 값에서 찾고, 같은 매체는 한 번만 센다.
- * 참조 꼴이 아닌 값은 읽지 못한 것으로 적는다(readScene 이 값의 꼴을 보지 않고 남긴 매체 칸이다)
- */
+/** 같은 매체는 한 번만 센다. 참조가 아닌 값은 잘못된 칸마다 그 경로를 알린다. */
 export function previewMedia(drawable: Drawable): (MediaHash | PreviewMediaUnreadable)[] {
 	const seen = new Set<string>();
-	return Object.entries(drawable.meta.fields)
-		.flatMap(([name, field]) => mediaIn(field, Object.hasOwn(drawable.props, name) ? drawable.props[name] : undefined, name))
-		.filter((found) => {
-			if (!(found instanceof MediaHash)) return true;
-			if (seen.has(found.hex)) return false;
-			seen.add(found.hex);
-			return true;
-		});
+	const found: (MediaHash | PreviewMediaUnreadable)[] = [];
+	for (const { where, value } of drawable.media) {
+		const hash = typeof value === 'string' ? MediaHash.parseRef(value) : InvalidValue.of('글이 아니다');
+		if (hash instanceof MediaHash) {
+			if (!seen.has(hash.hex)) found.push(hash);
+			seen.add(hash.hex);
+		} else {
+			found.push(new PreviewMediaUnreadable(
+				Detail.of(`미리보기의 매체 칸 ${where} 의 값이 매체 참조(media:<sha256 64자>) 꼴이 아니다: ${JSON.stringify(value)}`)
+			));
+		}
+	}
+	return found;
 }
 
 // ---------- 한 구간짜리 덱 ----------
@@ -221,10 +256,7 @@ const SEGMENT_ID = 'preview';
 const THEME = 'default';
 const SEED = 1;
 
-/**
- * 미리보기 props 로 만든 한 구간짜리 덱. 구간은 진행도 0 에서 시작하고 멈춤점이 찍을 진행도의 나머지(0.5, 1)라, 편 덱의 정지
- * 자리 0·1·2 가 진행도 0·0.5·1 이다
- */
+/** 검사할 진행도와 등장 칸이 쓰는 기본 멈춤점을 모두 담은 한 구간짜리 덱이다. */
 export function deckOf(drawable: Drawable, canvas: Canvas): DeckJson {
 	return {
 		v: 1,
@@ -239,7 +271,7 @@ export function deckOf(drawable: Drawable, canvas: Canvas): DeckJson {
 				sceneVersion: drawable.meta.version,
 				seed: SEED,
 				props: drawable.props,
-				beats: Progress.STEPS.slice(1).map((step) => ({ at: step.value }))
+				beats: drawable.progress.slice(1).map((at) => ({ at }))
 			}
 		]
 	};
@@ -252,12 +284,11 @@ type ExpandedJson = { stops: { progress: number }[] } | { errors: { rule: string
  * 편 덱이 찍을 수 없는 까닭. 펴지 못했으면 거절마다 한 줄이고, 정지 자리의 진행도가 찍을 진행도와 다르면 그것을 적는다.
  * 찍을 수 있으면 비어 있다
  */
-export function expandProblems(expanded: ExpandedJson): Detail[] {
+export function expandProblems(expanded: ExpandedJson, steps = Progress.STEPS.map((step) => step.value)): Detail[] {
 	if ('errors' in expanded) {
 		return expanded.errors.map((e) => Detail.of(`덱을 펴지 못했다: [${e.rule}] ${e.path}: ${e.message}`));
 	}
 	const stops = expanded.stops.map((stop) => stop.progress);
-	const steps = Progress.STEPS.map((step) => step.value);
 	const same = stops.length === steps.length && stops.every((progress, at) => progress === steps[at]);
 	return same ? [] : [Detail.of(`편 덱의 정지 자리가 찍을 진행도(${steps.join(', ')})와 다르다: ${stops.join(', ')}`)];
 }

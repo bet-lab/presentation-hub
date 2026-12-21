@@ -5,6 +5,9 @@ import * as v from 'valibot';
 import { InvalidValue, SceneId } from './deck-id.values.ts';
 import { Choices, FieldName, NumberBounds } from './props.values.ts';
 import {
+	BeatField,
+	VariantCase,
+	VariantField,
 	ColorField,
 	DeclaredField,
 	ListField,
@@ -30,13 +33,29 @@ type FieldShapeOut =
 	| { kind: 'text'; label: string }
 	| { kind: 'media'; label: string; pixels: boolean }
 	| { kind: 'list'; item: FieldShapeOut }
+	| { kind: 'beat'; label: string }
+	| { kind: 'variant'; label: string; tag: string; cases: Record<string, Record<string, FieldShapeOut>> }
 	| { kind: 'number'; label: string; min: number | null; max: number | null; step: number | null }
 	| { kind: 'color' | 'select'; label: string; options: string[] };
+
+// record 는 constructor·prototype 열쇠를 잃을 수 있다. 표의 제 열쇠를 그대로 읽고 안쪽 선언도 엄격하게 본다.
+const Cases = v.custom<Record<string, Record<string, FieldShapeOut>>>((raw) =>
+	v.is(Table, raw) && Object.keys(raw).length > 0 &&
+	Object.entries(raw).every(([key, fields]) =>
+		key !== '' && key !== '__proto__' && v.is(Table, fields) &&
+		Object.entries(fields).every(([name, field]) => name !== '__proto__' && v.is(FieldShape, field))
+	)
+);
 
 const FieldShape: v.GenericSchema<FieldShapeOut> = v.variant('kind', [
 	v.strictObject({ kind: v.literal('text'), label: NonEmpty }),
 	v.strictObject({ kind: v.literal('media'), label: NonEmpty, pixels: v.boolean() }),
 	v.strictObject({ kind: v.literal('list'), item: v.lazy(() => FieldShape) }),
+	v.strictObject({ kind: v.literal('beat'), label: NonEmpty }),
+	v.pipe(
+		v.strictObject({ kind: v.literal('variant'), label: NonEmpty, tag: NonEmpty, cases: Cases }),
+		v.check(({ tag, cases }) => tag !== '__proto__' && Object.values(cases).every((fields) => !Object.hasOwn(fields, tag)))
+	),
 	v.strictObject({
 		kind: v.literal('number'),
 		label: NonEmpty,
@@ -69,12 +88,25 @@ const must = <T>(value: T | InvalidValue, what: string): T => {
 	return value;
 };
 
+/** 엄격한 꼴을 통과한 선언을 읽는다. 갈래 안의 수 범위와 선택지도 같은 규칙으로 확인한다. */
 const fieldOf = (raw: FieldShapeOut): Field => {
 	switch (raw.kind) {
 		case 'text':
 			return new TextField();
 		case 'media':
 			return new MediaField();
+		case 'beat':
+			return new BeatField();
+		case 'variant':
+			return new VariantField(
+				FieldName.of(raw.tag),
+				new SelectField(must(Choices.parse(Object.keys(raw.cases)), '갈래가 비었다')),
+				Object.entries(raw.cases).map(([key, fields]) =>
+					new VariantCase(FieldName.of(key), Object.entries(fields).map(([name, field]) =>
+						new DeclaredField(FieldName.of(name), fieldOf(field))
+					))
+				)
+			);
 		case 'list':
 			return new ListField(fieldOf(raw.item));
 		case 'number':

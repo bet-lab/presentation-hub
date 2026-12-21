@@ -1,0 +1,39 @@
+/** 서버가 허용한 공통 입력과 단독 입력 사이에 값이 섞이지 않는지 본다. */
+import { describe, expect, it } from 'vitest';
+import { previewScenes, sceneFamilies } from './compare.client.ts';
+import type { ScreenSceneJson } from './catalog.wire.ts';
+
+const original: ScreenSceneJson = {
+	id: 'a', name: '원본', variantOf: null, beats: [0.2, 1], previewError: null, comparison: null,
+	js: 'a.js', css: [], preview: { title: '제목' }
+};
+const variant: ScreenSceneJson = {
+	...original, id: 'a--b', name: '변형', variantOf: 'a', js: 'b.js', beats: [0.3, 1],
+	preview: { title: 4 }, previewError: '문자가 필요하다.', comparison: { ok: true }
+};
+
+describe('장면 화면에서의 묶음과 공통 입력', () => {
+	it('순서가 엇갈려도 원본을 앞세우고 짝 없는 변형은 남긴다', () => {
+		const missing = { ...variant, id: 'c--d', variantOf: 'c' };
+		const scenes = [variant, missing, original];
+		expect([...sceneFamilies(scenes)]).toEqual([['a', [original, variant]], ['c', [missing]]]);
+		expect(scenes).toEqual([variant, missing, original]);
+	});
+	it('변형의 단독 입력 오류와 관계없이 두 무대가 같은 입력과 눈금을 쓴다', () => {
+		const scenes = [original, variant];
+		const { first, second } = previewScenes(scenes, variant, false);
+		expect(first).toBe(original);
+		expect(second?.preview).toBe(original.preview);
+		expect(second?.beats).toBe(original.beats);
+		expect(second?.previewError).toBeNull();
+		expect(second?.js).toBe(variant.js);
+		expect(previewScenes(scenes, variant, true)).toEqual({ first: variant, second: null, notice: null });
+		expect(variant.preview).toEqual({ title: 4 });
+	});
+	it('거절된 비교는 원본만 남기고, 원본 누락이면 단독을 고르기 전까지 무대가 없다', () => {
+		const rejected = { ...variant, comparison: { ok: false, reason: '입력 오류' } } as const;
+		expect(previewScenes([original, rejected], rejected, false)).toEqual({ first: original, second: null, notice: '입력 오류' });
+		expect(previewScenes([rejected], rejected, false)).toEqual({ first: null, second: null, notice: '입력 오류' });
+		expect(previewScenes([rejected], rejected, true)).toEqual({ first: rejected, second: null, notice: null });
+	});
+});

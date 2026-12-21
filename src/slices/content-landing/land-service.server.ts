@@ -18,7 +18,7 @@ export const commandVersion = () => Response.json({ version: HUB_COMMAND_VERSION
 
 const reply = (status: number, body: LandCommandResponseJson) => Response.json(body, { status, headers: responseHeaders() });
 const reject = (status: number, code: string, message: string) => reply(status, { state: 'rejected', code, message });
-export const landDisabled = () => reject(403, 'read-only', '이 허브에서는 라이브에 쓸 수 없습니다.');
+export const landDisabled = (message = '이 허브에서는 라이브에 쓸 수 없습니다.') => reject(403, 'read-only', message);
 export const landUnknown = () => reply(503, {
 	state: 'unknown', code: 'recovery-needed', message: '라이브 HEAD와 복구 상태를 확인하세요.'
 });

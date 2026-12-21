@@ -161,7 +161,7 @@ describe('key: 정지 자리 건너뛰기', () => {
 		const held = deferred<void>();
 		const h = start({ styleLoaded: (link) => (link.href.endsWith('/a.css') ? held.promise : Promise.resolve()) });
 		// 정지 자리 2(구간 1 의 장면 b)를 그리려면 앞 구간의 장면 a 도 올린다. a 의 스타일을 기다리는 사이 key 가 둘 온다.
-		// 일마다 a 의 스타일을 다시 걸고 기다린다
+		// 뒤 이동이 같은 a 의 스타일을 이어 기다린다
 		h.send(deckMessage(1, { at: 2 }));
 		await flush();
 		h.send(key('ArrowLeft'));
@@ -172,7 +172,7 @@ describe('key: 정지 자리 건너뛰기', () => {
 		await flush();
 		expect(h.replies).toEqual([{ type: 'stop', seq: 1, at: 0 }]);
 		expect(themeRoot(h.root).textContent).toBe('a:하나');
-		// 앞 일들이 기다리던 장면 스타일은 뗐다. 남은 것은 마지막 key 가 건 하나다
+		// 첫 이동이 건 스타일 하나를 계속 쓴다
 		expect(document.head.querySelectorAll('link[data-scene-style="a"]')).toHaveLength(1);
 		// 첫 deck 은 지금 구간 b 를 a 를 기다리지 않고 올렸다. a 는 마지막 key 가 지금 구간으로 올렸다
 		expect(h.mounts).toEqual([

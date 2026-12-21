@@ -2,7 +2,7 @@
 import { lstat, readdir, readFile, realpath, stat } from 'node:fs/promises';
 import { join } from 'node:path';
 import { deckIdIssue, deckNotFound, deckUnreadable, readDeck, type DeckIssueJson } from './deck.wire.ts';
-import type { DeckJson } from './format.wire.ts';
+import type { DeckJson, JsonValue } from './format.wire.ts';
 import type { DeckListJson } from './list.wire.ts';
 import type { SceneMetaListJson } from './ports.ts';
 import type { SceneMetas } from './scene-meta.model.ts';
@@ -105,4 +105,14 @@ export async function listDecks(o: { contentRoot: string; scenes: SceneMetaListJ
 		}
 	}
 	return list;
+}
+
+/** 장면의 현재 판으로 한 구간을 열어 실제 덱과 같은 재귀 검사·오류 위치를 쓴다. */
+export function checkPreview(scene: { id: string; version: number; [key: string]: JsonValue }, props: JsonValue, beats: number[]): string | null {
+	const id = 'preview';
+	const segment = { id, scene: scene.id, sceneVersion: scene.version, seed: 0, props, beats: beats.map((at) => ({ at })) };
+	const deck = { v: 1, id, title: id, theme: 'default', canvas: { w: 1280, h: 720 }, segments: [segment] };
+	const result = readDeck(JSON.stringify(deck), { id, scenes: readSceneMetas({ scenes: [scene] }) });
+	const issue = result.ok ? result.warnings[0] : result.errors[0];
+	return issue ? `${issue.path.replace(/^\/segments\/0\//, '')} ${issue.message}` : null;
 }

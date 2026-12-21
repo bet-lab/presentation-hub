@@ -1,0 +1,114 @@
+<script lang="ts">
+	import { tick } from 'svelte';
+	import { followClip, mediaReady, mediaUrl, useHold, type Clip, type SceneInput } from '@presentation-hub/scene-kit';
+	import type { Props } from './scene.ts';
+
+	type MediaBox = Extract<Props['boxes'][number], { kind: 'image' | 'video' }>;
+	let { box, visible, time, phase, mode }: Pick<SceneInput, 'time' | 'phase' | 'mode'> & {
+		box: MediaBox;
+		visible: boolean;
+	} = $props();
+
+	const hold = useHold();
+	const src = $derived(mediaUrl(box.src));
+	let image: HTMLImageElement | null = $state(null);
+	let decoded = $state(false);
+	let video: HTMLVideoElement | null = $state(null);
+	let still: HTMLCanvasElement | null = $state(null);
+	let clip: Clip | undefined = $state.raw();
+	let unread = $state(false);
+
+	/** 현재 입력의 읽기와 그리기를 준비에 건다. 교체된 입력의 늦은 그리기와 실패는 버린다. */
+	function holdMedia(loading: Promise<void>, draw?: () => void): () => void {
+		let live = true;
+		const current = loading.then(() => {
+			if (live) draw?.();
+		}, (cause: unknown) => {
+			if (live) throw cause;
+		});
+		hold(
+			mediaReady(current, mode).then(async (read) => {
+				if (read || !live) return;
+				unread = true;
+				await tick();
+			})
+		);
+		return () => { live = false; };
+	}
+
+	$effect(() => {
+		if (image) return holdMedia(image.decode(), () => { decoded = true; });
+	});
+
+	$effect(() => {
+		if (!video) return;
+		const current = followClip(video, src);
+		clip = current;
+		const cancel = holdMedia(current.read);
+		return () => {
+			cancel();
+			current.stop();
+			clip = undefined;
+		};
+	});
+
+	// 감춘 동안에는 첫 프레임에서 멈춘다. 다시 나타나면 해당 구간의 장면 시각으로 간다.
+	$effect(() => {
+		if (!clip || !video) return;
+		const element = video;
+		const frame = still;
+		const followed = clip.follow(visible ? time : 0, visible && phase !== 'idle' && mode !== 'capture');
+		// Chrome은 영상의 화면 합성과 인쇄에 서로 다른 색 변환을 쓴다. 캡처 화면과 PDF에는
+		// 탐색이 끝난 같은 프레임을 원래 해상도로 그린다. 발표의 동영상 재생은 그대로 둔다.
+		return holdMedia(followed, () => {
+			if (!frame) return;
+			frame.width = element.videoWidth;
+			frame.height = element.videoHeight;
+			const context = frame.getContext('2d');
+			if (!context || !frame.width || !frame.height || element.error || element.seeking ||
+				element.readyState < HTMLMediaElement.HAVE_CURRENT_DATA) {
+				throw new Error('영상의 정지 화면을 그릴 수 없다');
+			}
+			context.drawImage(element, 0, 0);
+		});
+	});
+</script>
+
+{#if unread}
+	<div data-media-unread role="img" aria-label={box.alt}></div>
+{:else if box.kind === 'image'}
+	<img bind:this={image} {src} alt={box.alt} data-decoding={mode === 'capture' && !decoded ? '' : undefined} />
+{:else}
+	<video bind:this={video} class:capturing={mode === 'capture'} aria-label={box.alt} muted loop playsinline preload="auto"></video>
+	{#if visible && mode === 'capture'}
+		<canvas bind:this={still} aria-hidden="true"></canvas>
+	{/if}
+{/if}
+
+<style>
+	img,
+	video,
+	canvas,
+	[data-media-unread] {
+		display: block;
+		width: 100%;
+		height: 100%;
+		object-fit: contain;
+		background: var(--color-surface);
+	}
+
+	/* 영상 요소가 크기와 대체 글을 맡는다. 인쇄할 때는 같은 프레임을 두 번 넣지 않는다. */
+	.capturing {
+		opacity: 0;
+	}
+
+	canvas {
+		position: absolute;
+		inset: 0;
+	}
+
+	[data-media-unread] {
+		box-sizing: border-box;
+		border: 1px solid var(--color-border);
+	}
+</style>

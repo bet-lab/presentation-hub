@@ -4,7 +4,7 @@ import { chmod, lstat, mkdir, readdir, readFile, readlink, rename, symlink, writ
 import { dirname, join } from 'node:path';
 import { promisify } from 'node:util';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
-import { prepareWriter, type WriterRoots } from '../../src/slices/content-landing/index.server.ts';
+import { createWriteService, prepareWriter, type WriterRoots } from '../../src/slices/content-landing/index.server.ts';
 import { readCheckout } from '../../src/slices/workspaces/index.server.ts';
 import { tempDir } from '../helpers/build.ts';
 import { cleanAll } from '../helpers/clean-all.ts';
@@ -25,6 +25,9 @@ beforeEach(async () => {
 	cleanups.push(home.cleanup);
 	vi.stubEnv('HOME', home.dir);
 	vi.stubEnv('XDG_CONFIG_HOME', home.dir);
+	vi.stubEnv('HUB_WRITER_HOOK_PROOF', undefined);
+	// 첫 커밋의 자동 maintenance가 파일 목록을 읽는 사이에 잠금 파일을 만들거나 지우지 않게 한다.
+	await writeFile(join(home.dir, '.gitconfig'), '[maintenance]\n\tauto = false\n');
 	hub = await contentRepo();
 	cleanups.push(hub.cleanup);
 	content = await contentRepo();
@@ -330,4 +333,166 @@ it('확인 도중 브랜치를 옮기면 이전 응답으로 훅이나 표시를
 	await expect(lstat(hook)).rejects.toMatchObject({ code: 'ENOENT' });
 	await expect(lstat(marker)).rejects.toMatchObject({ code: 'ENOENT' });
 	await committed(content.root);
+});
+
+/** 전역 훅·의존 파일·실행 흔적은 모두 시험 전용 HOME 안에 둔다. */
+async function forwarding() {
+	const home = process.env.HOME!;
+	const dir = join(home, 'shared hooks');
+	const entry = join(dir, 'pre-commit');
+	const actual = join(home, 'program/pre-commit');
+	const helper = join(home, 'forward.sh');
+	const log = join(home, 'calls');
+	await mkdir(dir);
+	await mkdir(dirname(actual));
+	await writeFile(actual, '#!/bin/sh\necho called >> "$HOME/calls"\n. "$HOME/forward.sh"\n', { mode: 0o700 });
+	await symlink(actual, entry);
+	await writeFile(helper, 'common=$(git rev-parse --git-common-dir) || exit 1\nexec "$common/hooks/pre-commit"\n', { mode: 0o600 });
+	await writeFile(join(home, '.gitconfig'), '[core]\n\thooksPath = "~/shared hooks"\n', { flag: 'a' });
+	const diagnose = (...paths: string[]) => run(process.execPath, ['scripts/verify-writer-hook.ts', '--trust', ...paths]);
+	const trust = async () => {
+		const { stdout } = await diagnose(actual, helper);
+		expect(stdout.trim()).toMatch(/^[\w-]+$/);
+		vi.stubEnv('HUB_WRITER_HOOK_PROOF', stdout.trim());
+	};
+	return { home, dir, entry, actual, helper, log, diagnose, trust };
+}
+
+it('전역 훅의 전달을 확인한 뒤에만 라이브와 관리 실험을 보호하고 직접 만든 워크트리는 그대로 둔다', async () => {
+	const trial = await content.addWorktree('trial', 'topic/trial');
+	const mine = await content.addWorktree('mine', 'mine');
+	const target = { ...roots, experiment: { root: trial, branch: 'topic/trial' } };
+	const { home, log, trust } = await forwarding();
+	await refused(roots, /core.hooksPath/);
+	await expect(lstat(log)).rejects.toMatchObject({ code: 'ENOENT' });
+	await trust();
+	expect(await readFile(log, 'utf8')).toBe('called\n'.repeat(4));
+	const before = await snapshot(home);
+	expect(await prepareWriter(roots, ports)).toEqual({ root: content.root, gitDir: admin, commonDir: admin, branch: 'main' });
+	expect(await prepareWriter(target, ports)).toMatchObject({ root: trial, branch: 'topic/trial' });
+	expect(await snapshot(home)).toEqual(before);
+	await blocked(content.root);
+	await blocked(trial);
+	await committed(mine);
+	expect(await readFile(log, 'utf8')).toBe('called\n'.repeat(7));
+});
+
+it('명시한 실행 파일이 다르거나 pre-commit이 별도 등록되면 진단조차 훅을 실행하지 않는다', async () => {
+	const { home, actual, helper, log, diagnose } = await forwarding();
+	await expect(diagnose(helper)).rejects.toMatchObject({ code: 1, stdout: '' });
+	await writeFile(join(home, '.gitconfig'), '[hook "other"]\n\tevent = pre-commit\n\tcommand = exit 0\n', { flag: 'a' });
+	await expect(diagnose(actual, helper)).rejects.toMatchObject({ code: 1, stdout: '' });
+	await expect(lstat(log)).rejects.toMatchObject({ code: 'ENOENT' });
+	await refused(roots, /pre-commit/);
+});
+
+it('비전달, 항상 거부, 거부 무시, 주 워크트리만 전달하는 훅은 진단값을 발급하지 않는다', async () => {
+	const { actual, helper, log, diagnose } = await forwarding();
+	const forward = await readFile(helper, 'utf8');
+	for (const script of ['exit 0', 'exit 1', forward.replace('exec ', '') + 'exit 0', '[ -d .git ] || exit 0\n' + forward]) {
+		await writeFile(helper, script + '\n');
+		await expect(diagnose(actual, helper)).rejects.toMatchObject({ code: 1, stdout: '' });
+		const calls = await readFile(log);
+		await refused(roots, /전달/);
+		expect(await readFile(log)).toEqual(calls);
+	}
+});
+
+it('전역 전달을 확인해도 라이브·실험의 재지정, 등록, 실행 해제, 공용 훅 충돌을 보존한다', async () => {
+	const { dir, log, trust } = await forwarding();
+	await trust();
+	const root = await content.addWorktree('trial', 'trial');
+	const trial = { ...roots, experiment: { root, branch: 'trial' } };
+	await git(content.root, 'config', 'extensions.worktreeConfig', 'true');
+	for (const folder of [root, content.root]) {
+		for (const [key, value] of [['core.hooksPath', dir], ['team.repoHooksPath', 'custom']]) {
+			await git(folder, 'config', '--worktree', key, value);
+			await refused(trial, /core.hooksPath/);
+			await git(folder, 'config', '--worktree', '--unset', key);
+		}
+	}
+	await git(root, 'config', 'hook.team.event', 'pre-commit');
+	await refused(trial, /pre-commit/);
+	await git(root, 'config', '--unset', 'hook.team.event');
+	await git(root, 'config', 'hook.pre-commit.enabled', 'false');
+	await refused(trial, /pre-commit/);
+	await git(root, 'config', '--unset', 'hook.pre-commit.enabled');
+	await writeFile(hook, '#!/bin/sh\nexit 0\n', { mode: 0o700 });
+	await refused(trial, /pre-commit/);
+	expect(await readFile(log, 'utf8')).toBe('called\n'.repeat(4));
+});
+
+it('진단 뒤 바뀐 전역 훅의 부모·링크·실행 권한과 손상된 증거를 거절한다', async () => {
+	const { home, actual, entry, dir, trust, log } = await forwarding();
+	await trust();
+	const proof = process.env.HUB_WRITER_HOOK_PROOF;
+	vi.stubEnv('HUB_WRITER_HOOK_PROOF', proof + '!');
+	await refused(roots, /전달/);
+	vi.stubEnv('HUB_WRITER_HOOK_PROOF', proof);
+	await rename(dir, dir + '.old');
+	await mkdir(dir);
+	await rename(join(dir + '.old', 'pre-commit'), entry);
+	await refused(roots, /전달/);
+	await rename(entry, join(dir + '.old', 'pre-commit'));
+	await rename(dir, dir + '.new');
+	await rename(dir + '.old', dir);
+	await rename(entry, entry + '.old');
+	await symlink(actual, entry);
+	await refused(roots, /전달/);
+	await rename(entry, entry + '.new');
+	await rename(entry + '.old', entry);
+	await chmod(actual, 0o600);
+	await refused(roots, /전달/);
+	await writeFile(join(home, '.gitconfig'), '[core]\n hooksPath = "~/shared hooks"\n', { flag: 'a' });
+	await refused(roots, /core.hooksPath/);
+	expect(await readFile(log, 'utf8')).toBe('called\n'.repeat(4));
+});
+
+it('서버가 확인한 뒤 전달 의존 파일이 바뀌면 다음 저장을 멈추고 그 훅을 실행하지 않는다', async () => {
+	const path = join(content.root, 'write-tests/a.json');
+	await mkdir(dirname(path));
+	await writeFile(path, '{"title":"first"}');
+	await git(content.root, 'add', 'write-tests');
+	await git(content.root, 'commit', '-qm', 'seed');
+	const { log, helper, trust } = await forwarding();
+	await trust();
+	const service = createWriteService(roots, { ...ports, validate: async () => true }, { testResources: true });
+	const url = 'https://hub.example/api/hub/test-write-resources/a';
+	const save = async (title: string) => {
+		const read = await service.testResource(new Request(url), 'a');
+		expect(read.status).toBe(200);
+		const headers = { origin: new URL(url).origin, 'content-type': 'application/json', 'if-match': read.headers.get('etag')! };
+		return service.testResource(new Request(url, { method: 'PUT', headers, body: JSON.stringify({ title }) }), 'a');
+	};
+	expect((await save('second')).status).toBe(204);
+	const head = await git(content.root, 'rev-parse', 'HEAD');
+	await writeFile(helper, 'exit 0\n');
+	expect((await save('third')).status).toBe(403);
+	expect(await git(content.root, 'rev-parse', 'HEAD')).toBe(head);
+	expect(await readFile(path, 'utf8')).toBe('{"title":"second"}');
+	expect(await readFile(log, 'utf8')).toBe('called\n'.repeat(4));
+	await refused(roots, /전달/);
+});
+
+it('실험을 확인하는 동안 라이브의 등록 파일이 링크로 바뀌면 훅과 표시를 쓰지 않는다', async () => {
+	await git(content.root, 'switch', '-c', 'mine');
+	const live = join(dirname(content.root), 'live');
+	await git(content.root, 'worktree', 'add', live, 'main');
+	const trial = await content.addWorktree('trial', 'trial');
+	const registration = join(await git(live, 'rev-parse', '--absolute-git-dir'), 'gitdir');
+	const trialDir = await git(trial, 'rev-parse', '--absolute-git-dir');
+	const target = { ...roots, contentRoot: live, experiment: { root: trial, branch: 'trial' } };
+	const result = await prepareWriter(target, {
+		readCheckout: async (root) => {
+			if (root === trial) {
+				await rename(registration, registration + '.saved');
+				await symlink(registration + '.saved', registration);
+			}
+			return readCheckout(root);
+		}
+	});
+	expect(result).toHaveProperty('message');
+	expect(await readlink(registration)).toBe(registration + '.saved');
+	await expect(lstat(hook)).rejects.toMatchObject({ code: 'ENOENT' });
+	await expect(lstat(join(trialDir, 'presentation-hub-writer'))).rejects.toMatchObject({ code: 'ENOENT' });
 });

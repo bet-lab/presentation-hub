@@ -1478,3 +1478,110 @@ describe('플레이어', () => {
 		expect(resolved).toEqual([`/media/${'a'.repeat(64)}`]);
 	});
 });
+
+describe('장면 하나의 진행도 갱신', () => {
+	const command = (revision: number, progress: number) => ({ type: 'progress', seq: 5, scene: 'a', revision, progress });
+	const js = GEN + '/scenes/a.js';
+
+	it('원본의 멈춤점으로 푼 등장 번호를 갱신에도 쓰고, 빈 목록과 생략을 구별한다', async () => {
+		const seen: unknown[] = [];
+		const player = startFake({ [ORIGIN + js]: {
+			...fakeScene('a'),
+			scene: { id: 'a', beats: [0.7, 1], props: { appear: { kind: 'beat' } } },
+			mount: (_target: HTMLElement, input: FakeInput) => {
+				seen.push(input.props.appear);
+				return {
+					update(next: FakeInput) { seen.push(next.props.appear); },
+					destroy() {}
+				};
+			}
+		} });
+		const load = loadMessage(5, 'a', js, { props: { appear: 1 } });
+		player.send({ ...load, beats: [0.2, 1] });
+		await settle();
+		player.send(command(1, 0.5));
+		await settle();
+		player.send({ ...load, seq: 6, beats: [] });
+		await settle();
+		player.send({ ...command(2, 1), seq: 6 });
+		player.send({ ...load, seq: 7 });
+		await settle();
+		expect(seen).toEqual([0.2, 0.2, 0.7]);
+		expect(player.replies).toEqual([
+			{ type: 'mounted', seq: 5, scene: 'a' },
+			{ type: 'updated', seq: 5, scene: 'a', revision: 1 },
+			{ type: 'failed', seq: 6, scene: 'a', message: expect.stringContaining('props.appear') },
+			{ type: 'mounted', seq: 7, scene: 'a' }
+		]);
+	});
+
+	it('올리기 전·다른 창·다른 장면·잘못된 번호를 버리고 진행도만 바꿔 같은 장면에 그린다', async () => {
+		const inputs: unknown[] = [];
+		const ready = deferred<void>();
+		const player = startFake({ [ORIGIN + js]: {
+			...fakeScene('a'),
+			mount: () => ({
+				ready: ready.promise,
+				update(input: unknown) { inputs.push(input); },
+				destroy() {}
+			})
+		} });
+		const load = loadMessage(5, 'a', js, { seed: 12 });
+		player.send(load);
+		await settle();
+		player.send(command(7, 0.5));
+		ready.resolve();
+		await settle();
+		const initial = themeRootOf(player.root);
+		player.send(command(7, 0.5), { origin: 'http://other.test' });
+		player.send(command(7, 0.5), { source: {} });
+		player.send({ ...command(7, 0.5), scene: 'b' });
+		player.send({ ...command(7, 0.5), seq: 4 });
+		player.send(command(1, 0.33));
+		player.send(command(1, 1));
+		player.send(command(3, 0));
+		player.send(command(2, 0.6));
+		await settle();
+		expect(inputs).toEqual([0.33, 0].map((progress) => ({ ...Object(load.input), progress })));
+		expect(themeRootOf(player.root)).toBe(initial);
+		expect(player.replies.at(-1)).toEqual({ type: 'updated', seq: 5, scene: 'a', revision: 3 });
+	});
+
+	it('거절 뒤 다시 그릴 수 있고, 더 새 진행도·새 load·닫기 뒤 끝난 갱신은 답하지 않는다', async () => {
+		const waits = [deferred<void>(), deferred<void>(), deferred<void>()];
+		const player = startFake({ [ORIGIN + js]: {
+			...fakeScene('a'),
+			mount: () => ({
+				update({ progress }: { progress: number }) {
+					if (progress === 0) throw new Error('그리기 실패');
+					if (progress === 1) return Promise.reject(new Error('거절'));
+					return waits.shift()?.promise.then(() => { throw new Error('늦은 거절'); });
+				},
+				destroy() {}
+			})
+		} });
+		const [older, replaced, closed] = waits;
+		player.send(loadMessage(5, 'a', js));
+		await settle();
+		player.send(command(1, 0));
+		player.send(command(2, 0.3));
+		player.send(command(3, 1));
+		await settle();
+		older?.resolve();
+		player.send(command(4, 0.4));
+		player.send(loadMessage(6, 'a', js));
+		replaced?.resolve();
+		await settle();
+		player.send({ ...command(1, 0.8), seq: 6 });
+		player.close();
+		closed?.resolve();
+		await settle();
+		expect(waits).toHaveLength(0);
+		expect(player.replies).toEqual([
+			{ type: 'mounted', seq: 5, scene: 'a' },
+			{ type: 'update-failed', seq: 5, scene: 'a', revision: 1, message: '그리기 실패' },
+			{ type: 'update-failed', seq: 5, scene: 'a', revision: 3, message: '거절' },
+			{ type: 'mounted', seq: 6, scene: 'a' }
+		]);
+	});
+});

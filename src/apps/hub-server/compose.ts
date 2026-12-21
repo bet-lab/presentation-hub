@@ -13,7 +13,7 @@ import { captureMedia } from '../../platform/capture-server.server.ts';
 import { createBakeVerifier, createThumbnails } from '../../slices/capture/index.server.ts';
 import { previewDeck } from '../../slices/scene-catalog/index.server.ts';
 import { expandDeck } from '../../slices/timeline/index.ts';
-import { deckSourcePaths, listDecks, openDeck, segmentMediaUses, type DeckListJson } from '../../slices/deck-catalog/index.server.ts';
+import { checkPreview, deckSourcePaths, listDecks, openDeck, segmentMediaUses, type DeckListJson } from '../../slices/deck-catalog/index.server.ts';
 import { bakeCandidates, mediaSourcePaths, objectHomes, openMediaShelf, type MediaShelf } from '../../slices/media/index.server.ts';
 import {
 	cardDocument,
@@ -28,6 +28,7 @@ import {
 	serveGenerationFile,
 	stageScreen,
 	thumbnailSource,
+	thumbnailWorkspaceAction,
 	type CheckedCandidate,
 	type LiveListJson,
 	type ThumbnailTarget,
@@ -257,10 +258,11 @@ export function compose(env: NodeJS.ProcessEnv, building = false): HubApp {
 		writes,
 		thumbnail: (request, target) => thumbnail(request, target, contentRoot, read),
 		workspaceThumbnail: async (name, request, target) => {
-			const opened = await requireWorkspace(gate, name);
+			const action = thumbnailWorkspaceAction(target, new URL(request.url).searchParams);
+			const opened = await requireWorkspace(gate, name, action);
 			return thumbnail(request, target, opened.path, async (use) => use(await pool.current({ name: opened.name })));
 		},
-		stage: () => live.read(async (active) => stageScreen(await active.generations.current())),
+		stage: () => live.read(async (active) => stageScreen(await active.generations.current(), checkPreview)),
 		summary: async () => generationSummary(await live.read(
 			(active) => active.generations.current(), () => ({ generation: null, lastBuild: null })
 		)),
@@ -286,7 +288,7 @@ export function compose(env: NodeJS.ProcessEnv, building = false): HubApp {
 			const opened = await openWorkspace(name);
 			return { workspace: { name: opened.name }, generation: generationSummary(opened.generations) };
 		},
-		workspaceStage: async (name) => stageScreen((await openWorkspace(name)).generations),
+		workspaceStage: async (name) => stageScreen((await openWorkspace(name)).generations, checkPreview),
 		workspaceDecks: async (name) => {
 			const opened = await openWorkspace(name);
 			return listDecks({ contentRoot: opened.path, scenes: sceneMetasOf(opened.generations) });
