@@ -6,6 +6,7 @@ import {
 	ThemeAtRuleForbidden,
 	ThemeAtRuleNested,
 	ThemeContractMissing,
+	ThemeFontFaceDuplicate,
 	ThemeFontFaceName,
 	ThemeGlobalKeyword,
 	ThemeKeyframesName,
@@ -25,11 +26,12 @@ import {
 	type ThemeProblem
 } from './theme-check.model.ts';
 import { ThemeCssUnreadable, type CssDeclaration, type StyleRule, type ThemeCssRead, type ThemeSheet } from './theme-css.model.ts';
-import { AtRuleName, CssText, CssWord, Important, PropertyName, type CssToken } from './theme-css.values.ts';
+import { AtRuleName, type CssLine, CssText, CssWord, Important, PropertyName, type CssToken } from './theme-css.values.ts';
 import { selectorFaults } from './theme-selector.decide.ts';
 import {
 	animationNameProblems,
 	fontFaceFamilies,
+	fontFaceKey,
 	fontFamilyProblems,
 	functionsIn,
 	globalKeywordOf,
@@ -206,12 +208,19 @@ const sceneVarProblems = (sheet: ThemeSheet, theme: ThemeName): ThemeProblem[] =
 const resourceNameProblems = (sheet: ThemeSheet, theme: ThemeName): ThemeProblem[] => {
 	const prefix = `${theme.text}__`;
 	const problems: ThemeProblem[] = [];
+	const faces = new Map<string, CssLine>();
 	for (const face of sheet.fontFaces) {
 		const families = fontFaceFamilies(face);
 		if (families.length === 0) problems.push(new ThemeFontFaceName(theme, face.line, CssText.of('')));
 		for (const family of families) {
 			if (!family.text.toLowerCase().startsWith(prefix)) problems.push(new ThemeFontFaceName(theme, face.line, family));
 		}
+		const family = families.at(-1);
+		if (family === undefined || face.conditions.length > 0) continue;
+		const key = fontFaceKey(face, family).text;
+		const first = faces.get(key);
+		if (first === undefined) faces.set(key, face.line);
+		else problems.push(new ThemeFontFaceDuplicate(theme, face.line, first, family));
 	}
 	for (const rule of sheet.keyframes) {
 		if (!rule.name.text.startsWith(prefix)) problems.push(new ThemeKeyframesName(theme, rule.line, rule.name));
