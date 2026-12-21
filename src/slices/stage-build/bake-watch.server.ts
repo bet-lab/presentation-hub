@@ -237,11 +237,18 @@ function watchArea(o: Options, area: Area, root: string): TreeWatch {
 
 /** 최초 목록을 읽기 전에 건다. 닫은 뒤에는 이미 들어온 운영체제 알림도 전달하지 않는다. */
 export function watchBakeInputs(o: Options): TreeWatch {
-	const watchers = [
-		watchArea(o, 'decks', join(o.contentRoot, 'decks')),
-		watchArea(o, 'meta', join(o.contentRoot, 'media/meta')),
-		watchArea(o, 'derived', join(o.contentRoot, 'media/derived')),
-		...Array.from(new Set(o.objectHomes.map((path) => resolve(path))), (root) => watchArea(o, 'objects', root))
-	];
-	return { close: () => watchers.forEach((watcher) => watcher.close()) };
+	const watchers: TreeWatch[] = [];
+	const close = () => watchers.forEach((watcher) => watcher.close());
+	try {
+		watchers.push(watchArea(o, 'decks', join(o.contentRoot, 'decks')));
+		watchers.push(watchArea(o, 'meta', join(o.contentRoot, 'media/meta')));
+		watchers.push(watchArea(o, 'derived', join(o.contentRoot, 'media/derived')));
+		for (const root of new Set(o.objectHomes.map((path) => resolve(path)))) {
+			watchers.push(watchArea(o, 'objects', root));
+		}
+		return { close };
+	} catch (error) {
+		close();
+		throw error;
+	}
 }

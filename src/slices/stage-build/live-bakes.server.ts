@@ -46,8 +46,11 @@ export function createLiveBakes(o: Options) {
 	let revision = randomUUID();
 	let closed = false;
 	let watch: TreeWatch | undefined;
+	let retry: ReturnType<typeof setTimeout> | undefined;
 	let closing: Promise<void> | undefined;
 	const entries = new Map<string, Entry>();
+	// 장면 필드가 맞지 않으면 입력 서명을 만들 수 없다. 파일이 남은 덱만 다음 성공 세대에서 다시 연다.
+	const rejected = new Set<string>();
 	const byMedia = new Map<string, Set<string>>();
 	const reading = new Map<string, Promise<void>>();
 	const pending = new Set<Promise<void>>();
@@ -150,6 +153,8 @@ export function createLiveBakes(o: Options) {
 				return;
 			}
 			forget(id);
+			if (!source && stamp !== undefined) rejected.add(id);
+			else rejected.delete(id);
 			if (source) {
 				entries.set(id, { source, stamp, status: { ...checking(source.input), state: source.state } });
 				for (const hash of source.media) {
@@ -190,13 +195,15 @@ export function createLiveBakes(o: Options) {
 		const current = await generations.current();
 		if (closed) return;
 		const list = await o.list(sceneMetasOf(current));
-		const ids = new Set([...entries.keys(), ...list.decks.map(({ id }) => id)]);
+		if (closed) return;
+		const ids = new Set([...entries.keys(), ...rejected, ...list.decks.map(({ id }) => id), ...list.unreadable.map(({ id }) => id)]);
 		await Promise.all([...ids].map(refresh));
 		changed();
 	}
 	const report = (error: unknown) => console.error('자동 굽기 감시를 대조하지 못했다', error);
 	const onInput = (change: BakeChangeJson) => {
-		if (change.kind === 'rescan') track(scan().catch(report));
+		if (closed) return;
+		if (change.kind === 'rescan') reconcile();
 		else if (change.kind === 'deck') void refresh(change.id);
 		else {
 			for (const observed of observations) observed.add(change.hash);
@@ -213,6 +220,7 @@ export function createLiveBakes(o: Options) {
 			o.publish(buildNotice(event));
 			track(generations.current().then((current) => {
 				if (closed) return;
+				if (event.ok) for (const id of rejected) if (!reading.has(id)) void refresh(id);
 				for (const [id, { source }] of entries) {
 					if (reading.has(id)) continue;
 					if (source.render !== renderKey(current, source) || (event.ok && source.stageFailed)) void refresh(id);
@@ -222,11 +230,26 @@ export function createLiveBakes(o: Options) {
 		}
 	});
 
-	const initial = track(o.objectHomes().then(async (objectHomes) => {
-		if (closed) return;
-		watch = watchBakeInputs({ contentRoot, objectHomes, watchMode: o.watchMode, onChange: onInput });
+	/** 감시를 먼저 건다. 대조만 실패한 경우 이미 설치한 감시는 그대로 쓴다. */
+	async function installAndScan() {
+		if (!watch) {
+			const objectHomes = await o.objectHomes();
+			if (closed) return;
+			watch = watchBakeInputs({ contentRoot, objectHomes, watchMode: o.watchMode, onChange: onInput });
+		}
 		await scan();
-	}).catch(report));
+	}
+	function reconcile(): Promise<void> {
+		clearTimeout(retry);
+		retry = undefined;
+		return track(installAndScan().catch((error: unknown) => {
+			if (closed || retry) return;
+			report(error);
+			retry = setTimeout(reconcile, 1000);
+			retry.unref();
+		}));
+	}
+	const initial = reconcile();
 
 	return {
 		generations,
@@ -257,6 +280,7 @@ export function createLiveBakes(o: Options) {
 			return closing ??= (async () => {
 				closed = true;
 				clearInterval(publications);
+				clearTimeout(retry);
 				watch?.close();
 				await Promise.all([queue.close(), generations.close(), o.verifier.close(), ...pending]);
 			})();
