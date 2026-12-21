@@ -1,6 +1,6 @@
 /** 실물 Git·빌드한 허브·두 번째 탭을 통해 테마 판정과 권한, 파일별 충돌을 확인한다. */
 import { cp, readFile, symlink, writeFile } from 'node:fs/promises';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { expect, type Page } from '@playwright/test';
 import { repaintInPage } from '../../src/platform/capture-browser.server.ts';
 import { inWriteQueue } from '../../src/platform/write-queue.server.ts';
@@ -232,35 +232,53 @@ test('허브 체크아웃과 같은 Git의 연결된 워크트리를 내용으�
 	test.setTimeout(120_000);
 	const { repo } = library;
 	// 실제 허브 Git에는 작업 공간을 만들지 않는다. 합성 리포에 빌드한 서버만 옮겨 같은 Git 경계를 만든다.
-	const linked = await repo.addWorktree('linked', 'linked');
 	for (const name of ['build', 'src', 'package.json']) {
 		await cp(join(HUB, name), join(repo.root, name), { recursive: true });
 	}
-	await symlink(join(HUB, 'node_modules'), join(repo.root, 'node_modules'), 'dir');
+	await repo.git('add', 'package.json');
+	await repo.git('commit', '-qm', '허브의 패키지 선언');
+	const linked = await repo.addWorktree('linked', 'linked');
+	// 허브 패키지는 내용 폴더로 빌드할 수 없어도 읽기 전용 판정을 제공한다.
+	// 설치 대상인 각 워크트리의 node_modules를 공유하지 않는다.
+	await symlink(join(HUB, 'node_modules'), join(repo.root, 'build/node_modules'), 'dir');
 	for (const content of [repo.root, linked]) {
 		const original = await disk(content);
 		const hub = await library.start(content, [join(repo.root, 'build/index.js')]);
 		await page.goto(hub.url + screen);
-		await readOnly(page, PAPER);
 		const response = await page.request.get(hub.url + '/api/hub/write-review');
 		expect(await response.json()).toMatchObject({ state: 'disabled', message: expect.stringContaining('같은 Git') });
+		await readOnly(page, PAPER);
 		expect(await disk(content)).toBe(original);
 	}
 });
+
+/** 시험 준비도 서버와 같은 임시 홈에서 한다. 이 프로세스의 환경은 즉시 복원한다. */
+async function hubExperiment(root: string) {
+	const saved = { HOME: process.env.HOME, XDG_CONFIG_HOME: process.env.XDG_CONFIG_HOME };
+	process.env.HOME = process.env.XDG_CONFIG_HOME = dirname(root);
+	try {
+		return await inWriteQueue(async () => {
+			const live = await prepareWriter({ contentRoot: root, hubRoot: HUB }, { readCheckout });
+			if ('message' in live) throw new Error(live.message);
+			const owner = createExperimentOwner(HUB, { readCheckout, prepare: async () => true, resolving: async () => false });
+			const tree = await owner.take(live, 'paper', 'hub');
+			if ('message' in tree) throw new Error(tree.message);
+			return tree.root;
+		});
+	} finally {
+		for (const [name, value] of Object.entries(saved)) {
+			if (value === undefined) delete process.env[name];
+			else process.env[name] = value;
+		}
+	}
+}
 
 test('허브가 소유한 연결 작업 공간은 자체 파일과 커밋에만 저장한다', async ({ page, library }) => {
 	test.setTimeout(120_000);
 	const { root, git } = library.repo;
 	const original = await disk(root);
 	const head = await git('rev-parse', 'HEAD');
-	const draft = await inWriteQueue(async () => {
-		const live = await prepareWriter({ contentRoot: root, hubRoot: HUB }, { readCheckout });
-		if ('message' in live) throw new Error(live.message);
-		const owner = createExperimentOwner(HUB, { readCheckout, prepare: async () => true, resolving: async () => false });
-		const tree = await owner.take(live, 'paper', 'hub');
-		if ('message' in tree) throw new Error(tree.message);
-		return tree.root;
-	});
+	const draft = await hubExperiment(root);
 	const initial = await gitIn(draft)('rev-parse', 'HEAD');
 	const hub = await library.start();
 	await page.goto(hub.url + '/w/paper' + screen);
