@@ -9,7 +9,7 @@ import { scanScenes } from '../../src/slices/scene-catalog/index.server.ts';
 import { buildGeneration, sceneMetasOf } from '../../src/slices/stage-build/index.server.ts';
 import { expandDeck, type JsonValue } from '../../src/slices/timeline/index.ts';
 import { HUB, quietLog, tempDir } from '../helpers/build.ts';
-import { contentLink } from '../helpers/hub-commands.ts';
+import { contentLink, linkContent, run } from '../helpers/hub-commands.ts';
 import { copySkillContent, SKILLS, skillsWithExamples, skillTexts, skillTsconfigs } from '../helpers/skill-content.ts';
 import { HUB_THEME_CONTRACT } from '../helpers/theme.ts';
 
@@ -167,6 +167,26 @@ describe('스킬의 글과 예제', () => {
 		expect(tsconfigs).toHaveLength(1);
 		const fixture: unknown = JSON.parse(await readFile(join(HUB, 'tests/fixtures/content/tsconfig.json'), 'utf8'));
 		expect(tsconfigs[0]).toEqual(fixture);
+	});
+
+	it('장면 작성 스킬의 모핑 앵커 타입을 내용 폴더의 .hub 링크로 가져올 수 있다', async () => {
+		const tmp = await tempDir('ph-skill-anchor-');
+		try {
+			const root = join(tmp.dir, 'content');
+			const scene = join(root, 'scenes', 'anchor-check');
+			await mkdir(scene, { recursive: true });
+			await cp(join(HUB, 'tests/fixtures/content/tsconfig.json'), join(root, 'tsconfig.json'));
+			await linkContent(root);
+			const text = await readFile(join(root, '.agents/skills/presentation-hub-authoring-scenes/SKILL.md'), 'utf8');
+			const anchor = text.split('\n## 모핑 앵커\n')[1]?.split('\n## ')[0];
+			const example = anchor?.match(/```ts\n([\s\S]*?)\n```/)?.[1];
+			if (!example?.includes('SceneAnchor')) throw new Error('모핑 앵커의 타입 가져오기 예가 없다');
+			await writeFile(join(scene, 'mount.ts'), example + '\n');
+			const checked = await run(process.execPath, [join(HUB, 'node_modules/typescript/bin/tsc'), '--project', 'tsconfig.json', '--pretty', 'false'], root);
+			expect(checked.code, checked.output).toBe(0);
+		} finally {
+			await tmp.cleanup();
+		}
 	});
 });
 

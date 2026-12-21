@@ -186,7 +186,11 @@ DOM 장면은 `scene.ts`의 `anchors`에 적은 이름을 하나의 HTML 요소�
 
 원본에 초점이 있거나 인라인이 여러 조각으로 쪼개진 경우, 바깥 목록에서 번호를 받는 항목, 배경 혼합과 첫 글자·첫 줄·목록 기호를 별도로 꾸민 경우에는 원본을 배경에 둔다. 영상·인라인 SVG·입력 요소처럼 안전하게 떼기 어려운 내용도 같은 방식으로 처리하고 실제로 얻은 다른 짝은 계속 움직인다. 해독된 HTML 그림은 이미 받은 픽셀을 쓴다. `<img>`로 그린 SVG는 수집 때의 창과 기기 배율을 고려해 담고, `object-fit: cover`·`contain`은 고유 비율, `none`·`scale-down`과 비트맵은 고유 크기를 보존한다.
 
-명령형 장면은 `mount`의 반환값에 선택적으로 `collectAnchor(name)`을 둔다. `SceneAnchor` 타입은 `@presentation-hub/scene-kit/core`에서 가져올 수 있다.
+명령형 장면은 `mount`가 반환하는 `MountedScene`에 선택적으로 `collectAnchor(name)`을 둔다. 수집 함수가 돌려주는 앵커의 타입은 `SceneAnchor`다.
+
+```ts
+import type { MountedScene, SceneAnchor } from '@presentation-hub/scene-kit';
+```
 
 - 선언한 이름에 해당하는 현재 그림을 떼어 낼 수 있으면 `SceneAnchor`를 돌려준다. 그림이 없거나 가릴 수 없으면 `null`을 돌려준다. 같은 이름을 DOM에도 붙이면 중복으로 제외된다.
 - `rect`의 `x`, `y`, `width`, `height`는 장면 왼쪽 위에서 잰 유한한 논리 px다. 폭·높이는 양수다. `draw(context)`는 이미 배율을 맞춘 투명 2D 버퍼에 앵커 왼쪽 위를 `(0, 0)`으로 삼아 해당 그림만 동기로 그린다. 호출에서 `undefined`를 반환하고 버퍼를 보관하지 않는다.
