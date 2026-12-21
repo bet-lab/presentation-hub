@@ -5,6 +5,7 @@ import {
 import { join } from 'node:path';
 import { bindCheckout, checkAnchor, readHead } from './checkout.server.ts';
 import type { CommandCheckout } from './command-checkout.server.ts';
+import { mediaPending } from './experiment-media-files.server.ts';
 import { validDeckId } from './command-experiment.wire.ts';
 
 const changed = () => new Error('작업 사본이나 덱 폴더가 달라졌습니다. 경로와 커밋을 확인하세요.');
@@ -27,6 +28,7 @@ export async function prepareDeck(here: CommandCheckout, id: string, content: st
 	const file = join(folder, 'deck.json');
 	return async () => {
 		if ((await readHead(site)).text !== here.checkout.commit || directory(decks) !== before) throw changed();
+		if (mediaPending(site)) throw new Error('진행 중인 매체 추가나 참고 수집을 먼저 마치세요. hub status로 확인하세요.');
 		if (before === null) mkdirSync(decks);
 		const parent = directory(decks);
 		if (!parent || (before && before !== parent)) throw changed();
@@ -41,7 +43,7 @@ export async function prepareDeck(here: CommandCheckout, id: string, content: st
 		const created = directory(folder);
 		const verify = () => {
 			checkAnchor(site);
-			if (!created || directory(decks) !== parent || directory(folder) !== created) throw changed();
+			if (mediaPending(site) || !created || directory(decks) !== parent || directory(folder) !== created) throw changed();
 		};
 		verify();
 		const fd = openSync(file, constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL | constants.O_NOFOLLOW);

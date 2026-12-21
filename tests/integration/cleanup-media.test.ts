@@ -204,7 +204,7 @@ it('연결한 작업 사본의 진행 중인 등록·복구·저장과 인덱스
 	const copy = join(dir, 'another worktree');
 	await git('worktree', 'add', '-b', 'copy', copy);
 	const admin = await gitText(copy, ['rev-parse', '--absolute-git-dir']);
-	for (const marker of ['hub-media-add.json', 'hub-write.json', 'hub-catchup.json', 'index.lock']) {
+	for (const marker of ['hub-media-add.json', 'hub-collect.json', 'hub-write.json', 'hub-catchup.json', 'index.lock']) {
 		const path = join(admin, marker);
 		write(path, 'broken');
 		expect(await run()).toEqual([]);

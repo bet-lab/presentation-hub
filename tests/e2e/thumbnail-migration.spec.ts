@@ -84,6 +84,76 @@ async function picture(segments: unknown[], stop: number, tag?: string) {
 
 const fresh = { status: 200, control: 'no-store', tag: null, cache: 'bypass' };
 
+/** 매체 응답 본문과 파일 변경의 순서를 고정하되 덱, 세대, 매체 창구와 촬영 엔진은 실제 경로를 쓴다. */
+async function openCapture(browserName: string, afterRead: (sha: string) => Promise<void>) {
+	const contentRoot = content.root;
+	const roots = { contentRoot, hubRoot: HUB, cacheDir: cache.dir };
+	const generation = await buildGeneration(roots, scanScenes, HUB_THEME_CONTRACT, quietLog);
+	if (!generation.ok) throw new Error(JSON.stringify(generation.errors));
+	const snapshot = { generation, lastBuild: null };
+	const scenes = sceneMetasOf(snapshot);
+	const shelf = openMediaShelf(roots, { readCheckout });
+	const pictures = createThumbnails({
+		cacheDir: cache.dir, engine: browserName === 'webkit' ? 'webkit' : 'chromium',
+		verifyMedia: shelf.verified,
+		serveMedia: captureMedia(async (sha, range) => {
+			const response = await shelf.serve(sha, range);
+			if (!response.ok) return response;
+			// 실제 브라우저가 고른 매체를 읽은 직후 파일을 바꾼다. 진행 중인 요청은 이미 읽은 바이트로 끝난다.
+			const body = await response.arrayBuffer();
+			await afterRead(sha);
+			return new Response(body, response);
+		})
+	});
+	const take = async (id: string, segments: unknown[]) => {
+		await putDeck(contentRoot, id, deckJson({ id, title: '그림', segments }));
+		return pictures.serve(new Request(hub.url + '/decks/' + id + '/thumbnails/0'), (document) =>
+			thumbnailSource(snapshot, { deck: id, stop: '0' }, new URLSearchParams(), document, {
+				open: (deck) => openDeckWithMedia({ contentRoot, id: deck, scenes }, shelf),
+				preview: previewDeck,
+				expand: (deck) => expandDeck(deck, scenes),
+				hashes: (segment) => segmentMediaUses([segment], scenes).map(({ ref }) => ref.slice('media:'.length)),
+				hasMedia: shelf.verified
+			}));
+	};
+	return { take, shelf, close: pictures.close };
+}
+
+test('판을 옮기며 처음 참조한 원본이 촬영 중 사라지거나 바뀌면 그 요청만 409로 끝난다', async ({ browserName }) => {
+	test.setTimeout(120_000);
+	const stored = await listFiles(join(cache.dir, 'thumbnails'));
+	const other = new PNG({ width: 4, height: 4 });
+	other.data.fill(128);
+	let action = '치우기';
+	const capture = await openCapture(browserName, async (sha) => {
+		if (sha !== hash) return;
+		if (action === '치우기') await rename(file, file + '.away');
+		if (action === '교체') await writeFile(file, PNG.sync.write(other));
+	});
+	try {
+		// 이 덱의 저장된 속성에는 원본 해시도 파생본 관계도 없다. 나란히 찍는 덱은 옛 매체를 뺀다.
+		const [gone, separate] = await Promise.all([capture.take('added', [old]), capture.take('removed', [removed])]);
+		expect(await capture.shelf.has(hash)).toBe(false);
+		action = '유지';
+		const missing = await capture.take('added', [old]);
+		await rename(file + '.away', file);
+		const restored = await capture.take('added', [old]);
+		action = '교체';
+		const replaced = await capture.take('added', [old]);
+		expect(await capture.shelf.has(hash)).toBe(true);
+		expect.soft([gone, missing, restored, replaced, separate].map((response) => response.status)).toEqual([409, 503, 200, 409, 200]);
+		for (const response of [gone, missing, restored, replaced, separate]) {
+			expect(response.headers.get('cache-control')).toBe('no-store');
+			expect(response.headers.get('etag')).toBeNull();
+			if (!response.ok) expect(await response.text()).not.toContain(hash);
+		}
+		expect(await listFiles(join(cache.dir, 'thumbnails'))).toEqual(stored);
+	} finally {
+		await capture.close();
+		await writeFile(file, bytes);
+	}
+});
+
 test('판을 옮기며 더한 그림의 재생본이 촬영 중 사라지면 범위 밖 구간에서 고른 재생본이어도 409로 답한다', async ({ browserName }) => {
 	test.setTimeout(120_000);
 	const contentRoot = content.root;
@@ -102,42 +172,19 @@ test('판을 옮기며 더한 그림의 재생본이 촬영 중 사라지면 범
 	const normal = await picture(plain, 0);
 	expect(normal.status, hub.output()).toBe(200);
 	const stored = await listFiles(join(cache.dir, 'thumbnails'));
-	const id = 'migrating';
-	await putDeck(contentRoot, id, deckJson({ id, title: '그림', segments: [old, middle, current] }));
-	const roots = { contentRoot, hubRoot: HUB, cacheDir: cache.dir };
-	const generation = await buildGeneration(roots, scanScenes, HUB_THEME_CONTRACT, quietLog);
-	if (!generation.ok) throw new Error(JSON.stringify(generation.errors));
-	const snapshot = { generation, lastBuild: null };
-	const scenes = sceneMetasOf(snapshot);
-	const shelf = openMediaShelf(roots, { readCheckout });
-	const pictures = createThumbnails({
-		cacheDir: cache.dir, engine: browserName === 'webkit' ? 'webkit' : 'chromium',
-		serveMedia: captureMedia(async (sha, range) => {
-			const response = await shelf.serve(sha, range);
-			if (sha !== play) return response;
-			// 실제 브라우저가 고른 재생본을 읽은 직후 없앤다. 진행 중인 요청은 이미 읽은 바이트로 끝난다.
-			const body = await response.arrayBuffer();
-			await rename(path, path + '.away');
-			return new Response(body, response);
-		})
+	const capture = await openCapture(browserName, async (sha) => {
+		if (sha === play) await rename(path, path + '.away');
 	});
 	try {
-		const response = await pictures.serve(new Request(hub.url + '/decks/' + id + '/thumbnails/0'), (document) =>
-			thumbnailSource(snapshot, { deck: id, stop: '0' }, new URLSearchParams(), document, {
-				open: (deck) => openDeckWithMedia({ contentRoot, id: deck, scenes }, shelf),
-				preview: previewDeck,
-				expand: (deck) => expandDeck(deck, scenes),
-				hashes: (segment) => segmentMediaUses([segment], scenes).map(({ ref }) => ref.slice('media:'.length)),
-				hasMedia: shelf.verified
-			}));
-		expect(await shelf.has(play)).toBe(false);
+		const response = await capture.take('migrating', [old, middle, current]);
+		expect(await capture.shelf.has(play)).toBe(false);
 		expect.soft(response.status).toBe(409);
 		expect(response.headers.get('cache-control')).toBe('no-store');
 		expect(response.headers.get('etag')).toBeNull();
 		expect(await listFiles(join(cache.dir, 'thumbnails'))).toEqual(stored);
 		expect(await picture(plain, 0)).toEqual({ ...normal, cache: 'hit' });
 	} finally {
-		await pictures.close();
+		await capture.close();
 	}
 });
 

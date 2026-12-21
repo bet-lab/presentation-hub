@@ -1,5 +1,5 @@
 import { expect, test, type Locator, type Page } from '@playwright/test';
-import { button, DECK, detail, loaded, tabTo, tile, TITLE } from '../helpers/library-e2e.ts';
+import { button, DECK, detail, loaded, tabKey, tabTo, tile, TITLE } from '../helpers/library-e2e.ts';
 
 // 허브 틀(사이드바, 머리줄, 명령 팔레트, 단축키 표, 어두운 모드 단추, 실패 알림). 공유 서버(예제 내용)의 덱·장면·참고 화면을 연다.
 // 이 시험은 내용을 고치지 않는다. 사이드바 너비는 쿠키에, 고른 밝기는 localStorage 에 남으므로 시험마다 새 브라우저 문맥을 쓴다.
@@ -32,13 +32,6 @@ async function expectNoHorizontalOverflow(page: Page): Promise<void> {
 	const overflow = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
 	expect(overflow).toBeLessThanOrEqual(0);
 }
-
-/**
- * 초점을 다음(backward 면 앞) 요소로 옮기는 키.
- * Safari(WebKit)는 기본 설정에서 Tab 이 링크를 건너뛰고 Option+Tab 이 링크까지 돈다. 키보드만 쓰는 Safari 사용자가 누르는 키를 누른다
- */
-const tabKey = (page: Page, backward = false): string =>
-	`${page.context().browser()?.browserType().name() === 'webkit' ? 'Alt+' : ''}${backward ? 'Shift+' : ''}Tab`;
 
 /**
  * 합성한 keydown 하나를 보낸다. 받은 쪽이 기본 동작을 막았으면(단축키로 들었으면) false 다.
@@ -689,4 +682,23 @@ test('명령 팔레트가 참고 id를 열고 한글 조합 밖에서만 참고 
 	await expect(detail(page)).toBeVisible();
 	expect(await dispatchKey(page, { key: '/', code: 'Slash' })).toBe(false);
 	await expect(field).toBeFocused();
+});
+
+test('390px에서 시트 위의 팔레트로 참고를 선택하면 두 층이 닫히고 같은 화면의 주소만 바뀐다', async ({ page }) => {
+	await page.setViewportSize(NARROW);
+	await openNarrow(page, '/library');
+	await expect(tile(page, DECK)).toBeVisible();
+	const before = await page.evaluate(() => history.length);
+	await button(page, '사이드바 펴기').click();
+	const sheet = page.getByRole('dialog', { name: '사이드바' });
+	await sheet.getByRole('button', { name: /^찾기/ }).click();
+	const search = palette(page).getByPlaceholder('페이지, 덱, 장면, 참고 찾기');
+	await expect(search).toBeFocused();
+	await search.fill(DECK);
+	await expect(palette(page).getByRole('option', { name: new RegExp(TITLE) })).toHaveAttribute('aria-selected', 'true');
+	await page.keyboard.press('Enter');
+	await expect(page).toHaveURL((url) => url.pathname === '/library' && url.searchParams.get('item') === DECK);
+	await expect(page.getByRole('dialog')).toHaveCount(0);
+	await expect(detail(page)).toBeVisible();
+	expect(await page.evaluate(() => history.length)).toBe(before);
 });

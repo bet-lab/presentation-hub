@@ -151,6 +151,8 @@ export type JsonValue = string | number | boolean | null | JsonValue[] | { [key:
 export type RenderSignatures = { player: string; scenes: [string, string][]; themes: [string, string][] };
 
 export type ManifestJson = {
+	/** 감시 경로의 해시와 그 파일 또는 폴더의 모듈에 닿는 장면들. */
+	sceneInputs?: [string, string[]][];
 	/** 빌더가 만든 세대만 가진다. 장면 검사처럼 직접 조립한 문서에는 필요 없다. */
 	signatures?: RenderSignatures;
 	id: string;

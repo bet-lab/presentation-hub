@@ -72,8 +72,9 @@ describe('아키텍처 규칙', () => {
 		});
 	}
 
-	// bad 예시는 기대한 위반을 포함하는지만 본다. 아래 둘은 더 걸린 것도 없는지(두 번 보고, 엉뚱한 자리) 자리 목록을 그대로 맞춘다
+	// bad 예시는 기대한 위반을 포함하는지만 본다. 아래 예시는 더 걸린 것도 없는지(두 번 보고, 엉뚱한 자리) 자리 목록을 그대로 맞춘다
 	it.each([
+		['hub-ui-no-io', 'hub-ui-no-io/bad-alias'],
 		['base-imports', 'base-imports/bad-player-via-screen'],
 		['unresolved-import', 'unresolved-import/bad-player-alias']
 	] as const)('%s: %s 는 기대한 자리에서만 한 번씩 걸린다', (id, dir) => {
