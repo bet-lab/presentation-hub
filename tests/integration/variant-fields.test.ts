@@ -99,3 +99,45 @@ it('장면 썸네일은 실제 기본 멈춤점과 선택한 갈래의 매체를
 	expect(result).toMatchObject({ index: 0, stops: 4 });
 	expect(seen).toEqual([PROBE_IMAGE.slice(6), PROBE_VIDEO.slice(6)]);
 });
+
+it('첫 화면과 목표 화면이 준비하는 각 구간의 등장 진행도와 선택한 매체만 서명하고 판이 다르면 재사용을 막는다', async () => {
+	// 구간마다 도착·중간·끝 세 자리다. 중간 진행도를 바꿔도 촬영할 자리의 진행도와 시각은 같다.
+	const rows = Array.from({ length: 7 }, (_, i) => ({
+		id: 'row-' + i, scene: meta.id, sceneVersion: 2, seed: 1,
+		props: { cards: [
+			{ role: 'title', src: 'media:' + '9'.repeat(64), show: 0 },
+			{ role: 'photo', src: 'media:' + String(i).repeat(64), show: 1 }
+		] },
+		beats: [{ at: 0.17 }, { at: 1 }]
+	}));
+	const source = async (segments: typeof rows) => {
+		const deck = { v: 1, id: 'cards', title: '목록', canvas: { w: 1280, h: 720 }, theme: 'default', segments };
+		const seen: string[] = [];
+		const result = await thumbnailSource(current, { deck: 'cards', stop: '12' }, new URLSearchParams(), false, {
+			open: async () => ({ opened: { ok: true, deck, warnings: [] }, derived: [] }),
+			preview: previewDeck, expand: (data) => expandDeck(data, scenes),
+			hashes: (segment) => segmentMediaUses([segment], scenes).map(({ ref }) => ref.slice(6)),
+			hasMedia: async (hash) => { seen.push(hash); return true; }
+		});
+		if ('status' in result) throw new Error(result.message);
+		return { signature: result.signature, cacheable: result.cacheable, seen };
+	};
+	const before = await source(rows);
+	const prepared = [0, 1, 3, 4, 5];
+	expect(before.seen).toEqual(prepared.map((i) => String(i).repeat(64)));
+	expect(before.cacheable).toBe(true);
+	for (const [i, row] of rows.entries()) {
+		const beat = await source(rows.with(i, { ...row, beats: [{ at: 0.83 }, { at: 1 }] }));
+		const photo = await source(rows.with(i, { ...row, props: { cards: [{ role: 'photo', src: PROBE_IMAGE, show: 1 }] } }));
+		const old = await source(rows.with(i, { ...row, sceneVersion: 1 }));
+		if (prepared.includes(i)) {
+			expect(beat.signature, row.id).not.toBe(before.signature);
+			expect(photo.signature, row.id).not.toBe(before.signature);
+			expect(photo.seen).toEqual(before.seen.with(prepared.indexOf(i), PROBE_IMAGE.slice(6)));
+			expect(old.cacheable).toBe(false);
+			expect(old.seen).toEqual(before.seen.filter((hash) => hash !== String(i).repeat(64)));
+		} else {
+			expect([beat, photo, old]).toEqual([before, before, before]);
+		}
+	}
+});
