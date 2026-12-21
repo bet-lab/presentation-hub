@@ -8,8 +8,9 @@ export type SceneSource = { prefix: string; id: string | null; scenes: string[];
 export const mediaUrl = (ref?: string) => ref ? '/media/' + ref.slice('media:'.length) : undefined;
 
 /** 쪽 번호는 1부터 센다. 유효한 쪽을 선택하지 않았으면 첫 쪽이다. */
-export function pageNumber(item: LibraryItemJson, piece?: string) {
-	const number = piece?.startsWith('page-') ? Number(piece.slice(5)) : 0;
+export function pageNumber(item: LibraryItemJson, piece?: string, sheet?: string | null) {
+	const raw = piece?.startsWith('page-') ? piece.slice(5) : sheet;
+	const number = raw && /^[1-9]\d*$/.test(raw) ? Number(raw) : 0;
 	return item.kind === 'deck' && item.detail?.pages[number - 1] ? number : 1;
 }
 
