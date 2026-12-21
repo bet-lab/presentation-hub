@@ -4,8 +4,9 @@
 import { cp, lstat, mkdir, readdir, readFile, readlink, realpath, stat, symlink, writeFile } from 'node:fs/promises';
 import { join, relative } from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { readLibraryFolder, themeApi } from '../../src/apps/library.server.ts';
+import { readLibrary, readLibraryFolder, themeApi } from '../../src/apps/library.server.ts';
 import { formatDeck, openDeck } from '../../src/slices/deck-catalog/index.server.ts';
+import { checkReference, formatReference, parseReference } from '../../src/slices/requests/index.ts';
 import { scanScenes } from '../../src/slices/scene-catalog/index.server.ts';
 import { buildGeneration, sceneMetasOf } from '../../src/slices/stage-build/index.server.ts';
 import { expandDeck, type JsonValue } from '../../src/slices/timeline/index.ts';
@@ -50,12 +51,53 @@ describe('스킬의 글과 예제', () => {
 		// 내용 폴더에서 의존성을 다루는 pnpm 자체의 명령. 허브의 스크립트가 아니다
 		const builtins = ['add', 'install', 'remove'];
 		const missing = texts.flatMap(({ file, text }) =>
-			[...text.matchAll(/\bpnpm\s+(?:(?:-C\s+(?:"<허브 폴더>"|<허브 폴더>)|--dir\s+"\$HUB")\s+)?(?:run\s+)?([a-z][\w:-]*)/g)]
+			[...text.matchAll(/\bpnpm\s+(?:(?:-C|--dir)\s+(?:"<허브 폴더>"|<허브 폴더>|"\$HUB")\s+)?(?:run\s+)?([a-z][\w:-]*)/g)]
 				.map((m) => m[1] ?? '')
 				.filter((name) => !scripts.includes(name) && !builtins.includes(name))
 				.map((name) => `${file}: pnpm ${name}`)
 		);
 		expect(missing).toEqual([]);
+	});
+
+	it('흡수 스킬의 참조 글과 나란히 보기 주소가 같은 공개 묶음의 조각과 두 후보를 가리킨다', async () => {
+		const text = await readFile(join(SKILLS, 'absorbing-themes', 'SKILL.md'), 'utf8');
+		const root = join(HUB, 'examples/content');
+		const files = await readLibraryFolder(root);
+		if (!files.ok) throw new Error(JSON.stringify(files.issues));
+		const library = readLibrary(files.value);
+		if (!library.ok) throw new Error(JSON.stringify(library.issues));
+		const folder = await themeApi.folder(root);
+		if (!folder.ok) throw new Error(JSON.stringify(folder.issues));
+		const { themes, issues } = themeApi.read([...files.value, ...folder.value]);
+		expect(issues).toEqual([]);
+		const catalog = {
+			items: library.value.targets,
+			sets: library.value.sets.map(({ id }) => id),
+			themes: themes.map(({ meta }) => meta.id)
+		};
+		const references = [...text.matchAll(/`((?:set|item|theme):[^`<>]+)`/g)].map((match) => match[1]);
+		for (const reference of references) {
+			const target = parseReference(reference);
+			expect(checkReference(target, catalog), reference).toBeNull();
+			expect(formatReference(target)).toBe(reference);
+		}
+		const query = new URLSearchParams(/`\/themes\?([^`]+)`/.exec(text)?.[1]);
+		expect(query.get('view')).toBe('pair');
+		expect(query.get('stop')).toBe('0');
+		const set = library.value.sets.find(({ id }) => id === query.get('set'));
+		if (!set) throw new Error('견주기 주소의 묶음을 찾지 못했습니다.');
+		expect(references).toContain(formatReference({ set: set.id }));
+		for (const { item, piece } of set.members) {
+			expect(references).toContain(formatReference({ item, ...(piece && { piece }) }));
+		}
+		const pair = [query.get('theme'), query.get('other')];
+		expect(new Set(pair).size).toBe(2);
+		for (const id of pair) {
+			expect(references).toContain(formatReference({ theme: id }));
+			const candidate = themes.find(({ meta }) => meta.id === id)?.meta;
+			expect(candidate).toMatchObject({ set: set.id, status: 'candidate' });
+			expect(new Set(candidate?.reinterpret.map(({ how }) => how))).toEqual(new Set(['take', 'change', 'drop']));
+		}
 	});
 
 	it('장면 작성 스킬은 파일 편집용 작업 사본에서 테마를 검사한 뒤 채우고 다시 확인한다', async () => {
@@ -273,6 +315,7 @@ describe('content:link', () => {
 			expect(linked.code, linked.output).toBe(0);
 			const skills = await hubSkills();
 			expect(skills).toContain('authoring-scenes');
+			expect(skills).toContain('absorbing-themes');
 			const skillMd = await readFile(join(SKILLS, 'authoring-scenes', 'SKILL.md'), 'utf8');
 			for (const home of SKILL_HOMES) {
 				// 스킬 자리에는 스킬마다 링크 하나뿐이다. skills/ 자체로 가는 presentation-hub 링크는 없다

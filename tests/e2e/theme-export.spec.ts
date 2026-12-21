@@ -6,7 +6,7 @@ import { unzipSync } from 'fflate';
 import { PNG } from 'pngjs';
 import type { LiveListJson } from '../../src/slices/stage-build/index.server.ts';
 import { bake, offline, ready } from '../helpers/baked-deck.ts';
-import { HUB, tempDir } from '../helpers/build.ts';
+import { copyExampleContent, HUB, tempDir } from '../helpers/build.ts';
 import { contentRepo } from '../helpers/content-repo.ts';
 import { putDeck } from '../helpers/decks.ts';
 import { startHub, type Hub } from '../helpers/hub.ts';
@@ -15,6 +15,10 @@ import { drawPdf, pageText, pixelDifference, readPdf } from '../helpers/pdf.ts';
 
 const ID = 'theme-export';
 const THEME = 'night-field';
+const HEADINGS = {
+	'night-field': { size: '86px', weight: '300' },
+	'paper-register': { size: '94px', weight: '700' }
+};
 const TITLE = 'Theme export slides';
 const CANVAS = { w: 1280, h: 720 };
 const SIZE = { width: CANVAS.w, height: CANVAS.h };
@@ -55,8 +59,17 @@ function samePixels(left: Buffer, right: Buffer): boolean {
 	return a.width === b.width && a.height === b.height && a.data.equals(b.data);
 }
 
+async function putExportDeck(root: string, theme: keyof typeof HEADINGS) {
+	await putDeck(root, ID, JSON.stringify({
+		v: 1, id: ID, title: TITLE, canvas: CANVAS, theme, pageFrame: true,
+		segments: STOPS.map(({ title, source }, index) => ({
+			id: 'stop-' + index, scene: 'title', sceneVersion: 1, seed: 1, props: { title }, source, beats: []
+		}))
+	}));
+}
+
 /** 각 정지 자리에서 공개 출처와 쪽 번호, 실제 글꼴 적용을 확인하고 화면을 남긴다. */
-async function stops(page: Page): Promise<{ png: Buffer; sourceRow: { x: number; y: number; width: number; height: number } }[]> {
+async function stops(page: Page, id: keyof typeof HEADINGS = THEME): Promise<{ png: Buffer; sourceRow: { x: number; y: number; width: number; height: number } }[]> {
 	await ready(page);
 	expect(await page.evaluate(() => window.__deck.stops())).toBe(STOPS.length);
 	const shots = [];
@@ -64,7 +77,7 @@ async function stops(page: Page): Promise<{ png: Buffer; sourceRow: { x: number;
 		await page.evaluate((at) => window.__deck.seek(at), index);
 		await ready(page);
 		const heading = page.getByRole('heading', { name: stop.title, exact: true });
-		const theme = page.locator('.ph-theme[data-theme="' + THEME + '"]').filter({ has: heading });
+		const theme = page.locator('.ph-theme[data-theme="' + id + '"]').filter({ has: heading });
 		const source = theme.locator('.ph-page-source span');
 		await expect(heading).toBeVisible();
 		await expect(source).toBeVisible();
@@ -75,7 +88,7 @@ async function stops(page: Page): Promise<{ png: Buffer; sourceRow: { x: number;
 			const family = style.fontFamily.split(',')[0]?.trim().replace(/["']/g, '');
 			const loaded = [...document.fonts].some((face) => face.family === family && face.status === 'loaded');
 			return { family, loaded, size: style.fontSize, weight: style.fontWeight };
-		})).toEqual({ family: 'night-field__heading', loaded: true, size: '86px', weight: '300' });
+		})).toEqual({ family: id + '__heading', loaded: true, ...HEADINGS[id] });
 		const sourceRow = await source.boundingBox();
 		if (!sourceRow) throw new Error('공개 출처의 그림 위치가 없다');
 		shots.push({ png: await page.screenshot(), sourceRow });
@@ -194,6 +207,26 @@ async function thumbnail(hub: Hub) {
 }
 
 test.use({ viewport: SIZE });
+test('종이 색인으로 같은 두 쪽의 제목과 공개 출처를 발표 화면과 PDF에서 대조한다', async ({ page }, info) => {
+	info.setTimeout(90_000);
+	const content = await copyExampleContent();
+	let hub: Hub | undefined;
+	try {
+		await putExportDeck(content.root, 'paper-register');
+		hub = await startHub({ content: content.root });
+		await page.goto(hub.url + '/decks/' + ID + '/present');
+		const live = await stops(page, 'paper-register');
+		for (const [index, { png }] of live.entries()) {
+			expect(background(png)).toBe('#f4ebd6');
+			await writeFile(info.outputPath('paper-register-live-' + index + '.png'), png);
+		}
+		await pdfStops(page, info, content.root, 'paper-register', '#f4ebd6', live);
+	} finally {
+		await hub?.close();
+		await content.cleanup();
+	}
+});
+
 test('선택 테마의 출처와 판정은 HTML·ZIP·PDF에 없고 은퇴 후에도 기존 출력이 유지된다', async ({ browser, page }, info) => {
 	info.setTimeout(240_000);
 	const repo = await contentRepo();
@@ -216,12 +249,7 @@ test('선택 테마의 출처와 판정은 HTML·ZIP·PDF에 없고 은퇴 후�
 		const tokens = join(theme, 'tokens.ts');
 		await writeFile(tokens, (await readFile(tokens, 'utf8')).replace('\n} as const', ",\n\t'metadata': '" + MARKS.token + "'\n} as const"));
 		await rename(join(repo.root, 'decks'), join(repo.root, 'unused'));
-		await putDeck(repo.root, ID, JSON.stringify({
-			v: 1, id: ID, title: TITLE, canvas: CANVAS, theme: THEME, pageFrame: true,
-			segments: STOPS.map(({ title, source }, index) => ({
-				id: 'stop-' + index, scene: 'title', sceneVersion: 1, seed: 1, props: { title }, source, beats: []
-			}))
-		}));
+		await putExportDeck(repo.root, THEME);
 		await repo.git('add', '--all');
 		await repo.git('commit', '--quiet', '-m', 'add theme export test deck and markers');
 		const site = await startHub({ content: repo.root, env: { HUB_DATA_DIR: data, HUB_TEST_SKIP_BAKE: '' } });
