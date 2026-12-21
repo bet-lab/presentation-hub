@@ -41,7 +41,7 @@ export function readCollectReply(input: unknown): CollectReply | null {
 // 기존 파일과 새 파일이 모두 존재할 수 있다. 중단 뒤 어느 이름이 어느 파일인지 바이트만으로 추정하지 않는다.
 const stamp = v.pipe(v.string(), v.regex(/^\d+:\d+:\d+$/));
 const record = v.strictObject({
-	identity: v.string(), ref: v.string(), token, base: oid, digest: hash, next: v.nullable(oid), rollback: v.boolean(),
+	identity: v.string(), ref: v.string(), registration: hash, token, base: oid, digest: hash, next: v.nullable(oid), rollback: v.boolean(),
 	entries: v.array(v.strictObject({
 		prior: v.nullable(stamp), changed: v.nullable(v.string()), staged: v.nullable(stamp),
 		parents: v.array(stamp)
@@ -58,8 +58,11 @@ export function readCollectRecord(raw: string): CollectRecord {
 /** 라이브러리 포트에서 이미 검사한 목록 중 수집으로 바꿀 수 없는 칸과 참조만 읽는다. */
 const item = v.object({
 	id: v.string(), media: v.array(v.string()), from: v.exactOptional(v.string()),
-	favorite: v.exactOptional(v.boolean()), marks: v.exactOptional(v.unknown()),
-	detail: v.exactOptional(v.object({ pdf: v.exactOptional(v.string()), folder: v.exactOptional(v.string()) }))
+	notes: v.exactOptional(v.string()), favorite: v.exactOptional(v.boolean()), marks: v.exactOptional(v.unknown()),
+	detail: v.exactOptional(v.object({
+		pdf: v.exactOptional(v.string()), folder: v.exactOptional(v.string()),
+		pages: v.exactOptional(v.array(v.object({ note: v.exactOptional(v.string()) })))
+	}))
 });
 
 export function collectedItems(input: unknown) {
