@@ -49,7 +49,7 @@ async function firstFrame(url: string, signal: AbortSignal, size: number): Promi
 }
 
 /** 구운 문서에서는 네트워크를 쓰지 않는다. 허브 해시 주소의 형식과 크기는 본문을 받기 전에 확인한다. */
-export async function readSource(url: string, signal: AbortSignal, address: ObjectUrl, drawn: () => boolean): Promise<Source> {
+export async function readSource(url: string, signal: AbortSignal, address: ObjectUrl, drawn: () => boolean, single: boolean): Promise<Source> {
 	if (url.startsWith('blob:') || url.startsWith('data:')) return { video: url.startsWith('blob:') || url.startsWith('data:video/'), url };
 	if (url.startsWith('media/')) return { video: /\.(mp4|webm|mov|bin)$/.test(url), url };
 	const head = await fetch(url, { method: 'HEAD', signal });
@@ -58,7 +58,9 @@ export async function readSource(url: string, signal: AbortSignal, address: Obje
 	const size = Number(head.headers.get('content-length'));
 	if (!video || !Number.isSafeInteger(size) || size <= 0) return { video, url };
 	const partial = size > SHARED_BYTES;
-	if (partial && drawn()) return { video, url };
+	// 단독 자동 읽기에서는 첫 프레임 범위에 본문이 다 들어올 때만 재사용한다.
+	// 더 긴 영상은 첫 프레임을 그리기 위해 본문 전체를 기다리지 않는다.
+	if ((partial || (single && size > FIRST_FRAME_BYTES)) && drawn()) return { video, url };
 	const bytes = partial ? await firstFrame(url, signal, size) : await range(url, signal, size, 0, size - 1);
 	const blob = address(url, () => bytes, signal);
 	return partial ? { video, url, preview: blob } : { video, url: blob };
@@ -66,6 +68,11 @@ export async function readSource(url: string, signal: AbortSignal, address: Obje
 
 type VideoSource = HTMLVideoElement | HTMLSourceElement;
 type Binding = { clip: HTMLVideoElement; source: VideoSource };
+
+/** src를 걸었지만 아직 브라우저가 첫 자원을 고르기 전이다. */
+export const choosingSource = (clip: HTMLVideoElement): boolean =>
+	!clip.currentSrc && !clip.srcObject && clip.networkState === HTMLMediaElement.NETWORK_NO_SOURCE &&
+	clip.readyState === HTMLMediaElement.HAVE_NOTHING && !clip.error && !clip.seeking && clip.currentTime === 0;
 
 // 캔버스용 영상은 첫 프레임 뒤에 붙거나 아예 DOM에 붙지 않는다. 장면이 동기로
 // 그리는 동안 그 문서에서 만든 실제 요소만 모은다. 원래 생성자·요소·프로토타입은
@@ -98,6 +105,7 @@ export function collectVideos<T>(doc: Document, draw: () => T, found: (clip: HTM
 export function videoBindings(doc: Document, url: string, signal: AbortSignal) {
 	const original = new URL(url, doc.baseURI).href;
 	const paused = new Map<HTMLVideoElement, string | null>();
+	const choosing = new WeakSet<HTMLVideoElement>();
 	const emptied = new WeakSet<HTMLVideoElement>();
 	const native = new AbortController();
 	let selected: string | null = null;
@@ -141,10 +149,36 @@ export function videoBindings(doc: Document, url: string, signal: AbortSignal) {
 		return source && (source.src === original || source.src === selected) ? source : undefined;
 	};
 
-	const refresh = (clips: Iterable<HTMLVideoElement>): void => {
+	const refresh = (clips: Iterable<HTMLVideoElement>, sharingAtMount = false): void => {
 		const held = new Set(paused.keys());
 		let found: Binding | undefined;
 		for (const clip of clips) {
+			// mount에서 바로 play()를 불렀지만 아직 브라우저가 첫 주소를 고르기 전이다.
+			// src를 다시 대입하면 재생 약속이 취소된다. 원래 요청은 그대로 두고 첫 후보를
+			// source로 연결해 이웃의 자동 읽기도 그 바이트를 쓰게 한다.
+			if (sharingAtMount && !clip.paused && choosingSource(clip) && clip.src === original && !clip.querySelector('source')) {
+				clip.removeAttribute('src');
+				choosing.add(clip);
+			}
+			if (choosing.has(clip)) {
+				if (clip.hasAttribute('src') || clip.querySelector('source')) choosing.delete(clip);
+				else if (selected === null) {
+					found ??= { clip, source: clip };
+					continue;
+				} else {
+					choosing.delete(clip);
+					const first = doc.createElement('source');
+					first.src = selected;
+					// source만 실패하면 브라우저는 다음 후보를 기다리고 video에는 오류를
+					// 알리지 않는다. 이때는 장면이 원래 쓰던 src 방식으로 실패까지 전달한다.
+					first.addEventListener('error', () => {
+						if (signal.aborted || first.parentElement !== clip || clip.hasAttribute('src')) return;
+						first.remove();
+						clip.src = first.src;
+					}, { once: true });
+					clip.append(first);
+				}
+			}
 			const source = match(clip);
 			if (!source) continue;
 			// 읽지 않도록 명시한 요소는 그대로 두고, 첫 프레임은 별도로 확인한다.

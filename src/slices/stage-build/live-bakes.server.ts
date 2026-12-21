@@ -5,9 +5,8 @@ import { deckStamp, watchBakeInputs, type BakeChangeJson } from './bake-watch.se
 import { buildNotice, greeting, sceneMetasOf, type BuildNoticeJson, type DeckIssueJson, type DerivedMediaJson, type GenerationsJson, type SceneMetaListJson } from './generation.wire.ts';
 import { inputOf, mediaStamp, type OpenedInput, readLiveInput, renderKey, type InputPorts, type LiveInput } from './live-input.server.ts';
 import { publishLive, type BakeStatusJson, type PublishOptions } from './live-publish.server.ts';
-import { scenePathKey } from './scene-source.server.ts';
 import type { TreeWatch, WatchMode } from './tree-watch.server.ts';
-import { createGenerations, type WatchChangeJson } from './watch.server.ts';
+import { createGenerations } from './watch.server.ts';
 
 type List = {
 	decks: { id: string; title: string; canvas: { w: 1280; h: 720 | 800 }; theme: string; segmentCount: number; warnings: DeckIssueJson[] }[];
@@ -36,29 +35,6 @@ type Entry = {
 	publication?: { stamp: string; observed: boolean };
 };
 const checking = (input: string): BakeStatusJson => ({ state: 'checking', input, different: [] });
-
-/** 마지막 성공 세대에서 이 모듈을 쓴 장면을 찾는다. 범위를 모르면 다음 성공 전까지 판정을 보류한다. */
-function affected({ base, path }: WatchChangeJson, inputs: Map<string, string[]>): (source: LiveInput) => boolean {
-	const parts = path?.split(/[/\\]/) ?? [];
-	const [area, name] = parts;
-	if (area === 'themes' && name) return (source) => source.theme === name;
-	// 뿌리째 바뀌면 반대편 뿌리의 어떤 장면과 이름이 겹칠지 알 수 없다.
-	if (area === 'scenes' && name) {
-		const depth = parts.length;
-		while (parts.length) {
-			const owners = inputs.get(scenePathKey(base, parts.join('/')));
-			if (owners?.length) {
-				const ids = new Set(owners);
-				// 새 경로나 장면 폴더 자체의 교체는 다른 뿌리의 같은 id와 충돌할 수 있다.
-				// 이미 아는 공유 파일의 저장은 여전히 그 파일을 쓰는 장면에만 알린다.
-				if (depth === 2 || parts.length < depth) ids.add(name);
-				return (source) => source.scenes.some((id) => ids.has(id));
-			}
-			parts.pop();
-		}
-	}
-	return () => true;
-}
 
 /** 라이브 한 곳에만 감시·큐·판정을 둔다. 작업 공간은 세대 풀만 쓴다. */
 export function createLiveBakes(o: Options) {
@@ -124,12 +100,14 @@ export function createLiveBakes(o: Options) {
 		const homes = entry.source.media.length ? await o.objectHomes() : [];
 		const media = () => mediaStamp(contentRoot, homes, entry.source.media);
 		const before = media();
-		const unchanged = () => job.isCurrent() && media() === before && entry.stamp === deckStamp(contentRoot, id);
+		const sameDeck = () => job.isCurrent() && media() === before && entry.stamp === deckStamp(contentRoot, id);
+		// 마지막 비동기 확인 뒤 게시 잠금을 잡는 사이에도 원본은 바뀔 수 있다.
+		const unchanged = () => job.isCurrent() && generations.confirmSources(entry.source) && sameDeck();
 		const confirm = async () => {
 			if (!job.isCurrent()) return null;
 			await generations.idle();
 			const current = await generations.current();
-			if (!unchanged() || !current.lastBuild?.ok) return null;
+			if (!sameDeck() || !current.lastBuild?.ok) return null;
 			const read = await readLiveInput(contentRoot, id, current, o);
 			return unchanged() && read?.state === 'checking' && read.input === entry.source.input
 				? current.lastBuild.generation : null;
@@ -234,20 +212,17 @@ export function createLiveBakes(o: Options) {
 			for (const id of byMedia.get(change.hash) ?? []) void refresh(id);
 		}
 	};
-	let inputs = new Map<string, string[]>();
-	const onChange = (change: WatchChangeJson) => {
-		if (!change.build) return;
-		const matches = affected(change, inputs);
-		for (const [id, { source }] of entries) if (matches(source)) void refresh(id);
-	};
 	const generations = createGenerations({
-		settings: o, builderJs: o.builderJs, watchMode: o.watchMode, onChange,
+		settings: o, builderJs: o.builderJs, watchMode: o.watchMode,
+		onChange(change, affects) {
+			if (!change.build) return;
+			for (const [id, { source }] of entries) if (affects(source)) void refresh(id);
+		},
 		onBuild(event) {
 			o.publish(buildNotice(event));
 			track(generations.current().then((current) => {
 				if (closed) return;
 				if (event.ok) {
-					inputs = new Map(current.generation?.manifest.sceneInputs);
 					for (const id of rejected) if (!reading.has(id)) void refresh(id);
 				}
 				for (const [id, { source }] of entries) {

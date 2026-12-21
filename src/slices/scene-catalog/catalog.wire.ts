@@ -195,6 +195,8 @@ export function renderedGeneration(list: string | null, shell: string | null): s
 }
 
 export type PlayerReplyJson =
+	| { type: 'theme-unavailable'; seq: number; theme: string }
+	| { type: 'font-unavailable'; seq: number; theme: string; fonts: string[] }
 	| { type: 'updated'; seq: number; scene: string; revision: number }
 	| { type: 'update-failed'; seq: number; scene: string; revision: number; message: string }
 	| { type: 'mounted'; seq: number; scene: string }
@@ -203,6 +205,8 @@ export type PlayerReplyJson =
 const seq = v.pipe(v.number(), v.safeInteger(), v.minValue(0));
 const revision = v.pipe(v.number(), v.safeInteger(), v.minValue(1));
 const ReplyShape = v.variant('type', [
+	v.object({ type: v.literal('theme-unavailable'), seq, theme: v.string() }),
+	v.object({ type: v.literal('font-unavailable'), seq, theme: v.string(), fonts: v.array(v.string()) }),
 	v.object({ type: v.literal('updated'), seq, scene: v.string(), revision }),
 	v.object({ type: v.literal('update-failed'), seq, scene: v.string(), revision, message: v.string() }),
 	v.object({ type: v.literal('mounted'), seq, scene: v.string() }),
@@ -231,7 +235,7 @@ const PREVIEW_SEED = 0;
  */
 export function loadMessage(
 	seq: number, scene: Pick<ScreenSceneJson, 'id' | 'js' | 'css' | 'preview'> & Partial<Pick<ScreenSceneJson, 'beats'>>,
-	themes: ScreenThemesJson
+	themes: ScreenThemesJson, progress = 0
 ) {
 	const message = {
 		type: 'load',
@@ -239,7 +243,7 @@ export function loadMessage(
 		...(scene.beats === undefined ? {} : { beats: scene.beats ?? [] }),
 		scene: { id: scene.id, js: scene.js, css: scene.css },
 		input: {
-			progress: 0,
+			progress,
 			time: 0,
 			props: isRecord(scene.preview) ? scene.preview : {},
 			phase: 'active',

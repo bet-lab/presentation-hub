@@ -53,6 +53,28 @@ export async function withCaptureBrowser<T>(engine: 'chromium' | 'webkit', run: 
 
 const IMAGE_LIMIT = 15_000;
 
+/** 공유 해독이 실패하면 무대가 장면을 거둬 mediaProblems가 볼 그림이 사라진다.
+ * 장면 검사에서만 해독 실패와 성공 응답을 대조해, 404나 끊긴 요청과 구분한다. */
+export async function watchImageDecoding(page: Page): Promise<() => string[]> {
+	const received = new Set<string>();
+	const broken = new Set<string>();
+	page.on('response', (response) => {
+		if (response.ok() && response.request().resourceType() === 'image') received.add(response.url());
+	});
+	page.on('requestfailed', (request) => received.delete(request.url()));
+	await page.exposeFunction('__reportBrokenImage', (url: string) => { broken.add(url); });
+	await page.addInitScript(() => {
+		if (window !== window.top) return;
+		document.addEventListener('ph:image-decode-failed', (event) => {
+			if (!(event instanceof CustomEvent) || typeof event.detail !== 'string') return;
+			const notify: (url: string) => Promise<void> = Reflect.get(window, '__reportBrokenImage');
+			void notify(event.detail);
+		});
+	});
+	return () => [...broken].filter((url) => received.has(url))
+		.map((url) => `받았지만 그리지 못하는 그림이 있다: ${new URL(url).pathname}`);
+}
+
 /**
  * 문서 안에서 돈다. 출처를 가진 그림(<img>)이 아직 받는 중이면 null, 모두 끝났으면 받았지만 그리지 못하는 그림(폭이 0)의 주소와
  * 오류가 난 영상의 주소다. 준비 신호로 그림을 기다리지 않는 장면도 그림이 든 쪽으로 찍히게 한다. 숨겨 미리 띄운 앞뒤 구간의 것도
