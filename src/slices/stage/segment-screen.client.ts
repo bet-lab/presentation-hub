@@ -201,6 +201,8 @@ export function createSegmentScreen(o: SegmentScreenOptions): SegmentScreen {
 		const frame = createStageFrame(o.root, o.view, draw.input.canvas, theme);
 		frame.setVisibility(draw.visibility);
 		const owner = new AbortController();
+		const meta = metas.scenes.find((item) => item.id === draw.segment.scene.text);
+		const refs = meta && typeof fresh !== 'string' && props instanceof SceneProps ? segmentMedia(meta.fields, props) : [];
 		const placed = (mounted: MountedSceneModule, links: readonly HTMLLinkElement[], shown: SceneProps): Segment => {
 			// 쪽 틀은 장면(또는 장면 대신 놓은 상자)을 올린 뒤에 그 위로 얹는다
 			frame.setPageFrame(draw.pageFrame);
@@ -243,9 +245,7 @@ export function createSegmentScreen(o: SegmentScreenOptions): SegmentScreen {
 				);
 			};
 			watch('first', () => Promise.resolve(mounted.ready));
-			const meta = metas.scenes.find((item) => item.id === draw.segment.scene.text);
-			if (meta && typeof fresh !== 'string' && props instanceof SceneProps) {
-				const refs = segmentMedia(meta.fields, shown);
+			if (refs.length > 0) {
 				// 이웃과 함께 올라올 수 있는 구간의 선언만 본다. 그 구간을 불러오거나 매체를 받지 않는다.
 				// 이웃의 판을 옮겨야 하면 실제 주소는 아직 모르므로 공유할 수 있게 둔다.
 				const shared = (url: string): boolean => url.startsWith('/media/') && timeline.segments.some((other, index) => {
@@ -257,7 +257,7 @@ export function createSegmentScreen(o: SegmentScreenOptions): SegmentScreen {
 					const input = SceneProps.parse(other.props);
 					return input instanceof SceneProps && segmentMedia(declaration.fields, input).some((ref) => o.resolver(ref) === url);
 				});
-				if (refs.length > 0) watch('preload', () => preload(frame.target, refs, draw.input.mode, segment.media.signal, shared));
+				watch('preload', () => preload(frame.target, refs, draw.input.mode, segment.media.signal, shared));
 			}
 			return segment;
 		};
@@ -268,11 +268,12 @@ export function createSegmentScreen(o: SegmentScreenOptions): SegmentScreen {
 		}
 		let mounted: MountedSceneModule;
 		try {
-			mounted = media.using(owner.signal, () =>
+			const start = () => media.using(owner.signal, () =>
 				mountSceneModule(frame.target, fresh.module, sceneInputJson(draw.input.withProps(props)), media.resolve, (m) =>
 					sameSceneOrThrow(m, draw.segment.scene)
 				)
 			);
+			mounted = refs.length > 0 ? preload.draw(frame.target, start, true) : start();
 		} catch (error) {
 			owner.abort();
 			discardFrame(frame, fresh.links);
@@ -319,9 +320,9 @@ export function createSegmentScreen(o: SegmentScreenOptions): SegmentScreen {
 		load,
 		drop,
 		mount,
-		update: (segment, input) => media.using(segment.media.signal, () =>
+		update: (segment, input) => preload.draw(segment.placed.frame.target, () => media.using(segment.media.signal, () =>
 			segment.placed.mounted.update(sceneInputJson(input.withProps(segment.props)))
-		),
+		)),
 		note,
 		hold,
 		flow

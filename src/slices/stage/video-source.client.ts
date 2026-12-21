@@ -67,18 +67,66 @@ export async function readSource(url: string, signal: AbortSignal, address: Obje
 type VideoSource = HTMLVideoElement | HTMLSourceElement;
 type Binding = { clip: HTMLVideoElement; source: VideoSource };
 
+// 캔버스용 영상은 첫 프레임 뒤에 붙거나 아예 DOM에 붙지 않는다. 장면이 동기로
+// 그리는 동안 그 문서에서 만든 실제 요소만 모은다. 원래 생성자·요소·프로토타입은
+// 건드리지 않고, 약속을 기다리기 전에 문서의 원래 속성까지 되돌린다.
+export function collectVideos<T>(doc: Document, draw: () => T, found: (clip: HTMLVideoElement) => void): T {
+	const original = Object.getOwnPropertyDescriptor(doc, 'createElement');
+	if (original ? !original.configurable : !Object.isExtensible(doc)) return draw();
+	let created: HTMLVideoElement[] | null = [];
+	const create = new Proxy(doc.createElement, {
+		apply(method, receiver, args) {
+			const element = Reflect.apply(method, receiver, args);
+			if (receiver === doc && element instanceof HTMLVideoElement) created?.push(element);
+			return element;
+		}
+	});
+	Object.defineProperty(doc, 'createElement', { configurable: true, writable: true, value: create });
+	try {
+		return draw();
+	} finally {
+		if (original) Object.defineProperty(doc, 'createElement', original);
+		else Reflect.deleteProperty(doc, 'createElement');
+		const clips = created;
+		created = null;
+		for (const clip of clips) if (!clip.isConnected) found(clip);
+	}
+}
+
 /** 원본 주소를 먼저 속성에 건 장면과, 나중에 source를 붙이는 장면 모두 같은 바이트를 쓴다.
  * 장면이 만든 요소·이벤트·탐색 위치는 구간별로 독립이다. 주소가 정해질 때까지만 자동 요청을 보류한다. */
 export function videoBindings(doc: Document, url: string, signal: AbortSignal) {
 	const original = new URL(url, doc.baseURI).href;
 	const paused = new Map<HTMLVideoElement, string | null>();
+	const emptied = new WeakSet<HTMLVideoElement>();
+	const native = new AbortController();
 	let selected: string | null = null;
 	let current: Binding | undefined;
 	let check = (): void => {};
 
+	// play()는 재생 약속이 풀리기 전부터 paused를 내린다. 주소를 다시 걸면 그 약속을
+	// 거절하고 탐색도 취소하므로 이미 시작한 요소 쪽에 첫 프레임과 전송을 맡긴다.
+	const started = (clip: HTMLVideoElement): boolean =>
+		!clip.paused || clip.autoplay || clip.seeking || clip.currentTime !== 0 ||
+		clip.readyState > HTMLMediaElement.HAVE_NOTHING || !!clip.error;
+	const useNative = (event: Event): void => {
+		const clip = event.currentTarget;
+		if (!(clip instanceof HTMLVideoElement) || !match(clip)) return;
+		// WebKit은 최초 preload=none도 loadstart 순간에는 NETWORK_LOADING일 수 있다.
+		// 명시적인 load()가 선택을 다시 시작하고 실제로 읽을 때만 전송을 넘긴다.
+		if (event.type === 'emptied') {
+			emptied.add(clip);
+			return;
+		}
+		if (event.type === 'loadstart' && (!emptied.delete(clip) || clip.networkState !== HTMLMediaElement.NETWORK_LOADING)) return;
+		native.abort();
+	};
+	const events = ['play', 'seeking', 'emptied', 'loadstart', 'loadedmetadata', 'error'];
 	const resume = (clip: HTMLVideoElement): void => {
 		const preload = paused.get(clip);
 		paused.delete(clip);
+		emptied.delete(clip);
+		for (const name of events) clip.removeEventListener(name, useNative);
 		if (preload === undefined || clip.preload !== 'none') return;
 		if (preload === null) clip.removeAttribute('preload');
 		else clip.setAttribute('preload', preload);
@@ -93,29 +141,37 @@ export function videoBindings(doc: Document, url: string, signal: AbortSignal) {
 		return source && (source.src === original || source.src === selected) ? source : undefined;
 	};
 
-	const refresh = (targets: Iterable<HTMLElement>): void => {
+	const refresh = (clips: Iterable<HTMLVideoElement>): void => {
 		const held = new Set(paused.keys());
 		let found: Binding | undefined;
-		for (const target of targets) {
-			for (const clip of target.querySelectorAll('video')) {
-				const source = match(clip);
-				if (!source) continue;
-				// 읽지 않도록 명시한 요소는 그대로 두고, 첫 프레임은 별도로 확인한다.
-				const preload = paused.has(clip) ? paused.get(clip) : clip.getAttribute('preload');
-				if (preload !== 'none' && preload !== 'metadata') found ??= { clip, source };
-				if (selected === null) {
-					if (!paused.has(clip)) {
-						paused.set(clip, clip.getAttribute('preload'));
-						clip.preload = 'none';
-					}
-					held.delete(clip);
-				} else if (selected !== url && source.src === original) {
-					const time = clip.currentTime;
-					source.setAttribute('src', selected);
-					// source의 속성 변경은 부모가 자동으로 다시 선택하지 않는다.
-					if (source !== clip) clip.load();
-					if (time > 0 && clip.currentTime !== time) clip.currentTime = time;
+		for (const clip of clips) {
+			const source = match(clip);
+			if (!source) continue;
+			// 읽지 않도록 명시한 요소는 그대로 두고, 첫 프레임은 별도로 확인한다.
+			const preload = paused.has(clip) ? paused.get(clip) : clip.getAttribute('preload');
+			const reads = preload !== 'none' && preload !== 'metadata';
+			if (started(clip)) {
+				if (reads || !clip.paused || clip.autoplay || clip.readyState >= HTMLMediaElement.HAVE_CURRENT_DATA || clip.error) {
+					found ??= { clip, source };
 				}
+				if (selected === null) native.abort();
+				continue;
+			}
+			if (reads) found ??= { clip, source };
+			if (selected === null) {
+				if (!paused.has(clip)) {
+					paused.set(clip, clip.getAttribute('preload'));
+					clip.preload = 'none';
+					for (const name of events) clip.addEventListener(name, useNative);
+				}
+				held.delete(clip);
+			} else if (selected !== url && clip.dataset.phQueuedSrc && clip.dataset.phQueuedSrc !== selected) {
+				// 차례가 왔을 때 원래 주소를 잠깐이라도 열지 않도록 대기 주소만 바꾼다.
+				clip.dataset.phQueuedSrc = selected;
+			} else if (selected !== url && source.src === original) {
+				source.setAttribute('src', selected);
+				// source의 속성 변경은 부모가 자동으로 다시 선택하지 않는다.
+				if (source !== clip) clip.load();
 			}
 		}
 		for (const clip of held) resume(clip);
@@ -123,7 +179,12 @@ export function videoBindings(doc: Document, url: string, signal: AbortSignal) {
 		check();
 	};
 
-	signal.addEventListener('abort', () => paused.clear(), { once: true });
+	signal.addEventListener('abort', () => {
+		for (const clip of paused.keys()) {
+			for (const name of events) clip.removeEventListener(name, useNative);
+		}
+		paused.clear();
+	}, { once: true });
 
 	/** 장면이 먼저 읽고 있으면 그 첫 프레임을 기다린다. 기다리던 요소를 거두면 남은 사용자에게 넘긴다. */
 	const ready = (preview?: string): Promise<void> => new Promise((resolve, reject) => {
@@ -188,11 +249,12 @@ export function videoBindings(doc: Document, url: string, signal: AbortSignal) {
 
 	return {
 		refresh,
+		native: native.signal,
 		drawn: () => current !== undefined,
 		ready,
-		select(next: string, targets: Iterable<HTMLElement>) {
+		select(next: string, clips: Iterable<HTMLVideoElement>) {
 			selected = next;
-			refresh(targets);
+			refresh(clips);
 		}
 	};
 }

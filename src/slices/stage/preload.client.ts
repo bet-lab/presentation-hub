@@ -1,7 +1,7 @@
 import { mediaReady } from '@presentation-hub/scene-kit/core';
 import { objectUrls, type MediaResolver } from './media.client.ts';
 import type { Mode } from './scene-input.values.ts';
-import { readSource, videoBindings, type Source } from './video-source.client.ts';
+import { collectVideos, readSource, videoBindings, type Source } from './video-source.client.ts';
 
 type Entry = {
 	users: Map<AbortSignal, HTMLElement>;
@@ -15,33 +15,46 @@ type Entry = {
 export function createPreloads(doc: Document, resolve: MediaResolver) {
 	const entries = new Map<string, Entry>();
 	const address = objectUrls();
+	const detached = new WeakMap<HTMLElement, Set<HTMLVideoElement>>();
+	const drawing = new WeakMap<HTMLElement, { watching: Set<Entry>; observe(clip: HTMLVideoElement): void }>();
+	function* clips(targets: Iterable<HTMLElement>) {
+		for (const target of targets) {
+			yield* target.querySelectorAll('video');
+			const offscreen = detached.get(target);
+			if (!offscreen) continue;
+			for (const clip of offscreen) {
+				if (target.contains(clip)) offscreen.delete(clip);
+				else yield clip;
+			}
+		}
+	}
 
 	const prepare = async (entry: Entry, url: string, direct: Source | null): Promise<void> => {
 		const { signal } = entry.stop;
-		const targets = () => entry.users.values();
+		const elements = () => clips(entry.users.values());
 		const videos = videoBindings(doc, url, signal);
 		if (!direct) {
-			entry.refresh = () => videos.refresh(targets());
+			entry.refresh = () => videos.refresh(elements());
 			entry.refresh();
 		}
 		try {
-			entry.source = direct ?? await readSource(url, signal, address, videos.drawn);
+			const pending = AbortSignal.any([signal, videos.native]);
+			entry.source = direct ?? await readSource(url, pending, address, videos.drawn);
+		} catch (error) {
+			if (!videos.native.aborted || signal.aborted) throw error;
+			entry.source = { video: true, url };
 		} finally {
 			// 형식이나 전송에 실패해도 장면의 원래 요소가 오류를 받아 자리 표시를 그릴 수 있게 한다.
-			if (!signal.aborted) videos.select(entry.source?.url ?? url, targets());
+			if (!signal.aborted) videos.select(entry.source?.url ?? url, elements());
 		}
 		if (signal.aborted) return;
 		if (entry.source.video) {
-			entry.refresh = () => videos.refresh(targets());
+			entry.refresh = () => videos.refresh(elements());
 			return videos.ready(entry.source.preview);
 		}
 		entry.refresh = () => {};
-		// 장면에 붙은 그림은 그 요소로 해독한다. CSS 배경은 같은 주소의 그림으로 해독을 확인한다.
-		const href = new URL(url, doc.baseURI).href;
-		for (const target of targets()) {
-			const drawn = [...target.querySelectorAll('img')].find((el) => el.src === href || el.currentSrc === href);
-			if (drawn) return drawn.decode?.();
-		}
+		// 장면은 내려갈 때 자기 img의 주소를 지울 수 있다. 공유 해독은 마지막 구간까지 살아 있는
+		// 별도 요소가 맡고 같은 주소의 전송은 브라우저가 합친다. 장면 자체의 그리기는 따로 기다린다.
 		const image = doc.createElement('img');
 		signal.addEventListener('abort', () => image.removeAttribute('src'), { once: true });
 		image.src = url;
@@ -61,16 +74,19 @@ export function createPreloads(doc: Document, resolve: MediaResolver) {
 			if (!entry) {
 				const href = new URL(url, doc.baseURI).href;
 				const image = [...target.querySelectorAll('img')].some((el) => el.src === href || el.currentSrc === href);
-				const clips = [...target.querySelectorAll<HTMLVideoElement | HTMLSourceElement>('video,video source')]
-					.filter((el) => el.src === href);
+				const elements = [...clips([target])];
+				const drawn = elements.filter((clip) => clip.src === href ||
+					[...clip.querySelectorAll<HTMLSourceElement>('source[src]')].some((el) => el.src === href));
 				// 장면 하나가 이미 읽는 주소는 그대로 쓴다. 여러 요소가 쓸 영상만 크기를 확인한다.
-				const clip = clips[0]?.closest('video');
-				// 장면이 연결 순서를 기다리는 동안에는 별도의 요청을 시작하지 않는다.
-				if (!image && !clip && [...target.querySelectorAll<HTMLVideoElement>('video[data-ph-queued-src]')].some((item) =>
-					new URL(item.dataset.phQueuedSrc ?? '', doc.baseURI).href === href
-				)) continue;
+				const clip = drawn[0];
+				// 대기 요소만 있으면 장면의 차례를 기다린다. 같은 구간에서 먼저 연결한 요소가
+				// 있다면 대기 중인 요소도 함께 쓸 주소를 첫 요청부터 고른다.
+				const queued = elements.some((item) =>
+					item.dataset.phQueuedSrc && new URL(item.dataset.phQueuedSrc, doc.baseURI).href === href
+				);
+				if (!image && !clip && queued) continue;
 				const reads = clip && clip.getAttribute('preload') !== 'none' && clip.getAttribute('preload') !== 'metadata';
-				const direct = image ? { video: false, url } : clips.length === 1 && reads && !shared(url) ? { video: true, url } : null;
+				const direct = image ? { video: false, url } : drawn.length === 1 && !queued && reads && !shared(url) ? { video: true, url } : null;
 				entry = { users: new Map([[signal, target]]), stop: new AbortController(), source: null, ready: Promise.resolve(), refresh: () => {} };
 				entries.set(url, entry);
 				entry.ready = prepare(entry, url, direct);
@@ -88,11 +104,19 @@ export function createPreloads(doc: Document, resolve: MediaResolver) {
 			pending.push(mediaReady(entry.ready, mode.name));
 		}
 		// 명령형 장면이 mount 뒤에 주소를 걸거나 미리 구한 주소를 나중에 다시 쓸 수도 있다.
-		const observer = new MutationObserver(() => {
+		const refresh = () => {
 			for (const entry of watching) entry.refresh();
-		});
-		observer.observe(target, { childList: true, subtree: true, attributes: true, attributeFilter: ['src'] });
-		signal.addEventListener('abort', () => observer.disconnect(), { once: true });
+		};
+		const observer = new MutationObserver(refresh);
+		const observe = (node: HTMLElement) => observer.observe(node, { childList: true, subtree: true, attributes: true, attributeFilter: ['src'] });
+		observe(target);
+		for (const clip of detached.get(target) ?? []) observe(clip);
+		drawing.set(target, { watching, observe });
+		signal.addEventListener('abort', () => {
+			observer.disconnect();
+			detached.delete(target);
+			drawing.delete(target);
+		}, { once: true });
 		// 다른 구간이 여전히 기다리는 주소도 이 구간의 대기에서는 바로 놓는다.
 		const left = Promise.withResolvers<void>();
 		const done = () => left.resolve();
@@ -104,6 +128,17 @@ export function createPreloads(doc: Document, resolve: MediaResolver) {
 		}
 	};
 	return Object.assign(preload, {
+		draw<T>(target: HTMLElement, run: () => T, mounting = false): T {
+			const prior = drawing.get(target);
+			if (!mounting && (!prior || ![...prior.watching].some((item) => !item.source))) return run();
+			return collectVideos(doc, run, (clip) => {
+				const set = detached.get(target) ?? new Set();
+				set.add(clip);
+				detached.set(target, set);
+				prior?.observe(clip);
+				if (prior) for (const entry of prior.watching) entry.refresh();
+			});
+		},
 		resolve(ref: string, owner?: AbortSignal): string {
 			const url = resolve(ref, owner);
 			return entries.get(url)?.source?.url ?? url;

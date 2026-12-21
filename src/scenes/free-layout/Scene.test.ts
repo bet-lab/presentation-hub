@@ -1,5 +1,5 @@
 /** 도착과 되감기에서 상자의 표시 순서, 매체 교체와 읽기 실패를 확인한다. */
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { configureMedia, seededRandom, svelteScene, type SceneInput } from '@presentation-hub/scene-kit';
 import Scene from './Scene.svelte';
 import type { Props } from './scene.ts';
@@ -24,6 +24,44 @@ afterEach(() => {
 });
 
 describe('자유 배치', () => {
+	it('같은 시각의 마지막 입력도 캔버스를 기다리고, 숨겼다가 다시 보이면 새 캔버스에만 한 번 그린다', async () => {
+		// jsdom에는 영상 디코더와 캔버스가 없다. 첫 프레임이 준비된 뒤에는 같은 시각에서 등장만 바꾼다.
+		vi.spyOn(HTMLMediaElement.prototype, 'pause').mockImplementation(() => {});
+		vi.spyOn(HTMLMediaElement.prototype, 'load').mockImplementation(() => {});
+		const scene = input([{ ...picture, kind: 'video', appear: 0.5 }]);
+		const mounted = svelteScene(Scene)(target, scene);
+		const drawings: HTMLCanvasElement[] = [];
+		const inputs: (void | Promise<void>)[] = [];
+		try {
+			const video = target.querySelector('video');
+			if (!video) throw new Error('영상을 찾지 못했다');
+			Object.defineProperties(video, {
+				error: { value: null }, duration: { value: 4 }, readyState: { value: HTMLMediaElement.HAVE_CURRENT_DATA },
+				videoWidth: { value: 320 }, videoHeight: { value: 180 }
+			});
+			video.dispatchEvent(new Event('loadeddata'));
+			await mounted.ready;
+			const random = seededRandom(73);
+			for (const progress of [0.8, 0.9, 0, ...Array.from({ length: 12 }, () => 0.5 + random() / 2)]) {
+				inputs.push(mounted.update({ ...scene, progress }));
+				const canvas = target.querySelector('canvas');
+				if (canvas && !Object.hasOwn(canvas, 'getContext')) {
+					Object.defineProperty(canvas, 'getContext', { value: () => ({ drawImage: () => drawings.push(canvas) }) });
+				}
+			}
+			const last = target.querySelector('canvas');
+			expect(last).not.toBeNull();
+			await inputs.at(-1);
+			expect(drawings).toHaveLength(1);
+			expect(drawings[0]).toBe(last);
+			await Promise.all(inputs);
+			expect(drawings).toHaveLength(1);
+		} finally {
+			mounted.destroy();
+			vi.restoreAllMocks();
+		}
+	});
+
 	it('같은 진행도에서는 시각과 지난 순서에 관계없이 같은 상자가 같은 차례로 나타난다', async () => {
 		const text = { ...area, kind: 'text', font: '--font-heading', color: '--color-text-primary', text: '<b>제목</b>' } as const;
 		const scene = input([
