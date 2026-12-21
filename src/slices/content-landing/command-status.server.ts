@@ -8,6 +8,14 @@ import { collectionPending, pendingAt } from './experiment-media-files.server.ts
 
 const damaged = '수집 기록을 확인할 수 없습니다. 작업 파일과 Git 관리 폴더의 수집 기록을 보존하고 확인하세요.';
 
+/** 모든 명령은 같은 계획을 재개한다. 확인한 경로로 명령을 고르고 기록에 든 글은 출력하지 않는다. */
+function resumeAction(files: readonly { path: string }[]) {
+	if (files.some(({ path }) => path.startsWith('library/taste/'))) return 'canvas';
+	if (files.some(({ path }) => path.startsWith('library/sets/'))) return 'import';
+	return (['deck', 'site', 'effect'] as const).find((kind) =>
+		files.some(({ path }) => path.startsWith('library/items/' + kind + '-'))) ?? 'deck';
+}
+
 export async function collectionNotice(here: CommandCheckout, server: URL) {
 	try {
 		if (!collectionPending(here)) return null;
@@ -19,9 +27,7 @@ export async function collectionNotice(here: CommandCheckout, server: URL) {
 		const plan = proposal(site, record);
 		if (destinations(plan).length !== record.entries.length) return damaged;
 
-		// 셋 다 같은 재개 포트를 쓴다. 기록의 텍스트나 임의 경로를 명령에 넣지 않는다.
-		const action = (['deck', 'site', 'effect'] as const).find((kind) =>
-			plan.files.some(({ path }) => path.startsWith('library/items/' + kind + '-'))) ?? 'deck';
+		const action = resumeAction(plan.files);
 		const root = hubRootFrom(fileURLToPath(import.meta.url));
 		const unsafe = /[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/u.test(root);
 		const hub = unsafe ? '"$HUB"' : "'" + root.replaceAll("'", "'\\''") + "'";

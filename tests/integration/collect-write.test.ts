@@ -138,6 +138,32 @@ async function interrupt(options: Parameters<typeof collectReferences>[0], plan:
 	}
 }
 
+it('중단된 가져오기와 캔버스 각각에 맞는 재개 명령을 보여 주고 승인한 판을 한 번만 저장한다', async () => {
+	const { hub, root, options, head, git } = await fixture();
+	const set = { v: 1, id: 'day', name: '낮', about: [], created: collected, members: [{ item: site.id }] };
+	const folder = 'library/taste/day';
+	const taste = { ...site, id: 'taste-day', kind: 'taste', from: site.id, detail: { folder, pieces: ['cover'] } };
+	const plans = {
+		import: { files: [...single('낮').files, { path: 'library/sets/day.json', text: JSON.stringify(set) }] },
+		canvas: { files: [
+			{ path: 'library/items/taste-day.json', text: JSON.stringify(taste) },
+			{ path: folder + '/index.html', text: '<template id="cover">낮</template><script src="canvas.js"></script>' },
+			{ path: folder + '/canvas.js', text: 'document.title = "낮";' }
+		] }
+	};
+	for (const [action, plan] of Object.entries(plans)) {
+		const before = await head();
+		await interrupt(options, plan);
+		expect(await cli(hub, root, 'status')).toContain('ref:' + action + ' --resume --server ' + hub.url);
+		const result = await run(process.execPath, [join(HUB, 'build/ref.js'), action, '--resume', '--server', hub.url], root);
+		expect(result.code, result.output).toBe(0);
+		const after = await head();
+		expect(result.output).toContain('HEAD ' + after);
+		expect((await git('rev-parse', after + '^')).trim()).toBe(before);
+		for (const file of plan.files) expect(await git('show', after + ':' + file.path)).toBe(file.text);
+	}
+});
+
 it('출처, 명령 판, 입력 크기, 중복 키, 소유권, 잘못된 계획과 무단 교체를 거절한다', async () => {
 	const { hub, dir, root, options, checkout, gitDir, head } = await fixture();
 	const command = { action: 'snapshot', branch: name, checkout, token: 'a'.repeat(32) };
