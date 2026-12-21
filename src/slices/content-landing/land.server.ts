@@ -1,5 +1,6 @@
 /** 큐 안에서 고정한 두 커밋의 검사·반영과, 게시 전에 끊긴 작업의 복구를 잇는다. */
 import { mergeCommits, readExperiment } from './land-merge.server.ts';
+import { writerRefusal } from './writer-guard.server.ts';
 export { mergeCommits, type MergeReport } from './land-merge.server.ts';
 
 /** 쓰기 트랜잭션의 응답 중 반영이 소비하는 필드다. */
@@ -64,12 +65,21 @@ async function land<C extends { commit: string }>(
 	const report = { expected, head: expected, source, paths: [], ...merged };
 	const commit = merged.commit;
 	if (commit === null || commit === expected) return report;
-	return activate(report, commit, ports, async () => {
+	let refusal: unknown;
+	const outcome = await activate(report, commit, ports, async () => {
 		let result: WriteResult;
 		try {
+			// 후보 검사와 세대 준비가 끝난 이 자리에서 원래 트랜잭션이 쓰기 자격을 대조한다.
 			result = await ports.tx.apply({ expected, commit });
-		} catch {
-			return reconcile(report, ports.tx);
+		} catch (cause) {
+			if (!writerRefusal(cause)) return reconcile(report, ports.tx);
+			// 권한을 잃은 뒤에는 복구도 시도하지 않는다. 이동·기록이 없다고 확인한 경우만 기존 세대를 연다.
+			const current = await ports.tx.inspect().catch(() => null);
+			if (current?.head !== expected || (current.problem !== null && current.problem !== 'external')) {
+				return { ...report, head: current?.head ?? expected, paths: current?.paths ?? [], problem: 'recovery' };
+			}
+			refusal = cause;
+			return { ...report, problem: 'apply' };
 		}
 		if (result.problem === null && result.head === commit) return { ...report, ...result };
 		if (result.head === expected && (result.problem === 'invalid' || result.problem === 'external')) {
@@ -77,6 +87,9 @@ async function land<C extends { commit: string }>(
 		}
 		return reconcile({ ...report, ...result }, ports.tx);
 	});
+	// 게시 콜백이 false로 닫힌 뒤에만 호출자가 권한 거절을 응답할 수 있다.
+	if (refusal) throw refusal;
+	return outcome;
 }
 
 /** 이동이 불분명하면 게시 잠금 안에서 양 끝만 복구한다. 모르는 HEAD나 복구 실패는 읽기 중단을 유지한다. */
@@ -106,6 +119,7 @@ export async function resumeLand<C extends { commit: string }>(pending: LandRepo
 	const observed = { ...pending, head: current.head, paths: current.paths };
 	if (current.head !== pending.commit && current.head !== pending.expected) return observed;
 	const result = await activate(observed, current.head, ports, async () => {
+		// 재검사 중 자격이 사라지면 recover가 거절한다. activate는 기록과 읽기 차단을 유지한다.
 		const fixed = await ports.tx.recover();
 		if (fixed.problem === null && fixed.head === current.head) return { ...pending, ...fixed };
 		return { ...pending, head: fixed.head, paths: fixed.paths };

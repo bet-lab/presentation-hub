@@ -117,7 +117,8 @@ export function createWriteService<C extends { commit: string }>(roots: Roots, p
 		disabled: (message: string) => Response, unknown: () => Response
 	) => {
 		const opened = await openingWriter;
-		if (!opened) return disabled(disabledMessage);
+		if (opened === undefined) return unknown();
+		if (opened === null) return disabled(disabledMessage);
 		const { tx, writer, site } = opened;
 		return inWriteQueue(async () => {
 			try {
