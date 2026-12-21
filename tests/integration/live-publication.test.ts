@@ -51,7 +51,7 @@ async function start({ onTestFinished }: TestContext) {
 	const shelf = openMediaShelf(roots, { readCheckout });
 	const revisions: string[] = [];
 	const media = { check: async () => {} };
-	const live = createLiveBakes({
+	const open = () => createLiveBakes({
 		...roots, ...bakePorts, builderJs: BUILDER, cacheDir, cachePath: cacheDir, dataDir, origin: 'http://localhost',
 		skipBake: false, watchMode: 'poll',
 		objectHomes: () => objectHomes(roots, readCheckout),
@@ -67,10 +67,15 @@ async function start({ onTestFinished }: TestContext) {
 		verifier: { version: async () => version, compare, close: async () => {} },
 		publish: (notice) => { if (notice.event === 'decks') revisions.push(notice.data.revision); }
 	});
-	onTestFinished(live.close);
+	let live = open();
+	onTestFinished(() => live.close());
+	const restart = async () => {
+		await live.close();
+		live = open();
+	};
 	const status = async () => (await live.decks()).decks[0]?.bake;
 	await expect.poll(async () => (await status())?.state, wait).toBe('ready');
-	return { file, dir, media, status, revisions, roots, cacheDir, dataDir };
+	return { file, dir, media, status, revisions, roots, cacheDir, dataDir, restart };
 }
 
 it('마지막 매체 확인에서 C로 저장하면 B를 게시하지 않고 A를 지키다가 C만 게시한다', async (ctx) => {
@@ -157,15 +162,15 @@ it('완료 기록과 게시 링크를 교체하면 바로 판정을 거두고, �
 	expect(await readlink(pointer)).toBe(first);
 });
 
-it('다른 프로세스가 같은 입력의 실패판을 게시하면 기존 판정을 회수하고 실패 자리와 마지막 통과본을 유지한다', async (ctx) => {
-	const { dir, roots, cacheDir, dataDir, status, revisions } = await start(ctx);
+it.for(['compare', 'ready', 'font'])('다른 서버의 %s 실패를 덮지 않고 재시작·재검사 때 일시적 실패만 다시 시도한다', async (phase, ctx) => {
+	const { file, dir, roots, cacheDir, dataDir, status, revisions, restart } = await start(ctx);
 	const latest = join(dir, 'latest');
 	const passed = await realpath(latest);
 	const stored = JSON.parse(await readFile(join(latest, 'completion.json'), 'utf8'));
 	const url = new URL('../../src/slices/stage-build/bake-store.server.ts', import.meta.url);
 	const lastNotice = revisions.at(-1);
 	const other = spawnSync(process.execPath, ['--input-type=module', '-e', `
-		import { withBakeStaging } from '${url.href}';
+		import { restoreBake, withBakeStaging } from '${url.href}';
 		import { copyFile, readFile } from 'node:fs/promises';
 		import { join } from 'node:path';
 		const dir = ${JSON.stringify(passed)};
@@ -173,7 +178,7 @@ it('다른 프로세스가 같은 입력의 실패판을 게시하면 기존 판
 		const { comparison } = verdict;
 		comparison.ok = false;
 		comparison.failures = [{
-			format: 'folder', stop: 0, segmentId: segmentIds[0], phase: 'compare',
+			format: 'folder', stop: 0, segmentId: segmentIds[0], phase: ${JSON.stringify(phase)},
 			message: '화면 차이', pixels: 1, channel: 255, evidence: null
 		}];
 		const input = {
@@ -185,6 +190,8 @@ it('다른 프로세스가 같은 입력의 실패판을 게시하면 기존 판
 			return { htmlHash, zipHash, verdict };
 		}, () => true);
 		if (!result) throw new Error('게시하지 못했다');
+		const restored = await restoreBake(input);
+		if (restored?.verdict.comparison.failures[0]?.phase !== ${JSON.stringify(phase)}) throw new Error('실패 기록을 읽지 못했다');
 	`], { encoding: 'utf8', timeout: 10_000 });
 	expect(other.status, other.stderr).toBe(0);
 	const failed = await realpath(latest);
@@ -193,4 +200,17 @@ it('다른 프로세스가 같은 입력의 실패판을 게시하면 기존 판
 	await expect.poll(status, wait).toEqual({ input: stored.inputHash, state: 'failed', different: [1] });
 	expect(await realpath(latest)).toBe(failed);
 	expect(await realpath(join(dir, 'last-passed'))).toBe(passed);
+	if (phase === 'font') {
+		await writeFile(file, deck('A'));
+		expect((await status())?.state).toBe('checking');
+	} else await restart();
+	await expect.poll(async () => (await status())?.state, wait).not.toBe('checking');
+	if (phase === 'compare') {
+		expect(await status()).toEqual({ input: stored.inputHash, state: 'failed', different: [1] });
+		expect(await realpath(latest)).toBe(failed);
+	} else {
+		expect(await status()).toEqual({ input: stored.inputHash, state: 'ready', different: [] });
+		expect(await realpath(latest)).not.toBe(failed);
+		expect(await realpath(latest)).toBe(await realpath(join(dir, 'last-passed')));
+	}
 });

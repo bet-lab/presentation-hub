@@ -43,9 +43,11 @@ export function bakeStatus(record: BakeCompletionJson): BakeStatusJson {
 /**
  * 대기 중, 사본 작성 중, 대조 중, 큰 파일을 다시 해시하는 동안에도 입력은 바뀔 수 있다.
  * confirm은 매번 현재 덱과 실제 매체를 다시 대조하고, 일치하면 그때의 세대 id를 돌려준다.
+ * observedPublication은 보관본 변경 알림으로 들어온 판이다. 그 판 자체의 실패로 두 허브가 서로 재시작하지 않는다.
  */
 export async function publishLive(
-	o: PublishOptions, job: BakeJob, source: LiveInput, confirm: () => Promise<string | null>, unchanged: () => boolean
+	o: PublishOptions, job: BakeJob, source: LiveInput, confirm: () => Promise<string | null>, unchanged: () => boolean,
+	observedPublication?: string
 ): Promise<{ bake: BakeStatusJson; stamp: string } | 'busy' | 'changed' | 'rebuild' | null> {
 	const { hubRoot, contentRoot, cacheDir, cachePath, dataDir, verifier } = o;
 	const { id, signal } = job;
@@ -63,7 +65,11 @@ export async function publishLive(
 	};
 	const restored = await restoreBake(input);
 	let retry: 'busy' | 'rebuild' | undefined;
-	const result = restored ?? await withBakeStaging(input, async (stagingDir) => {
+	// 재시작·입력 재검사 때는 환경에 따라 달라질 실패만 다시 시도한다. 보존한 기록 자체는 유효하다.
+	const transient = restored?.verdict.comparison.failures.some(({ phase }) =>
+		phase === 'open' || phase === 'ready' || phase === 'request' || phase === 'font' || phase === 'media' || phase === 'capture');
+	const reusable = transient && observedPublication !== stamp ? null : restored;
+	const result = reusable ?? await withBakeStaging(input, async (stagingDir) => {
 		const start = await confirm();
 		if (!start || !job.isCurrent()) return null;
 		const built = await runAutoBake({ ...roots, cacheDir: cachePath, stagingDir, id }, signal);

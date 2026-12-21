@@ -94,6 +94,9 @@ export function createLiveBakes(o: Options) {
 		const { id } = job;
 		const entry = entries.get(id);
 		if (!entry) return;
+		// 보관본 알림에서 온 작업은 다른 서버가 이미 낸 실패를 읽기만 한다.
+		const observedPublication = entry.publication;
+		delete entry.publication;
 		const homes = entry.source.media.length ? await o.objectHomes() : [];
 		const media = () => mediaStamp(contentRoot, homes, entry.source.media);
 		const before = media();
@@ -107,7 +110,7 @@ export function createLiveBakes(o: Options) {
 			return unchanged() && read?.state === 'checking' && read.input === entry.source.input
 				? current.lastBuild.generation : null;
 		};
-		const result = await publishLive(o, job, entry.source, confirm, unchanged);
+		const result = await publishLive(o, job, entry.source, confirm, unchanged, observedPublication);
 		if (!job.isCurrent() || !result || entries.get(id) !== entry) return;
 		if (result === 'busy') return result;
 		if (result === 'changed' || result === 'rebuild') {
@@ -170,7 +173,13 @@ export function createLiveBakes(o: Options) {
 	/** 열린 화면에도 저장소 변경을 알린다. 값이 달라진 덱만 판정을 거두고 큐에서 파일 해시까지 다시 본다. */
 	function checkPublications(): void {
 		for (const [id, entry] of entries) {
-			if (entry.publication !== undefined && entry.publication !== publicationStamp(o, id)) void refresh(id);
+			if (entry.publication === undefined || o.skipBake) continue;
+			const stamp = publicationStamp(o, id);
+			if (entry.publication === stamp) continue;
+			entry.publication = stamp;
+			entry.status = checking(entry.source.input);
+			queue.invalidate(id);
+			changed();
 		}
 	}
 	const publications = setInterval(checkPublications, 250);
