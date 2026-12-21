@@ -39,7 +39,8 @@ async function pendingRecord(root: string): Promise<boolean> {
 	if (!marker) return false;
 	if (!marker.isFile() && !marker.isDirectory()) return true;
 	const gitDir = await gitText(root, ['rev-parse', '--absolute-git-dir']);
-	return lstatSync(join(gitDir, 'hub-write.json'), { throwIfNoEntry: false }) !== undefined;
+	// 버리기는 브랜치를 옮기지 않아 복구 폴더만 남을 수 있다. 깨진 링크도 중단 흔적으로 본다.
+	return ['hub-write.json', 'hub-restore'].some((name) => lstatSync(join(gitDir, name), { throwIfNoEntry: false }));
 }
 
 /** 오류 코드에도 사용자 경로나 다른 값이 들어올 수 있다. 운영 로그에는 고정한 분류만 남긴다. */
@@ -74,7 +75,7 @@ export function createWriteService(roots: Roots, ports: WritePorts, options: Opt
 		const writer = await prepareWriter({ hubRoot: roots.hubRoot, contentRoot: roots.contentRoot }, ports, mode);
 		if ('message' in writer) {
 			disabledMessage = explainReadOnly(writer.message);
-			if (await pendingRecord(roots.contentRoot)) return undefined;
+			if (mode === 'inspect' || await pendingRecord(roots.contentRoot)) return undefined;
 			return null;
 		}
 		const tx = await openWriteTransaction(writer);
@@ -110,7 +111,8 @@ export function createWriteService(roots: Roots, ports: WritePorts, options: Opt
 	/** 시작 때 읽기 전용이었던 서버는 요청을 받아 훅을 설치하거나 복구를 시도하지 않는다. */
 	const write = async (apply: (tx: WriteTransaction, recovery: WriteReport) => Promise<Response>) => {
 		const tx = await startup;
-		if (!tx) return readOnly();
+		if (tx === undefined) return uncertain();
+		if (tx === null) return readOnly();
 		return inWriteQueue(async () => {
 			try {
 				// 시작 때 고정한 핸들이 복구에 앞서 권한을 다시 검사한다. 요청으로는 훅을 설치하지 않는다.
@@ -121,7 +123,7 @@ export function createWriteService(roots: Roots, ports: WritePorts, options: Opt
 				const reason = writerRefusal(cause);
 				if (!reason) throw cause;
 				const message = explainReadOnly(reason);
-				// 이미 브랜치를 옮겼을 수도 있다. 미완료 기록을 둔 채 단순 거절로 답하지 않는다.
+				// 이미 브랜치를 옮겼거나 버리기 도중 원문을 확보했을 수 있다.
 				return await pendingRecord(roots.contentRoot) ? uncertain() : refused(403, message);
 			} finally {
 				reader.invalidate();
