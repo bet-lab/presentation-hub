@@ -31,6 +31,7 @@
 		"@sveltejs/vite-plugin-svelte": "^7.3.3",
 		"acorn": "8.19.2",
 		"fflate": "0.8.4",
+		"parse5": "8.1.1",
 		"pdfjs-dist": "6.5.438",
 		"playwright": "^1.65.2",
 		"postcss": "8.5.35",
