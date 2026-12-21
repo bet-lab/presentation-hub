@@ -129,19 +129,24 @@ async function deckDocument(o: DeckDocumentInput & { mode: PlayerModeJson; captu
 	if (generation === null) return plainText(503, noGenerationText(o.generations.lastBuild));
 	// 카드와 발표는 원래의 테마 대체 동작을 지킨다. 캡처는 검사를 통과한 테마만 쓰고 덱 사본에만 반영한다.
 	if (o.captureThemes !== undefined) {
-		// 덱을 거절해도 주소로 지정한 테마는 검사한다. 이때는 덱에서 읽을 기본값만 없다.
-		const theme = o.captureThemes[0] ?? (opened.ok ? opened.deck.theme : undefined);
-		if (o.captureThemes.length > 1 || theme === '') return plainText(400, '캡처할 테마 id를 하나만 지정한다');
-		if (theme !== undefined) {
-			const issue = captureThemeIssue(generation, theme);
-			if (issue !== null) return plainText(400, issue);
-			if (opened.ok) opened = { ...opened, deck: { ...opened.deck, theme } };
-		}
+		const selected = withCaptureTheme(generation, opened, o.captureThemes);
+		if ('issue' in selected) return plainText(400, selected.issue);
+		opened = selected;
 	}
 	const presenter = o.mode === 'present' ? o.presenter : undefined;
 	const html = await playerDocument({ generation, mode: o.mode, opened, derived: o.derived, ...(presenter === undefined ? {} : { presenter }) });
 	// 발표 문서의 탭은 덱의 제목을 보인다. 덱 카드의 문서는 탭에 뜨지 않는다
 	return htmlResponse(o.mode === 'present' && opened.ok ? withTitle(html, opened.deck.title) : html);
+}
+
+/** 없는 덱은 호출부가 먼저 걸러낸다. 거절된 덱도 주소로 지정한 테마는 검사한다. */
+export function withCaptureTheme(generation: BuiltGenerationJson, opened: OpenedDeckJson, themes: readonly string[]): OpenedDeckJson | { issue: string } {
+	const theme = themes[0] ?? (opened.ok ? opened.deck.theme : undefined);
+	if (themes.length > 1 || theme === '') return { issue: '캡처할 테마 id를 하나만 지정한다' };
+	if (theme === undefined) return opened;
+	const issue = captureThemeIssue(generation, theme);
+	if (issue !== null) return { issue };
+	return opened.ok ? { ...opened, deck: { ...opened.deck, theme } } : opened;
 }
 
 export function captureThemeIssue(generation: BuiltGenerationJson, theme: string): string | null {

@@ -46,7 +46,7 @@ const read = async (path: string) => {
 	const bytes = Buffer.from(await response.arrayBuffer());
 	expect(response.status, hub.output() + bytes.subarray(0, 120).toString()).toBe(200);
 	expect(response.headers.get('content-type')).toBe('image/png');
-	expect(response.headers.get('cache-control')).toContain('no-cache');
+	expect(response.headers.get('cache-control')).toBe('private, no-cache');
 	const png = PNG.sync.read(bytes);
 	return {
 		tag: response.headers.get('etag') ?? '', cache: response.headers.get('x-thumbnail-cache'), engine: response.headers.get('x-thumbnail-engine'),
@@ -91,8 +91,17 @@ test('두 덱의 모든 자리와 작업 공간을 따로 찍고 같은 자리�
 		}
 		expect((await get('/decks/' + id + '/thumbnails/' + count)).status).toBe(404);
 	}
-	expect((await read('/w/draft' + path)).pixels).not.toBe(first.pixels);
-	expect((await read('/w/draft/scenes/sample-card/thumbnail')).pixels).not.toBe((await read('/scenes/sample-card/thumbnail')).pixels);
+	for (const live of [path, '/scenes/sample-card/thumbnail']) {
+		const workspace = '/w/draft' + live;
+		const picture = await read(workspace);
+		expect(picture.pixels).not.toBe((await read(live)).pixels);
+		const cached = await get(workspace, { 'if-none-match': picture.tag });
+		expect(cached.status).toBe(304);
+		expect(cached.headers.get('cache-control')).toBe('private, no-cache');
+		expect(cached.headers.get('etag')).toBe(picture.tag);
+		expect(cached.headers.get('x-thumbnail-cache')).toBe('hit');
+		expect((await cached.arrayBuffer()).byteLength).toBe(0);
+	}
 	expect((await get('/w/no/decks/demo/thumbnails/0')).status).toBe(404);
 	expect((await get('/scenes/nothing/thumbnail')).status).toBe(404);
 	expect((await get('/decks/broken/thumbnails/0')).status).toBe(422);

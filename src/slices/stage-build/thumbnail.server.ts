@@ -2,7 +2,7 @@ import { createHash } from 'node:crypto';
 import { deckIsMissing, isJsonValue, readOpenedDeck, readSceneMetaJson, type DerivedMediaJson, type GenerationsJson, type OpenedDeckJson } from './generation.wire.ts';
 import type { ExpandThumbnail, PreviewDeck } from './ports.ts';
 import type { JsonValue } from './generation.values.ts';
-import { captureThemeIssue, playerDocument } from './serve.server.ts';
+import { playerDocument, withCaptureTheme } from './serve.server.ts';
 
 export type ThumbnailSourceJson = {
 	generation: string;
@@ -39,9 +39,9 @@ export async function thumbnailSource(
 	if (versions.length > 1) return invalid(400, '세대는 하나만 지정합니다.');
 	if (versions.length && versions[0] !== manifest.id) return invalid(409, '세대가 바뀌었습니다.');
 	const themes = query.getAll('theme');
-	if (themes.length > 1 || ('scene' in target && themes.length)) return invalid(400, '덱에만 테마 하나를 지정합니다.');
+	if ('scene' in target && themes.length) return invalid(400, '덱에만 테마 하나를 지정합니다.');
 	let index = 0;
-	let opened: OpenedDeckJson;
+	let sourceDeck: OpenedDeckJson;
 	let derived: DerivedMediaJson = [];
 	if ('deck' in target) {
 		index = Number(target.stop);
@@ -49,8 +49,9 @@ export async function thumbnailSource(
 		const source = await ports.open(target.deck);
 		const read = readOpenedDeck(source.opened);
 		if (read === null) throw new Error('덱을 연 결과의 꼴이 맞지 않다');
-		if (!read.ok) return invalid(deckIsMissing(read) ? 404 : 422, read.errors.map((e) => e.message).join('\n'));
-		opened = { ...read, deck: { ...read.deck, theme: themes[0] ?? read.deck.theme } };
+		const missing = deckIsMissing(read);
+		if (missing !== null) return invalid(404, missing.map((e) => e.message).join('\n'));
+		sourceDeck = read;
 		derived = source.derived;
 	} else {
 		const item = Object.hasOwn(manifest.scenes, target.scene) ? manifest.scenes[target.scene] : undefined;
@@ -59,11 +60,12 @@ export async function thumbnailSource(
 		if (!meta) throw new Error('장면 메타의 꼴이 맞지 않다');
 		const preview = item.preview;
 		if (!isJsonValue(preview)) throw new Error('장면 미리보기가 JSON 값이 아니다');
-		opened = { ok: true, deck: ports.preview(meta.id, meta.version, preview), warnings: [] };
+		sourceDeck = { ok: true, deck: ports.preview(meta.id, meta.version, preview), warnings: [] };
 	}
+	const opened = withCaptureTheme(generation, sourceDeck, themes);
+	if ('issue' in opened) return invalid(400, opened.issue);
+	if (!opened.ok) return invalid(422, opened.errors.map((e) => e.message).join('\n'));
 	const { deck } = opened;
-	const issue = captureThemeIssue(generation, deck.theme);
-	if (issue !== null) return invalid(400, issue);
 	if (!isJsonValue(deck)) throw new Error('덱이 JSON 값이 아니다');
 	const timeline = ports.expand(deck);
 	if ('errors' in timeline) return invalid(422, timeline.errors.map((e) => e.message).join('\n'));
