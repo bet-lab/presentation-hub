@@ -27,16 +27,26 @@ export type BakeStatusJson = {
 	input: string;
 	state: 'checking' | 'ready' | 'failed' | 'placeholder' | 'empty';
 	different: number[];
+	unchecked?: number[];
 };
 
 /** 화면에는 내부 실패 글·경로·비교 수치가 가지 않는다. 한 자리가 두 형식에서 달라도 번호는 하나다. */
 export function bakeStatus(record: BakeCompletionJson): BakeStatusJson {
 	const { inputHash: input, verdict: { hasPlaceholder, comparison } } = record;
-	const numbers = new Set<number>();
-	for (const { stop } of comparison.failures) if (stop !== null) numbers.add(stop + 1);
+	const different = new Set<number>();
+	const unchecked = new Set<number>();
+	for (const { stop, phase } of comparison.failures) {
+		if (stop === null) continue;
+		if (phase === 'compare' || phase === 'repaint') different.add(stop + 1);
+		else unchecked.add(stop + 1);
+	}
+	// 한 형식에서 이미 차이를 확인했으면 같은 번호를 미확인으로도 표시하지 않는다.
+	for (const number of different) unchecked.delete(number);
+	const sorted = (numbers: Set<number>) => [...numbers].sort((a, b) => a - b);
 	return {
 		input, state: !comparison.ok ? 'failed' : hasPlaceholder ? 'placeholder' : 'ready',
-		different: [...numbers].sort((a, b) => a - b)
+		different: sorted(different),
+		...(unchecked.size ? { unchecked: sorted(unchecked) } : {})
 	};
 }
 

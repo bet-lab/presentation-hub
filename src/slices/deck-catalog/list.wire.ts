@@ -6,11 +6,12 @@ import type { DeckQuery } from './list-view.values.ts';
 /** 덱에서 찾은 것 하나. deck.wire.ts 의 DeckIssueJson 과 같은 꼴이다 */
 type ListedIssueJson = { rule: string; path: string; message: string };
 
-/** 라이브에서만 오는 굽기 판정. 다른 자리 번호는 1부터 센다. */
+/** 라이브에서만 오는 굽기 판정. 차이와 촬영 실패 번호는 1부터 센다. */
 export type DeckBakeJson = {
 	input: string;
 	state: 'checking' | 'ready' | 'failed' | 'placeholder' | 'empty';
 	different: number[];
+	unchecked?: number[];
 };
 
 /**
@@ -25,14 +26,20 @@ export type DeckListJson = {
 };
 
 const IssueShape = v.object({ rule: v.string(), path: v.string(), message: v.string() });
-const BakeShape = v.object({
+const StopNumbers = v.pipe(
+	v.array(v.pipe(v.number(), v.safeInteger(), v.minValue(1))),
+	v.check((numbers) => numbers.every((n, i) => n > (numbers[i - 1] ?? 0)))
+);
+const BakeShape = v.pipe(v.object({
 	input: v.string(),
 	state: v.picklist(['checking', 'ready', 'failed', 'placeholder', 'empty']),
-	different: v.pipe(
-		v.array(v.pipe(v.number(), v.safeInteger(), v.minValue(1))),
-		v.check((numbers) => numbers.every((n, i) => n > (numbers[i - 1] ?? 0)))
-	)
-});
+	different: StopNumbers,
+	unchecked: v.optional(StopNumbers)
+}), v.check(({ state, different, unchecked }) => {
+	if (!unchecked?.length) return true;
+	const known = new Set(different);
+	return state === 'failed' && unchecked.every((n) => !known.has(n));
+}));
 const ListShape = v.object({
 	generation: v.optional(v.nullable(v.string())),
 	revision: v.optional(v.string()),
