@@ -28,7 +28,10 @@ async function mockEvents(page: Page): Promise<void> {
 				window.addEventListener('notify-decks', this.send);
 			}
 			send = (event: Event): void => {
-				if (event instanceof CustomEvent) this.dispatchEvent(new MessageEvent('decks', { data: JSON.stringify(event.detail) }));
+				if (!(event instanceof CustomEvent)) return;
+				const { generation, revision } = event.detail;
+				if (generation) this.dispatchEvent(new MessageEvent('build', { data: JSON.stringify({ ok: true, generation }) }));
+				if (revision !== undefined) this.dispatchEvent(new MessageEvent('decks', { data: JSON.stringify({ revision }) }));
 			};
 			close(): void {
 				window.removeEventListener('notify-decks', this.send);
@@ -38,8 +41,8 @@ async function mockEvents(page: Page): Promise<void> {
 	});
 }
 
-const notify = (page: Page, revision: string) =>
-	page.evaluate((revision) => window.dispatchEvent(new CustomEvent('notify-decks', { detail: { revision } })), revision);
+const notify = (page: Page, revision: string | undefined, generation?: string) =>
+	page.evaluate((detail) => window.dispatchEvent(new CustomEvent('notify-decks', { detail })), { revision, generation });
 
 test('같은 세대의 판정과 입력을 따로 반영하고 늦은 목록은 버린다', async ({ page }) => {
 	await mockEvents(page);
@@ -174,4 +177,48 @@ test('접속 인사로 라이브 뼈대의 높이를 맞추고 같은 판은 한
 			await page.unroute('**/decks.json');
 		}
 	}
+});
+
+test('앞 세대의 목록이 늦어도 돌아온 세대의 목록은 한 번만 청하고 재접속과 별도 판을 구분한다', async ({ page }) => {
+	await mockEvents(page);
+	const release = Promise.withResolvers<void>();
+	const held = Promise.withResolvers<void>();
+	const asked: string[] = [];
+	let data = list('a', deck('demo', 'checking'));
+	await page.route('**/decks.json', async (route) => {
+		const json = data;
+		asked.push(json.revision);
+		if (json.revision === 'b') {
+			held.resolve();
+			await release.promise;
+		}
+		await route.fulfill({ json });
+	});
+	await page.goto('/decks?view=table');
+	const status = page.locator('[data-deck-id="demo"] [data-bake]');
+	await expect(status).toHaveAttribute('data-bake', 'checking');
+	const original = await page.getByTestId('deck-list').getAttribute('data-generation');
+	if (!original) throw new Error('첫 세대가 없다');
+	await notify(page, 'a', original);
+	try {
+		data = { ...list('b', deck('demo', 'empty')), generation: 'other' };
+		const firstLayout = page.waitForResponse('**/__data.json*');
+		// build 직후 연결이 끊겨 b의 decks 알림은 못 받았다. 다음 접속은 원래 세대와 새 판 c를 알린다.
+		await notify(page, undefined, 'other');
+		await held.promise;
+		await firstLayout;
+
+		// 첫 요청을 풀기 전에 두 번째 세대의 목록과 레이아웃이 모두 도착해야 한다.
+		data = { ...list('c', deck('demo', 'ready')), generation: original };
+		const nextLayout = page.waitForResponse('**/__data.json*');
+		await notify(page, 'c', original);
+		await Promise.all([nextLayout, expect(status).toHaveAttribute('data-bake', 'ready')]);
+	} finally {
+		release.resolve();
+	}
+	await notify(page, 'c', original);
+	data = { ...list('d', deck('demo', 'failed')), generation: original };
+	await notify(page, 'd');
+	await expect(status).toHaveAttribute('data-bake', 'failed');
+	expect(asked).toEqual(['a', 'b', 'c', 'd']);
 });
