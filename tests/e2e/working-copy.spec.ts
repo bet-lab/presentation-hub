@@ -203,6 +203,13 @@ test('catchup의 텍스트·삭제·바이너리 충돌은 abort로 복원되고
 	expect(await site.command(draft.root, 0, 'status')).toContain('저장됨 · HEAD ' + merged);
 	await site.cleanAt(site.root, advanced);
 	expect(await readFile(join(site.root, DECK_FILE), 'utf8')).toBe(theirDeck);
-	await present(page, retaken.url + previewDeck, '실험 쪽 표지');
+	const reopened = retaken.url + previewDeck;
+	// 재개한 감시의 첫 빌드가 공개 발표 주소에 응답할 때까지 기다린다.
+	await expect.poll(async () => {
+		const response = await fetch(reopened, { signal: AbortSignal.timeout(5_000) });
+		await response.body?.cancel();
+		return response.status;
+	}, { timeout: 15_000 }).toBe(200);
+	await present(page, reopened, '실험 쪽 표지');
 	await page.screenshot({ path: info.outputPath('experiment-resolved.png') });
 });
