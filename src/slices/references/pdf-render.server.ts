@@ -1,6 +1,6 @@
 import { fileURLToPath } from 'node:url';
 import { dirname, join, sep } from 'node:path';
-import { AnnotationMode, getDocument, type PDFDocumentProxy, type PDFPageProxy, type PageViewport } from 'pdfjs-dist/legacy/build/pdf.mjs';
+import { AnnotationMode, getDocument, PDFWorker, type PDFDocumentProxy, type PDFPageProxy, type PageViewport } from 'pdfjs-dist/legacy/build/pdf.mjs';
 import { operators } from './pdf-operators.server.ts';
 import type { ExtractedPdf, PdfPage } from './pdf.server.ts';
 
@@ -28,9 +28,31 @@ async function render(doc: PDFDocumentProxy, page: PDFPageProxy, viewport: PageV
 	}
 }
 
+// PDF.js 6.5.438은 연산 스트림이 실패해도 getOperatorList를 빈 목록으로 먼저 완료할 수 있다.
+// 정상적인 빈 쪽과 구별하려고 문서마다 전용 worker에서 StreamKind.ERROR도 확인한다.
+const STREAM_ERROR = 5;
+
 export async function readPages(data: Uint8Array): Promise<ExtractedPdf> {
+	const worker = new PDFWorker({ verbosity: 0 });
+	const listener = new AbortController();
+	try {
+		await worker.promise;
+		let failed = false;
+		worker.port.addEventListener('message', ({ data }: MessageEvent<unknown>) => {
+			if (data && typeof data === 'object' && 'stream' in data && data.stream === STREAM_ERROR) failed = true;
+		}, { signal: listener.signal });
+		return await readDocument(data, worker, (page) => {
+			if (failed) throw new Error(`PDF ${page}쪽의 그림이나 그리기 명령을 읽지 못했습니다.`);
+		});
+	} finally {
+		listener.abort();
+		worker.destroy();
+	}
+}
+
+async function readDocument(data: Uint8Array, worker: PDFWorker, checkStream: (page: number) => void): Promise<ExtractedPdf> {
 	const task = getDocument({
-		data, verbosity: 0, stopAtErrors: true, maxImageSize: 25_000_000,
+		data, worker, verbosity: 0, stopAtErrors: true, maxImageSize: 25_000_000,
 		disableFontFace: true, useSystemFonts: false, fontExtraProperties: true, useWorkerFetch: false,
 		standardFontDataUrl: join(ROOT, 'standard_fonts') + sep, cMapUrl: join(ROOT, 'cmaps') + sep, cMapPacked: true,
 		wasmUrl: join(ROOT, 'wasm') + sep, iccUrl: join(ROOT, 'iccs') + sep
@@ -52,9 +74,11 @@ export async function readPages(data: Uint8Array): Promise<ExtractedPdf> {
 					throw new Error(`PDF ${number}쪽 크기가 허용 범위를 벗어났습니다.`);
 				}
 				const content = await operators(page, viewport, visible);
+				checkStream(number);
 				jsonBytes += Buffer.byteLength(JSON.stringify(content)) + (number === 1 ? 0 : 1);
 				if (jsonBytes > 64 * MiB) throw new Error('PDF 추출 JSON이 64 MiB를 넘습니다.');
 				const png = await render(doc, page, viewport);
+				checkStream(number);
 				pngBytes += png.byteLength;
 				if (pngBytes > 160 * MiB) throw new Error('PDF 쪽 그림의 합계가 160 MiB를 넘습니다.');
 				pages.push(content);
