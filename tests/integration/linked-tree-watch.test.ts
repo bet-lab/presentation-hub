@@ -271,6 +271,23 @@ it('테마 파일을 지우는 훑기는 테마 뿌리 전체나 편집 문서�
 	expect(changes).toEqual(['themes/_base/theme.json']);
 });
 
+it('공유 폴더의 한 파일을 빼고 넣어도 형제 파일에 연결된 테마는 그대로 둔다', async () => {
+	const shared = 'content/themes/_shared';
+	const { path, observe, changes, put } = await fixture('poll', false, (at) => {
+		mkdirSync(at(shared));
+		mkdirSync(at('content/themes/other'));
+		writeFileSync(at(shared + '/first.css'), 'first');
+		writeFileSync(at(shared + '/second.css'), 'second');
+		unlinkSync(at('content/themes/_base/theme.css'));
+		symlinkSync('../_shared/first.css', at('content/themes/_base/theme.css'));
+		symlinkSync('../_shared/second.css', at('content/themes/other/theme.css'));
+	});
+	await observe('themes/ink', () => unlinkSync(path(shared + '/first.css')));
+	expect(changes).not.toContain('themes/other/theme.css');
+	await observe('themes/ink', () => put(shared + '/first.css', 'again'));
+	expect(changes).not.toContain('themes/other/theme.css');
+});
+
 it.each(['native', 'poll'] as const)('%s 테마 밖 중간 링크만 바꿔도 연결된 폴더와 파일의 교체·삭제·복구를 알린다', async (mode) => {
 	const css = 'content/themes/_base/theme.css';
 	const bridge = 'style.css';
