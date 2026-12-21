@@ -17,6 +17,7 @@ import { expandDeck } from '../../slices/timeline/index.ts';
 import { deckSourcePaths, listDecks, openDeck, segmentMediaUses, type DeckListJson } from '../../slices/deck-catalog/index.server.ts';
 import { bakeCandidates, mediaSourcePaths, objectHomes, openMediaShelf, type MediaShelf } from '../../slices/media/index.server.ts';
 import {
+	buildErrors,
 	cardDocument,
 	deckCaptureDocument,
 	createGenerationPool,
@@ -218,12 +219,7 @@ export function compose(env: NodeJS.ProcessEnv, building = false): HubApp {
 			builds: {
 				pause: pool.pause,
 				resume: pool.resume,
-				errors: async (name) => {
-					if (!await gate.open(name)) return ['작업 공간을 열지 못했습니다.'];
-					const { lastBuild } = await pool.current({ name });
-					if (!lastBuild) return [];
-					return (lastBuild.ok ? lastBuild.themeErrors : lastBuild.errors).map((issue) => issue.message);
-				}
+				errors: async (name) => buildErrors((await openWorkspace(name)).generations)
 			}
 		},
 		landing: {

@@ -634,6 +634,12 @@ export function buildEventOf(reply: BuildJson): BuildEventJson {
 		: { ok: false, errors: reply.errors };
 }
 
+/** 파일을 고치는 쪽에는 실패한 빌드 또는 성공한 세대에서 거절한 테마의 진단을 보여 준다. */
+export function buildErrors({ lastBuild }: GenerationsJson): string[] {
+	if (!lastBuild) return [];
+	return (lastBuild.ok ? lastBuild.themeErrors : lastBuild.errors).map((issue) => issue.message);
+}
+
 export function stageScreen(current: GenerationsJson): StageScreenJson {
 	const generation = current.generation;
 	if (generation === null) return { generation: null, lastBuild: current.lastBuild };

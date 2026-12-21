@@ -127,7 +127,7 @@ export function createExperimentService(hubRoot: string, writer: WriterPorts, po
 
 	async function status(tree: ManagedExperiment, report: CatchupReport | null, build: boolean) {
 		const { name, root, branch, owner } = tree;
-		const errors = build ? await ports.builds.errors(name) : [];
+		const errors = build ? await ports.builds.errors(name).catch(() => ['작업 공간을 열지 못했습니다.']) : [];
 		// 파일 편집자의 미저장 변경은 진단만 한다. 일반 복구로 인덱스나 파일을 덮지 않는다.
 		const current = await (await openWriteTransaction(tree)).inspect();
 		return reply({

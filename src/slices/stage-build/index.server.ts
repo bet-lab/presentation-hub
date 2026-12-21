@@ -14,7 +14,7 @@ export { contentLinkMain } from './content-link.server.ts';
 export { embedTestPage, type OpenDeck } from './embed-page.server.ts';
 export { createGenerationPool, type GenerationPool } from './generation-pool.server.ts';
 export type { ManifestJson } from './generation.values.ts';
-export { buildNotice, generationSummary, greeting, sceneMetasOf, stageScreen } from './generation.wire.ts';
+export { buildErrors, buildNotice, generationSummary, greeting, sceneMetasOf, stageScreen } from './generation.wire.ts';
 export type {
 	BuildErrorJson,
 	BuildEventJson,
