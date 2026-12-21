@@ -245,7 +245,7 @@ it('삭제한 파일을 되살리는 마지막 순간 같은 자리에 생긴 �
 	expect(read('a')).toBe('unseen');
 });
 
-it.each(['discard', 'moved', 'file', 'index'])('%s 중 훅 권한이 사라지면 파일 변경이나 기록 삭제를 시작하지 않는다', async (point) => {
+it.each(['discard', 'discard-final', 'moved', 'file', 'index'])('%s 중 훅 권한이 사라지면 파일 변경이나 기록 삭제를 시작하지 않는다', async (point) => {
 	const hub = await fixture();
 	const { dir, git, gitDir, file, read, journal, pending } = await fixture();
 	const target = await prepareWriter({ hubRoot: hub.dir, contentRoot: dir }, { readCheckout });
@@ -254,13 +254,16 @@ it.each(['discard', 'moved', 'file', 'index'])('%s 중 훅 권한이 사라지�
 	const revoke = () => chmodSync(hook, 0o600);
 	const tx = await openWriteTransaction(target, async (step) => { if (step === point) revoke(); });
 	const expected = git('rev-parse', 'HEAD');
-	if (point === 'discard') {
+	if (point.startsWith('discard')) {
 		writeFileSync(file('a'), 'reviewed');
 		const { changes } = await tx.inspect();
 		const trace = tracingChannel<{ options: { file: string; args: string[] } }>('child_process.spawn');
+		let prepared = false;
 		const sub = {
 			start({ options }: { options: { file: string; args: string[] } }) {
-				if (options.file === 'git' && options.args.includes('cat-file') && options.args.includes('blob')) revoke();
+				if (options.file !== 'git') return;
+				if (options.args.includes('cat-file') && options.args.includes('blob')) prepared = true;
+				if (prepared && (point === 'discard' || options.args.includes('--others'))) revoke();
 			}
 		};
 		trace.subscribe(sub);

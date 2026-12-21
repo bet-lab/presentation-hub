@@ -6,7 +6,7 @@ import {
 import { join } from 'node:path';
 import * as v from 'valibot';
 import { checkAnchor, type Checkout } from './checkout.server.ts';
-import { recheckWriter } from './writer-guard.server.ts';
+import { confirmWriter, recheckWriter } from './writer-guard.server.ts';
 import { ownerGone } from './index-lock.server.ts';
 import { blobName, type Tree } from './objects.server.ts';
 import { distinctPaths, locate, regularFile } from './worktree.server.ts';
@@ -234,6 +234,7 @@ export async function replaceBatch(
 		renameSync(dir, folder(site));
 		active = true;
 		for (const [i, entry] of plan.files.entries()) {
+			confirmWriter(site);
 			if (directory(folder(site)) !== plan.directory || !replace(site, entry, i, changes[i].change)) return false;
 			if (progress) await progress(entry.path);
 		}
@@ -254,6 +255,7 @@ export async function replaceBatch(
 		if (active && pendingRestore(site)) {
 			// 쓰기 권한까지 잃었다면 되돌리기도 권한을 회복한 뒤의 복구에 맡긴다.
 			await recheckWriter(site);
+			confirmWriter(site);
 			rollback(site, tree, plan);
 		} else if (stat(dir)) retire(site, dir, plan);
 	}

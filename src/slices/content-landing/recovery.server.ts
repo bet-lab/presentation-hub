@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import { gitBytes, withTemporaryIndex } from '../../platform/git.server.ts';
 import { readHead, type Checkout } from './checkout.server.ts';
 import { advances, blob, difference, readIndex, treeOf, type Tree } from './objects.server.ts';
-import { recheckWriter } from './writer-guard.server.ts';
+import { confirmWriter, recheckWriter } from './writer-guard.server.ts';
 import { decideRecovery } from './recovery.decide.ts';
 import { indexSnapshot, installIndex, reclaimIndexLock, sameIndex, withIndexLock } from './index-lock.server.ts';
 import { pendingRestore, replaceBatch, resumeRestore } from './restore-batch.server.ts';
@@ -104,13 +104,14 @@ async function restore(
 		if (!await stillCurrent(site, head, record)) return false;
 		const disk = await compareDisk(site, tree, other);
 		if (!disk || !sameIndex(site, index) || !sameRecord(site, record)) return false;
+		confirmWriter(site);
 		if (completed) return disk.different.length === 0;
 		return disk.different.length === changes.length && sameChanges(changes, disk.changes);
 	};
 	const raw = record instanceof WriteRecord ? encodeRecord(record) : null;
 	const afterFile = progress && (async (path: string) => {
 		await progress('file', path);
-		await recheckWriter(site);
+		confirmWriter(site);
 	});
 	return replaceBatch(site, head.text, raw, tree, pending, verify, afterFile);
 }
@@ -131,14 +132,16 @@ async function alignIndex(
 		await recheckWriter(site);
 		return withIndexLock(site, async (held) => {
 			if (!held() || !sameIndex(site, snapshot) || !await stillCurrent(site, head, record) ||
-				(await compareDisk(site, tree, other))?.different.length !== 0 ||
-				!installIndex(site, candidate, snapshot, held)) return false;
+				(await compareDisk(site, tree, other))?.different.length !== 0) return false;
+			confirmWriter(site);
+			if (!installIndex(site, candidate, snapshot, held)) return false;
 			await progress?.('index');
 			await recheckWriter(site);
 			const index = await readIndex(site);
 			if (!index || difference(tree, index).length ||
 				(await compareDisk(site, tree, other))?.different.length !== 0 ||
 				!await stillCurrent(site, head, record) || !held()) return false;
+			confirmWriter(site);
 			if (record instanceof WriteRecord) unlinkSync(journalFile(site));
 			return true;
 		});
@@ -180,8 +183,9 @@ export async function recover(site: Checkout, progress?: WriteProgress, expected
 		if (scope && foreignIndex(site, await readIndex(site), tree, other)) return report(head, 'journal');
 		const now = await compareDisk(site, tree, other);
 		if (!now || (scope && now.different.some((p) => !scope.has(p.text))) ||
-			!await stillCurrent(site, head, record) || !sameIndex(site, snapshot) ||
-			!resumeRestore(site, head.text, raw, tree, now.unknown, scope)) return report(head, 'journal');
+			!await stillCurrent(site, head, record) || !sameIndex(site, snapshot)) return report(head, 'journal');
+		confirmWriter(site);
+		if (!resumeRestore(site, head.text, raw, tree, now.unknown, scope)) return report(head, 'journal');
 	}
 	const disk = await compareDisk(site, tree, other);
 	if (!disk) return report(head, record instanceof WriteRecord ? 'journal' : 'external');
@@ -194,6 +198,7 @@ export async function recover(site: Checkout, progress?: WriteProgress, expected
 	if (!await stillCurrent(site, head, record) || !sameIndex(site, snapshot)) return report(head, 'conflict');
 	if (lstatSync(join(site.gitDir, 'index.lock'), { throwIfNoEntry: false })) {
 		await recheckWriter(site);
+		confirmWriter(site);
 		reclaimIndexLock(site);
 	}
 	if (action instanceof CheckIndex) {
@@ -214,6 +219,7 @@ export async function recover(site: Checkout, progress?: WriteProgress, expected
 			const now = await compareDisk(site, tree, other);
 			if (!now || !sameChanges(now.changes, disk.changes) || now.different.length !== disk.different.length ||
 				!await stillCurrent(site, head, record) || !sameIndex(site, snapshot) || !held()) return false;
+			confirmWriter(site);
 			unlinkSync(journalFile(site));
 			return true;
 		});
