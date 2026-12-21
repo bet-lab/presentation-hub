@@ -1,11 +1,14 @@
 /** 기록과 모든 차이를 먼저 판정한다. 바꿀 수 있는 파일은 판정한 목록 안에만 있다. */
 import { lstatSync, unlinkSync } from 'node:fs';
 import { join } from 'node:path';
-import { gitBytes } from '../../platform/git.server.ts';
-import { checkAnchor, readHead, type Checkout } from './checkout.server.ts';
+import { gitBytes, withTemporaryIndex } from '../../platform/git.server.ts';
+import { readHead, type Checkout } from './checkout.server.ts';
 import { advances, blob, difference, readIndex, treeOf, type Tree } from './objects.server.ts';
+import { confirmWriter, recheckWriter } from './writer-guard.server.ts';
 import { decideRecovery } from './recovery.decide.ts';
-import { compareDisk, publishFile, regularFile, restoreFile, sameChanges } from './worktree.server.ts';
+import { indexSnapshot, installIndex, reclaimIndexLock, sameIndex, withIndexLock } from './index-lock.server.ts';
+import { pendingRestore, replaceBatch, resumeRestore } from './restore-batch.server.ts';
+import { compareDisk, publishFile, regularFile, sameChanges } from './worktree.server.ts';
 import {
 	BrokenRecord, CancelWrite, CheckIndex, FinishWrite, NoRecord, PreserveRecord, ReviewChanges, WriteRecord,
 	type Journal
@@ -58,12 +61,12 @@ export function report(head: ObjectName, problem: WriteReport['problem'], paths:
 export async function inspect(site: Checkout): Promise<WriteInspection> {
 	const head = await readHead(site);
 	const record = journalAt(site);
-	if (!(record instanceof NoRecord)) return { ...report(head, 'journal'), changes: [] };
+	if (pendingRestore(site) || !(record instanceof NoRecord)) return { ...report(head, 'journal'), changes: [] };
 	const tree = await treeOf(site, head);
 	const disk = await compareDisk(site, tree);
 	if (!disk) return { ...report(head, 'external'), changes: [] };
 	const index = await readIndex(site);
-	if (!await stillCurrent(site, head, record)) return { ...report(head, 'conflict'), changes: [] };
+	if (!await stillCurrent(site, head, record) || pendingRestore(site)) return { ...report(head, 'conflict'), changes: [] };
 	const paths = disk.different.map((path) => path.text);
 	const changes = index && !difference(tree, index).length ? disk.changes : [];
 	return { ...report(head, paths.length ? 'external' : null, paths), changes };
@@ -84,22 +87,33 @@ async function endpoints(site: Checkout, head: ObjectName, record: WriteRecord):
 	}
 }
 
-/** 확인한 목록만 HEAD에 맞춘다. 버리기와 중단 복구가 동일한 마지막 비교를 거친다. */
+/** 복구할 blob 전체를 준비한 다음 판정한 목록과 인덱스, 기록을 모두 다시 검사한다. */
 async function restore(
-	site: Checkout, head: ObjectName, tree: Tree, record: WriteRecord | NoRecord,
-	changes: readonly FileChange[], progress?: WriteProgress
+	site: Checkout, head: ObjectName, tree: Tree, other: Tree, record: WriteRecord | NoRecord,
+	changes: readonly FileChange[], index: Buffer | null, progress?: WriteProgress
 ): Promise<boolean> {
+	if (!changes.length) return true;
 	const pending = [];
 	for (const change of changes) {
 		const entry = tree.get(change.path);
 		const target = entry ? { bytes: await blob(site, entry), mode: entry.mode } : null;
 		pending.push({ change, target });
 	}
-	for (const { change, target } of pending) {
-		if (!await stillCurrent(site, head, record) || !restoreFile(site, change, target)) return false;
-		await progress?.('file', change.path);
-	}
-	return true;
+	const verify = async (completed: boolean) => {
+		await recheckWriter(site);
+		if (!await stillCurrent(site, head, record)) return false;
+		const disk = await compareDisk(site, tree, other);
+		if (!disk || !sameIndex(site, index) || !sameRecord(site, record)) return false;
+		confirmWriter(site);
+		if (completed) return disk.different.length === 0;
+		return disk.different.length === changes.length && sameChanges(changes, disk.changes);
+	};
+	const raw = record instanceof WriteRecord ? encodeRecord(record) : null;
+	const afterFile = progress && (async (path: string) => {
+		await progress('file', path);
+		confirmWriter(site);
+	});
+	return replaceBatch(site, head.text, raw, tree, pending, verify, afterFile);
 }
 
 /** 사라진 인덱스는 재생성할 수 있다. 두 커밋에 없는 인덱스가 실제로 남았을 때만 막는다. */
@@ -108,16 +122,30 @@ function foreignIndex(site: Checkout, index: Tree | null, tree: Tree, other: Tre
 	return index === null || (difference(tree, index).length > 0 && difference(other, index).length > 0);
 }
 
-/** HEAD와 파일이 일치한 뒤에만 실제 인덱스를 교체한다. 실패하면 기록을 지우지 않는다. */
+/** 후보는 별도로 만든다. 실제 Git 잠금 안에서만 처음 본 인덱스를 교체하고 기록을 지운다. */
 async function alignIndex(
-	site: Checkout, head: ObjectName, tree: Tree, other: Tree, record: NoRecord | WriteRecord, progress?: WriteProgress
+	site: Checkout, head: ObjectName, tree: Tree, other: Tree, record: NoRecord | WriteRecord,
+	snapshot: Buffer | null, progress?: WriteProgress
 ): Promise<boolean> {
-	if (!await stillCurrent(site, head, record)) return false;
-	await gitBytes(site.root, ['read-tree', head.text]);
-	await progress?.('index');
-	const index = await readIndex(site);
-	return index !== null && !difference(tree, index).length && (await compareDisk(site, tree, other))?.different.length === 0 &&
-		await stillCurrent(site, head, record);
+	return withTemporaryIndex(site.gitDir, async (candidate) => {
+		await gitBytes(site.root, ['read-tree', head.text], { index: candidate });
+		await recheckWriter(site);
+		return withIndexLock(site, async (held) => {
+			if (!held() || !sameIndex(site, snapshot) || !await stillCurrent(site, head, record) ||
+				(await compareDisk(site, tree, other))?.different.length !== 0) return false;
+			confirmWriter(site);
+			if (!installIndex(site, candidate, snapshot, held)) return false;
+			await progress?.('index');
+			await recheckWriter(site);
+			const index = await readIndex(site);
+			if (!index || difference(tree, index).length ||
+				(await compareDisk(site, tree, other))?.different.length !== 0 ||
+				!await stillCurrent(site, head, record) || !held()) return false;
+			confirmWriter(site);
+			if (record instanceof WriteRecord) unlinkSync(journalFile(site));
+			return true;
+		});
+	});
 }
 
 /** 명시적으로 확인받은 차이가 지금도 전부 그대로일 때만 버린다. */
@@ -125,11 +153,13 @@ export async function discard(
 	site: Checkout, head: ObjectName, changes: readonly FileChange[], progress?: WriteProgress
 ): Promise<WriteReport> {
 	const tree = await treeOf(site, head);
+	const snapshot = indexSnapshot(site);
 	const before = await inspect(site);
 	if (before.head !== head.text || !sameChanges(changes, before.changes)) return report(head, 'conflict');
-	if (!await restore(site, head, tree, new NoRecord(), changes, progress)) return report(head, 'conflict');
-	const after = await inspect(site);
-	return report(head, after.head === head.text && !after.problem ? null : 'conflict', before.paths);
+	if (!await restore(site, head, tree, tree, new NoRecord(), changes, snapshot, progress)) {
+		return report(head, pendingRestore(site) ? 'journal' : 'conflict');
+	}
+	return report(head, null, before.paths);
 }
 
 /**
@@ -145,6 +175,18 @@ export async function recover(site: Checkout, progress?: WriteProgress, expected
 	if (record instanceof WriteRecord && !pair) return report(head, 'journal');
 	const tree = pair?.tree ?? await treeOf(site, head);
 	const other = pair?.other ?? tree;
+	const snapshot = indexSnapshot(site);
+	if (pendingRestore(site)) {
+		await recheckWriter(site);
+		const raw = record instanceof WriteRecord ? encodeRecord(record) : null;
+		const scope = record instanceof WriteRecord ? new Set(record.paths.map((p) => p.text)) : undefined;
+		if (scope && foreignIndex(site, await readIndex(site), tree, other)) return report(head, 'journal');
+		const now = await compareDisk(site, tree, other);
+		if (!now || (scope && now.different.some((p) => !scope.has(p.text))) ||
+			!await stillCurrent(site, head, record) || !sameIndex(site, snapshot)) return report(head, 'journal');
+		confirmWriter(site);
+		if (!resumeRestore(site, head.text, raw, tree, now.unknown, scope)) return report(head, 'journal');
+	}
 	const disk = await compareDisk(site, tree, other);
 	if (!disk) return report(head, record instanceof WriteRecord ? 'journal' : 'external');
 	const paths = disk.different.map((path) => path.text);
@@ -153,27 +195,39 @@ export async function recover(site: Checkout, progress?: WriteProgress, expected
 	if (action instanceof PreserveRecord) return report(head, 'journal', paths);
 	const index = await readIndex(site);
 	const cleanIndex = index !== null && !difference(tree, index).length;
-	if (!await stillCurrent(site, head, record)) return report(head, 'conflict');
+	if (!await stillCurrent(site, head, record) || !sameIndex(site, snapshot)) return report(head, 'conflict');
+	if (lstatSync(join(site.gitDir, 'index.lock'), { throwIfNoEntry: false })) {
+		await recheckWriter(site);
+		confirmWriter(site);
+		reclaimIndexLock(site);
+	}
 	if (action instanceof CheckIndex) {
-		if (!cleanIndex && !await alignIndex(site, head, tree, other, record, progress)) return report(head, 'conflict');
+		if (!cleanIndex && !await alignIndex(site, head, tree, other, record, snapshot, progress)) return report(head, 'conflict');
 		return report(head, null);
 	}
 	if (!(record instanceof WriteRecord)) throw new Error('복구할 기록이 없습니다.');
 	// 기록이 있을 때 제삼의 인덱스를 만나도 앞뒤 어느 쪽인지 추측하지 않는다.
 	if (foreignIndex(site, index, tree, other)) return report(head, 'journal', paths);
 	if (action instanceof FinishWrite) {
-		if (!await restore(site, head, tree, record, disk.changes, progress)) return report(head, 'conflict');
-		const now = await readIndex(site);
-		if (foreignIndex(site, now, tree, other) ||
-			(await compareDisk(site, tree, other))?.different.length !== 0 ||
-			!await alignIndex(site, head, tree, other, record, progress)) return report(head, 'conflict');
-	} else if (!(action instanceof CancelWrite)) {
+		if (!await restore(site, head, tree, other, record, disk.changes, snapshot, progress) ||
+			!await alignIndex(site, head, tree, other, record, snapshot, progress)) {
+			return report(head, pendingRestore(site) ? 'journal' : 'conflict');
+		}
+	} else if (action instanceof CancelWrite) {
+		await recheckWriter(site);
+		const cleared = await withIndexLock(site, async (held) => {
+			const now = await compareDisk(site, tree, other);
+			if (!now || !sameChanges(now.changes, disk.changes) || now.different.length !== disk.different.length ||
+				!await stillCurrent(site, head, record) || !sameIndex(site, snapshot) || !held()) return false;
+			confirmWriter(site);
+			unlinkSync(journalFile(site));
+			return true;
+		});
+		if (!cleared) return report(head, 'conflict');
+	} else {
 		const impossible: never = action;
 		return impossible;
 	}
-	checkAnchor(site);
-	if (!sameRecord(site, record)) return report(head, 'conflict');
-	unlinkSync(journalFile(site));
 	await progress?.('cleared');
 	// 외부 수락이 ref 이동 전에 끊기면 기록만 지우고 원래의 외부 차이를 다시 보인다.
 	if (action instanceof CancelWrite && paths.length) return report(head, 'external', paths);
