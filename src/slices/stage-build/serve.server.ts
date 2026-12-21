@@ -1,6 +1,7 @@
 import { readFile, realpath, stat } from 'node:fs/promises';
-import { extname, isAbsolute, join, relative, sep } from 'node:path';
+import { dirname, extname, isAbsolute, join, relative, sep } from 'node:path';
 import { generationsDir } from './builder.server.ts';
+import { holdGeneration } from './generation-use.server.ts';
 import { GenerationId, InvalidGenerationId } from './generation.values.ts';
 import {
 	deckIsMissing,
@@ -68,6 +69,12 @@ const plainText = (status: number, text: string): Response =>
 		headers: { 'content-type': 'text/plain; charset=utf-8', 'cache-control': 'no-store', 'x-content-type-options': 'nosniff' }
 	});
 
+/** 발표 문서를 먼저 열고 나중에 요청하는 장면이나 글꼴도 같은 판에서 읽는다. */
+async function keepDocument(dir: string, id: string) {
+	const cache = dirname(dirname(dir));
+	if (dir === join(generationsDir(cache), id)) await holdGeneration(cache, id);
+}
+
 /**
  * 세대 하나의 플레이어 문서에 부트 값을 넣은 글. 덱을 열었으면 덱과 세대를, 열지 못했으면 덱 파일에서 찾은 것을 싣는다.
  * 발표 주소와 캡처 화면이 같은 문서를 쓴다. opened 는 deck-catalog 의 openDeck 이 낸 JSON 이고, derived 는 그 덱이 가리키는
@@ -87,6 +94,7 @@ export async function playerDocument(o: {
 	const derived = readDerivedMedia(o.derived);
 	if (derived === null) throw new Error('파생본 표의 꼴이 맞지 않다');
 	const { manifest, dir } = o.generation;
+	await keepDocument(dir, manifest.id);
 	const html = await readFile(join(dir, manifest.player.html), 'utf8');
 	return withBoot(html, manifest.id, playerBoot(o.mode, o.generation, opened, derived, o.presenter, o.input));
 }
@@ -202,6 +210,7 @@ export async function presenterDocument(o: {
 	const generation = o.generations.generation;
 	if (generation === null) return plainText(503, noGenerationText(o.generations.lastBuild));
 	const { manifest, dir } = generation;
+	await keepDocument(dir, manifest.id);
 	const frame = o.input === undefined ? o.frame : o.frame + '?input=' + encodeURIComponent(o.input);
 	const html = withBoot(await readFile(join(dir, manifest.player.html), 'utf8'), manifest.id, presenterBoot(opened, o.deck, frame));
 	return htmlResponse(opened.ok ? withTitle(html, `발표자 보기 · ${opened.deck.title}`) : html);
@@ -219,6 +228,7 @@ export async function serveGenerationFile(cacheDir: string, generation: string, 
 		const root = await realpath(join(generationsDir(cacheDir), id.text));
 		const file = await realpath(join(root, ...segments));
 		if (!isInside(root, file) || !(await stat(file)).isFile()) return notFound();
+		await holdGeneration(cacheDir, id.text);
 		const bytes = await readFile(file);
 		return new Response(bytes, {
 			headers: {

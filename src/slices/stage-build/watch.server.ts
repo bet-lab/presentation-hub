@@ -1,6 +1,7 @@
 import { join } from 'node:path';
 import { createBuildQueue } from './build-queue.server.ts';
 import { runBuilder } from './builder-process.server.ts';
+import { rememberGeneration, withGenerationJob } from './generation-use.server.ts';
 import { TrackedPath } from './generation.values.ts';
 import { pathScopeOf, realOrSame } from './path-scope.server.ts';
 import {
@@ -81,7 +82,7 @@ export function createGenerationWatch(o: Options, startBlocked = false) {
 	let cleanup: Promise<void> | undefined;
 	const stop = new AbortController();
 
-	const buildOnce = async (): Promise<void> => {
+	const buildOnce = async (): Promise<void> => withGenerationJob(request.cacheDir, async () => {
 		if (paused) {
 			pendingContent = true;
 			return;
@@ -110,14 +111,21 @@ export function createGenerationWatch(o: Options, startBlocked = false) {
 		}
 		if (confirming && reply.ok && !reply.themeErrors.length && reply.manifest.id === generation?.manifest.id) return;
 		const event = buildEventOf(reply);
-		if (reply.ok) generation = { dir: reply.dir, manifest: reply.manifest, themeErrors: reply.themeErrors };
+		if (reply.ok) {
+			await rememberGeneration(request.cacheDir, request.contentRoot, reply.manifest.id);
+			if (closed || paused) {
+				pendingContent = true;
+				return;
+			}
+			generation = { dir: reply.dir, manifest: reply.manifest, themeErrors: reply.themeErrors };
+		}
 		lastBuild = event;
 		try {
 			o.onBuild(event);
 		} catch (error) {
 			console.error('빌드 알림을 보내다 실패했다', error);
 		}
-	};
+	});
 
 	/** 받은 변화를 알리고, 빌드를 부르는 변화면 차례에 넣는다. 빌드를 부르는지를 돌려준다 */
 	const changed = (base: 'hub-src' | 'content', filename: string | null): boolean => {
