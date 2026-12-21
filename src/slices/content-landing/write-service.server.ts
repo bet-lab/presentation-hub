@@ -6,7 +6,7 @@ import { gitText } from '../../platform/git.server.ts';
 import { inWriteQueue } from '../../platform/write-queue.server.ts';
 import { commandVersion, createLanding, landDisabled, landRequest, landUnknown, type LandingPorts } from './land-service.server.ts';
 import type { WritePorts as BaseWritePorts } from './ports.ts';
-import { prepareWriter, type WriterCheckout } from './writer-guard.server.ts';
+import { bindWriter, prepareWriter, recheckWriter, writerRefusal, type WriterCheckout } from './writer-guard.server.ts';
 import { openWriteTransaction, type WriteTransaction } from './transaction.server.ts';
 import type { WriteReport } from './write.wire.ts';
 import { blocked, createReviewReader, notice, reviewTag } from './write-review.server.ts';
@@ -57,35 +57,35 @@ function readOnlyReason(message: string): string | null {
 	return 'content-checkout';
 }
 
+/** 예외 뒤에 붙인 괄호 안의 오류 코드는 외부 입력일 수 있다. */
+function explainReadOnly(detail: string): string {
+	const [message] = detail.split(' (', 1);
+	const reason = readOnlyReason(message);
+	if (reason) console.warn('[content-landing] read-only: ' + reason);
+	return message === detail ? message : message + '.';
+}
+
 /** 서버 시작 시 허가와 복구를 끝낸다. GET은 이때 받은 핸들만 쓰고, 변경은 같은 큐 안에서 허가부터 다시 본다. */
 export function createWriteService<C extends { commit: string }>(roots: Roots, ports: WritePorts<C>, options: Options) {
 	const landing = createLanding(ports.landing);
 	const reader = createReviewReader(options.testResources);
 	let disabledMessage = '읽기 전용입니다.';
 	const readOnly = (message = disabledMessage) => refused(403, message);
-	const prepare = async () => {
-		const writer = await prepareWriter({ hubRoot: roots.hubRoot, contentRoot: roots.contentRoot }, ports);
+	const openingWriter = options.building ? Promise.resolve(null) : inWriteQueue(async () => {
+		// 끊긴 쓰기의 권한이 사라졌다면 새로 설치해 복구를 허가하지 않는다.
+		const mode = await pendingRecord(roots.contentRoot) ? 'inspect' : 'install';
+		const writer = await prepareWriter({ hubRoot: roots.hubRoot, contentRoot: roots.contentRoot }, ports, mode);
 		if ('message' in writer) {
-			// prepareWriter의 고정 안내만 전달한다. 예외 뒤에 붙인 괄호 안의 오류 코드는 외부 입력일 수 있다.
-			const [message] = writer.message.split(' (', 1);
-			const reason = readOnlyReason(message);
-			if (reason) console.warn('[content-landing] read-only: ' + reason);
-			return { message: message === writer.message ? message : message + '.' };
-		}
-		return writer;
-	};
-	const startup = options.building ? Promise.resolve(null) : inWriteQueue(async () => {
-		const writer = await prepare();
-		if ('message' in writer) {
+			disabledMessage = explainReadOnly(writer.message);
 			if (await pendingRecord(roots.contentRoot)) return undefined;
-			disabledMessage = writer.message;
 			return null;
 		}
 		const tx = await openWriteTransaction(writer);
 		const recovery = await tx.recover();
 		if (recovery.problem !== null && recovery.problem !== 'external') return undefined;
-		return tx;
+		return { tx, writer, site: await bindWriter(writer) };
 	}).catch(() => undefined);
+	const startup = openingWriter.then((opened) => opened && opened.tx);
 	const ready = startup.then((tx): WriteStartup => tx === undefined ? { startBlocked: true } : {});
 
 	/** 복구되지 않은 트리에는 감시와 자동 굽기를 시작하지 않는다. 상태를 보여 줄 허브 틀만 빈 세대를 받는다. */
@@ -116,16 +116,25 @@ export function createWriteService<C extends { commit: string }>(roots: Roots, p
 		apply: (tx: WriteTransaction, writer: WriterCheckout) => Promise<Response>,
 		disabled: (message: string) => Response, unknown: () => Response
 	) => {
-		const tx = await startup;
-		if (!tx) return disabled(disabledMessage);
+		const opened = await openingWriter;
+		if (opened === undefined) return unknown();
+		if (opened === null) return disabled(disabledMessage);
+		const { tx, writer, site } = opened;
 		return inWriteQueue(async () => {
-			// 같은 이름의 다른 리포로 바뀌었으면 훅 설치 전부터 멈춘다. 시작 때 고정한 핸들만 사용한다.
-			await tx.inspect();
-			const writer = await prepare();
-			if ('message' in writer) return disabled(writer.message);
 			try {
-				if (!await landing.resume(tx)) return unknown();
+				// 설치는 처음 한 번으로 끝낸다. 실험 저장과 미완 반영 재개에도 시작 때 고정한 자격이 필요하다.
+				await recheckWriter(site);
+				if (landing.interrupted()) {
+					if (!await landing.resume(tx)) return unknown();
+					await recheckWriter(site);
+				}
 				return await apply(tx, writer);
+			} catch (cause) {
+				const reason = writerRefusal(cause);
+				if (!reason) throw cause;
+				const message = explainReadOnly(reason);
+				// 미완료 기록이나 게시 대기가 남으면 단순 거절로 답하지 않는다.
+				return landing.interrupted() || await pendingRecord(roots.contentRoot) ? unknown() : disabled(message);
 			} finally {
 				reader.invalidate();
 			}
