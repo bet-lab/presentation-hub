@@ -1,0 +1,261 @@
+/** The actual free-layout scene through the hub, capture window, and offline exports. */
+import { mkdir, readFile, writeFile } from 'node:fs/promises';
+import { join } from 'node:path';
+import { expect, test, type Locator, type Page } from '@playwright/test';
+import { repaintInPage } from '../../src/platform/capture-browser.server.ts';
+import { createBakeVerifier } from '../../src/slices/capture/index.server.ts';
+import { runAutoBake } from '../../src/slices/stage-build/index.server.ts';
+import { ARRIVALS, IMAGE_ALT, MEDIA_MISSING, SCENE, SOURCE, TITLE, VIDEO_SHA, writeLayoutDecks } from '../fixtures/free-layout/decks.ts';
+import { HUB, tempDir } from '../helpers/build.ts';
+import { matchVideoColor } from '../helpers/color.ts';
+import { startHub, type Hub } from '../helpers/hub.ts';
+import { run } from '../helpers/hub-commands.ts';
+import { drawPdf, pixelDifference, readPdf } from '../helpers/pdf.ts';
+import { pixelChange, sampleRgb } from '../helpers/png.ts';
+
+let work: Awaited<ReturnType<typeof tempDir>>;
+let content: string;
+let cache: string;
+let hub: Hub;
+
+test.beforeAll(async () => {
+	test.setTimeout(90_000);
+	work = await tempDir('ph-free-layout-');
+	content = join(work.dir, 'content');
+	cache = join(work.dir, 'cache');
+	await mkdir(content);
+	await writeLayoutDecks(content);
+	hub = await startHub({ content, cacheDir: cache });
+});
+
+test.afterAll(async () => {
+	try {
+		await hub?.close();
+	} finally {
+		await work?.cleanup();
+	}
+});
+
+/** Opens an actual player document, and makes HTTP rejection visible before touching the capture window. */
+async function open(page: Page, path: string): Promise<void> {
+	const response = await page.goto(hub.url + path);
+	if (response?.ok() !== true) expect(response?.status(), path).toBe(200);
+	await page.waitForFunction(() => typeof window.__deck === 'object');
+}
+
+/** A stop has both reached the stage and finished media preparation. */
+async function seek(page: Page, at: number): Promise<void> {
+	await page.evaluate(async (stop) => {
+		await window.__deck.seek(stop);
+		await window.__deck.ready();
+	}, at);
+}
+
+/** Adjacent preloaded segments cannot satisfy assertions about the active stage. */
+const stageOf = (page: Page): Locator => page.locator('.ph-stage:not([inert])');
+
+/** Checks which authored items are visible at a stop of either segment. */
+async function expectLayout(page: Page, revealed: number, number: number): Promise<void> {
+	const stage = stageOf(page);
+	await expect(stage.getByText(TITLE, { exact: true })).toBeVisible();
+	await expect(stage.getByRole('img', { name: IMAGE_ALT, exact: true })).toBeVisible();
+	await expect(stage.locator('.ph-page-number')).toHaveText(String(number));
+	await expect(stage.locator('.ph-page-source')).toHaveText(SOURCE);
+	for (const [i, text] of ARRIVALS.entries()) {
+		const label = stage.getByText(text, { exact: true });
+		if (i < revealed) await expect(label).toBeVisible();
+		else await expect(label).toBeHidden();
+	}
+	await expect(stage.locator('video:visible')).toHaveCount(revealed >= 2 ? 1 : 0);
+}
+
+/** Captures a settled frame after the same compositor refresh used by the bake verifier. */
+async function snapshot(page: Page): Promise<Buffer> {
+	await page.evaluate(repaintInPage);
+	return page.screenshot();
+}
+
+/** Samples interior pixels so the color oracle does not depend on antialiasing at box edges. */
+function expectLayering(png: Buffer, revealed: number): void {
+	const background = [255, 255, 255];
+	const rectangle = [0, 114, 178];
+	const ellipse = [24, 24, 27];
+	const colorAt = (x: number, y: number) => sampleRgb(png, { x: x - 3, y: y - 3, w: 6, h: 6 });
+	expect(colorAt(1210, 613), 'rotated rectangle extends above its original bounds').toEqual(revealed ? rectangle : background);
+	expect(colorAt(1175, 650), 'rectangle vacates its original horizontal extent').toEqual(background);
+	expect(colorAt(1210, 650), 'later ellipse covers the rectangle at their shared center').toEqual(
+		revealed >= 2 ? ellipse : revealed ? rectangle : background
+	);
+	expect(colorAt(1193, 633), 'upper left of the ellipse bounds is outside its fill').toEqual(background);
+}
+
+for (const height of [720, 800] as const) {
+	test(`1280×${height} uses each segment’s beat numbers and reproduces the same frames on rewind`, async ({ page }, info) => {
+		info.setTimeout(60_000);
+		await page.setViewportSize({ width: 1280, height });
+		await open(page, `/decks/layout-${height}/capture`);
+		await page.evaluate(() => window.__deck.ready());
+		expect(await page.evaluate(() => window.__deck.stops())).toBe(8);
+		const frames = new Map<number, Buffer>();
+		for (const at of [0, 2, 4, 7, 5, 1, 3, 6, 2, 4, 0]) {
+			await seek(page, at);
+			const revealed = at % 4;
+			await expectLayout(page, revealed, at < 4 ? 1 : 2);
+			const image = stageOf(page).getByRole('img', { name: IMAGE_ALT });
+			expect(await image.boundingBox()).toEqual({ x: 80, y: 223, width: 742, height: 373 });
+			expect(await image.evaluate((el: HTMLImageElement) => el.complete && el.naturalWidth > 0)).toBe(true);
+			const png = await snapshot(page);
+			expectLayering(png, revealed);
+			const previous = frames.get(at);
+			if (previous) expect(pixelChange(previous, png), `return to stop ${at}`).toEqual({ pixels: 0, channel: 0 });
+			else frames.set(at, png);
+		}
+
+		const path = `/decks/layout-${height}/present`;
+		await open(page, path + '#s=0123456789abcdef0123456789abcdef&at=2');
+		await page.evaluate(() => window.__deck.ready());
+		await expectLayout(page, 2, 1);
+		await page.keyboard.press('ArrowLeft');
+		await expect(page).toHaveURL(/&at=1$/);
+		await page.evaluate(() => window.__deck.ready());
+		await expectLayout(page, 1, 1);
+		await page.keyboard.press('ArrowRight');
+		await expect(page).toHaveURL(/&at=2$/);
+		await page.evaluate(() => window.__deck.ready());
+		await expectLayout(page, 2, 1);
+	});
+}
+
+test('the hub scene preview uses its authored arrival defaults', async ({ page }) => {
+	await page.goto(hub.url + '/scenes');
+	await page.getByRole('button', { name: SCENE, exact: true }).click();
+	const player = page.getByTestId('scene-player');
+	await expect(player).toHaveAttribute('data-mounted', SCENE);
+	const frame = player.contentFrame();
+	await expect(frame.getByText(TITLE, { exact: true })).toBeVisible();
+	await expect(frame.getByRole('img', { name: IMAGE_ALT, exact: true })).toBeVisible();
+	for (const text of ARRIVALS) await expect(frame.getByText(text, { exact: true })).toBeHidden();
+	await expect(frame.locator('video:visible')).toHaveCount(0);
+});
+
+test('seek paints the authored video frame and rewinding below its beat stops playback', async ({ page }) => {
+	await page.setViewportSize({ width: 1280, height: 720 });
+	await open(page, '/decks/layout-720/capture');
+	await seek(page, 2);
+	const video = stageOf(page).locator('video:visible');
+	expect(await video.evaluate((el: HTMLVideoElement) => ({
+		time: el.currentTime, muted: el.muted, paused: el.paused, src: el.currentSrc
+	}))).toMatchObject({ time: 2.5, muted: true, paused: true, src: expect.stringContaining(VIDEO_SHA) });
+	expect(matchVideoColor(sampleRgb(await snapshot(page), { x: 870, y: 455, w: 230, h: 100 }))).toMatchObject({ color: 'blue' });
+
+	const paused = await video.evaluate(async (el: HTMLVideoElement) => {
+		await el.play();
+		if (el.paused) throw new Error('video did not start before rewind');
+		await window.__deck.seek(1);
+		await window.__deck.ready();
+		return el.paused;
+	});
+	expect(paused).toBe(true);
+	await expectLayout(page, 1, 1);
+
+	await seek(page, 2);
+	expect(await video.evaluate((el: HTMLVideoElement) => el.currentTime)).toBe(2.5);
+	expect(matchVideoColor(sampleRgb(await snapshot(page), { x: 870, y: 455, w: 230, h: 100 }))).toMatchObject({ color: 'blue' });
+});
+
+test('missing image rejects capture and leaves a placeholder in presentation', async ({ page }) => {
+	await open(page, '/decks/missing-image/capture');
+	const failure = await page.evaluate(() => window.__deck.ready().then(
+		() => null, (error: Error) => ({ name: error.name, message: error.message })
+	));
+	expect(failure).toEqual({ name: 'ready-failed', message: expect.stringContaining('매체를 읽지 못했다') });
+	await open(page, '/decks/missing-image/present');
+	await page.evaluate(() => window.__deck.ready());
+	await expect(stageOf(page).getByText(TITLE, { exact: true })).toBeVisible();
+	await expect(stageOf(page).locator('[data-media-unread]')).toBeVisible();
+	const missing = await page.request.get(hub.url + '/media/' + MEDIA_MISSING);
+	expect(missing.status()).toBe(404);
+});
+
+test('a native decoder error after initial video load rejects the next capture seek', async ({ page }) => {
+	await open(page, '/decks/layout-720/capture');
+	await seek(page, 2);
+	const video = stageOf(page).locator('video:visible');
+	const failure = await video.evaluate(async (el: HTMLVideoElement) => {
+		// A real decoder failure after a successful seek exercises the update path.
+		const unread = new Promise<void>((resolve) => el.addEventListener('error', () => resolve(), { once: true }));
+		el.src = 'data:video/mp4;base64,AA==';
+		await unread;
+		try {
+			await window.__deck.seek(3);
+			await window.__deck.ready();
+			return null;
+		} catch (error) {
+			if (!(error instanceof Error)) throw error;
+			return { name: error.name, message: error.message };
+		}
+	});
+	expect(failure).toEqual({ name: 'ready-failed', message: expect.stringContaining('매체를 읽지 못했다') });
+});
+
+test('invalid image width reports the offending box field', async ({ request }) => {
+	const response = await request.get(hub.url + '/decks/invalid-box/capture');
+	expect(response.status()).toBe(400);
+	expect(await response.text()).toMatch(/boxes(?:\[3\]|\/3|\.3)[./]width/);
+});
+
+test('hub, inline HTML, and extracted ZIP paint identical frames at every stop', async ({ browserName }, info) => {
+	info.setTimeout(100_000);
+	if (browserName === 'firefox') throw new Error('capture engine unavailable');
+	const dir = join(work.dir, 'baked');
+	await mkdir(dir);
+	const built = await runAutoBake({ hubRoot: HUB, contentRoot: content, cacheDir: cache, stagingDir: dir, id: 'layout-720' });
+	expect(built.ok, JSON.stringify(built)).toBe(true);
+	const segmentIds = ['whole', 'whole', 'whole', 'whole', 'slice', 'slice', 'slice', 'slice'];
+	const verifier = createBakeVerifier(browserName);
+	try {
+		const report = await verifier.compare({
+			url: hub.url + '/decks/layout-720/capture',
+			htmlPath: join(dir, 'deck.html'),
+			zipPath: join(dir, 'deck.zip'),
+			diagnosticsDir: info.outputPath('bake-differences'),
+			canvas: { w: 1280, h: 720 }, segmentIds
+		});
+		await writeFile(info.outputPath('layout-bake.json'), JSON.stringify(report, null, 2));
+		expect(report.failures).toEqual([]);
+		expect(report.ok).toBe(true);
+		expect(report.checks.filter((item) => item.phase === 'compare')).toHaveLength(segmentIds.length * 2);
+	} finally {
+		await verifier.close();
+	}
+});
+
+test('PDF keeps the arrival, revealed shape, and sought video frame on their own pages', async ({ page, browserName }, info) => {
+	info.setTimeout(120_000);
+	const out = join(work.dir, 'layout.pdf');
+	const printed = await run(process.execPath, [
+		'build/pdf.js', 'layout-720', '--content', content, '--out', out, '--engine', browserName
+	], HUB);
+	expect(printed.code, printed.output).toBe(0);
+	const bytes = await readFile(out);
+	const pdf = await readPdf(bytes);
+	expect(pdf.title).toBe(TITLE);
+	expect(pdf.pages.map(({ width, height }) => [width, height])).toEqual(Array.from({ length: 8 }, () => [960, 540]));
+	const drawn = await drawPdf(page, bytes, 4 / 3);
+	await page.setViewportSize({ width: 1280, height: 720 });
+	await open(page, '/decks/layout-720/capture');
+	const differences = [];
+	for (const [at, png] of drawn.entries()) {
+		await seek(page, at);
+		expectLayering(png, at % 4);
+		const change = pixelDifference(png, await snapshot(page), 48, 96);
+		differences.push({ at, ...change });
+	}
+	await writeFile(info.outputPath('layout-pdf.json'), JSON.stringify(differences, null, 2));
+	for (const { at, luma, color, area, shift } of differences) {
+		expect(luma, `page ${at + 1} luminance`).toBeLessThanOrEqual(0.001);
+		expect(color, `page ${at + 1} channel`).toBeLessThanOrEqual(0.001);
+		expect(area, `page ${at + 1} tile mean`).toBeLessThanOrEqual(16);
+		expect(shift, `page ${at + 1} image mean`).toBeLessThanOrEqual(3);
+	}
+});
