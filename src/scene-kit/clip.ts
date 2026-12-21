@@ -48,7 +48,7 @@ const apart = (a: number, b: number, d: number): number => {
 };
 
 // 같은 문서에서 같은 영상을 동시에 열면 Chrome이 겹친 범위 요청 하나를 206 응답 도중 취소한다.
-// 같은 주소의 첫 프레임 읽기만 차례로 시작한다. 바이트나 준비 결과를 공유하지 않는다.
+// 같은 주소의 첫 프레임 읽기만 차례로 시작한다. 무대가 바이트를 공유해도 요소마다 준비 결과는 따로 확인한다.
 const firstFrames = new Map<string, Promise<void>>();
 
 /** 각 요소가 제 첫 프레임과 탐색을 직접 확인한다. 장면이 내려갈 때 stop으로 대기와 재생을 끝낸다. */
@@ -82,8 +82,10 @@ export function followClip(video: HTMLVideoElement, src: string): Clip {
 		// 대기 중에 stop으로 내 읽기가 끝나도 뒤 요소는 내 앞 순서가 끝날 때까지 기다린다.
 		const turn = earlier ? earlier.then(() => {
 			if (!stopped) {
+				// 앞 요소가 읽는 동안 무대가 고른 공유 주소를 바로 연결한다.
+				const selected = video.dataset.phQueuedSrc ?? src;
 				delete video.dataset.phQueuedSrc;
-				video.src = src;
+				video.src = selected;
 			}
 			return loaded;
 		}) : loaded;

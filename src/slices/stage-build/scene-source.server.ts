@@ -79,25 +79,62 @@ export type SourceSnapshot = {
 export const scenePathKey = (base: 'content' | 'hub-src', path: string): string =>
 	createHash('sha256').update(base + '/' + path).digest('hex');
 
-/** 같은 파일을 가리키는 링크도 감시한다. 폴더 교체나 새 파일 알림에는 가장 가까운 상위 폴더의 범위를 쓴다. */
-export function sceneInputs(snapshot: SourceSnapshot, modules: Map<string, Set<string>>): [string, string[]][] {
-	const paths = new Map<string, Set<string>>();
-	for (const { path, target } of snapshot.files) {
-		if (!(path.root instanceof HubScenes || path.root instanceof ContentScenes)) continue;
-		const hub = path.root instanceof HubScenes;
-		const root = hub ? join(snapshot.hub, 'src') : snapshot.content;
-		const owners = modules.get(join(root, 'scenes', target ?? path.path));
-		if (!owners) continue;
-		const parts = ['scenes', ...path.path.split('/')];
-		while (parts.length) {
-			const key = scenePathKey(hub ? 'hub-src' : 'content', parts.join('/'));
-			const scenes = paths.get(key) ?? new Set<string>();
-			for (const id of owners) scenes.add(id);
-			paths.set(key, scenes);
-			parts.pop();
+/** 감시와 원문 서명 모두 실제로 그 파일을 쓰는 진입점에 귀속한다. 폴더 교체와 링크도 감시한다. */
+export function sceneInputs(snapshot: SourceSnapshot, modules: ReadonlyMap<string, Set<string>>) {
+	const index: [string, string[]][] = [];
+	const sources = new Map<string, GenerationInput[]>();
+	const sceneIds = new Set<string>();
+	for (const owners of modules.values()) for (const id of owners) sceneIds.add(id);
+	for (const [base, root, kind] of [
+		['hub-src', join(snapshot.hub, 'src', 'scenes'), HubScenes],
+		['content', join(snapshot.content, 'scenes'), ContentScenes]
+	] as const) {
+		const paths = new Map<string, Set<string>>();
+		const add = (file: string, owners: Set<string>): void => {
+			for (let path = file; path === root || path.startsWith(root + sep); path = dirname(path)) {
+				const scenes = paths.get(path) ?? new Set<string>();
+				for (const id of owners) scenes.add(id);
+				paths.set(path, scenes);
+			}
+		};
+		// 파일과 glob 의 기준 폴더. 일치하는 파일이 아직 하나도 없을 수 있다.
+		for (const [file, owners] of modules) add(file, owners);
+		// 장면 이름의 폴더 링크 아래에 진입 파일이 생기면 목록은 링크 이름으로 충돌을 찾지만
+		// 감시는 실제 폴더 이름으로 알린다. 폴더만 연결해 그 안의 기존 파일은 사용자를 늘리지 않는다.
+		for (const { path, target, bytes } of snapshot.files) {
+			if (path.root instanceof kind && bytes === null && target !== undefined && sceneIds.has(path.path)) {
+				add(join(root, target), new Set([path.path]));
+			}
+		}
+		for (const input of snapshot.files) {
+			const { path, target } = input;
+			if (!(path.root instanceof kind)) continue;
+			const real = join(root, target ?? path.path);
+			const owners = paths.get(real);
+			if (!owners) continue;
+			if (target !== undefined && path.path !== target) {
+				// 상위 폴더 링크는 사본 순회가 거기서 끝나더라도 대상 폴더의 사용자에게 알린다.
+				add(join(root, path.path), owners);
+			} else if (input.bytes !== null) {
+				for (const id of owners) {
+					const files = sources.get(id) ?? [];
+					files.push(input);
+					sources.set(id, files);
+				}
+			}
+		}
+		for (const [file, owners] of paths) {
+			// 더 가까운 하위 폴더의 항목이 있어도 위에서 시작한 재귀 glob 의 새 파일을 놓치지 않는다.
+			if (!snapshot.sources.has(file)) {
+				for (let dir = dirname(file); dir === root || dir.startsWith(root + sep); dir = dirname(dir)) {
+					for (const id of modules.get(dir) ?? []) owners.add(id);
+				}
+			}
+			const path = relative(dirname(root), file).split(sep).join('/');
+			index.push([scenePathKey(base, path), [...owners].sort()]);
 		}
 	}
-	return [...paths].sort(([a], [b]) => a.localeCompare(b)).map(([key, scenes]) => [key, [...scenes].sort()]);
+	return { index: index.sort(([a], [b]) => a.localeCompare(b)), sources };
 }
 
 /** 없는 최상위 폴더나 패키지 파일만 빈 것으로 본다. 권한 오류는 그대로 알린다. */
@@ -731,21 +768,31 @@ const loadCompilers = (): Promise<Compilers> => {
 	return compilers;
 };
 
-/** Vite 가 glob 으로 펼치기 전의 JS 에서 동적 import 의 경로 패턴을 얻는다. */
-export async function dynamicPaths(code: string): Promise<string[]> {
+type DynamicPath = { pattern: string; base: string };
+
+/** Vite 가 glob 으로 펼치기 전의 JS 에서 동적 import 의 경로 패턴과 기준 폴더를 얻는다. */
+export async function dynamicPaths(code: string): Promise<DynamicPath[]> {
 	const { ts } = await loadCompilers();
-	const paths: string[] = [];
+	const paths: DynamicPath[] = [];
 	const visit = (node: Ts.Node): void => {
 		if (ts.isCallExpression(node)) {
 			const arg = node.arguments[0];
 			if (arg && node.expression.kind === ts.SyntaxKind.ImportKeyword && ts.isTemplateExpression(arg)) {
-				paths.push(arg.head.text + arg.templateSpans.map((part) => '*' + part.literal.text).join(''));
+				paths.push({ pattern: arg.head.text + arg.templateSpans.map((part) => '*' + part.literal.text).join(''), base: '.' });
 			}
 			const call = node.expression;
 			if (arg && ts.isPropertyAccessExpression(call) && call.name.text === 'glob' &&
 				ts.isMetaProperty(call.expression) && call.expression.keywordToken === ts.SyntaxKind.ImportKeyword) {
+				const options = node.arguments[1];
+				let base = '.';
+				if (options && ts.isObjectLiteralExpression(options)) {
+					for (const prop of options.properties) {
+						if (ts.isPropertyAssignment(prop) && (ts.isIdentifier(prop.name) || ts.isStringLiteralLike(prop.name)) &&
+							prop.name.text === 'base' && ts.isStringLiteralLike(prop.initializer)) base = prop.initializer.text;
+					}
+				}
 				for (const expr of ts.isArrayLiteralExpression(arg) ? arg.elements : [arg]) {
-					if (ts.isStringLiteralLike(expr)) paths.push(expr.text);
+					if (ts.isStringLiteralLike(expr)) paths.push({ pattern: expr.text, base });
 				}
 			}
 		}
