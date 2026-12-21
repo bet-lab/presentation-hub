@@ -21,6 +21,7 @@
 	let captureIndex = $state(0);
 	const images = $derived(item.kind === 'site' || item.kind === 'effect' ? item.detail?.captures ?? [] : []);
 	const video = $derived(recording(item));
+	let still = $state(false);
 	const picture = $derived(mediaUrl(images[captureIndex]) ?? capture(item, piece));
 	const scene = $derived(sceneImage(item, source));
 	const overlayUrl = $derived(overlay ? mediaUrl(sheet?.overlay) : undefined);
@@ -32,13 +33,16 @@
 			<iframe sandbox="allow-scripts" title={item.title} class="aspect-video w-full border border-border bg-canvas"
 				src={`${api}/taste/${item.id.slice('taste-'.length)}/index.html`}></iframe>
 		{/key}
-	{:else if video}
+	{:else if video && !still}
 		{#key video}<Recording src={video} poster={scene ?? picture} title={item.title} />{/key}
 	{:else}
-		<LibraryPicture src={overlayUrl ?? scene} fallback={picture}
+		<LibraryPicture src={overlayUrl ?? (still ? undefined : scene)} fallback={overlayUrl ? undefined : picture}
 			alt={sheet ? `${item.title} ${page}쪽${overlayUrl ? ' 확인 그림' : ''}` : item.title} contain />
 	{/if}
-	{#if !video && images.length > 1}
+	{#if video && images.length}
+		<Button variant="outline" aria-pressed={still} onclick={() => still = !still}>{still ? '영상 보기' : '캡처 보기'}</Button>
+	{/if}
+	{#if (!video || still) && images.length > 1}
 		<div class="flex flex-wrap gap-1" role="group" aria-label="캡처 선택">
 			{#each images as ref, index (index + ref)}
 				<Button size="sm" variant={captureIndex === index ? 'secondary' : 'ghost'}
@@ -67,7 +71,7 @@
 		{#if pieces.length}
 			<label class="flex min-w-0 items-center gap-2 text-muted-foreground">조각
 				<select class="h-7 min-w-0 rounded-md border border-input bg-background px-2 text-foreground focus-visible:ring-2 focus-visible:ring-ring"
-					value={selected} onchange={(event) => choose(event.currentTarget.value)}>
+					aria-label="조각" value={selected} onchange={(event) => choose(event.currentTarget.value)}>
 					{#each pieces as option (option)}
 						<option value={option}>{item.kind === 'deck' ? label(option) : option}</option>
 					{/each}

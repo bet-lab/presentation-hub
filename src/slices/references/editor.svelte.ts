@@ -15,104 +15,110 @@ export type FilePort<T> = {
 };
 
 /** PUT은 submit에서만 보낸다. 알림, 다른 항목 선택과 재시도용 GET은 PUT을 부르지 않는다. */
-export class Editor<T, P> {
-	base = $state.raw<Version<T> | null>(null);
-	remote = $state.raw<Version<T> | null>(null);
-	draft = $state.raw<P | null>(null);
-	saving = $state(false);
-	failure = $state('');
-	readError = $state('');
-	saved = $state(false);
-	private accepted = false;
-	private sequence = 0;
-	private port: FilePort<T>;
-
-	/** 같은 작업 공간에서 열어 본 파일마다 하나만 만든다. */
-	constructor(port: FilePort<T>) {
-		this.port = port;
-	}
-
+export function createEditor<T, P>(port: FilePort<T>) {
+	let base = $state.raw<Version<T> | null>(null);
+	let remote = $state.raw<Version<T> | null>(null);
+	let draft = $state.raw<P | null>(null);
+	let saving = $state(false);
+	let failure = $state('');
+	let readError = $state('');
+	let saved = $state(false);
+	let accepted = $state(false);
+	let verifying = $state(false);
+	let sequence = 0;
 	/** 원문 없이 받은 목록만으로는 쓰기를 열지 않는다. */
-	get editable() {
-		return this.port.writable() && !!this.base && !this.saving && !this.accepted;
+	function editable() {
+		return port.writable() && !!base && !saving && !accepted && !verifying;
 	}
 
 	/** 서버 값 선택이나 진술 수정 취소로만 저장 전 초안을 버린다. */
-	discard() {
-		if (this.saving || this.accepted) return;
-		this.base = this.remote ?? this.base;
-		this.remote = null;
-		this.draft = null;
-		this.failure = '';
-		this.saved = false;
+	function discard() {
+		if (saving || verifying || accepted) return;
+		base = remote ?? base;
+		remote = null;
+		draft = null;
+		failure = '';
+		saved = false;
 	}
 
 	/** 작성 중의 변경은 낙관적으로 보여 주되 네트워크 동작을 일으키지 않는다. */
-	change(patch: P | null) {
-		if (!this.editable) return;
-		if (patch === null) return this.discard();
-		this.saved = false;
-		this.draft = patch;
+	function change(patch: P | null) {
+		if (!editable()) return;
+		if (patch === null) return discard();
+		saved = false;
+		draft = patch;
 	}
 
 	/** 늦은 GET과 PUT을 가로지른 응답은 버린다. 204 뒤 읽기 실패는 다시 읽기만 허용한다. */
-	async refresh() {
-		if (this.saving || this.port.signal.aborted) return;
-		const mine = ++this.sequence;
-		const { url, parse, request = fetch, signal } = this.port;
+	async function refresh() {
+		if (saving || port.signal.aborted) return;
+		const mine = ++sequence;
+		const { url, parse, request = fetch, signal } = port;
 		try {
 			const response = await request(url, { cache: 'no-store', signal, redirect: 'error' });
 			const raw: unknown = await response.json().catch(() => null);
-			if (mine !== this.sequence || signal.aborted) return;
+			if (mine !== sequence || signal.aborted) return;
 			const tag = readTag(response.headers.get('etag'));
 			const value = response.ok && tag ? parse(raw) : null;
 			if (!tag || !value) {
-				this.readError = errorMessage(raw, '파일과 판 정보를 다시 읽지 못했습니다.');
+				readError = errorMessage(raw, '파일과 판 정보를 다시 읽지 못했습니다.');
 				return;
 			}
-			this.readError = '';
+			readError = '';
 			const next = { value, tag };
-			if (this.accepted || this.draft === null) {
-				this.saved = this.accepted || (this.saved && this.base?.tag === tag);
-				this.base = next;
-				this.accepted = false;
-				this.remote = null;
-				this.draft = null;
-				this.failure = '';
+			if (accepted || draft === null) {
+				saved = accepted || (saved && base?.tag === tag);
+				base = next;
+				accepted = false;
+				remote = null;
+				draft = null;
+				failure = '';
 			} else {
-				this.remote = this.base?.tag === tag ? null : next;
+				remote = base?.tag === tag ? null : next;
 			}
 		} catch {
-			if (mine === this.sequence && !signal.aborted) this.readError = '파일을 다시 읽지 못했습니다.';
+			if (mine === sequence && !signal.aborted) readError = '파일을 다시 읽지 못했습니다.';
 		}
 	}
 
 	/** 충돌일 때는 사용자가 화면에서 확인한 판과 지금 비교 중인 판이 같아야 한다. */
-	async submit(approved?: string) {
-		if (!this.editable || !this.base || !this.draft || this.readError || approved !== this.remote?.tag) return;
-		this.saving = true;
-		this.sequence++;
-		this.failure = '';
-		const { url, request = fetch, signal } = this.port;
-		const tag = approved ?? this.base.tag;
+	async function submit(approved?: string) {
+		if (!editable() || !base || !draft || readError || approved !== remote?.tag) return;
+		saving = true;
+		sequence++;
+		failure = '';
+		const { url, request = fetch, signal } = port;
+		const tag = approved ?? base.tag;
 		try {
 			const response = await request(url, {
 				method: 'PUT', redirect: 'error', signal,
 				headers: { 'Content-Type': 'application/json', 'If-Match': tag },
-				body: JSON.stringify(this.draft)
+				body: JSON.stringify(draft)
 			});
 			if (response.status === 204) {
-				this.accepted = true;
+				accepted = true;
 			} else {
-				this.failure = errorMessage(await response.json().catch(() => null), '저장하지 못했습니다.');
+				failure = errorMessage(await response.json().catch(() => null), '저장하지 못했습니다.');
 			}
 		} catch {
-			this.failure = '저장 결과를 확인하지 못했습니다. 서버 값을 확인해 주세요.';
+			failure = '저장 결과를 확인하지 못했습니다. 서버 값을 확인해 주세요.';
 		} finally {
-			this.saving = false;
+			saving = false;
 		}
 		if (signal.aborted) return;
-		await this.refresh();
-		if (!signal.aborted) this.port.saved();
+		verifying = true;
+		await refresh();
+		verifying = false;
+		if (!signal.aborted) port.saved();
 	}
+
+	return {
+		get base() { return base; }, get remote() { return remote; }, get draft() { return draft; },
+		get saving() { return saving || verifying; }, get failure() { return failure; }, get readError() { return readError; },
+		get saved() { return saved; }, get editable() { return editable(); },
+		change, discard, refresh, submit
+	};
 }
+
+/** 템플릿에서는 읽기 전용 상태와 명시적인 변경 동작만 연다. */
+export type Editor<T, P> = ReturnType<typeof createEditor<T, P>>;

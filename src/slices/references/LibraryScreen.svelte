@@ -5,11 +5,11 @@
 	import XIcon from '@lucide/svelte/icons/x';
 	import { Button } from '$hub-ui/ui/button/index.ts';
 	import type Library from './Library.svelte';
-	import { LibrarySession } from './library.svelte.ts';
+	import { librarySession } from './library.svelte.ts';
 	import { builtGeneration } from './screen.wire.ts';
 	import { tiles, marking, type Tile } from './browser.client.ts';
 	import { readFilters, matches, kinds, emptyText } from './filters.client.ts';
-	import { capture, sceneImage } from './pictures.client.ts';
+	import { capture, sceneImage, tilePiece } from './pictures.client.ts';
 	import LibraryDetail from './LibraryDetail.svelte';
 	import LibraryPicture from './LibraryPicture.svelte';
 	import Filters from './Filters.svelte';
@@ -17,7 +17,7 @@
 	import SaveNotice from './SaveNotice.svelte';
 
 	let { query: search, move, generation, readers, api, eventsUrl, refresh, GroupView, Row }: ComponentProps<typeof Library> = $props();
-	const session = untrack(() => new LibrarySession(api, readers));
+	const session = untrack(() => librarySession(api, readers));
 	const data = $derived(session.catalog);
 	const query = $derived(new SvelteURLSearchParams(search));
 	const filters = $derived(readFilters(query));
@@ -43,7 +43,7 @@
 
 	$effect(() => {
 		const id = selectedId;
-		if (id) untrack(() => session.open(id));
+		untrack(() => session.open(id));
 	});
 
 	onMount(() => {
@@ -172,7 +172,7 @@
 	{/if}
 {/snippet}
 
-<div class="min-w-0 space-y-4 p-4 wrap-anywhere break-keep md:p-6" data-library>
+<div class="min-w-0 space-y-4 p-4 wrap-anywhere break-keep md:p-6 [&_button]:transition-none" data-library>
 	{#if session.error}
 		<p role="alert">{session.error} <Button variant="outline" onclick={() => session.refresh()}>다시 읽기</Button></p>
 	{/if}
@@ -197,12 +197,12 @@
 							<button type="button" data-entry={item.id} data-key={entry.key} tabindex={entry.key === focusKey ? 0 : -1}
 								aria-pressed={selected?.key === entry.key} onfocus={() => focused = entry.key}
 								onkeydown={(event) => navigate(event, index)} onclick={() => open(entry, true)}
-								class="min-w-0 overflow-hidden border border-border bg-card text-left hover:bg-muted aria-pressed:border-selected focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring">
+								class="flex min-w-0 flex-col overflow-hidden border border-border bg-card text-left hover:bg-muted aria-pressed:border-selected focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring">
 								<LibraryPicture src={sceneImage(item, source)} fallback={capture(item, entry.piece)} alt="" />
-								<span class="grid gap-0.5 px-3 py-2">
+								<span class="grid w-full min-w-0 gap-0.5 px-3 py-2">
 									<span class="text-muted-foreground">{[kinds[item.kind], item.tags[0]].filter(Boolean).join(' · ')}</span>
 									<span class="font-semibold">{item.title}</span>
-									{#if entry.piece}<span class="text-muted-foreground">{entry.piece}</span>{/if}
+									{#if entry.piece}<span class="text-muted-foreground">{tilePiece(item, entry.piece)}</span>{/if}
 									{#if mark.like !== null || mark.favorite}
 										<span class="text-muted-foreground">{[mark.like === null ? '' : mark.like ? '좋아요' : '싫어요', mark.favorite ? '즐겨찾기' : ''].filter(Boolean).join(' · ')}</span>
 									{/if}

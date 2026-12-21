@@ -36,3 +36,8 @@ export function recording(item: LibraryItemJson) {
 	if (item.kind === 'effect' || item.kind === 'site') return mediaUrl(item.detail?.recording);
 	if (item.kind === 'asset' && item.detail?.kind === 'video') return mediaUrl(item.detail.value);
 }
+
+/** 덱의 쪽 이름만 읽기 좋게 바꾸며 캔버스의 조각 이름은 그대로 보존한다. */
+export function tilePiece(item: LibraryItemJson, piece: string) {
+	return item.kind === 'deck' && piece.startsWith('page-') ? piece.slice(5) + '쪽' : piece;
+}
