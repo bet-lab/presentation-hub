@@ -1,0 +1,24 @@
+/** 허브의 발표자 보기가 읽는 덱 목록과 인사. 판정과 세대는 덱 하나의 변경 근거가 아니다. */
+
+/** 목록과 알림에서 읽는 JSON 객체. 배열과 null 은 필드가 있는 객체로 보지 않는다. */
+const record = (raw: unknown): raw is Record<string, unknown> =>
+	typeof raw === 'object' && raw !== null && !Array.isArray(raw);
+
+/** 기존 서버의 빌드 인사나 잘못된 알림은 목록을 읽는 계기가 아니다. */
+export function isDeckNotice(text: string): boolean {
+	try {
+		const data: unknown = JSON.parse(text);
+		return record(data) && typeof data.revision === 'string' && data.revision !== '';
+	} catch {
+		return false;
+	}
+}
+
+/** 열린 덱에 딸린 입력 판 하나만 읽는다. 비활성 목록, 읽지 못한 덱과 누락된 판은 변경으로 알리지 않는다. */
+export function readDeckInput(raw: unknown, id: string): string | null {
+	if (!record(raw) || typeof raw.revision !== 'string' || raw.revision === '' || !Array.isArray(raw.decks)) return null;
+	const deck: unknown = raw.decks.find((item: unknown) => record(item) && item.id === id);
+	if (!record(deck) || !record(deck.bake)) return null;
+	const input = deck.bake.input;
+	return typeof input === 'string' && input !== '' ? input : null;
+}

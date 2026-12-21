@@ -3,6 +3,7 @@
 import { NotPresenter, PresenterBootRejected, PresenterUnopened } from './boot.model.ts';
 import { connectBakedFrame } from './baked-frame.client.ts';
 import { readBakedPresenter, readPresenterBoot } from './boot.wire.ts';
+import { watchDeckInput } from './input.client.ts';
 import { showUnopened } from './unopened.client.ts';
 import { startView, type LinkPort, type LinkState, type ViewOptions } from './view.client.ts';
 
@@ -29,7 +30,13 @@ export function startPresenterView(root: HTMLElement, win: Window, o: PresenterV
 		showUnopened(root, boot);
 		return;
 	}
-	startView(root, boot, viewOptions(win, o));
+	const close = startView(root, boot, {
+		...viewOptions(win, o),
+		watchInput: (notify) => watchDeckInput(win, boot.frame, notify)
+	});
+	win.addEventListener('pagehide', (event) => {
+		if (!event.persisted) close();
+	});
 }
 
 /** 구운 덱에서는 열려 있는 문서의 주소만으로 두 미리보기를 띄운다. */

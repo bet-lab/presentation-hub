@@ -1,5 +1,6 @@
 import AxeBuilder from '@axe-core/playwright';
-import { expect, test, type BrowserContext, type Page, type TestInfo } from '@playwright/test';
+import { expect, test, type BrowserContext, type Page, type Route, type TestInfo } from '@playwright/test';
+import type { DeckListJson } from '../../src/slices/deck-catalog/index.ts';
 import type { DeckWindow } from '../../src/slices/stage/index.ts';
 
 // 발표자 보기(/decks/<id>/presenter). 발표 화면(/decks/<id>/present)이 정본이고, 발표자 보기는 받은 자리와 시간을 그린다. 허브에서는
@@ -369,10 +370,100 @@ test.describe('발표자 보기', () => {
 	}
 });
 
+test('노트만 저장해도 재접속 인사에서 알리고 두 창을 다시 열 때 새 노트와 카드를 그린다', async ({ page, context }) => {
+	const streams: Route[] = [];
+	const readers: string[] = [];
+	let input = '처음 / 1';
+	let revision = '1';
+	let changedCard = false;
+	const original = '규칙은 전체를 모른다';
+	const revised = '한 칸은 이웃만 본다';
+	const note = '이웃 칸을 가리킨다.';
+	await context.route(/\/decks\/demo\/(presenter|present|card)(\?.*)?$/, async (route) => {
+		const response = await route.fetch();
+		let body = (await response.text()).replace(/"frame":"[^"]+"/, `"frame":"/decks/demo/card?input=${encodeURIComponent(input)}"`);
+		if (input !== '처음 / 1') body = body.replaceAll('칸은 이웃만 본다.', note);
+		if (changedCard) body = body.replaceAll(original, revised);
+		await route.fulfill({ response, body });
+	});
+	await context.route('**/events', (route) => {
+		readers.push(route.request().frame().url());
+		streams.push(route);
+	});
+	await context.route('**/decks.json', (route) => {
+		const json: DeckListJson = {
+			generation: 'one', revision, unreadable: [],
+			decks: ['pages', 'demo'].map((id) => ({
+				id, title: id, canvas: { w: 1280, h: 720 }, theme: 'default', warnings: [], segmentCount: 4,
+				bake: { input: id === 'demo' ? input : revision, state: revision === '1' ? 'checking' : 'ready', different: [] }
+			}))
+		};
+		return route.fulfill({ json });
+	});
+
+	/** 응답 하나에 현재 판을 알리고 연결을 닫는다. 다음 인사는 브라우저가 스스로 다시 붙어야 받는다. */
+	const greet = async (presenter: Page, next: string): Promise<void> => {
+		await expect.poll(() => streams.length).toBe(1);
+		const stream = streams.shift();
+		if (!stream) throw new Error('덱 알림 연결이 없다');
+		revision = next;
+		const received = presenter.waitForResponse('**/decks.json');
+		await stream.fulfill({
+			contentType: 'text/event-stream',
+			body: `retry: 100\nevent: decks\ndata: ${JSON.stringify({ revision })}\n\n`
+		});
+		await (await received).finished();
+	};
+	await openStage(page, TOKEN, 4);
+	const presenter = await openByUrl(context);
+	await framesShown(presenter);
+	const status = presenter.getByRole('status');
+	const notes = presenter.locator('.ph-presenter-notes-body');
+	const card = presenter.locator('.ph-presenter-now .ph-presenter-frame');
+	const where = presenter.locator('.ph-presenter-now .ph-presenter-where');
+	const originalCard = await card.boundingBox();
+	const heading = '.ph-stage:not([inert]) h1';
+	await greet(presenter, '1');
+	await greet(presenter, '2'); // 다른 덱의 입력과 이 덱의 판정만 바뀌었다.
+	await expect(status).toBeEmpty();
+	await expect.poll(() => clockSeconds(presenter)).toBeGreaterThan(0);
+	const elapsed = await clockSeconds(presenter);
+	input = '노트 저장';
+	await greet(presenter, '3');
+	await expect(status).toContainText('발표 화면과 이 창을 다시 열면');
+	await expect(notes).toContainText('칸은 이웃만 본다.');
+	expect(await clockSeconds(presenter)).toBeGreaterThanOrEqual(elapsed);
+	const notice = await status.boundingBox();
+	const place = await where.boundingBox();
+	if (!notice || !place || !originalCard) throw new Error('안내와 자리, 카드가 모두 보여야 한다');
+	expect(notice.x + notice.width).toBeLessThanOrEqual(place.x);
+	expect(notice.y + notice.height).toBeLessThanOrEqual(originalCard.y);
+	expect(await card.boundingBox()).toEqual(originalCard);
+	input = '카드 저장';
+	changedCard = true;
+	await greet(presenter, '4');
+	await expect(page.locator(heading)).toHaveText(original);
+	await expect(presenter.frameLocator('.ph-presenter-now iframe').locator(heading)).toHaveText(original);
+	await presenter.keyboard.press('ArrowRight');
+	await expectBoth(page, presenter, 5);
+	await expect(status).toContainText('다시 열면');
+	await presenter.close();
+	streams.length = 0;
+	await openStage(page, TOKEN, 4);
+	const reopened = await openByUrl(context);
+	await greet(reopened, '4');
+	await framesShown(reopened);
+	await expect(reopened.getByRole('status')).toBeEmpty();
+	await expect(reopened.locator('.ph-presenter-notes-body')).toContainText(note);
+	await expect(page.locator(heading)).toHaveText(revised);
+	await expect(reopened.frameLocator('.ph-presenter-now iframe').locator(heading)).toHaveText(revised);
+	expect(readers.every((address) => new URL(address).pathname === '/decks/demo/presenter')).toBe(true);
+});
+
 test('지금·다음 카드 문서가 실패해도 발표자 보기의 단추가 초점을 지킨다', async ({ page, context }) => {
 	await openStage(page);
 	const release = Promise.withResolvers<void>();
-	await context.route('**/decks/demo/card', async (route) => {
+	await context.route(/\/decks\/demo\/card(\?.*)?$/, async (route) => {
 		await release.promise;
 		const response = await route.fetch();
 		const fault = { mode: 'capture', errors: [{ rule: 'deck-shape', path: '', message: '덱을 열 수 없습니다.' }] };

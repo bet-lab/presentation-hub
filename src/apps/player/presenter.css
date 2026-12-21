@@ -248,7 +248,7 @@ html[data-presenter] body {
 	opacity: 1;
 }
 
-/* 이음 상태. 이어져 있으면 비어 있다 */
+/* 이음 상태. 연결을 기다리거나 다시 열어야 할 때 상단에 띄운다. */
 .ph-presenter-status {
 	position: absolute;
 	top: 5.5rem;
@@ -268,6 +268,17 @@ html[data-presenter] body {
 	padding: 0;
 	border: 0;
 	opacity: 0;
+}
+/* 발표를 계속할 수 있는 저장 안내는 지금 화면과 구간 번호를 가리지 않게 같은 줄의 빈 곳에 둔다. */
+.ph-presenter[data-link='linked'] .ph-presenter-status:not(:empty) {
+	position: static;
+	max-width: none;
+	padding: 0;
+	transform: none;
+	border: 0;
+	background: transparent;
+	color: var(--warning);
+	font-size: 0.8125rem;
 }
 
 @media (prefers-reduced-motion: reduce) {

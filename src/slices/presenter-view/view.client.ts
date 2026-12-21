@@ -15,6 +15,8 @@ export type LinkAction = 'next' | 'prev' | 'goto' | 'resetClock';
 export type LinkPort = { send(action: LinkAction, at?: number): void; close(): void };
 
 export type ViewOptions = {
+	/** 허브가 이 문서와 지금 덱의 입력이 다른지 알린다. 돌려준 함수가 구독을 거둔다. */
+	watchInput?(notify: (different: boolean) => void): () => void;
 	/** 구운 덱이 주는 캡처 틀 연결. 없으면 허브의 카드 문서를 쓴다. */
 	connectFrame?: ConnectFrame;
 	/** 발표 화면과 잇는다. 상태를 받을 때마다 onState 를 부른다 */
@@ -117,7 +119,9 @@ function build(root: HTMLElement, deck: PresenterDeck): Parts {
 	const nowLabel = element(doc, 'h2', 'ph-presenter-label', '지금');
 	nowLabel.id = 'ph-presenter-now-label';
 	const where = element(doc, 'p', 'ph-presenter-where');
-	nowHead.append(nowLabel, where);
+	const status = element(doc, 'p', 'ph-presenter-status');
+	status.setAttribute('role', 'status');
+	nowHead.append(nowLabel, status, where);
 	const nowFrame = element(doc, 'div', 'ph-presenter-frame');
 	const nowFit = element(doc, 'div', 'ph-presenter-fit');
 	nowFit.append(nowFrame);
@@ -172,10 +176,7 @@ function build(root: HTMLElement, deck: PresenterDeck): Parts {
 	});
 	nav.append(steps, strip);
 
-	const status = element(doc, 'p', 'ph-presenter-status');
-	status.setAttribute('role', 'status');
-
-	main.append(bar, nowBox, nextBox, notesBox, nav, status);
+	main.append(bar, nowBox, nextBox, notesBox, nav);
 	root.append(main);
 	return { main, place, placeNow, clock, reset, where, nextWhere, notes, status, prev, next, stops, nowFrame, nextFrame };
 }
@@ -273,11 +274,20 @@ export function startView(root: HTMLElement, deck: PresenterDeck, o: ViewOptions
 	const linkOf = (state: LinkState | null): keyof typeof STATUS =>
 		state === null ? 'waiting' : !state.connected ? 'lost' : state.total !== deck.stops.length ? 'stale' : 'linked';
 
+	let different = false;
+	/** 저장 안내는 이음과 별개다. 같은 상태를 다시 받을 때마다 화면 읽기 프로그램에 알리지 않는다. */
+	const drawStatus = (link: keyof typeof STATUS): void => {
+		const text = link === 'linked' && different
+			? '덱이 바뀌었습니다. 발표 화면과 이 창을 다시 열면 새 판을 볼 수 있습니다.'
+			: STATUS[link];
+		if (parts.status.textContent !== text) parts.status.textContent = text;
+	};
+
 	const draw = (): void => {
 		const state = last;
 		const link = linkOf(state);
 		parts.main.dataset.link = link;
-		parts.status.textContent = STATUS[link];
+		drawStatus(link);
 		const usable = link === 'linked';
 		parts.prev.disabled = !usable || state === null || state.at <= 0;
 		parts.next.disabled = !usable || state === null || state.at >= state.total - 1;
@@ -293,7 +303,7 @@ export function startView(root: HTMLElement, deck: PresenterDeck, o: ViewOptions
 		draw();
 	});
 
-	// 키도 단추와 같은 때에만 보낸다. 덱이 바뀌었으면 이 창의 자리 번호가 발표 화면의 것과 다르다
+	// 키도 단추와 같은 때에만 보낸다. 자리 수가 다르면 이 창의 자리 번호를 발표 화면에 쓸 수 없다.
 	const send = (action: LinkAction, at?: number): void => {
 		if (linkOf(last) !== 'linked') return;
 		port.send(action, at);
@@ -322,8 +332,13 @@ export function startView(root: HTMLElement, deck: PresenterDeck, o: ViewOptions
 	});
 	const stopTicking = o.every(250, drawClock);
 	draw();
+	const stopWatching = o.watchInput?.((changed) => {
+		different = changed;
+		drawStatus(linkOf(last));
+	});
 
 	return () => {
+		stopWatching?.();
 		stopTicking();
 		stopKeys();
 		port.close();

@@ -1,0 +1,117 @@
+/** 인사와 목록 응답의 순서를 따로 움직여 발표자 보기의 기준 판과 구독 수명을 본다. */
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { FrameAddress } from './boot.values.ts';
+import { watchDeckInput } from './input.client.ts';
+import { isDeckNotice, readDeckInput } from './input.wire.ts';
+
+const home = window.location.href;
+let stop: (() => void) | undefined;
+afterEach(() => {
+	stop?.();
+	window.history.replaceState(null, '', home);
+	vi.unstubAllGlobals();
+});
+
+/** 연결을 닫거나 읽기를 취소한 뒤에도 옛 응답이 도착할 수 있게 한다. */
+function observe(card = '/decks/demo/card?input=opened', path = '/decks/demo/presenter') {
+	window.history.replaceState(null, '', path);
+	const frame = FrameAddress.parse(card, window.location.href);
+	if (!(frame instanceof FrameAddress)) throw new Error('같은 출처의 카드 주소여야 한다');
+	const changes: boolean[] = [];
+	const streams: Events[] = [];
+	const responses: PromiseWithResolvers<Response>[] = [];
+	/** 닫힌 연결도 늦은 인사를 보낼 수 있는 시험 운반. */
+	class Events extends EventTarget {
+		closed = false;
+		constructor() {
+			super();
+			streams.push(this);
+		}
+		close() { this.closed = true; }
+		greet(revision: string) {
+			this.dispatchEvent(new MessageEvent('decks', { data: JSON.stringify({ revision }) }));
+		}
+	}
+	vi.stubGlobal('EventSource', Events);
+	vi.stubGlobal('fetch', () => {
+		const response = Promise.withResolvers<Response>();
+		responses.push(response);
+		return response.promise;
+	});
+	stop = watchDeckInput(window, frame, (changed) => changes.push(changed));
+	return {
+		streams, changes, responses,
+		/** 지정한 요청의 읽기와 그 뒤 예약한 작업까지 끝낸다. */
+		async reply(at: number, input?: string) {
+			const response = responses[at];
+			if (!response) throw new Error(`${at}번째 요청이 없다`);
+			const deck = { id: 'demo', bake: { input } };
+			response.resolve(Response.json({ revision: String(at), decks: [deck] }));
+			await new Promise<void>((done) => setImmediate(done));
+		}
+	};
+}
+
+describe('발표자 보기에서 읽는 덱별 입력', () => {
+	it('처음 붙기 전의 저장은 문서의 판과 대조하고, 늦은 응답이 그 뒤의 복원을 덮지 않는다', async () => {
+		const v = observe();
+		v.streams[0]?.greet('0');
+		await v.reply(0, 'edited');
+		v.streams[0]?.greet('1');
+		v.streams[0]?.greet('2');
+		await v.reply(2, 'opened');
+		await v.reply(1, 'edited');
+		expect(v.changes).toEqual([true, false]);
+	});
+
+	it('기준 판이 없으면 첫 정상 목록을 기다린 뒤 그 사이의 알림도 확인한다', async () => {
+		const v = observe('/decks/demo/card');
+		v.streams[0]?.greet('0');
+		await v.reply(0);
+		expect(v.changes).toEqual([]);
+		v.streams[0]?.greet('1');
+		v.streams[0]?.greet('2');
+		await v.reply(1, 'opened');
+		await v.reply(2, 'edited');
+		expect(v.changes).toEqual([false, true]);
+	});
+
+	it('뒤로 가기로 돌아오면 처음 기준을 지키고 떠난 연결과 거둔 구독의 응답은 버린다', async () => {
+		const v = observe('/decks/demo/card');
+		v.streams[0]?.greet('0');
+		await v.reply(0, 'opened');
+		v.streams[0]?.greet('1');
+		window.dispatchEvent(new Event('pagehide'));
+		expect(v.streams[0]?.closed).toBe(true);
+		window.dispatchEvent(new Event('pageshow'));
+		v.streams[0]?.greet('2');
+		v.streams[1]?.greet('3');
+		await v.reply(2, 'changed');
+		await v.reply(1, 'opened');
+		v.streams[1]?.greet('4');
+		stop?.();
+		await v.reply(3, 'opened');
+		window.dispatchEvent(new Event('pageshow'));
+		expect(v.streams.map((stream) => stream.closed)).toEqual([true, true]);
+		expect(v.changes).toEqual([false, true]);
+	});
+
+	it.each([
+		['/w/draft/decks/demo/card', '/w/draft/decks/demo/presenter'],
+		['/decks/demo/card', '/w/draft/decks/demo/presenter'],
+		['/decks/pages/card', '/decks/demo/presenter'],
+		['/decks/demo/card', '/decks/demo/card']
+	])('카드 %s 가 라이브 발표자 문서 %s 와 짝이 아니면 구독하지 않는다', (card, path) => {
+		expect(observe(card, path).streams).toEqual([]);
+	});
+
+	it('인사와 목록에서 판이 빠졌거나 덱을 열지 못했으면 변경으로 읽지 않는다', () => {
+		for (const text of ['{', 'null', '{}', '{"revision":3}']) expect(isDeckNotice(text)).toBe(false);
+		const deck = { id: 'demo', bake: { input: 'v1' } };
+		for (const raw of [
+			null, { decks: [deck] }, { revision: '1', decks: null },
+			{ revision: '1', decks: [{ id: 'pages', bake: deck.bake }], unreadable: [{ id: 'demo' }] },
+			{ revision: '1', decks: [{ id: 'demo', bake: { input: 9 } }] }
+		]) expect(readDeckInput(raw, 'demo')).toBeNull();
+	});
+});
