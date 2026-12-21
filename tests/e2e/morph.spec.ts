@@ -5,6 +5,7 @@ import { ready } from '../helpers/baked-deck.ts';
 import { copyExampleContent } from '../helpers/build.ts';
 import { startHub, type Hub } from '../helpers/hub.ts';
 import { morphContent } from '../helpers/morph.ts';
+import { compareTransitionStops } from '../helpers/transition-stops.ts';
 
 let content: Awaited<ReturnType<typeof copyExampleContent>>;
 let hub: Hub;
@@ -298,3 +299,14 @@ test('준비 중 이전과 다음 연타가 취소한 이동은 늦게 끝나도
 	expect(await page.evaluate(() => window.__landings)).toEqual([1, 2]);
 	expect(await page.evaluate(() => window.__transitions)).toEqual([]);
 });
+
+for (const kind of ['dom', 'canvas']) {
+	for (const transition of ['move', 'continue']) {
+		const id = kind + '-' + transition;
+		test(id + ' 덱의 모든 정지 자리에서 두 완성본의 RGBA가 허브와 같다', async ({ browserName }, info) => {
+			const stops = ['front', 'front', 'board'];
+			if (transition === 'continue') stops.push('back', 'back');
+			await compareTransitionStops(info, browserName, hub.url, content.root, id, 720, stops);
+		});
+	}
+}

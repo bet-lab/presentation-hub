@@ -6,6 +6,7 @@ import { bake, offline, ready } from '../helpers/baked-deck.ts';
 import { copyExampleContent, tempDir } from '../helpers/build.ts';
 import { putDeck } from '../helpers/decks.ts';
 import { startHub, type Hub } from '../helpers/hub.ts';
+import { compareTransitionStops } from '../helpers/transition-stops.ts';
 
 // 예제 그림과 영상을 목록에 두되 장면의 첫 화면에는 어느 쪽도 올리지 않는다.
 // text에도 먼 구간의 그림 주소를 넣어, 선언을 무시하고 props 전체를 읽으면 잡는다.
@@ -245,3 +246,9 @@ test('나눈 장면의 뒤 구간은 원본을 다시 올리지 않고 같은 �
 	await ready(page);
 	expect(await clip.evaluate((el) => el.isConnected && el.closest('[inert]') === null && window.__clips.length === 1)).toBe(true);
 });
+
+for (const [id, height] of [['wide', 720], ['tall', 800]] as const) {
+	test(id + ' 밀기·확대 덱의 모든 정지 자리에서 두 완성본의 RGBA가 허브와 같다', async ({ browserName }, info) => {
+		await compareTransitionStops(info, browserName, hub.url, content.root, id, height, ['first', 'second', 'third', 'last']);
+	});
+}
