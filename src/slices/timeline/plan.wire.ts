@@ -9,7 +9,11 @@ import {
 	NoPageFrame,
 	NoPart,
 	NoSource,
-	NotContinuing,
+	MissingMorphScene,
+	MorphCandidates,
+	NoCommonAnchor,
+	NoPairNeeded,
+	NoPreviousSegment,
 	PageFrame,
 	Paired,
 	SceneDiffers,
@@ -54,6 +58,8 @@ export type SegmentPlanJson = {
 	range: [number, number];
 	enter: { kind: string; dur: number; ease: string; params: JsonValue | null };
 	continueFrom: number | null;
+	/** 바로 앞 구간과 공통으로 선언한 모핑 후보. 실제 그림은 무대가 확인한다 */
+	morphCandidates: string[];
 	warnings: string[];
 };
 
@@ -68,6 +74,13 @@ export type TimelineJson = {
 // ---------- 쓰기 ----------
 
 const warningText = (warning: PairWarning): string => {
+	if (warning instanceof NoPreviousSegment) return '첫 구간에는 모핑(morph) 앵커 선언을 비교할 앞 구간이 없다';
+	if (warning instanceof MissingMorphScene) {
+		return `장면 "${warning.scene.text}" 의 메타가 없어 모핑(morph) 앵커 선언을 확인할 수 없다. 교차 전환으로 그린다`;
+	}
+	if (warning instanceof NoCommonAnchor) {
+		return `바로 앞 구간 "${warning.previous.text}" 과 공통으로 선언한 모핑(morph) 앵커가 없어 교차 전환으로 그린다`;
+	}
 	if (warning instanceof SceneNotContinuable) {
 		return `장면 ${warning.scene.text} 은 이어 가기(continue)로 다시 들어오지 못한다(장면 메타의 continuable 이 false). 교차 전환으로 그린다. 전환을 바꾸거나 장면이 이어 가기를 받게 한다`;
 	}
@@ -87,11 +100,12 @@ const warningText = (warning: PairWarning): string => {
 	return unreachable;
 };
 
-const pairingJson = (plan: SegmentPlan): { continueFrom: number | null; warnings: string[] } => {
+const pairingJson = (plan: SegmentPlan): Pick<SegmentPlanJson, 'continueFrom' | 'morphCandidates' | 'warnings'> => {
 	const pairing = plan.pairing;
-	if (pairing instanceof Paired) return { continueFrom: pairing.source.index, warnings: [] };
-	if (pairing instanceof Unpaired) return { continueFrom: null, warnings: [warningText(pairing.warning)] };
-	if (pairing instanceof NotContinuing) return { continueFrom: null, warnings: [] };
+	if (pairing instanceof Paired) return { continueFrom: pairing.source.index, morphCandidates: [], warnings: [] };
+	if (pairing instanceof Unpaired) return { continueFrom: null, morphCandidates: [], warnings: [warningText(pairing.warning)] };
+	if (pairing instanceof MorphCandidates) return { continueFrom: null, morphCandidates: pairing.names.map((name) => name.text), warnings: [] };
+	if (pairing instanceof NoPairNeeded) return { continueFrom: null, morphCandidates: [], warnings: [] };
 	const unreachable: never = pairing;
 	return unreachable;
 };

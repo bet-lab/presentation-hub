@@ -1,6 +1,7 @@
 /** 서버 조립과 격리한 Git 통합 시험이 쓰는 공개 면이다. */
 export { createWriteService, type WriteStartup, type WritePorts } from './write-service.server.ts';
 export { writeSettings } from './test-resource.server.ts';
+export { isolateWriterHookProof } from './writer-route.server.ts';
 export type { ValidateWrite } from './ports.ts';
 export { prepareWriter, type WriterCheckout, type WriterPorts, type WriterReadOnly, type WriterRoots } from './writer-guard.server.ts';
 export { openWriteTransaction, type WriteTransaction, type SaveFiles, type ResolveExternal } from './transaction.server.ts';
@@ -36,3 +37,9 @@ export { listShared, deleteShared, type SyncMedia, type SyncReport, type SharedR
 export { HUB_TRANSFER_PATH, readTransferCommand, readTransferCommandResponse,
 	type TransferCommandJson, type TransferCommandResponseJson } from './command-transfer.wire.ts';
 export type { SyncOptions } from './transfer-service.server.ts';
+export {
+	HUB_DROP_PATH, DROP_REQUEST_BYTES, readDropCommand, readDropCommandResponse,
+	type DropCommandJson, type DropCommandResponseJson
+} from './command-drop.wire.ts';
+export { cleanupMediaAndRefs, type CleanupMediaPorts } from './cleanup-refs.server.ts';
+export type { CleanupOptions } from './cleanup-service.server.ts';

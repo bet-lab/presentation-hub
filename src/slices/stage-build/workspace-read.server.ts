@@ -22,7 +22,7 @@ async function freeze(hubRoot: string, pin: PinnedExperiment, id: string) {
 	try {
 		const root = join(dir, 'fixed');
 		if (await extractCandidate(pin.root, pin.commit, root, false, needed)) {
-			const snapshot = await captureSources(dir, hubRoot, root);
+			const snapshot = await captureSources(dir, hubRoot, root, []);
 			if ('files' in snapshot && await snapshotId({ hubRoot, snapshot }) === id) return { root, close };
 		}
 	} catch {

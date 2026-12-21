@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { FONT, GEN, abs, deckMessage, deferred, fakeScene, flush, key, start, themeLinks } from './deck-player-harness.client.ts';
+import { FONT, GEN, abs, deckMessage, deferred, fakeScene, flush, isUpdate, key, start, themeLinks } from './deck-player-harness.client.ts';
 
 // 그리기 전의 불러오기(구간의 장면 청크와 장면 스타일, 테마 스타일)의 한도. 준비됨의 한도는 그린 뒤부터 세므로, 지금 구간을 그리지
 // 못하게 막는 불러오기는 따로 한도를 둔다. 가짜와 띄우기는 deck-player-harness.client.ts 에 있다.
@@ -11,6 +11,43 @@ const sceneLinks = (): (string | undefined)[] =>
 	[...document.head.querySelectorAll<HTMLLinkElement>('link[data-scene-style]')].map((link) => link.dataset.sceneStyle);
 
 describe('그리기 전 불러오기의 한도', () => {
+	it('같은 구간에서 이동하다 다음 구간에 들어가도 기다리던 청크와 스타일은 처음 것 하나씩만 쓴다', async () => {
+		const chunk = deferred<void>();
+		const style = deferred<void>();
+		let requests = 0;
+		const h = start({
+			chunk: (url, real) => {
+				if (!url.endsWith('/b.js')) return;
+				requests++;
+				return chunk.promise.then(() => real);
+			},
+			styleLoaded: (link) => link.dataset.sceneStyle === 'b' ? style.promise : Promise.resolve()
+		});
+		h.send(deckMessage(1, { at: 0, scenes: {
+			a: { js: `${GEN}/scenes/a.js`, css: [] },
+			b: { js: `${GEN}/scenes/b.js`, css: [`${GEN}/assets/b.css`] }
+		} }));
+		await flush();
+		h.send(key('ArrowRight'));
+		await flush();
+		chunk.resolve();
+		await flush();
+		const link = document.head.querySelector('link[data-scene-style="b"]');
+		expect(link).not.toBeNull();
+		h.send(key('ArrowRight'));
+		await flush();
+		expect(document.head.querySelector('link[data-scene-style="b"]')).toBe(link);
+		expect(requests).toBe(1);
+		expect(h.replies).toEqual([]);
+		style.resolve();
+		await flush();
+		expect(h.replies).toEqual([{ type: 'stop', seq: 1, at: 2 }]);
+		expect(h.mounts.filter(isUpdate).filter((item) => item.label === 'b')).toEqual([
+			expect.objectContaining({ input: expect.objectContaining({ phase: 'active', time: 2.25 }) })
+		]);
+		expect(h.timers()).toEqual([]);
+	});
+
 	it('지금 구간의 청크가 15초 안에 오지 않으면 stop-failed 로 한 번 답하고, 늦게 온 청크는 화면도 스타일도 답도 바꾸지 않는다', async () => {
 		const held = deferred<void>();
 		const h = start({ chunk: (url, real) => (url.endsWith('/scenes/a.js') ? held.promise.then(() => real) : undefined) });
@@ -126,7 +163,7 @@ describe('그리기 전 불러오기의 한도', () => {
 		h.send(deckMessage(1, { at: 0 }));
 		await flush();
 		expect(h.timers()).toEqual([15_000, 15_000]);
-		// 같은 자리를 다시 그리는 새 이동: 앞 이동의 한도 둘을 거두고 제 한도 둘을 건다
+		// 같은 자리를 다시 그리는 이동은 청크의 한도를 이어받고 준비됨의 한도만 다시 건다
 		h.send(key('Home'));
 		await flush();
 		expect(h.timers()).toEqual([15_000, 15_000]);

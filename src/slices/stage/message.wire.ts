@@ -13,7 +13,8 @@ import {
 	SceneName,
 	SceneProps,
 	SceneTime,
-	Seed
+	Seed,
+	UpdateRevision
 } from './scene-input.values.ts';
 import {
 	DeckMessage,
@@ -30,7 +31,7 @@ import {
 	ThemeUnavailable,
 	type ThemeNotice
 } from './deck.model.ts';
-import { Load, LoadRejected, NoReplyTarget, ReplyTarget, SceneChunks, StageInput } from './load.model.ts';
+import { ChangeProgress, Load, LoadRejected, NoReplyTarget, ReplyTarget, SceneChunks, StageInput } from './load.model.ts';
 
 // ---------- 꼴 ----------
 
@@ -55,6 +56,7 @@ export type LoadMessageJson = {
 	seq: number;
 	scene: { id: string; js: string; css: string[] };
 	input: SceneInput;
+	beats?: number[];
 	theme?: { id: string; css: string; fonts: string[] };
 };
 
@@ -79,11 +81,27 @@ export type KeyMessageJson = { type: 'key'; code: string; shiftKey: boolean };
 /** 지금 그린 자리의 테마를 바꿔 건다(테마 범위 시험용) */
 export type ThemeMessageJson = { type: 'theme'; theme: string };
 
+/** seq 는 올렸을 때의 번호, revision 은 그 장면 안에서만 증가하는 갱신 번호다. */
+export type ProgressMessageJson = { type: 'progress'; seq: number; scene: string; revision: number; progress: number };
+
 /** 허브 화면이 플레이어에 보내는 메시지 */
-export type HubMessageJson = LoadMessageJson | DeckMessageJson | KeyMessageJson | ThemeMessageJson;
+export type HubMessageJson = LoadMessageJson | ProgressMessageJson | DeckMessageJson | KeyMessageJson | ThemeMessageJson;
+
+/** 들어오는 구간의 실제 전환. 이동마다 한 번 보내며 정지 자리 도착이나 준비 실패의 답과 구분한다. */
+export type TransitionJson = {
+	type: 'transition';
+	seq: number;
+	move: number;
+	segment: string;
+	requested: 'morph' | 'continue';
+	actual: 'morph' | 'continue' | 'crossfade';
+	matched: string[];
+	excluded: { name: string; reason: string }[];
+	reason: string | null;
+};
 
 /**
- * 플레이어가 허브 화면에 보내는 답. mounted·failed 는 load 의 답(1단계 그대로)이다. 나머지는 deck 과, 지금 덱에 대한
+ * 플레이어가 허브 화면에 보내는 답. mounted·failed 는 load 의 답이고 updated·update-failed 는 progress 의 답이다. 나머지는 deck 과, 지금 덱에 대한
  * key·theme 의 답이고 seq 는 지금 덱의 번호다. 테마를 실은 load 에도 theme-unavailable·font-unavailable 이 그 load 의 번호로
  * 오고, 그 load 의 끝 답(mounted·failed)보다 먼저 온다.
  * - stop: 정지 자리 at 을 테마와 함께 다 그렸다(테마 스타일이 읽히고, 글꼴을 한도까지 기다리고, 장면의 ready 가 끝났다).
@@ -97,6 +115,9 @@ export type HubMessageJson = LoadMessageJson | DeckMessageJson | KeyMessageJson 
  *   구간의 실패, 그린 뒤의 시간 넘김). 지금 덱은 그대로다.
  */
 export type PlayerReplyJson =
+	| { type: 'updated'; seq: number; scene: string; revision: number }
+	| { type: 'update-failed'; seq: number; scene: string; revision: number; message: string }
+	| TransitionJson
 	| { type: 'mounted'; seq: number; scene: string }
 	| { type: 'failed'; seq: number; scene: string; message: string }
 	| { type: 'stop'; seq: number; at: number }
@@ -156,6 +177,20 @@ const readLoadTheme = (wrong: FieldName[], raw: unknown, base: string): ThemeFil
 	return name !== null && css !== null && fonts !== null ? new ThemeFiles(name, css, fonts) : null;
 };
 
+/** 도착은 0으로 따로 둔다. 기본 멈춤점은 비어 있거나 1까지 단조 증가한다. */
+function readBeats(raw: unknown): Progress[] | InvalidValue {
+	if (!Array.isArray(raw)) return new InvalidValue();
+	const beats: Progress[] = [];
+	let previous = 0;
+	for (const value of raw) {
+		const beat = Progress.parse(value);
+		if (beat instanceof InvalidValue || beat.value <= previous) return new InvalidValue();
+		beats.push(beat);
+		previous = beat.value;
+	}
+	return beats.length === 0 || previous === 1 ? beats : new InvalidValue();
+}
+
 /**
  * 허브 화면이 보낸 load. base 는 플레이어 문서의 주소다. 장면·테마 주소가 그 문서와 출처가 같고 /g/<세대 id>/ 아래가 아니면
  * 거절한다. 거절은 틀린 칸을 모두 담고, 번호와 장면을 읽었으면 답할 곳을 함께 담는다.
@@ -182,17 +217,18 @@ export function readLoad(data: unknown, base: string): Load | LoadRejected {
 	const seed = input === null ? null : read('input.seed', Seed.parse(input.seed));
 	const canvas = input === null ? null : read('input.canvas', readCanvas(input.canvas));
 	const theme = readLoadTheme(wrong, data.theme, base);
+	const beats = data.beats === undefined ? null : read('beats', readBeats(data.beats));
 
 	if (
 		seq !== null && name !== null && js !== null && css !== null &&
 		progress !== null && time !== null && props !== null && phase !== null && mode !== null && seed !== null && canvas !== null &&
-		theme !== null
+		theme !== null && (beats !== null || data.beats === undefined)
 	) {
 		return new Load(
 			seq,
 			new SceneChunks(name, js, css),
 			new StageInput(progress, time, props, phase, mode, seed, canvas),
-			theme
+			theme, beats
 		);
 	}
 	const replyTo = seq !== null && name !== null ? new ReplyTarget(seq, name) : new NoReplyTarget();
@@ -276,13 +312,25 @@ function readThemeChange(data: Record<string, unknown>): ThemeChange | OtherMess
 	return theme instanceof InvalidValue ? new OtherMessage() : new ThemeChange(theme);
 }
 
+/** 맞지 않는 갱신은 현재 장면이나 새 load 를 취소하지 않고 버린다. */
+function readProgress(data: Record<string, unknown>): ChangeProgress | OtherMessage {
+	const seq = LoadSeq.parse(data.seq);
+	const scene = SceneName.parse(data.scene);
+	const revision = UpdateRevision.parse(data.revision);
+	const progress = Progress.parse(data.progress);
+	if (seq instanceof InvalidValue || scene instanceof InvalidValue ||
+		revision instanceof InvalidValue || progress instanceof InvalidValue) return new OtherMessage();
+	return new ChangeProgress(new ReplyTarget(seq, scene), revision, progress);
+}
+
 /** 허브 화면이 보낸 메시지를 type 으로 갈라 읽는다. 모르는 type 은 할 일이 없다(플레이어 자신의 답 등) */
 export function readHubMessage(
 	data: unknown,
 	base: string
-): Load | LoadRejected | DeckMessage | DeckRejected | KeyPress | ThemeChange | OtherMessage {
+): Load | LoadRejected | ChangeProgress | DeckMessage | DeckRejected | KeyPress | ThemeChange | OtherMessage {
 	if (!isRecord(data)) return new OtherMessage();
 	if (data.type === 'load') return readLoad(data, base);
+	if (data.type === 'progress') return readProgress(data);
 	if (data.type === 'deck') return readDeckMessage(data, base);
 	if (data.type === 'key') return readKey(data);
 	if (data.type === 'theme') return readThemeChange(data);
@@ -304,6 +352,12 @@ export function sceneInputJson(input: StageInput): SceneInput {
 }
 
 // ---------- 답 ----------
+
+/** 갱신을 청한 올림 번호와 순번을 성공과 실패 모두에 붙인다. */
+export function progressReply(change: ChangeProgress, failure?: string): PlayerReplyJson {
+	const target = { seq: change.target.seq.value, scene: change.target.scene.text, revision: change.revision.value };
+	return failure === undefined ? { type: 'updated', ...target } : { type: 'update-failed', ...target, message: failure };
+}
 
 export function mountedJson(target: ReplyTarget): PlayerReplyJson {
 	return { type: 'mounted', seq: target.seq.value, scene: target.scene.text };

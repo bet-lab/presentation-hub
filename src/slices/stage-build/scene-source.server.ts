@@ -1,8 +1,10 @@
-import { createHash } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { constants, type Stats } from 'node:fs';
-import { lstat, mkdir, open, readdir, readFile, realpath, stat, symlink, writeFile } from 'node:fs/promises';
+import { lstat, mkdir, open, readdir, readFile, realpath, rename, stat, symlink, writeFile } from 'node:fs/promises';
 import { dirname, isAbsolute, join, relative, sep } from 'node:path';
 import type * as Ts from 'typescript';
+import { resolveLinkInside } from '../../platform/resolve-link.server.ts';
+import type { SkippedJson } from './generation.wire.ts';
 import { ForbiddenApi, SceneIdMismatch, ThemeOutsideRoot } from './build.model.ts';
 import {
 	ApiName,
@@ -71,6 +73,8 @@ export type SourceSnapshot = {
 	content: string;
 	sources: ReadonlyMap<string, Buffer>;
 	files: readonly GenerationInput[];
+	/** Vite가 직접 열 수 있는 큰 자산은 컴파일할 때만 디스크에도 적는다. */
+	materializeAssets(): Promise<void>;
 };
 
 /** 없는 최상위 폴더나 패키지 파일만 빈 것으로 본다. 권한 오류는 그대로 알린다. */
@@ -98,18 +102,28 @@ async function readSource(path: string): Promise<Buffer> {
 	}
 }
 
+// 메타·코드·CSS와 패키지 정보는 검사도 파일을 연다. 이 목록의 큰 자산만 쓰기를 미룬다.
+const deferredAsset = (path: string, bytes: Buffer) =>
+	bytes.length >= 256 * 1024 && /\.(?:png|jpe?g|gif|webp|avif|woff2?|ttf|otf|mp4|webm|mp3|wav|bin)$/i.test(path);
+
 /** 원본은 한 번만 읽는다. CSS 와 자산처럼 Vite 가 load 훅 밖에서 여는 파일에도 같은 바이트를 준다. */
 async function captureTree(
 	base: 'hub-src' | 'content',
 	top: 'scenes' | 'themes',
 	source: string,
 	copy: string,
-	sources: Map<string, Buffer>
+	sources: Map<string, Buffer>,
+	skipped: SkippedJson[]
 ): Promise<ThemeOutsideRoot | null> {
 	await mkdir(copy, { recursive: true });
 	const info = await optionalPath(source);
 	if (info === null) return null;
-	if (top === 'themes' && info.isSymbolicLink()) return new ThemeOutsideRoot(ThemeName.of(top));
+	const skip = (path: string, reason: string) => skipped.push({ root: base === 'hub-src' ? 'hub' : 'content', path, reason });
+	if (info.isSymbolicLink()) {
+		if (top === 'themes') return new ThemeOutsideRoot(ThemeName.of(top));
+		skip('.', '장면 뿌리가 링크다.');
+		return null;
+	}
 	const root = await realpath(source);
 
 	/** 실제 폴더만 내려간다. 링크는 복사본 안의 실제 대상에 다시 연결하므로 원본으로 돌아가지 않는다. */
@@ -120,20 +134,27 @@ async function captureTree(
 			if (TrackedPath.parse(base, join(top, rel)) === null) continue;
 			// POSIX 에서 백슬래시는 이름의 글자지만, 세대 키와 감시는 경로 구분자로 읽는다. 다른 이름이 같은 키를 갖지 않게 막는다
 			if (sep === '/' && item.name.includes('\\')) {
+				if (top === 'scenes') {
+					skip(rel, '이름에 백슬래시가 있다.');
+					continue;
+				}
 				throw new Error(`이름에 백슬래시가 든 항목은 빌드 입력에 넣지 않는다: ${join(top, rel)}. 이름에서 백슬래시를 뺀다`);
 			}
 			const dest = join(copy, rel);
 			if (item.isSymbolicLink()) {
-				const real = await realpath(path).catch(() => null);
+				const link = await resolveLinkInside(root, path).catch(() => ({ reason: '링크 대상을 읽을 수 없다.' }));
+				const real = 'path' in link ? link.path : null;
 				const target = real === null ? null : relative(root, real);
 				if (
 					target === null ||
 					isAbsolute(target) ||
 					target === '..' ||
 					target.startsWith(`..${sep}`) ||
+					(sep === '/' && target.includes('\\')) ||
 					TrackedPath.parse(base, join(top, target)) === null
 				) {
 					if (top === 'themes') return new ThemeOutsideRoot(ThemeName.of(rel.split(sep)[0] ?? top));
+					skip(rel, 'reason' in link ? link.reason : '링크 대상이 빌드 입력에서 제외된다.');
 					continue;
 				}
 				if (top === 'themes') {
@@ -150,7 +171,8 @@ async function captureTree(
 			} else if (item.isFile()) {
 				const bytes = await readSource(path);
 				sources.set(dest, bytes);
-				await writeFile(dest, bytes, { flag: 'wx', mode: 0o400 });
+				// 디렉터리 탐색과 링크 해석에는 항상 같은 파일명이 필요하다. 해시와 검사는 위에 고정한 바이트를 쓴다.
+				await writeFile(dest, deferredAsset(dest, bytes) ? '' : bytes, { flag: 'wx', mode: 0o400 });
 			}
 		}
 		return null;
@@ -178,22 +200,25 @@ export function snapshotRoots(dir: string) {
 }
 
 /** 빈 전용 폴더에 검사·컴파일 입력을 고정한다. 패키지 선언은 설치 해시에만, 잠금 파일은 세대 키에도 들어간다. */
-export async function captureSources(dir: string, hubRoot: string, contentRoot: string): Promise<SourceSnapshot | ThemeOutsideRoot> {
+export async function captureSources(dir: string, hubRoot: string, contentRoot: string, skipped: SkippedJson[]): Promise<SourceSnapshot | ThemeOutsideRoot> {
 	const { hub, content } = snapshotRoots(dir);
 	const sources = new Map<string, Buffer>();
 	const files: GenerationInput[] = [];
+	const eager = new Set<string>();
 	for (const [base, source, copy] of [
 		['hub-src', join(hubRoot, 'src'), join(hub, 'src')],
 		['content', contentRoot, content]
 	] as const) {
 		for (const top of ['scenes', 'themes'] as const) {
 			const root = join(copy, top);
-			const failure = await captureTree(base, top, join(source, top), root, sources);
+			const failure = await captureTree(base, top, join(source, top), root, sources, skipped);
 			if (failure) return failure;
 			await walk(root, (file, real, info) => {
 				const path = TrackedPath.parse(base, relative(copy, file));
 				const bytes = info.isDirectory() ? null : sources.get(real);
 				if (path === null || bytes === undefined) throw new Error('스냅샷에 없는 파일이다.');
+				// scene.ts나 preview.json 같은 이름이 큰 자산을 가리켜도 검사에서 원문을 읽어야 한다.
+				if (file !== real && bytes && !deferredAsset(file, bytes)) eager.add(real);
 				files.push({ path, target: relative(root, real).split(sep).join('/'), bytes });
 			});
 		}
@@ -209,7 +234,31 @@ export async function captureSources(dir: string, hubRoot: string, contentRoot: 
 	// CSS 의 패키지 해석도 기존 설치를 보고, 링크를 푼 결과는 resolve-plugin 에서 다시 판정한다.
 	await symlink(join(hubRoot, 'node_modules'), join(hub, 'node_modules'));
 	await symlink(join(contentRoot, 'node_modules'), join(content, 'node_modules'));
-	return { hub, content, sources, files };
+	const pending = new Map<string, Buffer>();
+	const materialize = async (path: string, bytes: Buffer) => {
+		const current = await lstat(path);
+		if (!current.isFile() || current.size !== 0 || current.nlink !== 1 || await realpath(path) !== path) {
+			throw new Error('컴파일할 자산의 사본 경로가 바뀌었다.');
+		}
+		// 읽기 전용 빈 파일을 교체한다. 원본 경로를 다시 읽거나 원본과 하드 링크를 맺지 않는다.
+		const tmp = join(dir, randomUUID());
+		await writeFile(tmp, bytes, { flag: 'wx', mode: 0o400 });
+		await rename(tmp, path);
+	};
+	for (const [path, bytes] of sources) {
+		if (!deferredAsset(path, bytes)) continue;
+		if (eager.has(path)) await materialize(path, bytes);
+		else pending.set(path, bytes);
+	}
+	return {
+		hub, content, sources, files,
+		async materializeAssets() {
+			for (const [path, bytes] of pending) {
+				await materialize(path, bytes);
+				pending.delete(path);
+			}
+		}
+	};
 }
 
 // ---------- 금지한 시계·난수 API, 파일을 import 밖에서 읽는 API ----------
@@ -735,19 +784,26 @@ export async function scanCodeFile(file: string, text: string): Promise<FileScan
 	return { apis: [...new Set(found)] };
 }
 
+/** 공통 폴더나 여러 장면의 별칭으로 겹치는 파일은 어느 한 장면의 오류로 단정하지 않는다. */
+export function sceneOfFile(scenes: readonly { id: string; dir: string }[], file: string): SceneName | undefined {
+	const owners = scenes.filter((scene) => file.startsWith(scene.dir + sep));
+	const owner = owners[0];
+	return owners.length === 1 && owner ? SceneName.of(owner.id) : undefined;
+}
+
 /** 목록에 든 장면 폴더만 미리 검사한다. 나머지 파일은 실제 import 때 resolve-plugin 이 검사한다. */
 export async function findForbiddenApis(
 	scenes: readonly { id: string; dir: string }[],
 	sources: ReadonlyMap<string, Buffer>
-): Promise<{ rejections: ForbiddenApi[]; unreadable: string[] }> {
+): Promise<{ rejections: ForbiddenApi[]; unreadable: { scene: string; text: string }[] }> {
 	const rejections: ForbiddenApi[] = [];
-	const unreadable: string[] = [];
+	const unreadable: { scene: string; text: string }[] = [];
 	for (const scene of scenes) {
 		for (const [file, bytes] of sources) {
 			if (!file.startsWith(scene.dir + sep) || !CODE_FILE.test(file)) continue;
 			const scanned = await scanCodeFile(file, bytes.toString('utf8'));
 			if ('unreadable' in scanned) {
-				unreadable.push(`${file}: ${scanned.unreadable}`);
+				unreadable.push({ scene: scene.id, text: `${file}: ${scanned.unreadable}` });
 				continue;
 			}
 			for (const api of scanned.apis) {

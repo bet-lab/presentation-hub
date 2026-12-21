@@ -55,3 +55,12 @@ it('그림의 세대와 서명, 정지 자리 번호와 캔버스가 맞고 미�
 		});
 	}
 });
+
+it('장면 썸네일 덱은 기본 멈춤점으로 그리며 파일의 등장 번호는 그대로 둔다', () => {
+	const preview: PreviewDeck = previewDeck;
+	const props = { boxes: [{ role: 'title', show: 2 }] };
+	const plan = expandDeck(preview('card', 1, props, [0.17, 0.83, 1]), { scenes: [] });
+	if ('errors' in plan) throw new Error(JSON.stringify(plan.errors));
+	expect(plan.stops.map((stop) => stop.progress)).toEqual([0, 0.17, 0.83, 1]);
+	expect(plan.segments[0]?.props).toEqual({ boxes: [{ role: 'title', show: 2 }] });
+});

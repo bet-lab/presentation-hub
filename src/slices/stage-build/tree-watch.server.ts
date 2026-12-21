@@ -10,9 +10,9 @@ import { TrackedPath } from './generation.values.ts';
 // 그래서 그 밖의 기기에서는 알림을 믿지 않고 POLL_MS 마다 세대에 드는 경로를 훑어 견준다.
 // - 뿌리 바로 아래의 항목은 모두 본다(세대에 들지 않는 것은 감시가 가린다). 그 안으로는 세대에 드는 폴더(scenes, themes)만
 //   들어간다. 그 아래에서는 node_modules 와 . 으로 시작하는 폴더 안에 들어가지 않는다.
-// - 항목마다 종류, 크기, 바뀐 시각(mtime, ctime), inode, 링크면 그 대상 글을 견준다(폴더는 inode 와 ctime). 세대에 드는 링크가
+// - 항목마다 종류, 크기, 바뀐 시각(mtime, ctime), inode, 링크면 그 대상 글을 견준다(폴더는 inode 와 ctime). 장면 밖에서 세대에 드는 링크가
 //   파일을 가리키면 대상 파일의 크기·시각·inode 도 견준다(빌드는 링크를 따라 읽는다). 폴더로 가는 링크는 따라 들어가지 않고
-//   링크 자체를 본다(링크가 가리키는 뿌리 안의 폴더는 제 경로로 훑는다). 세대에 드는 폴더 자체가 링크면 한 번 따라간다.
+//   링크 자체를 본다(링크가 가리키는 뿌리 안의 폴더는 제 경로로 훑는다). 장면 링크는 대상이 뿌리 안이면 제 경로로 훑으므로 링크 자체만 본다.
 // - 첫 훑기는 감시를 만들 때 바로 한다. 그래서 그 뒤의 변화는 첫 빌드가 읽은 뒤에 생겼어도 다음 훑기가 찾는다.
 // - 훑는 사이 사라진 항목은 없어진 것으로 본다. 세대에 드는 항목을 읽지 못하면(EIO, EACCES 등) 그 자리의 서명에 오류를 적고
 //   그 아래는 앞 훑기를 그대로 두며, 알리고 훑기는 이어 간다. 세대에 드는지는 링크 자신의 경로로 가린다. 세대에 들지 않는
@@ -109,7 +109,7 @@ function snapshotOf(
 					continue;
 				}
 				link = text;
-				if (tracked(child)) {
+				if (tracked(child) && child !== 'scenes' && !child.startsWith('scenes/')) {
 					const resolved = attempt(() => statSync(path));
 					if (isUnreadable(resolved) && codeOf(resolved.unreadable) !== 'ELOOP') {
 						// 대상을 읽지 못하면 그 오류를 서명에 적고 알린다
@@ -136,7 +136,7 @@ function snapshotOf(
 			if (depth === 0 && !tracked(child)) continue;
 			if (found.isDirectory()) visit(child, depth + 1);
 			else if (depth === 0 && found.isSymbolicLink()) {
-				// 세대에 드는 폴더 자체가 링크면(scenes → 다른 폴더) 한 번 따라간다. 그 아래의 폴더 링크는 따라가지 않는다.
+				// 장면 뿌리 링크는 대상을 읽지 않았으므로 따라 들어가지 않는다.
 				// 대상을 읽지 못했으면(서명에 이미 적었다) 그 아래는 앞 훑기를 그대로 둔다
 				if (target?.isDirectory() === true) visit(child, depth + 1);
 				else if (pointed.startsWith('>!')) keepBelow(child);

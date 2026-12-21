@@ -164,7 +164,7 @@ describe('이어 가기의 짝', () => {
 		]);
 	});
 
-	it('이어 가기가 아닌 구간은 part 가 있어도 continueFrom 이 null 이고 경고가 없다', () => {
+	it('자르기로 들어오는 구간은 part 가 있어도 continueFrom 이 null 이고 경고가 없다', () => {
 		const list = plans(
 			segment('first', { range: [0, 0.5], beats: [0.5], part: 'river' }),
 			segment('second', { range: [0.5, 1], beats: [1], part: 'river' })

@@ -331,7 +331,7 @@ export async function checkCandidateContent(
 	const types = await typeStep(hubRoot, contentRoot, config);
 	if (!(types instanceof TypesPassed || types instanceof NoSceneSources)) return ['장면 타입 검사에 실패했습니다.'];
 	const listed = await ports.listScenes({ hubScenes: join(hubRoot, 'src/scenes'), contentScenes: join(contentRoot, SCENES) });
-	if (!listed.ok) return ['장면 목록을 읽지 못했습니다.', ...listed.errors];
+	if (!listed.ok) return ['장면 목록을 읽지 못했습니다.', ...listed.errors.map(({ message }) => message)];
 	const draw = await drawStep(generation, listed.list, scenesToDraw(hubRoot, contentRoot), roots, ports.checkScenes);
 	if (draw instanceof ScenesFailed) return draw.lines.map((line) => line.text);
 	return draw instanceof ScenesPassed ? null : ['장면을 그려 보는 검사를 실행하지 못했습니다.'];

@@ -7,6 +7,7 @@ export { prepareExperimentMedia, verifyExperimentMedia } from './experiment.serv
 export type { BakeSelectionJson, DerivedMediaJson, MediaUseJson } from './derived.wire.ts';
 export { addMedia, type AddMediaJson } from './ingest.server.ts';
 export { mediaSourcePaths, objectHomes } from './homes.server.ts';
+export { cleanupDeviceMedia } from './cleanup.server.ts';
 export type { CheckoutJson, DeckMediaJson, ReadCheckout } from './ports.ts';
 export { openMediaShelf, type MediaShelf } from './serve.server.ts';
 export { bakeCandidates } from './derived.server.ts';

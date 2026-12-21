@@ -1,8 +1,10 @@
 import { createHash } from 'node:crypto';
-import { cp, lstat, mkdir, mkdtemp, readdir, readFile, realpath, rename, rm } from 'node:fs/promises';
+import { cp, lstat, mkdir, mkdtemp, readdir, readFile, realpath, rm } from 'node:fs/promises';
 import { join } from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
 import { generationsDir } from './builder.server.ts';
+import { installGeneration } from './generation-files.server.ts';
+import { withGenerationJob } from './generation-use.server.ts';
 import { GenerationId, InvalidGenerationId } from './generation.values.ts';
 import { readManifestJson, type BuiltGenerationJson } from './generation.wire.ts';
 
@@ -27,6 +29,12 @@ export async function withPreparedGeneration(
 	cacheDir: string, candidate: BuiltGenerationJson,
 	use: (generation: BuiltGenerationJson, install: () => Promise<void>) => Promise<boolean>
 ): Promise<boolean> {
+	return withGenerationJob(cacheDir, () => prepareGeneration(cacheDir, candidate, use));
+}
+
+async function prepareGeneration(
+	cacheDir: string, candidate: BuiltGenerationJson, use: Parameters<typeof withPreparedGeneration>[2]
+) {
 	const { id } = candidate.manifest;
 	if (GenerationId.parse(id) instanceof InvalidGenerationId || candidate.themeErrors.length) {
 		throw new Error('게시할 수 없는 후보 세대다');
@@ -69,7 +77,7 @@ export async function withPreparedGeneration(
 			if (tmp) {
 				// 그 사이에 작업 공간 빌더가 같은 세대를 먼저 만들 수 있다. 어느 쪽도 덮어쓰지 않는다.
 				try {
-					await rename(tmp, dir);
+					await installGeneration(cacheDir, id, tmp);
 					moved = true;
 				} catch (error) {
 					if (!(error instanceof Error && 'code' in error && (error.code === 'ENOTEMPTY' || error.code === 'EEXIST'))) throw error;

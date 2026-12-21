@@ -34,6 +34,16 @@ function timerDelay(raw?: string): number | undefined {
 /** 기기별 자동 저장 지연. */
 export const autoSaveDelay = (env: NodeJS.ProcessEnv) => timerDelay(env.HUB_AUTOSAVE_MS);
 
+/** 정리 주기는 타이머 범위 안에서만 바꾼다. 30일의 보관 기한을 줄이는 설정은 격리한 시험 서버 전용이다. */
+export function cleanupSettings(env: NodeJS.ProcessEnv) {
+	const raw = env.NODE_ENV === 'test' ? env.HUB_TEST_CLEANUP_RETENTION_MS : undefined;
+	const keep = raw && /^[0-9]+$/.test(raw) ? Number(raw) : 0;
+	return {
+		intervalMs: timerDelay(env.HUB_CLEANUP_INTERVAL_MS) ?? 86_400_000,
+		retentionMs: Number.isSafeInteger(keep) && keep > 0 ? keep : 30 * 86_400_000
+	};
+}
+
 /** 원격은 명시적으로 지정한 이름만 사용한다. 서버를 열 때 Git 설정이나 원격 매체 폴더를 탐색하지 않는다. */
 export function syncSettings(env: NodeJS.ProcessEnv) {
 	const folder = env.HUB_MEDIA_STORE;

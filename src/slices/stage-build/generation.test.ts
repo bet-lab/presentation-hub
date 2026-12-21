@@ -27,7 +27,7 @@ import {
 	readSceneMetaJson,
 	rejectionsJson,
 	sceneMetasOf,
-	stageScreen,
+	type GenerationsJson,
 	startStopOf,
 	withBoot,
 	withTitle,
@@ -35,6 +35,9 @@ import {
 	type SceneMetaJson
 } from './generation.wire.ts';
 import { generationId } from './scene-source.server.ts';
+import { stageScreen as screen } from './screen.server.ts';
+
+const stageScreen = (current: GenerationsJson) => screen(current, () => null);
 
 const tracked = (base: 'hub-src' | 'content', relative: string): TrackedPath => {
 	const parsed = TrackedPath.parse(base, relative);
@@ -530,7 +533,7 @@ describe('id 를 열쇠로 둔 표', () => {
 		});
 		expect(screen.generation?.scenes.map((s) => s.id)).toEqual(['__proto__', 'constructor', 'prototype', 'title']);
 		expect(screen.generation?.scenes[0]).toEqual({
-			id: '__proto__',
+			id: '__proto__', name: '__proto__', variantOf: null, beats: null, previewError: null, comparison: null,
 			js: '/g/0123456789abcdef/scenes/__proto__-b.js',
 			css: ['/g/0123456789abcdef/scenes/__proto__-c.css'],
 			preview: { title: '__proto__' }
@@ -640,7 +643,7 @@ describe('stageScreen', () => {
 		expect(screen.generation?.scenes.map((s) => s.id)).toEqual(['sample-card', 'title']);
 		expect(screen.generation?.player).toBe('/g/0123456789abcdef/player.html');
 		expect(screen.generation?.scenes[1]).toEqual({
-			id: 'title',
+			id: 'title', name: 'title', variantOf: null, beats: null, previewError: null, comparison: null,
 			js: '/g/0123456789abcdef/scenes/title-b.js',
 			css: ['/g/0123456789abcdef/scenes/title-c.css'],
 			preview: { title: '제목' }

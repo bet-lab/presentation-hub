@@ -5,7 +5,7 @@
 // 정지 자리로 오는 이동 시간도 여기서 모두 정한다(자르기는 0, 그 밖의 전환은 적힌 dur 나 500, 멈춤점은 적힌 dur 나 장면의 beatDur).
 // 정지 자리마다 그 구간의 쪽 틀(쪽 번호와 출처 줄, 또는 없음)도 싣는다(설계 13절).
 import { DEFAULT_EASE } from './ease.decide.ts';
-import { bodyOf, pairContinuation } from './pair.decide.ts';
+import { bodyOf, pairTransition } from './pair.decide.ts';
 import {
 	AutoBeat,
 	ContinueEnter,
@@ -17,6 +17,7 @@ import {
 	HidesFrame,
 	ManualBeat,
 	MissingScene,
+	MorphEnter,
 	Move,
 	NoPageFrame,
 	OtherEnter,
@@ -46,6 +47,7 @@ const DEFAULT_ENTER_DUR = Millis.of(500);
 const EASE = EaseName.of(DEFAULT_EASE);
 const CUT = TransitionName.of('cut');
 const CONTINUE = TransitionName.of('continue');
+const MORPH = TransitionName.of('morph');
 
 /** 적힌 움직임의 빈 칸을 채운다 */
 const resolve = (written: WrittenMove, dur: Millis): Move =>
@@ -55,6 +57,7 @@ const resolve = (written: WrittenMove, dur: Millis): Move =>
 const plannedEnter = (enter: Enter): PlannedEnter => {
 	if (enter instanceof CutEnter) return new PlannedEnter(CUT, new Move(Millis.zero(), EASE), new Unset());
 	if (enter instanceof ContinueEnter) return new PlannedEnter(CONTINUE, resolve(enter.move, DEFAULT_ENTER_DUR), enter.params);
+	if (enter instanceof MorphEnter) return new PlannedEnter(MORPH, resolve(enter.move, DEFAULT_ENTER_DUR), enter.params);
 	if (enter instanceof OtherEnter) return new PlannedEnter(enter.name, resolve(enter.move, DEFAULT_ENTER_DUR), enter.params);
 	const unreachable: never = enter;
 	return unreachable;
@@ -110,7 +113,7 @@ export function expandDeck(deck: Deck, scenes: SceneMetas): Timeline {
 			stops.push(new Stop(at, beat.at, total, move, waitOf(beat), pageFrame));
 		}
 		if (part !== null) partElapsed.set(part, total);
-		plans.push(new SegmentPlan(segment, scene, enter, pairContinuation(deck.segments, at, scene)));
+		plans.push(new SegmentPlan(segment, scene, enter, pairTransition(deck.segments, at, scene, plans.at(-1))));
 	}
 	return new Timeline(deck, plans, stops);
 }

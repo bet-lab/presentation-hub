@@ -1,5 +1,6 @@
 /** 쓰기 큐 안에서 확인한 라이브와 관리 실험만 쓴다. 자동 저장 예약만 큐 밖에서 새 차례를 받는다. */
 import { gitText } from '../../platform/git.server.ts';
+import { dropPending, protectedDropRefs } from './drop.server.ts';
 import {
 	abortCatchup, catchupActive, inspectCatchup, recoverCatchup, resolveCatchup, saveCatchup, startCatchup, type CatchupReport
 } from './catchup.server.ts';
@@ -25,13 +26,14 @@ export type ExperimentPorts = {
 	builds: {
 		pause(name: string, pin?: PinnedExperiment): Promise<void>;
 		resume(name: string): Promise<void>;
+		forget?(name: string): Promise<void>;
 		errors(name: string): Promise<string[]>;
 	};
 	delayMs?: number;
 	verifyMediaAdd?: ExperimentMediaPorts['verifyMediaAdd'];
 };
 
-type SharedSource = { remote: string | null; media: SyncMedia };
+type SharedSource = { remote: string; media: SyncMedia; ready(): Promise<boolean> };
 type PinnedExperiment = { root: string; commit: string; valid(): Promise<boolean> };
 type Schedule = (signal: AbortSignal, save: (live: WriterCheckout) => Promise<void>) => Promise<void>;
 const headOf = async (tree: WriterCheckout) => (await readHead(await bindCheckout(tree))).text;
@@ -39,11 +41,15 @@ const filesOnly = '파일 편집 권한이 없습니다. hub try로 실험을 �
 const moved = '작업 사본의 커밋이 달라졌습니다. hub status로 다시 확인하세요.';
 const resolving = '따라잡기 중입니다. 충돌을 모두 확정하고 저장하거나 hub catchup --abort로 중단하세요.';
 const adding = '매체 추가가 끝나지 않았습니다. 같은 파일로 hub media add를 다시 실행하세요.';
+const dropping = '실험을 버리던 중에 중단됐습니다. 이동 기록과 보관 상태를 먼저 확인하세요.';
 const saveFailed = '작업 사본을 저장하지 못했습니다. 변경과 인덱스를 확인하세요.';
 
 /** 소유 기록이나 훅을 확인하지 못해 시작 복구에서 빠진 경우도 빌드는 막는다. 여기서 인수·복구하지 않는다. */
 export async function guardWorkspaceBuild(name: string, root: string, pause: ExperimentPorts['builds']['pause']) {
-	const gitDir = await gitText(root, ['rev-parse', '--absolute-git-dir']);
+	const [gitDir, commonDir, branch, ...extra] = (await gitText(root, [
+		'rev-parse', '--path-format=absolute', '--absolute-git-dir', '--git-common-dir', '--abbrev-ref', 'HEAD'
+	])).split('\n');
+	if (!commonDir || !branch || extra.length || dropPending({ root, gitDir, commonDir, branch }, name)) throw new Error(dropping);
 	if (mediaPending({ gitDir }) || catchupActive({ gitDir })) await pause(name);
 }
 
@@ -77,6 +83,7 @@ export function createExperimentService(hubRoot: string, writer: WriterPorts, po
 	const watch = createExperimentWatch({
 		delayMs: ports.delayMs,
 		save: (name, signal) => schedule(signal, async (live) => {
+			if (dropPending(live, name)) return watch.stop(name);
 			const tree = await owner.byName(live, name);
 			if (!tree || 'message' in tree) throw new Error(filesOnly);
 			if (tree.owner !== 'files') return watch.stop(name);
@@ -95,9 +102,15 @@ export function createExperimentService(hubRoot: string, writer: WriterPorts, po
 	}
 
 	async function track(tree: ManagedExperiment) {
-		if (mediaPending(tree) || catchupActive(tree)) return pause(tree);
+		if (dropPending(tree, tree.name) || mediaPending(tree) || catchupActive(tree)) return pause(tree);
 		await ports.builds.resume(tree.name);
 		watch.track(tree);
+	}
+
+	async function forget(name: string) {
+		watch.stop(name);
+		await ports.builds.forget?.(name);
+		await ports.builds.resume(name);
 	}
 
 	/** 기록을 지우기 전에 끊겨도 실제 기록을 기준으로 감시를 다시 결정한다. */
@@ -117,6 +130,10 @@ export function createExperimentService(hubRoot: string, writer: WriterPorts, po
 	async function start(live: WriterCheckout) {
 		for (const tree of await owner.list(live)) {
 			try {
+				if (dropPending(live, tree.name)) {
+					await pause(tree);
+					continue;
+				}
 				// 파일 사본은 작업자의 변경을 그대로 둔다. 허브가 파일을 쓰다가 끊긴 실험만 일반 복구한다.
 				if (tree.owner === 'hub' && !mediaPending(tree) && !catchupActive(tree)) {
 					const tx = await openWriteTransaction(tree);
@@ -136,6 +153,7 @@ export function createExperimentService(hubRoot: string, writer: WriterPorts, po
 
 	/** 일반 저장으로 따라잡기를 끝내지 않는다. 명시적인 save만 두 부모를 확정할 수 있다. */
 	async function prepareLand(live: WriterCheckout, command: LandCommandJson) {
+		if (dropPending(live, command.branch)) return { message: dropping };
 		const tree = await owner.byBranch(live, command.branch);
 		if (!tree || 'message' in tree) return tree;
 		if (tree.owner !== 'files') return { message: filesOnly };
@@ -164,7 +182,8 @@ export function createExperimentService(hubRoot: string, writer: WriterPorts, po
 	/** 기존 사본을 덮지 않는다. 처음 고른 추적 커밋의 매체를 받지 못하면 라이브에서 새로 분기하지 않는다. */
 	async function take(live: WriterCheckout, name: string, source?: SharedSource) {
 		const previous = await owner.byName(live, name);
-		if ((!previous || 'message' in previous) && source?.remote) {
+		if ((!previous || 'message' in previous) && source) {
+			if (!await source.ready()) return reject('blocked', '라이브 쓰기와 복구 상태를 먼저 확인하세요.');
 			const target = { live, remote: source.remote };
 			const tip = (await listShared(target)).find((item) => item.name === name);
 			if (tip) {
@@ -187,6 +206,7 @@ export function createExperimentService(hubRoot: string, writer: WriterPorts, po
 	}
 
 	async function apply(live: WriterCheckout, command: ExperimentCommandJson, source?: SharedSource): Promise<Response> {
+		if (dropPending(live, command.action === 'try' ? command.name : command.branch)) return reject('pending', dropping);
 		if (command.action === 'try') return take(live, command.name, source);
 		const { checkout, branch } = command;
 		if (checkout.repository !== commandRepositoryId(live.commonDir)) {
@@ -244,6 +264,7 @@ export function createExperimentService(hubRoot: string, writer: WriterPorts, po
 
 	/** 매체 명령만 미완 기록을 다시 연다. 충돌 기록과 겹치면 어느 쪽도 자동으로 복구하지 않는다. */
 	async function media(live: WriterCheckout, command: MediaCommand) {
+		if (dropPending(live, command.branch)) throw new Error(dropping);
 		if (!ports.verifyMediaAdd) throw new Error('매체 검증을 사용할 수 없습니다.');
 		return runExperimentMedia(live, command, {
 			byName: owner.byName, pause, track, verifyMediaAdd: ports.verifyMediaAdd,
@@ -256,10 +277,15 @@ export function createExperimentService(hubRoot: string, writer: WriterPorts, po
 
 	/** 같은 충돌을 다시 만나도 기존 실험의 편집 주체와 감시 상태를 보존한다. */
 	async function conflict(live: WriterCheckout, commit: string) {
+		// 충돌 실험은 소유 포트에서 이름을 고른다. 이동 중인 이름을 새로 받지 않는다.
+		if (protectedDropRefs(live).size) throw new Error(dropping);
 		const tree = await owner.createConflict(live, commit);
 		await track(tree);
 		return tree.name;
 	}
 
-	return { start, apply, prepareLand, media, conflict, byName: owner.byName, recover, pause, track, close: watch.close };
+	return {
+		start, apply, prepareLand, media, conflict, byName: owner.byName, createShared: owner.createShared,
+		recover, pause, track, forget, close: watch.close
+	};
 }

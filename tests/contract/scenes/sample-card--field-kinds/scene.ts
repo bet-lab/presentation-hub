@@ -1,6 +1,6 @@
-import { color, defineScene, list, media, number, select, text } from '@presentation-hub/scene-kit';
+import { beat, color, defineScene, list, media, number, select, text, variant } from '@presentation-hub/scene-kit';
 
-// 장면 메타 계약 시험의 장면. 칸의 여섯 종류와 선언의 고를 수 있는 열쇠를 모두 쓴다.
+// 장면 메타 계약 시험의 장면. 칸의 여덟 종류와 선언의 고를 수 있는 열쇠를 모두 쓴다.
 // 변형 id(<원본>--<변형 이름>)라서 variantOf 도 적는다. 시험이 이 폴더를 시험용 내용의 scenes/ 로 복사해 빌드한다.
 export default defineScene({
 	id: 'sample-card--field-kinds',
@@ -17,7 +17,14 @@ export default defineScene({
 		accent: color({ label: '강조색' }),
 		align: select({ label: '정렬', options: ['left', 'center', 'right'] }),
 		bullets: list(text({ label: '항목' })),
-		grid: list(list(number({ label: '값', min: -1 })))
+		grid: list(list(number({ label: '값', min: -1 }))),
+		boxes: list(variant({
+			label: '상자', tag: 'kind',
+			cases: {
+				text: { title: text({ label: '글' }), appear: beat({ label: '등장' }) },
+				video: { src: media({ label: '영상' }) }
+			}
+		}))
 	},
 	anchors: ['title', 'cover'],
 	beats: [0.25, 0.5, 1],

@@ -104,6 +104,31 @@ it('진행 중인 매체 명령은 재시작해도 저장·인수·따라잡기�
 	expect((await commandCheckout(root, process.env))?.checkout).toEqual(cursor.checkout);
 	expect(await bare('branch', '--list', name)).toBe('');
 	expect((await command(resumed, { action: 'media-cancel', ...cursor, token })).status).toBe(200);
-	await expect.poll(async () => (await commandCheckout(root, process.env))?.checkout.commit, { timeout: 10_000 })
-		.not.toBe(cursor.checkout.commit);
+	await expect.poll(async () => {
+		const current = await commandCheckout(root, process.env);
+		return !!current && current.checkout.commit !== cursor.checkout.commit;
+	}, { timeout: 10_000 }).toBe(true);
+});
+
+it('실제 서버가 반영 후 조용한 시간에 보내고 다른 기기는 주기적으로 받아 같은 내용을 게시한다', async () => {
+	const { first, second, a, b, bare, dir, start, base } = await pair();
+	const sender = await start(first, { HUB_SYNC_QUIET_MS: '30' });
+	await cli(sender, dir, 'try', 'local');
+	const trial = first + '.workspaces/local';
+	await writeFile(join(trial, 'article.txt'), '반영한 원문');
+	await cli(sender, trial, 'land');
+	const live = (await a('rev-parse', 'main')).trim();
+	expect(live).not.toBe(base);
+	await expect.poll(async () => (await bare('rev-parse', 'main')).trim(), { timeout: 10000 }).toBe(live);
+	expect(await bare('branch', '--list', 'local')).toBe('');
+	const receiver = await start(second, { HUB_SYNC_INTERVAL_MS: '300' });
+	const status = async () => (await fetch(receiver.url + '/api/hub/sync')).json();
+	await expect.poll(status, { timeout: 20000 }).toMatchObject({ sync: { report: { state: 'synced' } } });
+	expect((await b('rev-parse', 'main')).trim()).toBe(live);
+	expect(await readFile(join(second, 'article.txt'), 'utf8')).toBe('반영한 원문');
+	const manual = await fetch(receiver.url + '/api/hub/sync', {
+		method: 'POST', headers: { origin: receiver.url, 'content-type': 'application/json', 'sec-fetch-site': 'same-origin' }
+	});
+	expect(manual.status, await manual.clone().text()).toBe(200);
+	expect(await manual.json()).toMatchObject({ sync: { report: { state: 'synced' } } });
 });

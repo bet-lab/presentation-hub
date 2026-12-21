@@ -2,7 +2,7 @@ import type { EaseName, Fraction, SegmentIndex } from './deck.values.ts';
 import { Phase, type Mode, type Progress, type SceneTime } from './scene-input.values.ts';
 import type { DeckPlan, StopPlan } from './deck.model.ts';
 import { StageInput } from './load.model.ts';
-import { Hidden, SegmentDraw, Transition, Visible, type Frame, type SegmentPlan, type Shown, type TransitionLook } from './segment.model.ts';
+import { Hidden, MorphEnter, SegmentDraw, Transition, Visible, type Frame, type SegmentPlan, type Shown, type TransitionLook } from './segment.model.ts';
 import { continueSource, transitionLook } from './transition.decide.ts';
 
 // 한 프레임에서 띄울 구간 셋(설계 6.4절)과 구간마다의 phase·입력, 그리고 구간마다 어떻게 보일지를 정한다.
@@ -26,7 +26,7 @@ const inputOf = (plan: DeckPlan, segment: SegmentPlan, progress: Progress, time:
  *   구간이라 idle 이다.
  * - 지금 구간의 진행도는 진행도 포트로 얻은 progress, 시각은 프레임의 time 이다. 지금 구간보다 앞의 구간은 그 구간의 마지막 정지
  *   자리의, 뒤의 구간은 첫 정지 자리(도착 화면)의 기준 화면(그 자리의 진행도와 기준 시각)이다. 정지 자리가 없는 구간은 띄우지 않는다.
- *   화면에 있던 나가는 구간의 시각은 그리는 쪽이 leavingInput 으로 되감기지 않게 맞춘다.
+ *   모핑은 전환 내내 두 기준 화면을 고정한다. 그 밖의 전환은 그리는 쪽이 나가는 구간의 시각을 leavingInput 으로 맞춘다.
  * - 모습: 전환이 없으면 지금 구간만 다 보인다. 전환 중이면 나가는 구간과 들어오는 구간을 겹쳐 놓는다. 겹치는 모양은 들어오는 구간의
  *   전환이 정하고(transition.decide.ts), 그 t 는 프레임의 전환 t 를 들어오는 구간의 이징으로 굽힌(bend) 값이다. 이어 가기의 원본은
  *   덱을 편 쪽이 짝지은 구간과 씨앗을 견주어 가린다. 미리 띄운 구간은 숨긴다. bend 는 전환 중인 프레임에서만, 한 번 부른다.
@@ -51,7 +51,9 @@ export function frameSegments(plan: DeckPlan, frame: Frame, progress: Progress, 
 		if (segment.index.is(current)) {
 			const phase = leaving === null ? Phase.active() : Phase.entering();
 			const shown: Shown = look === null ? new Visible() : look.entering;
-			draws.push(new SegmentDraw(segment, inputOf(plan, segment, progress, frame.time, phase, mode), shown, stop.pageFrame));
+			const reference = look !== null && segment.entrance.enter instanceof MorphEnter ? firstStop(plan, segment) : null;
+			const input = inputOf(plan, segment, reference?.progress ?? progress, reference?.time ?? frame.time, phase, mode);
+			draws.push(new SegmentDraw(segment, input, shown, reference?.pageFrame ?? stop.pageFrame));
 			continue;
 		}
 		const reference = segment.index.value < current.value ? lastStop(plan, segment) : firstStop(plan, segment);

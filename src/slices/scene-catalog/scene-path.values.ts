@@ -18,7 +18,7 @@ const isAbsolutePath = (raw: string): boolean => /^(?:[A-Za-z]:)?[/\\]/.test(raw
 /** 장면 뿌리 안의 폴더 이름. 장면 id 의 원본이지만 장면이 아닌 폴더(.git, _draft)도 이 이름을 가진다. */
 export class FolderName {
 	declare private readonly nominal: void;
-	private constructor(private readonly value: string) {}
+	private constructor(readonly value: string) {}
 
 	static parse(raw: string): FolderName | InvalidName {
 		return isOneSegment(raw) ? new FolderName(raw) : new InvalidName();

@@ -75,6 +75,24 @@ function checkShell(html: string, root: string): void {
 }
 
 describe('덱을 굽는 명령', { timeout: 120_000 }, () => {
+	it.each([['inline', 'push'], ['folder', 'zoom'], ['inline', 'morph']])('%s 에서 %s 에 필요한 그리기만 묶는다', async (mode, kind) => {
+		const { cache, root, deck } = await setup();
+		const value = JSON.parse(await readFile(deck, 'utf8'));
+		value.segments[1].enter = { kind, params: { keep: 4 } };
+		await writeFile(deck, JSON.stringify(value));
+		const result = await run(cache, 'demo', '--content', root, '--mode', mode);
+		expect(result.code, result.err).toBe(0);
+		const html = mode === 'inline'
+			? await readFile(join(cache, 'exports/demo.html'), 'utf8')
+			: new TextDecoder().decode(unzipSync(await readFile(join(cache, 'exports/demo.zip')))['index.html']);
+		const script = /<script type="module">(.*?)<\/script>/s.exec(html)?.[1];
+		expect(script?.includes('ph-morph')).toBe(kind === 'morph');
+		expect(script?.includes(' translateX(')).toBe(kind === 'push');
+		// 확대는 창 맞춤 뒤에 중심을 옮기는 translate를 덧붙인다. 창 맞춤 자체의 translate 앞에는 공백이 없다.
+		expect(script?.includes(' translate(')).toBe(kind === 'zoom');
+		expect(phData(html).data.deck.segments[1].enter).toEqual(value.segments[1].enter);
+	});
+
 	it('pnpm bake 는 쓴 장면과 테마만 HTML 에 싣고 .hub/bake 는 작업 폴더의 덱을 옆 매체와 묶는다', async () => {
 		const { cache, dir, root, deck } = await setup();
 		await linkContent(root);

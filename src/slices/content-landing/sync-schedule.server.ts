@@ -27,6 +27,8 @@ export type ScheduledReport = v.InferOutput<typeof reportSchema>;
 /** run은 서버의 기존 허가·복구를 거쳐 라이브만 동기화한다. 쓰기 거부면 null이다. */
 export type SyncSchedulePorts = {
 	enabled: boolean;
+	/** 허가와 시작 복구를 마친 같은 라이브의 기기 기록이다. */
+	initial?: { report: ScheduledReport | null; lastSyncedAt: string | null };
 	run: () => Promise<ScheduledReport | null>;
 	quietMs?: number;
 	intervalMs?: number;
@@ -95,9 +97,9 @@ export function createSyncSchedule(ports: SyncSchedulePorts): SyncSchedule {
 	const now = ports.now ?? Date.now;
 	let enabled = ports.enabled;
 	let closed = false;
-	let policy: SyncPolicy = new AutomaticSync();
-	let report: ScheduledReport | null = null;
-	let lastSyncedAt: string | null = null;
+	let report = liveReport(ports.initial?.report ?? null);
+	let policy: SyncPolicy = report ? nextPolicy(report) : new AutomaticSync();
+	let lastSyncedAt = ports.initial?.lastSyncedAt ?? null;
 	let running: Promise<ScheduledReport | null> | undefined;
 	let cancelPoll: (() => void) | undefined;
 	let change: Change | undefined;
@@ -173,7 +175,9 @@ export function createSyncSchedule(ports: SyncSchedulePorts): SyncSchedule {
 		});
 	}
 
-	if (enabled) poll(interval);
+	if (enabled && !(policy instanceof ManualSync || policy instanceof LandBeforeSync)) {
+		poll(policy instanceof RecoverSync ? quiet : interval);
+	}
 	return {
 		changed,
 		landed: (name, head) => changed(head, ConflictExperiment.parse(name)),

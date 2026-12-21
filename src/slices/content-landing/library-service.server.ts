@@ -3,6 +3,7 @@ import { inWriteQueue } from '../../platform/write-queue.server.ts';
 import { catchupActive } from './catchup.server.ts';
 import { bindCheckout } from './checkout.server.ts';
 import { readLibraryFiles } from './committed-files.server.ts';
+import { dropPending } from './drop.server.ts';
 import { mediaPending } from './experiment-media.server.ts';
 import type { ExperimentOwner } from './experiment-owner.server.ts';
 import { libraryResource, type LibraryTarget } from './library.wire.ts';
@@ -65,6 +66,7 @@ async function read(
 	o: Service, ports: LibraryPorts, opened: Opening, name: string | undefined, path: string | null
 ) {
 	if (opened === undefined || o.interrupted()) return unavailable();
+	if (name !== undefined && opened && dropPending(opened.writer, name)) return unavailable();
 	const root = name === undefined ? o.contentRoot : await workspace(ports, o.contentRoot, name);
 	if (!root) return missing();
 	if (opened === null) return fromFolder(ports, root, path);
@@ -110,6 +112,7 @@ export function createLibraryService(o: Service) {
 			let current = await tx.recover();
 			if (current.problem) return paused();
 			if (name !== undefined) {
+				if (dropPending(live, name)) return paused();
 				const root = await workspace(ports, o.contentRoot, name);
 				if (!root) return missing();
 				const tree = await o.byName?.(live, name);

@@ -1,12 +1,15 @@
 // scene-kit 의 Svelte 없는 면(`@presentation-hub/scene-kit/core`). 허브의 엔진과 배선이 이 면을 import한다.
 // 이 파일에서 닿는 어떤 파일도 svelte 를 import하지 않는다(아키텍처 규칙 engine-no-svelte 가 본다).
 // 장면은 전체 면(`@presentation-hub/scene-kit`)을 쓴다. 전체 면은 이 면 전부에 Svelte 어댑터를 더한 것이다.
-export type { Canvas, SceneInput, MountedScene, Mount } from './contract.ts';
+export type { Canvas, SceneInput, SceneAnchor, MountedScene, Mount } from './contract.ts';
 export type { SceneDef } from './define.ts';
 export { defineScene } from './define.ts';
 export type {
 	Field,
 	Fields,
+	BeatField,
+	VariantField,
+	PropsOf,
 	TextField,
 	MediaField,
 	NumberField,
@@ -15,9 +18,10 @@ export type {
 	ListField,
 	AnyListField
 } from './fields.ts';
-export { text, media, number, color, select, list } from './fields.ts';
+export { text, media, number, color, select, list, variant, beat } from './fields.ts';
 export type { MediaResolver } from './media.ts';
 export { configureMedia, mediaUrl } from './media.ts';
+export { followClip, type Clip } from './clip.ts';
 export { mediaReady } from './media-ready.ts';
 export { nextFrame } from './frame.ts';
 export type { EaseName } from './easing.ts';
