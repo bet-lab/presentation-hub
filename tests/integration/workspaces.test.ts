@@ -4,7 +4,7 @@ import { basename, dirname, join } from 'node:path';
 import { promisify } from 'node:util';
 import { isHttpError } from '@sveltejs/kit';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { createGenerationPool, createGenerations } from '../../src/slices/stage-build/index.server.ts';
+import { createGenerationPool, createGenerations, thumbnailWorkspaceAction } from '../../src/slices/stage-build/index.server.ts';
 import {
 	createWorkspaceGate,
 	listWorkspaces,
@@ -522,6 +522,26 @@ describe('작업 공간 목록', () => {
 });
 
 describe('작업 공간을 여는 문', () => {
+	it('장면 카드에서 이름을 다시 확인해도 감시를 열거나 마지막으로 연 순서를 바꾸지 않는다', async () => {
+		const content = await repo();
+		for (const name of ['one', 'two', 'three']) await content.addWorktree(name, name);
+		const ports = fakePorts();
+		const opening = gate(content.root, ports, 2);
+		const card = { scene: 'title' };
+		const query = new URLSearchParams('generation=0123456789abcdef&revision=1&watch=existing');
+		const action = thumbnailWorkspaceAction(card, query);
+		expect(action).toBe('lookup');
+		expect(thumbnailWorkspaceAction({ deck: 'demo', stop: '0' }, query)).toBe('open');
+		expect(thumbnailWorkspaceAction(card, new URLSearchParams('generation=0123456789abcdef'))).toBe('open');
+		await opening.open('one');
+		await opening.open('two');
+		expect((await requireWorkspace(opening, 'one', action)).name).toBe('one');
+		await opening.open('three');
+		expect((await requireWorkspace(opening, 'one', action)).name).toBe('one');
+		expect(isHttpError(await rejection(requireWorkspace(opening, 'gone', action)), 404)).toBe(true);
+		expect(ports.calls).toEqual(['start one', 'start two', 'stop one', 'start three']);
+	});
+
 	it('다섯째 작업 공간을 열면 가장 오래 열지 않은 것의 감시만 멈춘다', async () => {
 		const content = await repo();
 		const names = ['one', 'two', 'three', 'four', 'five'];

@@ -25,6 +25,7 @@ import {
 	sceneMetasOf,
 	stageScreen,
 	thumbnailSource,
+	thumbnailWorkspaceAction,
 	type LiveListJson,
 	type ThumbnailTarget,
 	type DerivedMediaJson,
@@ -217,7 +218,8 @@ export function compose(env: NodeJS.ProcessEnv): HubApp {
 	return {
 		thumbnail: (request, target) => thumbnail(request, target, settings.contentRoot, generations.current),
 		workspaceThumbnail: async (name, request, target) => {
-			const opened = await requireWorkspace(gate, name);
+			const action = thumbnailWorkspaceAction(target, new URL(request.url).searchParams);
+			const opened = await requireWorkspace(gate, name, action);
 			return thumbnail(request, target, opened.path, () => pool.current({ name: opened.name }));
 		},
 		stage: async () => stageScreen(await generations.current(), checkPreview),
