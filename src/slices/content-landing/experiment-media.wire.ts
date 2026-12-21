@@ -43,3 +43,29 @@ export function readMediaRecord(raw: string): MediaRecord | null {
 	const value = decode(raw, record);
 	return value && (!value.next || value.plan) ? value : null;
 }
+
+/** 수집 명령은 매체 추가와 같은 메타·관계만 받는다. 다른 종류의 라이브러리 파일은 편집할 수 없다. */
+const libraryPath = /^library\/(?:items\/(?:site|effect|deck|asset|taste)-[a-z0-9]+(?:-[a-z0-9]+)*\.json|sets\/[a-z0-9]+(?:-[a-z0-9]+)*\.json|taste\/[a-z0-9]+(?:-[a-z0-9]+)*\/(?:index\.html|canvas\.js))$/;
+const collection = v.strictObject({
+	files: v.array(v.strictObject({
+		path: v.pipe(v.string(), v.regex(libraryPath), v.check((path) => path.split('/').every((part) => part.length <= 255))),
+		text: v.pipe(v.string(), v.nonEmpty(), v.check((text) => text.isWellFormed())),
+		replace: v.exactOptional(v.boolean())
+	})),
+	media: v.exactOptional(prepared)
+});
+export type CollectPlan = v.InferOutput<typeof collection>;
+
+export function readCollectPlan(raw: string): CollectPlan {
+	const input: unknown = JSON.parse(raw);
+	const plan = v.parse(collection, input);
+	const names = new Set(plan.files.map(({ path }) => path));
+	if (JSON.stringify(input) !== raw || names.size !== plan.files.length ||
+		!plan.files.some(({ path }) => path.startsWith('library/items/'))) throw new Error('수집할 항목을 확인하세요.');
+	for (const path of names) {
+		if (!path.startsWith('library/taste/')) continue;
+		const folder = path.slice(0, path.lastIndexOf('/') + 1);
+		if (!names.has(folder + 'index.html') || !names.has(folder + 'canvas.js')) throw new Error('캔버스 파일 두 개가 필요합니다.');
+	}
+	return plan;
+}

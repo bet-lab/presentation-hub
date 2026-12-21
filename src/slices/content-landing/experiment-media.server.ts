@@ -5,7 +5,7 @@ import { writeInTurn } from '../../platform/write-queue.server.ts';
 import { bindCheckout, readHead, type Checkout } from './checkout.server.ts';
 import { commandRepositoryId, type CommandCheckout } from './command-checkout.server.ts';
 import {
-	checkDestinations, expectRecord, mediaPending, pendingAt, placeMediaFiles, releaseStaging, setRecord
+	checkDestinations, collectionPending, expectRecord, mediaPending, pendingAt, placeMediaFiles, releaseStaging, setRecord
 } from './experiment-media-files.server.ts';
 import { readMediaPlan, type MediaRecord, type PreparedMedia } from './experiment-media.wire.ts';
 import type { ManagedExperiment } from './experiment-owner.server.ts';
@@ -110,17 +110,21 @@ async function preflight(site: Checkout, base: string, plan: PreparedMedia) {
 	if (!disk || disk.different.length !== disk.changes.length || disk.changes.some(({ path }) =>
 		path.startsWith('media/') && (before.has(path) || !paths.has(path)))) throw interrupted();
 	const added = [...paths].filter((path) => !before.has(path));
+	await checkTracked(site, added);
+	if (!await stillCurrent(site, head, new NoRecord())) throw refused();
+}
+
+export async function checkTracked(site: Checkout, added: string[]) {
 	if (added.length) {
-		// check-ignore는 literal pathspec을 받지 않는다. 여기에는 검증한 해시와 역할로 된 경로만 온다.
+		// check-ignore는 literal pathspec을 받지 않는다. 여기에는 검증한 해시와 이름으로 된 경로만 온다.
 		try {
 			await gitBytes(site.root, ['--no-literal-pathspecs', 'check-ignore', '-z', '--stdin'],
 				{ input: added.join('\0') + '\0' });
-			throw new Error('Git이 무시하는 매체 파일이 있습니다.');
+			throw new Error('Git이 무시하는 파일이 있습니다.');
 		} catch (error) {
 			if (!(error instanceof Error && 'code' in error && error.code === 1)) throw error;
 		}
 	}
-	if (!await stillCurrent(site, head, new NoRecord())) throw refused();
 }
 
 /** 같은 사본에서 작업을 이어받는다. 파일을 놓기 시작한 뒤에는 같은 목록만 다시 허가한다. */
@@ -148,6 +152,7 @@ export async function runExperimentMedia(
 	const tree = await ports.byName(live, branch);
 	if (!tree || 'message' in tree || tree.name !== branch || tree.branch !== branch || tree.owner !== 'files' ||
 		tree.commonDir !== live.commonDir || tree.gitDir === tree.commonDir) throw refused();
+	if (collectionPending(tree)) throw interrupted();
 	const site = await bindCheckout(tree);
 	if ((await readHead(site)).text !== checkout.commit) throw refused();
 	const conflict = await ports.recover(tree);

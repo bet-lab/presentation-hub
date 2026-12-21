@@ -15,6 +15,7 @@ import { openSyncHistory, unsafeHistory, type SyncHistory } from './sync-history
 import { createSyncSchedule, type SyncSchedule } from './sync-schedule.server.ts';
 import { createSyncStatus } from './sync-status.server.ts';
 import { transferBlocked, transferDisabled, transferInTurn, transferRequest, transferUnknown, type SyncOptions } from './transfer-service.server.ts';
+import { collectInTurn, collectRequest, type VerifyReferenceMedia } from './collect-service.server.ts';
 import { createLibraryService } from './library-service.server.ts';
 import type { LibraryPorts, WritePorts as BaseWritePorts } from './ports.ts';
 import { prepareWriter, type WriterCheckout } from './writer-guard.server.ts';
@@ -32,6 +33,7 @@ export type WritePorts<C extends { commit: string } = { commit: string }> = Base
 	experiments?: ExperimentPorts;
 	sync?: SyncOptions;
 	library?: LibraryPorts;
+	verifyReferenceMedia?: VerifyReferenceMedia;
 	cleanup?: CleanupOptions;
 };
 type Options = { testResources: boolean; localOrigin?: string; building?: boolean };
@@ -252,6 +254,15 @@ export function createWriteService<C extends { commit: string }>(roots: Roots, p
 		}, transferDisabled, transferUnknown);
 	};
 
+	const collect = async (request: Request) => {
+		const command = await collectRequest(request, options.localOrigin);
+		if (command instanceof Response) return command;
+		const { library, verifyReferenceMedia } = ports;
+		if (!experiments || !library || !verifyReferenceMedia) return experimentDisabled();
+		return authorized((_, live) => collectInTurn(live, command, experiments, library, verifyReferenceMedia),
+			experimentDisabled, experimentUnknown);
+	};
+
 	const drop = async (request: Request) => {
 		const command = await dropRequest(request, options.localOrigin);
 		if (command instanceof Response) return command;
@@ -332,5 +343,5 @@ export function createWriteService<C extends { commit: string }>(roots: Roots, p
 		await ready;
 		return cleanup ? cleanup.runOnce() : 'skipped' as const;
 	};
-	return { ready, review, library, testResource, commandVersion, land, experiment, transfer, drop, sync, cleanupOnce, startPublication, close };
+	return { ready, review, library, testResource, commandVersion, land, experiment, transfer, collect, drop, sync, cleanupOnce, startPublication, close };
 }
