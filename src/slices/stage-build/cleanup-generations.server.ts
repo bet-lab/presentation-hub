@@ -83,7 +83,16 @@ async function generations(cache: string, check: () => void, cutoff: number, del
 			} else if (name.startsWith('open-')) {
 				const opened = /^open-([a-f0-9]{16})-([1-9]\d*)$/.exec(name);
 				if (!opened) return false;
-				if (active(home, name, opened[2])) held.add(opened[1]);
+				const last = info(join(home, name));
+				if (!last?.isDirectory()) return false;
+				if (last.mtimeMs >= cutoff || active(home, name, opened[2])) held.add(opened[1]);
+			} else if (name.startsWith('watch-')) {
+				const watch = /^watch-([1-9]\d*)-[a-f0-9]{64}-([a-f0-9]{16})(?:-([a-f0-9]{16}))?$/.exec(name);
+				if (!watch) return false;
+				if (active(home, name, watch[1])) {
+					held.add(watch[2]);
+					if (watch[3]) held.add(watch[3]);
+				}
 			} else if (name.startsWith('heads-')) {
 				if (!/^heads-[a-f0-9]{64}$/.test(name)) return false;
 				for (const id of await readHeads(join(home, name))) held.add(id);
@@ -162,7 +171,15 @@ async function thumbnails(cache: string, check: () => void, cutoff: number, dele
 				if (readdirSync(marker).length) continue;
 				const moving = !info(retired);
 				if (moving) {
-					if (!info(file) || !await matchesThumbnail(cache, parent, home, file, digest, cutoff)) continue;
+					if (!info(file)) {
+						// 용량 한도로 이미 걷힌 그림의 빈 기록은 삭제 이력에 올리지 않는다.
+						if (lstatSync(marker).mtimeMs < cutoff && directoryStamp(marker) === owner) {
+							unchanged();
+							rmdirSync(marker);
+						}
+						continue;
+					}
+					if (!await matchesThumbnail(cache, parent, home, file, digest, cutoff)) continue;
 					if (thumbnailReaders(home)) return false;
 					unchanged();
 					renameSync(file, retired);

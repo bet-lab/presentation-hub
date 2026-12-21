@@ -279,3 +279,32 @@ it('큰 그림은 적중 때 디스크에 복사하지 않고, 해시 뒤 원본
 	const next = await Promise.all(fresh.manifest.scenes['sample-card'].css.map((path) => readFile(join(fresh.dir, path), 'utf8')));
 	expect(next.some((text) => text.includes(changed.toString('base64')))).toBe(true);
 });
+
+it('재시작 없이도 열지 않은 옛 판은 만료되고 다른 서버의 감시 두 판은 남는다', async (ctx) => {
+	const { clean, build, cacheDir } = await setup(ctx);
+	for (const letter of 'abcde') await build(letter);
+	const first = await reader(ctx, cacheDir, `
+		for (const letter of 'abc') await rememberGeneration(cache, 'live', letter.repeat(16));
+		await wait();
+	`);
+	await reader(ctx, cacheDir, `
+		for (const letter of 'de') await rememberGeneration(cache, 'live', letter.repeat(16));
+		await wait();
+	`);
+	expect((await clean()).entries.map((item) => item.name)).toEqual([id('a')]);
+	await first();
+	expect((await clean()).entries.map((item) => item.name).sort()).toEqual([id('b'), id('c')]);
+});
+
+it('서버가 끝난 뒤에도 마지막 청크를 읽은 시각부터 기한을 센다', async (ctx) => {
+	const { build, cacheDir, home, clean, clock } = await setup(ctx);
+	await build('a');
+	const close = await reader(ctx, cacheDir, `await holdGeneration(cache, '${id('a')}'); await wait();`);
+	await close();
+	const pin = (await readdir(home)).find((name) => name.startsWith('open-'));
+	if (!pin) throw new Error('파일 요청 표식이 없다');
+	const recent = (clock - 29 * DAY) / 1000;
+	await utimes(join(home, pin), recent, recent);
+	expect((await clean()).entries).toEqual([]);
+	expect((await clean({ now: () => clock + 2 * DAY })).entries.map((item) => item.name)).toEqual([id('a')]);
+});
