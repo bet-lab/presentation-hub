@@ -98,6 +98,16 @@ describe('플레이어 문서의 부트 값 계약', () => {
 		expect([typeof written, typeof presenterWritten, typeof notesHanded]).toEqual(['function', 'function', 'function']);
 	});
 
+	it('라이브 발표 문서만 이 덱의 입력 판을 싣고 판이 없는 옛 문서도 읽는다', async () => {
+		const opened = await open('demo');
+		const doc = { generation: built, opened, derived: handed(DERIVED) };
+		const input = 'abcdef01'.repeat(8);
+		const live = readFrom(await playerDocument({ ...doc, mode: 'present', input }), 'present');
+		expect(live.input?.text).toBe(input);
+		expect(readFrom(await playerDocument({ ...doc, mode: 'present' }), 'present').input).toBeNull();
+		expect(readFrom(await playerDocument({ ...doc, mode: 'capture', input }), 'capture').input).toBeNull();
+	});
+
 	it('노트가 있는 예제 덱(pages)의 발표자 보기 문서를 발표자 보기가 받고, 정지 자리마다의 노트가 덱과 같다', async () => {
 		const opened = await open('pages');
 		expect(opened.ok, JSON.stringify(opened)).toBe(true);

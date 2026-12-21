@@ -143,7 +143,9 @@ export async function thumbnailSource(
 		if (!(await ports.hasMedia(play)) || (poster !== null && !(await ports.hasMedia(poster)))) return invalid(422, '매체를 찾을 수 없습니다.');
 	}
 	const signature = createHash('sha256').update(JSON.stringify({
-		player: signatures.player, segments, frames, media, theme, canvas: timeline.canvas, offset: index - first
+		player: signatures.player, segments, frames, media, theme, canvas: timeline.canvas, offset: index - first,
+		// 판을 옮기며 더한 매체가 촬영 범위 밖 구간에서 고른 파생본을 쓸 수 있다.
+		derived: cacheable ? undefined : derived
 	})).digest('hex');
 	return {
 		generation: manifest.id, dir: generation.dir, signature, cacheable, canvas: timeline.canvas, index, stops: timeline.stops.length,

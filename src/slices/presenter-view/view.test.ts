@@ -30,7 +30,7 @@ function sampleDeck(): PresenterDeck {
 				stop(2, 0, '셋째 구간'),
 				stop(2, 1, '셋째 구간')
 			],
-			frame: '/decks/sample/card'
+			frame: '/decks/sample/card?input=' + 'a'.repeat(64)
 		}),
 		'https://hub.test/decks/sample/presenter'
 	);
@@ -203,6 +203,33 @@ describe('발표자 보기 화면', () => {
 		expect(v.text('.ph-presenter-status')).toContain('다시 열면');
 		v.changed(false);
 		expect(v.text('.ph-presenter-status')).toBe('');
+	});
+
+	it('문서의 판이 다르면 목록이 같아도 명령을 막고, 끊겼다 같은 판으로 돌아오면 저장 안내만 남긴다', () => {
+		const v = open();
+		const expected = '발표 화면과 이 창이 서로 다른 버전입니다. 두 창을 다시 열어 주세요.';
+		const input = 'b'.repeat(64);
+		for (const total of [6, 9]) {
+			v.state({ input, total });
+			v.changed(false);
+			expect(v.link()).toBe('stale');
+			expect(v.text('.ph-presenter-status')).toBe(expected);
+			expect(v.next.disabled).toBe(true);
+			v.key('ArrowRight');
+			v.q<HTMLButtonElement>('.ph-presenter-reset').click();
+			v.changed(true);
+			expect(v.text('.ph-presenter-status')).toBe(expected);
+		}
+		expect(v.sent).toEqual([]);
+		v.state({ input, connected: false });
+		expect(v.text('.ph-presenter-status')).toContain('끊겼습니다');
+		v.state({ input: 'a'.repeat(64) });
+		expect(v.link()).toBe('linked');
+		expect(v.text('.ph-presenter-status')).toContain('다시 열면');
+		v.changed(false);
+		expect(v.text('.ph-presenter-status')).toBe('');
+		v.next.click();
+		expect(v.sent).toEqual([['next', undefined]]);
 	});
 
 	it('발표 화면을 기다리거나 끊겼거나 자리 수가 다르면 이음 안내가 먼저다', () => {

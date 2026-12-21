@@ -197,7 +197,8 @@ it.for(['compare', 'ready', 'font'])('다른 서버의 %s 실패를 덮지 않�
 	const failed = await realpath(latest);
 	expect(failed).not.toBe(passed);
 	await expect.poll(() => revisions.at(-1), { timeout: 5000 }).not.toBe(lastNotice);
-	await expect.poll(status, wait).toEqual({ input: stored.inputHash, state: 'failed', different: [1] });
+	const places = phase === 'compare' ? { different: [1] } : { different: [], unchecked: [1] };
+	await expect.poll(status, wait).toEqual({ input: stored.inputHash, state: 'failed', ...places });
 	expect(await realpath(latest)).toBe(failed);
 	expect(await realpath(join(dir, 'last-passed'))).toBe(passed);
 	if (phase === 'font') {

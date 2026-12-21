@@ -87,3 +87,29 @@ it('완료 기록에서 공개 판정만 추린다. 같은 실패 번호를 합�
 	expect(list(failed.different)?.decks[0]?.bake).toEqual(failed);
 	for (const wrong of [[0], [-1], [2, 1], [1, 1], [1.5]]) expect(list(wrong)).toBeNull();
 });
+
+it('촬영 실패와 실제 차이를 나누고 같은 자리의 일부 형식에서만 차이를 확인해도 번호는 한 번만 보낸다', () => {
+	const segmentIds = ['one', 'two', 'three', 'four'];
+	const failure = (phase: Failure['phase'], stop: number | null): Failure => ({
+		phase, stop, segmentId: stop === null ? null : segmentIds[stop] ?? null, format: 'inline', message: 'private',
+		pixels: null, channel: null, evidence: null
+	});
+	const status = bakeStatus({
+		schema: 1, id: 'demo', inputHash: 'source', segmentIds, htmlHash: 'private', zipHash: 'private',
+		verdict: {
+			hasPlaceholder: false,
+			comparison: {
+				ok: false, version: { engine: 'webkit', browser: 'private', comparator: 'private' }, checks: [],
+				failures: [
+					failure('open', null), failure('ready', 3), failure('media', 3), failure('font', 0),
+					failure('request', 1), failure('capture', 0),
+					{ ...failure('repaint', 2), pixels: 1, channel: 5, evidence: 'private' },
+					{ ...failure('compare', 1), format: 'folder', pixels: 1, channel: 1, evidence: 'private' }
+				]
+			}
+		}
+	});
+	expect(status).toEqual({ state: 'failed', different: [2, 3], unchecked: [1, 4], input: 'source' });
+	const deck = { id: 'demo', title: '덱', theme: 'ink', segmentCount: 4, warnings: [], canvas: { w: 1280, h: 720 }, bake: status };
+	expect(readDeckList({ decks: [deck], unreadable: [] })?.decks[0]?.bake).toEqual(status);
+});
