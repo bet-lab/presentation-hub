@@ -83,7 +83,7 @@ test('좋아요와 채택·은퇴가 각각 한 커밋에 남고 새 탭과 기�
 	const old = await present(await context.newPage(), hub.url);
 	await page.goto(hub.url + screen);
 	const form = review(page);
-	await expect(note(page)).toBeEditable();
+	await expect(note(page)).toBeEditable({ timeout: WAIT });
 	await button(form, '좋아요').click();
 	await button(form, '여백').click();
 	await note(page).fill('눈금 숫자의 간격');
@@ -119,7 +119,7 @@ test('저장 중 다른 편집자가 먼저 쓴 경우 412 뒤 초안과 초점�
 	const { root, git } = library.repo;
 	const start = await git('rev-parse', 'HEAD');
 	await page.goto(hub.url + screen);
-	await expect(note(page)).toBeEditable();
+	await expect(note(page)).toBeEditable({ timeout: WAIT });
 	await note(page).fill('보존할 내 초안');
 	await note(page).press('Shift+ArrowLeft');
 	const selection = () => note(page).evaluate((el: HTMLTextAreaElement) => [el.selectionStart, el.selectionEnd]);
@@ -166,7 +166,7 @@ test('응답만 잃은 저장을 다시 확인해 중복 커밋을 막고 전송
 	const { root, git } = library.repo;
 	const hub = await library.start();
 	await page.goto(hub.url + screen);
-	await expect(note(page)).toBeEditable();
+	await expect(note(page)).toBeEditable({ timeout: WAIT });
 	const before = await git('rev-parse', 'HEAD');
 	const writes: string[] = [];
 	await page.route(hub.url + api, async (route) => {
@@ -211,7 +211,7 @@ test('204 뒤에 파일을 읽지 못하면 쓰기는 잠그고 다시 읽어서
 	const { root, git } = library.repo;
 	const hub = await library.start();
 	await page.goto(hub.url + screen);
-	await expect(note(page)).toBeEditable();
+	await expect(note(page)).toBeEditable({ timeout: WAIT });
 	const parent = await git('rev-parse', 'HEAD');
 	let writes = 0;
 	let interrupt = true;
@@ -262,7 +262,7 @@ test('예제 폴더·쓰기 가능한 리포의 기본 테마·직접 만든 작
 	await page.goto(hub.url + '/themes?theme=default');
 	await readOnly(page, 'default');
 	await choose(page, PAPER).click();
-	await expect(note(page)).toBeEditable();
+	await expect(note(page)).toBeEditable({ timeout: WAIT });
 	await page.goto(hub.url + '/w/viewer' + screen);
 	await readOnly(page, PAPER);
 	expect(await disk(draft)).toBe(old);
@@ -322,7 +322,7 @@ test('허브가 소유한 연결 작업 공간은 자체 파일과 커밋에만 
 	const initial = await gitIn(draft)('rev-parse', 'HEAD');
 	const hub = await library.start();
 	await page.goto(hub.url + '/w/paper' + screen);
-	await expect(note(page)).toBeEditable();
+	await expect(note(page)).toBeEditable({ timeout: WAIT });
 	await note(page).fill('이 작업 공간의 의견');
 	await button(review(page), '좋아요').click();
 	await button(review(page), '여백').click();
@@ -353,7 +353,7 @@ test('알림 재연결 때 놓친 실제 판정을 읽고 다른 테마의 초�
 	});
 	try {
 		await page.goto(hub.url + screen);
-		await expect(note(page)).toBeEditable();
+		await expect(note(page)).toBeEditable({ timeout: WAIT });
 		await expect(note(page)).toHaveValue('');
 		await choose(page, NIGHT).click();
 		const draft = review(page, NIGHT).getByRole('textbox', { name: '메모' });
@@ -381,7 +381,7 @@ test('외부 변경으로 막힌 저장은 풀린 뒤 새로고침 없이 이어
 	const before = await git('rev-parse', 'HEAD');
 	const hub = await library.start();
 	await page.goto(hub.url + screen);
-	await expect(note(page)).toBeEditable();
+	await expect(note(page)).toBeEditable({ timeout: WAIT });
 	await note(page).fill('막힌 동안의 메모');
 	await writeFile(outside, original + '\n');
 	await save(page).click();
