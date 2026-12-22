@@ -4,6 +4,8 @@ import { join } from 'node:path';
 import { gitBytes, gitText } from '../../platform/git.server.ts';
 import { bindCheckout } from './checkout.server.ts';
 import { readDeckFolder } from './committed-files.server.ts';
+import { prepareDeckMedia } from './deck-media.server.ts';
+import { createDeckUploads } from './deck-upload.server.ts';
 import { validWorkspace } from './library.wire.ts';
 import type { DeckSavePorts } from './ports.ts';
 import type { ResourceAccess } from './resource-access.server.ts';
@@ -52,10 +54,13 @@ function source(text: string, ports: DeckSavePorts) {
 	return refused(400, '새 덱이나 복제할 원본과 태그를 확인해 주세요.');
 }
 
+/** 매체 전송은 쓰기 후보를 만들지 않는다. 최종 PUT이 덱과 매체를 한 후보로 검사·저장한다. */
 export function createDeckService(access: ResourceAccess, ports?: DeckSavePorts) {
-	return async (request: Request, { id, name }: { id: string; name?: string }) => {
+	const uploads = createDeckUploads(access);
+	return async (request: Request, { id, name, media }: { id: string; name?: string; media?: true }) => {
 		if (!ports || !validWorkspace(name) || ports.idIssue(id)) return missing();
 		const path = deckPath(id);
+		if (media) return ports.media ? uploads.receive(request, path, name) : missing();
 		if (request.method === 'GET' || request.method === 'HEAD') {
 			return access.read(name, {
 				readOnly: (root) => readOnly(root, path),
@@ -66,13 +71,16 @@ export function createDeckService(access: ResourceAccess, ports?: DeckSavePorts)
 		if (!create && request.method !== 'PUT') return refused(405, '허용하지 않는 요청입니다.');
 		const input = await conditionalJson(request, 512 * 1024, access.localOrigin, create);
 		if (input instanceof Response) return input;
+		const key = request.headers.get('x-deck-media');
+		if (key !== null && (create || !/^[a-f0-9]{32}$/.test(key))) return refused(400, '매체 전송 번호를 확인해 주세요.');
 		if (!uniqueLibraryFields(input.text)) return refused(400, '중복된 칸이 없는 JSON을 입력해 주세요.');
 		const copy = create ? source(input.text, ports) : null;
 		if (copy instanceof Response) return copy;
 		const suffix = ports.summary(request.headers.get('x-deck-operations'));
 		if (suffix === null) return refused(400, '덱 편집 연산 이름을 확인해 주세요.');
 
-		return access.write(name, async ({ writer, tx, head }) => {
+		return access.write(name, async (site) => {
+			const { writer, tx, head } = site;
 			if (create && !available(writer.root, id)) return stale();
 			const changes: FileChange[] = [];
 			let text = input.text;
@@ -97,14 +105,27 @@ export function createDeckService(access: ResourceAccess, ports?: DeckSavePorts)
 				status: 422, headers: responseHeaders()
 			});
 			const tag = fileTag(result.bytes);
-			if (!create && tag === input.tag) return new Response(null, { status: 204, headers: responseHeaders(tag) });
+			let message = '';
+			if (key !== null) {
+				if (!ports.media) return missing();
+				const files = uploads.take(key, path, name, input.tag);
+				if (files instanceof Response) return files;
+				if (request.signal.aborted) return invalid();
+				const prepared = await prepareDeckMedia(ports.media, site, { path, bytes: result.bytes }, files);
+				if (prepared instanceof Response) return prepared;
+				if (request.signal.aborted) return invalid();
+				changes.push(...prepared.changes);
+				message = prepared.message;
+			}
+			if (!create && tag === input.tag && !changes.length) return new Response(null, { status: 204, headers: responseHeaders(tag) });
 			const target = changes.find((file) => file.path === path);
 			if (target) target.bytes = result.bytes;
 			else changes.push({ path, bytes: result.bytes });
 			const action = copy ? '복제 (원본 ' + copy.from + ')' : create ? '생성' : '저장' + suffix;
 			const report = await tx.save({
-				expected: head, changes, message: '덱 ' + id + ' ' + action,
-				validate: async (commit) => await access.validate(commit) && (!create || available(writer.root, id))
+				expected: head, changes, message: '덱 ' + id + ' ' + action + message,
+				validate: async (commit) => await access.validate(commit) &&
+					(key === null || !request.signal.aborted) && (!create || available(writer.root, id))
 			});
 			// 후보를 검사하는 동안 외부에서 같은 이름의 빈 폴더를 만들어도 생성 조건이 깨진다.
 			if (create && report.problem === 'invalid' && !available(writer.root, id)) return stale();
