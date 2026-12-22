@@ -194,8 +194,10 @@
 	}
 
 	.step.current {
+		/* 굵어진 만큼 안쪽 여백을 줄여 글의 자리를 지킨다 */
+		padding: calc(var(--spacing-8) - 2px);
+		border-width: 4px;
 		border-color: var(--color-accent);
-		box-shadow: inset 0 0 0 2px var(--color-accent);
 	}
 
 	.number {
