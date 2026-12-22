@@ -1,8 +1,11 @@
 // 경계. 허브 화면과 플레이어가 주고받는 메시지, 장면 청크의 모듈, 구운 HTML 의 매체 표를 읽고 쓴다.
 import type { Mount, SceneInput } from '@presentation-hub/scene-kit/core';
 import * as v from 'valibot';
+import { GenerationName } from './boot.values.ts';
+import { PreviewClose, PreviewConnect, PreviewRequest } from './preview.model.ts';
+import { BeatIndex, PreviewDocument, SegmentName } from './preview.values.ts';
 import { InvalidCanvas, LogicalCanvas, MediaHash } from './canvas.values.ts';
-import { DeckSource, FieldName, KeyCode, StopIndex, ThemeName } from './deck.values.ts';
+import { DeckSource, FieldName, Fraction, KeyCode, StopIndex, ThemeName } from './deck.values.ts';
 import {
 	ChunkUrl,
 	InvalidValue,
@@ -85,7 +88,7 @@ export type ThemeMessageJson = { type: 'theme'; theme: string };
 export type ProgressMessageJson = { type: 'progress'; seq: number; scene: string; revision: number; progress: number };
 
 /** 허브 화면이 플레이어에 보내는 메시지 */
-export type HubMessageJson = LoadMessageJson | ProgressMessageJson | DeckMessageJson | KeyMessageJson | ThemeMessageJson;
+export type HubMessageJson = PreviewMessageJson | LoadMessageJson | ProgressMessageJson | DeckMessageJson | KeyMessageJson | ThemeMessageJson;
 
 /** 들어오는 구간의 실제 전환. 이동마다 한 번 보내며 정지 자리 도착이나 준비 실패의 답과 구분한다. */
 export type TransitionJson = {
@@ -115,6 +118,7 @@ export type TransitionJson = {
  *   구간의 실패, 그린 뒤의 시간 넘김). 지금 덱은 그대로다.
  */
 export type PlayerReplyJson =
+	| PreviewReplyJson
 	| { type: 'updated'; seq: number; scene: string; revision: number }
 	| { type: 'update-failed'; seq: number; scene: string; revision: number; message: string }
 	| TransitionJson
@@ -125,6 +129,61 @@ export type PlayerReplyJson =
 	| { type: 'font-unavailable'; seq: number; theme: string; fonts: string[] }
 	| { type: 'deck-rejected'; seq: number; message: string }
 	| { type: 'stop-failed'; seq: number; at: number; message: string };
+
+/** 편집기는 덱이 바뀔 때만 input을 싣는다. load는 그때의 seq, 이후의 훑기는 그 덱 안의 절대 진행도다. */
+export type PreviewTargetJson = { segment: string } & ({ beat: number } | { progress: number } | { t: number });
+type PreviewAddress = { generation: string; seq: number };
+type PreviewStamp = PreviewAddress & { document: string; load: number };
+export type PreviewMessageJson =
+	| (PreviewAddress & { type: 'preview-connect' })
+	| (PreviewAddress & { type: 'preview-close'; document: string })
+	| (PreviewStamp & {
+			type: 'preview'; target: PreviewTargetJson;
+			input?: Pick<DeckMessageJson, 'deck' | 'sceneMetas' | 'scenes' | 'themes'>;
+		});
+export type PreviewLayoutJson = { batch: number; s: number; ox: number; oy: number; width: number; height: number; dpr: number };
+export type PreviewResultJson = PreviewStamp & {
+	type: 'preview-drawn'; segment: string; at: number; progress: number; time: number;
+	warnings: { segment: string; message: string }[]; transition: TransitionJson | null; layout: PreviewLayoutJson;
+};
+export type PreviewReplyJson =
+	| (PreviewAddress & { type: 'preview-ready'; document: string })
+	| (PreviewStamp & { type: 'preview-failed'; message: string })
+	| (PreviewStamp & { type: 'preview-layout'; layout: PreviewLayoutJson })
+	| PreviewResultJson;
+
+export function previewStamp({ generation, document, seq, load }: PreviewRequest): PreviewStamp {
+	return { generation: generation.text, document: document.text, seq: seq.value, load: load.value };
+}
+
+/** 기존 deck은 플레이어 파일이 같은 세대 사이에서 문서를 재사용한다. 편집기는 문서와 모든 파일의 세대도 고정한다. */
+function readPreview(data: Record<string, unknown>, base: string): PreviewConnect | PreviewClose | PreviewRequest | OtherMessage {
+	const generation = GenerationName.parse(data.generation);
+	const seq = LoadSeq.parse(data.seq);
+	const player = ChunkUrl.parse(base, base);
+	if (generation instanceof InvalidValue || seq instanceof InvalidValue || !seq.value || player instanceof InvalidValue) return new OtherMessage();
+	const here = (url: ChunkUrl) => new URL(url.href).pathname.startsWith(generation.folder());
+	if (!here(player)) return new OtherMessage();
+	if (data.type === 'preview-connect') return new PreviewConnect(seq, generation);
+	const document = PreviewDocument.parse(data.document);
+	if (document instanceof InvalidValue) return new OtherMessage();
+	if (data.type === 'preview-close') return new PreviewClose(seq, document);
+	const load = LoadSeq.parse(data.load);
+	if (load instanceof InvalidValue || !load.value || load.value > seq.value) return new OtherMessage();
+	const target = data.target;
+	if (!isRecord(target) || Object.keys(target).length !== 2) return new OtherMessage();
+	const segment = SegmentName.parse(target.segment);
+	const position = 'beat' in target ? BeatIndex.parse(target.beat)
+		: 'progress' in target ? Progress.parse(target.progress) : Fraction.parse(target.t);
+	if (segment instanceof InvalidValue || position instanceof InvalidValue) return new OtherMessage();
+	if (data.input === undefined && seq.isAfter(load)) return new PreviewRequest(seq, generation, document, load, segment, position, null);
+	if (!isRecord(data.input) || load.value !== seq.value) return new OtherMessage();
+	const input = readDeckMessage({ ...data.input, seq: seq.value, at: 0 }, base);
+	if (input instanceof DeckRejected || !(input.scenes instanceof SceneLibrary) || !(input.themes instanceof ThemeLibrary)) return new OtherMessage();
+	if (!input.scenes.scenes.every((scene) => here(scene.js) && scene.css.every(here)) ||
+		!input.themes.themes.every((theme) => here(theme.css) && theme.fonts.every(here))) return new OtherMessage();
+	return new PreviewRequest(seq, generation, document, load, segment, position, input);
+}
 
 // ---------- load 읽기 ----------
 
@@ -327,8 +386,9 @@ function readProgress(data: Record<string, unknown>): ChangeProgress | OtherMess
 export function readHubMessage(
 	data: unknown,
 	base: string
-): Load | LoadRejected | ChangeProgress | DeckMessage | DeckRejected | KeyPress | ThemeChange | OtherMessage {
+): PreviewConnect | PreviewClose | PreviewRequest | Load | LoadRejected | ChangeProgress | DeckMessage | DeckRejected | KeyPress | ThemeChange | OtherMessage {
 	if (!isRecord(data)) return new OtherMessage();
+	if (data.type === 'preview-connect' || data.type === 'preview-close' || data.type === 'preview') return readPreview(data, base);
 	if (data.type === 'load') return readLoad(data, base);
 	if (data.type === 'progress') return readProgress(data);
 	if (data.type === 'deck') return readDeckMessage(data, base);

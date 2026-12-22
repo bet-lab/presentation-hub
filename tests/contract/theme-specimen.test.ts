@@ -1,7 +1,8 @@
 import { createHash } from 'node:crypto';
 import { expect, it } from 'vitest';
 import { sceneMeta, type SceneDef } from '../../src/scene-kit/core.ts';
-import { formatDeck, openDeckText, openedDeckMediaUses } from '../../src/slices/deck-catalog/index.server.ts';
+import { formatDeck, openDeckText } from '../../src/slices/deck-editing/index.server.ts';
+import { openedDeckMediaUses } from '../../src/slices/deck-catalog/index.server.ts';
 import { specimenDeck, specimenDiagram } from '../../src/slices/themes/index.server.ts';
 import { expandDeck } from '../../src/slices/timeline/index.ts';
 

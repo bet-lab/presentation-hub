@@ -1,45 +1,20 @@
 /** 요청 본문은 큐 밖에서 받는다. 그 외의 목록·원문·수정은 한 차례에 확인한 소유권과 같은 판에서 처리한다. */
-import { lstatSync } from 'node:fs';
-import { basename, join } from 'node:path';
-import { inWriteQueue } from '../../platform/write-queue.server.ts';
-import { catchupActive } from './catchup.server.ts';
+import type { AssetPorts } from './asset-service.server.ts';
 import { bindCheckout } from './checkout.server.ts';
 import { readCatalogFiles, readLibraryFiles } from './committed-files.server.ts';
-import { dropPending } from './drop.server.ts';
-import { mediaPending } from './experiment-media.server.ts';
-import type { ExperimentOwner } from './experiment-owner.server.ts';
-import { inspectWorkspaceHold } from './experiment-service.server.ts';
 import { libraryResource, type LibraryTarget } from './library.wire.ts';
-import type { CanvasTarget, LibraryFile, LibraryPorts, LibraryResult, ValidateWrite } from './ports.ts';
+import type { CanvasTarget, LibraryFile, LibraryPorts, LibraryResult } from './ports.ts';
+import { readOnly, type ResourceAccess } from './resource-access.server.ts';
+import type { WriterCheckout } from './writer-guard.server.ts';
 import { deckFiles, deckThemes, serveTheme, themeTag } from './theme-service.server.ts';
-import { openWriteTransaction, type WriteTransaction } from './transaction.server.ts';
 import { conditionalJson, fileTag, invalid, refused, responseHeaders, stale } from './write-request.server.ts';
 import { uniqueLibraryFields } from './write-request.wire.ts';
-import type { WriterCheckout, WriterReadOnly } from './writer-guard.server.ts';
-import type { WriteReport } from './write.wire.ts';
 
-type ReadTarget = { path: string | null | CanvasTarget; themes: boolean };
+type UsagePorts = Pick<AssetPorts, 'hashes' | 'usage'>;
+type ReadTarget = { assets?: UsagePorts; path: string | null | CanvasTarget; themes: boolean };
 type Catalog = { library: LibraryFile[]; themes: LibraryFile[]; decks: LibraryFile[] };
 type Folder = { library: LibraryFile[]; root: string; decks: LibraryFile[] };
-type Opening = { tx: WriteTransaction; writer: WriterCheckout } | null | undefined;
-type Turn = (tx: WriteTransaction, live: WriterCheckout) => Promise<Response>;
-type Service = {
-	ports?: LibraryPorts;
-	contentRoot: string;
-	localOrigin?: string;
-	openingWriter: Promise<Opening>;
-	inspectWriter(): Promise<WriterCheckout | WriterReadOnly>;
-	interrupted(): boolean;
-	byName?: ExperimentOwner['byName'];
-	authorize(apply: Turn): Promise<Response>;
-	validate: ValidateWrite;
-	complete(before: string, report: WriteReport, name?: string): Response;
-};
-
 const missing = () => refused(404, '참고 자료를 찾지 못했습니다.');
-const readOnly = () => refused(403, '읽기 전용입니다.');
-const paused = () => refused(409, '외부 변경이나 중단 기록을 먼저 확인해 주세요.');
-const unavailable = () => refused(503, '참고 자료의 현재 상태를 확인할 수 없습니다.');
 
 function rejected(result: Extract<LibraryResult<unknown>, { ok: false }>) {
 	return Response.json({ message: '참고 자료를 확인해 주세요.', issues: result.issues }, {
@@ -88,10 +63,24 @@ async function present(ports: LibraryPorts, files: Catalog | Folder, target: Rea
 		return broken ? rejected({ ok: false, issues }) : missing();
 	}
 	const themes = result.themes.map(({ meta }) => meta);
+	const assets = target.assets;
+	const assetUsage = assets && data && !target.themes ? mediaUsage(assets, data.items, files.decks, decks) : undefined;
 	const body = target.themes
 		? { themes, reasons, usage, decks, issues, writable: writable && !issues.length }
-		: { ...data, statementTags: statementTags(files.library), writable, usage, themes, decks, themeIssues: issues };
+		: { ...data, statementTags: statementTags(files.library), writable, usage, assetUsage, themes, decks, themeIssues: issues };
 	return Response.json(body, { headers: responseHeaders() });
+}
+
+/** 덱 id와 파일명이 일치하고 중복 키가 없는 판에서만 구간 매체를 센다. */
+function mediaUsage(
+	assets: UsagePorts, items: readonly { id: string }[], files: readonly LibraryFile[], decks: readonly { id: string }[]
+) {
+	if (!items.some(({ id }) => id.startsWith('asset-'))) return [];
+	const byPath = new Map(files.map((file) => [file.path, file]));
+	return assets.usage(items, decks.flatMap(({ id }) => {
+		const file = byPath.get('decks/' + id + '/deck.json');
+		return file ? [{ id, hashes: assets.hashes([file]) }] : [];
+	}));
 }
 
 async function fromFolder(ports: LibraryPorts, root: string, target: ReadTarget) {
@@ -107,68 +96,21 @@ async function committed(writer: WriterCheckout, head: string, target: ReadTarge
 	return { library: await readLibraryFiles(site, head), themes: [], decks: [] };
 }
 
-/** 목록에서 열 수 있다고 확인한 폴더만 읽는다. 주소의 이름으로 폴더를 만들지 않는다. */
-async function workspace(ports: LibraryPorts, contentRoot: string, name: string) {
-	const list = await ports.listWorkspaces(contentRoot);
-	if (!list) throw new Error('작업 공간 목록을 읽을 수 없습니다.');
-	return list.workspaces.find((entry) => entry.openable && entry.name === name)?.path;
-}
-
-/** GET은 복구나 인수를 하지 않는다. 직접 만든 작업 공간과 파일 편집자의 사본에는 미커밋 변경도 보인다. */
-async function read(
-	o: Service, ports: LibraryPorts, opened: Opening, name: string | undefined, path: ReadTarget
-) {
-	if (opened === undefined || o.interrupted()) return unavailable();
-	if (name !== undefined && opened && dropPending(opened.writer, name)) return unavailable();
-	const root = name === undefined ? o.contentRoot : await workspace(ports, o.contentRoot, name);
-	if (!root) return missing();
-	if (opened === null) {
-		// 쓰기가 꺼져도 작업 사본의 일부만 노출할 수 없다. 연결된 사본 자체를 내용 경로로 연 경우도 같다.
-		if (name !== undefined || lstatSync(join(root, '.git'), { throwIfNoEntry: false })?.isFile()) {
-			const { gitDir, paused } = await inspectWorkspaceHold(name ?? basename(root), root);
-			if (paused || lstatSync(join(gitDir, 'hub-write.json'), { throwIfNoEntry: false })) return unavailable();
-		}
-		return fromFolder(ports, root, path);
-	}
-	const current = await opened.tx.inspect();
-	if (current.problem && current.problem !== 'external') return unavailable();
-	const live = await o.inspectWriter();
-	if (name === undefined) {
-		// 훅이 사라져도 처음 고정한 트리의 현재 커밋을 읽는다. GET이 훅을 다시 설치하지 않는다.
-		const files = await committed(opened.writer, current.head, path);
-		return present(ports, files, path, !current.problem && !('message' in live));
-	}
-
-	if ('message' in live) return unavailable();
-	const tree = await o.byName?.(live, name, 'inspect');
-	if (!tree) return fromFolder(ports, root, path);
-	if ('message' in tree || tree.root !== root || mediaPending(tree) || catchupActive(tree)) return unavailable();
-	if (tree.owner === 'files') return fromFolder(ports, root, path);
-	const inspection = await (await openWriteTransaction(tree)).inspect();
-	if (inspection.problem && inspection.problem !== 'external') return unavailable();
-	const files = await committed(tree, inspection.head, path);
-	return present(ports, files, path, !current.problem && !inspection.problem);
-}
-
-export function createLibraryService(o: Service) {
+export function createLibraryService(o: ResourceAccess, ports?: LibraryPorts, assets?: UsagePorts) {
 	const handle = async (request: Request, target: LibraryTarget, themes: boolean): Promise<Response> => {
-		const { ports } = o;
 		const resource = themes ? libraryResource({ name: target.name }) : libraryResource(target);
 		if (!ports || !resource) return missing();
 		const { name } = target;
 		const path = themes && target.id !== undefined ? ports.themes.path(target.id) : resource.path;
 		if (themes && target.id !== undefined && !path) return missing();
 		if (request.method === 'GET' || request.method === 'HEAD') {
-			const opened = await o.openingWriter;
-			const view = resource.canvas ? { ...resource.canvas, url: request.url } : path;
-			return inWriteQueue(async () => {
-				// 조회를 끝낸 뒤의 판을 붙이면 그 사이에 온 변경까지 읽었다고 오인한다.
-				if (view !== null) return read(o, ports, opened, name, { themes, path: view });
-				const revision = name === undefined ? ports.eventRevision() : ports.workspaceEventRevision(name);
-				const response = await read(o, ports, opened, name, { themes, path: view });
-				if (revision) response.headers.set('X-Hub-Event-Revision', revision);
-				return response;
-			}).catch(unavailable);
+			const view = { themes, assets, path: resource.canvas ? { ...resource.canvas, url: request.url } : path };
+			const list = view.path === null;
+			return o.read(name, {
+				revision: list ? () => name === undefined ? ports.eventRevision() : ports.workspaceEventRevision(name) : undefined,
+				readOnly: (root) => fromFolder(ports, root, view),
+				committed: async ({ writer, head }, writable) => present(ports, await committed(writer, head, view), view, writable)
+			});
 		}
 		if (request.method !== 'PUT' || !path || (!themes && !resource.editable)) return refused(405, '허용하지 않는 요청입니다.');
 		if (themes && target.id === 'default') return readOnly();
@@ -176,25 +118,9 @@ export function createLibraryService(o: Service) {
 		if (input instanceof Response) return input;
 		if (!uniqueLibraryFields(input.text)) return refused(400, '중복된 칸이 없는 JSON을 입력해 주세요.');
 
-		if (await o.openingWriter === undefined) return unavailable();
-		return o.authorize(async (tx, live) => {
-			let writer = live;
-			let current = await tx.recover();
-			if (current.problem) return paused();
-			if (name !== undefined) {
-				if (dropPending(live, name)) return paused();
-				const root = await workspace(ports, o.contentRoot, name);
-				if (!root) return missing();
-				const tree = await o.byName?.(live, name);
-				if (!tree || 'message' in tree || tree.root !== root || tree.owner !== 'hub') return readOnly();
-				if (mediaPending(tree) || catchupActive(tree)) return paused();
-				writer = tree;
-				tx = await openWriteTransaction(tree);
-				current = await tx.recover();
-				if (current.problem) return paused();
-			}
+		return o.write(name, async ({ writer, tx, head }) => {
 			// 다른 파일만 먼저 저장했으면 그 커밋의 까닭·묶음·진술로 다시 검사한다.
-			const files = await readCatalogFiles(await bindCheckout(writer), current.head);
+			const files = await readCatalogFiles(await bindCheckout(writer), head);
 			const source = (themes ? files.themes : files.library).find((file) => file.path === path);
 			const expected = themes ? themeTag(path, source?.bytes) : source && fileTag(source.bytes);
 			if (input.tag !== expected) return stale();
@@ -209,7 +135,7 @@ export function createLibraryService(o: Service) {
 				return new Response(null, { status: 204, headers: responseHeaders() });
 			}
 			const report = await tx.save({
-				expected: current.head, changes: [{ path, bytes: result.value.bytes }],
+				expected: head, changes: [{ path, bytes: result.value.bytes }],
 				message: (themes ? '테마 판정과 상태 저장 ' : target.collection === 'items' ? '참고 항목 판정과 즐겨찾기 저장 ' : '취향 진술 저장 ') + target.id,
 				validate: themes ? o.validate : (commit) => o.validate(commit, before)
 			});
@@ -219,7 +145,7 @@ export function createLibraryService(o: Service) {
 				const issues = ports.themes.introduced(before, after);
 				if (issues.length) return rejected({ ok: false, issues });
 			}
-			const response = o.complete(current.head, report, name);
+			const response = o.complete(head, report, name);
 			if (response.ok) {
 				if (name === undefined) ports.changed();
 				else ports.workspaceChanged(name);

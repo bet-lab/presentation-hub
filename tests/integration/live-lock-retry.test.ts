@@ -2,7 +2,7 @@ import { readlink, rename } from 'node:fs/promises';
 import { join } from 'node:path';
 import { afterEach, expect, it, vi, type TestContext } from 'vitest';
 import { bakePorts } from '../../src/apps/cli/bake-ports.ts';
-import { listDecks } from '../../src/slices/deck-catalog/index.server.ts';
+import { listDecks } from '../../src/apps/decks.server.ts';
 import { withBakeLock } from '../../src/slices/stage-build/bake-output.server.ts';
 import { createLiveBakes, type LiveVerifier } from '../../src/slices/stage-build/index.server.ts';
 import * as publishing from '../../src/slices/stage-build/live-publish.server.ts';

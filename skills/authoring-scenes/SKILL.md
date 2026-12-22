@@ -42,3 +42,11 @@ In a worktree you manage yourself, use `./.hub/media-add <file>...` and `./.hub/
 ## Verify the result
 
 Run `hub check` in a managed experiment or `./.hub/check` at the root of a manually linked worktree. Confirm a zero exit and review the build, render, media and type results. Verify the scene was actually rendered. Inspect the default-theme preview at `/scenes/` or `/w/<worktree>/scenes`. Open a deck using the intended theme to check the real props, both canvas layouts, navigation, backward seeks and any media. For distribution, check the baked file too. Report errors, skipped checks and anything you could not inspect.
+
+## Check media fields in the deck editor
+
+The `pixels` option on a `media` field describes pixel access. The editor infers image or video choices from a recognized label, branch or key. Use an unambiguous label such as `Image` or `Video` and check the picker with the intended asset. When the kind is unclear the picker offers both. Verify rendering in a new presentation after saving, including any required pixel access.
+
+## Check adjacent steps at presentation and editor sizes
+
+In `pan-board`, each step uses `--color-surface` as its background. Keep the next step's number and text fully opaque in `--color-text-primary`. The current step uses `--color-accent` for its number and outline. Check both text colors against the actual card background in your theme. In the public `demo` deck, stop at 40% in the first segment and read steps 03 and 04 in both the presentation and the smaller editor preview.

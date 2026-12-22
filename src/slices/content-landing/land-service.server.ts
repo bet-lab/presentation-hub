@@ -94,7 +94,7 @@ export function createLanding<C extends { commit: string }>(
 		return true;
 	};
 
-	const apply = async (command: LandCommandJson, writer: WriterCheckout, tx: WriteTransaction, prepareLand = ports?.prepareLand) => {
+	const apply = async (command: LandCommandJson, writer: WriterCheckout, tx: WriteTransaction, prepareLand = ports?.prepareLand, expected?: string) => {
 		if (!ports) return landDisabled();
 		const { branch, checkout } = command;
 		if (checkout && commandRepositoryId(writer.commonDir) !== checkout.repository) {
@@ -102,7 +102,7 @@ export function createLanding<C extends { commit: string }>(
 		}
 		const saved = await prepareLand?.(command);
 		if (saved && 'message' in saved) return reject(409, 'experiment', saved.message);
-		const report = await landBranch({ root: writer.root, branch, checkout: saved ?? checkout }, { ...ports, tx });
+		const report = await landBranch({ root: writer.root, branch, checkout: saved ?? checkout, expected }, { ...ports, tx });
 		if (report.problem === 'recovery') interruptedLand(report, branch);
 		if (report.problem === null && report.head !== report.expected) landed?.(branch, report.head);
 		return result(report, !!saved);

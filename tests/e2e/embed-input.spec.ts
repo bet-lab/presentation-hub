@@ -341,3 +341,20 @@ test('플레이어 파일이 바뀐 세대가 오면 iframe 을 다시 띄운다
 	expect(await player.evaluate(() => Reflect.get(window, '__mark') ?? null)).toBeNull();
 	await expect(page.getByTestId('embed-stop')).toHaveAttribute('data-at', '0');
 });
+
+test('편집 무대를 누른 뒤 단축키 표를 닫으면 허브 덮개에 초점이 돌아온다', async ({ page }) => {
+	await page.goto('/decks/demo/edit');
+	await expect(stage(page)).toHaveAttribute('data-drawn-segment', 'board-rules');
+	await clickStage(page);
+	const cover = page.locator('[data-editor-stage] [data-slot="covered-frame-cover"]');
+	await expect(cover).toBeFocused();
+	await page.keyboard.press('Shift+Slash');
+	const dialog = page.getByRole('dialog', { name: '단축키' });
+	await expect(dialog).toBeVisible();
+	for (const label of ['구간 집기·놓기', '구간 한 칸 옮기기', '구간 복사', '구간 붙여넣기', '선택 삭제', '되돌리기', '다시 실행']) {
+		await expect(dialog.getByText(label, { exact: true })).toBeVisible();
+	}
+	await page.keyboard.press('Escape');
+	await expect(dialog).toHaveCount(0);
+	await expect(cover).toBeFocused();
+});

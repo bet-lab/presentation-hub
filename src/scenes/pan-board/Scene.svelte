@@ -17,8 +17,6 @@
 	const shown = $derived(Math.min(1, Math.max(0, progress)));
 	const pan = $derived(stations > 1 ? shown * (stations - 1) : 0);
 	const ticks = $derived(Array.from({ length: stations }, (_, i) => i));
-	/** 칸 i 가 보드의 첫 자리에 얼마나 가까운가(0~1) */
-	const nearness = (i: number): number => Math.max(0, 1 - Math.abs(pan - i));
 
 	// 영상 요소. 자리 표시로 바뀌어 영상이 내려가면 다시 null 이 된다
 	let video: HTMLVideoElement | null = $state(null);
@@ -94,10 +92,9 @@
 			{#each steps as step, i (i)}
 				<li
 					class="station step"
-					class:current={nearness(i) > 0.5}
+					class:current={Math.abs(pan - i) < 0.5}
 					data-progress-part="station-{i + 1}"
 					style:--scene-index={i}
-					style:opacity={0.4 + 0.6 * nearness(i)}
 				>
 					<span class="number">{String(i + 1).padStart(2, '0')}</span>
 					<span class="text">{step}</span>
@@ -198,6 +195,7 @@
 
 	.step.current {
 		border-color: var(--color-accent);
+		box-shadow: inset 0 0 0 2px var(--color-accent);
 	}
 
 	.number {
@@ -205,6 +203,10 @@
 		font-size: var(--font-size-lg);
 		font-weight: var(--font-weight-semibold);
 		font-variant-numeric: tabular-nums;
+		color: var(--color-text-primary);
+	}
+
+	.current .number {
 		color: var(--color-accent);
 	}
 

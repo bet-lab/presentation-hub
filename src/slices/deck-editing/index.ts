@@ -1,0 +1,17 @@
+// 편집과 판 1 덱의 읽기·쓰기. 장면 판 올리기와 전환의 짝 판정은 재생 쪽에서 한다.
+export { checkPreview, deckIdIssue, duplicateDeck, openDeckText, validateDeck, type DeckIssueJson, type OpenDeckJson } from './deck.wire.ts';
+export { formatDeck, replaceSegmentProps } from './format.wire.ts';
+export type { BeatJson, DeckJson, JsonObject, JsonValue, SegmentJson, TransitionJson } from './format.wire.ts';
+export type { FieldJson, SceneMetaJson, SceneMetaListJson } from './ports.ts';
+export {
+	applyEdit, copySegments, edit, redo, startHistory, undo,
+	type ClipJson, type EditHistory, type EditJson, type InverseJson
+} from './edit.client.ts';
+export { createDeckSave, createDeckFile, type DeckSaveState, type SaveOperation } from './save.client.ts';
+export {
+	createDeckPreview, logicalPoint, projectPoint, readPreviewReply,
+	type PreviewGenerationJson, type PreviewTargetJson, type PreviewState, type PreviewResultJson,
+	type PreviewLayoutJson, type PreviewMessageJson, type PreviewReplyJson
+} from './preview.client.ts';
+export type { EditorProps, EditorPosition, EditorCommand } from './editor.client.ts';
+export { default as Editor } from './Editor.svelte';

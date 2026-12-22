@@ -1,7 +1,7 @@
 <!--
 	덱 목록의 카드 격자. 카드는 뜬 상자가 아니라 1px 선으로 가른 칸이고, 가장 좁은 폭은 theme.css 의 --spacing-card 이며 폭이 늘면
 	열이 는다. 카드 위쪽은 그림 자리(캔버스 바탕 위의 16:9 무대 틀)이고 덱 id 로 찾는다(data-deck-picture). 그림 자리와 제목을
-	고르면 발표 화면이 새 창으로 열린다. 그림 자리를 덮는 링크는 키보드와 읽기 프로그램에서 빠져, 카드마다 제목 링크 하나만 보인다.
+	고르면 편집 화면이 열린다. 그림 자리를 덮는 링크는 키보드와 읽기 프로그램에서 빠져, 카드마다 제목 링크 하나만 보인다.
 	읽지 못한 덱의 카드는 지어낸 값 없이 id 와 읽은 쪽이 돌려준 규칙 이름·글만 보이고, 발표 링크가 없다.
 	그림 자리가 처음 보이면 덱의 첫 정지 자리를 청한다. 덱의 입력이 바뀌면 그림만 교체하고 제목의 초점은 지킨다.
 -->
@@ -11,18 +11,22 @@
 	import { onDestroy } from 'svelte';
 	import CardPicture from './CardPicture.svelte';
 	import { createCardSight } from './card-sight.client.ts';
+	import DeckEditLink from './DeckEditLink.svelte';
+	import DeckActions from './DeckActions.svelte';
 	import BakeStatus from './BakeStatus.svelte';
 	import IssueLines from './IssueLines.svelte';
 	import { canvasText, deckName, type DeckListJson } from './list.wire.ts';
 
 	let {
 		list,
-		presentUrl,
+		presentUrl, workspace, duplicate,
 		thumbnailUrl,
 		covered
 	}: {
 		list: DeckListJson;
 		presentUrl: (id: string) => string;
+		workspace?: string;
+		duplicate?: (id: string, opener: HTMLElement) => void;
 		thumbnailUrl: (id: string, input: string | undefined, turn: number) => string;
 		/** 화면 위에 붙어 있는 줄들이 가리는 높이(px). 그 아래만 보이는 것으로 친다 */
 		covered: () => number;
@@ -39,8 +43,6 @@
 		}
 	});
 	onDestroy(() => sight.stop());
-
-	const LINK = 'rounded-xs outline-none focus-visible:ring-2 focus-visible:ring-ring';
 </script>
 
 <!-- 칸마다 오른쪽과 아래에 선을 긋고, 맨 오른쪽 열의 선은 본문의 끝 밖으로 한 칸 밀어 잘라 낸다 -->
@@ -56,19 +58,11 @@
 						empty={deck.segmentCount === 0}
 						visible={visible.has(deck.id)}
 					/>
-					<a href={presentUrl(deck.id)} target="_blank" rel="external noopener" tabindex="-1" aria-hidden="true" class="absolute inset-0"></a>
+					<DeckEditLink {deck} {workspace} picture />
 				</div>
 				<div class="flex min-w-0 flex-col gap-1 px-pane py-2">
 					<div class="flex min-w-0 items-center gap-2">
-						<a
-							href={presentUrl(deck.id)}
-							target="_blank"
-							rel="external noopener"
-							title={name}
-							aria-describedby={deck.bake ? `bake-${deck.id}` : undefined}
-							class={['-mx-1 min-w-0 flex-1 truncate px-1 font-medium underline-offset-4 hover:underline', LINK]}
-							data-testid="deck-present">{name}</a
-						>
+						<DeckEditLink {deck} {workspace} />
 						{#if deck.warnings.length > 0}
 							<span class="inline-flex shrink-0 items-center gap-1 text-2xs font-medium text-warning tabular-nums" data-testid="deck-warning-count">
 								<TriangleAlertIcon class="size-3.5" aria-hidden="true" />
@@ -76,6 +70,7 @@
 								{deck.warnings.length}
 							</span>
 						{/if}
+						<DeckActions id={deck.id} {name} {presentUrl} {duplicate} />
 					</div>
 					{#if deck.bake}
 						<BakeStatus id={deck.id} {name} bake={deck.bake} />

@@ -1,9 +1,10 @@
 /** 같은 쓰기 큐에서 고정한 후보 전체를 검사한다. 라이브와 인덱스는 건드리지 않는다. */
 export type ValidateWrite = (commit: string, referenceBase?: ReferenceBase) => Promise<boolean>;
 
-/** 조립부가 라이브 판정과 후보 검사를 연결한다. 다른 작업 공간을 고르는 포트는 없다. */
+/** 조립부가 라이브 판정과 후보 검사, 열 수 있는 작업 공간 목록을 연결한다. */
 export type WritePorts = {
 	readCheckout(folder: string): Promise<{ commonDir: string; branch: string | null } | null>;
+	listWorkspaces?(root: string): Promise<{ workspaces: { name: string; path: string; openable: boolean }[] } | null>;
 	validate: ValidateWrite;
 };
 
@@ -51,9 +52,29 @@ export type LibraryPorts = {
 		root: string, commonDir: string, media: readonly MediaFile[], hashes: readonly string[], uses: readonly LibraryMediaUse[]
 	): Promise<void>;
 	edit(files: readonly LibraryFile[], path: string, patch: Uint8Array): LibraryResult<LibraryFile>;
-	listWorkspaces(root: string): Promise<{ workspaces: { name: string; path: string; openable: boolean }[] } | null>;
 	eventRevision(): string;
 	workspaceEventRevision(name: string): string | undefined;
 	changed(): void;
+	workspaceChanged(name: string): void;
+};
+
+/** 연산·파일 검사는 편집 슬라이스가 맡고 저장 경계에는 최종 원문과 진단만 넘긴다. */
+type DeckIssue = { rule: string; path: string; message: string };
+/** 브라우저에서 받은 원본의 이름과 바이트다. 메타와 파생 관계는 서버에서만 만든다. */
+export type DeckMediaPorts = {
+	hashes(files: readonly LibraryFile[]): string[];
+	prepare(root: string, commonDir: string, inputs: readonly { name: string; bytes: Uint8Array }[]): Promise<{
+		added: { name: string; ref: string; type: string; size: number }[];
+		files: { path: string; text: string }[];
+	}>;
+};
+/** 매체를 받지 않는 조립에서도 기존 저장과 복제는 그대로 쓴다. */
+export type DeckSavePorts = {
+	media?: DeckMediaPorts;
+	summary(operations: string | null): string | null;
+	idIssue(id: string): DeckIssue | null;
+	encode(input: { id: string; text: string; create: boolean; from?: string }, name?: string): Promise<
+		{ ok: true; bytes: Uint8Array } | { ok: false; issues: DeckIssue[] }
+	>;
 	workspaceChanged(name: string): void;
 };

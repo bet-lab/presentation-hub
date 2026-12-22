@@ -81,3 +81,9 @@ pnpm --dir "$HUB" ref:deck --resume
 pnpm --dir "$HUB" ref:import --resume
 pnpm --dir "$HUB" ref:canvas --resume
 ```
+
+## Extract an asset from a saved reference
+
+In the same workspace, open `/assets` under the workspace prefix and choose `참고에서 뽑기`. Choose a capture crop in original pixels, a recording interval in seconds, a PDF page numbered from one, or a measured color or font. Review the source and usage terms. The hub records the source ID and inherits its rights. If the source changed or the chosen ID exists, check both before retrying. After a lost response, look up that ID first.
+
+For an image or video, `덱에 쓰기` opens the selected deck with the asset ID. Use the compatible media field to confirm insertion. A matching media hash can appear in multiple decks. Check direct media use separately from the theme's references.

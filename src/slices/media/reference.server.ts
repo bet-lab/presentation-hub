@@ -30,17 +30,31 @@ async function checkExperiment(root: string, readCheckout: ReadCheckout) {
 	if (!site?.branch || site.branch === 'main') throw new Error('참고 매체는 실험 작업 사본에서만 넣을 수 있습니다.');
 }
 
-/** 원문과 파생본을 기기에 놓는다. 내용 폴더에는 메타·관계 파일이나 임시 파일도 쓰지 않는다. */
-export async function prepareReferenceMedia(
-	options: { contentDir: string; hubRoot: string; inputs: readonly ReferenceMediaInput[]; encoding: EncodingJson },
-	ports: { readCheckout: ReadCheckout; report(line: string): void }
-): Promise<PreparedReferenceMedia> {
+/** 조립부가 넘기는 바이트와 인코딩 정책이다. 이름은 경로로 쓰지 않는다. */
+type Input = { contentDir: string; hubRoot: string; inputs: readonly ReferenceMediaInput[]; encoding: EncodingJson };
+/** 체크아웃의 실제 위치와 들이는 과정의 알림을 연결한다. */
+type Ports = { readCheckout: ReadCheckout; report(line: string): void };
+
+/** 원문과 파생본만 기기에 놓는다. 내용 폴더에 쓸 파일은 호출자가 같은 커밋에 묶는다. */
+async function prepare(options: Input, ports: Ports, editorCommonDir?: string): Promise<PreparedReferenceMedia> {
 	checkNames(options.inputs);
-	await checkExperiment(options.contentDir, ports.readCheckout);
 	const files: PreparedReferenceMedia['files'] = [];
-	const result = await stageReferences(options, { ...ports, deferContent: (items) => files.push(...items) });
+	const result = await stageReferences(options, { ...ports, deferContent: (items) => files.push(...items) }, editorCommonDir);
 	if (!result.ok) throw new Error(result.message);
 	return { added: result.added, files };
+}
+
+/** 허브가 소유와 복구 상태를 확인한 쓰기 차례 전용이다. 그림·영상 외의 바이트는 거절한다. */
+export function prepareEditorMedia(options: Input & { commonDir: string }, ports: Ports): Promise<PreparedReferenceMedia> {
+	return prepare(options, ports, options.commonDir);
+}
+
+/** 수집 CLI의 문서·그림·영상은 실험에서만 받는다. */
+export async function prepareReferenceMedia(
+	options: Input, ports: Ports
+): Promise<PreparedReferenceMedia> {
+	await checkExperiment(options.contentDir, ports.readCheckout);
+	return prepare(options, ports);
 }
 
 /** 문서 메타에는 해시·크기·형식만 둔다. 예제 출처나 다른 사용자 입력은 허용하지 않는다. */

@@ -6,7 +6,7 @@ import { mkdir, readFile, readlink, realpath, rename, stat, symlink, unlink, uti
 import { join } from 'node:path';
 import { expect, it, vi, type TestContext } from 'vitest';
 import { bakePorts } from '../../src/apps/cli/bake-ports.ts';
-import { listDecks } from '../../src/slices/deck-catalog/index.server.ts';
+import { listDecks } from '../../src/apps/decks.server.ts';
 import { bakeCandidates, objectHomes, openMediaShelf } from '../../src/slices/media/index.server.ts';
 import * as watcher from '../../src/slices/stage-build/bake-watch.server.ts';
 import { createLiveBakes, type LiveVerifier } from '../../src/slices/stage-build/index.server.ts';

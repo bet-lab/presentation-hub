@@ -133,3 +133,9 @@ Dropping a managed experiment removes this device's worktree. Stop after `hub la
 5. From outside the worktree, run `hub restore` against the same server to list archives. Use the exact `hub restore <archive-ref> <archive-commit>` from the list. Restoration never overwrites another experiment. If reference or media checks fail, the archive remains available. Restore the missing media on this device and retry with the same archive ref and commit. Take over the restored copy with `hub try forum-2026` and run `hub status` in the printed folder.
 
 Archives become eligible for automatic cleanup after 30 days. Check cleanup history in the live header for actual removal times and items on this device. For interrupted or missing archives, preserve the folder and records and contact the operator.
+
+## Hand off an experiment to the browser
+
+Ask the person editing in the browser to finish pending saves before you take over with `hub try <name>`. That workspace becomes read-only in the browser. Run `hub save` and `hub status` in the returned folder before handing it back. In the workspace menu, open `실험 관리` and choose `허브로 인수`. Stop writing files when the hub takes over.
+
+Choose `라이브에 합치기` to validate and land the experiment. If the branches conflict, use `라이브 따라잡기` and resolve each item in the experiment or abort the catchup. This differs from an HTTP 412 in an open deck tab. For a stale deck, follow “Resolve a changed deck” in the browser editor reference of `presentation-hub-authoring-decks`. After a lost management response, check the current owner and commits before repeating any operation.

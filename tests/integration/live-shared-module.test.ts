@@ -2,7 +2,7 @@ import { cp, mkdir, readFile, rename, symlink, writeFile } from 'node:fs/promise
 import { join } from 'node:path';
 import { expect, it, vi } from 'vitest';
 import { openBakeDeck } from '../../src/apps/open-deck.server.ts';
-import { listDecks } from '../../src/slices/deck-catalog/index.server.ts';
+import { listDecks } from '../../src/apps/decks.server.ts';
 import { createLiveBakes } from '../../src/slices/stage-build/index.server.ts';
 import { publicationStamp } from '../../src/slices/stage-build/bake-store.server.ts';
 import * as builder from '../../src/slices/stage-build/builder-process.server.ts';

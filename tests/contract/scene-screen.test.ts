@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { checkPreview } from '../../src/slices/deck-catalog/index.server.ts';
+import { checkPreview } from '../../src/slices/deck-editing/index.server.ts';
 import type { ScanResult, SceneScreenJson } from '../../src/slices/scene-catalog/index.ts';
 import {
 	stageScreen, type CheckPreview, type FieldJson, type ListScenesResult, type ManifestJson,

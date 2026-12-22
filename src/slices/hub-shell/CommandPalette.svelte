@@ -1,13 +1,14 @@
 <!--
-	명령 팔레트. 페이지, 덱, 장면, 참고를 한곳에서 찾는다. 페이지를 고르면 그 페이지로 가고, 덱을 고르면 그 덱의 발표 주소를 새 창으로 열고,
+	명령 팔레트. 페이지, 덱, 장면, 참고를 한곳에서 찾는다. 페이지를 고르면 그 페이지로 가고, 덱을 고르면 그 덱을 편집 화면에서 열고,
 	장면을 고르면 그 장면을 고른 장면 화면으로 간다(장면 화면에 있어도 고른 장면이 바뀐다).
 	덱 목록은 팔레트가 열릴 때마다 받는다. 받지 못하면 실패 알림을 띄우고, 알림의 다시 하기는 팔레트를 다시 열어 다시 받는다.
 	나중에 받으면 그 알림을 걷는다. 작업 공간이 바뀌면 받아 둔 덱을 비우고 진행 중인 받기를 버린다(그 결과로 목록도 알림도 쓰지 않는다). 열린 채 바뀌었으면 새 작업 공간의 덱을 받는다. 장면 목록은 틀이 레이아웃에서 받아 넘긴다(장면은 세대가 바뀔 때만 바뀐다). 장면이 없으면 묶음이 없다.
-	작업 공간 화면에서는 덱 목록을 그 작업 공간에서 받고, 페이지·발표 주소·장면 화면이 모두 그 작업 공간의 것이다.
+	작업 공간 화면에서는 덱 목록을 그 작업 공간에서 받고, 페이지·편집 주소·장면 화면이 모두 그 작업 공간의 것이다.
 -->
 <script lang="ts">
+	import { currentEditor, EDIT_ACTIONS, type EditorAction } from './editor-commands.svelte.ts';
 	import PresentationIcon from '@lucide/svelte/icons/presentation';
-	import { untrack } from 'svelte';
+	import { tick, untrack, type ComponentProps } from 'svelte';
 	import { page } from '$app/state';
 	import { goto } from '$app/navigation';
 	import { resolve } from '$app/paths';
@@ -17,7 +18,7 @@
 	import { useSidebar } from '$hub-ui/ui/sidebar/index.ts';
 	import { PAGE_ICONS } from './page-icons.svelte.ts';
 	import { LIBRARY, SCENES, PAGES, type HubPage } from './pages.values.ts';
-	import { readPaletteItems, type PaletteItem } from './palette-items.wire.ts';
+	import { readPaletteCatalog, type PaletteItem } from './palette-items.wire.ts';
 	import { loadPaletteDecks } from './palette-decks.client.ts';
 	import { paletteDeckName, type PaletteDeckJson } from './palette-decks.wire.ts';
 	import type { PaletteSceneJson } from './shell-generation.wire.ts';
@@ -52,6 +53,9 @@
 	let decks = $state<readonly PaletteDeckJson[]>([]);
 
 	const sidebar = useSidebar();
+	const editor = currentEditor();
+	let palette = $state.raw<ComponentProps<typeof Command.Root>['api']>(null);
+	let writable = $state(false);
 	// 덱 화면에서 그 화면의 실패 알림을 걷어도 팔레트의 다시 하기는 남는다.
 	const DECKS_UNREADABLE = '명령 팔레트에서 덱 목록을 읽지 못했습니다.';
 	// 몇 번째로 시작한 받기인지 센다. 받기가 겹치면 마지막에 시작한 것의 결과만 쓴다(먼저 시작한 것이 늦게 끝나도 덮지 않는다)
@@ -65,17 +69,39 @@
 	async function loadItems(mine: number) {
 		const url = workspace === null ? resolve('/api/library') : resolve('/api/w/[name]/library', { name: workspace.name });
 		const result = await fetch(url, { cache: 'no-store' })
-			.then(async (response) => response.ok ? readPaletteItems(await response.json()) : null)
+			.then(async (response) => response.ok ? readPaletteCatalog(await response.json()) : null)
 			.catch(() => null);
 		if (mine !== started) return;
-		items = result ?? [];
+		const previous = open && editor.active
+			? palette?.getValidItems().find((item) => item.getAttribute('aria-selected') === 'true')
+			: undefined;
+		items = result?.items ?? [];
+		writable = result?.writable === true;
 		if (result === null) showFailure(unreadable, () => { open = true; });
 		else clearFailure(unreadable);
+
+		if (!writable || !editor.active || !open) return;
+		await tick();
+		if (previous) {
+			// 새 참고를 등록하면 부품이 검색 결과를 다시 정렬하고 다음 갱신에 첫 줄을 고른다.
+			// 두 갱신이 끝난 뒤에도 사용자가 고른 줄이 유효하면 그 선택을 유지한다.
+			await tick();
+			await tick();
+		}
+		if (mine !== started || !open || !palette) return;
+		const options = palette.getValidItems();
+		if (previous && options.includes(previous)) {
+			palette.updateSelectedToIndex(options.indexOf(previous));
+		} else if (options.length === 1 && options[0].hasAttribute('data-editor-command')) {
+			// 권한만 풀린 경우에는 부품이 다시 고르지 않아 단일 편집 명령의 빈 선택을 채운다.
+			palette.updateSelectedToIndex(0);
+		}
 	}
 
 	const load = async (): Promise<void> => {
 		started += 1;
 		const mine = started;
+		writable = false;
 		void loadItems(mine);
 		const url = workspace === null ? resolve('/decks.json') : resolve('/w/[name]/decks.json', { name: workspace.name });
 		const got = await loadPaletteDecks({ url, fetch: (input) => fetch(input) });
@@ -99,6 +125,7 @@
 		return () => {
 			started += 1;
 			decks = [];
+			writable = false;
 			items = [];
 			clearFailure(DECKS_UNREADABLE);
 			clearFailure(unreadable);
@@ -122,14 +149,20 @@
 		void goto(workspace === null ? resolve(target.route.live.id) : resolve(target.route.workspace.id, { name: workspace.name }));
 	};
 
-	const present = (deck: PaletteDeckJson): void => {
+	const edit = (deck: PaletteDeckJson): void => {
 		leave();
-		const url =
-			workspace === null
-				? resolve('/decks/[id]/present', { id: deck.id })
-				: resolve('/w/[name]/decks/[id]/present', { name: workspace.name, id: deck.id });
-		window.open(url, '_blank', 'noopener');
+		void goto(workspace === null
+			? resolve('/(hub)/(live)/decks/[id]/edit', { id: deck.id })
+			: resolve('/(hub)/w/[name]/decks/[id]/edit', { name: workspace.name, id: deck.id }));
 	};
+
+	/** 대화창을 닫은 뒤 편집기에 키보드 초점을 넘긴다. */
+	async function run(name: EditorAction) {
+		if (!writable) return;
+		leave();
+		await tick();
+		editor.send(name);
+	}
 
 	/** 팔레트에서 같은 화면의 다른 항목을 고르면 보기를 바꿀 뿐이다. */
 	const selectItem = (id: string): void => {
@@ -161,10 +194,18 @@
 			<Dialog.Title>명령 팔레트</Dialog.Title>
 			<Dialog.Description>페이지, 덱, 장면, 참고를 찾습니다.</Dialog.Description>
 		</Dialog.Header>
-		<Command.Root>
+		<Command.Root bind:api={palette}>
 			<Command.Input placeholder="페이지, 덱, 장면, 참고 찾기" aria-controls={LIST_ID} />
 			<Command.List id={LIST_ID} aria-label="페이지, 덱, 장면, 참고">
 				<Command.Empty>찾는 것이 없습니다.</Command.Empty>
+				{#if editor.active}
+					<Command.Group heading="편집" class={GROUP}>
+						{#each EDIT_ACTIONS as action (action.name)}
+							<Command.Item data-editor-command={action.name} value={'edit ' + action.name} keywords={[action.label]} class={ITEM}
+								disabled={!writable} onSelect={() => void run(action.name)}>{action.label}</Command.Item>
+						{/each}
+					</Command.Group>
+				{/if}
 				<Command.Group heading="페이지" class={GROUP}>
 					{#each PAGES as item (item.id.name)}
 						{@const Icon = PAGE_ICONS[item.id.name]}
@@ -176,9 +217,9 @@
 				</Command.Group>
 				<Command.Group heading="덱" class={GROUP}>
 					{#each decks as deck (deck.id)}
-						<Command.Item value={`deck ${deck.id}`} keywords={[deck.title, deck.id]} onSelect={() => present(deck)} class={ITEM}>
+						<Command.Item value={`deck ${deck.id}`} keywords={[deck.title, deck.id]} onSelect={() => edit(deck)} class={ITEM}>
 							<PresentationIcon />
-							<span class="sr-only">새 탭에서 발표 열기</span>
+							<span class="sr-only">덱 편집</span>
 							<span class="min-w-0 flex-1 truncate">{paletteDeckName(deck)}</span>
 							<span class="shrink-0 font-mono text-2xs text-muted-foreground">{deck.id}</span>
 						</Command.Item>

@@ -7,7 +7,7 @@
 	import DeckToolbar from './DeckToolbar.svelte';
 	import { DeckQuery, FORM_VIEW, ListForm, QUERY_VIEW } from './list-view.values.ts';
 
-	let { summary, ...props }: Omit<ComponentProps<typeof DeckList>, 'generation' | 'firstSkeleton' | 'source'> & {
+	let { summary, ...props }: Omit<ComponentProps<typeof DeckList>, 'generation' | 'firstSkeleton'> & {
 		summary: { readonly current: { id: string | null } | null; readonly pending: boolean; retry(): void };
 	} = $props();
 	const firstSkeleton = untrack(() => summary.pending);
@@ -16,7 +16,7 @@
 </script>
 
 {#if summary.current}
-	<DeckList {...props} source="live" {firstSkeleton} generation={summary.current.id} />
+	<DeckList {...props} {firstSkeleton} generation={summary.current.id} />
 {:else}
 	<DeckToolbar {query} {form} count={null} />
 	{#if summary.pending}

@@ -2,6 +2,15 @@ import { fileURLToPath } from 'node:url';
 import { svelte } from '@sveltejs/vite-plugin-svelte';
 import { configDefaults, defineConfig } from 'vitest/config';
 
+// 슬라이스 공개 면을 불러오면 함께 읽히는 화면은 같은 별칭으로 푼다.
+// SvelteKit의 $app 모듈은 시험에서 실제로 쓰면 실패하는 대역으로 잇는다.
+const screenAliases = {
+	'$app/navigation': fileURLToPath(new URL('./tests/helpers/app-navigation.ts', import.meta.url)),
+	'$app/paths': fileURLToPath(new URL('./tests/helpers/app-paths.ts', import.meta.url)),
+	'$app/state': fileURLToPath(new URL('./tests/helpers/app-state.ts', import.meta.url)),
+	'$hub-ui': fileURLToPath(new URL('./src/hub-ui', import.meta.url))
+};
+
 // 빈 프로젝트는 실패로 둔다. passWithNoTests 를 켜지 않는다.
 export default defineConfig({
 	test: {
@@ -14,7 +23,7 @@ export default defineConfig({
 				plugins: [svelte({ configFile: false })],
 				resolve: {
 					conditions: ['browser'],
-					alias: { '$app/state': fileURLToPath(new URL('./tests/helpers/app-state.ts', import.meta.url)) }
+					alias: screenAliases
 				},
 				test: {
 					name: 'unit',
@@ -37,16 +46,9 @@ export default defineConfig({
 				// 만드는 쪽과 읽는 쪽이 따로 적은 꼴과 표가 같은지 본다. build/ 없이 소스로 돌고, pnpm check 에 든다.
 				// 장면 선언(scene.ts)이 scene-kit 의 전체 면을 부르므로 .svelte.ts 를 읽을 플러그인을 건다.
 				// 세대를 실제로 빌드하는 시험이 있어 느리다.
-				// 공개 면(index.ts)이 내보내는 화면 컴포넌트도 함께 읽힌다. $hub-ui는 소스로 잇는다.
-				// 계약 시험은 화면을 그리지 않으므로 SvelteKit의 $app 모듈은 실제로 쓰면 실패하는 대역으로 잇는다.
 				plugins: [svelte({ configFile: false })],
 				resolve: {
-					alias: {
-						'$app/navigation': fileURLToPath(new URL('./tests/helpers/app-navigation.ts', import.meta.url)),
-						'$app/paths': fileURLToPath(new URL('./tests/helpers/app-paths.ts', import.meta.url)),
-						'$app/state': fileURLToPath(new URL('./tests/helpers/app-state.ts', import.meta.url)),
-						'$hub-ui': fileURLToPath(new URL('./src/hub-ui', import.meta.url))
-					}
+					alias: screenAliases
 				},
 				test: {
 					name: 'contract',
@@ -58,6 +60,9 @@ export default defineConfig({
 				}
 			},
 			{
+				// 저장 시험은 편집기의 공개 면을 소스에서 읽는다.
+				plugins: [svelte({ configFile: false })],
+				resolve: { alias: screenAliases },
 				// 서버와 빌더를 실제 산출물로 띄우므로 느리다
 				test: {
 					name: 'integration',

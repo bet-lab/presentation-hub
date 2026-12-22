@@ -64,22 +64,38 @@ export async function limitedBody(request: Request, limit: number): Promise<Uint
 	}
 }
 
-/** 본문을 받는 동안 큐를 점유하지 않는다. 전달 헤더는 신뢰하지 않고 설정과 일치하는 로컬 수신 주소에서만 HTTP를 허용한다. */
-export function jsonHeaders(request: Request, localOrigin?: string): Response | null {
+/** 전달 헤더를 신뢰하지 않고 설정과 일치하는 로컬 수신 주소에서만 HTTP를 허용한다. */
+export function checkOrigin(request: Request, localOrigin?: string): Response | null {
 	const url = new URL(request.url);
 	const origin = localOrigin && new URL(localOrigin).host === url.host ? localOrigin : url.origin;
 	if (request.headers.get('origin') !== origin) return refused(403, '같은 출처에서만 저장할 수 있습니다.');
+	return null;
+}
+
+/** 같은 출처에서 전송한 압축되지 않은 JSON만 받는다. */
+export function jsonHeaders(request: Request, localOrigin?: string): Response | null {
+	const problem = checkOrigin(request, localOrigin);
+	if (problem) return problem;
 	if (!/^application\/json(?:\s*;\s*charset\s*=\s*(?:utf-8|"utf-8"))?$/i.test(request.headers.get('content-type') ?? '') ||
 		request.headers.has('content-encoding')) return refused(415, 'UTF-8 JSON이 필요합니다.');
 	return null;
 }
 
-export async function conditionalJson(request: Request, limit: number, localOrigin?: string) {
+/** 파일과 그 파일에 딸린 매체에 같은 단일 태그 조건을 요구한다. */
+export function writeTag(request: Request, create = false) {
+	const tag = request.headers.get(create ? 'if-none-match' : 'if-match');
+	if (tag === null) return refused(428, '먼저 내용을 읽고 확인해 주세요.');
+	if (create ? tag !== '*' : !/^"[0-9a-f]{64}"$/.test(tag)) return stale();
+	if (request.headers.has(create ? 'if-match' : 'if-none-match')) return stale();
+	return tag;
+}
+
+/** 전송이 끝난 뒤 쓰기 큐에 들어가도록 본문을 먼저 제한해 읽는다. */
+export async function conditionalJson(request: Request, limit: number, localOrigin?: string, create = false) {
 	const problem = jsonHeaders(request, localOrigin);
 	if (problem) return problem;
-	const tag = request.headers.get('if-match');
-	if (tag === null) return refused(428, '먼저 내용을 읽고 확인해 주세요.');
-	if (!/^"[0-9a-f]{64}"$/.test(tag)) return stale();
+	const tag = writeTag(request, create);
+	if (tag instanceof Response) return tag;
 	const bytes = await limitedBody(request, limit);
 	if (bytes instanceof Response) return bytes;
 	const text = decode(bytes);

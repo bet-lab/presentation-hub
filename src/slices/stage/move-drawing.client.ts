@@ -1,6 +1,6 @@
 import type { Motions } from './animations.client.ts';
 import { Detail, Fraction, ThemeName, type FontTimeout, type StopIndex } from './deck.values.ts';
-import { InvalidValue, Phase, type Mode, type SceneProps } from './scene-input.values.ts';
+import { InvalidValue, Phase, type Mode, type Progress, type SceneProps } from './scene-input.values.ts';
 import { stopAt } from './deck.decide.ts';
 import { NoTheme, type DeckMessage, type DeckPlan, type ThemeNotice } from './deck.model.ts';
 import type { StageEffects } from './effects.client.ts';
@@ -62,8 +62,12 @@ export type Showing = {
 /**
  * 앞으로 재생하는 동안(forward)에만 시계가 흐른다. 처음·끝·지정 자리로 건너뛸 때(jump)를 뺀 나머지는 도착이 실패하면 보던 무대로
  * 되돌린다. resume 은 숨었던 문서가 다시 보여 가던 자리에 다시 서는 것이다. 발표자가 시킨 이동이 아니다.
+ * still 은 편집기가 고른 한 프레임이다. 전환 도중이어도 그 자리에 멈추고, 실패하면 다른 구간의 그림 대신 실패를 알린다.
  */
-export type MoveDirection = 'forward' | 'previous' | 'resume' | 'jump';
+export type MoveDirection = 'forward' | 'previous' | 'resume' | 'jump' | 'still';
+
+/** 도착이 실패하면 보던 무대로 되돌리는 이동인지 가른다. */
+const restorable = (direction: MoveDirection): boolean => direction !== 'jump' && direction !== 'still';
 
 /** 시작한 이동 하나. 재생 구동이 들고 있다가 그 이동의 프레임과 settle 을 넘긴다 */
 export type Move = {
@@ -73,7 +77,7 @@ export type Move = {
 	readonly morphing: boolean;
 	preparing(): boolean;
 	/** 이 이동의 프레임 하나를 그린다 */
-	draw(frame: Frame, tick?: number): void;
+	draw(frame: Frame, tick?: number, progress?: Progress): void;
 	/** 재생이 이 이동의 settle 을 냈다. 그릴 것을 다 그리면 준비됨을 기다려 결과를 알린다 */
 	settle(): void;
 };
@@ -119,6 +123,8 @@ export type MoveDrawing = {
 	 * 앞 이동의 일을 그만두고 주어진 방향으로 이동을 시작한다. frame은 첫 프레임이고 실제 그리기는 돌려준 이동의 draw가 맡는다.
 	 */
 	begin(showing: Showing, move: number, direction: MoveDirection, frame: Frame): Move;
+	/** 편집 중인 덱에서 실제로 올린 구간만 돌려준다. */
+	placed(showing: Showing, index: number): Segment | undefined;
 	/** 올린 구간을 모두 거둔다(load 가 장면을 올린다, 닫는다) */
 	clear(): void;
 	fit(): void;
@@ -324,10 +330,10 @@ export function createMoveDrawing(o: MoveDrawingOptions): MoveDrawing {
 	 * 그림이 새로 나왔거나 화면을 두기로 답했으면 되돌릴 무대를 바꾼다. 겹쳐진 전환에서는 나가는 구간의 그림이 나오면 그 구간이 직전
 	 * 화면이다. 도착 그림이 나오면 도착 무대 자신이다: 그 뒤에 늦은 약속이 거절돼도 이미 보인 화면을 거두지 않는다. 이렇게 놓은 무대가
 	 * 이웃을 벗어나 있거나 그리지 못하는 것이면 거두고, 자리를 기다리던 이웃을 올린다. 성한 이웃이기도 한 무대는 자리를 더 쓰지 않으므로
-	 * 답할 때까지 둔다. 건너뛰기는 되돌리지 않는다
+	 * 답할 때까지 둔다. 건너뛰기와 편집기의 고정 프레임은 되돌리지 않는다
 	 */
 	const advance = (work: MoveWork): void => {
-		if (aborted(work) || work.direction === 'jump' || work.restored !== null) return;
+		if (aborted(work) || !restorable(work.direction) || work.restored !== null) return;
 		const { fallback } = work;
 		const segments = screen.current()?.segments;
 		const near = fallback !== null && !fallback.segment.spoiled && isWanted(work, fallback.index);
@@ -639,7 +645,7 @@ export function createMoveDrawing(o: MoveDrawingOptions): MoveDrawing {
 			const draw = work.draws.find((d) => d.segment.index.value === index);
 			if (draw) startLoad(work, draw);
 		}
-		if (work.fallback !== null || work.direction === 'jump') return;
+		if (work.fallback !== null || !restorable(work.direction)) return;
 		for (const [index, segment] of target.segments) {
 			if (index !== current && onStage(segment)) work.fallback = { index, segment, input: null };
 		}
@@ -901,8 +907,9 @@ export function createMoveDrawing(o: MoveDrawingOptions): MoveDrawing {
 			if (shown !== undefined) {
 				// 숨긴 이웃은 기준 화면으로 돌아간다. 뒤 프레임의 idle 입력으로 출발 시각을 덮지 않는다.
 				if (work.fallback?.segment === shown && d.visibility instanceof Hidden) work.fallback.input ??= shown.input;
-				// 모핑 후보가 없으면 나가는 구간을 그리던 시각에서 되감지 않는다(segment.decide.ts 의 leavingInput)
-				const input = work.morph === null && d.visibility instanceof LeavingLayer ? leavingInput(shown.input, d.input) : d.input;
+				// 모핑 후보가 없으면 나가는 구간을 그리던 시각에서 되감지 않는다(segment.decide.ts 의 leavingInput). 편집기는 고른 시각을 그대로 그린다
+				const flowing = work.direction !== 'still' && work.morph === null && d.visibility instanceof LeavingLayer;
+				const input = flowing ? leavingInput(shown.input, d.input) : d.input;
 				const same = sameInput(shown.input, input);
 				// 기준 화면으로 가는 이동(건너뛰기)은 같은 입력의 그리기가 아직 끝나지 않았으면(앞 이동이 같은 자리로 가다 그만둬졌다) 다시
 				// 그리지 않는다. 장면은 입력이 같으면 새 약속을 내지 않을 수 있으므로, 다시 그리면 빈 답이 그 그리기를 대신해 준비됨이 그
@@ -949,6 +956,8 @@ export function createMoveDrawing(o: MoveDrawingOptions): MoveDrawing {
 			for (const [i, segment] of target.segments) {
 				work.morph.painted(i, segment, work.tracks.get(i)?.pending ?? []);
 			}
+			// 편집기의 정지 전환은 도착 프레임으로 넘어가지 않는다. 두 기준 화면 자체가 끝 그림이다.
+			if (work.direction === 'still' && target.segments.has(index)) work.painted = true;
 		} else if (!work.painted) {
 			work.painted = true;
 			// 지금 구간을 올리지도 그리지도 못했으면(mount 나 update 가 던졌다) 화면을 둔 것이 아니다. 그 이동은 준비되지 못한 것으로 끝난다
@@ -989,6 +998,8 @@ export function createMoveDrawing(o: MoveDrawingOptions): MoveDrawing {
 		const pendings: PendingScene[] = [];
 		for (const d of work.draws) {
 			const i = d.segment.index.value;
+			// 정지 모핑의 두 기준 그림은 prepareAnchors가 기다리고, 준비 실패도 이미 교차로 판정했다.
+			if (work.direction === 'still' && work.morph?.contains(i)) continue;
 			const tracking = work.tracks.get(i);
 			const loading = work.loads.get(i);
 			const segment = segmentLabel(work, i);
@@ -1020,11 +1031,11 @@ export function createMoveDrawing(o: MoveDrawingOptions): MoveDrawing {
 	 * 전환의 t 는 이징 포트로 굽힌다. 포트가 0–1 밖의 값을 돌려주면(넘치는 곡선) 0–1 로 잘라 쓴다: 불투명도는 그 밖의 값을 갖지 못한다.
 	 * 포트가 던지거나 유한한 수가 아닌 값을 돌려주면 굽히지 못한 것이다
 	 */
-	const draw = (work: MoveWork, frame: Frame, tick?: number): void => {
+	const draw = (work: MoveWork, frame: Frame, tick?: number, selected?: Progress): void => {
 		work.frame = frame;
 		let raw: number;
 		try {
-			raw = o.moveProgress(work.showing.timeline, frame.stop.value, frame.t.value);
+			raw = selected?.value ?? o.moveProgress(work.showing.timeline, frame.stop.value, frame.t.value);
 		} catch (error) {
 			work.morph?.failed(error);
 			recordFailure(work, `진행도를 얻지 못했다: ${errorMessage(error)}`);
@@ -1146,7 +1157,7 @@ export function createMoveDrawing(o: MoveDrawingOptions): MoveDrawing {
 			const loads = takeLoads(showing, frame, move);
 			const previous = last !== null && last.showing === showing && !aborted(last) ? last : null;
 			const next = stopAt(showing.plan, frame.stop);
-			const fallback = direction === 'jump' || next === null ? null : chooseFallback(showing, next.segment.value);
+			const fallback = !restorable(direction) || next === null ? null : chooseFallback(showing, next.segment.value);
 			const job = o.begin();
 			// 앞 전환의 합성을 거둔 뒤 후속 청크를 기다린다면, 두 원본을 전환 중간의 불투명도로 남기지 않는다.
 			const target = screen.current();
@@ -1190,12 +1201,16 @@ export function createMoveDrawing(o: MoveDrawingOptions): MoveDrawing {
 				number: move,
 				morphing: morph !== null,
 				preparing: () => morph?.waiting() ?? false,
-				draw: (next, tick) => draw(work, next, tick),
+				draw: (next, tick, progress) => draw(work, next, tick, progress),
 				settle: () => {
 					work.settleAsked = true;
 					trySettle(work);
 				}
 			};
+		},
+		placed: (showing, index) => {
+			const current = screen.current();
+			return current?.message === showing.message ? current.segments.get(index) : undefined;
 		},
 		clear: () => {
 			last = null;

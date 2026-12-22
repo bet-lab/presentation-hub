@@ -34,6 +34,19 @@ export function mountSceneModule(
 /** 무대를 놓는 창의 크기와 기기 픽셀 비율. 실제 Window 가 그대로 들어간다 */
 export type ViewSource = { readonly innerWidth: number; readonly innerHeight: number; readonly devicePixelRatio: number };
 
+/** 무대와 편집기 덮개가 공유하는 실제 변환이다. 잘린 가장자리의 음수 원점도 그대로 둔다. 창을 옮기거나 확대하면 비율도 바뀐다. */
+export function stagePlacement(view: ViewSource, canvas: LogicalCanvas) {
+	const size = ViewSize.parse(view.innerWidth, view.innerHeight);
+	if (size instanceof InvalidViewSize) return null;
+	const raw = PixelRatio.parse(view.devicePixelRatio);
+	const ratio = raw instanceof InvalidPixelRatio ? PixelRatio.one() : raw;
+	const placed = fitCanvas(canvas, size, ratio);
+	return {
+		width: size.width, height: size.height, dpr: ratio.value,
+		s: placed.scale.value, ox: placed.offset.x, oy: placed.offset.y
+	};
+}
+
 export type StageFrame = {
 	/** 장면을 mount 하는 자리. 무대 뿌리의 하나뿐인 자식인 테마 뿌리(.ph-theme)이고 논리 캔버스 px 크기다 */
 	target: HTMLElement;
@@ -94,21 +107,20 @@ export function createStageFrame(
 	if (theme instanceof ThemeName) target.dataset.theme = theme.text;
 	stage.append(target);
 	// 창을 다시 맞추면 같은 진행도에서 새 기기 픽셀 격자에 맞춰 다시 그린다.
-	let placed: ReturnType<typeof fitCanvas> | undefined;
-	let ratio = PixelRatio.one();
+	let placed: ReturnType<typeof stagePlacement> = null;
 	let layer: EnteringLayer | LeavingLayer | null = null;
 	let transform = '';
 	const position = (): void => {
 		if (!placed) return;
-		const { offset, scale } = placed;
-		let next = `translate(${offset.x}px, ${offset.y}px) scale(${scale.value})`;
+		const { s, ox, oy, dpr } = placed;
+		let next = `translate(${ox}px, ${oy}px) scale(${s})`;
 		let clip = '';
 		if ((typeof __PH_PUSH__ === 'undefined' || __PH_PUSH__) && layer?.motion instanceof Fraction) {
 			// 두 이동량을 따로 반올림하면 폭이 소수 기기 픽셀일 때 틈이 난다. 양쪽 모두 같은 이음선의 화면 좌표를 쓴다.
 			const leaving = layer instanceof LeavingLayer;
 			const edge = canvas.width * (leaving ? 1 - layer.motion.value : layer.motion.value);
-			const pixel = Math.round((offset.x + edge * scale.value) * ratio.value);
-			const aligned = (pixel / ratio.value - offset.x) / scale.value;
+			const pixel = Math.round((ox + edge * s) * dpr);
+			const aligned = (pixel / dpr - ox) / s;
 			const seam = edge === 0 || edge === canvas.width ? edge : Math.max(0, Math.min(canvas.width, aligned));
 			const distance = leaving ? canvas.width - seam : seam;
 			next += ` translateX(${leaving ? -distance : distance}px)`;
@@ -126,12 +138,9 @@ export function createStageFrame(
 		}
 	};
 	const fit = (): void => {
-		const size = ViewSize.parse(view.innerWidth, view.innerHeight);
-		if (size instanceof InvalidViewSize) return;
-		// 비율은 맞출 때마다 읽는다. 창을 다른 화면으로 옮기거나 확대하면 resize 와 함께 바뀐다
-		const parsed = PixelRatio.parse(view.devicePixelRatio);
-		ratio = parsed instanceof InvalidPixelRatio ? PixelRatio.one() : parsed;
-		placed = fitCanvas(canvas, size, ratio);
+		const next = stagePlacement(view, canvas);
+		if (!next) return;
+		placed = next;
 		position();
 	};
 	let hidden = false;

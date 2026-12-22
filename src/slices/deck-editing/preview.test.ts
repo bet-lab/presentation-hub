@@ -1,0 +1,148 @@
+// iframe의 실제 창 식별자와 postMessage 수신 경계에서 편집 입력의 수명을 검사한다.
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import type { DeckJson } from './format.wire.ts';
+import { createDeckPreview, logicalPoint, projectPoint, type PreviewMessageJson, type PreviewState } from './preview.client.ts';
+
+const id = '0123456789abcdef';
+const player = '/g/' + id + '/player.html';
+const generation = { id, player, scenes: {}, themes: {}, sceneMetas: { scenes: [] } };
+const deck: DeckJson = {
+	v: 1, id: 'demo', title: '작은 규칙', canvas: { w: 1280, h: 720 }, theme: 'default',
+	segments: [{ id: 'one', scene: 'title', sceneVersion: 1, seed: 1, props: { title: '작은 규칙' }, beats: [] }]
+};
+const target = { segment: 'one', beat: 0 };
+const layout = { batch: 1, s: 0.6, ox: 66.5, oy: 0, width: 901, height: 480, dpr: 2 };
+const mark = 'f'.repeat(32);
+const disposals: (() => void)[] = [];
+
+afterEach(() => {
+	for (const dispose of disposals.splice(0)) dispose();
+	document.body.replaceChildren();
+	vi.restoreAllMocks();
+	vi.useRealTimers();
+});
+
+/** 실제 메시지 형태와 대상 출처를 기록하고 그 요청의 응답 전달 순서를 시험이 정한다. */
+function open() {
+	const frame = document.createElement('iframe');
+	frame.src = player;
+	document.body.append(frame);
+	const source = frame.contentWindow;
+	if (!source) throw new Error('틀이 없다');
+	const requests: PreviewMessageJson[] = [];
+	vi.spyOn(source, 'postMessage').mockImplementation((value: PreviewMessageJson, origin: unknown) => {
+		expect(origin).toBe(location.origin);
+		requests.push(value);
+	});
+	const states: PreviewState[] = [];
+	const connect = () => {
+		const bridge = createDeckPreview({ frame, generation, publish: (state) => states.push(state), timeoutMs: 1000 });
+		disposals.push(bridge.dispose);
+		bridge.show(deck, target);
+		return bridge;
+	};
+	const reply = (data: unknown, from: Window = source, origin = location.origin) =>
+		window.dispatchEvent(new MessageEvent('message', { source: from, origin, data }));
+	const ready = (document = mark) => reply({ type: 'preview-ready', seq: requests.at(-1)?.seq, generation: id, document });
+	const result = () => {
+		const request = requests.at(-1);
+		if (request?.type !== 'preview') throw new Error('그림 요청이 없다');
+		const { seq, document, load } = request;
+		return { type: 'preview-drawn', generation: id, document, seq, load, layout, at: 0, segment: 'one', progress: 0, time: 0,
+			transition: null, warnings: [] };
+	};
+	return { frame, bridge: connect(), connect, requests, states, reply, ready, result };
+}
+
+describe('편집기 창의 미리보기', () => {
+	it('첫 문서를 읽는 중에도 마지막 입력을 잃지 않고 그릴 때 배치가 달라지면 취소한다', () => {
+		const h = open();
+		const interim = { segment: 'one', progress: 0.2 };
+		h.bridge.preview(deck, interim);
+		h.frame.dispatchEvent(new Event('load'));
+		h.ready();
+		expect(h.requests.at(-1)).toMatchObject({ target: interim });
+		h.reply({ ...h.result(), progress: 0.2 });
+		h.bridge.preview(deck, interim);
+		h.reply({ ...h.result(), progress: 0.2, layout: { ...layout, batch: 2, dpr: 1 } });
+		expect(h.requests.at(-1)).toMatchObject({ target });
+	});
+
+	it('다른 창·출처·문서·세대·덱·그림, 늦은 실패와 중복을 무시한다', () => {
+		const h = open();
+		h.ready();
+		const good = h.result();
+		h.reply(good, window);
+		h.reply(good, undefined, 'https://elsewhere.test');
+		for (const patch of [{ seq: good.seq + 1 }, { generation: 'a'.repeat(16) }, { document: 'b'.repeat(32) },
+			{ load: good.load - 1 }, { segment: 'other' }]) h.reply({ ...good, ...patch });
+		expect(h.states.at(-1)?.pending).toBe(true);
+		h.reply(good);
+		h.reply({ ...good, type: 'preview-failed', message: '늦은 실패' });
+		h.reply({ ...good, time: 5 });
+		expect(h.states.at(-1)?.result).toEqual(good);
+		h.bridge.preview(deck, { segment: 'one', progress: 0.6 });
+		const old = h.result();
+		h.bridge.cancel();
+		h.reply({ ...old, progress: 0.6 });
+		expect(h.states.at(-1)?.pending).toBe(true);
+		expect(h.requests.at(-1)).toMatchObject({ target, load: good.load });
+		expect(h.requests.at(-1)).not.toHaveProperty('input');
+	});
+
+	it('응답을 잃어도 새 입력을 보내며 시간이 지난 뒤 재연결하고 닫은 사본의 결과를 버린다', () => {
+		vi.useFakeTimers();
+		const h = open();
+		h.ready();
+		const lost = h.result();
+		h.bridge.show({ ...deck, title: '두 번째' }, target);
+		const latest = h.result();
+		expect(latest.load).toBeGreaterThan(lost.load);
+		h.reply(lost);
+		vi.advanceTimersByTime(1000);
+		h.reply(latest);
+		expect(h.states.at(-1)?.error).toContain('응답');
+		h.bridge.retry();
+		h.ready('1'.repeat(32));
+		const next = h.result();
+		h.reply(next);
+		expect(h.states.at(-1)?.result).toEqual(next);
+		h.bridge.dispose();
+		expect(h.requests.at(-1)?.type).toBe('preview-close');
+		h.connect();
+		h.ready('2'.repeat(32));
+		const current = h.result();
+		h.reply(next);
+		expect(h.states.at(-1)?.pending).toBe(true);
+		h.reply(current);
+		expect(h.states.at(-1)?.result).toEqual(current);
+	});
+
+	it('새 배치만 반영하고 끌던 중 배치가 바뀌면 확정한 선택을 다시 보낸다', () => {
+		const h = open();
+		h.ready();
+		h.reply(h.result());
+		const resized = { ...h.result(), type: 'preview-layout', layout: { ...layout, batch: 2, ox: -0.5 } };
+		h.reply(resized);
+		h.reply({ ...resized, layout });
+		expect(h.states.at(-1)?.result?.layout).toEqual(resized.layout);
+		h.bridge.preview(deck, { segment: 'one', progress: 0.2 });
+		h.reply({ ...h.result(), type: 'preview-layout', layout: { ...layout, batch: 3 } });
+		expect(h.requests.at(-1)).toMatchObject({ target });
+	});
+
+	it('소수점 여백과 잘린 가장자리에서도 좌표 왕복이 원래 논리 좌표를 지킨다', () => {
+		let seed = 20261222;
+		const next = () => (seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0) / 2 ** 32;
+		for (let i = 0; i < 256; i++) {
+			const position = { ...layout, ox: i % 2 ? -0.5 : 66.5, oy: next() - 0.5, s: next() + 0.2 };
+			const x = 1280 * next();
+			const y = 800 * next();
+			const screen = projectPoint(position, x, y);
+			const point = logicalPoint(position, screen.x, screen.y);
+			expect(point.x, String(seed)).toBeCloseTo(x, 10);
+			expect(point.y, String(seed)).toBeCloseTo(y, 10);
+		}
+		expect(logicalPoint(layout, 66.5, 480)).toEqual({ x: 0, y: 800 });
+	});
+});

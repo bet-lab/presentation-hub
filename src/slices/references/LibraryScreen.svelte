@@ -278,7 +278,7 @@
 					</div>
 					{#if selected.note}<p>{selected.note}</p>{/if}
 					{#key item.id}
-						<LibraryDetail {item} {piece} {source} {api} canvasVersion={data.canvasVersions?.[item.id] ?? session.revision} {copy}
+						<LibraryDetail writable={data.writable} {item} {piece} {source} {api} canvasVersion={data.canvasVersions?.[item.id] ?? session.revision} {copy}
 							sheetNumber={query.get('sheet')} choose={(value, page) => update({ piece: value, sheet: page?.toString() ?? null })} />
 					{/key}
 					<LibraryUsage {data} target={{ item: item.id }} {copy} />
