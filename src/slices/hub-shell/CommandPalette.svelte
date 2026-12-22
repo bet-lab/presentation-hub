@@ -8,7 +8,7 @@
 <script lang="ts">
 	import { currentEditor, EDIT_ACTIONS, type EditorAction } from './editor-commands.svelte.ts';
 	import PresentationIcon from '@lucide/svelte/icons/presentation';
-	import { tick, untrack } from 'svelte';
+	import { tick, untrack, type ComponentProps } from 'svelte';
 	import { page } from '$app/state';
 	import { goto } from '$app/navigation';
 	import { resolve } from '$app/paths';
@@ -54,6 +54,7 @@
 
 	const sidebar = useSidebar();
 	const editor = currentEditor();
+	let palette = $state.raw<ComponentProps<typeof Command.Root>['api']>(null);
 	let writable = $state(false);
 	// 덱 화면에서 그 화면의 실패 알림을 걷어도 팔레트의 다시 하기는 남는다.
 	const DECKS_UNREADABLE = '명령 팔레트에서 덱 목록을 읽지 못했습니다.';
@@ -71,10 +72,30 @@
 			.then(async (response) => response.ok ? readPaletteCatalog(await response.json()) : null)
 			.catch(() => null);
 		if (mine !== started) return;
+		const previous = open && editor.active
+			? palette?.getValidItems().find((item) => item.getAttribute('aria-selected') === 'true')
+			: undefined;
 		items = result?.items ?? [];
 		writable = result?.writable === true;
 		if (result === null) showFailure(unreadable, () => { open = true; });
 		else clearFailure(unreadable);
+
+		if (!writable || !editor.active || !open) return;
+		await tick();
+		if (previous) {
+			// 새 참고를 등록하면 부품이 검색 결과를 다시 정렬하고 다음 갱신에 첫 줄을 고른다.
+			// 두 갱신이 끝난 뒤에도 사용자가 고른 줄이 유효하면 그 선택을 유지한다.
+			await tick();
+			await tick();
+		}
+		if (mine !== started || !open || !palette) return;
+		const options = palette.getValidItems();
+		if (previous && options.includes(previous)) {
+			palette.updateSelectedToIndex(options.indexOf(previous));
+		} else if (options.length === 1 && options[0].hasAttribute('data-editor-command')) {
+			// 권한만 풀린 경우에는 부품이 다시 고르지 않아 단일 편집 명령의 빈 선택을 채운다.
+			palette.updateSelectedToIndex(0);
+		}
 	}
 
 	const load = async (): Promise<void> => {
@@ -173,14 +194,14 @@
 			<Dialog.Title>명령 팔레트</Dialog.Title>
 			<Dialog.Description>페이지, 덱, 장면, 참고를 찾습니다.</Dialog.Description>
 		</Dialog.Header>
-		<Command.Root>
+		<Command.Root bind:api={palette}>
 			<Command.Input placeholder="페이지, 덱, 장면, 참고 찾기" aria-controls={LIST_ID} />
 			<Command.List id={LIST_ID} aria-label="페이지, 덱, 장면, 참고">
 				<Command.Empty>찾는 것이 없습니다.</Command.Empty>
 				{#if editor.active}
 					<Command.Group heading="편집" class={GROUP}>
 						{#each EDIT_ACTIONS as action (action.name)}
-							<Command.Item value={'edit ' + action.name} keywords={[action.label]} class={ITEM}
+							<Command.Item data-editor-command={action.name} value={'edit ' + action.name} keywords={[action.label]} class={ITEM}
 								disabled={!writable} onSelect={() => void run(action.name)}>{action.label}</Command.Item>
 						{/each}
 					</Command.Group>
