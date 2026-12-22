@@ -73,7 +73,8 @@
 			</div>
 			<Dialog.Description>{piece ? tilePiece(entry, piece) + ' · ' : ''}{took}</Dialog.Description>
 			<LibraryDetail item={entry} {piece} sheetNumber={sheet} {source}
-				{api} revision={source.revision} {copy} choose={(value, page) => { piece = value; sheet = page?.toString() ?? null; }} />
+				{api} canvasVersion={directory?.canvasVersions?.[entry.id] ?? source.revision}
+				{copy} choose={(value, page) => { piece = value; sheet = page?.toString() ?? null; }} />
 			<span role="status">{copied}</span>
 		{/if}
 	</Dialog.Content>

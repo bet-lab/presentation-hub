@@ -3,7 +3,7 @@ import { lstat, readdir, realpath } from 'node:fs/promises';
 import { join } from 'node:path';
 import { bindCheckout, type WriteTarget } from './checkout.server.ts';
 import { readCatalogFiles } from './committed-files.server.ts';
-import type { LibraryFile, LibraryResult, ReferenceBase, SourceIssue, ThemePorts } from './ports.ts';
+import type { LibraryFile, LibraryPorts, LibraryResult, ReferenceBase, SourceIssue, ThemePorts } from './ports.ts';
 import { regularFile } from './worktree.server.ts';
 import { decode, fileTag, responseHeaders } from './write-request.server.ts';
 import { uniqueLibraryFields } from './write-request.wire.ts';
@@ -50,7 +50,9 @@ export async function themeIssues(
 }
 
 /** 전송에는 같은 커밋 안에서 모든 출처가 확인된 목록만 쓴다. */
-export function checkedReferences<T>(references: LibraryResult<T>, issues: SourceIssue[]): LibraryResult<T> {
+export function checkedReferences(
+	references: ReturnType<LibraryPorts['read']>, issues: SourceIssue[]
+): ReturnType<LibraryPorts['read']> {
 	return issues.length ? { ok: false, issues } : references;
 }
 
