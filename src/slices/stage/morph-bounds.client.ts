@@ -182,9 +182,24 @@ function containingBlock(host: HTMLElement, position: string): HTMLElement | und
 	}
 }
 
+/** 그리드의 칸을 지정한 절대 위치의 상자는 그리드의 상자가 아니라 그 칸을 기준으로 놓인다. */
+function placedInGridArea(css: CSSStyleDeclaration, block: CSSStyleDeclaration): boolean {
+	return /grid/.test(block.display) &&
+		[css.gridRowStart, css.gridRowEnd, css.gridColumnStart, css.gridColumnEnd].some((line) => line && line !== 'auto');
+}
+
+/**
+ * 상대 위치가 한 축에서 옮길 수 있는 거리의 범위다. 한쪽만 지정했으면 반대쪽은 부호를 바꾼 값이다.
+ * 둘 다 지정하면 글의 방향이 하나를 고르므로 둘 다 품는다.
+ */
+function relativeShift(start: string, end: string): [number, number] {
+	const shifts = [parseFloat(start), -parseFloat(end)].filter(Number.isFinite);
+	return shifts.length ? [Math.min(...shifts), Math.max(...shifts)] : [0, 0];
+}
+
 /**
  * 생성 상자에는 getBoundingClientRect가 없다. 절대 위치는 계산된 픽셀값으로 정확한 자리를 구한다.
- * 일반 흐름에서는 자리를 알 수 없으므로 생성 주체의 상자 안 어디에나 있다고 보고, 넘치거나 옮긴 만큼 넓힌다.
+ * 일반 흐름이나 그리드의 칸처럼 기준 자리를 알 수 없으면 배치 기준의 상자 안 어디에나 있다고 보고, 넘치거나 옮긴 만큼 넓힌다.
  */
 function generatedBoxes(host: HTMLElement, css: CSSStyleDeclaration): Bounds[] {
 	const block = containingBlock(host, css.position);
@@ -205,18 +220,22 @@ function generatedBoxes(host: HTMLElement, css: CSSStyleDeclaration): Bounds[] {
 		const left = parseFloat(css.left) + parseFloat(css.marginLeft) + parseFloat(parent.borderLeftWidth) - base.scrollLeft;
 		const top = parseFloat(css.top) + parseFloat(css.marginTop) + parseFloat(parent.borderTopWidth) - base.scrollTop;
 		if (!sized || !Number.isFinite(left + top)) return [origin];
-		area = { left, top, right: left + w, bottom: top + h };
+		const [gridX, gridY] = placedInGridArea(css, parent) ? [base.scrollWidth, base.scrollHeight] : [0, 0];
+		area = {
+			left: left - Math.max(0, gridX - base.clientWidth), top: top - Math.max(0, gridY - base.clientHeight),
+			right: left + w + gridX, bottom: top + h + gridY
+		};
 	} else {
 		const [hostWidth, hostHeight] = [origin.width / sx, origin.height / sy];
 		const [overX, overY] = sized ? [Math.max(0, w - hostWidth), Math.max(0, h - hostHeight)] : [0, 0];
-		// 상대 위치는 배치를 마친 뒤 그림만 옮긴다. left와 right 가운데 하나만 지정해도 다른 쪽은 부호를 바꾼 값이다.
+		// 상대 위치는 배치를 마친 뒤 그림만 옮긴다.
 		const relative = css.position === 'relative';
-		const x = relative ? parseFloat(css.left) || -px(css.right) : 0;
-		const y = relative ? parseFloat(css.top) || -px(css.bottom) : 0;
+		const [minX, maxX] = relative ? relativeShift(css.left, css.right) : [0, 0];
+		const [minY, maxY] = relative ? relativeShift(css.top, css.bottom) : [0, 0];
 		area = {
-			left: x - overX + Math.min(0, px(css.marginLeft)), top: y - overY + Math.min(0, px(css.marginTop)),
-			right: x + hostWidth + Math.max(overX, base.scrollWidth - base.clientWidth) - Math.min(0, px(css.marginRight)),
-			bottom: y + hostHeight + Math.max(overY, base.scrollHeight - base.clientHeight) - Math.min(0, px(css.marginBottom))
+			left: minX - overX + Math.min(0, px(css.marginLeft)), top: minY - overY + Math.min(0, px(css.marginTop)),
+			right: maxX + hostWidth + Math.max(overX, base.scrollWidth - base.clientWidth) - Math.min(0, px(css.marginRight)),
+			bottom: maxY + hostHeight + Math.max(overY, base.scrollHeight - base.clientHeight) - Math.min(0, px(css.marginBottom))
 		};
 	}
 
