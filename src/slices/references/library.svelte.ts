@@ -1,7 +1,7 @@
 /** 같은 작업 공간 안에서만 파일별 초안과 태그를 공유한다. */
 import { SvelteMap } from 'svelte/reactivity';
 import { readLibraryItem, type LibraryItemJson, type ItemPatchJson } from './catalog.client.ts';
-import { readCatalog, type Catalog, type Readers, type Statement, type StatementPatch } from './browser.client.ts';
+import { prepareJudgment, readCatalog, type Catalog, type Readers, type Statement, type StatementPatch } from './browser.client.ts';
 import { createEditor, type Editor } from './editor.svelte.ts';
 import { errorMessage } from './screen.wire.ts';
 
@@ -43,6 +43,7 @@ export function librarySession(api: string, readers: Readers) {
 		if (!editor) {
 			editor = createEditor<LibraryItemJson, ItemPatchJson>({
 				...port('items/' + id),
+				prepare: prepareJudgment,
 				parse: (raw) => {
 					const data = catalog;
 					if (!data) return null;

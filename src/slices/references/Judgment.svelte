@@ -1,4 +1,4 @@
-<!-- 판정과 메모를 한 번의 조건부 저장으로 보낸다. 수집 노트에는 손대지 않는다. -->
+<!-- 판정과 메모를 조건부로 저장한다. 반대 판정과 충돌하면 새 까닭의 저장은 따로 확인한다. -->
 <script lang="ts">
 	import { Button } from '$hub-ui/ui/button/index.ts';
 	import { Textarea } from '$hub-ui/ui/textarea/index.ts';
@@ -15,6 +15,10 @@
 	const mark = $derived(marking(original, editor.draft));
 	const options = $derived(mark.like ? reasons.like : reasons.dislike);
 	const reversing = $derived(original.marks?.like != null && original.marks.like !== mark.like);
+	const choice = $derived(mark.like ? '좋아요' : '싫어요');
+	const pending = $derived(!editor.saving && !!editor.draft?.marks?.reasons?.length &&
+		(editor.partial || !!editor.remote || !!editor.failure));
+	const hint = $props.id();
 
 	/** 9A는 방향을 반전하는 저장에서 까닭을 모두 비운다. */
 	function update(next: Partial<typeof mark>) {
@@ -62,7 +66,17 @@
 		<Textarea class="resize-y bg-background font-normal" disabled={!editor.editable} value={mark.note}
 			oninput={(event) => update({ note: event.currentTarget.value })} />
 	</label>
-	<Button disabled={!editor.editable || !editor.draft || !!editor.remote || !!editor.readError}
+	{#if pending}
+		<p id={hint} role="status" class="wrap-anywhere">
+			{#if editor.split && editor.editable && !editor.readError}
+				내 초안을 저장하면 판정이 먼저 ‘{choice}’로 바뀝니다. 선택한 까닭({mark.reasons.join(' · ')})은 초안에 남습니다.
+			{:else}
+				‘{choice}’에 선택한 까닭({mark.reasons.join(' · ')})은 아직 초안입니다.
+			{/if}
+			{#if !editor.remote && editor.editable && !editor.readError}까닭을 확인한 뒤 판정 저장을 눌러 주세요.{/if}
+		</p>
+	{/if}
+	<Button aria-describedby={pending ? hint : undefined} disabled={!editor.editable || !editor.draft || !!editor.remote || !!editor.readError}
 		onclick={() => editor.submit()}>판정 저장</Button>
-	<SaveNotice {editor} {describe} />
+	<SaveNotice {editor} {describe} hint={pending ? hint : undefined} />
 </section>

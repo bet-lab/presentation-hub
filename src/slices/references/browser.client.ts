@@ -75,12 +75,13 @@ export function tiles(items: LibraryItemJson[], group?: Group): Tile[] {
 	});
 }
 
-/** 미정도 눌러 취소할 수 있다. 까닭은 판정 방향에 속한다. */
-export function marking(item: LibraryItemJson, patch: ItemPatchJson | null) {
-	const marks = { ...item.marks, ...patch?.marks };
+/** 고른 까닭은 초안의 방향에 속한다. 고치지 않은 칸은 최신 원문을 보여 준다. */
+export function marking(item: LibraryItemJson, patch: ItemPatchJson | null, latest = item) {
+	const voting = patch?.marks?.like !== undefined || patch?.marks?.reasons !== undefined;
+	const marks = { ...(voting ? item : latest).marks, ...patch?.marks };
 	return {
-		favorite: patch?.favorite ?? item.favorite ?? false, like: marks.like ?? null,
-		reasons: marks.reasons ?? [], note: marks.note ?? ''
+		favorite: patch?.favorite ?? latest.favorite ?? false, like: marks.like ?? null,
+		reasons: marks.reasons ?? [], note: patch?.marks?.note ?? latest.marks?.note ?? ''
 	};
 }
 
@@ -95,4 +96,26 @@ export function changes(item: LibraryItemJson, next: ReturnType<typeof marking>)
 	if (Object.keys(marks).length) patch.marks = marks;
 	if (next.favorite !== base.favorite) patch.favorite = next.favorite;
 	return Object.keys(patch).length ? patch : null;
+}
+
+/** 까닭만 고쳐도 방향은 초안의 일부다. 나머지 칸은 승인한 판에서 바뀐 것만 보낸다. */
+export function prepareJudgment(base: LibraryItemJson, draft: ItemPatchJson, latest: LibraryItemJson) {
+	const choice = marking(base, draft, latest);
+	const before = latest.marks?.like;
+	// 반전 저장은 서버에서 까닭을 비운다. 새 방향을 확인한 다음 사용자가 까닭을 따로 저장한다.
+	const split = before != null && before !== choice.like && choice.reasons.length > 0;
+	const remaining: ItemPatchJson | null = split ? { marks: { reasons: choice.reasons } } : null;
+
+	function difference(value: LibraryItemJson) {
+		const next = marking(base, draft, value);
+		if (split) next.reasons = [];
+		return changes(value, next);
+	}
+
+	return {
+		// 이미 같은 값이어도 사용자가 승인한 태그가 여전히 유효한지 확인한다.
+		patch: difference(latest) ?? draft,
+		remaining,
+		matches: (value: LibraryItemJson) => difference(value) === null
+	};
 }
