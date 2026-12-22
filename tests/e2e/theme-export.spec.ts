@@ -25,6 +25,8 @@ const SIZE = { width: CANVAS.w, height: CANVAS.h };
 const BASE = '#0c1727';
 const CHANGED = '#34302a';
 const LICENSE = 'with Reserved Font Name Pretendard.';
+const CSS_LITERAL = 'CSS literal /* public punctuation */';
+const CSS_URL = String.raw`\75 rl(a/*public-url-segment*/b)`;
 const STOPS = [
 	{ title: '첫째 장', source: 'Public deck citation ALPHA 701' },
 	{ title: '둘째 장', source: 'Public deck citation BETA 702' }
@@ -34,7 +36,10 @@ const MARKS = {
 	note: 'THEME_JUDGMENT_5D168C0E',
 	name: 'THEME_CATALOG_NAME_426973AB',
 	reinterpret: 'THEME_REINTERPRET_6B2F03CD',
-	token: 'THEME_NON_CONTRACT_TOKEN_D0179CAE'
+	token: 'THEME_NON_CONTRACT_TOKEN_D0179CAE',
+	plainComment: 'THEME_COMMENT_REFERENCE_FECE0061',
+	preservedComment: 'https://reference.invalid/THEME_COMMENT_URL_2A806E4D',
+	inlineComment: 'THEME_INLINE_COMMENT_D38A4083'
 };
 type Status = 'candidate' | 'adopted' | 'retired';
 
@@ -103,7 +108,10 @@ function expectExport(bytes: Buffer, mode: 'inline' | 'folder', color: string): 
 	expect(Object.keys(entries)).toEqual(['index.html']);
 	const html = Buffer.from(entries['index.html']).toString('utf8');
 	expectNoThemeMetadata(html, mode + ' index.html');
-	expect(html.includes('--color-slide-bg: ' + color)).toBe(true);
+	expect(html.includes('--export-slide-bg: ' + color)).toBe(true);
+	expect(html.includes(`"${CSS_LITERAL}"`)).toBe(true);
+	expect(html.includes(CSS_URL)).toBe(true);
+	expect(html.includes('--export-token-boundary: 1/**/px')).toBe(true);
 	expect(html.includes('"--font-size-6xl":"86px"')).toBe(true);
 	expect(html.includes('data:font/woff2;base64,')).toBe(true);
 	expect(html.includes(LICENSE)).toBe(true);
@@ -237,6 +245,18 @@ test('선택 테마의 출처와 판정은 HTML·ZIP·PDF에 없고 은퇴 후�
 		const data = join(work.dir, 'data');
 		const latest = join(data, 'bakes', ID, 'latest');
 		const theme = join(repo.root, 'themes', THEME);
+		const css = join(theme, 'theme.css');
+		const originalCss = await readFile(css, 'utf8');
+		await writeFile(css, `/* ${MARKS.plainComment} */\n/*! ${MARKS.preservedComment} */\n` + originalCss
+			.replace('url(fonts/Pretendard-Light.subset.woff2) ', `url(fonts/Pretendard-Light.subset.woff2) /* ${MARKS.inlineComment} */ `)
+			.replace('.ph-theme[data-theme="night-field"]', `.ph-theme/* ${MARKS.inlineComment} */[data-theme="night-field"]`)
+			.replace('--color-slide-bg: ' + BASE + ';', [
+				'--color-slide-bg: var(--export-slide-bg);',
+				'--export-slide-bg: ' + BASE + ';',
+				`--export-token-boundary: 1/* ${MARKS.inlineComment} */px;`,
+				`--export-string: "${CSS_LITERAL}";`
+			].join('\n\t')) + `\n@supports (background-image: ${CSS_URL}) /* ${MARKS.inlineComment} */ {\n` +
+			'.ph-theme[data-theme="night-field"] { --export-supports: 1; }\n}\n');
 		const metaPath = join(theme, 'theme.json');
 		const meta = JSON.parse(await readFile(metaPath, 'utf8'));
 		meta.name = MARKS.name;
@@ -272,10 +292,10 @@ test('선택 테마의 출처와 판정은 HTML·ZIP·PDF에 없고 은퇴 후�
 		for (const { png } of live) expect(background(png)).toBe(BASE);
 		const before = await pdfStops(page, info, repo.root, 'candidate', BASE, live);
 		const originalBytes = await Promise.all(['html', 'zip'].map((ext) => readFile(join(latest, 'deck.' + ext))));
-		expectExport(originalBytes[0], 'inline', BASE);
-		expectExport(originalBytes[1], 'folder', BASE);
 		await writeFile(info.outputPath('candidate.html'), originalBytes[0]);
 		await writeFile(info.outputPath('candidate.zip'), originalBytes[1]);
+		expectExport(originalBytes[0], 'inline', BASE);
+		expectExport(originalBytes[1], 'folder', BASE);
 
 		for (const value of ['adopted', 'retired'] as const) {
 			await test.step(value, async () => {
@@ -303,7 +323,6 @@ test('선택 테마의 출처와 판정은 HTML·ZIP·PDF에 없고 은퇴 후�
 			for (const [index, png] of shots.entries()) await writeFile(info.outputPath(mode + '-' + index + '.png'), png);
 		}
 
-		const css = join(theme, 'theme.css');
 		await writeFile(css, (await readFile(css, 'utf8')).replace(BASE, CHANGED));
 		await waitForBake(original.bake.input);
 		const updated = await listed(site);

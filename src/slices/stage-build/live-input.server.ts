@@ -33,6 +33,9 @@ export type LiveInput = {
 
 const hash = (value: object): string => createHash('sha256').update(JSON.stringify(value)).digest('hex');
 
+// 같은 화면이라도 테마 주석을 담은 이전 출력은 복원하지 않는다.
+const BAKE_OUTPUT_VERSION = 'theme-css-comments-v1';
+
 /**
  * 매체 확인 도중 후보의 바이트나 선택 순서가 바뀌었는지 게시 직전까지 대조한다.
  * 관계는 파일 이름으로 정해지므로 해당 원본의 관계 폴더만 본다. 빠진 후보도 위치를 고정한다.
@@ -66,7 +69,7 @@ export async function readLiveInput(
 	return inputOf(deck, current, ports);
 }
 
-/** 발표와 발표자 보기는 문서에 실을 바로 그 덱에서 판을 구한다. 그 사이 저장된 다음 덱을 다시 열지 않는다. */
+/** 발표 문서에 실을 덱으로 현재 출력 판까지 반영한 굽기 입력을 만든다. 다음에 저장된 덱을 다시 열지 않는다. */
 export async function inputOf(
 	{ opened, presenter, uses }: OpenedInput, current: GenerationsJson, ports: InputPorts
 ): Promise<LiveInput | null> {
@@ -106,7 +109,7 @@ export async function inputOf(
 		failed = true;
 	}
 	const { deckHash, mediaHash } = bakeInputHashes(deck, selection);
-	const input = hash([deckHash, render, mediaHash, derived, missing]);
+	const input = hash([BAKE_OUTPUT_VERSION, deckHash, render, mediaHash, derived, missing]);
 	return {
 		input, derived, deckHash, mediaHash, render, scenes, theme, media: [...media], segmentIds, hasPlaceholder, canvas: presenter.canvas,
 		stageFailed: !current.lastBuild?.ok,

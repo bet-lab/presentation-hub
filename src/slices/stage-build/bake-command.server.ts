@@ -9,7 +9,7 @@ import { protectedRoots, type BakeSourcePorts, type Roots } from './bake-sources
 import { withBakeSources, type SingleFileJson } from './builder.server.ts';
 import type { BuildRequestJson, OpenedDeckJson, PresenterDeckJson, SceneMetaListJson } from './generation.wire.ts';
 import type { ListScenes, ThemeContractJson } from './ports.ts';
-import { withEmbeddedFonts } from './theme-css.server.ts';
+import { themeCssForBake, withEmbeddedFonts } from './theme-css.server.ts';
 
 const USAGE = [
 	'쓰는 법:',
@@ -103,7 +103,7 @@ function deckForBake(deck: object): Record<string, unknown> {
 	return Object.fromEntries(Object.entries(deck).map(([key, value]) => [key, normalize(value)]));
 }
 
-/** 메타를 만든 바로 그 사본에서 장면·테마를 고른다. 원본 참조는 덱에 그대로 둔다. */
+/** 메타를 만든 사본에서 장면·테마를 고르고 내보낼 테마 CSS만 정리한다. 덱의 원본 참조는 유지한다. */
 export async function buildDeck<T>(
 	req: BuildRequestJson, id: string, ports: BakePorts,
 	render: (input: BakeInput, build: Build, source: { generationId: string; deck: Extract<Opened, { ok: true }>['deck'] }) => Promise<T>
@@ -147,7 +147,7 @@ export async function buildDeck<T>(
 			const [playerCss, sceneCss, extra] = built.css.split(themeSlot);
 			if (sceneCss === undefined || extra !== undefined) throw new Error('묶은 CSS 에서 테마를 넣을 자리를 찾지 못했다');
 			const styles = (themeCss: string) => [playerCss, themeCss, sceneCss].join('\n');
-			const css = theme.css.toString('utf8');
+			const css = themeCssForBake(theme.css.toString('utf8'));
 			const urls = await ports.subsetFonts({ fonts: theme.fonts, js: built.js, css: styles(css), data });
 			return { ...built, css: styles(withEmbeddedFonts(css, urls)), theme: await source.metadata(theme) };
 		}, { generationId: source.generationId, deck });
