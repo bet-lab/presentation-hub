@@ -205,9 +205,9 @@ export async function openShared(
 		if (!experimentName(name) || !ObjectName.parse(commit, site.format)) return stop(at, 'open', 'invalid');
 		at.experiment = name;
 		at.remote = (await tracking(site)).get(name) ?? null;
-		// 준비 도중 중단된 작업은 같은 OID에서만 소유 기록을 재검사한다. 이미 인수한 이름은 소유자가 거절한다.
+		// resume은 준비 도중 중단된 작업에만 온다. 그사이 공유 커밋이 바뀌었어도 이어 갈지는 소유자가 기록과 대조해 정한다.
 		const local = await readExperiment(site.root, name);
-		const install = local === null ? create : local === commit ? resume : undefined;
+		const install = local === null ? create : resume;
 		if (at.remote !== commit || !install) return stop(at, 'open', 'changed');
 		const problem = await transfer(site, media, 'download', commit, at);
 		if (problem) return problem;

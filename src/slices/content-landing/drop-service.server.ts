@@ -12,7 +12,7 @@ import {
 } from './drop.server.ts';
 import { mediaPending } from './experiment-media.server.ts';
 import { originOf } from './experiment-origin.server.ts';
-import { dropRegistration } from './experiment-owner.server.ts';
+import { dropRegistration, experimentRefusal } from './experiment-owner.server.ts';
 import { localCommand } from './experiment-request.server.ts';
 import type { createExperimentService } from './experiment-service.server.ts';
 import { advances } from './objects.server.ts';
@@ -21,6 +21,8 @@ import type { WriterCheckout } from './writer-guard.server.ts';
 import { responseHeaders } from './write-request.server.ts';
 
 type Experiments = ReturnType<typeof createExperimentService>;
+
+const moving = '버리던 실험의 이동이 끝나지 않았습니다. 허브 서버를 다시 시작한 뒤 hub restore로 보관 목록을 확인하세요.';
 
 export const dropUnknown = () => Response.json({
 	state: 'unknown', code: 'recovery-needed', message: '작업 결과를 확인할 수 없습니다. hub restore로 보관 목록을 확인하세요.'
@@ -72,32 +74,36 @@ async function unresolved(live: WriterCheckout, name: string) {
 /** 기기와 소유권은 미리보기와 실제 요청에서 각각 대조한다. 공유 삭제는 보관 성공 후의 별도 결과다. */
 export async function dropInTurn(target: SyncTarget, command: DropCommandJson, experiments: Experiments) {
 	const { live } = target;
+	const stopped = (name: string) => pendingReason(live, name).catch(() => null);
 	if (command.action === 'archives') return archives(live);
 	if (command.action === 'restore') {
 		const { ref, commit } = command;
 		try {
 			const archive = await readDropArchive(live, ref, commit);
 			if (protectedDropRefs(live).has(ref) || dropPending(live, archive.name)) {
-				return reject('pending', '이동 중인 실험을 먼저 복구하세요.');
+				return reject('pending', await stopped(archive.name) ?? moving);
 			}
 			const tree = await restoreDrop(live, ref, commit, experiments);
 			return reply({ state: 'restored', name: tree.name, commit });
-		} catch {
+		} catch (error) {
 			const name = dropRef(ref)?.name;
 			const open = name && await experiments.byName(live, name);
 			if (open && !('message' in open)) {
 				return reject('exists', `이름이 ${name}인 실험이 이미 열려 있어 덮지 않았습니다. ` + (open.owner === 'files'
 					? `작업 사본 ${open.root}에서 hub status로 확인하고 이어서 편집하세요.` : `hub try ${name} 명령으로 이어받으세요.`));
 			}
-			return reject('archive', '보관 이름과 커밋, 같은 이름의 작업 사본을 확인하세요.');
+			return reject('archive', experimentRefusal(error) ??
+				'보관본을 열지 못했습니다. hub restore로 목록을 다시 보고 표시된 명령을 그대로 실행하세요.');
 		}
 	}
 
 	const { name, checkout } = command;
-	const stopped = () => pendingReason(live, name).catch(() => null);
-	if (dropPending(live, name)) return reject('pending', await stopped() ?? '이동 중인 실험을 먼저 복구하세요.');
+	if (dropPending(live, name)) return reject('pending', await stopped(name) ?? moving);
 	const tree = await experiments.byName(live, name);
-	if (!tree || 'message' in tree || tree.branch !== name) return reject('experiment', '허브가 관리하는 실험만 버릴 수 있습니다.');
+	if (!tree || 'message' in tree || tree.branch !== name) {
+		return reject('experiment', tree && 'message' in tree ? tree.message
+			: `${name}은 hub try로 만든 실험이 아니어서 버리지 않았습니다. 직접 만든 작업 사본은 만든 쪽에서 정리하세요.`);
+	}
 	if (checkout && (tree.owner !== 'files' || checkout.repository !== commandRepositoryId(tree.commonDir) ||
 		(await readHead(await bindCheckout(tree))).text !== checkout.commit)) {
 		return reject('checkout', '작업 사본의 저장소와 커밋, 파일 편집 권한을 확인하세요.');
@@ -124,7 +130,7 @@ export async function dropInTurn(target: SyncTarget, command: DropCommandJson, e
 	} catch (error) {
 		if (dropPending(live, name)) return reply({
 			state: 'unknown', code: 'pending',
-			message: (await stopped() ?? '보관 중에 멈췄습니다. 이동한 폴더와 보관 기록을 확인하세요.') + ' 공유 브랜치는 그대로입니다.'
+			message: (await stopped(name) ?? '보관 중에 멈췄습니다. 이동한 폴더와 보관 기록을 확인하세요.') + ' 공유 브랜치는 그대로입니다.'
 		}, 503);
 		const folder = nestedFolder(error);
 		if (folder !== null) return nested(folder);
