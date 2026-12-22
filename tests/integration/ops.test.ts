@@ -1,7 +1,7 @@
 import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { realpathSync } from 'node:fs';
-import { chmod, mkdir, readdir, readFile, readlink, stat, symlink, unlink, writeFile } from 'node:fs/promises';
+import { existsSync, realpathSync } from 'node:fs';
+import { chmod, mkdir, readdir, readFile, readlink, rename, stat, symlink, unlink, writeFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
@@ -254,6 +254,98 @@ describe('서비스 틀과 설치 스크립트', () => {
 		expect(blocked.status).toBe(1);
 		expect(blocked.stderr).toContain('링크');
 		expect(await readFile(plist, 'utf8')).toBe(before);
+	});
+
+	it('설치와 모의 실행이 대소문자·한글 조합·링크를 실제 허브와 내용 폴더의 이름으로 기록한다', async () => {
+		const { ts, state, plist, checkout, install, check, separate } = await installation();
+		const hub = await checkout('Hub');
+		const otherHub = join(dirname(hub), 'hub');
+		if (!existsSync(otherHub)) await checkout('hub');
+		const content = join(ts.home, '발표'.normalize('NFD'));
+		const otherContent = join(ts.home, '발표'.normalize('NFC'));
+		await mkdir(content);
+		if (!existsSync(otherContent)) await mkdir(otherContent);
+		const link = join(ts.home, 'link');
+		await symlink(otherContent, link);
+		const a = realpathSync.native(otherHub);
+		const b = realpathSync.native(otherContent);
+		await check(otherHub, state, '--content', link);
+		const xml = await readFile(plist, 'utf8');
+		expect(xml).toContain('<string>' + a + '</string>');
+		expect(xml).toContain('<string>' + b + '</string>');
+		const marker = join(state, 'roots.sha256');
+		const owner = await readFile(marker, 'utf8');
+		expect(join(state, 'roots', owner.trim())).toBe(separate(a, b));
+		await writeFile(join(state, 'data/keep'), 'A');
+		const root = a === hub && b === content ? state : separate(hub, content);
+		const preview = install(hub, '--content', content, '--dry-run');
+		expect(preview.status, preview.stderr).toBe(0);
+		expect(preview.stdout).toContain(join(root, 'data'));
+		await check(hub, root, '--content', content);
+		await unlink(link);
+		await symlink(join(hub, 'examples/content'), link);
+		await check(hub, separate(hub), '--content', link);
+		expect(await readFile(marker, 'utf8')).toBe(owner);
+		expect(await readFile(join(state, 'data/keep'), 'utf8')).toBe('A');
+	});
+
+	it('소유 기록이 없으면 이전 plist의 실제 경로와 보관본이 맞을 때만 물려받는다', async () => {
+		const { state, plist, checkout, check, separate } = await installation();
+		const hub = await checkout('OldHub');
+		const alias = join(dirname(hub), 'oldhub');
+		await check(hub, state);
+		await unlink(join(state, 'roots.sha256'));
+		await writeFile(plist, (await readFile(plist, 'utf8')).replaceAll(hub, alias));
+		const shelf = join(state, 'data/bakes/demo');
+		await mkdir(shelf, { recursive: true });
+		const prefix = createHash('sha256').update(JSON.stringify([hub, join(hub, 'examples/content'), 'demo'])).digest('hex');
+		const target = '.bake-' + prefix + '-previous';
+		await symlink(target, join(shelf, '.current'));
+		await check(hub, existsSync(alias) ? state : separate(hub));
+		expect(await readlink(join(shelf, '.current'))).toBe(target);
+	});
+
+	it.each(['사라짐', '링크로 교체'])('이전 설치의 허브가 %s 상태면 새 대상에 소유권을 넘기지 않는다', async (change) => {
+		const { state, checkout, check, separate } = await installation();
+		const hub = await checkout('original');
+		const moved = join(dirname(hub), 'moved');
+		await check(hub, state);
+		await unlink(join(state, 'roots.sha256'));
+		await rename(hub, moved);
+		if (change === '링크로 교체') await symlink(moved, hub);
+		await check(moved, separate(moved));
+		expect(await readdir(state)).not.toContain('roots.sha256');
+	});
+
+	it('기존에 다른 표기로 확정한 소유 기록은 현재 plist가 같은 폴더를 가리켜도 바꾸지 않는다', async () => {
+		const { state, checkout, check, separate } = await installation();
+		const hub = await checkout('Source');
+		await check(hub, state);
+		const marker = join(state, 'roots.sha256');
+		const old = join(dirname(hub), 'source');
+		const hash = createHash('sha256').update(JSON.stringify([old, join(old, 'examples/content')])).digest('hex');
+		await writeFile(marker, hash + '\n');
+		await writeFile(join(state, 'data/keep'), '기존 판');
+		await check(hub, separate(hub));
+		expect(await readFile(marker, 'utf8')).toBe(hash + '\n');
+		expect(await readFile(join(state, 'data/keep'), 'utf8')).toBe('기존 판');
+	});
+
+	it('빌드 중 같은 경로의 내용 폴더가 교체되면 기존 plist와 소유 기록을 바꾸지 않는다', async () => {
+		const { ts, state, plist, env, checkout, install, check } = await installation();
+		const hub = await checkout('app');
+		await check(hub, state);
+		const xml = await readFile(plist, 'utf8');
+		const owner = await readFile(join(state, 'roots.sha256'), 'utf8');
+		const content = join(ts.home, 'content');
+		await mkdir(content);
+		await writeFile(env.HUB_PNPM, '#!/bin/sh\nif [ "$1" = build ]; then mv "$HOME/content" "$HOME/old" && mkdir "$HOME/content"; fi\n');
+		const result = install(hub, '--content', content);
+		expect(result.status).toBe(1);
+		expect(result.stderr).toContain('빌드 중 허브나 내용 폴더가 바뀌었다');
+		expect(await readdir(state)).not.toContain('roots');
+		expect(await readFile(plist, 'utf8')).toBe(xml);
+		expect(await readFile(join(state, 'roots.sha256'), 'utf8')).toBe(owner);
 	});
 
 	it('이전 설치의 plist 로 첫 쌍을 복원하고 serveOwned 가 없는 기록은 그대로 둔다', async () => {

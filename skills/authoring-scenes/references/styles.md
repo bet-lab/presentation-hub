@@ -53,6 +53,10 @@ Keep styles within the scene. The checker examines Svelte's emitted selectors.
 
 Keep `themes/` as a real directory. A theme link may pass through an intermediate link outside the root if the final target is a tracked item inside the same real theme root. The build ignores the editing file `theme.json`. Compare the resolved root and target with `realpath themes` and `realpath themes/brand/theme.css`, replacing `brand` with your theme ID. When resolving scene or theme paths, preserve case and Korean Unicode composition. Resolve directory symlinks before interpreting any following `..` component.
 
+Use the exact names `theme.css` and `tokens.ts`. Match the spelling and case of every folder, file and symlink named in a CSS font URL, even on case-insensitive file systems. The build follows each symlink to the actual target name supplied by the file system. An incorrectly named `theme.css` can leave the theme out of the list. A font URL with an incorrect name gives `theme-font-file`.
+
+Keep font licenses and notices alongside the actual font files, including the target files if you use symlinks. Both baked formats embed the text from matching `LICENSE`, `LICENCE`, `OFL`, `NOTICE` and `COPYRIGHT` files, such as `OFL.txt`. Identical notice text is included once. Adding, changing or removing a notice beside a font triggers a check of the live decks using that theme.
+
 This fragment illustrates scope. Retain the rest of the contract from the starter.
 
 ```css
@@ -89,6 +93,6 @@ This fragment illustrates scope. Retain the rest of the contract from the starte
 
 **Selectors.** Avoid `:root`, `:host`, `:scope` and `:has()`. Keep combinators out of functional selector arguments, including `of` clauses. Allowed functional pseudos are `:is()`, `:where()`, `:not()`, `:nth-child()`, `:nth-last-child()`, `:nth-of-type()`, `:nth-last-of-type()`, `:nth-col()`, `:nth-last-col()`, `:lang()`, `:dir()`, `:state()`, `:heading()`, `:active-view-transition-type()`, `::part()`, `::highlight()` and `::picker()`.
 
-**Resources.** Use `url(fonts/brand-regular.woff2)` only in a face's `src`. Match every directory, link name and file in a font URL exactly, including case, even on case-insensitive filesystems. Use the exact filenames `theme.css` and `tokens.ts`. The filesystem resolves a link’s physical target. Put font notices such as `OFL.txt` or `LICENSE` beside that actual font. Changes to a shared notice trigger checks for themes that use it. Use ASCII letters, digits, dots, underscores and hyphens in path components. An initial `./` is allowed. Avoid parent traversal, absolute or remote paths, `local()`, queries and fragments. Use fonts licensed for web embedding and subsetting. Give each face a unique combination of family, weight, style, stretch and Unicode range. Duplicate descriptors can confuse loading diagnostics even when CSS passes.
+**Resources.** Use `url(fonts/brand-regular.woff2)` only in a face's `src`. Use ASCII letters, digits, dots, underscores and hyphens in path components. An initial `./` is allowed. Avoid parent traversal, absolute or remote paths, `local()`, queries and fragments. Use fonts licensed for web embedding and subsetting. Give each face a unique combination of family, weight, style, stretch and Unicode range. Duplicate descriptors can confuse loading diagnostics even when CSS passes.
 
 Keep file strings and direct `var()` arguments out of `image-set()`, `-webkit-image-set()` and `image()`. Nested color variables inside a gradient are allowed.

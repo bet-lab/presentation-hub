@@ -8,7 +8,7 @@ import type { TimelineJson } from './ports.ts';
 /** 첫 모핑과 그 뒤 이동은 서로 다른 청크를 쓴다. 둘째 구간에 별도 멈춤점이 없어 연타는 셋째 구간으로 간다. */
 async function delayed(
 	kind: 'cut' | 'crossfade' | 'morph' | 'push' | 'zoom' | 'fade' | 'continue' | 'unpaired',
-	failure?: 'mount' | 'ready' | 'active' | 'source' | 'pending'
+	failure?: 'mount' | 'ready' | 'active' | 'source' | 'pending' | 'waiting'
 ) {
 	const second = FLOW.segments[1];
 	if (!second) throw new Error('둘째 구간이 필요하다');
@@ -27,6 +27,8 @@ async function delayed(
 	const destination = deferred<void>();
 	const activation = deferred<void>();
 	let pending = failure === 'pending';
+	let waiting = failure === 'waiting';
+	const destroyed: string[] = [];
 	const inputs = new Map<string, Input>();
 	const names = ['a', 'b', 'c'];
 	const chunks = Object.fromEntries(names.map((name) => {
@@ -38,9 +40,12 @@ async function delayed(
 				if (name === 'c' && failure === 'mount') throw new Error('도착 mount 실패');
 				const placed = scene.mount(root, input);
 				inputs.set(name, input);
+				const first = name === 'c' && waiting;
+				if (first) waiting = false;
 				return {
 					...placed,
-					ready: name === 'c' && failure === 'ready' ? Promise.reject(new Error('도착 ready 실패')) : Promise.resolve(),
+					ready: first ? activation.promise : name === 'c' && failure === 'ready' ? Promise.reject(new Error('도착 ready 실패')) : Promise.resolve(),
+					destroy() { destroyed.push(name); placed.destroy(); },
 					update(next: Input) {
 						if (name === 'c' && next.phase === 'active' && failure === 'active') throw new Error('도착 active 실패');
 						inputs.set(name, next);
@@ -87,7 +92,7 @@ async function delayed(
 		expect(shown[0]?.style.zIndex).toBe('');
 		expect(inputs.get(name)).toMatchObject({ phase: 'active', time });
 	};
-	return { h, inputs, middle, destination, activation, next, tick, interrupt, only };
+	return { h, inputs, middle, destination, activation, next, tick, interrupt, only, destroyed };
 }
 
 async function leaveAtSix(kind: 'push' | 'zoom' | 'crossfade' | 'morph') {
@@ -111,6 +116,88 @@ async function leaveAtSix(kind: 'push' | 'zoom' | 'crossfade' | 'morph') {
 const replies = (h: Harness, type: string) => h.replies.filter((r) => typeof r === 'object' && r !== null && 'type' in r && r.type === type);
 
 describe('출발 구간을 받기 전에 다시 넘긴다', () => {
+	it.each(['cut', 'crossfade', 'push'] as const)('%s 도착 첫 준비가 늦게 실패하면 실제로 보이던 무대를 같은 입력으로 되살린다', async (kind) => {
+		const { h, middle, destination, activation, next, tick, only, destroyed } = await delayed(kind, 'waiting');
+		const first = h.root.querySelector('.ph-stage');
+		await next();
+		await next();
+		destination.resolve();
+		await flush();
+		if (kind !== 'cut') {
+			await tick(16);
+			await tick(1000);
+		}
+		only('c', kind === 'cut' ? 0 : 1);
+		expect(h.root.contains(first)).toBe(false);
+		middle.resolve();
+		await passFrames(h);
+		expect(destroyed).toEqual([]);
+		const failed = expect(h.deck.ready()).rejects.toMatchObject({ name: 'ready-failed', message: expect.stringMatching(/third.*도착 준비 실패/) });
+		activation.reject(new Error('도착 준비 실패'));
+		await passFrames(h);
+		await failed;
+		only('a', 0.8);
+		expect(h.root.querySelector('.ph-stage:not([inert])')).toBe(first);
+		expect(destroyed).toEqual(['c']);
+		expect(replies(h, 'stop-failed')).toEqual([expect.objectContaining({ at: 3 })]);
+		h.send(key('ArrowLeft'));
+		await passFrames(h);
+		only('b', 2.25);
+		await next();
+		await tick(16);
+		await tick(1000);
+		await passFrames(h);
+		only('c', 1);
+		expect(stops(h.replies)).toEqual([expect.objectContaining({ at: 2 }), expect.objectContaining({ at: 3 })]);
+		expect(destroyed).toEqual(['c', 'a']);
+		expect(h.timers()).toEqual([]);
+	});
+
+	it.each(['성공', '취소', '닫기'] as const)('도착 대기를 끝낸다(%s). 남겨 둔 첫 무대를 한 번만 거둔다', async (result) => {
+		const { h, middle, destination, activation, next, only, destroyed } = await delayed('cut', 'waiting');
+		await next();
+		await next();
+		destination.resolve();
+		await flush();
+		only('c', 0);
+		expect(destroyed).toEqual([]);
+		if (result === '닫기') h.close();
+		if (result === '취소') h.send(key('Home'));
+		if (result === '성공') activation.resolve();
+		else activation.reject(new Error('옛 준비 거절'));
+		await flush();
+		expect(destroyed.filter((name) => name === 'a')).toHaveLength(1);
+		middle.resolve();
+		await passFrames(h);
+		if (result === '닫기') expect(h.root.childElementCount).toBe(0);
+		else only(result === '성공' ? 'c' : 'a', 0);
+		expect(replies(h, 'stop-failed')).toEqual([]);
+		expect(h.timers()).toEqual([]);
+	});
+
+	it('도착 준비 한도에 닿으면 첫 무대를 거두고 뒤늦게 준비되어도 도착 무대를 유지한다', async () => {
+		const { h, middle, destination, activation, next, only, destroyed } = await delayed('cut', 'waiting');
+		await next();
+		await next();
+		destination.resolve();
+		await flush();
+		middle.resolve();
+		await passFrames(h);
+		only('c', 0);
+		expect(destroyed).toEqual([]);
+		const timeout = expect(h.deck.ready()).rejects.toMatchObject({ name: 'ready-timeout' });
+		h.fire(15_000);
+		await flush();
+		await timeout;
+		expect(destroyed).toEqual(['a']);
+		activation.resolve();
+		await passFrames(h);
+		only('c', 0);
+		expect(replies(h, 'stop-failed')).toHaveLength(1);
+		expect(stops(h.replies)).toEqual([]);
+		expect(h.timers()).toEqual([]);
+	});
+
 	it.each(['push', 'zoom', 'crossfade', 'fade', 'continue', 'unpaired'] as const)('%s 도중 두 청크를 받으면 그때의 시각으로 겹치고 다시 들어갈 수 있다', async (kind) => {
 		const { h, inputs, middle, destination, next, tick, only } = await delayed(kind);
 		await next();
@@ -247,6 +334,27 @@ describe('출발 구간을 받기 전에 다시 넘긴다', () => {
 });
 
 describe('전환을 끝낸 뒤 다음 화면이 늦거나 실패한다', () => {
+	it('컷 도착 ready 실패 뒤 머물던 시각과 입력을 되살린다', async () => {
+		const { h, middle, destination, next, tick, only } = await delayed('cut', 'ready');
+		middle.resolve();
+		await passFrames(h);
+		await next();
+		await passFrames(h);
+		await tick(16);
+		await tick(1000);
+		await tick(3750);
+		only('b', 6);
+		await next();
+		const failed = expect(h.deck.ready()).rejects.toMatchObject({ name: 'ready-failed', message: expect.stringMatching(/third.*도착 ready 실패/) });
+		destination.resolve();
+		await passFrames(h);
+		await failed;
+		only('b', 6);
+		await tick(500);
+		only('b', 6);
+		expect(replies(h, 'stop-failed')).toEqual([expect.objectContaining({ at: 3 })]);
+	});
+
 	it('출발 무대만 있을 때는 모핑을 준비하는 동안과 거절 뒤에도 화면과 입력을 지킨다', async () => {
 		const { h, middle, next, tick, only } = await delayed('cut');
 		await next();

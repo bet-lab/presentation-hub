@@ -33,6 +33,11 @@ test.beforeAll(async () => {
 	}
 	await putDeck(content.root, 'single', deckJson({ id: 'single', title: '궤도', segments: [left, third] }));
 	const moving = { ...second, props: { side: 'left', state: 'motion' }, enter: { ...third.enter, kind: 'crossfade' } };
+	for (const kind of ['cut', 'crossfade', 'push']) {
+		const id = 'wait-ready-' + kind;
+		const last = { ...third, props: { ...third.props, state: 'wait-ready' }, enter: kind === 'cut' ? { kind } : { ...third.enter, kind } };
+		await putDeck(content.root, id, deckJson({ id, title: '궤도', segments: [first, moving, last] }));
+	}
 	for (const kind of ['push', 'zoom', 'crossfade', 'morph']) {
 		const id = 'reject-active-' + kind;
 		const last = { ...third, props: { ...third.props, state: 'reject-active' }, enter: { ...third.enter, kind } };
@@ -343,6 +348,77 @@ for (const kind of ['push', 'zoom', 'crossfade', 'morph']) {
 		await page.keyboard.press('ArrowLeft');
 		await page.evaluate(() => window.__deck.ready());
 		await expectOnlyBoard(page, false);
+	});
+}
+
+for (const scenario of ['한 번', '컷 연타', '교차 연타', '밀기 연타']) {
+	test(scenario + ' 도착 첫 준비가 거절돼도 이전 무대의 시각과 입력을 복구하고 다시 들어간다', async ({ page }) => {
+		const rapid = scenario !== '한 번';
+		const kind = scenario === '교차 연타' ? 'crossfade' : scenario === '밀기 연타' ? 'push' : 'cut';
+		const middle = Promise.withResolvers<void>();
+		if (rapid) await page.route('**/scenes/orbit-dom-*.js', async (route) => {
+			await middle.promise;
+			await route.continue();
+		});
+		try {
+			await page.goto(hub.url + '/decks/wait-ready-' + kind + '/present', { waitUntil: 'domcontentloaded' });
+			await expect(page.locator(live + ' h1')).toHaveText('첫 화면');
+			if (!rapid) await page.evaluate(() => window.__deck.ready());
+			await page.evaluate(async () => {
+				await document.fonts.ready;
+				window.__rapidTime = performance.now();
+				performance.now = () => window.__rapidTime;
+			});
+			if (!rapid) {
+				await page.keyboard.press('ArrowRight');
+				await advance(page, 1000);
+				await advance(page, 5000);
+				await expectOnlyBoard(page, false, '6');
+			}
+			const origin = page.locator(live + (rapid ? ' h1' : ' .board'));
+			await origin.evaluate((node) => node.addEventListener('click', (event) => {
+				if (event.isTrusted) node.setAttribute('data-tap', 'yes');
+			}, { once: true }));
+			const before = await pixels(page);
+			if (rapid) await page.keyboard.press('ArrowRight');
+			await page.keyboard.press('ArrowRight');
+			await watchArrival(page);
+			await advance(page, 1000);
+			const canvas = page.locator(live + ' canvas');
+			await expect(canvas).toHaveAttribute('data-phase', 'active');
+			await canvas.evaluate((el) => el.dispatchEvent(new CustomEvent('finish', { detail: 'fail' })));
+			await expect.poll(() => page.evaluate(() => window.__rapidResult)).toMatch(/ready-failed.*third.*도착 준비 실패/);
+			await expect(page.locator(live)).toHaveCount(1);
+			await expect(origin).toBeVisible();
+			if (!rapid) {
+				await expectOnlyBoard(page, false, '6');
+				expect(await page.locator('.orbit').evaluate((el) => {
+					const animation = el.getAnimations()[0];
+					return [animation?.currentTime, animation?.playState];
+				})).toEqual([6000, 'paused']);
+			}
+			const restored = await pixels(page);
+			if (rapid) expect(restored.equals(before)).toBe(true);
+			await advance(page, 500);
+			expect((await pixels(page)).equals(restored)).toBe(true);
+			// 포인터는 전체화면 단추도 드러낸다. 입력 검사는 화면 전체를 견준 뒤에 한다.
+			await origin.click();
+			await expect(origin).toHaveAttribute('data-tap', 'yes');
+			middle.resolve();
+			await page.keyboard.press('ArrowLeft');
+			await expect(page.locator('.ph-stage[inert] canvas')).toHaveCount(1);
+			await page.locator('.ph-stage[inert] canvas').dispatchEvent('finish');
+			await page.evaluate(() => window.__deck.ready());
+			await expectOnlyBoard(page, false);
+			await page.keyboard.press('ArrowRight');
+			await advance(page, 1000);
+			await page.evaluate(() => window.__deck.ready());
+			await expect(canvas).toHaveAttribute('data-phase', 'active');
+			await expect(page.locator(live)).toHaveCount(1);
+			await expect(page.locator('.ph-stage')).toHaveCount(2);
+		} finally {
+			middle.resolve();
+		}
 	});
 }
 
