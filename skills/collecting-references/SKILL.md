@@ -116,6 +116,8 @@ for (const template of document.querySelectorAll('template')) {
 
 ### 모은 참고에서 테마 찾아보기
 
+작업 사본에 미완성 후보를 `hub save`로 저장한 뒤에도 관계없는 참고를 더 모을 수 있다. 재수집할 때는 테마와 허브 토큰이 이미 출처로 삼은 조각을 지킨다. `[theme-source] themes/ink/theme.json#/sources/1/piece`는 두 번째 출처의 조각을 찾을 수 없다는 뜻이다. 그 조각을 유지하거나 출처를 먼저 고치고 다시 수집한다. `hub check`와 `hub land` 전에 남은 오류를 모두 해결한다.
+
 묶음으로 새 후보를 만들 때는 `set:<id>`와 선택한 조각의 `item:<id>/<조각>`을 기록하고 테마 흡수 스킬(`presentation-hub-absorbing-themes`)을 따른다. 이미 잰 덱은 저장된 측정값부터 읽는다.
 
 묶음 설명 아래의 **이 묶음이 쓰인 곳** 또는 항목 상세의 **이 항목이 쓰인 곳**에서 테마 이름을 누르면 같은 작업 공간의 테마 격자가 열린다. 예제 묶음의 막대 차트는 `/themes?set=reading-patterns&theme=paper-register&other=night-field&view=pair&stop=3`에서 견준다. 실험에서는 앞에 `/w/<이름>`을 붙인다. 자리 번호는 주소에서 0부터 센다.
