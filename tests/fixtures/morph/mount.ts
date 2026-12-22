@@ -45,6 +45,8 @@ export const mount: Mount = (target, input) => {
 			if (state === 'reject-active' && next.phase === 'active') return Promise.reject(new Error('도착 갱신 실패'));
 			current = next;
 			paint();
+			// 그림을 바꾼 뒤에 실패한다. 무대가 다시 그리지 않으면 잘못된 띠가 남는다.
+			if (state === 'reject-half' && next.phase === 'active' && next.progress > 0.5) return Promise.reject(new Error('다음 멈춤점 실패'));
 			// 미리 올릴 때는 준비된다. 전환에 들어가야만 거절하거나 브라우저 시험의 해제 신호를 기다린다.
 			if (next.phase !== 'entering') return;
 			if (state === 'reject') return Promise.reject(new Error('그림 준비 실패'));

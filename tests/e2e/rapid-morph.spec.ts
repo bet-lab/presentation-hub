@@ -50,6 +50,10 @@ test.beforeAll(async () => {
 	await putDeck(content.root, 'reject-active-back', deckJson({
 		id: 'reject-active-back', title: '궤도', segments: [{ ...refusing, enter: undefined }, moving]
 	}));
+	await putDeck(content.root, 'reject-half', deckJson({
+		id: 'reject-half', title: '궤도',
+		segments: [{ ...third, props: { ...third.props, state: 'reject-half' }, beats: [{ at: 0.5 }, { at: 1 }], enter: undefined }, moving]
+	}));
 	for (const kind of ['push', 'zoom', 'crossfade']) {
 		const id = 'late-origin-' + kind;
 		const origin = { ...second, scene: 'orbit-canvas', props: { side: 'left', state: 'wait-ready' } };
@@ -378,6 +382,33 @@ for (const [name, id, key] of [
 		expect((await expectOnlyBoard(page, false)).equals(before)).toBe(true);
 	});
 }
+
+test('한 장면 안에서 다음 멈춤점으로 가다 실패하면 떠난 멈춤점의 그림이 그대로 남고 다시 넘길 수 있다', async ({ page }) => {
+	await page.goto(hub.url + '/decks/reject-half/present#s=0123456789abcdef0123456789abcdef&at=1');
+	await page.evaluate(async () => {
+		await window.__deck.ready();
+		window.__rapidTime = performance.now();
+		performance.now = () => window.__rapidTime;
+	});
+	const canvas = page.locator(live + ' canvas');
+	await expect(canvas).toHaveAttribute('data-progress', '0.5');
+	const before = await pixels(page);
+	await page.keyboard.press('ArrowRight');
+	await watchArrival(page);
+	for (const ms of [0, 200, 800, 500]) {
+		await advance(page, ms);
+		await expect(page.locator(live)).toHaveCount(1);
+		expect((await pixels(page)).equals(before)).toBe(true);
+	}
+	await expect.poll(() => page.evaluate(() => window.__rapidResult)).toMatch(/ready-failed.*third.*다음 멈춤점 실패/);
+	await expect(canvas).toHaveAttribute('data-progress', '0.5');
+	await page.keyboard.press('ArrowLeft');
+	await page.evaluate(() => window.__deck.ready());
+	expect((await pixels(page)).equals(before)).toBe(true);
+	await page.keyboard.press('End');
+	await page.evaluate(() => window.__deck.ready());
+	await expectOnlyBoard(page, false);
+});
 
 for (const kind of ['push', 'zoom', 'crossfade']) {
 	test(kind + '로 겹친 뒤 나가는 장면의 준비가 거절되면 들어오는 장면이 바로 화면을 채운다', async ({ page }) => {

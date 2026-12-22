@@ -520,6 +520,21 @@ export const FLOW: TimelineJson = {
 	]
 };
 
+/** FLOW 의 구간 1(b)에 들어오는 전환을 바꾼 덱. 자리 2 로 가는 이동이 구간을 넘어 1000ms 걸린다 */
+export const entering = (enter: { kind: string; ease?: string }, o: { seed?: number; continueFrom?: number | null } = {}): TimelineJson => ({
+	...FLOW,
+	segments: FLOW.segments.map((segment, i) =>
+		i === 1
+			? {
+					...segment,
+					seed: o.seed ?? segment.seed,
+					enter: { kind: enter.kind, dur: 1000, ease: enter.ease ?? 'linear', params: null },
+					continueFrom: o.continueFrom ?? null
+				}
+			: segment
+	)
+});
+
 /** 자리 1 에 1.5초의 자동 진행 대기가 있는 덱 */
 export const WAITING: TimelineJson = { ...PLAN, stops: PLAN.stops.map((stop, i) => (i === 1 ? { ...stop, autoAfter: 1500 } : stop)) };
 
