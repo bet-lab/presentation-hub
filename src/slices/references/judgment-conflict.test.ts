@@ -1,6 +1,6 @@
 /** 실제 항목 변경 규칙으로 서버 값을 만들고, 화면의 조건부 쓰기와 뒤이어 온 원문을 비교한다. */
 import { expect, it } from 'vitest';
-import { changes, marking, prepareJudgment } from './browser.client.ts';
+import { changes, marking, prepareJudgment, reviseJudgment } from './browser.client.ts';
 import { editLibraryItem, type ItemPatchJson, type LibraryItemJson } from './catalog.client.ts';
 import { createEditor } from './editor.svelte.ts';
 
@@ -255,10 +255,34 @@ it('메모만 고치면 다른 사람이 고른 방향과 까닭, 즐겨찾기�
 	commit({ marks: { like: false }, favorite: true });
 	commit({ marks: { reasons: ['가독성'] } });
 	await editor.refresh();
+	const base = editor.base!.value;
+	const latest = editor.remote!.value;
+	expect(marking(base, editor.draft, latest)).toEqual({
+		like: false, reasons: ['가독성'], note: '내 메모', favorite: true
+	});
+	editor.change(reviseJudgment(base, editor.draft, latest, { note: '내 메모 수정' }));
 	await editor.submit(tag());
-	expect(writes).toEqual([['"2"', { marks: { note: '내 메모' } }]]);
-	expect(current()).toEqual({ like: false, reasons: ['가독성'], note: '내 메모', favorite: true });
+	expect(writes).toEqual([['"2"', { marks: { note: '내 메모 수정' } }]]);
+	expect(current()).toEqual({ like: false, reasons: ['가독성'], note: '내 메모 수정', favorite: true });
 	expect(editor.saved).toBe(true);
+});
+
+it('메모 초안에 새 서버 방향의 까닭을 더하면 이후에도 그 방향에만 속한다', () => {
+	const base = { ...item, marks: { like: true } };
+	const other = { ...item, marks: { like: false }, favorite: true };
+	const draft = reviseJudgment(base, { marks: { note: '메모' } }, other, { reasons: ['가독성'] });
+	expect(marking(base, draft, base)).toEqual({ like: false, reasons: ['가독성'], note: '메모', favorite: false });
+	expect(reviseJudgment(base, draft, other, { reasons: [] })).toEqual({ marks: { note: '메모' } });
+	expect(reviseJudgment(base, draft, other, { favorite: false })?.favorite).toBe(false);
+});
+
+it('먼저 고른 방향에 상대의 판정이 일시적으로 일치해도 메모를 고치면서 잃지 않는다', () => {
+	const base = { ...item, marks: { like: true } };
+	const chosen = { marks: { like: true, reasons: ['여백'] } };
+	const agreed = { ...item, ...chosen };
+	const changed = reviseJudgment(base, chosen, agreed, { note: '내 메모' });
+	const opposed = { ...item, marks: { like: false } };
+	expect(marking(base, changed, opposed)).toEqual({ like: true, reasons: ['여백'], note: '내 메모', favorite: false });
 });
 
 it('서버가 판정을 지운 뒤에는 초안의 방향과 까닭을 첫 판정으로 함께 저장한다', async () => {
