@@ -1,4 +1,4 @@
-import { readListing } from './comparison.wire.ts';
+import { readListing, readPositions } from './comparison.wire.ts';
 import { readMeta, themePath, type ThemeMeta, type ThemePatch } from './theme.wire.ts';
 import type { ThemeReasons } from './theme.values.ts';
 
@@ -94,4 +94,13 @@ export async function readJson(path: string, signal: AbortSignal): Promise<unkno
 	const response = await fetch(path, { signal, redirect: 'error', cache: 'no-store' });
 	if (!response.ok) throw new Error('읽지 못했습니다.');
 	return response.json();
+}
+
+/** 덱 자체가 삭제됐거나 검사를 통과하지 못한 경우와 일시적인 조회 오류를 구별한다. */
+export async function loadStops(path: string, signal: AbortSignal) {
+	const response = await fetch(path, { signal, redirect: 'error', cache: 'no-store' });
+	if (response.status === 404) return { failure: '덱을 찾지 못했습니다.', info: undefined };
+	if (response.status === 422) return { failure: '덱을 열 수 없습니다. 덱 내용을 확인해 주세요.', info: undefined };
+	if (!response.ok) throw new Error('정지 자리를 읽지 못했습니다.');
+	return { failure: '', info: readPositions(await response.json()) };
 }

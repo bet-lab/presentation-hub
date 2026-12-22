@@ -13,8 +13,8 @@
 	import X from '@lucide/svelte/icons/x';
 	import type { ThemeMeta } from './theme.wire.ts';
 	import { DeckId } from './theme.values.ts';
-	import { built, readDecks, readPositions, type Positions } from './comparison.wire.ts';
-	import { comparison, readJson, statuses } from './comparison.client.ts';
+	import { built, readDecks, type Positions } from './comparison.wire.ts';
+	import { comparison, loadStops, readJson, statuses } from './comparison.client.ts';
 	import { comparisonSession, type Directory, type PageProps } from './comparison.svelte.ts';
 	import ThemeSlide from './ThemeSlide.svelte';
 	import ThemeStage from './ThemeStage.svelte';
@@ -145,12 +145,13 @@
 			info = undefined;
 			failure = '';
 		}
-		readJson(base + '/stops', abort.signal).then(readPositions).then((value) => {
+		loadStops(base + '/stops', abort.signal).then((value) => {
 			if (abort.signal.aborted) return;
-			info = value;
-			failure = '';
+			info = value.info;
+			failure = value.failure;
 		}).catch(() => {
-			if (!abort.signal.aborted) failure = '정지 자리를 읽지 못했습니다.';
+			if (!abort.signal.aborted) failure = info
+				? '정지 자리를 다시 읽지 못했습니다. 마지막으로 확인한 덱을 표시합니다.' : '정지 자리를 읽지 못했습니다.';
 		}).finally(() => { if (!abort.signal.aborted) checkPending = false; });
 		return () => abort.abort();
 	});
@@ -212,7 +213,8 @@
 		<!-- design-lint: arrow-only — 이전 정지 자리 -->
 		<Button variant="outline" size="icon" aria-label="이전 정지 자리" disabled={stop <= 0} onclick={() => jump(stop - 1)}><Left /></Button>
 		<select aria-label="정지 자리 선택" class="h-control min-w-0 rounded-md border border-input bg-background px-2 tabular-nums"
-			value={stop} onchange={(e) => jump(Number(e.currentTarget.value))}>
+			disabled={!total} value={stop} onchange={(e) => jump(Number(e.currentTarget.value))}>
+			{#if !total}<option value={0}>자리 없음</option>{/if}
 			{#each Array.from({ length: total }, (_, i) => i) as i (i)}<option value={i}>{caption(i)} / {total}</option>{/each}
 		</select>
 		<!-- design-lint: arrow-only — 다음 정지 자리 -->
@@ -235,7 +237,7 @@
 			</button>
 			<span class="text-2xs text-muted-foreground">{statuses[theme.status]}</span>
 			{@render copyButton(theme)}
-			<Button variant="outline" class="ml-auto" data-expand={theme.id} id={'expand-' + theme.id}
+			<Button variant="outline" class="ml-auto" data-expand={theme.id} id={'expand-' + theme.id} disabled={!total}
 				aria-label={theme.name + ' 크게 보기'} onclick={() => show(theme, stop, 'expand-' + theme.id)}>
 				<Expand />크게 보기
 			</Button>
@@ -282,6 +284,7 @@
 				<label>덱
 					<select aria-label="비교할 덱" value={deck} onchange={(e) => update({ deck: e.currentTarget.value, stop: '0' })}>
 						<option value="">테마 견본 덱</option>
+						{#if deck && !decks.some((d) => d.id === deck)}<option value={deck}>{deck}</option>{/if}
 						{#each decks as choice (choice.id)}<option value={choice.id}>{choice.title || choice.id}</option>{/each}
 					</select>
 				</label>
