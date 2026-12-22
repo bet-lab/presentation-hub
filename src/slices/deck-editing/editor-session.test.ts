@@ -43,7 +43,6 @@ function tab(position: EditorPosition | null = null, workspace?: string) {
 	const session = createEditorSession({
 		id: 'demo', workspace, generation, previews: {}, library: 0, position, onposition, focus, notify,
 		publish(value) { snapshots.push(value); },
-		media: async () => ({ ok: false, message: '취소' }),
 		request: async (url, init = {}) => {
 			requests.push({ url: String(url), init });
 			const response = responses.shift();

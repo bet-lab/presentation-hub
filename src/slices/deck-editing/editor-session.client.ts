@@ -5,6 +5,7 @@ import { formatDeck } from './format.wire.ts';
 import type { EditorActions, EditorPosition, EditorProps, EditorView } from './editor.client.ts';
 import { positionOf, samePosition, sameTarget, targetIn } from './editor-position.client.ts';
 import { createDeckPreview, type PreviewState, type PreviewTargetJson } from './preview.client.ts';
+import { createDeckMedia } from './media.client.ts';
 import { createDeckSave, type DeckSaveState, type SaveOperation } from './save.client.ts';
 
 export type EditorSnapshot = {
@@ -19,12 +20,16 @@ type Options = Sources & Pick<EditorProps, 'id' | 'workspace' | 'position' | 'on
 	publish(state: EditorSnapshot): void;
 	focus(segment: string | null): void;
 	notify: EditorActions['notify'];
-	media: EditorActions['media'];
-	request: typeof fetch;
+	request?: typeof fetch;
 };
 
 export function createEditorSession(options: Options) {
-	const { id, workspace, request } = options;
+	const { id, workspace, request = fetch } = options;
+	let uploaded = false;
+	const media = createDeckMedia((url, init) => {
+		if (init?.method === 'PUT' && new Headers(init.headers).has('x-deck-media')) uploaded = true;
+		return request(url, init);
+	});
 	let { generation, previews, library, asset, position } = options;
 	let history: EditHistory | null = null;
 	let warnings: DeckIssueJson[] = [];
@@ -40,7 +45,7 @@ export function createEditorSession(options: Options) {
 	const future: (PreviewTargetJson | null)[] = [];
 
 	const saving = createDeckSave({
-		id, workspace, request, format: formatDeck,
+		id, workspace, request: media.request, format: formatDeck,
 		parse(text) {
 			const read = openDeckText({ id, text }, generation.sceneMetas);
 			return read.ok ? read.deck : null;
@@ -60,6 +65,11 @@ export function createEditorSession(options: Options) {
 				cancel();
 			}
 			save = next;
+			// 첫 임시 그림에는 아직 기기 매체가 없을 수 있다. 같은 참조라도 저장 확인 뒤 한 번 다시 읽는다.
+			if (uploaded && !confirming && save.label === '저장됨') {
+				uploaded = false;
+				if (history && target && !temporary) bridge?.show({ ...history.deck }, target);
+			}
 			if (!confirming) publish();
 		}
 	});
@@ -153,7 +163,7 @@ export function createEditorSession(options: Options) {
 		freshId: () => crypto.randomUUID(),
 		media: (file, signal) => closed || !save.writable
 			? Promise.resolve({ ok: false, message: '이 덱은 읽기 전용입니다.' })
-			: options.media(file, signal),
+			: media.select(file, signal),
 		select(wanted, focus) {
 			if (!history || closed || !history.deck.segments.some((row) => row.id === wanted.segment)) return;
 			const next = targetIn(history.deck, wanted);
@@ -238,6 +248,7 @@ export function createEditorSession(options: Options) {
 			revision++;
 			disconnect();
 			saving.dispose();
+			media.dispose();
 		}
 	};
 }
