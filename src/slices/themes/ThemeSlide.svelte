@@ -1,20 +1,22 @@
 <script lang="ts">
 	import { tick } from 'svelte';
-	let { id, src, name, ratio, index, current, show, check }: {
+	import type { WatchPicture } from './comparison.svelte.ts';
+
+	let { id, src, name, ratio, index, current, show, check, watchPicture }: {
 		id: string; src: string; name: string; ratio: string; index: number; current: boolean;
-		show: () => void; check: () => void;
+		show: () => void; check: () => void; watchPicture: WatchPicture;
 	} = $props();
-	let failed = $state(false);
+	let outcome = $state<'drawing' | 'drawn' | 'failed'>('drawing');
 	let button = $state<HTMLButtonElement>();
 
 	async function retry() {
-		failed = false;
+		outcome = 'drawing';
 		await tick();
 		button?.focus({ preventScroll: true });
 	}
 </script>
 
-{#if failed}
+{#if outcome === 'failed'}
 	<div data-stop={index} class="grid place-content-center gap-1 bg-canvas text-center text-xs ring-1 ring-stage-line" style:aspect-ratio={ratio}>
 		<p>그리지 못했습니다.</p>
 		<button type="button" class="underline" aria-label={name + ' 다시 시도'} onclick={retry}>다시 시도</button>
@@ -22,7 +24,9 @@
 {:else}
 	<button type="button" bind:this={button} {id} class="relative min-w-0 bg-canvas ring-1 ring-stage-line" data-stop={index}
 		aria-label={name + ' 크게 보기'} style:aspect-ratio={ratio} aria-current={current ? 'true' : undefined} onclick={show}>
-		<img class="absolute inset-0 size-full" loading="lazy" {src} alt="" onerror={() => { failed = true; check(); }} />
+		<img {@attach outcome === 'drawing' ? (image) => watchPicture(image, src) : undefined}
+			class="absolute inset-0 size-full" loading="eager" fetchpriority="low" alt=""
+			onload={() => (outcome = 'drawn')} onerror={() => { outcome = 'failed'; check(); }} />
 	</button>
 {/if}
 

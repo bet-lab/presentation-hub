@@ -21,6 +21,12 @@ async function present(page: Page, url: string, title: string): Promise<void> {
 	await page.evaluate(() => window.__deck.ready());
 }
 
+/** 발표 주소가 지금 여는 장면의 세대. 덱의 글은 저장하는 대로 보이지만 고친 장면은 새 세대를 빌드한 뒤에 보인다. */
+async function generation(url: string): Promise<string> {
+	const response = await fetch(url, { signal: AbortSignal.timeout(5_000) });
+	return /\/g\/([a-f0-9]+)\//.exec(await response.text())?.[1] ?? '';
+}
+
 /** 작성자가 작업 사본의 덱을 편집하고 비교할 원문을 돌려준다. */
 async function editDeck(root: string, title: string): Promise<string> {
 	const text = deck(title);
@@ -38,6 +44,8 @@ test('try로 받은 덱과 장면을 자동 저장하고 save·check·shot·land
 	expect(scene).not.toBe(originalScene);
 	await page.goto(draft.url);
 	await expect(page.locator(row)).toContainText(ORIGINAL_TITLE);
+	const built = await generation(draft.url + previewDeck);
+	expect(built).not.toBe('');
 
 	const automatic = await editDeck(draft.root, '자동 저장한 표지');
 	await writeFile(join(draft.root, SCENE_FILE), scene);
@@ -49,6 +57,7 @@ test('try로 받은 덱과 장면을 자동 저장하고 save·check·shot·land
 	await expect.poll(() => site.observe(draft.root, 'status', '--porcelain'), { timeout: 15_000 }).toBe('');
 	await site.cleanAt(draft.root, auto);
 	await expect(page.locator(row)).toContainText('자동 저장한 표지', { timeout: 15_000 });
+	await expect.poll(() => generation(draft.url + previewDeck), { timeout: 15_000 }).not.toBe(built);
 	await page.setViewportSize(canvas);
 	await present(page, draft.url + previewDeck, '자동 저장한 표지');
 	const autoPng = await page.screenshot({ path: info.outputPath('experiment-autosaved.png') });
