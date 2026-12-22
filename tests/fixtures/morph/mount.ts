@@ -35,7 +35,14 @@ export const mount: Mount = (target, input) => {
 	};
 	paint();
 	return {
+		ready: state === 'wait-ready' ? new Promise<void>((resolve, reject) => {
+			canvas.addEventListener('finish', (event) => {
+				if (event instanceof CustomEvent && event.detail === 'fail') reject(new Error('도착 준비 실패'));
+				else resolve();
+			}, { once: true });
+		}) : undefined,
 		update(next) {
+			if (state === 'reject-active' && next.phase === 'active') return Promise.reject(new Error('도착 갱신 실패'));
 			current = next;
 			paint();
 			// 미리 올릴 때는 준비된다. 전환에 들어가야만 거절하거나 브라우저 시험의 해제 신호를 기다린다.

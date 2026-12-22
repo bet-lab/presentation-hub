@@ -4,20 +4,23 @@
 	import LayoutGridIcon from '@lucide/svelte/icons/layout-grid';
 	import { IsMobile } from '$hub-ui/hooks/is-mobile.svelte.ts';
 	import type { ScreenErrorJson, ScreenSceneJson } from './catalog.wire.ts';
+	import { createPictureQueue } from './scene-pictures.client.ts';
 	import { sceneFamilies } from './compare.client.ts';
 	import BuildErrors from './BuildErrors.svelte';
 	import ScenePicture from './ScenePicture.svelte';
 
-	let { scenes, current, errors, choose, thumbnailUrl, interactive }: {
+	let { scenes, current, errors, choose, thumbnailUrl, interactive, picturesEnabled }: {
 		scenes: ScreenSceneJson[];
 		current: ScreenSceneJson;
 		errors: ScreenErrorJson[];
 		choose: (id: string) => void;
 		thumbnailUrl: (id: string) => string;
 		interactive: boolean;
+		picturesEnabled: boolean;
 	} = $props();
 
 	const id = $props.id();
+	const watchPicture = createPictureQueue();
 	const mobile = new IsMobile();
 	let expanded = $derived(!mobile.current);
 	const groups = $derived(sceneFamilies(scenes));
@@ -70,7 +73,7 @@
 						onclick={(event) => pick(event, scene.id)}
 					>
 						{#key src}
-							<ScenePicture src={interactive ? src : undefined} {descriptionId} />
+							<ScenePicture src={picturesEnabled ? src : undefined} {descriptionId} {watchPicture} />
 						{/key}
 						<span class="truncate font-medium" title={scene.name}>{scene.name}</span>
 						<code class="truncate font-mono text-3xs text-muted-foreground" title={scene.id} data-scene-key>{scene.id}</code>

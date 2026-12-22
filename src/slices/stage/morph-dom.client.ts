@@ -1,3 +1,4 @@
+import { borderSize, edges, visiblePart } from './morph-bounds.client.ts';
 import { MorphTitle, type MorphRect } from './morph.values.ts';
 
 // 살아 있는 요소를 옮기거나 속성째 복제하지 않는다. 장면의 id·입력·초점·매체 주소가 문서에 둘 생기지 않아야 한다.
@@ -22,6 +23,8 @@ function copyStructure(source: HTMLElement, copy: HTMLElement): void {
 	} else if (source instanceof HTMLTableCellElement && copy instanceof HTMLTableCellElement) {
 		copy.colSpan = source.colSpan;
 		copy.rowSpan = source.rowSpan;
+	} else if (source instanceof HTMLTableColElement && copy instanceof HTMLTableColElement && source.hasAttribute('span')) {
+		copy.span = source.span;
 	}
 }
 
@@ -51,7 +54,18 @@ function styledPseudo(source: HTMLElement, css: CSSStyleDeclaration): boolean {
 		if (pseudo === '::marker' && !css.display.includes('list-item')) continue;
 		const style = getComputedStyle(source, pseudo);
 		if (pseudo === '::marker' && style.content && style.content !== 'normal') return true;
-		for (const property of ['color', 'font-size', 'font-family', 'font-weight', 'font-style']) {
+		// 배경과 여백은 본문에서 상속되지 않는다. 예를 들어 단락에만 배경이 있으면 첫 글자는 투명하다.
+		if (pseudo !== '::marker') {
+			if ((style.backgroundColor && style.backgroundColor !== 'rgba(0, 0, 0, 0)') ||
+				[style.backgroundImage, style.cssFloat, style.textDecorationLine].some((v) => v && v !== 'none')) return true;
+			for (const edge of ['top', 'right', 'bottom', 'left']) {
+				for (const property of [`padding-${edge}`, `margin-${edge}`, `border-${edge}-width`]) {
+					const value = style.getPropertyValue(property);
+					if (value && value !== '0px') return true;
+				}
+			}
+		}
+		for (const property of ['color', 'font-size', 'font-family', 'font-weight', 'font-style', 'text-shadow', 'text-transform', 'letter-spacing']) {
 			const value = style.getPropertyValue(property);
 			if (value && value !== css.getPropertyValue(property)) return true;
 		}
@@ -74,6 +88,11 @@ function imageBuffer(source: HTMLImageElement, css: CSSStyleDeclaration): HTMLCa
 	const ratio = ownerDocument.defaultView?.devicePixelRatio || 1;
 	const w = bounds.width * ratio;
 	const h = bounds.height * ratio;
+	// 고유 픽셀을 담은 캔버스를 크게 줄이면 img와 다른 표본으로 그린다. 표시할 물리 픽셀의 네 배까지 대조했다.
+	if (w && h && css.objectFit !== 'none') {
+		const reduction = css.objectFit === 'cover' ? Math.min : Math.max;
+		if (reduction(naturalWidth / w, naturalHeight / h) > 4) return '표시 크기에 비해 그림의 축소 비율이 크다';
+	}
 	const canvas = ownerDocument.createElement('canvas');
 	// none·scale-down은 고유 크기 자체가 배치 기준이다. 그 밖의 확대에서는 SVG를 작은 비트맵으로 먼저 줄이지 않는다.
 	if (knownBitmap(source) || css.objectFit === 'none' || css.objectFit === 'scale-down') {
@@ -95,10 +114,24 @@ function imageBuffer(source: HTMLImageElement, css: CSSStyleDeclaration): HTMLCa
 	return canvas;
 }
 
+function backdrop(css: CSSStyleDeclaration): boolean {
+	const value = css.backdropFilter || css.getPropertyValue('-webkit-backdrop-filter');
+	return Boolean(value && value !== 'none');
+}
+
 /** 살아 있는 DOM의 동작을 복제하지 않고, 직접 옮길 수 없는 그림은 호출자에게 그 이유를 돌려준다. */
 function copyNode(source: HTMLElement, layout: Layout): HTMLElement | string {
 	if (source.matches(unsupported) || source.localName.includes('-') || source.shadowRoot) return '따로 복제할 수 없는 요소가 있다';
+	if (source.matches('progress,meter')) return '브라우저가 그리는 진행률이나 측정값이 있다';
+	if (source instanceof HTMLFieldSetElement) return '범례를 배치하는 필드셋이 있다';
+	if (source.scrollLeft || source.scrollTop) return '스크롤한 내용이 있다';
 	const css = getComputedStyle(source);
+	if (backdrop(css)) return '배경 필터를 쓰는 요소가 있다';
+	if (parseFloat(css.getPropertyValue('-webkit-line-clamp')) > 0 || parseFloat(css.getPropertyValue('line-clamp')) > 0) {
+		return '글줄 수를 제한한 요소가 있다';
+	}
+	if (parseFloat(css.columnCount) > 1 || parseFloat(css.columnWidth) > 0) return '여러 단으로 나눠 그리는 글이 있다';
+	if (parseFloat(css.webkitTextStrokeWidth) > 0 || css.backgroundClip === 'text') return '글자 테두리나 글자 모양 잘림이 있다';
 	if (css.mixBlendMode && css.mixBlendMode !== 'normal') return '배경과 섞어 그리는 요소가 있다';
 	if (styledPseudo(source, css)) return '가상 요소의 그림이 있다';
 	const doc = source.ownerDocument;
@@ -126,7 +159,14 @@ function copyNode(source: HTMLElement, layout: Layout): HTMLElement | string {
 		if (/url\(/i.test(value)) return '주소를 다시 읽어야 하는 스타일이 있다';
 		copy.style.setProperty(property, value);
 	}
-	if (source.lang) copy.lang = source.lang;
+	// col의 계산 폭은 병합한 모든 열의 합이다. 그 폭을 열마다 지정하지 않고 셀의 너비로 배치한다.
+	if (source instanceof HTMLTableColElement) {
+		copy.style.width = 'auto';
+		copy.style.inlineSize = 'auto';
+	}
+	// 뿌리에서만 장면 쪽으로 거슬러 올라간다. lang=""도 상속을 끊는 명시적인 값이다.
+	const language = (source === layout.root ? source.closest('[lang]') : source)?.getAttribute('lang');
+	if (language != null) copy.lang = language;
 	copy.style.animation = 'none';
 	copy.style.transition = 'none';
 	copy.style.pointerEvents = 'none';
@@ -146,20 +186,6 @@ function axisAligned(css: CSSStyleDeclaration): boolean {
 	return m.is2D && m.a > 0 && m.d > 0 && m.b === 0 && m.c === 0;
 }
 
-/** 내용 상자와 테두리 상자 사이의 두 변을 합한다. */
-function edges(css: CSSStyleDeclaration, dimension: 'width' | 'height'): number {
-	const sides = dimension === 'width' ? ['left', 'right'] : ['top', 'bottom'];
-	const px = (property: string): number => Number.parseFloat(css.getPropertyValue(property)) || 0;
-	return sides.reduce((value, side) => value + px(`padding-${side}`) + px(`border-${side}-width`), 0);
-}
-
-/** 계산 너비·높이가 내용 기준이면 안 여백과 테두리를 더한다. */
-function borderSize(css: CSSStyleDeclaration, dimension: 'width' | 'height', fallback: number): number {
-	const size = css[dimension];
-	if (!size.endsWith('px')) return fallback;
-	return parseFloat(size) + (css.boxSizing === 'border-box' ? 0 : edges(css, dimension));
-}
-
 /** 인라인 글줄은 width·height가 auto여도 크기가 있다. 같은 배율을 받는 가장 가까운 블록으로 두 축을 환산한다. */
 function inlineSize(source: HTMLElement, box: DOMRect, rect: MorphRect) {
 	for (let node = source.parentElement; node; node = node.parentElement) {
@@ -176,44 +202,22 @@ function inlineSize(source: HTMLElement, box: DOMRect, rect: MorphRect) {
 	return rect;
 }
 
-/** overflow는 테두리 안쪽을 자른다. 둥근 모서리는 두 사각형이 일치해도 안쪽 그림을 가린다. */
-function clipParent(node: HTMLElement, layout: Layout, copy: HTMLElement): boolean {
-	const css = getComputedStyle(node);
-	const { root, box, width, height } = layout;
-	// 절대 위치 요소는 자신과 배치 기준 사이에 있는 정적 조상의 overflow로 잘리지 않는다.
-	if (getComputedStyle(root).position === 'absolute' && !node.contains(root.offsetParent)) return true;
-	const parent = node.getBoundingClientRect();
-	const sx = width / box.width;
-	const sy = height / box.height;
-	const inset = [(parent.top - box.top) * sy, (box.right - parent.right) * sx,
-		(box.bottom - parent.bottom) * sy, (parent.left - box.left) * sx];
-	const radius = css.borderRadius;
-	const borders = [css.borderTopWidth, css.borderRightWidth, css.borderBottomWidth, css.borderLeftWidth]
-		.map((value) => parseFloat(value) || 0);
-	if (!radius || radius === '0px' || radius === '0%') {
-		const dx = parent.width * sx / borderSize(css, 'width', width);
-		const dy = parent.height * sy / borderSize(css, 'height', height);
-		return (css.overflowX === 'visible' || (inset[1] + borders[1] * dx <= 0 && inset[3] + borders[3] * dx <= 0)) &&
-			(css.overflowY === 'visible' || (inset[0] + borders[0] * dy <= 0 && inset[2] + borders[2] * dy <= 0));
-	}
-	// 기존 자르기를 덮거나 안쪽 반지름을 추측하지 않는다. 반지름은 조상과 앵커의 배율이 같을 때만 그대로 쓸 수 있다.
-	if (css.overflowX === 'visible' || css.overflowY === 'visible' || borders.some((b) => b > 0) ||
-		(copy.style.clipPath && copy.style.clipPath !== 'none') ||
-		Math.abs(borderSize(css, 'width', 0) - parent.width * sx) > 0.01 ||
-		Math.abs(borderSize(css, 'height', 0) - parent.height * sy) > 0.01) return false;
-	copy.style.clipPath = `inset(${inset.map((n) => n + 'px').join(' ')} round ${radius})`;
-	return !!copy.style.clipPath && copy.style.clipPath !== 'none';
-}
-
 /** 무대가 잠시 감춘 불투명도는 .ph-stage에 있다. .ph-theme부터 앵커까지의 불투명도만 그림에 넣는다. */
-export function freezeDom(source: HTMLElement, target: HTMLElement, box: DOMRect, rect: MorphRect): HTMLElement | string {
+export function freezeDom(source: HTMLElement, target: HTMLElement, box: DOMRect, rect: MorphRect, stage: DOMRect): HTMLElement | string {
 	if (source.querySelector('[data-anchor]')) return '다른 앵커를 포함한다';
 	if (source.contains(source.ownerDocument.activeElement)) return '초점이 있는 요소다';
-	if (source.getClientRects().length > 1) return '여러 조각으로 나뉜 요소다';
+	const rootStyle = getComputedStyle(source);
+	const inline = rootStyle.display === 'inline' && !(source instanceof HTMLImageElement);
+	const vertical = rootStyle.writingMode.startsWith('vertical');
+	const pieces = source.getClientRects();
+	// Chrome은 강조 글자가 섞인 한 줄도 여러 사각형으로 돌려준다.
+	if (pieces.length > 1 && (!inline || [...pieces].some((part) =>
+		vertical ? part.left !== pieces[0].left : part.top !== pieces[0].top))) return '여러 줄로 나뉜 요소다';
 	if (source instanceof HTMLLIElement && source.parentElement instanceof HTMLOListElement &&
 		!source.hasAttribute('value') && getComputedStyle(source).listStyleType !== 'none') return '바깥 목록에서 번호를 매긴다';
 	let opacity = 1;
-	const parents: HTMLElement[] = [];
+	const parents = [];
+	if (rootStyle.display.startsWith('table-')) return '표 안의 배치에 의존한다';
 	for (let node: HTMLElement | null = source; node; node = node.parentElement) {
 		const css = getComputedStyle(node);
 		opacity *= Number(css.opacity || 1);
@@ -221,28 +225,44 @@ export function freezeDom(source: HTMLElement, target: HTMLElement, box: DOMRect
 			(node === source && css.visibility !== 'visible')) return '보이지 않는 요소다';
 		if (!axisAligned(css)) return '회전이나 기울임이 있다';
 		if (node !== source) {
+			if (backdrop(css)) return '상위 요소가 배경 필터를 쓴다';
+			if (css.clip && css.clip !== 'auto' || /(?:paint|content|strict)/.test(css.contain)) return '상위 요소에 별도 잘림이 있다';
 			if ([css.clipPath, css.maskImage, css.filter].some((v) => v && v !== 'none') ||
 				(css.mixBlendMode && css.mixBlendMode !== 'normal')) return '상위 요소의 자르기나 효과가 걸려 있다';
-			if ((css.overflowX && css.overflowX !== 'visible') || (css.overflowY && css.overflowY !== 'visible')) parents.push(node);
+			// 절대 위치 요소와 배치 기준 사이에 있는 정적 조상은 그 요소를 자르지 않는다.
+			if (((css.overflowX && css.overflowX !== 'visible') || (css.overflowY && css.overflowY !== 'visible')) &&
+				(rootStyle.position !== 'absolute' || node.contains(source.offsetParent))) {
+				parents.push({ node, css, width: borderSize(css, 'width', 0), height: borderSize(css, 'height', 0) });
+			}
 		}
 		if (node === target) break;
 	}
 	// 줄바꿈은 변형 전의 상자 안에서 결정된다. CSS 배율이 여러 겹이어도 글을 다시 배치하지 않고 마지막에 그림만 늘린다.
-	const css = getComputedStyle(source);
-	const inline = css.display === 'inline' && !(source instanceof HTMLImageElement);
+	const css = rootStyle;
 	const { width, height } = inline ? inlineSize(source, box, rect) : {
 		width: borderSize(css, 'width', rect.width), height: borderSize(css, 'height', rect.height)
 	};
 	if (!(width > 0 && height > 0)) return '빈 상자다';
+	const visible = visiblePart(source, target, box, stage, parents, width / box.width, height / box.height);
+	if (typeof visible === 'string') return visible;
 	const layout = { root: source, box, width, height };
 	const copy = copyNode(source, layout);
 	if (typeof copy === 'string') return copy;
-	for (const parent of parents) {
-		if (!clipParent(parent, layout, copy)) return '상위 요소의 자르기를 옮길 수 없다';
+	if (visible.clipPath) {
+		copy.style.clipPath = visible.clipPath;
+		if (!copy.style.clipPath || copy.style.clipPath === 'none') return '상위 요소의 자르기를 옮길 수 없다';
 	}
 	// 단일 인라인 조각은 글꼴의 높이로 잰다. 절대 위치 블록이 되면서 줄 간격의 절반을 위에 다시 붙이지 않게 한다.
 	if (inline) {
-		const vertical = css.writingMode.startsWith('vertical');
+		// 같은 줄의 강조 글자는 뿌리와 함께 줄 높이를 바꾼다. 위·아래 첨자처럼 기준선을 밀면 원본에 남긴다.
+		for (const child of copy.querySelectorAll<HTMLElement>('*')) {
+			const style = child.style;
+			if (style.display !== 'inline' || style.verticalAlign !== 'baseline' || parseFloat(style.fontSize) > parseFloat(css.fontSize)) {
+				return '글자의 기준선이 다른 인라인 자식이 있다';
+			}
+			if (style.fontSize === css.fontSize) style.lineHeight = 'inherit';
+			else if (style.lineHeight !== 'normal') return '글줄 높이가 다른 인라인 자식이 있다';
+		}
 		copy.style.lineHeight = `${vertical ? width - edges(css, 'width') : height - edges(css, 'height')}px`;
 		copy.style.textWrapMode = 'nowrap';
 	}

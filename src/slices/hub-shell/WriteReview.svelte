@@ -83,11 +83,12 @@
 	async function read(explicit = false, reason: 'stale' | 'resolved' | null = null) {
 		if (request || applying) return;
 		const controller = new AbortController();
+		const timeout = AbortSignal.timeout(10_000);
 		request = controller;
 		reading = true;
 		lastRead = performance.now();
 		try {
-			const next = await loadWriteReview(url, AbortSignal.any([controller.signal, AbortSignal.timeout(10_000)]));
+			const next = await loadWriteReview(url, AbortSignal.any([controller.signal, timeout]));
 			if (controller.signal.aborted || !mounted) return;
 			if (next === null && (recheck || review !== null || reason !== null)) throw new Error('Write review is unavailable');
 
@@ -113,6 +114,8 @@
 			if (reason !== null || explicit || (wasFocused && superseded)) await focusStatus();
 		} catch {
 			if (controller.signal.aborted || !mounted) return;
+			// 긴 쓰기 뒤에 줄 선 자동 조회는 다음 주기나 포커스에서 다시 읽는다. 쓰기 결과 확인은 수동으로 남긴다.
+			if (!explicit && timeout.aborted) return;
 			stopForRecheck('라이브 상태를 읽지 못했습니다. 현재 상태를 다시 확인하세요.');
 			if (reason !== null || explicit) await focusStatus();
 		} finally {

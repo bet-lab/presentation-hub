@@ -30,9 +30,10 @@ export type Clip = {
 	readonly read: Promise<void>;
 	/**
 	 * 장면 시각 time 을 따라간다. canFlow 가 거짓이면(숨겨 올린 구간) 재생하지 않는다. 그 입력의 일이 끝났을 때 영상이 오류
-	 * 상태면 거절되고, 영상을 놓았으면 거절하지 않고 끝난다
+	 * 상태면 거절되고, 영상을 놓았으면 거절하지 않고 끝난다. 가려 둔 영상을 처음 보일 때만 reveal 을 넘긴다.
+	 * 그 자리의 프레임이 준비될 때까지 이어지는 입력은 첫 탐색을 공유하고 마지막 입력의 reveal 만 부른다.
 	 */
-	follow(time: number, canFlow: boolean): Promise<void>;
+	follow(time: number, canFlow: boolean, reveal?: () => void): Promise<void>;
 	/** 영상을 놓고 기다리는 약속을 모두 끝낸다 */
 	stop(): void;
 };
@@ -59,6 +60,7 @@ export function followClip(video: HTMLVideoElement, src: string): Clip {
 	let stopped = false;
 	let endRead: (() => void) | undefined;
 	let endSeek: (() => void) | undefined;
+	let opening: Promise<void> | undefined;
 
 	const loaded = new Promise<void>((resolve) => {
 		const done = (): void => {
@@ -176,14 +178,34 @@ export function followClip(video: HTMLVideoElement, src: string): Clip {
 
 	return {
 		read,
-		async follow(time, canFlow) {
-			endSeek?.();
+		async follow(time, canFlow, reveal) {
 			seq += 1;
 			const me = seq;
 			const flowing = canFlow && last !== null && time > last && time - last < FLOW_STEP;
 			last = time;
-			const d = length();
+			const continuing = reveal !== undefined && flowing && opening !== undefined;
+			if (!continuing) {
+				endSeek?.();
+				opening = undefined;
+			}
 			try {
+				// 첫 표시에는 재생 중의 오차 허용을 적용하지 않는다. 숨겨 둔 0초 프레임이
+				// 목표에 가까워도 노출하지 않고, 다음 틱이 와도 진행 중인 탐색을 다시 걸지 않는다.
+				if (reveal) {
+					await read;
+					if (me !== seq || stopped) return;
+					if (video.error !== null) throw new Error('영상을 읽지 못했다', { cause: video.error });
+					const duration = length();
+					if (duration === null) throw new Error('영상의 길이를 알 수 없다');
+					opening ??= rest(((time % duration) + duration) % duration);
+					await opening;
+					if (me !== seq) return;
+					opening = undefined;
+					if (video.error !== null) throw new Error('영상을 읽지 못했다', { cause: video.error });
+					reveal();
+					if (!continuing) return;
+				}
+				const d = length();
 				if (flowing && usable() && d !== null) {
 					const target = ((time % d) + d) % d;
 					if (!video.seeking && apart(video.currentTime, target, d) > DRIFT) video.currentTime = target;
@@ -195,6 +217,7 @@ export function followClip(video: HTMLVideoElement, src: string): Clip {
 				if (me === seq && video.error !== null) throw new Error('영상을 읽지 못했다', { cause: video.error });
 			} catch (cause) {
 				if (me !== seq) return;
+				opening = undefined;
 				video.pause();
 				throw cause;
 			}

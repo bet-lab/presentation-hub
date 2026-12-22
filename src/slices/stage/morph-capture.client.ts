@@ -111,7 +111,7 @@ export function capture(placed: Placed, screen: Screen, name: string): Picture |
 			box.width / screen.scaleX, box.height / screen.scaleY
 		));
 		if (typeof rect === 'string') return rect;
-		const node = freezeDom(source, placed.frame.target, box, rect);
+		const node = freezeDom(source, placed.frame.target, box, rect, screen.bounds);
 		if (typeof node === 'string') return node;
 		return { rect, node, title: titleOf(source), hide: () => hideDom(source) };
 	} catch (error) {

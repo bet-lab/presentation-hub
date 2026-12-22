@@ -2,9 +2,9 @@
 // 걸린 테마는 세대에 넣지 않고 themeErrors 로 알린다. 빌드는 그 때문에 실패하지 않는다.
 import { createHash } from 'node:crypto';
 import { mkdir, readdir, writeFile } from 'node:fs/promises';
-import { basename, dirname, join } from 'node:path';
+import { basename, dirname, join, relative, sep } from 'node:path';
 import { ThemeName, type ManifestJson, type ThemeErrorJson } from './generation.values.ts';
-import { realOrSame } from './path-scope.server.ts';
+import type { FontNoticeFolderJson } from './generation.wire.ts';
 import type { ThemeContractJson } from './ports.ts';
 import type { SourceSnapshot } from './scene-source.server.ts';
 import { themeProblems } from './theme-check.decide.ts';
@@ -13,17 +13,27 @@ import { themeErrorsJson } from './theme-check.wire.ts';
 import { ThemeSheet } from './theme-css.model.ts';
 import { readThemeCss } from './theme-css.server.ts';
 import { PropertyName } from './theme-css.values.ts';
+import { themeTargets } from './theme-links-watch.server.ts';
+import { isFontNotice } from './theme-notices.server.ts';
 import { themeFontFiles } from './theme-value.decide.ts';
 
 const THEME_FILE = 'theme.css';
 // 장면 id 와 같은 꼴. 테마 폴더 이름이 곧 테마 id 다
 const THEME_ID = /^[a-z0-9]+(?:-[a-z0-9]+)*(?:--[a-z0-9]+(?:-[a-z0-9]+)*)?$/;
 
-/** 스냅샷 안의 테마 하나. dir 은 스냅샷 사본 안의 테마 폴더이고, bytes 는 빌드 내내 같은 theme.css 다 */
-export type ThemeFile = { id: string; dir: string; bytes: Buffer };
+type ThemeBase = 'hub-src' | 'content';
+
+/** 스냅샷 안의 테마 하나. resolve는 theme.css와 같은 이름 규칙으로 사본 속의 실제 경로를 찾는다. */
+export type ThemeFile = { id: string; base: ThemeBase; bytes: Buffer; resolve: (name: string) => string };
 
 /** 검사를 통과한 테마. fonts 의 path 는 테마 폴더 기준 경로(맨 앞의 ./ 를 뗀 꼴)다 */
-export type PassedTheme = { id: string; css: Buffer; fonts: { path: string; bytes: Buffer }[] };
+export type PassedTheme = {
+	id: string;
+	css: Buffer;
+	tokens: Buffer | undefined;
+	fontNotices: string[];
+	fonts: { path: string; bytes: Buffer }[];
+};
 
 /** tokens.ts 를 실행하지 않는다. 생성된 상수 표에서 계약에 있는 이름의 문자열 값만 읽는다. */
 async function tokenValues(source: Buffer | undefined, contract: ThemeContractJson): Promise<Record<string, string>> {
@@ -49,27 +59,43 @@ async function tokenValues(source: Buffer | undefined, contract: ThemeContractJs
 
 /** 선택한 테마의 계약 값과 글꼴이 있는 폴더의 고지만 내보낸다. 스냅샷 밖의 파일은 열지 않는다. */
 export async function themeMetadata(
-	theme: PassedTheme, dir: string, snapshot: SourceSnapshot, contract: ThemeContractJson
+	theme: PassedTheme, contract: ThemeContractJson
 ): Promise<{ tokens: Record<string, string>; fontNotices: string[] }> {
-	const tokens = await tokenValues(snapshot.sources.get(realOrSame(join(dir, 'tokens.ts'))), contract);
-	const folders = new Set(theme.fonts.map((font) => dirname(realOrSame(join(dir, font.path)))));
-	const notices = new Set<string>();
-	for (const [path, bytes] of snapshot.sources) {
-		if (folders.has(dirname(path)) && /^(?:licen[cs]e|ofl|notice|copyright)(?:[._-].*)?$/i.test(basename(path))) {
-			notices.add(bytes.toString('utf8'));
-		}
-	}
-	return { tokens, fontNotices: [...notices] };
+	const tokens = await tokenValues(theme.tokens, contract);
+	return { tokens, fontNotices: theme.fontNotices };
 }
 
-/** 같은 테마 뿌리의 스냅샷에 들어온 <테마 id>/theme.css 만 내보낸다. */
-export async function listThemes(root: string, snapshot: SourceSnapshot): Promise<ThemeFile[]> {
+/** 경로가 달라도 고지 원문이 같으면 한 번만 싣는다. 출력 순서와 서명 순서를 일치시킨다. */
+function fontNotices(folders: ReadonlySet<string>, snapshot: SourceSnapshot): string[] {
+	const notices = new Set<string>();
+	for (const [path, bytes] of snapshot.sources) {
+		if (folders.has(dirname(path)) && isFontNotice(basename(path))) notices.add(bytes.toString('utf8'));
+	}
+	return [...notices];
+}
+
+const sourceRoot = (base: ThemeBase, snapshot: SourceSnapshot) =>
+	base === 'hub-src' ? join(snapshot.hub, 'src') : snapshot.content;
+
+/** 이름은 조각마다 정확히 맞춘다. 링크의 대상만 원본을 담을 때 OS가 풀어 둔 실제 이름으로 바꾼다. */
+export async function listThemes(base: ThemeBase, snapshot: SourceSnapshot): Promise<ThemeFile[]> {
+	const root = sourceRoot(base, snapshot);
+	const files = new Map<string, string>();
+	for (const [from, path, stamp] of snapshot.pins) if (from === base) files.set(path, stamp);
+	const links = themeTargets(files);
 	const themes: ThemeFile[] = [];
-	for (const name of (await readdir(root)).toSorted()) {
-		if (!THEME_ID.test(name)) continue;
-		const dir = join(root, name);
-		const bytes = snapshot.sources.get(realOrSame(join(dir, THEME_FILE)));
-		if (bytes) themes.push({ id: name, dir, bytes });
+	for (const id of (await readdir(join(root, 'themes'))).toSorted()) {
+		if (!THEME_ID.test(id)) continue;
+		const resolve = (name: string) => {
+			let path = 'themes';
+			for (const part of [id, ...name.split('/')]) {
+				const entry = path + '/' + part;
+				path = links.get(entry) ?? entry;
+			}
+			return join(root, path);
+		};
+		const bytes = snapshot.sources.get(resolve(THEME_FILE));
+		if (bytes) themes.push({ id, base, bytes, resolve });
 	}
 	return themes;
 }
@@ -83,10 +109,11 @@ export function checkThemes(
 	themes: readonly ThemeFile[],
 	snapshot: SourceSnapshot,
 	contract: ThemeContractJson
-): { passed: PassedTheme[]; themeErrors: ThemeErrorJson[] } {
+): { passed: PassedTheme[]; themeErrors: ThemeErrorJson[]; fontNoticeFolders: FontNoticeFolderJson[] } {
 	const names = contract.names.map((name) => PropertyName.of(name));
 	const fontVariables = contract.fontFamilies.map((name) => PropertyName.of(name));
 	const passed: PassedTheme[] = [];
+	const fontNoticeFolders: FontNoticeFolderJson[] = [];
 	const themeErrors: ThemeErrorJson[] = [];
 	for (const theme of themes) {
 		const name = ThemeName.of(theme.id);
@@ -98,15 +125,29 @@ export function checkThemes(
 		}
 		const fonts: PassedTheme['fonts'] = [];
 		const missing: ThemeFontFileMissing[] = [];
+		const folders = new Set<string>();
 		for (const file of themeFontFiles(read)) {
-			const bytes = snapshot.sources.get(realOrSame(join(theme.dir, file.path)));
+			const path = theme.resolve(file.path);
+			const bytes = snapshot.sources.get(path);
 			if (bytes === undefined) missing.push(new ThemeFontFileMissing(name, file));
-			else fonts.push({ path: file.path, bytes });
+			else {
+				fonts.push({ path: file.path, bytes });
+				folders.add(dirname(path));
+			}
 		}
-		if (missing.length > 0) themeErrors.push(...themeErrorsJson(missing));
-		else passed.push({ id: theme.id, css: theme.bytes, fonts });
+		if (missing.length > 0) {
+			themeErrors.push(...themeErrorsJson(missing));
+			continue;
+		}
+		// 글꼴 파일만 링크한 경우에도 대상 옆에 나중에 생기는 첫 고지부터 감시한다.
+		const root = sourceRoot(theme.base, snapshot);
+		for (const folder of folders) {
+			fontNoticeFolders.push([theme.base, relative(root, folder).split(sep).join('/'), theme.id]);
+		}
+		const tokens = snapshot.sources.get(theme.resolve('tokens.ts'));
+		passed.push({ id: theme.id, css: theme.bytes, tokens, fonts, fontNotices: fontNotices(folders, snapshot) });
 	}
-	return { passed, themeErrors };
+	return { passed, themeErrors, fontNoticeFolders };
 }
 
 const hashName = (bytes: Buffer): string => createHash('sha256').update(bytes).digest('hex').slice(0, 8);

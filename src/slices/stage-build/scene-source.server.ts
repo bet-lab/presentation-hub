@@ -1,10 +1,9 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { constants, type BigIntStats, type Stats } from 'node:fs';
-import { lstat, mkdir, open, readdir, readFile, readlink, realpath, rename, stat, symlink, writeFile } from 'node:fs/promises';
-import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
+import { lstat, mkdir, open, readdir, readFile, realpath, rename, stat, symlink, writeFile } from 'node:fs/promises';
+import { dirname, isAbsolute, join, relative, sep } from 'node:path';
 import type * as Ts from 'typescript';
 import { resolveLinkInside } from '../../platform/resolve-link.server.ts';
-import type { SkippedJson, SourcePinJson } from './generation.wire.ts';
 import { ForbiddenApi, SceneIdMismatch, ThemeOutsideRoot } from './build.model.ts';
 import {
 	ApiName,
@@ -21,6 +20,7 @@ import {
 	TrackedPath,
 	type TrackedRoot
 } from './generation.values.ts';
+import type { SkippedJson, SourcePinJson } from './generation.wire.ts';
 import { forbiddenModule } from './import-rule.decide.ts';
 
 // 장면·테마 뿌리의 소스를 읽는다. 세대 id 를 계산하고, 장면 파일의 AST 에서 금지한 API 를 찾는다.
@@ -143,24 +143,6 @@ export function sceneInputs(snapshot: SourceSnapshot, modules: ReadonlyMap<strin
 	return { index: index.sort(([a], [b]) => a.localeCompare(b)), sources };
 }
 
-/** 끊긴 장면 이름 링크는 사본에 놓지 않는다. 같은 뿌리에서 대상이 생길 자리만 감시에 남긴다. */
-async function missingSceneTarget(base: 'hub-src' | 'content', root: string, link: string): Promise<string | null> {
-	const seen = new Set<string>();
-	let path = link;
-	while (!seen.has(path)) {
-		seen.add(path);
-		const next = resolve(dirname(path), await readlink(path));
-		// 대상의 부모가 링크이거나 절대 경로에서 같은 뿌리를 다른 이름으로 부를 수도 있다.
-		const parent = dirname(next);
-		path = join(await realpath(parent).catch(() => parent), basename(next));
-		const target = sourceLinkTarget(base, 'scenes', root, path);
-		if (!target) return null;
-		const info = await lstat(path).catch(() => null);
-		if (!info?.isSymbolicLink()) return target.split(sep).join('/');
-	}
-	return null;
-}
-
 /** 없는 최상위 폴더나 패키지 파일만 빈 것으로 본다. 권한 오류는 그대로 알린다. */
 async function optionalPath(path: string) {
 	try {
@@ -199,6 +181,7 @@ export async function readSource(path: string, follow = false) {
 const deferredAsset = (path: string, bytes: Buffer) =>
 	bytes.length >= 256 * 1024 && /\.(?:png|jpe?g|gif|webp|avif|woff2?|ttf|otf|mp4|webm|mp3|wav|bin)$/i.test(path);
 
+/** 뿌리와 대상을 OS가 모두 푼 뒤에만 상대 경로를 만든다. 사본에 없는 대상은 감시와 대조에서도 제외한다. */
 export function sourceLinkTarget(base: 'hub-src' | 'content', top: 'scenes' | 'themes', root: string, real: string | null) {
 	if (real === null) return null;
 	const target = relative(root, real);
@@ -247,16 +230,17 @@ async function captureTree(
 			const dest = join(copy, rel);
 			const name = top + '/' + rel.split(sep).join('/');
 			if (item.isSymbolicLink()) {
-				const link = await resolveLinkInside(root, path).catch(async (error: unknown) => {
-					if (top === 'scenes' && dir === root && error instanceof Error && 'code' in error && error.code === 'ENOENT') {
-						const missing = await missingSceneTarget(base, root, path);
-						if (missing !== null) files.push({ path: tracked, target: missing, bytes: null, missing: true });
-					}
-					return { reason: '링크 대상을 읽을 수 없다.' };
-				});
-				const real = 'path' in link ? link.path : null;
+				// 장면은 중간 단계도 뿌리 안에서만 따라간다. 테마는 OS가 푼 최종 대상으로 판정한다.
+				const link = top === 'scenes'
+					? await resolveLinkInside(root, path).catch(() => ({ reason: '링크 대상을 읽을 수 없다.' }))
+					: { path };
+				const real = 'path' in link ? await realpath(link.path).catch(() => null) : null;
 				const target = sourceLinkTarget(base, top, root, real);
 				if (target === null) {
+					if (top === 'scenes' && dir === root && 'missing' in link && typeof link.missing === 'string') {
+						const missing = sourceLinkTarget(base, top, root, link.missing);
+						if (missing) files.push({ path: tracked, target: missing.split(sep).join('/'), bytes: null, missing: true });
+					}
 					if (top === 'themes') return new ThemeOutsideRoot(ThemeName.of(rel.split(sep)[0] ?? top));
 					skip(rel, 'reason' in link ? link.reason : '링크 대상이 빌드 입력에서 제외된다.');
 					continue;

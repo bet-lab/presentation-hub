@@ -612,10 +612,15 @@ describe('빌드 결과의 themeErrors', () => {
 			['content', 'scenes/_shared/nested.css', '1:2:3:4:5:6', 'a'.repeat(64)],
 			['content', 'themes/ink', 'link:_base']
 		];
-		const input = { ok: true, dir, manifest, themeErrors, sourcePins };
+		const fontNoticeFolders = [['content', 'themes/_fonts', 'ink']];
+		const input = { ok: true, dir, manifest, themeErrors, sourcePins, fontNoticeFolders };
 		const reply = readBuildJson(input);
 		if (!reply?.ok) throw new Error('빌더의 답을 읽지 못했다');
 		expect(reply.sourcePins).toEqual(sourcePins);
+		expect(reply.fontNoticeFolders).toEqual(fontNoticeFolders);
+		expect(readBuildJson({ ...input, fontNoticeFolders: [['unknown', 'x', 'y']] })).toBeNull();
+		expect(reply.manifest).not.toHaveProperty('fontNoticeFolders');
+		expect(buildEventOf(reply)).not.toHaveProperty('fontNoticeFolders');
 		expect(readBuildJson({ ...input, sourcePins: [['unknown', 'x', 'y']] })).toBeNull();
 		expect(readBuildJson({ ...input, sourcePins: [['content', 'x']] })).toBeNull();
 		expect(readBuildJson({ ...input, sourcePins: [['content', 'file', 'stamp', 'x']] })).toBeNull();

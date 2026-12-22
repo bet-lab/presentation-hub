@@ -480,7 +480,8 @@ function documentPlayer(
 	fontTimeout: FontTimeout,
 	resolver: PlayerOptions['resolver'],
 	importChunk: PlayerOptions['importChunk'],
-	observeFrames?: PlayerOptions['observeFrames']
+	observeFrames?: PlayerOptions['observeFrames'],
+	dropFonts: PlayerOptions['dropFonts'] = dropThemeFonts
 ): Player {
 	const player = createPlayer({
 		observeFrames,
@@ -496,7 +497,7 @@ function documentPlayer(
 		importChunk,
 		styleLoaded: linkLoaded,
 		fontLoaded: themeFontLoaded,
-		dropFonts: dropThemeFonts,
+		dropFonts,
 		effects: documentEffects(win, root.ownerDocument),
 		fontTimeout,
 		mode,
@@ -522,9 +523,24 @@ export function startPlayer(
 	ports: PlayerPorts & { media: (ref: string) => string }
 ): Pick<Player, 'linkSource' | 'start'> & { presenter: string | null; input: string | null } {
 	const boot = documentBoot(root.ownerDocument);
+	// WebKit은 문서 스타일이 늦으면 이때 시작한 이웃 청크까지 기다려야 첫 화면을 그린다.
+	// Chrome은 테마 글꼴 응답도 창의 load를 막는다. 글꼴 한도에 걸려 대체 글꼴을 쓸 때는 그 응답을 다시 기다리지 않는다.
+	const loaded = boot.mode instanceof PresentMode && root.ownerDocument.readyState !== 'complete'
+		? Promise.withResolvers<void>()
+		: null;
+	const release = (): void => {
+		win.removeEventListener('load', release);
+		loaded?.resolve();
+	};
+	if (loaded) win.addEventListener('load', release);
+	const importChunk = (url: string) => import(/* @vite-ignore */ url);
 	const player = documentPlayer(root, win, ports, boot.mode, boot.fontTimeout, derivedMediaResolver(boot.derived, ports.media),
-		(url) => import(/* @vite-ignore */ url),
-		(read) => Object.defineProperty(win, '__deckFrameTiming', { value: read, configurable: true }));
+		loaded === null ? importChunk : (url) => loaded.promise.then(() => importChunk(url)),
+		(read) => Object.defineProperty(win, '__deckFrameTiming', { value: read, configurable: true }),
+		(link, urls) => {
+			dropThemeFonts(link, urls);
+			release();
+		});
 	return { linkSource: player.linkSource, start: player.start, presenter: boot.presenter?.path ?? null, input: boot.input?.text ?? null };
 }
 

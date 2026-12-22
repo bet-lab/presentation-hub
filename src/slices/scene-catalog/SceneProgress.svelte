@@ -16,6 +16,10 @@
 		<Button variant="outline" class="min-w-11" onclick={() => (progress = 0)}>처음</Button>
 		<Slider.Root
 			type="single"
+			onpointerdown={(event) => {
+				// 무대 안에서 놓아도 bits-ui가 듣는 허브 문서로 pointerup이 돌아온다.
+				if (event.button === 0) event.currentTarget.setPointerCapture(event.pointerId);
+			}}
 			class="relative flex h-control min-w-0 flex-1 touch-none items-center select-none"
 			min={0} max={1} step={0.01} thumbPositioning="exact" bind:value={progress}
 		>

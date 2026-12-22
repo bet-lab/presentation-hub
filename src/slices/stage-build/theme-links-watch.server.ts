@@ -1,59 +1,79 @@
+/** 테마의 실제 입력에서 이를 가리키는 파일·폴더 링크를 거슬러 올라간다. */
 import { lstatSync, readdirSync, readlinkSync, realpathSync } from 'node:fs';
-import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
+import { basename, dirname, isAbsolute, join, sep } from 'node:path';
 import { TrackedPath } from './generation.values.ts';
+import { sourceLinkTarget } from './scene-source.server.ts';
 
-/** 폴더 링크로 내려가지 않는다. 대상이 사라지더라도 링크에 적힌 이름으로 삭제를 알린다. */
-function linksUnder(root: string, base: 'content' | 'hub-src'): Map<string, string> {
+/** 사본의 상대 대상을 감시 경로로 돌린다. 빈 대상은 테마 뿌리다. */
+export function themeTargets(files: ReadonlyMap<string, string>) {
 	const links = new Map<string, string>();
-	const themes = join(root, 'themes');
-	if (!lstatSync(themes, { throwIfNoEntry: false })?.isDirectory()) return links;
-	const actual = realpathSync(themes);
-	const outside = (path: string) => isAbsolute(path) || path === '..' || path.startsWith('..' + sep);
-	const visit = (dir: string) => {
-		for (const entry of readdirSync(dir, { withFileTypes: true })) {
-			const file = join(dir, entry.name);
-			const name = 'themes/' + relative(actual, file).split(sep).join('/');
-			if (!TrackedPath.parse(base, name)) continue;
-			if (entry.isDirectory()) visit(file);
-			if (!entry.isSymbolicLink()) continue;
-			const path = resolve(dir, readlinkSync(file));
-			let target = relative(actual, path);
-			if (outside(target)) {
-				// /var 와 /private/var 처럼 같은 뿌리를 다르게 부를 수 있다. 삭제된 파일은 부모까지만 푼다.
-				// 부모까지 사라지면 어느 테마에 영향을 주는지 알 수 없으므로 전체 확인으로 넘긴다.
-				target = relative(actual, join(realpathSync(dirname(path)), basename(path)));
-				if (outside(target)) continue;
-			}
-			const key = target ? 'themes/' + target.split(sep).join('/') : 'themes';
-			if (TrackedPath.parse(base, key)) links.set(name, key);
+	for (const [path, stamp] of files) {
+		if (path.startsWith('themes/') && stamp.startsWith('link:')) {
+			links.set(path, join('themes', stamp.slice(5)).split(sep).join('/'));
 		}
-	};
-	visit(actual);
+	}
 	return links;
 }
 
-/** 실제 파일 알림을 그 파일이나 상위 폴더를 가리키는 테마까지 전한다. 순환 링크는 한 번만 본다. */
-export function themeLinks(root: string, base: 'content' | 'hub-src') {
-	let links: Map<string, string> | undefined;
-	return (path: string | null): string[] => {
-		if (!path || !/^themes[/\\]/.test(path) || !TrackedPath.parse(base, path)) return [];
-		// 테마가 실제로 바뀐 때에만 링크를 찾는다. 한 번의 훑기에서 바뀐 파일은 같은 표를 쓴다.
-		if (!links) {
-			queueMicrotask(() => { links = undefined; });
-			try {
-				links = linksUnder(root, base);
-			} catch {
-				// 이번 훑기는 전체를 한 번만 알리고 다음 변경 때 링크를 다시 조사한다.
-				links = new Map();
-				return ['themes'];
-			}
-		}
-		const changed = new Set([path.replaceAll('\\', '/')]);
-		for (const current of changed) {
+/** 새 대상과 사본을 만들 때의 대상을 모두 본다. 순환과 여러 경로가 같은 링크를 만나도 한 번만 알린다. */
+export function themeChanges(paths: Iterable<string>, ...tables: ReadonlyMap<string, string>[]) {
+	const changed = new Set(paths);
+	for (const current of changed) {
+		if (!current.startsWith('themes/')) continue;
+		for (const links of tables) {
 			for (const [alias, target] of links) {
 				if (current === target || current.startsWith(target + '/') || target.startsWith(current + '/')) changed.add(alias);
 			}
 		}
-		return [...changed].slice(1);
+	}
+	return changed;
+}
+
+/** 대상이 사라진 때에만 마지막 이름을 보존한다. 폴더 링크 뒤의 ..는 OS가 먼저 풀어야 한다. */
+function missingTarget(file: string) {
+	const text = readlinkSync(file);
+	const path = isAbsolute(text) ? text : dirname(file) + sep + text;
+	return join(realpathSync.native(dirname(path)), basename(path));
+}
+
+/** 폴더 링크로 내려가지 않는다. 빌더처럼 중간 링크를 모두 푼 뒤 같은 테마 뿌리 안인지 확인한다. */
+function linksUnder(root: string, base: 'content' | 'hub-src'): Map<string, string> {
+	const links = new Map<string, string>();
+	const themes = join(root, 'themes');
+	if (!lstatSync(themes, { throwIfNoEntry: false })?.isDirectory()) return links;
+	const actual = realpathSync.native(themes);
+	const visit = (dir: string, prefix: string) => {
+		for (const entry of readdirSync(dir, { withFileTypes: true })) {
+			const name = prefix + '/' + entry.name;
+			if (!TrackedPath.parse(base, name)) continue;
+			const file = join(dir, entry.name);
+			if (entry.isDirectory()) visit(file, name);
+			if (!entry.isSymbolicLink()) continue;
+			let path: string;
+			try { path = realpathSync.native(file); } catch { path = missingTarget(file); }
+			const target = sourceLinkTarget(base, 'themes', actual, path);
+			if (target !== null) links.set(name, join('themes', target).split(sep).join('/'));
+		}
+	};
+	visit(actual, 'themes');
+	return links;
+}
+
+/** 같은 훑기에서 바뀐 파일은 현재 표를 공유한다. 빌드에 실패해도 직전 성공 사본의 연결을 잃지 않는다. */
+export function themeLinks(root: string, base: 'content' | 'hub-src', pinned: ReadonlyMap<string, string> = new Map()) {
+	let links: Map<string, string> | undefined;
+	return (path: string | null): string[] => {
+		if (!path || !/^themes[/\\]/.test(path) || !TrackedPath.parse(base, path)) return [];
+		const names = [path.replaceAll('\\', '/')];
+		if (!links) {
+			try {
+				links = linksUnder(root, base);
+			} catch {
+				// 대상의 부모까지 사라지는 등 현재 범위가 불명확하면 이번 훑기에는 전체를 한 번 알린다.
+				links = new Map();
+				names.push('themes');
+			}
+		}
+		return [...themeChanges(names, pinned, links)].slice(1);
 	};
 }

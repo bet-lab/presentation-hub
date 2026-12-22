@@ -21,7 +21,7 @@ import type { LibraryPorts, WritePorts as BaseWritePorts } from './ports.ts';
 import { bindWriter, prepareWriter, recheckWriter, writerRefusal, type WriterCheckout } from './writer-guard.server.ts';
 import { openWriteTransaction, type WriteTransaction } from './transaction.server.ts';
 import type { WriteReport } from './write.wire.ts';
-import { blocked, createReviewReader, notice, reviewTag } from './write-review.server.ts';
+import { blocked, createReviewReader, diagnose, notice, reviewTag } from './write-review.server.ts';
 import { conditionalJson, fileTag, invalid, refused, responseHeaders, stale } from './write-request.server.ts';
 import { reviewAction, singleStringField } from './write-request.wire.ts';
 import { testFile, testPath, TEST_FILE_LIMIT } from './test-resource.server.ts';
@@ -105,7 +105,6 @@ function explainReadOnly(detail: string): string {
 /** 서버 시작 시 허가와 복구를 끝낸다. GET은 이때 받은 핸들만 쓰고, 변경은 같은 큐 안에서 허가부터 다시 본다. */
 export function createWriteService<C extends { commit: string }>(roots: Roots, ports: WritePorts<C>, options: Options) {
 	const landing = createLanding(ports.landing, (branch, head) => schedule.landed(branch, head));
-	const reader = createReviewReader(options.testResources);
 	let target: WriterCheckout | undefined;
 	let disabledMessage = '읽기 전용입니다.';
 	const readOnly = (message = disabledMessage) => refused(403, message);
@@ -254,8 +253,6 @@ export function createWriteService<C extends { commit: string }>(roots: Roots, p
 				const message = explainReadOnly(reason);
 				// 미완료 기록이나 게시 대기가 남으면 단순 거절로 답하지 않는다.
 				return landing.interrupted() || await pendingRecord(roots.contentRoot) ? unknown() : disabled(message);
-			} finally {
-				reader.invalidate();
 			}
 		}).catch(unknown);
 	}
@@ -328,13 +325,19 @@ export function createWriteService<C extends { commit: string }>(roots: Roots, p
 		return completed(report);
 	}
 
+	/** 쓰기 도중의 기록과 잠금을 중단으로 오인하지 않게 진단 전체를 한 차례에 읽는다. 복구나 반영 재개는 하지 않는다. */
+	const readReview = createReviewReader((tx) => inWriteQueue(async () => {
+		const lock = lockMessage(target);
+		if (lock || landing.interrupted()) return blocked(lock);
+		return diagnose(tx, options.testResources);
+	}));
+
 	/** 외부 수정은 같은 HEAD와 모든 경로·모드·바이트가 확인한 판에 맞을 때만 처리한다. */
 	const review = async (request: Request) => {
 		if (request.method === 'GET' || request.method === 'HEAD') {
 			const tx = await startup;
-			const lock = lockMessage(target);
-			if (tx && !landing.interrupted() && !lock) return reader.get(tx);
-			const info = tx === null ? notice('disabled', disabledMessage) : blocked(lock);
+			if (tx) return readReview(tx);
+			const info = tx === null ? notice('disabled', disabledMessage) : blocked(lockMessage(target));
 			return Response.json(info.body, { headers: responseHeaders() });
 		}
 		if (request.method !== 'POST') return refused(405, '허용하지 않는 요청입니다.');

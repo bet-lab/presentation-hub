@@ -1,6 +1,6 @@
 import { constants } from 'node:fs';
 import { open, realpath, type FileHandle } from 'node:fs/promises';
-import { isAbsolute, relative, sep } from 'node:path';
+import { isDescendant } from '../../platform/real-path.server.ts';
 import { ByteSize, InvalidByteSize, PartialBody, UnsatisfiableRange, WholeBody } from './byte-range.values.ts';
 import { readRange } from './byte-range.wire.ts';
 import { derivedMedia, selectForBake } from './derived.server.ts';
@@ -32,11 +32,6 @@ type Found = { file: string; type: MediaType; size: ByteSize };
 const NOT_FOUND = new Set(['ENOENT', 'ENOTDIR']);
 const isNotFound = (error: unknown): boolean =>
 	error instanceof Error && 'code' in error && typeof error.code === 'string' && NOT_FOUND.has(error.code);
-
-const isInside = (dir: string, file: string): boolean => {
-	const rel = relative(dir, file);
-	return rel !== '' && rel !== '..' && !rel.startsWith(`..${sep}`) && !isAbsolute(rel);
-};
 
 /** 없으면 null 로 바꾼다. 읽지 못한 다른 까닭(권한 등)은 그대로 던진다 */
 const orNull = async <T>(found: Promise<T>): Promise<T | null> => {
@@ -74,7 +69,7 @@ const findIn = async (objects: string, hash: MediaHash): Promise<Found | null> =
 	const root = await orNull(realpath(objects));
 	if (root === null) return null;
 	const file = await orNull(realpath(objectFile(root, hash)));
-	if (file === null || !isInside(root, file)) return null;
+	if (file === null || !isDescendant(root, file)) return null;
 	const handle = await orNull(open(file, 'r'));
 	if (handle === null) return null;
 	try {
