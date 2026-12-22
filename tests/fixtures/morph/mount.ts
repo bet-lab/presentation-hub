@@ -35,6 +35,12 @@ export const mount: Mount = (target, input) => {
 	};
 	paint();
 	return {
+		ready: state === 'wait-ready' ? new Promise<void>((resolve, reject) => {
+			canvas.addEventListener('finish', (event) => {
+				if (event instanceof CustomEvent && event.detail === 'fail') reject(new Error('도착 준비 실패'));
+				else resolve();
+			}, { once: true });
+		}) : undefined,
 		update(next) {
 			if (state === 'reject-active' && next.phase === 'active') return Promise.reject(new Error('도착 갱신 실패'));
 			current = next;
