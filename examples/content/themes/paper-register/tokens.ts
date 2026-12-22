@@ -1,5 +1,5 @@
 // 만든 파일이다. 손으로 고치지 않는다.
-// 정본은 같은 폴더의 theme.css 이고, scripts/themes/tokens-module.ts의 생성 함수로 다시 만든다.
+// 정본은 같은 폴더의 theme.css 이고, pnpm themes:fill 이 다시 만든다.
 // 값은 테마 뿌리에 적힌 값의 var() 를 끝까지 푼 글이다. 차례는 THEME_CONTRACT 의 차례다.
 
 export const THEME_TOKENS = {
