@@ -2,7 +2,7 @@
 import { themeIssues } from '../slices/content-landing/index.server.ts';
 import { listDeckMedia } from './decks.server.ts';
 import { checkContentMedia, type ReadCheckout } from '../slices/media/index.server.ts';
-import { checkReference } from '../slices/requests/index.ts';
+import { checkReference } from '../slices/requests/index.server.ts';
 import { editTheme, readThemeFolder, readThemes, themePath, themeUsage } from '../slices/themes/index.server.ts';
 import { changeItem, checkCanvases, decodeLibraryJson, readReferences } from '../slices/references/index.server.ts';
 import {

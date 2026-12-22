@@ -3,8 +3,7 @@ import { join } from 'node:path';
 import { requestIssues, requestsFromFolder, type RequestChange, type RequestFiles } from '../slices/content-landing/index.server.ts';
 import { readDeckShape } from '../slices/deck-editing/index.server.ts';
 import { decodeLibraryJson } from '../slices/references/index.server.ts';
-import { openRequests, requestCatalog } from '../slices/requests/index.server.ts';
-import { parseRequestPath, requestPath } from '../slices/requests/index.ts';
+import { openRequests, parseRequestPath, requestCatalog, requestPath } from '../slices/requests/index.server.ts';
 import { scanCommittedScenes, scanScenes } from '../slices/scene-catalog/index.server.ts';
 import { checkLibraryMedia, readLibrary, readLibraryFolder, themeApi } from './library.server.ts';
 
