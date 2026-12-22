@@ -18,6 +18,7 @@ import {
 	ThemeOutcome,
 	type ThemeNotice
 } from './deck.model.ts';
+import { layoutReceipt, readLayoutCommand } from './free-layout.wire.ts';
 import { PreviewClose, PreviewConnect, PreviewRequest } from './preview.model.ts';
 import { createDeckPlayer, type DeckPlayer } from './deck-player.client.ts';
 import { documentEffects, type StageEffects } from './effects.client.ts';
@@ -419,6 +420,13 @@ export function createPlayer(o: PlayerOptions): Player {
 
 	const onMessage = (event: PlayerMessageEvent): void => {
 		if (event.source !== o.win.parent || event.origin !== o.win.location.origin) return;
+		if (editor) {
+			const command = readLayoutCommand(event.data);
+			if (command) {
+				if (command.document === editor && decks.layoutTool(command)) o.win.parent.postMessage(layoutReceipt(command), event.origin);
+				return;
+			}
+		}
 		const read = readHubMessage(event.data, o.win.location.href);
 		if (read instanceof PreviewConnect || read instanceof PreviewClose) {
 			connect(read);

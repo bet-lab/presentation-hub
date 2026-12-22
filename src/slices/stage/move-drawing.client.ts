@@ -114,6 +114,8 @@ export type MoveDrawing = {
 	 * 이동의 첫 프레임이고, 그리는 것은 돌려준 이동의 draw 다
 	 */
 	begin(showing: Showing, move: number, forward: boolean, frame: Frame): Move;
+	/** 편집 중인 덱에서 실제로 올린 구간만 돌려준다. */
+	placed(showing: Showing, index: number): Segment | undefined;
 	/** 올린 구간을 모두 거둔다(load 가 장면을 올린다, 닫는다) */
 	clear(): void;
 	fit(): void;
@@ -909,6 +911,10 @@ export function createMoveDrawing(o: MoveDrawingOptions): MoveDrawing {
 					trySettle(work);
 				}
 			};
+		},
+		placed: (showing, index) => {
+			const current = screen.current();
+			return current?.message === showing.message ? current.segments.get(index) : undefined;
 		},
 		clear: () => {
 			last = null;
