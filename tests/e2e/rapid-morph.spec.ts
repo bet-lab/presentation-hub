@@ -33,6 +33,11 @@ test.beforeAll(async () => {
 	}
 	await putDeck(content.root, 'single', deckJson({ id: 'single', title: '궤도', segments: [left, third] }));
 	const moving = { ...second, props: { side: 'left', state: 'motion' }, enter: { ...third.enter, kind: 'crossfade' } };
+	for (const kind of ['push', 'zoom', 'crossfade', 'morph']) {
+		const id = 'reject-active-' + kind;
+		const last = { ...third, props: { ...third.props, state: 'reject-active' }, enter: { ...third.enter, kind } };
+		await putDeck(content.root, id, deckJson({ id, title: '궤도', segments: [first, moving, last] }));
+	}
 	for (const kind of ['morph', 'crossfade']) {
 		const id = 'dwell-' + kind;
 		const last = { ...third, enter: { ...third.enter, kind } };
@@ -299,6 +304,46 @@ async function expectOnlyBoard(page: Page, right: boolean, time = '0') {
 			.filter(([inert, opacity]) => !inert || opacity !== '0')
 	)).toEqual([[false, '1']]);
 	return pixels(page);
+}
+
+for (const kind of ['push', 'zoom', 'crossfade', 'morph']) {
+	test(kind + ' 도착 갱신이 비동기로 실패하면 출발 장면과 CSS를 겹칠 때의 시각으로 복구한다', async ({ page }) => {
+		await page.goto(hub.url + '/decks/reject-active-' + kind + '/present');
+		await page.evaluate(async () => {
+			await window.__deck.ready();
+			window.__rapidTime = performance.now();
+			performance.now = () => window.__rapidTime;
+		});
+		await page.keyboard.press('ArrowRight');
+		await advance(page, 1000);
+		await page.evaluate(() => window.__deck.ready());
+		await advance(page, 5000);
+		await expectOnlyBoard(page, false, '6');
+		await page.keyboard.press('ArrowRight');
+		if (kind === 'morph') await expect(page.locator('.ph-morph')).toHaveCount(1);
+		await watchArrival(page);
+		await advance(page, 500);
+		const seconds = kind === 'morph' ? 0 : 6;
+		const expectClock = async () => {
+			await expect(page.locator('.board')).toHaveAttribute('data-time', String(seconds));
+			expect(await page.locator('.orbit').evaluate((el) => {
+				const animation = el.getAnimations()[0];
+				return [animation?.currentTime, animation?.playState];
+			})).toEqual([seconds * 1000, 'paused']);
+		};
+		await expect(page.locator('.ph-stage[inert] .board')).toHaveAttribute('data-phase', 'leaving');
+		await expectClock();
+		await advance(page, 500);
+		await expect.poll(() => page.evaluate(() => window.__rapidResult)).toMatch(/ready-failed.*third.*도착 갱신 실패/);
+		await expectClock();
+		const restored = await expectOnlyBoard(page, false, String(seconds));
+		await advance(page, 500);
+		await expectClock();
+		expect((await expectOnlyBoard(page, false, String(seconds))).equals(restored)).toBe(true);
+		await page.keyboard.press('ArrowLeft');
+		await page.evaluate(() => window.__deck.ready());
+		await expectOnlyBoard(page, false);
+	});
 }
 
 for (const id of ['single', 'skip-cut', 'skip-crossfade', 'skip-morph', 'skip-morph-success']) {
