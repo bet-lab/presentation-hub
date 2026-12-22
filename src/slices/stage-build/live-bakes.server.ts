@@ -106,7 +106,8 @@ export function createLiveBakes(o: Options) {
 		else rejected.delete(id);
 		if (!source) return;
 		// 한꺼번에 입력을 바꿀 때에도 무관한 덱은 앞 판정과 보관본의 서명을 지킨다.
-		if (paused && old && old.source.input === source.input && old.source.state === source.state) {
+		// 검증한 세대 인수도 성공한 빌드다. 자식 실패로 재시도를 기다리던 덱은 입력이 같아도 다시 굽는다.
+		if (paused && old && !old.retryOnBuild && old.source.input === source.input && old.source.state === source.state) {
 			entries.set(id, { ...old, source, stamp });
 		} else {
 			entries.set(id, { source, stamp, status: { ...checking(source.input), state: source.state } });
