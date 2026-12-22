@@ -226,6 +226,19 @@ export function createExperimentService(
 		return status(tree, report, false);
 	}
 
+	/** 브라우저와 명령 모두 같은 두 부모를 빌드 중지와 복구에 사용한다. */
+	async function catchup(tree: ManagedExperiment, commit: string, theirs: string) {
+		const site = await bindCheckout(tree);
+		return whilePaused(tree, () => startCatchup(tree, commit, theirs), {
+			root: tree.root, commit,
+			valid: async () => {
+				if ((await readHead(site)).text !== commit) return false;
+				const record = readRecord(site);
+				return record?.step === 'edit' && record.ours === commit && record.theirs === theirs;
+			}
+		});
+	}
+
 	async function apply(
 		live: WriterCheckout, command: ExperimentCommandJson, source?: SharedSource, themes?: ThemePorts
 	): Promise<Response> {
@@ -264,15 +277,7 @@ export function createExperimentService(
 		if (command.action === 'save') return reply({ state: 'updated', commit, active: false, unresolved: [] });
 		if (command.action === 'catchup') {
 			const theirs = await headOf(live);
-			const site = await bindCheckout(tree);
-			return catchupResult(await whilePaused(tree, () => startCatchup(tree, commit, theirs), {
-				root: tree.root, commit,
-				valid: async () => {
-					if ((await readHead(site)).text !== commit) return false;
-					const record = readRecord(site);
-					return record?.step === 'edit' && record.ours === commit && record.theirs === theirs;
-				}
-			}));
+			return catchupResult(await catchup(tree, commit, theirs));
 		}
 		const input = command.action === 'shot'
 			? { action: command.action, deck: command.deck, stop: command.stop }
@@ -317,6 +322,6 @@ export function createExperimentService(
 
 	return {
 		start, apply, prepareLand, media, conflict, byName: owner.byName, createShared: owner.createShared,
-		recover, pause, track, forget, close: watch.close
+		take: owner.take, catchup, whilePaused, recover, pause, track, forget, close: watch.close
 	};
 }
