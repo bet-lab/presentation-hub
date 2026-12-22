@@ -106,3 +106,15 @@ export async function listDeckMedia(o: { contentRoot: string }): Promise<DeckMed
 	}
 	return list;
 }
+
+/** 공유·동기화할 판의 덱 원문에서만 모은다. 읽지 못한 덱 때문에 매체가 빠진 채로 전송하지 않는다. */
+export function committedDeckHashes(files: readonly { path: string; bytes: Uint8Array }[]): string[] {
+	const decoder = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true });
+	const hashes = new Set<string>();
+	for (const { path, bytes } of files) {
+		const refs = readDeckMediaRefs(decoder.decode(bytes));
+		if (!refs) throw new Error(`덱의 매체 참조를 읽지 못했다. ${path}`);
+		for (const { sha256 } of refs) hashes.add(sha256);
+	}
+	return [...hashes];
+}

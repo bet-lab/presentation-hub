@@ -1,9 +1,9 @@
+import { workspaceLayout } from '../../../../slices/hub-shell/index.server.ts';
 import type { LayoutServerLoad } from './$types';
 
-// 작업 공간 화면의 틀이 쓰는 값. 허브 서버가 그 작업 공간을 열고(없으면 404) 그 작업 공간의 지금 세대에서 읽는다(첫 빌드를 기다린다).
-// 이름은 주소의 글이 아니라 허브 서버가 연 작업 공간의 이름이다
-export const load: LayoutServerLoad = ({ locals, params, url }) => {
-	// 같은 작업 공간 안에서도 장면과 덱 목록을 오갈 때 작업 공간과 그림의 세대를 다시 확인한다.
+// 참고도 작업 공간을 연 뒤에만 틀을 내보낸다. 페이지가 달라지면 세대를 새로 받는다.
+export const load: LayoutServerLoad = ({ locals, params, route, url }) => {
 	void url.pathname;
-	return locals.hub.workspaceShell(params.name);
+	const name = params.name;
+	return workspaceLayout(route.id, () => locals.hub.workspaceHome(name), () => locals.hub.workspaceShell(name));
 };

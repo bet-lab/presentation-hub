@@ -6,10 +6,11 @@
 /** 페이지 id. 사이드바의 아이콘과 페이지별 단축키 표가 이 이름으로 잇는다 */
 export class PageId {
 	declare private readonly nominal: void;
-	private constructor(readonly name: 'decks' | 'scenes') {}
+	private constructor(readonly name: 'decks' | 'scenes' | 'library') {}
 
 	static readonly DECKS = new PageId('decks');
 	static readonly SCENES = new PageId('scenes');
+	static readonly LIBRARY = new PageId('library');
 }
 
 /** 지금 경로 이름이 route 이거나 그 아래인지 */
@@ -18,19 +19,21 @@ const under = (routeId: string, route: string): boolean => routeId === route || 
 /** 라이브 화면의 경로 이름(SvelteKit 의 route id). 화면 파일이 이것을 resolve() 에 넣어 링크를 짓는다 */
 export class LiveRoute {
 	declare private readonly nominal: void;
-	private constructor(readonly id: '/(hub)/(live)/decks' | '/(hub)/(live)/scenes') {}
+	private constructor(readonly id: '/(hub)/(live)/decks' | '/(hub)/(live)/scenes' | '/(hub)/(live)/library') {}
 
 	static readonly DECKS = new LiveRoute('/(hub)/(live)/decks');
 	static readonly SCENES = new LiveRoute('/(hub)/(live)/scenes');
+	static readonly LIBRARY = new LiveRoute('/(hub)/(live)/library');
 }
 
 /** 작업 공간 화면의 경로 이름. 화면 파일이 이것과 작업 공간의 이름(매개변수 name)을 resolve() 에 넣어 링크를 짓는다 */
 export class WorkspaceRoute {
 	declare private readonly nominal: void;
-	private constructor(readonly id: '/(hub)/w/[name]/decks' | '/(hub)/w/[name]/scenes') {}
+	private constructor(readonly id: '/(hub)/w/[name]/decks' | '/(hub)/w/[name]/scenes' | '/(hub)/w/[name]/library') {}
 
 	static readonly DECKS = new WorkspaceRoute('/(hub)/w/[name]/decks');
 	static readonly SCENES = new WorkspaceRoute('/(hub)/w/[name]/scenes');
+	static readonly LIBRARY = new WorkspaceRoute('/(hub)/w/[name]/library');
 }
 
 /** 페이지의 경로 이름 둘. 라이브 화면의 것과 작업 공간 화면의 것이다 */
@@ -43,6 +46,7 @@ export class PageRoute {
 
 	static readonly DECKS = new PageRoute(LiveRoute.DECKS, WorkspaceRoute.DECKS);
 	static readonly SCENES = new PageRoute(LiveRoute.SCENES, WorkspaceRoute.SCENES);
+	static readonly LIBRARY = new PageRoute(LiveRoute.LIBRARY, WorkspaceRoute.LIBRARY);
 
 	/** 지금 경로 이름이 이 페이지(라이브나 작업 공간)이거나 그 아래인지. 경로 이름이 없으면(맞는 라우트가 없는 오류 화면) 아니다 */
 	holds(routeId: string | null): boolean {
@@ -62,8 +66,9 @@ export class HubPage {
 
 export const DECKS = new HubPage(PageId.DECKS, '덱', PageRoute.DECKS);
 export const SCENES = new HubPage(PageId.SCENES, '장면', PageRoute.SCENES);
+export const LIBRARY = new HubPage(PageId.LIBRARY, '참고', PageRoute.LIBRARY);
 
-export const PAGES: readonly HubPage[] = [DECKS, SCENES];
+export const PAGES: readonly HubPage[] = [DECKS, SCENES, LIBRARY];
 
 /** 경로 이름이 가리키는 페이지. 목록에 없으면 null 이다 */
 export const pageAt = (routeId: string | null): HubPage | null => PAGES.find((page) => page.route.holds(routeId)) ?? null;

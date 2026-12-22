@@ -40,17 +40,23 @@ const headOf = async (tree: WriterCheckout) => (await readHead(await bindCheckou
 const filesOnly = '파일 편집 권한이 없습니다. hub try로 실험을 먼저 이어받으세요.';
 const moved = '작업 사본의 커밋이 달라졌습니다. hub status로 다시 확인하세요.';
 const resolving = '따라잡기 중입니다. 충돌을 모두 확정하고 저장하거나 hub catchup --abort로 중단하세요.';
-const adding = '매체 추가가 끝나지 않았습니다. 같은 파일로 hub media add를 다시 실행하세요.';
+const adding = '진행 중인 매체 추가는 같은 파일로 hub media add를 마치세요. 참고 수집은 hub status로 중단 기록을 확인하세요.';
 const dropping = '실험을 버리던 중에 중단됐습니다. 이동 기록과 보관 상태를 먼저 확인하세요.';
 const saveFailed = '작업 사본을 저장하지 못했습니다. 변경과 인덱스를 확인하세요.';
 
-/** 소유 기록이나 훅을 확인하지 못해 시작 복구에서 빠진 경우도 빌드는 막는다. 여기서 인수·복구하지 않는다. */
-export async function guardWorkspaceBuild(name: string, root: string, pause: ExperimentPorts['builds']['pause']) {
-	const [gitDir, commonDir, branch, ...extra] = (await gitText(root, [
-		'rev-parse', '--path-format=absolute', '--absolute-git-dir', '--git-common-dir', '--abbrev-ref', 'HEAD'
+/** 쓰기 허가와 무관하게 등록된 작업 공간의 중단 표시만 읽는다. 훅 설치·인수·복구는 하지 않는다. */
+export async function inspectWorkspaceHold(name: string, root: string) {
+	const [top, gitDir, commonDir, branch, ...extra] = (await gitText(root, [
+		'rev-parse', '--path-format=absolute', '--show-toplevel', '--absolute-git-dir', '--git-common-dir', '--abbrev-ref', 'HEAD'
 	])).split('\n');
-	if (!commonDir || !branch || extra.length || dropPending({ root, gitDir, commonDir, branch }, name)) throw new Error(dropping);
-	if (mediaPending({ gitDir }) || catchupActive({ gitDir })) await pause(name);
+	if (top !== root || !gitDir || !commonDir || !branch || extra.length ||
+		dropPending({ root, gitDir, commonDir, branch }, name)) throw new Error(dropping);
+	return { gitDir, paused: mediaPending({ gitDir }) || catchupActive({ gitDir }) };
+}
+
+/** 소유 기록이나 훅을 확인하지 못해 시작 복구에서 빠진 경우도 빌드는 막는다. */
+export async function guardWorkspaceBuild(name: string, root: string, pause: ExperimentPorts['builds']['pause']) {
+	if ((await inspectWorkspaceHold(name, root)).paused) await pause(name);
 }
 
 function catchupResult({ problem, head, active, unresolved }: CatchupReport) {
@@ -130,7 +136,19 @@ export function createExperimentService(hubRoot: string, writer: WriterPorts, po
 	async function start(live: WriterCheckout) {
 		for (const tree of await owner.list(live)) {
 			try {
-				if (dropPending(live, tree.name) || mediaPending(tree) || !await recover(tree)) await track(tree);
+				if (dropPending(live, tree.name)) {
+					await pause(tree);
+					continue;
+				}
+				// 파일 사본은 작업자의 변경을 그대로 둔다. 허브가 파일을 쓰다가 끊긴 실험만 일반 복구한다.
+				if (tree.owner === 'hub' && !mediaPending(tree) && !catchupActive(tree)) {
+					const tx = await openWriteTransaction(tree);
+					if ((await tx.inspect()).problem === 'journal' && (await tx.recover()).problem !== null) {
+						await pause(tree);
+						continue;
+					}
+				}
+				if (mediaPending(tree) || !await recover(tree)) await track(tree);
 			} catch {
 				// 한 실험의 기록을 읽지 못해도 다른 실험의 자동 저장은 복원한다.
 				await pause(tree);

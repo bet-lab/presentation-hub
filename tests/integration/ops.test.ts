@@ -74,14 +74,14 @@ const serving = (httpsPort: number, target: string): unknown => ({
 });
 
 // 빈 홈과 가짜 명령으로 설치와 걷기의 쓰기 경로까지 실행한다. Serve 항목은 설치 전부터 있던 것이다.
-async function installation() {
+async function installation(curl = 'echo 200') {
 	const ts = await fakeTailscale(serving(18002, 'http://127.0.0.1:18001'));
 	const bin = dirname(ts.bin);
 	const commands = {
 		uname: 'echo Darwin',
 		plutil: 'if [ "${REJECT_PLIST-}" = 1 ]; then cat "$2" >&2; exit 1; fi',
 		launchctl: 'case "$1" in print) test -f "$HOME/running" || exit 1; echo "pid = 123" ;; bootstrap) touch "$HOME/running" ;; bootout) mv "$HOME/running" "$HOME/stopped" ;; esac',
-		curl: 'echo 200',
+		curl,
 		lsof: 'echo 123',
 		pnpm: 'test -f build/index.js'
 	};
@@ -120,6 +120,30 @@ async function installation() {
 }
 
 describe('서비스 틀과 설치 스크립트', () => {
+	it.each([
+		{ scenario: '307 뒤 최종 200', code: '200', curlStatus: 0, error: '' },
+		{ scenario: '200 헤더 뒤 전송 중단', code: '200', curlStatus: 18, error: '응답을 끝까지 받지 못했다(curl 종료 코드 18)' },
+		{ scenario: '307 뒤 응답 대기 시간 초과', code: '307', curlStatus: 28, error: '응답을 끝까지 받지 못했다(curl 종료 코드 28)' },
+		{ scenario: '최종 404', code: '404', curlStatus: 0, error: '200 으로 답하지 않는다(404)' },
+		{ scenario: '연결 오류', code: '000', curlStatus: 7, error: '응답을 끝까지 받지 못했다(curl 종료 코드 7)' }
+	])('install.sh 의 HTTPS 확인: $scenario', async ({ code, curlStatus, error }) => {
+		const url = 'https://hub.example.test:18002/';
+		const { checkout, install } = await installation(`case "$*" in
+		'-fs -o /dev/null --max-time 5 http://127.0.0.1:18001/') exit 0 ;;
+		'-sSL -o /dev/null -w %{http_code} --max-time 15 ${url}') printf '%s' '${code}'; exit ${curlStatus} ;;
+		*) printf '예상 밖의 curl 인자: %s\\n' "$*" >&2; exit 2 ;;
+		esac`);
+		const result = install(await checkout('hub'));
+		if (error === '') {
+			expect(result.status, result.stderr).toBe(0);
+			expect(result.stdout).toContain(`주소: ${url}`);
+		} else {
+			expect(result.status, result.stderr).toBe(1);
+			expect(result.stdout).not.toMatch(/^(서비스|주소): /m);
+			expect(result.stderr).toContain(`${error}: ${url}`);
+		}
+	});
+
 	it('직접 넘긴 훅 진단값은 실제 내용 서비스의 소유자 전용 plist에만 보존한다', async () => {
 		const { ts, state, plist, env, checkout, install } = await installation();
 		const root = await checkout('hub');

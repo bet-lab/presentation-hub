@@ -53,7 +53,7 @@ export type ExperimentOwner = {
 	take(live: WriterCheckout, name: string, owner?: ManagedExperiment['owner']): Promise<ManagedExperiment | WriterReadOnly>;
 	createShared(live: WriterCheckout, name: string, commit: string): Promise<ManagedExperiment>;
 	createConflict(live: WriterCheckout, commit: string): Promise<ManagedExperiment>;
-	byName(live: WriterCheckout, name: string): Promise<Lookup>;
+	byName(live: WriterCheckout, name: string, mode?: 'inspect'): Promise<Lookup>;
 	byBranch(live: WriterCheckout, branch: string): Promise<Lookup>;
 	list(live: WriterCheckout): Promise<ManagedExperiment[]>;
 };
@@ -94,6 +94,15 @@ function record(live: Checkout, name: string): string | null {
 	if (!directory(registry(live))) return null;
 	const file = regularFile(join(registry(live), name));
 	return file ? new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(file.bytes) : null;
+}
+
+/** 서버가 확인한 등록 원문을 CLI의 설치 직전에도 대조한다. */
+export function experimentRegistration(site: Checkout) {
+	const name = site.ref.slice('refs/heads/'.length);
+	if (!valid(name)) throw new Error('실험 이름을 확인하세요.');
+	const raw = record(site, name);
+	if (!raw) throw new Error('실험 소유 기록을 확인하세요.');
+	return raw;
 }
 
 /** 버리기에서 이동 전에 고정한 원문과 대조한다. 다른 실험의 등록은 지우지 않는다. */
@@ -259,7 +268,7 @@ async function unmanaged(live: Checkout, branch: string): Promise<WriterReadOnly
 export function createExperimentOwner(hubRoot: string, ports: ExperimentOwnerPorts): ExperimentOwner {
 	/** 인수를 명시하지 않으면 확인만 한다. 준비 중에는 같은 이름의 명시 요청만 준비를 이어간다. */
 	async function access(
-		target: WriterCheckout, name: string, take?: ManagedExperiment['owner'], request?: Origin
+		target: WriterCheckout, name: string, take?: ManagedExperiment['owner'], request?: Origin, mode?: 'inspect'
 	): Promise<Lookup> {
 		let problem = '라이브 워크트리의 등록을 확인할 수 없습니다.';
 		try {
@@ -327,7 +336,7 @@ export function createExperimentOwner(hubRoot: string, ports: ExperimentOwnerPor
 				if (writer.gitDir !== site.gitDir || writer.commonDir !== live.commonDir) return { message: problem };
 				return writer;
 			};
-			let tree = await authorize(fresh ? 'mark' : 'inspect');
+			let tree = await authorize(mode ?? (fresh ? 'mark' : 'inspect'));
 			if ('message' in tree) return tree;
 			const permitted = await bindWriter(tree);
 			if (take) {
@@ -409,7 +418,7 @@ export function createExperimentOwner(hubRoot: string, ports: ExperimentOwnerPor
 		createConflict: (live, commit) => writeInTurn(() => receive(live, commit, { kind: 'conflict' })),
 		take: (live, name, owner = 'files') => writeInTurn(async () =>
 			await access(live, name, owner) ?? { message: '실험을 이어받을 수 없습니다.' }),
-		byName: lookup,
+		byName: (live, name, mode) => writeInTurn(() => access(live, name, undefined, undefined, mode)),
 		byBranch: lookup,
 		list: (target) => writeInTurn(async () => {
 			const live = await bindCheckout(target);

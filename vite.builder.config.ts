@@ -36,6 +36,7 @@ export default defineConfig({
 			input: {
 				builder: 'src/apps/builder/main.ts',
 				hub: 'src/apps/cli/hub.ts',
+				ref: 'src/apps/cli/ref.ts',
 				'auto-bake': 'src/apps/cli/auto-bake.ts',
 				'check-scenes': 'src/apps/cli/check-scenes.ts',
 				'content-check': 'src/apps/cli/content-check.ts',

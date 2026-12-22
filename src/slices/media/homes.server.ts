@@ -47,9 +47,16 @@ export const derivedDir = (contentRoot: string, original: MediaHash): string => 
  * 내용 폴더의 것, 이 허브 체크아웃의 예제 내용의 것. 내용 폴더가 git 워크트리인지 읽지 못하면 던진다
  */
 export async function objectHomes(o: { contentRoot: string; hubRoot: string }, readCheckout: ReadCheckout): Promise<string[]> {
+	return (await shelfHomes(o, readCheckout)).visual;
+}
+
+/** 문서는 공용 기기에만 둔다. 그림과 영상은 작업 폴더와 예제에서도 찾는다. */
+export async function shelfHomes(o: { contentRoot: string; hubRoot: string }, readCheckout: ReadCheckout) {
 	const checkout = await readCheckout(o.contentRoot);
-	const device = checkout === null ? [] : [objectsDir(deviceMediaDir(checkout.commonDir))];
-	return [...device, objectsDir(contentMediaDir(o.contentRoot)), objectsDir(contentMediaDir(exampleContentDir(o.hubRoot)))];
+	const device = checkout === null ? null : objectsDir(deviceMediaDir(checkout.commonDir));
+	const visual = [objectsDir(contentMediaDir(o.contentRoot)), objectsDir(contentMediaDir(exampleContentDir(o.hubRoot)))];
+	if (device !== null) visual.unshift(device);
+	return { device, visual };
 }
 
 /** 매체 뿌리와 objects, 내용의 메타·관계 폴더를 보호한다. 첫 층의 링크만 따라가고 매체별 파일 목록은 읽지 않는다. */

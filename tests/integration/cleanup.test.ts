@@ -139,6 +139,21 @@ it('동기화 보고서가 없더라도 출처 커밋이 반영되기 전에는 
 	expect(await (await next.drop(request(body))).json()).toMatchObject({ state: 'preview', preview: { owner: 'files' } });
 });
 
+it('깨끗한 사본에 수집 기록만 남아도 재시작 뒤 보관과 정리, 감시를 막는다', async () => {
+	const { tree, git, start, events } = await fixture();
+	const head = await git('rev-parse', name);
+	expect((await inWriteQueue(() => saveExperiment(tree, head))).problem).toBeNull();
+	const journal = join(tree.gitDir, 'hub-collect.json');
+	await writeFile(journal, '미완');
+	const writes = start();
+	const result = await writes.drop(request({ action: 'preview', name, checkout: null }));
+	expect(await result.json()).toMatchObject({ state: 'rejected', code: 'media' });
+	expect(await writes.cleanupOnce()).toBe('skipped');
+	expect(events).toContain('pause');
+	expect(events).not.toContain('resume');
+	expect(await readFile(journal, 'utf8')).toBe('미완');
+});
+
 it('따라잡기 중인 실험은 재기동 뒤에도 감시를 멈추고 버리기와 정리를 막는다', async () => {
 	const { tree, live, git, start, events } = await fixture();
 	const tx = await openWriteTransaction(live);

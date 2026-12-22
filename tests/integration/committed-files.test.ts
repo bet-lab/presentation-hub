@@ -1,0 +1,95 @@
+/** 임시 Git의 원문을 읽는다. 같은 객체를 여러 경로에 두어도 출력에는 경로 수만큼 본문과 구분자가 붙는다. */
+import { join } from 'node:path';
+import { afterEach, expect, it, onTestFinished, vi } from 'vitest';
+import * as git from '../../src/platform/git.server.ts';
+import { bindCheckout } from '../../src/slices/content-landing/checkout.server.ts';
+import { readLibraryFiles, readTransferFiles } from '../../src/slices/content-landing/committed-files.server.ts';
+import { tempDir } from '../helpers/build.ts';
+
+afterEach(() => { vi.restoreAllMocks(); });
+
+async function fixture(format = 'sha1') {
+	const { dir, cleanup } = await tempDir('hub-committed-');
+	onTestFinished(cleanup);
+	const run = (...args: string[]) => git.gitText(dir, args);
+	await run('init', '--template=', '--initial-branch=main', '--object-format=' + format);
+	await run('commit', '--allow-empty', '-m', 'base');
+	const base = await run('rev-parse', 'HEAD');
+	const site = await bindCheckout({ root: dir, commonDir: join(dir, '.git'), branch: 'main' });
+	return {
+		site, base, run,
+		store: (input: Uint8Array) => git.gitText(dir, ['hash-object', '-w', '--stdin'], { input }),
+		async commit(files: { path: string; oid: string; mode?: string }[]) {
+			const input = files.map(({ path, oid, mode }) => (mode ?? '100644') + ' ' + oid + '\t' + path + '\0').join('');
+			await git.gitBytes(dir, ['update-index', '-z', '--index-info'], { input });
+			await run('commit', '-m', 'files');
+			return run('rev-parse', 'HEAD');
+		}
+	};
+}
+
+it('본문 합계만 64 MiB인 작은 파일들을 나눠 읽는 동안 HEAD가 옮겨도 원래 순서와 모드를 유지한다', async () => {
+	const { site, base, store, commit, run } = await fixture('sha256');
+	const blocks = [Buffer.alloc(256 * 1024, 0xff), Buffer.alloc(256 * 1024, 10)];
+	const ids = [await store(blocks[0]), await store(blocks[1])];
+	const entries = Array.from({ length: 256 }, (_, i) => ({
+		path: 'library/items/' + String(i).padStart(3, '0'), oid: ids[i % 2], mode: i % 3 ? '100644' : '100755'
+	}));
+	const head = await commit([...entries].reverse());
+	const read = git.gitBytes;
+	let calls = 0;
+	vi.spyOn(git, 'gitBytes').mockImplementation(async (root, args, options) => {
+		const result = await read(root, args, options);
+		if (args[0] === 'cat-file' && args[1] !== '-t' && ++calls === 1) {
+			await run('update-ref', 'refs/heads/main', base, head);
+		}
+		return result;
+	});
+	const files = await readLibraryFiles(site, head);
+	expect(calls).toBeGreaterThan(1);
+	expect(calls).toBeLessThan(entries.length);
+	expect(await run('rev-parse', 'HEAD')).toBe(base);
+	expect(files).toHaveLength(entries.length);
+	for (const [i, { path, mode, bytes }] of files.entries()) {
+		expect([path, mode]).toEqual([entries[i].path, entries[i].mode]);
+		expect(blocks[i % 2].equals(bytes)).toBe(true);
+	}
+});
+
+it('전송할 단일 객체는 64 MiB까지 읽고 한 바이트라도 넘으면 거절한다', async () => {
+	const { site, store, commit } = await fixture();
+	const size = 64 * 1024 * 1024;
+	const data = Buffer.alloc(size + 1);
+	data[size - 1] = 0xff;
+	const path = 'library/items/full.json';
+	const empty = await store(Buffer.alloc(0));
+	const head = await commit([
+		{ path: 'decks/a/deck.json', oid: empty },
+		{ path, oid: await store(data.subarray(0, size)) },
+		{ path: 'media/meta/z.json', oid: empty }
+	]);
+	const result = await readTransferFiles(site, head);
+	expect(result.decks[0].bytes.byteLength).toBe(0);
+	expect(result.media[0].bytes.byteLength).toBe(0);
+	expect(result.library[0].path).toBe(path);
+	expect(data.subarray(0, size).equals(result.library[0].bytes)).toBe(true);
+	const invalid = await commit([{ path, oid: await store(data) }]);
+	await expect(readLibraryFiles(site, invalid)).rejects.toThrow('지원하지 않는 파일');
+});
+
+it('객체 이름·종류·길이·내용·구분자·마지막 경계가 다르면 일부 결과도 돌려주지 않는다', async () => {
+	const { site, store, commit } = await fixture();
+	const oid = await store(Buffer.from('abc'));
+	const head = await commit([{ path: 'library/a', oid }, { path: 'library/b', oid }]);
+	const first = oid + ' blob 3\nabc\n';
+	const read = git.gitBytes;
+	let second = '';
+	vi.spyOn(git, 'gitBytes').mockImplementation((root, args, options) =>
+		args[1] === '--batch' ? Promise.resolve(Buffer.from(first + second)) : read(root, args, options));
+	for (second of [
+		'0'.repeat(oid.length) + ' blob 3\nabc\n', oid + ' tree 3\nabc\n', oid + ' blob 4\nabc\n',
+		oid + ' blob 3 extra\nabc\n', oid + ' blob 3\nabd\n', first.slice(0, -1), first + '\n', ''
+	]) {
+		await expect(readLibraryFiles(site, head)).rejects.toThrow();
+	}
+});

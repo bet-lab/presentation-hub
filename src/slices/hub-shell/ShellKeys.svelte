@@ -8,7 +8,7 @@
 	import { readKeyPress } from './key-press.wire.ts';
 	import type { HubPage } from './pages.values.ts';
 	import { shortcutFor } from './shortcut.decide.ts';
-	import { OPEN_PALETTE, OPEN_SHORTCUT_TABLE, TOGGLE_SIDEBAR, shortcutsOf } from './shortcuts.values.ts';
+	import { FIND_REFERENCE, OPEN_PALETTE, OPEN_SHORTCUT_TABLE, TOGGLE_SIDEBAR, shortcutsOf } from './shortcuts.values.ts';
 
 	let {
 		current,
@@ -25,7 +25,7 @@
 
 	const onkeydown = (event: KeyboardEvent): void => {
 		// 틀이 연 층과 시트는 모두 대화창이다. 열린 동안 한 글자 단축키는 듣지 않는다
-		const layerOpen = paletteOpen || tableOpen || document.querySelector('[role="dialog"]') !== null;
+		const layerOpen = paletteOpen || tableOpen || document.querySelector('[role="dialog"]:not([data-state="closed"])') !== null;
 		const hit = shortcutFor(readKeyPress(keyEventOf(event, layerOpen)), shortcutsOf(current));
 		if (hit === OPEN_PALETTE) {
 			event.preventDefault();
@@ -34,6 +34,9 @@
 		} else if (hit === OPEN_SHORTCUT_TABLE) {
 			event.preventDefault();
 			tableOpen = true;
+		} else if (hit === FIND_REFERENCE) {
+			event.preventDefault();
+			document.getElementById('library-search')?.focus();
 		} else if (hit === TOGGLE_SIDEBAR) {
 			event.preventDefault();
 			sidebar.toggle();

@@ -27,6 +27,14 @@ The CLI checks `--server`, then `HUB_SERVER`, then `http://127.0.0.1:3000`. Work
 5. Run `hub check` and capture the first stop with `hub shot forum 0`. The stop index starts at zero and defaults to zero. Each command saves pending changes first and works from that commit. Compare the printed commit IDs and inspect the PNG. A failed check leaves the commit intact. `hub pdf forum --out talk.pdf` builds a PDF directly from the current files. Prefix filenames starting with a dash as in `--out ./-talk.pdf`.
 6. Run `hub land` from the worktree. It saves remaining changes and checks the candidate merged with live. The candidate can fail even after a successful experiment check.
 
+## Collect and check references
+
+Follow `presentation-hub-collecting-references` to collect public sites, effects or presentation PDFs, import references from a web project with `ref:import`, or register a taste canvas with `ref:canvas`. If the connection drops, run `hub status` in the same worktree. Use the displayed `--resume` command only when the status report offers it.
+
+If unrelated edits block collection, the report gives a count and up to three paths. Leave approved files, the collection record and the index intact. Verify unfamiliar changes with their owner. Save a copy of your own edits outside the worktree and check it before restoring just those files to `HEAD`. Move your own new files outside the worktree. Record any intentional deletions before restoring the deleted files. Never reset the whole worktree. Run `hub status` again in the same worktree, finish collection and check the resulting commit and files. Reapply your edits and save them separately.
+
+After editing references, check the files and fields reported by `hub check`. If you remove a page, update members in `library/sets/` that point to it. If you remove a set, check statements scoped to it in `library/statements/`. For a taste canvas, match the piece order and image hashes in `index.html` to the item's `detail.pieces` and `media`. Keep `canvas.js` in the same folder. All original media and derivatives for the references must be available on this device.
+
 ## Add media
 
 1. In the file-editing experiment from `hub try`, confirm save and conflict status with `hub status`. Use `hub save` first to keep unrelated edits separate.
@@ -91,6 +99,6 @@ Dropping a managed experiment removes this device's worktree. Stop after `hub la
 2. Run `hub drop forum-2026 --preview` on the hub device. Inside the managed worktree you can omit the name. Check the writer, remaining changed paths, number of commits outside live and shared commit. Stop on any mismatch.
 3. **For local removal only**, run `hub drop forum-2026` and type the confirmed name. For a noninteractive run use `hub drop forum-2026 --confirm <token>` with the reviewed token. Repeat the preview if a save changes the token.
 4. **Only after separate approval to delete the shared branch**, replace step 3 with `hub drop forum-2026 --confirm <token> --delete-remote <remote-commit>`. Use the full remote commit from the preview. The command exits with code 1 even if only remote deletion failed after local archival. Remote media remain intact. Never repeat a deletion after losing the response.
-5. From outside the worktree, run `hub restore` against the same server to list archives. Use the exact `hub restore <archive-ref> <archive-commit>` from the list. Restoration never overwrites another experiment. Take over the restored copy with `hub try forum-2026` and run `hub status` in the printed folder.
+5. From outside the worktree, run `hub restore` against the same server to list archives. Use the exact `hub restore <archive-ref> <archive-commit>` from the list. Restoration never overwrites another experiment. If reference or media checks fail, the archive remains available. Restore the missing media on this device and retry with the same archive ref and commit. Take over the restored copy with `hub try forum-2026` and run `hub status` in the printed folder.
 
 Archives become eligible for automatic cleanup after 30 days. Check cleanup history in the live header for actual removal times and items on this device. For interrupted or missing archives, preserve the folder and records and contact the operator.

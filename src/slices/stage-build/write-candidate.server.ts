@@ -12,6 +12,7 @@ import type { CandidatePorts } from './ports.ts';
 export type CandidateInput = {
 	hubRoot: string; contentRoot: string; commit: string; testResources: boolean;
 	report?: (issue: string) => void;
+	reportLibrary?: (issue: string) => void;
 };
 type Step = 'checkout' | 'install' | 'build' | 'theme' | 'deck' | 'media' | 'type' | 'scene';
 type Enter = (step: Step) => void;
@@ -82,7 +83,7 @@ export async function withBuiltCandidate<T>(
 }
 
 async function inspect(
-	hubRoot: string, built: BuiltCandidate, ports: CandidatePorts, enter: Enter
+	{ hubRoot, reportLibrary }: CandidateInput, built: BuiltCandidate, ports: CandidatePorts, enter: Enter
 ): Promise<string[] | ReadonlyMap<string, string>> {
 	const { dir, contentRoot, generation, commonDir, paths } = built;
 	enter('theme');
@@ -110,7 +111,7 @@ async function inspect(
 	const config = join(dir, 'svelte.config.mjs');
 	await writeFile(config, 'export default {};\n');
 	const issues = await checkCandidateContent({ hubRoot, contentRoot }, generation, config, {
-		listScenes: ports.listScenes,
+		listScenes: ports.listScenes, reportLibrary,
 		checkMedia: (o) => ports.checkMedia(o, commonDir),
 		checkScenes: (o) => ports.checkScenes(o, commonDir)
 	}, enter);
@@ -125,7 +126,7 @@ export async function withCheckedCandidate(
 	let step: Step = 'checkout';
 	const enter: Enter = (next) => { step = next; };
 	const result = await withBuiltCandidate(pinned, ports.readCheckout, async (built) => {
-		const checked = await inspect(pinned.hubRoot, built, ports, enter).catch(() => ['내용 검사를 마치지 못했습니다.']);
+		const checked = await inspect(pinned, built, ports, enter).catch(() => ['내용 검사를 마치지 못했습니다.']);
 		if (Array.isArray(checked)) {
 			for (const issue of checked) pinned.report?.(issue);
 			return false;

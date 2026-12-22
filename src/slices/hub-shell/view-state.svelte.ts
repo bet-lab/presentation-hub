@@ -22,7 +22,8 @@ export type ViewState = {
 };
 
 /** 지금 물음. 얕은 이동 뒤에는 page.url 이 그려진 경로에 남고 목적지는 page.shallow.url 에 있다 */
-const currentQuery = (): ViewQuery => ViewQuery.of((page.shallow?.url ?? page.url).search);
+export const currentViewSearch = (): string => (page.shallow?.url ?? page.url).search;
+const currentQuery = (): ViewQuery => ViewQuery.of(currentViewSearch());
 
 /** 보기 상태를 읽고 바꾸는 함수 묶음. 읽기는 반응형이라 화면이 읽으면 주소가 바뀔 때 다시 그린다 */
 export function createViewState(go: ViewGo): ViewState {

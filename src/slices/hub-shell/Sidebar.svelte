@@ -13,6 +13,8 @@
 	import { resolve } from '$app/paths';
 	import { Kbd } from '$hub-ui/ui/kbd/index.ts';
 	import * as SidebarPart from '$hub-ui/ui/sidebar/index.ts';
+	import * as Sheet from '$hub-ui/ui/sheet/index.ts';
+	import { SIDEBAR_WIDTH_MOBILE } from '$hub-ui/ui/sidebar/constants.ts';
 	import { PAGE_ICONS } from './page-icons.svelte.ts';
 	import { DECKS, PAGES, type HubPage } from './pages.values.ts';
 	import type { ShellWorkspaceJson } from './shell-workspace.wire.ts';
@@ -68,7 +70,26 @@
 	const leave = (): void => sidebar.setOpenMobile(false);
 </script>
 
-<SidebarPart.Root collapsible="icon" bind:ref={root}>
+{#if sidebar.isMobile}
+	<!-- 받은 사이드바의 시트는 제목과 설명을 바꿀 수 없어 같은 시트에 우리 메뉴를 담는다. -->
+	<Sheet.Root bind:open={() => sidebar.openMobile, sidebar.setOpenMobile}>
+		<Sheet.Content bind:ref={root} data-sidebar="sidebar" data-slot="sidebar" data-mobile="true"
+			side="left" showCloseButton={false} class="w-(--sidebar-width) bg-sidebar p-0 text-sidebar-foreground"
+			style="--sidebar-width: {SIDEBAR_WIDTH_MOBILE};">
+			<Sheet.Header class="sr-only">
+				<Sheet.Title>사이드바</Sheet.Title>
+				<Sheet.Description>페이지 이동, 찾기와 밝기 설정</Sheet.Description>
+			</Sheet.Header>
+			<div class="flex h-full w-full flex-col">{@render menu()}</div>
+		</Sheet.Content>
+	</Sheet.Root>
+{:else}
+	<SidebarPart.Root collapsible="icon" bind:ref={root}>
+		<nav aria-label="허브" class="flex h-full w-full flex-col">{@render menu()}</nav>
+	</SidebarPart.Root>
+{/if}
+
+{#snippet menu()}
 	<SidebarPart.Header class="h-bar justify-center border-b border-sidebar-border py-0">
 		<SidebarPart.Menu>
 			<SidebarPart.MenuItem>
@@ -140,7 +161,7 @@
 	</SidebarPart.Footer>
 
 	<WidthHandle bind:width bind:resizing />
-</SidebarPart.Root>
+{/snippet}
 
 {#snippet modeLabel()}
 	<span class="dark:hidden">어둡게</span>

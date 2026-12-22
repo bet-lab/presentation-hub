@@ -18,10 +18,16 @@ const changed = () => new Error('매체를 넣던 작업 사본이나 기록이 
 /** 깨진 기록과 링크도 감시 재개·인수 등을 가로막는다. */
 export function mediaPending(tree: Admin): boolean {
 	try {
-		return !!lstatSync(journal(tree), { throwIfNoEntry: false });
+		return !!lstatSync(journal(tree), { throwIfNoEntry: false }) || collectionPending(tree);
 	} catch {
 		return true;
 	}
+}
+
+export const collectionJournal = (tree: Admin) => join(tree.gitDir, 'hub-collect.json');
+
+export function collectionPending(tree: Admin): boolean {
+	return !!lstatSync(collectionJournal(tree), { throwIfNoEntry: false });
 }
 
 export function pendingAt(site: Checkout): MediaRecord | null {
@@ -65,7 +71,7 @@ export async function setRecord(
 }
 
 /** 미리 대조할 때에는 폴더도 만들지 않는다. 링크나 중첩 저장소 너머로 나가지 않는다. */
-function destination(site: Checkout, path: string, create: boolean): string | null {
+export function destination(site: Checkout, path: string, create: boolean): string | null {
 	checkAnchor(site);
 	const parts = path.split('/');
 	const leaf = parts.pop();
