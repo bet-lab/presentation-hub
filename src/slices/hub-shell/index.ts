@@ -5,3 +5,4 @@ export type { ShellGenerationJson } from './shell-generation.wire.ts';
 export type { ShellSettingsJson } from './shell-settings.wire.ts';
 export type { ShellWorkspaceJson } from './shell-workspace.wire.ts';
 export { currentGeneration } from './first-generation.svelte.ts';
+export { default as EditorEntry } from './EditorEntry.svelte';

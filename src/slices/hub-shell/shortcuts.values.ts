@@ -94,3 +94,21 @@ const PAGE_SHORTCUTS: Record<PageId['name'], readonly Shortcut[]> = { decks: [],
 /** 그 페이지에서 듣는 단축키 전부. 페이지가 목록에 없으면 틀의 단축키뿐이다 */
 export const shortcutsOf = (page: HubPage | null): readonly Shortcut[] =>
 	page === null ? SHELL_SHORTCUTS : [...SHELL_SHORTCUTS, ...PAGE_SHORTCUTS[page.id.name]];
+
+/** 편집기 안의 입력과 끌기는 각 부품이 처리한다. 틀은 표에 키 조합을 함께 보인다. */
+export const EDIT_SHORTCUTS = [
+	['저장', 'Mod', 'S'],
+	['되돌리기', 'Mod', 'Z'],
+	['다시 실행', 'Shift', 'Mod', 'Z'],
+	['구간 복사', 'Mod', 'C'],
+	['구간 붙여넣기', 'Mod', 'V'],
+	['선택 삭제', 'Delete / Backspace'],
+	['멈춤점 추가', 'B'],
+	['구간 집기·놓기', 'Space'],
+	['집은 구간 옮기기', '↑ / ↓'],
+	['구간 한 칸 옮기기', 'Alt', '↑ / ↓'],
+	['조작 취소', 'Esc']
+].map(([label, ...keys]) => ({
+	label,
+	keys: (modifier: ModifierKeyLabel) => keys.map((key) => key === 'Mod' ? modifier.text : key)
+}));

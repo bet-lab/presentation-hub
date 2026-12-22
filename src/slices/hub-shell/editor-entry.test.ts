@@ -1,0 +1,127 @@
+import { describe, expect, it, vi } from 'vitest';
+import { leavingEditor, positionSearch, readPosition, watchEditor } from './editor-entry.client.ts';
+import { EDIT_SHORTCUTS, ModifierKeyLabel } from './shortcuts.values.ts';
+import { readPaletteCatalog } from './palette-items.wire.ts';
+
+describe('편집기 주소', () => {
+	it('선택은 두 칸을 함께 쓰고 애셋과 다른 물음을 보존하며 해시를 걷는다', () => {
+		const position = { segment: 'intro', beat: 1 };
+		const url = { search: '?asset=picture&x=a&segment=intro&beat=1&x=b', hash: '' };
+		expect(positionSearch(url, position)).toBeNull();
+		expect(positionSearch({ ...url, hash: '#old' }, position)).toBe(url.search);
+		expect(positionSearch(url, null)).toBe('?asset=picture&x=a&x=b');
+		expect(positionSearch(url, { segment: 'next', beat: 0 })).toBe('?asset=picture&x=a&segment=next&beat=0&x=b');
+		expect(readPosition(url.search)).toEqual(position);
+		expect(readPosition('?beat=2')).toBeNull();
+		for (const beat of ['', '0', 'NaN', '-1', '1.5', '1e2', '01', '9007199254740992']) {
+			expect(readPosition('?segment=one&beat=' + beat)).toEqual({ segment: 'one', beat: 0 });
+		}
+	});
+
+	it('덱·작업 공간을 바꾸는 내부 이동에서만 미저장 확인을 요청한다', () => {
+		const target = (pathname: string) => ({ url: { pathname } });
+		const from = target('/w/a/decks/demo/edit');
+		const move = { from, to: target('/w/b/decks/demo/edit'), willUnload: false };
+		expect(leavingEditor(true, move)).toBe(true);
+		expect(leavingEditor(true, { ...move, to: target('/w/a/decks/other/edit') })).toBe(true);
+		expect(leavingEditor(true, { ...move, to: from })).toBe(false);
+		expect(leavingEditor(true, { ...move, to: null, willUnload: true })).toBe(false);
+		expect(leavingEditor(false, move)).toBe(false);
+	});
+});
+
+function connection() {
+	const source = Object.assign(new EventTarget(), { readyState: 1, close: vi.fn() });
+	const browser = new EventTarget();
+	const loads: PromiseWithResolvers<void>[] = [];
+	const changed = vi.fn();
+	const failed = vi.fn();
+	let id = 'a';
+	const stop = watchEditor({
+		source, browser, changed, failed, known: () => id,
+		refresh: () => {
+			const load = Promise.withResolvers<void>();
+			loads.push(load);
+			return load.promise;
+		}
+	});
+	const send = (kind: string, data?: unknown) => source.dispatchEvent(new MessageEvent(kind, { data: JSON.stringify(data) }));
+	return {
+		source, browser, changed, failed, stop, loads, send,
+		build: (generation: string) => send('build', { ok: true, generation }),
+		async finish(n: number, generation: string) {
+			id = generation;
+			loads[n].resolve();
+			await Promise.resolve();
+		}
+	};
+}
+
+describe('현재 사본의 구독', () => {
+	it('첫 저장부터 알리고, 빌드 사이에 겹친 여러 알림은 마지막 세대를 다시 읽는다', async () => {
+		const o = connection();
+		o.send('open');
+		o.build('a');
+		o.send('build', { ok: false, generation: 'x' });
+		o.send('decks', { revision: 5 });
+		expect(o.loads).toHaveLength(0);
+		o.send('decks', { revision: 'one' });
+		expect(o.changed).toHaveBeenCalledExactlyOnceWith('decks');
+		o.build('b');
+		o.build('c');
+		o.build('a');
+		expect(o.loads).toHaveLength(1);
+		await o.finish(0, 'b');
+		expect(o.loads).toHaveLength(2);
+		await o.finish(1, 'a');
+		expect(o.loads).toHaveLength(2);
+		o.stop();
+	});
+
+	it('재연결과 기기 복귀는 모두 확인한다. 이전 덱을 닫고 도착한 알림·실패는 버린다', async () => {
+		const o = connection();
+		o.send('error');
+		o.send('open');
+		o.send('library');
+		o.browser.dispatchEvent(new Event('online'));
+		expect(o.changed.mock.calls.flat()).toEqual(['reconnected', 'library', 'library', 'reconnected', 'library']);
+		o.build('b');
+		o.build('c');
+		o.stop();
+		o.loads[0].reject(new Error('이전 화면'));
+		await Promise.resolve();
+		o.changed.mockClear();
+		o.send('decks', { revision: 'two' });
+		o.browser.dispatchEvent(new Event('online'));
+		o.send('open');
+		o.build('d');
+		expect(o.changed).not.toHaveBeenCalled();
+		expect(o.failed).not.toHaveBeenCalled();
+		expect(o.loads).toHaveLength(1);
+		expect(o.source.close).toHaveBeenCalledOnce();
+	});
+
+	it('도중에 이동이 버린 응답과 다음 알림이 있는 실패 뒤에는 다시 읽는다', async () => {
+		const o = connection();
+		o.build('b');
+		await o.finish(0, 'a');
+		o.build('c');
+		o.loads[1].reject(new Error('중단'));
+		await Promise.resolve();
+		await o.finish(2, 'c');
+		expect(o.loads).toHaveLength(3);
+		o.source.readyState = 2;
+		o.send('error');
+		expect(o.failed).toHaveBeenLastCalledWith('파일 변경 알림이 끊겼습니다.');
+		o.stop();
+	});
+});
+
+it('플랫폼과 편집 여부에 맞는 키를 표시하고 권한이 없으면 팔레트의 편집 명령을 켜지 않는다', () => {
+	const keys = (platform: string) => EDIT_SHORTCUTS.map((row) => row.keys(ModifierKeyLabel.forPlatform(platform)).join('+'));
+	expect(keys('MacIntel')).toContain('Shift+⌘+Z');
+	expect(keys('Linux')).toContain('Ctrl+S');
+	expect(readPaletteCatalog({ items: [] })?.writable).toBe(false);
+	expect(readPaletteCatalog({ items: [], writable: true })?.writable).toBe(true);
+	expect(readPaletteCatalog({ items: [], writable: 'true' })).toBeNull();
+});
