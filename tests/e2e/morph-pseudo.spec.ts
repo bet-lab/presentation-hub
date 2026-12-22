@@ -46,6 +46,14 @@ const cell = 'position:static;grid-area:1/1;';
 const columns = '.wrap { display:grid; grid-template-columns:240px 200px; left:-120px !important; width:440px !important } ' +
 	'.wrap > [data-anchor] { position:relative !important; grid-area:1/2 }';
 const second = 'grid-area:1/2/2/3;z-index:2;';
+// 스크롤 폭을 넓히는 다른 형제를 뺀다.
+const only = '.wrap > div:not([data-anchor]) { display:none } ';
+// 두 칸을 끝에 맞춰 첫 칸과 제목이 부모의 왼쪽 밖으로 240px 나가 있다. 제목의 화면 자리는 그대로다.
+const ending = only + '.wrap { display:grid; grid-template-columns:[first] 200px [second] 240px; justify-content:end; left:360px !important; width:200px !important } ' +
+	'.wrap > [data-anchor] { position:relative !important; grid-area:1/1 }';
+// 한 줄을 끝에 맞춰 제목이 부모의 왼쪽 밖으로 400px 나가 있다.
+const lined = only + '.wrap { display:flex; justify-content:flex-end; left:520px !important; width:200px !important } ' +
+	'.wrap > [data-anchor] { position:relative !important; flex:none }';
 // 제목의 바로 오른쪽에 붙은 200×90 상자다.
 const beside = 'inset:auto;left:200px;top:0;width:200px;height:90px;';
 
@@ -70,6 +78,9 @@ const cases: readonly (readonly [name: string, selector: string, rules: string, 
 	['그리드에서 아래층에 놓은 칸', '.wrap::after', cell + 'z-index:-1', 0, grid],
 	['그리드의 둘째 칸에 절대 위치로 놓은 면', '.wrap::after', second, 200, columns],
 	['둘째 칸에서 절반만 덮은 면', '.wrap::after', second + 'inset:0 auto auto 0;width:100px;height:90px', 100, columns],
+	['시작 쪽으로 넘친 칸에 절대 위치로 놓은 면', '.wrap::after', 'grid-area:1/1/2/2;z-index:2;', 200, ending],
+	['시작 쪽으로 넘친 칸을 채운 면', '.wrap::after', 'position:static;grid-area:1/1;z-index:2;', 200, ending],
+	['시작 쪽으로 넘친 줄에서 끌어온 면', '.wrap::after', 'position:relative;inset:auto;left:-200px;flex:none;width:200px;height:90px;margin-right:200px', 200, lined],
 	['오른쪽에서 왼쪽으로 쓰는 글에서 양쪽 값을 준 면', '.beside::after', 'position:relative;inset:auto;left:200px;right:200px;display:block;width:200px;height:90px', 200, '.beside { direction:rtl }'],
 	['상대 위치로 끌어온 면', '.beside::after', 'position:relative;inset:auto;left:-200px;display:block;width:200px;height:90px', 200],
 	['오른쪽을 기준으로 끌어온 면', '.beside::after', 'position:relative;inset:auto;right:100px;display:block;width:200px;height:90px', 100],

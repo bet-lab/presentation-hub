@@ -1,8 +1,12 @@
 /** 잘림과 겹침은 같은 화면 좌표에서 판정한다. 합성 그림에 붙일 때만 변형 전 앵커 좌표로 환산한다. */
 type Bounds = Pick<DOMRect, 'left' | 'right' | 'top' | 'bottom'>;
 
+// 배치는 1/64픽셀 단위라 이보다 얇게 겹친 것은 배율을 곱하며 생긴 반올림이다. 문장 속 앵커는 앞뒤 글과 맞붙어 있어 이 차이로도 겹쳐 보인다.
+const ROUNDING = 0.01;
+
 function intersects(a: Bounds, b: Bounds): boolean {
-	return a.left < b.right && a.right > b.left && a.top < b.bottom && a.bottom > b.top;
+	return Math.min(a.right, b.right) - Math.max(a.left, b.left) > ROUNDING &&
+		Math.min(a.bottom, b.bottom) - Math.max(a.top, b.top) > ROUNDING;
 }
 
 function intersect(a: Bounds, b: Bounds): Bounds {
@@ -189,6 +193,38 @@ function placedInGridArea(css: CSSStyleDeclaration, block: CSSStyleDeclaration):
 }
 
 /**
+ * 그리드와 플렉스가 한 줄로 놓은 것의 전체 길이다. 끝이나 가운데로 맞추면 넘친 만큼 시작 쪽으로도 나가는데, 그쪽은 스크롤 크기에 잡히지
+ * 않는다. 다른 배치에서는 0이다. own은 이 줄에 함께 놓이는 생성 상자의 여백까지 더한 길이다.
+ */
+function arrangedSize(base: HTMLElement, css: CSSStyleDeclaration, own: readonly [number, number]): [number, number] {
+	const px = (value: string) => parseFloat(value) || 0;
+	const padding = [px(css.paddingLeft) + px(css.paddingRight), px(css.paddingTop) + px(css.paddingBottom)] as const;
+	const total = (sizes: readonly number[], gap: string, size: number) =>
+		sizes.reduce((sum, item) => sum + item, 0) + Math.max(0, sizes.length - 1) * px(gap) * (gap.endsWith('%') ? size / 100 : 1);
+	if (/grid/.test(css.display)) {
+		// 계산된 목록에는 저절로 생긴 칸까지 픽셀로 들어 있다. 대괄호는 선의 이름이다.
+		const tracks = (list: string) => list.replace(/\[[^\]]*\]/g, ' ').split(/\s+/).map(parseFloat).filter(Number.isFinite);
+		return [
+			total(tracks(css.gridTemplateColumns), css.columnGap, base.clientWidth) + padding[0],
+			total(tracks(css.gridTemplateRows), css.rowGap, base.clientHeight) + padding[1]
+		];
+	}
+	if (!/flex/.test(css.display)) return [0, 0];
+	const row = css.flexDirection.startsWith('row');
+	const [sx, sy] = scaleOf(base);
+	const sizes = [...base.children].flatMap((child) => {
+		const item = getComputedStyle(child);
+		if (item.display === 'none' || item.position === 'absolute' || item.position === 'fixed') return [];
+		const box = child.getBoundingClientRect();
+		return row ? box.width / sx + px(item.marginLeft) + px(item.marginRight) : box.height / sy + px(item.marginTop) + px(item.marginBottom);
+	});
+	// 줄을 바꾸면 한 항목이 줄보다 길 때만 넘친다.
+	const line = (all: readonly number[]) => css.flexWrap === 'nowrap' ? all : [Math.max(...all)];
+	return row ? [total(line([...sizes, own[0]]), css.columnGap, base.clientWidth) + padding[0], 0]
+		: [0, total(line([...sizes, own[1]]), css.rowGap, base.clientHeight) + padding[1]];
+}
+
+/**
  * 상대 위치가 한 축에서 옮길 수 있는 거리의 범위다. 한쪽만 지정했으면 반대쪽은 부호를 바꾼 값이다.
  * 둘 다 지정하면 글의 방향이 하나를 고르므로 둘 다 품는다.
  */
@@ -220,14 +256,19 @@ function generatedBoxes(host: HTMLElement, css: CSSStyleDeclaration): Bounds[] {
 		const left = parseFloat(css.left) + parseFloat(css.marginLeft) + parseFloat(parent.borderLeftWidth) - base.scrollLeft;
 		const top = parseFloat(css.top) + parseFloat(css.marginTop) + parseFloat(parent.borderTopWidth) - base.scrollTop;
 		if (!sized || !Number.isFinite(left + top)) return [origin];
-		const [gridX, gridY] = placedInGridArea(css, parent) ? [base.scrollWidth, base.scrollHeight] : [0, 0];
+		const placed = placedInGridArea(css, parent);
+		const [arrangedX, arrangedY] = placed ? arrangedSize(base, parent, [0, 0]) : [0, 0];
+		const [gridX, gridY] = placed ? [Math.max(base.scrollWidth, arrangedX), Math.max(base.scrollHeight, arrangedY)] : [0, 0];
 		area = {
 			left: left - Math.max(0, gridX - base.clientWidth), top: top - Math.max(0, gridY - base.clientHeight),
 			right: left + w + gridX, bottom: top + h + gridY
 		};
 	} else {
 		const [hostWidth, hostHeight] = [origin.width / sx, origin.height / sy];
-		const [overX, overY] = sized ? [Math.max(0, w - hostWidth), Math.max(0, h - hostHeight)] : [0, 0];
+		const [arrangedX, arrangedY] = arrangedSize(base, parent, sized
+			? [w + px(css.marginLeft) + px(css.marginRight), h + px(css.marginTop) + px(css.marginBottom)] : [0, 0]);
+		const overX = Math.max(0, sized ? w - hostWidth : 0, arrangedX - base.clientWidth);
+		const overY = Math.max(0, sized ? h - hostHeight : 0, arrangedY - base.clientHeight);
 		// 상대 위치는 배치를 마친 뒤 그림만 옮긴다.
 		const relative = css.position === 'relative';
 		const [minX, maxX] = relative ? relativeShift(css.left, css.right) : [0, 0];
