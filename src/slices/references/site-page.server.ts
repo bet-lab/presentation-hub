@@ -55,7 +55,7 @@ export async function withSitePage<T>(
 			await context.route('**/*', async (route) => {
 				try {
 					requests -= 1;
-					if (requests < 0) throw new WebBodyError('웹 요청 수 한도를 넘었다.');
+					if (requests < 0) throw WebBodyError.from('requestLimit');
 					const request = route.request();
 					const url = new URL(request.url());
 					url.hash = '';

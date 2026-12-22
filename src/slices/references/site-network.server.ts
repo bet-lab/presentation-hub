@@ -87,11 +87,11 @@ function bodyDecoder(response: IncomingMessage): Transform | undefined {
 	const header = response.headers['content-encoding'];
 	const encoding = typeof header === 'string' ? header.trim().toLowerCase() : header;
 	if (encoding === undefined || encoding === 'identity') return undefined;
-	if (response.statusCode === 206) throw new WebBodyError('압축된 부분 응답은 수집할 수 없다.');
+	if (response.statusCode === 206) throw WebBodyError.from('partial');
 	if (encoding === 'gzip') return createGunzip();
 	if (encoding === 'br') return createBrotliDecompress();
 	if (encoding === 'deflate') return createInflate();
-	throw new WebBodyError('지원하지 않는 HTTP 본문 인코딩이다.');
+	throw WebBodyError.from('encoding');
 }
 
 /** Streams and validates a body, charging separate per-response and shared limits before and after decoding. */
@@ -106,16 +106,16 @@ export async function readWebBody(response: IncomingMessage, resourceLimit: numb
 			wireBytes += chunk.byteLength;
 			budget.transferred -= chunk.byteLength;
 			if (wireBytes > resourceLimit || budget.transferred < 0) {
-				done(new WebBodyError('웹 응답 전송 크기 한도를 넘었다.'));
+				done(WebBodyError.from('transferLimit'));
 			} else done(null, chunk);
 		}
 	});
 	const collect = async (chunks: AsyncIterable<unknown>) => {
 		for await (const chunk of chunks) {
-			if (!Buffer.isBuffer(chunk)) throw new WebBodyError('HTTP 응답 본문을 읽지 못했다.');
+			if (!Buffer.isBuffer(chunk)) throw WebBodyError.from('chunk');
 			decodedBytes += chunk.byteLength;
 			budget.decoded -= chunk.byteLength;
-			if (decodedBytes > resourceLimit || budget.decoded < 0) throw new WebBodyError('웹 응답 해제 크기 한도를 넘었다.');
+			if (decodedBytes > resourceLimit || budget.decoded < 0) throw WebBodyError.from('decodedLimit');
 			parts.push(chunk);
 		}
 	};
@@ -124,7 +124,7 @@ export async function readWebBody(response: IncomingMessage, resourceLimit: numb
 		else await pipeline(response, countWire, collect);
 	} catch (cause) {
 		if (cause instanceof WebBodyError) throw cause;
-		throw new WebBodyError(decoder ? 'HTTP 응답의 압축을 풀지 못했다.' : 'HTTP 응답 본문을 끝까지 읽지 못했다.', { cause });
+		throw WebBodyError.from(decoder ? 'decompression' : 'incomplete', { cause });
 	}
 	return Buffer.concat(parts, decodedBytes);
 }
