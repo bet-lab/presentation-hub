@@ -5,7 +5,8 @@ import { join, relative } from 'node:path';
 import sharp from 'sharp';
 import { expect, it } from 'vitest';
 import { readLibraryAt } from '../../src/apps/library.server.ts';
-import { listFiles } from '../helpers/build.ts';
+import { HUB, listFiles } from '../helpers/build.ts';
+import { run } from '../helpers/hub-commands.ts';
 import { collectedIds, item, referenceFixture } from '../helpers/reference-commands.ts';
 
 const about = [['독자', '학생'], ['첫 5초', '빛'], ['와우', '색']];
@@ -131,4 +132,43 @@ it('묶음과 항목을 골라 가져오고 다시 읽어도 원본과 이곳에
 	expect((await library(root)).sets).toEqual(first.sets);
 	expect(await snapshot()).toEqual(last);
 	await land();
+});
+
+it('한 항목만 다시 가져오면 중복 자리와 덱 조각의 메모·순서를 지키고 재시도는 커밋을 만들지 않는다', { timeout: 120_000 }, async () => {
+	const { dir, root, trial, command, hubCli } = await referenceFixture();
+	const { repo, state, update } = await inputs(dir);
+	const image = 'media:' + digest(await update(false));
+	const args = ['--repo', repo, '--state', state, '--set', 'sky'];
+	await command(0, 'import', ...args);
+	const [set] = (await library(root)).sets;
+	const [sun, cloud] = set.members;
+	const deck = {
+		v: 1, id: 'deck-sky', kind: 'deck', title: '쪽 비교', tags: [], media: [image],
+		collected: { at: set.created.at, how: '쪽별 비교' }, rights: { note: '직접 만듦' },
+		detail: { pages: [{ image }, { image }] }
+	};
+	await writeFile(join(root, 'library/items/deck-sky.json'), JSON.stringify(deck));
+	const members = [
+		sun, { item: deck.id, piece: 'page-2', note: '둘째 쪽' }, { ...cloud, note: '첫 비교' },
+		{ item: deck.id, piece: 'page-1', note: '첫째 쪽' }, { ...cloud, note: '다음 비교' }
+	];
+	const file = join(root, 'library/sets', set.id + '.json');
+	await writeFile(file, JSON.stringify({ ...set, members }));
+	await hubCli(root, 'save');
+	await update(true);
+	for (const slug of ['sun', 'cloud']) {
+		const selection = [...args, '--item', slug];
+		await command(0, 'import', ...selection);
+		expect((await library(root)).sets[0].members).toEqual(members);
+		expect((await item(root, slug === 'sun' ? sun.item : cloud.item)).url).toBe('https://example.org/' + slug + '/new');
+		const head = (await trial('rev-parse', 'HEAD')).trim();
+		const bytes = await readFile(file);
+		// command는 성공 시 새 커밋을 요구하므로 변경이 없는 재시도는 명령을 직접 실행한다.
+		const retry = await run('pnpm', ['--dir', HUB, 'ref:import', ...selection], root);
+		expect(retry.code, retry.output).toBe(0);
+		expect(retry.output).toContain('HEAD ' + head);
+		expect((await trial('rev-parse', 'HEAD')).trim()).toBe(head);
+		expect(await trial('status', '--porcelain')).toBe('');
+		expect(await readFile(file)).toEqual(bytes);
+	}
 });

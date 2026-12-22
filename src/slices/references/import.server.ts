@@ -67,7 +67,38 @@ function makeItem(
 	};
 }
 
-/** 항목만 골랐다면 이번에 안 고른 구성원과 메모를 보존한다. 처음 고른 순서가 원본 순서를 바꾸지 않는다. */
+/** 원본에서 한 항목은 한 구역에만 속한다. */
+function sourceMember(row: ImportedRow) {
+	const heading = row.set.sections?.[row.heading];
+	const note = heading && [heading.name, heading.note].filter(Boolean).join(' · ');
+	return { item: itemId(row), ...(note && { note }) };
+}
+
+/** --item은 원본 한 줄을 고른다. 같은 항목이 이미 여러 자리에 있으면 어느 자리의 메모인지 특정할 수 없다. */
+function partialMembers(group: ImportedRow[], index: number, previous: PriorSet['members']) {
+	const selected = sourceMember(group[index]);
+	const others = previous.filter((member) => member.item !== selected.item);
+	if (previous.length - others.length > 1) return previous;
+
+	// 각 항목의 첫 자리로 원본 순서를 맞추되, 이미 순서에 맞으면 사이에 낀 다른 자리도 옮기지 않는다.
+	const order = new Map(group.map((row, i) => [itemId(row), i]));
+	let slot = previous.findIndex((member) => member.item === selected.item);
+	if (slot < 0) slot = others.length;
+	for (const [i, member] of others.entries()) {
+		const rank = order.get(member.item);
+		if (rank === undefined) continue;
+		if (rank > index) {
+			slot = Math.min(slot, i);
+			break;
+		}
+		slot = Math.max(slot, i + 1);
+		order.delete(member.item);
+	}
+	others.splice(slot, 0, selected);
+	return others;
+}
+
+/** 묶음을 통째로 고른 때에만 지금 원본의 모든 자리로 교체한다. */
 function makeSets(rows: ImportedRow[], selection: ImportedRow[], existing: PriorSet[], at: string, partial: boolean) {
 	const chosen = new Set(selection);
 	const groups = new Map<string, ImportedRow[]>();
@@ -79,24 +110,16 @@ function makeSets(rows: ImportedRow[], selection: ImportedRow[], existing: Prior
 	}
 	const files = [];
 	for (const [id, group] of groups) {
-		if (!group.some((row) => chosen.has(row))) continue;
+		const index = group.findIndex((row) => chosen.has(row));
+		if (index < 0) continue;
 		const { set, project } = group[0];
 		const how = '웹페이지 제작 허브 ' + project + '/' + set.id;
 		const previous = existing.find((s) => s.id === id);
 		if (previous && previous.created.how !== how) throw new Error('다른 묶음을 덮어쓸 수 없습니다.');
-		const remaining = new Map(previous?.members.map((member) => [member.item, member]));
-		const members: PriorSet['members'] = [];
-		for (const row of group) {
-			const item = itemId(row);
-			const member = remaining.get(item);
-			if (chosen.has(row)) {
-				const heading = set.sections?.[row.heading];
-				const note = heading && [heading.name, heading.note].filter(Boolean).join(' · ');
-				members.push({ item, ...(note && { note }) });
-			} else if (partial && member) members.push(member);
-			remaining.delete(item);
-		}
-		if (partial) members.push(...remaining.values());
+		// 묶음 독자가 돌려준 자리도 첫 수집과 같은 열쇠 순서로 쓴다.
+		const members = partial
+			? partialMembers(group, index, previous?.members ?? []).map(({ item, piece, note }) => ({ item, piece, note }))
+			: group.map(sourceMember);
 		const value = { v: 1, id, name: set.name, about: set.about ?? [], members, created: previous?.created ?? { at, how } };
 		files.push(planned('library/sets/' + id + '.json', value, !!previous));
 	}
