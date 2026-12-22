@@ -4,6 +4,7 @@
 // 목록이 자동으로 청한 그림은 기존 감시만 쓴다. 감시가 멈췄으면 문이나 풀의 current 가 503 을 던진다.
 import { openBakeDeck, openDeckWithMedia } from '../open-deck.server.ts';
 import { libraryApi } from './library-api.server.ts';
+import { assetApi } from './asset-api.server.ts';
 import { syncPorts } from './sync-media.server.ts';
 import { runAuthoring } from './authoring.server.ts';
 import { validateWriteCandidate, withValidatedWriteCandidate } from './validate-write.server.ts';
@@ -243,6 +244,7 @@ export function compose(env: NodeJS.ProcessEnv, building = false): HubApp {
 			),
 			workspaceChanged: (name) => pool.publish(name, { event: 'decks', data: { revision: randomUUID() } })
 		},
+		assets: assetApi(hubRoot, readCheckout),
 		library: {
 			...libraryApi,
 			changed: () => notifier.publish({ event: 'library', data: {} }),
