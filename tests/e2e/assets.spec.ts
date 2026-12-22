@@ -12,6 +12,7 @@ import { setAsideExampleLibrary } from '../helpers/content-repo.ts';
 
 const saved = 'asset-rule-90';
 const title = '규칙 90의 반복무늬';
+const SAVE = 90_000;
 test.use({ actionTimeout: 20_000 });
 
 /** 링크와 미디어를 실제로 그린 화면에서 심각한 접근성 오류를 검사한다. */
@@ -26,7 +27,7 @@ async function save(page: Page, slug: string, label: string) {
 	await page.getByText('파일 이름 직접 정하기').click();
 	await page.getByRole('textbox', { name: '애셋 파일 이름' }).fill(slug);
 	const id = 'asset-' + slug;
-	const received = page.waitForResponse((r) => r.url().endsWith('/assets/' + id) && r.request().method() === 'POST', { timeout: 90_000 });
+	const received = page.waitForResponse((r) => r.url().endsWith('/assets/' + id) && r.request().method() === 'POST', { timeout: SAVE });
 	await button(page, '애셋 저장').click();
 	const response = await received;
 	expect(response.status(), await response.text()).toBe(201);
@@ -94,6 +95,18 @@ test('그림 한 장이 없어도 나머지 정보와 출처를 연다', async (
 	await button(page, '없는 그림').click();
 	await expect(page.getByRole('heading', { name: '출처와 이용 조건' })).toBeVisible();
 	await expect(button(page, '다시 보기')).toBeEnabled();
+});
+
+test('외부 변경으로 잠긴 채 연 화면은 변경을 되돌리면 새로고침 없이 다시 뽑을 수 있다', async ({ page, library }) => {
+	const outside = join(library.repo.root, 'decks/pages/deck.json');
+	const original = await readFile(outside, 'utf8');
+	const hub = await library.start();
+	await writeFile(outside, original + '\n');
+	await page.goto(hub.url + '/assets');
+	await expect(button(page, title)).toBeVisible();
+	await expect(button(page, '참고에서 뽑기')).toBeDisabled();
+	await writeFile(outside, original);
+	await expect(button(page, '참고에서 뽑기')).toBeEnabled();
 });
 
 test('그림을 뽑아 기존 덱에 넣고 새 탭과 되돌리기 뒤의 저장 파일을 대조한다', async ({ page, library, context }) => {
@@ -223,7 +236,7 @@ test('작업 공간에서 녹화·PDF·색·서체를 뽑고 라이브와 분리
 });
 
 test('입력 중 다른 탭에서 원본이 바뀌어도 이전 태그로 거절하고 확인 없이 초안을 버리지 않는다', async ({ page, library }) => {
-	test.setTimeout(90_000);
+	test.setTimeout(180_000);
 	const hub = await library.start();
 	await page.goto(hub.url + '/assets?from=' + SITE + '&kind=font');
 	const field = page.getByRole('textbox', { name: '애셋 제목' });
@@ -240,7 +253,10 @@ test('입력 중 다른 탭에서 원본이 바뀌어도 이전 태그로 거절
 	await expect(field).toHaveValue('글자');
 	const path = hub.url + '/api/library/items/' + SITE;
 	const etag = (await page.request.get(path)).headers().etag;
-	const change = await page.request.put(path, { headers: { origin: hub.url, 'if-match': etag }, data: { favorite: true } });
+	// 라이브에 저장하면 모든 장면을 다시 그려 검사한다. 화면 조작의 시한이 아니라 이 파일의 저장 시한을 쓴다.
+	const change = await page.request.put(path, {
+		headers: { origin: hub.url, 'if-match': etag }, data: { favorite: true }, timeout: SAVE
+	});
 	expect(change.status()).toBe(204);
 	const reply = page.waitForResponse((r) => r.url().includes('/api/assets/'));
 	await button(page, '애셋 저장').click();

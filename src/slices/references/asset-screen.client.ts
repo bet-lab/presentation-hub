@@ -40,7 +40,7 @@ export function assetCatalog(raw: unknown) {
 	const items = result.value;
 	const assets = items.filter((item): item is Asset => item.kind === 'asset');
 	const sources = items.filter(original).filter((item) => choices(item).available.length);
-	return { items, assets, sources, writable: files.writable, links: readLinks(raw), usage: readAssetUsage(raw) };
+	return { items, assets, sources, writable: files.writable, held: files.held, links: readLinks(raw), usage: readAssetUsage(raw) };
 }
 export type AssetCatalog = NonNullable<ReturnType<typeof assetCatalog>>;
 
