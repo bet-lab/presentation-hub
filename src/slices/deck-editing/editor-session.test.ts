@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import type { EditJson } from './edit.client.ts';
 import { bindEditorKeys } from './editor-keys.client.ts';
 import { copyText, pastedEdit } from './editor-clipboard.client.ts';
 import type { EditorPosition } from './editor.client.ts';
@@ -124,6 +125,43 @@ describe('덱 편집 탭', () => {
 		expect(t.view.deck).toEqual(original);
 		expect(t.step('redo')).toBe(true);
 		expect(t.state.save.pending).toBe(0);
+	});
+
+	it('열네 가지 확정 동작은 저장에 한 번씩 들어가고 같은 횟수만큼 되돌리면 처음 덱이다', async () => {
+		const t = tab();
+		const [scene] = generation.sceneMetas.scenes;
+		const night = { ...scene, id: 'map--night', variantOf: scene.id };
+		const sceneMetas = { scenes: [scene, night] };
+		t.responses.push(read());
+		await t.update({ generation: { ...generation, id: 'b'.repeat(16), sceneMetas }, previews: {}, library: 0 });
+		const operations: EditJson[] = [
+			{ kind: 'insert', index: 1, id: 'c', scene: 'map', seed: 7, props: { label: '순천' } },
+			{ kind: 'move', id: 'c', index: 0 },
+			{ kind: 'duplicate', clip: { deckId: 'demo', segments: [original.segments[0]] }, index: 1, ids: ['copy'], parts: [] },
+			{ kind: 'remove', id: 'copy' },
+			{ kind: 'split', id: 'a', at: 0.2, newId: 'tail' },
+			{ kind: 'unlinkPart', id: 'tail' },
+			{ kind: 'setProps', id: 'a', props: { label: '평창' } },
+			{ kind: 'swapScene', id: 'c', scene: night.id },
+			{ kind: 'setBeats', id: 'c', beats: [{ at: 0.5 }] },
+			{ kind: 'setRange', id: 'c', range: [0.1, 0.8] },
+			{ kind: 'setEnter', id: 'a', enter: { kind: 'cut' } },
+			{ kind: 'setNotes', id: 'tail', notes: '설명' },
+			{ kind: 'setFrame', id: 'tail', source: '발표 자료', pageFrame: false },
+			{ kind: 'setDeck', title: '우리 도시', canvas: { w: 1280, h: 800 } }
+		];
+		for (const [index, op] of operations.entries()) {
+			expect(t.actions.commit(op), op.kind).toBe(true);
+			expect(t.state.save.pending).toBe(index + 1);
+		}
+		expect(t.view.deck.segments.at(-1)).toEqual(original.segments[1]);
+		t.responses.push(saved('b'));
+		await t.saving.flush();
+		expect(t.requests).toHaveLength(2);
+		expect(new Headers(t.requests[1].init.headers).get('x-deck-operations')).toBe(operations.map((op) => op.kind).join(','));
+		for (const op of operations.toReversed()) expect(t.step('undo'), op.kind).toBe(true);
+		expect(t.view.deck).toStrictEqual(original);
+		expect(t.state.canUndo).toBe(false);
 	});
 
 	it('늦은 바깥 판과 충돌하면 본 선택으로만 덮어쓰고 다음 판은 다시 고른다', async () => {

@@ -65,7 +65,7 @@
 		<Resizable.PaneGroup direction="horizontal" autoSaveId="deck-editor" keyboardResizeBy={2}
 			onLayoutChange={(sizes) => { collapsed = sizes[2] === 0; }}>
 			<Resizable.Pane defaultSize={23} minSize={17} maxSize={38} class="min-w-0" order={1}>
-				<div class="scroll" data-editor-list>{@render outline()}</div>
+				<div class="scroll">{@render outline()}</div>
 			</Resizable.Pane>
 			<Resizable.Handle class={handle} aria-label="구간 목록 너비" aria-orientation="vertical" />
 			<Resizable.Pane defaultSize={49} minSize={30} class="min-w-0" order={2}>

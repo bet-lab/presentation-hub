@@ -66,7 +66,8 @@ export function openEditorTab(props: EditorProps, controls: Controls) {
 		const events = new AbortController();
 		const { signal } = events;
 		window.addEventListener('offline', () => { offline = true; }, { signal });
-		window.addEventListener('online', () => { offline = false; void session.saving.retry(); }, { signal });
+		// 셸이 online과 알림 재연결을 모두 reconnected로 전달한다.
+		window.addEventListener('online', () => { offline = false; }, { signal });
 		window.addEventListener('beforeunload', (event) => {
 			if (!dirty) return;
 			event.preventDefault();
@@ -123,7 +124,8 @@ export function openEditorTab(props: EditorProps, controls: Controls) {
 
 	// 같은 실패의 안내는 한 장만 둔다. 재시도해도 스스로 닫히지 않고 실패를 확인한 사람에게 복구를 알린다.
 	const failureText = $derived(offline ? '연결이 끊겼습니다.' : snapshot?.save.error ?? null);
-	const recovered = $derived(snapshot?.save.label === '저장됨');
+	const resolved = $derived(snapshot?.save.label === '저장됨' ? '편집 내용을 확인했습니다.' :
+		snapshot?.save.conflict != null ? '연결이 복구됐습니다. 바깥 변경을 확인해 주세요.' : null);
 	let failed = false;
 	$effect(() => {
 		const message = failureText;
@@ -139,10 +141,10 @@ export function openEditorTab(props: EditorProps, controls: Controls) {
 					}
 				}
 			});
-		} else if (failed && recovered) {
+		} else if (failed && resolved) {
 			failed = false;
 			if (untrack(() => toast.getActiveToasts().some((item) => item.id === failure))) {
-				toast.message('편집 내용을 확인했습니다.', { id: failure, action: undefined, duration: Infinity, closeButton: true });
+				toast.message(resolved, { id: failure, action: undefined, duration: Infinity, closeButton: true });
 			}
 		}
 	});
