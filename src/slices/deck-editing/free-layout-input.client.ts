@@ -7,7 +7,8 @@ type Drag = Hit & {
 	pointer: number; box: Box; x: number; y: number; width: number; height: number; previous: number | null;
 };
 type Pending = { command: LayoutCommandJson; drag: Drag; rect: Rect };
-type State = { pick: number | null; grid: boolean; rect: Rect | null };
+/** 구간이 바뀌는 중에도 pick이 어느 구간의 번호인지 함께 알린다. */
+type State = { segment: string | undefined; pick: number | null; grid: boolean; rect: Rect | null };
 let serial = 0;
 
 export function drawing(view: EditorView) {
@@ -36,13 +37,15 @@ export function bindLayoutTools(frame: HTMLIFrameElement, actions: Pick<EditorAc
 	let picture: PreviewResultJson | null = null;
 	let page: Document | null = null;
 	let pick: number | null = null;
+	/** 다시 그리는 동안 고른 상자. 새 그림이 오면 고른다. */
+	let wanted: number | null | undefined;
 	let grid = false;
 	let drag: Drag | null = null;
 	let pending: Pending | null = null;
 	let timer: ReturnType<typeof setTimeout> | undefined;
 	const visible = () => view.segment && picture ? shownBoxes(view.segment, picture.progress) : [];
 	const selected = () => visible().find(({ index }) => index === pick)?.box;
-	const show = (rect: Rect | null = null) => publish({ pick, grid, rect });
+	const show = (rect: Rect | null = null) => publish({ segment: view.segment?.id, pick, grid, rect });
 	function send(rect: Rect | null = null, clear = false) {
 		if (!picture || !page || page !== frame.contentDocument) return null;
 		const command = layoutMessage(picture, ++serial, clear ? null : pick, rect, !clear && grid);
@@ -78,10 +81,17 @@ export function bindLayoutTools(frame: HTMLIFrameElement, actions: Pick<EditorAc
 			result && picture && result.seq === picture.seq && result.document === picture.document && result.layout.batch === picture.layout.batch) return;
 		cancel();
 		if (picture) send(null, true);
-		if (different || !next.writable) pick = null;
+		if (different || !next.writable) {
+			pick = null;
+			wanted = undefined;
+		}
 		view = next;
 		picture = next.writable ? result : null;
 		page = frame.contentDocument;
+		if (wanted !== undefined && fresh()) {
+			pick = wanted;
+			wanted = undefined;
+		}
 		if (picture && !selected()) pick = null;
 		if (cover) cover.style.touchAction = picture ? 'none' : touch;
 		if (picture && (grid || pick !== null)) send();
@@ -89,9 +99,12 @@ export function bindLayoutTools(frame: HTMLIFrameElement, actions: Pick<EditorAc
 	}
 
 	function choose(index: number | null) {
+		wanted = index;
 		if (!fresh()) return;
+		wanted = undefined;
 		cancel();
 		pick = index;
+		if (!selected()) pick = null;
 		send();
 		show();
 	}

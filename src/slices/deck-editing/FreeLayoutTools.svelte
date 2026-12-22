@@ -3,12 +3,12 @@
 	import { Button } from '$hub-ui/ui/button/index.ts';
 	import { Input } from '$hub-ui/ui/input/index.ts';
 	import { Grid2x2, BringToFront, SendToBack } from '@lucide/svelte';
-	import type { EditorPart } from './editor.client.ts';
+	import type { BoxPick, EditorPart } from './editor.client.ts';
 	import { shownBoxes, type Box } from './free-layout.client.ts';
 	import { bindLayoutTools, drawing } from './free-layout-input.client.ts';
 	import type { Rect } from './free-layout.wire.ts';
 
-	let { view, actions, frame }: EditorPart & { frame: HTMLIFrameElement } = $props();
+	let { view, actions, frame, picked = $bindable() }: EditorPart & { frame: HTMLIFrameElement; picked: BoxPick | null } = $props();
 	let controls = $state.raw<ReturnType<typeof bindLayoutTools>>(null);
 	let selection = $state.raw<{ pick: number | null; rect: Rect | null; grid: boolean }>({ pick: null, rect: null, grid: false });
 	const result = $derived(drawing(view));
@@ -21,13 +21,22 @@
 	$effect(() => {
 		const element = frame;
 		const commands = actions;
-		const binding = untrack(() => bindLayoutTools(element, commands, (next) => selection = next));
+		const binding = untrack(() => bindLayoutTools(element, commands, (next) => {
+			const { segment } = next;
+			// 무대에서 고른 상자가 바뀔 때만 속성 목록에 알린다. 선택을 푼 것은 목록을 옮기지 않는다.
+			if (segment && next.pick !== null && next.pick !== selection.pick) picked = { segment, index: next.pick, by: 'stage' };
+			selection = next;
+		}));
 		controls = binding;
 		return () => binding?.dispose();
 	});
 	$effect(() => {
 		const next = view, binding = controls;
 		untrack(() => binding?.sync(next));
+	});
+	$effect(() => {
+		const next = picked, binding = controls;
+		if (next?.by === 'list' && next.segment === untrack(() => view.segment?.id)) untrack(() => binding?.choose(next.index));
 	});
 
 	function label(box: Box) {

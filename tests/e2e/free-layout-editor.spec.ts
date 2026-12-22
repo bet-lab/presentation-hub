@@ -431,6 +431,57 @@ test('무대에서 지우기 키는 고른 상자만 지우고 되돌릴 수 있
 	await expect(undo).toBeDisabled();
 });
 
+test('무대와 속성의 상자 목록은 같은 상자를 고르고 속성은 그 상자만 바꾼다', async ({ page, editor }) => {
+	const { stage, cover, select, saved, unchanged } = editor;
+	const list = page.locator('[data-field-group="list"]');
+	const order = list.getByLabel('상자 순서');
+	const angle = list.getByLabel('회전각');
+	/** 목록에는 지금 자리에 아직 나타나지 않은 상자도 있다. */
+	async function pick(index: number) {
+		await order.click();
+		await page.getByRole('listbox').getByRole('option', { name: new RegExp(`^${index + 1}\\.`) }).click();
+		await expect(order).toHaveText(new RegExp(`^${index + 1}\\.`));
+	}
+	await expect(order).toHaveText(/^1\./);
+	await tabTo(page, cover);
+	await page.keyboard.press('Enter');
+	await selection(stage);
+	await expect(order).toHaveText(/^4\./);
+	await expect(angle).toHaveValue('90');
+
+	await pick(2);
+	await expect(select).toHaveValue('2');
+	await selection(stage, 2);
+	await expect(stage.locator('[data-layout-selection]')).toHaveCount(1);
+	await expect(angle).toHaveValue('0');
+
+	// 뒤에 나타날 영상은 속성에서만 고른다. 무대에는 앞서 고른 상자의 윤곽을 남기지 않는다.
+	await pick(4);
+	await expect(select).toHaveValue('');
+	await expect(stage.locator('[data-layout-selection]')).toHaveCount(0);
+	await expect(order).toHaveText(/^5\./);
+
+	await select.selectOption('3');
+	await expect(order).toHaveText(/^4\./);
+	await expect(angle).toHaveValue('90');
+	await unchanged();
+	await list.getByLabel('가로 위치').fill('464');
+	await page.keyboard.press('Enter');
+	const right = { ...front, x: 464 };
+	await geometry(stage, right);
+	await saved(right);
+	await expect(select).toHaveValue('3');
+	await selection(stage);
+	await expect(order).toHaveText(/^4\./);
+
+	// 맨 끝 상자를 지우면 남은 끝 상자로 넘어가고 무대도 그 상자를 고른다.
+	await pick(4);
+	await list.getByRole('button', { name: '삭제' }).click();
+	await expect(order).toHaveText(/^4\./);
+	await expect(select).toHaveValue('3');
+	await selection(stage);
+});
+
 /** 실제로 선택된 매체를 읽는다. 압축을 푼 ZIP의 옆 파일은 문서의 fetch로 읽을 수 없다. */
 async function mediaRef(locator: Locator) {
 	const src = await locator.evaluate((element: HTMLImageElement | HTMLVideoElement) => element.currentSrc);

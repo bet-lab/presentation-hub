@@ -53,3 +53,6 @@ export type EditorActions = {
 };
 
 export type EditorPart = { view: EditorView; actions: EditorActions };
+
+/** 자유 배치 무대와 속성의 상자 목록이 함께 고른 상자. 다른 구간에서 고른 것은 쓰지 않는다. */
+export type BoxPick = { segment: string; index: number; by: 'stage' | 'list' };

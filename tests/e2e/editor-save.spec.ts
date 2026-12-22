@@ -283,7 +283,8 @@ test('한글 조합 중 Enter와 단축키를 눌러도 이력에 남기지 않�
 	await expect(page.getByRole('dialog')).toHaveCount(0);
 	await expect(field).toBeFocused();
 	await expect(button(page, '되돌리기')).toBeDisabled();
-	await saved(page);
+	await expect(status(page)).toHaveText('입력 중');
+	await expect(status(page)).toHaveAttribute('data-pending', '0');
 	await site.check(site.original);
 	await field.evaluate((node: HTMLInputElement, complete) => {
 		node.value = complete;
@@ -360,6 +361,40 @@ test('쓰던 구간이 바깥에서 지워지면 글을 다른 구간에 쓰지 
 	expect(await readFile(deckFile(site), 'utf8')).toBe(source(outside));
 	await lost.getByRole('button', { name: '남긴 글 지우기' }).click();
 	await expect(lost).toHaveCount(0);
+});
+
+test('쓰던 목록 항목이 바깥에서 지워지면 같은 글이던 다음 항목에도 쓰지 않는다', async ({ site, page }) => {
+	const steps = (list: string[]) => ({
+		...site.original,
+		segments: site.original.segments.map((item) => item.part === 'a' ? { ...item, props: { ...item.props, steps: list } } : item)
+	});
+	const before = steps(['같은 단계', '같은 단계', '셋째 단계', '넷째 단계']);
+	const outside = steps(['같은 단계', '셋째 단계', '넷째 단계']);
+	await writeFile(deckFile(site), source(before));
+	await commit(site, '같은 단계 둘');
+	await open(page, site, before);
+	const field = page.locator('[data-field="steps"]');
+	await field.fill('지워진 단계의 글');
+	await expect(status(page)).toHaveText('입력 중');
+	await writeFile(deckFile(site), source(outside));
+	await commit(site, '첫 단계 삭제');
+	const lost = page.locator('[data-draft-lost]');
+	await expect(lost.getByRole('textbox')).toHaveValue('지워진 단계의 글', wait);
+	await expect(field).toHaveValue('같은 단계');
+	await saved(page);
+	expect(await readFile(deckFile(site), 'utf8')).toBe(source(outside));
+});
+
+test('초점이 있던 칸이 걷히면 쓰던 글을 남기기만 하고 저장하지 않는다', async ({ site, page }) => {
+	await titles(page, site);
+	await page.getByRole('radio', { name: '노트', exact: true }).click();
+	await page.getByRole('textbox', { name: '구간 노트', exact: true }).fill('저장하지 않을 노트');
+	// 초점을 옮기지 않고 칸만 걷는다. Chromium은 요소를 뗀 뒤에 blur를 보낸다.
+	await page.getByRole('radio', { name: '덱 설정', exact: true }).evaluate((node: HTMLElement) => node.click());
+	await expect(page.locator('[data-draft-lost]').getByRole('textbox')).toHaveValue('저장하지 않을 노트');
+	const next = { ...site.original, title: '다음에 저장한 제목' };
+	await write(page, site.original, () => rename(page, next.title));
+	await site.check(next, 'setDeck');
 });
 
 test('칸을 떠나지 않은 글이 있으면 새로고침 전에 묻고, 저장 단축키는 한글 자판에서도 바로 저장한다', async ({ site, page }) => {

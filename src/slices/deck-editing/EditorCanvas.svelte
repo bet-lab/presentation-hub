@@ -2,7 +2,7 @@
 	import { untrack } from 'svelte';
 	import { Button } from '$hub-ui/ui/button/index.ts';
 	import CoveredFrame from '$hub-ui/parts/CoveredFrame.svelte';
-	import type { EditorView } from './editor.client.ts';
+	import type { BoxPick, EditorView } from './editor.client.ts';
 	import type { EditorSession } from './editor-session.client.ts';
 	import type { DeckSaveState } from './save.client.ts';
 	import EditorConflict from './EditorConflict.svelte';
@@ -10,11 +10,12 @@
 	import Timeline from './Timeline.svelte';
 	import FreeLayoutTools from './FreeLayoutTools.svelte';
 
-	let { session, view, save, offline }: {
+	let { session, view, save, offline, picked = $bindable() }: {
 		session: EditorSession;
 		view: EditorView;
 		save: DeckSaveState;
 		offline: boolean;
+		picked: BoxPick | null;
 	} = $props();
 	let frame = $state<HTMLIFrameElement | null>(null);
 	let timeline = $state<ReturnType<typeof Timeline>>();
@@ -74,7 +75,7 @@
 	{#if segment}
 		{#if frame && segment.scene === 'free-layout'}
 			<div class="border-t bg-background px-3 py-2">
-				<FreeLayoutTools {view} actions={session.actions} {frame} />
+				<FreeLayoutTools {view} actions={session.actions} {frame} bind:picked />
 			</div>
 		{/if}
 		<Timeline {view} actions={session.actions} bind:this={timeline} />

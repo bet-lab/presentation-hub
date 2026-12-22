@@ -1,5 +1,5 @@
 import { applyEdit, type EditJson } from './edit.client.ts';
-import type { EditorPart, EditorView } from './editor.client.ts';
+import type { BoxPick, EditorPart, EditorView } from './editor.client.ts';
 import type { JsonObject, JsonValue } from './format.wire.ts';
 import type { InspectorAsset, InspectorLibrary } from './inspector.wire.ts';
 import type { FieldJson } from './ports.ts';
@@ -7,7 +7,7 @@ import { isJsonObject } from './props.values.ts';
 
 export type FieldPath = (string | number)[];
 export type Option = { value: string; label: string };
-export type InspectorContext = EditorPart & { library: InspectorLibrary | null };
+export type InspectorContext = EditorPart & { library: InspectorLibrary | null; picked: BoxPick | null; pick(index: number): void };
 export type Change = (value: JsonValue, preview?: boolean) => string;
 export type MediaKind = 'image' | 'video' | 'either';
 
@@ -108,6 +108,23 @@ export function numericInput(raw: string, field: Extract<FieldJson, { kind: 'num
 
 export function fieldName(field: FieldJson): string {
 	return field.kind === 'list' ? fieldName(field.item) : field.label;
+}
+
+/**
+ * 항목에는 id가 없다. 목록의 길이나 차례가 바뀌면 같은 번호에 다른 항목이 와 있을 수 있다.
+ * 길이가 바뀌었으면 앞쪽과 그 항목이 그대로이고 뒤에서 바뀐 것이 분명할 때만 같은 항목으로 본다.
+ */
+export function sameItem(before: JsonValue[], after: JsonValue[], index: number) {
+	const text = (items: JsonValue[]) => JSON.stringify(items);
+	if (before.length === after.length) {
+		// 내용을 고치면 목록에 든 값이 달라진다. 값은 그대로인데 이 자리만 다르면 차례가 바뀐 것이다.
+		const values = (items: JsonValue[]) => text(items.map((item) => JSON.stringify(item)).sort());
+		return text([before[index]]) === text([after[index]]) || values(before) !== values(after);
+	}
+	if (text(before.slice(0, index + 1)) !== text(after.slice(0, index + 1))) return false;
+	const rest = before.slice(index + 1);
+	// 같은 값이 이어지면 그 항목과 다음 항목 중 어느 쪽을 지웠는지 구별할 수 없다.
+	return after.length > before.length || text(after.slice(after.length - rest.length)) !== text(rest);
 }
 
 const names = new Map(Object.entries({

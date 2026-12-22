@@ -23,6 +23,7 @@
 	let origin = $state('');
 	let issue = $state('');
 	let composing = false;
+	let gone = false;
 	let previewing = false;
 	const text = $derived(String(value));
 	const shown = $derived(draft ?? text);
@@ -30,7 +31,7 @@
 	const writable = $derived(part.view.writable);
 	/** 쓰는 동안 다른 곳에서 이 칸을 바꿨다. 어느 쪽을 남길지는 사람이 고른다. */
 	const moved = $derived(draft !== null && text !== origin && text !== draft);
-	const mine = () => shared || part.view.segment?.id === owner;
+	const mine = () => !gone && (shared || part.view.segment?.id === owner);
 
 	function reset() {
 		if (previewing) actions.cancel();
@@ -47,7 +48,11 @@
 	$effect(() => {
 		if (drafting && writable && !moved) untrack(() => { if (field !== document.activeElement) finish(); });
 	});
-	onDestroy(() => { if (draft && !number) actions.lost(label, draft); });
+	onDestroy(() => {
+		// Chromium은 초점이 있던 칸을 걷은 뒤에 blur를 보낸다. 남긴 글을 그때 다시 확정하지 않는다.
+		gone = true;
+		if (draft && !number) actions.lost(label, draft);
+	});
 
 	function edit(raw: string, final = false) {
 		if (composing || !mine()) return;

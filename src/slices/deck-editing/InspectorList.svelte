@@ -1,10 +1,10 @@
 <script lang="ts">
-	import type { Snippet } from 'svelte';
+	import { untrack, type Snippet } from 'svelte';
 	import { Button } from '$hub-ui/ui/button/index.ts';
 	import * as Field from '$hub-ui/ui/field/index.ts';
 	import InspectorChoice from './InspectorChoice.svelte';
 	import InspectorMedia from './InspectorMedia.svelte';
-	import { fieldName, initialValue, itemName, mediaKind, type Change, type InspectorContext } from './inspector.client.ts';
+	import { fieldName, initialValue, itemName, mediaKind, sameItem, type Change, type InspectorContext } from './inspector.client.ts';
 	import type { JsonValue } from './format.wire.ts';
 	import type { FieldJson } from './ports.ts';
 
@@ -15,7 +15,17 @@
 	const { view, actions } = $derived(context);
 	const label = $derived(fieldName(field));
 	let selected = $state(0);
-	const index = $derived(Math.min(selected, items.length - 1));
+	// 자유 배치의 상자 목록은 무대에서 고른 상자를 따라간다.
+	const boxes = $derived(view.segment?.scene === 'free-layout' && name === 'boxes');
+	const shared = $derived(boxes && context.picked?.segment === view.segment?.id ? context.picked?.index : undefined);
+	const index = $derived(Math.min(shared ?? selected, items.length - 1));
+	// 쓰던 칸이 밀려온 다음 항목을 자기 항목으로 여기지 않게 새로 만든다.
+	let last = untrack(() => ({ items, index, slot: 0 }));
+	const slot = $derived.by(() => {
+		const same = index === last.index && sameItem(last.items, items, index);
+		last = { items, index, slot: last.slot + (same ? 0 : 1) };
+		return last.slot;
+	});
 	let drag = $state<{ to: number; revision: number } | null>(null);
 	let adding = $state(false);
 	let issue = $state('');
@@ -23,13 +33,14 @@
 	const moving = $derived(drag !== null && drag.revision === view.revision && view.writable);
 	function choose(at: number) {
 		selected = Math.max(0, at);
+		if (boxes) context.pick(selected);
 		issue = '';
 		adding = false;
 		return '';
 	}
 	function write(next: JsonValue[], at: number) {
 		issue = change(next);
-		if (!issue) choose(at);
+		if (!issue) choose(Math.min(at, next.length - 1));
 		return issue;
 	}
 	function append(value: JsonValue) {
@@ -97,7 +108,7 @@
 		<InspectorMedia {context} label={label + ' 추가'} kind={mediaKind(label, name)} value="" change={append} />
 	{/if}
 	{#if index >= 0}
-		{#key index}
+		{#key slot}
 			{@render children(index)}
 		{/key}
 	{/if}
