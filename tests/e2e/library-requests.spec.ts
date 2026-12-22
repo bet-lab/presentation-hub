@@ -1,0 +1,265 @@
+/** 공개 예제의 참조 글, 요청 화면과 임시 Git에 실제로 남는 파일을 대조한다. */
+import AxeBuilder from '@axe-core/playwright';
+import { expect, type Page } from '@playwright/test';
+import { gitIn } from '../helpers/content-repo.ts';
+import { cli, restore, saveRequest } from '../helpers/library-requests.ts';
+import { button, clipboard, DECK, detail, FOURTH, judgment, SET, SITE, tabTo, test } from '../helpers/library-e2e.ts';
+import { NIGHT, PAPER, review, row, WAIT } from '../helpers/theme-e2e.ts';
+
+const ASSET = 'asset-rule-90';
+const make = '이런 장면 만들어 줘';
+const change = '이 테마 고쳐 줘';
+const theme = '/themes?theme=' + NIGHT;
+const assets = '/assets?item=' + ASSET;
+const set = '/library?set=' + SET;
+const wide = { width: 1440, height: 900 };
+test.use({ viewport: wide });
+// 참고 쓰기와 같은 실행 예산 안에서 매번 예제의 장면과 실제 저장 후보까지 검사한다.
+test.describe.configure({ timeout: 180_000 });
+if (process.env.PH_LIBRARY_REQUEST_VIDEO === '1') test.use({ video: { mode: 'on', size: wide } });
+
+/** 판정 메모와 진술을 요청 입력으로 오인하지 않는다. */
+const field = (page: Page) => page.getByRole('textbox', { name: '요청 글', exact: true });
+
+for (const colorScheme of ['light', 'dark'] as const) {
+	test.describe(colorScheme, () => {
+		test.use({ colorScheme });
+		test('참고·묶음·애셋·테마 작성기를 열어도 심각한 접근성 위반이 없다', async ({ page, library }, info) => {
+			const hub = await library.start();
+			for (const [name, path] of [['page', FOURTH], ['set', set], ['asset', assets], ['theme', theme]]) {
+				await page.goto(hub.url + path);
+				const start = button(page, path === theme ? change : make);
+				await expect(start).toBeEnabled({ timeout: WAIT });
+				await start.click();
+				await expect(field(page)).toBeFocused();
+				await expect(page.locator('html')).toHaveClass(colorScheme === 'dark' ? /\bdark\b/ : /^(?!.*\bdark\b)/);
+				await page.evaluate(async () => {
+					const finite = document.getAnimations().filter((a) => a.effect?.getComputedTiming().endTime !== Infinity);
+					await Promise.allSettled(finite.map((a) => a.finished));
+				});
+				const { violations } = await new AxeBuilder({ page }).options({ iframes: false }).analyze();
+				await info.attach('axe-' + name, { body: JSON.stringify(violations), contentType: 'application/json' });
+				expect.soft(violations.filter((v) => v.impact === 'serious' || v.impact === 'critical')
+					.map((v) => [v.id, v.nodes.map((node) => node.target)]), name).toEqual([]);
+			}
+		});
+	});
+}
+
+/** 복사한 주소가 작성기에 표시되고 화면의 대상이 될 때까지 기다린다. */
+async function address(page: Page, calls: string[], reference: string) {
+	await expect.poll(() => calls.at(-1)).toBe(reference);
+	await expect(page.getByRole('region', { name: reference + ' 요청', exact: true })).toContainText(reference);
+}
+
+test('키보드로 묶음을 복사하고 취소한 글을 되살려 한 번만 저장한다', async ({ page, library }) => {
+	const { repo } = library;
+	const before = await repo.git('rev-parse', 'HEAD');
+	const hub = await library.start();
+	const calls = await clipboard(page);
+	await page.goto(hub.url + set);
+	const start = button(page, make);
+	await expect(start).toBeEnabled({ timeout: WAIT });
+	await tabTo(page, button(page, '묶음 참조 복사'));
+	await page.keyboard.press('Enter');
+	await address(page, calls, 'set:' + SET);
+	await tabTo(page, start);
+	await page.keyboard.press('Enter');
+	await expect(field(page)).toBeFocused();
+	await page.keyboard.insertText('  ');
+	await expect(button(page, '요청 남기기')).toBeDisabled();
+	const text = '  규칙을 나란히 비교해 줘.\n두 번째 그림부터 보여 줘.';
+	await page.keyboard.insertText(text.slice(2));
+	await page.keyboard.press('Escape');
+	await expect(field(page)).toBeHidden();
+	await expect(start).toBeFocused();
+	expect(await repo.git('rev-parse', 'HEAD')).toBe(before);
+	await page.keyboard.press('Enter');
+	await expect(field(page)).toHaveValue(text);
+	const saved = await saveRequest(page, repo.root, { set: SET }, text);
+	await expect(start).toBeFocused();
+	await tabTo(page, saved.link);
+	const [other] = await Promise.all([page.waitForEvent('popup'), page.keyboard.press('Enter')]);
+	await expect(other.locator('#request-' + saved.id)).toContainText(text, { timeout: WAIT });
+	await other.close();
+});
+
+test('같은 참고의 쪽·조각·항목 전체를 구별하고 판정과 진술 초안은 그대로 둔다', async ({ page, library }) => {
+	const hub = await library.start();
+	const calls = await clipboard(page);
+	await page.goto(hub.url + FOURTH);
+	const mark = judgment(page);
+	const memo = mark.getByRole('textbox', { name: '메모' });
+	await memo.fill('그림 크기는 충분하다.');
+	await button(mark, '좋아요').click();
+	const guess = page.getByRole('article').filter({ hasText: '짐작한 취향' });
+	await button(guess, '고쳐 쓰기').click();
+	const statement = guess.getByRole('textbox', { name: '진술' });
+	await statement.fill('먼저 읽을 계열을 제목에 쓴다.');
+	const ids: string[] = [];
+	for (const [piece, copy, text] of [
+		['page-4', '쪽 참조 복사', '네 번째 쪽처럼 대비를 높여 줘.'],
+		['chart', '조각 참조 복사', '차트의 범례를 위로 올려 줘.'],
+		['', '항목 참조 복사', '전체 구성을 따라가 줘.']
+	]) {
+		if (piece === 'chart') await detail(page).getByRole('combobox', { name: '조각' }).selectOption(piece);
+		if (!piece) await detail(page).getByRole('combobox', { name: '요청 대상' }).selectOption('');
+		await button(detail(page), copy).click();
+		await address(page, calls, 'item:' + DECK + (piece ? '/' + piece : ''));
+		await button(page, make).click();
+		await expect(field(page)).toHaveValue('');
+		await field(page).fill(text);
+		const target = piece ? { item: DECK, piece } : { item: DECK };
+		const saved = await saveRequest(page, library.repo.root, target, text);
+		for (const id of ids) await expect(page.locator('#request-' + id)).toHaveCount(0);
+		ids.push(saved.id);
+		await expect(memo).toHaveValue('그림 크기는 충분하다.');
+		await expect(button(mark, '좋아요')).toHaveAttribute('aria-pressed', 'true');
+		await expect(statement).toHaveValue('먼저 읽을 계열을 제목에 쓴다.');
+	}
+});
+
+test('모바일에서 애셋 참조를 복사해 요청하고 다른 탭에서도 같은 애셋으로 바로 연다', async ({ page, library }) => {
+	await page.setViewportSize({ width: 390, height: 844 });
+	const hub = await library.start();
+	const calls = await clipboard(page);
+	await page.goto(hub.url + '/library?item=' + ASSET);
+	await button(detail(page), '항목 참조 복사').click();
+	await page.getByRole('link', { name: '애셋에서 보기' }).click();
+	await expect(page).toHaveURL(hub.url + assets);
+	await address(page, calls, 'item:' + ASSET);
+	await button(page, make).click();
+	const text = '이 무늬가 한 줄씩 자라게 해 줘.';
+	await field(page).fill(text);
+	expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+	const saved = await saveRequest(page, library.repo.root, { item: ASSET }, text);
+	const [other] = await Promise.all([page.waitForEvent('popup'), saved.link.click()]);
+	await expect(other.locator('#request-' + saved.id)).toContainText(text, { timeout: WAIT });
+	await expect(other).toHaveURL(hub.url + assets + '&request=' + saved.id);
+	await other.close();
+});
+
+test('두 탭에서 테마 요청과 CLI 답변을 새로고침 없이 읽고 다른 테마의 직접 링크는 거절한다', async ({ page, library }) => {
+	const { repo } = library;
+	const hub = await library.start();
+	const calls = await clipboard(page);
+	await page.goto(hub.url + theme);
+	await row(page, NIGHT).getByRole('button', { name: /참조 복사$/ }).click();
+	await address(page, calls, 'theme:' + NIGHT);
+	const memo = review(page, NIGHT).getByRole('textbox', { name: '메모' });
+	await memo.fill('그림자와 여백 확인');
+	await button(page, change).click();
+	const text = '표의 행간을 늘려 줘.';
+	await field(page).fill(text);
+	const saved = await saveRequest(page, repo.root, { theme: NIGHT }, text);
+	const [other] = await Promise.all([page.waitForEvent('popup'), saved.link.click()]);
+	const linked = other.locator('#request-' + saved.id);
+	await expect(linked).toContainText(text, { timeout: WAIT });
+	await button(page, change).click();
+	await field(page).fill('다음에는 표지도');
+	const before = await repo.git('rev-parse', 'HEAD');
+	const reply = '표의 줄 간격을 넓혔어요.\n두 번째 표도 확인하세요.';
+	await cli(hub.url, repo.root, 'request', 'reply', '--library', saved.id, '--reply', reply);
+	for (const request of [saved.row, linked]) {
+		await expect(request).toContainText(reply, { timeout: WAIT });
+		await expect(request).toContainText('완료');
+		await expect(request).toContainText(text);
+	}
+	expect(await repo.git('show', '-s', '--format=%P', 'HEAD')).toBe(before);
+	expect(await repo.git('status', '--porcelain')).toBe('');
+	expect((await repo.git('diff', '--name-status', 'HEAD^', 'HEAD')).trim()).toBe('M\t' + saved.file);
+	const raw = await repo.git('show', 'HEAD:' + saved.file);
+	expect(JSON.parse(raw)).toMatchObject({ id: saved.id, target: { theme: NIGHT }, text, reply, status: 'done' });
+	await test.info().attach('theme-reply', {
+		contentType: 'application/json',
+		body: JSON.stringify({ before: before.trim(), after: (await repo.git('rev-parse', 'HEAD')).trim(), raw })
+	});
+	await expect(field(page)).toHaveValue('다음에는 표지도');
+	await expect(memo).toHaveValue('그림자와 여백 확인');
+	await other.goto(hub.url + '/themes?theme=' + PAPER + '&request=' + saved.id);
+	await expect(other.getByText('이 요청은 다른 대상을 가리킵니다.')).toBeVisible({ timeout: WAIT });
+	await expect(linked).toHaveCount(0);
+	await other.close();
+});
+
+test('크기 제한으로 거절된 글은 그 쪽에만 남고 고쳐서 다시 보낼 수 있다', async ({ page, library }) => {
+	const { repo } = library;
+	const hub = await library.start();
+	const before = await repo.git('rev-parse', 'HEAD');
+	await page.goto(hub.url + FOURTH);
+	await button(page, make).click();
+	const long = '요청'.repeat(11_000);
+	await field(page).fill(long);
+	const post = page.waitForResponse((r) => r.request().method() === 'POST' && r.url() === hub.url + '/api/requests');
+	await button(page, '요청 남기기').click();
+	expect((await post).status()).toBe(413);
+	await expect(page.locator('[data-reference-request]').getByRole('alert')).toContainText('요청 본문이 너무 큽니다.');
+	await expect(field(page)).toHaveValue(long);
+	const target = detail(page).getByRole('combobox', { name: '요청 대상' });
+	await target.selectOption('chart');
+	await expect(target).toHaveValue('chart');
+	await expect(field(page)).toBeHidden();
+	await button(page, make).click();
+	await expect(field(page)).toHaveValue('');
+	await field(page).fill('이 글은 차트에만 남긴다.');
+	await target.selectOption('page-4');
+	await expect(target).toHaveValue('page-4');
+	await expect(field(page)).toBeHidden();
+	await button(page, make).click();
+	await expect(field(page)).toHaveValue(long);
+	expect(await repo.git('rev-parse', 'HEAD')).toBe(before);
+	const text = '네 번째 쪽의 제목을 줄여 줘.';
+	await field(page).fill(text);
+	await saveRequest(page, repo.root, { item: DECK, piece: 'page-4' }, text);
+	await target.selectOption('chart');
+	await expect(target).toHaveValue('chart');
+	await expect(field(page)).toBeHidden();
+	await button(page, make).click();
+	await expect(field(page)).toHaveValue('이 글은 차트에만 남긴다.');
+});
+
+test('실험과 라이브를 함께 열어도 저장이 섞이지 않고 파일 인수 뒤 403에서 글을 보존한다', async ({ page, library }) => {
+	const { repo } = library;
+	const initial = await repo.git('rev-parse', 'HEAD');
+	const hub = await library.start();
+	const work = await restore(hub.url, repo.root, 'paper');
+	const git = gitIn(work);
+	const live = await page.context().newPage();
+	const path = '/library?item=' + SITE;
+	await live.goto(hub.url + path);
+	await expect(button(live, make)).toBeEnabled({ timeout: WAIT });
+	await page.goto(hub.url + '/w/paper' + path);
+	await button(page, make).click();
+	const text = '이 사이트의 첫 장면을 실험에만 남겨 줘.';
+	await field(page).fill(text);
+	const saved = await saveRequest(page, work, { item: SITE }, text, 'paper');
+	const head = await git('rev-parse', 'HEAD');
+	await live.reload();
+	await expect(button(live, make)).toBeEnabled({ timeout: WAIT });
+	await expect(live.locator('#request-' + saved.id)).toHaveCount(0);
+	await button(page, make).click();
+	const draft = '파일 편집자가 인수하기 전에 쓴 글';
+	await field(page).fill(draft);
+	// 사용자에게 쓰기가 열려 있던 화면에서 전송할 때 편집권을 넘긴다. 실제 서버의 답은 그대로 받는다.
+	const endpoint = hub.url + '/api/w/paper/requests';
+	await page.route(endpoint, async (route) => {
+		if (route.request().method() === 'POST') await cli(hub.url, repo.root, 'try', 'paper');
+		await route.continue();
+	});
+	const post = page.waitForResponse((r) => r.url() === endpoint && r.request().method() === 'POST', { timeout: WAIT });
+	await button(page, '요청 남기기').click();
+	expect((await post).status()).toBe(403);
+	await expect(field(page)).toHaveValue(draft);
+	await expect(field(page)).not.toBeEditable();
+	await expect(button(page, '요청 남기기')).toBeDisabled();
+	await expect(button(page, '요청 다시 읽기')).toBeVisible();
+	await page.reload();
+	await expect(saved.row).toContainText(text, { timeout: WAIT });
+	await expect(button(page, make)).toBeDisabled();
+	await expect(button(live, make)).toBeEnabled();
+	expect(await git('rev-parse', 'HEAD')).toBe(head);
+	expect(await git('status', '--porcelain')).toBe('');
+	expect(await repo.git('rev-parse', 'HEAD')).toBe(initial);
+	expect(await repo.git('status', '--porcelain')).toBe('');
+	await live.close();
+});
