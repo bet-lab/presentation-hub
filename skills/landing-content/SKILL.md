@@ -32,7 +32,7 @@ The CLI checks `--server`, then `HUB_SERVER`, then `http://127.0.0.1:3000`. Work
 1. In the file-editing experiment from `hub try`, confirm save and conflict status with `hub status`. Use `hub save` first to keep unrelated edits separate.
 2. Pass one or more files to `hub media add cover.png clip.mp4`. Video requires `ffmpeg`. The local command imports originals and derivatives. The server verifies metadata and relationship files and saves them with any pending edits. Original filenames appear in the commit message.
 3. Copy the returned original `media:<sha256>` into the deck or scene preview and run `hub check`. Importing alone leaves the deck unchanged.
-4. After an interruption or lost response, check the current commit and retry `hub media add` with the same files in the same order. A different list is rejected. An unfinished import blocks autosave, takeover, catchup, sharing, landing and removal across restarts. Keep all files and records intact.
+4. After an interruption or lost response, check the current commit and retry `hub media add` with the same files in the same order. A different list is rejected. `hub status` reports an unfinished import separately from the saved state. Until it finishes, autosave, takeover, `hub deck new`, catchup, sharing, landing and removal stay blocked across restarts. Keep all files and records intact.
 
 In a manually linked worktree, run `./.hub/media-add <file>...` at the root. This standalone command writes files without using the server. Managed experiments need the server's save procedure. Never import directly into live.
 

@@ -14,6 +14,7 @@ import { publishFile, regularFile } from './worktree.server.ts';
 type Admin = { gitDir: string };
 const journal = (tree: Admin) => join(tree.gitDir, 'hub-media-add.json');
 const changed = () => new Error('매체를 넣던 작업 사본이나 기록이 달라졌습니다.');
+export const MEDIA_UNFINISHED = '매체 추가가 끝나지 않았습니다. 같은 파일로 hub media add를 다시 실행하세요.';
 
 /** 깨진 기록과 링크도 감시 재개·인수 등을 가로막는다. */
 export function mediaPending(tree: Admin): boolean {
