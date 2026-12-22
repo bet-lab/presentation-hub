@@ -2,10 +2,12 @@
 <script lang="ts">
 	import { onMount, tick, untrack, type ComponentProps } from 'svelte';
 	import { SvelteURLSearchParams } from 'svelte/reactivity';
+	import { beforeNavigate } from '$app/navigation';
 	import XIcon from '@lucide/svelte/icons/x';
 	import { Button } from '$hub-ui/ui/button/index.ts';
 	import type Library from './Library.svelte';
 	import { librarySession } from './library.svelte.ts';
+	import { watchLibrary } from './library-events.client.ts';
 	import { panelEscape } from './keyboard.client.ts';
 	import { builtGeneration } from './screen.wire.ts';
 	import { tiles, marking, type Tile } from './browser.client.ts';
@@ -16,6 +18,7 @@
 	import Filters from './Filters.svelte';
 	import Judgment from './Judgment.svelte';
 	import SaveNotice from './SaveNotice.svelte';
+	import RemovedDrafts from './RemovedDrafts.svelte';
 
 	let { query: search, move, generation, pending, readers, api, eventsUrl, refresh, GroupView, Row }: ComponentProps<typeof Library> = $props();
 	const session = untrack(() => librarySession(api, readers));
@@ -49,6 +52,21 @@
 		untrack(() => session.open(id));
 	});
 
+	// 거르개, 묶음과 조각을 고르는 동안에는 같은 화면의 편집기가 살아 있다.
+	beforeNavigate(({ from, to, willUnload, type, cancel }) => {
+		if (!willUnload && from?.url.pathname === to?.url.pathname) return;
+		if (![...session.items.values(), ...session.statements.values()].some((editor) => editor.draft)) return;
+		if (type === 'leave' || !window.confirm('이동하면 저장하지 않은 초안이 사라집니다. 저장하지 않고 이동할까요?')) cancel();
+	});
+
+	// 다른 곳에서 지운 항목은 더 이상 선택하지 않는다. 초안 자체는 복사하거나 버릴 때까지 남긴다.
+	$effect(() => {
+		const id = query.get('item');
+		if (id && data && !data.items.some((item) => item.id === id) && session.items.get(id)?.draft) {
+			untrack(() => void update({ item: null, piece: null, sheet: null, member: null }));
+		}
+	});
+
 	// 주소로 연 상세는 목록이 온 뒤에야 자리가 생긴다. 이미 복원된 위치와 입력 초점은 유지한다.
 	$effect(() => {
 		if (!linkedItem || !panel) return;
@@ -67,28 +85,22 @@
 	});
 
 	onMount(() => {
-		const events = new EventSource(eventsUrl);
-		let connected = false;
 		let greeted = false;
-		const reload = () => void session.refresh();
-		reload();
-		events.addEventListener('library', reload);
-		events.addEventListener('decks', reload);
-		events.addEventListener('open', () => {
-			if (connected) reload();
-			connected = true;
-			disconnected = false;
+		void session.refresh();
+		const stop = watchLibrary(eventsUrl, {
+			reload: () => void session.refresh(),
+			disconnected: (value) => { disconnected = value; },
+			build(raw) {
+				const latest = builtGeneration(raw);
+				if (!latest) return false;
+				latestBuild = latest;
+				if (greeted && latest === generation?.id) revision++;
+				const reload = greeted || (!pending && latest !== generation?.id);
+				greeted = true;
+				return reload;
+			}
 		});
-		events.addEventListener('error', () => { disconnected = events.readyState === EventSource.CLOSED; });
-		events.addEventListener('build', (event: MessageEvent<string>) => {
-			const latest = builtGeneration(event.data);
-			if (!latest) return;
-			latestBuild = latest;
-			if (greeted && latest === generation?.id) revision++;
-			if (greeted || (!pending && latest !== generation?.id)) reload();
-			greeted = true;
-		});
-		return () => { events.close(); session.stop(); };
+		return () => { stop(); session.stop(); };
 	});
 
 	/** 한 동작에서 연관된 선택값도 함께 지운다. */
@@ -192,11 +204,15 @@
 
 <div class="min-w-0 space-y-4 p-4 wrap-anywhere break-keep md:p-6 [&_button]:transition-none" data-library>
 	{#if session.error}
-		<p role="alert">{session.error} <Button variant="outline" onclick={() => session.refresh()}>다시 읽기</Button></p>
+		<div role="alert" class="space-y-2">
+			<p class="whitespace-pre-line">{session.error}</p>
+			<Button variant="outline" onclick={() => session.refresh()}>다시 읽기</Button>
+		</div>
 	{/if}
 	{#if disconnected}
-		<p role="alert">변경 알림이 끊겼습니다. 화면을 다시 열면 알림을 받을 수 있습니다.</p>
+		<p role="alert">변경 알림이 끊겼습니다. 초안을 유지한 채 다시 연결하고 있습니다.</p>
 	{/if}
+	{#if data}<RemovedDrafts {session} {data} />{/if}
 	{#if pending}
 		<p role="status" class="text-muted-foreground">장면을 준비하고 있습니다.</p>
 	{:else if !generation}
@@ -216,7 +232,7 @@
 						{#each visible as entry, index (entry.key)}
 							{@const item = entry.item}
 							{@const editor = session.items.get(item.id)}
-							{@const mark = marking(editor?.base?.value ?? item, editor?.draft ?? null)}
+							{@const mark = marking(editor?.base?.value ?? item, editor?.draft ?? null, editor?.remote?.value)}
 							<button type="button" data-entry={item.id} data-key={entry.member ? entry.key : undefined} tabindex={entry.key === focusKey ? 0 : -1}
 								aria-pressed={selected?.key === entry.key} onfocus={() => focused = entry.key}
 								onkeydown={(event) => navigate(event, index)} onclick={() => open(entry, true)}

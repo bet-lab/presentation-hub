@@ -17,10 +17,21 @@ export function readTag(text: string | null) {
 	return text && /^"[^"\s]+"$/.test(text) ? text : null;
 }
 
-/** 서버의 진단만 보여 주고 파싱할 수 없는 응답은 공통 안내로 바꾼다. */
+/** 긴 실패 응답은 앞 다섯 건만 보인다. 파일과 JSON 포인터는 글로만 쓰고 주소로 만들지 않는다. */
 export function errorMessage(raw: unknown, fallback: string) {
-	const parsed = v.safeParse(v.object({ message: v.string() }), raw);
-	return parsed.success && parsed.output.message.trim() ? parsed.output.message : fallback;
+	const parsed = v.safeParse(v.object({ message: v.string(), issues: v.optional(v.unknown()) }), raw);
+	if (!parsed.success || !parsed.output.message.trim()) return fallback;
+	const { message, issues } = parsed.output;
+	if (!Array.isArray(issues)) return message;
+	const lines = [message];
+	for (const entry of issues.slice(0, 5)) {
+		const issue = v.safeParse(v.object({ file: v.string(), path: v.string(), rule: v.string(), message: v.string() }), entry);
+		if (!issue.success) continue;
+		const value = issue.output;
+		lines.push(value.file + (value.path ? '#' + value.path : '') + ' [' + value.rule + '] ' + value.message);
+	}
+	if (issues.length > 5) lines.push('외 ' + (issues.length - 5) + '건');
+	return lines.join('\n');
 }
 
 /** 실패한 빌드는 이전 장면 그림을 계속 쓴다. */
