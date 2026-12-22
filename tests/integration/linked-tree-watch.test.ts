@@ -1,9 +1,9 @@
-import { mkdirSync, readdirSync, renameSync, symlinkSync, unlinkSync, watch, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readdirSync, renameSync, symlinkSync, unlinkSync, utimesSync, watch, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { expect, it, onTestFinished, vi } from 'vitest';
 import { sourceStamp } from '../../src/slices/stage-build/scene-source.server.ts';
 import { sourceChanges } from '../../src/slices/stage-build/source-check.server.ts';
-import { watchTree, type WatchMode } from '../../src/slices/stage-build/tree-watch.server.ts';
+import { DEFAULT_WATCH_MODE, watchTree, type WatchMode } from '../../src/slices/stage-build/tree-watch.server.ts';
 import { tempDir } from '../helpers/build.ts';
 
 vi.mock('node:fs', async (importOriginal) => {
@@ -13,6 +13,7 @@ vi.mock('node:fs', async (importOriginal) => {
 
 const file = 'one/label.ts';
 const modulePath = 'scenes/' + file;
+const common = 'content/themes/common.css';
 const wait = { timeout: 5000 };
 
 it.each(['ENOENT', 'ENOTDIR'])('게시 전 대조 중 폴더가 사라져도 그 아래 원본만 변경으로 센다 (%s)', async (code) => {
@@ -61,6 +62,10 @@ async function fixture(mode: WatchMode, linked = true, beforeWatch?: (path: (nam
 	put('content/themes/_base/theme.css');
 	link('content/themes/_base', 'content/themes/ink');
 	beforeWatch?.(path);
+	// 감시 직후 같은 크기로 덮어쓰는 원본은 생성과 저장이 같은 시각 눈금에 들어가도 mtime으로 구별한다.
+	for (const name of ['first/' + file, common]) {
+		if (existsSync(path(name))) utimesSync(path(name), 1, 1);
+	}
 	const changes: (string | null)[] = [];
 	const errors: unknown[] = [];
 	const tree = watchTree(path('content'), 'content', mode, (name) => changes.push(name), (error) => errors.push(error));
@@ -88,15 +93,20 @@ it('훑기는 같은 뿌리의 새 장면은 그 이름으로, 뿌리 자체의 
 });
 
 it.each(['native', 'poll'] as const)('%s 장면 뿌리 링크의 대상 저장·교체·삭제·복구와 같은 이름의 링크 교체를 따라간다', async (mode) => {
-	const { path, put, observe, link, errors } = await fixture(mode);
+	// Linux의 Node 재귀 감시는 원자 교체 뒤에도 이전 inode를 감시한다. 이 감시를 강제한 경우에만
+	// 이웃 파일로 삭제·복구를 확인한다. 각 기기의 기본 감시에서는 같은 파일에 네 동작을 이어 간다.
+	const removed = mode === 'native' && DEFAULT_WATCH_MODE === 'poll' ? 'one/sibling.ts' : file;
+	const { path, put, observe, link, errors } = await fixture(mode, true, (at) => {
+		if (removed !== file) writeFileSync(at('first/' + removed), 'before');
+	});
 	const target = 'first/' + file;
 	await observe(modulePath, () => put(target, 'edited'));
 	await observe(modulePath, () => {
 		put('new', 'atomic');
 		renameSync(path('new'), path(target));
 	});
-	await observe(modulePath, () => unlinkSync(path(target)));
-	await observe(modulePath, () => put(target, 'restored'));
+	await observe('scenes/' + removed, () => unlinkSync(path('first/' + removed)));
+	await observe('scenes/' + removed, () => put('first/' + removed, 'restored'));
 	await observe('scenes', () => renameSync(path('first'), path('away')));
 	await observe('scenes', () => renameSync(path('away'), path('first')));
 	await observe(modulePath, () => put(target, 'again'));
@@ -240,7 +250,6 @@ it.each(['native', 'poll'] as const)('%s 같은 테마 뿌리의 폴더와 파�
 	expect(errors).toEqual([]);
 });
 
-const common = 'content/themes/common.css';
 it.each(['native', 'poll'] as const)('%s 바깥에서 장면·테마 폴더 링크만 교체해도 원래의 이름으로 알린다', async (mode) => {
 	const { path, observe, errors } = await fixture(mode, false, (at) => {
 		for (const area of ['themes', 'scenes']) {

@@ -54,8 +54,10 @@ export const hubRootFrom = (file: string): string => {
 
 const isMissing = (error: unknown): boolean => error instanceof Error && 'code' in error && error.code === 'ENOENT';
 
-// 캐시와 데이터 폴더는 처음엔 없을 수 있다. 없는 경로(ENOENT)만 가장 가까운 조상의 실제 경로에 잇는다.
-const realPathLoose = (path: string, kind: '캐시' | '데이터'): string => {
+type DirectoryKind = '캐시' | '데이터';
+
+// 캐시와 데이터 폴더는 처음엔 없을 수 있다. 실행 폴더는 이미 있는 폴더여야 한다.
+const realDirectory = (path: string, kind: DirectoryKind, allowMissing: boolean): string => {
 	const rest: string[] = [];
 	let current = path;
 	for (;;) {
@@ -67,7 +69,7 @@ const realPathLoose = (path: string, kind: '캐시' | '데이터'): string => {
 		} catch (error) {
 			const parent = dirname(current);
 			// 끊긴 링크나 사라진 폴더를 거친 ..는 새로 만들 수 있는 꼬리가 아니다.
-			if (!isMissing(error) || parent === current || basename(current) === '..' || lstatSync(current, { throwIfNoEntry: false })) {
+			if (!allowMissing || !isMissing(error) || parent === current || basename(current) === '..' || lstatSync(current, { throwIfNoEntry: false })) {
 				throw new Error(`${kind} 경로를 풀지 못했다: ${current}`, { cause: error });
 			}
 			rest.push(basename(current));
@@ -97,39 +99,44 @@ const userCacheHome = (env: NodeJS.ProcessEnv): string => {
 	return env.XDG_CACHE_HOME !== undefined && env.XDG_CACHE_HOME !== '' ? env.XDG_CACHE_HOME : join(homedir(), '.cache');
 };
 
-function configuredDirPath(given: string, cwd: string): string {
-	// resolve로 링크 뒤의 ..를 접으면 실제 대상도, 보호해야 할 중간 경로도 달라진다.
-	const path = isAbsolute(given) ? given : cwd + sep + given;
-	return path.split(sep).includes('..') ? path : resolve(path);
+const withSeparator = (dir: string) => dir.endsWith(sep) ? dir : dir + sep;
+
+function configuredDirPath(given: string, cwd: string, kind: DirectoryKind): string {
+	const prefix = withSeparator(cwd);
+	const path = isAbsolute(given) ? given : prefix + given;
+	if (!path.split(sep).includes('..')) return resolve(path);
+	if (!path.startsWith(prefix)) return path;
+
+	// 허브나 내용 폴더에서 실행한 ../cache와 <cwd>/../cache는 모두 그 밖이다.
+	// 첫 이름 뒤의 ..까지 접으면 링크의 실제 대상과 보호해야 할 중간 경로가 사라진다.
+	const parts = path.slice(prefix.length).split(sep);
+	let first = 0;
+	while (parts[first] === '' || parts[first] === '.' || parts[first] === '..') first++;
+	const head = parts.slice(0, first);
+	if (!head.includes('..')) return path;
+	const base = join(realDirectory(cwd, kind, false), head.join(sep));
+	const tail = parts.slice(first);
+	return tail.includes('..') ? withSeparator(base) + tail.join(sep) : join(base, tail.join(sep));
 }
 
 /** 링크를 풀기 전의 지정 경로. 굽기는 중간 링크까지 검사해야 하므로 이 경로부터 쓴다. */
 export const cacheDirPath = (env: NodeJS.ProcessEnv, cwd: string): string => {
 	const given = env.HUB_CACHE_DIR;
-	return given ? configuredDirPath(given, cwd) : join(userCacheHome(env), 'presentation-hub');
+	return given ? configuredDirPath(given, cwd, '캐시') : join(userCacheHome(env), 'presentation-hub');
 };
 
 /** 허브의 캐시 폴더. HUB_CACHE_DIR 가 없으면 사용자 캐시 폴더 아래 presentation-hub/ 다. 상대 경로는 cwd 기준으로 푼다 */
-export const resolveCacheDir = (env: NodeJS.ProcessEnv, cwd: string): string => realPathLoose(cacheDirPath(env, cwd), '캐시');
+export const resolveCacheDir = (env: NodeJS.ProcessEnv, cwd: string): string => realDirectory(cacheDirPath(env, cwd), '캐시', true);
 
 /** 지정한 데이터 경로가 지금 가리키는 실제 폴더. 아직 만들지 않은 꼬리도 포함한다. */
-export const resolveDataDir = (path: string): string => realPathLoose(path, '데이터');
+export const resolveDataDir = (path: string): string => realDirectory(path, '데이터', true);
 
 /** 허브와 내용의 실제 경로 쌍마다 별도 데이터를 둔다. 지정 경로의 링크는 출력 보호 검사에서 푼다. */
 export function dataDirPath(
 	env: NodeJS.ProcessEnv, roots: Pick<HubSettings, 'hubRoot' | 'contentRoot'>, cwd = process.cwd()
 ): string {
 	const given = env.HUB_DATA_DIR;
-	if (given) {
-		if (isAbsolute(given)) return configuredDirPath(given, cwd);
-		// 허브에서 실행한 ../data는 허브 밖이다. 첫 이름 앞의 ..만 실행 폴더에 적용한다.
-		const parts = given.split(sep);
-		let base = cwd;
-		while (parts[0] === '' || parts[0] === '.' || parts[0] === '..') {
-			if (parts.shift() === '..') base = dirname(resolveDataDir(base));
-		}
-		return configuredDirPath(parts.join(sep), base);
-	}
+	if (given) return configuredDirPath(given, cwd, '데이터');
 	const instance = createHash('sha256').update(JSON.stringify([roots.hubRoot, roots.contentRoot])).digest('hex');
 	if (process.platform === 'darwin') return join(homedir(), 'Library', 'Application Support', HUB_PACKAGE, 'instances', instance);
 	if (process.platform === 'win32') {

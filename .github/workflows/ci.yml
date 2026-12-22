@@ -32,10 +32,12 @@ jobs:
       - run: pnpm build
       - run: pnpm test:integration
 
-  e2e-chrome:
+  e2e-chrome-1:
     runs-on: ubuntu-26.04
     timeout-minutes: 20
-    steps:
+    env:
+      CHROME_SHARD: '1'
+    steps: &chrome-steps
       - uses: actions/checkout@v7
       - uses: pnpm/action-setup@v6
       - uses: actions/setup-node@v7
@@ -47,22 +49,66 @@ jobs:
       - run: pnpm install --frozen-lockfile
       - run: pnpm exec playwright install --with-deps chrome
       - run: pnpm build
-      - run: pnpm test:e2e --project=chrome --grep-invert @observe
+      - name: Verify and run Chrome shard
+        id: chrome
+        shell: bash
+        env:
+          LIST_DIR: ${{ runner.temp }}/chrome-lists
+        run: |
+          chrome=(pnpm test:e2e --project=chrome --workers=1 --grep-invert @observe)
+          mkdir -p "$LIST_DIR"
+          list() {
+            local report=$1
+            shift
+            PLAYWRIGHT_JSON_OUTPUT_FILE="$LIST_DIR/$report.json" "${chrome[@]}" "$@" --list --reporter=json
+          }
+          list "$CHROME_SHARD" --shard="$CHROME_SHARD/2"
+          if [[ "$CHROME_SHARD" == 1 ]]; then
+            list full
+            list 2 --shard=2/2
+            node .github/scripts/check-chrome-shards.mjs "$LIST_DIR/1.json" "$LIST_DIR/full.json" "$LIST_DIR/2.json"
+          else
+            node .github/scripts/check-chrome-shards.mjs "$LIST_DIR/2.json"
+          fi
+          "${chrome[@]}" --shard="$CHROME_SHARD/2"
       - run: pnpm check:scenes
-      # 감시 반영에 걸린 시간(기록만 하고 막지 않는다)
+        if: env.CHROME_SHARD == '1'
+      # 시간은 기록만 하고 보고서 파일의 존재는 검사한다.
       - uses: actions/upload-artifact@v7
-        if: always()
+        if: always() && steps.chrome.outputs.watch_latency == 'true'
         with:
           name: watch-latency-chrome
           path: reports/watch-latency.json
           if-no-files-found: error
       - uses: actions/upload-artifact@v7
-        if: failure()
+        if: failure() || cancelled()
         with:
-          name: playwright-chrome
+          name: playwright-chrome-${{ env.CHROME_SHARD }}
           path: |
             playwright-report/
             test-results/
+            ${{ runner.temp }}/chrome-lists/
+
+  e2e-chrome-2:
+    runs-on: ubuntu-26.04
+    timeout-minutes: 20
+    env:
+      CHROME_SHARD: '2'
+    steps: *chrome-steps
+
+  e2e-chrome:
+    needs: [e2e-chrome-1, e2e-chrome-2]
+    if: always()
+    runs-on: ubuntu-26.04
+    timeout-minutes: 20
+    steps:
+      - name: Require both Chrome shards
+        env:
+          SHARD_ONE: ${{ needs.e2e-chrome-1.result }}
+          SHARD_TWO: ${{ needs.e2e-chrome-2.result }}
+        run: |
+          printf 'Chrome shard 1: %s\nChrome shard 2: %s\n' "$SHARD_ONE" "$SHARD_TWO"
+          test "$SHARD_ONE" = success && test "$SHARD_TWO" = success
 
   e2e-webkit:
     runs-on: macos-26

@@ -142,6 +142,18 @@ describe('덱을 굽는 명령', { timeout: 120_000 }, () => {
 		expect(await readdir(cache)).toEqual(['exports']);
 	});
 
+	it('허브에서 실행한 굽기와 내용 폴더의 .hub/bake 모두 ..로 지정한 바깥 캐시에 쓴다', async () => {
+		const { cache, root } = await setup();
+		await linkContent(root);
+		const direct = await run(HUB + '/' + relative(HUB, cache), 'demo', '--content', root);
+		expect(direct.code, direct.err).toBe(0);
+		const linked = await start('../cache', ['demo'], root, './.hub/bake').done;
+		expect(linked.code, linked.err).toBe(0);
+		const html = await readFile(join(cache, 'exports/demo.html'));
+		expect(html.length).toBeGreaterThan(0);
+		expect(html.equals(await readFile(join(dirname(root), 'cache/exports/demo.html')))).toBe(true);
+	});
+
 	it.each(['inline', 'folder'])('차트의 중첩 배열에 든 -0.0 을 %s 덱에서는 0 으로 쓴다', async (mode) => {
 		const { cache, root } = await setup();
 		const path = join(root, 'decks/pages/deck.json');
