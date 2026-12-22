@@ -64,7 +64,8 @@ export async function initialCommit(live: Checkout, head: ObjectName): Promise<O
 	const text = await config(await read('tsconfig.json'));
 	if (text !== null) changes.push({ path: 'tsconfig.json', bytes: Buffer.from(text) });
 	const ignore = await read('.gitignore') ?? '';
-	const lines = new Set(ignore.split(/\r?\n/).map((line) => line.replace(/^\//, '')));
+	// 앞의 /는 맨 위 폴더에만 걸린다. 맨 위에만 생기는 폴더는 그것으로 충분하지만 .DS_Store는 하위 폴더에도 생긴다.
+	const lines = new Set(ignore.split(/\r?\n/).map((line) => line === '/.DS_Store' ? line : line.replace(/^\//, '')));
 	const missing = ignores.filter((rule) => !lines.has(rule) && !(rule === 'node_modules/' && lines.has('node_modules')));
 	if (missing.length) {
 		const prefix = ignore && !ignore.endsWith('\n') ? ignore + '\n' : ignore;

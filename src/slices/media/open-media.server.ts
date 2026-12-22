@@ -21,14 +21,16 @@ function running(pid: number): boolean {
 
 const exists = (path: string) => lstatSync(path, { throwIfNoEntry: false }) !== undefined;
 
-/** 링크를 따라가면 저장소 밖에 표식을 만들거나 그곳의 폴더를 지우게 된다. 실제 폴더일 때만 쓴다. */
+/** 링크를 따라가면 저장소 밖에 표식을 만들거나 그곳의 폴더를 지우게 된다. 상위까지 실제 폴더일 때만 쓴다. */
+const isReal = (dir: string) => lstatSync(dir).isDirectory() && realpathSync.native(dir) === dir;
 function checkDir(dir: string) {
-	if (!lstatSync(dir).isDirectory() || realpathSync.native(dir) !== dir) throw new Error('열린 매체의 표식을 확인할 수 없다');
+	if (!isReal(dir)) throw new Error('열린 매체의 표식을 확인할 수 없다');
 }
 
-/** 없으면 만든다. 이미 있는 링크를 따라가지 않도록 확인을 마친 뒤에만 그 안에 쓴다. */
+/** 없으면 만든다. 이미 있는 링크를 따라가지 않도록 상위 폴더를 먼저 확인하고 그 바로 아래에만 만든다. */
 function openMarks(home: string): string {
 	const dir = openDir(home);
+	checkDir(home);
 	if (!exists(dir)) mkdirSync(dir, { recursive: true, mode: 0o700 });
 	checkDir(dir);
 	return dir;
@@ -52,7 +54,8 @@ function cleaningElsewhere(dir: string): boolean {
 
 /**
  * 이 서버가 도는 동안 남긴다. 기기 저장소에 없는 매체는 정리 대상이 아니므로 표시하지 않는다. 표식을 먼저 만들고 다른 허브의 삭제가
- * 끝나기를 기다리므로, 돌아온 뒤에 있는 파일은 지워지지 않는다. 멈춘 허브를 끝없이 기다리지는 않고 던진다.
+ * 끝나기를 기다리므로, 돌아온 뒤에 있는 파일은 지워지지 않는다. 멈춘 허브를 끝없이 기다리지는 않고 던진다. 링크로 이은 기기
+ * 저장소는 어느 허브도 정리하지 않으므로 표시하지 않는다.
  */
 export async function holdMedia(home: string, hashes: Iterable<string>) {
 	const dir = openDir(home);
@@ -60,6 +63,7 @@ export async function holdMedia(home: string, hashes: Iterable<string>) {
 	for (const sha256 of new Set(hashes)) {
 		const hash = MediaHash.parse(sha256);
 		if (!(hash instanceof MediaHash) || !exists(objectFile(objectsDir(home), hash))) continue;
+		if (!isReal(home)) return;
 		openMarks(home);
 		mkdirSync(join(dir, `${hash.hex}-${process.pid}`), { recursive: true, mode: 0o700 });
 		marked = true;
