@@ -10,7 +10,7 @@ const id = 'ink--light';
 const set = 'book';
 const deck = { id: 'spring', theme: id };
 const listing = {
-	items: [], reasons: { v: 1, like: [], dislike: [] }, sets: [], statements: [], writable: true,
+	items: [], reasons: { v: 1, like: [], dislike: [] }, sets: [], statements: [], statementTags: [], writable: true,
 	themes: [
 		{ id, name: '먹', set, status: 'retired', marks: { note: '비공개' } },
 		{ id: 'blue', name: '파랑', status: 'candidate' }

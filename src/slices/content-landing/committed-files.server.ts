@@ -7,7 +7,7 @@ import type { FileMode } from './write.wire.ts';
 
 /** 고정한 파일의 경로와 실행 비트도 메타 검사에 넘긴다. */
 type SourceFile = { path: string; bytes: Uint8Array; mode: FileMode };
-type BatchFile = { path: string; entry: Entry & { size: number }; header: string };
+type BatchFile = { file: SourceFile; entry: Entry & { size: number }; header: string };
 
 const libraryPath = (path: string) => path === 'library' || path.startsWith('library/');
 const themePath = (path: string) => path === 'themes' || path.startsWith('themes/');
@@ -15,25 +15,25 @@ const mediaPath = (path: string) => /^media\/(meta|derived)(\/|$)/.test(path);
 const deckPath = (path: string) => /^decks\/[^/]+\/deck\.json$/.test(path);
 
 /** 한 객체만 읽을 때는 헤더 없이 원문을 받아 개별 상한과 같은 크기도 허용한다. */
-async function readBatch(site: Checkout, entries: BatchFile[], files: SourceFile[]): Promise<void> {
+async function readBatch(site: Checkout, entries: BatchFile[]): Promise<void> {
 	checkAnchor(site);
 	if (entries.length === 1) {
-		const { path, entry } = entries[0];
+		const { file, entry } = entries[0];
 		const bytes = await blob(site, entry);
 		if (bytes.length !== entry.size) throw new Error('파일 내용이 다릅니다.');
-		files.push({ path, bytes, mode: entry.mode });
+		file.bytes = bytes;
 		return;
 	}
 	const input = entries.map(({ entry }) => entry.oid + '\n').join('');
 	const batch = await gitBytes(site.root, ['cat-file', '--batch'], { input });
 	let offset = 0;
-	for (const { path, entry, header } of entries) {
+	for (const { file, entry, header } of entries) {
 		const start = offset + header.length;
 		if (batch.toString('utf8', offset, start) !== header) throw new Error('파일 목록을 읽지 못했습니다.');
 		const end = start + entry.size;
 		const bytes = batch.subarray(start, end);
 		if (batch[end] !== 10 || blobName(site, bytes) !== entry.oid) throw new Error('파일 내용이 다릅니다.');
-		files.push({ path, bytes, mode: entry.mode });
+		file.bytes = bytes;
 		offset = end + 1;
 	}
 	if (offset !== batch.length) throw new Error('파일 목록의 길이가 다릅니다.');
@@ -46,26 +46,26 @@ async function readFiles(site: Checkout, commit: string, include: (path: string)
 	if (!id || await gitText(site.root, ['cat-file', '-t', id.text]) !== 'commit') throw new Error('파일을 읽을 커밋을 확인하세요.');
 	const tree = await sizedTreeOf(site, id);
 	const files: SourceFile[] = [];
+	const empty = new Uint8Array();
 	let entries: BatchFile[] = [];
 	let length = 0;
 	for (const [path, entry] of tree) {
 		if (!include(path)) continue;
-		// 테마의 다른 자산은 경로와 모드만 검사한다. 글꼴과 CSS 본문은 묶음에 넣지 않는다.
-		if (themePath(path) && !/^themes\/[^/]+\/theme\.json$/.test(path)) {
-			files.push({ path, mode: entry.mode, bytes: new Uint8Array() });
-			continue;
-		}
+		// 트리 순서로 먼저 자리를 정한다. 글꼴과 CSS 등은 경로와 모드만 검사한다.
+		const file: SourceFile = { path, mode: entry.mode, bytes: empty };
+		files.push(file);
+		if (themePath(path) && !/^themes\/[^/]+\/theme\.json$/.test(path)) continue;
 		const header = entry.oid + ' blob ' + entry.size + '\n';
 		const size = header.length + entry.size + 1;
 		if (entries.length && length + size > GIT_BUFFER_LIMIT) {
-			await readBatch(site, entries, files);
+			await readBatch(site, entries);
 			entries = [];
 			length = 0;
 		}
-		entries.push({ path, entry, header });
+		entries.push({ file, entry, header });
 		length += size;
 	}
-	if (entries.length) await readBatch(site, entries, files);
+	if (entries.length) await readBatch(site, entries);
 	checkAnchor(site);
 	return files;
 }
