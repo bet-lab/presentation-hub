@@ -275,6 +275,31 @@ test('외부 변경을 되돌리면 새로고침 없이 답할 수 있고, 답�
 	expect(JSON.parse(await git('show', 'HEAD:' + file))).toMatchObject({ status: 'done', reply });
 });
 
+test('요청대로 고쳐 대상이 사라진 요청에도 답해 완료로 저장하고, 진단은 그대로 보인다', async ({ page, library }) => {
+	test.setTimeout(120_000);
+	const { git } = library.repo;
+	await seedRequests(library.repo, true);
+	// 읽을 수 없는 요청 파일은 모든 쓰기를 막는다. 대상만 사라진 요청을 남긴다.
+	await git('rm', '-q', 'library/requests/broken.json');
+	await git('commit', '-qm', '깨진 요청 정리');
+	const { url } = await library.start();
+	await page.goto(url + '/requests');
+	await row(page, 'decks/demo', lost).click();
+	const issue = detail(page).locator('[data-request-issue]');
+	await expect(issue).toContainText('멈춤점을 찾을 수 없다');
+	await expect(target(page)).toHaveCount(0);
+	await button(page, '상태 변경').click();
+	await status(page).selectOption('done');
+	const reply = '멈춤점을 앞으로 옮겼습니다.';
+	await written(page).fill(reply);
+	await button(detail(page), '저장').click();
+	await expect(detail(page).getByRole('status')).not.toBeEmpty({ timeout: 60_000 });
+	await expect(detail(page).getByRole('status')).toHaveText('저장했습니다.');
+	await expect(detail(page).locator('[data-request-reply]')).toHaveText(reply);
+	await expect(issue).toContainText('멈춤점을 찾을 수 없다');
+	expect(JSON.parse(await git('show', 'HEAD:decks/demo/requests/' + lost + '.json'))).toMatchObject({ status: 'done', reply });
+});
+
 test('쓰던 답은 다른 줄과 거르개를 오가도 남고, 화면을 떠나기 전에 묻는다', async ({ page, library }) => {
 	test.setTimeout(180_000);
 	const { repo } = library;
