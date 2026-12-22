@@ -5,7 +5,7 @@
 	import Trash from '@lucide/svelte/icons/trash-2';
 	import { Button } from '$hub-ui/ui/button/index.ts';
 	import { Input } from '$hub-ui/ui/input/index.ts';
-	import type { EditorPart } from './editor.client.ts';
+	import type { EditorPart, WatchPicture } from './editor.client.ts';
 	import {
 		destination, drop, duplicateSelection, matchesSearch, readPictures, segmentRows,
 		type Lift, type Pictures, type Row
@@ -13,7 +13,7 @@
 	import SceneBrowser from './SceneBrowser.svelte';
 	import SegmentItem from './SegmentItem.svelte';
 
-	let { view, actions }: EditorPart = $props();
+	let { view, actions, watchPicture }: EditorPart & { watchPicture: WatchPicture } = $props();
 	const uid = $props.id();
 	let panel: HTMLElement;
 	let list: HTMLDivElement;
@@ -206,7 +206,7 @@
 		<div class="segments min-h-0 overflow-auto" data-list-scroll data-empty={!entries.count || undefined} bind:this={list}>
 			<ol aria-label="덱 순서">
 				{#each shown as row (row.id)}
-					<SegmentItem {view} {actions} {row} pictures={source} retry={() => retry++}
+					<SegmentItem {view} {actions} {row} pictures={source} {watchPicture} retry={() => retry++}
 						instruction={uid + '-keys'} moving={lifted?.kind === 'move' && lifted.id === row.id} placement={mark(row)} {onkey} />
 				{:else}
 					<li class="p-3 text-muted-foreground" class:bg-accent={position === 0}>

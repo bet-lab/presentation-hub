@@ -1,16 +1,15 @@
 <script lang="ts">
-	import { onMount } from 'svelte';
 	import Clock from '@lucide/svelte/icons/clock';
 	import ImageOff from '@lucide/svelte/icons/image-off';
 	import RotateCw from '@lucide/svelte/icons/rotate-cw';
+	import type { WatchPicture } from './editor.client.ts';
 	import type { Pictures } from './segment-list.client.ts';
 
-	let { index, beat, progress, title, selected, pictures, missing, select, retry, canvas }: {
+	let { index, beat, progress, title, selected, pictures, watchPicture, missing, select, retry, canvas }: {
 		index: number; beat: number; progress: number; title: string; selected: boolean; pictures: Pictures;
-		missing: boolean; select(): void; retry(): void; canvas: { w: number; h: number };
+		watchPicture: WatchPicture; missing: boolean; select(): void; retry(): void; canvas: { w: number; h: number };
 	} = $props();
 	let root: HTMLDivElement;
-	let visible = $state(false);
 	let failure = $state('');
 	let attempt = $state(0);
 	const percent = $derived(Math.round(progress * 100) + '%');
@@ -18,20 +17,18 @@
 	const src = $derived(pictures.state === 'ready' && !missing ? pictures.url(index) + (attempt ? '&retry=' + attempt : '') : '');
 	const failed = $derived(!missing && (pictures.state === 'failed' || (src !== '' && src === failure)));
 
-	onMount(() => {
-		if (!('IntersectionObserver' in window)) {
-			visible = true;
-			return;
-		}
-		const observer = new IntersectionObserver(([entry]) => {
-			if (entry?.isIntersecting) {
-				visible = true;
-				observer.disconnect();
-			}
-		}, { rootMargin: '96px' });
-		observer.observe(root);
-		return () => observer.disconnect();
-	});
+	/** 다 받거나 실패하거나 주소가 바뀌면 다음 그림에 자리를 내준다. 떼어 낸 그림의 늦은 응답은 듣지 않는다. */
+	function receive(url: string) {
+		return (image: HTMLImageElement) => {
+			const leave = watchPicture(image, url);
+			image.onload = leave;
+			image.onerror = () => { failure = url; };
+			return () => {
+				image.onload = image.onerror = null;
+				leave();
+			};
+		};
+	}
 
 	function reconnect() {
 		if (failed && src) {
@@ -54,7 +51,6 @@
 	}
 </script>
 
-
 <div class="min-w-0" bind:this={root}>
 	<button type="button" class="stop" data-stop={index} aria-label={label} aria-pressed={selected} onclick={select}>
 		<span class="picture" data-picture style:aspect-ratio={canvas.w + ' / ' + canvas.h}>
@@ -62,11 +58,10 @@
 				<ImageOff size={14} aria-hidden="true" />
 			{:else if pictures.state === 'saving'}
 				<span title="저장 후 그림이 표시됩니다"><Clock size={14} aria-hidden="true" /></span>
-			{:else if visible && src}
+			{:else if src}
 				{#key src}
-					{@const url = src}
-					<img src={url} alt="" loading="lazy" decoding="async" width={canvas.w} height={canvas.h} draggable="false"
-						onerror={() => { if (url === src) failure = url; }} />
+					<img {@attach receive(src)} alt="" loading="eager" fetchpriority="low" decoding="async"
+						width={canvas.w} height={canvas.h} draggable="false" />
 				{/key}
 			{/if}
 		</span>

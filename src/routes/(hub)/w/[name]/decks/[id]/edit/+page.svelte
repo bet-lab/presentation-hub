@@ -2,9 +2,11 @@
 	import { resolve } from '$app/paths';
 	import { Editor } from '../../../../../../../slices/deck-editing/index.ts';
 	import { EditorEntry } from '../../../../../../../slices/hub-shell/index.ts';
+	import { createPictureQueue } from '../../../../../../../slices/scene-catalog/index.ts';
 	import type { PageProps } from './$types';
 
 	let { data, params }: PageProps = $props();
+	const watchPicture = createPictureQueue();
 </script>
 
 <svelte:head>
@@ -12,4 +14,4 @@
 </svelte:head>
 
 <EditorEntry {Editor} id={params.id} workspace={data.workspace.name} screen={data.screen}
-	eventsUrl={resolve('/w/[name]/events', { name: data.workspace.name })} />
+	eventsUrl={resolve('/w/[name]/events', { name: data.workspace.name })} {watchPicture} />
