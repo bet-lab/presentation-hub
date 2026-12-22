@@ -1,4 +1,4 @@
-import { mkdirSync, readdirSync, renameSync, symlinkSync, unlinkSync, watch, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readdirSync, renameSync, symlinkSync, unlinkSync, utimesSync, watch, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { expect, it, onTestFinished, vi } from 'vitest';
 import { sourceStamp } from '../../src/slices/stage-build/scene-source.server.ts';
@@ -13,6 +13,7 @@ vi.mock('node:fs', async (importOriginal) => {
 
 const file = 'one/label.ts';
 const modulePath = 'scenes/' + file;
+const common = 'content/themes/common.css';
 const wait = { timeout: 5000 };
 
 it.each(['ENOENT', 'ENOTDIR'])('게시 전 대조 중 폴더가 사라져도 그 아래 원본만 변경으로 센다 (%s)', async (code) => {
@@ -61,6 +62,10 @@ async function fixture(mode: WatchMode, linked = true, beforeWatch?: (path: (nam
 	put('content/themes/_base/theme.css');
 	link('content/themes/_base', 'content/themes/ink');
 	beforeWatch?.(path);
+	// 감시 직후 같은 크기로 덮어쓰는 원본은 생성과 저장이 같은 시각 눈금에 들어가도 mtime으로 구별한다.
+	for (const name of ['first/' + file, common]) {
+		if (existsSync(path(name))) utimesSync(path(name), 1, 1);
+	}
 	const changes: (string | null)[] = [];
 	const errors: unknown[] = [];
 	const tree = watchTree(path('content'), 'content', mode, (name) => changes.push(name), (error) => errors.push(error));
@@ -245,7 +250,6 @@ it.each(['native', 'poll'] as const)('%s 같은 테마 뿌리의 폴더와 파�
 	expect(errors).toEqual([]);
 });
 
-const common = 'content/themes/common.css';
 it.each(['native', 'poll'] as const)('%s 바깥에서 장면·테마 폴더 링크만 교체해도 원래의 이름으로 알린다', async (mode) => {
 	const { path, observe, errors } = await fixture(mode, false, (at) => {
 		for (const area of ['themes', 'scenes']) {
