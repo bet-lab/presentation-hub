@@ -3,7 +3,7 @@
 	import { Button } from '$hub-ui/ui/button/index.ts';
 	import { Textarea } from '$hub-ui/ui/textarea/index.ts';
 	import SaveNotice from './SaveNotice.svelte';
-	import { changes, marking } from './browser.client.ts';
+	import { marking, reviseJudgment } from './browser.client.ts';
 	import type { Editor } from './editor.svelte.ts';
 	import type { LibraryItemJson, ItemPatchJson, ReasonsJson } from './catalog.client.ts';
 
@@ -12,17 +12,25 @@
 	} = $props();
 
 	const original = $derived(editor.base?.value ?? item);
-	const mark = $derived(marking(original, editor.draft));
+	const latest = $derived(editor.remote?.value ?? original);
+	const mark = $derived(marking(original, editor.draft, latest));
 	const options = $derived(mark.like ? reasons.like : reasons.dislike);
-	const reversing = $derived(original.marks?.like != null && original.marks.like !== mark.like);
+	const reversing = $derived(latest.marks?.like != null && latest.marks.like !== mark.like && !editor.split);
 	const choice = $derived(mark.like ? '좋아요' : '싫어요');
 	const pending = $derived(!editor.saving && !!editor.draft?.marks?.reasons?.length &&
 		(editor.partial || !!editor.remote || !!editor.failure));
 	const hint = $props.id();
+	let section: HTMLElement;
 
 	/** 9A는 방향을 반전하는 저장에서 까닭을 모두 비운다. */
 	function update(next: Partial<typeof mark>) {
-		editor.change(changes(original, { ...mark, ...next }));
+		editor.change(reviseJudgment(original, editor.draft, latest, next));
+	}
+
+	/** 저장 단추가 사라지거나 비활성화되기 전에 상세 안에 초점을 둔다. */
+	function submit(approved?: string) {
+		section.focus({ preventScroll: true });
+		void editor.submit(approved);
 	}
 
 	/** 선택했던 단추를 다시 누르면 미정이다. */
@@ -38,7 +46,8 @@
 	}
 </script>
 
-<section class="min-w-0 space-y-3 border border-border bg-muted p-3" aria-labelledby="library-mark-heading">
+<section bind:this={section} tabindex="-1" aria-labelledby="library-mark-heading"
+	class="min-w-0 space-y-3 border border-border bg-muted p-3 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring">
 	<div class="flex flex-wrap items-center justify-between gap-2">
 		<h3 id="library-mark-heading" class="text-sm font-semibold">판정</h3>
 		<Button variant={mark.favorite ? 'secondary' : 'ghost'} aria-pressed={mark.favorite}
@@ -77,6 +86,6 @@
 		</p>
 	{/if}
 	<Button aria-describedby={pending ? hint : undefined} disabled={!editor.editable || !editor.draft || !!editor.remote || !!editor.readError}
-		onclick={() => editor.submit()}>판정 저장</Button>
-	<SaveNotice {editor} {describe} hint={pending ? hint : undefined} />
+		onclick={() => submit()}>판정 저장</Button>
+	<SaveNotice {editor} {describe} {submit} hint={pending ? hint : undefined} />
 </section>

@@ -98,6 +98,27 @@ export function changes(item: LibraryItemJson, next: ReturnType<typeof marking>)
 	return Object.keys(patch).length ? patch : null;
 }
 
+/** 다시 읽은 뒤 건드린 칸만 최신 원문과 비교한다. 같은 값이 된 이웃 칸의 초안도 임의로 버리지 않는다. */
+export function reviseJudgment(
+	base: LibraryItemJson, draft: ItemPatchJson | null, latest: LibraryItemJson, edit: Partial<ReturnType<typeof marking>>
+): ItemPatchJson | null {
+	const next = { ...marking(base, draft, latest), ...edit };
+	const delta = changes(latest, next);
+	const vote = edit.like !== undefined || edit.reasons !== undefined ? delta?.marks : draft?.marks;
+	const note = (edit.note !== undefined ? delta : draft)?.marks?.note;
+	const favorite = (edit.favorite !== undefined ? delta : draft)?.favorite;
+	const marks: NonNullable<ItemPatchJson['marks']> = {};
+	if (vote?.reasons !== undefined || vote?.like !== undefined) {
+		marks.like = next.like;
+		marks.reasons = next.reasons;
+	}
+	if (note !== undefined) marks.note = note;
+	const patch: ItemPatchJson = {};
+	if (Object.keys(marks).length) patch.marks = marks;
+	if (favorite !== undefined) patch.favorite = favorite;
+	return Object.keys(patch).length ? patch : null;
+}
+
 /** 까닭만 고쳐도 방향은 초안의 일부다. 나머지 칸은 승인한 판에서 바뀐 것만 보낸다. */
 export function prepareJudgment(base: LibraryItemJson, draft: ItemPatchJson, latest: LibraryItemJson) {
 	const choice = marking(base, draft, latest);
