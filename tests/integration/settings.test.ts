@@ -1,10 +1,11 @@
-import { chmodSync, mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join, sep } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { readHubSettings } from '../../src/platform/settings.server.ts';
+import { cacheDirPath, dataDirPath, hubRootFrom, liveBakeSettings, readHubSettings, resolveCacheDir } from '../../src/platform/settings.server.ts';
+import { outsideSources } from '../../src/slices/stage-build/bake-output.server.ts';
 
-const HUB = realpathSync(join(import.meta.dirname, '../..'));
+const HUB = realpathSync.native(join(import.meta.dirname, '../..'));
 
 let tmp: string;
 
@@ -36,6 +37,16 @@ describe('readHubSettings', () => {
 		expect(readHubSettings({ PRESENTATION_CONTENT: join(tmp, 'link') }).contentRoot).toBe(join(tmp, 'content'));
 	});
 
+	it('내용 뿌리도 디렉터리 링크를 따라간 뒤 ..를 해석한다', () => {
+		mkdirSync(join(tmp, 'archive/parts'), { recursive: true });
+		mkdirSync(join(tmp, 'archive/content'));
+		symlinkSync('archive/parts', join(tmp, 'components'), 'dir');
+		symlinkSync('components/../content', join(tmp, 'linked'), 'dir');
+		for (const path of ['linked', 'components/../content']) {
+			expect(readHubSettings({ PRESENTATION_CONTENT: path }, tmp).contentRoot).toBe(join(tmp, 'archive/content'));
+		}
+	});
+
 	it('없는 폴더는 경로를 적어 던진다', () => {
 		const missing = join(tmp, 'missing');
 		expect(() => readHubSettings({ PRESENTATION_CONTENT: missing })).toThrow(missing);
@@ -51,6 +62,96 @@ describe('readHubSettings', () => {
 		symlinkSync(tmp, join(tmp, 'alias'));
 		const settings = readHubSettings({ HUB_CACHE_DIR: join(tmp, 'alias', 'cache', 'deep') });
 		expect(settings.cacheDir).toBe(join(tmp, 'cache', 'deep'));
+	});
+
+	it.each([
+		['PhCache', 'phcache'],
+		['발표'.normalize('NFD'), '발표'.normalize('NFC')],
+		['자료'.normalize('NFC'), '자료'.normalize('NFD')]
+	])('허브와 캐시의 %s와 %s가 같은 폴더인지는 파일 시스템을 따른다', async (disk, given) => {
+		const original = join(tmp, disk);
+		const path = join(tmp, given);
+		mkdirSync(original);
+		const same = existsSync(path);
+		if (!same) mkdirSync(path);
+		const physical = realpathSync.native(same ? original : path);
+		symlinkSync(given, join(tmp, 'link'), 'dir');
+		writeFileSync(join(path, 'package.json'), '{"name":"presentation-hub"}');
+		mkdirSync(join(path, 'build'));
+		writeFileSync(join(path, 'build/index.js'), '');
+		for (const name of [given, 'link']) {
+			expect(hubRootFrom(join(tmp, name, 'build/index.js'))).toBe(physical);
+			expect(resolveCacheDir({ HUB_CACHE_DIR: name }, tmp)).toBe(physical);
+			const env = { HUB_CACHE_DIR: join(name, 'new/deep') };
+			const settings = readHubSettings(env, tmp);
+			expect(settings.cacheDir).toBe(join(physical, 'new/deep'));
+			const { cachePath } = liveBakeSettings(env, settings, tmp);
+			expect(await outsideSources(cachePath, [])).toBe(settings.cacheDir);
+		}
+	});
+
+	it('허브나 내용 폴더에서 시작하는 ..는 상대·절대 표기 모두 실행 폴더를 벗어난다', () => {
+		const roots = { hubRoot: HUB, contentRoot: join(tmp, 'content') };
+		for (const cwd of [HUB, roots.contentRoot]) {
+			for (const prefix of ['..', cwd + sep + '..', cwd + sep + sep + '..']) {
+				const env = { HUB_CACHE_DIR: prefix + sep + 'cache', HUB_DATA_DIR: prefix + sep + 'data' };
+				expect(cacheDirPath(env, cwd)).toBe(join(dirname(cwd), 'cache'));
+				expect(dataDirPath(env, roots, cwd)).toBe(join(dirname(cwd), 'data'));
+			}
+		}
+	});
+
+	it('실행 폴더를 벗어난 뒤에 만난 이름과 링크는 ..가 뒤따라도 보호 검사에 남긴다', async () => {
+		const cwd = join(tmp, 'content');
+		const parts = join(tmp, 'volume/parts');
+		mkdirSync(parts, { recursive: true });
+		symlinkSync('volume/parts', join(tmp, 'bridge'), 'dir');
+		for (const prefix of ['./../', cwd + '/./../']) {
+			const env = { HUB_CACHE_DIR: prefix + 'bridge/../cache', HUB_DATA_DIR: prefix + 'bridge/../data' };
+			const settings = readHubSettings(env, cwd);
+			const { cachePath, dataDir } = liveBakeSettings(env, settings, cwd);
+			for (const path of [cachePath, dataDir, cacheDirPath({ HUB_CACHE_DIR: prefix + 'content/../cache' }, cwd)]) {
+				await expect(outsideSources(path, [cwd, parts])).rejects.toThrow('소스·매체');
+			}
+			expect(await outsideSources(cachePath, [cwd])).toBe(join(tmp, 'volume/cache'));
+			expect(await outsideSources(dataDir, [cwd, settings.cacheDir])).toBe(join(tmp, 'volume/data'));
+		}
+		expect(existsSync(join(tmp, 'cache'))).toBe(false);
+	});
+
+	it('상위 폴더는 실제 실행 위치에서 찾고 실패한 경로의 종류를 알린다', () => {
+		const roots = { hubRoot: HUB, contentRoot: join(tmp, 'content') };
+		mkdirSync(join(tmp, 'volume/hub'), { recursive: true });
+		symlinkSync('volume/hub', join(tmp, 'alias'), 'dir');
+		expect(cacheDirPath({ HUB_CACHE_DIR: '../cache' }, join(tmp, 'alias'))).toBe(join(tmp, 'volume/cache'));
+		writeFileSync(join(tmp, 'file'), '');
+		symlinkSync('loop', join(tmp, 'loop'), 'dir');
+		for (const name of ['file', 'loop', 'missing']) {
+			const cwd = join(tmp, name);
+			expect(() => cacheDirPath({ HUB_CACHE_DIR: '../cache' }, cwd)).toThrow('캐시 경로를 풀지 못했다');
+			expect(() => dataDirPath({ HUB_DATA_DIR: '../data' }, roots, cwd)).toThrow('데이터 경로를 풀지 못했다');
+		}
+	});
+
+	it('캐시의 링크 뒤에 붙은 ..는 링크를 따라간 뒤 풀고 그 앞의 소스 경로도 검사한다', async () => {
+		mkdirSync(join(tmp, 'archive/parts'), { recursive: true });
+		symlinkSync('archive/parts', join(tmp, 'parts'), 'dir');
+		const env = { HUB_CACHE_DIR: 'parts/../new/cache' };
+		const settings = readHubSettings(env, tmp);
+		expect(settings.cacheDir).toBe(join(tmp, 'archive/new/cache'));
+		const { cachePath } = liveBakeSettings(env, settings, tmp);
+		await expect(outsideSources(cachePath, [join(tmp, 'archive/parts')])).rejects.toThrow('소스·매체');
+		expect(existsSync(settings.cacheDir)).toBe(false);
+		expect(await outsideSources(cachePath, [])).toBe(settings.cacheDir);
+	});
+
+	it('끊긴 링크·순환·파일과 없는 폴더를 거친 ..는 만들 수 있는 캐시 꼬리로 보지 않는다', () => {
+		symlinkSync('gone', join(tmp, 'broken'), 'dir');
+		symlinkSync('loop', join(tmp, 'loop'), 'dir');
+		writeFileSync(join(tmp, 'file'), '');
+		for (const name of ['broken/cache', 'loop/cache', 'file/cache', 'gone/../cache']) {
+			expect(() => resolveCacheDir({ HUB_CACHE_DIR: name }, tmp), name).toThrow('캐시 경로를 풀지 못했다');
+		}
 	});
 
 	// root 는 권한 비트와 무관하게 폴더를 지나므로 권한 오류가 나지 않는다

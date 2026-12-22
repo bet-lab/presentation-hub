@@ -51,6 +51,12 @@ Keep styles within the scene. The checker examines Svelte's emitted selectors.
 3. Declare every name in `THEME_CONTRACT` from `@presentation-hub/scene-kit` on the exact theme root outside conditions. Compare against `.hub/scene-kit/theme-contract.ts`. The current contract contains 120 names. Set the root typography and color there as well.
 4. Run `./.hub/check`. Correct CSS before looking for missing font files. A rejected theme is normally omitted from that generation and the deck can silently appear in the default theme. Verify the result in a deck selecting the new ID.
 
+Keep `themes/` as a real directory. File and directory symlinks inside it must resolve through every intermediate link to final targets within that same directory. The build ignores the editing file `theme.json`. Compare the resolved root and target with `realpath themes` and `realpath themes/brand/theme.css`, replacing `brand` with your theme ID. When resolving scene or theme paths, preserve case and Korean Unicode composition. Resolve directory symlinks before interpreting any following `..` component.
+
+Use the exact names `theme.css` and `tokens.ts`. Match the spelling and case of every folder, file and symlink named in a CSS font URL. The build follows each symlink to the actual target name supplied by the file system. An incorrectly named `theme.css` can leave the theme out of the list. A font URL with an incorrect name gives `theme-font-file`.
+
+Keep font licenses and notices alongside the actual font files, including the target files if you use symlinks. Both baked formats embed the text from matching `LICENSE`, `LICENCE`, `OFL`, `NOTICE` and `COPYRIGHT` files, such as `OFL.txt`. Identical notice text is included once. Adding, changing or removing a notice beside a font triggers a check of the live decks using that theme.
+
 This fragment illustrates scope. Retain the rest of the contract from the starter.
 
 ```css
@@ -82,6 +88,7 @@ This fragment illustrates scope. Retain the rest of the contract from the starte
 | `theme-root-type` | Set unconditional `font-family`, `font-size` and `color` on the root. Values, including conditional overrides, must resolve to concrete nonempty values. Remove `currentColor`, CSS-wide keywords and root `all` declarations. |
 | `theme-contract` | Supply every missing token unconditionally. Diagnostics list the first ten missing names and a count of the rest. |
 | `theme-url` | Limit resource URLs to relative font sources. Use gradients or colors for decoration. |
+| `theme-outside-root` | Restore missing or escaping links and make sure the `theme.css` link resolves to a file. |
 | `theme-font-file` | Supply the actual file under the theme directory, outside hidden folders and `node_modules`. |
 
 **Selectors.** Avoid `:root`, `:host`, `:scope` and `:has()`. Keep combinators out of functional selector arguments, including `of` clauses. Allowed functional pseudos are `:is()`, `:where()`, `:not()`, `:nth-child()`, `:nth-last-child()`, `:nth-of-type()`, `:nth-last-of-type()`, `:nth-col()`, `:nth-last-col()`, `:lang()`, `:dir()`, `:state()`, `:heading()`, `:active-view-transition-type()`, `::part()`, `::highlight()` and `::picker()`.

@@ -521,6 +521,19 @@ describe('id 를 열쇠로 둔 표', () => {
 		expectAllIds(reply !== null && reply.ok ? reply.manifest : null);
 	});
 
+	it('렌더링 서명을 실은 빌더 응답은 소문자 64자리 굽기 서명을 요구한다', () => {
+		const manifest = JSON.parse(manifestText(['title']));
+		const signatures = { player: 'a'.repeat(64), scenes: [], themes: [] };
+		const reply = { ok: true, dir: '/somewhere/generations/0123456789abcdef', themeErrors: [] };
+		const valid = { ...manifest, signatures: { ...signatures, bake: 'b'.repeat(64) } };
+		expect(readBuildJson({ ...reply, manifest: valid })).toMatchObject({ manifest: { signatures: valid.signatures } });
+		for (const bake of [undefined, 'b'.repeat(63), 'B'.repeat(64)]) {
+			const malformed = { ...manifest, signatures: { ...signatures, bake } };
+			expect(readManifestJson(malformed)).toBeNull();
+			expect(readBuildJson({ ...reply, manifest: malformed })).toBeNull();
+		}
+	});
+
 	it('장면 화면이 받는 세대에도 남는다', () => {
 		const manifest = readManifestJson(JSON.parse(manifestText(IDS)));
 		if (manifest === null) throw new Error('manifest 를 읽지 못했다');
@@ -602,6 +615,23 @@ describe('빌드 결과의 themeErrors', () => {
 		expect(readBuildJson({ ok: true, dir, manifest, themeErrors: [{ ...themeErrors[0], theme: 1 }] })).toBeNull();
 		// 실패한 답에는 themeErrors 가 없다
 		expect(readBuildJson({ ok: false, errors: [] })).toEqual({ ok: false, errors: [] });
+	});
+
+	it('세대 사본의 원본 상태는 빌더 답에서만 읽고 브라우저와 캐시 목록에는 싣지 않는다', () => {
+		const sourcePins = [['content', 'scenes/_shared/nested.css', '1:2:3:4:5:6']];
+		const fontNoticeFolders = [['content', 'themes/_fonts', 'ink']];
+		const input = { ok: true, dir, manifest, themeErrors, sourcePins, fontNoticeFolders };
+		const reply = readBuildJson(input);
+		if (!reply?.ok) throw new Error('빌더의 답을 읽지 못했다');
+		expect(reply.sourcePins).toEqual(sourcePins);
+		expect(reply.fontNoticeFolders).toEqual(fontNoticeFolders);
+		expect(readBuildJson({ ...input, fontNoticeFolders: [['unknown', 'x', 'y']] })).toBeNull();
+		expect(reply.manifest).not.toHaveProperty('fontNoticeFolders');
+		expect(buildEventOf(reply)).not.toHaveProperty('fontNoticeFolders');
+		expect(readBuildJson({ ...input, sourcePins: [['unknown', 'x', 'y']] })).toBeNull();
+		expect(readBuildJson({ ...input, sourcePins: [['content', 'x']] })).toBeNull();
+		expect(reply.manifest).not.toHaveProperty('sourcePins');
+		expect(buildEventOf(reply)).not.toHaveProperty('sourcePins');
 	});
 
 	it('빌드 알림의 성공 쪽에 themeErrors 를 싣고, 장면 화면의 lastBuild 와 새로 붙은 화면의 알림에도 그대로 간다', () => {

@@ -10,7 +10,7 @@ To repeat build, rendering and media checks from the hub, run `pnpm check:scenes
 | --- | --- |
 | `scene-id-mismatch` | Match the literal ID to its folder. |
 | `scene-definition` | Check field declarations, beats, version and migration. Remove DOM access, exceptions and unbounded work at module load. |
-| `catalog-invalid` | Resolve duplicate IDs and keep one renderer per scene. |
+| `catalog-invalid` | Resolve duplicate IDs, including collisions with built-in scenes when turning an asset folder into a scene. Keep one renderer per scene. A duplicate ID also makes the live decks that use it show Check failed (`검사 실패`). |
 | `content-declares-hub-package` | Remove host-provided Svelte and scene-kit dependencies. |
 | `install-failed` | Align the content package manifest and lockfile. |
 | `import-outside-scene-root` | Move relative files under `scenes/`, declare packages and remove external URLs. |
@@ -56,6 +56,12 @@ The test approximates geometry. Tight line heights can flag intact glyphs and mi
 
 Use `/scenes/` for live content or `/w/<worktree>/scenes` for that worktree's files. The header switcher shows unavailable worktrees and why. Use unique folder names up to 64 characters, with lowercase alphanumeric groups joined by single hyphens. Saving a scene rebuilds its workspace. Reload a stale workspace to restore watching when the hub reaches its watch limit.
 
-The gallery PNG at `/scenes/<id>/thumbnail` accepts the same workspace prefix. It uses the default theme, a 1280 × 720 canvas, progress, time and seed zero, and preview props or an empty object. The hub caches the PNG. Import assets with `./.hub/media-add`. Manual files under a worktree's `media/objects/` can pass local checks yet be missing from the workspace view.
+The gallery PNG at `/scenes/<id>/thumbnail` accepts the same workspace prefix. It uses the default theme, a 1280 × 720 canvas, progress, time and seed zero, and preview props or an empty object. The hub caches the PNG. The list waits for the selected stage's first success or failure, or 15 seconds without either response, then requests at most two visible thumbnails at a time. A failed thumbnail leaves the scene selectable and adds an accessible description to its button. Import assets with `./.hub/media-add`. Manual files under a worktree's `media/objects/` can pass local checks yet be missing from the workspace view.
 
 Inspect custom themes in an actual deck. For offline delivery run `./.hub/bake <id>` from the linked content root after the checks. The bundle includes theme CSS, tokens and fonts. Font subsetting collects strings from deck data and scene fields, literals in bundled code and CSS, digits and unit labels. Inspect dynamically composed text in the baked file.
+
+## Diagnose live bake failures
+
+The hub automatically bakes live decks after a save. It rechecks affected decks after changes to modules imported from other scene folders, imported CSS and files those stylesheets load. If a build fails, the preview may still show the last successful generation while the live deck list shows Check failed (`검사 실패`). The bake process also reads scenes the deck does not use. If it fails, a successful generation build triggers a retry for the affected deck without a deck save. Even when only an intermediate symlink changes, the hub checks the previous successful inputs and the current link targets. Restoring a link triggers another check without a deck save. If the parent of a linked theme file disappears and the hub cannot determine which themes it affects, it rechecks all themes, so other decks may temporarily show Check failed. Check nested `@import` rules, image and font paths, link targets and their parents, then confirm the updated verdict in the deck list.
+
+Using the same browser, the verifier compares every stop from the hub capture with both baked formats, HTML and ZIP. A redraw within one document allows up to 128 changed pixels with a maximum difference of 4 per RGBA channel. After the redraw, each baked format must match the hub capture at every RGBA pixel. Different stops (`다른 자리`) identifies differences found on redraw or in comparison with the hub. Unchecked stops (`확인하지 못한 자리`) covers readiness, capture and similar failures. Subtract one from the reported stop number to get `i`. Open `/decks/<id>/capture` and the baked file with `#capture`. On each, run `await window.__deck.seek(i)` and `await window.__deck.ready()`. Check that fonts and media finish loading and that the frame is independent of file URL and the order in which stops were drawn.

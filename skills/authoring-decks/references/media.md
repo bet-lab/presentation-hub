@@ -5,7 +5,7 @@
 1. Work at the root of a content worktree on a branch other than `main`. The importer refuses live content, subdirectories and locations outside a repository. Install `ffmpeg` for video.
 2. Run `./.hub/media-add cover.png walkthrough.mov` with the actual input files. Read the first tab-separated field of each result row, followed by type, size and filename. Put that original `media:<sha256>` reference in the prop. The digest has 64 lowercase hexadecimal digits. Never substitute a derivative digest.
 3. Keep every path printed for inclusion with the referencing deck. When committing, include them together and mention original filenames in the message. The command makes no commit.
-4. Run `./.hub/check` and inspect playback in the target browser. A built-in image or video scene can leave an unreadable asset blank during presentation. Capture and PDF fail on that error.
+4. Run `./.hub/check` and inspect playback in the target browser. A built-in image or video scene can leave an unreadable asset blank during presentation. Capture, PDF and automatic bake verification fail on that error.
 
 Originals and derivatives have `media/meta/<first-two-hex-digits>/<sha256>.json` files with `sha256`, `size` and `type`. Each derivative also has an empty object at `media/derived/<original>/<role>.v<policy>.<derivative>.json`. Keep these generated files intact.
 
@@ -22,6 +22,8 @@ The importer checks bytes. Accepted images are PNG, JPEG, WebP, AVIF, GIF and st
 ## Diagnose missing media
 
 Match the deck and segment IDs from `./.hub/check`. Reimport the original in this worktree and check again.
+
+If the bytes are present but reported missing, check that `objects/<first-two-hex-digits>/<sha256>` is readable under the media store with a lowercase prefix and digest. Resolve every directory and file symlink. The actual file must stay within that `objects/` directory. A symlink to bytes moved outside it cannot be served. Restore the media path, rerun `./.hub/check` and check the live deck list for its updated verdict.
 
 | Rule | What to verify |
 | --- | --- |

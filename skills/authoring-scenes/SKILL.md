@@ -13,7 +13,7 @@ Work in the content checkout. A scene declares its inputs and draws one presenta
 - **Implement or debug movement.** Read [Rendering and replay](references/rendering.md) for all seven inputs, Svelte, imperative mounts, CSS motion, seeded randomness and WebGL cleanup.
 - **Load an image, video or texture.** Read [Media and readiness](references/readiness.md) before writing a load handler or investigating a stalled capture.
 - **Style a scene or build a theme.** Read [Scene CSS and themes](references/styles.md) for selector scope, units, fonts, tokens and CSS diagnostics. For a theme-only change, start there and proceed to verification.
-- **Investigate a failed check.** Use [Verification and diagnostics](references/verification.md) for build errors, Chrome comparisons, overflow measurements, workspace previews and report files.
+- **Investigate a failed check.** Use [Verification and diagnostics](references/verification.md) for build errors, Chrome comparisons, overflow measurements, workspace previews and live bake failures.
 
 ## Create or edit a scene
 

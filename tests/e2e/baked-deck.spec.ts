@@ -241,6 +241,9 @@ for (const mode of ['inline', 'folder'] as const) {
 		});
 
 		test('팝업 차단 뒤 다시 열어 본 노트와 시계, 두 미리보기가 양쪽 입력과 창마다의 새로고침을 따른다', async ({ page }) => {
+			// 라이브에서만 필요한 목록 요청과 구독 코드는 구운 두 형식 모두에 싣지 않는다.
+			const html = await readFile(new URL(demo.url), 'utf8');
+			expect(html.match(/EventSource|\/decks\.json/g)).toBeNull();
 			const check = await offline(page, demo);
 			await page.evaluate(() => {
 				const open = window.open;

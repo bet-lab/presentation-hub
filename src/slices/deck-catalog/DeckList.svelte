@@ -7,7 +7,7 @@
 	테마 오류와 팔레트의 장면, generation 이 함께 새로워진다). 목록이 이미 있으면 뼈대 없이 조용히 받고, 첫 목록을 받는 도중이면 첫
 	받기처럼 늦을 때 뼈대를 띄운다. 화면을 떠나면 제 실패 알림을 걷는다. 탭 하나의 알림 연결은 이것 하나다.
 	알림 구독이 다시 붙지 않고 끝나면(감시가 멈춘 작업 공간은 204 로 답한다) 화면이 더 따라오지 않는다는 알림과 다시 읽기를 띄운다.
-	카드 격자에서만 보이는 덱의 첫 정지 자리 그림을 청한다.
+	라이브의 decks 알림은 세대와 별개로 목록만 다시 받는다. 카드 격자에서만 보이는 덱의 첫 정지 자리 그림을 청한다.
 -->
 <script lang="ts">
 	import CircleAlertIcon from '@lucide/svelte/icons/circle-alert';
@@ -23,10 +23,10 @@
 	import DeckToolbar from './DeckToolbar.svelte';
 	import { EVENTS_ENDED, watchEventsEnd } from './events-end.client.ts';
 	import { loadDeckList, revealWhenSlow } from './list-load.client.ts';
-	import { createListSync } from './list-sync.client.ts';
+	import { createListSync, createRevisionSync } from './list-sync.client.ts';
 	import { createLoadTurns } from './load-turns.client.ts';
 	import { DeckQuery, FORM_VIEW, ListForm, QUERY_VIEW } from './list-view.values.ts';
-	import { countText, filterList, readBuildGeneration, type DeckListJson, type DeckView } from './list.wire.ts';
+	import { countText, filterList, readBuildGeneration, readDeckRevision, type DeckListJson, type DeckView } from './list.wire.ts';
 
 	let {
 		listUrl,
@@ -54,10 +54,19 @@
 	const DECKS_UNREADABLE = '덱 목록을 읽지 못했습니다.';
 
 	let list = $state<DeckListJson | null>(null);
-	// 연결 직후에는 현재 세대 인사가 온다. 그 뒤에는 같은 세대의 알림도 새 그림을 청할 이유가 된다.
-	let revision = $state(0);
-	const thumbnailUrl = (id: string): string =>
-		`${firstThumbnail(id)}?generation=${encodeURIComponent(generation ?? '')}&revision=${revision}`;
+	const revisions = createRevisionSync();
+	let live = $state(false);
+	// 라이브의 그림은 덱의 입력에만 묶는다. 입력 판이 없는 작업 공간은 빌드 알림으로 갱신한다.
+	let buildTurn = $state(0);
+	const thumbnailUrl = (id: string, input: string | undefined, turn: number): string => {
+		const path = firstThumbnail(id);
+		if (input !== undefined) {
+			// 입력이나 세대가 앞 값으로 돌아와도 브라우저가 진행 중인 옛 요청에 합치지 않게 한다.
+			const prefix = turn === 0 ? '' : `turn=${turn}&`;
+			return `${path}?${prefix}input=${encodeURIComponent(input)}`;
+		}
+		return `${path}?generation=${encodeURIComponent(generation ?? '')}&revision=${buildTurn}`;
+	};
 
 	let failed = $state(false);
 	let skeleton = $state(false);
@@ -72,9 +81,10 @@
 	const turns = createLoadTurns();
 
 	/** 목록을 받는다. quiet 이면 뼈대를 띄우지 않고, 받지 못해도 앞 목록을 그대로 둔다 */
-	const load = async (url: string, quiet: boolean): Promise<void> => {
+	const load = async (url: string, quiet: boolean, revision?: string): Promise<void> => {
 		const current = turns.start();
 		if (!current()) return;
+		revisions.started(revision);
 		// fetch 는 창에 묶인 함수라 그대로 넘겨 다른 this 로 부르면 던진다. 감싸서 넘긴다
 		const pending = loadDeckList({ url, fetch: (input) => fetch(input) });
 		const reveal = (): void => {
@@ -82,6 +92,8 @@
 		};
 		const got = quiet ? await pending : await revealWhenSlow(pending, { win: window, slow: reveal });
 		if (!current()) return;
+		const missed = revisions.finished(got);
+		if (missed !== undefined) return load(url, quiet, missed);
 		skeleton = false;
 		if (got === null) {
 			failed = true;
@@ -137,9 +149,15 @@
 		events.addEventListener('build', (event: MessageEvent<string>) => {
 			const built = readBuildGeneration(event.data);
 			if (built === null) return;
-			if (greeted && built === generation) revision += 1;
+			if (greeted && built === generation) buildTurn += 1;
 			greeted = true;
 			sync.built(built);
+		});
+		events.addEventListener('decks', (event: MessageEvent<string>) => {
+			const revision = readDeckRevision(event.data);
+			if (revision === null) return;
+			live = true;
+			if (revisions.changed(revision)) void load(listUrl, list !== null, revision);
 		});
 		watchEventsEnd(events, {
 			show: (notice) => showFailure(notice.message, notice.run, notice.action),
@@ -194,7 +212,7 @@
 			<DeckGrid list={shown} {presentUrl} {thumbnailUrl} {covered} />
 		{/if}
 	{:else if skeleton}
-		<DeckSkeleton {form} />
+		<DeckSkeleton {form} {live} />
 	{:else if failed}
 		<div class={STATE} data-testid="deck-list-failure">
 			<p class="flex items-center gap-1.5 text-sm font-semibold text-balance">

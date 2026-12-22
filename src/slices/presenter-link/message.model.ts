@@ -1,5 +1,5 @@
 import type { Command } from './command.model.ts';
-import type { Elapsed, RestartId, Revision, SceneTime, SessionToken, StopIndex, WindowId } from './session.values.ts';
+import type { DeckInput, Elapsed, RestartId, Revision, SceneTime, SessionToken, StopIndex, WindowId } from './session.values.ts';
 
 /** 발표 화면이 정본으로 가진 상태. 발표자 보기는 받은 값을 그대로 그린다. */
 export class PresenterState {
@@ -10,7 +10,8 @@ export class PresenterState {
 		readonly at: StopIndex,
 		readonly total: StopIndex,
 		readonly time: SceneTime,
-		readonly elapsed: Elapsed
+		readonly elapsed: Elapsed,
+		readonly input: DeckInput | null = null
 	) {}
 }
 

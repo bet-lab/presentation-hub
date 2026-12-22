@@ -3,6 +3,7 @@ import { setImmediate, setTimeout as delay } from 'node:timers/promises';
 import { isHttpError } from '@sveltejs/kit';
 import { afterAll, afterEach, beforeAll, beforeEach, expect, it, vi } from 'vitest';
 import { compose, type HubApp } from '../../src/apps/hub-server/compose.ts';
+import type { Generations } from '../../src/slices/stage-build/watch.server.ts';
 import { listWorktrees } from '../../src/slices/workspaces/worktrees.server.ts';
 import { contentRepo, type ContentRepo } from '../helpers/content-repo.ts';
 
@@ -12,7 +13,13 @@ vi.mock('../../src/slices/workspaces/worktrees.server.ts', async (load) => {
 	return { ...original, listWorktrees: vi.fn(original.listWorktrees) };
 });
 vi.mock('../../src/slices/stage-build/watch.server.ts', () => ({
-	createGenerations: () => ({ current: async () => ({ generation: null, lastBuild: null }), close: async () => {} })
+	createGenerations: (): Generations => ({
+		current: async () => ({ generation: null, lastBuild: null }),
+		file: async () => new Response(null, { status: 404 }),
+		idle: async () => {}, confirmSources: () => true,
+		rebuild: () => {},
+		close: async () => {}
+	})
 }));
 const { started, stopped, current } = vi.hoisted(() => ({
 	started: vi.fn(), stopped: vi.fn(), current: vi.fn()

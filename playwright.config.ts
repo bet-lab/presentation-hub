@@ -1,5 +1,5 @@
 import { defineConfig, devices } from '@playwright/test';
-import { e2eCacheDir, sharedServerEnv } from './tests/helpers/e2e-server.ts';
+import { e2eCacheDir, e2eDataDir, sharedServerEnv } from './tests/helpers/e2e-server.ts';
 import { freePort } from './tests/helpers/hub.ts';
 
 // 설정은 실행기와 작업자가 따로 읽는다. 처음 읽을 때 정한 포트와 캐시를 환경 변수로 넘겨 모두 같은 값을 쓴다.
@@ -7,6 +7,8 @@ import { freePort } from './tests/helpers/hub.ts';
 process.env.PH_E2E_PORT ??= String(await freePort());
 process.env.PH_E2E_CACHE = e2eCacheDir(process.env.PH_E2E_CACHE);
 process.env.PH_E2E_WEBKIT_PORT ??= String(await freePort());
+process.env.PH_E2E_DATA = e2eDataDir(process.env.PH_E2E_DATA);
+const DATA = process.env.PH_E2E_DATA;
 const CACHE = process.env.PH_E2E_CACHE;
 const PORT = process.env.PH_E2E_PORT;
 const WEBKIT_PORT = process.env.PH_E2E_WEBKIT_PORT;
@@ -14,20 +16,24 @@ const url = (port: string) => `http://127.0.0.1:${port}`;
 const server = (port: string, engine: string) => ({
 	command: 'pnpm start',
 	url: url(port),
-	env: sharedServerEnv({ port, engine, cacheDir: CACHE }),
+	env: sharedServerEnv({ port, engine, cacheDir: CACHE, dataDir: DATA }),
 	reuseExistingServer: false
 });
 
 // CI는 한 프로젝트만 지정한다. 그때 다른 엔진의 서버와 감시 빌드는 띄우지 않는다.
-const selected = process.argv.filter((arg) => arg.startsWith('--project='));
+const selected = process.argv.flatMap((arg, i) => arg === '--project' ? ['--project=' + process.argv[i + 1]] :
+	arg.startsWith('--project=') ? [arg] : []);
 const only = selected.length === 1 ? selected[0] : undefined;
 const servers = [
 	...(only === '--project=webkit' ? [] : [server(PORT, 'chromium')]),
 	...(only === '--project=chrome' ? [] : [server(WEBKIT_PORT, 'webkit')])
 ];
 
+process.env.PH_E2E_SERVERS = servers.map(({ url }) => url).join(',');
+
 export default defineConfig({
 	testDir: 'tests/e2e',
+	globalSetup: './tests/helpers/e2e-ready.ts',
 	globalTeardown: './tests/helpers/e2e-teardown.ts',
 	// 장면 감시 시험은 저마다 허브를 띄우고 파일을 고친다. 한 번에 하나씩 돈다
 	workers: 1,

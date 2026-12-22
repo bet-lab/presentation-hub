@@ -8,6 +8,7 @@
 	import CircleAlertIcon from '@lucide/svelte/icons/circle-alert';
 	import TriangleAlertIcon from '@lucide/svelte/icons/triangle-alert';
 	import * as Table from '$hub-ui/ui/table/index.ts';
+	import BakeStatus from './BakeStatus.svelte';
 	import IssueLines from './IssueLines.svelte';
 	import { canvasText, deckName, type DeckListJson } from './list.wire.ts';
 
@@ -43,9 +44,15 @@
 						target="_blank"
 						rel="external noopener"
 						title={name}
+						aria-describedby={deck.bake ? `bake-${deck.id}` : undefined}
 						class="-mx-1 block truncate rounded-xs px-1 font-medium underline-offset-4 outline-none hover:underline focus-visible:ring-2 focus-visible:ring-ring"
 						data-testid="deck-present">{name}</a
 					>
+					{#if deck.bake}
+						<div class="mt-0.5">
+							<BakeStatus id={deck.id} {name} bake={deck.bake} />
+						</div>
+					{/if}
 					{#if deck.warnings.length > 0}
 						<div class="mt-0.5">
 							<IssueLines issues={deck.warnings} tone="warning" />

@@ -8,8 +8,10 @@ import {
 	type BuildEventJson,
 	type BuildRequestJson,
 	type BuiltGenerationJson,
+	type FontNoticeFolderJson,
 	type GenerationsJson
 } from './generation.wire.ts';
+import { affected, sourceChanges, type SourceUse } from './source-check.server.ts';
 import { serveGenerationFile } from './serve.server.ts';
 import { DEFAULT_WATCH_MODE, watchTree, type TreeWatch, type WatchMode } from './tree-watch.server.ts';
 
@@ -38,19 +40,24 @@ export type Generations = {
 	 * 감시가 받은 변화로 기다리는 빌드도 도는 빌드도 없을 때 풀린다. 그 빌드들의 onBuild 는 풀리기 전에 불린다.
 	 * 감시가 아직 받지 못한 변화는 모른다. 변화 콜백(onChange) 안에서 부르면 그 변화의 빌드가 끝났다는 보장이 없다
 	 * (콜백은 그 변화를 차례에 넣기 전에 불린다. 그때 도는 빌드도 기다리는 빌드도 없으면 바로 풀리고, 있으면 그 빌드들을 기다린다).
-	 * 시험이 빌드가 다 끝난 때를 시계 대신 이것으로 안다. 서버는 쓰지 않는다
+	 * 라이브 굽기는 이때 마지막 빌드의 성공과 세대 서명을 확인한다
 	 */
 	idle(): Promise<void>;
+	/** 세대 사본과 원본을 동기 대조한다. 감시가 아직 모르는 관련 저장은 같은 큐로 보낸다. */
+	confirmSources(source: SourceUse): boolean;
+	/** 사본의 세대가 알려진 세대와 다를 때(예를 들어 허브 HEAD 변경) 다시 대조한다. */
+	rebuild(): void;
 	/** 감시를 멈추고, 도는 빌드를 끝낸다 */
 	close(): Promise<void>;
 };
 
+/** 감시를 먼저 시작하고 마지막 성공 사본의 장면·테마 입력을 감시와 게시 전 확인에 함께 쓴다. */
 export function createGenerations(o: {
 	settings: BuildRequestJson;
 	builderJs: string;
 	onBuild(event: BuildEventJson): void;
-	/** 감시가 변화를 받을 때마다 받은 차례대로 부른다. 시험이 감시의 판단을 본다. 서버는 쓰지 않는다 */
-	onChange?(change: WatchChangeJson): void;
+	/** 감시가 변화를 받을 때마다 받은 차례대로 부른다. 라이브 굽기는 영향 받은 덱의 앞선 판정을 거둔다 */
+	onChange?(change: WatchChangeJson, affects: (source: SourceUse) => boolean): void;
 	/** 감시의 방식. 없으면 이 기기의 것(tree-watch.server.ts)이다. 시험이 다른 기기의 길을 볼 때 고른다. 서버는 쓰지 않는다 */
 	watchMode?: WatchMode | undefined;
 }): Generations {
@@ -63,6 +70,11 @@ export function createGenerations(o: {
 	const scope = pathScopeOf(o.settings);
 	let generation: BuiltGenerationJson | null = null;
 	let lastBuild: BuildEventJson | null = null;
+	let changes: ReturnType<typeof sourceChanges> | undefined;
+	let inputs = new Map<string, string[]>();
+	let fontNoticeFolders: FontNoticeFolderJson[] = [];
+	// 게시 중 앞당긴 훑기에서 이미 받은 경로를 두 번 알리지 않는다.
+	let missing: Map<string, WatchChangeJson> | undefined;
 	let closed = false;
 	const stop = new AbortController();
 
@@ -78,7 +90,13 @@ export function createGenerations(o: {
 		// 막힘은 이 빌드를 마치기 전에 건다. 그래야 기다리던 빌드가 이 빌드를 마친 때에 시작하지 않는다
 		if (lingering !== null) queue.block(lingering.gone(stop.signal).then(() => undefined));
 		const event = buildEventOf(reply);
-		if (reply.ok) generation = { dir: reply.dir, manifest: reply.manifest, themeErrors: reply.themeErrors };
+		if (reply.ok) {
+			generation = { dir: reply.dir, manifest: reply.manifest, themeErrors: reply.themeErrors };
+			// 같은 빌드의 원본 상태와 의존 표를 한 번에 교체한다. 실패 뒤 복구 알림에도 직전 표가 필요하다.
+			inputs = new Map(reply.manifest.sceneInputs);
+			fontNoticeFolders = reply.fontNoticeFolders ?? [];
+			changes = reply.sourcePins ? sourceChanges(request, reply.sourcePins) : undefined;
+		}
 		lastBuild = event;
 		try {
 			o.onBuild(event);
@@ -92,8 +110,10 @@ export function createGenerations(o: {
 		if (closed) return false;
 		// 이름 없이 오는 알림은 무엇이 바뀌었는지 모르므로 빌드한다
 		const build = filename === null || TrackedPath.parse(base, filename) !== null;
+		if (filename) missing?.delete(base + '/' + filename);
 		try {
-			o.onChange?.({ base, path: filename, build });
+			const change = { base, path: filename, build };
+			o.onChange?.(change, affected(change, inputs, fontNoticeFolders));
 		} catch (error) {
 			console.error('감시의 변화를 알리다 실패했다', error);
 		}
@@ -137,7 +157,8 @@ export function createGenerations(o: {
 					},
 					// 운영체제의 감시가 멈췄거나, 훑어 견주는 감시가 어떤 항목을 읽지 못했다(훑기는 이어 간다)
 					(error) => console.error(`감시 오류: ${base}`, error),
-					scanned
+					scanned,
+					() => changes?.links(base)
 				)
 			);
 		} catch (error) {
@@ -158,8 +179,28 @@ export function createGenerations(o: {
 		},
 		file: (id, path) => serveGenerationFile(request.cacheDir, id, path),
 		idle: () => queue.idle(),
+		confirmSources(source) {
+			if (closed || !lastBuild?.ok) return false;
+			if (!changes) throw new Error('세대 빌더가 원본 파일 상태를 보내지 않았다');
+			const relevant = changes().filter((change) => affected(change, inputs, fontNoticeFolders)(source));
+			if (!relevant.length) return true;
+			// 주기 감시는 이전 훑기도 함께 전진시켜 같은 저장을 다음 주기에 또 빌드하지 않는다.
+			// 재귀 감시나 누락된 알림은 확인한 경로를 직접 알린다.
+			const pending = new Map(relevant.map((change) => [change.base + '/' + change.path, change]));
+			missing = pending;
+			try {
+				for (const watcher of watchers) watcher.scan?.();
+			} finally {
+				missing = undefined;
+			}
+			for (const { base, path } of pending.values()) changed(base, path);
+			return false;
+		},
+		// 사본과 세대가 어긋나 요청한 빌드는 어느 경로가 달라졌는지 모른다.
+		rebuild: () => { changed('content', null); },
 		close: async () => {
 			closed = true;
+			changes = undefined;
 			for (const watcher of watchers) watcher.close();
 			for (const unhold of holds) unhold();
 			// 도는 빌더는 끝내고, 그 프로세스가 끝날 때까지 기다린다

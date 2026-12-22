@@ -180,6 +180,7 @@ test('목록 요청을 page.route 로 붙잡아 둔 동안 뼈대가 보이고, 
 test('카드 격자가 기본이고, 표로 바꾼 보기가 주소에 남아 다시 읽어도 같다', async ({ page }) => {
 	await openDecks(page, '/decks', 'demo');
 	await expect(card(page, 'demo')).toBeVisible();
+	await expect(card(page, 'demo').locator('[data-bake="ready"]')).toHaveText('발표 가능');
 	await expect(page.getByRole('table')).toHaveCount(0);
 	await expect(formItem(page, '카드로 보기')).toHaveAttribute('aria-checked', 'true');
 	await expect(formItem(page, '표로 보기')).toHaveAttribute('aria-checked', 'false');
@@ -187,6 +188,7 @@ test('카드 격자가 기본이고, 표로 바꾼 보기가 주소에 남아 �
 	await formItem(page, '표로 보기').click();
 	await expect(page).toHaveURL(/\/decks\?view=table$/);
 	await expect(row(page, 'demo')).toBeVisible();
+	await expect(row(page, 'demo').locator('[data-bake="ready"]')).toHaveText('발표 가능');
 	await expect(card(page, 'demo')).toHaveCount(0);
 	// 구간 수가 표의 열에 보인다
 	await expect(row(page, 'demo').getByRole('cell').nth(4)).toHaveText('4');
@@ -636,18 +638,7 @@ test.describe('스크롤이 필요한 긴 목록', () => {
 		await expect(card(page, 'deck-02').getByRole('link')).toHaveCount(1);
 	});
 
-	test('같은 세대가 다시 오면 보이는 카드의 그림을 다시 청하고 늦은 앞 응답을 버린다', async ({ page }) => {
-		await page.addInitScript(() => {
-			const Original = window.EventSource;
-			window.EventSource = class extends Original {
-				constructor(url: string | URL) {
-					super(url);
-					this.addEventListener('build', (event: MessageEvent<string>) => {
-						Object.assign(window, { repeatBuild: () => this.dispatchEvent(new MessageEvent('build', { data: event.data })) });
-					});
-				}
-			};
-		});
+	test('같은 세대에서 덱의 입력이 바뀌면 그림을 다시 청하고 늦은 앞 응답을 버린다', async ({ page }) => {
 		const first = Promise.withResolvers<void>();
 		const release = Promise.withResolvers<void>();
 		const late = Promise.withResolvers<void>();
@@ -664,9 +655,8 @@ test.describe('스크롤이 필요한 긴 목록', () => {
 		try {
 			await openDecks(page, `${site.hub.url}/decks`, 'deck-01');
 			await first.promise;
-			await page.waitForFunction(() => typeof Reflect.get(window, 'repeatBuild') === 'function');
 			await card(page, 'deck-01').getByRole('link').focus();
-			await page.evaluate(() => Reflect.get(window, 'repeatBuild')());
+			await copyDemo(site.root, 'deck-01', '새 제목');
 			await expect(pictureState(page, 'deck-01')).toHaveAttribute('data-picture', 'drawn');
 		} finally {
 			release.resolve();
@@ -787,14 +777,16 @@ test.describe('새 세대', () => {
 		});
 		const skeletons = (): Promise<unknown> => page.evaluate(() => Reflect.get(window, '__skeletons'));
 
-		// 덱 폴더의 바뀜은 알리지 않는다. 장면을 고쳐 새 세대를 만들면 목록을 다시 받아 새 덱이 보인다
+		// 덱은 같은 세대에서도 바로 보인다. 뒤에 장면을 고치면 세대 알림도 따라온다.
 		await putDeck(site.root, 'added-later', emptyDeck('added-later', '나중에 더한 덱'));
+		await expect(card(page, 'added-later').locator('[data-bake="empty"]')).toBeVisible({ timeout: WAIT });
+		await expect(list).toHaveAttribute('data-generation', first);
 		const scene = join(site.root, 'scenes', 'sample-card', 'Scene.svelte');
 		const original = await readFile(scene, 'utf8');
 		await writeFile(scene, `${original}\n<!-- 첫째 고침 -->\n`);
-		await expect(card(page, 'added-later')).toBeVisible({ timeout: WAIT });
-		// 레이아웃도 다시 읽어 화면이 아는 세대가 새 세대가 된다
-		await expect(list).not.toHaveAttribute('data-generation', first);
+		// 앞에서 이미 뜬 덱은 새 세대의 증거가 아니다. 레이아웃이 새로 읽힌 때까지 기다린다.
+		await expect(list).not.toHaveAttribute('data-generation', first, { timeout: WAIT });
+		await expect(card(page, 'added-later')).toBeVisible();
 		const second = (await list.getAttribute('data-generation')) ?? '';
 		await expect(card(page, 'demo')).toBeVisible();
 		expect(await skeletons()).toEqual([]);
@@ -918,7 +910,7 @@ test.describe('새 세대', () => {
 		await expect(page.getByRole('heading', { level: 1 })).toHaveText('덱');
 	});
 
-	test('새 세대 알림을 받으면 카드가 새 세대의 그림을 다시 청한다', async ({ page }) => {
+	test('새 세대가 와도 바뀐 입력을 쓰는 카드만 다시 청한다', async ({ page }) => {
 		test.setTimeout(150_000);
 		await page.setViewportSize(WIDE);
 		const asked = pictureRequests(page);
@@ -933,15 +925,21 @@ test.describe('새 세대', () => {
 		await expect(pictureState(page, 'demo')).toHaveAttribute('data-picture', 'drawn', { timeout: WAIT });
 		const first = (await list.getAttribute('data-generation')) ?? '';
 		expect(first).not.toBe('');
-		await expect(imageOf(page, 'demo')).toHaveAttribute('src', new RegExp(`generation=${first}\\b`));
+		const src = await imageOf(page, 'demo').getAttribute('src');
+		expect(src).toMatch(/\?input=[a-f0-9]{64}$/);
 
 		const scene = join(site.root, 'scenes', 'sample-card', 'Scene.svelte');
 		await writeFile(scene, `${await readFile(scene, 'utf8')}\n<!-- 카드 고침 -->\n`);
 		await expect(list).not.toHaveAttribute('data-generation', first, { timeout: WAIT });
-		const next = (await list.getAttribute('data-generation')) ?? '';
-		await expect(imageOf(page, 'demo')).toHaveAttribute('src', new RegExp(`generation=${next}\\b`));
+		expect(await imageOf(page, 'demo').getAttribute('src')).toBe(src);
+		expect(asked.filter((path) => path === '/decks/demo/thumbnails/0')).toHaveLength(1);
+		const file = join(site.root, 'decks/demo/deck.json');
+		const text = await readFile(file, 'utf8');
+		await writeFile(file, text.replace('격자의 칸 하나', '격자의 첫 칸'));
+		await expect.poll(() => imageOf(page, 'demo').getAttribute('src'), { timeout: WAIT }).not.toBe(src);
 		await expect(pictureState(page, 'demo')).toHaveAttribute('data-picture', 'drawn', { timeout: WAIT });
 		expect(asked.filter((path) => path === '/decks/demo/thumbnails/0')).toHaveLength(2);
+		expect(asked.filter((path) => path === '/decks/pages/thumbnails/0')).toHaveLength(1);
 		expect(streams).toEqual(['list']);
 	});
 });

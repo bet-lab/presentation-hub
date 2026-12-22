@@ -47,7 +47,11 @@ export type BuildErrorJson = { rule: string; scene: string | null; message: stri
  * 세대 목록(manifest.json)에는 싣지 않고 빌드할 때마다 원본에서 다시 센다
  */
 export type BuiltGenerationJson = { dir: string; manifest: ManifestJson; themeErrors: ThemeErrorJson[] };
-export type BuildJson = ({ ok: true } & BuiltGenerationJson) | { ok: false; errors: BuildErrorJson[] };
+/** 빌더와 허브 사이에서만 쓰는 원본 상태. manifest와 브라우저 알림에는 싣지 않는다. */
+export type SourcePinJson = [base: 'hub-src' | 'content', path: string, stamp: string];
+/** 검사한 글꼴의 실제 폴더와 이곳의 고지를 함께 내보내는 테마. */
+export type FontNoticeFolderJson = [base: 'hub-src' | 'content', folder: string, theme: string];
+export type BuildJson = ({ ok: true; sourcePins?: SourcePinJson[]; fontNoticeFolders?: FontNoticeFolderJson[] } & BuiltGenerationJson) | { ok: false; errors: BuildErrorJson[] };
 export type BuildRequestJson = { hubRoot: string; contentRoot: string; cacheDir: string };
 
 /**
@@ -157,7 +161,8 @@ const ThemeFilesShape = v.object({ css: v.string(), fonts: v.array(v.string()) }
 const digest = v.pipe(v.string(), v.regex(/^[a-f0-9]{64}$/));
 const signatures = v.array(v.tuple([v.string(), digest]));
 const ManifestShape = v.object({
-	signatures: v.optional(v.object({ player: digest, scenes: signatures, themes: signatures })),
+	sceneInputs: v.optional(v.array(v.tuple([digest, v.array(v.string())]))),
+	signatures: v.optional(v.object({ player: digest, bake: digest, scenes: signatures, themes: signatures })),
 	id: v.string(),
 	player: v.object({ html: v.string(), js: v.string(), css: v.array(v.string()) }),
 	scenes: TableShape,
@@ -167,7 +172,11 @@ const ManifestShape = v.object({
 const ThemeErrorShape = v.object({ theme: v.string(), rule: v.string(), message: v.string() });
 
 const BuildShape = v.variant('ok', [
-	v.object({ ok: v.literal(true), dir: v.string(), manifest: ManifestShape, themeErrors: v.array(ThemeErrorShape) }),
+	v.object({
+		ok: v.literal(true), dir: v.string(), manifest: ManifestShape, themeErrors: v.array(ThemeErrorShape),
+		sourcePins: v.optional(v.array(v.tuple([v.picklist(['hub-src', 'content']), v.string(), v.string()]))),
+		fontNoticeFolders: v.optional(v.array(v.tuple([v.picklist(['hub-src', 'content']), v.string(), v.string()])))
+	}),
 	v.object({ ok: v.literal(false), errors: v.array(ErrorShape) })
 ]);
 
@@ -215,7 +224,11 @@ const manifestOf = (out: v.InferOutput<typeof ManifestShape>): ManifestJson | nu
 	if (scenes === null || themes === null) return null;
 	// 메타의 id 는 그 장면의 열쇠와 같다
 	if (Object.entries(scenes).some(([id, files]) => files.meta['id'] !== id)) return null;
-	return { id: out.id, player: out.player, scenes, themes, ...(out.signatures && { signatures: out.signatures }) };
+	return {
+		id: out.id, player: out.player, scenes, themes,
+		...(out.signatures && { signatures: out.signatures }),
+		...(out.sceneInputs && { sceneInputs: out.sceneInputs })
+	};
 };
 
 /** 세대 폴더의 manifest.json. 꼴이 맞지 않으면 null. */
@@ -231,7 +244,7 @@ export function readBuildJson(data: unknown): BuildJson | null {
 	const out = result.output;
 	if (!out.ok) return out;
 	const manifest = manifestOf(out.manifest);
-	return manifest === null ? null : { ok: true, dir: out.dir, manifest, themeErrors: out.themeErrors };
+	return manifest === null ? null : { ...out, manifest };
 }
 
 // ---------- 거절을 JSON 으로 ----------
@@ -574,11 +587,15 @@ export function rejectionsJson(rejections: readonly Rejection[], scope: PathScop
  * 성공한 세대의 경로는 호출자가 쓰므로 그대로 반환하고, 거절과 테마 검사의 진단은 화면용으로 바꾼다.
  * themeErrors 는 빌드가 세대와 함께 낸 테마 정적 검사의 결과다(theme-check.wire.ts 의 themeErrorsJson).
  */
-export function toBuildJson(outcome: BuildOutcome, scope: PathScopeJson, themeErrors: readonly ThemeErrorJson[]): BuildJson {
+export function toBuildJson(
+	outcome: BuildOutcome, scope: PathScopeJson, themeErrors: readonly ThemeErrorJson[],
+	sourcePins: SourcePinJson[], fontNoticeFolders: FontNoticeFolderJson[]
+): BuildJson {
 	if (outcome instanceof Built) {
 		return {
 			ok: true,
 			dir: outcome.generation.dir.text,
+			sourcePins, fontNoticeFolders,
 			manifest: outcome.generation.manifest.json,
 			themeErrors: themeErrors.map((error) => ({ ...error, message: buildMessage(error.message, scope) }))
 		};
@@ -799,6 +816,8 @@ export type PlayerBootJson =
 			derived: DerivedMediaJson;
 			/** 발표 문서가 발표자 보기를 여는 주소(같은 출처의 경로). 발표 문서만 싣고, 없으면 제 주소에 발표자 보기의 해시를 붙여 연다 */
 			presenter?: string;
+			/** 라이브 발표 문서에 담긴 덱의 입력 판. 작업 공간과 캡처에는 없다. */
+			input?: string;
 	  }
 	| { mode: PlayerModeJson; errors: DeckIssueJson[] }
 	| PresenterBootJson;
@@ -876,7 +895,8 @@ export function playerBoot(
 	generation: BuiltGenerationJson,
 	opened: OpenedDeckJson,
 	derived: DerivedMediaJson,
-	presenter?: string
+	presenter?: string,
+	input?: string
 ): PlayerBootJson {
 	if (!opened.ok) return { mode, errors: opened.errors };
 	const { id, scenes, themes } = generation.manifest;
@@ -897,7 +917,8 @@ export function playerBoot(
 				.map(([theme, files]) => [theme, { css: url(files.css), fonts: files.fonts.map(url) }])
 		),
 		derived,
-		...(presenter === undefined ? {} : { presenter })
+		...(presenter === undefined ? {} : { presenter }),
+		...(mode === 'present' && input !== undefined ? { input } : {})
 	};
 }
 

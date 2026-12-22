@@ -35,18 +35,23 @@ export type StopFrame = {
 };
 
 /** 한 틀에 문서를 싣고, 처음 연 뒤와 다시 연 뒤마다 캡처 창구를 건넨다. 닫는 함수가 연결을 거둔다. */
-export type ConnectFrame = (frame: HTMLIFrameElement, src: string, connected: (deck: FrameDeck | null) => void) => () => void;
+export type ConnectFrame = (frame: HTMLIFrameElement, src: string, connected: (deck: FrameDeck | null | 'expired') => void) => () => void;
 
 /** 허브에서는 같은 출처의 덱 카드 문서에 직접 닿는다. */
 const connectCard: ConnectFrame = (frame, src, connected) => {
-	const loaded = (): void => connected(deckOf(frame.contentWindow));
+	const loaded = (): void => {
+		const expired = frame.contentDocument?.querySelector('meta[name="ph-card-expired"]');
+		connected(expired ? 'expired' : deckOf(frame.contentWindow));
+	};
 	frame.addEventListener('load', loaded);
 	frame.src = src;
 	return () => frame.removeEventListener('load', loaded);
 };
 
-/** box 안에 덱 카드 또는 구운 문서를 띄운다. label 은 iframe 의 이름(화면 읽기 프로그램이 읽는다)이다 */
-export function createStopFrame(box: HTMLElement, src: string, label: string, connect: ConnectFrame = connectCard): StopFrame {
+/** box 안에 덱 카드 또는 구운 문서를 띄운다. 허브가 요청한 판을 더는 갖고 있지 않으면 expired로 알린다. */
+export function createStopFrame(
+	box: HTMLElement, src: string, label: string, connect: ConnectFrame = connectCard, expired?: () => void
+): StopFrame {
 	const doc = box.ownerDocument;
 	const frame = doc.createElement('iframe');
 	frame.title = label;
@@ -90,8 +95,9 @@ export function createStopFrame(box: HTMLElement, src: string, label: string, co
 	const disconnect = connect(frame, src, (found) => {
 		const mine = ++turn;
 		deck = null;
-		if (found === null) {
+		if (found === null || found === 'expired') {
 			box.dataset.state = 'failed';
+			if (found === 'expired') expired?.();
 			return;
 		}
 		// 덱 카드의 문서는 첫 자리를 열며 시작한다. 그 자리가 준비된 뒤(실패해도) 청한 자리로 옮긴다

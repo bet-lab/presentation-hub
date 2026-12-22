@@ -43,6 +43,9 @@ export type BakeRequestJson = {
 export type BakeErrorJson = { rule: string; message: string };
 /** html 과 files 는 outDir 기준의 상대 경로다 */
 export type BakeJson = { ok: true; html: string; files: string[] } | { ok: false; errors: BakeErrorJson[] };
+/** 자동 굽기의 두 출력 폴더는 같은 작업 안에서만 쓰는 임시 폴더다. 파일 이름은 각각의 폴더 기준이다. */
+export type BakePairRequestJson = Omit<BakeRequestJson, 'mode' | 'outDir'> & { inlineDir: string; folderDir: string };
+export type BakePairJson = { ok: true; inline: string[]; folder: string[] } | Extract<BakeJson, { ok: false }>;
 /** 구운 HTML 의 ph-data.media. 열쇠는 매체의 sha256 이다. stage 의 같은 이름 타입과 꼴이 같다 */
 export type BakedMediaJson = Record<string, { url: string } | { type: string; base64: string }>;
 export type PhDataJson = { data: unknown; media: BakedMediaJson };
@@ -188,7 +191,7 @@ function errorJson(rejection: Rejection): BakeErrorJson {
 	return never;
 }
 
-export const rejectedJson = (rejections: readonly Rejection[]): BakeJson => ({
+export const rejectedJson = (rejections: readonly Rejection[]): Extract<BakeJson, { ok: false }> => ({
 	ok: false,
 	errors: rejections.map(errorJson)
 });

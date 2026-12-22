@@ -1,0 +1,86 @@
+import { describe, expect, it } from 'vitest';
+import { createRevisionSync } from './list-sync.client.ts';
+import { DeckQuery } from './list-view.values.ts';
+import { filterList, readDeckList, readDeckRevision, type DeckListJson } from './list.wire.ts';
+
+const deck: DeckListJson['decks'][number] = { id: 'test', title: '시험', canvas: { w: 1280, h: 720 }, theme: 'default', segmentCount: 1, warnings: [] };
+const bake: DeckListJson['decks'][number]['bake'] = { input: 'a', state: 'failed', different: [2, 3] };
+const live: DeckListJson = {
+	generation: null,
+	revision: 'one',
+	decks: [{ ...deck, bake }],
+	unreadable: []
+};
+
+describe('덱 판정의 경계', () => {
+	it('세대와 판정은 거른 뒤에도 남고 작업 공간에서는 생략한다', () => {
+		expect(readDeckList(live)).toEqual(live);
+		expect(filterList(live, DeckQuery.of('시험'))).toEqual(live);
+		const workspace = { decks: [deck], unreadable: [] };
+		expect(readDeckList(workspace)).toEqual(workspace);
+	});
+
+	it('모르는 상태, 잘못된 입력과 다른 자리 번호를 거절한다', () => {
+		for (const wrong of [
+			{ state: 'unknown' }, { input: null }, { different: null },
+			...[[-1], [0], [1.5], [1, 1], [3, 2], ['1']].map((different) => ({ different }))
+		]) {
+			expect(readDeckList({ ...live, decks: [{ ...deck, bake: { ...bake, ...wrong } }] })).toBeNull();
+		}
+	});
+
+	it('확인하지 못한 자리는 실패에만 싣고 차이를 확인한 번호와 겹치지 않는다', () => {
+		const read = (unchecked: unknown, state = 'failed') =>
+			readDeckList({ ...live, decks: [{ ...deck, bake: { ...bake, state, unchecked } }] });
+		expect(read([1, 4])?.decks[0]?.bake).toEqual({ ...bake, unchecked: [1, 4] });
+		for (const wrong of [null, '1', [0], [1.5], [1, 1], [4, 1], [2]]) expect(read(wrong)).toBeNull();
+		expect(read([1], 'ready')).toBeNull();
+	});
+
+	it('알림은 문자열 판만 읽는다', () => {
+		expect(readDeckRevision('{"revision":"one"}')).toBe('one');
+		for (const text of ['{', 'null', '{}', '{"revision":1}']) expect(readDeckRevision(text)).toBeNull();
+	});
+});
+
+describe('목록의 판과 접속 인사', () => {
+	it('첫 실패가 먼저 도착하면 첫 인사를 재시도로 세지 않고 재접속 때 다시 받는다', () => {
+		const sync = createRevisionSync();
+		sync.started();
+		expect(sync.finished(null)).toBeUndefined();
+		expect(sync.changed('one')).toBe(false);
+		expect(sync.changed('one')).toBe(true);
+	});
+
+	it('첫 성공 뒤에 받은 인사가 더 새로우면 변경을 놓치지 않는다', () => {
+		const sync = createRevisionSync();
+		sync.started();
+		expect(sync.finished(live)).toBeUndefined();
+		expect(sync.changed('two')).toBe(true);
+	});
+
+	it('첫 요청과 인사가 겹치면 응답의 판이 다를 때만 한 번 더 받는다', () => {
+		const sync = createRevisionSync();
+		sync.started();
+		expect(sync.changed('one')).toBe(false);
+		expect(sync.changed('one')).toBe(false);
+		expect(sync.finished({ revision: 'old' })).toBe('one');
+		sync.started('one');
+		expect(sync.finished(live)).toBeUndefined();
+		expect(sync.changed('one')).toBe(false);
+	});
+
+	it('첫 인사 뒤의 새 판은 기다리지 않고, 중복은 무시하며, 실패한 판은 다음 인사에 다시 청한다', () => {
+		const sync = createRevisionSync();
+		sync.started();
+		expect(sync.changed('one')).toBe(false);
+		expect(sync.changed('two')).toBe(true);
+		sync.started('two');
+		expect(sync.changed('two')).toBe(false);
+		expect(sync.finished(null)).toBeUndefined();
+		expect(sync.changed('two')).toBe(true);
+		sync.started('two');
+		expect(sync.finished({ revision: 'three' })).toBeUndefined();
+		expect(sync.changed('three')).toBe(false);
+	});
+});

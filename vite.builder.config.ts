@@ -1,6 +1,8 @@
 import { chmod, readFile } from 'node:fs/promises';
 import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { defineConfig, type Plugin } from 'vite';
+import { bakeCode } from './src/slices/stage-build/bake-code.server.ts';
 
 // 내용 폴더의 .hub/ 링크로 node 를 앞에 붙이지 않고 바로 돌리는 파일. 첫 줄로 node 를 찾고 실행 권한을 가진다
 const EXECUTABLES = ['content-check.js', 'media-add.js', 'pdf.js', 'bake.js'];
@@ -22,8 +24,9 @@ const executables = (): Plugin => ({
 // 빌더와 CLI 는 SvelteKit 앱과 따로 도는 Node 프로세스다. 진입점을 SSR 로 묶어 build/ 에 낸다.
 // builder.js 는 허브 서버가 띄우는 빌더, check-scenes.js 는 pnpm check:scenes, content-check.js 는 내용 폴더의 .hub/check,
 // content-link.js 는 pnpm content:link, media-add.js 는 내용 폴더의 .hub/media-add 와 pnpm media:add, pdf.js 는 내용 폴더의
-// .hub/pdf 와 pnpm pdf, bake.js 는 .hub/bake 와 pnpm bake 다.
+// .hub/pdf 와 pnpm pdf, bake.js 는 .hub/bake 와 pnpm bake 다. auto-bake.js 는 허브가 띄우는 자동 굽기 자식이다.
 export default defineConfig({
+	define: { __PH_BAKE_CODE__: JSON.stringify(await bakeCode(fileURLToPath(new URL('.', import.meta.url)))) },
 	build: {
 		ssr: true,
 		outDir: 'build',
@@ -32,6 +35,7 @@ export default defineConfig({
 		rollupOptions: {
 			input: {
 				builder: 'src/apps/builder/main.ts',
+				'auto-bake': 'src/apps/cli/auto-bake.ts',
 				'check-scenes': 'src/apps/cli/check-scenes.ts',
 				'content-check': 'src/apps/cli/content-check.ts',
 				'content-link': 'src/apps/cli/content-link.ts',

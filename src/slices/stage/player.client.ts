@@ -469,7 +469,7 @@ function documentPlayer(
  * 효과 묶음(시계, 타이머, 프레임, 가시성, 글꼴 준비)을 만들어 넘긴다. 테마 글꼴은 문서의 글꼴 목록으로 기다린다(효력을 막아 읽어 둔 스타일의 글꼴은 theme.client.ts 가 문서 밖에서 받는다).
  * ports 는 배선이 넘긴 timeline·playback 의 함수와 매체 해석기(media)다. 부트 값이 파생본 표를 실었으면 영상 원본의 참조를 그 재생용
  * 파생본의 참조로 바꿔 media 에 넘긴다(장면은 언제나 원본을 가리킨다). 캡처 창구(window.__deck)는 모드와 상관없이 창에 둔다.
- * 돌려준 linkSource 와 발표자 보기의 주소(presenter, 발표 문서에 서버가 실은 경로. 없으면 null)를 배선이 presenter-link 에 넘기고,
+ * 돌려준 linkSource, 문서의 입력 판(input)과 발표자 보기의 주소(presenter, 발표 문서에 서버가 실은 경로. 없으면 null)를 배선이 presenter-link 에 넘기고,
  * 그것이 읽은 해시의 자리, 해시에 적는 함수, 발표자 보기를 여는 함수로 start 를 부른다. 발표·캡처 문서는 start 에서 부트 값의 덱을
  * 열고, embed 문서는 부모 창의 메시지를 기다린다. 발표자 보기 문서에서는 아무것도 하지 않는다.
  */
@@ -477,11 +477,11 @@ export function startPlayer(
 	root: HTMLElement,
 	win: Window,
 	ports: PlayerPorts & { media: (ref: string) => string }
-): Pick<Player, 'linkSource' | 'start'> & { presenter: string | null } {
+): Pick<Player, 'linkSource' | 'start'> & { presenter: string | null; input: string | null } {
 	const boot = documentBoot(root.ownerDocument);
 	const player = documentPlayer(root, win, ports, boot.mode, boot.fontTimeout, derivedMediaResolver(boot.derived, ports.media),
 		(url) => import(/* @vite-ignore */ url));
-	return { linkSource: player.linkSource, start: player.start, presenter: boot.presenter?.path ?? null };
+	return { linkSource: player.linkSource, start: player.start, presenter: boot.presenter?.path ?? null, input: boot.input?.text ?? null };
 }
 
 /** 구운 파일의 발표자 보기에는 카드 문서 주소가 없다. 발표자 보기가 자체적으로 지금·다음 틀의 주소를 정한다. */
@@ -510,7 +510,7 @@ type BakedPlayerPorts = PlayerPorts & {
 	serveFrame(deck: DeckWindow): void;
 };
 
-/** 같은 구운 문서에서 무대·발표자 보기·캡처 틀을 시작한다. 부트 값의 결함은 허브와 같이 던진다. */
+/** 구운 문서의 최상위 #capture는 키·해시 갱신·틀 운반 없이 촬영한다. 부트 값의 결함은 허브와 같이 던진다. */
 export function startBakedPlayer(root: HTMLElement, win: Window, scenes: BootScenes, ports: BakedPlayerPorts): void {
 	const doc = root.ownerDocument;
 	const read = readBakedBoot(doc.getElementById('ph-data')?.textContent ?? '', Object.keys(scenes));
@@ -520,12 +520,13 @@ export function startBakedPlayer(root: HTMLElement, win: Window, scenes: BootSce
 		return;
 	}
 	doc.title = read.title;
-	const mode = win.parent === win ? new PresentMode(read.deck) : new CaptureMode(read.deck);
+	const frame = win.parent !== win;
+	const mode = frame || win.location.hash === '#capture' ? new CaptureMode(read.deck) : new PresentMode(read.deck);
 	const player = documentPlayer(root, win, ports, mode, FontTimeout.standard(), derivedMediaResolver(read.aliases, bakedMediaResolver(read.media)),
 		(name) => Promise.resolve(scenes[name]));
 	if (mode instanceof CaptureMode) {
 		player.start(null, () => {}, () => 'blocked');
-		ports.serveFrame(player.deck);
+		if (frame) ports.serveFrame(player.deck);
 		return;
 	}
 	const link = ports.linkStage(player.linkSource);

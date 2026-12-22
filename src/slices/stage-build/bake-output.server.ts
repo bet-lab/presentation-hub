@@ -1,7 +1,9 @@
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { createReadStream } from 'node:fs';
-import { lstat, mkdir, mkdtemp, open, readdir, readlink, realpath, rename, rm, rmdir } from 'node:fs/promises';
+import { lstat, mkdir, open, readdir, readlink, realpath, rename, rm } from 'node:fs/promises';
 import { basename, dirname, isAbsolute, join, parse, relative, resolve, sep } from 'node:path';
+import { withProcessLock } from './bake-lock.server.ts';
+import { beginBakeWriter } from './bake-recovery.server.ts';
 
 const LOCK = '.bake.lock';
 const code = (error: unknown): unknown => error instanceof Error && 'code' in error ? error.code : null;
@@ -17,14 +19,14 @@ function inside(root: string, path: string): boolean {
 }
 
 /** sources 에는 폴더 외에도 링크를 푼 deck.json 같은 원본 파일이 들어 있다. */
-function checkSource(path: string, sources: readonly string[]): void {
+export function checkSource(path: string, sources: readonly string[]): void {
 	if (sources.some((source) => inside(source, path))) {
 		throw new Error(`소스·매체 폴더 안에 굽기 결과나 임시 파일을 쓸 수 없다: ${path}`);
 	}
 }
 
 /** 각 링크가 바로 가리키는 경로도 처음부터 검사한다. realpath 는 순환·끊어진 링크를 거절하고 최종 경로를 대조하는 데 쓴다. */
-async function outsideSources(dir: string, sources: readonly string[], cache?: string): Promise<string> {
+export async function outsideSources(dir: string, sources: readonly string[], cache?: string, create = true): Promise<string> {
 	const cacheError = () => new Error(`캐시 안에서는 exports 폴더에만 출력할 수 있다: ${dir}`);
 	const changed = () => new Error(`쓰려는 폴더가 바뀌었다: ${dir}`);
 	async function walk(base: string, path: string): Promise<string> {
@@ -49,64 +51,32 @@ async function outsideSources(dir: string, sources: readonly string[], cache?: s
 		}
 		return current;
 	}
-	const target = await walk('', resolve(dir));
+	const target = await walk('', isAbsolute(dir) ? dir : resolve(dir));
 	if (target === cache) throw cacheError();
-	await mkdir(target, { recursive: true });
+	if (create) await mkdir(target, { recursive: true });
 	if (await realpath(target) !== target) throw changed();
 	return target;
 }
 
-/** 죽은 프로세스가 잡던 잠금만 회수한다. 다른 실행이 먼저 회수하고 새로 잠가도 그 실행의 이름은 지우지 않는다. */
-async function recover(lock: string): Promise<void> {
-	const found = await entry(lock);
-	if (found === null) return;
-	if (!found.isDirectory()) throw new Error(`잠금 경로가 폴더가 아니다: ${lock}`);
-	const owners = await readdir(lock);
-	if (!owners.length) return;
-	const owner = owners[0] ?? '';
-	const match = /^([1-9]\d*)-[0-9a-f-]{36}$/.exec(owner);
-	const pid = Number(match?.[1]);
-	if (owners.length !== 1 || !Number.isSafeInteger(pid) || pid > 0x7fffffff) throw new Error(`잠금 주인을 확인할 수 없다: ${lock}`);
-	try {
-		process.kill(pid, 0);
-	} catch (error) {
-		if (code(error) === 'ESRCH') {
-			await rm(join(lock, owner), { recursive: true, force: true });
-			return;
-		}
-		throw error;
-	}
-	throw new Error(`이미 다른 굽기가 실행 중이다 (PID ${pid})`);
+/** 캐시 잠금의 소유자 폴더를 이번 굽기의 임시 작업 공간으로만 쓴다. */
+export async function withBakeLock<T>(
+	cache: string, sources: readonly string[], run: (work: string, home: string) => Promise<T>,
+	busy: (message: string) => T
+): Promise<T> {
+	const home = await outsideSources(cache, sources);
+	for (const source of sources) checkSource(source, [join(home, LOCK)]);
+	return withProcessLock(home, 'bake', (work) => run(work, home),
+		() => busy('이미 다른 굽기가 실행 중이거나 캐시 잠금의 주인을 확인할 수 없다'), sources);
 }
 
-/** 비어 있지 않은 폴더끼리의 rename 은 실패한다. 주인의 이름과 빈 작업 폴더가 한 번에 나타난다. */
-export async function withBakeLock<T>(cache: string, sources: readonly string[], run: (work: string, home: string) => Promise<T>): Promise<T> {
-	const home = await outsideSources(cache, sources);
-	const lock = join(home, LOCK);
-	const owner = `${process.pid}-${randomUUID()}`;
-	const proposed = await mkdtemp(join(home, '.bake-'));
-	const work = join(lock, owner);
-	try {
-		await mkdir(join(proposed, owner));
-		await recover(lock);
-		try {
-			await rename(proposed, lock);
-		} catch (error) {
-			if (code(error) === 'EEXIST' || code(error) === 'ENOTEMPTY') throw new Error('이미 다른 굽기가 실행 중이다', { cause: error });
-			throw error;
-		}
-	} finally {
-		await rm(proposed, { recursive: true, force: true });
+/** 자동 굽기는 서버가 만든 새 폴더만 쓴다. 캐시의 exports 도 이 작업의 출력 자리가 아니다. */
+export async function stagingFolder(path: string, sources: readonly string[]): Promise<string> {
+	const dir = await outsideSources(path, sources, undefined, false);
+	// 경로 끝에 구분자가 있어도 마지막 마디의 링크를 따라가지 않는다.
+	if (!(await lstat(resolve(path))).isDirectory() || (await readdir(dir)).length) {
+		throw new Error('자동 굽기에는 비어 있는 새 폴더가 필요하다');
 	}
-	try {
-		return await run(work, home);
-	} finally {
-		await rm(work, { recursive: true, force: true });
-		// 빈 잠금 폴더를 다음 실행이 벌써 갈아 끼웠으면 그 실행이 지운다.
-		await rmdir(lock).catch((error: unknown) => {
-			if (!['ENOENT', 'ENOTEMPTY', 'EEXIST'].some((value) => value === code(error))) throw error;
-		});
-	}
+	return dir;
 }
 
 /** bake 의 파일 목록만 묶는다. HTML 은 압축하고 이미 압축된 매체는 다시 압축하지 않는다.
@@ -141,10 +111,46 @@ async function* zipFiles(dir: string, files: readonly string[]): AsyncGenerator<
 	}
 }
 
+type BakedFiles = { dir: string; mode: 'inline' | 'folder'; files: readonly string[] };
+
+function exportBytes(baked: BakedFiles): AsyncIterable<Uint8Array> {
+	if (!baked.files.includes('index.html')) throw new Error('구운 파일에 index.html 이 없다');
+	return baked.mode === 'folder' ? zipFiles(baked.dir, baked.files) : createReadStream(join(baked.dir, 'index.html'));
+}
+
+/** 미게시 폴더에는 새 파일만 만들고, ZIP 도 흘려 쓰면서 해시한다. 중단하면 서버가 이 폴더째 버린다. */
+export async function writeStaged(dir: string, sources: readonly string[], baked: BakedFiles): Promise<string> {
+	if (await realpath(dir) !== dir) throw new Error('자동 굽기 폴더가 바뀌었다');
+	const target = join(dir, baked.mode === 'inline' ? 'deck.html' : 'deck.zip');
+	checkSource(target, sources);
+	checkSource(target + '.writer', sources);
+	const hash = createHash('sha256');
+	async function* chunks() {
+		for await (const bytes of exportBytes(baked)) {
+			hash.update(bytes);
+			yield bytes;
+		}
+	}
+	const handle = await open(target, 'wx', 0o600);
+	try {
+		const finish = beginBakeWriter(target, handle.fd);
+		let contentHash: string | undefined;
+		try {
+			await handle.writeFile(chunks());
+			contentHash = hash.digest('hex');
+			return contentHash;
+		} finally {
+			finish?.(contentHash);
+		}
+	} finally {
+		await handle.close();
+	}
+}
+
 /** 쓸 파일의 바로 옆에 다 쓴 뒤 바꾼다. 잠금 폴더나 소스·매체 안에 출력하지 않는다. */
 export async function writeExport(
 	out: string, cache: string, sources: readonly string[],
-	baked: { dir: string; mode: 'inline' | 'folder'; files: readonly string[] }
+	baked: BakedFiles
 ): Promise<{ target: string; size: number }> {
 	if (!baked.files.includes('index.html')) throw new Error('구운 파일에 index.html 이 없다');
 	const dir = await outsideSources(dirname(out), sources, cache);
@@ -158,9 +164,7 @@ export async function writeExport(
 	try {
 		let size: number;
 		try {
-			await handle.writeFile(baked.mode === 'folder'
-				? zipFiles(baked.dir, baked.files)
-				: createReadStream(join(baked.dir, 'index.html')));
+			await handle.writeFile(exportBytes(baked));
 			size = (await handle.stat()).size;
 		} finally {
 			await handle.close();

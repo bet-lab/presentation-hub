@@ -4,3 +4,5 @@ export type { InspectScreen, ServeMedia } from './ports.ts';
 export { captureScreens, type ScreenRequest, type ScreenResult } from './stops.server.ts';
 export { createThumbnails } from './thumbnails.server.ts';
 export type { ReadThumbnail, ThumbnailInput } from './ports.ts';
+export { createBakeVerifier, type BakeVerifier } from './bake-verifier.server.ts';
+export type { BakeCheck, BakeComparison, BakeComparisonInput, BakeFailure, BakeVersion } from './bake-comparison.server.ts';

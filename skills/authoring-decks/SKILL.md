@@ -12,7 +12,7 @@ Edit `decks/<id>/deck.json` in the content checkout. The hub reads this file. It
 - **Write or repair a deck.** Read [Deck format and diagnostics](references/format.md) for key order, the eight built-in scenes, charts, transitions and validation errors.
 - **Add an image or video, or restore missing files.** Follow [Media imports](references/media.md) before filling any media field.
 - **Rehearse, navigate by touch or connect presenter view.** See [Playback and workspaces](references/playback.md) for controls, session links and recovery.
-- **Test a theme, capture a stop or deliver a file.** Follow [Capture, PDF and offline playback](references/exports.md). Both offline formats expose speaker notes to recipients.
+- **Test a theme, capture a stop or deliver a file.** Follow [Capture, PDF and offline playback](references/exports.md) for manual exports and the live deck's automatic bake status. Both offline formats expose speaker notes to recipients.
 
 ## Count beats and stops
 
@@ -28,7 +28,7 @@ Use the hub's terminology when interpreting a request, including Korean requests
 ## Verify in the content checkout
 
 1. Run `./.hub/check` for scene builds, themes, preview rendering, types and referenced media. Its deck scan checks media only. If the links are missing, run `pnpm content:link <content>` from the built hub checkout or ask its operator to restore them.
-2. Open or reload `/decks/` for live content or `/w/<worktree>/decks` for a workspace. Opening a deck validates its structure and current-version props. Follow each reported JSON pointer, resolve errors and review warnings. Reload after editing `deck.json` even if the hub is watching files.
+2. Open `/decks/` for live content or `/w/<worktree>/decks` for a workspace. The live list follows watched deck changes. Reload the workspace list after editing its `deck.json`. Opening a deck validates its structure and current-version props. Follow each reported JSON pointer, resolve errors and review warnings.
 3. Open `/decks/<id>/present` under the same prefix. Check the intended theme, every arrival, beat, transition, source and media item. Seek backward and reload to compare reference frames. Report which checks ran and any remaining warnings or unavailable assets.
 
 ## Example with a split scene

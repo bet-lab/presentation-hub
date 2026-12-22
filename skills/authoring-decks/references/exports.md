@@ -52,6 +52,32 @@ A failed build, rejected deck or unready stop exits with code 1 and leaves any p
 3. From a hub checkout instead, use `pnpm bake kickoff --content <content> --out ../exports/kickoff.html`. Without `--content`, `pnpm bake demo` reads `examples/content/`.
 4. Check the reported path, size and exit code. Success is 0, failure 1 and usage error 2. A stale file can survive failure. Open the newly built file offline. Fully extract ZIPs and keep `media/` beside `index.html`. Test important stops, videos and P for presenter view.
 
-Default outputs are `exports/<id>.html` and `exports/<id>.zip` inside the cache. Resolve relative paths from the command directory. Use writable destinations outside hub source, content source and media storage, including after following links. Inside the cache only `exports/` is allowed, with no linked root or links escaping it.
+Default outputs are `exports/<id>.html` and `exports/<id>.zip` inside the cache. Resolve relative paths from the command directory. Setting `HUB_CACHE_DIR=../cache` selects its sibling cache directory. For a path such as `./../bridge/../cache`, follow the `bridge` symlink before interpreting the next `..`. Use writable destinations outside hub source, content source and media storage, including after following links. Inside the cache only `exports/` is allowed, with no linked root or links escaping it.
 
 Inline mode warns above 50 MiB of selected media counted once per digest and continues. Use folder mode for large files. HTML exceeding the Node string length limit fails.
+
+Both formats preserve font notices from the directory containing each actual font file, including when the theme uses a symlink to that file. Keep the notices beside their target fonts. A change to the notice text can trigger a live rebake without any change to the rendered frames.
+
+## Check an automatic bake in the live deck list
+
+Saving a live deck sets its grid card and table row to Checking (`검사 중`). The hub bakes both HTML and ZIP and compares every stop with the hub capture. Ready to present (`발표 가능`) requires at least one segment, no `placeholder` scene and a pass for both formats.
+
+Under Check failed (`검사 실패`), Different stops (`다른 자리`) lists stops with a screen difference and Unchecked stops (`확인하지 못한 자리`) lists stops the verifier could not prepare or capture. A confirmed difference takes precedence when both happen at one stop. Subtract one from the displayed stop number for `window.__deck.seek()`. For a deck the hub could not read, repair the reported rule and location first. See Diagnose live bake failures in `presentation-hub-authoring-scenes` for frame comparisons.
+
+For theme errors, check the theme paths, intermediate symlinks and final files. See Scene CSS and themes in `presentation-hub-authoring-scenes`. If a linked source changes during baking, an earlier passing copy can remain. Repairing the links triggers a new check without saving the deck again. Wait for Ready to present before copying the latest files.
+
+The bake process also reads scenes the deck does not use. A build error in one of those scenes can stop the bake and leave the last published files available. Fix the build error and check the live deck list after the next successful build. The hub retries the affected deck automatically.
+
+After deploying a new hub build with changes to the offline player, export code or the hub’s `pnpm-lock.yaml`, the hub rebakes the live decks. A lockfile-only edit, including a comment, invalidates their previous bake results. The bake signature tracks external dependency updates through that lockfile. A change to the verifier alone can recheck the existing files. Check the current verdict before copying either format after an update.
+
+If a bake or publication lock is still refused on a retry at least five minutes after the first refusal, the hub shows Check failed and logs one `bake-lock` warning. Check for bake processes sharing the cache and hubs sharing the data directory. Wait for normal work to finish. If a manual bake exits 1 because the cache is locked, retry after the other process finishes. Empty lock files and markers with unverified owners can persist. Leave `.bake.lock` in the cache and `bakes/<id>/.publish.lock` in the data directory in place. If the warning persists after work stops, send the deck ID and warning to the hub operator. The hub keeps retrying and resumes when the lock clears without another save.
+
+For a macOS service, read `HUB_DATA_DIR` from the active plist. Replace `live` with the installed service name. Reusing a service name with a different hub or content root can select storage under `roots/<hash>/data/`. Aliases that resolve to the same hub and content folders use the same location. Older storage with an ownership record based on a different spelling can remain at its original location.
+
+```sh
+plutil -extract EnvironmentVariables.HUB_DATA_DIR raw -o - "$HOME/Library/LaunchAgents/dev.presentation-hub.live.plist"
+```
+
+When starting the hub directly with `HUB_DATA_DIR`, resolve symlinks before interpreting any following `..` component. Look for the baked files in that actual directory.
+
+Once the list shows Ready to present, copy `deck.html` or `deck.zip` from `bakes/<id>/latest/` in the hub data directory. The same directory can contain completed files that failed comparison. `last-passed/` retains one passing copy and may omit recent edits. Multiple verification engines share that copy, so confirm Ready to present in the target environment. For a workspace deck, use the manual bake command above. Its success has no effect on the live verdict.

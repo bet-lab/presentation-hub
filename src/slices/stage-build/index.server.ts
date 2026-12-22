@@ -1,3 +1,7 @@
+export { runAutoBake } from './auto-bake-process.server.ts';
+export { autoBakeMain } from './auto-bake.server.ts';
+export type { AutoBakeRequestJson, AutoBakeResultJson } from './auto-bake.wire.ts';
+export { bakeInputHashes, protectedRoots, type BakeSourcePorts } from './bake-sources.server.ts';
 export { buildGeneration, buildSingleFile } from './builder.server.ts';
 export { bakeMain, type BakePorts, type BakedDeckDataJson } from './bake-command.server.ts';
 export type { BuildLog, SingleFileJson } from './builder.server.ts';
@@ -38,7 +42,7 @@ export {
 	type PdfRequestJson,
 	type PdfResultJson
 } from './pdf-command.server.ts';
-export { captureDocument, cardDocument, deckCaptureDocument, playerDocument, presentDocument, presenterDocument } from './serve.server.ts';
+export { captureDocument, cardDocument, createPresenterCards, deckCaptureDocument, playerDocument, presentDocument, presenterDocument } from './serve.server.ts';
 export type {
 	CheckMedia,
 	CheckScenes,
@@ -54,3 +58,5 @@ export { createGenerations, type Generations, type WatchChangeJson } from './wat
 export { type WatchMode } from './tree-watch.server.ts';
 export { thumbnailSource, type ThumbnailSourceJson, type ThumbnailTarget } from './thumbnail.server.ts';
 export type { ExpandThumbnail, PreviewDeck } from './ports.ts';
+export { createLiveBakes, type LiveListJson } from './live-bakes.server.ts';
+export { bakeStatus, type LiveVerifier, type BakeStatusJson } from './live-publish.server.ts';

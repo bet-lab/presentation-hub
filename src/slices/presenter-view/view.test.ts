@@ -30,7 +30,7 @@ function sampleDeck(): PresenterDeck {
 				stop(2, 0, '셋째 구간'),
 				stop(2, 1, '셋째 구간')
 			],
-			frame: '/decks/sample/card'
+			frame: '/decks/sample/card?input=' + 'a'.repeat(64)
 		}),
 		'https://hub.test/decks/sample/presenter'
 	);
@@ -51,12 +51,19 @@ afterEach(() => {
 function open() {
 	let now = 1000;
 	let receive: ((state: LinkState) => void) | null = null;
+	let changed: ((different: boolean) => void) | null = null;
 	const sent: [LinkAction, number | undefined][] = [];
 	const ticks: (() => void)[] = [];
 	const life = { portClosed: false, ticking: true };
 	const root = document.createElement('div');
 	document.body.append(root);
 	close = startView(root, sampleDeck(), {
+		watchInput: (notify) => {
+			changed = notify;
+			return () => {
+				changed = null;
+			};
+		},
 		connect: (onState) => {
 			receive = onState;
 			return {
@@ -90,6 +97,7 @@ function open() {
 		next,
 		q,
 		stops,
+		changed: (different: boolean) => changed?.(different),
 		state: (s: Partial<LinkState> = {}) => receive?.({ at: 0, total: 6, time: 0, elapsedMs: 0, connected: true, ...s }),
 		pass: (ms: number) => {
 			now += ms;
@@ -174,6 +182,88 @@ describe('발표자 보기 화면', () => {
 		v.state({ at: 2 });
 		expect(v.link()).toBe('linked');
 		expect(v.stops().every((b) => !b.disabled)).toBe(true);
+	});
+
+	it('입력만 바뀌면 안내만 고치고 노트와 시계, 단추와 키를 그대로 둔다', () => {
+		const v = open();
+		v.state({ at: 1, elapsedMs: 3500 });
+		const note = v.q('.ph-presenter-beat-note');
+		v.next.focus();
+		v.changed(true);
+		expect(v.text('.ph-presenter-status')).toContain('발표 화면과 이 창을 다시 열면');
+		expect(v.link()).toBe('linked');
+		expect(v.q('.ph-presenter-beat-note')).toBe(note);
+		expect(document.activeElement).toBe(v.next);
+		v.pass(1000);
+		expect(v.text('.ph-presenter-clock')).toBe('00:04');
+		v.next.click();
+		v.key('ArrowLeft');
+		expect(v.sent).toEqual([['next', undefined], ['prev', undefined]]);
+		v.state({ at: 2 });
+		expect(v.text('.ph-presenter-status')).toContain('다시 열면');
+		v.changed(false);
+		expect(v.text('.ph-presenter-status')).toBe('');
+	});
+
+	it('문서의 판이 다르면 목록이 같아도 명령을 막고, 끊겼다 같은 판으로 돌아오면 저장 안내만 남긴다', () => {
+		const v = open();
+		const expected = '발표 화면과 이 창이 서로 다른 버전입니다. 두 창을 다시 열어 주세요.';
+		const input = 'b'.repeat(64);
+		for (const total of [6, 9]) {
+			v.state({ input, total });
+			v.changed(false);
+			expect(v.link()).toBe('stale');
+			expect(v.text('.ph-presenter-status')).toBe(expected);
+			expect(v.next.disabled).toBe(true);
+			v.key('ArrowRight');
+			v.q<HTMLButtonElement>('.ph-presenter-reset').click();
+			v.changed(true);
+			expect(v.text('.ph-presenter-status')).toBe(expected);
+		}
+		expect(v.sent).toEqual([]);
+		v.state({ input, connected: false });
+		expect(v.text('.ph-presenter-status')).toContain('끊겼습니다');
+		v.state({ input: 'a'.repeat(64) });
+		expect(v.link()).toBe('linked');
+		expect(v.text('.ph-presenter-status')).toContain('다시 열면');
+		v.changed(false);
+		expect(v.text('.ph-presenter-status')).toBe('');
+		v.next.click();
+		expect(v.sent).toEqual([['next', undefined]]);
+	});
+
+	it('발표 화면을 기다리거나 끊겼거나 자리 수가 다르면 이음 안내가 먼저다', () => {
+		const v = open();
+		v.changed(true);
+		expect(v.text('.ph-presenter-status')).toContain('기다리는 중');
+		v.state({ connected: false });
+		expect(v.text('.ph-presenter-status')).toContain('끊겼습니다');
+		v.state({ total: 9 });
+		expect(v.text('.ph-presenter-status')).toContain('다시 불러오세요');
+		expect(v.next.disabled).toBe(true);
+		v.state();
+		expect(v.text('.ph-presenter-status')).toContain('다시 열면');
+	});
+
+	it('카드 한 장의 판을 찾지 못하면 재연결과 저장 취소 뒤에도 자리와 시계 명령을 막는다', () => {
+		const v = open();
+		v.state();
+		const next = v.q<HTMLIFrameElement>('.ph-presenter-next iframe');
+		const doc = next.contentDocument;
+		if (!doc) throw new Error('다음 화면이 없다');
+		doc.write('<!doctype html><meta name="ph-card-expired">');
+		next.dispatchEvent(new Event('load'));
+		v.changed(true);
+		v.state({ connected: false });
+		v.state({ input: 'a'.repeat(64) });
+		v.changed(false);
+		expect(v.link()).toBe('stale');
+		expect(v.text('.ph-presenter-status')).toBe('이 버전의 화면을 불러올 수 없습니다. 두 창을 다시 열어 주세요.');
+		expect([...v.root.querySelectorAll('button')].every((b) => b.disabled)).toBe(true);
+		v.key('ArrowRight');
+		v.next.click();
+		v.q<HTMLButtonElement>('.ph-presenter-reset').click();
+		expect(v.sent).toEqual([]);
 	});
 
 	it('발표 화면의 자리 수가 이 창의 덱과 다르면 다시 불러오라고 알리고, 단추도 키도 보내지 않는다', () => {

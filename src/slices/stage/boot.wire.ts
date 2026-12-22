@@ -15,7 +15,7 @@ import {
 	PresentMode,
 	PresenterMode
 } from './boot.model.ts';
-import { GenerationName, IssuePath, IssueRule, PresenterAddress } from './boot.values.ts';
+import { DeckInput, GenerationName, IssuePath, IssueRule, PresenterAddress } from './boot.values.ts';
 import { MediaHash } from './canvas.values.ts';
 import { BakedScenes, SceneLibrary, ThemeFiles, ThemeLibrary } from './deck.model.ts';
 import { DeckSource, Detail, FieldName, FontTimeout, ThemeName } from './deck.values.ts';
@@ -30,7 +30,7 @@ export type BootIssueJson = { rule: string; path: string; message: string };
  * - embed: 허브 화면의 iframe. 덱은 부모 창의 deck 메시지로 받는다.
  * - present·capture 의 덱 꼴: 서버가 연 덱(deck)과 지금 세대의 장면 메타 목록(sceneMetas), 세대 id, 장면·테마 주소(/g/<세대 id>/ 아래),
  *   덱이 가리키는 원본마다 서버가 고른 파생본(derived. play 는 영상의 재생용, poster 는 포스터 그림의 sha256 이고 없으면 null).
- *   발표 문서의 덱 꼴은 발표자 보기를 여는 주소(presenter, 같은 출처의 경로)를 실을 수 있다.
+ *   발표 문서의 덱 꼴은 발표자 보기를 여는 주소(presenter, 같은 출처의 경로)와 열린 덱의 입력 판(input)을 실을 수 있다.
  * - present·capture 의 오류 꼴: 서버가 덱을 열지 못한 까닭(하나 이상).
  * - presenter: 발표자 보기 문서. 무대는 그리지 않으므로 열쇠만 보고 값은 읽지 않는다(presenter-view 가 읽는다).
  * 글꼴 한도(fontTimeoutMs)는 모든 꼴이 받고, 없으면 15초다. 꼴에 없는 열쇠는 거절한다
@@ -47,6 +47,7 @@ export type BootJson =
 			themes: Record<string, { css: string; fonts: string[] }>;
 			derived: { original: string; play: string | null; poster: string | null }[];
 			presenter?: string;
+			input?: string;
 	  }
 	| { mode: 'present' | 'capture'; fontTimeoutMs?: number; errors: BootIssueJson[] }
 	| {
@@ -184,6 +185,7 @@ const readBootDeck = (wrong: FieldName[], raw: Record<string, unknown>, base: st
 	const sceneMetas = isRecord(raw.sceneMetas) ? raw.sceneMetas : read('sceneMetas', new InvalidValue());
 	const generation = read('generation', GenerationName.parse(raw.generation));
 	const derived = readDerived(wrong, raw.derived);
+	const input = 'input' in raw ? read('input', DeckInput.parse(raw.input)) : null;
 	const presenter = PRESENTER_KEY in raw ? read(PRESENTER_KEY, PresenterAddress.parse(raw.presenter)) : null;
 	if (base === undefined) {
 		wrong.push(FieldName.of('base'));
@@ -192,7 +194,7 @@ const readBootDeck = (wrong: FieldName[], raw: Record<string, unknown>, base: st
 	const scenes = readScenes(wrong, raw.scenes, base, generation);
 	const themes = readThemes(wrong, raw.themes, base, generation);
 	if (deck === null || sceneMetas === null || generation === null || wrong.length > before) return null;
-	return new BootDeck(new DeckSource(deck, sceneMetas), generation, scenes, themes, derived, presenter);
+	return new BootDeck(new DeckSource(deck, sceneMetas), generation, scenes, themes, derived, presenter, input);
 };
 
 // ---------- 오류 꼴 ----------
@@ -230,12 +232,12 @@ const COMMON_KEYS = ['mode', 'fontTimeoutMs'];
 /** 발표자 보기 문서의 덱 꼴의 열쇠(presenter-view 의 부트 값) */
 const PRESENTER_DECK_KEYS = ['title', 'canvas', 'stops', 'frame'];
 
-/** 모드마다 받는 열쇠. 덱을 싣는 모드는 errors 가 있으면 오류 꼴, 없으면 덱 꼴이다. 발표 문서의 덱 꼴만 presenter 를 더 받는다 */
+/** 모드마다 받는 열쇠. 덱을 싣는 모드는 errors 가 있으면 오류 꼴, 없으면 덱 꼴이다. 발표 문서의 덱 꼴만 presenter와 input을 더 받는다 */
 const keysOf = (mode: unknown, raw: Record<string, unknown>): Set<string> => {
 	if (mode === 'embed' || !MODE_NAMES.has(String(mode))) return new Set(COMMON_KEYS);
 	if ('errors' in raw) return new Set([...COMMON_KEYS, 'errors']);
 	if (mode === 'presenter') return new Set([...COMMON_KEYS, ...PRESENTER_DECK_KEYS]);
-	return new Set(mode === 'present' ? [...COMMON_KEYS, ...DECK_KEYS, PRESENTER_KEY] : [...COMMON_KEYS, ...DECK_KEYS]);
+	return new Set(mode === 'present' ? [...COMMON_KEYS, ...DECK_KEYS, PRESENTER_KEY, 'input'] : [...COMMON_KEYS, ...DECK_KEYS]);
 };
 
 const deckMode = (name: DeckModeName, deck: BootDeck | DeckUnopened): PresentMode | CaptureMode =>

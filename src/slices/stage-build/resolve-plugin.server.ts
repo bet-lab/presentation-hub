@@ -59,6 +59,8 @@ export type SceneGuardOptions = {
 	roots: SceneRootJson[];
 	/** 스냅샷의 실제 경로별 원문. 이 목록에 없는 장면 파일은 읽지 않는다. */
 	sources: ReadonlyMap<string, Buffer>;
+	/** 세대 빌드에서만 실제 장면 파일과 glob 기준 폴더에 닿은 모든 진입점을 모은다. */
+	modules?: Map<string, Set<string>> | undefined;
 	scenes: SceneEntryJson[];
 	/** 굽기: 셸의 boot 를 부르는 진입점 하나로 묶는다 */
 	single?: SingleEntry;
@@ -245,6 +247,15 @@ export function sceneGuard(o: SceneGuardOptions): SceneGuard {
 	const reachedBy = new Map<string, SceneName>();
 	// 판정을 지난 파일의 실제 경로. 빌드 끝의 확인은 묶인 것이 모두 여기 있는지 본다
 	const judged = new Set<string>();
+	// PostCSS 가 직접 읽은 시트와 자산은 모듈 그래프에 없다. 진단용 장면 이름은 공유 파일의
+	// 모든 사용자를 나타내지 않으므로 실제 파일끼리 연결하고, 묶기가 끝난 뒤 진입점마다 따라간다.
+	const extraInputs = new Map<string, Set<string>>();
+	const linkInput = (real: string | null, target: string): void => {
+		if (!o.modules || !real || real === target) return;
+		const files = extraInputs.get(real) ?? new Set<string>();
+		files.add(target);
+		extraInputs.set(real, files);
+	};
 	// 플레이어 HTML 의 폴더(Vite 의 root). 자산의 originalFileNames 는 이 폴더 기준이다
 	let playerRoot = '';
 
@@ -335,11 +346,26 @@ export function sceneGuard(o: SceneGuardOptions): SceneGuard {
 		const source = sceneFileOf(file);
 		if (!source) return;
 		const from = source.importer;
-		for (const pattern of await dynamicPaths(code)) {
+		for (const { pattern, base } of await dynamicPaths(code)) {
 			if (!pattern.startsWith('.')) continue;
 			const path = place(resolve(dirname(file), fileOf(pattern)));
 			const decision = judgeTarget(path, ImportSpec.of(pattern), from, hub);
-			if (!refused(decision)) continue;
+			if (!refused(decision)) {
+				if (!o.modules) continue;
+				// glob 이나 동적 import 에 새로 들어올 파일은 모듈 그래프에 아직 없다.
+				// 패턴의 첫 가변 마디 앞까지를 기준으로 삼는다. 실제 파일은 묶기가 푼 경로로 기록한다.
+				const prefix = pattern.split('/');
+				prefix.pop();
+				const variable = prefix.findIndex((part) => /[*?{[(]/.test(part));
+				if (variable >= 0) prefix.length = variable;
+				const dir = resolve(dirname(file), base, ...prefix);
+				if (dir === from.sceneRoot.text || isInside(from.sceneRoot.text, dir)) {
+					linkInput(source.real, dir);
+					const real = realOrNull(dir);
+					if (real && real !== dir) linkInput(source.real, real);
+				}
+				continue;
+			}
 			const root = roots.find((r) => r.dir === from.sceneRoot.text);
 			if (!root) return stopBuild(decision);
 			const dir = realOrNull(resolve(root.original, relative(root.packageDir.text, dirname(path.text))));
@@ -413,6 +439,7 @@ export function sceneGuard(o: SceneGuardOptions): SceneGuard {
 		if (/^[a-zA-Z][\w+.-]*:/.test(ref) || ref.startsWith('/') || ref.startsWith('\\')) return stopBuild(outside);
 		const candidates = refCandidates(ref);
 		const files = new Set<string>();
+		const source = o.modules && from.kind === 'scene' ? realOrNull(fileOf(cssFile)) : null;
 		for (const candidate of candidates) {
 			const path = resolve(dirname(cssFile), candidate);
 			// 스냅샷에서 빠진 파일도 경계 밖을 가리키면 파일 누락보다 먼저 그 이유를 알린다.
@@ -431,6 +458,8 @@ export function sceneGuard(o: SceneGuardOptions): SceneGuard {
 				: await resolvers[usage](candidate, cssFile).catch(() => undefined);
 			const actual = resolved === undefined ? null : realFile(fileOf(resolved));
 			const byName = local === null && bare.isBare() && (usage === 'sheet' || actual !== null);
+			// SVG 안에서만 본 주소는 파일이 없어도 빌드된다. 패키지로 풀린 이름도 다음에는 상대 파일이 앞설 수 있다.
+			if (source && local === null && (usage === 'svg' || byName)) linkInput(source, path);
 			if (byName && from.kind === 'scene') {
 				const route = routeImport(bare, from.importer, hub);
 				if (refused(route)) return stopBuild(route);
@@ -456,7 +485,10 @@ export function sceneGuard(o: SceneGuardOptions): SceneGuard {
 			return stopBuild(new CompileFailed(Detail.of(`${cssFile}에서 참조한 자산을 찾을 수 없다. ${ref}`)));
 		}
 		if (files.size === 0) return stopBuild(outside);
-		for (const file of files) judged.add(file);
+		for (const file of files) {
+			judged.add(file);
+			if (o.sources.has(file)) linkInput(source, file);
+		}
 		return [...files];
 	};
 
@@ -559,8 +591,9 @@ export function sceneGuard(o: SceneGuardOptions): SceneGuard {
 				return real === null ? null : fsPath(real);
 			};
 
-			const from = sceneFileOf(fileOf(importer))?.importer ?? null;
-			if (from !== null) {
+			const source = sceneFileOf(fileOf(importer));
+			if (source !== null) {
+				const from = source.importer;
 				// 다른 플러그인의 가상 모듈은 장면 뿌리의 파일이 아니다
 				if (id.startsWith('\0')) return VITE_HELPERS.has(id) ? null : reject(new ImportOutsideSceneRoot(from.scene, spec));
 				const route = routeImport(spec, from, hub);
@@ -580,6 +613,7 @@ export function sceneGuard(o: SceneGuardOptions): SceneGuard {
 					route instanceof ResolveFrom ? judgePackageTarget(target, spec, from, hub) : judgeTarget(target, spec, from, hub);
 				if (refused(result)) return reject(atTarget(result, target));
 				judged.add(target.text);
+				if (o.sources.has(target.text)) linkInput(source.real, target.text);
 				reachedBy.set(resolved.id, from.scene);
 				return resolved;
 			}
@@ -651,6 +685,7 @@ export function sceneGuard(o: SceneGuardOptions): SceneGuard {
 				const start = `\0${sceneEntryId(scene.id)}`;
 				const name = SceneName.of(scene.id);
 				const seen = new Set([start]);
+				const sources = new Set<string>();
 				const queue = [start];
 				for (let current = queue.shift(); current !== undefined; current = queue.shift()) {
 					const info = this.getModuleInfo(current);
@@ -662,9 +697,27 @@ export function sceneGuard(o: SceneGuardOptions): SceneGuard {
 					if (current === start || current.startsWith('\0') || current.startsWith(BROWSER_EXTERNAL)) continue;
 					const file = fileOf(current);
 					const real = isAbsolute(file) ? realOrNull(file) : null;
+					if (o.modules && real && o.sources.has(real)) sources.add(real);
 					const result =
 						real === null ? new ImportOutsideSceneRoot(name, ImportSpec.of(current)) : judgeUntraced(real, file, name);
 					if (refused(result)) failures.push(result);
+				}
+				if (!o.modules) continue;
+				// 순회 중 더한 중첩 시트도 한 번씩만 본다. Svelte 가상 스타일의 실제 파일은 컴포넌트다.
+				for (const file of sources) {
+					for (const next of extraInputs.get(file) ?? []) sources.add(next);
+					const owners = o.modules.get(file) ?? new Set<string>();
+					owners.add(scene.id);
+					o.modules.set(file, owners);
+				}
+			}
+			// 검사기가 실제로 읽었지만 어느 진입점에도 연결되지 않은 입력만 같은 장면 뿌리 전체로 넓힌다.
+			if (o.modules) {
+				for (const file of judged) {
+					if (!o.sources.has(file) || o.modules.has(file)) continue;
+					const root = roots.find((r) => isInside(r.dir, file));
+					if (!root) continue;
+					o.modules.set(file, new Set(o.scenes.filter((s) => isInside(root.dir, s.dir)).map((s) => s.id)));
 				}
 			}
 			const [first] = failures;
@@ -789,6 +842,7 @@ export function sceneGuard(o: SceneGuardOptions): SceneGuard {
 			// Vite 가 끌어넣은 파일은 모두 위에서 판정한 것이어야 한다
 			const traced = (file: string): void => {
 				const real = realOrNull(fileOf(file));
+				if (real !== null && o.sources.has(real)) linkInput(originReal, real);
 				if (real !== null && sheetFiles.has(real)) return;
 				const result = real === null ? new ImportOutsideSceneRoot(scene, ImportSpec.of(file)) : judgeUntraced(real, file, scene);
 				if (refused(result)) stopBuild(result);

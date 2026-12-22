@@ -38,12 +38,9 @@ check_port --https-port "$https_port"
 
 [ -n "$checkout" ] || checkout="$here/../.."
 [ -d "$checkout" ] || fail "체크아웃이 폴더가 아니다: $checkout"
-checkout=$(cd "$checkout" && pwd -P)
 [ -f "$checkout/.node-version" ] || fail "체크아웃에 .node-version 이 없다: $checkout"
-if [ -n "$content" ]; then
-	[ -d "$content" ] || fail "내용 폴더가 아니다: $content"
-	content=$(cd "$content" && pwd -P)
-fi
+[ -n "$content" ] || content="$checkout/examples/content"
+[ -d "$content" ] || fail "내용 폴더가 아니다: $content"
 
 # 서비스가 실행할 Node 는 .node-version 과 같은 판이어야 한다. 링크를 푼 실제 경로를 plist 에 적어, 패키지 관리자가
 # node 링크를 다른 판으로 옮겨도 서비스가 조용히 다른 판으로 돌지 않게 한다
@@ -52,7 +49,16 @@ node_cmd=${HUB_NODE:-$(command -v node || true)}
 want="v$(tr -d '[:space:]' < "$checkout/.node-version")"
 have=$("$node_cmd" --version)
 [ "$have" = "$want" ] || fail "Node 판이 다르다: $node_cmd 는 $have, 체크아웃의 .node-version 은 $want 다. 맞는 판을 HUB_NODE 에 주고 다시 돌린다"
-node_real=$("$node_cmd" -p 'require("node:fs").realpathSync(process.execPath)')
+node_real=$("$node_cmd" -p 'require("node:fs").realpathSync.native(process.execPath)')
+
+# pwd -P는 같은 폴더라도 입력한 대소문자나 문자 조합을 남긴다. 허브가 쓰는 실제 경로를 plist와 소유 기록에 함께 쓴다.
+physical_dir() {
+	"$node_real" -p 'require("node:fs").realpathSync.native(process.argv[1])' -- "$1"
+}
+checkout_arg=$checkout
+content_arg=$content
+checkout=$(physical_dir "$checkout_arg")
+content=$(physical_dir "$content_arg")
 
 pnpm_cmd=${HUB_PNPM:-$(command -v pnpm || true)}
 [ -n "$pnpm_cmd" ] || fail 'pnpm 을 찾지 못했다. HUB_PNPM 에 그 경로를 준다'
@@ -63,7 +69,7 @@ label=$(label_of "$name")
 plist=$(plist_of "$name")
 log=$(log_of "$name")
 state=$(state_of "$name")
-cache="$state/cache"
+[ ! -L "$state" ] || fail '상태 폴더가 심볼릭 링크다. 다른 이름을 고른다'
 record="$state/service.json"
 
 # 실제로 설치할 때는 같은 이름의 설치·걷기와 겹치지 않게 잠근다(--dry-run 은 아무것도 쓰지 않으므로 잠그지 않는다)
@@ -102,6 +108,14 @@ serve_plan() {
 add_serve=''
 serve_plan
 
+# 걷을 때 지우는 서비스 기록과 별도로 첫 설치의 경로 쌍을 기억한다. 빌드 뒤에도 잠금 안에서 다시 확인한다.
+storage_root() {
+	"$node_real" "$here/storage-root.mjs" "$1" "$state" "$plist" "$label" "$checkout" "$content"
+}
+root=$(storage_root plan)
+cache="$root/cache"
+data="$root/data"
+
 # 서비스의 PATH. launchd 의 기본 PATH 에는 빌더가 띄우는 pnpm 과 git 이 없다. 그 폴더들과 시스템 폴더만 넣는다
 service_path=''
 for dir in "$(dirname "$node_real")" "$(dirname "$pnpm_cmd")" ${git_cmd:+"$(dirname "$git_cmd")"} /usr/bin /bin /usr/sbin /sbin; do
@@ -113,11 +127,11 @@ done
 
 # 틀의 @@이름@@ 자리를 XML 로 옮긴 값으로 채운다. 채우지 못한 자리가 남으면 멈춘다
 render_plist() {
-	LABEL="$label" NODE_BIN="$node_real" CHECKOUT="$checkout" PORT="$port" CONTENT="$content" CACHE="$cache" \
+	LABEL="$label" NODE_BIN="$node_real" CHECKOUT="$checkout" PORT="$port" CONTENT="$content" CACHE="$cache" DATA="$data" \
 		SERVICE_PATH="$service_path" LOG="$log" "$node_real" -e '
 		const { readFileSync } = require("node:fs");
 		const xml = (s) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
-		const values = { LABEL: "LABEL", NODE: "NODE_BIN", CHECKOUT: "CHECKOUT", PORT: "PORT", CONTENT: "CONTENT", CACHE: "CACHE", PATH: "SERVICE_PATH", LOG: "LOG" };
+		const values = { LABEL: "LABEL", NODE: "NODE_BIN", CHECKOUT: "CHECKOUT", PORT: "PORT", CONTENT: "CONTENT", CACHE: "CACHE", DATA: "DATA", PATH: "SERVICE_PATH", LOG: "LOG" };
 		const out = readFileSync(process.argv[1], "utf8").replace(/@@([A-Z]+)@@/g, (whole, key) => {
 			if (!(key in values)) throw new Error("틀에 모르는 자리가 있다: " + whole);
 			return xml(process.env[values[key]] ?? "");
@@ -144,11 +158,26 @@ fi
 
 [ "$(uname -s)" = Darwin ] || fail '설치는 macOS 에서만 한다(--dry-run 은 어디서나 돈다)'
 
+# 빌드 사이에 링크가 옮겨지거나 같은 자리에 다른 폴더가 들어오면 처음 고른 저장 폴더를 넘겨주지 않는다.
+source_identity() {
+	"$node_real" -e '
+		const { realpathSync, statSync } = require("node:fs");
+		for (const [arg, dir] of [[process.argv[1], process.argv[2]], [process.argv[3], process.argv[4]]]) {
+			const info = statSync(dir, { bigint: true });
+			if (!info.isDirectory() || realpathSync.native(arg) !== dir) process.exit(1);
+			console.log(info.dev, info.ino, info.birthtimeNs);
+		}
+	' -- "$checkout_arg" "$checkout" "$content_arg" "$content"
+}
+before=$(source_identity) || fail '설치할 허브나 내용 폴더가 바뀌었다'
 echo "빌드: $checkout"
 (cd "$checkout" && "$pnpm_cmd" install --frozen-lockfile && "$pnpm_cmd" build)
 [ -f "$checkout/build/index.js" ] || fail "빌드 산출물이 없다: $checkout/build/index.js"
 
-mkdir -p "$(dirname "$plist")" "$(dirname "$log")" "$cache"
+after=$(source_identity) || fail '빌드 중 허브나 내용 폴더가 바뀌었다'
+[ "$before" = "$after" ] || fail '빌드 중 허브나 내용 폴더가 바뀌었다'
+storage_root "$root"
+mkdir -p "$(dirname "$plist")" "$(dirname "$log")" "$cache" "$data"
 rendered=$(render_plist)
 printf '%s\n' "$rendered" > "$plist.tmp"
 plutil -lint "$plist.tmp" >/dev/null || fail "plist 가 올바르지 않다: $plist.tmp"

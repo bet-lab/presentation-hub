@@ -4,6 +4,7 @@ import { mkdir, mkdtemp, readdir, readFile, realpath, rename, rm, writeFile } fr
 import { dirname, join, relative, resolve } from 'node:path';
 import { stripVTControlCharacters } from 'node:util';
 import type { InlineConfig, Logger, Plugin, Rolldown } from 'vite';
+import { bakeCode } from './bake-code.server.ts';
 import {
 	AsyncCss,
 	Built,
@@ -19,8 +20,6 @@ import {
 import { checkContentPackage, declaredPackages, ensureInstalled } from './content-package.server.ts';
 import {
 	ContentPackage,
-	ContentScenes,
-	HubScenes,
 	Detail,
 	FsPath,
 	GenerationId,
@@ -46,7 +45,7 @@ import { pathScopeOf, withSnapshotRoots } from './path-scope.server.ts';
 import { checkSceneCss } from './scene-css.server.ts';
 import { evaluateSceneMetas, metaBuild } from './scene-meta.server.ts';
 import { sceneEntryId, sceneGuard, sceneIdOfFacade, SINGLE_ENTRY, type SceneRootJson, type SingleEntry } from './resolve-plugin.server.ts';
-import { captureSources, checkSceneIds, findForbiddenApis, generationId, snapshotRoots, sourceDigest, type SourceSnapshot } from './scene-source.server.ts';
+import { captureSources, checkSceneIds, findForbiddenApis, generationId, sceneInputs, snapshotRoots, sourceDigest, type SourceSnapshot } from './scene-source.server.ts';
 import { SCENE_COMPILER_OPTIONS, sceneDynamicOptions } from './svelte-options.server.ts';
 import { checkThemes, listThemes, themeMetadata, writeThemes, type PassedTheme, type ThemeFile } from './theme-build.server.ts';
 
@@ -155,8 +154,8 @@ async function prepare(
 	const scenes = listed.list.scenes;
 
 	const rejections: Rejection[] = [];
-	const hubThemes = await listThemes(join(snapshot.hub, 'src', 'themes'), snapshot);
-	const contentThemes = await listThemes(join(snapshot.content, 'themes'), snapshot);
+	const hubThemes = await listThemes('hub-src', snapshot);
+	const contentThemes = await listThemes('content', snapshot);
 	for (const theme of contentThemes) {
 		if (hubThemes.some((h) => h.id === theme.id)) rejections.push(new DuplicateThemeId(ThemeName.of(theme.id)));
 	}
@@ -231,6 +230,13 @@ async function hubVersion(hubRoot: string): Promise<string> {
 	}
 }
 
+/** 감시 빌드와 굽기가 같은 사본에 같은 세대 id 를 매긴다. */
+async function snapshotId(prepared: Prepared) {
+	const bake = await bakeCode(prepared.hubRoot);
+	const id = generationId(`render-v5:${bake}:${await hubVersion(prepared.hubRoot)}`, prepared.snapshot.files);
+	return { id, bake };
+}
+
 // ---------- Vite ----------
 
 // Vite 의 기록은 기록처(빌더 프로세스에서는 표준 오류)로 보낸다. 빌더의 표준 출력에는 답 한 줄만 쓴다.
@@ -260,6 +266,7 @@ const viteLogger = (log: BuildLog): Logger => {
 };
 
 type ViteContext = {
+	modules?: Map<string, Set<string>>;
 	prepared: Prepared;
 	cacheDir: string;
 	log: BuildLog;
@@ -274,6 +281,7 @@ type ViteContext = {
  */
 async function viteConfig(ctx: ViteContext, rejected: Rejection[]): Promise<InlineConfig> {
 	const { svelte } = await import('@sveltejs/vite-plugin-svelte');
+	const { defaultClientConditions } = await import('vite');
 	const { hubRoot, scenes, roots } = ctx.prepared;
 	const guard = sceneGuard({
 		hub: {
@@ -284,6 +292,7 @@ async function viteConfig(ctx: ViteContext, rejected: Rejection[]): Promise<Inli
 		},
 		roots,
 		sources: ctx.prepared.snapshot.sources,
+		modules: ctx.modules,
 		scenes: scenes.map((s) => ({ id: s.id, dir: s.dir, entry: s.entry })),
 		single: ctx.single,
 		meta: ctx.meta,
@@ -299,6 +308,11 @@ async function viteConfig(ctx: ViteContext, rejected: Rejection[]): Promise<Inli
 		// 허브의 node_modules/.vite 를 쓰지 않는다
 		cacheDir: join(ctx.cacheDir, 'vite'),
 		mode: 'production',
+		// Vite는 mode와 별개로 NODE_ENV를 보고 패키지의 조건부 내보내기를 고른다.
+		// 시험 허브에서도 세대와 구운 파일이 같은 운영판 Svelte 런타임을 쓰게 한다.
+		resolve: {
+			conditions: defaultClientConditions.map((condition) => (condition === 'development|production' ? 'production' : condition))
+		},
 		logLevel: 'warn',
 		customLogger: viteLogger(ctx.log),
 		clearScreen: false,
@@ -320,7 +334,8 @@ async function viteConfig(ctx: ViteContext, rejected: Rejection[]): Promise<Inli
 				configFile: false,
 				// 장면 CSS 검사와 같은 옵션이다(svelte-options.server.ts). 컴포넌트의 CSS 해시에는 매번 다른 스냅샷 폴더 이름을 넣지 않는다.
 				compilerOptions: { ...SCENE_COMPILER_OPTIONS, rootDir: dirname(ctx.prepared.snapshot.hub) },
-				dynamicCompileOptions: ({ filename }) => sceneDynamicOptions(filename)
+				// .svelte.ts 모듈은 플러그인이 컴파일 직전에 환경에서 dev를 다시 정한다.
+				dynamicCompileOptions: ({ filename }) => ({ ...SCENE_COMPILER_OPTIONS, ...sceneDynamicOptions(filename) })
 			}),
 			guard.urls,
 			guard.output
@@ -391,13 +406,11 @@ function outputDigest(bundle: Rolldown.OutputBundle, entry: string): string {
 }
 
 // 폴더 순회를 멈춘 상위 폴더 링크도 CSS가 글꼴 주소로 쓸 수 있다. 검사한 사본에서 세대에 쓴 경로와 바이트를 서명한다.
-async function themeSignature(theme: PassedTheme, prepared: Prepared): Promise<[string, string]> {
-	const file = prepared.themes.find(({ id }) => id === theme.id);
-	if (!file) throw new Error(`스냅샷에 테마가 없다: ${theme.id}`);
-	const tokens = prepared.snapshot.sources.get(await realOrSame(join(file.dir, 'tokens.ts')));
+function themeSignature(theme: PassedTheme): [string, string] {
 	const signature = digest(JSON.stringify({
-		id: theme.id, css: digest(theme.css), tokens: tokens ? digest(tokens) : null,
-		fonts: theme.fonts.map(({ path, bytes }) => [path, digest(bytes)])
+		id: theme.id, css: digest(theme.css), tokens: theme.tokens ? digest(theme.tokens) : null,
+		fonts: theme.fonts.map(({ path, bytes }) => [path, digest(bytes)]),
+		fontNotices: theme.fontNotices
 	}));
 	return [theme.id, signature];
 }
@@ -522,6 +535,7 @@ async function writeGeneration(
 	prepared: Prepared,
 	themes: readonly PassedTheme[],
 	id: string,
+	bake: string,
 	cacheDir: string,
 	log: BuildLog
 ): Promise<Built | BuildRejected | AsyncCss> {
@@ -531,7 +545,8 @@ async function writeGeneration(
 	const tmp = await mkdtemp(join(gens, `.tmp-${id}-`));
 	try {
 		const rejected: Rejection[] = [];
-		const base = await viteConfig({ prepared, cacheDir, log }, rejected);
+		const modules = new Map<string, Set<string>>();
+		const base = await viteConfig({ prepared, cacheDir, log, modules }, rejected);
 		const playerHtml = await realOrSame(join(prepared.hubRoot, PLAYER_DIR, PLAYER_HTML));
 		const asyncCss: AsyncCss[] = [];
 		const collected: Collected = { digests: new Map(), player: null, scenes: new Map() };
@@ -591,17 +606,18 @@ async function writeGeneration(
 		}
 		// 사본의 원문도 넣는다. 최적화로 사라진 코드와 tokens.ts, 같은 이름의 글꼴도 구분한다.
 		const files = prepared.snapshot.files;
+		const inputs = sceneInputs(prepared.snapshot, modules);
 		const lock = sourceDigest('lock', files.filter(({ path }) => path.root instanceof ContentPackage));
 		const player = createHash('sha256').update(lock).update(collected.digests.get(collected.player.js) ?? '')
 			.update(await readFile(join(tmp, PLAYER_HTML))).digest('hex');
 		const manifest: ManifestJson = {
 			id, player: collected.player, scenes, themes: themeFiles,
+			sceneInputs: inputs.index,
 			signatures: {
-				player,
-				scenes: Object.entries(scenes).map(([name, scene]) => [name, sourceDigest(collected.digests.get(scene.js) ?? '', files.filter(({ path }) =>
-					(path.root instanceof HubScenes || path.root instanceof ContentScenes) && path.path.startsWith(name + '/') && path.path !== name + '/preview.json'
-				))]),
-				themes: await Promise.all(themes.map((theme) => themeSignature(theme, prepared)))
+				player, bake,
+				scenes: Object.entries(scenes).map(([name, scene]) =>
+					[name, sourceDigest(collected.digests.get(scene.js) ?? '', inputs.sources.get(name) ?? [])]),
+				themes: themes.map(themeSignature)
 			}
 		};
 		await writeFile(join(tmp, 'manifest.json'), `${JSON.stringify(manifest, null, '\t')}\n`);
@@ -712,16 +728,16 @@ export async function buildGeneration(
 ): Promise<BuildJson> {
 	return withSources(req, listScenes, themeContract, log, async (prepared, scope) => {
 		const themes = checkThemes(prepared.themes, prepared.snapshot, themeContract);
-		const id = generationId(`render-v2:${await hubVersion(prepared.hubRoot)}`, prepared.snapshot.files);
+		const { id, bake } = await snapshotId(prepared);
 		await afterHash?.();
 		const dir = join(generationsDir(req.cacheDir), id);
 		// 읽지 못한 폴더는 캐시로 쓰지 않고 빌드로 넘긴다. 빌드가 끝난 뒤 다시 읽어, 그때도 읽지 못하면 폴더를 둔 채 거절한다
 		const cached = await readManifest(dir);
-		if (cached.state === 'ok') return toBuildJson(built(id, dir, cached.manifest), scope, themes.themeErrors);
-		const result = await writeGeneration(prepared, themes.passed, id, req.cacheDir, log);
+		if (cached.state === 'ok') return toBuildJson(built(id, dir, cached.manifest), scope, themes.themeErrors, prepared.snapshot.pins, themes.fontNoticeFolders);
+		const result = await writeGeneration(prepared, themes.passed, id, bake, req.cacheDir, log);
 		return result instanceof AsyncCss
 			? { ok: false, errors: rejectionsJson([result], scope) }
-			: toBuildJson(result, scope, themes.themeErrors);
+			: toBuildJson(result, scope, themes.themeErrors, prepared.snapshot.pins, themes.fontNoticeFolders);
 	});
 }
 
@@ -731,6 +747,7 @@ export type SingleFileJson =
 
 /** 덱을 열 때의 메타와 최종 묶음을 만드는 장면·테마를 한 스냅샷에 묶는다. 사본을 지우기 전에만 build 를 부른다. */
 type BakeSources = {
+	generationId: string;
 	scenes: SceneMetaListJson;
 	themes: ReturnType<typeof checkThemes>;
 	metadata: (theme: PassedTheme) => ReturnType<typeof themeMetadata>;
@@ -745,17 +762,15 @@ export async function withBakeSources<T>(
 ): Promise<T | Extract<BuildJson, { ok: false }>> {
 	return withSources(req, listScenes, themeContract, stderrLog, async (prepared, scope) => {
 		const themes = checkThemes(prepared.themes, prepared.snapshot, themeContract);
+		const { id } = await snapshotId(prepared);
 		const dir = join(dirname(prepared.snapshot.hub), META_DIR);
 		const metas = await sceneMetas(prepared, req.cacheDir, stderrLog, dir);
 		if (metas instanceof BuildRejected) return { ok: false as const, errors: rejectionsJson(metas.rejections, scope) };
 		return run({
+			generationId: id,
 			scenes: { scenes: [...metas.values()] },
 			themes,
-			metadata: (theme) => {
-				const file = prepared.themes.find(({ id }) => id === theme.id);
-				if (file === undefined) throw new Error(`스냅샷에 테마가 없다: ${theme.id}`);
-				return themeMetadata(theme, file.dir, prepared.snapshot, themeContract);
-			},
+			metadata: (theme) => themeMetadata(theme, themeContract),
 			build: (input, transitions) => bundleSingle({ ...req, ...input }, stderrLog, prepared, scope, {
 				__PH_CUT__: transitions.includes('cut'),
 				__PH_FADE__: transitions.includes('fade'),

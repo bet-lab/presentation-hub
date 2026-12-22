@@ -90,3 +90,46 @@ export function createListSync(o: {
 		}
 	};
 }
+
+/**
+ * 덱 판정은 세대와 따로 바뀐다. 새 알림은 앞 요청을 기다리지 않고 바로 받는다.
+ * 첫 요청과 접속 인사가 겹치면 그 응답의 판을 먼저 확인해 같은 목록을 두 번 받지 않는다.
+ * finished 는 마지막에 시작한 요청만 부른다. 판은 순서가 없는 문자열이라 대소를 견주지 않는다.
+ */
+export function createRevisionSync() {
+	let shown: string | undefined;
+	let pending: string | undefined;
+	let loading = false;
+	let greeting: string | undefined;
+	let greeted = false;
+
+	return {
+		started(revision?: string): void {
+			loading = true;
+			pending = revision;
+			greeting = undefined;
+		},
+		changed(revision: string): boolean {
+			// 첫 요청이 인사보다 먼저 실패해도 인사가 실패한 요청을 한 번 더 시작하지 않는다.
+			// 이미 인사를 받았다면 재접속이나 다음 저장 알림으로 다시 받을 수 있다.
+			const first = !greeted;
+			greeted = true;
+			if (first && !loading && shown === undefined) return false;
+			if (loading && shown === undefined && pending === undefined && greeting === undefined) {
+				greeting = revision;
+				return false;
+			}
+			return revision !== (pending ?? greeting ?? shown);
+		},
+		finished(list: { revision?: string } | null): string | undefined {
+			const check = greeting;
+			greeting = undefined;
+			pending = undefined;
+			loading = false;
+			if (list === null) return undefined;
+			if (check !== undefined && list.revision !== check) return check;
+			shown = list.revision;
+			return undefined;
+		}
+	};
+}
