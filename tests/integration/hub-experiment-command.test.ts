@@ -1,6 +1,6 @@
 import { execFile } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { mkdir, readFile, readdir, rename, symlink } from 'node:fs/promises';
+import { mkdir, readFile, readdir, rename, symlink, unlink, writeFile } from 'node:fs/promises';
 import { createServer, type ServerResponse } from 'node:http';
 import { join } from 'node:path';
 import { promisify } from 'node:util';
@@ -42,7 +42,7 @@ const server = createServer(async (req, res) => {
 	else await reply(res);
 });
 const ready = () => ({
-	state: 'ready', branch, commit, root, owner: 'files', dirty: false, errors: [], active: false, unresolved: []
+	state: 'ready', branch, commit, root, owner: 'files', dirty: false, errors: [], active: false, unresolved: [], mediaPending: false, cleanupHeld: []
 });
 const accept = (body: unknown, status = 200) => {
 	reply = (res) => json(res, body, status);
@@ -91,10 +91,18 @@ it('try는 이름만 보내고 실제 작업 사본과 화면 주소를 보인�
 	expect(calls[1]).toEqual({
 		method: 'POST', url: '/api/hub/experiment', version: '1', origin, body: { action: 'try', name: branch }
 	});
-	accept({ ...ready(), dirty: true, errors: ['컴파일 실패'], active: true, unresolved: [{ path: 'a b', kind: 'delete' }] });
+	accept({
+		...ready(), dirty: true, errors: ['컴파일 실패'], active: true, unresolved: [{ path: 'a b', kind: 'delete' }],
+		cleanupHeld: ['분리된 작업 폴더 /another']
+	});
 	const status = await cli(['status']);
 	expect(status.code).toBe(0);
-	for (const detail of ['저장하지 않은', '컴파일 실패', 'a b', 'delete', commit]) expect(status.stdout).toContain(detail);
+	for (const detail of ['저장하지 않은', '자동 정리를 미뤘습니다. 분리된 작업 폴더 /another', '컴파일 실패', 'a b', 'delete', commit]) expect(status.stdout).toContain(detail);
+	accept({ ...ready(), active: true, edited: ['밖 1'], blocked: { message: '스테이징을 푸세요', paths: ['초안 2'] } });
+	const blocked = await cli(['status']);
+	expect(blocked.code).toBe(0);
+	for (const detail of ['밖 1', '멈춤 · 스테이징을 푸세요', '초안 2']) expect(blocked.stdout).toContain(detail);
+	expect(blocked.stdout).not.toContain('hub save');
 	const repository = createHash('sha256').update(join(live, '.git')).digest('hex');
 	expect(calls[3]?.body).toEqual({ action: 'status', branch, checkout: { repository, commit } });
 });
@@ -115,6 +123,11 @@ it('따라잡기의 충돌과 해결·중단·저장을 구분하고 선택한 �
 	}
 	accept({ ...updated, active: false, unresolved: [] });
 	expect((await cli(['catchup', '--abort'])).code).toBe(0);
+	accept({ ...updated, active: false, unresolved: [], kept: { ref: 'refs/hub/trash/x', commit, paths: ['고친 글'] } });
+	const aborted = await cli(['catchup', '--abort']);
+	for (const detail of ['고친 글', commit + ':catchup-abort/', 'refs/hub/trash/x']) expect(aborted.stdout).toContain(detail);
+	accept({ ...updated, active: false, unresolved: [] });
+	await cli(['catchup', '--abort']);
 	expect(calls.at(-1)?.body).toMatchObject({ action: 'abort' });
 	expect((await cli(['save'])).stdout).toContain(commit);
 	expect(calls.at(-1)?.body).toMatchObject({ action: 'save' });
@@ -195,7 +208,7 @@ it('빈 덱을 오직 확인한 사본에 하나만 만들고 같은 id로 동�
 it('다른 사본·쓰기 주체·충돌 상태와 요청 중 바뀐 폴더·링크·HEAD를 거절한다', async () => {
 	await mkdir(decks, { recursive: true });
 	const args = ['deck', 'new', 'unsafe'];
-	for (const other of [{ owner: 'hub' }, { active: true }, { branch: 'other' }, { commit: 'b'.repeat(40) }, { root: live }]) {
+	for (const other of [{ owner: 'hub' }, { active: true }, { mediaPending: true }, { mediaPending: undefined }, { branch: 'other' }, { commit: 'b'.repeat(40) }, { root: live }]) {
 		accept({ ...ready(), ...other });
 		expect((await cli(args)).code).toBe(1);
 	}
@@ -218,6 +231,18 @@ it('다른 사본·쓰기 주체·충돌 상태와 요청 중 바뀐 폴더·링
 	};
 	expect((await cli(args)).code).toBe(1);
 	expect(await readdir(decks)).toEqual(prior);
+	// 상태를 확인한 뒤 다른 명령이 매체 추가를 시작했다. 응답이 정상이어도 파일을 놓지 않는다.
+	const journal = join(await git(root, 'rev-parse', '--absolute-git-dir'), 'hub-media-add.json');
+	commit = await git(root, 'rev-parse', 'HEAD');
+	reply = async (res) => {
+		await writeFile(journal, '{}');
+		json(res, ready());
+	};
+	const pending = await cli(args);
+	expect(pending.code).toBe(1);
+	expect(pending.stderr).toContain('hub media add');
+	expect(await readdir(decks)).toEqual(prior);
+	await unlink(journal);
 	commit = await git(root, 'rev-parse', 'HEAD');
 });
 

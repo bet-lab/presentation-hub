@@ -1,4 +1,5 @@
 /** 허브와 내용 모두 합성 Git이다. 명령, 자동 저장, 반영이 실제로 같은 쓰기 차례를 쓰는지 확인한다. */
+import { AsyncLocalStorage } from 'node:async_hooks';
 import { mkdir, readFile, symlink, unlink, writeFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import { afterEach, expect, it, vi } from 'vitest';
@@ -11,6 +12,21 @@ import { readCheckout } from '../../src/slices/workspaces/index.server.ts';
 import { HUB } from '../helpers/build.ts';
 import { cleanAll } from '../helpers/clean-all.ts';
 import { contentRepo, gitIn } from '../helpers/content-repo.ts';
+
+// 저장 도중에만 생기는 경합을 만든다. 끼울 일이 없으면 실제 저장 그대로다.
+const during = vi.hoisted(() => ({ save: null as null | (() => Promise<void>) }));
+vi.mock('../../src/slices/content-landing/experiment-save.server.ts', async (load) => {
+	const original = await load<typeof import('../../src/slices/content-landing/experiment-save.server.ts')>();
+	return {
+		...original,
+		saveExperiment: ((target, expected, progress, message) => original.saveExperiment(target, expected, async (step, next) => {
+			const intrude = step === 'candidate' ? during.save : null;
+			if (intrude) during.save = null;
+			await intrude?.();
+			await progress?.(step, next);
+		}, message)) satisfies typeof original.saveExperiment
+	};
+});
 
 const origin = 'http://127.0.0.1:3678';
 const name = 'paper';
@@ -92,7 +108,7 @@ async function fixture() {
 		const take = () => send({ action: 'try', name });
 		const run = async (action: string, expected = 200, args: object = {}) =>
 			send({ ...await here(), action, ...args }, expected);
-		const land = async () => writes.land(request(await here(), HUB_LAND_PATH));
+		const land = async (sent?: Awaited<ReturnType<typeof here>>) => writes.land(request(sent ?? await here(), HUB_LAND_PATH));
 		return { ...writes, take, run, send, land };
 	};
 	async function here() {
@@ -159,6 +175,91 @@ it('검사 뒤 다시 고친 파일을 반영 직전에 저장하고 다음 실�
 	expect(await repo.git('show', name + ':' + file)).toBe('third');
 });
 
+it('스테이징에만 있는 원문 때문에 저장이 멈추면 보존하는 법과 푸는 명령을 알리고, 그대로 하면 저장된다', async () => {
+	const { open, repo, root, trialFile, file } = await fixture();
+	const server = open();
+	await server.take();
+	const git = gitIn(root);
+	await writeFile(join(root, 'draft.txt'), 'staged only');
+	await git('add', 'draft.txt');
+	await unlink(join(root, 'draft.txt'));
+	await writeFile(trialFile, 'edited');
+	const stopped = await server.run('save', 409);
+	const response = await server.land();
+	expect(response.status).toBe(409);
+	for (const { message } of [stopped, await response.json()]) {
+		for (const part of ['스테이징', 'git diff --cached', 'git show :<경로>', 'git restore --staged .']) expect(message).toContain(part);
+	}
+	expect(await git('show', ':draft.txt')).toBe('staged only');
+	expect(await readFile(trialFile, 'utf8')).toBe('edited');
+	await git('restore', '--staged', '.');
+	expect(await server.run('save')).toMatchObject({ state: 'updated', active: false });
+	expect(await repo.git('show', name + ':' + file)).toBe('edited');
+});
+
+it('따라잡기를 막는 까닭은 이름과 할 일까지 알리고, 충돌 밖의 편집은 조회와 그만두기를 막지 않는다', async () => {
+	const { open, repo, root, commitLive, trialFile, here } = await fixture();
+	await mkdir(join(repo.root, 'notes'));
+	await writeFile(join(repo.root, 'notes/.gitignore'), 'private/\n');
+	await repo.git('add', 'notes/.gitignore');
+	await commitLive('live\n');
+	const server = open();
+	await server.take();
+	const base = (await here()).checkout.commit;
+	const memo = join(root, 'notes/private/memo.txt');
+	await mkdir(dirname(memo));
+	await writeFile(memo, 'mine');
+	await repo.git('rm', '-q', 'notes/.gitignore');
+	const theirs = await commitLive('next\n');
+	const stopped = await server.run('catchup', 409);
+	expect(stopped).toMatchObject({ code: 'ignored', message: expect.stringMatching(/\.gitignore.*작업 사본 밖으로 옮기고 다시 실행하세요: notes\/private\/memo\.txt$/) });
+	expect((await here()).checkout.commit).toBe(base);
+	expect(await server.run('status')).toMatchObject({ state: 'ready', active: false, dirty: false });
+	expect(await readFile(memo, 'utf8')).toBe('mine');
+	await unlink(memo);
+	expect(await server.run('catchup')).toMatchObject({ state: 'updated', active: false });
+	await repo.git('merge-base', '--is-ancestor', theirs, name);
+	await writeFile(trialFile, 'trial\n');
+	await commitLive('conflict\n');
+	expect(await server.run('catchup')).toMatchObject({ active: true });
+	await writeFile(join(root, 'extra.txt'), 'new');
+	expect(await server.run('status')).toMatchObject({ active: true, edited: ['extra.txt'] });
+	const git = gitIn(root);
+	await git('add', 'extra.txt');
+	const unstage = expect.stringContaining('git restore --staged .');
+	expect(await server.run('status')).toMatchObject({ active: true, blocked: { message: unstage } });
+	expect(await server.run('abort', 409)).toMatchObject({ message: unstage });
+	await git('restore', '--staged', '.');
+	await writeFile(trialFile, 'half done\n');
+	expect(await server.run('abort')).toMatchObject({ active: false, kept: { paths: ['article.txt'] } });
+	expect(await readFile(trialFile, 'utf8')).toBe('trial\n');
+	expect(await readFile(join(root, 'extra.txt'), 'utf8')).toBe('new');
+	expect(await server.run('save')).toMatchObject({ active: false });
+	expect(await repo.git('show', name + ':extra.txt')).toBe('new');
+});
+
+it('무시하던 파일이 드러나 그만두기가 멈춰도 보관본을 거듭 만들지 않고, 알린 파일을 옮기면 끝난다', async () => {
+	const { open, repo, root, commitLive, trialFile } = await fixture();
+	const server = open();
+	await server.take();
+	await writeFile(trialFile, 'trial\n');
+	await mkdir(join(repo.root, 'notes'));
+	await writeFile(join(repo.root, 'notes/.gitignore'), 'private/\n');
+	await repo.git('add', 'notes/.gitignore');
+	await commitLive('live\n');
+	expect(await server.run('catchup')).toMatchObject({ active: true });
+	const memo = join(root, 'notes/private/memo.txt');
+	await mkdir(dirname(memo));
+	await writeFile(memo, 'mine');
+	await writeFile(trialFile, 'half done\n');
+	for (let i = 0; i < 2; i++) {
+		expect(await server.run('abort', 409)).toMatchObject({ code: 'ignored', message: expect.stringMatching(/: notes\/private\/memo\.txt$/) });
+	}
+	expect(await repo.git('for-each-ref', 'refs/hub/trash')).toBe('');
+	await unlink(memo);
+	expect(await server.run('abort')).toMatchObject({ active: false, kept: { paths: ['article.txt'] } });
+});
+
 it('충돌 중 재시작과 쓰기 주체 인계를 거쳐도 저장과 빌드는 멈추고 시작 때의 두 부모를 고정한다', async () => {
 	const { open, commitLive, paused, here, trialFile, file, roots, repo } = await fixture();
 	const first = open();
@@ -198,4 +299,106 @@ it('충돌 중 재시작과 쓰기 주체 인계를 거쳐도 저장과 빌드�
 	expect(paused.has(name)).toBe(false);
 	await writeFile(trialFile, 'after');
 	await expect.poll(() => repo.git('show', name + ':' + file), { timeout: 15_000 }).toBe('after');
+});
+
+it('명령을 보내는 사이 허브가 자동 저장한 것만 있으면 저장과 반영을 받고, 다른 쓰기로 바뀐 커밋은 거절한다', async () => {
+	const { open, repo, liveFile, trialFile, here } = await fixture();
+	const server = open({ delayMs: 50 });
+	await server.take();
+	const head = async () => (await here()).checkout.commit;
+	const edit = async (text: string) => {
+		const sent = await here();
+		await writeFile(trialFile, text);
+		await vi.waitFor(async () => expect(await head()).not.toBe(sent.checkout.commit), { timeout: 20_000, interval: 50 });
+		return sent;
+	};
+	const first = await edit('first\n');
+	await edit('second\n');
+	expect(await server.send({ ...first, action: 'save' })).toMatchObject({ state: 'updated', commit: await head() });
+	expect(await server.send({ ...first, action: 'check' })).toMatchObject({ state: 'checked', commit: await head() });
+	const second = await edit('third\n');
+	expect((await server.land(second)).status).toBe(200);
+	expect(await readFile(liveFile, 'utf8')).toBe('third\n');
+
+	// 같은 내용의 커밋이라 자동 저장은 할 일이 없다. 브랜치만 허브 밖에서 움직인다.
+	const before = await here();
+	const outside = (await repo.git('commit-tree', name + '^{tree}', '-p', name, '-m', '다른 쓰기')).trim();
+	await repo.git('update-ref', 'refs/heads/' + name, outside);
+	await server.send({ ...before, action: 'save' }, 409);
+	expect((await server.land(before)).status).toBe(409);
+	const after = await edit('fourth\n');
+	await server.send({ ...before, action: 'save' }, 409);
+	expect(await server.send({ ...after, action: 'save' })).toMatchObject({ state: 'updated', commit: await head() });
+});
+
+it('자동 저장이 막힌 까닭과 경로를 상태에 싣고, 로그에는 실험 이름과 함께 한 번만 적으며, 풀면 저장을 잇는다', async () => {
+	const { open, root, repo, trialFile } = await fixture();
+	const logged = vi.spyOn(console, 'error').mockImplementation(() => {});
+	cleanup.push(async () => logged.mockRestore());
+	const lines = () => logged.mock.calls.map(String).filter((line) => line.includes('자동 저장'));
+	const server = open({ delayMs: 50 });
+	await server.take();
+	const git = gitIn(root);
+	const saved = (text: string) => vi.waitFor(
+		async () => expect(await repo.git('show', name + ':article.txt')).toBe(text), { timeout: 20_000, interval: 50 }
+	);
+	const link = join(root, 'shortcut.txt');
+	await symlink('article.txt', link);
+	await writeFile(trialFile, 'first\n');
+	await vi.waitFor(() => expect(lines()).toHaveLength(1), { timeout: 20_000 });
+	expect(lines()[0]).toContain(name);
+	expect(lines()[0]).toContain('shortcut.txt');
+	expect(await server.run('status')).toMatchObject({
+		dirty: true, active: false, blocked: { message: expect.stringMatching(/밖으로 옮기.*: shortcut\.txt$/), paths: ['shortcut.txt'] }
+	});
+	expect(await server.run('save', 409)).toMatchObject({ code: 'invalid', message: expect.stringMatching(/: shortcut\.txt$/) });
+	// 다시 시도해도 까닭이 같으면 로그를 늘리지 않는다.
+	await new Promise((resolve) => setTimeout(resolve, 1000));
+	expect(lines()).toHaveLength(1);
+	await unlink(link);
+	await saved('first\n');
+	expect(await server.run('status')).not.toHaveProperty('blocked');
+
+	await writeFile(join(root, 'draft.txt'), 'staged only');
+	await git('add', 'draft.txt');
+	await unlink(join(root, 'draft.txt'));
+	await writeFile(trialFile, 'second\n');
+	await vi.waitFor(() => expect(lines()).toHaveLength(2), { timeout: 20_000 });
+	expect(await server.run('status')).toMatchObject({
+		blocked: { message: expect.stringContaining('git restore --staged .'), paths: ['draft.txt'] }
+	});
+	await git('restore', '--staged', '.');
+	await saved('second\n');
+
+	// 안에 다른 저장소가 있는 폴더는 파일 하나로 읽을 수 없다.
+	await mkdir(join(root, 'clone'));
+	await gitIn(join(root, 'clone'))('init', '-q');
+	await writeFile(trialFile, 'third\n');
+	await vi.waitFor(() => expect(lines()).toHaveLength(3), { timeout: 20_000 });
+	expect(await server.run('status')).toMatchObject({ blocked: { paths: ['clone/'] } });
+});
+
+it('자동 저장 도중 다른 쓰기가 브랜치를 옮기면 그 커밋을 자동 저장으로 세지 않아 옛 커밋의 저장과 반영을 거절한다', async () => {
+	const { open, repo, liveFile, trialFile, here } = await fixture();
+	const logged = vi.spyOn(console, 'error').mockImplementation(() => {});
+	cleanup.push(async () => logged.mockRestore());
+	const server = open({ delayMs: 200 });
+	await server.take();
+	const before = await here();
+	// 자동 저장이 거절된 직후의 명령만 본다. 다음 자동 저장이 이력을 새로 시작하기 전에 같은 차례로 넣는다.
+	const results: Promise<unknown>[] = [];
+	const fromClient = AsyncLocalStorage.snapshot();
+	during.save = async () => {
+		const outside = (await repo.git('commit-tree', name + '^{tree}', '-p', name, '-m', '다른 쓰기')).trim();
+		await repo.git('update-ref', 'refs/heads/' + name, outside);
+		fromClient(() => {
+			results.push(server.land(before).then(({ status }) => status));
+			results.push(server.experiment(request({ ...before, action: 'save' })).then(({ status }) => status));
+		});
+	};
+	await writeFile(trialFile, 'mine\n');
+	await vi.waitFor(() => expect(results).toHaveLength(2), { timeout: 20_000 });
+	expect(await Promise.all(results)).toEqual([409, 409]);
+	expect(await readFile(liveFile, 'utf8')).toBe('before\n');
+	expect(await readFile(trialFile, 'utf8')).toBe('mine\n');
 });

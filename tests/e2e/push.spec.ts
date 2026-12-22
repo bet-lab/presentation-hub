@@ -87,15 +87,17 @@ async function checkRow(page: Page, ratio: number, width: number, margin: number
 	expect(mismatch, `창 너비 ${width}, 기기 픽셀 x=${Math.floor(mismatch / 4)}`).toBe(-1);
 }
 
-test('밀기 351ms에 창 밖 단추로 Tab을 보내도 화면은 그대로이고 도착 후에도 초점과 입력이 남는다', async ({ page }) => {
+test('밀기 351ms에 창 밖 단추로 Tab을 보내도 화면은 그대로이고 도착 후에도 초점과 입력이 남는다', async ({ page, browserName }) => {
+	// Safari(WebKit)는 Tab 이 단추를 건너뛰지 않게 Option+Tab 을 누른다
+	const tab = browserName === 'webkit' ? 'Alt+Tab' : 'Tab';
 	await page.setViewportSize({ width: 1280, height: 720 });
 	await start(page, 720);
 	await advance(page, 351);
 	const button = page.locator('[data-phase="entering"]');
 	expect(await button.evaluate((el) => el.getBoundingClientRect().left)).toBeGreaterThan(1280);
 	const before = await positions(page);
-	await page.keyboard.press('Tab');
-	if (await page.locator('.ph-fullscreen:focus').count()) await page.keyboard.press('Tab');
+	await page.keyboard.press(tab);
+	if (await page.locator('.ph-fullscreen:focus').count()) await page.keyboard.press(tab);
 	await expect(button).toBeFocused();
 	await advance(page, 0);
 	expect(await positions(page)).toEqual(before);

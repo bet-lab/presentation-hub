@@ -140,7 +140,7 @@ async function read(
 	}
 
 	if ('message' in live) return unavailable();
-	const tree = await o.byName?.(live, name, 'inspect');
+	const tree = await o.byName?.(live, name);
 	if (!tree) return fromFolder(ports, root, path);
 	if ('message' in tree || tree.root !== root || mediaPending(tree) || catchupActive(tree)) return unavailable();
 	if (tree.owner === 'files') return fromFolder(ports, root, path);

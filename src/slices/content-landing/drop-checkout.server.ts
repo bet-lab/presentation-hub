@@ -95,14 +95,37 @@ export async function movedSite(live: Checkout, record: DropRecord) {
 	return site;
 }
 
-/** 무시된 디렉터리 안의 별도 저장소도 worktree remove --force로 지우면 안 된다. 링크는 따라가지 않는다. */
+/** 사용자가 옮겨야 지울 수 있는 폴더다. 어느 폴더인지 알려야 하므로 다른 거절과 구분한다. */
+function nested(root: string, dir: string) {
+	const nestedFolder = relative(root, dir) || '.';
+	return Object.assign(new Error('다른 Git 저장소이거나 읽을 수 없는 폴더가 있습니다: ' + JSON.stringify(nestedFolder)), { nestedFolder });
+}
+
+export const nestedFolder = (error: unknown): string | null =>
+	error instanceof Error && 'nestedFolder' in error && typeof error.nestedFolder === 'string' ? error.nestedFolder : null;
+
+/**
+ * 무시된 디렉터리 안의 별도 저장소도 worktree remove --force로 지우면 안 된다. 링크는 따라가지 않는다.
+ * bare 저장소는 이름으로 알 수 없고 HEAD를 잃으면 Git도 저장소로 보지 않으므로 객체 폴더의 모양으로 찾는다.
+ */
 export function checkNested(root: string) {
 	const pending = [root];
 	for (const dir of pending) {
 		if (realpathSync.native(dir).normalize('NFC') !== dir.normalize('NFC')) throw changed();
-		for (const entry of readdirSync(dir, { withFileTypes: true })) {
+		let entries;
+		try {
+			entries = readdirSync(dir, { withFileTypes: true });
+		} catch (error) {
+			if (error instanceof Error && 'code' in error && (error.code === 'EACCES' || error.code === 'EPERM')) {
+				throw nested(root, dir);
+			}
+			throw error;
+		}
+		const names = new Set(entries.map(({ name }) => name));
+		if (names.has('objects') && (names.has('HEAD') || names.has('refs'))) throw nested(root, dir);
+		for (const entry of entries) {
 			if (entry.name.toLowerCase() === '.git') {
-				if (dir !== root || entry.name !== '.git' || !entry.isFile()) throw changed();
+				if (dir !== root || entry.name !== '.git' || !entry.isFile()) throw nested(root, dir);
 			} else if (entry.isDirectory()) pending.push(join(dir, entry.name));
 		}
 	}

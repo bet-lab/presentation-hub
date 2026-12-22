@@ -19,7 +19,9 @@ export default defineConfig({
 				test: {
 					name: 'unit',
 					environment: 'jsdom',
-					include: ['src/**/*.test.ts']
+					include: ['src/**/*.test.ts'],
+					// jsdom 의 스타일 계산이 느려, 다른 작업과 CPU 를 나누면 모핑 시험이 기본 5초를 넘는다
+					testTimeout: 30_000
 				}
 			},
 			{

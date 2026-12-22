@@ -52,6 +52,7 @@ export async function restore(
 		result.commit !== command.commit) throw new Error(uncertain);
 	console.log(`실험 복원 완료 · ${result.name} ${result.commit}`);
 	console.log(`파일로 편집하려면 ${hub} try ${result.name} 명령으로 작업 사본을 받으세요.`);
+	console.log('의존성 설치나 빌드 오류는 받은 작업 사본에서 hub status로 확인하세요.');
 	return 0;
 }
 

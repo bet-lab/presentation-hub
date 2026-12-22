@@ -283,6 +283,60 @@ it('반복 편집으로 보류된 실험은 재시작 뒤에도 인수·반영·
 	expect(await git('show', ref + ':notes')).toBe('2');
 });
 
+it('정리를 미루면 까닭과 경로를 상태에 싣고, 달라졌을 때만 로그에 남긴다', async () => {
+	const { tree, live, dir, git, start } = await fixture();
+	const head = await git('rev-parse', name);
+	expect((await inWriteQueue(() => saveExperiment(tree, head))).problem).toBeNull();
+	const here = await commandCheckout(tree.root, process.env);
+	if (!here) throw new Error('연결한 사본을 확인하지 못했습니다.');
+	const warned = vi.spyOn(console, 'warn').mockImplementation(() => {});
+	onTestFinished(() => warned.mockRestore());
+	const writes = start();
+	/** 두 회차를 돌려도 같은 까닭은 한 번만 남는다. */
+	const held = async () => {
+		warned.mockClear();
+		await writes.cleanupOnce();
+		await writes.cleanupOnce();
+		const status = await (await writes.experiment(request({ action: 'status', branch: name, checkout: here.checkout }))).json();
+		expect(status).toMatchObject({ state: 'ready' });
+		expect(warned.mock.calls.map((call) => call.join(' '))).toEqual(
+			status.cleanupHeld.length ? ['자동 정리를 미뤘습니다. ' + status.cleanupHeld.join(' ')] : []
+		);
+		return status.cleanupHeld;
+	};
+	expect(await held()).toEqual([]);
+
+	const tmp = join(live.commonDir, 'hub/media/tmp');
+	await mkdir(tmp, { recursive: true });
+	const receiving = join(tmp, '4321-0123456789abcdef');
+	await writeFile(receiving, '받는 중');
+	expect(await held()).toEqual([expect.stringMatching('하루 동안 바뀌지 않으면.*' + receiving)]);
+	await unlink(receiving);
+	await writeFile(join(tmp, 'mine.png'), '모르는 파일');
+	expect(await held()).toEqual([expect.stringContaining(join(tmp, 'mine.png'))]);
+	await unlink(join(tmp, 'mine.png'));
+
+	const [first, second] = [join(dir, 'first'), join(dir, 'second')];
+	for (const path of [first, second]) await git('worktree', 'add', '--detach', path);
+	expect(await held()).toEqual([expect.stringContaining(first), expect.stringContaining(second)]);
+	await gitText(first, ['switch', '-c', 'first']);
+	await gitText(second, ['switch', '-c', 'second']);
+	expect(await held()).toEqual([]);
+	await writeFile(join(first, 'notes'), '커밋하지 않은 편집');
+	await writeFile(join(live.commonDir, 'info/exclude'), 'draft.json\n');
+	await mkdir(join(second, 'decks/one'), { recursive: true });
+	await writeFile(join(second, 'decks/one/draft.json'), '{}');
+	expect(await held()).toEqual([
+		expect.stringContaining(join(first, 'notes')), expect.stringContaining(join(second, 'decks/one/draft.json'))
+	]);
+	await gitText(first, ['checkout', '--', 'notes']);
+	await unlink(join(second, 'decks/one/draft.json'));
+	expect(await held()).toEqual([]);
+
+	await writeFile(join(live.root, 'notes'), '라이브의 외부 편집');
+	expect(await held()).toEqual([expect.stringContaining(live.root)]);
+});
+
 it('기기 매체와 겹치는 원격 링크, 실험을 가리키는 캐시, 확인할 수 없는 보호 경로에서 삭제를 시작하지 않는다', async () => {
 	const { live, dir, start, tree } = await fixture();
 	const folder = join(live.commonDir, 'hub/media');

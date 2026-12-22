@@ -1,5 +1,5 @@
 /** 격리한 실제 Git 리포에서 허브가 만든 작업 사본과 직접 만든 작업 공간을 구별한다. */
-import { execFile } from 'node:child_process';
+import { execFile, spawnSync } from 'node:child_process';
 import { tracingChannel } from 'node:diagnostics_channel';
 import { existsSync, renameSync } from 'node:fs';
 import { cp, lstat, mkdir, readFile, readdir, realpath, rename, symlink, unlink, writeFile } from 'node:fs/promises';
@@ -12,6 +12,7 @@ import { prepareWriter, type WriterCheckout } from '../../src/slices/content-lan
 import {
 	createExperimentOwner, type ExperimentOwnerPorts, type ManagedExperiment
 } from '../../src/slices/content-landing/experiment-owner.server.ts';
+import { dropExperiment, inspectDrop, restoreDrop, type DropPorts } from '../../src/slices/content-landing/drop.server.ts';
 import { inspectCatchup, recoverCatchup, startCatchup } from '../../src/slices/content-landing/catchup.server.ts';
 import { saveExperiment } from '../../src/slices/content-landing/experiment-save.server.ts';
 import { bindWriter, recheckWriter } from '../../src/slices/content-landing/writer-guard.server.ts';
@@ -232,6 +233,21 @@ it('소유 기록의 손상·링크 또는 바뀐 브랜치를 직접 만든 브
 	expect(await git('rev-parse', tree.name)).toBe(await gitText(tree.root, ['rev-parse', 'HEAD']));
 });
 
+it('관리 실험을 거절할 때는 확인할 폴더와 실행할 명령을 적는다', async () => {
+	const { live, owner } = await setup();
+	const tree = accepted(await inWriteQueue(() => owner.take(live, 'told', 'hub')));
+	const lookup = (name: string) => inWriteQueue(() => owner.byBranch(live, name));
+	const told = (pattern: RegExp) => ({ message: expect.stringMatching(pattern) });
+	await gitText(tree.root, ['switch', '-c', 'different']);
+	expect(await lookup('different')).toMatchObject(told(/my content\.workspaces\/told.*git switch told/));
+	expect(await lookup('told')).toMatchObject(told(/my content\.workspaces\/told/));
+	await gitText(tree.root, ['switch', 'told']);
+	await writeFile(join(tree.root, 'note'), '편집');
+	expect(await inWriteQueue(() => owner.take(live, 'told'))).toMatchObject(told(/my content\.workspaces\/told.*hub drop told --preview/));
+	await unlink(join(live.commonDir, 'presentation-hub-experiments/told'));
+	expect(await lookup('told')).toMatchObject(told(/my content\.workspaces\/told.*다른 이름으로 hub try/));
+});
+
 it('실험을 만들기 전에 보호하는 허브와 예제, 다른 위치로 연결된 Git 등록 폴더를 거절한다', async () => {
 	const { dir, hubRoot, live, owner, parent, git } = await setup();
 	const example = join(hubRoot, 'examples/content');
@@ -352,6 +368,7 @@ it('인계 직후 새 소유자의 허가만 유효하고, 직렬화한 사본�
 	await unlink(file);
 	const next = accepted(await inWriteQueue(() => owner.take(live, tree.name)));
 	await writeFile(file, '이어받은 편집');
+	await writeFile(join(tree.root, '.DS_Store'), 'Finder');
 	await expect(inWriteQueue(() => saveExperiment({ ...next }, head))).rejects.toThrow();
 	await expect(inWriteQueue(() => saveExperiment(tree, head))).rejects.toThrow();
 	expect((await inWriteQueue(() => saveExperiment(next, head))).paths).toEqual(['note']);
@@ -521,4 +538,271 @@ it.each(['공용 훅', '훅 폴더', '라이브 표시', '실험 등록'])('새 
 	expect(existsSync(marker)).toBe(false);
 	expect(await git('rev-parse', name)).toBe(headAtLoss);
 	expect(accepted(await inWriteQueue(() => owner.take(live, 'fresh'))).owner).toBe('files');
+});
+
+const stages = ['폴더', '워크트리', '실험 등록', '쓰기 표시'] as const;
+type Request = { op: 'try' | 'restore' | 'conflict'; name: string; ref?: string; commit?: string };
+
+/** 실제 파일이나 워크트리를 만든 직후 실험을 만들던 프로세스를 강제 종료한다. */
+function crashAfter({ hubRoot, root, live, parent }: Awaited<ReturnType<typeof setup>>, stage: typeof stages[number], request: Request) {
+	const { name } = request;
+	const file = {
+		폴더: join(parent, name), 워크트리: null, '실험 등록': join(live.commonDir, 'presentation-hub-experiments', name),
+		'쓰기 표시': join(live.commonDir, 'worktrees', name, 'presentation-hub-writer')
+	}[stage];
+	const child = spawnSync(process.execPath, ['--input-type=module', '-e', `
+		import fs from 'node:fs';
+		import cp from 'node:child_process';
+		import { syncBuiltinESMExports } from 'node:module';
+		const { hubRoot, root, file, request } = JSON.parse(process.argv[1]);
+		const stop = () => process.kill(process.pid, 'SIGKILL');
+		for (const key of ['mkdirSync', 'renameSync', 'linkSync']) {
+			const run = fs[key];
+			fs[key] = (...args) => {
+				run(...args);
+				if (args[key === 'mkdirSync' ? 0 : 1] === file) stop();
+			};
+		}
+		const spawn = cp.ChildProcess.prototype.spawn;
+		cp.ChildProcess.prototype.spawn = function (options) {
+			if (!file && options.args.includes('worktree') && options.args.includes('add')) this.prependOnceListener('exit', stop);
+			return spawn.call(this, options);
+		};
+		syncBuiltinESMExports();
+		const { inWriteQueue } = await import('./src/platform/write-queue.server.ts');
+		const { createExperimentOwner } = await import('./src/slices/content-landing/experiment-owner.server.ts');
+		const { restoreDrop } = await import('./src/slices/content-landing/drop.server.ts');
+		const { prepareWriter } = await import('./src/slices/content-landing/writer-guard.server.ts');
+		const { gitText } = await import('./src/platform/git.server.ts');
+		const readCheckout = async (path) => ({
+			commonDir: await gitText(path, ['rev-parse', '--path-format=absolute', '--git-common-dir']),
+			branch: await gitText(path, ['branch', '--show-current'])
+		});
+		const live = await prepareWriter({ hubRoot, contentRoot: root }, { readCheckout });
+		const owner = createExperimentOwner(hubRoot, { readCheckout, prepare: async () => true, resolving: async () => false });
+		const { op, name, ref, commit } = request;
+		console.error(await inWriteQueue(() => op === 'try' ? owner.take(live, name) : op === 'conflict' ? owner.createConflict(live, commit) :
+			restoreDrop(live, ref, commit, { createShared: owner.createShared, track: async () => {} })));
+	`, JSON.stringify({ hubRoot, root, file, request })], { cwd: HUB, encoding: 'utf8', timeout: 60_000 });
+	expect(child.signal, child.stderr).toBe('SIGKILL');
+}
+
+/** 세 명령은 같은 만들기를 쓴다. 되살릴 보관본과 충돌한 커밋은 실제 버리기와 커밋으로 준비한다. */
+async function requested(
+	{ live, owner, git, head }: Awaited<ReturnType<typeof setup>>, op: Request['op']
+): Promise<{ request: Request; again: () => Promise<ManagedExperiment | { message: string }> }> {
+	if (op === 'try') {
+		return { request: { op, name: 'topic' }, again: () => inWriteQueue(() => owner.take(live, 'topic')) };
+	}
+	if (op === 'conflict') {
+		const commit = await git('commit-tree', head + '^{tree}', '-p', head, '-m', '다른 기기');
+		const name = 'sync-' + commit.slice(0, 12);
+		return { request: { op, name, commit }, again: () => inWriteQueue(() => owner.createConflict(live, commit)) };
+	}
+	const name = 'topic';
+	const ports: DropPorts = { byName: owner.byName, pause: async () => {}, track: async () => {}, forget: async () => {} };
+	await writeFile(join(accepted(await inWriteQueue(() => owner.take(live, name))).root, 'note'), '되살릴 글');
+	const { token } = await inWriteQueue(() => inspectDrop(live, name, ports));
+	const { ref, commit } = await inWriteQueue(() => dropExperiment(live, name, token, ports));
+	return {
+		request: { op, name, ref, commit },
+		again: () => inWriteQueue(() => restoreDrop(live, ref, commit, { ...ports, createShared: owner.createShared }))
+	};
+}
+
+describe.each(['try', 'restore', 'conflict'] as const)('%s로 실험을 만들다 강제 종료된 뒤', (op) => {
+	it.each(stages)('%s 직후였어도 반영은 막고 같은 명령으로 다시 연다', async (stage) => {
+		const ctx = await setup();
+		const { live, owner, git, parent } = ctx;
+		const { request, again } = await requested(ctx, op);
+		const { name } = request;
+		crashAfter(ctx, stage, request);
+		expect(existsSync(join(parent, name))).toBe(true);
+		if (stage !== '폴더') expect(await inWriteQueue(() => owner.byBranch(live, name))).toHaveProperty('message');
+		const tree = accepted(await again());
+		expect(tree).toMatchObject({ name, branch: name, root: join(parent, name), owner: op === 'try' ? 'files' : 'hub' });
+		if (request.commit) expect(await git('rev-parse', name)).toBe(request.commit);
+		else expect(await git('rev-parse', name + '^')).toBe(ctx.head);
+		expect(await gitText(tree.root, ['status', '--porcelain'])).toBe('');
+		expect(await git('branch', '--format=%(refname:short)')).toBe(['main', name].sort().join('\n'));
+		expect(await inWriteQueue(() => owner.list(live))).toEqual([tree]);
+		expect(await readdir(parent)).toEqual([name]);
+	});
+});
+
+it.each([
+	'새 파일', '무시된 파일', '고친 파일', '지운 파일'
+])('만들다 멈춘 폴더에 사용자의 %s가 있으면 남기고 폴더를 옮긴 뒤에만 다시 만든다', async (change) => {
+	const ctx = await setup();
+	const { live, owner, git, parent } = ctx;
+	crashAfter(ctx, '워크트리', { op: 'try', name: 'topic' });
+	const root = join(parent, 'topic');
+	const path = change === '새 파일' ? 'note' : change === '무시된 파일' ? 'other-cache/note' : 'package.json';
+	const file = join(root, path);
+	if (change === '무시된 파일') await mkdir(join(root, 'other-cache'));
+	if (change === '지운 파일') await unlink(file);
+	else await writeFile(file, '사용자의 글');
+	const before = await gitText(root, ['status', '--porcelain', '--ignored']);
+	for (let i = 0; i < 2; i++) {
+		expect(await inWriteQueue(() => owner.take(live, 'topic'))).toMatchObject({
+			message: expect.stringMatching(/my content\.workspaces\/topic.*옮긴 뒤.*hub try topic/)
+		});
+	}
+	expect(await gitText(root, ['status', '--porcelain', '--ignored'])).toBe(before);
+	const moved = join(ctx.dir, 'moved');
+	await rename(root, moved);
+	const tree = accepted(await inWriteQueue(() => owner.take(live, 'topic')));
+	expect(await gitText(tree.root, ['status', '--porcelain'])).toBe('');
+	expect(await inWriteQueue(() => owner.list(live))).toEqual([tree]);
+	expect(await git('branch', '--format=%(refname:short)')).toBe('main\ntopic');
+	if (change !== '지운 파일') expect(await readFile(join(moved, path), 'utf8')).toBe('사용자의 글');
+});
+
+it('만들다 멈춘 폴더에 직접 만든 커밋은 폴더를 옮긴 뒤에도 브랜치에서 지우지 않는다', async () => {
+	const ctx = await setup();
+	const { live, owner, git, parent, dir } = ctx;
+	crashAfter(ctx, '워크트리', { op: 'try', name: 'topic' });
+	const root = join(parent, 'topic');
+	await gitText(root, ['commit', '--allow-empty', '-m', '직접']);
+	const mine = await git('rev-parse', 'topic');
+	expect(await inWriteQueue(() => owner.take(live, 'topic'))).toMatchObject({ message: expect.stringContaining('옮긴 뒤') });
+	await rename(root, join(dir, 'moved'));
+	expect(await inWriteQueue(() => owner.take(live, 'topic'))).toMatchObject({ message: expect.stringContaining('git branch -m topic') });
+	expect(await git('rev-parse', 'topic')).toBe(mine);
+	await git('branch', '-m', 'topic', 'mine');
+	expect(accepted(await inWriteQueue(() => owner.take(live, 'topic'))).owner).toBe('files');
+	expect(await git('rev-parse', 'mine')).toBe(mine);
+});
+
+it.each(['워크트리', '실험 등록'] as const)('%s 직후 멈춘 실험의 스테이징에만 남은 변경은 폴더를 옮긴 뒤에도 지우지 않는다', async (stage) => {
+	const ctx = await setup();
+	const { live, owner, git, parent, dir } = ctx;
+	crashAfter(ctx, stage, { op: 'try', name: 'topic' });
+	const root = join(parent, 'topic');
+	const original = await readFile(join(root, 'package.json'));
+	await writeFile(join(root, 'package.json'), '스테이징한 글');
+	await gitText(root, ['add', 'package.json']);
+	await writeFile(join(root, 'package.json'), original);
+	const take = () => inWriteQueue(() => owner.take(live, 'topic'));
+	const told = { message: expect.stringMatching(/package\.json.*git branch.*git reset.*hub try topic/) };
+	if (stage === '워크트리') expect(await take()).toMatchObject(told);
+	else expect(await take()).toHaveProperty('message');
+	const moved = join(dir, 'moved');
+	await rename(root, moved);
+	for (let i = 0; i < 2; i++) expect(await take()).toMatchObject(told);
+	// 안내한 명령을 그대로 실행해도 폴더의 다른 파일을 덮지 않고 스테이징한 원문이 남아야 한다.
+	const before = await readdir(moved);
+	const stopped = await take();
+	const command = 'message' in stopped && /그 폴더에서 (git branch .+ && git reset)을/.exec(stopped.message)?.[1];
+	if (!command) throw new Error(JSON.stringify(stopped));
+	const author = { GIT_AUTHOR_NAME: 't', GIT_AUTHOR_EMAIL: 't@localhost', GIT_COMMITTER_NAME: 't', GIT_COMMITTER_EMAIL: 't@localhost' };
+	await run('/bin/sh', ['-c', command], { cwd: moved, env: { ...process.env, ...author } });
+	expect(await readdir(moved)).toEqual(before);
+	expect(accepted(await take()).root).toBe(root);
+	const saved = (await git('branch', '--format=%(refname:short)')).split('\n').find((name) => name.startsWith('topic-staged-'));
+	expect(await git('show', saved + ':package.json')).toBe('스테이징한 글');
+});
+
+it('만들다 멈춘 폴더에서 브랜치 없이 만든 커밋은 폴더를 옮긴 뒤에도 이름을 붙일 때까지 남긴다', async () => {
+	const ctx = await setup();
+	const { live, owner, git, parent, dir } = ctx;
+	crashAfter(ctx, '워크트리', { op: 'try', name: 'topic' });
+	const moved = join(dir, 'moved');
+	await gitText(join(parent, 'topic'), ['switch', '--detach']);
+	await gitText(join(parent, 'topic'), ['commit', '--allow-empty', '-m', '직접']);
+	await rename(join(parent, 'topic'), moved);
+	const take = () => inWriteQueue(() => owner.take(live, 'topic'));
+	expect(await take()).toMatchObject({ message: expect.stringMatching(/git branch <새 이름>.*hub try topic/) });
+	const mine = await gitText(moved, ['rev-parse', 'HEAD']);
+	await gitText(moved, ['branch', 'mine']);
+	expect(accepted(await take()).owner).toBe('files');
+	expect(await git('rev-parse', 'mine')).toBe(mine);
+});
+
+it.each(['체크아웃 도중', 'HEAD를 정하기 전'])('%s 끊겨 파일이 일부만 있어도 허브가 꺼낸 것만 걷고 다시 만든다', async (step) => {
+	const ctx = await setup();
+	const { live, owner, parent } = ctx;
+	crashAfter(ctx, '워크트리', { op: 'try', name: 'topic' });
+	await unlink(join(live.commonDir, 'worktrees/topic/index'));
+	await unlink(join(parent, 'topic/package.json'));
+	if (step === 'HEAD를 정하기 전') await writeFile(join(live.commonDir, 'worktrees/topic/HEAD'), '0'.repeat(40) + '\n');
+	const tree = accepted(await inWriteQueue(() => owner.take(live, 'topic')));
+	expect(await gitText(tree.root, ['status', '--porcelain'])).toBe('');
+});
+
+it('만들다 멈춘 자리에 사용자가 새로 둔 워크트리는 걷거나 관리하지 않는다', async () => {
+	const ctx = await setup();
+	const { live, owner, git, parent } = ctx;
+	crashAfter(ctx, '폴더', { op: 'try', name: 'topic' });
+	const root = join(parent, 'topic');
+	await rename(root, root + '-old');
+	await git('worktree', 'add', '-b', 'topic', root);
+	expect(await inWriteQueue(() => owner.byBranch(live, 'topic'))).toBeNull();
+	expect(await inWriteQueue(() => owner.take(live, 'topic'))).toMatchObject({ message: expect.stringContaining('옮긴 뒤') });
+	expect(await gitText(root, ['status', '--porcelain'])).toBe('');
+	expect(await git('rev-parse', 'topic')).toBe(ctx.head);
+});
+
+it.each(['고친 파일', '사라진 표시'])('첫 준비가 %s 때문에 막힌 실험도 폴더를 옮기면 같은 이름으로 다시 만든다', async (cause) => {
+	const ctx = await setup();
+	const { live, open, owner, git, parent, dir } = ctx;
+	const root = join(parent, 'topic');
+	const stopped = open({ prepare: async () => {
+		if (cause === '고친 파일') await writeFile(join(root, 'note'), '사용자의 글');
+		else await unlink(join(live.commonDir, 'worktrees/topic/presentation-hub-writer'));
+		return true;
+	} });
+	expect(await inWriteQueue(() => stopped.take(live, 'topic'))).toHaveProperty('message');
+	expect(await inWriteQueue(() => owner.take(live, 'topic'))).toMatchObject({ message: expect.stringContaining('옮긴 뒤') });
+	await rename(root, join(dir, 'moved'));
+	const tree = accepted(await inWriteQueue(() => owner.take(live, 'topic')));
+	expect(await inWriteQueue(() => owner.list(live))).toEqual([tree]);
+	expect(await git('branch', '--format=%(refname:short)')).toBe('main\ntopic');
+	if (cause === '고친 파일') expect(await readFile(join(dir, 'moved/note'), 'utf8')).toBe('사용자의 글');
+});
+
+it.each(['실험 등록', '쓰기 표시'] as const)('첫 준비에서 %s 직후 강제 종료돼도 같은 이름으로 이어받고 그 뒤 사라진 표시는 다시 달지 않는다', async (stage) => {
+	const ctx = await setup();
+	const { live, owner, git, parent } = ctx;
+	const marker = join(live.commonDir, 'worktrees/topic/presentation-hub-writer');
+	crashAfter(ctx, stage, { op: 'try', name: 'topic' });
+	expect(existsSync(marker)).toBe(stage === '쓰기 표시');
+	const head = await git('rev-parse', 'topic');
+	expect(await inWriteQueue(() => owner.byName(live, 'topic'))).toMatchObject({ message: expect.stringContaining('hub try') });
+	const tree = accepted(await inWriteQueue(() => owner.take(live, 'topic')));
+	expect(tree).toMatchObject({ owner: 'files', root: join(parent, 'topic') });
+	expect(await git('rev-parse', 'topic')).toBe(head);
+	expect(await inWriteQueue(() => owner.list(live))).toEqual([tree]);
+	await unlink(marker);
+	await blocked(ctx, 'topic');
+	expect(existsSync(marker)).toBe(false);
+});
+
+it.each(['없음', '다른 실험의 것'])('첫 준비가 끊겼다는 증거가 맞지 않으면(%s) 표시를 달지 않고 폴더를 옮기도록 안내한다', async (loss) => {
+	const ctx = await setup();
+	const { live, owner, git } = ctx;
+	const admin = join(live.commonDir, 'worktrees/topic');
+	const proof = join(live.commonDir, 'presentation-hub-creating/topic');
+	crashAfter(ctx, '실험 등록', { op: 'try', name: 'topic' });
+	const head = await git('rev-parse', 'topic');
+	if (loss === '없음') await unlink(proof);
+	else await writeFile(proof, (await readFile(proof, 'utf8')).replaceAll('topic', 'other'));
+	await blocked(ctx, 'topic');
+	expect(await inWriteQueue(() => owner.take(live, 'topic'))).toMatchObject({ message: expect.stringContaining('옮긴 뒤') });
+	expect(existsSync(join(admin, 'presentation-hub-writer'))).toBe(false);
+	expect(await git('rev-parse', 'topic')).toBe(head);
+	expect(accepted(await inWriteQueue(() => owner.take(live, 'fresh'))).owner).toBe('files');
+});
+
+it('첫 준비가 끊긴 뒤 라이브의 훅이 사라졌으면 표시를 달지 않고 훅을 되돌린 뒤에만 잇는다', async () => {
+	const ctx = await setup();
+	const { live, owner } = ctx;
+	const hook = join(live.commonDir, 'hooks/pre-commit');
+	crashAfter(ctx, '실험 등록', { op: 'try', name: 'topic' });
+	await rename(hook, hook + '.saved');
+	await blocked(ctx, 'topic');
+	expect(existsSync(join(live.commonDir, 'worktrees/topic/presentation-hub-writer'))).toBe(false);
+	expect(existsSync(hook)).toBe(false);
+	await rename(hook + '.saved', hook);
+	expect(accepted(await inWriteQueue(() => owner.take(live, 'topic'))).owner).toBe('files');
 });

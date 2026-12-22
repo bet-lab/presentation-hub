@@ -99,8 +99,10 @@ export async function inspect(site: Checkout): Promise<WriteInspection> {
 	if (!await stillCurrent(site, head, record) || pendingRestore(site)) return { ...report(head, 'conflict'), changes: [] };
 	const paths = disk.different.map((path) => path.text);
 	if (!index) return { ...report(head, 'external', paths), changes: [], issue: 'unmerged' };
-	if (paths.length && difference(tree, index).length) {
-		return { ...report(head, 'external', paths), changes: [], issue: 'staged' };
+	const staged = difference(tree, index);
+	// 디스크가 깨끗해도 인덱스에만 있는 원문은 사용자의 것이다. 인덱스가 아예 없을 때만 복구에서 다시 만든다.
+	if (staged.length && (paths.length || lstatSync(join(site.gitDir, 'index'), { throwIfNoEntry: false }))) {
+		return { ...report(head, 'external', paths.length ? paths : staged), changes: [], issue: 'staged' };
 	}
 	return { ...report(head, paths.length ? 'external' : null, paths), changes: disk.changes };
 }
@@ -241,8 +243,8 @@ export async function recover(site: Checkout, progress?: WriteProgress, expected
 		reclaimIndexLock(site);
 	}
 	if (action instanceof CheckIndex) {
-		// 작업 파일이 우연히 HEAD와 같아도 충돌 단계나 낯선 인덱스 항목을 정리하지 않는다.
-		if (!index && snapshot) return report(head, 'external');
+		// 작업 파일이 HEAD와 같아도 남아 있는 인덱스의 다른 항목은 누가 넣었는지 알 수 없다. 없을 때만 만든다.
+		if (!cleanIndex && snapshot) return report(head, 'external', index ? difference(tree, index) : []);
 		if (!cleanIndex && !await alignIndex(site, head, tree, other, record, snapshot, progress)) return report(head, 'conflict');
 		return report(head, null);
 	}

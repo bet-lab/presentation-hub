@@ -37,6 +37,9 @@ it('미해결 상태를 지우거나 확정한 이름과 다른 파일을 바꿀
 	expect(decode({ ...item, ref: 'refs/heads/main' })).toBeNull();
 	expect(decode({ ...item, step: { commit: '3'.repeat(40) } })).toBeNull();
 	expect(decode({ ...item, step: { abort: [] } })).toBeNull();
+	expect(decode({ ...item, step: { abort: [], left: ['other'] } })).toBeNull();
+	expect(decode({ ...item, step: { abort: [{ path: 'doc', entry: null }], left: ['doc'] } })).toBeNull();
+	expect(decode({ ...item, step: { abort: [], left: ['doc'] } })).not.toBeNull();
 	expect(decode({ ...item, items: [...item.items, ...item.items] })).toBeNull();
 	expect(decode({ ...item, items: [{ ...item.items[0], resolved: [{ path: 'other', entry: null }] }] })).toBeNull();
 	expect(decode({ ...item, step: 'unknown' })).toBeNull();
