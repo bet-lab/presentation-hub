@@ -42,6 +42,10 @@ async function advance(frame: Frame, ms: number) {
 // 두 면을 그리드의 같은 칸에 놓는다. 절대 위치인 다른 형제는 칸을 차지하지 않는다.
 const grid = '.wrap { display:grid } .wrap > [data-anchor] { position:relative !important; grid-area:1/1 }';
 const cell = 'position:static;grid-area:1/1;';
+// 첫 칸이 비고 제목은 둘째 칸에 있다. 두 칸을 제목의 왼쪽으로 옮겨 놓아 제목의 화면 자리는 그대로다.
+const columns = '.wrap { display:grid; grid-template-columns:240px 200px; left:-120px !important; width:440px !important } ' +
+	'.wrap > [data-anchor] { position:relative !important; grid-area:1/2 }';
+const second = 'grid-area:1/2/2/3;z-index:2;';
 // 제목의 바로 오른쪽에 붙은 200×90 상자다.
 const beside = 'inset:auto;left:200px;top:0;width:200px;height:90px;';
 
@@ -64,6 +68,9 @@ const cases: readonly (readonly [name: string, selector: string, rules: string, 
 	['그리드에서 위층에 놓은 칸', '.wrap::after', cell + 'z-index:2', 200, grid],
 	['그리드에서 층을 지정하지 않은 칸', '.wrap::after', cell + 'z-index:auto', 0, grid],
 	['그리드에서 아래층에 놓은 칸', '.wrap::after', cell + 'z-index:-1', 0, grid],
+	['그리드의 둘째 칸에 절대 위치로 놓은 면', '.wrap::after', second, 200, columns],
+	['둘째 칸에서 절반만 덮은 면', '.wrap::after', second + 'inset:0 auto auto 0;width:100px;height:90px', 100, columns],
+	['오른쪽에서 왼쪽으로 쓰는 글에서 양쪽 값을 준 면', '.beside::after', 'position:relative;inset:auto;left:200px;right:200px;display:block;width:200px;height:90px', 200, '.beside { direction:rtl }'],
 	['상대 위치로 끌어온 면', '.beside::after', 'position:relative;inset:auto;left:-200px;display:block;width:200px;height:90px', 200],
 	['오른쪽을 기준으로 끌어온 면', '.beside::after', 'position:relative;inset:auto;right:100px;display:block;width:200px;height:90px', 100],
 	['상대 위치로 밀어낸 면', '.beside::after', 'position:relative;inset:auto;left:20px;display:block;width:200px;height:90px', 0],

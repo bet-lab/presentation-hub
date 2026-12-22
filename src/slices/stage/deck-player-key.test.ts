@@ -1,9 +1,10 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import type { Motion, Motions } from './animations.client.ts';
 import {
 	FLOW,
 	GEN,
 	abs,
+	cleanup,
 	deckMessage,
 	deferred,
 	fakeMotions,
@@ -282,7 +283,9 @@ describe('같은 구간 안의 이동과 CSS 움직임', () => {
 		expect(themeRoot(h.root).textContent).toBe('b:둘');
 	});
 
-	it('update 가 던지거나 거절하면 stop-failed 로 답하고 장면을 거둔다. 덱은 남아 다음 key 에 다시 올린다', async () => {
+	it('update 가 던지거나 거절하면 stop-failed 로 답하고 보던 그림을 둔다. 되돌리는 update 도 실패한 장면은 다음 key 에 새로 올린다', async () => {
+		const errors = vi.spyOn(console, 'error').mockImplementation(() => {});
+		cleanup.push(() => errors.mockRestore());
 		let next: () => void | Promise<void> = () => {
 			throw new Error('update 가 던졌다');
 		};
@@ -293,11 +296,11 @@ describe('같은 구간 안의 이동과 CSS 움직임', () => {
 		h.send(key('ArrowLeft'));
 		await flush();
 		expect(h.replies.slice(1)).toEqual([{ type: 'stop-failed', seq: 1, at: 0, message: 'update 가 던졌다' }]);
-		// a 를 거두고 숨겨 띄운 다음 구간 b 만 남는다
-		const onlyB = (): unknown => [...h.root.children].map((stage) => [stage.textContent, stage.hasAttribute('inert')]);
-		expect(onlyB()).toEqual([['b:둘', true]]);
+		// 되돌리는 update 까지 던져도 a 의 그림은 남는다. 이웃 b 는 숨어 있다
+		const shown = (): unknown => [...h.root.children].map((stage) => [stage.textContent, stage.hasAttribute('inert')]).sort();
+		expect(shown()).toEqual([['a:하나', false], ['b:둘', true]]);
 
-		// 거둔 뒤에는 같은 구간이어도 다시 올린다. 다시 올린 장면의 update 가 거절하면 같은 길로 답한다
+		// 되돌리지 못한 장면은 같은 구간이어도 새로 올린다. 새로 올린 장면의 update 가 거절하면 같은 길로 답한다
 		h.send(key('Home'));
 		await flush();
 		next = () => Promise.reject(new Error('update 가 거절했다'));
@@ -311,7 +314,7 @@ describe('같은 구간 안의 이동과 CSS 움직임', () => {
 			{ type: 'stop-failed', seq: 2, at: 0, message: 'update 가 거절했다' }
 		]);
 		expect(mounts).toHaveLength(3);
-		expect(onlyB()).toEqual([['b:둘', true]]);
+		expect(shown()).toEqual([['a:하나', false], ['b:둘', true]]);
 	});
 
 	it('그만둔 update 가 늦게 거절해도 더 새 update 가 쓰는 장면을 거두지 않는다. 답은 마지막 자리의 stop 하나다', async () => {
