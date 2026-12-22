@@ -22,12 +22,13 @@ type ThemeRow = {
 	path: string;
 	bytes: Uint8Array | null;
 };
+type ThemeView = { themes: ThemeRow[]; issues: SourceIssue[]; reasons: JsonValue; usage: JsonValue };
+type UsageInputs = [items?: readonly { id: string; from?: string }[], decks?: readonly { id: string; theme: string }[]];
 export type ThemePorts = {
 	path(id: string): string | null;
 	folder(root: string): Promise<LibraryResult<LibraryFile[]>>;
-	read(
-		files: readonly LibraryFile[], items?: readonly { id: string; from?: string }[], decks?: readonly { id: string; theme: string }[]
-	): { themes: ThemeRow[]; issues: SourceIssue[]; reasons: JsonValue; usage: JsonValue };
+	read(files: readonly LibraryFile[], ...usage: UsageInputs): ThemeView;
+	readAt(root: string, library: LibraryFile[], ...usage: UsageInputs): Promise<ThemeView>;
 	edit(files: readonly LibraryFile[], id: string, patch: Uint8Array): LibraryResult<LibraryFile>;
 };
 export type LibraryPorts = {

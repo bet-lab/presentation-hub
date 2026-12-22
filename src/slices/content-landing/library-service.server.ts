@@ -17,6 +17,7 @@ import type { WriteReport } from './write.wire.ts';
 
 type ReadTarget = { path: string | null | CanvasTarget; themes: boolean };
 type Catalog = { library: LibraryFile[]; themes: LibraryFile[]; decks: LibraryFile[] };
+type Folder = { library: LibraryFile[]; root: string; decks: LibraryFile[] };
 type Opening = { tx: WriteTransaction; writer: WriterCheckout } | null | undefined;
 type Turn = (tx: WriteTransaction, live: WriterCheckout) => Promise<Response>;
 type Service = {
@@ -44,7 +45,7 @@ function rejected(result: Extract<LibraryResult<unknown>, { ok: false }>) {
 }
 
 /** 항목·묶음·테마의 쓰인 곳은 목록에만 싣고 개별 파일은 태그에 대응하는 원문만 보낸다. */
-function present(ports: LibraryPorts, files: Catalog, target: ReadTarget, writable: boolean) {
+async function present(ports: LibraryPorts, files: Catalog | Folder, target: ReadTarget, writable: boolean) {
 	const { path } = target;
 	const catalog = ports.read(files.library);
 	if (!catalog.ok && !target.themes) return rejected(catalog);
@@ -60,12 +61,18 @@ function present(ports: LibraryPorts, files: Catalog, target: ReadTarget, writab
 	}
 
 	const decks = deckThemes(files.decks, ports.themes);
-	const result = ports.themes.read([...files.library, ...files.themes], data?.items, decks);
+	const result = 'root' in files
+		? await ports.themes.readAt(files.root, files.library, data?.items, decks)
+		: ports.themes.read([...files.library, ...files.themes], data?.items, decks);
 	const { issues, usage, reasons } = result;
 	if (path) {
 		const row = result.themes.find((theme) => theme.path === path);
 		if (row) return serveTheme(row);
-		return issues.some((issue) => issue.file === path) ? rejected({ ok: false, issues }) : missing();
+		// 폴더나 파일이 링크라서 읽지 못한 테마도 진단한다. 다른 id의 오류는 무관하다.
+		const folder = path.slice(0, path.lastIndexOf('/'));
+		const broken = issues.some(({ file }) => file === path ||
+			('root' in files && (file === folder || file.startsWith(folder + '/'))));
+		return broken ? rejected({ ok: false, issues }) : missing();
 	}
 	const themes = result.themes.map(({ meta }) => meta);
 	const body = target.themes
@@ -77,10 +84,8 @@ function present(ports: LibraryPorts, files: Catalog, target: ReadTarget, writab
 async function fromFolder(ports: LibraryPorts, root: string, target: ReadTarget) {
 	const files = await ports.folder(root);
 	if (!files.ok) return rejected(files);
-	const themes = target.themes || !target.path ? await ports.themes.folder(root) : null;
-	if (themes && !themes.ok) return rejected(themes);
 	const decks = target.path ? [] : await deckFiles(root);
-	return present(ports, { library: files.value, themes: themes?.value ?? [], decks }, target, false);
+	return present(ports, { library: files.value, root, decks }, target, false);
 }
 
 async function committed(writer: WriterCheckout, head: string, target: ReadTarget): Promise<Catalog> {
