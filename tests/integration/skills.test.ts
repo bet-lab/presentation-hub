@@ -85,8 +85,8 @@ describe('스킬의 글과 예제', () => {
 		const text = await readFile(join(SKILLS, 'authoring-decks', 'SKILL.md'), 'utf8');
 		const decks = [...text.matchAll(/```json\n([\s\S]*?)```/g)].map((m) => m[1] ?? '').filter((b) => b.includes('"segments"'));
 		expect(decks.length).toBe(1);
-		// 「예제 덱」의 표: 정지 자리마다 진행도와 기준 시각(초)
-		const table = /\| 정지 자리 \| 구간 \| 진행도 \| 기준 시각\(초\) \|\n\| [-| ]+\|\n((?:\|.*\|\n)+)/.exec(text)?.[1] ?? '';
+		// 예제 표에서 정지 자리별 진행도와 기준 시각(초)을 읽는다
+		const table = /\| Stop \| Segment \| Progress \| Reference time \(s\) \|\n\| [-| ]+\|\n((?:\|.*\|\n)+)/.exec(text)?.[1] ?? '';
 		const rows = table
 			.trim()
 			.split('\n')
@@ -177,8 +177,8 @@ describe('스킬의 글과 예제', () => {
 			await mkdir(scene, { recursive: true });
 			await cp(join(HUB, 'tests/fixtures/content/tsconfig.json'), join(root, 'tsconfig.json'));
 			await linkContent(root);
-			const text = await readFile(join(root, '.agents/skills/presentation-hub-authoring-scenes/SKILL.md'), 'utf8');
-			const anchor = text.split('\n## 모핑 앵커\n')[1]?.split('\n## ')[0];
+			const text = await readFile(join(root, '.agents/skills/presentation-hub-authoring-scenes/references/rendering.md'), 'utf8');
+			const anchor = text.split('\n## Morph anchors\n')[1]?.split('\n## ')[0];
 			const example = anchor?.match(/```ts\n([\s\S]*?)\n```/)?.[1];
 			if (!example?.includes('SceneAnchor')) throw new Error('모핑 앵커의 타입 가져오기 예가 없다');
 			await writeFile(join(scene, 'mount.ts'), example + '\n');

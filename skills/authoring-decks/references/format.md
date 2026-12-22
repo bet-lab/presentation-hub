@@ -1,0 +1,90 @@
+# Deck format and diagnostics
+
+## Write keys in this order
+
+A question mark here marks an optional key. Omit it from the JSON name. Keep only the listed keys. Preserve unfamiliar transitions when editing an existing file.
+
+**Deck**
+
+| Key | Value |
+| --- | --- |
+| `v` | `1`, the only current file version |
+| `id` | Folder name, such as `year-review` or `talk-2` |
+| `title` | Nonblank string |
+| `canvas` | `{ "w": 1280, "h": 720 }` or `{ "w": 1280, "h": 800 }` |
+| `theme` | `default` or a theme folder ID. Use lowercase alphanumeric groups joined by hyphens and at most one `--` variant suffix, as in `brand--dark`. Opening checks syntax only. Inspect the rendered result for fallback to `default`. |
+| `derivedFrom`? | Original deck ID when cloning a deck |
+| `pageFrame`? | Boolean, off by default |
+| `segments` | Array in presentation order. An empty array is valid but cannot play. |
+
+**Segment**
+
+| Key | Value |
+| --- | --- |
+| `id` | Nonempty string unique within this deck |
+| `scene` | Built-in ID or content scene folder name |
+| `sceneVersion` | Positive integer matching the declaration used to create these props |
+| `seed` | Integer from 0 through 4294967295. Preserve it across copies and splits. |
+| `props` | Object with exactly the declared fields |
+| `range`? | `[start, end]` with `0 ≤ start ≤ end ≤ 1`. Defaults to `[0, 1]`. |
+| `beats` | Ordered array, possibly empty |
+| `enter`? | Transition into this segment. Defaults to a cut. |
+| `part`? | Nonempty name shared by pieces of one scene |
+| `notes`? | Presenter text for all stops in the segment. Blank text counts as absent. |
+| `source`? | Nonblank citation. Omit when unused. |
+| `pageFrame`? | Only `false` is valid here. It hides both overlays on this segment. |
+
+**Beat**
+
+Write `at`, then optional `dur`, `ease`, `auto` and `notes`. Each `at` must exceed the range start and every preceding beat, and stay at or below the range end. The arrival already covers the start. Set `dur` for travel to this beat and `auto` for the wait after arrival before advancing. Omit `auto` to wait for input. Beat notes appear above segment notes at this stop only.
+
+Use milliseconds from 0 through 9007199254740991 for durations and waits. Beat travel defaults to the scene's `beatDur`, then 800 ms, including for a missing scene. Beats and transitions accept CSS curves `linear`, `ease`, `ease-in`, `ease-out` and `ease-in-out`. An omitted or unrecognized name uses `ease-in-out`.
+
+## Choose and populate a scene
+
+Read `scenes/<id>/scene.ts` for a custom scene. Supply strings for `text`, original `media:<64 lowercase hex digits>` references for `media`, finite numbers within declared bounds for `number`, theme color names such as `--color-accent` for `color`, an exact option for `select`, and arrays of the declared item type for `list`.
+
+The eight built-ins use version 1. Fields below are strings unless marked otherwise.
+
+| Scene | Required props | Layout |
+| --- | --- | --- |
+| `title` | `title` | Cover, closing or single statement |
+| `section` | `index` (e.g. `"01"`), `title`, `subtitle` | Divider on `--color-surface` |
+| `two-column` | `title`, `points` (array of strings), `image` (image media), `caption` | Points beside an image |
+| `big-number` | `value`, `unit`, `description` | Keep the unwrapped value short |
+| `chart` | `title`, `form` (`bar` or `line`), `categories` and `series` (strings in arrays), `values` (rows of numbers) | Put units in the title |
+| `full-image` | `image` (image media), `caption` | Image to top and sides, caption above the default frame |
+| `pan-board` | `title`, `steps` (array of strings), `clip` (video media), `caption` | Continuous, splittable, beats at 0.2, 0.4, 0.6, 0.8 and 1 |
+| `placeholder` | `name`, `note` | Reserve a scene still in development |
+
+For a chart, use one row per series in category order. Two series over three categories need a matrix like `[[2, 4, 6], [3, 5, 7]]`. Missing cells in short rows stay blank. Empty `series` hides the legend. Bars include zero, lines follow the data extent, ticks use 1, 2 or 5 times powers of ten, and six theme colors cycle.
+
+## Choose the transition and timeline
+
+Write `kind` followed by optional `dur`, `ease` and `params` (an object). A `cut` accepts only `kind` and takes 0 ms. Other transitions default to 500 ms.
+
+- `fade` spends the first half fading out and the second fading in. `crossfade` fades the incoming scene in over the previous one.
+- `push`, `zoom` and `morph` currently crossfade, even with matching anchors. Unknown kinds also crossfade. Keep their existing fields for compatibility.
+- For `continue`, split into contiguous ranges with the same `part`, scene, seed, props and source. Give each piece its own ID. Set `"enter": { "kind": "continue" }` on the later piece. The scene must declare `continuable: true`. End the first piece with an actual stop at the next start. With no beats the last stop is the range **start**.
+- The hub checks the continuable flag first for known scenes, then considers only the nearest earlier segment with that part. A missing part, missing match, wrong scene or mismatched stop produces a timeline warning and a crossfade. A different seed can silently cause a crossfade even when pairing succeeds. Keep props and citations synchronized by hand.
+
+A successful continuation fades away the intervening slide to reveal the earlier reference frame. Each arrival still counts as a stop. Reference time in seconds is the sum of beat travel times so far for this part divided by 1000. Without a part, count only this segment. Arrivals, transitions, waits and unrelated slides contribute zero. A seek restores that time. During forward playback and dwell, ambient motion follows elapsed time. Only progress-driven content must match after a seek.
+
+## Check the footer
+
+The player overlays the frame. Keep scene content above `--layout-margin-bottom`. The theme sets `align`, `bottom`, `font-size` and `color` under `--layout-page-number-` and `--layout-source-`. The default puts the number at lower right and citation at lower left. Shorten long citations that wrap upward. Inspect edge-to-edge content and disable the frame locally if needed. Each split gets its own number. Without a deck frame, citations remain in the file and stay hidden.
+
+## Resolve catalog diagnostics
+
+Use the reported JSON pointer. For example, `/segments/1/beats/0` means the first beat in the second segment. A rejection leaves the file intact and other decks available.
+
+| Rule | Repair |
+| --- | --- |
+| `invalid-deck-id`, `deck-not-found`, `deck-unreadable` | Check the folder name, file location, file type and read permissions. |
+| `deck-shape` | Fix JSON, key spelling, ID, types and limits. The reader reports only the first unknown key per object. Reopen after each fix. Numbers must be finite doubles. Limit each prop or transition parameter value to 64 nested arrays or objects. |
+| `deck-version-newer` | Open with a compatible hub. Reading does not rewrite the file. |
+| `beat-order`, `beat-out-of-range`, `beat-at-range-start` | Sort, remove duplicates and keep beats strictly after arrival within the range. |
+| `duplicate-segment-id` | Rename the later duplicate. |
+| `prop-field` | Supply all and only the declared fields. Check types, bounds and the indicated list item. |
+
+Two warnings allow opening but skip prop checks. For `unknown-scene` restore the scene or correct its ID. For `scene-version-newer` install a compatible scene. The player shows an error in that segment alone. Matching versions get strict prop checks. Older props pass through the scene's migration once on a copy at mount. A failed migration affects only that segment. Update the saved props and version together before baking.

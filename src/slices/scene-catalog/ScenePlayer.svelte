@@ -8,11 +8,12 @@
 	import { framePlayer, playerDocumentOf, type PlayerDocumentJson } from './player-frame.wire.ts';
 	import { startPreview, type Preview, type PreviewState, type PreviewStatus } from './preview.client.ts';
 
-	let { generation, scene, label, progress, direct = $bindable(), status = $bindable() }: {
+	let { generation, scene, label, progress, onPreview, direct = $bindable(), status = $bindable() }: {
 		generation: NonNullable<SceneScreenJson['generation']>;
 		scene: ScreenSceneJson;
 		label: string;
 		progress: number;
+		onPreview: () => void;
 		direct: string | null;
 		status: PreviewStatus;
 	} = $props();
@@ -138,7 +139,10 @@
 				direct = null;
 				restore = request;
 			}
-			if (!answer.pending) void restoreFocus();
+			if (!answer.pending) {
+				onPreview();
+				void restoreFocus();
+			}
 		});
 		preview = connection;
 		return connection.close;

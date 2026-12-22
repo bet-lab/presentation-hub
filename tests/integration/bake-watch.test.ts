@@ -1,7 +1,9 @@
 import { mkdirSync, renameSync, statSync, symlinkSync, unlinkSync, utimesSync, watch, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
+import { setTimeout as delay } from 'node:timers/promises';
 import { describe, expect, it, onTestFinished, vi } from 'vitest';
 import { watchBakeInputs, type BakeChangeJson } from '../../src/slices/stage-build/bake-watch.server.ts';
+import { mediaStamp } from '../../src/slices/stage-build/live-input.server.ts';
 import { DEFAULT_WATCH_MODE, type WatchMode } from '../../src/slices/stage-build/tree-watch.server.ts';
 import { tempDir } from '../helpers/build.ts';
 
@@ -57,6 +59,83 @@ async function fixture(watchMode: WatchMode, existing: string[] = [], prepare?: 
 }
 
 describe.each(['native', 'poll'] as const)('자동 굽기 %s 감시', (mode) => {
+	it('뿌리 링크 뒤의 ..를 먼저 접으면 다른 폴더가 있어도 실제 덱·메타·관계와 세 매체 폴더를 감시한다', async () => {
+		const roots = ['decks', 'media/meta', 'media/derived', ...HOMES];
+		const files = ['demo/deck.json', FILE + '.json', RELATION.slice('media/derived/'.length), ...HOMES.map(() => FILE)];
+		const paths = files.map((file, i) => `archive/data${i}/${file}`);
+		const { put, changes, observe, errors } = await fixture(mode, paths, (at) => {
+			mkdirSync(at('archive/parts'));
+			symlinkSync(at('archive/parts'), at('components'), 'dir');
+			roots.forEach((root, i) => {
+				mkdirSync(dirname(at(root)), { recursive: true });
+				mkdirSync(at('data' + i));
+				symlinkSync(at('components') + '/../data' + i, at(root), 'dir');
+			});
+		});
+		// 재귀 감시를 설치한 직후의 전체 대조를 지난 뒤 일반 파일에 쓴다.
+		await delay(600);
+		for (const [i, file] of paths.entries()) {
+			const change = i === 0 ? DECK : MEDIA;
+			await observe(() => put(file, 'second'), change);
+			expect(changes).toEqual([change]);
+		}
+		expect(errors).toEqual([]);
+	});
+
+	it.each(['폴더', '파일'])('%s 링크가 같은 파일을 뿌리 밖에서 읽게 되면 그 해시만 거두고 복구도 알린다', async (kind) => {
+		const home = HOMES[1];
+		const source = kind === '폴더' ? 'ab' : 'source';
+		const target = `${home}/${source}`;
+		const sibling = 'ab' + '0'.repeat(62);
+		const { path, observe, changes, errors } = await fixture(mode, [
+			`${target}/${HASH}`, `${home}/kept`, `${home}/ac/${OTHER}`
+		], (at) => {
+			mkdirSync(at(home + '/ab'), { recursive: true });
+			if (kind === '파일') symlinkSync(at(target + '/' + HASH), at(home + '/' + FILE));
+			// 같은 두 글자 폴더를 거쳐도 최종 파일이 안에 남으면 이 매체는 계속 쓸 수 있다.
+			symlinkSync(at(home + '/kept'), at(home + '/ab/' + sibling));
+		});
+		const stamp = (hash: string) => mediaStamp(path('.'), [path(home)], [hash]);
+		const before = stamp(HASH);
+		const kept = stamp(sibling);
+		const ino = statSync(path(home + '/' + FILE)).ino;
+		await delay(600);
+		await observe(() => {
+			renameSync(path(target), path('outside'));
+			symlinkSync(path('outside'), path(target), 'dir');
+		}, MEDIA);
+		expect(changes).toEqual([MEDIA]);
+		expect(statSync(path(home + '/' + FILE)).ino).toBe(ino);
+		expect(stamp(HASH)).not.toBe(before);
+		expect(stamp(sibling)).toBe(kept);
+		await observe(() => {
+			unlinkSync(path(target));
+			renameSync(path('outside'), path(target));
+		}, MEDIA);
+		expect(changes).toEqual([MEDIA]);
+		expect(stamp(HASH)).toBe(before);
+		expect(errors).toEqual([]);
+	});
+
+	it('대문자로 저장된 매체도 소문자 해시 경로로 읽히는 기기에서만 알린다', async () => {
+		const files = [`media/objects/${FILE.toUpperCase()}`, `media/meta/${FILE.toUpperCase()}.JSON`,
+			RELATION.replace(HASH, HASH.toUpperCase())];
+		const { put, observe, path, changes, errors } = await fixture(mode, files);
+		await delay(600);
+		for (const file of files) {
+			const readable = statSync(path(file.toLowerCase()), { throwIfNoEntry: false });
+			if (readable) {
+				await observe(() => put(file, 'changed'), MEDIA);
+				expect(changes).toEqual([MEDIA]);
+			} else {
+				put(file, 'unrelated');
+				await delay(500);
+				expect(changes).toEqual([]);
+			}
+		}
+		expect(errors).toEqual([]);
+	});
+
 	it('처음에 없는 덱의 생성, 연속 교체, 제자리 저장, 이름 변경 양쪽, 삭제와 복구를 알린다', async () => {
 		const { path, put, observe, errors } = await fixture(mode);
 		const deck = 'decks/demo/deck.json';
@@ -228,6 +307,45 @@ it('감시를 거는 중 첫 알림이 누락돼도 첫 저장을 찾는다', as
 	const { observe, put } = await fixture('native', ['decks/demo/deck.json']);
 	lastWatch().removeAllListeners('change');
 	await observe(() => put('decks/demo/deck.json', 'first save'), DECK);
+});
+
+it('같은 매체 뿌리를 옮겨 연결하면 새 경로에 감시를 걸고 알림이 빠진 첫 저장도 찾는다', async () => {
+	vi.useFakeTimers();
+	onTestFinished(() => { vi.useRealTimers(); });
+	const home = HOMES[1];
+	const { path, put, changes } = await fixture('native', [home + '/' + FILE]);
+	const previous = lastWatch();
+	vi.advanceTimersByTime(500);
+	renameSync(path(home), path('moved'));
+	symlinkSync(path('moved'), path(home), 'dir');
+	vi.advanceTimersByTime(250);
+	const handle = lastWatch();
+	expect(handle).not.toBe(previous);
+	expect(changes).toEqual([]);
+	// 운영체제 알림이 들어올 틈 없이 감시의 눈금만 앞당긴다.
+	put('moved/' + FILE, 'first save');
+	vi.advanceTimersByTime(250);
+	expect(changes).toEqual([MEDIA]);
+	if (DEFAULT_WATCH_MODE === 'native') {
+		put('moved/' + FILE, 'after');
+		vi.advanceTimersByTime(750);
+		expect(changes).toEqual([MEDIA]);
+		handle.emit('change', 'change', FILE);
+		expect(changes).toEqual([MEDIA, MEDIA]);
+	}
+});
+
+it.each(['ENOENT', 'ENOTDIR'])('감시를 거는 틈에 매체 경로가 사라져도 다음 눈금에 다시 건다 (%s)', async (code) => {
+	vi.useFakeTimers();
+	onTestFinished(() => { vi.useRealTimers(); });
+	vi.mocked(watch).mockImplementationOnce(() => { throw Object.assign(new Error('경로 교체 중'), { code }); });
+	const file = HOMES[1] + '/' + FILE;
+	const { changes, errors, put } = await fixture('native', [file]);
+	put(file, 'during replacement');
+	vi.advanceTimersByTime(250);
+	expect(lastWatch()).toBeDefined();
+	expect(changes).toEqual([MEDIA]);
+	expect(errors).toEqual([]);
 });
 
 it('이름 없는 알림과 운영체제 오류는 대조를 청하고 감시가 끊긴 뒤에도 다시 저장하면 알린다', async () => {

@@ -8,10 +8,11 @@
 	import ScenePlayer from './ScenePlayer.svelte';
 	import SceneProgress from './SceneProgress.svelte';
 
-	let { generation, current, choose }: {
+	let { generation, current, choose, onPreview }: {
 		generation: NonNullable<SceneScreenJson['generation']>;
 		current: ScreenSceneJson;
 		choose: (id: string) => void;
+		onPreview: () => void;
 	} = $props();
 
 	let solo = $state(false);
@@ -26,6 +27,11 @@
 	const comparison = $derived(previewScenes(generation.scenes, current, solo));
 	const original = $derived(generation.scenes.find((item) => item.id === current.variantOf));
 	let heading = $state<HTMLElement | null>(null);
+
+	// 미리보기 입력이 없으면 무대를 올리지 않으므로 기다릴 응답도 없다.
+	$effect(() => {
+		if (!comparison.first || comparison.first.previewError !== null) onPreview();
+	});
 
 	let previous = untrack(() => current.id);
 	$effect.pre(() => {
@@ -87,11 +93,11 @@
 			{/if}
 			<div class={comparison.second ? 'grid grid-cols-2 gap-field md:gap-pane' : 'mx-auto w-full max-w-5xl'}>
 				<ScenePlayer
-					{generation} scene={first} {progress} bind:direct bind:status={firstStatus}
+					{generation} scene={first} {progress} {onPreview} bind:direct bind:status={firstStatus}
 					label={solo ? '변형' : current.variantOf ? '원본' : '장면'}
 				/>
 				{#if comparison.second}
-					<ScenePlayer {generation} scene={comparison.second} {progress} bind:direct bind:status={secondStatus} label="변형" />
+					<ScenePlayer {generation} scene={comparison.second} {progress} {onPreview} bind:direct bind:status={secondStatus} label="변형" />
 				{/if}
 			</div>
 		{/if}
