@@ -66,7 +66,7 @@ const key = (code: string) => ({ type: 'key', code, shiftKey: false });
 // ---------- 가짜 ----------
 
 type Input = { progress: number; time: number; props: Readonly<Record<string, unknown>>; phase: string; seed: number };
-type Log = { mounts: { label: string; input: Input }[]; updates: { label: string; input: Input }[]; destroys: string[] };
+type Log = { mounts: { label: string; input: Input }[]; updates: { label: string; input: Input }[]; destroys: string[]; live: number[] };
 
 /** props.title 을 <p> 로 그리고 mount·update·destroy 를 적는다. ready 가 주면 그 장면의 n 번째 mount 의 준비 약속이다 */
 const fakeScene = (label: string, log: Log, ready: (label: string, nth: number) => Promise<void> | undefined) => ({
@@ -74,6 +74,7 @@ const fakeScene = (label: string, log: Log, ready: (label: string, nth: number) 
 	configureMedia: () => {},
 	mount: (target: HTMLElement, input: Input) => {
 		log.mounts.push({ label, input });
+		log.live.push(log.mounts.length - log.destroys.length);
 		const p = target.ownerDocument.createElement('p');
 		p.textContent = `${label}:${String(input.props.title)}`;
 		target.append(p);
@@ -84,6 +85,7 @@ const fakeScene = (label: string, log: Log, ready: (label: string, nth: number) 
 			},
 			destroy: () => {
 				log.destroys.push(label);
+				log.live.push(log.mounts.length - log.destroys.length);
 				p.remove();
 			}
 		};
@@ -206,7 +208,7 @@ function start(o: StartOptions = {}): Harness {
 	};
 	const root = document.createElement('div');
 	document.body.append(root);
-	const log: Log = { mounts: [], updates: [], destroys: [] };
+	const log: Log = { mounts: [], updates: [], destroys: [], live: [] };
 	const ready = o.ready ?? (() => undefined);
 	const chunks = new Map(['a', 'b', 'c', 'd'].map((id) => [abs(`${GEN}/scenes/${id}.js`), { id, scene: fakeScene(id, log, ready) }]));
 	const progressCalls: Harness['progressCalls'] = [];
@@ -354,6 +356,70 @@ const deepFreeze = <T>(value: T): T => {
 // ---------- 시험 ----------
 
 describe('구간 셋', () => {
+	it.each(['성공', '거절', '이전', '시간 초과'])('문서 밖의 첫 무대도 세어 세 장면까지만 올린다. 도착 준비 %s', async (outcome) => {
+		const middle = deferred<void>();
+		const arrival = deferred<void>();
+		const neighbor = deferred<void>();
+		const h = start({
+			timeline: { ...FOUR, stops: FOUR.stops.filter((_, i) => i !== 2) },
+			chunk: (id, real) => id === 'b' ? middle.promise.then(() => real) : undefined,
+			ready: (id, nth) => {
+				if (id === 'c' && nth === 1) return arrival.promise;
+				if (id === 'b' && nth === 1) return neighbor.promise;
+			}
+		});
+		h.send(deckMessage(1, 0));
+		await flush();
+		const first = h.root.querySelector('.ph-stage');
+		h.send(key('ArrowRight'));
+		h.send(key('ArrowRight'));
+		await flush();
+		expect(visibleText(h.root)).toEqual(['c:구간2']);
+		expect(h.mounts.map((m) => m.label)).toEqual(['a', 'c', 'd']);
+		middle.resolve();
+		await flush();
+		expect(h.live).toEqual([1, 2, 3]);
+		expect(h.replies).toEqual([]);
+		if (outcome === '이전') h.send(key('ArrowLeft'));
+		if (outcome === '시간 초과') h.elapse();
+		if (outcome === '성공') arrival.resolve();
+		else if (outcome === '거절') arrival.reject(new Error('도착 준비 거절'));
+		await flush();
+		if (outcome === '거절') {
+			expect(h.root.querySelector('.ph-stage:not([inert])')).toBe(first);
+			expect(visibleText(h.root)).toEqual(['a:구간0']);
+			expect(h.replies).toEqual([expect.objectContaining({ type: 'stop-failed', at: 2, message: '도착 준비 거절' })]);
+		} else {
+			expect(h.live.slice(0, 5)).toEqual([1, 2, 3, 2, 3]);
+			expect(h.mounts.map((m) => m.label)).toContain('b');
+			expect(h.destroys.filter((label) => label === 'a')).toHaveLength(1);
+			if (outcome === '시간 초과') expect(h.replies).toEqual([expect.objectContaining({ type: 'stop-failed', at: 2 })]);
+			else expect(h.replies).toEqual([]);
+		}
+		if (outcome === '성공') {
+			neighbor.resolve();
+			await flush();
+			expect(h.replies).toEqual([{ type: 'stop', seq: 1, at: 2 }]);
+			expect(visibleText(h.root)).toEqual(['c:구간2']);
+		}
+		if (outcome !== '이전') h.send(key('ArrowLeft'));
+		arrival.resolve();
+		neighbor.resolve();
+		await flush();
+		expect(visibleText(h.root)).toEqual(['b:구간1']);
+		expect(h.replies.at(-1)).toEqual({ type: 'stop', seq: 1, at: 1 });
+		h.send(key('ArrowRight'));
+		await flush();
+		expect(visibleText(h.root)).toEqual(['c:구간2']);
+		expect(h.replies.at(-1)).toEqual({ type: 'stop', seq: 1, at: 2 });
+		h.send(key('Home'));
+		await flush();
+		expect(visibleText(h.root)).toEqual(['a:구간0']);
+		expect(Math.max(...h.live)).toBe(3);
+		expect(h.live.at(-1)).toBe(2);
+		expect(h.timers()).toEqual([]);
+	});
+
 	it('숨긴 구간은 초점·재생을 막고, 같은 영상이 드러났을 때만 재생을 허용한다', async () => {
 		const h = start();
 		h.send(deckMessage(1, 0));
@@ -396,6 +462,7 @@ describe('구간 셋', () => {
 		await flush();
 		expect(h.replies.at(-1)).toEqual({ type: 'stop', seq: 1, at: 0 });
 		expect(h.destroys).toEqual(['c', 'd']);
+		expect(Math.max(...h.live)).toBe(3);
 		expect(h.mounts.map((m) => m.label)).toEqual(['c', 'b', 'd', 'a']);
 		expect(stages(h.root)).toHaveLength(2);
 		expect(visibleText(h.root)).toEqual(['a:구간0']);
