@@ -6,7 +6,7 @@ import { createRequestClient, type RequestState } from '../../src/slices/request
 import { fixture, original, path } from './deck-save-fixture.ts';
 import { cli } from './theme-fixture.ts';
 
-/** Node에서도 브라우저와 같은 이름과 data로 전달한다. HTTP 조각 사이에 프레임이 걸칠 수 있다. */
+/** Node에서도 브라우저와 같은 id·이름·data로 전달한다. HTTP 조각 사이에 프레임이 걸칠 수 있다. */
 async function subscribe(origin: string) {
 	const response = await fetch(origin + '/events', { signal: AbortSignal.timeout(90_000) });
 	const reader = response.body?.pipeThrough(new TextDecoderStream()).getReader();
@@ -21,10 +21,10 @@ async function subscribe(origin: string) {
 			const frames = (buffer + value).split('\n\n');
 			buffer = frames.pop() ?? '';
 			for (const frame of frames) {
-				const event = /^event: (.+)\ndata: (.+)$/.exec(frame);
+				const event = /^id: (.+)\nevent: (.+)\ndata: (.+)$/.exec(frame);
 				if (!event) continue;
-				received.push(event[1]);
-				source.dispatchEvent(new MessageEvent(event[1], { data: event[2] }));
+				received.push(event[2]);
+				source.dispatchEvent(new MessageEvent(event[2], { data: event[3], lastEventId: event[1] }));
 			}
 		}
 	})();
