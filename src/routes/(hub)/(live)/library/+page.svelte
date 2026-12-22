@@ -14,11 +14,7 @@
 	<title>참고 · 발표 허브</title>
 </svelte:head>
 
-<ReferenceRequests workspace={null} query={currentViewSearch()}>
-	{#snippet children(requests)}
-		<Library {requests} api={resolve('/api/library')} eventsUrl={resolve('/events')}
-			generation={summary.current} pending={summary.pending} query={currentViewSearch()} refresh={invalidateAll}
-			readers={{ group, statement, format: formatReference }} GroupView={ReferenceSet} Row={StatementRow}
-			move={(search) => goto(resolve(`/(hub)/(live)/library${search}`), { replace: true, reset: false, shallow: true })} />
-	{/snippet}
-</ReferenceRequests>
+<Library Requests={ReferenceRequests} workspace={null} api={resolve('/api/library')} eventsUrl={resolve('/events')}
+	generation={summary.current} pending={summary.pending} query={currentViewSearch()} refresh={invalidateAll}
+	readers={{ group, statement, format: formatReference }} GroupView={ReferenceSet} Row={StatementRow}
+	move={(search) => goto(resolve(`/(hub)/(live)/library${search}`), { replace: true, reset: false, shallow: true })} />

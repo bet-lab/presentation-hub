@@ -12,11 +12,7 @@
 
 <svelte:head><title>애셋 · {params.name} · 발표 허브</title></svelte:head>
 
-<ReferenceRequests workspace={data.workspace.name} query={currentViewSearch()}>
-	{#snippet children(requests)}
-		<Assets {requests} api={resolve('/api/w/[name]/library', params)} eventsUrl={resolve('/w/[name]/events', params)} search={currentViewSearch()}
-			move={(search) => goto(resolve(`/(hub)/w/[name]/assets${search}`, params), { replace: true, reset: false, shallow: true })}
-			library={resolve('/(hub)/w/[name]/library', params)}
-			decks={resolve('/(hub)/w/[name]/decks', params)} />
-	{/snippet}
-</ReferenceRequests>
+<Assets Requests={ReferenceRequests} workspace={data.workspace.name} api={resolve('/api/w/[name]/library', params)} eventsUrl={resolve('/w/[name]/events', params)} search={currentViewSearch()}
+	move={(search) => goto(resolve(`/(hub)/w/[name]/assets${search}`, params), { replace: true, reset: false, shallow: true })}
+	library={resolve('/(hub)/w/[name]/library', params)}
+	decks={resolve('/(hub)/w/[name]/decks', params)} />

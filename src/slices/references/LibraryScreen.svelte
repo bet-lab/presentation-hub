@@ -1,6 +1,6 @@
 <!-- 타일을 비교하는 동안 묶음과 격자를 유지하고 선택한 항목만 오른쪽에서 읽는다. -->
 <script lang="ts">
-	import { onMount, tick, untrack, type ComponentProps } from 'svelte';
+	import { onMount, tick, untrack, type Snippet, type ComponentProps } from 'svelte';
 	import { SvelteURLSearchParams } from 'svelte/reactivity';
 	import XIcon from '@lucide/svelte/icons/x';
 	import { Button } from '$hub-ui/ui/button/index.ts';
@@ -18,7 +18,9 @@
 	import Judgment from './Judgment.svelte';
 	import SaveNotice from './SaveNotice.svelte';
 
-	let { query: search, move, generation, pending, readers, api, eventsUrl, refresh, requests, GroupView, Row }: ComponentProps<typeof Library> = $props();
+	let { query: search, move, generation, pending, readers, api, eventsUrl, refresh, requests, GroupView, Row }: Omit<ComponentProps<typeof Library>, 'Requests' | 'workspace'> & {
+		requests: Snippet<[{ item: string; piece?: string } | { set: string }, boolean]>;
+	} = $props();
 	const session = untrack(() => librarySession(api, readers));
 	const data = $derived(session.catalog);
 	const query = $derived(new SvelteURLSearchParams(search));

@@ -1,11 +1,20 @@
 <!-- 작업 공간을 떠날 때만 구독과 편집기의 수명을 끝낸다. -->
 <script lang="ts" generics="Book extends Directory">
+	import type { Component, Snippet } from 'svelte';
 	import ThemeCompare from './ThemeCompare.svelte';
 	import type { Directory, PageProps } from './comparison.svelte.ts';
 
-	let props: PageProps<Book> = $props();
+	type Screen = PageProps<Book>;
+	let { Requests, workspace, ...props }: Omit<Screen, 'requests'> & {
+		workspace: string | null;
+		Requests: Component<{ workspace: string | null; query: string; children: Snippet<[Screen['requests']]> }>;
+	} = $props();
 </script>
 
-{#key props.eventsUrl}
-	<ThemeCompare {...props} />
-{/key}
+<Requests {workspace} query={props.query}>
+	{#snippet children(requests)}
+		{#key props.eventsUrl}
+			<ThemeCompare {...props} {requests} />
+		{/key}
+	{/snippet}
+</Requests>
