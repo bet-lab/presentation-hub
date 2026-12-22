@@ -34,6 +34,19 @@ export function mountSceneModule(
 /** 무대를 놓는 창의 크기와 기기 픽셀 비율. 실제 Window 가 그대로 들어간다 */
 export type ViewSource = { readonly innerWidth: number; readonly innerHeight: number; readonly devicePixelRatio: number };
 
+/** 무대와 편집기 덮개가 공유하는 실제 변환이다. 잘린 가장자리의 음수 원점도 그대로 둔다. */
+export function stagePlacement(view: ViewSource, canvas: LogicalCanvas) {
+	const size = ViewSize.parse(view.innerWidth, view.innerHeight);
+	if (size instanceof InvalidViewSize) return null;
+	const raw = PixelRatio.parse(view.devicePixelRatio);
+	const ratio = raw instanceof InvalidPixelRatio ? PixelRatio.one() : raw;
+	const placed = fitCanvas(canvas, size, ratio);
+	return {
+		width: size.width, height: size.height, dpr: ratio.value,
+		s: placed.scale.value, ox: placed.offset.x, oy: placed.offset.y
+	};
+}
+
 export type StageFrame = {
 	/** 장면을 mount 하는 자리. 무대 뿌리의 하나뿐인 자식인 테마 뿌리(.ph-theme)이고 논리 캔버스 px 크기다 */
 	target: HTMLElement;
@@ -91,12 +104,9 @@ export function createStageFrame(
 	let placement = '';
 	let motion = '';
 	const fit = (): void => {
-		const size = ViewSize.parse(view.innerWidth, view.innerHeight);
-		if (size instanceof InvalidViewSize) return;
-		// 비율은 맞출 때마다 읽는다. 창을 다른 화면으로 옮기거나 확대하면 resize 와 함께 바뀐다
-		const ratio = PixelRatio.parse(view.devicePixelRatio);
-		const placed = fitCanvas(canvas, size, ratio instanceof InvalidPixelRatio ? PixelRatio.one() : ratio);
-		placement = `translate(${placed.offset.x}px, ${placed.offset.y}px) scale(${placed.scale.value})`;
+		const placed = stagePlacement(view, canvas);
+		if (!placed) return;
+		placement = `translate(${placed.ox}px, ${placed.oy}px) scale(${placed.s})`;
 		stage.style.transform = placement + motion;
 	};
 	let hidden = false;
