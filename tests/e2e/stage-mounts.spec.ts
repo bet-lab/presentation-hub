@@ -5,7 +5,7 @@ import { copyExampleContent } from '../helpers/build.ts';
 import { deckJson, putDeck } from '../helpers/decks.ts';
 import { startHub, type Hub } from '../helpers/hub.ts';
 
-// 문서에서 떼어 둔 무대도 장면의 destroy 전까지는 살아 있다. DOM 개수와 별도로 매번 실제 장면 수를 적는다.
+// 되돌릴 무대는 이웃을 벗어나도 숨어서 살아 있다. DOM 개수와 별도로 매번 실제 장면 수를 적는다.
 declare global {
 	interface Window {
 		__mounts: {
@@ -132,12 +132,19 @@ for (const reverse of [false, true]) {
 				await page.keyboard.press(key);
 				await page.keyboard.press(key);
 				await expect(page.locator(active)).toHaveText([destination]);
-				await expect(page.locator('.ph-stage[inert] h1')).toHaveText([other]);
+				// 되돌릴 첫 무대도 문서에 남아 다른 숨은 무대처럼 쉰다.
+				await expect(page.locator('.ph-stage[inert] h1')).toHaveText([origin, other]);
 				release.resolve();
 				await expect.poll(() => page.evaluate(() => window.__mounts.loaded)).toContain(middle);
 				expect(await page.evaluate(() => window.__mounts.counts)).toEqual([1, 2, 3]);
-				expect(await page.evaluate(() => window.__mounts.first?.isConnected)).toBe(false);
-				if (outcome === '취소') await move(page, reverse ? 'End' : 'Home', origin);
+				const hidden = page.locator('.ph-stage[inert] h1').first();
+				expect(await hidden.evaluate((node) => [
+					node === window.__mounts.first, node.dataset.phase, node.getAnimations().map((clock) => clock.playState)
+				])).toEqual([true, 'idle', reverse ? ['paused'] : []]);
+				if (outcome === '취소') {
+					await move(page, reverse ? 'End' : 'Home', origin);
+					expect(await page.locator(active).evaluate((node) => node === window.__mounts.first)).toBe(true);
+				}
 				const reply = await settleArrival(page, outcome === '거절' || outcome === '취소');
 				if (outcome === '거절') {
 					expect(reply).toMatch(new RegExp('ready-failed.*지금 구간 ' + destination + '.*도착 준비 거절'));

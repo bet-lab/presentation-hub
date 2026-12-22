@@ -375,7 +375,9 @@ describe('구간 셋', () => {
 		middle.resolve();
 		await flush();
 		expect(h.replies).toEqual([]);
-		if (rapid) expect(first?.isConnected).toBe(false);
+		// 이웃을 벗어나도 문서에 남아 다른 숨은 구간처럼 쉰다
+		expect(first?.isConnected).toBe(true);
+		expect(h.updates.filter((m) => m.label === 'd').at(-1)?.input).toMatchObject({ phase: 'idle', time: 3 });
 		const held = h.held.length;
 		arrival.reject(new Error('이전 도착 거절'));
 		await flush();
@@ -397,7 +399,7 @@ describe('구간 셋', () => {
 		expect(h.timers()).toEqual([]);
 	});
 
-	it.each(['성공', '거절', '이전', '시간 초과', '이웃 거절'])('문서 밖의 첫 무대도 세어 세 장면까지만 올린다. 도착 준비 %s', async (outcome) => {
+	it.each(['성공', '거절', '이전', '시간 초과', '이웃 거절'])('이웃을 벗어난 첫 무대도 세어 세 장면까지만 올린다. 도착 준비 %s', async (outcome) => {
 		const middle = deferred<void>();
 		const arrival = deferred<void>();
 		const neighbor = deferred<void>();
@@ -433,7 +435,8 @@ describe('구간 셋', () => {
 		} else {
 			expect(h.live.slice(0, 5)).toEqual([1, 2, 3, 2, 3]);
 			expect(h.mounts.map((m) => m.label)).toContain('b');
-			expect(h.destroys.filter((label) => label === 'a')).toHaveLength(1);
+			// 이전으로 돌아가면 그 무대가 다시 이웃이다. 거두지 않고 이어 쓴다
+			expect(h.destroys.filter((label) => label === 'a')).toHaveLength(outcome === '이전' ? 0 : 1);
 			if (outcome === '시간 초과') expect(h.replies).toEqual([expect.objectContaining({ type: 'stop-failed', at: 2 })]);
 			else expect(h.replies).toEqual([]);
 		}
@@ -509,7 +512,8 @@ describe('구간 셋', () => {
 		h.send(key('Home'));
 		await flush();
 		expect(h.replies.at(-1)).toEqual({ type: 'stop', seq: 1, at: 0 });
-		expect(h.destroys).toEqual(['c', 'd']);
+		// 보이던 c 는 a 를 올린 뒤에 거둔다
+		expect(h.destroys).toEqual(['d', 'c']);
 		expect(Math.max(...h.live)).toBe(3);
 		expect(h.mounts.map((m) => m.label)).toEqual(['c', 'b', 'd', 'a']);
 		expect(stages(h.root)).toHaveLength(2);
@@ -1254,36 +1258,106 @@ describe('앞뒤 구간의 준비와 실패', () => {
 		expect(h.held).toContain('b:구간1');
 	});
 
-	it('미리 띄운 구간으로 옮길 때 그 구간의 update 가 바로 던지면 그 구간을 거두고, 보이던 구간은 이 프레임대로 숨기고 stop-failed 로 답한다', async () => {
-		const throwing = {
-			scene: { id: 'c', version: 1 },
+	it.each([
+		['다음', '던지면'], ['다음', '거절하면'], ['이전', '던지면'], ['이전', '거절하면']
+	])('미리 띄워 준비까지 끝난 구간으로 %s 키를 눌러 옮길 때 활성 update 가 %s 그 구간을 거두고 보이던 무대와 입력을 되살린다', async (way, how) => {
+		const back = way === '이전';
+		const bad = back ? 'b' : 'd';
+		const failing = {
+			scene: { id: bad, version: 1 },
 			configureMedia: () => {},
 			mount: (target: HTMLElement) => {
 				const p = target.ownerDocument.createElement('p');
-				p.textContent = 'c:구간2';
+				p.textContent = bad;
 				target.append(p);
 				return {
-					update: () => {
-						throw new Error('c 의 update 가 던졌다');
+					ready: Promise.resolve(),
+					update: (input: Input) => {
+						if (input.phase !== 'active') return;
+						if (how === '던지면') throw new Error('활성 update 실패');
+						return Promise.reject(new Error('활성 update 실패'));
 					},
 					destroy: () => p.remove()
 				};
 			}
 		};
-		const h = start({ chunk: (id) => (id === 'c' ? Promise.resolve(throwing) : undefined) });
-		// 정지 자리 2 는 구간 1(b). 다음 구간 2(c)를 숨겨 띄워 둔다
-		h.send(deckMessage(1, 2));
+		const h = start({ chunk: (id) => (id === bad ? Promise.resolve(failing) : undefined) });
+		// 정지 자리 3 은 구간 2(c). 앞뒤 구간을 숨겨 띄우고 준비까지 마친다
+		h.send(deckMessage(1, 3));
 		await flush();
-		expect(h.replies).toEqual([{ type: 'stop', seq: 1, at: 2 }]);
+		expect(h.replies).toEqual([{ type: 'stop', seq: 1, at: 3 }]);
+		const shown = h.root.querySelector('.ph-stage:not([inert])');
+		expect(shown?.textContent).toBe('c:구간2');
+		h.send(key(back ? 'ArrowLeft' : 'ArrowRight'));
+		await flush();
+		expect(h.replies.at(-1)).toEqual({ type: 'stop-failed', seq: 1, at: back ? 2 : 4, message: '활성 update 실패' });
+		expect(stages(h.root).map((s) => s.text)).not.toContain(bad);
+		expect(h.root.querySelector('.ph-stage:not([inert])')).toBe(shown);
+		expect(visibleText(h.root)).toEqual(['c:구간2']);
+		expect([...h.mounts, ...h.updates].filter((m) => m.label === 'c').at(-1)?.input).toMatchObject({ phase: 'active' });
+	});
+
+	it.each([['ArrowRight', 0, 'a:구간0'], ['ArrowLeft', 3, 'c:구간2']] as const)('도착이 준비되기 전에 %s 로 같은 구간의 다음 자리까지 넘겨도, 준비가 거절되면 마지막으로 보인 무대로 돌아간다', async (code, at, back) => {
+		const arrival = deferred<void>();
+		const h = start({ ready: (id, nth) => (id === 'b' && nth === 1 ? arrival.promise : undefined) });
+		h.send(deckMessage(1, at));
+		await flush();
+		const first = h.root.querySelector('.ph-stage:not([inert])');
+		// b 에는 정지 자리가 둘이다. 두 번 눌러도 b 안에 있다
+		h.send(key(code));
+		await flush();
+		h.send(key(code));
+		await flush();
 		expect(visibleText(h.root)).toEqual(['b:구간1']);
-		// 정지 자리 3(구간 2, c)으로 옮긴다. c 의 update 가 바로 던진다
+		arrival.reject(new Error('늦은 준비 거절'));
+		await flush();
+		expect(h.root.querySelector('.ph-stage:not([inert])')).toBe(first);
+		expect(visibleText(h.root)).toEqual([back]);
+		expect(h.replies.at(-1)).toMatchObject({ type: 'stop-failed', message: '늦은 준비 거절' });
+	});
+
+	it('되돌린 무대의 갱신이 거절돼도 화면을 비우지 않는다', async () => {
+		const report = vi.spyOn(console, 'error').mockImplementation(() => {});
+		let again = false;
+		const fragile = {
+			scene: { id: 'a', version: 1 },
+			configureMedia: () => {},
+			mount: (target: HTMLElement) => {
+				const p = target.ownerDocument.createElement('p');
+				p.textContent = 'a';
+				target.append(p);
+				return {
+					ready: Promise.resolve(),
+					update: (input: Input) => (again && input.phase === 'active' ? Promise.reject(new Error('되돌리기 거절')) : undefined),
+					destroy: () => p.remove()
+				};
+			}
+		};
+		const arrival = deferred<void>();
+		const h = start({ chunk: (id) => (id === 'a' ? Promise.resolve(fragile) : undefined), ready: (id) => (id === 'b' ? arrival.promise : undefined) });
+		h.send(deckMessage(1, 0));
+		await flush();
+		again = true;
 		h.send(key('ArrowRight'));
 		await flush();
-		expect(h.replies.at(-1)).toEqual({ type: 'stop-failed', seq: 1, at: 3, message: 'c 의 update 가 던졌다' });
-		expect(stages(h.root).map((s) => s.text)).not.toContain('c:구간2');
-		// b 는 이 프레임에서 앞 구간이라 숨는다(약속의 거절로 실패한 때와 같은 화면이다)
-		expect(stages(h.root)).toContainEqual({ text: 'b:구간1', hidden: true });
-		expect(visibleText(h.root)).toEqual([]);
+		arrival.reject(new Error('도착 거절'));
+		await flush();
+		expect(visibleText(h.root)).toEqual(['a']);
+		expect(h.replies).toEqual([expect.objectContaining({ type: 'stop-failed', message: '도착 거절' })]);
+		expect(report).toHaveBeenCalledWith(expect.stringContaining('되돌릴 구간 0'), expect.anything());
+	});
+
+	it('끝 자리의 mount 가 던져도, 지나온 차례와 관계없이 보던 화면이 남는다', async () => {
+		const broken = { scene: { id: 'd', version: 1 }, configureMedia: () => {}, mount: () => { throw new Error('d 의 mount 가 던졌다'); } };
+		const h = start({ chunk: (id) => (id === 'd' ? Promise.resolve(broken) : undefined) });
+		// 처음부터 b 를 열면 b 가 가장 먼저 올린 무대다
+		h.send(deckMessage(1, 1));
+		await flush();
+		expect(stages(h.root)).toHaveLength(3);
+		h.send(key('End'));
+		await flush();
+		expect(h.replies.at(-1)).toMatchObject({ type: 'stop-failed', message: 'd 의 mount 가 던졌다' });
+		expect(visibleText(h.root)).toEqual(['b:구간1']);
 	});
 
 	it('같은 장면 모듈을 두 구간에 함께 올리고 하나를 내려도 다른 것이 남는다', async () => {

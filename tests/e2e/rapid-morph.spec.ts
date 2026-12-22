@@ -43,6 +43,19 @@ test.beforeAll(async () => {
 		const last = { ...third, props: { ...third.props, state: 'reject-active' }, enter: { ...third.enter, kind } };
 		await putDeck(content.root, id, deckJson({ id, title: '궤도', segments: [first, moving, last] }));
 	}
+	const refusing = { ...third, props: { ...third.props, state: 'reject-active' } };
+	await putDeck(content.root, 'reject-active-cut', deckJson({
+		id: 'reject-active-cut', title: '궤도', segments: [first, moving, { ...refusing, enter: { kind: 'cut' } }]
+	}));
+	await putDeck(content.root, 'reject-active-back', deckJson({
+		id: 'reject-active-back', title: '궤도', segments: [{ ...refusing, enter: undefined }, moving]
+	}));
+	for (const kind of ['push', 'zoom', 'crossfade']) {
+		const id = 'late-origin-' + kind;
+		const origin = { ...second, scene: 'orbit-canvas', props: { side: 'left', state: 'wait-ready' } };
+		const last = { ...second, id: 'third', props: { side: 'right', state: 'still' }, enter: { ...third.enter, kind } };
+		await putDeck(content.root, id, deckJson({ id, title: '궤도', segments: [first, origin, last] }));
+	}
 	for (const kind of ['morph', 'crossfade']) {
 		const id = 'dwell-' + kind;
 		const last = { ...third, enter: { ...third.enter, kind } };
@@ -348,6 +361,65 @@ for (const kind of ['push', 'zoom', 'crossfade', 'morph']) {
 		await page.keyboard.press('ArrowLeft');
 		await page.evaluate(() => window.__deck.ready());
 		await expectOnlyBoard(page, false);
+	});
+}
+
+for (const [name, id, key] of [
+	['컷으로 넘긴', 'reject-active-cut', 'ArrowRight'], ['이전으로 돌아간', 'reject-active-back', 'ArrowLeft']
+] as const) {
+	test(name + ' 장면이 이미 준비돼 있어도 활성 갱신이 거절되면 보던 화면과 입력이 남는다', async ({ page }) => {
+		await page.goto(hub.url + '/decks/' + id + '/present#s=0123456789abcdef0123456789abcdef&at=1');
+		await page.evaluate(() => window.__deck.ready());
+		const before = await expectOnlyBoard(page, false);
+		await expect(page.locator('.ph-stage[inert] canvas')).toHaveAttribute('data-phase', 'idle');
+		await page.keyboard.press(key);
+		await watchArrival(page);
+		await expect.poll(() => page.evaluate(() => window.__rapidResult)).toMatch(/ready-failed.*third.*도착 갱신 실패/);
+		expect((await expectOnlyBoard(page, false)).equals(before)).toBe(true);
+	});
+}
+
+for (const kind of ['push', 'zoom', 'crossfade']) {
+	test(kind + '로 겹친 뒤 나가는 장면의 준비가 거절되면 들어오는 장면이 바로 화면을 채운다', async ({ page }) => {
+		const origin = Promise.withResolvers<void>();
+		await page.route('**/scenes/orbit-canvas-*.js', async (route) => {
+			await origin.promise;
+			await route.continue();
+		});
+		try {
+			await page.goto(hub.url + '/decks/late-origin-' + kind + '/present', { waitUntil: 'domcontentloaded' });
+			await expect(page.locator(live + ' h1')).toHaveText('첫 화면');
+			await page.evaluate(async () => {
+				await document.fonts.ready;
+				window.__rapidTime = performance.now();
+				performance.now = () => window.__rapidTime;
+			});
+			const loaded = page.waitForResponse('**/scenes/orbit-dom-*.js');
+			await page.keyboard.press('ArrowRight');
+			await page.keyboard.press('ArrowRight');
+			await loaded;
+			await advance(page);
+			origin.resolve();
+			await expect(page.locator('.ph-stage[inert] canvas')).toHaveAttribute('data-phase', 'leaving');
+			await watchArrival(page);
+			await page.locator('.ph-stage[inert] canvas').evaluate((el) => el.dispatchEvent(new CustomEvent('finish', { detail: 'fail' })));
+			await expect(page.locator('.ph-stage canvas')).toHaveCount(0);
+			const full = async () => page.locator(live).evaluate((stage) => {
+				const { x, y, width } = stage.getBoundingClientRect();
+				return { opacity: getComputedStyle(stage).opacity, box: [x, y, width] };
+			});
+			// 짝을 잃은 들어오는 장면은 전환의 남은 시간에도 밀리거나 비치지 않는다.
+			for (const ms of [0, 500]) {
+				await advance(page, ms);
+				expect(await full()).toEqual({ opacity: '1', box: [0, 0, 1280] });
+				await expect(page.locator(live + ' .board')).toHaveAttribute('data-phase', 'entering');
+			}
+			await advance(page, 500);
+			await expect.poll(() => page.evaluate(() => window.__rapidResult)).toMatch(/ready-failed.*second.*도착 준비 실패/);
+			await expectOnlyBoard(page, true, '1');
+		} finally {
+			origin.resolve();
+		}
 	});
 }
 

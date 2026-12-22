@@ -22,6 +22,7 @@ const decks = {
 	image: [part('first', 'image'), part('second', 'later-image'), title('third'), title('last')],
 	detached: [part('first', 'detached'), title('second')],
 	'detached-play': [part('first', 'detached-play'), title('second'), title('third')],
+	'detached-rapid': [part('first', 'detached-play'), title('second'), part('third', 'image')],
 	'late-append': [part('first', 'late-append'), second],
 	gesture: [part('first', 'gesture'), second],
 	stable: [{ ...part('first', 'stable'), beats: [{ at: 0.2, dur: 600 }] }, second],
@@ -139,6 +140,37 @@ test('캔버스용 분리 영상도 장면을 숨기면 그 시각에서 멈춘�
 	await seek(page, 0);
 	await expect(canvas).toHaveAttribute('data-calls', '1');
 	expect(await read()).toEqual(hidden);
+});
+
+test('연타로 이웃을 벗어나 되돌릴 화면으로 남은 장면의 분리 영상도 숨은 동안 멈춘다', async ({ page }) => {
+	const middle = Promise.withResolvers<void>();
+	await page.route('**/scenes/title-*.js', async (route) => {
+		await middle.promise;
+		await route.continue();
+	});
+	// 도착 장면의 그림을 붙잡아 준비가 끝나지 않게 한다. 그동안 첫 장면은 되돌릴 화면이다.
+	const gate = await hold(page, picture);
+	try {
+		await page.goto(hub.url + '/decks/detached-rapid/present', { waitUntil: 'domcontentloaded' });
+		const canvas = page.locator('[data-usage="detached-play"] canvas');
+		await expect(canvas).toHaveAttribute('data-play', 'ok');
+		const read = () => canvas.evaluate((el: HTMLCanvasElement & { clip: HTMLVideoElement }) => ({
+			paused: el.clip.paused, time: el.clip.currentTime
+		}));
+		await expect.poll(async () => (await read()).time).toBeGreaterThan(0);
+		await page.keyboard.press('ArrowRight');
+		await page.keyboard.press('ArrowRight');
+		await gate.started;
+		await expect(page.locator('.ph-stage:not([inert]) [data-usage="image"]')).toBeAttached();
+		await expect(page.locator('.ph-stage[inert] [data-usage="detached-play"]')).toHaveAttribute('data-phase', 'idle');
+		const hidden = await read();
+		expect(hidden.paused).toBe(true);
+		await page.waitForTimeout(300);
+		expect(await read()).toEqual(hidden);
+	} finally {
+		middle.resolve();
+		gate.release();
+	}
 });
 
 test('해독 중 첫 장면이 없어졌어도 실제 그림 오류는 앞 구간 id와 함께 캡처로 간다', async ({ page }) => {

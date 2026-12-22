@@ -1,7 +1,7 @@
 import { drawProps } from './draw-props.wire.ts';
 import { holdMotions, noteMotions, resumeMotions, type Motion, type Motions } from './animations.client.ts';
 import type { ThemeName } from './deck.values.ts';
-import { InvalidValue, SceneProps } from './scene-input.values.ts';
+import { InvalidValue, SceneProps, type Phase } from './scene-input.values.ts';
 import type { DeckMessage, NoTheme } from './deck.model.ts';
 import type { StageInput } from './load.model.ts';
 import type { RecordTime } from './frame-timing.client.ts';
@@ -43,6 +43,8 @@ export type Watcher = { readonly owner: object; changed(): void; prepared(): voi
  *   더하고(장면은 입력이 같으면 새 약속을 내지 않을 수 있어, 앞 update 가 화면을 마저 그리고 있을 수 있다), 입력을 바꿔 update 하면
  *   새 객체로 바꾼다. update 는 시작할 때의 객체에서 끝날 때(거절도) 하나를 빼므로, 앞 입력의 update 가 늦게 끝나도 지금 입력의 수는
  *   줄지 않는다. 올릴 때의 첫 그리기는 first 가 따로 본다.
+ * - drawn: 지금 phase 로 그린 것 가운데 하나라도 끝났는지. phase 가 바뀌면 새 객체로 바꾼다. 앞 phase 의 그리기가 늦게 끝나도 지금 phase
+ *   를 그린 것으로 세지 않는다. 첫 그리기와 매체 준비는 first·preload 가 따로 본다.
  * - watcher: 이 구간을 맡은 이동이 둔 듣는 쪽. 그리기를 시작한 이동이 그만둬져도, 그 뒤에 맡은 이동이 그 결과를 받는다.
  * - held: 가장 새 그리기 뒤에 살아 있는 일이 움직임을 기준 시각에 멈췄는지다. 멈추지 못한 채 남은 구간(그 일이 그만둬졌다)은 다음
  *   이동이 그 그리기를 이어 기다려 멈춘다. heldAt 은 엔진이 움직임을 멈춰 둔 시각(초)이고, 흐르고 있으면 null 이다.
@@ -62,6 +64,7 @@ export type Segment = {
 	serial: number;
 	latest: DrawState;
 	drawing: { pending: number };
+	drawn: { readonly phase: Phase; done: boolean };
 	watcher: Watcher | null;
 	held: boolean;
 	heldAt: number | null;
@@ -219,6 +222,7 @@ export function createSegmentScreen(o: SegmentScreenOptions): SegmentScreen {
 				serial: 0,
 				latest: 'done',
 				drawing: { pending: 0 },
+				drawn: { phase: draw.input.phase, done: true },
 				watcher: null,
 				held: false,
 				heldAt: null,

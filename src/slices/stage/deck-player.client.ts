@@ -123,8 +123,8 @@ type Session = {
 	time: number;
 	move: Move | null;
 };
-/** 재생에 넣을 사건 하나와 그것이 속한 덱 */
-type Fed = { readonly event: PlaybackEventJson; readonly session: Session };
+/** 재생에 넣을 사건 하나와 그것이 속한 덱. resumes 는 숨었던 문서가 다시 보여 가던 자리에 다시 서는 사건이다 */
+type Fed = { readonly event: PlaybackEventJson; readonly session: Session; readonly resumes: boolean };
 
 /** 재생 효과를 무대에 연결한다. 계측에는 재생에 이미 넣은 틱의 시각만 넘긴다. */
 export function createDeckPlayer(o: DeckPlayerOptions): DeckPlayer {
@@ -251,7 +251,7 @@ export function createDeckPlayer(o: DeckPlayerOptions): DeckPlayer {
 	};
 
 	/** 사건 하나를 재생에 넣고 낸 효과를 차례로 실행한다. 그 뒤 tick 을 이어 갈지 정한다 */
-	const step = ({ event, session: current }: Fed): void => {
+	const step = ({ event, session: current, resumes }: Fed): void => {
 		let result: ReturnType<PlaybackStep>;
 		try {
 			result = o.stepPlayback(current.state, event);
@@ -260,9 +260,8 @@ export function createDeckPlayer(o: DeckPlayerOptions): DeckPlayer {
 			return;
 		}
 		current.state = result.state;
-		// 이전도 기준 시각에 멈추지만 다음과 마찬가지로 도착 첫 준비가 실패하면 직전 무대를 되살린다.
 		const direction: MoveDirection = 'next' in event || 'autoDue' in event || 'tick' in event
-			? 'forward' : 'prev' in event ? 'previous' : 'jump';
+			? 'forward' : 'prev' in event ? 'previous' : resumes ? 'resume' : 'jump';
 		let drew = false;
 		for (const effect of result.effects) {
 			if (session !== current) return;
@@ -299,8 +298,8 @@ export function createDeckPlayer(o: DeckPlayerOptions): DeckPlayer {
 	};
 
 	/** 사건을 줄에 넣고, 넣는 중이 아니면 줄이 빌 때까지 넣는다. 지난 덱의 사건은 버린다 */
-	const feed = (event: PlaybackEventJson, target: Session): void => {
-		queue.push({ event, session: target });
+	const feed = (event: PlaybackEventJson, target: Session, resumes = false): void => {
+		queue.push({ event, session: target, resumes });
 		if (draining) return;
 		draining = true;
 		try {
@@ -320,7 +319,7 @@ export function createDeckPlayer(o: DeckPlayerOptions): DeckPlayer {
 			if (session?.move?.morphing) o.begin();
 			return;
 		}
-		if (session !== null && ticking) feed({ seek: session.place.value }, session);
+		if (session !== null && ticking) feed({ seek: session.place.value }, session, true);
 	};
 
 	/** 지금 덱을 없앤다. tick·자동 진행의 대기·가시성 듣기를 거둔다. 화면은 그대로 둔다 */
