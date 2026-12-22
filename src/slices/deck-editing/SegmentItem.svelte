@@ -70,6 +70,13 @@
 	.entrance { min-height: 2rem; border-bottom: 1px solid var(--border); background: var(--muted); }
 	.entrance[aria-pressed='true'] { color: var(--selected); }
 	.entrance:hover { background: var(--accent); }
-	.stop-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 0.375rem; padding: 0 0.625rem 0.625rem; }
+	.stop-grid {
+		--stop-gap: 0.375rem;
+		/* 넓을 때는 빈 칸까지 네 열을 유지하고, 좁을 때는 진행률이 들어가는 너비를 지킨다. */
+		display: grid;
+		grid-template-columns: repeat(auto-fill, minmax(max(2.5rem, (100% - 3 * var(--stop-gap)) / 4), 1fr));
+		gap: var(--stop-gap);
+		padding: 0 0.625rem 0.625rem;
+	}
 	button:focus-visible { outline: 2px solid var(--ring); outline-offset: -2px; }
 </style>
