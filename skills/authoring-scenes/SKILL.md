@@ -387,7 +387,7 @@ export const enter = (progress: number): number => ease('ease-out', progress * 2
 | `@presentation-hub/scene-kit` | 허브의 것. `defineScene`, 칸(`text`, `media`, `number`, `color`, `select`, `list`), `mediaUrl`, `mediaReady`, `nextFrame`, `seededRandom`, `ease`·`EASE_NAMES`, `useHold`, `CANVASES`(두 캔버스 크기), `THEME_CONTRACT`·`THEME_COLOR_NAMES`(테마 변수 이름), 타입 `SceneInput`, `Mount`, `MountedScene`, `Canvas` |
 | `svelte`, `svelte/*` | 허브의 것. `svelte/motion`·`svelte/transition`·`svelte/animate` 는 안 된다 |
 | 그 밖의 패키지 | 내용 폴더의 `package.json` 에 적은 것만. 적지 않은 패키지는 설치돼 있어도 거절한다 |
-| 상대 경로 | 링크를 푼 실제 경로가 `scenes/` 안이어야 한다 |
+| 상대 경로 | 중간 링크와 최종 대상이 모두 `scenes/` 안에 있어야 한다. 밖을 거쳐 다시 들어오는 링크는 건너뛴다 |
 
 - 장면은 `@presentation-hub/scene-kit` 이름 하나로 가져온다. `scene.ts` 의 `defineScene` 은 꼭 이 이름에서 가져와야 빌드가 선언을 읽는다. Svelte 가 없는 면 `@presentation-hub/scene-kit/core` 는 허브의 엔진이 쓰는 것이고, 내용 폴더의 `tsconfig.json` 은 이 이름을 모른다.
 - 허브 안의 모듈(`$app/*`, `$lib/*`, `#…`, 허브 소스의 경로)은 import하지 않는다.
