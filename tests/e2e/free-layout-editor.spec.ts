@@ -34,7 +34,9 @@ const marks = '[data-layout-serial], [data-layout-selection], [data-layout-handl
 /** 공개 예제의 글·그림·영상을 유지한다. 맨 위 영상은 두 도형과 겹치지만 첫 자리에서는 감춰져 있다. */
 function source(h: number, upper = front, behind = false) {
 	const boxes = [
-		layout.boxes[0], { ...layout.boxes[3], x: 816, y: 224, width: 400, height: 200 },
+		layout.boxes[0],
+		// 원본 크기로 깔아 두면 브라우저의 그림 축소 방식에 기대지 않고 화면 전체를 대조할 수 있다.
+		{ ...layout.boxes[3], x: 158, y: 168, width: 964, height: 484 },
 		...(behind ? [upper, back] : [back, upper]),
 		{ ...layout.boxes[7], x: 320, y: 240, width: 400, height: 224, appear: 1 }
 	];
