@@ -21,7 +21,7 @@ import {
 	type Mismatch,
 	type SceneResult
 } from './check.model.ts';
-import { Detail, InvalidValue, MediaHash, Progress, SceneName, type Canvas } from './check.values.ts';
+import { Detail, InvalidValue, MediaHash, Progress, SceneName, ThemeName, type Canvas } from './check.values.ts';
 
 export type Json = string | number | boolean | null | Json[] | { [key: string]: Json };
 
@@ -252,18 +252,17 @@ export function previewMedia(drawable: Drawable): (MediaHash | PreviewMediaUnrea
 
 const DECK_ID = 'check-scenes';
 const SEGMENT_ID = 'preview';
-// 테마는 허브가 늘 가진 기본 테마다. seed 는 고정해 같은 장면이 늘 같은 화면을 그리게 한다
-const THEME = 'default';
+// 어느 테마에서나 같은 장면을 그리도록 seed를 고정한다.
 const SEED = 1;
 
 /** 검사할 진행도와 등장 칸이 쓰는 기본 멈춤점을 모두 담은 한 구간짜리 덱이다. */
-export function deckOf(drawable: Drawable, canvas: Canvas): DeckJson {
+export function deckOf(drawable: Drawable, canvas: Canvas, theme = ThemeName.DEFAULT.text): DeckJson {
 	return {
 		v: 1,
 		id: DECK_ID,
 		title: drawable.scene.text,
 		canvas: { w: canvas.width, h: canvas.height },
-		theme: THEME,
+		theme,
 		segments: [
 			{
 				id: SEGMENT_ID,
@@ -362,11 +361,11 @@ function messageOf(finding: Finding): string {
 	return unreachable;
 }
 
-const failureOf = (scene: SceneName, finding: Finding, image: string | null): FailureJson => ({
-	scene: scene.text,
+const failureOf = (result: Checked, finding: Finding, image: string | null): FailureJson => ({
+	scene: result.scene.text,
 	rule: ruleOf(finding),
 	canvas: canvasOf(finding),
-	message: messageOf(finding),
+	message: result.theme && result.theme !== ThemeName.DEFAULT ? `테마 ${result.theme.text}: ${messageOf(finding)}` : messageOf(finding),
 	image
 });
 
@@ -380,7 +379,7 @@ export function sceneCheckJson(results: readonly SceneResult[], images: Readonly
 			continue;
 		}
 		if (result instanceof Checked) {
-			for (const finding of result.findings) failures.push(failureOf(result.scene, finding, images.get(finding) ?? null));
+			for (const finding of result.findings) failures.push(failureOf(result, finding, images.get(finding) ?? null));
 			continue;
 		}
 		const unreachable: never = result;

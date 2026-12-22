@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { constants } from 'node:fs';
 import { open, realpath, type FileHandle } from 'node:fs/promises';
 import { isDescendant } from '../../platform/real-path.server.ts';
@@ -9,7 +10,7 @@ import { isDocument, readDocumentFile } from './document.server.ts';
 import { objectFile, shelfHomes } from './homes.server.ts';
 import { createHashReader, createPixelReader } from './image-cache.server.ts';
 import { FORMAT_HEAD_BYTES, readFormat } from './media-format.wire.ts';
-import { InvalidMediaHash, MediaHash, UnsupportedFormat, type MediaType } from './media-hash.values.ts';
+import { InvalidMediaHash, MediaHash, MediaType, UnsupportedFormat } from './media-hash.values.ts';
 import type { ReadCheckout } from './ports.ts';
 
 // 그림·영상은 찾는 폴더들(homes.server.ts 의 objectHomes)에서 차례로 찾고, 형식은 바이트의 머리에서 읽는다
@@ -187,9 +188,32 @@ const serveMedia = async (homes: Awaited<ReturnType<typeof shelfHomes>>, sha: st
 	const bytes = (start: number, length: number) => 'bytes' in found
 		? found.bytes.subarray(start, start + length)
 		: streamOf(found.file, start, length);
+	return mediaResponse(found, range, bytes, 'bytes' in found);
+};
+
+/** 내장 그림도 파일과 같은 해시 주소, 범위 요청과 응답 머리를 쓴다. 내용의 매체 저장소와 파생본 표는 건드리지 않는다. */
+export function withBuiltinSvg(shelf: Pick<MediaShelf, 'serve' | 'verified'>, svg: string) {
+	const data = new TextEncoder().encode(svg);
+	const hash = createHash('sha256').update(data).digest('hex');
+	const size = ByteSize.parse(data.byteLength);
+	if (size instanceof InvalidByteSize) throw new Error('내장 그림의 크기를 읽지 못했다');
+	const image = { type: MediaType.SVG, size };
+	return {
+		ref: 'media:' + hash,
+		serve: async (sha: string, range: string | null) => sha === hash
+			? mediaResponse(image, range, (start, length) => data.subarray(start, start + length), false)
+			: shelf.serve(sha, range),
+		verified: async (sha: string) => sha === hash || shelf.verified(sha)
+	};
+}
+
+function mediaResponse(
+	found: { type: MediaType; size: ByteSize }, range: string | null,
+	bytes: (start: number, length: number) => BodyInit, attachment: boolean
+) {
 	const headers = {
 		'content-type': found.type.text,
-		...('bytes' in found ? { 'cache-control': 'private, no-store', 'content-disposition': 'attachment' } : { 'cache-control': IMMUTABLE }),
+		...(attachment ? { 'cache-control': 'private, no-store', 'content-disposition': 'attachment' } : { 'cache-control': IMMUTABLE }),
 		'accept-ranges': 'bytes',
 		'x-content-type-options': 'nosniff',
 		'content-security-policy': NO_SCRIPT
@@ -216,7 +240,7 @@ const serveMedia = async (homes: Awaited<ReturnType<typeof shelfHomes>>, sha: st
 		const unknown: never = body;
 		return unknown;
 	}
-};
+}
 
 /** 한 내용 폴더의 매체를 읽는 창구 */
 export type MediaShelf = {

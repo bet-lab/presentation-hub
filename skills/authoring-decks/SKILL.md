@@ -27,6 +27,13 @@ In a worktree you manage yourself, use `./.hub/media-add <file>...` and `./.hub/
 - **Add an image or video, or restore missing files.** Follow [Media imports](references/media.md) before filling any media field.
 - **Rehearse, navigate by touch or connect presenter view.** See [Playback and workspaces](references/playback.md) for controls, frame timing, session links and recovery.
 - **Test a theme, capture a stop or deliver a file.** Follow [Capture, PDF and offline playback](references/exports.md) for manual exports and the live deck's automatic bake status. Both offline formats expose speaker notes to recipients.
+- **Check several themes on the same deck.** Follow [Compare themes on the same deck](references/exports.md#compare-themes-on-the-same-deck) to hold the deck version still while only the theme changes, on a content deck or the built-in specimen.
+
+## Choose a theme
+
+Check that the theme's `status` in `hub themes` is `ready`, and prefer themes whose `themeStatus` is `adopted`. A `candidate` is still being tried out. A deck made with a `retired` theme keeps opening with that theme. An existing theme without a metadata file, and `default`, read as adopted. If `issues` reports a source problem, follow “Theme sources and status” in `presentation-hub-landing-content`.
+
+Put citations the audience should see in the segment's `source`. Do not carry the references or judgments used to build the theme into the presentation text.
 
 ## Count beats and stops
 

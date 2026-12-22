@@ -44,14 +44,30 @@ Keep styles within the scene. The checker examines Svelte's emitted selectors.
 - Keep keyframes outside global blocks and remove global name prefixes such as `-global-`. Remove document-wide rules such as `@page` and `@counter-style`. Imports, charset, namespace and layer order declarations are supported subject to import rules.
 - Use one top-level Svelte style block. Remove style tags in markup or head content, dynamic style elements, injected HTML styles, `css="injected"` and `customElement` options.
 
+### Order cascade layers
+
+You may declare an order such as `@layer base, top;` and use named and anonymous layer blocks. After expanding `@import`, the build gathers the scene's layer declarations and blocks inside `@layer ph-scene-<scene-id>`, so another scene can use the same names in the opposite order. The order of nested layers and dotted names is kept. Standalone shared CSS and styles created while running are outside this wrapper. It does not separate unscoped class names either, so keep those distinct.
+
 ## Create a theme
+
+When you start from a reference set, use `presentation-hub-absorbing-themes` to find the original items and pieces and record for each candidate the relationships to take, the values to change and what to drop. Build the candidate to the contract below, generate its tokens with [Fill missing theme values](#fill-missing-theme-values) and compare the candidates on both canvases of the same specimen.
+
+A theme folder holds these files.
+
+```text
+themes/<theme-id>/
+  theme.css     the theme (required)
+  tokens.ts     contract values generated from the CSS
+  theme.json    name, status, sources, reinterpretation and optional judgments
+  fonts/…       font files that theme.css loads, with their licenses
+```
 
 1. Obtain the hub's `src/themes/default/theme.css` as a starting point. Copy it to `themes/brand/theme.css`. Use lowercase alphanumeric groups separated by hyphens and at most one variant suffix such as `brand--dark`. A content theme named `default` causes `duplicate-theme-id` and fails the whole build.
 2. Replace the root ID with the folder ID. Rename `default__` font families and keyframes and their uses to `brand__` names. Put licensed fonts and their licenses under `themes/brand/fonts/`, or remove unused faces and update font tokens.
 3. Declare every name in `THEME_CONTRACT` from `@presentation-hub/scene-kit` on the exact theme root outside conditions. Compare against `.hub/scene-kit/theme-contract.ts`. The current contract contains 120 names. Set the root typography and color there as well.
 4. Run `hub check` in a managed experiment or `./.hub/check` in a manually linked worktree. Correct CSS before looking for missing font files. A rejected theme is normally omitted from that generation and the deck can silently appear in the default theme. Verify the result in a deck selecting the new ID.
 
-Keep `themes/` as a real directory. A theme link may pass through an intermediate link outside the root if the final target is a tracked item inside the same real theme root. The build ignores the editing file `theme.json`. Compare the resolved root and target with `realpath themes` and `realpath themes/brand/theme.css`, replacing `brand` with your theme ID. When resolving scene or theme paths, preserve case and Korean Unicode composition. Resolve directory symlinks before interpreting any following `..` component.
+Keep `themes/` as a real directory. A theme link may pass through an intermediate link outside the root if the final target is a tracked item inside the same real theme root. The build ignores the editing file `theme.json`. `./.hub/check`, `hub check` and `hub land` read it to check theme sources. Compare the resolved root and target with `realpath themes` and `realpath themes/brand/theme.css`, replacing `brand` with your theme ID. When resolving scene or theme paths, preserve case and Korean Unicode composition. Resolve directory symlinks before interpreting any following `..` component.
 
 Use the exact names `theme.css` and `tokens.ts`. Match the spelling and case of every folder, file and symlink named in a CSS font URL, even on case-insensitive file systems. The build follows each symlink to the actual target name supplied by the file system. An incorrectly named `theme.css` can leave the theme out of the list. A font URL with an incorrect name gives `theme-font-file`.
 
@@ -72,6 +88,24 @@ This fragment illustrates scope. Retain the rest of the contract from the starte
 }
 ```
 
+## Fill missing theme values
+
+Run these at the root of the file-editing checkout that `hub try` opened. Resolve any conflicts first by following `presentation-hub-landing-content`. Set `HUB` to the absolute path of the hub folder and replace `brand` with your theme ID. If your server is not the default, append `--server <address>` to each command.
+
+```sh
+pnpm --dir "$HUB" themes:fill brand --check
+pnpm --dir "$HUB" themes:fill brand
+pnpm --dir "$HUB" themes:fill brand --check
+```
+
+`--check` leaves the files as they are and exits with code 1 when contract names are missing or `tokens.ts` needs to be regenerated. Confirm that the report is about these two before you fill. Filling keeps existing values, adds only the missing contract names to `theme.css` with default values and regenerates `tokens.ts`. Missing body and heading fonts are filled with `sans-serif`. A content theme's token file holds only tables of string constants.
+
+- Even when only one file is written, read both again to see whether someone else edited them. After a conflict, check the changed files and run the check again.
+- If `.theme-fill` remains after an interruption, compare the current CSS and tokens, the recovery copies and `hub status` before overwriting any file.
+- The command does not work on the `default` theme.
+- After filling, look at the font names and files and at the layout of real scenes, then confirm with `hub check`.
+- Write `theme.json` yourself. An existing theme without it reads as adopted. “Theme sources and status” in `presentation-hub-landing-content` has an example for a new candidate and explains how to record sources.
+
 ## Resolve theme diagnostics
 
 | Rule | Repair |
@@ -84,6 +118,7 @@ This fragment illustrates scope. Retain the rest of the contract from the starte
 | `theme-keyword` | Replace CSS-wide keywords such as `inherit`, `initial` and `unset` in variables and fallbacks with concrete values. |
 | `theme-scene-var` | Leave `--scene-*` declarations to scenes. |
 | `theme-resource-name`, `theme-animation-name` | Prefix faces and keyframes with `<theme-id>__`. Update references and use only this theme's animations. |
+| `theme-font-face-duplicate` | The `@font-face` rules on the two reported lines have the same family, weight, style, stretch and Unicode range. A different `src` or `font-display` alone still makes them duplicates. Merge them into one rule. |
 | `theme-font-family` | Use this theme's declared faces or generic families in `font`, `font-family` and font tokens. Remove installed family names and system shorthands such as `menu` or `caption`. |
 | `theme-root-type` | Set unconditional `font-family`, `font-size` and `color` on the root. Values, including conditional overrides, must resolve to concrete nonempty values. Remove `currentColor`, CSS-wide keywords and root `all` declarations. |
 | `theme-contract` | Supply every missing token unconditionally. Diagnostics list the first ten missing names and a count of the rest. |
@@ -93,6 +128,6 @@ This fragment illustrates scope. Retain the rest of the contract from the starte
 
 **Selectors.** Avoid `:root`, `:host`, `:scope` and `:has()`. Keep combinators out of functional selector arguments, including `of` clauses. Allowed functional pseudos are `:is()`, `:where()`, `:not()`, `:nth-child()`, `:nth-last-child()`, `:nth-of-type()`, `:nth-last-of-type()`, `:nth-col()`, `:nth-last-col()`, `:lang()`, `:dir()`, `:state()`, `:heading()`, `:active-view-transition-type()`, `::part()`, `::highlight()` and `::picker()`.
 
-**Resources.** Use `url(fonts/brand-regular.woff2)` only in a face's `src`. Use ASCII letters, digits, dots, underscores and hyphens in path components. An initial `./` is allowed. Avoid parent traversal, absolute or remote paths, `local()`, queries and fragments. Use fonts licensed for web embedding and subsetting. Give each face a unique combination of family, weight, style, stretch and Unicode range. Duplicate descriptors can confuse loading diagnostics even when CSS passes.
+**Resources.** Use `url(fonts/brand-regular.woff2)` only in a face's `src`. Use ASCII letters, digits, dots, underscores and hyphens in path components. An initial `./` is allowed. Avoid parent traversal, absolute or remote paths, `local()`, queries and fragments. Use fonts licensed for web embedding and subsetting. Give each face a unique combination of family, weight, style, stretch and Unicode range, since the build rejects a repeat. For weight, stretch and `oblique` angles, a range whose two ends are equal and written in the same unit counts as a single value: `400`, `normal` and `400 400` are the same weight, while `400 450` is different. List fallback files for one face in the `src` list of a single rule. When files split the characters between them, give each rule its own `unicode-range`.
 
 Keep file strings and direct `var()` arguments out of `image-set()`, `-webkit-image-set()` and `image()`. Nested color variables inside a gradient are allowed.

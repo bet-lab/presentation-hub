@@ -18,6 +18,18 @@ await window.__deck.ready();
 
 Capture only after readiness resolves. Use integers from zero through `count - 1` to avoid `seek-out-of-range`.
 
+## Compare themes on the same deck
+
+To build new candidates from a reference set, follow `presentation-hub-absorbing-themes`. At `/w/<name>/themes` in a workspace, choose a deck and a stop and view two candidates side by side. That choice lives only in the address. After landing, open the same stop at `/themes` in live and copy `theme:<id>` for each candidate.
+
+The base path is a content deck, `/decks/<deck-id>`, or the hub's built-in specimen, `/themes/specimen`. For a workspace, prefix it with `/w/<name>`. The specimen has six segments and eight stops made from default scenes. It adds no deck to the content folder. `/decks/specimen` means only a content deck of that name.
+
+1. Append `/stops` to the base path and read `title`, `canvas`, `stops`, `generation` and `input`. `stops` is a count.
+2. Append `?theme=<theme-id>&generation=<generation>&comparison=<input>` to `/capture` or `/thumbnails/<number>`, using the values you received. To switch candidates, change only `theme`. The specimen's default height is 720. To view it at 1280 × 800, add `height=800` to all three addresses.
+3. A 409 means the deck or the generation changed. Discard the earlier pictures and start again from `/stops`. Without `generation` and `comparison`, each request reads the current version.
+
+A segment's `source` is the citation shown in the presentation and in exported files. The evidence and judgments behind a theme stay in `theme.json`. A theme chosen on the specimen does not affect a deck's presentation, bake or PDF. Check the content deck's `theme` before exporting.
+
 ## Get a PNG
 
 Request `/decks/<id>/thumbnails/1?theme=brand--dark` for stop two. The same workspace prefix applies. List cards show only stop zero. The hub stores PNGs in its cache and rechecks inputs. Changing notes alone usually reuses the image.

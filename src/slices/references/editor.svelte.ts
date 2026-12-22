@@ -15,6 +15,8 @@ export type FilePort<T, P> = {
 	writable(): boolean;
 	saved(): void;
 	signal: AbortSignal;
+	/** 응답을 잃었을 때만, 새 판에 전송한 칸이 이미 반영되었는지 검사한다. */
+	confirmed?(actual: T, sent: P): boolean;
 	request?: typeof fetch;
 };
 
@@ -31,6 +33,7 @@ export function createEditor<T, P>(port: FilePort<T, P>) {
 	let partial = $state(false);
 	let verifying = $state(false);
 	let sequence = 0;
+	let uncertainTag: string | undefined;
 	const plan: Submission<T, P> | null = $derived(base && draft
 		? port.prepare?.(base.value, draft, (remote ?? base).value) ?? { patch: draft }
 		: null);
@@ -43,6 +46,7 @@ export function createEditor<T, P>(port: FilePort<T, P>) {
 	/** 서버 값 선택이나 진술 수정 취소로만 저장 전 초안을 버린다. */
 	function discard() {
 		if (saving || verifying || accepted) return;
+		uncertainTag = undefined;
 		base = remote ?? base;
 		remote = null;
 		draft = null;
@@ -56,6 +60,7 @@ export function createEditor<T, P>(port: FilePort<T, P>) {
 		if (!editable()) return;
 		if (patch === null) return discard();
 		saved = false;
+		uncertainTag = undefined;
 		draft = patch;
 	}
 
@@ -63,6 +68,10 @@ export function createEditor<T, P>(port: FilePort<T, P>) {
 	function apply(value: T, tag: string) {
 		readError = '';
 		const next = { value, tag };
+		if (uncertainTag && uncertainTag !== tag && draft !== null && port.confirmed?.(value, draft)) {
+			accepted = { patch: draft };
+		}
+		uncertainTag = undefined;
 		if (accepted?.matches && !accepted.matches(value)) {
 			// 204와 확인 사이에도 다른 사람이 쓸 수 있다. 원래 초안과 새 판을 함께 보인다.
 			accepted = null;
@@ -127,6 +136,7 @@ export function createEditor<T, P>(port: FilePort<T, P>) {
 		failure = '';
 		const { url, request = fetch, signal } = port;
 		const tag = approved ?? base.tag;
+		uncertainTag = undefined;
 		try {
 			const response = await request(url, {
 				method: 'PUT', redirect: 'error', signal,
@@ -139,6 +149,7 @@ export function createEditor<T, P>(port: FilePort<T, P>) {
 				failure = errorMessage(await response.json().catch(() => null), '저장하지 못했습니다.');
 			}
 		} catch {
+			uncertainTag = tag;
 			failure = '저장 결과를 확인하지 못했습니다. 서버 값을 확인해 주세요.';
 		} finally {
 			saving = false;

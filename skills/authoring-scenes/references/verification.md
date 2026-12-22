@@ -2,7 +2,7 @@
 
 ## Run the content checks
 
-Run `hub check` in a managed experiment to save and check that commit. In a manually linked worktree run `./.hub/check` at the content root. The first run and changes to dependency files can trigger a locked install. A zero exit requires a successful build, Chrome rendering, deck media check and type check. A build failure skips rendering. With no TypeScript or Svelte scene files, the type check can pass without inspecting a scene. The media check scans deck references. Open the deck separately to verify its shape and props.
+Run `hub check` in a managed experiment to save and check that commit. In a manually linked worktree run `./.hub/check` at the content root. The first run and changes to dependency files can trigger a locked install. A zero exit requires a successful build, Chrome rendering, media check and type check. A build failure skips rendering. With no TypeScript or Svelte scene files, the type check can pass without inspecting a scene. The media check (the `매체 검사:` line) covers the media that this folder's decks and references point to, and also checks the reference lists and each theme's sources and reinterpretation. Open the deck separately to verify its shape and props.
 
 To repeat build, rendering and media checks from the hub, run `pnpm check:scenes --content <content>`. This omits the content type check. A hub run without the target path does not establish that this checkout passed. If Chrome cannot launch, check the browser and development dependencies on the hub.
 
@@ -22,12 +22,14 @@ To repeat build, rendering and media checks from the hub, run `pnpm check:scenes
 
 ## Interpret Chrome comparisons
 
-Check the list of skipped scenes. Only content scenes with `preview.json` render in this check. The hub's own scenes have separate coverage. Chrome uses the default theme on both 1280 × 720 and 1280 × 800 canvases.
+Check the list of skipped scenes. Only content scenes with `preview.json` render in this check. The hub's own scenes have separate coverage. For each scene Chrome draws the default theme first and then every content theme in the build, in ID order. Each theme is drawn on both 1280 × 720 and 1280 × 800 canvases. Every pair of theme and canvas gets two pages.
 
 - One page visits 0, 0.5, 1, 0.5 and 0. Its first visits establish reference frames.
 - A fresh page jumps directly to 1, returns to 0, revisits 1, then reaches 0.5 for the first time from above.
 
-The corresponding frames must match pixel for pixel. Check the named scene, canvas and progress.
+The corresponding frames of the same theme and canvas must match pixel for pixel. Check the named scene, theme, canvas and progress.
+
+`preview.json` is read and its media located once per scene, and the pass line counts scenes, however many themes there are. The hub's scene views (`/scenes/`, `/w/<worktree>/scenes`) draw with the default theme. See another theme in a deck that selects it.
 
 | Finding | How to investigate |
 | --- | --- |
@@ -37,7 +39,7 @@ The corresponding frames must match pixel for pixel. Check the named scene, canv
 | `preview-media-missing` | Check the original media reference, local bytes, format and read permissions. Reimport the original and use its printed reference. |
 | `render-failed` | Check every preview field, thrown errors, aborted or failed `/g/` or `/media/` requests, bad image bytes, video errors and unresolved readiness. |
 
-Use only paths printed by the current run. The hub's `reports/check-scenes/` directory is refreshed when rendering runs. Failed builds or browser launch failures can leave earlier PNGs. Names include scene, canvas, rule and progress percentage, with numeric suffixes for collisions. Compare mismatch images to their `-reference.png` partners. Rendering and missing-preview-media errors may have no screenshot.
+Use only paths printed by the current run. The hub's `reports/check-scenes/` directory is refreshed when rendering runs. Failed builds or browser launch failures can leave earlier PNGs. Names include scene, canvas, rule and progress percentage, with numeric suffixes for collisions. A finding from a content theme starts its message with `테마 <id>: ` and its PNG name starts with the theme ID, as in `<theme-id>-<scene>-<canvas>-<rule>-<progress-percent>.png`. Default-theme findings and problems that do not depend on a theme have neither prefix. Compare mismatch images to their `-reference.png` partners. Rendering and missing-preview-media errors may have no screenshot.
 
 The checker waits for images from `src`, `srcset` and picture sources. Lazy images get checked only if already loaded by inspection time. An empty image can slip through. Register a finite readiness promise settling on load or error when a frame depends on it.
 

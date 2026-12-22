@@ -4,6 +4,7 @@ import { join } from 'node:path';
 import { error } from '@sveltejs/kit';
 import { gitText } from '../../platform/git.server.ts';
 import { inWriteQueue } from '../../platform/write-queue.server.ts';
+import { THEME_CATALOG_HEADER } from './command-experiment.wire.ts';
 import { createCleanupService, separateStorage, type CleanupOptions } from './cleanup-service.server.ts';
 import { recoverDrops } from './drop.server.ts';
 import { dropBlocked, dropDisabled, dropInTurn, dropRequest, dropUnknown, storageBlocked } from './drop-service.server.ts';
@@ -17,7 +18,8 @@ import { createSyncStatus } from './sync-status.server.ts';
 import { transferBlocked, transferDisabled, transferInTurn, transferRequest, transferUnknown, type SyncOptions } from './transfer-service.server.ts';
 import { collectInTurn, collectRequest, type VerifyReferenceMedia } from './collect-service.server.ts';
 import { createLibraryService } from './library-service.server.ts';
-import type { LibraryPorts, WritePorts as BaseWritePorts } from './ports.ts';
+import { rejectedThemeReview } from './theme-service.server.ts';
+import type { LibraryPorts, ValidateWrite, WritePorts as BaseWritePorts } from './ports.ts';
 import { bindWriter, prepareWriter, recheckWriter, writerRefusal, type WriterCheckout } from './writer-guard.server.ts';
 import { openWriteTransaction, type WriteTransaction } from './transaction.server.ts';
 import type { WriteReport } from './write.wire.ts';
@@ -113,7 +115,7 @@ export function createWriteService<C extends { commit: string }>(roots: Roots, p
 			if (!signal.aborted) throw new Error('자동 저장을 마치지 못했습니다.');
 		};
 		return authorized((_, writer) => save(writer), failed, failed, signal);
-	});
+	}, ports.library);
 	let history: SyncHistory | undefined;
 	let firstBuild = ports.firstBuild;
 	let schedule: SyncSchedule;
@@ -215,9 +217,9 @@ export function createWriteService<C extends { commit: string }>(roots: Roots, p
 	};
 
 	/** 후보 검사 중 예외도 확인 실패다. 실패 원문에 포함될 수 있는 파일 내용이나 경로를 내보내지 않는다. */
-	const validate = async (commit: string) => {
+	const validate: ValidateWrite = async (commit, referenceBase) => {
 		try {
-			return await ports.validate(commit);
+			return await ports.validate(commit, referenceBase);
 		} catch {
 			return false;
 		}
@@ -257,13 +259,13 @@ export function createWriteService<C extends { commit: string }>(roots: Roots, p
 		}).catch(unknown);
 	}
 
-	const write = (apply: (tx: WriteTransaction, recovery: WriteReport) => Promise<Response>) =>
+	const write = (apply: (tx: WriteTransaction, recovery: WriteReport, writer: WriterCheckout) => Promise<Response>) =>
 		authorized(async (tx, writer) => {
 			const lock = lockMessage(writer);
 			if (lock) return refused(await pendingRecord(roots.contentRoot) ? 503 : 409, lock);
 			const recovery = await tx.recover();
 			if (recovery.problem !== null && recovery.problem !== 'external') return paused();
-			return apply(tx, recovery);
+			return apply(tx, recovery, writer);
 		}, readOnly, () => {
 			const lock = lockMessage(target);
 			return lock ? refused(503, lock) : uncertain();
@@ -283,9 +285,10 @@ export function createWriteService<C extends { commit: string }>(roots: Roots, p
 		if (command instanceof Response) return command;
 		if (!experiments) return experimentDisabled();
 		const sync = ports.sync;
+		const themes = request.headers.get(THEME_CATALOG_HEADER) === '1' ? ports.library?.themes : undefined;
 		return authorized((tx, writer) => experiments.apply(writer, command, sync?.remote ? {
 			remote: sync.remote, media: sync.media, ready: async () => (await tx.recover()).problem === null
-		} : undefined), experimentDisabled, experimentUnknown);
+		} : undefined, themes), experimentDisabled, experimentUnknown);
 	};
 
 	/** 수동 sync는 일정이 내부에서 큐를 열므로 여기서 다시 줄 세우지 않는다. */
@@ -345,12 +348,23 @@ export function createWriteService<C extends { commit: string }>(roots: Roots, p
 		if (input instanceof Response) return input;
 		const action = reviewAction(input.text);
 		if (action === null) return refused(400, '변경 처리 방법을 확인해 주세요.');
-		return write(async (tx) => {
+		return write(async (tx, _, writer) => {
 			const current = await tx.inspect();
 			if (reviewTag(current, options.testResources) !== input.tag) return stale();
+			const themes = current.paths.some((path) => path.startsWith('themes/') || path === 'library/hub-tokens.json');
+			let rejected: string | undefined;
 			const result = await tx.resolveExternal({
-				expected: current.head, changes: current.changes, action, message: '허브 밖에서 변경한 내용 반영', validate
+				expected: current.head, changes: current.changes, action, message: '허브 밖에서 변경한 내용 반영',
+				validate: async (commit) => {
+					if (await validate(commit)) return true;
+					rejected = commit;
+					return false;
+				}
 			});
+			if (themes && ports.library) {
+				if (rejected) return await rejectedThemeReview(writer, rejected, ports.library.themes) ?? invalid();
+				if (!result.problem) ports.library.changed();
+			}
 			return saved(current.head, result);
 		});
 	};
@@ -381,7 +395,7 @@ export function createWriteService<C extends { commit: string }>(roots: Roots, p
 		});
 	};
 
-	const library = createLibraryService({
+	const { library, themes } = createLibraryService({
 		ports: ports.library, openingWriter, contentRoot: roots.contentRoot, localOrigin: options.localOrigin,
 		interrupted: landing.interrupted,
 		inspectWriter: async () => {
@@ -407,5 +421,5 @@ export function createWriteService<C extends { commit: string }>(roots: Roots, p
 		await ready;
 		return cleanup ? cleanup.runOnce() : 'skipped' as const;
 	};
-	return { ready, review, library, testResource, commandVersion, land, experiment, transfer, collect, drop, sync, cleanupOnce, startPublication, close };
+	return { ready, review, library, themes, testResource, commandVersion, land, experiment, transfer, collect, drop, sync, cleanupOnce, startPublication, close };
 }

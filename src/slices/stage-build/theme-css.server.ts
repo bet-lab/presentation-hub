@@ -105,7 +105,10 @@ const revealHexEscapes = (text: string): string => {
 			const code = Number.parseInt(match[1], 16);
 			const invalid = code === 0 || code > 0x10ffff || (code >= 0xd800 && code <= 0xdfff);
 			const decoded = invalid ? String.fromCodePoint(0xfffd) : String.fromCodePoint(code);
-			if (isNameChar(decoded)) out += decoded;
+			// 수의 첫 글자가 될 수 있는 숫자와 - 는 낱말로 나눌 때까지 이스케이프를 보존한다.
+			// 끝의 빈칸을 떼도 다음 16진수 글자를 삼키지 않도록 여섯 자리로 쓴다.
+			if (/^[-0-9]$/.test(decoded)) out += '\\' + match[1].padStart(6, '0');
+			else if (isNameChar(decoded)) out += decoded;
 			else if (LINE_BREAKS.includes(decoded)) out += match[0];
 			else out += `\\${decoded}`;
 			index = hex.lastIndex;
@@ -124,7 +127,7 @@ const revealHexEscapes = (text: string): string => {
 const tokensOf = (nodes: readonly valueParser.Node[], stringsAreUrls = false): CssToken[] => {
 	const out: CssToken[] = [];
 	for (const node of nodes) {
-		if (node.type === 'word') out.push(CssWord.of(unescapeCss(node.value)));
+		if (node.type === 'word') out.push(CssWord.of(unescapeCss(node.value), node.value));
 		else if (node.type === 'string') {
 			const text = unescapeCss(node.value);
 			out.push(stringsAreUrls ? CssUrl.of(text) : CssString.of(text));
@@ -434,6 +437,37 @@ const readAtRule = (atRule: AtRule, context: Context, out: Collected): void => {
 	// 둘 수 없는 at 규칙. 그 안은 읽지 않는다(이 at 규칙 하나로 테마가 걸린다)
 	out.otherAtRules.push(new OtherAtRule(AtRuleName.of(name), line));
 };
+
+/** 값 파서가 빈칸에서 나눈 CSS 이스케이프 이름도 원문에서 읽는다. */
+function isUnquotedUrl(source: string, node: valueParser.FunctionNode): boolean {
+	if (node.nodes[0]?.type === 'string') return false;
+	if (unescapeCss(node.value).toLowerCase() === 'url') return true;
+	// url의 세 글자 각각에 역슬래시·16진수 여섯 자리·CRLF를 써도 27자를 넘지 않는다.
+	const end = node.sourceIndex + node.value.length;
+	const prefix = source.slice(Math.max(0, end - 28), node.sourceIndex);
+	if (!/\\[a-f0-9]{1,6}(?:\r\n|[ \t\n\r\f])$/i.test(prefix)) return false;
+	const name = /(?:[-\w\u0080-￿]|\\(?:[a-f0-9]{1,6}(?:\r\n|[ \t\n\r\f])?|[^\r\n\f]))+$/i.exec(prefix + node.value)?.[0];
+	return name !== undefined && unescapeCss(name).toLowerCase() === 'url';
+}
+
+/** 굽기에 쓸 CSS에서 주석 본문을 걷는다. 문자열과 주소, 붙어 있는 토큰의 경계는 보존한다. */
+export function themeCssForBake(css: string): string {
+	const root = postcss.parse(css);
+	root.walkComments((node) => { node.remove(); });
+	const source = root.toString();
+	// PostCSS는 선택자·조건·선언 안의 주석을 원문에 남긴다. 그 자리에는 빈 주석을 둔다.
+	// 빈칸을 넣으면 선택자가 달라지고, 아무것도 두지 않으면 1/**/px 같은 토큰이 합쳐진다.
+	const pieces: string[] = [];
+	let at = 0;
+	valueParser(source).walk((node) => {
+		if (node.type === 'function' && isUnquotedUrl(source, node)) return false;
+		if (node.type !== 'comment') return;
+		pieces.push(source.slice(at, node.sourceIndex), '/**/');
+		at = node.sourceEndIndex;
+	});
+	pieces.push(source.slice(at));
+	return pieces.join('');
+}
 
 /** 검사한 @font-face 의 src 마다 같은 파서로 경로를 읽고 하위 집합의 주소를 쓴다. 원본의 format 은 바뀔 수 있다. */
 export function withEmbeddedFonts(css: string, urls: Record<string, string>): string {

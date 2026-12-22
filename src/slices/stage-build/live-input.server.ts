@@ -71,7 +71,7 @@ export async function readLiveInput(
 	return inputOf(deck, current, ports);
 }
 
-/** 발표와 발표자 보기는 문서에 실을 바로 그 덱에서 판을 구한다. 그 사이 저장된 다음 덱을 다시 열지 않는다. */
+/** 발표 문서에 실을 덱으로 현재 출력 판까지 반영한 굽기 입력을 만든다. 다음에 저장된 덱을 다시 열지 않는다. */
 export async function inputOf(
 	{ opened, presenter, uses }: OpenedInput, current: GenerationsJson, ports: InputPorts
 ): Promise<LiveInput | null> {

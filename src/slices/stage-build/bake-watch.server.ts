@@ -91,7 +91,7 @@ function snapshot(
 }
 
 /** 감시를 걸기 전에 없던 뿌리와 통째로 교체된 뿌리도 찾는다. 재귀 감시에서는 뿌리와 링크로 이은 입력만 주기적으로 대조한다. */
-function watchArea(o: Options, area: Area, root: string): InputWatch {
+function watchArea(o: Omit<Options, 'objectHomes'>, area: Area, root: string): InputWatch {
 	const groups = new Map<string, Snapshot>();
 	// 폴더 링크와 덱은 한 묶음 전체(null), 일반 매체 폴더는 링크된 파일만 해시별로 기억한다.
 	const linkedGroups = new Map<string, Map<string, string> | null>();
@@ -287,12 +287,17 @@ function watchArea(o: Options, area: Area, root: string): InputWatch {
 	};
 }
 
+/** 작업 공간도 같은 덱 서명을 본다. 매체 감시와 자동 굽기는 라이브에서만 시작한다. */
+export function watchDeckInputs(o: Omit<Options, 'objectHomes'>): InputWatch {
+	return watchArea(o, 'decks', join(o.contentRoot, 'decks'));
+}
+
 /** 최초 목록을 읽기 전에 건다. 닫은 뒤에는 이미 들어온 운영체제 알림도 전달하지 않는다. */
 export function watchBakeInputs(o: Options): InputWatch {
 	const watchers: InputWatch[] = [];
 	const close = () => watchers.forEach((watcher) => watcher.close());
 	try {
-		watchers.push(watchArea(o, 'decks', join(o.contentRoot, 'decks')));
+		watchers.push(watchDeckInputs(o));
 		watchers.push(watchArea(o, 'meta', join(o.contentRoot, 'media/meta')));
 		watchers.push(watchArea(o, 'derived', join(o.contentRoot, 'media/derived')));
 		for (const root of new Set(o.objectHomes)) {

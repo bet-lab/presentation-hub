@@ -7,7 +7,8 @@
 	테마 오류와 팔레트의 장면, generation 이 함께 새로워진다). 목록이 이미 있으면 뼈대 없이 조용히 받고, 첫 목록을 받는 도중이면 첫
 	받기처럼 늦을 때 뼈대를 띄운다. 화면을 떠나면 제 실패 알림을 걷는다. 탭 하나의 알림 연결은 이것 하나다.
 	알림 구독이 다시 붙지 않고 끝나면(감시가 멈춘 작업 공간은 204 로 답한다) 화면이 더 따라오지 않는다는 알림과 다시 읽기를 띄운다.
-	라이브의 decks 알림은 세대와 별개로 목록만 다시 받는다. 카드 격자에서만 보이는 덱의 첫 정지 자리 그림을 청한다.
+	decks 알림은 세대와 별개로 목록만 다시 받는다. 작업 공간은 첫 알림부터 변경이며 재접속 때도 목록을 갱신한다.
+	카드 격자에서만 보이는 덱의 첫 정지 자리 그림을 청한다.
 -->
 <script lang="ts">
 	import CircleAlertIcon from '@lucide/svelte/icons/circle-alert';
@@ -29,6 +30,7 @@
 	import { countText, filterList, readBuildGeneration, readDeckRevision, type DeckListJson, type DeckView } from './list.wire.ts';
 
 	let {
+		source = 'live',
 		listUrl,
 		eventsUrl,
 		presentUrl,
@@ -37,6 +39,8 @@
 		firstSkeleton = false,
 		generation
 	}: {
+		/** 라이브만 접속할 때 decks 인사를 보내고 목록에 판을 싣는다. */
+		source?: 'live' | 'workspace';
 		/** 덱 목록 JSON 의 주소 */
 		listUrl: string;
 		/** 빌드 알림(SSE)의 주소. 바뀌면 앞 구독을 닫고 새로 연다 */
@@ -57,10 +61,11 @@
 	const DECKS_UNREADABLE = '덱 목록을 읽지 못했습니다.';
 
 	let list = $state<DeckListJson | null>(null);
-	const revisions = createRevisionSync();
-	let live = $state(false);
-	// 라이브의 그림은 덱의 입력에만 묶는다. 입력 판이 없는 작업 공간은 빌드 알림으로 갱신한다.
-	let buildTurn = $state(0);
+	const revisions = $derived(createRevisionSync(source));
+	const live = $derived(source === 'live');
+	// 라이브의 그림은 덱의 입력에만 묶는다. 작업 공간은 첫 자리만 고쳐도 목록의 요약과 세대가 같을 수 있다.
+	let pictureTurn = $state(0);
+	/** 작업 공간은 세대와 그림 차례를 함께 보내 감시가 멈춘 곳을 다시 열지 않는다. */
 	const thumbnailUrl = (id: string, input: string | undefined, turn: number): string => {
 		const path = firstThumbnail(id);
 		if (input !== undefined) {
@@ -68,7 +73,7 @@
 			const prefix = turn === 0 ? '' : `turn=${turn}&`;
 			return `${path}?${prefix}input=${encodeURIComponent(input)}`;
 		}
-		return `${path}?generation=${encodeURIComponent(generation ?? '')}&revision=${buildTurn}`;
+		return `${path}?generation=${encodeURIComponent(generation ?? '')}&revision=${pictureTurn}`;
 	};
 
 	let failed = $state(false);
@@ -107,6 +112,8 @@
 			failed = true;
 			showFailure(DECKS_UNREADABLE, retry);
 		} else {
+			// 실패하거나 뒤늦은 응답은 앞 그림을 그대로 둔다. 새 세대는 주소 자체가 바뀐다.
+			if (!live && list !== null && (announced === undefined || announced === generation)) pictureTurn += 1;
 			list = got;
 			failed = false;
 			clearFailure(DECKS_UNREADABLE);
@@ -139,7 +146,7 @@
 		pending: () => navigating.complete,
 		refresh: async (wanted) => {
 			// 앞 세대의 레이아웃을 기다리는 동안 decks 알림으로 이미 다음 세대를 읽었거나 읽고 있을 수 있다.
-			// 작업 공간은 목록에 세대가 없고 decks 알림도 오지 않는다.
+			// 작업 공간은 목록에 세대가 없어 라이브처럼 다음 세대를 이미 받았다고 볼 수 없다.
 			const covered = loadingFor === undefined
 				? !failed && list?.generation === wanted
 				: live && loadingFor === wanted;
@@ -159,10 +166,19 @@
 	$effect(() => {
 		const events = new EventSource(eventsUrl);
 		let greeted = false;
+		let connected = false;
+		events.addEventListener('open', () => {
+			// 작업 공간의 인사는 끊긴 동안 놓친 덱 변경을 알려주지 않는다. 같은 세대여도 한 번 읽는다.
+			if (connected && !live) {
+				greeted = false;
+				void load(listUrl, list !== null);
+			}
+			connected = true;
+		});
 		events.addEventListener('build', (event: MessageEvent<string>) => {
 			const built = readBuildGeneration(event.data);
 			if (built === null) return;
-			if (greeted && built === generation) buildTurn += 1;
+			if (greeted && built === generation) pictureTurn += 1;
 			greeted = true;
 			announced = built;
 			sync.built(built);
@@ -170,7 +186,6 @@
 		events.addEventListener('decks', (event: MessageEvent<string>) => {
 			const revision = readDeckRevision(event.data);
 			if (revision === null) return;
-			live = true;
 			// build와 decks 사이에 연결이 끊겼다면 재접속 인사는 이미 다른 세대의 판일 수 있다.
 			const changed = revisions.changed(revision);
 			if (changed || (loadingFor !== undefined && loadingFor !== announced)) void load(listUrl, list !== null, revision);
@@ -228,7 +243,7 @@
 			<DeckGrid list={shown} {presentUrl} {thumbnailUrl} {covered} />
 		{/if}
 	{:else if skeleton}
-		<DeckSkeleton {form} live={live || firstSkeleton} />
+		<DeckSkeleton {form} {live} />
 	{:else if failed}
 		<div class={STATE} data-testid="deck-list-failure">
 			<p class="flex items-center gap-1.5 text-sm font-semibold text-balance">

@@ -1,12 +1,13 @@
 import { describe, expect, it } from 'vitest';
-import { DECKS, LIBRARY, PAGES, SCENES, pageAt } from './pages.values.ts';
+import { DECKS, LIBRARY, PAGES, SCENES, THEMES, pageAt } from './pages.values.ts';
 
 describe('페이지 목록', () => {
-	it('페이지 목록은 덱, 장면, 참고다', () => {
+	it('페이지 목록은 덱, 장면, 참고, 테마다', () => {
 		expect(PAGES.map((page) => [page.id.name, page.label])).toEqual([
 			['decks', '덱'],
 			['scenes', '장면'],
-			['library', '참고']
+			['library', '참고'],
+			['themes', '테마']
 		]);
 	});
 
@@ -19,6 +20,7 @@ describe('페이지 목록', () => {
 	it('지금 페이지는 그 페이지의 경로 이름과 그 아래다', () => {
 		expect(pageAt('/(hub)/(live)/decks')).toBe(DECKS);
 		expect(pageAt('/(hub)/(live)/decks/[id]/edit')).toBe(DECKS);
+		expect(pageAt('/(hub)/(live)/themes')).toBe(THEMES);
 		expect(pageAt('/(hub)/(live)/library')).toBe(LIBRARY);
 		expect(pageAt('/(hub)/(live)/scenes')).toBe(SCENES);
 	});

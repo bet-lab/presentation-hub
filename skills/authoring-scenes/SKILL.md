@@ -22,7 +22,7 @@ In a worktree you manage yourself, use `./.hub/media-add <file>...` and `./.hub/
 - **Set up a checkout, declare fields or change prop versions.** Read [Setup and scene declarations](references/declarations.md) for the exact TypeScript configuration, dependencies, imports, variants and migrations.
 - **Implement or debug movement.** Read [Rendering and replay](references/rendering.md) for all seven inputs, Svelte, imperative mounts, CSS motion, morph anchors, seeded randomness and WebGL cleanup.
 - **Load an image, video or texture.** Read [Media and readiness](references/readiness.md) before writing a load handler or investigating a stalled capture.
-- **Style a scene or build a theme.** Read [Scene CSS and themes](references/styles.md) for selector scope, units, fonts, tokens and CSS diagnostics. For a theme-only change, start there and proceed to verification.
+- **Style a scene or build a theme.** Read [Scene CSS and themes](references/styles.md) for selector scope, units, fonts, tokens, filling missing theme values and CSS diagnostics. For a theme-only change, start there and proceed to verification. To build candidates from a reference set, start with `presentation-hub-absorbing-themes`.
 - **Compare variants or investigate a failed check.** Use [Verification and diagnostics](references/verification.md) for build errors, Chrome comparisons, overflow measurements, workspace previews and live bake failures.
 
 ## Create or edit a scene
