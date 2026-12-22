@@ -267,7 +267,7 @@ pnpm --dir "$HUB" ref:import --repo "$REPO" --state "$STATE" --set sky --item de
 pnpm --dir "$HUB" ref:canvas "$CANVAS" --from site-coast --slug coast
 ```
 
-`index.html`에는 서로 다른 id를 가진 조각과 `<script src="canvas.js"></script>` 하나를 둔다. 그림은 HTML이나 CSS에 폴더 안 상대 경로로 선언한다. 스크립트가 실행 중 생성하는 경로는 수집할 수 없다. [입력 예제](../../skills/collecting-references/SKILL.md#취향-캔버스)를 참고한다.
+`index.html`에는 서로 다른 id를 가진 조각과 `<script src="canvas.js"></script>` 하나를 둔다. 그림은 HTML이나 CSS에 폴더 안 상대 경로로 선언한다. 스크립트가 실행 중 생성하는 경로는 수집할 수 없다. [입력 예제](../../skills/collecting-references/references/canvas.md)를 참고한다.
 
 라이브에서는 `/api/library/taste/coast/index.html`, 작업 공간에서는 `/api/w/<이름>/library/taste/coast/index.html`을 읽는다. `GET`과 `HEAD`만 사용한다. 문서가 지정한 `canvas.js?v=<판>`에서 판이 빠지거나 달라지면 412가 온다. 문서를 다시 열어 현재 판을 받는다. 라이브러리 폴더 전체를 정적 경로로 열지 않는다.
 
