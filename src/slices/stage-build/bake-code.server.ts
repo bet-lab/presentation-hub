@@ -1,22 +1,24 @@
 import { createHash } from 'node:crypto';
+import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { SCENE_COMPILER_OPTIONS, sceneDynamicOptions } from './svelte-options.server.ts';
 
 declare const __PH_BAKE_CODE__: string;
-const signatures = new Map<string, Promise<string>>();
+const bundles = new Map<string, Promise<string>>();
 
 /**
- * 배포 빌드는 이 값을 빌더와 굽기 자식 양쪽에 넣는다. 빌드 전에 원본을 직접 실행하는 계약 시험도 같은 묶음을 쓴다.
- * 같은 프로세스 안에서는 덱·세대 수에 관계없이 한 번만 계산한다.
+ * 배포 빌드는 이 값을 빌더와 굽기 자식 양쪽에 넣는다. SSR 묶음에 이름만 남는 ZIP·글꼴 패키지의 판도
+ * 구별하도록 허브의 잠금 파일 원문을 포함한다. 직접 호출할 때는 코드 묶음만 뿌리마다 한 번 계산한다.
  */
-export function bakeCode(root: string): Promise<string> {
-	if (typeof __PH_BAKE_CODE__ !== 'undefined') return Promise.resolve(__PH_BAKE_CODE__);
-	let value = signatures.get(root);
+export async function bakeCode(root: string): Promise<string> {
+	if (typeof __PH_BAKE_CODE__ !== 'undefined') return __PH_BAKE_CODE__;
+	const lock = await readFile(join(root, 'pnpm-lock.yaml'));
+	let value = bundles.get(root);
 	if (!value) {
 		value = bundleSignature(root);
-		signatures.set(root, value);
+		bundles.set(root, value);
 	}
-	return value;
+	return createHash('sha256').update(await value).update(lock).digest('hex');
 }
 
 /**
