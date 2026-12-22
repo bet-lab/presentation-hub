@@ -1,0 +1,119 @@
+<script lang="ts">
+	import { tick, untrack } from 'svelte';
+	import { Button } from '$hub-ui/ui/button/index.ts';
+	import { Textarea } from '$hub-ui/ui/textarea/index.ts';
+	import type { RequestClient, RequestState } from './request.client.ts';
+	import { formatReference, type ReferenceTargetJson } from './request.wire.ts';
+	import { referenceRequests, referenceSearch, type ReferenceDraft } from './reference-request.client.ts';
+
+	let { client, snapshot, reference, target, linked, writable, drafts, draftKey }: {
+		client: RequestClient; snapshot: RequestState; reference: string; target: ReferenceTargetJson;
+		linked: string | null; writable: boolean; drafts: Map<string, ReferenceDraft>; draftKey: string;
+	} = $props();
+	const draft = $state<ReferenceDraft>(untrack(() => drafts.get(draftKey)) ?? { text: '', saving: false, error: '', saved: '' });
+	untrack(() => drafts.set(draftKey, draft));
+	let open = $state(false);
+	let trigger = $state<HTMLButtonElement | null>(null);
+	let input = $state<HTMLTextAreaElement | null>(null);
+	let verified = $state('');
+	let problem = $state('');
+	const enabled = $derived(writable && snapshot.writable && !snapshot.disconnected);
+	const rows = $derived(referenceRequests(snapshot, reference));
+	const action = $derived('theme' in target ? '이 테마 고쳐 줘' : '이런 장면 만들어 줘');
+
+	$effect(() => {
+		const id = linked;
+		verified = '';
+		problem = '';
+		if (id === null) return;
+		let current = true;
+		void client.read({ deck: null, id }).then(async (result) => {
+			if (!current) return;
+			if (!result.ok) problem = result.message;
+			else if (formatReference(result.request.target) !== reference) problem = '이 요청은 다른 대상을 가리킵니다.';
+			else {
+				verified = id;
+				await tick();
+				if (current && document.activeElement === document.body) {
+					document.getElementById('request-' + id)?.scrollIntoView({ block: 'center' });
+				}
+			}
+		});
+		return () => { current = false; };
+	});
+
+	async function toggle(value: boolean) {
+		open = value;
+		await tick();
+		(value ? input : trigger)?.focus();
+	}
+
+	async function send() {
+		if (!enabled || draft.saving || !draft.text.trim()) return;
+		const text = draft.text;
+		draft.saving = true;
+		draft.error = '';
+		draft.saved = '';
+		const result = await client.create({ deck: null, target, text });
+		draft.saving = false;
+		if (!result.ok) {
+			draft.error = result.message + (result.unknown ? ' 다시 보내기 전에 요청 목록을 확인하세요.' : '');
+			return;
+		}
+		draft.saved = result.request.id;
+		if (draft.text === text) {
+			draft.text = '';
+			if (open) await toggle(false);
+		}
+	}
+
+	function escape(event: KeyboardEvent) {
+		if (event.key === 'Escape' && !event.isComposing && !event.defaultPrevented && open &&
+			event.target instanceof Element && event.target.closest('[data-reference-request]')) {
+			event.preventDefault();
+			event.stopPropagation();
+			void toggle(false);
+		}
+	}
+</script>
+
+<svelte:window onkeydowncapture={escape} />
+
+<section class="min-w-0 max-w-xl space-y-2 wrap-anywhere" aria-label={reference + ' 요청'} data-reference-request={reference}>
+	<div class="flex flex-wrap items-center gap-2">
+		<Button variant="outline" bind:ref={trigger} aria-expanded={open} onclick={() => toggle(!open)}
+			disabled={!enabled && !draft.text && !open}>{action}</Button>
+		<span class="text-xs text-muted-foreground">{reference}</span>
+	</div>
+	{#if open}
+		<form class="space-y-2" onsubmit={(event) => { event.preventDefault(); void send(); }}>
+			<label class="grid gap-1 font-medium">요청 글
+				<Textarea class="max-h-48 resize-y font-normal" bind:ref={input} bind:value={draft.text} readonly={!enabled} />
+			</label>
+			<div class="flex justify-end gap-2">
+				<Button variant="ghost" onclick={() => toggle(false)}>취소</Button>
+				<Button type="submit" disabled={!enabled || draft.saving || !draft.text.trim()}>{draft.saving ? '저장 중' : '요청 남기기'}</Button>
+			</div>
+		</form>
+	{/if}
+	{#if draft.error || snapshot.error || snapshot.disconnected}
+		<p role="alert">{draft.error || snapshot.error || '요청 알림에 다시 연결하고 있습니다.'}
+			{#if snapshot.error}<Button variant="outline" onclick={() => client.refresh()}>요청 다시 읽기</Button>{/if}
+		</p>
+	{/if}
+	{#if problem}<p role="alert">{problem}</p>{/if}
+	<div aria-live="polite" class="divide-y divide-border">
+		{#each rows as row (row.id)}
+			{#if row.id !== linked || verified === linked}
+				<article id={'request-' + row.id} class={['space-y-1 py-2', row.id === verified && 'bg-muted px-2']}>
+					<div class="flex flex-wrap items-center justify-between gap-1">
+						<strong>{row.status === 'done' ? '완료' : row.status === 'doing' ? '진행 중' : '열림'}</strong>
+						<Button variant="link" href={referenceSearch(target, row.id)} target="_blank" rel="noopener noreferrer" class="px-0 underline">새 탭에서 보기</Button>
+					</div>
+					<p class="whitespace-pre-wrap">{row.text}</p>
+					{#if row.status === 'done'}<p class="whitespace-pre-wrap"><strong>답변</strong> {row.reply}</p>{/if}
+				</article>
+			{/if}
+		{/each}
+	</div>
+</section>

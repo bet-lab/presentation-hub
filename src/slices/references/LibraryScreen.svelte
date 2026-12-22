@@ -18,7 +18,7 @@
 	import Judgment from './Judgment.svelte';
 	import SaveNotice from './SaveNotice.svelte';
 
-	let { query: search, move, generation, pending, readers, api, eventsUrl, refresh, GroupView, Row }: ComponentProps<typeof Library> = $props();
+	let { query: search, move, generation, pending, readers, api, eventsUrl, refresh, requests, GroupView, Row }: ComponentProps<typeof Library> = $props();
 	const session = untrack(() => librarySession(api, readers));
 	const data = $derived(session.catalog);
 	const query = $derived(new SvelteURLSearchParams(search));
@@ -95,6 +95,7 @@
 	/** 한 동작에서 연관된 선택값도 함께 지운다. */
 	function update(values: Record<string, string | null>) {
 		const next = new SvelteURLSearchParams(search);
+		if ('item' in values || 'piece' in values || 'set' in values) next.delete('request');
 		for (const [name, value] of Object.entries(values)) {
 			if (value) next.set(name, value);
 			else next.delete(name);
@@ -212,6 +213,7 @@
 						toggle={() => filter('set', group?.id === set.id ? null : set.id)}
 						copy={() => copy({ set: set.id })} />
 					{#if group?.id === set.id}
+						{#if !query.has('item')}{@render requests({ set: set.id }, data.writable)}{/if}
 						<LibraryUsage {data} target={{ set: set.id }} {copy} />
 					{/if}
 				{/each}
@@ -263,8 +265,8 @@
 					</div>
 					{#if selected.note}<p>{selected.note}</p>{/if}
 					{#key item.id}
-						<LibraryDetail writable={data.writable} {item} {piece} {source} {api} revision={session.revision} {copy}
-							sheetNumber={query.get('sheet')} choose={(value, page) => update({ piece: value, sheet: page?.toString() ?? null })} />
+						<LibraryDetail {requests} writable={data.writable} {item} {piece} {source} {api} revision={session.revision} {copy}
+							sheetNumber={query.get('sheet')} choose={(value, page) => update({ piece: value || null, member: value ? query.get('member') : null, sheet: page?.toString() ?? null })} />
 					{/key}
 					<LibraryUsage {data} target={{ item: item.id }} {copy} />
 					{#if editor}
