@@ -3,9 +3,14 @@ import * as v from 'valibot';
 
 const id = v.pipe(v.string(), v.regex(/^[a-z0-9]+(-[a-z0-9]+)*$/));
 const files = v.array(v.looseObject({ id }));
+const canvasVersions = v.record(
+	v.pipe(v.string(), v.regex(/^taste-[a-z0-9]+(-[a-z0-9]+)*$/)),
+	v.pipe(v.string(), v.regex(/^[a-f0-9]{64}$/))
+);
 const listing = v.object({
 	writable: v.boolean(), items: files, reasons: v.unknown(), sets: files, statements: files,
-	statementTags: v.array(v.strictObject({ id, tag: v.pipe(v.string(), v.regex(/^"[0-9a-f]{64}"$/)) }))
+	statementTags: v.array(v.strictObject({ id, tag: v.pipe(v.string(), v.regex(/^"[0-9a-f]{64}"$/)) })),
+	canvasVersions: v.optional(canvasVersions)
 });
 
 /** 같은 이름을 두 파일에 붙인 목록은 키와 태그를 안전하게 연결할 수 없다. */

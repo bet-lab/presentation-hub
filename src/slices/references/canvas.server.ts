@@ -23,6 +23,8 @@ type Ports = {
 
 const directory = (slug: string) => 'library/taste/' + slug;
 const digest = (bytes: Uint8Array) => createHash('sha256').update(bytes).digest('hex');
+// 목록의 캔버스 판과 문서가 요청할 스크립트의 판은 두 파일의 같은 바이트로 정한다.
+const canvasVersion = (html: Uint8Array, js: Uint8Array) => digest(Buffer.from(digest(html) + digest(js)));
 const diagnosis = (error: unknown) => error instanceof Error && error.name === 'CanvasError' ? error.message : '캔버스의 글과 그림을 확인하세요.';
 
 /** 주소를 디코딩하거나 정리해서 폴더 밖이나 다른 이름의 파일을 가리키지 않는다. */
@@ -136,10 +138,11 @@ function storedDocument(bytes: Uint8Array) {
 /** 항목에 없는 폴더나 한쪽만 있는 쌍도 누락으로 처리한다. 조각은 문서 순서, 매체는 중복 없는 집합이다. */
 export function checkCanvases<T extends Catalog>(
 	source: ReferenceResult<readonly ReferenceFile[]>, catalog: ReferenceResult<T>
-): ReferenceResult<T> {
+): ReferenceResult<T & { canvasVersions?: Record<string, string> }> {
 	if (!source.ok) return source;
 	if (!catalog.ok) return catalog;
 	const issues: ReferenceIssue[] = [];
+	const canvasVersions: Record<string, string> = {};
 	const files = new Map<string, Uint8Array>();
 	for (const { path, bytes } of source.value) {
 		if (path.startsWith('library/taste/')) files.set(path, bytes);
@@ -178,12 +181,14 @@ export function checkCanvases<T extends Catalog>(
 			if (refs.size !== item.media.length || item.media.some((ref) => !refs.delete(ref))) {
 				issues.push(issue(path, '/media', 'canvas-media', '캔버스에서 쓴 그림과 매체 목록이 다릅니다.'));
 			}
+			if (js) canvasVersions[item.id] = canvasVersion(html, js);
 		} catch (error) {
 			issues.push(issue(index, '', 'canvas-html', diagnosis(error)));
 		}
 	}
 	for (const path of files.keys()) issues.push(issue(path, '', 'canvas-path', '항목에 속한 index.html과 canvas.js만 둡니다.'));
-	return issues.length ? { ok: false, issues } : catalog;
+	if (issues.length) return { ok: false, issues };
+	return Object.keys(canvasVersions).length ? { ok: true, value: { ...catalog.value, canvasVersions } } : catalog;
 }
 
 /** 큐에서 이미 검증한 한 판만 받는다. 문서와 스크립트 요청 사이에 둘 중 하나라도 바뀌면 새로 열게 한다. */
@@ -193,7 +198,7 @@ export function serveCanvas(files: readonly ReferenceFile[], target: { slug: str
 	const index = files.find((entry) => entry.path === folder + '/index.html');
 	const js = files.find((entry) => entry.path === folder + '/canvas.js');
 	if (!PieceId.parse(slug) || !index || !js || (file !== 'index.html' && file !== 'canvas.js')) return null;
-	const version = digest(Buffer.from(digest(index.bytes) + digest(js.bytes)));
+	const version = canvasVersion(index.bytes, js.bytes);
 	const headers: Record<string, string> = {
 		'cache-control': 'no-store', 'x-content-type-options': 'nosniff', 'referrer-policy': 'no-referrer'
 	};
