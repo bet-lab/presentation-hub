@@ -3,7 +3,7 @@ import { dirname, join } from 'node:path';
 import { expect, it, onTestFinished, vi } from 'vitest';
 import { sourceStamp } from '../../src/slices/stage-build/scene-source.server.ts';
 import { sourceChanges } from '../../src/slices/stage-build/source-check.server.ts';
-import { watchTree, type WatchMode } from '../../src/slices/stage-build/tree-watch.server.ts';
+import { DEFAULT_WATCH_MODE, watchTree, type WatchMode } from '../../src/slices/stage-build/tree-watch.server.ts';
 import { tempDir } from '../helpers/build.ts';
 
 vi.mock('node:fs', async (importOriginal) => {
@@ -88,15 +88,20 @@ it('훑기는 같은 뿌리의 새 장면은 그 이름으로, 뿌리 자체의 
 });
 
 it.each(['native', 'poll'] as const)('%s 장면 뿌리 링크의 대상 저장·교체·삭제·복구와 같은 이름의 링크 교체를 따라간다', async (mode) => {
-	const { path, put, observe, link, errors } = await fixture(mode);
+	// Linux의 Node 재귀 감시는 원자 교체 뒤에도 이전 inode를 감시한다. 이 감시를 강제한 경우에만
+	// 이웃 파일로 삭제·복구를 확인한다. 각 기기의 기본 감시에서는 같은 파일에 네 동작을 이어 간다.
+	const removed = mode === 'native' && DEFAULT_WATCH_MODE === 'poll' ? 'one/sibling.ts' : file;
+	const { path, put, observe, link, errors } = await fixture(mode, true, (at) => {
+		if (removed !== file) writeFileSync(at('first/' + removed), 'before');
+	});
 	const target = 'first/' + file;
 	await observe(modulePath, () => put(target, 'edited'));
 	await observe(modulePath, () => {
 		put('new', 'atomic');
 		renameSync(path('new'), path(target));
 	});
-	await observe(modulePath, () => unlinkSync(path(target)));
-	await observe(modulePath, () => put(target, 'restored'));
+	await observe('scenes/' + removed, () => unlinkSync(path('first/' + removed)));
+	await observe('scenes/' + removed, () => put('first/' + removed, 'restored'));
 	await observe('scenes', () => renameSync(path('first'), path('away')));
 	await observe('scenes', () => renameSync(path('away'), path('first')));
 	await observe(modulePath, () => put(target, 'again'));
