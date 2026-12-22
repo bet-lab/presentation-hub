@@ -1,20 +1,20 @@
 <script lang="ts">
-	import { untrack, type Snippet } from 'svelte';
+	import { untrack } from 'svelte';
 	import { Button } from '$hub-ui/ui/button/index.ts';
 	import CoveredFrame from '$hub-ui/parts/CoveredFrame.svelte';
 	import type { EditorView } from './editor.client.ts';
 	import type { EditorSession } from './editor-session.client.ts';
 	import type { DeckSaveState } from './save.client.ts';
 	import EditorConflict from './EditorConflict.svelte';
+	import SceneBrowser from './SceneBrowser.svelte';
 	import Timeline from './Timeline.svelte';
 	import FreeLayoutTools from './FreeLayoutTools.svelte';
 
-	let { session, view, save, offline, empty }: {
+	let { session, view, save, offline }: {
 		session: EditorSession;
 		view: EditorView;
 		save: DeckSaveState;
 		offline: boolean;
-		empty: Snippet;
 	} = $props();
 	let frame = $state<HTMLIFrameElement | null>(null);
 	let timeline = $state<ReturnType<typeof Timeline>>();
@@ -46,7 +46,7 @@
 	<div class="stage-body my-auto w-full">
 		<EditorConflict {save} {session} {offline} />
 		{#if segment}
-			{#each warnings as warning (warning.path)}
+			{#each warnings as warning (warning)}
 				<p role="status" class="mb-2 text-warning">{warning.message}</p>
 			{/each}
 			<div class="relative overflow-hidden border border-stage-line" style:aspect-ratio={size.w + '/' + size.h} data-canvas-wrap>
@@ -68,7 +68,7 @@
 				</div>
 			{/if}
 		{:else}
-			{@render empty()}
+			<SceneBrowser {view} actions={session.actions} />
 		{/if}
 	</div>
 	{#if segment}
