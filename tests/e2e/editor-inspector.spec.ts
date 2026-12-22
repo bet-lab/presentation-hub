@@ -1,0 +1,177 @@
+/** 선언으로 만든 입력과 시간축 설정이 한 번 확정될 때만 저장되는지 확인한다. */
+import { expect, type Page } from '@playwright/test';
+import { copyFile, mkdir, writeFile } from 'node:fs/promises';
+import { join } from 'node:path';
+import { HUB } from '../helpers/build.ts';
+import { PNG } from 'pngjs';
+import { button, select, stage, test } from '../helpers/editor-controls.ts';
+
+test.use({ viewport: { width: 1440, height: 900 }, video: 'on', actionTimeout: 10_000 });
+test.setTimeout(150_000);
+
+test('미완성 수와 잘못된 수를 구분하고 중첩 목록의 숫자와 순서를 따로 확정한다', async ({ page, controls }) => {
+	await controls.open((deck) => {
+		deck.segments = [{
+			id: 'values', scene: 'chart', sceneVersion: 1, seed: 2,
+			props: { title: '측정값', form: 'bar', categories: ['봄', '가을'], series: ['값'], values: [[13, 21]] },
+			beats: []
+		}];
+	});
+	const number = page.locator('[data-number="values"]');
+	await number.fill('-');
+	await expect(number).toHaveAttribute('aria-invalid', 'false');
+	await number.press('Enter');
+	await expect(page.getByText('수를 끝까지 입력하세요.')).toBeVisible();
+	await number.fill('1e9999');
+	await expect(page.getByText('유한한 수를 입력하세요.')).toBeVisible();
+	await number.press('Escape');
+	await expect(number).toHaveValue('13');
+	await controls.unchanged();
+	await controls.roundTrip('setProps', async () => {
+		await number.fill('12.75');
+		await number.press('Enter');
+	}, async (tab, deck, changed) => {
+		const value = changed ? 12.75 : 13;
+		expect(deck.segments[0].props.values).toEqual([[value, 21]]);
+		await expect(tab.locator('[data-number="values"]')).toHaveValue(String(value));
+	});
+	const grip = button(page, '순서 이동').first();
+	await grip.press('Space');
+	await page.keyboard.press('ArrowDown');
+	await page.keyboard.press('Escape');
+	await controls.unchanged();
+	await controls.roundTrip('setProps', async () => {
+		await grip.press('Space');
+		await page.keyboard.press('ArrowDown');
+		await page.keyboard.press('Space');
+	}, async (tab, deck, changed) => {
+		const order = changed ? ['가을', '봄'] : ['봄', '가을'];
+		expect(deck.segments[0].props.categories).toEqual(order);
+		await expect(tab.locator('input[data-field="categories"]')).toHaveValue(order[0]);
+	});
+});
+
+test('구간 노트와 멈춤점 노트는 같은 묶음의 다른 구간을 바꾸지 않는다', async ({ page, controls }) => {
+	const original = await controls.open();
+	const notes = '첫 줄\n다음 줄';
+	const openNotes = (tab: Page) => tab.locator('[data-inspector]').getByText('노트', { exact: true }).click();
+	// 손잡이를 이웃 너머까지 끌어도 추월하지 않으며 취소하면 노트의 번호도 돌아온다.
+	const beat = page.locator('[data-beat="1"]');
+	await beat.scrollIntoViewIfNeeded();
+	const box = await beat.boundingBox();
+	const axis = await page.locator('[data-axis]').boundingBox();
+	if (!box || !axis) throw new Error('멈춤점 손잡이가 없습니다.');
+	await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+	await page.mouse.down();
+	await page.mouse.move(axis.x + axis.width, box.y + box.height / 2, { steps: 12 });
+	await expect(beat).toHaveAttribute('data-at', '0.399');
+	await page.keyboard.press('Escape');
+	await page.mouse.up();
+	await expect(beat).toHaveAttribute('data-at', '0.2');
+	await controls.unchanged();
+	await openNotes(page);
+	for (const kind of ['setNotes', 'setBeats'] as const) {
+		const name = kind === 'setNotes' ? '구간 노트' : '멈춤점 1 노트';
+		const input = page.getByRole('textbox', { name, exact: true });
+		await controls.roundTrip(kind, async () => {
+			await input.fill(notes);
+			await input.press('Control+Enter');
+		}, async (tab, deck, changed) => {
+			const expected = structuredClone(original);
+			const row = expected.segments[0];
+			const target = kind === 'setNotes' ? row : row.beats[0];
+			if (changed) target.notes = notes;
+			expect(deck).toEqual(expected);
+			await openNotes(tab);
+			await expect(tab.getByRole('textbox', { name, exact: true })).toHaveValue(target.notes ?? '');
+		});
+	}
+});
+
+/** 전환 중간 시각을 플레이어가 실제 그린 뒤 합성된 화면을 읽는다. */
+async function transitionImage(page: Page, opacity: string) {
+	const player = page.locator('[data-editor-stage] iframe');
+	await expect(player.contentFrame().locator('.ph-stage:not([inert])')).toHaveCSS('opacity', opacity);
+	return PNG.sync.read(await player.screenshot()).data;
+}
+
+test('전환 훑기를 되감은 그림은 같고 종류와 시간을 함께 적용하면 한 번 저장한다', async ({ page, controls }) => {
+	const original = await controls.open((deck) => {
+		deck.segments[1].enter = { kind: 'morph', dur: 800, ease: 'linear' };
+	});
+	await page.locator('[data-entry="local-rule"]').click();
+	await expect(page.locator('[data-scrub]')).toContainText('모핑으로 연결한 앵커 · heading');
+	const start = await transitionImage(page, '0.5');
+	const slider = page.getByRole('slider', { name: '전환 진행도' });
+	await slider.press('End');
+	await expect(page.locator('[data-scrub]')).toHaveAttribute('data-value', '1');
+	expect((await transitionImage(page, '1')).equals(start)).toBe(false);
+	const axis = page.locator('[data-axis]');
+	const rect = await axis.boundingBox();
+	if (!rect) throw new Error('전환 시간축이 없습니다.');
+	await page.mouse.move(rect.x + rect.width - 1, rect.y + 12);
+	await page.mouse.down();
+	await page.mouse.move(rect.x + rect.width / 2, rect.y + 12, { steps: 16 });
+	await page.mouse.up();
+	const value = Number(await slider.getAttribute('aria-valuenow'));
+	expect(Math.abs(value - 500)).toBeLessThanOrEqual(2);
+	for (let i = 0; i < Math.abs(value - 500); i++) await slider.press(value < 500 ? 'ArrowRight' : 'ArrowLeft');
+	expect((await transitionImage(page, '0.5')).equals(start)).toBe(true);
+	await controls.unchanged();
+	await controls.roundTrip('setEnter', async () => {
+		await button(page, '전환 설정').click();
+		await page.getByLabel('전환 종류').click();
+		await page.getByRole('option', { name: '교차', exact: true }).click();
+		await page.getByLabel('전환 시간(ms)').fill('1200');
+		await button(page, '적용').click();
+	}, async (tab, deck, changed) => {
+		expect(deck.segments[1].enter).toEqual(changed ? { kind: 'crossfade', dur: 1200, ease: 'linear' } : original.segments[1].enter);
+		await tab.locator('[data-entry="local-rule"]').click();
+		await expect(tab.locator('[data-scrub]')).toContainText(changed ? '교차' : '모핑으로 연결한 앵커 · heading');
+	});
+});
+
+test('변형은 같은 묶음에 함께 적용되고 떼기는 선택한 구간만 바꾼다', async ({ page, controls }) => {
+	const variant = 'pan-board--card';
+	const original = await controls.open(async () => {
+		const dir = join(controls.repo.root, 'scenes', variant);
+		await mkdir(dir, { recursive: true });
+		await copyFile(join(HUB, 'examples/content/scenes/sample-card/Scene.svelte'), join(dir, 'Scene.svelte'));
+		await writeFile(join(dir, 'scene.ts'), `
+			import { defineScene, list, media, text } from '@presentation-hub/scene-kit';
+			export default defineScene({
+				id: 'pan-board--card', variantOf: 'pan-board', version: 1, kind: 'continuous',
+				name: '제목 카드', continuable: true, beats: [0.2, 0.4, 0.6, 0.8, 1],
+				props: { title: text({ label: '제목' }), steps: list(text({ label: '단계' })),
+					clip: media({ label: '영상' }), caption: text({ label: '설명' }) }
+			});
+		`);
+	});
+	await controls.roundTrip('swapScene', async () => {
+		await button(page, '구간 설정').click();
+		await page.getByLabel('장면과 변형').click();
+		await page.getByRole('option', { name: /제목 카드.*변형/ }).click();
+		await button(page, '장면 교체').click();
+	}, async (tab, deck, changed) => {
+		const expected = structuredClone(original);
+		if (changed) expected.segments[0].scene = expected.segments[3].scene = variant;
+		expect(deck).toEqual(expected);
+		await select(tab, 'board-life');
+		await expect(stage(tab).locator(changed ? '.card' : '.board-scene')).toBeVisible();
+	});
+	await controls.roundTrip('unlinkPart', async () => {
+		await button(page, '구간 설정').click();
+		await button(page, '묶음에서 떼기').click();
+	}, async (tab, deck, changed) => {
+		const expected = structuredClone(original);
+		if (changed) delete expected.segments[0].part;
+		expect(deck).toEqual(expected);
+		await button(tab, '구간 설정').click();
+		await expect(button(tab, '묶음에서 떼기')).toHaveCount(changed ? 0 : 1);
+	});
+	const talk = await controls.present(3);
+	const before = PNG.sync.read(await talk.screenshot()).data;
+	await talk.evaluate(async () => { await window.__deck.seek(6); await window.__deck.ready(); });
+	expect(before.equals(PNG.sync.read(await talk.screenshot()).data)).toBe(true);
+	await talk.close();
+});
