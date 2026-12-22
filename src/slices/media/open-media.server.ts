@@ -1,5 +1,5 @@
 /** 열린 문서가 늦게 읽을 기기 매체를 해시와 서버별 빈 폴더로 표시한다. 같은 Git 저장소의 다른 허브도 이 표식을 본다. */
-import { lstatSync, mkdirSync, readdirSync, renameSync, rmdirSync, rmSync, utimesSync } from 'node:fs';
+import { lstatSync, mkdirSync, readdirSync, realpathSync, renameSync, rmdirSync, utimesSync } from 'node:fs';
 import { join } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { objectFile, objectsDir } from './homes.server.ts';
@@ -21,13 +21,31 @@ function running(pid: number): boolean {
 
 const exists = (path: string) => lstatSync(path, { throwIfNoEntry: false }) !== undefined;
 
-/** 다른 허브가 지금 지우고 있는가. 정리하다 끝난 프로세스의 표시는 치운다. */
+/** 링크를 따라가면 저장소 밖에 표식을 만들거나 그곳의 폴더를 지우게 된다. 실제 폴더일 때만 쓴다. */
+function checkDir(dir: string) {
+	if (!lstatSync(dir).isDirectory() || realpathSync.native(dir) !== dir) throw new Error('열린 매체의 표식을 확인할 수 없다');
+}
+
+/** 없으면 만든다. 이미 있는 링크를 따라가지 않도록 확인을 마친 뒤에만 그 안에 쓴다. */
+function openMarks(home: string): string {
+	const dir = openDir(home);
+	if (!exists(dir)) mkdirSync(dir, { recursive: true, mode: 0o700 });
+	checkDir(dir);
+	return dir;
+}
+
+/** 다른 허브가 지금 지우고 있는가. 정리하다 끝난 프로세스의 빈 표시만 치우고, 비어 있지 않으면 허브의 것이 아니므로 남긴다. */
 function cleaningElsewhere(dir: string): boolean {
+	checkDir(dir);
 	for (const name of readdirSync(dir)) {
 		const pid = Number(CLEANING.exec(name)?.[1] ?? process.pid);
 		if (pid === process.pid) continue;
 		if (running(pid)) return true;
-		rmSync(join(dir, name), { recursive: true, force: true });
+		try {
+			rmdirSync(join(dir, name));
+		} catch {
+			// 다른 허브가 먼저 치웠거나 허브가 만든 빈 폴더가 아니다. 주인이 끝났으므로 기다릴 까닭은 없다.
+		}
 	}
 	return false;
 }
@@ -42,6 +60,7 @@ export async function holdMedia(home: string, hashes: Iterable<string>) {
 	for (const sha256 of new Set(hashes)) {
 		const hash = MediaHash.parse(sha256);
 		if (!(hash instanceof MediaHash) || !exists(objectFile(objectsDir(home), hash))) continue;
+		openMarks(home);
 		mkdirSync(join(dir, `${hash.hex}-${process.pid}`), { recursive: true, mode: 0o700 });
 		marked = true;
 	}
@@ -56,7 +75,7 @@ export async function holdMedia(home: string, hashes: Iterable<string>) {
  * 본다. 다른 허브도 지우고 있으면 이번 회차는 넘긴다.
  */
 export function removeUnopened(home: string, before: number, remove: (held: Set<string>) => void) {
-	const dir = openDir(home);
+	const dir = openMarks(home);
 	const claim = join(dir, `cleanup-${process.pid}`);
 	mkdirSync(claim, { recursive: true, mode: 0o700 });
 	try {
@@ -76,9 +95,8 @@ export function removeUnopened(home: string, before: number, remove: (held: Set<
 export function heldMedia(home: string, before: number): Set<string> {
 	const dir = openDir(home);
 	const held = new Set<string>();
-	const info = lstatSync(dir, { throwIfNoEntry: false });
-	if (!info) return held;
-	if (!info.isDirectory()) throw new Error('열린 매체의 표식을 확인할 수 없다');
+	if (!exists(dir)) return held;
+	checkDir(dir);
 	for (const name of readdirSync(dir)) {
 		const [, sha256, pid] = MARK.exec(name) ?? [];
 		if (sha256 === undefined) continue;

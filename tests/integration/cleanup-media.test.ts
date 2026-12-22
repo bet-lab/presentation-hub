@@ -389,6 +389,23 @@ it('끝난 서버의 표식은 처음 확인한 때부터 한 기한을 더 남�
 	expect(existsSync(join(marks, ended.sha256))).toBe(false);
 });
 
+it.each(['표식 폴더가 링크', '끝난 정리의 알림에 파일이 있음'])('여는 요청과 정리가 허브가 만들지 않은 파일을 지우지 않는다 (%s)', async (kind) => {
+	const { run, device, home, dir } = await fixture();
+	const file = device('opened');
+	const marks = join(home, 'open');
+	const linked = kind === '표식 폴더가 링크';
+	const real = linked ? join(dir, 'outside') : marks;
+	const kept = join(real, 'cleanup-2147483647', 'mine.txt');
+	write(kept, '사용자의 파일');
+	if (linked) symlinkSync(real, marks);
+	if (linked) await expect(holdMedia(home, [file.sha256])).rejects.toThrow();
+	else await holdMedia(home, [file.sha256]);
+	expect(await run()).toEqual([]);
+	expect(readFileSync(kept, 'utf8')).toBe('사용자의 파일');
+	expect(readFileSync(file.path)).toEqual(file.bytes);
+	if (linked) expect(readdirSync(real)).toEqual(['cleanup-2147483647']);
+});
+
 it('다른 허브가 지우는 동안에는 문서를 내주지 않고 기다리며, 지우는 쪽은 표식을 읽기 전에 그 사실을 알린다', async () => {
 	const { run, device, home, ports } = await fixture();
 	const file = device('shared');
