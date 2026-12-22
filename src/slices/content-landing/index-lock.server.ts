@@ -2,8 +2,15 @@
 import { randomUUID } from 'node:crypto';
 import { chmodSync, linkSync, lstatSync, readFileSync, renameSync, unlinkSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { gitBytes, withTemporaryIndex } from '../../platform/git.server.ts';
 import { checkAnchor, type Checkout } from './checkout.server.ts';
 import { regularFile } from './worktree.server.ts';
+import type { ObjectName } from './write.values.ts';
+
+/** 작업 사본의 스테이징을 만나 멈춘 때의 안내다. 풀면 인덱스가 HEAD와 같아져 같은 명령을 이을 수 있다. */
+export const stagedNotice = '작업 사본에 스테이징된 변경이 있어 멈췄습니다. 작업 파일과 스테이징은 그대로 있습니다. ' +
+	'git diff --cached로 내용을 확인하고, 스테이징에만 있는 파일은 git show :<경로>로 작업 사본 밖에 따로 저장하세요. ' +
+	'그 뒤 git restore --staged . 로 스테이징을 풀고 다시 실행하세요.';
 
 /** 인덱스를 처음 읽은 뒤 별도 Git이 넣은 변경은 기록이 없는 복구에서도 덮지 않는다. */
 export function indexSnapshot(site: Checkout): Buffer | null {
@@ -82,4 +89,18 @@ export function installIndex(site: Checkout, candidate: string, expected: Buffer
 	if (!held() || !sameIndex(site, expected)) return false;
 	renameSync(candidate, index);
 	return true;
+}
+
+/**
+ * 커밋의 인덱스를 따로 만든 뒤, 잠금 안에서 known이 지금 인덱스를 다시 읽어 허락할 때만 바꾼다.
+ * 상태 조회가 갱신한 파일 시각은 스테이징이 아니므로 바이트가 아니라 known의 판정을 따른다.
+ */
+export function rebuildIndex(site: Checkout, commit: ObjectName, known: () => Promise<boolean>): Promise<boolean> {
+	return withTemporaryIndex(site.gitDir, async (candidate) => {
+		await gitBytes(site.root, ['read-tree', commit.text], { index: candidate });
+		return withIndexLock(site, async (held) => {
+			const image = indexSnapshot(site);
+			return await known() && installIndex(site, candidate, image, held);
+		});
+	});
 }

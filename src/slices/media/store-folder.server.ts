@@ -1,10 +1,11 @@
 import { randomUUID } from 'node:crypto';
 import { constants, type BigIntStats } from 'node:fs';
-import { link, lstat, mkdir, open, readdir, realpath, unlink, type FileHandle } from 'node:fs/promises';
+import { link, lstat, mkdir, open, readdir, realpath, type FileHandle } from 'node:fs/promises';
 import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { gitText } from '../../platform/git.server.ts';
 import { deviceMediaDir, objectFile, objectsDir, tmpDir } from './homes.server.ts';
+import { ABANDONED_MS, finishPublish, removeTemporary, sweepTemporaries } from './leftover.server.ts';
 import type { MediaHash } from './media-hash.values.ts';
 import type { ReadCheckout } from './ports.ts';
 import {
@@ -81,14 +82,9 @@ export async function openFolderMediaStore(path: string): Promise<MediaStore> {
 	}
 }
 
-/** 해시 이름은 일반 파일 하나다. 다른 쓰기가 막 이름을 건 경우 임시 이름을 떼기까지만 잠깐 기다린다. */
+/** 매체는 이름이 하나뿐인 일반 파일이다. */
 async function regular(path: string): Promise<BigIntStats | null> {
-	let info = await inspect(path);
-	for (const wait of [2, 8, 32]) {
-		if (info?.nlink !== 2n || !info.isFile()) break;
-		await delay(wait);
-		info = await inspect(path);
-	}
+	const info = await inspect(path);
 	if (info && (!info.isFile() || info.nlink !== 1n)) throw new Error('매체가 단독 일반 파일이 아닙니다.');
 	return info;
 }
@@ -113,6 +109,7 @@ function folder(root: string, media: string, check: () => Promise<void>, remote:
 	const objects = objectsDir(media);
 	const tmp = tmpDir(media);
 	const known = new Map<string, BigIntStats>();
+	let swept = false;
 	const unavailable = (cause: unknown) => remote ? MediaStoreUnavailable.from(cause) : new Error('기기 매체 폴더에 접근할 수 없습니다.', { cause });
 
 	/** 끊긴 뿌리와 권한 등 파일 시스템 오류를 누락·내용 불일치와 구분한다. */
@@ -156,9 +153,20 @@ function folder(root: string, media: string, check: () => Promise<void>, remote:
 		}
 	}
 
-	async function find(hash: MediaHash): Promise<BigIntStats | null> {
+	/** 다른 쓰기가 막 이름을 건 경우 임시 이름을 떼기까지 잠깐 기다린다. 그래도 남았으면 끊긴 게시를 마저 끝낸다. */
+	async function published(hash: MediaHash): Promise<BigIntStats | null> {
 		const path = objectFile(objects, hash);
-		return await directory(dirname(path)) ? regular(path) : null;
+		for (const wait of [2, 8, 32]) {
+			const info = await inspect(path);
+			if (info?.nlink !== 2n || !info.isFile()) return regular(path);
+			await delay(wait);
+		}
+		if (await directory(tmp)) await finishPublish(tmp, path, hash);
+		return regular(path);
+	}
+
+	async function find(hash: MediaHash): Promise<BigIntStats | null> {
+		return await directory(dirname(objectFile(objects, hash))) ? published(hash) : null;
 	}
 
 	async function* read(object: MediaObjectJson): AsyncGenerator<Uint8Array> {
@@ -192,6 +200,9 @@ function folder(root: string, media: string, check: () => Promise<void>, remote:
 		try {
 			const created = await file.stat({ bigint: true });
 			try {
+				// 기기마다 시계가 다르므로 이 저장소가 방금 매긴 시각으로 오래된 것을 가린다.
+				if (!swept) await sweepTemporaries(tmp, Number(created.mtimeMs) - ABANDONED_MS);
+				swept = true;
 				for await (const chunk of checkedBytes(object, bytes)) await file.writeFile(chunk);
 				await file.sync();
 				const written = await file.stat({ bigint: true });
@@ -210,7 +221,7 @@ function folder(root: string, media: string, check: () => Promise<void>, remote:
 			} finally {
 				await directory(tmp);
 				const own = await inspect(path);
-				if (own && same(created, own)) await unlink(path);
+				if (own && same(created, own)) await removeTemporary(path);
 			}
 		} finally {
 			await file.close();
@@ -233,7 +244,8 @@ function folder(root: string, media: string, check: () => Promise<void>, remote:
 			const start = await directory(shard);
 			if (!start) throw new Error('매체 목록을 확인할 수 없습니다.');
 			for (const name of await readdir(shard)) {
-				if (storeHash(name).head !== head || !await regular(join(shard, name))) throw new Error('매체 목록을 확인할 수 없습니다.');
+				const hash = storeHash(name);
+				if (hash.head !== head || !await published(hash)) throw new Error('매체 목록을 확인할 수 없습니다.');
 				result.push(name);
 			}
 			const end = await directory(shard);

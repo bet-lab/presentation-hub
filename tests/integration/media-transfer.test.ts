@@ -1,10 +1,10 @@
 /** 실제 서비스나 기존 체크아웃 대신 격리한 Git 폴더와 별도 매체 폴더에서만 시험한다. */
-import { createHash } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import {
-	chmod, link, lstat, mkdir, readdir, readFile, rename, stat, symlink, unlink, writeFile
+	chmod, link, lstat, mkdir, readdir, readFile, rename, stat, symlink, unlink, utimes, writeFile
 } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
-import { afterEach, beforeEach, expect, it } from 'vitest';
+import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { gitBytes, gitText } from '../../src/platform/git.server.ts';
 import { openDeviceMediaStore, openFolderMediaStore } from '../../src/slices/media/store-folder.server.ts';
 import { createMemoryMediaStore } from '../../src/slices/media/store-memory.server.ts';
@@ -156,6 +156,67 @@ it.each(['symlink', 'link', 'directory'])('해시 자리가 %s이면 조회·목
 	await expect(remote.put(object, bytes())).rejects.toThrow();
 	expect((await lstat(path)).ino).toBe(before.ino);
 	expect(await readFile(outside)).toEqual(svg);
+});
+
+/** 이름을 건 뒤 임시 이름을 떼기 전에 강제 종료된 모양이다. */
+async function interrupted(home: string, name: string, content: Uint8Array = svg) {
+	const temporary = join(home, 'tmp', name);
+	await mkdir(dirname(temporary), { recursive: true });
+	await mkdir(dirname(pathOf(home)), { recursive: true });
+	await writeFile(temporary, content);
+	await link(temporary, pathOf(home));
+	return temporary;
+}
+
+it.each([
+	['device', '11111111-2222-4333-8444-555555555555'],
+	['shared', '11111111-2222-4333-8444-555555555555'],
+	['device', '4321-0123456789abcdef']
+])('이름을 건 직후 끊긴 게시는 다음 조회가 임시 이름만 떼고 이어간다 (%s, %s)', async (kind, name) => {
+	const { store, media } = await repository('device');
+	const home = kind === 'device' ? media : folder;
+	const target = kind === 'device' ? store : remote;
+	for (const use of [
+		() => target.has(hash), () => target.list(), () => verifyMedia([object], target), () => target.put(object, bytes())
+	]) {
+		await interrupted(home, name);
+		await use();
+		expect(await readdir(join(home, 'tmp'))).toEqual([]);
+		expect((await lstat(pathOf(home))).nlink).toBe(1);
+		expect(await readFile(pathOf(home))).toEqual(svg);
+		await unlink(pathOf(home));
+	}
+});
+
+it.each([
+	['바이트가 해시와 다르다', '11111111-2222-4333-8444-555555555555', Buffer.from('<sgv/>')], ['허브가 붙인 이름이 아니다', 'mine.svg', svg]
+])('두 이름이 남았어도 %s면 어느 쪽도 지우지 않고 거절한다', async (_, name, content) => {
+	const temporary = await interrupted(folder, name, content);
+	await expect(remote.has(hash)).rejects.toThrow();
+	await expect(remote.put(object, bytes())).rejects.toThrow();
+	expect(await readFile(temporary)).toEqual(content);
+	expect(await readFile(pathOf(folder))).toEqual(content);
+});
+
+it('게시하지 못한 임시 파일은 저장소의 시각으로 하루가 지난 것만 치운다. 다른 기기가 쓰는 중인 것과 모르는 파일은 남긴다', async () => {
+	const tmp = join(folder, 'tmp');
+	await mkdir(tmp);
+	const [stale, writing, linked] = [randomUUID(), randomUUID(), randomUUID()];
+	const hours = (count: number) => new Date(Date.now() - count * 3_600_000);
+	for (const [name, age] of [[stale, 25], [writing, 23], [linked, 25], ['notes.txt', 25]] as const) {
+		await writeFile(join(tmp, name), name);
+		if (name === linked) await link(join(tmp, name), join(base, 'outside'));
+		await utimes(join(tmp, name), hours(age), hours(age));
+	}
+	// 이 기기의 시계가 사흘 앞서도 다른 기기가 방금 쓴 파일을 오래된 것으로 보지 않는다.
+	vi.useFakeTimers({ toFake: ['Date'], now: Date.now() + 3 * 86_400_000 });
+	try {
+		await remote.put(object, bytes());
+	} finally {
+		vi.useRealTimers();
+	}
+	expect((await readdir(tmp)).sort()).toEqual([writing, linked, 'notes.txt'].sort());
+	expect(await readFile(pathOf(folder))).toEqual(svg);
 });
 
 it('읽기 전용 폴더의 조회는 쓰지 않는다. 쓰기 실패와 읽기 권한 거절을 누락으로 처리하지 않는다', async () => {

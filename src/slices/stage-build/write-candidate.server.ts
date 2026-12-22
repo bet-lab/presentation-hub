@@ -1,7 +1,7 @@
-import { mkdir, mkdtemp, realpath, rm, symlink, writeFile } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
+import { mkdir, symlink, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { runBuilder } from './builder-process.server.ts';
+import { openCandidateFolder, removeCandidateFolder } from './candidate-folder.server.ts';
 import { extractCandidate } from './candidate-source.server.ts';
 import { checkCandidateContent, manifestToDraw } from './content-check.server.ts';
 import { TYPE_LINKS } from './content-link.server.ts';
@@ -72,13 +72,13 @@ export async function withBuiltCandidate<T>(
 	input: CandidateInput, readCheckout: CandidatePorts['readCheckout'], use: (built: BuiltCandidate) => Promise<T>,
 	enter: Enter = () => undefined
 ): Promise<T | null> {
-	const dir = await realpath(tmpdir()).then((root) => mkdtemp(join(root, 'ph-write-'))).catch(() => null);
+	const dir = await openCandidateFolder().catch(() => null);
 	if (!dir) return null;
 	try {
 		const built = await build(input, dir, readCheckout, enter).catch(() => null);
 		return built ? await use(built) : null;
 	} finally {
-		await rm(dir, { recursive: true, force: true });
+		await removeCandidateFolder(dir);
 	}
 }
 

@@ -74,7 +74,10 @@ export type Segment = {
 	aligned: boolean;
 	readonly seen: Set<Motion>;
 };
-/** 화면에 띄운 구간들과 그것이 선 곳(deck, 건 테마, 고른 테마). 구간 번호마다 하나다 */
+/**
+ * 화면에 띄운 구간들과 그것이 선 곳(deck, 건 테마, 고른 테마). 구간 번호마다 하나다. 같은 구간을 새로 올리는 동안 남긴 옛 무대만 음수
+ * 번호로 함께 든다(move-drawing.client.ts)
+ */
 export type Screen = { readonly message: DeckMessage; readonly theme: ThemeName | NoTheme; chosen: ThemeName; readonly segments: Map<number, Segment> };
 /**
  * 구간을 올릴 거리: 불러온 장면, 장면이 deck 메시지에 없음, 불러오지 못함, 그만둠. 불러온 장면의 스타일은 그 일을 그만두면 바로 뗀다.

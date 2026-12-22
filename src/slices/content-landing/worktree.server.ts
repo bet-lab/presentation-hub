@@ -20,6 +20,8 @@ export type DiskChanges = {
 	different: WritePath[];
 	unknown: WritePath[];
 	changes: FileChange[];
+	/** 링크나 폴더처럼 일반 파일로 읽지 못한 경로다. 하나라도 있으면 changes는 비어 있다. */
+	unsafe: WritePath[];
 };
 
 /** 쓰려는 이름 둘이 같은 파일을 가리키거나 파일과 폴더가 서로 바뀌는 경우에는 진행하지 않는다. */
@@ -97,13 +99,16 @@ function matches(site: Checkout, file: Image | typeof unsafe, entry?: Entry): bo
 	return file.mode === entry.mode && blobName(site, file.bytes) === entry.oid;
 }
 
-/** 다른 끝에만 있는 파일도 살핀다. 무시 규칙 뒤에 숨은 추가 대상도 확인한다. */
-export async function compareDisk(site: Checkout, head: Tree, other: Tree = head): Promise<DiskChanges | null> {
-	const paths = new Set([...head.keys(), ...other.keys(), ...await visibleFiles(site)]);
+/** 다른 끝에만 있는 파일도 살핀다. 무시 규칙 뒤에 숨은 추가 대상도 확인한다. only를 주면 그 밖의 경로는 읽지 않는다. */
+export async function compareDisk(
+	site: Checkout, head: Tree, other: Tree = head, only: (path: string) => boolean = () => true
+): Promise<DiskChanges | null> {
+	const paths = new Set([...head.keys(), ...other.keys(), ...await visibleFiles(site)].filter(only));
 	if (!distinctPaths(paths)) return null;
 	checkAnchor(site);
 	const different: WritePath[] = [];
 	const unknown: WritePath[] = [];
+	const unsafePaths: WritePath[] = [];
 	const changes: FileChange[] = [];
 	for (const name of [...paths].sort()) {
 		const path = WritePath.parse(name);
@@ -112,10 +117,13 @@ export async function compareDisk(site: Checkout, head: Tree, other: Tree = head
 		if (matches(site, file, head.get(name))) continue;
 		different.push(path);
 		if (!matches(site, file, other.get(name))) unknown.push(path);
-		if (file === unsafe) continue;
+		if (file === unsafe) {
+			unsafePaths.push(path);
+			continue;
+		}
 		changes.push(file ? { path: name, ...file } : { path: name, bytes: null });
 	}
-	return { different, unknown, changes: different.length === changes.length ? changes : [] };
+	return { different, unknown, changes: unsafePaths.length ? [] : changes, unsafe: unsafePaths };
 }
 
 /** 같은 파일의 원문·실행 권한을 모두 확인한다. 입력 순서도 확인 화면의 순서로 고정한다. */

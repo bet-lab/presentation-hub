@@ -1,8 +1,12 @@
 /** 잘림과 겹침은 같은 화면 좌표에서 판정한다. 합성 그림에 붙일 때만 변형 전 앵커 좌표로 환산한다. */
 type Bounds = Pick<DOMRect, 'left' | 'right' | 'top' | 'bottom'>;
 
+// 배치는 1/64픽셀 단위라 이보다 얇게 겹친 것은 배율을 곱하며 생긴 반올림이다. 문장 속 앵커는 앞뒤 글과 맞붙어 있어 이 차이로도 겹쳐 보인다.
+const ROUNDING = 0.01;
+
 function intersects(a: Bounds, b: Bounds): boolean {
-	return a.left < b.right && a.right > b.left && a.top < b.bottom && a.bottom > b.top;
+	return Math.min(a.right, b.right) - Math.max(a.left, b.left) > ROUNDING &&
+		Math.min(a.bottom, b.bottom) - Math.max(a.top, b.top) > ROUNDING;
 }
 
 function intersect(a: Bounds, b: Bounds): Bounds {
@@ -188,6 +192,75 @@ function placedInGridArea(css: CSSStyleDeclaration, block: CSSStyleDeclaration):
 		[css.gridRowStart, css.gridRowEnd, css.gridColumnStart, css.gridColumnEnd].some((line) => line && line !== 'auto');
 }
 
+// 넘치더라도 시작 쪽으로는 나가지 않는 맞춤이다. 여기 없는 값은 나갈 수 있다고 본다.
+const FORWARD = ['', 'normal', 'stretch', 'start', 'flex-start', 'space-between', 'baseline', 'first baseline'];
+
+/**
+ * 그리드와 플렉스가 맞춤 때문에 시작 쪽으로 넘칠 수 있는 가장 큰 길이다. 그쪽은 스크롤 크기에 잡히지 않는다. 다른 배치에서는 0이고,
+ * 픽셀로 풀 수 없는 값이 섞이면 끝없이 넘친다고 본다. own은 이 배치의 항목인 생성 상자다.
+ */
+function startOverflow(base: HTMLElement, css: CSSStyleDeclaration, own?: CSSStyleDeclaration): [number, number] {
+	const grid = /grid/.test(css.display);
+	if (!grid && !/flex/.test(css.display)) return [0, 0];
+	if (css.writingMode && css.writingMode !== 'horizontal-tb') return [Infinity, Infinity];
+	const px = (value: string) => parseFloat(value) || 0;
+	const over = (size: number, room: number) => Number.isNaN(size - room) ? Infinity : Math.max(0, size - room);
+	const outer = (item: CSSStyleDeclaration): [number, number] => [
+		borderSize(item, 'width', NaN) + px(item.marginLeft) + px(item.marginRight),
+		borderSize(item, 'height', NaN) + px(item.marginTop) + px(item.marginBottom)
+	];
+	/** 플렉스에 놓인 것들의 여백까지 더한 크기다. 벌거벗은 글도 항목이고, 여러 줄이면 상자의 너비를 다 쓴다고 본다. */
+	const items = (rooms: readonly [number, number]): [number, number][] => {
+		const [sx, sy] = scaleOf(base);
+		const styles = (['::before', '::after'] as const).map((pseudo) => getComputedStyle(base, pseudo))
+			.filter(({ content }) => content && content !== 'none' && content !== 'normal');
+		const texts: [number, number][] = [];
+		for (const node of base.childNodes) {
+			if (node instanceof Element) styles.push(getComputedStyle(node));
+			else if (node instanceof Text && node.data.trim()) {
+				const range = base.ownerDocument.createRange();
+				range.selectNodeContents(node);
+				const box = range.getBoundingClientRect();
+				texts.push([Math.max(box.width / sx, range.getClientRects().length > 1 ? rooms[0] : 0), box.height / sy]);
+			}
+		}
+		return [...texts, ...styles.filter((item) => item.display !== 'none' && item.position !== 'absolute' && item.position !== 'fixed')
+			.map((item): [number, number] => item.display === 'contents' ? [NaN, NaN] : outer(item))];
+	};
+	const rooms: [number, number] = [
+		borderSize(css, 'width', base.offsetWidth) - edges(css, 'width'), borderSize(css, 'height', base.offsetHeight) - edges(css, 'height')
+	];
+	const [horizontal, vertical] = ([0, 1] as const).map((axis): number => {
+		const room = rooms[axis];
+		const gap = axis ? css.rowGap : css.columnGap;
+		const total = (sizes: readonly number[]) => sizes.reduce((sum, size) => sum + size, 0) + (sizes.length < 2 ? 0 :
+			(sizes.length - 1) * (!gap || gap === 'normal' ? 0 : /^[\d.e-]+(px|%)$/.test(gap) ? pixels(gap, room) : NaN));
+		const content = axis ? css.alignContent : css.justifyContent;
+		// 플렉스의 항목은 어느 축이 교차축이든 align으로 맞춘다.
+		const align = axis === 1 || !grid;
+		const auto = own && (align ? own.alignSelf : own.justifySelf);
+		const self = auto === 'auto' ? align ? css.alignItems : css.justifyItems : auto;
+		if (grid) {
+			// 계산된 목록에는 저절로 생긴 칸까지 픽셀로 들어 있다. 대괄호는 선의 이름이다.
+			const tracks = (axis ? css.gridTemplateRows : css.gridTemplateColumns).replace(/\[[^\]]*\]/g, ' ').trim().split(/\s+/).map(parseFloat);
+			return (FORWARD.includes(content) ? 0 : over(total(tracks), room)) +
+				(own && self !== undefined && !FORWARD.includes(self) ? over(outer(own)[axis], Math.min(...tracks)) : 0);
+		}
+		const single = css.flexWrap === 'nowrap';
+		if (css.flexDirection.startsWith('row') === (axis === 0)) {
+			if (FORWARD.includes(css.justifyContent) && !css.flexDirection.endsWith('reverse')) return 0;
+			const sizes = items(rooms).map((size) => size[axis]);
+			// 줄을 바꾸면 한 항목이 줄보다 길 때만 넘친다.
+			return over(single ? total(sizes) : Math.max(...sizes), room);
+		}
+		if (single) return own && self !== undefined && !FORWARD.includes(self) ? over(outer(own)[axis], room) : 0;
+		if (FORWARD.includes(css.alignContent) && css.flexWrap !== 'wrap-reverse') return 0;
+		// 줄이 몇인지 몰라 항목마다 한 줄이라고 본다.
+		return over(total(items(rooms).map((size) => size[axis])), room);
+	});
+	return [horizontal, vertical];
+}
+
 /**
  * 상대 위치가 한 축에서 옮길 수 있는 거리의 범위다. 한쪽만 지정했으면 반대쪽은 부호를 바꾼 값이다.
  * 둘 다 지정하면 글의 방향이 하나를 고르므로 둘 다 품는다.
@@ -214,28 +287,39 @@ function generatedBoxes(host: HTMLElement, css: CSSStyleDeclaration): Bounds[] {
 	const height = borderSize(css, 'height', NaN);
 	const sized = Number.isFinite(width + height);
 	const [w, h] = sized ? [width, height] : [1, 1];
+	// 끝 쪽으로 넘친 것은 스크롤 크기에 들어 있다. 오른쪽에서 왼쪽으로 쓰면 왼쪽이 끝이다.
+	const [scrolledX, scrolledY] = [base.scrollWidth - base.clientWidth, base.scrollHeight - base.clientHeight];
+	const rtl = parent.direction === 'rtl';
 
 	let area: Bounds;
 	if (block) {
 		const left = parseFloat(css.left) + parseFloat(css.marginLeft) + parseFloat(parent.borderLeftWidth) - base.scrollLeft;
 		const top = parseFloat(css.top) + parseFloat(css.marginTop) + parseFloat(parent.borderTopWidth) - base.scrollTop;
 		if (!sized || !Number.isFinite(left + top)) return [origin];
-		const [gridX, gridY] = placedInGridArea(css, parent) ? [base.scrollWidth, base.scrollHeight] : [0, 0];
+		// 칸의 자리는 알 수 없으므로 그리드 안 어디에나 있다고 본다.
+		const placed = placedInGridArea(css, parent);
+		const [startX, startY] = placed ? startOverflow(base, parent) : [0, 0];
 		area = {
-			left: left - Math.max(0, gridX - base.clientWidth), top: top - Math.max(0, gridY - base.clientHeight),
-			right: left + w + gridX, bottom: top + h + gridY
+			left: left - (placed ? Math.max(startX, scrolledX) : 0), top: top - startY,
+			right: left + w + (placed ? base.clientWidth + Math.max(rtl ? startX : 0, scrolledX) : 0),
+			bottom: top + h + (placed ? base.clientHeight + scrolledY : 0)
 		};
 	} else {
 		const [hostWidth, hostHeight] = [origin.width / sx, origin.height / sy];
-		const [overX, overY] = sized ? [Math.max(0, w - hostWidth), Math.max(0, h - hostHeight)] : [0, 0];
-		// 상대 위치는 배치를 마친 뒤 그림만 옮긴다.
+		const [startX, startY] = startOverflow(base, parent, css);
+		const [wide, tall] = sized ? [w - hostWidth, h - hostHeight] : [0, 0];
+		const overX = Math.max(startX, wide, rtl ? scrolledX : 0);
+		const overY = Math.max(startY, tall);
+		// 상대 위치는 배치를 마친 뒤 그림만 옮긴다. 스크롤 크기는 옮긴 뒤의 자리로 잰 값이라, 넘친 것을 안으로 끌어오면
+		// 옮기기 전에 넘친 폭을 알 수 없다. 그래도 옮긴 뒤의 끝은 스크롤 크기 안이다.
 		const relative = css.position === 'relative';
 		const [minX, maxX] = relative ? relativeShift(css.left, css.right) : [0, 0];
 		const [minY, maxY] = relative ? relativeShift(css.top, css.bottom) : [0, 0];
 		area = {
-			left: minX - overX + Math.min(0, px(css.marginLeft)), top: minY - overY + Math.min(0, px(css.marginTop)),
-			right: maxX + hostWidth + Math.max(overX, base.scrollWidth - base.clientWidth) - Math.min(0, px(css.marginRight)),
-			bottom: maxY + hostHeight + Math.max(overY, base.scrollHeight - base.clientHeight) - Math.min(0, px(css.marginBottom))
+			left: (rtl ? Math.min(minX - overX, -scrolledX) : minX - overX) + Math.min(0, px(css.marginLeft)),
+			top: minY - overY + Math.min(0, px(css.marginTop)),
+			right: hostWidth + Math.max(scrolledX, maxX + Math.max(rtl ? overX : wide, scrolledX)) - Math.min(0, px(css.marginRight)),
+			bottom: hostHeight + Math.max(scrolledY, maxY + Math.max(tall, scrolledY)) - Math.min(0, px(css.marginBottom))
 		};
 	}
 

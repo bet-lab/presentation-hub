@@ -328,17 +328,40 @@ describe('프로세스 중단 뒤의 파일과 인덱스', () => {
 		expect(existsSync(journal)).toBe(false);
 	});
 
-	it('파일이 HEAD와 일치하면 진단 때 그대로 둔 인덱스만 복구한다', async () => {
-		const { save, open, git, seed, state } = await fixture();
+	it('인덱스가 없어지면 파일은 그대로 두고 HEAD에서 다시 만든다', async () => {
+		const { save, open, git, index, state } = await fixture();
 		await save();
-		git('read-tree', seed);
+		const files = state().files;
+		unlinkSync(index);
 		const tx = await open();
-		const before = state();
-		expect((await tx.inspect()).changes).toEqual([]);
-		expect(state()).toEqual(before);
+		expect(await tx.inspect()).toMatchObject({ problem: null, changes: [] });
+		expect(existsSync(index)).toBe(false);
 		expect((await inWriteQueue(tx.recover)).problem).toBeNull();
-		expect(state().files).toEqual(before.files);
+		expect(state().files).toEqual(files);
 		expect(git('status', '--porcelain')).toBe('');
+	});
+
+	it('파일이 HEAD와 같아도 인덱스에만 있는 원문은 지우지 않고, 스테이징을 풀면 다시 쓴다', async () => {
+		const { save, open, git, file, state } = await fixture();
+		await save();
+		const saved = git('rev-parse', 'HEAD');
+		writeFileSync(file(left), 'staged only');
+		writeFileSync(file('draft.txt'), 'new and staged only');
+		git('add', left, 'draft.txt');
+		writeFileSync(file(left), 'next');
+		unlinkSync(file('draft.txt'));
+		const before = state();
+		const tx = await open();
+		const stopped = { problem: 'external', paths: ['draft.txt', left] };
+		expect(await tx.inspect()).toMatchObject({ ...stopped, changes: [], issue: 'staged' });
+		expect(await inWriteQueue(tx.recover)).toMatchObject(stopped);
+		expect(await inWriteQueue(() => tx.save({ expected: saved, changes, message: 'later' }))).toMatchObject(stopped);
+		expect(state()).toEqual(before);
+		expect(git('show', ':draft.txt')).toBe('new and staged only');
+		expect(git('show', ':' + left)).toBe('staged only');
+		git('restore', '--staged', '.');
+		expect((await tx.inspect()).problem).toBeNull();
+		expect((await inWriteQueue(tx.recover)).problem).toBeNull();
 	});
 });
 

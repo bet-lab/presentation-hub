@@ -144,24 +144,22 @@ it('쓰기 거절 사유는 고정된 안내와 로컬 분류로만 알리고 �
 	}
 });
 
-it('시작 시 인덱스를 복구한다. 이후 GET은 인덱스와 사라진 훅에 손대지 않는다', async () => {
+it('시작할 때 없어진 인덱스를 다시 만든다. 이후 GET은 인덱스와 사라진 훅에 손대지 않는다', async () => {
 	const { repo, file, start } = await fixture();
-	const unstage = () => repo.git('update-index', '--force-remove', first);
-	await unstage();
+	const index = file('.git/index');
+	await unlink(index);
 	const service = start();
 	await service.ready;
 	expect(await repo.git('diff', '--cached', '--name-only')).toBe('');
-	await unstage();
+	await unlink(index);
 	const hook = file('.git/hooks/pre-commit');
 	await rename(hook, hook + '.before');
-	const index = await readFile(file('.git/index'));
 	const results = await Promise.all(Array.from({ length: 6 }, () => service.review(new Request(endpoint))));
 	for (const response of results) {
 		expect(response.headers.get('cache-control')).toBe('no-store');
 		expect(await response.json()).toMatchObject({ state: 'clean' });
 	}
-	expect(await readFile(file('.git/index'))).toEqual(index);
-	await expect(stat(hook)).rejects.toMatchObject({ code: 'ENOENT' });
+	for (const path of [index, hook]) await expect(stat(path)).rejects.toMatchObject({ code: 'ENOENT' });
 });
 
 it('커밋 원문의 강한 태그를 쓴다. 부적합한 요청은 파일·커밋을 바꾸지 않는다', async () => {
@@ -400,7 +398,7 @@ it('손상된 중단 기록은 최초 게시를 막고 파일·인덱스·기록
 
 it('인덱스가 잠겨 시작 복구가 실패하면 게시를 보류하고 재시작에서만 다시 시도한다', async () => {
 	const { start, repo, file } = await fixture();
-	await repo.git('update-index', '--force-remove', first);
+	await unlink(file('.git/index'));
 	await writeFile(file('.git/index.lock'), '다른 작업');
 	const service = start();
 	expect(await service.ready).toEqual({ startBlocked: true });
@@ -411,7 +409,7 @@ it('인덱스가 잠겨 시작 복구가 실패하면 게시를 보류하고 재
 	expect(await readFile(file('.git/index.lock'), 'utf8')).toBe('다른 작업');
 	await unlink(file('.git/index.lock'));
 	expect(await (await service.review(new Request(endpoint))).json()).toMatchObject({ state: 'blocked' });
-	expect(await repo.git('diff', '--cached', '--name-only')).toBe(first + '\n');
+	await expect(stat(file('.git/index'))).rejects.toMatchObject({ code: 'ENOENT' });
 	expect(await start().ready).toEqual({});
 	expect(await repo.git('diff', '--cached', '--name-only')).toBe('');
 });
@@ -485,6 +483,27 @@ it('스테이징과 미해결 병합을 구분하고 작업 파일이 HEAD와 �
 		state: 'blocked', message: expect.stringContaining('병합 충돌'), changes: []
 	});
 	expect(await readFile(file('.git/index'))).toEqual(index);
+});
+
+it('인덱스에만 있는 원문이 남은 채 시작해도 지우지 않고 알리며, 스테이징을 풀면 재시작 없이 다시 쓴다', async () => {
+	const { start, repo, file } = await fixture();
+	await writeFile(file(first), 'staged only');
+	await writeFile(file('draft.txt'), 'new and staged only');
+	await repo.git('add', first, 'draft.txt');
+	await writeFile(file(first), source);
+	await unlink(file('draft.txt'));
+	const index = await readFile(file('.git/index'));
+	const service = start();
+	expect(await service.ready).toEqual({});
+	const read = async () => (await service.review(new Request(endpoint))).json();
+	expect(await read()).toMatchObject({ state: 'blocked', message: expect.stringContaining('git diff --cached'), changes: [] });
+	expect(await readFile(file('.git/index'))).toEqual(index);
+	expect(await repo.git('show', ':draft.txt')).toBe('new and staged only');
+	expect(await repo.git('show', ':' + first)).toBe('staged only');
+	await repo.git('restore', '--staged', '.');
+	expect(await read()).toMatchObject({ state: 'clean' });
+	const etag = tag(await service.testResource(new Request(endpoint), 'a'));
+	expect((await service.testResource(mutation('PUT', etag, updated), 'a')).status).toBe(204);
 });
 
 it('쓰기 허가가 사라진 라이브도 중단 기록이 남아 있으면 최초 게시를 막고 기록을 보존한다', async () => {

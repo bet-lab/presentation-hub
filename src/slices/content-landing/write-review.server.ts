@@ -85,7 +85,7 @@ export async function diagnose(tx: WriteTransaction, testResources: boolean) {
 	const snapshot = await tx.inspect();
 	if (snapshot.problem === null) return notice('clean', '');
 	if (snapshot.issue === 'unmerged') return blocked('Git 인덱스에 병합 충돌이나 지원하지 않는 항목이 있습니다. 운영자에게 확인을 요청하세요.');
-	if (snapshot.issue === 'staged') return blocked('스테이징된 변경이 있습니다. 파일을 보존한 채 스테이징을 해제하고 다시 확인하세요.');
+	if (snapshot.issue === 'staged') return blocked('스테이징된 변경이 있습니다. git diff --cached로 내용을 확인하고, 스테이징에만 있는 내용은 따로 저장한 뒤 스테이징을 해제하고 다시 확인하세요.');
 	if (snapshot.paths.length > MAX_FILES) return blocked('변경 파일이 32개를 넘습니다. 운영자와 함께 전체 변경을 확인하세요.');
 	if (snapshot.paths.some((path) => !visiblePath(path, testResources))) {
 		return blocked('검토 범위 밖의 파일이 있습니다. 기기에서 무시 설정과 변경 파일을 확인하세요.');

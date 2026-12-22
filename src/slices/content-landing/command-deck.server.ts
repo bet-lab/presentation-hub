@@ -5,8 +5,8 @@ import {
 import { join } from 'node:path';
 import { bindCheckout, checkAnchor, readHead } from './checkout.server.ts';
 import type { CommandCheckout } from './command-checkout.server.ts';
-import { mediaPending } from './experiment-media-files.server.ts';
 import { validDeckId } from './command-experiment.wire.ts';
+import { mediaPending, unfinished } from './experiment-media-files.server.ts';
 
 const changed = () => new Error('작업 사본이나 덱 폴더가 달라졌습니다. 경로와 커밋을 확인하세요.');
 
@@ -28,7 +28,8 @@ export async function prepareDeck(here: CommandCheckout, id: string, content: st
 	const file = join(folder, 'deck.json');
 	return async () => {
 		if ((await readHead(site)).text !== here.checkout.commit || directory(decks) !== before) throw changed();
-		if (mediaPending(site)) throw new Error('진행 중인 매체 추가나 참고 수집을 먼저 마치세요. hub status로 확인하세요.');
+		// 서버가 답한 뒤에 시작한 매체 추가나 참고 수집도 본다. 여기부터 파일을 닫을 때까지 기다리는 곳이 없다.
+		if (mediaPending(site)) throw new Error(unfinished(site));
 		if (before === null) mkdirSync(decks);
 		const parent = directory(decks);
 		if (!parent || (before && before !== parent)) throw changed();

@@ -2,7 +2,7 @@
 import { mkdir, readFile, rename, symlink, unlink, writeFile } from 'node:fs/promises';
 import { createHash } from 'node:crypto';
 import { join } from 'node:path';
-import { expect, it } from 'vitest';
+import { expect, it, vi } from 'vitest';
 import { syncPorts } from '../../src/apps/hub-server/sync-media.server.ts';
 import {
 	commandCheckout, createWriteService, readTransferCommandResponse, type SyncOptions
@@ -47,7 +47,11 @@ async function fixture() {
 		const writes = createWriteService(roots, {
 			readCheckout, firstBuild, validate: async () => true, sync: { ...config, ...overrides },
 			experiments: {
-				delayMs: 120000, prepare: async () => policy.prepared,
+				delayMs: 120000,
+				prepare: async () => {
+					if (!policy.prepared) throw new Error('설치 중단');
+					return true;
+				},
 				authoring: async (commit) => ({ state: 'checked', commit, errors: [] }),
 				builds: { pause: async () => {}, resume: async () => {}, errors: async () => [] }
 			},
@@ -156,6 +160,44 @@ it('이미 받은 공유 실험의 설치가 중단돼도 같은 원격 커밋�
 	policy.prepared = true;
 	const second = await take();
 	expect(await second.json()).toMatchObject({ owner: 'files', commit: tip, root: first + '.workspaces/trip' });
+});
+
+it('준비가 끊긴 공유 실험의 원격 커밋이 바뀌면 옮길 폴더를 알리고 옮긴 뒤 새 커밋에서 연다', async () => {
+	const { open, policy, advance, first, dir } = await fixture();
+	await advance('처음 공유', 'trip');
+	const server = open();
+	await server.run();
+	const take = () => server.experiment(post({ action: 'try', name: 'trip' }));
+	policy.prepared = false;
+	expect((await take()).status).toBe(409);
+	policy.prepared = true;
+	const next = await advance('다시 공유', 'trip');
+	await server.run();
+	const stopped = await take();
+	expect(stopped.status).toBe(409);
+	expect(await stopped.json()).toMatchObject({ message: expect.stringMatching(/\.workspaces\/trip.*옮긴 뒤.*hub try trip/) });
+	await rename(first + '.workspaces/trip', join(dir, 'moved'));
+	expect(await (await take()).json()).toMatchObject({ owner: 'files', commit: next });
+});
+
+it('충돌 실험을 준비하지 못하면 옮길 폴더를 서버 로그로 알리고 옮긴 뒤 같은 동기화로 이어 간다', async () => {
+	const { open, policy, advance, first, dir, a } = await fixture();
+	await writeFile(join(first, 'article.txt'), '이 기기');
+	await a('commit', '-qam', '이 기기');
+	const name = 'sync-' + (await advance('다른 기기')).slice(0, 12);
+	const server = open();
+	policy.prepared = false;
+	expect(await server.run()).toMatchObject({ stage: 'conflict', problem: 'experiment' });
+	const root = first + '.workspaces/' + name;
+	await writeFile(join(root, 'note'), '사용자의 글');
+	const log = vi.spyOn(console, 'error').mockImplementation(() => {});
+	policy.prepared = true;
+	expect(await server.run()).toMatchObject({ stage: 'conflict', problem: 'experiment', experiment: null });
+	expect(log).toHaveBeenCalledWith(expect.stringMatching(/\.workspaces\/sync-.*옮긴 뒤.*hub sync/));
+	log.mockRestore();
+	await rename(root, join(dir, 'moved'));
+	expect(await server.run()).toMatchObject({ stage: 'conflict', problem: 'merge', experiment: name });
+	expect(await readFile(join(dir, 'moved/note'), 'utf8')).toBe('사용자의 글');
 });
 
 it('충돌 실험의 따라잡기 중에는 공유를 차단하고 해결을 반영한 뒤 자동으로 올린다', async () => {
