@@ -20,10 +20,10 @@ function keepFocus(root: HTMLElement, signal: AbortSignal) {
 		const saved = sessionStorage.getItem(key);
 		sessionStorage.removeItem(key);
 		if (saved && places.includes(saved) && document.activeElement === document.body) {
-			root.querySelector<HTMLElement>(saved)?.focus({ preventScroll: true });
+			root.querySelector<HTMLElement>(saved)?.focus();
 		}
 		window.addEventListener('pagehide', (event) => {
-			if (event.persisted) return;
+			if (event.persisted || !root.contains(document.activeElement)) return;
 			const place = places.find((selector) => root.querySelector(selector) === document.activeElement);
 			if (place) {
 				try { sessionStorage.setItem(key, place); } catch { /* 저장 공간이 없어도 선택은 주소에 있다. */ }
