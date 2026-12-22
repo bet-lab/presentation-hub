@@ -44,7 +44,17 @@ export type LibraryPorts = {
 
 /** 연산·파일 검사는 편집 슬라이스가 맡고 저장 경계에는 최종 원문과 진단만 넘긴다. */
 type DeckIssue = { rule: string; path: string; message: string };
+/** 브라우저에서 받은 원본의 이름과 바이트다. 메타와 파생 관계는 서버에서만 만든다. */
+export type DeckMediaPorts = {
+	hashes(files: readonly LibraryFile[]): string[];
+	prepare(root: string, commonDir: string, inputs: readonly { name: string; bytes: Uint8Array }[]): Promise<{
+		added: { name: string; ref: string; type: string; size: number }[];
+		files: { path: string; text: string }[];
+	}>;
+};
+/** 매체를 받지 않는 조립에서도 기존 저장과 복제는 그대로 쓴다. */
 export type DeckSavePorts = {
+	media?: DeckMediaPorts;
 	summary(operations: string | null): string | null;
 	idIssue(id: string): DeckIssue | null;
 	encode(input: { id: string; text: string; create: boolean; from?: string }, name?: string): Promise<
