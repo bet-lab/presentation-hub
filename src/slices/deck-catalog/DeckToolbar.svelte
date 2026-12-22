@@ -5,6 +5,7 @@
 	꼴 바꾸기는 붙어 있는 두 칸짜리 고르기 단추다. 하나는 늘 골라져 있다(고른 칸을 다시 눌러도 풀리지 않는다). 고른 칸은 회색 칠로만 보인다.
 -->
 <script lang="ts">
+	import { Button } from '$hub-ui/ui/button/index.ts';
 	import LayoutGridIcon from '@lucide/svelte/icons/layout-grid';
 	import SearchIcon from '@lucide/svelte/icons/search';
 	import TableIcon from '@lucide/svelte/icons/table';
@@ -19,6 +20,7 @@
 		count,
 		onquery,
 		onform,
+		oncreate,
 		element = $bindable(null)
 	}: {
 		query: DeckQuery;
@@ -26,6 +28,7 @@
 		/** 덱 수의 문장. 목록을 받기 전에는 null 이다 */
 		count: string | null;
 		onquery?: (text: string) => void;
+		oncreate?: (trigger: HTMLElement) => void;
 		onform?: (form: ListForm) => void;
 		/** 조작부 줄의 요소. 목록이 이 줄에 가린 높이를 잰다 */
 		element?: HTMLElement | null;
@@ -44,10 +47,10 @@
 
 <div
 	bind:this={element}
-	class="sticky top-bar z-5 flex h-bar shrink-0 items-center justify-between gap-4 border-b bg-background px-page"
+	class="sticky top-bar z-5 flex h-bar shrink-0 items-center justify-between gap-2 sm:gap-4 border-b bg-background px-page"
 	data-testid="deck-toolbar"
 >
-	<InputGroup.Root class="max-w-xs bg-background dark:bg-background">
+	<InputGroup.Root class="min-w-0 max-w-xs bg-background dark:bg-background">
 		<InputGroup.Addon>
 			<SearchIcon />
 		</InputGroup.Addon>
@@ -60,9 +63,9 @@
 			oninput={(event) => onquery?.(event.currentTarget.value)}
 		/>
 	</InputGroup.Root>
-	<div class="flex shrink-0 items-center gap-3">
+	<div class="flex shrink-0 items-center gap-2 sm:gap-3">
 		{#if count !== null}
-			<p class="text-2xs text-muted-foreground tabular-nums" data-testid="deck-count">{count}</p>
+			<p class="text-2xs text-muted-foreground tabular-nums max-sm:sr-only" data-testid="deck-count">{count}</p>
 		{/if}
 		<ToggleGroup.Root type="single" variant="outline" aria-label="목록의 꼴" disabled={!onform} bind:value={() => form.name, pick}>
 			{#each FORMS as item (item.form.name)}
@@ -83,5 +86,6 @@
 				</Tooltip.Root>
 			{/each}
 		</ToggleGroup.Root>
+		<Button disabled={!oncreate} onclick={(e) => oncreate?.(e.currentTarget)}>새 덱</Button>
 	</div>
 </div>

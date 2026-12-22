@@ -1,0 +1,78 @@
+<script lang="ts" generics="G extends { id: string }, P">
+	import { tick, untrack } from 'svelte';
+	import { beforeNavigate, goto, refreshAll } from '$app/navigation';
+	import { resolve } from '$app/paths';
+	import { page } from '$app/state';
+	import { Button } from '$hub-ui/ui/button/index.ts';
+	import { currentEditor, type EditorAction, type EntryProps } from './editor-commands.svelte.ts';
+	import { leavingEditor, positionSearch, readPosition, watchEditor, type Position } from './editor-entry.client.ts';
+
+	let { id, workspace, eventsUrl, Editor, screen }: EntryProps<G, P> = $props();
+	const editor = currentEditor();
+	const url = $derived(page.shallow?.url ?? page.url);
+	let current = $state.raw(untrack(() => screen));
+	let dirty = false;
+	let notice = $state<string | null>(null);
+	let retry = $state(0);
+	let serial = 0;
+	let command = $state.raw<{ name: EditorAction; serial: number } | null>(null);
+	const changes = $state({ decks: 0, reconnected: 0, library: 0 });
+
+	beforeNavigate((navigation) => {
+		if (leavingEditor(dirty, navigation) && !window.confirm('저장하지 않은 변경이 있습니다. 편집 화면을 떠날까요?')) navigation.cancel();
+	});
+
+	$effect.pre(() => {
+		if (screen) current = screen;
+	});
+
+	const ready = $derived(current !== null);
+	$effect(() => {
+		if (ready) return editor.attach((name) => { command = { name, serial: ++serial }; });
+	});
+
+	$effect(() => {
+		void retry;
+		return watchEditor({
+			source: new EventSource(eventsUrl), browser: window,
+			known: () => current?.generation.id,
+			refresh: async () => { await refreshAll(); await tick(); },
+			changed: (kind) => { changes[kind]++; },
+			failed: (message) => { notice = message; }
+		});
+	});
+
+	/** 감시가 닫힌 작업 공간은 세대를 먼저 열고 다시 구독한다. 편집 중인 덱은 유지한다. */
+	async function reopen() {
+		notice = null;
+		try {
+			await refreshAll();
+			changes.reconnected++;
+			changes.library++;
+			retry++;
+		} catch {
+			notice = '장면을 다시 읽지 못했습니다.';
+		}
+	}
+
+	function select(position: Position | null) {
+		const search = positionSearch(url, position);
+		if (search === null) return;
+		const options = { reset: false, shallow: true, replace: true, state: page.state };
+		void goto(workspace === undefined
+			? resolve(`/(hub)/(live)/decks/[id]/edit${search}`, { id })
+			: resolve(`/(hub)/w/[name]/decks/[id]/edit${search}`, { name: workspace, id }), options);
+	}
+</script>
+
+{#if notice || !current}
+	<div class="flex items-center gap-2 border-b px-page py-2" role="alert">
+		{notice ?? '편집할 장면을 불러오지 못했습니다.'}
+		<Button variant="outline" onclick={reopen}>다시 연결</Button>
+	</div>
+{/if}
+{#if current}
+	<Editor {id} {workspace} asset={url.searchParams.get('asset') ?? undefined} {...current}
+		position={readPosition(url.search)} onposition={select} ondirty={(value) => dirty = value}
+		{command} {...changes} />
+{/if}

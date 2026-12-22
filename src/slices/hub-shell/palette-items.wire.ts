@@ -11,7 +11,12 @@ const entry = v.object({
 export type PaletteItem = v.InferOutput<typeof entry>;
 
 /** 잘못된 응답은 빈 라이브러리와 구별한다. */
+export function readPaletteCatalog(raw: unknown) {
+	const parsed = v.safeParse(v.object({ items: v.array(entry), writable: v.optional(v.boolean(), false) }), raw);
+	return parsed.success ? parsed.output : null;
+}
+
+/** 참고만 쓰는 호출은 권한이 빠진 이전 목록도 읽을 수 있다. */
 export function readPaletteItems(raw: unknown): PaletteItem[] | null {
-	const parsed = v.safeParse(v.object({ items: v.array(entry) }), raw);
-	return parsed.success ? parsed.output.items : null;
+	return readPaletteCatalog(raw)?.items ?? null;
 }
