@@ -37,14 +37,16 @@ export default defineScene({ id: 'clip-clock', version: 1, name: '영상', kind:
 <button type="button" data-phase={phase} data-time={time}>뒤에 나오는 영상</button>
 <video muted playsinline preload="auto" bind:this={video}></video>
 <style>
-	button { animation: pulse 5s linear infinite; }
+	button { animation: pulse 30s linear infinite; }
 	@keyframes pulse { from { opacity: 0.1; } to { opacity: 1; } }
 	@media (prefers-reduced-motion: reduce) { button { animation-play-state: paused; } }
 </style>`);
 	const first = { id: 'first', scene: 'title', sceneVersion: 1, seed: 9, props: { title: '첫 장' }, beats: [] };
-	for (const kind of ['push', 'zoom']) {
-		const id = 'clock-' + kind;
-		const second = { ...first, id: 'second', scene: 'clip-clock', props: { clip }, enter: { kind, ease: 'linear', dur: 1000 } };
+	// macOS CI 러너의 WebKit은 브라우저를 띄우고 처음 여는 영상의 첫 화면까지 2초를 넘길 때가 있다. 그래도 전환 중에 도착할 만큼 길게 둔다.
+	// 동작 줄이기 시험은 거꾸로 영상보다 전환이 먼저 끝나야 하므로 짧은 덱을 따로 쓴다.
+	for (const [name, kind, dur] of [['push', 'push', 8000], ['zoom', 'zoom', 8000], ['short', 'push', 1000]] as const) {
+		const id = 'clock-' + name;
+		const second = { ...first, id: 'second', scene: 'clip-clock', props: { clip }, enter: { kind, ease: 'linear', dur } };
 		await putDeck(content.root, id, deckJson({ id, title: '영상', segments: [first, second, { ...second, id: 'third' }] }));
 	}
 	hub = await startHub({ content: content.root });
@@ -64,7 +66,7 @@ const clock = (page: Page) => page.locator(button).first().evaluate((el) => {
 });
 
 // 실제 재생과 CSS 시계는 그대로 두고, 공유 영상의 HEAD 응답만 붙잡는다.
-async function delayed(page: Page, kind: string) {
+async function delayed(page: Page, name: string) {
 	const gate = Promise.withResolvers<void>();
 	const seen = Promise.withResolvers<void>();
 	await page.route('**/media/*', async (route) => {
@@ -74,7 +76,7 @@ async function delayed(page: Page, kind: string) {
 		}
 		await route.continue();
 	});
-	await page.goto(hub.url + '/decks/clock-' + kind + '/present', { waitUntil: 'domcontentloaded' });
+	await page.goto(hub.url + '/decks/clock-' + name + '/present', { waitUntil: 'domcontentloaded' });
 	await seen.promise;
 	await expect(page.locator(button)).toHaveAttribute('data-phase', 'idle');
 	return gate.resolve;
@@ -119,7 +121,7 @@ for (const [kind, at] of [['push', 0.44], ['zoom', 0.23]] as const) {
 
 test('동작 줄이기로 장면이 멈춘 CSS는 영상이 도착해도 재생하지 않는다', async ({ page }) => {
 	await page.emulateMedia({ reducedMotion: 'reduce' });
-	const release = await delayed(page, 'push');
+	const release = await delayed(page, 'short');
 	try {
 		await page.keyboard.press('ArrowRight');
 		await expect(page.locator(button).first()).toHaveAttribute('data-phase', 'entering');
