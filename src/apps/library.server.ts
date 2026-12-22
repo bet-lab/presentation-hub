@@ -1,10 +1,10 @@
 /** GET·조건부 편집·고정한 커밋·작업 폴더가 같은 항목과 묶음 검사를 사용한다. */
-import { themeIssues } from '../slices/content-landing/index.server.ts';
+import { themeIssues, type ReferenceBase } from '../slices/content-landing/index.server.ts';
 import { listDeckMedia } from '../slices/deck-catalog/index.server.ts';
 import { checkContentMedia, type ReadCheckout } from '../slices/media/index.server.ts';
 import { checkReference } from '../slices/requests/index.ts';
 import {
-	editTheme, readThemeFolder, readThemes, readThemesAt, themePath, themeUsage, type ThemeCatalog
+	editTheme, introducedThemeIssues, readThemeFolder, readThemes, readThemesAt, themePath, themeUsage, type ThemeCatalog
 } from '../slices/themes/index.server.ts';
 import { changeItem, checkCanvases, decodeLibraryJson, readReferences } from '../slices/references/index.server.ts';
 import {
@@ -48,6 +48,7 @@ function withUsage(result: ThemeCatalog, [items = [], decks = []]: UsageInputs) 
 export const themeApi = {
 	path: themePath,
 	folder: readThemeFolder,
+	introduced: (before: readonly LibraryFile[], after: readonly LibraryFile[]) => introducedThemeIssues(before, after, ports),
 	read: (files: readonly LibraryFile[], ...usage: UsageInputs) => withUsage(themeCatalog(files), usage),
 	// 폴더 조회도 이미 읽은 참고 원문과 대조한다. 검사에는 위의 엄격한 folder를 쓴다.
 	readAt: async (root: string, library: LibraryFile[], ...usage: UsageInputs) => {
@@ -60,10 +61,11 @@ export const themeApi = {
 
 /** 작업 폴더와 반영 후보에서 한 번 읽은 참고를 매체와 테마의 출처 검사에 함께 넘긴다. */
 export async function checkLibraryMedia(
-	roots: { hubRoot: string; contentRoot: string }, media: { readCheckout: ReadCheckout }, report?: (issue: string) => void
+	roots: { hubRoot: string; contentRoot: string }, media: { readCheckout: ReadCheckout }, report?: (issue: string) => void,
+	referenceBase?: ReferenceBase
 ) {
 	const source = await readLibraryFolder(roots.contentRoot);
 	const checked = await checkContentMedia(roots, await listDeckMedia(roots), catalog(source), media);
-	const issues = await themeIssues(themeApi, roots.contentRoot, source, checked.issues, report);
+	const issues = await themeIssues(themeApi, roots.contentRoot, source, checked.issues, report, referenceBase);
 	return { ...checked, issues: [...checked.issues, ...issues] };
 }

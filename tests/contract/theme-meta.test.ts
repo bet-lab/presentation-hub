@@ -8,7 +8,7 @@ import { decodeLibraryJson } from '../../src/slices/references/index.server.ts';
 import { checkReference, formatReference, parseReference } from '../../src/slices/requests/index.ts';
 import { themePath, themeUsage, type ThemeMeta } from '../../src/slices/themes/index.ts';
 import {
-	editTheme, readThemeFolder, readThemes, readThemesAt, type ThemeFile, type ThemeResult
+	editTheme, introducedThemeIssues, readThemeFolder, readThemes, readThemesAt, type ThemeFile, type ThemeResult
 } from '../../src/slices/themes/index.server.ts';
 import { FIXTURE_CONTENT, HUB, tempDir } from '../helpers/build.ts';
 
@@ -141,6 +141,30 @@ it.each([
 	expect(result.issues).toMatchObject([{ file: path, path: pointer }]);
 	expect(result.themes.map((row) => row.meta.id)).toEqual(['default', 'valid']);
 	expect(editTheme(result, id, bytes('{"status":"adopted"}'), decodeLibraryJson).ok).toBe(false);
+});
+
+it('이전 판과 파일·칸·규칙이 같아도 진술의 잘못된 근거가 바뀌면 새 오류다', () => {
+	const name = 'library/statements/test.json';
+	const entry = (from: string) => [...library, file(name, {
+		id: 'test', v: 1, text: '축을 먼저 읽는다', basis: 'guess', from, state: 'open'
+	})];
+	const before = entry('theme:missing');
+	const after = entry('theme:another');
+	expect(readThemes(before, ports).issues).toEqual(readThemes(after, ports).issues);
+	expect(introducedThemeIssues(before, entry('theme:missing'), ports)).toEqual([]);
+	expect(introducedThemeIssues(before, after, ports)).toMatchObject([
+		{ file: name, path: '/from', rule: 'missing-theme' }
+	]);
+});
+
+it('아직 CSS가 없는 메타의 다른 칸이 깨져 있어도 이번에 끊긴 출처만 짚는다', () => {
+	const draft = file('themes/draft/theme.json', {
+		...meta, id: 'draft', sources: [{}, { item: site, took: '간격' }]
+	});
+	const item = library.find(({ path }) => path === 'library/items/' + site + '.json');
+	if (!item) throw new Error('참고 사이트 원문이 필요하다');
+	expect(introducedThemeIssues([draft, item], [draft], ports))
+		.toMatchObject([{ file: draft.path, path: '/sources/1/item', rule: 'theme-source' }]);
 });
 
 it('순환 계보와 끊긴 계보에 매달린 행을 제외한다. 입력 순서는 판정에 영향을 주지 않는다', () => {

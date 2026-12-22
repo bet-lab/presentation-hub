@@ -74,6 +74,39 @@ async function experiment(root: string) {
 }
 
 describe('테마의 조건부 저장', { timeout: 120_000 }, () => {
+	it('기존 출처 오류와 무관한 참고 메모·판정은 라이브와 허브 실험에 각각 저장하고 오래된 원문은 거절한다', async () => {
+		const repo = await fixture();
+		await put(repo.root, ink, { ...meta, sources: [{ item: 'site-gone', took: '간격' }] });
+		await repo.git('commit', '-qam', '이미 사라진 출처');
+		const tree = await experiment(repo.root);
+		const hub = await repo.start();
+		for (const [prefix, root] of [['/api', repo.root], ['/api/w/paper', tree.root]]) {
+			const library = prefix + '/library';
+			const path = library + '/items/' + site.id;
+			const original = await get(hub, path);
+			expect(original.tag).toBe(tagOf(original.text));
+			const theme = await get(hub, prefix + '/themes/old');
+			const git = gitIn(root);
+			const before = await git('rev-parse', 'HEAD');
+			const list = await (await fetch(hub.url + library)).json();
+			expect(list).toMatchObject({
+				writable: true, themeIssues: [{ file: ink, path: '/sources/0/item', rule: 'theme-source' }]
+			});
+			const patch = { marks: { like: true, note: prefix }, favorite: true };
+			const response = await save(hub, path, original.tag, patch);
+			expect(response.status, await response.text() + hub.output()).toBe(204);
+			expect((await get(hub, path)).value).toEqual({ ...site, ...patch });
+			expect((await save(hub, path, original.tag, { favorite: false })).status).toBe(412);
+			expect((await save(hub, prefix + '/themes/old', theme.tag, { status: 'adopted' })).status).toBe(422);
+			expect((await git('diff', '--name-only', before.trim(), 'HEAD')).trim()).toBe('library/items/site-paper.json');
+			expect(await git('status', '--porcelain')).toBe('');
+		}
+		await cli(hub, repo.dir, 0, 'try', 'paper');
+		const path = '/api/w/paper/library/items/' + site.id;
+		expect((await save(hub, path, (await get(hub, path)).tag, { favorite: false })).status).toBe(403);
+		expect(await cli(hub, tree.root, 1, 'check')).toContain('[theme-source] ' + ink + '#/sources/0/item');
+	});
+
 	it('기본 테마와 구형 테마의 읽기는 파일을 만들지 않는다. 경로·출처·태그와 편집 칸을 검사한다', async () => {
 		const { root, head, initial, start } = await fixture();
 		const hub = await start();

@@ -167,20 +167,27 @@ export function createLibraryService(o: Service) {
 				if (current.problem) return paused();
 			}
 			// 다른 파일만 먼저 저장했으면 그 커밋의 까닭·묶음·진술로 다시 검사한다.
-			const files = await committed(writer, current.head, { themes, path });
+			const files = await readCatalogFiles(await bindCheckout(writer), current.head);
 			const source = (themes ? files.themes : files.library).find((file) => file.path === path);
 			const expected = themes ? themeTag(path, source?.bytes) : source && fileTag(source.bytes);
 			if (input.tag !== expected) return stale();
+			const before = [...files.library, ...files.themes];
 			const result = themes && target.id
-				? ports.themes.edit([...files.library, ...files.themes], target.id, input.bytes)
+				? ports.themes.edit(before, target.id, input.bytes)
 				: ports.edit(files.library, path, input.bytes);
 			if (!result.ok) return rejected(result);
 			if (result.value.path !== path) return invalid();
 			const report = await tx.save({
 				expected: current.head, changes: [{ path, bytes: result.value.bytes }],
 				message: (themes ? '테마 판정과 상태 저장 ' : target.collection === 'items' ? '참고 항목 판정과 즐겨찾기 저장 ' : '취향 진술 저장 ') + target.id,
-				validate: o.validate
+				validate: themes ? o.validate : (commit) => o.validate(commit, before)
 			});
+			// 거절 사유도 처음 고정한 판과 저장하려던 원문으로만 재현한다.
+			if (!themes && report.problem === 'invalid') {
+				const after = before.map((file) => file.path === path ? result.value : file);
+				const issues = ports.themes.introduced(before, after);
+				if (issues.length) return rejected({ ok: false, issues });
+			}
 			const response = o.complete(current.head, report, name);
 			if (response.ok) {
 				if (name === undefined) ports.changed();

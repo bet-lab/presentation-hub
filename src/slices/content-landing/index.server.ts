@@ -2,7 +2,7 @@
 export { createWriteService, type WriteStartup, type WritePorts } from './write-service.server.ts';
 export { writeSettings } from './test-resource.server.ts';
 export { isolateWriterHookProof } from './writer-route.server.ts';
-export type { ValidateWrite } from './ports.ts';
+export type { ReferenceBase, ValidateWrite } from './ports.ts';
 export { prepareWriter, type WriterCheckout, type WriterPorts, type WriterReadOnly, type WriterRoots } from './writer-guard.server.ts';
 export { openWriteTransaction, type WriteTransaction, type SaveFiles, type ResolveExternal } from './transaction.server.ts';
 export type { WriteTarget } from './checkout.server.ts';

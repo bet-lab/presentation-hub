@@ -18,7 +18,7 @@ import { localCommand, reject } from './experiment-request.server.ts';
 import { saveExperiment } from './experiment-save.server.ts';
 import type { createExperimentService } from './experiment-service.server.ts';
 import { blobName, difference, readIndex, treeOf, type Tree } from './objects.server.ts';
-import type { LibraryPorts } from './ports.ts';
+import type { LibraryPorts, SourceIssue } from './ports.ts';
 import { stillCurrent } from './recovery.server.ts';
 import { compareDisk } from './worktree.server.ts';
 import { NoRecord } from './write.model.ts';
@@ -46,6 +46,10 @@ async function clean(site: Checkout, base: string) {
 	return before;
 }
 
+function invalidReference({ file, path, rule }: SourceIssue) {
+	return reject('collection', '참조를 확인해 주세요. [' + rule + '] ' + file + (path ? '#' + path : ''), 422);
+}
+
 async function validate(
 	site: Checkout, base: string, plan: CollectPlan, library: LibraryPorts, verify: VerifyReferenceMedia
 ) {
@@ -55,7 +59,10 @@ async function validate(
 	const before = library.read(original);
 	const after = library.read([...files.values()]);
 	// 재측정·가져오기로 조각이 달라져 기존 테마의 출처가 끊어지면 수집도 확정하지 않는다.
-	if (!before.ok || !after.ok || library.themes.read([...files.values(), ...themes]).issues.length) throw changed();
+	if (!before.ok) return invalidReference(before.issues[0]);
+	if (!after.ok) return invalidReference(after.issues[0]);
+	const [broken] = library.themes.introduced([...original, ...themes], [...files.values(), ...themes]);
+	if (broken) return invalidReference(broken);
 	const prior = collectedItems(before.value.items);
 	const items = collectedItems(after.value.items);
 	const media = new Set(plan.media?.added.map(({ ref }) => ref));
@@ -124,7 +131,8 @@ export async function collectInTurn(
 		await experiments.pause(tree);
 		if (command.action === 'seal') {
 			const plan = proposal(site, command);
-			await validate(site, head.text, plan, library, verify);
+			const problem = await validate(site, head.text, plan, library, verify);
+			if (problem) return problem;
 			const before = await clean(site, head.text);
 			await checkTracked(site, destinations(plan).map(({ path }) => path).filter((path) => !before.has(path)));
 			await writeInTurn(async () => {
@@ -155,7 +163,8 @@ export async function collectInTurn(
 			return reply({ state: 'ready' });
 		}
 		if (action !== 'resume' && action !== 'finish') return refused();
-		await validate(site, previous.base, plan, library, verify);
+		const problem = await validate(site, previous.base, plan, library, verify);
+		if (problem) return problem;
 		if (action === 'resume' && head.text === previous.base) return reply({ state: 'ready' });
 		// ref 이동 뒤 종료된 경우에는 앞 인덱스만 맞춘다. 작업 사본의 새 편집을 두 번째 커밋에 담지 않는다.
 		let record: CollectRecord = previous;

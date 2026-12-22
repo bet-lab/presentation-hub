@@ -3,7 +3,7 @@ import { parseExpressionAt } from 'acorn';
 import type { ThemeFile, ThemeFolderPorts, ThemeLibrary, ThemePorts, ThemeResult } from './ports.ts';
 import { scanThemes } from './folder.server.ts';
 import { ItemId, ThemeId, issue, type ThemeIssue, type ThemeReasons } from './theme.values.ts';
-import { editMeta, legacyTheme, readHubTokens, readMeta, themePath, type ThemeMeta, type ThemePatch } from './theme.wire.ts';
+import { editMeta, legacyTheme, readableSources, readHubTokens, readMeta, themePath, type ThemeMeta, type ThemePatch } from './theme.wire.ts';
 
 export type ThemeRow = { meta: ThemeMeta; path: string; bytes: Uint8Array | null };
 export type ThemeCatalog = { themes: ThemeRow[]; issues: ThemeIssue[]; reasons: ThemeReasons };
@@ -112,7 +112,7 @@ function checkStatements(library: ThemeLibrary, rows: ThemeRow[], issues: ThemeI
 	}
 }
 
-export function readThemes(files: readonly ThemeFile[], ports: ThemePorts): ThemeCatalog {
+function catalogOf(files: readonly ThemeFile[], ports: ThemePorts, checkDraftSources: boolean): ThemeCatalog {
 	const issues: ThemeIssue[] = [];
 	const sorted = [...files].sort(byPath);
 	const inputs = themeInputs(sorted.filter(({ path }) => !path.startsWith('library/')), issues);
@@ -120,17 +120,23 @@ export function readThemes(files: readonly ThemeFile[], ports: ThemePorts): Them
 	const targets = {
 		items: library.targets, sets: library.sets.map(({ id }) => id), themes: ['default', ...inputs.map(({ id }) => id)]
 	};
-	function checkSources(file: string, sources: ThemeMeta['sources']) {
-		for (const [i, { item, piece }] of sources.entries()) {
+	// 참고 수집 중에는 CSS나 다른 칸이 미완성이라도 이미 적은 조각의 유실을 막는다.
+	const drafts = checkDraftSources ? new Set(sorted.filter(({ path }) => path === tokens ||
+		(path.startsWith('themes/') && themePath(path.split('/')[1]) === path))) : null;
+	function checkSources(file: ThemeFile, sources: ReturnType<typeof readableSources>) {
+		drafts?.delete(file);
+		for (const [i, source] of sources.entries()) {
+			if (!source) continue;
+			const { item, piece } = source;
 			const error = ports.checkReference({ item, ...(piece && { piece }) }, targets);
-			if (error) issues.push(issue(file, `/sources/${i}${error.path}`, 'theme-source', error.message));
+			if (error) issues.push(issue(file.path, `/sources/${i}${error.path}`, 'theme-source', error.message));
 		}
 	}
 	for (const file of sorted) {
 		if (file.path !== tokens) continue;
 		const raw = ports.decodeLibraryJson(tokens, file.bytes);
 		const result = raw.ok ? readHubTokens(tokens, raw.value) : raw;
-		if (result.ok) checkSources(tokens, result.value.sources);
+		if (result.ok) checkSources(file, result.value.sources);
 		else issues.push(...result.issues);
 	}
 	const rows: ThemeRow[] = [{ meta: legacyTheme('default'), path: 'themes/default/theme.json', bytes: null }];
@@ -152,12 +158,37 @@ export function readThemes(files: readonly ThemeFile[], ports: ThemePorts): Them
 			const error = ports.checkReference({ set: meta.set }, targets);
 			if (error) issues.push(issue(path, '/set', 'theme-set', error.message));
 		}
-		checkSources(path, meta.sources);
+		checkSources(file, meta.sources);
 		if (issues.length === before) rows.push({ meta, path, bytes });
+	}
+	for (const file of drafts ?? []) {
+		const raw = ports.decodeLibraryJson(file.path, file.bytes);
+		if (raw.ok) checkSources(file, readableSources(raw.value));
 	}
 	const themes = lineage(rows, issues);
 	checkStatements(library, themes, issues);
 	return { themes, issues, reasons: library.reasons };
+}
+
+export function readThemes(files: readonly ThemeFile[], ports: ThemePorts): ThemeCatalog {
+	return catalogOf(files, ports, false);
+}
+
+/** 참고 편집·수집에서만 쓴다. 같은 경로와 규칙이라도 출처 원문이나 실패 원인이 바뀌면 새 진단이다. */
+export function introducedThemeIssues(before: readonly ThemeFile[], after: readonly ThemeFile[], ports: ThemePorts) {
+	const issues = catalogOf(after, ports, true).issues;
+	if (!issues.length) return [];
+	const diagnosed = new Set(issues.map(({ file }) => file));
+	const original = new Map(before.map(({ path, bytes }) => [path, bytes]));
+	const unchanged = new Set<string>();
+	for (const { path, bytes } of after) {
+		if (!diagnosed.has(path)) continue;
+		const prior = original.get(path);
+		if (prior && Buffer.compare(prior, bytes) === 0) unchanged.add(path);
+	}
+	const key = ({ file, path, rule, message }: ThemeIssue) => JSON.stringify([file, path, rule, message]);
+	const existing = new Set(catalogOf(before, ports, true).issues.map(key));
+	return issues.filter((issue) => !unchanged.has(issue.file) || !existing.has(key(issue)));
 }
 
 export async function readThemesAt(contentRoot: string, ports: ThemeFolderPorts): Promise<ThemeCatalog> {
