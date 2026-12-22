@@ -314,7 +314,10 @@ export function createMoveDrawing(o: MoveDrawingOptions): MoveDrawing {
 			if (!segment.spoiled && pictured(segment) && (!own || inherited === null || segment.input.phase.name === 'active')) {
 				return { index, segment, input: own ? segment.drawn.input : null };
 			}
-			if (inherited === null && !own) return { index, segment, input: null };
+			if (inherited !== null) continue;
+			if (!own) return { index, segment, input: null };
+			// 되돌려 놓고 아직 다시 그리는 중인 무대도 한 번은 제대로 보였다. 다시 그 자리로 가다 실패하면 그 그림에 머문다.
+			if (segment.first === 'done' && segment.preload === 'done') return { index, segment, input: segment.input };
 		}
 		return inherited;
 	};
@@ -609,6 +612,8 @@ export function createMoveDrawing(o: MoveDrawingOptions): MoveDrawing {
 			// 바란 phase 는 적어 둔다. 프레임마다 같은 실패를 되풀이하지 않는다.
 			segment.input = input;
 			console.error(`남긴 구간 ${planned.index.value}의 전환을 끝내지 못했다`, error);
+			// 그림은 못 바꿨어도 보이는 채로 남는다. 흐르던 CSS 움직임은 멈춘다.
+			screen.hold(segment);
 		}
 	};
 

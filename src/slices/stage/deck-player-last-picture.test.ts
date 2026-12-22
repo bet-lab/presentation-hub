@@ -363,6 +363,36 @@ describe('이미 보인 화면은 뒤늦은 실패로 비지 않는다', () => {
 		expect(h.replies.at(-1)).toMatchObject({ type: 'stop-failed', at: 1 });
 	});
 
+	it('되돌려 놓고 아직 다시 그리는 중인 장면으로 돌아가다 그 그리기까지 거절돼도 화면이 비지 않는다', async () => {
+		const errors = vi.spyOn(console, 'error').mockImplementation(() => {});
+		cleanup.push(() => errors.mockRestore());
+		const redraw = deferred<void>();
+		let broken = false;
+		const h = start({
+			expandDeck: () => THREE,
+			chunks: {
+				[url('a')]: fakeScene('a'),
+				[url('b')]: paintingScene('b', ({ phase }) => broken && phase === 'active' ? redraw.promise : undefined),
+				[url('c')]: paintingScene('c', () => undefined, Promise.reject(new Error('준비가 거절됐다')))
+			}
+		});
+		h.send(deckMessage(1, { at: 1, scenes: THREE_SCENES }));
+		await flush();
+		const before = shownText(h);
+		expect(before).toMatch(/^b /);
+		broken = true;
+		h.send(key('ArrowRight'));
+		await flush();
+		expect(shownText(h)).toBe(before);
+		h.send(key('ArrowLeft'));
+		await flush();
+		redraw.reject(new Error('다시 그리지 못한다'));
+		await flush();
+		expect(shownText(h)).toBe(before);
+		expect(h.root.querySelectorAll('.ph-stage:not([inert])')).toHaveLength(1);
+		expect(h.replies.at(-1)).toMatchObject({ type: 'stop-failed', at: 1 });
+	});
+
 	it.each(['던짐', '거절'] as const)('같은 구간의 다음 자리를 처음 그리다 실패(%s)해 되돌린 화면은 CSS 움직임도 멈춰 있다', async (how) => {
 		const m = labelledMotions();
 		let failed = false;
@@ -418,7 +448,7 @@ describe('이미 보인 화면은 뒤늦은 실패로 비지 않는다', () => {
 		held.reject(new Error('늦게 거절했다'));
 		await flush();
 		expect(shownText(h)).toMatch(/^a /);
-		expect(errors.mock.calls.length).toBeLessThanOrEqual(1);
+		expect(errors).toHaveBeenCalledTimes(1);
 	});
 
 	it('나가는 장면이 전환 도중에 실패한 뒤 도착 장면의 준비도 거절되면, 나간 장면의 마지막 그림으로 돌아온다', async () => {
