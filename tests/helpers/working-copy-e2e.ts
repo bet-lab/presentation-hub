@@ -77,7 +77,7 @@ class WorkingCopySite {
 	}
 
 	/** 같은 내용 저장소와 데이터로 실제 운영 빌드를 다시 띄운다. */
-	async start(autosaveMs: number): Promise<void> {
+	async start(autosaveMs: number, { bake = false } = {}): Promise<void> {
 		await this.stop();
 		this.hub = await startHub({
 			content: this.root, cacheDir: this.cache,
@@ -86,6 +86,7 @@ class WorkingCopySite {
 				PATH: this.cliEnv.PATH ?? '', HOME: this.dir, XDG_CONFIG_HOME: join(this.dir, 'config'),
 				PLAYWRIGHT_BROWSERS_PATH: dirname(dirname(webkit.executablePath())),
 				HUB_DATA_DIR: join(this.dir, 'data'), HUB_TEST_PAGES: '', HUB_CAPTURE_ENGINE: this.engine,
+				HUB_TEST_SKIP_BAKE: bake ? '' : '1',
 				HUB_AUTOSAVE_MS: String(autosaveMs), pnpm_config_offline: 'true'
 			}
 		});

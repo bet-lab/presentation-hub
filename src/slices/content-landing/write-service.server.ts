@@ -17,6 +17,7 @@ import { createSyncSchedule, type SyncSchedule } from './sync-schedule.server.ts
 import { createSyncStatus } from './sync-status.server.ts';
 import { transferBlocked, transferDisabled, transferInTurn, transferRequest, transferUnknown, type SyncOptions } from './transfer-service.server.ts';
 import { collectInTurn, collectRequest, type VerifyReferenceMedia } from './collect-service.server.ts';
+import { createBrowserExperiments } from './browser-experiment.server.ts';
 import { createResourceAccess } from './resource-access.server.ts';
 import { createAssetService, type AssetPorts } from './asset-service.server.ts';
 import { createDeckService } from './deck-service.server.ts';
@@ -355,6 +356,18 @@ export function createWriteService<C extends { commit: string }>(roots: Roots, p
 		});
 	};
 
+	const browserExperiments = createBrowserExperiments({
+		openingWriter, experiments, localOrigin: options.localOrigin, library: ports.library, remote: ports.sync?.remote ?? null,
+		inspectWriter: () => prepare('inspect'), interrupted: landing.interrupted,
+		authorize: (apply) => authorized(apply, () => readOnly('이 작업 공간은 읽기 전용입니다.'), uncertain),
+		storage: (live) => separateStorage(live, roots, ports.cleanup),
+		land: (tx, live, branch, commit, expected) => landing.apply({ branch }, live, tx, async () => ({ commit }), expected),
+		changed: (name) => {
+			ports.library?.workspaceChanged(name);
+			ports.decks?.workspaceChanged(name);
+		}
+	});
+
 	const access = createResourceAccess({
 		openingWriter, contentRoot: roots.contentRoot, localOrigin: options.localOrigin,
 		listWorkspaces: ports.listWorkspaces,
@@ -374,5 +387,5 @@ export function createWriteService<C extends { commit: string }>(roots: Roots, p
 		await ready;
 		return cleanup ? cleanup.runOnce() : 'skipped' as const;
 	};
-	return { ready, review, library, themes, decks, assets, testResource, commandVersion, land, experiment, transfer, collect, drop, sync, cleanupOnce, startPublication, close };
+	return { ready, review, library, themes, decks, assets, testResource, commandVersion, land, experiment, browserExperiments, transfer, collect, drop, sync, cleanupOnce, startPublication, close };
 }

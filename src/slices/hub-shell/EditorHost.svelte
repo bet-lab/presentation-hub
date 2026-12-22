@@ -11,7 +11,7 @@
 	const editor = currentEditor();
 	const url = $derived(page.shallow?.url ?? page.url);
 	let current = $state.raw(untrack(() => screen));
-	let dirty = false;
+	let dirty = $state(false);
 	let notice = $state<string | null>(null);
 	let retry = $state(0);
 	let serial = 0;
@@ -28,7 +28,7 @@
 
 	const ready = $derived(current !== null);
 	$effect(() => {
-		if (ready) return editor.attach((name) => { command = { name, serial: ++serial }; });
+		if (ready) return editor.attach((name) => { command = { name, serial: ++serial }; }, () => dirty);
 	});
 
 	$effect(() => {

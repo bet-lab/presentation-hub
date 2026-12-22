@@ -1,4 +1,5 @@
 import { createContext, type Component } from 'svelte';
+import { provideExperimentGuard } from './experiment-guard.svelte.ts';
 import type { Position } from './editor-entry.client.ts';
 
 export const EDIT_ACTIONS = [
@@ -13,7 +14,7 @@ export type EditorAction = (typeof EDIT_ACTIONS)[number]['name'];
 type Dispatch = (name: EditorAction) => void;
 const [currentEditor, provideEditor] = createContext<{
 	readonly active: boolean;
-	attach(run: Dispatch): () => void;
+	attach(run: Dispatch, dirty: () => boolean): () => void;
 	send(name: EditorAction): void;
 }>();
 
@@ -22,11 +23,18 @@ export { currentEditor };
 /** 현재 틀 안에서만 명령을 보낸다. 이전 편집기의 해제가 다음 편집기의 등록을 풀지 않는다. */
 export function shareEditor() {
 	let dispatch = $state<Dispatch>();
+	let check = $state<() => boolean>();
+	provideExperimentGuard(() => check?.() ?? false);
 	return provideEditor({
 		get active() { return dispatch !== undefined; },
-		attach(run) {
+		attach(run, dirty) {
+			check = dirty;
 			dispatch = run;
-			return () => { if (dispatch === run) dispatch = undefined; };
+			return () => {
+				if (dispatch !== run) return;
+				dispatch = undefined;
+				check = undefined;
+			};
 		},
 		send(name) { dispatch?.(name); }
 	});
