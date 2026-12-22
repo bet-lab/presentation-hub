@@ -74,7 +74,8 @@ async function deckPage(
 	o: DeckPageInput,
 	document: (p: { generations: GenerationsJson; opened: OpenedDeckJson; derived: DerivedMediaJson }) => Promise<Response>
 ): Promise<Response> {
-	const { opened, derived } = await openDeckWithMedia({ contentRoot: o.contentRoot, id: o.id, scenes: sceneMetasOf(o.generations) }, o.shelf);
+	const { opened, uses, derived } = await openDeckWithMedia({ contentRoot: o.contentRoot, id: o.id, scenes: sceneMetasOf(o.generations) }, o.shelf);
+	await o.shelf.hold(uses, derived);
 	return document({ generations: o.generations, opened, derived });
 }
 
@@ -92,6 +93,7 @@ export async function present(
 ): Promise<Response> {
 	const deck = await openBakeDeck({ contentRoot: o.contentRoot, id: o.id, scenes: sceneMetasOf(o.generations) });
 	const source = await documentInput(o.generations, deck);
+	await o.shelf.hold(deck.uses, source.derived);
 	return presentDocument({ generations: o.generations, opened: deck.opened, presenter: `${o.base}/presenter`, ...source });
 }
 
@@ -325,11 +327,20 @@ export function compose(env: NodeJS.ProcessEnv, building = false): HubApp {
 		capture: (id, themes) => read((generations) => capture({ contentRoot, generations, id, shelf, base: liveDeckBase(id) }, themes)),
 		presenter: (id) => read((generations, input) =>
 			presenter({ contentRoot, generations, id, base: liveDeckBase(id) },
-				async (generation, deck) => ({ ...await input(generation, deck), cards }))),
+				async (generation, deck) => {
+					const source = await input(generation, deck);
+					// 카드는 이 판을 나중에 다시 읽는다. 그 사이 덱이 바뀌어도 처음 연 매체가 남아야 한다.
+					await shelf.hold(deck.uses, source.derived);
+					return { ...source, cards };
+				})),
 		decks: () => live.read((active) => active.decks()),
 		events: () => notifier.subscribe(live.read((active) => active.greeting(), () => [])),
 		file: (generation, path) => serveGenerationFile(cacheDir, generation, path),
-		media: (sha, range) => shelf.serve(sha, range),
+		media: async (sha, range) => {
+			// 서버를 다시 띄우기 전에 연 탭과 문서를 거치지 않는 화면은 매체 요청으로만 안다.
+			await shelf.hold([{ ref: `media:${sha}`, pixels: false }]);
+			return shelf.serve(sha, range);
+		},
 		workspaces: () => listWorkspacesForBrowser(settings.contentRoot),
 		workspaceHome: async (name) => ({ name: (await requireWorkspace(gate, name)).name }),
 		workspaceShell: async (name) => {

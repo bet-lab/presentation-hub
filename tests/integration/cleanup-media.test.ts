@@ -1,12 +1,13 @@
 /** 매번 새로 만든 내용 Git과 그 아래 기기 저장소만 쓴다. 어떤 원격에도 접속하지 않는다. */
 import { createHash } from 'node:crypto';
-import { existsSync, linkSync, mkdirSync, readFileSync, renameSync, symlinkSync, unlinkSync, utimesSync, writeFileSync } from 'node:fs';
+import { existsSync, linkSync, mkdirSync, readdirSync, readFileSync, renameSync, symlinkSync, unlinkSync, utimesSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { expect, it, onTestFinished } from 'vitest';
 import { gitText, withTemporaryIndex } from '../../src/platform/git.server.ts';
 import { inWriteQueue } from '../../src/platform/write-queue.server.ts';
 import { cleanupMediaAndRefs, type CleanupMediaPorts } from '../../src/slices/content-landing/cleanup-refs.server.ts';
 import { cleanupDeviceMedia } from '../../src/slices/media/cleanup.server.ts';
+import { heldMedia, holdMedia } from '../../src/slices/media/open-media.server.ts';
 import { openDeviceMediaStore, openFolderMediaStore } from '../../src/slices/media/store-folder.server.ts';
 import { mediaTransferPlan } from '../../src/slices/media/transfer-plan.server.ts';
 import { tempDir } from '../helpers/build.ts';
@@ -321,6 +322,48 @@ it('ref가 만료된 직후 새 원격 추적 브랜치가 생기면 실제로 �
 	});
 	expect(await run()).toEqual([{ category: 'trash-ref', name: ref, deletedAt }]);
 	expect(readFileSync(file.path)).toEqual(file.bytes);
+});
+
+it('참조와 바이트를 확인하는 사이에 연 문서의 매체도 남긴다', async () => {
+	const { run, device, home, ports } = await fixture();
+	const before = device('opened before');
+	const during = device('opened during review');
+	const orphan = device('orphan');
+	holdMedia(home, [before.sha256]);
+	ports.cleanupDeviceMedia = (live, cutoff, review) => cleanupDeviceMedia(live, cutoff, async (ready) => {
+		const result = await review(ready);
+		return {
+			keep: result.keep,
+			async finish() {
+				const confirm = await result.finish();
+				holdMedia(home, [during.sha256]);
+				return confirm;
+			}
+		};
+	});
+	expect((await run()).map(({ name }) => name)).toEqual([orphan.name]);
+	for (const file of [before, during]) expect(readFileSync(file.path)).toEqual(file.bytes);
+});
+
+it('끝난 서버의 표식은 처음 확인한 때부터 한 기한을 더 남기고, 모르는 이름은 건드리지 않는다', async () => {
+	const { device, home } = await fixture();
+	const [ended, file] = [device('ended'), device('file')];
+	const marks = join(home, 'open');
+	const minute = 60_000;
+	expect(heldMedia(home, Date.now())).toEqual(new Set());
+	holdMedia(home, ['f'.repeat(64), 'not-a-hash']);
+	expect(existsSync(marks)).toBe(false);
+	// 운영체제가 줄 수 있는 범위에서 가장 큰 번호라 도는 프로세스가 없다.
+	const mark = join(marks, ended.sha256 + '-2147483647');
+	mkdirSync(mark, { recursive: true });
+	touch(mark, old - 1_000_000_000_000);
+	write(join(marks, file.sha256 + '-1'), '');
+	write(join(marks, '.DS_Store'), '');
+	expect(heldMedia(home, Date.now() - minute)).toEqual(new Set([ended.sha256, file.sha256]));
+	expect(readdirSync(marks).sort()).toEqual(['.DS_Store', ended.sha256, file.sha256 + '-1'].sort());
+	expect(heldMedia(home, Date.now() - minute)).toEqual(new Set([ended.sha256, file.sha256]));
+	expect(heldMedia(home, Date.now() + minute)).toEqual(new Set([file.sha256]));
+	expect(existsSync(join(marks, ended.sha256))).toBe(false);
 });
 
 it('일부 해시만 받은 판정과 부분 복제 설정은 보존하고 완전한 목록으로 재시도한다', async () => {
