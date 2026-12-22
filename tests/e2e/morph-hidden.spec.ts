@@ -48,6 +48,7 @@ const cases = [
 	['가려진 가장자리', null],
 	['소수 픽셀에 가려진 가장자리', /물리 픽셀/],
 	['강조한 한 줄', null],
+	['배율의 반올림으로만 겹친 앞뒤 글', null],
 	['열 두 칸', null],
 	['기준선이 다른 위 첨자', /기준선/],
 	['두 줄의 인라인', /여러 줄/],
@@ -103,6 +104,21 @@ async function arrange(anchor: HTMLElement, shape: Shape) {
 		parent.style.lineHeight = '2.4';
 		const body = shape === '기준선이 다른 위 첨자' ? '10<sup>−3</sup> m' : '가운데 <strong>강조</strong> 글';
 		parent.innerHTML = '앞 글 <span data-anchor="heading">' + body + '</span> 뒤 글';
+	} else if (shape === '배율의 반올림으로만 겹친 앞뒤 글') {
+		parent.style.width = '600px';
+		parent.innerHTML = '앞 글 <span data-anchor="heading">가운데 <strong>강조</strong> 글</span> 뒤 글';
+		const [before, title, after] = parent.childNodes;
+		const edges = (node: Node) => {
+			const range = document.createRange();
+			range.selectNodeContents(node);
+			return range.getBoundingClientRect();
+		};
+		// 앵커의 자리는 상자와 글줄을 합친 것이다. 맞붙은 글과 어긋나는 글자 크기는 글꼴과 배율에 달려 있어 이 장면에서 찾고, 없으면 맞붙은 채로 본다.
+		const overlaps = () => {
+			const boxes = [edges(title), (title as Element).getBoundingClientRect()];
+			return boxes.some((box) => box.left < edges(before).right || box.right > edges(after).left);
+		};
+		for (let size = 24; size < 48 && !overlaps(); size += 1 / 16) parent.style.fontSize = size + 'px';
 	} else if (shape === '배경 필터') {
 		anchor.style.backdropFilter = 'blur(14px)';
 	} else if (shape === '진행률') {
