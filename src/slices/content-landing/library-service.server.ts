@@ -143,6 +143,8 @@ export function createLibraryService(o: Service) {
 			const result = ports.edit(files, path, input.bytes);
 			if (!result.ok) return rejected(result);
 			if (result.value.path !== path) return invalid();
+			// 소유권, 태그와 편집 규칙을 모두 확인한 뒤에만 빈 커밋과 변경 알림을 생략한다.
+			if (Buffer.compare(source.bytes, result.value.bytes) === 0) return new Response(null, { status: 204, headers: responseHeaders() });
 			const report = await tx.save({
 				expected: current.head, changes: [{ path, bytes: result.value.bytes }],
 				message: (target.collection === 'items' ? '참고 항목 판정과 즐겨찾기 저장 ' : '취향 진술 저장 ') + target.id,

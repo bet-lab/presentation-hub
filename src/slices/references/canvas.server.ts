@@ -145,6 +145,7 @@ export function checkCanvases<T extends Catalog>(
 	const canvasVersions: Record<string, string> = {};
 	const files = new Map<string, Uint8Array>();
 	for (const { path, bytes } of source.value) {
+		if (/^library\/taste\/(?:[a-z0-9]+(?:-[a-z0-9]+)*\/)?\.DS_Store$/.test(path)) continue;
 		if (path.startsWith('library/taste/')) files.set(path, bytes);
 	}
 	for (const item of catalog.value.items) {

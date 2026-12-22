@@ -10,7 +10,12 @@ export type WritePorts = {
 /** 한 판에서 꺼낸 원문만 검사 조립부에 넘긴다. 검사 결과가 다른 파일을 지정해도 저장할 수 없다. */
 export type LibraryFile = { path: string; bytes: Uint8Array };
 export type MediaFile = { path: string; bytes: Uint8Array; mode: string };
-export type LibraryResult<T> = { ok: true; value: T } | {
+/** 같은 원본을 여러 칸에서 쓸 때도 용도와 진단 위치는 각 칸에 속한다. */
+export type LibraryMediaUse = {
+	file: string; path: string; sha256: string; role: 'image' | 'video' | 'svg' | 'pdf' | 'extraction';
+};
+export type LibraryResult<T> = { ok: true; value: T } | LibraryFailure;
+type LibraryFailure = {
 	ok: false; issues: { file: string; path: string; rule: string; message: string }[];
 };
 type JsonValue = string | number | boolean | null | readonly JsonValue[] | { [key: string]: JsonValue };
@@ -18,8 +23,13 @@ export type CanvasTarget = { slug: string; file: string; url: string };
 export type LibraryPorts = {
 	canvas?(files: readonly LibraryFile[], target: CanvasTarget): { status: number; headers: Record<string, string>; body: string } | null;
 	folder(root: string): Promise<LibraryResult<LibraryFile[]>>;
-	read(files: readonly LibraryFile[]): LibraryResult<{ hashes: readonly string[]; [key: string]: JsonValue }>;
-	verifyMedia(root: string, commonDir: string, media: readonly MediaFile[], hashes: readonly string[]): Promise<void>;
+	read(files: readonly LibraryFile[]): LibraryFailure | {
+		ok: true; value: { hashes: readonly string[]; [key: string]: JsonValue }; mediaUses: readonly LibraryMediaUse[];
+	};
+	verifyMediaUses(uses: readonly LibraryMediaUse[], objects: readonly { sha256: string; type: string }[]): void;
+	verifyMedia(
+		root: string, commonDir: string, media: readonly MediaFile[], hashes: readonly string[], uses: readonly LibraryMediaUse[]
+	): Promise<void>;
 	edit(files: readonly LibraryFile[], path: string, patch: Uint8Array): LibraryResult<LibraryFile>;
 	listWorkspaces(root: string): Promise<{ workspaces: { name: string; path: string; openable: boolean }[] } | null>;
 	changed(): void;

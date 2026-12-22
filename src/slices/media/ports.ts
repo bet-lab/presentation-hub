@@ -1,5 +1,10 @@
 // 밖에서 받는 함수와 값. 슬라이스끼리 import하지 않으므로 꼴은 JSON 으로 받는다.
 
+/** 같은 원본을 여러 칸에서 쓸 때도 용도와 진단 위치는 각 칸에 속한다. */
+export type LibraryMediaUse = {
+	file: string; path: string; sha256: string; role: 'image' | 'video' | 'svg' | 'pdf' | 'extraction';
+};
+
 /** git 워크트리의 맨 위인 폴더. commonDir 는 그 리포의 워크트리들이 함께 쓰는 git 폴더의 실제 경로, branch 는 체크아웃한 브랜치(분리된 HEAD 면 null)다 */
 export type CheckoutJson = { commonDir: string; branch: string | null };
 

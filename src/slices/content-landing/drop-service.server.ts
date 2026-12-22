@@ -76,7 +76,7 @@ async function canRestoreLibrary(live: WriterCheckout, commit: string, ports?: L
 	const result = ports.read(files.library);
 	if (!result.ok) return false;
 	const { hashes } = result.value;
-	if (hashes.length) await ports.verifyMedia(site.root, site.commonDir, files.media, hashes);
+	if (hashes.length) await ports.verifyMedia(site.root, site.commonDir, files.media, hashes, result.mediaUses);
 	checkAnchor(site);
 	return true;
 }
