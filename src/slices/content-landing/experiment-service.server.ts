@@ -13,7 +13,7 @@ import { mediaPending, runExperimentMedia, type MediaCommand, type ExperimentMed
 import { listShared, openShared, type SharedRef, type SyncMedia } from './sync-flow.server.ts';
 import { createExperimentOwner, type ManagedExperiment } from './experiment-owner.server.ts';
 import { reject, reply } from './experiment-request.server.ts';
-import { saveExperiment } from './experiment-save.server.ts';
+import { saveExperiment, saveProblem } from './experiment-save.server.ts';
 import { createExperimentWatch } from './experiment-watch.server.ts';
 import { openWriteTransaction } from './transaction.server.ts';
 import type { WriterCheckout, WriterPorts } from './writer-guard.server.ts';
@@ -42,7 +42,6 @@ const moved = '작업 사본의 커밋이 달라졌습니다. hub status로 다�
 const resolving = '따라잡기 중입니다. 충돌을 모두 확정하고 저장하거나 hub catchup --abort로 중단하세요.';
 const adding = '매체 추가가 끝나지 않았습니다. 같은 파일로 hub media add를 다시 실행하세요.';
 const dropping = '실험을 버리던 중에 중단됐습니다. 이동 기록과 보관 상태를 먼저 확인하세요.';
-const saveFailed = '작업 사본을 저장하지 못했습니다. 변경과 인덱스를 확인하세요.';
 
 /** 소유 기록이나 훅을 확인하지 못해 시작 복구에서 빠진 경우도 빌드는 막는다. 여기서 인수·복구하지 않는다. */
 export async function guardWorkspaceBuild(name: string, root: string, pause: ExperimentPorts['builds']['pause']) {
@@ -91,7 +90,7 @@ export function createExperimentService(hubRoot: string, writer: WriterPorts, po
 			const report = await recover(tree);
 			if (signal.aborted || report?.active || report?.problem) return;
 			const saved = await saveExperiment(tree, await headOf(tree));
-			if (saved.problem) throw new Error(saveFailed);
+			if (saved.problem) throw new Error(saveProblem(saved));
 		}),
 		onError: () => console.error('실험 자동 저장에 실패했습니다. 권한과 작업 사본을 확인하세요.')
 	});
@@ -153,7 +152,7 @@ export function createExperimentService(hubRoot: string, writer: WriterPorts, po
 		const before = await headOf(tree);
 		if (checkout && before !== checkout.commit) return { message: moved };
 		const saved = await saveExperiment(tree, before);
-		return saved.problem ? { message: saveFailed } : { commit: saved.head };
+		return saved.problem ? { message: saveProblem(saved) } : { commit: saved.head };
 	}
 
 	async function status(tree: ManagedExperiment, report: CatchupReport | null, build: boolean) {
@@ -223,7 +222,7 @@ export function createExperimentService(hubRoot: string, writer: WriterPorts, po
 		let commit = before;
 		if (command.action !== 'scenes' && command.action !== 'themes') {
 			const saved = await saveExperiment(tree, before);
-			if (saved.problem) return reject(saved.problem, saveFailed);
+			if (saved.problem) return reject(saved.problem, saveProblem(saved));
 			commit = saved.head;
 		}
 		if (command.action === 'save') return reply({ state: 'updated', commit, active: false, unresolved: [] });

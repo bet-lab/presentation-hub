@@ -1,11 +1,12 @@
 /** 편집자가 쓰는 작업 사본은 읽기만 한다. 서버는 실험의 Git 객체·브랜치와 인덱스만 갱신한다. */
 import { lstatSync } from 'node:fs';
 import { join } from 'node:path';
-import { gitBytes, gitText, moveBranch } from '../../platform/git.server.ts';
+import { gitText, moveBranch } from '../../platform/git.server.ts';
 import { writeInTurn } from '../../platform/write-queue.server.ts';
 import { catchupActive } from './catchup-state.server.ts';
 import { readHead, type Checkout } from './checkout.server.ts';
 import { bindExperiment, confirmExperiment } from './experiment-owner.server.ts';
+import { rebuildIndex, reclaimIndexLock } from './index-lock.server.ts';
 import { blobName, candidate, difference, readIndex, treeOf, type Tree } from './objects.server.ts';
 import { report, stillCurrent, type WriteProgress } from './recovery.server.ts';
 import { compareDisk } from './worktree.server.ts';
@@ -14,14 +15,27 @@ import { ObjectName } from './write.values.ts';
 import type { FileChange, WriteReport } from './write.wire.ts';
 import { recheckWriter, type WriterCheckout } from './writer-guard.server.ts';
 
+/** 저장이 스테이징에서 멈춘 때의 안내다. 스테이징을 풀면 인덱스가 HEAD와 같아져 저장을 다시 할 수 있다. */
+export function saveProblem({ problem }: WriteReport): string {
+	if (problem !== 'external') return '작업 사본을 저장하지 못했습니다. 변경과 인덱스를 확인하세요.';
+	return '작업 사본에 스테이징된 변경이 있어 멈췄습니다. 작업 파일과 스테이징은 그대로 있습니다. ' +
+		'git diff --cached로 내용을 확인하고, 스테이징에만 있는 파일은 git show :<경로>로 작업 사본 밖에 따로 저장하세요. ' +
+		'그 뒤 git restore --staged . 로 스테이징을 풀고 다시 실행하세요.';
+}
+
 /** 소유 기록과 허가를 마지막으로 확인한다. 관리 표시가 없는 일반 Git은 저장할 수 없다. */
-function checkWriter(site: Checkout) {
+function confirmSaver(site: Checkout) {
 	confirmExperiment(site);
-	if (lstatSync(join(site.gitDir, 'index.lock'), { throwIfNoEntry: false })) {
-		throw new Error('실험의 Git 인덱스가 잠겨 있습니다.');
-	}
 	if (!lstatSync(join(site.gitDir, 'presentation-hub-writer'), { throwIfNoEntry: false })) {
 		throw new Error('실험 쓰기 표시가 없습니다.');
+	}
+}
+
+/** 다른 Git이 인덱스를 쓰는 동안에는 저장을 시작하지 않는다. */
+function checkWriter(site: Checkout) {
+	confirmSaver(site);
+	if (lstatSync(join(site.gitDir, 'index.lock'), { throwIfNoEntry: false })) {
+		throw new Error('실험의 Git 인덱스가 잠겨 있습니다.');
 	}
 }
 
@@ -52,16 +66,22 @@ async function alignIndex(
 	await recheckWriter(site);
 	checkWriter(site);
 	const index = await readIndex(site);
-	if (!index) return report(head, 'external');
-	const path = join(site.gitDir, 'index');
-	if (lstatSync(path, { throwIfNoEntry: false })) {
-		if (!difference(index, tree).length) return blocked(site, head);
-		const previous = before ?? await previousTree(site, head);
-		if (!previous || difference(index, previous).length) return report(head, 'external');
-	}
+	if (index && !difference(index, tree).length) return blocked(site, head);
+	const previous = before ?? await previousTree(site, head);
+	const known = async () => {
+		if (!lstatSync(join(site.gitDir, 'index'), { throwIfNoEntry: false })) return true;
+		const now = await readIndex(site);
+		return !!now && (!difference(now, tree).length || (!!previous && !difference(now, previous).length));
+	};
+	if (!await known()) return report(head, 'external');
 	const stop = await blocked(site, head);
 	if (stop) return stop;
-	await gitBytes(site.root, ['read-tree', head.text], { index: path });
+	const rebuilt = await rebuildIndex(site, head, async () => {
+		if (!await known() || !await stillCurrent(site, head, new NoRecord()) || catchupActive(site)) return false;
+		confirmSaver(site);
+		return true;
+	});
+	if (!rebuilt) return await blocked(site, head) ?? report(head, 'external');
 	await progress?.('index');
 	checkWriter(site);
 	const restored = await readIndex(site);
@@ -93,6 +113,7 @@ export function saveExperiment(
 			throw new Error('파일 편집용 실험만 저장할 수 있습니다.');
 		}
 		const site = await bindExperiment(target);
+		reclaimIndexLock(site);
 		const head = await readHead(site);
 		if (head.text !== expected) return report(head, 'conflict');
 		const denied = await blocked(site, head);

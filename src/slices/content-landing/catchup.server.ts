@@ -6,6 +6,7 @@ import { externalEdit, plan, readRecord, report, snapshot, unchanged, type Plan,
 import type { CatchupChoice, CatchupImage, CatchupRecord, CatchupReport } from './catchup.wire.ts';
 import { bindCheckout, readHead, type Checkout } from './checkout.server.ts';
 import { bindExperiment } from './experiment-owner.server.ts';
+import { reclaimIndexLock } from './index-lock.server.ts';
 import { mergeCommits } from './land-merge.server.ts';
 import { blob, difference, treeOf } from './objects.server.ts';
 import type { WriteProgress } from './recovery.server.ts';
@@ -18,6 +19,7 @@ export type { CatchupChoice, CatchupItem, CatchupReport } from './catchup.wire.t
 /** 권한을 확인한 실험만 받는다. 라이브와 잘못 연결된 워크트리에서 쓰기 절차를 시작하지 않는다. */
 async function session(target: WriterCheckout, writing = true) {
 	const site = writing ? await bindExperiment(target) : await bindCheckout(target);
+	if (writing) reclaimIndexLock(site);
 	const head = await readHead(site);
 	const record = readRecord(site);
 	return { site, head, record, allowed: site.ref !== 'refs/heads/main' && site.gitDir !== site.commonDir };

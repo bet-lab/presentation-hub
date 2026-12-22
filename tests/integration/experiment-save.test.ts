@@ -1,5 +1,6 @@
 /** 합성 Git 두 판에서 파일 편집자의 원문·모드와 서버가 소유한 브랜치·인덱스를 따로 확인한다. */
 import { execFileSync, spawnSync } from 'node:child_process';
+import { tracingChannel } from 'node:diagnostics_channel';
 import {
 	chmodSync, existsSync, linkSync, lstatSync, mkdirSync, readFileSync, renameSync, symlinkSync, unlinkSync, writeFileSync
 } from 'node:fs';
@@ -204,9 +205,38 @@ it.each(formats)('%s 이동 직후 인덱스 잠금 오류가 나도 편집자�
 	expect(git('status', '--porcelain')).toBe('');
 });
 
+it.each(formats)('%s 인덱스를 맞추기 직전에 스테이징한 원문을 지우지 않고, 스테이징을 풀면 저장을 잇는다', async (format) => {
+	const { seed, file, save, git, head } = await fixture(format);
+	writeFileSync(file('story'), 'first');
+	let staged = false;
+	const race = { start({ options }: { options: { args: string[] } }) {
+		// 후보를 만드는 read-tree는 앞 커밋을 읽는다. 브랜치를 옮긴 뒤 인덱스를 맞추는 때만 끼어든다.
+		if (staged || !options.args.includes('read-tree') || options.args.includes(seed)) return;
+		staged = true;
+		writeFileSync(file('draft'), 'staged only');
+		git('add', 'draft');
+		unlinkSync(file('draft'));
+	} };
+	const spawns = tracingChannel<{ options: { args: string[] } }>('child_process.spawn');
+	spawns.subscribe(race);
+	const result = await save().finally(() => spawns.unsubscribe(race));
+	expect(staged).toBe(true);
+	expect(result).toMatchObject({ head: head(), problem: 'external' });
+	expect(git('show', 'HEAD:story')).toBe('first');
+	expect(git('show', ':draft')).toBe('staged only');
+	expect((await save(head())).problem).toBe('external');
+	expect(git('show', ':draft')).toBe('staged only');
+	git('restore', '--staged', '.');
+	expect(await save(head())).toEqual({ head: head(), paths: [], problem: null });
+	expect(git('rev-parse', 'HEAD^')).toBe(seed);
+	expect(git('status', '--porcelain')).toBe('');
+});
+
 /** 자식 프로세스를 저장 도중 강제로 끝내 JS의 finally가 해 주는 복구에 기대지 않는다. */
 function interrupt(roots: WriterRoots, expected: string, stop: string) {
 	const source = [
+		"import fs from 'node:fs';",
+		"import { syncBuiltinESMExports } from 'node:module';",
 		"import { saveExperiment } from './src/slices/content-landing/experiment-save.server.ts';",
 		"import { inWriteQueue } from './src/platform/write-queue.server.ts';",
 		"import { prepareWriter } from './src/slices/content-landing/writer-guard.server.ts';",
@@ -218,6 +248,12 @@ function interrupt(roots: WriterRoots, expected: string, stop: string) {
 		"  return root === folder ? {commonDir, branch} : null;",
 		"}",
 		"const {roots, expected, stop} = JSON.parse(process.argv[1]);",
+		"const link = fs.linkSync;",
+		"fs.linkSync = (from, to) => {",
+		"  link(from, to);",
+		"  if (stop === 'lock' && to.endsWith('index.lock')) process.kill(process.pid, 'SIGKILL');",
+		"};",
+		"syncBuiltinESMExports();",
 		"const target = await prepareWriter(roots, { readCheckout }, 'inspect');",
 		"if ('message' in target) throw new Error(target.message);",
 		"await inWriteQueue(() => saveExperiment(target, expected, async step => {",
@@ -229,7 +265,7 @@ function interrupt(roots: WriterRoots, expected: string, stop: string) {
 	expect(run.signal, run.stderr).toBe('SIGKILL');
 }
 
-const interruptions = formats.flatMap((format) => ['candidate', 'moved', 'index'].map((step) => ({ format, step })));
+const interruptions = formats.flatMap((format) => ['candidate', 'moved', 'lock', 'index'].map((step) => ({ format, step })));
 it.each(interruptions)('$format $step 강제 종료 뒤 파일과 커밋을 보존하고 인덱스만 복구한다', async ({ format, step }) => {
 	const { seed, roots, target, save, git, head, file } = await fixture(format);
 	writeFileSync(file('story'), 'first');
@@ -242,7 +278,7 @@ it.each(interruptions)('$format $step 강제 종료 뒤 파일과 커밋을 보�
 	expect(git('show', 'HEAD:story')).toBe('first');
 	expect(git('status', '--porcelain')).toBe('');
 	expect(image(file('story'))).toEqual(prior);
-	expect(existsSync(join(target.gitDir, 'hub-write.json'))).toBe(false);
+	for (const name of ['hub-write.json', 'index.lock']) expect(existsSync(join(target.gitDir, name))).toBe(false);
 });
 
 it('실제 감시는 인계 뒤 남은 편집과 첫 저장 도중 이름 변경으로 다시 쓴 파일을 각각 저장한다', async () => {

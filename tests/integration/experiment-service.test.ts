@@ -159,6 +159,28 @@ it('검사 뒤 다시 고친 파일을 반영 직전에 저장하고 다음 실�
 	expect(await repo.git('show', name + ':' + file)).toBe('third');
 });
 
+it('스테이징에만 있는 원문 때문에 저장이 멈추면 보존하는 법과 푸는 명령을 알리고, 그대로 하면 저장된다', async () => {
+	const { open, repo, root, trialFile, file } = await fixture();
+	const server = open();
+	await server.take();
+	const git = gitIn(root);
+	await writeFile(join(root, 'draft.txt'), 'staged only');
+	await git('add', 'draft.txt');
+	await unlink(join(root, 'draft.txt'));
+	await writeFile(trialFile, 'edited');
+	const stopped = await server.run('save', 409);
+	const response = await server.land();
+	expect(response.status).toBe(409);
+	for (const { message } of [stopped, await response.json()]) {
+		for (const part of ['스테이징', 'git diff --cached', 'git show :<경로>', 'git restore --staged .']) expect(message).toContain(part);
+	}
+	expect(await git('show', ':draft.txt')).toBe('staged only');
+	expect(await readFile(trialFile, 'utf8')).toBe('edited');
+	await git('restore', '--staged', '.');
+	expect(await server.run('save')).toMatchObject({ state: 'updated', active: false });
+	expect(await repo.git('show', name + ':' + file)).toBe('edited');
+});
+
 it('충돌 중 재시작과 쓰기 주체 인계를 거쳐도 저장과 빌드는 멈추고 시작 때의 두 부모를 고정한다', async () => {
 	const { open, commitLive, paused, here, trialFile, file, roots, repo } = await fixture();
 	const first = open();

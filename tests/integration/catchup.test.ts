@@ -1,5 +1,6 @@
 /** 허브가 관리하는 연결 워크트리 한 곳만 수정하고, 중단 뒤에도 Git의 두 부모와 편집을 보존해야 한다. */
 import { execFileSync, spawnSync } from 'node:child_process';
+import { tracingChannel } from 'node:diagnostics_channel';
 import {
 	chmodSync, existsSync, linkSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, renameSync, rmSync,
 	statSync, symlinkSync, unlinkSync, writeFileSync
@@ -183,10 +184,15 @@ it('현재 삭제·실행 모드와 강제 확정은 원문 사용을 명시한 
 /** 실제 중단은 파일·브랜치 작업을 마친 정확한 시점에 일으킨다. 복구도 새 프로세스에서 한다. */
 function processStep(target: WriterCheckout, args: { ours?: string; theirs?: string; action?: string; stop?: string } = {}) {
 	const script = [
+		"import fs from 'node:fs';",
+		"import { syncBuiltinESMExports } from 'node:module';",
 		"import { inWriteQueue } from './src/platform/write-queue.server.ts';",
 		"import { startCatchup, recoverCatchup, abortCatchup, saveCatchup, resolveCatchup } from './src/slices/content-landing/catchup.server.ts';",
 		"const { target, args: { ours, theirs, action, stop } } = JSON.parse(process.argv[1]);",
 		"const progress = async (step, path) => { if ((path ?? step) === stop) process.kill(process.pid, 'SIGKILL'); };",
+		"const link = fs.linkSync;",
+		"fs.linkSync = (from, to) => { link(from, to); if (to.endsWith('index.lock')) progress('lock'); };",
+		"syncBuiltinESMExports();",
 		"const result = await inWriteQueue(() => action === 'begin' ? startCatchup(target, ours, theirs, progress) :",
 		"  action === 'choose' ? resolveCatchup(target, { path: 'deck/title', choice: 'theirs' }, progress) :",
 		"  action === 'abort' ? abortCatchup(target, progress) : action === 'save' ? saveCatchup(target, progress) :",
@@ -234,7 +240,7 @@ it('충돌 적용·해결·중단의 파일 교체 도중 강제 종료해도 �
 	expect(f.snapshotLive()).toEqual(before);
 });
 
-it.each(['recorded', 'moved', 'index'])('최종 저장의 %s 직후 중단해도 두 부모를 한 번만 확정한다', async (stop) => {
+it.each(['recorded', 'moved', 'lock', 'index'])('최종 저장의 %s 직후 중단해도 두 부모를 한 번만 확정한다', async (stop) => {
 	const f = experiment('sha256');
 	const ours = f.trial.commit({ 'deck/title': 'ours' });
 	const theirs = f.live.commit({ 'deck/title': 'theirs' });
@@ -443,6 +449,33 @@ it('인덱스 잠금으로 실패한 뒤 사라진 인덱스는 이미 전진한
 	unlinkSync(lock);
 	unlinkSync(join(f.target.gitDir, 'index'));
 	expect(await f.recover()).toEqual({ head: theirs, active: false, unresolved: [], problem: null });
+	expect(f.trial.git('status', '--porcelain')).toBe('');
+});
+
+it('인덱스를 맞추기 직전에 스테이징한 원문을 지우지 않고, 스테이징을 풀면 따라잡기를 마친다', async () => {
+	const f = experiment();
+	const ours = f.trial.commit({ extra: 'edit' });
+	const theirs = f.live.commit({ added: 'live' });
+	let staged = false;
+	const race = { start({ options }: { options: { args: string[] } }) {
+		// 병합을 준비할 때가 아니라 브랜치를 옮긴 뒤 인덱스를 맞추는 때만 끼어든다.
+		if (staged || !options.args.includes('read-tree') || f.trial.git('rev-parse', 'HEAD') === ours) return;
+		staged = true;
+		writeFileSync(f.trial.file('draft'), 'staged only');
+		f.trial.git('add', 'draft');
+		unlinkSync(f.trial.file('draft'));
+	} };
+	const spawns = tracingChannel<{ options: { args: string[] } }>('child_process.spawn');
+	spawns.subscribe(race);
+	const result = await f.begin(ours, theirs).finally(() => spawns.unsubscribe(race));
+	expect(staged).toBe(true);
+	expect(result).toMatchObject({ head: f.trial.git('rev-parse', 'HEAD'), active: true, problem: 'external' });
+	expect(f.trial.git('show', ':draft')).toBe('staged only');
+	expect((await f.recover()).problem).toBe('external');
+	expect(f.trial.git('show', ':draft')).toBe('staged only');
+	f.trial.git('restore', '--staged', '.');
+	expect(await f.recover()).toEqual({ head: result.head, active: false, problem: null, unresolved: [] });
+	expect(f.trial.git('show', '-s', '--format=%P')).toBe(ours + ' ' + theirs);
 	expect(f.trial.git('status', '--porcelain')).toBe('');
 });
 

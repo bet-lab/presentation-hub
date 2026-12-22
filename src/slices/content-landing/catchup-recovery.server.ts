@@ -1,5 +1,5 @@
 /** 중단된 따라잡기를 다시 읽는다. 모르는 차이가 하나라도 있으면 파일 교체를 시작하지 않는다. */
-import { gitBytes, gitText, moveBranch } from '../../platform/git.server.ts';
+import { gitText, moveBranch } from '../../platform/git.server.ts';
 import { overlay } from './catchup-merge.server.ts';
 import {
 	externalEdit, knownIndex, plan, readRecord, replaceRecord, report, same, snapshot, unchanged, type Plan, type Snapshot
@@ -7,6 +7,7 @@ import {
 import type { CatchupRecord, CatchupReport } from './catchup.wire.ts';
 import { readHead, type Checkout } from './checkout.server.ts';
 import { confirmExperiment } from './experiment-owner.server.ts';
+import { rebuildIndex } from './index-lock.server.ts';
 import { advances, blob, difference, readIndex, treeOf, type Tree } from './objects.server.ts';
 import type { WriteProgress } from './recovery.server.ts';
 import { pendingRestore, replaceBatch, resumeRestore, type Replacement } from './restore-batch.server.ts';
@@ -96,8 +97,12 @@ async function finishCommit(
 	site: Checkout, head: ObjectName, record: CatchupRecord, view: Plan, progress?: WriteProgress
 ): Promise<CatchupReport> {
 	if (!await align(site, head, record, view, true, progress)) return report(head, record, 'external');
-	confirmExperiment(site);
-	await gitBytes(site.root, ['read-tree', head.text]);
+	const rebuilt = await rebuildIndex(site, head, async () => {
+		if (!await knownIndex(site, view, true) || !await unchanged(site, head, record)) return false;
+		confirmExperiment(site);
+		return true;
+	});
+	if (!rebuilt) return report(head, record, await unchanged(site, head, record) ? 'external' : 'conflict');
 	await progress?.('index');
 	await recheckWriter(site);
 	const index = await readIndex(site);
