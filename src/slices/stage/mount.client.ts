@@ -46,6 +46,8 @@ export type StageFrame = {
 	 * visibility 는 장면 안의 요소가 되돌려 보일 수 있다
 	 */
 	setVisibility(shown: Shown): void;
+	/** 연타로 이웃을 벗어난 무대를 잠시 떼고, 같은 무대를 다시 붙이는 함수를 돌려준다. */
+	detach(): () => void;
 	/**
 	 * 이 무대에 그릴 쪽 틀(쪽 번호와 출처 줄)을 맞춘다. 쪽 틀은 테마 뿌리 안에서 장면 위에 겹친 층이고, 테마 뿌리의 자식이 아니라
 	 * 그림자 트리에 든다(page-frame.client.ts). 그래서 테마 뿌리의 자식은 늘 장면이 그린 것뿐이고, 장면이 제 자리를 통째로 비우며
@@ -159,6 +161,14 @@ export function createStageFrame(
 	root.append(stage);
 	return {
 		target, fit, setVisibility, setPageFrame: (frame) => pageFrame.set(frame),
+		detach: () => {
+			setVisibility(new Hidden());
+			stage.remove();
+			return () => {
+				root.append(stage);
+				fit();
+			};
+		},
 		remove: () => {
 			stage.removeEventListener('play', pauseHidden, true);
 			stage.remove();

@@ -149,8 +149,10 @@ type MoveWork = {
 	readonly job: Job;
 	readonly move: number;
 	readonly forward: boolean;
-	/** 도착 그림이 실패할 때 되살릴 실제 전환의 출발 구간. 전환 없는 이동에는 없다. */
-	readonly from: number | null;
+	/** 실제 전환의 출발 구간. 컷은 도착 첫 준비를 기다릴 때만 직전 구간을 기억한다. */
+	from: number | null;
+	/** 이웃을 벗어난 출발 무대는 도착 첫 준비 동안에만 문서 밖에 둔다. */
+	backup: { readonly index: number; restore(): void; discard(): void } | null;
 	/** 도착 갱신이 나중에 거절되면 출발 구간을 숨기기 직전의 입력으로 되살린다. */
 	departure: StageInput | null;
 	readonly morph: AnchorTransition | null;
@@ -266,6 +268,36 @@ export function createMoveDrawing(o: MoveDrawingOptions): MoveDrawing {
 		work.failure = new SettleFailed(Detail.of(text), Detail.of(capture));
 	};
 
+	/** 도착을 먼저 띄워도 가운데 청크가 늦었다면 직전 화면은 이웃 셋에 들지 않는다. */
+	const retain = (work: MoveWork, index: number, segment: Segment, ready: Promise<void>): void => {
+		const attach = segment.placed.frame.detach();
+		const { signal } = work.job;
+		const discard = (): void => {
+			if (!work.backup) return;
+			work.backup = null;
+			signal.removeEventListener('abort', discard);
+			screen.remove(index, segment);
+		};
+		work.backup = {
+			index,
+			discard,
+			restore() {
+				work.backup = null;
+				signal.removeEventListener('abort', discard);
+				attach();
+				segment.placed.frame.setVisibility(new Visible());
+				try {
+					screen.hold(segment);
+				} catch (error) {
+					console.error(`남긴 구간 ${index}의 움직임을 맞추지 못했다`, error);
+				}
+			}
+		};
+		signal.addEventListener('abort', discard, { once: true });
+		// 거절 때는 failSegment가 먼저 복구한다. 성공하면 이웃의 준비를 기다리지 않고 거둔다.
+		void ready.then(discard, discard);
+	};
+
 	/**
 	 * 구간 하나가 실패했다. 그 구간을 거두고 이 이동에서 다시 올리지 않으며 그 까닭을 적는다. 지금 구간은 원래 까닭, 앞뒤 구간은 그
 	 * 구간을 밝힌 까닭이다. 그만둔 일이면 화면을 바꾸지 않는다(더 새 이동이 그 구간을 쓴다). 이미 답한 이동이면 답은 다시 보내지 않고
@@ -281,14 +313,6 @@ export function createMoveDrawing(o: MoveDrawingOptions): MoveDrawing {
 			work.morph.failed(reason, index);
 			return reason;
 		}
-		if (work.answered === 'failed') {
-			if (!work.removed.has(index)) {
-				work.removed.add(index);
-				screen.remove(index, segment);
-				console.error(`실패로 답한 뒤 구간 ${index}(장면 ${draw.segment.scene.text})도 그리지 못해 거둔다`, reason);
-			}
-			return reason;
-		}
 		if (work.answered === 'kept') {
 			if (!work.broken.has(index)) {
 				work.broken.add(index);
@@ -296,12 +320,17 @@ export function createMoveDrawing(o: MoveDrawingOptions): MoveDrawing {
 			}
 			return reason;
 		}
+		if (work.removed.has(index)) return reason;
 		screen.remove(index, segment);
 		work.removed.add(index);
+		if (work.answered === 'failed') {
+			console.error(`실패로 답한 뒤 구간 ${index}(장면 ${draw.segment.scene.text})도 그리지 못해 거둔다`, reason);
+		}
 		recordFailure(work, reason.message, `${segmentLabel(work, index)}: ${errorMessage(error)}`);
 		// 들어오는 구간을 실제로 그리지 못했다. 도착 프레임에서 이미 숨긴 출발 구간의 입력도 되살린다.
-		if (work.from !== null && index === currentIndexOf(work) && work.from !== index) {
-			showOnly(work, work.from, work.departure);
+		if (index === currentIndexOf(work)) {
+			if (work.backup) work.backup.restore();
+			else if (work.from !== null && work.from !== index) showOnly(work, work.from, work.departure);
 		}
 		return reason;
 	};
@@ -704,7 +733,19 @@ export function createMoveDrawing(o: MoveDrawingOptions): MoveDrawing {
 		} else {
 			target = kept;
 			target.chosen = showing.chosen;
-			for (const [i, segment] of [...target.segments]) if (!wanted.has(i)) screen.remove(i, segment);
+			// 컷과 겹칠 시한을 지난 연타는 출발 층이 없다. 도착 첫 준비가 남았을 때만 실제 보이던 무대를 기억한다.
+			const arriving = !work.painted && work.forward && !leaving ? target.segments.get(index) : undefined;
+			const waiting = arriving?.first === 'pending' || arriving?.preload === 'pending';
+			for (const [i, segment] of [...target.segments]) {
+				if (waiting && i !== index && (segment.input.phase.name === 'active' || segment.input.phase.name === 'entering')) {
+					if (wanted.has(i)) work.from = i;
+					else {
+						const gate = work.tracks.get(index)?.gate;
+						if (gate) retain(work, i, segment, gate.promise);
+					}
+				}
+				if (!wanted.has(i) && work.backup?.index !== i) screen.remove(i, segment);
+			}
 			// 지금 구간을 실제로 올린 뒤에만 앞 무대를 숨기거나 거둔다.
 			for (const d of work.draws) {
 				const frame = target.segments.get(d.segment.index.value)?.placed.frame;
@@ -830,6 +871,7 @@ export function createMoveDrawing(o: MoveDrawingOptions): MoveDrawing {
 		if (aborted(work)) return;
 		const outcome = work.failure !== null && !(result instanceof SettleCancelled) ? work.failure : result;
 		work.answered = outcome instanceof SettleFailed ? 'failed' : 'kept';
+		if (work.answered === 'kept') work.backup?.discard();
 		o.settled(work.showing, work.move, work.frame.stop, outcome);
 	};
 
@@ -979,6 +1021,7 @@ export function createMoveDrawing(o: MoveDrawingOptions): MoveDrawing {
 				from: frame.transition instanceof Transition ? frame.transition.from.value
 					: previous?.morph && previous.move === move ? previous.from : null,
 				departure: null,
+				backup: null,
 				chosen: showing.chosen,
 				job,
 				move,
