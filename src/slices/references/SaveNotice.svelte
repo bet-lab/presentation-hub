@@ -3,8 +3,8 @@
 	import type { Editor } from './editor.svelte.ts';
 	import { Button } from '$hub-ui/ui/button/index.ts';
 
-	let { editor, describe, valid = true }: {
-		editor: Editor<T, P>; describe: (value: T) => string; valid?: boolean;
+	let { editor, describe, valid = true, hint }: {
+		editor: Editor<T, P>; describe: (value: T) => string; valid?: boolean; hint?: string | undefined;
 	} = $props();
 </script>
 
@@ -15,10 +15,10 @@
 	<Button variant="outline" onclick={() => editor.refresh()}>다시 읽기</Button>
 {:else if editor.remote}
 	{@const other = editor.remote}
-	<p role="alert">다른 곳에서 변경했습니다. 서버 값은 {describe(other.value)}입니다.</p>
+	<p role="alert">{editor.failure || '다른 곳에서 변경했습니다.'} 서버 값은 {describe(other.value)}입니다.</p>
 	<div class="flex flex-wrap gap-1">
 		<Button variant="outline" onclick={() => editor.discard()}>서버 값 사용</Button>
-		<Button disabled={!editor.editable || !valid} onclick={() => editor.submit(other.tag)}>내 초안 저장</Button>
+		<Button aria-describedby={hint} disabled={!editor.editable || !valid} onclick={() => editor.submit(other.tag)}>내 초안 저장</Button>
 	</div>
 {:else if editor.failure}
 	<p role="alert">{editor.failure}</p>

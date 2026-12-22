@@ -4,10 +4,14 @@ import { errorMessage, readTag } from './screen.wire.ts';
 /** 이 태그가 가리키는 파일을 읽어 검증한 값이다. */
 type Version<T> = { value: T; tag: string };
 
+/** 한 번에 쓸 변경과 저장 뒤에도 확인이 필요한 초안을 구별한다. */
+type Submission<T, P> = { patch: P; remaining?: P | null; matches?(value: T): boolean };
+
 /** 화면은 한 파일의 수정만 받아 서버가 허용하는 부분 변경만 만든다. */
-export type FilePort<T> = {
+export type FilePort<T, P> = {
 	url: string;
 	parse(raw: unknown): T | null;
+	prepare?(base: T, draft: P, latest: T): Submission<T, P>;
 	writable(): boolean;
 	saved(): void;
 	signal: AbortSignal;
@@ -15,7 +19,7 @@ export type FilePort<T> = {
 };
 
 /** PUT은 submit에서만 보낸다. 알림, 다른 항목 선택과 재시도용 GET은 PUT을 부르지 않는다. */
-export function createEditor<T, P>(port: FilePort<T>) {
+export function createEditor<T, P>(port: FilePort<T, P>) {
 	let base = $state.raw<Version<T> | null>(null);
 	let remote = $state.raw<Version<T> | null>(null);
 	let draft = $state.raw<P | null>(null);
@@ -23,9 +27,14 @@ export function createEditor<T, P>(port: FilePort<T>) {
 	let failure = $state('');
 	let readError = $state('');
 	let saved = $state(false);
-	let accepted = $state(false);
+	let accepted = $state.raw<Submission<T, P> | null>(null);
+	let partial = $state(false);
 	let verifying = $state(false);
 	let sequence = 0;
+	const plan: Submission<T, P> | null = $derived(base && draft
+		? port.prepare?.(base.value, draft, (remote ?? base).value) ?? { patch: draft }
+		: null);
+
 	/** 원문 없이 받은 목록만으로는 쓰기를 열지 않는다. */
 	function editable() {
 		return port.writable() && !!base && !saving && !accepted && !verifying;
@@ -37,6 +46,7 @@ export function createEditor<T, P>(port: FilePort<T>) {
 		base = remote ?? base;
 		remote = null;
 		draft = null;
+		partial = false;
 		failure = '';
 		saved = false;
 	}
@@ -66,24 +76,37 @@ export function createEditor<T, P>(port: FilePort<T>) {
 			}
 			readError = '';
 			const next = { value, tag };
+			if (accepted?.matches && !accepted.matches(value)) {
+				// 204와 확인 사이에도 다른 사람이 쓸 수 있다. 원래 초안과 새 판을 함께 보인다.
+				accepted = null;
+				saved = false;
+				remote = next;
+				failure = '저장 뒤 다시 읽은 값이 달라졌습니다.';
+				return;
+			}
 			if (accepted || draft === null) {
-				saved = accepted || (saved && base?.tag === tag);
+				draft = accepted?.remaining ?? null;
+				partial = draft !== null;
+				saved = !partial && (!!accepted || (saved && base?.tag === tag));
 				base = next;
-				accepted = false;
+				accepted = null;
 				remote = null;
-				draft = null;
 				failure = '';
 			} else {
 				remote = base?.tag === tag ? null : next;
 			}
 		} catch {
 			if (mine === sequence && !signal.aborted) readError = '파일을 다시 읽지 못했습니다.';
+		} finally {
+			// 저장 직후 알림으로 다시 읽었다면 그 응답까지 기다린다.
+			if (mine === sequence) verifying = false;
 		}
 	}
 
 	/** 충돌일 때는 사용자가 화면에서 확인한 판과 지금 비교 중인 판이 같아야 한다. */
 	async function submit(approved?: string) {
-		if (!editable() || !base || !draft || readError || approved !== remote?.tag) return;
+		const current = plan;
+		if (!editable() || !base || !current || readError || approved !== remote?.tag) return;
 		saving = true;
 		sequence++;
 		failure = '';
@@ -93,10 +116,10 @@ export function createEditor<T, P>(port: FilePort<T>) {
 			const response = await request(url, {
 				method: 'PUT', redirect: 'error', signal,
 				headers: { 'Content-Type': 'application/json', 'If-Match': tag },
-				body: JSON.stringify(draft)
+				body: JSON.stringify(current.patch)
 			});
 			if (response.status === 204) {
-				accepted = true;
+				accepted = current;
 			} else {
 				failure = errorMessage(await response.json().catch(() => null), '저장하지 못했습니다.');
 			}
@@ -108,7 +131,6 @@ export function createEditor<T, P>(port: FilePort<T>) {
 		if (signal.aborted) return;
 		verifying = true;
 		await refresh();
-		verifying = false;
 		if (!signal.aborted) port.saved();
 	}
 
@@ -116,6 +138,7 @@ export function createEditor<T, P>(port: FilePort<T>) {
 		get base() { return base; }, get remote() { return remote; }, get draft() { return draft; },
 		get saving() { return saving || verifying; }, get failure() { return failure; }, get readError() { return readError; },
 		get saved() { return saved; }, get editable() { return editable(); },
+		get split() { return !!plan?.remaining; }, get partial() { return partial; },
 		change, discard, refresh, submit
 	};
 }
