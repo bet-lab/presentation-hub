@@ -40,12 +40,16 @@ export function shareEditor() {
 	});
 }
 
+/** 보이는 그림만 줄을 세워 받게 한다. 돌려준 함수를 부르면 다음 그림에 자리를 내준다. */
+type WatchPicture = (image: HTMLImageElement, src: string) => () => void;
+
 /** 편집기 세대의 내부 자료는 그대로 전달하고, 틀은 세대 id만 읽는다. */
 export type EntryProps<G extends { id: string }, P> = {
 	id: string;
 	workspace?: string;
 	eventsUrl: string;
 	screen: { generation: G; previews: P } | null;
+	watchPicture: WatchPicture;
 	Editor: Component<{
 		generation: G;
 		previews: P;
@@ -59,5 +63,6 @@ export type EntryProps<G extends { id: string }, P> = {
 		library: number;
 		reconnected: number;
 		command: { name: EditorAction; serial: number } | null;
+		watchPicture: WatchPicture;
 	}>;
 };

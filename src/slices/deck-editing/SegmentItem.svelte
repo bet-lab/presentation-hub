@@ -3,12 +3,12 @@
 	import GripVertical from '@lucide/svelte/icons/grip-vertical';
 	import Layers from '@lucide/svelte/icons/layers';
 	import TriangleAlert from '@lucide/svelte/icons/triangle-alert';
-	import type { EditorPart } from './editor.client.ts';
+	import type { EditorPart, WatchPicture } from './editor.client.ts';
 	import { entrance, type Pictures, type Row } from './segment-list.client.ts';
 	import SegmentStop from './SegmentStop.svelte';
 
-	let { view, actions, row, pictures, retry, instruction, moving, placement, onkey }: EditorPart & {
-		row: Row; pictures: Pictures; retry(): void; instruction: string; moving: boolean;
+	let { view, actions, row, pictures, watchPicture, retry, instruction, moving, placement, onkey }: EditorPart & {
+		row: Row; pictures: Pictures; watchPicture: WatchPicture; retry(): void; instruction: string; moving: boolean;
 		placement: 'before' | 'after' | null; onkey(event: KeyboardEvent, row: Row): void;
 	} = $props();
 	const drag = createDraggable({
@@ -53,7 +53,7 @@
 			{#each points as progress, beat (beat)}
 				<SegmentStop index={row.first + beat} {beat} {progress} title={row.title} missing={row.missing}
 					selected={selected && !!view.target && 'beat' in view.target && view.target.beat === beat}
-					{pictures} {retry} canvas={view.deck.canvas} select={() => actions.select({ segment: row.id, beat })} />
+					{pictures} {watchPicture} {retry} canvas={view.deck.canvas} select={() => actions.select({ segment: row.id, beat })} />
 			{/each}
 		</div>
 	</div>

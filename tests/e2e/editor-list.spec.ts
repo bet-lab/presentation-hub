@@ -3,6 +3,8 @@ import { expect, type Locator, type Page, type Request } from '@playwright/test'
 import {
 	article, book, button, first, heading, missing, open, order, roundTrip, saved, second, test
 } from './editor-list-fixture.ts';
+import { loaded } from '../helpers/library-e2e.ts';
+import { holdingRelay } from '../helpers/relay.ts';
 
 test.use({ viewport: { width: 1440, height: 900 } });
 test.setTimeout(120_000);
@@ -41,6 +43,31 @@ test('구간을 끌다가 취소하면 그대로이고 다시 놓으면 한 번�
 	await expect(source).toBeFocused();
 	await expect(source).toHaveAttribute('aria-current', 'true');
 	await roundTrip(page, site, [second, first, missing]);
+});
+
+test('구간 그림이 느려도 두 장만 연결을 쓰고, 실패한 자리는 다음 그림이 받으며 다른 화면으로 바로 옮긴다', async ({ page, baseURL }) => {
+	const relay = await holdingRelay(baseURL ?? '', (path) => path.startsWith('/decks/demo/thumbnails/'));
+	const pictures = page.locator('[data-editor-list] [data-picture] img');
+	const again = page.getByRole('button', { name: /그림 다시 시도$/ });
+	try {
+		await page.goto(relay.url + '/decks/demo/edit');
+		await expect(pictures).toHaveCount(9, { timeout: 45_000 });
+		await expect.poll(() => relay.held.size).toBe(2);
+		await expect(page.locator('[data-editor-stage] iframe')).toHaveAttribute('data-drawn-stop', '0', { timeout: 45_000 });
+		expect(relay.held.size).toBe(2);
+		for (const response of relay.held) response.writeHead(503).end();
+		await expect(again).toHaveCount(2);
+		await expect.poll(() => relay.held.size).toBe(2);
+		await expect(pictures).toHaveCount(7);
+		await page.locator('[data-slot="sidebar"]').getByRole('link', { name: '장면' }).click();
+		await expect(page.getByTestId('scene-item').first()).toBeVisible();
+		expect(relay.held.size).toBe(2);
+	} finally {
+		relay.close();
+	}
+	await page.goto('/decks/demo/edit');
+	await expect(pictures).toHaveCount(9, { timeout: 45_000 });
+	await loaded(pictures, 9);
 });
 
 test('스페이스로 집어 취소한 뒤 두 칸을 옮기고 한 번에 되돌리고 다시 실행한다', async ({ page, site }) => {

@@ -50,7 +50,7 @@
 			<div bind:this={root} class="min-w-0" data-deck-editor={view.deck.id}>
 				<EditorPanels {snapshot} offline={tab.offline} step={tab.run} pinActive={pins.active} pinExpanded={pins.expanded}>
 					{#snippet outline()}
-						<SegmentList {view} {actions} bind:this={list} />
+						<SegmentList {view} {actions} watchPicture={props.watchPicture} bind:this={list} />
 					{/snippet}
 					{#snippet stage()}
 						{#if tab.notice}

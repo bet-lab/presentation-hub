@@ -7,7 +7,7 @@
 	import { currentEditor, type EditorAction, type EntryProps } from './editor-commands.svelte.ts';
 	import { leavingEditor, positionSearch, readPosition, watchEditor, type Position } from './editor-entry.client.ts';
 
-	let { id, workspace, eventsUrl, Editor, screen }: EntryProps<G, P> = $props();
+	let { id, workspace, eventsUrl, Editor, screen, watchPicture }: EntryProps<G, P> = $props();
 	const editor = currentEditor();
 	const url = $derived(page.shallow?.url ?? page.url);
 	let current = $state.raw(untrack(() => screen));
@@ -75,5 +75,5 @@
 {#if current}
 	<Editor {id} {workspace} asset={url.searchParams.get('asset') ?? undefined} {...current}
 		position={readPosition(url.search)} onposition={select} ondirty={(value) => dirty = value}
-		{command} {...changes} />
+		{command} {watchPicture} {...changes} />
 {/if}

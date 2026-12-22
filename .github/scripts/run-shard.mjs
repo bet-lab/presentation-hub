@@ -35,13 +35,14 @@ function readJson(command, env = {}) {
 // 그래서 파일마다 어림한 초를 합이 고르게 나눈다. 적지 않은 파일은 시험 하나를 2초로 센다. 개발 기기에서 잰 값이고, CI는 그 1.5~2.5배가 걸린다.
 // 어림값은 나누는 데만 쓴다. 틀리면 조각의 길이가 고르지 않을 뿐 판정은 같다. CI 로그의 시험별 시간과 크게 벌어진 파일만 고친다.
 const SECONDS = {
-	'editor-save': 260, 'editor-list': 240, 'editor-inspector': 210, 'theme-judgment-conflict': 170, assets: 160,
-	'check-scenes': 150, 'editor-controls': 140, 'free-layout-editor': 140, 'library-write': 120, 'editor-workspaces': 100,
-	'theme-write': 80, 'experiment-cleanup': 70, present: 70, presenter: 60, 'baked-deck': 50, 'editor-transitions': 50,
-	'hub-a11y': 50, 'library-judgment-conflict': 50, 'scene-watch': 50, themes: 50, 'library-recovery': 40, offline: 40, pdf: 40,
-	decks: 30, 'editor-media': 30, 'editor-theme': 30, 'inspector-media-focus': 30, 'library-initial': 30, 'live-bakes': 30,
-	'morph-pseudo': 30, 'scene-recovery': 30, 'synced-deck': 30, 'library-canvas': 20, 'morph-hidden': 20, 'presenter-version': 20,
-	'rapid-morph': 20, 'taste-canvas': 20, 'theme-live-selection': 20, 'media-owner': 10
+	'editor-save': 260, 'theme-judgment-conflict': 240, 'editor-list': 220, 'check-scenes': 200, 'editor-controls': 160,
+	'editor-inspector': 160, assets: 150, 'free-layout-editor': 140, 'theme-write': 130, 'editor-workspaces': 110, 'library-write': 100,
+	'scene-watch': 90, 'experiment-cleanup': 80, 'working-copy': 80, 'inspector-media-focus': 70, workspaces: 70, 'hub-a11y': 60,
+	present: 60, presenter: 60, 'editor-media': 50, 'editor-transitions': 50, 'free-layout': 50, 'library-judgment-conflict': 50,
+	themes: 50, 'baked-deck': 40, 'hub-shell': 40, 'library-recovery': 40, offline: 40, pdf: 40, 'live-bakes': 40,
+	'scene-recovery': 40, 'bake-equivalence': 30, decks: 30, 'editor-theme': 30, 'library-initial': 30, 'morph-pseudo': 30,
+	'presenter-version': 30, 'synced-deck': 30, 'theme-export': 30, 'write-service': 30, authoring: 20, 'library-canvas': 20,
+	'library-usage': 20, 'morph-hidden': 20, 'rapid-morph': 20, 'taste-canvas': 20, 'theme-live-selection': 20, 'media-owner': 10
 };
 
 /** 오래 걸리는 파일부터 그때 가장 짧은 조각에 넣는다. 같은 목록이면 어느 잡에서나 같은 조각이 나온다. */
