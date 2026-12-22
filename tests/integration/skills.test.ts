@@ -221,6 +221,7 @@ describe('스킬의 글과 예제', () => {
 	it('authoring-decks 스킬의 예제 덱이 deck-editing의 검사를 경고 없이 통과하고 안정된 꼴로 적혀 있으며, timeline 이 글의 표대로 편다', async () => {
 		// 스킬 글의 ```json 블록 가운데 segments 가 있는 것이 예제 덱이다. 그 덱의 장면은 허브의 장면과 스킬의 examples/scenes/ 다
 		const text = await readFile(join(SKILLS, 'authoring-decks', 'SKILL.md'), 'utf8');
+		const editor = await readFile(join(SKILLS, 'authoring-decks', 'references', 'editor.md'), 'utf8');
 		const decks = [...text.matchAll(/```json\n([\s\S]*?)```/g)].map((m) => m[1] ?? '').filter((b) => b.includes('"segments"'));
 		expect(decks.length).toBe(1);
 		// 예제 표에서 정지 자리별 진행도와 기준 시각(초)을 읽는다
@@ -260,8 +261,8 @@ describe('스킬의 글과 예제', () => {
 				const timeline = expandDeck(sent, scenes);
 				if ('errors' in timeline) throw new Error(`timeline 이 예제 덱을 펴지 못했다: ${JSON.stringify(timeline.errors)}`);
 				expect(timeline.stops.map((s) => [s.progress, s.at]), String(id)).toEqual(rows);
-				// 연결한 사용법의 두 주소는 모두 예제 표의 세 번째 자리(첫 조각의 첫 멈춤점)를 연다.
-				const links = [...text.matchAll(/`(\/(?:w\/paper\/)?decks\/[a-z0-9-]+\/edit\?[^`]+)`/g)];
+				// 편집기 사용법의 두 주소는 모두 예제 표의 세 번째 자리(첫 조각의 첫 멈춤점)를 연다.
+				const links = [...editor.matchAll(/`(\/(?:w\/paper\/)?decks\/[a-z0-9-]+\/edit\?[^`]+)`/g)];
 				expect(links).toHaveLength(2);
 				const stop = timeline.stops[2];
 				const beat = timeline.stops.slice(0, 2).filter((s) => s.segment === stop.segment).length;
