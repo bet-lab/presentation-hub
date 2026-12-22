@@ -32,7 +32,8 @@ export type LibraryPorts = {
 	): Promise<void>;
 	edit(files: readonly LibraryFile[], path: string, patch: Uint8Array): LibraryResult<LibraryFile>;
 	listWorkspaces(root: string): Promise<{ workspaces: { name: string; path: string; openable: boolean }[] } | null>;
-	eventRevision(name?: string): string | undefined;
+	eventRevision(): string;
+	workspaceEventRevision(name: string): string | undefined;
 	changed(): void;
 	workspaceChanged(name: string): void;
 };

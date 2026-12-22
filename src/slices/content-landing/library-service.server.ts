@@ -124,7 +124,8 @@ export function createLibraryService(o: Service) {
 			const view = resource.canvas ? { ...resource.canvas, url: request.url } : path;
 			return inWriteQueue(async () => {
 				// 조회를 끝낸 뒤의 판을 붙이면 그 사이에 온 변경까지 읽었다고 오인한다.
-				const revision = view === null ? ports.eventRevision(name) : undefined;
+				if (view !== null) return read(o, ports, opened, name, view);
+				const revision = name === undefined ? ports.eventRevision() : ports.workspaceEventRevision(name);
 				const response = await read(o, ports, opened, name, view);
 				if (revision) response.headers.set('X-Hub-Event-Revision', revision);
 				return response;
