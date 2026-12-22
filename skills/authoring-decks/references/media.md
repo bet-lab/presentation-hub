@@ -1,0 +1,32 @@
+# Import and restore deck media
+
+## Import originals
+
+1. Work at the root of a content worktree on a branch other than `main`. The importer refuses live content, subdirectories and locations outside a repository. Install `ffmpeg` for video.
+2. Run `./.hub/media-add cover.png walkthrough.mov` with the actual input files. Read the first tab-separated field of each result row, followed by type, size and filename. Put that original `media:<sha256>` reference in the prop. The digest has 64 lowercase hexadecimal digits. Never substitute a derivative digest.
+3. Keep every path printed for inclusion with the referencing deck. When committing, include them together and mention original filenames in the message. The command makes no commit.
+4. Run `./.hub/check` and inspect playback in the target browser. A built-in image or video scene can leave an unreadable asset blank during presentation. Capture and PDF fail on that error.
+
+Originals and derivatives have `media/meta/<first-two-hex-digits>/<sha256>.json` files with `sha256`, `size` and `type`. Each derivative also has an empty object at `media/derived/<original>/<role>.v<policy>.<derivative>.json`. Keep these generated files intact.
+
+Media bytes live in a device store shared across the content worktrees. On another device, import the identical original bytes there. A renamed file gives the same reference. Keep any new metadata and relation files if the encoder or policy changes the output. The deck reference stays the same.
+
+## Interpret import results
+
+The importer checks bytes. Accepted images are PNG, JPEG, WebP, AVIF, GIF and standalone SVG. Videos are MP4, WebM or MOV with a decodable video track. Audio-only files, 3GP and SVG inside HTML fail. A missing or unsupported input prevents the batch from importing. Check any reported conflicting metadata, corrupt bytes, escaping links or non-directory path components. Existing conflicting files stay untouched. Failure exits 1 and usage errors exit 2.
+
+- Video produces H.264 `play` and first-frame `poster` assets. Intact derivatives for the same policy can be reused. Video conversion or storage failure fails the command.
+- Still bitmaps can yield lossless WebP or AVIF candidates. Playback, PDF and bake choose a smaller equivalent image preserving pixels and color, preferring WebP on ties. An image encoder failure skips only that candidate. Check the original in the target browser. Animated images and SVG use the original.
+- Pixel-reading fields use originals. Offline builds embed pixel-read media in HTML.
+
+## Diagnose missing media
+
+Match the deck and segment IDs from `./.hub/check`. Reimport the original in this worktree and check again.
+
+| Rule | What to verify |
+| --- | --- |
+| `media-missing` | Original bytes on this device and the exact prop reference |
+| `media-meta-missing` | Original metadata in this checkout |
+| `media-derived-missing` | Locally available bytes for the named role, such as `play`, `poster`, `webp` or `avif` |
+| `media-derived-meta-missing` | Metadata for the available derivative alongside its relation file |
+| `deck-unreadable` | File access and valid JSON before scanning references |

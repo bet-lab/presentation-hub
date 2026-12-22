@@ -19,6 +19,9 @@ skills = ["doc-slides"]
 name = "refero"
 
 [[repo]]
+name = "skills"
+
+[[repo]]
 name = "ui-review"
 
 [[repo]]

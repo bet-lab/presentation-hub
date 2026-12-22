@@ -16,6 +16,7 @@
 	import { clearFailure, showFailure } from '$hub-ui/parts/failure-toast.ts';
 	import BuildErrors from './BuildErrors.svelte';
 	import ScenePicture from './ScenePicture.svelte';
+	import { createPictureQueue } from './scene-pictures.client.ts';
 	import { EVENTS_ENDED, watchEventsEnd } from './events-end.client.ts';
 	import {
 		buildErrors,
@@ -54,6 +55,7 @@
 	} = $props();
 
 	const AUTHORING_GUIDE = 'https://github.com/bet-lab/presentation-hub/blob/main/skills/authoring-scenes/SKILL.md';
+	const PREVIEW_FALLBACK_MS = 15_000;
 	const listId = $props.id();
 
 	let live = $state<ScreenBuildJson | null>(null);
@@ -61,6 +63,9 @@
 	// 다 읽힌 플레이어 문서. 띄우려는 문서가 다 읽히면 지금 장면을 보내고, 새 문서가 다 읽힐 때마다 다시 보낸다
 	const documents = createPlayerDocuments();
 	let interactive = $state(false);
+	// 목록 그림이 연결을 모두 차지하면 첫 무대의 테마와 글꼴이 밀린다. 첫 응답 뒤에는 장면을 바꿔도 그림을 유지한다.
+	let picturesEnabled = $state(false);
+	const watchPicture = createPictureQueue();
 	let mounted = $state<string | null>(null);
 	let failure = $state<string | null>(null);
 
@@ -147,8 +152,12 @@
 	});
 
 	onMount(() => {
-		// 서버가 그린 단추를 너무 일찍 눌러 선택을 잃지 않게 한다. 첫 그림도 그 뒤에 청한다.
+		// 서버가 그린 단추를 너무 일찍 눌러 선택을 잃지 않게 한다.
 		interactive = true;
+		// 플레이어 문서 자체를 받지 못하면 실패 응답도 오지 않는다. 그때도 목록으로 다른 장면을 찾을 수 있게 한다.
+		const fallback = window.setTimeout(() => {
+			picturesEnabled = true;
+		}, PREVIEW_FALLBACK_MS);
 		// 하이드레이션 전에 플레이어 문서가 이미 다 읽혔으면 load 이벤트를 놓쳤다
 		notePlayerDocument();
 
@@ -156,6 +165,8 @@
 			if (event.source !== frame?.contentWindow || event.origin !== location.origin) return;
 			const reply = readPlayerReply(event.data);
 			if (reply === null || reply.seq !== sent) return;
+			window.clearTimeout(fallback);
+			picturesEnabled = true;
 			if (reply.type === 'mounted') {
 				mounted = reply.scene;
 				failure = null;
@@ -165,7 +176,10 @@
 			}
 		};
 		addEventListener('message', onMessage);
-		return () => removeEventListener('message', onMessage);
+		return () => {
+			window.clearTimeout(fallback);
+			removeEventListener('message', onMessage);
+		};
 	});
 </script>
 
@@ -196,7 +210,7 @@
 							onclick={() => choose(scene.id)}
 						>
 							{#key src}
-								<ScenePicture src={interactive ? src : undefined} {descriptionId} />
+								<ScenePicture src={picturesEnabled ? src : undefined} {descriptionId} {watchPicture} />
 							{/key}
 							<span class="truncate" title={scene.id}>{scene.id}</span>
 						</button>
