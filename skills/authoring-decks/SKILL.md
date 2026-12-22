@@ -9,9 +9,9 @@ Edit `decks/<id>/deck.json` in the content checkout. The hub reads this file. It
 
 ## Choose the task
 
-- **Write or repair a deck.** Read [Deck format and diagnostics](references/format.md) for key order, the eight built-in scenes, charts, transitions and validation errors.
+- **Write or repair a deck.** Read [Deck format and diagnostics](references/format.md) for key order, the nine built-in scenes, free-layout boxes, charts, morph transitions and validation errors.
 - **Add an image or video, or restore missing files.** Follow [Media imports](references/media.md) before filling any media field.
-- **Rehearse, navigate by touch or connect presenter view.** See [Playback and workspaces](references/playback.md) for controls, session links and recovery.
+- **Rehearse, navigate by touch or connect presenter view.** See [Playback and workspaces](references/playback.md) for controls, frame timing, session links and recovery.
 - **Test a theme, capture a stop or deliver a file.** Follow [Capture, PDF and offline playback](references/exports.md) for manual exports and the live deck's automatic bake status. Both offline formats expose speaker notes to recipients.
 
 ## Count beats and stops

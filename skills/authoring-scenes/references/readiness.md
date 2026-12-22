@@ -53,11 +53,22 @@ Wrap a media operation with `mediaReady(promise, mode)`. Success resolves to `tr
 {/if}
 ```
 
+## Prepare conditional media and video
+
+Declare even initially hidden media in `media` fields, including nested lists and variants. The stage preloads decoded images and first muted video frames in neighboring segments. Elements sharing a source can seek to different times. Resolve `mediaUrl` again on remount because the last user of an embedded video may have released its URL.
+
+- Use `preload="auto"` and avoid unnecessary `autoplay` and `load()` calls. A shared Blob URL can differ from the original `currentSrc`. Reassigning the URL can cancel an in-flight seek. Keep `idle` scenes paused. Handle `AbortError` from an interrupted `play()` at the call site and pass genuine load or seek failures through `mediaReady`.
+- Create a detached canvas source with `root.ownerDocument.createElement('video')` during synchronous mount so the stage can share the load. If created later, attach it to the scene and obtain its URL then. WebKit can give a transparent frame immediately after `loadeddata`. Confirm the frame with `requestVideoFrameCallback` before drawing.
+- Use `const clip = followClip(video, src)` from the kit. Register `clip.read` for the first frame and `clip.follow(time, canFlow)` for later playback or seeks. Register any pending draw for each update that needs it, even if only progress changed. Call `clip.stop()` during teardown.
+- For a newly visible video in presentation or edit mode, keep it covered and pass `reveal` as the third argument to `follow` on each update until the frame is ready. Only the latest callback runs. Omit it after reveal. Hide again with `clip.follow(0, false)` to cancel the reveal and return to the first frame.
+
+For capture, `free-layout` keeps images attached while awaiting `decode()` and reveals text and images together. It seeks visible videos and copies the requested frame to canvas for consistent PNG and PDF output. Failed media rejects capture readiness.
+
 ## Diagnose stalled capture
 
 Open `/decks/<id>/capture` and call `await window.__deck.ready()`. Inspect current, previous and next segment IDs. A hidden segment can fail the PDF page currently being captured.
 
 - The stage allows 15 seconds to load code and styles. A load timeout prevents that segment from rendering.
 - After rendering there is a separate 15-second readiness limit. `ready-timeout` leaves the drawn frame in place and reports unfinished segments or the font or frame wait. Keep open streams and user input outside readiness.
-- A rejection during the move removes the rejecting segment and produces `ready-failed` with its position, segment ID and scene ID. A neighbor's rejection leaves the current frame visible. Other rejecting segments can still be removed after a failure. A late rejection after success or timeout is logged only.
+- An unhandled rejection during the move removes the rejecting segment and produces `ready-failed` with its position, segment ID and scene ID. A neighbor's rejection leaves the current frame visible. Other rejecting segments can still be removed after a failure. A late rejection after success or timeout is logged only.
 - A newer render superseding the same input can make an earlier late rejection irrelevant. A seek to the same stop can still wait on pending work. Always let the original promise settle.
