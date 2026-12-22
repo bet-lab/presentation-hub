@@ -75,16 +75,18 @@ async function unresolved(live: WriterCheckout, name: string) {
 	return origin.commit.text !== head.text && !await advances(site, origin.commit, head);
 }
 
-/** 보관한 판의 참고와 매체만 검사한다. 작업 중인 덱이나 라이브 판을 대신 검사하지 않는다. */
-async function canRestoreLibrary(live: WriterCheckout, commit: string, ports?: LibraryPorts) {
+/**
+ * 되살리기를 막는 것은 이 기기에서 되돌릴 수 있는 매체의 누락과 훼손뿐이다. 보관본은 고칠 수 없으므로,
+ * 끝내지 않은 참고 파일이나 등록하지 않은 매체는 되살린 사본의 검사가 알리게 한다.
+ */
+async function mediaReady(live: WriterCheckout, commit: string, ports?: LibraryPorts) {
 	const site = await bindCheckout(live);
 	const files = await readTransferFiles(site, commit, 'library');
 	if (!files.library.length) return true;
 	if (!ports) return false;
 	const result = ports.read(files.library);
-	if (!result.ok) return false;
-	const { hashes } = result.value;
-	if (hashes.length) await ports.verifyMedia(site.root, site.commonDir, files.media, hashes, result.mediaUses);
+	const hashes = result.ok ? result.value.hashes : [];
+	if (hashes.length) await ports.verifyRegistered(site.root, site.commonDir, files.media, hashes);
 	checkAnchor(site);
 	return true;
 }
@@ -104,8 +106,8 @@ export async function dropInTurn(
 				return reject('pending', await stopped(archive.name) ?? moving);
 			}
 			// 실패해도 보관 ref는 남기고 새 브랜치나 작업 사본을 만들지 않는다.
-			if (!await canRestoreLibrary(live, archive.commit, library).catch(() => false)) {
-				return reject('library', '보관한 실험의 참고 자료와 기기 매체를 확인하세요.', 422);
+			if (!await mediaReady(live, archive.commit, library).catch(() => false)) {
+				return reject('library', '보관한 실험이 쓰는 기기 매체가 없거나 손상됐습니다. 매체를 되돌린 뒤 같은 명령을 다시 실행하세요.', 422);
 			}
 			const tree = await restoreDrop(live, ref, commit, experiments);
 			return reply({ state: 'restored', name: tree.name, commit });

@@ -30,6 +30,10 @@ export type LibraryPorts = {
 	verifyMedia(
 		root: string, commonDir: string, media: readonly MediaFile[], hashes: readonly string[], uses: readonly LibraryMediaUse[]
 	): Promise<void>;
+	/** 등록을 마친 매체의 기기 바이트만 확인한다. 메타가 없거나 어긋난 참조는 실패로 보지 않는다. */
+	verifyRegistered(
+		root: string, commonDir: string, media: readonly MediaFile[], hashes: readonly string[]
+	): Promise<void>;
 	edit(files: readonly LibraryFile[], path: string, patch: Uint8Array): LibraryResult<LibraryFile>;
 	listWorkspaces(root: string): Promise<{ workspaces: { name: string; path: string; openable: boolean }[] } | null>;
 	eventRevision(): string;
