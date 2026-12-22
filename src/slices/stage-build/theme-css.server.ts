@@ -438,6 +438,37 @@ const readAtRule = (atRule: AtRule, context: Context, out: Collected): void => {
 	out.otherAtRules.push(new OtherAtRule(AtRuleName.of(name), line));
 };
 
+/** 값 파서가 빈칸에서 나눈 CSS 이스케이프 이름도 원문에서 읽는다. */
+function isUnquotedUrl(source: string, node: valueParser.FunctionNode): boolean {
+	if (node.nodes[0]?.type === 'string') return false;
+	if (unescapeCss(node.value).toLowerCase() === 'url') return true;
+	// url의 세 글자 각각에 역슬래시·16진수 여섯 자리·CRLF를 써도 27자를 넘지 않는다.
+	const end = node.sourceIndex + node.value.length;
+	const prefix = source.slice(Math.max(0, end - 28), node.sourceIndex);
+	if (!/\\[a-f0-9]{1,6}(?:\r\n|[ \t\n\r\f])$/i.test(prefix)) return false;
+	const name = /(?:[-\w\u0080-￿]|\\(?:[a-f0-9]{1,6}(?:\r\n|[ \t\n\r\f])?|[^\r\n\f]))+$/i.exec(prefix + node.value)?.[0];
+	return name !== undefined && unescapeCss(name).toLowerCase() === 'url';
+}
+
+/** 굽기에 쓸 CSS에서 주석 본문을 걷는다. 문자열과 주소, 붙어 있는 토큰의 경계는 보존한다. */
+export function themeCssForBake(css: string): string {
+	const root = postcss.parse(css);
+	root.walkComments((node) => { node.remove(); });
+	const source = root.toString();
+	// PostCSS는 선택자·조건·선언 안의 주석을 원문에 남긴다. 그 자리에는 빈 주석을 둔다.
+	// 빈칸을 넣으면 선택자가 달라지고, 아무것도 두지 않으면 1/**/px 같은 토큰이 합쳐진다.
+	const pieces: string[] = [];
+	let at = 0;
+	valueParser(source).walk((node) => {
+		if (node.type === 'function' && isUnquotedUrl(source, node)) return false;
+		if (node.type !== 'comment') return;
+		pieces.push(source.slice(at, node.sourceIndex), '/**/');
+		at = node.sourceEndIndex;
+	});
+	pieces.push(source.slice(at));
+	return pieces.join('');
+}
+
 /** 검사한 @font-face 의 src 마다 같은 파서로 경로를 읽고 하위 집합의 주소를 쓴다. 원본의 format 은 바뀔 수 있다. */
 export function withEmbeddedFonts(css: string, urls: Record<string, string>): string {
 	const root = postcss.parse(css);
