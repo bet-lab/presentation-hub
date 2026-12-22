@@ -1,5 +1,6 @@
 /** 허브가 관리하는 연결 워크트리 한 곳만 수정하고, 중단 뒤에도 Git의 두 부모와 편집을 보존해야 한다. */
 import { execFileSync, spawnSync } from 'node:child_process';
+import { tracingChannel } from 'node:diagnostics_channel';
 import {
 	chmodSync, existsSync, linkSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, renameSync, rmSync,
 	statSync, symlinkSync, unlinkSync, writeFileSync
@@ -11,6 +12,7 @@ import { inWriteQueue } from '../../src/platform/write-queue.server.ts';
 import {
 	abortCatchup, catchupActive, inspectCatchup, recoverCatchup, resolveCatchup, saveCatchup, startCatchup
 } from '../../src/slices/content-landing/catchup.server.ts';
+import { readDropArchive } from '../../src/slices/content-landing/drop.server.ts';
 import type { WriterCheckout } from '../../src/slices/content-landing/writer-guard.server.ts';
 
 const env = {
@@ -183,10 +185,15 @@ it('현재 삭제·실행 모드와 강제 확정은 원문 사용을 명시한 
 /** 실제 중단은 파일·브랜치 작업을 마친 정확한 시점에 일으킨다. 복구도 새 프로세스에서 한다. */
 function processStep(target: WriterCheckout, args: { ours?: string; theirs?: string; action?: string; stop?: string } = {}) {
 	const script = [
+		"import fs from 'node:fs';",
+		"import { syncBuiltinESMExports } from 'node:module';",
 		"import { inWriteQueue } from './src/platform/write-queue.server.ts';",
 		"import { startCatchup, recoverCatchup, abortCatchup, saveCatchup, resolveCatchup } from './src/slices/content-landing/catchup.server.ts';",
 		"const { target, args: { ours, theirs, action, stop } } = JSON.parse(process.argv[1]);",
 		"const progress = async (step, path) => { if ((path ?? step) === stop) process.kill(process.pid, 'SIGKILL'); };",
+		"const link = fs.linkSync;",
+		"fs.linkSync = (from, to) => { link(from, to); if (to.endsWith('index.lock')) progress('lock'); };",
+		"syncBuiltinESMExports();",
 		"const result = await inWriteQueue(() => action === 'begin' ? startCatchup(target, ours, theirs, progress) :",
 		"  action === 'choose' ? resolveCatchup(target, { path: 'deck/title', choice: 'theirs' }, progress) :",
 		"  action === 'abort' ? abortCatchup(target, progress) : action === 'save' ? saveCatchup(target, progress) :",
@@ -234,7 +241,7 @@ it('충돌 적용·해결·중단의 파일 교체 도중 강제 종료해도 �
 	expect(f.snapshotLive()).toEqual(before);
 });
 
-it.each(['recorded', 'moved', 'index'])('최종 저장의 %s 직후 중단해도 두 부모를 한 번만 확정한다', async (stop) => {
+it.each(['recorded', 'moved', 'lock', 'index'])('최종 저장의 %s 직후 중단해도 두 부모를 한 번만 확정한다', async (stop) => {
 	const f = experiment('sha256');
 	const ours = f.trial.commit({ 'deck/title': 'ours' });
 	const theirs = f.live.commit({ 'deck/title': 'theirs' });
@@ -276,7 +283,7 @@ it('자동 병합을 옮긴 뒤 파일 교체가 끊기면 범위 밖의 파일�
 	expect(catchupActive(target)).toBe(false);
 });
 
-it('실험 밖의 경로·미확정 경로가 아닌 요청·링크·새로 생긴 파일을 확정하거나 버리지 않는다', async () => {
+it('실험 밖의 경로·미확정 경로가 아닌 요청·링크로 바뀐 충돌 파일을 확정하거나 버리지 않는다', async () => {
 	const f = experiment();
 	const { target, trial } = f;
 	const ours = trial.commit({ 'deck/title': 'ours' });
@@ -295,20 +302,11 @@ it('실험 밖의 경로·미확정 경로가 아닌 요청·링크·새로 생�
 	for (const make of [symlinkSync, linkSync]) {
 		unlinkSync(link);
 		make(f.live.file('deck/title'), link);
-		expect((await f.fix('deck/title', 'ours', true)).problem).toBe('external');
-		expect((await f.abort()).problem).toBe('external');
+		const stopped = { active: true, problem: 'external', move: true, paths: [{ path: 'deck/title', oid: null }] };
+		expect(await f.fix('deck/title', 'ours', true)).toMatchObject(stopped);
+		expect(await f.abort()).toMatchObject(stopped);
 		unlinkSync(link);
 		writeFileSync(link, marked);
-	}
-	for (const name of ['extra', 'added', 'untracked']) {
-		const file = trial.file(name);
-		const old = existsSync(file) ? readFileSync(file) : null;
-		writeFileSync(file, 'manual');
-		expect((await f.abort()).problem).toBe('external');
-		expect((await f.save()).problem).toBe('external');
-		expect(trial.read(name)).toBe('manual');
-		if (old) writeFileSync(file, old);
-		else unlinkSync(file);
 	}
 	expect(readFileSync(f.journal)).toEqual(record);
 	expect(f.snapshotLive()).toEqual(before);
@@ -328,6 +326,171 @@ it.each([true, false])('추가 대상에 무시된 파일이 있으면 충돌 �
 	expect(f.trial.read('deck/title')).toBe('ours');
 	expect(f.trial.git('rev-parse', 'HEAD')).toBe(ours);
 	expect(catchupActive(f.target)).toBe(false);
+});
+
+/** 무시 규칙이 바뀌어 드러날 파일을 밖으로 옮기면 멈춘 일이 이어져야 한다. */
+function local(f: ReturnType<typeof experiment>) {
+	const path = f.trial.file('ignored/local');
+	mkdirSync(dirname(path), { recursive: true });
+	writeFileSync(path, 'mine');
+	return { read: () => readFileSync(path, 'utf8'), move: () => rmSync(dirname(path), { recursive: true }) };
+}
+
+it.each([false, true])('들어올 무시 규칙이 로컬 파일을 드러내면 충돌 여부(%s)와 관계없이 브랜치와 기록을 만들기 전에 멈춘다', async (conflict) => {
+	const f = experiment();
+	const ours = f.trial.commit({ 'deck/title': conflict ? 'ours' : 'base\n', extra: 'edit' });
+	const theirs = f.live.commit({ '.gitignore': '.hub/\n', 'deck/title': 'theirs' });
+	const mine = local(f);
+	const state = () => [f.trial.git('rev-parse', 'HEAD'), f.trial.git('status', '--porcelain'),
+		f.trial.read('.gitignore'), f.trial.read('deck/title'), mine.read(), existsSync(f.journal)];
+	const before = state();
+	expect(await f.begin(ours, theirs)).toEqual({
+		head: ours, active: false, unresolved: [], problem: 'ignored', paths: [{ path: 'ignored/local', oid: null }]
+	});
+	expect(state()).toEqual(before);
+	mine.move();
+	expect(await f.begin(ours, theirs)).toMatchObject({ problem: null, active: conflict });
+	expect(f.trial.read('.gitignore')).toBe('.hub/\n');
+});
+
+it.each(['resolve', 'abort'])('충돌을 푸는 중의 %s가 무시 규칙을 바꿔도 드러날 로컬 파일을 먼저 알리고 편집 상태를 유지한다', async (action) => {
+	const f = experiment();
+	const rule = 'ignored/\n.hub/\n';
+	const bare = '.hub/\n';
+	const [mine, other] = action === 'resolve' ? [rule, bare] : [bare, rule];
+	const ours = f.trial.commit({ '.gitignore': mine + 'a\n' });
+	const theirs = f.live.commit({ '.gitignore': other + 'b\n' });
+	expect((await f.begin(ours, theirs)).problem).toBeNull();
+	writeFileSync(f.trial.file('.gitignore'), rule);
+	const file = local(f);
+	const record = readFileSync(f.journal);
+	const run = () => action === 'abort' ? f.abort() : f.fix('.gitignore', 'theirs');
+	const rules = f.trial.read('.gitignore');
+	expect(await run()).toMatchObject({ head: ours, active: true, problem: 'ignored', paths: [{ path: 'ignored/local', oid: null }] });
+	expect(readFileSync(f.journal)).toEqual(record);
+	expect(f.trial.read('.gitignore')).toBe(rules);
+	expect(file.read()).toBe('mine');
+	file.move();
+	expect(await run()).toMatchObject({ head: ours, active: action === 'resolve', problem: null });
+});
+
+it('브랜치를 옮긴 뒤 드러날 파일 때문에 멈춰 있어도 그 이름을 알리고, 옮기면 따라잡기를 마친다', async () => {
+	const f = experiment();
+	const ours = f.trial.commit({ extra: 'edit' });
+	const theirs = f.live.commit({ '.gitignore': '.hub/\n' });
+	processStep(f.target, { action: 'begin', ours, theirs, stop: 'moved' });
+	const mine = local(f);
+	const stopped = { active: true, problem: 'ignored', paths: [{ path: 'ignored/local', oid: null }] };
+	expect(await f.recover()).toMatchObject(stopped);
+	expect(await f.recover()).toMatchObject(stopped);
+	expect(mine.read()).toBe('mine');
+	mine.move();
+	expect(await f.recover()).toMatchObject({ active: false, problem: null });
+	expect(f.trial.git('show', '-s', '--format=%P')).toBe(ours + ' ' + theirs);
+	expect(f.trial.git('status', '--porcelain')).toBe('');
+});
+
+/** 충돌 하나와 자동으로 합쳐진 파일 둘이 있는 상태에서 충돌 밖의 파일까지 고친다. */
+async function edited() {
+	const f = experiment();
+	const { trial, live } = f;
+	const ours = trial.commit({ 'deck/title': 'ours', mix: 'here\na\nb\nc\nd\ne\nbottom\n' });
+	const theirs = live.commit({ 'deck/title': 'theirs', mix: 'top\na\nb\nc\nd\ne\nthere\n', added: 'in' });
+	expect((await f.begin(ours, theirs)).problem).toBeNull();
+	const mix = trial.read('mix') + 'more\n';
+	writeFileSync(trial.file('mix'), mix);
+	writeFileSync(trial.file('extra'), 'manual');
+	writeFileSync(trial.file('untracked'), 'mine');
+	unlinkSync(trial.file('script'));
+	return { ...f, ours, theirs, mix, outside: ['extra', 'mix', 'script', 'untracked'] };
+}
+
+it('충돌 밖의 편집은 조회와 확정을 막지 않고 해결 저장에 함께 담긴다', async () => {
+	const f = await edited();
+	const { trial } = f;
+	expect(await inspectCatchup(f.target)).toEqual({
+		head: f.ours, active: true, problem: null, unresolved: [{ path: 'deck/title', kind: 'text' }], edited: f.outside
+	});
+	expect(await f.fix('deck/title', 'theirs')).toMatchObject({ problem: null, unresolved: [] });
+	expect((await f.recover()).edited).toEqual(f.outside);
+	expect(await f.save()).toEqual({ head: trial.git('rev-parse', 'HEAD'), active: false, problem: null, unresolved: [] });
+	expect(trial.git('show', '-s', '--format=%P')).toBe(f.ours + ' ' + f.theirs);
+	expect(trial.git('status', '--porcelain')).toBe('');
+	expect(trial.git('ls-tree', '-r', '--name-only', 'HEAD')).not.toContain('script');
+	for (const [path, text] of [['mix', f.mix], ['extra', 'manual'], ['untracked', 'mine'], ['added', 'in']]) {
+		expect(trial.read(path)).toBe(text);
+	}
+});
+
+it('그만두면 병합이 건드리지 않은 편집은 제자리에 두고, 건드린 파일의 편집은 보관한 뒤 되돌린다', async () => {
+	const f = await edited();
+	const { trial } = f;
+	writeFileSync(trial.file('deck/title'), 'my words');
+	const { kept, ...report } = await f.abort();
+	expect(report).toEqual({ head: f.ours, active: false, problem: null, unresolved: [] });
+	expect(kept?.paths).toEqual(['deck/title', 'mix']);
+	expect(trial.git('for-each-ref', '--format=%(refname) %(objectname)', 'refs/hub/trash/trial/')).toBe(kept?.ref + ' ' + kept?.commit);
+	expect(trial.git('show', kept?.commit + ':catchup-abort/deck/title')).toBe('my words');
+	expect(trial.git('show', kept?.commit + ':catchup-abort/mix') + '\n').toBe(f.mix);
+	expect(await readDropArchive({ ...f.target, root: f.live.root, gitDir: f.target.commonDir, branch: 'main' },
+		kept?.ref ?? '', kept?.commit ?? '')).toMatchObject({ name: 'trial' });
+	expect(trial.read('deck/title')).toBe('ours');
+	expect(trial.read('mix')).toBe('here\na\nb\nc\nd\ne\nbottom\n');
+	expect(existsSync(trial.file('added'))).toBe(false);
+	expect(trial.read('extra')).toBe('manual');
+	expect(trial.read('untracked')).toBe('mine');
+	expect(trial.git('status', '--porcelain')).toBe(' M extra\n D script\n?? untracked');
+	expect(catchupActive(f.target)).toBe(false);
+});
+
+it('그만두는 도중 강제 종료해도 고친 내용은 이미 보관돼 있고 복구가 되돌리기를 마친다', async () => {
+	const f = await edited();
+	processStep(f.target, { action: 'abort', stop: 'mix' });
+	processStep(f.target);
+	expect(catchupActive(f.target)).toBe(false);
+	const commit = f.trial.git('for-each-ref', '--format=%(objectname)', 'refs/hub/trash/trial/');
+	expect(f.trial.git('show', commit + ':catchup-abort/mix') + '\n').toBe(f.mix);
+	expect(f.trial.git('status', '--porcelain')).toBe(' M extra\n D script\n?? untracked');
+});
+
+it.each(['recorded', 'moved'])('해결 저장의 %s 직후 끝나도 충돌 밖의 편집을 잃지 않고 이어서 저장하거나 그만둔다', async (stop) => {
+	const f = await edited();
+	expect((await f.fix('deck/title', 'ours')).problem).toBeNull();
+	processStep(f.target, { action: 'save', stop });
+	writeFileSync(f.trial.file('extra'), 'later');
+	expect((await f.recover()).problem).toBeNull();
+	expect(f.trial.read('extra')).toBe('later');
+	if (stop === 'moved') {
+		expect(f.trial.git('show', '-s', '--format=%P')).toBe(f.ours + ' ' + f.theirs);
+		expect(f.trial.git('show', 'HEAD:extra')).toBe('manual');
+		expect(f.trial.git('status', '--porcelain')).toBe(' M extra');
+	} else {
+		expect((await f.abort()).kept?.paths).toEqual(['mix']);
+		expect(f.trial.git('status', '--porcelain')).toBe(' M extra\n D script\n?? untracked');
+	}
+	expect(catchupActive(f.target)).toBe(false);
+});
+
+it('병합 결과를 쓰다 끊긴 뒤 그 파일을 고쳤어도 보관하고 그만둔다', async () => {
+	const f = experiment();
+	const ours = f.trial.commit({ 'deck/title': 'ours' });
+	const theirs = f.live.commit({ 'deck/title': 'theirs', extra: 'incoming' });
+	processStep(f.target, { action: 'begin', ours, theirs, stop: 'recorded' });
+	writeFileSync(f.trial.file('extra'), 'after kill');
+	expect(await f.recover()).toMatchObject({ active: true, problem: 'external', paths: [{ path: 'extra' }] });
+	const { kept, ...report } = await f.abort();
+	expect(report).toMatchObject({ active: false, problem: null });
+	expect(f.trial.git('show', kept?.commit + ':catchup-abort/extra')).toBe('after kill');
+	expect(f.trial.git('status', '--porcelain')).toBe('');
+});
+
+it('충돌을 푸는 중의 스테이징은 남긴 채 멈추고, 풀면 그만둘 수 있다', async () => {
+	const f = await edited();
+	f.trial.git('add', 'extra');
+	for (const run of [f.recover, f.save, f.abort]) expect(await run()).toMatchObject({ active: true, problem: 'external', staged: true });
+	expect(f.trial.git('show', ':extra')).toBe('manual');
+	f.trial.git('restore', '--staged', '.');
+	expect(await f.abort()).toMatchObject({ active: false, problem: null });
 });
 
 it('같은 브랜치의 다른 HEAD·잘못된 OID·라이브·큐 밖 호출과 변경된 인덱스를 거절한다', async () => {
@@ -410,8 +573,8 @@ it('실험에서 지워진 충돌 경로에 뒤늦게 생긴 무시 파일을 �
 	const theirs = f.live.commit({ deleted: 'live' });
 	await f.begin(ours, theirs);
 	writeFileSync(f.trial.file('deleted'), 'untracked');
-	expect((await f.fix('deleted', 'theirs')).problem).toBe('external');
-	expect((await f.abort()).problem).toBe('external');
+	expect(await f.fix('deleted', 'theirs')).toMatchObject({ problem: 'external', move: true, paths: [{ path: 'deleted', oid: null }] });
+	expect(await f.abort()).toEqual({ head: ours, active: false, problem: null, unresolved: [] });
 	expect(f.trial.read('deleted')).toBe('untracked');
 });
 
@@ -443,6 +606,33 @@ it('인덱스 잠금으로 실패한 뒤 사라진 인덱스는 이미 전진한
 	unlinkSync(lock);
 	unlinkSync(join(f.target.gitDir, 'index'));
 	expect(await f.recover()).toEqual({ head: theirs, active: false, unresolved: [], problem: null });
+	expect(f.trial.git('status', '--porcelain')).toBe('');
+});
+
+it('인덱스를 맞추기 직전에 스테이징한 원문을 지우지 않고, 스테이징을 풀면 따라잡기를 마친다', async () => {
+	const f = experiment();
+	const ours = f.trial.commit({ extra: 'edit' });
+	const theirs = f.live.commit({ added: 'live' });
+	let staged = false;
+	const race = { start({ options }: { options: { args: string[] } }) {
+		// 병합을 준비할 때가 아니라 브랜치를 옮긴 뒤 인덱스를 맞추는 때만 끼어든다.
+		if (staged || !options.args.includes('read-tree') || f.trial.git('rev-parse', 'HEAD') === ours) return;
+		staged = true;
+		writeFileSync(f.trial.file('draft'), 'staged only');
+		f.trial.git('add', 'draft');
+		unlinkSync(f.trial.file('draft'));
+	} };
+	const spawns = tracingChannel<{ options: { args: string[] } }>('child_process.spawn');
+	spawns.subscribe(race);
+	const result = await f.begin(ours, theirs).finally(() => spawns.unsubscribe(race));
+	expect(staged).toBe(true);
+	expect(result).toMatchObject({ head: f.trial.git('rev-parse', 'HEAD'), active: true, problem: 'external' });
+	expect(f.trial.git('show', ':draft')).toBe('staged only');
+	expect((await f.recover()).problem).toBe('external');
+	expect(f.trial.git('show', ':draft')).toBe('staged only');
+	f.trial.git('restore', '--staged', '.');
+	expect(await f.recover()).toEqual({ head: result.head, active: false, problem: null, unresolved: [] });
+	expect(f.trial.git('show', '-s', '--format=%P')).toBe(ours + ' ' + theirs);
 	expect(f.trial.git('status', '--porcelain')).toBe('');
 });
 

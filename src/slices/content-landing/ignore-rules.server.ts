@@ -3,7 +3,7 @@ import { mkdirSync, unlinkSync, writeFileSync } from 'node:fs';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { basename, dirname, join, resolve } from 'node:path';
-import { gitBytes, gitText } from '../../platform/git.server.ts';
+import { gitText } from '../../platform/git.server.ts';
 import { checkAnchor, type Checkout } from './checkout.server.ts';
 import { blob, ignoredFiles, type Tree } from './objects.server.ts';
 import { locate, regularFile } from './worktree.server.ts';
@@ -15,12 +15,13 @@ const scope = (name: string) => name.slice(0, name.lastIndexOf('/') + 1);
 /**
  * 규칙 파일의 원문만 별도 폴더에 둔다. 원래 Git 디렉터리의 info/exclude도 함께 적용한다.
  * 경로는 ./로 시작해 콜론도 이름으로 넘긴다. check-ignore는 literal pathspec 옵션을 받지 않는다.
+ * 규칙을 하나씩 바꾸다가 처음으로 드러나는 이름들을 돌려준다.
  */
-async function checkRules(site: Checkout, root: string, before: Tree, after: Tree, pending: string[]): Promise<boolean> {
+async function checkRules(site: Checkout, root: string, before: Tree, after: Tree, pending: string[]): Promise<string[]> {
 	const ignored = await ignoredFiles(site);
 	const roots = pending.map(scope);
 	const local = ignored.filter(name => !before.has(name) && !after.has(name) && roots.some(dir => name.startsWith(dir)));
-	if (!local.length) return true;
+	if (!local.length) return [];
 	const relevant = (name: string) => {
 		const dir = scope(name);
 		return local.some(file => file.startsWith(dir));
@@ -45,7 +46,7 @@ async function checkRules(site: Checkout, root: string, before: Tree, after: Tre
 			writeFileSync(target, file.bytes, { flag: 'wx' });
 		}
 	}
-	const input = Buffer.from(local.map(name => './' + name + '\0').join(''));
+	const input = local.map(name => './' + name + '\0').join('');
 	for (const name of pending.filter(relevant)) {
 		const entry = after.get(name);
 		const file = join(root, name);
@@ -53,25 +54,35 @@ async function checkRules(site: Checkout, root: string, before: Tree, after: Tre
 			mkdirSync(dirname(file), { recursive: true });
 			writeFileSync(file, await blob(site, entry));
 		} else unlinkSync(file);
-		const matched = await gitBytes(site.root, [
+		const matched = await gitText(site.root, [
 			...args, '--work-tree=' + root, '--no-literal-pathspecs', 'check-ignore', '--no-index', '-z', '--stdin'
-		], { input });
-		if (!matched.equals(input)) return false;
+		], { input }).catch((error: unknown) => {
+			// 일치하는 이름이 하나도 없으면 종료 코드 1이다. 그 밖의 실패는 확인하지 못한 것이다.
+			if (error instanceof Error && 'code' in error && error.code === 1) return '';
+			throw error;
+		});
+		const kept = new Set(matched.split('\0'));
+		const exposed = local.filter(name => !kept.has('./' + name));
+		if (exposed.length) return exposed;
 	}
-	return true;
+	return [];
 }
 
-/** 복구가 파일을 맞추는 순서대로 검사한다. 이미 맞춘 경로는 다시 적용하지 않는다. */
-export async function keepsIgnored(site: Checkout, before: Tree, after: Tree, changes: string[]): Promise<boolean> {
+/** 복구가 파일을 맞추는 순서대로 검사한다. 이미 맞춘 경로는 다시 적용하지 않는다. null이면 확인하지 못했다. */
+export async function exposedFiles(site: Checkout, before: Tree, after: Tree, changes: string[]): Promise<string[] | null> {
 	const pending = changes.filter(rule);
-	if (!pending.length) return true;
+	if (!pending.length) return [];
 	const root = await mkdtemp(join(tmpdir(), 'hub-ignore-'));
 	try {
 		return await checkRules(site, root, before, after, pending);
 	} catch {
-		// 일치하는 이름이 하나도 없는 경우(종료 코드 1)와 목록 확인 실패 모두 교체를 보류한다.
-		return false;
+		return null;
 	} finally {
 		await rm(root, { recursive: true, force: true });
 	}
+}
+
+/** 드러나는 이름이 없다고 확인했을 때만 교체를 허락한다. */
+export async function keepsIgnored(site: Checkout, before: Tree, after: Tree, changes: string[]): Promise<boolean> {
+	return (await exposedFiles(site, before, after, changes))?.length === 0;
 }

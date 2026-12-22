@@ -98,6 +98,11 @@ it('try는 이름만 보내고 실제 작업 사본과 화면 주소를 보인�
 	const status = await cli(['status']);
 	expect(status.code).toBe(0);
 	for (const detail of ['저장하지 않은', '자동 정리를 미뤘습니다. 분리된 작업 폴더 /another', '컴파일 실패', 'a b', 'delete', commit]) expect(status.stdout).toContain(detail);
+	accept({ ...ready(), active: true, edited: ['밖 1'], blocked: { message: '스테이징을 푸세요', paths: ['초안 2'] } });
+	const blocked = await cli(['status']);
+	expect(blocked.code).toBe(0);
+	for (const detail of ['밖 1', '멈춤 · 스테이징을 푸세요', '초안 2']) expect(blocked.stdout).toContain(detail);
+	expect(blocked.stdout).not.toContain('hub save');
 	const repository = createHash('sha256').update(join(live, '.git')).digest('hex');
 	expect(calls[3]?.body).toEqual({ action: 'status', branch, checkout: { repository, commit } });
 });
@@ -118,6 +123,11 @@ it('따라잡기의 충돌과 해결·중단·저장을 구분하고 선택한 �
 	}
 	accept({ ...updated, active: false, unresolved: [] });
 	expect((await cli(['catchup', '--abort'])).code).toBe(0);
+	accept({ ...updated, active: false, unresolved: [], kept: { ref: 'refs/hub/trash/x', commit, paths: ['고친 글'] } });
+	const aborted = await cli(['catchup', '--abort']);
+	for (const detail of ['고친 글', commit + ':catchup-abort/', 'refs/hub/trash/x']) expect(aborted.stdout).toContain(detail);
+	accept({ ...updated, active: false, unresolved: [] });
+	await cli(['catchup', '--abort']);
 	expect(calls.at(-1)?.body).toMatchObject({ action: 'abort' });
 	expect((await cli(['save'])).stdout).toContain(commit);
 	expect(calls.at(-1)?.body).toMatchObject({ action: 'save' });

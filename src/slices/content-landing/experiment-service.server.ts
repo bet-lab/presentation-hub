@@ -2,7 +2,7 @@
 import { gitText } from '../../platform/git.server.ts';
 import { dropPending, protectedDropRefs } from './drop.server.ts';
 import {
-	abortCatchup, catchupActive, inspectCatchup, recoverCatchup, resolveCatchup, saveCatchup, startCatchup, type CatchupReport
+	abortCatchup, catchupActive, inspectCatchup, recoverCatchup, resolveCatchup, saveCatchup, startCatchup, stopNotice, type CatchupReport
 } from './catchup.server.ts';
 import { readRecord } from './catchup-state.server.ts';
 import { bindCheckout, readHead } from './checkout.server.ts';
@@ -14,7 +14,7 @@ import { mediaPending, runExperimentMedia, type MediaCommand, type ExperimentMed
 import { listShared, openShared, type SharedRef, type SyncMedia } from './sync-flow.server.ts';
 import { createExperimentOwner, experimentRefusal, type ManagedExperiment } from './experiment-owner.server.ts';
 import { reject, reply } from './experiment-request.server.ts';
-import { saveExperiment } from './experiment-save.server.ts';
+import { saveBlock, saveExperiment, saveFailed, type SaveBlock } from './experiment-save.server.ts';
 import { createExperimentWatch } from './experiment-watch.server.ts';
 import { openWriteTransaction } from './transaction.server.ts';
 import type { WriterCheckout, WriterPorts } from './writer-guard.server.ts';
@@ -42,7 +42,6 @@ const filesOnly = '파일 편집 권한이 없습니다. hub try로 실험을 �
 const moved = '작업 사본의 커밋이 달라졌습니다. hub status로 다시 확인하세요.';
 const resolving = '따라잡기 중입니다. 충돌을 모두 확정하고 저장하거나 hub catchup --abort로 중단하세요.';
 const dropping = '실험을 버리던 중에 중단됐습니다. 이동 기록과 보관 상태를 먼저 확인하세요.';
-const saveFailed = '작업 사본을 저장하지 못했습니다. 변경과 인덱스를 확인하세요.';
 
 /** 소유 기록이나 훅을 확인하지 못해 시작 복구에서 빠진 경우도 빌드는 막는다. 여기서 인수·복구하지 않는다. */
 export async function guardWorkspaceBuild(name: string, root: string, pause: ExperimentPorts['builds']['pause']) {
@@ -53,18 +52,24 @@ export async function guardWorkspaceBuild(name: string, root: string, pause: Exp
 	if (mediaPending({ gitDir }) || catchupActive({ gitDir })) await pause(name);
 }
 
-function catchupResult({ problem, head, active, unresolved }: CatchupReport) {
-	if (!problem) return reply({ state: 'updated', commit: head, active, unresolved });
+/** 거절과 상태 조회가 같은 말로 까닭을 알린다. */
+function catchupMessage(report: CatchupReport, problem: NonNullable<CatchupReport['problem']>) {
+	if (problem === 'external' || problem === 'ignored') return stopNotice(report);
 	const messages = {
 		invalid: '충돌 항목과 해결 방법을 확인하세요.',
 		conflict: '따라잡기 상태가 달라졌습니다. hub status로 다시 확인하세요.',
 		journal: '따라잡기 기록을 확인할 수 없습니다.',
-		external: '작업 사본이나 인덱스가 달라졌습니다. 변경을 확인하세요.',
 		markers: '충돌 표시가 남았습니다. 표시를 지우거나 --force로 확정하세요.',
 		unresolved: '모든 충돌 항목을 hub resolve로 확정한 뒤 저장하세요.',
 		inactive: '진행 중인 따라잡기가 없습니다.'
 	};
-	return reject(problem, messages[problem]);
+	return messages[problem];
+}
+
+function catchupResult(report: CatchupReport) {
+	const { problem, head, active, unresolved, kept } = report;
+	if (problem) return reject(problem, catchupMessage(report, problem));
+	return reply({ state: 'updated', commit: head, active, unresolved, ...(kept ? { kept } : {}) });
 }
 
 export function createExperimentService(
@@ -82,6 +87,30 @@ export function createExperimentService(
 		}
 	});
 
+	// 명령이 커밋을 읽고 보내는 사이에 끼어든 자동 저장만 구별한다. 이어진 커밋이 끊기면 처음부터 다시 센다.
+	const trails = new Map<string, string[]>();
+	function followSave(name: string, from: string, to: string) {
+		if (from === to) return;
+		const trail = trails.get(name) ?? [];
+		trails.set(name, [...(trail.at(-1) === from ? trail.slice(-9) : [from]), to]);
+	}
+	function onlyAutosaved(name: string, seen: string, head: string) {
+		const trail = trails.get(name);
+		return seen === head || (trail?.at(-1) === head && trail.includes(seen));
+	}
+
+	const failures = new Map<string, SaveBlock>();
+	const logged = new Map<string, string>();
+	const blockOf = (tree: WriterCheckout) => saveBlock(tree).catch(() => null);
+	async function save(tree: ManagedExperiment, before: string) {
+		const saved = await saveExperiment(tree, before);
+		if (!saved.problem) {
+			failures.delete(tree.name);
+			logged.delete(tree.name);
+		}
+		return saved;
+	}
+
 	const watch = createExperimentWatch({
 		delayMs: ports.delayMs,
 		save: (name, signal) => schedule(signal, async (live) => {
@@ -92,10 +121,24 @@ export function createExperimentService(
 			if (mediaPending(tree)) return pause(tree);
 			const report = await recover(tree);
 			if (signal.aborted || report?.active || report?.problem) return;
-			const saved = await saveExperiment(tree, await headOf(tree));
-			if (saved.problem) throw new Error(saveFailed);
+			const before = await headOf(tree);
+			try {
+				const saved = await save(tree, before);
+				// 실패한 저장의 head는 다른 쓰기가 만든 커밋일 수 있어 이력에 넣지 않는다.
+				if (saved.problem) throw new Error(saved.problem);
+				followSave(name, before, saved.head);
+			} catch (error) {
+				failures.set(name, await blockOf(tree) ?? { message: saveFailed, paths: [] });
+				throw error;
+			}
 		}),
-		onError: () => console.error('실험 자동 저장에 실패했습니다. 권한과 작업 사본을 확인하세요.')
+		onError: (name) => {
+			const message = failures.get(name)?.message ?? '권한과 작업 사본을 확인하세요.';
+			// 풀릴 때까지 몇 초마다 다시 시도하므로 까닭이 바뀔 때만 적는다.
+			if (logged.get(name) === message) return;
+			logged.set(name, message);
+			console.error(`실험 ${name}의 자동 저장에 실패했습니다. ${message}`);
+		}
 	});
 
 	async function pause(tree: ManagedExperiment, pin?: PinnedExperiment) {
@@ -111,6 +154,7 @@ export function createExperimentService(
 
 	async function forget(name: string) {
 		watch.stop(name);
+		for (const known of [trails, failures, logged]) known.delete(name);
 		await ports.builds.forget?.(name);
 		await ports.builds.resume(name);
 	}
@@ -153,9 +197,9 @@ export function createExperimentService(
 		const report = await recover(tree);
 		if (report?.active || report?.problem) return { message: resolving };
 		const before = await headOf(tree);
-		if (checkout && before !== checkout.commit) return { message: moved };
-		const saved = await saveExperiment(tree, before);
-		return saved.problem ? { message: saveFailed } : { commit: saved.head };
+		if (checkout && !onlyAutosaved(tree.name, checkout.commit, before)) return { message: moved };
+		const saved = await save(tree, before);
+		return saved.problem ? { message: (await blockOf(tree))?.message ?? saveFailed } : { commit: saved.head };
 	}
 
 	async function status(tree: ManagedExperiment, report: CatchupReport | null, build: boolean) {
@@ -163,10 +207,21 @@ export function createExperimentService(
 		const errors = build ? await ports.builds.errors(name).catch(() => ['작업 공간을 열지 못했습니다.']) : [];
 		// 파일 편집자의 미저장 변경은 진단만 한다. 일반 복구로 인덱스나 파일을 덮지 않는다.
 		const current = await (await openWriteTransaction(tree)).inspect();
+		const dirty = current.problem !== null;
+		let blocked: SaveBlock | null = null;
+		if (report?.problem) {
+			blocked = { message: catchupMessage(report, report.problem), paths: report.paths?.map(({ path }) => path) ?? [] };
+		} else if (dirty && !report?.active && !mediaPending(tree)) {
+			// 이미 풀린 까닭은 알리지 않는다. 다시 읽어도 까닭이 없으면 마지막 자동 저장이 남긴 일반 안내만 싣는다.
+			const last = failures.get(name);
+			blocked = await blockOf(tree) ?? (last?.message === saveFailed ? last : null);
+		}
 		return reply({
-			state: 'ready', branch, root, owner, commit: current.head, dirty: current.problem !== null,
+			state: 'ready', branch, root, owner, commit: current.head, dirty,
 			active: report?.active ?? false, unresolved: report?.unresolved ?? [], mediaPending: mediaPending(tree), errors,
-			cleanupHeld: build ? [...cleanupHeld()] : []
+			cleanupHeld: build ? [...cleanupHeld()] : [],
+			...(report?.edited ? { edited: report.edited } : {}),
+			...(blocked ? { blocked } : {})
 		});
 	}
 
@@ -215,9 +270,14 @@ export function createExperimentService(
 			return status(tree, null, false);
 		}
 		const report = await recover(tree);
-		if (report?.problem) return catchupResult(report);
+		// 막혀 있을수록 상태를 읽고 그만둘 수 있어야 한다. 그만두기는 자기가 바꿀 파일만 다시 확인한다.
+		const open = command.action === 'status' || (command.action === 'abort' && report?.active);
+		if (report?.problem && !open) return catchupResult(report);
 		const before = await headOf(tree);
-		if (before !== checkout.commit) return reject('conflict', moved);
+		const saves = ['save', 'check', 'shot', 'catchup'].includes(command.action);
+		if (before !== checkout.commit && !(saves && onlyAutosaved(tree.name, checkout.commit, before))) {
+			return reject('conflict', moved);
+		}
 		if (command.action === 'status') return status(tree, report, true);
 		if (report?.active) {
 			if (command.action === 'abort') return catchupResult(await whilePaused(tree, () => abortCatchup(tree)));
@@ -229,8 +289,8 @@ export function createExperimentService(
 
 		let commit = before;
 		if (command.action !== 'scenes' && command.action !== 'themes') {
-			const saved = await saveExperiment(tree, before);
-			if (saved.problem) return reject(saved.problem, saveFailed);
+			const saved = await save(tree, before);
+			if (saved.problem) return reject(saved.problem, (await blockOf(tree))?.message ?? saveFailed);
 			commit = saved.head;
 		}
 		if (command.action === 'save') return reply({ state: 'updated', commit, active: false, unresolved: [] });

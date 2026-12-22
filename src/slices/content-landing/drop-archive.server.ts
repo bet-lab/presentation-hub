@@ -1,5 +1,5 @@
 /** 보관 커밋은 앞 시도의 커밋을 부모로 삼는다. 세 번 모두 달라도 보관 ref 하나로 세 번의 내용을 찾을 수 있다. */
-import { createHash } from 'node:crypto';
+import { createHash, randomBytes } from 'node:crypto';
 import { devNull } from 'node:os';
 import { gitBytes, gitText } from '../../platform/git.server.ts';
 import { checkAnchor, type Checkout } from './checkout.server.ts';
@@ -112,6 +112,18 @@ export async function publishArchive(live: Checkout, record: DropRecord) {
 		const update = prior ? 'update ' + ref + ' ' + commit + ' ' + prior : 'create ' + ref + ' ' + commit;
 		await transaction(live, 'verify refs/heads/' + record.name + ' ' + record.head + '\n' + update + '\n');
 	}
+}
+
+/**
+ * 따라잡기를 그만두며 되돌릴 파일의 편집을 버리기와 같은 보관 참조에 둔다. 목록과 보존 기한도 함께 따른다.
+ * 충돌 표시가 남은 덱을 원래 경로에 두면 매체 정리가 그 커밋을 읽지 못해 멈추므로 별도 폴더에 넣는다.
+ */
+export async function keepEdits(site: Checkout, name: string, head: ObjectName, before: Tree, changes: FileChange[]) {
+	const ref = trashRef({ name, archivedAt: Date.now(), id: randomBytes(16).toString('hex') });
+	const files = changes.map((file) => ({ ...file, path: 'catchup-abort/' + file.path }));
+	const commit = (await candidate(site, head, before, files, subject(ref))).text;
+	await transaction(site, 'verify ' + site.ref + ' ' + head.text + '\ncreate ' + ref + ' ' + commit + '\n');
+	return { ref, commit, paths: changes.map(({ path }) => path) };
 }
 
 /** 브랜치를 지우는 바로 그 트랜잭션에서도 보관 ref와 원래 브랜치를 함께 대조한다. */
