@@ -1,4 +1,5 @@
 import { join } from 'node:path';
+import { watchDeckInputs } from './bake-watch.server.ts';
 import { createBuildQueue } from './build-queue.server.ts';
 import { runBuilder } from './builder-process.server.ts';
 import { rememberGeneration, withGenerationJob } from './generation-use.server.ts';
@@ -52,6 +53,8 @@ type Options = {
 	settings: BuildRequestJson;
 	builderJs: string;
 	onBuild(event: BuildEventJson): void;
+	/** 작업 공간의 덱 변경은 세대 빌드를 예약하지 않고 목록과 비교 입력에만 알린다. */
+	onDeckChange?(): void;
 	/** 감시가 변화를 받을 때마다 받은 차례대로 부른다. 라이브 굽기는 영향 받은 덱의 앞선 판정을 거둔다 */
 	onChange?(change: WatchChangeJson): void;
 	/** 감시의 방식. 없으면 이 기기의 것(tree-watch.server.ts)이다. 시험이 다른 기기의 길을 볼 때 고른다. 서버는 쓰지 않는다 */
@@ -193,6 +196,19 @@ export function createGenerationWatch(o: Options, startBlocked = false) {
 	const start = () => {
 		watchRoot('hub-src', join(request.hubRoot, 'src'));
 		watchRoot('content', request.contentRoot);
+		const announce = o.onDeckChange;
+		if (!announce) return;
+		// 저장 도중의 잘라 쓰기와 폴더 교체에서 연달아 온 알림을 모은다. 따라잡기 때는 감시와 함께 끊는다.
+		let timer: ReturnType<typeof setTimeout> | undefined;
+		const decks = watchDeckInputs({
+			contentRoot: request.contentRoot, watchMode: mode,
+			onChange: () => {
+				clearTimeout(timer);
+				timer = setTimeout(announce, SETTLE_MS);
+				timer.unref();
+			}
+		});
+		watchers.push({ close() { clearTimeout(timer); decks.close(); } });
 	};
 	if (!startBlocked) start();
 
