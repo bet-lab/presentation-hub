@@ -291,7 +291,11 @@
 				<label>묶음
 					<select aria-label="묶음" value={params.get('set') ?? ''} onchange={(e) => update({ set: e.currentTarget.value, theme: null, other: null })}>
 						<option value="">전체</option>
-						{#each sets as id (id)}<option value={id}>{directory?.sets.find((set) => set.id === id)?.name ?? id}</option>{/each}
+						{#each sets as id (id)}
+							{@const name = directory?.sets.find((set) => set.id === id)?.name ?? id}
+							<!-- Chrome은 있던 option의 글자만 바뀌면 칸 폭을 다시 재지 않는다. 이름이 도착하면 option을 새로 만든다. -->
+							{#key name}<option value={id}>{name}</option>{/key}
+						{/each}
 					</select>
 				</label>
 				{@render selector()}
