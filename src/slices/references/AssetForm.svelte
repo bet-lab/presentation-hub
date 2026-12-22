@@ -62,8 +62,8 @@
 		if (!box.width || !box.height) box = { x: 0, y: 0, width, height };
 	}
 
-	function point(event: PointerEvent) {
-		const bounds = image!.getBoundingClientRect();
+	function point(event: PointerEvent, node: HTMLImageElement) {
+		const bounds = node.getBoundingClientRect();
 		return {
 			x: Math.round(width * Math.min(1, Math.max(0, (event.clientX - bounds.left) / bounds.width))),
 			y: Math.round(height * Math.min(1, Math.max(0, (event.clientY - bounds.top) / bounds.height)))
@@ -78,11 +78,11 @@
 	function range(event: PointerEvent) {
 		if (!image || !width || saving || !writable) return;
 		if (event.type === 'pointerdown') {
-			if (!event.isPrimary || event.button !== 0) return;
-			(event.currentTarget as HTMLElement).setPointerCapture(event.pointerId);
-			anchor = { ...point(event), id: event.pointerId };
+			if (!event.isPrimary || event.button !== 0 || !(event.currentTarget instanceof HTMLElement)) return;
+			event.currentTarget.setPointerCapture(event.pointerId);
+			anchor = { ...point(event, image), id: event.pointerId };
 		} else if (anchor?.id === event.pointerId) {
-			drag = cropRect(anchor, point(event));
+			drag = cropRect(anchor, point(event, image));
 			if (event.type === 'pointerup') {
 				if (drag.width && drag.height) { box = drag; dirty = true; }
 				cancelDrag();
