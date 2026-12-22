@@ -1,6 +1,6 @@
 /** 실험을 만들기 전에 남기는 기록. 강제 종료된 뒤 허브가 만들다 만 것과 사용자가 쓴 것을 가른다. */
 import { randomBytes } from 'node:crypto';
-import { existsSync, lstatSync, mkdirSync, readdirSync, realpathSync, rmdirSync, unlinkSync } from 'node:fs';
+import { existsSync, lstatSync, mkdirSync, readdirSync, realpathSync, renameSync, rmdirSync, unlinkSync } from 'node:fs';
 import { devNull } from 'node:os';
 import { basename, dirname, join, resolve } from 'node:path';
 import * as v from 'valibot';
@@ -113,15 +113,15 @@ function adminOf(live: Checkout, root: string): string | null {
 	return null;
 }
 
-/** 등록을 걷으면 작업 폴더에는 없는 스테이징한 내용과 이름 없는 커밋이 함께 사라진다. */
-async function heldByAdmin(live: Checkout, root: string, admin: string, commit: ObjectName): Promise<string | null> {
+/** 등록을 걷으면 작업 폴더에는 없는 스테이징한 내용과 이름 없는 커밋이 함께 사라진다. 안내는 폴더가 있는 자리를 받아 만든다. */
+async function heldByAdmin(live: Checkout, name: string, admin: string, commit: ObjectName): Promise<((root: string) => string) | null> {
 	const git = (...args: string[]) => gitText(live.root, ['--git-dir=' + admin, ...args]);
-	const place = `폴더 ${folderName(root)}(옮겼으면 옮긴 폴더)`;
+	const place = (root: string) => `폴더 ${folderName(root)}(옮겼으면 옮긴 폴더)`;
 	if (existsSync(join(admin, 'index'))) {
 		const [staged] = (await git('diff-index', '--cached', '--name-only', '-z', 'HEAD', '--')).split('\0');
-		if (staged) return `${place}에 스테이징한 변경(${JSON.stringify(staged)})이 있어 그대로 두었습니다. ` +
+		if (staged) return (root) => `${place(root)}에 스테이징한 변경(${JSON.stringify(staged)})이 있어 그대로 두었습니다. ` +
 			// 파일로 내보내면 같은 이름의 파일을 덮을 수 있다. 브랜치는 이름이 겹치면 Git이 거절하고 인덱스도 그대로 남는다.
-			`그 폴더에서 git branch ${basename(root)}-staged-${randomBytes(4).toString('hex')} ` +
+			`그 폴더에서 git branch ${name}-staged-${randomBytes(4).toString('hex')} ` +
 			'"$(git commit-tree -p HEAD -m staged "$(git write-tree)")" && git reset을 실행해 새 브랜치에 저장한 뒤';
 	}
 	// Git은 워크트리를 만드는 동안 HEAD에 빈 객체 이름을 적어 둔다. 그때 끊긴 등록에는 잃을 커밋이 없다.
@@ -129,38 +129,40 @@ async function heldByAdmin(live: Checkout, root: string, admin: string, commit: 
 	if (!pointer || /^0+\s*$/.test(Buffer.from(pointer.bytes).toString('utf8'))) return null;
 	const head = await git('rev-parse', 'HEAD');
 	if (head !== commit.text && !await git('for-each-ref', '--count=1', '--contains', head)) {
-		return `${place}에 어느 브랜치에도 없는 커밋이 있어 그대로 두었습니다. 그 폴더에서 git branch <새 이름>으로 이름을 붙인 뒤`;
+		return (root) => `${place(root)}에 어느 브랜치에도 없는 커밋이 있어 그대로 두었습니다. 그 폴더에서 git branch <새 이름>으로 이름을 붙인 뒤`;
 	}
 	return null;
 }
 
 /**
  * 만들다 만 폴더·등록·브랜치를 걷는다. 사용자가 쓴 것이 있으면 아무것도 지우지 않고 무엇을 옮길지 돌려준다.
- * 확인한 파일만 하나씩 지우므로 그사이 생긴 파일이 있으면 폴더가 남는다.
+ * 확인한 뒤 지우기까지 편집기가 같은 경로에 저장할 수 있으므로, 폴더를 옆으로 옮겨 자리를 비우고 다시 확인한 뒤에만 지운다.
  */
 export async function discardCreation(
 	live: Checkout, name: string, root: string, made: Creation, rows: readonly { path: string; branch?: string }[]
 ): Promise<string | null> {
 	const commit = ObjectName.parse(made.commit, live.format);
 	if (!commit) throw new Error('만들던 커밋을 확인할 수 없습니다.');
-	const move = `폴더 ${folderName(root)}`;
-	const foreign = (what: string) => `${move}에 허브가 만들지 않은 변경(${what})이 있어 그대로 두었습니다. 폴더를 다른 곳으로 옮긴 뒤`;
+	const foreign = (what: string, folder = root) =>
+		`폴더 ${folderName(folder)}에 허브가 만들지 않은 변경(${what})이 있어 그대로 두었습니다. 폴더를 다른 곳으로 옮긴 뒤`;
 	const own = () => made.folder ? folderIdentity(root) === made.folder : !!folderIdentity(root) && !readdirSync(root).length;
 	const ref = 'refs/heads/' + name;
 	const tip = await gitText(live.root, ['for-each-ref', '--format=%(objectname)', ref]);
 	const tree = await treeOf(live, commit);
 	let admin = adminOf(live, root);
 	const present = !!lstatSync(root, { throwIfNoEntry: false });
+	const identity = folderIdentity(root);
 	if (present) {
-		if (!own()) return `${move}는 허브가 만들던 것이 아니어서 그대로 두었습니다. 폴더를 다른 곳으로 옮긴 뒤`;
+		if (!own()) return `폴더 ${folderName(root)}는 허브가 만들던 것이 아니어서 그대로 두었습니다. 폴더를 다른 곳으로 옮긴 뒤`;
 		const pointer = regularFile(join(root, '.git'));
 		if (pointer) {
 			admin = Buffer.from(pointer.bytes).toString('utf8').replace(/^gitdir: /, '').trimEnd();
 			if (dirname(admin) !== join(live.commonDir, 'worktrees')) return foreign('".git"');
 		}
 	}
-	const held = admin && await heldByAdmin(live, root, admin, commit);
-	if (held) return held;
+	const held = () => admin && heldByAdmin(live, name, admin, commit);
+	const kept = await held();
+	if (kept) return kept(root);
 	const index = admin && join(admin, 'index');
 	if (present) {
 		const changed = await changedIn(live, name, root, commit, tree, index);
@@ -171,15 +173,20 @@ export async function discardCreation(
 			`내용 폴더에서 git branch -m ${name} <새 이름>으로 이름을 바꾼 뒤`;
 	}
 	if (present) {
-		// Git을 조회하는 동안 편집했을 수 있어 지우기 직전에 다시 읽는다.
-		const found = untouched(live, root, tree);
-		if (!own() || typeof found === 'string') return foreign(typeof found === 'string' ? JSON.stringify(found) : '폴더 교체');
-		// 인덱스부터 지워, 걷는 도중 다시 끊겨도 체크아웃이 덜 끝난 폴더로 읽히게 한다.
-		if (index && lstatSync(index, { throwIfNoEntry: false })) unlinkSync(index);
-		for (const path of found.files) unlinkSync(join(root, path));
-		for (const path of found.folders.reverse()) rmdirSync(join(root, path));
-		if (lstatSync(join(root, '.git'), { throwIfNoEntry: false })) unlinkSync(join(root, '.git'));
-		rmdirSync(root);
+		const aside = root + '-unfinished-' + randomBytes(4).toString('hex');
+		renameSync(root, aside);
+		const late = await held();
+		const found = untouched(live, aside, tree);
+		if (late || typeof found === 'string' || folderIdentity(aside) !== identity) {
+			const vacant = !lstatSync(root, { throwIfNoEntry: false });
+			if (vacant) renameSync(aside, root);
+			const at = vacant ? root : aside;
+			return late ? late(at) : foreign(typeof found === 'string' ? JSON.stringify(found) : '폴더 교체', at);
+		}
+		for (const path of found.files) unlinkSync(join(aside, path));
+		for (const path of found.folders.reverse()) rmdirSync(join(aside, path));
+		if (lstatSync(join(aside, '.git'), { throwIfNoEntry: false })) unlinkSync(join(aside, '.git'));
+		rmdirSync(aside);
 	}
 	if (rows.some((row) => row.path === root)) {
 		await gitText(live.root, ['-c', 'core.hooksPath=' + devNull, 'worktree', 'remove', '--force', '--force', root]);

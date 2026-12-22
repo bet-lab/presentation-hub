@@ -39,9 +39,9 @@ const reject = (code: string, message: string, status = 409) => reply({ state: '
 const nested = (folder: string) => reject('nested', '작업 사본의 ' + JSON.stringify(folder) +
 	' 폴더가 다른 Git 저장소이거나 읽을 수 없어 실험을 버리지 않았습니다. 폴더를 작업 사본 밖으로 옮긴 뒤 다시 확인하세요.');
 export const dropDisabled = (message = '이 허브에서는 실험을 버리거나 복원할 수 없습니다.') => reject('read-only', message, 403);
-export const dropBlocked = () => reject('blocked', 
+export const dropBlocked = () => reject('blocked',
 	'내용 폴더에 허브가 저장하지 않은 변경이나 끝나지 않은 쓰기가 있습니다. 내용 폴더에서 git status로 확인하고 변경을 폴더 밖으로 옮긴 뒤 다시 실행하세요.');
-export const storageBlocked = () => reject('storage', 
+export const storageBlocked = () => reject('storage',
 	'매체·데이터·캐시 폴더가 내용 폴더나 허브 폴더와 겹칩니다. HUB_MEDIA_STORE와 HUB_DATA_DIR를 서로 다른 폴더로 설정하고 허브 서버를 다시 시작하세요.');
 export const dropRequest = (request: Request, origin?: string) => localCommand(request, origin, readDropCommand, DROP_REQUEST_BYTES);
 
@@ -130,7 +130,7 @@ export async function dropInTurn(
 	}
 	if (checkout && (tree.owner !== 'files' || checkout.repository !== commandRepositoryId(tree.commonDir) ||
 		(await readHead(await bindCheckout(tree))).text !== checkout.commit)) {
-		return reject('checkout', 
+		return reject('checkout',
 			`hub try ${name}으로 받은 작업 사본에서 hub status로 커밋을 확인한 뒤 다시 실행하세요.`);
 	}
 	if (mediaPending(tree)) return reject('media', unfinished(tree));

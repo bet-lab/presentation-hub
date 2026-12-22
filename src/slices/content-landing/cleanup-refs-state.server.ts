@@ -1,6 +1,6 @@
 /** 정리는 참조나 작업 사본을 하나라도 확인할 수 없으면 그 회차를 건너뛴다. */
 import { lstatSync, readdirSync, realpathSync } from 'node:fs';
-import { dirname, join } from 'node:path';
+import { basename, dirname, join } from 'node:path';
 import { gitText } from '../../platform/git.server.ts';
 import { bindCheckout, checkAnchor, type Checkout } from './checkout.server.ts';
 import { mediaPending } from './experiment-media-files.server.ts';
@@ -154,7 +154,10 @@ export async function cleanWorktrees(
 		if (!index || !disk) throw changed();
 		// 무시 규칙 뒤에 남은 새 덱·항목·매체는 빈 인덱스로 비교해도 나타나지 않는다.
 		const others = await gitText(work.root, ['ls-files', '--others', '-z', '--', 'media', 'decks', 'library', 'themes', 'scenes']);
-		const [edited] = [...disk.different.map(({ text }) => text), ...difference(tree, index), ...others.split('\0').filter(Boolean)];
+		// Finder는 폴더를 열어 보기만 해도 .DS_Store를 남긴다. 내용이 아니므로 새로 생긴 것은 정리를 미룰 까닭이 되지 않는다.
+		const added = [...disk.different.map(({ text }) => text), ...others.split('\0')].filter((path) =>
+			path && (tree.has(path) || basename(path) !== '.DS_Store'));
+		const [edited] = [...difference(tree, index), ...added];
 		if (edited) block('작업 폴더에 커밋하지 않은 파일이 있습니다. 커밋하거나 옮기세요.', join(work.root, edited));
 		checks.push(ready);
 	}
