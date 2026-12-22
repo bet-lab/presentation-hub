@@ -30,6 +30,9 @@ it('파일 고르기는 서버에 쓰지 않고 놓은 뒤 확정한 props만 �
 		const abandoned = actions.media(file, first.signal);
 		first.abort();
 		expect((await abandoned).ok).toBe(false);
+		const previous = actions.media(file);
+		actions.select({ segment: 'a', progress: 0.3 });
+		expect((await previous).ok).toBe(false);
 		const selection = await actions.media(file);
 		if (!selection.ok) throw new Error(selection.message);
 		const op = { kind: 'setProps', id: 'a', props: { image: selection.ref } } as const;

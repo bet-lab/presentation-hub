@@ -161,9 +161,13 @@ export function createEditorSession(options: Options) {
 	const actions: EditorActions = {
 		current, notify, cancel,
 		freshId: () => crypto.randomUUID(),
-		media: (file, signal) => closed || !save.writable
-			? Promise.resolve({ ok: false, message: '이 덱은 읽기 전용입니다.' })
-			: media.select(file, signal),
+		async media(file, signal) {
+			if (closed || !save.writable) return { ok: false, message: '이 덱은 읽기 전용입니다.' };
+			const selected = revision;
+			const result = await media.select(file, signal);
+			if (closed || signal?.aborted || selected !== revision) return { ok: false, message: '파일 선택을 취소했습니다.' };
+			return result;
+		},
 		select(wanted, focus) {
 			if (!history || closed || !history.deck.segments.some((row) => row.id === wanted.segment)) return;
 			const next = targetIn(history.deck, wanted);
