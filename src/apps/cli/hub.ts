@@ -5,7 +5,7 @@ import { THEME_CONTRACT, THEME_FONT_FAMILY_NAMES } from '../../scene-kit/core.ts
 import { hubMain } from '../../slices/content-landing/index.server.ts';
 import { formatDeck } from '../../slices/deck-editing/index.server.ts';
 import { ENCODING, prepareExperimentMedia } from '../../slices/media/index.server.ts';
-import { readRequest, requestPath } from '../../slices/requests/index.ts';
+import { readRequest, requestPath } from '../../slices/requests/index.server.ts';
 import { readCheckout } from '../../slices/workspaces/index.server.ts';
 import { scanScenes } from '../../slices/scene-catalog/index.server.ts';
 import { pdfMain } from '../../slices/stage-build/index.server.ts';

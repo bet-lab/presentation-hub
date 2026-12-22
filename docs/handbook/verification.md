@@ -451,6 +451,8 @@
 
 `tests/integration/editor-media.test.ts`는 저장한 사진 구간에 요청을 단 뒤 구간 삭제와 id 변경을 거절하고 두 제목 중 한쪽만 저장하는지 본다. 명령으로 답한 뒤에도 발표·캡처·카드·발표자 문서가 요청 전과 일치해야 한다. `tests/integration/assets.test.ts`는 추출 전과 후에 같은 항목 id로 요청을 보내고, 답을 저장하거나 같은 id로 다시 추출해도 원본과 애셋, 매체와 기존 요청이 그대로인지 확인한다.
 
+`src/slices/requests/request-client.test.ts`는 구독 해제와 재접속, 사본 전환 뒤의 늦은 응답, 강한 태그와 전송 중 바뀐 초안을 검사한다. `tests/contract/request-client.test.ts`는 서버가 쓴 라이브러리 요청 원문과 목록을 클라이언트가 같은 요청으로 읽는지 확인한다. `tests/integration/request-client.test.ts`는 실제 저장 응답을 끊고 별도 구독자로 명령의 답을 받는다. 생성과 답변을 합쳐 요청 파일 하나, 커밋 두 개와 요청 알림 두 건만 남고 발표 세대와 덱 목록 판이 같아야 한다.
+
 아래 관문 가운데 핀 작성, 열린 화면의 답 수신과 요청 관리 화면 검사는 후속 목표다.
 
 | 관문 | 측정 대상과 절차 | 합격 기준 |

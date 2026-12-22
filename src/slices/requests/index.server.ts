@@ -1,1 +1,3 @@
+/** 서버와 CLI는 브라우저 진입점의 Svelte 화면을 읽지 않고 같은 요청 판독기를 쓴다. */
+export { checkReference, parseRequestPath, readRequest, requestPath } from './request.wire.ts';
 export { openRequests, requestCatalog } from './save.server.ts';
