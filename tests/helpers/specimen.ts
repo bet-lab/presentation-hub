@@ -1,6 +1,7 @@
 import { cp, mkdir } from 'node:fs/promises';
 import { join } from 'node:path';
-import { openDeckText, segmentMediaUses } from '../../src/slices/deck-catalog/index.server.ts';
+import { openDeckText } from '../../src/slices/deck-editing/index.server.ts';
+import { segmentMediaUses } from '../../src/slices/deck-catalog/index.server.ts';
 import { withBuiltinSvg } from '../../src/slices/media/index.server.ts';
 import { previewDeck } from '../../src/slices/scene-catalog/index.server.ts';
 import { sceneMetasOf, type GenerationsJson } from '../../src/slices/stage-build/index.server.ts';

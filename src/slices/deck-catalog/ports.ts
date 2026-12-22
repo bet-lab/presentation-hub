@@ -1,7 +1,12 @@
-// 밖에서 받는 값. 배선이 stage-build 의 sceneMetasOf(지금 세대의 장면 메타)를 openDeck·listDecks 에 넘긴다.
-// 슬라이스끼리 import하지 않으므로 꼴을 JSON 으로 다시 적는다. 정본은 scene-kit 의 meta.ts 이고,
-// 계약 시험(tests/contract/scene-meta.test.ts)이 셋의 타입이 같은지와 빌더가 낸 목록을 이 슬라이스가 읽는지 본다.
-// 받은 목록은 scene-meta.wire.ts 가 다시 읽는다.
+// 덱을 열기 전의 폴더 이름 검사와 파일을 읽은 뒤의 본문 검사를 배선에서 받는다.
+import type { DeckIssueJson, JsonObject, JsonValue } from './deck.values.ts';
+
+export type CheckDeckId = (id: string) => DeckIssueJson | null;
+export type OpenDeckJson = { ok: true; deck: DeckJson; warnings: DeckIssueJson[] } | { ok: false; errors: DeckIssueJson[] };
+export type DeckReader = {
+	deckIdIssue: CheckDeckId;
+	openDeckText: (source: { id: string; text: string }) => OpenDeckJson;
+};
 
 /** 장면이 선언한 칸. 적지 않은 열쇠는 빠지지 않고 null·false 로 채워져 있다 */
 export type FieldJson =
@@ -30,3 +35,48 @@ export type SceneMetaJson = {
 
 /** 한 세대의 장면 메타 전부. id 순이다 */
 export type SceneMetaListJson = { scenes: SceneMetaJson[] };
+
+/** 멈춤점. at 은 진행도, dur·auto 는 ms 다 */
+export type BeatJson = { at: number; dur?: number; ease?: string; auto?: number; notes?: string };
+
+/**
+ * 들어오는 전환. 알려진 종류(cut, fade, crossfade, push, zoom, morph, continue)는 아래 열쇠만 갖는다.
+ * 이 허브가 모르는 종류는 적힌 열쇠를 모두 그대로 둔다.
+ */
+export type TransitionJson = {
+	kind: string;
+	dur?: number;
+	ease?: string;
+	params?: JsonObject;
+	[key: string]: JsonValue | undefined;
+};
+
+export type SegmentJson = {
+	id: string;
+	scene: string;
+	sceneVersion: number;
+	seed: number;
+	props: JsonObject;
+	range?: [number, number];
+	beats: BeatJson[];
+	enter?: TransitionJson;
+	part?: string;
+	notes?: string;
+	/** 출처 줄. 쪽 틀이 이 구간의 화면 아래에 적는다 */
+	source?: string;
+	/** 이 구간에서 쪽 틀을 끈다. 켜는 것은 덱의 pageFrame 이라 false 만 적는다 */
+	pageFrame?: false;
+};
+
+/** 덱 파일 하나(decks/<id>/deck.json). 지금 판이다 */
+export type DeckJson = {
+	v: 1;
+	id: string;
+	title: string;
+	canvas: { w: 1280; h: 720 | 800 };
+	theme: string;
+	derivedFrom?: string;
+	/** 쪽 틀. true 면 구간마다 쪽 번호(구간 차례)와 출처 줄을 그린다. 적지 않으면 그리지 않는다 */
+	pageFrame?: boolean;
+	segments: SegmentJson[];
+};

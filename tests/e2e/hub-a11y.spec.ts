@@ -6,6 +6,7 @@ import { copyExampleContent } from '../helpers/build.ts';
 import { deckJson, putDeck } from '../helpers/decks.ts';
 import { startHub, type Hub } from '../helpers/hub.ts';
 import { button, DECK, detail, FOURTH, loaded, tile, TITLE } from '../helpers/library-e2e.ts';
+import { cell, firstGrid, PAPER, readyStage, sources } from '../helpers/theme-e2e.ts';
 import { themeCss } from '../helpers/theme.ts';
 
 // 허브 화면의 접근성. 화면(덱 목록의 카드 격자와 표, 장면과 참고 화면)과 연 상태(명령 팔레트, 단축키 표, 작업 공간 메뉴, 테마 오류 대화창, 좁은 폭의
@@ -286,6 +287,48 @@ test('화면마다 밝게·어둡게, 대화창·메뉴·명령 팔레트를 연
 				await expect(sheet).toBeVisible();
 				await expectScheme(page, scheme);
 				await expectNoSeriousViolations(page, `sheet-${scheme}`);
+			});
+		});
+	}
+});
+
+test('테마 격자·나란히·확대·출처·메뉴와 명령 팔레트의 두 밝기에서 axe serious·critical 이 0 이다', async ({ browser, baseURL }) => {
+	test.setTimeout(180_000);
+	for (const [scheme, label] of SCHEMES) {
+		await inContext(browser, baseURL, { scheme, viewport: WIDE }, async (page) => {
+			await test.step('테마 견주기 · ' + label, async () => {
+				await page.goto('/themes');
+				await hydrated(page);
+				await expectScheme(page, scheme);
+				await firstGrid(page);
+				await page.evaluate(() => document.fonts.ready.then(() => undefined));
+				await expectNoSeriousViolations(page, 'themes-grid-' + scheme);
+
+				await page.getByTestId('workspace-menu').click();
+				await expect(page.getByRole('menu')).toBeVisible();
+				await expectNoSeriousViolations(page, 'themes-menu-' + scheme);
+				await page.keyboard.press('Escape');
+				await expect(page.getByRole('menu')).toHaveCount(0);
+
+				await page.keyboard.press('ControlOrMeta+k');
+				await expect(palette(page).getByRole('option', { name: '테마', exact: true })).toBeVisible();
+				await expectNoSeriousViolations(page, 'themes-palette-' + scheme);
+				await page.keyboard.press('Escape');
+				await expect(palette(page)).toHaveCount(0);
+
+				await button(page, '나란히').click();
+				await loaded(page.locator('[data-board] [data-stop] img'), 2);
+				await expectNoSeriousViolations(page, 'themes-pair-' + scheme);
+				await cell(page, PAPER, 0).click();
+				await readyStage(page, PAPER, 0);
+				await expect(page.locator('[data-table]')).toBeVisible();
+				await expectNoSeriousViolations(page, 'themes-large-' + scheme);
+
+				await sources(page, PAPER).getByRole('button').first().click();
+				const reference = page.getByRole('dialog', { name: TITLE });
+				await expect(button(reference, '4쪽')).toHaveAttribute('aria-pressed', 'true');
+				await loaded(reference.getByRole('img'));
+				await expectNoSeriousViolations(page, 'themes-source-' + scheme);
 			});
 		});
 	}

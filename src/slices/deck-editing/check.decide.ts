@@ -1,5 +1,4 @@
-// 읽을 때의 덱 검사. 멈춤점 차례, range 안, range[0] 과 같은 멈춤점, 구간 id 겹침, 장면 칸을 본다.
-// 6단계에 deck-editing 의 쓰기 검증이 들어오면 이 규칙은 그쪽으로 옮긴다.
+// 읽기·쓰기에 공통인 덱 검사. 멈춤점 차례, range 안, range[0] 과 같은 멈춤점, 구간 id 겹침, 장면 칸을 본다.
 import { PartSegment, StandaloneSegment, type Beat, type Deck, type Segment, type SegmentBody } from './deck.model.ts';
 import {
 	BeatAtRangeStart,

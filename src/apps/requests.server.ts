@@ -1,7 +1,7 @@
 /** 한 작업 공간의 같은 판에서 꺼낸 파일을 각 목록의 공개 판독기에 연결한다. */
 import { join } from 'node:path';
 import { requestIssues, requestsFromFolder, type RequestChange, type RequestFiles } from '../slices/content-landing/index.server.ts';
-import { readDeckShape } from '../slices/deck-catalog/index.server.ts';
+import { readDeckShape } from '../slices/deck-editing/index.server.ts';
 import { decodeLibraryJson } from '../slices/references/index.server.ts';
 import { openRequests, requestCatalog } from '../slices/requests/index.server.ts';
 import { parseRequestPath, requestPath } from '../slices/requests/index.ts';

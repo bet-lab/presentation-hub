@@ -42,6 +42,17 @@ export type LibraryPorts = {
 	workspaceChanged(name: string): void;
 };
 
+/** 연산·파일 검사는 편집 슬라이스가 맡고 저장 경계에는 최종 원문과 진단만 넘긴다. */
+type DeckIssue = { rule: string; path: string; message: string };
+export type DeckSavePorts = {
+	summary(operations: string | null): string | null;
+	idIssue(id: string): DeckIssue | null;
+	encode(input: { id: string; text: string; create: boolean; from?: string }, name?: string): Promise<
+		{ ok: true; bytes: Uint8Array } | { ok: false; issues: DeckIssue[] }
+	>;
+	workspaceChanged(name: string): void;
+};
+
 /** 요청 파일의 경로와 응답 본문은 요청 슬라이스의 파일 해석기로 검사한다. */
 export type ReplyPorts = {
 	requestPath(deck: string | null, id: string): string | null;

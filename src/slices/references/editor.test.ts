@@ -98,3 +98,31 @@ it('조건부 저장에는 파일 하나의 강한 태그만 쓴다', () => {
 	for (const value of [null, '*', 'weak', 'W/"a"', '"a", "b"']) expect(readTag(value)).toBeNull();
 	expect(readTag('"a"')).toBe('"a"');
 });
+
+it.each([true, false])('응답 유실 뒤 새 판과 전송한 칸이 모두 일치할 때만 저장을 확정한다 (%s)', async (same) => {
+	let tag = '"first"';
+	let value = '처음';
+	let puts = 0;
+	const editor = createEditor<string, { text: string }>({
+		url: '/api/themes/paper', signal: new AbortController().signal,
+		writable: () => true, saved: () => {}, parse: (raw) => typeof raw === 'string' ? raw : null,
+		confirmed: (actual, draft) => actual === draft.text,
+		request: async (_, options) => {
+			if (options?.method === 'PUT') {
+				puts++;
+				tag = '"next"';
+				value = same ? '수정' : '다른 글';
+				throw new Error('응답 유실');
+			}
+			return Response.json(value, { headers: { etag: tag } });
+		}
+	});
+	await editor.refresh();
+	editor.change({ text: '수정' });
+	await editor.submit();
+	await editor.refresh();
+	expect(editor.saved).toBe(same);
+	expect(editor.draft).toEqual(same ? null : { text: '수정' });
+	expect(editor.remote?.value).toBe(same ? undefined : '다른 글');
+	expect(puts).toBe(1);
+});

@@ -84,7 +84,12 @@ export const SHELL_SHORTCUTS: readonly Shortcut[] = [OPEN_PALETTE, OPEN_SHORTCUT
 export const FIND_REFERENCE = new Shortcut('참고 검색', new CharacterChord(KeyCharacter.of('/')));
 
 /** 페이지가 따로 가진 단축키 */
-const PAGE_SHORTCUTS: Record<PageId['name'], readonly Shortcut[]> = { decks: [], scenes: [], library: [FIND_REFERENCE] };
+const PAGE_SHORTCUTS: Record<PageId['name'], readonly Shortcut[]> = { decks: [], scenes: [], library: [FIND_REFERENCE],
+	themes: [
+		new Shortcut('이전 정지 자리', new CharacterChord(KeyCharacter.of('←'))),
+		new Shortcut('다음 정지 자리', new CharacterChord(KeyCharacter.of('→'))),
+		new Shortcut('크게 보기 닫기', new CharacterChord(KeyCharacter.of('Esc')))
+	] };
 
 /** 그 페이지에서 듣는 단축키 전부. 페이지가 목록에 없으면 틀의 단축키뿐이다 */
 export const shortcutsOf = (page: HubPage | null): readonly Shortcut[] =>

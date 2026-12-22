@@ -1,7 +1,6 @@
 // 읽을 때의 검사: 멈춤점 차례, range 안, range[0] 과 같은 멈춤점, 구간 id 겹침, 장면 칸.
 import { describe, expect, it } from 'vitest';
-import { readDeck } from './deck.wire.ts';
-import { readSceneMetas } from './scene-meta.wire.ts';
+import { readDeck, readSceneMetas } from './deck.wire.ts';
 
 const COLORS = ['--color-text-primary', '--color-accent'];
 const SCENES = readSceneMetas({

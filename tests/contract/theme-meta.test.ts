@@ -3,7 +3,8 @@ import { copyFile, cp, link, mkdir, readFile, symlink, writeFile } from 'node:fs
 import { join } from 'node:path';
 import { beforeAll, expect, it } from 'vitest';
 import { readLibrary, readLibraryFolder } from '../../src/apps/library.server.ts';
-import { openDeck, type SceneMetaListJson } from '../../src/slices/deck-catalog/index.server.ts';
+import { openDeck } from '../../src/apps/decks.server.ts';
+import type { SceneMetaListJson } from '../../src/slices/deck-catalog/index.server.ts';
 import { decodeLibraryJson } from '../../src/slices/references/index.server.ts';
 import { checkReference, formatReference, parseReference } from '../../src/slices/requests/index.ts';
 import { themePath, themeUsage, type ThemeMeta } from '../../src/slices/themes/index.ts';

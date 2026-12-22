@@ -10,7 +10,7 @@ import { commandRepositoryId } from './command-checkout.server.ts';
 import type { ExperimentCommandJson, ExperimentCommandResponseJson } from './command-experiment.wire.ts';
 import { readCatalogFiles } from './committed-files.server.ts';
 import { notifyRequests } from './request-notices.server.ts';
-import type { LibraryPorts, RequestPorts, ThemePorts } from './ports.ts';
+import type { DeckSavePorts, LibraryPorts, RequestPorts, ThemePorts } from './ports.ts';
 import type { LandCommandJson } from './command.wire.ts';
 import { mediaPending, runExperimentMedia, type MediaCommand, type ExperimentMediaPorts } from './experiment-media.server.ts';
 import { listShared, openShared, type SharedRef, type SyncMedia } from './sync-flow.server.ts';
@@ -43,7 +43,7 @@ const headOf = async (tree: WriterCheckout) => (await readHead(await bindCheckou
 const filesOnly = '파일 편집 권한이 없습니다. hub try로 실험을 먼저 이어받으세요.';
 const moved = '작업 사본의 커밋이 달라졌습니다. hub status로 다시 확인하세요.';
 const resolving = '따라잡기 중입니다. 충돌을 모두 확정하고 저장하거나 hub catchup --abort로 중단하세요.';
-const adding = '진행 중인 매체 추가는 같은 파일로 hub media add를, 참고 수집은 --resume으로 마치세요.';
+const adding = '진행 중인 매체 추가는 같은 파일로 hub media add를 마치세요. 참고 수집은 hub status로 중단 기록을 확인하세요.';
 const dropping = '실험을 버리던 중에 중단됐습니다. 이동 기록과 보관 상태를 먼저 확인하세요.';
 const saveFailed = '작업 사본을 저장하지 못했습니다. 변경과 인덱스를 확인하세요.';
 
@@ -72,7 +72,7 @@ function catchupResult({ problem, head, active, unresolved }: CatchupReport) {
 
 export function createExperimentService(
 	hubRoot: string, writer: WriterPorts, ports: ExperimentPorts, schedule: Schedule,
-	library?: Pick<LibraryPorts, 'workspaceChanged'>, requests?: RequestPorts
+	library?: Pick<LibraryPorts, 'workspaceChanged'>, decks?: Pick<DeckSavePorts, 'workspaceChanged'>, requests?: RequestPorts
 ) {
 	/** 파일 편집자의 저장은 미완성 자료도 보존한다. 목록이 읽을 파일이 바뀌면 해당 실험에만 알린다. */
 	async function saveFiles(tree: ManagedExperiment, before: string) {
@@ -81,6 +81,7 @@ export function createExperimentService(
 			notifyRequests(requests, saved.paths, tree.name);
 			if (saved.paths.some((path) => (path.startsWith('library/') && !path.startsWith('library/requests/')) ||
 				/^themes\/[^/]+\/theme\.json$/.test(path))) library?.workspaceChanged(tree.name);
+			if (saved.paths.some((path) => /^decks\/[^/]+\/deck\.json$/.test(path))) decks?.workspaceChanged(tree.name);
 		}
 		return saved;
 	}
@@ -217,7 +218,10 @@ export function createExperimentService(
 		const tree = await owner.take(live, name, 'files');
 		if ('message' in tree) return reject('experiment', tree.message);
 		await track(tree);
-		if (previous && !('message' in previous) && previous.owner === 'hub') library?.workspaceChanged(name);
+		if (previous && !('message' in previous) && previous.owner === 'hub') {
+			library?.workspaceChanged(name);
+			decks?.workspaceChanged(name);
+		}
 		const report = catchupActive(tree) ? await inspectCatchup(tree) : null;
 		if (report?.problem) return catchupResult(report);
 		return status(tree, report, false);

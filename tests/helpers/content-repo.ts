@@ -1,5 +1,5 @@
 import { execFile } from 'node:child_process';
-import { mkdir, writeFile } from 'node:fs/promises';
+import { mkdir, rename, writeFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import { promisify } from 'node:util';
 import { copyExampleContent } from './build.ts';
@@ -34,6 +34,13 @@ export type ContentRepo = {
 	git(...args: string[]): Promise<string>;
 	cleanup(): Promise<void>;
 };
+
+/** 참고를 새로 꾸릴 때는 예제 묶음과 항목을 가리키는 테마도 같은 임시 폴더 안으로 옮긴다. */
+export async function setAsideExampleLibrary({ root }: ContentRepo) {
+	for (const name of ['library', 'themes']) {
+		await rename(join(root, name), join(dirname(root), 'saved-' + name));
+	}
+}
 
 export async function contentRepo(): Promise<ContentRepo> {
 	const content = await copyExampleContent();

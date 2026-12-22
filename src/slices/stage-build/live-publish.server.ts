@@ -3,7 +3,7 @@ import { runAutoBake } from './auto-bake-process.server.ts';
 import { outsideSources } from './bake-output.server.ts';
 import type { BakeJob } from './bake-queue.server.ts';
 import { protectedRoots, type BakeSourcePorts, type Roots } from './bake-sources.server.ts';
-import { publicationStamp, restoreBake, withBakeStaging, type BakeComparisonJson, type BakeCompletionJson } from './bake-store.server.ts';
+import { publicationStamp, readBakeOutput, withBakeStaging, type BakeComparisonJson, type BakeCompletionJson } from './bake-store.server.ts';
 import type { LiveInput } from './live-input.server.ts';
 
 export type LiveVerifier = {
@@ -73,13 +73,14 @@ export async function publishLive(
 		...roots, id, cacheDir, dataDir, sources, inputHash: source.input, segmentIds, hasPlaceholder,
 		version: await verifier.version(), onPublish: () => { stamp = publicationStamp(o, id); }
 	};
-	const restored = await restoreBake(input);
+	const stored = await readBakeOutput(input);
+	const restored = stored?.restored;
 	let retry: 'busy' | 'rebuild' | undefined;
 	// 재시작·입력 재검사 때는 환경에 따라 달라질 실패만 다시 시도한다. 보존한 기록 자체는 유효하다.
 	const transient = restored?.verdict.comparison.failures.some(({ phase }) =>
-		phase === 'open' || phase === 'ready' || phase === 'request' || phase === 'font' || phase === 'media' || phase === 'capture');
+		phase === 'archive-io' || phase === 'open' || phase === 'ready' || phase === 'request' || phase === 'font' || phase === 'media' || phase === 'capture');
 	const reusable = transient && observedPublication !== stamp ? null : restored;
-	const result = reusable ?? await withBakeStaging(input, async (stagingDir) => {
+	const build = async (stagingDir: string) => {
 		const start = await confirm();
 		if (!start || !job.isCurrent()) return null;
 		const built = await runAutoBake({ ...roots, cacheDir: cachePath, stagingDir, id }, signal, job.shutdown);
@@ -98,6 +99,12 @@ export async function publishLive(
 		}
 		if (built.id !== id || built.deckHash !== source.deckHash || built.mediaHash !== source.mediaHash || built.hasPlaceholder !== hasPlaceholder ||
 			built.stopSegmentIds.length !== segmentIds.length || built.stopSegmentIds.some((name, i) => name !== segmentIds[i])) return null;
+		return { htmlHash: built.htmlHash, zipHash: built.zipHash };
+	};
+	const result = reusable ?? await withBakeStaging(input, async (stagingDir) => {
+		// 다른 검증기의 판정을 함께 보관할 때는 같은 두 파일을 직접 비교한다.
+		const output = stored?.stageShared ? await stored.stageShared(stagingDir, signal) : await build(stagingDir);
+		if (!output || (stored?.stageShared && !await current())) return null;
 		const diagnosticsDir = await outsideSources(join(cachePath, 'bake-diagnostics', id, source.input), sources);
 		if (!job.isCurrent()) return null;
 		const comparison = await verifier.compare({
@@ -105,7 +112,7 @@ export async function publishLive(
 			htmlPath: join(stagingDir, 'deck.html'), zipPath: join(stagingDir, 'deck.zip'), diagnosticsDir,
 			canvas: source.canvas, segmentIds
 		}, signal);
-		return { htmlHash: built.htmlHash, zipHash: built.zipHash, verdict: { hasPlaceholder, comparison } };
+		return { ...output, verdict: { hasPlaceholder, comparison } };
 	}, current, unchanged);
 	if (!job.isCurrent()) return null;
 	if (retry) return retry;

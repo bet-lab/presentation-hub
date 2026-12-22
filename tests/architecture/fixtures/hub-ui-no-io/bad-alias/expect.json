@@ -1,0 +1,8 @@
+[
+	{ "rule": "hub-ui-no-io", "path": "src/hub-ui/Net.svelte", "line": 4 },
+	{ "rule": "hub-ui-no-io", "path": "src/hub-ui/Net.svelte", "line": 5 },
+	{ "rule": "hub-ui-no-io", "path": "src/hub-ui/Net.svelte", "line": 6 },
+	{ "rule": "hub-ui-no-io", "path": "src/hub-ui/Net.svelte", "line": 7 },
+	{ "rule": "hub-ui-no-io", "path": "src/hub-ui/Net.svelte", "line": 9 },
+	{ "rule": "hub-ui-no-io", "path": "src/hub-ui/Net.svelte", "line": 11 }
+]

@@ -2,7 +2,7 @@
 import { describe, expect, it } from 'vitest';
 import { InvalidValue, SceneId } from './deck-id.values.ts';
 import { ListField, NumberField, TextField } from './scene-meta.model.ts';
-import { readSceneMetas } from './scene-meta.wire.ts';
+import { readSceneMetas } from './deck.wire.ts';
 
 const meta = (over: Record<string, unknown> = {}) => ({
 	id: 'card',

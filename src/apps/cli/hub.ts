@@ -3,7 +3,7 @@ import { fileURLToPath } from 'node:url';
 import { hubRootFrom } from '../../platform/settings.server.ts';
 import { THEME_CONTRACT, THEME_FONT_FAMILY_NAMES } from '../../scene-kit/core.ts';
 import { hubMain } from '../../slices/content-landing/index.server.ts';
-import { formatDeck } from '../../slices/deck-catalog/index.server.ts';
+import { formatDeck } from '../../slices/deck-editing/index.server.ts';
 import { ENCODING, prepareExperimentMedia } from '../../slices/media/index.server.ts';
 import { readRequest, requestPath } from '../../slices/requests/index.ts';
 import { readCheckout } from '../../slices/workspaces/index.server.ts';

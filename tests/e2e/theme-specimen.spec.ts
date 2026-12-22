@@ -78,6 +78,23 @@ test('두 후보를 두 비율로 열어 쪽 틀과 배치·차트를 읽고 같
 			await expect(stage.locator('.ph-page-frame')).toHaveCount(0);
 			const token = (name: string) => stage.evaluate((root, key) => getComputedStyle(root).getPropertyValue(key).trim(), name);
 			await expect(stage.locator('h1')).toHaveCSS('text-align', await token('--layout-title-align'));
+			// 제목의 글꼴 영역은 줄 높이보다 클 수 있다. 실제로 글을 자르는 경계와 대조한다.
+			expect(await stage.locator('h1').evaluate((heading) => {
+				const range = document.createRange();
+				range.selectNodeContents(heading);
+				const text = range.getBoundingClientRect();
+				const clipped: string[] = [];
+				for (let el: Element | null = heading; el; el = el.parentElement) {
+					const { overflowX, overflowY } = getComputedStyle(el);
+					const box = el.getBoundingClientRect();
+					if (overflowX !== 'visible' && (text.left < box.left || text.right > box.right)) clipped.push(el.tagName + ' 가로');
+					if (overflowY !== 'visible' && (text.top < box.top || text.bottom > box.bottom)) clipped.push(el.tagName + ' 세로');
+				}
+				return clipped;
+			}), theme + ' 표지').toEqual([]);
+			// 두 단과 계열 색을 쓰는 기본 장면에서는 이 두 토큰의 전달까지만 확인한다.
+			expect(await token('--layout-columns')).toBe(theme === 'paper-register' ? '12' : '8');
+			expect(await token('--chart-highlight-color')).toBe(theme === 'paper-register' ? '#953427' : '#b3f3a9');
 			covers.add(await picture(page));
 			for (let at = 1; at < meta.stops; at++) {
 				await seek(page, at);
@@ -238,6 +255,7 @@ test('내장 그림을 읽는 중 테마 세대가 바뀌면 게시하지 않고
 		expect(next.generation.manifest.id).not.toBe(current.generation.manifest.id);
 		const pictures = createThumbnails({
 			cacheDir, engine: browserName === 'webkit' ? 'webkit' : 'chromium',
+			verifyMedia: diagram.verified,
 			serveMedia: captureMedia(async (sha, range) => {
 				// 브라우저가 첫 화면 바로 뒤 구간의 그림을 요청했다. 현재 촬영만 처음 세대를 끝까지 쓴다.
 				current = next;

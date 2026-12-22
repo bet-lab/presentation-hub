@@ -1,5 +1,6 @@
 // 허브의 발표·카드·캡처와 PDF가 같은 세대의 장면 칸을 보고 같은 파생본을 고른다.
-import { openDeck, openedDeckMediaUses, presenterDeck } from '../slices/deck-catalog/index.server.ts';
+import { openDeck } from './decks.server.ts';
+import { openedDeckMediaUses, presenterDeck } from '../slices/deck-catalog/index.server.ts';
 import type { MediaShelf } from '../slices/media/index.server.ts';
 import type { SceneMetaListJson } from '../slices/stage-build/index.server.ts';
 

@@ -74,12 +74,13 @@ export function jsonHeaders(request: Request, localOrigin?: string): Response | 
 	return null;
 }
 
-export async function conditionalJson(request: Request, limit: number, localOrigin?: string) {
+export async function conditionalJson(request: Request, limit: number, localOrigin?: string, create = false) {
 	const problem = jsonHeaders(request, localOrigin);
 	if (problem) return problem;
-	const tag = request.headers.get('if-match');
+	const tag = request.headers.get(create ? 'if-none-match' : 'if-match');
 	if (tag === null) return refused(428, '먼저 내용을 읽고 확인해 주세요.');
-	if (!/^"[0-9a-f]{64}"$/.test(tag)) return stale();
+	if (create ? tag !== '*' : !/^"[0-9a-f]{64}"$/.test(tag)) return stale();
+	if (request.headers.has(create ? 'if-match' : 'if-none-match')) return stale();
 	const bytes = await limitedBody(request, limit);
 	if (bytes instanceof Response) return bytes;
 	const text = decode(bytes);

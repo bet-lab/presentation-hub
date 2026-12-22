@@ -4,8 +4,10 @@
 import { cp, lstat, mkdir, readdir, readFile, readlink, realpath, stat, symlink, writeFile } from 'node:fs/promises';
 import { join, relative } from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { readLibraryFolder, themeApi } from '../../src/apps/library.server.ts';
-import { formatDeck, openDeck } from '../../src/slices/deck-catalog/index.server.ts';
+import { readLibrary, readLibraryFolder, themeApi } from '../../src/apps/library.server.ts';
+import { formatDeck } from '../../src/slices/deck-editing/index.server.ts';
+import { openDeck } from '../../src/apps/decks.server.ts';
+import { checkReference, formatReference, parseReference } from '../../src/slices/requests/index.ts';
 import { scanScenes } from '../../src/slices/scene-catalog/index.server.ts';
 import { buildGeneration, sceneMetasOf } from '../../src/slices/stage-build/index.server.ts';
 import { expandDeck, type JsonValue } from '../../src/slices/timeline/index.ts';
@@ -50,7 +52,7 @@ describe('스킬의 글과 예제', () => {
 		// 내용 폴더에서 의존성을 다루는 pnpm 자체의 명령. 허브의 스크립트가 아니다
 		const builtins = ['add', 'install', 'remove'];
 		const missing = texts.flatMap(({ file, text }) =>
-			[...text.matchAll(/\bpnpm\s+(?:-C\s+(?:"<허브 폴더>"|<허브 폴더>)\s+)?(?:run\s+)?([a-z][\w:-]*)/g)]
+			[...text.matchAll(/\bpnpm\s+(?:(?:-C|--dir)\s+(?:"<허브 폴더>"|<허브 폴더>|"\$HUB")\s+)?(?:run\s+)?([a-z][\w:-]*)/g)]
 				.map((m) => m[1] ?? '')
 				.filter((name) => !scripts.includes(name) && !builtins.includes(name))
 				.map((name) => `${file}: pnpm ${name}`)
@@ -68,6 +70,47 @@ describe('스킬의 글과 예제', () => {
 		}
 		expect(text).toMatch(/^hub request reply demo [a-f0-9-]{36} --reply '.+'$/m);
 		expect(text).toMatch(/^hub request reply --library [a-f0-9-]{36} --stdin /m);
+	});
+
+	it('흡수 스킬의 참조 글과 나란히 보기 주소가 같은 공개 묶음의 조각과 두 후보를 가리킨다', async () => {
+		const text = await readFile(join(SKILLS, 'absorbing-themes', 'SKILL.md'), 'utf8');
+		const root = join(HUB, 'examples/content');
+		const files = await readLibraryFolder(root);
+		if (!files.ok) throw new Error(JSON.stringify(files.issues));
+		const library = readLibrary(files.value);
+		if (!library.ok) throw new Error(JSON.stringify(library.issues));
+		const folder = await themeApi.folder(root);
+		if (!folder.ok) throw new Error(JSON.stringify(folder.issues));
+		const { themes, issues } = themeApi.read([...files.value, ...folder.value]);
+		expect(issues).toEqual([]);
+		const catalog = {
+			items: library.value.targets,
+			sets: library.value.sets.map(({ id }) => id),
+			themes: themes.map(({ meta }) => meta.id)
+		};
+		const references = [...text.matchAll(/`((?:set|item|theme):[^`<>]+)`/g)].map((match) => match[1]);
+		for (const reference of references) {
+			const target = parseReference(reference);
+			expect(checkReference(target, catalog), reference).toBeNull();
+			expect(formatReference(target)).toBe(reference);
+		}
+		const query = new URLSearchParams(/`\/themes\?([^`]+)`/.exec(text)?.[1]);
+		expect(query.get('view')).toBe('pair');
+		expect(query.get('stop')).toBe('0');
+		const set = library.value.sets.find(({ id }) => id === query.get('set'));
+		if (!set) throw new Error('견주기 주소의 묶음을 찾지 못했습니다.');
+		expect(references).toContain(formatReference({ set: set.id }));
+		for (const { item, piece } of set.members) {
+			expect(references).toContain(formatReference({ item, ...(piece && { piece }) }));
+		}
+		const pair = [query.get('theme'), query.get('other')];
+		expect(new Set(pair).size).toBe(2);
+		for (const id of pair) {
+			expect(references).toContain(formatReference({ theme: id }));
+			const candidate = themes.find(({ meta }) => meta.id === id)?.meta;
+			expect(candidate).toMatchObject({ set: set.id, status: 'candidate' });
+			expect(new Set(candidate?.reinterpret.map(({ how }) => how))).toEqual(new Set(['take', 'change', 'drop']));
+		}
 	});
 
 	it('장면 작성 스킬은 파일 편집용 작업 사본에서 테마를 검사한 뒤 채우고 다시 확인한다', async () => {
@@ -98,6 +141,70 @@ describe('스킬의 글과 예제', () => {
 		});
 	});
 
+	it('참고 수집 스킬의 다섯 명령과 재측정·재개 예제가 빌드한 명령의 도움말과 맞는다', async () => {
+		const text = await readFile(join(SKILLS, 'collecting-references', 'SKILL.md'), 'utf8');
+		const examples = text.split('\n').filter((line) => line.startsWith('pnpm --dir "$HUB" ref:'));
+		for (const action of ['site', 'effect', 'deck', 'import', 'canvas']) {
+			const help = await run(process.execPath, [join(HUB, 'build', 'ref.js'), action, '--help'], HUB);
+			expect(help.code, help.output).toBe(0);
+			const uses = examples.filter((line) => line.startsWith('pnpm --dir "$HUB" ref:' + action + ' '));
+			if (action === 'import') {
+				expect(help.output).toContain('ref:import --repo <체크아웃> --state <상태 폴더> [--set <묶음>] [--item <이름>]');
+				expect(uses).toContain('pnpm --dir "$HUB" ref:import --repo "$REPO" --state "$STATE" --set sky --item demo/ref-sun');
+			} else {
+				expect(help.output).toContain('ref:' + action + ' <');
+				expect(uses.some((line) => line.includes('ref:' + action + ' "$')), action).toBe(true);
+			}
+			if (action === 'canvas') {
+				expect(help.output).toContain('ref:canvas <폴더> --from <원래 항목 id> [--slug <이름>]');
+				expect(uses).toContain('pnpm --dir "$HUB" ref:canvas "$CANVAS" --from site-coast --slug coast');
+			}
+			if (action === 'effect') {
+				expect(help.output).toContain('--from <초> --to <초>');
+				expect(uses.some((line) => / --from [\d.]+ --to [\d.]+$/.test(line))).toBe(true);
+			}
+			if (action === 'deck') {
+				expect(help.output).toContain('ref:deck --item');
+				expect(uses.some((line) => line.includes(' --item "$'))).toBe(true);
+			}
+			if (action === 'deck' || action === 'import' || action === 'canvas') {
+				expect(help.output).toContain('--resume');
+				expect(uses).toContain('pnpm --dir "$HUB" ref:' + action + ' --resume');
+			}
+		}
+	});
+
+	it('세 작성 스킬이 전송과 독립 들이기를 구분하고 같은 기기에서 보관과 복원으로 안내한다', async () => {
+		const help = await run(process.execPath, [join(HUB, 'build', 'hub.js'), '--help'], HUB);
+		expect(help.code, help.output).toBe(0);
+		const commands = help.output.split(/[\n|]/).map((entry) => entry.trim());
+		for (const skill of ['landing-content', 'authoring-decks', 'authoring-scenes']) {
+			const text = await readFile(join(SKILLS, skill, 'SKILL.md'), 'utf8');
+			const examples = [...text.matchAll(/`hub (sync|share|shared|media add)( [^`\n]+)?`/g)];
+			for (const action of ['sync', 'share', 'shared', 'media add']) {
+				const uses = examples.filter((match) => match[1] === action);
+				expect(uses.length, skill + ' ' + action).toBeGreaterThan(0);
+				if (action === 'media add') {
+					expect(commands).toContain('media add <파일...>');
+					expect(uses.some((match) => match[2]?.trim()), skill).toBe(true);
+				} else {
+					expect(commands).toContain(action);
+					for (const match of uses) expect(match[2], skill + ' ' + match[0]).toBeUndefined();
+				}
+			}
+			expect(text, skill).toContain('./.hub/media-add <파일>...');
+			expect(text, skill).toContain('hub drop');
+			expect(text, skill).toContain('hub restore');
+			if (skill === 'landing-content') {
+				expect(help.output).toContain('drop [이름] [--preview | --confirm <토큰> [--delete-remote <원격 커밋>]]');
+				expect(commands).toContain('restore [<보관 ref> <보관 커밋>]');
+				expect(text).toContain('hub drop forum-2026 --preview');
+				expect(text).toContain('hub drop forum-2026 --confirm <토큰> --delete-remote <원격 커밋>');
+				expect(text).toContain('hub restore <보관 ref> <보관 커밋>');
+			}
+		}
+	});
+
 	it('skills/*/examples/scenes/ 의 장면이 빌더를 통과한다', async () => {
 		const withExamples = await skillsWithExamples();
 		expect(withExamples.length).toBeGreaterThan(0);
@@ -121,7 +228,7 @@ describe('스킬의 글과 예제', () => {
 		}
 	});
 
-	it('authoring-decks 스킬의 예제 덱이 deck-catalog 의 검사를 경고 없이 통과하고 안정된 꼴로 적혀 있으며, timeline 이 글의 표대로 편다', async () => {
+	it('authoring-decks 스킬의 예제 덱이 deck-editing의 검사를 경고 없이 통과하고 안정된 꼴로 적혀 있으며, timeline 이 글의 표대로 편다', async () => {
 		// 스킬 글의 ```json 블록 가운데 segments 가 있는 것이 예제 덱이다. 그 덱의 장면은 허브의 장면과 스킬의 examples/scenes/ 다
 		const text = await readFile(join(SKILLS, 'authoring-decks', 'SKILL.md'), 'utf8');
 		const decks = [...text.matchAll(/```json\n([\s\S]*?)```/g)].map((m) => m[1] ?? '').filter((b) => b.includes('"segments"'));
@@ -221,6 +328,7 @@ describe('content:link', () => {
 			expect(linked.code, linked.output).toBe(0);
 			const skills = await hubSkills();
 			expect(skills).toContain('authoring-scenes');
+			expect(skills).toContain('absorbing-themes');
 			const skillMd = await readFile(join(SKILLS, 'authoring-scenes', 'SKILL.md'), 'utf8');
 			for (const home of SKILL_HOMES) {
 				// 스킬 자리에는 스킬마다 링크 하나뿐이다. skills/ 자체로 가는 presentation-hub 링크는 없다

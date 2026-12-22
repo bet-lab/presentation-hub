@@ -3,7 +3,7 @@ import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { expect, it } from 'vitest';
 import { readLibrary, readLibraryFolder } from '../../src/apps/library.server.ts';
-import { openDeckText, type SceneMetaListJson } from '../../src/slices/deck-catalog/index.server.ts';
+import { openDeckText, readDeckShape, type SceneMetaListJson } from '../../src/slices/deck-editing/index.server.ts';
 import { decodeLibraryJson } from '../../src/slices/references/index.server.ts';
 import {
 	checkReference, checkRequestTarget, formatReference, formatRequest, parseReference, readRequest,
@@ -79,7 +79,10 @@ it('덱이 내는 실제 구간별 멈춤점만 쓰고 이어지는 구간의 �
 	const text = await readFile(join(fixture, 'accept/nine-stops.json'), 'utf8');
 	const opened = openDeckText({ id: 'nine-stops', text }, scenes);
 	if (!opened.ok) throw new Error(JSON.stringify(opened));
-	const catalog: RequestCatalogJson = { workspace: 'draft', decks: [opened.deck],
+	const shape = readDeckShape(text, { id: 'nine-stops' });
+	if (!shape.ok) throw new Error(JSON.stringify(shape));
+	expect(shape.deck).toStrictEqual(opened.deck);
+	const catalog: RequestCatalogJson = { workspace: 'draft', decks: [shape.deck],
 		scenes: scenes.scenes.map((scene) => scene.id), items: [], sets: [], themes: [] };
 	const scope = { workspace: catalog.workspace, deck: opened.deck.id };
 	const path = `decks/nine-stops/requests/${id}.json`;

@@ -1,10 +1,9 @@
 // 덱 글 하나를 읽는 일(판 옮기기, 꼴, 장면 칸 검사로 가는 길)을 파일 없이 본다. 파일과 폴더를 읽는 경우는
 // tests/integration/deck-catalog.test.ts 가 본다.
 import { describe, expect, it } from 'vitest';
-import { readDeck } from './deck.wire.ts';
+import { parseDeck, readDeck, readDeckShape, readSceneMetas } from './deck.wire.ts';
 import { UpgradeStep, UpgradeSteps } from './deck.model.ts';
 import { formatDeck } from './format.wire.ts';
-import { readSceneMetas } from './scene-meta.wire.ts';
 import { InvalidValue } from './deck-id.values.ts';
 import { DeckVersion } from './version.values.ts';
 
@@ -66,6 +65,7 @@ describe('판 옮기기', () => {
 		const old = { v: 0, id: 'sample', name: '옛 제목', canvas: { w: 1280, h: 720 }, theme: 'default', segments: [segment()] };
 		const text = JSON.stringify(old);
 		const result = read(text, V0_TO_V1);
+		expect(readDeckShape(text, { id: 'sample', steps: V0_TO_V1 })).toEqual(result);
 		expect(result).toMatchObject({ ok: true, warnings: [] });
 		if (!result.ok) return;
 		expect(result.deck.v).toBe(DeckVersion.current().value);
@@ -97,6 +97,16 @@ describe('판 옮기기', () => {
 });
 
 describe('꼴', () => {
+	it('요청은 같은 판의 덱 꼴과 폴더 id까지 읽고 편집과 저장은 장면 검사도 거친다', () => {
+		for (const text of ['{', '[]', JSON.stringify(deck({ id: 'other' })), JSON.stringify(deck({ v: 2 }))]) {
+			expect(readDeckShape(text, { id: 'sample' })).toEqual(read(text));
+		}
+		const raw = deck({ segments: [segment({ scene: 'pie-chart' })] });
+		expect(readDeckShape(JSON.stringify(raw), { id: 'sample' })).toEqual({ ok: true, deck: raw, warnings: [] });
+		expect(rules(read(raw))).toEqual([['unknown-scene', '/segments/0/scene']]);
+		expect(parseDeck(raw, { id: 'sample', scenes: SCENES })).toEqual(read(raw));
+	});
+
 	it('JSON 이 아니거나 객체가 아니면 문서 전체(path "")의 deck-shape', () => {
 		expect(rules(read('{ "v": 1,'))).toEqual([['deck-shape', '']]);
 		expect(rules(read('[1, 2]'))).toEqual([['deck-shape', '']]);

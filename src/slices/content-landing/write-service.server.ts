@@ -18,11 +18,12 @@ import { createSyncStatus } from './sync-status.server.ts';
 import { transferBlocked, transferDisabled, transferInTurn, transferRequest, transferUnknown, type SyncOptions } from './transfer-service.server.ts';
 import { collectInTurn, collectRequest, type VerifyReferenceMedia } from './collect-service.server.ts';
 import { createResourceAccess } from './resource-access.server.ts';
+import { createDeckService } from './deck-service.server.ts';
 import { notifyRequests, requestPublication } from './request-notices.server.ts';
 import { createRequestService } from './request-service.server.ts';
 import { createLibraryService } from './library-service.server.ts';
 import { rejectedThemeReview } from './theme-service.server.ts';
-import type { LibraryPorts, RequestPorts, WritePorts as BaseWritePorts } from './ports.ts';
+import type { DeckSavePorts, LibraryPorts, RequestPorts, WritePorts as BaseWritePorts } from './ports.ts';
 import { prepareWriter, type WriterCheckout } from './writer-guard.server.ts';
 import { openWriteTransaction, type WriteTransaction } from './transaction.server.ts';
 import type { WriteReport } from './write.wire.ts';
@@ -34,10 +35,13 @@ import { testFile, testPath, TEST_FILE_LIMIT } from './test-resource.server.ts';
 /** 조립 시점의 실제 경로만 받는다. 요청에서 실험이나 다른 작업 공간으로 바꿀 수 없다. */
 type Roots = { hubRoot: string; contentRoot: string };
 export type WritePorts<C extends { commit: string } = { commit: string }> = BaseWritePorts & {
+	/** 시작 복구 뒤 실행된 라이브의 첫 빌드가 의존성 설치를 마칠 때까지 기다린다. */
+	firstBuild?: () => Promise<void>;
 	landing?: LandingPorts<C>;
 	experiments?: ExperimentPorts;
 	sync?: SyncOptions;
 	library?: LibraryPorts;
+	decks?: DeckSavePorts;
 	requests?: RequestPorts;
 	verifyReferenceMedia?: VerifyReferenceMedia;
 	cleanup?: CleanupOptions;
@@ -105,8 +109,9 @@ export function createWriteService<C extends { commit: string }>(roots: Roots, p
 			if (!signal.aborted) throw new Error('자동 저장을 마치지 못했습니다.');
 		};
 		return authorized((_, writer) => save(writer), failed, failed, signal);
-	}, ports.library, ports.requests);
+	}, ports.library, ports.decks, ports.requests);
 	let history: SyncHistory | undefined;
+	let firstBuild = ports.firstBuild;
 	let schedule: SyncSchedule;
 	let status: ReturnType<typeof createSyncStatus>;
 	let cleanup: ReturnType<typeof createCleanupService> | undefined;
@@ -210,6 +215,11 @@ export function createWriteService<C extends { commit: string }>(roots: Roots, p
 		const tx = await startup;
 		if (!tx) return disabled(disabledMessage);
 		return inWriteQueue(async () => {
+			// 첫 설치가 만드는 임시 파일을 외부 편집으로 분류하지 않는다. 이후에는 모든 경로를 그대로 대조한다.
+			if (firstBuild) {
+				await firstBuild();
+				firstBuild = undefined;
+			}
 			if (signal?.aborted) return disabled(disabledMessage);
 			// 같은 이름의 다른 리포로 바뀌었으면 훅 설치 전부터 멈춘다. 시작 때 고정한 핸들만 사용한다.
 			await tx.inspect();
@@ -356,6 +366,7 @@ export function createWriteService<C extends { commit: string }>(roots: Roots, p
 		validate, complete: (before, report, name) => name === undefined ? saved(before, report) : completed(report)
 	});
 	const { library, themes } = createLibraryService(access, ports.library);
+	const decks = createDeckService(access, ports.decks);
 	const { requests, requestReply } = createRequestService(access, ports.requests, experiments?.byName);
 
 	const close = async () => {
@@ -366,5 +377,5 @@ export function createWriteService<C extends { commit: string }>(roots: Roots, p
 		await ready;
 		return cleanup ? cleanup.runOnce() : 'skipped' as const;
 	};
-	return { ready, review, library, themes, requests, requestReply, testResource, commandVersion, land, experiment, transfer, collect, drop, sync, cleanupOnce, startPublication, close };
+	return { ready, review, library, themes, decks, requests, requestReply, testResource, commandVersion, land, experiment, transfer, collect, drop, sync, cleanupOnce, startPublication, close };
 }
