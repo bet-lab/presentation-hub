@@ -673,7 +673,7 @@ it('만들다 멈춘 폴더에 직접 만든 커밋은 폴더를 옮긴 뒤에�
 
 it.each(['워크트리', '실험 등록'] as const)('%s 직후 멈춘 실험의 스테이징에만 남은 변경은 폴더를 옮긴 뒤에도 지우지 않는다', async (stage) => {
 	const ctx = await setup();
-	const { live, owner, parent, dir } = ctx;
+	const { live, owner, git, parent, dir } = ctx;
 	crashAfter(ctx, stage, { op: 'try', name: 'topic' });
 	const root = join(parent, 'topic');
 	const original = await readFile(join(root, 'package.json'));
@@ -681,15 +681,23 @@ it.each(['워크트리', '실험 등록'] as const)('%s 직후 멈춘 실험의 
 	await gitText(root, ['add', 'package.json']);
 	await writeFile(join(root, 'package.json'), original);
 	const take = () => inWriteQueue(() => owner.take(live, 'topic'));
-	const told = { message: expect.stringMatching(/package\.json.*git diff --cached --binary.*git reset.*hub try topic/) };
+	const told = { message: expect.stringMatching(/package\.json.*git branch.*git reset.*hub try topic/) };
 	if (stage === '워크트리') expect(await take()).toMatchObject(told);
 	else expect(await take()).toHaveProperty('message');
 	const moved = join(dir, 'moved');
 	await rename(root, moved);
 	for (let i = 0; i < 2; i++) expect(await take()).toMatchObject(told);
-	expect(await gitText(moved, ['show', ':package.json'])).toBe('스테이징한 글');
-	await gitText(moved, ['reset']);
+	// 안내한 명령을 그대로 실행해도 폴더의 다른 파일을 덮지 않고 스테이징한 원문이 남아야 한다.
+	const before = await readdir(moved);
+	const stopped = await take();
+	const command = 'message' in stopped && /그 폴더에서 (git branch .+ && git reset)을/.exec(stopped.message)?.[1];
+	if (!command) throw new Error(JSON.stringify(stopped));
+	const author = { GIT_AUTHOR_NAME: 't', GIT_AUTHOR_EMAIL: 't@localhost', GIT_COMMITTER_NAME: 't', GIT_COMMITTER_EMAIL: 't@localhost' };
+	await run('/bin/sh', ['-c', command], { cwd: moved, env: { ...process.env, ...author } });
+	expect(await readdir(moved)).toEqual(before);
 	expect(accepted(await take()).root).toBe(root);
+	const saved = (await git('branch', '--format=%(refname:short)')).split('\n').find((name) => name.startsWith('topic-staged-'));
+	expect(await git('show', saved + ':package.json')).toBe('스테이징한 글');
 });
 
 it('만들다 멈춘 폴더에서 브랜치 없이 만든 커밋은 폴더를 옮긴 뒤에도 이름을 붙일 때까지 남긴다', async () => {

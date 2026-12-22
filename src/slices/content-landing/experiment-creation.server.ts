@@ -1,4 +1,5 @@
 /** 실험을 만들기 전에 남기는 기록. 강제 종료된 뒤 허브가 만들다 만 것과 사용자가 쓴 것을 가른다. */
+import { randomBytes } from 'node:crypto';
 import { existsSync, lstatSync, mkdirSync, readdirSync, realpathSync, rmdirSync, unlinkSync } from 'node:fs';
 import { devNull } from 'node:os';
 import { basename, dirname, join, resolve } from 'node:path';
@@ -119,7 +120,9 @@ async function heldByAdmin(live: Checkout, root: string, admin: string, commit: 
 	if (existsSync(join(admin, 'index'))) {
 		const [staged] = (await git('diff-index', '--cached', '--name-only', '-z', 'HEAD', '--')).split('\0');
 		if (staged) return `${place}에 스테이징한 변경(${JSON.stringify(staged)})이 있어 그대로 두었습니다. ` +
-			'그 폴더에서 git diff --cached --binary > staged.patch로 저장하고 git reset을 실행한 뒤';
+			// 파일로 내보내면 같은 이름의 파일을 덮을 수 있다. 브랜치는 이름이 겹치면 Git이 거절하고 인덱스도 그대로 남는다.
+			`그 폴더에서 git branch ${basename(root)}-staged-${randomBytes(4).toString('hex')} ` +
+			'"$(git commit-tree -p HEAD -m staged "$(git write-tree)")" && git reset을 실행해 새 브랜치에 저장한 뒤';
 	}
 	// Git은 워크트리를 만드는 동안 HEAD에 빈 객체 이름을 적어 둔다. 그때 끊긴 등록에는 잃을 커밋이 없다.
 	const pointer = regularFile(join(admin, 'HEAD'));
