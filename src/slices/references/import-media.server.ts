@@ -24,7 +24,7 @@ async function bytesOf(app: string, path: string, options: WebCollectionOptions)
 		if (response.statusCode !== 200 || Number(response.headers['content-length']) > maxBytes) {
 			throw new Error('원본 매체 전체를 받을 수 없습니다.');
 		}
-		return await readWebBody(response, maxBytes);
+		return await readWebBody(response, maxBytes, { transferred: maxBytes, decoded: maxBytes });
 	} finally {
 		response.destroy();
 	}

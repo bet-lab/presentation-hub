@@ -3,6 +3,7 @@ import { once } from 'node:events';
 import { mkdir, readFile, readdir, stat, symlink, writeFile } from 'node:fs/promises';
 import { createServer } from 'node:http';
 import { dirname, join } from 'node:path';
+import { gzipSync } from 'node:zlib';
 import sharp from 'sharp';
 import { expect, it } from 'vitest';
 import { readLibrary, type LibraryFile } from '../../src/apps/library.server.ts';
@@ -105,10 +106,13 @@ it('배치와 동명이인의 판정을 나누고 로컬·URL 매체를 검증�
 	const f = await fixture(temp.dir);
 	const movie = await clip(temp.dir, ['blue']);
 	await put(f.app, 'static/art/rain.mp4', movie);
+	let compressed = false;
 	const server = createServer((req, res) => {
 		if (req.url === '/images/image.png') res.writeHead(302, { location: '/picture' }).end();
-		else if (req.url === '/picture') res.writeHead(200, { 'content-type': 'image/png' }).end(f.second);
-		else res.writeHead(404).end();
+		else if (req.url === '/picture') {
+			if (compressed) res.setHeader('content-encoding', 'gzip');
+			res.writeHead(200, { 'content-type': 'image/png' }).end(compressed ? gzipSync(f.second) : f.second);
+		} else res.writeHead(404).end();
 	});
 	server.listen(0, '127.0.0.1');
 	await once(server, 'listening');
@@ -165,6 +169,8 @@ it('배치와 동명이인의 판정을 나누고 로컬·URL 매체를 검증�
 	expect(original.items.find((i) => i.tags.includes('west'))?.marks).toBeUndefined();
 	expect(await inventory(f.repo)).toEqual(before);
 	expect(await inventory(f.state)).toEqual(stateBefore);
+	// 같은 그림이 압축 전송돼도 매체 해시와 항목 원문은 그대로다.
+	compressed = true;
 	expect((await f.plan({ localOrigin }, saved)).files).toEqual(first.files.map((file) => ({ ...file, replace: true })));
 
 	const edited = overlay(saved, original.items.map((item) => {
