@@ -158,6 +158,7 @@ export function createLiveBakes(o: Options) {
 		if (closed) return Promise.resolve();
 		queue.cancel(id);
 		const old = entries.get(id);
+		const withdrew = old && (!batch || old.status.state !== 'checking');
 		if (old) {
 			old.status = checking(old.source.input);
 			delete old.publication;
@@ -199,7 +200,7 @@ export function createLiveBakes(o: Options) {
 			if (reading.get(id) === work) reading.delete(id);
 		});
 		reading.set(id, work);
-		if (old) changed();
+		if (withdrew) changed();
 		return track(work);
 	}
 	/** 같은 변경에서 읽는 덱만 입력 갱신 알림을 함께 내보낸다. 각 굽기는 자기 입력이 확인되는 대로 예약한다. */
@@ -238,7 +239,7 @@ export function createLiveBakes(o: Options) {
 		else if (change.kind === 'deck') void refresh(change.id);
 		else {
 			for (const observed of observations) observed.add(change.hash);
-			for (const id of byMedia.get(change.hash) ?? []) void refresh(id);
+			refreshBatch([...(byMedia.get(change.hash) ?? [])]);
 		}
 	};
 	const generations = createGenerations({
