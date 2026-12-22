@@ -3,15 +3,17 @@ import { parseArgs } from 'node:util';
 import { hubRootFrom } from '../../platform/settings.server.ts';
 import { transfer, type PrepareMedia } from './command-transfer.server.ts';
 import { HUB_TRANSFER_PATH, type TransferCommandJson } from './command-transfer.wire.ts';
+import type { CollectCommand } from './collect.wire.ts';
 import { drop, restore } from './command-drop.server.ts';
 import { HUB_DROP_PATH, type DropCommandJson } from './command-drop.wire.ts';
 import { readCommandBody } from './command-response.server.ts';
+import { collectionNotice } from './command-status.server.ts';
 import { prepareDeck } from './command-deck.server.ts';
 import {
 	HUB_EXPERIMENT_PATH, readExperimentCommand, readExperimentCommandResponse, validDeckId,
 	type ExperimentCommandJson, type ExperimentCommandResponseJson
 } from './command-experiment.wire.ts';
-import { MEDIA_UNFINISHED } from './experiment-media-files.server.ts';
+import { unfinished } from './experiment-media-files.server.ts';
 import { commandCheckout, landCommandFromCheckout } from './command-checkout.server.ts';
 import {
 	HUB_COMMAND_VERSION,
@@ -71,7 +73,7 @@ async function checkVersion(server: URL): Promise<void> {
 	}
 }
 
-async function post(server: URL, path: string, command: LandCommandJson | ExperimentCommandJson | TransferCommandJson | DropCommandJson, signal?: AbortSignal) {
+async function post(server: URL, path: string, command: LandCommandJson | ExperimentCommandJson | TransferCommandJson | DropCommandJson | CollectCommand, signal?: AbortSignal) {
 	return fetch(new URL(path, server), {
 		method: 'POST',
 		signal: signal ?? null,
@@ -84,6 +86,16 @@ async function post(server: URL, path: string, command: LandCommandJson | Experi
 		},
 		body: JSON.stringify(command)
 	});
+}
+
+/** 수집 CLI도 hub와 같은 출처·명령 판·리디렉션 정책으로만 전송한다. */
+export async function collectionClient(raw?: string) {
+	const server = serverOrigin(raw ?? DEFAULT_SERVER);
+	if (server.protocol !== 'http:' || server.hostname !== '127.0.0.1') {
+		throw new Error('같은 기기의 허브에 설정된 127.0.0.1 HTTP 주소로 실행하세요.');
+	}
+	await checkVersion(server);
+	return (path: string, command: CollectCommand) => post(server, path, command);
 }
 
 async function land(server: URL, command: LandCommandJson): Promise<number> {
@@ -170,12 +182,15 @@ function conflicts(result: Extract<ExperimentCommandResponseJson, { state: 'read
 	console.log(result.unresolved.length ? 'hub resolve로 항목을 확정하세요.' : 'hub save로 병합을 마치세요.');
 }
 
-function report(result: Awaited<ReturnType<typeof experiment>>, server: URL, action: ExperimentCommandJson['action']) {
+function report(
+	result: Awaited<ReturnType<typeof experiment>>, server: URL, action: ExperimentCommandJson['action'], notice?: string | null
+) {
 	switch (result.state) {
 		case 'ready':
 			console.log(`작업 사본 ${clean(result.root)}\n화면 ${new URL('/w/' + result.branch + '/', server).href}`);
-			console.log(`${result.dirty ? '저장하지 않은 변경 있음' : '저장됨'} · HEAD ${result.commit}`);
-			if (result.mediaPending) console.log(`${MEDIA_UNFINISHED} 그 전에는 저장하거나 덱을 만들 수 없습니다.`);
+			console.log(`${result.dirty ? '저장하지 않은 변경 있음 · ' : notice ? '' : '저장됨 · '}HEAD ${result.commit}`);
+			if (notice) console.log(notice);
+			if (result.mediaPending) console.log('그 전에는 저장하거나 덱을 만들 수 없습니다.');
 			for (const error of result.errors) console.log(`빌드 오류 · ${clean(error)}`);
 			for (const reason of result.cleanupHeld) console.log(`자동 정리를 미뤘습니다. ${clean(reason)}`);
 			conflicts(result);
@@ -314,14 +329,16 @@ export async function hubMain(args: string[], env: NodeJS.ProcessEnv, cwd: strin
 		if (result.state === 'ready' && (result.root !== here.root || result.branch !== here.branch ||
 			result.commit !== here.checkout.commit)) throw new Error('허브가 확인한 작업 사본 또는 커밋이 다릅니다.');
 		if (deck) {
-			if (result.state === 'ready' && result.mediaPending) throw new Error(MEDIA_UNFINISHED);
+			if (result.state === 'ready' && result.mediaPending) throw new Error(unfinished(here));
 			if (!create || result.state !== 'ready' || result.owner !== 'files' || result.active) {
 				throw new Error('충돌이 없는 파일 편집용 작업 사본에서만 덱을 만들 수 있습니다.');
 			}
 			console.log(`덱을 만들었습니다. ${clean(await create())}`);
 			return 0;
 		}
-		return report(result, server, command.action);
+		const pending = result.state === 'ready' && result.mediaPending ? unfinished(here) : null;
+		const notice = command.action === 'status' ? await collectionNotice(here, server) ?? pending : null;
+		return report(result, server, command.action, notice);
 	} catch (cause) {
 		console.error(`hub: ${cause instanceof Error ? cause.message : String(cause)}`);
 		return 1;

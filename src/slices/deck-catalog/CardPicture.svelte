@@ -1,6 +1,7 @@
 <!-- 덱마다 처음 보일 때 그림을 청한다. 이미 그린 그림은 덱의 입력이 같으면 새 세대에서도 그대로 둔다. -->
 <script lang="ts">
 	import CircleAlertIcon from '@lucide/svelte/icons/circle-alert';
+	import { Skeleton } from '$hub-ui/ui/skeleton/index.ts';
 
 	let { url, generation, empty, visible }: {
 		url: (turn: number) => string;
@@ -33,6 +34,9 @@
 			<p class="font-medium">그리지 못했습니다</p>
 		</div>
 	{:else if request}
+		{#if outcome === 'drawing'}
+			<Skeleton class="absolute inset-0 rounded-none bg-muted-foreground/10" />
+		{/if}
 		{#key request}
 			<img
 				src={request.src}

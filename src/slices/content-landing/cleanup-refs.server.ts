@@ -4,7 +4,7 @@ import { gitBytes, gitText } from '../../platform/git.server.ts';
 import { bindCheckout, type Checkout } from './checkout.server.ts';
 import { cleanWorktrees, readTips, type Tip } from './cleanup-refs-state.server.ts';
 import { blobName, treeOf, type Tree } from './objects.server.ts';
-import type { SyncMedia } from './sync-flow.server.ts';
+import type { MediaFile } from './ports.ts';
 import { experimentName } from './sync-refs.server.ts';
 import { ObjectName } from './write.values.ts';
 import type { WriterCheckout } from './writer-guard.server.ts';
@@ -15,7 +15,8 @@ type Entry = { category: 'media' | 'trash-ref'; name: string; deletedAt: string 
 type Held = (reason?: string) => void;
 type Timing = { now?: () => number; retentionMs?: number };
 
-export type CleanupMediaPorts = Pick<SyncMedia, 'plan'> & {
+export type CleanupMediaPorts = {
+	plan(files: readonly MediaFile[]): readonly { sha256: string }[];
 	protectedDropRefs(live: WriterCheckout): Set<string>;
 	readDropArchive(live: WriterCheckout, ref: string, commit: string): Promise<Archive>;
 	cleanupDeviceMedia(live: WriterCheckout, before: number, review: (ready: () => void) => Promise<Review>, held?: Held): Promise<string[]>;
@@ -60,7 +61,7 @@ async function contents(site: Checkout, tree: Tree) {
 }
 
 /** 동기화와 같은 판정으로 미사용 등록분과 모든 정책 판을 보호한다. 메타가 빠진 덱·항목도 고아로 세지 않는다. */
-async function protectedMedia(site: Checkout, tree: Tree, plan: SyncMedia['plan']) {
+async function protectedMedia(site: Checkout, tree: Tree, plan: CleanupMediaPorts['plan']) {
 	const files = [];
 	const required = new Set<string>();
 	for (const file of await contents(site, tree)) {

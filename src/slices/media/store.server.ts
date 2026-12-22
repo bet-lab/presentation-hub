@@ -1,5 +1,6 @@
 import { createHash } from 'node:crypto';
 import { ByteSize, InvalidByteSize } from './byte-range.values.ts';
+import { documentFormat, isDocument, MAX_DOCUMENT_BYTES } from './document.server.ts';
 import { FORMAT_HEAD_BYTES, readFormat } from './media-format.wire.ts';
 import { InvalidMediaHash, MediaHash, MediaType } from './media-hash.values.ts';
 export { MediaStoreUnavailable } from './store.values.ts';
@@ -28,43 +29,43 @@ export function storeHash(raw: string): MediaHash {
 const formats = new Set([
 	MediaType.PNG.text, MediaType.JPEG.text, MediaType.WEBP.text, MediaType.AVIF.text,
 	MediaType.GIF.text, MediaType.SVG.text, MediaType.MP4.text, MediaType.WEBM.text, MediaType.MOV.text,
-	'application/pdf', 'application/json'
+	MediaType.PDF.text, MediaType.EXTRACTION.text
 ]);
 
 /** 호출자가 전송 중 배열이나 멤버를 바꿔도 처음 확인한 값만 쓴다. */
 export function storeObject({ sha256, size, type }: MediaObjectJson): MediaObjectJson {
 	storeHash(sha256);
-	if (ByteSize.parse(size) instanceof InvalidByteSize || !size || !formats.has(type)) {
+	if (ByteSize.parse(size) instanceof InvalidByteSize || !size || !formats.has(type) ||
+		(isDocument(type) && size > MAX_DOCUMENT_BYTES)) {
 		throw new Error(`매체 크기나 형식이 올바르지 않습니다. ${sha256}`);
 	}
 	return Object.freeze({ sha256, size, type });
 }
 
-/** 참고 원본은 전송용 표지만 본다. 발표에 허용하는 형식이나 참고의 본문 검사는 바꾸지 않는다. */
-function matchesType(head: Uint8Array, type: string): boolean {
-	if (type === 'application/pdf') return Buffer.from(head.subarray(0, 5)).equals(Buffer.from('%PDF-'));
-	if (type === 'application/json') return /^\s*(?:\{|\[|"|-?\d|true|false|null)/.test(new TextDecoder().decode(head));
-	const format = readFormat(head);
-	return format instanceof MediaType && format.text === type;
-}
-
-/** 크기를 넘는 순간 중단한다. 파일 전체를 메모리에 올리지 않고 해시와 형식 판별용 머리만 모은다. */
+/**
+ * 크기를 넘는 순간 중단한다. 그림과 영상은 머리만 모은다. 문서는 상한 안에서 전체를
+ * 모아 검증을 마쳐야 내주므로, 손상된 원문은 첫 조각도 밖으로 나가지 않는다.
+ */
 export async function* checkedBytes(
 	object: MediaObjectJson, bytes: AsyncIterable<Uint8Array>
 ): AsyncGenerator<Uint8Array> {
 	const digest = createHash('sha256');
-	const head = new Uint8Array(Math.min(object.size, FORMAT_HEAD_BYTES));
+	const document = isDocument(object.type);
+	const sample = new Uint8Array(document ? object.size : Math.min(object.size, FORMAT_HEAD_BYTES));
 	let size = 0;
 	for await (const chunk of bytes) {
 		if (chunk.byteLength > object.size - size) throw new Error(`매체 크기를 초과했습니다. ${object.sha256}`);
-		if (size < head.length) head.set(chunk.subarray(0, head.length - size), size);
+		if (size < sample.length) sample.set(chunk.subarray(0, sample.length - size), size);
 		size += chunk.byteLength;
 		digest.update(chunk);
-		yield chunk;
+		if (!document) yield chunk;
 	}
-	if (size !== object.size || digest.digest('hex') !== object.sha256 || !matchesType(head, object.type)) {
+	const matches = size === object.size && digest.digest('hex') === object.sha256;
+	const format = matches && (document ? await documentFormat(sample) : readFormat(sample));
+	if (!(format instanceof MediaType) || format.text !== object.type) {
 		throw new Error(`매체의 크기·해시·형식이 메타와 다릅니다. ${object.sha256}`);
 	}
+	if (document) yield sample;
 }
 
 /** 마지막 조각 뒤의 크기·해시 대조와 읽는 도중의 변경 검사까지 마친다. */

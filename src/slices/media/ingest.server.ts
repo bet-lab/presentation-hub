@@ -3,6 +3,7 @@ import { constants } from 'node:fs';
 import { link, lstat, mkdir, open, readFile, realpath, rm, stat } from 'node:fs/promises';
 import { basename, dirname, join, relative, sep } from 'node:path';
 import { deriveVideo, encodeImage, ENCODING, hasFfmpeg, type DeriveFailedJson, type EncodingJson } from './derive.server.ts';
+import { documentFormat, isDocument, MAX_DOCUMENT_BYTES } from './document.server.ts';
 import { rankDerived } from './derived.decide.ts';
 import { Derivative } from './derived.model.ts';
 import { readRelations } from './derived.server.ts';
@@ -264,8 +265,36 @@ const makeDirInside = async (root: string, dir: string, device = false): Promise
  */
 type Piece = { temp: string | null; hash: MediaHash; type: MediaType; size: number };
 
+/** CLI가 수집한 바이트. 이름은 커밋 설명에만 쓰며 열거나 경로에 붙이지 않는다. */
+export type ReferenceMediaInput = { name: string; bytes: Uint8Array };
+
 /** 임시 이름으로 옮겨 쓴 원본. file 은 넘겨받은 경로다 */
 type Staged = Piece & { temp: string; file: string };
+
+/** 기기 폴더에 쓸 사본 하나에서 형식과 해시를 함께 구한다. 문서만 본문까지 파싱한다. */
+async function stageReference(tmp: string, input: ReferenceMediaInput, temps: string[]): Promise<Staged> {
+	if (!(input.bytes instanceof Uint8Array)) throw new Error('참고 매체의 바이트가 필요합니다.');
+	if (input.bytes.length > MAX_DOCUMENT_BYTES &&
+		readFormat(input.bytes.subarray(0, FORMAT_HEAD_BYTES)) instanceof UnsupportedFormat) {
+		throw new Error('참고 문서의 크기가 상한을 넘었습니다.');
+	}
+	const bytes = new Uint8Array(input.bytes);
+	const visual = readFormat(bytes.subarray(0, FORMAT_HEAD_BYTES));
+	const type = visual instanceof MediaType ? visual : await documentFormat(bytes);
+	if (type instanceof UnsupportedFormat) throw new Error('참고 매체의 크기나 형식이 올바르지 않습니다.');
+	const hash = MediaHash.parse(createHash('sha256').update(bytes).digest('hex'));
+	if (hash instanceof InvalidMediaHash) throw new Error('sha256 을 읽지 못했다');
+	const temp = join(tmp, `${process.pid}-${randomBytes(8).toString('hex')}`);
+	const handle = await open(temp, 'wx', 0o600);
+	temps.push(temp);
+	try {
+		await handle.writeFile(bytes);
+		await handle.sync();
+	} finally {
+		await handle.close();
+	}
+	return { file: input.name, temp, hash, type, size: bytes.length };
+}
 
 /** 파일을 임시 이름으로 흘려 쓰며 해시와 크기를 잰다. 다 쓴 뒤에 형식을 읽어, 받지 않는 형식이면 임시 파일을 버린다 */
 const stage = async (tmp: string, file: string): Promise<Staged | UnsupportedFormat> => {
@@ -506,6 +535,7 @@ const AVIF_MAX_EDGE = 16_384;
 
 /** 한 장짜리 그림은 원본과 다른 형식 가운데 해상도를 그대로 담을 수 있는 것만 만든다 */
 const rolesOf = async (original: Staged): Promise<DerivedRole[]> => {
+	if (isDocument(original.type.text)) return [];
 	if (isVideo(original.type)) return [DerivedRole.PLAY, DerivedRole.POSTER];
 	const image = await singleImage(original.temp, original.type);
 	if (image === null) return [];
@@ -651,6 +681,16 @@ const uniqueByHash = <T extends Piece>(pieces: readonly T[]): T[] => {
 	return [...first.values()];
 };
 
+/** 경로로 들이는 종전 명령에는 문서 바이트 입력을 열지 않는다. */
+type AddOptions = { contentDir: string; hubRoot: string; files: readonly string[]; source: string | null; encoding: EncodingJson };
+
+/** 실험은 파일 목록만 돌려주고, 기존 독립 명령은 작업 폴더에도 메타와 관계를 쓴다. */
+type AddPorts = {
+	readCheckout: ReadCheckout;
+	report: (line: string) => void;
+	deferContent?: (files: { path: string; text: string }[]) => void;
+};
+
 /**
  * 파일들을 내용 폴더(contentDir)에 들인다. hubRoot 는 이 허브 체크아웃이고, source 는 예제 매체의 출처다(내용 리포에는 null).
  * encoding 은 영상과 그림의 파생본을 만드는 정책이다(derive.server.ts 의 ENCODING).
@@ -660,15 +700,20 @@ const uniqueByHash = <T extends Piece>(pieces: readonly T[]): T[] => {
  * 파생본을 만들기 시작할 때와 그림 인코딩 실패로 해당 역할을 건너뛸 때 ports.report 로 알린다.
  * 커밋하지 않는다. 부르는 쪽이 commit 의 파일을 덱과 함께 커밋한다
  */
-export async function addMedia(
-	o: { contentDir: string; hubRoot: string; files: readonly string[]; source: string | null; encoding: EncodingJson },
-	ports: {
-		readCheckout: ReadCheckout;
-		report: (line: string) => void;
-		/** 파일 편집용 실험은 바이트만 놓는다. 원문은 서버가 목록을 확정한 뒤 CLI가 놓는다. */
-		deferContent?: (files: { path: string; text: string }[]) => void;
-	}
+export function addMedia(o: AddOptions, ports: AddPorts): Promise<AddMediaJson> {
+	return ingest(o, ports);
+}
+
+/** 참고 파일은 경로를 열지 않고 수집한 바이트를 한 번에 준비한다. 작업 폴더 쓰기는 조립자가 맡는다. */
+export function stageReferences(
+	o: Omit<AddOptions, 'source' | 'files'> & { inputs: readonly ReferenceMediaInput[] },
+	ports: Required<AddPorts>
 ): Promise<AddMediaJson> {
+	return ingest({ ...o, files: [], source: null }, ports, o.inputs);
+}
+
+/** 두 명령이 같은 폴더 검사, 중복 제거, 파생본 생성과 원자적 파일 공개 순서를 쓴다. */
+async function ingest(o: AddOptions, ports: AddPorts, references: readonly ReferenceMediaInput[] = []): Promise<AddMediaJson> {
 	const version = PolicyVersion.of(o.encoding.version);
 	if (version instanceof InvalidDerived) throw new Error(`인코딩 정책의 판이 1 이상의 정수가 아니다: ${o.encoding.version}`);
 	const imageVersion = PolicyVersion.of(o.encoding.imageVersion ?? ENCODING.imageVersion);
@@ -696,6 +741,10 @@ export async function addMedia(
 			if (one instanceof UnsupportedFormat) throw new Error(`들이는 사이에 파일이 바뀌어 형식을 읽지 못했다: ${file}`);
 			temps.push(one.temp);
 			staged.push(one);
+		}
+		for (const input of references) staged.push(await stageReference(tmp, input, temps));
+		if (references.length && staged.some((item) => isVideo(item.type)) && !(await hasFfmpeg(o.encoding.ffmpeg))) {
+			return { ok: false, message: noFfmpeg(o.encoding.ffmpeg) };
 		}
 		// 같은 바이트를 여러 이름으로 넘겼으면 한 번만 다룬다
 		const originals = uniqueByHash(staged);

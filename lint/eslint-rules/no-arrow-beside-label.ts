@@ -12,12 +12,12 @@
 //
 // 못 본다: 부품이 안에서 그리는 화살표(그 부품의 파일이 본다. CLI 가 만든 부품은 린트하지 않는다), 이름이 위 꼴이 아닌 누르는
 // 부품, 변수가 담은 글, 인라인 <svg> 로 그린 화살표. <style>·CSS 의 ::before·::after content 는 stylelint 의 같은 이름 규칙이 본다.
+import { classListener } from './classes.ts';
 import type { Rule } from 'eslint';
 import type { AST } from 'svelte-eslint-parser';
-import { arrows, classTokens, hasArrowOnlyNote, hasWords, isArrowContentToken, isArrowIcon } from '../design-values.ts';
+import { arrows, hasArrowOnlyNote, hasWords, isArrowContentToken, isArrowIcon } from '../design-values.ts';
 import {
 	attribute,
-	classTexts,
 	elementName,
 	fullElementName,
 	isComment,
@@ -83,21 +83,18 @@ const rule: Rule.RuleModule = {
 		const noted = (line: number): boolean =>
 			[line - 1, line].some((n) => n >= 1 && hasArrowOnlyNote(context.sourceCode.lines[n - 1] ?? ''));
 
-		return {
-			SvelteElement(node: unknown) {
-				if (!isElement(node)) return;
-				const loc = locOf(node.startTag);
-				if (loc === null) return;
-				for (const value of classTexts(node).flatMap(classTokens).filter(isArrowContentToken)) {
-					context.report({ loc, messageId: 'arrowContent', data: { value } });
-				}
-				if (!isPressable(node)) return;
-				const inside = content(node.children);
-				if (inside.arrows === 0) return;
-				if (inside.words) context.report({ loc, messageId: 'labeled' });
-				else if (!noted(loc.start.line)) context.report({ loc, messageId: 'arrowOnly' });
+		return classListener(context, (at, classes, node) => {
+			const loc = locOf(at);
+			if (loc === null) return;
+			for (const value of classes.tokens.filter(isArrowContentToken)) {
+				context.report({ loc, messageId: 'arrowContent', data: { value } });
 			}
-		};
+			if (!node || !isPressable(node)) return;
+			const inside = content(node.children);
+			if (inside.arrows === 0) return;
+			if (inside.words) context.report({ loc, messageId: 'labeled' });
+			else if (!noted(loc.start.line)) context.report({ loc, messageId: 'arrowOnly' });
+		});
 	}
 };
 

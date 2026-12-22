@@ -96,6 +96,15 @@ function record(live: Checkout, name: string): string | null {
 	return file ? new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(file.bytes) : null;
 }
 
+/** 서버가 확인한 등록 원문을 CLI의 설치 직전에도 대조한다. */
+export function experimentRegistration(site: Checkout) {
+	const name = site.ref.slice('refs/heads/'.length);
+	if (!valid(name)) throw new Error('실험 이름을 확인하세요.');
+	const raw = record(site, name);
+	if (!raw) throw new Error('실험 소유 기록을 확인하세요.');
+	return raw;
+}
+
 /** 버리기에서 이동 전에 고정한 원문과 대조한다. 다른 실험의 등록은 지우지 않는다. */
 export function dropRegistration(live: Checkout, name: string, release?: string): string | null {
 	if (!valid(name)) throw new Error('실험 이름을 확인할 수 없습니다.');
@@ -497,7 +506,7 @@ export function createExperimentOwner(hubRoot: string, ports: ExperimentOwnerPor
 		createConflict: (live, commit) => writeInTurn(() => receive(live, commit, { kind: 'conflict' })),
 		take: (live, name, owner = 'files') => writeInTurn(async () =>
 			await access(live, name, owner) ?? { message: '실험을 이어받을 수 없습니다.' }),
-		byName: lookup,
+		byName: (live, name) => writeInTurn(() => access(live, name)),
 		byBranch: lookup,
 		list: (target) => writeInTurn(async () => {
 			const live = await bindCheckout(target);

@@ -7,6 +7,8 @@ description: Use when creating, editing, troubleshooting, presenting or exportin
 
 Edit `decks/<id>/deck.json` in the content checkout. The hub reads this file. Its deck list and presentation views have no save action. Use the scene authoring skill for renderer code, prop declarations or theme CSS.
 
+To study the colors, typography or layout of another presentation, use `ref:deck` in the `presentation-hub-collecting-references` skill. Compare the measurements with the corresponding page images.
+
 ## Choose a checkout
 
 Leave live `main` untouched. On the hub device, run `hub try <name>` and edit files in the folder it returns. The hub manages links, staging, commits and branch changes. It saves after five seconds of inactivity by default. Use `hub save` before reading the last saved scene declarations and theme status with `hub scenes` and `hub themes`. Check `hub status` for unsaved changes, build errors and conflicts.

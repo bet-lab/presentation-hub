@@ -1,0 +1,28 @@
+{
+	"v": 1,
+	"rights": {
+		"note": "발표 허브에서 직접 만든 공개 자료"
+	},
+	"id": "taste-rule-30",
+	"kind": "taste",
+	"title": "규칙 30의 비대칭무늬",
+	"from": "site-cellular-patterns",
+	"collected": {
+		"at": "2026-12-22T00:00:00Z",
+		"how": "같은 시작, 다른 규칙에서 규칙 30의 읽기 순서를 옮김"
+	},
+	"tags": [
+		"읽기 순서",
+		"세포 자동자"
+	],
+	"media": [
+		"media:9a04f0d0027a98b9717c5a27a61fdf16320f3ee550c3dbeb093bc268de8a73dc"
+	],
+	"detail": {
+		"folder": "library/taste/rule-30",
+		"pieces": [
+			"neighborhood",
+			"generations"
+		]
+	}
+}

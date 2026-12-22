@@ -1,5 +1,6 @@
 /** 폴더와 시험용 메모리에 똑같은 네 연산과 전송을 적용한다. */
 import { createHash } from 'node:crypto';
+import { PDFDocument } from 'pdf-lib';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { openFolderMediaStore } from '../../src/slices/media/store-folder.server.ts';
 import { createMemoryMediaStore } from '../../src/slices/media/store-memory.server.ts';
@@ -86,12 +87,30 @@ describe.each(['폴더', '메모리'])('매체 저장소 계약 · %s', (name) =
 	});
 
 	it('참고용 PDF와 JSON은 발표 형식과 별개로 저장하고 검증한다', async () => {
+		const pdf = await PDFDocument.create();
+		pdf.addPage([1280, 720]);
+		const json = JSON.stringify({ v: 1, pages: [{
+			page: 1, width: 1280, height: 720, aspectRatio: 16 / 9, background: null,
+			texts: [], fills: [], lines: [], images: []
+		}] });
+		for (const [bytes, type] of [
+			[Buffer.from(await pdf.save()), 'application/pdf'], [Buffer.from(json), 'application/json']
+		] as const) {
+			const object = meta(bytes, type);
+			await store.put(object, pieces(bytes));
+			await verifyMedia([object], store);
+			expect(await read(store, object)).toEqual(bytes);
+		}
+	});
+
+	it('해시와 크기가 맞아도 PDF 머리글 한 줄과 추출 결과가 아닌 JSON은 등록하지 않는다', async () => {
 		for (const [data, type] of [['%PDF-1.7\n', 'application/pdf'], ['{"text":"자료"}', 'application/json']]) {
 			const bytes = Buffer.from(data);
 			const object = meta(bytes, type);
-			await store.put(object, pieces(bytes));
-			expect(await read(store, object)).toEqual(bytes);
+			await expect(store.put(object, pieces(bytes))).rejects.toThrow(object.sha256);
+			expect(await store.has(object.sha256)).toBe(false);
 		}
+		expect(await store.list()).toEqual([]);
 	});
 
 	it('묶음을 올리고 일부만 받은 뒤 재개한다. 빠진 목록에 기대지 않고 이미 받은 것은 다시 받지 않는다', async () => {

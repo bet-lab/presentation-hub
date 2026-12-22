@@ -2,11 +2,10 @@
 <script lang="ts">
 	import { goto } from '$app/navigation';
 	import { resolve } from '$app/paths';
-	import { DeckList } from '../../../../slices/deck-catalog/index.ts';
-	import { createViewState } from '../../../../slices/hub-shell/index.ts';
-	import type { PageProps } from './$types';
+	import { LiveDeckList } from '../../../../slices/deck-catalog/index.ts';
+	import { createViewState, currentGeneration } from '../../../../slices/hub-shell/index.ts';
 
-	let { data }: PageProps = $props();
+	const summary = currentGeneration();
 
 	const view = createViewState((search, options) => goto(resolve(`/(hub)/(live)/decks${search}`), options));
 </script>
@@ -15,11 +14,11 @@
 	<title>덱 · 발표 허브</title>
 </svelte:head>
 
-<DeckList
+<LiveDeckList
+	{summary}
 	listUrl={resolve('/decks.json')}
 	eventsUrl={resolve('/events')}
 	presentUrl={(id) => resolve('/decks/[id]/present', { id })}
 	firstThumbnail={(id) => resolve('/decks/[id]/thumbnails/[stop]', { stop: '0', id })}
 	{view}
-	generation={data.generation.id}
 />

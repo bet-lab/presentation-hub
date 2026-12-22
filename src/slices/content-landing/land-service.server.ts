@@ -58,7 +58,9 @@ function result(report: LandReport, managed: boolean): Response {
 			? '실험에서 hub catchup으로 충돌을 푼 뒤 다시 반영하세요.'
 			: '직접 만든 작업 사본에서 main과의 충돌을 푼 뒤 다시 반영하세요.');
 		case 'unrelated': return reject(409, problem, '실험과 라이브의 공통 커밋이 없습니다.');
-		case 'validation': return reject(422, problem, '실험을 합친 내용이 검사를 통과하지 못했습니다.');
+		case 'validation': return reject(422, problem, [
+			'실험을 합친 내용이 검사를 통과하지 못했습니다.', ...(report.issues ?? [])
+		].join('\n'));
 		case 'prepare': return reject(409, problem, '검사한 세대를 게시할 준비를 마치지 못했습니다.');
 		case 'apply': return reject(409, problem, '라이브에 적용하지 못했습니다. 현재 커밋을 확인하세요.');
 		case 'external': return reject(409, problem, head === report.commit

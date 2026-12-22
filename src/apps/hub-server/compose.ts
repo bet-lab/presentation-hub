@@ -3,6 +3,7 @@
 // 열고, 세대 풀(stage-build 의 GenerationPool)이 작업 공간마다 감시 빌드를 돌린다. 문이 돌려준 이름과 경로로 풀의 세대를 잇는다.
 // 목록이 자동으로 청한 그림은 기존 감시만 쓴다. 감시가 멈췄으면 문이나 풀의 current 가 503 을 던진다.
 import { openBakeDeck, openDeckWithMedia } from '../open-deck.server.ts';
+import { libraryApi } from './library-api.server.ts';
 import { syncPorts } from './sync-media.server.ts';
 import { runAuthoring } from './authoring.server.ts';
 import { validateWriteCandidate, withValidatedWriteCandidate } from './validate-write.server.ts';
@@ -17,7 +18,7 @@ import { previewDeck } from '../../slices/scene-catalog/index.server.ts';
 import { expandDeck } from '../../slices/timeline/index.ts';
 import { checkPreview, deckSourcePaths, listDecks, openDeck, segmentMediaUses, type DeckListJson } from '../../slices/deck-catalog/index.server.ts';
 import {
-	bakeCandidates, cleanupDeviceMedia, mediaSourcePaths, mediaTransferPlan, objectHomes, openMediaShelf, verifyExperimentMedia,
+	bakeCandidates, cleanupDeviceMedia, mediaSourcePaths, mediaTransferPlan, objectHomes, openMediaShelf, verifyExperimentMedia, verifyReferenceMedia,
 	type MediaShelf
 } from '../../slices/media/index.server.ts';
 import {
@@ -242,6 +243,14 @@ export function compose(env: NodeJS.ProcessEnv, building = false): HubApp {
 		firstBuild: (): Promise<void> => live.read(async (active) => { await active.generations.current(); }),
 		validate: (commit) => validateWriteCandidate(candidate(commit)),
 		sync: syncPorts(env, { contentRoot, hubRoot }),
+		verifyReferenceMedia: (root, plan) => verifyReferenceMedia(root, plan, readCheckout),
+		library: {
+			...libraryApi,
+			eventRevision: notifier.revision,
+			workspaceEventRevision: pool.eventRevision,
+			changed: () => notifier.publish({ event: 'library', data: {} }),
+			workspaceChanged: (name) => pool.publish(name, { event: 'library', data: {} })
+		},
 		cleanup: {
 			...cleanupSettings(env), cacheDir, cachePath: baking.cachePath, dataDir: baking.dataDir,
 			mediaFolder: env.HUB_MEDIA_STORE, plan: mediaTransferPlan, cleanupDeviceMedia, cleanupGenerations,
@@ -260,7 +269,7 @@ export function compose(env: NodeJS.ProcessEnv, building = false): HubApp {
 			}
 		},
 		landing: {
-			withCandidate: (commit, use) => withValidatedWriteCandidate(candidate(commit), use),
+			withCandidate: (commit, use, reportLibrary) => withValidatedWriteCandidate({ ...candidate(commit), reportLibrary }, use),
 			publish: (checked, apply): Promise<boolean | 'external'> => live.read((active) => active.publishValidated(checked.generation, apply))
 		}
 	}, { ...options, building });

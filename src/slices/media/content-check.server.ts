@@ -1,0 +1,157 @@
+/** 반영과 작업 사본의 검사에서는 재생할 한 판을 고르지 않고 관계에 적힌 모든 매체를 확인한다. */
+import { lstat, readFile, readdir } from 'node:fs/promises';
+import { join, relative } from 'node:path';
+import type { MediaCheckJson } from './check.server.ts';
+import { readRelationName } from './derived.wire.ts';
+import { InvalidDerived } from './derived.values.ts';
+import { isDocument } from './document.server.ts';
+import { derivedDir, metaFile, objectFile, objectHomes } from './homes.server.ts';
+import { mediaUseIssue } from './item-media.server.ts';
+import type { DeckMediaJson, LibraryMediaUse, ReadCheckout } from './ports.ts';
+import { openMediaShelf } from './serve.server.ts';
+import { storeHash } from './store.server.ts';
+import { mediaTransferPlan, type MediaFileJson } from './transfer-plan.server.ts';
+
+/** 원문 대신 해당 파일과 잘못된 칸을 가리킨다. */
+type Issue = { file: string; path: string; rule: string; message: string };
+type Use = { at: Pick<Issue, 'file' | 'path'> } & ({ kind: 'deck'; deck: string; segment: string | null } | { kind: 'item' });
+/** 검증된 항목에서만 매체를 읽고 라이브러리 오류는 원래 경로 그대로 보낸다. */
+type Library = { ok: true; mediaUses: readonly LibraryMediaUse[]; value: { items: readonly { id: string; media: readonly string[] }[] } }
+	| { ok: false; issues: Issue[] };
+
+const absent = (error: unknown) => error instanceof Error && 'code' in error && error.code === 'ENOENT';
+
+/** 바이트를 읽기 전에 일반 파일과 Git에서 받을 수 있는 모드를 확인한다. */
+async function metadataFile(root: string, file: string): Promise<MediaFileJson> {
+	const info = await lstat(file);
+	if (!info.isFile() || (info.mode & 0o111) !== 0) throw new Error('매체 파일 모드를 확인한다');
+	return { path: relative(root, file), bytes: await readFile(file), mode: '100644' };
+}
+
+/** 원본 하나와 관계가 가리키는 메타 전부를 묶는다. 관계 폴더가 없는 구판 원본도 읽는다. */
+async function relatedFiles(contentRoot: string, sha: string) {
+	const original = storeHash(sha);
+	const folder = derivedDir(contentRoot, original);
+	const roles = new Map<string, string>();
+	const missingMeta: string[] = [];
+	const files: MediaFileJson[] = [];
+	const entries = await readdir(folder, { withFileTypes: true }).catch((error: unknown) => {
+		if (absent(error)) return [];
+		throw error;
+	});
+	for (const entry of entries) {
+		const relation = readRelationName(entry.name);
+		if (!entry.isFile() || relation instanceof InvalidDerived) throw new Error('매체 관계 파일을 확인한다');
+		files.push(await metadataFile(contentRoot, join(folder, entry.name)));
+		if (relation.hash.hex !== sha) roles.set(relation.hash.hex, relation.role.text);
+	}
+	for (const hash of [sha, ...roles.keys()]) {
+		try {
+			files.push(await metadataFile(contentRoot, metaFile(contentRoot, storeHash(hash))));
+		} catch (error) {
+			if (!absent(error)) throw error;
+			missingMeta.push(hash);
+		}
+	}
+	return { files, roles, missingMeta };
+}
+
+/** 형식·해시 검증 실패만으로 파일이 없다고 할 수 없다. 실패한 경우에만 실제 저장 위치를 확인한다. */
+async function hasFile(homes: string[], hash: string) {
+	for (const home of homes) {
+		try {
+			await lstat(objectFile(home, storeHash(hash)));
+			return true;
+		} catch (error) {
+			if (!absent(error)) throw error;
+		}
+	}
+	return false;
+}
+
+/** 덱과 참고 항목이 공유한 원본은 한 번만 검사하고 진단은 각각의 사용처로 돌려준다. */
+export async function checkContentMedia(
+	roots: { contentRoot: string; hubRoot: string }, decks: DeckMediaJson, library: Library, ports: { readCheckout: ReadCheckout }
+) {
+	const issues: Issue[] = library.ok ? [] : [...library.issues];
+	const missing: MediaCheckJson['missing'] = [];
+	const derived: MediaCheckJson['derived'] = [];
+	const uses = new Map<string, Use[]>();
+	/** 매체를 한 번만 읽더라도 어느 파일에서 고칠지 잃지 않는다. */
+	function add(hash: string, use: Use) {
+		const locations = uses.get(hash) ?? [];
+		locations.push(use);
+		uses.set(hash, locations);
+	}
+	for (const deck of decks.decks) {
+		for (const { sha256, segment } of deck.media) add(sha256, {
+			kind: 'deck', deck: deck.id, segment, at: { file: `decks/${deck.id}/deck.json`, path: segment ?? '' }
+		});
+	}
+	const items = library.ok ? library.value.items : [];
+	for (const { id, media } of items) {
+		media.forEach((ref, i) => add(ref.slice('media:'.length), {
+			kind: 'item', at: { file: `library/items/${id}.json`, path: `/media/${i}` }
+		}));
+	}
+	const shelf = openMediaShelf(roots, ports);
+	const verified = new Map<string, string>();
+	let homes: string[] | undefined;
+	for (const [sha, locations] of uses) {
+		/** 누락된 덱 매체는 기존 명령의 덱·구간·역할 진단을 쓴다. 항목은 JSON 포인터를 유지한다. */
+		async function report(hash: string, role: string | undefined, meta: boolean) {
+			homes ??= await objectHomes(roots, ports.readCheckout);
+			const bytes = await hasFile(homes, hash);
+			const rule = role ? (bytes && !meta ? 'media-derived-meta-missing' : 'media-derived-missing')
+				: (bytes && !meta ? 'media-meta-missing' : 'media-missing');
+			const what = role ? `media:${sha}의 파생본(${role})` : '원본';
+			const why = !bytes ? '바이트가 이 기기에 없다' : !meta ? '메타 파일이 없다' : '바이트·크기·형식을 확인한다';
+			for (const use of locations) {
+				if (use.kind === 'deck' && (!bytes || !meta)) {
+					const entry = { deck: use.deck, segment: use.segment, sha256: sha, bytes, meta };
+					if (role) derived.push({ ...entry, role, derived: hash });
+					else missing.push(entry);
+				} else issues.push({ ...use.at, rule, message: `${what} media:${hash}의 ${why}` });
+			}
+		}
+		try {
+			// 전송과 같은 메타·관계 규칙을 먼저 적용한다. 역할이 같아도 이전 판을 빼지 않는다.
+			const { files, roles, missingMeta } = await relatedFiles(roots.contentRoot, sha);
+			if (missingMeta.length) {
+				for (const hash of missingMeta) await report(hash, roles.get(hash), false);
+				continue;
+			}
+			const plan = mediaTransferPlan(files, [sha]);
+			for (const object of plan) {
+				if (!await shelf.verified(object.sha256, object)) {
+					await report(object.sha256, roles.get(object.sha256), true);
+					continue;
+				}
+				if (object.sha256 === sha) verified.set(sha, object.type);
+				if (isDocument(object.type)) {
+					const message = `덱에서는 그림·영상만 쓸 수 있다. media:${object.sha256}`;
+					for (const { kind, at } of locations) {
+						if (kind === 'deck') issues.push({ ...at, rule: 'media-format', message });
+					}
+				}
+			}
+		} catch {
+			for (const { at } of locations) issues.push({
+				...at, rule: 'media-metadata-invalid', message: `media:${sha}의 메타와 파생본 관계를 확인한다`
+			});
+		}
+	}
+	// 누락·훼손은 위에서 /media 위치에 보고했다. 용도는 바이트까지 확인한 원본과만 대조한다.
+	if (library.ok) {
+		for (const use of library.mediaUses) {
+			const type = verified.get(use.sha256);
+			if (type === undefined) continue;
+			const issue = mediaUseIssue(use, type);
+			if (issue) issues.push(issue);
+		}
+	}
+	return {
+		issues, items: items.length, media: uses.size, decks: decks.decks.length,
+		unreadable: decks.unreadable, missing, derived
+	};
+}

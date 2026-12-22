@@ -17,15 +17,16 @@ describe('고정한 커밋의 매체 전송 목록', () => {
 	it('따로 등록한 원본과 가리킨 원본을 구분한다. 여러 판, 같은 판의 두 해시, 두 원본이 공유한 포스터를 놓치지 않는다', () => {
 		const files = [
 			posterLink, video, meta('c', 'video/quicktime'), link('c', 'poster.v1', 'b'), poster,
-			meta('d', 'video/mp4'), meta('e', 'video/mp4'), meta('f', 'video/mp4'),
+			meta('d', 'video/mp4'), meta('e', 'video/mp4'), meta('f', 'video/mp4', 2 ** 33),
 			link('a', 'play.v2', 'f'), link('a', 'play.v1', 'd'), link('a', 'play.v2', 'e'),
-			meta('1', 'application/pdf', 2 ** 33), meta('2', 'application/json'),
+			meta('1', 'application/pdf'), meta('2', 'application/json'),
 			meta('3', 'image/png'), meta('4', 'image/webp'), meta('5', 'image/avif'),
 			link('3', 'webp.v1', '4'), link('3', 'avif.v1', '5')
 		];
 		const all = mediaTransferPlan(files);
 		expect(all).toHaveLength(11);
-		expect(all[0]).toEqual({ sha256: hash('1'), type: 'application/pdf', size: 2 ** 33 });
+		expect(all.at(-1)).toEqual({ sha256: hash('f'), type: 'video/mp4', size: 2 ** 33 });
+		expect(all[0]).toEqual({ sha256: hash('1'), type: 'application/pdf', size: 10 });
 		expect(mediaTransferPlan(files, [])).toEqual([]);
 		expect(mediaTransferPlan(files, [hash('3')]).map((v) => v.sha256)).toEqual(['3', '4', '5'].map(hash));
 		expect(mediaTransferPlan(files, [hash('c'), hash('a'), hash('c')]).map((v) => v.sha256)).toEqual(
@@ -33,6 +34,19 @@ describe('고정한 커밋의 매체 전송 목록', () => {
 		);
 		expect(mediaTransferPlan(files, [hash('c')]).map((v) => v.sha256)).toEqual(['b', 'c'].map(hash));
 		expect(() => mediaTransferPlan(files, [hash('0')])).toThrow(hash('0'));
+	});
+
+	it('문서 메타에서 상한을 넘은 크기, 출처와 파생본 역할을 허용하지 않는다', () => {
+		for (const mime of ['application/pdf', 'application/json']) {
+			const doc = meta('1', mime, 64 * 1024 * 1024);
+			expect(mediaTransferPlan([doc])).toEqual([{ sha256: hash('1'), size: 64 * 1024 * 1024, type: mime }]);
+			const source = file(doc.path, JSON.stringify({ sha256: hash('1'), size: 10, type: mime, source: 'name' }));
+			for (const files of [
+				[meta('1', mime, 64 * 1024 * 1024 + 1)], [source],
+				[doc, meta('2', 'image/webp'), link('1', 'webp.v1', '2')],
+				[doc, video, link('a', 'play.v1', '1')]
+			]) expect(() => mediaTransferPlan(files)).toThrow();
+		}
 	});
 
 	it('예제의 출처는 받을 수 있다. 이름과 시각, 중복 키, 크기 오류, 잘못된 문자와 경로는 거절한다', () => {

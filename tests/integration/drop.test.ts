@@ -165,7 +165,7 @@ it('수동 브랜치와 라이브를 거절하고 다른 실험·본문·쓰기 
 it('미완 매체·따라잡기·쓰기와 인덱스, 읽을 수 없는 링크를 보호한다', async () => {
 	const { tree, events, inspect, drop } = await setup();
 	const { token } = await inspect();
-	for (const path of ['hub-media-add.json', 'hub-catchup.json', 'hub-write.json', 'index.lock', 'MERGE_HEAD']) {
+	for (const path of ['hub-media-add.json', 'hub-collect.json', 'hub-catchup.json', 'hub-write.json', 'index.lock', 'MERGE_HEAD']) {
 		const file = join(tree.gitDir, path);
 		await writeFile(file, '미완');
 		await expect(drop(token)).rejects.toThrow();

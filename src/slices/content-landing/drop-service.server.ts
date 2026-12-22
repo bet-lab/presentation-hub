@@ -1,6 +1,7 @@
 /** 보관과 복원도 다른 실험 명령과 같은 쓰기 차례에서만 실행한다. */
 import { gitText } from '../../platform/git.server.ts';
-import { bindCheckout, readHead } from './checkout.server.ts';
+import { bindCheckout, checkAnchor, readHead } from './checkout.server.ts';
+import { readTransferFiles } from './committed-files.server.ts';
 import { commandRepositoryId } from './command-checkout.server.ts';
 import {
 	DROP_REQUEST_BYTES, DROP_RESPONSE_BYTES, dropRef, readDropCommand, readDropCommandResponse,
@@ -10,12 +11,13 @@ import {
 	dropExperiment, dropPending, inspectDrop, nestedFolder, pendingReason, protectedDropRefs, readDropArchive, restoreDrop,
 	type DropArchive
 } from './drop.server.ts';
-import { mediaPending } from './experiment-media.server.ts';
+import { mediaPending, unfinished } from './experiment-media-files.server.ts';
 import { originOf } from './experiment-origin.server.ts';
 import { dropRegistration, experimentRefusal } from './experiment-owner.server.ts';
 import { localCommand } from './experiment-request.server.ts';
 import type { createExperimentService } from './experiment-service.server.ts';
 import { advances } from './objects.server.ts';
+import type { LibraryPorts } from './ports.ts';
 import { deleteShared, listShared, type SyncTarget } from './sync-flow.server.ts';
 import type { WriterCheckout } from './writer-guard.server.ts';
 import { responseHeaders } from './write-request.server.ts';
@@ -73,8 +75,26 @@ async function unresolved(live: WriterCheckout, name: string) {
 	return origin.commit.text !== head.text && !await advances(site, origin.commit, head);
 }
 
+/**
+ * 되살리기를 막는 것은 이 기기에서 되돌릴 수 있는 매체의 누락과 훼손뿐이다. 보관본은 고칠 수 없으므로,
+ * 끝내지 않은 참고 파일이나 등록하지 않은 매체는 되살린 사본의 검사가 알리게 한다.
+ */
+async function mediaReady(live: WriterCheckout, commit: string, ports?: LibraryPorts) {
+	const site = await bindCheckout(live);
+	const files = await readTransferFiles(site, commit, 'library');
+	if (!files.library.length) return true;
+	if (!ports) return false;
+	const result = ports.read(files.library);
+	const hashes = result.ok ? result.value.hashes : [];
+	if (hashes.length) await ports.verifyRegistered(site.root, site.commonDir, files.media, hashes);
+	checkAnchor(site);
+	return true;
+}
+
 /** 기기와 소유권은 미리보기와 실제 요청에서 각각 대조한다. 공유 삭제는 보관 성공 후의 별도 결과다. */
-export async function dropInTurn(target: SyncTarget, command: DropCommandJson, experiments: Experiments) {
+export async function dropInTurn(
+	target: SyncTarget, command: DropCommandJson, experiments: Experiments, library?: LibraryPorts
+) {
 	const { live } = target;
 	const stopped = (name: string) => pendingReason(live, name).catch(() => null);
 	if (command.action === 'archives') return archives(live);
@@ -84,6 +104,10 @@ export async function dropInTurn(target: SyncTarget, command: DropCommandJson, e
 			const archive = await readDropArchive(live, ref, commit);
 			if (protectedDropRefs(live).has(ref) || dropPending(live, archive.name)) {
 				return reject('pending', await stopped(archive.name) ?? moving);
+			}
+			// 실패해도 보관 ref는 남기고 새 브랜치나 작업 사본을 만들지 않는다.
+			if (!await mediaReady(live, archive.commit, library).catch(() => false)) {
+				return reject('library', '보관한 실험이 쓰는 기기 매체가 없거나 손상됐습니다. 매체를 되돌린 뒤 같은 명령을 다시 실행하세요.', 422);
 			}
 			const tree = await restoreDrop(live, ref, commit, experiments);
 			return reply({ state: 'restored', name: tree.name, commit });
@@ -111,7 +135,7 @@ export async function dropInTurn(target: SyncTarget, command: DropCommandJson, e
 		return reject('checkout',
 			`hub try ${name}으로 받은 작업 사본에서 hub status로 커밋을 확인한 뒤 다시 실행하세요.`);
 	}
-	if (mediaPending(tree)) return reject('media', '매체 추가가 끝나지 않았습니다. 작업 사본에서 같은 파일로 hub media add를 다시 실행하세요.');
+	if (mediaPending(tree)) return reject('media', unfinished(tree));
 	const report = await experiments.recover(tree);
 	if (report?.active || report?.problem || await unresolved(live, name)) {
 		return reject('conflict', '풀지 않은 충돌이 있습니다. 작업 사본에서 hub status로 확인하세요. ' +

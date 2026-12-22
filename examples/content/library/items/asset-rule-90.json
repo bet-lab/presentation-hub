@@ -1,0 +1,25 @@
+{
+	"v": 1,
+	"rights": {
+		"note": "발표 허브에서 직접 만든 공개 자료"
+	},
+	"id": "asset-rule-90",
+	"kind": "asset",
+	"title": "규칙 90의 반복무늬",
+	"from": "deck-cellular-automata",
+	"collected": {
+		"at": "2026-12-22T00:00:00Z",
+		"how": "발표 3쪽이 사용하는 규칙 90 원본 그림"
+	},
+	"tags": [
+		"이미지",
+		"세포 자동자"
+	],
+	"media": [
+		"media:fffa7f97b54be645c45ec17f6dc9815413e777d6950e68372ca0dfcf6de50946"
+	],
+	"detail": {
+		"kind": "image",
+		"value": "media:fffa7f97b54be645c45ec17f6dc9815413e777d6950e68372ca0dfcf6de50946"
+	}
+}

@@ -5,6 +5,7 @@ import { open } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import { gitText } from '../../platform/git.server.ts';
 import { writeInTurn } from '../../platform/write-queue.server.ts';
+import { readDocumentFile } from './document.server.ts';
 import { deviceMediaDir, objectFile, objectsDir, tmpDir } from './homes.server.ts';
 import { ABANDONED_MS, isTemporary, sweepTemporaries } from './leftover.server.ts';
 import { FORMAT_HEAD_BYTES, readFormat } from './media-format.wire.ts';
@@ -48,7 +49,9 @@ async function managed(candidate: Candidate): Promise<boolean> {
 			const { bytesRead } = await file.read(chunk);
 			if (!bytesRead || size + bytesRead > Number(candidate.stat.size)) throw changed();
 			if (!size && !(readFormat(chunk.subarray(0, Math.min(bytesRead, FORMAT_HEAD_BYTES))) instanceof MediaType)) {
-				return false;
+				const document = await readDocumentFile(file, storeHash(candidate.sha256));
+				same(candidate.stat, await file.stat({ bigint: true }));
+				return document !== null;
 			}
 			hash.update(chunk.subarray(0, bytesRead));
 			size += bytesRead;

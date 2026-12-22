@@ -81,8 +81,10 @@ export const TOGGLE_SIDEBAR = new Shortcut('사이드바 접기·펴기', new Sh
 /** 허브 틀의 단축키. 어느 페이지에서나 듣는다 */
 export const SHELL_SHORTCUTS: readonly Shortcut[] = [OPEN_PALETTE, OPEN_SHORTCUT_TABLE, TOGGLE_SIDEBAR];
 
+export const FIND_REFERENCE = new Shortcut('참고 검색', new CharacterChord(KeyCharacter.of('/')));
+
 /** 페이지가 따로 가진 단축키 */
-const PAGE_SHORTCUTS: Record<PageId['name'], readonly Shortcut[]> = { decks: [], scenes: [] };
+const PAGE_SHORTCUTS: Record<PageId['name'], readonly Shortcut[]> = { decks: [], scenes: [], library: [FIND_REFERENCE] };
 
 /** 그 페이지에서 듣는 단축키 전부. 페이지가 목록에 없으면 틀의 단축키뿐이다 */
 export const shortcutsOf = (page: HubPage | null): readonly Shortcut[] =>

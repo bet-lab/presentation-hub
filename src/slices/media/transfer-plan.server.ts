@@ -1,5 +1,8 @@
 import { DerivedRole, InvalidDerived } from './derived.values.ts';
 import { imageType, readRelationName, RELATION_TEXT } from './derived.wire.ts';
+import { isDocument } from './document.server.ts';
+import { verifyMediaUses } from './item-media.server.ts';
+import type { LibraryMediaUse } from './ports.ts';
 import { MediaType } from './media-hash.values.ts';
 import { storeHash, storeObject, type MediaObjectJson } from './store.server.ts';
 
@@ -10,6 +13,7 @@ const decoder = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true });
 const metaPath = /^media\/meta\/([0-9a-f]{2})\/([0-9a-f]{64})\.json$/;
 const relationPath = /^media\/derived\/([0-9a-f]{64})\/([^/]+)$/;
 
+/** 정본에 없는 칸과 중복 키를 거절한다. 출처는 기존 그림·영상 예제만 허용한다. */
 function metadata(text: string, hash: string): MediaObjectJson {
 	const value: unknown = JSON.parse(text);
 	if (!value || typeof value !== 'object' || Array.isArray(value)) throw new Error('매체 메타를 읽을 수 없습니다.');
@@ -20,7 +24,7 @@ function metadata(text: string, hash: string): MediaObjectJson {
 		!('sha256' in value) || value.sha256 !== hash ||
 		!('size' in value) || typeof value.size !== 'number' ||
 		!('type' in value) || typeof value.type !== 'string' ||
-		('source' in value && (typeof value.source !== 'string' || !value.source.trim()))) {
+		('source' in value && (isDocument(value.type) || typeof value.source !== 'string' || !value.source.trim()))) {
 		throw new Error(`매체 메타가 올바르지 않습니다. ${hash}`);
 	}
 	return storeObject({ sha256: hash, size: value.size, type: value.type });
@@ -74,4 +78,29 @@ export function mediaTransferPlan(files: readonly MediaFileJson[], originals?: r
 		if (roots.has(source)) needed.add(target);
 	}
 	return [...needed].sort().map(requireObject);
+}
+
+/** 보관본을 되살릴 때 쓴다. 메타가 없거나 어긋난 매체는 기기에서 되돌릴 수 없고, 되살린 사본의 검사가 자리와 까닭을 알린다. */
+export function registeredObjects(files: readonly MediaFileJson[], hashes: readonly string[]): MediaObjectJson[] {
+	try {
+		return mediaTransferPlan(files, hashes);
+	} catch {
+		return [];
+	}
+}
+
+/** 공유·동기화에서는 미사용 메타도 전송한다. 원본이 메타 목록에서 통째로 빠진 경우도 전송 전에 잡는다. */
+export function contentTransferPlan(
+	files: readonly MediaFileJson[],
+	library: { ok: true; mediaUses: readonly LibraryMediaUse[]; value: { hashes: readonly string[] } } | { ok: false },
+	deckHashes: readonly string[]
+): MediaObjectJson[] {
+	if (!library.ok) throw new Error('라이브러리의 참조를 확인하세요.');
+	const all = mediaTransferPlan(files);
+	const registered = new Set(all.map(({ sha256 }) => sha256));
+	for (const hash of [...deckHashes, ...library.value.hashes]) {
+		if (!registered.has(hash)) throw new Error(`참조한 매체의 메타가 없습니다. ${hash}`);
+	}
+	verifyMediaUses(library.mediaUses, all);
+	return all;
 }

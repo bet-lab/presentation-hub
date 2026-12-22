@@ -14,14 +14,30 @@ import { publishFile, regularFile } from './worktree.server.ts';
 type Admin = { gitDir: string };
 const journal = (tree: Admin) => join(tree.gitDir, 'hub-media-add.json');
 const changed = () => new Error('매체를 넣던 작업 사본이나 기록이 달라졌습니다.');
-export const MEDIA_UNFINISHED = '매체 추가가 끝나지 않았습니다. 같은 파일로 hub media add를 다시 실행하세요.';
+const MEDIA_UNFINISHED = '매체 추가가 끝나지 않았습니다. 같은 파일로 hub media add를 다시 실행하세요.';
+const COLLECTION_UNFINISHED = '참고 수집이 끝나지 않았습니다. 작업 사본에서 hub status로 이어 갈 명령을 확인하세요.';
 
 /** 깨진 기록과 링크도 감시 재개·인수 등을 가로막는다. */
 export function mediaPending(tree: Admin): boolean {
 	try {
-		return !!lstatSync(journal(tree), { throwIfNoEntry: false });
+		return !!lstatSync(journal(tree), { throwIfNoEntry: false }) || collectionPending(tree);
 	} catch {
 		return true;
+	}
+}
+
+export const collectionJournal = (tree: Admin) => join(tree.gitDir, 'hub-collect.json');
+
+export function collectionPending(tree: Admin): boolean {
+	return !!lstatSync(collectionJournal(tree), { throwIfNoEntry: false });
+}
+
+/** mediaPending인 사본에서 무엇을 마쳐야 하는지 알린다. */
+export function unfinished(tree: Admin): string {
+	try {
+		return collectionPending(tree) ? COLLECTION_UNFINISHED : MEDIA_UNFINISHED;
+	} catch {
+		return MEDIA_UNFINISHED;
 	}
 }
 
@@ -66,7 +82,7 @@ export async function setRecord(
 }
 
 /** 미리 대조할 때에는 폴더도 만들지 않는다. 링크나 중첩 저장소 너머로 나가지 않는다. */
-function destination(site: Checkout, path: string, create: boolean): string | null {
+export function destination(site: Checkout, path: string, create: boolean): string | null {
 	checkAnchor(site);
 	const parts = path.split('/');
 	const leaf = parts.pop();

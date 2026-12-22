@@ -25,8 +25,8 @@
 		form: ListForm;
 		/** 덱 수의 문장. 목록을 받기 전에는 null 이다 */
 		count: string | null;
-		onquery: (text: string) => void;
-		onform: (form: ListForm) => void;
+		onquery?: (text: string) => void;
+		onform?: (form: ListForm) => void;
 		/** 조작부 줄의 요소. 목록이 이 줄에 가린 높이를 잰다 */
 		element?: HTMLElement | null;
 	} = $props();
@@ -38,7 +38,7 @@
 
 	// 고르기 단추가 고른 칸을 다시 눌러 빈 값을 알리면 무시해, 고른 칸이 그대로 남는다
 	const pick = (name: string): void => {
-		if (name !== '') onform(ListForm.of(name));
+		if (name !== '') onform?.(ListForm.of(name));
 	};
 </script>
 
@@ -56,14 +56,15 @@
 			value={query.text}
 			placeholder="제목이나 id 로 거르기"
 			aria-label="덱 거르기"
-			oninput={(event) => onquery(event.currentTarget.value)}
+			disabled={!onquery}
+			oninput={(event) => onquery?.(event.currentTarget.value)}
 		/>
 	</InputGroup.Root>
 	<div class="flex shrink-0 items-center gap-3">
 		{#if count !== null}
 			<p class="text-2xs text-muted-foreground tabular-nums" data-testid="deck-count">{count}</p>
 		{/if}
-		<ToggleGroup.Root type="single" variant="outline" aria-label="목록의 꼴" bind:value={() => form.name, pick}>
+		<ToggleGroup.Root type="single" variant="outline" aria-label="목록의 꼴" disabled={!onform} bind:value={() => form.name, pick}>
 			{#each FORMS as item (item.form.name)}
 				<Tooltip.Root>
 					<Tooltip.Trigger>

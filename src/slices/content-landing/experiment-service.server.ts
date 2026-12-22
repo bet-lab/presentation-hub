@@ -9,7 +9,7 @@ import { bindCheckout, readHead } from './checkout.server.ts';
 import { commandRepositoryId } from './command-checkout.server.ts';
 import type { ExperimentCommandJson, ExperimentCommandResponseJson } from './command-experiment.wire.ts';
 import type { LandCommandJson } from './command.wire.ts';
-import { MEDIA_UNFINISHED as adding } from './experiment-media-files.server.ts';
+import { unfinished } from './experiment-media-files.server.ts';
 import { mediaPending, runExperimentMedia, type MediaCommand, type ExperimentMediaPorts } from './experiment-media.server.ts';
 import { listShared, openShared, type SharedRef, type SyncMedia } from './sync-flow.server.ts';
 import { createExperimentOwner, experimentRefusal, type ManagedExperiment } from './experiment-owner.server.ts';
@@ -43,13 +43,19 @@ const moved = '작업 사본의 커밋이 달라졌습니다. hub status로 다�
 const resolving = '따라잡기 중입니다. 충돌을 모두 확정하고 저장하거나 hub catchup --abort로 중단하세요.';
 const dropping = '실험을 버리던 중에 중단됐습니다. 이동 기록과 보관 상태를 먼저 확인하세요.';
 
-/** 소유 기록이나 훅을 확인하지 못해 시작 복구에서 빠진 경우도 빌드는 막는다. 여기서 인수·복구하지 않는다. */
-export async function guardWorkspaceBuild(name: string, root: string, pause: ExperimentPorts['builds']['pause']) {
-	const [gitDir, commonDir, branch, ...extra] = (await gitText(root, [
-		'rev-parse', '--path-format=absolute', '--absolute-git-dir', '--git-common-dir', '--abbrev-ref', 'HEAD'
+/** 쓰기 허가와 무관하게 등록된 작업 공간의 중단 표시만 읽는다. 훅 설치·인수·복구는 하지 않는다. */
+export async function inspectWorkspaceHold(name: string, root: string) {
+	const [top, gitDir, commonDir, branch, ...extra] = (await gitText(root, [
+		'rev-parse', '--path-format=absolute', '--show-toplevel', '--absolute-git-dir', '--git-common-dir', '--abbrev-ref', 'HEAD'
 	])).split('\n');
-	if (!commonDir || !branch || extra.length || dropPending({ root, gitDir, commonDir, branch }, name)) throw new Error(dropping);
-	if (mediaPending({ gitDir }) || catchupActive({ gitDir })) await pause(name);
+	if (top !== root || !gitDir || !commonDir || !branch || extra.length ||
+		dropPending({ root, gitDir, commonDir, branch }, name)) throw new Error(dropping);
+	return { gitDir, paused: mediaPending({ gitDir }) || catchupActive({ gitDir }) };
+}
+
+/** 소유 기록이나 훅을 확인하지 못해 시작 복구에서 빠진 경우도 빌드는 막는다. */
+export async function guardWorkspaceBuild(name: string, root: string, pause: ExperimentPorts['builds']['pause']) {
+	if ((await inspectWorkspaceHold(name, root)).paused) await pause(name);
 }
 
 /** 거절과 상태 조회가 같은 말로 까닭을 알린다. */
@@ -79,7 +85,7 @@ export function createExperimentService(
 		readCheckout: writer.readCheckout,
 		prepare: ports.prepare,
 		resolving: async (tree) => {
-			if (mediaPending(tree)) throw new Error(adding);
+			if (mediaPending(tree)) throw new Error(unfinished(tree));
 			if (!catchupActive(tree)) return false;
 			const report = await inspectCatchup(tree);
 			if (report.problem) throw new Error('따라잡기 기록을 확인할 수 없습니다.');
@@ -179,7 +185,19 @@ export function createExperimentService(
 	async function start(live: WriterCheckout) {
 		for (const tree of await owner.list(live)) {
 			try {
-				if (dropPending(live, tree.name) || mediaPending(tree) || !await recover(tree)) await track(tree);
+				if (dropPending(live, tree.name)) {
+					await pause(tree);
+					continue;
+				}
+				// 파일 사본은 작업자의 변경을 그대로 둔다. 허브가 파일을 쓰다가 끊긴 실험만 일반 복구한다.
+				if (tree.owner === 'hub' && !mediaPending(tree) && !catchupActive(tree)) {
+					const tx = await openWriteTransaction(tree);
+					if ((await tx.inspect()).problem === 'journal' && (await tx.recover()).problem !== null) {
+						await pause(tree);
+						continue;
+					}
+				}
+				if (mediaPending(tree) || !await recover(tree)) await track(tree);
 			} catch {
 				// 한 실험의 기록을 읽지 못해도 다른 실험의 자동 저장은 복원한다.
 				await pause(tree);
@@ -194,7 +212,7 @@ export function createExperimentService(
 		const tree = await owner.byBranch(live, command.branch);
 		if (!tree || 'message' in tree) return tree;
 		if (tree.owner !== 'files') return { message: filesOnly };
-		if (mediaPending(tree)) return { message: adding };
+		if (mediaPending(tree)) return { message: unfinished(tree) };
 		const { checkout } = command;
 		if (checkout && checkout.repository !== commandRepositoryId(tree.commonDir)) return { message: filesOnly };
 		const report = await recover(tree);
@@ -246,7 +264,7 @@ export function createExperimentService(
 			}
 		}
 		if (previous && !('message' in previous)) {
-			if (mediaPending(previous)) return reject('media', adding);
+			if (mediaPending(previous)) return reject('media', unfinished(previous));
 			const report = await recover(previous);
 			if (report?.problem) return catchupResult(report);
 		}
@@ -268,7 +286,7 @@ export function createExperimentService(
 		const tree = await owner.byName(live, branch);
 		if (!tree || 'message' in tree || tree.branch !== branch || tree.owner !== 'files') return reject('owner', filesOnly);
 		if (mediaPending(tree)) {
-			if (command.action !== 'status') return reject('media', adding);
+			if (command.action !== 'status') return reject('media', unfinished(tree));
 			if (await headOf(tree) !== checkout.commit) return reject('conflict', moved);
 			return status(tree, null, false);
 		}
@@ -327,7 +345,7 @@ export function createExperimentService(
 		return runExperimentMedia(live, command, {
 			byName: owner.byName, pause, track, verifyMediaAdd: ports.verifyMediaAdd,
 			recover: async (tree) => {
-				if (mediaPending(tree) && catchupActive(tree)) throw new Error(adding);
+				if (mediaPending(tree) && catchupActive(tree)) throw new Error(unfinished(tree));
 				return recover(tree);
 			}
 		});

@@ -15,7 +15,9 @@ import { openSyncHistory, unsafeHistory, type SyncHistory } from './sync-history
 import { createSyncSchedule, type SyncSchedule } from './sync-schedule.server.ts';
 import { createSyncStatus } from './sync-status.server.ts';
 import { transferBlocked, transferDisabled, transferInTurn, transferRequest, transferUnknown, type SyncOptions } from './transfer-service.server.ts';
-import type { WritePorts as BaseWritePorts } from './ports.ts';
+import { collectInTurn, collectRequest, type VerifyReferenceMedia } from './collect-service.server.ts';
+import { createLibraryService } from './library-service.server.ts';
+import type { LibraryPorts, WritePorts as BaseWritePorts } from './ports.ts';
 import { bindWriter, prepareWriter, recheckWriter, writerRefusal, type WriterCheckout } from './writer-guard.server.ts';
 import { openWriteTransaction, type WriteTransaction } from './transaction.server.ts';
 import type { WriteReport } from './write.wire.ts';
@@ -32,6 +34,8 @@ export type WritePorts<C extends { commit: string } = { commit: string }> = Base
 	landing?: LandingPorts<C>;
 	experiments?: ExperimentPorts;
 	sync?: SyncOptions;
+	library?: LibraryPorts;
+	verifyReferenceMedia?: VerifyReferenceMedia;
 	cleanup?: CleanupOptions;
 };
 type Options = { testResources: boolean; localOrigin?: string; building?: boolean };
@@ -295,6 +299,15 @@ export function createWriteService<C extends { commit: string }>(roots: Roots, p
 		}, transferDisabled, transferUnknown);
 	};
 
+	const collect = async (request: Request) => {
+		const command = await collectRequest(request, options.localOrigin);
+		if (command instanceof Response) return command;
+		const { library, verifyReferenceMedia } = ports;
+		if (!experiments || !library || !verifyReferenceMedia) return experimentDisabled();
+		return authorized((_, live) => collectInTurn(live, command, experiments, library, verifyReferenceMedia),
+			experimentDisabled, experimentUnknown);
+	};
+
 	const drop = async (request: Request) => {
 		const command = await dropRequest(request, options.localOrigin);
 		if (command instanceof Response) return command;
@@ -302,7 +315,7 @@ export function createWriteService<C extends { commit: string }>(roots: Roots, p
 		return authorized(async (tx, live) => {
 			if ((await tx.recover()).problem !== null) return dropBlocked();
 			if (!separateStorage(live, roots, ports.cleanup)) return storageBlocked();
-			return dropInTurn({ live, remote: ports.sync?.remote ?? null }, command, experiments);
+			return dropInTurn({ live, remote: ports.sync?.remote ?? null }, command, experiments, ports.library);
 		}, dropDisabled, dropUnknown);
 	};
 
@@ -368,6 +381,24 @@ export function createWriteService<C extends { commit: string }>(roots: Roots, p
 		});
 	};
 
+	const library = createLibraryService({
+		ports: ports.library, openingWriter, contentRoot: roots.contentRoot, localOrigin: options.localOrigin,
+		interrupted: landing.interrupted,
+		inspectWriter: async () => {
+			const opened = await openingWriter;
+			if (!opened) return { message: disabledMessage };
+			// 조회는 시작 때 받은 권한만 다시 확인한다. 훅과 표시를 설치하거나 복구하지 않는다.
+			try {
+				await recheckWriter(opened.site);
+				return opened.writer;
+			} catch {
+				return { message: disabledMessage };
+			}
+		},
+		byName: experiments?.byName, authorize: (apply) => authorized(apply, readOnly, uncertain),
+		validate, complete: (before, report, name) => name === undefined ? saved(before, report) : completed(report)
+	});
+
 	const close = async () => {
 		await ready;
 		await Promise.all([schedule.close(), experiments?.close(), cleanup?.close()]);
@@ -376,5 +407,5 @@ export function createWriteService<C extends { commit: string }>(roots: Roots, p
 		await ready;
 		return cleanup ? cleanup.runOnce() : 'skipped' as const;
 	};
-	return { ready, review, testResource, commandVersion, land, experiment, transfer, drop, sync, cleanupOnce, startPublication, close };
+	return { ready, review, library, testResource, commandVersion, land, experiment, transfer, collect, drop, sync, cleanupOnce, startPublication, close };
 }
