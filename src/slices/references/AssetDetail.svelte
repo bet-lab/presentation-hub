@@ -42,7 +42,7 @@
 			</div>
 			{#if !catalog.links}<p role="status">덱 목록을 불러오지 못했습니다.</p>
 			{:else if !options.length}<p>아직 덱이 없습니다. <Button variant="link" href={decks}>덱 목록</Button></p>
-			{:else if writable}<p class="text-muted-foreground">편집기에서 {asset.detail?.kind === 'video' ? '영상' : '그림'} 칸의 ‘애셋 선택’로 넣습니다.</p>{/if}
+			{:else if writable}<p class="text-muted-foreground">편집기에서 {asset.detail?.kind === 'video' ? '영상' : '그림'} 칸의 ‘애셋 선택’을 누르세요.</p>{/if}
 		</div>
 	{/if}
 	<div class="space-y-1 border-t border-border pt-3">
