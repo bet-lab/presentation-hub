@@ -103,6 +103,45 @@ test('플레이어 문서를 받지 못해도 목록 그림은 15초 뒤에 청�
 	await expect(items.first()).toBeEnabled();
 	await page.clock.fastForward(15_000);
 	await expect(items.locator('img')).toHaveCount(9);
+	await expect(items.locator('img[src]').first()).toBeAttached();
+});
+
+test('목록 그림 두 개가 느려도 다른 장면을 올리고 실패한 그림의 자리를 다음 요청에 내준다', async ({ page }) => {
+	const held: Route[] = [];
+	let hold = true;
+	await page.route('**/scenes/*/thumbnail*', (route) => {
+		if (hold) held.push(route);
+		else return route.continue();
+	});
+	await openScenes(page, '/scenes', FIRST);
+	const items = page.getByTestId('scene-item');
+	try {
+		await expect.poll(() => held.length).toBeGreaterThanOrEqual(2);
+		await sceneItem(page, 'chart').click();
+		await expect(page.getByTestId('scene-player')).toHaveAttribute('data-mounted', 'chart');
+		expect(held).toHaveLength(2);
+		const first = held.shift();
+		if (!first) throw new Error('먼저 도착한 그림 요청이 없다');
+		await first.abort();
+		await expect(items.locator('[data-picture="failed"]')).toHaveCount(1);
+		await expect.poll(() => held.length).toBe(2);
+	} finally {
+		hold = false;
+		await Promise.all(held.map((route) => route.continue()));
+	}
+	await expect(items.locator('[data-picture="drawn"]')).toHaveCount(8, { timeout: 45_000 });
+});
+
+test('화면 밖의 장면 그림은 목록을 스크롤해 보일 때 청한다', async ({ page }) => {
+	await page.setViewportSize({ width: 1280, height: 260 });
+	await page.route('**/scenes/*/thumbnail*', (route) => route.fulfill({ path: examplePng }));
+	await openScenes(page, '/scenes', FIRST);
+	const last = sceneItem(page, 'two-column');
+	await expect(sceneItem(page, FIRST).locator('[data-picture="drawn"]')).toHaveCount(1);
+	await expect(last).not.toBeInViewport();
+	await expect(last.locator('img[src]')).toHaveCount(0);
+	await last.scrollIntoViewIfNeeded();
+	await expect(last.locator('[data-picture="drawn"] img')).toBeInViewport();
 });
 
 test('장면 그림 하나가 실패해도 그 단추로 같은 무대에 장면을 올린다', async ({ page }) => {

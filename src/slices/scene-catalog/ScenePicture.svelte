@@ -1,8 +1,9 @@
 <!-- 그림을 받지 못해도 장면 이름과 선택 단추, 고른 장면의 무대는 그대로 둔다. -->
 <script lang="ts">
 	import CircleAlertIcon from '@lucide/svelte/icons/circle-alert';
+	import type { WatchPicture } from './scene-pictures.client.ts';
 
-	let { src, descriptionId }: { src: string | undefined; descriptionId: string } = $props();
+	let { src, descriptionId, watchPicture }: { src: string | undefined; descriptionId: string; watchPicture: WatchPicture } = $props();
 	let outcome = $state<'drawing' | 'drawn' | 'failed'>('drawing');
 </script>
 
@@ -13,8 +14,9 @@
 			<CircleAlertIcon class="size-4" aria-hidden="true" />
 		</span>
 	{:else if src}
+		{@const url = src}
 		<img
-			{src}
+			{@attach outcome === 'drawing' ? (image) => watchPicture(image, url) : undefined}
 			alt=""
 			loading="lazy"
 			fetchpriority="low"

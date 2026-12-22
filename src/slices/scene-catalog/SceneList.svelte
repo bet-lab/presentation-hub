@@ -16,6 +16,7 @@
 	import { clearFailure, showFailure } from '$hub-ui/parts/failure-toast.ts';
 	import BuildErrors from './BuildErrors.svelte';
 	import ScenePicture from './ScenePicture.svelte';
+	import { createPictureQueue } from './scene-pictures.client.ts';
 	import { EVENTS_ENDED, watchEventsEnd } from './events-end.client.ts';
 	import {
 		buildErrors,
@@ -64,6 +65,7 @@
 	let interactive = $state(false);
 	// 목록 그림이 연결을 모두 차지하면 첫 무대의 테마와 글꼴이 밀린다. 첫 응답 뒤에는 장면을 바꿔도 그림을 유지한다.
 	let picturesEnabled = $state(false);
+	const watchPicture = createPictureQueue();
 	let mounted = $state<string | null>(null);
 	let failure = $state<string | null>(null);
 
@@ -208,7 +210,7 @@
 							onclick={() => choose(scene.id)}
 						>
 							{#key src}
-								<ScenePicture src={picturesEnabled ? src : undefined} {descriptionId} />
+								<ScenePicture src={picturesEnabled ? src : undefined} {descriptionId} {watchPicture} />
 							{/key}
 							<span class="truncate" title={scene.id}>{scene.id}</span>
 						</button>
