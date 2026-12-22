@@ -247,6 +247,33 @@ test('격자에서 늦게 돌아온 이전 덱의 자리 목록이 나란히의 
 	}
 });
 
+for (const chosen of ['', SET]) {
+	test(`묶음 이름이 늦게 도착하면 ${chosen ? '고른 묶음을 유지한다' : '선택 칸의 폭을 그 이름에 맞춘다'}`, async ({ page }) => {
+		const held = Promise.withResolvers<void>();
+		await page.route((url) => url.pathname.startsWith('/api/') && url.pathname.endsWith('/library'), async (route) => {
+			await held.promise;
+			await route.continue();
+		});
+		await page.goto('/themes?set=' + chosen);
+		const option = group(page).locator('option').nth(1);
+		await expect(option).toHaveText(SET);
+		await expect(group(page)).toHaveValue(chosen);
+		held.resolve();
+		await expect(option).toHaveText('규칙을 한눈에 보여 주는 화면');
+		await expect(group(page)).toHaveValue(chosen);
+		// 처음부터 같은 이름으로 만든 칸이 기준이다. Chrome은 있던 option의 글자만 바뀌면 이전 폭을 그대로 둔다.
+		await expect.poll(() => group(page).evaluate((select) => {
+			const label = select.parentElement;
+			const fresh = label?.cloneNode(true);
+			if (!label || !(fresh instanceof HTMLElement)) throw new Error('묶음 선택 칸을 복사하지 못했습니다.');
+			label.after(fresh);
+			const expected = fresh.querySelector('select')?.getBoundingClientRect().width;
+			fresh.remove();
+			return expected === select.getBoundingClientRect().width;
+		})).toBe(true);
+	});
+}
+
 test('작업 공간의 빠른 테마·자리 변경과 새 세대 교체 중 확대 무대는 최대 하나다', async ({ page, library }) => {
 	test.setTimeout(120_000);
 	const draft = await library.repo.addWorktree('draft', 'draft');
