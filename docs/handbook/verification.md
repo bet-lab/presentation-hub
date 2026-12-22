@@ -221,6 +221,7 @@
 - **저장과 복구.** `tests/e2e/theme-write.spec.ts`는 독립된 Git에서 권한별로 쓰기 칸을 확인한다. 한 번 저장하면 해당 테마 파일 하나만 한 커밋에 남고, 은퇴 전후 기존 덱의 발표 화면은 같아야 한다. 412 뒤 초안·초점과 선택 범위, 재연결 뒤 다른 테마의 초안을 지킨다. 응답 유실과 204 뒤 재조회 실패로 커밋이 중복되지 않아야 한다. 전송 전 실패는 같은 판으로 다시 시도할 수 있어야 한다.
 - **판정이 충돌했을 때.** `theme-judgment-conflict.spec.ts`에서 두 창이 반대 판정을 저장한다. 사용자의 확인으로 판정을 먼저 바꿔도 고른 까닭은 초안에 남고 다음 저장에서 반영돼야 한다. 남이 바꾼 메모와 상태를 지키고 재경합·응답 유실 뒤에는 까닭의 글이 같아도 판정 방향을 확인한다.
 - **목록과 덱 변경.** `theme-live-selection.spec.ts`는 후보 추가·삭제 때 선택, 초점과 방문 기록을 확인한다. `theme-deck-refresh.spec.ts`는 404·422와 일시 오류를 구별하고 복원 뒤 같은 자리를 연다. `theme-workspace-decks.test.ts`와 `theme-workspace-decks.spec.ts`는 작업 공간에서 덱만 바꾸면 해당 공간에만 `decks`가 오고, 세대를 다시 짓지 않아도 열린 확대 장표와 쓰인 곳이 갱신되는지 확인한다.
+- **작업 공간의 덱 목록.** `workspace-revision.test.ts`는 첫 알림부터 새 판을 받고 같은 판의 중복 알림과 늦은 응답을 구별하는지 확인한다. `workspace-deck-revision.spec.ts`에서는 실제 작업 사본을 한 번 저장하면 이미 열린 탭과 첫 목록을 읽는 탭 모두 새 제목과 표지를 보여야 한다. 세대와 제목 링크의 초점은 유지한다. 새 탭의 첫 변경이 삭제여도 목록에서 덱이 사라져야 한다. `deck-readiness.spec.ts`는 라이브의 인사·재접속과 같은 판의 중복 요청을 검사한다.
 - **흡수 스킬.** `tests/integration/skills.test.ts`는 [테마 흡수 스킬](../../skills/absorbing-themes/SKILL.md)의 명령, 공개 묶음의 항목·조각과 두 후보의 참조, 나란히 보기 주소를 검사한다. `content:link`가 두 에이전트의 스킬을 연결한다. `experiment-owner.test.ts`는 `hub try`의 작업 사본에서 두 연결과 `.hub/skills`가 같은 스킬을 가리키는지 본다.
 
 #### 견본과 내용 덱의 비교
