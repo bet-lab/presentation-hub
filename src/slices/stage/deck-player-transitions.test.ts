@@ -4,6 +4,7 @@ import {
 	abs,
 	deckMessage,
 	deferred,
+	entering,
 	fakePlayback,
 	fakeScene,
 	flush,
@@ -22,21 +23,6 @@ import type { TimelineJson } from './ports.ts';
 
 // 구간을 넘는 이동(전환)의 프레임마다 나가는 구간과 들어오는 구간을 겹쳐 그리는지. 불투명도와 쌓는 차례는 구간의 무대 틀(.ph-stage)에
 // 걸린다. 재생은 실제와 같은 프레임을 내는 가짜이고(전환 도중의 프레임에 나가는 구간과 t 를 싣는다), 프레임과 시계는 시험이 옮긴다.
-
-/** FLOW 의 구간 1(b)에 들어오는 전환을 바꾼 덱. 자리 2 로 가는 이동이 구간을 넘어 1000ms 걸린다 */
-const entering = (enter: { kind: string; ease?: string }, o: { seed?: number; continueFrom?: number | null } = {}): TimelineJson => ({
-	...FLOW,
-	segments: FLOW.segments.map((segment, i) =>
-		i === 1
-			? {
-					...segment,
-					seed: o.seed ?? segment.seed,
-					enter: { kind: enter.kind, dur: 1000, ease: enter.ease ?? 'linear', params: null },
-					continueFrom: o.continueFrom ?? null
-				}
-			: segment
-	)
-});
 
 type Layer = { text: string; opacity: string; order: string; inert: boolean };
 
