@@ -8,3 +8,8 @@ export {
 	type ClipJson, type EditHistory, type EditJson, type InverseJson
 } from './edit.client.ts';
 export { createDeckSave, createDeckFile, type DeckSaveState, type SaveOperation } from './save.client.ts';
+export {
+	createDeckPreview, logicalPoint, projectPoint, readPreviewReply,
+	type PreviewGenerationJson, type PreviewTargetJson, type PreviewState, type PreviewResultJson,
+	type PreviewLayoutJson, type PreviewMessageJson, type PreviewReplyJson
+} from './preview.client.ts';

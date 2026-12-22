@@ -151,14 +151,21 @@ const targetOf = (home: IngestHome, source: string | null): Target | string => {
 	return unreachable;
 };
 
-/** 내용 폴더를 읽어 쓸 자리를 정한다. 들일 수 없는 폴더면 그 까닭(글)이다. 아무것도 쓰지 않는다 */
+/** 편집기는 쓰기 차례를 받은 저장소의 기기 폴더에만 놓는다. CLI의 라이브 거절은 그대로다. */
 const resolveTarget = async (
 	o: { contentDir: string; hubRoot: string; source: string | null },
-	readCheckout: ReadCheckout
+	readCheckout: ReadCheckout,
+	editorCommonDir?: string
 ): Promise<Target | string> => {
 	const site = await siteOf(o.contentDir, o.hubRoot, readCheckout);
 	if (site === null) return `내용 폴더가 없거나 폴더가 아니다: ${o.contentDir}`;
 	const home = chooseHome(site);
+	if (editorCommonDir !== undefined) {
+		if (!(home instanceof DeviceHome || home instanceof LiveCheckout) || !(site.checkout instanceof Checkout) ||
+			site.checkout.branch instanceof Detached || site.checkout.commonDir.text !== editorCommonDir ||
+			site.folder.text !== o.contentDir) return '편집할 작업 공간을 확인할 수 없습니다.';
+		return targetOf(new DeviceHome(site.folder, site.checkout.commonDir), null);
+	}
 	if (!(home instanceof DeviceHome) && !(home instanceof ExampleHome)) return refusal(home);
 	return targetOf(home, o.source);
 };
@@ -270,8 +277,8 @@ export type ReferenceMediaInput = { name: string; bytes: Uint8Array };
 /** 임시 이름으로 옮겨 쓴 원본. file 은 넘겨받은 경로다 */
 type Staged = Piece & { temp: string; file: string };
 
-/** 기기 폴더에 쓸 사본 하나에서 형식과 해시를 함께 구한다. 문서만 본문까지 파싱한다. */
-async function stageReference(tmp: string, input: ReferenceMediaInput, temps: string[]): Promise<Staged> {
+/** 기기 폴더에 쓸 사본 하나에서 형식과 해시를 함께 구한다. 참고 수집에서만 문서도 파싱한다. */
+async function stageReference(tmp: string, input: ReferenceMediaInput, temps: string[], documents: boolean): Promise<Staged> {
 	if (!(input.bytes instanceof Uint8Array)) throw new Error('참고 매체의 바이트가 필요합니다.');
 	if (input.bytes.length > MAX_DOCUMENT_BYTES &&
 		readFormat(input.bytes.subarray(0, FORMAT_HEAD_BYTES)) instanceof UnsupportedFormat) {
@@ -279,7 +286,7 @@ async function stageReference(tmp: string, input: ReferenceMediaInput, temps: st
 	}
 	const bytes = new Uint8Array(input.bytes);
 	const visual = readFormat(bytes.subarray(0, FORMAT_HEAD_BYTES));
-	const type = visual instanceof MediaType ? visual : await documentFormat(bytes);
+	const type = visual instanceof MediaType || !documents ? visual : await documentFormat(bytes);
 	if (type instanceof UnsupportedFormat) throw new Error('참고 매체의 크기나 형식이 올바르지 않습니다.');
 	const hash = MediaHash.parse(createHash('sha256').update(bytes).digest('hex'));
 	if (hash instanceof InvalidMediaHash) throw new Error('sha256 을 읽지 못했다');
@@ -703,21 +710,24 @@ export function addMedia(o: AddOptions, ports: AddPorts): Promise<AddMediaJson> 
 	return ingest(o, ports);
 }
 
-/** 참고 파일은 경로를 열지 않고 수집한 바이트를 한 번에 준비한다. 작업 폴더 쓰기는 조립자가 맡는다. */
+/** 경로를 열지 않고 바이트만 준비한다. 편집기에서만 쓰기 권한을 확인한 공용 폴더를 지정한다. */
 export function stageReferences(
 	o: Omit<AddOptions, 'source' | 'files'> & { inputs: readonly ReferenceMediaInput[] },
-	ports: Required<AddPorts>
+	ports: Required<AddPorts>,
+	editorCommonDir?: string
 ): Promise<AddMediaJson> {
-	return ingest({ ...o, files: [], source: null }, ports, o.inputs);
+	return ingest({ ...o, files: [], source: null }, ports, o.inputs, editorCommonDir);
 }
 
-/** 두 명령이 같은 폴더 검사, 중복 제거, 파생본 생성과 원자적 파일 공개 순서를 쓴다. */
-async function ingest(o: AddOptions, ports: AddPorts, references: readonly ReferenceMediaInput[] = []): Promise<AddMediaJson> {
+/** 명령과 화면이 같은 폴더 검사, 중복 제거, 파생본 생성과 원자적 파일 공개 순서를 쓴다. */
+async function ingest(
+	o: AddOptions, ports: AddPorts, references: readonly ReferenceMediaInput[] = [], editorCommonDir?: string
+): Promise<AddMediaJson> {
 	const version = PolicyVersion.of(o.encoding.version);
 	if (version instanceof InvalidDerived) throw new Error(`인코딩 정책의 판이 1 이상의 정수가 아니다: ${o.encoding.version}`);
 	const imageVersion = PolicyVersion.of(o.encoding.imageVersion ?? ENCODING.imageVersion);
 	if (imageVersion instanceof InvalidDerived) throw new Error(`그림 인코딩 정책의 판이 1 이상의 정수가 아니다: ${o.encoding.imageVersion}`);
-	const target = await resolveTarget(o, ports.readCheckout);
+	const target = await resolveTarget(o, ports.readCheckout, editorCommonDir);
 	if (typeof target === 'string') return { ok: false, message: target };
 	if (ports.deferContent && target.tracked) return { ok: false, message: '작업 사본에서만 매체를 넣을 수 있다.' };
 	const formats = await formatsOf(o.files);
@@ -740,7 +750,7 @@ async function ingest(o: AddOptions, ports: AddPorts, references: readonly Refer
 			temps.push(one.temp);
 			staged.push(one);
 		}
-		for (const input of references) staged.push(await stageReference(tmp, input, temps));
+		for (const input of references) staged.push(await stageReference(tmp, input, temps, editorCommonDir === undefined));
 		if (references.length && staged.some((item) => isVideo(item.type)) && !(await hasFfmpeg(o.encoding.ffmpeg))) {
 			return { ok: false, message: noFfmpeg(o.encoding.ffmpeg) };
 		}
@@ -770,7 +780,7 @@ async function ingest(o: AddOptions, ports: AddPorts, references: readonly Refer
 		if (conflicts.length > 0) return { ok: false, message: [...conflicts, KEPT].join('\n') };
 		// 처음 정한 뒤로 시간이 흘렀다(인코딩과, 이미 있는 큰 매체의 해시 재기는 오래 걸릴 수 있다). 그 사이에 그 폴더가 라이브의
 		// 브랜치로 바뀌었거나 다른 리포를 가리키게 되었으면 아무것도 쓰지 않는다. 첫 쓰기 바로 앞에서 쓸 자리를 다시 정해 처음과 견준다
-		const now = await resolveTarget(o, ports.readCheckout);
+		const now = await resolveTarget(o, ports.readCheckout, editorCommonDir);
 		if (typeof now === 'string' || !sameTarget(target, now)) return { ok: false, message: movedRefusal(o.contentDir, now) };
 		// 폴더를 만들고 메타 파일과 관계 파일을 옆 이름으로 써 두는 일을 모두 마친 뒤에야 보이는 이름을 건다.
 		// 관계 파일은 맨 뒤에 건다. 걸린 관계 파일이 가리키는 파생본은 이 기기에 바이트와 메타 파일이 있다

@@ -6,6 +6,9 @@
 // 장면 화면이 load 에 싣는 기본 테마를 stage 가 deck 의 테마와 같은 꼴로 읽는지도 본다.
 import { describe, expect, it } from 'vitest';
 import {
+	readPreviewReply, type PreviewGenerationJson, type PreviewMessageJson as SentPreview, type PreviewReplyJson as ReceivedPreview
+} from '../../src/slices/deck-editing/index.ts';
+import {
 	COVER_KEYS,
 	createCoverKeys,
 	deckMessage,
@@ -33,6 +36,8 @@ import {
 	type KeyMessageJson,
 	type LoadMessageJson,
 	type PlayerReplyJson,
+	type PreviewMessageJson,
+	type PreviewReplyJson,
 	type ProgressMessageJson,
 	type ThemeMessageJson
 } from '../../src/slices/stage/index.ts';
@@ -46,8 +51,11 @@ const load: Assignable<SentLoad, LoadMessageJson> = true;
 const progress: Same<SentProgress, ProgressMessageJson> = true;
 const key: Same<SentKey, KeyMessageJson> = true;
 const theme: Same<SentTheme, ThemeMessageJson> = true;
-// 플레이어의 답은 load 의 답과 deck·key·theme 의 답을 합친 것과 같다
-const replies: Same<PlayerReplyJson, LoadReplyJson | EmbedReplyJson> = true;
+const preview: Same<SentPreview, PreviewMessageJson> = true;
+const received: Same<ReceivedPreview, PreviewReplyJson> = true;
+const generationShape: Assignable<NonNullable<ServedPage['generation']>, PreviewGenerationJson> = true;
+// 장면 화면과 덱, 편집기 답을 모두 합친 것이 플레이어의 답이다.
+const replies: Same<PlayerReplyJson, LoadReplyJson | EmbedReplyJson | ReceivedPreview> = true;
 // 서버가 내는 시험용 페이지의 데이터는 화면이 받는 꼴에 대입된다
 const page: Assignable<ServedPage, ShownPage> = true;
 // 서버가 내는 장면 화면의 데이터(load 에 실을 테마 포함)는 장면 화면이 받는 꼴과 같다
@@ -189,5 +197,48 @@ describe('허브 화면과 플레이어의 메시지', () => {
 		}
 		expect(embed.map((reply) => readEmbedReply(reply))).toEqual(embed);
 		expect(loadReplies.map((reply) => readEmbedReply(reply))).toEqual([null, null]);
+	});
+});
+
+describe('편집기의 덱 미리보기', () => {
+	it('새 답의 선언과 실제 짝·그림 번호가 일치하고 유한한 배율만 받는다', () => {
+		expect([preview, received, generationShape]).toEqual([true, true, true]);
+		const stamp = { generation: generation.id, document: 'a'.repeat(32), seq: 3, load: 2 };
+		const layout = { batch: 1, s: 0.6, ox: -0.5, oy: 0, width: 769, height: 480, dpr: 2 };
+		const transition = { type: 'transition', seq: 3, move: 2, segment: 'a', requested: 'morph', actual: 'morph',
+			matched: ['title'], excluded: [{ name: 'photo', reason: '그림 없음' }], reason: null };
+		const drawn = { type: 'preview-drawn', ...stamp, layout, at: 2, segment: 'a', time: 2.25, progress: 0.6, warnings: [], transition };
+		for (const reply of [drawn, { type: 'preview-layout', ...stamp, layout }, { type: 'preview-failed', ...stamp, message: '오류' }]) {
+			expect(readPreviewReply(reply)).toEqual(reply);
+		}
+		for (const patch of [{ seq: 4 }, { segment: 'b' }, { actual: 'continue' }, { matched: ['photo'] }, { reason: '오류' }]) {
+			expect(readPreviewReply({ ...drawn, transition: { ...transition, ...patch } })).toBeNull();
+		}
+		for (const s of [0, -1, Infinity, NaN]) expect(readPreviewReply({ ...drawn, layout: { ...layout, s } })).toBeNull();
+	});
+
+	it('세대와 문서, 올린 덱 번호와 그릴 순번이 맞는 선택만 받는다', () => {
+		const base = 'http://hub.test' + generation.player;
+		const message = {
+			type: 'preview', generation: generation.id, document: '1'.repeat(32), seq: 4, load: 4,
+			input: { scenes: generation.scenes, themes: generation.themes, sceneMetas: generation.sceneMetas, deck: {} },
+			target: { segment: 'a', progress: 0.6 }
+		};
+		expect(kindOf(readHubMessage({ type: 'preview-connect', generation: generation.id, seq: 1 }, base))).toBe('PreviewConnect');
+		expect(kindOf(readHubMessage({ type: 'preview-close', generation: generation.id, seq: 8, document: message.document }, base))).toBe('PreviewClose');
+		expect(kindOf(readHubMessage(message, base))).toBe('PreviewRequest');
+		expect(kindOf(readHubMessage(message, ''))).toBe('OtherMessage');
+		expect(kindOf(readHubMessage(message, BASE))).toBe('OtherMessage');
+		for (const target of [{ segment: 'a', t: 1 }, { segment: 'a', beat: 0 }, { segment: 'a', progress: 0 }]) {
+			expect(kindOf(readHubMessage({ ...message, input: undefined, seq: 5, target }, base))).toBe('PreviewRequest');
+		}
+		for (const patch of [
+			{ seq: -1 }, { seq: NaN }, { load: 2 }, { load: 5 }, { document: '' }, { generation: '0'.repeat(16) },
+			{ target: { segment: 'a', t: NaN } }, { target: { segment: 'a', beat: 1.5 } },
+			{ target: { segment: 'a', progress: -0.1 } }, { target: { segment: 'a', progress: 1.1 } },
+			{ target: { segment: 'a', progress: 0.5, t: 0 } }, { target: { segment: '', t: 0 } },
+			{ input: { ...message.input, scenes: { card: { js: '/g/fedcba9876543210/card.js', css: [] } } } },
+			{ input: { ...message.input, themes: { brand: { css: 'https://outside.test' + GEN + '/a.css', fonts: [] } } } }
+		]) expect(kindOf(readHubMessage({ ...message, ...patch }, base))).toBe('OtherMessage');
 	});
 });

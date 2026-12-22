@@ -1,0 +1,55 @@
+/** HTTP에서는 원본의 칸을 고르는 번호만 받는다. 실제 값과 출처는 저장할 판에서 읽는다. */
+import * as v from 'valibot';
+import { ItemId } from './item.values.ts';
+
+const request = v.strictObject({
+	source: v.pipe(v.string(), v.check((id) => ItemId.parse(id)?.isOriginal() === true)),
+	etag: v.pipe(v.string(), v.regex(/^"[0-9a-f]{64}"$/)),
+	title: v.pipe(v.string(), v.check((value) => value.isWellFormed() && !!value.trim())),
+	selection: v.pipe(v.unknown(), v.check((raw) => !!raw && typeof raw === 'object' && !Array.isArray(raw)))
+});
+
+const index = v.pipe(v.number(), v.safeInteger(), v.minValue(0));
+const count = v.pipe(index, v.minValue(1));
+const seconds = v.pipe(v.number(), v.finite(), v.minValue(0));
+const selection = v.variant('kind', [
+	v.strictObject({ kind: v.literal('crop'), capture: index, x: index, y: index, width: count, height: count }),
+	v.strictObject({ kind: v.literal('clip'), from: seconds, to: seconds }),
+	v.strictObject({ kind: v.literal('page'), page: count }),
+	v.strictObject({
+		kind: v.literal('palette'),
+		indices: v.pipe(v.array(index), v.nonEmpty(), v.check((list) => new Set(list).size === list.length))
+	}),
+	v.strictObject({ kind: v.literal('font'), index })
+]);
+
+/** HTTP의 조건과 원본 이름을 먼저 확인한다. 범위는 해당 항목과 함께 검사한다. */
+export function readAssetRequest(raw: unknown) {
+	const parsed = v.safeParse(request, raw);
+	return parsed.success ? parsed.output : null;
+}
+
+export function readAssetSelection(raw: unknown) {
+	const parsed = v.safeParse(selection, raw);
+	return parsed.success ? parsed.output : null;
+}
+
+/** 테마 출처와 별개로, 같은 매체를 담은 덱을 센다. 같은 해시를 가진 여러 애셋을 임의로 하나로 고르지 않는다. */
+export function assetUsage(
+	items: readonly { id: string; detail?: unknown }[], decks: readonly { id: string; hashes: string[] }[]
+) {
+	const byHash = new Map<string, string[]>();
+	for (const deck of decks) {
+		for (const hash of deck.hashes) {
+			const ids = byHash.get(hash) ?? [];
+			ids.push(deck.id);
+			byHash.set(hash, ids);
+		}
+	}
+	return items.flatMap(({ id, detail }) => {
+		if (!id.startsWith('asset-') || !detail || typeof detail !== 'object' || !('kind' in detail) ||
+			(detail.kind !== 'image' && detail.kind !== 'video' && detail.kind !== 'svg') ||
+			!('value' in detail) || typeof detail.value !== 'string') return [];
+		return [{ item: id, decks: byHash.get(detail.value.slice('media:'.length)) ?? [] }];
+	});
+}
