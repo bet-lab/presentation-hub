@@ -1,0 +1,248 @@
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { bindEditorKeys } from './editor-keys.client.ts';
+import { copyText, pastedEdit } from './editor-clipboard.client.ts';
+import type { EditorPosition } from './editor.client.ts';
+import { createEditorSession, type EditorSnapshot } from './editor-session.client.ts';
+import { formatDeck, type DeckJson } from './format.wire.ts';
+import type { PreviewGenerationJson, PreviewMessageJson } from './preview.client.ts';
+
+const generation: PreviewGenerationJson = {
+	id: '0123456789abcdef', player: '/g/0123456789abcdef/player.html', themes: {}, scenes: {},
+	sceneMetas: { scenes: [{
+		id: 'map', version: 1, name: '지도', kind: 'continuous', fields: { label: { kind: 'text', label: '지명' } },
+		anchors: [], beats: [0.2, 0.4], beatDur: 500, continuable: true, variantOf: null
+	}] }
+};
+const original: DeckJson = {
+	id: 'demo', v: 1, title: '도시', theme: 'default', canvas: { w: 1280, h: 720 },
+	segments: [
+		{ id: 'a', scene: 'map', sceneVersion: 1, seed: 21, props: { label: '서울' }, part: 'one', beats: [{ at: 0.2 }, { at: 0.4 }] },
+		{ id: 'b', scene: 'missing', sceneVersion: 1, seed: 73, props: { value: ['유지'] }, beats: [], enter: { kind: 'cut' } }
+	]
+};
+const tag = (digit: string) => '"' + digit.repeat(64) + '"';
+const read = (deck = original, digit = 'a', writable = true) => new Response(formatDeck(deck), {
+	headers: { etag: tag(digit), 'x-deck-writable': writable ? '1' : '0' }
+});
+const saved = (digit: string) => new Response(null, { status: 204, headers: { etag: tag(digit) } });
+const stops: (() => void)[] = [];
+
+afterEach(() => {
+	for (const stop of stops.splice(0)) stop();
+	document.body.replaceChildren();
+	vi.restoreAllMocks();
+});
+
+function tab(position: EditorPosition | null = null, workspace?: string) {
+	const responses: (Response | Promise<Response>)[] = [];
+	const requests: { url: string; init: RequestInit }[] = [];
+	const snapshots: EditorSnapshot[] = [];
+	const onposition = vi.fn();
+	const focus = vi.fn();
+	const notify = vi.fn();
+	const session = createEditorSession({
+		id: 'demo', workspace, generation, previews: {}, library: 0, position, onposition, focus, notify,
+		publish(value) { snapshots.push(value); },
+		media: async () => ({ ok: false, message: '취소' }),
+		request: async (url, init = {}) => {
+			requests.push({ url: String(url), init });
+			const response = responses.shift();
+			if (!response) throw new Error('계획에 없는 요청');
+			return response;
+		}
+	});
+	stops.push(session.dispose);
+	return {
+		...session, requests, responses, onposition, focus, notify, snapshots,
+		get state() { return snapshots[snapshots.length - 1]; },
+		get view() { return session.actions.current(); },
+		open(response = read()) { responses.push(response); return session.saving.refresh(); }
+	};
+}
+
+describe('덱 편집 탭', () => {
+	it('주소를 되비춰도 진행도와 전환을 유지하고 삭제로 사라진 선택은 이웃을 거쳐 되살린다', async () => {
+		const t = tab({ segment: 'a', beat: 9 });
+		await t.open();
+		expect(t.onposition).toHaveBeenCalledWith({ segment: 'a', beat: 2 });
+		t.actions.select({ segment: 'a', progress: 0.3 });
+		t.navigate({ segment: 'a', beat: 2 });
+		expect(t.view.target).toEqual({ segment: 'a', progress: 0.3 });
+		t.actions.select({ segment: 'b', t: 0.5 });
+		t.navigate({ segment: 'b', beat: 0 });
+		expect(t.view.target).toEqual({ segment: 'b', t: 0.5 });
+		expect(t.actions.commit({ kind: 'remove', id: 'b' }, undefined, true)).toBe(true);
+		expect(t.focus).toHaveBeenCalledWith('a');
+		expect(t.step('undo')).toBe(true);
+		expect(t.view.target).toEqual({ segment: 'b', t: 0.5 });
+		expect(t.view.warnings[0].rule).toBe('unknown-scene');
+		t.step('redo');
+		t.actions.commit({ kind: 'remove', id: 'a' });
+		expect(t.view.target).toBeNull();
+		expect(t.onposition).toHaveBeenLastCalledWith(null);
+		t.step('undo');
+		t.step('undo');
+		await t.saving.flush();
+		expect(t.requests).toHaveLength(1);
+		expect(t.view.deck).toEqual(original);
+	});
+
+	it('임시 그림과 취소, 잘못된 입력과 같은 값은 0회이고 확정 뒤 실행 이력은 정확히 1회다', async () => {
+		const t = tab();
+		await t.open();
+		const frame = document.createElement('iframe');
+		frame.src = generation.player;
+		document.body.append(frame);
+		const source = frame.contentWindow;
+		if (!source) throw new Error('플레이어 창이 없다');
+		const messages: PreviewMessageJson[] = [];
+		vi.spyOn(source, 'postMessage').mockImplementation((data: PreviewMessageJson) => { messages.push(data); });
+		t.connect(frame);
+		window.dispatchEvent(new MessageEvent('message', {
+			source, origin: location.origin,
+			data: { type: 'preview-ready', generation: generation.id, seq: messages.at(-1)?.seq, document: 'f'.repeat(32) }
+		}));
+		const op = { kind: 'setProps', id: 'a', props: { label: '강릉' } } as const;
+		expect(t.actions.preview(op, { segment: 'a', progress: 0.3 })).toBe(true);
+		expect(messages.at(-1)).toMatchObject({ input: { deck: { segments: [{ props: { label: '강릉' } }, {}] } } });
+		t.actions.cancel();
+		expect(messages.at(-1)).toMatchObject({ input: { deck: original }, target: { segment: 'a', beat: 0 } });
+		expect(t.actions.commit({ ...op, props: { label: 1 } })).toBe(false);
+		expect(t.notify).toHaveBeenCalledOnce();
+		expect(t.actions.commit({ kind: 'move', id: 'a', index: 0 })).toBe(false);
+		expect(t.state.canUndo).toBe(false);
+		expect(t.state.save.pending).toBe(0);
+		expect(t.actions.commit(op)).toBe(true);
+		expect(t.state.save.pending).toBe(1);
+		t.responses.push(saved('b'));
+		await t.saving.flush();
+		const put = t.requests[1].init;
+		expect(new Headers(put.headers).get('x-deck-operations')).toBe('setProps');
+		expect(JSON.parse(String(put.body)).segments[1]).toEqual(original.segments[1]);
+		await t.open(read(t.view.deck, 'b'));
+		expect(t.step('undo')).toBe(true);
+		expect(t.step('undo')).toBe(false);
+		expect(t.view.deck).toEqual(original);
+		expect(t.step('redo')).toBe(true);
+		expect(t.state.save.pending).toBe(0);
+	});
+
+	it('늦은 바깥 판과 충돌하면 본 선택으로만 덮어쓰고 다음 판은 다시 고른다', async () => {
+		const t = tab();
+		await t.open();
+		t.actions.commit({ kind: 'setDeck', title: '내 제목' });
+		await t.open(read({ ...original, title: '다른 제목' }, 'b'));
+		const first = t.state.save.conflict;
+		if (first === null) throw new Error('충돌 선택이 없다');
+		t.actions.commit({ kind: 'setNotes', id: 'a', notes: '발표자' });
+		await t.saving.overwrite(first);
+		expect(t.requests).toHaveLength(2);
+		t.responses.push(new Response(null, { status: 412 }), read(original, 'c'));
+		await t.saving.overwrite(Number(t.state.save.conflict));
+		expect(new Headers(t.requests[2].init.headers).get('if-match')).toBe(tag('b'));
+		expect(t.view.deck.title).toBe('내 제목');
+		const second = t.state.save.conflict;
+		expect(second).toBeGreaterThan(first);
+		t.responses.push(read(original, 'c'));
+		await t.saving.reload(Number(second));
+		expect(t.state.canUndo).toBe(false);
+		expect(t.view.deck.title).toBe(original.title);
+	});
+
+	it('권한을 넘기거나 세대가 바뀌어도 미확인 입력을 보존하고 다른 탭과 섞지 않는다', async () => {
+		const live = tab();
+		const other = tab(null, 'branch');
+		await live.open();
+		await other.open(read(original, 'a', false));
+		expect(other.requests[0].url).toBe('/api/w/branch/decks/demo');
+		const change = { kind: 'setDeck', title: '새 제목' } as const;
+		expect(other.actions.commit(change)).toBe(false);
+		expect(live.actions.commit(change)).toBe(true);
+		await live.open(read(original, 'a', false));
+		expect(live.view.writable).toBe(false);
+		expect(live.state.save.pending).toBe(1);
+		expect(live.step('undo')).toBe(false);
+		live.responses.push(read());
+		await live.update({ generation: { ...generation, id: 'a'.repeat(16), sceneMetas: { scenes: [] } }, previews: {}, library: 1 });
+		expect(live.view.warnings).toHaveLength(2);
+		expect(live.state.save.conflict).not.toBeNull();
+		expect(live.view.deck.title).toBe('새 제목');
+		expect(other.view.deck.title).toBe(original.title);
+	});
+
+	it('떠난 탭은 전송을 취소하고 늦은 답도 새 선택이나 이력으로 반영하지 않는다', async () => {
+		const t = tab();
+		await t.open();
+		const response = Promise.withResolvers<Response>();
+		t.responses.push(response.promise);
+		const request = t.saving.refresh();
+		t.dispose();
+		const count = t.snapshots.length;
+		expect(t.requests[1].init.signal?.aborted).toBe(true);
+		response.resolve(read({ ...original, title: '늦은 제목' }, 'b'));
+		await request;
+		expect(t.snapshots).toHaveLength(count);
+		expect(t.view.deck.title).toBe(original.title);
+		expect(t.actions.commit({ kind: 'remove', id: 'b' })).toBe(false);
+	});
+
+	it('다른 덱의 단독 구간은 새 묶음, 같은 덱의 단독 구간은 독립 복사로 붙인다', async () => {
+		const t = tab();
+		await t.open();
+		const text = copyText(t.view);
+		if (!text) throw new Error('선택한 구간이 없다');
+		const local = pastedEdit(text, t.view, () => 'copy');
+		expect(local).toMatchObject({ parts: [], ids: ['copy'], index: 1 });
+		const remote = pastedEdit(text.replace('"deckId":"demo"', '"deckId":"other"'), t.view, t.actions.freshId);
+		if (!remote || typeof remote === 'string') throw new Error('다른 덱을 읽지 못했다');
+		expect(remote.parts).toHaveLength(1);
+		expect(remote.parts[0]).not.toBe('one');
+		expect(t.actions.commit(remote, { segment: remote.ids[0], beat: 0 }, true)).toBe(true);
+		expect(t.focus).toHaveBeenCalledWith(remote.ids[0]);
+		expect(t.view.segment?.part).toBe(remote.parts[0]);
+		expect(t.step('undo')).toBe(true);
+		expect(t.view.deck).toEqual(original);
+		expect(pastedEdit('다른 글', t.view, t.actions.freshId)).toBeNull();
+		expect(typeof pastedEdit(text.replace('"sceneVersion":1', '"sceneVersion":-1'), t.view, t.actions.freshId)).toBe('string');
+	});
+});
+
+it('입력 칸, 한글 조합, 팔레트와 사이드바 밖에서만 키를 쓴다. 해제한 화면은 듣지 않는다', async () => {
+	const t = tab();
+	await t.open();
+	const run = vi.fn();
+	const root = document.createElement('div');
+	const input = document.createElement('textarea');
+	const row = document.createElement('button');
+	row.dataset.segmentId = 'a';
+	const sidebar = document.createElement('button');
+	root.append(input, row);
+	document.body.append(root, sidebar);
+	const unbind = bindEditorKeys(root, t, run);
+	stops.push(unbind);
+	const press = (at: Element, options: KeyboardEventInit) =>
+		at.dispatchEvent(new KeyboardEvent('keydown', { bubbles: true, cancelable: true, ...options }));
+	const undo = { metaKey: true, code: 'KeyZ' };
+	expect(press(input, undo)).toBe(true);
+	expect(press(row, { ...undo, isComposing: true })).toBe(true);
+	expect(press(sidebar, { code: 'KeyB' })).toBe(true);
+	const palette = document.createElement('div');
+	palette.setAttribute('role', 'dialog');
+	document.body.append(palette);
+	expect(press(row, { code: 'KeyB' })).toBe(true);
+	palette.remove();
+	row.dispatchEvent(new CompositionEvent('compositionstart', { bubbles: true }));
+	expect(press(row, { code: 'KeyB' })).toBe(true);
+	row.dispatchEvent(new CompositionEvent('compositionend', { bubbles: true }));
+	expect(run).not.toHaveBeenCalled();
+	expect(press(row, { code: 'KeyB', key: 'ㅠ' })).toBe(false);
+	expect(press(row, undo)).toBe(false);
+	expect(press(row, { code: 'KeyZ', ctrlKey: true, shiftKey: true })).toBe(false);
+	expect(press(row, { code: 'KeyS', ctrlKey: true })).toBe(false);
+	expect(run.mock.calls.flat()).toEqual(['addBeat', 'undo', 'redo', 'save']);
+	expect(press(row, { key: 'Delete' })).toBe(false);
+	expect(t.view.deck.segments).toHaveLength(1);
+	unbind();
+	expect(press(row, { key: 'Delete' })).toBe(true);
+	expect(t.view.deck.segments).toHaveLength(1);
+});
