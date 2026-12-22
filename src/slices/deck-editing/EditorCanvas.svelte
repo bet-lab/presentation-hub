@@ -44,7 +44,7 @@
 		}
 		function exit(event: KeyboardEvent) {
 			if (event.key !== 'Escape' || event.defaultPrevented || event.isComposing || event.keyCode === 229) return;
-			if (document.querySelector('[role="dialog"],[role="menu"]')) return;
+			if (document.querySelector(':is([role="dialog"],[role="menu"]):not([data-state="closed"])')) return;
 			event.preventDefault();
 			event.stopPropagation();
 			interactive = false;
@@ -94,15 +94,15 @@
 			<div class="relative overflow-hidden border border-stage-line" style:aspect-ratio={size.w + '/' + size.h} data-canvas-wrap>
 				{#key view.generation.id}
 					<div class="size-full" inert={pins.active}>
-					<CoveredFrame
-						{interactive}
-						bind:frame
-						src={view.generation.player}
-						title={view.deck.title}
-						label="편집 무대"
-						class="size-full"
-						frameData={{ 'data-drawn-stop': result?.at.toString(), 'data-drawn-segment': result?.segment }}
-					/>
+						<CoveredFrame
+							{interactive}
+							bind:frame
+							src={view.generation.player}
+							title={view.deck.title}
+							label="편집 무대"
+							class="size-full"
+							frameData={{ 'data-drawn-stop': result?.at.toString(), 'data-drawn-segment': result?.segment }}
+						/>
 					</div>
 					{#if !interactive}{@render pins.overlay(frame)}{/if}
 				{/key}
@@ -119,12 +119,12 @@
 	</div>
 	{#if segment}
 		<div inert={blocked} class="shrink-0">
-		{#if frame && segment.scene === 'free-layout'}
-			<div class="border-t bg-background px-3 py-2">
-				<FreeLayoutTools {blocked} bind:busy={layoutBusy} {view} actions={session.actions} {frame} />
-			</div>
-		{/if}
-		<Timeline {view} actions={session.actions} bind:this={timeline} bind:scrubbing />
+			{#if frame && segment.scene === 'free-layout'}
+				<div class="border-t bg-background px-3 py-2">
+					<FreeLayoutTools {blocked} bind:busy={layoutBusy} {view} actions={session.actions} {frame} />
+				</div>
+			{/if}
+			<Timeline {view} actions={session.actions} bind:this={timeline} bind:scrubbing />
 		</div>
 	{/if}
 </section>

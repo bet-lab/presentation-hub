@@ -122,10 +122,8 @@
 
 	function focusField() {
 		void tick().then(() => {
-			if (field?.closest('[data-editor-details]')) {
-				const panel = field.closest('[data-editor-details]');
-				if (panel) panel.scrollTop = 0;
-			}
+			const panel = field?.closest('[data-editor-details]');
+			if (panel) panel.scrollTop = 0;
 			field?.focus();
 		});
 	}
@@ -143,7 +141,10 @@
 		uncertain = composing = selecting = false;
 		sending = null;
 		target = null;
-		void tick().then(() => (area ? entry : trigger)?.focus({ preventScroll: true }));
+		void tick().then(() => {
+			const origin = area && entry && !entry.disabled ? entry : trigger;
+			origin?.focus({ preventScroll: true });
+		});
 	}
 
 	function cancel() {
@@ -185,15 +186,16 @@
 	});
 
 	function keys(event: KeyboardEvent) {
-		if (!active || dialog || event.defaultPrevented || event.isComposing || event.keyCode === 229 || composing ||
-			document.querySelector('[role="dialog"],[role="alertdialog"],[role="menu"],[role="listbox"]')) return;
-		if (event.key === 'Escape') {
+		if (!active || dialog || event.defaultPrevented || event.isComposing || event.keyCode === 229 || composing) return;
+		// 메뉴의 닫힘 애니메이션이 끝나기 전에 작성 칸으로 초점이 넘어올 수 있다.
+		if (event.target === field && (event.ctrlKey || event.metaKey) && event.key === 'Enter') {
+			event.preventDefault();
+			submit();
+		} else if (event.key === 'Escape' &&
+			!document.querySelector(':is([role="dialog"],[role="alertdialog"],[role="menu"],[role="listbox"]):not([data-state="closed"]):not([hidden])')) {
 			event.preventDefault();
 			event.stopPropagation();
 			cancel();
-		} else if (event.target === field && (event.ctrlKey || event.metaKey) && event.key === 'Enter') {
-			event.preventDefault();
-			submit();
 		}
 	}
 </script>
@@ -211,7 +213,9 @@
 			<Menu.Root>
 				<Menu.Trigger bind:ref={trigger} class={buttonVariants({ variant: 'ghost', size: 'sm' })}
 					disabled={active || busy} aria-label="요청 남기기" data-pin-menu>요청{rows.length ? ' ' + rows.length : ''}</Menu.Trigger>
-				<Menu.Content align="end" class="max-h-80 w-56" onCloseAutoFocus={(event) => { if (active) event.preventDefault(); }}>
+				<Menu.Content align="end" class="max-h-80 w-56" onCloseAutoFocus={(event) => {
+					if (active) event.preventDefault();
+				}}>
 					{#if segment}
 						{@const current = segment}
 						{#if stop?.beat !== undefined}
