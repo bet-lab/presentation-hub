@@ -15,7 +15,7 @@ export { bakeCandidates } from './derived.server.ts';
 export { MediaStoreUnavailable, type MediaStore, type MediaObjectJson } from './store.server.ts';
 export { openFolderMediaStore, openDeviceMediaStore } from './store-folder.server.ts';
 export { openSyncStores } from './sync-stores.server.ts';
-export { contentTransferPlan, mediaTransferPlan, type MediaFileJson } from './transfer-plan.server.ts';
+export { contentTransferPlan, mediaTransferPlan, registeredObjects, type MediaFileJson } from './transfer-plan.server.ts';
 export { downloadMedia, uploadMedia, verifyMedia } from './transfer.server.ts';
 export type { ReferenceMediaInput } from './ingest.server.ts';
 export {
