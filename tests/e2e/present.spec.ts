@@ -938,10 +938,12 @@ test.describe('덱 파일의 가장자리', () => {
 		await expect(screen).toBeFocused();
 		const top = (): Promise<number> => screen.evaluate((el) => el.scrollTop);
 		expect(await top()).toBe(0);
-		await page.keyboard.press('ArrowDown');
+		// WebKit은 키를 누르고 있는 동안 굴린다. 첫 프레임보다 먼저 떼면 굴리지 않으므로 사람이 누르는 만큼 누른다.
+		const held = { delay: 100 };
+		await page.keyboard.press('ArrowDown', held);
 		await expect.poll(top).toBeGreaterThan(0);
 		const down = await top();
-		await page.keyboard.press('PageDown');
+		await page.keyboard.press('PageDown', held);
 		await expect.poll(top).toBeGreaterThan(down);
 	});
 });
