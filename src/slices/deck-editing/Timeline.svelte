@@ -239,7 +239,7 @@
 {#if segment && target}
 	<section class="min-w-0 shrink-0 border-t bg-background p-3 text-xs" aria-label="시간축" data-scrub data-value={value}>
 		<div class="flex flex-wrap items-center justify-between gap-x-2">
-			<h3 class="font-semibold">{transition ? '진입 전환' : '진행도와 멈춤점'}</h3>
+			<h2 class="font-semibold">{transition ? '진입 전환' : '진행도와 멈춤점'}</h2>
 			<span class="text-muted-foreground tabular-nums">
 				{percent(value)} · {transition ? entrances.get(segment.enter?.kind ?? 'cut') ?? segment.enter?.kind : beats.length + '개'}
 			</span>
