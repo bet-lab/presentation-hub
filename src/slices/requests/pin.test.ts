@@ -58,6 +58,13 @@ describe('허브 덮개의 핀 좌표', () => {
 		expect(pointInPin(size, layout, bounds, { x: 9999, y: 9999 }, false)).toEqual({ x: 1280, y: h });
 	});
 
+	it('소수 크기의 핀도 오른쪽 아래 모서리까지 옮겨 저장할 수 있다', () => {
+		const moved = adjust(canvas, { ...region, w: 101.1, h: 202.9 }, 1280, 720, false);
+		expect(pinIssue(view, { ...target, region: moved })).toBeNull();
+		expect(moved.x + moved.w).toBe(canvas.w);
+		expect(moved.y + moved.h).toBe(canvas.h);
+	});
+
 	it('반대로 끈 소수 영역과 모서리를 유지하고 폭이나 높이가 없는 끌기는 확정하지 않는다', () => {
 		const start = { x: 1040.25, y: 592.5 };
 		expect(dragPin(canvas, region, 'draw', start, region)).toEqual(region);
