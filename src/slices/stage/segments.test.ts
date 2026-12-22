@@ -356,7 +356,7 @@ const deepFreeze = <T>(value: T): T => {
 // ---------- 시험 ----------
 
 describe('구간 셋', () => {
-	it.each(['성공', '거절', '이전', '시간 초과'])('문서 밖의 첫 무대도 세어 세 장면까지만 올린다. 도착 준비 %s', async (outcome) => {
+	it.each(['성공', '거절', '이전', '시간 초과', '이웃 거절'])('문서 밖의 첫 무대도 세어 세 장면까지만 올린다. 도착 준비 %s', async (outcome) => {
 		const middle = deferred<void>();
 		const arrival = deferred<void>();
 		const neighbor = deferred<void>();
@@ -382,7 +382,7 @@ describe('구간 셋', () => {
 		expect(h.replies).toEqual([]);
 		if (outcome === '이전') h.send(key('ArrowLeft'));
 		if (outcome === '시간 초과') h.elapse();
-		if (outcome === '성공') arrival.resolve();
+		if (outcome === '성공' || outcome === '이웃 거절') arrival.resolve();
 		else if (outcome === '거절') arrival.reject(new Error('도착 준비 거절'));
 		await flush();
 		if (outcome === '거절') {
@@ -400,6 +400,13 @@ describe('구간 셋', () => {
 			neighbor.resolve();
 			await flush();
 			expect(h.replies).toEqual([{ type: 'stop', seq: 1, at: 2 }]);
+			expect(visibleText(h.root)).toEqual(['c:구간2']);
+		} else if (outcome === '이웃 거절') {
+			neighbor.reject(new Error('이웃 준비 거절'));
+			await flush();
+			expect(h.replies).toEqual([expect.objectContaining({
+				type: 'stop-failed', at: 2, message: expect.stringMatching(/구간 1.*장면 b.*이웃 준비 거절/)
+			})]);
 			expect(visibleText(h.root)).toEqual(['c:구간2']);
 		}
 		if (outcome !== '이전') h.send(key('ArrowLeft'));
