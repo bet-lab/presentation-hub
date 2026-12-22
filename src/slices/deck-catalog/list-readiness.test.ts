@@ -144,3 +144,24 @@ describe('빌드로 다시 받는 목록과 라이브 알림', () => {
 		});
 	}
 });
+
+describe('작업 공간의 덱 변경에는 첫 인사가 없다', () => {
+	it('첫 목록 뒤의 첫 저장도 다시 읽고, 같은 판은 한 번만 읽는다', () => {
+		const sync = createRevisionSync(false);
+		sync.started();
+		sync.finished({});
+		expect(sync.changed('첫 저장')).toBe(true);
+		sync.started('첫 저장');
+		expect(sync.changed('첫 저장')).toBe(false);
+		sync.finished({});
+		expect(sync.changed('첫 저장')).toBe(false);
+		expect(sync.changed('다음 저장')).toBe(true);
+	});
+
+	it('첫 목록을 읽는 동안 첫 저장이 오고 목록이 실패하면 그 판으로 다시 읽는다', () => {
+		const sync = createRevisionSync(false);
+		sync.started();
+		expect(sync.changed('첫 저장')).toBe(false);
+		expect(sync.finished(null)).toBe('첫 저장');
+	});
+});

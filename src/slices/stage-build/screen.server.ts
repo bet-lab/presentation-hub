@@ -49,3 +49,20 @@ export function stageScreen(current: GenerationsJson, check: CheckPreview): Stag
 		lastBuild: current.lastBuild
 	};
 }
+
+/** 주소와 필드 선언, 넣을 수 있는 미리보기는 모두 같은 빌드에서 읽는다. */
+export function editorScreen(current: GenerationsJson, check: CheckPreview) {
+	const { generation } = stageScreen(current, check);
+	if (!generation) return null;
+	const { id, player, scenes, themes } = generation;
+	const previews = Object.fromEntries(scenes.flatMap(({ id, preview, previewError }) =>
+		!previewError && isJsonValue(preview) && preview && typeof preview === 'object' && !Array.isArray(preview)
+			? [[id, preview] as const] : []));
+	return {
+		generation: {
+			id, player, themes, sceneMetas: sceneMetasOf(current),
+			scenes: Object.fromEntries(scenes.map(({ id, js, css }) => [id, { js, css }]))
+		},
+		previews
+	};
+}

@@ -1,0 +1,119 @@
+/** 파일 선택과 놓기 모두 이 탭에서 연 덱의 저장에 합류한다. 선택만으로 서버에는 쓰지 않는다. */
+import { isJsonObject } from './props.values.ts';
+import { SaveTag } from './save-state.values.ts';
+
+const CHUNK = 512 * 1024;
+const LIMIT = 128 * 1024 * 1024;
+const TICKET = 'x-deck-media';
+
+/** 구간을 지우거나 되돌린 경우, 노트나 열쇠에 같은 글이 남아 있어도 파일을 보내지 않는다. */
+export function pendingFiles(text: string, selected: ReadonlyMap<string, File>) {
+	const deck: unknown = JSON.parse(text);
+	const files = new Map<string, File>();
+	if (!isJsonObject(deck) || !Array.isArray(deck.segments)) return files;
+	for (const segment of deck.segments) {
+		if (!isJsonObject(segment)) continue;
+		const values = [segment.props];
+		for (let value = values.pop(); value !== undefined; value = values.pop()) {
+			if (typeof value === 'string') {
+				const file = selected.get(value);
+				if (file) files.set(value, file);
+			} else if (value && typeof value === 'object') {
+				for (const child of Object.values(value)) values.push(child);
+			}
+		}
+	}
+	return files;
+}
+
+/** 덱마다 새 인스턴스를 만들고 createDeckSave에 request를 넘긴다. 탭을 떠날 때 둘 다 해제한다. */
+export function createDeckMedia(send: typeof fetch = fetch) {
+	const selected = new Map<string, File>();
+	const controller = new AbortController();
+
+	/** 파일의 확장자나 브라우저가 제시한 형식은 사용하지 않는다. 취소된 결과로 칸을 바꾸지 않는다. */
+	async function select(file: File, signal?: AbortSignal): Promise<{ ok: true; ref: string } | { ok: false; message: string }> {
+		const stopped = () => controller.signal.aborted || signal?.aborted;
+		const cancelled = { ok: false as const, message: '파일 선택을 취소했습니다.' };
+		if (stopped()) return cancelled;
+		if (!file.size || file.size > LIMIT) return { ok: false, message: '비어 있지 않은 128 MiB 이하의 파일을 선택해 주세요.' };
+		if (!file.name || file.name === '.' || file.name === '..' || /[/\\\p{Cc}\p{Zl}\p{Zp}]/u.test(file.name) ||
+			new TextEncoder().encode(file.name).length > 255) return { ok: false, message: '파일 이름을 확인해 주세요.' };
+		try {
+			const hash = await crypto.subtle.digest('SHA-256', await file.arrayBuffer());
+			if (stopped()) return cancelled;
+			const ref = 'media:' + Array.from(new Uint8Array(hash), (b) => b.toString(16).padStart(2, '0')).join('');
+			selected.set(ref, file);
+			return { ok: true, ref };
+		} catch {
+			return { ok: false, message: '선택한 파일을 읽지 못했습니다.' };
+		}
+	}
+
+	/** 11B가 고정한 한 묶음의 원문에만 파일을 붙인다. 전송 뒤 편집은 다음 묶음의 원문을 따른다. */
+	const request: typeof fetch = async (url, init) => {
+		const signal = init?.signal ? AbortSignal.any([controller.signal, init.signal]) : controller.signal;
+		signal.throwIfAborted();
+		if (typeof url !== 'string' || init?.method !== 'PUT' || typeof init.body !== 'string' || !selected.size) {
+			return send(url, { ...init, signal });
+		}
+		const files = pendingFiles(init.body, selected);
+		if (!files.size) return send(url, { ...init, signal });
+		if (files.size > 64 || [...files.values()].reduce((size, file) => size + file.size, 0) > LIMIT) {
+			return Response.json({ message: '한 번에 매체 64개, 합계 128 MiB까지 저장할 수 있습니다.' }, { status: 413 });
+		}
+		const headers = new Headers(init.headers);
+		const tag = SaveTag.parse(headers.get('if-match'));
+		if (!tag || !/^\/api\/(?:w\/[a-z0-9-]+\/)?decks\/[a-z0-9-]+$/.test(url)) {
+			return Response.json({ message: '덱과 저장할 판을 확인해 주세요.' }, { status: 400 });
+		}
+		const endpoint = url + '/media';
+		const upload = new Headers({ 'if-match': tag.text, 'content-type': 'application/octet-stream' });
+		let key: string | null = null;
+		try {
+			for (const [ref, file] of files) {
+				upload.set('x-file-name', encodeURIComponent(file.name));
+				upload.set('x-file-sha256', ref.slice(6));
+				for (let start = 0; start < file.size; start += CHUNK) {
+					signal.throwIfAborted();
+					const end = Math.min(start + CHUNK, file.size);
+					upload.set('content-range', 'bytes ' + start + '-' + (end - 1) + '/' + file.size);
+					const response = await send(endpoint, {
+						method: 'POST', body: file.slice(start, end), headers: new Headers(upload), redirect: 'error', signal
+					});
+					if (!response.ok) return response;
+					const next = response.headers.get(TICKET);
+					if (response.status !== 204 || !next || !/^[a-f0-9]{32}$/.test(next) || (key && next !== key)) {
+						return Response.json({ message: '매체 전송을 확인하지 못했습니다.' }, { status: 409 });
+					}
+					key = next;
+					upload.set(TICKET, key);
+				}
+			}
+			signal.throwIfAborted();
+			if (!key) return Response.json({ message: '파일이 비어 있습니다.' }, { status: 400 });
+			headers.set(TICKET, key);
+			const saved = await send(url, { ...init, headers, signal });
+			if (saved.status === 204 && SaveTag.parse(saved.headers.get('etag'))) {
+				key = null;
+				// 저장된 해시의 메타는 구간을 삭제해도 남는다. 다음 편집과 다시 하기는 참조만 보낸다.
+				for (const [ref, file] of files) if (selected.get(ref) === file) selected.delete(ref);
+			}
+			return saved;
+		} finally {
+			// 이미 인수된 묶음은 취소되지 않는다. 연결이 끊겨도 서버가 만료시킨다.
+			if (key) void send(endpoint, {
+				method: 'DELETE', headers: { 'content-type': 'application/octet-stream', 'if-match': tag.text, [TICKET]: key }, redirect: 'error',
+				signal: AbortSignal.timeout(5000)
+			}).catch(() => {});
+		}
+	};
+
+	/** 해시 계산 중이거나 전송 중이어도 이 탭의 File을 놓고 뒤늦은 PUT을 막는다. */
+	function dispose() {
+		controller.abort();
+		selected.clear();
+	}
+
+	return { select, request, dispose };
+}
