@@ -62,16 +62,17 @@ test('한 번 저장하면 열린 카드와 아직 읽는 목록 모두 새 제�
 	const held = Promise.withResolvers<void>();
 	let slowReads = 0;
 	await slow.route(base + '/decks.json', async (route) => {
-		if (++slowReads === 2) {
+		if (++slowReads > 1) {
 			await releaseNew.promise;
 			return route.continue();
 		}
 		const response = await route.fetch();
 		held.resolve();
 		await release.promise;
-		await route.fulfill({ response });
+		// 브라우저가 앞 요청을 이미 취소했으면 그 요청에는 응답할 수 없다.
+		if (!route.request().failure()) await route.fulfill({ response });
 		late.resolve();
-	}, { times: 2 });
+	});
 	try {
 		await open(slow, base);
 		await held.promise;
