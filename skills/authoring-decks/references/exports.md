@@ -70,6 +70,8 @@ For theme errors, check the theme paths, intermediate symlinks and final files. 
 
 The bake process also reads scenes the deck does not use. A build error in one of those scenes can stop the bake and leave the last published files available. Fix the build error and check the live deck list after the next successful build. The hub retries the affected deck automatically.
 
+After deploying a new hub build with changes to the offline player or export code, the hub rebakes the live decks with that code. A change to the verifier alone can recheck the existing files. Check the current verdict before copying either format after an update.
+
 If a bake or publication lock is still refused on a retry at least five minutes after the first refusal, the hub shows Check failed and logs one `bake-lock` warning. Check for bake processes sharing the cache and hubs sharing the data directory. Wait for normal work to finish. If a manual bake exits 1 because the cache is locked, retry after the other process finishes. Empty lock files and markers with unverified owners can persist. Leave `.bake.lock` in the cache and `bakes/<id>/.publish.lock` in the data directory in place. If the warning persists after work stops, send the deck ID and warning to the hub operator. The hub keeps retrying and resumes when the lock clears without another save.
 
 For a macOS service, read `HUB_DATA_DIR` from the active plist. Replace `live` with the installed service name. Reusing a service name with a different hub or content root can select storage under `roots/<hash>/data/`. Aliases that resolve to the same hub and content folders use the same location. Older storage with an ownership record based on a different spelling can remain at its original location.
@@ -77,5 +79,7 @@ For a macOS service, read `HUB_DATA_DIR` from the active plist. Replace `live` w
 ```sh
 plutil -extract EnvironmentVariables.HUB_DATA_DIR raw -o - "$HOME/Library/LaunchAgents/dev.presentation-hub.live.plist"
 ```
+
+When starting the hub directly with `HUB_DATA_DIR`, resolve symlinks before interpreting any following `..` component. Look for the baked files in that actual directory.
 
 Once the list shows Ready to present, copy `deck.html` or `deck.zip` from `bakes/<id>/latest/` in the hub data directory. The same directory can contain completed files that failed comparison. `last-passed/` retains one passing copy and may omit recent edits. Multiple verification engines share that copy, so confirm Ready to present in the target environment. For a workspace deck, use the manual bake command above. Its success has no effect on the live verdict.

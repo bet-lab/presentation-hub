@@ -32,7 +32,10 @@ const current: GenerationsJson = {
 	lastBuild: null, generation: { dir: '', themeErrors: [], manifest: {
 		id: 'a', player: { html: '', js: '', css: [] }, themes: { default: { css: '', fonts: [] } },
 		scenes: { cards: { js: '', css: [], meta, preview: props } },
-		signatures: { player: 'p', scenes: [['cards', 's']], themes: [['default', 't']] }
+		signatures: {
+			player: 'a'.repeat(64), bake: 'b'.repeat(64),
+			scenes: [['cards', 'c'.repeat(64)]], themes: [['default', 'd'.repeat(64)]]
+		}
 	} }
 };
 

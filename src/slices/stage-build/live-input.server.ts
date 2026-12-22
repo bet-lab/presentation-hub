@@ -46,13 +46,21 @@ export function mediaStamp(contentRoot: string, homes: readonly string[], hashes
 	]).join('/');
 }
 
-/** 세대 전체의 id는 사본을 확인할 때만 쓴다. 무관한 장면·테마가 바뀌어도 이 서명은 같다. */
-export function renderKey(current: GenerationsJson, deck: Pick<LiveInput, 'scenes' | 'theme'>): string {
+type RenderTarget = Pick<LiveInput, 'scenes' | 'theme'>;
+
+/** 빠진 장면이 있어도 두 창과 첫 그림은 나머지 서명을 구분한다. 온전한 덱은 기존 해시를 유지한다. */
+function renderOf(current: GenerationsJson, deck: RenderTarget) {
 	const signatures = current.generation?.manifest.signatures;
-	const theme = signatures?.themes.find(([name]) => name === deck.theme)?.[1];
-	const scenes = deck.scenes.map((id) => signatures?.scenes.find(([name]) => name === id)?.[1]);
-	if (!signatures || !theme || scenes.includes(undefined)) return '';
-	return hash([signatures.player, theme, scenes]);
+	if (!signatures) return { render: '', complete: false };
+	const theme = signatures.themes.find(([name]) => name === deck.theme)?.[1] ?? { missing: deck.theme };
+	const scenes = deck.scenes.map((id) => signatures.scenes.find(([name]) => name === id)?.[1] ?? { missing: id });
+	const complete = typeof theme === 'string' && scenes.every((signature) => typeof signature === 'string');
+	return { render: hash([signatures.player, theme, scenes]), complete };
+}
+
+/** 세대 전체의 id는 사본을 확인할 때만 쓴다. 무관한 장면·테마가 바뀌어도 이 서명은 같다. */
+export function renderKey(current: GenerationsJson, deck: RenderTarget): string {
+	return renderOf(current, deck).render;
 }
 
 /** 원본 참조와 관계 후보를 먼저 모은다. 바이트가 뒤늦게 생기거나 선택 도중 오류가 나도 다시 볼 수 있다. */
@@ -72,7 +80,7 @@ export async function inputOf(
 	const { deck } = opened;
 	const { theme, segments } = deck;
 	const scenes = [...new Set(segments.map((segment) => segment.scene))];
-	const render = renderKey(current, { scenes, theme });
+	const { render, complete } = renderOf(current, { scenes, theme });
 	const segmentIds = presenter.stops.map(({ segment }) => {
 		const owner = segments[segment];
 		if (!owner) throw new Error('정지 자리에 해당하는 구간이 없다');
@@ -83,7 +91,7 @@ export async function inputOf(
 	const missing: string[] = [];
 	let selection: BakeSelectionJson = { media: [], aliases: {} };
 	let derived: DerivedMediaJson = [];
-	let failed = !render || segments.some((segment) =>
+	let failed = !complete || segments.some((segment) =>
 		metas.scenes.find((meta) => meta.id === segment.scene)?.version !== segment.sceneVersion);
 	try {
 		for (const candidate of await ports.candidates(uses)) media.add(candidate);
@@ -103,7 +111,7 @@ export async function inputOf(
 		failed = true;
 	}
 	const { deckHash, mediaHash } = bakeInputHashes(deck, selection);
-	const input = hash([deckHash, render, mediaHash, derived, missing]);
+	const input = hash([deckHash, render, mediaHash, derived, missing, current.generation?.manifest.signatures?.bake]);
 	return {
 		input, derived, deckHash, mediaHash, render, scenes, theme, media: [...media], segmentIds, hasPlaceholder, canvas: presenter.canvas,
 		stageFailed: !current.lastBuild?.ok,
