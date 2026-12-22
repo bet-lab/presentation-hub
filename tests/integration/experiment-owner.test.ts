@@ -628,7 +628,7 @@ describe.each(['try', 'restore', 'conflict'] as const)('%s로 실험을 만들�
 });
 
 it.each([
-	'새 파일', '무시된 파일', '고친 파일', '지운 파일', '스테이징'
+	'새 파일', '무시된 파일', '고친 파일', '지운 파일'
 ])('만들다 멈춘 폴더에 사용자의 %s가 있으면 남기고 폴더를 옮긴 뒤에만 다시 만든다', async (change) => {
 	const ctx = await setup();
 	const { live, owner, git, parent } = ctx;
@@ -636,14 +636,9 @@ it.each([
 	const root = join(parent, 'topic');
 	const path = change === '새 파일' ? 'note' : change === '무시된 파일' ? 'other-cache/note' : 'package.json';
 	const file = join(root, path);
-	const original = await readFile(join(root, 'package.json'));
 	if (change === '무시된 파일') await mkdir(join(root, 'other-cache'));
 	if (change === '지운 파일') await unlink(file);
 	else await writeFile(file, '사용자의 글');
-	if (change === '스테이징') {
-		await gitText(root, ['add', path]);
-		await writeFile(file, original);
-	}
 	const before = await gitText(root, ['status', '--porcelain', '--ignored']);
 	for (let i = 0; i < 2; i++) {
 		expect(await inWriteQueue(() => owner.take(live, 'topic'))).toMatchObject({
@@ -657,7 +652,7 @@ it.each([
 	expect(await gitText(tree.root, ['status', '--porcelain'])).toBe('');
 	expect(await inWriteQueue(() => owner.list(live))).toEqual([tree]);
 	expect(await git('branch', '--format=%(refname:short)')).toBe('main\ntopic');
-	if (change.endsWith('파일') && change !== '지운 파일') expect(await readFile(join(moved, path), 'utf8')).toBe('사용자의 글');
+	if (change !== '지운 파일') expect(await readFile(join(moved, path), 'utf8')).toBe('사용자의 글');
 });
 
 it('만들다 멈춘 폴더에 직접 만든 커밋은 폴더를 옮긴 뒤에도 브랜치에서 지우지 않는다', async () => {
@@ -676,12 +671,50 @@ it('만들다 멈춘 폴더에 직접 만든 커밋은 폴더를 옮긴 뒤에�
 	expect(await git('rev-parse', 'mine')).toBe(mine);
 });
 
-it('체크아웃 도중 끊겨 파일이 일부만 있어도 허브가 꺼낸 것만 걷고 다시 만든다', async () => {
+it.each(['워크트리', '실험 등록'] as const)('%s 직후 멈춘 실험의 스테이징에만 남은 변경은 폴더를 옮긴 뒤에도 지우지 않는다', async (stage) => {
+	const ctx = await setup();
+	const { live, owner, parent, dir } = ctx;
+	crashAfter(ctx, stage, { op: 'try', name: 'topic' });
+	const root = join(parent, 'topic');
+	const original = await readFile(join(root, 'package.json'));
+	await writeFile(join(root, 'package.json'), '스테이징한 글');
+	await gitText(root, ['add', 'package.json']);
+	await writeFile(join(root, 'package.json'), original);
+	const take = () => inWriteQueue(() => owner.take(live, 'topic'));
+	const told = { message: expect.stringMatching(/package\.json.*git diff --cached --binary.*git reset.*hub try topic/) };
+	if (stage === '워크트리') expect(await take()).toMatchObject(told);
+	else expect(await take()).toHaveProperty('message');
+	const moved = join(dir, 'moved');
+	await rename(root, moved);
+	for (let i = 0; i < 2; i++) expect(await take()).toMatchObject(told);
+	expect(await gitText(moved, ['show', ':package.json'])).toBe('스테이징한 글');
+	await gitText(moved, ['reset']);
+	expect(accepted(await take()).root).toBe(root);
+});
+
+it('만들다 멈춘 폴더에서 브랜치 없이 만든 커밋은 폴더를 옮긴 뒤에도 이름을 붙일 때까지 남긴다', async () => {
+	const ctx = await setup();
+	const { live, owner, git, parent, dir } = ctx;
+	crashAfter(ctx, '워크트리', { op: 'try', name: 'topic' });
+	const moved = join(dir, 'moved');
+	await gitText(join(parent, 'topic'), ['switch', '--detach']);
+	await gitText(join(parent, 'topic'), ['commit', '--allow-empty', '-m', '직접']);
+	await rename(join(parent, 'topic'), moved);
+	const take = () => inWriteQueue(() => owner.take(live, 'topic'));
+	expect(await take()).toMatchObject({ message: expect.stringMatching(/git branch <새 이름>.*hub try topic/) });
+	const mine = await gitText(moved, ['rev-parse', 'HEAD']);
+	await gitText(moved, ['branch', 'mine']);
+	expect(accepted(await take()).owner).toBe('files');
+	expect(await git('rev-parse', 'mine')).toBe(mine);
+});
+
+it.each(['체크아웃 도중', 'HEAD를 정하기 전'])('%s 끊겨 파일이 일부만 있어도 허브가 꺼낸 것만 걷고 다시 만든다', async (step) => {
 	const ctx = await setup();
 	const { live, owner, parent } = ctx;
 	crashAfter(ctx, '워크트리', { op: 'try', name: 'topic' });
 	await unlink(join(live.commonDir, 'worktrees/topic/index'));
 	await unlink(join(parent, 'topic/package.json'));
+	if (step === 'HEAD를 정하기 전') await writeFile(join(live.commonDir, 'worktrees/topic/HEAD'), '0'.repeat(40) + '\n');
 	const tree = accepted(await inWriteQueue(() => owner.take(live, 'topic')));
 	expect(await gitText(tree.root, ['status', '--porcelain'])).toBe('');
 });

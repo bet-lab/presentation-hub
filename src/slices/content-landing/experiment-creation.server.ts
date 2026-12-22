@@ -1,7 +1,7 @@
 /** 실험을 만들기 전에 남기는 기록. 강제 종료된 뒤 허브가 만들다 만 것과 사용자가 쓴 것을 가른다. */
-import { lstatSync, mkdirSync, readdirSync, realpathSync, rmdirSync, unlinkSync } from 'node:fs';
+import { existsSync, lstatSync, mkdirSync, readdirSync, realpathSync, rmdirSync, unlinkSync } from 'node:fs';
 import { devNull } from 'node:os';
-import { basename, dirname, join } from 'node:path';
+import { basename, dirname, join, resolve } from 'node:path';
 import * as v from 'valibot';
 import { gitText } from '../../platform/git.server.ts';
 import { bindCheckout, readHead, type Checkout } from './checkout.server.ts';
@@ -100,6 +100,37 @@ async function changedIn(live: Checkout, name: string, root: string, commit: Obj
 	return path === undefined ? null : JSON.stringify(path);
 }
 
+/** 폴더를 옮겨도 인덱스는 Git 공용 디렉터리의 등록에 남는다. 등록이 가리키는 원래 자리로 찾는다. */
+function adminOf(live: Checkout, root: string): string | null {
+	const parent = join(live.commonDir, 'worktrees');
+	if (!managedFolder(parent)) return null;
+	for (const name of readdirSync(parent)) {
+		const pointer = regularFile(join(parent, name, 'gitdir'));
+		const target = pointer && Buffer.from(pointer.bytes).toString('utf8').trimEnd();
+		if (target && resolve(parent, name, target) === join(root, '.git')) return join(parent, name);
+	}
+	return null;
+}
+
+/** 등록을 걷으면 작업 폴더에는 없는 스테이징한 내용과 이름 없는 커밋이 함께 사라진다. */
+async function heldByAdmin(live: Checkout, root: string, admin: string, commit: ObjectName): Promise<string | null> {
+	const git = (...args: string[]) => gitText(live.root, ['--git-dir=' + admin, ...args]);
+	const place = `폴더 ${folderName(root)}(옮겼으면 옮긴 폴더)`;
+	if (existsSync(join(admin, 'index'))) {
+		const [staged] = (await git('diff-index', '--cached', '--name-only', '-z', 'HEAD', '--')).split('\0');
+		if (staged) return `${place}에 스테이징한 변경(${JSON.stringify(staged)})이 있어 그대로 두었습니다. ` +
+			'그 폴더에서 git diff --cached --binary > staged.patch로 저장하고 git reset을 실행한 뒤';
+	}
+	// Git은 워크트리를 만드는 동안 HEAD에 빈 객체 이름을 적어 둔다. 그때 끊긴 등록에는 잃을 커밋이 없다.
+	const pointer = regularFile(join(admin, 'HEAD'));
+	if (!pointer || /^0+\s*$/.test(Buffer.from(pointer.bytes).toString('utf8'))) return null;
+	const head = await git('rev-parse', 'HEAD');
+	if (head !== commit.text && !await git('for-each-ref', '--count=1', '--contains', head)) {
+		return `${place}에 어느 브랜치에도 없는 커밋이 있어 그대로 두었습니다. 그 폴더에서 git branch <새 이름>으로 이름을 붙인 뒤`;
+	}
+	return null;
+}
+
 /**
  * 만들다 만 폴더·등록·브랜치를 걷는다. 사용자가 쓴 것이 있으면 아무것도 지우지 않고 무엇을 옮길지 돌려준다.
  * 확인한 파일만 하나씩 지우므로 그사이 생긴 파일이 있으면 폴더가 남는다.
@@ -115,16 +146,20 @@ export async function discardCreation(
 	const ref = 'refs/heads/' + name;
 	const tip = await gitText(live.root, ['for-each-ref', '--format=%(objectname)', ref]);
 	const tree = await treeOf(live, commit);
-	let index: string | null = null;
+	let admin = adminOf(live, root);
 	const present = !!lstatSync(root, { throwIfNoEntry: false });
 	if (present) {
 		if (!own()) return `${move}는 허브가 만들던 것이 아니어서 그대로 두었습니다. 폴더를 다른 곳으로 옮긴 뒤`;
 		const pointer = regularFile(join(root, '.git'));
 		if (pointer) {
-			const admin = Buffer.from(pointer.bytes).toString('utf8').replace(/^gitdir: /, '').trimEnd();
+			admin = Buffer.from(pointer.bytes).toString('utf8').replace(/^gitdir: /, '').trimEnd();
 			if (dirname(admin) !== join(live.commonDir, 'worktrees')) return foreign('".git"');
-			index = join(admin, 'index');
 		}
+	}
+	const held = admin && await heldByAdmin(live, root, admin, commit);
+	if (held) return held;
+	const index = admin && join(admin, 'index');
+	if (present) {
 		const changed = await changedIn(live, name, root, commit, tree, index);
 		if (changed !== null) return foreign(changed);
 	}
@@ -140,7 +175,7 @@ export async function discardCreation(
 		if (index && lstatSync(index, { throwIfNoEntry: false })) unlinkSync(index);
 		for (const path of found.files) unlinkSync(join(root, path));
 		for (const path of found.folders.reverse()) rmdirSync(join(root, path));
-		if (index) unlinkSync(join(root, '.git'));
+		if (lstatSync(join(root, '.git'), { throwIfNoEntry: false })) unlinkSync(join(root, '.git'));
 		rmdirSync(root);
 	}
 	if (rows.some((row) => row.path === root)) {
