@@ -1,0 +1,137 @@
+<script lang="ts">
+	import { tick, untrack } from 'svelte';
+	import { followClip, mediaReady, mediaUrl, useHold, type Clip, type SceneInput } from '@presentation-hub/scene-kit';
+	import type { Props } from './scene.ts';
+
+	type MediaBox = Extract<Props['boxes'][number], { kind: 'image' | 'video' }>;
+	let { box, visible, progress, time, phase, mode }: Pick<SceneInput, 'progress' | 'time' | 'phase' | 'mode'> & {
+		box: MediaBox;
+		visible: boolean;
+	} = $props();
+
+	const hold = useHold();
+	const src = $derived(mediaUrl(box.src));
+	let image: HTMLImageElement | null = $state(null);
+	let decoded = $state(false);
+	let video: HTMLVideoElement | null = $state(null);
+	let still: HTMLCanvasElement | null = $state(null);
+	let clip: Clip | undefined = $state.raw();
+	let drawing = $state.raw<Promise<void>>();
+	let shown = $state(false);
+	let unread = $state(false);
+
+	/** 읽기와 그리기가 끝날 약속을 만든다. 교체된 입력의 늦은 그리기와 실패는 버린다. */
+	function prepareMedia(loading: Promise<void>, draw?: () => void) {
+		let live = true;
+		const current = loading.then(() => {
+			if (live) draw?.();
+		}, (cause: unknown) => {
+			if (live) throw cause;
+		});
+		const ready = mediaReady(current, mode).then(async (read) => {
+			if (read || !live) return;
+			unread = true;
+			await tick();
+		});
+		return { ready, cancel: () => { live = false; } };
+	}
+
+	$effect(() => {
+		if (!image) return;
+		const task = prepareMedia(image.decode(), () => { decoded = true; });
+		hold(task.ready);
+		return task.cancel;
+	});
+
+	$effect(() => {
+		if (!video) return;
+		const current = followClip(video, src);
+		clip = current;
+		const task = prepareMedia(current.read);
+		hold(task.ready);
+		return () => {
+			task.cancel();
+			current.stop();
+			clip = undefined;
+		};
+	});
+
+	// 감춘 동안에는 첫 프레임에서 멈춘다. 다시 나타나면 해당 구간의 장면 시각으로 간다.
+	$effect(() => {
+		if (!clip || !video) return;
+		const element = video;
+		const frame = still;
+		if (!visible) shown = false;
+		// 첫 프레임을 보인 일 자체가 새 입력으로 잡혀 탐색과 준비를 다시 걸지 않게 한다.
+		const reveal = visible && mode !== 'capture' && !untrack(() => shown) ? () => { shown = true; } : undefined;
+		const followed = clip.follow(visible ? time : 0, visible && phase !== 'idle' && mode !== 'capture', reveal);
+		// Chrome은 영상의 화면 합성과 인쇄에 서로 다른 색 변환을 쓴다. 캡처 화면과 PDF에는
+		// 탐색이 끝난 같은 프레임을 원래 해상도로 그린다. 발표의 동영상 재생은 그대로 둔다.
+		const task = prepareMedia(followed, () => {
+			if (!frame) return;
+			frame.width = element.videoWidth;
+			frame.height = element.videoHeight;
+			// WebKit은 GPU 캔버스에 같은 프레임을 그려도 채널 값이 1씩 다를 때가 있다. 색 변환을 CPU에 맡겨 늘 같은 값을 얻는다.
+			const context = frame.getContext('2d', { willReadFrequently: true });
+			if (!context || !frame.width || !frame.height || element.error || element.seeking ||
+				element.readyState < HTMLMediaElement.HAVE_CURRENT_DATA) {
+				throw new Error('영상의 정지 화면을 그릴 수 없다');
+			}
+			context.drawImage(element, 0, 0);
+		});
+		drawing = task.ready;
+		return () => {
+			task.cancel();
+			drawing = undefined;
+		};
+	});
+
+	// 무대는 진행도만 달라져도 새 입력의 준비를 따로 센다. 같은 프레임을 다시 탐색하거나
+	// 그리지 않고, 아래 입력 중 하나가 바뀔 때마다 지금 그리는 약속을 그 입력에도 건다.
+	$effect(() => {
+		if (!drawing) return;
+		void progress;
+		void time;
+		void phase;
+		hold(drawing);
+	});
+</script>
+
+{#if unread}
+	<div data-media-unread role="img" aria-label={box.alt}></div>
+{:else if box.kind === 'image'}
+	<img bind:this={image} {src} alt={box.alt} data-decoding={mode === 'capture' && !decoded ? '' : undefined} />
+{:else}
+	<video bind:this={video} class:concealed={!shown} aria-label={box.alt} muted loop playsinline preload="auto"></video>
+	{#if visible && mode === 'capture'}
+		<canvas bind:this={still} aria-hidden="true"></canvas>
+	{/if}
+{/if}
+
+<style>
+	img,
+	video,
+	canvas,
+	[data-media-unread] {
+		display: block;
+		width: 100%;
+		height: 100%;
+		object-fit: contain;
+		background: var(--color-surface);
+	}
+
+	/* 첫 탐색 중에는 배경을 그대로 보인다. 캡처에서는 캔버스만 인쇄한다. */
+	.concealed {
+		opacity: 0;
+	}
+
+	canvas {
+		position: absolute;
+		inset: 0;
+	}
+
+	[data-media-unread] {
+		box-sizing: border-box;
+		border: 1px solid var(--color-border);
+	}
+</style>

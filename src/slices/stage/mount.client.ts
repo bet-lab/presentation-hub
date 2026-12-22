@@ -1,19 +1,18 @@
-import type { SceneInput } from '@presentation-hub/scene-kit/core';
-import { InvalidPixelRatio, InvalidViewSize, PixelRatio, ViewSize, type LogicalCanvas } from './canvas.values.ts';
-import { ThemeName } from './deck.values.ts';
+import type { MountedScene, SceneInput } from '@presentation-hub/scene-kit/core';
+import { InvalidPixelRatio, InvalidViewSize, PixelRatio, Scale, ViewSize, type LogicalCanvas } from './canvas.values.ts';
+import { Fraction, ThemeName } from './deck.values.ts';
 import type { NoTheme } from './deck.model.ts';
 import { fitCanvas } from './fit.decide.ts';
 import type { SceneModule } from './message.wire.ts';
 import { createPageFrameLayer } from './page-frame.client.ts';
 import { EnteringLayer, Hidden, LeavingLayer, type NoPageFrame, type PageFrame, type Shown } from './segment.model.ts';
 
+declare const __PH_PUSH__: boolean;
+declare const __PH_ZOOM__: boolean;
+
 // 장면 모듈 하나를 mount 하고, 논리 캔버스 크기의 무대를 창에 맞춘다.
 
-export type MountedSceneModule = {
-	ready?: Promise<void>;
-	update(input: SceneInput): void | Promise<void>;
-	destroy(): void;
-};
+export type MountedSceneModule = MountedScene<Record<string, unknown>>;
 
 /**
  * 장면 모듈을 root 에 mount 한다. 그 모듈이 묶인 scene-kit 에 매체 해석기를 먼저 건다.
@@ -70,6 +69,12 @@ export function createStageFrame(
 	theme: ThemeName | NoTheme
 ): StageFrame {
 	const doc = root.ownerDocument;
+	// 플레이어 문서 자체가 무대의 고정된 창이다. 절대 위치의 무대를 이 안에서만 자른다.
+	// overflow: hidden은 창 밖 단추가 초점을 받을 때 안쪽을 스크롤하므로 clip을 쓴다.
+	if (root === doc.body && (typeof __PH_PUSH__ === 'undefined' || __PH_PUSH__)) {
+		root.style.position = 'relative';
+		root.style.overflow = 'clip';
+	}
 	const stage = doc.createElement('div');
 	stage.className = 'ph-stage';
 	stage.style.position = 'absolute';
@@ -88,16 +93,61 @@ export function createStageFrame(
 	target.style.height = '100%';
 	if (theme instanceof ThemeName) target.dataset.theme = theme.text;
 	stage.append(target);
+	// 창을 다시 맞추면 같은 진행도에서 새 기기 픽셀 격자에 맞춰 다시 그린다.
+	let placed: ReturnType<typeof fitCanvas> | undefined;
+	let ratio = PixelRatio.one();
+	let layer: EnteringLayer | LeavingLayer | null = null;
+	let transform = '';
+	const position = (): void => {
+		if (!placed) return;
+		const { offset, scale } = placed;
+		let next = `translate(${offset.x}px, ${offset.y}px) scale(${scale.value})`;
+		let clip = '';
+		if ((typeof __PH_PUSH__ === 'undefined' || __PH_PUSH__) && layer?.motion instanceof Fraction) {
+			// 두 이동량을 따로 반올림하면 폭이 소수 기기 픽셀일 때 틈이 난다. 양쪽 모두 같은 이음선의 화면 좌표를 쓴다.
+			const leaving = layer instanceof LeavingLayer;
+			const edge = canvas.width * (leaving ? 1 - layer.motion.value : layer.motion.value);
+			const pixel = Math.round((offset.x + edge * scale.value) * ratio.value);
+			const aligned = (pixel / ratio.value - offset.x) / scale.value;
+			const seam = edge === 0 || edge === canvas.width ? edge : Math.max(0, Math.min(canvas.width, aligned));
+			const distance = leaving ? canvas.width - seam : seam;
+			next += ` translateX(${leaving ? -distance : distance}px)`;
+			clip = leaving ? `inset(0 0 0 ${distance}px)` : `inset(0 ${distance}px 0 0)`;
+		}
+		if ((typeof __PH_ZOOM__ === 'undefined' || __PH_ZOOM__) && layer?.motion instanceof Scale) {
+			const zoom = layer.motion.value;
+			const gap = (1 - zoom) / 2;
+			next += ` translate(${canvas.width * gap}px, ${canvas.height * gap}px) scale(${zoom})`;
+		}
+		if (transform !== next) {
+			transform = next;
+			stage.style.transform = transform;
+			stage.style.clipPath = clip;
+		}
+	};
 	const fit = (): void => {
 		const size = ViewSize.parse(view.innerWidth, view.innerHeight);
 		if (size instanceof InvalidViewSize) return;
 		// 비율은 맞출 때마다 읽는다. 창을 다른 화면으로 옮기거나 확대하면 resize 와 함께 바뀐다
-		const ratio = PixelRatio.parse(view.devicePixelRatio);
-		const placed = fitCanvas(canvas, size, ratio instanceof InvalidPixelRatio ? PixelRatio.one() : ratio);
-		stage.style.transform = `translate(${placed.offset.x}px, ${placed.offset.y}px) scale(${placed.scale.value})`;
+		const parsed = PixelRatio.parse(view.devicePixelRatio);
+		ratio = parsed instanceof InvalidPixelRatio ? PixelRatio.one() : parsed;
+		placed = fitCanvas(canvas, size, ratio);
+		position();
 	};
+	let hidden = false;
+	// inert는 초점과 입력만 막는다. 숨기는 순간의 재생과 뒤늦은 autoplay도 멈춘다.
+	const pauseHidden = (event: Event): void => {
+		if (hidden && event.target instanceof HTMLVideoElement) event.target.pause();
+	};
+	stage.addEventListener('play', pauseHidden, true);
 	const setVisibility = (shown: Shown): void => {
-		const layer = shown instanceof EnteringLayer || shown instanceof LeavingLayer ? shown : null;
+		const idle = shown instanceof Hidden;
+		if (!hidden && idle) {
+			for (const video of target.querySelectorAll('video')) if (!video.paused) video.pause();
+		}
+		hidden = idle;
+		layer = shown instanceof EnteringLayer || shown instanceof LeavingLayer ? shown : null;
+		position();
 		// 불투명도는 소수 셋째 자리까지 건다. 다 보이면(1) 걸지 않는다
 		const opacity = shown instanceof Hidden ? 0 : layer === null ? 1 : Math.round(layer.opacity.value * 1000) / 1000;
 		stage.style.opacity = opacity === 1 ? '' : String(opacity);
@@ -107,5 +157,11 @@ export function createStageFrame(
 	const pageFrame = createPageFrameLayer(target);
 	fit();
 	root.append(stage);
-	return { target, fit, setVisibility, setPageFrame: (frame) => pageFrame.set(frame), remove: () => stage.remove() };
+	return {
+		target, fit, setVisibility, setPageFrame: (frame) => pageFrame.set(frame),
+		remove: () => {
+			stage.removeEventListener('play', pauseHidden, true);
+			stage.remove();
+		}
+	};
 }

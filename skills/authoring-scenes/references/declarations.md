@@ -38,7 +38,7 @@ Use the following `tsconfig.json` so type checking resolves the host packages an
 
 ## Lay out the files
 
-Inside `scenes/<id>/` put `scene.ts`, exactly one of `Scene.svelte` and `mount.ts`, and optionally `preview.json` containing the props object itself. Avoid device paths. The hub ignores incomplete or invalidly named folders during discovery. Put shared code in `scenes/_shared/`. Reserve `title`, `section`, `two-column`, `big-number`, `chart`, `full-image`, `pan-board` and `placeholder` for the built-ins.
+Inside `scenes/<id>/` put `scene.ts`, exactly one of `Scene.svelte` and `mount.ts`, and optionally `preview.json` containing the props object itself. Avoid device paths. The hub ignores incomplete or invalidly named folders during discovery. Put shared code in `scenes/_shared/`. Reserve `title`, `section`, `two-column`, `big-number`, `chart`, `full-image`, `pan-board`, `placeholder` and `free-layout` for the built-ins.
 
 ```ts
 import { defineScene, list, media, text } from '@presentation-hub/scene-kit';
@@ -66,8 +66,14 @@ Node loads this file during the build. Keep DOM access and rendering in the rend
 | `color({ label })` | Theme color name. Use it as `style:color="var({props.accent})"`. |
 | `select({ label, options })` | One of a nonempty list of unique strings |
 | `list(field)` | Array of the inner field type, including nested lists |
+| `beat({ label })` | Integer stop number in the file. The stage passes the corresponding progress. |
+| `variant({ label, tag, cases })` | Object containing the string discriminator and exactly the fields of the selected case |
 
-Use a readable label for each field. `kind` is `slide` or `continuous` for catalog filtering. For a scene that can resume after a split, separately set `continuable: true`. Optional default `beats` increase strictly from above 0 to 1 and end at 1. `beatDur` defaults to 800 ms and must be positive and at most `Number.MAX_SAFE_INTEGER`. Optional `anchors` are unique nonempty element names. Morph transitions currently crossfade.
+Give `cases` at least one entry. Keep the `tag` key out of every case's fields. Nest fields as needed, including `list(variant(...))`. Use the discriminator to narrow `PropsOf`. Diagnostics include the path into the nested value.
+
+After migration the stage resolves beat numbers against the segment's original stops. For beats at 0.17 and 0.83, `appear: 2` becomes 0.83 in `props`. Test `progress >= props.appear` on every redraw. Number 0 is arrival. Keep the integer in the saved file. In `preview.json` count from arrival using the scene's default beats. The Chrome checker inserts probes at 0, 0.5 and 1 and remaps numbers only in its temporary deck to preserve the authored progress.
+
+Use a readable label for each field. `kind` is `slide` or `continuous` for catalog filtering. For a scene that can resume after a split, separately set `continuable: true`. Optional default `beats` increase strictly from above 0 to 1 and end at 1. `beatDur` defaults to 800 ms and must be positive and at most `Number.MAX_SAFE_INTEGER`. Optional `anchors` are unique nonempty element names. Use [morph anchors](rendering.md#morph-anchors) to pair visible marks across scenes.
 
 ## Migrate old props
 
@@ -86,6 +92,6 @@ Handle each supported starting version in one synchronous call. Carry forward al
 
 ## Resolve imports
 
-Import kit APIs from `@presentation-hub/scene-kit`. Its `/core` path belongs to the engine. Use host `svelte` and supported subpaths, declared packages, or relative paths resolving inside `scenes/` after following links. Avoid hidden folders and direct files under `node_modules`.
+Import kit APIs from `@presentation-hub/scene-kit`. Its `/core` path belongs to the engine. Use host `svelte` and supported subpaths, declared packages, or relative paths whose intermediate links and final targets stay inside `scenes/`. A link that leaves the root and comes back is skipped. For absolute links the hub accepts spelling differences in the root only when each differing directory is the same physical directory on this filesystem. An intervening symlink cannot stand in for the root. Avoid hidden folders and direct files under `node_modules`.
 
 Keep hub internals (`$app/*`, `$lib/*`, `#…`, source paths), external URLs, data URLs and workers (`Worker`, `SharedWorker`, `?worker`) out of the import graph. Apply the same local path rules to CSS `@import`, `url()`, `image-set()` and `composes … from`. Avoid root-absolute paths. Use literal strings or template literals for dynamic imports. Import CSS statically from the scene. Dynamically loaded code containing styles fails with `async-css`.

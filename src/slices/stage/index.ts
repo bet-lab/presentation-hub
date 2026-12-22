@@ -7,6 +7,7 @@
 export type { Mount, SceneInput } from '@presentation-hub/scene-kit/core';
 export type { BootJson } from './boot.wire.ts';
 export type { DeckWindow } from './capture.client.ts';
+export type { ReadFrameTiming } from './frame-timing.client.ts';
 export { readExpanderInput, readPlan } from './deck-plan.wire.ts';
 export type {
 	BakedMediaJson,
@@ -15,6 +16,7 @@ export type {
 	HubMessageJson,
 	KeyMessageJson,
 	LoadMessageJson,
+	ProgressMessageJson,
 	PlayerReplyJson,
 	SceneModule,
 	ThemeMessageJson

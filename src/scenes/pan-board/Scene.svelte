@@ -1,7 +1,6 @@
 <script lang="ts">
 	import { tick } from 'svelte';
-	import { mediaReady, mediaUrl, useHold, type SceneInput } from '@presentation-hub/scene-kit';
-	import { followClip, type Clip } from './clip.ts';
+	import { followClip, mediaReady, mediaUrl, useHold, type Clip, type SceneInput } from '@presentation-hub/scene-kit';
 
 	let { props, progress, time, phase, mode, canvas }: SceneInput = $props();
 	const hold = useHold();

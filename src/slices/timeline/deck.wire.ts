@@ -13,6 +13,7 @@ import {
 	FrameOn,
 	HidesFrame,
 	ManualBeat,
+	MorphEnter,
 	OtherEnter,
 	PartSegment,
 	SegmentBody,
@@ -263,7 +264,9 @@ const enterOf = (raw: ReadSegmentJson['enter']): Enter => {
 	const entries: Record<string, unknown> = raw;
 	const move = new WrittenMove(optional(entries['dur'], Millis.parse), optional(entries['ease'], EaseName.parse));
 	const params = optional(entries['params'], TransitionParams.parse);
-	return raw.kind === 'continue' ? new ContinueEnter(move, params) : new OtherEnter(must(TransitionName.parse(raw.kind)), move, params);
+	if (raw.kind === 'continue') return new ContinueEnter(move, params);
+	if (raw.kind === 'morph') return new MorphEnter(move, params);
+	return new OtherEnter(must(TransitionName.parse(raw.kind)), move, params);
 };
 
 const beatOf = (raw: ReadSegmentJson['beats'][number]): Beat => {

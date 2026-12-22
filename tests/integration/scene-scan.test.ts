@@ -28,13 +28,14 @@ const writeScene = (root: string, name: string, files: string[]): void => {
 };
 
 describe('scanScenes', () => {
-	it('기본 예제 폴더에서 허브의 기본 장면 여덟과 sample-card 를 얻는다', async () => {
+	it('기본 예제 폴더에서 허브의 기본 장면 아홉과 sample-card 를 얻는다', async () => {
 		const result = await scan({});
 		expect(result.ok).toBe(true);
 		if (!result.ok) return;
 		expect(result.list.scenes.map((s) => [s.id, s.root, s.entry])).toEqual([
 			['big-number', 'hub', 'svelte'],
 			['chart', 'hub', 'svelte'],
+			['free-layout', 'hub', 'svelte'],
 			['full-image', 'hub', 'svelte'],
 			['pan-board', 'hub', 'svelte'],
 			['placeholder', 'hub', 'svelte'],
@@ -68,7 +69,7 @@ describe('scanScenes', () => {
 	it('scenes 폴더가 없는 내용 폴더는 허브 장면만 얻는다', async () => {
 		mkdirSync(join(tmp, 'content'));
 		const result = await scan({ PRESENTATION_CONTENT: join(tmp, 'content') });
-		expect(result.ok && result.list.scenes.map((s) => s.id)).toEqual(['big-number', 'chart', 'full-image', 'pan-board', 'placeholder', 'section', 'title', 'two-column']);
+		expect(result.ok && result.list.scenes.map((s) => s.id)).toEqual(['big-number', 'chart', 'free-layout', 'full-image', 'pan-board', 'placeholder', 'section', 'title', 'two-column']);
 	});
 
 	it('운영체제 파일과 쓰다 만 폴더와 파일은 건너뛴다', async () => {
@@ -112,11 +113,32 @@ describe('scanScenes', () => {
 		const result = await scan({ PRESENTATION_CONTENT: real });
 		expect(result.ok).toBe(true);
 		if (!result.ok) return;
+		expect(result.skipped).toEqual(expect.arrayContaining(['leaky/Scene.svelte', 'peek/preview.json', 'sibling/Scene.svelte'].map(
+			(path) => ({ root: 'content', path, reason: expect.stringContaining('밖') })
+		)));
+		expect(JSON.stringify(result.skipped)).not.toContain(tmp);
 		const content = result.list.scenes.filter((s) => s.root === 'content');
 		expect(content.map((s) => [s.id, s.entry, s.preview])).toEqual([
 			['inside', 'svelte', join(real, 'scenes', 'inside', 'preview.json')],
 			['peek', 'svelte', null]
 		]);
+	});
+
+	it('밖에 나갔다 돌아오는 링크와 순환 링크는 대상 대신 상대 이름과 사유를 남긴다', async () => {
+		const root = join(tmp, 'content');
+		writeScene(root, 'ok', ['scene.ts', 'Scene.svelte', 'props.json', 'odd\\name']);
+		const dir = join(root, 'scenes/ok');
+		symlinkSync(join(dir, 'props.json'), join(tmp, 'outside'));
+		symlinkSync(join(tmp, 'outside'), join(dir, 'preview.json'));
+		symlinkSync('loop', join(root, 'scenes/loop'));
+		const result = await scan({ PRESENTATION_CONTENT: root });
+		expect(result.ok && result.list.scenes.find((scene) => scene.id === 'ok')?.preview).toBeNull();
+		expect(result.skipped).toEqual(expect.arrayContaining([
+			expect.objectContaining({ path: 'ok/odd\\name', reason: expect.stringContaining('이름') }),
+			expect.objectContaining({ path: 'ok/preview.json', reason: expect.stringContaining('밖') }),
+			expect.objectContaining({ path: 'loop', reason: expect.stringContaining('순환') })
+		]));
+		expect(JSON.stringify(result.skipped)).not.toContain(tmp);
 	});
 
 	it('두 뿌리에 같은 id 가 있으면 실패로 돌려준다', async () => {
@@ -126,7 +148,7 @@ describe('scanScenes', () => {
 		expect(result.ok).toBe(false);
 		if (result.ok) return;
 		expect(result.errors).toHaveLength(1);
-		expect(result.errors[0]).toContain('title');
+		expect(result.errors[0]).toMatchObject({ scene: 'title', message: expect.stringContaining('title') });
 	});
 
 	it('시험용 내용 사본에서 sample-card 를 얻고 그 폴더가 제 의존성을 가진다', async () => {
@@ -137,6 +159,7 @@ describe('scanScenes', () => {
 				'big-number',
 				'chart',
 				'css-motion',
+				'free-layout',
 				'full-image',
 				'lerp-card',
 				'media-card',

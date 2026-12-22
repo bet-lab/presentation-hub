@@ -70,7 +70,7 @@ export async function runBuilder(req: BuildRequestJson, o: BuilderOptions): Prom
 		return { reply: { ...reply, themeErrors }, lingering: null };
 	}
 	return {
-		reply: { ok: false, errors: reply.errors.map((e) => ({ ...e, message: buildMessage(e.message, scope) })) },
+		reply: { ...reply, errors: reply.errors.map((e) => ({ ...e, message: buildMessage(e.message, scope) })) },
 		lingering: null
 	};
 }

@@ -194,3 +194,19 @@ export class SceneProps {
 		return new SceneProps({ ...raw });
 	}
 }
+
+/** 한 번 올린 장면 안에서 1부터 증가한다. 새 장면을 올리는 번호와 섞지 않는다. */
+export class UpdateRevision {
+	declare private readonly nominal: void;
+	private constructor(readonly value: number) {}
+
+	/** 안전한 양의 정수만 갱신 번호로 받는다. */
+	static parse(raw: unknown): UpdateRevision | InvalidValue {
+		return typeof raw === 'number' && Number.isSafeInteger(raw) && raw > 0 ? new UpdateRevision(raw) : new InvalidValue();
+	}
+
+	/** 아직 갱신하지 않았거나 앞선 번호보다 큰 경우만 받는다. */
+	follows(previous: UpdateRevision | null): boolean {
+		return previous === null || this.value > previous.value;
+	}
+}

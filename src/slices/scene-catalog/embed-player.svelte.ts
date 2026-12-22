@@ -15,7 +15,8 @@ import {
 	themeMessage,
 	type EmbedGenerationJson,
 	type DeckFileJson,
-	type KeyMessageJson
+	type KeyMessageJson,
+	type TransitionJson
 } from './embed.wire.ts';
 
 export type EmbedNotice = { kind: 'theme-unavailable' | 'font-unavailable'; text: string };
@@ -36,6 +37,8 @@ export function drawing(view: EmbedView): boolean {
 
 export type EmbedPlayer = {
 	readonly view: EmbedView;
+	/** 지금 덱의 마지막 전환 판정이다. 자리나 알림을 바꾸지 않는다. */
+	readonly transition: TransitionJson | null;
 	/** 덱을 새 번호로 보내 정지 자리 at 을 그리게 한다 */
 	deck(generation: EmbedGenerationJson, deck: DeckFileJson, at: number): void;
 	key(message: KeyMessageJson): void;
@@ -52,6 +55,7 @@ export type EmbedPlayer = {
 
 export function createEmbedPlayer(o: { post(message: unknown): void }): EmbedPlayer {
 	let seq = 0;
+	let transition = $state.raw<TransitionJson | null>(null);
 	// 지금 덱이 key·theme 을 받는다(보낸 deck 이 거절되지 않았다)
 	let accepting = false;
 	// 마지막 끝 답 뒤에 받은 알림. 다음 끝 답이 올 때 화면의 알림이 된다
@@ -69,8 +73,10 @@ export function createEmbedPlayer(o: { post(message: unknown): void }): EmbedPla
 
 	return {
 		view,
+		get transition() { return transition; },
 		deck: (generation, deck, at) => {
 			seq += 1;
+			transition = null;
 			accepting = true;
 			gathered = [];
 			view.at = null;
@@ -88,6 +94,7 @@ export function createEmbedPlayer(o: { post(message: unknown): void }): EmbedPla
 		},
 		clear: () => {
 			seq += 1;
+			transition = null;
 			accepting = false;
 			gathered = [];
 			view.at = null;
@@ -98,7 +105,9 @@ export function createEmbedPlayer(o: { post(message: unknown): void }): EmbedPla
 		receive: (data) => {
 			const reply = readEmbedReply(data);
 			if (reply === null || reply.seq !== seq) return;
-			if (reply.type === 'stop') {
+			if (reply.type === 'transition') {
+				if (accepting && (transition === null || transition.move < reply.move)) transition = reply;
+			} else if (reply.type === 'stop') {
 				view.at = reply.at;
 				view.failure = null;
 				settle();
@@ -111,6 +120,7 @@ export function createEmbedPlayer(o: { post(message: unknown): void }): EmbedPla
 				view.failure = `정지 자리 ${reply.at + 1} 의 준비됨이 실패했다. ${reply.message}`;
 				settle();
 			} else if (reply.type === 'deck-rejected') {
+				transition = null;
 				// 플레이어가 지금 덱을 없앴다. 다음 deck 까지 key·theme 을 보내지 않는다
 				accepting = false;
 				view.at = null;

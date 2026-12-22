@@ -19,6 +19,21 @@ const harness = () => {
 };
 
 describe('createEmbedPlayer', () => {
+	it('전환 진단은 현 덱의 가장 새 이동만 기억하고 자리와 끝 답 알림을 건드리지 않는다', () => {
+		const { player } = harness();
+		player.deck(generation, deck, 0);
+		player.receive({ type: 'stop', seq: 1, at: 0 });
+		const report = { type: 'transition', seq: 1, move: 4, segment: 's2', requested: 'morph', actual: 'crossfade',
+			matched: [], excluded: [{ name: 'heading', reason: '없음' }], reason: '짝 없음' };
+		player.receive(report);
+		player.receive({ ...report, move: 3 });
+		expect(player.transition).toEqual(report);
+		expect(player.view).toEqual({ at: 0, rejected: false, notices: [], failure: null });
+		player.deck(generation, deck, 1);
+		player.receive(report);
+		expect(player.transition).toBeNull();
+	});
+
 	it('deck 마다 새 seq 를 달아 보내고, 그 seq 의 stop 으로 지금 자리를 적는다. 같은 seq 의 stop 이 여럿 오면 마지막 것이 지금 자리다', () => {
 		const { player, posted } = harness();
 		player.deck(generation, deck, 0);

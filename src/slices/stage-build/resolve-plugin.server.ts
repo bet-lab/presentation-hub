@@ -23,7 +23,7 @@ import {
 	routeDependencyImport,
 	routeImport
 } from './import-rule.decide.ts';
-import { CODE_FILE, dynamicPaths, scanCodeFile, workerQuery } from './scene-source.server.ts';
+import { CODE_FILE, dynamicPaths, scanCodeFile, sceneOfFile, workerQuery } from './scene-source.server.ts';
 import { composesSource, decodeSvgText, importRefs, importSource, inlineSvgText, refCandidates, valueRefs } from './style-refs.server.ts';
 
 // 장면 코드와 CSS 가 부르는 파일의 실제 경로를 설계 7.2절의 규칙으로 판정한다.
@@ -268,8 +268,8 @@ export function sceneGuard(o: SceneGuardOptions): SceneGuard {
 		const real = realOrNull(file);
 		for (const root of roots) {
 			if (!isInside(root.dir, real ?? file)) continue;
-			const scene = relative(root.dir, real ?? file).split(sep)[0] ?? '';
-			return { importer: importerIn(root, SceneName.of(scene)), real };
+			const scene = sceneOfFile(o.scenes, real ?? file) ?? SceneName.of('');
+			return { importer: importerIn(root, scene), real };
 		}
 		return null;
 	};
@@ -308,7 +308,7 @@ export function sceneGuard(o: SceneGuardOptions): SceneGuard {
 			found = (async () => {
 				const rel = relative(importer.packageDir.text, real).split(sep).join('/');
 				const result = await scanCodeFile(real, bytes.toString('utf8'));
-				if ('unreadable' in result) return stopBuild(new CompileFailed(Detail.of(`${real}: ${result.unreadable}`)));
+				if ('unreadable' in result) return stopBuild(new CompileFailed(Detail.of(`${real}: ${result.unreadable}`), sceneOfFile(o.scenes, real)));
 				return result.apis.map((api) => new ForbiddenApi(importer.scene, SourcePath.of(rel), ApiName.of(api)));
 			})();
 			scanned.set(real, found);
@@ -465,7 +465,7 @@ export function sceneGuard(o: SceneGuardOptions): SceneGuard {
 				if (refused(route)) return stopBuild(route);
 			}
 			if (actual === null && byName && usage === 'sheet') {
-				return stopBuild(new CompileFailed(Detail.of(`패키지 ${candidate}의 CSS 내보내기 경로를 해석할 수 없다.`)));
+				return stopBuild(new CompileFailed(Detail.of(`패키지 ${candidate}의 CSS 내보내기 경로를 해석할 수 없다.`), sceneOfFile(o.scenes, cssFile)));
 			}
 			for (const real of new Set([local, actual])) {
 				if (real === null) continue;
@@ -482,7 +482,7 @@ export function sceneGuard(o: SceneGuardOptions): SceneGuard {
 		}
 		if (files.size === 0 && usage === 'svg') return [];
 		if (files.size === 0 && usage === 'asset') {
-			return stopBuild(new CompileFailed(Detail.of(`${cssFile}에서 참조한 자산을 찾을 수 없다. ${ref}`)));
+			return stopBuild(new CompileFailed(Detail.of(`${cssFile}에서 참조한 자산을 찾을 수 없다. ${ref}`), sceneOfFile(o.scenes, cssFile)));
 		}
 		if (files.size === 0) return stopBuild(outside);
 		for (const file of files) {

@@ -37,7 +37,28 @@ export class ListField {
 	constructor(readonly item: Field) {}
 }
 
-export type Field = TextField | MediaField | NumberField | ColorField | SelectField | ListField;
+/** 도착이 0인 정지 자리 번호다. 최댓값은 장면 기본값이 아닌 각 구간이 정한다. */
+export class BeatField {
+	declare private readonly nominal: void;
+}
+
+/** 판별값 하나가 고르는 칸 표다. */
+export class VariantCase {
+	declare private readonly nominal: void;
+	constructor(readonly name: FieldName, readonly fields: readonly DeclaredField[]) {}
+}
+
+/** 판별 열쇠를 제외한 나머지 값은 선택한 갈래의 칸 표로 검사한다. */
+export class VariantField {
+	declare private readonly nominal: void;
+	constructor(
+		readonly tag: FieldName,
+		readonly selector: SelectField,
+		readonly cases: readonly VariantCase[]
+	) {}
+}
+
+export type Field = BeatField | VariantField | TextField | MediaField | NumberField | ColorField | SelectField | ListField;
 
 /** 장면이 선언한 칸 하나와 그 이름 */
 export class DeclaredField {
@@ -56,11 +77,6 @@ export class SceneMeta {
 		/** 선언한 차례다 */
 		readonly fields: readonly DeclaredField[]
 	) {}
-
-	/** 그 이름의 칸. 선언에 없으면 null */
-	declared(name: FieldName): DeclaredField | null {
-		return this.fields.find((f) => f.name.equals(name)) ?? null;
-	}
 }
 
 /** 지금 세대의 장면 메타 전부 */

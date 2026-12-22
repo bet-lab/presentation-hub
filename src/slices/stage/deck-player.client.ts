@@ -14,11 +14,13 @@ import {
 } from './deck.model.ts';
 import { readExpanderInput, readPlan, readRejected } from './deck-plan.wire.ts';
 import type { StageEffects } from './effects.client.ts';
+import type { FrameTiming } from './frame-timing.client.ts';
+import { Transition } from './segment.model.ts';
 import { readFrame } from './frame.wire.ts';
 import { playKey } from './input.client.ts';
 import { deckRejectedJson, errorMessage, noticeJson, stopFailedJson, stopJson, type PlayerReplyJson } from './message.wire.ts';
 import type { ViewSource } from './mount.client.ts';
-import { createMoveDrawing, type Job, type Move, type Showing } from './move-drawing.client.ts';
+import { createMoveDrawing, type Job, type Move, type MoveDirection, type Showing } from './move-drawing.client.ts';
 import { settleFailureText } from './place.client.ts';
 import type { Readiness } from './ready.client.ts';
 import { SettleFailed, SettleTimedOut } from './ready.model.ts';
@@ -33,6 +35,7 @@ import type {
 	PlaybackInitial,
 	PlaybackJson,
 	PlaybackStep,
+	SceneMetaListJson,
 	TimelineJson
 } from './ports.ts';
 
@@ -51,6 +54,7 @@ import type {
 // 캡처 창구(capture.client.ts)와 부모 창이 없는 발표·캡처 문서가 그것으로 안다.
 
 export type DeckPlayerOptions = {
+	timing?: FrameTiming;
 	root: HTMLElement;
 	view: ViewSource;
 	resolver: (ref: string) => string;
@@ -119,9 +123,10 @@ type Session = {
 	time: number;
 	move: Move | null;
 };
-/** 재생에 넣을 사건 하나와 그것이 속한 덱 */
-type Fed = { readonly event: PlaybackEventJson; readonly session: Session };
+/** 재생에 넣을 사건 하나와 그것이 속한 덱. resumes 는 숨었던 문서가 다시 보여 가던 자리에 다시 서는 사건이다 */
+type Fed = { readonly event: PlaybackEventJson; readonly session: Session; readonly resumes: boolean };
 
+/** 재생 효과를 무대에 연결한다. 계측에는 재생에 이미 넣은 틱의 시각만 넘긴다. */
 export function createDeckPlayer(o: DeckPlayerOptions): DeckPlayer {
 	let session: Session | null = null;
 	/** 재생에 넣을 사건의 줄. 사건을 넣는 사이(효과를 실행하는 중)에 생긴 사건은 그 뒤에 차례로 넣는다 */
@@ -146,6 +151,7 @@ export function createDeckPlayer(o: DeckPlayerOptions): DeckPlayer {
 	};
 
 	const drawing = createMoveDrawing({
+		timing: o.timing,
 		root: o.root,
 		view: o.view,
 		resolver: o.resolver,
@@ -162,6 +168,10 @@ export function createDeckPlayer(o: DeckPlayerOptions): DeckPlayer {
 		readiness: o.readiness,
 		begin: () => o.begin(),
 		release: () => o.release(),
+		transition: (report) => {
+			o.reply(report);
+			schedule();
+		},
 		// 준비됨의 결과로 답하고 재생에 넣는다. 시간 넘김과 실패는 그 자리로 stop-failed 를 답한다(stop 은 재생이 arrived 를 낼 때
 		// 간다. 둘 다 answer 가 알림을 앞에 붙인다). 지난 덱의 결과면 답하지도 넣지도 않는다
 		settled: (showing, move, at, outcome) => {
@@ -182,14 +192,16 @@ export function createDeckPlayer(o: DeckPlayerOptions): DeckPlayer {
 		cancelAuto = null;
 	};
 
+	/** 다음 틱과 프레임 간격의 시작점을 함께 거둔다. */
 	const stopTicks = (): void => {
+		o.timing?.pause();
 		cancelTick?.();
 		cancelTick = null;
 	};
 
-	/** 앞으로 가는 동안이고 문서가 보이면 다음 프레임에 tick 을 넣게 한다. 아니면 청한 프레임을 거둔다 */
+	/** 앞으로 가는 동안이고 두 기준 화면의 준비가 끝나고 문서가 보이면 다음 프레임에 tick 을 넣게 한다. 아니면 청한 프레임을 거둔다 */
 	const schedule = (): void => {
-		if (session === null || !ticking || o.effects.hidden()) {
+		if (session === null || !ticking || session.move?.preparing() || o.effects.hidden()) {
 			stopTicks();
 			return;
 		}
@@ -213,10 +225,10 @@ export function createDeckPlayer(o: DeckPlayerOptions): DeckPlayer {
 	};
 
 	/**
-	 * 프레임 효과를 실행한다. 이동 번호가 바뀌면 새 이동을 시작한다(그 사건이 앞으로 가는 사건이었는지를 그 이동에 둔다).
+	 * 프레임 효과를 실행한다. 이동 번호가 바뀌면 새 이동을 시작한다(시계를 흐르게 할지와 직전 무대를 보존할지를 가르도록 이동 방향을 넘긴다).
 	 * 프레임의 값이 맞지 않으면 덱을 없애고 false 다
 	 */
-	const runFrame = (current: Session, json: FrameJson, forward: boolean): boolean => {
+	const runFrame = (current: Session, json: FrameJson, direction: MoveDirection, tick?: number): boolean => {
 		const frame = readFrame(json);
 		if (frame instanceof InvalidValue || stopAt(current.showing.plan, frame.stop) === null) {
 			fatal(current, `재생이 낸 프레임의 값이 맞지 않다: ${JSON.stringify(json)}`);
@@ -225,18 +237,21 @@ export function createDeckPlayer(o: DeckPlayerOptions): DeckPlayer {
 		current.place = frame.stop;
 		current.time = frame.time.seconds;
 		let move = current.move;
-		if (move === null || move.number !== json.move) {
+		// 마지막 자리로 가다가 다음을 누르면 같은 이동 번호로 전환 없는 프레임이 온다.
+		// 도착 그림은 새 작업 신호로 그려 준비 중이던 요청·합성·늦은 거절을 모두 끊는다.
+		if (move === null || move.number !== json.move || (move.morphing && !(frame.transition instanceof Transition))) {
+			const changed = move?.number !== json.move;
 			stopAuto();
-			move = drawing.begin(current.showing, json.move, forward, frame);
+			move = drawing.begin(current.showing, json.move, direction, frame);
 			current.move = move;
-			o.watch.began(json.move);
+			if (changed) o.watch.began(json.move);
 		}
-		move.draw(frame);
+		move.draw(frame, tick);
 		return true;
 	};
 
 	/** 사건 하나를 재생에 넣고 낸 효과를 차례로 실행한다. 그 뒤 tick 을 이어 갈지 정한다 */
-	const step = ({ event, session: current }: Fed): void => {
+	const step = ({ event, session: current, resumes }: Fed): void => {
 		let result: ReturnType<PlaybackStep>;
 		try {
 			result = o.stepPlayback(current.state, event);
@@ -245,13 +260,13 @@ export function createDeckPlayer(o: DeckPlayerOptions): DeckPlayer {
 			return;
 		}
 		current.state = result.state;
-		// 앞으로 가는 사건: 다음, 자동 진행, 그 뒤의 tick. 그 밖(seek·처음·끝·앞)은 건너뛰기다
-		const forward = 'next' in event || 'autoDue' in event || 'tick' in event;
+		const direction: MoveDirection = 'next' in event || 'autoDue' in event || 'tick' in event
+			? 'forward' : 'prev' in event ? 'previous' : resumes ? 'resume' : 'jump';
 		let drew = false;
 		for (const effect of result.effects) {
 			if (session !== current) return;
 			if ('frame' in effect) {
-				if (!runFrame(current, effect.frame, forward)) return;
+				if (!runFrame(current, effect.frame, direction, 'tick' in event ? event.tick : undefined)) return;
 				drew = true;
 			} else if ('settle' in effect) {
 				const move = current.move;
@@ -278,13 +293,13 @@ export function createDeckPlayer(o: DeckPlayerOptions): DeckPlayer {
 		if (session !== current) return;
 		// tick 은 앞으로 가는 동안만 넣는다: 다음·자동 진행이 프레임을 냈거나, tick 이 또 프레임을 냈다. 건너뛰면 멈춘다
 		if ('tick' in event) ticking = drew;
-		else if (drew) ticking = forward;
+		else if (drew) ticking = direction === 'forward';
 		schedule();
 	};
 
 	/** 사건을 줄에 넣고, 넣는 중이 아니면 줄이 빌 때까지 넣는다. 지난 덱의 사건은 버린다 */
-	const feed = (event: PlaybackEventJson, target: Session): void => {
-		queue.push({ event, session: target });
+	const feed = (event: PlaybackEventJson, target: Session, resumes = false): void => {
+		queue.push({ event, session: target, resumes });
 		if (draining) return;
 		draining = true;
 		try {
@@ -296,17 +311,20 @@ export function createDeckPlayer(o: DeckPlayerOptions): DeckPlayer {
 		}
 	};
 
-	/** 문서가 숨으면 tick 을 멈춘다. 다시 보이면 앞으로 가던 중이었을 때 그 자리로 건너뛴다 */
+	/** 문서가 숨으면 tick 을 멈추고 모핑 작업을 거둔다. 다시 보이면 앞으로 가던 중이었을 때 그 자리로 건너뛴다 */
 	const onVisibility = (): void => {
+		o.timing?.interrupt();
 		if (o.effects.hidden()) {
 			stopTicks();
+			if (session?.move?.morphing) o.begin();
 			return;
 		}
-		if (session !== null && ticking) feed({ seek: session.place.value }, session);
+		if (session !== null && ticking) feed({ seek: session.place.value }, session, true);
 	};
 
 	/** 지금 덱을 없앤다. tick·자동 진행의 대기·가시성 듣기를 거둔다. 화면은 그대로 둔다 */
 	const drop = (): void => {
+		o.timing?.interrupt();
 		session = null;
 		ticking = false;
 		queue.length = 0;
@@ -340,7 +358,7 @@ export function createDeckPlayer(o: DeckPlayerOptions): DeckPlayer {
 	 * 덱을 편다. deck 메시지의 덱과 장면 메타 목록을 JSON 으로 읽어 받은 그대로 넘긴다. 펴는 함수가 덱 파일에서 찾은 것으로 거절하면
 	 * 덱 파일의 문제로, 읽지 못하거나 펴는 함수가 던지거나(장면 메타 목록의 꼴이 틀리다) 편 값을 읽지 못하면 무대의 문제로 거절한다
 	 */
-	const expand = (message: DeckMessage): { plan: DeckPlan; timeline: TimelineJson } | DeckFileProblem | PlayerFault => {
+	const expand = (message: DeckMessage): { plan: DeckPlan; timeline: TimelineJson; metas: SceneMetaListJson } | DeckFileProblem | PlayerFault => {
 		const input = readExpanderInput(message.source.deck, message.source.sceneMetas);
 		if (input instanceof PlanRejected) return new PlayerFault(input.detail);
 		try {
@@ -349,7 +367,7 @@ export function createDeckPlayer(o: DeckPlayerOptions): DeckPlayer {
 			const plan = readPlan(result);
 			if (plan instanceof PlanRejected) return new PlayerFault(plan.detail);
 			// 진행도 포트에는 받은 JSON 을 그대로 넘긴다
-			return { plan, timeline: result };
+			return { plan, timeline: result, metas: input.scenes };
 		} catch (error) {
 			return new PlayerFault(Detail.of(`덱을 펴지 못했다: ${errorMessage(error)}`));
 		}
@@ -368,7 +386,7 @@ export function createDeckPlayer(o: DeckPlayerOptions): DeckPlayer {
 			reject(message, expanded);
 			return;
 		}
-		const { plan, timeline } = expanded;
+		const { plan, timeline, metas } = expanded;
 		if (plan.stops.length === 0) {
 			reject(message, new DeckFileProblem(Detail.of('이 덱에는 정지 자리가 하나도 없다'), []));
 			return;
@@ -390,7 +408,7 @@ export function createDeckPlayer(o: DeckPlayerOptions): DeckPlayer {
 			return;
 		}
 		const opened: Session = {
-			showing: { message, plan, timeline, chosen: plan.theme, verdict: null },
+			showing: { message, plan, timeline, metas, chosen: plan.theme, verdict: null },
 			state,
 			place,
 			time: 0,

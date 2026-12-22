@@ -38,7 +38,7 @@ Run `./.hub/pdf kickoff` at the content worktree root. This builds the current f
 
 The default Chromium export keeps text selectable. Each stop produces one reference-frame page including theme, frame, fonts and video at its reference time. The player prefers the local playback derivative when available. One logical pixel maps to 0.75 pt. Use `--engine webkit` for image-only comparison.
 
-A failed build, rejected deck or unready stop exits with code 1 and leaves any previous PDF intact. Verify the final output line and exit status before sharing. The command counts stops and pages from one. Check reported segment IDs even when the visible slide is fine. Preloading can expose the following segment's failure as early as the first stop of the current one.
+A failed build, rejected deck or unready stop exits with code 1 and leaves any previous PDF intact. Verify the final output line and exit status before sharing. The command counts stops and pages from one. Check reported segment IDs even when the visible slide is fine. Even media that first appears at a later beat is preloaded. A broken file in segment K can fail every stop in segments K−1, K and K+1. This also affects thumbnails and automatic bake checks.
 
 - `ready-timeout` identifies pending segments, fonts or frames. Check the 15-second readiness or image wait and the 60-second limit for preparing and capturing a stop.
 - `ready-failed` can identify a rejected media load. A 404 on `/media/<hash>` means missing local bytes. For a decode error without 404, check browser support and the file. Run `./.hub/check` to locate missing media.
@@ -56,7 +56,9 @@ Default outputs are `exports/<id>.html` and `exports/<id>.zip` inside the cache.
 
 Inline mode warns above 50 MiB of selected media counted once per digest and continues. Use folder mode for large files. HTML exceeding the Node string length limit fails.
 
-Both formats preserve font notices from the directory containing each actual font file, including when the theme uses a symlink to that file. Keep the notices beside their target fonts. A change to the notice text can trigger a live rebake without any change to the rendered frames.
+In the hub, a shared video up to 4 MiB may download in full before the first frame appears. Shorten it for slow connections. Inline HTML decodes an embedded video again when revisiting it after its last user was removed. Prefer `folder` mode for long videos. A video marked for pixel access can still be embedded.
+
+Both HTML and ZIP embed the text of font notices. Keep notice files beside the actual fonts, including the targets of symlinks. The hub includes identical text only once. A change to the notice text can trigger a live rebake without any change to the rendered frames.
 
 ## Check an automatic bake in the live deck list
 

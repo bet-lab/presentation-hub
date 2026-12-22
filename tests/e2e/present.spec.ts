@@ -945,3 +945,59 @@ test.describe('덱 파일의 가장자리', () => {
 		await expect.poll(top).toBeGreaterThan(down);
 	});
 });
+
+test('발표 글꼴이 한도를 넘으면 응답을 기다리지 않고 첫 화면과 입력을 준비한다', async ({ page, browserName }) => {
+	const errors = watchErrors(page);
+	const timeout = 1000;
+	// 실제 발표 부트에서 글꼴 한도만 줄인다. Chrome은 진행 중인 글꼴 요청이 끝나야 창의 load를 보낸다.
+	await page.route('**/decks/demo/present', async (route) => {
+		const response = await route.fetch();
+		const body = (await response.text()).replace('id="ph-boot">{', `id="ph-boot">{"fontTimeoutMs":${timeout},`);
+		await route.fulfill({ response, body });
+	});
+	const release = Promise.withResolvers<void>();
+	const requested = page.waitForRequest('**/*.woff2');
+	await page.route('**/*.woff2', async (route) => {
+		await release.promise;
+		await route.continue();
+	});
+	const chunks: string[] = [];
+	page.on('request', (request) => {
+		if (request.url().includes('/scenes/') && request.resourceType() === 'script') chunks.push(request.url());
+	});
+	// Chrome에서는 목록에서 빠진 글꼴도 document.fonts.ready를 막는다. 그 약속을 기다리는 Playwright 대신 같은 뷰포트를 직접 찍는다.
+	const capture = async () => {
+		if (browserName !== 'chromium') return page.screenshot();
+		const session = await page.context().newCDPSession(page);
+		try {
+			const { data } = await session.send('Page.captureScreenshot', { format: 'png' });
+			return Buffer.from(data, 'base64');
+		} finally {
+			await session.detach();
+		}
+	};
+	try {
+		await page.goto(presentUrl('', 'demo'), { waitUntil: 'domcontentloaded' });
+		await requested;
+		await expect(page.locator('.ph-stage:not([inert])').getByText(BOARD)).toBeVisible({ timeout: timeout + 2000 });
+		await ready(page);
+		await expectStop(page, 0);
+		expect(await placeOf(page)).toBe(0);
+		const initial = [...chunks];
+		expect(initial.filter((url) => url.includes('/pan-board-'))).toHaveLength(1);
+		expect(initial.filter((url) => url.includes('/title-'))).toHaveLength(1);
+		await press(page, 'ArrowRight', 1);
+		await press(page, 'ArrowLeft', 0);
+		const first = await capture();
+		const response = page.waitForResponse('**/*.woff2');
+		release.resolve();
+		await (await response).finished();
+		await page.waitForLoadState('load');
+		await ready(page);
+		expect(differingPixels(await capture(), first)).toBe(0);
+		expect(chunks).toEqual(initial);
+		expect(errors).toEqual([]);
+	} finally {
+		release.resolve();
+	}
+});

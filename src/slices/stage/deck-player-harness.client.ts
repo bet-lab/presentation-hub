@@ -3,6 +3,7 @@ import type { Motion, Motions } from './animations.client.ts';
 import { BootRejected } from './boot.model.ts';
 import { readBoot } from './boot.wire.ts';
 import type { DeckWindow } from './capture.client.ts';
+import type { ReadFrameTiming } from './frame-timing.client.ts';
 import { FontTimeout } from './deck.values.ts';
 import { InvalidValue } from './scene-input.values.ts';
 import { fakePlayback, type FakePlayback } from './playback-fake.client.ts';
@@ -51,6 +52,7 @@ export const PLAN: TimelineJson = {
 			range: [0, 1],
 			enter: { kind: 'cut', dur: 0, ease: 'ease-in-out', params: null },
 			continueFrom: null,
+			morphCandidates: [],
 			warnings: []
 		},
 		{
@@ -63,6 +65,7 @@ export const PLAN: TimelineJson = {
 			range: [0, 1],
 			enter: { kind: 'cut', dur: 0, ease: 'ease-in-out', params: null },
 			continueFrom: null,
+			morphCandidates: [],
 			warnings: []
 		}
 	],
@@ -163,6 +166,8 @@ const timeout = (ms: number): FontTimeout => {
 };
 
 export type Harness = {
+	/** 발표 문서가 공개한 집계 읽기. */
+	readTiming?: ReadFrameTiming;
 	root: HTMLElement;
 	replies: unknown[];
 	send(data: unknown): void;
@@ -240,6 +245,7 @@ afterEach(() => {
 	document.body.replaceChildren();
 });
 
+/** 시험 문서와 수동 시계로 무대를 열고 시험이 끝나면 닫는다. */
 export function start(o: HarnessOptions = {}): Harness {
 	const listeners = new Set<(event: PlayerMessageEvent) => void>();
 	const replies: unknown[] = [];
@@ -281,7 +287,9 @@ export function start(o: HarnessOptions = {}): Harness {
 	const screenCalls: ('enter' | 'leave')[] = [];
 	const screenListeners = new Set<() => void>();
 	let fullscreen = false;
+	let readTiming: ReadFrameTiming | undefined;
 	const player = createPlayer({
+		observeFrames: (read) => { readTiming = read; },
 		root,
 		win,
 		mode: boot.mode,
@@ -364,6 +372,7 @@ export function start(o: HarnessOptions = {}): Harness {
 	});
 	cleanup.push(player.close);
 	return {
+		readTiming,
 		root,
 		replies,
 		send: (data) => {
@@ -510,6 +519,21 @@ export const FLOW: TimelineJson = {
 		{ segment: 1, progress: 1, at: 2.25, dur: 1000, ease: 'ease-in-out', autoAfter: null, pageFrame: null }
 	]
 };
+
+/** FLOW 의 구간 1(b)에 들어오는 전환을 바꾼 덱. 자리 2 로 가는 이동이 구간을 넘어 1000ms 걸린다 */
+export const entering = (enter: { kind: string; ease?: string }, o: { seed?: number; continueFrom?: number | null } = {}): TimelineJson => ({
+	...FLOW,
+	segments: FLOW.segments.map((segment, i) =>
+		i === 1
+			? {
+					...segment,
+					seed: o.seed ?? segment.seed,
+					enter: { kind: enter.kind, dur: 1000, ease: enter.ease ?? 'linear', params: null },
+					continueFrom: o.continueFrom ?? null
+				}
+			: segment
+	)
+});
 
 /** 자리 1 에 1.5초의 자동 진행 대기가 있는 덱 */
 export const WAITING: TimelineJson = { ...PLAN, stops: PLAN.stops.map((stop, i) => (i === 1 ? { ...stop, autoAfter: 1500 } : stop)) };

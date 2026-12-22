@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import { deckIsMissing, isJsonValue, readOpenedDeck, readSceneMetaJson, type DerivedMediaJson, type GenerationsJson, type OpenedDeckJson } from './generation.wire.ts';
+import { deckIsMissing, isJsonValue, readOpenedDeck, readSceneMetaJson, type DerivedMediaJson, type FieldJson, type GenerationsJson, type OpenedDeckJson } from './generation.wire.ts';
 import type { ExpandThumbnail, PreviewDeck } from './ports.ts';
 import type { JsonValue, ManifestJson } from './generation.values.ts';
 import { playerDocument, withCaptureTheme } from './serve.server.ts';
@@ -27,6 +27,13 @@ type Ports = {
 };
 
 const invalid = (status: number, message: string): ThumbnailSourceJson => ({ status, message });
+
+/** 판 옮기기 전에는 실제 갈래를 모를 수 있다. 어느 갈래든 번호를 쓰면 구간의 대응표가 그림의 입력이다. */
+function usesBeat(field: FieldJson): boolean {
+	if (field.kind === 'list') return usesBeat(field.item);
+	if (field.kind === 'variant') return Object.values(field.cases).some((fields) => Object.values(fields).some(usesBeat));
+	return field.kind === 'beat';
+}
 
 type Timeline = Extract<ReturnType<ExpandThumbnail>, { stops: unknown }>;
 type Stop = Timeline['stops'][number];
@@ -62,7 +69,12 @@ function captureInputs(
 				requiredByOriginal.set(hash, sameVersion || requiredByOriginal.get(hash) === true);
 			}
 		}
-		return { code, scene, sceneVersion, seed, props, range };
+		// 처음과 목표 자리의 이웃도 판을 옮긴 뒤 그 구간의 모든 멈춤점으로 등장 번호를 푼다.
+		const meta = code === null ? null : readSceneMetaJson(scenes[scene]?.meta);
+		const beatProgress = meta && Object.values(meta.fields).some(usesBeat)
+			? stops.filter((point) => point.segment === position).map((point) => point.progress)
+			: undefined;
+		return { code, scene, sceneVersion, seed, props, range, beatProgress };
 	});
 	const frames = points.map((point) => point ? {
 		segment: positions.indexOf(point.segment), progress: point.progress, time: point.at, frame: point.pageFrame
@@ -104,7 +116,7 @@ export async function thumbnailSource(
 		if (!meta) throw new Error('장면 메타의 꼴이 맞지 않다');
 		const preview = item.preview;
 		if (!isJsonValue(preview)) throw new Error('장면 미리보기가 JSON 값이 아니다');
-		sourceDeck = { ok: true, deck: ports.preview(meta.id, meta.version, preview), warnings: [] };
+		sourceDeck = { ok: true, deck: ports.preview(meta.id, meta.version, preview, meta.beats), warnings: [] };
 	}
 	const opened = withCaptureTheme(generation, sourceDeck, themes);
 	if ('issue' in opened) return invalid(400, opened.issue);

@@ -15,6 +15,7 @@ import {
 	passFrames,
 	settledEvents,
 	start,
+	themeRoot,
 	type Input
 } from './deck-player-harness.client.ts';
 import type { TimelineJson } from './ports.ts';
@@ -109,7 +110,7 @@ describe('준비됨이 기다리는 그리기 약속', () => {
 		]);
 	});
 
-	it('이동 도중의 프레임에서 시작한 약속이 닿은 뒤 거절되면 그 이동은 stop-failed 이고 그 구간을 거둔다', async () => {
+	it('이동 도중의 프레임에서 시작한 약속이 닿은 뒤 거절되면 그 이동은 stop-failed 이고, 마지막으로 그린 화면은 남는다', async () => {
 		const errors = vi.spyOn(console, 'error').mockImplementation(() => {});
 		cleanup.push(() => errors.mockRestore());
 		const mid = deferred<void>();
@@ -117,7 +118,8 @@ describe('준비됨이 기다리는 그리기 약속', () => {
 		mid.reject(new Error('도중의 약속이 거절했다'));
 		await passFrames(h);
 		expect(h.replies).toEqual([STOP_0, { type: 'stop-failed', seq: 1, at: 1, message: '도중의 약속이 거절했다' }]);
-		expect(staged(h.root)).toEqual(['b:둘']);
+		expect(staged(h.root)).toEqual(['a:하나', 'b:둘']);
+		expect(themeRoot(h.root).textContent).toBe('a:하나');
 		expect(errors).not.toHaveBeenCalled();
 	});
 
@@ -393,6 +395,25 @@ describe('느린 그리기 약속과 앞으로 재생의 CSS 움직임', () => {
 		await flush();
 		expect(m.take('a')).toEqual([]);
 		expect(h.replies.filter((r) => typeof r === 'object' && r !== null && 'type' in r && r.type === 'stop-failed')).toHaveLength(1);
+	});
+});
+
+describe('미리 올린 구간의 준비', () => {
+	it('숨긴 구간의 첫 그리기가 끝나기 전에 들어가면 그 거절은 새 이동의 지금 구간에 한 번만 남는다', async () => {
+		const ready = deferred<void>();
+		const h = start({ chunks: { [A]: sceneOf('a'), [B]: sceneOf('b', { ready: ready.promise }) } });
+		h.send(deckMessage(1, { at: 1 }));
+		await flush();
+		const node = h.root.querySelector('.ph-stage[inert]');
+		expect(node?.textContent).toBe('b:둘');
+		h.send(key('ArrowRight'));
+		await flush();
+		expect(h.root.querySelector('.ph-stage:not([inert])')).toBe(node);
+		expect(h.replies).toEqual([]);
+		ready.reject(new Error('둘째 그림을 읽지 못했다'));
+		await flush();
+		expect(h.replies).toEqual([{ type: 'stop-failed', seq: 1, at: 2, message: '둘째 그림을 읽지 못했다' }]);
+		expect(node?.isConnected).toBe(false);
 	});
 });
 

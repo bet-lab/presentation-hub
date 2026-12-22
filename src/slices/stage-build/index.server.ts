@@ -11,7 +11,8 @@ export { contentLinkMain } from './content-link.server.ts';
 export { embedTestPage, type OpenDeck } from './embed-page.server.ts';
 export { createGenerationPool, type GenerationPool } from './generation-pool.server.ts';
 export type { ManifestJson } from './generation.values.ts';
-export { buildNotice, generationSummary, greeting, sceneMetasOf, stageScreen } from './generation.wire.ts';
+export { buildNotice, generationSummary, greeting, sceneMetasOf } from './generation.wire.ts';
+export { stageScreen } from './screen.server.ts';
 export type {
 	BuildErrorJson,
 	BuildEventJson,
@@ -44,6 +45,7 @@ export {
 } from './pdf-command.server.ts';
 export { captureDocument, cardDocument, createPresenterCards, deckCaptureDocument, playerDocument, presentDocument, presenterDocument } from './serve.server.ts';
 export type {
+	CheckPreview,
 	CheckMedia,
 	CheckScenes,
 	ListScenes,

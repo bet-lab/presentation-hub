@@ -18,7 +18,7 @@ import type { PngCodec } from './png.server.ts';
 // 캡처 문서를 Chrome 으로 열어 찍는다. 플레이어의 캡처 창구(window.__deck)로 정지 자리를 옮기고, 자리마다 화면을 찍고 넘침을 잰다.
 // 촬영은 배선이 건 포트로 요청하고 여기서는 경로와 넘침을 정한다.
 //
-// 찍는 길. 한 구간짜리 덱의 정지 자리 0·1·2 는 진행도 0·0.5·1 이다. 화면마다 닿은 길을 달고, 견줄 기준은 그 길이 정한다
+// 찍는 길. 한 구간짜리 덱에서 진행도 0·0.5·1 에 해당하는 정지 자리를 찾는다. 화면마다 닿은 길을 달고, 견줄 기준은 그 길이 정한다
 // (compare.decide.ts 의 referenceOf).
 // - 걷는 문서: 열어 선 0, 차례로 0.5, 1 을 찍는다(걸어서 처음 닿은 화면. 견줄 때의 기준이고 넘침도 여기서 잰다).
 //   그 뒤 0.5 와 0 으로 되감아 다시 찍는다(Rewound).
@@ -282,16 +282,21 @@ export const overflowsInPage = ({ w, h }: { w: number; h: number }): string | st
 	return problems;
 };
 
-/** 걷기와 건너뛰기는 서로 다른 문서에서 시작한다. 그리기 실패는 그 장면의 그 캔버스에서만 센다. */
-export async function render(url: string, canvas: Canvas, codec: PngCodec, capture: CaptureScreens): Promise<Rendering> {
+/** 검사할 세 진행도는 중간에 끼어든 기본 멈춤점을 건너뛴다. 걷기와 건너뛰기는 서로 다른 문서에서 시작한다. 그리기 실패는 그 장면의 그 캔버스에서만 센다. */
+export async function render(url: string, canvas: Canvas, codec: PngCodec, capture: CaptureScreens, stops: readonly number[]): Promise<Rendering> {
 	const shots: Shot[] = [];
 	const overflows: CanvasOverflow[] = [];
 	const draw = async (path: [number, Route][]): Promise<void> => {
 		const result = await capture({
 			url,
 			canvas: { w: canvas.width, h: canvas.height },
-			stops: Progress.STEPS.length,
-			steps: path.map(([at, route]) => ({ at, inspect: route instanceof Walked }))
+			stops: stops.length,
+			steps: path.map(([at, route]) => {
+				const progress = Progress.STEPS[at];
+				const index = progress && stops.indexOf(progress.value);
+				if (index === undefined || index < 0) throw new Error('검사할 진행도의 정지 자리가 없다');
+				return { at: index, inspect: route instanceof Walked };
+			})
 		});
 		if (!result.ok) {
 			throw new Error(result.stop === null ? result.message : `정지 자리 ${result.stop + 1}: ${result.message}`);

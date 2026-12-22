@@ -18,14 +18,24 @@ The workspace uses its own deck, scenes and themes. A limited number of workspac
 
 Advancing during travel completes the current move and starts the next. Use one finger on the stage away from interactive controls. Pinch zoom, vertical gestures and touches while zoomed in stay with the browser. Physical keys work across input languages. Held keys fire once. Ctrl, Cmd, Alt and focused controls retain their browser behavior. Move the pointer to reveal fullscreen controls. Browsers without fullscreen support, including iPhone Safari, omit the control.
 
+When advancing quickly, the last visible scene keeps its clock position and receives clicks until the next transition can draw. The hub can show the current scene before neighboring files arrive. If the destination of a next or previous move fails its initial preparation or a later update, the player restores the last scene that finished drawing, along with its input and CSS clock. If the scene on screen fails while moving between its own stops, it stays at the last frame it finished drawing. When the hub has to mount that scene again, the old picture is kept until the new one draws, and it returns if the new one fails too. Home, End, and direct jumps keep no scene to restore. If the outgoing scene fails while two scenes overlap, the incoming scene fills the screen at once. Go back one stop and advance again to retry. During preparation the navigation keys remain available. The stop reply and URL update wait for readiness.
+
 ## Seek and recover
 
 The player adds `#s=<token>&at=<index>`. The token is 32 lowercase hexadecimal characters. Open once and change only `at` to the zero-based stop. Each arrival replaces the current history entry. Reloading restores the reference frame. Returning to a hidden tab also restores the current reference frame and discards time spent away. A malformed or missing token discards the whole fragment. A missing or invalid initial index opens the first stop. During playback the player reverts invalid edits or token changes.
 
 - For 404, verify the ID and deck file. For 503, fix the first failed scene or theme build. Later build failures can leave the last successful generation visible.
 - Resolve deck errors at the reported pointers and ensure there is at least one stop. Missing or incompatible scenes can fail individually. Reload and report persistent player errors without a rule or pointer to the hub operator.
-- Reload after restoring missing theme styles or fonts. The player can use default styles or fallback fonts without retrying.
+- If a theme font is still pending at the font timeout (15 seconds by default), the audience view starts with a fallback font even if the browser is still loading the page. A late font response leaves the displayed frame unchanged. Missing theme styles can also leave the player using default styles. Reload after restoring the missing files.
 - Advance to the affected stop and run `await window.__deck.ready()` in the console. It resolves without a value when ready and can reject with `ready-timeout` after 15 seconds. The presentation remains visible and accepts navigation while PDF, thumbnails and automatic bake verification fail at that stop. Check pending image decodes, video seeks and fonts, including hidden neighboring segments. In a renderer, finish any registered work even if a later update starts new work. See Media and readiness in `presentation-hub-authoring-scenes`.
+
+The player allows 15 seconds for loading code and styles, then a separate 15 seconds for pending work at arrival, including conditional media in the current and adjacent segments and fonts. A morph with candidate anchors waits for its two endpoints before starting the full transition duration.
+
+## Inspect frame timing
+
+Keep the hub's audience tab visible, advance with Right, then read `window.__deckFrameTiming().rows` in developer tools. For each scene and phase, inspect `intervalMs` for playback tick spacing, `drawMs` for synchronous mount or update, `readyMs` for successful asynchronous preparation and `loadMs` for code and styles. These can overlap. During transitions only the incoming scene records intervals. `active` covers travel within a segment, `entering` the transition and `dwelling` time after arrival.
+
+Read `count`, `median`, `p95` and `max` in each series. Times are in milliseconds and empty series have null times. Each of up to 128 scene and phase combinations retains the latest 512 samples per series. `total` counts samples since the row was created. These observations do not decide export readiness. Capture documents and baked presentations omit this diagnostic.
 
 ## Connect presenter view
 

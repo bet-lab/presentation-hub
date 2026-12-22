@@ -43,7 +43,7 @@ export async function copyExampleContent(): Promise<{ root: string; cleanup(): P
 }
 
 /**
- * 허브 흉내. 허브의 package.json, pnpm-lock.yaml, node_modules, src/apps, src/scenes 로 가는 링크와 고른 테마만 가진다.
+ * 허브 흉내. 허브의 package.json, pnpm-lock.yaml, node_modules, src/apps 로 가는 링크, src/scenes 사본과 고른 테마만 가진다.
  * 허브의 src/themes 를 건드리지 않고 테마 뿌리가 없거나 겹치는 경우를 본다.
  */
 export async function fakeHub(themes: Record<string, string>): Promise<{ root: string; cleanup(): Promise<void> }> {
@@ -52,7 +52,8 @@ export async function fakeHub(themes: Record<string, string>): Promise<{ root: s
 	await filling(tmp, async () => {
 		await mkdir(join(root, 'src'), { recursive: true });
 		for (const name of ['package.json', 'pnpm-lock.yaml', 'node_modules']) await symlink(join(HUB, name), join(root, name));
-		for (const name of ['apps', 'scenes']) await symlink(join(HUB, 'src', name), join(root, 'src', name));
+		await symlink(join(HUB, 'src/apps'), join(root, 'src/apps'));
+		await cp(join(HUB, 'src/scenes'), join(root, 'src/scenes'), { recursive: true });
 		for (const [id, css] of Object.entries(themes)) {
 			await mkdir(join(root, 'src/themes', id), { recursive: true });
 			await writeFile(join(root, 'src/themes', id, 'theme.css'), css);

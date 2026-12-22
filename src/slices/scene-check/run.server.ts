@@ -146,7 +146,7 @@ export async function checkScenes(
 		early.set(read, found);
 		for (const canvas of Canvas.ALL) {
 			// 덱을 펴는 함수로 찍을 자리를 먼저 확인한다. 플레이어가 같은 함수로 같은 덱을 편다
-			const problems = expandProblems(ports.expandDeck(deckOf(read, canvas), metas));
+			const problems = expandProblems(ports.expandDeck(deckOf(read, canvas), metas), read.progress);
 			if (problems.length > 0) found.push(new RenderFailed(canvas, Detail.of(problems.map((p) => p.text).join('; '))));
 			else toDraw.push({ drawable: read, canvas });
 		}
@@ -168,7 +168,8 @@ export async function checkScenes(
 			const drawn = await pooled(
 				toDraw.map(({ drawable, canvas }) => async (): Promise<Finding[]> => {
 					try {
-						return findingsOf(await render(server.add(await ports.captureDocument(deckOf(drawable, canvas))), canvas, png, ports.captureScreens));
+						const url = server.add(await ports.captureDocument(deckOf(drawable, canvas)));
+						return findingsOf(await render(url, canvas, png, ports.captureScreens, drawable.progress));
 					} catch (error) {
 						return [new RenderFailed(canvas, Detail.of(`캡처 문서를 만들지 못했다: ${reasonOf(error)}`))];
 					}

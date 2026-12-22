@@ -316,7 +316,7 @@ describe.each(MODES)('감시 빌드($name)', ({ mode }) => {
 		await writeFile(file(SAMPLE), '<p>깨짐</p>\n</div>\n');
 		const event = await w.next(mark);
 		if (event.ok) throw new Error('깨진 장면이 빌드됐다');
-		expect(event.errors.map((e) => e.rule)).toContain('compile-failed');
+		expect(event.errors).toContainEqual(expect.objectContaining({ rule: 'compile-failed', scene: 'sample-card' }));
 		const text = event.errors.map((e) => e.message).join('\n');
 		// 오류의 태그 글은 그대로이고, 경로는 내용 뿌리 기준이다. 임시 폴더의 절대 경로는 없다
 		expect(text).toContain('</div>');
@@ -790,24 +790,46 @@ describe('감시 빌드의 시작과 뿌리', () => {
 		}
 	});
 
-	it('훑어 견주는 감시는 읽지 못하는 대상을 가리키는 링크가 있어도 멈추지 않는다', async () => {
+	it.each([
+		{ link: 'a-blocked-link', tracked: false },
+		{ link: 'scenes/sample-card/blocked-link.txt', tracked: true }
+	])('훑어 견주는 감시는 읽지 못하는 대상을 가리키는 링크가 있어도 멈추지 않는다($link)', async ({ link, tracked }) => {
 		const content = await copyFixtureContent();
-		const blocked = join(content.root, 'blocked');
-		await mkdir(blocked);
+		// 대상 폴더 자체는 훑지 않는 곳에 둔다. 권한 변경을 알아낼 경로는 각 시험의 링크 하나뿐이다.
+		const blocked = join(content.root, 'untracked', 'blocked');
+		await mkdir(blocked, { recursive: true });
 		await writeFile(join(blocked, 'f.txt'), 'x');
-		// 세대에 들지 않는 뿌리의 링크와, 장면 안의 링크가 둘 다 읽지 못하는 파일을 가리킨다
-		await symlink('blocked/f.txt', join(content.root, 'a-blocked-link'));
-		await symlink('../../blocked/f.txt', join(content.root, 'scenes/sample-card/blocked-link.txt'));
-		await chmod(blocked, 0o000);
+		await symlink(join(blocked, 'f.txt'), join(content.root, link));
 		const spy = vi.spyOn(console, 'error').mockImplementation(() => undefined);
 		const linked = await watch({ contentRoot: content.root, watchMode: 'poll' });
-		try {
-			await linked.gens.current();
+		const problems = () => spy.mock.calls.filter(([message]) => String(message).startsWith('감시 오류'));
+		const expected = tracked ? [['감시 오류: content', expect.objectContaining({
+			message: `훑지 못한 항목: ${link} (EACCES)`,
+			cause: expect.objectContaining({ code: 'EACCES' })
+		})]] : [];
+		const changeAccess = async (mode: number) => {
+			const from = linked.changes.length;
+			const mark = linked.mark();
+			await chmod(blocked, mode);
 			await linked.settled();
+			const changes = linked.changes.slice(from).filter((c) => !c.path?.startsWith('.ph-fence-'));
+			expect(changes).toEqual(tracked ? [{ base: 'content', path: link, build: true }] : []);
+			expect(linked.events.slice(mark).map((e) => e.ok)).toEqual(tracked ? [true] : []);
+			expect(problems()).toEqual(expected);
+		};
+		try {
+			expect((await linked.gens.current()).lastBuild?.ok).toBe(true);
+			await linked.settled();
+			expect(problems()).toEqual([]);
+			await changeAccess(0o000);
+			// 막힌 동안에도 별개 저장은 반영하고 같은 오류를 거듭 알리지 않는다.
 			const mark = linked.mark();
 			await writeFile(join(content.root, 'scenes/sample-card/preview.json'), '{ "title": "링크가 막혀도" }\n');
-			await linked.next(mark);
+			expectBuilt(await linked.next(mark));
 			await linked.settled();
+			expect((await linked.gens.current()).generation?.manifest.scenes['sample-card']?.preview).toEqual({ title: '링크가 막혀도' });
+			expect(problems()).toEqual(expected);
+			await changeAccess(0o755);
 			expect((await linked.gens.current()).generation?.manifest.scenes['sample-card']?.preview).toEqual({ title: '링크가 막혀도' });
 		} finally {
 			await linked.close();

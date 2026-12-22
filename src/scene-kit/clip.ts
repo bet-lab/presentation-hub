@@ -1,4 +1,4 @@
-import { nextFrame } from '@presentation-hub/scene-kit';
+import { nextFrame } from './frame.ts';
 
 // 장면 시각을 따라가는 영상. 영상은 소리 없이 되풀이하고, 장면 시각을 영상 길이로 접은 자리를 보인다.
 //
@@ -6,8 +6,7 @@ import { nextFrame } from '@presentation-hub/scene-kit';
 // 그 자리의 기준 시각 하나가 오고 멈춘다. 시각이 흐르는 동안에는 영상을 재생하고 프레임마다 탐색하지 않는다. 장면 시각과 크게
 // 어긋났을 때만 탐색한다. 몇 프레임 동안 새 입력이 오지 않으면 멈춘 자리로 보고, 영상을 세워 그 시각으로 정확히 탐색한다.
 //
-// follow 가 돌려주는 약속은 그 입력의 일이 끝날 때 끝난다. 뒤 입력이 와도 앞 약속을 버리지 않는다: 뒤 입력이 오면 앞 입력은 할 일이
-// 없으므로 끝나고, 이미 건 탐색은 그 탐색이 끝날 때 끝난다. 그 입력의 일이 끝났을 때 영상이 오류 상태면(첫 프레임 뒤의 탐색이나
+// 뒤 입력이 오면 앞 탐색의 기다림과 프레임 콜백을 걷는다. 지금 입력의 일이 끝났을 때 영상이 오류 상태면(첫 프레임 뒤의 탐색이나
 // 디코딩이 실패한 것 포함) 거절된다. 장면이 내려가 영상을 놓았으면 거절하지 않고 끝난다. 첫 프레임을 읽었는지는 read 가 따로 알린다.
 
 // 재생 중에 이만큼(초) 넘게 어긋나면 탐색한다
@@ -31,9 +30,10 @@ export type Clip = {
 	readonly read: Promise<void>;
 	/**
 	 * 장면 시각 time 을 따라간다. canFlow 가 거짓이면(숨겨 올린 구간) 재생하지 않는다. 그 입력의 일이 끝났을 때 영상이 오류
-	 * 상태면 거절되고, 영상을 놓았으면 거절하지 않고 끝난다
+	 * 상태면 거절되고, 영상을 놓았으면 거절하지 않고 끝난다. 가려 둔 영상을 처음 보일 때만 reveal 을 넘긴다.
+	 * 그 자리의 프레임이 준비될 때까지 이어지는 입력은 첫 탐색을 공유하고 마지막 입력의 reveal 만 부른다.
 	 */
-	follow(time: number, canFlow: boolean): Promise<void>;
+	follow(time: number, canFlow: boolean, reveal?: () => void): Promise<void>;
 	/** 영상을 놓고 기다리는 약속을 모두 끝낸다 */
 	stop(): void;
 };
@@ -48,27 +48,55 @@ const apart = (a: number, b: number, d: number): number => {
 	return Math.min(gap, d - gap);
 };
 
+// 같은 문서에서 같은 영상을 동시에 열면 Chrome이 겹친 범위 요청 하나를 206 응답 도중 취소한다.
+// 같은 주소의 첫 프레임 읽기만 차례로 시작한다. 무대가 바이트를 공유해도 요소마다 준비 결과는 따로 확인한다.
+const firstFrames = new Map<string, Promise<void>>();
+
+/** 각 요소가 제 첫 프레임과 탐색을 직접 확인한다. 장면이 내려갈 때 stop으로 대기와 재생을 끝낸다. */
 export function followClip(video: HTMLVideoElement, src: string): Clip {
 	// 입력마다 번호를 붙인다. 앞 입력은 제 번호가 마지막인지로 뒤 입력이 왔는지 안다
 	let seq = 0;
 	let last: number | null = null;
 	let stopped = false;
-	// 장면이 내려갈 때 기다리던 일을 끝낸다
-	const waiting = new Set<() => void>();
+	let endRead: (() => void) | undefined;
+	let endSeek: (() => void) | undefined;
+	let opening: Promise<void> | undefined;
 
 	const loaded = new Promise<void>((resolve) => {
 		const done = (): void => {
 			video.removeEventListener('loadeddata', done);
 			video.removeEventListener('error', done);
-			waiting.delete(done);
+			endRead = undefined;
 			resolve();
 		};
 		if (video.readyState >= HTMLMediaElement.HAVE_CURRENT_DATA) return resolve();
-		waiting.add(done);
+		endRead = done;
 		video.addEventListener('loadeddata', done);
 		video.addEventListener('error', done);
 	});
-	video.src = src;
+	// 메타데이터만 읽는 요소는 재생 전까지 첫 프레임이 오지 않을 수 있다.
+	if (video.preload !== 'auto' || !endRead) {
+		video.src = src;
+	} else {
+		const earlier = firstFrames.get(src);
+		// 무대가 이 주소를 조건부 매체로 보고 다른 영상 요소를 따로 열지 않도록 알린다.
+		if (earlier) video.dataset.phQueuedSrc = src;
+		// 대기 중에 stop으로 내 읽기가 끝나도 뒤 요소는 내 앞 순서가 끝날 때까지 기다린다.
+		const turn = earlier ? earlier.then(() => {
+			if (!stopped) {
+				// 앞 요소가 읽는 동안 무대가 고른 공유 주소를 바로 연결한다.
+				const selected = video.dataset.phQueuedSrc ?? src;
+				delete video.dataset.phQueuedSrc;
+				video.src = selected;
+			}
+			return loaded;
+		}) : loaded;
+		if (!earlier) video.src = src;
+		firstFrames.set(src, turn);
+		void turn.then(() => {
+			if (firstFrames.get(src) === turn) firstFrames.delete(src);
+		});
+	}
 
 	// stop 은 stopped 를 먼저 세우고 기다리던 일을 끝내므로, 놓은 영상은 여기서 읽지 못한 것으로 세지 않는다
 	const read = loaded.then(() => {
@@ -85,7 +113,7 @@ export function followClip(video: HTMLVideoElement, src: string): Clip {
 	// 영상을 세우고 t 로 정확히 탐색한다. 탐색이 끝나고 그 자리의 프레임이 화면에 나오면 끝난다. 프레임 콜백이 그 자리의 프레임을
 	// 알리지 않으면(콜백이 없는 브라우저, 프레임 사이가 넓은 영상) 탐색이 끝난 뒤 몇 프레임을 기다려 끝낸다
 	const rest = (t: number): Promise<void> =>
-		new Promise<void>((resolve) => {
+		new Promise<void>((resolve, reject) => {
 			video.pause();
 			if (!video.seeking && Math.abs(video.currentTime - t) <= SAME_TIME) {
 				void nextFrame().then(() => resolve());
@@ -95,21 +123,23 @@ export function followClip(video: HTMLVideoElement, src: string): Clip {
 			let shown = false;
 			let seeked = false;
 			let handle: number | null = null;
-			const finish = (): void => {
+			const finish = (cause?: Error): void => {
 				if (over) return;
 				over = true;
 				video.removeEventListener('seeked', onSeeked);
-				video.removeEventListener('error', finish);
+				video.removeEventListener('error', failed);
 				if (handle !== null) video.cancelVideoFrameCallback(handle);
-				waiting.delete(finish);
-				resolve();
+				endSeek = undefined;
+				if (cause) reject(cause);
+				else resolve();
 			};
+			const failed = (): void => finish(new Error('영상을 읽지 못했다', { cause: video.error }));
 			// 앞 탐색이 남긴 seeked 는 seeking 이 참인 채로 온다. 마지막 탐색의 seeked 를 기다린다
 			const onSeeked = (): void => {
 				if (seeked || video.seeking) return;
 				seeked = true;
 				if (shown) return finish();
-				void frames(SHOWN_FRAMES).then(finish);
+				void frames(SHOWN_FRAMES).then(() => finish());
 			};
 			// 재생하다 세운 영상은 탐색 앞의 프레임을 아직 화면에 낼 수 있다. 그 프레임의 콜백은 버리고 다음 프레임을 다시 기다린다
 			const watchFrame = (): void => {
@@ -122,12 +152,16 @@ export function followClip(video: HTMLVideoElement, src: string): Clip {
 					if (seeked) finish();
 				});
 			};
-			waiting.add(finish);
+			endSeek = finish;
 			video.addEventListener('seeked', onSeeked);
-			video.addEventListener('error', finish);
-			video.currentTime = t;
-			// 콜백은 탐색을 건 뒤에 건다
-			if (typeof video.requestVideoFrameCallback === 'function') watchFrame();
+			video.addEventListener('error', failed);
+			try {
+				video.currentTime = t;
+				// 콜백은 탐색을 건 뒤에 건다
+				if (!over && typeof video.requestVideoFrameCallback === 'function') watchFrame();
+			} catch (cause) {
+				finish(new Error('영상의 시각을 맞추지 못했다', { cause }));
+			}
 		});
 
 	const settle = async (time: number, me: number): Promise<void> => {
@@ -144,28 +178,57 @@ export function followClip(video: HTMLVideoElement, src: string): Clip {
 
 	return {
 		read,
-		follow(time, canFlow) {
+		async follow(time, canFlow, reveal) {
 			seq += 1;
 			const me = seq;
 			const flowing = canFlow && last !== null && time > last && time - last < FLOW_STEP;
 			last = time;
-			const d = length();
-			if (flowing && usable() && d !== null) {
-				const target = ((time % d) + d) % d;
-				if (video.paused) video.play().catch(() => {});
-				if (!video.seeking && apart(video.currentTime, target, d) > DRIFT) video.currentTime = target;
-			} else {
-				video.pause();
+			const continuing = reveal !== undefined && flowing && opening !== undefined;
+			if (!continuing) {
+				endSeek?.();
+				opening = undefined;
 			}
-			return settle(time, me).then(() => {
-				if (!stopped && video.error !== null) throw new Error('영상을 읽지 못했다', { cause: video.error });
-			});
+			try {
+				// 첫 표시에는 재생 중의 오차 허용을 적용하지 않는다. 숨겨 둔 0초 프레임이
+				// 목표에 가까워도 노출하지 않고, 다음 틱이 와도 진행 중인 탐색을 다시 걸지 않는다.
+				if (reveal) {
+					await read;
+					if (me !== seq || stopped) return;
+					if (video.error !== null) throw new Error('영상을 읽지 못했다', { cause: video.error });
+					const duration = length();
+					if (duration === null) throw new Error('영상의 길이를 알 수 없다');
+					opening ??= rest(((time % duration) + duration) % duration);
+					await opening;
+					if (me !== seq) return;
+					opening = undefined;
+					if (video.error !== null) throw new Error('영상을 읽지 못했다', { cause: video.error });
+					reveal();
+					if (!continuing) return;
+				}
+				const d = length();
+				if (flowing && usable() && d !== null) {
+					const target = ((time % d) + d) % d;
+					if (!video.seeking && apart(video.currentTime, target, d) > DRIFT) video.currentTime = target;
+					if (video.paused) video.play().catch(() => {});
+				} else {
+					video.pause();
+				}
+				await settle(time, me);
+				if (me === seq && video.error !== null) throw new Error('영상을 읽지 못했다', { cause: video.error });
+			} catch (cause) {
+				if (me !== seq) return;
+				opening = undefined;
+				video.pause();
+				throw cause;
+			}
 		},
 		stop() {
 			stopped = true;
 			seq += 1;
-			for (const end of [...waiting]) end();
+			endRead?.();
+			endSeek?.();
 			video.pause();
+			delete video.dataset.phQueuedSrc;
 			video.removeAttribute('src');
 			video.load();
 		}

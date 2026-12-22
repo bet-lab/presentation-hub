@@ -522,6 +522,21 @@ describe('작업 공간 목록', () => {
 });
 
 describe('작업 공간을 여는 문', () => {
+	it('장면 카드에서 이름을 다시 확인해도 감시를 열거나 마지막으로 연 순서를 바꾸지 않는다', async () => {
+		const content = await repo();
+		for (const name of ['one', 'two', 'three']) await content.addWorktree(name, name);
+		const ports = fakePorts();
+		const opening = gate(content.root, ports, 2);
+		const picture = { signal: new AbortController().signal, watchedOnly: true };
+		await opening.open('one');
+		await opening.open('two');
+		expect((await requireWorkspace(opening, 'one', picture)).name).toBe('one');
+		await opening.open('three');
+		expect(isHttpError(await rejection(requireWorkspace(opening, 'one', picture)), 503)).toBe(true);
+		expect(isHttpError(await rejection(requireWorkspace(opening, 'gone', picture)), 404)).toBe(true);
+		expect(ports.calls).toEqual(['start one', 'start two', 'stop one', 'start three']);
+	});
+
 	it('다섯째 작업 공간을 열면 가장 오래 열지 않은 것의 감시만 멈춘다', async () => {
 		const content = await repo();
 		const names = ['one', 'two', 'three', 'four', 'five'];

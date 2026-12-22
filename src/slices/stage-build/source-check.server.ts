@@ -1,5 +1,6 @@
 import { lstatSync, readdirSync, realpathSync, statSync } from 'node:fs';
-import { join } from 'node:path';
+import { join, sep } from 'node:path';
+import { resolveLinkInsideSync } from '../../platform/resolve-link.server.ts';
 import { ContentPackageFile, TrackedPath } from './generation.values.ts';
 import type { BuildRequestJson, FontNoticeFolderJson, SourcePinJson } from './generation.wire.ts';
 import { scenePathKey, sourceLinkTarget, sourceStamp } from './scene-source.server.ts';
@@ -63,7 +64,8 @@ function originals(root: string, base: WatchChangeJson['base']) {
 		const folder = join(root, top);
 		const info = present(() => lstatSync(folder, { throwIfNoEntry: false }));
 		if (!info) continue;
-		if (top === 'themes' && info.isSymbolicLink()) {
+		if (info.isSymbolicLink()) {
+			if (top === 'scenes') continue;
 			files.set(top, 'invalid');
 			continue;
 		}
@@ -72,12 +74,15 @@ function originals(root: string, base: WatchChangeJson['base']) {
 		const visit = (dir: string, prefix: string) => {
 			for (const entry of present(() => readdirSync(dir, { withFileTypes: true })) ?? []) {
 				const name = prefix + '/' + entry.name;
-				if (!TrackedPath.parse(base, name)) continue;
+				if ((top === 'scenes' && sep === '/' && entry.name.includes('\\')) || !TrackedPath.parse(base, name)) continue;
 				const file = join(dir, entry.name);
 				if (entry.isDirectory()) visit(file, name);
 				else if (entry.isSymbolicLink()) {
 					let real: string | null;
-					try { real = realpathSync.native(file); } catch { real = null; }
+					try {
+						const link = top === 'scenes' ? resolveLinkInsideSync(actual, file) : { path: file };
+						real = 'path' in link ? realpathSync.native(link.path) : null;
+					} catch { real = null; }
 					const target = sourceLinkTarget(base, top, actual, real);
 					if (target !== null) files.set(name, 'link:' + target);
 					else if (top === 'themes') files.set(name, 'invalid');

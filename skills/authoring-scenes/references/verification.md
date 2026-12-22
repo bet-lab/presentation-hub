@@ -56,9 +56,21 @@ The test approximates geometry. Tight line heights can flag intact glyphs and mi
 
 Use `/scenes/` for live content or `/w/<worktree>/scenes` for that worktree's files. The header switcher shows unavailable worktrees and why. Use unique folder names up to 64 characters, with lowercase alphanumeric groups joined by single hyphens. Saving a scene rebuilds its workspace. Reload a stale workspace to restore watching when the hub reaches its watch limit.
 
-The gallery PNG at `/scenes/<id>/thumbnail` accepts the same workspace prefix. It uses the default theme, a 1280 × 720 canvas, progress, time and seed zero, and preview props or an empty object. The hub caches the PNG. The list waits for the selected stage's first success or failure, or 15 seconds without either response, then requests at most two visible thumbnails at a time. A failed thumbnail leaves the scene selectable and adds an accessible description to its button. Import assets with `./.hub/media-add`. Manual files under a worktree's `media/objects/` can pass local checks yet be missing from the workspace view.
+The gallery PNG at `/scenes/<id>/thumbnail` accepts the same workspace prefix. It uses the default theme, a 1280 × 720 canvas, progress, time and seed zero, and preview props or an empty object. The hub caches the PNG. You can select a scene immediately. The list waits for the first success or failure from the selected stage or either side of a comparison. It starts immediately if the preview is invalid and after 15 seconds if the player never replies. It requests at most two visible thumbnails at a time. A failed thumbnail leaves the scene selectable and adds an accessible description to its button. Import assets with `./.hub/media-add`. Manual files under a worktree's `media/objects/` can pass local checks yet be missing from the workspace view.
 
 Inspect custom themes in an actual deck. For offline delivery run `./.hub/bake <id>` from the linked content root after the checks. The bundle includes theme CSS, tokens and fonts. Font subsetting collects strings from deck data and scene fields, literals in bundled code and CSS, digits and unit labels. Inspect dynamically composed text in the baked file.
+
+## Compare an original and a variant
+
+Open `/scenes/?scene=hello--wide` for a variant whose `variantOf` is `hello`. The left stage shows the original and the right shows the variant. The hub checks the original's `preview.json` against both schemas and uses the original's beats on both sides. Read the explanation if the original is missing or the input is incompatible. Each gallery card and `변형만 열기` use the scene's own preview. Choose `비교로 돌아가기` to compare again or `원본만 열기` to select the original.
+
+Drag between ticks, use the arrow keys for 1% steps and Home or End for the endpoints. Both stages use 1280 × 720 and set `time` and `seed` to 0. CSS animations run independently, so drive synchronized movement with `progress`. Use `직접 조작` on one side to interact. Esc restores focus to its button.
+
+Saving the selected scene keeps both stages on screen and starts the new rendering at the current progress. During `장면 준비 중` the frame stays covered. The last confirmed percentage beside `반영 중` or `반영 지연` is the last progress that stage acknowledged. Check for fallback fonts and themes even in solo mode. If a stage fails, stops replying or follows a link to another page, use `다시 그리기` on that side. If the build fails, the previous successful generation remains visible. Inspect the affected card, shared error panel and `목록에서 제외한 항목` for the path and reason.
+
+## Inspect frame timing
+
+In the visible hub audience tab, read `window.__deckFrameTiming().rows` from developer tools. Compare `drawMs` (synchronous mount or update), `readyMs` (time from return to successful readiness, including initial media), `loadMs` (code and styles) and `intervalMs` (playback tick spacing) by scene and phase. Overlapping segments and waits cannot be added. Keep clocks and extra frame requests out of the renderer.
 
 ## Diagnose live bake failures
 

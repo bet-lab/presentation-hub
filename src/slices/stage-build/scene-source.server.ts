@@ -1,8 +1,9 @@
 import { createHash } from 'node:crypto';
 import { constants, type BigIntStats, type Stats } from 'node:fs';
-import { lstat, mkdir, open, readdir, readFile, readlink, realpath, stat, symlink, writeFile } from 'node:fs/promises';
-import { basename, dirname, isAbsolute, join, relative, sep } from 'node:path';
+import { lstat, mkdir, open, readdir, readFile, realpath, stat, symlink, writeFile } from 'node:fs/promises';
+import { dirname, isAbsolute, join, relative, sep } from 'node:path';
 import type * as Ts from 'typescript';
+import { resolveLinkInside } from '../../platform/resolve-link.server.ts';
 import { ForbiddenApi, SceneIdMismatch, ThemeOutsideRoot } from './build.model.ts';
 import {
 	ApiName,
@@ -19,7 +20,7 @@ import {
 	TrackedPath,
 	type TrackedRoot
 } from './generation.values.ts';
-import type { SourcePinJson } from './generation.wire.ts';
+import type { SkippedJson, SourcePinJson } from './generation.wire.ts';
 import { forbiddenModule } from './import-rule.decide.ts';
 
 // 장면·테마 뿌리의 소스를 읽는다. 세대 id 를 계산하고, 장면 파일의 AST 에서 금지한 API 를 찾는다.
@@ -140,25 +141,6 @@ export function sceneInputs(snapshot: SourceSnapshot, modules: ReadonlyMap<strin
 	return { index: index.sort(([a], [b]) => a.localeCompare(b)), sources };
 }
 
-/** 끊긴 장면 이름 링크는 사본에 놓지 않는다. 같은 뿌리에서 대상이 생길 자리만 감시에 남긴다. */
-async function missingSceneTarget(base: 'hub-src' | 'content', root: string, link: string): Promise<string | null> {
-	const seen = new Set<string>();
-	let path = link;
-	while (!seen.has(path)) {
-		seen.add(path);
-		const text = await readlink(path);
-		const next = isAbsolute(text) ? text : dirname(path) + sep + text;
-		// 대상의 부모가 링크이거나 절대 경로에서 같은 뿌리를 다른 이름으로 부를 수도 있다.
-		const parent = dirname(next);
-		path = join(await realpath(parent).catch(() => parent), basename(next));
-		const target = sourceLinkTarget(base, 'scenes', root, path);
-		if (!target) return null;
-		const info = await lstat(path).catch(() => null);
-		if (!info?.isSymbolicLink()) return target.split(sep).join('/');
-	}
-	return null;
-}
-
 /** 없는 최상위 폴더나 패키지 파일만 빈 것으로 본다. 권한 오류는 그대로 알린다. */
 async function optionalPath(path: string) {
 	try {
@@ -193,7 +175,7 @@ export function sourceLinkTarget(base: 'hub-src' | 'content', top: 'scenes' | 't
 	if (real === null) return null;
 	const target = relative(root, real);
 	if (isAbsolute(target) || target === '..' || target.startsWith(`..${sep}`) ||
-		TrackedPath.parse(base, join(top, target)) === null) return null;
+		(sep === '/' && target.includes('\\')) || TrackedPath.parse(base, join(top, target)) === null) return null;
 	return target;
 }
 
@@ -205,12 +187,18 @@ async function captureTree(
 	copy: string,
 	sources: Map<string, Buffer>,
 	files: GenerationInput[],
-	pins: SourcePinJson[]
+	pins: SourcePinJson[],
+	skipped: SkippedJson[]
 ): Promise<ThemeOutsideRoot | null> {
 	await mkdir(copy, { recursive: true });
 	const info = await optionalPath(source);
 	if (info === null) return null;
-	if (top === 'themes' && info.isSymbolicLink()) return new ThemeOutsideRoot(ThemeName.of(top));
+	const skip = (path: string, reason: string) => skipped.push({ root: base === 'hub-src' ? 'hub' : 'content', path, reason });
+	if (info.isSymbolicLink()) {
+		if (top === 'themes') return new ThemeOutsideRoot(ThemeName.of(top));
+		skip('.', '장면 뿌리가 링크다.');
+		return null;
+	}
 	const root = await realpath(source);
 
 	/** 실제 폴더만 내려간다. 링크는 복사본 안의 실제 대상에 다시 연결하므로 원본으로 돌아가지 않는다. */
@@ -222,20 +210,28 @@ async function captureTree(
 			if (tracked === null) continue;
 			// POSIX 에서 백슬래시는 이름의 글자지만, 세대 키와 감시는 경로 구분자로 읽는다. 다른 이름이 같은 키를 갖지 않게 막는다
 			if (sep === '/' && item.name.includes('\\')) {
+				if (top === 'scenes') {
+					skip(rel, '이름에 백슬래시가 있다.');
+					continue;
+				}
 				throw new Error(`이름에 백슬래시가 든 항목은 빌드 입력에 넣지 않는다: ${join(top, rel)}. 이름에서 백슬래시를 뺀다`);
 			}
 			const dest = join(copy, rel);
 			const name = top + '/' + rel.split(sep).join('/');
 			if (item.isSymbolicLink()) {
-				const real = await realpath(path).catch(() => null);
-				if (real === null && top === 'scenes' && dir === root) {
-					const missing = await missingSceneTarget(base, root, path);
-					if (missing !== null) files.push({ path: tracked, target: missing, bytes: null, missing: true });
-					continue;
-				}
+				// 장면은 중간 단계도 뿌리 안에서만 따라간다. 테마는 OS가 푼 최종 대상으로 판정한다.
+				const link = top === 'scenes'
+					? await resolveLinkInside(root, path).catch(() => ({ reason: '링크 대상을 읽을 수 없다.' }))
+					: { path };
+				const real = 'path' in link ? await realpath(link.path).catch(() => null) : null;
 				const target = sourceLinkTarget(base, top, root, real);
 				if (target === null) {
+					if (top === 'scenes' && dir === root && 'missing' in link && typeof link.missing === 'string') {
+						const missing = sourceLinkTarget(base, top, root, link.missing);
+						if (missing) files.push({ path: tracked, target: missing.split(sep).join('/'), bytes: null, missing: true });
+					}
 					if (top === 'themes') return new ThemeOutsideRoot(ThemeName.of(rel.split(sep)[0] ?? top));
+					skip(rel, 'reason' in link ? link.reason : '링크 대상이 빌드 입력에서 제외된다.');
 					continue;
 				}
 				if (top === 'themes') {
@@ -282,7 +278,7 @@ export function snapshotRoots(dir: string) {
 }
 
 /** 빈 전용 폴더에 검사·컴파일 입력을 고정한다. 패키지 선언은 설치 해시에만, 잠금 파일은 세대 키에도 들어간다. */
-export async function captureSources(dir: string, hubRoot: string, contentRoot: string): Promise<SourceSnapshot | ThemeOutsideRoot> {
+export async function captureSources(dir: string, hubRoot: string, contentRoot: string, skipped: SkippedJson[]): Promise<SourceSnapshot | ThemeOutsideRoot> {
 	const { hub, content } = snapshotRoots(dir);
 	const sources = new Map<string, Buffer>();
 	const files: GenerationInput[] = [];
@@ -293,7 +289,7 @@ export async function captureSources(dir: string, hubRoot: string, contentRoot: 
 	] as const) {
 		for (const top of ['scenes', 'themes'] as const) {
 			const root = join(copy, top);
-			const failure = await captureTree(base, top, join(source, top), root, sources, files, pins);
+			const failure = await captureTree(base, top, join(source, top), root, sources, files, pins, skipped);
 			if (failure) return failure;
 			await walk(root, (file, real, info) => {
 				const path = TrackedPath.parse(base, relative(copy, file));
@@ -851,19 +847,26 @@ export async function scanCodeFile(file: string, text: string): Promise<FileScan
 	return { apis: [...new Set(found)] };
 }
 
+/** 공통 폴더나 여러 장면의 별칭으로 겹치는 파일은 어느 한 장면의 오류로 단정하지 않는다. */
+export function sceneOfFile(scenes: readonly { id: string; dir: string }[], file: string): SceneName | undefined {
+	const owners = scenes.filter((scene) => file.startsWith(scene.dir + sep));
+	const owner = owners[0];
+	return owners.length === 1 && owner ? SceneName.of(owner.id) : undefined;
+}
+
 /** 목록에 든 장면 폴더만 미리 검사한다. 나머지 파일은 실제 import 때 resolve-plugin 이 검사한다. */
 export async function findForbiddenApis(
 	scenes: readonly { id: string; dir: string }[],
 	sources: ReadonlyMap<string, Buffer>
-): Promise<{ rejections: ForbiddenApi[]; unreadable: string[] }> {
+): Promise<{ rejections: ForbiddenApi[]; unreadable: { scene: string; text: string }[] }> {
 	const rejections: ForbiddenApi[] = [];
-	const unreadable: string[] = [];
+	const unreadable: { scene: string; text: string }[] = [];
 	for (const scene of scenes) {
 		for (const [file, bytes] of sources) {
 			if (!file.startsWith(scene.dir + sep) || !CODE_FILE.test(file)) continue;
 			const scanned = await scanCodeFile(file, bytes.toString('utf8'));
 			if ('unreadable' in scanned) {
-				unreadable.push(`${file}: ${scanned.unreadable}`);
+				unreadable.push({ scene: scene.id, text: `${file}: ${scanned.unreadable}` });
 				continue;
 			}
 			for (const api of scanned.apis) {
