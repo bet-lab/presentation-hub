@@ -81,7 +81,7 @@ export const blocked = (message = '변경 전체를 확인할 수 없어 쓰기�
 	notice('blocked', message);
 
 /** 검토한 변경이 있는 경우에만 사용자가 확인할 수 있는 태그를 내보낸다. */
-async function diagnose(tx: WriteTransaction, testResources: boolean) {
+export async function diagnose(tx: WriteTransaction, testResources: boolean) {
 	const snapshot = await tx.inspect();
 	if (snapshot.problem === null) return notice('clean', '');
 	if (snapshot.issue === 'unmerged') return blocked('Git 인덱스에 병합 충돌이나 지원하지 않는 항목이 있습니다. 운영자에게 확인을 요청하세요.');
@@ -113,27 +113,21 @@ async function diagnose(tx: WriteTransaction, testResources: boolean) {
 	return { body: { state: 'changed', message: '변경된 파일 전체를 확인해 주세요. 덱은 제목만 표시합니다.', changes }, tag };
 }
 
-/** 겹친 읽기는 하나로 모으고 직전 읽기가 끝난 뒤 잠깐 쉰다. 끝난 진단을 재사용하지 않고, 쓰기 뒤엔 반드시 새로 읽는다. */
-export function createReviewReader(testResources: boolean) {
+/** 겹친 요청을 모으고 쉬는 동안에는 쓰기 큐를 점유하지 않는다. 진단이 끝나면 결과를 재사용하지 않는다. */
+export function createReviewReader(inspect: (tx: WriteTransaction) => ReturnType<typeof diagnose>) {
 	let last = 0;
-	let pending: Promise<Awaited<ReturnType<typeof diagnose>>> | undefined;
+	let pending: ReturnType<typeof diagnose> | undefined;
 	const read = async (tx: WriteTransaction) => {
 		const pause = last + 500 - performance.now();
 		if (pause > 0) await delay(pause);
-		return diagnose(tx, testResources).catch(() => blocked());
+		return inspect(tx).catch(() => blocked());
 	};
-	return {
-		invalidate: () => { pending = undefined; },
-		get: async (tx: WriteTransaction) => {
-			if (!pending) {
-				const work = read(tx).finally(() => {
-					if (pending === work) pending = undefined;
-					last = performance.now();
-				});
-				pending = work;
-			}
-			const { body, tag } = await pending;
-			return Response.json(body, { headers: responseHeaders(tag) });
-		}
+	return async (tx: WriteTransaction) => {
+		pending ??= read(tx).finally(() => {
+			pending = undefined;
+			last = performance.now();
+		});
+		const { body, tag } = await pending;
+		return Response.json(body, { headers: responseHeaders(tag) });
 	};
 }
