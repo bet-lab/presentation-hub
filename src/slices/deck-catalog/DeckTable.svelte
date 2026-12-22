@@ -30,13 +30,13 @@
 	const ROW = 'h-row hover:bg-muted';
 </script>
 
-<Table.Root class="min-w-4xl table-fixed border-b" aria-label="덱">
+<Table.Root class="min-w-3xl table-fixed border-b" aria-label="덱">
 	<Table.Header class="bg-muted">
 		<Table.Row class="hover:bg-transparent">
 			<Table.Head class="{HEAD} {FIRST}">제목</Table.Head>
-			<Table.Head class="{HEAD} w-52">id</Table.Head>
+			<Table.Head class="{HEAD} w-36">id</Table.Head>
 			<Table.Head class="{HEAD} w-24">캔버스</Table.Head>
-			<Table.Head class="{HEAD} w-28">테마</Table.Head>
+			<Table.Head class="{HEAD} w-24">테마</Table.Head>
 			<Table.Head class="{HEAD} w-16 text-right">구간</Table.Head>
 			<Table.Head class="{HEAD} w-16 text-right">경고</Table.Head>
 			<Table.Head class="{HEAD} {LAST} w-32">동작</Table.Head>

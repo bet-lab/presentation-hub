@@ -2,7 +2,7 @@
 	import { tick, untrack } from 'svelte';
 	import { beforeNavigate, goto, refreshAll } from '$app/navigation';
 	import { resolve } from '$app/paths';
-	import { page } from '$app/state';
+	import { navigating, page } from '$app/state';
 	import { Button } from '$hub-ui/ui/button/index.ts';
 	import { currentEditor, type EditorAction, type EntryProps } from './editor-commands.svelte.ts';
 	import { leavingEditor, positionSearch, readPosition, watchEditor, type Position } from './editor-entry.client.ts';
@@ -56,6 +56,7 @@
 	}
 
 	function select(position: Position | null) {
+		if (navigating.to && navigating.to.url.pathname !== url.pathname) return;
 		const search = positionSearch(url, position);
 		if (search === null) return;
 		const options = { reset: false, shallow: true, replace: true, state: page.state };

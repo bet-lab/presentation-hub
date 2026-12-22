@@ -35,7 +35,7 @@ import {
 	type SceneMetaJson
 } from './generation.wire.ts';
 import { generationId } from './scene-source.server.ts';
-import { stageScreen as screen } from './screen.server.ts';
+import { editorScreen, stageScreen as screen } from './screen.server.ts';
 
 const stageScreen = (current: GenerationsJson) => screen(current, () => null);
 
@@ -634,6 +634,20 @@ describe('stageScreen', () => {
 		},
 		themes: {}
 	};
+
+	it('편집기는 같은 세대의 필드와 파일을 보존하고 검사를 통과한 미리보기만 넣는다', () => {
+		const current = { generation: { dir: '/somewhere', manifest, themeErrors: [] }, lastBuild: null };
+		const view = editorScreen(current, () => null);
+		expect(view?.generation.sceneMetas.scenes.map((scene) => scene.id)).toEqual(['sample-card', 'title']);
+		expect(view?.generation.scenes.title).toEqual({
+			js: '/g/0123456789abcdef/scenes/title-b.js',
+			css: ['/g/0123456789abcdef/scenes/title-c.css']
+		});
+		expect(view?.previews).toEqual({ title: { title: '제목' } });
+		expect(editorScreen(current, () => '입력 오류')?.previews).toEqual({});
+		expect(editorScreen({ generation: null, lastBuild: null }, () => null)).toBeNull();
+		expect(JSON.stringify(view)).not.toContain('/somewhere');
+	});
 
 	it('장면을 id 순으로 싣고, 세대 폴더의 경로 없이 /g/<세대 id>/ 아래 주소만 준다', () => {
 		const screen = stageScreen({
