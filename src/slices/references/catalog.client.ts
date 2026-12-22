@@ -1,7 +1,7 @@
 /** 조립부에 공개하는 동기 경계. 한 판의 입력만 받고 파일을 직접 읽거나 쓰지 않는다. */
 import { issue, REASONS_PATH } from './file.values.ts';
 import { decodeFile, itemPath, referenceInputs } from './files.wire.ts';
-import { editItem, itemMediaUses, itemPieces, readItems, type LibraryItemJson } from './item.wire.ts';
+import { editItem, itemMediaUses, itemPieces, readItems, sameMarking, type LibraryItemJson } from './item.wire.ts';
 import type { ChangeItem, HasReference, ReferenceFile, ReferenceResult, ReferenceTarget } from './ports.ts';
 import { readReasons, reasonBook, type ReasonsJson } from './reasons.wire.ts';
 
@@ -74,9 +74,16 @@ export const changeItem: ChangeItem = (files, id, patch) => {
 	const catalog = readReferences(files);
 	if (!catalog.ok) return catalog;
 	const current = catalog.value.items.find((item) => item.id === id);
-	if (!current) return { ok: false, issues: [issue(path, '', 'missing-item', '변경할 항목이 없다.')] };
+	const source = files.find((file) => file.path === path);
+	if (!current || !source) return { ok: false, issues: [issue(path, '', 'missing-item', '변경할 항목이 없다.')] };
 	const result = editItem(path, current, input.value, reasonBook(catalog.value.reasons));
 	if (!result.ok) return result;
-	const bytes = new TextEncoder().encode(JSON.stringify(result.value, null, '\t') + '\n');
+	if (sameMarking(current, result.value)) return { ok: true, value: source };
+	// 제목 등 다른 줄을 건드리지 않도록 원문의 들여쓰기와 줄바꿈도 따른다.
+	const original = new TextDecoder().decode(source.bytes);
+	const indent = /^\s*\{\r?\n([ \t]*)"/.exec(original)?.[1] ?? '\t';
+	const newline = original.includes('\r\n') ? '\r\n' : '\n';
+	const text = JSON.stringify(result.value, null, indent).replaceAll('\n', newline);
+	const bytes = new TextEncoder().encode(text + (original.endsWith('\n') ? newline : ''));
 	return { ok: true, value: { path, bytes } };
 };

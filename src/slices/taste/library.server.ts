@@ -38,6 +38,7 @@ export function collectLibrary<Catalog extends { targets: readonly PieceListJson
 		const { path } = file;
 		if (paths.has(path)) issues.push(issue(path, 'library-duplicate', '같은 경로가 둘이다'));
 		paths.add(path);
+		if (/^library\/(?:sets\/|statements\/)?\.DS_Store$/.test(path)) continue;
 		if (path.startsWith('library/sets/')) groups.push(file);
 		else if (path.startsWith('library/statements/')) sentences.push(file);
 		else if (!itemFile(file) && !/^library\/(?:taste\/|requests\/|hub-tokens\.json$|\.gitkeep$)/.test(path)) {
@@ -88,6 +89,10 @@ export function editLibraryFile(
 	if (!raw.ok) return raw;
 	const edited = editTasteStatement(path, statement, raw.value, sets);
 	if (!edited.ok) return edited;
+	if (edited.value.text === statement.text && edited.value.state === statement.state) {
+		const source = files.find((file) => file.path === path);
+		if (source) return { ok: true, value: source };
+	}
 	const bytes = new TextEncoder().encode(JSON.stringify(edited.value, null, '\t') + '\n');
 	return { ok: true, value: { path, bytes } };
 }
@@ -121,6 +126,8 @@ export async function readLibraryFolder(contentRoot: string): Promise<LibraryRes
 		const file = join(folder, path);
 		try {
 			const stat = await lstat(file);
+			// 이미 허용한 폴더에서 Finder가 만든 일반 파일만 건너뛴다. 링크는 같은 이름이어도 거절한다.
+			if (stat.isFile() && stat.nlink === 1 && path.endsWith('/.DS_Store')) return;
 			const directory = /^library(?:\/(?:items|sets|statements|taste(?:\/[a-z0-9]+(?:-[a-z0-9]+)*)?))?$/;
 			if (stat.isDirectory() && directory.test(path)) {
 				for (const entry of await readdir(file, { withFileTypes: true })) {

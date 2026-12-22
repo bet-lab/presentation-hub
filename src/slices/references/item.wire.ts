@@ -251,23 +251,26 @@ function formatIssues(file: string, errors: readonly v.BaseIssue<unknown>[]) {
 	});
 }
 
+/** 항목 스키마는 값 변환 없이 검증만 한다. 스키마 순서로 재조립한 출력 대신 원문의 칸 순서를 쓴다. */
+function validItem(file: string, raw: unknown, issues: ReturnType<typeof issue>[]): raw is LibraryItemJson {
+	const result = v.safeParse(item, raw);
+	if (!result.success) {
+		for (const problem of formatIssues(file, result.issues)) issues.push(problem);
+		return false;
+	}
+	if (jsonTree(raw)) return true;
+	issues.push(issue(file, '', 'json', '올바른 JSON 값이어야 한다.'));
+	return false;
+}
+
 /** 원본이 뒤 파일에 있어도 읽을 수 있게 원본 존재 검사만 두 번째로 미룬다. */
 export function readItems(
 	inputs: readonly { file: string; raw: unknown }[], book: ReasonBook | null, originals?: readonly string[]
 ) {
 	const issues: ReturnType<typeof issue>[] = [];
 	const parsed: { file: string; value: LibraryItemJson; model: LibraryItem }[] = [];
-	for (const { file, raw } of inputs) {
-		const result = v.safeParse(item, raw);
-		if (!result.success) {
-			for (const problem of formatIssues(file, result.issues)) issues.push(problem);
-			continue;
-		}
-		if (!jsonTree(raw)) {
-			issues.push(issue(file, '', 'json', '올바른 JSON 값이어야 한다.'));
-			continue;
-		}
-		const value = result.output;
+	for (const { file, raw: value } of inputs) {
+		if (!validItem(file, value, issues)) continue;
 		const model = modelOf(value);
 		// 까닭 파일도 잘못됐으면 거기에 의존하지 않는 검사까지만 한다.
 		const found = [...mediaIssues(file, value), ...(book ? marksIssues(file, book, value.marks) : [])];
@@ -290,6 +293,14 @@ export function readItems(
 /** 검사를 통과한 까닭의 차례를 보존한다. */
 function chosen(list?: string[]) {
 	return list?.map((word) => checked(ReasonWord.parse(word)));
+}
+
+/** 생략한 판정 칸의 기본값을 다시 보냈다면 빈 칸을 새로 기록하지 않는다. 까닭의 순서도 판정의 일부다. */
+export function sameMarking(before: LibraryItemJson, after: LibraryItemJson): boolean {
+	const a = before.marks;
+	const b = after.marks;
+	return (before.favorite ?? false) === (after.favorite ?? false) && (a?.like ?? null) === (b?.like ?? null) &&
+		(a?.note ?? '') === (b?.note ?? '') && JSON.stringify(a?.reasons ?? []) === JSON.stringify(b?.reasons ?? []);
 }
 
 /** 기존 판정에서 지정한 칸만 합친다. 반전 요청에 따라온 이전 까닭은 저장하지 않는다. */
