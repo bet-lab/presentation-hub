@@ -389,9 +389,13 @@ export function createExperimentOwner(hubRoot: string, ports: ExperimentOwnerPor
 				return { message: `첫 준비를 마치기 전에 쓰기 허가가 사라져 이 실험을 이어 열 수 없습니다. ${move}` };
 			}
 			if (first) {
-				// 표시를 게시하다 끊기면 임시 이름의 하드 링크가 남아 온전한 표시로 인정되지 않는다.
-				for (const file of readdirSync(site.gitDir)) {
-					if (/^\.presentation-hub-[0-9a-f-]{36}$/.test(file)) unlinkSync(join(site.gitDir, file));
+				// 표시를 게시하다 끊기면 임시 이름의 하드 링크가 남아 온전한 표시로 인정되지 않는다. 표시와 같은 파일일 때만 뗀다.
+				const inspect = (file: string) => lstatSync(join(site.gitDir, file), { bigint: true, throwIfNoEntry: false });
+				const marker = inspect('presentation-hub-writer');
+				for (const file of marker ? readdirSync(site.gitDir) : []) {
+					if (!/^\.presentation-hub-[0-9a-f-]{36}$/.test(file)) continue;
+					const found = inspect(file);
+					if (found?.dev === marker?.dev && found?.ino === marker?.ino) unlinkSync(join(site.gitDir, file));
 				}
 			}
 			let tree: WriterCheckout | WriterReadOnly;

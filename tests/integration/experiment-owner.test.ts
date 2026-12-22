@@ -1,9 +1,10 @@
 /** 격리한 실제 Git 리포에서 허브가 만든 작업 사본과 직접 만든 작업 공간을 구별한다. */
 import { execFile, spawnSync } from 'node:child_process';
 import { tracingChannel } from 'node:diagnostics_channel';
-import { existsSync, renameSync } from 'node:fs';
+import fs, { existsSync, renameSync } from 'node:fs';
 import { cp, lstat, mkdir, readFile, readdir, realpath, rename, symlink, unlink, writeFile } from 'node:fs/promises';
-import { join } from 'node:path';
+import { syncBuiltinESMExports } from 'node:module';
+import { basename, join } from 'node:path';
 import { promisify } from 'node:util';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { gitText } from '../../src/platform/git.server.ts';
@@ -309,6 +310,23 @@ it('기존 타입 경로와 무시 설정이 맞으면 최초 커밋이나 원�
 	expect(await git('rev-parse', next.name)).toBe(await git('rev-parse', 'main'));
 	expect(await readFile(join(next.root, 'tsconfig.json'), 'utf8')).toBe(original);
 	expect(await realpath(join(next.root, '.hub/skills'))).toBe(await realpath(join(hubRoot, 'skills')));
+});
+
+it.each([
+	['/.DS_Store', '.DS_Store\n'], ['.DS_Store', ''], ['/node_modules/', '']
+])('라이브의 무시 규칙 %s가 하위 폴더까지 걸리지 않을 때만 실험에 규칙을 보탠다', async (rule, added) => {
+	const { live, owner, git, root } = await setup();
+	const base = accepted(await inWriteQueue(() => owner.take(live, 'base')));
+	const rules = (await readFile(join(base.root, '.gitignore'), 'utf8')).split('\n')
+		.map((line) => line === rule.replace(/^\//, '') ? rule : line).join('\n');
+	await writeFile(join(root, '.gitignore'), rules);
+	await cp(join(base.root, 'tsconfig.json'), join(root, 'tsconfig.json'));
+	await git('add', '.gitignore', 'tsconfig.json');
+	await git('-c', 'core.hooksPath=/dev/null', 'commit', '-m', '편집 설정');
+	const next = accepted(await inWriteQueue(() => owner.take(live, 'next')));
+	expect(await readFile(join(next.root, '.gitignore'), 'utf8')).toBe(rules + added);
+	await writeFile(join(next.root, 'decks/.DS_Store'), 'Finder');
+	expect(await gitText(next.root, ['status', '--porcelain', '--untracked-files=all'])).toBe('');
 });
 
 it('경합한 두 생성 요청을 차례대로 처리하고 호출자가 작업 큐를 생략하면 거절한다', async () => {
@@ -655,6 +673,102 @@ it.each([
 	if (change !== '지운 파일') expect(await readFile(join(moved, path), 'utf8')).toBe('사용자의 글');
 });
 
+/** 허브가 고른 파일을 바꾸기 직전에 한 번만 다른 프로그램을 끼워 넣는다. */
+async function intrude<T>(key: 'renameSync' | 'unlinkSync', at: (path: string) => boolean, act: () => void, work: () => Promise<T>) {
+	const original: (...args: string[]) => void = fs[key];
+	let done = false;
+	const install = (run: typeof original) => {
+		Object.assign(fs, { [key]: run });
+		syncBuiltinESMExports();
+	};
+	install((...args) => {
+		if (!done && at(args[0])) {
+			done = true;
+			act();
+		}
+		original(...args);
+	});
+	const result = await work().finally(() => install(original));
+	expect(done).toBe(true);
+	return result;
+}
+
+/** 만들다 멈춘 실험과 그 폴더의 파일 하나다. */
+async function unfinished() {
+	const ctx = await setup();
+	crashAfter(ctx, '워크트리', { op: 'try', name: 'topic' });
+	const root = join(ctx.parent, 'topic');
+	const take = () => inWriteQueue(() => ctx.owner.take(ctx.live, 'topic'));
+	return { ...ctx, root, file: join(root, 'package.json'), take, moved: join(ctx.dir, 'moved') };
+}
+
+it('만들다 멈춘 폴더를 걷기 직전에 저장한 글은 제자리에 남기고 알린다', async () => {
+	const { root, file, parent, moved, take } = await unfinished();
+	const stopped = await intrude('renameSync', (path) => path === root, () => { fs.writeFileSync(file, '사용자의 글'); }, take);
+	expect(stopped).toMatchObject({ message: expect.stringMatching(/topic.*package\.json.*옮긴 뒤.*hub try topic/) });
+	expect(await readFile(file, 'utf8')).toBe('사용자의 글');
+	expect(await readdir(parent)).toEqual(['topic']);
+	await rename(root, moved);
+	expect(accepted(await take()).root).toBe(root);
+	expect(await readFile(join(moved, 'package.json'), 'utf8')).toBe('사용자의 글');
+});
+
+it('만들다 멈춘 폴더의 파일을 지우는 동안에는 그 경로에 저장할 수 없어 새 글이 말없이 사라지지 않는다', async () => {
+	const { root, file, parent, take } = await unfinished();
+	const original = await readFile(file, 'utf8');
+	let saved = false;
+	const tree = accepted(await intrude('unlinkSync', (path) => path.startsWith(root), () => {
+		try {
+			fs.writeFileSync(file, '사용자의 글');
+			saved = true;
+		} catch {
+			// 자리가 비어 저장이 실패하면 편집기가 알린다.
+		}
+	}, take));
+	expect(saved).toBe(false);
+	expect(await readFile(join(tree.root, 'package.json'), 'utf8')).toBe(original);
+	expect(await readdir(parent)).toEqual(['topic']);
+});
+
+it('만들다 멈춘 폴더를 걷는 동안 같은 자리에 새로 만든 폴더는 지우지 않는다', async () => {
+	const { root, git, moved, take } = await unfinished();
+	const note = join(root, 'note');
+	const stopped = await intrude('unlinkSync', (path) => path.startsWith(root), () => {
+		fs.mkdirSync(root, { recursive: true });
+		fs.writeFileSync(note, '사용자의 글');
+	}, take);
+	expect(stopped).toHaveProperty('message');
+	expect(await readFile(note, 'utf8')).toBe('사용자의 글');
+	expect(await take()).toMatchObject({ message: expect.stringContaining('옮긴 뒤') });
+	await rename(root, moved);
+	expect(accepted(await take()).root).toBe(root);
+	expect(await git('branch', '--format=%(refname:short)')).toBe('main\ntopic');
+	expect(await readFile(join(moved, 'note'), 'utf8')).toBe('사용자의 글');
+});
+
+it('옮겨 둔 폴더의 글과 원래 자리에 새로 생긴 폴더가 겹치면 둘 다 남기고 옮겨 둔 자리를 알린다', async () => {
+	const { root, parent, moved, take } = await unfinished();
+	let aside: string | undefined;
+	// 자리를 비운 뒤 Git을 조회하는 동안 양쪽에 쓴다.
+	const race = { start() {
+		if (aside || existsSync(root)) return;
+		aside = join(parent, fs.readdirSync(parent)[0]);
+		fs.writeFileSync(join(aside, 'package.json'), '옮긴 폴더의 글');
+		fs.mkdirSync(root);
+		fs.writeFileSync(join(root, 'note'), '원래 자리의 글');
+	} };
+	const spawns = tracingChannel('child_process.spawn');
+	spawns.subscribe(race);
+	const stopped = await take().finally(() => spawns.unsubscribe(race));
+	if (!aside) throw new Error('자리를 비우지 않았다');
+	expect(stopped).toMatchObject({ message: expect.stringContaining(basename(aside)) });
+	expect(await readFile(join(aside, 'package.json'), 'utf8')).toBe('옮긴 폴더의 글');
+	expect(await readFile(join(root, 'note'), 'utf8')).toBe('원래 자리의 글');
+	await rename(root, moved);
+	expect(accepted(await take()).root).toBe(root);
+	expect(await readFile(join(aside, 'package.json'), 'utf8')).toBe('옮긴 폴더의 글');
+});
+
 it('만들다 멈춘 폴더에 직접 만든 커밋은 폴더를 옮긴 뒤에도 브랜치에서 지우지 않는다', async () => {
 	const ctx = await setup();
 	const { live, owner, git, parent, dir } = ctx;
@@ -773,6 +887,21 @@ it.each(['실험 등록', '쓰기 표시'] as const)('첫 준비에서 %s 직후
 	await unlink(marker);
 	await blocked(ctx, 'topic');
 	expect(existsSync(marker)).toBe(false);
+});
+
+it.each(['실험 등록', '쓰기 표시'] as const)('%s 직후 멈춘 준비를 이을 때 표시에 붙은 임시 이름만 떼고 이름이 비슷한 파일은 남긴다', async (stage) => {
+	const ctx = await setup();
+	const admin = join(ctx.live.commonDir, 'worktrees/topic');
+	const marker = join(admin, 'presentation-hub-writer');
+	const other = join(admin, '.presentation-hub-00000000-0000-0000-0000-000000000000');
+	const left = async () => (await readdir(admin)).filter((name) => name.startsWith('.presentation-hub-'));
+	crashAfter(ctx, stage, { op: 'try', name: 'topic' });
+	expect(await left()).toHaveLength(stage === '쓰기 표시' ? 1 : 0);
+	await writeFile(other, '다른 글');
+	accepted(await inWriteQueue(() => ctx.owner.take(ctx.live, 'topic')));
+	expect(await left()).toEqual([basename(other)]);
+	expect(await readFile(other, 'utf8')).toBe('다른 글');
+	expect((await lstat(marker)).nlink).toBe(1);
 });
 
 it.each(['없음', '다른 실험의 것'])('첫 준비가 끊겼다는 증거가 맞지 않으면(%s) 표시를 달지 않고 폴더를 옮기도록 안내한다', async (loss) => {
