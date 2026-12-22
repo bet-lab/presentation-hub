@@ -5,6 +5,7 @@ import { pendingCollection, placeCollection, proposal, snapshotId, stageCollecti
 import { HUB_COLLECT_PATH, readCollectCommand, readCollectReply, type CollectCommand } from './collect.wire.ts';
 import { commandCheckout } from './command-checkout.server.ts';
 import { readCommandBody } from './command-response.server.ts';
+import { collectionToResume } from './command-status.server.ts';
 import { collectionClient } from './command.server.ts';
 import { readLibraryFiles } from './committed-files.server.ts';
 import type { CollectPlan } from './experiment-media.wire.ts';
@@ -14,7 +15,10 @@ import type { LibraryFile } from './ports.ts';
 export type CollectOptions = { cwd: string; env: NodeJS.ProcessEnv; server?: string };
 export type CollectSnapshot = { root: string; commit: string; files: LibraryFile[] };
 type Send = Awaited<ReturnType<typeof collectionClient>>;
-const uncertain = () => new Error('수집 결과를 확인하지 못했습니다. hub status로 확인하고 중단된 수집은 --resume으로 이어 가세요.');
+const uncertain = (action?: CollectCommand['action']) => new Error(
+	'수집 결과를 확인하지 못했습니다. 작업 파일과 Git 관리 폴더의 수집 기록을 보존하고 hub status로 현재 커밋과 변경을 확인하세요.' +
+	(action === 'seal' ? ' 재개 명령이 표시되면 입력 경로 대신 --resume을 쓰세요.' : '')
+);
 const stale = () => new Error('작업 사본이 달라졌습니다. hub status로 저장 상태를 확인하세요.');
 
 async function request(send: Send, input: CollectCommand, rejected?: () => void) {
@@ -22,12 +26,12 @@ async function request(send: Send, input: CollectCommand, rejected?: () => void)
 	if (!command) throw stale();
 	const response = await send(HUB_COLLECT_PATH, command).catch(() => null);
 	const result = response && await readCommandBody(response, 8192, readCollectReply).catch(() => null);
-	if (!response || !result || result.state === 'unknown') throw uncertain();
+	if (!response || !result || result.state === 'unknown') throw uncertain(input.action);
 	if (result.state === 'rejected' && response.status >= 400 && response.status < 500) {
 		rejected?.();
 		throw new Error('수집 요청이 거절됐습니다. ' + result.message.replace(/[\p{Cc}\p{Cf}]/gu, ' '));
 	}
-	if (response.status !== 200 || result.state === 'rejected') throw uncertain();
+	if (response.status !== 200 || result.state === 'rejected') throw uncertain(input.action);
 	return result;
 }
 
@@ -113,9 +117,11 @@ export async function collectReferences(
 export async function resumeCollection(options: CollectOptions): Promise<{ commit: string }> {
 	const client = await open(options);
 	const { site, send, branch, checkout } = client;
-	const record = pendingCollection(site);
-	if (!record) throw new Error('이어 갈 수집 기록이 없습니다. hub status로 현재 커밋을 확인하세요.');
-	const { token, digest } = record;
+	// 별도 편집이 있으면 설치나 취소, 커밋 뒤의 인덱스 복구를 요청하기 전에 멈춘다.
+	const recovery = await collectionToResume(site, checkout.commit);
+	if (!recovery) throw new Error('이어 갈 수집 기록이 없습니다. hub status로 현재 커밋을 확인하세요.');
+	if ('message' in recovery) throw new Error(recovery.message);
+	const { token, digest } = recovery;
 	const response = await request(send, { action: 'resume', branch, checkout, token });
 	if (response.state === 'saved') return saved(site, response.commit);
 	if (response.state !== 'ready' && response.state !== 'rollback') throw uncertain();
