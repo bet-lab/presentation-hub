@@ -1,7 +1,7 @@
 // install.sh 전용. plan 은 읽기만 하고, 실제 설치는 같은 이름의 잠금 안에서 계획한 경로를 다시 확인한다.
 import { createHash } from 'node:crypto';
 import { lstatSync, mkdirSync, readdirSync, readFileSync, readlinkSync, realpathSync, writeFileSync } from 'node:fs';
-import { isAbsolute, join } from 'node:path';
+import { dirname, isAbsolute, join, normalize } from 'node:path';
 
 const [plan, state, plist, label, checkout, content] = process.argv.slice(2);
 const entry = (path) => lstatSync(path, { throwIfNoEntry: false });
@@ -25,22 +25,30 @@ function marker(root) {
 	return owner;
 }
 
+// 이전 설치도 링크를 푼 경로를 기록했다. 그 경로가 사라졌거나 중간에 링크가 생겼으면 새 대상에 소유권을 넘기지 않는다.
+function previousDir(path) {
+	if (!isAbsolute(path) || normalize(path) !== path) return null;
+	for (let dir = path; ; dir = dirname(dir)) {
+		if (!entry(dir)?.isDirectory()) return null;
+		if (dirname(dir) === dir) return realpathSync.native(path);
+	}
+}
+
 // 이전 판의 service.json 은 포트만 안다. 설치 틀이 남긴 XML 과 기존 보관본이 가리키는 쌍만 이어받는다.
 function legacyOwner() {
 	if (!entry(plist)?.isFile()) return null;
 	const xml = readFileSync(plist, 'utf8');
 	const value = (key) => new RegExp(`<key>${key}</key>\\s*<string>([^<]*)</string>`).exec(xml)?.[1]
 		.replaceAll('&quot;', '"').replaceAll('&lt;', '<').replaceAll('&gt;', '>').replaceAll('&amp;', '&');
-	const hub = value('WorkingDirectory');
+	const hub = previousDir(value('WorkingDirectory') ?? '');
 	const given = value('PRESENTATION_CONTENT');
 	const data = join(state, 'data');
 	if (value('Label') !== label || value('HUB_CACHE_DIR') !== join(state, 'cache') ||
-		!hub || !isAbsolute(hub) || given === undefined || (given && !isAbsolute(given))) return null;
+		!hub || given === undefined) return null;
 	// 자동 굽기가 없던 판은 HUB_DATA_DIR 도 없었다.
 	if (directory(data) && value('HUB_DATA_DIR') !== data) return null;
-	const example = join(hub, 'examples/content');
-	if (!given && !entry(example)?.isDirectory()) return null;
-	const source = given || realpathSync(example);
+	const source = previousDir(given || join(hub, 'examples/content'));
+	if (!source) return null;
 	const bakes = join(data, 'bakes');
 	if (directory(bakes)) {
 		for (const id of readdirSync(bakes)) {
