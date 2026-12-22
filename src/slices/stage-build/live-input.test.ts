@@ -1,4 +1,3 @@
-import { createHash } from 'node:crypto';
 import { expect, it } from 'vitest';
 import type { RenderSignatures } from './generation.values.ts';
 import type { GenerationsJson } from './generation.wire.ts';
@@ -49,7 +48,8 @@ it('정상 덱의 기존 판은 유지하고 서명이나 장면 판이 맞지 �
 		};
 		return inputOf(opened, current, ports);
 	};
-	const render = createHash('sha256').update(JSON.stringify([player, theme, [scene]])).digest('hex');
+	// 변경 전에도 이 덱의 [player, theme, [scene]]으로 만든 판이다.
+	const render = '1d3b1c40e96afb422cd8cf4cb0619b7c19dded68b7d77bfea2fc77a7f1daf075';
 	expect(await read(generation())).toMatchObject({ render, state: 'checking' });
 	for (const current of [generation({ scenes: [] }), generation({ themes: [] })]) {
 		const rejected = await read(current);
