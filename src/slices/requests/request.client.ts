@@ -10,6 +10,8 @@ export type { RequestChange, RequestDraft, RequestOutcome, RequestRow };
 export type RequestState = {
 	workspace: string | null;
 	writable: boolean;
+	/** 외부 변경 때문에 잠시 잠겼다. 풀려도 알림이 오지 않는다. */
+	held: boolean;
 	loading: boolean;
 	disconnected: boolean;
 	error: string | null;
@@ -53,7 +55,7 @@ export function createRequestClient(options: RequestClientOptions): RequestClien
 	let retry: ReturnType<typeof setTimeout> | undefined;
 	let started = false;
 	let queued = false;
-	let state: RequestState = { workspace, loading: true, disconnected: false, writable: false, error: null, requests: [] };
+	let state: RequestState = { workspace, loading: true, disconnected: false, writable: false, held: false, error: null, requests: [] };
 	const disposed = () => lifetime.signal.aborted;
 
 	function show(change: Partial<RequestState>) {
@@ -78,7 +80,7 @@ export function createRequestClient(options: RequestClientOptions): RequestClien
 			const list = await readList(response, workspace, state.requests);
 			if (current.signal.aborted) return;
 			if (!list) throw new Error(readError);
-			if (state.loading || state.error || state.requests !== list.requests || state.writable !== list.writable) {
+			if (state.loading || state.error || state.requests !== list.requests || state.writable !== list.writable || state.held !== list.held) {
 				show({ ...list, loading: false, error: null });
 			}
 		} catch {

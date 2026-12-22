@@ -13,8 +13,8 @@ const done: RequestJson = { ...open, status: 'done', reply: '바꿨습니다.' }
 const row = (deck = 'book', request: RequestJson = open, etag = tag) => ({
 	file: requestPath(deck, id), deck, id, etag, request, raw: formatRequest(request), issues: []
 });
-const list = (requests: unknown[] = [], workspace: string | null = null, writable = true) =>
-	Response.json({ workspace, writable, requests });
+const list = (requests: unknown[] = [], workspace: string | null = null, writable = true, held = false) =>
+	Response.json({ workspace, writable, held, requests });
 const file = (request: RequestJson, etag = tag, status = 200) => Response.json(request, { status, headers: { etag } });
 const tick = () => new Promise<void>((resolve) => setTimeout(resolve, 0));
 

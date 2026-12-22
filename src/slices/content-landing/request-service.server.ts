@@ -11,7 +11,7 @@ import { localCommand, reject } from './experiment-request.server.ts';
 import { validWorkspace } from './library.wire.ts';
 import type { JsonValue, LibraryFile, RequestChange, RequestPorts, RequestRow, SourceIssue } from './ports.ts';
 import { requestCommand, requestInput, type RequestCommandJson } from './request-input.wire.ts';
-import { readOnly, type ResourceAccess } from './resource-access.server.ts';
+import { readOnly, type Access, type ResourceAccess } from './resource-access.server.ts';
 import { openWriteTransaction, type WriteTransaction } from './transaction.server.ts';
 import type { WriterCheckout } from './writer-guard.server.ts';
 import { decode, fileTag, jsonHeaders, limitedBody, refused, responseHeaders, stale } from './write-request.server.ts';
@@ -35,7 +35,7 @@ function condition(request: Request) {
 	return /^"[0-9a-f]{64}"$/.test(tag) && !request.headers.has('if-none-match') ? tag : stale();
 }
 
-function show(workspace: string | null, writable: boolean, path: string | null, files: readonly LibraryFile[], rows: RequestRow[]) {
+function show(workspace: string | null, { writable, held }: Access, path: string | null, files: readonly LibraryFile[], rows: RequestRow[]) {
 	if (path) {
 		const source = files.find((file) => file.path === path);
 		return source ? new Response(Buffer.from(source.bytes), { headers: responseHeaders(fileTag(source.bytes)) }) : missing();
@@ -44,7 +44,7 @@ function show(workspace: string | null, writable: boolean, path: string | null, 
 		const { bytes } = files[i];
 		return { ...row, etag: fileTag(bytes), raw: new TextDecoder('utf-8', { ignoreBOM: true }).decode(bytes) };
 	});
-	return Response.json({ workspace, writable, requests }, { headers: responseHeaders() });
+	return Response.json({ workspace, writable, held: held !== null, requests }, { headers: responseHeaders() });
 }
 
 async function processFile(
@@ -66,7 +66,7 @@ async function processFile(
 		const rows = await ports.read(name ?? null, files);
 		const row = rows.find((entry) => entry.file === path);
 		if (!row || !source) return missing();
-		if (!row.request || row.issues.length) return invalid(row.issues);
+		if (!row.request) return invalid(row.issues);
 		return Response.json({ state: 'read', head, request: row.request }, { headers: responseHeaders(fileTag(source.bytes)) });
 	}
 	const next = await ports.change(name ?? null, files, path, patch);
@@ -128,12 +128,12 @@ export function createRequestService(access: ResourceAccess, ports?: RequestPort
 			return access.read(name, {
 				readOnly: async (root) => {
 					const { requests, rows } = await ports.folder(workspace, root);
-					return show(workspace, false, path, requests, rows);
+					return show(workspace, { writable: false, held: null }, path, requests, rows);
 				},
-				committed: async ({ writer, head }, { writable }) => {
+				committed: async ({ writer, head }, state) => {
 					const files = await readTransferFiles(await bindCheckout(writer), head, 'requests');
 					const rows = path || !files.requests.length ? [] : await ports.read(workspace, files);
-					return show(workspace, writable, path, files.requests, rows);
+					return show(workspace, state, path, files.requests, rows);
 				}
 			});
 		}

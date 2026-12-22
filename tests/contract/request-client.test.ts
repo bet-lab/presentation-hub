@@ -39,7 +39,7 @@ it('라이브러리의 파일·강한 태그·상태와 답을 같은 사본의 
 			if (method === 'GET') {
 				if (url === individual && bytes) return new Response(new TextDecoder().decode(bytes), { headers: { etag: tag(bytes) } });
 				const requests = bytes ? [{ ...repo.rows[0], raw: new TextDecoder().decode(bytes), etag: tag(bytes) }] : [];
-				return Response.json({ workspace, writable: true, requests });
+				return Response.json({ workspace, writable: true, held: false, requests });
 			}
 			const input = JSON.parse(String(init?.body));
 			const patch = method === 'POST' ? { target: input.target, text: input.text } : input;

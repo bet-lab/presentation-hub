@@ -27,7 +27,7 @@ const issue = v.object({ file: v.string(), path: v.string(), rule: v.string(), m
 const error = v.object({ message: v.string(), issues: v.optional(v.array(issue), []) });
 const location = v.strictObject({ deck: nullableName, id: v.string() });
 const listing = v.object({
-	workspace: nullableName, writable: v.boolean(),
+	workspace: nullableName, writable: v.boolean(), held: v.boolean(),
 	requests: v.array(v.object({
 		file: v.string(), deck: nullableName, id: nullableName, etag: tag, raw: v.string(),
 		request: v.unknown(), issues: v.array(issue)
@@ -94,7 +94,7 @@ export async function readList(response: Response, workspace: string | null, pre
 			JSON.stringify(before.issues) === JSON.stringify(row.issues) ? before : row);
 	}
 	const same = previous.length === requests.length && requests.every((row, i) => previous[i] === row);
-	return { writable: data.writable, requests: same ? previous : requests };
+	return { writable: data.writable, held: data.held, requests: same ? previous : requests };
 }
 
 export function failure(message: string, status = 0, unknown = false, issues: RequestIssueJson[] = []) {

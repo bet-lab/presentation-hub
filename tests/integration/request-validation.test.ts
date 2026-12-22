@@ -52,7 +52,7 @@ describe('작업 공간별 요청', { timeout: 150_000 }, () => {
 		const repo = await fixture();
 		const hub = await repo.start();
 		const before = await live(hub, repo);
-		expect((await get(hub)).value).toEqual({ workspace: null, writable: true, requests: [] });
+		expect((await get(hub)).value).toEqual({ workspace: null, writable: true, held: false, requests: [] });
 		for (const input of [
 			...invalid, { deck: 'book', target: { theme: 'ink' } }, { deck: null, target: { scene: 'title' } },
 			{ deck: 'missing', target: { scene: 'title' } }, { deck: 'book', target: { segment: 'first', beat: 0.5 } },
@@ -174,7 +174,7 @@ describe('작업 공간별 요청', { timeout: 150_000 }, () => {
 		const example = await copyExampleContent();
 		repo.close.push(example.cleanup);
 		const hub = await repo.start(example.root);
-		expect((await get(hub)).value).toEqual({ workspace: null, writable: false, requests: [] });
+		expect((await get(hub)).value).toEqual({ workspace: null, writable: false, held: false, requests: [] });
 		expect((await save(hub, api, { deck: null, target: { theme: 'default' }, text: draft.text })).status).toBe(403);
 		expect((await fetch(hub.url + '/decks')).status).toBe(200);
 	});

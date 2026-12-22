@@ -20,19 +20,20 @@ export async function openRequests(workspace: string | null, files: readonly Fil
 
 	function change(file: string, patch: Change) {
 		const row = rows.find((entry) => entry.file === file);
-		if (row?.issues.length) return { ok: false as const, issues: row.issues };
+		if (row && !row.request) return { ok: false as const, issues: row.issues };
 		const old = row?.request;
 		const location = parseRequestPath(file);
-		let raw: unknown;
+		let checked: ReturnType<typeof readRequest>;
 		if ('target' in patch) {
 			if (row || !location) throw new Error('새 요청의 경로를 확인하세요.');
-			raw = { id: location.id, at: new Date().toISOString(), target: patch.target, text: patch.text, status: 'open' };
+			const { target, text } = patch;
+			checked = validateRequest(workspace, file, { id: location.id, at: new Date().toISOString(), target, text, status: 'open' }, catalog);
 		} else {
 			if (!old) throw new Error('기존 요청 파일을 확인하세요.');
+			// 요청대로 구간을 지우거나 멈춤점을 옮기면 대상이 사라진다. 그 뒤에도 답하고 상태를 바꿀 수 있어야 한다.
 			const { id, at, target, text } = old;
-			raw = { id, at, target, text, ...patch };
+			checked = readRequest(file, { id, at, target, text, ...patch });
 		}
-		const checked = validateRequest(workspace, file, raw, catalog);
 		if (!checked.ok) return checked;
 		const request: RequestJson = checked.value;
 		const unchanged = old && old.status === request.status && old.reply === request.reply;
