@@ -150,8 +150,9 @@ export function abortCatchup(target: WriterCheckout, progress?: WriteProgress): 
 			return entry && !hidden.has(path) && ![before.get(path), merged.get(path), theirs.get(path)].some((known) => same(known, entry));
 		});
 		const abort = images(disk.tree, [...view.touched].filter((path) => !hidden.has(path)));
+		const left = [...view.conflicts].filter((path) => hidden.has(path));
 		let kept: KeptEdits | undefined;
-		const result = await beginStep(site, head, record, { ...record, step: { abort } }, progress, async () => {
+		const result = await beginStep(site, head, record, { ...record, step: { abort, ...(left.length ? { left } : {}) } }, progress, async () => {
 			if (written.length) kept = await keepEdits(site, target.branch, head, before, written);
 		});
 		return kept ? { ...result, kept } : result;

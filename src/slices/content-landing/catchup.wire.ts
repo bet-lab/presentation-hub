@@ -50,7 +50,9 @@ const schema = v.strictObject({
 		v.literal('begin'), v.literal('edit'),
 		// edits는 해결 저장이 충돌 항목과 함께 담은 다른 편집이다.
 		v.strictObject({ commit: oid, edits: v.optional(v.array(image)) }),
-		v.strictObject({ abort: v.array(image) }), v.strictObject({ resolve: path, before: v.array(image) })
+		// left는 무시된 로컬 파일이라 되돌리지 않고 제자리에 두는 충돌 경로다.
+		v.strictObject({ abort: v.array(image), left: v.optional(v.array(path)) }),
+		v.strictObject({ resolve: path, before: v.array(image) })
 	])
 });
 
@@ -105,10 +107,13 @@ export function decodeCatchup(raw: string, format: string, ref: string): Catchup
 		}
 	} else if (!items.length) return null;
 	else if (typeof step === 'object' && 'abort' in step) {
-		// 빠진 충돌 경로는 병합이 쓰지 않은 로컬 파일이라 제자리에 둔 것이다.
-		const paths = new Set(step.abort.map((file) => file.path));
+		// 충돌 경로는 되돌리거나 제자리에 두거나 둘 중 하나다. 어느 쪽에도 없으면 잘린 기록이다.
+		const { abort, left = [] } = step;
+		const listed = [...abort.map((file) => file.path), ...left];
+		const paths = new Set(listed);
 		const known = new Set([...names, ...changes.map((file) => file.path)]);
-		if (paths.size !== step.abort.length || [...paths].some((name) => !known.has(name))) return null;
+		if (paths.size !== listed.length || listed.some((name) => !known.has(name)) || names.some((name) => !paths.has(name)) ||
+			left.some((name) => !names.includes(name)) || (step.left && !left.length)) return null;
 		images.push(...step.abort);
 	} else if (typeof step === 'object' && 'resolve' in step) {
 		const choice = items.find((item) => item.path === step.resolve);
