@@ -356,6 +356,47 @@ const deepFreeze = <T>(value: T): T => {
 // ---------- 시험 ----------
 
 describe('구간 셋', () => {
+	it.each(['한 번', '연타'])('이전 입력(%s)으로 들어간 구간이 첫 준비를 거절하면 마지막 활성 노드와 시각을 되살린다', async (how) => {
+		const middle = deferred<void>();
+		const arrival = deferred<void>();
+		const rapid = how === '연타';
+		const h = start({
+			chunk: (id, real) => rapid && id === 'c' ? middle.promise.then(() => real) : undefined,
+			ready: (id, nth) => id === (rapid ? 'b' : 'c') && nth === 1 ? arrival.promise : undefined
+		});
+		h.send(deckMessage(1, 4));
+		await flush();
+		const first = h.root.querySelector('.ph-stage:not([inert])');
+		expect(first?.textContent).toBe('d:구간3');
+		h.send(key('ArrowLeft'));
+		if (rapid) h.send(key('ArrowLeft'));
+		await flush();
+		expect(visibleText(h.root)).toEqual([rapid ? 'b:구간1' : 'c:구간2']);
+		middle.resolve();
+		await flush();
+		expect(h.replies).toEqual([]);
+		if (rapid) expect(first?.isConnected).toBe(false);
+		const held = h.held.length;
+		arrival.reject(new Error('이전 도착 거절'));
+		await flush();
+		expect(h.replies).toEqual([{ type: 'stop-failed', seq: 1, at: rapid ? 2 : 3, message: '이전 도착 거절' }]);
+		expect(h.root.querySelector('.ph-stage:not([inert])')).toBe(first);
+		expect(visibleText(h.root)).toEqual(['d:구간3']);
+		expect(h.destroys).not.toContain('d');
+		expect(h.held.slice(held)).toContain('d:구간3');
+		expect([...h.mounts, ...h.updates].filter((m) => m.label === 'd').at(-1)?.input)
+			.toMatchObject({ phase: 'active', time: 3, progress: 1 });
+		h.send(key('ArrowRight'));
+		await flush();
+		expect(visibleText(h.root)).toEqual([rapid ? 'c:구간2' : 'd:구간3']);
+		h.send(key('ArrowLeft'));
+		await flush();
+		expect(visibleText(h.root)).toEqual([rapid ? 'b:구간1' : 'c:구간2']);
+		expect(h.replies.at(-1)).toEqual({ type: 'stop', seq: 1, at: rapid ? 2 : 3 });
+		expect(Math.max(...h.live)).toBe(3);
+		expect(h.timers()).toEqual([]);
+	});
+
 	it.each(['성공', '거절', '이전', '시간 초과', '이웃 거절'])('문서 밖의 첫 무대도 세어 세 장면까지만 올린다. 도착 준비 %s', async (outcome) => {
 		const middle = deferred<void>();
 		const arrival = deferred<void>();
