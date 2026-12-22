@@ -14,3 +14,4 @@ export {
 	type PreviewLayoutJson, type PreviewMessageJson, type PreviewReplyJson
 } from './preview.client.ts';
 export type { EditorProps, EditorPosition, EditorCommand } from './editor.client.ts';
+export { default as Editor } from './Editor.svelte';

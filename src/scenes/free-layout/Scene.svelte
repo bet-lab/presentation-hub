@@ -2,8 +2,11 @@
 	import type { SceneInput } from '@presentation-hub/scene-kit';
 	import type { Props } from './scene.ts';
 	import Media from './Media.svelte';
+	import Editor, { type LayoutTool } from './Editor.svelte';
 
-	let { props, progress, time, phase, mode, canvas }: SceneInput<Props> = $props();
+	let { props, progress, time, phase, mode, canvas }: SceneInput<Props & { layoutTool?: LayoutTool }> = $props();
+	// 편집 도구가 수신한 일시적인 기하만 사용한다. 덱에서 읽는 상자 목록에는 도구를 넣지 않는다.
+	const tool = $derived(mode === 'edit' && phase === 'active' ? props.layoutTool : undefined);
 </script>
 
 <!-- 무대가 등장 번호를 이 구간의 진행도로 바꿔 준다. 목록의 뒤 상자가 앞 상자를 덮는다. -->
@@ -20,6 +23,7 @@
 			class:shape={box.kind === 'shape'}
 			class:ellipse={box.kind === 'shape' && box.shape === 'ellipse'}
 			data-box={index}
+			data-layout-serial={tool?.pick === index ? tool.serial : undefined}
 			data-kind={box.kind}
 			data-progress-part={box.appear > 0 && box.kind !== 'video' ? `box-${index}` : undefined}
 			hidden={!visible}
@@ -42,6 +46,9 @@
 			{/if}
 		</svelte:element>
 	{/each}
+	{#if tool}
+		<Editor {tool} boxes={props.boxes} />
+	{/if}
 </div>
 
 <style>

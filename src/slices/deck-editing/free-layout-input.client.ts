@@ -1,0 +1,231 @@
+import type { EditorActions, EditorView } from './editor.client.ts';
+import { dragBox, hitBox, shownBoxes, type Box, type Hit } from './free-layout.client.ts';
+import { layoutMessage, readLayoutReceipt, sameLayout, type LayoutCommandJson, type Rect } from './free-layout.wire.ts';
+import { logicalPoint, type PreviewResultJson } from './preview.client.ts';
+
+type Drag = Hit & {
+	pointer: number; box: Box; x: number; y: number; width: number; height: number; previous: number | null;
+};
+type Pending = { command: LayoutCommandJson; drag: Drag; rect: Rect };
+type State = { pick: number | null; grid: boolean; rect: Rect | null };
+let serial = 0;
+
+export function drawing(view: EditorView) {
+	const result = view.preview?.result;
+	const segment = view.segment;
+	if (!result || !segment || segment.scene !== 'free-layout' || segment.sceneVersion !== 1 ||
+		!view.target || 't' in view.target || view.target.segment !== segment.id ||
+		result.generation !== view.generation.id || result.segment !== segment.id) return null;
+	return result;
+}
+
+const unchanged = (box: Rect, rect: Rect) =>
+	box.x === rect.x && box.y === rect.y && box.width === rect.width && box.height === rect.height;
+
+/** 허브가 잡은 포인터 하나만 쓴다. 새 그림·배치·문서나 편집 판이 오면 진행 중인 손을 놓는다. */
+export function bindLayoutTools(frame: HTMLIFrameElement, actions: EditorActions, publish: (state: State) => void) {
+	const cover = frame.parentElement?.querySelector<HTMLElement>('[data-slot="covered-frame-cover"]');
+	const host = frame.ownerDocument.defaultView;
+	if (!cover || !host) return null;
+	const origin = host.location.origin;
+	const touch = cover.style.touchAction;
+	const cursor = cover.style.cursor;
+	const events = new AbortController();
+	const options = { signal: events.signal };
+	let view = actions.current();
+	let picture: PreviewResultJson | null = null;
+	let page: Document | null = null;
+	let pick: number | null = null;
+	let grid = false;
+	let drag: Drag | null = null;
+	let pending: Pending | null = null;
+	let timer: ReturnType<typeof setTimeout> | undefined;
+	const visible = () => view.segment && picture ? shownBoxes(view.segment, picture.progress) : [];
+	const selected = () => visible().find(({ index }) => index === pick)?.box;
+	const show = (rect: Rect | null = null) => publish({ pick, grid, rect });
+	function send(rect: Rect | null = null, clear = false) {
+		if (!picture || !page || page !== frame.contentDocument) return null;
+		const command = layoutMessage(picture, ++serial, clear ? null : pick, rect, !clear && grid);
+		frame.contentWindow?.postMessage(command, origin);
+		return command;
+	}
+
+	function fresh() {
+		const now = actions.current();
+		const result = drawing(now);
+		return now.writable && now.revision === view.revision && now.workspace === view.workspace && now.deck.id === view.deck.id &&
+			!!picture && !!result && sameLayout(layoutMessage(picture, 1, null, null, false), layoutMessage(result, 1, null, null, false)) &&
+			page === frame.contentDocument && frame.clientWidth === result.layout.width && frame.clientHeight === result.layout.height &&
+			host?.devicePixelRatio === result.layout.dpr;
+	}
+	function cancel() {
+		const held = drag ?? pending?.drag;
+		clearTimeout(timer);
+		drag = pending = null;
+		if (!held) return;
+		pick = held.previous;
+		send();
+		show();
+	}
+
+	function sync(next: EditorView) {
+		const result = drawing(next);
+		const different = view.segment?.id !== next.segment?.id || view.workspace !== next.workspace ||
+			view.deck.id !== next.deck.id || view.generation.id !== next.generation.id;
+		if (!different && next.revision === view.revision && next.writable === view.writable && page === frame.contentDocument &&
+			result && picture && result.seq === picture.seq && result.document === picture.document && result.layout.batch === picture.layout.batch) return;
+		cancel();
+		if (picture) send(null, true);
+		if (different || !next.writable) pick = null;
+		view = next;
+		picture = next.writable ? result : null;
+		page = frame.contentDocument;
+		if (picture && !selected()) pick = null;
+		if (cover) cover.style.touchAction = picture ? 'none' : touch;
+		if (picture && (grid || pick !== null)) send();
+		show();
+	}
+
+	function choose(index: number | null) {
+		if (!fresh()) return;
+		cancel();
+		pick = index;
+		send();
+		show();
+	}
+
+	function commit(rect: Rect | null, by = 0) {
+		const segment = view.segment;
+		const source = segment?.props.boxes;
+		const box = selected();
+		if (!fresh() || !segment || !Array.isArray(source) || !box || pick === null) return;
+		const boxes = source.slice();
+		const index = pick + by;
+		if (index < 0 || index >= boxes.length) return;
+		if (rect) {
+			if (unchanged(box, rect)) return;
+			boxes[index] = { ...box, ...rect };
+		} else {
+			boxes.splice(pick, 1);
+			boxes.splice(index, 0, box);
+		}
+		const ok = actions.commit({ kind: 'setProps', id: segment.id, props: { ...segment.props, boxes } });
+		if (ok) pick = index;
+		else send();
+		show();
+	}
+
+	/** 125% 등 바깥 확대와 스크롤은 매번 iframe의 현재 내용 영역을 기준으로 푼다. */
+	function point(event: PointerEvent, inside: boolean) {
+		if (!picture) return null;
+		const bounds = frame.getBoundingClientRect();
+		if (!bounds.width || !bounds.height) return null;
+		const layout = picture.layout;
+		const sx = bounds.width / layout.width, sy = bounds.height / layout.height;
+		const { x, y } = logicalPoint(layout, (event.clientX - bounds.left) / sx, (event.clientY - bounds.top) / sy);
+		const { w, h } = view.deck.canvas;
+		if (inside && (x < 0 || y < 0 || x > w || y > h)) return null;
+		return { x: Math.min(w, Math.max(0, x)), y: Math.min(h, Math.max(0, y)), width: bounds.width, height: bounds.height,
+			radius: (event.pointerType === 'touch' ? 20 : 12) / (layout.s * Math.min(sx, sy)) };
+	}
+
+	cover.addEventListener('pointerdown', (event) => {
+		if (event.defaultPrevented || !event.isPrimary || event.button !== 0 || drag || pending || !fresh()) return;
+		const p = point(event, true);
+		if (!p) return;
+		const hit = hitBox(visible(), p, pick, p.radius);
+		event.preventDefault();
+		cover.focus({ preventScroll: true });
+		if (!hit) return choose(null);
+		const previous = pick;
+		choose(hit.index);
+		const box = selected();
+		if (box) drag = { ...hit, ...p, pointer: event.pointerId, box, previous };
+	}, options);
+
+	function move(event: PointerEvent) {
+		if (event.defaultPrevented || !fresh()) return cancel();
+		const p = point(event, !drag);
+		if (!drag) {
+			const hover = p && hitBox(visible(), p, pick, p.radius);
+			if (cover) cover.style.cursor = hover?.corner ? (hover.corner === 'ne' || hover.corner === 'sw' ? 'nesw-resize' : 'nwse-resize') : hover ? 'move' : cursor;
+			return;
+		}
+		if (drag.pointer !== event.pointerId) return;
+		if (!p || p.width !== drag.width || p.height !== drag.height) return cancel();
+		const delta = { x: p.x - drag.x, y: p.y - drag.y };
+		const rect = dragBox(drag.box, drag.corner, delta, grid, view.deck.canvas);
+		const command = send(rect);
+		if (!command) return cancel();
+		show(rect);
+		if (event.type !== 'pointerup') return;
+		const last = drag;
+		drag = null;
+		if (unchanged(last.box, rect)) return show();
+		// 마지막 자리를 같은 배치에서 실제로 그린 뒤에만 놓기를 확정한다.
+		pending = { command, drag: last, rect };
+		timer = setTimeout(() => {
+			cancel();
+			actions.notify('상자를 놓지 못했습니다. 다시 시도해 주세요.');
+		}, 2000);
+	}
+	cover.addEventListener('pointermove', move, options);
+	cover.addEventListener('pointerup', move, options);
+	for (const name of ['pointercancel', 'lostpointercapture'] as const) {
+		cover.addEventListener(name, (event) => { if (drag?.pointer === event.pointerId) cancel(); }, options);
+	}
+	host.addEventListener('message', (event: MessageEvent<unknown>) => {
+		if (!pending || event.origin !== origin || !event.source || event.source !== frame.contentWindow) return;
+		const response = readLayoutReceipt(event.data);
+		if (!response || !sameLayout(response, pending.command)) return;
+		const bounds = frame.getBoundingClientRect();
+		if (!fresh() || bounds.width !== pending.drag.width || bounds.height !== pending.drag.height) return cancel();
+		const { rect } = pending;
+		clearTimeout(timer);
+		pending = null;
+		commit(rect);
+	}, options);
+
+	cover.addEventListener('keydown', (event) => {
+		if (event.defaultPrevented || event.isComposing || event.keyCode === 229 || event.metaKey || event.ctrlKey || !fresh()) return;
+		const held = drag || pending;
+		const box = selected();
+		if (event.key === 'Escape' && (held || box)) {
+			if (held) cancel();
+			else choose(null);
+		} else if (!held && (event.key === 'Enter' || event.key === ' ')) {
+			choose(visible().at(-1)?.index ?? null);
+		} else if (box && !held && ['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown'].includes(event.key)) {
+			const step = (event.shiftKey ? 10 : grid ? 8 : 1);
+			const x = event.key === 'ArrowLeft' ? -step : event.key === 'ArrowRight' ? step : 0;
+			const y = event.key === 'ArrowUp' ? -step : event.key === 'ArrowDown' ? step : 0;
+			const { width, height } = box;
+			commit(event.altKey ? { x: box.x, y: box.y, width: Math.max(1, width + x), height: Math.max(1, height + y) }
+				: dragBox(box, null, { x, y }, grid, view.deck.canvas));
+		} else return;
+		event.preventDefault();
+		event.stopPropagation();
+	}, options);
+	cover.addEventListener('blur', cancel, options);
+	host.addEventListener('blur', cancel, options);
+	frame.addEventListener('load', cancel, options);
+	frame.ownerDocument.addEventListener('visibilitychange', cancel, options);
+	return {
+		sync, choose,
+		snap() { cancel(); grid = !grid; send(); show(); },
+		layer(by: number) { cancel(); commit(null, by); },
+		change(key: keyof Rect, n: number) {
+			const box = selected();
+			if (!box || !Number.isFinite(n) || ((key === 'width' || key === 'height') && n <= 0)) return;
+			const { x, y, width, height } = box;
+			commit({ x, y, width, height, [key]: n });
+		},
+		dispose() {
+			events.abort();
+			clearTimeout(timer);
+			send(null, true);
+			cover.style.touchAction = touch;
+			cover.style.cursor = cursor;
+		}
+	};
+}

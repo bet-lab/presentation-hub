@@ -9,6 +9,7 @@ export type EditorCommand = 'insert' | 'undo' | 'redo' | 'save' | 'addBeat';
 export type EditorProps = {
 	id: string;
 	workspace?: string;
+	asset?: string;
 	generation: PreviewGenerationJson;
 	previews: Record<string, JsonObject>;
 	position: EditorPosition | null;
@@ -27,6 +28,7 @@ export type EditorView = {
 	generation: PreviewGenerationJson;
 	previews: Record<string, JsonObject>;
 	workspace?: string;
+	asset?: string;
 	writable: boolean;
 	warnings: DeckIssueJson[];
 	preview: PreviewState | null;

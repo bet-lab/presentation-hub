@@ -1,0 +1,85 @@
+import type { JsonObject, SegmentJson } from './format.wire.ts';
+import { isJsonObject } from './props.values.ts';
+import type { Rect } from './free-layout.wire.ts';
+
+export type Box = Rect & JsonObject & { rotation: number; appear: number; kind: string };
+type Point = { x: number; y: number };
+const directions = { nw: [-1, -1], ne: [1, -1], se: [1, 1], sw: [-1, 1] } as const;
+export type Corner = keyof typeof directions;
+type Drawing = { box: Box; index: number };
+export type Hit = { index: number; corner: Corner | null };
+const order = Object.keys(directions).filter((key): key is Corner => key in directions);
+const clamp = (v: number, a: number, b: number) => Math.max(a, Math.min(b, v));
+
+function isBox(value: unknown): value is Box {
+	return isJsonObject(value) && typeof value.kind === 'string' && ['text', 'shape', 'image', 'video'].includes(value.kind) &&
+		['x', 'y', 'width', 'height', 'rotation', 'appear'].every((k) => Number.isFinite(value[k]));
+}
+
+/** 원본 목록 번호를 잃지 않는다. 화면에 보이지 않는 상자는 잡거나 앞으로 옮길 수 없다. */
+export function shownBoxes(segment: Pick<SegmentJson, 'props' | 'beats'>, progress: number): Drawing[] {
+	const boxes = segment.props.boxes;
+	if (!Array.isArray(boxes)) return [];
+	return boxes.flatMap((box, index) => {
+		if (!isBox(box)) return [];
+		const at = box.appear === 0 ? 0 : segment.beats[box.appear - 1]?.at;
+		return at !== undefined && at <= progress ? [{ index, box }] : [];
+	});
+}
+
+function rotate({ x, y }: Point, degrees: number): Point {
+	const angle = (degrees % 360) * Math.PI / 180;
+	return { x: x * Math.cos(angle) - y * Math.sin(angle), y: x * Math.sin(angle) + y * Math.cos(angle) };
+}
+
+export function corners(box: Box) {
+	function corner(key: Corner) {
+		const [u, v] = directions[key];
+		const p = rotate({ x: u * box.width / 2, y: v * box.height / 2 }, box.rotation);
+		return { x: box.x + box.width / 2 + p.x, y: box.y + box.height / 2 + p.y };
+	}
+	return { nw: corner('nw'), ne: corner('ne'), se: corner('se'), sw: corner('sw') };
+}
+
+/** 선택 손잡이가 우선이다. 작은 상자에서 여러 손잡이가 닿으면 가장 가까운 것을 쓴다. */
+export function hitBox(shown: Drawing[], point: Point, selected: number | null, radius: number): Hit | null {
+	const current = shown.find(({ index }) => index === selected);
+	if (current) {
+		const vertices = corners(current.box);
+		let best: Hit | null = null;
+		for (const corner of order) {
+			const dist = Math.hypot(point.x - vertices[corner].x, point.y - vertices[corner].y);
+			if (dist <= radius) {
+				best = { index: current.index, corner };
+				radius = dist;
+			}
+		}
+		if (best) return best;
+	}
+	for (const { box, index } of shown.toReversed()) {
+		const w = box.width / 2, h = box.height / 2;
+		const p = rotate({ x: point.x - box.x - w, y: point.y - box.y - h }, -box.rotation);
+		if (Math.abs(p.x) > w || Math.abs(p.y) > h) continue;
+		if (box.shape === 'ellipse' && (p.x / w) ** 2 + (p.y / h) ** 2 > 1) continue;
+		return { index, corner: null };
+	}
+	return null;
+}
+
+/** 매번 누른 시점에서 다시 계산한다. 크기는 상자 축에서 바꾸고 이동한 대각선의 절반만큼 중심을 옮긴다. */
+export function dragBox(box: Box, corner: Corner | null, delta: Point, grid: boolean, canvas: { w: number; h: number }): Rect {
+	const { x, y, width, height, rotation } = box;
+	if (!delta.x && !delta.y) return { x, y, width, height };
+	const snap = (n: number) => grid ? Math.round(n / 8) * 8 : n;
+	if (!corner) {
+		const limit = (value: number, by: number, end: number) => by === 0 ? value :
+			clamp(snap(value + by), Math.min(0, end, value), Math.max(0, end, value));
+		return { x: limit(x, delta.x, canvas.w - width), y: limit(y, delta.y, canvas.h - height), width, height };
+	}
+	const [u, v] = directions[corner];
+	const local = rotate(delta, -rotation);
+	const w = Math.max(1, snap(width + local.x * u));
+	const h = Math.max(1, snap(height + local.y * v));
+	const center = rotate({ x: (w - width) * u / 2, y: (h - height) * v / 2 }, rotation);
+	return { x: x + (width - w) / 2 + center.x, y: y + (height - h) / 2 + center.y, width: w, height: h };
+}

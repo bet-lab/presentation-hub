@@ -2,7 +2,7 @@
 <script lang="ts">
 	import * as Dialog from '$hub-ui/ui/dialog/index.ts';
 	import { Kbd } from '$hub-ui/ui/kbd/index.ts';
-	import type { ModifierKeyLabel, Shortcut } from './shortcuts.values.ts';
+	import type { ModifierKeyLabel } from './shortcuts.values.ts';
 
 	let {
 		open = $bindable(false),
@@ -10,14 +10,14 @@
 		modifier
 	}: {
 		open?: boolean;
-		shortcuts: readonly Shortcut[];
+		shortcuts: readonly { label: string; keys(modifier: ModifierKeyLabel): readonly string[] }[];
 		/** 수정자 글자. 하이드레이션 전에는 null 이고, 그동안 표는 열리지 않는다 */
 		modifier: ModifierKeyLabel | null;
 	} = $props();
 </script>
 
 <Dialog.Root bind:open>
-	<Dialog.Content showCloseButton={false} class="gap-2 shadow-lg ring-border">
+	<Dialog.Content showCloseButton={false} class="max-h-[85dvh] gap-2 overflow-y-auto shadow-lg ring-border">
 		<Dialog.Header>
 			<Dialog.Title class="font-semibold">단축키</Dialog.Title>
 			<Dialog.Description class="sr-only">이 화면에서 쓰는 단축키입니다.</Dialog.Description>

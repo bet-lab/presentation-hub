@@ -1,0 +1,104 @@
+<script lang="ts">
+	import type { Snippet } from 'svelte';
+	import { AlertTriangle, Check, LoaderCircle, PanelRight, Redo2, Undo2 } from '@lucide/svelte';
+	import { Button } from '$hub-ui/ui/button/index.ts';
+	import * as Resizable from '$hub-ui/ui/resizable/index.ts';
+	import type { EditorSnapshot } from './editor-session.client.ts';
+
+	let { snapshot, offline, step, outline, stage, details }: {
+		snapshot: EditorSnapshot;
+		offline: boolean;
+		step(direction: 'undo' | 'redo'): void;
+		outline: Snippet;
+		stage: Snippet;
+		details: Snippet;
+	} = $props();
+
+	let width = $state(0);
+	let pane: ReturnType<typeof Resizable.Pane> | undefined = $state();
+	let collapsed = $state(false);
+	const small = $derived(width > 0 && width < 740);
+	const save = $derived(snapshot.save);
+	const label = $derived(offline && save.pending > 0 ? '저장 못 함' : save.label);
+	const title = $derived(snapshot.view?.deck.title ?? '');
+	const handle = 'z-10 after:w-2 hover:bg-ring focus-visible:bg-ring';
+
+	function toggle() {
+		if (pane?.isCollapsed()) pane.expand();
+		else pane?.collapse();
+	}
+</script>
+
+<div class="panels min-w-0" class:small bind:clientWidth={width}>
+	<div class="bar sticky z-10 flex min-w-0 items-center gap-1 border-b bg-background px-3 py-2">
+		<h2 class="mr-auto min-w-0 truncate text-sm font-semibold" {title}>{title}</h2>
+		<Button size="icon" variant="ghost" aria-label="되돌리기" title="되돌리기" disabled={!snapshot.canUndo} onclick={() => step('undo')}>
+			<Undo2 aria-hidden="true" />
+		</Button>
+		<Button size="icon" variant="ghost" aria-label="다시 실행" title="다시 실행" disabled={!snapshot.canRedo} onclick={() => step('redo')}>
+			<Redo2 aria-hidden="true" />
+		</Button>
+		{#if !small}
+			<Button variant="ghost" size="icon" aria-label={collapsed ? '내용 펼치기' : '내용 접기'} aria-expanded={!collapsed}
+				aria-controls="editor-details" title={collapsed ? '내용 펼치기' : '내용 접기'} onclick={toggle}>
+				<PanelRight aria-hidden="true" />
+			</Button>
+		{/if}
+		{#if !save.writable}
+			<span class="shrink-0 text-2xs text-muted-foreground">읽기 전용</span>
+		{/if}
+		<div id="editor-save-status" role="status" tabindex="-1" data-save-status data-pending={save.pending}
+			class="ml-1 flex shrink-0 items-center gap-2 rounded-md border px-2 py-1 font-semibold focus-visible:ring-2"
+			class:text-warning={label === '저장 못 함'}>
+			{#if label === '저장 중'}
+				<LoaderCircle class="size-4 motion-safe:animate-spin" aria-hidden="true" />
+			{:else if label === '저장 못 함'}
+				<AlertTriangle class="size-4" aria-hidden="true" />
+			{:else}
+				<Check class="size-4" aria-hidden="true" />
+			{/if}
+			{label}
+		</div>
+	</div>
+
+	<div class="columns min-h-0">
+		<Resizable.PaneGroup direction="horizontal" autoSaveId="deck-editor" keyboardResizeBy={2}
+			onLayoutChange={(sizes) => { collapsed = sizes[2] === 0; }}>
+			<Resizable.Pane defaultSize={23} minSize={17} maxSize={38} class="min-w-0" order={1}>
+				<div class="scroll">{@render outline()}</div>
+			</Resizable.Pane>
+			<Resizable.Handle class={handle} aria-label="구간 목록 너비" aria-orientation="vertical" />
+			<Resizable.Pane defaultSize={49} minSize={30} class="min-w-0" order={2}>
+				<div class="scroll">{@render stage()}</div>
+			</Resizable.Pane>
+			<Resizable.Handle class={handle} aria-label="내용 너비" aria-orientation="vertical" />
+			<Resizable.Pane id="editor-details" bind:this={pane} collapsible defaultSize={28} minSize={23} maxSize={48}
+				order={3} class="min-w-0" inert={!small && collapsed}>
+				<div class="scroll" data-editor-details>{@render details()}</div>
+			</Resizable.Pane>
+		</Resizable.PaneGroup>
+	</div>
+</div>
+
+<style>
+	.panels {
+		display: grid;
+		height: calc(100dvh - var(--spacing-bar));
+		grid-template-rows: auto minmax(0, 1fr);
+		grid-template-columns: minmax(0, 1fr);
+	}
+	.bar { top: var(--spacing-bar); }
+	.scroll { height: 100%; overflow: auto; }
+	/* 작은 폭에서도 같은 칸과 iframe을 그대로 쓴다. 크기를 바꾸며 쓰던 글과 초점이 남는다. */
+	.small { display: block; height: auto; }
+	.small .columns :global([data-pane-group]) {
+		display: grid !important;
+		grid-template-columns: minmax(0, 1fr);
+		overflow: visible !important;
+		height: auto !important;
+	}
+	.small .columns :global([data-pane]) { overflow: visible !important; }
+	.small .columns :global([data-pane-resizer]) { display: none; }
+	.small .columns :global([data-pane]:first-child) { order: 1; }
+	.small .scroll { height: auto; overflow: visible; }
+</style>
