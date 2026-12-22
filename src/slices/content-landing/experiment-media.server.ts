@@ -5,10 +5,10 @@ import { writeInTurn } from '../../platform/write-queue.server.ts';
 import { bindCheckout, readHead, type Checkout } from './checkout.server.ts';
 import { commandRepositoryId, type CommandCheckout } from './command-checkout.server.ts';
 import {
-	checkDestinations, expectRecord, mediaPending, pendingAt, placeMediaFiles, releaseStaging, setRecord
+	checkDestinations, checkMediaRecord, expectRecord, mediaPending, pendingAt, placeMediaFiles, releaseStaging, setRecord
 } from './experiment-media-files.server.ts';
 import { readMediaPlan, type MediaRecord, type PreparedMedia } from './experiment-media.wire.ts';
-import type { ManagedExperiment } from './experiment-owner.server.ts';
+import { bindExperiment, type ManagedExperiment } from './experiment-owner.server.ts';
 import { saveExperiment } from './experiment-save.server.ts';
 import { blobName, treeOf, type Tree } from './objects.server.ts';
 import { stillCurrent } from './recovery.server.ts';
@@ -133,9 +133,9 @@ async function begin(site: Checkout, previous: MediaRecord | null, token: string
 		subject(site, previous.plan, await treeOf(site, head), []);
 	} else if (previous) {
 		if (previous.base !== base) throw interrupted();
-		if (previous.plan) return;
+		if (previous.plan) return checkMediaRecord(site, base, previous);
 	}
-	setRecord(site, previous, { identity: site.identity, ref: site.ref, token, base, plan: null, next: null });
+	await setRecord(site, base, previous, { identity: site.identity, ref: site.ref, token, base, plan: null, next: null });
 }
 
 /** 이 함수는 기존 라이브 쓰기 큐 안에서만 실행한다. 서버는 사용자가 보낸 경로를 파일로 열지 않는다. */
@@ -148,7 +148,7 @@ export async function runExperimentMedia(
 	const tree = await ports.byName(live, branch);
 	if (!tree || 'message' in tree || tree.name !== branch || tree.branch !== branch || tree.owner !== 'files' ||
 		tree.commonDir !== live.commonDir || tree.gitDir === tree.commonDir) throw refused();
-	const site = await bindCheckout(tree);
+	const site = await bindExperiment(tree);
 	if ((await readHead(site)).text !== checkout.commit) throw refused();
 	const conflict = await ports.recover(tree);
 	if (conflict?.active || conflict?.problem) throw refused();
@@ -168,13 +168,13 @@ export async function runExperimentMedia(
 			await ports.verifyMediaAdd(tree.root, plan);
 			await writeInTurn(async () => {
 				await preflight(site, checkout.commit, plan);
-				setRecord(site, previous, { ...previous, token, plan, next: null });
+				await setRecord(site, checkout.commit, previous, { ...previous, token, plan, next: null });
 			});
 			return ready;
 		}
 		if (previous.token !== token) throw interrupted();
 		if (command.action === 'media-cancel' && !previous.plan) {
-			await writeInTurn(async () => setRecord(site, previous, null));
+			await writeInTurn(() => setRecord(site, checkout.commit, previous, null));
 			return ready;
 		}
 		const plan = previous.plan;
@@ -184,17 +184,20 @@ export async function runExperimentMedia(
 		const saved = await saveExperiment(tree, checkout.commit, async (step, next) => {
 			if (step !== 'candidate' || !next) return;
 			const advancing = { ...record, next };
-			setRecord(site, record, advancing);
+			await setRecord(site, checkout.commit, record, advancing);
 			record = advancing;
 		}, (before, changes) => {
 			expectRecord(site, record);
 			return subject(site, plan, before, changes);
 		});
 		if (saved.problem) throw interrupted();
-		await writeInTurn(async () => setRecord(site, record, null));
+		await writeInTurn(() => setRecord(site, saved.head, record, null));
 		return { state: 'media-saved', commit: saved.head };
 	} finally {
 		// 시작·취소 실패 때도 반쯤 적용한 작업의 감시를 다시 켜지 않는다.
-		if (!mediaPending(tree)) await ports.track(tree);
+		if (!mediaPending(tree)) {
+			const current = await ports.byName(live, branch);
+			if (current && !('message' in current)) await ports.track(current);
+		}
 	}
 }

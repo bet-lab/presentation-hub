@@ -80,7 +80,7 @@ async function setup(format = 'sha1') {
 	const image = await sharp({ create: { width: 4, height: 4, channels: 3, background: 'blue' } }).png().toBuffer();
 	const source = join(dir, '첫 사진.png');
 	await writeFile(source, image);
-	return { dir, hubRoot, live, stopped, request, prepare, open, image, source, media: deviceMedia(root), hash: sha256(image) };
+	return { dir, hubRoot, live, owner, stopped, request, prepare, open, image, source, media: deviceMedia(root), hash: sha256(image) };
 }
 
 it('그림을 인코딩하는 중에 쓴 덱과 메타·관계를 함께 커밋하고 원래 이름은 메시지에만 둔다', async () => {
@@ -180,6 +180,60 @@ it('다른 리포·커밋·작업자·충돌 중인 실험·직접 만든 워크
 	for (const path of [media, file('media'), managed.file('media'), join(other, 'media')]) expect(existsSync(path)).toBe(false);
 });
 
+it('매체 감시를 멈추는 동안 실험을 인계하면 이전 파일 편집자의 작업 기록은 만들지 않는다', async () => {
+	const { open, live, owner, request } = await setup();
+	const { tree, here, seed, git } = await open('draft');
+	const { branch, checkout } = await here();
+	const result = request({ action: 'media-begin', branch, checkout, token: 'a'.repeat(32) }, {
+		pause: async () => {
+			const handed = await owner().take(live, branch, 'hub');
+			if ('message' in handed) throw new Error(handed.message);
+		}
+	});
+	await expect(result).rejects.toThrow();
+	expect(await inWriteQueue(() => owner().byName(live, branch))).toMatchObject({ owner: 'hub' });
+	expect(mediaPending(tree)).toBe(false);
+	expect(await git('rev-parse', 'HEAD')).toBe(seed);
+});
+
+it('매체 감시를 멈추는 동안 실험에 원문 복구 폴더가 생기면 매체 추가를 시작하지 않는다', async () => {
+	const { open, request } = await setup();
+	const { tree, here } = await open('draft');
+	const { branch, checkout } = await here();
+	const restore = join(tree.gitDir, 'hub-restore');
+	await expect(request({ action: 'media-begin', branch, checkout, token: 'e'.repeat(32) }, {
+		pause: async () => { await mkdir(restore); }
+	})).rejects.toThrow();
+	expect((await stat(restore)).isDirectory()).toBe(true);
+	expect(mediaPending(tree)).toBe(false);
+});
+
+it('매체 검증 중 훅 경로가 바뀌면 처음 기록을 유지하고 기존 권한을 복원한 뒤에만 이어간다', async () => {
+	const { open, request, prepare, source, stopped } = await setup();
+	const { add, tree, here, git, seed, file } = await open('draft');
+	const { branch, checkout } = await here();
+	const base = { branch, checkout, token: 'c'.repeat(32) };
+	await request({ ...base, action: 'media-begin' });
+	const path = join(tree.gitDir, 'hub-media-add.json');
+	const prior = await readFile(path);
+	const plan = JSON.stringify(await prepare(tree.root, [source], quietLog));
+	await expect(request({ ...base, action: 'media-plan', plan }, {
+		verifyMediaAdd: async (root, value) => {
+			await verifyExperimentMedia(root, value, readCheckout);
+			await git('config', '--local', 'core.hooksPath', 'changed-hooks');
+		}
+	})).rejects.toThrow(/core.hooksPath/);
+	expect(await git('rev-parse', 'HEAD')).toBe(seed);
+	expect(await readFile(path)).toEqual(prior);
+	expect(stopped.has(branch)).toBe(true);
+	expect(existsSync(file('media'))).toBe(false);
+	await git('config', '--local', '--unset', 'core.hooksPath');
+	const saved = await add([source]);
+	expect(await git('rev-parse', 'HEAD')).toBe(saved.commit);
+	expect(await git('rev-parse', 'HEAD^')).toBe(seed);
+	expect(mediaPending(tree) || stopped.has(branch)).toBe(false);
+});
+
 it('있던 메타 파일을 바꾸거나 링크를 따라가지 않고 준비 단계 취소 뒤 감시를 재개한다', async () => {
 	const { dir, open, source, hash, stopped } = await setup();
 	const { tree, file, add, seed, git } = await open('draft');
@@ -238,6 +292,14 @@ it('확정 응답이 사라지고 일부만 놓인 뒤 서버를 다시 열어�
 	await writeFile(first, JSON.stringify({ sha256: hash, size: image.length, type: 'image/png' }, null, '\t') + '\n');
 	const stamp = await stat(first);
 	const { token, branch, checkout } = attempts[0];
+	// 같은 계획으로 재개할 때에도 감시를 멈춘 사이 회수된 허가를 다시 검사한다.
+	const journal = join(tree.gitDir, 'hub-media-add.json');
+	const sealed = await readFile(journal);
+	await expect(request({ token, branch, checkout, action: 'media-begin' }, {
+		pause: async () => { await git('config', '--local', 'core.hooksPath', 'changed-hooks'); }
+	})).rejects.toThrow(/core.hooksPath/);
+	expect(await readFile(journal)).toEqual(sealed);
+	await git('config', '--local', '--unset', 'core.hooksPath');
 	await expect(request({ token, branch, checkout, action: 'media-finish' })).rejects.toThrow(/매체/);
 	// 첫 번째 파일을 건 직후 종료된 CLI의 임시 이름도 남는다.
 	const key = createHash('sha256').update(metaPath(hash)).update('\0').update(await readFile(first)).digest('hex');
