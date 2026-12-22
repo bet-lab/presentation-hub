@@ -8,12 +8,20 @@ const file = v.strictObject({
 	path: v.pipe(v.string(), v.regex(/^media\/(?:meta\/[0-9a-f]{2}\/[0-9a-f]{64}|derived\/[0-9a-f]{64}\/(?:play|poster|webp|avif)\.v[1-9][0-9]{0,8}\.[0-9a-f]{64})\.json$/)),
 	text: v.pipe(v.string(), v.nonEmpty(), v.maxLength(512))
 });
+
+/** CLI와 편집기가 내용 폴더에 추가할 수 있는 경로·크기와 중복 규칙은 같다. */
+const mediaFiles = v.pipe(v.array(file), v.nonEmpty(), v.check((items) => new Set(items.map((f) => f.path)).size === items.length));
+/** 외부에서 받은 계획 없이 서버가 만든 파일 목록만 검사한다. */
+export function validMediaFiles(files: unknown): boolean {
+	return v.is(mediaFiles, files);
+}
+
 const prepared = v.strictObject({
 	added: v.pipe(v.array(v.strictObject({
 		name, ref: v.pipe(v.string(), v.regex(/^media:[0-9a-f]{64}$/)), type: v.string(),
 		size: v.pipe(v.number(), v.safeInteger(), v.minValue(1))
 	})), v.nonEmpty()),
-	files: v.pipe(v.array(file), v.nonEmpty(), v.check((items) => new Set(items.map((f) => f.path)).size === items.length))
+	files: mediaFiles
 });
 export type PreparedMedia = v.InferOutput<typeof prepared>;
 

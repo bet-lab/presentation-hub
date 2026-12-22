@@ -4,19 +4,18 @@ import { readTransferFiles } from './committed-files.server.ts';
 import { mediaChanges } from './deck-media.server.ts';
 import type { PreparedMedia } from './experiment-media.wire.ts';
 import { libraryResource } from './library.wire.ts';
-import type { LibraryFile, LibraryPorts, MediaFile } from './ports.ts';
+import type { DeckMediaPorts, LibraryFile, LibraryPorts, MediaFile } from './ports.ts';
 import type { ResourceAccess } from './resource-access.server.ts';
 import { conditionalJson, fileTag, refused, responseHeaders, stale } from './write-request.server.ts';
 import { uniqueLibraryFields } from './write-request.wire.ts';
 
 type MediaObject = { sha256: string; size: number; type: string };
-type Prepare = (root: string, inputs: readonly { name: string; bytes: Uint8Array }[]) => Promise<PreparedMedia>;
 type AssetRequest = { source: string; etag: string; title: string; selection: unknown };
-export type AssetPorts = {
+export type AssetPorts = DeckMediaPorts & {
 	parse(raw: unknown): AssetRequest | null;
 	extract(root: string, input: { id: string; title: string; source: LibraryFile; selection: unknown }, media: {
 		read(ref: string): Promise<{ type: string; bytes: AsyncIterable<Uint8Array> }>;
-		prepare: Prepare;
+		prepare(root: string, inputs: Parameters<DeckMediaPorts['prepare']>[2]): Promise<PreparedMedia>;
 	}): Promise<{ file: LibraryFile; files: PreparedMedia['files'] } | null>;
 	objects(files: readonly MediaFile[], hashes: string[]): MediaObject[];
 	open(root: string, commonDir: string): Promise<{
@@ -24,8 +23,6 @@ export type AssetPorts = {
 		get(object: MediaObject): AsyncIterable<Uint8Array>;
 		put(object: MediaObject, bytes: AsyncIterable<Uint8Array>): Promise<void>;
 	}>;
-	prepare(root: string, commonDir: string, inputs: Parameters<Prepare>[1]): Promise<PreparedMedia>;
-	hashes(files: readonly LibraryFile[]): string[];
 	usage(items: readonly { id: string }[], decks: readonly { id: string; hashes: string[] }[]): { item: string; decks: string[] }[];
 };
 

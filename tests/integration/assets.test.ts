@@ -181,7 +181,7 @@ describe('참고에서 애셋 뽑기', { timeout: 120_000 }, () => {
 		expect((await create(hub, id, JSON.stringify(body).replace('"index":0', '"index":1,"index":0'))).status).toBe(400);
 		expect((await create(hub, id, '{')).status).toBe(400);
 		expect((await create(hub, id, { ...body, title: 'x'.repeat(64 * 1024) })).status).toBe(413);
-		expect((await create(hub, id, body, '/api', { 'content-type': 'text/plain' })).status).toBe(415);
+		expect((await create(hub, id, body, '/api', { 'content-type': 'application/json; charset=latin1' })).status).toBe(415);
 		expect((await create(hub, id, { ...body, source: 'site-missing' })).status).toBe(412);
 		expect((await create(hub, 'asset-a%2Fb', body)).status).toBe(404);
 		expect((await create(hub, site, body)).status).toBe(404);
