@@ -75,15 +75,6 @@ export const stringsIn = (expression: unknown): string[] => {
 export const mustacheStrings = (parts: (AST.SvelteLiteral | AST.SvelteMustacheTagText)[]): string[] =>
 	parts.flatMap((p) => (p.type === 'SvelteMustacheTag' ? stringsIn(p.expression) : []));
 
-/** 요소 하나에 걸린 클래스 글: class 속성의 정적 글과 식 안의 문자열, class: 지시자의 이름 */
-export const classTexts = (element: AST.SvelteElement): string[] => {
-	const classAttribute = attribute(element, 'class');
-	return [
-		...(classAttribute === null ? [] : [staticText(classAttribute.value), ...mustacheStrings(classAttribute.value)]),
-		...element.startTag.attributes.filter(isClassDirective).map((d) => d.key.name.name)
-	];
-};
-
 /** class 속성 노드면 그 정적 글, 아니면 빈 글(식 안의 문자열은 Literal·TemplateElement 듣개가 따로 본다) */
 export const staticClassText = (node: unknown): string => (isAttribute(node) && node.key.name === 'class' ? staticText(node.value) : '');
 

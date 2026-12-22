@@ -60,6 +60,8 @@ export type SceneGuardOptions = {
 	roots: SceneRootJson[];
 	/** 스냅샷의 실제 경로별 원문. 이 목록에 없는 장면 파일은 읽지 않는다. */
 	sources: ReadonlyMap<string, Buffer>;
+	/** 세대 빌드에서만 실제 장면 파일마다 그 파일에 닿은 모든 진입점을 모은다. */
+	modules?: Map<string, Set<string>> | undefined;
 	scenes: SceneEntryJson[];
 	/** 굽기: 셸의 boot 를 부르는 진입점 하나로 묶는다 */
 	single?: SingleEntry;
@@ -663,6 +665,11 @@ export function sceneGuard(o: SceneGuardOptions): SceneGuard {
 					if (current === start || current.startsWith('\0') || current.startsWith(BROWSER_EXTERNAL)) continue;
 					const file = fileOf(current);
 					const real = isAbsolute(file) ? realOrNull(file) : null;
+					if (o.modules && real && o.sources.has(real)) {
+						const owners = o.modules.get(real) ?? new Set<string>();
+						owners.add(scene.id);
+						o.modules.set(real, owners);
+					}
 					const result =
 						real === null ? new ImportOutsideSceneRoot(name, ImportSpec.of(current)) : judgeUntraced(real, file, name);
 					if (refused(result)) failures.push(result);

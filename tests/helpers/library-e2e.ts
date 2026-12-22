@@ -50,12 +50,18 @@ export async function clipboard(page: Page) {
 	return calls;
 }
 
-/** WebKit에서는 Option+Tab으로 링크와 단추까지 순서대로 지나간다. */
-export async function tabTo(page: Page, target: Locator, limit = 45, backward = false) {
-	const option = page.context().browser()?.browserType().name() === 'webkit' ? 'Alt+' : '';
+/**
+ * 초점을 다음(backward 면 앞) 요소로 옮기는 키.
+ * Safari(WebKit)는 기본 설정에서 Tab 이 링크를 건너뛰고 Option+Tab 이 링크까지 돈다. 키보드만 쓰는 Safari 사용자가 누르는 키를 누른다
+ */
+export const tabKey = (page: Page, backward = false): string =>
+	`${page.context().browser()?.browserType().name() === 'webkit' ? 'Alt+' : ''}${backward ? 'Shift+' : ''}Tab`;
+
+/** 정해진 횟수 안에 Tab 또는 Shift+Tab으로 초점을 옮긴다. */
+export async function tabTo(page: Page, target: Locator, limit = 40, backward = false) {
 	await expect(target).toBeVisible();
 	for (let i = 0; i < limit; i++) {
-		await page.keyboard.press(option + (backward ? 'Shift+' : '') + 'Tab');
+		await page.keyboard.press(tabKey(page, backward));
 		if (await target.evaluate((el) => el === document.activeElement)) return;
 	}
 	await expect(target).toBeFocused();

@@ -1,0 +1,412 @@
+/** 견주기의 실제 장표·참고, 보기 주소와 늦게 도착하는 응답을 두 엔진에서 검사한다. */
+import { readFile, rename, writeFile } from 'node:fs/promises';
+import { join } from 'node:path';
+import { expect, type Page, type Response } from '@playwright/test';
+import { repaintInPage } from '../../src/platform/capture-browser.server.ts';
+import { HUB } from '../helpers/build.ts';
+import { button, clipboard, loaded, SET, tabTo, test, TITLE } from '../helpers/library-e2e.ts';
+import { differingPixels } from '../helpers/png.ts';
+import {
+	cell, choose, deck, firstGrid, group, NIGHT, PAPER, readyStage, review, row, sources, stage, stop, WAIT
+} from '../helpers/theme-e2e.ts';
+import { themeCss } from '../helpers/theme.ts';
+import { worktreeChanges, worktreeSnapshot } from '../helpers/worktree.ts';
+
+test.use({ viewport: { width: 1440, height: 900 } });
+
+/** 보이는 축소 그림과 확대 무대가 같은 입력을 가리키는지 독립된 원래 크기 문서에서 대조한다. */
+async function compareChart(page: Page, id: string, received: Map<string, Response>) {
+	const slide = cell(page, id, 3);
+	const image = slide.locator('img');
+	await loaded(image);
+	const picture = new URL(await image.evaluate((el: HTMLImageElement) => el.currentSrc));
+	expect(picture.pathname).toBe('/themes/specimen/thumbnails/3');
+	expect(picture.searchParams.get('theme')).toBe(id);
+	for (const key of ['generation', 'comparison']) expect(picture.searchParams.get(key)).toBeTruthy();
+	const thumbnail = received.get(picture.href);
+	if (!thumbnail) throw new Error('격자에 표시한 그림 응답이 없습니다. ' + picture.href);
+	expect(thumbnail.status()).toBe(200);
+	const png = await thumbnail.body();
+	await slide.click();
+	const active = await readyStage(page, id, 3);
+	await expect(active.locator('.ph-page-number')).toHaveText('4');
+	await expect(active.locator('.ph-page-source')).toHaveText('점의 수 = 한 줄의 점 개수 × 줄 수');
+	await expect(active.locator('.bar')).toHaveCount(24);
+
+	const src = new URL(await stage(page).evaluate((el: HTMLIFrameElement) => el.src));
+	expect(src.pathname).toBe('/themes/specimen/capture');
+	for (const key of ['theme', 'generation', 'comparison']) {
+		expect(src.searchParams.get(key)).toBe(picture.searchParams.get(key));
+	}
+	// 확대 무대는 창에 따라 축소된다. 같은 URL을 썸네일의 논리 해상도로 열어 픽셀을 비교한다.
+	const full = await page.context().newPage();
+	try {
+		await full.setViewportSize({ width: 1280, height: 720 });
+		await full.goto(src.href);
+		await full.evaluate(async () => {
+			await window.__deck.ready();
+			await window.__deck.seek(3);
+			await window.__deck.ready();
+		});
+		await full.evaluate(repaintInPage);
+		expect(differingPixels(png, await full.screenshot())).toBe(0);
+	} finally {
+		await full.close();
+	}
+	await page.locator('#close-stage').click();
+	await expect(slide).toBeFocused();
+	await expect(stage(page)).toHaveCount(0);
+	return png;
+}
+
+test('격자의 같은 열을 두 후보로 확대하면 각 썸네일과 무대의 쪽·출처·그림이 일치한다', async ({ page }) => {
+	test.setTimeout(120_000);
+	const received = new Map<string, Response>();
+	page.on('response', (response) => {
+		if (new URL(response.url()).pathname === '/themes/specimen/thumbnails/3') received.set(response.url(), response);
+	});
+	await page.goto('/themes');
+	await firstGrid(page);
+	await expect(deck(page)).toHaveValue('');
+	await expect(deck(page).locator('option')).toHaveCount(3);
+	const paper = await compareChart(page, PAPER, received);
+	const night = await compareChart(page, NIGHT, received);
+	expect(differingPixels(paper, night)).toBeGreaterThan(0);
+});
+
+test('격자와 나란히가 선택을 공유하고 얕은 주소·새로고침·딥링크 모두 덱과 Git을 보존한다', async ({ page, library }) => {
+	test.setTimeout(120_000);
+	const { repo } = library;
+	const head = await repo.git('rev-parse', 'HEAD');
+	const before = await worktreeSnapshot(repo.root);
+	const hub = await library.start();
+	await page.goto(hub.url + '/themes');
+	await expect(group(page)).toBeVisible();
+	const length = await page.evaluate(() => history.length);
+	const asked: string[] = [];
+	page.on('request', (request) => {
+		if (request.isNavigationRequest() || request.url().includes('/__data.json') || request.method() === 'PUT') asked.push(request.url());
+	});
+	await group(page).selectOption(SET);
+	await expect(page.locator('[data-theme-row]')).toHaveCount(2);
+	await deck(page).selectOption('pages');
+	await expect(stop(page).locator('option')).toHaveCount(11);
+	await stop(page).selectOption('5');
+	await choose(page, NIGHT).click();
+	await expect(review(page, NIGHT)).toBeVisible();
+	for (const mode of ['나란히', '격자', '나란히']) {
+		await button(page, mode).click();
+		await expect(button(page, mode)).toHaveAttribute('aria-pressed', 'true');
+		await expect(choose(page, NIGHT)).toHaveAttribute('aria-pressed', 'true');
+		await expect(stop(page)).toHaveValue('5');
+		for (const id of [PAPER, NIGHT]) {
+			await expect(row(page, id).locator('[data-stop]')).toHaveCount(mode === '격자' ? 5 : 1);
+			await expect(cell(page, id, 5)).toBeVisible();
+		}
+		await expect(cell(page, NIGHT, 5)).toHaveAttribute('aria-current', 'true');
+		await expect(page.locator('[data-stop][aria-current="true"]')).toHaveCount(1);
+		const a = await cell(page, PAPER, 5).boundingBox();
+		const b = await cell(page, NIGHT, 5).boundingBox();
+		if (!a || !b) throw new Error('두 후보의 선택한 칸이 보여야 합니다.');
+		if (mode === '나란히') {
+			expect(a.y).toBe(b.y);
+			expect(a.x + a.width).toBeLessThanOrEqual(b.x);
+		} else {
+			expect(a.x).toBe(b.x);
+			expect(a.y + a.height).toBeLessThanOrEqual(b.y);
+		}
+		await expect(stage(page)).toHaveCount(0);
+	}
+	const expected = { set: SET, deck: 'pages', view: 'pair', stop: '5', theme: NIGHT };
+	await expect(page).toHaveURL((url) => Object.entries(expected).every(([key, value]) => url.searchParams.get(key) === value));
+	expect(await page.evaluate(() => history.length)).toBe(length);
+	expect(asked).toEqual([]);
+	await page.reload();
+	await expect(group(page)).toHaveValue(SET);
+	await expect(deck(page)).toHaveValue('pages');
+	await expect(button(page, '나란히')).toHaveAttribute('aria-pressed', 'true');
+	await expect(choose(page, NIGHT)).toHaveAttribute('aria-pressed', 'true');
+	await expect(stop(page)).toHaveValue('5');
+	await loaded(cell(page, NIGHT, 5).locator('img'));
+	await cell(page, NIGHT, 5).click();
+	await expect(page).toHaveURL((url) => url.searchParams.get('large') === '1');
+	const tab = await page.context().newPage();
+	await tab.goto(page.url());
+	const root = await readyStage(tab, NIGHT, 5);
+	await expect(root.locator('.ph-page-number')).toHaveText('4');
+	await expect(root.locator('.ph-page-source')).toContainText('S. Wolfram');
+	await expect(root.getByText('한 줄 규칙 256개에 번호가 붙다')).toBeVisible();
+	expect(await repo.git('rev-parse', 'HEAD')).toBe(head);
+	expect(worktreeChanges(before, await worktreeSnapshot(repo.root))).toEqual([]);
+});
+
+/** 실제 덱 문서만 센다. 출처 대화창의 샌드박스는 별도 문서다. */
+async function peakStages(page: Page) {
+	await page.addInitScript(() => {
+		let max = 0;
+		new MutationObserver(() => {
+			max = Math.max(max, document.querySelectorAll('iframe[src*="/capture?"]').length);
+		}).observe(document, { subtree: true, childList: true, attributes: true, attributeFilter: ['src'] });
+		Object.assign(window, { peakStages: () => max });
+	});
+	return () => page.evaluate(() => Reflect.get(window, 'peakStages')());
+}
+
+test('출처의 실제 쪽·취향 조각을 열고 닫아도 확대와 재해석 표, 판정의 위치가 유지된다', async ({ page }) => {
+	test.setTimeout(90_000);
+	const peak = await peakStages(page);
+	await page.goto('/themes?theme=' + PAPER);
+	const links = sources(page, PAPER).getByRole('button');
+	await expect(links).toHaveCount(3);
+	const fourth = links.first();
+	await fourth.click();
+	const reference = page.getByRole('dialog', { name: TITLE });
+	await expect(button(reference, '4쪽')).toHaveAttribute('aria-pressed', 'true');
+	await loaded(reference.getByRole('img'));
+	await page.keyboard.press('Escape');
+	await expect(fourth).toBeFocused();
+	expect(await peak()).toBe(0);
+
+	const open = row(page, PAPER).locator('[data-expand]');
+	await open.click();
+	const active = await readyStage(page, PAPER, 0);
+	await expect(active.locator('h1')).toHaveText('점으로 그리는 삼각수');
+	await expect(active.locator('.ph-page-frame')).toHaveCount(0);
+	const table = page.locator('[data-table]');
+	const rows = table.locator('tbody tr');
+	const data = JSON.parse(await readFile(join(HUB, 'examples/content/themes', PAPER, 'theme.json'), 'utf8'));
+	await expect(rows).toHaveCount(data.reinterpret.length);
+	for (const [i, entry] of data.reinterpret.entries()) {
+		await expect(rows.nth(i)).toContainText(entry.why);
+		if (entry.ours) await expect(rows.nth(i)).toContainText(entry.ours);
+	}
+	for (const mode of ['격자', '나란히']) {
+		if (mode === '나란히') {
+			await page.locator('#close-stage').click();
+			await button(page, mode).click();
+			await open.click();
+			await readyStage(page, PAPER, 0);
+		}
+		const box = await stage(page).boundingBox();
+		const aside = await table.boundingBox();
+		const marks = await review(page).boundingBox();
+		if (!box || !aside || !marks) throw new Error('확대 무대·재해석·판정 위치를 읽지 못했습니다.');
+		expect(aside.x).toBeGreaterThanOrEqual(box.x + box.width);
+		expect(marks.y).toBeGreaterThanOrEqual(Math.max(box.y + box.height, aside.y + aside.height));
+	}
+	const taste = links.nth(2);
+	await taste.click();
+	const dialog = page.getByRole('dialog');
+	await expect(dialog.getByRole('combobox')).toHaveValue('generations');
+	await expect(dialog.locator('iframe[sandbox]')).toBeVisible();
+	await page.keyboard.press('Escape');
+	await expect(dialog).toHaveCount(0);
+	await expect(taste).toBeFocused();
+	await expect(table).toBeVisible();
+	await page.keyboard.press('Escape');
+	await expect(open).toBeFocused();
+	await expect(stage(page)).toHaveCount(0);
+	expect(await peak()).toBe(1);
+});
+
+test('격자에서 늦게 돌아온 이전 덱의 자리 목록이 나란히의 최종 선택을 바꾸지 않는다', async ({ page }) => {
+	test.setTimeout(90_000);
+	const held = Promise.withResolvers<void>();
+	const release = Promise.withResolvers<void>();
+	const done = Promise.withResolvers<void>();
+	await page.route('**/decks/demo/stops*', async (route) => {
+		try {
+			const response = await route.fetch();
+			expect(response.status()).toBe(200);
+			held.resolve();
+			await release.promise;
+			await route.fulfill({ response });
+		} finally {
+			done.resolve();
+		}
+	}, { times: 1 });
+	try {
+		await page.goto('/themes?theme=' + NIGHT);
+		await expect(cell(page, NIGHT, 0)).toBeVisible();
+		await deck(page).selectOption('demo');
+		await held.promise;
+		await deck(page).selectOption('pages');
+		await expect(stop(page).locator('option')).toHaveCount(11);
+		await stop(page).selectOption('10');
+		await button(page, '나란히').click();
+		await loaded(cell(page, NIGHT, 10).locator('img'));
+		release.resolve();
+		await done.promise;
+		await cell(page, NIGHT, 10).click();
+		const root = await readyStage(page, NIGHT, 10);
+		await expect(root.getByText('규칙은 짧고, 따라가 본 결과는 길다')).toBeVisible();
+		await expect(stop(page).locator('option')).toHaveCount(11);
+		await expect(stage(page)).toHaveAttribute('src', /\/decks\/pages\/capture\?/);
+	} finally {
+		release.resolve();
+	}
+});
+
+test('작업 공간의 빠른 테마·자리 변경과 새 세대 교체 중 확대 무대는 최대 하나다', async ({ page, library }) => {
+	test.setTimeout(120_000);
+	const draft = await library.repo.addWorktree('draft', 'draft');
+	const hub = await library.start();
+	const peak = await peakStages(page);
+	await page.goto(hub.url + '/themes');
+	await expect(row(page, PAPER)).toBeVisible();
+	await page.getByTestId('workspace-menu').click();
+	await page.locator('[data-workspace-name="draft"]').click();
+	await expect(page).toHaveURL((url) => url.pathname === '/w/draft/themes');
+	await expect(row(page, NIGHT)).toBeVisible({ timeout: WAIT });
+	await row(page, NIGHT).scrollIntoViewIfNeeded();
+	await row(page, PAPER).scrollIntoViewIfNeeded();
+	expect(await peak()).toBe(0);
+	await cell(page, PAPER, 0).click();
+	await readyStage(page, PAPER, 0);
+	await expect(stage(page)).toHaveAttribute('src', /\/w\/draft\/themes\/specimen\/capture\?/);
+	for (const id of [NIGHT, PAPER, NIGHT, PAPER]) await choose(page, id).click();
+	for (const at of [7, 2, 5, 0, 4, 1, 6, 3]) await stop(page).selectOption(String(at));
+	const active = await readyStage(page, PAPER, 3);
+	await expect(active.locator('.bar')).toHaveCount(24);
+	const generation = () => stage(page).evaluate((el: HTMLIFrameElement) => new URL(el.src).searchParams.get('generation'));
+	const first = await generation();
+	expect(first).toMatch(/^[a-f0-9]{16}$/);
+
+	// 실제 감시 빌드가 새 세대를 올린다. 같은 자리에 도착해야 한다.
+	const scene = join(draft, 'scenes/sample-card/Scene.svelte');
+	const old = await readFile(scene, 'utf8');
+	expect(old).toContain('<h2>{title}');
+	await writeFile(scene, old.replace('<h2>{title}', '<h2>작업 공간 {title}'));
+	await expect.poll(generation, { timeout: WAIT }).not.toBe(first);
+	await readyStage(page, PAPER, 3);
+	expect(await generation()).toMatch(/^[a-f0-9]{16}$/);
+	await expect(active.locator('.bar')).toHaveCount(24);
+	await page.locator('#close-stage').click();
+	await expect(stage(page)).toHaveCount(0);
+	await expect(cell(page, PAPER, 3).locator('img')).toHaveAttribute('src', /\/w\/draft\/themes\/specimen\/thumbnails\/3\?/);
+	await page.getByTestId('workspace-menu').click();
+	await page.getByTestId('workspace-menu-live').click();
+	await expect(page).toHaveURL((url) => url.pathname === '/themes');
+	await expect(cell(page, PAPER, 0)).toBeVisible();
+	expect(await peak()).toBe(1);
+});
+
+test('장표 한 칸의 일시 실패와 검사에서 빠진 테마가 정상 행을 막지 않는다', async ({ page, library }) => {
+	test.setTimeout(90_000);
+	const css = join(library.repo.root, 'themes', NIGHT, 'theme.css');
+	await writeFile(css, themeCss(NIGHT, '', ['--color-accent']));
+	await library.repo.git('add', css);
+	await library.repo.git('commit', '-qm', '강조색 토큰이 빠진 테마');
+	const hub = await library.start();
+	await page.route((url) => url.pathname === '/themes/specimen/thumbnails/0' && url.searchParams.get('theme') === PAPER,
+		(route) => route.fulfill({ status: 503, body: '' }), { times: 1 });
+	await page.goto(hub.url + '/themes?theme=' + PAPER);
+	const issue = page.locator(`[data-theme-error="${NIGHT}"]`);
+	await expect(issue).toBeVisible();
+	await expect(issue).toContainText('--color-accent');
+	const failed = cell(page, PAPER, 0);
+	await expect(failed).toContainText('그리지 못했습니다');
+	await loaded(cell(page, PAPER, 1).locator('img'));
+	await failed.getByRole('button', { name: /다시|재시도/ }).click();
+	await loaded(failed.locator('img'));
+	await expect(failed).not.toContainText('그리지 못했습니다');
+	await cell(page, PAPER, 1).click();
+	await readyStage(page, PAPER, 1);
+});
+
+test('기본 테마만 있는 내용에서도 견본을 열고 흡수 방법을 찾는다', async ({ page, library }) => {
+	test.setTimeout(90_000);
+	const { root, git } = library.repo;
+	await rename(join(root, 'themes'), join(root, 'unlisted'));
+	await git('add', '-A');
+	await git('commit', '-qm', '내용 테마 없음');
+	const hub = await library.start();
+	await page.goto(hub.url + '/themes');
+	const guide = page.getByRole('link', { name: '테마 흡수 방법' });
+	await expect(guide).toBeVisible();
+	await expect(guide).toHaveAttribute('href', /^(https:\/\/|\/).+/);
+	await expect(guide).toHaveAttribute('href', /\/skills\/absorbing-themes\/SKILL\.md$/);
+	await loaded(cell(page, 'default', 0).locator('img'));
+	await cell(page, 'default', 0).click();
+	const rootTheme = await readyStage(page, 'default', 0);
+	await expect(rootTheme.locator('h1')).toHaveText('점으로 그리는 삼각수');
+});
+
+test('키보드만으로 사이드바·덱·자리·확대·출처·복사와 판정을 걷고 한글 조합 중에는 이동하지 않는다', async ({ page, library }) => {
+	test.setTimeout(120_000);
+	// 네이티브 고르개에서 두 엔진 모두 실제 글쇠로 타이핑할 수 있는 제목을 쓴다.
+	const { repo } = library;
+	const path = join(repo.root, 'decks/pages/deck.json');
+	const content = JSON.parse(await readFile(path, 'utf8'));
+	await writeFile(path, JSON.stringify({ ...content, title: 'Pages' }));
+	await repo.git('add', path);
+	await repo.git('commit', '-qm', '키보드로 찾을 덱 제목');
+	const hub = await library.start();
+	const calls = await clipboard(page);
+	await page.goto(hub.url + '/decks');
+	const sidebar = page.locator('[data-slot="sidebar"]');
+	await expect(sidebar.locator('[data-slot="kbd"]').first()).toBeVisible();
+	await tabTo(page, sidebar.getByRole('link', { name: '테마', exact: true }));
+	await page.keyboard.press('Enter');
+	await expect(page).toHaveURL(hub.url + '/themes');
+	await expect(deck(page).locator('option[value="pages"]')).toHaveText('Pages');
+	await tabTo(page, deck(page));
+	await page.keyboard.press('p');
+	await expect(deck(page)).toHaveValue('pages');
+	await expect(stop(page).locator('option')).toHaveCount(11);
+	await tabTo(page, stop(page));
+	await page.keyboard.press('3');
+	await expect(stop(page)).toHaveValue('2');
+	const open = row(page, PAPER).locator('[data-expand]');
+	await tabTo(page, open);
+	await page.keyboard.press('Enter');
+	await readyStage(page, PAPER, 2);
+	await expect(page.locator('#close-stage')).toBeFocused();
+	const source = sources(page, PAPER).getByRole('button').first();
+	await tabTo(page, source);
+	await page.keyboard.press('Enter');
+	await expect(page.getByRole('dialog', { name: TITLE })).toBeVisible();
+	await page.keyboard.press('Escape');
+	await expect(source).toBeFocused();
+	await expect(stage(page)).toBeVisible();
+	await page.keyboard.press('ArrowRight');
+	await expect(stop(page)).toHaveValue('3');
+	await page.keyboard.press('Escape');
+	await expect(open).toBeFocused();
+	const copy = row(page, PAPER).locator(`[title="theme:${PAPER}"]`);
+	await tabTo(page, copy, 20, true);
+	await page.keyboard.press('Enter');
+	await expect.poll(() => calls).toEqual(['theme:' + PAPER]);
+
+	// OS 입력기의 조합 상태는 자동화하지 못하므로 isComposing과 물리 키를 함께 보낸다.
+	const compose = (key: string, code: string, isComposing: boolean) => page.evaluate((init) =>
+		document.activeElement?.dispatchEvent(new KeyboardEvent('keydown', {
+			...init, shiftKey: init.key === '?', bubbles: true, cancelable: true
+		})), { key, code, isComposing });
+	expect(await compose('ArrowLeft', 'ArrowLeft', true)).toBe(true);
+	expect(await compose('?', 'Slash', true)).toBe(true);
+	await expect(stop(page)).toHaveValue('3');
+	await expect(page.getByRole('dialog')).toHaveCount(0);
+	expect(await compose('?', 'Slash', false)).toBe(false);
+	const shortcuts = page.getByRole('dialog', { name: '단축키' });
+	await expect(shortcuts).toContainText('정지 자리');
+	await page.keyboard.press('Escape');
+	await expect(shortcuts).toHaveCount(0);
+	const form = review(page);
+	await tabTo(page, button(form, '좋아요'), 80);
+	await page.keyboard.press('Enter');
+	await tabTo(page, button(form, '여백'));
+	await page.keyboard.press('Space');
+	await expect(button(form, '여백')).toHaveAttribute('aria-pressed', 'true');
+	const note = form.getByRole('textbox', { name: '메모' });
+	await tabTo(page, note);
+	await page.keyboard.insertText('눈금 사이');
+	await page.keyboard.press('ArrowLeft');
+	await page.keyboard.press('Shift+Slash');
+	await expect(note).toHaveValue('눈금 사?이');
+	await expect(stop(page)).toHaveValue('3');
+	await expect(page.getByRole('dialog')).toHaveCount(0);
+	await tabTo(page, button(form, '저장'));
+	await page.keyboard.press('Enter');
+	await expect(form).toContainText('저장됨', { timeout: WAIT });
+});

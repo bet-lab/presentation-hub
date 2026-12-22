@@ -280,8 +280,13 @@ test.describe('제 이름으로 더한 장면', () => {
 			const otherId = own();
 			await writeScene(site.root, id, '정상');
 			await writeScene(site.root, otherId, '다른');
+			// 그림과 빌드가 함께 실패해도 두 설명을 모두 읽고, 복구한 설명만 걷는다.
+			await page.route(`**/scenes/${id}/thumbnail*`, (route) => route.fulfill({ status: 503, body: '' }));
 			await openScenes(page, site);
-			await expect(item(page, id)).toBeVisible({ timeout: WAIT });
+			const card = item(page, id);
+			await expect(card).toBeVisible({ timeout: WAIT });
+			await card.scrollIntoViewIfNeeded();
+			await expect(card).toHaveAccessibleDescription('미리보기를 그리지 못했습니다');
 			await item(page, otherId).click({ timeout: WAIT });
 			await expect(playerElement(page)).toHaveAttribute('data-mounted', otherId);
 			const otherProbe = player(page).locator('.probe');
@@ -295,6 +300,7 @@ test.describe('제 이름으로 더한 장면', () => {
 			await expect(error).toContainText('compile-failed');
 			await expect(error).toContainText(`scenes/${id}/Scene.svelte`);
 			await expect(error).toContainText('</div>');
+			await expect(card).toHaveAccessibleDescription(/미리보기를 그리지 못했습니다.*compile-failed/);
 			expect(await error.textContent()).not.toContain(site.root);
 			// 다른 장면은 그대로 그려져 있고, 같은 문서다
 			await expect(playerElement(page)).toHaveAttribute('data-mounted', otherId);
@@ -303,7 +309,8 @@ test.describe('제 이름으로 더한 장면', () => {
 
 			await writeFile(join(sceneDir(site.root, id), 'Scene.svelte'), sceneSvelte('고침'));
 			await expect(error).toHaveCount(0, { timeout: WAIT });
-			await item(page, id).click();
+			await card.click();
+			await expect(card).toHaveAccessibleDescription('미리보기를 그리지 못했습니다');
 			await expect(player(page).locator('.probe')).toHaveText('고침 미리보기', { timeout: WAIT });
 			expect(await documentMark(page)).toBe(mark);
 		}
