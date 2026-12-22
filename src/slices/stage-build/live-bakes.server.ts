@@ -4,7 +4,7 @@ import { publicationStamp } from './bake-store.server.ts';
 import { deckStamp, watchBakeInputs, type BakeChangeJson } from './bake-watch.server.ts';
 import { buildNotice, greeting, sceneMetasOf, type BuildNoticeJson, type DeckIssueJson, type DerivedMediaJson, type GenerationsJson, type SceneMetaListJson } from './generation.wire.ts';
 import { inputOf, mediaStamp, type OpenedInput, readLiveInput, renderKey, type InputPorts, type LiveInput } from './live-input.server.ts';
-import { publishLive, type BakeStatusJson, type PublishOptions } from './live-publish.server.ts';
+import { BakeChildFailure, publishLive, type BakeStatusJson, type PublishOptions } from './live-publish.server.ts';
 import type { TreeWatch, WatchMode } from './tree-watch.server.ts';
 import { createGenerations } from './watch.server.ts';
 
@@ -33,6 +33,7 @@ type Entry = {
 	status: BakeStatusJson;
 	stamp: string | undefined;
 	publication?: { stamp: string; observed: boolean };
+	retryOnBuild?: boolean;
 };
 const checking = (input: string): BakeStatusJson => ({ state: 'checking', input, different: [] });
 
@@ -40,6 +41,8 @@ const checking = (input: string): BakeStatusJson => ({ state: 'checking', input,
 export function createLiveBakes(o: Options) {
 	const { contentRoot } = o;
 	let revision = randomUUID();
+	// 깨진 장면을 원래대로 돌리면 복구한 세대의 id도 전과 같다. 성공한 빌드마다 따로 센다.
+	let successfulBuilds = 0;
 	let closed = false;
 	let watch: TreeWatch | undefined;
 	let retry: ReturnType<typeof setTimeout> | undefined;
@@ -103,16 +106,26 @@ export function createLiveBakes(o: Options) {
 		const sameDeck = () => job.isCurrent() && media() === before && entry.stamp === deckStamp(contentRoot, id);
 		// 마지막 비동기 확인 뒤 게시 잠금을 잡는 사이에도 원본은 바뀔 수 있다.
 		const unchanged = () => job.isCurrent() && generations.confirmSources(entry.source) && sameDeck();
+		let confirmedAt = successfulBuilds;
 		const confirm = async () => {
 			if (!job.isCurrent()) return null;
 			await generations.idle();
 			const current = await generations.current();
 			if (!sameDeck() || !current.lastBuild?.ok) return null;
 			const read = await readLiveInput(contentRoot, id, current, o);
-			return unchanged() && read?.state === 'checking' && read.input === entry.source.input
-				? current.lastBuild.generation : null;
+			if (!unchanged() || read?.state !== 'checking' || read.input !== entry.source.input) return null;
+			confirmedAt = successfulBuilds;
+			return current.lastBuild.generation;
 		};
-		const result = await publishLive(o, job, entry.source, confirm, unchanged, observedPublication);
+		const result = await publishLive(o, job, entry.source, confirm, unchanged, observedPublication).catch((error: unknown) => {
+			if (job.isCurrent() && error instanceof BakeChildFailure) {
+				// 자식이 사본을 뜬 뒤 복구 빌드가 먼저 끝났으면 지금 다시 읽는다.
+				// 아직이면 다음 성공 알림을 기다린다. 실패 자체로 빌드를 요청하지 않는다.
+				if (confirmedAt !== successfulBuilds) return 'changed' as const;
+				entry.retryOnBuild = true;
+			}
+			throw error;
+		});
 		if (!job.isCurrent() || !result || entries.get(id) !== entry) return;
 		if (result === 'busy') {
 			if (publication) entry.publication = { stamp: publication.stamp, observed: false };
@@ -184,6 +197,7 @@ export function createLiveBakes(o: Options) {
 			const stamp = publicationStamp(o, id);
 			if (entry.publication.stamp === stamp) continue;
 			entry.publication = { stamp, observed: true };
+			delete entry.retryOnBuild;
 			entry.status = checking(entry.source.input);
 			queue.invalidate(id);
 			changed();
@@ -219,15 +233,16 @@ export function createLiveBakes(o: Options) {
 			for (const [id, { source }] of entries) if (affects(source)) void refresh(id);
 		},
 		onBuild(event) {
+			if (event.ok) successfulBuilds++;
 			o.publish(buildNotice(event));
 			track(generations.current().then((current) => {
 				if (closed) return;
 				if (event.ok) {
 					for (const id of rejected) if (!reading.has(id)) void refresh(id);
 				}
-				for (const [id, { source }] of entries) {
+				for (const [id, { source, retryOnBuild }] of entries) {
 					if (reading.has(id)) continue;
-					if (source.render !== renderKey(current, source) || (event.ok && source.stageFailed)) void refresh(id);
+					if (source.render !== renderKey(current, source) || (event.ok && (source.stageFailed || retryOnBuild))) void refresh(id);
 				}
 				changed();
 			}).catch(report));

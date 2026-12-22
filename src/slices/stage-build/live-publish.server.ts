@@ -30,6 +30,9 @@ export type BakeStatusJson = {
 	unchecked?: number[];
 };
 
+/** 굽기 자식은 덱이 쓰지 않는 장면도 읽는다. 대조·게시 실패와 구별한다. */
+export class BakeChildFailure extends Error {}
+
 /** 화면에는 내부 실패 글·경로·비교 수치가 가지 않는다. 한 자리가 두 형식에서 달라도 번호는 하나다. */
 export function bakeStatus(record: BakeCompletionJson): BakeStatusJson {
 	const { inputHash: input, verdict: { hasPlaceholder, comparison } } = record;
@@ -88,6 +91,7 @@ export async function publishLive(
 		if (!job.isCurrent()) return null;
 		if (!built.ok) {
 			if (built.reason === 'busy') retry = 'busy';
+			else if (built.reason === 'failed') throw new BakeChildFailure(built.message);
 			else throw new Error(built.message);
 			return null;
 		}

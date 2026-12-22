@@ -82,6 +82,46 @@ async function start({ onTestFinished }: TestContext, failure?: 'ready', scene =
 	return { build, chrome, first, open, common, save, dir, latest, pointer, record };
 }
 
+it.for(['자식 실패', '복구 빌드'])('쓰지 않는 장면을 고치면 %s가 먼저 와도 덱을 다시 저장하지 않고 B만 게시한다', async (firstEvent, ctx) => {
+	const bake = vi.fn(child.runAutoBake);
+	const { build, first, chrome, common, save, dir, latest, pointer, record } = await start(ctx);
+	const before = await pointer();
+	const scene = join(common.contentRoot, 'scenes/sample-card/scene.ts');
+	const original = await readFile(scene, 'utf8');
+	const last = async () => (await first.live.generations.current()).lastBuild;
+	const initial = await last();
+	const release = Promise.withResolvers<void>();
+	vi.spyOn(console, 'error').mockImplementation(() => {});
+	// 덱은 title만 쓴다. 굽기 자식이 읽기 직전에 다른 장면을 깨뜨리고 실패한 답만 늦출 수 있게 한다.
+	build.mockImplementationOnce(async (...args) => {
+		await writeFile(scene, original + '\nexport const = ;\n');
+		const reply = await bake(...args);
+		if (firstEvent === '복구 빌드') await release.promise;
+		return reply;
+	});
+	try {
+		await save('B');
+		await expect.poll(() => bake.mock.settledResults[0]?.value, wait).toMatchObject({ ok: false, reason: 'failed' });
+		await expect.poll(last, wait).toMatchObject({ ok: false });
+		if (firstEvent === '자식 실패') await expect.poll(first.status, wait).toMatchObject({ state: 'failed' });
+		expect(await pointer()).toBe(before);
+		expect(await readFile(join(dir, 'last-passed/deck.html'), 'utf8')).toContain('"title":"A"');
+		expect(chrome.compare).toHaveBeenCalledOnce();
+		await writeFile(scene, original);
+		await expect.poll(last, wait).toEqual(initial);
+		await first.live.generations.idle();
+	} finally {
+		release.resolve();
+	}
+	// 목록 조회로 복구를 일으키지 않는다.
+	await expect.poll(pointer, wait).not.toBe(before);
+	await expect.poll(first.status, wait).toMatchObject({ state: 'ready', input: (await record())?.inputHash });
+	expect(await readFile(join(latest, 'deck.html'), 'utf8')).toContain('"title":"B"');
+	expect(await realpath(join(dir, 'last-passed'))).toBe(await realpath(latest));
+	expect(build).toHaveBeenCalledTimes(3);
+	expect(chrome.compare).toHaveBeenCalledTimes(2);
+});
+
 it('한쪽만 실패해도 두 서버가 같은 출력에서 자기 판정을 유지하고 훼손과 다음 저장을 놓치지 않는다', async (ctx) => {
 	const { build, chrome, first, open, save, dir, latest, pointer, record } = await start(ctx);
 	const passed = await realpath(latest);
