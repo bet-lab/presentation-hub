@@ -7,10 +7,11 @@ const player = 'a'.repeat(64);
 const theme = 'b'.repeat(64);
 const scene = 'c'.repeat(64);
 const changed = 'd'.repeat(64);
+const bake = 'e'.repeat(64);
 const deck = { theme: 'default', scenes: ['card', 'gone'] };
 
 function generation(overrides: Partial<RenderSignatures> = {}): GenerationsJson {
-	const signatures: RenderSignatures = { player, themes: [['default', theme]], scenes: [['card', scene]], ...overrides };
+	const signatures: RenderSignatures = { player, bake, themes: [['default', theme]], scenes: [['card', scene]], ...overrides };
 	const meta = {
 		id: 'card', name: '카드', version: 1, kind: 'slide', fields: {}, anchors: [],
 		beats: null, beatDur: 1, continuable: false, variantOf: null
@@ -35,7 +36,7 @@ it('일부 장면이 없어도 빠진 장면의 이름과 순서, 나머지 장�
 	expect(renderKey(generation({ themes: [] }), deck)).not.toBe(renderKey(generation({ themes: [], player: changed }), deck));
 });
 
-it('정상 덱의 기존 판은 유지하고 서명이나 장면 판이 맞지 않으면 문서의 판만 계산한다', async () => {
+it('온전한 덱의 렌더링 서명을 유지하며 구운 코드가 달라지면 입력 판만 바꾼다', async () => {
 	const ports: InputPorts = {
 		async openDeck() { throw new Error('이미 연 덱이다'); },
 		candidates: async () => [], select: async () => ({ media: [], aliases: {} }), derived: async () => [], verified: async () => true
@@ -50,7 +51,11 @@ it('정상 덱의 기존 판은 유지하고 서명이나 장면 판이 맞지 �
 	};
 	// 변경 전에도 이 덱의 [player, theme, [scene]]으로 만든 판이다.
 	const render = '1d3b1c40e96afb422cd8cf4cb0619b7c19dded68b7d77bfea2fc77a7f1daf075';
-	expect(await read(generation())).toMatchObject({ render, state: 'checking' });
+	const current = await read(generation());
+	const updatedBake = await read(generation({ bake: changed }));
+	expect(current).toMatchObject({ render, state: 'checking' });
+	expect(updatedBake).toMatchObject({ render, state: 'checking' });
+	expect(updatedBake?.input).not.toBe(current?.input);
 	for (const current of [generation({ scenes: [] }), generation({ themes: [] })]) {
 		const rejected = await read(current);
 		expect(rejected).toMatchObject({ state: 'failed', input: expect.stringMatching(/^[a-f0-9]{64}$/) });

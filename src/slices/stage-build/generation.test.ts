@@ -521,6 +521,19 @@ describe('id 를 열쇠로 둔 표', () => {
 		expectAllIds(reply !== null && reply.ok ? reply.manifest : null);
 	});
 
+	it('렌더링 서명을 실은 빌더 응답은 소문자 64자리 굽기 서명을 요구한다', () => {
+		const manifest = JSON.parse(manifestText(['title']));
+		const signatures = { player: 'a'.repeat(64), scenes: [], themes: [] };
+		const reply = { ok: true, dir: '/somewhere/generations/0123456789abcdef', themeErrors: [] };
+		const valid = { ...manifest, signatures: { ...signatures, bake: 'b'.repeat(64) } };
+		expect(readBuildJson({ ...reply, manifest: valid })).toMatchObject({ manifest: { signatures: valid.signatures } });
+		for (const bake of [undefined, 'b'.repeat(63), 'B'.repeat(64)]) {
+			const malformed = { ...manifest, signatures: { ...signatures, bake } };
+			expect(readManifestJson(malformed)).toBeNull();
+			expect(readBuildJson({ ...reply, manifest: malformed })).toBeNull();
+		}
+	});
+
 	it('장면 화면이 받는 세대에도 남는다', () => {
 		const manifest = readManifestJson(JSON.parse(manifestText(IDS)));
 		if (manifest === null) throw new Error('manifest 를 읽지 못했다');
