@@ -20,7 +20,16 @@ export type CatchupReport = {
 	staged?: boolean;
 	/** external과 ignored에서 찾은 파일이다. 찾지 못하면 싣지 않는다. */
 	paths?: StoppedFile[];
+	/** external의 paths가 되돌릴 원문 없이 작업 사본 밖으로 옮기기만 하면 풀린다. */
+	move?: boolean;
+	/** 충돌을 푸는 중에 충돌 항목 밖에서 바뀐 경로다. 저장에 함께 담기며 작업을 막지 않는다. */
+	edited?: string[];
+	/** 그만두며 되돌린 파일에 있던 사용자의 편집을 담은 보관 커밋이다. */
+	kept?: KeptEdits;
 };
+
+/** 커밋 안에서는 catchup-abort/ 아래에 원래 경로로 둔다. */
+export type KeptEdits = { ref: string; commit: string; paths: string[] };
 
 /** current는 작업 사본의 삭제도 확정한다. force는 표시가 남은 글을 허용할 뿐이다. */
 export type CatchupChoice = { path: string; choice?: 'current' | 'ours' | 'theirs'; force?: boolean };
@@ -38,7 +47,9 @@ const schema = v.strictObject({
 	version: v.literal(1), ref: v.string(), ours: oid, theirs: oid, changes: v.array(image), items: v.array(item),
 	// begin은 첫 병합 결과를 쓰는 중이다. edit일 때만 작업 사본을 그대로 두고 편집을 받는다.
 	step: v.union([
-		v.literal('begin'), v.literal('edit'), v.strictObject({ commit: oid }),
+		v.literal('begin'), v.literal('edit'),
+		// edits는 해결 저장이 충돌 항목과 함께 담은 다른 편집이다.
+		v.strictObject({ commit: oid, edits: v.optional(v.array(image)) }),
 		v.strictObject({ abort: v.array(image) }), v.strictObject({ resolve: path, before: v.array(image) })
 	])
 });
@@ -87,9 +98,17 @@ export function decodeCatchup(raw: string, format: string, ref: string): Catchup
 	if (new Set(names).size !== names.length) return null;
 	if (typeof step === 'object' && 'commit' in step) {
 		if (!valid(step.commit) || step.commit === ours || items.some((item) => !item.resolved)) return null;
+		if (step.edits) {
+			const paths = new Set(step.edits.map((file) => file.path));
+			if (!items.length || !paths.size || paths.size !== step.edits.length || names.some((name) => paths.has(name))) return null;
+			images.push(...step.edits);
+		}
 	} else if (!items.length) return null;
 	else if (typeof step === 'object' && 'abort' in step) {
-		if (!samePaths(step.abort, names)) return null;
+		// 빠진 충돌 경로는 병합이 쓰지 않은 로컬 파일이라 제자리에 둔 것이다.
+		const paths = new Set(step.abort.map((file) => file.path));
+		const known = new Set([...names, ...changes.map((file) => file.path)]);
+		if (paths.size !== step.abort.length || [...paths].some((name) => !known.has(name))) return null;
 		images.push(...step.abort);
 	} else if (typeof step === 'object' && 'resolve' in step) {
 		const choice = items.find((item) => item.path === step.resolve);

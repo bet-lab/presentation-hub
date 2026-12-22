@@ -145,9 +145,22 @@ async function experiment(server: URL, command: ExperimentCommandJson) {
 }
 
 function conflicts(result: Extract<ExperimentCommandResponseJson, { state: 'ready' | 'updated' }>) {
+	if ('kept' in result && result.kept) {
+		const { ref, commit, paths } = result.kept;
+		console.log(`되돌린 파일에 있던 편집 ${paths.length}개를 보관했습니다.`);
+		for (const path of paths) console.log('  ' + JSON.stringify(path));
+		console.log(`내용 보기 · git show ${commit}:catchup-abort/<경로>\n보관 이름 · ${ref}`);
+	}
+	if (result.active) {
+		console.log(`충돌 푸는 중 · 미해결 ${result.unresolved.length}건`);
+		for (const item of result.unresolved) console.log(`[${item.kind}] ${JSON.stringify(item.path)}`);
+	}
+	if ('edited' in result && result.edited) {
+		console.log(`충돌 밖에서 바뀐 파일 ${result.edited.length}개 · 해결을 저장할 때 함께 담깁니다.`);
+		for (const path of result.edited) console.log('  ' + JSON.stringify(path));
+	}
+	if ('blocked' in result && result.blocked) return console.log(`멈춤 · ${clean(result.blocked.message)}`);
 	if (!result.active) return;
-	console.log(`충돌 푸는 중 · 미해결 ${result.unresolved.length}건`);
-	for (const item of result.unresolved) console.log(`[${item.kind}] ${JSON.stringify(item.path)}`);
 	console.log(result.unresolved.length ? 'hub resolve로 항목을 확정하세요.' : 'hub save로 병합을 마치세요.');
 }
 

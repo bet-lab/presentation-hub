@@ -181,7 +181,7 @@ it('스테이징에만 있는 원문 때문에 저장이 멈추면 보존하는 
 	expect(await repo.git('show', name + ':' + file)).toBe('edited');
 });
 
-it('무시 규칙이나 관계없는 파일 때문에 따라잡기가 멈추면 이름과 할 일을 알리고, 그대로 하면 같은 명령으로 이어진다', async () => {
+it('따라잡기를 막는 까닭은 이름과 할 일까지 알리고, 충돌 밖의 편집은 조회와 그만두기를 막지 않는다', async () => {
 	const { open, repo, root, commitLive, trialFile, here } = await fixture();
 	await mkdir(join(repo.root, 'notes'));
 	await writeFile(join(repo.root, 'notes/.gitignore'), 'private/\n');
@@ -207,12 +207,41 @@ it('무시 규칙이나 관계없는 파일 때문에 따라잡기가 멈추면 
 	await commitLive('conflict\n');
 	expect(await server.run('catchup')).toMatchObject({ active: true });
 	await writeFile(join(root, 'extra.txt'), 'new');
-	for (const action of ['status', 'save', 'abort']) {
-		expect(await server.run(action, 409)).toMatchObject({ code: 'external', message: expect.stringMatching(/새 파일은 치우고.*: extra\.txt$/) });
-	}
-	await unlink(join(root, 'extra.txt'));
-	expect(await server.run('abort')).toMatchObject({ active: false });
+	expect(await server.run('status')).toMatchObject({ active: true, edited: ['extra.txt'] });
+	const git = gitIn(root);
+	await git('add', 'extra.txt');
+	const unstage = expect.stringContaining('git restore --staged .');
+	expect(await server.run('status')).toMatchObject({ active: true, blocked: { message: unstage } });
+	expect(await server.run('abort', 409)).toMatchObject({ message: unstage });
+	await git('restore', '--staged', '.');
+	await writeFile(trialFile, 'half done\n');
+	expect(await server.run('abort')).toMatchObject({ active: false, kept: { paths: ['article.txt'] } });
 	expect(await readFile(trialFile, 'utf8')).toBe('trial\n');
+	expect(await readFile(join(root, 'extra.txt'), 'utf8')).toBe('new');
+	expect(await server.run('save')).toMatchObject({ active: false });
+	expect(await repo.git('show', name + ':extra.txt')).toBe('new');
+});
+
+it('무시하던 파일이 드러나 그만두기가 멈춰도 보관본을 거듭 만들지 않고, 알린 파일을 옮기면 끝난다', async () => {
+	const { open, repo, root, commitLive, trialFile } = await fixture();
+	const server = open();
+	await server.take();
+	await writeFile(trialFile, 'trial\n');
+	await mkdir(join(repo.root, 'notes'));
+	await writeFile(join(repo.root, 'notes/.gitignore'), 'private/\n');
+	await repo.git('add', 'notes/.gitignore');
+	await commitLive('live\n');
+	expect(await server.run('catchup')).toMatchObject({ active: true });
+	const memo = join(root, 'notes/private/memo.txt');
+	await mkdir(dirname(memo));
+	await writeFile(memo, 'mine');
+	await writeFile(trialFile, 'half done\n');
+	for (let i = 0; i < 2; i++) {
+		expect(await server.run('abort', 409)).toMatchObject({ code: 'ignored', message: expect.stringMatching(/: notes\/private\/memo\.txt$/) });
+	}
+	expect(await repo.git('for-each-ref', 'refs/hub/trash')).toBe('');
+	await unlink(memo);
+	expect(await server.run('abort')).toMatchObject({ active: false, kept: { paths: ['article.txt'] } });
 });
 
 it('충돌 중 재시작과 쓰기 주체 인계를 거쳐도 저장과 빌드는 멈추고 시작 때의 두 부모를 고정한다', async () => {

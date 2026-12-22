@@ -58,8 +58,8 @@ Preview windows and list thumbnails keep the pre-catchup deck. If a restart or w
 
 1. Use paths relative to the worktree root. Remove text conflict markers, edit the file and run `hub resolve decks/forum/deck.json`. Use `--force` only to keep markers intentionally.
 2. To take one side unchanged, use `hub resolve <path> --ours` for the experiment or `--theirs` for the original live side. Resolve deletions, binaries and renames individually. Resolve again after further edits.
-3. With zero unresolved paths, use `hub save` to create a merge with the original two parents. Check and land again. To discard resolution edits and restore the pre-catchup experiment, use `hub catchup --abort`.
-4. When a command stops on listed files, follow its message and repeat the same command. If an incoming `.gitignore` would expose ignored local files, move those files outside the worktree. If files unrelated to the conflict changed, save what you need elsewhere, remove new files and restore the others with the printed command. Restoring them from the experiment commit is wrong because it predates the merge.
+3. With zero unresolved paths, use `hub save` to create a merge with the original two parents. Check and land again. Edits outside the conflict do not block you. `hub status` lists them and `hub save` commits them with the resolution. To leave the catchup, use `hub catchup --abort`. It restores only the files the merge changed, archives edits found in them and prints how to read them. Other edits and new files stay in place.
+4. When a command stops on listed files, follow its message and repeat the same command. If an incoming `.gitignore` would expose ignored local files, move those files outside the worktree. `hub status` still works while other commands are blocked and shows the reason and the files.
 5. If records changed unexpectedly, preserve them and the worktree. Verify the experiment and server address and contact the operator. Avoid forced commits and manual record deletion.
 
 ## Choose the landing target

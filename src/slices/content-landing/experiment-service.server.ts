@@ -52,10 +52,9 @@ export async function guardWorkspaceBuild(name: string, root: string, pause: Exp
 	if (mediaPending({ gitDir }) || catchupActive({ gitDir })) await pause(name);
 }
 
-function catchupResult(report: CatchupReport) {
-	const { problem, head, active, unresolved } = report;
-	if (!problem) return reply({ state: 'updated', commit: head, active, unresolved });
-	if (problem === 'external' || problem === 'ignored') return reject(problem, stopNotice(report));
+/** 거절과 상태 조회가 같은 말로 까닭을 알린다. */
+function catchupMessage(report: CatchupReport, problem: NonNullable<CatchupReport['problem']>) {
+	if (problem === 'external' || problem === 'ignored') return stopNotice(report);
 	const messages = {
 		invalid: '충돌 항목과 해결 방법을 확인하세요.',
 		conflict: '따라잡기 상태가 달라졌습니다. hub status로 다시 확인하세요.',
@@ -64,7 +63,13 @@ function catchupResult(report: CatchupReport) {
 		unresolved: '모든 충돌 항목을 hub resolve로 확정한 뒤 저장하세요.',
 		inactive: '진행 중인 따라잡기가 없습니다.'
 	};
-	return reject(problem, messages[problem]);
+	return messages[problem];
+}
+
+function catchupResult(report: CatchupReport) {
+	const { problem, head, active, unresolved, kept } = report;
+	if (problem) return reject(problem, catchupMessage(report, problem));
+	return reply({ state: 'updated', commit: head, active, unresolved, ...(kept ? { kept } : {}) });
 }
 
 export function createExperimentService(hubRoot: string, writer: WriterPorts, ports: ExperimentPorts, schedule: Schedule) {
@@ -163,7 +168,11 @@ export function createExperimentService(hubRoot: string, writer: WriterPorts, po
 		const current = await (await openWriteTransaction(tree)).inspect();
 		return reply({
 			state: 'ready', branch, root, owner, commit: current.head, dirty: current.problem !== null,
-			active: report?.active ?? false, unresolved: report?.unresolved ?? [], errors
+			active: report?.active ?? false, unresolved: report?.unresolved ?? [], errors,
+			...(report?.edited ? { edited: report.edited } : {}),
+			...(report?.problem ? { blocked: {
+				message: catchupMessage(report, report.problem), paths: report.paths?.map(({ path }) => path) ?? []
+			} } : {})
 		});
 	}
 
@@ -208,7 +217,9 @@ export function createExperimentService(hubRoot: string, writer: WriterPorts, po
 			return status(tree, null, false);
 		}
 		const report = await recover(tree);
-		if (report?.problem) return catchupResult(report);
+		// 막혀 있을수록 상태를 읽고 그만둘 수 있어야 한다. 그만두기는 자기가 바꿀 파일만 다시 확인한다.
+		const open = command.action === 'status' || (command.action === 'abort' && report?.active);
+		if (report?.problem && !open) return catchupResult(report);
 		const before = await headOf(tree);
 		if (before !== checkout.commit) return reject('conflict', moved);
 		if (command.action === 'status') return status(tree, report, true);

@@ -92,8 +92,11 @@ export function report(
 	return { head: head.text, active: record !== null, unresolved, problem: record === undefined ? 'journal' : problem };
 }
 
-/** before는 실험 커밋, result는 지금까지의 선택을 반영한 병합 결과, scope는 무시 규칙과 관계없이 살필 전체 이름이다. */
-export type Plan = { before: Tree; result: Tree; scope: Tree; conflicts: Set<string> };
+/**
+ * before는 실험 커밋, merged는 허브가 처음 쓴 병합 결과, result는 지금까지의 선택을 반영한 결과다.
+ * scope는 무시 규칙과 관계없이 살필 전체 이름, touched는 병합이 바꾸거나 충돌한 이름이다.
+ */
+export type Plan = { before: Tree; merged: Tree; result: Tree; scope: Tree; conflicts: Set<string>; touched: Set<string> };
 
 /** 기록된 양쪽의 실제 파일을 재확인한다. 원래 없던 이름에서도 무시된 파일을 놓치지 않는다. */
 export async function plan(site: Checkout, record: CatchupRecord): Promise<Plan | null> {
@@ -104,7 +107,10 @@ export async function plan(site: Checkout, record: CatchupRecord): Promise<Plan 
 	const other = await treeOf(site, theirs);
 	const scope = new Map([...before, ...other]);
 	const conflicts = new Set<string>();
-	const result = overlay(overlay(before, record.changes), record.items.flatMap((item) => item.resolved ?? []));
+	const merged = overlay(before, record.changes);
+	const { step } = record;
+	const edits = typeof step === 'object' && 'commit' in step ? step.edits ?? [] : [];
+	const result = overlay(merged, [...record.items.flatMap((item) => item.resolved ?? []), ...edits]);
 	for (const item of record.items) {
 		for (const file of item.files) {
 			if (!same(file.ours, before.get(file.path)) || !same(file.theirs, other.get(file.path))) return null;
@@ -115,18 +121,25 @@ export async function plan(site: Checkout, record: CatchupRecord): Promise<Plan 
 	for (const { path, entry } of record.changes) if (entry) scope.set(path, entry);
 	for (const [path, file] of result) scope.set(path, file);
 	if (!distinctPaths(scope.keys()) || [...conflicts].some((name) => !scope.has(name))) return null;
-	return { before, result, scope, conflicts };
+	const touched = new Set([...conflicts, ...difference(before, merged)]);
+	return { before, merged, result, scope, conflicts, touched };
 }
 
 /** 파일 교체 직전 재대조할 원문과 Git 트리로 표현한 실제 상태를 함께 갖는다. */
 export type Snapshot = { tree: Tree; changes: FileChange[] };
 
-/** 충돌을 편집한 것이 아닌 변경이다. 양쪽에 없는 경로에 뒤늦게 나타난 무시 파일도 편집으로 보지 않는다. */
-export async function externalEdits(site: Checkout, view: Plan, disk: Snapshot): Promise<string[]> {
-	const changed = difference(view.result, disk.tree);
-	const added = (path: string) => view.conflicts.has(path) && !view.before.has(path) && !view.result.has(path);
-	const visible = new Set(changed.some(added) ? await visibleFiles(site) : []);
-	return changed.filter((path) => !view.conflicts.has(path) || (added(path) && !visible.has(path)));
+/** 충돌 항목 밖에서 사용자가 바꾼 경로다. 작업을 막지 않고 알리는 데만 쓰므로 읽지 못한 이름도 담는다. */
+export async function editedOutside(site: Checkout, view: Plan): Promise<string[]> {
+	const disk = await compareDisk(site, view.result, view.scope, (path) => !view.conflicts.has(path));
+	return disk?.different.map((path) => path.text) ?? [];
+}
+
+/** 어느 쪽에도 없던 이름에 생긴, Git이 무시하는 파일이다. 저장에 담거나 덮지 않는다. */
+export async function hiddenFiles(site: Checkout, view: Plan, disk: Tree): Promise<string[]> {
+	const added = [...disk.keys()].filter((path) => !view.before.has(path) && !view.merged.has(path) && !view.result.has(path));
+	if (!added.length) return [];
+	const visible = new Set(await visibleFiles(site));
+	return added.filter((path) => !visible.has(path));
 }
 
 // 브랜치를 옮긴 뒤에만 인덱스가 없거나 끝 커밋을 가리킬 수 있다.
@@ -136,10 +149,12 @@ export async function knownIndex(site: Checkout, view: Plan, moved: boolean): Pr
 	return !!index && (!difference(index, view.before).length || (moved && !difference(index, view.result).length));
 }
 
-/** 작업 사본의 실제 내용 전체를 읽고, 기대하는 양 끝과도 다른 인덱스나 읽기 실패는 거절한다. */
-export async function snapshot(site: Checkout, view: Plan, reference: Tree, moved = false): Promise<Snapshot | null> {
+/** 작업 사본의 실제 내용을 읽고, 기대하는 양 끝과도 다른 인덱스나 읽기 실패는 거절한다. only 밖의 파일은 reference와 같다고 둔다. */
+export async function snapshot(
+	site: Checkout, view: Plan, reference: Tree, moved = false, only?: (path: string) => boolean
+): Promise<Snapshot | null> {
 	if (!await knownIndex(site, view, moved)) return null;
-	const disk = await compareDisk(site, reference, view.scope);
+	const disk = await compareDisk(site, reference, view.scope, only);
 	if (!disk || disk.different.length !== disk.changes.length) return null;
 	const tree = new Map(reference);
 	for (const { path, mode, bytes } of disk.changes) {
