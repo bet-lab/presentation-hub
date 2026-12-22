@@ -153,8 +153,8 @@ async function prepare(
 	const scenes = listed.list.scenes;
 
 	const rejections: Rejection[] = [];
-	const hubThemes = await listThemes(join(snapshot.hub, 'src', 'themes'), snapshot);
-	const contentThemes = await listThemes(join(snapshot.content, 'themes'), snapshot);
+	const hubThemes = await listThemes('hub-src', snapshot);
+	const contentThemes = await listThemes('content', snapshot);
 	for (const theme of contentThemes) {
 		if (hubThemes.some((h) => h.id === theme.id)) rejections.push(new DuplicateThemeId(ThemeName.of(theme.id)));
 	}
@@ -402,12 +402,9 @@ function outputDigest(bundle: Rolldown.OutputBundle, entry: string): string {
 }
 
 // 폴더 순회를 멈춘 상위 폴더 링크도 CSS가 글꼴 주소로 쓸 수 있다. 검사한 사본에서 세대에 쓴 경로와 바이트를 서명한다.
-async function themeSignature(theme: PassedTheme, prepared: Prepared): Promise<[string, string]> {
-	const file = prepared.themes.find(({ id }) => id === theme.id);
-	if (!file) throw new Error(`스냅샷에 테마가 없다: ${theme.id}`);
-	const tokens = prepared.snapshot.sources.get(await realOrSame(join(file.dir, 'tokens.ts')));
+function themeSignature(theme: PassedTheme): [string, string] {
 	const signature = digest(JSON.stringify({
-		id: theme.id, css: digest(theme.css), tokens: tokens ? digest(tokens) : null,
+		id: theme.id, css: digest(theme.css), tokens: theme.tokens ? digest(theme.tokens) : null,
 		fonts: theme.fonts.map(({ path, bytes }) => [path, digest(bytes)]),
 		fontNotices: theme.fontNotices
 	}));
@@ -615,7 +612,7 @@ async function writeGeneration(
 				player,
 				scenes: Object.entries(scenes).map(([name, scene]) =>
 					[name, sourceDigest(collected.digests.get(scene.js) ?? '', inputs.sources.get(name) ?? [])]),
-				themes: await Promise.all(themes.map((theme) => themeSignature(theme, prepared)))
+				themes: themes.map(themeSignature)
 			}
 		};
 		await writeFile(join(tmp, 'manifest.json'), `${JSON.stringify(manifest, null, '\t')}\n`);
@@ -768,11 +765,7 @@ export async function withBakeSources<T>(
 			generationId: id,
 			scenes: { scenes: [...metas.values()] },
 			themes,
-			metadata: (theme) => {
-				const file = prepared.themes.find(({ id }) => id === theme.id);
-				if (file === undefined) throw new Error(`스냅샷에 테마가 없다: ${theme.id}`);
-				return themeMetadata(theme, file.dir, prepared.snapshot, themeContract);
-			},
+			metadata: (theme) => themeMetadata(theme, themeContract),
 			build: (input, transitions) => bundleSingle({ ...req, ...input }, stderrLog, prepared, scope, {
 				__PH_CUT__: transitions.includes('cut'),
 				__PH_FADE__: transitions.includes('fade'),
