@@ -278,6 +278,22 @@ it('외부 변경으로 거절되면 사유는 그대로 전하고 목록을 다
 	expect(request).toHaveBeenCalledTimes(3);
 });
 
+it('대상이 사라진 요청에는 답을 보내고, 읽을 수 없는 파일에는 보내지 않는다', async () => {
+	const issue = { file: row().file, rule: 'request-target', path: '/target', message: '없는 구간' };
+	const damaged = { ...row('copy'), request: null, raw: '{', issues: [{ ...issue, file: row('copy').file }] };
+	const replies = [list([{ ...row(), issues: [issue] }, damaged]), file(done, next),
+		list([{ ...row('book', done, next), issues: [issue] }, damaged])];
+	const { client, state, request } = session(async () => take(replies));
+	await client.refresh();
+	const [target, unreadable] = state().requests;
+	const patch = { status: 'done' as const, reply: '바꿨습니다.' };
+	expect(await client.update(unreadable, patch)).toMatchObject({ ok: false, status: 0 });
+	expect(request).toHaveBeenCalledTimes(1);
+	expect(await client.update(target, patch)).toEqual({ ok: true, request: done, etag: next });
+	expect(request.mock.calls[1][1]?.method).toBe('PUT');
+	expect(state().requests[0]).toMatchObject({ request: done, issues: [issue] });
+});
+
 it('끝난 자체 연결만 다시 열고 그 사이 화면을 닫으면 재접속을 취소한다', async () => {
 	vi.useFakeTimers();
 	try {

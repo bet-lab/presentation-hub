@@ -84,7 +84,7 @@
 			<!-- eslint-disable-next-line svelte/no-navigation-without-resolve -- targetHref includes the configured base and workspace. -->
 			<a class={buttonVariants({variant:'outline'})} {href} data-request-target data-sveltekit-preload-data="off">대상 열기</a>
 		{/if}
-		{#if href && (writable || editing)}
+		{#if row.request && row.id && (writable || editing)}
 			<Button bind:ref={editButton} variant="ghost" onclick={edit} disabled={!!editing}>상태 변경</Button>
 		{/if}
 	</div>
@@ -103,7 +103,7 @@
 			{#if editing.row.etag !== row.etag}
 				<p role="alert">다른 변경이 도착했습니다. 최신 내용을 확인한 뒤 다시 편집하세요.</p>
 			{/if}
-			<Button type="submit" disabled={!writable || !href || editing.saving || editing.row.etag !== row.etag ||
+			<Button type="submit" disabled={!writable || editing.saving || editing.row.etag !== row.etag ||
 				(editing.status === 'done' && !editing.reply.trim())}>저장</Button>
 			<Button type="button" variant="ghost" disabled={editing.saving} onclick={() => finish(editing, '')}>취소</Button>
 		</form>

@@ -209,10 +209,11 @@ test('390px에서 진단과 정상 요청이 공존하고 줄 아래 원문과 �
 	await expect(old).toHaveAttribute('aria-expanded', 'true');
 	await expect(page.locator('[data-request-inline] [data-request-raw]')).toHaveJSProperty('textContent', await readFile(join(repo.root, file), 'utf8'));
 	await expect(target(page)).toHaveCount(0);
-	await expect(button(page, '상태 변경')).toHaveCount(0);
+	await expect(button(page, '상태 변경')).toBeEnabled();
 	await fits(page);
 	await row(page, 'library', 'broken').click();
 	await expect(detail(page).locator('[data-request-raw]')).toHaveJSProperty('textContent', broken);
+	await expect(button(page, '상태 변경')).toHaveCount(0);
 	await page.reload();
 	await expect(detail(page).locator('[data-request-raw]')).toHaveJSProperty('textContent', broken);
 	await expect(target(page)).toHaveCount(0);

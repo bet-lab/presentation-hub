@@ -213,7 +213,7 @@ export function createRequestClient(options: RequestClientOptions): RequestClien
 		async update(row, patch) {
 			const { deck, id, etag, file } = row;
 			if (row.workspace !== workspace || !id || requestPath(deck, id) !== file || !row.request ||
-				row.request.id !== id || row.issues.length || !/^"[0-9a-f]{64}"$/.test(etag)) return failure(invalid);
+				row.request.id !== id || !/^"[0-9a-f]{64}"$/.test(etag)) return failure(invalid);
 			return save({ deck, id }, { old: row.request, patch, etag });
 		},
 		dispose() {
