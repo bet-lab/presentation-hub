@@ -29,12 +29,14 @@
 	let keyboard = $state(false);
 	let speech = $state('');
 	const entries = $derived(segmentRows(view));
+	const pictureDeck = $derived(view.deck);
 	const shown = $derived(entries.rows.filter((row) => matchesSearch(filter, row.scene, row.title, row.id)));
 	const stamp = $derived(JSON.stringify([view.deck.id, view.workspace, view.savedTag, view.generation.id, entries.count, retry]));
 
 	// 고르기·훑기는 같은 판의 촬영 요청을 다시 시작하지 않는다.
 	$effect(() => {
 		void stamp;
+		void pictureDeck;
 		const snapshot = untrack(() => view);
 		const count = untrack(() => entries.count);
 		source = { state: snapshot.savedTag ? 'loading' : 'saving' };
@@ -185,7 +187,7 @@
 	}
 </script>
 
-<svelte:window onkeydowncapture={escape} />
+<svelte:window onkeydowncapture={escape} ononline={() => { if (source.state === 'failed') retry++; }} />
 
 <DragDropProvider {onDragStart} {onDragMove} {onDragEnd}>
 	<section class="outline-panel min-w-0 bg-background" aria-labelledby={uid + '-title'} data-editor-list bind:this={panel}>

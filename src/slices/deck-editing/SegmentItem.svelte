@@ -65,7 +65,7 @@
 	li[data-drop='before']::after { top: 0; }
 	li[data-drop='after']::after { bottom: 0; }
 	li.moving { outline: 2px solid var(--ring); outline-offset: -2px; }
-	.heading { min-height: 2.25rem; }
+	.heading { min-height: 2.375rem; }
 	.segment.chosen { background: var(--muted); }
 	.entrance { min-height: 2rem; border-bottom: 1px solid var(--border); background: var(--muted); }
 	.entrance[aria-pressed='true'] { color: var(--selected); }
