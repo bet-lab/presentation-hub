@@ -128,6 +128,14 @@ export type MoveDrawing = {
 const MAX_MOUNTED = 3;
 
 /**
+ * 같은 구간을 새로 올리는 동안 남겨 두는 옛 무대의 번호. 구간 번호와 겹치지 않는 음수라 이웃을 벗어난 되돌릴 무대와 같은 길로 숨기고
+ * 되돌리고 거둔다
+ */
+const replaced = (index: number): number => ~index;
+/** 화면에서 쓰는 번호가 가리키는 덱의 구간 번호 */
+const plannedIndex = (index: number): number => (index < 0 ? ~index : index);
+
+/**
  * 지금 구간이 실패하면 되돌릴 무대. input 은 숨기기 직전의 입력이고, 아직 숨기지 않았으면 null 이다. 이미 제대로 보인 지금 구간 자신일
  * 수도 있다. 그때는 거두지 않고 그리기를 마친 마지막 입력으로 세운다
  */
@@ -270,9 +278,10 @@ export function createMoveDrawing(o: MoveDrawingOptions): MoveDrawing {
 
 	/** 같은 장면을 여러 구간이 쓰므로 타임라인에서 구간 id를 함께 읽는다. */
 	const labelOf = (showing: Showing, current: number, index: number): string => {
-		const part = index === current ? '지금' : index < current ? '앞' : '뒤';
-		const segment = showing.timeline.segments[index];
-		return segment === undefined ? `${part} 구간 ${index + 1}` : `${part} 구간 ${segment.id}(장면 ${segment.scene})`;
+		const at = plannedIndex(index);
+		const part = at === current ? '지금' : at < current ? '앞' : '뒤';
+		const segment = showing.timeline.segments[at];
+		return segment === undefined ? `${part} 구간 ${at + 1}` : `${part} 구간 ${segment.id}(장면 ${segment.scene})`;
 	};
 
 	/** 캡처와 모핑 모두에서 장면 이름이 중복되면 구간 id로 가린다. */
@@ -289,13 +298,15 @@ export function createMoveDrawing(o: MoveDrawingOptions): MoveDrawing {
 
 	/**
 	 * 새 이동이 실패하면 되돌릴 무대를 고른다. 보이는 무대의 그림이 나왔으면 그것이다. 같은 구간의 다음 자리로 가면 그 구간 자신이다.
-	 * 아직이면 앞 이동의 것을 이어받는다: 도착을 기다리다 다시 넘겨도 마지막으로 제대로 보인 무대로 돌아간다
+	 * 아직이면 앞 이동의 것을 이어받는다: 도착을 기다리다 다시 넘겨도 마지막으로 제대로 보인 무대로 돌아간다. 바로 그 무대로 가는 중이면
+	 * 새 자리를 그리기 전의 입력을 함께 적는다
 	 */
 	const chooseFallback = (showing: Showing, to: number): Fallback | null => {
 		const target = screen.current();
 		if (target?.message !== showing.message) return null;
 		const old = last?.fallback ?? null;
-		const inherited = old !== null && old.index !== to && screen.shows(old.index, old.segment) ? old : null;
+		const inherited = old === null || !screen.shows(old.index, old.segment) ? null
+			: old.index === to ? { ...old, input: old.input ?? old.segment.drawn.input ?? old.segment.input } : old;
 		for (const [index, segment] of target.segments) {
 			if (!onStage(segment)) continue;
 			// 들어오는 중인 도착 자신보다는 앞 이동이 남긴 출발 화면이 마지막으로 제대로 보인 무대다.
@@ -316,7 +327,8 @@ export function createMoveDrawing(o: MoveDrawingOptions): MoveDrawing {
 		work.restored = fallback.segment;
 		fallback.segment.spoiled = false;
 		dropLoads(work, () => false);
-		const own = fallback.index === currentIndexOf(work) ? fallback.segment.drawn.input : null;
+		const { drawn } = fallback.segment;
+		const own = fallback.index === currentIndexOf(work) && !drawn.phase.is(Phase.idle()) ? drawn.input : null;
 		showOnly(work, fallback.index, own ?? fallback.input);
 	};
 
@@ -353,7 +365,7 @@ export function createMoveDrawing(o: MoveDrawingOptions): MoveDrawing {
 	 * 밝힌 까닭이다. 그만둔 일이면 화면을 바꾸지 않는다(더 새 이동이 그 구간을 쓴다). 이미 답한 이동이면 답은 다시 보내지 않고 콘솔에
 	 * 적는다(이동·구간마다 한 번): 실패로 답한 이동이면 그 구간도 거둔다(실패한 구간들의 차례가 달라도 남는 구간이 같다). 화면을 둔
 	 * 답(stop 으로 이어진 준비됨, 시간 넘김) 뒤면 화면을 바꾸지 않고, 그 이동에서는 그 구간을 더 update 하지 않는다. 되돌린 무대와 이웃을
-	 * 벗어난 무대의 실패도 콘솔에만 적는다. 그 무대는 이 이동이 기다리는 화면이 아니다
+	 * 벗어난 무대의 실패도 콘솔에만 무대마다 한 번 적는다. 그 무대는 이 이동이 기다리는 화면이 아니다
 	 */
 	const failSegment = (work: MoveWork, index: number, planned: SegmentPlan, segment: Segment, error: unknown): Error => {
 		const isCurrent = index === currentIndexOf(work);
@@ -367,8 +379,8 @@ export function createMoveDrawing(o: MoveDrawingOptions): MoveDrawing {
 		}
 		// 숨겨 둔 되돌릴 무대는 이 이동이 올릴 이웃이 아니다.
 		if (work.restored === segment || !isWanted(work, index) || (segment.spoiled && !isCurrent && !leftBy(work, index))) {
+			if (!segment.spoiled) console.error(`되돌릴 구간 ${planned.index.value}(장면 ${planned.scene.text})을 갱신하지 못했다`, reason);
 			segment.spoiled = true;
-			console.error(`되돌릴 구간 ${index}(장면 ${planned.scene.text})을 갱신하지 못했다`, reason);
 			return reason;
 		}
 		if (work.answered === 'kept') {
@@ -425,15 +437,16 @@ export function createMoveDrawing(o: MoveDrawingOptions): MoveDrawing {
 	 * - 매체를 기다리는 첫 그리기에 이미 CSS 애니메이션이 있으면 준비됨과 따로 움직임을 맞춘다. 그 밖에는 첫 그리기가 끝나야 한다.
 	 * - 앞으로 가는 이동의 지금 구간은 이 이동이 시작한 그리기 가운데 어느 것이든 처음 끝난 때 움직임을
 	 *   흐르게 한다(flow). 가장 새 그리기가 아니어도 된다. 약속이 다음 프레임보다 늦게 끝나는 장면에서도 그 이동 안에 흐르기 시작한다.
+	 *   실패해 되돌린 무대는 앞으로 가는 중이 아니므로 흐르게 하지 않는다.
 	 * - 그 밖의 구간은 가장 새 그리기가 끝난 때 그 입력의 시각에 멈춘다(hold). 멈추는 쪽은 마지막 입력의 화면만 뜻이 있다. 같은 입력의
 	 *   그리기를 이어받았으면 그 그리기가 다 끝난 때 한 번 더 멈춘다(늦게 끝난 그리기가 건 움직임도 그 시각에 맞춘다).
 	 * 거절은 어느 프레임의 약속이든 그 구간의 실패다. 맞추다 던지면 그 이동의 실패로 적는다(화면은 둔다)
 	 */
 	const track = (work: MoveWork, index: number, planned: SegmentPlan, segment: Segment, drawn: 'mounted' | 'updated' | 'kept'): Tracking => {
-		const flows = work.direction === 'forward' && work.morph === null && index === currentIndexOf(work);
+		const flows = (): boolean => work.direction === 'forward' && work.morph === null && index === currentIndexOf(work) && work.restored !== segment;
 		// 멈추려는 일이 맡은 구간은 멈출 때까지 맞춘 것이 아니다. 그 일이 그만둬지면 옛 시각으로 흐르고 있다. 이미 멈춰 둔 구간(남은
 		// 그리기 때문에 이어받았다)은 그 시각에 맞춘 그대로다. 맞추지 않은 것으로 두면 다음에 앞으로 갈 때 다시 맞추며 그 사이의 전환을 끝낸다
-		if (!flows && !segment.held) segment.aligned = false;
+		if (!flows() && !segment.held) segment.aligned = false;
 		const tracking: Tracking = work.tracks.get(index) ?? { pending: new Set(), gate: null, adopted: drawn === 'kept', drew: false };
 		work.tracks.set(index, tracking);
 		if (drawn !== 'kept') tracking.adopted = false;
@@ -451,7 +464,7 @@ export function createMoveDrawing(o: MoveDrawingOptions): MoveDrawing {
 					const clockReady = segment.first === 'done' || (segment.first === 'pending' && earlyClocks.has(segment));
 					if (!aborted(work) && !work.broken.has(index) && clockReady && screen.shows(index, segment)) {
 						try {
-							if (flows) {
+							if (flows()) {
 								if (tracking.drew && !work.flowing.has(segment)) flow(work, segment);
 							} else if (segment.latest === 'done' && (!segment.held || (tracking.adopted && tracking.gate !== null && segment.drawing.pending === 0))) {
 								// 이어받은 그리기가 다 끝난 때에는 이미 멈춘 구간도 한 번 더 멈춘다. 가장 새 그리기보다 늦게 끝난 그리기가 건 움직임이 있다
@@ -577,7 +590,7 @@ export function createMoveDrawing(o: MoveDrawingOptions): MoveDrawing {
 	 * 거부하거나 남긴 화면을 거두지 않는다
 	 */
 	const turn = (work: MoveWork, index: number, segment: Segment, input: StageInput, again = false): void => {
-		const planned = work.showing.plan.segments[index];
+		const planned = work.showing.plan.segments[plannedIndex(index)];
 		if (planned === undefined) return;
 		try {
 			if (!again && segment.input.phase.is(input.phase)) {
@@ -595,7 +608,7 @@ export function createMoveDrawing(o: MoveDrawingOptions): MoveDrawing {
 			segment.spoiled = true;
 			// 바란 phase 는 적어 둔다. 프레임마다 같은 실패를 되풀이하지 않는다.
 			segment.input = input;
-			console.error(`남긴 구간 ${index}의 전환을 끝내지 못했다`, error);
+			console.error(`남긴 구간 ${planned.index.value}의 전환을 끝내지 못했다`, error);
 		}
 	};
 
@@ -657,14 +670,17 @@ export function createMoveDrawing(o: MoveDrawingOptions): MoveDrawing {
 		work.tracks.set(index, { pending: new Set([rejected]), gate: null, adopted: false, drew: false });
 	};
 
-	/** 청크를 받았어도 mount가 실패할 수 있다. 실제로 올린 구간만 화면과 준비 목록에 넣는다. */
+	/**
+	 * 청크를 받았어도 mount가 실패할 수 있다. 실제로 올린 구간만 화면과 준비 목록에 넣는다. 그 구간의 옛 무대가 마지막으로 보인 그림이면
+	 * 거두지 않고 되돌릴 무대로 옮겨 둔다. 새 무대가 올라온 뒤에도 그 첫 그리기는 거절될 수 있다
+	 */
 	const mountLoaded = (work: MoveWork, target: Screen, draw: SegmentDraw): boolean => {
 		const i = draw.segment.index.value;
 		const loading = work.loads.get(i);
 		if (!loading || loading.used || !loading.fresh) return false;
 		const fresh = loading.fresh;
 		const stale = target.segments.get(i);
-		if (stale && !onStage(stale)) screen.remove(i, stale);
+		if (stale && !onStage(stale) && stale !== work.fallback?.segment) screen.remove(i, stale);
 		if (!('error' in fresh) && target.segments.size >= MAX_MOUNTED) return false;
 		loading.used = true;
 		loading.consumed.resolve();
@@ -677,8 +693,15 @@ export function createMoveDrawing(o: MoveDrawingOptions): MoveDrawing {
 			const record = o.timing?.start(draw.segment.scene.text, timingPhase(work, draw));
 			const segment = screen.mount(draw, 'prepared' in fresh ? fresh.prepared : fresh.missing, work.theme, work.showing.timeline, work.showing.metas, record);
 			record?.('drawMs');
-			// 보이던 같은 구간의 무대는 새로 올린 뒤에 거둔다. 올리다 던져도 그 그림은 남는다.
-			if (stale) screen.remove(i, stale);
+			if (stale && screen.shows(i, stale)) {
+				if (work.direction === 'jump') screen.remove(i, stale);
+				else {
+					const input = work.fallback?.segment === stale ? work.fallback.input : stale.drawn.input;
+					target.segments.delete(i);
+					target.segments.set(replaced(i), stale);
+					work.fallback = { index: replaced(i), segment: stale, input };
+				}
+			}
 			target.segments.set(i, segment);
 			track(work, i, draw.segment, segment, 'mounted');
 			if (target.segments.get(i) === segment) screen.note(segment);
@@ -808,7 +831,7 @@ export function createMoveDrawing(o: MoveDrawingOptions): MoveDrawing {
 		}
 		const standing = screen.current();
 		const kept = standing !== null && standing.message === message && sameTheme(standing.theme, theme) ? standing : null;
-		/** 이어 쓸 수 있는 무대. 그리지 못한 무대는 새로 올릴 거리를 받는다. 도착 그림이 나올 때까지는 그 그림을 둔다 */
+		/** 이어 쓸 수 있는 무대. 그리지 못한 무대는 새로 올릴 거리를 받는다. 새로 올린 그림이 나올 때까지는 그 그림을 둔다 */
 		const reused = (i: number): Segment | undefined => {
 			const segment = kept?.segments.get(i);
 			return segment?.spoiled && segment !== work.restored ? undefined : segment;
