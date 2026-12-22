@@ -10,11 +10,12 @@ import { digest } from './drop-journal.server.ts';
 import { dropPending } from './drop.server.ts';
 import { dropInTurn } from './drop-service.server.ts';
 import { mediaPending } from './experiment-media.server.ts';
-import { confirmDropOwner, type ManagedExperiment } from './experiment-owner.server.ts';
+import { confirmDropOwner, ownerRevision, type ManagedExperiment } from './experiment-owner.server.ts';
 import type { createExperimentService } from './experiment-service.server.ts';
 import type { LibraryPorts } from './ports.ts';
 import { experimentName } from './sync-refs.server.ts';
 import { openWriteTransaction, type WriteTransaction } from './transaction.server.ts';
+import { fieldCount } from './write-request.wire.ts';
 import { conditionalJson, fileTag, refused, responseHeaders, stale } from './write-request.server.ts';
 import type { WriterCheckout, WriterReadOnly } from './writer-guard.server.ts';
 
@@ -60,7 +61,8 @@ async function inspectTree(home: Checkout, live: string, tree: ManagedExperiment
 	const registration = confirmDropOwner(home, site, tree);
 	const changes = current.changes.map(({ path, mode, bytes }) => [path, mode, bytes && fileTag(bytes)]);
 	if (record && current.paths.length !== changes.length) return null;
-	const tag = tagOf(registration, live, current.head, record, current.problem, changes);
+	const revision = ownerRevision(home, tree.name);
+	const tag = tagOf(registration, revision, live, current.head, record, current.problem, changes);
 	const items = (report?.unresolved ?? []).map(({ path, kind }) => ({
 		path, id: digest(JSON.stringify([tag, path])), kind,
 		label: label(path, record?.items.findIndex((item) => item.path === path) ?? 0)
@@ -71,7 +73,7 @@ async function inspectTree(home: Checkout, live: string, tree: ManagedExperiment
 		parent: record?.theirs ?? null,
 		items: items.map(({ id, kind, label }) => ({ id, kind, label }))
 	};
-	return { registration, tag, body, items };
+	return { registration, revision, tag, body, items };
 }
 
 /** 반영 거절 원문의 진단이나 경로가 화면 응답에 섞이지 않게 한다. */
@@ -150,7 +152,7 @@ export function createBrowserExperiments(o: Service) {
 			const owner = command.action === 'take' ? 'hub' : 'files';
 			if (owner === tree.owner || dirty) return refused(409, '파일 변경을 먼저 저장하고 편집 권한을 확인하세요.');
 			const result = await experiments.take(live, name, owner, {
-				live: current.head, previous: { registration: view.registration, commit }
+				live: current.head, previous: { registration: view.registration, revision: view.revision, commit }
 			});
 			if ('message' in result) return refused(409, '편집 권한을 넘기지 못했습니다. 파일과 소유권을 확인하세요.');
 			await experiments.track(result);
@@ -159,9 +161,9 @@ export function createBrowserExperiments(o: Service) {
 		}
 		if (tree.owner !== 'hub') return disabled();
 		if (command.action === 'preview' || command.action === 'drop') {
-			const result = await drop(live, command.action === 'preview'
-				? { action: 'preview', name, checkout: null }
-				: { ...command, checkout: null });
+			const result = await drop(live, command.action === 'drop'
+				? { action: 'drop', name, checkout: null, token: command.token, remote: command.remote }
+				: { action: 'preview', name, checkout: null });
 			if (result instanceof Response) return result;
 			if (result.state === 'preview') {
 				const { unlanded, token, changes, commit: before, owner, live: main } = result.preview;
@@ -206,12 +208,14 @@ export function createBrowserExperiments(o: Service) {
 			}).catch(unavailable);
 		}
 		if (request.method !== 'POST') return refused(405, '허용하지 않는 요청입니다.');
+		const site = request.headers.get('sec-fetch-site');
+		if (site !== null && site !== 'same-origin') return disabled();
 		if (query.size) return refused(400, '요청 주소를 확인하세요.');
 		const create = request.headers.has('if-none-match');
 		const input = await conditionalJson(request, 4096, o.localOrigin, create);
 		if (input instanceof Response) return input;
 		const command = browserCommand(input.text);
-		if (!command || create !== (command.action === 'create')) return refused(400, '실험과 작업을 확인하세요.');
+		if (!command || fieldCount(input.text) !== Object.keys(command).length || create !== (command.action === 'create')) return refused(400, '실험과 작업을 확인하세요.');
 		return o.authorize((tx, live) => turn(tx, live, 'name' in command ? command.name : null, { tag: input.tag, command }));
 	};
 }

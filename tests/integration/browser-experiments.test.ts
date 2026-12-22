@@ -1,9 +1,13 @@
 /** 브라우저 요청은 실제 허브에 보내고, 응답 밖의 Git과 파일로 커밋·소유권·보관을 확인한다. */
-import { readFile, writeFile } from 'node:fs/promises';
+import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { expect, it } from 'vitest';
+import { HUB } from '../helpers/build.ts';
+import { run } from '../helpers/hub-commands.ts';
+import { startHub, type Hub } from '../helpers/hub.ts';
+import { syncRepos } from '../helpers/sync-repos.ts';
 import { gitIn } from '../helpers/content-repo.ts';
-import type { Hub } from '../helpers/hub.ts';
+import { deviceMedia, metaPath, objectAt, sha256 } from '../helpers/media-add.ts';
 import { book, fixture, path } from './deck-save-fixture.ts';
 
 const name = 'paper';
@@ -62,6 +66,7 @@ it('화면과 같은 기기 명령의 경계, 읽기 전용, 권한 인계 뒤 �
 	const create = { action: 'create', name, base };
 	expect((await post(hub, create, '*', { origin: 'https://elsewhere.example' })).status).toBe(403);
 	expect((await post(hub, create)).status).toBe(428);
+	expect((await post(hub, create, '*', { 'sec-fetch-site': 'cross-site' })).status).toBe(403);
 	for (const body of [{ ...create, name: '../paper' }, { ...create, root }, { ...create, checkout: null },
 		{ ...create, action: 'try' }, JSON.stringify(create).replace('{', '{"name":"other",')]) {
 		expect((await post(hub, body, '*')).status).toBe(400);
@@ -118,6 +123,7 @@ it('실험과 라이브의 같은 덱을 고치고 재시작·인계·중단 후
 	expect(await get(hub)).toEqual(conflict);
 	await apply(hub, { action: 'give' });
 	await apply(hub, { action: 'take' });
+	expect((await post(hub, { action: 'abort', name }, conflict.tag)).status).toBe(412);
 	await apply(hub, { action: 'abort' });
 	const work = gitIn(join(root + '.workspaces', name));
 	expect((await work('rev-parse', 'HEAD')).trim()).toBe(ours.body.commit);
@@ -168,3 +174,61 @@ it('보관 확인 뒤의 추가 편집과 같은 이름으로 복원한 새 사�
 	expect((await get(hub)).tag).not.toBe(before.tag);
 	expect((await post(hub, drop, before.tag)).status).toBe(412);
 }, 120_000);
+
+it('화면에서 내준 실험에만 매체를 저장하고 인수 후 덱과 매체를 함께 반영한다', async () => {
+	const { start, root, dir, head, initial } = await fixture();
+	const hub = await start();
+	await create(hub);
+	await apply(hub, { action: 'give' });
+	const work = join(root + '.workspaces', name);
+	const bytes = Buffer.from('<svg xmlns="http://www.w3.org/2000/svg" width="36" height="36"><circle r="12"/></svg>');
+	const hash = sha256(bytes);
+	const input = join(dir, 'circle.svg');
+	await writeFile(input, bytes);
+	const result = await run(process.execPath, [join(HUB, 'build/hub.js'), '--server', hub.url, 'media', 'add', input], work);
+	expect(result.code, result.output + hub.output()).toBe(0);
+	expect(result.output).toContain('media:' + hash);
+	expect(await readFile(objectAt(deviceMedia(root), hash))).toEqual(bytes);
+	const meta = await readFile(join(work, metaPath(hash)));
+	await apply(hub, { action: 'take' });
+	expect((await save(hub, file, '그림과 함께 반영')).status).toBe(204);
+	expect(await head()).toBe(initial);
+	await expect(readFile(join(root, metaPath(hash)))).rejects.toMatchObject({ code: 'ENOENT' });
+	const tip = await get(hub);
+	expect(await apply(hub, { action: 'land' }, tip.tag)).toEqual({ state: 'landed', commit: tip.body.commit });
+	expect(await readFile(join(root, metaPath(hash)))).toEqual(meta);
+	expect(await readFile(join(root, path), 'utf8')).toContain('그림과 함께 반영');
+}, 120_000);
+
+it('공유 실험의 반영 실패와 보관 후 원격 삭제 실패를 구별하고 새 원격 커밋은 보존한다', async () => {
+	const { first, bare, base, dir, store, close, a } = await syncRepos();
+	const hub = await startHub({
+		content: first,
+		env: { HUB_MEDIA_STORE: store, HUB_SYNC_REMOTE: 'origin', HUB_AUTOSAVE_MS: '120000',
+			HUB_SYNC_INTERVAL_MS: '120000', HUB_SYNC_QUIET_MS: '120000', pnpm_config_offline: 'true' }
+	});
+	close.push(hub.close);
+	const cli = async (cwd: string, ...args: string[]) => {
+		const result = await run(process.execPath, [join(HUB, 'build/hub.js'), '--server', hub.url, ...args], cwd);
+		expect(result.code, result.output + hub.output()).toBe(0);
+	};
+	await cli(dir, 'try', name);
+	const root = join(first + '.workspaces', name);
+	await cli(root, 'share');
+	const shared = (await bare('rev-parse', name)).trim();
+	await mkdir(join(root, 'decks/book'), { recursive: true });
+	await writeFile(join(root, path), '검사를 통과하지 못하는 덱');
+	await cli(root, 'save');
+	await apply(hub, { action: 'take' });
+	const { tag } = await get(hub);
+	expect((await post(hub, { action: 'land', name }, tag)).status).toBe(422);
+	expect((await a('rev-parse', 'HEAD')).trim()).toBe(base);
+	const preview = await apply(hub, { action: 'preview' }, tag);
+	expect(preview.remote).toBe(shared);
+	const drop = { action: 'drop', token: preview.token, name, remote: shared };
+	expect((await post(hub, { ...drop, remote: base }, tag)).status).toBe(409);
+	await bare('update-ref', 'refs/heads/' + name, base, shared);
+	expect(await apply(hub, drop, tag)).toEqual({ state: 'dropped', remote: 'failed' });
+	expect((await bare('rev-parse', name)).trim()).toBe(base);
+	expect((await get(hub, '')).body.archives).toHaveLength(1);
+}, 150_000);

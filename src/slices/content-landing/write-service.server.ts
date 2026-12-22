@@ -359,7 +359,7 @@ export function createWriteService<C extends { commit: string }>(roots: Roots, p
 	const browserExperiments = createBrowserExperiments({
 		openingWriter, experiments, localOrigin: options.localOrigin, library: ports.library, remote: ports.sync?.remote ?? null,
 		inspectWriter: () => prepare('inspect'), interrupted: landing.interrupted,
-		authorize: (apply) => authorized(apply, readOnly, uncertain),
+		authorize: (apply) => authorized(apply, () => readOnly('이 작업 공간은 읽기 전용입니다.'), uncertain),
 		storage: (live) => separateStorage(live, roots, ports.cleanup),
 		land: (tx, live, branch, commit, expected) => landing.apply({ branch }, live, tx, async () => ({ commit }), expected),
 		changed: (name) => {

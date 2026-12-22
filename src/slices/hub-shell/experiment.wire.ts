@@ -1,0 +1,68 @@
+/** 작업 공간 메뉴에서 읽는 필드만 받는다. 같은 기기 명령의 응답이나 경로를 화면 동작으로 해석하지 않는다. */
+import * as v from 'valibot';
+
+const name = v.pipe(v.string(), v.maxLength(64), v.regex(/^[a-z0-9]+(?:-[a-z0-9]+)*$/), v.check((s) => s !== 'main'));
+const hash = v.pipe(v.string(), v.regex(/^[0-9a-f]{64}$/));
+const commit = v.pipe(v.string(), v.regex(/^(?:[0-9a-f]{40}|[0-9a-f]{64})$/));
+const count = v.pipe(v.number(), v.safeInteger(), v.minValue(0));
+const item = v.strictObject({
+	id: hash, label: v.pipe(v.string(), v.nonEmpty()), kind: v.picklist(['text', 'binary', 'rename', 'delete'])
+});
+const archive = v.strictObject({
+	id: hash, name, commit, archivedAt: v.pipe(count, v.maxValue(8_640_000_000_000_000))
+});
+const status = v.variant('state', [
+	v.strictObject({ state: v.literal('live'), base: hash, archives: v.array(archive) }),
+	v.strictObject({
+		state: v.literal('managed'), name, owner: v.picklist(['hub', 'files']), live: commit, commit,
+		dirty: v.boolean(), parent: v.nullable(commit), items: v.array(item)
+	})
+]);
+const preview = v.strictObject({
+	state: v.literal('preview'), token: hash, unlanded: count, changed: count, remote: v.nullable(commit)
+});
+const result = v.union([
+	preview,
+	v.strictObject({ state: v.literal('created'), name }),
+	v.strictObject({ state: v.literal('restored'), name, commit }),
+	v.strictObject({ state: v.literal('updated') }),
+	v.strictObject({ state: v.picklist(['landed', 'unchanged']), commit }),
+	v.strictObject({ state: v.literal('dropped'), remote: v.picklist(['kept', 'deleted', 'failed']) })
+]);
+
+export type ExperimentMode = 'create' | 'manage' | 'restore';
+export type ExperimentStatus = { tag: string; data: v.InferOutput<typeof status> };
+export type DropPreview = v.InferOutput<typeof preview>;
+export type ExperimentCommand =
+	| { action: 'create'; base: string; name: string }
+	| { action: 'restore'; archive: string }
+	| { action: 'take' | 'give' | 'land' | 'catchup' | 'finish' | 'abort' | 'preview'; name: string }
+	| { action: 'resolve'; name: string; item: string; choice: 'ours' | 'theirs' | 'current' }
+	| { action: 'drop'; name: string; token: string; remote: string | null };
+
+export const validExperiment = (value: string) => v.is(name, value);
+
+export function parseStatus(raw: unknown, tag: string | null, target: string | null): ExperimentStatus | null {
+	if (!tag || !/^"[a-f0-9]{64}"$/.test(tag)) return null;
+	const parsed = v.safeParse(status, raw);
+	if (!parsed.success) return null;
+	const data = parsed.output;
+	if ((data.state === 'live' ? null : data.name) !== target) return null;
+	if (data.state === 'managed' && !data.parent && data.items.length) return null;
+	return { data, tag };
+}
+
+export function parseResult(raw: unknown, command: ExperimentCommand) {
+	const parsed = v.safeParse(result, raw);
+	if (!parsed.success) return null;
+	const data = parsed.output;
+	switch (data.state) {
+		case 'created': return command.action === 'create' && command.name === data.name ? data : null;
+		case 'restored': return command.action === 'restore' ? data : null;
+		case 'preview': return command.action === 'preview' ? data : null;
+		case 'dropped': return command.action === 'drop' ? data : null;
+		case 'landed':
+		case 'unchanged': return command.action === 'land' ? data : null;
+		case 'updated': return ['take', 'give', 'catchup', 'resolve', 'finish', 'abort'].includes(command.action) ? data : null;
+	}
+}

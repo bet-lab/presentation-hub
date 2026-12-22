@@ -1,6 +1,5 @@
 /** 화면에서는 실험 이름과 확인한 항목만 고른다. 저장소·경로·ref·명령 옵션은 받지 않는다. */
 import * as v from 'valibot';
-import { fieldCount } from './write-request.wire.ts';
 
 const name = v.pipe(v.string(), v.maxLength(64), v.regex(/^[a-z0-9]+(?:-[a-z0-9]+)*$/), v.check((s) => s !== 'main'));
 const hash = v.pipe(v.string(), v.regex(/^[0-9a-f]{64}$/));
@@ -20,7 +19,7 @@ export type BrowserExperimentCommand = v.InferOutput<typeof operation>;
 export function browserCommand(text: string): BrowserExperimentCommand | null {
 	try {
 		const result = v.safeParse(operation, JSON.parse(text));
-		return result.success && fieldCount(text) === Object.keys(result.output).length ? result.output : null;
+		return result.success ? result.output : null;
 	} catch {
 		return null;
 	}

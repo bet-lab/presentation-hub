@@ -13,7 +13,12 @@
 <script lang="ts">
 	import CheckIcon from '@lucide/svelte/icons/check';
 	import ChevronsUpDownIcon from '@lucide/svelte/icons/chevrons-up-down';
-	import { untrack } from 'svelte';
+	import GitBranchIcon from '@lucide/svelte/icons/git-branch';
+	import ArchiveRestoreIcon from '@lucide/svelte/icons/archive-restore';
+	import SlidersHorizontalIcon from '@lucide/svelte/icons/sliders-horizontal';
+	import { tick, untrack } from 'svelte';
+	import ExperimentDialog from './ExperimentDialog.svelte';
+	import type { ExperimentMode } from './experiment.wire.ts';
 	import { resolve } from '$app/paths';
 	import { page } from '$app/state';
 	import { THEMES } from './pages.values.ts';
@@ -48,6 +53,15 @@
 	const NOTE = 'px-2 py-1.5 text-xs text-muted-foreground';
 
 	let open = $state(false);
+	let mode = $state<ExperimentMode | null>(null);
+	let trigger = $state<HTMLButtonElement | null>(null);
+
+	async function closeExperiment() {
+		mode = null;
+		await tick();
+		trigger?.focus();
+	}
+
 	let workspaces = $state<readonly MenuWorkspaceJson[] | null>(null);
 	let failed = $state(false);
 
@@ -80,6 +94,7 @@
 		{#snippet child({ props })}
 			<Button
 				{...props}
+				bind:ref={trigger}
 				variant="outline"
 				size="sm"
 				class="max-w-48 min-w-0 {alignEnd ? 'ml-auto' : ''}"
@@ -93,7 +108,8 @@
 		{/snippet}
 	</DropdownMenu.Trigger>
 	<!-- 허브의 머리줄 안에서 열어 메뉴도 본문 랜드마크에 둔다. -->
-	<DropdownMenu.Content align="end" class="w-64" portalProps={{ disabled: true }}>
+	<DropdownMenu.Content align="end" class="w-64" portalProps={{ disabled: true }}
+		onCloseAutoFocus={(event) => { if (mode) event.preventDefault(); }}>
 		<DropdownMenu.Group>
 			<DropdownMenu.GroupHeading>작업 공간</DropdownMenu.GroupHeading>
 			<DropdownMenu.Item>
@@ -149,5 +165,31 @@
 				{/each}
 			{/if}
 		</DropdownMenu.Group>
+		<DropdownMenu.Separator />
+		<DropdownMenu.Group>
+			<DropdownMenu.GroupHeading>실험</DropdownMenu.GroupHeading>
+			{#if workspace || workspaces?.some((item) => item.openable)}
+				<DropdownMenu.Item class="min-h-9" onSelect={() => (mode = 'manage')}>
+					<SlidersHorizontalIcon aria-hidden="true" />실험 관리
+				</DropdownMenu.Item>
+			{/if}
+			<DropdownMenu.Item class="min-h-9" onSelect={() => (mode = 'create')}>
+				<GitBranchIcon aria-hidden="true" />새 실험
+			</DropdownMenu.Item>
+			<DropdownMenu.Item class="min-h-9" onSelect={() => (mode = 'restore')}>
+				<ArchiveRestoreIcon aria-hidden="true" />버린 실험 복원
+			</DropdownMenu.Item>
+		</DropdownMenu.Group>
 	</DropdownMenu.Content>
 </DropdownMenu.Root>
+
+{#if mode}
+	{#key workspace?.name}
+		<ExperimentDialog
+			{mode}
+			current={workspace?.name ?? null}
+			available={(workspaces ?? []).filter((item) => item.openable).map((item) => item.name)}
+			onclose={closeExperiment}
+		/>
+	{/key}
+{/if}

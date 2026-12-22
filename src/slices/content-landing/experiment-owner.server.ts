@@ -23,9 +23,10 @@ export type ExperimentOwnerPorts = WriterPorts & {
 /** 직접 만든 브랜치의 반영을 허용하는 null과, 관리 기록이 있으나 쓸 수 없는 거절을 구별한다. */
 type Lookup = ManagedExperiment | WriterReadOnly | null;
 
-/** 호출자는 매번 같은 큐에서 허가받은 라이브 핸들을 넘긴다. 조회는 손상된 실험을 인수하지 않는다. */
-type Approval = { live: string; previous: null | { registration: string; commit: string } };
+/** 화면에서 보았던 실험을 다시 대조한다. 새 실험을 만드는 경우만 previous가 없다. */
+type Approval = { live: string; previous: null | { registration: string; revision: string; commit: string } };
 
+/** 호출자는 매번 같은 큐에서 허가받은 라이브 핸들을 넘긴다. 조회는 손상된 실험을 인수하지 않는다. */
 export type ExperimentOwner = {
 	take(live: WriterCheckout, name: string, owner?: ManagedExperiment['owner'], approved?: Approval): Promise<ManagedExperiment | WriterReadOnly>;
 	createShared(live: WriterCheckout, name: string, commit: string): Promise<ManagedExperiment>;
@@ -102,6 +103,13 @@ export function confirmDropOwner(live: Checkout, site: Checkout, tree: Pick<Mana
 	return raw;
 }
 
+/** 주체가 한 바퀴 돌아와도 앞선 확인으로 다시 인계할 수 없다. */
+export function ownerRevision(live: Checkout, name: string) {
+	if (!valid(name)) throw new Error('실험 이름을 확인하세요.');
+	const entry = lstatSync(join(registry(live), name), { bigint: true });
+	return entry.ino + '/' + entry.ctimeNs;
+}
+
 /** 소유권 변경은 마지막으로 확인한 등록과 같을 때에만 한 번에 게시한다. */
 function publish(live: Checkout, site: Checkout, name: string, expected: string | null, next: string): void {
 	const path = join(registry(live), name);
@@ -174,8 +182,9 @@ async function conflictName(live: Checkout, commit: string): Promise<string> {
 }
 
 /** 새 실험은 main에서 분기하고 받은 실험은 커밋 그대로 연다. 남이 선점한 폴더와 브랜치는 재사용하지 않는다. */
-async function create(live: Checkout, name: string, root: string, origin?: Origin): Promise<Checkout> {
+async function create(live: Checkout, name: string, root: string, origin?: Origin, expected?: string): Promise<Checkout> {
 	const head = await readHead(live);
+	if (expected !== undefined && expected !== head.text) throw new Error('라이브 커밋이 바뀌었습니다.');
 	directory(join(live.commonDir, 'worktrees'));
 	directory(dirname(root));
 	if (lstatSync(root, { throwIfNoEntry: false })) throw new Error('이미 사용 중인 폴더입니다.');
@@ -260,7 +269,7 @@ export function createExperimentOwner(hubRoot: string, ports: ExperimentOwnerPor
 				if ('message' in writer) return writer;
 				checkAnchor(live);
 				problem = '실험을 만들 수 없습니다. 같은 이름의 브랜치나 폴더와 내용 설정을 확인하세요.';
-				site = await create(live, name, root, origin);
+				site = await create(live, name, root, origin, approved?.live);
 				raw = record(live, name);
 			} else {
 				if (!directory(dirname(root))) return { message: problem };
@@ -273,6 +282,10 @@ export function createExperimentOwner(hubRoot: string, ports: ExperimentOwnerPor
 				return { message: '실험 이름을 이미 사용 중이거나 확인한 작업 사본이 바뀌었습니다.' };
 			}
 			if (!owner && raw !== encoded(live, site, head.text, origin)) return { message: problem };
+			// 준비를 재개할 때도 사본의 설정 커밋은 확인한 라이브에서 출발해야 한다.
+			if (approved && !owner && head.text !== approved.live && !await advances(site, await readHead(live), head)) {
+				return { message: problem };
+			}
 			if (!owner && origin && (!request || head.text !== origin.commit.text)) {
 				return { message: '준비 중인 실험입니다. 처음 받은 커밋으로 다시 여세요.' };
 			}
@@ -339,7 +352,8 @@ export function createExperimentOwner(hubRoot: string, ports: ExperimentOwnerPor
 			if ((await readHead(site)).text !== head.text) return { message: '확인 중 실험 커밋이 달라졌습니다.' };
 			confirm();
 			editorLinks(site, hubRoot, false);
-			if (approved && (await readHead(live)).text !== approved.live) return { message: problem };
+			if (approved && ((await readHead(live)).text !== approved.live ||
+				(approved.previous && ownerRevision(live, name) !== approved.previous.revision))) return { message: problem };
 			if (take && take !== owner) publish(live, site, name, raw, encoded(live, site, take, origin));
 			const next = take ?? owner;
 			return next ? { ...tree, name, owner: next } : { message: problem };

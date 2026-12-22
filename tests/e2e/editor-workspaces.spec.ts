@@ -1,0 +1,190 @@
+/** 제품 빌드와 전용 Git에서 화면의 실험 관리·편집 인계·충돌·보관을 끝까지 실행한다. */
+import { readFile } from 'node:fs/promises';
+import { join } from 'node:path';
+import AxeBuilder from '@axe-core/playwright';
+import { expect, type Page } from '@playwright/test';
+import type { LiveListJson } from '../../src/slices/stage-build/index.server.ts';
+import { DECK, DECK_FILE, ORIGINAL_TITLE, deck, test } from '../helpers/working-copy-e2e.ts';
+
+const wait = { timeout: 30_000 };
+const button = (page: Page, name: string) => page.getByRole('dialog').getByRole('button', { name, exact: true });
+const menu = (page: Page) => page.getByTestId('workspace-menu');
+const entry = (page: Page, name: string) => page.getByRole('menuitem', { name, exact: true });
+
+async function open(page: Page, name: string) {
+	await menu(page).click();
+	await entry(page, name).click();
+	await expect(page.getByRole('dialog', { name, exact: true })).toBeVisible();
+}
+
+async function check(page: Page, title: string) {
+	const dialog = page.getByRole('dialog');
+	await expect(dialog).toBeVisible();
+	expect(await dialog.evaluate((node) => node.scrollWidth - node.clientWidth)).toBeLessThanOrEqual(1);
+	const { violations } = await new AxeBuilder({ page }).options({ iframes: false }).analyze();
+	const serious = violations.filter(({ impact }) => impact === 'serious' || impact === 'critical');
+	await test.info().attach(title, { body: JSON.stringify(violations), contentType: 'application/json' });
+	expect(serious.map((v) => [v.id, v.nodes.map((n) => n.target)])).toEqual([]);
+}
+
+/** 편집기에서 쓰는 HTTP 저장 경계다. 각 탭에서 같은 출처로 읽은 원문 태그만 보낸다. */
+async function edit(page: Page, name: string | null, title: string) {
+	const route = '/api/' + (name ? 'w/' + name + '/' : '') + 'decks/' + DECK;
+	return page.evaluate(async ({ route, body }) => {
+		const before = await fetch(route);
+		const tag = before.headers.get('etag');
+		if (!tag) return before.status;
+		const response = await fetch(route, { method: 'PUT', body, headers: { 'if-match': tag, 'content-type': 'application/json' } });
+		return response.status;
+	}, { route, body: deck(title) });
+}
+
+async function baked(url: string, previous?: string) {
+	let input = '';
+	await expect.poll(async () => {
+		const response = await fetch(url + '/decks.json');
+		const list: LiveListJson = await response.json();
+		const bake = list.decks.find(({ id }) => id === DECK)?.bake;
+		if (bake?.state !== 'ready' || !bake.input || bake.input === previous) return false;
+		input = bake.input;
+		return true;
+	}, { timeout: 60_000 }).toBe(true);
+	return input;
+}
+
+async function thumbnail(url: string) {
+	const response = await fetch(url + '/decks/' + DECK + '/thumbnails/0');
+	expect(response.ok).toBe(true);
+	expect(response.headers.get('content-type')).toContain('image/png');
+	return Buffer.from(await response.arrayBuffer());
+}
+
+test('키보드로 새 실험을 만들고 새 탭에서 편집한 뒤 권한 변경과 합치기를 확인한다', async ({ page, site }) => {
+	test.setTimeout(240_000);
+	await site.start(120_000, { bake: true });
+	const original = await baked(site.url);
+	const before = await thumbnail(site.url);
+	await page.goto(site.url + '/decks');
+	await menu(page).focus();
+	await page.keyboard.press('Enter');
+	await expect(entry(page, '새 실험')).toBeVisible();
+	await page.keyboard.press('End');
+	await page.keyboard.press('ArrowUp');
+	await expect(entry(page, '새 실험')).toBeFocused();
+	await page.keyboard.press('Enter');
+	const field = page.getByRole('textbox', { name: '실험 이름' });
+	await expect(field).toBeFocused(wait);
+	await field.fill('main');
+	await expect(button(page, '실험 만들기')).toBeDisabled();
+	await field.fill('paper');
+	await check(page, '새 실험');
+	await field.press('Enter');
+	const link = page.getByRole('link', { name: '새 탭에서 열기' });
+	await expect(link).toHaveAttribute('href', '/w/paper', wait);
+	const ready = page.waitForEvent('popup');
+	await link.click();
+	const work = await ready;
+	await expect(work).toHaveURL(site.url + '/w/paper/decks', wait);
+	await page.keyboard.press('Escape');
+	await expect(menu(page)).toBeFocused();
+	const main = await site.head();
+	expect(await edit(work, 'paper', '실험의 새 제목')).toBe(204);
+	expect(await site.head()).toBe(main);
+	expect(await readFile(join(site.root, DECK_FILE), 'utf8')).toContain(ORIGINAL_TITLE);
+	expect((await thumbnail(site.url)).equals(before)).toBe(true);
+	expect(await baked(site.url)).toBe(original);
+	await open(work, '실험 관리');
+	await button(work, '파일 편집자에게 인계').click();
+	await button(work, '파일 편집자에게 인계 확인').click();
+	await expect(button(work, '허브로 인수')).toBeVisible(wait);
+	expect(await edit(work, 'paper', '늦게 온 제목')).toBe(403);
+	await button(work, '허브로 인수').click();
+	await button(work, '허브로 인수 확인').click();
+	await expect(button(work, '라이브에 합치기')).toBeVisible(wait);
+	await check(work, '실험 관리');
+	await button(work, '라이브에 합치기').click();
+	await button(work, '라이브에 합치기 확인').click();
+	await expect(work.getByText('라이브에 반영했습니다.')).toBeVisible({ timeout: 90_000 });
+	expect(await readFile(join(site.root, DECK_FILE), 'utf8')).toContain('실험의 새 제목');
+	const published = await baked(site.url, original);
+	const after = await thumbnail(site.url);
+	expect(after.equals(before)).toBe(false);
+	await test.info().attach('자동 굽기', { body: JSON.stringify({ original, published }), contentType: 'application/json' });
+	await test.info().attach('반영 전', { body: before, contentType: 'image/png' });
+	await test.info().attach('반영 후', { body: after, contentType: 'image/png' });
+	await work.close();
+});
+
+test('같은 덱의 충돌을 중단하고 재시작 뒤 다시 열어 항목별로 해결한다', async ({ page, site }) => {
+	test.setTimeout(180_000);
+	await site.start(120_000);
+	const work = await site.take('paper');
+	await page.goto(work.url);
+	await open(page, '실험 관리');
+	await button(page, '허브로 인수').click();
+	await button(page, '허브로 인수 확인').click();
+	await expect(button(page, '라이브 따라잡기')).toBeVisible(wait);
+	expect(await edit(page, 'paper', '실험의 선택')).toBe(204);
+	const ours = await site.head(work.root);
+	expect(await edit(page, null, '라이브의 선택')).toBe(204);
+	const theirs = await site.head();
+	await button(page, '라이브 따라잡기').click();
+	await expect(page.getByRole('alert')).toContainText('바뀌었습니다', wait);
+	await button(page, '상태 다시 확인').click();
+	await button(page, '라이브 따라잡기').click();
+	await expect(page.getByText('남은 충돌 1개')).toBeVisible(wait);
+	await expect(button(page, '라이브에 합치기')).toHaveCount(0);
+	await button(page, '따라잡기 중단').click();
+	await button(page, '따라잡기 중단 확인').click();
+	await expect(button(page, '라이브 따라잡기')).toBeVisible(wait);
+	await site.cleanAt(work.root, ours);
+	await button(page, '라이브 따라잡기').click();
+	await expect(page.getByText('남은 충돌 1개')).toBeVisible(wait);
+	await page.goto('about:blank');
+	await site.start(120_000);
+	await page.goto(site.url + '/decks');
+	await open(page, '실험 관리');
+	await button(page, 'paper').click();
+	await expect(page.getByText('남은 충돌 1개')).toBeVisible(wait);
+	await check(page, '남은 충돌');
+	await button(page, '덱 ' + DECK + ' 실험 사용').click();
+	await button(page, '해결 내용 저장').click({ timeout: 30_000 });
+	await expect(button(page, '라이브에 합치기')).toBeVisible(wait);
+	expect((await site.observe(work.root, 'log', '-1', '--format=%P')).trim()).toBe(ours + ' ' + theirs);
+	expect(await site.head()).toBe(theirs);
+	expect(await readFile(join(work.root, DECK_FILE), 'utf8')).toContain('실험의 선택');
+});
+
+test.describe('좁은 화면에서 보관과 복원', () => {
+	test.use({ hasTouch: true, colorScheme: 'dark', viewport: { width: 390, height: 844 } });
+
+	test('반영하지 않은 커밋을 확인하고 터치로 버린 실험을 되살린다', async ({ page, site }) => {
+		test.setTimeout(150_000);
+		await site.start(120_000);
+		const work = await site.take('paper');
+		await page.goto(work.url);
+		await menu(page).tap();
+		await entry(page, '실험 관리').tap();
+		await button(page, '허브로 인수').tap();
+		await button(page, '허브로 인수 확인').tap();
+		await expect(button(page, '버리기')).toBeVisible(wait);
+		await button(page, '닫기').tap();
+		expect(await edit(page, 'paper', '복원할 제목')).toBe(204);
+		await menu(page).tap();
+		await entry(page, '실험 관리').tap();
+		await button(page, '버리기').tap();
+		await expect(page.getByText(/미반영 커밋 [1-9]/)).toBeVisible(wait);
+		await check(page, '버리기');
+		await button(page, '보관하고 버리기').tap();
+		await page.getByRole('link', { name: '라이브로 돌아가기' }).tap({ timeout: 30_000 });
+		await expect(page).toHaveURL(site.url + '/decks', wait);
+		await menu(page).tap();
+		await expect(page.getByTestId('workspace-menu-item')).toHaveCount(0);
+		await entry(page, '버린 실험 복원').tap();
+		await expect(button(page, 'paper 복원')).toBeVisible(wait);
+		await check(page, '복원');
+		await button(page, 'paper 복원').tap();
+		await expect(page.getByText('실험을 복원했습니다.')).toBeVisible(wait);
+		expect(await readFile(join(work.root, DECK_FILE), 'utf8')).toContain('복원할 제목');
+	});
+});
