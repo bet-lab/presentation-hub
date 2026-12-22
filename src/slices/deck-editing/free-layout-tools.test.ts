@@ -1,0 +1,35 @@
+import { describe, expect, it } from 'vitest';
+import { corners, dragBox, hitBox, shownBoxes, type Box } from './free-layout.client.ts';
+
+const shape: Box = { kind: 'shape', x: 20, y: 30, width: 80, height: 40, rotation: 0, appear: 0 };
+const canvas = { w: 1280, h: 720 };
+describe('자유 배치의 조작', () => {
+	it('겹침·회전·타원과 등장 문턱을 실제 그리기 순서로 고른다', () => {
+		const boxes = [shape, { ...shape, rotation: 90 }, { ...shape, shape: 'ellipse', appear: 1 }];
+		const at = { props: { boxes }, beats: [{ at: 0.6 }] };
+		const shown = shownBoxes(at, 0.4);
+		expect(hitBox(shown, { x: 60, y: 80 }, null, 4)).toEqual({ index: 1, corner: null });
+		expect(hitBox(shown, { x: 25, y: 35 }, null, 4)).toEqual({ index: 0, corner: null });
+		expect(hitBox(shownBoxes(at, 0.6), { x: 60, y: 50 }, null, 4)?.index).toBe(2);
+		expect(hitBox(shownBoxes(at, 0.6), { x: 21, y: 31 }, null, 4)?.index).toBe(0);
+		expect(hitBox(shown, { x: 80, y: 10 }, 1, 5)).toEqual({ index: 1, corner: 'nw' });
+	});
+	it('네 모서리를 당길 때 회전한 상자의 맞은편을 고정하고 폭과 높이를 양수로 지킨다', () => {
+		for (let degree = -360; degree < 360; degree += 7) {
+			const box = { ...shape, rotation: degree };
+			for (const [corner, opposite] of [['ne', 'sw'], ['nw', 'se'], ['se', 'nw'], ['sw', 'ne']] as const) {
+				const fixed = corners(box)[opposite];
+				const next = dragBox(box, corner, { x: -138, y: 65 }, true, canvas);
+				const after = corners({ ...box, ...next })[opposite];
+				expect(after.x).toBeCloseTo(fixed.x, 9);
+				expect(after.y).toBeCloseTo(fixed.y, 9);
+				expect(Math.min(next.width, next.height)).toBeGreaterThanOrEqual(1);
+			}
+		}
+	});
+	it('클릭은 격자로 보내지 않고 끌어 놓을 때만 맞춘다. 끝까지 옮겨도 상자를 잃지 않는다', () => {
+		expect(dragBox(shape, null, { x: 0, y: 0 }, true, canvas)).toMatchObject({ x: 20, y: 30 });
+		expect(dragBox(shape, null, { x: 10, y: 3 }, true, canvas)).toMatchObject({ x: 32, y: 32 });
+		expect(dragBox(shape, null, { x: -700, y: 921 }, false, canvas)).toMatchObject({ x: 0, y: 680 });
+	});
+});
