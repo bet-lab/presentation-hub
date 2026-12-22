@@ -1,8 +1,11 @@
 // SvelteKit 서버 hooks. 허브를 한 번 조립해 요청마다 event.locals.hub 로 건넨다.
 import type { Handle } from '@sveltejs/kit/hooks';
-import { compose } from './compose.ts';
+import { building } from '$app/env';
+import { isolateWriterHookProof } from '../../slices/content-landing/index.server.ts';
+import { startHub } from './compose.ts';
 
-const hub = compose(process.env);
+isolateWriterHookProof(building);
+const hub = await startHub(process.env, building);
 
 export const handle: Handle = ({ event, resolve }) => {
 	event.locals.hub = hub;

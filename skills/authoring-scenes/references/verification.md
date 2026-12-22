@@ -2,7 +2,7 @@
 
 ## Run the content checks
 
-Run `./.hub/check` at the content root. The first run and changes to dependency files can trigger a locked install. A zero exit requires a successful build, Chrome rendering, deck media check and type check. A build failure skips rendering. With no TypeScript or Svelte scene files, the type check can pass without inspecting a scene. The media check scans deck references. Open the deck separately to verify its shape and props.
+Run `hub check` in a managed experiment to save and check that commit. In a manually linked worktree run `./.hub/check` at the content root. The first run and changes to dependency files can trigger a locked install. A zero exit requires a successful build, Chrome rendering, deck media check and type check. A build failure skips rendering. With no TypeScript or Svelte scene files, the type check can pass without inspecting a scene. The media check scans deck references. Open the deck separately to verify its shape and props.
 
 To repeat build, rendering and media checks from the hub, run `pnpm check:scenes --content <content>`. This omits the content type check. A hub run without the target path does not establish that this checkout passed. If Chrome cannot launch, check the browser and development dependencies on the hub.
 
@@ -58,7 +58,7 @@ Use `/scenes/` for live content or `/w/<worktree>/scenes` for that worktree's fi
 
 The gallery PNG at `/scenes/<id>/thumbnail` accepts the same workspace prefix. It uses the default theme, a 1280 × 720 canvas, progress, time and seed zero, and preview props or an empty object. The hub caches the PNG. You can select a scene immediately. The list waits for the first success or failure from the selected stage or either side of a comparison. It starts immediately if the preview is invalid and after 15 seconds if the player never replies. It requests at most two visible thumbnails at a time. A failed thumbnail leaves the scene selectable and adds an accessible description to its button. Import assets with `./.hub/media-add`. Manual files under a worktree's `media/objects/` can pass local checks yet be missing from the workspace view.
 
-Inspect custom themes in an actual deck. For offline delivery run `./.hub/bake <id>` from the linked content root after the checks. The bundle includes theme CSS, tokens and fonts. Font subsetting collects strings from deck data and scene fields, literals in bundled code and CSS, digits and unit labels. Inspect dynamically composed text in the baked file.
+Inspect custom themes in an actual deck. For offline delivery run `./.hub/bake <id>` from a manually linked content root after the checks. The bundle includes theme CSS, tokens and fonts. Font subsetting collects strings from deck data and scene fields, literals in bundled code and CSS, digits and unit labels. Inspect dynamically composed text in the baked file.
 
 ## Compare an original and a variant
 

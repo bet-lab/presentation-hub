@@ -35,6 +35,8 @@ export type WorkspaceGate = {
 	 * 폴더는 있지만 일치하는 감시가 없으면 503 을 던진다.
 	 */
 	open(name: string, options?: OpenOptions): Promise<{ name: string; path: string } | null>;
+	/** 사라진 작업 사본의 감시와 알림을 닫는다. 같은 이름을 다시 열기 전에 끝나야 한다. */
+	forget(name: string): Promise<void>;
 	/** 문을 닫고 연 작업 공간의 감시를 모두 멈춘다. 멈추지 못했던 감시도 다시 멈춘다 */
 	close(): Promise<void>;
 };
@@ -69,7 +71,11 @@ const lookAt = async (path: string): Promise<string | typeof GONE | Unreadable> 
 
 export function createWorkspaceGate(
 	o: { contentRoot: string; limit: number },
-	ports: { start: StartWorkspaceBuild; stop: StopWorkspaceBuild }
+	ports: {
+		start: StartWorkspaceBuild;
+		stop: StopWorkspaceBuild;
+		beforeStart?: (name: string, contentRoot: string) => Promise<void>;
+	}
 ): WorkspaceGate {
 	const limit = WatchLimit.parse(o.limit);
 	if (limit instanceof InvalidValue) throw new Error(`감시 한도는 1 이상의 정수여야 한다: ${o.limit}`);
@@ -136,6 +142,13 @@ export function createWorkspaceGate(
 		// 같은 이름이 다른 폴더를 가리키게 됐다(워크트리를 지우고 같은 이름으로 다른 곳에, 또는 같은 경로에 다시 만들었다).
 		// 앞 감시를 멈추고 새로 연다. 새 감시의 첫 빌드가 끝나기 전에는 앞 워크트리의 세대를 주지 않는다
 		await release(name);
+		if (signal.aborted) return null;
+		// 시작 때 쓰기 권한이 없어 복구하지 못한 작업 공간도 있다. 확인 뒤에 폴더를 다시 대조한다.
+		try {
+			await ports.beforeStart?.(name.text, path);
+		} catch {
+			return null;
+		}
 		// 새 감시를 시작하기 전에 멈추지 못한 감시를 다시 멈춰 본다
 		for (const stuck of [...unstopped.values()]) {
 			if (signal.aborted) return null;
@@ -195,6 +208,13 @@ export function createWorkspaceGate(
 			const active = options ? AbortSignal.any([options.signal, closing.signal]) : closing.signal;
 			return inTurn(() => openNow(name, at, active));
 		},
+		forget: (raw) => inTurn(async () => {
+			const name = WorkspaceName.parse(raw);
+			if (name instanceof InvalidValue) throw new Error('작업 공간 이름을 확인하세요.');
+			if (unstopped.has(raw)) await stopNow(name);
+			await release(name);
+			if (unstopped.has(raw)) throw new Error('작업 공간 감시를 멈추지 못했습니다.');
+		}),
 		close: () => {
 			// 닫음은 부른 때에 건다. 줄 서 있던 open 은 돌 때 이 표시를 보고 감시를 시작하지 않는다
 			closing.abort();

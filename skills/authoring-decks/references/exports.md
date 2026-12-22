@@ -34,7 +34,9 @@ The initial and target frames both wait for neighboring segments. A version mism
 
 ## Export a PDF
 
-Run `./.hub/pdf kickoff` at the content worktree root. This builds the current files, including uncommitted changes, without a running server. The default output is `exports/kickoff.pdf` in the hub cache. Use `./.hub/pdf kickoff --out talk.pdf` for a path relative to the worktree.
+In a managed experiment, run `hub pdf kickoff --out talk.pdf` to export the current files.
+
+In a manually linked worktree, run `./.hub/pdf kickoff` at the content worktree root. This builds the current files, including uncommitted changes, without a running server. The default output is `exports/kickoff.pdf` in the hub cache. Use `./.hub/pdf kickoff --out talk.pdf` for a path relative to the worktree.
 
 The default Chromium export keeps text selectable. Each stop produces one reference-frame page including theme, frame, fonts and video at its reference time. The player prefers the local playback derivative when available. One logical pixel maps to 0.75 pt. Use `--engine webkit` for image-only comparison.
 
@@ -46,6 +48,8 @@ A failed build, rejected deck or unready stop exits with code 1 and leaves any p
 ## Bake an offline presentation
 
 **Review all segment and beat notes before sharing.** Both HTML and ZIP include them, even when nobody opens presenter view. Prepare a separate copy with private notes removed when needed. Visible citations also remain.
+
+For these standalone commands, use a manually linked worktree. Keep managed experiment links under hub control.
 
 1. Build the hub with `pnpm build` and link the content with `pnpm content:link <content>`. Run `./.hub/check` in the content checkout. Check the actual deck too. Bake requires a nonempty deck, all scenes, exact current versions and props, valid scene CSS and selected theme, and matching media bytes and digests. It includes theme CSS, tokens and fonts and ignores `theme.json`.
 2. From the content worktree root run `./.hub/bake kickoff` for inline HTML or `./.hub/bake kickoff --mode folder --out ../exports/kickoff.zip` for a ZIP. This command uses the current worktree and accepts no `--content`. Run one bake at a time per cache.

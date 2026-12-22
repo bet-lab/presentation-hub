@@ -191,6 +191,8 @@ describe('세대를 만드는 동안의 입력', () => {
 		await symlink('scenes/sample-card', path('outside'));
 		const after = success(await build());
 		expect(after.manifest).toEqual(before.manifest);
+		if (!after.sourcePins) throw new Error('원본 상태가 없다');
+		expect(sourceChanges(req, after.sourcePins)()).toEqual([]);
 		expect(after.skipped).toEqual(expect.arrayContaining([
 			{ root: 'content', path: 'sample-card/bad\\file', reason: expect.stringContaining('백슬래시') },
 			{ root: 'content', path: 'sample-card/link', reason: expect.stringContaining('밖') }

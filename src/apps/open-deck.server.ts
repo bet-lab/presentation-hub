@@ -5,8 +5,9 @@ import type { SceneMetaListJson } from '../slices/stage-build/index.server.ts';
 
 export async function openDeckWithMedia(o: { contentRoot: string; id: string; scenes: SceneMetaListJson }, shelf: MediaShelf) {
 	const opened = await openDeck({ contentRoot: o.contentRoot, id: o.id, scenes: o.scenes });
-	const derived = await shelf.derived({ contentRoot: o.contentRoot, uses: openedDeckMediaUses(opened, o.scenes) });
-	return { opened, derived };
+	const uses = openedDeckMediaUses(opened, o.scenes);
+	const derived = await shelf.derived({ contentRoot: o.contentRoot, uses });
+	return { opened, uses, derived };
 }
 
 /** 서버와 굽기 자식이 동일한 덱에서 노트와 매체 사용처를 함께 얻는다. */

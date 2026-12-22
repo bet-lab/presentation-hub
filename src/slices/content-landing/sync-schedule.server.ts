@@ -1,0 +1,192 @@
+/** 라이브 동기화의 주기·변경·수동 요청을 한 회차로 모은다. 쓰기 큐는 run만 연다. */
+import { AsyncLocalStorage } from 'node:async_hooks';
+import * as v from 'valibot';
+import { afterLiveChange } from './sync.decide.ts';
+import { AutomaticSync, LandBeforeSync, ManualSync, RecoverSync, type SyncPolicy } from './sync.model.ts';
+import { ConflictExperiment, SyncDelay } from './sync.values.ts';
+
+const commit = v.fallback(v.nullable(v.pipe(v.string(), v.regex(/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/))), null);
+
+/** 큐 밖에 보관하거나 CLI로 내보내기 전에 정의한 코드·객체 이름만 남긴다. */
+const reportSchema = v.object({
+	state: v.picklist(['disabled', 'synced', 'stopped', 'unpublished']),
+	stage: v.picklist(['disabled', 'fetch', 'download', 'land', 'conflict', 'upload', 'push', 'share', 'open', 'delete', 'done']),
+	problem: v.fallback(v.nullable(v.picklist([
+		'external', 'journal', 'conflict', 'invalid', 'branch', 'unrelated', 'merge', 'validation', 'prepare',
+		'apply', 'recovery', 'fetch', 'metadata', 'offline', 'transfer', 'experiment', 'changed', 'push', 'unknown', 'ahead'
+	])), 'unknown'),
+	retry: v.picklist(['none', 'next', 'manual', 'land', 'recover']),
+	head: commit,
+	remote: commit,
+	experiment: v.pipe(v.unknown(), v.transform((name) => ConflictExperiment.parse(name)?.name ?? null))
+});
+
+/** 원격 연산의 보고서다. 두 커밋은 같은 기기의 명령에만 돌려준다. */
+export type ScheduledReport = v.InferOutput<typeof reportSchema>;
+
+/** run은 서버의 기존 허가·복구를 거쳐 라이브만 동기화한다. 쓰기 거부면 null이다. */
+export type SyncSchedulePorts = {
+	enabled: boolean;
+	/** 허가와 시작 복구를 마친 같은 라이브의 기기 기록이다. */
+	initial?: { report: ScheduledReport | null; lastSyncedAt: string | null };
+	run: () => Promise<ScheduledReport | null>;
+	quietMs?: number;
+	intervalMs?: number;
+	now?: () => number;
+	clock?: (ms: number, tick: () => void) => () => void;
+};
+
+/** 한 쓰기 서비스의 생명주기 동안 공유한다. 호출자는 큐 안에서 manual과 close를 기다리지 않는다. */
+export type SyncSchedule = {
+	/** 라이브 커밋이 바뀌면 알린다. 같은 커밋의 중복 신호는 조용한 시간을 늦추지 않는다. */
+	changed(head?: string): void;
+	/** 실험이 실제로 라이브에 반영된 경우에만 알린다. */
+	landed(name: string, head?: string): void;
+	/** 큐를 기다리는 중에도 같은 회차를 돌려준다. 미설정이면 disabled, 종료나 거부면 null이다. */
+	manual(): Promise<ScheduledReport | null>;
+	/** 큐를 거치지 않는 서버 내부용 조회다. 진행 중에는 직전 결과를 보존한다. */
+	read(): null | { report: ScheduledReport | null; running: boolean; lastSyncedAt: string | null };
+	/** 새 접수를 닫고 이미 접수한 회차의 끝까지 기다린다. 여러 번 호출해도 된다. */
+	close(): Promise<void>;
+};
+
+/** 아직 조용해지지 않았으면 타이머 취소 함수가 남는다. 만료 뒤에는 앞 회차의 종료만 기다린다. */
+type Change = { head?: string; cancel?: () => void };
+
+const disabled: ScheduledReport = Object.freeze({
+	state: 'disabled', stage: 'disabled', problem: null, retry: 'none', head: null, remote: null, experiment: null
+});
+
+/** 시계는 프로세스의 종료를 막지 않는 단발 타이머다. */
+function later(ms: number, tick: () => void) {
+	const timer = setTimeout(tick, ms);
+	timer.unref();
+	return () => clearTimeout(timer);
+}
+
+/** 공유·열기·삭제도 성공 단계 이름은 done이다. 실험이 붙는 라이브 보고서는 충돌뿐이다. */
+function liveReport(result: ScheduledReport | null): ScheduledReport | null {
+	if (!result || result.stage === 'share' || result.stage === 'open' || result.stage === 'delete') return null;
+	if (result.experiment !== null && result.stage !== 'conflict') return null;
+	const parsed = v.safeParse(reportSchema, result);
+	if (!parsed.success) return null;
+	const report = parsed.output;
+	if (report.retry === 'land' && !report.experiment) report.retry = 'manual';
+	return Object.freeze(report);
+}
+
+/** 중단 이유를 모르거나 충돌 실험이 유효하지 않으면 자동 재시도하지 않는다. */
+function nextPolicy(report: ScheduledReport): SyncPolicy {
+	switch (report.retry) {
+		case 'none': case 'next': return new AutomaticSync();
+		case 'recover': return new RecoverSync();
+		case 'land': {
+			const experiment = ConflictExperiment.parse(report.experiment);
+			if (experiment) return new LandBeforeSync(experiment);
+		}
+	}
+	return new ManualSync();
+}
+
+/** 쓰기 큐 밖에서 조립한다. 큐 안에서 받은 변경 신호도 새 회차에서는 앞 요청의 권한을 물려받지 않는다. */
+export function createSyncSchedule(ports: SyncSchedulePorts): SyncSchedule {
+	const scope = AsyncLocalStorage.snapshot();
+	const quiet = SyncDelay.quiet(ports.quietMs);
+	const interval = SyncDelay.interval(ports.intervalMs);
+	const clock = ports.clock ?? later;
+	const now = ports.now ?? Date.now;
+	let enabled = ports.enabled;
+	let closed = false;
+	let report = liveReport(ports.initial?.report ?? null);
+	let policy: SyncPolicy = report ? nextPolicy(report) : new AutomaticSync();
+	let lastSyncedAt = ports.initial?.lastSyncedAt ?? null;
+	let running: Promise<ScheduledReport | null> | undefined;
+	let cancelPoll: (() => void) | undefined;
+	let change: Change | undefined;
+	let lastHead: string | undefined;
+
+	/** 취소 뒤 늦게 전달되는 신호도 이미 소비한 것으로 본다. */
+	function clearTimers() {
+		cancelPoll?.();
+		cancelPoll = undefined;
+		change?.cancel?.();
+		change = undefined;
+	}
+
+	/** 가져오기도 올리기도 같은 회차다. 회차가 오래 걸려도 주기 요청은 쌓지 않는다. */
+	function poll(delay: SyncDelay) {
+		const cancel = clock(delay.ms, () => {
+			if (cancelPoll !== cancel) return;
+			cancelPoll = undefined;
+			void start();
+		});
+		cancelPoll = cancel;
+	}
+
+	/** 큐에서 기다리는 동안 같은 커밋이 이미 올라갔다면 보류한 신호를 한 번 더 실행하지 않는다. */
+	function finish(raw: ScheduledReport | null) {
+		const result = liveReport(raw);
+		const recovering = policy instanceof RecoverSync;
+		if (result?.state === 'disabled') enabled = false;
+		else if (result) {
+			report = result;
+			policy = nextPolicy(report);
+			if (report.state === 'synced') {
+				lastSyncedAt = new Date(now()).toISOString();
+				if (!change || change.head === report.head) {
+					clearTimers();
+					lastHead = report.head ?? undefined;
+				}
+			}
+		}
+		running = undefined;
+		if (closed || !enabled || policy instanceof ManualSync || policy instanceof LandBeforeSync) clearTimers();
+		else if (change && !change.cancel) void start();
+		else poll(policy instanceof RecoverSync && !recovering ? quiet : interval);
+		return result;
+	}
+
+	/** run의 동기 예외도 접수 뒤 처리한다. 허가 거부나 큐 실패로 직전 원격 보고서를 덮지 않는다. */
+	function start(): Promise<ScheduledReport | null> {
+		if (closed) return Promise.resolve(null);
+		if (!enabled) return Promise.resolve(disabled);
+		if (running) return running;
+		if (policy instanceof LandBeforeSync) return Promise.resolve(report);
+		clearTimers();
+		running = Promise.resolve().then(() => scope(ports.run)).then(finish, () => finish(null));
+		return running;
+	}
+
+	/** 앞 회차 도중에도 변경마다 마지막 시각을 다시 센다. 만료해도 실행 중인 회차에 삼켜지지 않는다. */
+	function changed(head?: string, landed: ConflictExperiment | null = null) {
+		if (closed || !enabled) return;
+		const next = afterLiveChange(policy, landed);
+		if (next instanceof LandBeforeSync || (next instanceof ManualSync && !running)) return;
+		if (next === policy && head && head === lastHead) return;
+		policy = next;
+		lastHead = head;
+		change?.cancel?.();
+		const pending: Change = { head };
+		change = pending;
+		pending.cancel = clock(quiet.ms, () => {
+			if (change !== pending) return;
+			pending.cancel = undefined;
+			if (!running) void start();
+		});
+	}
+
+	if (enabled && !(policy instanceof ManualSync || policy instanceof LandBeforeSync)) {
+		poll(policy instanceof RecoverSync ? quiet : interval);
+	}
+	return {
+		changed,
+		landed: (name, head) => changed(head, ConflictExperiment.parse(name)),
+		manual: start,
+		read: () => enabled ? { report, running: !!running, lastSyncedAt } : null,
+		async close() {
+			closed = true;
+			clearTimers();
+			await running;
+		}
+	};
+}

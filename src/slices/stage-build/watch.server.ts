@@ -1,6 +1,7 @@
 import { join } from 'node:path';
 import { createBuildQueue } from './build-queue.server.ts';
 import { runBuilder } from './builder-process.server.ts';
+import { rememberGeneration, withGenerationJob } from './generation-use.server.ts';
 import { TrackedPath } from './generation.values.ts';
 import { pathScopeOf, realOrSame } from './path-scope.server.ts';
 import {
@@ -9,9 +10,10 @@ import {
 	type BuildRequestJson,
 	type BuiltGenerationJson,
 	type FontNoticeFolderJson,
-	type GenerationsJson
+	type GenerationsJson,
+	type SourcePinJson
 } from './generation.wire.ts';
-import { affected, sourceChanges, type SourceUse } from './source-check.server.ts';
+import { affected, liveSourcePins, sourceChanges, type SourceUse } from './source-check.server.ts';
 import { serveGenerationFile } from './serve.server.ts';
 import { DEFAULT_WATCH_MODE, watchTree, type TreeWatch, type WatchMode } from './tree-watch.server.ts';
 
@@ -51,8 +53,7 @@ export type Generations = {
 	close(): Promise<void>;
 };
 
-/** 감시를 먼저 시작하고 마지막 성공 사본의 장면·테마 입력을 감시와 게시 전 확인에 함께 쓴다. */
-export function createGenerations(o: {
+type Options = {
 	settings: BuildRequestJson;
 	builderJs: string;
 	onBuild(event: BuildEventJson): void;
@@ -60,7 +61,15 @@ export function createGenerations(o: {
 	onChange?(change: WatchChangeJson, affects: (source: SourceUse) => boolean): void;
 	/** 감시의 방식. 없으면 이 기기의 것(tree-watch.server.ts)이다. 시험이 다른 기기의 길을 볼 때 고른다. 서버는 쓰지 않는다 */
 	watchMode?: WatchMode | undefined;
-}): Generations {
+};
+
+export function createGenerations(o: Options, startBlocked = false) {
+	const watch = createGenerationWatch(o, startBlocked);
+	return { ...watch.generations, suspend: () => watch.pause(true), restart: () => watch.resume(true) };
+}
+
+/** 라이브 반영과 실험의 따라잡기 중에는 새 빌드와 게시를 보류한다. */
+export function createGenerationWatch(o: Options, startBlocked = false) {
 	// 경로는 여기서 한 번 푼다. 빌더에는 실제 경로를 보내고, 진단의 경로는 주어진 꼴과 실제 경로 둘 다로 바꾼다
 	const request: BuildRequestJson = {
 		hubRoot: realOrSame(o.settings.hubRoot),
@@ -71,14 +80,37 @@ export function createGenerations(o: {
 	let generation: BuiltGenerationJson | null = null;
 	let lastBuild: BuildEventJson | null = null;
 	let changes: ReturnType<typeof sourceChanges> | undefined;
+	let pins: SourcePinJson[] | undefined;
 	let inputs = new Map<string, string[]>();
 	let fontNoticeFolders: FontNoticeFolderJson[] = [];
 	// 게시 중 앞당긴 훑기에서 이미 받은 경로를 두 번 알리지 않는다.
 	let missing: Map<string, WatchChangeJson> | undefined;
 	let closed = false;
+	let paused = startBlocked;
+	let pendingContent = false;
+	let pendingHub = false;
+	let confirmAdopted = false;
+	let cleanup: Promise<void> | undefined;
 	const stop = new AbortController();
 
-	const buildOnce = async (): Promise<void> => {
+	// 같은 빌드의 원본 상태와 의존 표를 한 번에 교체한다. 실패 뒤 복구 알림에도 직전 표가 필요하다.
+	const remember = (next: BuiltGenerationJson, sources: SourcePinJson[] | undefined, folders: FontNoticeFolderJson[]) => {
+		generation = next;
+		inputs = new Map(next.manifest.sceneInputs);
+		pins = sources;
+		fontNoticeFolders = folders;
+		changes = pins && sourceChanges(request, pins);
+	};
+
+	const buildOnce = async (): Promise<void> => withGenerationJob(request.cacheDir, async () => {
+		if (paused) {
+			pendingContent = true;
+			return;
+		}
+		const buildingHub = pendingHub;
+		const confirming = confirmAdopted;
+		confirmAdopted = false;
+		pendingHub = false;
 		const { reply, lingering } = await runBuilder(request, {
 			builderJs: o.builderJs,
 			timeoutMs: BUILD_TIMEOUT_MS,
@@ -88,14 +120,26 @@ export function createGenerations(o: {
 		if (closed) return;
 		// 빌더의 그룹이 기한 안에 비지 않았다. 그 그룹이 빌 때까지 다음 빌드를 시작하지 않는다(닫으면 기다리기를 그만둔다).
 		// 막힘은 이 빌드를 마치기 전에 건다. 그래야 기다리던 빌드가 이 빌드를 마친 때에 시작하지 않는다
-		if (lingering !== null) queue.block(lingering.gone(stop.signal).then(() => undefined));
+		if (lingering !== null) {
+			cleanup = lingering.gone(stop.signal).then(() => undefined);
+			queue.block(cleanup);
+		}
+		if (paused) {
+			pendingContent = true;
+			pendingHub ||= buildingHub;
+			return;
+		}
 		const event = buildEventOf(reply);
 		if (reply.ok) {
-			generation = { dir: reply.dir, manifest: reply.manifest, themeErrors: reply.themeErrors };
-			// 같은 빌드의 원본 상태와 의존 표를 한 번에 교체한다. 실패 뒤 복구 알림에도 직전 표가 필요하다.
-			inputs = new Map(reply.manifest.sceneInputs);
-			fontNoticeFolders = reply.fontNoticeFolders ?? [];
-			changes = reply.sourcePins ? sourceChanges(request, reply.sourcePins) : undefined;
+			await rememberGeneration(request.cacheDir, request.contentRoot, reply.manifest.id);
+			if (closed || paused) {
+				pendingContent = true;
+				pendingHub ||= buildingHub;
+				return;
+			}
+			const same = confirming && !reply.themeErrors.length && reply.manifest.id === generation?.manifest.id;
+			remember({ dir: reply.dir, manifest: reply.manifest, themeErrors: reply.themeErrors }, reply.sourcePins, reply.fontNoticeFolders ?? []);
+			if (same) return;
 		}
 		lastBuild = event;
 		try {
@@ -103,13 +147,19 @@ export function createGenerations(o: {
 		} catch (error) {
 			console.error('빌드 알림을 보내다 실패했다', error);
 		}
-	};
+	});
 
 	/** 받은 변화를 알리고, 빌드를 부르는 변화면 차례에 넣는다. 빌드를 부르는지를 돌려준다 */
 	const changed = (base: 'hub-src' | 'content', filename: string | null): boolean => {
 		if (closed) return false;
 		// 이름 없이 오는 알림은 무엇이 바뀌었는지 모르므로 빌드한다
 		const build = filename === null || TrackedPath.parse(base, filename) !== null;
+		if (build && base === 'hub-src') pendingHub = true;
+		if (paused) {
+			if (build && base === 'content') pendingContent = true;
+			return false;
+		}
+		if (build) confirmAdopted = false;
 		if (filename) missing?.delete(base + '/' + filename);
 		try {
 			const change = { base, path: filename, build };
@@ -122,6 +172,7 @@ export function createGenerations(o: {
 	};
 
 	const watchers: TreeWatch[] = [];
+	let contentWatch: ReturnType<typeof watchTree> | undefined;
 	/** 훑어 견주는 감시가 건 막힘을 푼다(닫을 때) */
 	const holds: (() => void)[] = [];
 	const mode = o.watchMode ?? DEFAULT_WATCH_MODE;
@@ -147,35 +198,44 @@ export function createGenerations(o: {
 			moved = false;
 		};
 		try {
-			watchers.push(
-				watchTree(
-					dir,
-					base,
-					mode,
-					(path) => {
-						if (changed(base, path)) moved = true;
-					},
-					// 운영체제의 감시가 멈췄거나, 훑어 견주는 감시가 어떤 항목을 읽지 못했다(훑기는 이어 간다)
-					(error) => console.error(`감시 오류: ${base}`, error),
-					scanned,
-					() => changes?.links(base)
-				)
+			const watcher = watchTree(
+				dir, base, mode,
+				(path) => {
+					if (changed(base, path)) moved = true;
+				},
+				// 운영체제의 감시가 멈췄거나, 훑어 견주는 감시가 어떤 항목을 읽지 못했다(훑기는 이어 간다)
+				(error) => console.error(`감시 오류: ${base}`, error),
+				scanned,
+				() => changes?.links(base)
 			);
+			if (base === 'content') contentWatch = watcher;
+			watchers.push(watcher);
 		} catch (error) {
 			console.error(`감시를 걸지 못했다: ${base}`, error);
 		}
 	};
 	// 감시를 첫 빌드보다 먼저 건다. 훑어 견주는 감시의 첫 훑기가 첫 빌드가 읽기 전에 끝난다(알림은 이 함수가 끝난 뒤에 온다)
-	watchRoot('hub-src', join(request.hubRoot, 'src'));
-	watchRoot('content', request.contentRoot);
+	const start = () => {
+		watchRoot('hub-src', join(request.hubRoot, 'src'));
+		watchRoot('content', request.contentRoot);
+	};
+	if (!startBlocked) start();
+
+	const stopWatching = () => {
+		for (const watcher of watchers) watcher.close();
+		for (const unhold of holds) unhold();
+		watchers.length = holds.length = 0;
+		contentWatch = undefined;
+	};
 
 	// 첫 빌드는 바로 시작한다. 그 뒤의 차례는 build-queue 가 정한다
 	const queue = createBuildQueue({ settleMs: SETTLE_MS, run: buildOnce });
 
-	return {
+	const snapshot = (): GenerationsJson => ({ generation, lastBuild });
+	const generations: Generations = {
 		current: async () => {
 			await queue.ready;
-			return { generation, lastBuild };
+			return snapshot();
 		},
 		file: (id, path) => serveGenerationFile(request.cacheDir, id, path),
 		idle: () => queue.idle(),
@@ -196,16 +256,62 @@ export function createGenerations(o: {
 			for (const { base, path } of pending.values()) changed(base, path);
 			return false;
 		},
-		// 사본과 세대가 어긋나 요청한 빌드는 어느 경로가 달라졌는지 모른다.
-		rebuild: () => { changed('content', null); },
+		// 사본과 세대가 어긋나면 영향 범위를 모른다. 반영 중에도 허브 쪽 변경 가능성은 재개 때 대조한다.
+		rebuild: () => { changed('hub-src', null); },
 		close: async () => {
 			closed = true;
 			changes = undefined;
-			for (const watcher of watchers) watcher.close();
-			for (const unhold of holds) unhold();
+			stopWatching();
 			// 도는 빌더는 끝내고, 그 프로세스가 끝날 때까지 기다린다
 			stop.abort();
 			await queue.close();
+		}
+	};
+	return {
+		generations, snapshot,
+		async pause(detach = false) {
+			paused = true;
+			if (detach) stopWatching();
+			await queue.idle();
+			await cleanup;
+		},
+		/** 쓰기가 성공한 바로 그때의 파일을 기억한다. 덱을 읽는 동안 다시 바뀌면 재개 후 빌드한다. */
+		checkpoint() {
+			if (!watchers.length) start();
+			contentWatch?.checkpoint();
+			pendingContent = false;
+		},
+		sourcesFor(candidate: BuiltGenerationJson & { sourcePins?: SourcePinJson[]; fontNoticeFolders?: FontNoticeFolderJson[] }) {
+			const fixed = candidate === generation ? pins : candidate.sourcePins;
+			if (!fixed?.length || fixed.some(([, , stamp, digest]) => !digest && !stamp.startsWith('link:'))) {
+				throw new Error('검사한 세대에 원본 파일 상태가 없다.');
+			}
+			// 검증 사본의 글꼴 고지 경로도 원본 상태와 같은 판에서 넘긴다. 캐시 목록에는 두 정보가 없다.
+			const folders = candidate === generation ? fontNoticeFolders : candidate.fontNoticeFolders ?? [];
+			return async () => {
+				const live = await liveSourcePins(request, fixed);
+				return live && { live, folders };
+			};
+		},
+		adopt(next: BuiltGenerationJson, { live, folders }: { live: SourcePinJson[]; folders: FontNoticeFolderJson[] }) {
+			if (sourceChanges(request, live)().length) return null;
+			remember(next, live, folders);
+			lastBuild = buildEventOf({ ...next, ok: true });
+			confirmAdopted = pendingHub;
+			return lastBuild;
+		},
+		resume(reattach = false) {
+			// 실험은 감시를 끈 동안 바뀐 파일을 전부 다시 읽는다. 앞 세대와 알림 연결은 유지한다.
+			if (reattach) {
+				if (closed || !paused) return;
+				if (!watchers.length) start();
+				pendingContent = true;
+			}
+			paused = false;
+			// 허브 변경은 내용 커밋으로 확인할 수 없다. 막 게시한 것과 같으면 덱 판정도 알림도 그대로 둔다.
+			if (confirmAdopted && !pendingContent) queue.changed();
+			else if (pendingContent || pendingHub) changed(pendingHub ? 'hub-src' : 'content', null);
+			pendingContent = false;
 		}
 	};
 }

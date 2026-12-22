@@ -4,10 +4,11 @@ import { ByteSize, InvalidByteSize, PartialBody, UnsatisfiableRange, WholeBody }
 import { readRange } from './byte-range.wire.ts';
 import { derivedMedia, selectForBake } from './derived.server.ts';
 import type { BakeSelectionJson, DerivedMediaJson, MediaUseJson } from './derived.wire.ts';
-import { objectFile, objectHomes } from './homes.server.ts';
+import { deviceMediaDir, objectFile, objectHomes } from './homes.server.ts';
 import { createHashReader, createPixelReader } from './image-cache.server.ts';
 import { FORMAT_HEAD_BYTES, readFormat } from './media-format.wire.ts';
 import { InvalidMediaHash, MediaHash, UnsupportedFormat, type MediaType } from './media-hash.values.ts';
+import { holdMedia } from './open-media.server.ts';
 import type { ReadCheckout } from './ports.ts';
 
 // 매체를 읽어 내준다. 바이트는 찾는 폴더들(homes.server.ts 의 objectHomes)에서 차례로 찾고, 형식은 바이트의 머리에서 읽는다
@@ -211,6 +212,16 @@ export type MediaShelf = {
 	 * 내줄 수 있는 첫 것을 고른다. 발표 화면과 PDF 가 이 함수 하나로 같은 파생본을 쓴다
 	 */
 	derived(o: { contentRoot: string } & ({ originals: readonly string[] } | { uses: readonly MediaUseJson[] })): Promise<DerivedMediaJson>;
+	/**
+	 * 문서가 늦게 읽을 원본과 파생본을 자동 정리에서 지킨다. 지킨 뒤에 모두 있으면 true 다. 표시하지 못해도 던지지 않는다. 정리보다
+	 * 발표를 여는 일이 먼저다
+	 */
+	hold(uses: readonly MediaUseJson[], derived?: DerivedMediaJson): Promise<boolean>;
+	/**
+	 * 덱을 열고 그 매체를 지킨다. 덱을 읽고 표시하기까지 다른 허브가 그 매체를 지웠으면 덱이 먼저 바뀐 것이므로 한 번 더 연다. 원래 없던
+	 * 매체도 구분하지 못해 한 번 더 열지만, 그대로 돌려준다
+	 */
+	openHeld<T extends { uses: readonly MediaUseJson[]; derived?: DerivedMediaJson }>(open: () => Promise<T>): Promise<T>;
 	/** 구운 HTML 에 실을 원본별 해시 표와 중복을 뺀 매체 목록을 낸다 */
 	selectForBake(o: { contentRoot: string; uses: readonly MediaUseJson[] }): Promise<BakeSelectionJson>;
 };
@@ -220,20 +231,43 @@ export type MediaShelf = {
  * 도는 동안 바뀌지 않는다고 본다). 정하다 실패하면(git 을 띄우지 못했다 등) 그 읽기는 던지고, 다음 읽기가 다시 정한다
  */
 export function openMediaShelf(o: { contentRoot: string; hubRoot: string }, ports: { readCheckout: ReadCheckout }): MediaShelf {
-	let settled: Promise<string[]> | null = null;
-	const homes = (): Promise<string[]> => {
-		settled ??= objectHomes(o, ports.readCheckout).catch((error: unknown) => {
-			settled = null;
-			throw error;
-		});
-		return settled;
+	/** 한 번 정한 값을 그대로 쓴다. 정하다 실패하면 다음에 다시 정한다 */
+	const once = <T>(find: () => Promise<T>): (() => Promise<T>) => {
+		let settled: Promise<T> | null = null;
+		return () => {
+			settled ??= find().catch((error: unknown) => {
+				settled = null;
+				throw error;
+			});
+			return settled;
+		};
 	};
+	const homes = once(() => objectHomes(o, ports.readCheckout));
+	const device = once(async () => {
+		const checkout = await ports.readCheckout(o.contentRoot);
+		return checkout && deviceMediaDir(checkout.commonDir);
+	});
 	const pixels = createPixelReader();
 	const verify = createHashReader();
 	/** 후보 파일은 매번 다시 찾고, 크기를 견준 뒤 필요할 때만 해독한다 */
 	const candidate = async (sha: string) => {
 		const found = await locate(await homes(), sha);
 		return found === null ? null : { ...found, pixels: () => pixels(found.file, found.type, sha) };
+	};
+	const hold: MediaShelf['hold'] = async (uses, derived = []) => {
+		try {
+			const home = await device();
+			if (home === null) return true;
+			const hashes = [
+				...uses.map(({ ref }) => ref.slice('media:'.length)),
+				...derived.flatMap(({ original, play, poster }) => [original, play, poster]).filter((sha) => sha !== null)
+			];
+			await holdMedia(home, hashes);
+			for (const sha of new Set(hashes)) if (await locate(await homes(), sha) === null) return false;
+		} catch (error) {
+			console.error('열린 문서의 매체를 표시하지 못했다', error);
+		}
+		return true;
 	};
 	return {
 		serve: async (sha, range) => serveMedia(await homes(), sha, range),
@@ -244,6 +278,14 @@ export function openMediaShelf(o: { contentRoot: string; hubRoot: string }, port
 			return found !== null && await verify(found.file, found.type, sha) === sha;
 		},
 		derived: (wanted) => derivedMedia(wanted, candidate),
+		hold,
+		openHeld: async (open) => {
+			const first = await open();
+			if (await hold(first.uses, first.derived)) return first;
+			const again = await open();
+			await hold(again.uses, again.derived);
+			return again;
+		},
 		selectForBake: (wanted) => selectForBake(wanted, candidate)
 	};
 }

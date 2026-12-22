@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto';
 import { execFile } from 'node:child_process';
-import { mkdir, mkdtemp, readdir, readFile, realpath, rename, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readdir, readFile, realpath, rm, writeFile } from 'node:fs/promises';
 import { dirname, join, relative, resolve } from 'node:path';
 import { stripVTControlCharacters } from 'node:util';
 import type { InlineConfig, Logger, Plugin, Rolldown } from 'vite';
@@ -17,6 +17,8 @@ import {
 	ThemeOutsideRoot,
 	type Rejection
 } from './build.model.ts';
+import { installGeneration } from './generation-files.server.ts';
+import { withGenerationJob } from './generation-use.server.ts';
 import { checkContentPackage, declaredPackages, ensureInstalled } from './content-package.server.ts';
 import {
 	ContentPackage,
@@ -144,11 +146,12 @@ async function prepare(
 	listScenes: ListScenes,
 	themeContract: ThemeContractJson | null,
 	log: BuildLog,
-	skipped: SkippedJson[]
+	skipped: SkippedJson[],
+	isolatedInstall: boolean
 ): Promise<Prepared | BuildRejected> {
 	const declared = await checkContentPackage(snapshot.content);
 	if (declared.length > 0) return new BuildRejected(declared);
-	const installed = await ensureInstalled(contentRoot, snapshot.content, log);
+	const installed = await ensureInstalled(contentRoot, snapshot.content, log, isolatedInstall);
 	if (installed !== null) return new BuildRejected([installed]);
 
 	const hubScenes = join(snapshot.hub, 'src', 'scenes');
@@ -222,7 +225,9 @@ async function prepare(
 
 const run = (command: string, args: string[]): Promise<string | null> =>
 	new Promise((resolve) => {
-		execFile(command, args, { encoding: 'utf8' }, (error, stdout) => resolve(error === null ? stdout : null));
+		// 내용 저장소의 Git 환경이 허브 판과 세대 id를 바꾸지 않게 한다.
+		const env = Object.fromEntries(Object.entries(process.env).filter(([key]) => !key.startsWith('GIT_')));
+		execFile(command, args, { encoding: 'utf8', env }, (error, stdout) => resolve(error === null ? stdout : null));
 	});
 
 /** 허브 체크아웃의 커밋. 허브 폴더가 제 git 체크아웃이 아니면 package.json 의 판이다. */
@@ -240,10 +245,13 @@ async function hubVersion(hubRoot: string): Promise<string> {
 }
 
 /** 감시 빌드와 굽기가 같은 사본에 같은 세대 id 를 매긴다. */
-async function snapshotId(prepared: Prepared) {
+export async function snapshotId(prepared: Pick<Prepared, 'hubRoot' | 'snapshot'>, bake: string) {
+	return generationId(`render-v5:${bake}:${await hubVersion(prepared.hubRoot)}`, prepared.snapshot.files);
+}
+
+async function buildIdentity(prepared: Prepared) {
 	const bake = await bakeCode(prepared.hubRoot);
-	const id = generationId(`render-v5:${bake}:${await hubVersion(prepared.hubRoot)}`, prepared.snapshot.files);
-	return { id, bake };
+	return { id: await snapshotId(prepared, bake), bake };
 }
 
 // ---------- Vite ----------
@@ -289,6 +297,7 @@ type ViteContext = {
  * root 는 플레이어 HTML 의 폴더이고, base './' 로 플레이어 HTML 과 CSS 가 세대 폴더 기준으로 자산을 찾는다.
  */
 async function viteConfig(ctx: ViteContext, rejected: Rejection[]): Promise<InlineConfig> {
+	await ctx.prepared.snapshot.materializeAssets();
 	const { svelte } = await import('@sveltejs/vite-plugin-svelte');
 	const { defaultClientConditions } = await import('vite');
 	const { hubRoot, scenes, roots } = ctx.prepared;
@@ -633,21 +642,26 @@ async function writeGeneration(
 
 		const dir = join(gens, id);
 		try {
-			await rename(tmp, dir);
+			await installGeneration(cacheDir, id, tmp);
 		} catch (error) {
+			// 파일 목록이나 뿌리 확인에 실패한 경우는 기존 캐시와의 경합이 아니다.
+			if (!(error instanceof Error && 'code' in error && (error.code === 'ENOTEMPTY' || error.code === 'EEXIST'))) throw error;
 			// 다른 빌드가 같은 세대를 먼저 만들었으면 그것을 쓴다
 			const existing = await readManifest(dir);
-			if (existing.state === 'ok') return built(id, dir, existing.manifest);
+			if (existing.state === 'ok') {
+				if (existing.manifest.id !== id) return unreadable(dir, '다른 세대의 목록이다');
+				return built(id, dir, existing.manifest);
+			}
 			// 읽기가 실패한 폴더는 멀쩡할 수 있다. 지우지 않고 이번 빌드를 거절한다
 			if (existing.state === 'unreadable') return unreadable(dir, existing.error);
 			// 목록이 없거나 꼴이 다른 세대 폴더(목록의 꼴이 다른 앞선 판이 만든 것, 쓰다 끊긴 것)는 내줄 수 없다. 새로 만든 것으로
 			// 바꾼다. 그 사이 다른 빌드가 먼저 바꿨으면 그것을 쓴다
 			await rm(dir, { recursive: true, force: true });
 			try {
-				await rename(tmp, dir);
+				await installGeneration(cacheDir, id, tmp);
 			} catch {
 				const raced = await readManifest(dir);
-				if (raced.state !== 'ok') throw error;
+				if (raced.state !== 'ok' || raced.manifest.id !== id) throw error;
 				return built(id, dir, raced.manifest);
 			}
 		}
@@ -715,7 +729,7 @@ async function withSources<T>(
 		);
 		if (snapshot instanceof BuildRejected) return { ok: false, errors: rejectionsJson(snapshot.rejections, paths) };
 		if (snapshot instanceof ThemeOutsideRoot) return { ok: false, errors: rejectionsJson([snapshot], paths) };
-		const prepared = await prepare(hubRoot, contentRoot, snapshot, listScenes, themeContract, log, skipped);
+		const prepared = await prepare(hubRoot, contentRoot, snapshot, listScenes, themeContract, log, skipped, req.isolatedInstall === true);
 		if (prepared instanceof BuildRejected) return { ok: false, errors: rejectionsJson(prepared.rejections, paths) };
 		return await run(prepared, paths);
 	} finally {
@@ -739,16 +753,18 @@ export async function buildGeneration(
 	const skipped: SkippedJson[] = [];
 	const reply = await withSources<BuildJson>(req, listScenes, themeContract, log, async (prepared, scope) => {
 		const themes = checkThemes(prepared.themes, prepared.snapshot, themeContract);
-		const { id, bake } = await snapshotId(prepared);
-		await afterHash?.();
-		const dir = join(generationsDir(req.cacheDir), id);
-		// 읽지 못한 폴더는 캐시로 쓰지 않고 빌드로 넘긴다. 빌드가 끝난 뒤 다시 읽어, 그때도 읽지 못하면 폴더를 둔 채 거절한다
-		const cached = await readManifest(dir);
-		if (cached.state === 'ok') return toBuildJson(built(id, dir, cached.manifest), scope, themes.themeErrors, prepared.snapshot.pins, themes.fontNoticeFolders);
-		const result = await writeGeneration(prepared, themes.passed, id, bake, req.cacheDir, log);
-		return result instanceof AsyncCss
-			? { ok: false, errors: rejectionsJson([result], scope) }
-			: toBuildJson(result, scope, themes.themeErrors, prepared.snapshot.pins, themes.fontNoticeFolders);
+		const { id, bake } = await buildIdentity(prepared);
+		return withGenerationJob<BuildJson>(req.cacheDir, async () => {
+			await afterHash?.();
+			const dir = join(generationsDir(req.cacheDir), id);
+			// 읽지 못한 폴더는 캐시로 쓰지 않고 빌드로 넘긴다. 빌드가 끝난 뒤 다시 읽어, 그때도 읽지 못하면 폴더를 둔 채 거절한다
+			const cached = await readManifest(dir);
+			if (cached.state === 'ok' && cached.manifest.id === id) return toBuildJson(built(id, dir, cached.manifest), scope, themes.themeErrors, prepared.snapshot.pins, themes.fontNoticeFolders);
+			const result = await writeGeneration(prepared, themes.passed, id, bake, req.cacheDir, log);
+			return result instanceof AsyncCss
+				? { ok: false, errors: rejectionsJson([result], scope) }
+				: toBuildJson(result, scope, themes.themeErrors, prepared.snapshot.pins, themes.fontNoticeFolders);
+		});
 	}, skipped);
 	return skipped.length ? { ...reply, skipped } : reply;
 }
@@ -774,7 +790,7 @@ export async function withBakeSources<T>(
 ): Promise<T | Extract<BuildJson, { ok: false }>> {
 	return withSources(req, listScenes, themeContract, stderrLog, async (prepared, scope) => {
 		const themes = checkThemes(prepared.themes, prepared.snapshot, themeContract);
-		const { id } = await snapshotId(prepared);
+		const { id } = await buildIdentity(prepared);
 		const dir = join(dirname(prepared.snapshot.hub), META_DIR);
 		const metas = await sceneMetas(prepared, req.cacheDir, stderrLog, dir);
 		if (metas instanceof BuildRejected) return { ok: false as const, errors: rejectionsJson(metas.rejections, scope) };

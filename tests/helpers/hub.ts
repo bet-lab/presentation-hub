@@ -54,6 +54,9 @@ export function hubEnv(o: Pick<HubOptions, 'content' | 'env'>, at: { port: numbe
 		HUB_CAPTURE_ENGINE: 'chromium',
 		// 빈 값이라 동시에 감시하는 작업 공간의 한도는 기본값이다
 		HUB_WATCH_LIMIT: '',
+		// 시험에서 직접 지정한 경우에만 동기화한다. 기기의 원격과 매체 폴더를 물려받지 않는다.
+		HUB_SYNC_REMOTE: '', HUB_MEDIA_STORE: '', HUB_SYNC_INTERVAL_MS: '', HUB_SYNC_QUIET_MS: '',
+		HUB_CLEANUP_INTERVAL_MS: '', HUB_TEST_CLEANUP_RETENTION_MS: '',
 		// 열린 SSE 연결이 있어도 1초 뒤에는 끝낸다
 		SHUTDOWN_TIMEOUT: '1',
 		...o.env

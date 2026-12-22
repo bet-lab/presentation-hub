@@ -10,20 +10,29 @@
 	import * as SidebarPart from '$hub-ui/ui/sidebar/index.ts';
 	import type { ShellThemeErrorJson } from './shell-generation.wire.ts';
 	import type { ShellWorkspaceJson } from './shell-workspace.wire.ts';
+	import SyncStatus from './SyncStatus.svelte';
 	import ThemeErrors from './ThemeErrors.svelte';
 	import WorkspaceMenu from './WorkspaceMenu.svelte';
 
 	let {
 		title,
 		workspace,
-		themeErrors
+		themeErrors,
+		reviewAction,
+		onreview,
+		onfallback
 	}: {
 		title: string;
 		/** 작업 공간 화면이면 그 작업 공간, 라이브 화면이면 null 이다 */
 		workspace: ShellWorkspaceJson | null;
 		/** 지금 세대를 만들 때 테마 정적 검사에 걸린 것 */
 		themeErrors: readonly ShellThemeErrorJson[];
+		reviewAction: string | null;
+		onreview: () => void;
+		onfallback: () => void;
 	} = $props();
+
+	let syncVisible = $state(false);
 
 	const sidebar = SidebarPart.useSidebar();
 	const shown = $derived(sidebar.isMobile ? sidebar.openMobile : sidebar.open);
@@ -43,6 +52,9 @@
 	</Button>
 	<Separator orientation="vertical" class="my-auto h-4 self-auto!" />
 	<h1 class="min-w-0 truncate pl-1 text-base font-semibold" {title}>{title}</h1>
-	<WorkspaceMenu {workspace} />
+	{#if workspace === null}
+		<SyncStatus bind:visible={syncVisible} {reviewAction} {onreview} {onfallback} />
+	{/if}
+	<WorkspaceMenu {workspace} alignEnd={!syncVisible || workspace !== null} />
 	<ThemeErrors errors={themeErrors} />
 </header>

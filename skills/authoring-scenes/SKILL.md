@@ -7,6 +7,16 @@ description: Use when building, migrating or debugging Presentation Hub scenes o
 
 Work in the content checkout. A scene declares its inputs and draws one presentation frame from the values the stage supplies. A theme supplies values shared across scenes. Use the deck authoring skill for segment order, stops and presentation exports.
 
+## Choose a checkout
+
+Leave live `main` untouched. On the hub device, run `hub try <name>` and edit files in the folder it returns. The hub manages links, staging, commits and branch changes. It saves after five seconds of inactivity by default. Use `hub save` before reading the last saved scene declarations and theme status with `hub scenes` and `hub themes`. Check `hub status` for unsaved changes, build errors and conflicts.
+
+- Import originals with `hub media add cover.png`. The import also saves pending edits. Put the returned `media:<sha256>` in the appropriate prop. To continue on another device, run `hub share` here, then `hub sync` and `hub shared` there. Confirm the name and commit before opening the experiment there with `hub try <name>`.
+- Run `hub check` and `hub shot forum 0` for a deck named `forum`. Each saves first. Compare both commit IDs and inspect the PNG. Run `hub land` to validate the merge with live. Existing presentation windows keep their original version.
+- For conflicts, follow “Resolve conflicts” in `presentation-hub-landing-content`. Previews may show the previous deck or return 503 until you finish. For removal, stop editing and review the pending paths and unlanded commits with `hub drop <name> --preview`. Deleting a shared branch needs separate confirmation. Use `hub restore` to list local archives. Follow “Archive and restore an experiment” in the same skill.
+
+In a worktree you manage yourself, use `./.hub/media-add <file>...` and `./.hub/check` at the root after linking it with `pnpm content:link <content>` from the hub. Commit your intended changes yourself. Only committed changes reach live.
+
 ## Pick a starting point
 
 - **Set up a checkout, declare fields or change prop versions.** Read [Setup and scene declarations](references/declarations.md) for the exact TypeScript configuration, dependencies, imports, variants and migrations.
@@ -31,4 +41,4 @@ Work in the content checkout. A scene declares its inputs and draws one presenta
 
 ## Verify the result
 
-Run `./.hub/check` at the content root. Confirm a zero exit and review the build, render, media and type results. Verify the scene was actually rendered. Inspect the default-theme preview at `/scenes/` or `/w/<worktree>/scenes`. Open a deck using the intended theme to check the real props, both canvas layouts, navigation, backward seeks and any media. For distribution, check the baked file too. Report errors, skipped checks and anything you could not inspect.
+Run `hub check` in a managed experiment or `./.hub/check` at the root of a manually linked worktree. Confirm a zero exit and review the build, render, media and type results. Verify the scene was actually rendered. Inspect the default-theme preview at `/scenes/` or `/w/<worktree>/scenes`. Open a deck using the intended theme to check the real props, both canvas layouts, navigation, backward seeks and any media. For distribution, check the baked file too. Report errors, skipped checks and anything you could not inspect.

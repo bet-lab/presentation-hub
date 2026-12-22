@@ -33,6 +33,8 @@ export const DEFAULT_WATCH_MODE: WatchMode = process.platform === 'darwin' || pr
 const POLL_MS = 250;
 
 export type TreeWatch = { close(): void; scan?(): void };
+/** 검증한 세대를 채택할 때 그 직후의 파일을 다음 대조의 기준으로 삼는다. */
+type GenerationTree = TreeWatch & { checkpoint(): void };
 
 const isSkippedDir = (name: string): boolean => name.startsWith('.') || name === 'node_modules';
 
@@ -207,7 +209,7 @@ export function watchTree(
 	fail: (error: unknown) => void,
 	scanned: () => void = () => {},
 	pinned?: () => ReadonlyMap<string, string> | undefined
-): TreeWatch {
+): GenerationTree {
 	let closed = false;
 	const report = (paths: readonly (string | null)[]) => {
 		// 한 번의 훑기나 한 알림 안에서만 합친다. 바로 다음 저장은 같은 이름이어도 새 알림이다.
@@ -217,7 +219,7 @@ export function watchTree(
 		for (const name of names) if (!closed) notify(name);
 	};
 	const tree = mode === 'native' ? nativeTree(root, base, report, fail, scanned) : pollTree(root, base, report, fail, scanned);
-	return { close() { closed = true; tree.close(); }, scan: () => tree.scan?.() };
+	return { checkpoint: tree.checkpoint, close() { closed = true; tree.close(); }, scan: () => tree.scan?.() };
 }
 
 /** 각 주기의 차이를 한 묶음으로 알리고, 변경 여부와 관계없이 훑기가 끝났음을 알린다. */
@@ -227,7 +229,7 @@ function pollTree(
 	report: (paths: readonly (string | null)[]) => void,
 	fail: (error: unknown) => void,
 	scanned: () => void
-): TreeWatch {
+): GenerationTree {
 	let closed = false;
 	// 알린 문제. 같은 문제는 풀릴 때까지 다시 알리지 않는다
 	let reported = new Set<string>();
@@ -258,6 +260,11 @@ function pollTree(
 	// 감시가 프로세스를 붙들지 않는다(서버는 듣는 소켓이 붙든다)
 	timer.unref();
 	return {
+		checkpoint() {
+			const next = snapshotOf(root, base, previous);
+			previous = next.entries;
+			notify(next.problems);
+		},
 		scan,
 		close: () => {
 			closed = true;
@@ -273,24 +280,41 @@ function nativeTree(
 	send: (paths: readonly (string | null)[]) => void,
 	fail: (error: unknown) => void,
 	scanned: () => void
-): TreeWatch {
+): GenerationTree {
 	let closed = false;
 	let primary: FSWatcher | undefined;
 	let scenes: FSWatcher | undefined;
 	let timer: ReturnType<typeof setInterval> | undefined;
-	let fallback: TreeWatch | undefined;
+	let fallback: GenerationTree | undefined;
 	let identity: string | undefined;
 	let firstScenes: Map<string, string> | undefined;
 	let firstThemes: Map<string, string> | undefined;
 	const pending = new Set<string | null>();
-	const report = (path: string | null) => pending.add(path);
 	const targets = {
 		scenes: new Map<string, string | null>(),
 		themes: new Map<string, string | null>()
 	};
 	const files = base === 'content' ? ContentPackageFile.WATCHED : [];
 	const stamps = new Map<string, string>();
+	// 반영한 파일의 알림은 뿌리와 링크 대상에서 뒤늦게 함께 올 수 있다. 묶음마다 한 번만 훑고
+	// 실제 입력이 달라졌을 때 그 경로를 테마 별칭까지 전달한다.
+	let baseline: Map<string, string> | undefined;
+	let recheck: ReturnType<typeof setImmediate> | undefined;
+	const report = (path: string | null) => {
+		if (!baseline || (path && !TrackedPath.parse(base, path))) return pending.add(path);
+		recheck ??= setImmediate(() => {
+			recheck = undefined;
+			if (!baseline) return;
+			const next = snapshotOf(root, base, baseline);
+			const changed = changedPaths(baseline, next.entries).filter((name) => !name || TrackedPath.parse(base, name));
+			if (!changed.length && !next.problems.length) return;
+			baseline = undefined;
+			send(next.problems.length ? [null] : changed.map((name) => name || null));
+		});
+	};
 	const stop = () => {
+		clearImmediate(recheck);
+		baseline = undefined;
 		clearInterval(timer);
 		primary?.close();
 		scenes?.close();
@@ -437,9 +461,19 @@ function nativeTree(
 	} catch (error) {
 		recover(error);
 	}
-	return { scan: () => fallback?.scan?.(), close() {
-		closed = true;
-		stop();
-		fallback?.close();
-	} };
+	return {
+		scan: () => fallback?.scan?.(),
+		checkpoint() {
+			if (closed) return;
+			// 반영 중 장면 뿌리의 링크가 바뀌어도 새 대상에 감시를 건 뒤 기준을 잡는다.
+			check(true);
+			if (fallback) fallback.checkpoint();
+			else baseline = snapshotOf(root, base, new Map()).entries;
+		},
+		close() {
+			closed = true;
+			stop();
+			fallback?.close();
+		}
+	};
 }

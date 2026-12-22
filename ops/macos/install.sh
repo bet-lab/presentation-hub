@@ -6,9 +6,15 @@
 # 하는 일: 체크아웃의 Node 판 확인 → Serve 의 HTTPS 포트가 비었는지 확인 → pnpm install·build → plist 를 쓰고
 # launchctl bootstrap → 그 HTTPS 포트 하나만 Serve 에 더함 → 프로세스와 HTTPS 응답을 확인하고 주소를 낸다.
 # 같은 이름으로 다시 돌리면 서비스를 새 빌드로 다시 띄운다. 기존 Serve 설정은 지우거나 초기화하지 않는다.
-# --dry-run 은 확인만 하고, 바꿀 일을 'would:' 줄로, 쓸 plist 를 그 뒤에 낸다. 아무것도 바꾸지 않는다.
+# --dry-run 은 확인만 하고, 바꿀 일을 'would:' 줄로, 훅 진단값을 뺀 plist 를 그 뒤에 낸다. 아무것도 바꾸지 않는다.
 # 바꿔 끼우기(시험): HUB_NODE(서비스가 실행할 node), HUB_PNPM, HUB_TAILSCALE. pnpm 이 스크립트를 돌릴 때 NODE 에 자기 실행 파일을 넣으므로 이름에 HUB_ 를 붙인다.
+set +ax
 set -eu
+
+# 관리자가 별도로 확인한 값이다. 빌드, 시스템 명령, 셸 추적에는 넘기지 않는다.
+unset writer_hook_proof
+writer_hook_proof=${HUB_WRITER_HOOK_PROOF-}
+unset HUB_WRITER_HOOK_PROOF
 
 here=$(cd "$(dirname "$0")" && pwd -P)
 # shellcheck source-path=SCRIPTDIR source=common.sh
@@ -59,6 +65,9 @@ checkout_arg=$checkout
 content_arg=$content
 checkout=$(physical_dir "$checkout_arg")
 content=$(physical_dir "$content_arg")
+if [ "$dry_run" = 1 ] || [ "$content" -ef "$checkout/examples/content" ] || [ "$content" -ef "$checkout" ]; then
+	writer_hook_proof=''
+fi
 
 pnpm_cmd=${HUB_PNPM:-$(command -v pnpm || true)}
 [ -n "$pnpm_cmd" ] || fail 'pnpm 을 찾지 못했다. HUB_PNPM 에 그 경로를 준다'
@@ -127,12 +136,17 @@ done
 
 # 틀의 @@이름@@ 자리를 XML 로 옮긴 값으로 채운다. 채우지 못한 자리가 남으면 멈춘다
 render_plist() {
+	printf '%s' "$writer_hook_proof" |
 	LABEL="$label" NODE_BIN="$node_real" CHECKOUT="$checkout" PORT="$port" CONTENT="$content" CACHE="$cache" DATA="$data" \
 		SERVICE_PATH="$service_path" LOG="$log" "$node_real" -e '
 		const { readFileSync } = require("node:fs");
+		const proof = readFileSync(0, "utf8");
 		const xml = (s) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
 		const values = { LABEL: "LABEL", NODE: "NODE_BIN", CHECKOUT: "CHECKOUT", PORT: "PORT", CONTENT: "CONTENT", CACHE: "CACHE", DATA: "DATA", PATH: "SERVICE_PATH", LOG: "LOG" };
 		const out = readFileSync(process.argv[1], "utf8").replace(/@@([A-Z]+)@@/g, (whole, key) => {
+			if (key === "HOOKPROOF") return proof
+				? "\n\t\t<key>HUB_WRITER_HOOK_PROOF</key>\n\t\t<string>" + xml(proof) + "</string>"
+				: "";
 			if (!(key in values)) throw new Error("틀에 모르는 자리가 있다: " + whole);
 			return xml(process.env[values[key]] ?? "");
 		});
@@ -178,10 +192,16 @@ after=$(source_identity) || fail '빌드 중 허브나 내용 폴더가 바뀌�
 [ "$before" = "$after" ] || fail '빌드 중 허브나 내용 폴더가 바뀌었다'
 storage_root "$root"
 mkdir -p "$(dirname "$plist")" "$(dirname "$log")" "$cache" "$data"
-rendered=$(render_plist)
-printf '%s\n' "$rendered" > "$plist.tmp"
-plutil -lint "$plist.tmp" >/dev/null || fail "plist 가 올바르지 않다: $plist.tmp"
-mv "$plist.tmp" "$plist"
+# 같은 폴더의 새 0600 파일에만 쓰고 검사에 실패해도 내용은 표시하지 않는다.
+(
+	umask 077
+	tmp=$(mktemp "$plist.XXXXXXXX")
+	trap 'unlink "$tmp" 2>/dev/null || true' EXIT
+	render_plist > "$tmp"
+	plutil -lint "$tmp" >/dev/null 2>&1 || fail 'plist 가 올바르지 않다'
+	mv "$tmp" "$plist"
+	trap - EXIT
+)
 
 # 다시 설치할 때 이미 올라간 서비스를 내리고 올린다
 domain="gui/$(id -u)"

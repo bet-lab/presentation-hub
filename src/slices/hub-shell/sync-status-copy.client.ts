@@ -1,0 +1,38 @@
+import type { SyncReport } from './sync-status.wire.ts';
+
+/** Describe each stage with local copy so the UI never relays text from Git or the media store. */
+export function syncExplanation(report: SyncReport | null | undefined): string {
+	if (!report) return '아직 확인한 동기화 결과가 없습니다.';
+	if (report.state === 'synced') return '마지막 동기화에서 원격과 이 기기의 라이브가 같은 커밋을 가리켰습니다.';
+	if (report.retry === 'recover') return '라이브 작업 트리를 맞추는 중 멈췄습니다. 복구를 마친 뒤 다시 시도할 수 있습니다.';
+	switch (report.stage) {
+		case 'fetch':
+			return 'Git 원격에서 변경을 가져오지 못했습니다.';
+		case 'download':
+			if (report.problem === 'offline') return '매체 저장소에 연결할 수 없어 원격 변경에 필요한 파일을 가져오지 못했습니다.';
+			if (report.problem === 'metadata') return '원격 변경의 매체 정보가 올바르지 않습니다.';
+			return '원격 변경에 필요한 매체를 받거나 무결성을 확인하지 못했습니다.';
+		case 'conflict':
+			return report.experiment ? '원격 변경을 라이브와 합치는 중 충돌했습니다.' : '원격 변경이 라이브와 충돌했고, 충돌을 풀 실험을 만들지 못했습니다.';
+		case 'land':
+			if (report.problem === 'validation' || report.problem === 'prepare') return '원격 변경이 덱 검사 또는 빌드를 통과하지 못했습니다.';
+			return '원격 변경을 라이브에 반영하지 못했습니다.';
+		case 'upload':
+			if (report.problem === 'offline') return '이 기기의 커밋을 저장했습니다. 매체 저장소에 연결할 수 없어 원격에 올리지 못했습니다.';
+			return '이 기기의 커밋을 저장했습니다. 필요한 매체를 원격에 올리지 못했습니다.';
+		case 'push':
+			if (report.problem === 'unknown') return '올리기 결과를 확인하지 못했습니다. 다시 동기화하면 원격부터 확인합니다.';
+			if (report.problem === 'ahead' || report.problem === 'changed') return '동기화 중 원격에 새 변경이 생겼습니다. 다음 시도에서 다시 가져옵니다.';
+			return '이 기기의 커밋을 저장했습니다. Git 원격에 올리지 못했습니다.';
+		default:
+			return '동기화를 마치지 못했습니다.';
+	}
+}
+
+export const syncNextStep = {
+	none: '',
+	next: '다음 자동 동기화에서 다시 시도합니다.',
+	manual: '문제를 해결한 뒤 동기화를 다시 시도하세요.',
+	land: '원격 변경을 담은 실험에서 라이브를 따라잡아 충돌을 푼 뒤 그 실험을 반영하세요.',
+	recover: ''
+};

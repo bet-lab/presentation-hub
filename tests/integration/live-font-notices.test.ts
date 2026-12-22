@@ -6,7 +6,7 @@ import { unzipSync } from 'fflate';
 import { expect, it, vi, type TestContext } from 'vitest';
 import { bakePorts } from '../../src/apps/cli/bake-ports.ts';
 import { listDecks } from '../../src/slices/deck-catalog/index.server.ts';
-import { createLiveBakes, type LiveVerifier } from '../../src/slices/stage-build/index.server.ts';
+import { createLiveBakes, runBuilderProcess, type LiveVerifier } from '../../src/slices/stage-build/index.server.ts';
 import * as tree from '../../src/slices/stage-build/tree-watch.server.ts';
 import { BUILDER, HUB, copyExampleContent, tempDir } from '../helpers/build.ts';
 import { deckJson, putDeck } from '../helpers/decks.ts';
@@ -16,7 +16,7 @@ const version = { engine: 'chromium', browser: '123', comparator: '1' } as const
 const wait = { timeout: 30_000 };
 
 /** 실제 빌더와 게시 경로를 쓰고 화면 대조가 끝나는 순간만 제어한다. */
-async function start({ onTestFinished }: TestContext, { initial, sibling }: { initial?: string; sibling: boolean }) {
+async function start({ onTestFinished }: TestContext, { initial, sibling, recover }: { initial?: string; sibling: boolean; recover?: boolean }) {
 	const content = await copyExampleContent();
 	onTestFinished(content.cleanup);
 	const tmp = await tempDir('ph-notices-');
@@ -53,13 +53,22 @@ async function start({ onTestFinished }: TestContext, { initial, sibling }: { in
 	const compare = vi.fn(passed);
 	const live = createLiveBakes({
 		...bakePorts, hubRoot: HUB, contentRoot, builderJs: BUILDER, cacheDir, cachePath: cacheDir, dataDir,
-		origin: 'http://localhost', skipBake: false, watchMode: 'poll', publish() {},
+		origin: 'http://localhost', skipBake: false, watchMode: 'poll', startBlocked: recover, publish() {},
 		objectHomes: async () => [], candidates: async () => [], derived: async () => [],
 		select: async () => ({ media: [], aliases: {} }), verified: async () => true,
 		verifier: { version: async () => version, compare, close: async () => {} },
 		list: (scenes) => listDecks({ contentRoot, scenes })
 	});
 	onTestFinished(live.close);
+	if (recover) {
+		await expect(live.decks()).rejects.toMatchObject({ status: 503 });
+		const built = await runBuilderProcess({ hubRoot: HUB, contentRoot, cacheDir: join(tmp.dir, 'candidate') }, {
+			builderJs: BUILDER, timeoutMs: 25_000
+		});
+		if (!built.ok) throw new Error(JSON.stringify(built.errors));
+		expect(built.fontNoticeFolders).toContainEqual(['content', 'themes/_fonts', 'ink']);
+		expect(await live.publishValidated(built, async () => true)).toBe(true);
+	}
 	const ready = async () => (await live.decks()).decks.map((deck) => deck.bake.state);
 	await expect.poll(ready, wait).toEqual(sibling ? ['ready', 'ready'] : ['ready']);
 	const next = async (change: () => Promise<unknown>) => {
@@ -92,8 +101,15 @@ it('실제 글꼴 옆 고지의 변경·추가·삭제를 두 형식에 반영�
 	expect(compare).toHaveBeenCalledTimes(5);
 });
 
+it('시작 복구로 인수한 세대도 글꼴 링크의 실제 폴더에 생긴 첫 고지를 두 형식에 싣는다', async (ctx) => {
+	const { notice, next, notices } = await start(ctx, { sibling: false, recover: true });
+	expect(await notices()).toEqual([[], []]);
+	await next(() => writeFile(notice, 'E'));
+	expect(await notices()).toEqual([['E'], ['E']]);
+});
+
 it('감시 알림이 오기 전 대조 끝에 첫 고지가 생기면 중간 판을 게시하지 않는다', async (ctx) => {
-	const watch = vi.spyOn(tree, 'watchTree').mockReturnValue({ close() {} });
+	const watch = vi.spyOn(tree, 'watchTree').mockReturnValue({ checkpoint() {}, close() {} });
 	ctx.onTestFinished(() => watch.mockRestore());
 	const { notice, compare, passed, pointer, save, next, notices } = await start(ctx, { sibling: false });
 	const before = await readlink(pointer);

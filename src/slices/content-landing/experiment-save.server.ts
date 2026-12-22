@@ -1,0 +1,231 @@
+/** 편집자가 쓰는 작업 사본은 읽기만 한다. 서버는 실험의 Git 객체·브랜치와 인덱스만 갱신한다. */
+import { lstatSync, unlinkSync } from 'node:fs';
+import { join } from 'node:path';
+import { gitText, moveBranch } from '../../platform/git.server.ts';
+import { writeInTurn } from '../../platform/write-queue.server.ts';
+import { catchupActive } from './catchup-state.server.ts';
+import { readHead, type Checkout } from './checkout.server.ts';
+import { bindExperiment, confirmExperiment } from './experiment-owner.server.ts';
+import { rebuildIndex, reclaimIndexLock, stagedNotice } from './index-lock.server.ts';
+import { blobName, candidate, difference, readIndex, treeOf, visibleFiles, type Tree } from './objects.server.ts';
+import { report, stillCurrent, type WriteProgress } from './recovery.server.ts';
+import { compareDisk, publishFile, regularFile } from './worktree.server.ts';
+import { NoRecord } from './write.model.ts';
+import { ObjectName, WritePath } from './write.values.ts';
+import type { FileChange, WriteReport } from './write.wire.ts';
+import { recheckWriter, type WriterCheckout } from './writer-guard.server.ts';
+
+/** 명령의 거절과 상태 조회, 자동 저장의 로그가 함께 쓴다. */
+export type SaveBlock = { message: string; paths: string[] };
+
+/** 까닭을 더 좁히지 못했을 때의 안내다. */
+export const saveFailed = '작업 사본을 저장하지 못했습니다. 디스크 공간과 폴더 권한을 확인하고 hub save를 다시 실행하세요.';
+
+/** 소유 기록과 허가를 마지막으로 확인한다. 관리 표시가 없는 일반 Git은 저장할 수 없다. */
+function confirmSaver(site: Checkout) {
+	confirmExperiment(site);
+	if (!lstatSync(join(site.gitDir, 'presentation-hub-writer'), { throwIfNoEntry: false })) {
+		throw new Error('실험 쓰기 표시가 없습니다.');
+	}
+}
+
+export const indexLocked = ({ gitDir }: Pick<WriterCheckout, 'gitDir'>) =>
+	!!lstatSync(join(gitDir, 'index.lock'), { throwIfNoEntry: false });
+
+/** 다른 Git이 인덱스를 쓰는 동안에는 저장을 시작하지 않는다. */
+function checkWriter(site: Checkout) {
+	confirmSaver(site);
+	if (indexLocked(site)) {
+		throw new Error('실험의 Git 인덱스가 잠겨 있습니다.');
+	}
+}
+
+/** 작업 트리를 맞추던 기록은 이 경로에서 처리하지 않는다. 파일 편집과 무관한 HEAD 변경도 거절한다. */
+const undisturbed = async (site: Checkout, expected: ObjectName) =>
+	await stillCurrent(site, expected, new NoRecord()) && !catchupActive(site);
+
+async function blocked(site: Checkout, expected: ObjectName): Promise<WriteReport | null> {
+	if (!await undisturbed(site, expected)) {
+		const current = await readHead(site);
+		return report(current, current.text === expected.text ? 'journal' : 'conflict');
+	}
+	checkWriter(site);
+	return null;
+}
+
+/** 브랜치를 옮기기 직전에 앞뒤 커밋을 적고 인덱스를 맞추면 지운다. */
+const recordOf = (site: Pick<WriterCheckout, 'gitDir'>) => join(site.gitDir, 'hub-save.json');
+const recordText = (from: string, to: string) => JSON.stringify({ from, to });
+
+/**
+ * 끊긴 저장이 인덱스에 남긴 앞 커밋의 트리다. 앞 커밋과 같은 인덱스라도 저장 기록이 없으면 사용자가 그렇게 스테이징한 것이므로
+ * 자동 복구로 지우지 않는다.
+ */
+async function interruptedTree(site: Checkout, head: ObjectName): Promise<Tree | null> {
+	const file = regularFile(recordOf(site));
+	if (!file) return null;
+	const [id, parent, extra] = (await gitText(site.root, ['rev-list', '--parents', '-n', '1', head.text])).split(' ');
+	const from = ObjectName.parse(parent, site.format);
+	return from && !extra && Buffer.from(file.bytes).toString('utf8') === recordText(from.text, id) ? treeOf(site, from) : null;
+}
+
+/** 인덱스가 HEAD와 같아졌으면 끊긴 저장도 끝난 것이다. 기록이 남으면 그 뒤의 스테이징을 끊긴 저장으로 잘못 읽는다. */
+function clearRecord(site: Checkout) {
+	if (regularFile(recordOf(site))) unlinkSync(recordOf(site));
+}
+
+/**
+ * CAS 뒤 종료되면 인덱스는 없거나 앞 커밋일 수 있다. read-tree에 -u를 주지 않아 편집자가 다시 고친 파일과
+ * 시작 커밋으로 되돌린 파일도 보존한다. 저장이 다시 시작하면 그 차이는 새 변경으로 읽힌다.
+ */
+async function alignIndex(
+	site: Checkout, head: ObjectName, tree: Tree, before?: Tree, progress?: WriteProgress
+): Promise<WriteReport | null> {
+	await recheckWriter(site);
+	checkWriter(site);
+	const index = await readIndex(site);
+	if (index && !difference(index, tree).length) {
+		const stop = await blocked(site, head);
+		if (!stop) clearRecord(site);
+		return stop;
+	}
+	const previous = before ?? await interruptedTree(site, head);
+	const known = async () => {
+		if (!lstatSync(join(site.gitDir, 'index'), { throwIfNoEntry: false })) return true;
+		const now = await readIndex(site);
+		return !!now && (!difference(now, tree).length || (!!previous && !difference(now, previous).length));
+	};
+	if (!await known()) return report(head, 'external');
+	const stop = await blocked(site, head);
+	if (stop) return stop;
+	const rebuilt = await rebuildIndex(site, head, async () => {
+		if (!await known() || !await undisturbed(site, head)) return false;
+		confirmSaver(site);
+		return true;
+	}, async () => {
+		// 잠금을 풀 때 기록이 남아 있으면, 그 사이에 끊긴 뒤의 정상 스테이징을 끊긴 저장으로 잘못 읽는다.
+		await progress?.('index');
+		const restored = await readIndex(site);
+		if (!restored || difference(restored, tree).length || !await undisturbed(site, head)) return false;
+		confirmSaver(site);
+		clearRecord(site);
+		return true;
+	});
+	return rebuilt ? null : await blocked(site, head) ?? report(head, 'external');
+}
+
+/**
+ * 끊긴 저장의 잠금과 인덱스만 마무리하고 새 커밋은 만들지 않는다. 그 뒤의 편집은 다음 저장의 몫이다.
+ * 사용자가 스테이징한 변경이나 다른 Git의 잠금은 그대로 두며, 그 까닭은 saveBlock이 알린다.
+ */
+export async function recoverSave(target: WriterCheckout): Promise<void> {
+	if (!indexLocked(target) && !regularFile(recordOf(target))) return;
+	await writeInTurn(async () => {
+		const site = await bindExperiment(target);
+		reclaimIndexLock(site);
+		if (indexLocked(site) || !regularFile(recordOf(site))) return;
+		const head = await readHead(site);
+		await alignIndex(site, head, await treeOf(site, head));
+	});
+}
+
+const named = (paths: string[]) => paths.slice(0, 5).join(', ') + (paths.length > 5 ? ' 외 ' + (paths.length - 5) + '개' : '');
+
+/** 저장이 멈출 까닭을 읽기만 해서 찾는다. 저장과 같은 순서로 보며 인덱스와 파일을 바꾸지 않는다. */
+export async function saveBlock(target: WriterCheckout): Promise<SaveBlock | null> {
+	const site = await bindExperiment(target);
+	if (indexLocked(site)) {
+		return { message: '다른 Git 작업이 인덱스를 잠그고 있어 멈췄습니다. 그 작업을 마친 뒤 hub save를 실행하세요. ' +
+			'실행 중인 Git이 없으면 git rev-parse --git-path index.lock이 알려 주는 파일을 치우세요.', paths: [] };
+	}
+	const head = await readHead(site);
+	const tree = await treeOf(site, head);
+	if (lstatSync(join(site.gitDir, 'index'), { throwIfNoEntry: false })) {
+		const index = await readIndex(site);
+		const staged = index ? difference(index, tree) : [];
+		const previous = staged.length ? await interruptedTree(site, head) : null;
+		if (!index || (staged.length && !(previous && !difference(index, previous).length))) {
+			return { message: stagedNotice, paths: staged };
+		}
+	}
+	const disk = await compareDisk(site, tree);
+	if (!disk) {
+		const added = (await visibleFiles(site)).filter((path) => !tree.has(path));
+		const refused = added.filter((path) => !WritePath.parse(path));
+		const paths = refused.length ? refused : added;
+		return { message: '저장할 수 없는 이름이 있어 멈췄습니다. 다른 Git 저장소가 든 폴더는 작업 사본 밖으로 옮기고, ' +
+			'대소문자만 다른 이름은 바꾼 뒤 hub save를 실행하세요: ' + named(paths), paths };
+	}
+	const paths = disk.unsafe.map((path) => path.text);
+	return paths.length ? { message: '일반 파일로 읽을 수 없는 경로가 있어 저장하지 못했습니다. 링크와 너무 큰 파일은 ' +
+		'작업 사본 밖으로 옮기거나 일반 파일로 바꾼 뒤 hub save를 실행하세요: ' + named(paths), paths } : null;
+}
+
+/** 임시 인덱스가 읽어 둔 변경 이외의 경로나 바이트를 커밋에 넣지 않았는지 대조한다. */
+function matches(site: Checkout, before: Tree, after: Tree, changes: FileChange[]): boolean {
+	const expected = new Map(before);
+	for (const { path, bytes, mode } of changes) {
+		if (bytes === null) expected.delete(path);
+		else if (mode) expected.set(path, { mode, oid: blobName(site, bytes) });
+		else return false;
+	}
+	return difference(expected, after).length === 0;
+}
+
+/**
+ * 쓰기 큐 안에서 관리·파일 편집권·충돌 부재를 확인한 뒤 호출한다. 변경이 없으면 현재 커밋을 돌려준다.
+ * 실패 뒤에는 HEAD를 다시 읽어서 호출한다. 이전 작업의 기록을 지우거나 실험 파일을 교체하지 않는다.
+ */
+export function saveExperiment(
+	target: WriterCheckout, expected: string, progress?: WriteProgress,
+	message?: (before: Tree, changes: readonly FileChange[]) => string
+): Promise<WriteReport> {
+	return writeInTurn(async () => {
+		if (target.branch === 'main' || target.gitDir === target.commonDir || ('owner' in target && target.owner !== 'files')) {
+			throw new Error('파일 편집용 실험만 저장할 수 있습니다.');
+		}
+		const site = await bindExperiment(target);
+		reclaimIndexLock(site);
+		const head = await readHead(site);
+		if (head.text !== expected) return report(head, 'conflict');
+		const denied = await blocked(site, head);
+		if (denied) return denied;
+		const before = await treeOf(site, head);
+		const pending = await alignIndex(site, head, before);
+		if (pending) return pending;
+		const disk = await compareDisk(site, before);
+		if (!disk || disk.changes.length !== disk.different.length) return report(head, 'invalid');
+		const stop = await blocked(site, head);
+		if (stop) return stop;
+		// 매체를 더한 저장은 실제 담을 파일과 원문을 대조한 뒤에만 원래 이름을 메시지에 넣는다.
+		const subject = message?.(before, disk.changes) ?? '실험 작업 사본 저장';
+		if (!disk.changes.length) return report(head, null);
+
+		const next = await candidate(site, head, before, disk.changes, subject);
+		const after = await treeOf(site, next);
+		if (!matches(site, before, after, disk.changes)) return report(head, 'invalid');
+		if (message) await progress?.('candidate', next.text);
+		else await progress?.('candidate');
+		// 파일은 여기서 다시 읽지 않는다. 그동안의 편집은 다음 저장의 몫이다.
+		await recheckWriter(site);
+		checkWriter(site);
+		const index = await readIndex(site);
+		if (!index || difference(index, before).length) return report(head, 'external');
+		const changed = await blocked(site, head);
+		if (changed) return changed;
+		publishFile(site, recordOf(site), Buffer.from(recordText(head.text, next.text)), 0o600, () => {
+			confirmSaver(site);
+			return true;
+		});
+		try {
+			await moveBranch(site.root, site.ref, head.text, next.text);
+		} catch (error) {
+			const current = await readHead(site);
+			if (current.text === head.text) throw error;
+			if (current.text !== next.text) return report(current, 'conflict');
+		}
+		await progress?.('moved');
+		return await alignIndex(site, next, after, before, progress) ??
+			report(next, null, disk.different.map((path) => path.text));
+	});
+}

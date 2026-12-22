@@ -1,0 +1,38 @@
+/** 서버가 맡은 저장·반영·동기화 요청을 들어온 순서로 하나씩 실행한다. */
+import { AsyncLocalStorage } from 'node:async_hooks';
+
+/** 요청을 거절한 뒤에도 그 요청에서 시작한 쓰기가 끝나야 다음 요청을 받을 수 있다. */
+type Turn = { active: boolean; pending?: Promise<void> };
+
+const running = new AsyncLocalStorage<Turn>();
+let tail = Promise.resolve();
+
+/** 한 요청에서 필요한 작업은 job 안에서 순서대로 기다린다. 자신을 뒤에 줄 세워 기다리면 끝나지 않는다. */
+export async function inWriteQueue<T>(job: () => Promise<T>): Promise<T> {
+	const current = running.getStore();
+	if (current?.active || current?.pending) throw new Error('쓰기 큐에 다시 들어갈 수 없습니다.');
+	const entry: Turn = { active: true };
+	const result = tail.then(() => running.run(entry, job));
+	tail = result.then(finish, finish);
+	return result;
+
+	/** 요청에서 시작한 타이머가 끝난 요청의 권한을 물려받지 않게 한다. */
+	async function finish(): Promise<void> {
+		entry.active = false;
+		await entry.pending;
+	}
+}
+
+/** 큐 안에서만 부르는 한 작업이다. 같은 요청 안에서도 두 작업을 겹쳐 실행할 수 없다. */
+export async function writeInTurn<T>(work: () => Promise<T>): Promise<T> {
+	const entry = running.getStore();
+	if (!entry?.active || entry.pending) throw new Error('쓰기 큐 안에서 한 작업씩 실행해야 합니다.');
+	const done = Promise.withResolvers<void>();
+	entry.pending = done.promise;
+	try {
+		return await work();
+	} finally {
+		entry.pending = undefined;
+		done.resolve();
+	}
+}

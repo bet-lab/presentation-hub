@@ -51,8 +51,10 @@ export async function checkContentPackage(contentRoot: string): Promise<(Content
 // pnpm 의 전역 가상 저장소나 node_modules 밖의 가상 저장소를 쓰면 패키지가 그 밖에 놓여 모든 맨 이름 import 가 거절되므로,
 // 사용자 설정(환경 변수 포함)과 무관하게 둘을 끈다. 가상 저장소의 자리는 --dir 이 아니라 작업 폴더 기준이라 절대 경로로 준다.
 // 다른 방식으로 깔린 node_modules 는 pnpm 이 지우기 전에 확인을 묻는다. 빌더에는 터미널이 없어 묻지 않고 지우게 한다.
-const installArgs = (dir: string): string[] => [
+const installArgs = (dir: string, isolated: boolean): string[] => [
 	'install',
+	// 검사할 커밋의 설치 스크립트·pnpm 훅이 풀어 놓은 파일을 다시 쓰지 못하게 한다.
+	...(isolated ? ['--ignore-scripts', '--ignore-pnpmfile'] : []),
 	'--frozen-lockfile',
 	'--ignore-workspace',
 	'--config.enable-global-virtual-store=false',
@@ -112,9 +114,9 @@ export function installHash(inputs: readonly InstallInput[]): string {
 
 // 설치의 출력은 기록처(빌더 프로세스에서는 표준 오류)로 잇는다. 빌더의 표준 출력에는 답 한 줄만 쓴다.
 // 실패의 까닭에 싣도록 끝부분을 남긴다.
-const install = (dir: string, log: (text: string) => void): Promise<{ code: number | null; tail: string }> =>
+const install = (dir: string, log: (text: string) => void, isolated: boolean): Promise<{ code: number | null; tail: string }> =>
 	new Promise((resolve) => {
-		const child = spawn('pnpm', installArgs(dir), {
+		const child = spawn('pnpm', installArgs(dir, isolated), {
 			stdio: ['ignore', 'pipe', 'pipe']
 		});
 		let tail = '';
@@ -132,7 +134,9 @@ const install = (dir: string, log: (text: string) => void): Promise<{ code: numb
  * 설치 해시에 드는 파일(package.json, 잠금 파일)이 지난 설치 뒤로 바뀌었으면 잠금 파일대로 다시 설치한다. 설치 표식이 맞으면 건너뛴다.
  * 표식은 그 파일들을 합친 해시라서, 잠금 파일은 그대로 두고 package.json 만 고쳐도 다시 설치해 어긋남이 드러난다.
  */
-export async function ensureInstalled(contentRoot: string, snapshot: string, log: (text: string) => void): Promise<InstallFailed | null> {
+export async function ensureInstalled(
+	contentRoot: string, snapshot: string, log: (text: string) => void, isolated = false
+): Promise<InstallFailed | null> {
 	const pkg = await readOrNull(join(snapshot, ContentPackageFile.MANIFEST.name));
 	if (pkg === null) return new InstallFailed(Detail.of('내용 폴더에 package.json 이 없다.'));
 	const wanted = installHash(await installInputs((name) => readOrNull(join(snapshot, name))));
@@ -142,7 +146,7 @@ export async function ensureInstalled(contentRoot: string, snapshot: string, log
 
 	// 설치가 도중에 실패하면 node_modules 가 어느 쪽과도 맞지 않을 수 있다. 표식을 먼저 지워 다음 빌드가 다시 설치하게 한다
 	await rm(mark, { force: true });
-	const result = await install(contentRoot, log);
+	const result = await install(contentRoot, log, isolated);
 	if (result.code !== 0) {
 		return new InstallFailed(
 			Detail.of(`내용 폴더의 의존성을 잠금 파일대로 설치하지 못했다(종료 코드 ${result.code}).\n${result.tail.trim()}`)

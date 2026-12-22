@@ -2,7 +2,9 @@
 
 ## Environment
 
-From the hub checkout run `pnpm build` followed by `pnpm content:link <content>`, or have the operator restore the links. Relinking removes obsolete hub skill links. The host provides `.hub/scene-kit`, `.hub/svelte` and the `check`, `media-add`, `pdf` and `bake` commands under `.hub/`. Leave machine-specific paths out of the content files. Ignore the following generated links in the content checkout's `.gitignore`.
+In a managed experiment, `hub try` prepares dependencies, types and links. Run `hub check` and ask the operator about broken links. Leave the setup intact.
+
+For a manually linked worktree, from the hub checkout run `pnpm build` followed by `pnpm content:link <content>`, or have the operator restore the links. Relinking removes obsolete hub skill links. The host provides `.hub/scene-kit`, `.hub/svelte` and the `check`, `media-add`, `pdf` and `bake` commands under `.hub/`. Leave machine-specific paths out of the content files. Ignore the following generated links in the content checkout's `.gitignore`.
 
 ```text
 .hub/

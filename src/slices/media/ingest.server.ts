@@ -1,4 +1,5 @@
 import { createHash, randomBytes } from 'node:crypto';
+import { constants } from 'node:fs';
 import { link, lstat, mkdir, open, readFile, realpath, rm, stat } from 'node:fs/promises';
 import { basename, dirname, join, relative, sep } from 'node:path';
 import { deriveVideo, encodeImage, ENCODING, hasFfmpeg, type DeriveFailedJson, type EncodingJson } from './derive.server.ts';
@@ -18,6 +19,7 @@ import {
 	tmpDir
 } from './homes.server.ts';
 import { singleImage } from './image.server.ts';
+import { ABANDONED_MS, sweepTemporaries } from './leftover.server.ts';
 import { chooseHome } from './ingest-home.decide.ts';
 import {
 	Checkout,
@@ -227,12 +229,12 @@ const blocked = (dir: string, at: string): string =>
  * 그것이 폴더이고 실제 경로가 root 안이어야 한다. 링크를 따라가면 root 밖이거나 끊긴 링크이거나 폴더가 아닌 것이면 만들 수 없다.
  * root 는 실제 경로다
  */
-const dirProblem = async (root: string, dir: string): Promise<string | null> => {
+const dirProblem = async (root: string, dir: string, device = false): Promise<string | null> => {
 	let at = dir;
 	for (;;) {
 		const real = await orNull(realpath(at));
 		if (real !== null) {
-			if (!isInside(root, real)) return outside(dir, root);
+			if (!isInside(root, real) || (device && real !== at)) return outside(dir, root);
 			const info = await orNull(stat(real));
 			// 방금 본 뒤에 사라졌다. 같은 자리를 다시 본다
 			if (info === null) continue;
@@ -249,11 +251,12 @@ const dirProblem = async (root: string, dir: string): Promise<string | null> => 
 };
 
 /** root 안에 폴더를 만든다. 만들 수 없으면 만들지 않고 그 까닭(글)이다. 만들었으면 null 이다 */
-const makeDirInside = async (root: string, dir: string): Promise<string | null> => {
-	const problem = await dirProblem(root, dir);
+const makeDirInside = async (root: string, dir: string, device = false): Promise<string | null> => {
+	const problem = await dirProblem(root, dir, device);
 	if (problem !== null) return problem;
 	await mkdir(dir, { recursive: true });
-	return isInside(root, await realpath(dir)) ? null : outside(dir, root);
+	const real = await realpath(dir);
+	return isInside(root, real) && (!device || real === dir) ? null : outside(dir, root);
 };
 
 /**
@@ -316,8 +319,10 @@ const measure = async (file: string, durable = false): Promise<{ hash: MediaHash
 	const hashing = createHash('sha256');
 	const head = new Uint8Array(FORMAT_HEAD_BYTES);
 	let size = 0;
-	const handle = await open(file, 'r');
+	const handle = await open(file, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
 	try {
+		const before = await handle.stat({ bigint: true });
+		if (!before.isFile()) throw new Error('매체가 일반 파일이 아니다.');
 		const buffer = new Uint8Array(COPY_BYTES);
 		for (;;) {
 			const { bytesRead } = await handle.read(buffer, 0, buffer.length, null);
@@ -328,6 +333,8 @@ const measure = async (file: string, durable = false): Promise<{ hash: MediaHash
 			size += bytesRead;
 		}
 		if (durable) await handle.sync();
+		const after = await handle.stat({ bigint: true });
+		if (before.mtimeNs !== after.mtimeNs || after.size !== BigInt(size)) throw new Error('읽는 동안 매체가 바뀌었다.');
 	} finally {
 		await handle.close();
 	}
@@ -362,6 +369,16 @@ const metaOf = (piece: Piece, source: string | null): [key: string, value: strin
 /** 메타 파일의 글. 줄바꿈으로 끝낸다 */
 const metaText = (wanted: readonly [key: string, value: string | number][]): string =>
 	`${JSON.stringify(Object.fromEntries(wanted), null, '\t')}\n`;
+
+/** 서버는 검증한 해시로만 기기 파일을 다시 찾는다. 예제나 작업 사본으로 대체하지 않는다. */
+export async function deviceMeta(common: string, hash: MediaHash) {
+	const file = objectFile(objectsDir(deviceMediaDir(common)), hash);
+	if (await realpath(file) !== file || !(await lstat(file)).isFile()) throw new Error('기기의 매체 경로가 다르다.');
+	const measured = await measure(file);
+	if (measured.hash.hex !== hash.hex || measured.type instanceof UnsupportedFormat) throw new Error('기기의 매체가 다르다.');
+	const piece = { temp: null, hash, size: measured.size, type: measured.type };
+	return { text: metaText(metaOf(piece, null)), type: piece.type, size: piece.size };
+}
 
 const readJsonObject = (text: string): Map<string, unknown> | null => {
 	try {
@@ -404,7 +421,8 @@ type Plan = {
 const planOf = async (target: Target, piece: Piece): Promise<Plan | string> => {
 	const object = objectFile(objectsDir(target.mediaDir), piece.hash);
 	const meta = metaFile(target.contentRoot, piece.hash);
-	const noPlace = (await dirProblem(target.mediaRoot, dirname(object))) ?? (await dirProblem(target.contentRoot, dirname(meta)));
+	const noPlace = (await dirProblem(target.mediaRoot, dirname(object), !target.tracked)) ??
+		(await dirProblem(target.contentRoot, dirname(meta)));
 	if (noPlace !== null) return noPlace;
 	const hasObject = await existingObject(object, piece.hash);
 	if (typeof hasObject === 'string') return hasObject;
@@ -469,12 +487,12 @@ const writeBeside = async (target: Target, file: string, text: string, temps: st
  * 쓸 수 없으면 여기서 던지므로, 그때는 매체도 메타 파일도 걸리지 않았다.
  * 옆 이름을 돌려준다(메타 파일이 이미 있으면 null)
  */
-const prepare = async (target: Target, plan: Plan, temps: string[]): Promise<string | null> => {
+const prepare = async (target: Target, plan: Plan, temps: string[], defer: boolean): Promise<string | null> => {
 	if (!plan.hasObject) {
-		const problem = await makeDirInside(target.mediaRoot, dirname(plan.object));
+		const problem = await makeDirInside(target.mediaRoot, dirname(plan.object), !target.tracked);
 		if (problem !== null) throw new Error(problem);
 	}
-	return plan.hasMeta ? null : writeBeside(target, plan.meta, metaText(plan.wanted), temps);
+	return defer || plan.hasMeta ? null : writeBeside(target, plan.meta, metaText(plan.wanted), temps);
 };
 
 // ---------- 영상과 그림의 파생본 ----------
@@ -644,7 +662,12 @@ const uniqueByHash = <T extends Piece>(pieces: readonly T[]): T[] => {
  */
 export async function addMedia(
 	o: { contentDir: string; hubRoot: string; files: readonly string[]; source: string | null; encoding: EncodingJson },
-	ports: { readCheckout: ReadCheckout; report: (line: string) => void }
+	ports: {
+		readCheckout: ReadCheckout;
+		report: (line: string) => void;
+		/** 파일 편집용 실험은 바이트만 놓는다. 원문은 서버가 목록을 확정한 뒤 CLI가 놓는다. */
+		deferContent?: (files: { path: string; text: string }[]) => void;
+	}
 ): Promise<AddMediaJson> {
 	const version = PolicyVersion.of(o.encoding.version);
 	if (version instanceof InvalidDerived) throw new Error(`인코딩 정책의 판이 1 이상의 정수가 아니다: ${o.encoding.version}`);
@@ -652,6 +675,7 @@ export async function addMedia(
 	if (imageVersion instanceof InvalidDerived) throw new Error(`그림 인코딩 정책의 판이 1 이상의 정수가 아니다: ${o.encoding.imageVersion}`);
 	const target = await resolveTarget(o, ports.readCheckout);
 	if (typeof target === 'string') return { ok: false, message: target };
+	if (ports.deferContent && target.tracked) return { ok: false, message: '작업 사본에서만 매체를 넣을 수 있다.' };
 	const formats = await formatsOf(o.files);
 	const problems = problemsOf(o.files, formats);
 	if (problems.length > 0) return { ok: false, message: problems.join('\n') };
@@ -659,8 +683,9 @@ export async function addMedia(
 	const hasVideo = formats.some((format) => format !== null && !(format instanceof UnsupportedFormat) && isVideo(format));
 	if (hasVideo && !(await hasFfmpeg(o.encoding.ffmpeg))) return { ok: false, message: noFfmpeg(o.encoding.ffmpeg) };
 	const tmp = tmpDir(target.mediaDir);
-	const noTmp = await makeDirInside(target.mediaRoot, tmp);
+	const noTmp = await makeDirInside(target.mediaRoot, tmp, !target.tracked);
 	if (noTmp !== null) return { ok: false, message: noTmp };
+	await sweepTemporaries(tmp, Date.now() - ABANDONED_MS);
 	const staged: Staged[] = [];
 	// 이 실행이 만든 임시 파일(옮겨 쓴 원본, 만든 파생본, 옆 이름으로 쓴 메타 파일과 관계 파일). 어느 갈래에서도 지운다
 	const temps: string[] = [];
@@ -703,15 +728,19 @@ export async function addMedia(
 		// 폴더를 만들고 메타 파일과 관계 파일을 옆 이름으로 써 두는 일을 모두 마친 뒤에야 보이는 이름을 건다.
 		// 관계 파일은 맨 뒤에 건다. 걸린 관계 파일이 가리키는 파생본은 이 기기에 바이트와 메타 파일이 있다
 		const ready: { plan: Plan; metaTemp: string | null }[] = [];
-		for (const plan of plans) ready.push({ plan, metaTemp: await prepare(target, plan, temps) });
+		for (const plan of plans) ready.push({ plan, metaTemp: await prepare(target, plan, temps, !!ports.deferContent) });
 		const relations: { plan: RelationPlan; temp: string }[] = [];
-		for (const plan of relationPlans.filter((each) => !each.has)) {
+		for (const plan of relationPlans.filter((each) => !ports.deferContent && !each.has)) {
 			relations.push({ plan, temp: await writeBeside(target, plan.file, RELATION_TEXT, temps) });
 		}
 		for (const { plan } of ready) if (!plan.hasObject) await placeObject(plan);
 		for (const { plan, metaTemp } of ready) if (metaTemp !== null) await placeMeta(plan, metaTemp);
 		for (const { plan, temp } of relations) await placeRelation(plan, temp);
 		const inContent = (file: string): string => posix(relative(target.contentRoot, file));
+		ports.deferContent?.([
+			...plans.map((plan) => ({ path: inContent(plan.meta), text: metaText(plan.wanted) })),
+			...relationPlans.map((plan) => ({ path: inContent(plan.file), text: RELATION_TEXT }))
+		]);
 		const filesOf = (hash: MediaHash): string[] => [
 			inContent(metaFile(target.contentRoot, hash)),
 			...(target.tracked ? [inContent(objectFile(objectsDir(target.mediaDir), hash))] : [])
