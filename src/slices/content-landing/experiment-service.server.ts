@@ -85,6 +85,18 @@ export function createExperimentService(hubRoot: string, writer: WriterPorts, po
 		}
 	});
 
+	// 명령이 커밋을 읽고 보내는 사이에 끼어든 자동 저장만 구별한다. 이어진 커밋이 끊기면 처음부터 다시 센다.
+	const trails = new Map<string, string[]>();
+	function followSave(name: string, from: string, to: string) {
+		if (from === to) return;
+		const trail = trails.get(name) ?? [];
+		trails.set(name, [...(trail.at(-1) === from ? trail.slice(-9) : [from]), to]);
+	}
+	function onlyAutosaved(name: string, seen: string, head: string) {
+		const trail = trails.get(name);
+		return seen === head || (trail?.at(-1) === head && trail.includes(seen));
+	}
+
 	const watch = createExperimentWatch({
 		delayMs: ports.delayMs,
 		save: (name, signal) => schedule(signal, async (live) => {
@@ -95,7 +107,9 @@ export function createExperimentService(hubRoot: string, writer: WriterPorts, po
 			if (mediaPending(tree)) return pause(tree);
 			const report = await recover(tree);
 			if (signal.aborted || report?.active || report?.problem) return;
-			const saved = await saveExperiment(tree, await headOf(tree));
+			const before = await headOf(tree);
+			const saved = await saveExperiment(tree, before);
+			followSave(name, before, saved.head);
 			if (saved.problem) throw new Error(saveProblem(saved));
 		}),
 		onError: () => console.error('실험 자동 저장에 실패했습니다. 권한과 작업 사본을 확인하세요.')
@@ -114,6 +128,7 @@ export function createExperimentService(hubRoot: string, writer: WriterPorts, po
 
 	async function forget(name: string) {
 		watch.stop(name);
+		trails.delete(name);
 		await ports.builds.forget?.(name);
 		await ports.builds.resume(name);
 	}
@@ -156,7 +171,7 @@ export function createExperimentService(hubRoot: string, writer: WriterPorts, po
 		const report = await recover(tree);
 		if (report?.active || report?.problem) return { message: resolving };
 		const before = await headOf(tree);
-		if (checkout && before !== checkout.commit) return { message: moved };
+		if (checkout && !onlyAutosaved(tree.name, checkout.commit, before)) return { message: moved };
 		const saved = await saveExperiment(tree, before);
 		return saved.problem ? { message: saveProblem(saved) } : { commit: saved.head };
 	}
@@ -221,7 +236,10 @@ export function createExperimentService(hubRoot: string, writer: WriterPorts, po
 		const open = command.action === 'status' || (command.action === 'abort' && report?.active);
 		if (report?.problem && !open) return catchupResult(report);
 		const before = await headOf(tree);
-		if (before !== checkout.commit) return reject('conflict', moved);
+		const saves = ['save', 'check', 'shot', 'catchup'].includes(command.action);
+		if (before !== checkout.commit && !(saves && onlyAutosaved(tree.name, checkout.commit, before))) {
+			return reject('conflict', moved);
+		}
 		if (command.action === 'status') return status(tree, report, true);
 		if (report?.active) {
 			if (command.action === 'abort') return catchupResult(await whilePaused(tree, () => abortCatchup(tree)));

@@ -92,7 +92,7 @@ async function fixture() {
 		const take = () => send({ action: 'try', name });
 		const run = async (action: string, expected = 200, args: object = {}) =>
 			send({ ...await here(), action, ...args }, expected);
-		const land = async () => writes.land(request(await here(), HUB_LAND_PATH));
+		const land = async (sent?: Awaited<ReturnType<typeof here>>) => writes.land(request(sent ?? await here(), HUB_LAND_PATH));
 		return { ...writes, take, run, send, land };
 	};
 	async function here() {
@@ -283,4 +283,34 @@ it('충돌 중 재시작과 쓰기 주체 인계를 거쳐도 저장과 빌드�
 	expect(paused.has(name)).toBe(false);
 	await writeFile(trialFile, 'after');
 	await expect.poll(() => repo.git('show', name + ':' + file), { timeout: 15_000 }).toBe('after');
+});
+
+it('명령을 보내는 사이 허브가 자동 저장한 것만 있으면 저장과 반영을 받고, 다른 쓰기로 바뀐 커밋은 거절한다', async () => {
+	const { open, repo, liveFile, trialFile, here } = await fixture();
+	const server = open({ delayMs: 50 });
+	await server.take();
+	const head = async () => (await here()).checkout.commit;
+	const edit = async (text: string) => {
+		const sent = await here();
+		await writeFile(trialFile, text);
+		await vi.waitFor(async () => expect(await head()).not.toBe(sent.checkout.commit), { timeout: 20_000, interval: 50 });
+		return sent;
+	};
+	const first = await edit('first\n');
+	await edit('second\n');
+	expect(await server.send({ ...first, action: 'save' })).toMatchObject({ state: 'updated', commit: await head() });
+	expect(await server.send({ ...first, action: 'check' })).toMatchObject({ state: 'checked', commit: await head() });
+	const second = await edit('third\n');
+	expect((await server.land(second)).status).toBe(200);
+	expect(await readFile(liveFile, 'utf8')).toBe('third\n');
+
+	// 같은 내용의 커밋이라 자동 저장은 할 일이 없다. 브랜치만 허브 밖에서 움직인다.
+	const before = await here();
+	const outside = (await repo.git('commit-tree', name + '^{tree}', '-p', name, '-m', '다른 쓰기')).trim();
+	await repo.git('update-ref', 'refs/heads/' + name, outside);
+	await server.send({ ...before, action: 'save' }, 409);
+	expect((await server.land(before)).status).toBe(409);
+	const after = await edit('fourth\n');
+	await server.send({ ...before, action: 'save' }, 409);
+	expect(await server.send({ ...after, action: 'save' })).toMatchObject({ state: 'updated', commit: await head() });
 });
