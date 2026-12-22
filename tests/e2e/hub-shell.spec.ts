@@ -1,8 +1,9 @@
 import { expect, test, type Locator, type Page } from '@playwright/test';
+import { assetGrid, editorPictures, firstEditorScene } from '../helpers/hub-editing.ts';
 import { button, DECK, detail, loaded, tabKey, tabTo, tile, TITLE } from '../helpers/library-e2e.ts';
 import { firstGrid, PAPER, row, stage } from '../helpers/theme-e2e.ts';
 
-// 허브 틀(사이드바, 머리줄, 명령 팔레트, 단축키 표, 어두운 모드 단추, 실패 알림). 공유 서버(예제 내용)의 덱·장면·참고·테마 화면을 연다.
+// 허브 틀(사이드바, 머리줄, 명령 팔레트, 단축키 표, 어두운 모드 단추, 실패 알림). 공유 서버의 덱·편집기·장면·참고·애셋·테마 화면을 연다.
 // 이 시험은 내용을 고치지 않는다. 사이드바 너비는 쿠키에, 고른 밝기는 localStorage 에 남으므로 시험마다 새 브라우저 문맥을 쓴다.
 
 const WIDE = { width: 1440, height: 900 };
@@ -79,11 +80,12 @@ const visiblePictures = (page: Page): Promise<string[]> =>
 			.map((el) => el.getAttribute('data-picture') ?? '');
 	});
 
-for (const screen of ['decks', 'scenes', 'library', 'themes'] as const) {
+for (const screen of ['decks', 'scenes', 'library', 'themes', 'decks/demo/edit', 'assets'] as const) {
+	const image = screen === 'decks/demo/edit' ? 'editor' : screen;
 	test(`허브 화면 기준 이미지 /${screen} · 1440 밝게·어둡게, 1100, 1920`, async ({ browser, baseURL }, info) => {
 		test.setTimeout(180_000);
 		for (const shot of BASELINE_SHOTS) {
-			await test.step(`${screen}-${shot.name}`, async () => {
+			await test.step(`${image}-${shot.name}`, async () => {
 				const context = await browser.newContext({ baseURL, viewport: shot.viewport, colorScheme: shot.colorScheme });
 				try {
 					const page = await context.newPage();
@@ -102,6 +104,11 @@ for (const screen of ['decks', 'scenes', 'library', 'themes'] as const) {
 						await expect(page.getByTestId('scene-player')).toHaveAttribute('data-mounted', 'big-number');
 					} else if (screen === 'themes') {
 						await firstGrid(page);
+					} else if (screen === 'decks/demo/edit') {
+						await firstEditorScene(page);
+						await editorPictures(page);
+					} else if (screen === 'assets') {
+						await assetGrid(page);
 					} else {
 						await expect(tile(page, DECK)).toContainText(TITLE);
 						await expect(detail(page)).toHaveCount(0);
@@ -112,7 +119,7 @@ for (const screen of ['decks', 'scenes', 'library', 'themes'] as const) {
 					for (const frame of page.frames()) await frame.evaluate(() => document.fonts.ready.then(() => undefined));
 					// 기준 이미지는 그 이미지를 만든 플랫폼에서만 견준다. 다른 플랫폼에서는 글꼴과 래스터가 달라 이 단언만 건너뛴다
 					if (BASELINE_PLATFORM[info.project.name] !== process.platform) return;
-					await expect(page).toHaveScreenshot(`${screen}-${shot.name}.png`, { animations: 'disabled', caret: 'hide', maxDiffPixelRatio: 0.001 });
+					await expect(page).toHaveScreenshot(`${image}-${shot.name}.png`, { animations: 'disabled', caret: 'hide', maxDiffPixelRatio: 0.001 });
 				} finally {
 					await context.close();
 				}
