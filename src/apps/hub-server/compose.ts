@@ -37,6 +37,7 @@ import {
 	sceneMetasOf,
 	serveGenerationFile,
 	stageScreen,
+	sweepCandidateFolders,
 	thumbnailSource,
 	type CheckedCandidate,
 	type LiveListJson,
@@ -198,6 +199,8 @@ export type HubApp = {
 
 /** SvelteKit의 서버는 시작 시점 복구를 마친 뒤에만 요청을 받는다. 빌드 중 모듈 분석은 쓰기 권한을 얻지 않는다. */
 export async function startHub(env: NodeJS.ProcessEnv, building: boolean): Promise<HubApp> {
+	// 강제 종료된 허브가 남긴 검사 사본은 다음 검사가 없어도 치운다.
+	await sweepCandidateFolders();
 	const hub = compose(env, building);
 	await hub.writes.ready;
 	return hub;
