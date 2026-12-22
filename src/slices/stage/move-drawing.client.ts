@@ -661,27 +661,31 @@ export function createMoveDrawing(o: MoveDrawingOptions): MoveDrawing {
 			trySettle(work);
 			return;
 		}
-		// 연타하면 보이는 구간과 모핑의 출발 구간이 다르다. 출발 그림이 없는 동안에는
-		// 도착 그림만 투명하게 올리거나, 남겨 둔 화면과 그 입력을 먼저 거두지 않는다.
-		const leaving = work.morph === null ? undefined : work.draws.find((d) => d.visibility instanceof LeavingLayer);
+		// 연타하면 화면에 남은 구간과 전환의 출발 구간이 다르다. 겹칠 두 무대를 올릴 때까지 기존 화면과 입력을 둔다.
+		// 일반 전환의 시계는 계속 흐른다. 자르기와 도착 프레임에는 나가는 층이 없어 이웃을 기다리지 않는다.
+		const leaving = work.frame.transition instanceof Transition && !work.painted
+			? work.draws.find((d) => d.visibility instanceof LeavingLayer)
+			: undefined;
 		const source = leaving && kept?.segments.get(leaving.segment.index.value);
+		const waitingForCurrent = needsCurrent && !current;
 		if (leaving && source === undefined) {
 			const from = leaving.segment.index.value;
 			const fresh = work.loads.get(from)?.fresh;
 			if (!fresh || work.removed.has(from)) return;
 			if ('error' in fresh) {
-				failUnplaced(work, leaving, fresh.error);
+				// 모핑은 즉시 판정을 끝낸다. 일반 전환에서 도착 청크까지 실패하면 도착 구간의 원인을 알린다.
+				if (work.morph !== null || !waitingForCurrent) failUnplaced(work, leaving, fresh.error);
 				return;
 			}
 		}
 		// 도착 청크가 없을 때 출발 구간만 leaving으로 놓으면 유일한 무대의 입력이 막힌다.
-		if (needsCurrent && !current) return;
+		if (waitingForCurrent) return;
+		// 도착 무대를 이미 미리 띄운 경우에도 출발 무대가 실제로 올라가야 기존 화면을 거둘 수 있다.
+		if (kept !== null && leaving && !source) {
+			const idle = new SegmentDraw(leaving.segment, leaving.input.withPhase(Phase.idle()), new Hidden(), leaving.pageFrame);
+			if (!mountLoaded(work, kept, idle)) return;
+		}
 		if (needsCurrent && kept !== null) {
-			// 연타로 출발 구간도 늦게 왔다. 도착 구간까지 올리기 전에는 원래 무대가 그대로 입력을 받는다.
-			if (leaving && !source) {
-				const idle = new SegmentDraw(leaving.segment, leaving.input.withPhase(Phase.idle()), new Hidden(), leaving.pageFrame);
-				if (!mountLoaded(work, kept, idle)) return;
-			}
 			const destination = work.draws.find((draw) => draw.segment.index.value === index);
 			if (!destination || !mountLoaded(work, kept, destination)) {
 				dropLoads(work, () => false);

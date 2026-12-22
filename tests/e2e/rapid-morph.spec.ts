@@ -19,6 +19,11 @@ test.beforeAll(async () => {
 		enter: { kind: 'morph', dur: 1000, ease: 'linear' }
 	};
 	await putDeck(content.root, 'rapid', deckJson({ id: 'rapid', title: '궤도', segments: [first, second, third] }));
+	for (const kind of ['push', 'zoom', 'crossfade']) {
+		const id = 'rapid-' + kind;
+		const last = { ...third, enter: { ...third.enter, kind } };
+		await putDeck(content.root, id, deckJson({ id, title: '궤도', segments: [first, second, last] }));
+	}
 	const left = { ...second, id: 'left' };
 	const right = { ...second, id: 'right', props: third.props, enter: third.enter };
 	for (const kind of ['morph', 'crossfade', 'cut']) {
@@ -158,6 +163,66 @@ for (const scenario of ['중간 먼저', '도착 먼저', '도착 실패'] as co
 		} finally {
 			middle.resolve();
 			destination.resolve();
+		}
+	});
+}
+
+for (const kind of ['push', 'zoom', 'crossfade']) {
+	test(kind + ' 연타로 도착 청크가 먼저 와도 첫 화면과 입력을 지키고 원래 시각에 도착한다', async ({ page }) => {
+		const middle = Promise.withResolvers<void>();
+		const requests = page.waitForResponse('**/scenes/orbit-canvas-*.js');
+		await page.route('**/scenes/orbit-dom-*.js', async (route) => {
+			await middle.promise;
+			await route.continue();
+		});
+		try {
+			await page.goto(hub.url + '/decks/rapid-' + kind + '/present', { waitUntil: 'domcontentloaded' });
+			const title = page.locator(live + ' h1');
+			await expect(title).toHaveText('첫 화면');
+			await page.evaluate(async () => {
+				await document.fonts.ready;
+				window.__rapidTime = performance.now();
+				performance.now = () => window.__rapidTime;
+			});
+			await watchArrival(page);
+			const first = await pixels(page);
+			await page.keyboard.press('ArrowRight');
+			await page.keyboard.press('ArrowRight');
+			await (await requests).finished();
+			for (const ms of [0, 500]) {
+				await advance(page, ms);
+				expect((await pixels(page)).equals(first)).toBe(true);
+				await expect(page.locator(live)).toHaveCount(1);
+				await expect(title).toHaveText('첫 화면');
+			}
+			// 실제 포인터가 원래 화면까지 닿아야 한다. 입력으로 나타나는 전체화면 단추는 픽셀 비교 뒤에 연다.
+			await title.evaluate((el) => el.addEventListener('click', (event) => {
+				if (event.isTrusted) el.setAttribute('data-clicked', 'true');
+			}, { once: true }));
+			await title.click();
+			await expect(title).toHaveAttribute('data-clicked', 'true');
+			const canvas = page.locator(live + ' canvas');
+			if (kind === 'push') {
+				middle.resolve();
+				await expect(canvas).toHaveAttribute('data-time', '0.5');
+				await expect(canvas).toHaveAttribute('data-phase', 'entering');
+				await expect(page.locator('.ph-stage[inert] .board')).toHaveAttribute('data-phase', 'leaving');
+				expect(await page.locator(live).evaluate((el) => el.getBoundingClientRect().x)).toBe(640);
+			}
+			await advance(page, 500);
+			await expect(canvas).toHaveAttribute('data-phase', 'active');
+			await expect(canvas).toHaveAttribute('data-time', '1');
+			if (kind !== 'push') {
+				expect(await page.evaluate(() => window.__rapidResult)).toBeUndefined();
+				middle.resolve();
+			}
+			await page.evaluate(() => window.__deck.ready());
+			expect(await page.evaluate(() => window.__rapidResult)).toBe('도착');
+			await expect(page.locator('.ph-stage[inert] .board')).toHaveAttribute('data-phase', 'idle');
+			await advance(page, 250);
+			await expect(canvas).toHaveAttribute('data-time', '1.25');
+		} finally {
+			middle.resolve();
 		}
 	});
 }
