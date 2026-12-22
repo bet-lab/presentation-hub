@@ -195,7 +195,7 @@
 						<label class="grid gap-1">캡처
 							<select class="h-8 w-full rounded-md border border-input bg-background" bind:value={capture}
 								onchange={() => { width = height = 0; box.width = 0; attempt++; mediaError = false; }}>
-								{#each options.captures as ref, i (i)}<option value={i}>캡처 {i + 1}</option>{/each}
+								{#each options.captures as ref, i (i + ref)}<option value={i}>캡처 {i + 1}</option>{/each}
 							</select>
 						</label>
 					{/if}
@@ -221,7 +221,7 @@
 				{:else if kind === 'page'}
 					<label class="grid gap-1">PDF 쪽 번호
 						<select class="h-8 w-full rounded-md border border-input bg-background" bind:value={page} onchange={() => mediaError = false}>
-							{#each options.pages as sheet, i (i)}<option value={i + 1}>{i + 1}쪽</option>{/each}
+							{#each options.pages as sheet, i (i + sheet.image)}<option value={i + 1}>{i + 1}쪽</option>{/each}
 						</select>
 					</label>
 				{/if}
