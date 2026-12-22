@@ -1,5 +1,5 @@
 /** 격리한 실제 Git 리포에서 허브가 만든 작업 사본과 직접 만든 작업 공간을 구별한다. */
-import { execFile } from 'node:child_process';
+import { execFile, spawnSync } from 'node:child_process';
 import { tracingChannel } from 'node:diagnostics_channel';
 import { existsSync, renameSync } from 'node:fs';
 import { cp, lstat, mkdir, readFile, readdir, realpath, rename, symlink, unlink, writeFile } from 'node:fs/promises';
@@ -518,4 +518,79 @@ it.each(['공용 훅', '훅 폴더', '라이브 표시', '실험 등록'])('새 
 	expect(existsSync(marker)).toBe(false);
 	expect(await git('rev-parse', name)).toBe(headAtLoss);
 	expect(accepted(await inWriteQueue(() => owner.take(live, 'fresh'))).owner).toBe('files');
+});
+
+/** 실제 파일을 게시한 직후 실험을 만들던 프로세스를 강제 종료한다. */
+function crashAfter({ hubRoot, root }: Awaited<ReturnType<typeof setup>>, name: string, file: string) {
+	const child = spawnSync(process.execPath, ['--input-type=module', '-e', `
+		import fs from 'node:fs';
+		import { syncBuiltinESMExports } from 'node:module';
+		const { hubRoot, root, name, file } = JSON.parse(process.argv[1]);
+		for (const key of ['renameSync', 'linkSync']) {
+			const run = fs[key];
+			fs[key] = (from, to) => {
+				run(from, to);
+				if (to === file) process.kill(process.pid, 'SIGKILL');
+			};
+		}
+		syncBuiltinESMExports();
+		const { inWriteQueue } = await import('./src/platform/write-queue.server.ts');
+		const { createExperimentOwner } = await import('./src/slices/content-landing/experiment-owner.server.ts');
+		const { prepareWriter } = await import('./src/slices/content-landing/writer-guard.server.ts');
+		const { gitText } = await import('./src/platform/git.server.ts');
+		const readCheckout = async (path) => ({
+			commonDir: await gitText(path, ['rev-parse', '--path-format=absolute', '--git-common-dir']),
+			branch: await gitText(path, ['branch', '--show-current'])
+		});
+		const live = await prepareWriter({ hubRoot, contentRoot: root }, { readCheckout });
+		const owner = createExperimentOwner(hubRoot, { readCheckout, prepare: async () => true, resolving: async () => false });
+		console.error(await inWriteQueue(() => owner.take(live, name)));
+	`, JSON.stringify({ hubRoot, root, name, file })], { cwd: HUB, encoding: 'utf8', timeout: 30_000 });
+	expect(child.signal, child.stderr).toBe('SIGKILL');
+}
+
+it.each(['실험 등록', '쓰기 표시'])('첫 준비에서 %s 직후 강제 종료돼도 같은 이름으로 이어받고 그 뒤 사라진 표시는 다시 달지 않는다', async (stage) => {
+	const ctx = await setup();
+	const { live, owner, git, parent } = ctx;
+	const marker = join(live.commonDir, 'worktrees/topic/presentation-hub-writer');
+	crashAfter(ctx, 'topic', stage === '쓰기 표시' ? marker : join(live.commonDir, 'presentation-hub-experiments/topic'));
+	expect(existsSync(marker)).toBe(stage === '쓰기 표시');
+	const head = await git('rev-parse', 'topic');
+	expect(await inWriteQueue(() => owner.byName(live, 'topic'))).toMatchObject({ message: expect.stringContaining('hub try') });
+	const tree = accepted(await inWriteQueue(() => owner.take(live, 'topic')));
+	expect(tree).toMatchObject({ owner: 'files', root: join(parent, 'topic') });
+	expect(await git('rev-parse', 'topic')).toBe(head);
+	expect(await inWriteQueue(() => owner.list(live))).toEqual([tree]);
+	await unlink(marker);
+	await blocked(ctx, 'topic');
+	expect(existsSync(marker)).toBe(false);
+});
+
+it.each(['없음', '다른 실험의 것'])('첫 준비가 끊겼다는 증거가 맞지 않으면(%s) 표시를 달지 않고 다른 이름을 안내한다', async (loss) => {
+	const ctx = await setup();
+	const { live, owner, git } = ctx;
+	const admin = join(live.commonDir, 'worktrees/topic');
+	const proof = join(admin, 'presentation-hub-install');
+	crashAfter(ctx, 'topic', join(live.commonDir, 'presentation-hub-experiments/topic'));
+	const head = await git('rev-parse', 'topic');
+	if (loss === '없음') await unlink(proof);
+	else await writeFile(proof, (await readFile(proof, 'utf8')).replaceAll('topic', 'other'));
+	await blocked(ctx, 'topic');
+	expect(await inWriteQueue(() => owner.take(live, 'topic'))).toMatchObject({ message: expect.stringContaining('다른 이름') });
+	expect(existsSync(join(admin, 'presentation-hub-writer'))).toBe(false);
+	expect(await git('rev-parse', 'topic')).toBe(head);
+	expect(accepted(await inWriteQueue(() => owner.take(live, 'fresh'))).owner).toBe('files');
+});
+
+it('첫 준비가 끊긴 뒤 라이브의 훅이 사라졌으면 표시를 달지 않고 훅을 되돌린 뒤에만 잇는다', async () => {
+	const ctx = await setup();
+	const { live, owner } = ctx;
+	const hook = join(live.commonDir, 'hooks/pre-commit');
+	crashAfter(ctx, 'topic', join(live.commonDir, 'presentation-hub-experiments/topic'));
+	await rename(hook, hook + '.saved');
+	await blocked(ctx, 'topic');
+	expect(existsSync(join(live.commonDir, 'worktrees/topic/presentation-hub-writer'))).toBe(false);
+	expect(existsSync(hook)).toBe(false);
+	await rename(hook + '.saved', hook);
+	expect(accepted(await inWriteQueue(() => owner.take(live, 'topic'))).owner).toBe('files');
 });

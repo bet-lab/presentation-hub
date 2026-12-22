@@ -130,6 +130,14 @@ function publish(live: Checkout, site: Checkout, name: string, expected: string 
 	}
 }
 
+/** 등록을 게시하기 전에 두어, 준비 기록만 있고 표시가 없는 까닭이 첫 설치의 중단인지 허가의 해제인지 가른다. */
+const installing = (site: Checkout) => join(site.gitDir, 'presentation-hub-install');
+
+function interrupted(site: Checkout, raw: string | null): boolean {
+	const proof = regularFile(installing(site));
+	return !!proof && raw !== null && Buffer.from(raw).equals(proof.bytes);
+}
+
 /** 바깥 워크트리의 같은 폴더 이름과 중복 브랜치, 분리되거나 끊어진 등록도 이름을 차지한다. */
 async function registrations(live: Checkout) {
 	const listing = await gitText(live.root, ['worktree', 'list', '--porcelain', '-z']);
@@ -228,7 +236,12 @@ async function create(live: Checkout, name: string, root: string, origin?: Origi
 		throw new Error('만든 작업 사본이 바뀌었습니다.');
 	}
 	confirmWriter(live);
-	publish(live, site, name, null, encoded(live, site, commit.text, origin));
+	const raw = encoded(live, site, commit.text, origin);
+	const proof = installing(site);
+	if (!publishFile(site, proof, Buffer.from(raw), 0o600, () => !lstatSync(proof, { throwIfNoEntry: false }))) {
+		throw new Error('만든 작업 사본이 바뀌었습니다.');
+	}
+	publish(live, site, name, null, raw);
 	return site;
 }
 
@@ -274,7 +287,6 @@ export function createExperimentOwner(hubRoot: string, ports: ExperimentOwnerPor
 			let raw = record(live, name);
 			const origin = raw === null ? request : originOf(raw, live.format, name);
 			if (request && (origin?.kind !== request.kind || origin.commit.text !== request.commit.text)) return { message: problem };
-			const fresh = raw === null;
 			let site: Checkout;
 			if (raw === null) {
 				if (!take) return await unmanaged(live, name);
@@ -312,7 +324,7 @@ export function createExperimentOwner(hubRoot: string, ports: ExperimentOwnerPor
 				checkAnchor(site);
 				if (record(live, name) !== raw || revision(live, name) !== version) throw new Error('소유 기록이 바뀌었습니다.');
 			};
-			/** 방금 만든 실험에만 표시를 설치한다. 준비 재시도와 인계도 기존 허가를 검사만 한다. */
+			/** 방금 만들었거나 첫 설치가 끊긴 실험에만 표시를 설치한다. 그 밖의 준비 재시도와 인계는 기존 허가를 검사만 한다. */
 			const authorize = async (mode: 'mark' | 'inspect') => {
 				confirm();
 				const writer = await prepareWriter({ hubRoot, contentRoot: live.root, experiment: { root, branch: name } }, {
@@ -327,7 +339,24 @@ export function createExperimentOwner(hubRoot: string, ports: ExperimentOwnerPor
 				if (writer.gitDir !== site.gitDir || writer.commonDir !== live.commonDir) return { message: problem };
 				return writer;
 			};
-			let tree = await authorize(fresh ? 'mark' : 'inspect');
+			const first = !owner && interrupted(site, raw);
+			if (!owner && !first && !regularFile(join(site.gitDir, 'presentation-hub-writer'))) {
+				return { message: '첫 준비를 마치기 전에 쓰기 허가가 사라져 이 실험을 이어 열 수 없습니다. ' +
+					'작업 사본과 브랜치는 그대로 두었습니다. 다른 이름으로 hub try를 실행하세요.' };
+			}
+			if (first) {
+				// 표시를 게시하다 끊기면 임시 이름의 하드 링크가 남아 온전한 표시로 인정되지 않는다.
+				for (const file of readdirSync(site.gitDir)) {
+					if (/^\.presentation-hub-[0-9a-f-]{36}$/.test(file)) unlinkSync(join(site.gitDir, file));
+				}
+			}
+			let tree: WriterCheckout | WriterReadOnly;
+			try {
+				tree = await authorize(first ? 'mark' : 'inspect');
+			} finally {
+				// 거절된 설치를 나중에 되풀이하지 않는다. 증거는 이 설치 도중 강제 종료된 때만 남는다.
+				if (first) unlinkSync(installing(site));
+			}
 			if ('message' in tree) return tree;
 			const permitted = await bindWriter(tree);
 			if (take) {
