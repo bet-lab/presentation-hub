@@ -19,6 +19,21 @@ describe('라이브 변경 검토 HTTP 경계', () => {
 		}
 	});
 
+	it('실행 모드 전후를 보존하고 파일 유무 또는 Git 모드가 맞지 않으면 거절한다', () => {
+		const mixed = { ...review.changes[0], modes: { before: '100644', after: '100755' } };
+		const tag = '"mixed"';
+		expect(readWriteReview({ ...review, changes: [mixed] }, tag)).toMatchObject({ changes: [mixed], tag });
+		for (const entry of [
+			{ ...mixed, modes: { before: '100600', after: '100755' } },
+			{ ...mixed, modes: { before: '100644' } },
+			{ ...mixed, modes: { before: null, after: '100755' } },
+			{ ...mixed, kind: 'added' },
+			{ ...mixed, kind: 'mode', modes: { before: '100755', after: '100755' } }
+		]) {
+			expect(readWriteReview({ ...review, changes: [entry] }, tag)).toBeNull();
+		}
+	});
+
 	it('강한 태그를 읽은 그대로 확인 요청에 붙인다', async () => {
 		const url = '/api/hub/write-review';
 		const tag = '"opaque:1"';

@@ -62,8 +62,25 @@ it('시험 자원은 시험 허가가 있을 때만 검토하고 사적인 파�
 	input.paths[0] = input.changes[0].path = 'write-tests/one.json';
 	expect(reviewTag(input, false)).toBeNull();
 	expect(reviewTag(input, true)).not.toBeNull();
-	for (const path of ['.env', 'decks/demo/key.pem', 'scenes/x/.env', 'outside', 'decks/../deck.json', '/decks/x/deck.json']) {
+	for (const path of [
+		'.env', 'decks/demo/key.pem', 'scenes/x/.env', 'outside', 'decks/../deck.json', '/decks/x/deck.json',
+		'scenes/_shared/.private/key.ts', 'scenes/_shared/config.json', 'scenes/_shared/node_modules/lib.ts',
+		'themes/dark/.secret.ttf', 'themes/dark/fonts/key.pem', 'themes/dark/../other/secret.woff2'
+	]) {
 		input.paths[0] = input.changes[0].path = path;
 		expect(reviewTag(input, true)).toBeNull();
+	}
+});
+
+it('공식 장면 진입점과 공용 코드, 테마 글꼴과 라이선스 파일을 검토할 수 있다', () => {
+	const input = edits();
+	for (const path of [
+		'scenes/chart/mount.ts', 'scenes/chart/Scene.svelte', 'scenes/chart/scene.ts', 'scenes/chart/preview.json',
+		'scenes/_shared/axes/ticks.ts', 'scenes/_shared/Axis.svelte', 'scenes/_shared/layout.css', 'scenes/_shared/draw.js',
+		'themes/deck/Brand.woff', 'themes/deck/fonts/mono-v1.woff2', 'themes/deck/fonts/brand/font.otf',
+		'themes/deck/fonts/brand/OFL.txt', 'themes/deck/fonts/LICENSE'
+	]) {
+		input.paths[0] = input.changes[0].path = path;
+		expect(reviewTag(input, false), path).toBeTruthy();
 	}
 });

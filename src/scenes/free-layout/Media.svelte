@@ -4,7 +4,7 @@
 	import type { Props } from './scene.ts';
 
 	type MediaBox = Extract<Props['boxes'][number], { kind: 'image' | 'video' }>;
-	let { box, visible, time, phase, mode }: Pick<SceneInput, 'time' | 'phase' | 'mode'> & {
+	let { box, visible, progress, time, phase, mode }: Pick<SceneInput, 'progress' | 'time' | 'phase' | 'mode'> & {
 		box: MediaBox;
 		visible: boolean;
 	} = $props();
@@ -16,37 +16,40 @@
 	let video: HTMLVideoElement | null = $state(null);
 	let still: HTMLCanvasElement | null = $state(null);
 	let clip: Clip | undefined = $state.raw();
+	let drawing = $state.raw<Promise<void>>();
 	let unread = $state(false);
 
-	/** 현재 입력의 읽기와 그리기를 준비에 건다. 교체된 입력의 늦은 그리기와 실패는 버린다. */
-	function holdMedia(loading: Promise<void>, draw?: () => void): () => void {
+	/** 읽기와 그리기가 끝날 약속을 만든다. 교체된 입력의 늦은 그리기와 실패는 버린다. */
+	function prepareMedia(loading: Promise<void>, draw?: () => void) {
 		let live = true;
 		const current = loading.then(() => {
 			if (live) draw?.();
 		}, (cause: unknown) => {
 			if (live) throw cause;
 		});
-		hold(
-			mediaReady(current, mode).then(async (read) => {
-				if (read || !live) return;
-				unread = true;
-				await tick();
-			})
-		);
-		return () => { live = false; };
+		const ready = mediaReady(current, mode).then(async (read) => {
+			if (read || !live) return;
+			unread = true;
+			await tick();
+		});
+		return { ready, cancel: () => { live = false; } };
 	}
 
 	$effect(() => {
-		if (image) return holdMedia(image.decode(), () => { decoded = true; });
+		if (!image) return;
+		const task = prepareMedia(image.decode(), () => { decoded = true; });
+		hold(task.ready);
+		return task.cancel;
 	});
 
 	$effect(() => {
 		if (!video) return;
 		const current = followClip(video, src);
 		clip = current;
-		const cancel = holdMedia(current.read);
+		const task = prepareMedia(current.read);
+		hold(task.ready);
 		return () => {
-			cancel();
+			task.cancel();
 			current.stop();
 			clip = undefined;
 		};
@@ -60,7 +63,7 @@
 		const followed = clip.follow(visible ? time : 0, visible && phase !== 'idle' && mode !== 'capture');
 		// Chrome은 영상의 화면 합성과 인쇄에 서로 다른 색 변환을 쓴다. 캡처 화면과 PDF에는
 		// 탐색이 끝난 같은 프레임을 원래 해상도로 그린다. 발표의 동영상 재생은 그대로 둔다.
-		return holdMedia(followed, () => {
+		const task = prepareMedia(followed, () => {
 			if (!frame) return;
 			frame.width = element.videoWidth;
 			frame.height = element.videoHeight;
@@ -71,6 +74,21 @@
 			}
 			context.drawImage(element, 0, 0);
 		});
+		drawing = task.ready;
+		return () => {
+			task.cancel();
+			drawing = undefined;
+		};
+	});
+
+	// 무대는 진행도만 달라져도 새 입력의 준비를 따로 센다. 같은 프레임을 다시 탐색하거나
+	// 그리지 않고, 아래 입력 중 하나가 바뀔 때마다 지금 그리는 약속을 그 입력에도 건다.
+	$effect(() => {
+		if (!drawing) return;
+		void progress;
+		void time;
+		void phase;
+		hold(drawing);
 	});
 </script>
 

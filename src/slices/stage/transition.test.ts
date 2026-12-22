@@ -299,10 +299,20 @@ const looksOf = (draws: readonly SegmentDraw[]): unknown[] => draws.map((draw) =
 const straight: Bend = (_ease, t) => t;
 
 describe('프레임의 구간마다의 모습', () => {
-	it('모핑 중 임의의 재생 시각과 진행도에서도 두 구간의 기준 입력과 쪽 틀이 일정하다', () => {
+	it('후보가 없는 모핑은 일반 교차처럼 재생 프레임의 시각과 진행도를 쓴다', () => {
+		const plan = planOf(['cut', 'morph'].map((kind) => segmentJson({ scene: 'board', seed: 3, kind, continueFrom: null })));
+		const frame = frameOf({ stop: 1, t: 0.5, time: 0.5, transition: { from: 0, t: 0.5 } });
+		const draws = frameSegments(plan, frame, progressOf(0.25), straight, Mode.present());
+		expect(draws.map(({ input }) => [input.progress.value, input.time.seconds])).toEqual([[0, 0], [0.25, 0.5]]);
+	});
+
+	it('후보가 있는 모핑 중 임의의 재생 시각과 진행도에서도 두 구간의 기준 입력과 쪽 틀이 일정하다', () => {
 		const plan = readPlan({
 			canvas: { w: 1280, h: 720 }, theme: 'default',
-			segments: ['cut', 'morph'].map((kind) => segmentJson({ scene: 'board', seed: 3, kind, continueFrom: null })),
+			segments: [
+				segmentJson({ scene: 'board', seed: 3, kind: 'cut', continueFrom: null }),
+				{ ...segmentJson({ scene: 'board', seed: 3, kind: 'morph', continueFrom: null }), morphCandidates: ['heading'] }
+			],
 			stops: [
 				{ segment: 0, progress: 0, at: 0, pageFrame: null },
 				{ segment: 0, progress: 0.6, at: 1, pageFrame: { page: 2, source: '앞' } },

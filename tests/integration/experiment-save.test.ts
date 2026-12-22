@@ -9,7 +9,7 @@ import { afterEach, expect, it, vi } from 'vitest';
 import { inWriteQueue } from '../../src/platform/write-queue.server.ts';
 import { saveExperiment } from '../../src/slices/content-landing/experiment-save.server.ts';
 import { createExperimentWatch } from '../../src/slices/content-landing/experiment-watch.server.ts';
-import { prepareWriter, type WriterCheckout, type WriteProgress } from '../../src/slices/content-landing/index.server.ts';
+import { prepareWriter, type WriterRoots, type WriteProgress } from '../../src/slices/content-landing/index.server.ts';
 import { readCheckout } from '../../src/slices/workspaces/index.server.ts';
 import { HUB, tempDir } from '../helpers/build.ts';
 import { cleanAll } from '../helpers/clean-all.ts';
@@ -49,14 +49,15 @@ async function fixture(format = 'sha1') {
 	}
 	run(live, 'worktree', 'add', '-q', '-b', 'draft', root);
 	const experiment = { root, branch: 'draft' };
-	const target = await prepareWriter({ hubRoot, contentRoot: live, experiment }, { readCheckout });
+	const roots = { hubRoot, contentRoot: live, experiment };
+	const target = await prepareWriter(roots, { readCheckout });
 	if ('message' in target) throw new Error(target.message);
 	const head = () => git('rev-parse', 'HEAD');
 	const seed = head();
 	const index = join(target.gitDir, 'index');
 	const save = (expected = seed, progress?: WriteProgress) => inWriteQueue(() => saveExperiment(target, expected, progress));
 	const state = () => ({ head: head(), index: readFileSync(index), story: readFileSync(file('story'), 'utf8') });
-	return { live, file, root, target, index, git, head, seed, save, state };
+	return { live, file, root, roots, target, index, git, head, seed, save, state };
 }
 
 /** 바이트가 같더라도 작업 파일이 덮어써졌는지 확인한다. */
@@ -204,26 +205,36 @@ it.each(formats)('%s 이동 직후 인덱스 잠금 오류가 나도 편집자�
 });
 
 /** 자식 프로세스를 저장 도중 강제로 끝내 JS의 finally가 해 주는 복구에 기대지 않는다. */
-function interrupt(target: WriterCheckout, expected: string, stop: string) {
+function interrupt(roots: WriterRoots, expected: string, stop: string) {
 	const source = [
 		"import { saveExperiment } from './src/slices/content-landing/experiment-save.server.ts';",
 		"import { inWriteQueue } from './src/platform/write-queue.server.ts';",
-		"const {target, expected, stop} = JSON.parse(process.argv[1]);",
+		"import { prepareWriter } from './src/slices/content-landing/writer-guard.server.ts';",
+		"import { gitText } from './src/platform/git.server.ts';",
+		"async function readCheckout(folder) {",
+		"  const parts = await gitText(folder, ['rev-parse', '--path-format=absolute', '--show-toplevel', '--git-common-dir']);",
+		"  const [root, commonDir] = parts.split('\\n');",
+		"  const branch = await gitText(folder, ['branch', '--show-current']);",
+		"  return root === folder ? {commonDir, branch} : null;",
+		"}",
+		"const {roots, expected, stop} = JSON.parse(process.argv[1]);",
+		"const target = await prepareWriter(roots, { readCheckout }, 'inspect');",
+		"if ('message' in target) throw new Error(target.message);",
 		"await inWriteQueue(() => saveExperiment(target, expected, async step => {",
 		"  if (step === stop) process.kill(process.pid, 'SIGKILL');",
 		"}));"
 	].join('\n');
-	const run = spawnSync(process.execPath, ['--input-type=module', '--eval', source, JSON.stringify({ target, expected, stop })],
+	const run = spawnSync(process.execPath, ['--input-type=module', '--eval', source, JSON.stringify({ roots, expected, stop })],
 		{ cwd: HUB, env, timeout: 25_000, encoding: 'utf8' });
 	expect(run.signal, run.stderr).toBe('SIGKILL');
 }
 
 const interruptions = formats.flatMap((format) => ['candidate', 'moved', 'index'].map((step) => ({ format, step })));
 it.each(interruptions)('$format $step 강제 종료 뒤 파일과 커밋을 보존하고 인덱스만 복구한다', async ({ format, step }) => {
-	const { seed, target, save, git, head, file } = await fixture(format);
+	const { seed, roots, target, save, git, head, file } = await fixture(format);
 	writeFileSync(file('story'), 'first');
 	const prior = image(file('story'));
-	interrupt(target, seed, step);
+	interrupt(roots, seed, step);
 	expect(head() === seed).toBe(step === 'candidate');
 	const restarted = await save(head());
 	expect(restarted.problem).toBeNull();
@@ -301,4 +312,29 @@ it('감시를 등록한 쓰기가 아직 진행 중이면 그 뒤에 자동 저�
 	});
 	await done.promise;
 	expect(git('show', 'HEAD:story')).toBe('last');
+});
+
+it.each(['candidate', 'moved'])('%s 뒤 훅 경로가 바뀌면 저장을 멈추고 재개할 때 편집자의 변경을 따로 남긴다', async (stop) => {
+	const { file, git, seed, head, save, index } = await fixture();
+	const story = file('story');
+	writeFileSync(story, '후보 원문');
+	const before = readFileSync(index);
+	await expect(save(seed, async (step) => {
+		if (step !== stop) return;
+		git('config', 'core.hooksPath', 'changed-hooks');
+		writeFileSync(story, '편집자의 새 원문');
+	})).rejects.toThrow(/core.hooksPath/);
+	const interrupted = head();
+	expect(interrupted !== seed).toBe(stop === 'moved');
+	if (stop === 'moved') expect(git('show', 'HEAD:story')).toBe('후보 원문');
+	const edited = image(story);
+	await expect(save(interrupted)).rejects.toThrow(/core.hooksPath/);
+	expect(readFileSync(index)).toEqual(before);
+	expect(image(story)).toEqual(edited);
+	git('config', '--unset', 'core.hooksPath');
+	expect((await save(interrupted)).paths).toEqual(['story']);
+	expect(git('rev-parse', 'HEAD^')).toBe(interrupted);
+	expect(git('show', 'HEAD:story')).toBe('편집자의 새 원문');
+	expect(image(story)).toEqual(edited);
+	expect(git('status', '--porcelain')).toBe('');
 });

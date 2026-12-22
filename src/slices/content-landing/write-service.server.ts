@@ -13,7 +13,7 @@ import { createSyncSchedule, type SyncSchedule } from './sync-schedule.server.ts
 import { createSyncStatus } from './sync-status.server.ts';
 import { transferBlocked, transferDisabled, transferInTurn, transferRequest, transferUnknown, type SyncOptions } from './transfer-service.server.ts';
 import type { WritePorts as BaseWritePorts } from './ports.ts';
-import { prepareWriter, type WriterCheckout } from './writer-guard.server.ts';
+import { bindWriter, prepareWriter, recheckWriter, writerRefusal, type WriterCheckout } from './writer-guard.server.ts';
 import { openWriteTransaction, type WriteTransaction } from './transaction.server.ts';
 import type { WriteReport } from './write.wire.ts';
 import { blocked, createReviewReader, notice, reviewTag } from './write-review.server.ts';
@@ -39,6 +39,21 @@ export type WriteStartup = { startBlocked?: true };
 const uncertain = () => refused(503, '저장 결과를 확인할 수 없습니다. 현재 상태를 다시 확인해 주세요.');
 const paused = () => refused(409, '외부 변경이나 중단 기록을 먼저 확인해 주세요.');
 
+/** 연결 워크트리의 인덱스는 개별 폴더에, 브랜치의 잠금은 공용 폴더에 있다. 조회로 잠금을 풀지 않는다. */
+function lockMessage(writer: WriterCheckout | undefined): string | undefined {
+	if (!writer) return;
+	try {
+		if (lstatSync(join(writer.gitDir, 'index.lock'), { throwIfNoEntry: false })) {
+			return 'Git 인덱스가 잠겨 있습니다(index.lock). 잠금을 지우지 말고 Git 작업이 끝난 뒤 다시 확인하세요.';
+		}
+		if (lstatSync(join(writer.commonDir, 'refs/heads/main.lock'), { throwIfNoEntry: false })) {
+			return '라이브 브랜치가 잠겨 있습니다(main.lock). 잠금을 지우지 말고 Git 작업이 끝난 뒤 다시 확인하세요.';
+		}
+	} catch {
+		return 'Git 잠금을 확인할 수 없습니다. 운영자에게 확인을 요청하세요.';
+	}
+}
+
 /** 검증 거절과 판 경합을 구분한다. 성공 후 파일과 검토 상태는 새 GET으로 읽는다. */
 function completed(report: WriteReport): Response {
 	if (report.problem === null) return new Response(null, { status: 204, headers: responseHeaders() });
@@ -54,7 +69,8 @@ async function pendingRecord(root: string): Promise<boolean> {
 	if (!marker) return false;
 	if (!marker.isFile() && !marker.isDirectory()) return true;
 	const gitDir = await gitText(root, ['rev-parse', '--absolute-git-dir']);
-	return lstatSync(join(gitDir, 'hub-write.json'), { throwIfNoEntry: false }) !== undefined;
+	// 버리기는 브랜치를 옮기지 않아 복구 폴더만 남을 수 있다. 깨진 링크도 중단 흔적으로 본다.
+	return ['hub-write.json', 'hub-restore'].some((name) => lstatSync(join(gitDir, name), { throwIfNoEntry: false }));
 }
 
 /** 오류 코드에도 사용자 경로나 다른 값이 들어올 수 있다. 운영 로그에는 고정한 분류만 남긴다. */
@@ -70,23 +86,21 @@ function readOnlyReason(message: string): string | null {
 	return 'content-checkout';
 }
 
+/** 예외 뒤에 붙인 괄호 안의 오류 코드는 외부 입력일 수 있다. */
+function explainReadOnly(detail: string): string {
+	const [message] = detail.split(' (', 1);
+	const reason = readOnlyReason(message);
+	if (reason) console.warn('[content-landing] read-only: ' + reason);
+	return message === detail ? message : message + '.';
+}
+
 /** 서버 시작 시 허가와 복구를 끝낸다. GET은 이때 받은 핸들만 쓰고, 변경은 같은 큐 안에서 허가부터 다시 본다. */
 export function createWriteService<C extends { commit: string }>(roots: Roots, ports: WritePorts<C>, options: Options) {
 	const landing = createLanding(ports.landing, (branch, head) => schedule.landed(branch, head));
 	const reader = createReviewReader(options.testResources);
+	let target: WriterCheckout | undefined;
 	let disabledMessage = '읽기 전용입니다.';
 	const readOnly = (message = disabledMessage) => refused(403, message);
-	const prepare = async () => {
-		const writer = await prepareWriter({ hubRoot: roots.hubRoot, contentRoot: roots.contentRoot }, ports);
-		if ('message' in writer) {
-			// prepareWriter의 고정 안내만 전달한다. 예외 뒤에 붙인 괄호 안의 오류 코드는 외부 입력일 수 있다.
-			const [message] = writer.message.split(' (', 1);
-			const reason = readOnlyReason(message);
-			if (reason) console.warn('[content-landing] read-only: ' + reason);
-			return { message: message === writer.message ? message : message + '.' };
-		}
-		return writer;
-	};
 	const experiments = ports.experiments && createExperimentService(roots.hubRoot, ports, ports.experiments, (signal, save) => {
 		const failed = () => {
 			if (!signal.aborted) throw new Error('자동 저장을 마치지 못했습니다.');
@@ -97,19 +111,31 @@ export function createWriteService<C extends { commit: string }>(roots: Roots, p
 	let firstBuild = ports.firstBuild;
 	let schedule: SyncSchedule;
 	let status: ReturnType<typeof createSyncStatus>;
-	const recovery = options.building ? Promise.resolve(null) : inWriteQueue(async () => {
-		const writer = await prepare();
+	const openingWriter = options.building ? Promise.resolve(null) : inWriteQueue(async () => {
+		// 끊긴 쓰기의 권한이 사라졌다면 새로 설치해 복구를 허가하지 않는다.
+		const mode = await pendingRecord(roots.contentRoot) ? 'inspect' : 'install';
+		const writer = await prepareWriter({ hubRoot: roots.hubRoot, contentRoot: roots.contentRoot }, ports, mode);
 		if ('message' in writer) {
-			if (await pendingRecord(roots.contentRoot)) return undefined;
-			disabledMessage = writer.message;
+			disabledMessage = explainReadOnly(writer.message);
+			if (mode === 'inspect' || await pendingRecord(roots.contentRoot)) return undefined;
 			return null;
 		}
-		const tx = await openWriteTransaction(writer);
-		await experiments?.start(writer);
-		const recovery = await tx.recover();
-		if (recovery.problem !== null && recovery.problem !== 'external') return undefined;
-		if (ports.sync?.remote) history = await openSyncHistory(writer, ports.sync.remote, ports.sync.now).catch(() => undefined);
-		return tx;
+		target = writer;
+		try {
+			const tx = await openWriteTransaction(writer);
+			await experiments?.start(writer);
+			const recovery = await tx.recover();
+			if (recovery.problem !== null && recovery.problem !== 'external') return undefined;
+			const site = await bindWriter(writer);
+			if (ports.sync?.remote) history = await openSyncHistory(writer, ports.sync.remote, ports.sync.now).catch(() => undefined);
+			return { tx, writer, site };
+		} catch {
+			// 복구할 기록을 배제할 수 있을 때만 기존 읽기 경로를 연다. 확인하지 못한 파일에는 쓰지 않는다.
+			if (mode === 'inspect' || await pendingRecord(roots.contentRoot) || lockMessage(writer)) return undefined;
+			console.warn('[content-landing] read-only: unsupported-checkout');
+			disabledMessage = 'Git 파일을 확인할 수 없어 읽기만 허용합니다. 링크·서브모듈과 폴더 읽기 권한을 확인하세요.';
+			return null;
+		}
 	}).catch(() => undefined);
 
 	/** 큐가 회차 하나를 소유한다. 원격 반영이 게시를 마치지 못하면 일반 쓰기와 같은 복구 슬롯에 남긴다. */
@@ -134,7 +160,8 @@ export function createWriteService<C extends { commit: string }>(roots: Roots, p
 	}, () => null, () => null);
 
 	/** 충돌·수동 정지를 복원한 뒤에만 최초 타이머를 연다. 타이머와 상태 조회는 쓰기 차례 밖에 둔다. */
-	const startup = recovery.then((tx) => {
+	const startup = openingWriter.then((opened) => {
+		const tx = opened && opened.tx;
 		schedule = createSyncSchedule({
 			enabled: !options.building && !!ports.sync?.remote,
 			initial: history?.initial ?? (tx ? { report: unsafeHistory, lastSyncedAt: null } : undefined),
@@ -181,8 +208,10 @@ export function createWriteService<C extends { commit: string }>(roots: Roots, p
 		apply: (tx: WriteTransaction, writer: WriterCheckout) => Promise<T>,
 		disabled: (message: string) => T, unknown: () => T, signal?: AbortSignal
 	): Promise<T> {
-		const tx = await startup;
-		if (!tx) return disabled(disabledMessage);
+		const opened = await openingWriter;
+		if (opened === undefined) return unknown();
+		if (opened === null) return disabled(disabledMessage);
+		const { tx, writer, site } = opened;
 		return inWriteQueue(async () => {
 			// 첫 설치가 만드는 임시 파일을 외부 편집으로 분류하지 않는다. 이후에는 모든 경로를 그대로 대조한다.
 			if (firstBuild) {
@@ -190,13 +219,20 @@ export function createWriteService<C extends { commit: string }>(roots: Roots, p
 				firstBuild = undefined;
 			}
 			if (signal?.aborted) return disabled(disabledMessage);
-			// 같은 이름의 다른 리포로 바뀌었으면 훅 설치 전부터 멈춘다. 시작 때 고정한 핸들만 사용한다.
-			await tx.inspect();
-			const writer = await prepare();
-			if ('message' in writer) return disabled(writer.message);
 			try {
-				if (!await landing.resume(tx)) return unknown();
+				// 설치는 처음 한 번으로 끝낸다. 실험 저장과 미완 반영 재개에도 시작 때 고정한 자격이 필요하다.
+				await recheckWriter(site);
+				if (landing.interrupted()) {
+					if (!await landing.resume(tx)) return unknown();
+					await recheckWriter(site);
+				}
 				return await apply(tx, writer);
+			} catch (cause) {
+				const reason = writerRefusal(cause);
+				if (!reason) throw cause;
+				const message = explainReadOnly(reason);
+				// 미완료 기록이나 게시 대기가 남으면 단순 거절로 답하지 않는다.
+				return landing.interrupted() || await pendingRecord(roots.contentRoot) ? unknown() : disabled(message);
 			} finally {
 				reader.invalidate();
 			}
@@ -204,11 +240,16 @@ export function createWriteService<C extends { commit: string }>(roots: Roots, p
 	}
 
 	const write = (apply: (tx: WriteTransaction, recovery: WriteReport) => Promise<Response>) =>
-		authorized(async (tx) => {
+		authorized(async (tx, writer) => {
+			const lock = lockMessage(writer);
+			if (lock) return refused(await pendingRecord(roots.contentRoot) ? 503 : 409, lock);
 			const recovery = await tx.recover();
 			if (recovery.problem !== null && recovery.problem !== 'external') return paused();
 			return apply(tx, recovery);
-		}, readOnly, uncertain);
+		}, readOnly, () => {
+			const lock = lockMessage(target);
+			return lock ? refused(503, lock) : uncertain();
+		});
 
 	/** landBranch가 복구로 얻은 HEAD를 반영의 기준으로 잡는다. */
 	const land = async (request: Request) => {
@@ -250,8 +291,9 @@ export function createWriteService<C extends { commit: string }>(roots: Roots, p
 	const review = async (request: Request) => {
 		if (request.method === 'GET' || request.method === 'HEAD') {
 			const tx = await startup;
-			if (tx && !landing.interrupted()) return reader.get(tx);
-			const info = tx === null ? notice('disabled', disabledMessage) : blocked();
+			const lock = lockMessage(target);
+			if (tx && !landing.interrupted() && !lock) return reader.get(tx);
+			const info = tx === null ? notice('disabled', disabledMessage) : blocked(lock);
 			return Response.json(info.body, { headers: responseHeaders() });
 		}
 		if (request.method !== 'POST') return refused(405, '허용하지 않는 요청입니다.');
@@ -275,7 +317,8 @@ export function createWriteService<C extends { commit: string }>(roots: Roots, p
 		if (!path) return refused(404, '파일을 찾지 못했습니다.');
 		if (request.method === 'GET' || request.method === 'HEAD') {
 			const tx = await startup;
-			if (!tx) return readOnly();
+			if (tx === undefined) return uncertain();
+			if (tx === null) return readOnly();
 			return tx.read(path).then(({ bytes }) => testFile(bytes)).catch(uncertain);
 		}
 		if (request.method !== 'PUT') return refused(405, '허용하지 않는 요청입니다.');

@@ -71,6 +71,12 @@ export function fakePlayback(o: { flowing?: boolean } = {}): FakePlayback {
 	let place: Place = HELD;
 	let awaiting: number | null = null;
 	const stopOf = (index: number): TimelineJson['stops'][number] | null => deck?.stops[index] ?? null;
+	/** 두 기준 그림을 쓰는 전환은 도착까지 첫 시각을 유지한다. */
+	const crossingFlow = (start: number | null, current: number | null): Flow => {
+		const to = stopOf(stop);
+		if (!to) throw new Error('시험의 결함: 덱 밖의 자리');
+		return { from: to.at, anchor: deck?.segments[to.segment]?.morphCandidates.length ? current : start };
+	};
 	const frame = (json: FrameJson): PlaybackEffectJson => {
 		frames.push(json);
 		return { frame: json };
@@ -125,7 +131,7 @@ export function fakePlayback(o: { flowing?: boolean } = {}): FakePlayback {
 		}
 		const start = place.start ?? now;
 		const t = Math.min(1, Math.max(0, now - start) / to.dur);
-		const flow: Flow = place.kind === 'moving' ? anchored(place.flow, now) : { from: to.at, anchor: start };
+		const flow = place.kind === 'moving' ? anchored(place.flow, now) : crossingFlow(start, now);
 		if (t === 1) {
 			place = { kind: 'dwelling', flow };
 			return arrival(stop, timeAt(flow, now));
@@ -138,7 +144,7 @@ export function fakePlayback(o: { flowing?: boolean } = {}): FakePlayback {
 		if (place.kind === 'held') return startNext(stop, { from: stopOf(stop)?.at ?? 0, anchor: null });
 		if (place.kind === 'dwelling') return startNext(stop, place.flow);
 		// 가는 중의 다음: 지금 이동을 끝낸 것으로 보고 다음 이동을 시작한다. 다음 자리가 없으면 같은 번호로 닿는다
-		const flow: Flow = place.kind === 'moving' ? place.flow : { from: stopOf(stop)?.at ?? 0, anchor: place.start };
+		const flow = place.kind === 'moving' ? place.flow : crossingFlow(place.start, null);
 		if (stopOf(stop + 1) !== null) return startNext(stop, flow);
 		place = { kind: 'dwelling', flow };
 		return arrival(stop, timeAt(flow, now));

@@ -1,9 +1,10 @@
 /** 저장·복구를 시작하기 전에 서버가 쓸 수 있는 실제 Git 워크트리를 한 곳으로 한정한다. */
+import { lstatSync } from 'node:fs';
 import { lstat, realpath } from 'node:fs/promises';
 import { dirname, join, resolve } from 'node:path';
-import { bindCheckout, checkAnchor } from './checkout.server.ts';
+import { bindCheckout, checkAnchor, type Checkout, type WriteTarget } from './checkout.server.ts';
 import { writerGit as git, writerHookPath } from './writer-route.server.ts';
-import { installWriterHook, type WriterCheckout } from './writer-hook.server.ts';
+import { hasWriterFiles, inspectWriterHook, installWriterHook, type WriterCheckout } from './writer-hook.server.ts';
 
 export type { WriterCheckout };
 
@@ -17,6 +18,64 @@ export type WriterPorts = {
 
 /** 확인에 실패한 위치와 원인을 알린다. 복구를 포함해 어떠한 쓰기도 시작할 수 없다. */
 export type WriterReadOnly = { message: string };
+
+/** Git·파일 검사를 통과한 핸들에만 검사 문맥을 붙인다. 경로나 직렬화 사본으로 권한을 넘기지 않는다. */
+type Permission = { roots: WriterRoots; ports: WriterPorts; hub: string; anchors: Checkout[] };
+const prepared = new WeakMap<WriteTarget | Checkout, Permission>();
+
+const unavailable = Symbol('쓰기 허가가 바뀌었습니다.');
+const denied = (message: string) => new Error(message, { cause: unavailable });
+
+/** 호출자가 인프라 오류와 허가 거절을 구분할 때만 쓴다. */
+export function writerRefusal(cause: unknown): string | null {
+	return cause instanceof Error && cause.cause === unavailable ? cause.message : null;
+}
+
+/** 마지막 Git 조회를 기다리는 동안 바뀔 수 있는 폴더와 두 관리 파일을 동기적으로 확인한다. */
+export function confirmWriter(site: Checkout): void {
+	const permission = prepared.get(site);
+	if (!permission) {
+		if (hasWriterFiles(site)) throw denied('관리 워크트리의 쓰기 허가를 다시 확인해 주세요.');
+		return;
+	}
+	permission.anchors.forEach(checkAnchor);
+	checkAnchor(site);
+	const branch = permission.roots.experiment?.branch ?? 'main';
+	const problem = inspectWriterHook({ ...site, branch });
+	if (problem) throw denied(problem);
+}
+
+/** 내용의 HEAD는 저장·복구 중 움직일 수 있다. 허브는 분리된 HEAD도 허용하되 실제 위치를 고정한다. */
+function hubIdentity(...paths: string[]): string {
+	return JSON.stringify(paths.map((path) => {
+		const stat = lstatSync(path, { bigint: true });
+		return [path, String(stat.dev), String(stat.ino)];
+	}));
+}
+
+/** 서버는 prepareWriter가 준 원본을 넘긴다. 관리 파일 없는 독립 Git에서는 저수준 트랜잭션도 쓸 수 있다. */
+export async function bindWriter(target: WriteTarget): Promise<Checkout> {
+	const site = await bindCheckout(target);
+	const permission = prepared.get(target);
+	if (permission) prepared.set(site, permission);
+	confirmWriter(site);
+	return site;
+}
+
+/** 시작 때의 허브·라이브·실험을 그대로 다시 검사한다. 사라진 훅이나 쓰기 표시는 복구하지 않는다. */
+export async function recheckWriter(site: Checkout): Promise<void> {
+	const permission = prepared.get(site);
+	if (!permission) return confirmWriter(site);
+	const { roots, ports, anchors, hub } = permission;
+	const current = await prepareWriter(roots, ports, 'inspect');
+	if ('message' in current) throw denied(current.message);
+	if (prepared.get(current)?.hub !== hub || current.root !== site.root || current.gitDir !== site.gitDir ||
+		current.commonDir !== site.commonDir || 'refs/heads/' + current.branch !== site.ref) {
+		throw denied('허브 또는 관리 워크트리가 바뀌었습니다. 쓰기 대상을 확인해 주세요.');
+	}
+	anchors.forEach(checkAnchor);
+	checkAnchor(site);
+}
 
 /** 예제 폴더가 별도 리포이거나 링크여도 기본 설정으로 그 리포를 관리하지 않는다. 예제가 없는 설치는 허용한다. */
 async function defaultExample(hub: string): Promise<string | null> {
@@ -97,15 +156,19 @@ async function stillCurrent(tree: WriterCheckout, path: string): Promise<boolean
  * 서버 큐에서 시작·쓰기 직전에 호출한다. 라이브는 설정에 든 main이다. 실험은 서버가 직접 만든 뒤 또는 인계를
  * 확인한 뒤에만 받으며, 작업 공간 목록에 있다는 이유로 지정하지 않는다. 실패하면 읽기 전용 사유를 돌려준다.
  */
-export async function prepareWriter(roots: WriterRoots, ports: WriterPorts): Promise<WriterCheckout | WriterReadOnly> {
+export async function prepareWriter(
+	roots: WriterRoots, ports: WriterPorts, mode: 'install' | 'inspect' | { confirmExperiment: () => void } = 'install'
+): Promise<WriterCheckout | WriterReadOnly> {
 	let checking = '허브의 Git 최상위와 공용 디렉터리';
 	try {
 		const hubRoot = await realpath(roots.hubRoot);
 		if (hubRoot !== resolve(roots.hubRoot)) return { message: '설정한 허브 경로가 링크로 바뀌었습니다.' };
 		const hub = await ports.readCheckout(hubRoot);
-		if (!hub || !(await gitDirectory(hubRoot, hub.commonDir))) {
+		const hubDir = hub && await gitDirectory(hubRoot, hub.commonDir);
+		if (!hub || !hubDir) {
 			return { message: '허브의 Git 최상위와 공용 디렉터리를 확인하지 못했습니다.' };
 		}
+		const identity = hubIdentity(hubRoot, hubDir, hub.commonDir);
 		checking = '내용 폴더의 Git 최상위와 관리 경로';
 		const example = await defaultExample(hubRoot);
 		const content = await realpath(roots.contentRoot);
@@ -140,10 +203,19 @@ export async function prepareWriter(roots: WriterRoots, ports: WriterPorts): Pro
 		const refused = await checkTarget(trees);
 		if (refused) return refused;
 		checking = 'pre-commit 훅과 워크트리의 쓰기 표시';
-		const verify = () => anchors.forEach(checkAnchor);
+		// 새 실험은 라이브의 기존 권한을 전제로 자기 표시만 설치한다. 마지막 Git 조회 뒤에도 인계를 확인한다.
+		if (typeof mode === 'object' && target === live) return { message: '표시할 실험 워크트리가 없습니다.' };
+		const verify = () => {
+			anchors.forEach(checkAnchor);
+			if (typeof mode === 'object') mode.confirmExperiment();
+		};
 		verify();
-		const problem = await installWriterHook(target, verify, async () => (await checkTarget(trees))?.message ?? null);
-		return problem ? { message: problem } : target;
+		const problem = await installWriterHook(target, verify, async () => (await checkTarget(trees))?.message ?? null,
+			typeof mode === 'object' ? 'mark' : mode);
+		if (problem) return { message: problem };
+		const experiment = target === live ? undefined : { root: target.root, branch: target.branch };
+		prepared.set(target, { roots: { hubRoot, contentRoot: content, experiment }, ports, hub: identity, anchors });
+		return target;
 	} catch (error) {
 		const detail = error instanceof Error && 'code' in error ? ' (' + String(error.code) + ')' : '';
 		return { message: checking + ' 확인에 실패했습니다' + detail + '.' };

@@ -1,9 +1,13 @@
 /** 권한 확인을 마친 서버가 큐 안에서 사용하는 저장·반영·외부 수정 처리. */
 import { GIT_BUFFER_LIMIT, moveBranch } from '../../platform/git.server.ts';
 import { writeInTurn } from '../../platform/write-queue.server.ts';
-import { bindCheckout, readHead, type Checkout, type WriteTarget } from './checkout.server.ts';
+import { readHead, type Checkout, type WriteTarget } from './checkout.server.ts';
+import { bindWriter, confirmWriter, recheckWriter } from './writer-guard.server.ts';
+import { checkDeletedDecks } from './deleted-decks.server.ts';
+import { keepsIgnored } from './ignore-rules.server.ts';
 import { advances, blobName, candidate, difference, readCommitted, readIndex, treeOf, type Tree } from './objects.server.ts';
-import { discard, inspect, recordWrite, recover, report, stillCurrent, type WriteProgress } from './recovery.server.ts';
+import { cancelUnmoved, discard, inspect, recordWrite, recover, report, stillCurrent, type WriteProgress } from './recovery.server.ts';
+import { indexSnapshot, sameIndex } from './index-lock.server.ts';
 import { compareDisk, distinctPaths, sameChanges } from './worktree.server.ts';
 import { NoRecord, WriteRecord } from './write.model.ts';
 import { ObjectName, WritePath } from './write.values.ts';
@@ -65,14 +69,18 @@ function exactBatch(site: Checkout, before: Tree, after: Tree, changes: readonly
 async function unchanged(
 	site: Checkout, record: WriteRecord, before: Tree, after: Tree, reviewed: readonly FileChange[], recorded: boolean
 ): Promise<boolean> {
+	// 외부 수락은 확인받은 규칙이 이미 디스크에 있다. 나머지는 기록 전과 ref 이동 직전에 확인한다.
+	if (!reviewed.length && !await keepsIgnored(site, before, after, record.paths.map(path => path.text))) return false;
 	const index = await readIndex(site);
 	if (!index || difference(before, index).length) return false;
 	const disk = await compareDisk(site, before, after);
-	return disk !== null && disk.different.length === reviewed.length && sameChanges(disk.changes, reviewed) &&
-		await stillCurrent(site, record.from, recorded ? record : new NoRecord());
+	if (!disk || disk.different.length !== reviewed.length || !sameChanges(disk.changes, reviewed)) return false;
+	// 전체 파일을 읽는 동안 등록이나 Git의 훅 경로가 바뀔 수 있다. 마지막에 자격과 HEAD·기록을 함께 본다.
+	await recheckWriter(site);
+	return await stillCurrent(site, record.from, recorded ? record : new NoRecord()) && checkDeletedDecks(site, record, after);
 }
 
-/** 두 끝의 실제 경로를 기록하고 비교 후 이동한다. 실패한 ref 갱신은 기록을 지우거나 되돌리지 않는다. */
+/** 이동 전 재검사나 Git의 기대값 갱신에 실패하면 이 호출의 미이동 기록만 회수할 수 있다. */
 async function publish(
 	site: Checkout, from: ObjectName, to: ObjectName, before: Tree, after: Tree,
 	reviewed: readonly FileChange[], progress?: WriteProgress
@@ -86,19 +94,23 @@ async function publish(
 	}
 	const record = new WriteRecord(from, to, paths);
 	await progress?.('candidate');
-	if (!await unchanged(site, record, before, after, reviewed, false) || !recordWrite(site, record)) {
-		return report(from, 'conflict');
-	}
+	const index = indexSnapshot(site);
+	if (!await unchanged(site, record, before, after, reviewed, false) || !sameIndex(site, index)) return report(from, 'conflict');
+	confirmWriter(site);
+	const owns = recordWrite(site, record);
+	if (!owns) return report(from, 'conflict');
 	await progress?.('recorded');
-	if (!await unchanged(site, record, before, after, reviewed, true)) return report(await readHead(site), 'conflict');
+	if (!await unchanged(site, record, before, after, reviewed, true) || !sameIndex(site, index) || !owns()) {
+		return cancelUnmoved(site, record, owns, index, before, after);
+	}
+	confirmWriter(site);
 	try {
 		await moveBranch(site.root, site.ref, from.text, to.text);
-	} catch (error) {
-		const current = await readHead(site);
-		if (current.text !== from.text) return report(current, 'conflict');
-		throw error;
+	} catch {
+		return cancelUnmoved(site, record, owns, index, before, after);
 	}
 	await progress?.('moved');
+	await recheckWriter(site);
 	return recover(site, progress, record);
 }
 
@@ -108,6 +120,7 @@ async function save(
 	progress?: WriteProgress, review?: ResolveExternal['action']
 ): Promise<WriteReport> {
 	const files = snapshot(changes);
+	await recheckWriter(site);
 	const inspection = review ? await inspect(site) : null;
 	const start = inspection ?? await recover(site, progress);
 	const head = ObjectName.parse(start.head, site.format);
@@ -134,6 +147,7 @@ async function save(
 async function apply(
 	site: Checkout, expected: string, commit: string, progress?: WriteProgress
 ): Promise<WriteReport> {
+	await recheckWriter(site);
 	const start = await recover(site, progress);
 	if (start.problem) return start;
 	const head = ObjectName.parse(start.head, site.format);
@@ -146,7 +160,7 @@ async function apply(
 
 /** 허가받은 체크아웃을 고정한다. 저장·반영·동기화를 한 요청으로 묶는 쪽이 큐를 소유한다. */
 export async function openWriteTransaction(target: WriteTarget, progress?: WriteProgress): Promise<WriteTransaction> {
-	const site = await bindCheckout(target);
+	const site = await bindWriter(target);
 	return {
 		read: async (path, commit) => {
 			const current = await readHead(site);
@@ -155,7 +169,10 @@ export async function openWriteTransaction(target: WriteTarget, progress?: Write
 			return readCommitted(site, head, path);
 		},
 		inspect: () => inspect(site),
-		recover: () => writeInTurn(() => recover(site, progress)),
+		recover: () => writeInTurn(async () => {
+			await recheckWriter(site);
+			return recover(site, progress);
+		}),
 		save: (input) => writeInTurn(() => save(site, input, progress)),
 		apply: ({ expected, commit }) => writeInTurn(() => apply(site, expected, commit, progress)),
 		resolveExternal: (input) => writeInTurn(async () => {
