@@ -268,3 +268,51 @@ it('0과 1은 실제 원본을 보이고 중간으로 돌아와도 그림을 다
 	expect(visible).toBe(true);
 	expect(target.getAttribute('style')).toBeNull();
 });
+
+it('목록의 시작·역순·항목별 번호는 남기되 식별자·초점·이벤트 속성은 복제하지 않는다', () => {
+	const a = scene();
+	const b = scene();
+	const source = heading(a, 'list', '');
+	source.innerHTML = '<ol id="days" start="7" reversed tabindex="0"><li value="5" onclick="go()">목</li><li>수</li></ol>';
+	const original = source.outerHTML;
+	heading(b, 'list', '뒤');
+	const result = composeMorph(a, b, names('list'));
+	expect(result.matched).toEqual(['list']);
+	result.draw(half);
+	const list = layer().querySelector('ol');
+	expect(list?.start).toBe(7);
+	expect(list?.reversed).toBe(true);
+	expect(list?.querySelector('li')?.value).toBe(5);
+	expect(list?.querySelectorAll('li')[1].hasAttribute('value')).toBe(false);
+	expect(layer().querySelector('[id],[tabindex],[onclick]')).toBeNull();
+	result.close();
+	expect(source.outerHTML).toBe(original);
+});
+
+it('복제할 수 없는 그림과 초점이 남은 원본을 그대로 두고 다른 짝만 옮긴다', () => {
+	const a = scene();
+	const b = scene();
+	const skipped = ['input', 'script', 'video', 'focus', 'blend'];
+	for (const key of [...skipped, 'plain']) {
+		const source = heading(a, key, '앞');
+		heading(b, key, '뒤');
+		if (key === 'focus') {
+			source.tabIndex = 0;
+			source.focus();
+		} else if (key === 'blend') source.style.mixBlendMode = 'multiply';
+		else if (key !== 'plain') source.append(document.createElement(key));
+	}
+	const focused = document.activeElement;
+	const original = a.frame.target.innerHTML;
+	const result = composeMorph(a, b, names(...skipped, 'plain'));
+	expect(result.matched).toEqual(['plain']);
+	expect(result.excluded.map(({ name }) => name)).toEqual(skipped);
+	expect(result.excluded.every(({ reason }) => reason.includes('앞 장면'))).toBe(true);
+	result.draw(half);
+	expect(layer().querySelector('input,script,video,[tabindex]')).toBeNull();
+	expect(document.activeElement).toBe(focused);
+	expect(a.frame.target.querySelectorAll('[inert]')).toHaveLength(1);
+	result.close();
+	expect(document.activeElement).toBe(focused);
+	expect(a.frame.target.innerHTML).toBe(original);
+});

@@ -1,10 +1,10 @@
 import { createHash, randomUUID } from 'node:crypto';
-import { constants, type Stats } from 'node:fs';
-import { lstat, mkdir, open, readdir, readFile, realpath, rename, stat, symlink, writeFile } from 'node:fs/promises';
-import { dirname, isAbsolute, join, relative, sep } from 'node:path';
+import { constants, type BigIntStats, type Stats } from 'node:fs';
+import { lstat, mkdir, open, readdir, readFile, readlink, realpath, rename, stat, symlink, writeFile } from 'node:fs/promises';
+import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import type * as Ts from 'typescript';
 import { resolveLinkInside } from '../../platform/resolve-link.server.ts';
-import type { SkippedJson } from './generation.wire.ts';
+import type { SkippedJson, SourcePinJson } from './generation.wire.ts';
 import { ForbiddenApi, SceneIdMismatch, ThemeOutsideRoot } from './build.model.ts';
 import {
 	ApiName,
@@ -30,8 +30,8 @@ import { forbiddenModule } from './import-rule.decide.ts';
 
 /** path 는 논리 경로, target 은 같은 뿌리에서 링크를 푼 경로다. */
 export type TrackedFile = { path: TrackedPath; target?: string; bytes: Uint8Array };
-/** 파일 링크에는 대상의 바이트도 있다. 폴더 링크는 빈 파일과 구별해 경로 쌍만 기록한다. */
-type GenerationInput = TrackedFile | { path: TrackedPath; target: string; bytes: null };
+/** 끊긴 장면 이름 링크도 캐시에서 같은 감시 경로를 찾도록, 실제 폴더 링크와 구별해 기록한다. */
+type GenerationInput = TrackedFile | { path: TrackedPath; target: string; bytes: null; missing?: true };
 
 const roleLabel = (root: TrackedRoot): string => {
 	if (root instanceof HubScenes) return 'hub-scenes';
@@ -53,15 +53,16 @@ export function generationId(hubVersion: string, files: readonly GenerationInput
 
 /** 세대 전체와 개별 장면, 잠금 파일에 대해 논리 경로·링크·내용을 묶는다. */
 export function sourceDigest(hubVersion: string, files: readonly GenerationInput[]): string {
-	const keyed = files.map(({ path, target, bytes }) => ({
-		key: `${roleLabel(path.root)}\0${path.path}\0${target ?? path.path}`,
-		bytes
+	const keyed = files.map((file) => ({
+		key: `${roleLabel(file.path.root)}\0${file.path.path}\0${file.target ?? file.path.path}`,
+		size: file.bytes === null ? (file.missing ? 'missing' : 'link') : file.bytes.length,
+		bytes: file.bytes
 	}));
 	keyed.sort((a, b) => (a.key < b.key ? -1 : a.key > b.key ? 1 : 0));
 	const hash = createHash('sha256');
 	hash.update(`hub\0${hubVersion}\0`);
 	for (const file of keyed) {
-		hash.update(`${file.key}\0${file.bytes?.length ?? 'link'}\0`);
+		hash.update(`${file.key}\0${file.size}\0`);
 		if (file.bytes !== null) hash.update(file.bytes);
 	}
 	return hash.digest('hex');
@@ -75,31 +76,89 @@ export type SourceSnapshot = {
 	files: readonly GenerationInput[];
 	/** Vite가 직접 열 수 있는 큰 자산은 컴파일할 때만 디스크에도 적는다. */
 	materializeAssets(): Promise<void>;
+	pins: SourcePinJson[];
 };
 
 /** 공개하는 세대 목록에는 사본의 경로나 모듈 이름을 쓰지 않는다. */
 export const scenePathKey = (base: 'content' | 'hub-src', path: string): string =>
 	createHash('sha256').update(base + '/' + path).digest('hex');
 
-/** 같은 파일을 가리키는 링크도 감시한다. 폴더 교체나 새 파일 알림에는 가장 가까운 상위 폴더의 범위를 쓴다. */
-export function sceneInputs(snapshot: SourceSnapshot, modules: Map<string, Set<string>>): [string, string[]][] {
-	const paths = new Map<string, Set<string>>();
-	for (const { path, target } of snapshot.files) {
-		if (!(path.root instanceof HubScenes || path.root instanceof ContentScenes)) continue;
-		const hub = path.root instanceof HubScenes;
-		const root = hub ? join(snapshot.hub, 'src') : snapshot.content;
-		const owners = modules.get(join(root, 'scenes', target ?? path.path));
-		if (!owners) continue;
-		const parts = ['scenes', ...path.path.split('/')];
-		while (parts.length) {
-			const key = scenePathKey(hub ? 'hub-src' : 'content', parts.join('/'));
-			const scenes = paths.get(key) ?? new Set<string>();
-			for (const id of owners) scenes.add(id);
-			paths.set(key, scenes);
-			parts.pop();
+/** 감시와 원문 서명 모두 실제로 그 파일을 쓰는 진입점에 귀속한다. 폴더 교체와 링크도 감시한다. */
+export function sceneInputs(snapshot: SourceSnapshot, modules: ReadonlyMap<string, Set<string>>) {
+	const index: [string, string[]][] = [];
+	const sources = new Map<string, GenerationInput[]>();
+	const sceneIds = new Set<string>();
+	for (const owners of modules.values()) for (const id of owners) sceneIds.add(id);
+	for (const [base, root, kind] of [
+		['hub-src', join(snapshot.hub, 'src', 'scenes'), HubScenes],
+		['content', join(snapshot.content, 'scenes'), ContentScenes]
+	] as const) {
+		const paths = new Map<string, Set<string>>();
+		const add = (file: string, owners: Set<string>, includeRoot = true): void => {
+			for (let path = file; (includeRoot && path === root) || path.startsWith(root + sep); path = dirname(path)) {
+				const scenes = paths.get(path) ?? new Set<string>();
+				for (const id of owners) scenes.add(id);
+				paths.set(path, scenes);
+			}
+		};
+		// 파일과 glob 의 기준 폴더. 일치하는 파일이 아직 하나도 없을 수 있다.
+		for (const [file, owners] of modules) add(file, owners);
+		// 장면 이름의 폴더 링크 아래에 진입 파일이 생기면 목록은 링크 이름으로 충돌을 찾지만
+		// 감시는 실제 폴더 이름으로 알린다. 폴더만 연결해 그 안의 기존 파일은 사용자를 늘리지 않는다.
+		// 끊긴 링크는 해당 경로만 기다린다. 뿌리의 무관한 새 파일까지 이 장면의 입력으로 잡지 않는다.
+		for (const input of snapshot.files) {
+			const { path } = input;
+			if (path.root instanceof kind && input.bytes === null && sceneIds.has(path.path)) {
+				add(join(root, input.target), new Set([path.path]), !input.missing);
+			}
+		}
+		for (const input of snapshot.files) {
+			const { path, target } = input;
+			if (!(path.root instanceof kind)) continue;
+			const real = join(root, target ?? path.path);
+			const owners = paths.get(real);
+			if (!owners) continue;
+			if (target !== undefined && path.path !== target) {
+				// 상위 폴더 링크는 사본 순회가 거기서 끝나더라도 대상 폴더의 사용자에게 알린다.
+				add(join(root, path.path), owners, input.bytes !== null || !input.missing);
+			} else if (input.bytes !== null) {
+				for (const id of owners) {
+					const files = sources.get(id) ?? [];
+					files.push(input);
+					sources.set(id, files);
+				}
+			}
+		}
+		for (const [file, owners] of paths) {
+			// 더 가까운 하위 폴더의 항목이 있어도 위에서 시작한 재귀 glob 의 새 파일을 놓치지 않는다.
+			if (!snapshot.sources.has(file)) {
+				for (let dir = dirname(file); dir === root || dir.startsWith(root + sep); dir = dirname(dir)) {
+					for (const id of modules.get(dir) ?? []) owners.add(id);
+				}
+			}
+			const path = relative(dirname(root), file).split(sep).join('/');
+			index.push([scenePathKey(base, path), [...owners].sort()]);
 		}
 	}
-	return [...paths].sort(([a], [b]) => a.localeCompare(b)).map(([key, scenes]) => [key, [...scenes].sort()]);
+	return { index: index.sort(([a], [b]) => a.localeCompare(b)), sources };
+}
+
+/** 끊긴 장면 이름 링크는 사본에 놓지 않는다. 같은 뿌리에서 대상이 생길 자리만 감시에 남긴다. */
+async function missingSceneTarget(base: 'hub-src' | 'content', root: string, link: string): Promise<string | null> {
+	const seen = new Set<string>();
+	let path = link;
+	while (!seen.has(path)) {
+		seen.add(path);
+		const next = resolve(dirname(path), await readlink(path));
+		// 대상의 부모가 링크이거나 절대 경로에서 같은 뿌리를 다른 이름으로 부를 수도 있다.
+		const parent = dirname(next);
+		path = join(await realpath(parent).catch(() => parent), basename(next));
+		const target = sourceLinkTarget(base, 'scenes', root, path);
+		if (!target) return null;
+		const info = await lstat(path).catch(() => null);
+		if (!info?.isSymbolicLink()) return target.split(sep).join('/');
+	}
+	return null;
 }
 
 /** 없는 최상위 폴더나 패키지 파일만 빈 것으로 본다. 권한 오류는 그대로 알린다. */
@@ -112,16 +171,25 @@ async function optionalPath(path: string) {
 	}
 }
 
-/** 폴더를 읽은 뒤 파일이 링크로 바뀌거나 다른 파일로 교체되면 그 입력으로는 빌드하지 않는다. */
-async function readSource(path: string): Promise<Buffer> {
-	const handle = await open(path, constants.O_RDONLY | constants.O_NOFOLLOW);
+/** 사본을 읽은 파일 자체의 판을 남긴다. 빌드가 끝났을 때 원본을 다시 열어 기준으로 삼으면 그 사이의 저장을 놓친다. */
+export const sourceStamp = (file: BigIntStats): string =>
+	[file.dev, file.ino, file.mode, file.size, file.mtimeNs, file.ctimeNs].join(':');
+
+// 파일을 여는 동안 교체가 확인된 경우도 파일 시스템의 오래된 핸들과 같은 방식으로 처리한다.
+const changedSource = (message: string) => Object.assign(new Error(message), { code: 'ESTALE' });
+
+/** 폴더를 읽은 뒤 파일이 링크로 바뀌거나 다른 파일로 교체되면 그 입력으로는 빌드하지 않는다. 패키지 파일은 링크도 읽는다. */
+export async function readSource(path: string, follow = false) {
+	const handle = await open(path, constants.O_RDONLY | (follow ? 0 : constants.O_NOFOLLOW));
 	try {
-		const file = await handle.stat();
-		const current = await lstat(path);
-		if (!file.isFile() || current.dev !== file.dev || current.ino !== file.ino || await realpath(path) !== path) {
-			throw new Error('입력 파일을 읽는 동안 경로가 바뀌었다.');
+		const file = await handle.stat({ bigint: true });
+		const current = follow ? file : await lstat(path, { bigint: true });
+		if (!file.isFile() || current.dev !== file.dev || current.ino !== file.ino || (!follow && await realpath(path) !== path)) {
+			throw changedSource('입력 파일을 읽는 동안 경로가 바뀌었다.');
 		}
-		return await handle.readFile();
+		const bytes = await handle.readFile();
+		if (sourceStamp(file) !== sourceStamp(await handle.stat({ bigint: true }))) throw changedSource('읽는 동안 입력 파일이 달라졌다.');
+		return { bytes, stamp: sourceStamp(file), digest: createHash('sha256').update(bytes).digest('hex') };
 	} finally {
 		await handle.close();
 	}
@@ -131,6 +199,14 @@ async function readSource(path: string): Promise<Buffer> {
 const deferredAsset = (path: string, bytes: Buffer) =>
 	bytes.length >= 256 * 1024 && /\.(?:png|jpe?g|gif|webp|avif|woff2?|ttf|otf|mp4|webm|mp3|wav|bin)$/i.test(path);
 
+export function sourceLinkTarget(base: 'hub-src' | 'content', top: 'scenes' | 'themes', root: string, real: string | null) {
+	if (real === null) return null;
+	const target = relative(root, real);
+	if (isAbsolute(target) || target === '..' || target.startsWith(`..${sep}`) ||
+		(sep === '/' && target.includes('\\')) || TrackedPath.parse(base, join(top, target)) === null) return null;
+	return target;
+}
+
 /** 원본은 한 번만 읽는다. CSS 와 자산처럼 Vite 가 load 훅 밖에서 여는 파일에도 같은 바이트를 준다. */
 async function captureTree(
 	base: 'hub-src' | 'content',
@@ -138,6 +214,8 @@ async function captureTree(
 	source: string,
 	copy: string,
 	sources: Map<string, Buffer>,
+	files: GenerationInput[],
+	pins: SourcePinJson[],
 	skipped: SkippedJson[]
 ): Promise<ThemeOutsideRoot | null> {
 	await mkdir(copy, { recursive: true });
@@ -156,7 +234,8 @@ async function captureTree(
 		for (const item of await readdir(dir, { withFileTypes: true })) {
 			const path = join(dir, item.name);
 			const rel = relative(root, path);
-			if (TrackedPath.parse(base, join(top, rel)) === null) continue;
+			const tracked = TrackedPath.parse(base, join(top, rel));
+			if (tracked === null) continue;
 			// POSIX 에서 백슬래시는 이름의 글자지만, 세대 키와 감시는 경로 구분자로 읽는다. 다른 이름이 같은 키를 갖지 않게 막는다
 			if (sep === '/' && item.name.includes('\\')) {
 				if (top === 'scenes') {
@@ -166,18 +245,18 @@ async function captureTree(
 				throw new Error(`이름에 백슬래시가 든 항목은 빌드 입력에 넣지 않는다: ${join(top, rel)}. 이름에서 백슬래시를 뺀다`);
 			}
 			const dest = join(copy, rel);
+			const name = top + '/' + rel.split(sep).join('/');
 			if (item.isSymbolicLink()) {
-				const link = await resolveLinkInside(root, path).catch(() => ({ reason: '링크 대상을 읽을 수 없다.' }));
+				const link = await resolveLinkInside(root, path).catch(async (error: unknown) => {
+					if (top === 'scenes' && dir === root && error instanceof Error && 'code' in error && error.code === 'ENOENT') {
+						const missing = await missingSceneTarget(base, root, path);
+						if (missing !== null) files.push({ path: tracked, target: missing, bytes: null, missing: true });
+					}
+					return { reason: '링크 대상을 읽을 수 없다.' };
+				});
 				const real = 'path' in link ? link.path : null;
-				const target = real === null ? null : relative(root, real);
-				if (
-					target === null ||
-					isAbsolute(target) ||
-					target === '..' ||
-					target.startsWith(`..${sep}`) ||
-					(sep === '/' && target.includes('\\')) ||
-					TrackedPath.parse(base, join(top, target)) === null
-				) {
+				const target = sourceLinkTarget(base, top, root, real);
+				if (target === null) {
 					if (top === 'themes') return new ThemeOutsideRoot(ThemeName.of(rel.split(sep)[0] ?? top));
 					skip(rel, 'reason' in link ? link.reason : '링크 대상이 빌드 입력에서 제외된다.');
 					continue;
@@ -188,13 +267,15 @@ async function captureTree(
 						return new ThemeOutsideRoot(ThemeName.of(rel.split(sep)[0] ?? top));
 					}
 				}
+				pins.push([base, name, 'link:' + target]);
 				await symlink(relative(dirname(dest), join(copy, target)) || '.', dest);
 			} else if (item.isDirectory()) {
 				await mkdir(dest);
 				const failure = await copyDir(path);
 				if (failure) return failure;
 			} else if (item.isFile()) {
-				const bytes = await readSource(path);
+				const { bytes, stamp, digest } = await readSource(path);
+				pins.push([base, name, stamp, digest]);
 				sources.set(dest, bytes);
 				// 디렉터리 탐색과 링크 해석에는 항상 같은 파일명이 필요하다. 해시와 검사는 위에 고정한 바이트를 쓴다.
 				await writeFile(dest, deferredAsset(dest, bytes) ? '' : bytes, { flag: 'wx', mode: 0o400 });
@@ -230,13 +311,14 @@ export async function captureSources(dir: string, hubRoot: string, contentRoot: 
 	const sources = new Map<string, Buffer>();
 	const files: GenerationInput[] = [];
 	const eager = new Set<string>();
+	const pins: SourcePinJson[] = [];
 	for (const [base, source, copy] of [
 		['hub-src', join(hubRoot, 'src'), join(hub, 'src')],
 		['content', contentRoot, content]
 	] as const) {
 		for (const top of ['scenes', 'themes'] as const) {
 			const root = join(copy, top);
-			const failure = await captureTree(base, top, join(source, top), root, sources, skipped);
+			const failure = await captureTree(base, top, join(source, top), root, sources, files, pins, skipped);
 			if (failure) return failure;
 			await walk(root, (file, real, info) => {
 				const path = TrackedPath.parse(base, relative(copy, file));
@@ -252,7 +334,8 @@ export async function captureSources(dir: string, hubRoot: string, contentRoot: 
 		const path = TrackedPath.parse('content', input.name);
 		const source = join(contentRoot, input.name);
 		if (path === null || !(await optionalPath(source))) continue;
-		const bytes = await readFile(source);
+		const { bytes, stamp, digest } = await readSource(source, true);
+		pins.push(['content', input.name, stamp, digest]);
 		await writeFile(join(content, input.name), bytes, { flag: 'wx', mode: 0o400 });
 		if (ContentPackageFile.GENERATION_INPUTS.includes(input)) files.push({ path, bytes });
 	}
@@ -276,7 +359,7 @@ export async function captureSources(dir: string, hubRoot: string, contentRoot: 
 		else pending.set(path, bytes);
 	}
 	return {
-		hub, content, sources, files,
+		hub, content, sources, files, pins,
 		async materializeAssets() {
 			for (const [path, bytes] of pending) {
 				await materialize(path, bytes);
@@ -765,21 +848,31 @@ const loadCompilers = (): Promise<Compilers> => {
 	return compilers;
 };
 
-/** Vite 가 glob 으로 펼치기 전의 JS 에서 동적 import 의 경로 패턴을 얻는다. */
-export async function dynamicPaths(code: string): Promise<string[]> {
+type DynamicPath = { pattern: string; base: string };
+
+/** Vite 가 glob 으로 펼치기 전의 JS 에서 동적 import 의 경로 패턴과 기준 폴더를 얻는다. */
+export async function dynamicPaths(code: string): Promise<DynamicPath[]> {
 	const { ts } = await loadCompilers();
-	const paths: string[] = [];
+	const paths: DynamicPath[] = [];
 	const visit = (node: Ts.Node): void => {
 		if (ts.isCallExpression(node)) {
 			const arg = node.arguments[0];
 			if (arg && node.expression.kind === ts.SyntaxKind.ImportKeyword && ts.isTemplateExpression(arg)) {
-				paths.push(arg.head.text + arg.templateSpans.map((part) => '*' + part.literal.text).join(''));
+				paths.push({ pattern: arg.head.text + arg.templateSpans.map((part) => '*' + part.literal.text).join(''), base: '.' });
 			}
 			const call = node.expression;
 			if (arg && ts.isPropertyAccessExpression(call) && call.name.text === 'glob' &&
 				ts.isMetaProperty(call.expression) && call.expression.keywordToken === ts.SyntaxKind.ImportKeyword) {
+				const options = node.arguments[1];
+				let base = '.';
+				if (options && ts.isObjectLiteralExpression(options)) {
+					for (const prop of options.properties) {
+						if (ts.isPropertyAssignment(prop) && (ts.isIdentifier(prop.name) || ts.isStringLiteralLike(prop.name)) &&
+							prop.name.text === 'base' && ts.isStringLiteralLike(prop.initializer)) base = prop.initializer.text;
+					}
+				}
 				for (const expr of ts.isArrayLiteralExpression(arg) ? arg.elements : [arg]) {
-					if (ts.isStringLiteralLike(expr)) paths.push(expr.text);
+					if (ts.isStringLiteralLike(expr)) paths.push({ pattern: expr.text, base });
 				}
 			}
 		}

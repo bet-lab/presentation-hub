@@ -47,9 +47,11 @@ export type BuildErrorJson = { rule: string; scene: string | null; message: stri
  * 세대 목록(manifest.json)에는 싣지 않고 빌드할 때마다 원본에서 다시 센다
  */
 export type BuiltGenerationJson = { dir: string; manifest: ManifestJson; themeErrors: ThemeErrorJson[] };
+/** 빌더와 허브 사이에서만 쓰는 원본 상태. manifest와 브라우저 알림에는 싣지 않는다. */
+export type SourcePinJson = [base: 'hub-src' | 'content', path: string, stamp: string, digest?: string];
 export type SkippedJson = { root: 'hub' | 'content'; path: string; reason: string };
 type ScanNotes = { skipped?: SkippedJson[] };
-export type BuildJson = (({ ok: true } & BuiltGenerationJson) | { ok: false; errors: BuildErrorJson[] }) & ScanNotes;
+export type BuildJson = (({ ok: true; sourcePins?: SourcePinJson[] } & BuiltGenerationJson) | { ok: false; errors: BuildErrorJson[] }) & ScanNotes;
 export type BuildRequestJson = { hubRoot: string; contentRoot: string; cacheDir: string; isolatedInstall?: boolean };
 
 /**
@@ -188,8 +190,12 @@ const ManifestShape = v.object({
 const ThemeErrorShape = v.object({ theme: v.string(), rule: v.string(), message: v.string() });
 
 const skipped = v.exactOptional(v.array(v.object({ root: v.picklist(['hub', 'content']), path: v.string(), reason: v.string() })));
+const sourcePin = [v.picklist(['hub-src', 'content']), v.string(), v.string()] as const;
 const BuildShape = v.variant('ok', [
-	v.object({ skipped, ok: v.literal(true), dir: v.string(), manifest: ManifestShape, themeErrors: v.array(ThemeErrorShape) }),
+	v.object({
+		skipped, ok: v.literal(true), dir: v.string(), manifest: ManifestShape, themeErrors: v.array(ThemeErrorShape),
+		sourcePins: v.exactOptional(v.array(v.union([v.strictTuple([...sourcePin, digest]), v.strictTuple(sourcePin)])))
+	}),
 	v.object({ skipped, ok: v.literal(false), errors: v.array(ErrorShape) })
 ]);
 
@@ -600,11 +606,12 @@ export function rejectionsJson(rejections: readonly Rejection[], scope: PathScop
  * 성공한 세대의 경로는 호출자가 쓰므로 그대로 반환하고, 거절과 테마 검사의 진단은 화면용으로 바꾼다.
  * themeErrors 는 빌드가 세대와 함께 낸 테마 정적 검사의 결과다(theme-check.wire.ts 의 themeErrorsJson).
  */
-export function toBuildJson(outcome: BuildOutcome, scope: PathScopeJson, themeErrors: readonly ThemeErrorJson[]): BuildJson {
+export function toBuildJson(outcome: BuildOutcome, scope: PathScopeJson, themeErrors: readonly ThemeErrorJson[], sourcePins: SourcePinJson[]): BuildJson {
 	if (outcome instanceof Built) {
 		return {
 			ok: true,
 			dir: outcome.generation.dir.text,
+			sourcePins,
 			manifest: outcome.generation.manifest.json,
 			themeErrors: themeErrors.map((error) => ({ ...error, message: buildMessage(error.message, scope) }))
 		};

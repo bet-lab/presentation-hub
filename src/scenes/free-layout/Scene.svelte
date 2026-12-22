@@ -37,7 +37,7 @@
 				{box.text}
 			{:else if box.kind === 'image' || box.kind === 'video'}
 				{#key `${mode}:${box.kind}:${box.src}`}
-					<Media {box} {visible} {time} {phase} {mode} />
+					<Media {box} {visible} {progress} {time} {phase} {mode} />
 				{/key}
 			{/if}
 		</svelte:element>

@@ -6,7 +6,9 @@ import { GIT_BUFFER_LIMIT, gitText } from '../../platform/git.server.ts';
 import { overlay } from './catchup-merge.server.ts';
 import { decodeCatchup, type CatchupRecord, type CatchupReport } from './catchup.wire.ts';
 import { checkAnchor, readHead, type Checkout } from './checkout.server.ts';
+import { confirmExperiment } from './experiment-owner.server.ts';
 import { blobName, difference, readIndex, treeOf, visibleFiles, type Entry, type Tree } from './objects.server.ts';
+import { pendingRestore } from './restore-batch.server.ts';
 import { compareDisk, distinctPaths, publishFile, regularFile } from './worktree.server.ts';
 import { ObjectName } from './write.values.ts';
 import type { FileChange } from './write.wire.ts';
@@ -18,7 +20,7 @@ const pathOf = (site: Pick<WriterCheckout, 'gitDir'>) => join(site.gitDir, 'hub-
 /** 감시·빌드 쪽의 빠른 차단 판단이다. 읽기 실패와 링크도 진행 중으로 본다. */
 export function catchupActive(site: Pick<WriterCheckout, 'gitDir'>): boolean {
 	try {
-		return !!lstatSync(pathOf(site), { throwIfNoEntry: false });
+		return !!lstatSync(pathOf(site), { throwIfNoEntry: false }) || pendingRestore(site);
 	} catch {
 		return true;
 	}
@@ -36,7 +38,7 @@ export function readRecord(site: Checkout): CatchupRecord | null | undefined {
 	try {
 		checkAnchor(site);
 		const file = regularFile(pathOf(site));
-		if (!file) return null;
+		if (!file) return pendingRestore(site) ? undefined : null;
 		const text = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(file.bytes);
 		const parsed: unknown = JSON.parse(text);
 		if (!parsed || typeof parsed !== 'object' || !('record' in parsed)) return;
@@ -61,14 +63,18 @@ export async function unchanged(site: Checkout, head: ObjectName, record: Catchu
 
 /** 완전한 새 기록을 원자적으로 교체한다. 이전 기록이 바뀌었으면 지우지도 않는다. */
 export function replaceRecord(site: Checkout, prior: CatchupRecord | null, next: CatchupRecord | null): boolean {
+	const permitted = () => {
+		confirmExperiment(site);
+		return !pendingRestore(site) && current(site, prior);
+	};
 	if (!next) {
-		if (!prior || !current(site, prior)) return false;
+		if (!prior || !permitted()) return false;
 		unlinkSync(pathOf(site));
 		return true;
 	}
 	const bytes = Buffer.from(encode(site, next));
 	if (bytes.length > GIT_BUFFER_LIMIT || !decodeCatchup(JSON.stringify(next), site.format, site.ref)) return false;
-	return publishFile(site, pathOf(site), bytes, 0o600, () => current(site, prior));
+	return publishFile(site, pathOf(site), bytes, 0o600, permitted);
 }
 
 /** 모드 변경·한쪽 부재도 다른 선택이다. */
@@ -127,12 +133,16 @@ export async function externalEdit(site: Checkout, view: Plan, disk: Snapshot): 
 	return additions.some((path) => !visible.has(path));
 }
 
+// 브랜치를 옮긴 뒤에만 인덱스가 없거나 끝 커밋을 가리킬 수 있다.
+export async function knownIndex(site: Checkout, view: Plan, moved: boolean): Promise<boolean> {
+	if (moved && !lstatSync(join(site.gitDir, 'index'), { throwIfNoEntry: false })) return true;
+	const index = await readIndex(site);
+	return !!index && (!difference(index, view.before).length || (moved && !difference(index, view.result).length));
+}
+
 /** 작업 사본의 실제 내용 전체를 읽고, 기대하는 양 끝과도 다른 인덱스나 읽기 실패는 거절한다. */
 export async function snapshot(site: Checkout, view: Plan, reference: Tree, moved = false): Promise<Snapshot | null> {
-	if (!moved || lstatSync(join(site.gitDir, 'index'), { throwIfNoEntry: false })) {
-		const index = await readIndex(site);
-		if (!index || (difference(index, view.before).length && (!moved || difference(index, view.result).length))) return null;
-	}
+	if (!await knownIndex(site, view, moved)) return null;
 	const disk = await compareDisk(site, reference, view.scope);
 	if (!disk || disk.different.length !== disk.changes.length) return null;
 	const tree = new Map(reference);

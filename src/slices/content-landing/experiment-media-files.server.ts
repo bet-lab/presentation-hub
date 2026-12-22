@@ -4,8 +4,11 @@ import {
 	closeSync, fchmodSync, linkSync, lstatSync, mkdirSync, openSync, realpathSync, unlinkSync, writeFileSync
 } from 'node:fs';
 import { join } from 'node:path';
-import { checkAnchor, type Checkout } from './checkout.server.ts';
+import { catchupActive } from './catchup-state.server.ts';
+import { checkAnchor, readHead, type Checkout } from './checkout.server.ts';
 import { readMediaRecord, type MediaRecord, type PreparedMedia } from './experiment-media.wire.ts';
+import { confirmExperiment } from './experiment-owner.server.ts';
+import { recheckWriter } from './writer-guard.server.ts';
 import { publishFile, regularFile } from './worktree.server.ts';
 
 type Admin = { gitDir: string };
@@ -34,14 +37,29 @@ export function expectRecord(site: Checkout, expected: MediaRecord | null): void
 	if (JSON.stringify(pendingAt(site)) !== JSON.stringify(expected)) throw changed();
 }
 
-export function setRecord(site: Checkout, before: MediaRecord | null, after: MediaRecord | null): void {
+/** 마지막 Git 조회나 임시 파일 작성 중에도 주체가 바뀌면 기존 기록을 보존한다. */
+function permitted(site: Checkout, before: MediaRecord | null): boolean {
+	confirmExperiment(site);
+	if (catchupActive(site)) throw changed();
+	expectRecord(site, before);
+	return true;
+}
+
+/** 감시 중단·매체 검증을 기다린 뒤 검사한다. 확정한 목록을 그대로 다시 쓸 때에도 필요하다. */
+export async function checkMediaRecord(site: Checkout, expected: string, before: MediaRecord | null): Promise<void> {
+	await recheckWriter(site);
+	if ((await readHead(site)).text !== expected) throw changed();
+	permitted(site, before);
+}
+
+export async function setRecord(
+	site: Checkout, expected: string, before: MediaRecord | null, after: MediaRecord | null
+): Promise<void> {
+	await checkMediaRecord(site, expected, before);
 	if (after) {
-		publishFile(site, journal(site), Buffer.from(JSON.stringify(after)), 0o600, () => {
-			expectRecord(site, before);
-			return true;
-		});
+		publishFile(site, journal(site), Buffer.from(JSON.stringify(after)), 0o600, () => permitted(site, before));
 	} else {
-		expectRecord(site, before);
+		permitted(site, before);
 		unlinkSync(journal(site));
 	}
 }

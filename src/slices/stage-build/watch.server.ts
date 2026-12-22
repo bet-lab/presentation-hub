@@ -9,8 +9,10 @@ import {
 	type BuildEventJson,
 	type BuildRequestJson,
 	type BuiltGenerationJson,
-	type GenerationsJson
+	type GenerationsJson,
+	type SourcePinJson
 } from './generation.wire.ts';
+import { affected, liveSourcePins, sourceChanges, type SourceUse } from './source-check.server.ts';
 import { serveGenerationFile } from './serve.server.ts';
 import { DEFAULT_WATCH_MODE, watchTree, type TreeWatch, type WatchMode } from './tree-watch.server.ts';
 
@@ -42,6 +44,8 @@ export type Generations = {
 	 * 라이브 굽기는 이때 마지막 빌드의 성공과 세대 서명을 확인한다
 	 */
 	idle(): Promise<void>;
+	/** 세대 사본과 원본을 동기 대조한다. 감시가 아직 모르는 관련 저장은 같은 큐로 보낸다. */
+	confirmSources(source: SourceUse): boolean;
 	/** 사본의 세대가 알려진 세대와 다를 때(예를 들어 허브 HEAD 변경) 다시 대조한다. */
 	rebuild(): void;
 	/** 감시를 멈추고, 도는 빌드를 끝낸다 */
@@ -53,7 +57,7 @@ type Options = {
 	builderJs: string;
 	onBuild(event: BuildEventJson): void;
 	/** 감시가 변화를 받을 때마다 받은 차례대로 부른다. 라이브 굽기는 영향 받은 덱의 앞선 판정을 거둔다 */
-	onChange?(change: WatchChangeJson): void;
+	onChange?(change: WatchChangeJson, affects: (source: SourceUse) => boolean): void;
 	/** 감시의 방식. 없으면 이 기기의 것(tree-watch.server.ts)이다. 시험이 다른 기기의 길을 볼 때 고른다. 서버는 쓰지 않는다 */
 	watchMode?: WatchMode | undefined;
 };
@@ -74,6 +78,11 @@ export function createGenerationWatch(o: Options, startBlocked = false) {
 	const scope = pathScopeOf(o.settings);
 	let generation: BuiltGenerationJson | null = null;
 	let lastBuild: BuildEventJson | null = null;
+	let changes: ReturnType<typeof sourceChanges> | undefined;
+	let pins: SourcePinJson[] | undefined;
+	let inputs = new Map<string, string[]>();
+	// 게시 중 앞당긴 훑기에서 이미 받은 경로를 두 번 알리지 않는다.
+	let missing: Map<string, WatchChangeJson> | undefined;
 	let closed = false;
 	let paused = startBlocked;
 	let pendingContent = false;
@@ -81,6 +90,14 @@ export function createGenerationWatch(o: Options, startBlocked = false) {
 	let confirmAdopted = false;
 	let cleanup: Promise<void> | undefined;
 	const stop = new AbortController();
+
+	// 같은 빌드의 원본 상태와 의존 표를 한 번에 교체한다. 실패 뒤 복구 알림에도 직전 표가 필요하다.
+	const remember = (next: BuiltGenerationJson, sources: SourcePinJson[] | undefined) => {
+		generation = next;
+		inputs = new Map(next.manifest.sceneInputs);
+		pins = sources;
+		changes = pins && sourceChanges(request, pins);
+	};
 
 	const buildOnce = async (): Promise<void> => withGenerationJob(request.cacheDir, async () => {
 		if (paused) {
@@ -109,15 +126,17 @@ export function createGenerationWatch(o: Options, startBlocked = false) {
 			pendingHub ||= buildingHub;
 			return;
 		}
-		if (confirming && reply.ok && !reply.themeErrors.length && reply.manifest.id === generation?.manifest.id) return;
 		const event = buildEventOf(reply);
 		if (reply.ok) {
 			await rememberGeneration(request.cacheDir, request.contentRoot, reply.manifest.id);
 			if (closed || paused) {
 				pendingContent = true;
+				pendingHub ||= buildingHub;
 				return;
 			}
-			generation = { dir: reply.dir, manifest: reply.manifest, themeErrors: reply.themeErrors };
+			const same = confirming && !reply.themeErrors.length && reply.manifest.id === generation?.manifest.id;
+			remember({ dir: reply.dir, manifest: reply.manifest, themeErrors: reply.themeErrors }, reply.sourcePins);
+			if (same) return;
 		}
 		lastBuild = event;
 		try {
@@ -138,8 +157,10 @@ export function createGenerationWatch(o: Options, startBlocked = false) {
 			return false;
 		}
 		if (build) confirmAdopted = false;
+		if (filename) missing?.delete(base + '/' + filename);
 		try {
-			o.onChange?.({ base, path: filename, build });
+			const change = { base, path: filename, build };
+			o.onChange?.(change, affected(change, inputs));
 		} catch (error) {
 			console.error('감시의 변화를 알리다 실패했다', error);
 		}
@@ -214,10 +235,28 @@ export function createGenerationWatch(o: Options, startBlocked = false) {
 		},
 		file: (id, path) => serveGenerationFile(request.cacheDir, id, path),
 		idle: () => queue.idle(),
+		confirmSources(source) {
+			if (closed || !lastBuild?.ok) return false;
+			if (!changes) throw new Error('세대 빌더가 원본 파일 상태를 보내지 않았다');
+			const relevant = changes().filter((change) => affected(change, inputs)(source));
+			if (!relevant.length) return true;
+			// 주기 감시는 이전 훑기도 함께 전진시켜 같은 저장을 다음 주기에 또 빌드하지 않는다.
+			// 재귀 감시나 누락된 알림은 확인한 경로를 직접 알린다.
+			const pending = new Map(relevant.map((change) => [change.base + '/' + change.path, change]));
+			missing = pending;
+			try {
+				for (const watcher of watchers) watcher.scan?.();
+			} finally {
+				missing = undefined;
+			}
+			for (const { base, path } of pending.values()) changed(base, path);
+			return false;
+		},
 		// 사본과 세대가 어긋나면 영향 범위를 모른다. 반영 중에도 허브 쪽 변경 가능성은 재개 때 대조한다.
 		rebuild: () => { changed('hub-src', null); },
 		close: async () => {
 			closed = true;
+			changes = undefined;
 			stopWatching();
 			// 도는 빌더는 끝내고, 그 프로세스가 끝날 때까지 기다린다
 			stop.abort();
@@ -238,8 +277,16 @@ export function createGenerationWatch(o: Options, startBlocked = false) {
 			contentWatch?.checkpoint();
 			pendingContent = false;
 		},
-		adopt(next: BuiltGenerationJson) {
-			generation = next;
+		sourcesFor(candidate: BuiltGenerationJson & { sourcePins?: SourcePinJson[] }) {
+			const fixed = candidate === generation ? pins : candidate.sourcePins;
+			if (!fixed?.length || fixed.some(([, , stamp, digest]) => !digest && !stamp.startsWith('link:'))) {
+				throw new Error('검사한 세대에 원본 파일 상태가 없다.');
+			}
+			return () => liveSourcePins(request, fixed);
+		},
+		adopt(next: BuiltGenerationJson, live: SourcePinJson[]) {
+			if (sourceChanges(request, live)().length) return null;
+			remember(next, live);
 			lastBuild = buildEventOf({ ...next, ok: true });
 			confirmAdopted = pendingHub;
 			return lastBuild;
