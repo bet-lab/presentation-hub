@@ -263,7 +263,8 @@ export function compose(env: NodeJS.ProcessEnv, building = false): HubApp {
 				async () => sceneMetasOf(await live.read((active) => active.generations.current())),
 				async (name) => sceneMetasOf((await openWorkspace(name)).generations)
 			),
-			workspaceChanged: (name) => pool.publish(name, { event: 'decks', data: { revision: randomUUID() } })
+			workspaceChanged: (name) => pool.publish(name, { event: 'decks', data: { revision: randomUUID() } }),
+			workspaceSaved: (name) => pool.publish(name, { event: 'decks', data: { revision: randomUUID(), saved: true } })
 		},
 		assets: assetApi(hubRoot, readCheckout),
 		library: {

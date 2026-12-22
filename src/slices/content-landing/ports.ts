@@ -80,5 +80,8 @@ export type DeckSavePorts = {
 	encode(input: { id: string; text: string; create: boolean; from?: string }, name?: string): Promise<
 		{ ok: true; bytes: Uint8Array } | { ok: false; issues: DeckIssue[] }
 	>;
+	/** 덱 파일이나 그 실험의 관리자가 바뀌었다. 열린 화면이 모두 다시 읽는다. */
 	workspaceChanged(name: string): void;
+	/** 감시가 이미 알린 파일을 커밋했다. 파일을 읽는 목록은 넘기고, 커밋을 읽는 편집기만 다시 읽는다. */
+	workspaceSaved(name: string): void;
 };

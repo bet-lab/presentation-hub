@@ -473,7 +473,7 @@ test.describe('덱이 여럿인 목록', () => {
 			['quarterly-review', 'Quarterly Review'],
 			['warned-deck', '경고가 붙은 덱']
 		]) {
-			await expect(card(page, id).getByRole('link', { name: title })).toBeVisible();
+			await expect(card(page, id).getByRole('link', { name: title, exact: true })).toBeVisible();
 			await expect(card(page, id)).not.toContainText('읽지 못했습니다');
 		}
 		await expect(card(page, 'quarterly-review')).toContainText('구간 0개');
@@ -488,7 +488,7 @@ test.describe('덱이 여럿인 목록', () => {
 		await expect(brokenRow).toContainText('읽지 못했습니다');
 		await expect(brokenRow.getByTestId('deck-issue')).toContainText('deck-shape');
 		await expect(brokenRow.getByRole('link')).toHaveCount(0);
-		await expect(row(page, 'demo').getByRole('link', { name: DEMO_TITLE })).toBeVisible();
+		await expect(row(page, 'demo').getByRole('link', { name: DEMO_TITLE, exact: true })).toBeVisible();
 		await expect(row(page, 'warned-deck').getByTestId('deck-warning-count')).toHaveText('경고 1');
 		await expect(row(page, 'quarterly-review')).not.toContainText('읽지 못했습니다');
 	});
@@ -744,7 +744,7 @@ test.describe('제목이 빈 덱', () => {
 		await formItem(page, '표로 보기').click();
 		for (const id of BLANK) await unreadable(row(page, id), id);
 		// 제목이 있는 덱은 그대로 열 수 있다
-		await expect(row(page, 'demo').getByRole('link', { name: DEMO_TITLE })).toBeVisible();
+		await expect(row(page, 'demo').getByRole('link', { name: DEMO_TITLE, exact: true })).toBeVisible();
 	});
 });
 

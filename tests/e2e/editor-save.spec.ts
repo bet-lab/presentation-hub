@@ -389,7 +389,7 @@ test('초점이 있던 칸이 걷히면 쓰던 글을 남기기만 하고 저장
 	await titles(page, site);
 	await page.getByRole('radio', { name: '노트', exact: true }).click();
 	await page.getByRole('textbox', { name: '구간 노트', exact: true }).fill('저장하지 않을 노트');
-	// 초점을 옮기지 않고 칸만 걷는다. Chromium은 요소를 뗀 뒤에 blur를 보낸다.
+	// 초점을 옮기지 않고 칸만 걷는다. Chromium은 요소를 떼기 직전에 blur를 보낸다.
 	await page.getByRole('radio', { name: '덱 설정', exact: true }).evaluate((node: HTMLElement) => node.click());
 	await expect(page.locator('[data-draft-lost]').getByRole('textbox')).toHaveValue('저장하지 않을 노트');
 	const next = { ...site.original, title: '다음에 저장한 제목' };
