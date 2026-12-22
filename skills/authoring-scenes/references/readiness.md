@@ -18,6 +18,8 @@ Call `useHold()` once in the Svelte component script. Register a promise during 
 
 Wait until decoding, seeking, drawing or texture upload actually completes. Settle every registered promise even as new inputs arrive. The stage waits for all work still pending at arrival, including work started in transit and in hidden neighbors. Dwell frames add no further work to that move. A later update that abandons an earlier promise can stall the stop. Seek video only when its clock has drifted substantially. Avoid writing `currentTime` every frame.
 
+If the destination rejects its initial `ready` promise after a cut or rapid advances, the last visible scene can return with its input intact. A readiness timeout leaves the destination in place. Check the failing segment ID from `window.__deck.ready()` before diagnosing the scene on screen.
+
 Wrap a media operation with `mediaReady(promise, mode)`. Success resolves to `true`. A failed decode in `present` or `edit` resolves to `false`. Draw a text-free fallback and await `tick()` before finishing. In `capture` failure rejects with the underlying cause, preventing an empty export.
 
 ```svelte
