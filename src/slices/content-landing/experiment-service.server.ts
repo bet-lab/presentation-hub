@@ -9,7 +9,8 @@ import { bindCheckout, readHead } from './checkout.server.ts';
 import { commandRepositoryId } from './command-checkout.server.ts';
 import type { ExperimentCommandJson, ExperimentCommandResponseJson } from './command-experiment.wire.ts';
 import { readCatalogFiles } from './committed-files.server.ts';
-import type { DeckSavePorts, LibraryPorts, ThemePorts } from './ports.ts';
+import { notifyRequests } from './request-notices.server.ts';
+import type { DeckSavePorts, LibraryPorts, RequestPorts, ThemePorts } from './ports.ts';
 import type { LandCommandJson } from './command.wire.ts';
 import { unfinished } from './experiment-media-files.server.ts';
 import { mediaPending, runExperimentMedia, type MediaCommand, type ExperimentMediaPorts } from './experiment-media.server.ts';
@@ -82,7 +83,7 @@ function catchupResult(report: CatchupReport) {
 
 export function createExperimentService(
 	hubRoot: string, writer: WriterPorts, ports: ExperimentPorts, schedule: Schedule, cleanupHeld: () => readonly string[],
-	library?: Pick<LibraryPorts, 'workspaceChanged'>, decks?: Pick<DeckSavePorts, 'workspaceChanged'>
+	library?: Pick<LibraryPorts, 'workspaceChanged'>, decks?: Pick<DeckSavePorts, 'workspaceChanged'>, requests?: RequestPorts
 ) {
 	const owner = createExperimentOwner(hubRoot, {
 		readCheckout: writer.readCheckout,
@@ -118,9 +119,9 @@ export function createExperimentService(
 			failures.delete(tree.name);
 			logged.delete(tree.name);
 			if (saved.head !== before) {
-				if (saved.paths.some((path) => path.startsWith('library/') || /^themes\/[^/]+\/theme\.json$/.test(path))) {
-					library?.workspaceChanged(tree.name);
-				}
+				notifyRequests(requests, saved.paths, tree.name);
+				if (saved.paths.some((path) => (path.startsWith('library/') && !path.startsWith('library/requests/')) ||
+					/^themes\/[^/]+\/theme\.json$/.test(path))) library?.workspaceChanged(tree.name);
 				if (saved.paths.some((path) => /^decks\/[^/]+\/deck\.json$/.test(path))) decks?.workspaceChanged(tree.name);
 			}
 		}
@@ -281,6 +282,7 @@ export function createExperimentService(
 		if (previous && !('message' in previous) && previous.owner === 'hub') {
 			library?.workspaceChanged(name);
 			decks?.workspaceChanged(name);
+			requests?.workspaceListChanged(name);
 		}
 		const report = catchupActive(tree) ? await inspectCatchup(tree) : null;
 		if (report?.problem) return catchupResult(report);

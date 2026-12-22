@@ -1,4 +1,5 @@
 /** 승인과 매체 목록 검사가 끝나 실제 전송을 시작할 때만 저장소를 연다. */
+import { requestApi } from '../requests.server.ts';
 import { readLibrary, themeApi } from '../library.server.ts';
 import { committedDeckHashes } from '../../slices/deck-catalog/index.server.ts';
 import { syncSettings } from '../../platform/settings.server.ts';
@@ -13,6 +14,7 @@ export function syncPorts(env: NodeJS.ProcessEnv, roots: { hubRoot: string; cont
 	const { remote, mediaFolder, intervalMs, quietMs } = syncSettings(env);
 	const stores = () => openSyncStores({ ...roots, mediaFolder }, readCheckout);
 	const media: SyncMedia = {
+		checkRequests: async (files) => (await requestApi(roots.hubRoot).read(null, files)).every((row) => !row.issues.length),
 		plan: (files, library, decks, themes) => contentTransferPlan(
 			files, checkedReferences(readLibrary(library), themeApi.read([...library, ...themes]).issues), committedDeckHashes(decks)
 		),

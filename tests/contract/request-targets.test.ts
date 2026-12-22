@@ -1,0 +1,95 @@
+/** 실제 덱·참고·테마가 내는 목록을 받아 파일과 참조 글의 대상이 같은지 확인한다. */
+import { readFile } from 'node:fs/promises';
+import { join } from 'node:path';
+import { expect, it } from 'vitest';
+import { readLibrary, readLibraryFolder } from '../../src/apps/library.server.ts';
+import { openDeckText, readDeckShape, type SceneMetaListJson } from '../../src/slices/deck-editing/index.server.ts';
+import { decodeLibraryJson } from '../../src/slices/references/index.server.ts';
+import {
+	checkReference, checkRequestTarget, formatReference, formatRequest, parseReference, readRequest,
+	validateRequest, type RequestCatalogJson, type RequestTargetPorts
+} from '../../src/slices/requests/index.ts';
+import { readThemesAt } from '../../src/slices/themes/index.server.ts';
+
+const id = 'a44e2488-55dd-4a2a-a809-64afbe6a0517';
+const request = { id, at: '2026-12-22T00:00:00Z', text: '글자를 키워 주세요.', status: 'open' };
+const file = `library/requests/${id}.json`;
+const example = join(import.meta.dirname, '../../examples/content');
+
+/** 다른 슬라이스의 공개 JSON을 그대로 포트에 넣는다. 파일 읽기 오류를 빈 목록으로 다루지 않는다. */
+async function exampleCatalog(): Promise<RequestCatalogJson> {
+	const folder = await readLibraryFolder(example);
+	if (!folder.ok) throw new Error(JSON.stringify(folder.issues));
+	const library = readLibrary(folder.value);
+	if (!library.ok) throw new Error(JSON.stringify(library.issues));
+	const themes = await readThemesAt(example, { readLibrary, readLibraryFolder, decodeLibraryJson, checkReference });
+	expect(themes.issues).toEqual([]);
+	return {
+		workspace: null, decks: [], scenes: [], items: library.value.targets,
+		sets: library.value.sets.map((group) => group.id), themes: themes.themes.map(({ meta }) => meta.id)
+	};
+}
+
+it('참조 글 네 형식이 실제 쪽과 측정값, template, 묶음과 테마를 요청 파일까지 보존한다', async () => {
+	const ports: RequestTargetPorts = { readRequestCatalog: exampleCatalog };
+	const catalog = await ports.readRequestCatalog(null);
+	for (const text of [
+		'item:asset-rule-90', 'item:taste-rule-30/generations', 'set:reading-patterns', 'theme:night-field',
+		...['palette', 'type', 'layout', 'chart', 'page-4'].map((piece) => 'item:deck-cellular-automata/' + piece)
+	]) {
+		const target = parseReference(text);
+		expect(checkReference(target, catalog), text).toBeNull();
+		const checked = validateRequest(null, file, { ...request, target }, catalog);
+		if (!checked.ok) throw new Error(JSON.stringify(checked.issues));
+		const decoded = decodeLibraryJson(file, new TextEncoder().encode(formatRequest(checked.value)));
+		if (!decoded.ok) throw new Error(JSON.stringify(decoded.issues));
+		const loaded = readRequest(file, decoded.value);
+		expect(loaded).toStrictEqual(checked);
+		expect(loaded.ok && formatReference(loaded.value.target)).toBe(text);
+	}
+	for (const text of ['item:deck-cellular-automata/generations', 'item:taste-rule-30/page-1', 'item:deck-cellular-automata/page-900']) {
+		const target = parseReference(text);
+		expect(checkReference(target, catalog)).toMatchObject({ path: '/piece' });
+		expect(validateRequest(null, file, { ...request, target }, catalog)).toMatchObject({
+			ok: false, issues: [{ path: '/target/piece' }]
+		});
+	}
+});
+
+it('답을 다시 쓸 때 같은 파일의 대상과 시각을 보존하며 중복 키나 깨진 UTF-8은 디코더가 막는다', async () => {
+	const catalog = await exampleCatalog();
+	const target = { set: 'reading-patterns' };
+	const source = { ...request, target };
+	const raw = JSON.stringify(source);
+	for (const bad of [
+		new Uint8Array([0xff]), new TextEncoder().encode(raw.replace('"status"', '"sta\\u0074us":"done","status"')),
+		new TextEncoder().encode(raw.replace('"set"', '"set":"other","set"'))
+	]) expect(decodeLibraryJson(file, bad).ok).toBe(false);
+	const old = validateRequest(null, file, source, catalog);
+	if (!old.ok) throw new Error(JSON.stringify(old.issues));
+	const reply = { ...old.value, status: 'done', reply: '조정했습니다.' };
+	const result = validateRequest(null, file, reply, catalog);
+	if (!result.ok) throw new Error(JSON.stringify(result.issues));
+	expect(JSON.parse(formatRequest(result.value))).toStrictEqual({ ...source, status: 'done', reply: reply.reply });
+});
+
+it('덱이 내는 실제 구간별 멈춤점만 쓰고 이어지는 구간의 도착과 장면 목록을 구분한다', async () => {
+	const fixture = join(import.meta.dirname, 'decks');
+	const scenes: SceneMetaListJson = JSON.parse(await readFile(join(fixture, 'scenes.json'), 'utf8'));
+	const text = await readFile(join(fixture, 'accept/nine-stops.json'), 'utf8');
+	const opened = openDeckText({ id: 'nine-stops', text }, scenes);
+	if (!opened.ok) throw new Error(JSON.stringify(opened));
+	const shape = readDeckShape(text, { id: 'nine-stops' });
+	if (!shape.ok) throw new Error(JSON.stringify(shape));
+	expect(shape.deck).toStrictEqual(opened.deck);
+	const catalog: RequestCatalogJson = { workspace: 'draft', decks: [shape.deck],
+		scenes: scenes.scenes.map((scene) => scene.id), items: [], sets: [], themes: [] };
+	const scope = { workspace: catalog.workspace, deck: opened.deck.id };
+	const path = `decks/nine-stops/requests/${id}.json`;
+	for (const target of [{ segment: 'river-a', beat: 0.6 }, { segment: 'river-b' }, { segment: 'river-b', beat: 1 }, { scene: 'map-pan' }]) {
+		expect(checkRequestTarget(scope, target, catalog)).toBeNull();
+		expect(validateRequest('draft', path, { ...request, target }, catalog).ok).toBe(true);
+		expect(formatReference(target)).toBeNull();
+	}
+	expect(checkRequestTarget(scope, { segment: 'river-b', beat: 0.6 }, catalog)).toMatchObject({ path: '/beat' });
+});

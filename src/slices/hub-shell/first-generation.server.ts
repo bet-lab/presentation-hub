@@ -1,6 +1,6 @@
-/** 참고 목록은 장면 빌드가 없어도 읽는다. 테마와 장면은 같은 세대의 요약으로 나중에 보낸다. */
+/** 참고와 요청 목록은 장면 빌드가 없어도 읽는다. 테마와 장면은 같은 세대의 요약으로 나중에 보낸다. */
 import { setImmediate as nextTurn } from 'node:timers/promises';
-import { DECKS, LIBRARY } from './pages.values.ts';
+import { DECKS, LIBRARY, REQUESTS } from './pages.values.ts';
 import type { GenerationSummary, LayoutGeneration } from './shell-generation.wire.ts';
 import type { ShellWorkspaceJson } from './shell-workspace.wire.ts';
 
@@ -11,7 +11,7 @@ function pending(summary: Promise<GenerationSummary>): LayoutGeneration {
 
 /** 덱의 첫 HTML은 지금 읽을 수 있는 세대만 싣는다. 빌드 중이면 문서를 닫고 브라우저에서 같은 레이아웃을 다시 읽는다. */
 export async function liveLayout(route: string, read: () => Promise<GenerationSummary>, isDataRequest: boolean) {
-	if (LIBRARY.route.holds(route)) return { generation: pending(read()) };
+	if (LIBRARY.route.holds(route) || REQUESTS.route.holds(route)) return { generation: pending(read()) };
 	if (route !== DECKS.route.live.id || isDataRequest) return { generation: await read() };
 	const ready = await Promise.race([read(), nextTurn()]);
 	return { generation: ready ?? { id: null, starting: true as const } };
@@ -23,7 +23,7 @@ export async function workspaceLayout(
 	open: () => Promise<ShellWorkspaceJson>,
 	read: () => Promise<{ workspace: ShellWorkspaceJson; generation: GenerationSummary }>
 ) {
-	if (!LIBRARY.route.holds(route)) return read();
+	if (!LIBRARY.route.holds(route) && !REQUESTS.route.holds(route)) return read();
 	const workspace = await open();
 	return { workspace, generation: pending(read().then((shell) => shell.generation)) };
 }

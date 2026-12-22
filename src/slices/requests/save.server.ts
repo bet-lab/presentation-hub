@@ -1,0 +1,61 @@
+/** 한 번 연 목록의 같은 판에서 기존 글과 새 대상, 답을 확인한다. Git과 HTTP는 저장 서비스가 맡는다. */
+import type { RequestTargetPorts } from './ports.ts';
+import { formatRequest, parseRequestPath, readRequest, validateRequest, type RequestCatalogJson, type RequestIssueJson, type RequestJson } from './request.wire.ts';
+
+type File = { path: string; decoded: { ok: true; value: unknown } | { ok: false; issues: RequestIssueJson[] } };
+type Change = { target: unknown; text: string } | { status: 'open' | 'doing' | 'done'; reply?: string };
+
+/** 파일 형식이 맞으면 대상이 없어진 뒤에도 작성한 요청을 그대로 볼 수 있다. */
+export async function openRequests(workspace: string | null, files: readonly File[], ports: RequestTargetPorts) {
+	const catalog = await ports.readRequestCatalog(workspace);
+	const rows = files.map(({ path: file, decoded: raw }) => {
+		const location = parseRequestPath(file);
+		const checked = raw.ok ? validateRequest(workspace, file, raw.value, catalog) : raw;
+		const parsed = checked.ok || !raw.ok ? checked : readRequest(file, raw.value);
+		return {
+			file, deck: location?.deck ?? null, id: location?.id ?? null,
+			request: parsed.ok ? parsed.value : null, issues: checked.ok ? [] : checked.issues
+		};
+	});
+
+	function change(file: string, patch: Change) {
+		const row = rows.find((entry) => entry.file === file);
+		if (row?.issues.length) return { ok: false as const, issues: row.issues };
+		const old = row?.request;
+		const location = parseRequestPath(file);
+		let raw: unknown;
+		if ('target' in patch) {
+			if (row || !location) throw new Error('새 요청의 경로를 확인하세요.');
+			raw = { id: location.id, at: new Date().toISOString(), target: patch.target, text: patch.text, status: 'open' };
+		} else {
+			if (!old) throw new Error('기존 요청 파일을 확인하세요.');
+			const { id, at, target, text } = old;
+			raw = { id, at, target, text, ...patch };
+		}
+		const checked = validateRequest(workspace, file, raw, catalog);
+		if (!checked.ok) return checked;
+		const request: RequestJson = checked.value;
+		const unchanged = old && old.status === request.status && old.reply === request.reply;
+		return {
+			ok: true as const, request,
+			bytes: unchanged ? null : new TextEncoder().encode(formatRequest(request))
+		};
+	}
+	return { rows, change };
+}
+
+/** 조각과 묶음, 장면 목록의 읽기 실패를 대상 소실로 오인하지 않는다. */
+export function requestCatalog(
+	workspace: string | null,
+	refs: { ok: false } | { ok: true; value: { targets: RequestCatalogJson['items']; sets: readonly { id: string }[] } },
+	themes: readonly { meta: { id: string } }[],
+	decks: readonly ({ ok: false } | { ok: true; deck: RequestCatalogJson['decks'][number] })[],
+	scenes: { ok: false } | { ok: true; list: { scenes: readonly { id: string }[] } }
+): RequestCatalogJson {
+	if (!refs.ok || !scenes.ok) throw new Error('요청 대상 목록을 확인할 수 없습니다.');
+	return {
+		workspace, decks: decks.flatMap((opened) => opened.ok ? [opened.deck] : []),
+		scenes: scenes.list.scenes.map(({ id }) => id), items: refs.value.targets,
+		sets: refs.value.sets.map(({ id }) => id), themes: themes.map(({ meta }) => meta.id)
+	};
+}

@@ -32,7 +32,7 @@ function keepFocus(root: HTMLElement, signal: AbortSignal) {
 	} catch { /* 탭 저장소에 접근할 수 없는 환경에서는 브라우저에 맡긴다. */ }
 }
 
-export function bindEditorKeys(root: HTMLElement, session: EditorSession, run: (name: EditorCommand) => void) {
+export function bindEditorKeys(root: HTMLElement, session: EditorSession, run: (name: EditorCommand) => void, locked = () => false) {
 	const { actions } = session;
 	const events = new AbortController();
 	const { signal } = events;
@@ -41,7 +41,7 @@ export function bindEditorKeys(root: HTMLElement, session: EditorSession, run: (
 
 	function accepts(event: Event) {
 		const at = event.target;
-		if (event.defaultPrevented || composing || !(at instanceof Element)) return false;
+		if (locked() || event.defaultPrevented || composing || !(at instanceof Element)) return false;
 		if (!root.contains(at) && at !== document.body && at !== document.documentElement) return false;
 		return !at.closest(editable) && !at.closest(layer) &&
 			!document.querySelector(':is(' + layer + '):not([data-state="closed"]):not([hidden])');

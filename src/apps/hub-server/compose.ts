@@ -3,6 +3,7 @@
 // 열고, 세대 풀(stage-build 의 GenerationPool)이 작업 공간마다 감시 빌드를 돌린다. 문이 돌려준 이름과 경로로 풀의 세대를 잇는다.
 // 목록이 자동으로 청한 그림은 기존 감시만 쓴다. 감시가 멈췄으면 문이나 풀의 current 가 503 을 던진다.
 import { openBakeDeck, openDeckWithMedia } from '../open-deck.server.ts';
+import { requestApi } from '../requests.server.ts';
 import { libraryApi } from './library-api.server.ts';
 import { assetApi } from './asset-api.server.ts';
 import { syncPorts } from './sync-media.server.ts';
@@ -266,6 +267,12 @@ export function compose(env: NodeJS.ProcessEnv, building = false): HubApp {
 			workspaceChanged: (name) => pool.publish(name, { event: 'decks', data: { revision: randomUUID() } })
 		},
 		assets: assetApi(hubRoot, readCheckout),
+		requests: {
+			...requestApi(hubRoot),
+			changed: (data) => notifier.publish({ event: 'requests', data }),
+			workspaceChanged: (name, data) => pool.publish(name, { event: 'requests', data }),
+			workspaceListChanged: (name) => pool.publish(name, { event: 'request-list', data: {} })
+		},
 		library: {
 			...libraryApi,
 			eventRevision: notifier.revision,

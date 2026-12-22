@@ -1,0 +1,85 @@
+import { isDeepStrictEqual } from 'node:util';
+import { requestCheckout } from './command-checkout.server.ts';
+import { REPLY_BYTES, readReplyResponse, type ReplyCommandJson, type ReplyUpdate } from './command-reply.wire.ts';
+import { readCommandBody } from './command-response.server.ts';
+import { validWorkspace } from './library.wire.ts';
+import type { ReplyPorts } from './ports.ts';
+
+type Options = { status?: string; reply?: string; stdin?: boolean };
+type Client = {
+	checkVersion(): Promise<void>;
+	send(command: ReplyCommandJson, tag?: string): Promise<Response>;
+};
+const tooLarge = '답과 작업 사본 정보를 합친 명령 본문은 64 KiB 이하여야 합니다.';
+
+async function stdinReply() {
+	const chunks: Buffer[] = [];
+	let bytes = 0;
+	for await (const chunk of process.stdin) {
+		bytes += chunk.length;
+		if (bytes > REPLY_BYTES) throw new Error(tooLarge);
+		chunks.push(chunk);
+	}
+	return new TextDecoder('utf-8', { fatal: true }).decode(Buffer.concat(chunks));
+}
+
+async function update({ status = 'done', reply, stdin = false }: Options): Promise<ReplyUpdate> {
+	if (status === 'doing' || status === 'open') {
+		if (stdin || reply !== undefined) throw new Error('doing과 open에는 답을 붙이지 마세요.');
+		return { status };
+	}
+	if (status !== 'done') throw new Error('상태는 doing, done, open 중에서 고르세요.');
+	if ((reply !== undefined) === stdin) throw new Error('답은 --reply <답> 또는 --stdin 중 하나로 입력하세요.');
+	const text = reply ?? await stdinReply();
+	if (!text.trim()) throw new Error('done에는 공백이 아닌 답이 필요합니다.');
+	return { status, reply: text };
+}
+
+/** 읽기와 쓰기 사이에 달라진 파일은 갱신하지 않는다. 응답을 잃어도 답을 다시 보내지 않는다. */
+export async function replyToRequest(
+	cwd: string, env: NodeJS.ProcessEnv, deck: string | null, id: string,
+	options: Options, ports: ReplyPorts, client: Client
+) {
+	const file = ports.requestPath(deck, id);
+	if (!file) throw new Error('덱 id와 요청 id를 확인하세요.');
+	const change = await update(options);
+	const here = await requestCheckout(cwd, env).catch(() => null);
+	if (!here || !validWorkspace(here.branch)) throw new Error('라이브 또는 hub try로 받은 파일 편집용 작업 사본에서 실행하세요.');
+	const { root, branch, checkout } = here;
+	const target = { root, branch, checkout, deck, id };
+	const command: ReplyCommandJson = { ...target, action: 'reply', ...change };
+	if (Buffer.byteLength(JSON.stringify(command)) > REPLY_BYTES) throw new Error(tooLarge);
+	await client.checkVersion();
+
+	const exchange = async (input: ReplyCommandJson, tag?: string) => {
+		const response = await client.send(input, tag).catch(() => null);
+		const result = response && await readCommandBody(response, 4 * REPLY_BYTES, readReplyResponse).catch(() => null);
+		if (response && response.status >= 400 && response.status < 500 && result?.state === 'rejected') {
+			const message = result.message.replace(/[\p{Cc}\p{Cf}]/gu, ' ');
+			const hint = response.status === 412 ? ' 요청 파일을 다시 읽고 변경을 확인하세요.' : '';
+			throw new Error(`요청이 거절됐습니다 (${response.status}). ${message}${hint}`);
+		}
+		const etag = response?.headers.get('etag');
+		if (response?.status !== 200 || !result || !('request' in result) || !etag || !/^"[a-f0-9]{64}"$/.test(etag)) return null;
+		const parsed = ports.readRequest(file, result.request);
+		if (!parsed.ok) return null;
+		return { state: result.state, head: result.head, request: parsed.value, etag };
+	};
+
+	const current = await exchange({ ...target, action: 'read' });
+	if (current?.state !== 'read' || current.head !== checkout.commit) {
+		throw new Error('요청 파일과 커밋을 확인하지 못해 답을 보내지 않았습니다. 허브 서버와 작업 사본을 확인하세요.');
+	}
+	const { at, text, target: subject } = current.request;
+	const expected = { id, at, text, target: subject, ...change };
+	const unchanged = isDeepStrictEqual(current.request, expected);
+	const saved = await exchange(command, current.etag);
+	if (saved?.state !== 'saved' || saved.head.length !== checkout.commit.length ||
+		(saved.head === current.head) !== unchanged || (saved.etag === current.etag) !== unchanged ||
+		!isDeepStrictEqual(saved.request, expected)) {
+		const hint = branch === 'main' ? '' : ' hub status로 실험 상태도 확인하세요.';
+		throw new Error(`저장 결과를 확인하지 못했습니다. 재전송하지 말고 ${branch}의 ${file}와 HEAD를 확인하세요.${hint}`);
+	}
+	console.log(`${branch} · ${file} · ${change.status} · HEAD ${saved.head}`);
+	return 0;
+}

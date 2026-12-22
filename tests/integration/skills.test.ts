@@ -61,6 +61,18 @@ describe('스킬의 글과 예제', () => {
 		expect(missing).toEqual([]);
 	});
 
+	it('요청 응답 스킬과 실제 hub 도움말에 두 범위와 답·상태 입력법이 함께 있다', async () => {
+		const text = await readFile(join(SKILLS, 'replying-to-requests', 'SKILL.md'), 'utf8');
+		const help = await run(process.execPath, [join(HUB, 'build/hub.js'), '--help'], HUB);
+		expect(help.code, help.output).toBe(0);
+		for (const phrase of ['request reply', 'request reply --library', '--reply', '--stdin', '--status', 'doing', 'done', 'open']) {
+			expect(text).toContain(phrase);
+			expect(help.output).toContain(phrase);
+		}
+		expect(text).toMatch(/^hub request reply demo [a-f0-9-]{36} --reply '.+'$/m);
+		expect(text).toMatch(/^hub request reply --library [a-f0-9-]{36} --stdin /m);
+	});
+
 	it('흡수 스킬의 참조 글과 나란히 보기 주소가 같은 공개 묶음의 조각과 두 후보를 가리킨다', async () => {
 		const text = await readFile(join(SKILLS, 'absorbing-themes', 'SKILL.md'), 'utf8');
 		const root = join(HUB, 'examples/content');

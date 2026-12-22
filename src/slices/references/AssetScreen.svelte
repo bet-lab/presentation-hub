@@ -9,8 +9,9 @@
 	import AssetDetail from './AssetDetail.svelte';
 	import ExtractAsset from './ExtractAsset.svelte';
 
-	let { api, eventsUrl, move, library, decks, search }: {
+	let { requests, api, eventsUrl, move, library, decks, search }: {
 		api: string; eventsUrl: string; move: (search: '' | `?${string}`) => Promise<void>; library: string; decks: string; search: string;
+		requests: import('svelte').Snippet<[{ item: string }, boolean]>;
 	} = $props();
 	let catalog = $state.raw<AssetCatalog>();
 	let failure = $state('');
@@ -149,7 +150,7 @@
 					</div>
 					{#if selected}
 						<div tabindex="-1" class="min-w-0 outline-none" bind:this={panel}>
-							{#key selected.id}<AssetDetail asset={selected} {catalog} {decks} {library} {writable} close={() => view('')} />{/key}
+							{#key selected.id}<AssetDetail {requests} asset={selected} {catalog} {decks} {library} {writable} close={() => view('')} />{/key}
 						</div>
 					{:else if query.has('item')}
 						<p role="status">이 애셋을 찾을 수 없습니다. <Button variant="outline" onclick={() => view('')}>목록 보기</Button></p>

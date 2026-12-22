@@ -21,9 +21,11 @@ import { createBrowserExperiments } from './browser-experiment.server.ts';
 import { createResourceAccess } from './resource-access.server.ts';
 import { createAssetService, type AssetPorts } from './asset-service.server.ts';
 import { createDeckService } from './deck-service.server.ts';
+import { notifyRequests, requestPublication } from './request-notices.server.ts';
+import { createRequestService } from './request-service.server.ts';
 import { createLibraryService } from './library-service.server.ts';
 import { rejectedThemeReview } from './theme-service.server.ts';
-import type { DeckSavePorts, LibraryPorts, ValidateWrite, WritePorts as BaseWritePorts } from './ports.ts';
+import type { DeckSavePorts, LibraryPorts, RequestPorts, ValidateWrite, WritePorts as BaseWritePorts } from './ports.ts';
 import { bindWriter, prepareWriter, recheckWriter, writerRefusal, type WriterCheckout } from './writer-guard.server.ts';
 import { openWriteTransaction, type WriteTransaction } from './transaction.server.ts';
 import type { WriteReport } from './write.wire.ts';
@@ -43,6 +45,7 @@ export type WritePorts<C extends { commit: string } = { commit: string }> = Base
 	library?: LibraryPorts;
 	decks?: DeckSavePorts;
 	assets?: AssetPorts;
+	requests?: RequestPorts;
 	verifyReferenceMedia?: VerifyReferenceMedia;
 	cleanup?: CleanupOptions;
 };
@@ -112,7 +115,8 @@ function explainReadOnly(detail: string): string {
 
 /** 서버 시작 시 허가와 복구를 끝낸다. GET은 이때 받은 핸들만 쓰고, 변경은 같은 큐 안에서 허가부터 다시 본다. */
 export function createWriteService<C extends { commit: string }>(roots: Roots, ports: WritePorts<C>, options: Options) {
-	const landing = createLanding(ports.landing, (branch, head) => schedule.landed(branch, head));
+	const publication = requestPublication(roots.contentRoot, ports.landing, ports.requests);
+	const landing = createLanding(publication, (branch, head) => schedule.landed(branch, head));
 	let target: WriterCheckout | undefined;
 	let disabledMessage = '읽기 전용입니다.';
 	const readOnly = (message = disabledMessage) => refused(403, message);
@@ -121,7 +125,7 @@ export function createWriteService<C extends { commit: string }>(roots: Roots, p
 			if (!signal.aborted) throw new Error('자동 저장을 마치지 못했습니다.');
 		};
 		return authorized((_, writer) => save(writer), failed, failed, signal);
-	}, () => cleanup?.held() ?? [], ports.library, ports.decks);
+	}, () => cleanup?.held() ?? [], ports.library, ports.decks, ports.requests);
 	let history: SyncHistory | undefined;
 	let firstBuild = ports.firstBuild;
 	let schedule: SyncSchedule;
@@ -161,11 +165,11 @@ export function createWriteService<C extends { commit: string }>(roots: Roots, p
 
 	/** 큐가 회차 하나를 소유한다. 원격 반영이 게시를 마치지 못하면 일반 쓰기와 같은 복구 슬롯에 남긴다. */
 	const run = () => authorized(async (tx, live) => {
-		if (!ports.sync?.remote || !ports.landing || (await tx.recover()).problem !== null) return null;
+		if (!ports.sync?.remote || !publication || (await tx.recover()).problem !== null) return null;
 		if (!history?.current()) return unsafeHistory;
 		const result = await syncMain({ live, remote: ports.sync.remote }, {
 			media: ports.sync.media,
-			landing: { ...ports.landing, tx },
+			landing: { ...publication, tx },
 			interrupted: landing.interruptedLand,
 			conflict: async (commit) => {
 				if (!experiments) throw new Error('충돌을 풀 실험을 만들 수 없습니다.');
@@ -367,6 +371,7 @@ export function createWriteService<C extends { commit: string }>(roots: Roots, p
 					return false;
 				}
 			});
+			if (!result.problem && result.head !== current.head) notifyRequests(ports.requests, current.paths);
 			if (themes && ports.library) {
 				if (rejected) return await rejectedThemeReview(writer, rejected, ports.library.themes) ?? invalid();
 				if (!result.problem) ports.library.changed();
@@ -422,6 +427,7 @@ export function createWriteService<C extends { commit: string }>(roots: Roots, p
 		changed: (name) => {
 			ports.library?.workspaceChanged(name);
 			ports.decks?.workspaceChanged(name);
+			ports.requests?.workspaceListChanged(name);
 		}
 	});
 
@@ -435,6 +441,7 @@ export function createWriteService<C extends { commit: string }>(roots: Roots, p
 	const { library, themes } = createLibraryService(access, ports.library, ports.assets);
 	const assets = createAssetService(access, ports.library, ports.assets);
 	const decks = createDeckService(access, ports.decks);
+	const { requests, requestReply } = createRequestService(access, ports.requests, experiments?.byName);
 
 	const close = async () => {
 		await ready;
@@ -444,5 +451,5 @@ export function createWriteService<C extends { commit: string }>(roots: Roots, p
 		await ready;
 		return cleanup ? cleanup.runOnce() : 'skipped' as const;
 	};
-	return { ready, review, library, themes, decks, assets, testResource, commandVersion, land, experiment, browserExperiments, transfer, collect, drop, sync, cleanupOnce, startPublication, close };
+	return { ready, review, library, themes, decks, assets, requests, requestReply, testResource, commandVersion, land, experiment, browserExperiments, transfer, collect, drop, sync, cleanupOnce, startPublication, close };
 }

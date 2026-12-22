@@ -21,7 +21,7 @@ export type LandPorts<C extends { commit: string }> = {
 	tx: Transaction;
 	withCandidate: (commit: string, use: (candidate: C) => Promise<void>, reportLibrary: (issue: string) => void) => Promise<boolean>;
 	/** external은 커밋·파일·인덱스를 맞춘 직후 다른 저장이 들어와 게시를 새 빌드에 넘긴 경우다. */
-	publish: (candidate: C, apply: Apply) => Promise<boolean | 'external'>;
+	publish: (candidate: C, apply: Apply, expected?: string) => Promise<boolean | 'external'>;
 };
 
 /** 서버 응답용 자료. recovery면 head는 마지막 관찰값일 뿐이다. 같은 라이브의 다음 쓰기 전에 이 자료로 복구한다. */
@@ -172,7 +172,7 @@ async function activate<C extends { commit: string }>(
 				if (resuming && outcome.head === report.expected &&
 					(outcome.problem === 'external' || outcome.problem === 'journal')) return 'unmoved';
 				return outcome.problem === null;
-			});
+			}, report.expected);
 			published = status === true;
 			if (status === 'external' && outcome.problem === null) outcome = { ...outcome, problem: 'external' };
 		} finally {

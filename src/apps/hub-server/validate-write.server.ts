@@ -2,7 +2,7 @@ import { withCaptureBrowser } from '../../platform/capture-browser.server.ts';
 import { captureMedia } from '../../platform/capture-server.server.ts';
 import { captureScreens } from '../../slices/capture/index.server.ts';
 import type { ReferenceBase } from '../../slices/content-landing/index.server.ts';
-import { checkLibraryMedia } from '../library.server.ts';
+import { checkContent } from '../requests.server.ts';
 import { listDecks } from '../decks.server.ts';
 import { openMediaShelf } from '../../slices/media/index.server.ts';
 import { scanScenes } from '../../slices/scene-catalog/index.server.ts';
@@ -28,7 +28,7 @@ export function withValidatedWriteCandidate(
 		listScenes: scanScenes,
 		listDecks: (contentRoot, generation) =>
 			listDecks({ contentRoot, scenes: sceneMetasOf({ generation, lastBuild: null }) }),
-		checkMedia: (roots, commonDir) => checkLibraryMedia(roots, sharedMedia(commonDir), input.reportLibrary, referenceBase),
+		checkMedia: (roots, commonDir) => checkContent(roots, sharedMedia(commonDir), input.reportLibrary, referenceBase),
 		checkScenes: (o, commonDir) => {
 			const shelf = openMediaShelf(o, sharedMedia(commonDir));
 			return withCaptureBrowser('chromium', (withPage) => checkScenes({ ...o, saveReport: false }, {

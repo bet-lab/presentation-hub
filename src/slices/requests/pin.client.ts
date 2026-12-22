@@ -1,0 +1,109 @@
+import { checkRequestTarget, type RequestTargetJson } from './request.wire.ts';
+import type { RegionJson } from './target.values.ts';
+
+export type Region = RegionJson;
+export type Canvas = { w: number; h: number };
+export type Position = { segment: string; beat: number };
+export type PinTarget = Extract<RequestTargetJson, { segment: string } | { scene: string }>;
+type Segment = { id: string; scene: string; beats: { at: number }[]; range?: [number, number] };
+export type Layout = { s: number; ox: number; oy: number; width: number; height: number; dpr: number; batch: number };
+export type Picture = {
+	layout: Layout; segment: string; generation: string; document: string; progress: number; seq: number;
+};
+
+/** 편집기가 이미 확인한 문서와 선택을 받는다. 편집 명령이나 프레임 내부의 장면은 읽지 않는다. */
+export type PinView = {
+	workspace?: string;
+	deck: { id: string; canvas: Canvas; segments: Segment[] };
+	segment: Segment | null;
+	target: Position | { segment: string; progress: number } | { segment: string; t: number } | null;
+	generation: { id: string; sceneMetas: { scenes: { id: string }[] } };
+	preview: { result: Picture | null } | null;
+	savedTag: string | null;
+};
+
+/** 훑는 중간 값과 전환 그림은 정지 자리가 아니다. 번호를 파일에 기록하지 않는다. */
+export function stopOf({ segment, target }: PinView) {
+	if (!segment || !target || 't' in target || segment.id !== target.segment) return null;
+	const arrival = segment.range?.[0] ?? 0;
+	const index = 'beat' in target ? target.beat : target.progress === arrival ? 0 :
+		segment.beats.findIndex(({ at }) => at === target.progress) + 1;
+	if ('progress' in target && index === 0 && target.progress !== arrival) return null;
+	if (index === 0) return { segment: segment.id, at: arrival, beat: undefined };
+	const beat = segment.beats[index - 1]?.at;
+	return beat === undefined ? null : { segment: segment.id, at: beat, beat };
+}
+
+export function pinIssue(view: PinView, target: RequestTargetJson) {
+	const workspace = view.workspace ?? null;
+	return checkRequestTarget({ workspace, deck: view.deck.id }, target, {
+		workspace, decks: [view.deck], scenes: view.generation.sceneMetas.scenes.map(({ id }) => id),
+		items: [], sets: [], themes: []
+	})?.message ?? null;
+}
+
+/** 자리가 사라지면 선택하지 않는다. 편집기의 이웃 구간·가까운 번호 보정에 넘기지 않는다. */
+export function positionOfPin(view: PinView, target: RequestTargetJson): Position | null {
+	if (pinIssue(view, target)) return null;
+	if ('scene' in target) {
+		const segment = view.segment?.scene === target.scene ? view.segment :
+			view.deck.segments.find((row) => row.scene === target.scene);
+		return segment ? { segment: segment.id, beat: 0 } : null;
+	}
+	if (!('segment' in target)) return null;
+	const row = view.deck.segments.find(({ id }) => id === target.segment);
+	if (!row) return null;
+	if (target.beat === undefined) return { segment: row.id, beat: 0 };
+	const index = row.beats.findIndex(({ at }) => at === target.beat);
+	return index < 0 ? null : { segment: row.id, beat: index + 1 };
+}
+
+export function atPin(view: PinView, target: RequestTargetJson) {
+	if ('scene' in target) return view.segment?.scene === target.scene;
+	const stop = stopOf(view);
+	return 'segment' in target && stop?.segment === target.segment && stop.beat === target.beat;
+}
+
+export function pinLabel(target: RequestTargetJson) {
+	if ('scene' in target) return '장면 · ' + target.scene;
+	if (!('segment' in target)) return '';
+	const place = target.beat === undefined ? '도착' : Number((100 * target.beat).toFixed(4)) + '% 멈춤점';
+	return [target.segment, place, target.region && '영역'].filter(Boolean).join(' · ');
+}
+
+type Point = { x: number; y: number };
+type Bounds = { left: number; top: number; width: number; height: number };
+const clip = (value: number, high: number) => Math.min(high, Math.max(0, value));
+
+/** iframe 안쪽 좌표에서 실제 그림 원점을 뺀다. 여백에서 시작한 누름은 무시한다. */
+export function pointInPin(canvas: Canvas, layout: Layout, bounds: Bounds, p: Point, start: boolean) {
+	const x = ((p.x - bounds.left) * layout.width / bounds.width - layout.ox) / layout.s;
+	const y = ((p.y - bounds.top) * layout.height / bounds.height - layout.oy) / layout.s;
+	if (!Number.isFinite(x) || !Number.isFinite(y)) return null;
+	if (start && (x < 0 || x > canvas.w || y < 0 || y > canvas.h)) return null;
+	return { x: clip(x, canvas.w), y: clip(y, canvas.h) };
+}
+
+/** 배율·스크롤과 무관하도록 덮개 너비·높이의 백분율로 그린다. 원점이 음수이면 그대로 자른다. */
+export function projection({ s, ox, oy, width, height }: Layout, box: Region) {
+	return {
+		x: (ox + box.x * s) * 100 / width, y: (oy + box.y * s) * 100 / height,
+		w: box.w * s * 100 / width, h: box.h * s * 100 / height
+	};
+}
+
+export function adjust(canvas: Canvas, box: Region, dx: number, dy: number, resize: boolean) {
+	const { x, y, w, h } = box;
+	if (resize) return { x, y, w: Math.min(canvas.w - x, Math.max(1, w + dx)), h: Math.min(canvas.h - y, Math.max(1, h + dy)) };
+	const left = clip(x + dx, canvas.w - w), top = clip(y + dy, canvas.h - h);
+	// 끝까지 옮긴 소수 폭은 뺄셈의 반올림 때문에 남은 폭보다 커질 수 있다.
+	return { x: left, y: top, w: Math.min(w, canvas.w - left), h: Math.min(h, canvas.h - top) };
+}
+
+export function dragPin(canvas: Canvas, box: Region, action: 'draw' | 'resize' | 'move', start: Point, p: Point) {
+	const dx = p.x - start.x, dy = p.y - start.y;
+	if (action !== 'draw') return adjust(canvas, box, dx, dy, action === 'resize');
+	if (!dx && !dy) return adjust(canvas, box, start.x - box.x - box.w / 2, start.y - box.y - box.h / 2, false);
+	if (!dx || !dy) return null;
+	return { x: Math.min(start.x, p.x), y: Math.min(start.y, p.y), w: Math.abs(dx), h: Math.abs(dy) };
+}

@@ -21,7 +21,7 @@
 	import ThemeReview from './ThemeReview.svelte';
 	import Reinterpretation from './Reinterpretation.svelte';
 
-	let { eventsUrl, move, query, generation, pending, refresh, openEditor, format, readDirectory, Sources }: PageProps<Book> = $props();
+	let { eventsUrl, move, query, generation, pending, refresh, openEditor, format, readDirectory, requests, Sources }: PageProps<Book> = $props();
 	const prefix = $derived(eventsUrl.slice(0, eventsUrl.lastIndexOf('/')));
 	const session = untrack(() => comparisonSession('/api' + prefix + '/themes', openEditor));
 	const catalog = $derived(session.catalog);
@@ -158,6 +158,7 @@
 
 	function update(patch: Record<string, string | null>) {
 		const next = new SvelteURLSearchParams(query);
+		if ('theme' in patch && patch.theme !== params.get('theme')) next.delete('request');
 		for (const [key, value] of Object.entries(patch)) {
 			if (value) next.set(key, value);
 			else next.delete(key);
@@ -375,6 +376,11 @@
 					{#key selected.id}
 						<ThemeReview theme={selected} reasons={catalog.reasons} {editor} writable={session.writable(selected.id) && !errorFor(selected.id)} />
 					{/key}
+					{#if !params.has('request') || params.get('theme') === selected.id}
+						<div class="mt-3">{@render requests({ theme: selected.id }, catalog.writable && !session.problem)}</div>
+					{:else}
+						<p role="alert">요청의 테마를 찾을 수 없습니다.</p>
+					{/if}
 					<p class="mt-2 text-xs text-muted-foreground" data-usage>쓰는 덱 · {used.map((link) => decks.find((d) => d.id === link.id)?.title || link.id).join(', ') || '없음'}</p>
 				</div>
 			</div>

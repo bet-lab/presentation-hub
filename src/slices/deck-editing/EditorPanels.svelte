@@ -5,9 +5,11 @@
 	import * as Resizable from '$hub-ui/ui/resizable/index.ts';
 	import type { EditorSnapshot } from './editor-session.client.ts';
 
-	let { snapshot, offline, step, outline, stage, details }: {
+	let { snapshot, offline, step, pinActive, pinExpanded, outline, stage, details }: {
 		snapshot: EditorSnapshot;
 		offline: boolean;
+		pinActive: boolean;
+		pinExpanded: boolean;
 		step(direction: 'undo' | 'redo'): void;
 		outline: Snippet;
 		stage: Snippet;
@@ -23,25 +25,29 @@
 	const title = $derived(snapshot.view?.deck.title ?? '');
 	const handle = 'z-10 after:w-2 hover:bg-ring focus-visible:bg-ring';
 
+	$effect(() => {
+		if (pinExpanded && !small && collapsed) pane?.expand();
+	});
+
 	function toggle() {
 		if (pane?.isCollapsed()) pane.expand();
 		else pane?.collapse();
 	}
 </script>
 
-<div class="panels min-w-0" class:small>
+<div class="panels min-w-0" class:small data-pin-active={pinActive ? true : undefined}>
 	<!-- 접을 때 높이가 달라지는 본문을 다시 관찰하지 않도록 같은 폭의 머리줄을 잰다. -->
 	<div bind:clientWidth={width} class="bar sticky z-10 flex min-w-0 items-center gap-1 border-b bg-background px-3 py-2">
 		<h2 class="mr-auto min-w-0 truncate text-sm font-semibold" {title}>{title}</h2>
-		<Button size="icon" variant="ghost" aria-label="되돌리기" title="되돌리기" disabled={!snapshot.canUndo} onclick={() => step('undo')}>
+		<Button size="icon" variant="ghost" aria-label="되돌리기" title="되돌리기" disabled={pinActive || !snapshot.canUndo} onclick={() => step('undo')}>
 			<Undo2 aria-hidden="true" />
 		</Button>
-		<Button size="icon" variant="ghost" aria-label="다시 실행" title="다시 실행" disabled={!snapshot.canRedo} onclick={() => step('redo')}>
+		<Button size="icon" variant="ghost" aria-label="다시 실행" title="다시 실행" disabled={pinActive || !snapshot.canRedo} onclick={() => step('redo')}>
 			<Redo2 aria-hidden="true" />
 		</Button>
 		{#if !small}
 			<Button variant="ghost" size="icon" aria-label={collapsed ? '내용 펼치기' : '내용 접기'} aria-expanded={!collapsed}
-				aria-controls="editor-details" title={collapsed ? '내용 펼치기' : '내용 접기'} onclick={toggle}>
+				aria-controls="editor-details" disabled={pinExpanded} title={collapsed ? '내용 펼치기' : '내용 접기'} onclick={toggle}>
 				<PanelRight aria-hidden="true" />
 			</Button>
 		{/if}
@@ -66,7 +72,7 @@
 		<Resizable.PaneGroup direction="horizontal" autoSaveId="deck-editor" keyboardResizeBy={2}
 			onLayoutChange={(sizes) => { collapsed = sizes[2] === 0; }}>
 			<Resizable.Pane defaultSize={23} minSize={17} maxSize={38} class="min-w-0" order={1}>
-				<div class="scroll">{@render outline()}</div>
+				<div class="scroll" inert={pinActive}>{@render outline()}</div>
 			</Resizable.Pane>
 			<Resizable.Handle class={handle} aria-label="구간 목록 너비" aria-orientation="vertical" />
 			<Resizable.Pane defaultSize={49} minSize={30} class="min-w-0" order={2}>

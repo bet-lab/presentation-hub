@@ -18,7 +18,7 @@ import { cleanAll } from '../helpers/clean-all.ts';
 import { gitIn } from '../helpers/content-repo.ts';
 import { startHub, type Hub } from '../helpers/hub.ts';
 import { themeCss } from '../helpers/theme.ts';
-import { collected, meta, post, put } from './theme-fixture.ts';
+import { cli, collected, meta, post, put } from './theme-fixture.ts';
 
 const run = promisify(execFile);
 const site = 'site-cellular-patterns';
@@ -94,6 +94,45 @@ function select({ source, etag, title }: Awaited<ReturnType<typeof get>>, select
 }
 
 describe('참고에서 애셋 뽑기', { timeout: 120_000 }, () => {
+	it('추출한 애셋에 요청하고 명령으로 답해도 원본·매체·추출 결과와 기존 요청을 보존한다', async () => {
+		const { root, git, head, start, initial } = await fixture();
+		const hub = await start();
+		const source = await get(hub, site);
+		const id = 'asset-request';
+		const submit = (item: string) => fetch(hub.url + '/api/requests', {
+			method: 'POST', headers: { origin: hub.url, 'content-type': 'application/json' },
+			body: JSON.stringify({ deck: null, target: { item }, text: '색을 확인해 주세요.' })
+		});
+		expect((await submit(id)).status).toBe(422);
+		expect(await head()).toBe(initial);
+		const first = await submit(site);
+		expect(first.status, hub.output()).toBe(201);
+		const originalPin = await first.json();
+		const extract = () => create(hub, id, select(source, crop));
+		expect((await extract()).status, hub.output()).toBe(201);
+		const extracted = await head();
+		const asset = await get(hub, id);
+		const response = await submit(id);
+		expect(response.status, hub.output()).toBe(201);
+		const pin = await response.json();
+		const reply = '색을 확인했습니다.';
+		await cli(hub, root, 0, 'request', 'reply', '--library', pin.id, '--reply', reply);
+		const answered = await head();
+		expect((await extract()).status).toBe(412);
+		expect(await head()).toBe(answered);
+		const file = 'library/requests/' + pin.id + '.json';
+		expect((await git('diff', '--name-only', extracted, answered)).trim()).toBe(file);
+		const raw = await git('show', 'HEAD:' + file);
+		expect(JSON.parse(raw)).toEqual({ ...pin, status: 'done', reply });
+		const { requests } = await (await fetch(hub.url + '/api/requests')).json();
+		expect(requests).toHaveLength(2);
+		expect(requests).toContainEqual(expect.objectContaining({ request: originalPin, issues: [] }));
+		expect(requests).toContainEqual(expect.objectContaining({ file, raw, etag: tag(raw), issues: [] }));
+		expect(await get(hub, site)).toEqual(source);
+		expect(await get(hub, id)).toEqual(asset);
+		expect(await git('status', '--porcelain')).toBe('');
+	});
+
 	it('캡처 화소·녹화 시간·PDF 쪽·색 순서·서체를 보존하고 매체와 항목을 한 번씩만 커밋한다', async () => {
 		const { root, git, head, start, initial } = await fixture();
 		const hub = await start();

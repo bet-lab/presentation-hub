@@ -11,6 +11,8 @@ type BatchFile = { file: SourceFile; entry: Entry & { size: number }; header: st
 
 const libraryPath = (path: string) => path === 'library' || path.startsWith('library/');
 const themePath = (path: string) => path === 'themes' || path.startsWith('themes/');
+const scenePath = (path: string) => /^scenes\/[^/]+\/[^/]+$/.test(path);
+const requestPath = (path: string) => /^(?:library|decks\/[^/]+)\/requests(?:\/|$)/.test(path);
 const mediaPath = (path: string) => /^media\/(meta|derived)(\/|$)/.test(path);
 const deckPath = (path: string) => /^decks\/[^/]+\/deck\.json$/.test(path);
 
@@ -51,10 +53,10 @@ async function readFiles(site: Checkout, commit: string, include: (path: string)
 	let length = 0;
 	for (const [path, entry] of tree) {
 		if (!include(path)) continue;
-		// 트리 순서로 먼저 자리를 정한다. 글꼴과 CSS 등은 경로와 모드만 검사한다.
+		// 트리 순서로 먼저 자리를 정한다. 장면과 글꼴, CSS 등은 경로와 모드만 검사한다.
 		const file: SourceFile = { path, mode: entry.mode, bytes: empty };
 		files.push(file);
-		if (themePath(path) && !/^themes\/[^/]+\/theme\.json$/.test(path)) continue;
+		if (scenePath(path) || (themePath(path) && !/^themes\/[^/]+\/theme\.json$/.test(path))) continue;
 		const header = entry.oid + ' blob ' + entry.size + '\n';
 		const size = header.length + entry.size + 1;
 		if (entries.length && length + size > GIT_BUFFER_LIMIT) {
@@ -86,9 +88,13 @@ export async function readCatalogFiles(site: Checkout, commit: string, withDecks
 }
 
 /** 전송 목록과 참조 검사의 입력을 한 트리에서 나눈다. 매체 바이트 자체는 Git에서 읽지 않는다. */
-export async function readTransferFiles(site: Checkout, commit: string, scope: 'all' | 'library' = 'all') {
-	const files = await readFiles(site, commit, (path) => mediaPath(path) || libraryPath(path) || themePath(path) || (scope === 'all' && deckPath(path)));
+export async function readTransferFiles(site: Checkout, commit: string, scope: 'all' | 'library' | 'requests' = 'all') {
+	const files = await readFiles(site, commit, (path) =>
+		(scope !== 'requests' && mediaPath(path)) || libraryPath(path) || themePath(path) ||
+		(scope !== 'library' && (deckPath(path) || requestPath(path) || scenePath(path))));
 	return {
+		requests: files.filter(({ path }) => requestPath(path)),
+		scenePaths: files.filter(({ path }) => scenePath(path)).map(({ path }) => path),
 		media: files.filter(({ path }) => mediaPath(path)),
 		themes: files.filter(({ path }) => themePath(path)),
 		library: files.filter(({ path }) => libraryPath(path)),

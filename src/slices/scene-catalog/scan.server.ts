@@ -69,3 +69,18 @@ export async function scanScenes(roots: { hubScenes: string; contentScenes: stri
 	const [hub, content] = await Promise.all([listRoot('hub', roots.hubScenes), listRoot('content', roots.contentScenes)]);
 	return toScanResult({ hub: hub.folders, content: content.folders }, [...hub.skipped, ...content.skipped]);
 }
+
+/** 커밋에서 꺼낸 파일 이름으로 같은 장면 수집기를 돌린다. 작업 폴더에만 있는 장면은 넣지 않는다. */
+export async function scanCommittedScenes(hubScenes: string, paths: readonly string[]) {
+	const hub = await listRoot('hub', hubScenes);
+	const folders = new Map<string, RawFolder>();
+	for (const path of paths) {
+		const match = /^scenes\/([^/]+)\/([^/]+)$/.exec(path);
+		if (!match) continue;
+		const [, name, file] = match;
+		const folder = folders.get(name) ?? { name, dir: '/scenes/' + name, files: [] };
+		folder.files.push(file);
+		folders.set(name, folder);
+	}
+	return toScanResult({ hub: hub.folders, content: [...folders.values()] }, hub.skipped);
+}
