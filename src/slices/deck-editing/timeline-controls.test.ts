@@ -93,6 +93,12 @@ describe('진행도와 독립인 멈춤점', () => {
 		expect(applyEdit(deck, { kind: 'setRange', id: segment.id, range: [0, 0.3] }, metas).ok).toBe(false);
 	});
 
+	it('손잡이 이동량이 눈금보다 작아도 오른쪽으로 끌 때 원본보다 왼쪽으로 밀지 않는다', () => {
+		const item = { ...segment, beats: [{ at: 0.3004 }, { at: 0.4997 }] };
+		expect(movedBeat(item, 0, 0.30045)).toBe(0.3004);
+		expect(movedBeat(item, 1, 0.49965)).toBe(0.4997);
+	});
+
 	it('더 촘촘한 원본도 이동 방향·엄격한 순서·노트와 시간을 지킨다', () => {
 		let seed = 574;
 		const random = () => (seed = seed * 16807 % 2147483647) / 2147483647;
@@ -120,11 +126,21 @@ describe('진행도와 독립인 멈춤점', () => {
 });
 
 describe('나누기와 묶음', () => {
+	it('구간 끝의 멈춤점도 나누면 뒤는 같은 도착점에 머문다', () => {
+		const short: SegmentJson = { ...segment, range: [0, 0.6], beats: segment.beats.slice(0, 3), part: 'both' };
+		const divided = splitAt(short, 0.6, () => 'still');
+		expect(divided).not.toBeNull();
+		if (!divided) return;
+		const split = accepted(applyEdit({ ...deck, segments: [short] }, divided.op, metas)).deck;
+		expect(split.segments[1]).toMatchObject({ range: [0.6, 0.6], part: 'both', beats: [] });
+		expect(timelinePosition(split.segments[1], divided.target)).toBe(0.6);
+	});
+
 	it('0.6은 앞에 한 번 남고 뒤의 도착점이 된다. 변형은 함께 바뀌고 떼어 낸 뒤에는 따로 바뀐다', () => {
 		let serial = 0;
 		const fresh = () => 'new-' + ++serial;
 		expect(splitAt(segment, 0.3, fresh)).toBeNull();
-		expect(splitAt(segment, 1, fresh)).toBeNull();
+		expect(splitAt(segment, 0, fresh)).toBeNull();
 		const divided = splitAt(segment, 0.6, fresh);
 		if (!divided) throw new Error('안쪽 멈춤점이다');
 		const split = accepted(applyEdit(deck, divided.op, metas)).deck;

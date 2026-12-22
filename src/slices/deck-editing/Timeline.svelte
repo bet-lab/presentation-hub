@@ -6,7 +6,7 @@
 	import type { EditorPart, EditorView } from './editor.client.ts';
 	import TimelineSettings from './TimelineSettings.svelte';
 	import {
-		beatChange, beatRows, diagnostics, insertBeat, movedBeat, percent, replaceBeat,
+		beatChange, beatRows, diagnostics, entrances, insertBeat, movedBeat, percent, replaceBeat,
 		sameLayout, sameSelection, splitAt, timelinePosition, timingWritable
 	} from './timeline-controls.client.ts';
 
@@ -44,7 +44,7 @@
 	const { marks, rows } = $derived(beatRows(transition ? [] : beats, width, from, to));
 	const selected = $derived(recent?.revision === view.revision ? recent.index : beats.findIndex((beat) => beat.at === position));
 	const canAdd = $derived(available && !transition && segment && insertBeat(segment, position) !== null);
-	const canSplit = $derived(available && scene?.continuable && position < to && segment?.beats.some((beat) => beat.at === position));
+	const canSplit = $derived(available && scene?.continuable && segment?.beats.some((beat) => beat.at === position));
 	const warnings = $derived(diagnostics(view));
 
 	/** 초점 이동을 기다릴 때 구간이나 자리가 바뀌면 새 선택을 가로채지 않는다. */
@@ -75,7 +75,7 @@
 		if (actions.commit(op, target)) focusBeat(Math.min(index, next.length - 1));
 	}
 
-	/** 안쪽 멈춤점에서만 나눈다. 새 뒤 구간의 목록 항목에 초점을 놓는다. */
+	/** 끝점도 멈춤점이면 나눈다. 새 뒤 구간의 목록 항목에 초점을 놓는다. */
 	function split() {
 		if (!segment || !canSplit || grab || !sameSelection(view, actions.current())) return;
 		const change = splitAt(segment, position, () => actions.freshId());
@@ -241,7 +241,7 @@
 		<div class="flex flex-wrap items-center justify-between gap-x-2">
 			<h3 class="font-semibold">{transition ? '진입 전환' : '진행도와 멈춤점'}</h3>
 			<span class="text-muted-foreground tabular-nums">
-				{percent(value)} · {transition ? segment.enter?.kind ?? 'cut' : beats.length + '개'}
+				{percent(value)} · {transition ? entrances.get(segment.enter?.kind ?? 'cut') ?? segment.enter?.kind : beats.length + '개'}
 			</span>
 		</div>
 		<div class="px-6" bind:this={track} data-timeline>
