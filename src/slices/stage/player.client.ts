@@ -18,6 +18,7 @@ import {
 	ThemeOutcome,
 	type ThemeNotice
 } from './deck.model.ts';
+import { PreviewClose, PreviewConnect, PreviewRequest } from './preview.model.ts';
 import { createDeckPlayer, type DeckPlayer } from './deck-player.client.ts';
 import { documentEffects, type StageEffects } from './effects.client.ts';
 import { createFrameTiming, type ReadFrameTiming } from './frame-timing.client.ts';
@@ -89,6 +90,7 @@ export type PlayerWindow = {
 	readonly innerWidth: number;
 	readonly innerHeight: number;
 	readonly devicePixelRatio: number;
+	matchMedia?(query: string): MediaQueryList;
 	addEventListener(type: 'message', listener: (event: PlayerMessageEvent) => void): void;
 	addEventListener(type: 'resize', listener: () => void): void;
 	removeEventListener(type: 'message', listener: (event: PlayerMessageEvent) => void): void;
@@ -384,10 +386,52 @@ export function createPlayer(o: PlayerOptions): Player {
 		void showLoad(load, job);
 	};
 
+	// 같은 WindowProxy를 다시 쓰는 문서와 작업 공간을 구분한다. 연결이 바뀌면 앞 화면과 대기도 함께 거둔다.
+	let editor: string | null = null;
+	let load: number | null = null;
+	// 화면을 옮겨 DPR만 바뀌어도 무대와 덮개의 원점을 같은 배치에서 다시 잡는다.
+	let density: MediaQueryList | null = null;
+	const watchDensity = (): void => {
+		density?.removeEventListener('change', onDensity);
+		density = editor ? o.win.matchMedia?.(`(resolution: ${o.win.devicePixelRatio}dppx)`) ?? null : null;
+		density?.addEventListener('change', onDensity, { once: true });
+	};
+	const onDensity = (): void => {
+		decks.fit();
+		watchDensity();
+	};
+	const connect = (message: PreviewConnect | PreviewClose): void => {
+		if (latest && !message.seq.isAfter(latest)) return;
+		if (message instanceof PreviewClose && message.document.text !== editor) return;
+		latest = message.seq;
+		begin();
+		decks.forget();
+		decks.clear();
+		release();
+		load = null;
+		editor = null;
+		if (message instanceof PreviewConnect) {
+			editor = Array.from(crypto.getRandomValues(new Uint8Array(16)), (n) => n.toString(16).padStart(2, '0')).join('');
+			reply({ type: 'preview-ready', generation: message.generation.text, document: editor, seq: message.seq.value });
+		}
+		watchDensity();
+	};
+
 	const onMessage = (event: PlayerMessageEvent): void => {
 		if (event.source !== o.win.parent || event.origin !== o.win.location.origin) return;
 		const read = readHubMessage(event.data, o.win.location.href);
-		if (read instanceof Load) {
+		if (read instanceof PreviewConnect || read instanceof PreviewClose) {
+			connect(read);
+		} else if (read instanceof PreviewRequest) {
+			if (read.document.text !== editor || (latest && !read.seq.isAfter(latest))) return;
+			if (!read.input && load !== read.load.value) return;
+			latest = read.seq;
+			load = read.load.value;
+			decks.preview(read);
+		} else if (editor !== null) {
+			// 편집기에서 예전 문서의 deck·load·키를 받지 않는다.
+			return;
+		} else if (read instanceof Load) {
 			onLoad(read);
 		} else if (read instanceof ChangeProgress) {
 			void onProgress(read);
@@ -422,6 +466,7 @@ export function createPlayer(o: PlayerOptions): Player {
 			decks.forget();
 			o.win.removeEventListener('message', onMessage);
 			o.win.removeEventListener('resize', onResize);
+			density?.removeEventListener('change', onDensity);
 			decks.clear();
 			release();
 			loadThemes.close();

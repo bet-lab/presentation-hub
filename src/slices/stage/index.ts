@@ -17,6 +17,8 @@ export type {
 	KeyMessageJson,
 	LoadMessageJson,
 	ProgressMessageJson,
+	PreviewMessageJson,
+	PreviewReplyJson,
 	PlayerReplyJson,
 	SceneModule,
 	ThemeMessageJson

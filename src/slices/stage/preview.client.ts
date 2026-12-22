@@ -1,0 +1,170 @@
+// 편집기는 흐르는 재생 시계 대신 한 프레임을 지정한다. 덱 펴기와 구간 준비·전환·그리기는 발표와 공유한다.
+import { DeckFileProblem, PlayerFault, type DeckMessage } from './deck.model.ts';
+import { Detail, Fraction } from './deck.values.ts';
+import { readFrame } from './frame.wire.ts';
+import { previewStamp, type PreviewLayoutJson, type PreviewReplyJson, type TransitionJson } from './message.wire.ts';
+import type { PreviewRequest } from './preview.model.ts';
+import { BeatIndex } from './preview.values.ts';
+import { stagePlacement, type ViewSource } from './mount.client.ts';
+import type { Move, MoveDrawing, Showing } from './move-drawing.client.ts';
+import { settleFailureText } from './place.client.ts';
+import type { SettleResult } from './ready.model.ts';
+import { InvalidValue, Progress } from './scene-input.values.ts';
+import { ContinueEnter, NoSource, Transition, type Frame } from './segment.model.ts';
+import { continueSource } from './transition.decide.ts';
+
+type Selection = { frame: Frame; progress: Progress };
+type Drawing = {
+	request: PreviewRequest;
+	selection: Selection;
+	move: Move | null;
+	report: TransitionJson | null;
+	ready: boolean;
+};
+
+type PreviewOptions = {
+	drawing: MoveDrawing;
+	view: ViewSource;
+	expand(message: DeckMessage): Pick<Showing, 'plan' | 'timeline' | 'metas'> | DeckFileProblem | PlayerFault;
+	cancel(): void;
+	reply(message: PreviewReplyJson): void;
+};
+
+/** 정지 자리는 timeline이 낸 값을 그대로 쓴다. 눈금 사이는 두 시각을 잇고, 마지막 눈금 뒤에는 더할 이동 시간이 없다. */
+function select({ timeline }: Showing, target: PreviewRequest): Selection | Detail {
+	const { stops, segments } = timeline;
+	const index = segments.findIndex((segment) => segment.id === target.segment.text);
+	const segment = segments[index];
+	const first = stops.findIndex((stop) => stop.segment === index);
+	if (!segment || first < 0) return Detail.of('선택한 구간이 덱에 없다');
+	let at = first;
+	const { position } = target;
+	if (position instanceof BeatIndex) at += position.value;
+	if (position instanceof Progress) {
+		if (position.value < segment.range[0] || position.value > segment.range[1]) return Detail.of('선택한 진행도가 구간 밖이다');
+		while (stops[at]?.segment === index && stops[at].progress < position.value && stops[at + 1]?.segment === index) at++;
+	}
+	const stop = stops[at];
+	if (stop?.segment !== index) return Detail.of('선택한 멈춤점이 구간에 없다');
+	const progress = position instanceof Progress ? position : Progress.parse(stop.progress);
+	if (progress instanceof InvalidValue) return Detail.of('진행도를 읽지 못했다');
+	let time = stop.at;
+	const before = stops[at - 1];
+	if (before?.segment === index && progress.value < stop.progress) {
+		const ratio = (progress.value - before.progress) / (stop.progress - before.progress);
+		time = before.at + (stop.at - before.at) * ratio;
+	}
+	if (position instanceof Fraction && !before) return Detail.of('첫 구간 앞에는 전환이 없다');
+	const transition = position instanceof Fraction && before ? { from: before.segment, t: position.value } : null;
+	const frame = readFrame({ stop: at, t: 1, time, transition });
+	return frame instanceof InvalidValue ? Detail.of('그릴 자리를 읽지 못했다') : { frame, progress };
+}
+
+/** 덱 전체의 정적 진단과 지금 직접 합성한 전환의 결과를 구간별로 모은다. */
+function warnings(showing: Showing, report: TransitionJson | null): { segment: string; message: string }[] {
+	const issues = showing.timeline.segments.flatMap(({ id, warnings }, index) => {
+		const segment = showing.plan.segments[index];
+		if (!warnings.length && segment?.entrance.enter instanceof ContinueEnter && continueSource(showing.plan, segment) instanceof NoSource) {
+			return [{ segment: id, message: '이어 갈 원본과 씨앗이 맞지 않는다' }];
+		}
+		return warnings.map((message) => ({ segment: id, message }));
+	});
+	if (report) {
+		const segment = report.segment;
+		if (report.reason && !issues.some((issue) => issue.segment === segment)) issues.push({ segment, message: report.reason });
+		for (const { name, reason } of report.excluded) issues.push({ segment, message: name + ' · ' + reason });
+	}
+	return issues;
+}
+
+/** 한 덱에서 훑는 동안 이미 준비한 구간과 모핑 그림을 유지한다. 다른 선택은 이전 이동과 그 준비를 취소한다. */
+export function createPreviewDrawing(o: PreviewOptions) {
+	let showing: Showing | null = null;
+	let active: Drawing | null = null;
+	let layout: PreviewLayoutJson | null = null;
+	let batch = 0;
+
+	/** 실제 무대와 같은 기기 픽셀 보정을 적용한다. 같은 배치 안의 그림은 번호를 공유한다. */
+	function placement(current: Showing): PreviewLayoutJson | null {
+		const placed = stagePlacement(o.view, current.plan.canvas);
+		if (!placed) return null;
+		const { width, height, dpr, s, ox, oy } = placed;
+		if (!layout || layout.s !== s || layout.ox !== ox || layout.oy !== oy ||
+			layout.width !== width || layout.height !== height || layout.dpr !== dpr) layout = { batch: ++batch, ...placed };
+		return layout;
+	}
+
+	/** 실패한 선택을 뒤의 응답이 되살리지 않게 한다. 다음 요청은 같은 덱을 다시 쓸 수 있다. */
+	function fail(request: PreviewRequest, message: string): void {
+		active = null;
+		o.cancel();
+		o.reply({ type: 'preview-failed', ...previewStamp(request), message });
+	}
+
+	/** 모핑 그림을 재사용해도 현재 요청에 맞는 그림 번호로 답한다. */
+	function answer(current: Showing, item: Drawing): void {
+		const { request, selection: { frame, progress }, report } = item;
+		const layout = placement(current);
+		if (!layout) return fail(request, '무대 크기를 읽지 못했다');
+		const transition = report && { ...report, seq: request.seq.value };
+		item.ready = true;
+		o.reply({
+			type: 'preview-drawn', ...previewStamp(request), segment: request.segment.text,
+			at: frame.stop.value, progress: progress.value, time: frame.time.seconds,
+			warnings: warnings(current, report), transition, layout
+		});
+	}
+
+	/** 새 판은 한 번만 펴고, 그 판을 지정한 후속 요청에만 응한다. */
+	function draw(request: PreviewRequest): void {
+		if (request.input) {
+			const expanded = o.expand(request.input);
+			if (expanded instanceof DeckFileProblem || expanded instanceof PlayerFault) {
+				showing = null;
+				return fail(request, expanded.detail.text);
+			}
+			showing = { ...expanded, message: request.input, chosen: expanded.plan.theme, verdict: null };
+		}
+		if (!showing || showing.message.seq.value !== request.load.value) return;
+		const selection = select(showing, request);
+		if (selection instanceof Detail) return fail(request, selection.text);
+		const { frame, progress } = selection;
+		if (active?.move?.morphing && active.request.load.value === request.load.value &&
+			frame.transition instanceof Transition && active.selection.frame.stop.value === frame.stop.value) {
+			active.request = request;
+			active.selection = selection;
+			active.move.draw(frame, undefined, progress);
+			if (active.ready) answer(showing, active);
+			return;
+		}
+		const item: Drawing = { request, selection, move: null, report: null, ready: false };
+		active = item;
+		const move = o.drawing.begin(showing, request.seq.value, false, frame);
+		item.move = move;
+		move.draw(frame, undefined, progress);
+		// 모핑은 두 기준 화면의 준비가 끝난 뒤 transition에서 마저 확인한다.
+		if (!move.morphing) move.settle();
+	}
+
+	return {
+		draw,
+		reset() { showing = null; active = null; layout = null; },
+		fit() {
+			if (!showing || !active) return;
+			const last = layout;
+			const next = placement(showing);
+			if (next && next !== last) o.reply({ type: 'preview-layout', ...previewStamp(active.request), layout: next });
+		},
+		transition(report: TransitionJson) {
+			if (!active || active.request.load.value !== report.seq) return;
+			active.report = report;
+			if (report.requested === 'morph') active.move?.settle();
+		},
+		settled(current: Showing, move: number, result: SettleResult) {
+			if (!active || current !== showing || active.move?.number !== move) return;
+			const error = settleFailureText(result);
+			if (error !== null) fail(active.request, error);
+			else answer(showing, active);
+		}
+	};
+}

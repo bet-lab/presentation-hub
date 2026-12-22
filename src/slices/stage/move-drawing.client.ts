@@ -1,6 +1,6 @@
 import type { Motions } from './animations.client.ts';
 import { Detail, Fraction, ThemeName, type FontTimeout, type StopIndex } from './deck.values.ts';
-import { InvalidValue, type Mode, type SceneProps } from './scene-input.values.ts';
+import { InvalidValue, type Mode, type Progress, type SceneProps } from './scene-input.values.ts';
 import { stopAt } from './deck.decide.ts';
 import { NoTheme, type DeckMessage, type DeckPlan, type ThemeNotice } from './deck.model.ts';
 import type { StageEffects } from './effects.client.ts';
@@ -67,7 +67,7 @@ export type Move = {
 	readonly morphing: boolean;
 	preparing(): boolean;
 	/** 이 이동의 프레임 하나를 그린다 */
-	draw(frame: Frame, tick?: number): void;
+	draw(frame: Frame, tick?: number, progress?: Progress): void;
 	/** 재생이 이 이동의 settle 을 냈다. 그릴 것을 다 그리면 준비됨을 기다려 결과를 알린다 */
 	settle(): void;
 };
@@ -617,7 +617,7 @@ export function createMoveDrawing(o: MoveDrawingOptions): MoveDrawing {
 			const shown = target.segments.get(i);
 			if (shown !== undefined) {
 				// 모핑 이외의 전환에서는 화면에 있던 나가는 구간을 그리던 시각에서 되감지 않는다(segment.decide.ts 의 leavingInput)
-				const input = work.morph === null && d.visibility instanceof LeavingLayer ? leavingInput(shown.input, d.input) : d.input;
+				const input = work.forward && work.morph === null && d.visibility instanceof LeavingLayer ? leavingInput(shown.input, d.input) : d.input;
 				const same = sameInput(shown.input, input);
 				// 기준 화면으로 가는 이동(건너뛰기)은 같은 입력의 그리기가 아직 끝나지 않았으면(앞 이동이 같은 자리로 가다 그만둬졌다) 다시
 				// 그리지 않는다. 장면은 입력이 같으면 새 약속을 내지 않을 수 있으므로, 다시 그리면 빈 답이 그 그리기를 대신해 준비됨이 그
@@ -680,6 +680,8 @@ export function createMoveDrawing(o: MoveDrawingOptions): MoveDrawing {
 			for (const [i, segment] of target.segments) {
 				work.morph.painted(i, segment, work.tracks.get(i)?.pending ?? []);
 			}
+			// 편집기의 정지 전환은 도착 프레임으로 넘어가지 않는다. 두 기준 화면 자체가 끝 그림이다.
+			if (!work.forward && target.segments.has(index)) work.painted = true;
 		} else if (!work.painted) {
 			work.painted = true;
 			// 지금 구간을 올리지도 그리지도 못했으면(mount 나 update 가 던졌다) 화면을 둔 것이 아니다. 그 이동은 준비되지 못한 것으로 끝난다
@@ -719,6 +721,8 @@ export function createMoveDrawing(o: MoveDrawingOptions): MoveDrawing {
 		const pendings: PendingScene[] = [];
 		for (const d of work.draws) {
 			const i = d.segment.index.value;
+			// 정지 모핑의 두 기준 그림은 prepareAnchors가 기다리고, 준비 실패도 이미 교차로 판정했다.
+			if (!work.forward && work.morph?.contains(i)) continue;
 			const tracking = work.tracks.get(i);
 			const loading = work.loads.get(i);
 			const segment = segmentLabel(work, i);
@@ -748,11 +752,11 @@ export function createMoveDrawing(o: MoveDrawingOptions): MoveDrawing {
 	 * 전환의 t 는 이징 포트로 굽힌다. 포트가 0–1 밖의 값을 돌려주면(넘치는 곡선) 0–1 로 잘라 쓴다: 불투명도는 그 밖의 값을 갖지 못한다.
 	 * 포트가 던지거나 유한한 수가 아닌 값을 돌려주면 굽히지 못한 것이다
 	 */
-	const draw = (work: MoveWork, frame: Frame, tick?: number): void => {
+	const draw = (work: MoveWork, frame: Frame, tick?: number, selected?: Progress): void => {
 		work.frame = frame;
 		let raw: number;
 		try {
-			raw = o.moveProgress(work.showing.timeline, frame.stop.value, frame.t.value);
+			raw = selected?.value ?? o.moveProgress(work.showing.timeline, frame.stop.value, frame.t.value);
 		} catch (error) {
 			work.morph?.failed(error);
 			recordFailure(work, `진행도를 얻지 못했다: ${errorMessage(error)}`);
@@ -899,7 +903,7 @@ export function createMoveDrawing(o: MoveDrawingOptions): MoveDrawing {
 				number: move,
 				morphing: morph !== null,
 				preparing: () => morph?.waiting() ?? false,
-				draw: (next, tick) => draw(work, next, tick),
+				draw: (next, tick, progress) => draw(work, next, tick, progress),
 				settle: () => {
 					work.settleAsked = true;
 					trySettle(work);
