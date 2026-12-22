@@ -18,7 +18,7 @@ const site = {
 const path = 'library/items/site-day.json';
 const hub = join(HUB, 'build/hub.js');
 
-it('한 해시를 여러 용도로 쓴 판의 잘못된 칸을 모두 짚고 반영과 보관본 복원을 거절한다', async () => {
+it('한 해시를 여러 용도로 쓴 판의 잘못된 칸을 모두 짚고 반영을 거절하며, 보관본은 원문대로 되살려 같은 칸을 짚는다', { timeout: 120_000 }, async () => {
 	const { root, live, server, dir, collect, hubCli } = await referenceFixture();
 	const git = gitIn(live);
 	const id = await collect(0, 'deck', join(HUB, 'scripts/examples/library/cellular-automata.pdf'));
@@ -44,7 +44,8 @@ it('한 해시를 여러 용도로 쓴 판의 잘못된 칸을 모두 짚고 반
 	}
 	const before = await current();
 	expect(before.item).toBe(404);
-	for (const action of ['check', 'land']) {
+	/** 용도가 맞는 칸은 짚지 않고, 검사하는 동안 라이브의 판과 파일도 그대로다. */
+	async function rejects(action: string) {
 		const result = await run(process.execPath, [hub, action], root);
 		expect(result.code, result.output).toBe(1);
 		for (const at of ['pdf', 'extraction', 'pages/0/image', 'pages/0/overlay']) {
@@ -55,6 +56,8 @@ it('한 해시를 여러 용도로 쓴 판의 잘못된 칸을 모두 짚고 반
 		expect(result.output).not.toMatch(/captures\/0|pages\/1\/image/);
 		expect(await current()).toEqual(before);
 	}
+	await rejects('check');
+	await rejects('land');
 	const preview = await hubCli(dir, 'drop', 'museum', '--preview');
 	const confirm = /--confirm ([0-9a-f]{64})/.exec(preview)?.[1];
 	if (!confirm) throw new Error(preview);
@@ -62,10 +65,11 @@ it('한 해시를 여러 용도로 쓴 판의 잘못된 칸을 모두 짚고 반
 	const archive = /hub restore (\S+) ([0-9a-f]+)/.exec(dropped);
 	if (!archive) throw new Error(dropped);
 	const [, ref, commit] = archive;
-	const restored = await run(process.execPath, [hub, 'restore', ref, commit], dir);
-	expect(restored.code, restored.output).toBe(1);
+	// 보관본은 고칠 수 없다. 원문대로 되살리고, 고칠 칸은 되살린 사본의 검사가 알린다.
+	await hubCli(dir, 'restore', ref, commit);
 	expect((await git('rev-parse', ref)).trim()).toBe(commit);
-	expect(await current()).toEqual(before);
+	await hubCli(dir, 'try', 'museum');
+	await rejects('check');
 });
 
 it('수집할 새 그림과 이전 그림의 녹화 겸용을 저장 전에 막고 공유·동기화도 거절한다', async () => {
