@@ -372,3 +372,48 @@ test('알림 재연결 때 놓친 실제 판정을 읽고 다른 테마의 초�
 		resume.resolve();
 	}
 });
+
+test('외부 변경으로 막힌 저장은 풀린 뒤 새로고침 없이 이어지고, 저장하지 않은 메모는 이동하기 전에 묻는다', async ({ page, library }) => {
+	test.setTimeout(120_000);
+	const { root, git } = library.repo;
+	const outside = join(root, 'decks/pages/deck.json');
+	const original = await readFile(outside, 'utf8');
+	const before = await git('rev-parse', 'HEAD');
+	const hub = await library.start();
+	await page.goto(hub.url + screen);
+	await expect(note(page)).toBeEditable();
+	await note(page).fill('막힌 동안의 메모');
+	await writeFile(outside, original + '\n');
+	await save(page).click();
+	const alert = review(page).getByRole('alert');
+	await expect(alert).toContainText('외부 변경', { timeout: WAIT });
+	await expect(button(alert, '다시 읽기')).toBeEnabled();
+	await expect(button(alert, '다시 시도')).toHaveCount(0);
+	await expect(note(page)).not.toBeEditable();
+	await button(alert, '다시 읽기').click();
+	await expect(note(page)).not.toBeEditable();
+	await writeFile(outside, original);
+	await expect(note(page)).toBeEditable({ timeout: WAIT });
+	await expect(note(page)).toHaveValue('막힌 동안의 메모');
+
+	const questions: string[] = [];
+	let leave = false;
+	page.on('dialog', (dialog) => {
+		questions.push(dialog.message());
+		return leave ? dialog.accept() : dialog.dismiss();
+	});
+	const references = page.locator('[data-slot=sidebar]').getByRole('link', { name: '참고', exact: true });
+	await references.click();
+	await expect.poll(() => questions.length).toBe(1);
+	expect(questions[0]).toContain('저장하지 않은 초안');
+	await expect(page).toHaveURL(hub.url + screen);
+	await expect(note(page)).toHaveValue('막힌 동안의 메모');
+
+	await submit(page);
+	await committed(root, before);
+	expect(JSON.parse(await disk(root)).marks.note).toBe('막힌 동안의 메모');
+	leave = true;
+	await references.click();
+	await expect(page).toHaveURL(hub.url + '/library');
+	expect(questions).toHaveLength(1);
+});

@@ -2,12 +2,12 @@
 <script lang="ts">
 	import { onMount, tick, untrack, type ComponentProps } from 'svelte';
 	import { SvelteURLSearchParams } from 'svelte/reactivity';
-	import { beforeNavigate } from '$app/navigation';
 	import XIcon from '@lucide/svelte/icons/x';
 	import { Button } from '$hub-ui/ui/button/index.ts';
 	import type Library from './Library.svelte';
 	import { librarySession } from './library.svelte.ts';
-	import { watchHold, watchLibrary } from './library-events.client.ts';
+	import { keepDrafts } from './drafts.client.ts';
+	import { watchLibrary } from './library-events.client.ts';
 	import { panelEscape } from './keyboard.client.ts';
 	import { builtGeneration } from './screen.wire.ts';
 	import { tiles, marking, type Tile } from './browser.client.ts';
@@ -53,12 +53,7 @@
 		untrack(() => session.open(id));
 	});
 
-	// 거르개, 묶음과 조각을 고르는 동안에는 같은 화면의 편집기가 살아 있다.
-	beforeNavigate(({ from, to, willUnload, type, cancel }) => {
-		if (!willUnload && from?.url.pathname === to?.url.pathname) return;
-		if (![...session.items.values(), ...session.statements.values()].some((editor) => editor.draft)) return;
-		if (type === 'leave' || !window.confirm('이동하면 저장하지 않은 초안이 사라집니다. 저장하지 않고 이동할까요?')) cancel();
-	});
+	keepDrafts(session);
 
 	// 다른 곳에서 지운 항목은 더 이상 선택하지 않는다. 초안 자체는 복사하거나 버릴 때까지 남긴다.
 	$effect(() => {
@@ -100,8 +95,7 @@
 				return true;
 			}
 		});
-		const release = watchHold(() => session.held, session.refresh);
-		return () => { stop(); release(); session.stop(); };
+		return () => { stop(); session.stop(); };
 	});
 
 	/** 한 동작에서 연관된 선택값도 함께 지운다. */

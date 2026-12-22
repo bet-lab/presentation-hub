@@ -1,4 +1,5 @@
 /** 실제 CLI와 adapter-node를 두 기기 역할의 임시 Git에서 실행한다. */
+import { existsSync } from 'node:fs';
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
@@ -7,6 +8,7 @@ import { gitIn } from '../helpers/content-repo.ts';
 import type { Hub } from '../helpers/hub.ts';
 import { hubCheck, linkContent, run } from '../helpers/hub-commands.ts';
 import { PROBE_IMAGE } from '../helpers/media.ts';
+import { themeCss } from '../helpers/theme.ts';
 import { cli, fixture, ink, meta, put, site, tokens } from './theme-fixture.ts';
 
 async function live(hub: Hub, repo: Awaited<ReturnType<typeof fixture>>) {
@@ -90,6 +92,38 @@ describe('테마의 출처와 반영', { timeout: 150_000 }, () => {
 		expect(await cli(hub, take, 1, 'land')).toContain(ink + '#/sources/0/piece');
 		expect(await live(hub, repo)).toEqual(before);
 		expect(await git('status', '--porcelain')).toBe('');
+	});
+
+	it('끝내지 않은 테마가 든 실험도 버린 뒤 원문대로 되살리고, 남은 문제는 되살린 사본의 검사가 알린다', async () => {
+		const repo = await fixture();
+		const { root, dir, start } = repo;
+		const hub = await start();
+		const before = await live(hub, repo);
+		await cli(hub, dir, 0, 'try', 'paper');
+		const draft = root + '.workspaces/paper';
+		const source = (name: string) => 'themes/' + name + '/theme.json';
+		const candidate = (id: string, item: string) => JSON.stringify({
+			v: 1, id, name: '작업 중', status: 'candidate', sources: [{ item, took: '간격' }], reinterpret: []
+		});
+		const files = {
+			[source('later')]: candidate('later', 'site-later'), 'themes/later/theme.css': themeCss('later'),
+			[source('torn')]: '{"v":1,', 'themes/torn/theme.css': themeCss('torn'),
+			[source('bare')]: candidate('bare', site.id)
+		};
+		for (const [path, text] of Object.entries(files)) await put(draft, path, text);
+		await cli(hub, draft, 0, 'save');
+		const token = /--confirm (\S+)/.exec(await cli(hub, draft, 0, 'drop', '--preview'))?.[1] ?? '';
+		await cli(hub, dir, 0, 'drop', 'paper', '--confirm', token);
+		expect(existsSync(draft)).toBe(false);
+		const [ref, commit] = (await repo.git('for-each-ref', '--format=%(refname) %(objectname)', 'refs/hub/trash/')).trim().split(' ');
+		await cli(hub, dir, 0, 'restore', ref, commit);
+		expect((await gitIn(draft)('rev-parse', 'HEAD')).trim()).toBe(commit);
+		for (const [path, text] of Object.entries(files)) expect(await readFile(join(draft, path), 'utf8')).toBe(text);
+		await cli(hub, dir, 0, 'try', 'paper');
+		const checked = await cli(hub, draft, 1, 'check');
+		for (const name of ['later', 'torn', 'bare']) expect(checked).toContain('themes/' + name);
+		await cli(hub, draft, 1, 'land');
+		expect(await live(hub, repo)).toEqual(before);
 	});
 
 	it('작업 폴더 검사에서도 출처 오류를 찾고 정상화하면 통과한다', async () => {

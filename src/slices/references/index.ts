@@ -3,4 +3,5 @@ export * from './catalog.client.ts';
 export { default as Library } from './Library.svelte';
 export { readCatalog } from './browser.client.ts';
 export { createEditor } from './editor.svelte.ts';
+export { keepDrafts } from './drafts.client.ts';
 export { default as SourceStrip } from './SourceStrip.svelte';
