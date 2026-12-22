@@ -318,7 +318,8 @@ test('선택 테마의 출처와 판정은 HTML·ZIP·PDF에 없고 은퇴 후�
 		}
 
 		for (const mode of ['inline', 'folder'] as const) {
-			const shots = await bakedStops(browser, info.outputPath(mode), repo.root, mode);
+			// 굽기는 허브 폴더 안의 출력을 거절한다. 시험 산출물 폴더는 허브 폴더 안에 있다.
+			const shots = await bakedStops(browser, join(work.dir, mode), repo.root, mode);
 			expect(shots.map((png, index) => samePixels(png, live[index].png))).toEqual([true, true]);
 			for (const [index, png] of shots.entries()) await writeFile(info.outputPath(mode + '-' + index + '.png'), png);
 		}
