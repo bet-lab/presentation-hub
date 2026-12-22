@@ -1,6 +1,6 @@
 import { execFile } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { mkdir, readFile, readdir, rename, symlink } from 'node:fs/promises';
+import { mkdir, readFile, readdir, rename, symlink, unlink, writeFile } from 'node:fs/promises';
 import { createServer, type ServerResponse } from 'node:http';
 import { join } from 'node:path';
 import { promisify } from 'node:util';
@@ -42,7 +42,7 @@ const server = createServer(async (req, res) => {
 	else await reply(res);
 });
 const ready = () => ({
-	state: 'ready', branch, commit, root, owner: 'files', dirty: false, errors: [], active: false, unresolved: []
+	state: 'ready', branch, commit, root, owner: 'files', dirty: false, errors: [], active: false, unresolved: [], mediaPending: false, cleanupHeld: []
 });
 const accept = (body: unknown, status = 200) => {
 	reply = (res) => json(res, body, status);
@@ -91,10 +91,13 @@ it('try는 이름만 보내고 실제 작업 사본과 화면 주소를 보인�
 	expect(calls[1]).toEqual({
 		method: 'POST', url: '/api/hub/experiment', version: '1', origin, body: { action: 'try', name: branch }
 	});
-	accept({ ...ready(), dirty: true, errors: ['컴파일 실패'], active: true, unresolved: [{ path: 'a b', kind: 'delete' }] });
+	accept({
+		...ready(), dirty: true, errors: ['컴파일 실패'], active: true, unresolved: [{ path: 'a b', kind: 'delete' }],
+		cleanupHeld: ['분리된 작업 폴더 /another']
+	});
 	const status = await cli(['status']);
 	expect(status.code).toBe(0);
-	for (const detail of ['저장하지 않은', '컴파일 실패', 'a b', 'delete', commit]) expect(status.stdout).toContain(detail);
+	for (const detail of ['저장하지 않은', '자동 정리를 미뤘습니다. 분리된 작업 폴더 /another', '컴파일 실패', 'a b', 'delete', commit]) expect(status.stdout).toContain(detail);
 	const repository = createHash('sha256').update(join(live, '.git')).digest('hex');
 	expect(calls[3]?.body).toEqual({ action: 'status', branch, checkout: { repository, commit } });
 });
@@ -195,7 +198,7 @@ it('빈 덱을 오직 확인한 사본에 하나만 만들고 같은 id로 동�
 it('다른 사본·쓰기 주체·충돌 상태와 요청 중 바뀐 폴더·링크·HEAD를 거절한다', async () => {
 	await mkdir(decks, { recursive: true });
 	const args = ['deck', 'new', 'unsafe'];
-	for (const other of [{ owner: 'hub' }, { active: true }, { branch: 'other' }, { commit: 'b'.repeat(40) }, { root: live }]) {
+	for (const other of [{ owner: 'hub' }, { active: true }, { mediaPending: true }, { mediaPending: undefined }, { branch: 'other' }, { commit: 'b'.repeat(40) }, { root: live }]) {
 		accept({ ...ready(), ...other });
 		expect((await cli(args)).code).toBe(1);
 	}
@@ -218,6 +221,18 @@ it('다른 사본·쓰기 주체·충돌 상태와 요청 중 바뀐 폴더·링
 	};
 	expect((await cli(args)).code).toBe(1);
 	expect(await readdir(decks)).toEqual(prior);
+	// 상태를 확인한 뒤 다른 명령이 매체 추가를 시작했다. 응답이 정상이어도 파일을 놓지 않는다.
+	const journal = join(await git(root, 'rev-parse', '--absolute-git-dir'), 'hub-media-add.json');
+	commit = await git(root, 'rev-parse', 'HEAD');
+	reply = async (res) => {
+		await writeFile(journal, '{}');
+		json(res, ready());
+	};
+	const pending = await cli(args);
+	expect(pending.code).toBe(1);
+	expect(pending.stderr).toContain('hub media add');
+	expect(await readdir(decks)).toEqual(prior);
+	await unlink(journal);
 	commit = await git(root, 'rev-parse', 'HEAD');
 });
 

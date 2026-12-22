@@ -100,7 +100,14 @@ it('진행 중인 매체 명령은 재시작해도 저장·인수·따라잡기�
 	expect((await command(resumed, { action: 'try', name }, 'experiment')).status).toBe(409);
 	expect((await command(resumed, cursor, 'land')).status).toBe(409);
 	expect((await command(resumed, { action: 'share', ...cursor })).status).toBe(409);
-	expect((await command(resumed, { action: 'status', ...cursor }, 'experiment')).status).toBe(200);
+	expect(await (await command(resumed, { action: 'status', ...cursor }, 'experiment')).json())
+		.toMatchObject({ state: 'ready', mediaPending: true });
+	expect(await cli(resumed, root, 'status')).toContain('hub media add');
+	const created = join(root, 'decks/forum');
+	const refused = await run(process.execPath, [join(HUB, 'build/hub.js'), '--server', resumed.url, 'deck', 'new', 'forum'], root);
+	expect(refused.code).toBe(1);
+	expect(refused.output).toContain('hub media add');
+	expect(existsSync(created)).toBe(false);
 	expect((await commandCheckout(root, process.env))?.checkout).toEqual(cursor.checkout);
 	expect(await bare('branch', '--list', name)).toBe('');
 	expect((await command(resumed, { action: 'media-cancel', ...cursor, token })).status).toBe(200);
@@ -108,6 +115,9 @@ it('진행 중인 매체 명령은 재시작해도 저장·인수·따라잡기�
 		const current = await commandCheckout(root, process.env);
 		return !!current && current.checkout.commit !== cursor.checkout.commit;
 	}, { timeout: 10_000 }).toBe(true);
+	expect(await cli(resumed, root, 'status')).not.toContain('hub media add');
+	await cli(resumed, root, 'deck', 'new', 'forum');
+	expect(existsSync(join(created, 'deck.json'))).toBe(true);
 });
 
 it('실제 서버가 반영 후 조용한 시간에 보내고 다른 기기는 주기적으로 받아 같은 내용을 게시한다', async () => {

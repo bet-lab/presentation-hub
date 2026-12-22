@@ -77,7 +77,10 @@ const problem = <S extends string>(state: S) =>
 const Response = v.variant('state', [
 	v.strictObject({
 		state: v.literal('ready'), branch: Name, commit: Oid, root: Absolute, owner: v.picklist(['files', 'hub']),
-		dirty: v.boolean(), ...Conflict, errors: v.array(Text)
+		// 매체 추가가 끊긴 사본은 저장된 것처럼 보여도 쓸 수 없다. 이 값이 없는 응답은 쓰기 허가로 읽지 않는다.
+		dirty: v.boolean(), ...Conflict, mediaPending: v.boolean(), errors: v.array(Text),
+		// 지난 자동 정리를 미룬 까닭과 경로. 실험이 아니라 이 기기의 상태다.
+		cleanupHeld: v.array(Text)
 	}),
 	v.strictObject({ state: v.literal('updated'), commit: Oid, ...Conflict }),
 	v.strictObject({ state: v.literal('checked'), commit: Oid, errors: v.array(Text) }),

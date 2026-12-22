@@ -11,6 +11,7 @@ import {
 	HUB_EXPERIMENT_PATH, readExperimentCommand, readExperimentCommandResponse, validDeckId,
 	type ExperimentCommandJson, type ExperimentCommandResponseJson
 } from './command-experiment.wire.ts';
+import { MEDIA_UNFINISHED } from './experiment-media-files.server.ts';
 import { commandCheckout, landCommandFromCheckout } from './command-checkout.server.ts';
 import {
 	HUB_COMMAND_VERSION,
@@ -156,7 +157,9 @@ function report(result: Awaited<ReturnType<typeof experiment>>, server: URL, act
 		case 'ready':
 			console.log(`작업 사본 ${clean(result.root)}\n화면 ${new URL('/w/' + result.branch + '/', server).href}`);
 			console.log(`${result.dirty ? '저장하지 않은 변경 있음' : '저장됨'} · HEAD ${result.commit}`);
+			if (result.mediaPending) console.log(`${MEDIA_UNFINISHED} 그 전에는 저장하거나 덱을 만들 수 없습니다.`);
 			for (const error of result.errors) console.log(`빌드 오류 · ${clean(error)}`);
+			for (const reason of result.cleanupHeld) console.log(`자동 정리를 미뤘습니다. ${clean(reason)}`);
 			conflicts(result);
 			return 0;
 		case 'updated':
@@ -293,6 +296,7 @@ export async function hubMain(args: string[], env: NodeJS.ProcessEnv, cwd: strin
 		if (result.state === 'ready' && (result.root !== here.root || result.branch !== here.branch ||
 			result.commit !== here.checkout.commit)) throw new Error('허브가 확인한 작업 사본 또는 커밋이 다릅니다.');
 		if (deck) {
+			if (result.state === 'ready' && result.mediaPending) throw new Error(MEDIA_UNFINISHED);
 			if (!create || result.state !== 'ready' || result.owner !== 'files' || result.active) {
 				throw new Error('충돌이 없는 파일 편집용 작업 사본에서만 덱을 만들 수 있습니다.');
 			}

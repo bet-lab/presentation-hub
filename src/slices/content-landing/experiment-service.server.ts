@@ -9,6 +9,7 @@ import { bindCheckout, readHead } from './checkout.server.ts';
 import { commandRepositoryId } from './command-checkout.server.ts';
 import type { ExperimentCommandJson, ExperimentCommandResponseJson } from './command-experiment.wire.ts';
 import type { LandCommandJson } from './command.wire.ts';
+import { MEDIA_UNFINISHED as adding } from './experiment-media-files.server.ts';
 import { mediaPending, runExperimentMedia, type MediaCommand, type ExperimentMediaPorts } from './experiment-media.server.ts';
 import { listShared, openShared, type SharedRef, type SyncMedia } from './sync-flow.server.ts';
 import { createExperimentOwner, type ManagedExperiment } from './experiment-owner.server.ts';
@@ -40,7 +41,6 @@ const headOf = async (tree: WriterCheckout) => (await readHead(await bindCheckou
 const filesOnly = '파일 편집 권한이 없습니다. hub try로 실험을 먼저 이어받으세요.';
 const moved = '작업 사본의 커밋이 달라졌습니다. hub status로 다시 확인하세요.';
 const resolving = '따라잡기 중입니다. 충돌을 모두 확정하고 저장하거나 hub catchup --abort로 중단하세요.';
-const adding = '매체 추가가 끝나지 않았습니다. 같은 파일로 hub media add를 다시 실행하세요.';
 const dropping = '실험을 버리던 중에 중단됐습니다. 이동 기록과 보관 상태를 먼저 확인하세요.';
 const saveFailed = '작업 사본을 저장하지 못했습니다. 변경과 인덱스를 확인하세요.';
 
@@ -67,7 +67,9 @@ function catchupResult({ problem, head, active, unresolved }: CatchupReport) {
 	return reject(problem, messages[problem]);
 }
 
-export function createExperimentService(hubRoot: string, writer: WriterPorts, ports: ExperimentPorts, schedule: Schedule) {
+export function createExperimentService(
+	hubRoot: string, writer: WriterPorts, ports: ExperimentPorts, schedule: Schedule, cleanupHeld: () => readonly string[]
+) {
 	const owner = createExperimentOwner(hubRoot, {
 		readCheckout: writer.readCheckout,
 		prepare: ports.prepare,
@@ -163,7 +165,8 @@ export function createExperimentService(hubRoot: string, writer: WriterPorts, po
 		const current = await (await openWriteTransaction(tree)).inspect();
 		return reply({
 			state: 'ready', branch, root, owner, commit: current.head, dirty: current.problem !== null,
-			active: report?.active ?? false, unresolved: report?.unresolved ?? [], errors
+			active: report?.active ?? false, unresolved: report?.unresolved ?? [], mediaPending: mediaPending(tree), errors,
+			cleanupHeld: build ? [...cleanupHeld()] : []
 		});
 	}
 
