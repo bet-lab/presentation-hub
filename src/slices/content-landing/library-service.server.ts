@@ -122,7 +122,13 @@ export function createLibraryService(o: Service) {
 		if (request.method === 'GET' || request.method === 'HEAD') {
 			const opened = await o.openingWriter;
 			const view = resource.canvas ? { ...resource.canvas, url: request.url } : path;
-			return inWriteQueue(() => read(o, ports, opened, name, view)).catch(unavailable);
+			return inWriteQueue(async () => {
+				// 조회를 끝낸 뒤의 판을 붙이면 그 사이에 온 변경까지 읽었다고 오인한다.
+				const revision = view === null ? ports.eventRevision(name) : undefined;
+				const response = await read(o, ports, opened, name, view);
+				if (revision) response.headers.set('X-Hub-Event-Revision', revision);
+				return response;
+			}).catch(unavailable);
 		}
 		if (request.method !== 'PUT' || !path || !resource.editable) return refused(405, '허용하지 않는 요청입니다.');
 		const input = await conditionalJson(request, 64 * 1024, o.localOrigin);

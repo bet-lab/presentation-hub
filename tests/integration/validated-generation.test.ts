@@ -46,8 +46,9 @@ async function fixture(extra: { startBlocked?: boolean; compare?: LiveVerifier['
 	});
 	onTestFinished(live.close);
 	const events = () => notifier.subscribe(live.greeting()).text().then((text) => text.split('\n\n')
-		.filter((part) => part.startsWith('event: ')).map((part) => {
-			const [event, data] = part.split('\n');
+		.filter((part) => part.includes('event: ')).map((part) => {
+			const [id, event, data] = part.split('\n');
+			expect(id).toMatch(/^id: (greeting:)?[a-f0-9-]{36}$/);
 			return { event: event.slice(7), data: JSON.parse(data.slice(6)) };
 		}));
 	return { live, root, barrier, cacheDir, dataDir, open, events, notifier, publish };

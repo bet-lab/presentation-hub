@@ -75,10 +75,11 @@ export function librarySession(api: string, readers: Readers) {
 			const response = await fetch(api, { signal, cache: 'no-store', redirect: 'error' });
 			const raw: unknown = await response.json().catch(() => null);
 			if (mine !== sequence || signal.aborted) return;
+			const received = response.headers.get('X-Hub-Event-Revision');
 			const data = response.ok ? readCatalog(raw, readers) : null;
 			if (!data) {
 				error = errorMessage(raw, '참고 목록을 읽지 못했습니다.');
-				return;
+				return received;
 			}
 			error = '';
 			catalog = data;
@@ -91,6 +92,7 @@ export function librarySession(api: string, readers: Readers) {
 				if (id === selected || editor.draft) void editor.refresh();
 				else items.delete(id);
 			}
+			return received;
 		} catch {
 			if (!signal.aborted && mine === sequence) error = '참고 목록을 읽지 못했습니다.';
 		}

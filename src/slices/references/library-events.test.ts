@@ -8,7 +8,7 @@ afterEach(() => {
 	vi.unstubAllGlobals();
 });
 
-function observe() {
+function observe(initial: Promise<string | null | undefined> = Promise.resolve('before')) {
 	vi.useFakeTimers();
 	const channels: (EventTarget & { readyState: number; close: () => void })[] = [];
 	function Source(url: string) {
@@ -21,7 +21,7 @@ function observe() {
 	const reload = vi.fn();
 	const build = vi.fn(() => true);
 	const disconnected = vi.fn();
-	const stop = watchLibrary('/w/paper/events', { reload, build, disconnected });
+	const stop = watchLibrary('/w/paper/events', { initial, reload, build, disconnected });
 	const close = () => {
 		const last = channels[channels.length - 1];
 		last.readyState = 2;

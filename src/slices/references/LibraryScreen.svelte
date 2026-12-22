@@ -86,8 +86,8 @@
 
 	onMount(() => {
 		let greeted = false;
-		void session.refresh();
 		const stop = watchLibrary(eventsUrl, {
+			initial: session.refresh(),
 			reload: () => void session.refresh(),
 			disconnected: (value) => { disconnected = value; },
 			build(raw) {
@@ -95,9 +95,8 @@
 				if (!latest) return false;
 				latestBuild = latest;
 				if (greeted && latest === generation?.id) revision++;
-				const reload = greeted || (!pending && latest !== generation?.id);
 				greeted = true;
-				return reload;
+				return true;
 			}
 		});
 		return () => { stop(); session.stop(); };

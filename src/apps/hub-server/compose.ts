@@ -235,6 +235,7 @@ export function compose(env: NodeJS.ProcessEnv, building = false): HubApp {
 		verifyReferenceMedia: (root, plan) => verifyReferenceMedia(root, plan, readCheckout),
 		library: {
 			...libraryApi,
+			eventRevision: (name) => name === undefined ? notifier.revision() : pool.eventRevision(name),
 			changed: () => notifier.publish({ event: 'library', data: {} }),
 			workspaceChanged: (name) => pool.publish(name, { event: 'library', data: {} })
 		},
