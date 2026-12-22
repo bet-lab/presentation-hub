@@ -12,28 +12,29 @@ type Controls = {
 };
 
 /** 사본과 덱 id에 묶여 있다. 조회·저장 중에도 컴포넌트와 편집 중인 칸은 유지한다. */
-export function openEditorTab(props: EditorProps, controls: Controls) {
+export function openEditorTab(read: () => EditorProps, controls: Controls) {
 	let snapshot = $state.raw<EditorSnapshot | null>(null);
 	let notice = $state('');
 	let offline = $state(false);
 	let dirty = false;
 	let disposed = false;
-	let decks = props.decks;
-	let reconnected = props.reconnected;
-	let command = props.command?.serial;
-	let generation = props.generation;
-	let previews = props.previews;
+	const initial = read();
+	let decks = initial.decks;
+	let reconnected = initial.reconnected;
+	let command = initial.command?.serial;
+	let generation = initial.generation;
+	let previews = initial.previews;
 	const failure = 'deck-save-' + crypto.randomUUID();
 
 	// 배선이 건넨 장면과 미리보기 입력은 세대당 한 번만 프록시에서 풀어 플레이어에 넘긴다.
 	const sources = () => ({
 		generation: $state.snapshot(generation), previews: $state.snapshot(previews),
-		library: props.library, asset: props.asset
+		library: read().library, asset: read().asset
 	});
 	let input = sources();
 	const session = createEditorSession({
-		id: props.id, workspace: props.workspace, ...input, position: props.position,
-		onposition: (position) => props.onposition(position),
+		id: initial.id, workspace: initial.workspace, ...input, position: initial.position,
+		onposition: (position) => read().onposition(position),
 		notify: (message) => { notice = message; },
 		focus: controls.focus,
 		publish(state) {
@@ -43,7 +44,7 @@ export function openEditorTab(props: EditorProps, controls: Controls) {
 			const changed = state.save.pending > 0;
 			if (dirty !== changed) {
 				dirty = changed;
-				props.ondirty?.(dirty);
+				read().ondirty?.(dirty);
 			}
 		}
 	});
@@ -79,7 +80,7 @@ export function openEditorTab(props: EditorProps, controls: Controls) {
 			events.abort();
 			session.dispose();
 			toast.dismiss(failure);
-			if (dirty) props.ondirty?.(false);
+			if (dirty) read().ondirty?.(false);
 		};
 	});
 
@@ -89,6 +90,7 @@ export function openEditorTab(props: EditorProps, controls: Controls) {
 	});
 
 	$effect(() => {
+		const props = read();
 		const next = props.generation;
 		const values = props.previews;
 		const library = props.library;
@@ -111,12 +113,12 @@ export function openEditorTab(props: EditorProps, controls: Controls) {
 	});
 
 	$effect(() => {
-		const position = props.position;
+		const position = read().position;
 		untrack(() => session.navigate(position));
 	});
 
 	$effect(() => {
-		const next = props.command;
+		const next = read().command;
 		if (!next || next.serial === command || !snapshot?.view) return;
 		command = next.serial;
 		untrack(() => run(next.name));
