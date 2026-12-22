@@ -1,5 +1,5 @@
 <script lang="ts">
-	import { onDestroy } from 'svelte';
+	import { onDestroy, tick } from 'svelte';
 	import { Button } from '$hub-ui/ui/button/index.ts';
 	import * as Dialog from '$hub-ui/ui/dialog/index.ts';
 	import * as Field from '$hub-ui/ui/field/index.ts';
@@ -21,6 +21,7 @@
 	let issue = $state('');
 	let hovering = $state(false);
 	let open = $state(false);
+	let trigger = $state<HTMLButtonElement | null>(null);
 	let start = $state.raw<EditorView | null>(null);
 	let chosen = $state.raw<InspectorAsset | null>(null);
 	const available = $derived(choices.find((row) => row.id === chosen?.id && row.ref === chosen.ref && row.kind === chosen.kind));
@@ -97,7 +98,21 @@
 		const now = actions.current();
 		if (!start || !available || stale || !sameSelection(start, now) || start.library !== now.library) return;
 		issue = available.ref === value ? '' : change(available.ref);
-		if (!issue) open = false;
+		if (!issue) {
+			// 이 칸에서 확정한 변경도 편집 판을 올린다. 복귀할 때는 확정 직후의 판과 비교한다.
+			start = actions.current();
+			open = false;
+		}
+	}
+	function restoreFocus(event: Event) {
+		// WebKit은 마우스로 누른 단추에 초점을 주지 않아 열기 전 초점만으로는 돌아갈 곳을 알 수 없다.
+		event.preventDefault();
+		const opener = trigger;
+		const target = start;
+		void tick().then(() => {
+			if (open || !opener?.isConnected || opener.disabled || !target || !sameSelection(target, actions.current())) return;
+			opener.focus({ preventScroll: true });
+		});
 	}
 </script>
 
@@ -128,9 +143,9 @@
 		</div>
 	{/if}
 	<Dialog.Root bind:open={() => open, toggle}>
-		<Dialog.Trigger class="min-h-8 w-full rounded-md border bg-background font-medium hover:bg-accent focus-visible:ring-2"
+		<Dialog.Trigger bind:ref={trigger} class="min-h-8 w-full rounded-md border bg-background font-medium hover:bg-accent focus-visible:ring-2"
 			disabled={!view.writable || !context.library}>애셋 선택</Dialog.Trigger>
-		<Dialog.Content showCloseButton={false} class="max-h-[90dvh] grid-rows-[auto_minmax(0,1fr)_auto] sm:max-w-lg">
+		<Dialog.Content onCloseAutoFocus={restoreFocus} showCloseButton={false} class="max-h-[90dvh] grid-rows-[auto_minmax(0,1fr)_auto] sm:max-w-lg">
 			<Dialog.Header>
 				<Dialog.Title>{label} 애셋 선택</Dialog.Title>
 				<Dialog.Description>이 작업 공간에서 쓸 애셋을 고르세요.</Dialog.Description>
