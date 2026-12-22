@@ -48,7 +48,8 @@
 	let modal = $state(false);
 	const source = $derived({ id: generation?.id ?? null, scenes: generation?.scenes ?? [], prefix, revision });
 	const themes = $derived(catalog?.themes.toReversed() ?? []);
-	const selection = $derived(comparison(themes, params));
+	let automatic = $state.raw<{ set: string | null; id: string }>();
+	const selection = $derived(comparison(themes, params, automatic?.set === params.get('set') ? automatic.id : undefined));
 	const { selected, other, choices, rows } = $derived(selection);
 	const selectedId = $derived(selected?.id);
 	const editor = $derived(selectedId ? session.editor(selectedId) : undefined);
@@ -72,6 +73,14 @@
 		})) ?? [])
 	]);
 	const errorFor = (id: string) => errors.filter((error) => error.theme === id).map((error) => error.message).join(' ');
+
+	$effect(() => {
+		if (!selectedId) return;
+		const set = params.get('set');
+		if (params.get('theme')) automatic = undefined;
+		else if (automatic?.id !== selectedId || automatic.set !== set) automatic = { set, id: selectedId };
+		if (selection.replaceTheme) void update({ theme: selection.replaceTheme });
+	});
 
 	$effect(() => {
 		const id = selectedId;

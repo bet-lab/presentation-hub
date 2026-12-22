@@ -37,6 +37,23 @@ it('묶음을 벗어난 선택과 없는 id는 보이는 테마 안에서 결정
 	expect(comparison(themes, new URLSearchParams('theme=default')).selected).toBe(plain);
 });
 
+it('자동 선택의 앞에 후보가 끼면 주소에 원래 대상을 남기고, 직접 고른 테마와 뒤로 간 주소는 우선한다', () => {
+	const initial = new URLSearchParams();
+	const first = comparison([paper, night, plain], initial);
+	expect(first.replaceTheme).toBeUndefined();
+	const added = comparison([other, paper, night, plain], initial, first.selected?.id);
+	expect(added.selected).toBe(paper);
+	expect(added.replaceTheme).toBe(paper.id);
+	const back = new URLSearchParams({ theme: night.id });
+	expect(comparison(themes, back, paper.id).selected).toBe(night);
+	expect(comparison(themes, back, paper.id).replaceTheme).toBeUndefined();
+	const removed = comparison([other, paper, plain], back, paper.id);
+	expect(removed.selected).toBe(other);
+	expect(removed.replaceTheme).toBe(other.id);
+	expect(comparison([other, plain], initial, paper.id).selected).toBe(other);
+	expect(comparison([], back).replaceTheme).toBeUndefined();
+});
+
 it('저장 대상의 이름, 까닭, 중복과 쓰기 권한을 읽은 판으로 확인한다', () => {
 	const data = { themes, reasons: vocabulary, issues: [], decks: [], writable: true };
 	expect(catalogOf(data).writable).toBe(true);
