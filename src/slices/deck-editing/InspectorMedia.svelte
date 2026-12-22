@@ -15,6 +15,7 @@
 	const choices = $derived(compatible(context.library?.assets ?? [], kind, view.asset));
 	const accept = $derived(kind === 'either' ? 'image/*,video/*' : kind + '/*');
 	let fileInput = $state<HTMLInputElement>();
+	let picker: EditorView | undefined;
 	let request = $state.raw<{ controller: AbortController; start: EditorView } | null>(null);
 	let local = $state.raw<{ ref: string; url: string; video: boolean } | null>(null);
 	let issue = $state('');
@@ -33,6 +34,12 @@
 		request?.controller.abort();
 		request = null;
 	}
+	function escape(event: KeyboardEvent) {
+		if (!request || event.key !== 'Escape' || event.isComposing || event.defaultPrevented) return;
+		if (event.target instanceof Element && event.target.closest('[role="dialog"], [aria-expanded="true"]')) return;
+		event.preventDefault();
+		cancel();
+	}
 	function release() {
 		if (local) URL.revokeObjectURL(local.url);
 		local = null;
@@ -43,8 +50,8 @@
 		if (local && local.ref !== value) release();
 	});
 
-	async function upload(file?: File) {
-		if (!file || !view.writable) return;
+	async function upload(file?: File, origin = view) {
+		if (!file || !sameSelection(origin, actions.current())) return;
 		cancel();
 		issue = '';
 		if (!accept.split(',').some((pattern) => file.type.startsWith(pattern.slice(0, -1)))) {
@@ -52,7 +59,6 @@
 			return;
 		}
 		const controller = new AbortController();
-		const origin = view;
 		request = { controller, start: origin };
 		try {
 			const ready = await actions.media(file, controller.signal);
@@ -95,13 +101,15 @@
 	}
 </script>
 
+<svelte:window onkeydown={escape} />
+
 <Field.Field class="gap-2" aria-labelledby={id} data-field-group="media">
 	<Field.Title id={id}>{label}</Field.Title>
 	<input hidden type="file" {accept} disabled={!view.writable} bind:this={fileInput}
-		onchange={(event) => { void upload(event.currentTarget.files?.[0]); event.currentTarget.value = ''; }} />
-	<Button variant="outline" class="h-auto w-full flex-wrap gap-2 border-dashed px-2 py-2 whitespace-normal"
-		disabled={!view.writable} aria-label={label + ' 파일 선택'} data-drop-zone data-hover={hovering}
-		onclick={() => fileInput?.click()} ondragover={(event) => { event.preventDefault(); hovering = true; }}
+		onchange={(event) => { void upload(event.currentTarget.files?.[0], picker); picker = undefined; event.currentTarget.value = ''; }} />
+	<Button variant="outline" class="h-auto w-full flex-wrap gap-2 border-dashed px-2 py-2 whitespace-normal data-[hover=true]:bg-accent"
+		disabled={!view.writable} data-drop-zone data-hover={hovering}
+		onclick={() => { cancel(); picker = view; fileInput?.click(); }} ondragover={(event) => { event.preventDefault(); hovering = true; }}
 		ondragleave={() => hovering = false} ondrop={drop}>
 		{#if value}
 			{#if video}
@@ -110,6 +118,7 @@
 				<img class="h-12 w-20 rounded-sm object-contain" src={source} alt="" />
 			{/if}
 		{/if}
+		<span class="sr-only">{label}</span>
 		<span class="grid gap-1">파일 선택<span class="text-2xs font-normal text-muted-foreground">여기에 파일 놓기</span></span>
 	</Button>
 	{#if request}
@@ -121,7 +130,7 @@
 	<Dialog.Root bind:open={() => open, toggle}>
 		<Dialog.Trigger class="min-h-8 w-full rounded-md border bg-background font-medium hover:bg-accent focus-visible:ring-2"
 			disabled={!view.writable || !context.library}>애셋 선택</Dialog.Trigger>
-		<Dialog.Content class="max-h-[90dvh] grid-rows-[auto_minmax(0,1fr)_auto] sm:max-w-lg">
+		<Dialog.Content showCloseButton={false} class="max-h-[90dvh] grid-rows-[auto_minmax(0,1fr)_auto] sm:max-w-lg">
 			<Dialog.Header>
 				<Dialog.Title>{label} 애셋 선택</Dialog.Title>
 				<Dialog.Description>이 작업 공간에서 쓸 애셋을 고르세요.</Dialog.Description>

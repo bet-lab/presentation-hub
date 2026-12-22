@@ -26,7 +26,12 @@ export function submit({ view, actions }: EditorPart, op: EditJson, preview = fa
 		const issue = result.errors[0];
 		return issue ? [issue.message, issue.path].filter(Boolean).join(' · ') : '값을 확인하세요.';
 	}
-	return (preview ? actions.preview(op) : actions.commit(op)) ? '' : '변경을 적용할 수 없습니다.';
+	if (preview) {
+		// 빈 덱 또는 무대가 아직 연결되지 않은 때도 칸의 값은 유효하다.
+		if (current.target) actions.preview(op);
+		return '';
+	}
+	return actions.commit(op) ? '' : '변경을 적용할 수 없습니다.';
 }
 
 export function propAt(value: JsonValue, steps: FieldPath): JsonValue | undefined {
@@ -133,7 +138,7 @@ export function initialValue(field: FieldJson, examples: JsonValue[] = [], branc
 		case 'beat': return 0;
 		case 'text': return '';
 		case 'media': return examples.find((item) => typeof item === 'string') ?? '';
-		case 'number': return Math.min(field.max ?? Infinity, Math.max(field.min ?? -Infinity, 0));
+		case 'number': return Math.min(field.max ?? Infinity, Math.max(field.min ?? -Infinity, field.min === Number.MIN_VALUE ? 1 : 0));
 		case 'color':
 		case 'select': return field.options[0];
 		case 'variant': {
@@ -149,4 +154,23 @@ export function initialValue(field: FieldJson, examples: JsonValue[] = [], branc
 			return value;
 		}
 	}
+}
+
+/** 글과 모양을 고른 때에도 같은 목록에서 쓸 매체 한 칸을 바로 보인다. 선택한 항목과 소유 항목을 구분한다. */
+export function relatedMedia(field: FieldJson, items: JsonValue[], selected: number, preferred?: InspectorAsset) {
+	if (field.kind !== 'variant') return null;
+	const active = items[selected];
+	if (!isJsonObject(active) || Object.values(field.cases[String(active[field.tag])]).some((child) => child.kind === 'media')) return null;
+	for (const [index, item] of items.entries()) {
+		if (!isJsonObject(item)) continue;
+		const branch = String(item[field.tag]);
+		for (const [key, child] of Object.entries(field.cases[branch])) {
+			const value = item[key];
+			if (child.kind !== 'media' || typeof value !== 'string') continue;
+			const kind = mediaKind(child.label, key, branch);
+			if (preferred && !compatible([preferred], kind).length) continue;
+			return { index, key, label: field.label + ' ' + (index + 1) + ' · ' + child.label, kind, value };
+		}
+	}
+	return null;
 }

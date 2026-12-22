@@ -13,7 +13,6 @@
 	const part = $derived({ view, actions });
 	const segment = $derived(view.segment);
 	const scene = $derived(view.generation.sceneMetas.scenes.find((item) => item.id === segment?.scene));
-	const id = $props.id();
 	let panel = $state<HTMLElement>();
 	let tab = $state('content');
 	const section = $derived(segment ? tab : 'deck');
@@ -53,9 +52,9 @@
 	<header class="grid gap-2 border-b px-3 py-2">
 		<ToggleGroup.Root type="single" variant="outline" class="w-full" aria-label="속성 보기"
 			bind:value={() => section, (next) => { if (next) { tab = next; issue = ''; } }}>
-			<ToggleGroup.Item class="h-8 flex-1" value="content" disabled={!segment}>내용</ToggleGroup.Item>
-			<ToggleGroup.Item class="h-8 flex-1" value="notes" disabled={!segment}>노트</ToggleGroup.Item>
-			<ToggleGroup.Item class="h-8 flex-1" value="deck">덱 설정</ToggleGroup.Item>
+			<ToggleGroup.Item class="h-8 flex-1 aria-checked:bg-accent aria-checked:font-semibold" value="content" disabled={!segment}>내용</ToggleGroup.Item>
+			<ToggleGroup.Item class="h-8 flex-1 aria-checked:bg-accent aria-checked:font-semibold" value="notes" disabled={!segment}>노트</ToggleGroup.Item>
+			<ToggleGroup.Item class="h-8 flex-1 aria-checked:bg-accent aria-checked:font-semibold" value="deck">덱 설정</ToggleGroup.Item>
 		</ToggleGroup.Root>
 		{#if !view.writable}<span class="text-muted-foreground">읽기 전용</span>{/if}
 		{#if failed}
@@ -116,7 +115,7 @@
 						<p role="status">{scene ? '장면의 판이 달라 원래 내용을 유지합니다.' : '장면을 찾을 수 없어 원래 내용을 유지합니다.'}</p>
 					{/if}
 					<div class="grid gap-2 border-t pt-3">
-						<h3 class="font-semibold" id={id}>쪽 틀</h3>
+						<h3 class="font-semibold">쪽 틀</h3>
 						<InspectorInput {part} label="출처" value={segment.source ?? ''}
 							change={(source, preview) => submit(part, { kind: 'setFrame', id: segment.id, source: String(source) || null }, preview)} />
 						<label class="flex min-h-8 items-center gap-2">
