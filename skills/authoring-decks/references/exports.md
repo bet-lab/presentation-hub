@@ -56,6 +56,8 @@ Default outputs are `exports/<id>.html` and `exports/<id>.zip` inside the cache.
 
 Inline mode warns above 50 MiB of selected media counted once per digest and continues. Use folder mode for large files. HTML exceeding the Node string length limit fails.
 
+Both formats preserve font notices from the directory containing each actual font file, including when the theme uses a symlink to that file. Keep the notices beside their target fonts. A change to the notice text can trigger a live rebake without any change to the rendered frames.
+
 ## Check an automatic bake in the live deck list
 
 Saving a live deck sets its grid card and table row to Checking (`검사 중`). The hub bakes both HTML and ZIP and compares every stop with the hub capture. Ready to present (`발표 가능`) requires at least one segment, no `placeholder` scene and a pass for both formats.
@@ -64,9 +66,11 @@ Under Check failed (`검사 실패`), Different stops (`다른 자리`) lists st
 
 For theme errors, check the theme paths, intermediate symlinks and final files. See Scene CSS and themes in `presentation-hub-authoring-scenes`. If a linked source changes during baking, an earlier passing copy can remain. Repairing the links triggers a new check without saving the deck again. Wait for Ready to present before copying the latest files.
 
+The bake process also reads scenes the deck does not use. A build error in one of those scenes can stop the bake and leave the last published files available. Fix the build error and check the live deck list after the next successful build. The hub retries the affected deck automatically.
+
 If a bake or publication lock is still refused on a retry at least five minutes after the first refusal, the hub shows Check failed and logs one `bake-lock` warning. Check for bake processes sharing the cache and hubs sharing the data directory. Wait for normal work to finish. If a manual bake exits 1 because the cache is locked, retry after the other process finishes. Empty lock files and markers with unverified owners can persist. Leave `.bake.lock` in the cache and `bakes/<id>/.publish.lock` in the data directory in place. If the warning persists after work stops, send the deck ID and warning to the hub operator. The hub keeps retrying and resumes when the lock clears without another save.
 
-For a macOS service, read `HUB_DATA_DIR` from the active plist. Replace `live` with the installed service name. Reusing a service name with a different hub or content root can move storage under `roots/<hash>/data/`.
+For a macOS service, read `HUB_DATA_DIR` from the active plist. Replace `live` with the installed service name. Reusing a service name with a different hub or content root can select storage under `roots/<hash>/data/`. Aliases that resolve to the same hub and content folders use the same location. Older storage with an ownership record based on a different spelling can remain at its original location.
 
 ```sh
 plutil -extract EnvironmentVariables.HUB_DATA_DIR raw -o - "$HOME/Library/LaunchAgents/dev.presentation-hub.live.plist"

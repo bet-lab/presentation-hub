@@ -53,6 +53,10 @@ Keep styles within the scene. The checker examines Svelte's emitted selectors.
 
 Keep `themes/` as a real directory. File and directory symlinks inside it must resolve through every intermediate link to final targets within that same directory. The build ignores the editing file `theme.json`. Compare the resolved root and target with `realpath themes` and `realpath themes/brand/theme.css`, replacing `brand` with your theme ID. When resolving scene or theme paths, preserve case and Korean Unicode composition. Resolve directory symlinks before interpreting any following `..` component.
 
+Use the exact names `theme.css` and `tokens.ts`. Match the spelling and case of every folder, file and symlink named in a CSS font URL. The build follows each symlink to the actual target name supplied by the file system. An incorrectly named `theme.css` can leave the theme out of the list. A font URL with an incorrect name gives `theme-font-file`.
+
+Keep font licenses and notices alongside the actual font files, including the target files if you use symlinks. Both baked formats include matching `LICENSE`, `LICENCE`, `OFL`, `NOTICE` and `COPYRIGHT` files, such as `OFL.txt`. Identical notice text is included once. Adding, changing or removing a notice beside a font triggers a check of the live decks using that theme.
+
 This fragment illustrates scope. Retain the rest of the contract from the starter.
 
 ```css
