@@ -126,3 +126,9 @@ description: 발표 허브에서 같은 기기의 작업 사본으로 덱·장�
 5. 작업 사본 밖에서 같은 서버의 `hub restore`로 보관 목록을 확인한다. 되살리려면 목록에 나온 `hub restore <보관 ref> <보관 커밋>`을 그대로 실행한다. 기존 실험을 덮지 않는다. 참고 자료나 매체 검사에서 막히면 보관본은 남는다. 기기의 매체를 복구한 뒤에는 같은 보관 ref와 커밋으로 다시 시도한다. 복원된 실험을 `hub try forum-2026`으로 인수한 뒤 출력된 폴더에서 `hub status`로 확인한다.
 
 보관본은 30일을 넘으면 자동 정리 대상이다. 라이브 머리줄 「정리 기록」에서 이 기기가 실제로 지운 항목과 시각을 확인한다. 보관이 중단됐거나 목록에서 찾을 수 없으면 폴더와 기록을 보존하고 운영자에게 알린다.
+
+## Hand off an experiment to the browser
+
+Ask the person editing in the browser to finish pending saves before you take over with `hub try <name>`. That workspace becomes read-only in the browser. Run `hub save` and `hub status` in the returned folder before handing it back. In the workspace menu, open `실험 관리` and choose `허브로 인수`. Stop writing files when the hub takes over.
+
+Choose `라이브에 합치기` to validate and land the experiment. If the branches conflict, use `라이브 따라잡기` and resolve each item in the experiment or abort the catchup. This differs from an HTTP 412 in an open deck tab. For a stale deck, follow “Resolve a changed deck” in `presentation-hub-authoring-decks`. After a lost management response, check the current owner and commits before repeating any operation.

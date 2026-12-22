@@ -622,3 +622,7 @@ pnpm check:scenes --content <내용 폴더>
 - 모서리가 둥근 상자에 한쪽 강조선(왼쪽 선 등)을 달지 않는다. 구분은 배경색, 사방의 같은 테두리, 여백으로 한다. 선을 꼭 쓰려면 모서리가 각진 상자의 곧은 선만 쓴다.
 - 링크와 버튼의 글 옆에 "갈 수 있다"를 알리는 화살표(`→`, `↗`, `›`, 화살표 아이콘)를 달지 않는다. 흐름도의 화살표나 본문의 `A → B` 처럼 내용인 화살표는 된다.
 - 화면에 제작 메모를 넣지 않는다. 장면은 실제 발표에 나가는 화면이다. "placeholder", "sample data", "stock", "illustrative", "임시", "예시 데이터", 시안 번호, "TBD" 같은 글을 보이는 글, `alt`, `aria-label`, `title`, 캔버스에 그린 글자 어디에도 넣지 않는다. `preview.json` 의 값도 실제 발표에 실릴 글로 쓴다.
+
+## Check media fields in the deck editor
+
+The `pixels` option on a `media` field describes pixel access. The editor infers image or video choices from a recognized label, branch or key. Use an unambiguous label such as `Image` or `Video` and check the picker with the intended asset. When the kind is unclear the picker offers both. Verify rendering in a new presentation after saving, including any required pixel access.
